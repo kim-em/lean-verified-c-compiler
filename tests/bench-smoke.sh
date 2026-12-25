@@ -422,71 +422,148 @@ expect_listing_refused "fetch.sh refuses a manifest whose bench-record list's pr
 # fields, is a refusal before the record's ok line (#1610), in both modes:
 # at its first call (the check of every record's fetch lines, before any
 # is processed) and at its second (the record's own, before it is
-# processed). Into a fresh cache, a fetch then makes nothing (no cache, no
-# lock) and fetches nothing; and an unlocked --verify-only (no lock file)
-# is refused too.
+# processed); on the sound cache (where the old pipeline printed the ok
+# line first), and into a fresh cache, where a fetch then fetches nothing
+# and makes no lock or record directory (at the first call, no cache; at
+# the second, made after every record's fetch lines were checked, an
+# empty one); and an unlocked --verify-only (no lock file) is refused too.
 ff_m='-F\t -v r=demo $1 == r { print $2 "\t" $3 }'
 ff_d="demo: cannot list its fields (the listing exited with status 3)"
-expect_listing_refused "fetch.sh --verify-only refuses a record whose field listing fails" \
-  awk "$ff_m" 1 "$ff_d" "$t/cache" bench/fetch.sh --verify-only demo
-expect_listing_refused "fetch.sh --verify-only refuses a record whose field listing fails at the record" \
-  awk "$ff_m" 2 "$ff_d" "$t/cache" bench/fetch.sh --verify-only demo
-rm -rf -- "$t/ulcache"; mkdir -p -- "$t/ulcache"; cp -a -- "$t/cache/demo" "$t/ulcache/"
-expect_listing_refused "fetch.sh --verify-only, unlocked, refuses a record whose field listing fails at the record" \
-  awk "$ff_m" 2 "$ff_d" "$t/ulcache" env BENCH_CACHE="$t/ulcache" bench/fetch.sh --verify-only demo
+for ff_n in 1 2; do
+  for vo in --verify-only ""; do
+    expect_listing_refused "fetch.sh ${vo:-(fetch)} refuses a record whose field listing fails (call $ff_n)" \
+      awk "$ff_m" "$ff_n" "$ff_d" "$t/cache" bench/fetch.sh $vo demo
+  done
+done
+rm -rf -- "$t/ulcache"
+if mkdir -p -- "$t/ulcache" && cp -a -- "$t/cache/demo" "$t/ulcache/" && [ -d "$t/ulcache/demo/unpacked" ] \
+   && [ ! -e "$t/ulcache/.lock.demo" ]; then
+  expect_listing_refused "fetch.sh --verify-only, unlocked, refuses a record whose field listing fails (call 2)" \
+    awk "$ff_m" 2 "$ff_d" "$t/ulcache" env BENCH_CACHE="$t/ulcache" bench/fetch.sh --verify-only demo
+else fail "fetch.sh, the unlocked field-listing fixture: its cache could not be made"; fi
 rm -rf -- "$t/ulcache"
 for ff_n in 1 2; do
   rm -rf -- "$t/ffcache"; rm -f -- "$t/nonet.log"
-  expect_listing_refused "fetch.sh (fetch) refuses a record whose field listing fails (call $ff_n)" \
+  expect_listing_refused "fetch.sh (fetch), into a fresh cache, refuses a record whose field listing fails (call $ff_n)" \
     awk "$ff_m" "$ff_n" "$ff_d" "$t/ffcache" env BENCH_CACHE="$t/ffcache" bench/fetch.sh demo
-  if [ ! -e "$t/ffcache" ] && [ ! -e "$t/nonet.log" ]; then pass "fetch.sh (fetch), a failing field listing (call $ff_n): no cache made, nothing fetched"
+  if [ ! -e "$t/nonet.log" ] && if [ "$ff_n" = 1 ]; then [ ! -e "$t/ffcache" ]; else ff_l=$(ls -A -- "$t/ffcache") && [ -z "$ff_l" ]; fi; then
+    pass "fetch.sh (fetch), a failing field listing (call $ff_n): nothing fetched, no lock or record made"
   else fail "fetch.sh (fetch), a failing field listing (call $ff_n): cache $(ls -A "$t/ffcache" 2>&1 | tr '\n' ' '), curl $(cat "$t/nonet.log" 2>&1)"; fi
 done
 rm -rf -- "$t/ffcache"
-# Fetch lines that do not each name their own file are refused, for every
-# selected record, before anything is fetched or the cache is made, in
-# both modes (#1610): two naming one dest (with two checksums each was
-# verified in turn, the second file replacing the first, and the fetch
-# printed success for a cache --verify-only then refused), one inside
+# Fetch lines that do not each name their own file, or are malformed, are
+# refused, for every selected record, before anything is fetched or the
+# cache is made, in both modes (#1610): two naming one dest (with two
+# checksums each was verified in turn, the second file replacing the
+# first, and the fetch printed success for a cache --verify-only then
+# refused; with one checksum, still two lines for one file), one inside
 # another's file, in either order, a trailing "/" (a/ beside a/file: mv
 # moved the second download into the directory a/, over a/file), and,
-# after a sound first line, a dest with a leading "/", a "." or ".."
-# component, or "//". A stand-in curl serves each URL's own bytes and logs
-# its calls; with --verify-only the cache holds the first line's file, so
-# that the second line is what is checked.
+# after a sound first line, a bad checksum, a dest with a leading "/", a
+# "." or ".." component, or "//", and unpacked or a path under it. (An
+# empty dest cannot be written: the line's words are split at spaces.) A
+# stand-in curl serves each URL's own bytes, and a stand-in flock runs
+# the real one, each logging its calls. With --verify-only the cache
+# holds both records' locks and, where the first line's dest names a
+# file, that file (so that the old per-file checks pass it and reach the
+# second line); the cache, names and contents, is unchanged after.
 dd_="$t/dupcache"; mkdir -p "$t/dupserve"
 printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> %q\nprev=; for a in "$@"; do if [ "$prev" = -o ]; then case "$*" in *example.invalid/one*) printf "one\\n" > "$a" ;; *) printf "two\\n" > "$a" ;; esac; fi; prev=$a; done\nexit 0\n' \
-  "$t/dupserve.log" > "$t/dupserve/curl"; chmod +x "$t/dupserve/curl"
+  "$t/dupserve.log" > "$t/dupserve/curl"
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> %q\nexec %q "$@"\n' "$t/dupflock.log" "$(command -v flock)" > "$t/dupserve/flock"
+chmod +x "$t/dupserve/curl" "$t/dupserve/flock"
 dd_sha1=$(printf 'one\n' | sha256sum | cut -c1-64); dd_sha2=$(printf 'two\n' | sha256sum | cut -c1-64)
-for ddc in "f.txt f.txt two fetch lines name f.txt (refusing)" \
-           "a a/b fetch line a/b is inside a, another's file (refusing)" \
-           "a/b a fetch line a is a directory of another's path (refusing)" \
-           "a/file a/ unsafe dest 'a/'" \
-           "a/ a/file unsafe dest 'a/'" \
-           "ok.txt /abs unsafe dest '/abs'" \
-           "ok.txt a/./b unsafe dest 'a/./b'" \
-           "ok.txt a/../b unsafe dest 'a/../b'" \
-           "ok.txt a//b unsafe dest 'a//b'"; do
-  read -r dd_a dd_b dd_m <<< "$ddc"
+dd_state() { (cd -- "$dd_" && find . | LC_ALL=C sort && find . -type f -exec sha256sum -- {} + | LC_ALL=C sort); }
+if [ ! -x "$t/dupserve/curl" ] || [ ! -x "$t/dupserve/flock" ]; then fail "fetch.sh, the fetch-line fixtures: the stand-ins could not be made"
+else
+for ddc in "f.txt two f.txt two fetch lines name f.txt (refusing)" \
+           "f.txt one f.txt two fetch lines name f.txt (refusing)" \
+           "a two a/b fetch line a/b is inside a, another's file (refusing)" \
+           "a/b two a fetch line a is a directory of another's path (refusing)" \
+           "a/file two a/ unsafe dest 'a/'" \
+           "a/ two a/file unsafe dest 'a/'" \
+           "ok.txt bad b.txt bad sha256 '0123'" \
+           "ok.txt two /abs unsafe dest '/abs'" \
+           "ok.txt two a/./b unsafe dest 'a/./b'" \
+           "ok.txt two a/../b unsafe dest 'a/../b'" \
+           "ok.txt two a//b unsafe dest 'a//b'" \
+           "ok.txt two unpacked dest may not be under unpacked/" \
+           "ok.txt two unpacked/x dest may not be under unpacked/"; do
+  read -r dd_a dd_k dd_b dd_m <<< "$ddc"
+  case "$dd_k" in one) dd_s=$dd_sha1 ;; two) dd_s=$dd_sha2 ;; *) dd_s=0123 ;; esac
   printf '[okrec]\nkind: bench\nfetch: %s o.txt https://example.invalid/one\n[dupdemo]\nkind: bench\nfetch: %s %s https://example.invalid/one\nfetch: %s %s https://example.invalid/two\n' \
-    "$dd_sha1" "$dd_sha1" "$dd_a" "$dd_sha2" "$dd_b" > "$t/DUPMANIFEST"
+    "$dd_sha1" "$dd_sha1" "$dd_a" "$dd_s" "$dd_b" > "$t/DUPMANIFEST"
   for vo in --verify-only ""; do
-    rm -rf -- "$dd_"; rm -f -- "$t/dupserve.log"
-    if [ -n "$vo" ]; then mkdir -p -- "$dd_/okrec" "$dd_/dupdemo"; printf 'one\n' > "$dd_/okrec/o.txt"
-      case "$dd_a" in */) ;; *) mkdir -p -- "$(dirname -- "$dd_/dupdemo/$dd_a")"; printf 'one\n' > "$dd_/dupdemo/$dd_a" ;; esac
+    rm -rf -- "$dd_"; rm -f -- "$t/dupserve.log" "$t/dupflock.log"; dd_before=
+    if [ -n "$vo" ]; then
+      mkdir -p -- "$dd_/okrec" "$dd_/dupdemo" && printf 'one\n' > "$dd_/okrec/o.txt" && : > "$dd_/.lock.okrec" && : > "$dd_/.lock.dupdemo" \
+        && case "$dd_a" in */) ;; *) mkdir -p -- "$(dirname -- "$dd_/dupdemo/$dd_a")" && printf 'one\n' > "$dd_/dupdemo/$dd_a" ;; esac \
+        && dd_before=$(dd_state) || dd_before="(setup failed)"
     fi
-    dd_before=$( (cd "$dd_" 2> /dev/null && find . | LC_ALL=C sort) )
     if PATH="$t/dupserve:$PATH" BENCH_CACHE="$dd_" BENCH_MANIFEST="$t/DUPMANIFEST" \
          bench/fetch.sh $vo okrec dupdemo > "$t/v.log" 2>&1; then
-      fail "fetch.sh ${vo:-(fetch)} accepts fetch lines $dd_a and $dd_b"
+      fail "fetch.sh ${vo:-(fetch)} accepts fetch lines $dd_a and $dd_b ($dd_k)"
     elif [ "$(tail -1 "$t/v.log")" = "fetch.sh: error: dupdemo: $dd_m" ] && ! grep -q "^  ok: \|^  fetch \|^\[" "$t/v.log" \
-         && [ ! -e "$t/dupserve.log" ] \
-         && { if [ -n "$vo" ]; then dd_after=$(cd "$dd_" && find . | LC_ALL=C sort) && [ "$dd_after" = "$dd_before" ]; else [ ! -e "$dd_" ]; fi; }; then
-      pass "fetch.sh ${vo:-(fetch)} refuses fetch lines $dd_a and $dd_b before fetching anything"
-    else fail "fetch.sh ${vo:-(fetch)}, fetch lines $dd_a and $dd_b: $(tail -1 "$t/v.log"), curl: $(cat -- "$t/dupserve.log" 2> /dev/null | tr '\n' ' ')"; fi
+         && [ ! -e "$t/dupserve.log" ] && [ ! -e "$t/dupflock.log" ] && [ "$dd_before" != "(setup failed)" ] \
+         && { if [ -n "$vo" ]; then dd_after=$(dd_state) && [ "$dd_after" = "$dd_before" ]; else [ ! -e "$dd_" ]; fi; }; then
+      pass "fetch.sh ${vo:-(fetch)} refuses fetch lines $dd_a and $dd_b ($dd_k) before fetching or locking anything"
+    else fail "fetch.sh ${vo:-(fetch)}, fetch lines $dd_a and $dd_b ($dd_k): $(tail -1 "$t/v.log"), curl: $(cat -- "$t/dupserve.log" 2> /dev/null | tr '\n' ' '), flock: $(cat -- "$t/dupflock.log" 2> /dev/null | tr '\n' ' ')"; fi
   done
 done
-rm -rf -- "$dd_" "$t/dupserve" "$t/DUPMANIFEST" "$t/dupserve.log"
+# With no record named, the bench records are selected: a bad one among
+# them is refused before the sound one is fetched, and a bad tool record,
+# not selected, is not refused (the sound one is fetched and verified).
+dd_tool=$(printf '[badtool]\nkind: tool\nfetch: %s t.txt https://example.invalid/one\nfetch: %s t.txt https://example.invalid/two\n' "$dd_sha1" "$dd_sha2")
+dd_okrec=$(printf '[okrec]\nkind: bench\nfetch: %s o.txt https://example.invalid/one\n' "$dd_sha1")
+printf '%s\n%s\n[dupbench]\nkind: bench\nfetch: %s f.txt https://example.invalid/one\nfetch: %s f.txt https://example.invalid/two\n' \
+  "$dd_okrec" "$dd_tool" "$dd_sha1" "$dd_sha2" > "$t/DUPMANIFEST"
+rm -rf -- "$dd_"; rm -f -- "$t/dupserve.log"
+if PATH="$t/dupserve:$PATH" BENCH_CACHE="$dd_" BENCH_MANIFEST="$t/DUPMANIFEST" bench/fetch.sh > "$t/v.log" 2>&1; then
+  fail "fetch.sh with no record named accepts a bench record whose fetch lines name one file twice"
+elif [ "$(tail -1 "$t/v.log")" = "fetch.sh: error: dupbench: two fetch lines name f.txt (refusing)" ] && [ ! -e "$t/dupserve.log" ] && [ ! -e "$dd_" ]; then
+  pass "fetch.sh with no record named refuses a bad bench record before fetching the others"
+else fail "fetch.sh with no record named, a bad bench record: $(tail -1 "$t/v.log"), curl: $(cat -- "$t/dupserve.log" 2> /dev/null | tr '\n' ' ')"; fi
+printf '%s\n%s\n' "$dd_okrec" "$dd_tool" > "$t/DUPMANIFEST"
+rm -rf -- "$dd_"; rm -f -- "$t/dupserve.log"
+if PATH="$t/dupserve:$PATH" BENCH_CACHE="$dd_" BENCH_MANIFEST="$t/DUPMANIFEST" bench/fetch.sh > "$t/v.log" 2>&1 \
+   && BENCH_CACHE="$dd_" BENCH_MANIFEST="$t/DUPMANIFEST" bench/fetch.sh --verify-only > "$t/v2.log" 2>&1 \
+   && [ "$(tail -1 "$t/v2.log")" = "fetch.sh: all checksums verified" ] && [ "$(cat -- "$dd_/okrec/o.txt")" = one ]; then
+  pass "fetch.sh with no record named leaves a bad tool record, not selected, unrefused"
+else fail "fetch.sh with no record named, a bad tool record: $(tail -1 "$t/v.log") / $(tail -1 "$t/v2.log" 2>&1)"; fi
+# A fetch selecting no record (a manifest of tool records, none named)
+# still makes the cache, which --verify-only then finds; and a regular
+# file where the cache would be is refused.
+printf '[onlytool]\nkind: tool\nfetch: %s t.txt https://example.invalid/one\n' "$dd_sha1" > "$t/DUPMANIFEST"
+rm -rf -- "$dd_"
+if BENCH_CACHE="$dd_" BENCH_MANIFEST="$t/DUPMANIFEST" bench/fetch.sh > "$t/v.log" 2>&1 && [ -d "$dd_" ] \
+   && BENCH_CACHE="$dd_" BENCH_MANIFEST="$t/DUPMANIFEST" bench/fetch.sh --verify-only > "$t/v2.log" 2>&1; then
+  pass "fetch.sh selecting no record makes the cache, which --verify-only finds"
+else fail "fetch.sh selecting no record: $(tail -1 "$t/v.log") / $(tail -1 "$t/v2.log" 2>&1)"; fi
+rm -rf -- "$dd_"; printf 'x\n' > "$dd_"
+if BENCH_CACHE="$dd_" BENCH_MANIFEST="$t/DUPMANIFEST" bench/fetch.sh > "$t/v.log" 2>&1; then
+  fail "fetch.sh selecting no record accepts a regular file as its cache"
+elif [ "$(tail -1 "$t/v.log")" = "fetch.sh: error: cannot make the cache $dd_" ]; then
+  pass "fetch.sh selecting no record refuses a regular file as its cache"
+else fail "fetch.sh, a regular file as the cache: $(tail -1 "$t/v.log")"; fi
+rm -f -- "$dd_"
+# A download that cannot be put in place (a directory left at its file's
+# dest; a file left where its parent directory goes) is refused after it
+# is verified, leaving what was there and no scratch.
+for ddc in "f.txt f.txt/" "pkg/f.txt pkg"; do
+  read -r dd_a dd_o <<< "$ddc"
+  printf '[mvdemo]\nkind: bench\nfetch: %s %s https://example.invalid/one\n' "$dd_sha1" "$dd_a" > "$t/DUPMANIFEST"
+  rm -rf -- "$dd_"; mkdir -p -- "$dd_/mvdemo"
+  case "$dd_o" in */) mkdir -p -- "$dd_/mvdemo/$dd_o" && printf 'keep\n' > "$dd_/mvdemo/${dd_o}k" ;; *) printf 'keep\n' > "$dd_/mvdemo/$dd_o" ;; esac
+  dd_before=$(dd_state)
+  if PATH="$t/dupserve:$PATH" BENCH_CACHE="$dd_" BENCH_MANIFEST="$t/DUPMANIFEST" bench/fetch.sh mvdemo > "$t/v.log" 2>&1; then
+    fail "fetch.sh installs $dd_a over $dd_o"
+  elif [ "$(tail -1 "$t/v.log")" = "fetch.sh: error: cannot install https://example.invalid/one at $dd_/mvdemo/$dd_a" ] \
+       && ! compgen -G "$dd_/.tmp.*" > /dev/null && [ "$(rm -f -- "$dd_/.lock.mvdemo"; dd_state)" = "$dd_before" ]; then
+    pass "fetch.sh refuses to install $dd_a over $dd_o, leaving it and no scratch"
+  else fail "fetch.sh, $dd_a over $dd_o: $(tail -1 "$t/v.log"), left: $(ls -A -- "$dd_" | tr '\n' ' ')"; fi
+done
+fi
+rm -rf -- "$dd_" "$t/dupserve" "$t/DUPMANIFEST" "$t/dupserve.log" "$t/dupflock.log"
 # A zip record, in a cache of its own: its listings, and a good one passes
 # (so unzip's listings exit 0 on a sound archive).
 zc="$t/zcache"; mkdir -p "$zc/zdemo"

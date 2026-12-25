@@ -270,9 +270,11 @@ download() { # url dest-abs expected-sha
     rm -rf -- "$tmp"
     die "checksum mismatch for $url: expected $sha, got $got (refusing)"
   fi
-  mkdir -p -- "$(dirname "$dest")"
-  # (-T: DEST itself is replaced, never a directory there entered.)
-  mv -f -T -- "$tmp/file" "$dest"
+  # (-T: DEST is the target path itself, so a directory there makes the
+  # move fail rather than receive the file. Either failure removes the
+  # scratch first.)
+  mkdir -p -- "$(dirname "$dest")" && mv -f -T -- "$tmp/file" "$dest" \
+    || { rm -rf -- "$tmp"; die "cannot install $url at $dest"; }
   rm -rf -- "$tmp"
 }
 
@@ -368,8 +370,9 @@ process_record() { # name; its fields are rec_fields' "key<TAB>value" lines
     mkdir -p -- "$dir"
   fi
   local f sha dest url e
-  # (Each fetch line was checked before any record was processed:
-  # check_fetch_lines, below.)
+  # (Each fetch line's checksum syntax and dest were checked before any
+  # record was processed: check_fetch_lines, below. download checks the
+  # URL's scheme and the file's contents.)
   for f in "${fetches[@]}"; do
     read -r sha dest url < <(printf '%s\n' "$f")
     download "$url" "$dir/$dest" "$sha"
@@ -503,8 +506,8 @@ process_record() { # name; its fields are rec_fields' "key<TAB>value" lines
 
 [[ -f "$manifest" ]] || die "no manifest at $manifest"
 # --verify-only writes nothing in the cache, so it must already exist.
-# (A fetch makes it in the record loop, after every record's fetch lines
-# are checked.)
+# (A fetch makes it after every selected record's fetch lines are
+# checked, below.)
 if ((verify_only)); then
   [[ -d "$cache" ]] || die "no cache at $cache (run without --verify-only to fetch into it)"
 fi
@@ -609,9 +612,10 @@ read_fields() { # RECORD: its fields into rec_fields, the listing's status check
 # neither inside another's file nor a directory of another's path. Two
 # lines naming one file with different checksums would each be verified
 # in turn, the second replacing the first, so a fetch would print success
-# for a cache that fails the first pin. Dests are compared as text, which
-# names one file each only on a case-sensitive file system: the cache
-# must be on one.
+# for a cache that fails the first pin. Dests are compared as bytes,
+# which name one file each only where the file system distinguishes
+# names by their bytes (case-sensitive, and no Unicode normalisation, as
+# ext4, xfs and btrfs do): the cache must be on such a file system.
 check_fetch_lines() {
   local name=$1 line key val sha dest url e
   local -A dests=()
@@ -641,6 +645,9 @@ for r in "${records[@]}"; do
   read_fields "$r"
   check_fetch_lines "$r"
 done
+# Then a fetch makes the cache (also where no record is selected, so
+# that --verify-only finds it).
+if ! ((verify_only)); then mkdir -p -- "$cache" || die "cannot make the cache $cache"; fi
 lock_ok() { # LOCK RECORD: die unless LOCK, where anything is there, is a regular file
   if [[ (-e "$1" || -L "$1") && ! -f "$1" ]]; then die "$2: the lock file $1 is not a regular file"; fi
 }
