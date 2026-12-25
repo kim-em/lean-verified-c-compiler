@@ -221,6 +221,15 @@ printf '#error stale\n' > "$t/cache/demo/stdio.h"
 expect_refused "unexpected file in a record directory"; rm -f "$t/cache/demo/stdio.h"
 bench/fetch.sh --verify-only > /dev/null 2>&1 && pass "fetch.sh --verify-only after removing the stray file" \
   || fail "fetch.sh after removing the stray file"
+# The archivers' option variables are not honoured (#1610). With tar told
+# to leave pkg/b.h out, --verify-only still accepts the whole tree, and a
+# fetch leaves it whole: each refuses, or loses the member, without that.
+if TAR_OPTIONS=--exclude=pkg/b.h bench/fetch.sh --verify-only demo > "$t/v.log" 2>&1; then
+  pass "fetch.sh --verify-only ignores an inherited TAR_OPTIONS (--exclude=pkg/b.h)"
+else fail "fetch.sh --verify-only, TAR_OPTIONS=--exclude=pkg/b.h: $(tail -1 "$t/v.log")"; fi
+if TAR_OPTIONS=--exclude=pkg/b.h bench/fetch.sh demo > "$t/v.log" 2>&1 && grep -q "DEMO 1" "$u/b.h"; then
+  pass "fetch.sh extracts the whole tree whatever TAR_OPTIONS is inherited (--exclude=pkg/b.h)"
+else fail "fetch.sh, TAR_OPTIONS=--exclude=pkg/b.h: the tree lost a member: $(tail -1 "$t/v.log")"; bench/fetch.sh demo > /dev/null 2>&1; fi
 # A scan whose find fails is a refusal, whatever it listed first (#1488):
 # a find that cannot read a directory (one searchable but not readable,
 # say) reports an error and exits non-zero, having listed only what it
@@ -316,6 +325,13 @@ if PATH="$t/nonet:$PATH" NONET_LOG="$t/znonet.log" BENCH_CACHE="$zc" BENCH_MANIF
     unzip "-Z -l" 1 "cannot list $zc/zdemo/z.zip: the mode listing (unzip -Z -l | sed) exited with status 3" "$zc" env BENCH_CACHE="$zc" BENCH_MANIFEST="$t/ZMANIFEST" bench/fetch.sh --verify-only zdemo
   expect_listing_refused "fetch.sh refuses a zip archive whose member-type listing's filter fails" \
     sed "-n /^[-dl?]/p" 1 "cannot list $zc/zdemo/z.zip: the mode listing (unzip -Z -l | sed) exited with status 3" "$zc" env BENCH_CACHE="$zc" BENCH_MANIFEST="$t/ZMANIFEST" bench/fetch.sh --verify-only zdemo
+  # unzip's option variable is not honoured either (#1610): with -j
+  # (paths junked) the tree would be pkg-less.
+  if UNZIP=-j BENCH_CACHE="$zc" BENCH_MANIFEST="$t/ZMANIFEST" bench/fetch.sh --verify-only zdemo > "$t/v.log" 2>&1 \
+     && UNZIP=-j BENCH_CACHE="$zc" BENCH_MANIFEST="$t/ZMANIFEST" bench/fetch.sh zdemo > "$t/v2.log" 2>&1 \
+     && printf 'int z;\n' | cmp -s - "$zc/zdemo/unpacked/pkg/z.c" && [ ! -e "$zc/zdemo/unpacked/z.c" ]; then
+    pass "fetch.sh ignores an inherited UNZIP (-j), with --verify-only and for a fetch"
+  else fail "fetch.sh, UNZIP=-j: $(tail -1 "$t/v.log") / $(tail -1 "$t/v2.log")"; fi
 else fail "fetch.sh, zip record: $(tail -1 "$t/v.log")"; fi
 # The scan for unlisted files names unpacked literally, whatever the cache
 # path holds (#1580): with '[x]' in it, the tree is still left to its

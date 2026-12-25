@@ -77,6 +77,14 @@
 
 set -euo pipefail
 
+# The archivers read options from the environment: GNU tar TAR_OPTIONS,
+# gzip (which tar -z runs) GZIP, unzip UNZIP and UNZIPOPT, and its
+# zipinfo mode (unzip -Z) ZIPINFO and ZIPINFOOPT. An inherited one could
+# change what is listed or extracted (TAR_OPTIONS=--exclude=FILE leaves
+# a member out of the tree, with every checksum still matching), so none
+# is honoured here (#1610).
+unset TAR_OPTIONS GZIP UNZIP UNZIPOPT ZIPINFO ZIPINFOOPT
+
 repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 manifest=${BENCH_MANIFEST:-"$repo/tests/MANIFEST"}
 cache=${BENCH_CACHE:-"$repo/.cache/bench"}

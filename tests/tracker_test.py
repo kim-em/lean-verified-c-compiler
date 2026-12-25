@@ -9221,7 +9221,22 @@ check("tracker.yml: CompCert appears nowhere", "compcert" not in wf.lower())
 PACKAGE_RECORDS = ["nauty", "quake", "glibc-libm", "linux-lib", "lean4-compile-bench"]
 progs_ = tomlsubset.load(os.path.join(ROOT, "scripts", "tracker", "programs.toml"))["program"]
 manifest_ = collect.parse_manifest(os.path.join(ROOT, "tests", "MANIFEST"))
-fetch_ = re.search(r"(?m)^        run: bench/fetch\.sh (.*)$", wf).group(1).split()
+def workflow_fetch_records_(text):
+    """The record operands of TEXT's first `run: bench/fetch.sh` step line
+    (eight spaces in), read as YAML reads that plain scalar: a `#` after a
+    space or tab starts a comment, which is not part of the command (#1610).
+    None if there is no such line."""
+    m_ = re.search(r"(?m)^        run: (bench/fetch\.sh(?:[ \t].*)?)$", text)
+    return None if m_ is None else re.split(r"[ \t]#", m_.group(1), maxsplit=1)[0].split()[1:]
+fetch_ = workflow_fetch_records_(wf) or []
+wfr_cases_ = [("nauty quake", ["nauty", "quake"]), ("nauty # quake", ["nauty"]), ("# nauty", []),
+              ("nauty\t# quake", ["nauty"]), ("nauty#x quake", ["nauty#x", "quake"]), ("", [])]
+check("tracker.yml: the fetch step's records are its command's operands, not a trailing YAML comment's ("
+      + "; ".join(repr(c_) for c_, _ in wfr_cases_) + ")",
+      all(workflow_fetch_records_("jobs:\n        run: bench/fetch.sh" + (" " + c_ if c_ else "") + "\n") == w_
+          for c_, w_ in wfr_cases_)
+      and workflow_fetch_records_("        run: bench/fetch.shx nauty\n") is None
+      and workflow_fetch_records_(wf) == re.search(r"(?m)^        run: bench/fetch\.sh (.*)$", wf).group(1).split())
 check("programs.toml: every record a program uses is a tests/MANIFEST record that the tracker workflow fetches",
       all(p_.get("record") in ("repo", None) or (p_["record"] in manifest_ and p_["record"] in fetch_)
           for p_ in progs_))

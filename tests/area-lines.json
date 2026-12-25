@@ -28,7 +28,7 @@
   ]
  },
  "bench/fetch.sh": {
-  "digest": "987a08c870c19e78bded70d54f6fa39cbb84071540e9cb928805eac04cedaf01",
+  "digest": "685c20fddbe1e7739d8ef55a3ed4cfaec735200f8da9642ccf114ed80526f088",
   "none": [
    "# bench/fetch.sh: fetch the third-party benchmark inputs recorded in",
    "# tests/MANIFEST into the ignored cache directory, at their pinned",
@@ -491,7 +491,7 @@
   ]
  },
  "tests/bench-smoke.sh": {
-  "digest": "b78288ba3920975a8794d6b2a1344547dd712199ab527ff725399b9b97b71e50",
+  "digest": "f3877d8891ce6ff2bb0f6d123186dc7000fe8c4598c2753c13245a0c9d512742",
   "none": [
    "for f in bench/fetch.sh bench/run.sh tests/run.sh tests/bench-smoke.sh tests/difftest/quick.sh tests/abi/quick.sh \\\nscripts/audit.sh scripts/audit-selftest.sh scripts/check-axioms.sh scripts/codegen-baseline.sh; do",
    "# tests/bench-smoke.sh: offline tests of the benchmark scripts (bench/).",
@@ -791,7 +791,16 @@
    "python3 -I -c 'import io, sys, tarfile",
    "elif (umask 022 && PATH=\"$t/nonet:$PATH\" NONET_LOG=\"$t/nonet.log\" BENCH_CACHE=\"$rc_\" BENCH_MANIFEST=\"$t/RMANIFEST\" bench/fetch.sh rodemo) > \"$t/v.log\" 2>&1 \\\n&& [ \"$(cat \"$rc_/rodemo/unpacked/ro/r.txt\")\" = r ] && [ \"$(stat -c %a \"$rc_/rodemo/unpacked/ro\" \"$rc_/rodemo/unpacked/ro/hid\" \"$rc_/rodemo/unpacked/ro/wx\" | tr '\\n' ' ')\" = \"555 0 300 \" ]; then",
    "elif [ \"$(tail -1 \"$t/v.log\")\" = \"fetch.sh: error: demo: unexpected file in the cache: $rel/gl[x]/demo/stdio.h (not in tests/MANIFEST; remove it)\" ] \\\n&& ! grep -q \"^  ok: \" \"$t/v.log\" && ! grep -q \"all checksums verified\" \"$t/v.log\"; then",
-   "if PATH=\"$t/nonet:$PATH\" NONET_LOG=\"$t/znonet.log\" BENCH_CACHE=\"$zc\" BENCH_MANIFEST=\"$t/ZMANIFEST\" bench/fetch.sh zdemo > \"$t/v.log\" 2>&1 \\\n&& grep -qx \"  ok: 1 fetched, 1 unpacked trees and 0 selected files verified\" \"$t/v.log\" && grep -qx \"fetch.sh: all checksums verified\" \"$t/v.log\" \\\n&& PATH=\"$t/nonet:$PATH\" NONET_LOG=\"$t/znonet.log\" BENCH_CACHE=\"$zc\" BENCH_MANIFEST=\"$t/ZMANIFEST\" bench/fetch.sh --verify-only zdemo > \"$t/v2.log\" 2>&1 \\\n&& grep -qx \"  ok: 1 fetched, 1 unpacked trees and 0 selected files verified\" \"$t/v2.log\" && grep -qx \"fetch.sh: all checksums verified\" \"$t/v2.log\" \\\n&& printf 'int z;\\n' | cmp -s - \"$zc/zdemo/unpacked/pkg/z.c\" && [ ! -e \"$t/znonet.log\" ]; then"
+   "if PATH=\"$t/nonet:$PATH\" NONET_LOG=\"$t/znonet.log\" BENCH_CACHE=\"$zc\" BENCH_MANIFEST=\"$t/ZMANIFEST\" bench/fetch.sh zdemo > \"$t/v.log\" 2>&1 \\\n&& grep -qx \"  ok: 1 fetched, 1 unpacked trees and 0 selected files verified\" \"$t/v.log\" && grep -qx \"fetch.sh: all checksums verified\" \"$t/v.log\" \\\n&& PATH=\"$t/nonet:$PATH\" NONET_LOG=\"$t/znonet.log\" BENCH_CACHE=\"$zc\" BENCH_MANIFEST=\"$t/ZMANIFEST\" bench/fetch.sh --verify-only zdemo > \"$t/v2.log\" 2>&1 \\\n&& grep -qx \"  ok: 1 fetched, 1 unpacked trees and 0 selected files verified\" \"$t/v2.log\" && grep -qx \"fetch.sh: all checksums verified\" \"$t/v2.log\" \\\n&& printf 'int z;\\n' | cmp -s - \"$zc/zdemo/unpacked/pkg/z.c\" && [ ! -e \"$t/znonet.log\" ]; then",
+   "else fail \"fetch.sh --verify-only, TAR_OPTIONS=--exclude=pkg/b.h: $(tail -1 \"$t/v.log\")\"; fi",
+   "else fail \"fetch.sh, TAR_OPTIONS=--exclude=pkg/b.h: the tree lost a member: $(tail -1 \"$t/v.log\")\"; bench/fetch.sh demo > /dev/null 2>&1; fi",
+   "else fail \"fetch.sh, UNZIP=-j: $(tail -1 \"$t/v.log\") / $(tail -1 \"$t/v2.log\")\"; fi",
+   "if TAR_OPTIONS=--exclude=pkg/b.h bench/fetch.sh --verify-only demo > \"$t/v.log\" 2>&1; then",
+   "if TAR_OPTIONS=--exclude=pkg/b.h bench/fetch.sh demo > \"$t/v.log\" 2>&1 && grep -q \"DEMO 1\" \"$u/b.h\"; then",
+   "if UNZIP=-j BENCH_CACHE=\"$zc\" BENCH_MANIFEST=\"$t/ZMANIFEST\" bench/fetch.sh --verify-only zdemo > \"$t/v.log\" 2>&1 \\\n&& UNZIP=-j BENCH_CACHE=\"$zc\" BENCH_MANIFEST=\"$t/ZMANIFEST\" bench/fetch.sh zdemo > \"$t/v2.log\" 2>&1 \\\n&& printf 'int z;\\n' | cmp -s - \"$zc/zdemo/unpacked/pkg/z.c\" && [ ! -e \"$zc/zdemo/unpacked/z.c\" ]; then",
+   "pass \"fetch.sh --verify-only ignores an inherited TAR_OPTIONS (--exclude=pkg/b.h)\"",
+   "pass \"fetch.sh extracts the whole tree whatever TAR_OPTIONS is inherited (--exclude=pkg/b.h)\"",
+   "pass \"fetch.sh ignores an inherited UNZIP (-j), with --verify-only and for a fetch\""
   ],
   "script:bench/compare.py": [
    "py bench/compare.py \"$t/full.json\" \"$t/full.json\" --json \"$t/cmp-full.json\" > /dev/null \\\n&& json_has \"$t/cmp-full.json\" '\"bg-nbody\" in d[\"excluded\"] and \"bg-nbody\" not in d[\"runtime\"]' \\\n&& pass \"compare.py excludes a workload with wrong output\" || fail \"compare.py: wrong-output workload not excluded\"",
