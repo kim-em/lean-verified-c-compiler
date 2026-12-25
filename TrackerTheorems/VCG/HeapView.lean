@@ -62,15 +62,39 @@ def LeafRel (E : List HCell) (p pv : Ptr) : Prop := p = pv ∨ ∃ c ∈ E, p = 
 
 theorem LeafRel.refl (E : List HCell) (p : Ptr) : LeafRel E p p := .inl rfl
 
+/-- The conversions of the engine's fragment: lvalue conversion, array
+decay and the integer conversions of an integer operand. -/
+def HConv (k : ConvKind) (e : Ast.Expr) : Prop :=
+  k = .lvalue ∨ k = .arrayDecay ∨ (intConvKind k = true ∧ ∃ ik, e.ty.ty = .int ik)
+
+/-- **The expressions of the engine's fragment**: integer constants,
+variables, lvalue conversions, array decay, integer conversions,
+arithmetic, comparisons, unary operators, `!`, pointer arithmetic and
+`*`. (No member, `&`, pointer difference, pointer conversion or string
+literal.) -/
+inductive HFrag : Ast.Expr → Prop
+  | intConst {v ty cat loc} : HFrag (.mk (.intConst v) ty cat loc)
+  | var {r ty cat loc} : HFrag (.mk (.var r) ty cat loc)
+  | conv {k e cst fe rp ty cat loc} : HConv k e → HFrag e → HFrag (.mk (.conv k e cst fe rp) ty cat loc)
+  | arith {o k a b fe ty cat loc} : HFrag a → HFrag b → HFrag (.mk (.arith o k a b fe) ty cat loc)
+  | cmp {o k a b fe ty cat loc} : HFrag a → HFrag b → HFrag (.mk (.cmp o k a b fe) ty cat loc)
+  | unary {op k a ty cat loc} : HFrag a → HFrag (.mk (.unary op k a) ty cat loc)
+  | logNot {a ty cat loc} : HFrag a → HFrag (.mk (.logNot a) ty cat loc)
+  | ptrAdd {a i sz sub ty cat loc} : HFrag a → HFrag i → HFrag (.mk (.ptrAdd a i sz sub) ty cat loc)
+  | deref {p sb ty cat loc} : HFrag p → HFrag (.mk (.deref p sb) ty cat loc)
+
+/-- **A node of the fragment**, with its operands. -/
+def HNode (n : ExprNode) : Prop := ∃ ty cat loc, HFrag (.mk n ty cat loc)
+
 mutual
 /-- **A real tree against a view tree**: the same, but for pointer leaves
 related by `LeafRel`. -/
 inductive RRel (E : List HCell) : RExpr → RExpr → Prop
-  | src (e : Ast.Expr) : RRel E (.src e) (.src e)
+  | src {e : Ast.Expr} : HFrag e → RRel E (.src e) (.src e)
   | val {v : Val} {fp : Footprint} : (∀ p, v ≠ .ptr p) → RRel E (.val v fp) (.val v fp)
   | ptr {p pv : Ptr} {fp : Footprint} : LeafRel E p pv → RRel E (.val (.ptr p) fp) (.val (.ptr pv) fp)
   | loc {p pv : Ptr} {fp : Footprint} : LeafRel E p pv → RRel E (.loc p fp) (.loc pv fp)
-  | op {n : ExprNode} {ty : QualType} {ks ks' : List RExpr} : RRels E ks ks' → RRel E (.op n ty ks) (.op n ty ks')
+  | op {n : ExprNode} {ty : QualType} {ks ks' : List RExpr} : HNode n → RRels E ks ks' → RRel E (.op n ty ks) (.op n ty ks')
 
 /-- `RRel` kid by kid. -/
 inductive RRels (E : List HCell) : List RExpr → List RExpr → Prop
@@ -92,7 +116,7 @@ theorem RRel.W_eq : ∀ {r r' : RExpr}, RRel E r r' → W r = W r'
   | _, _, .val _ => rfl
   | _, _, .ptr _ => rfl
   | _, _, .loc _ => rfl
-  | _, _, .op h => by simp only [W, RRels.Wl_eq h]
+  | _, _, .op _ h => by simp only [W, RRels.Wl_eq h]
 
 theorem RRels.Wl_eq : ∀ {ks ks' : List RExpr}, RRels E ks ks' → Wl ks = Wl ks'
   | _, _, .nil => rfl
@@ -133,12 +157,12 @@ theorem RRel.plug {r r₀ x r' : RExpr} (hp : Plug r r₀ x r') : ∀ {rv : RExp
   | @kid n ty kids i k r₀ x k' hk _ ih =>
     intro rv h
     cases h with
-    | op hs =>
+    | op hn hs =>
       obtain ⟨kv, hkv, hrel⟩ := hs.get hk
       obtain ⟨rv₀, h₀, back⟩ := ih hrel
       exact ⟨rv₀, h₀, fun hx => by
         obtain ⟨kv', hp', hr'⟩ := back hx
-        exact ⟨_, .kid hkv hp', .op (hs.set i hr')⟩⟩
+        exact ⟨_, .kid hkv hp', .op hn (hs.set i hr')⟩⟩
   | seqd _ _ => intro rv h; cases h
   | pend _ _ => intro rv h; cases h
 
@@ -150,12 +174,12 @@ theorem RRel.plug' {rv rv₀ xv rv' : RExpr} (hp : Plug rv rv₀ xv rv') : ∀ {
   | @kid n ty kids i k r₀ x k' hk _ ih =>
     intro r h
     cases h with
-    | op hs =>
+    | op hn hs =>
       obtain ⟨kr, hkr, hrel⟩ := hs.get' hk
       obtain ⟨r₀', h₀, back⟩ := ih hrel
       exact ⟨r₀', h₀, fun hx => by
         obtain ⟨kr', hp', hr'⟩ := back hx
-        exact ⟨_, .kid hkr hp', .op (hs.set i hr')⟩⟩
+        exact ⟨_, .kid hkr hp', .op hn (hs.set i hr')⟩⟩
   | seqd _ _ => intro r h; cases h
   | pend _ _ => intro r h; cases h
 
