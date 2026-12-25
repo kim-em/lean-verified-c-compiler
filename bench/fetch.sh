@@ -76,9 +76,10 @@
 # absent it checks unlocked and is refused if the file appeared meanwhile
 # (a fetch makes it before it writes anything), so its verdict is never
 # one of a record changed while it was checked.
-# The cache must be on a local file system (the lock is taken through a
-# read-only descriptor, which NFS's emulation of flock refuses) that has
-# hard links (a lock file is published by ln, so that two fetches never
+# A lock file must be a regular file (any other object there is refused).
+# The cache must be on a local file system (a fetch takes its exclusive
+# lock through a read-only descriptor, which NFS's emulation of flock
+# refuses) that has hard links (a lock file is published by ln, so that two fetches never
 # make two; exFAT, say, has none).
 
 set -euo pipefail
@@ -404,9 +405,11 @@ process_record() { # name, then fields on stdin as "key<TAB>value"
           list_safe_tar "$dir/$f"
           LC_ALL=C tar -xzf "$dir/$f" -C "$tmp/unpacked" --no-same-owner --no-same-permissions ;;
         *.zip)
-          # Info-ZIP reads its archive operand as a wildcard pattern (no
-          # escape turns that off): given pkg[1].zip it would open
-          # pkg1.zip, a different file of the record. So it is given a
+          # Info-ZIP reads its archive operand as a wildcard pattern first
+          # (no escape turns that off), falling back to the literal name
+          # only where nothing matches: given pkg[1].zip, where pkg1.zip
+          # is present, it opens pkg1.zip, a different file of the
+          # record. So it is given a
           # symbolic link of a fixed name in the scratch, to the verified
           # archive by its absolute path (and never a name beginning with
           # "-").
@@ -415,7 +418,8 @@ process_record() { # name, then fields on stdin as "key<TAB>value"
           rm -f -- "$zl"
           ln -s -- "$za" "$zl" || die "$name: cannot link $f into the scratch"
           list_safe_zip "$zl" "$dir/$f"
-          LC_ALL=C unzip -q -o "$zl" -d "$tmp/unpacked" ;;
+          LC_ALL=C unzip -q -o "$zl" -d "$tmp/unpacked" \
+            || die "$name: cannot extract $dir/$f (unzip exited with status $?)" ;;
         *) die "$name: don't know how to unpack $f" ;;
       esac
     done
@@ -488,6 +492,11 @@ process_record() { # name, then fields on stdin as "key<TAB>value"
     [[ -f "$dir/unpacked/$dest" ]] || die "$name: selected file missing: $dest"
     check_sha "$dir/unpacked/$dest" "$sha"
   done
+  # (An unlocked --verify-only, after its last read of the record's files
+  # and before its verdict: see the record loop.)
+  if [[ -n "$unlocked_lock" && ( -e "$unlocked_lock" || -L "$unlocked_lock" ) ]]; then
+    die "$name: a fetch that may write it started while it was checked (run again)"
+  fi
   echo "  ok: ${#fetches[@]} fetched, ${#unpacks[@]} unpacked trees and ${#selects[@]} selected files verified"
 }
 
@@ -577,19 +586,28 @@ fi
 # the record while it checks it; where the file is absent it checks
 # unlocked, and then refuses the record if the file has appeared (a fetch
 # makes it before it writes anything, and no fetch removes it), since a
-# fetch may have replaced the record's files while they were checked.
+# fetch may have replaced the record's files while they were checked
+# (process_record checks that last, before it prints the record's ok
+# line). A lock path holding anything but a regular file (a FIFO, whose
+# opening would wait for a writer; a dangling symlink) is refused, in
+# both modes.
+unlocked_lock=
+lock_ok() { # LOCK RECORD: die unless LOCK, where anything is there, is a regular file
+  if [[ (-e "$1" || -L "$1") && ! -f "$1" ]]; then die "$2: the lock file $1 is not a regular file"; fi
+}
 for r in "${records[@]}"; do
+  lk="$cache/.lock.$r"
   if ((verify_only)); then
-    lk="$cache/.lock.$r"
+    lock_ok "$lk" "$r"
     if [[ -e "$lk" ]]; then
+      unlocked_lock=
       parsed_out | awk -F'\t' -v r="$r" '$1 == r { print $2 "\t" $3 }' \
         | (exec 3< "$lk" || die "$r: cannot read the lock file $lk"
            flock -s 3 || die "$r: cannot take the lock file $lk"
            process_record "$r")
     else
+      unlocked_lock=$lk
       parsed_out | awk -F'\t' -v r="$r" '$1 == r { print $2 "\t" $3 }' | (process_record "$r")
-      [[ ! -e "$lk" && ! -L "$lk" ]] \
-        || die "$r: a fetch that may write it started while it was checked (run again)"
     fi
   else
     # (Read-only, as scripts/pipefail-lint.sh's subset has it: a local file
@@ -599,7 +617,8 @@ for r in "${records[@]}"; do
     # Made only if absent (another user's lock may not be writable to this
     # one, who only reads it; two fetches may make it at once).
     mkdir -p -- "$cache" || die "cannot make the cache $cache"
-    make_lock "$cache/.lock.$r"
+    lock_ok "$lk" "$r"
+    make_lock "$lk"
     parsed_out | awk -F'\t' -v r="$r" '$1 == r { print $2 "\t" $3 }' \
       | (flock 3 && process_record "$r") 3< "$cache/.lock.$r"
   fi

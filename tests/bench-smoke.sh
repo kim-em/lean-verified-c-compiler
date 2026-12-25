@@ -473,11 +473,13 @@ with zipfile.ZipFile(sys.argv[1], "w") as z:
     env_ignored "unzip would convert the name" "$lzc" "$t/LZMANIFEST" lzdemo lzdemo_c "LC_ALL=$lc_"
     rm -rf -- "$lzc"
   fi
-  # Every tar and unzip call, listing or extraction, runs under C, whatever
-  # LC_ALL is inherited (#1610): stand-ins record each call's LC_ALL and
-  # arguments, then run the real tool. A fetch and then --verify-only, in a
-  # cache of its own: tar -tvzf twice, -tzf and -xzf each run; unzip -Z1,
-  # -Z -l and the extraction each run.
+  # Every tar and unzip call, listing or extraction, and the comparison's
+  # diff, run under C, whatever LC_ALL is inherited (#1610): stand-ins
+  # record each call's LC_ALL and first argument, then run the real tool.
+  # A first fetch (which extracts), a second (which compares the tree) and
+  # --verify-only, offline, in a cache of its own: each runs tar -tvzf
+  # twice, -tzf and -xzf, or unzip -Z1, -Z -l and the extraction; the
+  # second and the third run diff -rq.
   lc_calls() { # TOOL SRC MANIFEST RECORD EXPECTED: the calls recorded, as "LC_ALL first-argument"
     local tool=$1 src=$2 man=$3 rec=$4 want=$5 oc="$t/lccache" f got
     rm -rf -- "$oc" "$t/lcrec"; mkdir -p -- "$oc/$rec" "$t/lcrec"
@@ -487,15 +489,18 @@ with zipfile.ZipFile(sys.argv[1], "w") as z:
     if LC_ALL=xx_XX.UTF-8 PATH="$t/lcrec:$t/nonet:$PATH" NONET_LOG="$t/lcnonet.log" BENCH_CACHE="$oc" BENCH_MANIFEST="$man" \
          bench/fetch.sh "$rec" > "$t/v.log" 2>&1 \
        && LC_ALL=xx_XX.UTF-8 PATH="$t/lcrec:$t/nonet:$PATH" NONET_LOG="$t/lcnonet.log" BENCH_CACHE="$oc" BENCH_MANIFEST="$man" \
-         bench/fetch.sh --verify-only "$rec" > "$t/v2.log" 2>&1; then
+         bench/fetch.sh "$rec" > "$t/v.log" 2>&1 \
+       && [ ! -e "$t/lcnonet.log" ] && LC_ALL=xx_XX.UTF-8 PATH="$t/lcrec:$t/nonet:$PATH" NONET_LOG="$t/lcnonet.log" BENCH_CACHE="$oc" BENCH_MANIFEST="$man" \
+         bench/fetch.sh --verify-only "$rec" > "$t/v2.log" 2>&1 && [ ! -e "$t/lcnonet.log" ]; then
       got=$(LC_ALL=C sort "$t/lcrec/log" | tr '\n' ';')
       if [ "$got" = "$want" ]; then pass "fetch.sh runs every $tool call under LC_ALL=C, whatever LC_ALL it inherits"
       else fail "fetch.sh's $tool calls under an inherited LC_ALL: $got"; fi
     else fail "fetch.sh, $tool calls recorded: $(tail -1 "$t/v.log") / $(tail -1 "$t/v2.log" 2>&1)"; fi
     rm -rf -- "$oc" "$t/lcrec" "$t/lcnonet.log"
   }
-  lc_calls tar "$t/cache" "$t/MANIFEST" demo "C -tvzf;C -tvzf;C -tvzf;C -tvzf;C -tzf;C -tzf;C -xzf;C -xzf;"
-  lc_calls unzip "$zc" "$t/ZMANIFEST" zdemo "C -Z;C -Z;C -Z1;C -Z1;C -q;C -q;"
+  lc_calls tar "$t/cache" "$t/MANIFEST" demo "$(printf 'C -tvzf;%.0s' 1 2 3 4 5 6)$(printf 'C -tzf;%.0s' 1 2 3)$(printf 'C -xzf;%.0s' 1 2 3)"
+  lc_calls unzip "$zc" "$t/ZMANIFEST" zdemo "$(printf 'C -Z;%.0s' 1 2 3)$(printf 'C -Z1;%.0s' 1 2 3)$(printf 'C -q;%.0s' 1 2 3)"
+  lc_calls diff "$zc" "$t/ZMANIFEST" zdemo "C -rq;C -rq;"
   # Info-ZIP reads its archive operand as a wildcard (#1610): with
   # w[1].zip and w1.zip both fetched and only w[1].zip unpacked, the tree
   # is w[1].zip's (pkg/a.c), never w1.zip's (pkg/b.c). A fetch and then
@@ -517,6 +522,17 @@ for path, member in ((sys.argv[1], "pkg/a.c"), (sys.argv[2], "pkg/b.c")):
      && [ "$(cd -- "$wc_/wzdemo/unpacked/pkg" && printf '%s\n' *)" = a.c ]; then
     pass "fetch.sh unpacks the zip archive named, not one its name matches as a wildcard"
   else fail "fetch.sh, w[1].zip beside w1.zip: $(tail -1 "$t/v.log") / $(tail -1 "$t/v2.log" 2>&1); tree: $(ls "$wc_/wzdemo/unpacked/pkg" 2>&1)"; fi
+  # ... and a record unpacking both, each through the scratch's link in
+  # turn: the tree holds both members.
+  rm -rf -- "$wc_/wzdemo/unpacked"
+  printf '[wzdemo]\nkind: bench\nfetch: %s w[1].zip https://example.invalid/w1a.zip\nfetch: %s w1.zip https://example.invalid/w1b.zip\nunpack: w[1].zip\nunpack: w1.zip\n' \
+    "$(sha "$wc_/wzdemo/w[1].zip")" "$(sha "$wc_/wzdemo/w1.zip")" > "$t/WZMANIFEST"
+  if PATH="$t/nonet:$PATH" NONET_LOG="$t/wznonet.log" BENCH_CACHE="$wc_" BENCH_MANIFEST="$t/WZMANIFEST" bench/fetch.sh wzdemo > "$t/v.log" 2>&1 \
+     && PATH="$t/nonet:$PATH" NONET_LOG="$t/wznonet.log" BENCH_CACHE="$wc_" BENCH_MANIFEST="$t/WZMANIFEST" bench/fetch.sh --verify-only wzdemo > "$t/v2.log" 2>&1 \
+     && grep -qx "  ok: 2 fetched, 2 unpacked trees and 0 selected files verified" "$t/v2.log" && [ ! -e "$t/wznonet.log" ] \
+     && [ "$(cd -- "$wc_/wzdemo/unpacked/pkg" && printf '%s\n' *)" = "$(printf 'a.c\nb.c')" ]; then
+    pass "fetch.sh unpacks two zip archives of one record, each through the scratch's link"
+  else fail "fetch.sh, two zip archives unpacked: $(tail -1 "$t/v.log") / $(tail -1 "$t/v2.log" 2>&1); tree: $(ls "$wc_/wzdemo/unpacked/pkg" 2>&1)"; fi
   rm -rf -- "$wc_"
   # A relative cache path beginning with "-" is no option to unzip.
   rm -rf -- "$t/-zcache"; cp -r -- "$zc" "$t/-zcache"
@@ -871,28 +887,68 @@ PATH="$t/racechmod:$PATH" RACE_LOCK="$t/cache/.lock.demo" RACE_INO="$t/race.ino"
   || fail "fetch.sh and a lock another fetch made first: $(tail -1 "$t/v.log"); inode $(stat -c %i "$t/cache/.lock.demo" 2>&1) vs $(cat "$t/race.ino" 2>&1)"
 rm -rf "$t/racechmod"
 # --verify-only holds a record's lock shared, where its lock file exists
-# (#1610): while a fetch holds it (here, a holder of the exclusive lock,
-# until a release file appears) the check waits, printing nothing, and then
-# passes. In a cache of its own.
-lk="$t/lkcache"; rm -rf -- "$lk" "$t/lk.go" "$t/lk.held"; mkdir -p "$lk/demo"
+# (#1610). In a cache of its own. A flock run is known by its PID (a
+# stand-in flock records it, then runs the real one), and seen waiting
+# when /proc/locks lists its request blocked or it sleeps in flock(2)
+# (number 73 on x86-64, the only target), each bounded.
+lk="$t/lkcache"; rm -rf -- "$lk" "$t/lkwrap" "$t/lk.go" "$t/lk.held" "$t/lk.at" "$t/lk.vpids" "$t/lk.wpids"; mkdir -p "$lk/demo" "$t/lkwrap"
 cp -- "$t/cache/demo/plain.txt" "$t/cache/demo/demo.tar.gz" "$lk/demo/"
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$$" >> "$LK_PIDS"\nexec %q "$@"\n' "$(command -v flock)" > "$t/lkwrap/flock"; chmod +x "$t/lkwrap/flock"
+flock_blocked() { # PID: its flock request is seen waiting
+  awk -v p="$1" '$2 == "->" && $3 == "FLOCK" && $6 == p { f = 1 } END { exit !f }' /proc/locks 2> /dev/null && return 0
+  local n; read -r n _ < "/proc/$1/syscall" 2> /dev/null && [ "$n" = 73 ]
+}
+first_blocked() { # PIDFILE: within 60 s, the first PID it records is seen waiting
+  local _ p
+  for _ in $(seq 1200); do
+    p=$(head -n 1 -- "$1" 2> /dev/null); if [ -n "$p" ] && flock_blocked "$p"; then return 0; fi; sleep 0.05
+  done
+  return 1
+}
+until_file() { local _; for _ in $(seq 1200); do [ -e "$1" ] && return 0; sleep 0.05; done; return 1; }
+# While a fetch holds the lock (here a holder of it, exclusive, until a
+# release file appears), the check waits for it, having printed nothing,
+# and then passes.
 if BENCH_CACHE="$lk" bench/fetch.sh demo > "$t/v.log" 2>&1 && [ -e "$lk/.lock.demo" ]; then
-  ( flock -x 9 && : > "$t/lk.held" && for _ in $(seq 6000); do [ -e "$t/lk.go" ] && break; sleep 0.05; done ) 9< "$lk/.lock.demo" &
+  ( flock -x -w 60 9 && : > "$t/lk.held" && for _ in $(seq 6000); do [ -e "$t/lk.go" ] && break; sleep 0.05; done ) 9< "$lk/.lock.demo" &
   lk_h=$!
-  for _ in $(seq 600); do [ -e "$t/lk.held" ] && break; sleep 0.05; done
-  BENCH_CACHE="$lk" timeout 300 bench/fetch.sh --verify-only demo > "$t/lk.log" 2>&1 &
-  lk_v=$!
-  sleep 3
-  lk_w=no; if [ -e "$t/lk.held" ] && kill -0 "$lk_v" 2> /dev/null && [ ! -s "$t/lk.log" ]; then lk_w=yes; fi
-  : > "$t/lk.go"; wait "$lk_h"
-  lk_rc=0; wait "$lk_v" || lk_rc=$?
+  lk_w=no
+  if until_file "$t/lk.held"; then
+    PATH="$t/lkwrap:$PATH" LK_PIDS="$t/lk.vpids" BENCH_CACHE="$lk" timeout 300 bench/fetch.sh --verify-only demo > "$t/lk.log" 2>&1 &
+    lk_v=$!
+    if first_blocked "$t/lk.vpids" && [ ! -s "$t/lk.log" ]; then lk_w=yes; fi
+    : > "$t/lk.go"
+    lk_rc=0; wait "$lk_v" || lk_rc=$?
+  else : > "$t/lk.go"; lk_rc="(the holder took no lock)"; fi
+  wait "$lk_h"
   if [ "$lk_w" = yes ] && [ "$lk_rc" = 0 ] && [ "$(tail -1 "$t/lk.log")" = "fetch.sh: all checksums verified" ]; then
     pass "fetch.sh --verify-only waits for a fetch holding the record's lock, then checks it"
-  else fail "fetch.sh --verify-only beside a held lock: waited $lk_w, exit $lk_rc, $(tail -1 "$t/lk.log")"; fi
+  else fail "fetch.sh --verify-only beside a held lock: waited $lk_w, exit $lk_rc, $(tail -1 "$t/lk.log" 2>&1)"; fi
+  # ... and holds it until its check is done: paused mid-comparison (a
+  # stand-in diff), a fetch is seen waiting for the lock, then both pass.
+  rm -f -- "$t/lk.go" "$t/lk.wpids"; mkdir -p "$t/lkpause"
+  printf '#!/usr/bin/env bash\n: > %q\nfor _ in $(seq 6000); do [ -e %q ] && break; sleep 0.05; done\nexec %q "$@"\n' \
+    "$t/lk.at" "$t/lk.go" "$(command -v diff)" > "$t/lkpause/diff"; chmod +x "$t/lkpause/diff"
+  PATH="$t/lkpause:$PATH" BENCH_CACHE="$lk" timeout 300 bench/fetch.sh --verify-only demo > "$t/lk.log" 2>&1 &
+  lk_v=$!
+  lk_w=no; lk_wrc="(not started)"
+  if until_file "$t/lk.at"; then
+    PATH="$t/lkwrap:$PATH" LK_PIDS="$t/lk.wpids" BENCH_CACHE="$lk" timeout 300 bench/fetch.sh demo > "$t/lk.wlog" 2>&1 &
+    lk_f=$!
+    if first_blocked "$t/lk.wpids" && [ ! -s "$t/lk.wlog" ]; then lk_w=yes; fi
+    : > "$t/lk.go"
+    lk_wrc=0; wait "$lk_f" || lk_wrc=$?
+  else : > "$t/lk.go"; fi
+  lk_rc=0; wait "$lk_v" || lk_rc=$?
+  if [ "$lk_w" = yes ] && [ "$lk_rc" = 0 ] && [ "$lk_wrc" = 0 ] && [ "$(tail -1 "$t/lk.log")" = "fetch.sh: all checksums verified" ]; then
+    pass "fetch.sh --verify-only holds the record's lock through its check: a fetch waits for it"
+  else fail "fetch.sh --verify-only, a fetch during its check: the fetch waited $lk_w, exits $lk_rc and $lk_wrc, $(tail -1 "$t/lk.log" 2>&1)"; fi
+  rm -rf -- "$t/lkpause" "$t/lk.wlog"
 else fail "fetch.sh, the lock fixture's cache: $(tail -1 "$t/v.log")"; fi
 # ... and where the lock file is absent, it checks unlocked (making no
 # lock), and refuses the record if the file appeared meanwhile (a fetch
-# started): a stand-in diff, run on the comparison, makes it first.
+# started): a stand-in diff, run on the comparison, makes it first. The
+# record's ok line is not printed.
 rm -f -- "$lk/.lock.demo"
 if BENCH_CACHE="$lk" bench/fetch.sh --verify-only demo > "$t/v.log" 2>&1 && [ ! -e "$lk/.lock.demo" ]; then
   pass "fetch.sh --verify-only checks a record with no lock file, making none"
@@ -901,10 +957,27 @@ mkdir -p "$t/lkdiff"
 printf '#!/usr/bin/env bash\n: > %q\nexec %q "$@"\n' "$lk/.lock.demo" "$(command -v diff)" > "$t/lkdiff/diff"; chmod +x "$t/lkdiff/diff"
 if PATH="$t/lkdiff:$PATH" BENCH_CACHE="$lk" bench/fetch.sh --verify-only demo > "$t/v.log" 2>&1; then
   fail "fetch.sh --verify-only accepts a record whose lock file appeared while it was checked"
-elif [ "$(tail -1 "$t/v.log")" = "fetch.sh: error: demo: a fetch that may write it started while it was checked (run again)" ]; then
-  pass "fetch.sh --verify-only refuses a record whose lock file appeared while it was checked"
-else fail "fetch.sh --verify-only, a lock file appearing: wrong diagnostic: $(tail -1 "$t/v.log")"; fi
-rm -rf -- "$lk" "$t/lkdiff" "$t/lk.go" "$t/lk.held" "$t/lk.log"
+elif [ "$(tail -1 "$t/v.log")" = "fetch.sh: error: demo: a fetch that may write it started while it was checked (run again)" ] \
+     && ! grep -q "^  ok: " "$t/v.log"; then
+  pass "fetch.sh --verify-only refuses a record whose lock file appeared while it was checked, printing no ok line"
+else fail "fetch.sh --verify-only, a lock file appearing: wrong output: $(tr '\n' '|' < "$t/v.log")"; fi
+# A lock path holding no regular file is refused, in both modes, without
+# waiting: a FIFO (whose opening would wait for a writer), and (with
+# --verify-only) a dangling symbolic link.
+for lkk in fifo dangling; do
+  rm -f -- "$lk/.lock.demo"
+  if [ "$lkk" = fifo ]; then mkfifo -- "$lk/.lock.demo"; lkm="--verify-only fetch"; else ln -s -- "$lk/none" "$lk/.lock.demo"; lkm=--verify-only; fi
+  for vo in $lkm; do
+    [ "$vo" = fetch ] && vo=
+    if BENCH_CACHE="$lk" timeout 60 bench/fetch.sh $vo demo > "$t/v.log" 2>&1; then
+      fail "fetch.sh ${vo:-(fetch)} accepts a lock path that is a $lkk"
+    elif [ "$(tail -1 "$t/v.log")" = "fetch.sh: error: demo: the lock file $lk/.lock.demo is not a regular file" ]; then
+      pass "fetch.sh ${vo:-(fetch)} refuses a lock path that is a $lkk"
+    else fail "fetch.sh ${vo:-(fetch)}, a $lkk lock path: wrong diagnostic: $(tail -1 "$t/v.log")"; fi
+  done
+done
+rm -f -- "$lk/.lock.demo"
+rm -rf -- "$lk" "$t/lkdiff" "$t/lkwrap" "$t/lk.go" "$t/lk.held" "$t/lk.at" "$t/lk.log" "$t/lk.vpids" "$t/lk.wpids"
 if BENCH_CACHE="$t/nocache" bench/fetch.sh --verify-only demo > "$t/v.log" 2>&1 || [ -e "$t/nocache" ]; then
   fail "fetch.sh --verify-only must refuse a missing cache without making it"
 elif grep -q "no cache at" "$t/v.log"; then pass "fetch.sh --verify-only refuses a missing cache, and does not make it"
@@ -945,8 +1018,9 @@ mkdir -p "$t/lockwrap"
 printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$$" >> "$FLOCK_PIDS"\nexec %q "$@"\n' "$(command -v flock)" > "$t/lockwrap/flock"
 printf '#!/usr/bin/env bash\nif [ "${1:-}" = -T ]; then : > "$MV_AT"; while [ ! -e "$MV_GO" ]; do sleep 0.05; done; fi\nexec %q "$@"\n' "$(command -v mv)" > "$t/lockwrap/mv"
 # (find pauses only once the publication has gone on: the --verify-only
-# run before it scans too.)
-printf '#!/usr/bin/env bash\nif [ -e "$MV_GO" ]; then : > "$FIND_AT"; while [ ! -e "$FIND_GO" ]; do sleep 0.05; done; fi\nexec %q "$@"\n' "$(command -v find)" > "$t/lockwrap/find"
+# run before it scans too; and only at the scan for unlisted files, the
+# find given -mindepth, not at the scratch's removal before it.)
+printf '#!/usr/bin/env bash\nif [ -e "$MV_GO" ] && [[ " $* " == *" -mindepth "* ]]; then : > "$FIND_AT"; while [ ! -e "$FIND_GO" ]; do sleep 0.05; done; fi\nexec %q "$@"\n' "$(command -v find)" > "$t/lockwrap/find"
 chmod +x "$t/lockwrap/flock" "$t/lockwrap/mv" "$t/lockwrap/find"
 PATH="$t/lockwrap:$t/nonet:$PATH" FLOCK_PIDS="$t/flock.pids" MV_AT="$t/mv-at" MV_GO="$t/mv-go" \
 FIND_AT="$t/find-at" FIND_GO="$t/find-go" \
