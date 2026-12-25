@@ -208,6 +208,7 @@ import VerifiedCC.Backend.X64.EmitLayout
 import VerifiedCC.Backend.X64.Lines
 import VerifiedCC.Backend.X64
 import VerifiedCC.Compile.Pipeline
+import VerifiedCC.Compile.X64
 import VerifiedCC.Compile.PosTests
 import VerifiedCC.Compile.LinesTests
 import VerifiedCC.Compile.CodeModelTests
@@ -611,6 +612,7 @@ import VerifiedCC.Bridge.LiveOwner
 import VerifiedCC.Proof.Lower.Final
 import VerifiedCC.Proof.Common.CompatSig
 import VerifiedCC.Proof.Iface.Lower
+import VerifiedCC.Proof.Iface.Select
 import VerifiedCC.Proof.Iface.Mx
 import VerifiedCC.Proof.Iface.MxAt
 import VerifiedCC.Proof.Iface.MxAtTests
