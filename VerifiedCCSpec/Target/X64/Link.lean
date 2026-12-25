@@ -296,9 +296,9 @@ reads the table (`Linked.vols`): since abi-match PR C2c the target's
 accesses are related to the source's volatile events by `Abi.AccsMatch`
 alone, whose static volatile ranges (`Open.volRangesOf`) decide only
 what an unmatched access does, so a dropped entry changes no step
-(docs/TARGET-SEMANTICS.md, *The table*). `AccsMatch` has no case for
-`C.Event.volRMW`; the intake refuses every atomic operation
-(`slice.atomic`). -/
+(docs/TARGET-SEMANTICS.md, *The table*). `AccsMatch` matches
+`C.Event.volRMW` too (`AccsMatch.rmw`); the intake refuses every atomic
+operation (`slice.atomic`). -/
 def ownVols (c : Component) : List (Label × VolAcc) :=
   c.vols.filter fun e => c.instrLabels.contains e.1 && !c.defs.any (·.name == e.1)
 

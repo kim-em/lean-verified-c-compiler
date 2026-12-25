@@ -102,6 +102,13 @@ theorem stmtPT_volEntry {body : FunctionBody} (h : StmtPT L u B body.body) (hv :
     · cases hp'
   · exact h
 
+/-- **`StmtPT` of the statement a definition runs** (the one `Step`'s
+`goto` rules seek in), for a definition with no volatile parameter: its
+body. -/
+theorem stmtPT_entry {body : FunctionBody} (h : StmtPT L u B body.body) (hv : hasVolParam body = false) :
+    StmtPT L u B (if hasVolParam body then volEntry body else body.body) := by
+  rw [hv]; exact h
+
 /-! ### Paths to a jump's target -/
 
 /-- The frames of a path into a statement, and its target, have `SrcPT`. -/
@@ -509,11 +516,15 @@ theorem statePT_step {fl vo : Bool} {E log s l s'} (h : C.Step L E log s l s') (
   case vlaExitS => exact ⟨hs.1, hs.2.1, hs.2.2⟩
   case gotoLeave =>
     obtain ⟨sym, hdef⟩ := hi.2.1.defn
-    have hp := seek_ppt _ (hB _ _ _ _ hdef) ‹seek _ _ = _›
+    -- No volatile parameter (`AutoNoVol`, `def_noVolParam`), as the calls' entries above;
+    -- generalised by c-2a-iii-2d.
+    have hp := seek_ppt _ (stmtPT_entry (hB _ _ _ _ hdef) (Progress.def_noVolParam hAN hdef)) ‹seek _ _ = _›
     exact ⟨stmtPT_goto, (keptPart_eq_kpt ‹keptPart _ _ _ _ = _› hp hs.2.1.base).1, hs.2.2⟩
   case gotoS =>
     obtain ⟨sym, hdef⟩ := hi.2.1.defn
-    have hp := seek_ppt _ (hB _ _ _ _ hdef) ‹seek _ _ = _›
+    -- No volatile parameter (`AutoNoVol`, `def_noVolParam`), as the calls' entries above;
+    -- generalised by c-2a-iii-2d.
+    have hp := seek_ppt _ (stmtPT_entry (hB _ _ _ _ hdef) (Progress.def_noVolParam hAN hdef)) ‹seek _ _ = _›
     have := keptPart_eq_kpt ‹keptPart _ _ _ _ = _› hp hs.2.1.base
     have hen := ‹Enter _ _ _ _ _ _ _ _›
     simp only [StatePT, enter_unit hen, enter_body hen]
@@ -566,7 +577,7 @@ theorem statePT_step {fl vo : Bool} {E log s l s'} (h : C.Step L E log s l s') (
     exact ⟨pt_plugRet hp (fun _ => rpt_val) hs.1, hs.2.1, hs.2.2.1.addBase, hs.2.2.2⟩
   case call => exact pt_call ‹CallStep _ _ _ _ _ _ _ _ _ _ _› hB hAN hi hs.1 hs.2.1 hs.2.2.1 hs.2.2.2
   case vol hp hv => exact ⟨pt_plug hp (fun _ => pt_volStep hv) hs.1, hs.2.1, hs.2.2.1, framePT_recordEv hs.2.2.2 _⟩
-  case atomic hp _ ha _ => exact ⟨pt_plugRet hp (fun _ => pt_atomicStep ha) hs.1, hs.2⟩
+  case atomic hp _ ha _ _ => exact ⟨pt_plugRet hp (fun _ => pt_atomicStep ha) hs.1, hs.2⟩
   case atomicVol hp hv _ =>
     exact ⟨pt_plugRet hp (fun _ => pt_atomicVolStep hv) hs.1, hs.2.1, hs.2.2.1, framePT_recordEv hs.2.2.2 _⟩
   case volRMW hp hv _ _ =>

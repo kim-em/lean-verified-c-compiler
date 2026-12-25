@@ -55,7 +55,7 @@ theorem lc_retOut_records {us : List Unit} {E : C.EnvSpec} {v : C.Val} {k : Cont
     (h : Step us E log (.ret v k a stk m) (some (.retOut x s)) (.wait stk' m')) :
     m'.handoffViews = m'.sharedView :: m.handoffViews.tail := by
   cases h with
-  | retOut _ hta hcl hrs _ => (simp [Mem.recordRet, hv_revealShared hrs, hv_exposeClosure hcl, Cfg.SemTestsHandoff.hv_toAbiRet hta]) <;> rfl
+  | retOut _ hta hcl hrs _ => (simp [Mem.recordRet, hv_revealShared hrs, hv_exposeClosure hcl, Cfg.SemTestsHandoff.hv_retPrep hta]) <;> rfl
 
 /-- **With the bytes as the return left them, a call in is allowed.** -/
 theorem lc_top_unchanged_ok : ContractOK keepE log memR [] (.callIn 64 [] [] 0 0) :=

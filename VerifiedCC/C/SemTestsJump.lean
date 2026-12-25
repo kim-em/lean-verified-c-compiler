@@ -50,7 +50,7 @@ open VerifiedCC.C.SemTests VerifiedCC.C.SemTestsR1
 
 variable (log : List Event)
 
-/-- `x = 1;`, a statement of the tests (its contents do not matter). -/
+/-- `1;`, a placeholder statement of the tests (its contents do not matter). -/
 def sx : Stmt := .expr (ex (.intConst 1))
 
 /-- `--n > 0`, the condition of the loop (its contents do not matter). -/
@@ -224,7 +224,7 @@ theorem goto_in_enters (E : EnvSpec) (stk : List Frame) (m : Mem) (s' : State)
     s' = .wrong ∨ ∃ a' m' k', Enter LU actF m [.block ["y"], .seq [.goto "B"]]
       (.seq [.goto "L"] (.endBlock [0] (.endBlock [] .stop))) a' m' k' ∧
       s' = .stmt (.label "L" sx) k' a' stk m' := by
-  have hs : seek (.label "L") actF.body.body =
+  have hs : seek (.label "L") (if hasVolParam actF.body then volEntry actF.body else actF.body.body) =
       some ([.block ["x"], .seq [.goto "L"], .block ["y"], .seq [.goto "B"]], .label "L" sx) := rfl
   cases h with
   | gotoLeave h₁ h₂ h₃ =>
@@ -362,7 +362,7 @@ theorem switch_placed_defined (E : EnvSpec) (fp : Footprint) (k : Cont) (stk : L
   case stmtExprS => cases plug_val ‹Plug _ _ _ _›
   case stmtExprUB => cases plug_val ‹Plug _ _ _ _›
   case atomicUB => cases plug_val ‹Plug _ _ _ _›; exact absurd ‹AtomicRedex _ _ _› id
-  case atomicVolUB => cases plug_val ‹Plug _ _ _ _›; exact absurd ‹AtomicRedex _ _ _› id
+  case atomicVolUB | atomicHitUB => cases plug_val ‹Plug _ _ _ _›; exact absurd ‹AtomicRedex _ _ _› id
   case atomicUBSome => cases plug_val ‹Plug _ _ _ _›; cases ‹AtomicUBSome _ _ _›
   case exprAggUB => cases plug_val ‹Plug _ _ _ _›
   case condUB hc' _ => rcases hc' with ⟨_, _, h⟩ | ⟨_, _, h⟩ | ⟨_, _, h⟩ | ⟨_, _, _, _, h⟩ <;> cases h

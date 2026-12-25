@@ -562,7 +562,7 @@ theorem asm_bits_out_stuck (log : List Event) (k : Cont) (a : Act) (stk : List F
   | asmUB _ hrs hok => exact hbad hrs hok
   | atomic _ hp _ ha => cases hp; cases ha
   | atomicVol _ hp hv => cases hp; cases hv
-  | atomicUB hp har | atomicVolUB hp har => cases hp; cases har
+  | atomicUB hp har | atomicVolUB hp har | atomicHitUB hp har => cases hp; cases har
   | atomicUBSome hp hu => cases hp; cases hu
 
 /-- **An output whose object is dead** (C11 6.2.4p2, 6.3.2.1p1) is
@@ -1001,6 +1001,7 @@ theorem asm_overlap_stuck (E : EnvSpec) (log : List Event) (k : Cont) (a : Act) 
   | atomicVol _ hp hv => cases hp; cases hv
   | atomicUB hp har => cases hp; cases har
   | atomicVolUB hp har => cases hp; cases har
+  | atomicHitUB hp har => cases hp; cases har
   | atomicUBSome hp hu => cases hp; cases hu
   | exprStep _ hp hr => obtain ⟨_, hp⟩ := hp.plug; cases hp; cases hr
   | exprUB hp hr => cases hp; cases hr
@@ -1071,6 +1072,7 @@ theorem asm_overlap_indet_not_ub (E : EnvSpec) (log : List Event) (k : Cont) (a 
   | allocaUB _ hp _ _ _ => cases hp
   | atomicUB hp har => cases hp; cases har
   | atomicVolUB hp har => cases hp; cases har
+  | atomicHitUB hp har => cases hp; cases har
   | atomicUBSome hp hu => cases hp; cases hu
   | exprUB hp hr => cases hp; cases hr
   | exprUBSome hp hr => cases hp; cases hr <;> (try cases ‹BFRedex _ _ _›) <;> simp [RedInSlice, NullptrRedex, accessed, bfAccessed, vaAccessed] at *
@@ -1670,6 +1672,7 @@ theorem asm_unplaced_operand_not_ub (log : List Event) (k : Cont) (a : Act) :
   | allocaUB _ hp _ _ _ => cases hp
   | atomicUB hp har => cases hp; cases har
   | atomicVolUB hp har => cases hp; cases har
+  | atomicHitUB hp har => cases hp; cases har
   | atomicUBSome hp hu => cases hp; cases hu
   | exprUB hp hr => cases hp; cases hr
   | exprUBSome hp hr => cases hp; cases hr <;> (try cases ‹BFRedex _ _ _›) <;> simp [RedInSlice, NullptrRedex, accessed, bfAccessed, vaAccessed] at *
@@ -1989,6 +1992,7 @@ theorem asm_volatile_out_stuck (log : List Event) (k : Cont) (a : Act) (stk : Li
   | atomicVol _ hp hv => cases hp; cases hv
   | atomicUB hp har => cases hp; cases har
   | atomicVolUB hp har => cases hp; cases har
+  | atomicHitUB hp har => cases hp; cases har
   | atomicUBSome hp hu => cases hp; cases hu
   | exprStep _ hp hr => obtain ⟨_, hp⟩ := hp.plug; cases hp; cases hr
   | exprUB hp hr => cases hp; cases hr

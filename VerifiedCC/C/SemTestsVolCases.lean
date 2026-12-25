@@ -796,6 +796,7 @@ theorem asm_vol_out_entry_not_ub (log : List Event) (k : Cont) (a : Act) :
   | callPreUB hp | callPreCompUB hp => cases hp
   | atomicUB hp har => cases hp; cases har
   | atomicVolUB hp har => cases hp; cases har
+  | atomicHitUB hp har => cases hp; cases har
   | atomicUBSome hp hu => cases hp; cases hu
   | call _ hc => cases hc <;> (have hp := ‹Plug _ _ _ _›; cases hp)
   | volUB hp hr => cases hp; cases hr
@@ -863,6 +864,7 @@ theorem asm_vol_overlap_not_ub (log : List Event) (k : Cont) (a : Act) (stk : Li
   | callPreUB hp | callPreCompUB hp => cases hp
   | atomicUB hp har => cases hp; cases har
   | atomicVolUB hp har => cases hp; cases har
+  | atomicHitUB hp har => cases hp; cases har
   | atomicUBSome hp hu => cases hp; cases hu
   | call _ hc => cases hc <;> (have hp := ‹Plug _ _ _ _›; cases hp)
   | volUB hp hr => cases hp; cases hr
@@ -947,6 +949,7 @@ theorem asm_place_overlap_not_ub (log : List Event) (k : Cont) (a : Act) (stk : 
   | callPreUB hp | callPreCompUB hp => cases hp
   | atomicUB hp har => cases hp; cases har
   | atomicVolUB hp har => cases hp; cases har
+  | atomicHitUB hp har => cases hp; cases har
   | atomicUBSome hp hu => cases hp; cases hu
   | call _ hc => cases hc <;> (have hp := ‹Plug _ _ _ _›; cases hp)
   | volUB hp hr => cases hp; cases hr
@@ -1074,6 +1077,7 @@ theorem asm_vol_overlap_placed_not_ub (log : List Event) (k : Cont) (a : Act) (s
   | callPreUB hp | callPreCompUB hp => cases hp
   | atomicUB hp har => cases hp; cases har
   | atomicVolUB hp har => cases hp; cases har
+  | atomicHitUB hp har => cases hp; cases har
   | atomicUBSome hp hu => cases hp; cases hu
   | call _ hc => cases hc <;> (have hp := ‹Plug _ _ _ _›; cases hp)
   | volUB hp hr => cases hp; cases hr
@@ -1123,6 +1127,7 @@ theorem asm_vol_mixed_not_ub (log : List Event) (k : Cont) (a : Act) (stk : List
   | callPreUB hp | callPreCompUB hp => cases hp
   | atomicUB hp har => cases hp; cases har
   | atomicVolUB hp har => cases hp; cases har
+  | atomicHitUB hp har => cases hp; cases har
   | atomicUBSome hp hu => cases hp; cases hu
   | call _ hc => cases hc <;> (have hp := ‹Plug _ _ _ _›; cases hp)
   | volUB hp hr => cases hp; cases hr
