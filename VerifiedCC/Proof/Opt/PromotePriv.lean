@@ -754,6 +754,26 @@ theorem toAbiRet_ok {m m' : Mem} {t : Option Sty} {v : Val} {a : Option AbiVal} 
   | val ht => exact toAbi_ok ht h hv
   | _ => exact h
 
+/-- The exposure of a result returned in memory (`Cfg.RetExpose`): it runs
+the bytes of a live object in range through `Mem.ExposeFrags`, none of
+which refers to `b`. -/
+theorem retExpose_ok {rb : Option Nat} {m m' : Mem} {v : Val} {b : BlockId} (hE : Cfg.RetExpose rb m v m')
+    (h : MemOK m b) : MemOK m' b := by
+  cases hE with
+  | plain => exact h
+  | missing => exact h
+  | @expose n _ pp b' off sub blk _ _ hb _ ho hn hf =>
+    refine (exposeFrags_same hf fun x hx => ?_).memOK h
+    simp only [Mem.getBytes, List.mem_map, List.mem_range] at hx
+    obtain ⟨i, hi, rfl⟩ := hx
+    exact h.bytes b' blk (off + i) hb ho (by omega)
+
+/-- **The preparation of a return to the environment** (`Cfg.RetPrep`). -/
+theorem retPrep_ok {rb : Option Nat} {m m' : Mem} {t : Option Sty} {v : Val} {a : Option AbiVal} {b : BlockId}
+    (hT : Cfg.RetPrep rb t m v m' a) (h : MemOK m b) (hv : ¬ ValRef b v) : MemOK m' b := by
+  obtain ⟨m₀, he, ht⟩ := hT
+  exact toAbiRet_ok ht (retExpose_ok he h) hv
+
 theorem ofAbi_ok {m m' : Mem} {t : AbiTy} {a : AbiVal} {v : Val} {b : BlockId} (hO : Cfg.OfAbi m t a m' v)
     (h : MemOK m b) : MemOK m' b ∧ ¬ ValRef b v := by
   cases hO with

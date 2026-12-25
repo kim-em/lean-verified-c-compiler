@@ -501,7 +501,7 @@ theorem priv_step {K : Func → SlotId → Prop} (hK : ∀ f s, K f s → s ∈ 
   | @retOut r first a stk m v m₁ x m₃ m₄ sn _ hr hta hec hrs _ =>
     obtain ⟨hm, hA, hF⟩ := priv_run.mp h
     have hv := retVal_unref hK hS hb hA (fun s hs hc' => code_term hc hc' hs) hr
-    have h1 := freeAll_ok (a.retFrees first) (toAbiRet_ok hta hm hv)
+    have h1 := freeAll_ok (a.retFrees first) (retPrep_ok hta hm hv)
     have h2 := (exposeClosure_same hec h1 (by simpa using hv)).memOK h1
     have h3 := (revealShared_same hrs).memOK h2
     exact priv_wait.mpr ⟨MemOK.of_blocks (m := m₄) (m' := m₄.recordRet) rfl h3, frames_recordEv _ hF⟩
@@ -595,7 +595,7 @@ theorem step_next {log : List Event} {s s' : Cfg.State} {l : Option Event} (hs :
   | branch => exact .inr (Nat.le_refl _)
   | retInternal => exact .inr (OwnK.freeAll _ _).next
   | retOut _ _ hta hec hrs =>
-    exact .inr (((OwnK.toAbiRet hta).trans (OwnK.freeAll _ _)).trans
+    exact .inr (((OwnK.retPrep hta).trans (OwnK.freeAll _ _)).trans
       (OwnK.ofGrow ((Bridge.exposeClosure_grow hec).trans (Bridge.revealShared_grow hrs)))).next
   | extRet hops hor => exact .inr ((OwnK.envOps hops).trans (OwnK.ofAbiRet hor)).next
   | callIn _ _ hops hoa hbp _ =>
