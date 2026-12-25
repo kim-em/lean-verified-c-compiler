@@ -230,15 +230,33 @@ theorem reach_compoundStmt (hIK : IKeep I K) {lhs rhs : Ast.Expr} {o : ArithOp} 
   Only.reachSame hIK only_exprS rfl rfl hI fun hI₀ =>
     reach_compound hIK ha notAsm_discard hK hI₀ fun _ hI₁ => Only.reachSame hIK only_discardV rfl rfl hI₁ h
 
-/-- **The end of a pass through a `for` body with a step**: the step's
-evaluation (`hs`, a `Reach` to its value, under `I`), its value
-discarded, and the loop tested again. -/
+/-- **The end of a pass through a `for` body with a step**: the step to
+the evaluation of the `for` step expression (`hs`, from its first state).
+`reach_nullForStepR` composes the evaluation to its value, the value
+discarded and the loop tested again. -/
 theorem reach_nullForStep (hIK : IKeep I K) {c : Option Ast.Expr} {e : Ast.Expr} {body : Stmt} {i : ForInit}
     {k a stk m} (hI : I (.stmt .null (.loopFor c (some e) body i k) a stk m, log))
     (hs : I (.expr (.src e) (.forStep c (some e) body i) k a stk m, log) →
       Reach (openLTS L E) I W Q (.expr (.src e) (.forStep c (some e) body i) k a stk m, log)) :
     Reach (openLTS L E) I W Q (.stmt .null (.loopFor c (some e) body i k) a stk m, log) :=
   Only.reachSame hIK ⟨.nullForStep, by intro l s hs; cases hs <;> simp_all⟩ rfl rfl hI hs
+
+/-- **The end of a pass through a `for` body with a step**, composed
+(`exec_nullForStep`): the step's evaluation (`hs`, a derivation to the
+states `R`), each of which is a value of the step, with `I`, from which,
+the value discarded, the loop is tested again (`hR`). The evaluation may
+make events. -/
+theorem reach_nullForStepR (hIK : IKeep I K) {c : Option Ast.Expr} {e : Ast.Expr} {body : Stmt} {i : ForInit}
+    {k a stk m} {R : State × List Event → Prop} (hI : I (.stmt .null (.loopFor c (some e) body i k) a stk m, log))
+    (hs : I (.expr (.src e) (.forStep c (some e) body i) k a stk m, log) →
+      Reach (openLTS L E) I W R (.expr (.src e) (.forStep c (some e) body i) k a stk m, log))
+    (hR : ∀ q, R q → ∃ v fp m' log', q = (.expr (.val v fp) (.forStep c (some e) body i) k a stk m', log') ∧ I q ∧
+      (I (.stmt (.for c (some e) body i) k a stk m', log') →
+        Reach (openLTS L E) I W Q (.stmt (.for c (some e) body i) k a stk m', log'))) :
+    Reach (openLTS L E) I W Q (.stmt .null (.loopFor c (some e) body i k) a stk m, log) :=
+  reach_nullForStep hIK hI fun hI₀ => (hs hI₀).bind fun q hq => by
+    obtain ⟨v, fp, m', log', rfl, hIq, hk⟩ := hR q hq
+    exact Only.reachSame hIK only_forStepV rfl rfl hIq hk
 
 /-- **A `for` step that is an increment or decrement** (`i++`), into a block not protected. -/
 theorem reach_nullForIncDec (hIK : IKeep I K) {c : Option Ast.Expr} {lhs : Ast.Expr} {pre inc fe : Bool}

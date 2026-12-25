@@ -46,7 +46,6 @@ theorem gcdReach {L : Linked} {E : EnvSpec} {u : Nat} (hT : L.target = Target.x8
       rw [he]; simp [entrySlots, svOf, hn.1, hn.2]
     rw [e] at h; exact h
   c_vcg
-  c_vcg
   c_loop (fun (a : Nat × Nat) A M => SameFn (gAct u m.next) A ∧ Fr L m A (gS m.next a.1 a.2) M ∧
     a.1 < 2 ^ 64 ∧ a.2 < 2 ^ 64 ∧ Nat.gcd a.1 a.2 = Nat.gcd x y) (fun a => a.2) (x, y)
   case start => exact ⟨SameFn.refl _, hF, hx, hy, rfl⟩

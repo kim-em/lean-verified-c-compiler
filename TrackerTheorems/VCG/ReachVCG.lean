@@ -16,7 +16,9 @@ memory `m₀` (`Fr.slot_ge`), so they are not protected when every
 protected block is below `m₀.next` (`hK`, which `c_side` finds by
 assumption, as it does `hIK` and the continuation's `hI`): `Fr.notK`.
 
-* `reach_vcg_init`, `reach_vcg_loop`.
+* `reach_vcg_init`, `reach_vcg_assign`, `reach_vcg_initNone`, `reach_vcg_block`,
+  `reach_vcg_end`, `reach_vcg_endNil`; `reach_vcg_loop` and, for passes with
+  events, `reach_vcg_loopT`.
 * The tags: `Reach` is a continuation (`@[c_cont]`), the rules are
   `@[c_stmt]`, the loop heads `@[c_enter_rule]`, the cut `@[c_loop_rule]`.
 -/
@@ -80,6 +82,20 @@ theorem reach_vcg_loop {α : Type} {s : Stmt} (Inv : α → Act → Mem → Prop
   | ind n ih =>
     exact h a A M hInv hI fun a' A' M' hInv' hlt hI' => ih (μ a') (hn ▸ hlt) a' A' M' hInv' hI' rfl
 
+/-- **A loop cut at the statement `s`, passes with events**: as
+`reach_vcg_loop`, the invariant `Inv` also of the trace, which each pass
+may extend. -/
+theorem reach_vcg_loopT {α : Type} {s : Stmt} (Inv : α → Act → Mem → List Event → Prop) (μ : α → Nat)
+    (h : ∀ a A M lg, Inv a A M lg → I (.stmt s k A stk M, lg) →
+      (∀ a' A' M' lg', Inv a' A' M' lg' → μ a' < μ a → I (.stmt s k A' stk M', lg') →
+        Reach (openLTS L E) I W Q (.stmt s k A' stk M', lg')) →
+      Reach (openLTS L E) I W Q (.stmt s k A stk M, lg))
+    (a : α) (A : Act) (M : Mem) (hInv : Inv a A M log) (hI : I (.stmt s k A stk M, log) := by assumption) :
+    Reach (openLTS L E) I W Q (.stmt s k A stk M, log) := by
+  induction hn : μ a using Nat.strongRecOn generalizing a A M log with
+  | ind n ih =>
+    exact h a A M log hInv hI fun a' A' M' lg' hInv' hlt hI' => ih (μ a') (hn ▸ hlt) a' A' M' hInv' hI' rfl
+
 /-- **`x = e;`** for an integer slot `x` (`vcg_assign`). -/
 theorem reach_vcg_assign (hIK : IKeep I K) (hF : Fr L m₀ A S M) (hK : ∀ b, K b → b < m₀.next) {x : String}
     {s : Slot} (hl : look S x = some s) {n : Nat} {sg : Bool} {al : Nat} (hlay : s.lay = .int n sg al) {t : QualType}
@@ -137,7 +153,7 @@ attribute [c_cont] TrackerTheorems.Run.Reach
 
 attribute [c_enter_rule] reach_while reach_for reach_forNone
 
-attribute [c_loop_rule] reach_vcg_loop
+attribute [c_loop_rule] reach_vcg_loop reach_vcg_loopT
 
 attribute [c_stmt] reach_nullSeq reach_nullSeqEnd reach_vcg_endNil reach_vcg_end reach_nullWhile reach_nullFor
   reach_block_nil reach_vcg_block reach_vcg_initNone reach_vcg_init reach_vcg_assign reach_ite reach_ret reach_label

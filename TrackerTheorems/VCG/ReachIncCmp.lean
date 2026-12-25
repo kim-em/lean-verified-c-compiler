@@ -89,12 +89,12 @@ theorem reach_whileInc (hIK : IKeep I K) {a : Act} {m : Mem} {lhs : Ast.Expr} {i
   · have ho := only_whileV (L := L) (E := E) (log := log) (x := cmpRes o (incVal L.target pre kl x r) c) (fp := fp)
       (c := .mk (.cmp o kc (.mk (.incDec pre inc lhs k ct fe) tyI catI locI) (.mk (.intConst c) tyC catC locC) fe')
         ty cat loc) (body := body) (k := kc') (a := a) (stk := stk) (m := storeMem m b n (convInt L.target kl r))
-    rw [if_neg (fun h => h hx)] at ho
+    rw [ite_eq_right (fun h => h hx)] at ho
     exact Only.reachSame hIK ho rfl rfl hI₁ (hf hx)
   · have ho := only_whileV (L := L) (E := E) (log := log) (x := cmpRes o (incVal L.target pre kl x r) c) (fp := fp)
       (c := .mk (.cmp o kc (.mk (.incDec pre inc lhs k ct fe) tyI catI locI) (.mk (.intConst c) tyC catC locC) fe')
         ty cat loc) (body := body) (k := kc') (a := a) (stk := stk) (m := storeMem m b n (convInt L.target kl r))
-    rw [if_pos hx] at ho
+    rw [ite_eq_left hx] at ho
     exact Only.reachSame hIK ho rfl rfl hI₁ (ht hx)
 
 end

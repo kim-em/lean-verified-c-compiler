@@ -37,13 +37,13 @@ variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : 
 /-- **A partly evaluated condition** runs to its value (`exec_CE`), in an
 observed memory. -/
 theorem reach_CE (hIK : IKeep I K) {e : Ast.Expr} {c : ExprCont} {k : Cont} {a : Act} {stk : List Frame}
-    {m : Mem} (hc : NotAsm c) (hv : (condVal ⟨L, a⟩ m e).isSome) {s₀ : State} (hm₀ : memOf s₀ = some m)
-    (hI : I (s₀, log))
+    {m : Mem} (hc : NotAsm c) (hv : (condVal ⟨L, a⟩ m e).isSome) {r : RExpr} {m' : Mem} (ho : Observed m m')
+    (h : CE ⟨L, a⟩ m' e r) (hI : I (.expr r c k a stk m', log))
     (hk : ∀ s, CondOut L a m e c k stk s → I (s, log) → Reach (openLTS L E) I W Q (s, log)) :
-    ∀ r m', Observed m m' → CE ⟨L, a⟩ m' e r → Reach (openLTS L E) I W Q (.expr r c k a stk m', log) := by
-  intro r m' ho h
-  refine reach_exprInv hIK hm₀ (fun r m' => Observed m m' ∧ CE ⟨L, a⟩ m' e r) Wc ?_ ?_ ?_ hI ?_ r m' ⟨ho, h⟩
-  · rintro r m' ⟨ho, -⟩; exact Observed.kept ho
+    Reach (openLTS L E) I W Q (.expr r c k a stk m', log) := by
+  refine reach_exprInv hIK (s₀ := .expr r c k a stk m') rfl (fun r m' => Observed m m' ∧ CE ⟨L, a⟩ m' e r) Wc
+    ?_ ?_ ?_ hI ?_ r m' ⟨ho, h⟩
+  · rintro r m'' ⟨ho', -⟩; exact Kept.of_blocks ((Observed.blocks ho').trans (Observed.blocks ho).symm)
   · rintro r m' ⟨-, h⟩ hd; exact step_CE_exists h hd
   · rintro r m' ⟨ho, h⟩ hd l s hs
     obtain ⟨hl, r', m'', rfl, ho', h', hw⟩ := step_CE h hd hc hs
@@ -57,7 +57,7 @@ theorem reach_cond (hIK : IKeep I K) {e : Ast.Expr} {c : ExprCont} {k : Cont} {a
     {m : Mem} (hc : NotAsm c) (hv : (condVal ⟨L, a⟩ m e).isSome) (hI : I (.expr (.src e) c k a stk m, log))
     (hk : ∀ s, CondOut L a m e c k stk s → I (s, log) → Reach (openLTS L E) I W Q (s, log)) :
     Reach (openLTS L E) I W Q (.expr (.src e) c k a stk m, log) :=
-  reach_CE hIK hc hv rfl hI hk _ m (.refl m) (.src hv)
+  reach_CE hIK hc hv (.refl m) (.src hv) hI hk
 
 /-- **A condition's test**: from a state whose only successor evaluates
 `e` in the same memory, to the value's only successor, `s₁ m'` or

@@ -146,6 +146,17 @@ theorem reach_initNone (hIK : IKeep I K) {x : String} {k a stk m} {b : BlockId} 
     have hr : ResetOf m b n _ := .inr ⟨_, hblk, hal, hsz, rfl⟩
     exact h _ hr (hIK.of_kept rfl hI rfl (Kept.resetOf hr hK))
 
+/-- **A declaration with no initialiser**, as a postcondition
+(`exec_initNone_post`): every execution reaches the object's bytes kept or
+reset, with `I` there. -/
+theorem reach_initNone_post (hIK : IKeep I K) {x : String} {k a stk m} {b : BlockId} {lv : LocalVar} {n : Nat}
+    (hb : a.locals x = some b) (hlv : a.localVar x = some lv) (hcomp : holdsComp lv.type.ty = false)
+    (hn : objSize L.target (L.comps a.unit) (L.enums a.unit) lv.type.ty = some n) (hK : ¬ K b)
+    (hI : I (.stmt (.init x #[]) k a stk m, log)) :
+    Reach (openLTS L E) I W (fun q => ∃ m', ResetOf m b n m' ∧ q = (.stmt .null k a stk m', log) ∧ I q)
+      (.stmt (.init x #[]) k a stk m, log) :=
+  reach_initNone hIK hb hlv hcomp hn hK hI fun m' hr hI' => .done ⟨m', hr, rfl, hI'⟩
+
 /-- **`if (c) t else e`** of a pure condition (`exec_ite`). -/
 theorem reach_ite (hIK : IKeep I K) {c : Ast.Expr} {t e : Stmt} {k a stk m} {x : Int}
     (hv : pureVal ⟨L, a⟩ m c = some x) (hI : I (.stmt (.ite c t e) k a stk m, log))
