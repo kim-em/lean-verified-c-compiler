@@ -116,7 +116,7 @@ theorem slotAt_mem {M : Mem} {b : BlockId} (h : CellAt M b 48 16) {off : Nat} (h
     (hoff : off + 4 ≤ 48) : SlotAt M b off 4 4 := by
   obtain ⟨blk, hb, h0, hal, hkd, hsz, hdv, -, hvol, hcf⟩ := h
   exact ⟨blk, hb, ⟨by decide, hal, by simp [Block.isObject, hkd], by omega,
-    Nat.dvd_trans (by decide) hdv, h4, by decide, hvol⟩,
+    .inl (Nat.dvd_trans (by decide) hdv), h4, by decide, hvol⟩,
     writableBytes_of_blockConstFree (by simp [Block.isWritable, hkd]) hcf _ _⟩
 
 section
@@ -153,7 +153,7 @@ theorem exec_initRecs {k : Cont} {stk : List Frame} {M : Mem} (hc : CellAt M b 4
   exact exec_initZeroAgg (lv := mLV "recs") (off := 0) (sty := tU) (kk := 4) (sg := false) (al := 4) (mA_recs u b)
     (mA_localVar u b (.inl rfl)) rfl rfl rfl (by rw [hcs, hT]; rfl) hb hal hsz (by rw [hcs, hT]; rfl)
     (by rw [hcs, hT]; rfl) rfl (access_mU hT)
-    ⟨by decide, hal, by simp [Block.isObject, hkd], by omega, Nat.dvd_trans (by decide) hdv, Nat.dvd_zero _,
+    ⟨by decide, hal, by simp [Block.isObject, hkd], by omega, .inl (Nat.dvd_trans (by decide) hdv), Nat.dvd_zero _,
       by decide, hvol⟩ (by decide) (by rw [hcs]; rfl) hv hz h
 end
 

@@ -197,7 +197,7 @@ theorem BufBlk.priv {bd : BlockId} {m : Mem} (h : BufBlk bd m) : ∀ blk, m.bloc
 /-- A byte of `buf` is a writable one-byte slot. -/
 theorem BufBlk.slot {bd : BlockId} {m : Mem} (h : BufBlk bd m) {i : Nat} (hi : i < 16) : SlotAt m bd i 1 1 := by
   obtain ⟨blk, hb, ha, hk, hs, hv, -, hcf⟩ := h
-  exact ⟨blk, hb, ⟨by decide, ha, by simp [Block.isObject, hk], by omega, Nat.one_dvd _, Nat.one_dvd _, by decide, hv⟩,
+  exact ⟨blk, hb, ⟨by decide, ha, by simp [Block.isObject, hk], by omega, .inl (Nat.one_dvd _), Nat.one_dvd _, by decide, hv⟩,
     writableBytes_of_blockConstFree (by simp [Block.isWritable, hk]) hcf _ _⟩
 
 /-- **The first bytes of `buf` hold the text `t`**: byte `i` read as a

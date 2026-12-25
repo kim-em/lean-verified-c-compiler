@@ -134,7 +134,7 @@ theorem ArrBlk.shared (h : ArrBlk b n m) : ∀ blk, m.blocks b = some blk → bl
 theorem ArrBlk.slot (h : ArrBlk b n m) {off k al : Nat} (hk : 0 < k) (hn : off + k ≤ n) (hal : al ∣ 16)
     (hoff : al ∣ off) (hal0 : 0 < al) : SlotAt m b off k al := by
   obtain ⟨blk, hb, ha, hkd, hs, hal', hv, -, hcf⟩ := h
-  refine ⟨blk, hb, ⟨hk, ha, by simp [Block.isObject, hkd], by omega, by rw [hal']; exact hal, hoff, hal0, hv⟩,
+  refine ⟨blk, hb, ⟨hk, ha, by simp [Block.isObject, hkd], by omega, .inl (by rw [hal']; exact hal), hoff, hal0, hv⟩,
     writableBytes_of_blockConstFree (by simp [Block.isWritable, hkd]) hcf _ _⟩
 
 /-- The decay's check of an extent of `n' ≤ n` bytes at an alignment

@@ -143,8 +143,8 @@ theorem FnG.reads {f : Ast.Expr} {k : RExpr} (h : FnG X m bg f k) : Reads k.touc
 
 theorem FnG.alike {f : Ast.Expr} {k : RExpr} (hm : ReadsAlike X m' m) (h : FnG X m bg f k) : FnG X m' bg f k := by
   cases h with
-  | dsrc hv hl hs => exact .dsrc hv (by rw [(vals_liveAlike_all (X := X) hm).2.1]; exact hl) (hs.alike hm)
-  | dop hv hl hk => exact .dop hv (by rw [(vals_liveAlike_all (X := X) hm).2.1]; exact hl) (hk.alike hm)
+  | dsrc hv hl hs => exact .dsrc hv (by rw [(vals_liveEq_all (X := X) hm).2.1]; exact hl) (hs.alike hm)
+  | dop hv hl hk => exact .dop hv (by rw [(vals_liveEq_all (X := X) hm).2.1]; exact hl) (hk.alike hm)
   | val hf => exact .val hf
   | ptr hp hk => exact .ptr (by rw [ptrVal_alike hm]; exact hp) (hk.alike hm)
 
