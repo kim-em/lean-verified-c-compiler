@@ -525,6 +525,7 @@ theorem hred (hE : HCells m₀ E) (hI : HInv m₀ E m) {e₀ : Ast.Expr} {x xv :
   | mpload => cases hrel with | op hn _ => obtain ⟨_, _, _, hf⟩ := hn; cases hf with | conv _ hf => cases hf
   | addrOf => cases hrel with | op hn _ => obtain ⟨_, _, _, hf⟩ := hn; cases hf
   | pconv => cases hrel with | op hn _ => obtain ⟨_, _, _, hf⟩ := hn; cases hf with | conv hc _ => simp [HConv, intConvKind] at hc
+  | pnull => cases hrel with | op hn _ => obtain ⟨_, _, _, hf⟩ := hn; cases hf with | conv hc _ => simp [HConv, intConvKind] at hc
   | pcast hv _ =>
     cases hrel with | op hn _ =>
     obtain ⟨_, _, _, hf⟩ := hn
