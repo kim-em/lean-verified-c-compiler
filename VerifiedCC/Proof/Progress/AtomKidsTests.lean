@@ -13,7 +13,8 @@ store of `_Atomic int x`. Their operands start as source expressions of
 the shape `GE.node` and `GR.op` ask (`AtomKids`); each operand's `Red`
 step keeps the shape (`AtomKids.set`); once both are evaluated the
 operation is an `AtomicRedex`, the redex of `Step.atomic`,
-`Step.atomicVol`, `Step.atomicUB` and `Step.atomicHitUB`
+`Step.atomicVol`, `Step.atomicUB`, `Step.atomicVolUB` and
+`Step.atomicHitUB`
 (`AtomOK.atomicRedex`). A compare-exchange, a volatile read-modify-write
 and an atomic operation in the right operand of a compound assignment
 whose read is held (`HeldOK`) are not admitted.
@@ -33,10 +34,10 @@ def xa : Ast.Expr := .mk (.var (.local "x")) aIntTy .lvalue default
 /-- `5`. -/
 def five : Ast.Expr := .mk (.intConst 5) intTy .rvalue default
 
-/-- `atomic_load(&x)`. -/
+/-- The value-form load `__atomic_load_n(&x, __ATOMIC_SEQ_CST)`. -/
 def load : ExprNode := .atomicLoad xa .seqCst false
 
-/-- `atomic_store(&x, 5)`. -/
+/-- The value-form store `__atomic_store_n(&x, 5, __ATOMIC_SEQ_CST)`. -/
 def store : ExprNode := .atomicStore xa five .seqCst false
 
 theorem load_atomOK : AtomOK T #[] load := by
@@ -62,6 +63,12 @@ theorem load_kids₁ : AtomKids load [.loc (.blk 0 0 .whole) []] := by
   simpa using AtomKids.set (i := 0) load_kids₀ rfl (fun _ => .loc) (fun h => nomatch h)
 
 theorem store_kids₀ : AtomKids store [.src xa, .src five] := ⟨IsLv.src .var, trivial⟩
+
+/-- The shape is not any pair: a value in the object's slot, or a
+designator in the value's, is not `AtomKids`. -/
+theorem store_kids_wrong :
+    ¬ AtomKids store [.val (.int 0) [], .val (.int 5) []] ∧ ¬ AtomKids store [.loc (.blk 0 0 .whole) [], .loc (.blk 0 0 .whole) []] := by
+  exact ⟨fun h => (nomatch h.1), fun h => h.2⟩
 
 theorem store_kids₂ : AtomKids store [.loc (.blk 0 0 .whole) [], .val (.int 5) []] := by
   have h₁ : AtomKids store [.loc (.blk 0 0 .whole) [], .src five] := by

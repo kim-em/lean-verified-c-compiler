@@ -119,14 +119,16 @@ theorem volOK_cases {T : Target} {es : Array EnumInfo} {n : ExprNode} {ty : Qual
   · exact .inr ⟨_, _, rfl⟩
   · exact h.elim
 
-/-- An atomic operation of A5-1's value forms (docs/design/ATOMICS.md,
-A5-3): a load, store or exchange of an object with a lock-free scalar
+/-- An atomic operation the progress invariant admits (docs/design/ATOMICS.md,
+A5-3; a superset of the forms A5-1 lowers): a load, store or exchange of an object with a lock-free scalar
 access (`atomicAccessOf`, volatile or not), a read-modify-write of
 `AtomicRMWOpIn` on a non-volatile one (`atomicAccessNV`), or a fence.
 Not a compare-exchange, nor GCC's buffer forms. With its operands of
 the shape `AtomKids` keeps, evaluated, it is an `AtomicRedex`
-(`AtomOK.atomicRedex`), whose steps are `Step.atomic`, `Step.atomicVol`,
-`Step.atomicUB`, `Step.atomicVolUB` and `Step.atomicHitUB`. -/
+(`AtomOK.atomicRedex`); `atomic_step` gives it a step by `Step.atomic`,
+`Step.atomicVol`, `Step.atomicUB`, `Step.atomicVolUB` or
+`Step.atomicHitUB` (others, such as `Step.atomicUBSome`, may also
+apply). -/
 def AtomOK (T : Target) (es : Array EnumInfo) : ExprNode → Prop
   | .atomicLoad obj _ false | .atomicStore obj _ _ false | .atomicExchange obj _ _ false =>
       (atomicAccessOf T es obj.ty).isSome
@@ -260,9 +262,9 @@ theorem VolKids.set {n : ExprNode} {kids : List RExpr} {i : Nat} {k k' : RExpr} 
 
 /-! ### The operands of an atomic operation (A5-3)
 
-As for a volatile access, `AtomicStep` and `Step.atomicUB` apply to an
-atomic operation only once its object operand is a designator and its
-value operand a value (`AtomicRedex`, its rules' shapes): `GE` and `GR`
+An atomic operation is an `AtomicRedex` once its operands are
+evaluated; its successful rules (`AtomicStep`'s) also ask its object
+operand to be a designator and its value operand a value. `GE` and `GR`
 ask of an atomic operation (`AtomOK`) that its object operand evaluates
 only to a designator (`IsLv`) and its value operand never to one
 (`NotLv`): `AtomKids`. -/
@@ -312,11 +314,12 @@ def VmCompound (n : ExprNode) : Prop := ∃ l i e sub, n = .vmPtrCompoundAssign 
 
 /-- The element size of pointer arithmetic on a pointer to a variable
 length array (`vmStride`) makes no call it cannot give a held read up
-for, and evaluates no builtin or atomic operation (`exprEarlyOk`). -/
+for, and evaluates no atomic operation nor builtin other than the
+supported `__builtin_alloca`, which counts as a call (`exprEarlyOk`). -/
 def VmSzOK (n : ExprNode) : Prop := ∀ sz, vmStride n = some sz → exprEarlyOk true sz = true
 
 /-- The shapes of a compound assignment's operands past its first two:
-its read held, with its right operand still running (`compoundRead`);
+its read held, with its right operand running or evaluated (`compoundRead`);
 for a pointer to a variable length array, its element size started
 (`vmCompoundStride`), or started with its read held
 (`vmCompoundStrideHeld`). -/
@@ -358,7 +361,10 @@ inductive GE (L : Linked) (a : Act) : Ast.Expr → Prop
 
 /-- `GE.node` at a node that is not a volatile access (`VolOK` is
 `False` there, by its definition), or with the operand shape `hv` of
-one, which the static facts (`Static.lean`) take from the typing. -/
+one, which the static facts (`Static.lean`) take from the typing; the
+same for an atomic operation's operand shape (`hat`, `AtomKids`) and a
+vm node's element size (`hvm`, `VmSzOK`), by default from the node's
+shape. -/
 theorem GE.node' {L : Linked} {a : Act} {n ty cat loc es} (hk : kidsOf n = some es)
     (hn : NodeOK L.target (L.comps a.unit) (L.enums a.unit) n ty) (hes : ∀ e ∈ es, GE L a e) (hseq : ∀ e ∈ seqRest n, GE L a e)
     (hv : VolOK L.target (L.enums a.unit) n ty → VolKids n (es.map .src) := by intro hv; simp [VolOK] at hv)

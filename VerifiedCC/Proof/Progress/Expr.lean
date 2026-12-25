@@ -683,7 +683,7 @@ theorem GR.not_volRMW {P : LeanCFrontend.Ast.Program} {r r' : RExpr} {m m' : Mem
 
 /-! ### Atomics (A5-3)
 
-The atomic operations of `GR` are A5-1's forms (`AtomOK`): no
+`GR` admits the atomic operations of `AtomOK`: no
 compare-exchange. With their operands of the shape `AtomKids` keeps,
 evaluated, they are `AtomicRedex`es (`AtomOK.atomicRedex`). -/
 
@@ -1443,7 +1443,8 @@ read-modify-write in progress, steps: silently (`Step.atomic`), with its
 volatile event (`Step.atomicVol`: through a volatile lvalue, or a hit,
 `AtomicVolStep.hitLoad` and the others), or is undefined: with no
 outcome (`Step.atomicUB`, `Step.atomicVolUB`), or a hit with no event
-(`Step.atomicHitUB`, one case). None of them reveals a further address. -/
+(`Step.atomicHitUB`, one case). The three undefined branches reveal no
+further address (`Mem.RevealMore.refl`). -/
 theorem atomic_step {E : EnvSpec} {log : List Event} {e : RExpr} {c : ExprCont} {k : Cont} {stk : List Frame}
     {m : Mem} {n : ExprNode} {ty : QualType} {kids : List RExpr} (hx : ¬ ExprConflict e)
     (hr : ∀ r', ∃ e', Plug e (.op n ty kids) r' e') (hrmw : e.rmwOpen = false)

@@ -1597,7 +1597,7 @@ theorem ge_nodeAt (hc : SCtx L a P B) : ∀ (fl vl vo am : Bool) (ty : QualType)
     by cases fl <;> cases vl <;> simp [Typed.node'] at h
   | fl, vl, vo, _, _, _, _, .atomicCompareExchange .., h, _, _, _ => by cases fl <;> cases vl <;> simp [Typed.node'] at h
   -- At `atom := true` (A5-3), the value forms of the atomic operations
-  -- (`AtomOK`): the object a designator, the value operand none.
+  -- (`AtomOK`): the object operand a designator, any value operand not one.
   | fl, vl, vo, true, ty, c, l, .atomicLoad obj o bf, h₁, hg, h₂, h₃ => by
     cases bf
     · simp only [Typed.node', Bool.and_eq_true, and_assoc] at h₁
