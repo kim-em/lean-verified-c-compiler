@@ -8848,8 +8848,11 @@ plain `int x`, 6.3.2.3p2) is defined, and is a volatile access with its
 event. The semantics' own
 reads and writes are not affected: the read of a volatile parameter's
 bound value at entry (`paramRead`; `EntryRead`: that parameter by name
-through its type without `volatile`, which the program cannot write,
-since it names a parameter only with its declared type; nothing else is
+through its type without `volatile`, its lvalue conversion carrying the
+entry-only marker, `fromCast`, which source never carries: the frontend
+marks only the conversion of a cast expression, of a kind a cast
+performs, never an lvalue conversion (`CastFlagOK`), and `Typed.func`
+refuses a body with the marker, `Typed.entryMark`; nothing else is
 exempt, `entry_read_narrow`), its binding (`Mem.Initialise`), the
 initialisation steps, and the environment's operations
 (`entry_read_not_volObj`; `vol_param_entry_trace` still holds).

@@ -194,4 +194,29 @@ theorem vol_local_ok (fl : Bool) :
   List.replicate 2 ["scope [0]", "vstore i32 @&slot0 3:i32 al4", "t0 := vload i32 @&slot0 al4 char",
     "vstore i32 @&slot0 t0 al4", "t1 := vload i32 @&slot0 al4 char", "ret t1", "end"]
 
+/-! ### The entry-only marker (ruling (iii))
+
+`int f(int p) { return p; }`, with `p`'s read by an unmarked lvalue
+conversion, as the frontend elaborates it, is typed at every flag; the
+same body with the read marked `fromCast` (`Typed.entryMark`, the marker
+of `C.paramRead`'s read, which source never carries) is refused at every
+flag, in each of `Typed.func`'s three arms. -/
+
+def pParam : Param := { var := { name := "p", source := "p", type := intTy, align := 4, loc := pos0 }, incoming := intTy }
+
+def mBody (cst : Bool) : FunctionBody :=
+  { params := #[pParam], locals := #[],
+    body := .block #[] #[.ret (some (rv (.conv .lvalue (lv (.var (.local "p")) intTy) cst false []) intTy))] }
+
+def mF (cst : Bool) : FunctionDecl :=
+  { name := "f", symbol := "f", type := .mk intTy [intTy] false true, linkage := .external,
+    definition := .external, isInline := false, noreturn := false, body := some (mBody cst), loc := pos0 }
+
+def mUnit (cst : Bool) : Program := { (default : Program) with target := "x86_64-linux", functions := #[mF cst] }
+
+theorem typed_entryMark_refused :
+    (∀ fl va vo, Frontend.Typed.func Target.x86_64_linux (mUnit false) (mF false) (mBody false) fl va vo = true) ∧
+      ∀ fl va vo, Frontend.Typed.func Target.x86_64_linux (mUnit true) (mF true) (mBody true) fl va vo = false := by
+  decide +kernel
+
 end VerifiedCC.Proof.Lower.TotalVolTests

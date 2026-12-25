@@ -258,9 +258,9 @@ structure AtomR (X : ECtx) (G : Cfg.Ctx) (L : C.Linked) (a : C.Act) : Prop where
 
 /-- **An `entry` load reads a volatile parameter** of the activation, by
 name, through its type with `volatile` removed (`convKind`'s shape, with
-`AtomR.entry`). -/
+`AtomR.entry`; its marker is `convKind_entry_marked`). -/
 theorem convKind_entry_param {X : ECtx} {G : Cfg.Ctx} {L : C.Linked} {a : C.Act} (hA : AtomR X G L a) {e : Ast.Expr}
-    (h : convKind X e = .entry) :
+    {cst : Bool} (h : convKind X e cst = .entry) :
     ∃ x t c l, e = .mk (.var (.local x)) t c l ∧ ∃ p ∈ a.body.params.toList, p.var.name = x ∧
       p.var.type.quals.volatile = true ∧ t = .mk p.var.type.ty { p.var.type.quals with volatile := false } p.var.type.written := by
   unfold convKind at h
@@ -277,28 +277,26 @@ theorem convKind_entry_param {X : ECtx} {G : Cfg.Ctx} {L : C.Linked} {a : C.Act}
 
 /-- **A load's kind is `entry` exactly at C's entry reads**
 (`Lower.convKind`, `C.EntryRead`): with the lowered context's entry-read
-test the activation's (`AtomR.entry`), an lvalue conversion of `e` is
-lowered to an `entry` load iff C's read of it is `C.EntryRead`, the read
-`C.volEntry` makes of a volatile parameter's bound value. The proof
-unfolds `C.EntryRead`'s shape (a volatile parameter by name, through its
-type with `volatile` removed), which `convKind` tests. Valid only while
-`C.EntryRead` is that shape: at the third flip, when ruling (iii) makes
-`C.EntryRead` test an entry-only marker, this lemma (and with it the
-load head's split, `head_load`) breaks until `convKind` tests the
-marker. -/
+test the activation's (`AtomR.entry`), an lvalue conversion of `e` with
+`fromCast` flag `cf` is lowered to an `entry` load iff C's read of it is
+`C.EntryRead`, the read `C.volEntry` makes of a volatile parameter's
+bound value. Both test the entry-only marker (`cf`, which only
+`C.paramRead` sets) and the shape (a volatile parameter by name, through
+its type with `volatile` removed). -/
 theorem convKind_entry_iff {X : ECtx} {G : Cfg.Ctx} {L : C.Linked} {a : C.Act} (hA : AtomR X G L a) {e : Ast.Expr}
     {cf fe : Bool} {rp : List ConvKind} {ty : QualType} {q : C.Ptr} {fp : C.Footprint} :
-    convKind X e = .entry ↔ C.EntryRead ⟨L, a⟩ (.op (.conv .lvalue e cf fe rp) ty [.loc q fp]) := by
+    convKind X e cf = .entry ↔ C.EntryRead ⟨L, a⟩ (.op (.conv .lvalue e cf fe rp) ty [.loc q fp]) := by
   constructor
   · intro h
+    obtain rfl := convKind_entry_marked h
     obtain ⟨x, _, _, _, rfl, p, hp, hn, hv, rfl⟩ := convKind_entry_param hA h
     exact ⟨p, hp, hn, hv, rfl⟩
   · intro hE
     unfold C.EntryRead at hE
     split at hE
-    · rename_i x t _ _ _ _ _ _ _ _ he
+    · rename_i x t _ _ _ _ _ _ _ he
       simp only [C.RExpr.op.injEq, ExprNode.conv.injEq] at he
-      obtain ⟨⟨-, rfl, -⟩, -⟩ := he
+      obtain ⟨⟨-, rfl, rfl, -⟩, -⟩ := he
       obtain ⟨p, hp, hn, hv, rfl⟩ := hE
       have hc : entryAtOf a.body x (.mk p.var.type.ty { p.var.type.quals with volatile := false } p.var.type.written) = true := by
         simp only [entryAtOf, List.any_eq_true, Bool.and_eq_true, beq_iff_eq]
