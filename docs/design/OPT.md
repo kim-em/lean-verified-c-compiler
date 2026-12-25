@@ -17,7 +17,9 @@ folding; section 3.3, *B3*), and M3-b and M3-c-1 (slot promotion's
 checker and its selection; section 3.3,
 *M3*), and M3-c-2's first part (the rewrite and the pass `promote`,
 which runs M3-c-1's selection and which no schedule enables yet, with the privacy of promoted slots proved and the invariant
-of its simulation defined; the simulation is the second part); the rest
+of its simulation defined), and M3-c-2b-i (the invariant kept by every
+step, over any tracking of the execution; the simulation is
+M3-c-2b-ii); the rest
 has not (section 8). It fixes
 where an optimisation can live in the pipeline, the contract every
 optional pass meets and how it joins the chain of refinements that
@@ -1827,7 +1829,7 @@ M2's SSA premise and `keepsSsa` obligation (section 2.3).
   the rewrite (exactly the chosen functions; only those owe the flow
   and claim facts, and are in SSA form). Its fields: `slot_private`;
   `slot_inst`, a candidate's instance with its allocation's size,
-  alignment, type and owner, which give a replaced load's bounds,
+  alignment, type and owner and no loader mark, which give a replaced load's bounds,
   alignment and `NoVolHit` (its liveness is the `det` bit's) and keep
   any environment `free` or loader write from it; `live_below`, live
   lists holding allocated blocks only; `slot_owned`, each promoted
@@ -1838,9 +1840,25 @@ M2's SSA premise and `keepsSsa` obligation (section 2.3).
   also bytes that encode a determinate value the temporary holds
   rounded; `set` is only a guard of replaceability),
   with its projection `claims_hold`, a claimed temporary whose
-  definition is in scope at the point determinate. Preserving all but
-  the first, and
-  the simulation, are the second part. The rewrite keeps the position
+  definition is in scope at the point determinate.
+  M3-c-2b-i (`Proof/Opt/PromoteKeep.lean`, `PromoteFlow.lean`,
+  `PromoteClaims.lean`, `PromoteFlowStep.lean`): every step keeps the
+  invariant (`Promote.inv_step`, `inv_star`), when its tracking moves as
+  `TrkStep` says (points by `Ssa.adv`; the candidates' temporaries of an
+  activation running the rewrite as the rewrite sets them, `certT`, and
+  kept across edges, calls and returns, `PromAgree`). The only premise on
+  the pass's choice is that a chosen function found by `Cfg.funcIn` is in
+  SSA form (`hEn`), which `Pass.Some`'s `needsSsa` premise gives. Every
+  execution has a tracking (`trk_total`, `trkStar_of_star`), so the
+  invariant is not vacuous; but `trk_total` is existential, and on its
+  own `inv_star` constrains nothing about the rewritten program's actual
+  temporaries. M3-c-2b-ii's first obligation is realisability,
+  `Promote.trk_target`: along the simulation, the records read off the
+  rewritten execution's activations (each one's point, whether it runs
+  the rewrite, and its actual temporaries) satisfy `TrkStep` at every
+  input step, so they form a `TrkStar` trace and `inv_star` applies to
+  them. The simulation, its composition with `ssaSel`'s, and
+  `Pass.Correct` for `promote` follow. The rewrite keeps the position
   table in step (`rwPosWith`: an added `set` takes its write's
   position).
 * **M4**: operand stability for substitution; no slot address or
