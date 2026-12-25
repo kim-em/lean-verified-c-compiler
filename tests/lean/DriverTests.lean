@@ -7312,7 +7312,26 @@ private def rootOk (r : Except String (CU × Option Nat × Nat)) : Bool :=
   match r with | .ok (c, st, _) => c.name == some "a.c" && c.compDir == some "/w" && st == some 0 | _ => false
 private def errRoot (r : Except String (CU × Option Nat × Nat)) (t : String) : Bool :=
   match r with | .error e => (e.splitOn t).length > 1 | _ => false
+-- DWARF 3: a 32-bit unit with a `data4` statement list (at 16) and a
+-- 64-bit one (`0xffffffff`, then 8-byte offsets: the abbreviation offset
+-- at 14, `strp`, `data8` and `strp` at 24, 32 and 40, relocated by
+-- `R_X86_64_64`); and the DWARF 5 unit with nonzero bytes in its name
+-- field, which a relocation, not the bytes, gives.
+private def cu3 : ByteArray := ⟨(le 20 4 ++ le 3 2 ++ le 0 4 ++ [8] ++ [1] ++ le 0 4 ++ le 0 4 ++ le 4 4).toArray⟩
+private def abv3 : ByteArray := ⟨#[1, 0x11, 0, 0x03, 0x0e, 0x10, 0x06, 0x1b, 0x0e, 0, 0, 0]⟩
+private def cu3w : ByteArray := ⟨(le 0xffffffff 4 ++ le 36 8 ++ le 3 2 ++ le 0 8 ++ [8] ++ [1] ++ le 0 8 ++ le 0 8 ++ le 4 8).toArray⟩
+private def abv3w : ByteArray := ⟨#[1, 0x11, 0, 0x03, 0x0e, 0x10, 0x07, 0x1b, 0x0e, 0, 0, 0]⟩
+private def rels3w : List (Nat × Rel) := [(14, r64 1 0), (24, r64 2 0), (32, r64 3 0), (40, r64 2 4)]
+private def root3 (cu abv : ByteArray) (rs : List (Nat × Rel)) (obj : Bool) :=
+  rootEntry cu abv ⟨(cstr "a.c" ++ cstr "/w").toArray⟩ .empty { rootRels with rel := Std.HashMap.ofList rs, obj } 0
+private def cu5raw : ByteArray := ⟨(le 21 4 ++ le 5 2 ++ [1, 8] ++ le 0 4 ++ [1] ++ le 99 4 ++ le 0 4 ++ le 0 4).toArray⟩
 theorem root_relocs : True := by
+  run_tac expectEq (rootOk (root3 cu3 abv3 rels4 true) && rootOk (root3 cu3w abv3w rels3w true) &&
+    errRoot (root3 cu3 abv3 (rels4.eraseIdx 2) true) "unrelocated offset into .debug_line in" &&
+    errRoot (root3 cu3w abv3w (rels3w.eraseIdx 2) true) "unrelocated offset into .debug_line in") true
+  run_tac expectEq (rootOk (rootEntry cu5raw abv5 ⟨(cstr "a.c").toArray⟩ ⟨(cstr "/w").toArray⟩
+      { rootRels with rel := Std.HashMap.ofList rels5, obj := true } 0) &&
+    !rootOk (rootEntry cu5raw abv5 ⟨(cstr "a.c").toArray⟩ ⟨(cstr "/w").toArray⟩ { rootRels with obj := false } 0)) true
   run_tac expectEq (rootOk (root5 rels5 true) && rootOk (root5 [] false) && rootOk (root4 rels4 true) && rootOk (root4 [] false)) true
   run_tac expectEq (errRoot (root5 (rels5.eraseIdx 0) true) "unrelocated offset into .debug_abbrev" &&
     errRoot (root4 (rels4.eraseIdx 0) true) "unrelocated offset into .debug_abbrev") true
