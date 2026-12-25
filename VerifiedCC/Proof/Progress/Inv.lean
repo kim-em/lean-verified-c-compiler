@@ -588,13 +588,14 @@ def SInvAt (F : Flags) (L : Linked) : State → Prop
 abbrev SInv := SInvAt {}
 
 /-- The received types of a unit's definitions' parameters slice as the
-declared ones without their volatile qualifiers (`Slice.QualType.unVol`:
-a K&R definition's `volatile int` parameter is received as an `int`), as
-floating types too, and are the declared ones up to typedef names and
+declared ones (for a K&R definition, the declared ones without their
+volatile qualifiers, `Slice.QualType.unVol`: its `volatile int` parameter
+is received as an `int`), as floating types too, and are the declared ones up to typedef names and
 qualifiers (`CType.erase`; `Slice.checkFunction` at `true`). -/
 def IncomingOK (P : Program) : Prop :=
   ∀ d ∈ P.functions.toList, ∀ b, d.body = some b → ∀ p ∈ b.params.toList,
-    Slice.QualType.slice? P.enums (Slice.QualType.unVol p.incoming) = Slice.QualType.slice? P.enums (Slice.QualType.unVol p.var.type) ∧
+    Slice.QualType.slice? P.enums p.incoming =
+      Slice.QualType.slice? P.enums (if b.knr then Slice.QualType.unVol p.var.type else p.var.type) ∧
       Slice.QualType.flt? p.incoming = Slice.QualType.flt? p.var.type ∧
       p.incoming.ty.erase = p.var.type.ty.erase
 
@@ -644,12 +645,13 @@ structure UnitsAt (F : Flags) (L : Linked) : Prop where
     Typed.checkAt F.fl P F.va F.vo) = true
   scope : ∀ P ∈ L.units, Scoped P
   /-- The received types of the definitions' parameters slice as the
-  declared ones, both without their volatile qualifiers
-  (`Slice.QualType.unVol`; `Slice.checkFunction`; at `true`, as floating
-  types too). With the typing's parameter types, a variadic definition's named
+  declared ones (for a K&R definition, the declared ones without their
+  volatile qualifiers, `Slice.QualType.unVol`; `Slice.checkFunction`; at
+  `true`, as floating types too). With the typing's parameter types, a variadic definition's named
   parameters then have a `va_list` layout (`vaFixed`). -/
   incoming : ∀ P ∈ L.units, ∀ d ∈ P.functions.toList, ∀ b, d.body = some b → ∀ p ∈ b.params.toList,
-    Slice.QualType.slice? P.enums (Slice.QualType.unVol p.incoming) = Slice.QualType.slice? P.enums (Slice.QualType.unVol p.var.type) ∧
+    Slice.QualType.slice? P.enums p.incoming =
+      Slice.QualType.slice? P.enums (if b.knr then Slice.QualType.unVol p.var.type else p.var.type) ∧
       (F.fl = true → Slice.QualType.flt? p.incoming = Slice.QualType.flt? p.var.type)
   /-- The result facts of the definitions returning their result in
   memory (`MemResOK`). From the intake, whose admission of them

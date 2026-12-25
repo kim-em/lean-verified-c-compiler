@@ -8576,11 +8576,15 @@ non-volatile lvalue), so no access is silent (`vol_read_not_silent`,
   volatile objects since the third volatile flip, whose incoming type the
   frontend records as the qualified declared one (*What the intake
   admits*, [automatic objects and parameters](#volatile-locals)). Since
-  K&R option B it also admits a K&R definition's volatile parameter of a
-  type the default argument promotions leave unchanged (`int f(b)
-  volatile int b;`), which the frontend records as received at the
-  unqualified type (`int`, C17 6.5.2.2p6): it is bound and initialised
-  at entry as a prototyped one is (`volEntry`, `Step.initVol`). <a id="c17-59"></a>*More defined than C17 (6.5.2.2p4, 6.9.1p10): forbids* emitting the volatile parameter writes in another order than the parameter list's, an order the trace observes.
+  K&R option B it also admits a K&R definition's volatile parameter of
+  those types that the default argument promotions leave unchanged
+  (6.3.1.1p2, 6.5.2.2p6: all but the character and `short` types; `int
+  f(b) volatile int b;`), the promoted ones staying refused. The frontend
+  represents its received type (`Param.incoming`) as the unqualified
+  `int`, which is compatible with the parameter's type (6.7.6.3p15
+  compares the unqualified versions); the argument is converted to the
+  parameter's type on entry (6.9.1p10), and the parameter is bound and
+  initialised as a prototyped one is (`volEntry`, `Step.initVol`). <a id="c17-59"></a>*More defined than C17 (6.5.2.2p4, 6.9.1p10): forbids* emitting the volatile parameter writes in another order than the parameter list's, an order the trace observes.
 * **Undefined behaviour.** A volatile access with no step is undefined
   (`Step.volUB`): a dead, out-of-bounds or misaligned access, or one with
   empty provenance (`vol_misaligned_ub`, `vol_misaligned_step_ub`), the clauses of an ordinary
@@ -9092,9 +9096,12 @@ domain):
     `int`, `slice.function`, tests/intake/reject/volatile-param-knr.c; a
     `volatile float`, received as a `double`, refused by `slice.volatile`
     too; docs/COMPLETENESS.md), as a plain `char` one is
-    (knr-char-param.c). A K&R definition's volatile parameter of a type
-    the promotions leave unchanged (`int f(b) volatile int b; { ... }`,
-    received as an `int`) is admitted since K&R option B and initialised
+    (knr-char-param.c). A K&R definition's volatile parameter of one of
+    the slice's automatic volatile objects (`Slice.autoVolTy`: `volatile
+    int`, `unsigned`, `long`, `unsigned long`, `long long`, `unsigned long
+    long`, which the promotions leave unchanged; `int f(b) volatile int b;
+    { ... }`, received as an `int`) is admitted since K&R option B, subject
+    to the other checks of the function, and initialised
     at entry as a prototyped one is: `Slice.checkFunction` checks its
     declared type and compares it with the received one without their
     volatile qualifiers (`Slice.QualType.unVol`), and `checkLocal` checks
@@ -14736,9 +14743,11 @@ numbers here are C17's (unchanged from C11).
   nothing in the statements changes. The intake applies its ordinary
   function checks to a `main` with parameters and adds no check of its
   own for the hosted forms, as before: a form `ArgvParams` boots can
-  still be refused for other reasons (a `const volatile` parameter, or a
-  `volatile` one of a K&R definition of a type the default argument
-  promotions change, outside the slice, *What the intake admits*). The freestanding link, whose
+  still be refused for other reasons (a `const volatile` parameter, or
+  a volatile pointer object such as `char **volatile argv`, outside the
+  slice's volatile objects, *What the intake admits*); a K&R `main` with
+  a `volatile int argc` is admitted since K&R option B (C17 5.1.2.2.1p1,
+  6.7.6.3p15; tests/intake/accept-libc/main-knr-volatile.c). The freestanding link, whose
   startup code calls `main` with no arguments, still refuses it
   (`Driver/CLinkCheck.lean`, `mainProblem`).
 * **The target side** (not modelled yet). On x86-64 Linux the process

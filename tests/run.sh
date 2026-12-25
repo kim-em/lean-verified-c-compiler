@@ -6549,10 +6549,10 @@ rm -f "$out/knr-two"
 if "$cc" "$out/knr-two-a.c" "$out/knr-two-b.c" -o "$out/knr-two" 2>"$out/s1.err" && "$out/knr-two"; then
   pass "intake: two units' static K&R definitions of 'f' are separate functions, each unit's call reaching its own"
 else fail "intake: knr-two: $(head -3 "$out/s1.err")"; fi
-# A K&R parameter's refusal names its cause: a volatile int, passed as an
-# int, is a type outside the slice (slice.type, 'volatile int'), not a
-# parameter passed with another type; a float one, passed as a double,
-# is (slice.function), and a double one is admitted (below).
+# A K&R parameter's refusal names its cause: a short or float one, which
+# the default argument promotions change (passed as an int or a double),
+# volatile or not, is a parameter passed with another type
+# (slice.function), and a double one is admitted (below).
 knr_param() {  # NAME SOURCE WANT-PASSED(yes|no) [DECLARED-TYPE, for no]
   printf '%b' "$2" > "$out/knr-param.c"
   "$cc" -fsyntax-only "$out/knr-param.c" 2>"$out/s1.err"; local rc=$?

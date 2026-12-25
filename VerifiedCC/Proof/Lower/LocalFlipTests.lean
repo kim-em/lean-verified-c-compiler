@@ -195,11 +195,12 @@ example : (localsAdmitted #[] "f" { fBody with locals := #[ly, { name := "d", so
       b.params.toList.map fun q => (q.var.type, q.incoming)
   | .error _ => none) =
   some [(vInt, intTy)]
--- ... and such a K&R definition is in the slice since K&R option B: its
--- parameter's declared type is checked by the separate check of K&R
--- parameter types (`Slice.checkSigTy`) without its volatile qualifiers
--- (`Slice.QualType.unVol`), which refuses `volatile int` itself, at both
--- flags, and the received-type comparison is made without them too ...
+-- ... and such a K&R definition is in the slice since K&R option B. The
+-- separate check of K&R parameter types (`Slice.checkSigTy`) refuses the
+-- declared type `volatile int` itself, at both flags, and accepts it
+-- with its volatile qualifiers removed (`Slice.QualType.unVol`), which is
+-- how `Slice.checkFunction` checks it; the received-type comparison
+-- compares the received type with the declared one so stripped ...
 #guard [false, true].map (fun fl => (Slice.checkSigTy #[] pos0 "p" vInt fl).rejections.isEmpty) = [false, false]
 #guard [false, true].map (fun fl => (Slice.checkSigTy #[] pos0 "p" (Slice.QualType.unVol vInt) fl).rejections.isEmpty) =
   [true, true]

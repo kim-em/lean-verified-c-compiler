@@ -12,6 +12,7 @@ unsigned long scale(unsigned long v, int *k);
 int zero(void);
 long diff(long a, long b);
 double half(double x);
+long vdiff(long a, unsigned b);
 
 static void print_ulong(unsigned long v) {
   if (v >= 10) print_ulong(v / 10);
@@ -28,6 +29,11 @@ int main(void) {
   putchar('\n');
   /* A double argument, in %xmm0 (an SSE parameter of a K&R definition). */
   print_ulong((unsigned long)half(42.0));
+  putchar('\n');
+  /* A K&R definition's volatile parameters (K&R option B), called
+     through a prototype: 5000000000 needs the high word, and 3000000000
+     is above INT_MAX, so a narrowed or sign-extended pass fails. */
+  print_ulong((unsigned long)vdiff(5000000000L, 3000000000u));
   putchar('\n');
   return zero();
 }

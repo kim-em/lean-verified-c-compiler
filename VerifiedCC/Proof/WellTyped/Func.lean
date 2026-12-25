@@ -536,14 +536,22 @@ theorem func_of {p : Program} (hw : Check.WellTyped Target.x86_64_linux p) (hs :
       simp only [hpro, Bool.false_eq_true, ite_false] at hunp
       rw [← Array.foldl_toList] at hunp
       have hall := (foldl_empty _ (fun pa : Param =>
-        (Slice.checkSigTy p.enums pa.var.loc s!"a parameter of '{f.name}'" (Slice.QualType.unVol pa.var.type) true).rejections)
+        (let c := fun q => Slice.checkSigTy p.enums pa.var.loc s!"a parameter of '{f.name}'" q true
+          if (c (Slice.QualType.unVol pa.var.type)).rejections.isEmpty then Slice.ok else c pa.var.type).rejections)
         (fun acc pa => rej_append _ _) _ _ hunp).2
       have hpt : ∀ pa ∈ b.params.toList, ParTy p.enums pa.var.type := fun pa hpa' => by
-        refine parTy_of_unVol (Lower.SliceCheck.checkLocal_autoVol
-          (hloc pa.var (List.mem_append_left _ (List.mem_map_of_mem hpa')))) ?_
-        unfold ParTy
-        rw [Bool.or_eq_true]
-        exact checkSigTy_okF (hall pa hpa')
+        have h := hall pa hpa'
+        simp only at h
+        split at h
+        · rename_i hu
+          refine parTy_of_unVol (Lower.SliceCheck.checkLocal_autoVol
+            (hloc pa.var (List.mem_append_left _ (List.mem_map_of_mem hpa')))) ?_
+          unfold ParTy
+          rw [Bool.or_eq_true]
+          exact checkSigTy_okF hu
+        · unfold ParTy
+          rw [Bool.or_eq_true]
+          exact checkSigTy_okF h
       refine ⟨by
           show _ = List.map (Slice.QualType.sliceV? p.enums) (List.map (fun x => x.var.type) b.params.toList)
           rw [List.map_map]; rfl, by

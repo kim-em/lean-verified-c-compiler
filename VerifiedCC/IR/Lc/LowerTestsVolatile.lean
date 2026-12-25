@@ -1220,6 +1220,14 @@ def slotAccsOf (fl : Bool) (src : String) : Option (List String) :=
      "vload.char@0"],
    some ["load.entry@0", "vstore@0", "vload.char@0", "vstore@0", "vload.char@0", "vstore@0", "vload.char@0", "vstore@0",
      "vload.char@0"]]
+-- K&R option B: a K&R definition's volatile parameter, received as the
+-- unqualified `int` and unused in the body, is initialised at entry as a
+-- prototyped one is: the prologue's `entry` load and its `vstore`, the
+-- only memory instructions, and the same lowered body.
+#guard [false, true].map (slotAccsOf · "void f(x) volatile int x; { }") =
+  [some ["load.entry@0", "vstore@0"], some ["load.entry@0", "vstore@0"]]
+#guard [false, true].map (accOf "void f(x) volatile int x; { }" ·) = [false, true].map (accOf "void f(volatile int x) { }" ·)
+#guard [false, true].map (entryReadsOf · "int f(a, x) int a; volatile long x; { return a; }") = [some (true, 1), some (true, 1)]
 -- The scan rejects an ordinary `entry` load whose operand is not a
 -- literal slot address (here a temporary) ...
 #guard entryReads (.instr (.load (t := .int .b32 true) ⟨2⟩ (.temp ⟨1⟩) 4 .entry)) = (false, 1)
