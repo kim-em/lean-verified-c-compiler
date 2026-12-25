@@ -9166,7 +9166,11 @@ cannot give their C meaning (`FnAddr`). Each mutation in the table
 changes one scan so that a construct it refused gets through, except
 `drv-folded-rem-compound`, `drv-fnaddr-direct-callee`,
 `drv-fnaddr-static`, `drv-fnaddr-declared-only` and
-`drv-fnaddr-link-defined`, which refuse what the scan accepted. Each is
+`drv-fnaddr-link-defined`, which refuse what the scan accepted, and the
+two that change the driver's choice of the frontend's diagnostics
+rather than a scan: `drv-provenance-diag-fallback`, which lets a unit
+the text's own lexing refuses through, and `drv-provenance-diag-dropped`,
+which changes only where a diagnostic is reported. Each is
 killed by the scan's case in tests/lean/DriverTests.lean. The
 function-address scans were tested through the driver's entry points
 (tests/run.sh, tests/driver/frozen-ast.sh, the differential harness),

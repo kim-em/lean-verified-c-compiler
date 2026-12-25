@@ -5242,9 +5242,10 @@ def escapeIntake (hdr src : String) : IO String := do
 
 /-- The frontend's diagnostics with the text's provenance
 (lean-c-frontend#625, `Driver/Frontend.lean`), and the fallback to the
-text's own. An escape the lexer refuses in a macro's replacement is at
-the macro's name where it is used (2:26, as GCC 14 has it), not at its
-column in the preprocessed text (2:31). With the provenance, the
+text's own. An escape the lexer refuses in a string from a macro's
+replacement is at the token after the string where the macro is used
+(2:26, the `[` after `S`, as GCC 14 has it), not at its column in the
+preprocessed text (2:31). With the provenance, the
 program's `"\q"` used in a header marked by `#pragma GCC system_header`
 is read with the header's rules, as `q` (lean-c-frontend#628), and the
 lexing of the text alone refuses it: the error verdicts differ, so the
