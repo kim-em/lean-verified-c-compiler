@@ -14,6 +14,7 @@ import VerifiedCC.Frontend.CallTypeFacts
 import VerifiedCCSpec.Frontend.Scoped
 import VerifiedCC.IR.Lc
 import VerifiedCC.Compile.LowerPos
+import VerifiedCC.Compile.LowerDbg
 import VerifiedCCSpec.C.Varargs
 import VerifiedCC.IR.Expr.Sem
 import VerifiedCCSpec.C.Step
@@ -2018,7 +2019,8 @@ def funcScalar (T : Target) (P : UnitView) (f : FunctionDecl) (body : FunctionBo
   let d := LowerPos.defPos f
   pure { name := refOf f.symbol f.linkage, sig, slots,
          tables := { target := T, comps := P.composites, enums := P.enums }, params, va, body := b,
-         pos := LowerPos.sitePos d { body with body := entrySrc body } b, declPos := some d }
+         pos := LowerPos.sitePos d { body with body := entrySrc body } b, declPos := some d,
+         dbg := LowerDbg.tables { body with body := entrySrc body } b }
 
 /-- **The refusal of a `const` common definition** (issue #1077): a
 common definition (`GlobalVar.isCommonDef`) whose type is `const`
@@ -2078,7 +2080,8 @@ def funcMem (T : Target) (P : UnitView) (f : FunctionDecl) (body : FunctionBody)
          tables := { target := T, comps := P.composites, enums := P.enums }, params,
          resParam := some ⟨.ptr, resTemp⟩, resBytes := C.objSize T P.composites P.enums f.type.ret.ty, va := none,
          body := b,
-         pos := LowerPos.sitePos d { body with body := entrySrc body } b, declPos := some d }
+         pos := LowerPos.sitePos d { body with body := entrySrc body } b, declPos := some d,
+         dbg := LowerDbg.tables { body with body := entrySrc body } b }
 
 /-- Lower a function definition: `funcMem` for a result returned in
 memory (`C.retInMem`), `funcScalar` otherwise. -/

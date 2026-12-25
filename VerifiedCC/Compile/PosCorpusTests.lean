@@ -22,6 +22,27 @@ namespace VerifiedCC.Compile.PosCorpusTests
 
 open VerifiedCC.IR VerifiedCC.Backend VerifiedCC.Compile VerifiedCC.Compile.PosTests
 
+/-- The number of `scope` nodes of a lowered body. -/
+def scopeNodes : Lc.Stmt → Nat
+  | .seq a b | .ite _ a b => scopeNodes a + scopeNodes b
+  | .scope _ b => 1 + scopeNodes b
+  | .block b | .loop b | .label _ b | .case _ _ _ b | .dflt _ b | .switch _ b | .dynExit _ b => scopeNodes b
+  | _ => 0
+
+/-- The debug tables of a lowered function (D2b1a, `LowerDbg.tables`)
+are as the walk gives them, with nothing normalised away: a scope per
+`scope` node, each but the first strictly inside its parent, and a
+declaration point in its scope for every block-scope row. -/
+def dbgOk (fn : Lc.Func) : Bool :=
+  let ss := fn.dbg.scopes
+  ss.length == scopeNodes fn.body &&
+  (ss.zipIdx.all fun (sc, i) => match sc.parent with
+    | none => i == 0
+    | some q => match ss[q]? with
+      | some ps => q < i && ps.lo < sc.lo && sc.hi ≤ ps.hi
+      | none => false) &&
+  fn.dbg.vars.all fun (_, v) => v.param || (v.decl.isSome && v.scope.isSome)
+
 def checkCorpus : IO Unit := do
   let dir : System.FilePath := "tests/intake/accept"
   let cs ← IR.Lc.LowerTests.cFilesUnder dir
@@ -39,6 +60,7 @@ def checkCorpus : IO Unit := do
       let s ← get s!"{f}" (stages o p)
       for fn in s.lc.funcs do
         check (fn.pos.length == fn.body.size) s!"{f}: Lc {fn.name.name}: not one position per node"
+        check (dbgOk fn) s!"{f}: Lc {fn.name.name}: debug tables normalised or incomplete: {reprStr fn.dbg}"
       for (what, u) in [("linearise", s.lin), ("ssa", s.ssa), ("passes", s.opt)] do
         for fn in u.funcs do
           check fn.posAligned s!"{f} {reprStr l}: {what} {fn.name.name}: misaligned at {fn.posMisaligned}"
