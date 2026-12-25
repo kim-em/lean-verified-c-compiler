@@ -3,7 +3,9 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import TrackerTheorems.VCG.Tactic
+import TrackerTheorems.VCG.IncIdx
 import TrackerTheorems.VCG.Examples.Gcd
+import TrackerTheorems.VCG.Examples.IncIdx
 
 /-!
 # The verification-condition generator
