@@ -89,6 +89,14 @@ theorem Fr.apartB (hF : Fr L m₀ A S M) {b₁ b₂ : BlockId} {o₁ o₂ : Nat}
     (h₁ : M.blocks b₁ = some k₁) (h₂ : M.blocks b₂ = some k₂) (ha₁ : k₁.alive = true) (ha₂ : k₂.alive = true)
     (hs₁ : o₁ < k₁.size) (hs₂ : o₂ < k₂.size) : VerifiedCC.Logic.apartB M b₁ o₁ b₂ o₂ = true :=
   hF.base.ok.apartB hne h₁ h₂ ha₁ ha₂ hs₁ hs₂
+
+/-- **A slot's block is alive** (and unshared), the frame's slots being in
+blocks its chain pushed and has not freed (`Chain.live`): the `isAlive`
+premise of `pe_same`, `pe_nullR`, … for a pointer into a slot. -/
+theorem Fr.isAlive_slot (hF : Fr L m₀ A S M) {x : String} {s : Slot} (hl : look S x = some s) :
+    M.isAlive s.b := by
+  obtain ⟨c, k, hck, h1, h2⟩ := hF.base.live s (lookL_mem hl).1
+  exact (hF.base.chain.live hck h1 h2).1
 end
 
 macro_rules | `(tactic| c_side_ext) => `(tactic| exact Fr.nonNullB (by assumption) _ _)
