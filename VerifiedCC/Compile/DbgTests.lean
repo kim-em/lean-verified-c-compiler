@@ -11,24 +11,31 @@ A C source with known lines, through the frontend and lowering
 (`Lc.Func.dbg`, `LowerDbg.tables`):
 
 * every named object has a row by its slot, a parameter with `param`
-  (a compound literal, the one unnamed object, is outside the slice, so
-  `tables_named` is the only check of its case);
+  (an unnamed object, a compound literal or a GNU range designator's
+  temporary, has none: this fixture has no such object, and
+  `tables_named` is the check of that case);
 * each `Stmt.block` is a scope, in pre-order, nested in its enclosing
   one: the body, an inner block, a `for`'s own block (C17 6.8.5p5) and
   its body;
-* the walk's ranges and declaration points are already normal (`clamp`
-  changes nothing, every block-scope row has its declaration point);
+* the rows' slots, declarator lines and types (against the slots'),
+  each scope strictly inside its parent, and a declaration point for
+  every block-scope row;
 * visibility (`DbgInfo.visible`) at the nodes of known lines: in
   `int x = 1; { use(x); int x = 2; use(x); }`, the inner `x` is not
   visible at the first `use` and is at the second, where the outer one
   is too (which declaration a name finds is the DIEs' nesting, not
-  visibility); a `for`'s object is visible in its body and not after
-  the loop; a parameter everywhere.
+  visibility); the inner `x` from its declaration node (not the node
+  before) to its block's last node (not past it); a `for`'s object at
+  its condition and step, the body's object not at the step (whose
+  nodes follow the body), and neither after the loop; a parameter
+  everywhere.
 
-(In `PosCorpusTests`, over the intake's accepted programs: every
-lowered function has as many scopes as its body has `scope` nodes, each
-nested strictly inside its parent, and a declaration point for every
-block-scope row.)
+(In `PosCorpusTests`, over the intake's accepted programs that have no
+preprocessor directive, `dbgCheck`: the scopes are exactly the body's
+`scope` nodes, counted independently, and the walk's raw output had
+the same scopes and declaration points (nothing normalised away); the
+rows are exactly the named objects' slots, with their fields; and every
+object initialised at statement level has a declaration point.)
 
 The checks run when this file is elaborated (`run_tac`).
 -/
