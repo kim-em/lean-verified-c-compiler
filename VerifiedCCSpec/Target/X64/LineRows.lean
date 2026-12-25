@@ -77,17 +77,21 @@ def rowsOf : Nat → List (Item X86Asm.x86_64) → Option (List Row)
 def sizeOf (pos : Nat) (its : List (Item X86Asm.x86_64)) : Option Nat :=
   (itemsModel pos its).map fun ds => (ds.map (·.size)).sum
 
-/-- The line rows of a unit's program and its code's size: the rows of
-its one `.text` section, and that section's size; `none` when the
-program has no `.text` section or more than one, or when the section's
-rows or size are none. -/
-def textRows (o : Object) : Option (List Row × Nat) :=
-  match o.asm.sections.filter (·.name == .text) with
+/-- The line rows of a program's sections `ss` and its code's size: the
+rows of its one `.text` section, and that section's size; `none` when
+there is no `.text` section or more than one, or when the section's rows
+or size are none. -/
+def sectionsRows (ss : List (VerifiedAsm.Section X86Asm.x86_64)) : Option (List Row × Nat) :=
+  match ss.filter (·.name == .text) with
   | [s] => do
     let rs ← rowsOf 0 s.items
     let n ← sizeOf 0 s.items
     return (rs, n)
   | _ => none
+
+/-- The line rows of a unit's program and its code's size
+(`sectionsRows` of its sections). -/
+def textRows (o : Object) : Option (List Row × Nat) := sectionsRows o.asm.sections
 
 /-- The row whose range holds the section offset `off`, among the rows
 `rs` of a section of size `size` (see the module documentation); none

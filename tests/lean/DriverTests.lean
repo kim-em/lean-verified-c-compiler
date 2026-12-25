@@ -6866,10 +6866,11 @@ private def prog2 (body : List UInt8) : ByteArray :=
 -- A DWARF 5 program with the directories `dirs` (directory 0 first) and
 -- the files `files` (name, directory index in the form `dif`), and a
 -- DWARF 4 one with `dirs` (from directory 1) and `files` (from file 1).
-private def idxIn (dif : UInt8) (i : Nat) : List UInt8 := if dif == 0x05 then le i 2 else [i.toUInt8]
+private def ulebEnc (n : Nat) : List UInt8 := if n < 128 then [n.toUInt8] else (n % 128 + 128).toUInt8 :: ulebEnc (n / 128)
+private def idxIn (dif : UInt8) (i : Nat) : List UInt8 := if dif == 0x05 then le i 2 else if dif == 0x0f then ulebEnc i else [i.toUInt8]
 private def progV5 (dirs : List String) (files : List (String × Nat)) (dif : UInt8 := 0x0b) (body : List UInt8) : ByteArray :=
-  unitOf 5 [8, 0] ([1, 1, 1, 0xfb, 14, 13] ++ stdLens ++ [1, 1, 0x08, dirs.length.toUInt8] ++ dirs.flatMap cstr ++
-    [2, 1, 0x08, 2, dif, files.length.toUInt8] ++ files.flatMap (fun (n, i) => cstr n ++ idxIn dif i)) body
+  unitOf 5 [8, 0] ([1, 1, 1, 0xfb, 14, 13] ++ stdLens ++ [1, 1, 0x08] ++ ulebEnc dirs.length ++ dirs.flatMap cstr ++
+    [2, 1, 0x08, 2, dif] ++ ulebEnc files.length ++ files.flatMap (fun (n, i) => cstr n ++ idxIn dif i)) body
 private def progV4 (dirs : List String) (files : List (String × Nat)) (body : List UInt8) : ByteArray :=
   unitOf 4 [] ([1, 1, 1, 0xfb, 14, 13] ++ stdLens ++ dirs.flatMap cstr ++ [0] ++
     files.flatMap (fun (n, i) => cstr n ++ [i.toUInt8, 0, 0]) ++ [0]) body
@@ -6997,16 +6998,20 @@ theorem lineprog_versions : True := by
     filesOf (lineProg { line := prog64 (bodyAt 0), str := strs } 0) == some #[in0 "a.c", in0 "a.c"] &&
     seqsOf (lineProg { line := unitOf 5 [8, 0] (hdr5 (fileFmt := [2, 1, 0x08, 2, 0x0f])) (bodyAt 0) } 0) == some [⟨0, rowsA, 8⟩]) true
   -- A nonzero directory index into a directory of its own, in each of
-  -- the three index forms.
+  -- the three index forms; index 256, past one byte, in `data2` and
+  -- `udata` (two bytes of ULEB128).
   run_tac expectEq ([0x0b, 0x05, 0x0f].all fun f =>
     filesOf (lineProg { line := progV5 ["/w", "sub"] [("a.c", 0), ("h.h", 1)] f (bodyAt 0) } 0) == some #[in0 "a.c", inD "sub" "h.h"]) true
+  run_tac expectEq ([0x05, 0x0f].all fun f =>
+    filesOf (lineProg { line := progV5 (["/w"] ++ List.replicate 255 "d" ++ ["sub"]) [("a.c", 0), ("h.h", 256)] f (bodyAt 0) } 0) ==
+      some #[in0 "a.c", inD "sub" "h.h"]) true
   -- Each opcode read: `advance_line` (+9, then -1 as 7f), `set_file`,
-  -- `set_column`, `const_add_pc` ((255 - 13) / 14 = 17),
+  -- `const_add_pc` ((255 - 13) / 14 = 17),
   -- `fixed_advance_pc`, a special opcode that lowers the line (line base
   -- -5: 13 + 0 = line - 5), and two sequences.
-  run_tac expectEq (seqsOf (lineProg { line := prog5 (setAddr 16 ++ [3, 9, 1, 3, 0x7f, 1, 4, 2, 5, 7, 8, 1, 9, 3, 0, 1, 13] ++
+  run_tac expectEq (seqsOf (lineProg { line := prog5 (setAddr 16 ++ [3, 9, 1, 3, 0x7f, 1, 4, 2, 8, 1, 9, 3, 0, 1, 13] ++
       endSeq ++ setAddr 0 ++ [1] ++ endSeq) } 0) ==
-    some [⟨16, [⟨16, 1, 10, 0⟩, ⟨16, 1, 9, 0⟩, ⟨33, 2, 9, 7⟩, ⟨36, 2, 9, 7⟩, ⟨36, 2, 4, 7⟩], 36⟩, ⟨0, [⟨0, 1, 1, 0⟩], 0⟩]) true
+    some [⟨16, [⟨16, 1, 10, 0⟩, ⟨16, 1, 9, 0⟩, ⟨33, 2, 9, 0⟩, ⟨36, 2, 9, 0⟩, ⟨36, 2, 4, 0⟩], 36⟩, ⟨0, [⟨0, 1, 1, 0⟩], 0⟩]) true
   -- The signed LEB128 reader at its limits: -2^63 and 2^63 - 1 in ten
   -- bytes; a tenth byte other than 00 or 7f is refused.
   run_tac expectEq (match sleb ⟨#[0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x7f]⟩ 0 with
@@ -7017,7 +7022,8 @@ theorem lineprog_versions : True := by
     | .error _ => true | _ => false) true
   trivial
 
--- What the producer never writes is refused: `negate_stmt`,
+-- What the producer never writes is refused: `set_column` (lean-cc's
+-- rows are all at column 0), `negate_stmt`,
 -- `set_basic_block`, `set_prologue_end`, `set_epilogue_begin`,
 -- `set_isa`, `DW_LNE_define_file`, `DW_LNE_set_discriminator`, a vendor
 -- extended opcode; a header whose `default_is_stmt` is not 1, whose
@@ -7029,7 +7035,7 @@ theorem lineprog_versions : True := by
 -- with two, an unfinished one after an ended one, and a program without
 -- its last `end_sequence`; a negative line.
 theorem lineprog_refusals : True := by
-  run_tac expectEq ([[6], [7], [10], [11], [12, 0], [0, 2, 3, 0], [0, 2, 4, 1], [0, 1, 0x80]].all fun op =>
+  run_tac expectEq ([[5, 0], [6], [7], [10], [11], [12, 0], [0, 2, 3, 0], [0, 2, 4, 1], [0, 1, 0x80]].all fun op =>
     errL (lineProg { line := prog5 (setAddr 0 ++ op ++ endSeq) } 0) "which this reader does not read") true
   run_tac expectEq (errL (lineProg { line := unitOf 5 [8, 0] (hdr5 ([1, 1, 0, 0xfb, 14, 13] ++ stdLens)) (bodyAt 0) } 0) "default_is_stmt is 0" &&
     errL (lineProg { line := unitOf 5 [8, 0] (hdr5 ([1, 1, 2, 0xfb, 14, 13] ++ stdLens)) (bodyAt 0) } 0) "default_is_stmt is 2") true
@@ -7181,8 +7187,9 @@ theorem linerows_paths : True := by
   trivial
 
 -- The header's fields up to the opcode lengths lie within its
--- `header_length` (for the scan too); an empty DWARF 5 file table's
--- formats are checked all the same.
+-- `header_length` (for the scan too); the scan refuses more than one
+-- operation per instruction; an empty DWARF 5 file table's formats are
+-- checked all the same.
 private def shortHl : ByteArray :=
   let rest := [8, 0] ++ le 4 4 ++ hdr5 ++ bodyAt 0
   ⟨(le (2 + rest.length) 4 ++ le 5 2 ++ rest).toArray⟩
@@ -7191,6 +7198,10 @@ private def emptyFiles (fileFmt : List UInt8) : ByteArray :=
 theorem lineprog_header : True := by
   run_tac expectEq (match lineRanges { line := shortHl } true 0 with
     | .error e => (e.splitOn "overrun its header_length").length > 1 | _ => false) true
+  -- The scan refuses two operations per instruction (its arithmetic is
+  -- of one).
+  run_tac expectEq (match lineRanges { line := unitOf 5 [8, 0] (hdr5 ([1, 2, 1, 0xfb, 14, 13] ++ stdLens)) (bodyAt 0) } true 0 with
+    | .error e => (e.splitOn "2 operations per instruction, which the scan does not read").length > 1 | _ => false) true
   run_tac expectEq (errL (lineProg { line := emptyFiles [2, 1, 0x08, 2, 0x06] } 0) "directory index of form 6" &&
     errL (lineProg { line := emptyFiles [2, 1, 0x1e, 2, 0x0b] } 0) "path of form 30") true
   trivial
@@ -7214,6 +7225,10 @@ private def s64 (rs : List (Nat × Rel)) : LineSrc := { line := prog64 (bodyAt 0
 theorem lineprog_relocs_span : True := by
   run_tac expectEq (seqsOf (lineProg (padSrc [(4, { type := 10, sym := 1, addend := 0 })]) 8) == some [⟨0, rowsA, 8⟩] &&
     errL (lineProg (padSrc [(4, r64 1 0)]) 8) "at offset 4 of .debug_line that applies to no field") true
+  -- A 1-byte write (`R_X86_64_8`) ending where the unit starts; a 2-byte
+  -- one (`R_X86_64_16`) crossing into it by one byte.
+  run_tac expectEq (seqsOf (lineProg (padSrc [(7, { type := 14, sym := 1, addend := 0 })]) 8) == some [⟨0, rowsA, 8⟩] &&
+    errL (lineProg (padSrc [(7, { type := 12, sym := 1, addend := 0 })]) 8) "at offset 7 of .debug_line that applies to no field") true
   run_tac expectEq (filesOf (lineProg (s64 [(46, r64 3 0), (60, r64 3 3), (70, r64 3 3)]) 0) == some #[in0 "a.c", in0 "a.c"] &&
     errL (lineProg (s64 [(46, r64 3 0), (70, r64 3 3)]) 0) "unrelocated string offset") true
   trivial
@@ -7225,10 +7240,14 @@ theorem lineprog_relocs_span : True := by
 -- decoder (its addend first); two sections named .text: refused. In an image, a sequence
 -- GNU ld left for discarded code (its `DW_LNE_set_address` 0, its rows
 -- up to 0x2001) beside ours at 0x1000: not ours; with ours at 0, a
--- second table for it.
-private def relDbg (rs : List (Nat × Rel)) (texts : Nat := 1) : Debug :=
+-- second table for it. A second table whose `DW_LNE_set_address` is our
+-- code's placement but whose rows are all past the code: its explicit
+-- address makes it ours, so it is a second table for the code, in an
+-- image and in an object.
+private def farBody (a : Nat) : List UInt8 := setAddr a ++ [2, 16, 1, 2, 1] ++ endSeq
+private def relDbg (rs : List (Nat × Rel)) (texts : Nat := 1) (second : List UInt8 := bodyAt 0) : Debug :=
   { present := true, compressed := false, units := [cuA 5 (some 5), cu2],
-    src := { line := prog5 (bodyAt 0) ++ prog5 (bodyAt 0), rel := true, r := relR ((addrOff, r64 1 0) :: rs) },
+    src := { line := prog5 (bodyAt 0) ++ prog5 second, rel := true, r := relR ((addrOff, r64 1 0) :: rs) },
     syms := Std.HashMap.ofList [("__vcc_text.a", [0])], texts }
 private def n1 : Nat := (prog5 (bodyAt 0)).size
 theorem linerows_ownership : True := by
@@ -7241,6 +7260,14 @@ theorem linerows_ownership : True := by
       [("__vcc_text.a", [0x1000])]) [eA] false false) &&
     errHas (verdict "i" (dbgOf [cuA 5 (some 5), cu2] (prog5 (bodyAt 0) ++ prog5 (setAddr 0 ++ [1, 9] ++ le 0x2001 2 ++ endSeq)))
       [eA] false false) "a second line table") true
+  run_tac expectEq (errHas (verdict "i" (dbgOf [cuA 5 (some 5), cu2] (prog5 (bodyAt 0x1000) ++ prog5 (farBody 0x1000))
+      [("__vcc_text.a", [0x1000])]) [eA] false false) "a second line table" &&
+    errHas (verdict "r" (relDbg [(n1 + addrOff, r64 1 0)] (second := farBody 0)) [eA] true false) "a second line table") true
+  -- A sequence with a row at the initial address 0 and one after an
+  -- explicit 0 (unresolved, our code being at 0x1000): refused, as
+  -- mixing resolved and unresolved addresses.
+  run_tac expectEq (errHas (verdict "i" (dbgOf [cuA 5 (some 5), cu2] (prog5 (bodyAt 0x1000) ++ prog5 ([1] ++ setAddr 0 ++ [1] ++ endSeq))
+      [("__vcc_text.a", [0x1000])]) [eA] false false) "both resolved and unresolved addresses") true
   trivial
 end DebugVerdict
 

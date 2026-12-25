@@ -48,6 +48,17 @@ theorem rows_trailing : rowsOf 0 [ret, .loc 1 1 0] = none := by decide +kernel
 
 theorem rows_two_locs : rowsOf 0 [.loc 1 1 0, .loc 1 2 0, ret] = none := by decide +kernel
 
+/-- The program's one `.text` section is the code: its rows and size,
+beside a data section; none with no `.text` section or two. -/
+def textSec : VerifiedAsm.Section X86Asm.x86_64 := { name := .text, items := its }
+def dataSec : VerifiedAsm.Section X86Asm.x86_64 := { name := .data, items := [.zero 4] }
+
+theorem text_one : sectionsRows [dataSec, textSec] = some ([⟨0, 1, 7, 0⟩, ⟨4, 2, 9, 3⟩], 7) := by decide +kernel
+
+theorem text_none : sectionsRows [dataSec] = none := by decide +kernel
+
+theorem text_two : sectionsRows [textSec, textSec] = none := by decide +kernel
+
 /-- Rows at 2 and 6 of a section of size 9. -/
 def rs : List Row := [⟨2, 1, 10, 0⟩, ⟨6, 1, 11, 0⟩]
 

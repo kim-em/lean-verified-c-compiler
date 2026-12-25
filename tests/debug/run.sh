@@ -40,7 +40,7 @@
 #   model rows, at the checked link and at --check-image; refused, in an
 #   object and in an image: a row's line, a row's address, the code's
 #   end, a file's name and default_is_stmt each changed; at -O0 and
-#   -O2, DWARF 5 and 4, each object's rows are exactly its .loc lines
+#   -O2, DWARF 5 to 2, each object's rows are exactly its .loc lines
 #   (GNU as adds none of its own), and the objects' checked link and the
 #   image's --check-image pass; the file entries and directory 0 the
 #   check expects are GNU as's, over a table of path shapes;
@@ -665,6 +665,7 @@ cd -P "$rb" || exit 1
   && objcopy --add-section .debug_line=/dev/null c0.o c0l.o 2>> rb.err \
   && ld -r c4.o m4.o -o r4.o 2>> rb.err && ld -r c4v3.o m4.o -o r3.o 2>> rb.err \
   && ld -r -S c4.o m4.o -o rS.o 2>> rb.err && ld -r --unique=.debug_info c4.o m4.o -o rU.o 2>> rb.err \
+  && ld -r --unique=.text c4.o m4.o -o rUt.o 2>> rb.err \
   && rm -f lg.a l3.a && ar rcs lg.a c4.o 2>> rb.err && ar rcs l3.a c4v3.o 2>> rb.err \
   || { echo "SETUP $(head -2 rb.err)"; exit 1; }
 # Foreign objects beside lean-cc units, from gcc: a thread-local variable
@@ -767,6 +768,8 @@ rbref "a stripped ld -r object of two -g units (ld -r -S)" rb.err "rS.o has no .
   "$cc" -fvcc-require-image-check rS.o -o rb-app
 rbref "an ld -r object with two .debug_info sections (ld -r --unique)" rb.err "two sections named .debug_info" \
   "$cc" -fvcc-require-image-check rU.o -o rb-app
+rbref "an ld -r object with two .text sections (ld -r --unique=.text)" rb.err "sections named .text (\`ld -r --unique\`), which the line-row check does not tell apart" \
+  "$cc" -fvcc-require-image-check rUt.o -o rb-app
 rbref "a -g0 object given a .debug_line section" rb.err "has a .debug_info or .debug_line section, but its one unit calls.c records no debug information" \
   "$cc" -fvcc-require-image-check c0l.o m4.o -o rb-app
 # An ld -r object of one lean-cc unit and a foreign unit: its one record
@@ -886,21 +889,23 @@ if "$cc" -fvcc-require-image-check c4.o m4.o -o rb-ln 2> rb.err; then
   done
 else fail "readback: the line rows' link: $(head -2 rb.err)"; fi
 # GNU as adds no row of its own (none for the end of the code, none for
-# the CFI directives): at -O0 and -O2, DWARF 5 and 4, each object's line
+# the CFI directives): at -O0 and -O2, DWARF 5 to 2, each object's line
 # program has exactly as many rows (every row but the end markers, of
 # any file) as its assembly has .loc lines, and the objects' checked link
 # and --check-image pass (the verdict, linesProblem, refuses a program
 # whose rows are not the model's, an extra one among them:
 # tests/lean/DriverTests.lean, linerows_verdict).
 # rowcount OBJ: the rows of OBJ's line programs, end markers aside (a
-# file name may hold spaces: the line number and address end the row).
+# file name may hold spaces: the line number, the address and readelf's
+# optional view and statement columns end the row, which a heading's
+# text does not).
 rowcount() {
   local t
   t=$(LC_ALL=C readelf --debug-dump=decodedline "$1") || return 1
-  printf '%s\n' "$t" | grep -cE '^.*[^ ] +[0-9]+ +(0x[0-9a-f]+|0)( |$)'
+  printf '%s\n' "$t" | grep -cE '^.*[^ ] +[0-9]+ +(0x[0-9a-f]+|0)( +[0-9]+)?( +x)?$'
 }
 for o in 0 2; do
-  for v in 5 4; do
+  for v in 5 4 3 2; do
     rm -f rb-lo
     if "$cc" -g -gdwarf-$v -O$o -S calls.c -o lo-c.s 2> rb.err && "$cc" -g -gdwarf-$v -O$o -S main.c -o lo-m.s 2>> rb.err \
        && "$cc" -g -gdwarf-$v -O$o -c calls.c -o lo-c.o 2>> rb.err && "$cc" -g -gdwarf-$v -O$o -c main.c -o lo-m.o 2>> rb.err \
@@ -921,7 +926,8 @@ done
 # vcc-line-rows --as-file-ent) are the ones GNU as writes, read back by
 # readelf: assembled as lean-cc assembles a unit (PWD the physical
 # directory, its rule --debug-prefix-map=<it>=<the directory>, the
-# DWARF 5 .file 0 naming the unit).
+# DWARF 5 .file 0 naming the unit, u.c, apart from the file's name). No
+# name holds a quote or a backslash, so the directives need no escaping.
 mkdir -p fe && fdir=$(cd fe && pwd -P)
 # feread OBJ: OBJ's directory 0 (DWARF 5, else empty) and its file 1's
 # directory ("0", or "d:" and its name) and name, one per line, from
@@ -952,7 +958,7 @@ feshapes=("" a.c  "" sub/a.c  "" /a.c  "." a.c  "." ./a.c  "." sub/../x.h  "/w//
 for v in 5 4; do
   for ((k = 0; k < ${#feshapes[@]}; k += 2)); do
     fcd=${feshapes[k]} fn=${feshapes[k + 1]}
-    { if [ $v = 5 ]; then printf '\t.file 0 "%s" "%s"\n' "$fcd" "$fn"; fi
+    { if [ $v = 5 ]; then printf '\t.file 0 "%s" "u.c"\n' "$fcd"; fi
       printf '\t.file 1 "%s"\n\t.text\n\t.loc 1 4 0\n\tnop\n' "$fn"; } > fe/t.s
     if (cd fe && PWD="$fdir" as --gdwarf-$v "--debug-prefix-map=$fdir=$fcd" -o t.o t.s) 2> rb.err \
        && got=$(feread fe/t.o) && want=$("$rows" --as-file-ent $v "$fcd" "$fn" 2>> rb.err); then

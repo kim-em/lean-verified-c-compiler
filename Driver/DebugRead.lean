@@ -27,9 +27,10 @@ hash, so the checked link (on its relocatable inputs) and `--check-image`
   directory) that the unit record gives (`expectOf`): the name `.file 0`
   writes under DWARF 5 (`CUnit.debugUnitName`), else the file table's
   first name, which GNU `as` names the unit after; and `Record.compDir`.
-* The line programs of the compilation units that meet our units' code
-  are decoded and must hold exactly the units' line rows (D2e0,
-  `verdict`, `lineRanges`, `lineProg`, `linesProblem`;
+* The line programs of the compilation units of a checked unit's pair
+  that meet its code (a row, the end or an explicit address of a
+  sequence at it) are decoded and must hold exactly the units' line rows
+  (D2e0, `verdict`, `lineRanges`, `lineProg`, `linesProblem`;
   `VerifiedCCSpec/Target/X64/LineRows.lean`).
 * Compressed debug sections (`SHF_COMPRESSED`, or a `.zdebug_` name) are
   refused with their own verdict: this reader does not decompress
@@ -226,11 +227,13 @@ structure Rel where
   addend : Nat
   deriving Repr
 
-/-- How many bytes an x86-64 relocation of type `t` writes, for the
-relocations of a line program (`lineProg`): 4 for `R_X86_64_32`,
+/-- The bytes an x86-64 relocation of type `t` is taken to write, for
+the relocations of a line program (`lineProg`): 4 for `R_X86_64_32`,
 `32S` and `PC32` (10, 11, 2), 2 for `R_X86_64_16` and `PC16` (12, 13),
-1 for `R_X86_64_8` and `PC8` (14, 15), else 8, the widest (a type
-counted as wider than it writes only refuses more). -/
+1 for `R_X86_64_8` and `PC8` (14, 15), and for every other type 8, the
+widest, a conservative fallback rather than its width (`R_X86_64_NONE`
+writes nothing): such a relocation in the 7 bytes before a line program
+refuses it, a completeness limit (docs/DRIVER.md, *The line rows*). -/
 def relWidth (t : Nat) : Nat :=
   if t == 10 || t == 11 || t == 2 then 4
   else if t == 12 || t == 13 then 2
@@ -429,11 +432,13 @@ A compilation unit's line program, read in two ways (docs/TRUST.md,
   `scanAddr`, the special opcodes, `advance_pc`, `const_add_pc`,
   `fixed_advance_pc`), steps over the other standard opcodes by the
   header's operand counts and the other extended ones by their length,
-  and fails on a header or opcode it cannot step over. It decides
-  ownership (`verdict`): a compilation unit whose sequences do not meet
-  our code's placements is taken for another's and not compared, which
-  a misplaced table of ours would be too; the placements of our code
-  are each needed to have their table.
+  and fails on a header or opcode it cannot step over (and on more than
+  one operation per instruction). It decides ownership (`verdict`): a
+  sequence meets our code when an address at which it emits a row, ends,
+  or is set by `DW_LNE_set_address` is in it; a compilation unit none of
+  whose sequences meets our code's placements is taken for another's and
+  not compared, which a misplaced table of ours would be too; the
+  placements of our code are each needed to have their table.
 * `lineProg` decodes one that does in full, by the DWARF state machine
   (DWARF 5 section 6.2; DWARF 2 to 4 the same, with their own file
   tables). Only what GNU `as` 2.41 writes for a lean-cc unit is read:
@@ -587,24 +592,29 @@ def lineHdr (d : ByteArray) (o : Nat) : Except String LineHdr := do
   let p := hlOff + osz
   let progStart := p + hl
   if progStart > unitEnd then throw "a line program header that overruns its unit"
-  let minInst ← byte p
-  let (maxOps, q) ← if v ≥ 4 then do pure (← byte (p + 1), p + 2) else pure (1, p + 1)
-  let defStmt ← byte q
-  let lb0 ← byte (q + 1)
-  let lineRange ← byte (q + 2)
-  let opBase ← byte (q + 3)
+  -- The fields up to the opcode lengths lie in the header: each is read
+  -- within it.
+  let hbyte (q : Nat) : Except String Nat :=
+    if q < progStart then byte q else throw "a line program header whose fields overrun its header_length"
+  let minInst ← hbyte p
+  let (maxOps, q) ← if v ≥ 4 then do pure (← hbyte (p + 1), p + 2) else pure (1, p + 1)
+  let defStmt ← hbyte q
+  let lb0 ← hbyte (q + 1)
+  let lineRange ← hbyte (q + 2)
+  let opBase ← hbyte (q + 3)
   if lineRange == 0 then throw "a line program with line range 0"
   if opBase == 0 then throw "a line program with opcode base 0"
-  -- The fields up to the opcode lengths lie in the header.
-  if q + 4 + (opBase - 1) > progStart then throw "a line program header whose fields overrun its header_length"
-  let lens ← (List.range (opBase - 1)).mapM fun i => byte (q + 4 + i)
+  let lens ← (List.range (opBase - 1)).mapM fun i => hbyte (q + 4 + i)
   return { v, w64, fields := q + 4 + (opBase - 1), progStart, unitEnd, minInst,
            lineBase := if lb0 ≥ 128 then (lb0 : Int) - 256 else lb0, lineRange, opBase, lens, defStmt, maxOps }
 
 /-- The address a `DW_LNE_set_address` operand at `q` gives, for the
 scan, of any producer: in a linked file its 8 bytes, except that 0 is
-`none` (unknown) unless `zero` (GNU `ld` resolves the address of
-discarded code to 0, and no placement of ours is at 0); in a relocatable
+`none` (unresolved) unless `zero`, a classification convention, not a
+finding of provenance: GNU `ld` resolves the address of discarded code
+to 0, and when no placement of ours is at 0 an explicit 0 is taken for
+that, apart from the line machine's initial 0 (`lineRanges`); in a
+relocatable
 object the `.text` offset its relocation gives, by any `R_X86_64_64`
 against any symbol defined in `.text` (its value plus the signed
 addend), and `none` when that is not one (no relocation, another type,
@@ -623,6 +633,11 @@ def scanAddr (s : LineSrc) (zero : Bool) (q : Nat) : Except String (Option Nat) 
   let v : Int := (sv : Int) + add
   return if v < 0 || v ≥ 2 ^ 64 then none else some v.toNat
 
+/-- The scan's refusal of a sequence with both resolved and unresolved
+addresses (`lineRanges`). -/
+def mixedMsg : String :=
+  "a line program sequence with both resolved and unresolved addresses (unresolved: in an object, an address not relocated by an R_X86_64_64 against a symbol of .text; in a linked file, an explicit address 0)"
+
 /-- The address ranges of the sequences of the line program at `o`, of
 any producer: for each sequence, `some (lo, hi)`, the lowest and highest
 of the addresses at which it emits a row or ends, when each of them is
@@ -635,8 +650,12 @@ it advance a known address. A sequence with
 known and unknown ones is refused, and so is a program that overruns
 its unit. -/
 def lineRanges (s : LineSrc) (zero : Bool) (o : Nat) : Except String (List (Option (Nat × Nat))) := do
-  let d := s.line
-  let h ← lineHdr d o
+  let h ← lineHdr s.line o
+  -- Its opcodes and operands are read within its unit.
+  let d := s.line.extract 0 h.unitEnd
+  -- The address arithmetic below is of one operation per instruction.
+  unless h.maxOps == 1 do
+    throw s!"a line program with {h.maxOps} operations per instruction, which the scan does not read (only one, as on x86-64)"
   let start : Option Nat := if s.rel then none else some 0
   let mut q := h.progStart
   let mut out : Array (Option (Nat × Nat)) := #[]
@@ -661,7 +680,11 @@ def lineRanges (s : LineSrc) (zero : Bool) (o : Nat) : Except String (List (Opti
       let (elen, q1) ← uleb d q
       if elen == 0 || q1 + elen > h.unitEnd then throw "an extended opcode that overruns its line program"
       let some sub := readLE d q1 1 | throw "a truncated line program"
-      if sub == 2 && elen == 9 then addr ← scanAddr s zero (q1 + 1)
+      -- An explicit `DW_LNE_set_address` target is an address of its
+      -- sequence too, whether or not a row is emitted there.
+      if sub == 2 && elen == 9 then
+        addr ← scanAddr s zero (q1 + 1)
+        emits := true
       if sub == 1 then
         emits := true
         ends := true
@@ -678,6 +701,7 @@ def lineRanges (s : LineSrc) (zero : Bool) (o : Nat) : Except String (List (Opti
       addr := addr.map (· + x); q := q + 2
     else
       for _ in [0:h.lens[op - 1]!] do q ← lebEnd d q
+    -- (`emits`: a row, the end, or an explicit address.)
     if emits then
       match addr with
       | some a =>
@@ -690,12 +714,12 @@ def lineRanges (s : LineSrc) (zero : Bool) (o : Nat) : Except String (List (Opti
         known := true
       | none => unknown := true
     if ends then
-      if known && unknown then throw "a line program sequence with addresses in .text and elsewhere"
+      if known && unknown then throw mixedMsg
       out := out.push (if known then some (lo, hi) else none)
       addr := start; known := false; unknown := false; open_ := false
   unless q == h.unitEnd do throw "a line program that overruns its unit"
   if open_ then
-    if known && unknown then throw "a line program sequence with addresses in .text and elsewhere"
+    if known && unknown then throw mixedMsg
     out := out.push (if known then some (lo, hi) else none)
   return out.toList
 
@@ -709,8 +733,9 @@ DWARF 5 the directory format `DW_LNCT_path` alone and the file format
 `strp` or `line_strp`, an index as `udata`, `data1` or `data2`), with a
 directory 0; under DWARF 2 to 4 each file's time and size 0. The
 opcodes read are those `as` writes: the special opcodes,
-`DW_LNS_copy`, `advance_pc`, `advance_line`, `set_file`, `set_column`,
-`const_add_pc` and `fixed_advance_pc`, and `DW_LNE_end_sequence` and
+`DW_LNS_copy`, `advance_pc`, `advance_line`, `set_file`,
+`const_add_pc` and `fixed_advance_pc` (not `set_column`: lean-cc writes
+column 0, the initial one, so `as` writes none), and `DW_LNE_end_sequence` and
 `set_address`. Every other opcode is refused. Each sequence begins with
 its one `DW_LNE_set_address` and ends with `DW_LNE_end_sequence`, and
 the last one ends the unit. In a relocatable object, every
@@ -719,8 +744,10 @@ section symbol of `.text`, every `strp` or `line_strp` against its
 string section, and every relocation of the unit's bytes must be one of
 these. -/
 def lineProg (s : LineSrc) (o : Nat) : Except String LineProg := do
-  let d := s.line
-  let h ← lineHdr d o
+  let h ← lineHdr s.line o
+  -- Its file table is read within its header, its opcodes and operands
+  -- within its unit (`d` again, below).
+  let d := s.line.extract 0 h.progStart
   let v := h.v
   let osz := if h.w64 then 8 else 4
   unless h.minInst == 1 do throw s!"a line program with minimum instruction length {h.minInst}, not 1"
@@ -737,7 +764,7 @@ def lineProg (s : LineSrc) (o : Nat) : Except String LineProg := do
   let mut used : Array Nat := #[]
   let byte (q : Nat) : Except String Nat := match readLE d q 1 with
     | some x => pure x
-    | none => throw "a truncated line program header"
+    | none => throw "a line program header whose file table overruns its header_length"
   let mut p := h.fields
   let mut files : Array (Option FileEnt) := #[]
   let mut dir0 : Option (Option String) := none
@@ -814,6 +841,7 @@ def lineProg (s : LineSrc) (o : Nat) : Except String LineProg := do
       files := files.push (some { dir, name := x })
   unless p == h.progStart do throw "a line program header whose length is not that of its fields"
   -- The state machine.
+  let d := s.line.extract 0 h.unitEnd
   let mut seqs : Array LineSeq := #[]
   let mut rows : Array LineRow := #[]
   let mut inSeq := false
@@ -821,7 +849,8 @@ def lineProg (s : LineSrc) (o : Nat) : Except String LineProg := do
   let mut addr := 0
   let mut file := 1
   let mut line : Int := 1
-  let mut col := 0
+  -- `DW_LNS_set_column` is refused: lean-cc's `.loc` lines give column 0.
+  let col := 0
   let mut q := h.progStart
   let row (addr file : Nat) (line : Int) (col : Nat) : Except String LineRow := do
     if line < 0 then throw "a line program row with a negative line"
@@ -846,7 +875,7 @@ def lineProg (s : LineSrc) (o : Nat) : Except String LineProg := do
         unless elen == 1 do throw "a DW_LNE_end_sequence with operands"
         let _ ← row addr file line col
         seqs := seqs.push { start, rows := rows.toList, endAddr := addr }
-        rows := #[]; inSeq := false; addr := 0; file := 1; line := 1; col := 0
+        rows := #[]; inSeq := false; addr := 0; file := 1; line := 1
       | 2 =>
         unless elen == 9 do throw "a DW_LNE_set_address whose operand is not 8 bytes"
         if inSeq then throw "a second DW_LNE_set_address in one sequence"
@@ -863,7 +892,6 @@ def lineProg (s : LineSrc) (o : Nat) : Except String LineProg := do
       | 2 => let (x, q') ← uleb d q; addr := addr + x; q := q'
       | 3 => let (x, q') ← sleb d q; line := line + x; q := q'
       | 4 => let (x, q') ← uleb d q; file := x; q := q'
-      | 5 => let (x, q') ← uleb d q; col := x; q := q'
       | 8 => addr := addr + (255 - h.opBase) / h.lineRange
       | 9 =>
         let some x := readLE d q 2 | throw "a truncated line program"
@@ -1112,9 +1140,10 @@ symbols in the file as the unit has occurrences (in an object, at
 `.text` offsets; in an image, at addresses), its placements, all
 distinct. Each compilation unit of the pair has its line program
 scanned, whatever its producer, for its sequences' ranges
-(`lineRanges`; an explicit address 0 in an image is GNU `ld`'s for
-discarded code unless a placement is at 0). One whose sequences meet
-none of the group's code is taken for another producer's (a frozen
+(`lineRanges`: the addresses at which a sequence emits a row, ends, or
+is set by `DW_LNE_set_address`; by convention an explicit address 0 in
+an image is unresolved, as GNU `ld`'s for discarded code, unless a
+placement is at 0). One whose sequences meet none of the group's code is taken for another producer's (a frozen
 unit's, say; a misplaced table of ours would be taken so too, and its
 placement then has no table): refused in an exclusive input, else not
 decoded and not compared. One that meets it is decoded

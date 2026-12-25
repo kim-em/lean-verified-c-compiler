@@ -1656,16 +1656,22 @@ per occurrence):
   producer: the opcodes that set or advance the address are
   interpreted, the others stepped over by their operand counts and
   lengths, and a header or opcode that cannot be stepped over is
-  refused. In an object an address is the `.text` offset its relocation
-  gives (against any symbol of `.text`); in an image an explicit
-  address 0 is GNU ld's for discarded code, not ours, unless our code is
-  at 0. A table that meets none of the group's code is taken for
-  another producer's (a misplaced table of ours would be too, leaving
-  its code without one), refused in an input of one record and
-  otherwise not compared. One that meets it is read in full,
-  and only what GNU `as` 2.41 writes for our units is read: any other
-  opcode (`negate_stmt`, `set_discriminator`, `DW_LNE_define_file`, a
-  vendor one), header value, file-table form or relocation is refused.
+  refused. A sequence meets the code when an address at which it emits
+  a row, ends, or is set by `DW_LNE_set_address` is in the code. In an
+  object an address is the `.text` offset that an `R_X86_64_64`
+  against a symbol defined in `.text` gives, the symbol's value plus the
+  signed addend; any other operand is unresolved. In an image, by
+  convention, an explicit address 0 is unresolved (GNU ld writes 0 for
+  discarded code; the check does not establish that it was), unless our
+  code is at 0; the line machine's initial address 0 is resolved. A
+  table that meets none of the group's code is taken for another
+  producer's (a misplaced table of ours would be too, leaving its code
+  without one), refused in an input of one record and otherwise not
+  compared. One that meets it is read in full, and only what GNU `as`
+  2.41 writes for our units is read: any other opcode (`set_column`,
+  as lean-cc writes column 0; `negate_stmt`, `set_discriminator`,
+  `DW_LNE_define_file`, a vendor one), header value, file-table form or
+  relocation is refused.
   It must have one sequence, from a placement no other table claims,
   whose rows are the `.loc` items' at their instructions' offsets with
   their files, lines and columns, ending at the code's end. Each file a
@@ -1684,7 +1690,19 @@ per occurrence):
   the code away from its placement, a second table for one placement, a
   placement with no table, or a code label with the wrong number of
   symbols. The file entries no row uses, and the compilation units'
-  address attributes, are not compared.
+  address attributes, are not compared. As for the rest of the checked
+  link, the verdict is on the input bytes read after the link: that they
+  are the bytes the link read is the correspondence premise
+  (docs/TRUST.md, *The correspondence premise*).
+
+  Completeness limits: these are refused rather than read, whoever wrote
+  them. A relocatable object with two sections named `.text`. A line
+  program, of any compilation unit of a checked pair, whose header gives
+  more than one operation per instruction. A sequence with both resolved
+  and unresolved addresses. Any other producer's table of the pair that
+  meets our code. A relocation of a type not listed in
+  `DebugRead.relWidth` in the 7 bytes before a line program, since it is
+  taken to write 8 bytes.
 
 **Prefix maps and the compilation directory** (D1b3b). At a debug
 level above 0 the compiler maps every name it writes under the

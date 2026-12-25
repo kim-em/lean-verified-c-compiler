@@ -9339,7 +9339,8 @@ tests/lean/IntakeTests.lean. Registered and run on the PR.
 The line rows of a compiled unit (`VerifiedCCSpec/Target/X64/LineRows.lean`)
 and the driver's check that the debug sections carry them
 (`Driver/DebugRead.lean`, docs/TRUST.md, *The line rows read back*).
-Five mutations change the model rows or the lookup. Thirty change the
+Six mutations change the model rows, their section or the lookup.
+Thirty-one change the
 decoder or the verdict: an opcode's arithmetic, the file entries and
 directory 0 GNU `as` writes, a refusal of what the producer never
 writes, a relocation check, or one of the comparisons and ownership
@@ -9353,6 +9354,7 @@ or tests/lean/DriverTests.lean. Registered and run on the PR.
 | `lr-loc-any` | Target/X64/LineRows | rowsOf: a .loc not directly before an instruction is a row all the same | LineRowsTests `rows_label_between` | not measured |
 | `lr-at-end` | Target/X64/LineRows | rowAt: the last row's range includes the code's end | LineRowsTests `at_end` | not measured |
 | `lr-at-exact` | Target/X64/LineRows | rowAt: only a row's own offset has it | LineRowsTests `at_between` | not measured |
+| `lr-text-first` | Target/X64/LineRows | sectionsRows: the first of two .text sections taken for the code | LineRowsTests `text_two` | not measured |
 | `lr-pos-index` | Target/X64/LineRows | Row.pos: file numbers from 0, not 1 | LineRowsTests `pos_named` | not measured |
 | `dr-special-base` | Driver/DebugRead | lineProg: a special opcode's line step without the line base | DriverTests `lineprog_versions` | not measured |
 | `dr-const-add-pc` | Driver/DebugRead | lineProg: DW_LNS_const_add_pc advances by the adjusted opcode 255, not its address step | DriverTests `lineprog_versions` | not measured |
@@ -9377,6 +9379,9 @@ or tests/lean/DriverTests.lean. Registered and run on the PR.
 | `dr-scan-zero` | Driver/DebugRead | scanAddr: an explicit address 0 in an image is code (GNU ld's discarded sequences taken for ours) | DriverTests `linerows_ownership` | not measured |
 | `dr-two-text` | Driver/DebugRead | verdict: a relocatable object with two sections named .text accepted | DriverTests `linerows_ownership` | not measured |
 | `dr-hdr-bound` | Driver/DebugRead | lineHdr: the header's fields read past its header_length | DriverTests `lineprog_header` | not measured |
+| `dr-scan-setaddr` | Driver/DebugRead | lineRanges: an explicit DW_LNE_set_address target not an address of its sequence (a table set to our code with its rows past it unseen) | DriverTests `linerows_ownership` | not measured |
+| `dr-set-column` | Driver/DebugRead | lineProg: DW_LNS_set_column read (its operand skipped) instead of refused | DriverTests `lineprog_refusals` | not measured |
+| `dr-scan-maxops` | Driver/DebugRead | lineRanges: more than one operation per instruction scanned with one's arithmetic | DriverTests `lineprog_header` | not measured |
 | `dr-empty-forms` | Driver/DebugRead | lineProg: the file format's index form unchecked when the file table is empty | DriverTests `lineprog_header` | not measured |
 | `dr-second-claim` | Driver/DebugRead | verdict: a second line table for code already covered accepted | DriverTests `linerows_copies` | not measured |
 | `dr-scan-start` | Driver/DebugRead | lineRanges: the address register's initial 0 unknown in a linked file | DriverTests `linerows_copies` | not measured |
