@@ -213,4 +213,25 @@ theorem resDestOK_startIn {m₁ m₂ m' : C.Mem} {u d body args vs dest}
       exact hnv ((volBits_congr he _ _ _).1 hvb)
     · rw [hb₀] at hn; cases hn
 
+/-- **The activation a call returned in memory starts**
+(`CallStep.internalMem`) has `ResDestOK` in any memory that grows the
+one with its fresh temporary, of no volatile bit, by blocks with no
+volatile bit or fresh automatic volatile objects. -/
+theorem resDestOK_fresh {m₀ m' : C.Mem} {u d body} {bt : C.BlockId} {blk₀ : C.Block} (hb₀ : m₀.blocks bt = some blk₀)
+    (hnv : ∀ j k, ¬ blk₀.VolatileAt j k) (hg : TyGrow m₀ m') (hk : NVBack m₀ m') :
+    ResDestOK L m' (Act.startIn u d body (some (.blk bt 0 .whole))) := by
+  intro p hp n _ b off hpos
+  cases hp
+  obtain ⟨rfl, rfl⟩ := hpos
+  refine ⟨fun _ => ?_, fun blk' hb' hvb => ?_⟩
+  · obtain ⟨blk', hb', -⟩ := hg _ _ hb₀
+    simp [hb']
+  rcases hk _ blk' hb' with h₀ | ⟨blk, hb, he⟩ | ⟨hn, -⟩
+  · obtain ⟨j, k, -, -, -, hv⟩ := hvb
+    exact h₀ j k hv
+  · rw [hb₀] at hb; cases hb
+    obtain ⟨j, k, -, -, -, hv⟩ := (volBits_congr he _ _ _).1 hvb
+    exact hnv j k hv
+  · rw [hb₀] at hn; cases hn
+
 end VerifiedCC.Proof.Lower

@@ -39,11 +39,53 @@ theorem inArgs_pres {L : C.Linked} {m m' : C.Mem} {u d body args vs dest} (h : C
   | mem _ ha _ _ _ _ _ _ h => exact (CStep.ofAbi_pres ha).trans (CStep.ofAbiList_pres h)
 
 /-- The memory invariant of a state's memory, from the progress invariant. -/
-theorem minv_of_sinv {fl vo : Bool} {L : C.Linked} : ∀ {s : C.State} {m : C.Mem}, Progress.SInvAt ⟨fl, vo, false, false⟩ L s → memOf s = some m → C.MInv m
+theorem minv_of_sinv {fl vo mem : Bool} {L : C.Linked} : ∀ {s : C.State} {m : C.Mem}, Progress.SInvAt ⟨fl, vo, false, mem⟩ L s → memOf s = some m → C.MInv m
   | .stmt .., _, h, hm | .expr .., _, h, hm | .ret .., _, h, hm => by cases hm; exact h.1.1
   | .wait .., _, h, hm => by cases hm; exact h.1
   | .emit _ s, _, h, hm => minv_of_sinv (s := s) h hm
   | .wrong, _, _, hm | .envWrong, _, _, hm | .halted, _, _, hm | .trapped, _, _, hm => by cases hm
+
+/-- **The temporary of a call returned in memory** (`CallStep.internalMem`):
+a fresh block of no declared type, so with no volatile bit, then the
+parameters, of no volatile part or automatic volatile objects. -/
+theorem intMem_grow {L : C.Linked} {m m₀ m' : C.Mem} {n al : Nat} {bt : C.BlockId} {a a' : C.Act}
+    {params : List Param} {vs bs}
+    (hal : m.alloc n al .untyped (.object true) .unit false = (m₀, bt)) (hc : ∃ pl, C.Mem.Consistent m₀ pl)
+    (hb : C.BindParams L a m₀ params vs a' m' bs)
+    (hv : ∀ p ∈ params, C.TyNoVol (L.comps a.unit) p.var.type ∨ AutoVolTy p.var.type) (hw : C.MInv m) :
+    TyGrow m m' ∧ NVBack m m' ∧ C.MInv m₀ ∧ TyGrow m₀ m' ∧ NVBack m₀ m' ∧ bt = m.next ∧
+      m₀.blocks bt = some (newBlock m n al .untyped (.object true) .unit false) := by
+  have e := congrArg Prod.fst hal
+  have e' := congrArg Prod.snd hal
+  simp only at e e'
+  subst e e'
+  have hw₀ := (alloc_pres hc hw).1
+  obtain ⟨h₁, h₂, -⟩ := bindParams_grow hb hv hw₀
+  have g := tyGrow_alloc hw n al .untyped (.object true) .unit false
+  exact ⟨g.trans h₁, (nvBack_alloc m (t := .untyped) _ _ _ trivial).trans g h₂, hw₀, h₁, h₂, rfl, alloc_new ..⟩
+
+/-- **The temporary of a call out returned in memory**
+(`CallStep.externalMem`): the arguments' memory, then a fresh block of
+no declared type, revealed and shared. -/
+theorem extMem_grow {T : Target} {cs es} {m m₁ m₂ m₃ m₃' m₄ : C.Mem} {vs abis roots} {n al : Nat} {bt : C.BlockId} {a₀ : Nat}
+    {blkT : C.Block} {sym h ci}
+    (ht : C.ToAbiList T cs es m vs m₁ abis) (hx : m₁.ExposeClosure roots m₂) (hrs : m₂.RevealShared m₃)
+    (hal : m₃.alloc n al .untyped (.object true) .unit false = (m₃', bt)) (hr : m₃'.Reveal bt m₄ a₀)
+    (hbt : m₄.blocks bt = some blkT) (hw : C.MInv m) :
+    TyGrow m ((m₄.update bt { blkT with shared := true }).recordExt sym h ci).pushView ∧
+      NVBack m ((m₄.update bt { blkT with shared := true }).recordExt sym h ci).pushView := by
+  have k₁ : TyKeep m m₃ := ((TyKeep.toAbiList ht).trans (TyKeep.exposeClosure hx)).trans (TyKeep.revealShared hrs)
+  have hw₃ : C.MInv m₃ := (((toAbiList_pres ht).trans (exposeClosure_pres hx)).trans (revealShared_pres hrs) hw).1
+  have e := congrArg Prod.fst hal
+  simp only at e
+  subst e
+  have g := tyGrow_alloc hw₃ n al .untyped (.object true) .unit false
+  have nv := nvBack_alloc m₃ (n := n) (al := al) (t := .untyped) (.object true) .unit false trivial
+  have k₂ : TyKeep (m₃.alloc n al .untyped (.object true) .unit false).1
+      ((m₄.update bt { blkT with shared := true }).recordExt sym h ci).pushView :=
+    ((TyKeep.reveal hr).trans (TyKeep.update (blk' := { blkT with shared := true }) hbt rfl rfl)).trans
+      (TyKeep.of_blocks rfl)
+  exact TyGrow.trans_nv (TyGrow.trans_nv k₁.growNV ⟨g, nv⟩) k₂.growNV
 
 /-- **A variadic entry's two areas** (`CallStep.internalVa`): allocating
 the register save area and the overflow area, untyped, and installing a
@@ -76,7 +118,7 @@ successor with a memory: the allocations are of those objects or of
 no declared type, and the other operations keep each block's declared
 type, size and kind. -/
 theorem memGrow_step (hV : ObjsVolOK ps)
-    {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') {fl : Bool} (hinv : InvAt fl vo ps s) :
+    {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') {fl mem : Bool} (hinv : InvM fl vo mem ps s) :
     ∀ m', memOf s' = some m' → ∃ m, memOf s = some m ∧ TyGrow m m' ∧ NVBack m m' := by
   have hw : ∀ m, memOf s = some m → C.MInv m := fun _ hm => minv_of_sinv hinv.sinv hm
   have kp : ∀ {m m'}, memOf s = some m → TyKeep m m' → ∃ m, memOf s = some m ∧ TyGrow m m' ∧ NVBack m m' :=
@@ -113,8 +155,9 @@ theorem memGrow_step (hV : ObjsVolOK ps)
     cases hc with
     | internal _ _ _ _ _ _ _ hdef _ _ _ _ _ _ hb | internalVol _ _ _ _ _ _ _ hdef _ _ _ _ _ _ hb =>
       cases hm'; obtain ⟨h₁, h₂, -⟩ := bindParams_grow hb (hV.params hdef) (hw _ rfl); exact ⟨_, rfl, h₁, h₂⟩
-    | internalMem hp _ _ _ _ _ _ _ _ hcmp _ _ _ hr | internalMemVol hp _ _ _ _ _ _ _ _ hcmp _ _ _ hr =>
-      exact (no_internalMem hinv.typed hp hcmp hr).elim
+    | internalMem _ _ _ _ _ _ _ hdef _ _ _ _ _ _ _ _ hal hc hb
+    | internalMemVol _ _ _ _ _ _ _ hdef _ _ _ _ _ _ _ _ hal hc hb =>
+      cases hm'; obtain ⟨h₁, h₂, -⟩ := intMem_grow hal hc hb (hV.params hdef) (hw _ rfl); exact ⟨_, rfl, h₁, h₂⟩
     | internalVa _ _ _ _ _ _ _ hdef _ _ _ _ _ hb _ _ hc =>
       cases hm'
       obtain ⟨h₁, h₂, hw'⟩ := bindParams_grow hb (hV.params hdef) (hw _ rfl)
@@ -124,18 +167,17 @@ theorem memGrow_step (hV : ObjsVolOK ps)
       cases hm'
       exact kp rfl ((((TyKeep.toAbiList ht).trans (TyKeep.exposeClosure hx)).trans (TyKeep.revealShared hrs)).trans
         (TyKeep.of_blocks rfl))
-    | placeRefused => cases hm'
-    | externalMem hpl _ _ _ _ _ _ _ _ _ _ _ _ _ _ hr | placeMemRefused hpl _ _ _ _ _ _ _ _ _ _ _ _ _ _ hr =>
-      exact (no_externalMem hinv.typed hpl hr).elim
+    | placeRefused | placeMemRefused => cases hm'
+    | externalMem _ _ _ _ _ _ _ _ _ _ _ ht _ hx hrs _ _ _ hal hr hbt =>
+      cases hm'; exact ⟨_, rfl, extMem_grow ht hx hrs hal hr hbt (hw _ rfl)⟩
   | initV _ _ hi => cases hm'; exact kp rfl (TyKeep.initialise hi)
   | initNullptr _ _ _ hi => cases hm'; exact kp rfl (TyKeep.initialise hi)
   | initIndet _ _ _ hb => cases hm'; exact kp rfl (TyKeep.setBytes hb _ _)
   | initAggV _ _ _ _ _ hi => cases hm'; exact kp rfl (TyKeep.initAgg hi)
   | initVol _ _ hi hr ha =>
     cases hm'; exact kp rfl ((TyKeep.initialise hi).trans ((TyKeep.reveal hr).trans (TyKeep.volAbi ha)))
-  | retInternal | tmpsEnd => cases hm'; exact kp rfl (TyKeep.freeAll _ _)
-  -- A returning activation with a result object has no internal caller (`InvAt.intRes`).
-  | retInternalMem _ hp | retInternalMemMissing _ hp => cases (intRes_none hinv.intRes hinv.typed).symm.trans hp
+  | retInternal | tmpsEnd | retInternalMemMissing => cases hm'; exact kp rfl (TyKeep.freeAll _ _)
+  | retInternalMem _ _ _ _ _ _ hst _ => cases hm'; exact kp rfl ((TyKeep.storeAgg hst).trans (TyKeep.freeAll _ _))
   | retOutMem _ _ _ _ _ _ hst hef hto hx hrs =>
     cases hm'
     exact kp rfl ((((((TyKeep.storeAgg hst).trans (TyKeep.exposeFrags hef)).trans (TyKeep.toAbi hto)).trans
@@ -153,8 +195,8 @@ theorem memGrow_step (hV : ObjsVolOK ps)
   | extRet _ hops hv _ =>
     cases hm'
     obtain ⟨h₁, h₂⟩ := envOps_grow hops (hw _ rfl)
-    have hv := hv.ofAbiRet_of_outDest (pend_outDest_none (hinv.sinv.2.2 _ (List.mem_cons_self ..)) (hinv.typed _ (List.mem_cons_self ..)))
-    exact ⟨_, rfl, TyGrow.trans_nv ⟨h₁, h₂⟩ (TyKeep.ofAbiRet hv).growNV⟩
+    exact ⟨_, rfl, TyGrow.trans_nv ⟨h₁, h₂⟩
+      (C.ExtRetVal.elim (P := fun m m' => TyKeep m m') hv TyKeep.ofAbiRet TyKeep.loadAgg).growNV⟩
   | callIn _ ht _ hops hv _ hb | callInVol _ ht _ hops hv _ hb =>
     obtain ⟨_, _, _, _, _, _, _, _, hdef, _⟩ := ht
     cases hm'
@@ -197,21 +239,21 @@ theorem memGrow_step (hV : ObjsVolOK ps)
 
 /-- **D1 along every C step.** -/
 theorem volDeclOK_step (hV : ObjsVolOK ps)
-    {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') {fl : Bool} (hinv : InvAt fl vo ps s)
+    {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') {fl mem : Bool} (hinv : InvM fl vo mem ps s)
     (hd : ∀ m, memOf s = some m → VolDeclOK m) : ∀ m, memOf s' = some m → VolDeclOK m := fun _ hm' => by
   obtain ⟨m, hm, -, hk⟩ := memGrow_step hV h hinv _ hm'
   exact (hd m hm).back hk
 
 /-- **The symbols' blocks' types along every C step.** -/
 theorem globalTys_step (hV : ObjsVolOK ps)
-    {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') {fl : Bool} (hinv : InvAt fl vo ps s)
+    {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') {fl mem : Bool} (hinv : InvM fl vo mem ps s)
     (hg : ∀ m, memOf s = some m → GlobalTys (srcL ps) m) : ∀ m, memOf s' = some m → GlobalTys (srcL ps) m := fun _ hm' => by
   obtain ⟨m, hm, hk, -⟩ := memGrow_step hV h hinv _ hm'
   exact (hg m hm).grow hk
 
 /-- **`VolSyms` along every C step** (c-2a-ii settled item 30). -/
 theorem volSyms_step (hV : ObjsVolOK ps)
-    {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') {fl : Bool} (hinv : InvAt fl vo ps s)
+    {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') {fl mem : Bool} (hinv : InvM fl vo mem ps s)
     (hg : ∀ m, memOf s = some m → VolSyms (srcL ps) m) : ∀ m, memOf s' = some m → VolSyms (srcL ps) m := fun _ hm' => by
   obtain ⟨m, hm, -, hk⟩ := memGrow_step hV h hinv _ hm'
   exact (hg m hm).back hk
@@ -226,7 +268,7 @@ in starts, `InArgs.mem` supplies a destination block the memory has,
 with no volatile hit on the result's bytes at the potential positions of
 its result pointer (`resDestOK_startIn`). -/
 theorem resDests_step (hV : ObjsVolOK ps)
-    {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') {fl : Bool} (hinv : InvAt fl vo ps s) :
+    {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') {fl mem : Bool} (hinv : InvM fl vo mem ps s) :
     ∀ m', memOf s' = some m' → ResDests (srcL ps) m' s' := by
   intro m' hm'
   obtain ⟨m, hm, hg, hk⟩ := memGrow_step hV h hinv _ hm'
@@ -242,8 +284,15 @@ theorem resDests_step (hV : ObjsVolOK ps)
       rcases hf with rfl | hf
       · exact hs.1
       · exact hs.2 f hf
-    | internalMem hp _ _ _ _ _ _ _ _ hcmp _ _ _ hr | internalMemVol hp _ _ _ _ _ _ _ _ hcmp _ _ _ hr =>
-      exact (no_internalMem hinv.typed hp hcmp hr).elim
+    | internalMem _ _ _ _ _ _ _ hdef _ _ _ _ _ _ _ _ hal hc hb
+    | internalMemVol _ _ _ _ _ _ _ hdef _ _ _ _ _ _ _ _ hal hc hb =>
+      cases hm; cases hm'
+      obtain ⟨-, -, -, hg₀, hk₀, rfl, hb₀⟩ := intMem_grow hal hc hb (hV.params hdef) (minv_of_sinv hinv.sinv rfl)
+      refine ⟨(resDestOK_fresh hb₀ (IR.NoVolTy.block (by simpa [newBlock] using (show IR.NoVolTy C.DeclTy.untyped from trivial))) hg₀ hk₀).bindParams hb, fun f hf => ?_⟩
+      simp only [List.mem_cons] at hf
+      rcases hf with rfl | hf
+      · exact hs.1
+      · exact hs.2 f hf
     | internalVa _ _ _ _ _ _ _ hdef _ _ _ _ _ hb =>
       have ha := ResDestOK.bindParams hb (resDestOK_start (m := m'))
       refine ⟨ha, fun f hf => ?_⟩
@@ -258,9 +307,8 @@ theorem resDests_step (hV : ObjsVolOK ps)
       rcases hf with rfl | hf
       · exact hs.1
       · exact hs.2 f hf
-  | retInternal => exact ⟨hs.2 _ (List.mem_cons_self ..), fun f hf => hs.2 f (List.mem_cons_of_mem _ hf)⟩
-  -- A returning activation with a result object has no internal caller (`InvAt.intRes`).
-  | retInternalMem _ hp | retInternalMemMissing _ hp => cases (intRes_none hinv.intRes hinv.typed).symm.trans hp
+  | retInternal | retInternalMem | retInternalMemMissing =>
+    exact ⟨hs.2 _ (List.mem_cons_self ..), fun f hf => hs.2 f (List.mem_cons_of_mem _ hf)⟩
   | retOut => exact resDests_recordEv hs.2 _
   | vol => exact ⟨hs.1, resDests_recordEv hs.2 _⟩
   | volRMW => exact ⟨hs.1, resDests_recordEvs hs.2 _⟩
@@ -354,7 +402,7 @@ step**: the memory keeps each block's declared type, size and kind
 of the declared type of the object it binds (`allocLocals_tys`,
 `bindParams_tys`, `enter_tys`). -/
 theorem localTys_step (hV : ObjsVolOK ps)
-    {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') {fl : Bool} (hinv : InvAt fl vo ps s) :
+    {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') {fl mem : Bool} (hinv : InvM fl vo mem ps s) :
     StateLocalTys (srcL ps) s' := by
   set_option linter.unusedSimpArgs false in
   refine stateLocalTys_iff.2 fun m' hm' => ?_
@@ -408,8 +456,17 @@ theorem localTys_step (hV : ObjsVolOK ps)
       · exact .inr (localTys_start.of_new hb₁ hu₁ hl₁)
       · exact .inl (.inl rfl)
       · exact .inl (.inr ha₀)
-    | internalMem hp _ _ _ _ _ _ _ _ hcmp _ _ _ hr | internalMemVol hp _ _ _ _ _ _ _ _ hcmp _ _ _ hr =>
-      exact (no_internalMem hinv.typed hp hcmp hr).elim
+    | internalMem _ _ _ _ _ _ _ hdef _ _ _ _ _ _ _ _ hal hc hb
+    | internalMemVol _ _ _ _ _ _ _ hdef _ _ _ _ _ _ _ _ hal hc hb =>
+      simp only [memOf, Option.some.injEq] at hm hm'; subst hm hm'
+      obtain ⟨-, -, hw₀, -⟩ := intMem_grow hal hc hb (hV.params hdef) hw
+      obtain ⟨-, -, hb₁, hu₁, hl₁⟩ := bindParams_tys hb (params_bodyVars _) hw₀
+      intro a₀ ha₀
+      simp only [stActs, List.map_cons, frameAct, List.mem_cons] at ha₀ ⊢
+      rcases ha₀ with rfl | rfl | ha₀
+      · exact .inr (localTys_startIn.of_new hb₁ hu₁ hl₁)
+      · exact .inl (.inl rfl)
+      · exact .inl (.inr ha₀)
     | internalVa _ _ _ _ _ _ _ hdef _ _ _ _ _ hb _ _ hc =>
       simp only [memOf, Option.some.injEq] at hm hm'; subst hm hm'
       obtain ⟨hw', -, hb₁, hu₁, hl₁⟩ := bindParams_tys hb (params_bodyVars _) hw
@@ -425,9 +482,14 @@ theorem localTys_step (hV : ObjsVolOK ps)
       left
       simp only [stActs, List.map_cons, frameAct, List.mem_cons] at ha₀ ⊢
       grind
-    | placeRefused => simp [memOf] at hm'
-    | externalMem hpl _ _ _ _ _ _ _ _ _ _ _ _ _ _ hr | placeMemRefused hpl _ _ _ _ _ _ _ _ _ _ _ _ _ _ hr =>
-      exact (no_externalMem hinv.typed hpl hr).elim
+    | placeRefused | placeMemRefused => simp [memOf] at hm'
+    | externalMem =>
+      simp only [memOf, Option.some.injEq] at hm hm'; subst hm hm'
+      intro a₀ ha₀
+      simp only [stActs, List.map_cons, frameAct, List.mem_cons] at ha₀ ⊢
+      rcases ha₀ with rfl | ha₀
+      · exact .inr ((keyG _ (List.mem_cons_self ..)).of_new rfl rfl fun x b hx => .inl hx)
+      · exact .inl (.inr ha₀)
   | callIn _ ht _ hops hv _ hb | callInVol _ ht _ hops hv _ hb =>
     simp only [memOf, Option.some.injEq] at hm hm'; subst hm hm'
     obtain ⟨-, -, hb₁, hu₁, hl₁⟩ := bindParams_tys hb (params_bodyVars _) (inArgs_pres hv ((envOps_pres hops) hw).1).1
@@ -448,10 +510,6 @@ theorem localTys_step (hV : ObjsVolOK ps)
   | vlaAllocV =>
     obtain ⟨-, -, P, B, -, -, -, -, hc, -⟩ := hinv.sinv
     exact hc.elim (fun h => h.elim) (fun h => nomatch h.1)
-  -- A returning activation with a result object has no internal caller (`InvAt.intRes`).
-  | retInternalMem _ hp | retInternalMemMissing _ hp => cases (intRes_none hinv.intRes hinv.typed).symm.trans hp
-  -- No slice state has temporaries (`TypedCAt`).
-  | tmpsEnd => exact (tinv_no_tmps hinv.typed).elim
   | _ =>
     first
       | (simp [memOf] at hm'; done)

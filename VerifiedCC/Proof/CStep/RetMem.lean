@@ -176,4 +176,33 @@ theorem typed_retMem_of_eNotComp {X : Frontend.Typed.Ctx} {ret : QualType} {e : 
     · rw [← beq_iff_eq.mp hb, retInMem_of_notComp h]; simp
   · rfl
 
+/-- An external call's result (`ExtRetVal`): a value of `OfAbiRet`, or,
+returned in memory, the bytes of the temporary (`Mem.LoadAgg`). -/
+theorem ExtRetVal.elim {L : Linked} {m : Mem} {a : Act} {rt r m₂ v} {P : Mem → Mem → Prop}
+    (h : ExtRetVal L m a rt r m₂ v)
+    (h₁ : OfAbiRet L (L.comps a.unit) (L.enums a.unit) m rt.ty.nonAtomic r m₂ v → P m m₂)
+    (h₂ : ∀ {n al p b off bs}, m.LoadAgg n al p b off m₂ bs → P m m₂) : P m m₂ := by
+  unfold ExtRetVal at h
+  split at h
+  · obtain ⟨-, _, _, _, _, _, _, -, -, -, hl, -⟩ := h
+    exact h₂ hl
+  · exact h₁ h
+
+/-- A result returned in memory is of more than 16 bytes (`retInMem`). -/
+theorem retInMem_size {T : Target} {cs : Array Composite} {es : Array EnumInfo} {t : CType} {n : Nat}
+    (h : retInMem T cs es t = true) (hn : objSize T cs es t = some n) : 16 < n := by
+  cases t with
+  | composite c =>
+    simp only [retInMem, Bool.and_eq_true] at h
+    simp only [objSize, compSize] at hn
+    revert h hn
+    cases cs[c]? with
+    | none => simp
+    | some d =>
+      simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq, and_imp]
+      intro hn _ _ hc h₂
+      rw [hc] at hn
+      cases hn; exact h₂
+  | _ => simp [retInMem] at h
+
 end VerifiedCC.C

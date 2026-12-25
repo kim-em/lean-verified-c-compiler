@@ -194,12 +194,13 @@ def memOf : C.State → Option C.Mem
 
 /-- The invariants of the C states the relation relates, with the
 progress invariant (`Progress.SInvAt`) and the typing invariant
-(`TInvAt`) at the flag `fl`. -/
-structure InvAt (fl : Bool) (vo : Bool) (ps : List Program) [Profiles ps] (s : C.State) : Prop where
-  sinv : Progress.SInvAt ⟨fl, vo, false, false⟩ (srcL ps) s
+(`TInvM`) at the flag `fl`, `vo` and `mem` (calls returned in memory at
+statement position, Quake Q5 PR C2-low-1b). -/
+structure InvM (fl : Bool) (vo : Bool) (mem : Bool) (ps : List Program) [Profiles ps] (s : C.State) : Prop where
+  sinv : Progress.SInvAt ⟨fl, vo, false, mem⟩ (srcL ps) s
   pos : ∀ m, memOf s = some m → CStep.ObjPos m
   acts : ActsOK (srcL ps) s
-  typed : TInvAt ps fl vo s
+  typed : TInvM ps fl vo mem s
   /-- The blocks of the scopes are objects (`ScopeObjs.lean`). -/
   objs : StateObjs s
   /-- Every function block is its symbol's (`FunBlocks.lean`). -/
@@ -255,6 +256,9 @@ structure InvAt (fl : Bool) (vo : Bool) (ps : List Program) [Profiles ps] (s : C
   `DesigMem.lean`; kept by `localTys_step`), for the volatile
   initialisation of an automatic object (`InvAt.initWritable`). -/
   localTys : StateLocalTys (srcL ps) s
+
+/-- `InvM` at `mem := false`: the invariants of the units with `TypedAt fl`. -/
+abbrev InvAt (fl : Bool) (vo : Bool) (ps : List Program) [Profiles ps] := InvM fl vo false ps
 
 /-- `InvAt` without the floats slice, at `vol := false`. -/
 abbrev Inv := InvAt false false
