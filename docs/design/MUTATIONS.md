@@ -9174,14 +9174,18 @@ but no Lean declaration tested them directly, so `fn_addr_scans` was
 added for their mutations. The table's mutations were registered
 and run once on the PR that added this section, except
 `drv-fnaddr-inline-only` and `drv-fnaddr-unbound`, added with PR #1336
-and run there, and `drv-delimited-ucn-operand`, added with the
-lean-c-frontend bump to `ec2bbf49` and run there. The scans of `Driver/GnuFold.lean`
+and run there, `drv-delimited-ucn-operand`, added with the
+lean-c-frontend bump to `ec2bbf49` and run there, and
+`drv-provenance-diag-fallback` and `drv-provenance-diag-dropped`, added
+with the bump to `d52be3b9` and run there. The scans of `Driver/GnuFold.lean`
 (`driver.alignof-function`, `driver.alignof-assign`, kept by #1135's
 PR 2) have no registered mutation yet.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
 | `drv-delimited-ucn-operand` | Driver/Frontend | delimitedUcnOperand?: a -D or -U operand with a delimited or named universal character name is not refused (a -U can leave the -D's macro defined) | tests/lean/DriverTests `delimited_ucn_operands` | not measured |
+| `drv-provenance-diag-fallback` | Driver/Frontend | frontendSliceFull: the diagnostics with the text's provenance are taken even when their error verdict differs from the text's own (a unit the text's own lexing refuses is accepted) | tests/lean/DriverTests `escape_diagnostics_provenance` | not measured |
+| `drv-provenance-diag-dropped` | Driver/Frontend | frontendSliceFull: the frontend's diagnostics are not positioned with the text's provenance (a macro-produced escape error is at its column in the preprocessed text) | tests/lean/DriverTests `escape_diagnostics_provenance` | not measured |
 | `drv-case-range-ellipsis` | Driver/CaseRange | CaseRange.isRange: a `...` at depth 0 does not make a case label a GNU range | tests/lean/DriverTests `case_ranges` | not measured |
 | `drv-bool-init-ident` | Driver/BoolInit | BoolInit.boolOk: an identifier is on the `_Bool` initialiser allowlist | tests/lean/DriverTests `bool_init_ptrs` | not measured |
 | `drv-folded-rem-compound` | Driver/FoldedRem | FoldedRem.exprRems: a kept `%=` node is not recorded, so its token is refused as folded | tests/lean/DriverTests `folded_rems` | not measured |
