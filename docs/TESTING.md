@@ -1259,6 +1259,10 @@ wait status:
   starting the helper; for a file pattern, 1 byte is less than any core,
   so none is written. The limit is inherited, so it also covers what the
   script runs.
+- the differential and ABI harnesses run every command with that 1-byte
+  limit, soft and hard (`harness.run`'s `core_limit`, before exec): the
+  programs their self-tests build with deliberately wrong compilers
+  crash by design, as may any program under test.
 
 The sites refer to this section.
 

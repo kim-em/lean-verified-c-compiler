@@ -81,17 +81,43 @@ def stack_limit():
         resource.setrlimit(resource.RLIMIT_STACK, (want, hard))
 
 
+def core_limit():
+    """Set RLIMIT_CORE to 1 byte, soft and hard, in the child before exec,
+    so that a program that dies by a signal that dumps core (many of the
+    self-tests' programs do, by design) still dies by it, with the same
+    status, but starts no core-dump helper and writes no core
+    (docs/TESTING.md, *Deliberate crashes and the core-dump helper*).
+    Where the hard limit is already 0 it cannot be raised to 1; the limit
+    is then left as it is."""
+    try:
+        resource.setrlimit(resource.RLIMIT_CORE, (1, 1))
+    except (OSError, ValueError):
+        pass
+
+
+def child_limits():
+    """The limits of every command run (core_limit)."""
+    core_limit()
+
+
+def child_limits_stack():
+    """The limits of a command run with stack: core_limit and stack_limit."""
+    core_limit()
+    stack_limit()
+
+
 def run(argv, timeout=None, cwd=None, stdin=subprocess.DEVNULL, env=None, merge=False, stack=False):
     """Run argv; return (status, stdout, stderr). status is the exit code,
     -N for death by signal N, "timeout", or LAUNCH_ERROR if the command
     could not be started (stderr then holds the reason). Output is bytes.
     With merge, stderr goes into the same stream as stdout (as a shell's
-    `> out 2>&1`), and the returned stderr is empty. With stack, the
-    command runs with the stack limit STACK_LIMIT (stack_limit)."""
+    `> out 2>&1`), and the returned stderr is empty. Every command runs
+    with a 1-byte core limit (core_limit); with stack, also with the stack
+    limit STACK_LIMIT (stack_limit)."""
     try:
         p = subprocess.run(argv, cwd=cwd, stdin=stdin, stdout=subprocess.PIPE,
                            stderr=subprocess.STDOUT if merge else subprocess.PIPE, timeout=timeout, env=env,
-                           preexec_fn=stack_limit if stack else None)
+                           preexec_fn=child_limits_stack if stack else child_limits)
     except subprocess.TimeoutExpired as e:
         return "timeout", e.stdout or b"", e.stderr or b""
     except OSError as e:

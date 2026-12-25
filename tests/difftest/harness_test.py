@@ -20,6 +20,7 @@ import os
 import re
 import shlex
 import shutil
+import signal
 import stat
 import sys
 import tempfile
@@ -222,6 +223,19 @@ def run(d):
     st, _, err = harness.run([os.path.join(d, "no-such-program")])
     t("a program that cannot be started has status launch-error, not an exit status",
       st == harness.LAUNCH_ERROR and err)
+
+    # --- A program run by the harness that dies by a signal that dumps core
+    #     still reports that signal, with and without stack, and ran with
+    #     the 1-byte core limit (no core-dump helper; docs/TESTING.md,
+    #     *Deliberate crashes and the core-dump helper*).
+    die = script(d, "die-by", 'exec python3 -I -c "import os, resource, signal, sys\n'
+                 'print(*resource.getrlimit(resource.RLIMIT_CORE)); sys.stdout.flush()\n'
+                 'os.kill(os.getpid(), getattr(signal, sys.argv[1]))" "$1"\n')
+    for sig_ in ("SIGSEGV", "SIGABRT", "SIGILL"):
+        for stack_ in (False, True):
+            st, out, _ = harness.run([die, sig_], timeout=120, stack=stack_)
+            t(f"a harness-run program killed by {sig_}{' (stack)' if stack_ else ''} reports it,"
+              f" and ran with a 1-byte core limit", st == -getattr(signal, sig_) and out == b"1 1\n")
 
     # --- The compiler-under-test probe: the two known refusals, and anything else.
     ms = script(d, "m1-cc", f'echo "lean-cc: x.c: {harness.NOT_YET_C}; milestone 1" >&2\nexit 1\n')
