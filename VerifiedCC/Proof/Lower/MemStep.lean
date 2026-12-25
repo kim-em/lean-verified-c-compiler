@@ -1,0 +1,111 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.Proof.Lower.MemDecomp
+import VerifiedCC.Proof.Lower.MemNoEff
+import VerifiedCC.Proof.Lower.ExprStepOf
+
+/-!
+# A step of the operands of a call returned in memory
+
+While C evaluates the callee and the arguments of an unfolded call
+returned in memory (`MemMRAt.op`), no `C.Red` rule fires at the call
+node itself (`red_call_root`): C's reductions are inside its operands,
+which stay of no effect (`rstar_callRoot`). A head of their
+decomposition is then of no effect (`head_noEff`), so it is no combined
+redex, no `__builtin_trap()` and no volatile access (`NoEffR.not_comb`,
+`NoEffR.not_trap`, `NoEffR.not_volHead`).
+
+Owner: lane A (`Lower.correct`).
+-/
+
+namespace VerifiedCC.Proof.Lower
+
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
+open VerifiedCC.Frontend VerifiedCC.C VerifiedCC.Proof.CStep
+
+/-- **No `C.Red` rule fires at a call node** whose operands are of no
+effect (none is a pending store, for `pendLift`). -/
+theorem red_call_root {X : C.Ctx} {fn args fty gen ty kids r' m m'} (hk : ∀ k ∈ kids, NoEffR k)
+    (h : C.Red X (.op (.call fn args fty gen) ty kids) m r' m') : False := by
+  cases h with
+  | pendLift _ hi => cases hk _ (List.mem_of_getElem? hi)
+  | vmStride hl => simp [vmStride] at hl
+  | defer hl => simp [storeLhs] at hl
+  | compoundRead hl => simp [compoundLhs] at hl
+  | compoundHeld hl => simp [compoundLhs] at hl
+  | compoundDrop hl => simp [compoundLhs] at hl
+
+/-- A redex plugged in a node whose operands are of no effect: the node
+itself, or a redex of no effect inside an operand, whose replacement by
+one of no effect leaves the node's operands of no effect. -/
+theorem plug_op_noEff {n ty kids r r' x'} (hk : ∀ k ∈ kids, NoEffR k) (hp : C.Plug (.op n ty kids) r r' x') :
+    (r = .op n ty kids ∧ x' = r') ∨
+      (NoEffR r ∧ (NoEffR r' → ∃ kids', x' = .op n ty kids' ∧ ∀ k ∈ kids', NoEffR k)) := by
+  cases hp with
+  | here => exact .inl ⟨rfl, rfl⟩
+  | @kid _ _ _ i k _ _ k' hi hp =>
+    obtain ⟨h₁, h₂⟩ := (hk k (List.mem_of_getElem? hi)).plug hp
+    refine .inr ⟨h₁, fun h => ⟨_, rfl, fun k₂ hk₂ => ?_⟩⟩
+    rcases List.mem_or_eq_of_mem_set hk₂ with hk₂ | rfl
+    · exact hk k₂ hk₂
+    · exact h₂ h
+
+/-- **C's reductions under a call node** whose operands are of no effect
+stay in its operands, which stay of no effect. -/
+theorem rstar_callRoot {L : C.Linked} {a : C.Act} {fn args fty gen ty kids x m m'} (hk : ∀ k ∈ kids, NoEffR k)
+    (h : RStar L a (.op (.call fn args fty gen) ty kids) m x m') :
+    ∃ kids', x = .op (.call fn args fty gen) ty kids' ∧ ∀ k ∈ kids', NoEffR k := by
+  generalize he : C.RExpr.op (.call fn args fty gen) ty kids = e at h
+  induction h generalizing kids with
+  | refl => exact ⟨kids, he.symm, hk⟩
+  | step h₁ _ ih =>
+    subst he
+    obtain ⟨r, r', hp, -, hr⟩ := h₁
+    rcases plug_op_noEff hk hp with ⟨rfl, -⟩ | ⟨h₁, h₂⟩
+    · exact (red_call_root hk hr).elim
+    · obtain ⟨kids', rfl, hk'⟩ := h₂ (h₁.red hr)
+      exact ih hk' rfl
+
+/-- **The head of a decomposition under a call node** whose operands are
+of no effect is the node, or of no effect. -/
+theorem head_noEff {L : C.Linked} {a : C.Act} {K : C.RExpr → C.RExpr} {fn args fty gen ty kids h m m'}
+    (hK : IsCtx K) (hk : ∀ k ∈ kids, NoEffR k) (hs : RStar L a (.op (.call fn args fty gen) ty kids) m (K h) m') :
+    (∃ kids', h = .op (.call fn args fty gen) ty kids') ∨ NoEffR h := by
+  obtain ⟨kids', he, hk'⟩ := rstar_callRoot hk hs
+  have hp := hK h h
+  rw [he] at hp
+  rcases plug_op_noEff hk' hp with ⟨rfl, -⟩ | ⟨h₁, -⟩
+  · exact .inl ⟨_, rfl⟩
+  · exact .inr h₁
+
+/-- **A typed head of a decomposition under a call returned in memory** is
+of no effect: the call node itself is refused by `TRAt`
+(`trAt_call_notComp`). -/
+theorem head_noEff_mem {L : C.Linked} {a : C.Act} {K : C.RExpr → C.RExpr} {fn args fty gen ty kids h m m'}
+    {Y : Typed.Ctx} {fl vo : Bool} {T cs es}
+    (hK : IsCtx K) (hk : ∀ k ∈ kids, NoEffR k) (hs : RStar L a (.op (.call fn args fty gen) ty kids) m (K h) m')
+    (hrm : C.retInMem T cs es fty.ret.ty = true) (ht : TRAt Y fl false vo h) : NoEffR h := by
+  rcases head_noEff hK hk hs with ⟨kids', rfl⟩ | hn
+  · obtain ⟨c, hc⟩ := C.comp_of_retInMem hrm
+    exact (trAt_call_notComp ht (C.Plug.here (r' := .val .undef [])) c hc).elim
+  · exact hn
+
+theorem NoEffR.not_comb {h : C.RExpr} (hn : NoEffR h) : ¬CombinedHead h := by
+  cases hn with
+  | @op n _ _ hnd _ => cases n <;> simp_all [CombinedHead, NodeNE, Frontend.Slice.ExprNode.noEffect]
+  | _ => simp [CombinedHead]
+
+theorem NoEffR.not_trap {ty nm fe} (hn : NoEffR (.op (.builtin .trap ⟨[]⟩ nm fe) ty [])) : False := by
+  cases hn with
+  | op hnd _ => simp [NodeNE, Frontend.Slice.ExprNode.noEffect] at hnd
+
+theorem NoEffR.not_volHead {h : C.RExpr} {c : List St} (hn : NoEffR h) : ¬VolHead h c := by
+  rintro ⟨i, -, -, ⟨e, cf, fe, rp, ty, kid, rfl, hv, -⟩ | ⟨lv, rv, ty, kl, kr, rfl, -⟩⟩
+  · cases hn with
+    | op hnd _ => simp [NodeNE, Frontend.Slice.ExprNode.noEffect, hv] at hnd
+  · cases hn with
+    | op hnd _ => simp [NodeNE, Frontend.Slice.ExprNode.noEffect] at hnd
+
+end VerifiedCC.Proof.Lower
