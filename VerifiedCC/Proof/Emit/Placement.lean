@@ -213,6 +213,40 @@ theorem emitFunc_from (o : Opts) (fns : List SymRef) (fi : Nat) (f : Mx.Func) (a
       rw [hcode, ← hlen]; simp
     omega
 
+/-- A `cmpxchg` loop ends with its exit label. -/
+theorem loopCore_snoc (op : Mx.LockOp) (w : Bits) (lr le : String) :
+    ∃ X, loopCore op w lr le = X ++ [.label le] :=
+  ⟨movReg .r10 .rax :: loadAt w .rax ++
+    [.label lr, movReg .r11 .rax, loopAlu op, X86Asm.Atomic.cmpxchgIns (kw w) atomAt .r11, leaLabel .r11 lr,
+      leaLabel .rdx le, i64 (w := .W64) (.cmovcc .nz (r64 .rdx) (.reg (r64 .r11))),
+      i64 (w := .W64) (.jmp (.reg (r64 .rdx)) false)], by simp [loopCore]⟩
+
+/-- **The exit label of an `aloop`'s loop in its function's code**: the
+index after it is the end of the loop. -/
+theorem emitFunc_loop (o : Opts) (fns : List SymRef) (fi : Nat) (f : Mx.Func) (a : Assignment) {l : IR.Label}
+    {b : Mx.Block} (hb : f.block l = some b) {k : Nat} {op : Mx.LockOp} {w : Bits} {d : Mx.VReg} {x : Mx.Addr}
+    {src : Mx.VReg} (hk : b.body[k]? = some (.aloop op w d x src)) :
+    ∃ A C, emitFunc o fns fi f a = A ++ .label (loopEndLabel o fi l k) :: C ∧
+      A.length + 1 = instrOff o fns fi f a l b k + ((sctxOf o fns fi f a).ldV .rax src ++
+        (sctxOf o fns fi f a).addr x ++ loopCore op w (loopLabel o fi l k) (loopEndLabel o fi l k)).length := by
+  obtain ⟨post, hsp, hlen⟩ := emitFunc_from o fns fi f a hb k
+  obtain ⟨hlt, hget⟩ := List.getElem?_eq_some_iff.mp hk
+  have hd : b.body.drop k = .aloop op w d x src :: b.body.drop (k + 1) := by
+    rw [List.drop_eq_getElem_cons hlt, hget]
+  obtain ⟨X, hX⟩ := loopCore_snoc op w (loopLabel o fi l k) (loopEndLabel o fi l k)
+  rw [hd, bodyFrom_cons] at hsp
+  simp only [SCtx.instrAt] at hsp
+  change emitFunc o fns fi f a = _ ++ ((sctxOf o fns fi f a).ldV .rax src ++ (sctxOf o fns fi f a).addr x ++
+    loopCore op w (loopLabel o fi l k) (loopEndLabel o fi l k) ++ _ ++ _ ++ _ ++ _ ++ post) at hsp
+  rw [hX] at hsp
+  refine ⟨(emitFunc o fns fi f a).take (instrOff o fns fi f a l b k) ++
+    ((sctxOf o fns fi f a).ldV .rax src ++ (sctxOf o fns fi f a).addr x ++ X),
+    zext w .rax ++ (sctxOf o fns fi f a).stV d .rax ++ ((sctxOf o fns fi f a).bodyFrom l (k + 1) (b.body.drop (k + 1)) ++
+      ((sctxOf o fns fi f a).term (2 * (blocksBefore l f.blocks).length) b.term).1 ++ post), ?_, ?_⟩
+  · conv => lhs; rw [hsp]
+    simp only [List.append_assoc, List.cons_append, List.nil_append]
+  · rw [List.length_append, hlen, hX]; simp only [List.length_append, List.length_singleton]; omega
+
 /-! ## In the linked image -/
 
 /-- The emission context of the function `f`, number `fi` of unit `u`,
@@ -302,6 +336,14 @@ after its `callPre`. -/
   cont : ∀ (u : Nat) (un : Mx.Unit) (fi : Nat) (f : Mx.Func) (l : IR.Label) (b : Mx.Block) (k : Nat) (i : Mx.Instr),
     E.P[u]? = some un → un.funcs[fi]? = some f → f.block l = some b → b.body[k]? = some i →
     E.pl.cont u fi l k = E.pl.body u fi l k + (callPre (ectxOf E u fi f) l k i).length
+  /-- The exit label of the `cmpxchg` loop of an `aloop` (`loopEndLabel`)
+resolves to the address just after the loop (`SCtx.instrAt`). -/
+  loops : ∀ (u : Nat) (un : Mx.Unit) (fi : Nat) (f : Mx.Func) (l : IR.Label) (b : Mx.Block) (k : Nat)
+    (op : Mx.LockOp) (w : Bits) (d : Mx.VReg) (x : Mx.Addr) (src : Mx.VReg),
+    E.P[u]? = some un → un.funcs[fi]? = some f → f.block l = some b → b.body[k]? = some (.aloop op w d x src) →
+    E.I.base.exe.labels.label? (loopEndLabel (E.opts u) fi l k) =
+      some (E.addr (E.pl.body u fi l k + ((ectxOf E u fi f).ldV .rax src ++ (ectxOf E u fi f).addr x ++
+        loopCore op w (loopLabel (E.opts u) fi l k) (loopEndLabel (E.opts u) fi l k)).length))
   /-- No byte of the stack is read-only. -/
   stackRW : ∀ x, E.I.base.stackLo ≤ x → x < E.I.base.top → ¬ E.I.base.ReadOnlyAt x
   /-- The stack ends below `2 ^ 64`. -/

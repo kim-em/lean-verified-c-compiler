@@ -236,4 +236,81 @@ theorem seq_loopCore {Q : MachineData → Prop} {pc : Int64} {s : MachineData} {
     · rw [hd3.regs .rax (by simp)]; show (d2.regs.get64 .rax).truncate _ = _
       rw [hrax]; exact ldVal_trunc w bs
 
+
+/-! ### The whole instruction -/
+
+section Instrs
+variable {Q : MachineData → Prop} {pc : Int64} {s : MachineData} {c : SCtx}
+
+/-- `seq_rmwDst` with a core that may change the scratch registers `K`
+(not only `rax`), run at its own address (a core with a label to resolve
+needs it). -/
+theorem seq_rmwDstK {w : Bits} {dst src : Mx.VReg} {a : Mx.Addr} {core : Code} {A x : BitVec 64}
+    {bs : List (BitVec 8)} {V : Int} {K : List Reg64} (hK : ∀ r ∈ K, r ∈ scratchRegs)
+    (hS : Spans I pc (sized (c.ldV .rax src ++ c.addr a ++ core ++ zext w .rax ++ c.stV dst .rax)))
+    (hx : HomeVal c.toFCtx s src x) (ha : AddrVal c I s a A) (ho : AddrOut c a [.rax, .rcx, .rdx])
+    (hA : A.toNat + (kw w).bytes ≤ 2 ^ 64) (hd : HomeWritable c.toFCtx I s dst)
+    (hxv : HomeAv c.toFCtx Av s src) (haa : AddrAv c Av s a) (hdv : HomeAv c.toFCtx Av s dst)
+    (hcore : ∀ {Q' : MachineData → Prop} (m : MachineData),
+      Spans I (pc + .ofNat (codeSize (sized (c.ldV .rax src ++ c.addr a)))) (sized core) →
+      RegEffect s m [.rax, .rcx, .rdx] → m.regs.get64 .rax = x → m.regs.get64 .rcx = A →
+      (∀ d, RegsKeep m d K → d.df = m.df → d.dmem = Mem.storeInt s.dmem A (kw w).bytes V →
+        (d.regs.get64 .rax).truncate (kw w).bits = leVal (kw w) bs → Q' d) →
+      SeqWpA I F Av Q' (pc + .ofNat (codeSize (sized (c.ldV .rax src ++ c.addr a)))) (sized core) m)
+    (hQ : ∀ e, RmwPost c.toFCtx s e A (kw w).bytes V dst (ldVal w bs) → Q e) :
+    SeqWpA I F Av Q pc (sized (c.ldV .rax src ++ c.addr a ++ core ++ zext w .rax ++ c.stV dst .rax)) s := by
+  have hsr : Reg64.rsp ∉ scratchRegs := rsp_not_mem (fun _ h => h)
+  refine seq_thenA (P := fun d => RegsKeep s d scratchRegs ∧ d.df = s.df ∧
+      d.dmem = Mem.storeInt s.dmem A (kw w).bytes V ∧ d.regs.get64 .rax = ldVal w bs) hS ?_ ?_
+  · intro Q1 hS1 hk1
+    refine seq_thenA (P := fun d => RegsKeep s d scratchRegs ∧ d.df = s.df ∧
+        d.dmem = Mem.storeInt s.dmem A (kw w).bytes V ∧ (d.regs.get64 .rax).truncate (kw w).bits = leVal (kw w) bs)
+      hS1 ?_ ?_
+    · intro Q2 hS2 hk2
+      refine seq_thenA (P := fun m => RegEffect s m [.rax, .rcx, .rdx] ∧ m.regs.get64 .rax = x ∧
+          m.regs.get64 .rcx = A) hS2
+        (fun hS3 hk3 => seq_srcAddr hS3 hx ha ho hxv haa fun m h1 h2 h3 => hk3 m ⟨h1, h2, h3⟩) ?_
+      intro m ⟨hm, hmx, hmA⟩ hS4
+      refine hcore m hS4 hm hmx hmA fun d h1 h2 h3 h4 => hk2 d ⟨?_, by rw [h2, hm.df], h3, h4⟩
+      exact (hm.regs.mono (mem_scratchRegs_of (by simp))).trans (h1.mono hK)
+    · intro d ⟨h1, h2, h3, h4⟩ hS5
+      refine seq_zextA hS5 fun e he hev => hk1 e ⟨h1.trans (he.regs.mono (by simp [scratchRegs])),
+        by rw [he.df, h2], by rw [he.dmem, h3], by rw [hev]; exact zext_of_trunc h4⟩
+  · intro d ⟨h1, h2, h3, h4⟩ hS6
+    refine seq_stVA hS6 (by decide) (HomeWritable.of_store (h1 .rsp hsr) h3 hA hd) (HomeAv.of_rsp (h1 .rsp hsr) hdv)
+      fun e he => hQ e ⟨d, h1, h2, h3, h4 ▸ he⟩
+
+variable {vs : List Mx.VReg}
+
+/-- **`aloop`** at its position `j` of block `l` (`SCtx.instrAt`), its
+exit label resolved to the address after the loop: the old value to
+`dst`, `op` of it and the source to the object. -/
+theorem instrAt_aloop {op : Mx.LockOp} {w : Bits} {dst src : Mx.VReg} {a : Mx.Addr} {A x : BitVec 64}
+    {bs : List (BitVec 8)} {l : IR.Label} {j : Nat}
+    (hS : Spans I pc (sized (c.instrAt l j (.aloop op w dst a src))))
+    (hsafe : HomesSafe c.a vs) (hvs : ∀ v ∈ (Mx.Instr.aloop op w dst a src).vregs, v ∈ vs)
+    (hx : HomeVal c.toFCtx s src x) (ha : AddrVal c I s a A)
+    (hr : readBytes (byte s.dmem) A.toNat (kw w).bytes = some bs)
+    (hW : ∀ y, A.toNat ≤ y → y < A.toNat + (kw w).bytes → ¬ I.ReadOnlyAt y)
+    (hd : HomeWritable c.toFCtx I s dst)
+    (hav : ∀ v ∈ (Mx.Instr.aloop op w dst a src).vregs, HomeAv c.toFCtx Av s v)
+    (hAv : NatAv Av A.toNat (kw w).bytes)
+    (hle : @Kraken.label! I.exe.labels (loopEndLabel c.o c.fi l j) = pc + .ofNat (codeSize (sized
+      (c.ldV .rax src ++ c.addr a ++ loopCore op w (loopLabel c.o c.fi l j) (loopEndLabel c.o c.fi l j)))))
+    (hQ : ∀ e, RmwPost c.toFCtx s e A (kw w).bytes ((op.eval (ldVal w bs) x).truncate (kw w).bits).toInt
+      dst (ldVal w bs) → Q e) :
+    SeqWpA I F Av Q pc (sized (c.instrAt l j (.aloop op w dst a src))) s := by
+  have hao : AddrOut c a [.rax, .rcx, .rdx] :=
+    hsafe.addrOut (fun v hv => hvs v (by simp [Mx.Instr.vregs, hv])) (by simp [scratchRegs])
+  simp only [SCtx.instrAt] at hS ⊢
+  refine seq_rmwDstK (K := [.rax, .rdx, .r10, .r11]) (by simp [scratchRegs]) hS hx ha hao
+    (add_le_of_readBytes (by rw [hr]; rfl)) hd (hav src (by simp [Mx.Instr.vregs]))
+    (addrAv_of fun v hv => hav v (by simp [Mx.Instr.vregs, hv])) (hav dst (by simp [Mx.Instr.vregs])) ?_ hQ
+  intro Q' m hS' hm hmx hmA hk
+  refine seq_loopCore hS' (by rw [hmA, hm.dmem]; exact hr) (by rw [hmA]; exact hW) (by rw [hmA]; exact hAv)
+    ?_ fun d h1 h2 h3 h4 => hk d h1 h2 (by rw [h3, hmA, hmx, hm.dmem]) h4
+  rw [hle, sized_append, codeSize, List.map_append, List.sum_append, int64_ofNat_add, Int64.add_assoc]; rfl
+
+end Instrs
+
 end VerifiedCC.Proof.Emit

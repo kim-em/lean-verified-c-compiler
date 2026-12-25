@@ -1112,6 +1112,21 @@ theorem codePlaced_link {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {
     · exact .inl ⟨i, rfl⟩
     · exact .inr rfl
 
+/-- A label inside a placed function's code resolves to the index after it. -/
+theorem funcAt_inner_label {L : Link.Linked} {os : List Opts} {ms : List Mx.Unit} (hwf : L.wfErrors = [])
+    {u fi j : Nat} {un : Mx.Unit} {f : Mx.Func} (h : FuncAt L os ms al u fi j)
+    (hu : ms[u]? = some un) (hf : un.funcs[fi]? = some f) {A C : Code} {lbl : Kraken.Label}
+    (hsplit : emitFunc (optsOf os u) (fnsOf ms u) fi f (al f) = A ++ .label lbl :: C) :
+    L.addr lbl = some (L.exe.addrOf (j + (A.length + 1))) := by
+  obtain ⟨p, pre, post, X, Y, hp, -, -, hd, hXY, haddr, hj⟩ := funcAt_of h hu hf
+  generalize hD : (⟨.label (startLabel (optsOf os u) .text), 0⟩ :: pre ++ sized A : List Link.SDir) = D
+  have hd' : p.dirs = D ++ ⟨.label lbl, 0⟩ :: (sized C ++ post) := by
+    rw [hd, hsplit, ← hD]; simp [sized, dirSize]
+  have hDl : D.length = 1 + pre.length + A.length := by rw [← hD]; simp [sized_length]; omega
+  rw [label_addr hwf hp hd', hj, show X.length + (1 + pre.length) + (A.length + 1) = X.length + (D.length + 1) by omega,
+    haddr _ (by rw [hd']; simp), hd', take_succ_mid, sizeOf_append]
+  simp [sizeOf]
+
 /-- **`Placed`** for the link's placement. -/
 theorem placed_link {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bases : List (List Nat)}
     {foreign : List Link.Component} {L : Link.Linked} {st : Link.Linked.Stack}
@@ -1125,6 +1140,16 @@ theorem placed_link {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {base
   toCodePlaced := codePlaced_link he hl hb hL hld hg hcov hS
   body u un fi f l b k hu hf hb' := placed_body k hu hf hb'
   cont u un fi f l b k i hu hf hb' hi := placed_cont hu hf hb' hi
+  loops u un fi f l b k op w d x src hu hf hb' hk := by
+    have hu' : ms[u]? = some un := hu
+    obtain ⟨A, C, hsplit, hlen⟩ := emitFunc_loop (optsOf os u) (fnsOf ms u) fi f (al f) hb' hk
+    have h := entryOf_spec (funcAt_exists he hl hb hL hld.link.wf hcov hu' hf)
+    have hlab := funcAt_inner_label hld.link.wf h hu' hf hsplit
+    show L.exe.labels.label? (loopEndLabel (optsOf os u) fi l k) = some (L.exe.addrOf
+      ((placementOf L os ms al).body u fi l k + ((sctxOf (optsOf os u) (fnsOf ms u) fi f (al f)).ldV .rax src ++
+        (sctxOf (optsOf os u) (fnsOf ms u) fi f (al f)).addr x ++
+        loopCore op w (loopLabel (optsOf os u) fi l k) (loopEndLabel (optsOf os u) fi l k)).length))
+    rw [L.addr_eq, hlab, placed_body k hu' hf hb', Nat.add_assoc, ← hlen]; rfl
   stackRW := stackRW_of hld.link
   topLe := Nat.le_of_lt hld.link.loaded.top
   sym := sym_of (s₀ := s₀) he hl
@@ -1184,21 +1209,6 @@ theorem trampsCode_append (c : SCtx) : ∀ (n : Nat) (xs ys : List (IR.Label × 
     simp only [List.cons_append, trampsCode, List.append_assoc, List.length_cons]
     rw [trampsCode_append c (n + 2) xs ys]
     congr 3; omega
-
-/-- A label inside a placed function's code resolves to the index after it. -/
-theorem funcAt_inner_label {L : Link.Linked} {os : List Opts} {ms : List Mx.Unit} (hwf : L.wfErrors = [])
-    {u fi j : Nat} {un : Mx.Unit} {f : Mx.Func} (h : FuncAt L os ms al u fi j)
-    (hu : ms[u]? = some un) (hf : un.funcs[fi]? = some f) {A C : Code} {lbl : Kraken.Label}
-    (hsplit : emitFunc (optsOf os u) (fnsOf ms u) fi f (al f) = A ++ .label lbl :: C) :
-    L.addr lbl = some (L.exe.addrOf (j + (A.length + 1))) := by
-  obtain ⟨p, pre, post, X, Y, hp, -, -, hd, hXY, haddr, hj⟩ := funcAt_of h hu hf
-  generalize hD : (⟨.label (startLabel (optsOf os u) .text), 0⟩ :: pre ++ sized A : List Link.SDir) = D
-  have hd' : p.dirs = D ++ ⟨.label lbl, 0⟩ :: (sized C ++ post) := by
-    rw [hd, hsplit, ← hD]; simp [sized, dirSize]
-  have hDl : D.length = 1 + pre.length + A.length := by rw [← hD]; simp [sized_length]; omega
-  rw [label_addr hwf hp hd', hj, show X.length + (1 + pre.length) + (A.length + 1) = X.length + (D.length + 1) by omega,
-    haddr _ (by rw [hd']; simp), hd', take_succ_mid, sizeOf_append]
-  simp [sizeOf]
 
 /-- The trampoline of edge `i` of a `br`: inside the function's code. -/
 theorem emitFunc_tramp (o : Opts) (fns : List SymRef) (fi : Nat) (f : Mx.Func) (a : Assignment) {l : IR.Label} {b : Mx.Block}
