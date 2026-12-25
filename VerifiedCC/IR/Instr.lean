@@ -215,8 +215,10 @@ def Instr.isBf : Instr → Bool
   | .bfload .. | .bfstore .. => true
   | _ => false
 
-/-- The instruction is an atomic operation, which selection refuses
-until docs/design/ATOMICS.md's PR A4. -/
+/-- The instruction is an atomic operation (`aload`, `astore`, `armw`,
+`afence`). Selection lowers these by their own fixed rules
+(docs/design/ATOMICS.md, PR A4; `Select.item_atom`), but for a bitwise
+`armw`, which it refuses until PR A7. -/
 def Instr.isAtomic : Instr → Bool
   | .aload .. | .astore .. | .armw .. | .afence _ => true
   | _ => false
