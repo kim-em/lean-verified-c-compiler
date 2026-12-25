@@ -9650,10 +9650,11 @@ check("packages: canonio-rook.in is canon16.h's rook's graph (n = 16, then its r
       rng_rook_h_ is not None and rng_rook_in_ == (16).to_bytes(4, "little") + b"".join(
           int(w_, 16).to_bytes(8, "little") for w_ in re.findall(r"0x([0-9a-f]+)ul", rng_rook_h_.group(1))))
 rng_root_ = os.path.join(rng_cache_, "nauty", "unpacked", "nauty2_9_3")
-# A cache handed over by tests/run.sh's theorems area holds the record it
-# provided; without it there, the drivers' check below is not made.
+# A cache handed over by tests/run.sh's theorems area has the record's
+# directory; without it there, the drivers' check below is not made. Only
+# that check's bench/fetch.sh --verify-only establishes the record itself.
 if os.environ.get("VCC_TRACKER_RECORD_CACHE"):
-    check("packages: VCC_TRACKER_RECORD_CACHE, the theorems area's cache, holds the record nauty",
+    check("packages: VCC_TRACKER_RECORD_CACHE, the theorems area's cache, has a nauty directory (the drivers' check verifies the record)",
           os.path.isdir(os.path.join(rng_cache_, "nauty")))
 if os.path.isdir(os.path.join(rng_cache_, "nauty")) and shutil.which("gcc"):
     rng_bad_ = []

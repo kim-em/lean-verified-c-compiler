@@ -8905,6 +8905,9 @@ python3 -I -B "$root/tests/musl_run_guard_test.py" > "$out/musl-run-guard-test.l
 sub_harness "musl-run-guard unit tests" musl-run-guard-test "$out/musl-run-guard-test.log" "$mrgrc"
 fi # scripts
 
+# The theorems area's fetch sets this to 1 where it passes; the tracker area
+# reads it (#1599). Set here so an inherited value is never read.
+thm_rec_ok=0
 if area theorems; then
 # --- The tracker's sample theorems (docs/TRACKER.md, Theorems), in order:
 # 1. theorem-ast.py --check: each program module is the unit lean-cc
@@ -9744,11 +9747,11 @@ if area tracker; then
 # $thm_cache ($BENCH_CACHE, or tests/out/theorem-bench), tracker_test.py's
 # build of the theorem rows' drivers reads that cache, as
 # VCC_TRACKER_RECORD_CACHE; otherwise it reads $BENCH_CACHE or
-# .cache/bench, as before. Either way it verifies the record again
-# (bench/fetch.sh --verify-only) before building from it: a record
-# directory that does not verify is its FAIL, and with none the check is
-# not made; a handed-over cache without the record is tracker_test.py's
-# FAIL.
+# .cache/bench, as before. Either way the check is made only where gcc is
+# on PATH and the cache has the record's directory, and it then verifies the
+# record again (bench/fetch.sh --verify-only) before building from it: a
+# record directory that does not verify is its FAIL. A handed-over cache
+# without the record's directory is tracker_test.py's FAIL.
 trk_rec=
 if [ "${thm_rec_ok:-0}" = 1 ]; then trk_rec=$thm_cache; fi
 VCC_TRACKER_RECORD_CACHE="$trk_rec" VCC_TRACKER_LEAN_CC="$cc" python3 -I "$root/tests/tracker_test.py" > "$out/tracker-test.log" 2>&1; trc=$?
