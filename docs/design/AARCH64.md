@@ -2026,7 +2026,13 @@ goldens stay unchanged, apart from moved modules.
   window: it is part of the call ABI, so it belongs to R7 and B1. The
   second is the saved `%rbp`'s 8 bytes in `headerSize`: B1 decides
   AArch64's frame record (the `x29`/`x30` pair), which reshapes the
-  header. R6-ii adds the tests listed above.
+  header.
+
+  *R6-ii (landed in the PR that adds `Bridge/ProfileTests.lean`).* The
+  tests listed above, flat-only, in `Bridge/ProfileTests.lean`, under a
+  48-bit profile with no return slot and an `envSlot` of 0, and a profile
+  with x86-64's values and a 64-byte exclusion, each against
+  `FlatProfile.x86_64` as the negative control.
 - **R7. The IR's `va_list` layout and floating results as parameters**
   (added in the refresh of 2026-12-25). Two parts.
   - **Variadic.** One layout profile, from the unit's target, covers
