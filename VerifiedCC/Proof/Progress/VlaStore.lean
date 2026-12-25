@@ -20,13 +20,16 @@ literals too, in the shape of `C.Stmt.hasDynAlloc` (`hasVlaStore`):
 * the statements of a variable length array object's storage, its
   allocation (`vlaAlloc`) and its release (`vlaFree`, `vlaExit`), VLA
   PR 3's;
-* the expression nodes of `excludedNode`, those that store or allocate:
-  a type name's bound (`vlaBoundExpr`, `Red.vlaBoundL`) and
-  `__builtin_alloca` in any of its forms.
+* the expression nodes of `excludedNode`, those that write a hidden
+  bound object or allocate dynamically: a type name's bound
+  (`vlaBoundExpr`, `Red.vlaBoundL`) and `__builtin_alloca` in any of its
+  forms.
 
-The storage-free nodes whose operands are `vmKids` (`vlaSizeof`,
-`vmPtrAdd`, `vmPtrDiff`, `vmPtrCompoundAssign`, `vmPtrIncDec`) are not
-excluded: the expression invariant has a rule for each (`GE.vm`; 2b-p-3).
+The nodes whose operands are `vmKids` (`vlaSizeof`, `vmPtrAdd`,
+`vmPtrDiff`, `vmPtrCompoundAssign`, `vmPtrIncDec`), which write no bound
+object and allocate nothing (the last two store into their pointer
+object only), are not excluded: the expression invariant has a rule for
+each (`GE.vm`; 2b-p-3).
 -/
 
 namespace VerifiedCC.Proof.Progress

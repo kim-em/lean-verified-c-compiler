@@ -44,8 +44,9 @@ nested in a statement expression, a compound literal's initialiser and
 a call's argument (`guard_*`); `GoodSAt` and `GoodStepAt` consult it
 (`goodS_refuses`, `goodStep_refuses`). It admits the nodes whose
 operands are `vmKids` (`sizeof` of a variable length array type and the
-pointer arithmetic through a pointer to one; 2b-p-3): a unit returning
-`sizeof` of a saved typedef is one of `UnitsAt` (`vsUnit_unitsAt`), and
+pointer arithmetic through a pointer to one; 2b-p-3): a synthetic unit
+returning a `vlaSizeof` node of `int [b]` with a constant size is one of
+`UnitsAt` (`vsUnit_unitsAt`), and
 `C.progress_vla` applies to it (`vs_progress`).
 
 Owner: the VLA lane (2b-p-1, 2b-p-3).
@@ -470,12 +471,13 @@ theorem guard_vlaBoundExpr_init :
 `_with_align_and_max`. -/
 theorem guard_alloca (al mx) :
     Progress.Stmt.hasVlaStore (.expr (eOf (.builtin (.alloca al mx) #[ul3] "__builtin_alloca" false))) = true := rfl
-private def vlaSz : Ast.Expr := .mk (.vlaSizeof intQ ul3) ulQ .rvalue pos
+private def vlaSz : Ast.Expr := .mk (.vlaSizeof (.mk (.array intQ (.variable "b")) {} none) ul3) ulQ .rvalue pos
 private def pv : Ast.Expr := .mk (.var (.local "p")) ulQ .rvalue pos
 private def pl : Ast.Expr := .mk (.var (.local "p")) ulQ .lvalue pos
-/-- A constructor fixture in the shape of `typedef int Row[n]; return
-sizeof(Row);`: a declarator's bound, then a `vlaSizeof` node (here with
-a constant size operand, not the frontend's read of the saved bound).
+/-- A synthetic constructor fixture in the shape of `typedef int Row[n];
+return sizeof(Row);`: a declarator's bound, then a `vlaSizeof` node of
+`int [b]` whose size operand is the constant `3`, not the frontend's
+canonical size reading the saved bound.
 The guard admits it, and the nodes of pointer arithmetic through a
 pointer to a variable length array (2b-p-3). -/
 theorem guard_vlaSizeof :
@@ -487,9 +489,18 @@ theorem guard_vmPtrCompoundAssign (sub) :
     Progress.Stmt.hasVlaStore (.expr (eOf (.vmPtrCompoundAssign pl i0 ul3 sub))) = false := by cases sub <;> rfl
 theorem guard_vmPtrIncDec (pre inc) :
     Progress.Stmt.hasVlaStore (.expr (eOf (.vmPtrIncDec pre inc pl ul3))) = false := by cases pre <;> cases inc <;> rfl
-/-- An excluded form below an admitted node is still refused. -/
-theorem guard_vmPtrAdd_nested :
-    Progress.Stmt.hasVlaStore (.expr (eOf (.vmPtrAdd pv (eOf (.vlaBoundExpr "b" ul3 i0)) ul3 false))) = true := rfl
+/-- An excluded form below an admitted node is still refused, in each
+operand position, the stride included. -/
+private def bx : Ast.Expr := eOf (.vlaBoundExpr "b" ul3 i0)
+private def gx (n : ExprNode) : Bool := Progress.Stmt.hasVlaStore (.expr (eOf n))
+theorem guard_vm_nested :
+    gx (.vlaSizeof intQ bx) ∧
+      gx (.vmPtrAdd bx i0 ul3 false) ∧ gx (.vmPtrAdd pv bx ul3 false) ∧ gx (.vmPtrAdd pv i0 bx false) ∧
+      gx (.vmPtrDiff bx pv ul3) ∧ gx (.vmPtrDiff pv bx ul3) ∧ gx (.vmPtrDiff pv pv bx) ∧
+      gx (.vmPtrCompoundAssign bx i0 ul3 false) ∧ gx (.vmPtrCompoundAssign pl bx ul3 false) ∧
+      gx (.vmPtrCompoundAssign pl i0 bx false) ∧
+      gx (.vmPtrIncDec false true bx ul3) ∧ gx (.vmPtrIncDec false true pl bx) := by
+  decide
 theorem guard_stmtExpr :
     Progress.Stmt.hasVlaStore (.expr (eOf (.stmtExpr #[] #[.vlaFree #["x"]] none))) = true := rfl
 theorem guard_compoundLit :
@@ -509,8 +520,7 @@ theorem guard_vlaBound : Progress.Stmt.hasVlaStore (.vlaBound "b" ul3) = false :
 /-! ### The invariants consult the guard
 
 Each refuses an excluded form whatever its typing: a statement
-(`GoodSAt`), an initialisation step (`GoodStepAt`) and a unit typed at
-`vla := true` (`UnitsAt`). -/
+(`GoodSAt`) and an initialisation step (`GoodStepAt`). -/
 
 theorem goodS_refuses (P a B) : ¬ Progress.GoodSAt ⟨false, false, true⟩ P a B (.ret (some (eOf (.vlaBoundExpr "b" ul3 i0)))) :=
   fun h => by
@@ -522,6 +532,8 @@ theorem goodStep_refuses (P a B ty) :
   fun h => by
     have := Progress.vlaFree_store h.1 rfl
     cases this
+
+/-! ### A unit with `vlaSizeof` at `va` (2b-p-3) -/
 
 /-- A synthetic tree: a bound object `b`, its statement setter
 (`vlaBound "b" 3`), then `return` of a bare `vlaSizeof` node (with a

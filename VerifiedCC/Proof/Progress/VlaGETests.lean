@@ -205,7 +205,7 @@ theorem vm_refused_at_false :
       Typed.expr X callG false false false) = false := by
   decide +kernel
 
-/-! ### Forms outside `ge_exprAt` at `vla := true` -/
+/-! ### A form outside `ge_exprAt` at `vla := true` -/
 
 /-- `f` decayed, to a pointer to `void (void)`. -/
 def fDecay : Ast.Expr :=
@@ -226,6 +226,8 @@ def vlaSz : Ast.Expr :=
 run-time size. -/
 def vmAdd : Ast.Expr :=
   .mk (.vmPtrAdd pR (.mk (.intConst 1) intQ .rvalue pos) (.mk (.intConst 4) ulQ .rvalue pos) false) vptrQ .rvalue pos
+
+/-! ### The VLA nodes (2b-p-3) -/
 
 /-- `p - p`, with the same stand-in stride. -/
 def vmDiff : Ast.Expr :=
@@ -271,6 +273,26 @@ theorem vmNodes_refused_at_false :
     Typed.expr X vlaSz false false false = false ∧ Typed.expr X vmAdd false false false = false ∧
       Typed.expr X vmDiff false false false = false ∧ Typed.expr X vmCAdd false false false = false ∧
       Typed.expr X vmInc false false false = false := by
+  decide +kernel
+
+/-- The same constructors over operands typed at `vla := false` (`&n`,
+of `int *`): the arms at `vla := false` refuse the node itself, not only
+its operands. -/
+def fixAdd : Ast.Expr :=
+  .mk (.vmPtrAdd addrN (.mk (.intConst 1) intQ .rvalue pos) (.mk (.intConst 4) ulQ .rvalue pos) false) intPtrQ .rvalue pos
+def fixDiff : Ast.Expr := .mk (.vmPtrDiff addrN addrN (.mk (.intConst 4) ulQ .rvalue pos)) longQ .rvalue pos
+
+theorem fixed_operands_typed_refused :
+    Typed.expr X addrN false false false = true ∧
+      Typed.expr X fixAdd false false false = false ∧ Typed.expr X fixDiff false false false = false := by
+  decide +kernel
+
+/-- A volatile pointer object to a variable length array has no
+variably modified view, so `isVPtr` refuses it (the update forms'
+`vmPtrCompoundAssign`, `vmPtrIncDec` operand; `vm_access`). -/
+theorem volatile_vptr_refused :
+    Typed.qIsVPtr wUnit.enums (.mk (.pointer vlaQ) { volatile := true } none) = false ∧
+      Typed.qIsVPtr wUnit.enums vptrQ = true := by
   decide +kernel
 
 end VerifiedCC.Proof.Progress.VlaGETests

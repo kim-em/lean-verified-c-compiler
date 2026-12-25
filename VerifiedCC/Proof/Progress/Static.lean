@@ -756,7 +756,8 @@ theorem vptr_ty {es : Array EnumInfo} {q : QualType} (h : Typed.qIsVPtr es q = t
 theorem isVPtr_ty {es : Array EnumInfo} {e : Ast.Expr} (h : Typed.isVPtr es e = true) : ∃ q', e.ty.ty = .pointer q' :=
   vptr_ty (q := e.ty) h
 
-/-- A pointer to a variable length array has a variably modified view. -/
+/-- An operand `Typed.isVPtr` accepts has a variably modified view
+(`vmSlice?` succeeds on its type). -/
 theorem isVPtr_vm {es : Array EnumInfo} {e : Ast.Expr} (h : Typed.isVPtr es e = true) :
     (Slice.QualType.vmSlice? es e.ty).isSome = true := by
   unfold Typed.isVPtr Typed.vtyOf at h
