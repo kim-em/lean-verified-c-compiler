@@ -50,7 +50,7 @@ with it), `MemOK` of it, and `Kept`.
 
 Three premises on the memory of the call are explicit, not yet proved
 of every reachable state: `malloc`'s `FreshAmb` (the next ambiguity id
-has no choice) and `NoEmptyExposed` (no exposed object is empty), and
+has no choice) and `NoEmptyExposed` (no live exposed object is empty), and
 `free`'s `HeapNonEmpty` (no live block of the environment's heap is
 empty). The reachable-state invariant is to discharge all three; its
 positive-size clause gives the last two, since the environment's
@@ -192,8 +192,10 @@ memory `M` of the waiting call (`Mem.EnvOps.alloc`): no byte in the
 environment's reserved area `A`, and a valid address for the new block
 (`ValidAddr`: in range, aligned, apart from every block whose lifetime
 overlaps), and the memory after the allocation still has a bounded
-placement if `M` had one (`KeepsBound`). These are all of
-`Mem.EnvOps.alloc`'s conditions on the response (`envOps_alloc`). -/
+placement if `M` had one (`KeepsBound`). These are the placement
+conditions `Mem.EnvOps.alloc` puts on the response (`envOps_alloc`)
+for an allocation whose size is already known to be positive, as in
+`reach_mallocG`'s branch for `n ≠ 0`; `0 < n` is not among them. -/
 def MallocPlaced (A : Nat → Prop) (M : Mem) (n p : Nat) : Prop :=
   (∀ i, i < n → ¬ A (p + i)) ∧ ValidAddr (M.alloc n 1 .unknown (.object true) .envHeap false).1 M.next (envBlk M n) p ∧
     KeepsBound M (envAlloc M n p)

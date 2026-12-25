@@ -92,9 +92,10 @@ def RetPlaces (C : Contract) : Prop :=
 
 /-- `RetPlaces` at one memory `m`: an allowed return's operations
 exclude the `Mem.EnvPlaceFail` fallback from `m`. A contract whose
-returns read memory (`Libc.putcharS`'s reads of `stdout`) has it only
-of memories whose bytes it may read are settled (`putcharS_retPlacesAt`:
-settled reads of `stdout` in a closed environment suffice). -/
+returns read memory (`Libc.putcharS`'s reads of `stdout`) need not
+have it of every memory; settled reads in a closed environment suffice
+(`putcharS_retPlacesAt`: `ReadsSettled` of `stdout`), though a read
+need not be settled to avoid the fallback. -/
 def RetPlacesAt (C : Contract) (m : Mem) : Prop :=
   ∀ std log args hist V₀ V r ops, C.allowed std log args hist V₀ V (.extRet r ops) →
     ∀ (A : Nat → Prop), ¬ m.EnvPlaceFail A ops
