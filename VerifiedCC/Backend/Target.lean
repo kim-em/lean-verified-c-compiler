@@ -16,10 +16,13 @@ middle end's output (`ready`), selection, assignment and emission, and
 its artifact. Since the milestone-13 plan's R1
 (`docs/design/AARCH64.md`, PR #757), the shared pipeline
 (`Compile.compileWith`) takes that premise from the back end instead of
-naming x86-64's. The rest is not yet target-neutral: `lower` and the
-intake fix `Target.x86_64_linux`, the lowering and well-typedness
-proofs are stated there, and the memory bridge has x86-64's address
-bound and return slot (the plan's R3, R4 and R6). Milestone 3 has one
+naming x86-64's, and since R3 it lowers at the back end's C-level
+target (`cTarget`, through `Compile.lowerFor`). The rest is not yet
+target-neutral: the intake accepts only units elaborated for x86-64
+Linux, the lowering and well-typedness proofs are stated at
+`Target.x86_64_linux` (through `Compile.lower`, `lowerFor` there), and
+the memory bridge has x86-64's address bound and return slot (the
+plan's S2, R4 and R6). Milestone 3 has one
 back end, `x64` (`Backend/X64.lean`); AArch64 (milestone 13) is to be a
 second value of this type, with its own correctness theorem against its
 own target semantics.
@@ -34,6 +37,10 @@ open VerifiedCC.IR VerifiedCC.Compile
 structure Backend where
   /-- The frontend's target name the back end compiles for. -/
   target : String
+  /-- The C-level target the back end compiles for: the frontend's
+  profile the units must be elaborated for, at which the pipeline
+  lowers them (`Compile.lowerFor`; milestone 13, R3). -/
+  cTarget : LeanCFrontend.Target
   /-- The machine language. -/
   Mach : Type
   /-- The artifact for one translation unit. -/

@@ -45,25 +45,28 @@ docs/design/OPT.md), whose outcome counts the object carries
 This module takes the back end as a parameter and imports none: no
 module it imports, directly or not, is a back end's or a target
 instance's (milestone 13, R0; docs/design/AARCH64.md;
-`Compile/NeutralTests.lean` checks it). It is not yet target-neutral:
-`lower` and the intake's checks fix `Target.x86_64_linux` (R3). The
-x86-64 instance (`compileUnit`, `compileBare` and `compileObj`, the
-function both main theorems are about, with their lemmas) is in
-`Compile/X64.lean`. In that instance only `lower` rejects (on the named
-source predicates): x86-64 emission's errors are internal ones, proved
+`Compile/NeutralTests.lean` checks it). It lowers at the back end's
+C-level target (`lowerFor B.cTarget`, R3), but is not yet
+target-neutral: the intake accepts only units elaborated for x86-64
+Linux, and `checkLowered`'s typing facts are x86-64's (S2). The x86-64
+instance (`compileUnit`, `compileBare` and `compileObj`, the function
+both main theorems are about, with their lemmas) is in
+`Compile/X64.lean`, where `lowerFor x64.cTarget` is `lower`
+(`Proof.Lower.lowerFor_x86_64`). In that instance only the lowering
+rejects (on the named source predicates): x86-64 emission's errors are internal ones, proved
 unreachable (below); another back end's `emit` could return any error.
 
 **Checks between passes.** Each is decidable, and an internal error if it
 fails, so that correctness may assume it and totality owes it (PLAN.md,
 *Failure census*):
 
-* after `lower`, the unit's facts the proofs rely on beyond the slice:
+* after the lowering (`lowerFor`), the unit's facts the proofs rely on beyond the slice:
   `Frontend.Typed` (the lowering's correctness and progress) and
   `Proof.Progress.Scoped` (progress, `C.progress`). Lane A's lowering
   (m3-laneA-correct) checks `Typed` itself; checking it here too is
   redundant once that lowering is merged, but keeps the premise of the
   composition independent of which `lower` is in place;
-* after `lower`, the lowered unit is well formed (`Lc.Ok`, the premise of
+* after the lowering, the lowered unit is well formed (`Lc.Ok`, the premise of
   `Linearise.correct`; `Lower.total` proves it);
 * after the middle end (`linearise`, then `ssa`, then the passes of the
   unit's level, `middleAt`), the back end's premise on its output
@@ -161,7 +164,7 @@ the schedule (`compileWith`); other pass lists are for tests of the
 pipeline's reporting. -/
 def compileWithPasses (ps : List Opt.Pass) (B : Backend) (o : Opts) (p : LeanCFrontend.Ast.Program) :
     Except CompileError B.Obj := do
-  let lc ← lower p
+  let lc ← lowerFor B.cTarget p
   checkLowered p lc
   let r := Opt.runPasses (Opt.passesAt ps o.optLevel) (middle lc)
   let g := IR.Cfg.prune r.1

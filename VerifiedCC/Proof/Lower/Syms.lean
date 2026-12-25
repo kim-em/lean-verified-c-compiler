@@ -238,6 +238,36 @@ theorem sourceCheckAt_ok {fl vo : Bool} {p : Program} (h : sourceCheckAt fl p vo
     · cases h
   · cases h
 
+/-- The intake accepts only units elaborated for x86-64 Linux
+(`Slice.checkAt`'s `slice.target`, at either flag). -/
+theorem sourceCheckAt_target {fl vo : Bool} {p : Program} (h : sourceCheckAt fl p vo = .ok ()) :
+    p.target = Target.x86_64_linux.name := by
+  have hs := congrArg Array.size (Array.isEmpty_iff.1 (sourceCheckAt_ok h).1)
+  unfold sourceRejectionsAt at hs
+  simp only [Array.size_append, List.size_toArray, List.length_nil] at hs
+  cases hb : p.target == Frontend.Slice.targetName with
+  | true => exact (beq_iff_eq.1 hb).trans rfl
+  | false =>
+    unfold Frontend.Slice.checkAt at hs
+    simp only [hb, Bool.false_eq_true, ite_false, Array.size_append] at hs
+    simp at hs
+
+/-- The intake accepts only units elaborated for x86-64 Linux
+(`sourceCheckAt_target`), so `lowerFor`'s target check never fails at
+`Target.x86_64_linux` (`lowerFor_x86_64`). -/
+theorem sourceCheck_target {p : Program} (h : sourceCheck p = .ok ()) :
+    p.target = Target.x86_64_linux.name :=
+  sourceCheckAt_target (fl := true) (vo := true) h
+
+/-- `lowerFor` at x86-64 is `lower`: its target check never fails on a
+unit the intake accepts (`sourceCheck_target`). -/
+theorem lowerFor_x86_64 : lowerFor Target.x86_64_linux = lower := by
+  funext p
+  unfold lowerFor lower
+  cases hc : sourceCheck p with
+  | ok u => cases u; simp [sourceCheck_target hc]
+  | error e => rfl
+
 /-- What a successful lowering at the flag gives: the source predicates,
 `TypedAt`, and the lowered unit. -/
 theorem lowerAt_ok {fl vo : Bool} {k : List String} {p : Program} {U : Lc.Unit} (h : lowerKAt fl k p vo = .ok U) :

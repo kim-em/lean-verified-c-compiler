@@ -20,7 +20,14 @@ fails `checkLinearised` and `compileWith` with the premise's error
 (`readyError`), even where `progExtra` fails too; and one whose premise
 accepts only units printed as that program's middle-end output is
 (`onlyFor`) passes both, and refuses a copy of that output with another
-target name. An exception fails the build.
+target name. The pipeline lowers at the back end's C-level target
+(`Backend.cTarget`, `lowerFor`): for every such program, a back end like
+x86-64's but for AArch64 Linux (`otherTarget`) fails `compileWith` with
+the lowering's target error (`targetError`), since the program was
+elaborated for x86-64 Linux; and a copy recorded as elaborated for
+AArch64 Linux is rejected by the intake (which still accepts only x86-64
+Linux), at either back end, before the target check. An exception fails
+the build.
 -/
 
 namespace VerifiedCC.Compile.PipelineTests
@@ -44,6 +51,23 @@ form omits some implicit fields (a comparison's signedness, for one),
 so this is not equality; it tells the middle end's output from a unit
 that differs in a printed field, such as its target name. -/
 def onlyFor (g : Cfg.Unit) : Backend.Backend := { Backend.x64 with ready := fun h => reprStr h == reprStr g }
+
+/-- x86-64's back end, with a premise accepting every unit, but for the
+C-level target AArch64 Linux. -/
+def otherTarget : Backend.Backend :=
+  { Backend.x64 with cTarget := LeanCFrontend.Target.aarch64_linux, ready := fun _ => true }
+
+/-- Whether a compilation failed with the lowering's error for a unit
+elaborated for another target than the back end's (`lowerFor`). -/
+def targetError {α : Type} : Except CompileError α → Bool
+  | .error (.internal "lower" m) => (m.splitOn "the back end's target").length > 1
+  | _ => false
+
+/-- Whether a compilation failed with the intake's rejection of the
+unit's target (`Slice.checkAt`'s `slice.target`). -/
+def targetRejected {α : Type} : Except CompileError α → Bool
+  | .error (.rejected rs) => rs.any (·.id == "slice.target")
+  | _ => false
 
 /-- Whether a check or a compilation failed with the back end's
 premise's error. -/
@@ -79,6 +103,11 @@ def checkPipeline : IO PUnit := do
         unless progExtra g do throw (IO.userError s!"{f}: fails progExtra")
         let o : Opts := { debugLines := false, debugPrefixMap := [], unitTag := "u1", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
         unless (compileUnit o p).isOk do throw (IO.userError s!"{f}: compileUnit fails")
+        unless targetError (compileWith otherTarget o p) do
+          throw (IO.userError s!"{f}: compileWith does not refuse with the target error for a back end of another target")
+        let pa := { p with target := LeanCFrontend.Target.aarch64_linux.name }
+        unless targetRejected (compileWith otherTarget o pa) && targetRejected (compileUnit o pa) do
+          throw (IO.userError s!"{f}: a unit elaborated for AArch64 Linux is not rejected by the intake")
         unless readyError (checkLinearised refuseAll g) do
           throw (IO.userError s!"{f}: checkLinearised does not refuse with the premise's error for a back end whose premise refuses the unit")
         unless readyError (compileWith refuseAll o p) do
@@ -232,6 +261,7 @@ def prunedShape (g : Cfg.Unit) : Bool :=
 pruned shape. -/
 def inspect : Backend.Backend where
   target := Backend.x64.target
+  cTarget := Backend.x64.cTarget
   Mach := Cfg.Unit
   Obj := Cfg.Unit
   ready := prunedShape
