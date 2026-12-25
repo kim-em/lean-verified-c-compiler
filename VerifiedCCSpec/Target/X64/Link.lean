@@ -615,8 +615,11 @@ structure Linked where
   apart (`LinkWithFacts.gotKept_pairwise`); a `Linked` built directly
   need not be. -/
   got : List (Label × Nat) := []
-  /-- Whether the output is loaded at its link-time address
-  (`Component.fixedLoad` of any component). -/
+  /-- The aggregate of the components' supplied output-kind metadata
+  (`cs.any (·.fixedLoad)`, `Component.fixedLoad`): `true` when some
+  component says the output is an `ET_EXEC` loaded at its link-time
+  address. The default `false` claims nothing (an `ET_EXEC` whose reader
+  supplies no flag has it too), and nothing reads it yet. -/
   fixedLoad : Bool := false
 
 /-! ## Symbol resolution -/
@@ -1230,11 +1233,13 @@ fail for another reason) and no premise about any byte, whatever it
 names. A slot of a clash of two (two slots that meet, or two for one
 name) is dropped with the other, so the kept slots are for distinct
 names and pairwise apart (`LinkWithFacts.gotKept_pairwise`). A name of
-our units keeps no slot. -/
+our units keeps no slot. A link with no candidate reads none of our
+units' names. -/
 def gotKept (cs : List Component) : List (Label × Nat) :=
   let all := gotOf cs
-  let ours := (cs.filter (!·.foreign)).flatMap fun c => c.defs.map (·.name) ++ c.labels
-  cs.flatMap fun c => c.gotSlots.filter fun s => !c.gotSlotBad all ours s.1 s.2
+  if all.isEmpty then [] else
+    let ours := (cs.filter (!·.foreign)).flatMap fun c => c.defs.map (·.name) ++ c.labels
+    cs.flatMap fun c => c.gotSlots.filter fun s => !c.gotSlotBad all ours s.1 s.2
 
 /-- **Static linking, as the model sees it.** Resolve the components'
 symbols (`winner`), erase preempted definitions, place the pieces in

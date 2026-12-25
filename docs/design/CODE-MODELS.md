@@ -2541,22 +2541,28 @@ own functions' addresses (G6) are ledger 229.
 
 ### G2: the link model and the check (no emission, no statement change)
 
-* **Slots.** The statements link through `Link.linkWith` over the
+* **Slots.** The ordinary statements link through `Link.linkWith` and
+  the joint one (`DynLinkedFrom`) through `Link.link`, both over the
   units' components and the foreign ones, so the slots come in as
   input, on a foreign component: `Component.gotSlots : List (Label ×
   Nat)` names, for the linker's `.got` piece (opaque, `.data`), each
-  name with a slot and the slot's address. `linkWith` keeps in
-  `Linked.got : List (Label × Nat)` (`gotKept`) the slots that pass the
-  slot rules. It drops, and does not refuse, any slot that is outside
-  its component's `.data`, any slot of a name our units define, and both
-  slots of a clash (two that overlap, or two for one name). The kept
+  claimed name with a claimed slot address. Both links keep in
+  `Linked.got : List (Label × Nat)` (`gotKept`) the candidates that pass
+  the slot rules. They drop, and do not refuse, any candidate on one of
+  our units, any not wholly inside a single `.data` piece of its own
+  component, any for a name that is a definition row or a label of our
+  units, and both candidates of a clash (two that overlap, or two for
+  one name). In the joint link, slot names are renamed with the image's
+  other names, and a raw `$` spelling is listed twice so that it is
+  dropped while its range still counts (`Link.renameComp`). The kept
   slots are then pairwise apart and for distinct names
   (`gotKept_pairwise`). Dropping rather than refusing keeps Theorem 1's
   totality, whose `ForeignFor` says nothing of slots (coordinator's
   ruling, G2a). A dropped slot adds no memory claim: whatever it names
   (data, our data, code or no piece) keeps the usual piece and loader
-  rules. A `.got` reference of ours to a name the link gives
-  neither a kept slot nor a definition is refused. The check builds that component from
+  rules. A retained GOT load (not relaxed) of ours needs a kept slot for
+  its name, and is refused otherwise. A relaxed reference to a name the
+  image defines needs no slot. The check builds that component from
   the image. A slot is an 8-byte field in an allocated, writable,
   non-executable section, wholly on the `PT_GNU_RELRO` pages.
   It is written by exactly one dynamic relocation, an `R_X86_64_GLOB_DAT`
@@ -2568,9 +2574,9 @@ own functions' addresses (G6) are ledger 229.
   is a PLT entry (`pltSymbols`).
 * **Relaxation form.** Whether `ld` relaxed to the `lea` or to the
   `mov $imm32` depends on the output's kind (an `ET_EXEC` takes the
-  second), which neither `Profile` nor the components record today. The
-  linker's component also carries it (`Component.fixedLoad : Bool`, true
-  in an `ET_EXEC`). That keeps Correctness.lean's text unchanged: the
+  second), which `Profile` does not record. The linker's component
+  carries it (`Component.fixedLoad : Bool`, added in G2a, whose value
+  the later image reader supplies: true for an `ET_EXEC`). That keeps Correctness.lean's text unchanged: the
   statements already quantify over every foreign component. The link
   takes the flag from any component (`Linked.fixedLoad := cs.any
   (·.fixedLoad)`, G2a); which component carries it, and agreement with

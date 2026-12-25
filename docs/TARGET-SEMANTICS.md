@@ -767,15 +767,16 @@ it links against foreign `.rodata`. Tests: `Target/LinkTests.lean`
 `two_object_writable_links`, `two_object_own_rodata_rejected`);
 mutations `link-e6-readonly-object` and `link-roobj-one-hull`.
 A component may carry candidate GOT slots (`Component.gotSlots`, #859,
-docs/design/CODE-MODELS.md section 11). These are metadata: each names
-an import and gives the address of the 8-byte word the linker allocated
-for that import's address. The link keeps a candidate in its GOT
+docs/design/CODE-MODELS.md section 11). These are metadata: each is a
+claimed name and a claimed address of an 8-byte slot. G2a checks no
+import, relocation or reference behind the claim. The image reader that
+will fill the field checks those. The link keeps a candidate in its GOT
 (`Linked.got`, `gotKept`, in link order) only when all of these hold
 (`Component.gotSlotBad`):
 - its component is foreign;
 - it lies inside one of that component's own `.data` pieces, a single
   piece as given;
-- it meets no other candidate slot of the link, kept or not;
+- it meets no other candidate slot that reaches `gotKept`, kept or not;
 - it is the only candidate for its name;
 - its name is neither a definition row (`Component.defs`) nor a label
   of our units.
@@ -791,14 +792,19 @@ Whatever a dropped candidate names (its piece's data, our data, code, or
 no piece) stays under the ordinary rules of pieces and the loader, and
 the slot metadata adds no premise about those bytes. This stays sound
 when the GOT is read (later G2 PRs) because only kept slots will carry
-the loaded-address premise, and a `.got` operand will need a kept slot
-for its name. For now `Linked.wfErrors` refuses every `.got` operand
-(`modifier`, when the link reaches that check), whether or not its name
-has a kept slot. A `.got` operand of a name nothing defines also gets
-`undefinedRef`. In the joint link (`Main.dynComps`) slot names are
-renamed with the image's other names (`renameComp`). A candidate whose
-name as written holds a `$` is dropped first, because such a spelling
-could be another image's qualified private name. Dropping rather than
+the loaded-address premise, and a retained GOT load will need a kept
+slot for its name (a reference relaxed to the address of a name the
+image defines needs none). For now `Linked.wfErrors` refuses every
+`.got` operand (`modifier`, when the link reaches that check), whether
+or not its name has a kept slot. A slot defines nothing: when no
+component has a definition row for the name of an external reference
+of one of our units, that reference also gets `undefinedRef`, slot or
+not. In the joint link (`Main.dynComps`), slot names are renamed with
+the image's other names (`renameComp`). A candidate whose name as
+written holds a `$` is not renamed but listed twice. Such a spelling
+could be another image's qualified private name, so the clash rule
+drops it, together with any candidate of that name. Its range still
+reaches `gotKept`, so a candidate it meets is dropped too. Dropping rather than
 refusing keeps Theorem 1's totality, whose foreign components
 (`ForeignFor`) say nothing of slots. The link also sets
 `Linked.fixedLoad` when any component has `Component.fixedLoad`

@@ -370,10 +370,10 @@ theorem linkWith_ok {commons : List (Label × Nat)} {cs : List Component} {envRe
 
 /-- A link of components that carry no GOT slots has no GOT. -/
 theorem gotKept_eq_nil {cs : List Component} (h : ∀ c ∈ cs, c.gotSlots = []) : gotKept cs = [] := by
-  simp only [gotKept, List.flatMap_eq_nil_iff]
-  intro c hc
-  rw [h c hc]
-  rfl
+  have hg : gotOf cs = [] := by
+    simp only [gotOf, List.flatMap_eq_nil_iff]
+    exact h
+  simp [gotKept, hg]
 
 /-- **A GOT-free `linkWith` has no GOT** (for links with no candidate
 GOT slots and no `fixedLoad` component): its `got` is empty and its
@@ -420,9 +420,11 @@ theorem gotKept_pairwise (cs : List Component) :
     (gotKept cs).Pairwise fun s t => s.1 ≠ t.1 ∧ (s.2 + 8 ≤ t.2 ∨ t.2 + 8 ≤ s.2) := by
   let p : Label × Nat → Label × Nat → Bool := fun x y => y.1 == x.1 || (decide (x.2 < y.2 + 8) && decide (y.2 < x.2 + 8))
   have hrefl : ∀ a, p a a = true := by intro a; simp [p]
-  have hsub : (gotKept cs).Sublist (gotOf cs) := flatMap_filter_sublist _ _ cs
-  have hle : ∀ a ∈ gotKept cs, ((gotOf cs).filter (p a)).length ≤ 1 := by
-    intro a ha
+  simp only [gotKept]
+  split
+  · exact List.Pairwise.nil
+  refine (pairwise_of_filter_le_one p hrefl (flatMap_filter_sublist _ _ cs) ?_).imp ?_
+  · intro a ha
     obtain ⟨c, -, hac⟩ := List.mem_flatMap.mp ha
     have hbad := (List.mem_filter.mp hac).2
     simp only [Component.gotSlotBad, Bool.not_or, Bool.and_eq_true, Bool.not_not, decide_eq_false_iff_not,
@@ -430,10 +432,9 @@ theorem gotKept_pairwise (cs : List Component) :
     have := hbad.1.2
     simp only [decide_eq_false_iff_not, Nat.not_lt] at this
     exact this
-  refine (pairwise_of_filter_le_one p hrefl hsub hle).imp ?_
-  intro a b hab
-  simp only [p, Bool.or_eq_false_iff, beq_eq_false_iff_ne, Bool.and_eq_false_iff, decide_eq_false_iff_not] at hab
-  exact ⟨fun h => hab.1 h.symm, by omega⟩
+  · intro a b hab
+    simp only [p, Bool.or_eq_false_iff, beq_eq_false_iff_ne, Bool.and_eq_false_iff, decide_eq_false_iff_not] at hab
+    exact ⟨fun h => hab.1 h.symm, by omega⟩
 
 /-- **The GOT of a successful `linkWith`** is for distinct names, its
 slots pairwise apart (`gotKept_pairwise`). -/

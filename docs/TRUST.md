@@ -3914,9 +3914,10 @@ the common evidence. The legacy merged component's `extSyms` is lossy (the cases
 `Component.fixedLoad`; #859, docs/design/CODE-MODELS.md section 11). These
 are candidate metadata. The link keeps in `Linked.got` the candidates
 that pass the slot rules (`gotKept`, `Component.gotSlotBad`) and drops
-the rest. Two candidates that clash are both dropped, so the kept ones
-of a successful link are for distinct names and pairwise apart
-(`LinkWithFacts.gotKept_pairwise`). It sets `Linked.fixedLoad` to
+the rest. Two candidates that reach `gotKept` and clash are both
+dropped, so the kept ones of a successful link are for distinct names
+and pairwise apart (`LinkWithFacts.gotKept_pairwise`). In the joint
+link every candidate reaches it, a raw `$` spelling listed twice. It sets `Linked.fixedLoad` to
 `cs.any (·.fixedLoad)`. Neither field is read by the link's checks, by
 the model (`Linked.exe`, `Linked.model`) or by any current correctness
 statement. `Linked.wfErrors` still refuses every `.got` operand
@@ -3924,7 +3925,8 @@ statement. `Linked.wfErrors` still refuses every `.got` operand
 about any byte: a dropped candidate's bytes keep only the ordinary
 mapping, initialisation and permission facts of whatever piece holds
 them. The joint link renames slot names with the image's other names
-and drops a candidate whose name as written holds a `$`
+and lists a candidate whose name as written holds a `$` twice, so that
+the clash rule drops it while its range still counts
 (`Link.renameComp`). No reader fills the fields yet. Our units' fields
 are `[]` and `false` (`Main.Handoff.place_unitOf`). With empty candidate
 lists the GOT is empty, and with no component's `fixedLoad` set the flag

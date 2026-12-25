@@ -1103,7 +1103,9 @@ Two mutations cover what the move added to the target semantics:
 The linked-program model (`Target/X64/Link.lean`), the linked-image check
 (`Target/LinkCheck.lean`) and read-only data in the target semantics
 (`Image.readOnly`, `Loaded.readOnly`) are checked by
-`Target/LinkTests.lean`, which imports only the two linking modules.
+`Target/LinkTests.lean`, which imports the two linking modules and the
+joint link's renaming (`Target/X64/DynLink.lean`, for the GOT slots'
+renaming test, #859).
 `tgt-write-granted` follows the new text of `Image.perms`' `write`
 (mapped and not read-only) and still makes every write granted.
 Mutations of `dataDirOk`, `bssOk` and `pieceMapped` are not listed: the

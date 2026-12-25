@@ -86,10 +86,11 @@ f4 1f 00 00` (the load, `0x403000 - 0x40100c`), `c3`; `.quad 0x402000`.
   `writable_foreign_rodata_rejected`, `writable_foreign_unchecked` (lane
   E6): an object our unit may modify links in `.data` or `.bss`, and
   overlapping `.rodata` (ours or a foreign definition) is a link error;
-* `got_slots_kept`, `got_fixedLoad_any`, `got_slot_outside_data_dropped`, `got_slot_renamed`,
-  `got_slot_overlap_dropped`, `got_slot_twice_dropped`,
-  `got_slot_ours_dropped`, `got_ref_dropped_slot_rejected`,
-  `Commons.got_slot_common` (#859): a foreign component's GOT slots
+* `got_slots_kept`, `got_fixedLoad_any`, `got_slot_outside_data_dropped`,
+  `got_slot_kind_dropped`, `got_slot_overlap_dropped`, `got_slot_twice_dropped`,
+  `got_slot_dropped_still_clashes`, `got_slot_ours_dropped`, `got_slot_renamed`,
+  `got_ref_dropped_slot_rejected`, `got_ref_undefined_rejected`,
+  `Commons.got_slot_common`, `Commons.got_slot_dropped_no_effect` (#859): a foreign component's GOT slots
   inside one of its own `.data` pieces, apart, one per name and for no
   name of our units are the link's GOT, in link order; any other slot is
   dropped (both of a clash), and a `.got` operand stays refused
@@ -1055,12 +1056,13 @@ clash of two drops both. With no slots the GOT is empty
 flag is `false` (`LinkWithFacts.linkWith_got_free`); the kept slots are
 apart (`LinkWithFacts.gotKept_pairwise`). -/
 
-/-- The C library with a 24-byte `.data` piece holding the slots `got`. -/
+/-- The C library with a 24-byte `.data` piece at `0x403100` and the
+candidate slots `got` (which may point anywhere). -/
 def libcG (got : List (Label × Nat)) : Component :=
   { libc with pieces := libc.pieces ++ [opaquePiece .data 0x403100 24 []], gotSlots := got }
 
 /-- A second foreign component: a 16-byte `.data` piece at `0x403200`
-with the slots `got`. -/
+and the candidate slots `got` (which may point anywhere). -/
 def libG2 (got : List (Label × Nat)) : Component :=
   { relro := [], foreign := true, pieces := [opaquePiece .data 0x403200 16 []], defs := [], gotSlots := got }
 
@@ -1077,11 +1079,13 @@ theorem got_slots_kept :
         envRetL) = .inr ([("abs", 0x403200), ("helper", 0x403108), ("puts", 0x403100)], false) := by
   refine ⟨?_, ?_⟩ <;> decide +kernel
 
-/-- `fixedLoad` is set when any component has it, here only the last. -/
+/-- `fixedLoad` is set when any component has it: only the last, or only
+ours. -/
 theorem got_fixedLoad_any :
     gotRes (link [unitA, libG2 [], { libcG [] with fixedLoad := true }] envRetL) = .inr ([], true) ∧
-      gotRes (linkWith [] [unitA, libG2 [], { libcG [] with fixedLoad := true }] envRetL) = .inr ([], true) := by
-  refine ⟨?_, ?_⟩ <;> decide +kernel
+      gotRes (linkWith [] [unitA, libG2 [], { libcG [] with fixedLoad := true }] envRetL) = .inr ([], true) ∧
+      gotRes (link [{ unitA with fixedLoad := true }, libcG []] envRetL) = .inr ([], true) := by
+  refine ⟨?_, ?_, ?_⟩ <;> decide +kernel
 
 /-- A slot past the end of its component's `.data` piece, in its `.text`,
 in our `.data` (`0x403000`) or across two adjacent `.data` pieces of its
@@ -1096,10 +1100,19 @@ theorem got_slot_outside_data_dropped :
         .inr ([("helper", 0x403118)], false) := by
   refine ⟨?_, ?_, ?_, ?_⟩ <;> decide +kernel
 
+/-- Only `.data` holds a slot: one in a foreign `.rodata` or `.bss`
+piece is dropped. No alignment is asked: a contained slot at an odd
+address is kept. -/
+theorem got_slot_kind_dropped :
+    gotRes (link [unitA, { libc with pieces := libc.pieces ++ [opaquePiece .rodata 0x402100 16 []], gotSlots := [("puts", 0x402100)] }] envRetL) = .inr ([], false) ∧
+      gotRes (link [unitA, { libc with pieces := libc.pieces ++ [opaquePiece .bss 0x404100 16 []], gotSlots := [("puts", 0x404100)] }] envRetL) = .inr ([], false) ∧
+      gotRes (link [unitA, libcG [("puts", 0x403103)]] envRetL) = .inr ([("puts", 0x403103)], false) := by
+  refine ⟨?_, ?_, ?_⟩ <;> decide +kernel
+
 /-- Two slots that meet are both dropped, not the later one alone; a
 third, apart, is kept. A candidate dropped for its place still counts:
-one past the piece's end drops the slot it meets, in its component or
-another. -/
+one extending past its own piece's end, or one outside every piece of
+its component (on `libG2`, at `0x403114`), drops the slot it meets. -/
 theorem got_slot_overlap_dropped :
     gotRes (link [unitA, libcG [("puts", 0x403100), ("helper", 0x403104), ("abs", 0x403110)]] envRetL) =
         .inr ([("abs", 0x403110)], false) ∧
@@ -1118,6 +1131,15 @@ theorem got_slot_twice_dropped :
         .inr ([], false) := by
   refine ⟨?_, ?_, ?_, ?_⟩ <;> decide +kernel
 
+/-- A candidate dropped for its owner or its name still counts: a slot
+on our unit for `puts` drops the foreign `puts` slot, and a slot for our
+`counter` drops the slot it meets. -/
+theorem got_slot_dropped_still_clashes :
+    gotRes (link [{ unitA with gotSlots := [("puts", 0x403000)] }, libcG [("puts", 0x403100)]] envRetL) =
+        .inr ([], false) ∧
+      gotRes (link [unitA, libcG [("counter", 0x403100), ("puts", 0x403104)]] envRetL) = .inr ([], false) := by
+  refine ⟨?_, ?_⟩ <;> decide +kernel
+
 /-- A slot for a name our unit defines (`counter`), for a label of ours
 that no row defines (`msg`), and a slot on our unit, are dropped. -/
 theorem got_slot_ours_dropped :
@@ -1131,15 +1153,24 @@ theorem got_slot_ours_dropped :
 `i`, whose private name is `helper`. -/
 def renHelper (i : Nat) (s : Label) : Label := if s == "helper" then qualName i s else s
 
-/-- **The joint link renames slot names with the image's other names**:
-two images' slots for their private `helper` are two names, both kept;
-a slot whose name as written holds a `$` (a qualified spelling) is
-dropped before renaming, so it cannot stand for another image's private
-name. -/
-theorem got_slot_renamed : gotKept [renameComp (renHelper 0) (libcG [("helper", 0x403100), ("helper$1", 0x403108)]),
-    renameComp (renHelper 1) (libG2 [("helper", 0x403200)])] =
-  [("helper$0", 0x403100), ("helper$1", 0x403200)] := by
-  decide +kernel
+/-- **The joint link renames slot names with the image's other names**
+(`renameComp`, with a renaming `renHelper i` that qualifies `helper` as
+image `i`'s `DynImage.ren` does a private name): two images' slots for
+`helper` become two names, both kept.
+A slot whose name as written holds a `$` (a qualified spelling) is not
+renamed but listed twice, so the clash rule drops it: it cannot stand
+for another image's private name (here it takes `helper$1`'s slot with
+it), and its range still counts, so a slot it meets is dropped too. -/
+theorem got_slot_renamed :
+    gotKept [renameComp (renHelper 0) (libcG [("helper", 0x403100)]),
+        renameComp (renHelper 1) (libG2 [("helper", 0x403200)])] =
+      [("helper$0", 0x403100), ("helper$1", 0x403200)] ∧
+    gotKept [renameComp (renHelper 0) (libcG [("helper", 0x403100), ("helper$1", 0x403108)]),
+        renameComp (renHelper 1) (libG2 [("helper", 0x403200)])] = [("helper$0", 0x403100)] ∧
+    gotKept [renameComp (renHelper 0) (libcG [("helper", 0x403100), ("raw$1", 0x403104)])] = [] ∧
+    gotKept [renameComp (renHelper 0) (libcG [("raw$1", 0x403204)]),
+        renameComp (renHelper 1) (libG2 [("helper", 0x403200)])] = [] := by
+  refine ⟨?_, ?_, ?_, ?_⟩ <;> decide +kernel
 
 /-- A GOT load of `helper` from our unit. -/
 def gotHelper : AddrExpr := { base := some .rip, idx := none, disp := .sym .got "helper", seg := none }
@@ -1160,6 +1191,20 @@ theorem got_ref_dropped_slot_rejected :
         .inl [.modifier 0x401000 .got "helper"] ∧
       gotRes (link [unitA, libcG [("helper", 0x403100)]] envRetL) = .inr ([("helper", 0x403100)], false) := by
   refine ⟨?_, ?_, ?_, ?_, ?_⟩ <;> decide +kernel
+
+/-- A GOT load of `missing`, which nothing defines. -/
+def gotMissingI : Instr := .regular .W64 .W64 (.mov (.reg (.low .rax .W64)) (.regOrMem (.mem
+  { base := some .rip, idx := none, disp := .sym .got "missing", seg := none }))) false
+
+/-- A `.got` operand of a name nothing defines gets `undefinedRef` and
+`modifier`, with or without a keepable slot for it: the slot defines
+nothing. -/
+theorem got_ref_undefined_rejected :
+    gotRes (link [unitLoad gotMissingI, libcG [("missing", 0x403100)]] envRetL) =
+        .inl [.undefinedRef 0 "missing", .modifier 0x401000 .got "missing"] ∧
+      gotRes (link [unitLoad gotMissingI, libcG []] envRetL) =
+        .inl [.undefinedRef 0 "missing", .modifier 0x401000 .got "missing"] := by
+  refine ⟨?_, ?_⟩ <;> decide +kernel
 
 /-! #### Per loaded object (B(iv)a)
 
@@ -1878,13 +1923,31 @@ theorem link_eq_old (cs : List Component) (envRet : Label) (prof : Profile) :
     link cs envRet prof = linkOld cs envRet prof := rfl
 
 /-- **A common allocation and a GOT slot** (#859): our common `x` placed
-inside the GOT's `.data` piece fails the layout; placed at its end, the
-link succeeds and keeps the slot. -/
+over a slot inside the GOT's `.data` piece fails the layout; placed at
+the piece's end, where the slot ends, the link succeeds and keeps the
+slot. A slot for `x`, a name of ours by its definition row alone (the
+request has no label), is dropped. -/
 theorem got_slot_common :
-    gotRes (linkWith [("x", 0x403108)] [ourC [comm "x" 8 8] ["x"], libcG [("puts", 0x403100)]] envRetL) =
+    gotRes (linkWith [("x", 0x403108)] [ourC [comm "x" 8 8] ["x"], libcG [("puts", 0x403108)]] envRetL) =
         .inl [.layout 0x403108] ∧
-      gotRes (linkWith [("x", 0x403118)] [ourC [comm "x" 8 8] ["x"], libcG [("puts", 0x403100)]] envRetL) =
-        .inr ([("puts", 0x403100)], false) := by
+      gotRes (linkWith [("x", 0x403118)] [ourC [comm "x" 8 8] ["x"], libcG [("puts", 0x403110)]] envRetL) =
+        .inr ([("puts", 0x403110)], false) ∧
+      gotRes (linkWith [("x", 0x403118)] [ourC [comm "x" 8 8] ["x"], libcG [("x", 0x403100)]] envRetL) =
+        .inr ([], false) := by
+  refine ⟨?_, ?_, ?_⟩ <;> decide +kernel
+
+/-- The pieces and the kept read-only ranges of a link, or `none`. -/
+def piecesOf (r : Except (List LinkError) Linked) : Option (List (Bool × SecKind × Nat × Nat × List Label) ×
+    List (Nat × Nat)) :=
+  match r with | .ok L => some (L.pieces.map shape, L.relro) | .error _ => none
+
+/-- A dropped candidate changes nothing else of the link: its pieces and
+read-only ranges are those of the link without it. -/
+theorem got_slot_dropped_no_effect :
+    (piecesOf (linkWith [] [unitA, { libcG [("puts", 0x403100), ("puts", 0x403108)] with
+        relro := [(0x403100, 0x403118)] }] envRetL) ==
+      piecesOf (linkWith [] [unitA, { libcG [] with relro := [(0x403100, 0x403118)] }] envRetL)) = true ∧
+      (piecesOf (linkWith [] [unitA, { libcG [] with relro := [(0x403100, 0x403118)] }] envRetL)).isSome := by
   refine ⟨?_, ?_⟩ <;> decide +kernel
 
 end Commons
