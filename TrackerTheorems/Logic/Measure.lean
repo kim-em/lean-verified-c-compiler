@@ -80,7 +80,7 @@ theorem esz_eq_ew_all (X : Ctx) (m : Mem) :
            | (simp_all [esz, ew]; done))
     | (obtain ⟨q, hq⟩ := isSome_iff'.mp hv
        rcases ptrVal_cases hq with ⟨a, cst, fe, _, ty, cat, loc, h, hd⟩ | ⟨a, i, sz, sub, ty, cat, loc, q, n, h, hq, hn, -⟩ |
-         ⟨_, _, _, _, _, _, _, _, _, h, -⟩ | ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, h, hpt, hvf, hl, -⟩ |
+         ⟨_, _, _, _, _, _, _, _, _, h, -⟩ | ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, h, hpt, hvf, hl, -⟩ |
          ⟨_, _, _, _, _, _, _, _, h, hq, -⟩ | ⟨_, _, _, _, h, hl⟩ | ⟨_, _, _, _, _, _, _, h, hq, -⟩ <;>
          cases h <;>
          first

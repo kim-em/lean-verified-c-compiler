@@ -226,7 +226,7 @@ theorem PInc.red_val (h : PInc X m lhs inc sz b al q q') {pre : Bool} {ty : Qual
     rw [ha] at hacc; cases hacc
     obtain ⟨b'', hb'', hkk⟩ := hl.var_done (by simp [RExpr.done])
     rw [hb] at hb''; cases hb''; cases hkk
-    obtain ⟨rfl, rfl, rfl, hx⟩ := loadV_ptrCellAt_inv h.cell hload
+    obtain ⟨rfl, rfl, rfl, hx⟩ := loadV_ptrCellAt_inv (.inl rfl) h.cell hload
     cases hx
     have hq := ptrAdd_blk_inv (show Mem.PtrAdd _ (.blk bq oq _) _ _ from hpa)
     subst hq
@@ -251,7 +251,7 @@ theorem PInc.red_exists (h : PInc X m lhs inc sz b al q q') {pre : Bool} {ty : Q
   rw [hb] at hb'; cases hb'
   have hpa := ptrAdd_of_addPtr (m₁ := m₁) rfl hadd
   exact ⟨_, _, .ptrIncDec (by simpa [Ast.Expr.ty] using htv) (by simpa [Ast.Expr.ty] using ha)
-    (loadV_ptrCellAt hc) hpa (by rw [commitAdd_blk]; exact store_ptrCell hs _)
+    (loadV_ptrCellAt (.inl rfl) hc) hpa (by rw [commitAdd_blk]; exact store_ptrCell hs _)
     (not_writeClash_reads reads_nil _)⟩
 
 /-- **The node is not undefined.** -/
