@@ -126,9 +126,9 @@ theorem reach_vcg_iteInc (hIK : IKeep I K) (hF : Fr L m₀ A S M) {x : String}
     (hK : ∀ b, K b → b < m₀.next)
     (hI : I (.stmt (.ite (.mk (.cmp o kcm (.mk (.incDec pre inc (.mk (.var (.local x)) t .lvalue l) kd ct fe)
       tyI catI locI) R fe') ty cat loc) tS eS) k A stk M, log))
-    (ht : cmpRes o (incVal L.target pre kl z r) y ≠ 0 → ∀ M', Fr L m₀ A (upd S x (.int v')) M' →
+    (ht : cmpRes o (if pre then r' else z) y ≠ 0 → ∀ M', Fr L m₀ A (upd S x (.int v')) M' →
       I (.stmt tS k A stk M', log) → Reach (openLTS L E) I W Q (.stmt tS k A stk M', log))
-    (he : cmpRes o (incVal L.target pre kl z r) y = 0 → ∀ M', Fr L m₀ A (upd S x (.int v')) M' →
+    (he : cmpRes o (if pre then r' else z) y = 0 → ∀ M', Fr L m₀ A (upd S x (.int v')) M' →
       I (.stmt eS k A stk M', log) → Reach (openLTS L E) I W Q (.stmt eS k A stk M', log)) :
     Reach (openLTS L E) I W Q (.stmt (.ite (.mk (.cmp o kcm (.mk (.incDec pre inc (.mk (.var (.local x)) t .lvalue l) kd ct fe)
       tyI catI locI) R fe') ty cat loc) tS eS) k A stk M, log) := by

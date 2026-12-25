@@ -128,6 +128,11 @@ theorem CS.congr_val {X : Ctx} {m : Mem} {v w : Int} {r : RExpr} (h : CS X m v r
 
 attribute [c_bound] lbN_le
 
+theorem fbN_le (x : Nat) : fbN x ≤ 64 := by
+  have := lbN_le; unfold fbN; split <;> (try split) <;> (try split) <;> grind
+
+attribute [c_bound] fbN_le
+
 /-- The extent of `leftbit`'s decay. -/
 theorem decay_lb {L : Linked} {a : Act} {m : Mem} (hT : L.target = .x86_64_linux) (l : SrcPos) :
     decayExtent L a m (.mk (.var (.global "leftbit" none)) tLB .lvalue l) = (0, 4) := by
