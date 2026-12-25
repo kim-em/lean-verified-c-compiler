@@ -5,8 +5,8 @@
    theorem (TrackerTheorems/NautyCanonIO/Canon.lean), the tracker's
    nauty-canonio row (programs.toml), written for this repository; no code
    was copied from nauty. Linked after nauty 2.9.3's nauty.c,
-   nautil.c, naugraph.c and schreier.c and our lvccrng.c (in place of
-   naurng.c), all built with
+   nautil.c, naugraph.c and schreier.c and our rngstub.c (in place of
+   naurng.c; its ran_nextran aborts), all built with
    -DWORDSIZE=64 -DHAVE_HWLZCNT=0 -DHAVE_HWPOPCNT=0 and no MAXN (MAXN 0:
    nauty's arrays are allocated with malloc, sized at run time, within
    nauty's own limits).

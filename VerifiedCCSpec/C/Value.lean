@@ -175,6 +175,13 @@ structure EnumCmp where
   left : Nat → Option IntKind
   right : Nat → Option IntKind
 
+/-- The enumerated types of one unit, with enum table `es`, as
+`tyCompatIn` compares them within it (`Linked.enumRel L u u`): an entry
+only with itself (the table has one entry per enumerated type, C17
+6.7.2.2p4, 6.7.2.3p5), and each with its compatible integer type
+(`enumKind`, both sides). -/
+def EnumCmp.within (es : Array EnumInfo) : EnumCmp := ⟨(· == ·), enumKind es, enumKind es⟩
+
 /-- `promoChanges`, with the compatible integer types `K` of the unit's
 enumerated types: an enumerated type is changed by the default argument
 promotions as its compatible integer type is (C17 6.3.1.1p1: an

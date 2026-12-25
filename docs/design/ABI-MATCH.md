@@ -793,7 +793,9 @@ Notes:
   written, only when the tag is set. Which instructions set it is the
   target's: since PR C2c, an `xchg` with a memory operand
   (`Open.xchgAt`). A volatile
-  atomic exchange (`C.Event.volRMW`) still has no case: the intake
+  atomic exchange (`C.Event.volRMW`) had no case until A5-1c-i
+  (docs/design/ATOMICS.md), which adds `AccsMatch.rmw`: an instruction's
+  read and then write of one span to one `volRMW`; the intake still
   refuses every atomic operation;
 - the TLS base of a spawned thread (`fsBase`): *concurrency work, not
   PR C's.* The planned form is carried by the operation itself on both
@@ -911,7 +913,9 @@ The trusted guarantee is in `AccsMatch`:
 - **Missing or reordered accesses:** every source `vol` event (static,
   automatic, or `*(volatile T*)&x` on a plain `x`, which the C semantics keeps
   volatile as GCC does, decision 50) must be matched in order by a target
-  access with the same kind, address and bytes.
+  access with the same kind, address and bytes, and every source `volRMW`
+  event by one instruction's read and then write of one span, at its
+  address, with its old and new bytes (`AccsMatch.rmw`).
 - **Extra accesses:** a target access that matches no source event must not
   touch a static volatile range (`volRanges`, from the source and the
   link); one that does ends its block with `C.Event.forbidden`

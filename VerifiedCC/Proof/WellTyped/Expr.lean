@@ -2283,13 +2283,13 @@ of the slice (`FnSig`), the arrays a pointer of the slice may point to
 on the outermost qualifiers only through `Slice.sliceQualsAt`, which the
 empty ones satisfy), and every floating type, `long double` included
 (wider than a signature needs, so that `compat_erase` holds for all of
-them). Since E3-i none holds an enumerated type through pointers and
-arrays (`Slice.CType.enumHeld`, `Slice.sigPart?`), which `C.tyCompat`
-compares without the enum table. -/
+them). Since docs/design/ENUMS.md E3-ii they may hold enumerated types,
+which compatibility compares at the unit's table (`C.tyCompatIn` at
+`C.EnumCmp.within`). -/
 def SigTy (es : Array EnumInfo) (t : CType) : Prop :=
-  Slice.CType.enumHeld t = false ∧ (t = .void ∨ (Slice.CType.sliceV? es t).isSome = true ∨ (∃ c, t = .composite c) ∨
+  t = .void ∨ (Slice.CType.sliceV? es t).isSome = true ∨ (∃ c, t = .composite c) ∨
     (∃ f, t = .function f ∧ FnSig es f) ∨ (Slice.QualType.elemV? es (.mk t {} none)).isSome = true ∨
-    ∃ k, t = .float k)
+    ∃ k, t = .float k
 
 theorem qualsAt_true {b : Bool} {q : Quals} (h : Slice.sliceQualsAt b q = true) : Slice.sliceQualsAt true q = true := by
   simp only [Slice.sliceQualsAt, Bool.and_eq_true] at h ⊢
@@ -2315,16 +2315,16 @@ theorem qslice_ctS {es : Array EnumInfo} {t : CType} {q : Quals} {w : Option Str
 theorem sigQ_of_sig {es : Array EnumInfo} {q : QualType} (h : Typed.sigTyOk es q true = true) :
     Slice.sliceQualsAt true q.quals = true ∧ SigTy es q.ty := by
   obtain ⟨t, qs, w⟩ := q
-  simp only [Typed.sigTyOk, Bool.and_eq_true] at h
-  have := qslice_ct (t := t) (q := qs) (w := w) h.2
-  exact ⟨this.1, by simpa using h.1, .inr (.inl this.2)⟩
+  simp only [Typed.sigTyOk] at h
+  have := qslice_ct (t := t) (q := qs) (w := w) h
+  exact ⟨this.1, .inr (.inl this.2)⟩
 
 theorem sigTy_of_sig {es : Array EnumInfo} {q : QualType} (h : Typed.sigTyOk es q true = true) : SigTy es q.ty := (sigQ_of_sig h).2
 
 /-- An element type of `Slice.QualType.elemV?` has the slice's
 qualifiers at `true`, and its type is `SigTy`. -/
 theorem sigTy_of_elem {es : Array EnumInfo} {t : CType} {q : Quals} {w : Option String}
-    (h : (Slice.QualType.elemV? es (.mk t q w)).isSome = true) (he : Slice.CType.enumHeld t = false) :
+    (h : (Slice.QualType.elemV? es (.mk t q w)).isSome = true) :
     Slice.sliceQualsAt true q = true ∧ SigTy es t := by
   cases t with
   | array e n =>
@@ -2335,7 +2335,7 @@ theorem sigTy_of_elem {es : Array EnumInfo} {t : CType} {q : Quals} {w : Option 
         split at h
         · rename_i hc
           simp only [Bool.and_eq_true] at hc
-          refine ⟨hc.1.1.1, he, .inr (.inr (.inr (.inr (.inl ?_))))⟩
+          refine ⟨hc.1.1.1, .inr (.inr (.inr (.inr (.inl ?_))))⟩
           rw [Slice.elemV_arr_comp]
           simp [hc.1.1.2, hc.1.2, hc.2, sliceQualsAt_of sliceQuals_empty]
         · cases h
@@ -2343,14 +2343,14 @@ theorem sigTy_of_elem {es : Array EnumInfo} {t : CType} {q : Quals} {w : Option 
       split at h
       · rename_i hc
         simp only [Bool.and_eq_true] at hc
-        refine ⟨hc.1, he, .inr (.inr (.inr (.inr (.inl ?_))))⟩
+        refine ⟨hc.1, .inr (.inr (.inr (.inr (.inl ?_))))⟩
         rw [Slice.elemV_arr hnc]
         rw [ite_eq_left (by simp only [Bool.and_eq_true]; exact ⟨rfl, hc.2⟩)]
         exact h
       · cases h
     | _ => simp [Slice.QualType.elemV?, Slice.CType.sliceV?] at h
   | float k =>
-    refine ⟨?_, he, .inr (.inr (.inr (.inr (.inr ⟨k, rfl⟩))))⟩
+    refine ⟨?_, .inr (.inr (.inr (.inr (.inr ⟨k, rfl⟩))))⟩
     cases k <;> simp only [Slice.QualType.elemV?] at h <;> split at h
     all_goals first
       | exact qualsAt_true (b := false) ‹_›
@@ -2358,12 +2358,11 @@ theorem sigTy_of_elem {es : Array EnumInfo} {t : CType} {q : Quals} {w : Option 
   | _ =>
     simp only [Slice.QualType.elemV?] at h
     split at h
-    · exact ⟨qualsAt_true ‹_›, he, .inr (.inl h)⟩
+    · exact ⟨qualsAt_true ‹_›, .inr (.inl h)⟩
     · cases h
 
 theorem sigTy_elem_of_array {es : Array EnumInfo} {e : QualType} {n : ArrayLen}
-    (h : (Slice.QualType.elemV? es (.mk (.array e n) {} none)).isSome = true)
-    (he : Slice.CType.enumHeld e.ty = false) :
+    (h : (Slice.QualType.elemV? es (.mk (.array e n) {} none)).isSome = true) :
     (∃ k, n = .fixed k) ∧ Slice.sliceQualsAt true e.quals = true ∧ SigTy es e.ty := by
   cases n with
   | fixed k =>
@@ -2372,12 +2371,12 @@ theorem sigTy_elem_of_array {es : Array EnumInfo} {e : QualType} {n : ArrayLen}
       split at h
       · rename_i hc
         simp only [Bool.and_eq_true] at hc
-        exact ⟨⟨k, rfl⟩, sliceQualsAt_of hc.1.1.2, rfl, .inr (.inr (.inl ⟨c, rfl⟩))⟩
+        exact ⟨⟨k, rfl⟩, sliceQualsAt_of hc.1.1.2, .inr (.inr (.inl ⟨c, rfl⟩))⟩
       · cases h
     rw [Slice.elemV_arr hnc] at h
     split at h
     · obtain ⟨et, eq, ew⟩ := e
-      have := sigTy_of_elem (t := et) (q := eq) (w := ew) (by simpa using h) he
+      have := sigTy_of_elem (t := et) (q := eq) (w := ew) (by simpa using h)
       exact ⟨⟨k, rfl⟩, this⟩
     · cases h
   | _ => simp [Slice.QualType.elemV?, Slice.CType.sliceV?] at h
@@ -2393,22 +2392,16 @@ theorem sigTy_of_par {es : Array EnumInfo} {q : QualType} (h : ParTy es q) : Sli
   · exact sigQ_of_sig h
   · obtain ⟨k, hk⟩ := Option.isSome_iff_exists.1 h
     obtain ⟨hq, ht, -⟩ := flt_parts hk
-    refine ⟨?_, by rw [ht]; exact ⟨rfl, .inr (.inr (.inr (.inr (.inr ⟨k, rfl⟩))))⟩⟩
+    refine ⟨?_, by rw [ht]; exact .inr (.inr (.inr (.inr (.inr ⟨k, rfl⟩))))⟩
     first | exact qualsAt_true (b := false) hq | (rw [hq]; rfl)
-
-theorem ParTy.notEnum {es : Array EnumInfo} {q : QualType} (h : ParTy es q) :
-    (!(q.ty matches .enum _)) = true := by
-  unfold ParTy at h
-  obtain ⟨t, qs, w⟩ := q
-  cases t <;> first | rfl | simp [Typed.sigTyOk, Slice.CType.enumHeld, Slice.QualType.flt?, QualType.ty] at h
 
 theorem ParTy.fltTy {es : Array EnumInfo} {q : QualType} (h : ParTy es q) : FltTy q := by
   intro k ht
   unfold ParTy at h
   simp only [Bool.or_eq_true] at h
   rcases h with h | h
-  · simp only [Typed.sigTyOk, Bool.and_eq_true] at h
-    obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 h.2
+  · simp only [Typed.sigTyOk] at h
+    obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 h
     exact absurd ht (not_float_of_sliceV hτ k)
   · obtain ⟨k', hk'⟩ := Option.isSome_iff_exists.1 h
     have := (flt_parts hk').2.1
@@ -2419,7 +2412,7 @@ theorem sigTy_of_ret {es : Array EnumInfo} {q : QualType}
     Slice.sliceQualsAt true q.quals = true ∧ SigTy es q.ty := by
   rcases Bool.or_eq_true_iff.1 h with h | h
   · exact sigTy_of_par h
-  · exact ⟨by rw [(void_quals h).1]; rfl, by rw [(void_quals h).2]; exact ⟨rfl, .inl rfl⟩⟩
+  · exact ⟨by rw [(void_quals h).1]; rfl, by rw [(void_quals h).2]; exact .inl rfl⟩
 
 theorem plain_slice {q : Quals} (h : Slice.plainQuals q = true) : Slice.sliceQuals q = true := by
   rw [plain_iff.1 h]; rfl
@@ -2461,12 +2454,8 @@ theorem sigPart_sig {es : Array EnumInfo} {q : QualType}
     Slice.sliceQualsAt true q.quals = true ∧ SigTy es q.ty := by
   unfold Slice.sigPart? at h
   split at h
-  · cases h
-  rename_i hne
-  have hne' : Slice.CType.enumHeld q.ty = false := by simpa using hne
-  split at h
   · rename_i t ht
-    exact sigQ_of_sig (by simp [Typed.sigTyOk, hne', sigX_some ht])
+    exact sigQ_of_sig (by simp [Typed.sigTyOk, sigX_some ht])
   · obtain ⟨c, qs, w⟩ := q
     simp only [Option.isSome_map] at h
     cases c with
@@ -2474,7 +2463,7 @@ theorem sigPart_sig {es : Array EnumInfo} {q : QualType}
       cases k <;> simp only [Slice.QualType.flt?] at h <;>
         first
           | (split at h
-             · exact ⟨qualsAt_true (b := false) ‹_›, rfl, .inr (.inr (.inr (.inr (.inr ⟨_, rfl⟩))))⟩
+             · exact ⟨qualsAt_true (b := false) ‹_›, .inr (.inr (.inr (.inr (.inr ⟨_, rfl⟩))))⟩
              · cases h)
           | cases h
     | _ => simp [Slice.QualType.flt?] at h
@@ -2490,34 +2479,33 @@ theorem ret_sig {es : Array EnumInfo} {r : QualType}
     simp only [QualType.mk.injEq] at heq
     obtain ⟨rfl, rfl, -⟩ := heq
     split at h
-    · exact ⟨plain_at ‹_›, rfl, .inl rfl⟩
+    · exact ⟨plain_at ‹_›, .inl rfl⟩
     · cases h
   · exact sigPart_sig h
 
-theorem ptr_sig {es : Array EnumInfo} {a : QualType} (h : (Slice.CType.sliceV? es (.pointer a)).isSome = true)
-    (he : Slice.CType.enumHeld a.ty = false) :
+theorem ptr_sig {es : Array EnumInfo} {a : QualType} (h : (Slice.CType.sliceV? es (.pointer a)).isSome = true) :
     Slice.sliceQualsAt true a.quals = true ∧ SigTy es a.ty := by
   obtain ⟨t, q, w⟩ := a
   cases t
   case composite c =>
     simp only [Slice.CType.sliceV?] at h
     split at h
-    · exact ⟨‹_›, rfl, .inr (.inr (.inl ⟨c, rfl⟩))⟩
+    · exact ⟨‹_›, .inr (.inr (.inl ⟨c, rfl⟩))⟩
     · cases h
   case void =>
     simp only [Slice.CType.sliceV?] at h
     split at h
-    · exact ⟨‹_›, rfl, .inl rfl⟩
+    · exact ⟨‹_›, .inl rfl⟩
     · cases h
   case function f =>
     have hp : Slice.plainQuals q = true := by
       obtain ⟨r, ps, v, p⟩ := f
       obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 h
       exact (Lower.ctype_sliceV_fn hτ).1
-    exact ⟨plain_at hp, rfl, .inr (.inr (.inr (.inl ⟨f, rfl, by rw [FnSig, ← fnPtr_slice_quals hp]; exact h⟩)))⟩
+    exact ⟨plain_at hp, .inr (.inr (.inr (.inl ⟨f, rfl, by rw [FnSig, ← fnPtr_slice_quals hp]; exact h⟩)))⟩
   all_goals
     simp only [Slice.CType.sliceV?, Option.isSome_map] at h
-    exact sigTy_of_elem h he
+    exact sigTy_of_elem h
 
 /-- Two qualifiers of the slice at `true` (no alignment, no `may_alias`)
 with the same C qualifiers are the same. -/
@@ -2547,16 +2535,16 @@ theorem sliceParams_cons {es : Array EnumInfo} {a : QualType} {as : List QualTyp
   · cases h
 
 theorem sigTy_ptr {es : Array EnumInfo} {q : QualType} (h : SigTy es (.pointer q)) : (Slice.CType.sliceV? es (.pointer q)).isSome = true := by
-  rcases h.2 with h | h | ⟨_, h⟩ | ⟨_, h, -⟩ | h | ⟨_, h⟩ <;> first | exact h | cases h |
+  rcases h with h | h | ⟨_, h⟩ | ⟨_, h, -⟩ | h | ⟨_, h⟩ <;> first | exact h | cases h |
     simpa [Slice.QualType.elemV?, Slice.volOkTy, Slice.sliceQualsAt] using h
 
 theorem sigTy_arr {es : Array EnumInfo} {e : QualType} {n : ArrayLen} (h : SigTy es (.array e n)) :
     (Slice.QualType.elemV? es (.mk (.array e n) {} none)).isSome = true := by
-  rcases h.2 with h | h | ⟨_, h⟩ | ⟨_, h, -⟩ | h | ⟨_, h⟩ <;> first | exact h | cases h |
+  rcases h with h | h | ⟨_, h⟩ | ⟨_, h, -⟩ | h | ⟨_, h⟩ <;> first | exact h | cases h |
     simp [Slice.CType.sliceV?] at h
 
 theorem sigTy_fn {es : Array EnumInfo} {f : FunType} (h : SigTy es (.function f)) : FnSig es f := by
-  rcases h.2 with h | h | ⟨_, h⟩ | ⟨_, h, hf⟩ | h | ⟨_, h⟩
+  rcases h with h | h | ⟨_, h⟩ | ⟨_, h, hf⟩ | h | ⟨_, h⟩
   · cases h
   · simp [Slice.CType.sliceV?] at h
   · cases h
@@ -2713,18 +2701,26 @@ argument promotions leave unchanged, as the judgement has it
 unchanged: an integer type of a rank below `int`'s promotes to `int` or
 `unsigned int`. -/
 theorem noPromo_of_selfPromoting {T : Target} {P : Program} {t : CType}
-    (ht : ((Slice.CType.sliceV? P.enums t).isSome = true ∧ ∀ e, t ≠ .enum e) ∨ ∃ k, t = .float k)
+    (ht : (Slice.CType.sliceV? P.enums t).isSome = true ∨ ∃ k, t = .float k)
     (h : SelfPromoting T P t) :
-    C.promoChanges t = false := by
-  rcases ht with ⟨ht, hne⟩ | ⟨k, rfl⟩
+    C.promoChangesIn (C.enumKind P.enums) t = false := by
+  rcases ht with ht | ⟨k, rfl⟩
   · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 ht
     rcases Lower.ctype_sliceV hτ with ⟨k, -, rfl | ⟨eId, rfl, hes⟩, -⟩ | ⟨q, σ, rfl, -⟩
     · obtain ⟨-, h⟩ := h
       simp only [atomicBase, intKindOf] at h
+      show C.promoChanges (.int k) = false
       cases k <;> first
         | rfl
         | (exfalso; revert h; unfold promoteKind; cases fitsAll T _ IntKind.int <;> simp [IntKind.rank])
-    · exact absurd rfl (hne eId)
+    · have hk := Frontend.Slice.enumSliceKind?_enumKind hes
+      obtain ⟨a, ha, hc⟩ := Frontend.Slice.enumKind_some hk
+      obtain ⟨-, h⟩ := h
+      simp only [atomicBase, intKindOf, ha, Option.map_some, hc] at h
+      simp only [C.promoChangesIn, hk]
+      cases k <;> first
+        | rfl
+        | (exfalso; revert h; unfold promoteKind; cases fitsAll T _ IntKind.int <;> simp [IntKind.rank])
     · rfl
   · cases k
     · exact absurd rfl h.1
@@ -2734,7 +2730,7 @@ theorem noPromo_of_selfPromoting {T : Target} {P : Program} {t : CType}
 /-- The parameters of a function type of the slice at `vol := true` are
 of `sliceV?`, or since fn-ptr F3c `float` or `double` (`Slice.sigPart?`). -/
 theorem sliceParams_mem {es : Array EnumInfo} : ∀ {ps : List QualType}, (Lower.sliceParamsVG es ps).isSome = true →
-    ∀ q ∈ ps, ((Slice.CType.sliceV? es q.ty).isSome = true ∧ ∀ e, q.ty ≠ .enum e) ∨ ∃ k, q.ty = .float k
+    ∀ q ∈ ps, (Slice.CType.sliceV? es q.ty).isSome = true ∨ ∃ k, q.ty = .float k
   | [], _ => fun _ h => nomatch h
   | a :: as, h => by
     have hc := h
@@ -2744,18 +2740,219 @@ theorem sliceParams_mem {es : Array EnumInfo} : ∀ {ps : List QualType}, (Lower
     · rename_i t' ts hs hts
       intro q hq
       rcases List.mem_cons.1 hq with rfl | hq
-      · show ((Slice.CType.sliceV? es t).isSome = true ∧ ∀ e, t ≠ .enum e) ∨ ∃ k, t = .float k
-        cases hc : Slice.CType.enumHeld t
-        · have hne : ∀ e, t ≠ .enum e := by rintro e rfl; simp [Slice.CType.enumHeld] at hc
-          simp only [Slice.sigPart?, QualType.ty, hc, Bool.false_eq_true, ↓reduceIte] at hs
-          rcases hsel : Lower.sigSelG es (QualType.mk t qs w) with _ | τ
-          · right; rw [hsel] at hs; cases t <;> simp_all [Slice.QualType.flt?, QualType.ty]
-          · exact .inl ⟨(qslice_ct (q := qs) (w := w) (sigX_some hsel)).2, hne⟩
-        · simp [Slice.sigPart?, QualType.ty, hc] at hs
+      · show (Slice.CType.sliceV? es t).isSome = true ∨ ∃ k, t = .float k
+        simp only [Slice.sigPart?] at hs
+        rcases hsel : Lower.sigSelG es (QualType.mk t qs w) with _ | τ
+        · right; rw [hsel] at hs; cases t <;> simp_all [Slice.QualType.flt?, QualType.ty]
+        · exact .inl (qslice_ct (q := qs) (w := w) (sigX_some hsel)).2
       · split at hc
         · exact sliceParams_mem (by rw [hts]; rfl) q hq
         · cases hc
     · cases hc
+
+/-- The enumerated type of a slice's signature has a compatible integer
+type of the slice (`Slice.enumSliceKind?`). -/
+theorem sigTy_enum {es : Array EnumInfo} {e : Nat} (h : SigTy es (.enum e)) :
+    ∃ k, Slice.enumSliceKind? es e = some k := by
+  rcases h with h | h | ⟨c, h⟩ | ⟨f, h, -⟩ | h | ⟨k, h⟩
+  · cases h
+  · simp only [Slice.CType.sliceV?] at h
+    exact Option.isSome_iff_exists.1 (by simpa using h)
+  · cases h
+  · cases h
+  · simp only [Slice.QualType.elemV?, Slice.CType.sliceV?] at h
+    split at h
+    · exact Option.isSome_iff_exists.1 (by simpa using h)
+    · cases h
+  · cases h
+
+/-- An enumerated type and an integer type the judgement has compatible
+(`Compatible.enumInt`) are compatible within the unit (`C.enumKind`). -/
+theorem enumKind_of_sigTy {P : Program} {e : Nat} {k : IntKind} (g : SigTy P.enums (.enum e))
+    (h : intKindOf P (.enum e) = some k) : C.enumKind P.enums e = some k := by
+  obtain ⟨k', hk'⟩ := sigTy_enum g
+  have hk := Frontend.Slice.enumSliceKind?_enumKind hk'
+  obtain ⟨a, ha, rfl⟩ := Frontend.Slice.enumKind_some hk
+  simp only [intKindOf, ha, Option.map_some, Option.some.injEq] at h
+  rw [hk, h]
+
+mutual
+/-- Types the same up to typedef names are compatible within a unit, as
+`C.tyCompatIn` has it with the unit's own enumerated types
+(`C.EnumCmp.within`). -/
+theorem tyCompatIn_of_erase (es : Array EnumInfo) : ∀ (a b : CType), a.erase = b.erase →
+    C.tyCompatIn (· == ·) (C.EnumCmp.within es) a b = true
+  | .void, b, h => by rw [erase_eq_void h.symm]; rfl
+  | .pointer qa, b, h => by
+    cases b <;> simp only [CType.erase, reduceCtorEq, CType.pointer.injEq] at h
+    simp only [C.tyCompatIn]; exact qtCompatIn_of_erase es qa _ h
+  | .array qa n, b, h => by
+    cases b <;> simp only [CType.erase, reduceCtorEq, CType.array.injEq] at h
+    obtain ⟨h, rfl⟩ := h
+    simp only [C.tyCompatIn, Bool.and_eq_true]
+    refine ⟨qtCompatIn_of_erase es qa _ h, ?_⟩
+    cases n <;> simp [C.arrayLenCompat]
+  | .function f, b, h => by
+    cases b <;> simp only [CType.erase, reduceCtorEq, CType.function.injEq] at h
+    simp only [C.tyCompatIn]; exact funCompatIn_of_fErase es f _ h
+  | .atomic a s x, b, h => by
+    cases b <;> simp only [CType.erase, reduceCtorEq, CType.atomic.injEq] at h
+    obtain ⟨h, rfl, rfl⟩ := h
+    simp only [C.tyCompatIn, Bool.and_eq_true, beq_self_eq_true, Bool.true_or, and_true]
+    exact tyCompatIn_of_erase es a _ h
+  | .int _, b, h | .enum _, b, h | .float _, b, h | .complex _, b, h | .composite _, b, h
+  | .nullptr, b, h => by cases b <;> simp_all [CType.erase, C.tyCompatIn, C.EnumCmp.within]
+
+theorem qtCompatIn_of_erase (es : Array EnumInfo) : ∀ (a b : QualType), a.erase = b.erase →
+    C.qtCompatIn (· == ·) (C.EnumCmp.within es) a b = true
+  | .mk t q w, .mk t' q' w', h => by
+    simp only [QualType.erase, QualType.mk.injEq, and_true] at h
+    obtain ⟨h, rfl⟩ := h
+    simp only [C.qtCompatIn, beq_self_eq_true, Bool.true_and]
+    exact tyCompatIn_of_erase es t t' h
+
+theorem funCompatIn_of_fErase (es : Array EnumInfo) : ∀ (f g : FunType), f.erase = g.erase →
+    C.funCompatIn (· == ·) (C.EnumCmp.within es) f g = true
+  | .mk r ps v p, .mk r' ps' v' p', h => by
+    simp only [FunType.erase, FunType.mk.injEq] at h
+    obtain ⟨hr, hps, rfl, rfl⟩ := h
+    simp only [C.funCompatIn, qtCompatIn_of_erase es r r' hr, Bool.true_and]
+    cases p
+    · simp
+    · simp only [Bool.and_self, ite_true, beq_self_eq_true, Bool.true_and]
+      exact paramsCompatIn_of_eraseList es ps ps' hps
+
+theorem paramsCompatIn_of_eraseList (es : Array EnumInfo) : ∀ (ps qs : List QualType),
+    QualType.eraseList ps = QualType.eraseList qs → C.paramsCompatIn (· == ·) (C.EnumCmp.within es) ps qs = true
+  | [], [], _ => by simp [C.paramsCompatIn]
+  | .mk ta qa wa :: as, .mk tb qb wb :: bs, h => by
+    simp only [QualType.eraseList, QualType.erase, List.cons.injEq, QualType.mk.injEq] at h
+    simp only [C.paramsCompatIn, Bool.and_eq_true]
+    exact ⟨tyCompatIn_of_erase es ta tb h.1.1, paramsCompatIn_of_eraseList es as bs h.2⟩
+  | [], _ :: _, h | _ :: _, [], h => by simp [QualType.eraseList] at h
+end
+
+/-- What the default argument promotions leave unchanged, they leave
+unchanged with the unit's enumerated types too (`C.promoChangesIn`). -/
+theorem promoChangesIn_of (K : Nat → Option IntKind) : ∀ t : CType, C.promoChanges t = false → C.promoChangesIn K t = false
+  | .enum _, h => by simp [C.promoChanges] at h
+  | .atomic b _ _, h => by
+    simp only [C.promoChanges, C.promoChangesIn] at h ⊢; exact promoChangesIn_of K b h
+  | .void, h | .int _, h | .float _, h | .complex _, h | .pointer _, h | .array _ _, h | .function _, h
+  | .composite _, h | .nullptr, h => h
+
+theorem quals_cvr_of_beq {q q' : Quals} (h : (q == q') = true) : q.cvr = q'.cvr := by
+  cases q; cases q'
+  change (_ && (_ && (_ && (_ && _)))) = true at h
+  simp only [Bool.and_eq_true, beq_iff_eq] at h
+  obtain ⟨rfl, rfl, rfl, -, -⟩ := h
+  rfl
+
+mutual
+/-- **Compatible types are compatible within a unit** (`C.tyCompatIn` with
+the unit's own enumerated types, `C.EnumCmp.within`). -/
+theorem tyCompat_within (es : Array EnumInfo) : ∀ (a b : CType), C.tyCompat a b = true →
+    C.tyCompatIn (· == ·) (C.EnumCmp.within es) a b = true
+  | .pointer qa, b, h => by
+    cases b <;> simp only [C.tyCompat, Bool.false_eq_true] at h
+    simp only [C.tyCompatIn]; exact qtCompat_within es qa _ h
+  | .array qa n, b, h => by
+    cases b <;> simp only [C.tyCompat, Bool.false_eq_true, Bool.and_eq_true] at h
+    simp only [C.tyCompatIn, Bool.and_eq_true]; exact ⟨qtCompat_within es qa _ h.1, h.2⟩
+  | .function f, b, h => by
+    cases b <;> simp only [C.tyCompat, Bool.false_eq_true] at h
+    simp only [C.tyCompatIn]; exact funCompat_within es f _ h
+  | .atomic a s x, b, h => by
+    cases b <;> simp only [C.tyCompat, Bool.false_eq_true, Bool.and_eq_true] at h
+    simp only [C.tyCompatIn, Bool.and_eq_true, Bool.or_eq_true]
+    exact ⟨tyCompat_within es a _ h.1, .inl h.2⟩
+  | .void, b, h | .int _, b, h | .enum _, b, h | .float _, b, h | .complex _, b, h | .composite _, b, h
+  | .nullptr, b, h => by cases b <;> simp_all [C.tyCompat, C.tyCompatIn, C.EnumCmp.within]
+
+theorem qtCompat_within (es : Array EnumInfo) : ∀ (a b : QualType), C.qtCompat a b = true →
+    C.qtCompatIn (· == ·) (C.EnumCmp.within es) a b = true
+  | .mk t q _, .mk t' q' _, h => by
+    simp only [C.qtCompat, C.qtCompatIn, Bool.and_eq_true] at h ⊢
+    exact ⟨by rw [quals_cvr_of_beq h.1]; exact beq_self_eq_true _, tyCompat_within es t t' h.2⟩
+
+theorem funCompat_within (es : Array EnumInfo) : ∀ (f g : FunType), C.funCompat f g = true →
+    C.funCompatIn (· == ·) (C.EnumCmp.within es) f g = true
+  | .mk r ps v p, .mk r' ps' v' p', h => by
+    simp only [C.funCompat, C.funCompatIn, Bool.and_eq_true] at h ⊢
+    refine ⟨qtCompat_within es r r' h.1, ?_⟩
+    have h2 := h.2
+    cases p <;> cases p' <;> simp at h2 ⊢ <;> first
+      | exact ⟨h2.1, fun q hq => promoChangesIn_of _ _ (h2.2 q hq)⟩
+      | exact ⟨h2.1, paramsCompat_within es ps ps' h2.2⟩
+
+theorem paramsCompat_within (es : Array EnumInfo) : ∀ (ps qs : List QualType), C.paramsCompat ps qs = true →
+    C.paramsCompatIn (· == ·) (C.EnumCmp.within es) ps qs = true
+  | [], [], _ => rfl
+  | .mk ta _ _ :: as, .mk tb _ _ :: bs, h => by
+    simp only [C.paramsCompat, C.paramsCompatIn, Bool.and_eq_true] at h ⊢
+    exact ⟨tyCompat_within es ta tb h.1, paramsCompat_within es as bs h.2⟩
+  | [], _ :: _, h | _ :: _, [], h => by simp [C.paramsCompat] at h
+end
+
+theorem promoChangesIn_erase (K : Nat → Option IntKind) : ∀ t : CType, C.promoChangesIn K t.erase = C.promoChangesIn K t
+  | .atomic b _ _ => by simp only [CType.erase, C.promoChangesIn]; exact promoChangesIn_erase K b
+  | .pointer _ | .array _ _ | .function _ => rfl
+  | .void | .int _ | .enum _ | .float _ | .complex _ | .composite _ | .nullptr => rfl
+
+theorem allPromoIn_erase (K : Nat → Option IntKind) : ∀ (ps : List QualType),
+    (QualType.eraseList ps).all (fun q => !C.promoChangesIn K q.ty) = ps.all (fun q => !C.promoChangesIn K q.ty)
+  | [] => rfl
+  | .mk t _ _ :: qs => by
+    have ih := allPromoIn_erase K qs
+    simp only [QualType.eraseList, QualType.erase, List.all_cons, QualType.ty] at ih ⊢
+    rw [promoChangesIn_erase K t, ih]
+
+mutual
+/-- `C.tyCompatIn` does not see typedef names (`CType.erase`). -/
+theorem tyCompatIn_erase (R : Nat → Nat → Bool) (E : C.EnumCmp) :
+    ∀ (a b : CType), C.tyCompatIn R E a.erase b.erase = C.tyCompatIn R E a b
+  | .pointer qa, .pointer qb => by simp only [CType.erase, C.tyCompatIn]; exact qtCompatIn_erase R E qa qb
+  | .array qa n, .array qb m => by simp only [CType.erase, C.tyCompatIn]; rw [qtCompatIn_erase R E qa qb]
+  | .function f, .function g => by simp only [CType.erase, C.tyCompatIn]; exact funCompatIn_erase R E f g
+  | .atomic a s x, .atomic b s' x' => by
+    simp only [CType.erase, C.tyCompatIn]; rw [tyCompatIn_erase R E a b]; cases a <;> rfl
+  | .pointer _, .void | .pointer _, .int _ | .pointer _, .enum _ | .pointer _, .float _
+  | .pointer _, .complex _ | .pointer _, .array _ _ | .pointer _, .function _ | .pointer _, .composite _
+  | .pointer _, .nullptr | .pointer _, .atomic _ _ _
+  | .array _ _, .void | .array _ _, .int _ | .array _ _, .enum _ | .array _ _, .float _
+  | .array _ _, .complex _ | .array _ _, .pointer _ | .array _ _, .function _ | .array _ _, .composite _
+  | .array _ _, .nullptr | .array _ _, .atomic _ _ _
+  | .function _, .void | .function _, .int _ | .function _, .enum _ | .function _, .float _
+  | .function _, .complex _ | .function _, .pointer _ | .function _, .array _ _ | .function _, .composite _
+  | .function _, .nullptr | .function _, .atomic _ _ _
+  | .atomic _ _ _, .void | .atomic _ _ _, .int _ | .atomic _ _ _, .enum _ | .atomic _ _ _, .float _
+  | .atomic _ _ _, .complex _ | .atomic _ _ _, .pointer _ | .atomic _ _ _, .array _ _
+  | .atomic _ _ _, .function _ | .atomic _ _ _, .composite _ | .atomic _ _ _, .nullptr => rfl
+  | .void, b | .int _, b | .enum _, b | .float _, b | .complex _, b | .composite _, b | .nullptr, b => by
+    cases b <;> rfl
+
+theorem qtCompatIn_erase (R : Nat → Nat → Bool) (E : C.EnumCmp) :
+    ∀ (a b : QualType), C.qtCompatIn R E a.erase b.erase = C.qtCompatIn R E a b
+  | .mk t q _, .mk t' q' _ => by simp only [QualType.erase, C.qtCompatIn]; rw [tyCompatIn_erase R E t t']
+
+theorem funCompatIn_erase (R : Nat → Nat → Bool) (E : C.EnumCmp) :
+    ∀ (f g : FunType), C.funCompatIn R E f.erase g.erase = C.funCompatIn R E f g
+  | .mk r ps v p, .mk r' ps' v' p' => by
+    have h1 := allPromoIn_erase E.left ps
+    have h2 := allPromoIn_erase E.right ps'
+    simp only [QualType.ty] at h1 h2
+    simp only [FunType.erase, C.funCompatIn, QualType.ty]
+    rw [qtCompatIn_erase R E r r', paramsCompatIn_erase R E ps ps', h1, h2]
+
+theorem paramsCompatIn_erase (R : Nat → Nat → Bool) (E : C.EnumCmp) : ∀ (ps qs : List QualType),
+    C.paramsCompatIn R E (QualType.eraseList ps) (QualType.eraseList qs) = C.paramsCompatIn R E ps qs
+  | [], [] => rfl
+  | .mk ta _ _ :: as, .mk tb _ _ :: bs => by
+    simp only [QualType.eraseList, QualType.erase, C.paramsCompatIn]
+    rw [tyCompatIn_erase R E ta tb, paramsCompatIn_erase R E as bs]
+  | [], q :: _ => by obtain ⟨⟩ := q; rfl
+  | q :: _, [] => by obtain ⟨⟩ := q; rfl
+end
 
 mutual
 /-- **Compatible types of the slice's signatures are compatible as
@@ -2769,17 +2966,18 @@ no parameter the default argument promotions change (C17 6.7.6.3p15:
 `C.promoChanges`); such types differ, so this is not equality up to
 typedef names. -/
 theorem compat_tyCompat {T : Target} {P : Program} (hP : NoLinked P) {a b : CType} (ga : SigTy P.enums a) (gb : SigTy P.enums b)
-    (h : Compatible T P a b) : C.tyCompat a b = true ∧ C.tyCompat b a = true :=
+    (h : Compatible T P a b) : C.tyCompatIn (· == ·) (C.EnumCmp.within P.enums) a b = true ∧
+      C.tyCompatIn (· == ·) (C.EnumCmp.within P.enums) b a = true :=
   match a, b, ga, gb, h with
-  | _, _, _, _, .same h => ⟨tyCompat_of_erase _ _ h, tyCompat_of_erase _ _ h.symm⟩
+  | _, _, _, _, .same h => ⟨tyCompatIn_of_erase _ _ _ h, tyCompatIn_of_erase _ _ _ h.symm⟩
   | .pointer ⟨ta, qa, wa⟩, .pointer ⟨tb, qb, wb⟩, ga, gb, .pointer hq hc => by
-    obtain ⟨qa', sa⟩ := ptr_sig (sigTy_ptr ga) ga.1
-    obtain ⟨qb', sb⟩ := ptr_sig (sigTy_ptr gb) gb.1
+    obtain ⟨qa', sa⟩ := ptr_sig (sigTy_ptr ga)
+    obtain ⟨qb', sb⟩ := ptr_sig (sigTy_ptr gb)
     have e := compat_tyCompat hP sa sb hc
     simp only [QualType.ty, QualType.quals] at e qa' qb' hq
     have hqq := quals_eq_of_cvr qa' qb' hq
     subst hqq
-    simp only [C.tyCompat, C.qtCompat, beq_self_eq_true, Bool.true_and]
+    simp only [C.tyCompatIn, C.qtCompatIn, beq_self_eq_true, Bool.true_and]
     exact e
   | .function (.mk ⟨tr, q1, w1⟩ ps _ true), .function (.mk ⟨tr', q2, w2⟩ qs _ true), ga, gb,
     .funProto hq hc hp => by
@@ -2792,7 +2990,7 @@ theorem compat_tyCompat {T : Target} {P : Program} (hP : NoLinked P) {a b : CTyp
     have hqq := quals_eq_of_cvr qr qr' hq
     simp only [QualType.ty, QualType.quals] at e hqq
     subst hqq
-    simp only [C.tyCompat, C.funCompat, C.qtCompat, beq_self_eq_true, Bool.true_and, Bool.and_self, ↓reduceIte,
+    simp only [C.tyCompatIn, C.funCompatIn, C.qtCompatIn, beq_self_eq_true, Bool.true_and, Bool.and_self, ↓reduceIte,
       e.1, e.2, ep.1, ep.2, and_self]
   | .function (.mk ⟨tr, q1, w1⟩ ps _ false), .function (.mk ⟨tr', q2, w2⟩ qs _ false), ga, gb,
     .funOld hq hc => by
@@ -2804,7 +3002,7 @@ theorem compat_tyCompat {T : Target} {P : Program} (hP : NoLinked P) {a b : CTyp
     have hqq := quals_eq_of_cvr qr qr' hq
     simp only [QualType.ty, QualType.quals] at e hqq
     subst hqq
-    simp only [C.tyCompat, C.funCompat, C.qtCompat, beq_self_eq_true, Bool.true_and, Bool.and_false,
+    simp only [C.tyCompatIn, C.funCompatIn, C.qtCompatIn, beq_self_eq_true, Bool.true_and, Bool.and_false,
       Bool.false_eq_true, ↓reduceIte, Bool.and_true]
     exact e
   | .function (.mk ⟨tr, q1, w1⟩ ps false true), .function (.mk ⟨tr', q2, w2⟩ qs v' false), ga, gb,
@@ -2817,11 +3015,12 @@ theorem compat_tyCompat {T : Target} {P : Program} (hP : NoLinked P) {a b : CTyp
     have hqq := quals_eq_of_cvr qr qr' hq
     simp only [QualType.ty, QualType.quals] at e hqq
     subst hqq
-    have hall : ps.all (fun q => !C.promoChanges q.ty) = true :=
+    have hallL : ps.all (fun q => !C.promoChangesIn (C.EnumCmp.within P.enums).left q.ty) = true :=
       List.all_eq_true.2 fun q hq' => by
-        simp [noPromo_of_selfPromoting (sliceParams_mem hps q hq') (hs q hq')]
-    simp only [C.tyCompat, C.funCompat, C.qtCompat, beq_self_eq_true, Bool.true_and, Bool.and_false,
-      Bool.false_and, Bool.false_eq_true, ↓reduceIte, Bool.and_true, Bool.not_false, hall]
+        simp only [Bool.not_eq_true']; exact noPromo_of_selfPromoting (sliceParams_mem hps q hq') (hs q hq')
+    have hallR : ps.all (fun q => !C.promoChangesIn (C.EnumCmp.within P.enums).right q.ty) = true := hallL
+    simp only [C.tyCompatIn, C.funCompatIn, C.qtCompatIn, beq_self_eq_true, Bool.true_and, Bool.and_false,
+      Bool.false_and, Bool.false_eq_true, ↓reduceIte, Bool.and_true, Bool.not_false, hallL, hallR]
     exact e
   | .function (.mk ⟨tr, q1, w1⟩ ps v false), .function (.mk ⟨tr', q2, w2⟩ qs false true), ga, gb,
     .funOldProto hq hc hs => by
@@ -2833,34 +3032,38 @@ theorem compat_tyCompat {T : Target} {P : Program} (hP : NoLinked P) {a b : CTyp
     have hqq := quals_eq_of_cvr qr qr' hq
     simp only [QualType.ty, QualType.quals] at e hqq
     subst hqq
-    have hall : qs.all (fun q => !C.promoChanges q.ty) = true :=
+    have hallL : qs.all (fun q => !C.promoChangesIn (C.EnumCmp.within P.enums).left q.ty) = true :=
       List.all_eq_true.2 fun q hq' => by
-        simp [noPromo_of_selfPromoting (sliceParams_mem hqs q hq') (hs q hq')]
-    simp only [C.tyCompat, C.funCompat, C.qtCompat, beq_self_eq_true, Bool.true_and, Bool.and_false,
-      Bool.false_and, Bool.false_eq_true, ↓reduceIte, Bool.and_true, Bool.not_false, hall]
+        simp only [Bool.not_eq_true']; exact noPromo_of_selfPromoting (sliceParams_mem hqs q hq') (hs q hq')
+    have hallR : qs.all (fun q => !C.promoChangesIn (C.EnumCmp.within P.enums).right q.ty) = true := hallL
+    simp only [C.tyCompatIn, C.funCompatIn, C.qtCompatIn, beq_self_eq_true, Bool.true_and, Bool.and_false,
+      Bool.false_and, Bool.false_eq_true, ↓reduceIte, Bool.and_true, Bool.not_false, hallL, hallR]
     exact e
   | .array ⟨ta, qa, wa⟩ n, .array ⟨tb, qb, wb⟩ m, ga, gb, .array hq hc hn => by
-    obtain ⟨⟨k, rfl⟩, qa', sa⟩ := sigTy_elem_of_array (sigTy_arr ga) ga.1
-    obtain ⟨⟨k', rfl⟩, qb', sb⟩ := sigTy_elem_of_array (sigTy_arr gb) gb.1
+    obtain ⟨⟨k, rfl⟩, qa', sa⟩ := sigTy_elem_of_array (sigTy_arr ga)
+    obtain ⟨⟨k', rfl⟩, qb', sb⟩ := sigTy_elem_of_array (sigTy_arr gb)
     have e := compat_tyCompat hP sa sb hc
     simp only [QualType.ty, QualType.quals] at e qa' qb' hq
     have hqq := quals_eq_of_cvr qa' qb' hq
     have hkk : k = k' := by
       rcases hn with h | h | h | h | h <;> simp_all [ArrayLen.nonConst]
     subst hqq hkk
-    simp only [C.tyCompat, C.qtCompat, C.arrayLenCompat, beq_self_eq_true, Bool.true_and, Bool.and_true]
+    simp only [C.tyCompatIn, C.qtCompatIn, C.arrayLenCompat, beq_self_eq_true, Bool.true_and, Bool.and_true]
     exact e
-  | _, _, _, gb, .intEnum _ => absurd gb.1 (by simp [Slice.CType.enumHeld])
+  | _, _, _, gb, .intEnum hk => by
+    simp [C.tyCompatIn, C.EnumCmp.within, enumKind_of_sigTy gb hk]
   | _, _, _, _, .linkedTag h' => absurd h' (by simp [hP _ _])
-  | _, _, ga, _, .enumInt _ => absurd ga.1 (by simp [Slice.CType.enumHeld])
+  | _, _, ga, _, .enumInt hk => by
+    simp [C.tyCompatIn, C.EnumCmp.within, enumKind_of_sigTy ga hk]
   | _, _, ga, _, .atomic _ | _, _, ga, _, .atomicLinkedTag _ => by
-    simp [SigTy, Slice.CType.sliceV?, Slice.QualType.elemV?, Slice.CType.enumHeld] at ga
+    simp [SigTy, Slice.CType.sliceV?, Slice.QualType.elemV?] at ga
   termination_by structural h
 
 /-- `compat_tyCompat` for the parameters of two function types of the slice. -/
 theorem paramsCompat_tyCompat {T : Target} {P : Program} (hP : NoLinked P) {ps qs : List QualType}
     (hp : (Lower.sliceParamsVG P.enums ps).isSome = true) (hq : (Lower.sliceParamsVG P.enums qs).isSome = true)
-    (h : ParamsCompatible T P ps qs) : C.paramsCompat ps qs = true ∧ C.paramsCompat qs ps = true :=
+    (h : ParamsCompatible T P ps qs) : C.paramsCompatIn (· == ·) (C.EnumCmp.within P.enums) ps qs = true ∧
+      C.paramsCompatIn (· == ·) (C.EnumCmp.within P.enums) qs ps = true :=
   match ps, qs, hp, hq, h with
   | _, _, _, _, .nil => ⟨rfl, rfl⟩
   | ⟨ta, qa, wa⟩ :: as, ⟨tb, qb, wb⟩ :: bs, hp, hq, .cons hc hr => by
@@ -2869,7 +3072,7 @@ theorem paramsCompat_tyCompat {T : Target} {P : Program} (hP : NoLinked P) {ps q
     have e := compat_tyCompat hP sa sb hc
     have er := paramsCompat_tyCompat hP has hbs hr
     simp only [QualType.ty] at e
-    simp only [C.paramsCompat, Bool.and_eq_true]
+    simp only [C.paramsCompatIn, Bool.and_eq_true]
     exact ⟨⟨e.1, er.1⟩, ⟨e.2, er.2⟩⟩
   termination_by structural h
 end
@@ -2878,7 +3081,7 @@ end
 types of the slice's signatures (`ParTy`: floating ones included). -/
 theorem params_tyCompat {T : Target} {P : Program} (hP : NoLinked P) : ∀ {ps qs : List QualType},
     (∀ q ∈ ps, ParTy P.enums q) → (∀ q ∈ qs, ParTy P.enums q) →
-    ParamsCompatible T P ps qs → C.paramsCompat qs ps = true
+    ParamsCompatible T P ps qs → C.paramsCompatIn (· == ·) (C.EnumCmp.within P.enums) qs ps = true
   | [], [], _, _, .nil => rfl
   | ⟨ta, qa, wa⟩ :: as, ⟨tb, qb, wb⟩ :: bs, ha, hb, .cons hc hr => by
     have sa := ha ⟨ta, qa, wa⟩ (by simp)
@@ -2886,7 +3089,7 @@ theorem params_tyCompat {T : Target} {P : Program} (hP : NoLinked P) : ∀ {ps q
     have e := compat_tyCompat hP (sigTy_of_par sa).2 (sigTy_of_par sb).2 hc
     have er := params_tyCompat hP (fun q h => ha q (by simp [h])) (fun q h => hb q (by simp [h])) hr
     simp only [QualType.ty] at e
-    simp only [C.paramsCompat, Bool.and_eq_true]
+    simp only [C.paramsCompatIn, Bool.and_eq_true]
     exact ⟨e.2, er⟩
 
 /-- **Two compatible prototyped function types of the slice's
@@ -2894,7 +3097,8 @@ signatures** are compatible as `C.funCompat` has it (the right one with
 the left one, as a call's callee check asks). -/
 theorem fun_tyCompat {T : Target} {P : Program} (hP : NoLinked P) {f g : FunType} (hf : Typed.sliceSig P.enums f true true = true)
     (hg : Typed.sliceSig P.enums g true true = true) (hfp : f.prototyped = true) (hgp : g.prototyped = true)
-    (h : Compatible T P (.function f) (.function g)) : C.funCompat g f = true := by
+    (h : Compatible T P (.function f) (.function g)) :
+    C.funCompatIn (· == ·) (C.EnumCmp.within P.enums) g f = true := by
   obtain ⟨r, ps, v, p⟩ := f
   obtain ⟨r', qs, v', p'⟩ := g
   simp only [Typed.sliceSig, Bool.and_eq_true, List.all_eq_true] at hf hg
@@ -2902,8 +3106,8 @@ theorem fun_tyCompat {T : Target} {P : Program} (hP : NoLinked P) {f g : FunType
   subst hfp hgp
   cases h with
   | same h =>
-    have := tyCompat_of_erase _ _ h.symm
-    simpa [C.tyCompat] using this
+    have := tyCompatIn_of_erase P.enums _ _ h.symm
+    simpa [C.tyCompatIn] using this
   | funProto hq hc hp =>
     obtain ⟨qr, sr⟩ := sigTy_of_ret (q := r) hf.2
     obtain ⟨qr', sr'⟩ := sigTy_of_ret (q := r') hg.2
@@ -2915,7 +3119,7 @@ theorem fun_tyCompat {T : Target} {P : Program} (hP : NoLinked P) {f g : FunType
     simp only [QualType.ty, QualType.quals] at e hqq
     subst hqq
     simp only [FunType.params] at ep
-    simp only [C.funCompat, C.qtCompat, beq_self_eq_true, Bool.true_and, Bool.and_self, ↓reduceIte, e.2, ep]
+    simp only [C.funCompatIn, C.qtCompatIn, beq_self_eq_true, Bool.true_and, Bool.and_self, ↓reduceIte, e.2, ep]
 
 /-- **A prototyped function type of the slice's signatures** is
 compatible, as `C.funCompat` has it, with every type it is up to typedef
@@ -3001,11 +3205,10 @@ theorem variadicProto_of_checkFunction {es : Array LeanCFrontend.Ast.EnumInfo} {
 /-- **A trailing argument's type `Slice.checkVaArgTy` admits** at
 `floats`: one of `Typed.sigTyOk` at `vol := true`, or a floating type. -/
 theorem checkVaArgTy_sig {es : Array EnumInfo} {loc : SrcPos} {name : String} {q : QualType}
-    (hne : Slice.CType.enumHeld q.ty = false)
     (h : (Slice.checkVaArgTy es loc name q true).rejections.isEmpty = true) :
     Typed.sigTyOk es q true = true ∨ (Slice.QualType.flt? q).isSome = true := by
   cases hs : Slice.QualType.sliceP? es q with
-  | some _ => exact .inl (by simp [Typed.sigTyOk, hne, Lower.sliceV_of_sliceP hs])
+  | some _ => exact .inl (by simp [Typed.sigTyOk, Lower.sliceV_of_sliceP hs])
   | none =>
     right
     rcases hf : Slice.QualType.flt? q with _ | k
@@ -3022,7 +3225,8 @@ theorem checkVaArgs_parts {es : Array EnumInfo} {loc : SrcPos} {name callee : St
     (Slice.intCount (Slice.callType fty args).params ≤ Slice.maxCallArgs ∧
       Slice.sseCount (Slice.callType fty args).params ≤ Slice.maxSseArgs) ∧
       ∀ a ∈ args.toList.drop fty.params.length,
-        Typed.sigTyOk es a.ty true = true ∨ (Slice.QualType.flt? a.ty).isSome = true := by
+        (Typed.sigTyOk es a.ty true = true ∨ (Slice.QualType.flt? a.ty).isSome = true) ∧
+          Slice.CType.enumVal a.ty.ty = false := by
   unfold Slice.checkVaArgs at h
   rw [if_pos hv] at h
   simp only [rej_append, isEmpty_append] at h
@@ -3034,21 +3238,22 @@ theorem checkVaArgs_parts {es : Array EnumInfo} {loc : SrcPos} {name callee : St
   · split at h1'
     · assumption
     · simp [reject_ne] at h1'
-  · have := (Lower.SliceCheck.foldl_empty _ (fun a => (if Slice.CType.enumHeld a.ty.ty then
-        Slice.enumSigReject es loc s!"a variadic argument of '{name}'" a.ty
+  · have := (Lower.SliceCheck.foldl_empty _ (fun a => (if Slice.CType.enumVal a.ty.ty then
+        Slice.enumVaReject es loc s!"a variadic argument of '{name}'" a.ty
         else if Slice.CType.fnPtrHeld a.ty.ty then
         Slice.checkTy es loc s!"a variadic argument of '{name}'" a.ty else Slice.checkVaArgTy es loc name a.ty true).rejections)
       (fun acc a => rfl) _ _ h2).2 a ha
-    have hne : Slice.CType.enumHeld a.ty.ty = false := by
-      cases hh : Slice.CType.enumHeld a.ty.ty
+    have hne : Slice.CType.enumVal a.ty.ty = false := by
+      cases hh : Slice.CType.enumVal a.ty.ty
       · rfl
-      · simp [hh, Slice.enumSigReject, reject_ne] at this
+      · simp [hh, Slice.enumVaReject, reject_ne] at this
     simp only [hne, Bool.false_eq_true, ↓reduceIte] at this
+    refine ⟨?_, hne⟩
     cases hp : Slice.CType.fnPtrHeld a.ty.ty
     · simp only [hp, Bool.false_eq_true, ↓reduceIte] at this
-      exact checkVaArgTy_sig hne this
+      exact checkVaArgTy_sig this
     · simp only [hp, ↓reduceIte] at this
-      exact .inl (checkTy_sig this hne)
+      exact .inl (checkTy_sig this)
 
 /-- The arguments of a call without a prototype hold no pointer to a
 function (`Slice.checkUnprotoArgs`). -/
@@ -3058,28 +3263,34 @@ theorem unprotoArgs_noFn {es : Array EnumInfo} {loc : SrcPos} {name : String} {f
   unfold Slice.checkUnprotoArgs at h
   rw [if_neg hp] at h
   intro a ha
-  have := (Lower.SliceCheck.foldl_empty _ (fun a => (if Slice.CType.fnPtrHeld a.ty.ty || Slice.CType.enumHeld a.ty.ty then
+  have := (Lower.SliceCheck.foldl_empty _ (fun a => (if Slice.CType.enumVal a.ty.ty then
+      Slice.enumVaReject es loc s!"an argument of '{name}', called without a prototype," a.ty
+      else if Slice.CType.fnPtrHeld a.ty.ty then
       Slice.checkSigTy es loc s!"an argument of '{name}', called without a prototype," a.ty else Slice.ok).rejections)
     (fun acc a => rfl) _ _ h).2 a ha
   cases hf : Slice.CType.fnPtrHeld a.ty.ty
   · rfl
-  · simp only [hf, Bool.true_or, ↓reduceIte, Slice.checkSigTy] at this
-    split at this <;> simp_all [Slice.enumSigReject, reject_ne]
+  · cases he : Slice.CType.enumVal a.ty.ty
+    · simp only [hf, he, Bool.false_eq_true, ↓reduceIte, Slice.checkSigTy] at this
+      simp [reject_ne] at this
+    · simp [he, Slice.enumVaReject, reject_ne] at this
 
 /-- The arguments of a call without a prototype are of no enumerated type
-(`Slice.checkUnprotoArgs`, `Slice.checkSigTy`). -/
+(`Slice.checkUnprotoArgs`, `Slice.enumVaReject`). -/
 theorem unprotoArgs_noEnum {es : Array EnumInfo} {loc : SrcPos} {name : String} {fty : FunType} {args : Array Expr}
     (h : (Slice.checkUnprotoArgs es loc name fty args).rejections.isEmpty = true) (hp : ¬ fty.prototyped = true) :
-    ∀ a ∈ args.toList, Slice.CType.enumHeld a.ty.ty = false := by
+    ∀ a ∈ args.toList, Slice.CType.enumVal a.ty.ty = false := by
   unfold Slice.checkUnprotoArgs at h
   rw [if_neg hp] at h
   intro a ha
-  cases he : Slice.CType.enumHeld a.ty.ty
+  cases he : Slice.CType.enumVal a.ty.ty
   · rfl
-  have := (Lower.SliceCheck.foldl_empty _ (fun a => (if Slice.CType.fnPtrHeld a.ty.ty || Slice.CType.enumHeld a.ty.ty then
+  have := (Lower.SliceCheck.foldl_empty _ (fun a => (if Slice.CType.enumVal a.ty.ty then
+      Slice.enumVaReject es loc s!"an argument of '{name}', called without a prototype," a.ty
+      else if Slice.CType.fnPtrHeld a.ty.ty then
       Slice.checkSigTy es loc s!"an argument of '{name}', called without a prototype," a.ty else Slice.ok).rejections)
     (fun acc a => rfl) _ _ h).2 a ha
-  simp [he, Slice.checkSigTy, Slice.enumSigReject, reject_ne] at this
+  simp [he, Slice.enumVaReject, reject_ne] at this
 
 /-- The parameters of the type a call passes its arguments as
 (`Slice.callType`): the named ones, then the trailing arguments' types,
@@ -3119,12 +3330,11 @@ theorem argList_self {X : Typed.Ctx} : ∀ es : List Expr,
   | [], _, _ => by simp [Typed.argList]
   | e :: es, he, hs => by
     have hp := hs e (by simp)
-    have hne := hp.notEnum
     unfold ParTy Typed.sigTyOk at hp
     simp only [List.map_cons, Typed.argList, Typed.sameVal, Bool.and_eq_true, beq_self_eq_true, and_true]
     have hp' : ((Slice.QualType.sliceV? X.P.enums e.ty).isSome || (Slice.QualType.flt? e.ty).isSome) = true := by
-      simp only [Bool.or_eq_true, Bool.and_eq_true] at hp ⊢; exact hp.imp_left (·.2)
-    exact ⟨⟨⟨hne, he e (by simp)⟩, hp'⟩,
+      simpa only [Bool.or_eq_true] using hp
+    exact ⟨⟨he e (by simp), hp'⟩,
       argList_self es (fun e h => he e (by simp [h])) (fun e h => hs e (by simp [h]))⟩
 
 theorem argList_append {X : Typed.Ctx} : ∀ (es₁ : List Expr) (qs₁ : List QualType) {es₂ : List Expr}
@@ -3167,7 +3377,7 @@ theorem isVoidTy_eq_of_erase {es : Array EnumInfo} {a b : QualType} (ha : ValTy 
     rw [e a hva, e b hvb]
 
 theorem nonAtomic_sig {es : Array EnumInfo} {t : CType} (h : SigTy es t) : t.nonAtomic = t := by
-  cases t <;> first | rfl | simp [SigTy, Slice.CType.sliceV?, Slice.QualType.elemV?, Slice.CType.enumHeld] at h
+  cases t <;> first | rfl | simp [SigTy, Slice.CType.sliceV?, Slice.QualType.elemV?] at h
 
 theorem nonAtomic_of_slice {es : Array EnumInfo} {q : QualType} (h : (Slice.QualType.slice? es q).isSome = true) : q.ty.nonAtomic = q.ty := by
   obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 h
@@ -3201,8 +3411,6 @@ theorem isVoidTy_erase (q : QualType) : isVoidTy q.erase = isVoidTy q := by
 
 theorem sigTyOk_erase {es : Array EnumInfo} (q : QualType) : Typed.sigTyOk es q.erase true = Typed.sigTyOk es q true := by
   simp only [Typed.sigTyOk, qual_sliceV_erase]
-  obtain ⟨t, qs, w⟩ := q
-  simp only [QualType.erase, QualType.ty, enumHeld_erase]
 
 theorem eraseList_sig {es : Array EnumInfo} : ∀ {ps qs : List QualType}, QualType.eraseList ps = QualType.eraseList qs →
     ps.map (Typed.sigTyOk es · true) = qs.map (Typed.sigTyOk es · true)
@@ -3308,10 +3516,10 @@ theorem passedArgs_eq {args : Array Expr} (h : ∀ a ∈ args.toList, a.isVaArgP
 /-- A parameter or result type the slice admits (`Slice.checkTy`, at
 `Lower.slicePG`, #1190 (a)), or a floating type. -/
 def ParP (es : Array EnumInfo) (q : QualType) : Prop :=
-  ((Lower.slicePG es q).isSome = true ∨ (Slice.QualType.flt? q).isSome = true) ∧ Slice.CType.enumHeld q.ty = false
+  (Lower.slicePG es q).isSome = true ∨ (Slice.QualType.flt? q).isSome = true
 
 theorem ParP.valTyV {es : Array EnumInfo} {q : QualType} (h : ParP es q) : ValTyV es true q := by
-  rcases h.1 with h | h
+  rcases h with h | h
   · rcases sliceP_cases h with h | h
     · exact .inl (.inr (.inl h))
     · exact .inr ⟨rfl, h⟩
@@ -3319,7 +3527,7 @@ theorem ParP.valTyV {es : Array EnumInfo} {q : QualType} (h : ParP es q) : ValTy
 
 theorem ParP.not_void {es : Array EnumInfo} {q : QualType} (h : ParP es q) : q.ty ≠ .void := by
   intro hv
-  rcases h.1 with h | h
+  rcases h with h | h
   · rcases sliceP_cases h with h | h
     · rw [slice_void hv] at h; cases h
     · obtain ⟨p, hp⟩ := h.ptr; rw [hv] at hp; cases hp
@@ -3328,25 +3536,9 @@ theorem ParP.not_void {es : Array EnumInfo} {q : QualType} (h : ParP es q) : q.t
 theorem notEnum_match {t : CType} (h : ∀ e, t ≠ .enum e) : (t matches .enum _) = false := by
   cases t <;> first | rfl | exact absurd rfl (h _)
 
-/-- `Typed.sigTyOk` of a type of no enumerated type is its `sliceV?`. -/
-theorem sigTyOk_notEnum {es : Array EnumInfo} {q : QualType} (hne : Slice.CType.enumHeld q.ty = false) :
-    Typed.sigTyOk es q true = (Slice.QualType.sliceV? es q).isSome := by
-  simp [Typed.sigTyOk, hne]
-
-/-- `Typed.argList`'s first argument, of no enumerated type. -/
-theorem argList_cons_notEnum {X : Typed.Ctx} {e : Expr} {es : List Expr} {q : QualType} {qs : List QualType}
-    (hne : ∀ x, e.ty.ty ≠ .enum x) :
-    Typed.argList X (e :: es) (q :: qs) true false true =
-      (Typed.expr X e true false true && Typed.sameVal X.P.enums e.ty q true &&
-        ((Slice.QualType.sliceV? X.P.enums q).isSome || (Slice.QualType.flt? q).isSome) &&
-        Typed.argList X es qs true false true) := by
-  obtain ⟨n, ⟨t, tq, tw⟩, c, l⟩ := e
-  cases t <;> first | exact absurd rfl (hne _) | rfl
-
 theorem ParP.parTy {es : Array EnumInfo} {q : QualType} (h : ParP es q) : ParTy es q := by
-  unfold ParTy
-  rw [sigTyOk_notEnum h.2]
-  rcases h.1 with h | h
+  unfold ParTy Typed.sigTyOk
+  rcases h with h | h
   · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 h
     simp [Lower.sliceV_of_slicePG hτ]
   · simp [h]
@@ -3388,32 +3580,23 @@ theorem argList_of {X : Typed.Ctx} : ∀ (es : List Expr) (qs : List QualType), 
       simp only [Typed.sameVal, hsm.1, hsm.2.1, beq_self_eq_true, Bool.and_self]
     have hrest := argList_of es qs (by simpa using hl) (fun e h => he e (by simp [h])) (fun q h => hq q (by simp [h]))
       (fun ap h => hz ap (by simp [h]))
-    have hne : ∀ x, e.ty.ty ≠ .enum x := by
-      intro x hx
-      have h2 := hqs.2
-      simp only at hz1
-      rw [hx] at hz1
-      generalize q.ty = t at hz1 h2
-      cases t <;> simp [CType.erase, Slice.CType.enumHeld] at hz1 h2 ⊢
     have hqp : ((Slice.QualType.sliceV? X.P.enums q).isSome || (Slice.QualType.flt? q).isSome) = true := by
-      rw [sigTyOk_notEnum hqs.2] at hqs'; exact hqs'
-    rw [argList_cons_notEnum hne]
-    simp only [hee, hsv, hqp, hrest, Bool.and_self]
+      simpa only [Typed.sigTyOk] using hqs'
+    simp only [Typed.argList, hee, hsv, hqp, hrest, Bool.and_self]
   | [], _ :: _, hl, _, _, _ | _ :: _, [], hl, _, _, _ => by simp at hl
 
 /-- A value type other than `void` holding no pointer to a function is a
 parameter type of the slice (`ParTy`): an integer, pointer or floating
 type. -/
-theorem ValTyV.parTy {es : Array EnumInfo} {q : QualType} (h : ValTyV es true q) (hv : q.ty ≠ .void)
-    (hne : Slice.CType.enumHeld q.ty = false) : ParTy es q := by
+theorem ValTyV.parTy {es : Array EnumInfo} {q : QualType} (h : ValTyV es true q) (hv : q.ty ≠ .void) :
+    ParTy es q := by
   unfold ParTy
-  have hm := hne
   rcases h with (h | h | h) | ⟨-, h⟩
   · exact absurd (void_quals h).2 hv
   · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 h
-    simp [Typed.sigTyOk, hm, Lower.sliceV?_of_slice? hτ]
+    simp [Typed.sigTyOk, Lower.sliceV?_of_slice? hτ]
   · simp [h]
-  · obtain ⟨τ, hτ⟩ := h.sliceV; simp [Typed.sigTyOk, hm, hτ]
+  · obtain ⟨τ, hτ⟩ := h.sliceV; simp [Typed.sigTyOk, hτ]
 
 theorem compat_fun_left {T : Target} {P : Program} {f : FunType} {t : CType} (h : Compatible T P (.function f) t) :
     ∃ g, t = .function g := by
@@ -3536,7 +3719,8 @@ theorem res_call (hS : Setting Γ X) {fn : Expr} {args : Array Expr} {fty : FunT
     -- most `maxCallArgs` of class INTEGER and `maxSseArgs` of class SSE.
     have hcommon : ∀ {nm : String}, (Slice.checkFunType X.P.enums loc nm fty true).rejections.isEmpty = true →
         fty.prototyped = true → (∀ a ∈ args.toList.drop fty.params.length,
-          Typed.sigTyOk X.P.enums a.ty true = true ∨ (Slice.QualType.flt? a.ty).isSome = true) →
+          (Typed.sigTyOk X.P.enums a.ty true = true ∨ (Slice.QualType.flt? a.ty).isSome = true) ∧
+            Slice.CType.enumVal a.ty.ty = false) →
         (fty.variadic = true → Slice.intCount (Slice.callType fty args).params ≤ Slice.maxCallArgs ∧
           Slice.sseCount (Slice.callType fty args).params ≤ Slice.maxSseArgs) →
         Typed.funTypeOk X.P.enums (Slice.callType fty args) true true = true ∧ Typed.retMatches X.P.enums fty ty true true = true ∧
@@ -3567,12 +3751,12 @@ theorem res_call (hS : Setting Γ X) {fn : Expr} {args : Array Expr} {fty : FunT
         rw [hct, List.mem_append, List.mem_map] at hq
         rcases hq with hq | ⟨a, ha, rfl⟩
         · exact hsig.1 q hq
-        · rcases htr a ha with h | h <;> simp [h]
+        · rcases (htr a ha).1 with h | h <;> simp [h]
       · have hsm := hrv.same hv hTe.symm
         simp only [Typed.retMatches, hsm.1, hsm.2.1, hsm.2.2, beq_self_eq_true, Bool.and_self]
       · simp only [Typed.callArity, Bool.and_eq_true, beq_iff_eq, Bool.or_eq_true, Bool.not_eq_true',
-          decide_eq_true_eq]
-        refine ⟨hlen, ?_⟩
+          decide_eq_true_eq, List.all_eq_true]
+        refine ⟨⟨hlen, ?_⟩, fun a ha => (htr a ha).2⟩
         cases hvf : fty.variadic
         · exact .inl rfl
         · exact .inr (hmax hvf)
@@ -3589,7 +3773,7 @@ theorem res_call (hS : Setting Γ X) {fn : Expr} {args : Array Expr} {fty : FunT
           exact argList_of _ _ (by simp; omega) (fun a ha => hra a (List.mem_of_mem_take ha)) hsigP.1 hz
         · rw [List.take_append_drop]
           exact argList_self _ (fun a ha => (hra a (List.mem_of_mem_drop ha)).1)
-            (fun a ha => by simpa [ParTy, Bool.or_eq_true] using htr a ha)
+            (fun a ha => by simpa [ParTy, Bool.or_eq_true] using (htr a ha).1)
     rcases callee_shape hcal with
       ⟨f, xt, xc, xl, fc, fe, rp, ft, fcat, floc, rfl, hft, hva, hua⟩ | ⟨hd, ⟨r, ps, hqV⟩, hft, hmax, hsse, hva⟩
     · -- A direct call.
@@ -3649,18 +3833,21 @@ theorem res_call (hS : Setting Γ X) {fn : Expr} {args : Array Expr} {fty : FunT
             have hrm : Typed.retMatches X.P.enums fty ty true true = true := by
               have hsm := hrv.same hv hTe.symm
               simp only [Typed.retMatches, hsm.1, hsm.2.1, hsm.2.2, beq_self_eq_true, Bool.and_self]
-            have hcomp'' : ∀ d, X.P.functions.toList.find? (·.symbol == f) = some d → C.funCompat d.type fty = true := by
+            have hcomp'' : ∀ d, X.P.functions.toList.find? (·.symbol == f) = some d →
+                C.funCompatIn (· == ·) (C.EnumCmp.within X.P.enums) d.type fty = true := by
               intro d hd
               obtain rfl := (Option.some.inj (hfind.symm.trans hd)).symm
               by_cases hb : d.type.prototyped = true ∧ fty.prototyped = true
               · have hpro' : ft'.prototyped = true := by
                   rw [← prototyped_erase, hfe, prototyped_erase]; exact hb.2
-                -- Compatible (C17 6.7.6.3p15), as `C.funCompat` has it, up to
-                -- typedef names (`funCompat_erase`): their nested function
-                -- types may differ in having a prototype (fn-ptr F3e).
+                -- Compatible (C17 6.7.6.3p15), as `C.funCompatIn` has it within
+                -- the unit, up to typedef names (`funCompatIn_erase`): their
+                -- nested function types may differ in having a prototype
+                -- (fn-ptr F3e), and an enumerated type and its compatible
+                -- integer type may stand for each other (C17 6.7.2.2p4).
                 have hc' := fun_tyCompat (hS.prog ▸ hS.noLinked) hsig' hfc hpro' hb.1 hcomp
-                rw [← funCompat_erase, ← hfe, funCompat_erase]; exact hc'
-              · exact (Slice.unprotoCall_compat huc hfind hb).2
+                rw [← funCompatIn_erase, ← hfe, funCompatIn_erase]; exact hc'
+              · exact funCompat_within _ _ _ (Slice.unprotoCall_compat huc hfind hb).2
             have hcomp' := hcomp'' _ hfind
             have hnv0 : ∀ a ∈ args.toList, a.ty.ty ≠ .void := fun a h hv0 => by
               have := (hac a h).2.1
@@ -3679,7 +3866,8 @@ theorem res_call (hS : Setting Γ X) {fn : Expr} {args : Array Expr} {fty : FunT
               have hct := callType_params_eq hnv
               -- The trailing arguments have slice or floating types (`Slice.checkVaArgs`).
               have htr : ∀ a ∈ args.toList.drop fty.params.length,
-                  Typed.sigTyOk X.P.enums a.ty true = true ∨ (Slice.QualType.flt? a.ty).isSome = true := by
+                  (Typed.sigTyOk X.P.enums a.ty true = true ∨ (Slice.QualType.flt? a.ty).isSome = true) ∧
+                    Slice.CType.enumVal a.ty.ty = false := by
                 cases hvf : fty.variadic
                 · intro a ha
                   rw [List.drop_eq_nil_of_le (by simp [hnv hvf])] at ha; cases ha
@@ -3693,10 +3881,10 @@ theorem res_call (hS : Setting Γ X) {fn : Expr} {args : Array Expr} {fty : FunT
                 rw [hct, List.mem_append, List.mem_map] at hq
                 rcases hq with hq | ⟨a, ha, rfl⟩
                 · exact hsig.1 q hq
-                · rcases htr a ha with h | h <;> simp [h]
+                · rcases (htr a ha).1 with h | h <;> simp [h]
               · simp only [Typed.callArity, Bool.and_eq_true, beq_iff_eq, Bool.or_eq_true, Bool.not_eq_true',
-                  decide_eq_true_eq]
-                refine ⟨hlen, ?_⟩
+                  decide_eq_true_eq, List.all_eq_true]
+                refine ⟨⟨hlen, ?_⟩, fun a ha => (htr a ha).2⟩
                 cases hvf : fty.variadic
                 · exact .inl rfl
                 · exact .inr (checkVaArgs_parts hva hvf).1
@@ -3711,7 +3899,7 @@ theorem res_call (hS : Setting Γ X) {fn : Expr} {args : Array Expr} {fty : FunT
                 · exact argList_of _ _ (by simp; omega) (fun a ha => hra a (List.mem_of_mem_take ha)) hsigP.1 hz
                 · rw [List.take_append_drop]
                   exact argList_self _ (fun a ha => (hra a (List.mem_of_mem_drop ha)).1)
-                    (fun a ha => by simpa [ParTy, Bool.or_eq_true] using htr a ha)
+                    (fun a ha => by simpa [ParTy, Bool.or_eq_true] using (htr a ha).1)
             · -- Without a prototype the call is at the arguments' own types
               -- (`Slice.callType`), the type having no parameters.
               have hp0 : fty.params = [] := by
@@ -3721,15 +3909,15 @@ theorem res_call (hS : Setting Γ X) {fn : Expr} {args : Array Expr} {fty : FunT
               have hct0 : Slice.callType fty args = .mk fty.ret (args.toList.map (·.ty)) false true := by
                 simp [Slice.callType, hpro, hp0]
               have hpt : ∀ a ∈ args.toList, ParTy X.P.enums a.ty := fun a h =>
-                (hra a h).2.parTy (hnv0 a h) (unprotoArgs_noEnum hua hpro a h)
+                (hra a h).2.parTy (hnv0 a h)
               refine ⟨⟨⟨⟨⟨.inl (declLinkage_of_fun hf' hfs), ?_⟩, hrm⟩, ?_⟩, ?_⟩, hcomp', huc⟩
               · simp only [hct0, Typed.funTypeOk, Bool.and_eq_true, List.all_eq_true]
                 refine ⟨⟨⟨rfl, rfl⟩, fun q hq => ?_⟩, hsig.2⟩
                 obtain ⟨a, ha, rfl⟩ := List.mem_map.1 hq
                 exact hpt a ha
               · simp only [Typed.callArity, hct0, Bool.and_eq_true, beq_iff_eq, Bool.or_eq_true, Bool.not_eq_true',
-                  decide_eq_true_eq]
-                refine ⟨?_, ?_⟩
+                  decide_eq_true_eq, List.all_eq_true]
+                refine ⟨⟨?_, ?_⟩, fun a ha => by simpa using unprotoArgs_noEnum hua hpro a (by simpa [hp0] using ha)⟩
                 · show args.size = (args.toList.map (·.ty)).length
                   simp
                 cases hvf : fty.variadic
@@ -3777,7 +3965,9 @@ theorem res_call (hS : Setting Γ X) {fn : Expr} {args : Array Expr} {fty : FunT
         have hpta : ∀ a ∈ args.toList, ParTy X.P.enums a.ty := fun a h => (hra a h).2.parTy (by
           obtain ⟨t, q, w, he, -⟩ := hptr a h
           rw [he]; exact fun h' => nomatch h')
-          (Slice.unprotoIndirectOk_noEnum (hpro'.resolve_left hpro) a h)
+        have hev : ∀ a ∈ args.toList, Slice.CType.enumVal a.ty.ty = false := fun a h => by
+          obtain ⟨t, q, w, he, -⟩ := hptr a h
+          rw [he]; rfl
         have hcc : Typed.calleeCompat X fty fn = true := by
           unfold Typed.calleeCompat
           split
@@ -3797,14 +3987,18 @@ theorem res_call (hS : Setting Γ X) {fn : Expr} {args : Array Expr} {fty : FunT
           simp only [Typed.retMatches, hsm.1, hsm.2.1, hsm.2.2, beq_self_eq_true, Bool.and_self]
         · simp only [Typed.callArity, hct0, Bool.and_eq_true, beq_iff_eq, Bool.or_eq_true, Bool.not_eq_true',
             decide_eq_true_eq, hvf]
+          simp only [hp0, List.length_nil, List.drop_zero]
           simp [FunType.params]
+          exact fun i hi => hev _ (by simp)
         · rw [hct0]
           exact argList_self _ (fun a ha => (hra a ha).1) hpta
       have hpro : fty.prototyped = true := by simpa using hpro0
       -- Its trailing arguments, if it is variadic (fn-ptr F3d), are as a
       -- direct variadic call's (`Slice.checkVaArgs`).
       have htr : ∀ a ∈ args.toList.drop fty.params.length,
-          Typed.sigTyOk X.P.enums a.ty true = true ∨ (Slice.QualType.flt? a.ty).isSome = true := by
+          (Typed.sigTyOk X.P.enums a.ty true = true ∨ (Slice.QualType.flt? a.ty).isSome = true) ∧
+            Slice.CType.enumVal a.ty.ty = false := by
+
         cases hvf : fty.variadic
         · intro a ha
           have hn' : args.size = fty.params.length := by

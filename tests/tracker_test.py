@@ -66,7 +66,7 @@ DEMOS = {
     **{n_: (n_ + ".c", w_) for n_, w_ in (
         ("memflip", "provenance"), ("vpoints", "varargs-defs"), ("tagsort", "aggregates"),
         ("sentinel", "fn-ptr"), ("fwdcall", "functions"), ("bubble", "jumps"), ("bufsize", "builtins"),
-        ("lights", "enums-abi"), ("hooks", "attributes"), ("kadane", "gnu-ext"), ("dot", "pragma"),
+        ("levels", "enums-abi"), ("hooks", "attributes"), ("kadane", "gnu-ext"), ("dot", "pragma"),
         ("utoa", "names"), ("states", "driver"), ("wordptr", "d72-unions"),
         ("cursor", "d72-sequencing"), ("popcount", "pic"),
         ("pascal", "vla"), ("tlscount", "tls"), ("refcount", "atomics"),
@@ -107,13 +107,15 @@ DEMOS = {
 # member read inline, the slice.pun read lift, memflip.c, a store through
 # one, the demo now; wordbytes: a union member's address taken from the
 # declared union, d72-unions UA2', wordptr.c, the address through a
-# pointer, the demo now).
+# pointer, the demo now; lights: a parameter of an enumerated type,
+# docs/design/ENUMS.md E3-ii, levels.c, a named enumerated parameter of a
+# variadic definition, the demo now).
 # Former demos that are library units (compiled with -c, neither linked
 # nor run): trace.c, varargs-defs' demo before PR 1a admitted its
 # variadic definition.
 LEAN_LIB_OK = ["trace"]
 LEAN_OK = ["times", "ptrdiff", "rgb", "words", "records", "rpn", "qsort", "visit", "mandel", "gcdkr", "powkr", "dsum", "dnorm", "heapsort", "inssort", "revcast", "digits", "endian", "dprint", "bytes",
-           "isqrt", "crc32", "bytetype", "trace-va", "tentative", "ticks", "vsum", "vcopy", "membyte", "wordbytes"]
+           "isqrt", "crc32", "bytetype", "trace-va", "tentative", "ticks", "vsum", "vcopy", "membyte", "wordbytes", "lights"]
 # The extension demos the strict-C17 check (-std=c17 -pedantic-errors)
 # skips, their construct being GNU C's (some, such as hooks and barrier,
 # happen to pass it too).
@@ -1954,7 +1956,7 @@ try:
             with open(path_, "rb") as f:
                 return f.read()
         for name_ in list(DEMOS) + ["roman", "listsort", "cells", "arena", "collatz", "times", "lcg", "fizzbuzz", "ptrdiff", "rgb", "words", "records", "rpn", "qsort", "visit", "gcdkr", "powkr", "dsum", "dnorm", "mandel", "revcast", "digits", "endian", "dprint", "bytes", "isqrt", "crc32", "bytetype", "tentative",
-                                      "trace-va", "trace", "ticks", "vsum", "vcopy", "membyte", "wordbytes"]:
+                                      "trace-va", "trace", "ticks", "vsum", "vcopy", "membyte", "wordbytes", "lights"]:
             row_ = rows_by_name_.get(name_, {})
             src_ = (row_.get("srcs") or [name_ + ".c"])[0]
             # (A row with bench is always linked.)
@@ -9294,31 +9296,37 @@ check("classify_all: a float or double pointee conversion is floats only; a type
       and ca_("slice.init", SUBINIT_.format("volatile int")) == ["volatile"]
       and ca_("slice.init", SUBINIT_.format("_Atomic int")) == ["atomics"]
       and ca_("slice.init", SUBINIT_.format("a structure or union type")) == ["aggregates"])
-# docs/design/ENUMS.md E3-i, Codex round 1: the enum-specific refusals
-# (lean-cc's messages, from source, IntakeTests `ei_*`) are enums-abi's.
-# A call without a prototype through a pointer with an argument holding an
-# enumerated type (`Slice.checkUnprotoCall`), ahead of fn-ptr's rule, whose
-# own message stays fn-ptr's; the implicit conversion between pointers
-# differing through an enumerated type (`Slice.enumPtrCompat`); a string
-# initialiser of a structure holding an enum array (`Slice.checkGlobalEnumStr`);
-# and tags the frontend accepts beyond ASCII letters (`enum É`, from a
-# universal character name too, C17 6.4.2.1, 6.4.3) and `$` (GNU).
-UNPROTO_ENUM_ = ("a call without a prototype through a pointer to a function, with an argument of type '{}', which "
-                 "holds an enumerated type, is outside the slice until docs/design/ENUMS.md E3-ii: the call is typed "
-                 "at its arguments' types, and a function type of the slice holds no enumerated type (the intake's call "
-                 "checks compare function types without the enum table)")
+# docs/design/ENUMS.md E3-i, Codex round 1, and E3-ii: the enum-specific
+# refusals (lean-cc's messages, from source, IntakeTests `ei_*`) are
+# enums-abi's. An argument of enumerated type of a call without a
+# prototype (`Slice.enumVaReject`, until E5), while the refusal of a call
+# without a prototype through a pointer stays fn-ptr's; the implicit
+# conversion between pointers differing through an enumerated type
+# (`Slice.enumPtrCompat`); a string initialiser of a structure holding an
+# enum array (`Slice.checkGlobalEnumStr`); and tags the frontend accepts
+# beyond ASCII letters (`enum É`, from a universal character name too, C17
+# 6.4.2.1, 6.4.3) and `$` (GNU).
+ENUM_VA_ = ("an argument of 'f', called without a prototype, has type '{}', outside the slice: an enumerated type "
+            "has no variadic class and no default argument promotion until a later item (docs/design/ENUMS.md, E5), "
+            "so no trailing argument of a variadic call, argument of a call without a prototype, or named parameter "
+            "of a variadic definition may have one")
 VARARG_ENUM_ = ("a default argument promotion from '{}' to 'unsigned int' is outside the slice (an argument of "
                 "enumerated type to a variadic function or a function without a prototype)")
 check("classify_all: E3-i's enum-specific refusals are enums-abi's, for any tag the frontend accepts",
-      ca_("slice.call", UNPROTO_ENUM_.format("pointer to enum e")) == ["enums-abi"]
-      and gen.classify("slice.call", UNPROTO_ENUM_.format("pointer to enum e"), rules) == "enums-abi"
+      ca_("slice.type", ENUM_VA_.format("enum e")) == ["enums-abi"]
+      and gen.classify("slice.type", ENUM_VA_.format("enum e"), rules) == "enums-abi"
       and gen.classify("slice.call", "a call without a prototype through a pointer to a function type is in the slice "
-                       "only with at most 22 arguments, each a pointer to an object type or to void (not to one holding "
-                       "an enumerated type, until docs/design/ENUMS.md E3-ii): an integer or floating argument is "
-                       "outside the slice", rules) == "fn-ptr"
+                       "only with at most 22 arguments, each a pointer to an object type or to void: an integer or "
+                       "floating argument is outside the slice (C17 6.5.2.2p6 defines an 'int' argument for an "
+                       "'unsigned int' parameter of an old-style definition, and the reverse, when the value is "
+                       "representable in both types, which the lowering does not yet follow), and so is a pointer to "
+                       "a function (fn-ptr F3e)", rules) == "fn-ptr"
       and ca_("slice.conv", "an implicit conversion from 'pointer to enum E' to 'pointer to unsigned int', pointers to "
-              "compatible types that differ through an enumerated type, is outside the slice until "
-              "docs/design/ENUMS.md E3-ii") == ["enums-abi"]
+              "compatible types that differ through an enumerated type, is outside the slice: C17 keeps the "
+              "pointer's value there (6.7.2.2p4, 6.3p2, 6.5.9p2, 6.5.16.1p2), and the semantics takes it as a "
+              "conversion between different pointer types, with its alignment requirement; use one pointer type (a "
+              "cast is in the slice, but is C17 6.3.2.3p7's conversion, with that alignment requirement)")
+      == ["enums-abi"]
       and ca_("slice.conv", VARARG_ENUM_.format("enum \u00c9")) == ["enums-abi"]
       and ca_("slice.conv", VARARG_ENUM_.format("enum \u00c9t\u00e9")) == ["enums-abi"]
       and ca_("slice.conv", VARARG_ENUM_.format("enum $t")) == ["enums-abi"]
@@ -9609,11 +9617,14 @@ for d_, dre_, why_ in ((c16_cases_[3][0], c16_cases_[3][1], "rook: 0 4-cliques, 
     check(f"packages: canon16.py: {d_}, with its diagnostic", r_.returncode == 1 and r_.stdout == "" and why_ in r_.stderr)
 shutil.rmtree(c16_dir_)
 # The theorem rows' random numbers: nauty-canon16 and nauty-canonio link our
-# lvccrng.c in place of nauty's naurng.c (its licence is unverified,
-# tests/MANIFEST). Their outputs must not depend on which: both drivers,
+# rngstub.c in place of nauty's naurng.c (its licence is unverified,
+# tests/MANIFEST, so the repository does not commit it; the release's copy,
+# in the verified record, is compiled for these comparison builds as for the
+# rows that link it, never committed). rngstub.c's ran_nextran
+# aborts, so no run of the rows may reach it: both drivers,
 # built with gcc as the rows build them (-std=gnu17 -O1, the rows' defs)
 # from the nauty record (verified: bench/fetch.sh --verify-only) with
-# naurng.c and with lvccrng.c, each run once per input, succeed and give
+# naurng.c and with rngstub.c, both run on each comparison input, succeed and give
 # byte for byte the same output: canon16 "different\n", and canonio on
 # its run's input (canonio-rook.in, checked to be canon16.h's rook's
 # graph) and on 14 graphs of 1 to 320 vertices (one to five setwords a
@@ -9644,7 +9655,7 @@ if os.path.isdir(os.path.join(rng_cache_, "nauty")) and shutil.which("gcc"):
         # (programs.toml: repo_incs, then incs).
         rng_incs_ = {"canon16": ["-I", rng_pkg_, "-I", rng_root_], "canonio": ["-I", rng_root_]}
         for drv_ in ("canon16", "canonio") if rng_ver_ok_ else ():
-            for rng_ in ("naurng", "lvccrng"):
+            for rng_ in ("naurng", "rngstub"):
                 cmd_ = (["gcc", "-std=gnu17", "-O1", "-DWORDSIZE=64", "-DHAVE_HWLZCNT=0", "-DHAVE_HWPOPCNT=0"]
                         + rng_incs_[drv_] + ["-o", os.path.join(rng_dir_, f"{drv_}-{rng_}")]
                         + [os.path.join(rng_root_, u_) for u_ in ("nauty.c", "nautil.c", "naugraph.c", "schreier.c")]
@@ -9720,16 +9731,16 @@ if os.path.isdir(os.path.join(rng_cache_, "nauty")) and shutil.which("gcc"):
             except subprocess.TimeoutExpired:
                 return "timeout", b""
         if not rng_bad_:
-            a_, b_ = rng_out_("canon16-naurng", b""), rng_out_("canon16-lvccrng", b"")
+            a_, b_ = rng_out_("canon16-naurng", b""), rng_out_("canon16-rngstub", b"")
             if not (a_ == b_ == (0, b"different\n")):
-                rng_bad_.append(f"canon16: naurng {a_!r}, lvccrng {b_!r}")
+                rng_bad_.append(f"canon16: naurng {a_!r}, rngstub {b_!r}")
             for d_, i1_, i2_ in rng_pairs_:
                 canons_ = []
                 for i_ in (i1_, i2_):
-                    a_, b_ = rng_out_("canonio-naurng", i_), rng_out_("canonio-lvccrng", i_)
+                    a_, b_ = rng_out_("canonio-naurng", i_), rng_out_("canonio-rngstub", i_)
                     dec_ = rng_decode_(i_, b_[1]) if a_ == b_ and a_[0] == 0 else None
                     if dec_ is None:
-                        rng_bad_.append(f"canonio on {d_}: naurng status {a_[0]}, lvccrng status {b_[0]}"
+                        rng_bad_.append(f"canonio on {d_}: naurng status {a_[0]}, rngstub status {b_[0]}"
                                         + (", outputs differ" if a_[1] != b_[1] else ", not the input relabelled"))
                         break
                     canons_.append(dec_[1])
@@ -9740,7 +9751,7 @@ if os.path.isdir(os.path.join(rng_cache_, "nauty")) and shutil.which("gcc"):
                            ("n = 2^23 + 1", (2 ** 23 + 1).to_bytes(4, "little") + bytes(64)),
                            ("a 3-byte header", (16).to_bytes(4, "little")[:3]),
                            ("an input one byte short", rng_rook_in_[:-1])):
-                for exe_ in ("canonio-naurng", "canonio-lvccrng"):
+                for exe_ in ("canonio-naurng", "canonio-rngstub"):
                     r_ = rng_out_(exe_, i_)
                     if r_ != (1, b""):
                         rng_bad_.append(f"{exe_} on {d_}: {r_[0]}, {len(r_[1])} bytes written, not 1 and none")
@@ -9783,7 +9794,7 @@ if os.path.isdir(os.path.join(rng_cache_, "nauty")) and shutil.which("gcc"):
                                     ("link", gcc_ + ["-o", os.path.join(rng_dir_, f"{drv_}-stub")]
                                      + [os.path.join(rng_root_, u_) for u_ in ("nauty.c", "nautil.c", "naugraph.c",
                                                                              "schreier.c")]
-                                     + [os.path.join(rng_pkg_, "lvccrng.c"), os.path.join(rng_dir_, "stub.c"),
+                                     + [os.path.join(rng_pkg_, "rngstub.c"), os.path.join(rng_dir_, "stub.c"),
                                         os.path.join(rng_dir_, f"{drv_}-stub.o")])):
                     try:
                         r_ = procgroup.run_group(cmd_, 600, tmpdir=rng_dir_)
@@ -9803,7 +9814,7 @@ if os.path.isdir(os.path.join(rng_cache_, "nauty")) and shutil.which("gcc"):
                     return r_.returncode, r_.stdout
                 except subprocess.TimeoutExpired:
                     return "timeout", b""
-            full_ = rng_out_("canonio-lvccrng", rng_rook_in_)[1]
+            full_ = rng_out_("canonio-rngstub", rng_rook_in_)[1]
             for d_, exe_, i_, env_, want_ in (
                     ("canon16, nauty's error at its first call", "canon16-stub", b"", {"LVCC_T_ERR_AT": "1"}, (1, b"")),
                     ("canon16, nauty's error at its second call", "canon16-stub", b"", {"LVCC_T_ERR_AT": "2"}, (1, b"")),
@@ -9830,10 +9841,32 @@ if os.path.isdir(os.path.join(rng_cache_, "nauty")) and shutil.which("gcc"):
                     r_ = rng_stub_(exe_, i_, **env_)
                     if r_ != want_ or len(full_) != 4 * 16 + 8 * 16:
                         rng_bad_.append(f"{d_}: {r_[0]}, {len(r_[1])} bytes written")
-    check(f"packages: nauty's theorem drivers, built with naurng.c and with lvccrng.c, give the same verified output"
+            # rngstub.c's ran_nextran aborts (SIGABRT, before it returns),
+            # called from a program of its own, which writes nothing and
+            # turns off its core dump first (RLIMIT_CORE 0), so the abort
+            # leaves no core file.
+            with open(os.path.join(rng_dir_, "callrng.c"), "w") as f:
+                f.write("#include <sys/resource.h>\nunsigned long long ran_nextran(void);\n"
+                        "int main(void) {\n  struct rlimit r = {0, 0};\n  setrlimit(RLIMIT_CORE, &r);\n"
+                        "  return (int)ran_nextran();\n}\n")
+            try:
+                # (naurng.h, which rngstub.c includes, needs nauty.h's
+                # configuration: the rows' defines and the release's headers.)
+                r_ = procgroup.run_group(["gcc", "-std=gnu17", "-O1", "-DWORDSIZE=64", "-DHAVE_HWLZCNT=0",
+                                          "-DHAVE_HWPOPCNT=0", "-I", rng_root_, "-o", os.path.join(rng_dir_, "callrng"),
+                                          os.path.join(rng_dir_, "callrng.c"), os.path.join(rng_pkg_, "rngstub.c")],
+                                         600, tmpdir=rng_dir_)
+                if r_.returncode != 0:
+                    rng_bad_.append(f"gcc of rngstub.c's caller (status {r_.returncode})")
+                elif (a_ := rng_out_("callrng", b"")) != (-signal.SIGABRT, b""):
+                    rng_bad_.append(f"rngstub.c's ran_nextran, called: status {a_[0]} and {len(a_[1])} bytes written,"
+                                    f" not status {-signal.SIGABRT} (SIGABRT) and none")
+            except subprocess.TimeoutExpired:
+                rng_bad_.append("gcc of rngstub.c's caller timed out")
+    check(f"packages: nauty's theorem drivers, built with naurng.c and with rngstub.c, give the same verified output"
           f" (canon16 different; canonio on {len(rng_pairs_)} graphs, the rook's fixture among them, each also"
           f" relabelled, with the same canonical graph) and refuse 4 bad inputs; through stubs, their error,"
-          f" EOF and order-bound branches"
+          f" EOF and order-bound branches; rngstub.c's ran_nextran aborts when called"
           + (f": {'; '.join(rng_bad_[:3])}" if rng_bad_ else ""), not rng_bad_)
 QUAKE_SRCS = ["cd_null.c", "cl_demo.c", "cl_input.c", "cl_main.c", "cl_parse.c", "cl_tent.c", "cmd.c", "common.c",
               "console.c", "crc.c", "cvar.c", "d_edge.c", "d_fill.c", "d_init.c", "d_modech.c", "d_part.c",

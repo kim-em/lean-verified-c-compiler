@@ -239,14 +239,11 @@ def isFnPtr : CType → Bool
 are pointers to functions (`isFnPtr`). -/
 def fnMarks (ps : List QualType) : List Bool := ps.map fun q => isFnPtr q.ty
 
-/-- The lowered type of a parameter or result: `styOf?`'s, but none for
-an enumerated type, whose passing and returning the lowering leaves to
-docs/design/ENUMS.md E3-ii (the intake refuses them,
-`Slice.enumSigReject`, `Typed.sigTyOk`). -/
+/-- The lowered type of a parameter or result: `styOf?`'s, an
+enumerated type's its compatible integer type's (docs/design/ENUMS.md
+E3-ii; the psABI passes and returns it as that type, §3.2.3). -/
 def sigStyOf? (es : Array EnumInfo) (T : Target) (c : CType) (floats : Bool := false) : Option Sty :=
-  match c with
-  | .enum _ => none
-  | c => styOf? es T c floats
+  styOf? es T c floats
 
 /-- The signature of a function type, with its pointers to functions
 marked (`Sig.fnParams`, `Sig.fnRet`). -/

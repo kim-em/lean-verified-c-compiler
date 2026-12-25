@@ -144,6 +144,10 @@ import VerifiedCC.Compile.Opt.Slots
 import VerifiedCC.Compile.Opt.SlotsTests
 import VerifiedCC.Compile.Opt.Promote
 import VerifiedCC.Compile.Opt.PromoteTests
+import VerifiedCC.Compile.Opt.PromoteSel
+import VerifiedCC.Compile.Opt.PromoteSelTests
+import VerifiedCC.Compile.Opt.Promote
+import VerifiedCC.Compile.Opt.PromoteTests
 import VerifiedCC.Proof.Opt.Refines
 import VerifiedCC.Proof.Opt.ModelOnly
 import VerifiedCC.Proof.Opt.BSim
@@ -160,6 +164,8 @@ import VerifiedCC.Proof.Opt.Slots
 import VerifiedCC.Proof.Opt.SlotsDyn
 import VerifiedCC.Proof.Opt.DynOkKeep
 import VerifiedCC.Proof.Opt.SlotsSsa
+import VerifiedCC.Proof.Opt.PromoteCheck
+import VerifiedCC.Proof.Opt.PromoteSel
 import VerifiedCC.Proof.Opt.SsaSel
 import VerifiedCC.Proof.Opt.PromoteCheck
 import VerifiedCC.Proof.Opt.SlotsLinearise
@@ -531,6 +537,9 @@ import VerifiedCC.Proof.CStep.Mem
 import VerifiedCC.Proof.CStep.AbiEvents
 import VerifiedCC.Proof.CStep.CallInMono
 import VerifiedCC.Proof.CStep.RetAligned
+import VerifiedCC.Proof.CStep.ShapeKeep
+import VerifiedCC.Proof.CStep.ShapeKeepStep
+import VerifiedCC.Proof.CStep.LocalShape
 import VerifiedCC.C.RevealSharedFacts
 import VerifiedCC.C.SemTestsRevealShared
 import VerifiedCC.C.SemTestsRetMemRefused
@@ -542,8 +551,10 @@ import VerifiedCC.Proof.CStep.ResDestSteps
 import VerifiedCC.Proof.CStep.RetDispatch
 import VerifiedCC.C.SemTestsCallInMem
 import VerifiedCC.C.SemTestsCallInVis
+import VerifiedCC.C.SemTestsRetMemFixtures
 import VerifiedCC.C.SemTestsRetMem
 import VerifiedCC.C.SemTestsRetMemEntry
+import VerifiedCC.C.SemTestsCallOutMemPlace
 import VerifiedCC.C.SemTestsCallOutMem
 import VerifiedCC.Proof.CStep.Plug
 import VerifiedCC.Proof.CStep.Jump
@@ -553,6 +564,7 @@ import VerifiedCC.Proof.CallSpec.Nest
 import VerifiedCC.Proof.CallSpec.TopSafe
 import VerifiedCC.Proof.CallSpec.InvReach
 import VerifiedCC.Proof.Progress.Flags
+import VerifiedCC.Proof.Progress.VlaStore
 import VerifiedCC.Proof.Progress.Inv
 import VerifiedCC.Proof.Progress.Expr
 import VerifiedCC.Proof.Progress.MemRes
@@ -571,6 +583,7 @@ import VerifiedCC.Proof.Progress.StmtExpr
 import VerifiedCC.Proof.Progress.Pres
 import VerifiedCC.Proof.Progress.Step
 import VerifiedCC.Proof.Progress.Main
+import VerifiedCC.Proof.Progress.VlaProgressTests
 import VerifiedCC.Proof.CStep.EvalOrder
 import VerifiedCC.Proof.CStep.Placed
 import VerifiedCC.Bridge.Inv
@@ -652,6 +665,7 @@ import VerifiedCC.C.SemTestsEnumParams
 import VerifiedCC.C.SemTestsAbiShape
 import VerifiedCC.C.SemTestsAtomics
 import VerifiedCC.C.SemTestsAtomicPick
+import VerifiedCC.C.SemTestsAtomicHit
 import VerifiedCC.C.SemTestsAtomicsFrontend
 import VerifiedCC.C.SemTestsTls
 import VerifiedCC.C.SemTestsRebuiltNull

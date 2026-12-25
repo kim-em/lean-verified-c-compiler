@@ -12,9 +12,10 @@ writes with, and `malloc`, which nauty allocates its work arrays with (`MAXN` 0:
 `DYNALLOC1`, nauty.h). There is no `stdin`, and the program is started at
 `int main(void)`. `nauty` reads glibc's `stdout` (nauty.c:393, its fallback for a
 null `outfile`), so the object is modelled (`stdoutModelled`: `putchar` gets
-`Libc.putcharS`, the startup `Libc.hostedTopS`), and the startup's call of `main`
-performs no store at all, not even of a byte's own value (`entryWrites := false`,
-`Libc.noEntryWrite`; the loader's relocations are not such stores), so
+`Libc.putcharS`, the startup `Libc.hostedTopS`), and the start-up is the plain
+hosted one (`Common.Startup.plain`): its call of `main` performs no store at all,
+not even of a byte's own value (`Libc.noEntryWrite`; the loader's relocations are
+not such stores), so
 nauty's external objects (`dispatch_graph`, `bit`, `bytecount`, `leftbit`,
 `nauty_kill_request`, ...) hold their initial values when `main` starts.
 
@@ -33,6 +34,6 @@ namespace TrackerTheorems.NautyCanon
 /-- **The world**: `putchar` and `malloc`, with their contracts; no `stdin`;
 `stdout` modelled; a hosted program's caller, calling in at `main` only and storing
 to no object of the program. -/
-def world : Common.World := { libc := [.putchar, .malloc], stdoutModelled := true, entryWrites := false }
+def world : Common.World := { libc := [.putchar, .malloc], stdoutModelled := true, startup := .plain }
 
 end TrackerTheorems.NautyCanon

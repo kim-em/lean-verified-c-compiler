@@ -68,6 +68,7 @@ def table : List (Name × Class) := [
   (``Step.volUB, reveal),
   (``Step.atomicUB, reveal),
   (``Step.atomicVolUB, reveal),
+  (``Step.atomicHitUB, reveal),
   (``Step.atomicUBSome, reveal),  -- lifts `AtomicUBSome`: the picked rules `reveal`, the others `neither`
   (``Step.callUB, alloc),  -- a call out short of a placement is refused (`CallStep.placeRefused`, #1132), in a memory with a consistent placement
   (``Step.callPreUB, neither),  -- a failed precondition of the contract, at a placement sharing chose
@@ -190,7 +191,7 @@ tracks them. -/
 def pending : List (Name × Class × Nat) :=
   [(``Step.gotoUB, .alloc, 444), (``Step.switchEnterUB, .alloc, 444), (``Step.callUB, .alloc, 444),
     (``Step.callInUB, .alloc, 444), (``Step.exprUB, .reveal, 444), (``Step.exprUBSome, .reveal, 444),
-    (``Step.volUB, .reveal, 444), (``Step.atomicUB, .reveal, 444), (``Step.atomicVolUB, .reveal, 444),
+    (``Step.volUB, .reveal, 444), (``Step.atomicUB, .reveal, 444), (``Step.atomicVolUB, .reveal, 444), (``Step.atomicHitUB, .reveal, 444),
     (``Step.initVolUB, .reveal, 444), (``Step.initBFUB, .reveal, 444), (``Step.exprAggUB, .reveal, 444),
     (``Step.volRMWUB, .reveal, 444), (``CStep.bootUB, .reveal, 444),
     (``RedUB.placed, .reveal, 444), (``RedUB.picked, .reveal, 444),

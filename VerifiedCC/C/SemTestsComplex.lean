@@ -2150,6 +2150,7 @@ theorem initVol_cplx_not_ub (L : Linked) (E : EnvSpec) (log : List Event) (hT : 
     | volAgg ha => simp [accessed] at ha
   | atomicUB hp hr => cases hp; simp [AtomicRedex] at hr
   | atomicVolUB hp hr => cases hp; simp [AtomicRedex] at hr
+  | atomicHitUB hp hr => cases hp; simp [AtomicRedex] at hr
   | atomicUBSome hp hu => cases hp; cases hu
   | exprConflictUB hx => obtain ⟨_, _, _, _, _, hp, -⟩ := hx; cases hp
   | allocaUB _ hp _ _ _ => cases hp

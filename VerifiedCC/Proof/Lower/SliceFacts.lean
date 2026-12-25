@@ -323,8 +323,6 @@ structure DefParamsAt (fl vo : Bool) (es : Array EnumInfo) (d : FunctionDecl) (b
   nobool : ∀ p ∈ body.params.toList, Typed.qIsBool es p.var.type vo = false
   pmap : body.params.toList.map (fun p => Slice.QualType.sliceAt? es vo p.var.type) =
     (Slice.defType d body).params.map (Slice.QualType.sliceAt? es vo)
-  /-- No parameter has an enumerated part (`Typed.sigTyOk`). -/
-  noEnum : ∀ p ∈ body.params.toList, Slice.CType.enumHeld p.var.type.ty = false
 
 /-- What `Slice.checkAt fl` and `Typed.checkAt fl · false vo` say of a
 definition of a unit that lowers at the flags `fl` and `vo`: each
@@ -345,20 +343,11 @@ structure DefSliceAt (fl vo : Bool) (es : Array EnumInfo) (d : FunctionDecl) (bo
   /-- Its parameters' slice types are its function type's (`Typed.func`). -/
   pmap : body.params.toList.map (fun p => Slice.QualType.sliceAt? es vo p.var.type) =
     (Slice.defType d body).params.map (Slice.QualType.sliceAt? es vo)
-  /-- No parameter has an enumerated part (`Typed.sigTyOk`). -/
-  noEnum : ∀ p ∈ body.params.toList, Slice.CType.enumHeld p.var.type.ty = false
 
 /-- A type `Typed.sigTyOk` admits has a slice type at the flag. -/
 theorem sliceAt_isSome_of_sigTyOk {es : Array EnumInfo} {q : QualType} {vo : Bool} (h : Typed.sigTyOk es q vo = true) :
     (Slice.QualType.sliceAt? es vo q).isSome = true := by
-  cases vo <;> simp only [Typed.sigTyOk, Bool.and_eq_true] at h <;> exact h.2
-
-/-- A parameter type `Typed.func` admits has no enumerated part. -/
-theorem enumHeld_of_sigTyOk_flt {es : Array EnumInfo} {q : QualType} {vo : Bool}
-    (h : Typed.sigTyOk es q vo = true ∨ (Slice.QualType.flt? q).isSome = true) : Slice.CType.enumHeld q.ty = false := by
-  rcases h with h | h
-  · simp only [Typed.sigTyOk, Bool.and_eq_true, Bool.not_eq_true'] at h; exact h.1
-  · obtain ⟨k, hk⟩ := Option.isSome_iff_exists.mp h; rw [flt?_ty hk]; simp [Slice.CType.enumHeld]
+  cases vo <;> simpa only [Typed.sigTyOk] using h
 
 /-- `Typed.func` at the flag, the facts `DefSliceAt` takes. -/
 theorem typedFunc_facts {fl vo : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody}
@@ -367,18 +356,19 @@ theorem typedFunc_facts {fl vo : Bool} {P : Program} {d : FunctionDecl} {body : 
       (∀ v ∈ funcVars body, ((C.objSize Target.x86_64_linux P.composites P.enums v.type.ty).all (0 < ·)) = true) ∧
       (∀ p ∈ body.params.toList, (Slice.QualType.sliceAt? P.enums vo p.var.type).isSome ∨
         (fl = true ∧ (Slice.QualType.flt? p.var.type).isSome)) ∧
-      ∀ p ∈ body.params.toList, Slice.CType.enumHeld p.var.type.ty = false := by
+      (d.type.variadic = true → ∀ p ∈ body.params.toList, Slice.CType.enumVal p.var.type.ty = false) := by
   cases fl with
   | false =>
     simp only [Typed.func, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at h
     obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hnb, hnames⟩, hsz⟩, hpsl⟩, -⟩, -⟩, -⟩, -⟩, -⟩, -⟩, -⟩ := h
-    exact ⟨fun p hp => by simpa using hnb p hp, hnames, fun v hv => (hsz v hv).2.2, fun p hp => .inl (sliceAt_isSome_of_sigTyOk (hpsl p hp)),
-      fun p hp => enumHeld_of_sigTyOk_flt (.inl (hpsl p hp))⟩
+    exact ⟨fun p hp => by simpa using hnb p hp, hnames, fun v hv => (hsz v hv).2.2, fun p hp => .inl (sliceAt_isSome_of_sigTyOk (hpsl p hp).1),
+      fun hv p hp => by have := (hpsl p hp).2; simp_all⟩
   | true =>
     simp only [Typed.func, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq, Bool.or_eq_true] at h
     obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hnb, hnames⟩, hsz⟩, hpsl⟩, -⟩, -⟩, -⟩, -⟩, -⟩, -⟩, -⟩, -⟩ := h
     exact ⟨fun p hp => by simpa using hnb p hp, hnames, fun v hv => (hsz v hv).2.2,
-      fun p hp => (hpsl p hp).imp sliceAt_isSome_of_sigTyOk fun h => ⟨rfl, h⟩, fun p hp => enumHeld_of_sigTyOk_flt (hpsl p hp)⟩
+      fun p hp => (hpsl p hp).1.imp sliceAt_isSome_of_sigTyOk fun h => ⟨rfl, h⟩,
+      fun hv p hp => by have := (hpsl p hp).2; simp_all⟩
 
 theorem lowerAt_unit {fl vo : Bool} {ps : List Program} {R : Nat → List String} {us : List Lc.Unit} (hl : LowersAt fl vo R ps us)
     {u : Nat} {P : Program} (hP : ps[u]? = some P) : ∃ U, lowerKAt fl (R u) P vo = .ok U := by
@@ -425,8 +415,8 @@ theorem defParams {fl vo : Bool} {ps : List Program} {R : Nat → List String} {
   have hps := checkFunction_paramsAt hb hcf
   have htf : Typed.func Target.x86_64_linux P d body fl false vo = true := by
     have := Frontend.Typed.checkAt_funcs ht d hd; rw [hb] at this; exact this
-  obtain ⟨hnb, hnames, hsz, hpsl, hne⟩ := typedFunc_facts htf
-  refine ⟨fun p hp => ?_, fun v hv' n hn => ?_, hnames, hnb, typedFunc_pmap htf, hne⟩
+  obtain ⟨hnb, hnames, hsz, hpsl, -⟩ := typedFunc_facts htf
+  refine ⟨fun p hp => ?_, fun v hv' n hn => ?_, hnames, hnb, typedFunc_pmap htf⟩
   · obtain ⟨hloc, -, hfi⟩ := hps p hp
     rcases hpsl p hp with hs | ⟨rfl, hf⟩
     · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp hs
@@ -442,7 +432,7 @@ theorem defSlice {fl vo : Bool} {ps : List Program} {R : Nat → List String} {u
     {P : Program} (hP : ps[u]? = some P) {d : FunctionDecl} {body : FunctionBody} (hd : d ∈ P.functions.toList)
     (hb : d.body = some body) : DefSliceAt fl vo P.enums d body := by
   have h := defParams hl hP hd hb
-  exact ⟨h.params, h.objs, h.names, h.nobool, h.pmap, h.noEnum⟩
+  exact ⟨h.params, h.objs, h.names, h.nobool, h.pmap⟩
 
 /-- A definition of a unit that lowers whose result is not returned in
 memory has a type of the slice (`Typed.func`'s `funTypeOk` arm). -/
