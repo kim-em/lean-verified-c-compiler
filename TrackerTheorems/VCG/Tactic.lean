@@ -14,8 +14,8 @@ import TrackerTheorems.VCG.Body
   rules for `c_side_ext`.
 * `c_val` proves a goal `f .. = v` or `CS X m v r` whose `v` it computes,
   `f` one of `pureVal`, `ptrVal`, `intArith`, `intUnary`, `convInt`,
-  `wrapInt`, by the lemmas tagged `@[c_val]` and then `@[c_val_low]`. It
-  prefers a lemma whose side conditions `c_side` discharges; failing that,
+  `wrapInt`, `condVal`, `opVal`, `ptrEqVal`, `ptrTruthVal`, by the lemmas
+  tagged `@[c_val]` and then `@[c_val_low]`. It prefers a lemma whose side conditions `c_side` discharges; failing that,
   the first that applies, the side conditions left as goals. A goal under
   hypotheses (`x ≠ 0 → CS ..`) is introduced first.
 * `c_vcg` runs a statement goal `Exec L E log Q (.stmt s k A stk M)` over
@@ -176,15 +176,20 @@ elab "c_is_exists" : tactic => do
   let ty := (← instantiateMVars (← getMainTarget)).cleanupAnnotations
   unless ty.isAppOf ``Exists do throwError "c_is_exists: not an ∃"
 
-/-- `first`, each alternative without error recovery, and a runtime
-exception of an alternative (the recursion depth reached in unfolding a
-large program, say) its failure, not the whole tactic's. -/
+/-- `first` over alternatives that must close the goal, each without
+error recovery, and a runtime exception of an alternative (the
+recursion depth reached in unfolding a large program, say) its failure,
+not the whole tactic's. -/
 syntax "c_first " withPosition((ppDedent(ppLine) colGe "| " tacticSeq)+) : tactic
 elab_rules : tactic
   | `(tactic| c_first $[| $tacs]*) => do
     for t in tacs do
       let s ← saveState
-      let ok ← tryCatchRuntimeEx (do withoutRecover (evalTactic t); pure true) fun _ => do s.restore; pure false
+      let ok ← tryCatchRuntimeEx (do
+          withoutRecover (evalTactic t)
+          unless (← getUnsolvedGoals).isEmpty do throwError "c_first: goals left"
+          pure true)
+        fun _ => do s.restore; pure false
       if ok then return
     throwError "c_first: no alternative applies"
 
@@ -247,7 +252,11 @@ elab "c_spine" : tactic => do
     g := r
   setGoals []
 macro_rules
-  | `(tactic| c_side) => `(tactic| (try simp only [List.toList_toArray] at ⊢) <;> c_first
+  | `(tactic| c_side) => `(tactic| c_first
+    -- Before any `simp` (which would reduce the slot's `s.b` the lemmas match).
+    | (refine Fr.agreeRd ‹Fr _ _ _ _ _› (by rfl) (by rfl) (by simp))
+    | (refine Fr.avoidRd ‹Fr _ _ _ _ _› (by rfl) (by rfl) (by simp))
+    | (try simp only [List.toList_toArray] at ⊢) <;> c_first
       | c_side_pre
       | c_eval_rfl
       | rfl
@@ -266,6 +275,7 @@ macro_rules
       | (simp only [bindFrom_unit, bindFrom_fn, bindFrom_body]; with_reducible assumption)
       | (simp only [bindFrom_unit, VerifiedCC.C.Act.start]; with_reducible assumption)
       | (simp only [bindFrom_unit, ‹SameFn _ _›.unit]; with_reducible assumption)
+      | (simp only [‹SameFn _ _›.unit, bindFrom_unit, VerifiedCC.C.Act.start]; with_reducible assumption)
       | c_spine
       | (rw [‹Linked.target _ = _›]; exact IntParam.x86' rfl rfl rfl rfl)
       | (rw [‹Linked.target _ = _›]; exact PtrParam.x86 rfl rfl (by intro _ _ _ h; cases h) rfl)
@@ -332,7 +342,8 @@ def assignDecls (ty : Expr) : MetaM Unit := do
 /-- The heads of the goals `c_val` computes. -/
 def valHeads : List Name :=
   [``VerifiedCC.Logic.pureVal, ``VerifiedCC.Logic.ptrVal, ``VerifiedCC.Logic.locVal, ``VerifiedCC.C.intArith,
-    ``VerifiedCC.C.intUnary, ``VerifiedCC.C.convInt, ``VerifiedCC.Logic.wrapInt, ``VerifiedCC.Logic.VCG.CS]
+    ``VerifiedCC.C.intUnary, ``VerifiedCC.C.convInt, ``VerifiedCC.Logic.wrapInt, ``VerifiedCC.Logic.VCG.CS,
+    ``VerifiedCC.Logic.condVal, ``VerifiedCC.Logic.opVal, ``VerifiedCC.Logic.ptrEqVal, ``VerifiedCC.Logic.ptrTruthVal]
 
 /-- Whether `ty` (under its hypotheses) is a goal `c_val` computes. -/
 def isValGoal (ty : Expr) : MetaM Bool := do
