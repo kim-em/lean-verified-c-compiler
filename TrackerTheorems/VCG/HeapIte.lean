@@ -125,6 +125,72 @@ theorem Fr.heapInv (hF : Fr L m₀ A S M) {E : List HCell} {M' : Mem} (hI : HInv
 
 end
 
+/-! ### Reads of the view, forward -/
+
+/-- **Cells that overlap are one**: same place, same literal. -/
+def HDisj (E : List HCell) : Prop :=
+  ∀ c ∈ E, ∀ d ∈ E, c.sb = d.sb → c.so < d.so + 8 → d.so < c.so + 8 → c.so = d.so ∧ c.lit = d.lit
+
+/-- The bytes of a pointer cell. -/
+theorem cell_byte {m : Mem} {b : BlockId} {o al : Nat} {p : Ptr} (h : ptrCellAt m b o al = some p)
+    {blk : Block} (hb : m.blocks b = some blk) {k : Nat} (hk : k < 8) : blk.contents (o + k) = .frag p k := by
+  obtain ⟨blk₂, hb₂, -, hw⟩ := ptrCellAt_some h
+  rw [hb] at hb₂; cases hb₂
+  have := congrArg (fun l => l[k]?) (wholePtr_eq hw)
+  simpa [Mem.getBytes, hk] using this
+
+/-- **An integer read of `m` is the same read in the view**: the view
+rewrites only bytes of the cells, which hold pointer fragments. -/
+theorem cellValAt_to_hview {m : Mem} {E : List HCell} (hE : ∀ c ∈ E, ptrCellAt m c.sb c.so 8 = some c.q)
+    {x : BlockId} {o n : Nat} {s : Bool} {al : Nat} {v : Int}
+    (h : cellValAt m x o n s al = some v) : cellValAt (hview m E) x o n s al = some v := by
+  obtain ⟨blk, ints, hb, hok, hints, rfl⟩ := cellValAt_some h
+  have heq : Mem.getBytes (wblk E x blk) o n = Mem.getBytes blk o n := by
+    rw [getBytes_wblk]
+    apply List.map_congr_left
+    intro i hi
+    rcases wb_cases E x (o + i) (blk.contents (o + i)) with ⟨-, he⟩ | ⟨c, hc, ⟨rfl, h1, h2⟩, -⟩
+    · exact he
+    · exfalso
+      have hbyte := cell_byte (hE c hc) hb (k := o + i - c.so) (by omega)
+      rw [Nat.add_sub_cancel' h1] at hbyte
+      obtain ⟨y, hy⟩ := intsOf_mem hints (blk.contents (o + i))
+        (List.mem_map.mpr ⟨i, by simpa using hi, rfl⟩)
+      rw [hbyte] at hy; cases hy
+  simp only [cellValAt, hview_blocks, hb, Option.map_some, readOK_wblk.mpr hok, ↓reduceIte, heq, hints]
+
+/-- **A cell reads its literal in the view.** -/
+theorem ptrCellAt_hview_lit {m : Mem} {E : List HCell} (hD : HDisj E) {c : HCell} (hc : c ∈ E) {al : Nat}
+    (h : ptrCellAt m c.sb c.so al = some c.q) : ptrCellAt (hview m E) c.sb c.so al = some c.lit := by
+  obtain ⟨blk, hb, hok, -⟩ := ptrCellAt_some h
+  have hbs : Mem.getBytes (wblk E c.sb blk) c.so 8 = (List.range 8).map (fun i => (.frag c.lit i : AByte)) := by
+    rw [getBytes_wblk]
+    apply List.map_congr_left
+    intro i hi
+    have hi8 : i < 8 := by simpa using hi
+    rcases wb_cases E c.sb (c.so + i) (blk.contents (c.so + i)) with ⟨hn, -⟩ | ⟨d, hd, ⟨hsb, h1, h2⟩, he⟩
+    · exact absurd ⟨rfl, by omega, by omega⟩ (hn c hc)
+    · obtain ⟨hso, hlit⟩ := hD c hc d hd hsb (by omega) (by omega)
+      rw [he, ← hlit, ← hso]; simp
+  simp only [ptrCellAt, hview_blocks, hb, Option.map_some, readOK_wblk.mpr hok, ↓reduceIte, hbs]
+  simp [Mem.wholePtr, List.range_succ]
+
+section
+variable {L : Linked} {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem}
+
+/-- **A pointer slot's variable reads, in any memory, the pointer its
+cell holds there** (as `Fr.ptrVal`, for the view). -/
+theorem Fr.ptrVal_at (hF : Fr L m₀ A S M) {x : String} {s : Slot} (hl : look S x = some s) {t t' : QualType}
+    (hlo : LayOK L A t .ptr) {l₁ l₂ : SrcPos} {f₁ f₂ : Bool} {rp : List ConvKind} {c : ValueCat}
+    {V : Mem} {p : Ptr} (hp : ptrCellAt V s.b 0 8 = some p) :
+    VerifiedCC.Logic.ptrVal ⟨L, A⟩ V (.mk (.conv .lvalue (.mk (.var (.local x)) t .lvalue l₁) f₁ f₂ rp) t' c l₂) =
+      some p := by
+  obtain ⟨hs, rfl⟩ := lookL_mem hl
+  have h := hF.base.slots s hs
+  simp [VerifiedCC.Logic.ptrVal, readPtr, hlo.1, h.vol, refBlock, h.loc, hlo.2, hp]
+
+end
+
 /-! ### Tests and statement rules -/
 
 section
