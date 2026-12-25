@@ -631,9 +631,9 @@ def InitRel (gs : List Cfg.Unit) (FL : Bridge.FlatLayout) (m₀ : C.Mem) (f₀ :
 /-- **The passes' startup facts** (`Opt.Start`, docs/design/OPT.md,
 section 2.1) of the middle end's units, from the bridge's initial
 relation on the units after the passes (each symbol's block, and each
-function block's kind) and `C.InitMem`'s `noOther`, `NoFuture`
-(`Proof.Opt.noFuture_of_initMem`) and function blocks' size
-(`Proof.Opt.funSmall_of_initMem`). `Opt.Start` reads only
+function block's kind), `C.InitMem.noOther`, and two facts derived from
+`C.InitMem`: `NoFuture` (`Proof.Opt.noFuture_of_initMem`) and the
+function blocks' size (`Proof.Opt.funSmall_of_initMem`). `Opt.Start` reads only
 the headers, which the passes keep (`heads_middles`). -/
 theorem start_of_initRel {os : List Opts} {lcs : List Lc.Unit} {FL : Bridge.FlatLayout} {m : C.Mem}
     {f₀ : X64.Mx.FMem} (hrel : InitRel (middles os lcs) FL m f₀) (hno : ∀ b, m.next ≤ b → m.blocks b = none)

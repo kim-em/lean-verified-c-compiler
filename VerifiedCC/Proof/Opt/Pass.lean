@@ -176,9 +176,11 @@ pointer to a block not yet allocated (at or above `m₀.next`): an `alloc`
 takes a block identifier there, so no startup byte aliases a block the
 program allocates later (#1578(i); slot promotion's privacy). Bytes past
 an object's end and a function block's bytes are not constrained
-(`C.InitMem.fragsWhole` admits any `.whole` fragment there): no rule of
-the program or the environment reads them (`Proof/Opt/PromoteSel*`'s
-privacy lemma, docs/design/OPT.md, M3). -/
+(`C.InitMem.fragsWhole` admits any `.whole` fragment there): no `Cfg`
+rule reads them (`Proof/Opt/PromotePriv.lean`,
+`Proof/Opt/PromotePrivState.lean`; docs/design/OPT.md, M3). The C
+level's inline-assembly precondition can see them, through its view
+(`Mem.envView`, `AsmContract.pre`); `Cfg` has no such rule. -/
 def NoFuture (m₀ : C.Mem) : Prop :=
   ∀ b blk i p k b', m₀.blocks b = some blk → blk.isObject = true → i < blk.size →
     blk.contents i = .frag p k → C.Mem.PtrBlock p b' → b' < m₀.next
@@ -189,7 +191,7 @@ the chain over `run_refines` (`Main.start_of_initRel`): each symbol's block has 
 table, below `m₀.next` (an entry, not a live block: `Mem.free` keeps it), no block exists at or above it (so no `alloc` reuses a
 symbol's block), and a function block's kind names its unit and
 function, or no unit for a foreign function (`Bridge.FunKindOK`), and
-no startup object's byte points to a block not yet allocated
+no startup object's byte in range points to a block not yet allocated
 (`NoFuture`, from `C.InitMem`: `noFuture_of_initMem`), and a function
 block has size at most 1 (`funSmall`, from `C.InitBlock`:
 `funSmall_of_initMem`; no word of 8 bytes in range is in one, so the

@@ -10,8 +10,10 @@ import VerifiedCC.IR.Cfg.Live
 
 docs/design/OPT.md, section 3.3 (M3). Slot promotion keeps a slot's
 stores and replaces only loads (ruling R1a): each store or
-initialisation `*s := v` of a promoted slot `s` is followed by
-`T_s := v`, and a load of `s` that is **replaceable** becomes
+initialisation `*s := v` of a promoted slot `s` whose value `v` the
+claims certify determinate (`detE`) is followed by `T_s := round(v)`
+(`Compile/Opt/PromoteRw.lean`, `roundExpr`), and a load of `s` that is
+**replaceable** becomes
 `x := T_s` (`T_s` the slot's value, which M3-c-2 represents in SSA
 form, its definitions and joins kept as `keepsSsa` asks). The memory is
 then the source's at every step, given the slot's privacy and that each
@@ -22,7 +24,8 @@ collects the occurrences, and the flow transfer visits each block once
 per round for all candidates (the search iterates rounds; the check
 walks each block once); `selOk` re-checks the choice, so the
 search needs no proof (`Proof/Opt/PromoteSel.lean` states what a choice
-that passes guarantees). No pass uses it yet (M3-c-2 will).
+that passes guarantees). M3-c-2's rewrite (`Compile/Opt/PromoteRw.lean`,
+the pass `promote`, in no schedule yet) uses it.
 
 **Candidates** (`candOk`, `instOkC`, `termOkC`): a static, non-dynamic,
 non-parameter slot of a writable, non-volatile, non-atomic integer or
@@ -49,10 +52,12 @@ determinacy. A load of candidate `s` at type `ty` is replaceable where
 `set` and `det` hold of `s`: the bytes it reads are then those a write
 of a determinate value put there, which read back as that value with no
 memory effect (`Mem.Decode.int`, `ptrWhole`; no pick), so `x := T_s`
-gives the source's result. That read-back is M3-c-2's round-trip lemma,
-with its premises: the slot's privacy, the value in its type's range
-(`.int 256` stored at one unsigned byte reads back as `0`, so it needs
-the temporaries' typing invariant), and the load's own checks kept.
+gives the source's result. That read-back is M3-c-2's round-trip lemma
+(`Proof/Opt/PromoteRound.lean`), with its premises: the slot's privacy
+and the load's own checks kept. A value outside its type's range
+(`.int 300` stored at one unsigned byte reads back as `44`) needs no
+typing premise: the temporary is set to the value converted to the
+slot's type (`roundExpr`), which is what the load reads.
 
 **Determinacy** (`detE`, `defOk`, `edgeDetOk`, `claimsOk`). Every
 operator of `Expr.eval` needs determinate operands (integers, or

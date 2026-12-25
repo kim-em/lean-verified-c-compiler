@@ -9,9 +9,16 @@ import VerifiedCC.Bridge.Basic
 # A promoted slot's round trip (M3-c-2)
 
 docs/design/OPT.md, section 3.3 (M3). A load of bytes a store of a
-determinate value `v` put there, at the store's IR type `t`, reads
-`roundVal t v` and leaves the memory as it is (`roundTrip`): no pick, no
-exposure, no ambiguity committed. At an integer type that value is the
+determinate value `v` put there, at the store's IR type `t` (an integer
+or the pointer type, not a floating one), reads `roundVal t v` and
+leaves the memory as it is (`decode_roundTrip`, `load_roundTrip`,
+`loadV_roundTrip`): no pick, no exposure, no ambiguity committed. The
+premises: the encoding succeeds, the block's bytes at the load's offset
+are that encoding, and the load's pointer is not ambiguous (`.amb`,
+whose commit would change the memory; a candidate's own `.slot`
+operand never is). The theorems are about a load that happened, so
+whether the access is valid (bounds, liveness, C17 6.5.3.2p4) is not
+their premise. At an integer type that value is the
 stored integer converted to the type (`convTo`: the bytes keep the
 type's width only); at the pointer type, the pointer itself
 (`Mem.Decode.ptrWhole`). The load may be a `plain` one (`Mem.Load`) or a
@@ -109,7 +116,8 @@ theorem decode_roundTrip {m m' : Mem} {t : Sty} {v v' : Val} {bs : List AByte} (
     | ptrIndet hw => rw [wholePtr_frags] at hw; cases hw
     | indet h1 => exact absurd rfl h1
 
-/-- **A `plain` load of a determinate store's bytes.** -/
+/-- **A `plain` load of a determinate store's bytes**, through a pointer
+that is not ambiguous. -/
 theorem load_roundTrip {m m' : Mem} {t : Sty} {v v' : Val} {bs : List AByte} {al : Nat} {q : Ptr} {b off : Nat}
     {blk : C.Block} (ht : t.isFlt = false) (hd : Determ v) (he : Mem.encode (Cfg.chunkOf t) v = some bs) (hq : ∀ b₁ b₂ i s, q ≠ .amb b₁ b₂ i s)
     (hb : m.blocks b = some blk) (hbs : Mem.getBytes blk off (Cfg.chunkOf t).size = bs)
@@ -128,8 +136,9 @@ theorem encode_noUndef {t : Sty} {v : Val} {bs : List AByte} (ht : t.isFlt = fal
     ∀ x ∈ bs, x ≠ .undef := by
   rcases encode_determ ht hd he with ⟨w, s, z, -, -, rfl⟩ | ⟨p, -, -, rfl⟩ <;> simp
 
-/-- **A `char` load of a determinate store's bytes** (`Mem.LoadV`): no
-pick, as no byte is `.undef`. -/
+/-- **A `char` load of a determinate store's bytes** (`Mem.LoadV`),
+through a pointer that is not ambiguous: no pick, as no byte is
+`.undef`. -/
 theorem loadV_roundTrip {m m' : Mem} {t : Sty} {v v' : Val} {bs : List AByte} {al : Nat} {q : Ptr} {b off : Nat}
     {blk : C.Block} (ht : t.isFlt = false) (hd : Determ v) (he : Mem.encode (Cfg.chunkOf t) v = some bs) (hq : ∀ b₁ b₂ i s, q ≠ .amb b₁ b₂ i s)
     (hb : m.blocks b = some blk) (hbs : Mem.getBytes blk off (Cfg.chunkOf t).size = bs)

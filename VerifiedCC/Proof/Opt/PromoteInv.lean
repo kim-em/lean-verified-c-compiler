@@ -67,7 +67,9 @@ open VerifiedCC.Bridge (frameAct memOf)
 open VerifiedCC.Proof.Opt.Priv (actsOf candSlots Owned)
 
 /-- **The bytes of `b` at offset 0 are the encoding of the determinate
-value `v` at type `t`.** -/
+value `v` at type `t`**: an equation of bytes only. That the block is a
+live object is `LiveObj`'s; bounds and the access's legality are the
+load rule's, at the load. -/
 def SlotHolds (m : Mem) (b : BlockId) (t : Sty) (v : Val) : Prop :=
   Determ v ∧ ∃ blk bs, m.blocks b = some blk ∧ Mem.encode (chunkOf t) v = some bs ∧
     Mem.getBytes blk 0 (chunkOf t).size = bs

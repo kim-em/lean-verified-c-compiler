@@ -9,8 +9,8 @@ import VerifiedCC.Compile.Opt.PromoteSelTests
 # Tests of slot promotion's rewrite (`Compile/Opt/PromoteRw.lean`, M3-c-2)
 
 C programs through the middle end (`SsaTests.middleOf`), then the
-rewrite (`rwFunc`) and the pass's body (`promoteBody`, the rewrite in
-SSA form):
+rewrite (`rwFunc`) and the pass (`promote.run`, whose reported body,
+when it reports a change, is the rewrite in SSA form, `promoteBody`):
 
 * the memory loads before and after (`loadCount`): every replaced load
   gone, as `PromoteSelTests` counts them (`inc`, `loop`, `deep`,
@@ -125,7 +125,8 @@ def DU : Claims := cl [⟨u8, x8⟩]
 def stU : St := ⟨1, 0, 0⟩
 
 /- The store of `x8` also sets the candidate's temporary (index `9 + 0`)
-to `x8` converted to `u8`; unclaimed, it sets none (`det_write_fail`). -/
+to `x8` converted to `u8`; with `x8` unclaimed, `rwInstP` emits the
+store alone. -/
 #guard reprStr (rwInstP CU DU 9 stU (.op (.store (.slot 0) (.temp x8) 1))) ==
   reprStr ([.op (.store (.slot 0) (.temp x8) 1), .op (.set (⟨9⟩ : Temp u8) (.conv (.temp x8)))] : List Inst)
 #guard reprStr (rwInstP CU {} 9 stU (.op (.store (.slot 0) (.temp x8) 1))) ==
@@ -136,9 +137,10 @@ def ρU : Cfg.Temps := fun y => if y = ⟨u8, x8⟩ then .int 300 else .undef
 example : (roundExpr u8 (.temp x8)).eval { sym := fun _ => none, slot := fun _ => none } ρU = some (.int 44) := by
   decide
 
-/-- The byte a store of 300 at `u8` writes (`Mem.encode`), read back
-unsigned (`Mem.Decode`'s integer case, `intOfBytes`): 44, the
-temporary's value (`PromoteRound.load_roundTrip`). -/
+/-- The two halves of the round trip, checked separately: the byte a
+store of 300 at `u8` writes (`Mem.encode`), and that byte read as an
+unsigned integer (`intOfBytes`, `Mem.Decode`'s integer case): 44, the
+temporary's value (`Proof.Opt.load_roundTrip` proves the whole). -/
 example : C.Mem.encode (chunkOf u8) (.int 300) = some ((C.bytesOfInt 1 300).map .int) := by decide
 example : C.intOfBytes false (C.bytesOfInt 1 300) = 44 := by decide
 

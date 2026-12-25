@@ -22,15 +22,18 @@ rewrites a function with it, keeping every store, initialisation,
   (`roundExpr`: the value a load of the bytes reads back,
   `Proof/Opt/PromoteRound.lean`'s `roundVal`), or `v` itself at the
   pointer type;
-* a load of `s` that the state before it makes replaceable
-  (`replaceable`: on every path the last write passed `detE`) becomes
-  `x := T_c`;
+* a plain or character load of `s` at the candidate's type that the
+  state before it makes replaceable (`replaceable`: the slot's `set`
+  and `det` bits) becomes `x := T_c`;
 * every other instruction is kept.
 
 A write whose value fails `detE` sets no temporary and clears the
-slot's `det` bit (`St.write`), so no later load reads `T_c` before
+slot's `det` bit (`St.write`), and an `alloc` or `free` of the slot
+clears it too, so within a block no later load reads `T_c` before
 another write passing `detE` (`Proof/Opt/PromoteRw.lean`,
-`det_stepC_of_testBit`).
+`det_stepC_of_testBit`). Across edges this rests on the checked
+selection's block states (`selection`'s `selOk`); with an unchecked
+choice the rewrite may replace a load no certified write reaches.
 
 **Fresh temporaries.** `T_c` has index `N + c.idx` at the candidate's
 type, `N` being `Ssa.modulus f`: one more than every index of a
@@ -40,13 +43,19 @@ are distinct (`idxOk`), so the temporaries are distinct from each
 other and from every temporary of `f`.
 
 **SSA.** The rewritten function defines each `T_c` once per write, so
-it is not in SSA form; the pass rebuilds SSA of the functions it
-changes (`Ssa.func`, M3-a's helper; docs/design/SSA.md, section 3.6).
+it can break SSA form (a candidate written more than once); the pass
+rebuilds SSA of every function it reports changed (`Ssa.func`, M3-a's
+helper, called directly; docs/design/SSA.md, section 3.6).
+
+**Positions.** The rewrite keeps the position table in step
+(`rwPosWith`; `IR/Pos.lean`'s rule for passes): an added `set` takes
+its write's position, a replaced load keeps its own.
 
 **The pass** (`promote`): a function is changed when the rewrite, in
 SSA form, has fewer loads than the input (`loadCount`), which it has
 exactly when a load was replaced (construction keeps the instructions'
-kinds). No schedule runs it yet (M3-c-3 enables it).
+kinds); SSA construction runs only when the rewrite itself has fewer.
+No schedule runs it yet (M3-c-3 enables it).
 -/
 
 namespace VerifiedCC.Compile.Opt
@@ -64,8 +73,10 @@ def roundExpr : (t : Sty) → Expr t → Expr t
   | .int _ _, e => .conv e
   | _, e => e
 
-/-- A write of a candidate's slot also sets its temporary: the
-instructions `*s := v` becomes. -/
+/-- The instructions a write `i` (`*s := v`) becomes: `i` followed by
+`T_c := roundExpr t v` when `s` is candidate `c`'s slot, `c`'s type is
+`t` and the claims certify `v` determinate (`detE`); `i` alone
+otherwise. -/
 def rwWrite (C : Std.HashMap SlotId Cand) (D : Claims) (N : Nat) (i : Inst) (t : Sty) (s : SlotId)
     (v : Expr t) : List Inst :=
   match C[s]? with
@@ -142,7 +153,9 @@ def Inst.isLoad : Inst → Bool
 /-- The number of memory loads of a function. -/
 def loadCount (f : Func) : Nat := (f.blocks.map fun lb => lb.2.body.countP Inst.isLoad).sum
 
-/-- The pass's body for `f`: the rewrite in SSA form. -/
+/-- The rewrite in SSA form: the body the pass reports when it reports a
+change (`promote`). Computed alone it may rename temporaries of a
+function the pass keeps. -/
 def promoteBody (f : Func) : Func := Ssa.func (rwFunc f)
 
 /-- **Slot promotion (M3-c)**: each function rewritten with its

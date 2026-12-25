@@ -40,7 +40,14 @@ value name no candidate (`termOkC`), so no other activation or the
 environment receives one; and new blocks are fresh (above `next`), so
 an allocation never maps a slot to an older `b`. A candidate's new
 instance is private from the moment of its allocation (`priv_alloc`):
-it was not yet allocated, so nothing referred to it.
+it was not yet allocated, so `Priv noSlot` held of it (no tracked
+reference: no object byte in range, temporary, variadic area or slot;
+a fragment naming it may still sit in untracked bytes, past an object's
+end or in a function block, which no `Cfg` read takes).
+
+Privacy is not exclusive ownership: `Priv candSlot b` lets any
+candidate slot of any activation map to `b`. That one slot does is
+`Proof/Opt/PromoteInv.lean`'s `slot_owned` (2b).
 -/
 
 namespace VerifiedCC.Proof.Opt.Priv
@@ -248,7 +255,10 @@ theorem setSlot_some {σ : SlotId → Option BlockId} {s s' : SlotId} {b bb : Bl
   · cases h; exact .inl ⟨‹_›, rfl⟩
   · exact .inr ⟨‹_›, h⟩
 
-/-- **An allocation of slots maps them to fresh blocks**, each to its own. -/
+/-- **An allocation of slots maps them to fresh blocks**: `next` grows,
+every slot's image is its old one or in `[m.next, m'.next)`, and a block
+at or above `m.next` no slot mapped to before is the image of at most
+one slot after. -/
 theorem allocSlots_slots {f : Cfg.Func} {u : Nat} {σ : SlotId → Option BlockId} {m : Mem} {ss : List SlotId}
     {σ' : SlotId → Option BlockId} {m' : Mem} {bs : List BlockId} (h : Cfg.AllocSlots f u σ m ss σ' m' bs) :
     m.next ≤ m'.next ∧ (∀ s bb, σ' s = some bb → σ s = some bb ∨ (m.next ≤ bb ∧ bb < m'.next)) ∧
@@ -376,7 +386,10 @@ section
 variable {gs : List Cfg.Unit} {E : EnvSpec} {n₀ : Nat}
 
 /-- **A step keeps a block private**, for a block that is not one the
-step allocates (below the old `next`, or at or above the new). -/
+step allocates (below the old `next`, or at or above the new). On a
+step that keeps the memory this excludes exactly the step's
+allocations; a terminal step's state has the empty memory
+(`next = 0`), and privacy there is `priv_term`'s. -/
 theorem priv_step {K : Func → SlotId → Prop} (hK : ∀ f s, K f s → s ∈ candSlots f) (hS : SymBelow gs n₀)
     {b : BlockId} (hb : n₀ ≤ b) {log : List Event} {s s' : Cfg.State} {l : Option Event}
     (hs : Cfg.Step instrSem gs E log s l s') (hc : Prune.Inv s)
@@ -692,7 +705,7 @@ theorem running_of_step {log : List Event} {s s' : Cfg.State} {l : Option Event}
   cases hs <;> trivial
 
 /-- **A candidate's new instance is private**: an `alloc` maps it to a
-block not yet allocated, which nothing referred to. -/
+block not yet allocated, of which `Priv noSlot` held. -/
 theorem priv_alloc {log : List Event} {ss : List SlotId} {body : List Inst} {term : Term} {a : Cfg.Act}
     {stk : List Cfg.Frame} {m : Mem} {s' : Cfg.State} {l : Option Event}
     (hs : Cfg.Step instrSem gs E log (.run (.alloc ss :: body) term a stk m) l s') {b : BlockId}
@@ -737,9 +750,9 @@ theorem inv_step (hS : SymBelow gs n₀) {log : List Event} {s s' : Cfg.State} {
     · exact (hr' hr).elim
     · exact Nat.le_trans hn₀ hle
 
-/-- **The invariant at the start**: a startup memory refers to no block
-at or above its `next` (`Opt.NoFuture`), has none there, and its
-function blocks have size at most 1. -/
+/-- **The invariant at the start**: a startup memory's object bytes in
+range refer to no block at or above its `next` (`Opt.NoFuture`), it has
+no block there, and its function blocks have size at most 1. -/
 theorem inv_start {m₀ : Mem} (hn : n₀ ≤ m₀.next) (hfut : NoFuture m₀) (hno : ∀ b, m₀.next ≤ b → m₀.blocks b = none)
     (hsm : FunSmall m₀) : Inv n₀ (.wait [] m₀) := by
   refine ⟨fun b _ hb => ⟨⟨fun b' blk i h1 ho hi hr => ?_, fun blk h => ?_, hsm⟩, by simp [actsOf]⟩,

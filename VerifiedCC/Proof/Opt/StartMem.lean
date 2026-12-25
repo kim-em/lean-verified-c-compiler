@@ -16,7 +16,13 @@ a unit's object holds its initialiser's bytes (`InitBlock.objUnit`,
 `m.next` by `InitMem.next`); a string literal holds integers
 (`StrBlock`); the environment's objects hold integers and whole pointers
 to existing blocks (`InitMem.envBytes`, `EnvBytes`), which are below
-`m.next` (`InitMem.noOther`). `C.InitMem` is used as it is, unchanged.
+`m.next` (`InitMem.noOther`). Bytes past an object's end and a
+function block's bytes are outside `NoFuture`: there `fragsWhole`
+admits a fragment naming a block not yet allocated.
+
+`funSmall_of_initMem`: every function block of a startup memory has
+size 1 (`InitBlock`'s function cases), so at most 1, as `Opt.Start`
+states it. `C.InitMem` is used as it is, unchanged.
 -/
 
 namespace VerifiedCC.Proof.Opt
@@ -95,7 +101,8 @@ theorem ptrBlock_blk {b b' off : Nat} {s : PtrSub} (h : Mem.PtrBlock (.blk b off
   · cases h; rfl
   · cases h
 
-/-- **A startup memory points to no block not yet allocated.** -/
+/-- **A startup memory's object bytes in range point to no block not yet
+allocated.** -/
 theorem noFuture_of_initMem {S : Linked} {m : Mem} (hm : InitMem S m) : NoFuture m := by
   intro b blk i p k b' hb hobj hi hc hpb
   have lt_next : ∀ {b0 tb}, m.blocks b0 = some tb → b0 < m.next := fun {b0 tb} h =>

@@ -14,22 +14,34 @@ docs/design/OPT.md, section 3.3 (M3). A promoted slot's live instance
 reach refers to it: no byte of an object that a read can reach holds a
 fragment of a pointer to it (`Bytes`), it is neither exposed nor shared
 (`Flags`), so no integer converts to a pointer to it (`Mem.IntToPtr`,
-`Mem.Cand`) and the environment writes none of its bytes
-(`Mem.EnvOps.write`, `Mem.SharedAt`), and no function block can hold a
-whole pointer word (`FunSmall`: a function block has size 1, so the
-sharing closure, `Mem.Reachable`, which reads words of 8 bytes in
-range, reads none of its bytes).
+`Mem.Cand`) and the environment's ordinary writes reach none of its
+bytes (`Mem.EnvOps.write`, `Mem.SharedAt`), and no function block can
+hold a whole pointer word (`FunSmall`: a function block has size at most
+1, so the sharing closure, `Mem.Reachable`, which reads words of 8
+bytes in range, reads none of its bytes). The flags alone do not rule
+out the environment's other operations on `b`: `EnvOps.free` needs
+the owner `.envHeap` and `loaderWrite` a loader mark
+(`Block.loaderData`), and a slot's instance, allocated by the unit, has
+neither (owner `.unit`, no mark); `Proof/Opt/PromoteInv.lean`'s
+`slot_owned` records this for 2b.
 
 The bytes constrained are those of objects, below their size: the only
-bytes any read takes (`Mem.Resolve`: a live object, in bounds; the
-environment's reads, `Mem.SharedAt`: a shared live object, in bounds;
-the sharing closure's words, in bounds). The bytes past an object's end
-and a function block's bytes are not constrained: at startup
-`C.InitMem` constrains them only by `fragsWhole`, which a contract's
-view (`Mem.envView`) reads, and `envView` is only read as a contract's
-precondition (`Proof/Opt/StartMem.lean`, `Opt.NoFuture`). A future
-environment rule that read past an object's end or a function block's
-bytes, and acted on a pointer found there, would break this argument.
+bytes any `Cfg` read takes (`Mem.Resolve`: a live object, in bounds;
+the environment's reads, `Mem.SharedAt`: a shared live object, in
+bounds; the sharing closure's words, in bounds). The bytes past an
+object's end and a function block's bytes are not constrained. At
+startup the unit's objects and strings have their contents fixed by
+their initialisers and string rules; the environment's blocks and the
+function blocks are constrained by `fragsWhole` only, so a fragment
+naming a block not yet allocated may sit past an object's end or in a
+function block (`Proof/Opt/StartMem.lean`, `Opt.NoFuture`, which covers
+object bytes in range). Those bytes are read only by the C level's
+inline-assembly view (`Mem.envView`, passed to `AsmContract.pre`, a
+precondition), which `Cfg` has no rule for; external and top-level
+contracts see `Mem.sharedView`. A future memory operation that consumed
+such a fragment (a rule that read past an object's end or a function
+block's bytes and acted on a pointer found there) would break this
+argument.
 
 This file states the per-operation facts: each memory operation of the
 semantics keeps `MemOK b` (`Bytes`, `Flags`, `FunSmall`) given that its
@@ -101,8 +113,10 @@ theorem MemOK.of_blocks {m m' : Mem} {b : BlockId} (hb : m'.blocks = m.blocks) (
   ⟨fun b' blk i h1 => h.bytes b' blk i (hb ▸ h1), fun blk h1 => h.flags blk (hb ▸ h1),
     fun b' blk h1 => h.small b' blk (hb ▸ h1)⟩
 
-/-- The block tables agree up to flags, `b`'s flags kept: the reveals and
-exposures of other blocks. -/
+/-- Every block after the operation was there before, with the same
+contents, size and kind, and `b`'s exposure and sharing kept (other
+fields, `alive` and `owner` among them, and blocks that disappear are
+not constrained): the reveals and exposures of other blocks. -/
 structure Same (b : BlockId) (m m' : Mem) : Prop where
   back : ∀ b' blk', m'.blocks b' = some blk' → ∃ blk, m.blocks b' = some blk ∧ blk'.contents = blk.contents ∧
     blk'.size = blk.size ∧ blk'.kind = blk.kind ∧ (b' = b → blk'.exposed = blk.exposed ∧ blk'.shared = blk.shared)
@@ -134,7 +148,8 @@ theorem memOK {b : BlockId} {m m' : Mem} (hs : Same b m m') (h : MemOK m b) : Me
     have ho' : blk.isObject = false := by simpa [Block.isObject, k] using ho
     rw [s]; exact h.small b' blk h0 ho'
 
-/-- An update of a block other than `b` with its flags changed only. -/
+/-- An update of a block's flags only: of a block other than `b`, or of
+`b` keeping its exposure and sharing. -/
 theorem update_flags {b b' : BlockId} {m : Mem} {blk : Block} (hb : m.blocks b' = some blk) (addr : Option Nat) (e s : Bool)
     (hne : b' ≠ b ∨ (e = blk.exposed ∧ s = blk.shared)) : Same b m (m.update b' (blk.flags addr e s)) :=
   ⟨fun b'' blk'' h => by
@@ -772,9 +787,9 @@ theorem readOK_ok {m m' : Mem} {a : Nat} {v : BitVec 8} {b : BlockId} (hR : Mem.
     exact h.bytes b' blk _ hb ho (by omega))).memOK h
   exact (exposeClosure_same hc h₁ (by simp)).memOK h₁
 
-/-- **The environment's operations keep `b` private**, for a block other
-than the next one (which an environment allocation takes, exposed and
-shared). -/
+/-- **The environment's operations keep `b` private**, for a block outside
+`[m.next, m'.next)`, the blocks the operations' allocations take,
+exposed and shared. -/
 theorem envOps_ok {A : Nat → Prop} {m m' : Mem} {ops : List EnvOp} {b : BlockId} (hE : Mem.EnvOps A m ops m')
     (h : MemOK m b) (hb : b < m.next ∨ m'.next ≤ b) : MemOK m' b := by
   revert h hb

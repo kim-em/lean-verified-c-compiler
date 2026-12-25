@@ -800,7 +800,11 @@ pass that sets `needsSsa` may assume it of each unit it transforms
 A pass whose rewriting breaks SSA form, slot promotion's (docs/design/OPT.md,
 section 8), rebuilds it for the functions it rewrote and leaves the
 others as they are: `Compile.ssaSel q g` constructs the functions of
-`g` that `q` selects. No pass calls it yet; slot promotion (M3-c) will.
+`g` that `q` selects. No pass calls it: slot promotion's pass
+(M3-c-2, `Compile/Opt/PromoteRw.lean`, in no schedule yet) calls
+`Ssa.func` directly on each function it changes, the function `ssaSel`
+applies to the selected ones, so its outputs are those `ssaSel` would
+give; its proof (M3-c-2b) composes with `ssaSel`'s lemmas below.
 
 * **The relation, generalised** (`Proof/Ssa/Rel.lean`). The output units
   are a `Mix En gs gs'`: the same symbols and declarations, and every

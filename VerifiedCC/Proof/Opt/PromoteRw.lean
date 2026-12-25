@@ -20,14 +20,18 @@ import VerifiedCC.Proof.Ssa.Facts
   `det_stepC_of_testBit`): a write of a value `detE` does not certify
   clears its slot's `det` bit, and the bit is set after an instruction
   only if it was set before or the instruction is a write of the slot
-  passing `detE`; so a load the rewrite replaces (`replaceable`, which
-  asks for the bit) never reads a temporary whose last write was not
-  certified;
+  passing `detE`. These are local facts of one instruction, true of
+  any choice; that a load the rewrite replaces (`replaceable`, which
+  asks for the bit) reads a temporary its last write certified also
+  needs the checked selection's block states at entries and edges
+  (`selOk`): a hand-made choice may assert the bit at a block's start;
 * **SSA construction's premises** (`funcOk_rwFuncWith`,
   `params_rwFuncWith`): the rewrite keeps `Cfg.FuncOk` and every block's
   parameters, the premises of `Opt.correct_sel` and `Opt.ssaInt_ssaSel`
   on its output;
-* the header and labels kept (`rwFuncWith_name`, `block_rwFuncWith`).
+* the header and labels kept (`rwFuncWith_name`, `block_rwFuncWith`);
+  the position table is rewritten (`rwPosWith`), which no semantics
+  reads.
 -/
 
 namespace VerifiedCC.Proof.Opt
