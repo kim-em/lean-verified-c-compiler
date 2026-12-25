@@ -50,8 +50,6 @@ structure BodyState where
   pos : Array Expr := #[]
   /-- The types met so far, with their abbreviations' names. -/
   tys : Array (Expr × Name) := #[]
-  /-- The statement definitions made, by name: their values (over `p`). -/
-  defs : Array (Name × Expr) := #[]
   /-- The names used. -/
   used : NameSet := {}
 
@@ -178,7 +176,7 @@ elab "c_body " id:ident " := " t:term : command => liftTermElabM do
   let cf ← ctorForm te
   let posTy ← mkArrow (mkConst ``Nat) (mkConst ``LeanCFrontend.SrcPos)
   withLocalDeclD `p posTy fun p => do
-    let (b, st) ← (abstr N p cf).run (BodyState.mk #[] #[] #[] {})
+    let (b, st) ← (abstr N p cf).run {}
     let bodyN := N.str "body"
     let b' := if b.isApp && b.appArg! == p && b.appFn!.isConst then b.appFn!.constName! else Name.anonymous
     let bv := if b'.isAnonymous then b else mkApp (mkConst b') p

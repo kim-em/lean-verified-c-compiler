@@ -26,15 +26,15 @@ example (L : Linked) (A : Act) : ParamsOK L A [] [] [] ∧ True := by
   trivial
 
 /-- An `int` rvalue's type. -/
-abbrev tI : QualType := .mk (.int .int) {} none
+abbrev rgI : QualType := .mk (.int .int) {} none
 
 /-- `0 == 0` and `!0` against a given value. -/
 example (X : Ctx) (m : Mem) (l : SrcPos) :
-    pureVal X m (.mk (.cmp .eq (.signed 32) (.mk (.intConst 0) tI .rvalue l) (.mk (.intConst 0) tI .rvalue l) false)
-      tI .rvalue l) = some 1 := by c_val
+    pureVal X m (.mk (.cmp .eq (.signed 32) (.mk (.intConst 0) rgI .rvalue l) (.mk (.intConst 0) rgI .rvalue l) false)
+      rgI .rvalue l) = some 1 := by c_val
 
 example (X : Ctx) (m : Mem) (l : SrcPos) :
-    pureVal X m (.mk (.logNot (.mk (.intConst 0) tI .rvalue l)) tI .rvalue l) = some 1 := by c_val
+    pureVal X m (.mk (.logNot (.mk (.intConst 0) rgI .rvalue l)) rgI .rvalue l) = some 1 := by c_val
 
 /-- Unsigned `<<` out of range wraps (C17 6.5.7p4). -/
 example : intArith .shl false 32 2147483648 1 = some 0 := by c_val
@@ -46,5 +46,31 @@ example : intUnary .neg false 32 1 = some 4294967295 := by c_val
 example (n : Int) (h : 1 ≤ n ∧ n < 4) : n ≤ 3 := by c_arith
 
 example (n : Int) (h : n < 4 ∨ n = 4) : n ≤ 4 := by c_arith
+
+/-- `0 ? 1 : 7` against a given value. -/
+example (X : Ctx) (m : Mem) (l : SrcPos) :
+    CS X m 7 (.src (.mk (.cond (.mk (.intConst 0) rgI .rvalue l) (.mk (.intConst 1) rgI .rvalue l)
+      (.mk (.intConst 7) rgI .rvalue l)) rgI .rvalue l)) := by c_val
+
+/-- An arithmetic conjunct of a mixed conjunction. -/
+example (n : Int) (p : Prop) (h : n < 4 ∧ p) : n ≤ 3 := by c_arith
+
+/-- A goal the simplification closes. -/
+example (n : Nat) : ((n : Int)).toNat = n := by c_arith
+
+/-- A bound in a conjunction gives `Fits` (an entry's `ParamsOK.consInt`). -/
+example {d : Int} (hd : 0 ≤ d ∧ d ≤ 1) : Fits true 4 d := by c_side
+
+/-- A constant reached by name. -/
+def rgVid : Int := 29300
+
+example : Fits true 4 rgVid := by c_side
+
+/-- The bitwise operators on symbolic or negative operands. -/
+example : intArith .bitAnd true 32 (-1) 1 = some 1 := by c_val
+
+example : intArith .bitXor false 32 6 3 = some 5 := by c_val
+
+example : intUnary .bitNot false 8 0 = some 255 := by c_val
 
 end VerifiedCC.Logic.VCG.Examples

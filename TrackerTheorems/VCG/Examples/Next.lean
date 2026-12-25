@@ -52,8 +52,9 @@ abbrev nPA (u : Nat) (b : BlockId) : Act := bindFrom (Act.start u nextDecl nextB
 arguments bound (`nPA`), with `set1` at the words `ws` (`mN` of them,
 `64 * mN < 2 ^ 31`), `-1 ≤ pos < 64 * mN` and `leftbit` at block `bl`,
 every execution runs silently to the return of `nextC ws mN pos` and
-continues as the given return continuation does from there, the
-parameters' scope freed and the caller's memory kept (`Keeps`). -/
+continues as the given return continuation does from there, given the
+facts of the memory with the return's scopes (`k.scopes`) freed: the
+caller's memory kept (`Keeps`). -/
 def NextSpecV (L : Linked) (E : EnvSpec) (u bl : Nat) : Prop :=
   ∀ (log : List Event) (Q : State → Prop) (ws : List (BitVec 64)) (mN : Nat) (pos : Int) (bs : BlockId) (off : Nat)
     (m : Mem) (stk : List Frame),
