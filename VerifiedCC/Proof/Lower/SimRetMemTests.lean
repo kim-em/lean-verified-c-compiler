@@ -39,6 +39,21 @@ of `InvAt` (whole-invariant tests of an admitted unit: Quake Q5 PR 4b).
   same event and memories equal up to the external definitions.
 * `retMem_lastWindow_retOut`: so `Lc`'s return to the environment and
   C's `retOutMem`, with the same event.
+
+On fixtures of their own (#1607):
+* `frag_lastWindow`, `frag_lc_retOut`, `frag_lastWindow_retOut`: with a
+  fragment of the live, unexposed `ptee` stored at offset 8 of the
+  result object, `Lc` returns to the environment at the last window,
+  and every such return leaves `ptee` exposed in `Lc`'s waiting memory
+  and in that of the C step it is matched with;
+* `lost_lc_refused`, `lost_lc_not_wrong`: with a fragment of the dead
+  `lost`, which no address fits, the moved exposure makes `Lc` refuse
+  silently (a choice of addresses gives the preparation), and no step
+  goes wrong;
+* `past_no_prep`, `past_lc_wrong`, `past_lastWindow`: after the store of
+  `bsPast`, no choice of addresses gives `Lc`'s preparation, so `Lc`
+  goes wrong (`Lc.Step.retOutUB`), and `retMemRet_step` matches that
+  step with C's `retOutMemShareUB`.
 -/
 
 namespace VerifiedCC.Proof.Lower.SimRetMemTests
