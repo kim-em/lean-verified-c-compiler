@@ -2015,7 +2015,9 @@ M2's SSA premise and `keepsSsa` obligation (section 2.3).
   the selection makes no parameter candidate when the entry block has a
   predecessor (lowering gives it none), so the prologue runs once, at
   the activation's start, and the entry's state is the selection's
-  seed (`entrySt`); the flow takes the binding as a write of the slot
+  seed (`entrySt`), nor of a slot no instruction or terminator of the
+  function references (`funcRefs`), so the prologue's load adds no
+  reference to the function's (the pass's contract); the flow takes the binding as a write of the slot
   made before the entry, and every write is kept, as in M3-c. The prologue's load
   is one the source does not make, so it must be effect-free and must
   not fail wherever the source runs, and its value must be what every
@@ -2097,8 +2099,16 @@ M2's SSA premise and `keepsSsa` obligation (section 2.3).
   points 1 to 4 with the simulation. The pass's selection takes `pm`
   from a constant, `parPm`, false until M3-d-3, and the simulation, the
   invariant and the pass's contract are proved without unfolding it,
-  so they hold for both values; only x86-64's checks
-  (`Proof/Opt/PromoteX64.lean`) use its value, which M3-d-3 changes. In
+  so they hold for both values (x86-64's checks,
+  `Proof/Opt/PromoteX64.lean`, among them). M3-d-2 is in two parts:
+  M3-d-2a is the rewrite, the selection's refusals, the invariant and
+  the pass's contract, with the simulation still taking `parPm`'s value
+  from one transitional lemma (`Proof/Opt/PromoteMatch.lean`'s
+  `parPm_eq`), so no prologue is emitted; M3-d-2b is the chain
+  simulation below, which removes that lemma. A kernel check
+  (`tests/lean/ParPmTests.lean`) sends every constant depending on
+  `parPm` to the kernel again with `parPm` an axiom and `parPm_eq` the
+  only fact about it. In
   the simulation, the raw steps of an internal call or a callback into
   a function running the rewrite are the call's step and then the
   callee's prologue, silent steps each with one outcome (the one-step
