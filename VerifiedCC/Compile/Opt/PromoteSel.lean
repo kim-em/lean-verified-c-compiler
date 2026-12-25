@@ -117,7 +117,6 @@ def instrSlots : Instr → List SlotId
   | .ptrTruth _ p => slotsOf p
   | .copy d p _ _ => slotsOf d ++ slotsOf p
   | .vaCopy d p => slotsOf d ++ slotsOf p
-  | .exposeFrags p _ => slotsOf p
   | .call _ f _ args => calleeSlots f ++ argsSlots args
   | .farith _ _ a b => slotsOf a ++ slotsOf b
   | .fconv _ a => slotsOf a
