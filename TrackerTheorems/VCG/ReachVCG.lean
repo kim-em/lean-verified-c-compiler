@@ -33,17 +33,17 @@ open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Sem VerifiedCC.Logic Le
   TrackerTheorems.Run
 
 section
-variable {L : Linked} {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem}
+variable {L : Linked} {heap : Bool} {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem}
 
 /-- A frame's slot is a block pushed after the entry memory. -/
-theorem Fr.slot_ge (hF : Fr L m₀ A S M) {s : Slot} (hs : s ∈ flat S) : m₀.next ≤ s.b := by
+theorem FrB.slot_ge (hF : FrB heap L m₀ A S M) {s : Slot} (hs : s ∈ flat S) : m₀.next ≤ s.b := by
   obtain ⟨c, k, hck, h1, -⟩ := hF.base.live s hs
   have := (hF.base.chain.bounds c k hck).1
   bomega
 
 /-- **A frame's slot is not protected** when every protected block is
 below the entry memory's `next`. -/
-theorem Fr.notK {K : BlockId → Prop} (hF : Fr L m₀ A S M) (hK : ∀ b, K b → b < m₀.next) {x : String} {s : Slot}
+theorem FrB.notK {K : BlockId → Prop} (hF : FrB heap L m₀ A S M) (hK : ∀ b, K b → b < m₀.next) {x : String} {s : Slot}
     (hl : look S x = some s) : ¬ K s.b := fun h => by
   have := hF.slot_ge (lookL_mem hl).1
   have := hK _ h
@@ -51,16 +51,16 @@ theorem Fr.notK {K : BlockId → Prop} (hF : Fr L m₀ A S M) (hK : ∀ b, K b �
 end
 
 section
-variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {log : List Event}
+variable {L : Linked} {heap : Bool} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {log : List Event}
   {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem} {k : Cont} {stk : List Frame}
 
 /-- **`T x = e;`** for an integer slot `x` (`vcg_init`). -/
-theorem reach_vcg_init (hIK : IKeep I K) (hF : Fr L m₀ A S M) {x : String} {s : Slot}
+theorem reach_vcg_init (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {x : String} {s : Slot}
     (hl : look S x = some s) {n : Nat} {sg : Bool} {al : Nat} (hlay : s.lay = .int n sg al) (hd : IntDecl L A x n sg al)
     {e : Ast.Expr} {v : Int} (hv : pureVal ⟨L, A⟩ M e = some v) {v' : Int} (hw : wrapInt sg n v = v')
     (hK : ∀ b, K b → b < m₀.next)
     (hI : I (.stmt (.init x #[.store #[] e]) k A stk M, log))
-    (h : ∀ M', Fr L m₀ A (upd S x (.int v')) M' → I (.stmt .null k A stk M', log) →
+    (h : ∀ M', FrB heap L m₀ A (upd S x (.int v')) M' → I (.stmt .null k A stk M', log) →
       Reach (openLTS L E) I W Q (.stmt .null k A stk M', log)) :
     Reach (openLTS L E) I W Q (.stmt (.init x #[.store #[] e]) k A stk M, log) := by
   have hnk := hF.notK hK hl
@@ -104,25 +104,25 @@ theorem reach_vcg_loopT {α : Type} {s : Stmt} (Inv : α → Act → Mem → Lis
     exact h a A M log hInv hI fun a' A' M' lg' hInv' hlt hI' => ih (μ a') (hn ▸ hlt) a' A' M' hInv' hI' rfl
 
 /-- **`x = e;`** for an integer slot `x` (`vcg_assign`). -/
-theorem reach_vcg_assign (hIK : IKeep I K) (hF : Fr L m₀ A S M) {x : String}
+theorem reach_vcg_assign (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {x : String}
     {s : Slot} (hl : look S x = some s) {n : Nat} {sg : Bool} {al : Nat} (hlay : s.lay = .int n sg al) {t : QualType}
     {l : SrcPos} (hlo : LayOK L A t (.int n sg al)) {rhs : Ast.Expr} {v : Int} (hv : pureVal ⟨L, A⟩ M rhs = some v)
     {v' : Int} (hw : wrapInt sg n v = v') {ty : QualType} {cat : ValueCat} {loc : SrcPos}
     (hK : ∀ b, K b → b < m₀.next)
     (hI : I (.stmt (.expr (.mk (.assign (.mk (.var (.local x)) t .lvalue l) rhs) ty cat loc)) k A stk M, log))
-    (h : ∀ M', Fr L m₀ A (upd S x (.int v')) M' → I (.stmt .null k A stk M', log) →
+    (h : ∀ M', FrB heap L m₀ A (upd S x (.int v')) M' → I (.stmt .null k A stk M', log) →
       Reach (openLTS L E) I W Q (.stmt .null k A stk M', log)) :
     Reach (openLTS L E) I W Q
       (.stmt (.expr (.mk (.assign (.mk (.var (.local x)) t .lvalue l) rhs) ty cat loc)) k A stk M, log) :=
   reach_assignStmt hIK (hF.asg hl hlay hlo hv) (hF.notK hK hl) hI (h _ (hw ▸ hF.store hl hlay v))
 
 /-- **`T x;`** for a slot `x` (`vcg_initNone`). -/
-theorem reach_vcg_initNone (hIK : IKeep I K) (hF : Fr L m₀ A S M) {x : String}
+theorem reach_vcg_initNone (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {x : String}
     {s : Slot} (hl : look S x = some s) {lv : LocalVar} {n : Nat} (hlv : A.localVar x = some lv)
     (hc : holdsComp lv.type.ty = false) (hn : objSize L.target (L.comps A.unit) (L.enums A.unit) lv.type.ty = some n)
     (hK : ∀ b, K b → b < m₀.next)
     (hI : I (.stmt (.init x #[]) k A stk M, log))
-    (h : ∀ M', Fr L m₀ A (upd S x .undef) M' → I (.stmt .null k A stk M', log) →
+    (h : ∀ M', FrB heap L m₀ A (upd S x .undef) M' → I (.stmt .null k A stk M', log) →
       Reach (openLTS L E) I W Q (.stmt .null k A stk M', log)) :
     Reach (openLTS L E) I W Q (.stmt (.init x #[]) k A stk M, log) := by
   have hnk := hF.notK hK hl
@@ -131,11 +131,11 @@ theorem reach_vcg_initNone (hIK : IKeep I K) (hF : Fr L m₀ A S M) {x : String}
     fun M' hr => h _ (hF.reset hl hr)
 
 /-- **A block with objects**, of layouts `ds`: a scope opened (`vcg_block`). -/
-theorem reach_vcg_block (hIK : IKeep I K) (hF : Fr L m₀ A S M) {xs : Array String}
+theorem reach_vcg_block (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {xs : Array String}
     {body : Array Stmt} {ds : List Lay} (hd : DeclsOK L A xs.toList ds) (hnd : xs.toList.Nodup)
     (hnew : ∀ s ∈ flat S, s.x ∉ xs.toList) (hK : ∀ b, K b → b < m₀.next)
     (hI : I (.stmt (.block xs body) k A stk M, log))
-    (h : ∀ M', Fr L m₀ (bindFrom A xs.toList M.next) (⟨M.next, xs.toList.length, newSlots xs.toList ds M.next⟩ :: S) M' →
+    (h : ∀ M', FrB heap L m₀ (bindFrom A xs.toList M.next) (⟨M.next, xs.toList.length, newSlots xs.toList ds M.next⟩ :: S) M' →
       I (.stmt .null (.seq body.toList (.endBlock (List.range' M.next xs.toList.length) k))
         (bindFrom A xs.toList M.next) stk M', log) →
       Reach (openLTS L E) I W Q (.stmt .null (.seq body.toList (.endBlock (List.range' M.next xs.toList.length) k))
@@ -146,9 +146,9 @@ theorem reach_vcg_block (hIK : IKeep I K) (hF : Fr L m₀ A S M) {xs : Array Str
   exact reach_block hIK hal hF.base.ok.fresh (fun b hb => Nat.lt_of_lt_of_le (hK b hb) hle) hI (h M' hF')
 
 /-- **The end of a block**: its scope closed (`vcg_end`). -/
-theorem reach_vcg_end (hIK : IKeep I K) {c n : Nat} {τ : List Slot} (hF : Fr L m₀ A (⟨c, n, τ⟩ :: S) M)
+theorem reach_vcg_end (hIK : IKeep I K) {c n : Nat} {τ : List Slot} (hF : FrB heap L m₀ A (⟨c, n, τ⟩ :: S) M)
     (hI : I (.stmt .null (.endBlock (List.range' c n) k) A stk M, log))
-    (h : ∀ M', Fr L m₀ A S M' → I (.stmt .null k A stk M', log) → Reach (openLTS L E) I W Q (.stmt .null k A stk M', log)) :
+    (h : ∀ M', FrB heap L m₀ A S M' → I (.stmt .null k A stk M', log) → Reach (openLTS L E) I W Q (.stmt .null k A stk M', log)) :
     Reach (openLTS L E) I W Q (.stmt .null (.endBlock (List.range' c n) k) A stk M, log) :=
   reach_nullEnd hIK hI (h _ hF.pop)
 

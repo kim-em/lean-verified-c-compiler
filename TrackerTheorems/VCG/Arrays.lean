@@ -41,15 +41,15 @@ theorem IntsAt.of_blocks {m m' : Mem} {b : BlockId} {off n : Nat} {sg : Bool} {l
   exact ⟨by bomega, ⟨blk, he.trans hb, hr⟩, fun i hi => by rw [cellValAt_eqB he]; exact hc i hi⟩
 
 /-- **The caller's arrays in the call's frame.** -/
-theorem IntsAt.ofFr {L : Linked} {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem}
-    (hF : Fr L m₀ A S M) {b : BlockId} {off n : Nat} {sg : Bool} {len : Nat} {f : Nat → Int}
+theorem IntsAt.ofFr {L : Linked} {heap : Bool} {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem}
+    (hF : FrB heap L m₀ A S M) {b : BlockId} {off n : Nat} {sg : Bool} {len : Nat} {f : Nat → Int}
     (h : IntsAt m₀ b off n sg len f) : IntsAt M b off n sg len f :=
   h.of_blocks hF.base.chain.next_le (hF.base.chain.blocks_lt h.lt)
 
 /-- A fact of the caller's block holding `IntsAt` (its alignment, say),
 kept by the frame. -/
-theorem IntsAt.blockOfFr {L : Linked} {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem}
-    (hF : Fr L m₀ A S M) {b : BlockId} {off n : Nat} {sg : Bool} {len : Nat} {f : Nat → Int}
+theorem IntsAt.blockOfFr {L : Linked} {heap : Bool} {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem}
+    (hF : FrB heap L m₀ A S M) {b : BlockId} {off n : Nat} {sg : Bool} {len : Nat} {f : Nat → Int}
     (h : IntsAt m₀ b off n sg len f) {P : Block → Prop} (hP : ∀ blk, m₀.blocks b = some blk → P blk) :
     ∀ blk, M.blocks b = some blk → P blk := by
   rw [hF.base.chain.blocks_lt h.lt]; exact hP

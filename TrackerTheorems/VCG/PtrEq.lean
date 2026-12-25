@@ -80,12 +80,12 @@ theorem _root_.VerifiedCC.Logic.MemOK.apartB {m : Mem} (h : MemOK m) {b₁ b₂ 
       simp [hne]; omega
 
 section
-variable {L : Linked} {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem}
+variable {L : Linked} {heap : Bool} {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem}
 
-theorem Fr.nonNullB (hF : Fr L m₀ A S M) (b : BlockId) (o : Nat) : VerifiedCC.Logic.nonNullB M b o = true :=
+theorem FrB.nonNullB (hF : FrB heap L m₀ A S M) (b : BlockId) (o : Nat) : VerifiedCC.Logic.nonNullB M b o = true :=
   hF.base.ok.nonNullB b o
 
-theorem Fr.apartB (hF : Fr L m₀ A S M) {b₁ b₂ : BlockId} {o₁ o₂ : Nat} {k₁ k₂ : Block} (hne : b₁ ≠ b₂)
+theorem FrB.apartB (hF : FrB heap L m₀ A S M) {b₁ b₂ : BlockId} {o₁ o₂ : Nat} {k₁ k₂ : Block} (hne : b₁ ≠ b₂)
     (h₁ : M.blocks b₁ = some k₁) (h₂ : M.blocks b₂ = some k₂) (ha₁ : k₁.alive = true) (ha₂ : k₂.alive = true)
     (hs₁ : o₁ < k₁.size) (hs₂ : o₂ < k₂.size) : VerifiedCC.Logic.apartB M b₁ o₁ b₂ o₂ = true :=
   hF.base.ok.apartB hne h₁ h₂ ha₁ ha₂ hs₁ hs₂
@@ -93,13 +93,13 @@ theorem Fr.apartB (hF : Fr L m₀ A S M) {b₁ b₂ : BlockId} {o₁ o₂ : Nat}
 /-- **A slot's block is alive** (and unshared), the frame's slots being in
 blocks its chain pushed and has not freed (`Chain.live`): the `isAlive`
 premise of `pe_same`, `pe_nullR`, … for a pointer into a slot. -/
-theorem Fr.isAlive_slot (hF : Fr L m₀ A S M) {x : String} {s : Slot} (hl : look S x = some s) :
+theorem FrB.isAlive_slot (hF : FrB heap L m₀ A S M) {x : String} {s : Slot} (hl : look S x = some s) :
     M.isAlive s.b := by
   obtain ⟨c, k, hck, h1, h2⟩ := hF.base.live s (lookL_mem hl).1
   exact (hF.base.chain.live hck h1 h2).1
 end
 
-macro_rules | `(tactic| c_side_ext) => `(tactic| exact Fr.nonNullB (by assumption) _ _)
+macro_rules | `(tactic| c_side_ext) => `(tactic| exact FrB.nonNullB (by assumption) _ _)
 
 /-! ### `c_val` lemmas -/
 
@@ -212,66 +212,66 @@ end
 /-! ### The frame rules -/
 
 section
-variable {L : Linked} {E : EnvSpec} {log : List Event} {Q : State → Prop}
+variable {L : Linked} {heap : Bool} {E : EnvSpec} {log : List Event} {Q : State → Prop}
   {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem} {k : Cont} {stk : List Frame}
 
 /-- **`if (c) t else e`** of a condition (`exec_iteC`), the branch run on
 the frame after the condition's observations (`Fr.observed`). -/
-theorem vcg_iteC (hF : Fr L m₀ A S M) {c : Ast.Expr} {t e : Stmt} {x : Int} (hv : condVal ⟨L, A⟩ M c = some x)
-    (ht : ∀ cs M', Fr L (addCons m₀ cs) A S M' → x ≠ 0 → Exec L E log Q (.stmt t k A stk M'))
-    (hf : ∀ cs M', Fr L (addCons m₀ cs) A S M' → x = 0 → Exec L E log Q (.stmt e k A stk M')) :
+theorem vcg_iteC (hF : FrB heap L m₀ A S M) {c : Ast.Expr} {t e : Stmt} {x : Int} (hv : condVal ⟨L, A⟩ M c = some x)
+    (ht : ∀ cs M', FrB heap L (addCons m₀ cs) A S M' → x ≠ 0 → Exec L E log Q (.stmt t k A stk M'))
+    (hf : ∀ cs M', FrB heap L (addCons m₀ cs) A S M' → x = 0 → Exec L E log Q (.stmt e k A stk M')) :
     Exec L E log Q (.stmt (.ite c t e) k A stk M) :=
   exec_iteC hv (fun _ ho hx => let ⟨cs, h⟩ := hF.observed ho; ht cs _ h hx)
     (fun _ ho hx => let ⟨cs, h⟩ := hF.observed ho; hf cs _ h hx)
 
 /-- **A `while` loop's test** of a condition (`exec_whileC`). -/
-theorem vcg_whileC (hF : Fr L m₀ A S M) {c : Ast.Expr} {body : Stmt} {x : Int} (hv : condVal ⟨L, A⟩ M c = some x)
-    (ht : ∀ cs M', Fr L (addCons m₀ cs) A S M' → x ≠ 0 → Exec L E log Q (.stmt body (.loopWhile c body k) A stk M'))
-    (hf : ∀ cs M', Fr L (addCons m₀ cs) A S M' → x = 0 → Exec L E log Q (.stmt .null k A stk M')) :
+theorem vcg_whileC (hF : FrB heap L m₀ A S M) {c : Ast.Expr} {body : Stmt} {x : Int} (hv : condVal ⟨L, A⟩ M c = some x)
+    (ht : ∀ cs M', FrB heap L (addCons m₀ cs) A S M' → x ≠ 0 → Exec L E log Q (.stmt body (.loopWhile c body k) A stk M'))
+    (hf : ∀ cs M', FrB heap L (addCons m₀ cs) A S M' → x = 0 → Exec L E log Q (.stmt .null k A stk M')) :
     Exec L E log Q (.stmt (.while c body) k A stk M) :=
   exec_whileC hv (fun _ ho hx => let ⟨cs, h⟩ := hF.observed ho; ht cs _ h hx)
     (fun _ ho hx => let ⟨cs, h⟩ := hF.observed ho; hf cs _ h hx)
 
 /-- **`return c`** of a condition (`exec_retC`). -/
-theorem vcg_retC (hF : Fr L m₀ A S M) {c : Ast.Expr} {x : Int} (hv : condVal ⟨L, A⟩ M c = some x)
-    (h : ∀ cs M', Fr L (addCons m₀ cs) A S M' → Exec L E log Q (.ret (.int x) k A stk M')) :
+theorem vcg_retC (hF : FrB heap L m₀ A S M) {c : Ast.Expr} {x : Int} (hv : condVal ⟨L, A⟩ M c = some x)
+    (h : ∀ cs M', FrB heap L (addCons m₀ cs) A S M' → Exec L E log Q (.ret (.int x) k A stk M')) :
     Exec L E log Q (.stmt (.ret (some c)) k A stk M) :=
   exec_retC hv (fun _ ho => let ⟨cs, h'⟩ := hF.observed ho; h cs _ h')
 
 end
 
 section
-variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {log : List Event}
+variable {L : Linked} {heap : Bool} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {log : List Event}
   {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem} {k : Cont} {stk : List Frame}
 
 /-- **`if (c) t else e`** of a condition (`reach_iteC`), on the frame after
 the condition's observations. -/
-theorem reach_vcg_iteC (hIK : IKeep I K) (hF : Fr L m₀ A S M) {c : Ast.Expr} {t e : Stmt} {x : Int}
+theorem reach_vcg_iteC (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {c : Ast.Expr} {t e : Stmt} {x : Int}
     (hv : condVal ⟨L, A⟩ M c = some x) (hK : ∀ b, K b → b < m₀.next) (hI : I (.stmt (.ite c t e) k A stk M, log))
-    (ht : ∀ cs M', Fr L (addCons m₀ cs) A S M' → (∀ b, K b → b < (addCons m₀ cs).next) → x ≠ 0 →
+    (ht : ∀ cs M', FrB heap L (addCons m₀ cs) A S M' → (∀ b, K b → b < (addCons m₀ cs).next) → x ≠ 0 →
       I (.stmt t k A stk M', log) → Reach (openLTS L E) I W Q (.stmt t k A stk M', log))
-    (hf : ∀ cs M', Fr L (addCons m₀ cs) A S M' → (∀ b, K b → b < (addCons m₀ cs).next) → x = 0 →
+    (hf : ∀ cs M', FrB heap L (addCons m₀ cs) A S M' → (∀ b, K b → b < (addCons m₀ cs).next) → x = 0 →
       I (.stmt e k A stk M', log) → Reach (openLTS L E) I W Q (.stmt e k A stk M', log)) :
     Reach (openLTS L E) I W Q (.stmt (.ite c t e) k A stk M, log) :=
   reach_iteC hIK hv hI (fun _ ho hx hI' => let ⟨cs, h⟩ := hF.observed ho; ht cs _ h (by simpa using hK) hx hI')
     (fun _ ho hx hI' => let ⟨cs, h⟩ := hF.observed ho; hf cs _ h (by simpa using hK) hx hI')
 
 /-- **A `while` loop's test** of a condition (`reach_whileC`). -/
-theorem reach_vcg_whileC (hIK : IKeep I K) (hF : Fr L m₀ A S M) {c : Ast.Expr} {body : Stmt} {x : Int}
+theorem reach_vcg_whileC (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {c : Ast.Expr} {body : Stmt} {x : Int}
     (hv : condVal ⟨L, A⟩ M c = some x) (hK : ∀ b, K b → b < m₀.next) (hI : I (.stmt (.while c body) k A stk M, log))
-    (ht : ∀ cs M', Fr L (addCons m₀ cs) A S M' → (∀ b, K b → b < (addCons m₀ cs).next) → x ≠ 0 →
+    (ht : ∀ cs M', FrB heap L (addCons m₀ cs) A S M' → (∀ b, K b → b < (addCons m₀ cs).next) → x ≠ 0 →
       I (.stmt body (.loopWhile c body k) A stk M', log) →
       Reach (openLTS L E) I W Q (.stmt body (.loopWhile c body k) A stk M', log))
-    (hf : ∀ cs M', Fr L (addCons m₀ cs) A S M' → (∀ b, K b → b < (addCons m₀ cs).next) → x = 0 →
+    (hf : ∀ cs M', FrB heap L (addCons m₀ cs) A S M' → (∀ b, K b → b < (addCons m₀ cs).next) → x = 0 →
       I (.stmt .null k A stk M', log) → Reach (openLTS L E) I W Q (.stmt .null k A stk M', log)) :
     Reach (openLTS L E) I W Q (.stmt (.while c body) k A stk M, log) :=
   reach_whileC hIK hv hI (fun _ ho hx hI' => let ⟨cs, h⟩ := hF.observed ho; ht cs _ h (by simpa using hK) hx hI')
     (fun _ ho hx hI' => let ⟨cs, h⟩ := hF.observed ho; hf cs _ h (by simpa using hK) hx hI')
 
 /-- **`return c`** of a condition (`reach_retC`). -/
-theorem reach_vcg_retC (hIK : IKeep I K) (hF : Fr L m₀ A S M) {c : Ast.Expr} {x : Int}
+theorem reach_vcg_retC (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {c : Ast.Expr} {x : Int}
     (hv : condVal ⟨L, A⟩ M c = some x) (hK : ∀ b, K b → b < m₀.next) (hI : I (.stmt (.ret (some c)) k A stk M, log))
-    (h : ∀ cs M', Fr L (addCons m₀ cs) A S M' → (∀ b, K b → b < (addCons m₀ cs).next) →
+    (h : ∀ cs M', FrB heap L (addCons m₀ cs) A S M' → (∀ b, K b → b < (addCons m₀ cs).next) →
       I (.ret (.int x) k A stk M', log) → Reach (openLTS L E) I W Q (.ret (.int x) k A stk M', log)) :
     Reach (openLTS L E) I W Q (.stmt (.ret (some c)) k A stk M, log) :=
   reach_retC hIK hv hI (fun _ ho hI' => let ⟨cs, h'⟩ := hF.observed ho; h cs _ h' (by simpa using hK) hI')
