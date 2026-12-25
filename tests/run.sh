@@ -6553,24 +6553,22 @@ else fail "intake: knr-two: $(head -3 "$out/s1.err")"; fi
 # the default argument promotions change (passed as an int or a double),
 # volatile or not, is a parameter passed with another type
 # (slice.function), and a double one is admitted (below).
-knr_param() {  # NAME SOURCE WANT-PASSED(yes|no) [DECLARED-TYPE, for no]
+knr_param() {  # NAME SOURCE
   printf '%b' "$2" > "$out/knr-param.c"
   "$cc" -fsyntax-only "$out/knr-param.c" 2>"$out/s1.err"; local rc=$?
   if [ "$rc" -eq 0 ]; then fail "intake: $1 must be refused"
   elif [ "$rc" -ne 1 ]; then fail "intake: $1: exit $rc, not a refusal: $(head -3 "$out/s1.err")"
-  elif { has -F -- "is passed with another type [slice.function]" < "$out/s1.err" && [ "$3" = yes ]; } \
-       || { ! has -F -- "is passed with another type" < "$out/s1.err" && [ "$3" = no ] \
-            && has -E -- "knr-param\.c:1:[0-9]+: error: .*'$4'.*\[slice\.type\]$" < "$out/s1.err"; }; then
-    pass "intake: $1 is refused$( [ "$3" = yes ] && echo ' as passed with another type' || echo ' for its type alone')"
+  elif has -F -- "is passed with another type [slice.function]" < "$out/s1.err"; then
+    pass "intake: $1 is refused as passed with another type"
   else fail "intake: $1: $(head -3 "$out/s1.err")"; fi
 }
 # A K&R volatile int parameter is in the slice since #1679
 # (accept/volatile-param-knr.c); a volatile short one, which the
 # promotions change, is refused as passed with another type, as a short
 # one is.
-knr_param "a K&R volatile short parameter (promoted to int)" 'static int f(x) volatile short x; { return x; }\nint main(void) { return 0; }\n' yes
-knr_param "a K&R short parameter (promoted to int, C17 6.3.1.1p2)" 'static int f(x) short x; { return x; }\nint main(void) { return f(3) != 3; }\n' yes
-knr_param "a K&R float parameter" 'static int f(x) float x; { return 0; }\nint main(void) { return 0; }\n' yes
+knr_param "a K&R volatile short parameter (promoted to int)" 'static int f(x) volatile short x; { return x; }\nint main(void) { return 0; }\n'
+knr_param "a K&R short parameter (promoted to int, C17 6.3.1.1p2)" 'static int f(x) short x; { return x; }\nint main(void) { return f(3) != 3; }\n'
+knr_param "a K&R float parameter" 'static int f(x) float x; { return 0; }\nint main(void) { return 0; }\n'
 # A K&R double parameter is passed as itself (C17 6.5.2.2p6: double is
 # its own promoted type), so the call is defined and runs; the argument
 # 2.5 is not an integer, so an integer-register or truncating pass fails.
@@ -6663,8 +6661,8 @@ for t in "volatile-local-ptr|7:29|slice.volatile|'p' in 'f' has type 'volatile p
          "volatile-local-bool-init|6:34|slice.volatile|an initialiser of an automatic object of type 'volatile _Bool' (with a volatile part) is outside the slice|1" \
          "volatile-local-zero-init|6:28|slice.volatile|a zero or string initialisation of a subobject of an automatic object of type 'array of volatile int' (with a volatile part) is outside the slice|2" \
          "volatile-local-noinit|5:28|slice.volatile|'x' in 'f' is an automatic object with a volatile part and no initialiser, outside the slice|1" \
-         "volatile-param-knr|9:14|slice.function|a parameter of the function 'f' is passed with another type|1" \
-         "volatile-param-knr|10:14|slice.function|a parameter of the function 'g' is passed with another type|1"; do
+         "volatile-param-knr|11:14|slice.function|a parameter of the function 'f' is passed with another type|1" \
+         "volatile-param-knr|12:14|slice.function|a parameter of the function 'g' is passed with another type|1"; do
   n=${t%%|*}; r=${t#*|}; lc=${r%%|*}; r=${r#*|}; id=${r%%|*}; r=${r#*|}; msg=${r%|*}; k=${r##*|}
   f="$root/tests/intake/reject/$n.c"; e="$out/reject-$n.c.err"
   if [ -f "$e" ] && [ "$(cat "$e.st" 2>/dev/null)" = 1 ] \
@@ -6672,6 +6670,13 @@ for t in "volatile-local-ptr|7:29|slice.volatile|'p' in 'f' has type 'volatile p
     pass "intake: $n.c is refused at $lc ($k): $msg ($id)"
   else fail "intake: $n.c: expected $k at $lc: $msg [$id]; got: $(head -3 "$e" 2>/dev/null)"; fi
 done
+# volatile-param-knr.c has exactly its two refusals, both slice.function
+# (no signature or volatile-object refusal besides).
+e="$out/reject-volatile-param-knr.c.err"
+if [ -f "$e" ] && [ "$(grep -c -E -- '\[slice\.[a-z-]+\]$' "$e")" = 2 ] \
+   && [ "$(grep -c -F -- '[slice.function]' "$e")" = 2 ]; then
+  pass "intake: volatile-param-knr.c has exactly its two slice.function refusals"
+else fail "intake: volatile-param-knr.c: expected exactly two slice.function refusals; got: $(head -5 "$e" 2>/dev/null)"; fi
 # memcpy-volatile-dst.c's one refusal is its operand's (Slice.checkMemcpyPtr),
 # at the call (line 12): the volatile array itself is in the slice. Its
 # one located error, by the fixture's own path (`after`, a literal

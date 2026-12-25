@@ -25,7 +25,9 @@ double half(x)
 }
 
 /* Volatile parameters of a type the default argument promotions leave
-   unchanged, each stored at entry by a volatile write (6.9.1p10). */
+   unchanged: C converts each argument on entry (6.9.1p10), and the store
+   is a volatile access under the volatile-access profile (6.7.3p8,
+   docs/PROFILE.md). */
 long vdiff(a, b)
   volatile long a;
   volatile unsigned b;

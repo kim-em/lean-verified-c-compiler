@@ -72,7 +72,7 @@ The first flip refuses at `vol := true` volatile read-modify-writes (compound as
 
 ## Known limits
 - Volatile read-modify-writes: refused at `vol := true` until iii-3 and the second flip (a logged completeness limit).
-- Volatile parameters and automatic objects: admitted since the third flip (F4, prototyped parameters) and #1679 (K&R parameters). Still refused (logged completeness limits, docs/COMPLETENESS.md): one outside `Slice.autoVolTy` (`const volatile`, `_Bool`, pointers, floating types, aggregates), an automatic one with no initialiser, the zero and string steps of an initialiser, and a K&R parameter of a type the default argument promotions change.
+- Volatile parameters and automatic objects: admitted since the third flip (F4, prototyped parameters) and #1679 (K&R parameters). Still refused (logged completeness limits, docs/COMPLETENESS.md): one outside `Slice.autoVolTy` (`const volatile`, `_Bool`, pointers, floating types, structures and unions, and arrays other than fixed positive-length arrays of those integers with `volatile` on the elements), an automatic one with no initialiser, the zero and string steps of an initialiser, and a K&R parameter of a type the default argument promotions change.
 - Bit-fields, `va_list` and compound literals: `Typed` refuses them at every flag, so they are refused when volatile too. Extending the access coverage to them is #1225.
 - `extern volatile T a[];` (an array of unknown size): refused until its size can be taken from the linked definition (#1207).
 - Thread-local volatile objects: #1213.

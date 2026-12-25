@@ -4489,8 +4489,9 @@ def checkFunction (es : Array EnumInfo) (f : FunctionDecl) (floats : Bool := fal
       (if notBoolTy es p.var.type then ok else
         reject "slice.type" p.var.loc s!"a _Bool parameter of {what} is outside the slice") ++
       -- The received type (`Param.incoming`) and the declared type. Their
-      -- underlying types (`CType.erase`, typedef names and qualifiers
-      -- apart) differ only in a K&R definition, for a parameter the
+      -- underlying types (`CType.erase` of `.ty`: top-level qualifiers and
+      -- typedef spellings apart, nested qualifiers kept) differ only in a
+      -- K&R definition, for a parameter the
       -- default argument promotions change (`char`, `short`, `float`),
       -- which is refused at either flag (a completeness limit), a volatile
       -- one included. Their qualifiers differ in a K&R definition's
@@ -4499,13 +4500,16 @@ def checkFunction (es : Array EnumInfo) (f : FunctionDecl) (floats : Bool := fal
       -- `int`): there the declared type is compared without its volatile
       -- qualifiers (`QualType.unVol`), so one of a type the promotions
       -- leave unchanged is admitted as a prototyped one, which is received
-      -- at its declared type: C converts the argument on entry and stores
-      -- it by a volatile write (6.9.1p10, `C.volEntry`).
+      -- at its declared type: C converts the argument on entry (6.9.1p10),
+      -- and the semantics stores it by a volatile write (`C.volEntry`,
+      -- the volatile-access profile, 6.7.3p8). A K&R body of a function
+      -- with a prototype, refused above, is compared exactly. When the
+      -- underlying types agree, a refusal is of the received annotation.
       (let sameTy := decide (p.incoming.ty.erase = p.var.type.ty.erase)
        let why : String × String := if sameTy then
-           ("slice.type", s!"a parameter of {what} has type '{QualType.show es p.var.type}', outside the slice")
+           ("slice.type", s!"a parameter of {what} is received with type '{QualType.show es p.incoming}', which does not match its declared type '{QualType.show es p.var.type}', outside the slice")
          else ("slice.function", s!"a parameter of {what} is passed with another type")
-       let dt := if b.knr then QualType.unVol p.var.type else p.var.type
+       let dt := if b.knr && !f.type.prototyped then QualType.unVol p.var.type else p.var.type
        match floats with
         | false => if QualType.slice? es p.incoming == QualType.slice? es dt && sameTy then ok else
           reject why.1 p.var.loc why.2

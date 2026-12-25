@@ -2076,7 +2076,8 @@ does not apply); C's `ArgsOK` asks the definition for no parameter
 (6.5.2.2p6), the call is lowered at `T (void)`, and so is the
 definition (`Proof.Lower.call_sig_noArg`). The environment
 calls in at the parameters' passed types (`Param.incoming.ty`;
-`C.Step.callIn`, `InArgs`), which in the slice have the declared ones'
+`C.Step.callIn`, and `C.Step.callInVol` for a definition with a volatile
+parameter, both decoding by `InArgs`), which in the slice have the declared ones'
 underlying types; since #1679 a K&R definition's volatile
 parameter is received unqualified while its object keeps the declared
 `volatile`. `tests/fixtures/knr-proto` calls a K&R

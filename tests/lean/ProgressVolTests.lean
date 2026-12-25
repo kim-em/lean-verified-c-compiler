@@ -109,6 +109,21 @@ theorem ku_incomingOK : Proof.Progress.IncomingOK ku := by
 example : Slice.QualType.slice? #[] volParam.incoming ≠ Slice.QualType.slice? #[] volParam.var.type := by
   decide +kernel
 
+/-- The negative controls: the normalisation is for K&R definitions of
+functions without a prototype only. A prototyped definition with the
+hand-built unqualified received type (`volUnit`) is not `IncomingOK`,
+and neither is the K&R body under a function type with a prototype
+(`kpu`, which the slice refuses outright). -/
+theorem volParam_not_incomingOK : ¬ Proof.Progress.IncomingOK volUnit := fun h => by
+  have := (h volFn (by simp [volUnit]) volBody rfl volParam (by simp [volBody])).1
+  revert this; decide +kernel
+
+def kpu : Ast.Program := { volUnit with functions := #[{ volFn with body := some kb }] }
+
+theorem kpu_not_incomingOK : ¬ Proof.Progress.IncomingOK kpu := fun h => by
+  have := (h { volFn with body := some kb } (by simp [kpu]) kb rfl volParam (by simp [kb, volBody])).1
+  revert this; decide +kernel
+
 theorem ku_memResOK : Proof.Progress.MemResOK Target.x86_64_linux ku := fun d hd b hb hr => by
   have hd' : d = kf := by simpa [ku] using hd
   subst hd'

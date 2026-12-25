@@ -506,7 +506,7 @@ theorem defIncomingFlAt {fl vo : Bool} {ps : List Program} {R : Nat → List Str
     (hb : d.body = some body) :
     ∀ p ∈ body.params.toList,
       Slice.QualType.slice? P.enums p.incoming =
-        Slice.QualType.slice? P.enums (if body.knr then Slice.QualType.unVol p.var.type else p.var.type) ∧
+        Slice.QualType.slice? P.enums (if body.knr && !d.type.prototyped then Slice.QualType.unVol p.var.type else p.var.type) ∧
       (fl = true → Slice.QualType.flt? p.incoming = Slice.QualType.flt? p.var.type) := by
   obtain ⟨u, hu, rfl⟩ := List.getElem_of_mem hP
   obtain ⟨U, hU⟩ := lowerAt_unit hl (List.getElem?_eq_getElem hu)

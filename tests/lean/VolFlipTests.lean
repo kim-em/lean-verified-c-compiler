@@ -713,6 +713,13 @@ def withIncomingNoKnr (src : String) (inc : QualType) (fl : Bool) : List String 
       { d with body := d.body.map fun b => { b with
         knr := false, params := b.params.map ({ · with incoming := inc }) } } }).toList.map (·.id)
 
+/-- The messages of the slice refusals of `withIncoming`'s program. -/
+def msgsWithIncoming (src : String) (inc : QualType) (fl : Bool) : List String :=
+  match parse src with
+  | .error e => [e]
+  | .ok p => (Slice.checkAt fl { p with functions := p.functions.map fun d =>
+      { d with body := d.body.map fun b => { b with params := b.params.map ({ · with incoming := inc }) } } }).toList.map (·.message)
+
 /-- **#1679 is only for K&R definitions** (frozen-AST controls,
 at both flags): `Slice.checkFunction` compares the received type with the
 declared one without its volatile qualifiers only in a K&R definition
@@ -736,6 +743,16 @@ theorem knr_vol_ast_controls : True := by
       -- at its declared type, received as itself or as an aligned `int`.
       expectEq (fl, withIncomingNoKnr "void f(p) volatile int p; { }" vi fl) (fl, ["slice.type"])
       expectEq (fl, withIncomingNoKnr "void f(p) volatile int p; { }" ia fl) (fl, ["slice.type"])
+      -- A refusal of the received annotation names it, not the declared
+      -- type.
+      for inc in [vi, ia] do
+        expectEq (fl, msgsWithIncoming "void f(p) volatile int p; { }" inc fl)
+          (fl, [s!"a parameter of the function 'f' is received with type '{Slice.QualType.show #[] inc}', which does not match its declared type 'volatile int', outside the slice"])
+      -- A K&R body of a function with a prototype is refused, and its
+      -- received type is compared exactly, as at F4, the prototype before
+      -- or after the definition.
+      expectEq (fl, (verdict "static void f(int); static void f(x) volatile int x; { }" fl).1) (fl, ["slice.function", "slice.type"])
+      expectEq (fl, (verdict "static void f(x) volatile int x; { } static void f(int);" fl).1) (fl, ["slice.function", "slice.type"])
   trivial
 
 /-- N2, and R2 at an array level (not shapes the frontend makes, which

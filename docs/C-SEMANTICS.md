@@ -8578,13 +8578,15 @@ non-volatile lvalue), so no access is silent (`vol_read_not_silent`,
   admits*, [automatic objects and parameters](#volatile-locals)). Since
   #1679 it also admits a K&R definition's volatile parameter of
   those types that the default argument promotions leave unchanged
-  (6.3.1.1p2, 6.5.2.2p6: all but the character and `short` types; `int
-  f(b) volatile int b;`), the promoted ones staying refused. The frontend
-  represents its received type (`Param.incoming`) as the corresponding
-  unqualified integer type (`int` here); a function type with a
-  prototype is compatible with the definition's when each parameter's
-  type is compatible with the promoted declared one, top-level
-  qualifiers ignored (6.7.6.3p15); the argument is converted to the
+  (6.3.1.1p2, 6.5.2.2p6: of the slice's volatile integer objects, all
+  but the character and `short` types; `int f(b) volatile int b;`), the
+  promoted ones staying refused. The frontend represents its received
+  type (`Param.incoming`) as the corresponding unqualified integer type
+  (`int` here). A function type with a prototype is compatible with the
+  definition's (6.7.6.3p15) when the return types are compatible, the
+  prototype has no ellipsis and as many parameters as the definition,
+  and each parameter's type, top-level qualifiers ignored, is compatible
+  with the promoted declared one; the argument is converted to the
   parameter's type on entry (6.9.1p10), and the parameter is bound and
   initialised as a prototyped one is (`volEntry`, `Step.initVol`). <a id="c17-59"></a>*More defined than C17 (6.5.2.2p4, 6.9.1p10): forbids* emitting the volatile parameter writes in another order than the parameter list's, an order the trace observes.
 * **Undefined behaviour.** A volatile access with no step is undefined
@@ -9074,8 +9076,9 @@ domain):
   volatile-int-param.c and retmem-volatile-param.c, and
   tests/lean/VolLocalTests.lean's instance of Theorem 2'). Its
   completeness limits, each refused (`slice.volatile`, but
-  `slice.function` for the promoted K&R ones, a `volatile float` one
-  getting `slice.volatile` too;
+  `slice.function` for the promotion mismatch of the promoted K&R ones,
+  to which independent checks can add `slice.volatile`: R1 for a
+  `volatile float`, R2 for a `const volatile short`;
   `vol_locals_refused`, `vol_local_leaf_refused`, tests/intake/reject/volatile-local-*.c):
   * one not of those shapes (`_Bool`, a pointer, a structure or union,
     a floating type; `Slice.checkObjTyV`), and a store into one;

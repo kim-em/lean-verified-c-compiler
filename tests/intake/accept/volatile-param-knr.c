@@ -3,14 +3,18 @@
    promotions leave unchanged (C17 6.3.1.1p2, 6.5.2.2p6: received as the
    unqualified int, long, unsigned int, unsigned long, long long and
    unsigned long long), each converted on entry and stored by a volatile
-   write, as a prototyped one is (6.9.1p10). They are value and
-   conversion probes: each wide argument is above UINT32_MAX, so its
-   value is kept only if all 64 bits are passed, and d's unsigned
-   argument is above INT_MAX, so it must convert to long as unsigned;
-   d's result differs from that of every combination of those errors.
+   write, as a prototyped one is: C converts the argument on entry
+   (6.9.1p10), and the store is a volatile access under the
+   implementation's volatile-access profile (6.7.3p8, docs/PROFILE.md).
+   They are value and conversion probes: each wide argument is above
+   UINT32_MAX, so narrowing it to 32 bits changes the result, d's
+   unsigned argument is above INT_MAX, so it must convert to long as
+   unsigned, and u weights its arguments 1, 2 and 3, so swapping two of
+   them changes its result; d's result differs from that of every
+   combination of those errors.
    The promoted volatile char and short parameters stay refused
    (reject/volatile-param-knr.c). It prints 6, 9, 3, 6000000000,
-   18000000000 and 1 and exits 0. */
+   38000000000 and 1 and exits 0. */
 #include <stdio.h>
 static int f(b) volatile int b; { return b + 1; }
 
@@ -25,7 +29,7 @@ static long d(a, b) volatile long a; volatile unsigned b; { return a - (long)b; 
 
 static unsigned long long u(a, b, c) volatile unsigned long a; volatile long long b;
   volatile unsigned long long c; {
-  return a + (unsigned long long)b + c;
+  return a + 2 * (unsigned long long)b + 3 * c;
 }
 
 static int big(x) volatile unsigned x; { return x > 2147483647u; }
@@ -48,5 +52,5 @@ int main(void) {
   print_u((unsigned long long)e); putchar('\n');
   print_u(w); putchar('\n');
   print_u((unsigned long long)z); putchar('\n');
-  return r != 6 || s != 9 || t != 3 || e != 6000000000L || w != 18000000000ULL || z != 1;
+  return r != 6 || s != 9 || t != 3 || e != 6000000000L || w != 38000000000ULL || z != 1;
 }
