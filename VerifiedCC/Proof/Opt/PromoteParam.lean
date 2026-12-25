@@ -88,15 +88,25 @@ theorem param_loadV {m m' : Mem} {w : Bits} {s : Bool} {v v' : Val} {bs : List A
 
 /-- **A parameter candidate's binding is of an integer type**
 (`parOk`): the first entry of the parameters' list naming its slot binds
-it at the candidate's access type, an integer type, and no `alloc` or
-`free` names it. -/
-theorem parOk_int {f : Func} {c : Cand} (h : parOk f (allocFreeSet f) c = true) :
-    f.params.lookup c.slot = some c.ty ∧ (∃ w s, c.ty = Sty.int w s) ∧ c.slot ∉ allocFreeSlots f := by
+it at the candidate's access type, an integer type, no `alloc` or
+`free` names it, and no edge targets the entry block. -/
+theorem parOk_int {f : Func} {c : Cand} (h : parOk f (allocFreeSet f) (entryFree f) c = true) :
+    f.params.lookup c.slot = some c.ty ∧ (∃ w s, c.ty = Sty.int w s) ∧ c.slot ∉ allocFreeSlots f ∧
+      entryFree f = true := by
   simp only [parOk, allocFreeSet, Bool.and_eq_true, beq_iff_eq, Bool.not_eq_true',
     Std.HashSet.contains_ofList] at h
-  obtain ⟨⟨h1, h2⟩, h3⟩ := h
-  refine ⟨h1, ?_, by simpa using h3⟩
+  obtain ⟨⟨⟨h1, h2⟩, h3⟩, h4⟩ := h
+  refine ⟨h1, ?_, by simpa using h3, h4⟩
   revert h2
   cases c.ty <;> simp
+
+/-- **No edge targets an entry block that `entryFree` accepts.** -/
+theorem entryFree_spec {f : Func} (h : entryFree f = true) :
+    ∀ lb ∈ f.blocks, ∀ e ∈ lb.2.term.edges, e.target ≠ f.entry := by
+  intro lb hlb e he hT
+  simp only [entryFree, Bool.not_eq_true', List.any_eq_false] at h
+  have := h lb hlb
+  simp only [List.any_eq_true, beq_iff_eq, not_exists, not_and] at this
+  exact this e he hT
 
 end VerifiedCC.Proof.Opt

@@ -116,13 +116,13 @@ end
 
 /-! ### The rewrite's shape -/
 
-/-- The rewrite as a map of each block (`mapBlocks`). -/
-def rwBlk (C : Std.HashMap SlotId Cand) (D : Claims) (N : Nat) (σ : Sel) (l : IR.Label) (b : Block) : Block :=
-  { b with body := rwBodyP C D N (σ.st l) b.body }
+/-- The rewrite as a map of each block (`mapBlocks`): the prologue
+(`prologueAt`, at the entry only) and the rewritten body. -/
+def rwBlk (f : Func) (σ : Sel) (l : IR.Label) (b : Block) : Block :=
+  { b with body := prologueAt f σ.cands l ++ rwBodyP (candTab σ.cands) σ.claims (Compile.Ssa.modulus f) (σ.st l) b.body }
 
 theorem rwFuncWith_eq (f : Func) (σ : Sel) :
-    rwFuncWith f σ = { mapBlocks (rwBlk (candTab σ.cands) σ.claims (Compile.Ssa.modulus f) σ) f with
-      pos := rwPosWith f σ } := rfl
+    rwFuncWith f σ = { mapBlocks (rwBlk f σ) f with pos := rwPosWith f σ } := rfl
 
 @[simp] theorem rwFuncWith_name (f : Func) (σ : Sel) : (rwFuncWith f σ).name = f.name := rfl
 @[simp] theorem rwFuncWith_entry (f : Func) (σ : Sel) : (rwFuncWith f σ).entry = f.entry := rfl
@@ -136,14 +136,14 @@ theorem rwFuncWith_eq (f : Func) (σ : Sel) :
 
 theorem block_rwFuncWith (f : Func) (σ : Sel) (l : IR.Label) :
     (rwFuncWith f σ).block l =
-      (f.block l).map (rwBlk (candTab σ.cands) σ.claims (Compile.Ssa.modulus f) σ l) := by
+      (f.block l).map (rwBlk f σ l) := by
   rw [rwFuncWith_eq]; exact block_mapBlocks _ f l
 
 theorem labels_rwFuncWith (f : Func) (σ : Sel) : (rwFuncWith f σ).blocks.map (·.1) = f.blocks.map (·.1) := by
   simp [rwFuncWith, Function.comp_def]
 
 theorem mem_rwFuncWith_blocks {f : Func} {σ : Sel} {l : IR.Label} {b' : Block} (h : (l, b') ∈ (rwFuncWith f σ).blocks) :
-    ∃ b, (l, b) ∈ f.blocks ∧ b' = rwBlk (candTab σ.cands) σ.claims (Compile.Ssa.modulus f) σ l b := by
+    ∃ b, (l, b) ∈ f.blocks ∧ b' = rwBlk f σ l b := by
   simp only [rwFuncWith, List.mem_map, Prod.mk.injEq] at h
   obtain ⟨⟨l₀, b₀⟩, hm, rfl, rfl⟩ := h
   exact ⟨b₀, hm, rfl⟩
@@ -183,6 +183,26 @@ theorem mem_rwBodyP {C : Std.HashMap SlotId Cand} {D : Claims} {N : Nat} :
       · exact .inl (List.mem_cons_of_mem _ h)
       · exact .inr h
 
+/-- An instruction of the prologue is an `op`, a load. -/
+theorem mem_prologueAt {f : Func} {cs : List Cand} {l : IR.Label} {j : Inst} (h : j ∈ prologueAt f cs l) :
+    ∃ o, j = .op o := by
+  unfold prologueAt at h
+  split at h
+  · simp only [prologue, List.mem_filterMap] at h
+    obtain ⟨c, -, hc⟩ := h
+    split at hc
+    · cases hc; exact ⟨_, rfl⟩
+    · cases hc
+  · simp at h
+
+/-- An instruction of a rewritten block is an input instruction or an `op`. -/
+theorem mem_rwBlk {f : Func} {σ : Sel} {l : IR.Label} {b : Block} {j : Inst} (h : j ∈ (rwBlk f σ l b).body) :
+    j ∈ b.body ∨ ∃ o, j = .op o := by
+  simp only [rwBlk, List.mem_append] at h
+  rcases h with h | h
+  · exact .inr (mem_prologueAt h)
+  · exact mem_rwBodyP h
+
 /-! ### SSA construction's premises on the output -/
 
 theorem edgeOk_rwFuncWith {f : Func} {σ : Sel} {e : Edge} : EdgeOk (rwFuncWith f σ) e ↔ EdgeOk f e := by
@@ -193,7 +213,7 @@ theorem edgeOk_rwFuncWith {f : Func} {σ : Sel} {e : Edge} : EdgeOk (rwFuncWith 
     obtain ⟨blk, hb', rfl⟩ := Option.map_eq_some_iff.mp hb
     exact ⟨blk, hb', hp⟩
   · rintro ⟨blk, hb, hp⟩
-    exact ⟨rwBlk (candTab σ.cands) σ.claims (Compile.Ssa.modulus f) σ e.target blk, by rw [hb]; rfl, hp⟩
+    exact ⟨rwBlk f σ e.target blk, by rw [hb]; rfl, hp⟩
 
 /-- **The rewrite keeps `Cfg.FuncOk`**, a premise of SSA construction on
 its output (`Opt.correct_sel`, `Opt.ssaInt_ssaSel`). -/
@@ -201,7 +221,7 @@ theorem funcOk_rwFuncWith {f : Func} (σ : Sel) (h : FuncOk f) : FuncOk (rwFuncW
   labels := by rw [labels_rwFuncWith]; exact h.labels
   entry := by
     obtain ⟨blk, hb, hp⟩ := h.entry
-    exact ⟨rwBlk (candTab σ.cands) σ.claims (Compile.Ssa.modulus f) σ f.entry blk,
+    exact ⟨rwBlk f σ f.entry blk,
       by rw [rwFuncWith_entry, block_rwFuncWith, hb]; rfl, hp⟩
   edges := by
     intro l blk' hm e he
@@ -213,19 +233,19 @@ theorem funcOk_rwFuncWith {f : Func} (σ : Sel) (h : FuncOk f) : FuncOk (rwFuncW
   slots := by
     intro l blk' hm i hi s hs
     obtain ⟨blk, hm', rfl⟩ := mem_rwFuncWith_blocks hm
-    rcases mem_rwBodyP hi with hi | ⟨o, rfl⟩
+    rcases mem_rwBlk hi with hi | ⟨o, rfl⟩
     · exact h.slots l blk hm' i hi s hs
     · simp [Inst.slots] at hs
   allocs := by
     intro l blk' hm i hi s hs
     obtain ⟨blk, hm', rfl⟩ := mem_rwFuncWith_blocks hm
-    rcases mem_rwBodyP hi with hi | ⟨o, rfl⟩
+    rcases mem_rwBlk hi with hi | ⟨o, rfl⟩
     · exact h.allocs l blk hm' i hi s hs
     · simp [Inst.allocSlots] at hs
   dynAllocs := by
     intro l blk' hm i hi s hs
     obtain ⟨blk, hm', rfl⟩ := mem_rwFuncWith_blocks hm
-    rcases mem_rwBodyP hi with hi | ⟨o, rfl⟩
+    rcases mem_rwBlk hi with hi | ⟨o, rfl⟩
     · exact h.dynAllocs l blk hm' i hi s hs
     · simp [Inst.dynSlots] at hs
   firsts := by

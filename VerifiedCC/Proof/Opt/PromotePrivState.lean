@@ -65,7 +65,7 @@ open VerifiedCC.Bridge (frameAct memOf)
 def candSlots (f : Func) : List SlotId := (selection f).cands.map (·.slot)
 
 theorem selection_cands {f : Func} {c : Cand} (hc : c ∈ (selection f).cands) :
-    selOk f (selection f) = true := by
+    selOk f (selection f) Compile.Opt.parPm = true := by
   unfold selection at hc ⊢
   simp only at hc ⊢
   split at hc
@@ -73,18 +73,14 @@ theorem selection_cands {f : Func} {c : Cand} (hc : c ∈ (selection f).cands) :
   · simp at hc
 
 theorem candSlots_tab {f : Func} {s : SlotId} (hs : s ∈ candSlots f) :
-    selOk f (selection f) = true ∧ ∃ c, (candTab (selection f).cands)[s]? = some c := by
+    selOk f (selection f) Compile.Opt.parPm = true ∧ ∃ c, (candTab (selection f).cands)[s]? = some c := by
   obtain ⟨c, hc, rfl⟩ := List.mem_map.mp hs
   have h := selection_cands hc
   exact ⟨h, c, Proof.Opt.cand_mem h hc⟩
 
-theorem candSlots_notParam {f : Func} {s : SlotId} (hs : s ∈ candSlots f) : s ∉ f.params.map (·.1) := by
-  obtain ⟨h, c, hc⟩ := candSlots_tab hs
-  exact (Proof.Opt.cand_spec h hc).2.2.2.1
-
 theorem candSlots_notDyn {f : Func} {s : SlotId} (hs : s ∈ candSlots f) : s ∉ f.dynIds := by
   obtain ⟨h, c, hc⟩ := candSlots_tab hs
-  exact (Proof.Opt.cand_spec h hc).2.2.1
+  exact (Proof.Opt.cand_specP h hc).2.2.1
 
 theorem escSlots_sub {i : Instr} {s : SlotId} (h : s ∈ escSlots i) : s ∈ instrSlots i := by
   unfold escSlots at h
@@ -310,6 +306,39 @@ theorem bindParams_slots {f : Cfg.Func} {u : Nat} {σ : SlotId → Option BlockI
       · exact .inr ⟨List.mem_cons_self, Nat.le_refl _, hn'⟩
       · exact .inl h
     · exact .inr ⟨List.mem_cons_of_mem _ h0, Nat.le_trans (Nat.le_succ _) (Nat.le_trans h₂ h1), h2⟩
+
+/-- **A binding maps at most one slot to each fresh block**: a block at
+or above `m.next` that no slot mapped to before is the image of at most
+one slot after. -/
+theorem bindParams_inj {f : Cfg.Func} {u : Nat} {σ : SlotId → Option BlockId} {m : Mem} {ps : List (SlotId × Sty)}
+    {vs : List Val} {σ' : SlotId → Option BlockId} {m' : Mem} {bs : List BlockId}
+    (h : Cfg.BindParams f u σ m ps vs σ' m' bs) :
+    ∀ bb, (∀ s, σ s ≠ some bb) → m.next ≤ bb → ∀ s₁ s₂, σ' s₁ = some bb → σ' s₂ = some bb → s₁ = s₂ := by
+  induction h with
+  | nil => exact fun _ hσ _ s₁ _ h₁ _ => absurd h₁ (hσ s₁)
+  | @cons σ m s t ps v vs d m₂ σ' m' bs _ _ hI hB ih =>
+    have h₂ := (Bridge.LiveOwner.OwnK.initialise hI).next
+    simp only [alloc_next] at h₂
+    intro bb hσ hb s₁ s₂ h₁ h₂'
+    by_cases e : bb = m.next
+    · subst e
+      have k : ∀ s', σ' s' = some m.next → s' = s := by
+        intro s' h
+        rcases (bindParams_slots hB).2 s' _ h with h | ⟨-, h1, -⟩
+        · rcases setSlot_some h with ⟨h, -⟩ | ⟨-, h⟩
+          · exact h
+          · exact absurd h (hσ s')
+        · exact absurd (Nat.le_trans h₂ h1) (Nat.not_succ_le_self _)
+      rw [k _ h₁, k _ h₂']
+    · have hσ' : ∀ s', setSlot σ s (m.alloc d.size d.align (f.tables.declTy u d.type) (.object true) .unit false).2 s' ≠
+          some bb := by
+        intro s' h
+        rcases setSlot_some h with ⟨-, rfl⟩ | ⟨-, h⟩
+        · exact e rfl
+        · exact hσ s' h
+      rcases (bindParams_slots hB).2 s₁ bb h₁ with h | ⟨-, h1, -⟩
+      · exact absurd h (hσ' s₁)
+      · exact ih bb hσ' h1 s₁ s₂ h₁ h₂'
 
 theorem vaEntry_next {T : LeanCFrontend.Target} {u : Nat} {va : Option (Nat × Nat × Nat)}
     {tys : List LeanCFrontend.Ast.CType} {vs : List Val} {m : Mem} {bs : List BlockId} {vf : Option VaFrame}
@@ -640,15 +669,31 @@ theorem setDst_slots (a : Cfg.Act) (dst : Option ATemp) (v : Val) : (a.setDst ds
 theorem setDst_unit (a : Cfg.Act) (dst : Option ATemp) (v : Val) : (a.setDst dst v).unit = a.unit := by
   cases dst <;> rfl
 
+theorem length_recordEv' : ∀ (stk : List Cfg.Frame) (ev : Event), (recordEv stk ev).length = stk.length
+  | [], _ => rfl
+  | .internal .. :: stk, ev => by simp [Cfg.recordEv, length_recordEv' stk ev]
+  | .pending .. :: _, _ => rfl
+
+/-- **A step enters a function**: an internal call or a callback, the
+callee running after it, the caller (if any) its first frame. -/
+def Enters (s s' : Cfg.State) : Prop :=
+  ∃ body term a stk m, s' = .run body term a stk m ∧
+    ((∃ dst g sig args body₀ term₀ a₀ stk₀ m₀, s = .run (.op (.call dst g sig args) :: body₀) term₀ a₀ stk₀ m₀ ∧
+        stk = .internal dst body₀ term₀ a₀ :: stk₀) ∨
+      (∃ stk₀ m₀ ev, s = .wait stk₀ m₀ ∧ stk = recordEv stk₀ ev))
+
 /-- Each slot instance after a step is one before it, of an activation
 of the same function, or fresh; a fresh candidate's instance is one an
-`alloc` makes. -/
+`alloc` makes, or a parameter's that the step entering its function
+binds. -/
 theorem slots_step {log : List Event} {s s' : Cfg.State} {l : Option Event} (hs : Cfg.Step instrSem gs E log s l s')
     {a' : Cfg.Act} (ha' : a' ∈ actsOf s') {sl : SlotId} {bb : BlockId} (hsl : a'.slots sl = some bb) :
     (∃ a ∈ actsOf s, a.fn = a'.fn ∧ a.slots sl = some bb ∧ a.unit = a'.unit) ∨
-      ((memOf s).next ≤ bb ∧ (sl ∈ candSlots a'.fn → ∃ ss body term a stk m, s = .run (.alloc ss :: body) term a stk m)) := by
+      ((memOf s).next ≤ bb ∧ (sl ∈ candSlots a'.fn →
+        (∃ ss body term a stk m, s = .run (.alloc ss :: body) term a stk m) ∨ Enters s s')) := by
   have same : SameActs s s' → (∃ a ∈ actsOf s, a.fn = a'.fn ∧ a.slots sl = some bb ∧ a.unit = a'.unit) ∨
-      ((memOf s).next ≤ bb ∧ (sl ∈ candSlots a'.fn → ∃ ss body term a stk m, s = .run (.alloc ss :: body) term a stk m)) :=
+      ((memOf s).next ≤ bb ∧ (sl ∈ candSlots a'.fn →
+        (∃ ss body term a stk m, s = .run (.alloc ss :: body) term a stk m) ∨ Enters s s')) :=
     fun h => by
       obtain ⟨a, ha, h1, h2, h3⟩ := h a' ha'
       exact Or.inl ⟨a, ha, h1, h2 ▸ hsl, h3⟩
@@ -661,9 +706,9 @@ theorem slots_step {log : List Event} {s s' : Cfg.State} {l : Option Event} (hs 
     | internal _ _ _ _ _ _ _ _ _ hbp _ _ =>
       simp only [actsOf, List.mem_cons] at ha'
       rcases ha' with rfl | ha'
-      · rcases (bindParams_slots hbp).2 sl bb hsl with h | ⟨h0, h1, -⟩
+      · rcases (bindParams_slots hbp).2 sl bb hsl with h | ⟨-, h1, -⟩
         · cases h
-        · exact .inr ⟨h1, fun hc' => absurd h0 (candSlots_notParam hc')⟩
+        · exact .inr ⟨h1, fun _ => .inr ⟨_, _, _, _, _, rfl, .inl ⟨_, _, _, _, _, _, _, _, _, rfl, rfl⟩⟩⟩
       · exact .inl ⟨a', by simpa [actsOf, frameAct] using ha', rfl, hsl, rfl⟩
     | external => exact same (sameActs_sub fun _ h => h)
     | placeRefused => cases ha'
@@ -672,7 +717,7 @@ theorem slots_step {log : List Event} {s s' : Cfg.State} {l : Option Event} (hs 
     rcases ha' with rfl | ha'
     · rcases (allocSlots_slots hal).2.1 sl bb hsl with h | ⟨h1, -⟩
       · exact .inl ⟨_, List.mem_cons_self, rfl, h, rfl⟩
-      · exact .inr ⟨h1, fun _ => ⟨_, _, _, _, _, _, rfl⟩⟩
+      · exact .inr ⟨h1, fun _ => .inl ⟨_, _, _, _, _, _, rfl⟩⟩
     · exact .inl ⟨a', List.mem_cons_of_mem _ ha', rfl, hsl, rfl⟩
   | free => exact same (sameActs_run rfl rfl rfl rfl rfl fun _ h => h)
   | @dynAlloc s₀ n dims body term a stk m sz d ds t _ hd _ _ _ =>
@@ -698,10 +743,10 @@ theorem slots_step {log : List Event} {s s' : Cfg.State} {l : Option Event} (hs 
   | callIn _ _ hops hoa hbp _ _ =>
     simp only [actsOf, List.mem_cons] at ha'
     rcases ha' with rfl | ha'
-    · rcases (bindParams_slots hbp).2 sl bb hsl with h | ⟨h0, h1, -⟩
+    · rcases (bindParams_slots hbp).2 sl bb hsl with h | ⟨-, h1, -⟩
       · cases h
       · refine .inr ⟨Nat.le_trans ((Bridge.LiveOwner.OwnK.envOps hops).trans
-          (Bridge.LiveOwner.OwnK.ofAbiList hoa)).next h1, fun hc' => absurd h0 (candSlots_notParam hc')⟩
+          (Bridge.LiveOwner.OwnK.ofAbiList hoa)).next h1, fun _ => .inr ⟨_, _, _, _, _, rfl, .inr ⟨_, _, _, rfl, rfl⟩⟩⟩
     · exact .inl ⟨a', acts_recordEv _ _ _ ha', rfl, hsl, rfl⟩
   | envIdle => exact same (sameActs_sub fun _ h => h)
   | envStep => exact same (sameActs_sub fun _ h => by simpa [actsOf, frameAct] using h)
@@ -740,6 +785,91 @@ theorem priv_alloc {log : List Event} {ss : List SlotId} {body : List Inst} {ter
       exact ((hF fr hfr).slots sl hsl).elim
   | allocUB => obtain ⟨_, h, _⟩ := hO; cases h
 
+/-- **A parameter's new instance is private**: a step entering a
+function binds it to a block not yet allocated, of which `Priv noSlot`
+held, initialised with an argument that cannot refer to it; the
+binding maps no other slot to it (`bindParams_inj`). -/
+theorem priv_bind (hS : SymBelow gs n₀) {b : BlockId} (hb0 : n₀ ≤ b) {log : List Event} {s s' : Cfg.State}
+    {l : Option Event} (hs : Cfg.Step instrSem gs E log s l s') (hc : Prune.Inv s) (hE : Enters s s')
+    (hb : (memOf s).next ≤ b) (h : Priv noSlot b s) (hO : Owned b s') : Priv candSlot b s' := by
+  obtain ⟨body, term, a', stk, m', rfl, hE⟩ := hE
+  obtain ⟨a'', ha'', sl, hsl, hcand⟩ := hO
+  rcases hE with ⟨dst, g, sig, args, body₀, term₀, a₀, stk₀, m₀, rfl, hstk⟩ | ⟨stk₀, m₀, ev, rfl, hstk⟩
+  · obtain ⟨hm, hA, hF⟩ := priv_run.mp h
+    have hargs : ∀ s ∈ argsSlots args, s ∉ candSlots a₀.fn := fun s hs hc' =>
+      code_op hc hc' (by rw [escSlots_none rfl]; simp [instrSlots, hs])
+    have hoth : ∀ x ∈ actsOf (.run body term a' stk m'), x ≠ a' →
+        ∀ s, x.slots s ≠ some b := by
+      intro x hx hne s' hs'
+      subst hstk
+      simp only [actsOf, List.map_cons, List.mem_cons] at hx
+      rcases hx with rfl | rfl | hx
+      · exact hne rfl
+      · exact (hA.slots s' hs').elim
+      · obtain ⟨fr, hfr, rfl⟩ := List.mem_map.mp hx
+        exact ((hF fr hfr).slots s' hs').elim
+    cases hs with
+    | call hcs =>
+      cases hcs with
+      | @internal p vs bb blk u sym fn σ m₁ bs eb va bva m₂ _ hev _ _ _ _ _ _ _ hbp hva _ =>
+        have hvs := act_evalList noSlot_cand hS hb0 hA hargs hev
+        obtain ⟨hn₁, hσ⟩ := bindParams_slots hbp
+        obtain ⟨hn₂, hvf⟩ := vaEntry_next hva
+        have hm₁ := bindParams_ok hbp hm fun v hv => hvs v (slotArgs_mem (namedArgs_mem hv))
+        have hm₂ := vaEntry_ok hva hm₁ fun v hv => hvs v (slotArgs_mem (List.mem_of_mem_drop hv))
+        have hown : a'' = { Act.start u fn σ bva vs with va } :=
+          Classical.byContradiction fun hne => hoth a'' ha'' hne sl hsl
+        subst hown
+        have hlt : b < m₁.next := by
+          rcases hσ sl b hsl with h' | ⟨-, -, h2⟩
+          · cases h'
+          · exact h2
+        refine priv_run.mpr ⟨hm₂, ⟨start_unref _ hvs, fun x hx => ?_, fun s hs => ?_⟩, ?_⟩
+        · obtain ⟨h1, -, h3, -⟩ := hvf x hx
+          exact ⟨fun e => Nat.lt_irrefl _ (Nat.lt_of_lt_of_le hlt (e ▸ h1)),
+            fun e => Nat.lt_irrefl _ (Nat.lt_of_lt_of_le hlt (e ▸ h3))⟩
+        · show s ∈ candSlots fn
+          rw [bindParams_inj hbp b (fun _ h => by cases h) hb s sl hs hsl]; exact hcand
+        · intro fr hfr
+          rcases List.mem_cons.mp hfr with rfl | hfr
+          · exact hA.mono fun _ _ h => h.elim
+          · exact (hF fr hfr).mono fun _ _ h => h.elim
+    | op hcl => exact absurd hcl (by simp [VerifiedCC.IR.Cfg.isCall])
+    | vol hv => simp [Cfg.isVol] at hv
+    | atomVol hv => simp [Instr.isAtomic] at hv
+  · obtain ⟨hm, hF⟩ := priv_wait.mp h
+    have hoth : ∀ x ∈ actsOf (.run body term a' stk m'), x ≠ a' → ∀ s, x.slots s ≠ some b := by
+      intro x hx hne s' hs'
+      subst hstk
+      simp only [actsOf, List.mem_cons] at hx
+      rcases hx with rfl | hx
+      · exact hne rfl
+      · rw [frameAct_recordEv] at hx
+        obtain ⟨fr, hfr, rfl⟩ := List.mem_map.mp hx
+        exact ((hF fr hfr).slots s' hs').elim
+    cases hs with
+    | @callIn _ _ f args ops lo w u fn m₁ m₂ vs σ m₃ bs eb _ _ hops hoa hbp _ _ =>
+      have hn₁ := (Bridge.LiveOwner.OwnK.ofAbiList hoa).next
+      have hn₀ := (Bridge.LiveOwner.OwnK.envOps hops).next
+      obtain ⟨-, hσ⟩ := bindParams_slots hbp
+      have hown : a'' = Act.start u fn σ bs vs :=
+        Classical.byContradiction fun hne => hoth a'' ha'' hne sl hsl
+      subst hown
+      have hb₂ : m₂.next ≤ b := by
+        rcases hσ sl b hsl with h' | ⟨-, h1, -⟩
+        · cases h'
+        · exact h1
+      have h1 := envOps_ok hops hm (.inr (Nat.le_trans hn₁ hb₂))
+      obtain ⟨h2, hvs⟩ := ofAbiList_ok hoa h1
+      have h3 := bindParams_ok hbp h2 fun v hv => hvs v (slotArgs_mem hv)
+      refine priv_run.mpr ⟨h3, ⟨start_unref _ hvs, (fun x hx => by cases hx), fun s hs => ?_⟩,
+        hstk ▸ frames_recordEv _ fun fr hfr => (hF fr hfr).mono fun _ _ h => h.elim⟩
+      show s ∈ candSlots fn
+      rw [bindParams_inj hbp b (fun _ h => by cases h) hb₂ s sl hs hsl]; exact hcand
+    | extRet =>
+      have := congrArg List.length hstk
+      simp [length_recordEv'] at this
+
 /-- **Every step keeps the invariant.** -/
 theorem inv_step (hS : SymBelow gs n₀) {log : List Event} {s s' : Cfg.State} {l : Option Event}
     (hs : Cfg.Step instrSem gs E log s l s') (hc : Prune.Inv s) (h : Inv n₀ s) : Inv n₀ s' := by
@@ -756,8 +886,9 @@ theorem inv_step (hS : SymBelow gs n₀) {log : List Event} {s s' : Cfg.State} {
       by_cases hlt : b < (memOf s).next
       · exact priv_step candSlot_cand hS hb hs hc (.inl hlt) (h.owned b hb hO')
       · exact (owned_noSlot hO' (h.fresh b hb (Nat.le_of_not_lt hlt))).elim
-    · obtain ⟨ss, body, term, a, stk, m, rfl⟩ := hal hcand
-      exact priv_alloc hs hle (h.fresh b hb hle) ⟨a', ha', sl, hsl, hcand⟩
+    · rcases hal hcand with ⟨ss, body, term, a, stk, m, rfl⟩ | hE
+      · exact priv_alloc hs hle (h.fresh b hb hle) ⟨a', ha', sl, hsl, hcand⟩
+      · exact priv_bind hS hb hs hc hE hle (h.fresh b hb hle) ⟨a', ha', sl, hsl, hcand⟩
   · rcases slots_step hs ha' hsl with ⟨a, ha, -, hsl', -⟩ | ⟨hle, -⟩
     · exact h.slots a ha sl bb hsl'
     · exact Nat.le_trans hn₀ hle

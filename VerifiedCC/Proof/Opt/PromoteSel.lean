@@ -203,7 +203,7 @@ theorem idxOk_get : ∀ {n : Nat} {cs : List Cand}, idxOk n cs = true → ∀ (j
 theorem selOk_cands {f : Func} {σ : Sel} {pm : Bool} (h : selOk f σ pm = true) :
     idxOk 0 σ.cands = true ∧
       ∀ c ∈ σ.cands, candOk pm f (declTab f) (Std.HashSet.ofList f.dynIds) (Std.HashSet.ofList (f.params.map (·.1)))
-        (allocFreeSet f) c = true := by
+        (allocFreeSet f) (entryFree f) c = true := by
   unfold selOk at h
   simp only [Bool.and_eq_true, List.all_eq_true] at h
   exact ⟨h.1.1.1.1.1, h.1.1.1.1.2⟩
@@ -220,7 +220,7 @@ admitted and `parOk`. -/
 theorem cand_specP {f : Func} {σ : Sel} {pm : Bool} (h : selOk f σ pm = true) {s : SlotId} {c : Cand}
     (hc : (candTab σ.cands)[s]? = some c) :
     c.slot = s ∧ f.slotDecl s = some c.decl ∧ s ∉ f.dynIds ∧
-      (c.par = false → s ∉ f.params.map (·.1)) ∧ (c.par = true → pm = true ∧ parOk f (allocFreeSet f) c = true) ∧
+      (c.par = false → s ∉ f.params.map (·.1)) ∧ (c.par = true → pm = true ∧ parOk f (allocFreeSet f) (entryFree f) c = true) ∧
       promotableType c.decl.type = true ∧ accessTy c.decl c.ty = true := by
   obtain ⟨hm, rfl⟩ := candTab_get hc
   have := (selOk_cands h).2 c hm

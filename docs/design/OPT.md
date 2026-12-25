@@ -2107,7 +2107,8 @@ M2's SSA premise and `keepsSsa` obligation (section 2.3).
   values; the invariant's privacy, instance and ownership facts gain
   the binding's case (a fresh block, initialised with a value that
   cannot refer to it). M3-d-3 keeps x86-64's checks, sets `parPm`, and
-  is measured.
+  is measured; the pass's test of a change (fewer ordinary loads)
+  counts the prologue's, so M3-d-3 also revisits it.
 * **M4**: operand stability for substitution; no slot address or
   floating temporary substituted.
 * **M5**: the executable-edge closure and per-edge values; witnesses
