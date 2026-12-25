@@ -6,6 +6,7 @@ import VerifiedCC.Proof.Prune.Basic
 import VerifiedCC.Proof.Ssa.Preserve
 import VerifiedCC.Proof.Lower.LinChecks
 import VerifiedCC.Proof.Opt.Fold
+import VerifiedCC.Compile.X64
 
 /-!
 # The pipeline's statement

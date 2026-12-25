@@ -1153,6 +1153,18 @@ run = true
 witness = "pic"
 
 [[program]]
+name = "fnaddr"
+title = "Absolute values through a pointer to the C library's labs (-fPIC)"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["fnaddr.c"]
+defs = ["-fPIC"]
+link = true
+run = true
+witness = "got"
+
+[[program]]
 name = "isqrt"
 title = "Integer square roots by Newton's method"
 kind = "classic"

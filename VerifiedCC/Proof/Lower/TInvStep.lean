@@ -336,7 +336,7 @@ theorem typed_storeOK {P : Program} {a : C.Act} {ty : QualType} {path : Array Su
       simp only [srcL] at hsub
       rw [hsub] at hst
       simp only [Bool.and_eq_true] at hst
-      exact hst.1.1.2
+      exact hst.1.1.1.2
   · cases fl <;> simp only [Typed.initStep] at hst
     all_goals
       rw [hT', hP'] at hst
@@ -489,7 +489,7 @@ theorem TInvAt.cstep₀ (hT : ∀ P ∈ ps, Typed.checkAt fl P false vo = true) 
       simp only [srcL] at hsub
       rw [hsub] at this
       simp only [Bool.and_eq_true] at this
-      exact this.1.1.2
+      exact this.1.1.1.2
   | @initStoreBF b ty path e rest k a stk m off bf hbf =>
     -- No store step of the slice is to a bit-field (`Typed.initStep`).
     obtain ⟨⟨P, hP, h₁, h⟩, hf⟩ := hs
@@ -521,8 +521,12 @@ theorem TInvAt.cstep₀ (hT : ∀ P ∈ ps, Typed.checkAt fl P false vo = true) 
       rw [hT', hP'] at this
       rw [comps_of_unit hP, enums_of_unit hP] at hsub
       simp only [srcL] at hsub
-      rw [hsub] at this; simp only [hv] at this
-      simp at this
+      rw [hsub] at this
+      rcases hv with hv | hv
+      · simp [hv] at this
+      · rw [comps_of_unit hP] at hv
+        try simp only [srcL] at hv
+        simp [hv] at this
   | initString =>
     exact ⟨hs.1.mono fun _ _ ⟨_, h⟩ => ⟨typed_null, fun st hst => h.1 st (List.mem_cons_of_mem _ hst), h.2⟩, hs.2⟩
   -- The order of an initialiser list's values (issue #688).
@@ -578,8 +582,12 @@ theorem TInvAt.cstep₀ (hT : ∀ P ∈ ps, Typed.checkAt fl P false vo = true) 
       rw [hT', hP'] at this
       rw [comps_of_unit hP, enums_of_unit hP] at hsub
       simp only [srcL] at hsub
-      rw [hsub] at this; simp only [hv] at this
-      simp at this
+      rw [hsub] at this
+      rcases hv with hv | hv
+      · simp [hv] at this
+      · rw [comps_of_unit hP] at hv
+        try simp only [srcL] at hv
+        simp [hv] at this
   | initSlotsNil => exact ⟨hs.1.mono fun _ _ ⟨_, h⟩ => ⟨typed_null, h.2⟩, hs.2⟩
   | iteS =>
     exact ⟨hs.1.mono fun _ _ ⟨h₁, h⟩ => have h' := stmt_ite h₁; ⟨.src (.inl h'.1), ⟨h'.2.1, h'.2.2⟩, h⟩, hs.2⟩

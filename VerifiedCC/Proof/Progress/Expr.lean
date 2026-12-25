@@ -53,6 +53,18 @@ theorem heldOK_kidsOf {n : ExprNode} {es : List Ast.Expr} (hk : kidsOf n = some 
   left
   cases n <;> simp [compoundLhs] at hl <;> simp [kidsOf] at hk <;> subst hk <;> simp
 
+/-- A node's operands as `vmKids` gives them: `+=` on a pointer to a
+variable length array has two. -/
+theorem heldOK_vmKids {n : ExprNode} {es : List Ast.Expr} (hk : vmKids n = some es) : HeldOK n (es.map .src) := by
+  intro hl
+  left
+  cases n <;> simp [compoundLhs] at hl <;> simp [vmKids] at hk <;> subst hk <;> simp
+
+/-- No node of `vmKids` is an atomic operation. -/
+theorem atomOK_not_vmKids {T : Target} {es : Array EnumInfo} {n : ExprNode} {ks} (hk : vmKids n = some ks)
+    (h : AtomOK T es n) : False := by
+  cases n <;> simp_all [vmKids, AtomOK]
+
 /-- `HeldOK` when one operand steps: an operand that is not evaluated,
 whose `earlyOk` the step keeps. -/
 theorem HeldOK.set {n : ExprNode} {kids : List RExpr} {i : Nat} {k k' : RExpr} (h : HeldOK n kids)
@@ -173,14 +185,15 @@ theorem red_earlyOk {L : Linked} {a : Act} {X : Ctx} {r r' : RExpr} {m m' : Mem}
     cases hg with
     | src he => cases he with
       | node _ => exact earlyOk_unfold hk hr
+      | vm hk' => rw [kidsOf_of_vmKids hk'] at hk; cases hk
       | _ => simp [kidsOf] at hk
-  | litStart | litStartAgg => cases hg with | src he => cases he with | node hk => simp [kidsOf] at hk
+  | litStart | litStartAgg => cases hg with | src he => cases he with | node hk => simp [kidsOf] at hk | vm hk => simp [vmKids] at hk
   | litPick | litZero | litHold | litStore | litZeroAgg | litString | litPickBF | litZeroBF | litStoreBF | litBFIndet =>
     cases hg with | op hn => simp [NodeOK, NodeInSlice, AggOK, VolOK, AtomOK] at hn
   | allocaUnfold hb =>
     cases hb
     cases hg with
-    | src he => cases he with | node hk' => simp [kidsOf, builtinKids, bitWidthOk] at hk'
+    | src he => cases he with | node hk' => simp [kidsOf, builtinKids, bitWidthOk] at hk' | vm hk' => simp [vmKids] at hk'
   | pendLift _ hi =>
     cases hg with
     | op hn _ _ _ _ _ hvm =>
@@ -309,16 +322,24 @@ theorem red_GR {r r' : RExpr} {m m' : Mem} (h : Red ⟨L, a⟩ r m r' m') (hr : 
         · obtain ⟨e, he, rfl⟩ := List.mem_map.1 hk
           exact .src (hes e he)
         · subst h; simp [kidsOf, builtinKids] at hk; subst hk; rfl
+      | vm hk' => rw [kidsOf_of_vmKids hk'] at hk; cases hk
   | vmUnfold hk =>
     cases hr with
     | src he =>
       cases he with
       | node hk' => rw [kidsOf_of_vmKids hk] at hk'; cases hk'
+      | vm hk' hn hes hseq hvm =>
+        rw [hk] at hk'; cases hk'
+        refine .op hn hseq (fun k hk' => ?_) (fun _ _ h => by subst h; simp [vmKids] at hk)
+          (fun hv => by rcases volOK_cases hv with ⟨_, _, _, _, rfl⟩ | ⟨_, _, rfl⟩ <;> simp [vmKids] at hk)
+          (fun hv => (atomOK_not_vmKids hk hv).elim) hvm (heldOK_vmKids hk)
+        obtain ⟨e, he, rfl⟩ := List.mem_map.1 hk'
+        exact .src (hes e he)
       | _ => simp [vmKids] at hk
   | allocaUnfold hb =>
     cases hb
     cases hr with
-    | src he => cases he with | node hk' => simp [kidsOf, builtinKids, bitWidthOk] at hk'
+    | src he => cases he with | node hk' => simp [kidsOf, builtinKids, bitWidthOk] at hk' | vm hk' => simp [vmKids] at hk'
   | @vmStride n _ sz _ _ _ _ _ hk =>
     cases hr with
     | op hn hseq hks htr _ _ hvm =>
@@ -414,7 +435,7 @@ theorem red_GR {r r' : RExpr} {m m' : Mem} (h : Red ⟨L, a⟩ r m r' m') (hr : 
   | intConst | sizeofType | alignofType | floatConst | load | arrayDecay | funDecay | conv | unary | fneg | logNot | arith | farith
   | cmpInt | cmpFlt | ptrEq | ptrRel | ptrAdd | ptrDiff | logR | valR | addrOf | assign | compound | ptrCompound | incDec
   | ptrIncDec | builtin | overflow | memcpy | memcpyZero | fcompound | fincDec => exact .val
-  | litStart | litStartAgg => cases hr with | src he => cases he with | node hk => simp [kidsOf] at hk
+  | litStart | litStartAgg => cases hr with | src he => cases he with | node hk => simp [kidsOf] at hk | vm hk => simp [vmKids] at hk
   | litPick | litZero | litDone | litHold | litStore => cases hr with | op hn => simp [NodeOK, NodeInSlice, AggOK, VolOK, AtomOK] at hn
   | litEval => cases hr with | seqd hn => exact absurd rfl (hn _ _)
   | litZeroAgg | litString => cases hr with | op hn => simp [NodeOK, NodeInSlice, AggOK, VolOK, AtomOK] at hn
@@ -582,10 +603,10 @@ theorem red_pres {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') : P
   | vmPtrIncDec _ _ hl _ hs => exact (loadV_pres hl).trans ((commitAdd_pres _ _ _).trans (store_pres hs))
   | vlaBoundL _ _ _ _ _ _ hi => exact initialise_pres hi
   | litStartAgg _ _ _ _ _ _ hblk => exact pres_update hblk ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl
-  | litZero _ _ _ _ _ _ hblk => exact pres_update hblk ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl
-  | litZeroAgg _ _ _ _ _ _ hblk => exact pres_update hblk ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl
+  | litZero _ _ _ _ _ _ _ hblk => exact pres_update hblk ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl
+  | litZeroAgg _ _ _ _ _ _ _ hblk => exact pres_update hblk ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl
   | litString _ _ _ _ _ _ _ _ _ hblk => exact pres_update hblk ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl
-  | litStore _ _ _ _ _ _ hst => exact initialise_pres hst
+  | litStore _ _ _ _ _ _ _ hst => exact initialise_pres hst
   | litStoreBF _ _ _ _ _ _ hw => exact bfWrite_pres hw
   | litBFIndet _ _ _ _ _ _ _ hw => exact bfWrite_pres hw
   | litZeroBF _ _ _ _ _ hw => exact bfWrite_pres hw
@@ -1253,6 +1274,7 @@ theorem ge_red {m : Mem} {e : Ast.Expr} (h : GE L a e) : ∃ r'' m', Red ⟨L, a
   | sizeofType => exact ⟨_, _, .sizeofType⟩
   | alignofType => exact ⟨_, _, .alignofType⟩
   | node hk => exact ⟨_, _, .unfold hk⟩
+  | vm hk => exact ⟨_, _, .vmUnfold hk⟩
 
 /-- **Decomposition**: a full expression that is not a value has a
 position (`Plug`) with a redex that can step, is of the slice, or is a
