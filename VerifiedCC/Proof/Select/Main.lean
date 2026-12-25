@@ -63,7 +63,7 @@ Proved:
   temporaries (`SEq`, `Proof/Select/Live.lean`; so the entry zeroes only
   the live temporaries' registers). `R`: the same memory, with the stack mapped; the
   same stack and frames, nested; each activation's function-temporary
-  registers holding the flat temporaries (`RegsOn`); positions related
+  registers (`selTemps`) holding the flat temporaries (`RegsOn`); positions related
   tile by tile, the index the `Mx` instructions left in the block; any
   `Mx` state related to the flat `wrong` and `envWrong` (which `Mx`'s
   permissive environment allocation needs). The pieces: instructions

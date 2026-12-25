@@ -11,8 +11,8 @@ Between `Mx.lts (selUnits O gs) FL (.windows FL)` and `Cfg.flatLTS gs FL`
 (docs/design/COMPILER-ARCH.md, *Instruction selection*):
 
 * activations (`ARel`): the same unit, frame base and frame layout, the
-  selected function, the registers of the function's temporaries holding
-  the flat temporaries (`RegsOn`), and where the frame lies (below the top
+  selected function, the registers of the function's temporaries but the
+  write-only ones (`selTemps`) holding the flat temporaries (`RegsOn`), and where the frame lies (below the top
   of the stack, above its lowest address);
 * per activation, a rule list `opt` and a compare-and-branch mode `cb`
   witnessing its function's selection (`ARel gs opt cb FL`,
@@ -107,7 +107,7 @@ def StkInv : List Mx.Frame → Prop
 
 /-- Related activations. -/
 structure ARel (fa : Cfg.FAct) (a : Act) : Prop where
-  on : ActOn (funcTemps fa.fn) fa a
+  on : ActOn (selTemps fa.fn) fa a
   fn : a.fn = selFunc opt cb fa.fn
   mem : (fa.unit, fa.fn) ∈ funcsOf gs
   fl : FL.frame (Cfg.symOfRef fa.unit fa.fn.name) = some fa.fl
@@ -355,5 +355,59 @@ theorem mem_funcTemps {f : Cfg.Func} {l : IR.Label} {blk : Cfg.Block} (h : (l, b
     (hp : p ∈ blockTemps blk) : p ∈ funcTemps f := by
   simp only [funcTemps, List.mem_eraseDups, List.mem_flatMap]
   exact ⟨(l, blk), h, hp⟩
+
+/-- A temporary the function mentions and that is not write-only
+(`wonlyB`) is one whose register selection keeps (`selTemps`). -/
+theorem mem_selTemps {f : Cfg.Func} {l : IR.Label} {blk : Cfg.Block} (h : (l, blk) ∈ f.blocks) {p : Nat × Sty}
+    (hp : p ∈ blockTemps blk) (hn : wonlyB f p = false) : p ∈ selTemps f := by
+  simp only [selTemps, List.mem_filter, hn, Bool.not_false, and_true]
+  exact mem_funcTemps h hp
+
+theorem mem_funcTemps_of_selTemps {f : Cfg.Func} {p : Nat × Sty} (h : p ∈ selTemps f) : p ∈ funcTemps f :=
+  (List.mem_filter.mp h).1
+
+/-- A block's parameter is not write-only. -/
+theorem wonlyB_param {f : Cfg.Func} {l : IR.Label} {blk : Cfg.Block} (h : (l, blk) ∈ f.blocks)
+    {p : Nat × Sty} (hp : p ∈ blk.params.map fun q => (q.2.idx, q.1)) : wonlyB f p = false := by
+  rw [Bool.eq_false_iff]; intro hw
+  have := List.all_eq_true.mp hw (l, blk) h
+  simp only [Bool.and_eq_true, Bool.not_eq_true'] at this
+  simp [hp] at this
+
+/-- A temporary a terminator mentions is not write-only. -/
+theorem wonlyB_term {f : Cfg.Func} {l : IR.Label} {blk : Cfg.Block} (h : (l, blk) ∈ f.blocks)
+    {p : Nat × Sty} (hp : p ∈ termTemps blk.term) : wonlyB f p = false := by
+  rw [Bool.eq_false_iff]; intro hw
+  have := List.all_eq_true.mp hw (l, blk) h
+  simp only [Bool.and_eq_true, Bool.not_eq_true'] at this
+  simp [hp] at this
+
+/-- A temporary an instruction mentions is not write-only, unless the
+instruction is a bitwise read-modify-write writing it (`wonlyAt`). -/
+theorem wonlyB_inst {f : Cfg.Func} {l : IR.Label} {blk : Cfg.Block} (h : (l, blk) ∈ f.blocks)
+    {i : Cfg.Inst} (hi : i ∈ blk.body) {p : Nat × Sty} (hp : p ∈ instTemps i) (hn : wonlyAt p i = false) :
+    wonlyB f p = false := by
+  rw [Bool.eq_false_iff]; intro hw
+  have := List.all_eq_true.mp hw (l, blk) h
+  simp only [Bool.and_eq_true] at this
+  have hc := List.all_eq_true.mp this.2 i hi
+  simp only [hn, Bool.or_false, Bool.not_eq_true'] at hc
+  simp [hp] at hc
+
+/-- The temporaries of a block's parameters, of its terminator, and of an
+instruction that is no write-only destination's (`wonlyAt`), are kept. -/
+theorem mem_selTemps_param {f : Cfg.Func} {l : IR.Label} {blk : Cfg.Block} (h : (l, blk) ∈ f.blocks)
+    {p : Nat × Sty} (hp : p ∈ blk.params.map fun q => (q.2.idx, q.1)) : p ∈ selTemps f :=
+  mem_selTemps h (by simp only [blockTemps, List.mem_append]; exact .inl (.inl hp)) (wonlyB_param h hp)
+
+theorem mem_selTemps_term {f : Cfg.Func} {l : IR.Label} {blk : Cfg.Block} (h : (l, blk) ∈ f.blocks)
+    {p : Nat × Sty} (hp : p ∈ termTemps blk.term) : p ∈ selTemps f :=
+  mem_selTemps h (by simp only [blockTemps, List.mem_append]; exact .inr hp) (wonlyB_term h hp)
+
+theorem mem_selTemps_inst {f : Cfg.Func} {l : IR.Label} {blk : Cfg.Block} (h : (l, blk) ∈ f.blocks)
+    {i : Cfg.Inst} (hi : i ∈ blk.body) {p : Nat × Sty} (hp : p ∈ instTemps i) (hn : wonlyAt p i = false) :
+    p ∈ selTemps f :=
+  mem_selTemps h (by simp only [blockTemps, List.mem_append, List.mem_flatMap]; exact .inl (.inr ⟨i, hi, hp⟩))
+    (wonlyB_inst h hi hp hn)
 
 end VerifiedCC.Backend.X64.Select

@@ -351,8 +351,8 @@ theorem item_atom {a : Act} {code : List Mx.Instr} {term : Mx.Term}
     (hs : atomSelB i = true) :
     ItemOK gs O opt cb FL k a code term stk m fa (.op i :: b) fterm fstk := by
   obtain ⟨l, blk, hlb, hib⟩ := hB.body.head
-  have hS : ∀ p ∈ i.temps, p ∈ funcTemps fa.fn := fun p hp =>
-    mem_funcTemps hlb (by simp only [blockTemps, List.mem_append, List.mem_flatMap]; exact .inl (.inr ⟨_, hib, hp⟩))
+  have hS : ∀ p ∈ i.temps, p ∈ selTemps fa.fn := fun p hp =>
+    mem_selTemps_inst hlb hib hp (by cases i <;> simp_all [wonlyAt, atomSelB])
   have hve : ∀ p, i ≠ .vaEnd p := by rintro p rfl; cases hs
   have hf : ∀ o, i = .afence o → o = .seqCst := by rintro o rfl; cases o <;> simp_all [atomSelB]
   have hnc : ∀ dst f sig args, i ≠ .call dst f sig args := by rintro _ _ _ _ rfl; cases hs
