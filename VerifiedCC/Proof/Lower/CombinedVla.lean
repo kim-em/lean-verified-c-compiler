@@ -28,9 +28,12 @@ lowered load of `x` (C's `Mem.LoadV` of the same read):
 * where the lowered `ptrAddDyn` or `store` has no step, the load's
   result has no completion (`vmPtrAddDyn_noTail`, `vmStore_noTail`), so
   the redex is undefined (`vmPtrCompound_wrong`, `vmPtrIncDec_wrong`;
-  C17 6.5.6p8 for a displacement outside the object);
-* `+=`/`-=` with conflicting operand accesses (the read of `l` against
-  the index's writes) is undefined (`vmPtrCompound_conflict`, C17 6.5p2).
+  C17 6.5.6p8 for a displacement outside the object, 6.7.3p6 for a
+  store that fails, 6.5p2 for a store clashing with an operand's write);
+* `+=`/`-=` with conflicting accesses is undefined
+  (`vmPtrCompound_conflict`, C17 6.5p2): either check of
+  `CompoundNoConflict` failing, the operands' accesses among themselves
+  or the compound read of `l` against a write settled by a call.
 
 The displacement is that of C exactly: `ptrAddDyn` multiplies the index
 at its own type by the stride's `size_t` value, as `Red.vmPtrCompound`
@@ -65,8 +68,9 @@ theorem vmPtrAddDyn_inv {ρ₁ ρ₂ : Cfg.Temps} {m₁ m₂ : C.Mem} {n n' : Na
     rw [hz] at hst; cases hst
     exact ⟨_, _, rfl, hadd, rfl, rfl⟩
 
-/-- **A lowered `ptrAddDyn` with no step**: C's pointer arithmetic from
-the loaded pointer by the displacement has no result. -/
+/-- **A lowered `ptrAddDyn` with no step**, given that its operands
+evaluate (`hx`, `hy`, `hz`): C's pointer arithmetic from the loaded
+pointer by the displacement has no result. -/
 theorem vmPtrAddDyn_noTail {ρ₁ : Cfg.Temps} {m₁ : C.Mem} {n n' : Nat} {w : Bits} {s : Bool}
     {ei : Expr (.int w s)} {es : Expr .size} {sub : Bool} {q : C.Ptr} {y sz : Int}
     (hx : (Expr.temp (⟨n⟩ : Temp .ptr)).eval G ρ₁ = some (.ptr q)) (hy : ei.eval G ρ₁ = some (.int y))
@@ -87,8 +91,9 @@ theorem vmStore_inv {ρ₂ ρ₃ : Cfg.Temps} {m₂ m₃ : C.Mem} {a : Expr .ptr
     rw [hx] at he; cases he
     exact ⟨rfl, _, _, hst⟩
 
-/-- **A lowered `store` with no step**, its target's volatile bytes
-untouched: C's store of the result has none. -/
+/-- **A lowered `store` with no step**, given that the operands evaluate
+(`ha`, `hx`) and the target's bytes have no volatile hit (`hnv`): C's
+store of the result has none. -/
 theorem vmStore_noTail {ρ₂ : Cfg.Temps} {m₂ : C.Mem} {a : Expr .ptr} {n' al : Nat} {p q' : C.Ptr}
     {b off : Nat} {m₃ : C.Mem}
     (ha : a.eval G ρ₂ = some (.ptr p)) (hx : (Expr.temp (⟨n'⟩ : Temp .ptr)).eval G ρ₂ = some (.ptr q'))
@@ -119,8 +124,10 @@ abbrev vmIncRedex (pre inc : Bool) (l e : Ast.Expr) (ty : QualType) (p : C.Ptr) 
     (f₃ : C.Footprint) : C.RExpr :=
   .op (.vmPtrIncDec pre inc l e) ty [.loc p fp, .val (.int sz) f₃]
 
-/-- **`l += i` on a pointer to a VLA with conflicting operand accesses**
-(the read of `l` against the index's writes): undefined (C17 6.5p2). -/
+/-- **`l += i` on a pointer to a VLA with conflicting accesses**:
+undefined (C17 6.5p2). `CompoundNoConflict` failing covers both of its
+checks, the operands' accesses among themselves and the compound read of
+`l` against a write settled by a call. -/
 theorem vmPtrCompound_conflict {es : Array LeanCFrontend.Ast.EnumInfo} {x : C.Val} (hT : L.target = T)
     (hE : L.enums A.unit = es) (hv : l.ty.quals.volatile = false)
     (hacc : C.accessOf T es l.ty = some (.ptr, al)) (hl : m.LoadV .ptr al p b off m₁ x)
@@ -139,7 +146,8 @@ theorem vmPtrCompound_conflict {es : Array LeanCFrontend.Ast.EnumInfo} {x : C.Va
       exact hnc hnc'
 
 /-- **`l += i` on a pointer to a VLA is undefined** if the load's result
-has no completion. -/
+has no completion (C17 6.5.6p8, 6.7.3p6, or 6.5p2 for a store clashing
+with an operand's write). -/
 theorem vmPtrCompound_wrong {es : Array LeanCFrontend.Ast.EnumInfo} {x : C.Val} (hT : L.target = T)
     (hE : L.enums A.unit = es) (hw : C.MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
     (hacc : C.accessOf T es l.ty = some (.ptr, al))
@@ -152,7 +160,8 @@ theorem vmPtrCompound_wrong {es : Array LeanCFrontend.Ast.EnumInfo} {x : C.Val} 
   exact (combinedLoadUB ⟨L, A⟩).vmPtrCompound hw hpos hv hacc hnc hl ht
 
 /-- **`++`/`--` on a pointer to a VLA is undefined** if the load's result
-has no completion. -/
+has no completion (C17 6.5.6p8, 6.7.3p6, or 6.5p2 for a store clashing
+with the operand's write). -/
 theorem vmPtrIncDec_wrong {es : Array LeanCFrontend.Ast.EnumInfo} {x : C.Val} (hT : L.target = T)
     (hE : L.enums A.unit = es) (hw : C.MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
     (hacc : C.accessOf T es l.ty = some (.ptr, al)) (hl : m.LoadV .ptr al p b off m₁ x)
@@ -209,8 +218,10 @@ theorem vmPtrIncDec_red {es : Array LeanCFrontend.Ast.EnumInfo} (hT : L.target =
   · exact .inr (vmPtrIncDec_wrong hT hE hw hpos hv hacc hl ht)
 
 /-- **A stuck lowered `ptrAddDyn` or `store`** leaves the load's result
-with no completion: no `VmPtrTail` exists where either has no result in
-C. -/
+with no completion: no `VmPtrTail` exists where, for every pointer
+arithmetic result, C's store has none (the premise `vmPtrAddDyn_noTail`
+and `vmStore_noTail` give, from the operand evaluations and no volatile
+hit). -/
 theorem vmTail_none {r : Bool} {kd : C.TouchKind} {k : Int} {x : C.Val}
     (h : ∀ q q' m₂, x = .ptr q → m₁.PtrAdd (m₁.norm q) k q' → ¬ (m₁.commitAdd q k).Store .ptr al p (.ptr q') b off m₂) :
     ¬ VmPtrTail r kd k p fp al b off m₁ x := by
@@ -229,13 +240,14 @@ are discharged from it where the simulation is assembled, VLA PR 2c-iv). -/
 section Bound
 variable {X : ECtx} {G : Cfg.Ctx} {L : C.Linked} {a : C.Act} {ρ ρ' : Cfg.Temps} {m m' : C.Mem}
 
-/-- A resolved whole-object pointer is its block at its offset. -/
+/-- A resolved whole-object pointer is its block at its offset, whatever
+its `PtrSub`. -/
 theorem resolve_blk {m : C.Mem} {b b' : C.BlockId} {o off n al : Nat} {s : C.PtrSub}
     (h : m.Resolve (.blk b o s) n al b' off) : b' = b ∧ off = o := by
   cases h; exact ⟨rfl, rfl⟩
 
-/-- The lowered value of the bound is C's: on x86-64, `size_t` is
-`unsigned long`, and both wrap to 64 bits. -/
+/-- The lowered value of the bound is C's: on the modeled target, x86-64
+Linux (LP64), `size_t` is `unsigned long`, and both wrap to 64 bits. -/
 theorem convTo_sizeT (n : Int) : convTo .b64 false n = C.convInt Target.x86_64_linux .ulong n := rfl
 
 /-- **The lowered `init` of a VLA type name's bound** is C's store of the

@@ -61,9 +61,9 @@ def PtrIncDecTail (r : Bool) (kd : TouchKind) (inc : Bool) (sz : Nat) (p : Ptr) 
     ¬ WriteClash fp ⟨true, b, off, 8, false, false, r, kd⟩
 
 /-- The rest of `Red.vmPtrCompound` and `Red.vmPtrIncDec` after the load
-of `x` into `m₁` (VLA PR 2c-ii-b): the pointer arithmetic by the
-displacement `k`, the element size computed at run time already in it,
-and the store. -/
+of `x` (`m₁` is the memory after that load; VLA PR 2c-ii-b): the
+pointer arithmetic by the displacement `k`, the element size computed at
+run time already in it, and the store. -/
 def VmPtrTail (r : Bool) (kd : TouchKind) (k : Int) (p : Ptr) (fp : Footprint) (al b off : Nat) (m₁ : Mem)
     (x : Val) : Prop :=
   ∃ q q' m₂, x = .ptr q ∧ m₁.PtrAdd (m₁.norm q) k q' ∧ (m₁.commitAdd q k).Store .ptr al p (.ptr q') b off m₂ ∧

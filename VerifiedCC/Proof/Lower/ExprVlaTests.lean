@@ -30,9 +30,11 @@ the progress invariant's tests (`Progress.VlaGETests`):
   started and fails at the held stage (`C.heldRead`);
 - C starts the element size of `p += 1` and `p++` concretely
   (`Red.vmCompoundStride`, `Red.vmIncDecStride`);
-- (2c-ii-b) a bound of `0` or of `2 ^ 64` goes wrong (`vlaBound_wrong`),
-  while `vbx`'s `3` and `2 ^ 64 - 1` meet `vlaBound_init`'s premises;
-  the lowered `++`/`--` displacement is C's (`incDec_disp`).
+- (2c-ii-b) on `vbAct`'s real hidden bound object (`vb_localVar`), a
+  bound of `0`, `-1` or `2 ^ 64` goes wrong (`vlaBound_wrong`); the
+  positivity and range premises of `vlaBound_init` hold for `3` and
+  `2 ^ 64 - 1` (arithmetic only); and the displacement identity of the
+  lowered `++`/`--` (`incDec_disp`, arithmetic only).
 
 Owner: the VLA lane (2c-i, 2c-ii).
 -/
@@ -137,29 +139,35 @@ example {m : C.Mem} {p : C.Ptr} {f : C.Footprint} :
 
 /-! ### VLA PR 2c-ii-b -/
 
-/-- A bound of `0` is undefined (C17 6.7.6.2p5): `Red.vlaBoundL` has no
-step and the redex goes wrong. -/
-example {m : C.Mem} {lv : LocalVar} {sz rest : Ast.Expr} {ty : QualType}
-    (hlv : aW.localVar "b" = some lv) (hkb : lv.type.ty = .int .ulong) :
-    C.RedWrong ⟨LW, aW⟩ (.op (.vlaBoundExpr "b" sz rest) ty [.val (.int 0) []]) m :=
-  vlaBound_wrong hlv hkb (by simp)
+open Progress.VlaProgressTests in
+/-- `vbAct`'s hidden bound object `b` is `bVar`, a `size_t`. -/
+theorem vb_localVar : vbAct.localVar "b" = some bVar ∧ bVar.type.ty = .int .ulong :=
+  ⟨by simp [C.Act.localVar, vbAct, vbBody, bVar], rfl⟩
 
-/-- So is one that `size_t` cannot hold (`2 ^ 64`, a restriction of the
-model). -/
-example {m : C.Mem} {lv : LocalVar} {sz rest : Ast.Expr} {ty : QualType}
-    (hlv : aW.localVar "b" = some lv) (hkb : lv.type.ty = .int .ulong) :
-    C.RedWrong ⟨LW, aW⟩ (.op (.vlaBoundExpr "b" sz rest) ty [.val (.int (2 ^ 64)) []]) m :=
-  vlaBound_wrong hlv hkb (by decide)
+open Progress.VlaProgressTests in
+/-- On `vbAct`'s real bound object, a bound of `0`, of `-1` (which the
+lowered `init` would convert to `SIZE_MAX`) and of `2 ^ 64` (which
+`size_t` cannot hold, a restriction of the model) are undefined: C17
+6.7.6.2p5 for the first two; `Red.vlaBoundL` has no step and the redex
+goes wrong. -/
+example {m : C.Mem} {sz rest : Ast.Expr} {ty : QualType} {fp : C.Footprint} :
+    C.RedWrong ⟨LV, vbAct⟩ (.op (.vlaBoundExpr "b" sz rest) ty [.val (.int 0) fp]) m ∧
+      C.RedWrong ⟨LV, vbAct⟩ (.op (.vlaBoundExpr "b" sz rest) ty [.val (.int (-1)) fp]) m ∧
+      C.RedWrong ⟨LV, vbAct⟩ (.op (.vlaBoundExpr "b" sz rest) ty [.val (.int (2 ^ 64)) fp]) m :=
+  ⟨vlaBound_wrong vb_localVar.1 vb_localVar.2 (by simp),
+    vlaBound_wrong vb_localVar.1 vb_localVar.2 (by simp),
+    vlaBound_wrong vb_localVar.1 vb_localVar.2 (by decide)⟩
 
-/-- The bound `3` of `vbx` meets `vlaBound_init`'s positivity and range
-premises, and `2 ^ 64 - 1` is the largest that does. -/
+/-- The positivity and range premises of `vlaBound_init` (arithmetic
+only): `vbx`'s `3` and `2 ^ 64 - 1` meet them, `2 ^ 64` does not. -/
 example : (0 < (3 : Int) ∧ C.InRange LW.target .ulong 3) ∧
     C.InRange LW.target .ulong (2 ^ 64 - 1) ∧ ¬ C.InRange LW.target .ulong (2 ^ 64) := by decide
 
-/-- The lowered `++` steps by `+1`, `--` by `-1`, scaled (`ptrAddDyn`'s
-`sub := !inc`), as C's `Red.vmPtrIncDec`. -/
+/-- The displacement identity of `++`/`--` (arithmetic only): the
+lowered `ptrAddDyn`'s `sub := !inc` by one is C's `+1`/`-1`. -/
 example : (if (!true) = true then (-1 : Int) else 1) * 12 = 12 ∧ (if (!false) = true then (-1 : Int) else 1) * 12 = -12 ∧
-    (if true then (1 : Int) else -1) * 12 = (if (!true) = true then -1 else 1) * 12 :=
-  ⟨rfl, rfl, incDec_disp true 12⟩
+    (if true then (1 : Int) else -1) * 12 = (if (!true) = true then -1 else 1) * 12 ∧
+    (if false then (1 : Int) else -1) * 12 = (if (!false) = true then -1 else 1) * 12 :=
+  ⟨rfl, rfl, incDec_disp true 12, incDec_disp false 12⟩
 
 end VerifiedCC.Proof.Lower.ExprVlaTests
