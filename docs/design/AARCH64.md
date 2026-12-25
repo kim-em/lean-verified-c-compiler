@@ -2,8 +2,27 @@
 
 Snapshot base: `main` at `4a8c98352bae30936b04e1a83fbc33b15637a8fc`
 (2026-12-20). Its statements about the tree, and the statuses of PRs
-and issues, are as of that commit, and are refreshed whenever this
-branch merges `main`.
+and issues, are as of that commit, except where a passage names a later
+one.
+
+**Refresh of 2026-12-25** (against `main` at
+`6708021bd00e1a61927d8651353927d5336dac45`, with the pins Kraken
+`ced3a53d`, `lean-verified-asm` `4bd7a3c3`, `hardwarefloat` `c992de6c`
+and `LeanCFrontend` `3e8cb26e`). It updates section 0, the counts and
+new couplings of section 2, section 3.1's upstream table, the phase-R
+list, the upstream dependencies of section 7, section 8's status and
+section 9's upstream timing. The rest is as of `4a8c98352`. The main
+changes:
+- Kim accepted the five recommendations of section 8, Q1a–Q5a, on
+  2026-12-20 (ledger 163).
+- The asm library's milestones 17 (AArch64 frames and calls, integer
+  part, with the shared AAPCS64 classifier) and 19 (the remaining
+  integer building blocks, the proofs of milestone 17's contracts and
+  the encoder's inverse theorem) are complete at its pin, so S5b's
+  integer part and B4 no longer wait for a repin.
+- Since `4a8c98352`, `main` has gained further System V couplings above
+  selection, mostly from the varargs definitions (section 2.2), and
+  more theorems stated at `x86_64_linux`: phase R gains R0 and R7.
 
 Status: **plan for milestone 13** (PLAN.md, *Milestones* 13), written on
 2026-12-19, before the AArch64 back end exists, against the commits
@@ -74,10 +93,16 @@ records in docs/SOURCES.md the further editions and sections it uses
 
 - **The pins already carry an AArch64 layer, and no new package is
   needed.**
-  - `lean-verified-asm` has `AArch64Asm`. Its milestones 14–16 are done:
-    the integer encoder, decoder, checker, layout, relocation kinds,
-    code models, link model and ELF hygiene. Milestone 17, frames and
-    calls, is in progress.
+  - `lean-verified-asm` has `AArch64Asm`. Its milestones 14–17 and 19
+    are done: the integer encoder, decoder, checker, layout, relocation
+    kinds, code models, link model and ELF hygiene (14–16); the AAPCS64
+    frame, CFI, the shared classifier (integer, pointer and non-HFA
+    composite arguments and results) and `va_start` over the general
+    registers (17); and the integer building blocks, the proofs of
+    milestone 17's frame, call and `va_start` contracts, and the
+    encoder's inverse theorem (19). Milestones 18 (floating point), 20
+    (TLS and atomics), 21 (hardening) and 22 (direct ELF output and the
+    peephole pass) remain.
   - Kraken has `Kraken.AArch64`: integer instructions, `AAPCS64` over
     the integer registers with stack arguments, the GOT and TLS
     relocation operators, and linked executables.
@@ -85,8 +110,8 @@ records in docs/SOURCES.md the further editions and sections it uses
 
   Missing upstream (section 3.1): in Kraken, the SIMD and FP register
   file, the scalar FP instructions, `d8`–`d15` in the `AAPCS64`
-  contract, and the atomics; in the asm library, frames, calls, FP,
-  TLS, hardening and direct ELF output (its milestones 17–22).
+  contract, and the atomics; in the asm library, FP, TLS, atomics,
+  hardening and direct ELF output (its milestones 18 and 20–22).
 - **Above `Cfg` most of the shared passes' code is target-neutral, but
   their entry points fix x86-64 (`lower`), the lowering's alignment of
   locals is x86-64's (`C.localAlign`), and their proofs and checks are
@@ -101,8 +126,17 @@ records in docs/SOURCES.md the further editions and sections it uses
     and `checkLowered`'s `Typed.check` applies x86-64's typing facts
     without testing the name, so R3's mismatch fixture goes through
     the intake.
-  - 443 textual occurrences of `x86_64_linux` in the lowering, progress
-    and well-typedness proofs (excluding `*Tests*` files) fix it too.
+  - 721 textual occurrences of `x86_64_linux` in the lowering, progress,
+    well-typedness and interface proofs (excluding `*Tests*` files) fix
+    it too, at `6708021bd`: 551 in `Proof/Lower` (63 files), 72 in
+    `Proof/WellTyped`, 70 in `Proof/Progress` and 28 in `Proof/Iface`
+    (443 at `4a8c98352`).
+  - The IR's `va_list` semantics is System V's (since the varargs
+    definitions, section 2.2), and the Lc and Cfg semantics take a
+    variadic entry at `x86_64_linux` whatever the unit's target is.
+  - `Compile/Pipeline.lean` holds the x86-64 instance (`compileUnit`,
+    `compileObj`) beside the shared pipeline, so every proof that
+    imports the pipeline imports the x86-64 back end (R0).
   - The trusted C semantics and the memory bridge have x86-64 facts
     built in (section 2.1, section 2.2): the `2 ^ 47` address bound,
     the 8-byte return slot below the frame base, `C.localAlign`, and
@@ -135,8 +169,9 @@ records in docs/SOURCES.md the further editions and sections it uses
   - **X**, PIE, TLS and hardening as upstream lands them.
 
   Phases R and S can start now, and section 7 gives the dependencies.
-  B4 waits for the asm library's milestone 17. F's FP part waits for
-  its milestone 18 and for Kraken's FP model.
+  B4 no longer waits for the asm library (its milestones 17 and 19 are
+  at the pin), apart from the gaps section 3.1 lists. F's FP part waits
+  for its milestone 18 and for Kraken's FP model.
 - **Testing** uses cross GCC and QEMU user mode on x86-64 hosts, with
   the asm library's pinned setup script, plus real AArch64 hardware
   (section 6; Q3).
@@ -402,7 +437,9 @@ construct must be refused on AArch64:
 |---|---|---|
 | Lowering | `Compile/Lower.lean` | fixed: `Lower.unit T` is generic in its entry point, but `Lower.func` aligns locals by `C.localAlign`, x86-64's rule whatever `T` is (S1); `lower` applies it at `Target.x86_64_linux`, after `sourceCheck`, which is x86-64's |
 | The pipeline's checks after lowering | `Compile/Pipeline.lean` (`checkLowered`) | fixed: `Typed.check` at `x86_64_linux` |
-| Lowering, progress and well-typedness proofs | `Proof/Lower/*`, `Proof/Progress/*`, `Proof/WellTyped/*`, `Proof/Iface/Lower.lean` | fixed: most theorems are stated at `x86_64_linux` (443 textual occurrences in these four places, excluding `*Tests*` files); a few are generic in `T` |
+| Lowering, progress and well-typedness proofs | `Proof/Lower/*`, `Proof/Progress/*`, `Proof/WellTyped/*`, `Proof/Iface/*` | fixed: most theorems are stated at `x86_64_linux` (721 textual occurrences in these four places at `6708021bd`, excluding `*Tests*` files; 443 at `4a8c98352`); a few are generic in `T` |
+| The variadic entry and `va_list` operations in the IR (since the varargs definitions, after `4a8c98352`) | `IR/VaEntry.lean`, `IR/Lc/Sem.lean`, `IR/Cfg/Sem.lean`, `IR/Instr/Sem.lean`, `IR/Cfg/Flat.lean`, `Compile/Lower.lean`, `Bridge/{VaEntry,VaArgSim,StepCall}.lean` | fixed: the Lc and Cfg semantics take `VaEntry` at `x86_64_linux`, the lowering takes `C.vaFixed` there, and `va_start`, `va_arg` and `va_copy` act on System V's 24-byte `va_list` and its register save area (`vaGpEnd`, `vaFpEnd`, `vaRegSaveSize`), in the IR's semantics, its flat semantics and the bridge. R7 makes the layout a parameter; AAPCS64's rules are F3's |
+| The VLA alignment | `IR/Cfg/Sem.lean` (`allocDyn_vla`), `IR/Types.lean`, from `C.vlaAlign` | fixed: `C.vlaAlign al = max al 16`, the System V minimum, is trusted (S1 decides its AArch64 value) |
 | Selection-premise preservation through SSA | `Proof/Ssa/Preserve.lean` (it opens `Backend.X64.Select`): `ssa_shapeExtra` and the lemmas it rests on, which name the x86-64 selector's predicates (`scaleOkB_renI`, `instExtra_rwInst`, and `termExtra_rwTerm`) | fixed: they preserve `X64.Select.ShapeExtra`'s parts only; an AArch64 `ready` needs its own preservation (B2) |
 | `Lc`, `Cfg`, linearisation, SSA, liveness | `IR/*`, `Compile/{Linearise,Ssa}.lean`, `Proof/{Linearise,Lc}/*`, and `Proof/Ssa/*` apart from `Preserve.lean` | neutral, except the flat evaluator's floating results (`farithBits`, `fconvBits`: x86-64's, section 2.1) and integer-to-float conversion (flat `itof` calls `IR.intToFltS`, which uses `X86Float.C` for both widths and signednesses; F1 checks agreement with AArch64 under the selected rounding premise), and within what the IR can express: `IR.Bits` stops at 64 and signatures carry scalar types, so `__int128` values and composite arguments are not representable yet, on either target |
 | The flat `Cfg` semantics and the memory bridge | `IR/Cfg/Flat.lean`, `Bridge/*` | fixed, by x86-64 facts besides the 64-bit values and a stack growing down from `Image.top`: `FlatLayout.Private` tests `a < 2 ^ 47`; `FlatLayout.WF` (`Bridge/Layout.lean`) bounds the top and the symbols by `C.Mem.addrBound`; `FrameLayout.WF` reserves 8 bytes below the frame base (x86-64's return slot); `Cfg.EnvSP` (`IR/Cfg/Flat.lean`) admits an environment stack pointer from `stackLo + 8`; and the 16 bytes below `stackLo` are owned by the layout, an ownership the proofs use in `Flat.Owned`, `Bridge/Inv.lean`, `Bridge/Init.lean` and `Bridge/StepWait.lean`. An AArch64 call pushes nothing, so the AArch64 layout has no return slot. R6 makes each of these a parameter. Its tests run the profiled flat semantics on an environment callback that enters with `sp = stackLo` and assert the call-in event followed by the frame-exhaustion outcome, with a neighbour that enters with room for the frame and returns |
@@ -514,19 +551,19 @@ The source-profile row has a source-level neighbour instead.
 
 | Need | Where | State at the pins |
 |---|---|---|
-| Instruction semantics | Kraken `Kraken.AArch64` (`KrakenAArch64`) | integer instructions; integer loads and stores of 8, 16, 32 and 64 bits (`MemWidth`) in the addressing forms its syntax has (base with immediate offset, pre- and post-indexed, register offset; pairs); `adr`/`adrp`; branches; `csel` and its kin; `brk`/`udf`; `mrs TPIDR_EL0`; the BTI/PAC hints; `retaa`/`retab`. Its effects are the same `Kraken.Effects` trees as x86-64's, so the lifting of section 2.1 applies. A form the semantics has may still be one the asm library's encoder refuses (for example the literal `LDRSW`). Selection uses only forms both accept |
+| Instruction semantics | Kraken `Kraken.AArch64` (`KrakenAArch64`) | unchanged between `35c1bf14` and `ced3a53d`, whose one commit ports `Kraken.X64` to `hardwarefloat`'s value-type API; integer instructions; integer loads and stores of 8, 16, 32 and 64 bits (`MemWidth`) in the addressing forms its syntax has (base with immediate offset, pre- and post-indexed, register offset; pairs); `adr`/`adrp`; branches; `csel` and its kin; `brk`/`udf`; `mrs TPIDR_EL0`; the BTI/PAC hints; `retaa`/`retab`. Its effects are the same `Kraken.Effects` trees as x86-64's, so the lifting of section 2.1 applies. A form the semantics has may still be one the asm library's encoder refuses (for example the literal `LDRSW`). Selection uses only forms both accept |
 | SIMD and FP registers, FPCR/FPSR, scalar FP instructions, 128-bit loads and stores | Kraken fork | missing (asm library milestone 18) |
 | Exclusives, acquire/release, LSE, `dmb` | Kraken fork | missing (asm library milestone 20) |
 | Calling-convention contract | Kraken `Kraken.AArch64.AAPCS64` | `x19`–`x29` and `sp` preserved, stack arguments; `d8`–`d15` and FPCR missing (its TODO) |
 | Program, checker, layout and branch relaxation, printer, JSON | `lean-verified-asm` `AArch64Asm` | done (asm milestone 15) |
 | Relocation kinds, code models, link model, range and lowering theorems, copy relocations and canonical PLT entries | `AArch64Asm.Link.*`, `AArch64Asm.Program.CodeModel` | done for the 17 non-TLS kinds (asm milestone 16); TLS kinds come in its milestone 20 |
-| Encoder and decoder | `AArch64Asm.Encode`, `AArch64Asm.Decode` | done; the encoder's inverse theorem is asm milestone 19 (its oracle tests it until then) |
-| Frames, CFI, classifier, varargs | `AArch64Asm` | `VerifiedAsm.Call.Types`, `LayoutRules.aapcs64` and the core's `FrameDesc` are done; the rest is asm milestone 17 (in progress); HFAs and FP arguments are milestone 18 |
+| Encoder and decoder | `AArch64Asm.Encode`, `AArch64Asm.Decode` | done, with the encoder's inverse theorem (asm milestone 19, `AArch64Asm/Decode/Inverse`) |
+| Frames, CFI, classifier, varargs | `AArch64Asm` (`Frame/*`, `Call/{Classify,Properties,Start,Varargs}`) | done for the integer part (asm milestone 17), with the frame, call and `va_start` contracts proved (asm milestone 19). The classifier `AArch64Asm.Call.classify` takes integer, pointer, `__int128` and non-HFA composite arguments and results, by reference above 16 bytes and with the `x8` result buffer, and refuses floating-point scalars and HFAs (`.error .fp`) until milestone 18. `va_start` fills the general-register save area only. The asm library records one open composition gap: the proved `CallRule` does not give `FunctionContract`'s body premise generically, so a body with a frame pointer, a second call or a callee with a precondition needs a proof of its own (its STATUS.md, *Known limits*) |
 | Generic verified fragments | `VerifiedAsm.{Fragment,Verified,Guarded,Linked}`, `AArch64Asm.{Clobbers,Guarded,Linked}` | done (asm 17.1a, 17.1b) |
-| Verified building blocks: block copy and set, jump tables, integer builtins, the select block | `AArch64Asm` | asm milestone 19 |
+| Verified building blocks: block copy and set, jump tables, integer builtins, the select block | `AArch64Asm` (`Block/*`, `Jump/*`, `Builtin*`, `Select*`, `Const/MovImm`) | done, with their specifications proved (asm milestone 19); `Block.copy` and `Block.set` return a plain `Fragment` |
 | Dynamic stack, BTI, PAC, stack protector | `AArch64Asm` | asm milestone 21 |
-| Direct ELF output, peephole | `AArch64Asm` | asm milestone 22. Until then the object is assembled by `as` from printed text |
-| Floating point (binary32/64 bit-exact, Arm's NaN rules, FPCR) | `hardwarefloat` `AArch64Float` | present at the pin; Kraken does not use it on AArch64 yet. The pin's `Env.ofFPCR` drops `AH`, `FIZ` and `NEP`, while `Env.ofFPCR?` refuses them, so S3 states which one its premise uses |
+| Direct ELF output, peephole | `AArch64Asm` | asm milestone 22. Until then the object is assembled by `as` from printed text (the x86-64 path uses `X86Asm.Elf.Object`) |
+| Floating point (binary32/64 bit-exact, Arm's NaN rules, FPCR) | `hardwarefloat` `AArch64Float` | present at the pin; Kraken does not use it on AArch64 yet. Between `030807f8` and `c992de6c` the package moved to a value-type API and renamed some modules, so a name this plan cites from the old pin is to be checked at the current one. The pin's `Env.ofFPCR` drops `AH`, `FIZ` and `NEP`, while `Env.ofFPCR?` refuses them, so S3 states which one its premise uses |
 
 No new external dependency is needed. As upstream lands each milestone,
 the pins move in repin PRs, one per move, as on x86-64 (#44, #66). This
@@ -541,8 +578,11 @@ Kraken* rules. Nothing is posted on a third-party repository.
   and the FPCR control bits, for phase F (asm milestone 18 lists it);
 - an AArch64 classifier with the shape of `X86Asm.Call.classify`, shared
   by the compiler and the asm library. PLAN.md, *Components*, asks for
-  "one argument classifier and one frame-layout contract"; this is asm
-  milestone 17;
+  "one argument classifier and one frame-layout contract". Its integer
+  part landed in asm milestone 17 (`AArch64Asm.Call.classify`, at the
+  pin); its floating-point and HFA part is milestone 18;
+- a generic route from the asm library's `CallRule` to
+  `FunctionContract`'s body premise, for B4 (section 3.1's frames row);
 - a declarative specification of the complete checker API that
   emission calls: `AArch64Asm.check`, which computes the relaxation
   flags, runs `checkErrorsWith` (`Program.check`, encodability, branch
@@ -923,9 +963,9 @@ definitions with up to 22 fixed parameters (`Bounds.maxParams = 22`
 since #776, so incoming stack parameters), and calls of foreign variadic
 functions; a foreign callee's fixed parameters stay at most 6 at the
 link boundary, the arity gate, a separate restriction). It needs the shared AArch64 classifier
-(section 3.1, asm milestone 17). PLAN.md allows only two stand-ins for
-another repository's deliverable, so S5b waits for it rather than
-defining a local one. Its cases:
+(section 3.1, asm milestone 17, at the pin since the refresh of
+2026-12-25). PLAN.md allows only two stand-ins for another repository's
+deliverable, so S5b uses it rather than defining a local one. Its cases:
 - **Types.** Argument and result types come from the C side: at a call
   out, the effective call-site types (`Slice.callType`), which for a
   variadic callee such as `void sink(int tag, ...)` include the unnamed
@@ -1260,8 +1300,8 @@ integer function.
   (`__builtin_memcpy` of a constant size, which the intake admits) is
   lowered to integer loads and stores of at most 8 bytes, in a loop for
   large sizes, and proved here. A select uses the `csel` instruction
-  directly. When asm milestone 19's verified blocks land, using them is
-  an optimisation. The copy's tests cover a 9-byte copy whose two
+  directly. Using asm milestone 19's verified blocks (at the pin since
+  the refresh of 2026-12-25) is an optimisation. The copy's tests cover a 9-byte copy whose two
   endpoints are both unaligned with different nonzero residues (source
   7 and destination 1 mod 8, so a lowering that aligns the destination
   and assumes the source aligned is caught; C17 7.24.2.1 gives no
@@ -1782,15 +1822,25 @@ Each PR is one PR-brief unit with its own Codex rounds. "TRUSTED" marks
 a change to `VerifiedCCSpec`. A change to `Correctness.lean`'s statement
 text waits for Kim.
 
-**Pending Kim's answers.** This sequence assumes the recommended option
-of each question in section 8. Each step that depends on one is marked
+**Kim's answers.** This sequence assumes the recommended option of
+each question in section 8. Each step that depends on one is marked
 *(pending Qn)*, and section 8 says what changes under each other
-option.
+option. Kim accepted all five recommendations on 2026-12-20 (ledger
+163), so the marked steps stand as written.
 
 **Phase R: refactors, x86-64 unchanged.** Each keeps every emitted
 `.s`/`.o` byte-identical and every statement in
 `scripts/main-statements.txt` unchanged. The `scripts/statement-deps.sh`
 goldens stay unchanged, apart from moved modules.
+- **R0. The pipeline names no back end** (added in the refresh of
+  2026-12-25). The x86-64 instance of the pipeline (`compileUnit`,
+  `compileBare`, `compileObj` and their lemmas) moves out of
+  `Compile/Pipeline.lean` into a module of its own, and the x86-64
+  selection lemmas out of `Proof/Iface/Lower.lean`, with their names
+  unchanged, so that the shared pipeline and the lowering's interface
+  facts import no back end. `scripts/main-compiler.txt` and the
+  statements are unchanged. Untrusted, apart from the import line of
+  the driver module that calls `compileUnit`; small.
 - **R1. The back end owns its selection premise.** `Backend` gains
   `ready : Cfg.Unit → Bool`, the decided premise its selection takes
   beyond `Cfg.Ok`. `Compile.checkLinearised` and `compileWith` read
@@ -1815,7 +1865,7 @@ goldens stay unchanged, apart from moved modules.
   to `VerifiedCCSpec/Target/Lift.lean`, with names unchanged. It imports
   only the target-neutral Kraken modules it uses (effect trees, machine
   states, `Mem`), not `Kraken.X64`. TRUSTED by location, with no change
-  in content (PR #823).
+  in content (PR #823, merged).
 - **R3. The C-level target flows from the back end.** `Backend` gains
   `cTarget : LeanCFrontend.Target`, with `Backend.x64.cTarget =
   Target.x86_64_linux`. `lower`, `sourceRejections`, `sourceCheck` and
@@ -1907,6 +1957,15 @@ goldens stay unchanged, apart from moved modules.
   exclusion, and addresses whose verdict changes with it, at the
   boundary on each side, so a residual literal `16` in `Owned`,
   `Private`, `OutStack` or the well-formedness checks is caught. Untrusted.
+- **R7. The IR's `va_list` layout and floating results as parameters**
+  (added in the refresh of 2026-12-25). The variadic entry, `va_start`,
+  `va_arg` and `va_copy` in the Lc, Cfg and flat semantics and the
+  bridge (section 2.2) take the `va_list` layout from the unit's target
+  instead of fixing System V's, and the flat evaluator's floating
+  results (`farithBits`, `fconvBits`, `itof`) become target-parametric
+  or relational, with x86-64's instance exact. AAPCS64's rules stay
+  F3's and F1's: R7 only removes the fixed instance. Untrusted. It
+  follows R3, which threads the target.
 
 **Phase S: the AArch64 trusted instance.** All TRUSTED. The coordinator
 reviews it, and each new TRUST premise goes to Kim's ledger.
@@ -1930,8 +1989,8 @@ reviews it, and each new TRUST premise goes to Kim's ledger.
   classifier.
 - **S5b. `Target/AArch64/Abi.lean`**: the integer part of `AbiMatch`
   (section 4, *S5b: integer scalars*). It needs the shared AArch64 classifier (asm
-  milestone 17 and a repin), and waits for it: PLAN.md allows no local
-  stand-in for it.
+  milestone 17), which is at the pin since the refresh of 2026-12-25:
+  PLAN.md allows no local stand-in for it.
 - **S6. The AArch64 statements**, all four (section 1), in the form Kim
   chooses *(pending Q1)*.
 
@@ -1959,7 +2018,9 @@ reviewed differences.
   R5's generic passes.
 - **B4.** Frames, calls and emission against `Kraken.AArch64`, with
   `Emit.correct` for AArch64. This needs the asm library's frames and
-  classifier (its milestone 17) and a repin.
+  classifier (its milestone 17, at the pin since the refresh of
+  2026-12-25) and the `CallRule` composition of section 3.1, or a proof
+  of its own for each body shape it emits.
 - **B5a.** The ELF reader and the linked-image check, with the
   `objdump` cross-check and the placement premises.
 - **B5b.** The driver: `--target`, the toolchain selection, the
@@ -2122,8 +2183,8 @@ larger domain.
 - The concurrency theorem, if Q4 includes it.
 
 **Dependencies.**
-- R1, R2, R3, R5 and R6 are independent of each other.
-- R4a follows R3. S2 follows R3. R4b follows S2.
+- R0, R1, R2, R3, R5 and R6 are independent of each other.
+- R4a follows R3. R7 follows R3. S2 follows R3. R4b follows S2.
 - S1 is independent, and precedes S3 and B1: S1 fixes the shared
   address-bound definition that S3's loader assumption and B1's layout
   values import. The lowering proofs that use `C.Mem.addrBound = 2 ^ 47`
@@ -2133,14 +2194,15 @@ larger domain.
   keeps C17 6.5.6p8's one-past case; R4's work on those files follows
   S1.
 - S3 follows R2 and S1. Then S4, S5a and S5b follow in that order, and S5b
-  also needs the shared classifier (asm 17). S6 follows S2, S5b and Q1, and checks
+  also needs the shared classifier (asm 17, at the pin). S6 follows S2, S5b and Q1, and checks
   that a concrete accepted AArch64 unit satisfies each source-premise
   variant of its statements; B6 also uses the hosted non-PIE hello
   image to exhibit the checked link and loader premises.
 - B1 follows R6, S1 and S3. B2 follows B1. B3 follows R5 and B1.
-- B4 follows B2, B3, S3–S5b and asm 17. The asm roadmap proves its
-  frame and call blocks in milestone 19, so B4 either proves the frames
-  and calls it emits itself or also waits for asm 19.
+- B4 follows B2, B3, S3–S5b and asm 17. The asm library proves its
+  frame and call blocks in milestone 19, which is also at the pin, so
+  B4 uses those proofs, apart from the `CallRule` composition gap of
+  section 3.1.
 - S2 follows B4's early design decision on the section-size policy
   (section 5); its implementation and proof are B4's.
 - B5a follows S4. B5b follows R1, R3, S2, B4 and B5a: within S4's
@@ -2153,6 +2215,10 @@ larger domain.
 
 Each question lists what changes in section 7 if Kim chooses an option
 other than the recommended one.
+
+**Answered.** Kim accepted the recommended option of all five, Q1a–Q5a,
+on 2026-12-20 (ledger 163), and kept `long double` refused on both
+targets (ledger 166).
 
 - **Q1. The form of the AArch64 statements.**
   - (a) Generalise `Correctness.lean` over a machine-target record: its
@@ -2307,9 +2373,11 @@ other than the recommended one.
   target-sensitive proof families (R4: `sty` and `IntKinds.lean`), which
   need new reasoning for an unsigned plain `char`. The mechanical part is a `variable (T) (hT :
   Target.Supported T)` plus restatements.
-- **Upstream timing.** B4 waits for asm milestone 17, and phase F waits
-  for Kraken's FP model. Phases R and S (apart from S5b and S6,
-  which wait for the shared classifier) and B1–B3 do not wait.
+- **Upstream timing.** At the refresh of 2026-12-25 the asm library's
+  milestones 17 and 19 are at the pin, so B4 waits only on the `CallRule`
+  composition gap of section 3.1 (or proves each body shape itself).
+  Phase F waits for asm milestone 18 and Kraken's FP model. Phases R and
+  S and B1–B3 do not wait.
 - **Veneers.** Whether a link needs a range veneer depends on where the
   ends of its `CALL26` and `JUMP26` branches are placed. A large program
   whose every relevant first hop is in range needs no range veneer
