@@ -159,7 +159,7 @@ include = ["docs/design/MUTATIONS.md", "**/*.lean"]
 name = "docs"
 paths = ["**/*.md", "docs/**", "*", "scripts/doc_anchors.py"]
 
-# --- tests/run.sh's areas, in area_list's order ------------------------------
+# --- tests/run.sh's areas, matched to area_list by name ----------------------
 #
 # The end-to-end areas run lean-cc (Driver.Main and its import closure), the
 # test executables and the modules the test scripts build or name

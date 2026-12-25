@@ -226,7 +226,7 @@ theorem MRAt.good {fl : Bool} : ∀ {k n code r n'}, MRAt X G ρ m fl k n code r
   | _, _, _, _, _, .val .. => ⟨quiet_val.good, fun _ => quiet_val⟩
   | _, _, _, _, _, .valSet .. => ⟨quiet_val.good, fun _ => quiet_val⟩
   | _, _, _, _, _, .trap => ⟨⟨hf_op rfl (by simp), uc_op ucl_nil⟩, fun hc => by cases hc⟩
-  | _, _, _, _, _, .load h _ _ _ | _, _, _, _, _, .vload h _ _ _ _ => ⟨good_one (MLAt.good h).1, fun hc => (nil_ne hc).elim⟩
+  | _, _, _, _, _, .load h _ _ _ _ | _, _, _, _, _, .vload h _ _ _ _ => ⟨good_one (MLAt.good h).1, fun hc => (nil_ne hc).elim⟩
   | _, _, _, _, _, .arrayDecay h | _, _, _, _, _, .funDecay h | _, _, _, _, _, .addrOf h =>
     ⟨good_one (MLAt.good h).1, fun hc => quiet_one (fun _ _ _ _ h => by cases h) ((MLAt.good h).2 hc)⟩
   | _, _, _, _, _, .toVoid h | _, _, _, _, _, .nullPtr h _ | _, _, _, _, _, .nullKeep h

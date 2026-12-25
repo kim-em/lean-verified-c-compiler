@@ -3,7 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Ssa.Correct
-import VerifiedCC.Compile.Pipeline
+import VerifiedCC.Compile.X64
 
 /-!
 # What SSA construction preserves

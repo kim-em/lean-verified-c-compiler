@@ -389,7 +389,7 @@ theorem OwnAt.toMR {fl : Bool} {k n c r n'} (h : OwnAt X G ρ m fl k n c r n') :
   | copy h => exact h.toMR
   | va h => exact h.toMR
   | valSet hv hty hx hx' => exact .valSet hv hty hx hx'
-  | load hl hs hal hv => simpa using MRAt.load hl hs hal hv
+  | load hl hs hal hv hen => simpa using MRAt.load hl hs hal hv hen
   | ptrToInt h hs => simpa using MRAt.ptrToInt h hs
   | intToPtr h => simpa using MRAt.intToPtr h
   | convInt hck h hs => simpa using MRAt.convInt hck h hs
@@ -457,10 +457,9 @@ theorem own_headOK {fl : Bool} {vo : Bool} {fl₀ : Bool} (hP : StepPartsAt fl�
   | va h => subst hc; exact head_steps (hP.va fl) henv hE hg ht h
   | valSet hv hty hx hx' =>
     simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_valSet hv hty hx hx'
-  | load hl hs hal hv =>
+  | load hl hs hal hv hen =>
     simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc
-    exact head_load hA hE hP hT henv.T henv.minv henv.pos henv.volAcc hg ht hl hs hal hv
-      ((rpt_op.1 henv.paths).1.2.2 _ (by simp [nodeReads]))
+    exact head_load hA hE hP hT henv.T henv.minv henv.pos henv.volAcc hg ht hl hs hal hv hen henv.volParam
   | ptrToInt h hs =>
     simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_ptrToInt hA hE hT hg ht h hs
   | intToPtr h =>

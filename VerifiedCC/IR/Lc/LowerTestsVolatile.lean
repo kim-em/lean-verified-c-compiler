@@ -1141,6 +1141,83 @@ def entryReadsOf (fl : Bool) (src : String) : Option (Bool × Nat) :=
   [some (true, 1), some (true, 1)]
 #guard [false, true].map (entryReadsOf · "int f(volatile int *p, int x) { volatile int y = x; return *p + y; }") =
   [some (true, 0), some (true, 0)]
+-- A read-modify-write of a volatile parameter reads it by `readKind`, a
+-- `vload`, not `entry`: `x++`, `x += 2` and `--x` lower through the
+-- read-modify-write branches, which call `readKind` directly, and the
+-- lvalue conversion of `return x`, which `convKind` classifies, is
+-- unmarked and of `x` at its declared volatile type. The only `entry`
+-- read is the prologue's.
+#guard [false, true].map (entryReadsOf · "int f(volatile int x) { x++; x += 2; --x; return x; }") =
+  [some (true, 1), some (true, 1)]
+
+/-- The memory instructions of a lowered statement, in structural order
+(an `ite`'s two arms concatenated in syntax order), each with the slot it
+addresses (`?` for an address that is not a literal slot): `load.k@s`
+and `vload.k@s` with their load kind `k`, `store@s`, `vstore@s`,
+`init@s`, the other memory instructions by name (`copy`, the atomic
+ones, `va_*`, `call`), and the statements that call or
+allocate (`callMem`, `endFull`, `dynAlloc`, `dynFree`, `alloca`). -/
+def slotAccs : Lc.Stmt → List String
+  | .instr (.load _ p _ k) => [s!"load.{kindName k}@{slotName p}"]
+  | .instr (.vload _ p _ k) => [s!"vload.{kindName k}@{slotName p}"]
+  | .instr (.store p _ _) => [s!"store@{slotName p}"]
+  | .instr (.vstore p _ _) => [s!"vstore@{slotName p}"]
+  | .instr (.init p _ _) => [s!"init@{slotName p}"]
+  | .instr (.copy ..) => ["copy"]
+  | .instr (.aload ..) => ["aload"]
+  | .instr (.astore ..) => ["astore"]
+  | .instr (.armw ..) => ["armw"]
+  | .instr (.vaStart ..) => ["va_start"]
+  | .instr (.vaEnd ..) => ["va_end"]
+  | .instr (.vaArg ..) => ["va_arg"]
+  | .instr (.vaCopy ..) => ["va_copy"]
+  | .instr (.call ..) => ["call"]
+  | .callMem .. => ["callMem"]
+  | .endFull => ["endFull"]
+  | .dynAlloc .. => ["dynAlloc"]
+  | .dynFree .. => ["dynFree"]
+  | .alloca .. => ["alloca"]
+  | .seq a b | .ite _ a b => slotAccs a ++ slotAccs b
+  | .block b | .loop b | .scope _ b | .label _ b | .switch _ b | .case _ _ _ b | .dflt _ b | .dynExit _ b => slotAccs b
+  | _ => []
+where
+  slotName : IR.Expr .ptr → String
+    | .slot n => s!"{n}"
+    | _ => "?"
+  kindName : IR.LoadKind → String
+    | .plain => "plain"
+    | .char => "char"
+    | .fnPtr => "fnPtr"
+    | .entry => "entry"
+
+/-- `slotAccs` of function `f` of `src`, lowered at the flag `fl`. -/
+def slotAccsOf (fl : Bool) (src : String) : Option (List String) :=
+  match parse src with
+  | .error _ => none
+  | .ok p => match Lower.unit Target.x86_64_linux p fl with
+    | .ok u => (u.funcs.find? (·.name.name == "f")).map (slotAccs ·.body)
+    | .error _ => none
+
+-- The whole lowered body, in order, at both flags (`accOf`): which access
+-- belongs to which source operation (`x++` adds 1, `x += 2` adds 2,
+-- `--x` subtracts 1), and no jump or other statement among them.
+#guard [false, true].map (accOf "int f(volatile int x) { x++; x += 2; --x; return x; }" ·) = List.replicate 2
+  ["scope []", "t0 := load i32 @&slot0 al4 entry", "vstore i32 @&slot0 t0 al4", "scope []",
+   "t1 := vload i32 @&slot0 al4 char", "t2 := i32(t1)", "t3 := (t2 + 1:i32)", "t4 := i32(t3)",
+   "vstore i32 @&slot0 t4 al4", "t5 := vload i32 @&slot0 al4 char", "t6 := i32(t5)", "t7 := (t6 + 2:i32)",
+   "t8 := i32(t7)", "vstore i32 @&slot0 t8 al4", "t9 := vload i32 @&slot0 al4 char", "t10 := i32(t9)",
+   "t11 := (t10 - 1:i32)", "t12 := i32(t11)", "vstore i32 @&slot0 t12 al4", "t13 := vload i32 @&slot0 al4 char",
+   "ret t13", "end", "end"]
+-- The same function, instruction by instruction: the prologue's `entry`
+-- load and its `vstore` (the parameter's initialisation, `C.volEntry`),
+-- then each read-modify-write's `vload` (kind `char`) and `vstore` of
+-- slot 0, then `return x`'s `vload`. No RMW read is an ordinary load,
+-- none is missing, and there is no other memory instruction.
+#guard [false, true].map (slotAccsOf · "int f(volatile int x) { x++; x += 2; --x; return x; }") =
+  [some ["load.entry@0", "vstore@0", "vload.char@0", "vstore@0", "vload.char@0", "vstore@0", "vload.char@0", "vstore@0",
+     "vload.char@0"],
+   some ["load.entry@0", "vstore@0", "vload.char@0", "vstore@0", "vload.char@0", "vstore@0", "vload.char@0", "vstore@0",
+     "vload.char@0"]]
 -- The scan rejects an ordinary `entry` load whose operand is not a
 -- literal slot address (here a temporary) ...
 #guard entryReads (.instr (.load (t := .int .b32 true) ⟨2⟩ (.temp ⟨1⟩) 4 .entry)) = (false, 1)
@@ -1280,8 +1357,12 @@ def paramShape (f : Lc.Func) : List (Nat × String) × Bool × List (Nat × Nat 
   [some ([(0, "i32"), (1, "i8")], true, [(0, 4, 4, true), (1, 1, 1, true)]),
    some ([(0, "i32"), (1, "i8")], true, [(0, 4, 4, true), (1, 1, 1, true)])]
 
+/-- The parameters' blocks, of their declared types: `x`'s a `volatile
+int` holding 3, `c`'s a `volatile char` holding 5. -/
 def bX : Block := C.SemTestsVolatile.blk 4 (fun i => if i = 0 then .int 3 else .int 0)
-def bC : Block := { C.SemTestsVolatile.blk 1 (fun _ => .int 5) with align := 1, addr := some 32 }
+  (C.SemTests.fixTy (C.SemTests.fxQ .int { volatile := true }))
+def bC : Block := { C.SemTestsVolatile.blk 1 (fun _ => .int 5) (C.SemTests.fixTy (C.SemTests.fxQ .char { volatile := true })) with
+  align := 1, addr := some 32 }
 
 def m₀ : Mem :=
   { blocks := fun b => if b = 0 then some bX else if b = 1 then some bC else none, next := 2, clock := 1,
@@ -1361,6 +1442,103 @@ theorem ldC_silent {E : C.EnvSpec} {log : List Event} (a : Lc.Act) (k : Lc.Cont)
   | vol hv => cases hv
   | atomVol hv => cases hv
   | call hc => cases hc
+
+/-! #### C's entry of the same function, against the prologue (iii-2d-2d)
+
+`C.volEntry` of a synthetic activation with the same two parameter
+declarations as `int f(volatile int x, volatile char c)` (`bodyXC`, whose
+body is empty: only the entry prefix is compared), with `x` in block 0
+and `c` in block 1 of the same memory `m₀`: the block of the prologue, then each parameter's initialisation
+from its bound value, read through the parameter's type without
+`volatile` (`C.paramRead`, no event: the lowering's `entry` read, S2),
+and its volatile write (`Step.initVol`, the lowering's `vstore`, S1).
+Its two event-labelled steps are `lc_vol_param_prologue`'s, in the same
+order: the 32-bit write of 3 at 16, then the 8-bit write of 5 at 32
+(`c_vol_param_prologue`, `vol_param_prologue_events`). -/
+
+open VerifiedCC.C.SemTestsVolatile (L aligned0 exposeInts noConflict_le1)
+
+def vInt : Ast.QualType := .mk (.int .int) { volatile := true } none
+def vChar : Ast.QualType := .mk (.int .char) { volatile := true } none
+def pX : Ast.Param := { var := { name := "x", type := vInt, align := 4, loc := default }, incoming := vInt }
+def pC : Ast.Param := { var := { name := "c", type := vChar, align := 1, loc := default }, incoming := vChar }
+def bodyXC : Ast.FunctionBody := { params := #[pX, pC], locals := #[], body := .block #[] #[] }
+def actXC : C.Act :=
+  { unit := 0, fn := default, body := bodyXC, locals := fun v => if v = "x" then some 0 else if v = "c" then some 1 else none,
+    va := none }
+
+def evX : Event := .vol true 16 (.mk 32 (BitVec.ofInt 32 3))
+def evC : Event := .vol true 32 (.mk 8 (BitVec.ofInt 8 5))
+
+/-- **C's entry of `f`**: eighteen steps from `volEntry bodyXC` to the
+body, every one labelled `none` but the two `initVol`s (steps 8 and 16),
+labelled `evX` then `evC`. -/
+theorem c_vol_param_prologue {E : C.EnvSpec} {log : List Event} (k : C.Cont) :
+    ∃ (s₁ s₂ s₃ s₄ s₅ s₆ s₇ s₈ s₉ s₁₀ s₁₁ s₁₂ s₁₃ s₁₄ s₁₅ s₁₆ s₁₇ : C.State) (m' : Mem),
+      C.Step L E log (.stmt (C.volEntry bodyXC) k actXC [] m₀) none s₁ ∧ C.Step L E log s₁ none s₂ ∧
+      C.Step L E log s₂ none s₃ ∧ C.Step L E log s₃ none s₄ ∧ C.Step L E log s₄ none s₅ ∧ C.Step L E log s₅ none s₆ ∧
+      C.Step L E log s₆ none s₇ ∧ C.Step L E log s₇ (some evX) s₈ ∧ C.Step L E log s₈ none s₉ ∧
+      C.Step L E log s₉ none s₁₀ ∧ C.Step L E log s₁₀ none s₁₁ ∧ C.Step L E log s₁₁ none s₁₂ ∧
+      C.Step L E log s₁₂ none s₁₃ ∧ C.Step L E log s₁₃ none s₁₄ ∧ C.Step L E log s₁₄ none s₁₅ ∧
+      C.Step L E log s₁₅ (some evC) s₁₆ ∧ C.Step L E log s₁₆ none s₁₇ ∧
+      C.Step L E log s₁₇ none (.stmt bodyXC.body (.seq [] (.endBlock [] k)) actXC [] m') := by
+  refine ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, .block .nil, .nullSeq,
+    .initS (b := 0) (lv := pX.var) rfl rfl (.inl rfl), .initStore rfl,
+    .exprStep (noConflict_le1 _ (by decide)) (.of_plug (by rfl) .here)
+      (.unfold (n := .conv .lvalue _ true false []) (cat := .rvalue) rfl),
+    .exprStep (noConflict_le1 _ (by decide)) (.of_plug (by rfl) (.kid (i := 0) rfl .here)) (.localVar rfl),
+    .exprStep (noConflict_le1 _ (by decide)) (.of_plug (by rfl) .here)
+      (.load (c := .int 4 true) (al := 4) (b := 0) (off := 0) rfl rfl
+        (.ofLoad (.mk (.blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))) rfl
+          (.int (ints := [3, 0, 0, 0]) (exposeInts _ [3, 0, 0, 0]) rfl)) (by simp)) (by simp [C.WriteClash])),
+    .initVol (c := .int 4 true) (al := 4) (base := 16) rfl rfl
+      (.mk (.blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))) rfl rfl) (.known rfl rfl rfl) (.int rfl),
+    .initNil, .nullSeq,
+    .initS (b := 1) (lv := pC.var) rfl rfl (.inl rfl), .initStore rfl,
+    .exprStep (noConflict_le1 _ (by decide)) (.of_plug (by rfl) .here)
+      (.unfold (n := .conv .lvalue _ true false []) (cat := .rvalue) rfl),
+    .exprStep (noConflict_le1 _ (by decide)) (.of_plug (by rfl) (.kid (i := 0) rfl .here)) (.localVar rfl),
+    .exprStep (noConflict_le1 _ (by decide)) (.of_plug (by rfl) .here)
+      (.load (c := .int 1 true) (al := 1) (b := 1) (off := 0) rfl rfl
+        (.ofLoad (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl
+          (.int (ints := [5]) (exposeInts _ [5]) rfl)) (by simp)) (by simp [C.WriteClash])),
+    .initVol (c := .int 1 true) (al := 1) (base := 32) rfl rfl
+      (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl rfl) (.known rfl rfl rfl) (.int rfl),
+    .initNil, .nullSeq⟩
+
+/-- **Both entry reads of the C trace are `C.EntryRead`** (`x`'s at
+block 0, `c`'s at block 1, in `actXC`), so `RedUB.volObj`, which asks
+`¬ C.EntryRead`, makes neither undefined: the trace's loads are the only
+steps of those redexes' rules that apply. -/
+theorem c_entry_reads :
+    C.EntryRead ⟨L, actXC⟩ (.op (.conv .lvalue (.mk (.var (.local "x")) (.mk (.int .int) {} none) .lvalue default) true false [])
+      (.mk (.int .int) {} none) [.loc (.blk 0 0 .whole) []]) ∧
+    C.EntryRead ⟨L, actXC⟩ (.op (.conv .lvalue (.mk (.var (.local "c")) (.mk (.int .char) {} none) .lvalue default) true false [])
+      (.mk (.int .char) {} none) [.loc (.blk 1 0 .whole) []]) :=
+  ⟨⟨pX, by simp [actXC, bodyXC], rfl, rfl, rfl⟩, ⟨pC, by simp [actXC, bodyXC], rfl, rfl, rfl⟩⟩
+
+/-- **The same events, in the same order**: from the same memory, the
+lowered prologue's ten-step trace and C's eighteen-step trace from
+`volEntry bodyXC` to its body (each connected, every other step
+labelled `none`) each make exactly the volatile writes `evX` then
+`evC`; both entry reads are silent (`ldX_silent`, `ldC_silent`). -/
+theorem vol_param_prologue_events {E : C.EnvSpec} {log : List Event} (a : Lc.Act) (K : Lc.Cont) (stk : List Lc.Frame)
+    (hc : (a.ctx []).slot = G.slot) (k : C.Cont) :
+    (∃ (s₁ s₂ s₃ s₄ s₅ s₆ s₇ s₈ s₉ : Lc.State) (a' : Lc.Act) (m' : Mem),
+      Lc.Step [] E log (.stmt prologue K a stk m₀) none s₁ ∧ Lc.Step [] E log s₁ none s₂ ∧
+      Lc.Step [] E log s₂ none s₃ ∧ Lc.Step [] E log s₃ none s₄ ∧ Lc.Step [] E log s₄ (some evX) s₅ ∧
+      Lc.Step [] E log s₅ none s₆ ∧ Lc.Step [] E log s₆ none s₇ ∧ Lc.Step [] E log s₇ none s₈ ∧
+      Lc.Step [] E log s₈ none s₉ ∧
+      Lc.Step [] E log s₉ (some evC) (.stmt .skip K a' (Lc.recordEv (Lc.recordEv stk evX) evC) m')) ∧
+    (∃ (s₁ s₂ s₃ s₄ s₅ s₆ s₇ s₈ s₉ s₁₀ s₁₁ s₁₂ s₁₃ s₁₄ s₁₅ s₁₆ s₁₇ : C.State) (m' : Mem),
+      C.Step L E log (.stmt (C.volEntry bodyXC) k actXC [] m₀) none s₁ ∧ C.Step L E log s₁ none s₂ ∧
+      C.Step L E log s₂ none s₃ ∧ C.Step L E log s₃ none s₄ ∧ C.Step L E log s₄ none s₅ ∧ C.Step L E log s₅ none s₆ ∧
+      C.Step L E log s₆ none s₇ ∧ C.Step L E log s₇ (some evX) s₈ ∧ C.Step L E log s₈ none s₉ ∧
+      C.Step L E log s₉ none s₁₀ ∧ C.Step L E log s₁₀ none s₁₁ ∧ C.Step L E log s₁₁ none s₁₂ ∧
+      C.Step L E log s₁₂ none s₁₃ ∧ C.Step L E log s₁₃ none s₁₄ ∧ C.Step L E log s₁₄ none s₁₅ ∧
+      C.Step L E log s₁₅ (some evC) s₁₆ ∧ C.Step L E log s₁₆ none s₁₇ ∧
+      C.Step L E log s₁₇ none (.stmt bodyXC.body (.seq [] (.endBlock [] k)) actXC [] m')) :=
+  ⟨lc_vol_param_prologue a K stk hc, c_vol_param_prologue k⟩
 
 end Prologue
 

@@ -589,11 +589,10 @@ theorem defOK {fl vo : Bool} {d : FunctionDecl} {body : FunctionBody} (hs : DefS
     (hcov : d.type.variadic = false → C.DefCovered Target.x86_64_linux P.composites P.enums d.type body = true)
     (hf : func Target.x86_64_linux P.view d body fl = .ok fn)
     (hm : C.retInMem Target.x86_64_linux P.composites P.enums d.type.ret.ty = false)
-    (hft : Typed.funTypeOk P.enums (Slice.namedType (Slice.defType d body)) fl vo = true)
-    (hnv : ∀ p ∈ body.params.toList, C.TyNoVol P.composites p.var.type) :
+    (hft : Typed.funTypeOk P.enums (Slice.namedType (Slice.defType d body)) fl vo = true) :
     DefOKAt fl P d body fn := by
   have hlen := params_length hf
-  refine ⟨?_, ⟨?_, ?_⟩, ?_, hcov, ?_, Frontend.Slice.defType_ret d body ▸ Frontend.Slice.namedType_ret _ ▸ (Progress.funType_noAbiAt hft).2, hnv, func_resParam hf hm⟩
+  refine ⟨?_, ⟨?_, ?_⟩, ?_, hcov, ?_, Frontend.Slice.defType_ret d body ▸ Frontend.Slice.namedType_ret _ ▸ (Progress.funType_noAbiAt hft).2, func_resParam hf hm⟩
   · refine pw_of_index (by simp [hlen]) fun i c t hc ht => ?_
     rw [List.getElem?_map] at hc ht
     obtain ⟨p, hp, rfl⟩ := Option.map_eq_some_iff.1 hc
@@ -687,8 +686,7 @@ theorem defOK_mem {fl vo : Bool} {d : FunctionDecl} {body : FunctionBody} (hs : 
     (hdm : Typed.defRetMemOk Target.x86_64_linux P d body fl vo = true)
     (hcov : C.DefCovered Target.x86_64_linux P.composites P.enums d.type body = true)
     (hf : func Target.x86_64_linux P.view d body fl = .ok fn)
-    (hm : C.retInMem Target.x86_64_linux P.composites P.enums d.type.ret.ty = true)
-    (hnv : ∀ p ∈ body.params.toList, C.TyNoVol P.composites p.var.type) :
+    (hm : C.retInMem Target.x86_64_linux P.composites P.enums d.type.ret.ty = true) :
     DefMemOKAt fl P d body fn := by
   have hlen := params_length hf
   have hf' := hf
@@ -737,7 +735,7 @@ theorem defOK_mem {fl vo : Bool} {d : FunctionDecl} {body : FunctionBody} (hs : 
       · exact hty
       · rw [hit] at h₁; rw [hvt] at h₂; cases h₁; cases h₂; rfl
   refine ⟨?_, ⟨hpe, fun a ha => slotsOK_of_func hf ha, funcMem_resParam hf hm, funcMem_body hf hm⟩,
-    fun p hp => hs.objs p.var (List.mem_append_left _ (List.mem_map_of_mem hp)), hcov, hvar, ?_, hnv⟩
+    fun p hp => hs.objs p.var (List.mem_append_left _ (List.mem_map_of_mem hp)), hcov, hvar, ?_⟩
   · refine pw_of_index (by rw [List.length_map, List.length_map, hlen]) fun i c t hc ht => ?_
     rw [List.getElem?_map] at hc ht
     obtain ⟨p, hp, rfl⟩ := Option.map_eq_some_iff.1 hc
@@ -802,17 +800,13 @@ theorem sliceFacts_setting {fl vo : Bool} {ps : List Program} [Profiles ps] {us 
     (hl : LowersAt fl vo (Profiles.retained ps) ps us) : DefsOKAt fl ps ∧ RetsOKAt fl ps ∧ ObjsPos ps := by
   refine ⟨fun u sym P d body fn hP hd hf => ?_, retsOKAt fl ps, fun u sym d body hd => ?_⟩
   · obtain ⟨hmem, hb⟩ := Progress.funDefIn_mem (L := srcL ps) hP hd
-    have hV := objsNoVol_of_lower hl u sym d body hd
-    rw [CStep.comps_of_unit hP] at hV
-    have hnv : ∀ p ∈ body.params.toList, C.TyNoVol P.composites p.var.type :=
-      fun p hp => hV p.var (List.mem_append_left _ (List.mem_map_of_mem hp))
     refine ⟨fun hm => defOK (defSlice hl hP hmem hb) (defCovered hl hP hmem hb) hf hm
-      (defFunType hl hP hmem hb hm) hnv, fun hm => ?_⟩
+      (defFunType hl hP hmem hb hm), fun hm => ?_⟩
     -- A result returned in memory (`Lower.funcMem`), not variadic.
     have hdm := defRetMem hl hP hmem hb hm
     have hvar : d.type.variadic = false := by
       cases fl <;> simp only [Typed.defRetMemOk, Bool.and_eq_true, Bool.not_eq_true'] at hdm <;> exact hdm.1.2
-    exact defOK_mem (defParams hl hP hmem hb) hdm (defCovered hl hP hmem hb hvar) hf hm hnv
+    exact defOK_mem (defParams hl hP hmem hb) hdm (defCovered hl hP hmem hb hvar) hf hm
   · obtain ⟨P, hP⟩ := Progress.funDefIn_unit hd
     obtain ⟨hmem, hb⟩ := Progress.funDefIn_mem (L := srcL ps) hP hd
     rw [CStep.comps_of_unit hP, CStep.enums_of_unit hP]
