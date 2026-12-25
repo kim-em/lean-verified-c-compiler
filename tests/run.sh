@@ -4939,8 +4939,9 @@ timed_pair "time report covers delegated stages" "$delegated" "the linked image 
 
 # --- The middle end's outcome counts (docs/design/OPT.md, section 2.3,
 # *Reporting*): one entry per pass per compiled unit, at the level the
-# unit ran. The schedule is constant folding (M1), then compare-and-branch
-# (B3), at every level but -O0. Each pass's PR adds its counts here.
+# unit ran. The schedule is slot promotion (M3), then constant folding
+# (M1), then compare-and-branch (B3), at every level but -O0. Each pass's
+# PR adds its counts here.
 #   outcome_rows REPORT...: the outcome rows of each report, by unit, the
 #   compilation ordinal dropped (so that a unit's rows in a two-unit
 #   invocation compare with its own compilation's).
@@ -4957,10 +4958,12 @@ rm -f "$out/time.jsonl"
 "$cc" -O0 "$fx/a.c" "$fx/b.c" -o "$out/tlv" --time-report="$out/time.jsonl" 2>/dev/null && \
 python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).readline()); o=r["outcomes"]; assert isinstance(o, list) and o == [] and r["compilations"] == 2, r' \
   "$out/time.jsonl" && pass "time report: outcome counts at -O0 (two units recorded, no pass run)" || fail "time report: outcome counts at -O0"
-#   At every other level, a fold row then a cmpbr row per unit, each the
-#   unit's own compilation's (a.c's folds -7 / 2's negation, and both its
-#   functions branch on comparisons, so its counts differ from b.c's,
-#   which has nothing to fold or substitute).
+#   At every other level, a promote row, a fold row and a cmpbr row per
+#   unit, each the unit's own compilation's (a.c's main promotes its
+#   local i, folding changes main, folding -7 / 2's negation and the
+#   conversion promotion adds to i's initial 0, and both its functions
+#   branch on comparisons, so its counts differ from b.c's, which has
+#   nothing to promote, fold or substitute).
 for lvl in -O1 -O2 -O3 -Os -Og; do
   rm -f "$out/time.jsonl" "$out/ta.jsonl" "$out/tb.jsonl"
   "$cc" $lvl "$fx/a.c" "$fx/b.c" -o "$out/tlv" --time-report="$out/time.jsonl" 2>/dev/null && \
@@ -4968,12 +4971,12 @@ for lvl in -O1 -O2 -O3 -Os -Og; do
   python3 -I -c "$outcome_rows"'
 r, d = rows(sys.argv[1]); _, a = rows(sys.argv[2]); _, b = rows(sys.argv[3])
 ua, ub = sys.argv[4], sys.argv[5]
-assert r["compilations"] == 2 and [(o["unit"], o["compilation"]) for o in r["outcomes"]] == [(ua, 0), (ua, 0), (ub, 1), (ub, 1)], r
+assert r["compilations"] == 2 and [(o["unit"], o["compilation"]) for o in r["outcomes"]] == [(ua, 0)] * 3 + [(ub, 1)] * 3, r
 assert d == {ua: a[ua], ub: b[ub]}, (d, a, b)
 c = lambda rs: [(o["pass"], o["changed"], o["noChange"], o["fallback"]) for o in rs]
-assert c(a[ua]) == [("fold", 1, 1, 0), ("cmpbr", 2, 0, 0)] and c(b[ub]) == [("fold", 0, 1, 0), ("cmpbr", 0, 1, 0)], (a, b)' \
+assert c(a[ua]) == [("promote", 1, 1, 0), ("fold", 1, 1, 0), ("cmpbr", 2, 0, 0)] and c(b[ub]) == [("promote", 0, 1, 0), ("fold", 0, 1, 0), ("cmpbr", 0, 1, 0)], (a, b)' \
     "$out/time.jsonl" "$out/ta.jsonl" "$out/tb.jsonl" "$fx/a.c" "$fx/b.c" \
-    && pass "time report: outcome counts at $lvl (a fold and a cmpbr row per unit, each its own compilation's, a.c's and b.c's differing)" || fail "time report: outcome counts at $lvl"
+    && pass "time report: outcome counts at $lvl (a promote, a fold and a cmpbr row per unit, each its own compilation's, a.c's and b.c's differing)" || fail "time report: outcome counts at $lvl"
 done
 #   The fold in the emitted code: 6 * 7 is an imul at -O0, the constant
 #   42 at every other level.
@@ -4985,6 +4988,64 @@ for lvl in -O1 -O2 -O3 -Os -Og; do
 done
 [ $fok = 1 ] && pass "constant folding: 6 * 7 is an imul at -O0 and the constant 42 at -O1, -O2, -O3, -Os and -Og" \
   || fail "constant folding: 6 * 7 not folded as expected"
+#   Slot promotion in the emitted code (OPT.md M3, `Opt.promote`): f's
+#   locals s and i are read from the frame at -O0 and kept in
+#   temporaries at every other level, where the only C slot f reads is
+#   its parameter n's (a parameter's slot is no candidate), and the
+#   writes of s and i are kept (M3-c keeps every write; the test checks
+#   this fixture's write counts). The test's
+#   recognition rule, for the current emitter: within f's own body (from
+#   `f:` to its `.cfi_endproc`, with no other global label between), a
+#   C slot access is `lea K(%rsp), %rcx` then a move from `(%rcx)` (a
+#   read of slot K) or to it (a write); n's slot is the first one
+#   written (the emitter stores the parameters first); and every other
+#   line with a memory operand is the stack probe `cmpb $0, (%rsp)`, a
+#   `(%rip)` address, the entry's save of a callee-saved register
+#   (`movq %R, K(%rsp)`, before f's first jump) or that register's
+#   matching reload from the same offset (anywhere in f's body). The
+#   program checks the loop's zero-, one- and many-trip results (each
+#   iteration adds i + 1), the same at every level.
+printf 'int f(int n) { int s = 0; for (int i = 0; i < n; i++) s += i + 1; return s; }\nint main(void) { return f(0) == 0 && f(1) == 1 && f(10) == 55 ? 0 : 1; }\n' > "$out/prom.c"
+#   prom_loads FILE.s MODE: with either MODE, f writes n's slot once and
+#   two other slots twice each (an initialiser's and the loop's store);
+#   with MODE O0, the slots f reads are exactly the three it writes; with
+#   MODE opt, exactly n's.
+prom_loads='import re, sys
+L = [l.strip() for l in open(sys.argv[1])]
+i = L.index("f:")
+L = L[i + 1:L.index(".cfi_endproc", i)]
+if any(re.fullmatch(r"[A-Za-z_][\w.$]*:", l) for l in L): sys.exit(1)
+j = next(k for k, l in enumerate(L) if l.startswith("jmp"))
+cs = {"rbx", "rbp", "r12", "r13", "r14", "r15"}
+saved, rd, wr, used = set(), [], [], set()
+for k, l in enumerate(L):
+    m = re.fullmatch(r"movq %(\w+), (\d*)\(%rsp\)", l)
+    if k < j and m and m.group(1) in cs: saved.add((m.group(1), m.group(2))); used.add(k)
+for k, l in enumerate(L):
+    if k in used or "(" not in l or l.startswith("."): continue
+    m = re.fullmatch(r"leaq? (\d*)\(%rsp\), %rcx", l)
+    n = L[k + 1] if k + 1 < len(L) else ""
+    if m and re.fullmatch(r"mov\w* \(%rcx\), %\w+", n): rd.append(m.group(1)); used.add(k + 1); continue
+    if m and re.fullmatch(r"mov\w* %\w+, \(%rcx\)", n): wr.append(m.group(1)); used.add(k + 1); continue
+    m = re.fullmatch(r"movq (\d*)\(%rsp\), %(\w+)", l)
+    if m and (m.group(2), m.group(1)) in saved: continue
+    if l == "cmpb $0, (%rsp)" or re.fullmatch(r"leaq? [\w.$]+\(%rip\), %\w+", l): continue
+    sys.exit(1)
+if not wr: sys.exit(1)
+p = wr[0]
+o = set(wr) - {p}
+ok = len(o) == 2 and wr.count(p) == 1 and all(wr.count(x) == 2 for x in o)
+ok = ok and set(rd) == (set(wr) if sys.argv[2] == "O0" else {p})
+sys.exit(0 if ok else 1)'
+pok=1
+"$cc" -O0 -S "$out/prom.c" -o "$out/prom-O0.s" && python3 -I -c "$prom_loads" "$out/prom-O0.s" O0 || pok=0
+"$cc" -O0 "$out/prom.c" -o "$out/prom-O0" && timeout --kill-after=10 60 "$out/prom-O0" || pok=0
+for lvl in -O1 -O2 -O3 -Os -Og; do
+  "$cc" $lvl -S "$out/prom.c" -o "$out/prom$lvl.s" && python3 -I -c "$prom_loads" "$out/prom$lvl.s" opt || pok=0
+  "$cc" $lvl "$out/prom.c" -o "$out/prom$lvl" && timeout --kill-after=10 60 "$out/prom$lvl" || pok=0
+done
+[ $pok = 1 ] && pass "slot promotion: f's locals are read from the frame at -O0, and at -O1, -O2, -O3, -Os and -Og only its parameter's slot is, their writes kept, with the same zero-, one- and many-trip results" \
+  || fail "slot promotion: f's slot reads at -O0 or at another level, or a result, differ from what promotion gives"
 #   A 32-bit value set by a 64-bit copy (OPT.md B1, `Rules.set64Rule`):
 #   at -O0 a 32-bit copy whose source and destination share a register
 #   is emitted as `movq %rX, %rax; movl %eax, %eax; movq %rax, %rX`; at
@@ -5056,11 +5117,11 @@ ua, ub = sys.argv[4], sys.argv[5]
 n = [p["pass"] for p in r["passes"]]
 assert r["compilations"] == 2 and sum(x.startswith("replay:") for x in n) == 2 and "check-image" in n, n
 assert all(o["replay"] for o in r["outcomes"]) and not any(o["replay"] for o in a[ua] + b[ub]), r
-assert sorted(o["compilation"] for o in r["outcomes"]) == [0, 0, 1, 1] and sorted(o["unit"] for o in r["outcomes"]) == sorted([ua, ua, ub, ub]), r
+assert sorted((o["unit"], o["compilation"]) for o in r["outcomes"]) == sorted([(ua, 0)] * 3 + [(ub, 1)] * 3), r
 strip = lambda rs: [{k: v for k, v in o.items() if k != "replay"} for o in rs]
 assert {u: strip(rs) for u, rs in d.items()} == {ua: strip(a[ua]), ub: strip(b[ub])}, (d, a, b)
 c = lambda rs: [(o["pass"], o["changed"], o["noChange"], o["fallback"]) for o in rs]
-assert c(a[ua]) == [("fold", 1, 0, 0), ("cmpbr", 0, 1, 0)] and c(b[ub]) == [("fold", 1, 1, 0), ("cmpbr", 0, 2, 0)], (a, b)' \
+assert c(a[ua]) == [("promote", 0, 1, 0), ("fold", 1, 0, 0), ("cmpbr", 0, 1, 0)] and c(b[ub]) == [("promote", 0, 2, 0), ("fold", 1, 1, 0), ("cmpbr", 0, 2, 0)], (a, b)' \
     "$out/time.jsonl" "$out/ta.jsonl" "$out/tb.jsonl" "$out/ra.c" "$out/rb.c" \
     && pass "time report: a checked separate link of two -O1 units with level-dependent code, the image checked, each replay recorded with its unit's own counts" \
     || fail "time report: replayed units recorded"
@@ -5076,8 +5137,9 @@ rm -f "$out/time.jsonl"
 # The stage-by-stage timer runs the compiler's stages, the two prunes
 # at their places included: its assembly is
 # `compileUnit`'s, at each level, with the schedule's counts (at -O1,
-# constant folding's and compare-and-branch's, each timed as its own
-# stage, with a.c's counts in its own lean-cc report; none at -O0).
+# slot promotion's, constant folding's and compare-and-branch's, each
+# timed as its own stage, with a.c's counts in its own lean-cc report;
+# none at -O0).
 opt_timer="$root/.lake/build/bin/opt-timer"
 if (cd "$root" && lake build opt-timer > "$out/opt-timer-build.log" 2>&1) && [ -x "$opt_timer" ]; then
   for lvl in -O0 -O1; do
@@ -5087,9 +5149,9 @@ if (cd "$root" && lake build opt-timer > "$out/opt-timer-build.log" 2>&1) && [ -
     python3 -I -c 'import json,sys
 rs = [json.loads(l) for l in open(sys.argv[1])]
 own = [{k: o[k] for k in ("pass", "changed", "noChange", "fallback")} for o in json.loads(open(sys.argv[3]).readline())["outcomes"]]
-mid = ["pass:fold", "pass:cmpbr"] if sys.argv[2] != "O0" else []
+mid = ["pass:promote", "pass:fold", "pass:cmpbr"] if sys.argv[2] != "O0" else []
 want = ["lower","checkLowered","linearise","prune:linearised","ssa"] + mid + ["prune:middle","checkLinearised","select","prepare","place","emit"]
-assert own == ([{"pass": "fold", "changed": 1, "noChange": 1, "fallback": 0}, {"pass": "cmpbr", "changed": 2, "noChange": 0, "fallback": 0}] if mid else []), own
+assert own == ([{"pass": "promote", "changed": 1, "noChange": 1, "fallback": 0}, {"pass": "fold", "changed": 1, "noChange": 1, "fallback": 0}, {"pass": "cmpbr", "changed": 2, "noChange": 0, "fallback": 0}] if mid else []), own
 assert len(rs)==2 and all(r["agrees"] is True and r["outcomes"]==own and r["level"]==sys.argv[2] and [s["stage"] for s in r["stages"]]==want and all(type(t["ns"]) is int and t["ns"] >= 0 for t in r["stages"]) for r in rs), rs' \
       "$out/opt-timer.jsonl" "${lvl#-}" "$out/ta.jsonl" && pass "opt-timer $lvl: the compiler's stages, timed, with lean-cc's counts" || fail "opt-timer $lvl: $(head -c 300 "$out/opt-timer.err")"
   done

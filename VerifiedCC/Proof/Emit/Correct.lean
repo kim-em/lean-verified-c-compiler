@@ -83,6 +83,8 @@ This file reduces it to per-step obligations, and proves the reduction.
 
 namespace VerifiedCC.Proof.Emit
 
+open scoped VerifiedCC.Backend.X64.Mx.FuncEq
+
 variable {prof : VerifiedCC.Target.Link.Profile}
 
 open VerifiedCC.Sem
@@ -374,7 +376,7 @@ through (`Abi.EvMatch`). -/
 def ECtx.EM (E : ECtx) : Abi.X64Event → List C.Event → Prop := Abi.EvMatch E.X
 
 /-- The function's number in its unit (for its labels). -/
-def fidx (E : ECtx) (a : Mx.Act) : Nat := ((E.P[a.unit]?).map fun un => un.funcs.idxOf a.fn).getD 0
+noncomputable def fidx (E : ECtx) (a : Mx.Act) : Nat := ((E.P[a.unit]?).map fun un => un.funcs.idxOf a.fn).getD 0
 
 /-- The symbol references of the `u`-th unit's functions (`fnsOf`). -/
 def ECtx.fns (E : ECtx) (u : Nat) : List SymRef := fnsOf E.P u
@@ -503,7 +505,7 @@ def ContSite (c : Mx.Act) (l : IR.Label) (k : Nat) (ret : Option (Bits × Bool �
 /-- The return address of the call at instruction `k` of block `l`, or
 the address just after the access of a volatile load or of an atomic
 access with a result there (`ContAcc`). -/
-def contAddr (E : ECtx) (c : Mx.Act) (l : IR.Label) (k : Nat) : BitVec 64 :=
+noncomputable def contAddr (E : ECtx) (c : Mx.Act) (l : IR.Label) (k : Nat) : BitVec 64 :=
   (E.addr (E.pl.cont c.unit (fidx E c) l k)).toBitVec
 
 mutual
