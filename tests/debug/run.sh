@@ -39,7 +39,9 @@
 # * the line rows read back (D2e0): each unit's line program holds its
 #   model rows, at the checked link and at --check-image; refused, in an
 #   object and in an image: a row's line, a row's address, the code's
-#   end, a file's name and default_is_stmt each changed;
+#   end, a file's name and default_is_stmt each changed; at -O0 and
+#   -O2, DWARF 5 and 4, the image's rows are exactly the .loc lines (GNU
+#   as adds none of its own);
 # * glibc's backtrace() through -g frames (tests/unwind/chain.c);
 # * gdb: a breakpoint by line and a backtrace naming file and line
 #   through compiled frames, at -O0 (gcc -g's frames and lines) and -O1.
@@ -875,6 +877,26 @@ if "$cc" -fvcc-require-image-check c4.o m4.o -o rb-ln 2> rb.err; then
     else fail "readback: the line rows' $kind patch: $(head -2 rb.err)"; fi
   done
 else fail "readback: the line rows' link: $(head -2 rb.err)"; fi
+# GNU as adds no row of its own (none for the end of the code, none for
+# the CFI directives): at -O0 and -O2, DWARF 5 and 4, the exact-rows check
+# passes at the checked link and at --check-image, and the image's line
+# programs have exactly as many rows as the units' assembly has .loc
+# lines (the decoder refuses a program whose rows are not the model's,
+# an extra one among them: tests/lean/DriverTests.lean, linerows_verdict).
+for o in 0 2; do
+  for v in 5 4; do
+    rm -f rb-lo
+    if "$cc" -g -gdwarf-$v -O$o -S calls.c -o lo-c.s 2> rb.err && "$cc" -g -gdwarf-$v -O$o -S main.c -o lo-m.s 2>> rb.err \
+       && "$cc" -fvcc-require-image-check -g -gdwarf-$v -O$o calls.c main.c -o rb-lo 2>> rb.err && ./rb-lo \
+       && "$cc" --check-image=rb-lo 2>> rb.err; then
+      nloc=$(cat lo-c.s lo-m.s | grep -c $'^\t\.loc ')
+      nrow=$(LC_ALL=C readelf --debug-dump=decodedline rb-lo | grep -cE '^(calls|main)\.c +[0-9]+ +0x')
+      if [ "$nloc" -gt 0 ] && [ "$nloc" = "$nrow" ]; then
+        pass "readback: the line rows at -O$o, DWARF $v: the checked link and --check-image pass, $nrow rows for $nloc .loc lines"
+      else fail "readback: the line rows at -O$o, DWARF $v: $nrow rows in the image for $nloc .loc lines"; fi
+    else fail "readback: the line rows at -O$o, DWARF $v: $(head -2 rb.err)"; fi
+  done
+done
 cd ..
 
 # --- glibc's backtrace() through -g frames: h g f top main, each

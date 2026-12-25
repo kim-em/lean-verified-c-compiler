@@ -7011,6 +7011,12 @@ theorem linerows_verdict : True := by
   run_tac expectEq (errHas (verdict "o" (dbgOf [cuA 5 (some 5)] (syms := [("__vcc_text.a", [16])])) [eA] true true) "not at its unit's code" &&
     errHas (verdict "i" (dbgOf [cuA 5 (some 5)] (syms := [("__vcc_text.a", [16])])) [eA] false false) "no line table") true
   run_tac expectEq (errHas (verdict "o" (dbgOf [cuA 5 (some 5)]) [{ eA with lines := none }] true true) "no model of its line rows") true
+  -- An extra row the model does not have (one GNU as might add on its
+  -- own, at the end of the code, say), and a missing one.
+  run_tac expectEq (errHas (verdict "o" (dbgOf [cuA 5 (some 5)] (prog5 (setAddr 0 ++ [1, 75, 2, 3, 1, 2, 1] ++ endSeq))) [eA] true true)
+    "it has 3 rows where the model has 2" &&
+    errHas (verdict "o" (dbgOf [cuA 5 (some 5)] (prog5 (setAddr 0 ++ [1, 2, 8] ++ endSeq))) [eA] true true)
+    "it has 1 rows where the model has 2") true
   trivial
 
 -- Two copies of the unit in an image, each with its line table; one of
