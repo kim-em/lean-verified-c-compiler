@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.C.Closed
+import VerifiedCC.Proof.CStep.EraseMarks
 import VerifiedCC.C.SemTestsCallInMem
 
 /-!
@@ -909,7 +910,8 @@ theorem callIn_flt_no_ub (L : Linked) (E : EnvSpec) (log : List Event) {stk m f 
   intro h
   cases h with
   | callInUB _ ht _ hops hv _ => exact hno _ _ _ _ ht hops ⟨_, _, _, hv⟩
-  | envPlaceUB he _ _ _ hn => simp only [envRespOps, Option.some.injEq] at he; subst he; exact hn hok
+  | envPlaceUB he _ _ _ hn =>
+    simp only [envRespOps, Option.some.injEq] at he; subst he; exact hn (Mem.envOps_eraseEnvMarks' hok)
 
 /-- **An old-style `float` parameter holds its promoted `double`
 argument rounded to `float`** (C17 6.9.1p10, 6.5.16.1p2, 6.3.1.5): any

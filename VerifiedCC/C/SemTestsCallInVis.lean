@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.C.Step
 import VerifiedCC.Proof.CStep.CallInMono
+import VerifiedCC.Proof.CStep.EraseMarks
 
 /-!
 # Tests: a call in's target is judged after its operations (issue #487)
@@ -352,7 +353,7 @@ theorem callIn_after_reads_arity (x : BitVec 32) :
     cases hops with | read hr hn => cases hn; obtain ⟨rfl, rfl⟩ := (read_target hr).2 _ _ _ ht; rcases hv with ⟨-, hl⟩ | ⟨hm⟩ <;> first | cases hl | exact nomatch hm
   | envBad h => exact hnv h
   | envPlaceUB he _ _ _ hno =>
-    simp only [envRespOps, Option.some.injEq] at he; subst he; exact hno ⟨_, .read read_shares .nil⟩
+    simp only [envRespOps, Option.some.injEq] at he; subst he; exact hno (Mem.envOps_eraseEnvMarks' ⟨_, .read read_shares .nil⟩)
   | asmBad h => cases h
 
 /-- **Without the read, the call in is the environment's violation**: no

@@ -874,6 +874,17 @@ def Mem.endEnvWrite (m : Mem) : Option Ptr → Mem
     { m with blocks := fun b' => if b' = b then (m.blocks b').map ({ · with envNoWrite := true }) else m.blocks b' }
   | _ => m
 
+/-- `m` with every block's mark that the environment may no longer write
+it erased (`Block.envNoWrite`, `Mem.endEnvWrite`). Used only for the
+"no execution of the operations completes" premise of the environment's
+placement fallback (`Step.envPlaceUB`, and `EnvPlaceStep`, which
+classifies its steps): the mark makes a write of a returned call out's
+result buffer the environment's violation, and must not also turn a
+response whose only completing execution writes that buffer into the
+program's undefined behaviour (Quake Q5 PR C2, F2). -/
+def Mem.eraseEnvMarks (m : Mem) : Mem :=
+  { m with blocks := fun b => (m.blocks b).map ({ · with envNoWrite := false }) }
+
 /-- **The value an external call returns** to the activation `a` that
 made it, with result type `rt`, read in `m` (giving `m₂`). A structure
 result returned in memory (`retInMem`) is read from the temporary the
@@ -2932,9 +2943,12 @@ inductive Step : State → Option Event → State → Prop
   | envBad {stk m ev} : EnvViolation L E log stk m ev → Step (.wait stk m) (some ev) .envWrong
   /-- The resource fallback of an environment response (explicit
   restriction: docs/C-SEMANTICS.md, *Restrictions*, 1 (b); issue #309):
-  see the premises and `envRespOps`. -/
+  see the premises and `envRespOps`. That no execution completes is
+  judged with the marks of returned call outs' result buffers erased
+  (`Mem.eraseEnvMarks`): a write of such a buffer is the environment's
+  violation only (`envBad`), never the reason for this fallback. -/
   | envPlaceUB {stk m ev ops} : envRespOps ev = some ops → ContractOK L E log m stk ev → EnvRespOK L stk m ev →
-      m.EnvPlaceFail (E.area log) ops → (¬ ∃ m₁, m.EnvOps (E.area log) ops m₁) →
+      m.EnvPlaceFail (E.area log) ops → (¬ ∃ m₁, m.eraseEnvMarks.EnvOps (E.area log) ops m₁) →
       Step (.wait stk m) (some ev) .wrong
   -- Statement expressions (GNU; docs/C-SEMANTICS.md, *Statement expressions*).
   /-- A statement expression `({ ... })` at an evaluable position (GCC's

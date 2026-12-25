@@ -2078,11 +2078,17 @@ assumes of the other code in the process:
     with its operations (`Mem.EnvOps`), as any live shared storage of the
     units. After the return, in a later call out or in a callback, it may
     still read them but may not write them: `C.Step.extRet` marks the
-    buffer (`Block.envNoWrite`), and such a write is the environment's
-    violation (`Block.EnvWritable`, `Mem.EnvBadOps.writeBad`). The mark
-    leaves the buffer shared and in the current shared view (a view
-    saved earlier keeps what it had), no contract's view carries it
-    (`C.Mem.envView` erases it), and no store of the units' reads it.
+    buffer (`Block.envNoWrite`), and a write operation that reaches one
+    of its bytes fails `Block.EnvWritable`. The response is then
+    classified as any other (`C.EnvViolation`: its contract, shape and
+    earlier operations as before; a reached write makes it the
+    environment's violation, `Mem.EnvBadOps.writeBad`), and such a write
+    never makes a response the placement fallback (`C.Step.envPlaceUB`
+    asks whether the operations could complete with the marks erased,
+    `Mem.eraseEnvMarks`). The mark leaves the buffer shared and in the
+    current shared view (a view saved earlier keeps what it had), no
+    contract's memory carries it (`C.Mem.envView` erases it), and no
+    store of the units' reads it.
     An `asm` block's own access is checked by `Mem.AsmAccess`, not by
     `Block.EnvWritable`, so a `"memory"` block may still write the live
     buffer. Raw byte access does not make

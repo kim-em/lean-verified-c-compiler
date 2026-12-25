@@ -6893,16 +6893,20 @@ semantics and `SemTestsRetMemFixtures`.
 The rules mutated here are `C.Step.extRet` (which marks the buffer,
 `Mem.endEnvWrite`), `C.Mem.EnvOps.write` (which reads the mark through
 `Block.EnvWritable`) and `C.Mem.envView` (which erases it from an `asm`
-block's contract's view). Each of the three below is killed by its
-named test when run locally. `q5-envops-write-mark` also breaks
+block's contract's view), and `C.Step.envPlaceUB` (whose "no execution
+completes" clause is judged with the marks erased, `Mem.eraseEnvMarks`).
+Each of the four below is killed by its named test when run locally. `q5-envops-write-mark` also breaks
 `Proof.CStep.envOps_widen`, which `SemTestsCallOutMem` imports, so its
-test is in VerifiedCC/C/SemTestsCallOutMemPlace.lean.
+test is in VerifiedCC/C/SemTestsCallOutMemPlace.lean; so is
+`q5-envplace-erase`'s, since the proofs elsewhere that use the erased
+clause break under it too.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
 | `q5-extret-envnowrite` | C/Step | Step.extRet: the return does not mark the temporary, so the environment may still write it | C/SemTestsCallOutMem `write_after_return_bad` | not measured |
 | `q5-envops-write-mark` | C/Env | EnvOps.write: the environment's write ignores the mark | C/SemTestsCallOutMemPlace `no_env_write_marked` | not measured |
 | `q5-envview-mark` | C/Env | Mem.envView: an `asm` block's contract sees the mark | C/SemTestsCallOutMem `envView_after_return` | not measured |
+| `q5-envplace-erase` | C/Step | Step.envPlaceUB: no completing execution judged on the marked memory | C/SemTestsCallOutMemPlace `marked_write_no_fallback` | not measured |
 
 ## #440 PR 3b: conversions between pointers and integers
 

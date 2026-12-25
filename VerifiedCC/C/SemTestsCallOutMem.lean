@@ -639,9 +639,9 @@ theorem write_after_return_bad (A : Nat → Prop) (hbr : ¬ RetBreach log mT) :
   ⟨_, .extRet trivial .nil extRetVal_reads .here hbr, write_4096_bad rfl 1⟩
 
 /-- **Nor is the write an operation it may do**: in the memory
-`Step.extRet` resumes with, a write of byte 0 has no outcome
-(`Mem.EnvOps.write` needs `Block.EnvWritable`), so the response is a
-violation only, not also a step. -/
+`Step.extRet` resumes with, a write of byte 0 has no successful outcome
+(`Mem.EnvOps.write` needs `Block.EnvWritable`); a response with it steps
+only to `.envWrong` (`Step.envBad`, as `h_write_bad`). -/
 theorem no_write_after_return (A : Nat → Prop) (v : BitVec 8) :
     ¬ ∃ m', mR.popView.EnvOps A [.write 4096 v] m' := by
   rintro ⟨m', h⟩
@@ -657,8 +657,9 @@ theorem no_write_after_return (A : Nat → Prop) (v : BitVec 8) :
 
 /-- **An `asm` block's contract cannot see the mark**: the view it is
 given (`Mem.envView`) of the memory after the return is the view of the
-memory before it (`Block.envNoWrite` erased), so its precondition's
-verdict cannot depend on whether the call has returned. -/
+memory before it (`Block.envNoWrite` erased), so with its other inputs
+(the projected history, the operands) held fixed, its precondition's
+verdict cannot depend on the mark. -/
 theorem envView_after_return : mR.envView = mT.envView := by
   simp only [mR, aT, Mem.envView, Mem.endEnvWrite]
   congr 1

@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.CStep.Mem
+import VerifiedCC.Proof.CStep.EraseMarks
 import VerifiedCC.Proof.CStep.Snap
 import VerifiedCC.C.SemTestsMainArgv
 import VerifiedCC.C.SemTestsDeepTactics
@@ -693,7 +694,7 @@ theorem env_read_place_ub (log : List Event) (c : ExprCont) (k : Cont) (a : Act)
     (fun p i hm _ => by
       simp only [fragSh, List.mem_singleton] at hm; cases hm; exact ⟨oneBlk, rfl, by decide⟩)
     (mFr_may_read v) fun ⟨m₁, he⟩ => ?_)
-    fun ⟨m', h⟩ => ?_
+    (Mem.not_envOps_erase (by unmarked [mFr]) fun ⟨m', h⟩ => ?_)
   · exact mFr_no_expose _ ⟨m₁, by simpa [fragSh] using he⟩
   · cases h with
     | read hr _ =>
@@ -769,7 +770,7 @@ theorem env_ret_place_ub (log : List Event) (c : ExprCont) (k : Cont) (a : Act) 
       (fun p i hm _ => by
         simp only [fragSh, List.mem_singleton] at hm; cases hm; exact ⟨oneBlk, rfl, by decide⟩)
       (mFr_may_read v) fun ⟨m₁, he⟩ => mFr_no_expose _ ⟨m₁, by simpa [fragSh] using he⟩)
-    (fun ⟨m₁, h⟩ => mFr_no_envOps v ⟨m₁, Proof.CStep.envOps_noAlloc h (by simp)⟩)
+    (Mem.not_envOps_erase (by unmarked [mFr]) fun ⟨m₁, h⟩ => mFr_no_envOps v ⟨m₁, Proof.CStep.envOps_noAlloc h (by simp)⟩)
 
 /-! ### A read whose closure has no address left (`EnvPlaceFail.readClosure`)
 
@@ -949,7 +950,7 @@ theorem env_read_closure_ub (log : List Event) (c : ExprCont) (k : Cont) (a : Ac
   refine .envPlaceUB rfl trivial ⟨_, _, _, _, _, _, _, _, _, rfl⟩
     (.readClosure (b := 1) (blk := rcH) (base := 16) ⟨rfl, rfl, rfl, rfl, rfl, Nat.le_refl _, by
       simp [rcH, Mem.addrBound]⟩ rc_expose_ok (.inl (rc_byte rcBad_mRcX))
-      fun ⟨m', h⟩ => rcBad_no_closure rcBad_mRcX h) fun ⟨m', h⟩ => ?_
+      fun ⟨m', h⟩ => rcBad_no_closure rcBad_mRcX h) (Mem.not_envOps_erase (by unmarked [mRc]) fun ⟨m', h⟩ => ?_)
   cases h with
   | read hr _ =>
     obtain ⟨b, blk, base, m₁, hsa, he, -, hcl⟩ := hr
@@ -1105,7 +1106,7 @@ theorem env_read_no_place_ub (log : List Event) (c : ExprCont) (k : Cont) (a : A
         · simp [mInt] at hb; subst hb; rfl
         · simp [mInt] at hb⟩ .nil⟩
   cases h with
-  | envPlaceUB he _ _ _ hn => simp only [envRespOps, Option.some.injEq] at he; subst he; exact hn hok
+  | envPlaceUB he _ _ _ hn => simp only [envRespOps, Option.some.injEq] at he; subst he; exact hn (Mem.envOps_eraseEnvMarks' hok)
 
 /-! ### A return that one conversion completes (`Step.retOutShareUB`)
 

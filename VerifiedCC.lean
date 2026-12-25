@@ -547,6 +547,7 @@ import VerifiedCC.C.SemTestsRetMemRefused
 import VerifiedCC.C.SemTestsInternalMem
 import VerifiedCC.Proof.CStep.HandoffFrame
 import VerifiedCC.Proof.CStep.EndEnvWrite
+import VerifiedCC.Proof.CStep.EraseMarks
 import VerifiedCC.Proof.CStep.HandoffAligned
 import VerifiedCC.Proof.CStep.RetMem
 import VerifiedCC.Proof.CStep.ResDestSteps

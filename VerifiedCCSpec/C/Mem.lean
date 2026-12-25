@@ -132,15 +132,19 @@ structure Block where
   loaderData : Option String := none
   /-- **The environment may no longer write the block**: the result
   buffer of a call out returned in memory (psABI §3.2.3: the hidden
-  argument), after that call's return. The buffer has the lifetime C17
-  6.2.4p8 gives the call's value (docs/C-SEMANTICS.md, row
-  c17-1568-1); that the environment's write access to it ends at the
-  return is the premise of Quake Q5 PR C2, F2 (docs/TRUST.md). Set only
-  by `Step.extRet`, on the block `Act.outDest` keeps; read only by the
-  environment's write rules (`Block.EnvWritable`: the `write` rules of
-  `Mem.EnvOps`, `Mem.EnvBadOps` and `Mem.EnvPlaceFail`, and
-  `Mem.EnvBadOps.writeBad`), and erased from the views contracts get
-  (`Mem.envView`; `Mem.sharedView` has no such field). The block stays
+  argument), after that call's return. The model gives every such
+  buffer a lifetime that ends with the full expression, the boundary C17
+  6.2.4p8 and 6.8p4 give a temporary (docs/C-SEMANTICS.md, row
+  c17-1568-1; a model choice: 6.2.4p8 gives an object only to a value
+  with an array member); that the environment's write access to it ends
+  at the return is the premise of Quake Q5 PR C2, F2 (docs/TRUST.md).
+  Set only by `Step.extRet`, on the block `Act.outDest` keeps; read only
+  by the environment's write rules (`Block.EnvWritable`: the `write`
+  rules of `Mem.EnvOps`, `Mem.EnvBadOps` and `Mem.EnvPlaceFail`, and
+  `Mem.EnvBadOps.writeBad`), erased from the views contracts get
+  (`Mem.envView`; `Mem.sharedView` has no such field), and erased where
+  the placement fallback asks whether the operations could complete
+  (`Mem.eraseEnvMarks`, `Step.envPlaceUB`). The block stays
   shared: the environment still reads it and contracts still see it
   (`Mem.SharedAt`, `Mem.sharedView`), and neither a store of the units'
   nor an `asm` block's own access (`AsmAccess`) reads the mark. `false`

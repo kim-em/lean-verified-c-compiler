@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.C.WritableTactics
+import VerifiedCC.Proof.CStep.EraseMarks
 import VerifiedCC.C.SemTestsCallSpecBase
 import VerifiedCC.C.SemTestsCallSpecCbTactics
 import VerifiedCC.C.RevealSharedFacts
@@ -698,7 +699,7 @@ theorem pq_entry {log tr c} (h : Star SPQ (.wait [] pqMem, log) (.callIn 64 [] p
         obtain rfl := pqOps_mem ‹Mem.EnvOps _ _ _ _›
         rcases pq_target ‹CallInTarget _ _ _ _ _ _› with ⟨-, -, rfl, rfl⟩ | ⟨-, -, rfl, rfl⟩
         all_goals exact absurd ‹hasVolParam _ = true› (by decide)
-      case envPlaceUB => cases ‹envRespOps _ = some _›; neg_hyp ⟨pqMem, .output .nil⟩
+      case envPlaceUB => cases ‹envRespOps _ = some _›; neg_hyp (Mem.envOps_eraseEnvMarks' ⟨pqMem, .output .nil⟩)
 
 /-- `p`'s specification, called after `pqLog` with `pqOps`: it returns
 7, after the callback's events; it ends the process only by the block's
@@ -1368,7 +1369,7 @@ theorem ep_step (log : List Event) :
     Step LPQ EnvSpec.any log (.wait [gPend] epMem) (some (.callIn 64 [] epOps 0 0)) .wrong :=
   .envPlaceUB rfl trivial ⟨0, pF, pBody, ⟨0, _, "p", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, by decide, rfl,
     by rw [InArgsDecode, if_neg (by decide)]; exact ⟨_, _, .nil⟩⟩
-    ep_place_fail ep_no_ops
+    ep_place_fail (Mem.not_envOps_erase (by unmarked [epMem]) ep_no_ops)
 
 abbrev SEP := openLTS LPQ EnvSpec.any
 
@@ -1422,7 +1423,7 @@ pending. -/
 theorem ep_safe : ∀ t c₀ l c, Star SEP (.wait [gPend] epMem, []) t c₀ → SEP.step c₀ l c →
     (∃ t', t ++ l.toList = .callIn 64 [] epOps 0 0 :: t' ∧ InCall t') → SEP.ub c →
     ∃ stk m ev ops, c₀.1 = .wait stk m ∧ l = some ev ∧ envRespOps ev = some ops ∧
-      m.EnvPlaceFail (EnvSpec.any.area c₀.2) ops ∧ ¬ ∃ m₁, m.EnvOps (EnvSpec.any.area c₀.2) ops m₁ := by
+      m.EnvPlaceFail (EnvSpec.any.area c₀.2) ops ∧ ¬ ∃ m₁, m.eraseEnvMarks.EnvOps (EnvSpec.any.area c₀.2) ops m₁ := by
   rintro t c₀ l c h hst ⟨t', ht, -⟩ -
   cases t with
   | nil =>
@@ -1431,7 +1432,7 @@ theorem ep_safe : ∀ t c₀ l c, Star SEP (.wait [gPend] epMem, []) t c₀ → 
     | some e =>
       simp only [List.nil_append, Option.toList_some, List.cons.injEq] at ht
       obtain ⟨rfl, -⟩ := ht
-      exact ⟨[gPend], epMem, _, epOps, ep_silent h rfl, rfl, rfl, ep_place_fail, ep_no_ops⟩
+      exact ⟨[gPend], epMem, _, epOps, ep_silent h rfl, rfl, rfl, ep_place_fail, Mem.not_envOps_erase (by unmarked [epMem]) ep_no_ops⟩
   | cons e t₁ =>
     simp only [List.cons_append, List.cons.injEq] at ht
     obtain ⟨rfl, -⟩ := ht

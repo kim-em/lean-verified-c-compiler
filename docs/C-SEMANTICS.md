@@ -3338,15 +3338,21 @@ destination's padding through a character type is defined. Indeterminate member 
   where a jump abandons the full expression, until the caller's
   activation returns), but its operations may not write it: `Step.extRet`
   marks the buffer (`Mem.endEnvWrite`, `Block.envNoWrite`), and a later
-  write operation of the environment's to it is the environment's
-  violation (`Block.EnvWritable`, `Mem.EnvBadOps.writeBad`; Quake Q5 PR
-  C2, F2). The buffer stays shared: a later call's contract sees it in
-  the current shared view as before, so its precondition's verdict can
-  still depend on it (docs/TRUST.md). This takes nothing from a program:
-  no store of the units' reads the mark, an `asm` block's own access
-  (`Mem.AsmAccess`) does not either, the views contracts are given do not
-  carry it (`Mem.envView` erases it, `Mem.sharedView` has no such field),
-  and the units have no pointer to the buffer anyway.
+  write operation of the environment's that reaches it fails
+  `Block.EnvWritable` (Quake Q5 PR C2, F2); the response is then
+  classified as any other by `EnvViolation` (its contract, shape and
+  earlier operations first; a write that is reached makes it the
+  environment's violation, `Mem.EnvBadOps.writeBad`). The buffer stays
+  shared: a later call's contract sees it in the current shared view as
+  before, so its precondition's verdict can still depend on it
+  (docs/TRUST.md). This takes nothing from a program: no store of the
+  units' reads the mark, an `asm` block's own access (`Mem.AsmAccess`)
+  does not either, the memories contracts are given do not carry it
+  (`Mem.envView` erases it, `Mem.sharedView` has no such field), the
+  placement fallback asks whether the operations could complete with the
+  marks erased (`Mem.eraseEnvMarks`, `Step.envPlaceUB`), so a write of
+  the buffer is never the reason a response is the program's undefined
+  behaviour, and the units have no pointer to the buffer anyway.
 * A whole read or assignment through a non-volatile structure lvalue
   designating a volatile object (`*(struct s *)&v` for `volatile struct
   s v`, 6.7.3p6) is undefined (`RedUB.volAgg`, *Volatile accesses*).

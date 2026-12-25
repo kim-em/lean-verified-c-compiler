@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.C.Step
+import VerifiedCC.C.WritableTactics
 import VerifiedCC.C.SemTestsRetMemFixtures
 
 /-!
@@ -122,5 +123,33 @@ theorem no_env_write_marked {A : Nat → Prop} {m m' : Mem} {a : Nat} {v : BitVe
   intro h
   cases h with
   | write hs hw _ => simp [Block.EnvWritable, hmark _ _ _ hs] at hw
+
+/-- A one-byte object at 16, shared, marked as a returned call out's result
+buffer (`Block.envNoWrite`). -/
+def markedBlk : Block :=
+  { size := 1, align := 1, contents := fun _ => .int 0, alive := true, addr := some 16, exposed := true,
+    born := 0, died := none, shared := true, kind := .object true, owner := .unit, ty := .unknown,
+    envNoWrite := true }
+
+def markedMem : Mem :=
+  { blocks := fun b => if b = 0 then some markedBlk else none, next := 1, clock := 1, retMasks := [],
+    handoffViews := [], ambRep := id, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+
+/-- **A write of a marked buffer is not the placement fallback**
+(`Step.envPlaceUB` judges that no execution completes with the marks
+erased, `Mem.eraseEnvMarks`): the write has an outcome in the erased
+memory. Here, in a module that imports only the semantics, so that the
+mutant `q5-envplace-erase` (the clause judged on the marked memory) is
+not hidden by the proofs elsewhere that it also breaks;
+`SemTestsCallSpec.envPlace_marked_write_not_fallback` is the case of a
+read with a placement failure before the write. -/
+theorem marked_write_no_fallback :
+    ¬ Step LS EnvSpec.any [] (.wait [] markedMem) (some (.envStep [.write 16 1])) .wrong := by
+  intro h
+  cases h with
+  | envPlaceUB he _ _ _ hn =>
+    simp only [envRespOps, Option.some.injEq] at he; subst he
+    exact hn ⟨_, .write (b := 0) (blk := { markedBlk with envNoWrite := false }) (base := 16)
+      ⟨rfl, rfl, rfl, rfl, rfl, Nat.le_refl _, by decide⟩ (by env_writable) .nil⟩
 
 end VerifiedCC.C.SemTestsCallOutMem

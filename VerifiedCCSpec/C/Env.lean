@@ -460,9 +460,11 @@ the declared type is `const` stays visible in the kind
 (`Block.viewKind`); compatible declarations agree on it (6.7.3p10).
 The mark that the environment may no longer write a returned call
 out's result buffer (`Block.envNoWrite`) is erased too: it is a premise
-of the environment's own write rules only (`Block.EnvWritable`), so an
-`asm` block's contract cannot tell a returned call's buffer from one
-still being filled (Quake Q5 PR C2, F2). -/
+of the environment's own write rules only (`Block.EnvWritable`), so the
+memory an `asm` block's contract is given does not tell a returned
+call's buffer from one still being filled (Quake Q5 PR C2, F2); the
+projected history it is also given, a separate input, does record the
+call's return. -/
 def envView (m : Mem) : Mem :=
   { m with extCalls := fun _ => none, handoffViews := [], retMasks := [],
            blocks := fun b => (m.blocks b).map fun blk =>
@@ -557,11 +559,11 @@ inductive ArgView where
 `const` declared type (`constObj`, the whole object read-only, C17
 6.7.3p6) is read-only to a contract, as its kind made it before the
 declared type carried it; an object with some `const` part only is
-writable, its `const` bytes refused write by write (`EnvOps.write`,
-`Block.WritableBytes`). The kind classifies the storage; whether the
-environment may write a byte is the separate premise `Block.EnvWritable`
-of its write rules, which also refuses a returned call out's result
-buffer (`Block.envNoWrite`) that still has a writable kind. -/
+writable. The kind classifies the storage; whether the environment may
+write a byte is the separate premise `Block.EnvWritable` of its write
+rules (`EnvOps.write`): its `WritableBytes` conjunct refuses a `const`
+byte (C17 6.7.3p6), and its `envNoWrite` conjunct a byte of a returned
+call out's result buffer, which still has a writable kind. -/
 def Block.shKind (blk : Block) : ShKind :=
   match blk.viewKind with
   | .object w => .object w blk.owner
