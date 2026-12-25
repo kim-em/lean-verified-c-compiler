@@ -2,7 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import VerifiedCC.Proof.Progress.Step
+import VerifiedCC.Proof.Progress.Main
 
 /-!
 # Progress at a VLA bound store, at `va := true`
@@ -26,6 +26,16 @@ type `unsigned long` at its access alignment 8, and its `vlaBound`):
   invariants too, progress applies (`vbStmt_steps`), and its step is
   `Step.vlaBoundS` into that value context (`vbStmt_enters`).
 
+Preservation at `va := true` (2b-p-2b): every step from `vbStmt` and
+from `vbState` keeps `SInvAt` (`SInvAt.step`, its `vlaBoundS` and
+`vlaBoundV` cases; `vbStmt_pres`, `vbState_pres`, `vbStore_sInv`), so
+every state reachable from `vbStmt` is final, undefined, a bad
+environment, a fault or a trap, or steps (`vbStmt_reach`, through
+`SJRSInvAt.star`), and `C.progress_vla` applies to the unit
+(`lv_progress`). A body with a variable length array object is excluded
+by its `vlaAlloc` alone, whatever `bodyVaOk`'s locals conjunct says
+(`vaBody_excluded`).
+
 The guard `Stmt.hasVlaStore` refuses each form excluded at `va`, also
 nested in a statement expression, a compound literal's initialiser and
 a call's argument (`guard_*`); `GoodSAt`, `GoodStepAt` and `UnitsAt`
@@ -37,7 +47,7 @@ Owner: the VLA lane (2b-p-1).
 
 namespace VerifiedCC.Proof.Progress.VlaProgressTests
 
-open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C VerifiedCC.Frontend VerifiedCC.Proof.CStep
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C VerifiedCC.Frontend VerifiedCC.Proof.CStep VerifiedCC.Sem
 
 private def pos : SrcPos := { file := "t.c", line := 1, col := 1 }
 private def intQ : QualType := .mk (.int .int) {} none
@@ -62,9 +72,10 @@ def vbUnit : Program :=
 
 def LV : Linked := { target := Target.x86_64_linux, units := [vbUnit], profile := fun _ => .base }
 
-/-- The unit is typed at `vla := true`, with no VLA storage statement. -/
+/-- The unit is typed at `vla := true`, with no VLA storage statement and
+no variable length array object (`Progress.bodyVaOk`). -/
 theorem vbUnit_typed : ∀ P ∈ LV.units, ((!true || P.functions.toList.all fun d => d.body.all fun b =>
-    !Progress.Stmt.hasVlaStore b.body) && Typed.checkAt false P true false) = true := by
+    Progress.bodyVaOk P b) && Typed.checkAt false P true false) = true := by
   intro P hP
   simp only [LV, List.mem_singleton] at hP; subst hP
   decide +kernel
@@ -353,6 +364,67 @@ theorem vbStmt_chain (E : EnvSpec) (log : List Event) :
       Step LV E log vbState none (.stmt .null vbK vbAct [] m') ∧ boundVal m' 0 = some 3 :=
   let ⟨m', h, hv⟩ := vbState_stores E log
   ⟨m', vbStmt_enters E log, vbStmt_evaluates E log, h, hv⟩
+
+/-! ### Preservation at `va := true` -/
+
+/-- Every step of the bound statement (`Step.vlaBoundS`) keeps the
+invariant (`SInvAt.step`: the bound's value context `GoodCAt .vlaBound`,
+from `Typed.boundObjOk`). -/
+theorem vbStmt_pres (E : EnvSpec) (log : List Event) {l : Option Event} {s' : State}
+    (h : Step LV E log vbStmt l s') : Progress.SInvAt ⟨false, false, true⟩ LV s' :=
+  Progress.SInvAt.step vbUnit_unitsAt h vbStmt_sInv (fun _ => rfl)
+
+/-- Every step of the bound's store keeps it (the store changes the
+contents of `b`'s block only, `initialise_pres`). -/
+theorem vbState_pres (E : EnvSpec) (log : List Event) {l : Option Event} {s' : State}
+    (h : Step LV E log vbState l s') : Progress.SInvAt ⟨false, false, true⟩ LV s' :=
+  Progress.SInvAt.step vbUnit_unitsAt h vbState_sInv (fun _ => rfl)
+
+/-- The state after the store, the `.null` before the `return`, has the
+invariant. -/
+theorem vbStore_sInv (E : EnvSpec) (log : List Event) :
+    ∃ m', Step LV E log vbState none (.stmt .null vbK vbAct [] m') ∧
+      Progress.SInvAt ⟨false, false, true⟩ LV (.stmt .null vbK vbAct [] m') ∧ boundVal m' 0 = some 3 :=
+  let ⟨m', h, hv⟩ := vbState_stores E log
+  ⟨m', h, vbState_pres E log h, hv⟩
+
+/-- **No state reachable from the bound statement is stuck**: the
+invariants hold of every one (`SJRSInvAt.star`), so `SInvAt.progress`
+applies. -/
+theorem vbStmt_reach (E : EnvSpec) {s : State × List Event} {tr : List Event}
+    (h : Star (openLTS LV E) (vbStmt, []) tr s) :
+    (openLTS LV E).final s ∨ (openLTS LV E).ub s ∨ (openLTS LV E).envBad s ∨
+      (openLTS LV E).trap s ∨ (openLTS LV E).fault s ∨ ∃ l s', Step LV E s.2 s.1 l s' := by
+  have hi := Progress.SJRSInvAt.star vbUnit_unitsAt h ⟨vbStmt_sInv, vbStmt_jInv, trivial, vbState_shape⟩
+  exact hi.1.progress vbUnit_unitsAt hi.2.1 hi.2.2.1 (fun _ => hi.2.2.2)
+
+/-- The corollary applies to the unit. -/
+theorem lv_progress (E : EnvSpec) {m₀ : Mem} (h₀ : Progress.InitMemUpTo LV m₀) (tr : List Event) :
+    ¬ Behaves (openLTS LV E) (.wait [] m₀, []) (.stuck tr) :=
+  C.progress_vla E LV vbUnit_unitsAt h₀ tr
+
+/-! ### A variable length array object is excluded by its allocation
+
+`bodyVaOk` asks that no local be a variable length array object; a body
+declaring one (`int a[b];`, the frontend's `vlaAlloc` with the local
+`a`) is excluded by its `vlaAlloc` (`Stmt.hasVlaStore`) already. -/
+
+/-- `a`, of type `int [b]`: a variable length array object. -/
+def aVar : LocalVar :=
+  { name := "a", source := "a", type := .mk (.array intQ (.variable "b")) {} none, align := 16, loc := pos }
+
+theorem aVar_vlaObject : (Slice.QualType.vlaObject? #[] aVar.type).isSome = true := by decide
+
+def vaBody : FunctionBody :=
+  { params := #[], locals := #[bVar, aVar],
+    body := .block #["b"] #[.vlaBound "b" ul3, .vlaAlloc "a" ul3 16, .ret (some i0)] }
+
+/-- The body holds its `vlaAlloc`, so `bodyVaOk` is `false` by its first
+conjunct alone, at any program. -/
+theorem vaBody_excluded (P : Program) :
+    Progress.Stmt.hasVlaStore vaBody.body = true ∧ Progress.bodyVaOk P vaBody = false := by
+  have h : Progress.Stmt.hasVlaStore vaBody.body = true := by decide
+  exact ⟨h, by simp [Progress.bodyVaOk, h]⟩
 
 /-! ### The guard refuses the forms excluded at `va` -/
 

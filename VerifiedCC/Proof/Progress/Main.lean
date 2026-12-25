@@ -49,6 +49,41 @@ scoping itself (`Typed.stmtScoped`) and, with `InSlice`, implies
 Owner: lane A.
 -/
 
+namespace VerifiedCC.Proof.Progress
+
+open LeanCFrontend VerifiedCC.Sem VerifiedCC.Frontend VerifiedCC.C VerifiedCC.Proof.CStep
+
+/-- A state of the progress invariant allocates no variable length array
+(`GoodCAt`'s `.vlaAlloc` arm is `False`), so it has `VlaAllocOk`, which
+`stateShape_step` asks. -/
+theorem SInvAt.vlaAllocOk {F : Flags} {L : Linked} {s : State} (hs : SInvAt F L s) : VlaAllocOk s := by
+  cases s with
+  | expr e c k a stk m =>
+    cases c with
+    | vlaAlloc x al =>
+      obtain ⟨-, -, P, B, -, -, -, -, hc, -⟩ := hs
+      rcases hc with hc | ⟨hc, -⟩
+      · exact hc.elim
+      · cases hc
+    | _ => trivial
+  | _ => trivial
+
+/-- Every state reachable from one satisfying the progress invariant at
+`vla := true` (at `vol := false`, `UnitsAt.vlaVo`), the jump and
+result-object invariants and the locals' shape (`StateShape`, which
+`SInvAt.progress` asks at `va`) satisfies them. -/
+theorem SJRSInvAt.star {fl : Bool} {L : Linked} {E : EnvSpec} (hU : UnitsAt ⟨fl, false, true⟩ L)
+    {s s' : State × List Event} {tr : List Event} (h : Star (openLTS L E) s tr s')
+    (hs : SInvAt ⟨fl, false, true⟩ L s.1 ∧ JInv s.1 ∧ RInv s.1 ∧ StateShape s.1) :
+    SInvAt ⟨fl, false, true⟩ L s'.1 ∧ JInv s'.1 ∧ RInv s'.1 ∧ StateShape s'.1 := by
+  induction h with
+  | refl => exact hs
+  | step h₁ _ ih =>
+    exact ih ⟨SInvAt.step hU h₁.1 hs.1 (fun _ => rfl), JInv.step hU h₁.1 hs.1 hs.2.1 (fun _ => rfl),
+      RInv.step hU h₁.1 hs.1 hs.2.2.1, stateShape_step h₁.1 hs.2.2.2 hs.1.vlaAllocOk⟩
+
+end VerifiedCC.Proof.Progress
+
 namespace VerifiedCC.C
 
 open LeanCFrontend VerifiedCC.Sem VerifiedCC.Frontend VerifiedCC.Proof.Progress
@@ -62,8 +97,33 @@ theorem progress {fl vo : Bool} (E : EnvSpec) (L : Linked) (hU : UnitsAt ⟨fl, 
   cases hb with
   | @stuck _ s₁ hst hstk =>
     obtain ⟨hf, hu, hfa, he, ht, hn⟩ := hstk
-    have hi := SJRInvAt.star hU hst ⟨(sjInv_init (fl := fl) (vo := vo) h₀).1, (sjInv_init (fl := fl) (vo := vo) h₀).2, trivial⟩
+    have hi := SJRInvAt.star hU hst ⟨(sjInv_init (fl := fl) (vo := vo) (va := false) h₀).1, (sjInv_init (fl := fl) (vo := vo) (va := false) h₀).2, trivial⟩
     rcases hi.1.progress (E := E) (log := s₁.2) hU hi.2.1 hi.2.2 (by simp) with h | h | h | h | h | ⟨l, s', h⟩
+    · exact hf h
+    · exact hu h
+    · exact he h
+    · exact ht h
+    · exact hfa h
+    · exact hn l (s', s₁.2 ++ l.toList) ⟨h, rfl⟩
+
+/-- **Progress at `vla := true`**: linked units satisfying `UnitsAt ⟨fl,
+vo, true⟩`, whose definitions hold no form `Stmt.hasVlaStore` excludes and
+no variable length array object (`bodyVaOk`), never get stuck in the open
+semantics from a startup memory up to recorded placement facts, as at
+`vla := false` (`progress`). At `vla := true` the units are typed at `vol
+:= false` (`UnitsAt.vlaVo`), and the locals' shape (`StateShape`) is an
+invariant too (`SJRSInvAt.star`). -/
+theorem progress_vla {fl vo : Bool} (E : EnvSpec) (L : Linked) (hU : UnitsAt ⟨fl, vo, true⟩ L) {m₀ : Mem}
+    (h₀ : InitMemUpTo L m₀) (tr : List Event) :
+    ¬ Behaves (openLTS L E) (.wait [] m₀, []) (.stuck tr) := by
+  have hU := hU.vlaVo
+  intro hb
+  cases hb with
+  | @stuck _ s₁ hst hstk =>
+    obtain ⟨hf, hu, hfa, he, ht, hn⟩ := hstk
+    have h₀' := sjInv_init (fl := fl) (vo := false) (va := true) h₀
+    have hi := SJRSInvAt.star hU hst ⟨h₀'.1, h₀'.2, trivial, fun _ h => by cases h⟩
+    rcases hi.1.progress (E := E) (log := s₁.2) hU hi.2.1 hi.2.2.1 (fun _ => hi.2.2.2) with h | h | h | h | h | ⟨l, s', h⟩
     · exact hf h
     · exact hu h
     · exact he h

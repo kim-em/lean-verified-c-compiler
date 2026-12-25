@@ -57,7 +57,7 @@ either, at both flags. So `SInv` alone does not say a state has no
 floating value: a `.ret` state of a `double` function with the memory's
 facts has it; what rules floats out at `false` is its reachability from
 units with `UnitsAt ⟨false, vo, false⟩`. The steps keep it at either flag
-`fl`, at `va = false` (`SInvAt.step`; at `va = true`, 2b-p-2); for units with `UnitsAt ⟨fl, vo, va⟩`, a state with it, the
+`fl`, and at either flag `va`, at `vo = false` when `va` (`SInvAt.step`); for units with `UnitsAt ⟨fl, vo, va⟩`, a state with it, the
 jump invariant (`JInv`), the result invariant (`RInv`) and, at `va`, the
 locals' shape (`StateShape`) is final, undefined behaviour, an
 environment violation, a fault or a trap, or has a step
