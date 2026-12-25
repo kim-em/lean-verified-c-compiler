@@ -139,6 +139,7 @@ import VerifiedCC.Proof.Prune.Pipeline
 import VerifiedCC.Compile.Opt.Fold
 import VerifiedCC.Compile.Opt.CmpBranch
 import VerifiedCC.Compile.Opt.Pass
+import VerifiedCC.Compile.Opt.Schedule
 import VerifiedCC.Compile.Opt.Plan
 import VerifiedCC.Compile.Opt.Refs
 import VerifiedCC.Compile.Opt.Slots
@@ -182,6 +183,8 @@ import VerifiedCC.Proof.Opt.PromoteFlowStep
 import VerifiedCC.Proof.Opt.PromoteMatch
 import VerifiedCC.Proof.Opt.PromoteSim
 import VerifiedCC.Proof.Opt.PromotePass
+import VerifiedCC.Proof.Opt.PromoteX64
+import VerifiedCC.Proof.Opt.X64Schedule
 import VerifiedCC.Proof.Opt.SsaSel
 import VerifiedCC.Proof.Opt.SlotsLinearise
 import VerifiedCC.Proof.Opt.Middle

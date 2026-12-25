@@ -6,7 +6,7 @@ import VerifiedCC.Compile.Lower
 import VerifiedCC.Compile.Linearise
 import VerifiedCC.Compile.Ssa
 import VerifiedCC.Compile.Prune
-import VerifiedCC.Compile.Opt.Pass
+import VerifiedCC.Compile.Opt.Schedule
 import VerifiedCC.Backend.Target
 import VerifiedCCSpec.Frontend.Scoped
 
