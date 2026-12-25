@@ -202,7 +202,7 @@ theorem catchup {F : Cfg.Func} (hl : Labels F) (a : Lc.Act) (stk : List Lc.Frame
     | scope ss b => simp [go, goto] at ht
     | ret r => simp [go, goto] at ht
     | trap => simp [go, goto] at ht
-    | dynAlloc | dynFree | alloca => simp [go, goto] at ht
+    | dynAlloc | dynFree | alloca | callMem | endFull => simp [go, goto] at ht
     | dynExit ss j =>
       obtain ⟨r, f₀, -, h⟩ := dynExitTail_nil (ss := ss) (t := (go j env kt st).1) (by
         have := congrArg Prod.fst ht; simp only [go] at this; exact this.symm)
@@ -323,7 +323,7 @@ theorem retnorm {F : Cfg.Func} (hl : Labels F) (a : Lc.Act) (stk : List Lc.Frame
       simp only [go] at ht; rw [h2] at ht; simp [goto] at ht
     | loop body => simp [go, goto] at ht
     | trap => simp [go] at ht
-    | dynAlloc | dynFree | alloca => simp [go] at ht
+    | dynAlloc | dynFree | alloca | callMem | endFull => simp [go] at ht
     | instr i => simp [go] at ht
     | ite c a b => simp [go] at ht
     | scope ss b => simp [go] at ht

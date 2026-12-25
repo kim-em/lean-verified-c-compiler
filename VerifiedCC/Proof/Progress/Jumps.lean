@@ -258,7 +258,7 @@ theorem goto_jk (hU : UnitsAt ⟨fl, vo, false⟩ L) {l : String} {k : Cont} {a 
     (hkp : keptPart a k.scopes fs k.base = (k₁, rest)) : JK k₁ ∧ JPath k₁.inBrk k₁.inLoop rest t := by
   obtain ⟨-, hact, P, B, hP, -, hk⟩ := hs
   replace hk := goodK_of hk (by nostop)
-  obtain ⟨-, hj, -⟩ := body_good hU hact hP
+  obtain ⟨-, hj, -⟩ := body_good hU (by simp) hact hP
   have hp := seek_jpath _ hj hseek
   obtain ⟨bs, hbase, -, -⟩ := GoodKAt.base hk
   have := keptPart_jk (a := a) (keep := k.scopes) (fs := fs) (k := k.base) (t := t)
@@ -325,7 +325,10 @@ theorem JInv.step_gr (hU : UnitsAt ⟨fl, vo, false⟩ L) {log : List Event} {s 
   | vlaBoundS | vlaAllocS | vlaFreeS | vlaExitS | vmDeclS | vmStaticS =>
     obtain ⟨-, -, P, B, -, hg, -⟩ := hs
     simp [GoodSAt, Typed.stmt] at hg
-  | vlaBoundV | vlaAllocV =>
+  | vlaBoundV =>
+    obtain ⟨-, -, P, B, -, -, -, -, hc, -⟩ := hs
+    exact absurd hc.1 (by simp)
+  | vlaAllocV =>
     obtain ⟨-, -, P, B, -, -, -, -, hc, -⟩ := hs
     exact hc.elim
   | vlaBoundUB | vlaAllocUB | allocaUB => trivial
@@ -421,7 +424,11 @@ theorem JInv.step_gr (hU : UnitsAt ⟨fl, vo, false⟩ L) {log : List Event} {s 
         rcases List.mem_cons.1 hf with rfl | hf
         · exact ⟨hj.1, hj.2.1⟩
         · exact hj.2.2 f hf⟩
-    | external | externalMem =>
+    -- Nor a call out returned in memory.
+    | externalMem hp _ _ _ _ _ _ _ _ _ _ _ _ _ _ hr =>
+      obtain ⟨-, -, -, -, -, he, -⟩ := hs
+      rw [retInMem_of_notComp (call_retNotComp hp he)] at hr; cases hr
+    | external =>
       intro f hf
       rcases List.mem_cons.1 hf with rfl | hf
       · exact ⟨hj.1, hj.2.1⟩

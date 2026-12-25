@@ -71,8 +71,10 @@ proofs against the C semantics (docs/design/MUTATIONS.md). They test:
   (`InstrStep.armw`: the old value, the new one stored), `lc_astore_const`,
   `lc_armw_ptr_add` (no step), `lc_armw_undef` (no step on an
   indeterminate old value), `lc_armw_frag` (a pointer's fragment read as
-  an integer byte), `lc_aload_fnPtr`, `lc_armw_xchg_fnPtr`
-  (`aChunk`: C's chunk of a pointer to a function), `lc_afence` (`InstrStep.afence`),
+  an integer byte), `lc_aload_load` (an atomic read is an
+  ordinary `load`'s of its kind, `LoadAt`), `lc_aload_fnPtr`,
+  `lc_armw_xchg_fnPtr` (`LoadKind.fnPtr`: C's chunk of a pointer to a
+  function), `lc_afence` (`InstrStep.afence`),
   `lc_atomic_isAtomic` (`Instr.isAtomic`);
 * the varargs builtins (varargs-defs PR 1b-i): `lc_vaStart_vaEnd`
   (`InstrStep.vaStart` sets the structure from the frame, `InstrStep.vaEnd`
@@ -2453,8 +2455,8 @@ theorem lc_dynExit_ret (E : EnvSpec) (k₀ : Cont) (a₀ : Act) :
       (m'.blocks 0).bind (·.died) = some 2 ∧ (m'.blocks 1).bind (·.died) = some 3 :=
   ⟨_, .dynExit rfl (by simp only [List.mem_cons, List.not_mem_nil, or_false]; rintro b rfl; exact memAX_live0),
     .retSome (by decide), .retInternal (by simp [Val.Indet]),
-    by simp [Cont.scopes, Cfg.SemTests.memAX, allocDyn, Mem.freeAll, Mem.free, Mem.alloc, Mem.update, Mem.empty],
-    by simp [Cont.scopes, Cfg.SemTests.memAX, allocDyn, Mem.freeAll, Mem.free, Mem.alloc, Mem.update, Mem.empty]⟩
+    by simp [Cont.scopes, aAX, Act.start, Cfg.SemTests.memAX, allocDyn, Mem.freeAll, Mem.free, Mem.alloc, Mem.update, Mem.empty],
+    by simp [Cont.scopes, aAX, Act.start, Cfg.SemTests.memAX, allocDyn, Mem.freeAll, Mem.free, Mem.alloc, Mem.update, Mem.empty]⟩
 
 /-- A `dynExit` naming a slot with no instance has no step (the
 activation binds no block to it: `ss.mapM a.slots` fails). -/
@@ -2727,17 +2729,17 @@ theorem cfg_ret_combined (E : EnvSpec) :
 /-- `atomic_store(t1, 7)` then `atomic_load(t1)` with `t1 = &a[1]`: the
 atomic store writes the four bytes of 7 at offset 4 (`InstrStep.astore`,
 `Mem.Store`, as `Mem.AStore`), and the atomic load reads `7` back
-(`InstrStep.aload`, `Mem.Load`, as `Mem.ALoad`): a `seq_cst` store and a
+(`InstrStep.aload`, here of kind `plain`, `Mem.Load`): a `seq_cst` store and a
 relaxed load, whose orders the sequential rules ignore. -/
 theorem lc_astore_aload :
     InstrStep ctxArr ρ₁ (.astore (.temp (t := .ptr) ⟨1⟩) (ci 7) 4 .seqCst) memArr ρ₁ memArr' ∧
-    ∃ v, InstrStep ctxArr ρ₁ (.aload (t := .cint) ⟨2⟩ (.temp ⟨1⟩) 4 .relaxed false) memArr' (ρ₁.set ⟨.cint, ⟨2⟩⟩ v)
+    ∃ v, InstrStep ctxArr ρ₁ (.aload (t := .cint) ⟨2⟩ (.temp ⟨1⟩) 4 .relaxed .plain) memArr' (ρ₁.set ⟨.cint, ⟨2⟩⟩ v)
       memArr' ∧ v = .int 7 := by
   have hst : ∀ {ρ' m'}, InstrStep ctxArr ρ₁ (.store (.temp (t := .ptr) ⟨1⟩) (ci 7) 4) memArr ρ' m' →
       InstrStep ctxArr ρ₁ (.astore (.temp (t := .ptr) ⟨1⟩) (ci 7) 4 .seqCst) memArr ρ' m' := by
     intro ρ' m' h; cases h with | store hp he hS hnv => exact .astore hp he hS hnv
   have hld : ∀ {ρ' m'}, InstrStep ctxArr ρ₁ (.load (t := .cint) ⟨2⟩ (.temp ⟨1⟩) 4 .plain) memArr' ρ' m' →
-      InstrStep ctxArr ρ₁ (.aload (t := .cint) ⟨2⟩ (.temp ⟨1⟩) 4 .relaxed false) memArr' ρ' m' := by
+      InstrStep ctxArr ρ₁ (.aload (t := .cint) ⟨2⟩ (.temp ⟨1⟩) 4 .relaxed .plain) memArr' ρ' m' := by
     intro ρ' m' h; cases h with | load hp hL hnv => exact .aload hp hL hnv
   obtain ⟨hs, v, hl, hv⟩ := lc_store_load
   exact ⟨hst hs, v, hld hl, hv⟩
@@ -2761,9 +2763,10 @@ theorem lc_armw_apply :
 
 /-- `atomic_fetch_add(t1, 5)` on `a[1] = 7`: the old value 7 in `t3`,
 and 12 stored, in one step (`InstrStep.armw`: the read, then the write,
-nothing between them). -/
+nothing between them; read as the lowering reads an `int`, `char`,
+`Mem.LoadV`). -/
 theorem lc_armw_add :
-    InstrStep ctxArr ρ₁ (.armw .add (t := .cint) ⟨3⟩ (.temp ⟨1⟩) (ci 5) 4 .seqCst false) memArr'
+    InstrStep ctxArr ρ₁ (.armw .add (t := .cint) ⟨3⟩ (.temp ⟨1⟩) (ci 5) 4 .seqCst .char) memArr'
       (ρ₁.set ⟨.cint, ⟨3⟩⟩ (.int 7)) (memArr'.update 0 (Mem.setBytes (Mem.setBytes arr 4 ((bytesOfInt 4 7).map .int)) 4
         ((bytesOfInt 4 12).map .int))) := by
   have hb : memArr'.blocks 0 = some (Mem.setBytes arr 4 ((bytesOfInt 4 7).map .int)) := by
@@ -2775,7 +2778,8 @@ theorem lc_armw_add :
     simp only [Ptr.loc, Mem.locOf]
     omega
   refine .armw (q := .blk 0 4 .whole) (y := .int 5) (v := .int 7) (z := .int 12) (by decide) (by decide)
-    (Mem.Load.mk (.blk hb rfl rfl (by decide) hal) hb (.int (ints := [7, 0, 0, 0]) ?_ ?_)) (by decide)
+    (Mem.LoadV.ofLoad (Mem.Load.mk (.blk hb rfl rfl (by decide) hal) hb (.int (ints := [7, 0, 0, 0]) ?_ ?_))
+      (by simp)) (by decide)
     (.mk (blk := Mem.setBytes arr 4 ((bytesOfInt 4 7).map .int)) (.blk hb rfl rfl (by decide) hal) hb
       (by writable_bytes) rfl)
     (.of_none fun blk h => by rw [hb] at h; cases h; exact fun j k => declTy_noVol rfl j k)
@@ -2796,51 +2800,51 @@ theorem lc_astore_const :
 read-modify-writes, only an exchange applies to a pointer
 (`lc_armw_apply`). -/
 theorem lc_armw_ptr_add (m : Mem) :
-    ¬ ∃ ρ' m', InstrStep ctxArr ρ₁ (.armw .add (t := .ptr) ⟨3⟩ (.temp ⟨1⟩) (.temp ⟨1⟩) 8 .seqCst false) m ρ' m' := by
+    ¬ ∃ ρ' m', InstrStep ctxArr ρ₁ (.armw .add (t := .ptr) ⟨3⟩ (.temp ⟨1⟩) (.temp ⟨1⟩) 8 .seqCst .char) m ρ' m' := by
   rintro ⟨ρ', m', h⟩
   cases h with
   | armw _ _ _ ha => simp [ARmwOp.apply] at ha
 
-/-- An atomic read of an object of a pointer-to-function type (`fn`)
-reads C's chunk of one (`aChunk`, `Chunk.fnPtr`), as C's
-`AtomicStep.load` and `AtomicStep.exchange` read it (`atomicAccessOf`),
-so it decodes as C does: an atomic load so marked is a `Mem.Load` at
-`Chunk.fnPtr`, which does not pick (at parity with an integer atomic,
-#839), and wherever that read gives a value that is neither `.undef` nor
-`mixed` the marked ordinary load (`LoadKind.fnPtr`, `lc_load_fnPtr`)
-steps alike; an unmarked one, and every atomic write, at the IR type's
-chunk. -/
-theorem lc_aload_fnPtr {X ρ} {x : Temp .ptr} {p : Expr .ptr} {al o m ρ' m'} :
-    aChunk true .ptr = .fnPtr ∧ aChunk false .ptr = .ptr ∧ aChunk true .cint = Cfg.chunkOf .cint ∧
-    (InstrStep X ρ (.aload x p al o true) m ρ' m' ↔ ∃ q b off v, p.eval X ρ = some (.ptr q) ∧
-      m.Load .fnPtr al q b off m' v ∧ NoVolHit m b off (Cfg.chunkOf .ptr).size ∧ ρ' = ρ.set ⟨_, x⟩ v) ∧
-    (∀ {q b off v}, p.eval X ρ = some (.ptr q) → m.Load .fnPtr al q b off m' v →
-      NoVolHit m b off (Cfg.chunkOf .ptr).size → v ≠ .undef → (∀ bs, v ≠ .mixed bs) →
-      InstrStep X ρ (.load x p al .fnPtr) m (ρ.set ⟨_, x⟩ v) m') := by
-  refine ⟨rfl, rfl, rfl, ⟨fun h => ?_, fun ⟨_, _, _, _, hp, hL, hnv, e⟩ => e ▸ .aload hp hL hnv⟩, ?_⟩
-  · cases h with | aload hp hL hnv => exact ⟨_, _, _, _, hp, hL, hnv, rfl⟩
-  · intro _ _ _ _ hp hL hnv hu hm
-    exact .load hp (.ofLoad hL hu hm) hnv
+/-- An atomic read is the read of an ordinary `load` of its kind
+(`LoadAt`; `Mem.ALoad` is `Mem.LoadV`, as an ordinary read): of every
+kind the lowering gives one (`readKind`, never `entry`), an atomic load
+steps exactly as the `load` of that kind. -/
+theorem lc_aload_load {X ρ} {t : Sty} {x : Temp t} {p : Expr .ptr} {al o k m ρ' m'} (hk : k ≠ .entry) :
+    InstrStep X ρ (.aload x p al o k) m ρ' m' ↔ InstrStep X ρ (.load x p al k) m ρ' m' := by
+  constructor <;> intro h
+  · cases h with | aload hp hL hnv => exact .load hp hL (.of_noVolHit hk hnv)
+  · cases h with | load hp hL hok => exact .aload hp hL (hok.noVolHit hk)
 
-/-- An exchange on an object of a pointer-to-function type (`fn`) gives
+/-- An atomic read of an object of a pointer-to-function type (kind
+`fnPtr`) reads C's chunk of one (`fnChunk`, `Chunk.fnPtr`), as C's
+`AtomicStep.load` and `AtomicStep.exchange` read it (`atomicAccessOf`),
+so it decodes as C does: a `Mem.LoadV` at `Chunk.fnPtr`, picking an
+indeterminate byte as C's read does (#839). -/
+theorem lc_aload_fnPtr {X ρ} {x : Temp .ptr} {p : Expr .ptr} {al o m ρ' m'} :
+    InstrStep X ρ (.aload x p al o .fnPtr) m ρ' m' ↔ ∃ q b off v, p.eval X ρ = some (.ptr q) ∧
+      m.LoadV .fnPtr al q b off m' v ∧ NoVolHit m b off (Cfg.chunkOf .ptr).size ∧ ρ' = ρ.set ⟨_, x⟩ v := by
+  refine ⟨fun h => ?_, fun ⟨_, _, _, _, hp, hL, hnv, e⟩ => e ▸ .aload hp hL hnv⟩
+  cases h with | aload hp hL hnv => exact ⟨_, _, _, _, hp, hL, hnv, rfl⟩
+
+/-- An exchange on an object of a pointer-to-function type (`fnPtr`) gives
 the old value as the marked atomic load reads it (`lc_aload_fnPtr`):
 its result and the read's memory are that load's. -/
 theorem lc_armw_xchg_fnPtr {X ρ} {x : Temp .ptr} {p e : Expr .ptr} {al o m ρ' m₂} :
-    InstrStep X ρ (.armw .xchg x p e al o true) m ρ' m₂ → ∃ m₁, InstrStep X ρ (.aload x p al o true) m ρ' m₁ := by
+    InstrStep X ρ (.armw .xchg x p e al o .fnPtr) m ρ' m₂ → ∃ m₁, InstrStep X ρ (.aload x p al o .fnPtr) m ρ' m₁ := by
   intro h
   cases h with | armw hp _ hL _ _ hnv => exact ⟨_, .aload hp hL hnv⟩
 
 /-- A fence steps and changes nothing (`InstrStep.afence`). -/
 theorem lc_afence : InstrStep ctxArr ρ₁ (.afence .seqCst) memArr ρ₁ memArr := .afence
 
-/-- A read-modify-write whose old value is not an integer has no step
+/-- A read-modify-write of kind `plain` (`Mem.Load`, no pick) whose old value is not an integer has no step
 for an integer operation: here `a[1]` of `memArr` was never written,
 so its bytes are indeterminate and read as no integer (`Mem.Decode.indet`),
 and `ARmwOp.apply` gives no new value (`lc_armw_apply`). The source is
 undefined; the flat machine still adds the words its bytes spell
 (`IR.ARmwOp.bits`, in `IR/Cfg/Flat.lean`), which refines it. -/
 theorem lc_armw_undef :
-    ¬ ∃ ρ' m', InstrStep ctxArr ρ₁ (.armw .add (t := .cint) ⟨3⟩ (.temp ⟨1⟩) (ci 5) 4 .seqCst false) memArr ρ' m' := by
+    ¬ ∃ ρ' m', InstrStep ctxArr ρ₁ (.armw .add (t := .cint) ⟨3⟩ (.temp ⟨1⟩) (ci 5) 4 .seqCst .plain) memArr ρ' m' := by
   rintro ⟨ρ', m', h⟩
   cases h with
   | @armw _ _ _ _ _ _ _ _ _ _ _ _ _ _ v _ _ _ _ hL hA _ _ =>
@@ -2856,7 +2860,7 @@ theorem lc_armw_undef :
         generalize hv : (Val.int a) = V at hD
         cases hD with
         | int _ hib =>
-          have h4 : (aChunk false Sty.cint).size = 4 := rfl
+          have h4 : (Cfg.chunkOf Sty.cint).size = 4 := rfl
           rw [h4] at hib
           simp [Mem.getBytes, arr, Mem.intBytes, Mem.intByte, List.range, List.range.loop, List.mapM_cons] at hib
         | indet _ _ _ _ => split at hv <;> cases hv
@@ -2881,7 +2885,7 @@ it holds `0x35` there, with the block exposed, as the flat machine,
 which holds the address's bytes, computes it. -/
 theorem lc_armw_frag :
     ∃ m', InstrStep ctxArr ρF (.armw .add (t := .int .b8 false) ⟨3⟩ (.temp ⟨1⟩) (.const (w := .b8) (s := false) 1) 1
-      .seqCst false) memFrag (ρF.set ⟨.int .b8 false, ⟨3⟩⟩ (.int 0x34)) m' := by
+      .seqCst .char) memFrag (ρF.set ⟨.int .b8 false, ⟨3⟩⟩ (.int 0x34)) m' := by
   have hb : memFrag.blocks 0 = some fragBlk := by simp [memFrag]
   let mE : Mem := memFrag.update 0 { fragBlk with exposed := true }
   have hbE : mE.blocks 0 = some { fragBlk with exposed := true } := rfl
@@ -2889,8 +2893,8 @@ theorem lc_armw_frag :
       Mem.Aligned M (.blk 0 0 .whole) 1 := by
     intro M _ pl _; exact Nat.mod_one _
   refine ⟨_, .armw (q := .blk 0 0 .whole) (y := .int 1) (v := .int 0x34) (z := .int 0x35) (by decide) (by decide)
-    (Mem.Load.mk (.blk hb rfl rfl (by decide) (hal _ (.inl hb))) hb (.int (m' := mE) (ints := [0x34]) ?_ ?_))
-    (by decide)
+    (Mem.LoadV.ofLoad (Mem.Load.mk (.blk hb rfl rfl (by decide) (hal _ (.inl hb))) hb (.int (m' := mE) (ints := [0x34]) ?_ ?_))
+      (by simp)) (by decide)
     (.mk (blk := { fragBlk with exposed := true }) (.blk hbE rfl rfl (by decide) (hal _ (.inr hbE))) hbE
       (by writable_bytes) rfl)
     (.of_none fun blk h => by rw [hb] at h; cases h; exact fun j k => declTy_noVol rfl j k)⟩
@@ -2903,7 +2907,7 @@ itself, and an instruction it accepts is not atomic
 (`isAtomic_of_scaleOkB`), until docs/design/ATOMICS.md's PR A4. The
 flat machine runs them since PR A2 (`Bridge.FlatTests`). -/
 theorem lc_atomic_isAtomic :
-    (Instr.aload (t := .cint) ⟨2⟩ (.temp ⟨1⟩) 4 .seqCst false).isAtomic = true ∧
+    (Instr.aload (t := .cint) ⟨2⟩ (.temp ⟨1⟩) 4 .seqCst .char).isAtomic = true ∧
     (Instr.afence .relaxed).isAtomic = true ∧
     (Instr.load (t := .cint) ⟨2⟩ (.temp ⟨1⟩) 4 .plain).isAtomic = false :=
   ⟨rfl, rfl, rfl⟩
@@ -3015,5 +3019,69 @@ theorem lc_va_isVa :
     (Instr.afence .relaxed).isVa = false ∧
     (Instr.load (t := .cint) ⟨2⟩ (.temp ⟨1⟩) 4 .plain).isVa = false :=
   ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+/-! ### Calls whose result is returned in memory (Quake Q5 PR C2-low) -/
+
+/-- `g`, as `struct big g(void)` in `Lc`, with a 24-byte result returned
+in memory: its result object's address in temporary 0, the temp entry
+parameter (`Func.resParam`); no slots. -/
+def gML : Func :=
+  { name := ⟨"g", false⟩, sig := { params := [.ptr], ret := some .ptr }, slots := [], params := [],
+    resParam := some ⟨.ptr, ⟨0⟩⟩, body := .ret none }
+
+def unitGML : Lc.Unit := { unitGRL with funcs := [gML] }
+
+def callerGML : Act := Act.start 0 gML []
+
+/-- `Cfg.SemTests.memGH` with the result object allocated (block 2). -/
+def memGML : Mem := (Cfg.SemTests.memGH.alloc 24 8 .untyped (.object true) .unit false).1
+
+/-- **`callMem` allocates the result object and enters the callee** (C's
+`CallStep.internalMem`): block 2, the call's one allocation, of the
+result's size and alignment and no declared type, is the value of `g`'s
+temp entry parameter; the caller's frame has its address in the result
+temporary 7 and lists it as a temporary object of the full expression
+(`Act.withRes`). -/
+theorem lc_callMem_enters (E : EnvSpec) :
+    Step [unitGML] E [] (.stmt (.callMem ⟨7⟩ (.direct ⟨"g", false⟩) gML.sig 24 8 []) .stop callerGML []
+        Cfg.SemTests.memGH) none
+      (.stmt gML.body (.scope [] .stop) (Act.start 0 gML [.ptr (.blk 2 0 .whole)])
+        [.internal none .stop (callerGML.withRes ⟨7⟩ 2)] memGML) ∧
+    (callerGML.withRes ⟨7⟩ 2).temps ⟨.ptr, ⟨7⟩⟩ = .ptr (.blk 2 0 .whole) ∧ (callerGML.withRes ⟨7⟩ 2).tmps = [2] ∧
+    ((memGML.blocks 2).map fun b => (b.size, b.align, b.alive)) = some (24, 8, true) := by
+  refine ⟨.callMem (.internal (v := .ptr (.blk 1 0 .whole)) (b := 1) (vs := []) (u := 0) (sym := "g") (fn := gML)
+    rfl rfl ⟨_, _, rfl, ⟨_, rfl⟩, rfl, rfl, rfl⟩ rfl rfl rfl (by simp) rfl .nil), ?_, rfl, ?_⟩
+  · simp [Act.withRes, callerGML, Act.start, Cfg.Temps.start, Cfg.Temps.setAll, Cfg.Temps.set]
+  · rfl
+
+/-- **`endFull` frees the full expression's result objects** (C's
+`Step.tmpsEnd`) and clears the list. -/
+theorem lc_endFull_frees (E : EnvSpec) (k : Cont) :
+    Step [unitGML] E [] (.stmt .endFull k (callerGML.withRes ⟨7⟩ 2) [] memGML) none
+      (.stmt .skip k { callerGML.withRes ⟨7⟩ 2 with tmps := [] } [] (memGML.freeAll [2])) ∧
+    memGML.aliveB 2 = true ∧ (memGML.freeAll [2]).aliveB 2 = false :=
+  ⟨.endFull, rfl, rfl⟩
+
+/-- **A return frees the result objects no `endFull` freed**, after the
+scopes' blocks (C's activation base, `C.Cont.addBase`): a return of the
+activation with block 2 pending, as after a jump out of its full
+expression, frees block 2. -/
+theorem lc_ret_frees_tmps (E : EnvSpec) :
+    Step [unitGML] E [] (.ret .void (.scope [] .stop) (callerGML.withRes ⟨7⟩ 2) [.internal none .stop callerGML] memGML)
+      none (.stmt .skip .stop (callerGML.setDst none .void) [] (memGML.freeAll ([] ++ [2]))) ∧
+    (memGML.freeAll ([] ++ [2])).aliveB 2 = false :=
+  ⟨.retInternal (by simp [Val.Indet]), rfl⟩
+
+/-- A `callMem` with no callee (an undeclared symbol) is undefined
+(`Step.callMemUB`, as `callUB`). -/
+theorem lc_callMem_undeclared_ub (E : EnvSpec) :
+    Step [unitGML] E [] (.stmt (.callMem ⟨7⟩ (.direct ⟨"nope", false⟩) gML.sig 24 8 []) .stop callerGML []
+      Cfg.SemTests.memGH) none .wrong :=
+  .callMemUB fun ⟨_, _, h⟩ => by
+    cases h with
+    | internal hv => cases hv
+    | external hv => cases hv
+    | placeRefused hv => cases hv
+    | placeMemRefused hv => cases hv
 
 end VerifiedCC.IR.Lc.SemTests

@@ -172,7 +172,7 @@ theorem lowI_allOK {fn B} {X : SCtx} {s ty i n st n'} (h : LowIAt fl X s ty i n 
     rw [flatS_seqList, List.flatMap_append, (offR_plain ho).flatMap]
     cases hz
     · exact (offR_plain ho).allOK.append (AllOK.cons trivial AllOK.nil)
-    · exact (offR_plain ho).allOK.append (AllOK.cons trivial (AllOK.cons trivial AllOK.nil))
+    · exact (offR_plain ho).allOK.append (AllOK.cons (by trivial) (AllOK.cons (by trivial) AllOK.nil))
   | string _ _ hs hf =>
     rw [flatS_seqList, List.flatMap_append, (strSt_plain hs).flatMap]
     cases hf with
@@ -183,7 +183,7 @@ theorem lowI_allOK {fn B} {X : SCtx} {s ty i n st n'} (h : LowIAt fl X s ty i n 
       generalize hkk : (_ : Nat) - (_ : Nat) = kk at hz
       cases hz
       · exact (offR_plain ho).allOK.append (AllOK.cons trivial AllOK.nil)
-      · exact (offR_plain ho).allOK.append (AllOK.cons trivial (AllOK.cons trivial AllOK.nil))
+      · exact (offR_plain ho).allOK.append (AllOK.cons (by trivial) (AllOK.cons (by trivial) AllOK.nil))
 
 /-- The lowered code of a zero initialisation, of any number of elements. -/
 theorem zero_allOK {fn B} {s : SlotId} {off n co base n₁ es kk cs n₂}
@@ -192,7 +192,7 @@ theorem zero_allOK {fn B} {s : SlotId} {off n co base n₁ es kk cs n₂}
   rw [flatS_seqList, List.flatMap_append, (offR_plain ho).flatMap]
   cases hz
   · exact (offR_plain ho).allOK.append (AllOK.cons trivial AllOK.nil)
-  · exact (offR_plain ho).allOK.append (AllOK.cons trivial (AllOK.cons trivial AllOK.nil))
+  · exact (offR_plain ho).allOK.append (AllOK.cons (by trivial) (AllOK.cons (by trivial) AllOK.nil))
 
 theorem lowIs_allOK {fn B} {X : SCtx} {s ty steps n sts n'} (h : LowIsAt fl X s ty steps n sts n') :
     AllOK fn (sts.flatMap flatS) B := by
@@ -243,10 +243,32 @@ theorem switch_stOK {fn : Lc.Func} {X : SCtx} {body n b n' B} {w s} (x : Expr (.
     obtain ⟨y, -, hy⟩ := List.mem_map.1 this
     exact hs.1 y sl hy
 
+theorem allOK_plain_tail {fn B} {P : List St} (hp : Plain P) (T : List St) (hT : ∀ t ∈ T, flatS t = [t] ∧ StOK fn B t) :
+    AllOK fn (flatS (seqList (P ++ T))) B := by
+  rw [flatS_seqList, List.flatMap_append, hp.flatMap]
+  refine hp.allOK.append ?_
+  intro st hst
+  obtain ⟨t, ht, hst⟩ := List.mem_flatMap.1 hst
+  rw [(hT t ht).1] at hst
+  simp only [List.mem_cons, List.not_mem_nil, or_false] at hst
+  subst hst; exact (hT _ ht).2
+
 mutual
 theorem lowS_allOK {fn X s n S₀ n' B} (h : LowSAt fl X s n S₀ n') (hc : CtxOK fn X B) : AllOK fn (flatS S₀) B :=
   match h with
-  | .expr hl => by rw [(lowR_plain hl).seqFlat]; exact (lowR_plain hl).allOK
+  | .expr _ hl => by rw [(lowR_plain hl).seqFlat]; exact (lowR_plain hl).allOK
+  | .callMem _ hl => by
+    cases hl with
+    | mk _ hc ha _ _ _ _ =>
+      simpa only [List.append_assoc, List.cons_append, List.nil_append] using
+        allOK_plain_tail (fn := fn) (B := B) ((calleeR_plain hc).append (lowArgs_plain ha)) [_, .endFull]
+          (by simp [flatS, StOK])
+  | .assignMem _ _ _ _ hll hl => by
+    cases hl with
+    | mk _ hc ha _ _ _ _ =>
+      simpa only [List.append_assoc, List.cons_append, List.nil_append] using
+        allOK_plain_tail (fn := fn) (B := B) (((lowL_plain hll).append (calleeR_plain hc)).append (lowArgs_plain ha))
+          [_, .instr _, .endFull] (by simp [flatS, StOK])
   | .stmtExpr _ _ hl => by rw [flatS_seqList]; exact lowSL_allOK hc hl
   | .init _ _ hi => by rw [flatS_seqList]; exact lowIs_allOK hi
   | .block (xs := xs) (ss := ss) hx _ => by
@@ -427,9 +449,11 @@ theorem StRAt.allOK {fn G ρ X i s k m S K m'} (h : StRAt fl G ρ X i s k m S K 
 theorem exprMatch_codeOK {ps us P X e c k a m mL code B a'} (hA : ActRAt fl ps us P a a')
     (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E) (h : (exprMatchAt fl us).cur X e c k a m mL code B a') :
     CodeOK a'.fn code B := by
-  rcases h with ⟨hf, -⟩ | hm
+  rcases h with ⟨hf, -⟩ | hm | hv
   · exact (fullM_allOK hf (hA.slotsDecl hX)).codeOK
   · obtain ⟨i, rest, rfl, -⟩ := hm.head
+    exact codeOK_instr
+  · obtain ⟨i, rest, rfl, -⟩ := hv.head
     exact codeOK_instr
 
 end VerifiedCC.Proof.Lower

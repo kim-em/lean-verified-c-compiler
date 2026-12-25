@@ -138,7 +138,7 @@ example {u : Nat} {sym : String} {d : FunctionDecl} {body : FunctionBody}
 example {a : C.Act} {m : C.Mem} (hact : Progress.ActOK (srcL [dblUnit]) a m)
     (hP : (srcL [dblUnit]).units[a.unit]? = some dblUnit) :
     Progress.GoodSAt ⟨true, true, false⟩ dblUnit a (Progress.pnames a.body) a.body.body :=
-  (Progress.body_good dblUnit_unitsAt hact hP).1
+  (Progress.body_good dblUnit_unitsAt (by simp) hact hP).1
 
 /-- And no `SInv` without the flag: `return 1.0;` is untyped at `false`. -/
 example {a' : C.Act} (hu : a'.unit = 0) (hf : a'.fn = dblFn)

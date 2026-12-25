@@ -208,6 +208,8 @@ def go : Lc.Stmt → List Ctl → Tail → St → Tail × St
     ((.alloc ss :: tb.1.1, tb.1.2), tb.2)
   | .ret v, _, _, s => (([], .ret v []), s)
   | .trap, _, _, s => (([], .trap), s)
+  -- Not linearised yet (Quake Q5 PR C2-low-2); `Lc.Ok` refuses them.
+  | .callMem .., _, _, s | .endFull, _, _, s => (([], .trap), s)
   | .label l b, env, k, s =>
     let r := go b env k s
     (([], goto l), emit l r.1 r.2)
@@ -359,6 +361,7 @@ def goP : Lc.Stmt → List LinePos → List Ctl → TailP → StP → TailP × S
     (tb.1.cons (.alloc ss) ps.head?, tb.2)
   | .ret v, ps, _, _, s => (([], (.ret v [], ps.head?)), s)
   | .trap, ps, _, _, s => (([], (.trap, ps.head?)), s)
+  | .callMem .., ps, _, _, s | .endFull, ps, _, _, s => (([], (.trap, ps.head?)), s)
   | .label l b, ps, env, k, s =>
     let r := goP b ps.tail env k s
     (([], (goto l, none)), emitP l r.1 r.2)
@@ -436,7 +439,7 @@ theorem goP_erase : ∀ (b : Lc.Stmt) (ps : List LinePos) (env : List Ctl) (k : 
     simp only [goP, go, TailP.erase_cons, (goP_erase _ _ _ _ _).1, (goP_erase _ _ _ _ _).2]
     all_goals constructor <;> first | rfl | trivial
   | .ret _, _, _, _, _ => ⟨rfl, rfl⟩
-  | .trap, _, _, _, _ => ⟨rfl, rfl⟩
+  | .trap, _, _, _, _ | .callMem .., _, _, _, _ | .endFull, _, _, _, _ => ⟨rfl, rfl⟩
   | .label _ b, ps, env, k, s => by
     simp only [goP, go, emitP_st, TailP.erase_mk, List.map_nil, (goP_erase _ _ _ _ _).1, (goP_erase _ _ _ _ _).2]
     all_goals constructor <;> first | rfl | trivial
@@ -501,7 +504,7 @@ theorem goP_shaped : ∀ (b : Lc.Stmt) (ps : List LinePos) (env : List Ctl) (k :
   | .exit _, _, _, _, _, h => h
   | .scope _ body, _, _, _, _, h => goP_shaped body _ _ _ h
   | .ret _, _, _, _, _, h => h
-  | .trap, _, _, _, _, h => h
+  | .trap, _, _, _, _, h | .callMem .., _, _, _, _, h | .endFull, _, _, _, _, h => h
   | .label _ b, _, _, _, _, h => emitP_shaped (goP_shaped b _ _ _ h) _ _
   | .case _ _ _ b, _, _, _, _, h => emitP_shaped (goP_shaped b _ _ _ h) _ _
   | .dflt _ b, _, _, _, _, h => emitP_shaped (goP_shaped b _ _ _ h) _ _
