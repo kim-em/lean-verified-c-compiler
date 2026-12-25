@@ -831,7 +831,8 @@ is refused past the intake's limits or for an argument type outside the
 slice (`printf("%Lf", 1.25L)`), so the demos print with, for example,
 `putchar`, `puts`, `fputs`, or `printf` with a literal format and
 arguments of the slice's types. A demo that needs a compiler
-option for its construct (`-fvisibility=protected` for `pic`,
+option for its construct (`-fvisibility=protected` for `pic`, `-fPIC`
+for `got`,
 `-fno-omit-frame-pointer` for `codegen-settings`, `-g3` for
 `hardening-debug`, `-fcommon` for `common`, `-std=c17` for
 `return-void-expr`) sets it in its row's `defs`. Two of those sources

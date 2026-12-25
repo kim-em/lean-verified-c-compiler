@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Opt.PromoteSim
 import VerifiedCC.Proof.Opt.SsaSel
+import VerifiedCC.Proof.Opt.Post
 
 /-!
 # Slot promotion meets the pass contract (M3-c-2b-ii-3)

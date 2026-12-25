@@ -139,12 +139,12 @@ theorem exec_initRecs {k : Cont} {stk : List Frame} {M : Mem} (hc : CellAt M b 4
     unfold ZeroStepOK
     rw [hcs, hT]
     rcases hs with rfl | rfl | rfl | rfl | rfl | rfl
-    · exact ⟨_, 4, tU, 4, rfl, rfl, rfl, rfl, by decide, rfl⟩
-    · exact ⟨_, 8, tR, 8, rfl, rfl, rfl, rfl, by decide, rfl⟩
-    · exact ⟨_, 16, tR, 8, rfl, rfl, rfl, rfl, by decide, rfl⟩
-    · exact ⟨_, 24, tR, 8, rfl, rfl, rfl, rfl, by decide, rfl⟩
-    · exact ⟨_, 32, tR, 8, rfl, rfl, rfl, rfl, by decide, rfl⟩
-    · exact ⟨_, 40, tR, 8, rfl, rfl, rfl, rfl, by decide, rfl⟩
+    · exact ⟨_, 4, tU, 4, rfl, rfl, rfl, rfl, by decide, rfl, rfl⟩
+    · exact ⟨_, 8, tR, 8, rfl, rfl, rfl, rfl, by decide, rfl, rfl⟩
+    · exact ⟨_, 16, tR, 8, rfl, rfl, rfl, rfl, by decide, rfl, rfl⟩
+    · exact ⟨_, 24, tR, 8, rfl, rfl, rfl, rfl, by decide, rfl, rfl⟩
+    · exact ⟨_, 32, tR, 8, rfl, rfl, rfl, rfl, by decide, rfl, rfl⟩
+    · exact ⟨_, 40, tR, 8, rfl, rfl, rfl, rfl, by decide, rfl, rfl⟩
   have hv : pureVal ⟨L, mA u b⟩ (zeroMem M b 48) (zeroU l₀ l₁) = some 0 := by
     simp only [pureVal, intConvKind, intTy, Ast.Expr.ty, QualType.ty, QualType.quals, Option.map_some]
     simp (config := { decide := true }) only [↓reduceIte]
@@ -154,7 +154,7 @@ theorem exec_initRecs {k : Cont} {stk : List Frame} {M : Mem} (hc : CellAt M b 4
     (mA_localVar u b (.inl rfl)) rfl rfl rfl (by rw [hcs, hT]; rfl) hb hal hsz (by rw [hcs, hT]; rfl)
     (by rw [hcs, hT]; rfl) rfl (access_mU hT)
     ⟨by decide, hal, by simp [Block.isObject, hkd], by omega, Nat.dvd_trans (by decide) hdv, Nat.dvd_zero _,
-      by decide, hvol⟩ (by decide) hv hz h
+      by decide, hvol⟩ (by decide) (by rw [hcs]; rfl) hv hz h
 end
 
 /-! ### The values -/

@@ -24,109 +24,102 @@ variable {L : C.Linked} {u : Nat} {B : FunctionBody}
 
 /-! ### `SrcPT` of lists -/
 
-theorem SrcPT.append_iff {a b : List Ast.Expr} {c d : List String} {e f : List Ast.Expr} :
-    SrcPT L u B (a ++ b) (c ++ d) (e ++ f) ↔ SrcPT L u B a c e ∧ SrcPT L u B b d f := by
+theorem SrcPT.append_iff {a b : List Ast.Expr} {c d : List String} :
+    SrcPT L u B (a ++ b) (c ++ d) ↔ SrcPT L u B a c ∧ SrcPT L u B b d := by
   simp only [SrcPT, List.mem_append]
   constructor
-  · rintro ⟨h1, h2, h3⟩
-    exact ⟨⟨fun e he => h1 e (.inl he), fun s hs => h2 s (.inl hs), fun e he => h3 e (.inl he)⟩,
-      ⟨fun e he => h1 e (.inr he), fun s hs => h2 s (.inr hs), fun e he => h3 e (.inr he)⟩⟩
-  · rintro ⟨⟨h1, h2, h3⟩, h4, h5, h6⟩
-    exact ⟨fun e he => he.elim (h1 e) (h4 e), fun s hs => hs.elim (h2 s) (h5 s), fun e he => he.elim (h3 e) (h6 e)⟩
+  · rintro ⟨h1, h2⟩
+    exact ⟨⟨fun e he => h1 e (.inl he), fun s hs => h2 s (.inl hs)⟩,
+      ⟨fun e he => h1 e (.inr he), fun s hs => h2 s (.inr hs)⟩⟩
+  · rintro ⟨⟨h1, h2⟩, h4, h5⟩
+    exact ⟨fun e he => he.elim (h1 e) (h4 e), fun s hs => hs.elim (h2 s) (h5 s)⟩
 
-theorem SrcPT.append {a b : List Ast.Expr} {c d : List String} {e f : List Ast.Expr} (h₁ : SrcPT L u B a c e)
-    (h₂ : SrcPT L u B b d f) : SrcPT L u B (a ++ b) (c ++ d) (e ++ f) := SrcPT.append_iff.2 ⟨h₁, h₂⟩
+theorem SrcPT.append {a b : List Ast.Expr} {c d : List String} (h₁ : SrcPT L u B a c)
+    (h₂ : SrcPT L u B b d) : SrcPT L u B (a ++ b) (c ++ d) := SrcPT.append_iff.2 ⟨h₁, h₂⟩
 
-theorem SrcPT.mono {ms ms' : List Ast.Expr} {rs rs' : List String} {cs cs' : List Ast.Expr} (h : SrcPT L u B ms rs cs)
-    (hm : ms' ⊆ ms) (hr : rs' ⊆ rs) (hc : cs' ⊆ cs) : SrcPT L u B ms' rs' cs' :=
-  ⟨fun e he => h.1 e (hm he), fun s hs => h.2.1 s (hr hs), fun e he => h.2.2 e (hc he)⟩
+theorem SrcPT.mono {ms ms' : List Ast.Expr} {rs rs' : List String} (h : SrcPT L u B ms rs)
+    (hm : ms' ⊆ ms) (hr : rs' ⊆ rs) : SrcPT L u B ms' rs' :=
+  ⟨fun e he => h.1 e (hm he), fun s hs => h.2 s (hr hs)⟩
 
-theorem SrcPT.nil : SrcPT L u B [] [] [] := ⟨by simp, by simp, by simp⟩
+theorem SrcPT.nil : SrcPT L u B [] [] := ⟨by simp, by simp⟩
 
-/-- `e`'s member operands, globals and lvalue-conversion operands are
-among those of the node `n`. -/
+/-- `e`'s member operands and globals are among those of the node `n`. -/
 def Sub (e : Ast.Expr) (n : ExprNode) : Prop :=
-  exprMems e ⊆ nodeMems n ∧ exprRefs e ⊆ nodeRefs n ∧ exprReads e ⊆ nodeReads n
+  exprMems e ⊆ nodeMems n ∧ exprRefs e ⊆ nodeRefs n
 
-theorem exprPT_mk {n ty c l} : ExprPT L u B ⟨n, ty, c, l⟩ ↔ SrcPT L u B (nodeMems n) (nodeRefs n) (nodeReads n) := by
-  simp [ExprPT, exprMems, exprRefs, exprReads]
+theorem exprPT_mk {n ty c l} : ExprPT L u B ⟨n, ty, c, l⟩ ↔ SrcPT L u B (nodeMems n) (nodeRefs n) := by
+  simp [ExprPT, exprMems, exprRefs]
 
 /-- A subterm of a node has `ExprPT` when the node's `SrcPT` holds. -/
-theorem SrcPT.sub {n e} (h : SrcPT L u B (nodeMems n) (nodeRefs n) (nodeReads n)) (hs : Sub e n) : ExprPT L u B e :=
-  h.mono hs.1 hs.2.1 hs.2.2
+theorem SrcPT.sub {n e} (h : SrcPT L u B (nodeMems n) (nodeRefs n)) (hs : Sub e n) : ExprPT L u B e :=
+  h.mono hs.1 hs.2
 
 theorem exprList_sub {e : Ast.Expr} : ∀ {es : List Ast.Expr}, e ∈ es →
-    exprMems e ⊆ exprListMems es ∧ exprRefs e ⊆ exprListRefs es ∧ exprReads e ⊆ exprListReads es
+    exprMems e ⊆ exprListMems es ∧ exprRefs e ⊆ exprListRefs es
   | [], h => by simp at h
   | e' :: es, h => by
-    simp only [exprListMems, exprListRefs, exprListReads]
+    simp only [exprListMems, exprListRefs]
     rcases List.mem_cons.1 h with rfl | h
-    · exact ⟨List.subset_append_left _ _, List.subset_append_left _ _, List.subset_append_left _ _⟩
+    · exact ⟨List.subset_append_left _ _, List.subset_append_left _ _⟩
     · have := exprList_sub h
-      exact ⟨this.1.trans (List.subset_append_right _ _), this.2.1.trans (List.subset_append_right _ _),
-        this.2.2.trans (List.subset_append_right _ _)⟩
+      exact ⟨this.1.trans (List.subset_append_right _ _), this.2.trans (List.subset_append_right _ _)⟩
 
 theorem exprArr_sub {e : Ast.Expr} {args : Array Ast.Expr} (h : e ∈ args.toList) :
-    exprMems e ⊆ exprArrMems args ∧ exprRefs e ⊆ exprArrRefs args ∧ exprReads e ⊆ exprArrReads args := by
+    exprMems e ⊆ exprArrMems args ∧ exprRefs e ⊆ exprArrRefs args := by
   rcases args with ⟨es⟩
-  simpa [exprArrMems, exprArrRefs, exprArrReads] using exprList_sub (es := es) (by simpa using h)
+  simpa [exprArrMems, exprArrRefs] using exprList_sub (es := es) (by simpa using h)
 
 theorem stepList_sub {p} {e : Ast.Expr} : ∀ {sts : List InitStep}, InitStep.store p e ∈ sts →
-    exprMems e ⊆ stepListMems sts ∧ exprRefs e ⊆ stepListRefs sts ∧ exprReads e ⊆ stepListReads sts
+    exprMems e ⊆ stepListMems sts ∧ exprRefs e ⊆ stepListRefs sts
   | [], h => by simp at h
   | st :: sts, h => by
     rcases List.mem_cons.1 h with rfl | h
-    · simp only [stepListMems, stepListRefs, stepListReads]
-      exact ⟨List.subset_append_left _ _, List.subset_append_left _ _, List.subset_append_left _ _⟩
+    · simp only [stepListMems, stepListRefs]
+      exact ⟨List.subset_append_left _ _, List.subset_append_left _ _⟩
     · have := stepList_sub h
-      rcases st with ⟨_, e'⟩ | _ | _ <;> simp only [stepListMems, stepListRefs, stepListReads]
+      rcases st with ⟨_, e'⟩ | _ | _ <;> simp only [stepListMems, stepListRefs]
       all_goals first
-        | exact ⟨this.1.trans (List.subset_append_right _ _), this.2.1.trans (List.subset_append_right _ _),
-            this.2.2.trans (List.subset_append_right _ _)⟩
+        | exact ⟨this.1.trans (List.subset_append_right _ _), this.2.trans (List.subset_append_right _ _)⟩
         | exact this
 
 theorem stepList_tail_sub {st : InitStep} {sts : List InitStep} :
-    stepListMems sts ⊆ stepListMems (st :: sts) ∧ stepListRefs sts ⊆ stepListRefs (st :: sts) ∧
-      stepListReads sts ⊆ stepListReads (st :: sts) := by
-  rcases st with ⟨_, e'⟩ | _ | _ <;> simp only [stepListMems, stepListRefs, stepListReads]
+    stepListMems sts ⊆ stepListMems (st :: sts) ∧ stepListRefs sts ⊆ stepListRefs (st :: sts) := by
+  rcases st with ⟨_, e'⟩ | _ | _ <;> simp only [stepListMems, stepListRefs]
   all_goals first
-    | exact ⟨List.subset_append_right _ _, List.subset_append_right _ _, List.subset_append_right _ _⟩
-    | exact ⟨List.Subset.refl _, List.Subset.refl _, List.Subset.refl _⟩
+    | exact ⟨List.subset_append_right _ _, List.subset_append_right _ _⟩
+    | exact ⟨List.Subset.refl _, List.Subset.refl _⟩
 
 /-- The literal's steps' sources, after its first step is taken. -/
 theorem SrcPT.steps_tail {steps : Array InitStep} {st rest}
-    (h : SrcPT L u B (stepArrMems steps) (stepArrRefs steps) (stepArrReads steps)) (hs : steps.toList = st :: rest) :
-    SrcPT L u B (stepArrMems ⟨rest⟩) (stepArrRefs ⟨rest⟩) (stepArrReads ⟨rest⟩) := by
+    (h : SrcPT L u B (stepArrMems steps) (stepArrRefs steps)) (hs : steps.toList = st :: rest) :
+    SrcPT L u B (stepArrMems ⟨rest⟩) (stepArrRefs ⟨rest⟩) := by
   rcases steps with ⟨sts⟩
   simp only at hs; subst hs
-  simp only [stepArrMems, stepArrRefs, stepArrReads] at h ⊢
-  exact h.mono stepList_tail_sub.1 stepList_tail_sub.2.1 stepList_tail_sub.2.2
+  simp only [stepArrMems, stepArrRefs] at h ⊢
+  exact h.mono stepList_tail_sub.1 stepList_tail_sub.2
 
 theorem SrcPT.step_store {steps : Array InitStep} {p e}
-    (h : SrcPT L u B (stepArrMems steps) (stepArrRefs steps) (stepArrReads steps)) (hs : InitStep.store p e ∈ steps.toList) :
+    (h : SrcPT L u B (stepArrMems steps) (stepArrRefs steps)) (hs : InitStep.store p e ∈ steps.toList) :
     ExprPT L u B e := by
   rcases steps with ⟨sts⟩
-  simp only [stepArrMems, stepArrRefs, stepArrReads] at h
+  simp only [stepArrMems, stepArrRefs] at h
   have := stepList_sub (sts := sts) (by simpa using hs)
-  exact h.mono this.1 this.2.1 this.2.2
+  exact h.mono this.1 this.2
 
 /-- `SrcPT` of a literal node with the single store of `e`. -/
 theorem srcPT_lit1 {x p e} (h : ExprPT L u B e) :
-    SrcPT L u B (nodeMems (.compoundLit x ⟨[.store p e]⟩)) (nodeRefs (.compoundLit x ⟨[.store p e]⟩)) (nodeReads (.compoundLit x ⟨[.store p e]⟩)) := by
-  simpa [ExprPT, nodeMems, nodeRefs, nodeReads, stepArrMems, stepArrRefs, stepArrReads, stepListMems, stepListRefs,
-    stepListReads] using h
+    SrcPT L u B (nodeMems (.compoundLit x ⟨[.store p e]⟩)) (nodeRefs (.compoundLit x ⟨[.store p e]⟩)) := by
+  simpa [ExprPT, nodeMems, nodeRefs, stepArrMems, stepArrRefs, stepListMems, stepListRefs] using h
 
 theorem srcPT_lit0 {x} :
-    SrcPT L u B (nodeMems (.compoundLit x #[])) (nodeRefs (.compoundLit x #[])) (nodeReads (.compoundLit x #[])) := by
-  simp [nodeMems, nodeRefs, nodeReads, stepArrMems, stepArrRefs, stepArrReads, stepListMems, stepListRefs,
-    stepListReads, SrcPT]
+    SrcPT L u B (nodeMems (.compoundLit x #[])) (nodeRefs (.compoundLit x #[])) := by
+  simp [nodeMems, nodeRefs, stepArrMems, stepArrRefs, stepListMems, stepListRefs, SrcPT]
 
 /-! ### Subterms of a node -/
 
 macro "sub_tac" : tactic => `(tactic|
-  (refine ⟨?_, ?_, ?_⟩ <;> intro x hx <;>
-    simp_all [nodeMems, nodeRefs, nodeReads, exprMems, exprRefs, exprReads, exprArrMems, exprArrRefs,
-      exprArrReads]))
+  (refine ⟨?_, ?_⟩ <;> intro x hx <;>
+    simp_all [nodeMems, nodeRefs, exprMems, exprRefs, exprArrMems, exprArrRefs]))
 
 macro "kid_fin" : tactic => `(tactic|
   ((try simp only [Option.some.injEq] at *) <;> subst_vars <;>
@@ -161,11 +154,10 @@ theorem kidsOf_sub {n : ExprNode} {es e} (h : kidsOf n = some es) (he : e ∈ es
     rcases List.mem_cons.1 he with rfl | he
     · sub_tac
     · have := exprArr_sub he
-      exact ⟨this.1.trans (by simp [nodeMems]), this.2.1.trans (by simp [nodeRefs]),
-        this.2.2.trans (by simp [nodeReads])⟩
+      exact ⟨this.1.trans (by simp [nodeMems]), this.2.trans (by simp [nodeRefs])⟩
   case builtin b args _ _ =>
     have := exprArr_sub (builtinKids_mem h he)
-    exact ⟨by simpa [nodeMems] using this.1, by simpa [nodeRefs] using this.2.1, by simpa [nodeReads] using this.2.2⟩
+    exact ⟨by simpa [nodeMems] using this.1, by simpa [nodeRefs] using this.2⟩
   case atomicLoad _ _ b | atomicStore _ _ _ b | atomicExchange _ _ _ b =>
     cases b <;> simp only [kidsOf, reduceCtorEq] at h <;> kid_fin
   case atomicCompareExchange _ _ _ _ _ _ b _ =>
@@ -193,11 +185,11 @@ theorem rpts_iff {ks : List C.RExpr} : RPTs L u B ks ↔ ∀ k ∈ ks, RPT L u B
   | cons k ks ih => simp [RPTs, ih]
 
 theorem rpt_op {n ty kids} : RPT L u B (.op n ty kids) ↔
-    SrcPT L u B (nodeMems n) (nodeRefs n) (nodeReads n) ∧ ∀ k ∈ kids, RPT L u B k := by
+    SrcPT L u B (nodeMems n) (nodeRefs n) ∧ ∀ k ∈ kids, RPT L u B k := by
   simp only [RPT, rpts_iff]
 
 theorem rpt_seqd {n ty fp rest} : RPT L u B (.seqd n ty fp rest) ↔
-    SrcPT L u B (nodeMems n) (nodeRefs n) (nodeReads n) ∧ RPT L u B rest := by
+    SrcPT L u B (nodeMems n) (nodeRefs n) ∧ RPT L u B rest := by
   simp only [RPT]
 
 theorem rpt_src {e} : RPT L u B (.src e) ↔ ExprPT L u B e := by simp only [RPT]
@@ -219,14 +211,14 @@ theorem rpt_litSlots {x ty} {sts : List InitStep} : ∀ k ∈ litSlots x ty sts,
   obtain ⟨_, -, rfl⟩ := hk
   exact rpt_op.2 ⟨srcPT_lit0, by simp⟩
 
-theorem rpt_lit {x steps ty kids} (h : SrcPT L u B (stepArrMems steps) (stepArrRefs steps) (stepArrReads steps))
+theorem rpt_lit {x steps ty kids} (h : SrcPT L u B (stepArrMems steps) (stepArrRefs steps))
     (hk : ∀ k ∈ kids, RPT L u B k) : RPT L u B (.op (.compoundLit x steps) ty kids) :=
-  rpt_op.2 ⟨by simpa [nodeMems, nodeRefs, nodeReads] using h, hk⟩
+  rpt_op.2 ⟨by simpa [nodeMems, nodeRefs] using h, hk⟩
 
 theorem rpt_lit_inv {x steps ty kids} (h : RPT L u B (.op (.compoundLit x steps) ty kids)) :
-    SrcPT L u B (stepArrMems steps) (stepArrRefs steps) (stepArrReads steps) ∧ ∀ k ∈ kids, RPT L u B k := by
+    SrcPT L u B (stepArrMems steps) (stepArrRefs steps) ∧ ∀ k ∈ kids, RPT L u B k := by
   have := rpt_op.1 h
-  exact ⟨by simpa [nodeMems, nodeRefs, nodeReads] using this.1, this.2⟩
+  exact ⟨by simpa [nodeMems, nodeRefs] using this.1, this.2⟩
 
 /-- The kids `ks'`, each among `ks`, keep `RPT`. -/
 theorem rpt_sublist {n ty ks ks'} (h : RPT L u B (.op n ty ks)) (hs : ∀ k ∈ ks', k ∈ ks ∨ RPT L u B k) :
@@ -256,8 +248,7 @@ theorem pt_red {a : C.Act} {r r' : C.RExpr} {m m' : C.Mem} (h : Red ⟨L, a⟩ r
     refine rpt_op.2 ⟨h0, fun k hk' => ?_⟩
     obtain ⟨e, he, rfl⟩ := List.mem_map.1 hk'
     have := exprArr_sub he
-    exact rpt_src.2 (h0.sub ⟨by simpa [nodeMems] using this.1, by simpa [nodeRefs] using this.2.1,
-      by simpa [nodeReads] using this.2.2⟩)
+    exact rpt_src.2 (h0.sub ⟨by simpa [nodeMems] using this.1, by simpa [nodeRefs] using this.2⟩)
   case logAndL | logOrL =>
     have h0 := (rpt_op.1 hd).1
     split

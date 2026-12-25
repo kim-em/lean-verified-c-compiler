@@ -217,6 +217,8 @@ import VerifiedCC.Backend.X64.EmitLayout
 import VerifiedCC.Backend.X64.Lines
 import VerifiedCC.Backend.X64
 import VerifiedCC.Compile.Pipeline
+import VerifiedCC.Compile.X64
+import VerifiedCC.Compile.NeutralTests
 import VerifiedCC.Compile.PosTests
 import VerifiedCC.Compile.LinesTests
 import VerifiedCC.Compile.CodeModelTests
@@ -459,6 +461,8 @@ import VerifiedCC.Proof.Lower.MatchExpr
 import VerifiedCC.Proof.Lower.MatchSeqEq
 import VerifiedCC.Proof.Lower.MatchTests
 import VerifiedCC.Proof.Lower.VolAccessTests
+import VerifiedCC.Proof.Lower.EntryReadTests
+import VerifiedCC.Proof.Lower.LocalFlipTests
 import VerifiedCC.Proof.Lower.TInvTests
 import VerifiedCC.Proof.Lower.SInvAtTests
 import VerifiedCC.Proof.Progress.RetMemTests
@@ -618,6 +622,7 @@ import VerifiedCC.Bridge.LiveOwner
 import VerifiedCC.Proof.Lower.Final
 import VerifiedCC.Proof.Common.CompatSig
 import VerifiedCC.Proof.Iface.Lower
+import VerifiedCC.Proof.Iface.Select
 import VerifiedCC.Proof.Iface.Mx
 import VerifiedCC.Proof.Iface.MxAt
 import VerifiedCC.Proof.Iface.MxAtTests
@@ -638,6 +643,7 @@ import VerifiedCC.C.SemTestsAsm
 import VerifiedCC.C.SemTestsAsmFrontend
 import VerifiedCC.C.SemTestsVolCopyFrontend
 import VerifiedCC.C.SemTestsVolCases
+import VerifiedCC.C.SemTestsVolInherit
 import VerifiedCC.C.SemTestsIntPtrVol
 import VerifiedCC.C.SemTestsFltCompound
 import VerifiedCC.C.SemTestsFltCompoundFrontend

@@ -569,7 +569,8 @@ theorem zeroH_of_obj {vo : Bool} (hS : SettingAt fl vo ps us)
   simp only [Frontend.Typed.initStep, Bool.not_false, Bool.true_or, Bool.true_and] at h₁
   rw [hT₀, hC₀, hE₀, hsub'] at h₁
   simp only [Bool.and_eq_true, Bool.not_eq_true'] at h₁
-  obtain ⟨h₁, hnv⟩ := h₁
+  obtain ⟨⟨h₁, hnv⟩, hva⟩ := h₁
+  have hinh : C.inheritsVol ((srcL ps).comps a.unit) ty path.toList sty = false := C.inheritsVol_of_volAbove hva
   obtain ⟨lv', blk, hlv', hblk, hsz⟩ := hact.bound x b hbx
   rw [hlv] at hlv'; cases hlv'
   rw [hty] at hsz
@@ -582,7 +583,7 @@ theorem zeroH_of_obj {vo : Bool} (hS : SettingAt fl vo ps us)
   have hob := hobj hinv b hb'm blk hblk
   have hnn : nn = kk * wd := zeroSize_size hz (by rw [hTX, hCX, hEX]; exact hn)
   subst hnn
-  refine ⟨_, .initZero hsub' hnv hn hblk hal hle, fun code B S K hc => ?_⟩
+  refine ⟨_, .initZero hsub' hnv (.inl hinh) hn hblk hal hle, fun code B S K hc => ?_⟩
   obtain ⟨F, hF⟩ := zgood_zero (ρ := a'.temps) (L := code) (B := B) ho hzr hb hm hblk hal hob
     (block_size_le hmo.1 hblk) hle (hinv.zeroNoVol hS.novol _ hblk)
   exact ⟨_, hF S K hc⟩
@@ -615,7 +616,8 @@ theorem zero_cstep {vo : Bool} (hS : SettingAt fl vo ps us) {log : List C.Event}
   simp only [Frontend.Typed.initStep, Bool.not_false, Bool.true_or, Bool.true_and] at h₁
   rw [hT₀, hC₀, hE₀, hsub'] at h₁
   simp only [Bool.and_eq_true, Bool.not_eq_true'] at h₁
-  obtain ⟨h₁, hnv⟩ := h₁
+  obtain ⟨⟨h₁, hnv⟩, hva⟩ := h₁
+  have hinh : C.inheritsVol ((srcL ps).comps a.unit) ty path.toList sty = false := C.inheritsVol_of_volAbove hva
   obtain ⟨lv', blk, hlv', hblk, hsz⟩ := hact.bound x b hbx
   rw [hlv] at hlv'; cases hlv'
   rw [hty] at hsz
@@ -628,7 +630,7 @@ theorem zero_cstep {vo : Bool} (hS : SettingAt fl vo ps us) {log : List C.Event}
   have hob := hinv.objs b (List.mem_append_left _ hb'm) blk hblk
   have hnn : nn = kk * wd := zeroSize_size hz (by rw [hTX, hCX, hEX]; exact hn)
   subst hnn
-  exact ⟨blk, hblk, hal, hob, hle, .initZero hsub' hnv hn hblk hal hle⟩
+  exact ⟨blk, hblk, hal, hob, hle, .initZero hsub' hnv (.inl hinh) hn hblk hal hle⟩
 
 /-- **C's steps of a run of zero initialisations** (`ZRun`) of adjacent
 subobjects: one each, which together zero the bytes of the run. -/
@@ -647,7 +649,7 @@ theorem zrun_cstar {vo : Bool} (hS : SettingAt fl vo ps us) {log : List C.Event}
   | off, wd, _, _, m, blk, @ZRun.cons _ _ _ _ path sty kk zs K hsub hz hzr, hinv, hb, _ => by
     obtain ⟨blk₀, hb₀, -, -, hle₀, hst⟩ := zero_cstep (log := log) (rest := zs ++ rest) hS hA hX hinv hsub hz
     rw [hb] at hb₀; cases hb₀
-    have hinv₁ := InvAt.cstep hS.units hS.objs (SettingAt.novol hS) hS.autoNoVol hst hinv
+    have hinv₁ := InvAt.cstep hS.units hS.objs (SettingAt.novol hS) hst hinv
     have hb₁ : (m.update b (C.Mem.setBytes blk off (List.replicate (kk * wd) (.int 0)))).blocks b =
         some (C.Mem.setBytes blk off (List.replicate (kk * wd) (.int 0))) := update_self _ _ _
     obtain ⟨hle', hstar⟩ := zrun_cstar hS hA hX hzr hinv₁ hb₁ (by simpa using hle₀)
@@ -670,7 +672,7 @@ elements to the same memory (`zgood_zero`). -/
 theorem zeroRunH {vo : Bool} (hS : SettingAt fl vo ps us) : ZeroRunHAt fl vo ps us E := by
   intro log a' X P s b ty path zs rest k a stk m m' off sty kk wd K co base n n₁ cs n₂ hA hX hb hinv hm hsub hz hzr ho hzl
   obtain ⟨blk, hblk, hal, hob, hle₀, hst⟩ := zero_cstep (log := log) hS hA hX hinv hsub hz
-  have hinv₁ := InvAt.cstep hS.units hS.objs (SettingAt.novol hS) hS.autoNoVol hst hinv
+  have hinv₁ := InvAt.cstep hS.units hS.objs (SettingAt.novol hS) hst hinv
   have hb₁ : (m.update b (C.Mem.setBytes blk off (List.replicate (kk * wd) (.int 0)))).blocks b =
       some (C.Mem.setBytes blk off (List.replicate (kk * wd) (.int 0))) := update_self _ _ _
   obtain ⟨hle', hstar⟩ := zrun_cstar (log := log) (rest := rest) hS hA hX hzr hinv₁ hb₁ (by simpa using hle₀)
@@ -688,7 +690,7 @@ theorem zeroRunH {vo : Bool} (hS : SettingAt fl vo ps us) : ZeroRunHAt fl vo ps 
       (.stmt .null (.initRest b ty rest k) a stk
         (m.update b (C.Mem.setBytes blk off (List.replicate ((kk + K) * wd) (.int 0)))), log) := by
     simpa using Plus.step (L := C.openLTS (srcL ps) E) (s := (_, log)) (s' := (_, log)) (l := none) ⟨hst, by simp⟩ hstar
-  refine ⟨_, hpl, InvAt.star hS.units hS.objs (SettingAt.novol hS) hS.autoNoVol hpl.star hinv, fun code B S K hc => ?_⟩
+  refine ⟨_, hpl, InvAt.star hS.units hS.objs (SettingAt.novol hS) hpl.star hinv, fun code B S K hc => ?_⟩
   obtain ⟨hmo, -⟩ := hinv.sinv
   obtain ⟨F, hF⟩ := zgood_zero (ρ := a'.temps) (L := code) (B := B) ho hzl hb hm hblk hal hob
     (block_size_le hmo.1 hblk) (by rw [Nat.add_mul]; omega) (hinv.zeroNoVol hS.novol _ hblk)

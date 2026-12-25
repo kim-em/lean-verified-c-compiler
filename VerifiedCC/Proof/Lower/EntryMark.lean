@@ -10,18 +10,13 @@ import VerifiedCCSpec.Frontend.Typed
 
 The lowering enters a function with a volatile parameter by lowering
 `C.volEntry` (`Lower.entryStmt`): the volatile parameters'
-initialisations from their bindings, then the body, with the reads of
-the initialisations marked `entry` reads (`Lower.markInits`).
-
-- The marking changes only the kinds of loads, so every function of a
-  statement that does not look at a load's kind, and is computed from a
-  `seq`'s or a `scope`'s parts, takes the same value on the marked
-  statement (`markInits_congr`).
-- `C.volEntry`'s initialisations declare, label, jump to and select
-  nothing: its labels, block variables, `goto` targets, `case` ranges
-  and jumps are the body's: the lowering's labels here (`labs_volEntry`,
-  `nlabels_volEntry`), the typing's in `Proof/Progress/VolEntry.lean`
-  (`Progress.blockVars_volEntry` and the rest).
+initialisations from their bindings, then the body. Their reads
+(`C.paramRead`) are `entry` reads by their marker and shape (`Lower.convKind`).
+`C.volEntry`'s initialisations declare, label, jump to and select
+nothing: its labels, block variables, `goto` targets, `case` ranges and
+jumps are the body's: the lowering's labels here (`labs_volEntry`,
+`nlabels_volEntry`), the typing's in `Proof/Progress/VolEntry.lean`
+(`Progress.blockVars_volEntry` and the rest).
 
 Owner: lane A (`Lower.correct`).
 -/
@@ -29,50 +24,6 @@ Owner: lane A (`Lower.correct`).
 namespace VerifiedCC.Proof.Lower
 
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
-
-/-! ### The marking changes only load kinds -/
-
-section
-universe u
-variable {β : Sort u} (f : Lc.Stmt → β)
-
-theorem markEntry_congr
-    (hld : ∀ {t : Sty} (x : Temp t) (a : Expr .ptr) (al : Nat) (k : LoadKind),
-      f (.instr (.load x a al .entry)) = f (.instr (.load x a al k)))
-    (hseq : ∀ a b a' b', f a = f a' → f b = f b' → f (.seq a b) = f (.seq a' b')) :
-    ∀ s, f (markEntry s) = f s
-  | .seq a b => hseq _ _ _ _ (markEntry_congr hld hseq a) (markEntry_congr hld hseq b)
-  | .instr i => by cases i <;> first | rfl | exact hld ..
-  | .goto _ _ | .label _ _ | .case _ _ _ _ | .dflt _ _ | .block _ | .loop _ | .scope _ _ | .switch _ _
-  | .ite _ _ _ | .skip | .exit _ | .ret _ | .trap | .dynExit _ _ | .dynAlloc _ _ _ | .dynFree _ | .alloca _ _ | .callMem .. | .endFull => rfl
-
-theorem markSeq_congr
-    (hld : ∀ {t : Sty} (x : Temp t) (a : Expr .ptr) (al : Nat) (k : LoadKind),
-      f (.instr (.load x a al .entry)) = f (.instr (.load x a al k)))
-    (hseq : ∀ a b a' b', f a = f a' → f b = f b' → f (.seq a b) = f (.seq a' b')) :
-    ∀ k s, f (markSeq k s) = f s
-  | 0, _ => rfl
-  | k + 1, .seq a b => hseq _ _ _ _ (markEntry_congr f hld hseq a) (markSeq_congr hld hseq k b)
-  | _ + 1, .instr _ | _ + 1, .goto _ _ | _ + 1, .label _ _ | _ + 1, .case _ _ _ _ | _ + 1, .dflt _ _
-  | _ + 1, .block _ | _ + 1, .loop _ | _ + 1, .scope _ _ | _ + 1, .switch _ _ | _ + 1, .ite _ _ _ | _ + 1, .skip
-  | _ + 1, .exit _ | _ + 1, .ret _ | _ + 1, .trap | _ + 1, .dynExit _ _ | _ + 1, .dynAlloc _ _ _
-  | _ + 1, .dynFree _ | _ + 1, .alloca _ _ | _ + 1, .callMem .. | _ + 1, .endFull => markEntry_congr f hld hseq _
-
-/-- **The marking keeps every function blind to load kinds**: one
-computed from the parts of a `seq` and of a `scope`, and taking the same
-value on loads of every kind, takes the same value on `markInits k s`
-as on `s`. -/
-theorem markInits_congr
-    (hld : ∀ {t : Sty} (x : Temp t) (a : Expr .ptr) (al : Nat) (k : LoadKind),
-      f (.instr (.load x a al .entry)) = f (.instr (.load x a al k)))
-    (hseq : ∀ a b a' b', f a = f a' → f b = f b' → f (.seq a b) = f (.seq a' b'))
-    (hsc : ∀ ss t t', f t = f t' → f (.scope ss t) = f (.scope ss t')) (k : Nat) :
-    ∀ s, f (markInits k s) = f s
-  | .scope _ t => hsc _ _ _ (markSeq_congr f hld hseq k t)
-  | .seq _ _ | .instr _ | .goto _ _ | .label _ _ | .case _ _ _ _ | .dflt _ _ | .block _ | .loop _ | .switch _ _
-  | .ite _ _ _ | .skip | .exit _ | .ret _ | .trap | .dynExit _ _ | .dynAlloc _ _ _ | .dynFree _ | .alloca _ _ | .callMem .. | .endFull => rfl
-
-end
 
 /-! ### `C.volEntry`'s initialisations add no labels
 

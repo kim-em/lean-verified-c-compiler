@@ -43,7 +43,7 @@ theorem StmtIHAt.via {vo : Bool} {n : Nat} (IH : StmtIHAt fl vo EM ps us E n) (h
     (hms : MSAt EM ps us fl i (.stmt S K a' stk' m') (.stmt s k a stk m)) (hinv : InvAt fl vo ps s₀)
     (hlr : LcRes (.stmt S K a' stk' m'))
     (h : Lc.Step us E log (.stmt S K a' stk' m') l t') : ReachAt fl EM ps us E i (s₀, log) l t' :=
-  Reach.prepend (cstar1 hst) (IH hlt hms (InvAt.cstep hS.units hS.objs (SettingAt.novol hS) hS.autoNoVol hst hinv) hlr h)
+  Reach.prepend (cstar1 hst) (IH hlt hms (InvAt.cstep hS.units hS.objs (SettingAt.novol hS) hst hinv) hlr h)
 
 /-- `StmtIHAt.via` without the floats slice. -/
 theorem StmtIH.via {n : Nat} (IH : StmtIH EM ps us E n) (hS : Setting ps us) {log i S K a' stk' m' s₀ s k a stk m l t'}
@@ -150,7 +150,7 @@ theorem null_run {vo : Bool} (hS : SettingAt fl vo ps us) {n : Nat} (IH : StmtIH
     rcases seEnd_run (L := srcL ps) (E := E) (a'.ctx us) a'.temps (body := body) (k := k') (a := a) (stk := stk) (m := m)
       (log := log) hh with hs | hb
     · refine Reach.prepend hs (IH ?_ (.stmt hA hX hV (.run (LowSAt.null (n := 0)) hk' (by simpa [flatS] using hc) hm) hi
-        hstk hd) (InvAt.star hS.units hS.objs hS.novol hS.autoNoVol hs hinv) hlr h)
+        hstk hd) (InvAt.star hS.units hS.objs hS.novol hs hinv) hlr h)
       simp only [CMeas, kMeas] at hlt ⊢; omega
     · exact .inl hb
 

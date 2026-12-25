@@ -569,7 +569,7 @@ passes through the headers), `Cfg.SsaInt` of each is `ssaInt_passInputs`
 composition's files (`Main/Compose.lean`, `Main/Start*.lean`,
 `Main/DataImage.lean`, `Main/PinConsistent.lean`, `Main/Theorems.lean`)
 and the header files they read (`Proof/Opt/Post.lean`,
-`Proof/Iface/Lower.lean`, `Proof/Iface/Mx.lean`) set
+`Proof/Iface/Lower.lean`, `Proof/Iface/Select.lean`, `Proof/Iface/Mx.lean`) set
 `attribute [local irreducible] Compile.Opt.schedule`, a check of
 ordinary definitional unfolding: no proof there can close a goal by
 unfolding the schedule to its concrete pass list implicitly (`rfl`, `simp`,

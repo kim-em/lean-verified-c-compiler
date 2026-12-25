@@ -357,10 +357,10 @@ theorem funBlocks_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m'
   | vmPtrIncDec _ _ hl _ hs _ => exact funBlocks_store hs (funBlocks_commitAdd (funBlocks_loadV hl hp) _ _)
   | vlaBoundL _ _ _ _ _ _ hi => exact funBlocks_initialise hi hp
   | litStartAgg _ _ _ _ _ _ hb => exact funBlocks_setBytes hp hb _ _
-  | litZero _ _ _ _ _ _ hb => exact funBlocks_setBytes hp hb _ _
-  | litZeroAgg _ _ _ _ _ _ hb => exact funBlocks_setBytes hp hb _ _
+  | litZero _ _ _ _ _ _ _ hb => exact funBlocks_setBytes hp hb _ _
+  | litZeroAgg _ _ _ _ _ _ _ hb => exact funBlocks_setBytes hp hb _ _
   | litString _ _ _ _ _ _ _ _ _ hb => exact funBlocks_setBytes hp hb _ _
-  | litStore _ _ _ _ _ _ hi => exact funBlocks_initialise hi hp
+  | litStore _ _ _ _ _ _ _ hi => exact funBlocks_initialise hi hp
   | litStoreBF _ _ _ _ _ _ hw => exact funBlocks_bfWrite hw hp
   | litBFIndet _ _ _ _ _ _ _ hw => exact funBlocks_bfWrite hw hp
   | litZeroBF _ _ _ _ _ hw => exact funBlocks_bfWrite hw hp
