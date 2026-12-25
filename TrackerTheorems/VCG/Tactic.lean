@@ -48,7 +48,10 @@ by design.
   as a `return`'s value (`exec_retCS`), a conditional `c ? t : e` whose
   condition `c` is itself of that pure kind (`CS.cond'`) and binary
   integer arithmetic over conditionals (`CS`). Operands are of integer
-  types other than `_Bool` (`intTy`); a conversion to `_Bool` is covered. Anything else (a
+  types other than `_Bool` (`intTy`). An integer conversion node
+  (`intConvKind`: promotions, usual arithmetic conversions, assignment
+  conversions and casts) is covered, also to `_Bool`; the frontend's
+  `.toBool` node (`(_Bool)x` itself) is not. Anything else (a
   `sizeof`, a read of a scalar global, a conversion or unary operator
   around a conditional, `&&`, `||`, `&x`, a call) is not covered.
 * `c_val` evaluates both arms of a conditional: every read on either arm
@@ -71,8 +74,9 @@ by design.
   comparisons) only with the increment's value compared unconverted (an
   integer promotion or usual arithmetic conversion around it is not
   matched), and discharges its agreement and avoidance premises only for
-  a right operand that reads a local other than `x`; for others (a
-  constant, arithmetic) they are left as goals.
+  a right operand that is a bare read (an lvalue conversion, no integer
+  conversion around it) of a local other than `x`; for others (a
+  constant, arithmetic, a converted read) they are left as goals.
 * Slots are writable, non-`const`, non-volatile integer or pointer
   objects aligned to their type on x86-64 (`layOf`, `LocalObj`); a
   floating local is not covered: a `const` local and an `_Alignas` object are
@@ -85,6 +89,12 @@ open Lean Meta Elab Tactic
 open VerifiedCC.C VerifiedCC.Logic LeanCFrontend
 
 initialize registerTraceClass `c_vcg
+
+/-- Fails (an exception) if goals are left. Unlike `done`, which logs
+the goals and admits them, it assigns nothing: inside `Tactic.run`,
+which swallows `done`'s abort, `done` would report success. -/
+elab "c_done" : tactic => do
+  unless (← getUnsolvedGoals).isEmpty do throwError "c_done: goals left"
 
 /-- Extension point of `c_side`: add `macro_rules | `(tactic| c_side_ext) => ..`. -/
 syntax "c_side_ext" : tactic
@@ -370,8 +380,10 @@ macro_rules
       | c_eval_rfl
       -- A global array's decay, its alignment closed (`decay_intArr`), and
       -- the block-alignment premise over it.
-      | (apply decay_intArr <;> (simp only [‹Linked.target _ = _›]; rfl))
+      | (apply decay_intArr <;> first | (simp only [‹Linked.target _ = _›]; rfl) | rfl)
       | (intro blk hb; refine Nat.dvd_trans ?_ (‹∀ blk, _ = some blk → _ ∣ _› blk hb); decide)
+      | (refine IntsAt.blockOfFr ‹Fr _ _ _ _ _› ‹IntsAt _ _ _ _ _ _ _›
+          (fun blk hb => Nat.dvd_trans ?_ (‹∀ blk, _ = some blk → _ ∣ _› blk hb)); decide)
       | rfl
       | with_reducible assumption
       | decide
@@ -380,8 +392,8 @@ macro_rules
       | (c_is_exists; exact ⟨_, rfl⟩)
       | (simp only [‹Linked.target _ = _›]; first | rfl | decide)
       | (refine ⟨?_, ?_⟩ <;> first | rfl | (simp only [‹Linked.target _ = _›]; rfl))
-      | (simp only [‹Linked.target _ = _›, c_norm]; done)
-      | (simp only [volFree, namedObj, ptrObj, pendAcc, subscriptObj]; done)
+      | (simp only [‹Linked.target _ = _›, c_norm]; c_done)
+      | (simp only [volFree, namedObj, ptrObj, pendAcc, subscriptObj]; c_done)
       | ((try simp only [bindFrom_localVar]); rw [‹SameFn _ _›.localVar]; rfl)
       | (simp only [VerifiedCC.Logic.declVol]; (try simp only [bindFrom_localVar]); rw [‹SameFn _ _›.localVar]; rfl)
       | (simp only [bindFrom_unit, ‹SameFn _ _›.unit, ‹Linked.target _ = _›]; first | rfl | decide)
@@ -402,7 +414,7 @@ macro_rules
       | (intros; simp only [‹Linked.target _ = _›]; rfl)
       | (intros; rfl)
       | (intro _ _ h; cases h)
-      | (simp [flat]; done)
+      | (simp [flat]; c_done)
       | c_arith
       | c_side_ext)
 
@@ -541,7 +553,7 @@ partial def cval (g : MVarId) : TacticM (List MVarId) := g.withContext do
         unless left.isEmpty do throwError "c_val: goals left"
         let z ← instantiateMVars z
         let g₂ ← mkFreshExprMVar (← mkEq z args[2]!)
-        let gs ← Tactic.run g₂.mvarId! (withoutRecover <| evalTactic (← `(tactic| first | rfl | decide | (simp; done) | c_side | ((try simp only [‹Linked.target _ = _›] at ⊢); simp [c_norm, convInt, wrapS, wrapU]; done))))
+        let gs ← Tactic.run g₂.mvarId! (withoutRecover <| evalTactic (← `(tactic| first | rfl | decide | (simp; c_done) | c_side | ((try simp only [‹Linked.target _ = _›] at ⊢); simp [c_norm, convInt, wrapS, wrapU, cmpNum]; c_done))))
         unless gs.isEmpty do throwError "c_val: the value differs"
         let motive ← withLocalDeclD `z (mkConst ``Int) fun w => mkLambdaFVars #[w] (mkAppN ty.getAppFn (args.set! 2 w))
         g.assign (← mkEqMP (← mkCongrArg motive g₂) g₁)
@@ -565,12 +577,20 @@ partial def cval (g : MVarId) : TacticM (List MVarId) := g.withContext do
       let left ← cvalCore g₁.mvarId!
       unless left.isEmpty do throwError "c_val: goals left"
       let g₂ ← mkFreshExprMVar (← mkEq (← instantiateMVars v) ty.appArg!)
-      let gs ← Tactic.run g₂.mvarId! (withoutRecover <| evalTactic (← `(tactic| first | rfl | decide | (simp; done) | c_side | ((try simp only [‹Linked.target _ = _›] at ⊢); simp [c_norm, convInt, wrapS, wrapU]; done))))
+      let gs ← Tactic.run g₂.mvarId! (withoutRecover <| evalTactic (← `(tactic| first | rfl | decide | (simp; c_done) | c_side | ((try simp only [‹Linked.target _ = _›] at ⊢); simp [c_norm, convInt, wrapS, wrapU, cmpNum]; c_done))))
       unless gs.isEmpty do throwError "c_val: the value differs"
       g.assign (← mkEqTrans g₁ g₂)
       pure true)
     fun _ => pure false
   if ok then return []
+  -- A bitwise result in closed form (`x & 0`): by the operators' definitions.
+  if lhsHead == some ``VerifiedCC.C.intArith || lhsHead == some ``VerifiedCC.C.intUnary then
+    s₀.restore
+    let ok' ← tryCatchRuntimeEx (do
+        let gs ← Tactic.run g (withoutRecover <| evalTactic (← `(tactic| (simp [intArith, intUnary]; c_done))))
+        pure gs.isEmpty)
+      fun ex => do trace[c_vcg] "c_val bitwise: {ex.toMessageData}"; pure false
+    if ok' then return []
   s₁.restore
   match r with
   | some left => return left
@@ -593,9 +613,8 @@ partial def cvalCore (g : MVarId) : TacticM (List MVarId) := g.withContext do
   -- match is costly. A partial match (side goals left) is kept as the
   -- fallback; a later complete match wins. For arithmetic
   -- (`intArith`, `convInt`, ..) the second pass runs even after a partial
-  -- match: a wrapping lemma that matches
-  -- only at default (`ia_add_uw` on `4294967295 + 1`) beats a bounded
-  -- lemma's false side goal.
+  -- match: a lemma that matches only at default can still give a
+  -- complete match where an earlier one left a false side goal.
   let lhsHead := if ty.isAppOfArity ``Eq 3 then ty.appFn!.appArg!.getAppFn.constName? else none
   let exprGoal := [``VerifiedCC.Logic.pureVal, ``VerifiedCC.Logic.ptrVal, ``VerifiedCC.Logic.locVal].any
     (lhsHead == some ·) || ty.isAppOf ``VerifiedCC.Logic.VCG.CS

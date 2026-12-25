@@ -99,15 +99,27 @@ example (X : Ctx) (m : Mem) (l : SrcPos) : ∃ v, pureVal X m (.mk (.intConst 1)
   rotate_left
   c_val
 
--- A value that differs: `c_val` leaves the false side goal, and no
--- check of its retry logs an error of its own (they run without error
--- recovery, which would log `omega`'s failure and admit the goal).
+-- A value that differs: `c_val` fails with its own error, and no check
+-- of its retry logs an error or admits a goal (they run without error
+-- recovery and end in `c_done`, not `done`).
 /--
-error: unsolved goals
-⊢ False
+error: c_val: no lemma gives the value in
+  intArith ArithOp.add false 32 1 1 = some 3
 -/
 #guard_msgs in
-example : intArith .add false 32 1 1 = some 3 := by c_val
+example : intArith .add false 32 1 1 = some 3 := by
+  c_val
+
+/-- The retry does not admit a comparison that differs. -/
+example (_X : Ctx) (_m : Mem) (_l : SrcPos) : True := by
+  fail_if_success (have : CS _X _m 8 (.src (.mk (.cond (.mk (.intConst 0) rgI .rvalue _l)
+    (.mk (.intConst 1) rgI .rvalue _l) (.mk (.intConst 7) rgI .rvalue _l)) rgI .rvalue _l)) := by c_val; c_done)
+  trivial
+
+/-- `x & 0` and `0 & x` for a symbolic `x`. -/
+example (x : Int) : intArith .bitAnd true 32 x 0 = some 0 := by c_val
+
+example (x : Int) : intArith .bitAnd false 32 0 x = some 0 := by c_val
 
 /-- `int [3]` and `int *`. -/
 abbrev rgA3 : QualType := .mk (.array rgI (.fixed 3)) {} none

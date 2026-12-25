@@ -190,17 +190,21 @@ theorem bv_ofInt_nat {w a : Nat} (ha : a < 2 ^ w) : BitVec.ofInt w (a : Int) = B
 
 /-- The bitwise operators on any operands, by their representation
 (`intArith`): fallbacks of the rules over naturals. -/
-@[c_val_low] theorem ia_and_bv {s : Bool} {w : Nat} {x y : Int} : intArith .bitAnd s w x y =
-    some (let r := BitVec.ofInt w x &&& BitVec.ofInt w y; if s then r.toInt else (r.toNat : Int)) := rfl
+@[c_val_low] theorem ia_and_bv {s : Bool} {w : Nat} {x y z : Int}
+    (hz : (let r := BitVec.ofInt w x &&& BitVec.ofInt w y; if s then r.toInt else (r.toNat : Int)) = z) :
+    intArith .bitAnd s w x y = some z := by subst hz; rfl
 
-@[c_val_low] theorem ia_xor_bv {s : Bool} {w : Nat} {x y : Int} : intArith .bitXor s w x y =
-    some (let r := BitVec.ofInt w x ^^^ BitVec.ofInt w y; if s then r.toInt else (r.toNat : Int)) := rfl
+@[c_val_low] theorem ia_xor_bv {s : Bool} {w : Nat} {x y z : Int}
+    (hz : (let r := BitVec.ofInt w x ^^^ BitVec.ofInt w y; if s then r.toInt else (r.toNat : Int)) = z) :
+    intArith .bitXor s w x y = some z := by subst hz; rfl
 
-@[c_val_low] theorem ia_or_bv {s : Bool} {w : Nat} {x y : Int} : intArith .bitOr s w x y =
-    some (let r := BitVec.ofInt w x ||| BitVec.ofInt w y; if s then r.toInt else (r.toNat : Int)) := rfl
+@[c_val_low] theorem ia_or_bv {s : Bool} {w : Nat} {x y z : Int}
+    (hz : (let r := BitVec.ofInt w x ||| BitVec.ofInt w y; if s then r.toInt else (r.toNat : Int)) = z) :
+    intArith .bitOr s w x y = some z := by subst hz; rfl
 
-@[c_val_low] theorem iu_not_bv {s : Bool} {w : Nat} {x : Int} : intUnary .bitNot s w x =
-    some (let r := ~~~(BitVec.ofInt w x); if s then r.toInt else (r.toNat : Int)) := rfl
+@[c_val_low] theorem iu_not_bv {s : Bool} {w : Nat} {x z : Int}
+    (hz : (let r := ~~~(BitVec.ofInt w x); if s then r.toInt else (r.toNat : Int)) = z) :
+    intUnary .bitNot s w x = some z := by subst hz; rfl
 
 /-- Unary minus, unsigned: reduced modulo `2 ^ w` (C17 6.5.3.3p3, 6.2.5p9). -/
 @[c_val_low] theorem iu_neg_uw {w : Nat} {x : Int} : intUnary .neg false w x = some ((-x) % 2 ^ w) := by

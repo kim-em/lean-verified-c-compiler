@@ -7,9 +7,9 @@ import TrackerTheorems.VCG.Tactic
 /-! Regression: unsigned wraparound through `c_val`, in the split
 premises of `vcg_iteInc`/`vcg_incStmt` (operand conversion, the
 arithmetic, the result conversion, the slot's wrap), each value left to
-`c_val`. `ia_add_uw`/`ia_sub_uw` match `4294967295 + 1` and `0 - 1` only
-at default transparency; `c_val` must not settle for `ia_add_u`'s false
-side goal `4294967295 + 1 < 2 ^ 32`. -/
+`c_val`. The wrapping rules `ia_add_uw`/`ia_sub_uw` must win over the
+bounded `ia_add_u`/`ia_sub_u`, whose side goal (`4294967295 + 1 < 2 ^ 32`)
+is false. -/
 
 namespace VerifiedCC.Logic.VCG.Examples
 
