@@ -22,8 +22,10 @@ the activation running it:
 * its own load keeps the facts: the bytes of a determinate value are
   read back without a pick (`Proof.Opt.loadV_roundTrip`), and a load
   never kills a block;
-* every other instruction keeps the candidate's instance
-  (`instr_keep`: no operand names it).
+* every other ordinary instruction keeps the candidate's instance
+  (`instr_keep`: no operand names it); an `alloc` of the slot gives a new
+  live instance, a `free` of it clears its bits, and the other
+  allocations keep it.
 -/
 
 namespace VerifiedCC.Proof.Opt.Promote
@@ -36,10 +38,12 @@ open VerifiedCC.Proof.Opt.Priv (MemOK ValRef CtxOK candSlots)
 /-- Candidate `c`'s temporary in the rewrite of `f`. -/
 def pT (f : Func) (c : Cand) : ATemp := ⟨c.ty, promT (Compile.Ssa.modulus f) c c.ty⟩
 
-/-- **The value the rewrite gives candidate `c`'s temporary** at
-instruction `i`: the value stored, when `i` is a store or
+/-- **The value stored that the rewrite copies to candidate `c`'s
+temporary** at instruction `i`, before rounding: the operand's value
+(or `none` if it does not evaluate), when `i` is a store or
 initialisation of `c`'s slot at `c`'s type that the claims certify
-determinate (`rwWrite`'s added `set`); none otherwise. -/
+determinate (`rwWrite`'s added `set`, which rounds it, `certT`); none
+otherwise. -/
 def certV (D : Claims) (c : Cand) (X : Cfg.Ctx) (ρ : Cfg.Temps) : Inst → Option Val
   | .op (.store (t := t) (.slot s) e _) => if s = c.slot ∧ c.ty = t ∧ detE D e = true then e.eval X ρ else none
   | .op (.init (t := t) (.slot s) e _) => if s = c.slot ∧ c.ty = t ∧ detE D e = true then e.eval X ρ else none

@@ -21,7 +21,7 @@ matters: the environment's allocations take `next` (`Mem.alloc`), so
 they never replace a live instance. The memory relation `OwnK` (more
 block identifiers in use, and every block below the old `next` still
 there with its owner and its other allocation attributes, `Block.attrs`)
-holds across every step.
+holds across every step to a running or waiting state.
 -/
 
 namespace VerifiedCC.Bridge.LiveOwner
@@ -31,8 +31,9 @@ open VerifiedCC.Bridge
 
 variable {gs : List Cfg.Unit} {E : EnvSpec} {m₀ : Mem}
 
-/-- A block's attributes fixed at its allocation: its size, alignment,
-declared type, kind, owner and loader mark. -/
+/-- The attributes of a block fixed at its allocation that `SlotInst` and
+the ownership argument use: its size, alignment, declared type, kind,
+owner and loader mark. -/
 def _root_.VerifiedCC.C.Block.attrs (blk : C.Block) : Nat × Nat × DeclTy × BlockKind × Owner × Option String :=
   (blk.size, blk.align, blk.ty, blk.kind, blk.owner, blk.loaderData)
 

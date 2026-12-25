@@ -23,8 +23,8 @@ of the non-floating temporaries, `Cfg.SsaIntF`):
   pointer instruction's result;
 * an edge brings its target's parameters into scope, a claimed one
   given a certified argument (`edgeDetOk`); a definition in scope at the
-  target, in a dominating block, was in scope at the end of the source
-  (`claimsAt_edge`).
+  target in a block other than the target, dominating it, was in scope
+  at the end of the source (`claimsAt_edge`).
 
 A claimed temporary read at a reachable point has its definition in
 scope there (`defIn_of_use`: its site is in a block, `claims_temps`,
@@ -254,7 +254,8 @@ theorem edge_uses {t : Term} {e : Edge} (he : e ∈ t.edges) {y : ATemp} (hy : y
 
 /-- **An edge keeps the claims**: its target's claimed parameters are
 given certified arguments, and a claimed definition in scope at the
-target, in a block dominating it, dominates the source. -/
+target outside it (in a block strictly dominating it) was in scope at
+the end of the source. -/
 theorem claimsAt_edge {a a' : Cfg.Act} (hs : SsaIntF a.fn) {l : IR.Label} (hr : Reachable a.fn l) {blk : Cfg.Block}
     (hb : a.fn.block l = some blk) (hC : ClaimsAt a l blk.body.length) {e : Edge} (he : e ∈ blk.term.edges)
     {blk' : Cfg.Block} (hT : Cfg.Take instrSem gs a e blk' a') : ClaimsAt a' e.target 0 := by

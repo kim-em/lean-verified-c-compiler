@@ -19,9 +19,10 @@ step keeps them for every block it does not write or free:
 * an instruction whose temporaries, context and slot operands do not
   refer to the block, in a memory whose bytes do not
   (`instr_keep`, `vinstr_keep`: a private block, `Priv.MemOK`);
-* the environment's operations, of a block that is not shared, is the
-  units' (`.unit`) and no loader data (`envOps_keep`): a candidate's
-  instance (`SlotInst`).
+* the environment's operations, of a private block (`Priv.MemOK`: no
+  object's bytes refer to it, it is neither exposed nor shared) below
+  the old `next`, the units' (`.unit`), with no loader mark (`EnvP`,
+  `envOps_keep`): a candidate's instance (`SlotInst`).
 -/
 
 namespace VerifiedCC.Proof.Opt.Promote

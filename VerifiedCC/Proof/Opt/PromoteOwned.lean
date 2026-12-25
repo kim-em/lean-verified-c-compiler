@@ -15,10 +15,12 @@ docs/design/OPT.md, section 3.3 (M3). `Promote.Inv`'s `slot_owned`
 The argument, by the shape of the activations after a step
 (`acts_step`): they are new activations whose slots and live lists are
 all at or above the old `next` (`FreshAct`: a call's callee, a callback),
-then the old ones, perhaps without the first (a return), each changed
-only so that a slot image or live entry below the old `next` was there
-before (`SlotStep`). A candidate's instance `b` that was below the old
-`next` stays exclusively its owner's (`exclL_step`); a block the step's
+then a suffix of the old ones (all of them; without the first, a
+return; none, a terminal step), each changed only so that a slot image
+or live entry below the old `next` was there before (`SlotStep`). A
+candidate's instance `b` that was below the old `next` and still has a
+candidate owner after the step stays exclusively its owner's
+(`exclL_actsStep`); a block the step's
 `alloc` takes is the running activation's only, since no activation had
 it as a slot (`Priv.Inv.fresh`) or in its live list (`live_below`).
 `ExclL` is `Excl` by recursion on the list (`excl_iff`).
@@ -143,8 +145,8 @@ theorem exclL_drop {b : BlockId} :
       exact ((hF x (List.mem_of_mem_drop hx)).not_hasCand hcx).elim
     · exact exclL_drop k h hc
 
-/-- **The activations after a step**: new ones, fresh above the old
-`next`, then the old ones (perhaps without the first), each changed as
+/-- **The activations after a step**: new ones, fresh at or above the
+old `next`, then a suffix of the old ones (`L.drop k`), each changed as
 `SlotStep` allows. -/
 def ActsStep (N : Nat) (L L' : List Cfg.Act) : Prop :=
   ∃ pre k L'', L' = pre ++ L'' ∧ (∀ x ∈ pre, FreshAct N x) ∧ F2 (SlotStep N) (L.drop k) L''

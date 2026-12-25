@@ -10,9 +10,11 @@ import VerifiedCC.Proof.Opt.PromoteClaims
 docs/design/OPT.md, section 3.3 (M3). `FlowSound` (`Proof/Opt/PromoteInv.lean`)
 is kept by a step of the input, when the tracking moves as the rewritten
 program does (`TrkStep`): the points as `Ssa.adv` moves them, and the
-rewritten activations' candidate temporaries (`pT`) as the rewrite sets
-them, its added `set` after a certified store (`certT`), and unchanged
-otherwise (`PromAgree`).
+candidate temporaries (`pT`) of an activation running the rewrite
+(`Trk.rw`) as the rewrite sets them, its added `set` after a certified
+store or initialisation (`certT`), and unchanged otherwise
+(`PromAgree`); an activation not running it constrains none at an
+instruction.
 
 * The running activation's code moves to the next point (`CodeAt`); its
   candidates' facts follow the analysis's transfer (`candOK_op` and the
@@ -25,11 +27,13 @@ otherwise (`PromAgree`).
   reachable from its temporaries or context (`slot_private`), and none is
   shared with the environment.
 
-The tracking constrains nothing the execution chooses: every step from
-a state with the invariant has one (`trk_total`), so every execution
-from such a state is tracked (`trkStar_of_star`), and the invariant holds
-along it (`inv_star`). The pass's choice `En` need only rewrite functions
-of the units in SSA form (`hEn`, for the functions `Cfg.funcIn` finds).
+The tracking constrains nothing the execution chooses: every step has
+one, given only the records' number (`trk_total`), so every execution
+from a state with the invariant, `Prune.Inv` and `Bridge.LiveOwner.LO`
+is tracked (`trkStar_of_star`), and all three hold along it
+(`inv_star`; with `SymBelow` of the symbols' blocks). The pass's choice
+`En` need only rewrite functions of the units in SSA form (`hEn`, for
+the functions `Cfg.funcIn` finds).
 -/
 
 namespace VerifiedCC.Proof.Opt.Promote
@@ -50,16 +54,17 @@ def PromAgree (f : Func) (t t' : Trk) : Prop :=
 /-- **How the rewritten activations' records move** with a step of the
 input from `s` with records `ts` to `s'` with `ts'`: an instruction sets
 the running activation's candidate temporaries as the rewrite does
-(`certT`); a call pushes a record for the callee (running the rewrite as
-the pass chose, `En`); an edge, a return into a caller of the units and
-an external call's return keep the temporaries (`PromAgree`); a return
+(`certT`) when the activation runs the rewrite; a call pushes a record
+for the callee (running the rewrite as the pass chose, `En`); an edge, a
+return into a caller of the units and an external call's return keep
+the candidate temporaries (`PromAgree`; the others may change); a return
 out drops the returning activation's record, an external call keeps it
 (its caller's, pending); the environment's steps keep the records. -/
 def TrkTemps (En : Nat → Func → Bool) (gs : List Cfg.Unit) : Cfg.State → List Trk → Cfg.State → List Trk → Prop
   | .run (ins :: _) _ a stk _, t :: tr, .run _ _ a' stk' _, t' :: tr' =>
     if stk'.length = stk.length then
-      tr' = tr ∧ t'.rw = t.rw ∧ ∀ c ∈ (selection a.fn).cands,
-        t'.temps (pT a.fn c) = certT a.fn (selection a.fn).claims c (a.ctx gs) a.temps t.temps ins
+      tr' = tr ∧ t'.rw = t.rw ∧ (t.rw = true → ∀ c ∈ (selection a.fn).cands,
+        t'.temps (pT a.fn c) = certT a.fn (selection a.fn).claims c (a.ctx gs) a.temps t.temps ins)
     else tr' = t :: tr ∧ t'.rw = En a'.unit a'.fn
   | .run [] (.ret ..) _ _ _, _ :: t :: tr, .run _ _ a' _ _, t' :: tr' => tr' = tr ∧ PromAgree a'.fn t t'
   | .run [] _ a _ _, t :: tr, .run _ _ _ _ _, t' :: tr' => tr' = tr ∧ PromAgree a.fn t t'
@@ -196,8 +201,9 @@ theorem run_privAt {body : List Inst} {term : Term} {a : Cfg.Act} {stk : List Cf
   exact ⟨⟨hM, hAa.temps, ctxOK hS hn hAa, huniq⟩, slot_below hI.slot_private hxa hb⟩
 
 /-- **A suspended activation's candidate instance**, in a waiting state:
-private, below the next block, with its allocation's attributes, so
-untouched by the environment (`EnvP`). -/
+private (`MemOK`), below the next block, of the units' own (owner
+`.unit`) with no loader mark, so untouched by the environment
+(`EnvP`). -/
 theorem wait_facts {stk : List Cfg.Frame} {m : Mem} {ts : List Trk} (hI : Inv En n₀ (.wait stk m) ts) {x : Cfg.Act}
     (hx : x ∈ stk.map frameAct) {sl : SlotId} (hsl : sl ∈ candSlots x.fn) {b : BlockId} (hb : x.slots sl = some b) :
     EnvP b m := by
@@ -341,7 +347,7 @@ theorem flow_inst (hS : SymBelow gs n₀) {ins : Inst} {body : List Inst} {term 
         by rw [hf, hu]; exact hrw.trans hrwE, fun hr => ?_⟩
       obtain ⟨hss, hfl, hcl⟩ := hrest (hrw ▸ hr)
       rw [flowPos_none _ rfl] at hfl ⊢
-      exact ⟨hf ▸ hss, flowAt_step hb hi hf hfl fun c hc p hp => hcand hss l blk i hpath hb hi hcl c hc _ _ (hρ c hc) p hp,
+      exact ⟨hf ▸ hss, flowAt_step hb hi hf hfl fun c hc p hp => hcand hss l blk i hpath hb hi hcl c hc _ _ (hρ (hrw ▸ hr) c hc) p hp,
         claimsAt_next hf hb hi hcl hfr (hnew hss l blk i ρt hpath hb hi hcl hfl)⟩
 
 /-- **An instruction keeps the tracking.** -/
@@ -947,7 +953,7 @@ theorem trk_same {ins : Inst} {body body' : List Inst} {term term' : Term} {a a'
       ?_, ?_⟩
     · simp [Ssa.adv, hlen]
     · simp only [TrkTemps, hlen, ite_true]
-      exact ⟨by trivial, by trivial, fun c hc => setP_pT hc⟩
+      exact ⟨by trivial, by trivial, fun _ c hc => setP_pT hc⟩
 
 theorem trk_push {ins : Inst} {body body' : List Inst} {term term' : Term} {a a' : Cfg.Act}
     {stk stk' : List Cfg.Frame} {m m' : Mem} {t : Trk} {tr : List Trk} (hlen : stk'.length ≠ stk.length) :
@@ -978,9 +984,9 @@ theorem trk_callIn {stk stk' : List Cfg.Frame} {m m' : Mem} {body' : List Inst} 
   · simp only [TrkTemps, hlen, ite_true]
     exact ⟨_, rfl, rfl⟩
 
-/-- **Every step from a tracked state has a tracking** (`TrkStep`), so
-the invariant is not confined to some executions: every execution from
-a state with the invariant is tracked (`trkStar_of_star`). -/
+/-- **Every step has a tracking** (`TrkStep`), given only that the
+records are as many as the activations: the tracking constrains nothing
+the execution chooses (`trkStar_of_star` for a whole execution). -/
 theorem trk_total {E : EnvSpec} {log : List Event} {s s' : Cfg.State} {l : Option Event}
     (hs : Cfg.Step instrSem gs E log s l s') {ts : List Trk} (hl : (codesOf s).length = ts.length) :
     ∃ ts', TrkStep En gs s ts s' ts' := by
@@ -1035,8 +1041,10 @@ theorem trk_total {E : EnvSpec} {log : List Event} {s s' : Cfg.State} {l : Optio
   | envStep => exact ⟨ts, by simp [Ssa.adv], by simp [TrkTemps]⟩
   | _ => exact ⟨[], by simp [Ssa.adv], by simp [TrkTemps]⟩
 
-/-- **Every execution from a state with the invariant is tracked**
-(`trk_total` at each step, the invariant giving the records' number). -/
+/-- **Every execution from a state with the invariant is tracked**:
+from a state with `Promote.Inv`, `Prune.Inv` and `LO` (`trk_total` at
+each step, `inv_step` carrying the invariant and so the records'
+number). -/
 theorem trkStar_of_star (hS : SymBelow gs n₀) (hEn : ∀ u sym f, Cfg.funcIn gs u sym = some f → En u f = true → SsaIntF f) {E : EnvSpec}
     {c c' : Cfg.State × List Event} {tr : List Event} (h : Sem.Star (Cfg.lts gs E) c tr c')
     (hc : Prune.Inv c.1) (hL : Bridge.LiveOwner.LO c.1) {ts : List Trk} (hI : Inv En n₀ c.1 ts) :

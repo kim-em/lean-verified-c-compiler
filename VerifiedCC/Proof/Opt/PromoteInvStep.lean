@@ -13,7 +13,9 @@ docs/design/OPT.md, section 3.3 (M3). Of `Promote.Inv`
 * `slot_inst` is kept by every step (`slot_inst_step`): a candidate's
   instance after a step is either one before it, whose block keeps its
   allocation's attributes (`Bridge.LiveOwner.OwnK`, which every step
-  gives the memory, `step_ownK`; `Block.attrs`), or a block the step's
+  to a running or waiting state gives the memory, `step_ownK`;
+  `Block.attrs`; after a terminal step there is no activation), or a
+  block the step's
   `alloc` takes (`allocSlots_inst`: the slot's declared size, alignment
   and type, a writable object of the units', no loader mark);
 * `live_below` holds wherever `Bridge.LiveOwner.LO` does (`live_below_of_lo`),
@@ -30,8 +32,8 @@ open VerifiedCC.Proof.Opt.Priv (actsOf candSlots Running)
 section
 variable {gs : List Cfg.Unit} {E : EnvSpec}
 
-/-- **A step keeps the memory's blocks and their attributes**
-(`OwnK`), unless it ends the execution. -/
+/-- **A step keeps the memory's blocks below the old `next` and their
+attributes** (`OwnK`, `Block.attrs`), unless it ends the execution. -/
 theorem step_ownK {log : List Event} {s s' : Cfg.State} {l : Option Event} (hs : Cfg.Step instrSem gs E log s l s') :
     ¬ Running s' ∨ OwnK (memOf s) (memOf s') := by
   open Bridge.LiveOwner in
