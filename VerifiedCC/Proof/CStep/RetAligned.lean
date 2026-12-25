@@ -68,7 +68,7 @@ elab "rm_sat" : tactic => withMainContext do
     `VerifiedCC.Proof.CStep.rm_envOps,
     `VerifiedCC.Proof.CStep.rm_aLoad, `VerifiedCC.Proof.CStep.rm_aStore, `VerifiedCC.Proof.CStep.rm_aRmw, `VerifiedCC.Proof.CStep.rm_aCasFail, `VerifiedCC.Proof.CStep.rm_casWriteBack, `VerifiedCC.Proof.CStep.rm_bfRead, `VerifiedCC.Proof.CStep.rm_bfWrite, `VerifiedCC.Proof.CStep.rm_vaPtrField, `VerifiedCC.Proof.CStep.rm_vaListGet, `VerifiedCC.Proof.CStep.rm_vaListGetFp, `VerifiedCC.Proof.CStep.rm_vaOvfNext, `VerifiedCC.Proof.CStep.rm_conv, `VerifiedCC.Proof.CStep.rm_toAbi, `VerifiedCC.Proof.CStep.rm_volAbi, `VerifiedCC.Proof.CStep.rm_toAbiList, `VerifiedCC.Proof.CStep.rm_ofAbi, `VerifiedCC.Proof.CStep.rm_ofAbiList, `VerifiedCC.Proof.CStep.rm_inArgs, `VerifiedCC.Proof.CStep.rmf_allocTls,
     `VerifiedCC.Proof.CStep.rm_allocLocals, `VerifiedCC.Proof.CStep.rm_enter, `VerifiedCC.Proof.CStep.rm_bindParams, `VerifiedCC.Proof.CStep.rm_toAbiRet, `VerifiedCC.Proof.CStep.rm_ofAbiRet, `VerifiedCC.Proof.CStep.rm_extRetVal, `VerifiedCC.Proof.CStep.rm_allocEq, `VerifiedCC.Proof.CStep.rm_asmShare, `VerifiedCC.Proof.CStep.rm_asmOps, `VerifiedCC.Proof.CStep.rm_asmArgs, `VerifiedCC.Proof.CStep.rm_asmStores,
-    `VerifiedCC.Proof.CStep.rm_atomicRMWNew, `VerifiedCC.Proof.CStep.rm_atomicSame, `VerifiedCC.Proof.CStep.rm_atomicStep, `VerifiedCC.Proof.CStep.rm_red, `VerifiedCC.Proof.CStep.rm_revealPick, `VerifiedCC.Proof.CStep.rm_redStar, `VerifiedCC.Proof.CStep.rm_volRMW, `VerifiedCC.Proof.CStep.rm_volStep, `VerifiedCC.Proof.CStep.rm_atomicVolStep,
+    `VerifiedCC.Proof.CStep.rm_atomicRMWNew, `VerifiedCC.Proof.CStep.rm_atomicSame, `VerifiedCC.Proof.CStep.rm_atomicStep, `VerifiedCC.Proof.CStep.rm_red, `VerifiedCC.Proof.CStep.rm_revealPick, `VerifiedCC.Proof.CStep.rm_redStar, `VerifiedCC.Proof.CStep.rm_volRMW, `VerifiedCC.Proof.CStep.rm_volStep, `VerifiedCC.Proof.CStep.rm_hitEv, `VerifiedCC.Proof.CStep.rm_atomicVolStep,
     `VerifiedCC.Proof.CStep.ev_volStep, `VerifiedCC.Proof.CStep.ev_atomicVolStep, `VerifiedCC.Proof.CStep.ev_volRMW,
     `VerifiedCC.Proof.CStep.rm_argStrs, `VerifiedCC.Proof.CStep.rm_argsMem]
   let mut facts : Array (Expr × Expr) := #[]
@@ -285,6 +285,9 @@ theorem rm_volRMW {es : Array LeanCFrontend.Ast.EnumInfo} {T P r evs r'} {m m' :
   induction h <;> rm_sat <;> rm_close
 theorem rm_volStep {L : Linked} {a : Act} {r ev r'} {m m' : Mem} (h : VolStep L a r m ev r' m') : m'.retMasks = m.retMasks := by
   induction h <;> rm_sat <;> rm_close
+theorem rm_hitEv {L : Linked} {a r acc ev} {m m' : Mem} (h : HitEv L a r acc m ev m') :
+    m'.retMasks = m.retMasks := by
+  cases h <;> rm_sat <;> rm_close
 theorem rm_atomicVolStep {L : Linked} {a r ev r'} {m m' : Mem} (h : AtomicVolStep L a r m ev r' m') :
     m'.retMasks = m.retMasks := by
   induction h <;> rm_sat <;> rm_close
@@ -321,7 +324,7 @@ theorem ev_volStep {L : Linked} {a : Act} {r ev r'} {m m' : Mem} (h : VolStep L 
   cases h <;> rfl
 theorem ev_atomicVolStep {L : Linked} {a r ev r'} {m m' : Mem} (h : AtomicVolStep L a r m ev r' m') :
     retOutB ev = false := by
-  cases h <;> rfl
+  cases h <;> first | rfl | (cases ‹HitEv _ _ _ _ _ _ _› <;> rfl)
 theorem ev_volRMW {es : Array LeanCFrontend.Ast.EnumInfo} {T P r evs r'} {m m' : Mem} (h : VolRMW T es P r m evs r' m') : retCount evs = 0 := by
   cases h <;> rfl
 

@@ -437,7 +437,7 @@ theorem disc_step (hok : ∀ g ∈ gs, Cfg.Ok g) (hg : ∀ g ∈ gs, SlotDisc g)
     exact ⟨(ActDisc.setDst hfr dst v).mono hn, stk_mono (fun fr hf => h.2 fr (List.mem_cons_of_mem _ hf)) hn⟩
   | retIndetUB => trivial
   | retOut _ _ hta hec hrs =>
-    have hn := (((OwnK.toAbiRet hta).trans (OwnK.freeAll _ _)).trans (OwnK.ofGrow
+    have hn := (((OwnK.retPrep hta).trans (OwnK.freeAll _ _)).trans (OwnK.ofGrow
       ((Bridge.exposeClosure_grow hec).trans (Bridge.revealShared_grow hrs)))).next
     exact stk_recordEv (stk_mono h.2 hn) _
   | retOutUB => trivial

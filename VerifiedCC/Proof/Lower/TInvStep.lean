@@ -668,7 +668,7 @@ theorem TInvAt.cstep₀ (hT : ∀ P ∈ ps, Typed.checkAt fl P false vo = true) 
     obtain ⟨_, _, ht₀, -⟩ := ht₀
     replace he := gr_of_typed he ht₀
     exact ((Progress.plug_GR hp.plug.choose_spec.1 he).1.not_atomicVolStep hv).elim
-  | atomicUB | atomicVolUB | atomicUBSome => trivial
+  | atomicUB | atomicVolUB | atomicHitUB | atomicUBSome => trivial
   | exprUB | exprUBSome | exprConflictUB | callUB | callPreUB | callPreCompUB => trivial
   | call _ hc =>
     cases hc with
@@ -732,7 +732,6 @@ theorem TInvAt.cstep₀ (hT : ∀ P ∈ ps, Typed.checkAt fl P false vo = true) 
     exact ⟨ExprT.plugRet (hs (.internal _ _ _ _) List.mem_cons_self) ‹C.PlugRet _ _ _ _› (hr := fun _ => .val)
         (fun _ h => nomatch h),
       fun f hf => hs f (List.mem_cons_of_mem _ hf)⟩
-  | retInternalMemRefused | retInternalMemShareUB => trivial
   -- No slice state has temporaries (`GoodCAt`).
   | tmpsEnd =>
     obtain ⟨-, -, P, B, -, -, -, -, hc, -⟩ := hsi

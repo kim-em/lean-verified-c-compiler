@@ -178,6 +178,57 @@ inductive ToAbiRet : Mem → Option Sty → Val → Mem → Option AbiVal → Pr
   any bits of the SSE class. -/
   | missingFlt {m f} {a : BitVec f.bits} : ToAbiRet m (some (.flt f)) .void m (some (.sse f.bits a))
 
+/-- **The exposure of a result returned in memory at a return to the
+environment** (`C.Step.retOutMem`'s `Mem.ExposeFrags`; Quake Q5 PR C2,
+#1544's F1): for a definition whose result of `n` bytes is returned in
+memory (`Func.resBytes = some n`), returning the result object's
+address, the `n` bytes of the object are run through `Mem.ExposeFrags`
+(`expose`): each live fragment's block is converted to an integer, so
+exposed, and each dead fragment's address revealed (`Mem.RevealDead`).
+A return with no value (`.void`, `C.Step.retOutMemMissing`, `missing`)
+and any other definition's return (`none`, `plain`) leave the memory as
+it is at this phase; the conversion that follows (`ToAbiRet`) may still
+expose the block of a returned pointer. A return into a caller of the
+units exposes nothing (`C.Step.retInternalMem`), so only the returns to
+the environment ask for it (`RetPrep`). -/
+inductive RetExpose : Option Nat → Mem → Val → Mem → Prop
+  | plain {m v} : RetExpose none m v m
+  | missing {n m} : RetExpose (some n) m .void m
+  | expose {n m pp b off sub blk m'} : m.norm pp = .blk b off sub → m.blocks b = some blk →
+      blk.alive = true → blk.isObject = true → off + n ≤ blk.size →
+      Mem.ExposeFrags m (Mem.getBytes blk off n) m' → RetExpose (some n) m (.ptr pp) m'
+
+/-- **The preparation of a return to the environment**: the exposure of a
+result returned in memory (`RetExpose`, for `rb = Func.resBytes`), then
+the value's conversion to an ABI value (`ToAbiRet`), as
+`C.Step.retOutMem` (its `ExposeFrags`, then `ToAbi`) and `C.Step.retOut`
+(its `ToAbiRet`) prepare it. -/
+def RetPrep (rb : Option Nat) (rt : Option Sty) (m : Mem) (v : Val) (m₁ : Mem) (r : Option AbiVal) : Prop :=
+  ∃ m₀, RetExpose rb m v m₀ ∧ ToAbiRet m₀ rt v m₁ r
+
+/-- The preparation of a return of a definition whose result is not
+returned in memory: its value's conversion alone. -/
+theorem RetPrep.plain {rt : Option Sty} {m : Mem} {v : Val} {m₁ : Mem} {r : Option AbiVal}
+    (h : ToAbiRet m rt v m₁ r) : RetPrep none rt m v m₁ r := ⟨m, .plain, h⟩
+
+/-- A return with no value leaves the memory as it is at the
+`RetExpose` phase, whatever the definition. -/
+theorem RetExpose.void (rb : Option Nat) (m : Mem) : RetExpose rb m .void m := by
+  cases rb with
+  | none => exact .plain
+  | some _ => exact .missing
+
+/-- A return with no value prepares its return as its conversion alone. -/
+@[simp] theorem retPrep_void {rb : Option Nat} {rt : Option Sty} {m : Mem} {m₁ : Mem} {r : Option AbiVal} :
+    RetPrep rb rt m .void m₁ r ↔ ToAbiRet m rt .void m₁ r :=
+  ⟨fun ⟨_, he, ht⟩ => by cases he <;> exact ht, fun h => ⟨m, .void rb m, h⟩⟩
+
+/-- A definition whose result is not returned in memory prepares its
+return as its value's conversion alone. -/
+@[simp] theorem retPrep_none {rt : Option Sty} {m : Mem} {v : Val} {m₁ : Mem} {r : Option AbiVal} :
+    RetPrep none rt m v m₁ r ↔ ToAbiRet m rt v m₁ r :=
+  ⟨fun ⟨_, he, ht⟩ => by cases he; exact ht, fun h => ⟨m, .plain, h⟩⟩
+
 /-- The value an external function returns. -/
 inductive OfAbiRet : Mem → Option AbiTy → Option AbiVal → Mem → Val → Prop
   | void {m} : OfAbiRet m none none m .void
@@ -721,9 +772,9 @@ inductive Step : State → Option Event → State → Prop
   only a returned object), but `Mem.ExposeFrags` has no witness for its
   bytes. A dead fragment may have no address to reveal, and a live
   fragment with an offset past its block's end cannot be converted
-  (`PtrToInt`), whatever the placement. The lowering emits the
-  instruction for a memory return, whose placement refusal in C is
-  `C.Step.retOutMemRefused`. No rule's successful step overlaps it
+  (`PtrToInt`), whatever the placement. The lowering no longer emits the
+  instruction: a memory return's exposure is its return's (`RetExpose`).
+  No rule's successful step overlaps it
   (`InstrSem.exec_expose`). -/
   | exposeRefused {p n body term a stk m} : ExposeFails (R.eval (a.ctx gs) a.temps) m (.exposeFrags p n) →
       Step (.run (.op (.exposeFrags p n) :: body) term a stk m) none .refused
@@ -830,28 +881,32 @@ inductive Step : State → Option Event → State → Prop
   (explicit restriction, as in the C semantics). -/
   | retIndetUB {r first a dst body term a' stk m v} : retVal R gs a r = some v → v.Indet →
       Step (.run [] (.ret r first) a (.internal dst body term a' :: stk) m) none .wrong
-  /-- Returning to the environment: the value becomes an ABI value while
-  the activation's objects are alive, then they die, and what the
-  environment can reach is shared; the event carries the memory at the
+  /-- Returning to the environment: while the activation's objects are
+  alive, the return is prepared (`RetPrep`: a result returned in memory
+  has its stored fragments exposed, `RetExpose`, then the value becomes
+  an ABI value), then they die, and what the environment can reach is
+  shared; the event carries the memory at the
   return (`C.Mem.SnapOK`, as in the C semantics). The instances die in
   `Act.retFrees`'s order. -/
   | retOut {r first a stk m v m₁ x m₃ m₄ s} : (∀ dst body term a' stk', stk ≠ .internal dst body term a' :: stk') →
-      retVal R gs a r = some v → ToAbiRet m a.fn.sig.ret v m₁ x → (m₁.freeAll (a.retFrees first)).ExposeClosure [v] m₃ →
+      retVal R gs a r = some v → RetPrep a.fn.resBytes a.fn.sig.ret m v m₁ x → (m₁.freeAll (a.retFrees first)).ExposeClosure [v] m₃ →
       m₃.RevealShared m₄ → m₄.SnapOK s →
       Step (.run [] (.ret r first) a stk m) (some (.retOut x s)) (.wait (recordEv stk (.retOut x (C.Snapshot.restrict s m₄.sharedMask))) m₄.recordRet)
-  /-- `C.Step.retOutRefused`: the shape holds with some addresses chosen
-  (`Mem.withAddrs`), the preparation at `m` does not. -/
+  /-- `C.Step.retOutRefused`: the preparation and the closure hold with
+  some addresses chosen (`Mem.withAddrs`), but the preparation, the
+  closure and the resolution of the shared bytes do not at `m`. -/
   | retOutRefused {r first a stk m v f m₁ x m₃} : (∀ dst body term a' stk', stk ≠ .internal dst body term a' :: stk') →
-      retVal R gs a r = some v → ToAbiRet (m.withAddrs f) a.fn.sig.ret v m₁ x →
+      retVal R gs a r = some v → RetPrep a.fn.resBytes a.fn.sig.ret (m.withAddrs f) v m₁ x →
       (m₁.freeAll (a.retFrees first)).ExposeClosure [v] m₃ →
-      (¬ ∃ m₁ x m₃ m₄, ToAbiRet m a.fn.sig.ret v m₁ x ∧ (m₁.freeAll (a.retFrees first)).ExposeClosure [v] m₃ ∧
+      (¬ ∃ m₁ x m₃ m₄, RetPrep a.fn.resBytes a.fn.sig.ret m v m₁ x ∧ (m₁.freeAll (a.retFrees first)).ExposeClosure [v] m₃ ∧
         m₃.RevealShared m₄) → Step (.run [] (.ret r first) a stk m) none .refused
-  /-- Returning a value with no ABI value to the environment at any
-  choice of addresses (`Mem.withAddrs`; an indeterminate one, for
-  instance, or a pointer whose offset its block cannot hold) is
-  undefined (explicit restriction). -/
+  /-- Returning a value with no preparation to the environment at any
+  choice of addresses (`Mem.withAddrs`; an indeterminate value, for
+  instance, a pointer whose offset its block cannot hold, or a result in
+  memory holding a fragment that cannot be exposed) is undefined
+  (explicit restriction). -/
   | retOutUB {r first a stk m v} : (∀ dst body term a' stk', stk ≠ .internal dst body term a' :: stk') →
-      retVal R gs a r = some v → (¬ ∃ f m₁ x, ToAbiRet (m.withAddrs f) a.fn.sig.ret v m₁ x) →
+      retVal R gs a r = some v → (¬ ∃ f m₁ x, RetPrep a.fn.resBytes a.fn.sig.ret (m.withAddrs f) v m₁ x) →
       Step (.run [] (.ret r first) a stk m) none .wrong
   /-- A return value that does not evaluate is undefined. -/
   | retUB {r first a stk m} : retVal R gs a r = none → Step (.run [] (.ret r first) a stk m) none .wrong

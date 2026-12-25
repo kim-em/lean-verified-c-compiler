@@ -52,7 +52,7 @@ elab "hv_sat" : tactic => withMainContext do
     `VerifiedCC.Proof.CStep.hv_envOps,
     `VerifiedCC.Proof.CStep.hv_aLoad, `VerifiedCC.Proof.CStep.hv_aStore, `VerifiedCC.Proof.CStep.hv_aRmw, `VerifiedCC.Proof.CStep.hv_aCasFail, `VerifiedCC.Proof.CStep.hv_casWriteBack, `VerifiedCC.Proof.CStep.hv_bfRead, `VerifiedCC.Proof.CStep.hv_bfWrite, `VerifiedCC.Proof.CStep.hv_vaPtrField, `VerifiedCC.Proof.CStep.hv_vaListGet, `VerifiedCC.Proof.CStep.hv_vaListGetFp, `VerifiedCC.Proof.CStep.hv_vaOvfNext, `VerifiedCC.Proof.CStep.hv_conv, `VerifiedCC.Proof.CStep.hv_toAbi, `VerifiedCC.Proof.CStep.hv_volAbi, `VerifiedCC.Proof.CStep.hv_toAbiList, `VerifiedCC.Proof.CStep.hv_ofAbi, `VerifiedCC.Proof.CStep.hv_ofAbiList, `VerifiedCC.Proof.CStep.hvf_allocTls,
     `VerifiedCC.Proof.CStep.hv_allocLocals, `VerifiedCC.Proof.CStep.hv_enter, `VerifiedCC.Proof.CStep.hv_inArgs, `VerifiedCC.Proof.CStep.hv_bindParams, `VerifiedCC.Proof.CStep.hv_toAbiRet, `VerifiedCC.Proof.CStep.hv_ofAbiRet, `VerifiedCC.Proof.CStep.hv_extRetVal, `VerifiedCC.Proof.CStep.hv_allocEq, `VerifiedCC.Proof.CStep.hv_asmShare, `VerifiedCC.Proof.CStep.hv_asmOps, `VerifiedCC.Proof.CStep.hv_asmArgs, `VerifiedCC.Proof.CStep.hv_asmStores,
-    `VerifiedCC.Proof.CStep.hv_atomicRMWNew, `VerifiedCC.Proof.CStep.hv_atomicSame, `VerifiedCC.Proof.CStep.hv_atomicStep, `VerifiedCC.Proof.CStep.hv_red, `VerifiedCC.Proof.CStep.hv_revealPick, `VerifiedCC.Proof.CStep.hv_redStar, `VerifiedCC.Proof.CStep.hv_volRMW, `VerifiedCC.Proof.CStep.hv_volStep, `VerifiedCC.Proof.CStep.hv_atomicVolStep,
+    `VerifiedCC.Proof.CStep.hv_atomicRMWNew, `VerifiedCC.Proof.CStep.hv_atomicSame, `VerifiedCC.Proof.CStep.hv_atomicStep, `VerifiedCC.Proof.CStep.hv_red, `VerifiedCC.Proof.CStep.hv_revealPick, `VerifiedCC.Proof.CStep.hv_redStar, `VerifiedCC.Proof.CStep.hv_volRMW, `VerifiedCC.Proof.CStep.hv_volStep, `VerifiedCC.Proof.CStep.hv_hitEv, `VerifiedCC.Proof.CStep.hv_atomicVolStep,
     `VerifiedCC.Proof.CStep.hv_argStrs, `VerifiedCC.Proof.CStep.hv_argsMem]
   let mut facts : Array (Expr × Expr) := #[]
   for d in (← getLCtx) do
@@ -268,6 +268,9 @@ theorem hv_volRMW {es : Array LeanCFrontend.Ast.EnumInfo} {T P r evs r'} {m m' :
   induction h <;> hv_sat <;> hv_close
 theorem hv_volStep {L : Linked} {a : Act} {r ev r'} {m m' : Mem} (h : VolStep L a r m ev r' m') : m'.handoffViews = m.handoffViews := by
   induction h <;> hv_sat <;> hv_close
+theorem hv_hitEv {L : Linked} {a r acc ev} {m m' : Mem} (h : HitEv L a r acc m ev m') :
+    m'.handoffViews = m.handoffViews := by
+  cases h <;> hv_sat <;> hv_close
 theorem hv_atomicVolStep {L : Linked} {a r ev r'} {m m' : Mem} (h : AtomicVolStep L a r m ev r' m') :
     m'.handoffViews = m.handoffViews := by
   induction h <;> hv_sat <;> hv_close

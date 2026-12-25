@@ -459,7 +459,7 @@ theorem vla_alloc_unknown_stuck (E : EnvSpec) (fp : Footprint) (k : Cont) (stk :
   case volRMWUB => exfalso; assumption
   case atomic => cases ‹AtomicStep _ _ _ _ _ _›
   case atomicUB => exact absurd ‹AtomicRedex _ _ _› id
-  case atomicVolUB => exact absurd ‹AtomicRedex _ _ _› id
+  case atomicVolUB | atomicHitUB => exact absurd ‹AtomicRedex _ _ _› id
   case atomicUBSome => cases ‹AtomicUBSome _ _ _›
 
 /-- `char g[n]` with `n = 2^63`: its size, `2^63` bytes, is computed
