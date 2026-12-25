@@ -269,7 +269,7 @@ end
 /-- `c_ret hk`: a `return` goal by `vcg_retSpec` with the specification's
 continuation `hk`; the goal left is the value's equation. -/
 macro "c_ret " hk:term : tactic => `(tactic| (
-  refine vcg_retSpec ‹Fr _ _ _ _ _› (by simp [Cont.scopes, scopes]) $hk ?_ ?_
+  refine vcg_retSpec ‹Fr _ _ _ _ _› (by first | assumption | simp [Cont.scopes, scopes]) $hk ?_ ?_
   · first
     | (simp only [bindFrom_fn, VerifiedCC.C.Act.start]; done)
     | (simp only [bindFrom_fn, ‹SameFn _ _›.fn]; done)

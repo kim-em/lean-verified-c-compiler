@@ -19,7 +19,8 @@ and defines
   in it (each statement of a block, the branches of an `if` and the
   bodies of loops), named by the least positive line among the positions
   in it, nested statements and expressions included (`_2`, `_3`, … on a
-  repeat, or on a name the environment has); `N.body` and each of
+  repeat, or on a name the environment has; `L0` if no position in it has
+  a positive line); `N.body` and each of
   these refer to the definitions of the statements in them, so a goal
   that runs through the body shows the statement it is at by its name;
 * `N.ty<k>`, an abbreviation of each type (`QualType`) in the body;

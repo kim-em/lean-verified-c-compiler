@@ -21,7 +21,7 @@ import TrackerTheorems.VCG.Body
   failing that, the first that applies, the side conditions left as goals.
   A goal under hypotheses (`x ≠ 0 → CS ..`) is introduced first; a goal
   whose `v` is given and that no lemma closes is tried again as `e = ?r`,
-  then `?r = v`.
+  then `?r = v` (a goal `CS X m v r` as `CS X m ?z r`, then `?z = v`).
 * `c_first | t₁ | t₂ ..` tries each alternative on the main goal alone,
   taking the first that closes it; the other goals are kept.
 * `c_vcg` runs a statement goal `Exec L E log Q (.stmt s k A stk M)` over
@@ -41,12 +41,24 @@ by design.
 * A body comes through `c_body` (`VCG.Body`), which writes the AST's
   constructors out. An expression behind an ordinary `def` (not an
   `abbrev`) is not unfolded by `c_val`.
-* A conditional `c ? t : e` (through `CS`) is evaluated only in a
-  `return`'s value (`vcg_retSpec`), and `c_val` evaluates both its arms:
-  every read on either arm must be computable from frame facts (under
-  `c_vcg` every variable in scope has one), also on the arm not taken,
-  so an arm that reads through a null pointer is not covered even when
-  it is dead. `&&` and `||` are not covered.
+* The expressions `c_val` covers are exactly: integer constants; reads
+  of a local's slot; `p[i]` for a pointer `p` to an `IntsAt` region and
+  `a[i]` for a global array; integer arithmetic, comparisons, `!`, unary
+  `-` and `~`, and integer conversions over these (`pureVal`); and, only
+  as a `return`'s value (`exec_retCS`), a conditional `c ? t : e` and
+  binary integer arithmetic over conditionals (`CS`). Anything else (a
+  `sizeof`, a read of a scalar global, a conversion or unary operator
+  around a conditional, `&&`, `||`, `&x`, a call) is not covered.
+* `c_val` evaluates both arms of a conditional: every read on either arm
+  needs a value proof from the frame or another hypothesis, also on the
+  arm not taken, so an arm that reads through a null pointer, or a local
+  whose slot is undefined, is not covered even when it is dead.
+* A global subscript's decay (`arrayExtent`) is closed by `rfl` on a
+  concrete program; one given only by a hypothesis is not used.
+* The frame is one: `c_vcg`, `c_enter` and `c_step` keep only the newest
+  `Fr` fact, and `c_side`'s frame rules (`IntsAt.ofFr`,
+  `IntsAt.blockOfFr`, ..) take the first `Fr` they find; a context with
+  several frames is not covered.
 * `locVal` goals are dispatched, but no `locVal` rule is built in; `&x`
   is not covered.
 * `vcg_iteInc` covers `if (++x == y)` (and the other increments and
@@ -72,13 +84,14 @@ syntax "c_side_ext" : tactic
 macro_rules | `(tactic| c_side_ext) => `(tactic| fail "c_side_ext: no rule")
 
 /-- Add bounds for `omega` on the goal's terms it takes as atoms or
-cannot bound: `a % b ≤ a` and `a / b ≤ a` for naturals (those with a
-divisor that is not a literal), and those of shifts, masks,
+cannot bound: `a % b ≤ a` and `a / b ≤ a` for naturals, and those of shifts, masks,
 `BitVec.toNat` and the registered `@[c_bound]` facts. -/
 elab "c_mod_facts" : tactic => withMainContext do
   let t ← instantiateMVars (← getMainTarget)
   let r ← IO.mkRef (#[] : Array Expr)
+  -- A subterm under a binder (with loose bound variables) is skipped.
   forEachExpr t fun e => do
+    if e.hasLooseBVars then return
     if (e.isAppOfArity ``HMod.hMod 6 || e.isAppOfArity ``HDiv.hDiv 6 || e.isAppOfArity ``HShiftRight.hShiftRight 6
         || e.isAppOfArity ``HAnd.hAnd 6) && e.getAppArgs[0]!.isConstOf ``Nat then
       r.modify (·.push e)
@@ -87,6 +100,7 @@ elab "c_mod_facts" : tactic => withMainContext do
   let bounds ← labelled `c_bound
   let r2 ← IO.mkRef (#[] : Array Expr)
   forEachExpr t fun e => do
+    if e.hasLooseBVars then return
     if let .const _ _ := e.getAppFn then
       unless bounds.isEmpty || e.getAppNumArgs == 0 do r2.modify (·.push e)
   for e in ← r2.get do
@@ -201,7 +215,7 @@ macro_rules | `(tactic| c_side_pre) => `(tactic| fail "c_side_pre: no rule")
 /-- The arithmetic of a side condition, the target's widths evaluated. -/
 syntax "c_arith" : tactic
 macro_rules
-  | `(tactic| c_arith) => `(tactic| (
+  | `(tactic| c_arith) => `(tactic| focus (
       c_arith_split
       c_arith_prep
       (try simp only [‹Linked.target _ = _›] at *)
@@ -476,6 +490,20 @@ partial def cval (g : MVarId) : TacticM (List MVarId) := g.withContext do
   let lhsHead := if ty.isAppOfArity ``Eq 3 then ty.appFn!.appArg!.getAppFn.constName? else none
   let given := ty.isAppOfArity ``Eq 3 && !ty.appArg!.hasMVar && !ty.appArg!.isFVar &&
     (valHeads.any (lhsHead == some ·))
+  -- A result hole the user made (`refine ⟨?_, ?_⟩`, synthetic opaque):
+  -- computed into a fresh one, then assigned.
+  if ty.isAppOfArity ``Eq 3 && (valHeads.any (lhsHead == some ·)) then
+    let rhs := ty.appArg!
+    let hasOpq ← (rhs.collectMVars {}).result.anyM fun m => return (← m.getKind).isSyntheticOpaque
+    if hasOpq then
+      let lhs := ty.appFn!.appArg!
+      let v ← mkFreshExprMVar (← inferType lhs)
+      let g₁ ← mkFreshExprMVar (← mkEq lhs v)
+      let left ← cvalCore g₁.mvarId!
+      unless ← withAssignableSyntheticOpaque (isDefEq rhs v) do
+        throwError "c_val: the value does not fit{indentExpr rhs}"
+      g.assign g₁
+      return left
   -- `CS X m v r`, `v` given: as `CS X m ?z r`, then `?z = v`.
   let givenCS := ty.isAppOfArity ``VerifiedCC.Logic.VCG.CS 4 && !ty.getAppArgs[2]!.hasMVar &&
     !ty.getAppArgs[2]!.isFVar
@@ -537,14 +565,15 @@ partial def cvalCore (g : MVarId) : TacticM (List MVarId) := g.withContext do
     if ← withReducible g.assumptionCore then return []
   catch _ => s₀.restore
   let mut fallback : Option (Tactic.SavedState × List MVarId) := none
-  -- Each lemma's conclusion matched first with reducible unfolding only
-  -- (a lemma for another operator fails at once), then with default.
-  -- An expression's value or place (`pureVal`, `ptrVal`, `locVal`, `CS`) is matched only so: its
-  -- lemmas match the expression's constructors, and unfolding `pureVal`
-  -- against a lemma that does not match is costly. A partial match (side
-  -- goals left) is kept as the fallback; a later complete match wins. For
-  -- an expression's value the second pass is then skipped; for arithmetic
-  -- (`intArith`, `convInt`, ..) it is not: a wrapping lemma that matches
+  -- Each lemma's conclusion matched first at instance transparency (a
+  -- lemma for another operator fails at once), then at default.
+  -- An expression's value or place (`pureVal`, `ptrVal`, `locVal`, `CS`)
+  -- has no second pass at all: its lemmas match the expression's
+  -- constructors, and unfolding `pureVal` against a lemma that does not
+  -- match is costly. A partial match (side goals left) is kept as the
+  -- fallback; a later complete match wins. For arithmetic
+  -- (`intArith`, `convInt`, ..) the second pass runs even after a partial
+  -- match: a wrapping lemma that matches
   -- only at default (`ia_add_uw` on `4294967295 + 1`) beats a bounded
   -- lemma's false side goal.
   let lhsHead := if ty.isAppOfArity ``Eq 3 then ty.appFn!.appArg!.getAppFn.constName? else none
@@ -596,7 +625,12 @@ partial def premises (gs : List MVarId) (keepData : Bool := false) : TacticM (Li
     if !(← isProp ty) then data := data ++ [g]; continue
     g.withContext (assignDecls ty)
     if ← isExecGoal ty then conts := conts ++ [g]
-    else if ← isValGoal ty then left := left ++ (← cval g)
+    else if ← isValGoal ty then
+      -- An expression rule's value premise no lemma gives: left as a goal.
+      if keepData then
+        let s ← saveState
+        try left := left ++ (← cval g) catch _ => s.restore; left := left ++ [g]
+      else left := left ++ (← cval g)
     else
       let r ← side g
       -- A side condition over a value not yet computed: tried again last.

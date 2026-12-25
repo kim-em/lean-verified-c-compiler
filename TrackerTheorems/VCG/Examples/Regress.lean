@@ -66,11 +66,26 @@ def rgVid : Int := 29300
 
 example : Fits true 4 rgVid := by c_side
 
-/-- The bitwise operators on symbolic or negative operands. -/
+/-- The bitwise operators on a negative operand, `^` and `~`. -/
 example : intArith .bitAnd true 32 (-1) 1 = some 1 := by c_val
 
 example : intArith .bitXor false 32 6 3 = some 5 := by c_val
 
 example : intUnary .bitNot false 8 0 = some 255 := by c_val
+
+/-- `c_arith` keeps the caller's other goals. -/
+example (n : Int) (p : Prop) (hp : p) (h : n < 4 ∧ p) : n ≤ 3 ∧ p := by
+  constructor
+  · c_arith
+  · exact hp
+
+/-- Bounds under a binder are not collected. -/
+example (n : Nat) : ∀ d : Nat, n % (d + 1) ≤ n := by intro d; c_arith
+
+/-- A result hole of the user's. -/
+example (X : Ctx) (m : Mem) (l : SrcPos) : ∃ v, pureVal X m (.mk (.intConst 1) rgI .rvalue l) = some v := by
+  refine ⟨?v, ?_⟩
+  rotate_left
+  c_val
 
 end VerifiedCC.Logic.VCG.Examples
