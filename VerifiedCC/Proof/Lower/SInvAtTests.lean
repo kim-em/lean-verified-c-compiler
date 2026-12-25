@@ -468,7 +468,7 @@ being `false`), in an activation of `g`'s unit, where `g` resolves. -/
 example {a : C.Act} (ha : a.unit = 0) : Progress.GE (srcL [gUnit]) a gCall := by
   refine .node rfl (.inr (.inl ⟨_, _, _, _, rfl, ?_, ?_, rfl, (fun _ h => by cases h), fun x hx => by
     simp [gTy, FunType.params] at hx⟩)) ?_ (fun e h => by cases h)
-    nofun
+    nofun (fun h => by simp [Progress.AtomOK] at h) (fun _ h => by simp [C.vmStride] at h)
   · intro x hx; simp only [List.mem_singleton] at hx; subst hx; rfl
   · intro x hx c hc; simp only [List.mem_singleton] at hx; subst hx; cases hc
   · intro e he

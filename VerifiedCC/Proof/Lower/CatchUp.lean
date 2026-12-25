@@ -569,10 +569,11 @@ theorem ge_node_vol {nd ty c l es} (hg : GE L a (.mk nd ty c l)) (hk : C.kidsOf 
 
 theorem nodeOK_slice {T : Target} {cs : Array Ast.Composite} {es : Array Ast.EnumInfo} {n ty} (h : NodeOK T cs es n ty)
     (hn : ∀ f args fty gen, n ≠ .call f args fty gen) (ht : ∀ nm fe, n ≠ .builtin .trap ⟨[]⟩ nm fe)
-    (hag : ¬ AggOK T cs es n ty := by simp [AggOK]) (hvo : ¬ VolOK T es n ty := by simp [VolOK]) :
+    (hag : ¬ AggOK T cs es n ty := by simp [AggOK]) (hvo : ¬ VolOK T es n ty := by simp [VolOK])
+    (hat : ¬ AtomOK T es n := by simp [AtomOK]) :
     C.NodeInSlice T es n ty :=
   h.resolve_right fun h' => h'.elim (fun ⟨f, args, fty, g, he, _⟩ => hn f args fty g he) fun h' =>
-    h'.elim (fun ⟨nm, fe, he⟩ => ht nm fe he) fun h' => h'.elim hag hvo
+    h'.elim (fun ⟨nm, fe, he⟩ => ht nm fe he) fun h' => h'.elim hag fun h' => h'.elim hvo hat
 
 /-- Only an lvalue conversion or an assignment is a volatile access
 (`VolOK`). -/

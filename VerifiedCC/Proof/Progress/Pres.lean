@@ -1146,7 +1146,8 @@ theorem SInvGR.step (hU : UnitsAt ⟨fl, vo, false⟩ L) {log : List Event} {s s
     obtain ⟨hm', hkp⟩ := hm.pres (red_pres hred)
     obtain ⟨hr, hr'⟩ := plugRed_GR hp he
     have h₁ := hp.holes; have h₃ := hp.holes_zero hh; have h₂ := red_holes hred h₃
-    refine ⟨hm', hact.sk (Keep.sizeKeep hkp), P, B, hP, .inl (hr' (red_GR hred hr) (red_isLv hred) (red_notLv hred)), by omega, ?_, .inl hc, hk⟩
+    refine ⟨hm', hact.sk (Keep.sizeKeep hkp), P, B, hP, .inl (hr' (red_GR hred hr) (red_isLv hred) (red_notLv hred) (red_done hred)
+      (.inr (red_earlyOk hred hr))), by omega, ?_, .inl hc, hk⟩
     rcases hl with hl | hl
     · exact .inl hl
     · exact .inr (plugRed_notLv hp hl (red_notLv hred))
@@ -1159,8 +1160,8 @@ theorem SInvGR.step (hU : UnitsAt ⟨fl, vo, false⟩ L) {log : List Event} {s s
     have hnl := volStep_not_isLv hv
     obtain ⟨v, fp, rfl⟩ := volStep_val hv
     have h₁ := hp.holes
-    refine ⟨hm', hact.sk (Keep.sizeKeep hkp), P, B, hP, .inl (hr' .val (fun h => (hnl h).elim) fun _ => trivial),
-      by simp [RExpr.holes] at h₁; omega, ?_, .inl hc, hk⟩
+    refine ⟨hm', hact.sk (Keep.sizeKeep hkp), P, B, hP, .inl (hr' .val (fun h => (hnl h).elim) (fun _ => trivial)
+      (by cases hv <;> rfl) (.inr fun _ => rfl)), by simp [RExpr.holes] at h₁; omega, ?_, .inl hc, hk⟩
     rcases hl with hl | hl
     · exact .inl hl
     · exact .inr (plug_notLv hp hl fun _ => trivial)
@@ -1169,12 +1170,35 @@ theorem SInvGR.step (hU : UnitsAt ⟨fl, vo, false⟩ L) {log : List Event} {s s
     obtain ⟨-, -, -, -, -, he, -⟩ := hs
     exact ((plug_GR hp.plug he).1.not_volRMW hv).elim
   | volRMWUB | volRMWReadConflictUB | asmVolRMWConflictUB | asmVolRMWConflictTmpsUB => trivial
-  | atomic _ hp _ ha =>
-    obtain ⟨-, -, -, -, -, he, -⟩ := hs
-    exact ((plug_GR hp.plug.choose_spec.1 he).1.not_atomicStep ha).elim
-  | atomicVol _ hp hv =>
-    obtain ⟨-, -, -, -, -, he, -⟩ := hs
-    exact ((plug_GR hp.plug.choose_spec.1 he).1.not_atomicVolStep hv).elim
+  | atomic _ hp _ ha hro =>
+    -- An atomic operation (`AtomOK`): its value, the memory kept
+    -- (`atomicStep_pres`); it is sequenced as a call (`PlugRet`).
+    obtain ⟨hm, hact, P, B, hP, he, hh, hl, hc, hk⟩ := hs
+    obtain ⟨hr, hr'⟩ := plugRet_GR hp he
+    obtain ⟨hm', hkp⟩ := hm.pres (atomicStep_pres ha hr)
+    have hnl := atomicStep_not_isLv ha
+    have hd := atomicStep_done ha
+    obtain ⟨v, fp, rfl⟩ := atomicStep_val ha
+    have h₁ := hp.holes
+    refine ⟨hm', hact.sk (Keep.sizeKeep hkp), P, B, hP, .inl (hr' .val (fun h => (hnl h).elim) (fun _ => trivial) hd
+      (.inl hro)), by simp [RExpr.holes] at h₁; omega, ?_, .inl hc, hk⟩
+    rcases hl with hl | hl
+    · exact .inl hl
+    · exact .inr (plugRet_notLv hp hl fun _ => trivial)
+  | @atomicVol _ _ _ _ _ _ _ _ _ _ ev _ hp hv hro =>
+    -- The same for a volatile one, with its event recorded.
+    obtain ⟨hm, hact, P, B, hP, he, hh, hl, hc, hk⟩ := hs
+    obtain ⟨hr, hr'⟩ := plugRet_GR hp he
+    obtain ⟨hm', hkp⟩ := (hm.recordEv ev).pres (atomicVolStep_pres hv hr)
+    have hnl := atomicVolStep_not_isLv hv
+    have hd := atomicVolStep_done hv
+    obtain ⟨v, fp, rfl⟩ := atomicVolStep_val hv
+    have h₁ := hp.holes
+    refine ⟨hm', hact.sk (Keep.sizeKeep hkp), P, B, hP, .inl (hr' .val (fun h => (hnl h).elim) (fun _ => trivial) hd
+      (.inl hro)), by simp [RExpr.holes] at h₁; omega, ?_, .inl hc, hk⟩
+    rcases hl with hl | hl
+    · exact .inl hl
+    · exact .inr (plugRet_notLv hp hl fun _ => trivial)
   | atomicUB | atomicVolUB | atomicHitUB | atomicUBSome => trivial
   | exprUB => trivial
   | exprUBSome => trivial
@@ -1182,13 +1206,13 @@ theorem SInvGR.step (hU : UnitsAt ⟨fl, vo, false⟩ L) {log : List Event} {s s
   | callUB => trivial
   | callPreUB | callPreCompUB => trivial
 
-  | call _ hc =>
+  | call _ hc hro =>
     obtain ⟨hm, hact, P, B, hP, he, hh, hl, hgc, hk⟩ := hs
     cases hc with
     | internalVol hp _ _ _ _ _ _ hdef _ hcmp _ _ hv _ hbind =>
       -- A function with volatile parameters is entered at `volEntry`
       -- (`entryS`), as `internal`.
-      have hsusp := suspend hp hP hact he hh hl hgc hk nofun
+      have hsusp := suspend hp hP hact he hh hl hgc hk nofun rfl hro
       have hm₁ : MemOKAt ⟨fl, vo, false⟩ L _ [] (.internal _ _ _ _ :: _) :=
         ⟨hm.1, by simpa [stkScopes_cons, Frame.scopes] using hm.2.1,
           fun f hf => by
@@ -1202,7 +1226,7 @@ theorem SInvGR.step (hU : UnitsAt ⟨fl, vo, false⟩ L) {log : List Event} {s s
       rw [internal_retNotComp hp he hcmp] at hr; cases hr
     | internalVa hp _ _ _ _ _ _ hdef hvar _ _ _ _ hbind _ _ hc _ =>
       -- The entry is `entryS`'s, whether or not a parameter is volatile.
-      have hsusp := suspend hp hP hact he hh hl hgc hk nofun
+      have hsusp := suspend hp hP hact he hh hl hgc hk nofun rfl hro
       have hm₁ : MemOKAt ⟨fl, vo, false⟩ L _ [] (.internal _ _ _ _ :: _) :=
         ⟨hm.1, by simpa [stkScopes_cons, Frame.scopes] using hm.2.1,
           fun f hf => by
@@ -1211,7 +1235,7 @@ theorem SInvGR.step (hU : UnitsAt ⟨fl, vo, false⟩ L) {log : List Event} {s s
             · exact hm.2.2 f hf⟩
       exact enter_funVa hU hdef hm₁ hbind hvar hc
     | internal hp _ _ _ _ _ _ hdef _ hcmp _ _ hnv _ hbind =>
-      have hsusp := suspend hp hP hact he hh hl hgc hk nofun
+      have hsusp := suspend hp hP hact he hh hl hgc hk nofun rfl hro
       have hm₁ : MemOKAt ⟨fl, vo, false⟩ L _ [] (.internal _ _ _ _ :: _) :=
         ⟨hm.1, by simpa [stkScopes_cons, Frame.scopes] using hm.2.1,
           fun f hf => by
@@ -1224,7 +1248,7 @@ theorem SInvGR.step (hU : UnitsAt ⟨fl, vo, false⟩ L) {log : List Event} {s s
     | externalMem hp _ _ _ _ _ _ _ _ _ _ _ _ _ _ hr | placeMemRefused hp _ _ _ _ _ _ _ _ _ _ _ _ _ _ hr =>
       exact absurd hr (by rw [retInMem_call_false (plug_GR hp he).1.call_retNotComp]; decide)
     | external hp _ _ _ _ _ _ _ _ _ _ hto _ hcl hrs =>
-      have hsusp := suspend hp hP hact he hh hl hgc hk nofun
+      have hsusp := suspend hp hP hact he hh hl hgc hk nofun rfl hro
       obtain ⟨hm', hkp⟩ := hm.pres (((((toAbiList_pres hto).trans (exposeClosure_pres hcl)).trans
         (revealShared_pres hrs)).trans (recordExt_pres _ _ _ _)).trans (pushView_pres _))
       exact ⟨hm'.1, by simpa [stkScopes_cons, Frame.scopes] using hm'.2.1,
@@ -1457,7 +1481,8 @@ theorem retMem_pres (hU : UnitsAt ⟨fl, vo, false⟩ L) {log : List Event} {e :
     obtain ⟨hm', hkp⟩ := hm.pres (red_pres hred)
     obtain ⟨hr₁, hr'⟩ := plugRed_GR hp he
     have h₃ := hp.holes_zero hh; have h₂ := red_holes hred h₃; have h₁ := hp.holes
-    exact ⟨hm', hact.sk (Keep.sizeKeep hkp), P, B, hP, .inl (hr' (red_GR hred hr₁) (red_isLv hred) (red_notLv hred)),
+    exact ⟨hm', hact.sk (Keep.sizeKeep hkp), P, B, hP, .inl (hr' (red_GR hred hr₁) (red_isLv hred) (red_notLv hred) (red_done hred)
+      (.inr (red_earlyOk hred hr₁))),
       by omega, .inr (plugRed_notLv hp hl (red_notLv hred)), .inr ⟨rfl, hsm, retMemE_red hr hcc hp' hred⟩, hk⟩
   · cases hr with
     | val hn hlen =>

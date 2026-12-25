@@ -400,12 +400,8 @@ theorem JInv.step_gr (hU : UnitsAt ⟨fl, vo, false⟩ L) {log : List Event} {s 
     obtain ⟨-, -, -, -, -, he, -⟩ := hs
     exact ((plug_GR hp.plug he).1.not_volRMW hv).elim
   | volRMWUB | volRMWReadConflictUB | asmVolRMWConflictUB | asmVolRMWConflictTmpsUB => trivial
-  | atomic _ hp _ ha =>
-    obtain ⟨-, -, -, -, -, he, -⟩ := hs
-    exact ((plug_GR hp.plug.choose_spec.1 he).1.not_atomicStep ha).elim
-  | atomicVol _ hp hv =>
-    obtain ⟨-, -, -, -, -, he, -⟩ := hs
-    exact ((plug_GR hp.plug.choose_spec.1 he).1.not_atomicVolStep hv).elim
+  | atomic => exact hj
+  | atomicVol => exact ⟨hj.1, hj.2.1, JF.recordEv hj.2.2 _⟩
   | atomicUB | atomicVolUB | atomicHitUB | atomicUBSome => trivial
   | call _ hc =>
     cases hc with

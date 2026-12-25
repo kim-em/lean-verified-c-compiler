@@ -163,8 +163,9 @@ theorem MemOKAt.recordRet {m : Mem} {cur : List BlockId} {stk : List Frame} (h :
 theorem suspend {e fe e' : RExpr} {fps : Footprint} {c : ExprCont} {a : Act} {m : Mem} {P : Program}
     {B : List String} {k : Cont} (hp : Plug e fe (.hole fps) e') (hP : L.units[a.unit]? = some P)
     (hact : ActOK L a m) (he : GR L a e) (hh : e.holes = 0) (hl : c = .discard ∨ NotLv e) (hc : GoodCAt ⟨fl, vo, va⟩ L P a B c)
-    (hk : GoodKAt ⟨fl, vo, va⟩ P a B k) (hf : ¬ IsLv fe) : SuspOKAt ⟨fl, vo, va⟩ L m e' c k a := by
-  refine ⟨hact, P, B, hP, (plug_GR hp he).2 .hole (fun h => (hf h).elim) fun _ => trivial, ?_, ?_, hc, hk⟩
+    (hk : GoodKAt ⟨fl, vo, va⟩ P a B k) (hf : ¬ IsLv fe) (hd : fe.done = none) (hro : e.rmwOpen = false) :
+    SuspOKAt ⟨fl, vo, va⟩ L m e' c k a := by
+  refine ⟨hact, P, B, hP, (plug_GR hp he).2 .hole (fun h => (hf h).elim) (fun _ => trivial) hd (.inl hro), ?_, ?_, hc, hk⟩
   · have h₁ := hp.holes; have h₂ := hp.holes_le
     simp only [RExpr.holes] at h₁; omega
   · rcases hl with hl | hl
@@ -177,7 +178,8 @@ theorem resume {e e' : RExpr} {fp : Footprint} {v : Val} {fp' : Footprint} {c : 
     ActOK L a m ∧ ∃ P B, L.units[a.unit]? = some P ∧ GR L a e' ∧ e'.holes = 0 ∧ (c = .discard ∨ NotLv e') ∧
       GoodCAt ⟨fl, vo, va⟩ L P a B c ∧ GoodKAt ⟨fl, vo, va⟩ P a B k := by
   obtain ⟨hact, P, B, hP, he, hh, hl, hc, hk⟩ := h
-  refine ⟨hact, P, B, hP, (plugRet_GR hp he).2 .val (fun h => nomatch h) fun _ => trivial, ?_, ?_, hc, hk⟩
+  refine ⟨hact, P, B, hP, (plugRet_GR hp he).2 .val (fun h => nomatch h) (fun _ => trivial) rfl
+    (.inr fun h => by simp [RExpr.earlyOk] at h), ?_, ?_, hc, hk⟩
   · have h₁ := hp.holes; simp only [RExpr.holes] at h₁; omega
   · rcases hl with hl | hl
     · exact .inl hl

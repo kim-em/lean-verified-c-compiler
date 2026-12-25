@@ -903,15 +903,19 @@ theorem vaArg_inSlice {es : Array EnumInfo} {t : CType} (h : (Slice.vaArgTyMsg? 
 
 theorem ge_one {n : ExprNode} {ty : QualType} {c : ValueCat} {l : SrcPos} {e : Ast.Expr}
     (hk : kidsOf n = some [e]) (hn : NodeOK L.target (L.comps a.unit) (L.enums a.unit) n ty) (hs : seqRest n = []) (he : GE L a e)
-    (hv : VolOK L.target (L.enums a.unit) n ty → VolKids n [.src e] := by intro hv; simp [VolOK] at hv) :
+    (hv : VolOK L.target (L.enums a.unit) n ty → VolKids n [.src e] := by intro hv; simp [VolOK] at hv)
+    (hat : AtomOK L.target (L.enums a.unit) n → AtomKids n [.src e] := by atom_kids_tac)
+    (hvm : VmSzOK n := by vm_sz_tac) :
     GE L a (.mk n ty c l) :=
-  GE.node' hk hn (by simpa using he) (by simp [hs]) (by simpa using hv)
+  GE.node' hk hn (by simpa using he) (by simp [hs]) (by simpa using hv) (by simpa using hat) hvm
 
 theorem ge_two {n : ExprNode} {ty : QualType} {c : ValueCat} {l : SrcPos} {x y : Ast.Expr}
     (hk : kidsOf n = some [x, y]) (hn : NodeOK L.target (L.comps a.unit) (L.enums a.unit) n ty) (hs : seqRest n = []) (hx : GE L a x)
-    (hy : GE L a y) (hv : VolOK L.target (L.enums a.unit) n ty → VolKids n [.src x, .src y] := by intro hv; simp [VolOK] at hv) :
+    (hy : GE L a y) (hv : VolOK L.target (L.enums a.unit) n ty → VolKids n [.src x, .src y] := by intro hv; simp [VolOK] at hv)
+    (hat : AtomOK L.target (L.enums a.unit) n → AtomKids n [.src x, .src y] := by atom_kids_tac)
+    (hvm : VmSzOK n := by vm_sz_tac) :
     GE L a (.mk n ty c l) :=
-  GE.node' hk hn (by simp [hx, hy]) (by simp [hs]) (by simpa using hv)
+  GE.node' hk hn (by simp [hx, hy]) (by simp [hs]) (by simpa using hv) (by simpa using hat) hvm
 
 theorem ge_callee (hc : SCtx L a P B) {fn : Ast.Expr} (h : Typed.callee (ctxOf P a) fn = true)
     (hr : ∀ s ∈ exprRefs fn, s ∈ usedSyms P) : GE L a fn := by
@@ -1167,8 +1171,8 @@ theorem ge_nodeAt (hc : SCtx L a P B) : ∀ (fl vl vo : Bool) (ty : QualType) (c
     cases hv : e.ty.quals.volatile
     · exact ge_one rfl (.inl (by simp only [NodeInSlice, hc.target, hc.enums]; exact ⟨hv, sliceAt_access h₁.1.2⟩)) rfl hge
         fun _ => .src (lvSrc_of_lvalue e h₁.1.1)
-    · exact ge_one rfl (.inr (.inr (.inr (.inr (by
-          simp only [VolOK, hc.target, hc.enums]; exact volOK_facts h₁.1.2 (beq_iff_eq.1 h₁.2) hv))))) rfl hge
+    · exact ge_one rfl (.inr (.inr (.inr (.inr (.inl (by
+          simp only [VolOK, hc.target, hc.enums]; exact volOK_facts h₁.1.2 (beq_iff_eq.1 h₁.2) hv)))))) rfl hge
         fun _ => .src (lvSrc_of_lvalue e h₁.1.1)
   | fl, vl, vo, _, _, _, .conv .arrayDecay e _ _ _, h₁, hg, h₂, h₃ => by
     cases vl <;> simp only [Typed.node', Bool.and_eq_true] at h₁ <;>
@@ -1351,8 +1355,8 @@ theorem ge_nodeAt (hc : SCtx L a P B) : ∀ (fl vl vo : Bool) (ty : QualType) (c
       cases hv : x.ty.quals.volatile
       · exact ge_two rfl (.inl (by simp only [NodeInSlice, hc.target, hc.enums]; exact ⟨hv, sliceAt_access hsx⟩)) rfl hgx hgy
           fun _ => ⟨.src (lvSrc_of_lvalue x hx), notLv_of_expr hy⟩
-      · exact ge_two rfl (.inr (.inr (.inr (.inr (by
-            simp only [VolOK, hc.target, hc.enums]; exact volOK_facts hsx (beq_iff_eq.1 hty) hv))))) rfl hgx hgy
+      · exact ge_two rfl (.inr (.inr (.inr (.inr (.inl (by
+            simp only [VolOK, hc.target, hc.enums]; exact volOK_facts hsx (beq_iff_eq.1 hty) hv)))))) rfl hgx hgy
           fun _ => ⟨.src (lvSrc_of_lvalue x hx), notLv_of_expr hy⟩
     · -- A structure assignment: `y` is the lvalue conversion of `e`.
       obtain ⟨k, e₀, cf, fe, rp, rty, c', lc, hy, hk, -, hek, -, hvl, hve, he, hok⟩ := aggAssignOk_spec h₁

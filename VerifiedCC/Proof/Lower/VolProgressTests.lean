@@ -50,7 +50,7 @@ theorem vload_volOK : Progress.VolOK LD.target (LD.enums dblAct.unit) (.conv .lv
 /-- It has the runtime expression facts (`GR`, through `NodeOK`'s
 volatile disjunct). -/
 theorem vload_gr : Progress.GR LD dblAct vload :=
-  .op (.inr (.inr (.inr (.inr vload_volOK)))) (fun e h => by simp [Progress.seqRest] at h)
+  .op (.inr (.inr (.inr (.inr (.inl vload_volOK))))) (fun e h => by simp [Progress.seqRest] at h)
     (fun k hk => by simp only [List.mem_singleton] at hk; subst hk; exact .loc)
     (fun _ _ h => by cases h) (fun _ => .loc)
 

@@ -99,7 +99,7 @@ theorem pLoad_volOK : Progress.VolOK LP.target (LP.enums pAct.unit) (.conv .lval
   ⟨rfl, ⟨_, rfl, rfl⟩, rfl, id⟩
 
 theorem pLoad_gr : Progress.GR LP pAct pLoad :=
-  .op (.inr (.inr (.inr (.inr pLoad_volOK)))) (fun e h => by simp [Progress.seqRest] at h)
+  .op (.inr (.inr (.inr (.inr (.inl pLoad_volOK))))) (fun e h => by simp [Progress.seqRest] at h)
     (fun k hk => by simp only [List.mem_singleton] at hk; subst hk; exact .loc)
     (fun _ _ h => by cases h) (fun _ => .loc)
 

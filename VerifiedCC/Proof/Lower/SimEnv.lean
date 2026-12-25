@@ -528,14 +528,9 @@ theorem funBlocks_step
     · exact ((Progress.plug_GR hpl.plug he).1.not_volRMW hv).elim
     · have := (Progress.SEPre.ok hse).plug hpl.plug; cases hv <;> cases this
   | atomic _ hpl _ ha =>
-    -- No atomic operation in the slice (`GR.not_atomicStep`).
-    obtain ⟨-, -, -, -, -, he | ⟨-, _, _, hse, -⟩, -⟩ := hinv.sinv
-    · exact ((Progress.plug_GR hpl.plug.choose_spec.1 he).1.not_atomicStep ha).elim
-    · have := (Progress.SEPre.ok hse).plugRet hpl; cases ha <;> cases this
-  | atomicVol _ hpl hv =>
-    obtain ⟨-, -, -, -, -, he | ⟨-, _, _, hse, -⟩, -⟩ := hinv.sinv
-    · exact ((Progress.plug_GR hpl.plug.choose_spec.1 he).1.not_atomicVolStep hv).elim
-    · have := (Progress.SEPre.ok hse).plugRet hpl; cases hv <;> cases this
+    -- No atomic operation at `atom := false` (`TInvAt.not_atomicStep`).
+    exact (hinv.typed.not_atomicStep hpl ha).elim
+  | atomicVol _ hpl hv => exact (hinv.typed.not_atomicVolStep hpl hv).elim
   | call _ hc =>
     cases hc with
     | internal _ _ _ _ _ _ _ hdef _ _ _ _ _ _ hb | internalVol _ _ _ _ _ _ _ hdef _ _ _ _ _ _ hb =>
@@ -650,14 +645,9 @@ theorem expAddr_step
     · exact ((Progress.plug_GR hpl.plug he).1.not_volRMW hv).elim
     · have := (Progress.SEPre.ok hse).plug hpl.plug; cases hv <;> cases this
   | atomic _ hpl _ ha =>
-    -- No atomic operation in the slice (`GR.not_atomicStep`).
-    obtain ⟨-, -, -, -, -, he | ⟨-, _, _, hse, -⟩, -⟩ := hinv.sinv
-    · exact ((Progress.plug_GR hpl.plug.choose_spec.1 he).1.not_atomicStep ha).elim
-    · have := (Progress.SEPre.ok hse).plugRet hpl; cases ha <;> cases this
-  | atomicVol _ hpl hv =>
-    obtain ⟨-, -, -, -, -, he | ⟨-, _, _, hse, -⟩, -⟩ := hinv.sinv
-    · exact ((Progress.plug_GR hpl.plug.choose_spec.1 he).1.not_atomicVolStep hv).elim
-    · have := (Progress.SEPre.ok hse).plugRet hpl; cases hv <;> cases this
+    -- No atomic operation at `atom := false` (`TInvAt.not_atomicStep`).
+    exact (hinv.typed.not_atomicStep hpl ha).elim
+  | atomicVol _ hpl hv => exact (hinv.typed.not_atomicVolStep hpl hv).elim
   | call _ hc =>
     cases hc with
     | internal _ _ _ _ _ _ _ hdef _ _ _ _ _ _ hb | internalVol _ _ _ _ _ _ _ hdef _ _ _ _ _ _ hb =>

@@ -657,17 +657,9 @@ theorem TInvAt.cstep₀ (hT : ∀ P ∈ ps, Typed.checkAt fl P false vo = true) 
       hc.notSrc (plug_notSrc hp.plug (fun _ h => by cases h)), hk⟩, typedF_foldlRecordEv evs hf⟩
   | volRMWUB | volRMWReadConflictUB | asmVolRMWConflictUB | asmVolRMWConflictTmpsUB => trivial
   | atomic _ hp _ ha =>
-    obtain ⟨-, -, P, B, -, he, -⟩ := hsi
-    have ht₀ := hs.1
-    obtain ⟨_, _, ht₀, -⟩ := ht₀
-    replace he := gr_of_typed he ht₀
-    exact ((Progress.plug_GR hp.plug.choose_spec.1 he).1.not_atomicStep ha).elim
-  | atomicVol _ hp hv =>
-    obtain ⟨-, -, P, B, -, he, -⟩ := hsi
-    have ht₀ := hs.1
-    obtain ⟨_, _, ht₀, -⟩ := ht₀
-    replace he := gr_of_typed he ht₀
-    exact ((Progress.plug_GR hp.plug.choose_spec.1 he).1.not_atomicVolStep hv).elim
+    -- No atomic operation at `atom := false` (`TInvAt.not_atomicStep`).
+    exact (hs.up.not_atomicStep hp ha).elim
+  | atomicVol _ hp hv => exact (hs.up.not_atomicVolStep hp hv).elim
   | atomicUB | atomicVolUB | atomicHitUB | atomicUBSome => trivial
   | exprUB | exprUBSome | exprConflictUB | callUB | callPreUB | callPreCompUB => trivial
   | call _ hc =>

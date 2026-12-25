@@ -168,16 +168,19 @@ theorem not_aggSrcOverlap_read {f : C.Footprint} {m : C.Mem} {e : Ast.Expr} {bs 
 /-! ### The head -/
 
 /-- A node of `NodeOK` that is not of `NodeInSlice`, a call,
-`__builtin_trap()` or a volatile access (`VolOK`) is a structure or union node (`AggOK`). -/
+`__builtin_trap()`, a volatile access (`VolOK`) or an atomic operation
+(`AtomOK`) is a structure or union node (`AggOK`). -/
 theorem aggOK_of_noSlice {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite} {nd : ExprNode} {ty : QualType} (h : NodeOK T cs es nd ty)
     (hn : ¬ C.NodeInSlice T es nd ty) (hc : ∀ f args fty gen, nd ≠ .call f args fty gen)
-    (ht : ∀ nm fe, nd ≠ .builtin .trap ⟨[]⟩ nm fe) (hv : ¬ VolOK T es nd ty) : AggOK T cs es nd ty := by
-  rcases h with h | ⟨f, args, fty, gen, rfl, -⟩ | ⟨nm, fe, rfl⟩ | h | h
+    (ht : ∀ nm fe, nd ≠ .builtin .trap ⟨[]⟩ nm fe) (hv : ¬ VolOK T es nd ty)
+    (hat : ¬ AtomOK T es nd := by simp [AtomOK]) : AggOK T cs es nd ty := by
+  rcases h with h | ⟨f, args, fty, gen, rfl, -⟩ | ⟨nm, fe, rfl⟩ | h | h | h
   · exact absurd h hn
   · exact absurd rfl (hc f args fty gen)
   · exact absurd rfl (ht nm fe)
   · exact h
   · exact absurd h hv
+  · exact absurd h hat
 
 theorem accessOf_comp {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {q : QualType} {k : Nat} (h : q.ty = .composite k) : C.accessOf T es q = none := by
   simp [C.accessOf, C.chunkOf, h]
