@@ -807,7 +807,8 @@ theorem simAt_write {E : ECtx} (hP : Placed E) {s : MachineState} {ctl : List Op
       Spans E.I.base (E.addr (E.pl.body a.unit (fidx E a) l k)) (sized ((ectxOf E a.unit (fidx E a) a.fn).instr i)) →
       (∀ e, InstrPost (fctx E a) s.data e dst X → Q e) →
       SeqWpA E.I.base (fun _ => False) (SpanAvoid E.X.volRanges) Q (E.addr (E.pl.body a.unit (fidx E a) l k))
-        (sized ((ectxOf E a.unit (fidx E a) a.fn).instr i)) s.data) :
+        (sized ((ectxOf E a.unit (fidx E a) a.fn).instr i)) s.data)
+    (hna : Mx.atomHit E.FL a stk i = false := by rfl) :
     SimAt E (.run s ctl h) (.run a (i :: is) term stk m) := by
   have hok := hbody.2.2.2.frameOK
   obtain ⟨un, hu, hmf⟩ := hok.1
@@ -824,7 +825,7 @@ theorem simAt_write {E : ECtx} (hP : Placed E) {s : MachineState} {ctl : List Op
     obtain ⟨i', hi'⟩ := hall d (by rw [hds]; exact List.mem_cons_self ..)
     exact ⟨⟨d, dirSize d⟩, i', by rw [hds]; rfl, hi'⟩
   rcases exec_ord E.P E.FL a stk m i with hwr | heq
-  · exact .inl ⟨.wrong, Star.step (l := none) (Mx.Step.execWrong hwr) (Star.refl _), Or.inl trivial⟩
+  · exact .inl ⟨.wrong, Star.step (l := none) (Mx.Step.execWrong hna hwr) (Star.refl _), Or.inl trivial⟩
   refine simAt_body_run hP hu hf rfl hb hdrop hbody.1 henv hv hne'
     (hw (fun e => InstrPost (fctx E a) s.data e dst X) hS fun _ h => h) fun e he => ?_
   refine ⟨_, Plus.step (l := none) (Mx.Step.exec (by rw [heq]; exact hexec)) (Star.refl _), ?_⟩
@@ -906,7 +907,7 @@ theorem simAt_straight {E : ECtx} (hP : Placed E) {s : MachineState} {ctl : List
     (hrd : Mx.readOp E.FL (Mx.accReserved E.FL a stk) a m (opndOf i).1 (opndOf i).2 = .ok v)
     (hov : OpVal (ectxOf E a.unit (fidx E a) a.fn) E.I.base s.data (opndOf i).1 (opndOf i).2 v)
     (hma : OpMemAv (ectxOf E a.unit (fidx E a) a.fn) E.I.base (SpanAvoid E.X.volRanges) s.data
-      (opndOf i).1 (opndOf i).2) :
+      (opndOf i).1 (opndOf i).2) (hna : Mx.atomHit E.FL a stk i = false) :
     SimAt E (.run s ctl h) (.run a (i :: is) term stk m) := by
   have hib : i ∈ b.body := List.mem_of_mem_drop (by rw [hdrop]; exact List.mem_cons_self ..)
   have hvs : ∀ v ∈ i.vregs, v ∈ a.fn.vregs := fun v hv => vregs_of_block hb hib hv
@@ -967,7 +968,7 @@ theorem simAt_straight {E : ECtx} (hP : Placed E) {s : MachineState} {ctl : List
   -- An atomic load is `mov`'s code and meaning, from memory.
   | aload w dst x =>
     refine simAt_write hP hhp hdf hmem hb hdrop hterm hbody hin henv hall hne (dst := dst)
-      (X := Val.zext w v) (by simp [Mx.Instr.vregs]) ?_ fun Q hS hQ => ?_
+      (X := Val.zext w v) (by simp [Mx.Instr.vregs]) ?_ (fun Q hS hQ => ?_) hna
     · simp only [opndOf] at hrd; simp only [Mx.exec, hrd]; rw [mov_mx_of writeWZext w (a.regs dst)]; rfl
     · exact instr_mov (o := .mem x) hS hsafe hvs hov
         (hW (hvs dst (by simp [Mx.Instr.vregs]))) hA hma hQ
@@ -1370,10 +1371,10 @@ theorem simAt_div {E : ECtx} (hP : Placed E) {s : MachineState} {ctl : List Open
     (hbody : BodyAt E s a l k stk ctl) (hin : FrameIn E a) (henv : EnvForeign E.I ctl) :
     SimAt E (.run s ctl h) (.run a (.div sg w q r x y :: is) term stk m) := by
   by_cases h0 : Mx.low w (a.regs y) = 0
-  · refine Or.inl ⟨.wrong, Star.step (l := none) (Mx.Step.execWrong ?_) (Star.refl _), Or.inl trivial⟩
+  · refine Or.inl ⟨.wrong, Star.step (l := none) (Mx.Step.execWrong rfl ?_) (Star.refl _), Or.inl trivial⟩
     simp [Mx.exec, h0]
   by_cases hov : sg = true ∧ Mx.low w (a.regs x) = BitVec.intMin w.n ∧ Mx.low w (a.regs y) = BitVec.allOnes w.n
-  · refine Or.inl ⟨.wrong, Star.step (l := none) (Mx.Step.execWrong ?_) (Star.refl _), Or.inl trivial⟩
+  · refine Or.inl ⟨.wrong, Star.step (l := none) (Mx.Step.execWrong rfl ?_) (Star.refl _), Or.inl trivial⟩
     simp [Mx.exec, h0, hov]
   have hov' : sg = true → ¬(Mx.low w (a.regs x) = BitVec.intMin w.n ∧ Mx.low w (a.regs y) = BitVec.allOnes w.n) :=
     fun hs hc => hov ⟨hs, hc⟩
@@ -1402,7 +1403,7 @@ theorem simAt_div {E : ECtx} (hP : Placed E) {s : MachineState} {ctl : List Open
     obtain ⟨i', hi'⟩ := hall d (by rw [hds]; exact List.mem_cons_self ..)
     exact ⟨⟨d, dirSize d⟩, i', by rw [hds]; rfl, hi'⟩
   rcases exec_ord E.P E.FL a stk m (.div sg w q r x y) with hwr | heq
-  · exact .inl ⟨.wrong, Star.step (l := none) (Mx.Step.execWrong hwr) (Star.refl _), Or.inl trivial⟩
+  · exact .inl ⟨.wrong, Star.step (l := none) (Mx.Step.execWrong rfl hwr) (Star.refl _), Or.inl trivial⟩
   refine simAt_body_run hP hu hf rfl hb hdrop hbody.1 henv rfl hne'
     (seq_div hP (Inv.of_body hhp hdf hmem hbody) hin hvs h0 hov' hS) fun e he => ?_
   exact ⟨_, Plus.step (l := none) (Mx.Step.exec (by rw [heq]; exact hexec)) (Star.refl _), he.toMatch (hhp.regs _) hb hdrop hterm⟩
@@ -1441,7 +1442,7 @@ theorem simAt_instr_body {E : ECtx} (hP : Placed E) {s : MachineState} {ctl : Li
       (readOp_noMem E.P E.FL _ a m _ hnm)
       (opVal_of_body hbody _ rfl _ hnm fun v hv => vregs_of_block hb hib (by
         cases i <;> first | exact absurd hs id | simp_all [opndOf, Mx.Instr.vregs, Mx.Opnd.vregs]))
-      (opMemAv_noMem hnm)
+      (opMemAv_noMem hnm) (by cases i <;> first | exact absurd hs id | rfl | simp_all [opndOf, NoMem])
   · exact simAt_lea hP hhp hdf hmem hb hdrop hterm hbody hin henv hA
   · exact simAt_div hP hhp hdf hmem hb hdrop hterm hbody hin henv
 

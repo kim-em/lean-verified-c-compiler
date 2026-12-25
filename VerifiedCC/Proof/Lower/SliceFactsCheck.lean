@@ -115,7 +115,7 @@ theorem check_incompleteAt {fl : Bool} {p : Program} (h : (checkAt fl p).isEmpty
   have hi := h.1.1.1.2
   intro e he hc
   simp only [checkIncomplete, rej_append, isEmpty_append] at hi
-  have hi := hi.1
+  have hi := hi.1.1
   split at hi
   · simp at hi
   · rename_i hn
@@ -126,9 +126,29 @@ theorem check_incompleteAt {fl : Bool} {p : Program} (h : (checkAt fl p).isEmpty
 /-- **No linked forward entry** in a unit the intake accepts
 (`Slice.checkIncomplete`, lean-c-frontend#495): no entry of its table
 lists completions of other units (`Composite.linkedForward`), so no two
-of its composite types are compatible by `Compatible.linkedTag`. -/
+of its composite types are compatible by `Compatible.linkedTag` that way
+(`check_linkedCompatibleAt` rules out the other). -/
 theorem check_linkedForwardAt {fl : Bool} {p : Program} (h : (checkAt fl p).isEmpty = true) :
     ∀ e ∈ p.composites.toList, e.linkedForward = #[] := by
+  simp only [checkAt, rej_append, isEmpty_append] at h
+  have hi := h.1.1.1.2
+  intro e he
+  simp only [checkIncomplete, rej_append, isEmpty_append] at hi
+  have hi := hi.1.2
+  split at hi
+  · simp at hi
+  · rename_i hn
+    have := List.find?_eq_none.1 hn e he
+    simp only [Bool.not_eq_true', Array.isEmpty_iff] at this
+    simpa using this
+
+/-- **No linked compatible entry** in a unit the intake accepts
+(`Slice.checkIncomplete`, lean-c-frontend#619): no entry of its table
+lists compatible definitions of other units (`Composite.linkedCompatible`),
+so no two of its composite types are compatible by `Compatible.linkedTag`
+that way either. -/
+theorem check_linkedCompatibleAt {fl : Bool} {p : Program} (h : (checkAt fl p).isEmpty = true) :
+    ∀ e ∈ p.composites.toList, e.linkedCompatible = #[] := by
   simp only [checkAt, rej_append, isEmpty_append] at h
   have hi := h.1.1.1.2
   intro e he
@@ -344,7 +364,7 @@ theorem checkFunction_paramsAt {es : Array LeanCFrontend.Ast.EnumInfo} {fl mr : 
   intro p hp
   have := foldl_empty' _ (fun acc p => by simp [rej_append, ok]) _ _ hps p hp
   simp only [rej_append, isEmpty_append] at this
-  refine ⟨this.1.1.1.1.2, ?_⟩
+  refine ⟨this.1.1.1.2, ?_⟩
   have h2 := this.1.2
   cases fl with
   | false =>

@@ -18,7 +18,7 @@ transfer, by the sequentialisation lemma (`edge_done`).
 namespace VerifiedCC.Proof.Destruct
 
 open VerifiedCC.IR VerifiedCC.Sem VerifiedCC.Backend.X64 VerifiedCC.Backend.X64.Mx VerifiedCC.Backend.X64.Destruct
-open VerifiedCC.Proof.Alloc (Same ExecRel VExecRel Upd exec_rename vexec_rename)
+open VerifiedCC.Proof.Alloc (Same ExecRel VExecRel Upd exec_rename vexec_rename aexec_rename atomHit_rename)
 open VerifiedCC.Bridge.Flat (frameBase FrameMem heapAfter)
 
 variable (P : List Mx.Unit) (FL : Bridge.FlatLayout)
@@ -63,6 +63,18 @@ theorem vexec_agree {R Ro : Nat → Bool} {a' a : Act} (hs : Same a' a) (m : FMe
     {i : Mx.Instr} (hu : ∀ v ∈ i.uses, a'.regs v = a.regs v) :
     VExecRel id i.defs a'.regs a.regs (vexec P FL R Ro a' m i) (vexec P FL R Ro a m i) := by
   have := vexec_rename (σ := id) P FL R Ro hs m i (fun v hv => hu v hv)
+  rwa [rename_id_instr] at this
+
+theorem aexec_agree {R : Nat → Bool} {a' a : Act} (hs : Same a' a) (m : FMem)
+    {i : Mx.Instr} (hu : ∀ v ∈ i.uses, a'.regs v = a.regs v) :
+    VExecRel id i.defs a'.regs a.regs (aexec P FL R a' m i) (aexec P FL R a m i) := by
+  have := aexec_rename (σ := id) P FL R hs m i (fun v hv => hu v hv)
+  rwa [rename_id_instr] at this
+
+theorem atomHit_agree {a' a : Act} (hs : Same a' a) (stk' stk : List Frame)
+    {i : Mx.Instr} (hu : ∀ v ∈ i.uses, a'.regs v = a.regs v) :
+    atomHit FL a' stk' i = atomHit FL a stk i := by
+  have := atomHit_rename (σ := id) FL hs stk' stk i (fun v hv => hu v hv)
   rwa [rename_id_instr] at this
 
 /-! ### Edges -/
@@ -165,7 +177,8 @@ theorem edge_step {a' a : Act} {term : Term} {l : IR.Label} {b : Block} {e : Edg
       cases h
       refine ⟨_, _, .run (RunRel.edge (k := k + 1) (same_with hs _ _) hfn hok hpos htk h0 hlt ?_) hstk, .inr ⟨Star.refl _, by omega⟩⟩
       · rw [runMoves_take_succ hlt, ← hregs]
-    | execWrong h => rw [exec_mov] at h; cases h
+    | execWrong _ h => rw [exec_mov] at h; cases h
+    | atomVol hh _ | atomVolWrong hh _ => simp [atomHit] at hh
     | vol h => simp [vexec] at h
     | volWrong h => simp [vexec] at h
     | dynFault h | dynWrong h => simp [Instr.dynSizeReg] at h

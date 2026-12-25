@@ -45,7 +45,8 @@ theorem simAt_body_last {E : ECtx} (hP : Placed E) {s : MachineState} {ctl : Lis
       (sized pre) s.data)
     (hlast : ∀ t : MachineState, t.pc = E.addr (E.pl.body a.unit fi l k + pre.length) →
       E.I.base.canExec ⟨t.pc, E.addr (E.pl.body a.unit fi l k + pre.length + 1)⟩ →
-      t.pc + .ofNat (dirSize (.instr i')) = E.addr (E.pl.body a.unit fi l k + pre.length + 1) → Q1 t.data →
+      t.pc + .ofNat (dirSize (.instr i')) = E.addr (E.pl.body a.unit fi l k + pre.length + 1) →
+      InstrAt E.I.base (E.pl.body a.unit fi l k + pre.length) i' → Q1 t.data →
       ∃ Q : MachineState → Prop, (letI := E.I.base.exe.labels; letI := E.I.base.exe.resolver
         WpF E.I.base t.data.dmem (fun _ => False) Q
           (Directive.interp (.instr i') t.data ⟨t.pc, E.addr (E.pl.body a.unit fi l k + pre.length + 1)⟩
@@ -79,7 +80,8 @@ theorem simAt_body_last {E : ECtx} (hP : Placed E) {s : MachineState} {ctl : Lis
     (oreach_of_seqWpA (h := h) hP.good (sized pre) j s hpl1 hrun1 hpc hw)⟩
   obtain ⟨htpc, hq⟩ := ht
   rw [sized_length] at htpc
-  obtain ⟨Q, hwq, hS⟩ := hlast t htpc (by rw [htpc]; exact hk'.at_.exec) (by rw [htpc]; exact addrOf_succ_eq hc) hq
+  obtain ⟨Q, hwq, hS⟩ := hlast t htpc (by rw [htpc]; exact hk'.at_.exec) (by rw [htpc]; exact addrOf_succ_eq hc)
+    hk'.at_ hq
   exact ev_accessAt hP.good hk' htpc hwq hS
 
 end VerifiedCC.Proof.Emit

@@ -2317,6 +2317,16 @@ if "$cc" -std=c17 -DLOCAL=3 -U 'LOCALé' -fsyntax-only "$out/fakepie/pt/ucn.c" 2
    && has "U 'A.rB': a newline or carriage return" < "$out/fakepie/err2" \
    && ! "$cc" -c -Xpreprocessor -I -Xpreprocessor "$(printf -- '-DX\nY')" "$out/fakepie/pt/up.c" -o "$out/fakepie/xp.o" 2>"$out/fakepie/err2" \
    && ! has 'a newline or carriage return in a macro operand' < "$out/fakepie/err2" \
+   && printf '#ifdef M\\u00e9\n#error M\\u00e9 defined\n#endif\nint main(void) { return 0; }\n' > "$out/fakepie/pt/dl.c" \
+   && ! "$cc" -std=gnu17 -fPIE '-DM\u{e9}=9' '-UM\u{e9}' -fsyntax-only "$out/fakepie/pt/dl.c" 2>"$out/fakepie/err2" \
+   && has -F "lean-cc: -D 'M\u{e9}=9': a delimited or named universal character name" < "$out/fakepie/err2" \
+   && ! "$cc" -std=gnu17 -fPIE -U 'M\N{LATIN SMALL LETTER E WITH ACUTE}' -fsyntax-only "$out/fakepie/pt/dl.c" 2>"$out/fakepie/err2" \
+   && has -F "lean-cc: -U 'M\N{LATIN SMALL LETTER E WITH ACUTE}': a delimited or named universal character name" < "$out/fakepie/err2" \
+   && "$cc" -std=gnu17 -fPIE '-DM\u00e9=9' '-UM\u00e9' -fsyntax-only "$out/fakepie/pt/dl.c" 2>>"$out/fakepie/err" \
+   && ! "$cc" -std=gnu17 -fPIE '-DM\u00e9=9' -fsyntax-only "$out/fakepie/pt/dl.c" 2>"$out/fakepie/err2" \
+   && has -F 'M\u00e9 defined' < "$out/fakepie/err2" \
+   && ! "$cc" -std=gnu17 -fPIE -D 'S="\u{e9}"' -fsyntax-only "$out/fakepie/pt/dl.c" 2>"$out/fakepie/err2" \
+   && has -F "lean-cc: -D 'S=\"\u{e9}\"': a delimited or named universal character name" < "$out/fakepie/err2" \
    && ! "$cc" -std=c17 -fPIE -DLOCAL -U 'LOCAL \u0041' -fsyntax-only "$out/fakepie/pt/nl.c" 2>"$out/fakepie/err2" \
    && has 'C17 6.4.3p2 forbids' < "$out/fakepie/err2" \
    && ! gcc -std=c17 -fPIE -DLOCAL -U 'LOCAL \u0041' -fsyntax-only "$out/fakepie/pt/nl.c" 2>/dev/null \
@@ -6089,7 +6099,7 @@ for t in "va-arg-comp:15:slice.va-arg-comp:a va_arg of a type that names a struc
          "va-arg-short:11:slice.expr:a va_arg of type _Bool, char or short is outside the slice" \
          "va-arg-wide:9:slice.expr:a va_arg of type __int128, long double or a complex type is outside the slice" \
          "va-arg-struct:10:slice.expr:a va_arg of a structure or union type is outside the slice" \
-         "va-arg-other:10:slice.expr:a va_arg of a type other than int, long, long long, their unsigned types, a pointer and double is outside the slice" \
+         "va-arg-other:10:slice.expr:a va_arg of a type other than int, long, long long, their unsigned types, a pointer, double and an enumerated type of the slice compatible with one of these is outside the slice" \
          "va-arg-operand:11:slice.expr:a va_arg whose operand is not a pointer to a va_list structure, neither const nor volatile, is outside the slice" \
          "va-arg-list-shared:10:slice.va-arg-list:a va_arg whose operand is not an automatic va_list object of the function, named directly, used only as an operand of va_start, va_end, va_copy and va_arg, and copied by va_copy only from such objects, is outside the slice (another function could write the list; a completeness limit)" \
          "va-arg-list-addr:9:slice.va-arg-list:a va_arg whose operand is not an automatic va_list object of the function, named directly, used only as an operand of va_start, va_end, va_copy and va_arg, and copied by va_copy only from such objects, is outside the slice (another function could write the list; a completeness limit)" \
@@ -8930,14 +8940,17 @@ if [ "${TRACKER_THEOREM_GATE:-}" = 1 ] || [ "${VCC_GATE_ENV:-}" = 1 ]; then gate
 # environment has none), and otherwise tests/out/theorem-bench, never the
 # checkout's .cache/bench, which is one of the run's local inputs (the
 # --check-env state, sampled before and after the run) and so must not
-# change during it. bench/fetch.sh keeps a copy whose every sha matches tests/MANIFEST
-# and fetches the rest; one it cannot provision verified (a mismatch it
+# change during it. The fetch's command sets BENCH_MANIFEST to this
+# checkout's tests/MANIFEST, so an inherited BENCH_MANIFEST is not the
+# manifest it reads (#1610).
+# bench/fetch.sh keeps a copy whose every sha matches tests/MANIFEST and
+# fetches the rest; one it cannot provision verified (a mismatch it
 # cannot repair, no network) is a FAIL under the gate, and elsewhere a note,
 # theorem-ast.py then judging the rows (a SKIP with no record, a FAIL for
 # one that does not verify). tests/tracker_test.py's check (4) allows this
 # one fetch, of this one record, in this area only.
 thm_cache=${BENCH_CACHE:-"$out/theorem-bench"}
-if BENCH_CACHE=$thm_cache TMPDIR=${TMPDIR:-/var/tmp} bash "$root/bench/fetch.sh" --kind=tool -- nauty > "$out/theorem-fetch.log" 2>&1; then
+if BENCH_CACHE=$thm_cache TMPDIR=${TMPDIR:-/var/tmp} BENCH_MANIFEST="$root/tests/MANIFEST" bash "$root/bench/fetch.sh" --kind=tool -- nauty > "$out/theorem-fetch.log" 2>&1; then
   pass "theorems: bench/fetch.sh provides the theorem rows' record nauty, verified against tests/MANIFEST"
   thm_rec_ok=1  # the tracker block below reads this cache where selected (#1599)
 elif [ "${#gate[@]}" -gt 0 ]; then

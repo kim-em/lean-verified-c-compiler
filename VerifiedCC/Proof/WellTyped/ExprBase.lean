@@ -36,17 +36,23 @@ open VerifiedCC.Frontend.Slice (Ty plainQuals isVoidTy checkExpr checkNode compE
 open VerifiedCC.Proof.Lower.SliceCheck (rej_append isEmpty_append reject_ne reject_append_ne')
 
 /-- No two composite types of the unit are compatible by
-`Compatible.linkedTag` (lean-c-frontend#495): its table lists no linked
-forward entry (`Slice.checkIncomplete`, `check_linkedForwardAt`), so two
-composite types are compatible only as the same entry. -/
+`Compatible.linkedTag` (lean-c-frontend#495, #619): no two entries are
+related by `Program.linkedTagCompat`, so two composite types are
+compatible only as the same entry. The intake gives it
+(`noLinked_of`): its table lists no linked forward entry and no linked
+compatible entry (`Slice.checkIncomplete`, `check_linkedForwardAt`,
+`check_linkedCompatibleAt`). -/
 def NoLinked (P : Program) : Prop := ∀ i j, P.linkedTagCompat i j = false
 
-theorem noLinked_of {P : Program} (h : ∀ e ∈ P.composites.toList, e.linkedForward = #[]) : NoLinked P := by
+theorem noLinked_of {P : Program} (h : ∀ e ∈ P.composites.toList, e.linkedForward = #[])
+    (h' : ∀ e ∈ P.composites.toList, e.linkedCompatible = #[]) : NoLinked P := by
   intro i j
-  unfold Program.linkedTagCompat
+  unfold Program.linkedTagCompat linkedRel
   split
   · rename_i c d hc hd
-    rw [h c (Array.mem_toList_iff.2 (Array.mem_of_getElem? hc)), h d (Array.mem_toList_iff.2 (Array.mem_of_getElem? hd))]
+    have mc := Array.mem_toList_iff.2 (Array.mem_of_getElem? hc)
+    have md := Array.mem_toList_iff.2 (Array.mem_of_getElem? hd)
+    rw [h c mc, h d md, h' c mc, h' d md]
     simp
   · rfl
 
@@ -67,13 +73,15 @@ structure Setting (Γ : Check.Env) (X : Typed.Ctx) : Prop where
   /-- The unit's string literals are as the compiler emits them
   (`Slice.checkStrings`). -/
   strs : Slice.stringsOk X.P = true
-  /-- No linked forward entry (`NoLinked`). -/
+  /-- No two composite entries related by `Program.linkedTagCompat`
+  (`NoLinked`; the intake gives it through `check_linkedForwardAt` and
+  `check_linkedCompatibleAt`). -/
   noLinked : NoLinked X.P
 
 /-- The checks of `va_start`, `va_end` and `va_arg` (`Slice.vaExpr`) find
 nothing in the expression, at the root or not (varargs PR 2: `va_arg`'s
 type, `Slice.vaArgAt`, is checked there, not by `checkExpr`). -/
-def VaOk (X : Typed.Ctx) (e : Expr) : Prop := ∃ r, (Slice.vaExpr X.P.composites r e).rejections.isEmpty = true
+def VaOk (X : Typed.Ctx) (e : Expr) : Prop := ∃ r, (Slice.vaExpr X.P.composites X.P.enums r e).rejections.isEmpty = true
 
 /-- `VaOk` of an operand from its node's: `Slice.vaNode` checks each
 operand, not at the root. -/
@@ -88,8 +96,8 @@ macro "va_sub " h:term : tactic => `(tactic| (
 macro "va_kid " h:term : tactic => `(tactic| va_sub ($h).va)
 
 /-- `VaOk` of a list's member. -/
-theorem vaList_mem {cs : Array Composite} : ∀ {es : List Expr} {a : Expr},
-    (Slice.vaList cs es).rejections.isEmpty = true → a ∈ es → (Slice.vaExpr cs false a).rejections.isEmpty = true
+theorem vaList_mem {cs : Array Composite} {en : Array EnumInfo} : ∀ {es : List Expr} {a : Expr},
+    (Slice.vaList cs en es).rejections.isEmpty = true → a ∈ es → (Slice.vaExpr cs en false a).rejections.isEmpty = true
   | e :: es, a, h, hm => by
     simp only [Slice.vaList, rej_append, isEmpty_append] at h
     rcases List.mem_cons.1 hm with rfl | hm

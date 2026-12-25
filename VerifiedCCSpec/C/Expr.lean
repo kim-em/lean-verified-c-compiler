@@ -2115,11 +2115,16 @@ format has no rule). -/
   read-only, 6.7.3p6 forbidding only its modification), with the write in
   the footprint (of a whole complex object for a complex subobject,
   `TouchKind.whole`). A value that cannot be stored is undefined
-  (`RedUB.litStoreUB`), as `Step.initUB`. -/
+  (`RedUB.litStoreUB`), as `Step.initUB`. The subobject is not volatile,
+  nor inside a volatile object (`volAbove` false, asked directly). No
+  such state is reached: `Red.litStart` and `Red.litStartAgg` already
+  refuse a literal with a volatile part (`VolPart`), so a store inside a
+  volatile literal has no rule twice. -/
   | litStore {x steps rest ty fp v hfp hs m b lv path e off sty c al m'} : X.act.locals x = some b →
       X.act.localVar x = some lv → steps.toList = .store path e :: rest →
       subobject X.L.target (X.L.comps X.act.unit) (X.L.enums X.act.unit) lv.type path.toList = some (off, sty) →
       accessOf X.L.target (X.L.enums X.act.unit) sty = some (c, al) → sty.quals.volatile = false →
+      volAbove (X.L.comps X.act.unit) lv.type path.toList = false →
       m.Initialise c al (.blk b off .whole) v b off m' →
       LitSlots x ty hs →
       Red X (.op (.compoundLit x steps) ty (.val .void fp :: .val v hfp :: hs)) m
@@ -2133,10 +2138,12 @@ format has no rule). -/
   packed structure placed off its alignment, which `Red.litPick` refuses
   for a store: so a zero step, as for `y` in `(struct P){.x = 1}` with
   `P` packed, is refused too, and leaving the member out of the list
-  cannot turn the refusal into undefined behaviour at a later load). -/
+  cannot turn the refusal into undefined behaviour at a later load). Not
+  inside a volatile object (`volAbove`, as `Red.litStore`). -/
   | litZero {x steps rest ty fp h hs m b lv path off sty n blk} : X.act.locals x = some b → X.act.localVar x = some lv →
       steps.toList = .zero path :: rest →
       subobject X.L.target (X.L.comps X.act.unit) (X.L.enums X.act.unit) lv.type path.toList = some (off, sty) → hasVolatile sty = false →
+      volAbove (X.L.comps X.act.unit) lv.type path.toList = false →
       objSize X.L.target (X.L.comps X.act.unit) (X.L.enums X.act.unit) sty.ty = some n → m.blocks b = some blk → blk.alive →
       off + n ≤ blk.size → holdsComp sty.ty = false →
       (∃ al, objAlign X.L.target (X.L.comps X.act.unit) (X.L.enums X.act.unit) sty.ty = some al ∧ m.Aligned (.blk b off .whole) al) →
@@ -2154,10 +2161,12 @@ format has no rule). -/
   part zeroed and then zeroed again after it writes it, nor a union's
   member zeroed in part, and the padding is zeroed too. The literal's
   start refuses a misaligned part (`MisalignedPart`), so no member
-  zeroed here is one. -/
+  zeroed here is one. Not inside a volatile object (`volAbove`, as
+  `Red.litStore`). -/
   | litZeroAgg {x steps rest ty fp h hs m b lv path off sty n blk} : X.act.locals x = some b →
       X.act.localVar x = some lv → steps.toList = .zero path :: rest →
       subobject X.L.target (X.L.comps X.act.unit) (X.L.enums X.act.unit) lv.type path.toList = some (off, sty) → hasVolatile sty = false →
+      volAbove (X.L.comps X.act.unit) lv.type path.toList = false →
       objSize X.L.target (X.L.comps X.act.unit) (X.L.enums X.act.unit) sty.ty = some n → m.blocks b = some blk → blk.alive →
       off + n ≤ blk.size → holdsComp sty.ty = true →
       LitSlots x ty hs →
@@ -2555,7 +2564,8 @@ format has no rule). -/
   /-- `va_arg(ap, T)` (C11 7.16.1.1) for `T` of the INTEGER class, from the
   register save area, as GCC's expansion reads it (psABI §3.5.7, *The
   va_arg Macro*): with `gp_offset` at most `48 - 8 w` for a `T` of `w`
-  eightbytes, the value is read at `reg_save_area + gp_offset`, and
+  eightbytes (an enumerated `T`, as its compatible integer type, `vaTy`:
+  C17 6.7.2.2p4), the value is read at `reg_save_area + gp_offset`, and
   `gp_offset` goes up by `8 w`. The slot read must hold the next
   argument of its class (`Mem.vaSlots`: an argument whose recorded
   cursor is the `va_list`'s `gp_offset` and `overflow_arg_area`,
@@ -2587,7 +2597,7 @@ format has no rule). -/
   started; the units' `va_start` leaves it pointing at a register save
   area, and `va_copy` preserves the source's bytes): `Mem.PtrAdd` has no step from an address. -/
   | vaArgReg {ap ty p fp m b off m₁ gp ovf reg w c bo oo q bq oq m₂ v u t sf blk} :
-      vaWords X.L.target ty.ty = some w → chunkOf X.L.target (X.L.enums X.act.unit) ty.ty = some c →
+      vaWords X.L.target (vaTy (X.L.enums X.act.unit) ty.ty) = some w → chunkOf X.L.target (X.L.enums X.act.unit) ty.ty = some c →
       VaListGet m p b off m₁ gp ovf reg → gp + 8 * w ≤ vaGpEnd →
       m₁.PtrAdd (m₁.norm reg) gp q → (m₁.commitAdd reg gp).Load c 8 q bq oq m₂ v →
       ((VaCursor m₁ ovf bo oo ∧ m₂.vaSlots bq oq = some (u, t, gp, sf, bo, oo) ∧ VaArgOK X.L u t X.act.unit ty.ty v) ∨
@@ -2610,7 +2620,7 @@ format has no rule). -/
   (`VaCursor`), and the read commits it there, as an access does
   (`Mem.commit`). The slot and type checks are `vaArgReg`'s. -/
   | vaArgOvf {ap ty p fp m b off m₁ gp ovf reg w c bo oo blo o' bq oq m₂ v u t sf blk m₃ np} :
-      vaWords X.L.target ty.ty = some w → chunkOf X.L.target (X.L.enums X.act.unit) ty.ty = some c →
+      vaWords X.L.target (vaTy (X.L.enums X.act.unit) ty.ty) = some w → chunkOf X.L.target (X.L.enums X.act.unit) ty.ty = some c →
       VaListGet m p b off m₁ gp ovf reg → vaGpEnd < gp + 8 * w →
       VaCursor m₁ ovf bo oo →
       m₁.blocks bo = some blo → (w = 2 → 16 ∣ blo.align ∨ blo.addr.isSome) →
@@ -3024,10 +3034,11 @@ def NodeInSlice (T : Target) (es : Array EnumInfo) : ExprNode → QualType → P
   -- refuses them (`slice.expr`, as `fabs` at every type).
   | .builtin .fabs .., ty => ty.ty = .float .double
   -- Varargs: `va_start`, `va_end`, `va_copy`, and `va_arg` at a type of
-  -- the INTEGER or SSE class (`vaClass`; `Red.vaStart` ... `Red.vaArgSseOvf`), on a target
+  -- the INTEGER or SSE class (`vaClass`, an enumerated type at its
+  -- compatible type's, `vaTy`; `Red.vaStart` ... `Red.vaArgSseOvf`), on a target
   -- with System V's `va_list` (the rules' layout; AAPCS64's is not modelled).
   | .builtin .vaStart .., _ | .builtin .vaEnd .., _ | .builtin .vaCopy .., _ => T.vaList = .sysvX86_64
-  | .vaArg _, ty => T.vaList = .sysvX86_64 ∧ (vaClass T ty.ty).isSome ∧ (chunkOf T es ty.ty).isSome
+  | .vaArg _, ty => T.vaList = .sysvX86_64 ∧ (vaClass T (vaTy es ty.ty)).isSome ∧ (chunkOf T es ty.ty).isSome
   | .builtin b .., _ => bitWidthOk b = true
   | .member e _ _, _ => e.cat = .lvalue
   | .assign l _, _ | .ptrCompoundAssign l .., _ | .ptrIncDec _ _ l _, _ =>
@@ -3752,11 +3763,13 @@ def BFTouch (X : Ctx) (x : Ast.Expr) (c : CompositeId) (i : Nat) (blk : Block) (
 
 /-- The read `volEntry` makes of a volatile parameter's bound value
 (`paramRead`, `Step.lean`): parameter `p` of the activation, read by
-name through its type with `volatile` removed. It is the semantics' own
-read, not the program's, which names a parameter only with its declared
-type. -/
+name through its type with `volatile` removed, its lvalue conversion
+carrying the entry-only marker (`fromCast`). It is the semantics' own
+read, not the program's: the frontend never marks an lvalue conversion
+(`CastFlagOK`: only a kind a cast performs), and `Typed.func` refuses a
+body with the marker. -/
 def EntryRead (X : Ctx) : RExpr → Prop
-  | .op (.conv .lvalue (.mk (.var (.local x)) t _ _) _ _ _) _ [.loc _ _] =>
+  | .op (.conv .lvalue (.mk (.var (.local x)) t _ _) true _ _) _ [.loc _ _] =>
       ∃ p ∈ X.act.body.params.toList, p.var.name = x ∧ p.var.type.quals.volatile = true ∧
         t = .mk p.var.type.ty { p.var.type.quals with volatile := false } p.var.type.written
   | _ => False
@@ -3813,12 +3826,12 @@ argument loaded at chunk `c` from offset `oq` of block `bq`, in memory
 `m₂`. -/
 inductive VaArgLoad (X : Ctx) (m : Mem) (p : Ptr) (ty : QualType) : Chunk → BlockId → Nat → Mem → Prop
   | reg {w c b off m₁ gp ovf reg q bq oq m₂ v} :
-      vaWords X.L.target ty.ty = some w → chunkOf X.L.target (X.L.enums X.act.unit) ty.ty = some c →
+      vaWords X.L.target (vaTy (X.L.enums X.act.unit) ty.ty) = some w → chunkOf X.L.target (X.L.enums X.act.unit) ty.ty = some c →
       VaListGet m p b off m₁ gp ovf reg → gp + 8 * w ≤ vaGpEnd →
       m₁.PtrAdd (m₁.norm reg) gp q → (m₁.commitAdd reg gp).Load c 8 q bq oq m₂ v →
       VaArgLoad X m p ty c bq oq m₂
   | ovf {w c b off m₁ gp ovf reg bo oo blo o' bq oq m₂ v} :
-      vaWords X.L.target ty.ty = some w → chunkOf X.L.target (X.L.enums X.act.unit) ty.ty = some c →
+      vaWords X.L.target (vaTy (X.L.enums X.act.unit) ty.ty) = some w → chunkOf X.L.target (X.L.enums X.act.unit) ty.ty = some c →
       VaListGet m p b off m₁ gp ovf reg → vaGpEnd < gp + 8 * w →
       VaCursor m₁ ovf bo oo → m₁.blocks bo = some blo → (w = 2 → 16 ∣ blo.align ∨ blo.addr.isSome) →
       o' = vaOvfOff blo w oo → (m₁.commit ovf true).Load c 8 (.blk bo o' .whole) bq oq m₂ v →
@@ -3848,7 +3861,7 @@ every decoding of it fails, with the reading's decoding of
 `reg_save_area` fixed. -/
 inductive VaArgRead (X : Ctx) (m : Mem) (p : Ptr) (ty : QualType) : Prop → Prop
   | reg {w c b off m₁ gp ovf reg q bq oq m₂ v} :
-      vaWords X.L.target ty.ty = some w → chunkOf X.L.target (X.L.enums X.act.unit) ty.ty = some c →
+      vaWords X.L.target (vaTy (X.L.enums X.act.unit) ty.ty) = some w → chunkOf X.L.target (X.L.enums X.act.unit) ty.ty = some c →
       VaListGet m p b off m₁ gp ovf reg → gp + 8 * w ≤ vaGpEnd →
       m₁.PtrAdd (m₁.norm reg) gp q → (m₁.commitAdd reg gp).Load c 8 q bq oq m₂ v →
       VaArgRead X m p ty
@@ -3856,7 +3869,7 @@ inductive VaArgRead (X : Ctx) (m : Mem) (p : Ptr) (ty : QualType) : Prop → Pro
             m₂.vaSlots bq oq = some (u, t, gp, sf, bo, oo) ∧ VaArgOK X.L u t X.act.unit ty.ty v) ∨ VaEnvArea m₁ bq) ∧
           (∀ u' t' gp' fp' bo' oo', m₂.vaSlots bq oq = some (u', t', gp', fp', bo', oo') → VaShape X.act m ty.ty t'))
   | ovf {w c b off m₁ gp ovf reg bo oo blo o' bq oq m₂ v} :
-      vaWords X.L.target ty.ty = some w → chunkOf X.L.target (X.L.enums X.act.unit) ty.ty = some c →
+      vaWords X.L.target (vaTy (X.L.enums X.act.unit) ty.ty) = some w → chunkOf X.L.target (X.L.enums X.act.unit) ty.ty = some c →
       VaListGet m p b off m₁ gp ovf reg → vaGpEnd < gp + 8 * w →
       VaCursor m₁ ovf bo oo → m₁.blocks bo = some blo → (w = 2 → 16 ∣ blo.align ∨ blo.addr.isSome) →
       o' = vaOvfOff blo w oo → (m₁.commit ovf true).Load c 8 (.blk bo o' .whole) bq oq m₂ v →

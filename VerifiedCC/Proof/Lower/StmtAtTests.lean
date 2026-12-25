@@ -38,8 +38,9 @@ the floats slice (`fl = true`):
 - an initialiser's step at `true` (`initStore_init`) takes a floating
   subobject: a `double`'s type lowers at `true` only (`styOf?`), its
   subobject is one an initialiser matches (`initTy`), and it is not a
-  structure or union (`initTy_notComp`), so the premise of C's
-  `initStore` about a composite subobject's volatility holds vacuously;
+  structure or union (`initTy_notComp`), and its store is at its
+  declared type: typing gives `inheritsVol` false, so `inheritVol` is
+  the subobject's type (`inheritVol_of`);
 - a ready call at `true` (`CallReadyAt true`) has its arguments related
   at `true` (`AbiTyRAt true`, which relates a `double` at `true` only)
   and its signature from `sigOf?` at `true`;

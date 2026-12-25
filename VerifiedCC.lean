@@ -179,6 +179,9 @@ import VerifiedCC.Proof.Opt.PromoteKeep
 import VerifiedCC.Proof.Opt.PromoteFlow
 import VerifiedCC.Proof.Opt.PromoteClaims
 import VerifiedCC.Proof.Opt.PromoteFlowStep
+import VerifiedCC.Proof.Opt.PromoteMatch
+import VerifiedCC.Proof.Opt.PromoteSim
+import VerifiedCC.Proof.Opt.PromotePass
 import VerifiedCC.Proof.Opt.SsaSel
 import VerifiedCC.Proof.Opt.SlotsLinearise
 import VerifiedCC.Proof.Opt.Middle
@@ -214,6 +217,8 @@ import VerifiedCC.Backend.X64.EmitLayout
 import VerifiedCC.Backend.X64.Lines
 import VerifiedCC.Backend.X64
 import VerifiedCC.Compile.Pipeline
+import VerifiedCC.Compile.X64
+import VerifiedCC.Compile.NeutralTests
 import VerifiedCC.Compile.PosTests
 import VerifiedCC.Compile.LinesTests
 import VerifiedCC.Compile.CodeModelTests
@@ -303,6 +308,7 @@ import VerifiedCC.Bridge.FlatMem
 import VerifiedCC.IR.Expr.Flat
 import VerifiedCC.IR.Cfg.Flat
 import VerifiedCC.Bridge.FlatTests
+import VerifiedCC.Bridge.FrameVolTests
 import VerifiedCC.Bridge.InitTests
 import VerifiedCC.Bridge.Basic
 import VerifiedCC.Bridge.Rel
@@ -362,6 +368,7 @@ import VerifiedCC.Proof.Emit.SimFlt
 import VerifiedCC.Proof.Emit.SeqDiv
 import VerifiedCC.Proof.Emit.SimTerm
 import VerifiedCC.Proof.Emit.SimMem
+import VerifiedCC.Proof.Emit.SimAtomHit
 import VerifiedCC.Proof.Emit.SimBr
 import VerifiedCC.Proof.Emit.SimRet
 import VerifiedCC.Proof.Emit.EnvMirror
@@ -609,6 +616,8 @@ import VerifiedCC.Bridge.StepCases
 import VerifiedCC.Bridge.Start
 import VerifiedCC.Bridge.TermLemmas
 import VerifiedCC.Bridge.StepTerm
+import VerifiedCC.Bridge.SlotVol
+import VerifiedCC.Bridge.FrameVol
 import VerifiedCC.Bridge.StepSlot
 import VerifiedCC.Bridge.CallLemmas
 import VerifiedCC.Bridge.StepCall
@@ -619,6 +628,7 @@ import VerifiedCC.Bridge.LiveOwner
 import VerifiedCC.Proof.Lower.Final
 import VerifiedCC.Proof.Common.CompatSig
 import VerifiedCC.Proof.Iface.Lower
+import VerifiedCC.Proof.Iface.Select
 import VerifiedCC.Proof.Iface.Mx
 import VerifiedCC.Proof.Iface.MxAt
 import VerifiedCC.Proof.Iface.MxAtTests
@@ -639,6 +649,7 @@ import VerifiedCC.C.SemTestsAsm
 import VerifiedCC.C.SemTestsAsmFrontend
 import VerifiedCC.C.SemTestsVolCopyFrontend
 import VerifiedCC.C.SemTestsVolCases
+import VerifiedCC.C.SemTestsVolInherit
 import VerifiedCC.C.SemTestsIntPtrVol
 import VerifiedCC.C.SemTestsFltCompound
 import VerifiedCC.C.SemTestsFltCompoundFrontend

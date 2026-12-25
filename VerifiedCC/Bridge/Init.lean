@@ -60,23 +60,50 @@ def VolAt (ta : TA) (m : Mem) (V : Nat → Bool) : Prop :=
     i < blk.size → V (a + i) = true → blk.VolBits i 1 (fun _ => 255)
 
 /-- **The other direction of `VolAt`**: every volatile bit of a live
-object (`Block.VolatileAt`) lies at a byte of `V`, the layout's volatile
-bytes (`FlatLayout.volB`). With `VolAt`, an atomic access whose span is
-in bounds of a live object, at the address `ta` gives it, hits a
-volatile bit of the object (`¬ IR.NoVolHit`) exactly when its flat bytes
-touch `V` (`FAct.atomHit`, the address its pointer expression evaluates
-to; docs/design/ATOMICS.md, A5-1c-iii): an ordinary block step of it has
-no flat hit (`instr_atomHit`), and a hit step has one
-(`atomVol_atomHit`). This holds for every kind of block: a static
+object (`Block.VolatileAt`) lies at a byte of `V`. With `VolAt`, an
+atomic access whose span is in bounds of a live object, at the address
+`ta` gives it, hits a volatile bit of the object (`¬ IR.NoVolHit`)
+exactly when its flat bytes touch `V` (`FAct.atomHit`, the address its
+pointer expression evaluates to; docs/design/ATOMICS.md, A5-1c-iii): an
+ordinary block step of it has no flat hit (`instr_atomHit`), and a hit
+step has one (`atomVol_atomHit`). At startup it holds of the layout's
+static volatile bytes (`FlatLayout.volB`; `InitInv.cover`): a static
 object's volatile bits, an object the environment supplies included
 (`C.InitBlock.objEnv`), are in its symbol's volatile range
-(`StartBlock.cover`, `Main.vols_cover`); a slot has none
-(`ProgOk.slotNoVol`); a variadic area, a function block, the
-environment's private static storage and its new allocations have no
-declared type, so none. -/
+(`StartBlock.cover`, `Main.vols_cover`). While the program runs it holds
+of the static and the live frames' volatile bytes (`Cfg.volAllB`), as
+the bridge derives from `VolCoverStk` and the stack's shape
+(`Bridge/FrameVol.lean`). -/
 def VolCover (ta : TA) (m : Mem) (V : Nat → Bool) : Prop :=
   ∀ b blk a j k, m.blocks b = some blk → blk.alive = true → blk.isObject = true → ta b = some a →
     blk.VolatileAt j k → V (a + j) = true
+
+/-- **Where the volatile bits of the live objects are**, as the frame
+invariant keeps it (`FrameInv.cover`): at a byte of the layout's static
+volatile ranges (`FlatLayout.volB`), or at a stack byte of a block that
+is no allocation of the environment (the third volatile flip: a slot's
+declared type may have volatile bits). The predicate alone does not
+make such a block a slot instance; with the stack's shape (`StackOwn`,
+`ActRel`) `run_volCover` shows it is one, and so gives `VolCover` of
+the static and the live frames' volatile bytes (`Cfg.volAllB`;
+`Bridge/FrameVol.lean`), with no premise that the units' slots have no
+volatile bits. The environment's new blocks have no declared type, a
+variadic area and a function block have none either. -/
+def VolCoverStk (FL : FlatLayout) (ta : TA) (m : Mem) : Prop :=
+  ∀ b blk a j k, m.blocks b = some blk → blk.alive = true → blk.isObject = true → ta b = some a →
+    blk.VolatileAt j k → FL.volB (a + j) = true ∨ (blk.owner ≠ .envHeap ∧ FL.stackLo ≤ a + j ∧ a + j < FL.top)
+
+/-- A volatile bit is in its block. -/
+theorem volatileAt_lt_size {blk : C.Block} {j k : Nat} (h : blk.VolatileAt j k) : j < blk.size := by
+  unfold C.Block.VolatileAt at h
+  split at h
+  · exact h.1
+  · exact h.elim
+  · exact h.elim
+
+/-- `VolCover` of the static volatile bytes gives `VolCoverStk`. -/
+theorem VolCover.stk {FL : FlatLayout} {ta : TA} {m : Mem} (h : VolCover ta m FL.volB) : VolCoverStk FL ta m :=
+  fun b blk a j k hb hal ho hta hv => .inl (h b blk a j k hb hal ho hta hv)
 
 /-- A block's volatile bits are its declared type's, over its size: two
 blocks of the same declared type and size have the same. -/

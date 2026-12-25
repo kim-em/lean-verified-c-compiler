@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import LeanCFrontend.Syntax.Parser
 import LeanCFrontend.Elab.Decl
+import LeanCFrontend.Link
 import VerifiedCCSpec.Frontend.Slice
 import VerifiedCCSpec.Frontend.Typed
 import VerifiedCC.Compile.PadMask
@@ -37,6 +38,15 @@ def elab? (src : String) : Option Ast.Program :=
 /-- The rejection identifiers of `Slice.check`, or `none` if elaboration failed. -/
 def ids? (src : String) : Option (List String) :=
   (elab? src).map fun p => (Slice.check p).toList.map (·.id)
+
+/-- The rejection identifiers of `Slice.check` of a C23 unit (GNU), or
+`none` if elaboration failed. -/
+def ids23? (src : String) : Option (List String) :=
+  let d : Dialect := { std := .c23, gnu := true }
+  let (tu, ds, sys) := Syntax.parseTextFull d "t.c" src
+  if ds.any (·.severity == .error) then none else
+  let (p, ds') := Elab.elaborate { dialect := d } sys tu
+  if ds'.any (·.severity == .error) then none else some ((Slice.check p).toList.map (·.id))
 
 /-- In the slice and with `Typed`'s facts. -/
 def accepted (src : String) : Bool :=
@@ -97,30 +107,35 @@ def accepted (src : String) : Bool :=
   some []
 -- An enumerated member of the slice reached only through a pointer
 -- member, by a pointer, is in (docs/design/ENUMS.md E3-i); one outside
--- the slice (a one-byte `packed` enumeration) is refused.
+-- the slice (C23's `enum e : bool`) is refused; a one-byte `packed`
+-- one is in since E5a.
+#guard ids? "enum __attribute__((packed)) e { A }; struct in { enum e k; }; struct out { struct in *p; }; struct out *g;" ==
+  some []
 #guard ids? "enum e { A }; struct in { enum e k; }; struct out { struct in *p; }; struct out *g;" ==
   some []
-#guard ids? "enum __attribute__((packed)) e { A }; struct in { enum e k; }; struct out { struct in *p; }; struct out *g;" ==
+#guard ids23? "enum e : bool { A }; struct in { enum e k; }; struct out { struct in *p; }; struct out *g;" ==
   some ["slice.type"]
-#guard ids? "enum __attribute__((packed)) e { A }; struct in { enum e k; }; struct out { struct in *p; }; void f(struct out *q) { }" ==
+#guard ids23? "enum e : bool { A }; struct in { enum e k; }; struct out { struct in *p; }; void f(struct out *q) { }" ==
   some ["slice.type"]
-#guard ids? "enum __attribute__((packed)) e { A }; struct in { enum e k; }; struct out { struct in *p; }; void f(struct out *q); void h(void) { f(0); }" ==
+#guard ids23? "enum e : bool { A }; struct in { enum e k; }; struct out { struct in *p; }; void f(struct out *q); void h(void) { f(0); }" ==
   some ["slice.type"]
 -- An unused declaration reaching one is the link check's (`CLinkCheck.enumOK`), not the unit's.
-#guard ids? "enum __attribute__((packed)) e { A }; struct in { enum e k; }; struct out { struct in *p; }; void f(struct out *q);" == some []
-#guard ids? "enum __attribute__((packed)) e { A }; struct in { enum e k; }; struct out { struct in *p; }; struct out *g; void f(struct out *q);" ==
+#guard ids23? "enum e : bool { A }; struct in { enum e k; }; struct out { struct in *p; }; void f(struct out *q);" == some []
+#guard ids23? "enum e : bool { A }; struct in { enum e k; }; struct out { struct in *p; }; struct out *g; void f(struct out *q);" ==
   some ["slice.type"]
 -- A volatile member, even if never stored to.
 #guard ids? "struct s { volatile int v; int x; } g = { 1, 2 };" == some ["slice.type"]
 
 -- a member of a multi-byte enumerated type is in (docs/design/ENUMS.md
 -- E3-i: `Slice.memberEnumOk`), loaded, stored and initialised; a
--- one-byte (`packed`) one, an enumerated bit-field and an enumerated
--- parameter of a member's function type stay out
+-- `bool`-backed one, an enumerated bit-field and an enumerated
+-- parameter of a member's function type stay out; a one-byte (`packed`)
+-- one is in since E5a
 #guard ids? "enum e { A, B }; struct s { enum e k; int x; } g;" == some []
 #guard ids? "enum e { A, B }; struct s { enum e k; int x; }; int f(void) { struct s v = { B, 1 }; v.k = A; return v.k + v.x; }" ==
   some []
-#guard ids? "enum __attribute__((packed)) e { A }; struct s { enum e k; int x; } g;" == some ["slice.type", "slice.type"]
+#guard ids? "enum __attribute__((packed)) e { A }; struct s { enum e k; int x; } g;" == some []
+#guard ids23? "enum e : bool { A }; struct s { enum e k; int x; } g;" == some ["slice.type", "slice.type"]
 #guard ids? "enum e { A, B }; struct s { enum e k : 3; int x; } g;" == some ["slice.type", "slice.type"]
 #guard ids? "enum e { A }; struct s { void (*f)(enum e); int x; } g;" == some ["slice.type", "slice.type"]
 -- a union of an enumerated member and an `unsigned` of its size covers
@@ -415,13 +430,13 @@ def enumMemComp (sz : Nat) : Array Composite :=
 entry rather than its absence (`comp_member_align_enum`'s empty table):
 a present but incomplete entry (`complete := false`) is refused; a
 two-byte one (a packed enumeration with an enumerator of 256, compatible
-with `unsigned short` in GCC's layout) is in, a one-byte one not; and
+with `unsigned short` in GCC's layout) is in, and since E5a a one-byte one too; and
 entries of a bit-precise or 128-bit kind stay out (`intKindOk`). -/
 theorem comp_member_enum_entries :
     Slice.compOk (enumMemComp 4) (esEK .uint false) 0 = false ∧
       Slice.compOk (enumMemComp 4) (esEK .uint) 0 = true ∧
       Slice.compOk (enumMemComp 2) (esEK .ushort) 0 = true ∧
-      Slice.compOk (enumMemComp 1) (esEK .uchar) 0 = false ∧
+      Slice.compOk (enumMemComp 1) (esEK .uchar) 0 = true ∧
       Slice.compOk (enumMemComp 8) (esEK (.bits false 64)) 0 = false ∧
       Slice.compOk (enumMemComp 16) (esEK .int128) 0 = false ∧
       Slice.compOk (enumMemComp 16) (esEK .uint128) 0 = false := by
@@ -2291,18 +2306,20 @@ def enumsE4 : Array EnumInfo :=
 /-- **Copies of structures with enumerated members** (docs/design/ENUMS.md,
 E4): `Slice.copyTyOk`'s `.enum` arm admits an enumerated type with a
 kind of the slice (`enumSliceKind?`: `enum U`, alone, in an array, in a
-nested structure) and refuses the others (one byte, `_Bool`, incomplete,
-`__int128`), and a volatile or atomic enumerated member; from source, a
+nested structure, and since E5a the one-byte `enum P`) and refuses the
+others (`_Bool`, incomplete, `__int128`), and a volatile or atomic
+enumerated member; from source, a
 Quake-shaped `trace_t` (four `qboolean` members, with a 20-byte plane
 that leaves a gap before `ent`) is assigned, 64 bytes aligned to 8, its
 padding only the four bytes before `ent` (`Compile.aggPad`, none in a
-`qboolean`), and a structure with a one-byte packed enumerated member is
-not. The kinds admitted are two, four and eight bytes wide (`enum H`,
+`qboolean`), and since E5a a structure with a one-byte packed enumerated
+member too, but not one with a `bool`-backed one. The kinds admitted are one, two, four and eight bytes wide (`enum H`,
 `enum U`, `enum L`), and since E3b a GNU enumeration with a constant
-outside `int` (`enum G`) too; a bit-precise one is refused at the leaf. -/
+outside `int` (`enum G`) too, and since E5a one-byte ones (`enum P`); a
+bit-precise one is refused at the leaf. -/
 theorem agg_copy_enum : True := by
   run_tac expectEq (Slice.copyTyOk #[] enumsE4 1 (.enum 0)) true
-  run_tac expectEq (Slice.copyTyOk #[] enumsE4 1 (.enum 1)) false
+  run_tac expectEq (Slice.copyTyOk #[] enumsE4 1 (.enum 1)) true
   run_tac expectEq (Slice.copyTyOk #[] enumsE4 1 (.enum 2)) false
   run_tac expectEq (Slice.copyTyOk #[] enumsE4 1 (.enum 3)) false
   run_tac expectEq (Slice.copyTyOk #[] enumsE4 1 (.enum 4)) false
@@ -2314,7 +2331,8 @@ theorem agg_copy_enum : True := by
   run_tac expectEq (Slice.copyTyOk #[sOf (.mk (.enum 0) {} none) 4] enumsE4 2 (.composite 0)) true
   run_tac expectEq (Slice.copyTyOk #[sOf (.mk (.array (.mk (.enum 0) {} none) (.fixed 3)) {} none) 12] enumsE4 2 (.composite 0)) true
   run_tac expectEq (Slice.copyTyOk #[sOf (.mk (.enum 0) {} none) 4, sOf (compTy 0) 4] enumsE4 3 (.composite 1)) true
-  run_tac expectEq (Slice.copyTyOk #[sOf (.mk (.enum 1) {} none) 4] enumsE4 2 (.composite 0)) false
+  run_tac expectEq (Slice.copyTyOk #[sOf (.mk (.enum 1) {} none) 4] enumsE4 2 (.composite 0)) true
+  run_tac expectEq (Slice.copyTyOk #[sOf (.mk (.enum 2) {} none) 4] enumsE4 2 (.composite 0)) false
   run_tac expectEq (Slice.copyTyOk #[sOf (.mk (.enum 0) { volatile := true } none) 4] enumsE4 2 (.composite 0)) false
   run_tac expectEq (Slice.copyTyOk #[sOf (.mk (.atomic (.enum 0) 4 4) {} none) 4] enumsE4 2 (.composite 0)) false
   run_tac expectEq (Compile.aggPad Target.x86_64_linux #[sOf (.mk (.enum 0) {} none) 8] enumsE4 0 8) [4, 5, 6, 7]
@@ -2330,7 +2348,8 @@ theorem agg_copy_enum : True := by
       | none => (false, 0, 0, [], [])
     | _ => (false, 0, 0, [], []))) (some (true, 64, 8, [(.enum 0, 0), (.enum 0, 4), (.enum 0, 8), (.enum 0, 12)], [52, 53, 54, 55]))
   run_tac expectEq (accepted "enum U { A, B }; struct i { enum U e[3]; }; struct o { struct i in; int k; } x, y; void f(void) { x = y; }") true
-  run_tac expectEq ((ids? "enum __attribute__((packed)) P { PA }; struct s { enum P p; int a; } x, y; void f(void) { x = y; }").map (·.contains "slice.type")) (some true)
+  run_tac expectEq (accepted "enum __attribute__((packed)) P { PA }; struct s { enum P p; int a; } x, y; void f(void) { x = y; }") true
+  run_tac expectEq ((ids23? "enum B : bool { BF }; struct s { enum B b; int a; } x, y; void f(void) { x = y; }").map (·.contains "slice.type")) (some true)
   trivial
 
 /-- `Slice.copyOk` and `Slice.checkAggAssign`: a structure of the slice
@@ -2448,6 +2467,44 @@ lists completions of other units is refused, every entry of the table
 whether or not the unit uses it, as no single translation unit has one. -/
 theorem linked_forward_refused : True := by
   run_tac expectEq (incompleteProg.map fun p => (Slice.check (withLinked p)).toList.map rejOf) (some [("slice.type", "the structure or union table has an entry 's' that a link made compatible with completions of its tag in other units (linkedForward), which no translation unit has", none)])
+  trivial
+
+/-- Two units linked by the frontend (`Link.link`), each defining a
+structure whose member points to an array, of unknown length in one and of
+length 4 in the other: compatible definitions (C17 6.2.7p1, 6.7.6.2p6)
+though not the same type, which linking keeps as two entries, each listing
+the other (`Composite.linkedCompatible`, lean-c-frontend#619). `tag` is
+the structure's tag, `"S"`, or the empty string for untagged structures. -/
+def linkedPair (tag : String) : Option Ast.Program := do
+  let a ← elab? s!"struct {tag} \{ int (*p)[]; } x; int main(void) \{ return 0; }"
+  let b ← elab? s!"struct {tag} \{ int (*p)[4]; } y;"
+  (Link.link #[a, b]).toOption
+
+/-- `linkedPair` with typedefs only, so that no object or function of
+either unit uses the entries. -/
+def linkedTypedefs (tag : String) : Option Ast.Program := do
+  let a ← elab? s!"typedef struct {tag} \{ int (*p)[]; } T; int main(void) \{ return 0; }"
+  let b ← elab? s!"typedef struct {tag} \{ int (*p)[4]; } U;"
+  (Link.link #[a, b]).toOption
+
+/-- The table's `linkedCompatible` lists, and the rejections of `Slice.check`. -/
+def compatOf (p : Ast.Program) : Array (Array Nat) × List (String × String × Option SrcPos) :=
+  (p.composites.map (·.linkedCompatible), (Slice.check p).toList.map rejOf)
+
+/-- **No linked compatible entry** (`Slice.checkIncomplete`): an entry that
+lists compatible definitions of other units is refused, every entry of
+the table whether or not the unit uses it, as no single translation unit
+has one; tagged or not. With the lists cleared, the same table is
+admitted, so the refusal is theirs. -/
+theorem linked_compatible_refused : True := by
+  run_tac expectEq ((linkedPair "S").map compatOf) (some (#[#[], #[2], #[1]], [("slice.type", "the structure or union table has an entry 'S' that lists other entries as compatible definitions of other units (linkedCompatible), which only a link of several translation units sets", none)]))
+  run_tac expectEq ((linkedPair "").map compatOf) (some (#[#[], #[2], #[1]], [("slice.type", "the structure or union table has an entry that lists other entries as compatible definitions of other units (linkedCompatible), which only a link of several translation units sets", none)]))
+  run_tac expectEq ((linkedPair "S").map fun p => (Slice.check { p with composites := p.composites.map fun d => { d with linkedCompatible := #[] } }).toList.map rejOf) (some [])
+  run_tac expectEq ((linkedPair "").map fun p => (Slice.check { p with composites := p.composites.map fun d => { d with linkedCompatible := #[] } }).toList.map rejOf) (some [])
+  -- Through the frozen intake too: DriverTests `linked_compatible_frozen`.
+  -- Entries no object or function uses: typedefs only.
+  run_tac expectEq ((linkedTypedefs "S").map compatOf) (some (#[#[], #[2], #[1]], [("slice.type", "the structure or union table has an entry 'S' that lists other entries as compatible definitions of other units (linkedCompatible), which only a link of several translation units sets", none)]))
+  run_tac expectEq ((linkedTypedefs "").map compatOf) (some (#[#[], #[2], #[1]], [("slice.type", "the structure or union table has an entry that lists other entries as compatible definitions of other units (linkedCompatible), which only a link of several translation units sets", none)]))
   trivial
 
 theorem incomplete_with_members : True := by

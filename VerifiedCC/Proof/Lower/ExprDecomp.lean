@@ -59,8 +59,8 @@ inductive OwnAt : Bool → C.RExpr → Nat → List St → Option AExpr → Nat 
       OwnAt fl (.val v fp) n [.instr (.set (⟨x⟩ : Temp t) e)] (some ⟨t, .temp ⟨x⟩⟩) n'
   | load {fl e ty k n a n₁ t al cf fe rp} : MLAt X G ρ m fl k n [] a n₁ → styOf? X.P.enums X.T ty.ty fl = some t →
       C.alignOf X.T X.P.enums e.ty.ty = some al → e.ty.quals.volatile = false →
-      (convKind X e = .entry → ∃ s, a = .slot s) →
-      OwnAt fl (.op (.conv .lvalue e cf fe rp) ty [k]) n [.instr (.load (⟨n₁⟩ : Temp t) a al (convKind X e))] (some ⟨t, .temp ⟨n₁⟩⟩) (n₁ + 1)
+      (convKind X e cf = .entry → ∃ s, a = .slot s) →
+      OwnAt fl (.op (.conv .lvalue e cf fe rp) ty [k]) n [.instr (.load (⟨n₁⟩ : Temp t) a al (convKind X e cf))] (some ⟨t, .temp ⟨n₁⟩⟩) (n₁ + 1)
   | ptrToInt {fl e ty k n p n₁ w s cf fe rp} : MRAt X G ρ m fl k n [] (some ⟨.ptr, p⟩) n₁ → styOf? X.P.enums X.T ty.ty fl = some (.int w s) →
       OwnAt fl (.op (.conv .pointerToInt e cf fe rp) ty [k]) n [.instr (.ptrToInt (⟨n₁⟩ : Temp (.int w s)) p)]
         (some ⟨.int w s, .temp ⟨n₁⟩⟩) (n₁ + 1)
@@ -424,10 +424,10 @@ variable {lo : Nat}
 
 theorem dec_load {cf fe : Bool} {rp} {e ty k n cl p n₁ t al} (hl : MLAt X G ρ m fl k n cl p n₁) (hs : styOf? X.P.enums X.T ty.ty fl = some t)
     (hal : C.alignOf X.T X.P.enums e.ty.ty = some al) (hv : e.ty.quals.volatile = false)
-    (hen : convKind X e = .entry → ∃ s, p = .slot s)
+    (hen : convKind X e cf = .entry → ∃ s, p = .slot s)
     (d : cl ≠ [] → GR L a k → TRAt Y fl vo k → DecompAt L a X G Y ρ m fl vo k n cl (MLPAt X G fl n p n₁))
     (hg : GR L a (.op (.conv .lvalue e cf fe rp) ty [k])) (ht : TRAt Y fl vo (.op (.conv .lvalue e cf fe rp) ty [k])) :
-    DecompAt L a X G Y ρ m fl vo (.op (.conv .lvalue e cf fe rp) ty [k]) n (cl ++ [.instr (.load (⟨n₁⟩ : Temp t) p al (convKind X e))])
+    DecompAt L a X G Y ρ m fl vo (.op (.conv .lvalue e cf fe rp) ty [k]) n (cl ++ [.instr (.load (⟨n₁⟩ : Temp t) p al (convKind X e cf))])
       (MRPAt X G fl n (some ⟨t, .temp ⟨n₁⟩⟩) (n₁ + 1)) :=
   dec_one (isCtx_one _ _) (Nat.le_refl _) (fun h => d h (gr_kid hg (by simp)) (tr_kid ht (by simp)))
     (fun _ _ _ _ h _ => MRAt.load h hs hal hv hen) (fun h0 => by subst h0; exact DecompAt.own (.load hl hs hal hv hen) hg ht)
@@ -570,7 +570,7 @@ theorem dec_vaStart {nm : String} {fe : Bool} {e ty k n c p n₁} (h : MRAt X G 
       (MRPAt X G fl n none n₁) :=
   dec_oneR d (fun _ _ _ _ h => .vaStart h) (fun h0 => by subst h0; exact .va (.start h)) hg ht
 
-theorem dec_vaArg {e ty k n c p n₁ t} (hs : styOf? X.P.enums X.T ty.ty fl = some t) (hok : vaArgTyOk ty.ty = true)
+theorem dec_vaArg {e ty k n c p n₁ t} (hs : styOf? X.P.enums X.T ty.ty fl = some t) (hok : vaArgTyOk (C.vaTy X.P.enums ty.ty) = true)
     (h : MRAt X G ρ m fl k n c (some ⟨.ptr, p⟩) n₁)
     (d : DRAt L a X G Y ρ m fl vo k n c (some ⟨.ptr, p⟩) n₁)
     (hg : GR L a (.op (.vaArg e) ty [k])) (ht : TRAt Y fl vo (.op (.vaArg e) ty [k])) :
