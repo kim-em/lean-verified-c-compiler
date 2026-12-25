@@ -361,17 +361,26 @@ def bfloadOnly : Cfg.Func := fn1 [.op (.bfload (w := .b32) (s := true) ⟨1⟩ (
 def bfstoreOnly : Cfg.Func := fn1 [.op (.bfstore (.slot 0) (.const (s := true) (w := .b32) 1) bfU3 4 false)] ret7
 def bfinitOnly : Cfg.Func := fn1 [.op (.bfstore (.slot 0) (.const (s := true) (w := .b32) 1) bfU3 4 true)] ret7
 
-/-- A zero width, and a 64-bit field from bit 4 (9 bytes): outside the guard. -/
+/-- A zero width, and a 64-bit field from bit 4 (9 bytes): outside the
+guard; and a 64-bit field from bit 0, its 8 bytes the guard's bound. -/
 def bfZero : LeanCFrontend.Ast.BitFieldLayout := ⟨0, 4, 4, 0, false⟩
 def bfNine : LeanCFrontend.Ast.BitFieldLayout := ⟨0, 8, 4, 64, false⟩
+def bfEight : LeanCFrontend.Ast.BitFieldLayout := ⟨0, 8, 0, 64, false⟩
 
-def bfZeroOnly : Cfg.Func := fn1 [.op (.bfload (w := .b32) (s := true) ⟨1⟩ (.slot 0) bfZero 4)] ret7
-def bfNineOnly : Cfg.Func := fn1 [.op (.bfstore (.slot 0) (.const (s := true) (w := .b32) 1) bfNine 9 false)] ret7
+/-- The load, store and initialisation of `bf`, each alone. -/
+def bfLoadOf (bf : LeanCFrontend.Ast.BitFieldLayout) : Cfg.Func :=
+  fn1 [.op (.bfload (w := .b64) (s := true) ⟨1⟩ (.slot 0) bf 8)] ret7
+def bfStoreOf (bf : LeanCFrontend.Ast.BitFieldLayout) (ini : Bool) : Cfg.Func :=
+  fn1 [.op (.bfstore (.slot 0) (.const (s := true) (w := .b64) 1) bf 8 ini)] ret7
+
+/-- The three forms of `bf` pass the check, or each fails it. -/
+def bfAll (bf : LeanCFrontend.Ast.BitFieldLayout) (b : Bool) : Bool :=
+  [bfLoadOf bf, bfStoreOf bf false, bfStoreOf bf true].all fun f => ShapeExtra.check (unitOf f) == b
 
 theorem bf_accepted :
     ShapeExtra.check (unitOf bfloadOnly) = true ∧ ShapeExtra.check (unitOf bfstoreOnly) = true ∧
-      ShapeExtra.check (unitOf bfinitOnly) = true ∧ ShapeExtra.check (unitOf bfZeroOnly) = false ∧
-      ShapeExtra.check (unitOf bfNineOnly) = false := by decide
+      ShapeExtra.check (unitOf bfinitOnly) = true ∧ bfAll bfEight true = true ∧
+      bfAll bfZero false = true ∧ bfAll bfNine false = true := by decide
 
 theorem bf_static : Bridge.StaticFn bfloadOnly ∧ Bridge.StaticFn bfstoreOnly ∧ Bridge.StaticFn bfinitOnly := by
   refine ⟨?_, ?_, ?_⟩ <;>

@@ -18,12 +18,13 @@ with the registers holding the new temporaries:
   address modulo `2 ^ 64` is its address);
 * `bfExtract_u`, `bfExtract_s`: the three shifts give the field's value
   (`C.bfValue`), zero- or sign-extended to 64 bits;
-* `bfMergeWord`: clearing the field's bits and adding the value's low
+* `bfStore_bytes`: clearing the field's bits and adding the value's low
   `width` bits at the field's position gives the flat store's bytes
   (`C.bfMerge`), modulo `2 ^ (8 * n)`;
-* `bfScatter_run`: the bytes stored one at a time are the flat store of
-  them, after every read;
-* `bfload_flat`, `bfstore_flat`, and `selInstr_flat`, which every
+* `bfScatter_run`: the bytes stored one at a time, from the merged word
+  in a register, are the flat store of them;
+* `bfload_flat`, `bfstore_flat` (which runs every read before the first
+  write), and `selInstr_flat`, which every
   straight-line instruction's code meets.
 
 Owner: lane D.
