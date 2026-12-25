@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.IR.Expr.Flat
 import VerifiedCC.IR.VaEntry
+import VerifiedCCSpec.C.BitField
 import VerifiedCC.Bridge.Layout
 import VerifiedCC.Bridge.FlatMem
 import VerifiedCCSpec.Sem.Behaviour
@@ -706,6 +707,23 @@ def FAct.instr (FL : FlatLayout) (a : FAct) (R W : Nat → Bool) (m : FMem) : In
         let m' ← storeBytes R W m dv.toNat bs
         pure (a.temps, m')
       else none
+  /- Bit-fields PR BF-1: a bit-field's access reads the bytes that hold
+  its bits (`C.bfCoverOff`, `C.bfCoverLen`), from the structure's
+  address; a load takes the field's value from them (`C.bfValue`), in
+  its temporary's width, and a store writes them back with the field's
+  bits replaced (`C.bfMerge`, of the value at the temporary's
+  signedness), the other bits as they were. An initialisation behaves as
+  a store, as `init` does. -/
+  | @Instr.bfload w _ x p bf _ => do
+      let addr ← a.eval FL p
+      let bs ← loadBytes R m (addr.toNat + C.bfCoverOff bf) (C.bfCoverLen bf)
+      pure (a.temps.set x (show BitVec w.n from BitVec.ofInt w.n (C.bfValue bf bs)), m)
+  | @Instr.bfstore _ s p v bf _ _ => do
+      let addr ← a.eval FL p
+      let y ← a.eval FL v
+      let bs ← loadBytes R m (addr.toNat + C.bfCoverOff bf) (C.bfCoverLen bf)
+      let m' ← storeBytes R W m (addr.toNat + C.bfCoverOff bf) (C.bfMerge bf bs (ival s y))
+      pure (a.temps, m')
 
 /-- One volatile access (`Cfg.isVol`), with reserved bytes `R` and bytes
 `W` a store may not write: its event, the new temporaries and memory, or

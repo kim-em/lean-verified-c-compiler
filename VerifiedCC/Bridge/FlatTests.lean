@@ -23,6 +23,9 @@ the compiler's IRs are outside the mutation scope, covered by the proofs
   return (`flt_param_roundtrip`), and through an outbound call with mixed
   INTEGER and SSE arguments and an SSE result (`flt_ext_call_roundtrip`),
   which resumes the caller with its own frame (`flt_ext_call_resume`);
+* a bit-field store writes the stored value modulo the field's width at
+  the field's bits, a load reads them back as the field's type, signed
+  or not (`bf_flat_store_load`, bit-fields PR BF-1);
 * integer operators keep the C semantics' undefined cases
   (`feval_add_overflow`, `feval_div_zero`, `feval_shift_wide`) and its
   defined results (`feval_unsigned_wrap`, `feval_conv_sign`);
@@ -668,6 +671,30 @@ theorem farith_nan_first :
     (gAct.instr FL1 (fun _ => true) (fun _ => true) m1
       (.farith (⟨0⟩ : Temp (.flt .f64)) .add (.fconst 0x7FF8000000000001) (.fconst 0x7FF8000000000002))).map
       (fun p => p.1.get (⟨0⟩ : Temp (.flt .f64))) = some 0x7FF8000000000001 := by decide +kernel
+
+/-- `unsigned f : 3` (`bfU3`) and `signed f : 3` (`bfS3`) at bits 4 to 6
+of the first byte of `g`'s slot; `bfAfterStore i`: `i` after the store
+of 13 to `bfU3`. -/
+def bfU3 : LeanCFrontend.Ast.BitFieldLayout := ⟨0, 4, 4, 3, false⟩
+def bfS3 : LeanCFrontend.Ast.BitFieldLayout := ⟨0, 4, 4, 3, true⟩
+
+/-- The flat bit-field accesses (bit-fields PR BF-1, `FAct.instr`): storing
+13 into `bfU3` writes 13 modulo 8 at bits 4 to 6 of the zero byte, which
+becomes `0x50` (a byte load reads it); `bfU3` reads 5 back, and `bfS3`,
+the same bits as a signed field, `-3`. -/
+def bfAfterStore (i : Instr) : Option (FTemps × FMem) :=
+  (gAct.instr FL1 (fun _ => false) (fun _ => false) m1
+    (.bfstore (.slot 0) (.const (s := true) (w := .b32) 13) bfU3 4 false)).bind fun p =>
+      gAct.instr FL1 (fun _ => false) (fun _ => false) p.2 i
+
+theorem bf_flat_store_load :
+    (bfAfterStore (.load (t := .int .b8 false) ⟨1⟩ (.slot 0) 1 .plain)).map
+        (fun p => (p.1.get (⟨1⟩ : Temp (.int .b8 false)) : BitVec 8)) = some 0x50 ∧
+      (bfAfterStore (.bfload (w := .b32) (s := true) ⟨0⟩ (.slot 0) bfU3 4)).map
+        (fun p => (p.1.get (⟨0⟩ : Temp .cint) : BitVec 32)) = some 5 ∧
+      (bfAfterStore (.bfload (w := .b32) (s := true) ⟨0⟩ (.slot 0) bfS3 4)).map
+        (fun p => (p.1.get (⟨0⟩ : Temp .cint) : BitVec 32)) = some (BitVec.ofInt 32 (-3)) := by
+  decide +kernel
 
 /-- The byte after `g`'s slot is its return address: storing to it is
 undefined. -/

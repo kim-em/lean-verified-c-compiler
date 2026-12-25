@@ -306,6 +306,11 @@ theorem StackMapped.instr {FL : FlatLayout} {a : FAct} {R W : Nat → Bool} {f f
       Option.some.injEq, Prod.mk.injEq] at h
     obtain ⟨_, -, _, -, f₁, hc, f₂, hz, -, rfl⟩ := h
     exact zeroBytes_isSome hz (copyBytes_isSome hc hx)
+  case bfstore =>
+    simp only [FAct.instr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+      Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨_, -, _, -, _, -, f₁, hst, -, rfl⟩ := h
+    exact storeBytes_isSome hst hx
   all_goals
     simp only [FAct.instr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
       Option.some.injEq, Prod.mk.injEq] at h

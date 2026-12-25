@@ -185,6 +185,9 @@ theorem instr_dom {FL : FlatLayout} {fa : Cfg.FAct} {R W : Nat → Bool} {m m' :
     exact storeBytes_dom hm
   case afence =>
     obtain ⟨-, rfl⟩ := h; exact .refl _
+  case bfstore =>
+    obtain ⟨_, _, _, _, _, _, m₁, hm, -, rfl⟩ := h
+    exact storeBytes_dom hm
   case vaCopy =>
     obtain ⟨_, _, _, _, h⟩ := h
     split at h

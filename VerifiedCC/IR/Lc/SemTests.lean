@@ -76,6 +76,14 @@ proofs against the C semantics (docs/design/MUTATIONS.md). They test:
   `lc_armw_xchg_fnPtr` (`LoadKind.fnPtr`: C's chunk of a pointer to a
   function), `lc_afence` (`InstrStep.afence`),
   `lc_atomic_isAtomic` (`Instr.isAtomic`);
+* bit-fields (bit-fields PR BF-1): `lc_bf_value_merge` (`C.bfValue`,
+  `C.bfMerge`: the field's bits, signed or not, the others kept),
+  `lc_bf_storeVal` (`BFStoreVal`: an integer as it is, an indeterminate
+  value as any value of the field's width), `lc_bfstore_bfload`
+  (`InstrStep.bfstore` merges the field into its byte, `InstrStep.bfload`
+  reads it back), `lc_bfinit_const` (`InstrStep.bfinit` writes a `const`
+  object's field, `InstrStep.bfstore` has no step), `lc_bf_isBf`
+  (`Instr.isBf`);
 * the varargs builtins (varargs-defs PR 1b-i): `lc_vaStart_vaEnd`
   (`InstrStep.vaStart` sets the structure from the frame, `InstrStep.vaEnd`
   steps by the mark), `lc_vaStart_needs_frame`, `lc_vaEnd_unstarted` (no
@@ -3083,5 +3091,98 @@ theorem lc_callMem_undeclared_ub (E : EnvSpec) :
     | external hv => cases hv
     | placeRefused hv => cases hv
     | placeMemRefused hv => cases hv
+
+/-! ### Bit-fields (bit-fields PR BF-1) -/
+
+/-- `unsigned f : 3` at bits 4 to 6 of the first byte of a 4-byte
+structure. -/
+def bfU : LeanCFrontend.Ast.BitFieldLayout := ⟨0, 4, 4, 3, false⟩
+/-- The same field, signed. -/
+def bfS : LeanCFrontend.Ast.BitFieldLayout := ⟨0, 4, 4, 3, true⟩
+
+/-- A field's value and a store's merge (`C.bfValue`, `C.bfMerge`, which
+`InstrStep.bfload` and `bfstore` read and write through `Mem.BFRead` and
+`Mem.BFWrite`): the byte `0x57` holds 5 at bits 4 to 6, which the signed
+field reads as `-3`; storing 13 into the byte `0x07` keeps its other bits
+and writes 13 modulo 8, which is 5; storing 0 into `0xff` clears the
+field's bits only. -/
+theorem lc_bf_value_merge :
+    bfValue bfU [0x57] = 5 ∧ bfValue bfS [0x57] = -3 ∧ bfMerge bfU [0x07] 13 = [0x57] ∧
+      bfMerge bfU [0xff] 0 = [0x8f] := by decide
+
+/-- The value a bit-field store writes (`BFStoreVal`): an integer is
+written as it is (`Mem.BFWrite` reduces it to the field's width); an
+indeterminate value lets the store write any value of the field's
+width, and no other. -/
+theorem lc_bf_storeVal :
+    BFStoreVal bfU (.int 13) 13 ∧ ¬ BFStoreVal bfU (.int 13) 5 ∧ BFStoreVal bfU .undef 5 ∧
+      ¬ BFStoreVal bfU .undef 13 := by
+  unfold BFStoreVal; decide
+
+/-- Every value of `bfU` fits an `int` temporary (`InstrStep.bfload`'s
+premise). -/
+theorem bfU_fits (ints : List (BitVec 8)) : Sty.IntFits .b32 true (bfValue bfU ints) := by
+  have h : natOfBytes ints / 2 ^ 4 % 2 ^ 3 < 2 ^ 3 := Nat.mod_lt _ (by decide)
+  show FitsSigned 32 ((natOfBytes ints / 2 ^ 4 % 2 ^ 3 : Nat) : Int)
+  unfold FitsSigned; omega
+
+/-- `p->f := 5`, then `x := p->f`, with `p = &a[1]`, whose first byte
+is 7 (`memArr'`): the store merges 5 into bits 4 to 6 of the byte
+(`InstrStep.bfstore`, `Mem.BFWrite`), which becomes `0x57`, the bits
+outside the field kept and the next byte untouched; the load reads 5
+back (`InstrStep.bfload`, `Mem.BFRead`). -/
+theorem lc_bfstore_bfload :
+    ∃ m', InstrStep ctxArr ρ₁ (.bfstore (.temp (t := .ptr) ⟨1⟩) (ci 5) bfU 4 false) memArr' ρ₁ m' ∧
+      (∃ blk, m'.blocks 0 = some blk ∧ blk.contents 4 = .int 0x57 ∧ blk.contents 5 = .int 0) ∧
+      ∃ v m'', InstrStep ctxArr ρ₁ (.bfload (w := .b32) (s := true) ⟨2⟩ (.temp ⟨1⟩) bfU 4) m'
+        (ρ₁.set ⟨.cint, ⟨2⟩⟩ v) m'' ∧ v = .int 5 := by
+  have hb : memArr'.blocks 0 = some (Mem.setBytes arr 4 ((bytesOfInt 4 7).map .int)) := by
+    simp [memArr', Mem.update]
+  have hal : ∀ (m : Mem) p, Mem.Aligned m p 1 := fun _ _ _ _ => Nat.mod_one _
+  refine ⟨_, .bfstore (q := .blk 0 4 .whole) (v := .int 5) (x := 5) ⟨by decide, by decide⟩ (by decide) (by decide) (.inl rfl)
+    (.blk hb rfl rfl (by decide) (hal _ _)) hb (by bf_writable)
+    (.of_none fun blk h => by rw [hb] at h; cases h; exact fun j k => declTy_noVol rfl j k)
+    (.mk (fill := [0]) hb (.other (fun _ _ h => by cases h) .nil) hb rfl), ⟨_, rfl, ?_, ?_⟩, ?_⟩
+  · decide
+  · decide
+  · refine ⟨_, _, .bfload (q := .blk 0 4 .whole) (b := 0) (o := 4) ⟨by decide, by decide⟩ bfU_fits (by decide)
+      (.blk rfl rfl rfl (by decide) (hal _ _))
+      (.of_none fun blk h => by cases h; exact fun j k => declTy_noVol rfl j k)
+      (.mk rfl (.other (fun _ _ h => by cases h) .nil)), ?_⟩
+    decide
+
+/-- **The initialisation of a `const` object's bit-field writes it**
+(`InstrStep.bfinit`, as `Step.initBFV`), **but a store to it has no
+step** (`InstrStep.bfstore`: `Block.BFWritable`, C17 6.7.3p6): the
+storage is writable (`object true`), so the store is refused for the
+`const` bits of the field alone. -/
+theorem lc_bfinit_const :
+    (∃ m', InstrStep ctxArr ρ₁ (.bfstore (.temp (t := .ptr) ⟨1⟩) (ci 5) bfU 4 true) memC ρ₁ m') ∧
+    ¬ ∃ ρ' m', InstrStep ctxArr ρ₁ (.bfstore (.temp (t := .ptr) ⟨1⟩) (ci 5) bfU 4 false) memC ρ' m' := by
+  have hb : memC.blocks 0 = some arrC := by simp [memC]
+  refine ⟨⟨_, .bfinit (q := .blk 0 4 .whole) (v := .int 5) (x := 5) (sl := 0) ⟨by decide, by decide⟩ (by decide) (by decide)
+    (.inl rfl) (.blk hb rfl rfl (by decide) fun _ _ => Nat.mod_one _) rfl
+    (.of_none fun blk h => by rw [hb] at h; cases h; exact fun j k => declTy_noVol rfl j k)
+    (.mk (fill := [0]) hb (.other (fun _ _ h => by cases h) .nil) hb rfl)⟩, ?_⟩
+  rintro ⟨ρ', m', h⟩
+  cases h with
+  | bfstore _ hp _ _ hr hb' hw =>
+    simp only [Expr.eval, ρ₁, Cfg.Temps.set] at hp
+    cases hp
+    have : memC.norm (.blk 0 4 .whole) = .blk 0 4 .whole := rfl
+    rw [this] at hr
+    cases hr with
+    | blk hb'' =>
+      rw [hb] at hb'; cases hb'
+      exact hw.2 4 4 (Nat.le_refl _) (by decide) (by decide)
+        ⟨by decide, C.constAt_array1 (m := 4) (e := cintQ) (qa := {}) (w := none) rfl
+          (by intro c h; cases h) (by intro e l h; cases h) (sz := 4) (by decide +kernel) rfl (by decide) (by decide)⟩
+
+/-- `Instr.isBf`: the bit-field accesses, which selection refuses until
+bit-fields PR BF-2. -/
+theorem lc_bf_isBf :
+    (Instr.bfload (w := .b32) (s := true) ⟨2⟩ (.temp ⟨1⟩) bfU 4).isBf = true ∧
+      (Instr.bfstore (.temp (t := .ptr) ⟨1⟩) (ci 5) bfU 4 false).isBf = true ∧
+      (Instr.store (.temp (t := .ptr) ⟨1⟩) (ci 7) 4).isBf = false := ⟨rfl, rfl, rfl⟩
 
 end VerifiedCC.IR.Lc.SemTests
