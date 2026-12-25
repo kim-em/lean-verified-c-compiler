@@ -481,7 +481,7 @@ def addrFoldOut : Cfg.Unit × List (String × Nat × Nat × Nat) :=
   Opt.runPasses Opt.schedule (ssa (prune (unitOf [addrFold])))
 
 #guard (prune (unitOf [addrFold])).imports == [(side, .addr)] && addrFoldOut.1.imports == [(side, .addr)] &&
-  addrFoldOut.2 == [("fold", 1, 0, 0), ("cmpbr", 0, 1, 0)] && decide (VerifiedCC.Proof.Opt.Foreign addrFoldOut.1 (side, .addr))
+  addrFoldOut.2 == [("promote", 0, 1, 0), ("fold", 1, 0, 0), ("cmpbr", 0, 1, 0)] && decide (VerifiedCC.Proof.Opt.Foreign addrFoldOut.1 (side, .addr))
 -- The first prune, from a hand-built `Lc` function through `middle`
 -- (the fixtures above start after linearisation): `alloca` then `return`,
 -- and a labelled call of the declared external `side` after it

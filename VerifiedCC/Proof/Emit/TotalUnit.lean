@@ -9,7 +9,8 @@ import VerifiedCCSpec.Frontend.Names
 import VerifiedCC.Proof.Lower.SliceRefs
 import VerifiedCC.Proof.Lower.Pre
 import VerifiedCC.Proof.Opt.Middle
-import VerifiedCC.Proof.Opt.X64
+import VerifiedCC.Proof.Opt.X64Schedule
+import VerifiedCC.Proof.Opt.Schedule
 
 /-!
 # Emission's premises, of the selected unit

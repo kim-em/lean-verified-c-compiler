@@ -10,8 +10,9 @@ import VerifiedCC.IR.Lc.LowerTests
 # Tests of the pass framework
 
 docs/design/OPT.md, section 2.3, *Reporting*, and F6. Test passes, none
-of them in the schedule (`Opt.schedule`: constant folding, then
-compare-and-branch; their own tests are `Proof/Opt/FoldTests.lean` and
+of them in the schedule (`Opt.schedule`: slot promotion, constant
+folding, then compare-and-branch; their own tests are
+`Compile/Opt/PromoteRwTests.lean`, `Proof/Opt/FoldTests.lean` and
 `Proof/Opt/CmpBranchTests.lean`).
 
 * `refusing` refuses its candidate on every function (a fallback) and
@@ -29,12 +30,16 @@ compare-and-branch; their own tests are `Proof/Opt/FoldTests.lean` and
   without it; `Some.apply` takes the premise of its input unit, which
   `seesSsa` (an identity pass) is given.
 * At `O0` the middle end is `middle`, and a unit carries no counts; at
-  every other level it carries two rows, constant folding's then
-  compare-and-branch's, each counting each function once.
+  every other level it carries three rows, slot promotion's, constant
+  folding's and compare-and-branch's, each counting each function once.
 * The schedule reaches a fixpoint in one run: on its own output, at
-  every level, no pass changes anything (folding creates no
-  compare-and-branch candidate, and compare-and-branch leaves nothing to
-  fold), on lowered C with comparisons, branches and foldable operators.
+  every level, no pass changes anything (promotion leaves no replaceable
+  load, folding creates no promotion or compare-and-branch candidate, and
+  compare-and-branch leaves nothing to promote or fold), on lowered C
+  with locals, comparisons, branches and foldable operators. Folding
+  after promotion folds the conversion promotion adds to a write of a
+  constant (`int x = 7; return x;`: folding alone changes nothing in
+  it, and after promotion it changes the conversion).
 -/
 
 namespace VerifiedCC.Proof.Opt.PassTests
@@ -104,13 +109,15 @@ def mixed : Pass where
 #guard (passesAt [refusing, idle] .O1).map (·.name) == ["refusing"]
 #guard (passesAt [refusing, idle] .O2).map (·.name) == ["refusing", "idle"]
 
--- No counts at `O0`; at every other level, constant folding's row then
--- compare-and-branch's, each counting each of the three functions once.
+-- No counts at `O0`; at every other level, slot promotion's row, then
+-- constant folding's, then compare-and-branch's, each counting each of
+-- the three functions once.
 #guard (Opt.run { debugLines := false, debugPrefixMap := [], unitTag := "u", profile := C.Profile.base, codeModel := .nonPic, optLevel := .O0 } unit3).2.isEmpty
 #guard [OptLevel.O1, .O2, .O3, .Os, .Og].all fun l =>
   match (Opt.run { debugLines := false, debugPrefixMap := [], unitTag := "u", profile := C.Profile.base, codeModel := .nonPic, optLevel := l } unit3).2 with
-  | [("fold", c, n, 0), ("cmpbr", c', n', 0)] => c + n == 3 && c' + n' == 3
+  | [("promote", c₀, n₀, 0), ("fold", c, n, 0), ("cmpbr", c', n', 0)] => c₀ + n₀ == 3 && c + n == 3 && c' + n' == 3
   | _ => false
+
 
 /-- A C source through the lowering and `middle`. -/
 def midOf (src : String) : Cfg.Unit :=
@@ -129,6 +136,8 @@ def stable (l : OptLevel) (g : Cfg.Unit) : Bool :=
   let r₂ := runPasses ps r₁.1
   r₂.2.all (·.2.1 == 0) && reprStr r₂.1.funcs == reprStr r₁.1.funcs
 
+
+
 /-- The blocks of a unit that branch on a comparison. -/
 def cmpBrs (g : Cfg.Unit) : Nat :=
   (g.funcs.flatMap (·.blocks)).countP fun lb => match lb.2.term with
@@ -141,24 +150,32 @@ def fixpoint (l : OptLevel) (g : Cfg.Unit) (want : List (String × Nat × Nat ×
   let r₁ := runPasses (passesAt schedule l) g
   r₁.2 == want && cmpBrs r₁.1 == k && stable l g
 
--- Constant folding then compare-and-branch reach a fixpoint in one run:
--- comparisons branched on, of folded operands too, in conditions and
--- loops, and a comparison that folds to a constant (which folding turns
--- into an assignment of 1, so it is no candidate: one branch on a
--- comparison, the `a < b`); and a unit with nothing to do stays as it is,
--- both passes reporting each of its functions unchanged.
+-- Slot promotion, constant folding and compare-and-branch reach a
+-- fixpoint in one run: comparisons branched on, of folded operands too,
+-- in conditions and loops (the loop's local `s` promoted, its loads
+-- replaced, so the second run's promotion finds none), and a comparison
+-- that folds to a constant (which folding turns into an assignment of 1,
+-- so it is no candidate: one branch on a comparison, the `a < b`); and a
+-- unit with nothing to do stays as it is, every pass reporting each of
+-- its functions unchanged.
 #guard [OptLevel.O1, .O2, .O3, .Os, .Og].all fun l =>
   fixpoint l (midOf "int f(int a, int b) { if (a < b) return 1; return 2; }")
-    [("fold", 0, 1, 0), ("cmpbr", 1, 0, 0)] 1 &&
+    [("promote", 0, 1, 0), ("fold", 0, 1, 0), ("cmpbr", 1, 0, 0)] 1 &&
   fixpoint l (midOf "int f(int a, int b) { if (a + 2 * 3 < b) return 1; return 2; }")
-    [("fold", 1, 0, 0), ("cmpbr", 1, 0, 0)] 1 &&
+    [("promote", 0, 1, 0), ("fold", 1, 0, 0), ("cmpbr", 1, 0, 0)] 1 &&
   fixpoint l (midOf "int f(int a) { int s = 0; while (s < a) s = s + 1 * 2; return s; }")
-    [("fold", 1, 0, 0), ("cmpbr", 1, 0, 0)] 1 &&
+    [("promote", 1, 0, 0), ("fold", 1, 0, 0), ("cmpbr", 1, 0, 0)] 1 &&
   fixpoint l (midOf "int f(int a, int b) { if (a < b && b < 3) return 1; if (2 < 3) return a; return 2; }")
-    [("fold", 1, 0, 0), ("cmpbr", 1, 0, 0)] 1 &&
+    [("promote", 0, 1, 0), ("fold", 1, 0, 0), ("cmpbr", 1, 0, 0)] 1 &&
+  fixpoint l (midOf "int f(void) { int x = 7; return x; }")
+    [("promote", 1, 0, 0), ("fold", 1, 0, 0), ("cmpbr", 0, 1, 0)] 0 &&
+  (fold.apply (midOf "int f(void) { int x = 7; return x; }")).2 == ("fold", 0, 1, 0) &&
+  fixpoint l (midOf "int f(void) { return 7; }")
+    [("promote", 0, 1, 0), ("fold", 0, 1, 0), ("cmpbr", 0, 1, 0)] 0 &&
   stable l unit3 &&
   (let r₁ := runPasses (passesAt schedule l) unit3
-   r₁.2 == [("fold", 0, unit3.funcs.length, 0), ("cmpbr", 0, unit3.funcs.length, 0)] &&
+   r₁.2 == [("promote", 0, unit3.funcs.length, 0), ("fold", 0, unit3.funcs.length, 0),
+     ("cmpbr", 0, unit3.funcs.length, 0)] &&
      reprStr r₁.1.funcs == reprStr unit3.funcs)
 
 /-- Moves every function's entry label to 1: a change wherever it is
