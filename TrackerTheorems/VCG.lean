@@ -8,6 +8,7 @@ import TrackerTheorems.VCG.Examples.Gcd
 import TrackerTheorems.VCG.FirstBit
 import TrackerTheorems.VCG.Examples.Wrap
 import TrackerTheorems.VCG.Examples.NautyBody
+import TrackerTheorems.VCG.Examples.Next
 
 /-!
 # The verification-condition generator
@@ -17,5 +18,6 @@ A symbolic frame of a call (`VCG.Frame`), statement rules over it
 statements with their source positions abstracted (`c_body`, `VCG.Body`)
 and the tactics `c_val`, `c_vcg`, `c_enter` and `c_loop` (`VCG.Tactic`).
 `VCG.Examples.Gcd` proves `gcd`'s specification with them; `VCG.FirstBit`
-is nauty's `FIRSTBITNZ` as one expression rule.
+is nauty's `FIRSTBITNZ` as one expression rule; `VCG.Examples.Next` proves
+nauty's `nextelement` with it.
 -/
