@@ -9,11 +9,12 @@ import VerifiedCC.IR.Lc.LowerTests
 (`Select.selInstr`). So the assembly emitted for a function whose body
 is only signal fences at constant orders is the assembly of the same
 function with an empty body. (A non-constant order is still evaluated:
-only the fence itself emits nothing.) The helper calls `Lower.unit` and
-`selectFor` directly, bypassing the intake (which refuses atomic
-operations until A6) and the backend's readiness check (`scaleOkB`,
-which refuses them until A4), then runs the middle end, `prepare`,
-placement and emission at the default options.
+only the fence itself emits nothing.) A `seq_cst` thread fence, by
+contrast, emits `mfence` (A4's `afenceRule`), so the comparison tells
+the two apart. The helper calls `Lower.unit` and `selectFor` directly,
+bypassing the intake (which refuses atomic operations until A6), then
+runs the middle end, `prepare`, placement and emission at the default
+options.
 
 Owner: atomics C track.
 -/
@@ -65,5 +66,12 @@ def sixFences : String :=
 #guard [0, 1, 2, 3, 4, 5].all fun o =>
   (sfAsm s!"void f(void) \{ __atomic_signal_fence({o}); }").toOption == (sfAsm "void f(void) { }").toOption
 #guard (sfAsm sixFences).toOption == (sfAsm "void f(void) { }").toOption
+
+-- A `seq_cst` thread fence has code, so the comparison can fail: its
+-- assembly is not the empty function's.
+#guard ((sfAsm "void f(void) { __atomic_thread_fence(5); }").toOption.map (·.contains "mfence")) == some true
+#guard (sfAsm "void f(void) { __atomic_thread_fence(5); }").toOption != (sfAsm "void f(void) { }").toOption
+#guard (sfAsm "void f(void) { __atomic_thread_fence(5); __atomic_signal_fence(5); }").toOption ==
+  (sfAsm "void f(void) { __atomic_thread_fence(5); }").toOption
 
 end VerifiedCC.Backend.X64.SignalFenceTests

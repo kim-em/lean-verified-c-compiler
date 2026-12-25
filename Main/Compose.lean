@@ -30,7 +30,8 @@ import VerifiedCC.Proof.Opt.Middle
 import VerifiedCC.Proof.Opt.Post
 import VerifiedCC.Proof.Opt.Slots
 import VerifiedCC.Proof.Opt.StartMem
-import VerifiedCC.Proof.Opt.X64
+import VerifiedCC.Proof.Opt.X64Schedule
+import VerifiedCC.Proof.Opt.Schedule
 import VerifiedCC.C.RetainedFacts
 import VerifiedCC.Proof.Lower.VolFree
 import VerifiedCC.Proof.Prune.Sim

@@ -801,7 +801,7 @@ A pass whose rewriting breaks SSA form, slot promotion's (docs/design/OPT.md,
 section 8), rebuilds it for the functions it rewrote and leaves the
 others as they are: `Compile.ssaSel q g` constructs the functions of
 `g` that `q` selects. No pass calls it: slot promotion's pass
-(M3-c-2, `Compile/Opt/PromoteRw.lean`, in no schedule yet) first
+(M3-c-2, `Compile/Opt/PromoteRw.lean`, the schedule's first pass since M3-c-3b) first
 rewrites each function (`rwFunc`), then calls `Ssa.func` directly on
 each rewritten function it changes, the function `ssaSel` applies to
 the selected ones. So its output is `ssaSel`'s over an intermediate
@@ -2136,7 +2136,7 @@ definition.
 ```lean
 def compileWithPasses (ps : List Opt.Pass) (B : Backend) (o : Opts) (p : Ast.Program) :
     Except CompileError B.Obj := do
-  let lc ← lower p
+  let lc ← lowerFor B.cTarget p   -- the back end's C-level target (milestone 13's R3)
   checkLowered p lc
   let r := Opt.runPasses (Opt.passesAt ps o.optLevel) (ssa (IR.Cfg.prune (linearise lc)))  -- the level's passes
   let g := IR.Cfg.prune r.1      -- milestone 9's prunes (VLA.md 4.3): identity on static units
