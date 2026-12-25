@@ -20,10 +20,12 @@ import TrackerTheorems.VCG.Examples.CallFacts
 import TrackerTheorems.VCG.Examples.CallProgram
 import TrackerTheorems.VCG.Examples.Gcd
 import TrackerTheorems.VCG.Examples.IncIdx
+import TrackerTheorems.VCG.Examples.PtrEq
 import TrackerTheorems.VCG.Examples.ReachGcd
 import TrackerTheorems.VCG.Examples.ReachTypedef
 import TrackerTheorems.VCG.Frame
 import TrackerTheorems.VCG.FrameObs
+import TrackerTheorems.VCG.PtrEq
 import TrackerTheorems.VCG.IncCmpV
 import TrackerTheorems.VCG.IncIdx
 import TrackerTheorems.VCG.Reach

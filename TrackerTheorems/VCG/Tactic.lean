@@ -14,7 +14,7 @@ import TrackerTheorems.VCG.Body
   rules for `c_side_ext`.
 * `c_val` proves a goal `f .. = v` or `CS X m v r` whose `v` it computes,
   `f` one of `pureVal`, `ptrVal`, `intArith`, `intUnary`, `convInt`,
-  `wrapInt`, by the lemmas tagged `@[c_val]` and then `@[c_val_low]`. It
+  `wrapInt`, `condVal`, `opVal`, `ptrEqVal`, `ptrTruthVal`, by the lemmas tagged `@[c_val]` and then `@[c_val_low]`. It
   prefers a lemma whose side conditions `c_side` discharges; failing that,
   the first that applies, the side conditions left as goals. A goal under
   hypotheses (`x ≠ 0 → CS ..`) is introduced first.
@@ -221,7 +221,8 @@ def assignDecls (ty : Expr) : MetaM Unit := do
 /-- The heads of the goals `c_val` computes. -/
 def valHeads : List Name :=
   [``VerifiedCC.Logic.pureVal, ``VerifiedCC.Logic.ptrVal, ``VerifiedCC.C.intArith, ``VerifiedCC.C.intUnary,
-    ``VerifiedCC.C.convInt, ``VerifiedCC.Logic.wrapInt, ``VerifiedCC.Logic.VCG.CS]
+    ``VerifiedCC.C.convInt, ``VerifiedCC.Logic.wrapInt, ``VerifiedCC.Logic.VCG.CS, ``VerifiedCC.Logic.condVal,
+    ``VerifiedCC.Logic.opVal, ``VerifiedCC.Logic.ptrEqVal, ``VerifiedCC.Logic.ptrTruthVal]
 
 /-- Whether `ty` (under its hypotheses) is a goal `c_val` computes. -/
 def isValGoal (ty : Expr) : MetaM Bool := do
