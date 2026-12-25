@@ -375,4 +375,113 @@ theorem memExpr_kidStep {vo mem : Bool} (hS : SettingAt fl vo mem ps us)
   refine .inr ⟨meas s' K, _, .inr ⟨hstar, by omega⟩, .inl (hfin (c' := rest ++ tail₀) hst (by simpa using hK₁) (by simpa using hmy.seqEq hse) ⟨_, hy⟩ hmem' hlt)⟩
 
 end
+
+/-- The arguments of a call `Typed.memCallOk` admits are typed, of slice
+or floating types (`lowArgs_argsTy`'s premise). -/
+theorem memCallOk_argsT {Y : Typed.Ctx} {fl vo : Bool} {fn : Ast.Expr} {args fty ty}
+    (h : Typed.memCallOk Y fn args fty ty fl vo false false = true) :
+    ∀ e ∈ args.toList, Typed.expr Y e fl false vo = true ∧
+      ((∃ τ, Slice.QualType.sliceAt? Y.P.enums vo e.ty = some τ) ∨ ∃ k, e.ty.ty = .float k) := by
+  simp only [Typed.memCallOk, Bool.and_eq_true] at h
+  exact fun e he => ⟨argList_typed h.1.2 e he, argList_valTy h.1.2 e he⟩
+
+/-- **A call returned in memory not yet unfolded** is of `Typed.memCallOk`
+(`MemRAt.callSrc`; `Typed.expr` refuses it, `srcT_call_notComp`, and it is
+no statement expression), at any `mem`. -/
+theorem InvM.memSrc {fl vo mem : Bool} {ps : List Program} [Profiles ps] {fn args fty gen ty c₀ l c k a stk m}
+    {T cs es} (hrm : C.retInMem T cs es fty.ret.ty = true)
+    (hinv : InvM fl vo mem ps (.expr (.src (.mk (.call fn args fty gen) ty c₀ l)) c k a stk m)) :
+    ∃ P, ps[a.unit]? = some P ∧ Typed.memCallOk (actY P a) fn args fty ty fl vo false false = true := by
+  obtain ⟨q, hq⟩ := C.comp_of_retInMem hrm
+  have hnt : ∀ {Y : Typed.Ctx}, ¬TRAt Y fl false vo (.src (.mk (.call fn args fty gen) ty c₀ l)) := fun ht => by
+    cases ht with
+    | src h => exact srcT_call_notComp h q hq
+  have hse : ¬SETAt ps fl false vo mem (.src (.mk (.call fn args fty gen) ty c₀ l)) c k a := by
+    rintro ⟨-, _, -, -, ⟨E, body, hpre, hve, -⟩ | hpost⟩
+    · cases hpre
+      rcases view_shape hve with ⟨_, _, _, h⟩ | ⟨_, _, _, _, _, _, _, _, _, h⟩ |
+        ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, h⟩ <;> cases h
+    · cases hpost
+  have hty := hinv.typed.1
+  cases mem with
+  | false =>
+    rcases hty with ⟨_, _, ht, _⟩ | h
+    · exact (hnt ht).elim
+    · exact (hse h).elim
+  | true =>
+    rcases hty with ⟨_, _, ht, _⟩ | h | ⟨-, P, hP, -, hmr⟩
+    · exact (hnt ht).elim
+    · exact (hse h).elim
+    · cases hmr with
+      | callSrc h => exact ⟨P, hP, h⟩
+      | tr _ hn => exact (hn _ rfl).elim
+
+/-- **The unfolding of a call returned in memory** (`C.Red.unfold`): the
+match of its source (`MemMRAt.src`) gives that of its unfolded node, with
+its operands in source form, for the same code (`MemMRAt.op`), given the
+typing of the call (`Typed.memCallOk`, for `ArgsTy`). -/
+theorem MemMRAt.unfold {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {fl vo : Bool} {Y : Typed.Ctx}
+    {fn args fty gen ty c₀ l n code n'} (hT : X.T = Target.x86_64_linux) (hE : X.P.enums = Y.P.enums)
+    (hm : MemMRAt X G ρ m fl (.src (.mk (.call fn args fty gen) ty c₀ l)) n code n')
+    (hty : Typed.memCallOk Y fn args fty ty fl vo false false = true) :
+    MemMRAt X G ρ m fl (.op (.call fn args fty gen) ty ((fn :: args.toList).map .src)) n code n' := by
+  cases hm with
+  | src hmc hcf hrm =>
+    cases hmc with
+    | mk hna hnf hcal hargs hva hsig hsz hal =>
+      exact .op (.src hcal) (LowArgs.toM hargs) (.inr (all_src _)) hrm hna hnf hva hsig hsz hal
+        (lowArgs_argsTy hT hE hargs (memCallOk_argsT hty)) (calleeOf_of hcal) hcf.left
+        (NoEffR.srcMap (es := fn :: args.toList) fun e he => by
+          rcases List.mem_cons.mp he with rfl | he
+          · exact hnf
+          · exact hna e he)
+
+/-- C before the match: a silent execution of C prefixed to a `ReachAt`. -/
+theorem ReachAt.pre {EM : EMatch} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {fl : Bool} {E : C.EnvSpec}
+    {i : Nat} {s s₁ : C.State × List C.Event} {l t'} (h : Star (C.openLTS (srcL ps) E) s [] s₁)
+    (hr : ReachAt fl EM ps us E i s₁ l t') : ReachAt fl EM ps us E i s l t' := by
+  rcases hr with hb | ⟨i', s', hp | ⟨hs, hi⟩, hm⟩
+  · exact .inl (silentBad_of_star h hb)
+  · exact .inr ⟨i', s', .inl (by simpa using h.trans_plus hp), hm⟩
+  · exact .inr ⟨i', s', .inr ⟨by simpa using h.trans hs, hi⟩, hm⟩
+
+section
+variable {EM : EMatch} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {fl : Bool}
+
+/-- **The unfolding of a call returned in memory at statement position**:
+C unfolds it (`C.Red.unfold`) while the target does not step, to the
+match of the unfolded node (`MemMRAt.unfold`), or C silently goes
+wrong. -/
+theorem memExpr_unfold {vo mem : Bool} (hS : SettingAt fl vo mem ps us)
+    {E : C.EnvSpec} {log : List C.Event} {i S K a' stk' m' fn args fty gen ty c₀ l₀ c k bs a stk m P}
+    {X : SCtx} {n code n' L B}
+    (hA : ActRAt fl ps us P a { a' with tmps := [] }) (htm : a'.tmps = bs)
+    (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E) (hV : X.vars = funcVars a.body)
+    (hm : MemMRAt X.E (a'.ctx us) a'.temps m fl (.src (.mk (.call fn args fty gen) ty c₀ l₀)) n code n')
+    (hc : (c = .discard ∧ bs = []) ∨ (bs ≠ [] ∧ c = .tmps bs .discard))
+    (hk : LowKAt fl X k L B) (hcode : cfg S K = (code ++ .endFull :: L, B)) (hme : MemEq m m') (hi : meas S K ≤ i)
+    (hstk : StkRAt EM ps us fl stk stk') (hdc : DstChain a'.fn.sig.ret stk')
+    (hinv : InvM fl vo mem ps (.expr (.src (.mk (.call fn args fty gen) ty c₀ l₀)) c (k.addBases bs) a stk m)) :
+    SilentBad (C.openLTS (srcL ps) E) (.expr (.src (.mk (.call fn args fty gen) ty c₀ l₀)) c (k.addBases bs) a stk m, log) ∨
+      Plus (C.openLTS (srcL ps) E) (.expr (.src (.mk (.call fn args fty gen) ty c₀ l₀)) c (k.addBases bs) a stk m, log) []
+          (.expr (.op (.call fn args fty gen) ty ((fn :: args.toList).map .src)) c (k.addBases bs) a stk m, log) ∧
+        MSAt EM ps us fl i (.stmt S K a' stk' m')
+          (.expr (.op (.call fn args fty gen) ty ((fn :: args.toList).map .src)) c (k.addBases bs) a stk m) := by
+  have hAt := hA.atomR hS.lower
+  rw [← hX] at hAt
+  have hE : X.E.P.enums = (actY P a).P.enums := by rw [hX]; rfl
+  have hrm : C.retInMem X.E.T X.E.P.composites X.E.P.enums fty.ret.ty = true := by
+    cases hm with | src _ _ h => exact h
+  obtain ⟨P', hP', hty⟩ := hinv.memSrc hrm
+  rw [hA.prog] at hP'; cases hP'
+  have hm' := hm.unfold hAt.T hE hty
+  rcases (RStep.red (L := srcL ps) (a := a) (m := m) (C.Red.unfold (n := .call fn args fty gen) (ty := ty)
+      (cat := c₀) (loc := l₀) rfl)).plus (E := E) (c := c) (k := k.addBases bs) (stk := stk) (log := log) with hp | hb
+  · refine .inr ⟨hp, .memExpr hA htm hX hV hm' ?_ hk hcode hme hi hstk hdc⟩
+    rcases hc with ⟨h₁, h₂⟩ | h
+    · exact .inl ⟨h₁, h₂, fun _ _ h => by cases h⟩
+    · exact .inr h
+  · exact .inl hb
+
+end
 end VerifiedCC.Proof.Lower
