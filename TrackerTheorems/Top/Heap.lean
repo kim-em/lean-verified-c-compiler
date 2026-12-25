@@ -24,23 +24,27 @@ The responses:
   input or `EOF` at its end (`getWx_good`).
 * `malloc`: the contract leaves the placement to the environment, and a
   placement exists only where there is room, which depends on the
-  placements the path chose earlier. So the room is not a fact of every
-  waiting state: `MallocRoom Zt E c` is a nonzero request, a nonzero
-  16-aligned address `p` with the allocation of the request there
-  (`Mem.EnvOps` of `[.alloc p n]` outside `E`'s area, which holds the
-  placement conditions, `ValidAddr` and `KeepsBound`), the pointer `p`
-  converts to there, and the trace property `Zt` after the response. A
-  row proves it at the waits of its path that have `Zt`
-  (`HeapRow.room`, `TrackerTheorems/Top/CanonIO.lean`), choosing with
-  `Zt` how earlier placements were made (`mallocWx_good`).
+  startup and on the placements the path chose earlier. So the room is
+  not a fact of every waiting state: `MallocRoom Z L E c` is a nonzero
+  request, a nonzero 16-aligned address `p` with the allocation of the
+  request there (`Mem.EnvOps` of `[.alloc p n]` outside `E`'s area, which
+  holds the placement conditions, `ValidAddr` and `KeepsBound`), a
+  pointer `Mem.IntToPtr` gives for `p` in the memory after it (possibly
+  an ambiguous one), and the path property `Z` at every state that
+  response leads to (`mallocWx_good`). A row proves it at the waits of its
+  path (`HeapRow.room`, `TrackerTheorems/Top/CanonIO.lean`), choosing
+  with `Z` the startup and how earlier placements were made.
 * `free`: for a null argument no operation, else the release of the
   environment's heap block at the argument's address, which the call's
   precondition (`Libc.free`'s `pre`, checked at the call) makes a live
   `malloc` block; `FreeW` carries that block as a fact of the waiting
   memory (`freeWx_good`).
-Each response keeps `Good`: none fails an output call, and with the
-witness `0` the return leaves no announcement in the range below it
-(`not_retBreach_zero`).
+Each response keeps `Good`: it appends an `extRet`, which fails no output
+call (`putchar`'s is successful) and is no call out, so every call out's
+witness stays `0`, and the state after it is an expression with no
+pending emission (`EmitOK`); separately, the call's witness `0` leaves
+no announcement in the range below it (`not_retBreach_zero`), which the
+return needs.
 -/
 
 namespace TrackerTheorems.Top
@@ -49,26 +53,28 @@ open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Sem VerifiedCC.Main Ver
   LeanCFrontend.Ast TrackerTheorems.Run TrackerTheorems.Common VerifiedCC.Proof.CallSpec
 
 /-- **A state waiting in a call of `sym`**: the innermost frame a pending
-call of `sym` whose arguments, result type and memory have `P`, the
+call of `sym` whose ABI arguments, result type and memory have `P`, the
 call's hole at a position its return fills (`PlugRet`, for every
-value), and the call the last event of the trace. -/
+value), and the last event of the trace a call out of the same symbol
+`sym` (whose arguments the call step makes the pending call's). -/
 def LibWait (sym : String) (P : List AbiVal → QualType → Mem → Prop) (c : State × List Event) : Prop :=
   (∃ args hist rt e fp c' k a stk m, c.1 = .wait (.pending sym args hist rt e c' k a :: stk) m ∧
     (∀ v, ∃ e', PlugRet e (.hole fp) (.val v fp.settleCall) e') ∧ P args rt m) ∧
   ∃ p args sp, c.2 = p ++ [.extCall sym args sp]
 
-/-- A call of `putchar`: one `int` argument, an `int` result. -/
+/-- A call of `putchar`: one 32-bit ABI argument, a non-atomic `int` result. -/
 abbrev PutWx := LibWait "putchar" fun args rt _ => (∃ cv, args = [.mk 32 cv]) ∧ rt.ty.nonAtomic = .int .int
 
-/-- A call of `getchar`: no argument, an `int` result. -/
+/-- A call of `getchar`: no argument, a non-atomic `int` result. -/
 abbrev GetWx := LibWait "getchar" fun args rt _ => args = [] ∧ rt.ty.nonAtomic = .int .int
 
-/-- A call of `malloc`: one `size_t` argument, the result a pointer to
-an object type. -/
+/-- A call of `malloc`: one 64-bit ABI argument, the non-atomic result
+type a pointer to an object type (the call step checks it against
+`malloc`'s prototype). -/
 abbrev MallocW := LibWait "malloc" fun args rt _ =>
   (∃ n, args = [.mk 64 n]) ∧ ∃ q, rt.ty.nonAtomic = .pointer q ∧ ∀ f, q.ty ≠ .function f
 
-/-- A call of `free`: one pointer argument, a `void` result, and the
+/-- A call of `free`: one 64-bit ABI argument, a `void` result, and the
 argument null or the address of a live block of the environment's heap
 in the waiting memory. -/
 abbrev FreeW := LibWait "free" fun args rt m => ∃ x : BitVec 64, args = [.mk 64 x] ∧ rt.ty.nonAtomic = .void ∧
@@ -81,18 +87,19 @@ theorem libWait_callW {W : World} {fn : LibFn} (hW : fn ∈ W.libc) {P} {c : Sta
   obtain ⟨⟨_, _, _, _, _, _, _, _, _, _, hs, -⟩, p, args, sp, hp⟩ := h
   exact ⟨⟨_, _, _, _, _, _, _, _, _, _, hs⟩, p, fn.name, _, _, [], by simpa using hp, ⟨fn, hW, rfl⟩, by simp⟩
 
-/-- **Room for the `malloc` call the state waits in**, in the environment
-`E`, with the trace property `Zt` after the response: the request `n`
-is nonzero, and some nonzero 16-aligned address `p` has the allocation
-of `n` bytes there (`Mem.EnvOps` of `[.alloc p n]` outside `E`'s area,
-to `m₁`), where `p` converts to a pointer, and the trace with the
-response has `Zt`. -/
-def MallocRoom (Zt : List Event → Prop) (E : EnvSpec) (c : State × List Event) : Prop :=
+/-- **Room for the `malloc` call the state waits in**, in the link `L`
+and the environment `E`, with the path property `Z` after the response:
+the request `n` is nonzero, and some nonzero 16-aligned address `p` has
+the allocation of `n` bytes there (`Mem.EnvOps` of `[.alloc p n]` outside
+`E`'s area, to some `m₁`, in which `p` converts to some pointer,
+`Mem.IntToPtr`, possibly an ambiguous one), and every state the response
+with that allocation leads to has `Z`. -/
+def MallocRoom (Z : State × List Event → Prop) (L : Linked) (E : EnvSpec) (c : State × List Event) : Prop :=
   ∃ n : BitVec 64, ∃ hist rt e c' k a stk m,
     c.1 = .wait (.pending "malloc" [.mk 64 n] hist rt e c' k a :: stk) m ∧ n ≠ 0 ∧
     ∃ p : BitVec 64, p ≠ 0 ∧ p.toNat % 16 = 0 ∧
       (∃ m₁, m.EnvOps (E.area c.2) [.alloc p.toNat n.toNat] m₁ ∧ ∃ r, m₁.IntToPtr p r) ∧
-      Zt (c.2 ++ [.extRet (some (.mk 64 p)) [.alloc p.toNat n.toNat]])
+      ∀ c'', (openLTS L E).step c (some (.extRet (some (.mk 64 p)) [.alloc p.toNat n.toNat])) c'' → Z c''
 
 /-- No announcement meets the range below a call out of witness `0`. -/
 theorem not_retBreach_zero {p : List Event} {f : String} {args : List AbiVal} (m : Mem) :
@@ -176,15 +183,15 @@ theorem getWx_good {c : State × List Event} {inp : List (BitVec 8)}
 
 /-- **At a wait in `malloc` with room, the allocation there goes on**,
 and keeps `Good`, for `malloc`'s contract; the response is the room's,
-so the trace after it has `Zt`. -/
-theorem mallocWx_good {Zt : List Event → Prop} {c : State × List Event}
-    (hE : E.contract "malloc" = Libc.malloc) (hw : MallocW c) (hroom : MallocRoom Zt E c) (hg : Good c) :
+so the state after it has `Z`. -/
+theorem mallocWx_good {Z : State × List Event → Prop} {c : State × List Event}
+    (hE : E.contract "malloc" = Libc.malloc) (hw : MallocW c) (hroom : MallocRoom Z L E c) (hg : Good c) :
     ∃ r ops c', (openLTS L E).step c (some (.extRet r ops)) c' ∧ ¬ (openLTS L E).envBad c' ∧ Good c' ∧
-      Zt c'.2 := by
+      Z c' := by
   obtain ⟨⟨args, hist, rt, e, fp, c', k, a, fs, m, hs, hpl, -, q, hrt, hq⟩, p, args', sp, hp⟩ := hw
   obtain ⟨n, hist₁, rt₁, e₁, c'₁, k₁, a₁, fs₁, m₁', hs₁, hn, x, hx0, hx16, ⟨m₁, hops, r, hr⟩, hz⟩ := hroom
   rcases c with ⟨s, lg⟩
-  simp only at hs hs₁ hp hops hz; subst hs; subst hp
+  simp only at hs hs₁ hp hops; subst hs; subst hp
   simp only [State.wait.injEq, List.cons.injEq, Frame.pending.injEq] at hs₁
   obtain ⟨⟨⟨-, hargs, h3, h4, h5, h6, h7, h8⟩, h9⟩, h10⟩ := hs₁
   subst h3 h4 h5 h6 h7 h8 h9 h10
@@ -197,10 +204,11 @@ theorem mallocWx_good {Zt : List Event → Prop} {c : State × List Event}
   obtain ⟨e', he'⟩ := hpl (.ptr r)
   have hscan : ∀ v ops, (scan (stk [] (p ++ [.extCall "malloc" args' 0])) [.extRet v ops]).2 = false := by
     intro v ops; rw [stk_append]; rfl
-  refine ⟨_, _, (_, _),
-    ⟨.extRet (r := some (.mk 64 x)) (ops := [.alloc x.toNat n.toNat]) ?_ hops hof he' (not_retBreach_zero _), rfl⟩,
-    by simp [openLTS], ⟨trOK_snoc hg.1 (hscan _ _) (fun _ _ _ he => by cases he), trivial⟩, by simpa using hz⟩
-  rw [hE]; exact ⟨n, hargs, x, _, rfl, .inr ⟨hn, hx0, hx16, rfl⟩⟩
+  have hst : (openLTS L E).step (State.wait (.pending "malloc" args hist rt e c' k a :: fs) m, p ++ [.extCall "malloc" args' 0])
+      (some (.extRet (some (.mk 64 x)) [.alloc x.toNat n.toNat])) (_, _) :=
+    ⟨.extRet (r := some (.mk 64 x)) (ops := [.alloc x.toNat n.toNat])
+      (by rw [hE]; exact ⟨n, hargs, x, _, rfl, .inr ⟨hn, hx0, hx16, rfl⟩⟩) hops hof he' (not_retBreach_zero _), rfl⟩
+  exact ⟨_, _, _, hst, by simp [openLTS], ⟨trOK_snoc hg.1 (hscan _ _) (fun _ _ _ he => by cases he), trivial⟩, hz _ hst⟩
 
 /-- **At a wait in `free`, the release goes on**, and keeps `Good`, for
 `free`'s contract: no operation for a null argument, else the release of
