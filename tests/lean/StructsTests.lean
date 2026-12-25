@@ -2456,7 +2456,7 @@ structure whose member points to an array, of unknown length in one and of
 length 4 in the other: compatible definitions (C17 6.2.7p1, 6.7.6.2p6)
 though not the same type, which linking keeps as two entries, each listing
 the other (`Composite.linkedCompatible`, lean-c-frontend#619). `tag` is
-`S`, or none for untagged structures. -/
+the structure's tag, `"S"`, or the empty string for untagged structures. -/
 def linkedPair (tag : String) : Option Ast.Program := do
   let a ← elab? s!"struct {tag} \{ int (*p)[]; } x; int main(void) \{ return 0; }"
   let b ← elab? s!"struct {tag} \{ int (*p)[4]; } y;"
@@ -2483,6 +2483,7 @@ theorem linked_compatible_refused : True := by
   run_tac expectEq ((linkedPair "").map compatOf) (some (#[#[], #[2], #[1]], [("slice.type", "the structure or union table has an entry that lists other entries as compatible definitions of other units (linkedCompatible), which only a link of several translation units sets", none)]))
   run_tac expectEq ((linkedPair "S").map fun p => (Slice.check { p with composites := p.composites.map fun d => { d with linkedCompatible := #[] } }).toList.map rejOf) (some [])
   run_tac expectEq ((linkedPair "").map fun p => (Slice.check { p with composites := p.composites.map fun d => { d with linkedCompatible := #[] } }).toList.map rejOf) (some [])
+  -- Through the frozen intake too: DriverTests `linked_compatible_frozen`.
   -- Entries no object or function uses: typedefs only.
   run_tac expectEq ((linkedTypedefs "S").map compatOf) (some (#[#[], #[2], #[1]], [("slice.type", "the structure or union table has an entry 'S' that lists other entries as compatible definitions of other units (linkedCompatible), which only a link of several translation units sets", none)]))
   run_tac expectEq ((linkedTypedefs "").map compatOf) (some (#[#[], #[2], #[1]], [("slice.type", "the structure or union table has an entry that lists other entries as compatible definitions of other units (linkedCompatible), which only a link of several translation units sets", none)]))

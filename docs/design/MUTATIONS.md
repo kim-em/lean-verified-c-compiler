@@ -9143,7 +9143,8 @@ but no Lean declaration tested them directly, so `fn_addr_scans` was
 added for their mutations. The table's mutations were registered
 and run once on the PR that added this section, except
 `drv-fnaddr-inline-only` and `drv-fnaddr-unbound`, added with PR #1336
-and run there. The scans of `Driver/GnuFold.lean`
+and run there, and `drv-delimited-ucn-operand`, added with the
+lean-c-frontend bump to `ec2bbf49` and run there. The scans of `Driver/GnuFold.lean`
 (`driver.alignof-function`, `driver.alignof-assign`, kept by #1135's
 PR 2) have no registered mutation yet.
 

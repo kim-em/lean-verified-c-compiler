@@ -7380,9 +7380,9 @@ def checkIncomplete (p : Program) : Result :=
   ++
   -- **No linked compatible entry** (`Composite.linkedCompatible`,
   -- lean-c-frontend#619, its decision 95a): set by the frontend's linking
-  -- only, for a complete entry compatible with a definition of its kind
-  -- and tag (or both untagged) in another unit that is not the same type
-  -- (C17 6.2.7p1). As
+  -- only, for a complete entry compatible with another unit's definition
+  -- of its kind and tag (or both untagged), a definition that is not the
+  -- same type (C17 6.2.7p1). As
   -- above, the intake takes one translation unit, whose table lists none,
   -- so an entry that lists any is refused, every entry of the table
   -- whether or not the unit uses it.
