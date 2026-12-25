@@ -17,7 +17,11 @@ statement form), continuations hand on theirs (`TypedK`), the value of a
 full expression is used as its typed context (`TypedC`) says, redex
 steps keep the source parts typed (`TInv.rstep`), calls suspend the
 caller with a hole (`plug_TR`) and enter a typed definition
-(`tinv_entry`), and returns fill the hole.
+(`tinv_entry`), and returns fill the hole. At `mem := true` (`TInvM.cstep`)
+a call returned in memory at statement position starts a full
+expression of `MemETAt`, which its steps keep (`MemETAt.cstep`,
+`TInvMem.lean`), and returns into a caller of `MemETAt` fill its hole
+(`memF_cstep_ret`, `memF_cstep_wait`).
 
 Owner: lane A (`Lower.correct`).
 -/

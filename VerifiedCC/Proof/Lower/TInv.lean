@@ -26,6 +26,10 @@ conversions; `SimVoid.lean`: a `void` operand has no result).
   `endBlock bs stop` are typed.
 * `TInv.rstep`, `TInv.rstar`: C's redex steps keep it (`RStepA.tr`).
 
+At `mem := true` (`TInvM`) a full expression may also be a call
+returned in memory at statement position (`Typed.memStmt`, `MemRAt`,
+`MemETAt`), as may a suspended caller (`TypedFAt`).
+
 All of it is indexed by the flag of the floats slice (`TInvAt ps fl`,
 `TypedKAt`, `TypedCAt`, `ExprTAt`, `TypedFAt`: `Typed`'s facts and `TRAt`
 at the flag, for units with `TypedAt fl`); the names without `At` are
@@ -102,7 +106,8 @@ def TypedCAt (Y : Typed.Ctx) (ret : QualType) (fl : Bool) (vo : Bool) (mem : Boo
   | .asmOp .. => False
   -- Variable length arrays are outside the slice: no such context is typed.
   | .vlaBound .. | .vlaAlloc .. => False
-  -- A call returned in memory is outside the slice: no temporaries.
+  -- The temporaries of a call returned in memory are `MemETAt`'s, at
+  -- statement position (`Typed.memStmt`), not a typed expression's.
   | .tmps .. => False
   | .initHold _ ty pre path e' post => (∀ sl ∈ pre ++ post, Typed.initStep Y ty (slotStep sl) fl false vo = true) ∧
       Typed.initStep Y ty (.store path e') fl false vo = true
