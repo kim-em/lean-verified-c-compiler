@@ -750,7 +750,7 @@ initialises it on entry, even where the argument's representation
 carries indeterminate bytes). A parameter of enumerated type is stored
 with its compatible integer type's chunk (`chunkOf`, `accessOf`), read in
 the enum table of the callee's unit (`L.enums a.unit`, never the
-caller's: enum indices are per unit); one with no chunk (one byte wide,
+caller's: enum indices are per unit); one with no chunk (`bool`-backed,
 bit-precise, incomplete, or atomic) is bound by no rule (`EnumParams`). -/
 inductive BindParams : Act → Mem → List Param → List Val → Act → Mem → List BlockId → Prop
   | nil {a m} : BindParams a m [] [] a m []
@@ -1260,13 +1260,13 @@ def IntAtomicCplx (m : Mem) (kids : List RExpr) : Prop :=
 type, or an atomic one (`_Atomic enum E`, its non-atomic type
 `CType.nonAtomic` enumerated), that has no chunk in the enum table `es`
 of the definition's unit (`chunkOf`): an atomic one, or one whose
-compatible type is one byte wide (a GCC `packed` enumeration compatible
-with a character type, a C23 `enum E : bool`), bit-precise, or unknown
-(an incomplete enumeration). No rule binds it (`accessOf` has none, so
-`BindParams` cannot store the argument; docs/design/ENUMS.md, ruling
-5). A complete enumerated parameter wider than a byte whose compatible
-type is not bit-precise has that type's chunk, and `BindParams` binds
-it. A call into a definition with a parameter no rule binds, by the
+compatible type is `_Bool` (a C23 `enum E : bool`), bit-precise, or
+unknown (an incomplete enumeration). No rule binds it (`accessOf` has
+none, so `BindParams` cannot store the argument). A complete enumerated
+parameter whose compatible type is neither of those has that type's
+chunk, a one-byte one too since docs/design/ENUMS.md E5a (a GCC `packed`
+enumeration compatible with `unsigned char` or `signed char`), and
+`BindParams` binds it. A call into a definition with a parameter no rule binds, by the
 units that could be valid (`IntEnumCall`) or by the environment (which
 `DefCovered` refuses: `Event.callInUncovered`), is outside the domain,
 not undefined: a value of enumerated type can be passed (`ToAbi.enum`,
@@ -1309,12 +1309,12 @@ definition with a structure or union parameter with a volatile part
 (`IntVolAgg`) or with an atomic complex parameter (`IntAtomicCplx`),
 which are outside the domain; and none that could be
 valid into a definition with a parameter of enumerated type that no
-rule binds (`IntEnumCall`: an atomic, one-byte, bit-precise or
+rule binds (`IntEnumCall`: an atomic, `bool`-backed, bit-precise or
 incomplete one, `EnumParams`), ready or not: a call through a function type whose
 parameter is the enumerated type's compatible integer type is compatible
 with it (C17 6.7.2.2p4, 6.7.6.3p15). One into such a definition that could
 not be valid (an incompatible type, `((void (*)(double))cbc)(1.0)` for
-`void cbc(enum c x)`, `enum c` packed; the wrong number of arguments,
+`void cbc(enum b x)`, `enum b : bool`; the wrong number of arguments,
 `((void (*)())cbkx)()` for the old-style `cbkx`; or an argument undefined
 to pass) stays undefined. A call into a definition whose enumerated
 parameters all have a chunk is none of these: it steps, or is undefined,

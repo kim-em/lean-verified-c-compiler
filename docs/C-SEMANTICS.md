@@ -632,7 +632,8 @@ rule*), apart from the character read below:
   (docs/design/CHOICE-ORACLE.md, sections 3 and 9: the
   indeterminate-read fix's first PR, #267). <a id="c17-145"></a>*More
   defined than C17 (3.19.3, 6.2.6.1p4, p5, with DR 260, DR 451): forbids*
-  giving repeated character reads, or since #574 wide scalar reads
+  giving repeated character reads (since docs/design/ENUMS.md E5a also
+  those of a one-byte enumerated type), or since #574 wide scalar reads
   (`Mem.LoadV.wide`, `c17-147`), of one indeterminate byte, with no
   write between, different bits (so, for a character read with the same
   signedness, different values: a pick of `0xff` reads as 255 through `unsigned char` and as
@@ -737,12 +738,14 @@ rule*), apart from the character read below:
     source policy is open, #328);
   * any read of a `register`-like block (6.3.2.1p2).
   An enumerated object whose type is complete and whose compatible
-  integer type is wider than a byte and not one of the frontend's
-  bit-precise kinds (`IntKind.bits`) is read as that integer type
-  (`chunkOf`; *Enumerated types*, *Accesses*), so it picks as that type
-  does (`enum_read_picks`); any other enumerated object (a one-byte one:
-  packed, or with a fixed underlying `bool`; one of a bit-precise kind;
-  an incomplete one) is read by no rule (no chunk);
+  integer type is not `_Bool` or one of the frontend's bit-precise kinds
+  (`IntKind.bits`) is read as that integer type (`chunkOf`; *Enumerated
+  types*, *Accesses*), so it picks as that type does
+  (`enum_read_picks`): since docs/design/ENUMS.md E5a a packed one-byte
+  one, compatible with `unsigned char` or `signed char`, is a character
+  read (`LoadChar`) as that type's, though not of a character type; any
+  other enumerated object (one with a fixed underlying `bool`; one of a
+  bit-precise kind; an incomplete one) is read by no rule (no chunk);
 * any other byte-sized read (`Chunk.isByte`: `_Bool`) of an indeterminate
   byte yields `undef`; a wider read containing one yields `mixed bs`
   where it does not pick (a read of a `register`-like block, or a read
@@ -2604,8 +2607,9 @@ and alignments above 16, `const` and `volatile` members
 outside the slice whatever its objects' initialisers store), members of
 a type naming an enumerated type outside the slice (`Slice.memberEnumOk`:
 since docs/design/ENUMS.md E3-i a member may be of a multi-byte
-enumerated type of the slice, an array of one or a pointer to one; a
-one-byte, bit-precise, 128-bit or incomplete enumerated type,
+enumerated type of the slice, an array of one or a pointer to one, and
+since E5a of a one-byte one; a `bool`-backed, bit-precise, 128-bit or
+incomplete enumerated type,
 an enumerated bit-field, and one inside a function type stay out), `_Bool` members (and arrays of `_Bool`
 as members: `CType.boolHeld`; for now, as a restriction: a `_Bool`
 member's byte can be written through a union's other members or left by
@@ -2633,9 +2637,9 @@ types is `candidate` and `memberPairs`), and that relation
 *Type compatibility*, so the comparison is not what the restriction
 keeps out. The
 reasons differ by type. An enumerated value is carried through its
-compatible integer type, and a multi-byte enumerated object has its
-compatible type's access (`C.chunkOf`), but a one-byte, bit-precise or
-incomplete one has none, nor has an enumerated bit-field (a character
+compatible integer type, and an enumerated object has its compatible
+type's access (`C.chunkOf`; a one-byte one since docs/design/ENUMS.md
+E5a), but a `bool`-backed, bit-precise or incomplete one has none, nor has an enumerated bit-field (a character
 lvalue can read its representation, C17 6.5p7; *Small constructs*;
 `Slice.memberOk`). Complex values have their rules
 (*Complex types*) and atomic objects their atomic operations
@@ -3063,7 +3067,7 @@ destination's padding through a character type is defined. Indeterminate member 
   `f().inner` when `inner` has a volatile member (`member_val_agg_vol`),
   and then `.x` of it. Nor does any rule select a bit-field member (`f().bits`,
   elaborated as a `.bitField` node, which has no evaluation rule) or a
-  one-byte or incomplete enumerated one (no `accessOf`): such a
+  `bool`-backed, bit-precise or incomplete enumerated one (no `accessOf`): such a
   selection has no step, outside the domain, where C17 6.5.2.3p3 defines
   it for a complete member type (an incomplete one is a model control:
   C17 6.7.2.1p3 allows no such member). An enumerated member with an
@@ -3075,10 +3079,10 @@ destination's padding through a character type is defined. Indeterminate member 
   domain too. The intake refuses the selection of a bit-field from an
   aggregate value (an ordinary bit-field member is laid out and in, C17
   6.7.2.1p5), enumerated bit-fields (their layout), and enumerated
-  members outside the slice (one-byte, bit-precise, 128-bit or
+  members outside the slice (`bool`-backed, bit-precise, 128-bit or
   incomplete ones, `Slice.memberEnumOk`); a multi-byte enumerated member
   is in since docs/design/ENUMS.md E3-i, a GNU one with a constant
-  outside `int` since E3b.
+  outside `int` since E3b, a one-byte one since E5a.
 * An empty structure (a GNU extension; 6.7.2.1p8 makes one undefined)
   is no parameter (`BindParams.consAgg` asks a positive size).
 * A store to a member of a union, of structure type as of scalar type,
@@ -3980,7 +3984,20 @@ uninitialised-read rule*). An `asm` memory operand (`m`, `=m`, `+m`) of
 an enumerated lvalue passes its address and a region of the
 compatible type's size (`AsmArgs.outMem`), whose bytes the block
 reads and writes one at a time, as for the compatible type; an
-enumerated register output is refused (`asmOutType`). A volatile access gives
+enumerated register output is refused (`asmOutType`). Since
+docs/design/ENUMS.md E5a a GCC `packed` enumeration of one byte,
+compatible with `unsigned char` (or `signed char`, with a negative
+constant), has that type's chunk too (`access_penum`, `access_cenum`):
+an lvalue read of an indeterminate byte of a block that is not
+`register`-like picks as that character type's does (`LoadChar`,
+`c17-145`), while a member selected from an aggregate value decodes such
+a byte as `.undef`, as a character member does (`Mem.Decode`); a byte it
+reads decodes as that type's (`0xff` is 255 or -1). It is not a
+character type where a rule names those (7.16.1.1p2's `isCharPtr`,
+`PtrSub.charTy`). An access through it of an object of its compatible
+type is one 6.5p7 permits (6.7.2.2p4); one of another object that
+6.5p7 does not permit, such as a pointer object's byte, is `c17-3`'s,
+as for any non-character lvalue. A volatile access gives
 its compatible type's events, at that type's width (5.1.2.3p6, 6.7.3p8;
 `VolAbi.enum`, `vol_enum_abi`, `vol_wenum_abi`, `vol_shenum_abi`,
 `vol_enum_read_event`, `vol_enum_store_event`, `vol_enum_rmw_redex`).
@@ -3988,11 +4005,8 @@ GNU `e += p` for an enumerated `e` stays refused: GCC rejects it, and
 `Red.intPtrAdd` and `NodeInSlice` ask an integer lvalue
 (`enum_intPtrAdd_not_inSlice`, `enum_intPtrAdd_no_step`). Refused
 (stuck, not undefined): an incomplete enumerated type, which has no
-compatible type, a one-byte one (a packed one compatible with a
-character type, or one with the fixed underlying type `bool`), whose
-accesses wait for their own rules (ENUMS.md ruling 5, E5), and one of a
-bit-precise compatible kind (`access_penum_none`, `access_cenum_none`,
-`access_benum_none`, `access_fenum_none`, `access_bits_enum_none`,
+compatible type, one with the fixed underlying type `bool` (C23), and
+one of a bit-precise compatible kind (`access_benum_none`, `access_fenum_none`, `access_bits_enum_none`,
 `incomplete_incDec_not_inSlice`), as are enumerated bit-fields,
 `_Atomic` enumerated types and `va_arg` of an enumerated type.
 
@@ -6580,7 +6594,7 @@ requires a refusal of such a bound or a wider hidden bound. A
 parameter's adjusted-away outer bound, which main dropped, is now
 evaluated (`Param.outerBound`), with every restriction of the model's
 expressions: a bound above `SIZE_MAX` is undefined (`Step.vlaBoundUB`),
-and a read of an enumerated object with no access (one-byte, of a bit-precise kind or incomplete; [#416](https://github.com/kim-em/lean-verified-c-compiler/issues/416)), an x87 value or an
+and a read of an enumerated object with no access (`bool`-backed, of a bit-precise kind or incomplete; [#416](https://github.com/kim-em/lean-verified-c-compiler/issues/416)), an x87 value or an
 operation on an indeterminate value has no step or is undefined.
 (The pointer-update refusals `ExprNode.vmRmwUnsafe`, `Stmt.vmRmwCall`
 and `ExprNode.vmAtomicPtrAdd`, and the entries for the `asm` jump, the
@@ -10696,13 +10710,14 @@ or `u` for a callback):
   have the type's shape, so such a return is impossible, not even a
   violation (`RetShape`, `ext_enum_ret_bad_width`). The call returns the
   value (`ext_enum_ret_step`). A parameter of a complete enumerated
-  type wider than a byte, not bit-precise, clears `DefCovered`'s
+  type not `_Bool` and not bit-precise (since docs/design/ENUMS.md E5a a
+  one-byte one too), clears `DefCovered`'s
   enumerated-parameter condition (its other conditions, and
   `CallInTarget`'s, still apply): the argument is read so and bound,
   below (`SemTestsEnumParams.defCovered_enum`,
   `callIn_binds_enum`). One into a definition with a parameter no rule
   binds (`EnumParams`) is outside the domain: the definition is not
-  `DefCovered` (`callIn_enum_param_uncovered`, a packed `enum c`);
+  `DefCovered` (`callIn_enum_param_uncovered`, a C23 `enum b : bool`);
 * `ToAbi.enum`: an enumerated argument to the environment, or a result
   returned to it, is passed as the compatible type's bits; an
   indeterminate one has none, as for an integer (undefined to pass,
@@ -10712,7 +10727,9 @@ or `u` for a callback):
   (6.9.1p12, as `ToAbiRet.missing`; `toAbiRet_missing_enum`).
 
 **Parameters** (docs/design/ENUMS.md, E2c). A parameter of a complete
-enumerated type wider than a byte, not bit-precise, is an object with
+enumerated type whose compatible kind is neither `_Bool` nor bit-precise
+(one byte wide too since E5a: `bind_enum_p`, a packed `enum P` bound to
+200 holds `c8`) is an object with
 its compatible integer type's chunk (`chunkOf`, *Enumerated types*,
 *Accesses*), so `BindParams.cons` allocates and initialises it on entry
 (6.9.1p10) with the argument converted as if by assignment to the
@@ -10725,15 +10742,14 @@ the enumerated type itself (`SemTestsEnumParams.bind_enum_u`,
 32768 into a `short` one is -32768, 6.3.1.3p3 as GCC defines it). The enum table is
 the callee's unit's (`L.enums a.unit` of the callee's activation), not
 the caller's: enum indices are per unit, so a call from a unit whose
-index 0 is a packed enumeration into another unit's `void g(enum U e)`
+index 0 is a C23 `enum B : bool` into another unit's `void g(enum U e)`
 binds `e` as `enum U`'s four bytes (`collide_call_binds`,
 `collide_not_enumCall`), and a call in to unit 1's `void cb(enum U e)`
 is covered and binds `e` in unit 1's table though unit 0's enum 0 is
-packed (`callIn_collide_binds`). A parameter with no chunk, an atomic one or
-one whose compatible type is one byte wide (a GCC `packed` enumeration
-compatible with a character type, a C23 `enum E : bool`), bit-precise
-or unknown (an incomplete enumeration), is bound by no rule
-(`unbound_packed`, `unbound_incomplete`; stage E5). A call into a
+`enum B : bool` (`callIn_collide_binds`). A parameter with no chunk, an
+atomic one or one whose compatible type is `_Bool` (a C23 `enum E :
+bool`), bit-precise or unknown (an incomplete enumeration), is bound by
+no rule (`unbound_bool`, `unbound_incomplete`). A call into a
 definition with one, by the units when it could be valid or by the
 environment, is therefore outside the domain, not undefined (*(choice)*: the
 restriction of *Small constructs*, made explicit now that an enumerated
@@ -10751,8 +10767,8 @@ definition has no class in `vaFixed`, so `CallStep.internalVa` does not
 step; ENUMS.md 3.7, stage E5). The units' case
 covers every such call that could be valid, not only one otherwise
 ready (`CallReady`): a call through a function type whose parameter is
-the compatible integer type, `((void (*)(unsigned char))cbc)(1)` for
-`void cbc(enum c)` (`enum c` packed, compatible with `unsigned char`), is
+the compatible integer type, `((void (*)(_Bool))cbc)(1)` for
+`void cbc(enum b)` (C23's `enum b : bool`, compatible with `_Bool`), is
 compatible (6.7.2.2p4, 6.7.6.3p15), so it too is
 outside the domain rather than undefined. `IntEnumCall` asks what
 `CallReady` asks of a call into the units (a live callee, operands
@@ -10790,7 +10806,7 @@ those for the other parameters, are still checked
 `cbkm_knr_mixed_ub`: `((void (*)())cbkm)(1, 1.0)` for `void cbkm(x, y)
 _Atomic enum c x; int y; {}` is too). The exceptions of 6.5.2.2p6 apply
 as `CallReady` applies them: `((void (*)())cbkx)(1, 1)` for `void
-cbkx(x, y) enum c x; unsigned y; {}` is outside the domain,
+cbkx(x, y) enum b x; unsigned y; {}` is outside the domain,
 `((void (*)())cbkx)(1, -1)` undefined (`cbk_noproto_signed`). The alignment reaches array
 elements and atomic bases (`enum u (*)[2]` and `unsigned (*)[2]`,
 `_Atomic enum u` and `_Atomic unsigned`: `enum_compat_array_atomic`). Two distinct enumerated types with one
@@ -10873,7 +10889,7 @@ declaration of a function with an enumerated signature that the program
 never calls (`enum E get(void);`, not checked by `Slice.checkFunType`). The boundary
 relation takes an enumerated value as its compatible integer type's ABI
 value (`tyShape`, `abiScalar`, `C/AbiDomain.lean`); a definition with a
-parameter of enumerated type that no rule binds (atomic, one byte wide,
+parameter of enumerated type that no rule binds (atomic, `bool`-backed,
 bit-precise or incomplete) is not covered for a call in (`DefCovered`,
 `EnumParams`), and one whose enumerated parameters all have a chunk
 clears that condition (`DefCovered`'s others still apply).
@@ -12759,8 +12775,9 @@ enumerated type but a direct call's callee (`Slice.checkEnumFnSites`,
 enumerated type (or, in a unit with an enumerated type, declared at
 block scope, whose visible type may hold one its merged type does not),
 of a function no unit of the link defines
-(`Driver.CLinkCheck.enumOutOK`). A multi-byte enumerated object has its compatible
-integer type's access (`C.chunkOf`); a one-byte, bit-precise or
+(`Driver.CLinkCheck.enumOutOK`). An enumerated object has its compatible
+integer type's access (`C.chunkOf`; a one-byte one since
+docs/design/ENUMS.md E5a); a `bool`-backed, bit-precise or
 incomplete one has none, nor has an enumerated bit-field (a character
 lvalue reads a member's representation, 6.5p7; *Restrictions*). The
 intake's exclusion of a GNU enumeration with a constant outside `int`,
@@ -15077,7 +15094,7 @@ contracts'). Two readings apply where C99's words are weaker:
 | [Alignment](#c17-4) | 6.3.2.3p1, p7 | inferring the destination type's alignment from the conversion alone (folding a later test of the pointer's low bits, say); a direct load or store of the destination type through the pointer still has that alignment (`Mem.Aligned`), so alignment-based loads and stores at such an access stay allowed; a member access does not (`Red.member` forms the member's designator from a misaligned structure pointer and `Mem.Load` checks only the member's alignment, *Pointer arithmetic within a structure*), so a `char` member read through a `struct S *` from `void *` is no evidence of `struct S`'s alignment |
 | [Pointer operations](#c17-5) | 6.3.2.3p7, 6.5.6p8 | using the first element's representation as the bound of a character pointer derived from it (`(unsigned char *)&a[0] + 5` for `int a[2]`), to rule out its reaching the next element; the library's rule for `memcpy` covers only the library's accesses, not ordinary character-pointer arithmetic |
 | [Conversions (`Conv`)](#c17-160) | 6.5.6p8, 6.5.3.2p4 | deducing, from an evaluated `*p` of an array type with no run-time length that only decays, that `p` designates a whole array object (`a[2]` for `int a[2][3]`, `*(&a + 1)`, a row only partly in its object), which no known GCC or Clang pass does |
-| [Bytes and the uninitialised-read rule](#c17-145) | 3.19.3, 6.2.6.1p4, p5, with DR 260, DR 451 | for a C scalar character read (`Mem.LoadV`), or since #574 a wide scalar read (`Mem.LoadV.wide`), of a byte stored as `.undef` in a block whose `regLike` is false (a foreign `.read` of the byte reports its own value and leaves it `.undef`), giving repeated reads of one indeterminate byte, with no write between, different bits (for a character read with the same signedness, different values), or treating the value read (of a `.undef` byte of a block whose `regLike` is false) as indeterminate: a use of it is undefined only where the consuming operation's own checks make it so for the value picked, never for its indeterminacy (deleting its path, or folding `c == c`, `c` a character, to anything but 1); for a byte of a pointer object whose own represented pointer is to a dead block (a pointer object that still represents a live pointer, one of whose bytes is an equal byte copied from a pointer to a now-dead block, is `c17-143`'s), or a copy of such a byte made after the death (DR 451's proposed response), giving repeated reads different bits, or treating a resolved character read of it as `.undef` (one read and `+ 1` is defined): every successful read that resolves the fragment gives the same determinate byte (`Mem.intByte`, `Mem.fragAddr`, `Mem.RevealDead`, `SemTestsLostFrag.own_unplaced_stable`, `own_copy_dead`; the snapshot and shared view before any reveal are `c17-143`'s interim case); for a pointer load of a pointer object whose own pointee has died, from bytes that are no longer one whole pointer's fragments, treating the value as indeterminate (6.2.4p2) where the load takes `Mem.Decode.ptrInts` (a live pointer that only received an equal byte from another pointer is `c17-143`'s, not this), so deleting the branch of a truth test of it, such as `if (p)`, because the pointee died is forbidden (passing or returning it: `Passable`, `Step.retIndetUB`, `Step.retOutUB` where it happens, *Restrictions* 2) |
+| [Bytes and the uninitialised-read rule](#c17-145) | 3.19.3, 6.2.6.1p4, p5, with DR 260, DR 451 | for a C scalar character read (`Mem.LoadV`; since docs/design/ENUMS.md E5a one of a one-byte enumerated type too), or since #574 a wide scalar read (`Mem.LoadV.wide`), of a byte stored as `.undef` in a block whose `regLike` is false (a foreign `.read` of the byte reports its own value and leaves it `.undef`), giving repeated reads of one indeterminate byte, with no write between, different bits (for a character read with the same signedness, different values), or treating the value read (of a `.undef` byte of a block whose `regLike` is false) as indeterminate: a use of it is undefined only where the consuming operation's own checks make it so for the value picked, never for its indeterminacy (deleting its path, or folding `c == c`, `c` a character, to anything but 1); for a byte of a pointer object whose own represented pointer is to a dead block (a pointer object that still represents a live pointer, one of whose bytes is an equal byte copied from a pointer to a now-dead block, is `c17-143`'s), or a copy of such a byte made after the death (DR 451's proposed response), giving repeated reads different bits, or treating a resolved character read of it as `.undef` (one read and `+ 1` is defined): every successful read that resolves the fragment gives the same determinate byte (`Mem.intByte`, `Mem.fragAddr`, `Mem.RevealDead`, `SemTestsLostFrag.own_unplaced_stable`, `own_copy_dead`; the snapshot and shared view before any reveal are `c17-143`'s interim case); for a pointer load of a pointer object whose own pointee has died, from bytes that are no longer one whole pointer's fragments, treating the value as indeterminate (6.2.4p2) where the load takes `Mem.Decode.ptrInts` (a live pointer that only received an equal byte from another pointer is `c17-143`'s, not this), so deleting the branch of a truth test of it, such as `if (p)`, because the pointee died is forbidden (passing or returning it: `Passable`, `Step.retIndetUB`, `Step.retOutUB` where it happens, *Restrictions* 2) |
 | [Integers](#c17-137) | 6.5.7p4 | taking the sign of `E1`, or that `E1 × 2^E2` is not representable, alone as the reason a signed left shift `E1 << E2` of evaluated operands with `0 ≤ E2 <` the width of the promoted left operand is undefined (deleting its path, or inferring from the operator alone that the result is non-negative or equals `E1 × 2^E2` as an integer) |
 | [Builtins](#c17-6) | 6.7.3p6 | discarding the path of a nonempty copy into a `const` member of a writable object, or assuming the member unchanged across it (PR 3's `WritableAt` makes the structure case undefined; a union whose overlapping member is writable, `union { const int x; int y; } u` copied into through `(void *)&u.x`, still passes until decision 52 (whose designation, kept apart from a `void *` cast's widened bounds, judges it), though the expression names `u.x`, and a copy of the whole union whose writable witnesses come from an alternative other than the one last stored (`{ .x = 1 }` copied to through `&u`, or bits spread over alternatives) stays defined beyond it, until the semantics records the union's last-stored member, and so does a copy into a `const` flexible array element that lies within the structure's size, which also has an unqualified padding witness (a copy through `&s.a[0]` until decision 52; a copy of the whole structure through `&s` beyond it, a separate follow-up): PR 3 keeps #162's designation check for volatility only, and adds none for `const`) |
 | [Builtins](#c17-7) | 7.1.4p1, 7.24.1p2 | using a zero-length copy's `const`-member destination to discard the path (PR 3 keeps it for a pointer that may also designate a writable enclosing object, and decision 52's designated subobject makes it exact; docs/design/C17-PROFILE.md section 4.4) |
@@ -16207,15 +16224,18 @@ over-approximation, and refuses more than the programs it is for:
   p->c` with a character member). Also a full expression with a member
   access to a union whose lvalue is not rooted (`p->i`, `a[k].u.i` for a
   pointer `a`), a dereference, a write, other than at its root, through
-  a union member or a dereference, and an access of character type or of
-  `_Bool` through a union member or a dereference (`((p->i = 2) != 0) +
+  a union member or a dereference, and an access of character type, of
+  `_Bool` or (since docs/design/ENUMS.md E5a) of a one-byte enumerated
+  type through a union member or a dereference (`((p->i = 2) != 0) +
   *q`, `p->i = (*q = 1)`, `*q = (p->i = 2)` with an `unsigned char *q`):
   `p` may point into storage with no declared layout, where `q` may be
   the address of a byte member of the union that the environment
   computed or the program converted, which the units' code cannot see,
   and a character access through it is a representation access (a
   `_Bool` access counts as one, `Touch.Same` taking it as a byte
-  access). Since UA4′ (folded into d72-unions U1) a full expression
+  access, and so, since docs/design/ENUMS.md E5a, does an access of a
+  one-byte enumerated type, `Slice.Expr.reprAccess`,
+  `e5a_onebyte_repr_unseq`). Since UA4′ (folded into d72-unions U1) a full expression
   whose union member accesses are all rooted (`g.i`, `s.u.b[1]`, `*&g.i`)
   is exempt from this clause (`((g.i = 2) != 0) + *q`, `*q = (g.i = 2)`):
   a rooted lvalue names part of a variable, whose block has a declared
@@ -18699,10 +18719,10 @@ refusal.
   (`ptrAlign`, the structure's alignment at the innermost depth; `c17-129`'s
   case, as for a structure pointer), a pointer to a `va_list` object
   excepted (`slice.va-list-ptr` where `Slice.typeReject` refuses it); the
-  enumerated pointees outside the slice (one-byte, bit-precise, 128-bit
-  or incomplete, `enumSliceKind?`; the others are in since
+  enumerated pointees outside the slice (`bool`-backed, bit-precise,
+  128-bit or incomplete, `enumSliceKind?`; the others are in since
   docs/design/ENUMS.md E3-i, GNU ones with a constant outside `int` since
-  E3b, and judged at the value as an integer
+  E3b, one-byte ones since E5a, and judged at the value as an integer
   pointee is), atomic, complex and x87 pointees stay outside the slice. The other exemption stays a model choice: a
   conversion **from** `void *` (`struct S *s = v`, `int *p = v`) checks
   no alignment for any destination type (`fromVoidPtr`, *Alignment*, and
@@ -19342,7 +19362,7 @@ refusal.
   compiled program meets it. *Less defined than C23 (7.21.2; `nullptr_t` is C23's): kept out by* `slice.type` (tests/lean/IntakeTests.lean, the `nullptr_t` guards; the parameter and result guards check the signature check's own message, by role).
 * Calls with enum parameters that have no access are outside the
   domain: a call into a definition with a parameter of an atomic
-  enumerated type, or of one with no chunk (one byte wide, bit-precise
+  enumerated type, or of one with no chunk (`bool`-backed, bit-precise
   or incomplete; `EnumParams`), by the units (`IntEnumCall` in
   `CallUBGuard`: one that could be valid, each enumerated type counted
   as its compatible integer type), has no step, where C defines it
@@ -19353,10 +19373,11 @@ refusal.
   boundary*). The intake admits enumerated parameters only of the
   slice's enumerated types, which have a chunk (`Slice.enumSliceKind?`,
   since docs/design/ENUMS.md E3-ii, which E2c's binding covers), and
-  refuses the rest (one-byte, bit-precise, incomplete and atomic ones,
+  refuses the rest (`bool`-backed, bit-precise, incomplete and atomic ones,
   and named enumerated parameters of variadic definitions), so no
-  compiled program meets it. Stage E5, which gives the remaining
-  enumerated types (no chunk, atomic) their rules, lifts this entry.
+  compiled program meets it. E5a gave one-byte enumerated types a
+  chunk; E5d (atomic ones, after atomics admission) narrows the entry
+  further; the `bool`-backed, bit-precise and incomplete ones stay in it.
 * A floating-point operation in the scope of `#pragma STDC FENV_ACCESS
   ON` (its `fenvAccess` flag) is evaluated in the default environment,
   rounding to nearest with no flags, as outside it (`Red.farith` and the

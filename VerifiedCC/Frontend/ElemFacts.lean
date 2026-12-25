@@ -192,24 +192,14 @@ theorem enumSliceKind?_enumKind {es : Array EnumInfo} {e : Nat} {k : IntKind} (h
     · cases h
   · cases h
 
-/-- An enumerated type's slice kind is wider than a byte, so not `_Bool`. -/
+/-- An enumerated type's slice kind is not `_Bool`. -/
 theorem enumSliceKind?_ne_bool {es : Array EnumInfo} {e : Nat} {k : IntKind} (h : enumSliceKind? es e = some k) :
     k ≠ .bool := by
   rintro rfl
   unfold enumSliceKind? at h
   split at h
   · split at h
-    · rename_i hk; cases h; simp only [Bool.and_eq_true, decide_eq_true_eq] at hk; exact absurd hk.2 (by decide)
-    · cases h
-  · cases h
-
-/-- An enumerated type's slice kind is wider than a byte on x86-64. -/
-theorem enumSliceKind?_size {es : Array EnumInfo} {e : Nat} {k : IntKind} (h : enumSliceKind? es e = some k) :
-    1 < (Target.x86_64_linux.intLayout k).size := by
-  unfold enumSliceKind? at h
-  split at h
-  · split at h
-    · rename_i hk; cases h; simp only [Bool.and_eq_true, decide_eq_true_eq] at hk; exact hk.2
+    · rename_i hk; cases h; exact absurd hk (by decide)
     · cases h
   · cases h
 
@@ -234,7 +224,6 @@ kind (`C.chunkOf`'s enumerated arm). -/
 theorem chunkOf_enum_slice {es : Array EnumInfo} {e : Nat} {k : IntKind} (h : enumSliceKind? es e = some k) :
     VerifiedCC.C.chunkOf Target.x86_64_linux es (.enum e) = VerifiedCC.C.chunkOf Target.x86_64_linux es (.int k) := by
   have hk := enumSliceKind?_enumKind h
-  have hs := enumSliceKind?_size h
   have hok := enumSliceKind?_ok h
   have hb := enumSliceKind?_ne_bool h
   simp only [VerifiedCC.C.chunkOf, hk]
