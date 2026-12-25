@@ -127,7 +127,7 @@ def SymGood (P : Ast.Program) (S : List String) (r : SymRef) : Prop :=
 
 /-- A call is a direct call of a function `d` the unit declares (the first
 of that symbol), used by the unit's definitions (`S`), through a type
-`fty` compatible with `d`'s declared type (`C.funCompat d.type fty`) and
+`fty` compatible with `d`'s declared type (`C.funCompatIn` within the unit, `C.EnumCmp.within`: an enumerated type compatible with its integer type, C17 6.7.2.2p4) and
 with `Slice.CallDefOK` (both prototyped, `d` a definition whose entry
 type, `Slice.defType`, is compatible with the call's, or `d` a
 declaration without a prototype called with no argument through an
@@ -151,7 +151,8 @@ def CallGood (P : Ast.Program) (S : List String) (i : IR.Instr) (vol : Bool := f
       Slice.sseCount (Slice.callType fty args).params ≤ Slice.maxSseArgs ∧
       Typed.funTypeOk P.enums (Slice.callType fty args) true vol = true
   | .call dst (.direct g) sig _ => ∃ s ln d fty args, g = refOf s ln ∧ C.declLinkage P s = some ln ∧ s ∈ S ∧
-      P.functions.toList.find? (·.symbol == s) = some d ∧ C.funCompat d.type fty = true ∧
+      P.functions.toList.find? (·.symbol == s) = some d ∧
+        C.funCompatIn (· == ·) (C.EnumCmp.within P.enums) d.type fty = true ∧
       Slice.CallDefOK d fty args ∧ sigOf? P.enums Target.x86_64_linux (Slice.callType fty args) true = some { sig with vaTys := [], va := false } ∧
       dst.map (·.1) = sig.ret ∧ Typed.callArity fty args = true ∧
       Typed.funTypeOk P.enums (Slice.callType fty args) true vol = true
@@ -209,7 +210,7 @@ theorem argList_expr {Y : Typed.Ctx} {fl vo : Bool} : ∀ {es : List Ast.Expr} {
   | [], [], _ => fun _ h => nomatch h
   | e :: es, q :: qs, h => by
     have h' : Typed.expr Y e fl false vo = true ∧ Typed.argList Y es qs fl false vo = true := by
-      cases fl <;> cases vo <;> simp only [Typed.argList, Bool.and_eq_true] at h <;> exact ⟨h.1.1.1.2, h.2⟩
+      cases fl <;> cases vo <;> simp only [Typed.argList, Bool.and_eq_true] at h <;> exact ⟨h.1.1.1, h.2⟩
     intro e' he'
     rcases List.mem_cons.1 he' with rfl | he'
     · exact h'.1
@@ -252,7 +253,8 @@ theorem exprListRefs_mem {S : List String} : ∀ {es : List Ast.Expr}, (∀ s �
 theorem calleeCompat_of {Y : Typed.Ctx} {fty : FunType} {fn : Ast.Expr} {f : String} {args : Array Ast.Expr}
     (h : Typed.calleeCompat Y fty fn = true ∧ Slice.unprotoCallOk Y.P.functions fn fty args = true)
     (hd : directOf fn = some f) :
-    ∃ d, Y.P.functions.toList.find? (·.symbol == f) = some d ∧ C.funCompat d.type fty = true ∧
+    ∃ d, Y.P.functions.toList.find? (·.symbol == f) = some d ∧
+      C.funCompatIn (· == ·) (C.EnumCmp.within Y.P.enums) d.type fty = true ∧
       Slice.CallDefOK d fty args := by
   obtain ⟨_, _, _, _, _, _, _, _, _, rfl⟩ := directOf_some hd
   obtain ⟨h, hu⟩ := h
@@ -303,7 +305,7 @@ theorem indirect_callType_bounds {fty : FunType} {args : Array Ast.Expr}
   · rw [Slice.callType_of_not_variadic hv hp]
     exact ⟨Nat.le_trans (List.length_filter_le _ _) hn, hs⟩
   · simp only [Typed.callArity, hv, Bool.not_true, Bool.false_or, Bool.and_eq_true, decide_eq_true_eq] at ha
-    exact ha.2
+    exact ha.1.2
 
 /-! ### Small relations -/
 

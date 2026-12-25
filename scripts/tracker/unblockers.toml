@@ -602,15 +602,6 @@ code = "slice.call"
 match = "\\ba call without a prototype through a pointer to a function type that passes \\d+ arguments, more than\\b"
 unblocker = "unclassified"
 
-# A call without a prototype through a pointer to a function with an
-# argument whose type holds an enumerated type (Slice.checkUnprotoCall's
-# enum message, Slice.unprotoPtrArg): enums-abi's until
-# docs/design/ENUMS.md E3-ii, ahead of fn-ptr's rule below.
-[[rule]]
-code = "slice.call"
-match = "\\bwhich holds an enumerated type, is outside the slice until docs/design/ENUMS\\.md E3-ii\\b"
-unblocker = "enums-abi"
-
 # A call without a prototype through a pointer to a function type
 # (Slice.unprotoIndirectMsg): since fn-ptr F3e in the slice with pointers
 # to object types or to void as arguments (Quake's net_main.c,
