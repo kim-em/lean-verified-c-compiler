@@ -23,7 +23,7 @@ Owner: lane A (`Lower.correct`).
 namespace VerifiedCC.Proof.Lower
 
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
-open VerifiedCC.Frontend VerifiedCC.C VerifiedCC.Proof.CStep
+open VerifiedCC.Frontend VerifiedCC.C VerifiedCC.Proof.CStep VerifiedCC.Proof.Progress
 
 /-- **No `C.Red` rule fires at a call node** whose operands are of no
 effect (none is a pending store, for `pendLift`). -/
@@ -107,5 +107,36 @@ theorem NoEffR.not_volHead {h : C.RExpr} {c : List St} (hn : NoEffR h) : ¬VolHe
     | op hnd _ => simp [NodeNE, Frontend.Slice.ExprNode.noEffect, hv] at hnd
   · cases hn with
     | op hnd _ => simp [NodeNE, Frontend.Slice.ExprNode.noEffect] at hnd
+
+/-- **The operands of a call returned in memory** in mid-evaluation are
+typed (`MemRAt.callOp`; the node itself is refused by `TRAt`, and is no
+stage of a statement expression) and of `GR`, at any `mem`. -/
+theorem InvM.memOp {fl vo mem : Bool} {ps : List Program} [Profiles ps] {fn args fty gen ty kids c k a stk m}
+    {T cs es} (hrm : C.retInMem T cs es fty.ret.ty = true)
+    (hinv : InvM fl vo mem ps (.expr (.op (.call fn args fty gen) ty kids) c k a stk m)) :
+    ∃ P, ps[a.unit]? = some P ∧ (∀ x ∈ kids, TRAt (actY P a) fl false vo x) ∧ ∀ x ∈ kids, GR (srcL ps) a x := by
+  obtain ⟨q, hq⟩ := C.comp_of_retInMem hrm
+  have hnt : ∀ {Y : Typed.Ctx} {vl}, ¬TRAt Y fl vl vo (.op (.call fn args fty gen) ty kids) := fun ht =>
+    trAt_call_notComp ht (C.Plug.here (r' := .val .undef [])) q hq
+  obtain ⟨_, _, _, _, _, hg, _⟩ := hinv.sinv
+  have hgr : GR (srcL ps) a (.op (.call fn args fty gen) ty kids) := by
+    rcases hg with hg | ⟨_, E, body, hp, _⟩
+    · exact hg
+    · cases hp
+  have hse : ¬SETAt ps fl false vo mem (.op (.call fn args fty gen) ty kids) c k a := by
+    rintro ⟨-, _, -, -, ⟨E, body, hp, -⟩ | hp⟩ <;> cases hp
+  have hty := hinv.typed.1
+  cases mem with
+  | false =>
+    rcases hty with ⟨_, _, ht, _⟩ | h
+    · exact (hnt ht).elim
+    · exact (hse h).elim
+  | true =>
+    rcases hty with ⟨_, _, ht, _⟩ | h | ⟨-, P, hP, -, hmr⟩
+    · exact (hnt ht).elim
+    · exact (hse h).elim
+    · cases hmr with
+      | callOp _ hk => exact ⟨P, hP, hk, fun x hx => gr_kid hgr hx⟩
+      | tr ht _ => exact (hnt ht).elim
 
 end VerifiedCC.Proof.Lower
