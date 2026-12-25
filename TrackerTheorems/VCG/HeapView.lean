@@ -267,7 +267,7 @@ theorem hview_blocks (m : Mem) (E : List HCell) (x : BlockId) :
 
 theorem readOK_wblk {E : List HCell} {x : BlockId} {blk : Block} {o n al : Nat} :
     ReadOK (wblk E x blk) o n al ↔ ReadOK blk o n al := by
-  simp [ReadOK, wblk, Block.isObject, blockVolFree]
+  simp [ReadOK, BlkAligned, wblk, Block.isObject, blockVolFree]
 
 theorem getBytes_wblk (E : List HCell) (x : BlockId) (blk : Block) (o n : Nat) :
     Mem.getBytes (wblk E x blk) o n = (List.range n).map fun i => wb E x (o + i) (blk.contents (o + i)) := rfl
@@ -395,7 +395,7 @@ theorem PtrTo.loadV_cellAt {m : Mem} {q : Ptr} {b off n : Nat} {s : Bool} {al : 
     m.LoadV (.int n s) al q b off (m.commit q true) (.int x) := by
   obtain ⟨blk, ints, hbk, hok, hi, rfl⟩ := cellValAt_some hc
   refine Mem.LoadV.ofLoad (.mk (h.resolve hbk hok.2.1 hok.2.2.1 (by simpa [Chunk.size] using hok.2.2.2.1)
-    (aligned_at hbk hok.2.2.2.2.1 hok.2.2.2.2.2.1)) hbk ?_) (by simp)
+    (BlkAligned.aligned hbk hok.2.2.2.2.1 hok.2.2.2.2.2.1)) hbk ?_) (by simp)
   have hl := load_cellAt (m := m.commit q true) (ps := .whole) (by rw [cellValAt_commit]; exact hc)
   cases hl with
   | mk _ hb' hd =>
@@ -434,7 +434,7 @@ theorem PtrTo.loadV_ptrCellAt {m : Mem} {q : Ptr} {b off al : Nat} {p : Ptr} {c 
   obtain ⟨blk, hbk, hok, -⟩ := ptrCellAt_some hc
   have hsz : c.size = 8 := by rcases hch with rfl | rfl <;> rfl
   refine Mem.LoadV.ofLoad (.mk (h.resolve hbk hok.2.1 hok.2.2.1 (by rw [hsz]; exact hok.2.2.2.1)
-    (aligned_at hbk hok.2.2.2.2.1 hok.2.2.2.2.2.1)) hbk ?_) (by simp)
+    (BlkAligned.aligned hbk hok.2.2.2.2.1 hok.2.2.2.2.2.1)) hbk ?_) (by simp)
   have hl := load_ptrCellAt (m := m.commit q true) (ps := .whole) hch (by rw [ptrCellAt_commit]; exact hc)
   cases hl with
   | mk _ hb' hd =>

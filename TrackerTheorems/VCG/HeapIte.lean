@@ -25,6 +25,12 @@ choices are framed as the memory's are (`HeapFrame m₀ m₀' []`).
   `MemOK.setChoice`, `Fr.setChoice`, `Fr.commit`, `Fr.heapInv`.
 * `reach_heap_test`, and the statement rules `reach_vcg_iteTo`,
   `reach_vcg_whileTo`, `reach_vcg_forTo`.
+
+Not covered yet (`HFrag`): member access and `&` (the next widening),
+the decay of an array designated through a dereference (`p[1][0]` with
+`int (*p)[2]`), and a pointer loaded through a dereference (`p[0][1]`
+with `int **p`). Reads of `malloc`'s blocks are covered: they record
+alignment 1 and an aligned address (`BlkAligned`).
 -/
 
 namespace VerifiedCC.Logic.VCG
@@ -80,7 +86,9 @@ theorem _root_.VerifiedCC.Logic.MemOK.setChoice {M : Mem} (h : MemOK M) (f : Nat
 section
 variable {L : Linked} {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem}
 
-/-- **The frame with other choices** (module documentation). -/
+/-- **The frame with other choices** (module documentation). It holds for
+any `f` only because nothing in `MemOK` or `Fr` reads choices; if `MInv`
+ever ties choices to constraints, this is the lemma that breaks. -/
 theorem Fr.setChoice (hF : Fr L m₀ A S M) (f : Nat → Option Bool) :
     Fr L { m₀ with ambChoice := f } A S { M with ambChoice := f } :=
   ⟨⟨hF.base.ok.setChoice f, hF.base.chain.setChoice f, fun s hs => by

@@ -18,7 +18,7 @@ namespace VerifiedCC.Logic.VCG
 /-- **A memory for progress**: its blocks read as `m₀`'s, and the
 cells' pointers point where they did. -/
 structure HFwd (m₀ : Mem) (E : List HCell) (m₁ : Mem) : Prop where
-  shape : ∀ b, shapeOf m₁ b = shapeOf m₀ b
+  shape : ∀ b, ShapeLE m₁ m₀ b
   ptr : ∀ c ∈ E, PtrTo m₁ c.q c.b c.off
 
 theorem Shape.revealMore {m m₁ : Mem} (h : Mem.RevealMore m m₁) : Shape m m₁ := by
@@ -28,26 +28,25 @@ theorem Shape.revealMore {m m₁ : Mem} (h : Mem.RevealMore m m₁) : Shape m m�
   | dead hr _ ih => exact (Shape.revealDead hr).trans ih
 
 theorem HInv.hfwd {m₀ m : Mem} {E : List HCell} (hI : HInv m₀ E m) (hE : HCells m₀ E) : HFwd m₀ E m :=
-  ⟨fun b => by simp [shapeOf, hI.blocks], fun c hc => ((hI.cells hE) c hc).2.1⟩
+  ⟨fun b => ShapeLE.of_eq (by simp [shapeOf, hI.blocks]), fun c hc => ((hI.cells hE) c hc).2.1⟩
 
 theorem HFwd.revealMore {m₀ m m₁ : Mem} {E : List HCell} (h : HFwd m₀ E m) (hr : Mem.RevealMore m m₁) :
     HFwd m₀ E m₁ :=
-  ⟨fun b => (shapeOf_revealMore hr b).trans (h.shape b), fun c hc => (h.ptr c hc).shape (Shape.revealMore hr)⟩
+  ⟨fun b => (shapeLE_revealMore hr b).trans (h.shape b), fun c hc => (h.ptr c hc).shape (Shape.revealMore hr)⟩
 
 section
 variable {m₀ m₁ : Mem} {E : List HCell}
 
 theorem HFwd.cellValAt_view (h : HFwd m₀ E m₁) {b : BlockId} {off n : Nat} {s : Bool} {al : Nat} {v : Int}
     (hc : cellValAt (hview m₀ E) b off n s al = some v) : cellValAt m₁ b off n s al = some v := by
-  rw [cellValAt_congr (h.shape b)]; exact cellValAt_hview hc
+  exact cellValAt_le (h.shape b) (cellValAt_hview hc)
 
 /-- A pointer read in the view is one in `m₁`, related. -/
 theorem HFwd.ptrCellAt_view (h : HFwd m₀ E m₁) (hE : HCells m₀ E) {b : BlockId} {off al : Nat} {pv : Ptr}
     (hc : ptrCellAt (hview m₀ E) b off al = some pv) : ∃ p, ptrCellAt m₁ b off al = some p ∧ LeafRel E p pv := by
-  rw [show ptrCellAt m₁ b off al = ptrCellAt m₀ b off al from ptrCellAt_congr (h.shape b) _ _]
   rcases ptrCellAt_hview (fun c hc => (hE c hc).1) hc with h' | ⟨c, hcE, -, -, rfl, h'⟩
-  · exact ⟨pv, h', .inl rfl⟩
-  · exact ⟨c.q, h', .inr ⟨c, hcE, rfl, rfl⟩⟩
+  · exact ⟨pv, ptrCellAt_le (h.shape b) h', .inl rfl⟩
+  · exact ⟨c.q, ptrCellAt_le (h.shape b) h', .inr ⟨c, hcE, rfl, rfl⟩⟩
 
 theorem HFwd.leaf_loadV_cellAt (h : HFwd m₀ E m₁) {p : Ptr} {b off : Nat} {ps : PtrSub}
     (hl : LeafRel E p (.blk b off ps)) {n : Nat} {s : Bool} {al : Nat} {v : Int}
@@ -74,11 +73,10 @@ theorem HFwd.blk (h : HFwd m₀ E m₁) {b : BlockId} {blkV : Block} (hb : (hvie
       blk.kind = blkV.kind := by
   rw [hview_blocks] at hb
   obtain ⟨blk₀, hb₀, rfl⟩ := Option.map_eq_some_iff.mp hb
-  have hs := h.shape b
-  simp only [shapeOf, hb₀] at hs
-  obtain ⟨blk, hb₁, he⟩ := Option.map_eq_some_iff.mp hs
-  simp only [blockShape, Prod.mk.injEq] at he
-  exact ⟨blk, hb₁, he.1, he.2.1, he.2.2.1, he.2.2.2.1⟩
+  rcases (h.shape b).core with ⟨-, h₂⟩ | ⟨blk, blk', hb₁, h₂, e1, e2, e3, e4, -, -⟩
+  · rw [hb₀] at h₂; cases h₂
+  · rw [hb₀] at h₂; cases h₂
+    exact ⟨blk, hb₁, e1, e2, e3, e4⟩
 
 /-- **Pointer arithmetic the view makes on a related leaf** has a real step. -/
 theorem HFwd.leaf_ptrAdd (h : HFwd m₀ E m₁) {p : Ptr} {b off : Nat} {ps : PtrSub}

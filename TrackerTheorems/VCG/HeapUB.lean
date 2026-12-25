@@ -73,11 +73,9 @@ theorem HFwd.block_undef {m' : Mem} (hE : HCells m₀ E) (hF : HFwd m₀ E m') {
       ∀ j, blk.contents j = .undef → blkV.contents j = .undef := by
   rw [hview_blocks] at hb
   obtain ⟨blk₀, hb₀, rfl⟩ := Option.map_eq_some_iff.mp hb
-  have hs := hF.shape b
-  simp only [shapeOf, hb₀] at hs
-  obtain ⟨blk, hb₁, he⟩ := Option.map_eq_some_iff.mp hs
-  simp only [blockShape, Prod.mk.injEq] at he
-  obtain ⟨-, -, hal, -, hct, hty⟩ := he
+  rcases (hF.shape b).core with ⟨-, h₂⟩ | ⟨blk, blk', hb₁, h₂, -, -, hal, -, hct, hty⟩
+  · rw [hb₀] at h₂; cases h₂
+  rw [hb₀] at h₂; cases h₂
   refine ⟨blk, hb₁, hty, hal, fun j hj => ?_⟩
   rw [hct] at hj
   simp only [wblk]

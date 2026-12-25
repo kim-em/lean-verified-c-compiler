@@ -434,7 +434,7 @@ theorem hred_ptrAdd (hE : HCells m₀ E) (hI : HInv m₀ E m) {a₁ i₁ : Ast.E
     rw [hn] at hn'; cases hn'
     obtain ⟨hl', hms⟩ := leaf_ptrAdd hI hE hl hadd hpa
     have hpa' : (hview m₀ E).PtrAdd ((hview m₀ E).norm (.blk b off ps)) ((if sub then -n else n) * sz) _ :=
-      ptrAdd_of_addPtr (m₁ := hview m₀ E) rfl hadd
+      ptrAdd_of_addPtr (m₁ := hview m₀ E) (ShapeLE.refl _ _) hadd
     have hrv := Red.ptrAdd (X := ⟨L, a⟩) (a := a₁) (i := i₁) (ty := ty) ‹_› hpa'
     rw [commitAdd_blk] at hrv
     exact ⟨_, hrv, .ptr hl', hms⟩
@@ -478,7 +478,7 @@ theorem hred_decay {a₁ : Ast.Expr} {cst fe : Bool} {rp} {ty : QualType} {cat :
       cases h₁ with | loc hl =>
       cases hr
       case arrayDecay =>
-        exact ⟨_, .arrayDecay rfl (resolve_decay rfl hbk hok), .ptr hl, .inl rfl⟩
+        exact ⟨_, .arrayDecay rfl (resolve_decay (ShapeLE.refl _ _) hbk hok), .ptr hl, .inl rfl⟩
       all_goals simp_all [storeLhs, liftThrough]
       all_goals exact (hs'.not_pend ‹_›).elim
   · cases hf
