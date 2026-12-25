@@ -1311,6 +1311,10 @@ def runWithScripts (registry : List (String × CompiledUnit)) (injected : List (
           recs := recs.push (discardedLine path d, n)
           dbg := dbg.push (some (DebugRead.expectOf d ob.asm.files, n))
         | .error e => return ← fail s!"lean-cc: {path}: the unit {d.path} (compiled in {d.cwd}) cannot be recompiled: {e}"
+      -- The replays' scripts removed before their results are used; a
+      -- failure is the check's (`runWith` removes them too, however it
+      -- ends).
+      scripts.cleanup
       -- Every AST record given is the record of a unit of the image.
       if let some s := (sidecars.toList.zip usedSidecars.toList).find? (!·.2) |>.map (·.1) then
         return ← fail s!"lean-cc: {s.file}: the frozen unit {s.replay.name} (tag {s.note.tag}) of this AST record is not in the image {path}"

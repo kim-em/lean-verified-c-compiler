@@ -656,37 +656,60 @@ def withRecordedCwd {α : Type} (r : UnitRecord.Record) (act : IO (Except String
 
 /-- The replay scripts (`replayCppScript`) of one loop of replays (a
 checked link's, `--check-image`'s): each script is written once, in a
-private directory that `scratch` makes, and given to every replay of the
-loop whose script would have the same name and text, so that the replays
-name one host compiler and the frontend's probe of it runs once for them
-(`Driver.probeCheckedMemo`, keyed on the compiler's name). The loop's owner
-removes the directories (`cleanup`, or the registry `scratch` adds them
-to) after its last replay, however it ends. And the host compiler as
-`resolveHostCC` found it for a name, `PATH` and caller's directory, found
-once per loop: what this trusts is that the files on `PATH` do not change
-within the loop, as the probe's memo trusts of the host compiler. -/
+private directory that `scratch` makes, and given to every later replay of
+the loop whose script would have the same name and text, so that those
+replays name one host compiler: the compiler part of the frontend's probe
+key is then the same (`Driver.probeCheckedMemo`), and the probe runs once
+for the replays whose other inputs (recorded directory, dialect,
+include-path variables) agree. A replay makes its private directory
+before it finds the host compiler, as without sharing: the loop keeps one
+made directory spare (`spare`) for the next new script. The loop's owner
+removes the directories (`cleanup`) after its last replay, before any
+result of the loop is used, and again however it ends. And the host
+compiler as `resolveHostCC` found it for a name, `PATH` and caller's
+directory, found once per loop: what this trusts is that the files on
+`PATH` do not change within the loop, as the probe's memo trusts of the
+host compiler. -/
 structure ReplayScripts where
   scratch : IO String
   /-- Each script written: its name and text, and its path. -/
   made : IO.Ref (Array ((String × String) × String))
-  /-- Each private directory made, for `cleanup`. -/
+  /-- Each private directory made and not yet removed, for `cleanup`. -/
   dirs : IO.Ref (Array String)
+  /-- A directory made and holding no script yet. -/
+  spare : IO.Ref (Option String)
   /-- Each resolution: the name, `PATH` and caller's directory, and what
   `resolveHostCC` found. -/
   found : IO.Ref (Array ((String × Option String × String) × String))
 
 /-- No replay script yet; directories from `scratch`. -/
 def ReplayScripts.new (scratch : IO String) : IO ReplayScripts :=
-  return { scratch, made := ← IO.mkRef #[], dirs := ← IO.mkRef #[], found := ← IO.mkRef #[] }
+  return { scratch, made := ← IO.mkRef #[], dirs := ← IO.mkRef #[], spare := ← IO.mkRef none,
+           found := ← IO.mkRef #[] }
 
-/-- Remove every directory `rs` made (each attempted; the first failure
-is thrown). -/
+/-- Remove every directory `rs` made, each attempted, forgetting its
+scripts: one whose removal fails is kept for a later `cleanup`, and the
+first failure is thrown. -/
 def ReplayScripts.cleanup (rs : ReplayScripts) : IO Unit := do
+  rs.made.set #[]
+  rs.spare.set none
   let mut err : Option IO.Error := none
+  let mut kept : Array String := #[]
   for d in (← rs.dirs.get).reverse do
-    try IO.FS.removeDirAll d catch e => if err.isNone then err := some e
-  rs.dirs.set #[]
+    try IO.FS.removeDirAll d catch e =>
+      kept := kept.push d
+      if err.isNone then err := some e
+  rs.dirs.set kept.reverse
   if let some e := err then throw e
+
+/-- A private directory for the next new script: the spare one, made now
+if there is none. -/
+def ReplayScripts.reserve (rs : ReplayScripts) : IO String := do
+  if let some d ← rs.spare.get then return d
+  let d ← rs.scratch
+  rs.dirs.modify (·.push d)
+  rs.spare.set (some d)
+  return d
 
 /-- `resolveHostCC cc`, once per name, `PATH` and caller's directory in
 `rs`. -/
@@ -698,14 +721,14 @@ def ReplayScripts.resolve (rs : ReplayScripts) (cc : String) : IO String := do
   return f
 
 /-- The script named `name` with the text `text` in `rs`: the one written
-before, or a new one in a new private directory. -/
+before, or a new one in the spare directory (`reserve`). -/
 def ReplayScripts.script (rs : ReplayScripts) (name text : String) : IO String := do
   if let some (_, p) := (← rs.made.get).find? (·.1 == (name, text)) then return p
-  let dir ← rs.scratch
-  rs.dirs.modify (·.push dir)
+  let dir ← rs.reserve
   let script := dir ++ "/" ++ name
   writeFileChecked script text.toUTF8
   IO.setAccessRights script { user := { read := true, write := true, execution := true } }
+  rs.spare.set none
   rs.made.modify (·.push ((name, text), script))
   return script
 
@@ -737,6 +760,9 @@ def withReplayCpp {α : Type} (scratch : IO String) (r : UnitRecord.Record)
   let name := (System.FilePath.mk fo.hostCC).fileName.getD "cc"
   if let some rs := scripts then
     if !(← callerPathNeedsLink) then
+      -- Its private directory first, as below (`reserve`; a loop's later
+      -- replay that reuses a script makes none).
+      if !(← rs.made.get).any (·.1.1 == name) then discard rs.reserve
       -- Found from the caller's directory, before the replay leaves it, as
       -- below; `callerPathAbs` needs no directory here.
       let found : IO (String × Option String) := do

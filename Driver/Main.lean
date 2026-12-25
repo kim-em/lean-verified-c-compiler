@@ -875,12 +875,10 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
   -- it ends, from the moment it is made, whether or not another's removal
   -- fails, and the first failure is reported (#385, a3).
   let scratchDirs ← IO.mkRef (#[] : Array String)
-  -- The replays' scripts (`CUnit.ReplayScripts`): one per name and text
-  -- for the link's replays, each directory in the registry above.
-  let replayScripts ← CUnit.ReplayScripts.new do
-    let d ← mkTempDir
-    scratchDirs.modify (·.push d)
-    pure d
+  -- The checked link's replay scripts (`CUnit.ReplayScripts`): one per
+  -- name and text for its replays, removed after them, before the
+  -- link's result is used, and again below however the link ends.
+  let replayScripts ← CUnit.ReplayScripts.new mkTempDir
   try
     -- ld (2.40 and later) reads a `%` in a map's name as the output's
     -- name, so the private map's directory has none: in `/tmp` if
@@ -1044,12 +1042,10 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
             | .error e => return .failed (UnitRecord.recordName r) e
             | .ok d =>
               -- A replay that throws (its scratch directory or script
-              -- cannot be made, or, for a script of its own, removed) is
-              -- a failed one too, decided after its cleanup
-              -- (`withReplayCpp`'s `finally`; #1115's sixth review; a
-              -- shared script's directory is the registry's,
-              -- `replayScripts`).
-              let res ← try CUnit.compileRecorded mkTempDir d (scripts := some replayScripts)
+              -- cannot be made, or removed) is a failed one too, decided
+              -- after its cleanup (`withReplayCpp`'s `finally`; #1115's
+              -- sixth review): so each replay here has its own script.
+              let res ← try CUnit.compileRecorded mkTempDir d
                 catch ex => pure (.error s!"its replay failed: {ex}")
               match res with
                 | .error e => return .failed d.path e
@@ -1260,6 +1256,9 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
                                         profile := (CUnit.replayDriverOptions d).cProfile, optLevel := d.level,
                                         debugLines := (CUnit.replayDriverOptions d).codegen.debugLines,
                                         debugPrefixMap := (CUnit.replayDriverOptions d).codegen.debugPrefixMap }
+        -- The replays' scripts removed before their results are used (and
+        -- the link published); a failure is the link's.
+        replayScripts.cleanup
         let us := here ++ replayed.toList
         -- The debug-section read-back (D1b3b): each included input with
         -- source units' records, read from its own bytes (an archive's
@@ -1464,6 +1463,7 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
       writeAstRecord o f (← units.get)
   finally
     let mut err : Option IO.Error := none
+    try replayScripts.cleanup catch e => err := some e
     for d in (← scratchDirs.get).reverse do
       try IO.FS.removeDirAll d catch e => if err.isNone then err := some e
     if let some e := err then throw e
