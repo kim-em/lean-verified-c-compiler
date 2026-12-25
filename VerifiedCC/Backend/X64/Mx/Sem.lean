@@ -554,13 +554,14 @@ theorem argsShape_of_argsFit : ∀ {ps : List (Bits × VReg)} {fl : List Bool} {
     simp [argsFit] at h
 
 /-- The stack pointers the environment may call in with: 16-byte
-aligned, above the guard with room for a return address, and where the
+aligned, above the guard with room for the profile's `envSlot` (the return
+address, on x86-64), and where the
 environment's share of the stack `O` puts a call in's stack top (at a
 wait state with call stack `stk` and bound `sp`, with `h` the live
 allocations after the call in's operations; under `EnvStack.windows` at or below `envTop`,
 as `Cfg.EnvSP`). -/
 def EnvSP (FL : FlatLayout) (O : EnvStack) (stk : List Frame) (sp : Nat) (h : Heap) (sp' : Nat) : Prop :=
-  sp' % 16 = 0 ∧ FL.stackLo + 8 ≤ sp' ∧ O.top stk sp h sp'
+  sp' % 16 = 0 ∧ FL.stackLo + FL.prof.envSlot ≤ sp' ∧ O.top stk sp h sp'
 
 /-! ### Instructions -/
 
@@ -1129,7 +1130,8 @@ inductive Step : State → Option C.Event → State → Prop
         (.run { a with regs := ρ, heap := heapDrop FL.stackLo (chainBase a stk) (heapAfter h ops) } is t stk m')
   /-- The environment calls a function of the units, with a 16-byte
   aligned stack pointer `sp'` of its choice, above the guard with room for
-  a return address, where `O` lets it call in (`EnvSP`), forgetting the
+  the profile's `envSlot` (a return address, on x86-64), where `O` lets
+  it call in (`EnvSP`), forgetting the
   environment's stack buffers below `sp'` (as `Cfg.FStep.callIn`). -/
   | callIn {stk m sp h f args ops m' u fn fr sp' b ρ} :
       EnvResp P FL O stk sp m h ops m' →
