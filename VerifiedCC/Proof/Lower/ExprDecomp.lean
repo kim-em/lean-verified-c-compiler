@@ -1501,7 +1501,7 @@ theorem LowRAt.decomp : ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → co
   | _, _, _, _, _, _, .bfload .., _, _, ht | _, _, _, _, _, _, .bfassign .., _, _, ht
   | _, _, _, _, _, _, .bfcompound .., _, _, ht | _, _, _, _, _, _, .bfincDec .., _, _, ht => by
     exfalso
-    rcases ht with h | h | h | h
+    rcases ht with h | h | h | h | ⟨⟨⟩, -⟩
     · exact typed_bf (by simp [BfNode, isBfDesig]) h
     · simp [Typed.lvalue] at h
     · simp [Typed.callee] at h

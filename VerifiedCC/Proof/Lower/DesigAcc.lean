@@ -534,7 +534,7 @@ open VerifiedCC.Frontend VerifiedCC.Proof.CStep
 theorem node'_builtin {am : Bool} {vo : Bool} {fl : Bool} {Y : Typed.Ctx} {o args nm fe ty c l}
     (h : SrcTAt Y ⟨fl, vo, false, am⟩ (.mk (.builtin (.overflow o) args nm fe) ty c l)) :
     Typed.node' Y ty (.builtin (.overflow o) args nm fe) fl false vo am = true := by
-  rcases h with h | h | h | h
+  rcases h with h | h | h | h | ⟨⟨⟩, -⟩
   · cases fl
     · simpa [Typed.expr] using h
     · simp only [Typed.expr] at h; split at h
@@ -567,7 +567,7 @@ theorem memcpyPtrOk_ptr {es : Array EnumInfo} {d : Ast.Expr} (h : Typed.memcpyPt
 theorem node'_memcpy {am : Bool} {vo : Bool} {fl : Bool} {Y : Typed.Ctx} {args nm fe ty c l}
     (h : SrcTAt Y ⟨fl, vo, false, am⟩ (.mk (.builtin .memcpy args nm fe) ty c l)) :
     Typed.node' Y ty (.builtin .memcpy args nm fe) fl false vo am = true := by
-  rcases h with h | h | h | h
+  rcases h with h | h | h | h | ⟨⟨⟩, -⟩
   · cases fl
     · simpa [Typed.expr] using h
     · simp only [Typed.expr] at h; split at h
@@ -599,7 +599,7 @@ theorem srcT_memcpy_ptr {am : Bool} {vo : Bool} {fl : Bool} {Y : Typed.Ctx} {arg
 theorem node'_vaCopy {am : Bool} {vo : Bool} {fl : Bool} {Y : Typed.Ctx} {args nm fe ty c l}
     (h : SrcTAt Y ⟨fl, vo, false, am⟩ (.mk (.builtin .vaCopy args nm fe) ty c l)) :
     Typed.node' Y ty (.builtin .vaCopy args nm fe) fl false vo am = true := by
-  rcases h with h | h | h | h
+  rcases h with h | h | h | h | ⟨⟨⟩, -⟩
   · cases fl
     · simpa [Typed.expr] using h
     · simp only [Typed.expr] at h; split at h
@@ -633,7 +633,7 @@ theorem srcT_vaCopy_ptr {am : Bool} {vo : Bool} {fl : Bool} {Y : Typed.Ctx} {arg
 theorem srcT_va_ptr {am : Bool} {vo fl : Bool} {Y : Typed.Ctx} {b nm fe ty c l} {e : Ast.Expr} (hb : b = .vaStart ∨ b = .vaEnd)
     (h : SrcTAt Y ⟨fl, vo, false, am⟩ (.mk (.builtin b ⟨[e]⟩ nm fe) ty c l)) : isPtrTy e.ty = true := by
   have h' : Typed.node' Y ty (.builtin b ⟨[e]⟩ nm fe) fl false vo am = true := by
-    rcases h with h | h | h | h
+    rcases h with h | h | h | h | ⟨⟨⟩, -⟩
     · cases fl
       · simpa [Typed.expr] using h
       · simp only [Typed.expr] at h; split at h
@@ -649,7 +649,7 @@ theorem srcT_va_ptr {am : Bool} {vo fl : Bool} {Y : Typed.Ctx} {b nm fe ty c l} 
 /-- `va_arg`'s operand is a pointer (`Typed.node'`, `Typed.nodeF`). -/
 theorem srcT_vaArg_ptr {am : Bool} {vo fl : Bool} {Y : Typed.Ctx} {ty c l} {e : Ast.Expr}
     (h : SrcTAt Y ⟨fl, vo, false, am⟩ (.mk (.vaArg e) ty c l)) : isPtrTy e.ty = true := by
-  rcases h with h | h | h | h
+  rcases h with h | h | h | h | ⟨⟨⟩, -⟩
   · cases fl
     · simp only [Typed.expr, Typed.node', Bool.and_eq_true] at h; exact isPtrTy_of_isPtr h.1.1.2
     · simp only [Typed.expr] at h; split at h
