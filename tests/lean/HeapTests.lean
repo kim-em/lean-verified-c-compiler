@@ -504,11 +504,11 @@ A pointer `malloc` returns, stored and read back, may be ambiguous
 it unchanged in a conversion from `void *` (`fromVoidPtr`: no alignment
 check, `Conv.ptrToPtr`), the form of `g = malloc(..)` and of nauty's
 `(type *)ALLOCS(..)`, and in one to a type of alignment 1 (`free(g)`'s
-`graph *` to `void *`); an identity cast such as nauty's `GRAPHROW`,
+`graph *` to `void *`); the identity cast inside nauty's `GRAPHROW`,
 `(set *)(g)` for `graph *g` with `set` and `graph` both `setword`, is
 elaborated as `.conv .cast` and keeps any pointer (`ptrVal_cast`). An
-ambiguous pointer to a type aligned more than 1, from a pointer to a
-non-`void` type, is not covered. -/
+ambiguous pointer to a type aligned more than 1, in a conversion that
+neither only adds qualifiers nor is from `void *`, is not covered. -/
 
 section AmbCasts
 
@@ -542,12 +542,11 @@ example {X : Ctx} {m : Mem} {b₁ b₂ i : Nat} {s : PtrSub} :
       castPtr X m tPV.ty tPUL.ty (.amb b₁ b₂ i s) = some (.amb b₁ b₂ i s) :=
   ⟨castPtr_of_fromVoidPtr _ rfl, castPtr_of_fromVoidPtr _ rfl⟩
 
-/-- `g = malloc(..)`, unambiguous: the start of a block `EnvOps.alloc`
-makes (recorded alignment 1, a 16-aligned address), from `void *` to a
-pointer to the 8-aligned `set`, is kept, whatever the block's recorded
-alignment (`fromVoidPtr`). -/
-example {X : Ctx} {m : Mem} {n a : Nat} {blk : Block}
-    (hb : (m.alloc n 1 .unknown (.object true) .envHeap false).1.blocks m.next = some blk) :
+/-- `g = malloc(..)`, unambiguous: the start of the block `EnvOps.alloc`
+makes (recorded alignment 1; here at any address `a`, a synthetic
+fixture), from `void *` to a pointer to the 8-aligned `set`, is kept,
+whatever the block's alignment (`fromVoidPtr`). -/
+example {X : Ctx} {m : Mem} {n a : Nat} {blk : Block} :
     castPtr X ((m.alloc n 1 .unknown (.object true) .envHeap false).1.update m.next
         { blk with addr := some a, exposed := true, shared := true })
       tPV.ty tPUL.ty (.blk m.next 0 .whole) = some (.blk m.next 0 .whole) :=

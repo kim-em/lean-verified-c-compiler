@@ -359,7 +359,7 @@ example : alignUp 8 16 = 16 ∧ alignUp 16 16 = 16 ∧ slotSize 32 = 32 ∧ slot
 pointer on (C17 6.5.2.3p4 designates a member of an object of the
 structure's type), even when the selected member alone would fit, and a
 block that is dead or not an object, and `castPtr`, outside the
-qualifier-only case (6.3.2.3p2, tried first), refuses a pointer whose
+qualifier-only and from-`void *` cases (6.3.2.3p2, p1, tried first), refuses a pointer whose
 offset is not a multiple of the new pointee's alignment, or whose block
 is aligned to it neither by its recorded alignment nor by its fixed
 address (`BlkAligned`), or whose block is dead. These are the helpers'

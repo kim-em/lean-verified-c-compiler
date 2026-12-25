@@ -303,9 +303,9 @@ def decayPtr (X : Ctx) (m : Mem) : Ast.Expr → Option Ptr
   | _ => none
 
 /-- **A conversion between pointer types** (`Conv.ptrToPtr`, C17
-6.3.2.3p2, p7), in a supported subset: it keeps the pointer from `src` to
+6.3.2.3p1, p2, p7), in a supported subset: it keeps the pointer from `src` to
 a pointer to `q` when it only adds qualifiers (`addsQuals`) or converts
-from `void *` (`fromVoidPtr`, which `Conv.ptrToPtr` accepts with no
+from a pointer to qualified or unqualified `void` (`fromVoidPtr`, which `Conv.ptrToPtr` accepts with no
 alignment check, the model's exception to 6.3.2.3p7; docs/C-SEMANTICS.md,
 *Alignment*), both tried first and keeping any pointer, or when the pointer is a block pointer of a live block aligned to the
 alignment a pointer to `q` must have (`ptrAlign`) by its recorded
@@ -317,7 +317,8 @@ alignment on it, asks alignment 1. Both types must be pointer types
 block or not (a null `.addr 0`, a foreign address or an ambiguous
 pointer included). An ambiguous pointer
 (`.amb`, such as a stored `malloc` result whose address is also one past
-another block) is kept when `q` asks alignment 1 (`void *`, `char *`),
+another block), when neither `addsQuals` nor `fromVoidPtr` applies, is
+kept when `q` asks alignment 1 (`void *`, `char *`),
 which every pointer meets in every placement, whatever `Mem.norm` makes
 of it in the memory of the step; to a type aligned more than 1 it is
 not covered (`none`), since its normalised block depends on the
@@ -326,9 +327,9 @@ memories here (`LiveLE`, `CellsLE`) do not keep. Otherwise the alignment
 case asks for a block pointer. `ptrVal` applies it to the frontend's
 `.conv .pointerToPointer` nodes only; an identity cast (`.conv .cast`)
 is not one (`ptrVal` keeps its pointer by `castSameB`). So other defined conversions, those that
-do more than add qualifiers, give `none`, not their result: of a null
-pointer (`.addr 0`, which 6.3.2.3p4 converts to null) or another
-non-block pointer, of a pointer whose block is aligned for `q` neither
+do more than add qualifiers and are not from `void *`, give `none`, not
+their result: of a null pointer (`.addr 0`, which 6.3.2.3p4 converts to
+null) or another `.addr` pointer, of a pointer whose block is aligned for `q` neither
 by its recorded alignment nor by its fixed address (`BlkAligned`; one
 aligned only by a placement other constraints force), of an ambiguous
 pointer to a type aligned more than 1 (above), and of the
@@ -1719,8 +1720,9 @@ theorem castPtr_of_addsQuals {X : Ctx} {m : Mem} {q₀ q : QualType} (p : Ptr) (
     castPtr X m (.pointer q₀) (.pointer q) p = some p := by
   simp [castPtr, h]
 
-/-- A conversion from `void *` (`fromVoidPtr`, which `Conv.ptrToPtr`
-accepts with no alignment check) keeps any pointer. -/
+/-- A conversion from a pointer to qualified or unqualified `void`
+(`fromVoidPtr`, which `Conv.ptrToPtr` accepts with no alignment check,
+C17 6.3.2.3p1) keeps any pointer. -/
 theorem castPtr_of_fromVoidPtr {X : Ctx} {m : Mem} {q₀ q : QualType} (p : Ptr) (h : fromVoidPtr (.pointer q₀) = true) :
     castPtr X m (.pointer q₀) (.pointer q) p = some p := by
   simp [castPtr, h]
