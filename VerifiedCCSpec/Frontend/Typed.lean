@@ -1344,6 +1344,14 @@ a `goto`'s target, and the lowering numbers it. -/
 def labelsOk (body : Stmt) : Bool :=
   (labelNames body).Nodup && (gotoNames body).all (· ∈ labelNames body)
 
+/-- An lvalue conversion carrying the entry-only marker (`fromCast`), which
+only the semantics' read of a volatile parameter at entry has
+(`C.paramRead`, `C.EntryRead`): the frontend marks only a kind a cast
+performs (`CastFlagOK`, `ConvKind.castable`), never `lvalue`. -/
+def entryMark : ExprNode → Bool
+  | .conv .lvalue _ true _ _ => true
+  | _ => false
+
 /-- The typing facts of a function definition: no parameter is a
 `_Bool`, and its parameters and locals have distinct names and object
 types with a positive size (`objSize`, structures and unions of the
@@ -1356,7 +1364,9 @@ C's values of type `_Bool` that the proof does not track
 (docs/C-SEMANTICS.md, *Known restrictions*). A variadic definition has a
 prototype (an identifier list has no ellipsis, C17 6.7.6p1), which a
 frontend type need not say, so it is asked here (`Slice.checkFunction`
-refuses the rest). -/
+refuses the rest). No expression of the body carries the entry-only
+marker (`entryMark`): the read `C.volEntry` makes of a volatile
+parameter is the semantics' own, never the program's (`C.EntryRead`). -/
 def func (T : Target) (P : Program) (f : FunctionDecl) (b : FunctionBody) :
     (floats : Bool := false) → (vla : Bool := false) → (vol : Bool := false) → (atom : Bool := false) → Bool
   | false, false, vo, atom =>
@@ -1376,7 +1386,7 @@ def func (T : Target) (P : Program) (f : FunctionDecl) (b : FunctionBody) :
     (b.params.toList.map (·.var.name) ++ blockVars b.body).Nodup &&
     stmt X f.type.ret b.body false false vo atom &&
     stmtScoped (b.params.toList.map (·.var.name)) b.body &&
-    jumps false false b.body && labelsOk b.body
+    jumps false false b.body && (labelsOk b.body && !Slice.Stmt.anyNode entryMark b.body)
   -- With `floats`, also floating parameters, of the same floating types
   -- as the function type's.
   | true, false, vo, atom =>
@@ -1395,7 +1405,7 @@ def func (T : Target) (P : Program) (f : FunctionDecl) (b : FunctionBody) :
     (b.params.toList.map (·.var.name) ++ blockVars b.body).Nodup &&
     stmt X f.type.ret b.body true false vo atom &&
     stmtScoped (b.params.toList.map (·.var.name)) b.body &&
-    jumps false false b.body && labelsOk b.body
+    jumps false false b.body && (labelsOk b.body && !Slice.Stmt.anyNode entryMark b.body)
   -- With `vla`, the variably modified views of the parameters
   -- (`Slice.QualType.vmSlice?`), and the variable length array objects
   -- (`Slice.QualType.vlaObject?`): such an object has no static size (C17
@@ -1423,7 +1433,7 @@ def func (T : Target) (P : Program) (f : FunctionDecl) (b : FunctionBody) :
     (b.params.toList.map (·.var.name) ++ bv).Nodup &&
     stmt X f.type.ret b.body fl true &&
     stmtScoped (b.params.toList.map (·.var.name)) b.body true &&
-    jumps false false b.body && labelsOk b.body
+    jumps false false b.body && (labelsOk b.body && !Slice.Stmt.anyNode entryMark b.body)
 
 /-- A function type with a signature of the slice: its parameters and
 result slice types (or `void`), so that the lowering gives it a signature
