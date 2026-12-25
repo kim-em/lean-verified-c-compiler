@@ -23574,6 +23574,12 @@ MUTATIONS += [
          hunks=[("    (∃ ops₁ ops₂ m₁, ops = ops₁ ++ ops₂ ∧ m.EnvOps (E.area log) ops₁ m₁ ∧",
                  "    (∃ ops₁ ops₂ m₁, ops = ops₁ ++ ops₂ ∧ ops₁ = [] ∧ m₁ = m ∧")],
          test=(C_TESTS_CV, "uncovered_after_reads_marked")),
+    dict(id="q5-initmem-mark",
+         what="InitMem.noEnvMark: a startup memory may mark a block as a returned call out's result buffer, so a foreign write to an exported global can be the environment's violation from the start",
+         file=C_PROG,
+         hunks=[("  noEnvMark : ∀ b blk, m.blocks b = some blk → blk.envNoWrite = false",
+                 "  noEnvMark : ∀ b blk, m.blocks b = some blk → blk.envNoWrite = blk.envNoWrite")],
+         test=("VerifiedCC/C/SemTestsEvalOrderSteps.lean", "m0M_not_init")),
 ]
 
 # --- Milestone 14, function specifications (#239): `CallInTotal`,

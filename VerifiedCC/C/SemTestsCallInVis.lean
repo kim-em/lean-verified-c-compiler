@@ -400,8 +400,11 @@ theorem uncovered_after_reads_alloc0 :
 
 /-! ### The uncovered variant with a returned call out's result buffer -/
 
-/-- A returned call out's result buffer at 4096, shared, marked
-(`Block.envNoWrite`, as `Step.extRet` marks one). -/
+/-- A synthetic stand-in for a returned call out's result buffer: `bufBlk`
+(a shared, exposed `char[16]`) moved to 4096 and marked
+(`Block.envNoWrite`, as `Step.extRet` marks one), not the untyped,
+unexposed block `CallStep.externalMem` allocates; only the mark and the
+sharing matter here. -/
 def resBlk : Block := { bufBlk with addr := some 4096, contents := fun _ => .int 0, envNoWrite := true }
 def memR (f : Block) : Mem := { mem f with blocks := fun b => if b = 2 then some resBlk else (mem f).blocks b, next := 3 }
 /-- `m₀` with the marked buffer as block 2. -/

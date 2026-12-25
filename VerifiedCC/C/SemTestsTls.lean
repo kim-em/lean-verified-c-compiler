@@ -729,7 +729,10 @@ theorem LV_initMem : InitMem LV mV := by
     all_goals first | (injection hb with hb; subst hb; exact (Linked.loaderDataOf_nil rfl _).symm) | simp at hb,
     rfl, rfl, fun b blk hb ho _ => by
     revert hb; simp only [mV, mV₀]; intro hb; repeat' split at hb
-    all_goals first | (injection hb with hb; subst hb; first | (simp [vBlk, Block.isObject] at ho; done) | exact trivial) | simp at hb⟩
+    all_goals first | (injection hb with hb; subst hb; first | (simp [vBlk, Block.isObject] at ho; done) | exact trivial) | simp at hb,
+    fun b blk hb => by
+    first | rfl | (revert hb; simp only [mV, mV₀]; intro hb; repeat' split at hb
+                   all_goals first | (injection hb with hb; subst hb; rfl) | simp at hb)⟩
   · intro b s hs
     rw [LV_syms] at hs
     match b, hs with

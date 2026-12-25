@@ -2078,7 +2078,8 @@ assumes of the other code in the process:
     with its operations (`Mem.EnvOps`), as any live shared storage of the
     units. After the return, in a later call out or in a callback, it may
     still read them but may not write them: `C.Step.extRet` marks the
-    buffer (`Block.envNoWrite`), and a write operation that reaches one
+    buffer (`Block.envNoWrite`; no startup block is marked,
+    `C.InitMem.noEnvMark`), and a write operation that reaches one
     of its bytes fails `Block.EnvWritable`. Two judgments follow, in
     order. First, the operations: those before the write are permitted
     or not as before, and if they are, the write makes the operations

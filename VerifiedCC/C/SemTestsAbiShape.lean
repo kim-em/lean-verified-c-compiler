@@ -161,8 +161,10 @@ theorem callInUncovered_covered (L : Linked) (E : EnvSpec) {stk m fa ops u d bod
 
 /-- **Nor is it at an address where no function may be called**, after
 any prefix of the operations the environment may make (the empty one
-included): there the call in is a `callIn` violation
-(`callIn_no_target`). -/
+included): there a call in whose operations are admissible (permitted,
+or not permitted after a permitted prefix) is a `callIn` violation
+(`callIn_no_target`); one whose read disagrees with memory is impossible
+under either label. -/
 theorem callInUncovered_no_target (L : Linked) (E : EnvSpec) {stk m fa ops}
     (hops : ∀ ops₁ ops₂ m₁, ops = ops₁ ++ ops₂ → m.EnvOps (E.area log) ops₁ m₁ →
       ¬ ∃ u d body, CallInTarget L m₁ fa u d body) :

@@ -3337,7 +3337,8 @@ destination's padding through a character type is defined. Indeterminate member 
   buffer is live (until the end of the full expression frees it, or,
   where a jump abandons the full expression, until the caller's
   activation returns), but its operations may not write it: `Step.extRet`
-  marks the buffer (`Mem.endEnvWrite`, `Block.envNoWrite`), and a later
+  marks the buffer (`Mem.endEnvWrite`, `Block.envNoWrite`; no startup
+  block is marked, `InitMem.noEnvMark`), and a later
   write operation of the environment's that reaches it fails
   `Block.EnvWritable` (Quake Q5 PR C2, F2). Its operations are then not
   permitted (`Mem.EnvBadOps.writeBad`, after the permitted ones before
@@ -3348,8 +3349,9 @@ destination's padding through a character type is defined. Indeterminate member 
   shapes before the operations for a `callIn` (`CallInShape`), and for a
   `callInUncovered` a target outside the ABI relation's domain after a
   permitted prefix of the operations (the prefix with no operations
-  included), so that a read in the response that makes the callee
-  callable counts. The buffer stays
+  included), so that a read in the response, before its first operation
+  that is not permitted, that makes the callee callable counts (a read
+  after that operation is in no permitted prefix, and does not). The buffer stays
   shared: a later call's contract sees it in the current shared view as
   before, so its precondition's verdict can still depend on it
   (docs/TRUST.md). This takes nothing from a program: no store of the

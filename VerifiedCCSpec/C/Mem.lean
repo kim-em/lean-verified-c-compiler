@@ -132,14 +132,17 @@ structure Block where
   loaderData : Option String := none
   /-- **The environment may no longer write the block**: the result
   buffer of a call out returned in memory (psABI §3.2.3: the hidden
-  argument), after that call's return. C17 6.2.4p8 gives a temporary
-  (an object only for a value with an array member) a lifetime that ends
-  with its containing full expression or full declarator (6.8p4); the
-  model gives every such buffer one, a model choice (docs/C-SEMANTICS.md,
-  row c17-1568-1), that ends where the model's full expression ends
+  argument), after that call's return. C17 6.2.4p8 gives a non-lvalue
+  expression of structure or union type with an array member (including,
+  recursively, members of all contained structures and unions) an object
+  with temporary lifetime, which ends at the end of the containing full
+  expression (6.8p4) or full declarator (6.7.6p3); the model gives every
+  such buffer a lifetime, a model choice (docs/C-SEMANTICS.md, row
+  c17-1568-1), that ends where the model's full expression ends
   (`Step.tmpsEnd` frees the buffer) or, where a jump out of a statement
   expression abandons the full expression, when the caller's activation
-  returns (`Mem.endEnvWrite`). That the environment's write access to it
+  is left (the buffer is among its scopes' blocks, which `Mem.freeAll`
+  frees, `Cont.addBase`). That the environment's write access to it
   ends at the return is the premise of Quake Q5 PR C2, F2 (docs/TRUST.md).
   Set only by `Step.extRet`, on the block `Act.outDest` keeps; read only
   by the environment's write rules (`Block.EnvWritable`: the `write`
@@ -151,7 +154,8 @@ structure Block where
   shared: the environment still reads it and contracts still see it
   (`Mem.SharedAt`, `Mem.sharedView`), and neither a store of the units'
   nor an `asm` block's own access (`AsmAccess`) reads the mark. `false`
-  for every other block, every allocation's included. -/
+  for every other block: every allocation's, and every startup block's
+  (`InitMem.noEnvMark`). -/
   envNoWrite : Bool := false
 
 /-- The block is an object (not a function designator). -/

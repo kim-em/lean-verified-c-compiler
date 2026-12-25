@@ -6898,8 +6898,9 @@ completes" clause is judged with the marks erased, `Mem.eraseEnvMarks`)
 and `C.EnvViolation`'s `callInUncovered` arm (whose `EnvBadOps` arm
 judges the target after a prefix of the operations the environment may
 make, so that a marked write after a read that makes the callee
-callable is still classified).
-Each of the five below is killed by its named test when run locally. `q5-envops-write-mark` also breaks
+callable is still classified), and `C.InitMem`'s `noEnvMark` (no startup
+block is marked).
+Each of the six below is killed by its named test when run locally. `q5-envops-write-mark` also breaks
 `Proof.CStep.envOps_widen`, which `SemTestsCallOutMem` imports, so its
 test is in VerifiedCC/C/SemTestsCallOutMemPlace.lean; so is
 `q5-envplace-erase`'s, since the proofs elsewhere that use the erased
@@ -6914,6 +6915,7 @@ only its proof.
 | `q5-envview-mark` | C/Env | Mem.envView: an `asm` block's contract sees the mark | C/SemTestsCallOutMem `envView_after_return` | not measured |
 | `q5-envplace-erase` | C/Step | Step.envPlaceUB: no completing execution judged on the marked memory | C/SemTestsCallOutMemPlace `marked_write_no_fallback` | not measured |
 | `q5-uncov-prefix` | C/Step | EnvViolation (callInUncovered): in the EnvBadOps arm, the target is judged before the operations | C/SemTestsCallInVis `uncovered_after_reads_marked` | not measured |
+| `q5-initmem-mark` | C/Program | InitMem.noEnvMark: a startup memory may mark a block | C/SemTestsEvalOrderSteps `m0M_not_init` | not measured |
 
 ## #440 PR 3b: conversions between pointers and integers
 

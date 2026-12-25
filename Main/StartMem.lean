@@ -375,6 +375,8 @@ theorem blockFor_eff : (blockFor S FL f₀ sh s).eff = fun _ => none := by
   unfold blockFor; split <;> (try split) <;> (try split) <;> rfl
 theorem blockFor_loaderData : (blockFor S FL f₀ sh s).loaderData = none := by
   unfold blockFor; split <;> (try split) <;> (try split) <;> rfl
+theorem blockFor_envNoWrite : (blockFor S FL f₀ sh s).envNoWrite = false := by
+  unfold blockFor; split <;> (try split) <;> (try split) <;> rfl
 theorem blockFor_key (sh' : Bool) : key (blockFor S FL f₀ sh s) = key (blockFor S FL f₀ sh' s) := by
   unfold blockFor; split <;> (try split) <;> (try split) <;> rfl
 theorem blockFor_size (sh' : Bool) (FL' : Bridge.FlatLayout) (f₀' : Nat → Option (BitVec 8)) :
@@ -589,7 +591,11 @@ theorem startMem_spec {S : Linked} {FL : Bridge.FlatLayout} {f₀ : Nat → Opti
     fun _ _ hb ho => by
       rcases blockAt_cases (startMem_blocks hb) with ⟨_, -, -, rfl⟩ | ⟨_, -, -, -, rfl⟩
       · exact blockFor_fragsWhole ho
-      · simp [litBlock, Block.isObject] at ho⟩, ⟨rfl, ?_, ?_⟩⟩
+      · simp [litBlock, Block.isObject] at ho,
+    fun _ _ hb => by
+      rcases blockAt_cases (startMem_blocks hb) with ⟨_, -, -, rfl⟩ | ⟨_, -, -, -, rfl⟩
+      · first | exact blockFor_envNoWrite | rfl
+      · rfl⟩, ⟨rfl, ?_, ?_⟩⟩
   · intro b s hs
     refine ⟨_, by simp only [startMem, startMem₀, blockAt, hs]; rfl, initBlock_blockFor hB (List.mem_of_getElem? hs) FL f₀ _, blockFor_alive,
       blockFor_born, blockFor_died⟩

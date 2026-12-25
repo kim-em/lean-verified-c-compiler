@@ -1663,11 +1663,13 @@ violation. Its target is judged in the memory after a prefix of the
 operations the environment may do (`Mem.EnvOps`), where the rest are not
 permitted (`Mem.EnvBadOps`), or after all of them: a read in the response
 may share the callee before a later operation breaks the contract. A
-prefix with no operations judges it in the memory before them. Under
-`MInv`, and with no block at the address owned by `.envHeap`, a target
-after one prefix is one after every longer permitted prefix
-(`Proof.CStep.callInTarget_envOps`), so which split is taken does not
-matter there. A response
+prefix with no operations judges it in the memory before them. The
+split matters: only a prefix that includes the read that shares the
+callee has the target. Under `MInv`, and with no block at the address
+owned by `.envHeap`, a target after one prefix is one after every longer
+permitted prefix of the same execution (`Proof.CStep.callInTarget_envOps`),
+so a witness at one split carries forward to the split at the first
+operation that is not permitted. A response
 whose values do not have the shapes of the pending call's result
 (`RetShape`) or the callee's incoming list (`CallInShape`, `inShapes`:
 its parameters, after a result returned in memory's address) is impossible: it

@@ -312,4 +312,19 @@ theorem marked_write_no_fallback {L : Linked} {log : List Event} {f args hist rt
     exact hno ⟨_, .read (pMem_readOK false) (.write (b := 3) (blk := pInt) (base := Mem.addrBound - 8)
       ⟨rfl, rfl, rfl, rfl, rfl, Nat.le_refl _, by simp [pInt, Mem.addrBound]⟩ (by env_writable) .nil)⟩
 
+/-- **The same response is the environment's violation** (`Step.envBad`):
+the read completes through block 3 (`pMem_readOK`), after which the write
+of the address is of a marked block (block 1 or 3), so the operations
+are not permitted (`Mem.EnvBadOps.read`, then `Mem.EnvBadOps.writeBad`). -/
+theorem marked_write_envWrong {L : Linked} {log : List Event} {f args hist rt e c k a stk} :
+    Step L EnvSpec.any log (.wait (.pending f args hist rt e c k a :: stk) (pMem true)) (some (.envStep rwOps))
+      .envWrong := by
+  refine .envBad (.inl (.read (pMem_readOK true) (.writeBad fun b blk base hs hw => ?_)))
+  obtain ⟨hb, -, -, hsh, hra, hle, hlt⟩ := hs
+  rcases b with _ | _ | _ | _ | b <;> simp [pMem] at hb <;> subst hb
+  · simp [pBig] at hra; subst hra; simp [pBig, Mem.addrBound] at hlt
+  · exact absurd hw.2 (by simp)
+  · simp [pOne] at hsh
+  · exact absurd hw.2 (by simp)
+
 end VerifiedCC.C.SemTestsCallOutMem
