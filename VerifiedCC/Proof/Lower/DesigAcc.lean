@@ -915,7 +915,7 @@ theorem volAcc_memR {vo : Bool} {fl : Bool} {ps : List Program} [Profiles ps] {a
     (hu : ¬ C.RedUB ⟨srcL ps, a⟩ r m) : IR.NoVolHit m b off n := by
   cases ht with
   | tr ht _ => exact volAcc_redex hwf hD hG hS hA hd hpt hP ht ho hu
-  | assignOp _ hc hl _ _ => exact volAcc_memAssign hwf hD hG hS hA hd hpt hP hc hl ho hu
+  | assignOp _ hc hl _ _ _ => exact volAcc_memAssign hwf hD hG hS hA hd hpt hP hc hl ho hu
   | callSrc | assignSrc | callOp | pend =>
     exfalso
     cases ho <;> simp_all [C.accessed]

@@ -630,8 +630,8 @@ theorem ret_notComp_of_typed {Y : Typed.Ctx} {ret : QualType} {e : Ast.Expr} {fl
 the other arm needs a result type of the slices. For a union, or a
 structure of at most 16 bytes, `Typed.retMem` needs `C.retInMem`, which
 fails, so such a return is not typed at all. -/
-theorem typed_retMem_of_comp {Y : Typed.Ctx} {ret : QualType} {e : Ast.Expr} {fl vo : Bool}
-    (h : Typed.stmt Y ret (.ret (some e)) fl false vo = true) {k : Nat} (hk : ret.ty = .composite k) :
+theorem typed_retMem_of_comp {Y : Typed.Ctx} {ret : QualType} {e : Ast.Expr} {fl vo mem : Bool}
+    (h : Typed.stmt Y ret (.ret (some e)) fl false vo false false mem = true) {k : Nat} (hk : ret.ty = .composite k) :
     Typed.retMem Y ret e = true := by
   have h1 : Slice.QualType.sliceAt? Y.P.enums vo ret = none := sliceAt_comp hk
   have h2 : Slice.QualType.flt? ret = none := by

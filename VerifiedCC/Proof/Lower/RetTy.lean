@@ -39,8 +39,8 @@ function whose result is none either: for a `.composite` result,
 type (`retMem_shape`). So the lowering of `return e` by
 `LowSAt.retSome` is of a function whose result is not returned in
 memory. -/
-theorem ret_notComp_of_val {Y : Typed.Ctx} {ret : QualType} {e : Ast.Expr} {fl vo : Bool}
-    (h : Typed.stmt Y ret (.ret (some e)) fl false vo = true) (he : ∀ k, e.ty.ty ≠ .composite k) :
+theorem ret_notComp_of_val {Y : Typed.Ctx} {ret : QualType} {e : Ast.Expr} {fl vo mem : Bool}
+    (h : Typed.stmt Y ret (.ret (some e)) fl false vo false false mem = true) (he : ∀ k, e.ty.ty ≠ .composite k) :
     ∀ k, ret.ty ≠ .composite k := by
   intro k hk
   obtain ⟨_, _, _, _, _, _, _, ty, _, _, rfl, -, -, hty⟩ := retMem_shape (typed_retMem_of_comp h hk)

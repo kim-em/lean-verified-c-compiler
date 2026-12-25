@@ -80,15 +80,15 @@ theorem memR_plug {e r r' e' : C.RExpr} (h : C.Plug e r r' e') (he : MemRAt Y fl
     | callOp hok hkids =>
       obtain ⟨h₁, h₂⟩ := plug_TR hp (hkids _ (List.mem_of_getElem? hk))
       exact .inl ⟨h₁, fun ht hn => .callOp hok (forall_mem_set hkids (h₂ ht hn))⟩
-    | assignOp hv hc hl hkl hkc =>
+    | assignOp hv hc hl hr hkl hkc =>
       rcases i with _ | _ | i
       · cases hk
         obtain ⟨h₁, h₂⟩ := plug_TR hp hkl
-        exact .inl ⟨h₁, fun ht hn => .assignOp hv hc hl (h₂ ht hn) hkc⟩
+        exact .inl ⟨h₁, fun ht hn => .assignOp hv hc hl hr (h₂ ht hn) hkc⟩
       · cases hk
         rcases ih hkc with ⟨h₁, h₂⟩ | ⟨h₁, h₂⟩
-        · exact .inl ⟨h₁, fun ht hn => .assignOp hv hc hl hkl (h₂ ht hn)⟩
-        · exact .inr ⟨h₁, fun hm => .assignOp hv hc hl hkl (h₂ hm)⟩
+        · exact .inl ⟨h₁, fun ht hn => .assignOp hv hc hl hr hkl (h₂ ht hn)⟩
+        · exact .inr ⟨h₁, fun hm => .assignOp hv hc hl hr hkl (h₂ hm)⟩
       · simp at hk
     | tr ht hn =>
       obtain ⟨h₁, h₂⟩ := plug_TR (.kid hk hp) ht
@@ -119,15 +119,15 @@ theorem memR_plugRet {e r r' e' : C.RExpr} (h : C.PlugRet e r r' e') (he : MemRA
     | callOp hok hkids =>
       obtain ⟨h₁, h₂⟩ := plugRet_TR hp (hkids _ (List.mem_of_getElem? hk))
       exact .inl ⟨h₁, fun ht hn => .callOp hok (forall_mem_set hkids (h₂ ht hn))⟩
-    | assignOp hv hc hl hkl hkc =>
+    | assignOp hv hc hl hr hkl hkc =>
       rcases i with _ | _ | i
       · cases hk
         obtain ⟨h₁, h₂⟩ := plugRet_TR hp hkl
-        exact .inl ⟨h₁, fun ht hn => .assignOp hv hc hl (h₂ ht hn) hkc⟩
+        exact .inl ⟨h₁, fun ht hn => .assignOp hv hc hl hr (h₂ ht hn) hkc⟩
       · cases hk
         rcases ih hkc with ⟨h₁, h₂⟩ | ⟨h₁, h₂⟩
-        · exact .inl ⟨h₁, fun ht hn => .assignOp hv hc hl hkl (h₂ ht hn)⟩
-        · exact .inr ⟨h₁, fun hm => .assignOp hv hc hl hkl (h₂ hm)⟩
+        · exact .inl ⟨h₁, fun ht hn => .assignOp hv hc hl hr hkl (h₂ ht hn)⟩
+        · exact .inr ⟨h₁, fun hm => .assignOp hv hc hl hr hkl (h₂ hm)⟩
       · simp at hk
     | tr ht hn =>
       obtain ⟨h₁, h₂⟩ := plugRet_TR (.kid hk hp) ht
@@ -188,19 +188,19 @@ theorem memR_red {X : C.Ctx} {r r' : C.RExpr} {m m' : C.Mem} (h : C.Red X r m r'
     | unfold hk =>
       simp only [C.kidsOf, Option.some.injEq] at hk
       subst hk
-      exact .assignOp hvol hc (.inr (.inl hl)) (.src (.inr (.inl hl))) (.callSrc hok)
+      exact .assignOp hvol hc (.inr (.inl hl)) ⟨_, _, _, _, _, _, _, rfl⟩ (.src (.inr (.inl hl))) (.callSrc hok)
     | vmUnfold hk => simp [C.vmKids] at hk
-  | assignOp hvol hc hl hkl hkc =>
+  | assignOp hvol hc hl hr hkl hkc =>
     cases h with
     | @pendLift _ _ _ i _ _ _ _ hi =>
       rcases i with _ | _ | i
       · cases hi
         cases hkl with
-        | pend _ hk => exact .pend (.assignOp hvol hc hl hk hkc)
+        | pend _ hk => exact .pend (.assignOp hvol hc hl hr hk hkc)
       · cases hi
         cases hkc with
-        | pend hm => exact .pend (.assignOp hvol hc hl hkl hm)
-        | tr ht _ => cases ht with | pend hn hk => exact .pend (.assignOp hvol hc hl hkl (.tr hk hn))
+        | pend hm => exact .pend (.assignOp hvol hc hl hr hkl hm)
+        | tr ht _ => cases ht with | pend hn hk => exact .pend (.assignOp hvol hc hl hr hkl (.tr hk hn))
       · simp at hi
     | _ =>
       first
@@ -285,5 +285,63 @@ theorem memC_addTmp {c : C.ExprCont} {b : C.BlockId} (h : c = .discard ∨ ∃ b
   rcases h with rfl | ⟨bs, rfl⟩
   · exact .inr ⟨[b], rfl⟩
   · exact .inr ⟨bs ++ [b], rfl⟩
+
+/-- A call `Typed.memCallOk` admits is of a structure or union result
+(`C.retInMem`). -/
+theorem memCallOk_comp {fn : Ast.Expr} {args fty ty} (h : Typed.memCallOk Y fn args fty ty fl vo false false = true) :
+    ∃ k, fty.ret.ty = .composite k := by
+  cases hk : fty.ret.ty with
+  | composite c => exact ⟨c, rfl⟩
+  | _ => simp [Typed.memCallOk, C.retInMem, hk] at h
+
+/-- A function type of a structure or union result has no lowered
+signature (`sigOf?`): the lowering's call instructions are of scalar
+results. -/
+theorem sigOf?_comp {es : Array EnumInfo} {T : Target} {f : FunType} {fl' : Bool} {k : Nat}
+    (h : f.ret.ty = .composite k) : sigOf? es T f fl' = none := by
+  cases fl' <;> simp [sigOf?, sigStyOf?, styOf?, h]
+
+theorem callType_ret (fty : FunType) (args : Array Ast.Expr) : (Slice.callType fty args).ret = fty.ret := by
+  unfold Slice.callType; split <;> rfl
+
+/-- **The expression match relates no stage of a memory statement**
+(`MRAt`, the match of ordinary lowered code): a `MemRAt` expression it
+relates is of `TRAt`. The lowering has no expression for a call
+(`LowRAt`), a matched call has a lowered signature (`sigOf?`, none for a
+call returned in memory), and an assignment of a structure is matched
+only from the lvalue conversion of its source. -/
+theorem MRAt.memR_tr {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {fl' : Bool} {e : C.RExpr} {n code r n'}
+    (hm : MRAt X G ρ m fl' e n code r n') (h : MemRAt Y fl vo e) : TRAt Y fl false vo e := by
+  cases h with
+  | tr ht _ => exact ht
+  | callSrc hok =>
+    obtain ⟨k, hk⟩ := memCallOk_comp hok
+    cases hm with
+    | src hl =>
+      cases hl with
+      | memcpyLen h => simp [Slice.memcpyLen?] at h
+      | callVoid _ _ hsig => rw [sigOf?_comp (by rw [callType_ret]; exact hk)] at hsig; cases hsig
+      | callVal _ _ hsig => rw [sigOf?_comp (by rw [callType_ret]; exact hk)] at hsig; cases hsig
+  | callOp hok =>
+    obtain ⟨k, hk⟩ := memCallOk_comp hok
+    cases hm with
+    | callVoid _ _ _ hsig => rw [sigOf?_comp (by rw [callType_ret]; exact hk)] at hsig; cases hsig
+    | callVal _ _ _ hsig => rw [sigOf?_comp (by rw [callType_ret]; exact hk)] at hsig; cases hsig
+  | assignSrc hms =>
+    obtain ⟨-, -, ⟨k, hk, -⟩, fn, args, fty, gen, rty, rc, rl, rfl, -⟩ := memStmt_assign hms
+    cases hm with
+    | src hl =>
+      cases hl with
+      | assign _ hst => rw [hk] at hst; cases fl' <;> simp [styOf?] at hst
+      | vassign _ hst => rw [hk] at hst; cases fl' <;> simp [styOf?] at hst
+      | assignAgg hrv => cases hrv
+      | memcpyLen h => simp [Slice.memcpyLen?] at h
+  | assignOp _ hc _ hr =>
+    obtain ⟨k, hk, -⟩ := hc
+    obtain ⟨fn, args, fty, gen, rty, rc, rl, rfl⟩ := hr
+    cases hm with
+    | assign _ hst => rw [hk] at hst; cases fl' <;> simp [styOf?] at hst
+    | vassign _ hst => rw [hk] at hst; cases fl' <;> simp [styOf?] at hst
+  | pend => cases hm
 
 end VerifiedCC.Proof.Lower

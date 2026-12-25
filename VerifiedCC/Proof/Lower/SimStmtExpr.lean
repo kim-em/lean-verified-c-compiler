@@ -122,7 +122,7 @@ theorem ite_run {vo : Bool} (F : ExprFactsAt fl) (hS : SettingAt fl vo false ps 
 activation with no result object: its function's result type is no
 structure or union either (`ret_notComp_of_val`), so not returned in
 memory (`ActOK.resDest`). -/
-theorem InvM.retNone_of_val {vo : Bool} {ex k a stk m} (hinv : InvAt fl vo ps (.stmt (.ret (some ex)) k a stk m))
+theorem InvM.retNone_of_val {vo mem : Bool} {ex k a stk m} (hinv : InvM fl vo mem ps (.stmt (.ret (some ex)) k a stk m))
     (hnc : ∀ k, ex.ty.ty ≠ .composite k) : a.resDest = none := by
   obtain ⟨⟨_, _, ht, -⟩, -⟩ := hinv.typed
   have hr := C.retInMem_of_notComp (T := (srcL ps).target) (cs := (srcL ps).comps a.unit) (es := (srcL ps).enums a.unit) (ret_notComp_of_val ht hnc)

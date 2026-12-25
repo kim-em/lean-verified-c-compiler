@@ -37,34 +37,54 @@ open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep
 
 /-! ### Helpers -/
 
+/-- The typing of a full expression in mid-evaluation that the expression
+match relates (`MRAt`), at any `mem`: typed (`TRAt`), or of a statement
+expression at statement position. At `mem := true` a memory statement's
+stage (`MemETAt`) that the match relates is typed (`MRAt.memR_tr`). -/
+theorem InvM.exprTyped {fl : Bool} {vo mem : Bool} {ps : List Program} [Profiles ps] {e c k a stk m}
+    {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m₀ : C.Mem} {fl' : Bool} {n code r n'}
+    (hinv : InvM fl vo mem ps (.expr e c k a stk m)) (hm : MRAt X G ρ m₀ fl' e n code r n') :
+    (∃ P, ps[a.unit]? = some P ∧ TRAt (actY P a) fl false vo e) ∨
+      (∃ E body, Progress.SEPre E e ∧ Frontend.Stmt.voidStmtExpr? (.expr E) = some body) ∨ SEPost e := by
+  cases mem with
+  | false =>
+    rcases hinv.typed.1 with ⟨P, hP, ht, _⟩ | ⟨_, _, _, _, ⟨E, body, hp, hv, _⟩ | hp⟩
+    · exact .inl ⟨P, hP, ht⟩
+    · exact .inr (.inl ⟨E, body, hp, hv⟩)
+    · exact .inr (.inr hp)
+  | true =>
+    rcases hinv.typed.1 with ⟨P, hP, ht, _⟩ | ⟨_, _, _, _, ⟨E, body, hp, hv, _⟩ | hp⟩ | ⟨_, P, hP, _, hmr⟩
+    · exact .inl ⟨P, hP, ht⟩
+    · exact .inr (.inl ⟨E, body, hp, hv⟩)
+    · exact .inr (.inr hp)
+    · exact .inl ⟨P, hP, hm.memR_tr hmr⟩
+
 /-- C catches up on a full expression in mid-evaluation whose matched
 lowered code has run: by `MRAt.catchUp`, or, for the postlude of a
 statement expression at statement position, by `sePost_cu` (its prelude
 matches no lowered code, `not_MR_sePre`). -/
-theorem InvM.cu {fl : Bool} {vo : Bool} {ps : List Program} [Profiles ps] {e c k a stk m}
+theorem InvM.cu {fl : Bool} {vo mem : Bool} {ps : List Program} [Profiles ps] {e c k a stk m}
     {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {n r n'}
-    (hinv : InvAt fl vo ps (.expr e c k a stk m)) (hA : AtomR X G (srcL ps) a)
+    (hinv : InvM fl vo mem ps (.expr e c k a stk m)) (hA : AtomR X G (srcL ps) a)
     (hm : MRAt X G ρ m fl e n [] r n') : CU (srcL ps) a G ρ e m r := by
   obtain ⟨_, _, _, _, _, hg, _⟩ := hinv.sinv
-  obtain ⟨ht, _⟩ := hinv.typed
-  rcases ht with ⟨_, hP', ht, _⟩ | ⟨_, _, _, _, hse⟩
+  rcases hinv.exprTyped hm with ⟨_, hP', ht⟩ | ⟨E, body, hp, hv⟩ | hp
   · rcases hg with hg | ⟨_, E, body, hp, hv, _⟩
     · exact MRAt.catchUp hA (hA.enums.symm.trans (CStep.enums_of_unit (L := srcL ps) hP')) hm rfl hg ht
     · exact (not_MR_sePre hp hv hm).elim
-  · rcases hse with ⟨E, body, hp, hv, _⟩ | hp
-    · exact (not_MR_sePre hp hv hm).elim
-    · exact sePost_cu hp hm rfl
+  · exact (not_MR_sePre hp hv hm).elim
+  · exact sePost_cu hp hm rfl
 
 /-- A full expression in mid-evaluation whose matched lowered code starts
 with a call is neither in the prelude (`not_MR_sePre`) nor in the
 postlude (whose code is at most the setting of its value) of a
 statement expression at statement position: it has the invariants of
 an ordinary full expression. -/
-theorem InvM.gr_exprT {vo : Bool} {fl : Bool} {ps : List Program} [Profiles ps] {e c k a stk m}
+theorem InvM.gr_exprT {vo mem : Bool} {fl : Bool} {ps : List Program} [Profiles ps] {e c k a stk m}
     {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m₀ n r n' dst f sig args rest}
-    (hinv : InvAt fl vo ps (.expr e c k a stk m))
+    (hinv : InvM fl vo mem ps (.expr e c k a stk m))
     (hm : MRAt X G ρ m₀ fl e n (.instr (.call dst f sig args) :: rest) r n') :
-    Progress.GR (srcL ps) a e ∧ ExprTAt ps fl false vo false e c k a := by
+    Progress.GR (srcL ps) a e ∧ ∃ P, ps[a.unit]? = some P ∧ TRAt (actY P a) fl false vo e := by
   have hpost : ¬ SEPost e := by
     intro hp
     generalize hcd : (Lc.Stmt.instr (.call dst f sig args) :: rest) = code at hm
@@ -72,8 +92,7 @@ theorem InvM.gr_exprT {vo : Bool} {fl : Bool} {ps : List Program} [Profiles ps] 
     all_goals try simp_all
     all_goals (rename_i hk; cases hk <;> simp_all)
   obtain ⟨_, _, _, _, _, hg, _⟩ := hinv.sinv
-  obtain ⟨ht, _⟩ := hinv.typed
-  rcases ht with ht | ⟨_, _, _, _, ⟨E, body, hp, hv, _⟩ | hp⟩
+  rcases hinv.exprTyped hm with ht | ⟨E, body, hp, hv⟩ | hp
   · rcases hg with hg | ⟨_, E, body, hp, hv, _⟩
     · exact ⟨hg, ht⟩
     · exact (not_MR_sePre hp hv hm).elim
@@ -84,15 +103,14 @@ theorem InvM.gr_exprT {vo : Bool} {fl : Bool} {ps : List Program} [Profiles ps] 
 mid-evaluation: by `MRAt.decomp`, or, for the postlude of a statement
 expression at statement position, by `sePost_decomp` (its prelude
 matches no lowered code, `not_MR_sePre`). -/
-theorem InvM.decomp {fl : Bool} {vo : Bool} {ps : List Program} [Profiles ps] {e c k a stk m P}
+theorem InvM.decomp {fl : Bool} {vo mem : Bool} {ps : List Program} [Profiles ps] {e c k a stk m P}
     {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {n code r n'}
-    (hinv : InvAt fl vo ps (.expr e c k a stk m)) (hA : AtomR X G (srcL ps) a) (hP : ps[a.unit]? = some P)
+    (hinv : InvM fl vo mem ps (.expr e c k a stk m)) (hA : AtomR X G (srcL ps) a) (hP : ps[a.unit]? = some P)
     (hm : MRAt X G ρ m fl e n code r n') (hc : code ≠ []) :
     DecompAt (srcL ps) a X G (actY P a) ρ m fl vo e n code (MRPAt X G fl n r n') := by
   obtain ⟨_, _, _, _, _, hg, _⟩ := hinv.sinv
-  obtain ⟨ht, _⟩ := hinv.typed
   have hE : X.P.enums = (actY P a).P.enums := by rw [← hA.enums, CStep.enums_of_unit (L := srcL ps) hP]; rfl
-  rcases ht with ⟨P', hP', ht, _⟩ | ⟨_, _, _, _, ⟨E, body, hp, hv, _⟩ | hp⟩
+  rcases hinv.exprTyped hm with ⟨P', hP', ht⟩ | ⟨E, body, hp, hv⟩ | hp
   · rw [hP] at hP'; cases hP'
     rcases hg with hg | ⟨_, E, body, hp, hv, _⟩
     · exact MRAt.decomp hA hE hm hc hg ht

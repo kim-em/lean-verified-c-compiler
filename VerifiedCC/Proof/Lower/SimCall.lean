@@ -409,7 +409,8 @@ theorem call_reach {fl : Bool} {vo : Bool} (hS : SettingAt fl vo false ps us) {i
   | expr hA _ _ _ _ hstk hdc => ?_
   obtain ⟨e', hpe'⟩ := hplug (.hole fps.flatten)
   have hinv₁ : InvAt fl vo ps (.expr e₁ c k a stk m₁) := InvM.star hS.units hS.objs (SettingAt.novol hS) hst hinv
-  obtain ⟨Y, hYe, hal, hft, hca⟩ := call_typed hinv₁ hpe'
+  obtain ⟨Y, hYe, hal, hft, hca⟩ := call_typed hinv₁ hpe' fun k hk => by
+    rw [sigOf?_comp (by rw [callType_ret]; exact hk)] at hsig; cases hsig
   rw [hYe] at hft
   -- The definition C enters is the one the call is checked against
   -- (`callTarget`): through the block of the callee's symbol.
