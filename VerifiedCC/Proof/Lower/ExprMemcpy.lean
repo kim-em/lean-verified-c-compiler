@@ -112,7 +112,7 @@ then the `copy`. -/
 theorem copy_start {fl : Bool} {vo : Bool} {nm : String} {fe : Bool} {d s k : Ast.Expr} {ty : QualType} {ks : List C.RExpr} {n n₁ : Nat} {pd ps : Expr .ptr}
     {v : Int} (henv : NodeEnv X G L a (.op (.builtin .memcpy ⟨[d, s, k]⟩ nm fe) ty ks) m) (hE : X.P.enums = Y.P.enums)
     (hg : GR L a (.op (.builtin .memcpy ⟨[d, s, k]⟩ nm fe) ty ks))
-    (ht : TRAt Y fl false vo (.op (.builtin .memcpy ⟨[d, s, k]⟩ nm fe) ty ks)) (hv : Frontend.Slice.memcpyLen? X.P.enums k = some v)
+    (ht : TRAt Y ⟨fl, vo, false, false⟩ (.op (.builtin .memcpy ⟨[d, s, k]⟩ nm fe) ty ks)) (hv : Frontend.Slice.memcpyLen? X.P.enums k = some v)
     (hargs : MArgsAt X G ρ m fl ks n [] [⟨.ptr, pd⟩, ⟨.ptr, ps⟩, ⟨.int .b64 false, constOf .b64 false v⟩] n₁) :
     HeadOKAt L a X G ρ m fl (.op (.builtin .memcpy ⟨[d, s, k]⟩ nm fe) ty ks) n
       (.instr (.copy pd ps (BitVec.ofInt 64 v).toNat [])) [] (some ⟨.ptr, pd⟩) n₁ := by

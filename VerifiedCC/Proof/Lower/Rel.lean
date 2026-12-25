@@ -199,7 +199,7 @@ structure InvAt (fl : Bool) (vo : Bool) (ps : List Program) [Profiles ps] (s : C
   sinv : Progress.SInvAt ⟨fl, vo, false, false⟩ (srcL ps) s
   pos : ∀ m, memOf s = some m → CStep.ObjPos m
   acts : ActsOK (srcL ps) s
-  typed : TInvAt ps fl false vo s
+  typed : TInvAt ps ⟨fl, vo, false, false⟩ s
   /-- The blocks of the scopes are objects (`ScopeObjs.lean`). -/
   objs : StateObjs s
   /-- Every function block is its symbol's (`FunBlocks.lean`). -/

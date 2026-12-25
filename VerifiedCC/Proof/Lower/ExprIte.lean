@@ -152,7 +152,7 @@ theorem logOr_ready (hr : Ready G ρ m w cv) (hn : n ≤ n₂) (hy : LowRAt X fl
     cases b <;> simpa [flatS, Atoms.seqList hat] using hm
 
 theorem condVoid_ready {vo : Bool} {Y : Typed.Ctx} {c : Ast.Expr} {cc : ValueCat} {l : SrcPos} {ca cb' : List St}
-    {ra rb : Option AExpr} {n₄ : Nat} (hsrc : SrcTAt Y fl false vo (.mk (.cond c x y) ty cc l)) (hvt : ty.ty = .void)
+    {ra rb : Option AExpr} {n₄ : Nat} (hsrc : SrcTAt Y ⟨fl, vo, false, false⟩ (.mk (.cond c x y) ty cc l)) (hvt : ty.ty = .void)
     (hr : Ready G ρ m w cv) (hn : n ≤ n₂) (hx : LowRAt X fl x n₂ ca ra n₃) (hy : LowRAt X fl y n₃ cb' rb n₄) :
     (∀ ρ' m' s', CodeStep G ρ m (.ite cv.2.2 (seqList ca) (seqList cb')) ρ' m' s' →
       AdvAt X L a G fl ρ' (.op (.cond c x y) ty [.val w fp]) m m' n (flatS s' ++ []) none n₄) ∧
