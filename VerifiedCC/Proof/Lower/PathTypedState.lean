@@ -19,21 +19,15 @@ stack's suspended ones, in its activation's unit `u`:
   declared type passes `C.hasVolatile = false` (`LocalMembersOK`);
 * the globals it names are used by the unit (`exprRefs ⊆ usedSyms`), so
   that the global an access's root names is a kept declaration of the
-  unit (`Admit.globals`); and
-* the operands of its lvalue conversions (`exprReads`) are not the
-  entry read of a volatile parameter of the body (`LocalNoEntryRead`,
-  `C.EntryRead`).
+  unit (`Admit.globals`).
 
 All are read off the function bodies (`Admit.paths`, `Admit.localPaths`
 and `usedSyms` itself), and C's steps keep them (`statePT_step`). A
-volatile parameter's entry prefix (`C.volEntry`) does hold entry reads:
-`statePT_step` enters the body only (`stmtPT_volEntry` under
-`hasVolParam = false`). Exactly three of the raw volatile entries,
-`internalVol`, `callInVol` and `internalVa` with a volatile parameter,
-are dismissed by the transitional `AutoNoVol` of the units (labels
-17–19, `generalised by c-2a-iii-2d`); the fourth, `internalMemVol`, is
-excluded by `no_internalMem` (the slice makes no internal call whose
-result is in memory).
+volatile parameter's entry prefix (`C.volEntry`) adds none: its
+initialisations have no member access and name no global
+(`stmtPT_volEntry`). Of the raw entries, `internalMemVol` is excluded by
+`no_internalMem` (the slice makes no internal call whose result is in
+memory).
 -/
 
 namespace VerifiedCC.Proof.Lower
@@ -42,25 +36,22 @@ open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C
 
 /-- The member operands `ms` are typed (`MemberTyped`) and their local
 roots' declared types pass `C.hasVolatile = false` (`LocalMembersOK`),
-the globals `rs` used, in
-unit `u` of `L`, and the operands `cs` of the lvalue conversions are no
-entry reads (`LocalNoEntryRead`), for the activation's body `B`. -/
-def SrcPT (L : C.Linked) (u : Nat) (B : FunctionBody) (ms : List Ast.Expr) (rs : List String)
-    (cs : List Ast.Expr) : Prop :=
-  (∀ e ∈ ms, MemberTyped L u e ∧ LocalMembersOK B e) ∧ (∀ s ∈ rs, ∃ P, L.units[u]? = some P ∧ s ∈ usedSyms P) ∧
-    ∀ e ∈ cs, LocalNoEntryRead B e
+for the activation's body `B`, and the globals `rs` used, in unit `u`
+of `L`. -/
+def SrcPT (L : C.Linked) (u : Nat) (B : FunctionBody) (ms : List Ast.Expr) (rs : List String) : Prop :=
+  (∀ e ∈ ms, MemberTyped L u e ∧ LocalMembersOK B e) ∧ (∀ s ∈ rs, ∃ P, L.units[u]? = some P ∧ s ∈ usedSyms P)
 
 /-- `SrcPT` of a source expression. -/
 def ExprPT (L : C.Linked) (u : Nat) (B : FunctionBody) (e : Ast.Expr) : Prop :=
-  SrcPT L u B (exprMems e) (exprRefs e) (exprReads e)
+  SrcPT L u B (exprMems e) (exprRefs e)
 
 /-- `SrcPT` of an optional source expression. -/
 def OptPT (L : C.Linked) (u : Nat) (B : FunctionBody) (e : Option Ast.Expr) : Prop :=
-  SrcPT L u B (optMems e) (optRefs e) (optReads e)
+  SrcPT L u B (optMems e) (optRefs e)
 
 /-- `SrcPT` of a statement. -/
 def StmtPT (L : C.Linked) (u : Nat) (B : FunctionBody) (s : Stmt) : Prop :=
-  SrcPT L u B (stmtMems s) (stmtRefs s) (stmtReads s)
+  SrcPT L u B (stmtMems s) (stmtRefs s)
 
 /-- `SrcPT` of an initialisation step (its stored expression). -/
 def StepPT (L : C.Linked) (u : Nat) (B : FunctionBody) : InitStep → Prop
@@ -74,12 +65,12 @@ def SlotPT (L : C.Linked) (u : Nat) (B : FunctionBody) : InitSlot → Prop
 
 mutual
 /-- `SrcPT` of a runtime expression: its sources not yet evaluated and
-its nodes' (`nodeMems`, `nodeRefs`, `nodeReads`), evaluated operands
+its nodes' (`nodeMems`, `nodeRefs`), evaluated operands
 included. -/
 def RPT (L : C.Linked) (u : Nat) (B : FunctionBody) : RExpr → Prop
   | .src e => ExprPT L u B e
-  | .op n _ kids => SrcPT L u B (nodeMems n) (nodeRefs n) (nodeReads n) ∧ RPTs L u B kids
-  | .seqd n _ _ rest => SrcPT L u B (nodeMems n) (nodeRefs n) (nodeReads n) ∧ RPT L u B rest
+  | .op n _ kids => SrcPT L u B (nodeMems n) (nodeRefs n) ∧ RPTs L u B kids
+  | .seqd n _ _ rest => SrcPT L u B (nodeMems n) (nodeRefs n) ∧ RPT L u B rest
   | .pend _ e => RPT L u B e
   | .val .. | .loc .. | .hole _ => True
 
@@ -140,8 +131,8 @@ theorem bodiesPT_of_admit {L : C.Linked} (hA : ∀ (u : Nat) P, L.units[u]? = so
   intro u sym d body hd
   obtain ⟨P, hP⟩ := Progress.funDefIn_unit hd
   obtain ⟨hmem, hb⟩ := Progress.funDefIn_mem hP hd
-  obtain ⟨hlm, hlr⟩ := (hA u P hP).localPaths d hmem body hb
-  refine ⟨fun e he => ⟨(hA u P hP).paths L u hP d hmem body hb e he, hlm e he⟩, fun s hs => ⟨P, hP, ?_⟩, hlr⟩
+  have hlm := (hA u P hP).localPaths d hmem body hb
+  refine ⟨fun e he => ⟨(hA u P hP).paths L u hP d hmem body hb e he, hlm e he⟩, fun s hs => ⟨P, hP, ?_⟩⟩
   simp only [usedSyms, List.mem_append, List.mem_flatMap]
   exact .inl ⟨d, hmem, by simp [hb, hs]⟩
 

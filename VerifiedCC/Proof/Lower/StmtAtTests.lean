@@ -164,23 +164,20 @@ example {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt true vo ps us)
     (hinv : InvAt true vo ps (.ret v k a stk m)) (hlr : LcRes (.ret v K a' stk' m'))
     (h : Lc.Step us E log (.ret v K a' stk' m') l t') :
     MatchedAt (exprMatchAt true us) ps us true vo E log (.ret v k a stk m) l t' :=
-  ret_step hS.units hS.novol hS.autoNoVol hS.rets (exprMatch_resumesInt us) hms hinv hlr h
+  ret_step hS.units hS.novol hS.rets (exprMatch_resumesInt us) hms hinv hlr h
 
 /-- A return's step at `vol := true`: `ret_step` from unit typing,
 invariant and result at the volatile flag, none of them from the
-setting's flags-off typing. `hAN` (`AutoNoVol`: no parameter and no
-automatic object has a volatile subobject, so the example does not apply
-to a unit with volatile locals) is read only at the volatile entry steps
-of `statePT_step` (labels 17–19), for its parameter consequence
-(`def_noVolParam`), until c-2a-iii-2d. -/
+setting's flags-off typing, and with no intake excluding volatile objects: a unit with
+volatile parameters or automatic objects is covered. -/
 example {ps us} [Profiles ps] (hU : Progress.UnitsAt ⟨true, true, false⟩ (srcL ps)) (hV : ObjsVolOK ps)
-    (hAN : ∀ P ∈ (srcL ps).units, Progress.AutoNoVol (srcL ps).target P) (hR : RetsOKAt true ps)
+    (hR : RetsOKAt true ps)
     {E log i v k a stk m K a' stk' m' l t'}
     (hms : MSAt (exprMatchAt true us) ps us true i (.ret v K a' stk' m') (.ret v k a stk m))
     (hinv : InvAt true true ps (.ret v k a stk m)) (hlr : LcRes (.ret v K a' stk' m'))
     (h : Lc.Step us E log (.ret v K a' stk' m') l t') :
     MatchedAt (exprMatchAt true us) ps us true true E log (.ret v k a stk m) l t' :=
-  ret_step hU hV hAN hR (exprMatch_resumesInt us) hms hinv hlr h
+  ret_step hU hV hR (exprMatch_resumesInt us) hms hinv hlr h
 
 /-- The target's progress at `vol := true`: `rel_progress` from the
 return facts and code legality, with no setting (so no flags-off typing
@@ -201,7 +198,7 @@ example {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt true vo ps us)
     (hms : MSAt (exprMatchAt true us) ps us true i (.wait stk' m') (.wait stk m)) (hinv : InvAt true vo ps (.wait stk m))
     (hlr : LcRes (.wait stk' m'))
     (h : Lc.Step us E log (.wait stk' m') l t') : MatchedAt (exprMatchAt true us) ps us true vo E log (.wait stk m) l t' :=
-  wait_step hS.units hS.novol hS.autoNoVol hS.lower hS.defs (exprMatch_resumesExt us) hms hinv hlr h
+  wait_step hS.units hS.novol hS.lower hS.defs (exprMatch_resumesExt us) hms hinv hlr h
 
 /-- The zero initialisations at `true`, from the setting alone. -/
 example {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt true vo ps us) {E : C.EnvSpec} : ZeroHAt true vo ps us E :=
