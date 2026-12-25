@@ -730,7 +730,8 @@ def RefsOk (pat : Pat) (code : Match → Operands → Dest → Nat → List Mx.S
 
 /-- A `ptrDiff`'s scale in `(0, 2 ^ 63)`, which its tile divides by; no
 dynamic pointer operation, which has no tile yet, and no atomic
-operation, which has none (selection lowers it by its fixed rule). -/
+operation, which has no tile: selection lowers the ones it accepts by
+their fixed rules, and refuses a bitwise read-modify-write. -/
 def ScaleLegal : IR.Instr → Prop
   | .ptrDiff _ _ _ scale => 0 < scale ∧ scale < 2 ^ 63
   | .ptrAddDyn .. | .ptrDiffDyn .. => False
@@ -740,9 +741,10 @@ def ScaleLegal : IR.Instr → Prop
 /-- The IR facts selection's proof assumes of an instruction
 (`ShapeExtra`, checked by `checkLinearised`): a `ptrDiff`'s scale in
 range, no dynamic pointer operation (`ptrAddDyn`, `ptrDiffDyn`), which
-selection refuses until milestone 9's PR 5, and no atomic operation,
-which is no table instruction: selection lowers it by its fixed rule
-(docs/design/ATOMICS.md, PR A4; `Select.item_atom`). -/
+selection refuses until milestone 9's PR 5, and no atomic operation.
+`Legal` is the table rules' premise; the atomic operations have fixed
+rules instead (docs/design/ATOMICS.md, PR A4; `Select.item_atom`), and
+selection refuses a bitwise read-modify-write (`Select.scaleOkB`). -/
 def Legal (i : IR.Instr) : Prop := ScaleLegal i
 
 /-- A hole's operand holds the hole's flat value, at its IR width (an
@@ -908,9 +910,11 @@ inductive FSig where
   /-- The atomic operations of type `t` (`IR.Instr.aload`, `astore`,
   `armw`; docs/design/ATOMICS.md, PR A4): not table signatures, so no
   rule fuses one into another instruction (an atomic access is one
-  access of exactly its width). Each is its address, its operand in a
-  register, then one `Mx` atomic instruction (`Rules.aloadRule`,
-  `astoreRule`, `armwRule`). -/
+  access of exactly its width). A load is its address, then one
+  `Mx.aload` (`Rules.aloadRule`); a store and a read-modify-write are
+  their address and their value in a register, then one `Mx` atomic
+  instruction (`Rules.astoreRule`, `armwRule`); a bitwise
+  read-modify-write, which selection refuses, has no code. -/
   | aload (t : Sty)
   | astore (t : Sty)
   | armw (t : Sty)
@@ -1096,9 +1100,10 @@ fixed lowering per signature, parametric in the expression tiler, which
 lowers their operand expressions. The soundness of the calls,
 terminators, volatile accesses and atomic operations is a
 simulation-step lemma each (a call suspends the frame, a terminator
-transfers control, a volatile access is a labelled step, an atomic
-access is labelled where it hits a volatile byte; none of these is a
-straight-line `Mx.execs` run): `item_call` (`Proof/Select/Calls.lean`),
+transfers control, a volatile access is a labelled step; none of these
+is a straight-line `Mx.execs` run; an atomic access is one but where it
+hits a volatile byte, and then its step is labelled, so it has its own
+lemma): `item_call` (`Proof/Select/Calls.lean`),
 `item_jump`, `item_branch`, `item_ret`, `item_trap`
 (`Proof/Select/Terms.lean`), `item_vol` (`Proof/Select/Vol.lean`),
 `item_atom` (`Proof/Select/Atom.lean`), and the erasure of `alloc`,

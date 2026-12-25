@@ -39,9 +39,12 @@ code (`resMov`) still sets its register to the first argument.
 `ItemOK` is what the step proof needs of a boundary: the stuttering code
 runs, and every step of the instruction that matches the flat step is
 matched. It is proved here for the alloc and free instructions and
-every instruction but a call or a volatile access (`item_instr`); calls,
-volatile accesses and terminators are in `Proof/Select/Calls.lean`,
-`Proof/Select/Vol.lean` and `Proof/Select/Terms.lean`.
+every instruction but a call, a volatile access or an atomic operation
+(`item_instr`); calls, volatile accesses, atomic operations and
+terminators are in `Proof/Select/Calls.lean`, `Proof/Select/Vol.lean`,
+`Proof/Select/Atom.lean` and `Proof/Select/Terms.lean`, and
+`Proof/Select/Correct.lean`'s `itemOK` erases `va_end` and a fence
+weaker than `seq_cst`, which have no code.
 
 Owner: lane D.
 -/

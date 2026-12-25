@@ -641,7 +641,8 @@ def aloadRule (t : Sty) : FixedRule (.aload t) where
 
 /-- An atomic store: its address, its value in a register (a `?r` hole's
 `toReg`), then one `astore` of the type's width, which keeps the order
-for emission (`mov`, or `xchg` at `seq_cst`). -/
+for emission (`mov` for relaxed and release, `xchg` for every other
+order; of C17's store orders, 7.17.7.1p2, that is `seq_cst`). -/
 def astoreRule (t : Sty) : FixedRule (.astore t) where
   name := "astore"
   lower := fun T (p, v, o) k =>

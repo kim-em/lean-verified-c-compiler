@@ -190,8 +190,10 @@ inductive Instr where
   | vaCopy (d s : Expr .ptr)
   deriving Repr
 
-/-- The instruction is an atomic operation, which selection lowers by its
-own fixed rules (docs/design/ATOMICS.md, PR A4; `Select.item_atom`). -/
+/-- The instruction is an atomic operation (`aload`, `astore`, `armw`,
+`afence`). Selection lowers these by their own fixed rules
+(docs/design/ATOMICS.md, PR A4; `Select.item_atom`), but for a bitwise
+`armw`, which it refuses until PR A7. -/
 def Instr.isAtomic : Instr → Bool
   | .aload .. | .astore .. | .armw .. | .afence _ => true
   | _ => false

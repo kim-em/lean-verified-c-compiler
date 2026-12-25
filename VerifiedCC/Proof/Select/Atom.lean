@@ -10,17 +10,21 @@ import VerifiedCC.Proof.Select.Vol
 docs/design/ATOMICS.md, PR A4. An atomic operation selection takes
 (`atomSelB`: a load, a store, an exchange, an add or sub, a `seq_cst`
 fence) is lowered by its fixed rule (`Rules.aloadRule`, `astoreRule`,
-`armwRule`, `afenceRule`): its operands' code (`selAddr`, the operand in
-a register), which runs silently, then one `Mx` atomic instruction. A
-fence weaker than `seq_cst` has no code; `itemOK` steps over it.
+`armwRule`, `afenceRule`): a load's address (`selAddr`), or a store's or
+read-modify-write's address and then its value in a register, code which
+runs silently, then one `Mx` atomic instruction; a `seq_cst` fence is
+`Mx.afence` alone. A fence weaker than `seq_cst` has no code; `itemOK`
+steps over it.
 
-* `selAtom_flat`: where the flat machine runs the access as an ordinary
-  one (`Cfg.FAct.instr`), the code before it runs to the same memory and
-  its `Mx.exec` gives the flat memory and temporaries;
-* `selAtomHit_flat`: where the access hits a volatile byte
+* `selAtom_flat`: where the flat machine runs the operation as an
+  ordinary one (`Cfg.FAct.instr`: an access, or the fence, which does
+  nothing), the code before it runs to the same memory and its
+  `Mx.exec` gives the flat memory and temporaries;
+* `selAtomHit_flat`: where the flat machine's event evaluator succeeds
   (`Cfg.FAct.avinstr`), `Mx.aexec` gives the flat event, memory and
-  temporaries, and the `Mx` access is a hit (`Mx.atomHit`, as both
-  judge the same bytes: `Mx.volByte` is `FlatLayout.volB`);
+  temporaries, and the `Mx` hit predicate (`Mx.atomHit`) equals the
+  flat one, as both judge the same bytes (`Mx.volByte` is
+  `FlatLayout.volB`); `item_atom` uses it where the flat access hits;
 * `step_atomVol_det`: the only step of a hit whose `aexec` succeeds is
   `Step.atomVol`;
 * `item_atom`: the boundary before a selected atomic operation has its
@@ -117,9 +121,10 @@ theorem armw_bytes (t : Sty) (op : ARmwOp) (hs : armwSel op = true) (bs : List (
   · exact bytesOf_low t _ _ (by rw [low_setWidth, low_ofBytes, hy, ← toW_sub]; rfl)
 
 /-- **A selected atomic operation's code**, where the flat machine runs
-it as an ordinary access: the code before the access (its operands')
-runs to the same memory, and the access's `exec` gives the flat memory,
-with the registers holding the new temporaries. -/
+it as an ordinary one (an access, or the `seq_cst` fence, which does
+nothing and has no code before it): the code before the instruction
+(its operands') runs to the same memory, and the instruction's `exec`
+gives the flat memory, with the registers holding the new temporaries. -/
 theorem selAtom_flat {R' : Nat → Bool} {fa : Cfg.FAct} {a : Act} (h : ActRel fa a) (i : IR.Instr)
     (hs : atomSelB i = true) {temps : FTemps} {m' : FMem}
     (hi : fa.instr FL R (fun x => !writable P FL a.heap x) m i = some (temps, m')) (k : Nat) :
@@ -163,10 +168,12 @@ theorem selAtom_flat {R' : Nat → Bool} {fa : Cfg.FAct} {a : Act} (h : ActRel f
     exact ⟨[], .afence, a.regs, a.regs, rfl, rfl, rfl, h.regs⟩
   | _ => simp [atomSelB] at hs
 
-/-- **A selected atomic access that hits a volatile byte**: the code
-before the access runs to the same memory, the `Mx` access is a hit
-too, and its `aexec` gives the flat event and memory, with the registers
-holding the new temporaries. -/
+/-- **A selected atomic access, by the event evaluator**: where the flat
+`avinstr` succeeds, the code before the access runs to the same memory,
+the `Mx` hit predicate of the access equals the flat one (so the `Mx`
+access hits where the flat one does, which `item_atom` asks), and its
+`aexec` gives the flat event and memory, with the registers holding the
+new temporaries. -/
 theorem selAtomHit_flat {R' : Nat → Bool} {fa : Cfg.FAct} {a : Act} (h : ActRel fa a) (i : IR.Instr)
     (hs : atomSelB i = true) {ev : C.Event} {temps : FTemps} {m' : FMem}
     (hi : fa.avinstr FL R (fun x => !writable P FL a.heap x) m i = some (ev, temps, m')) (k : Nat) :

@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Select.Ok
+import VerifiedCC.Proof.Select.Sim
 import VerifiedCC.Backend.X64.Emit
 import VerifiedCC.Bridge.Inv
 import VerifiedCC.C.VolChecks
@@ -319,10 +320,11 @@ theorem ptrDiff_select_floor :
 /-! ### Atomic operations (docs/design/ATOMICS.md, PR A4)
 
 Selection accepts each atomic operation since PR A4 (`scaleOkB`), but
-for a bitwise read-modify-write; the bridge's premise accepts it
+for a bitwise read-modify-write. The bridge's premise accepts it
 (`StaticInst`), as it accepts a plain load of the same object: since PR
-A2, but for the atomic accesses from A5-1c-ii, whose hit of a volatile
-bit the flat machine matches since A5-1c-iii (`Cfg.FStep.atomVol`). -/
+A2; A5-1c-ii refused the atomic accesses there in the interim, and
+A5-1c-iii-a lifted that refusal once the flat machine matched their hit
+of a volatile bit (`Cfg.FStep.atomVol`). -/
 
 def aloadOnly : Cfg.Func := fn1 [.op (.aload (t := .cint) ⟨1⟩ (.slot 0) 4 .seqCst .char)] ret7
 def astoreOnly : Cfg.Func := fn1 [.op (.astore (.slot 0) (.const (s := true) (w := .b32) 1) 4 .seqCst)] ret7
@@ -339,6 +341,12 @@ def andOnly : Cfg.Func := fn1 [.op (.armw .and ⟨1⟩ (.slot 0) (.const (s := t
 def orOnly : Cfg.Func := fn1 [.op (.armw .or ⟨1⟩ (.slot 0) (.const (s := true) (w := .b32) 1) 4 .seqCst .plain)] ret7
 def xorOnly : Cfg.Func := fn1 [.op (.armw .xor ⟨1⟩ (.slot 0) (.const (s := true) (w := .b32) 1) 4 .relaxed .plain)] ret7
 
+/-- The same read-modify-writes with the old value used (returned), and
+an add so used, the control. -/
+def retOld : Cfg.Term := .ret (some ⟨.cint, .temp ⟨1⟩⟩)
+def rmwUsed (op : ARmwOp) : Cfg.Func :=
+  fn1 [.op (.armw op ⟨1⟩ (.slot 0) (.const (s := true) (w := .b32) 1) 4 .seqCst .plain)] retOld
+
 /-- Since PR A4 selection accepts each atomic operation it selects: the
 load, the store, the exchange, the add and sub, and every fence. -/
 theorem atomic_accepted :
@@ -349,12 +357,32 @@ theorem atomic_accepted :
 
 theorem bitwise_rmw_refused :
     ShapeExtra.check (unitOf andOnly) = false ∧ ShapeExtra.check (unitOf orOnly) = false ∧
-      ShapeExtra.check (unitOf xorOnly) = false := by decide
+      ShapeExtra.check (unitOf xorOnly) = false ∧ ShapeExtra.check (unitOf (rmwUsed .and)) = false ∧
+      ShapeExtra.check (unitOf (rmwUsed .or)) = false ∧ ShapeExtra.check (unitOf (rmwUsed .xor)) = false ∧
+      ShapeExtra.check (unitOf (rmwUsed .add)) = true := by decide
+
+/-- Every fence order is accepted; only `seq_cst` has code. -/
+theorem fences_accepted (o : LeanCFrontend.Ast.MemOrder) :
+    ShapeExtra.check (unitOf (fn1 [.op (.afence o)] ret7)) = true ∧
+      (selInstr [] none (.afence o) 0).1 = (if o = .seqCst then [.afence] else []) := by
+  cases o <;> decide
+
+/-- The atomic instructions' signatures: their own fixed ones, at their
+types. -/
+theorem atomic_sigs :
+    Rules.sigOf (Instr.aload (t := .cint) ⟨1⟩ (.slot 0) 4 .seqCst .plain) = Rules.OpSig.fixed (.aload .cint) ∧
+      Rules.sigOf (Instr.aload (t := .ptr) ⟨1⟩ (.slot 0) 8 .seqCst .plain) = Rules.OpSig.fixed (.aload .ptr) ∧
+      Rules.sigOf (Instr.astore (t := .int .b8 false) (.slot 0) (.temp ⟨2⟩) 1 .seqCst) = Rules.OpSig.fixed (.astore (.int .b8 false)) ∧
+      Rules.sigOf (Instr.armw .xchg (t := .ptr) ⟨1⟩ (.slot 0) (.temp ⟨2⟩) 8 .seqCst .plain) = Rules.OpSig.fixed (.armw .ptr) ∧
+      Rules.sigOf (Instr.armw .add (t := .int .b16 true) ⟨1⟩ (.slot 0) (.temp ⟨2⟩) 2 .seqCst .plain) =
+        Rules.OpSig.fixed (.armw (.int .b16 true)) ∧
+      Rules.sigOf (Instr.afence .relaxed) = Rules.OpSig.fixed .afence := ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 /-- The selected code: a weaker fence has none, a `seq_cst` one is
 `afence`; a load into the destination's register; a read-modify-write's
-operand in a scratch register, then `axchg` or `axadd` (`sub` set for a
-sub). -/
+operand in a register (a scratch register where it must be
+materialised), then `axchg` or `axadd` (`sub` set for a sub); a store
+keeps its order; the access is at the type's width. -/
 theorem atomic_code :
     (selInstr [] none (.afence .acquire) 0).1 = [] ∧ (selInstr [] none (.afence .release) 0).1 = [] ∧
       (selInstr [] none (.afence .seqCst) 0).1 = [.afence] ∧
@@ -366,7 +394,33 @@ theorem atomic_code :
         [.mov .b64 (tmpReg 0) (.imm 7), .axchg .b32 (tempReg (t := .cint) ⟨1⟩) { base := .slot 0 } (tmpReg 0)] ∧
       (selInstr [] none (.astore (t := .cint) (.slot 0) (.temp ⟨2⟩) 4 .release) 0).1 =
         [.astore .b32 .release { base := .slot 0 } (tempReg (t := .cint) ⟨2⟩)] ∧
-      (selInstr [] none (.armw .and (t := .cint) ⟨1⟩ (.slot 0) (.temp ⟨2⟩) 4 .seqCst .plain) 0).1 = [] := by
+      (selInstr [] none (.armw .and (t := .cint) ⟨1⟩ (.slot 0) (.temp ⟨2⟩) 4 .seqCst .plain) 0).1 = [] ∧
+      (selInstr [] none (.armw .add (t := .cint) ⟨1⟩ (.slot 0) (.temp ⟨2⟩) 4 .relaxed .plain) 0).1 =
+        [.axadd false .b32 (tempReg (t := .cint) ⟨1⟩) { base := .slot 0 } (tempReg (t := .cint) ⟨2⟩)] ∧
+      (selInstr [] none (.astore (t := .cint) (.slot 0) (.temp ⟨2⟩) 4 .seqCst) 0).1 =
+        [.astore .b32 .seqCst { base := .slot 0 } (tempReg (t := .cint) ⟨2⟩)] ∧
+      (selInstr [] none (.armw .xchg (t := .ptr) ⟨1⟩ (.slot 0) (.temp ⟨2⟩) 8 .seqCst .plain) 0).1 =
+        [.axchg .b64 (tempReg (t := .ptr) ⟨1⟩) { base := .slot 0 } (tempReg (t := .ptr) ⟨2⟩)] ∧
+      (selInstr [] none (.aload (t := .int .b8 false) ⟨1⟩ (.slot 0) 1 .acquire .plain) 0).1 =
+        [.aload .b8 (tempReg (t := .int .b8 false) ⟨1⟩) { base := .slot 0 }] ∧
+      (selInstr [] none (.astore (t := .int .b16 true) (.slot 0) (.temp ⟨2⟩) 2 .relaxed) 0).1 =
+        [.astore .b16 .relaxed { base := .slot 0 } (tempReg (t := .int .b16 true) ⟨2⟩)] := by
+  decide +kernel
+
+/-- Both operands materialised, from scratch index 3: the address into
+`tmpReg 3`, the value into `tmpReg 4`, and the next free index is 5. -/
+theorem atomic_code_scratch :
+    selInstr [] none (.astore (t := .cint) .null (.const 9) 4 .seqCst) 3 =
+      ([.mov .b64 (tmpReg 3) (.imm 0), .mov .b64 (tmpReg 4) (.imm 9),
+        .astore .b32 .seqCst { base := .reg (tmpReg 3) } (tmpReg 4)], 5) := by
+  decide +kernel
+
+/-- A weak fence is skipped: the code before the next flat step is the
+next instruction's, an exchange's operand materialisation. -/
+theorem stut_weak_fence :
+    stut [] false none 0 [.op (.afence .acquire),
+      .op (.armw .xchg (t := .cint) ⟨1⟩ (.slot 0) (.const 7) 4 .seqCst .plain)] .trap =
+      [.mov .b64 (tmpReg 0) (.imm 7)] := by
   decide +kernel
 
 theorem atomic_static :

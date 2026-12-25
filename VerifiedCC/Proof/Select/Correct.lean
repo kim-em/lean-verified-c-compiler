@@ -37,8 +37,10 @@ return resumes the caller under its own saved witness.
 * At a tile boundary, the next flat item's `ItemOK` (`itemOK`): the
   instruction lemmas of `Proof/Select/Sim.lean`, the calls of
   `Proof/Select/Calls.lean`, the volatile accesses of
-  `Proof/Select/Vol.lean`, the terminators of
-  `Proof/Select/Terms.lean`.
+  `Proof/Select/Vol.lean`, the atomic operations of
+  `Proof/Select/Atom.lean`, the terminators of
+  `Proof/Select/Terms.lean`; `itemOK` itself erases the items with no
+  code (`alloc`, `free`, `va_end`, a fence weaker than `seq_cst`).
 * Inside a tile (`R.run` before the end of `stut`) and inside the
   selected entry block (`R.entry`), `Mx` steps silently, the index (the
   `Mx` instructions left) decreasing.

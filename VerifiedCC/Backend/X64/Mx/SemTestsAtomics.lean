@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.Backend.X64.Mx.SemTests
 import VerifiedCC.Backend.X64.Emit
 import VerifiedCC.Backend.X64.Rules
+import VerifiedCC.Backend.X64.Select
 import VerifiedCC.Backend.X64.Mx.Rename
 
 /-!
@@ -401,11 +402,39 @@ theorem axchg_hit_dst_base_only_step :
       (some (.volRMW 0x2004 (.mk 16 0x1514) (.mk 16 0x0102)))
       (fun s => regOf s (r 1) = some 0x1514 ∧ memOf s 0x2004 = some 0x02 ∧ memOf s 0x2005 = some 0x01) :=
   ⟨_, Step.atomVol (by decide) rfl, nofun, ⟨rfl, rfl, rfl⟩, by only_step⟩
+theorem aload_hit_dst_base_only_step :
+    OnlyStep LV (stA (regs2 0 0x2004) (.aload .b16 (r 1) atR1)) (some (.vol false 0x2004 (.mk 16 0x1514)))
+      (fun s => regOf s (r 1) = some 0x1514) :=
+  ⟨_, Step.atomVol (by decide) rfl, nofun, rfl, by only_step⟩
 theorem axadd_hit_dst_base_only_step :
     OnlyStep LV (stA (regs2 0x0102 0x2004) (.axadd false .b16 (r 1) atR1 (r 0)))
       (some (.volRMW 0x2004 (.mk 16 0x1514) (.mk 16 0x1616)))
       (fun s => regOf s (r 1) = some 0x1514 ∧ memOf s 0x2004 = some 0x16 ∧ memOf s 0x2005 = some 0x16) :=
   ⟨_, Step.atomVol (by decide) rfl, nofun, ⟨rfl, rfl, rfl⟩, by only_step⟩
+
+/-! #### Selected code, stepped (PR A4)
+
+The code selection gives an atomic load of `v` (`Select.selInstr`), then
+its step: at 64 bits the access's last four bytes are volatile, one
+event of the whole access; at 32 bits it touches none, the ordinary
+silent step. -/
+
+def vSym : IR.Expr .ptr := .sym { name := "v" }
+def xq : IR.Temp (.int .b64 false) := ⟨1⟩
+def xd : IR.Temp .cint := ⟨1⟩
+
+theorem selected_aload_steps :
+    (Select.selInstr [] none (.aload xq vSym 8 .seqCst .plain) 0).1 =
+        [.aload .b64 (Select.tempReg xq) { base := .sym { name := "v" } }] ∧
+      OnlyStep LV (stA (regs2 0 0) (.aload .b64 (Select.tempReg xq) { base := .sym { name := "v" } }))
+        (some (.vol false 0x2000 (.mk 64 0x1716151413121110)))
+        (fun s => regOf s (Select.tempReg xq) = some 0x1716151413121110) ∧
+      (Select.selInstr [] none (.aload xd vSym 4 .seqCst .plain) 0).1 =
+        [.aload .b32 (Select.tempReg xd) { base := .sym { name := "v" } }] ∧
+      OnlyStep LV (stA (regs2 0 0) (.aload .b32 (Select.tempReg xd) { base := .sym { name := "v" } })) none
+        (fun s => regOf s (Select.tempReg xd) = some 0x13121110) :=
+  ⟨by decide +kernel, ⟨_, Step.atomVol (by decide) rfl, nofun, rfl, by only_step⟩, by decide +kernel,
+    ⟨_, Step.exec rfl, nofun, rfl, by only_step⟩⟩
 
 /-! ### The code (`SCtx.instr`, `X86Asm.Atomic`'s directives) -/
 

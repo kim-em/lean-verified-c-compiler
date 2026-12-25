@@ -2902,9 +2902,11 @@ theorem lc_armw_frag :
   · rfl
 
 /-- The atomic operations are told apart from the ordinary ones
-(`Instr.isAtomic`), which selection's proof sends to `Select.item_atom`
-since docs/design/ATOMICS.md's PR A4. The flat machine runs them since
-PR A2 (`Bridge.FlatTests`). -/
+(`Instr.isAtomic`). Since docs/design/ATOMICS.md's PR A4 selection's
+proof sends the ones it accepts to `Select.item_atom`, but for a fence
+weaker than `seq_cst` (such as the `relaxed` one here), which
+`Select.itemOK` erases; it refuses a bitwise read-modify-write. The flat
+machine runs them since PR A2 (`Bridge.FlatTests`). -/
 theorem lc_atomic_isAtomic :
     (Instr.aload (t := .cint) ⟨2⟩ (.temp ⟨1⟩) 4 .seqCst .char).isAtomic = true ∧
     (Instr.afence .relaxed).isAtomic = true ∧
