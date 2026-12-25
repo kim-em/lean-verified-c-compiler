@@ -23,6 +23,7 @@ import TrackerTheorems.VCG.Examples.IncIdx
 import TrackerTheorems.VCG.Examples.ReachGcd
 import TrackerTheorems.VCG.Examples.ReachTypedef
 import TrackerTheorems.VCG.Frame
+import TrackerTheorems.VCG.FrameObs
 import TrackerTheorems.VCG.IncCmpV
 import TrackerTheorems.VCG.IncIdx
 import TrackerTheorems.VCG.Reach
