@@ -399,22 +399,24 @@ volatile access of it (`VolOK`): the other alternatives of `NodeOK`
 read only non-volatile lvalues. -/
 theorem gr_volOK_load {e cf fe rp ty kids} (hg : GR L a (.op (.conv .lvalue e cf fe rp) ty kids))
     (hv : e.ty.quals.volatile = true) : VolOK L.target (L.enums a.unit) (.conv .lvalue e cf fe rp) ty := by
-  rcases (gr_op hg).1 with h | ⟨_, _, _, _, h, -⟩ | ⟨_, _, h⟩ | h | h
+  rcases (gr_op hg).1 with h | ⟨_, _, _, _, h, -⟩ | ⟨_, _, h⟩ | h | h | h
   · simp [C.NodeInSlice, hv] at h
   · cases h
   · cases h
   · simp [AggOK, hv] at h
   · exact h
+  · simp [AtomOK] at h
 
 /-- The same for a simple assignment to a volatile lvalue. -/
 theorem gr_volOK_assign {lv rv ty kids} (hg : GR L a (.op (.assign lv rv) ty kids))
     (hv : lv.ty.quals.volatile = true) : VolOK L.target (L.enums a.unit) (.assign lv rv) ty := by
-  rcases (gr_op hg).1 with h | ⟨_, _, _, _, h, -⟩ | ⟨_, _, h⟩ | h | h
+  rcases (gr_op hg).1 with h | ⟨_, _, _, _, h, -⟩ | ⟨_, _, h⟩ | h | h | h
   · simp [C.NodeInSlice, hv] at h
   · cases h
   · cases h
   · simp [AggOK, hv] at h
   · exact h
+  · simp [AtomOK] at h
 
 variable {E : C.EnvSpec}
 
