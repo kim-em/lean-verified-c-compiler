@@ -14,30 +14,41 @@ Volatile part (c), c-2a-iii-3-b-1: a volatile compound assignment or
 lowered to a `vload`, three `set`s and a `vstore`; C makes it in one
 step, `C.VolRMW`, with the read's event and the write's (`Step.volRMW`,
 which leaves them pending, docs/C-SEMANTICS.md, *Multi-event steps*).
-The lowered read decides the C step: once it has run, the C redex either
-steps, with the read's event first and the write's second, which the
-rest of the lowered code then makes, or it is undefined
-(`Step.volRMWUB`), after the read's event or before it. These are the
-instruction-level facts, which use no typing beyond the integer types'
-(`CompTy`, `IncTy`):
+Given a successful lowered read, the redex-level outcome is fixed: the
+C redex either has a `C.VolRMW` step, with the read's event first and
+the write's second, which the rest of the lowered code then makes, or
+the redex-local premises of `Step.volRMWUB` hold (`VolRMWUBAt`), with the
+lowered read's event, or with none where the value read has no event
+value. The surrounding expression's rules (`Step.volRMWReadConflictUB`,
+the `asm` conflicts, `Plug` and its no-conflict premises) are the
+callers' (iii-3-b-2). A compound assignment's right operand may be any
+value (`vcompRedex`): an indeterminate one leaves C undefined after the
+read. These are the instruction-level facts, which use no typing beyond
+the integer types' (`CompTy`, `IncTy`):
 
-* `vcompound_read`, `vincDec_read`: the lowered read, and what C does;
-* `VCompStage`, `vcompStage_step`, `vcompStage_set`: the `set`s after
-  the read, as `CompStage` has them for the ordinary forms;
+* `vcompound_read`, `vincDec_read`: the lowered read, and C's redex;
+* `VCompStage`, `vcompStage_step`, `vcompStage_set`, `vcompStage_last`,
+  `vcompStage_read_val`: the `set`s after the read, as `CompStage` has
+  them for the ordinary forms;
 * `vstore_known`: the lowered write, to a block whose address the read
   revealed, has exactly C's write's event and memory.
 
 Where C is undefined, the choices the lowered read made are fixed in
 advance (`loadV_placed`, `C.RevealPick`), as for a volatile load
-(`vload_sim`). The read's event then stays the lowered one: any C read
-from the fixed memory reads the same bytes (`loadV_placed`), and the
-lowered reveal of the block is one it may make. A C read-modify-write
-that reveals the block at another address writes as the lowered one
-would (`store_reveal_swap`): the write's alignment is the read's, which
-holds at every placement before the read (`loadV_placement_back`).
+(`vload_sim`). That fixes the load's result, not the address the event's
+reveal gives the block: a C read from the fixed memory, where there is
+one, has the lowered load's result, and the lowered reveal is one it may
+make, so it can make the lowered event (`VolRMWReadEvs`). A C
+read-modify-write that reveals the block at another address writes as
+the lowered one would (`store_reveal_swap`): the write's alignment is
+the read's, which holds at every placement before the read
+(`loadV_placement_back`).
 
 The pointer forms (`LowRAt.vptrCompound`, `LowRAt.vptrIncDec`) are not
-here: the progress invariant refuses them for good (`NodeInSlice`).
+here: iii-3 leaves them outside the progress invariant (`NodeInSlice`'s
+non-volatile lvalue), as `Typed` keeps refusing a volatile pointer
+lvalue's `++`, `--` and compound assignment and `Slice.volObjTy` admits
+no pointer object; covering them is a completeness follow-up.
 
 Owner: lane A (`Lower.correct`).
 -/
@@ -51,7 +62,8 @@ open VerifiedCC.Proof.CStep
 (`C.Step.volRMWUB`'s premises but the context), after the events `evs`:
 a volatile read-modify-write (`VolRMWRedex`) with no step once some
 choices are fixed (`RevealPick`), whose read, there, makes `evs`
-(`VolRMWReadEvs`). -/
+(`VolRMWReadEvs`): one event where some C read can be made in the fixed
+memory, none where no C read can (its value has no event value). -/
 def VolRMWUBAt (L : C.Linked) (a : C.Act) (r : C.RExpr) (m : C.Mem) (evs : List C.Event) : Prop :=
   C.VolRMWRedex L.target (L.enums a.unit) r ∧ ∃ m₁, C.RevealPick L.target (L.enums a.unit) r m m₁ ∧
     C.VolRMWReadEvs L.target (L.enums a.unit) r m₁ evs ∧
@@ -127,14 +139,14 @@ theorem vstore_known {w : Bits} {s : Bool} {pa : Expr .ptr} {e : Expr (.int w s)
     (∃ ev ρ' m', VolInstrStep G ρ (.vstore pa e al) m ev ρ' m') ∧
       ∀ ev ρ' m', VolInstrStep G ρ (.vstore pa e al) m ev ρ' m' →
         ρ' = ρ ∧ ev = .vol true (base + off) (.mk (Sty.int w s).width (BitVec.ofInt w.n z)) ∧ m' = m₁ := by
-  have hk : ∀ {m₂ m₃ : C.Mem}, m.Store (Cfg.chunkOf (.int w s)) al q (.int z) b off m₂ →
+  have hk : ∀ {m₂ : C.Mem}, m.Store (Cfg.chunkOf (.int w s)) al q (.int z) b off m₂ →
       ∃ B, m₂.blocks b = some B ∧ B.alive ∧ B.addr = some base := by
-    intro m₂ m₃ h
+    intro m₂ h
     cases h with
     | mk _ hb' _ _ =>
       rw [hb] at hb'; cases hb'
       exact ⟨_, update_self _ _ _, hal, ha⟩
-  obtain ⟨B, hB, hBa, hBd⟩ := hk (m₃ := m₁) hst
+  obtain ⟨B, hB, hBa, hBd⟩ := hk hst
   refine ⟨⟨_, _, _, .store hp he hst (.known hB hBa hBd) .int⟩, fun ev ρ' m' h => ?_⟩
   cases h with
   | @store _ _ _ _ _ q' v' b' off' m₁' base' m₂ _ bits hp' he' hst' hr hvv =>
@@ -190,7 +202,9 @@ section StageLemmas
 variable {G : Cfg.Ctx} {ρ : Cfg.Temps} {n₂ : Nat} {a : Expr .ptr} {al : Nat} {wl wc : Bits} {sl sc : Bool}
   {er : Expr (.int wc sc)} {x : C.Val} {vr : AExpr} {y : Int} {m₁ : C.Mem}
 
-/-- The address and the right operand keep their values in the stages. -/
+/-- The temporaries below the read's keep their values in the stages,
+so any expression that reads only them (`ReadsBelow n₂`: the address,
+the right operand) keeps its value. -/
 theorem vcompStage_agree {ρ' : Cfg.Temps} {cs : List St}
     (h : VCompStage G ρ n₂ a al er x (wl := wl) (sl := sl) cs ρ') : AgreeBelow n₂ ρ ρ' := by
   have h₀ : AgreeBelow n₂ ρ (compT₁ ρ n₂ x wl sl) := agree_set (Nat.le_refl _) _
@@ -368,18 +382,29 @@ variable {L : C.Linked} {A : C.Act} {G : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {n₂ : N
   {wl wc : Bits} {sl sc : Bool} {fl : Bool} {m m' : C.Mem} {ev : C.Event} {p : C.Ptr}
   {l : Ast.Expr} {k : ArithKind} {ct ty : QualType} {fe : Bool} {kl kc : IntKind}
 
+/-- The redex of a volatile compound assignment, its right operand's
+value any value: an integer, or an indeterminate one, with which C reads
+the object and then has no step (`Step.volRMWUB`), as the lowered `vload`
+reads it without evaluating the operand's temporary. -/
+abbrev vcompRedex (o : ArithOp) (k : ArithKind) (l r : Ast.Expr) (ct : QualType) (tc fc : ConvKind) (fe : Bool)
+    (ty : QualType) (p : C.Ptr) (f₁ : C.Footprint) (yv : C.Val) (f₂ : C.Footprint) : C.RExpr :=
+  .op (.compoundAssign o k l r ct tc fc fe) ty [.loc p f₁, .val yv f₂]
+
 theorem volOk_int_readKind {T : Target} {es : Array EnumInfo} {q : QualType} {wl : Bits} {sl : Bool} {al : Nat}
     (hacc : C.accessOf T es q = some (Cfg.chunkOf (.int wl sl), al)) :
     volOk (.int wl sl) (readKind T es q) = true := by
   unfold readKind; rw [hacc]; simp only [Cfg.chunkOf]; split <;> simp_all [volOk]
 
-/-- **The lowered read of a volatile compound assignment decides C's
-step**: with the read's result `x`, either C's read-modify-write steps,
+/-- **The lowered read of a volatile compound assignment, against C's
+redex** (`vcompRedex`, any right operand value `yv`): with the read's
+result `x`, either C's redex has a `C.VolRMW` step (`yv` an integer),
 its events the lowered read's and then that of a write of the value the
 lowered `set`s compute, which the lowered `vstore` makes (`vstore_known`,
-to the block the read revealed); or C's is undefined, after the read's
-event or before it. -/
-theorem vcompound_read {o : ArithOp} {r : Ast.Expr} {tc fc : ConvKind} {y : Int} {f₁ f₂ : C.Footprint}
+to the block the read revealed); or the redex-local premises of
+`Step.volRMWUB` hold (`VolRMWUBAt`), with the lowered read's event, or
+with none where `x` has no event value (`¬VolDef`). The context's
+conflict rules are the callers'. -/
+theorem vcompound_read {o : ArithOp} {r : Ast.Expr} {tc fc : ConvKind} {yv : C.Val} {f₁ f₂ : C.Footprint}
     (hty : CompTy L.target (L.enums A.unit) k l ct tc fc wl wc sl sc kl kc)
     (hs : styOf? (L.enums A.unit) L.target l.ty.ty fl = some (.int wl sl))
     (hacc : C.accessOf L.target (L.enums A.unit) l.ty = some (Cfg.chunkOf (.int wl sl), al))
@@ -387,28 +412,28 @@ theorem vcompound_read {o : ArithOp} {r : Ast.Expr} {tc fc : ConvKind} {y : Int}
     (ha : pa.eval G ρ = some (.ptr p))
     (h : VolInstrStep G ρ (.vload (⟨n₂⟩ : Temp (.int wl sl)) pa al (readKind L.target (L.enums A.unit) l.ty)) m ev ρ' m') :
     ∃ x b off base, ρ' = compT₁ ρ n₂ x wl sl ∧ (∃ blk, m'.blocks b = some blk ∧ blk.alive ∧ blk.addr = some base) ∧
-      ((∃ xi z m₆, x = .int xi ∧ C.intArith o sc wc.n (convTo wc sc xi) y = some z ∧
+      ((∃ y xi z m₆, yv = .int y ∧ x = .int xi ∧ C.intArith o sc wc.n (convTo wc sc xi) y = some z ∧
           m'.Store (Cfg.chunkOf (.int wl sl)) al p (.int (convTo wl sl z)) b off m₆ ∧
-          C.VolRMW L.target (L.enums A.unit) (L.prog A.unit) (compRedex o k l r ct tc fc fe ty p f₁ y f₂) m
+          C.VolRMW L.target (L.enums A.unit) (L.prog A.unit) (vcompRedex o k l r ct tc fc fe ty p f₁ yv f₂) m
             [ev, .vol true (base + off) (.mk (Sty.int wl sl).width (BitVec.ofInt wl.n (convTo wl sl z)))]
             (.val (.int (convTo wl sl z)) (f₁ ++ f₂ ++ [rdT m b off l (Cfg.chunkOf (.int wl sl)),
               wrT m b off l (Cfg.chunkOf (.int wl sl))])) m₆) ∨
-        VolRMWUBAt L A (compRedex o k l r ct tc fc fe ty p f₁ y f₂) m [ev] ∨
-        VolRMWUBAt L A (compRedex o k l r ct tc fc fe ty p f₁ y f₂) m []) := by
+        VolRMWUBAt L A (vcompRedex o k l r ct tc fc fe ty p f₁ yv f₂) m [ev] ∨
+        VolRMWUBAt L A (vcompRedex o k l r ct tc fc fe ty p f₁ yv f₂) m []) := by
   have hk := volOk_int_readKind hacc
   obtain ⟨b, off, m₁, x, base, rfl, hl, hr, hev⟩ := vread_inv hacc ha h
   refine ⟨x, b, off, base, rfl, reveal_block hr, ?_⟩
   have hlP : C.intKindIn (L.prog A.unit).enums l.ty.ty = some kl := by rw [prog_enums₀]; exact hty.hlk
   have hcP : C.intKindIn (L.prog A.unit).enums ct.ty = some kc := by rw [hty.hct]; rfl
   have hkar := kindR_arith hty.kind
-  by_cases hA : ∃ xi z m₆, x = .int xi ∧ C.intArith o sc wc.n (convTo wc sc xi) y = some z ∧
+  by_cases hA : ∃ y xi z m₆, yv = .int y ∧ x = .int xi ∧ C.intArith o sc wc.n (convTo wc sc xi) y = some z ∧
       m'.Store (Cfg.chunkOf (.int wl sl)) al p (.int (convTo wl sl z)) b off m₆ ∧
       C.CompoundNoConflict f₁ (rdT m b off l (Cfg.chunkOf (.int wl sl))) f₂ ∧
       ¬ C.WriteClash (f₁ ++ f₂) (wrT m b off l (Cfg.chunkOf (.int wl sl)))
-  · obtain ⟨xi, z, m₆, rfl, hi, hst, hnc, hwc⟩ := hA
+  · obtain ⟨y, xi, z, m₆, rfl, rfl, hi, hst, hnc, hwc⟩ := hA
     rcases hev with ⟨xi', hx, rfl⟩ | hnd
     · cases hx
-      refine .inl ⟨xi, z, m₆, rfl, hi, hst, ?_⟩
+      refine .inl ⟨y, xi, z, m₆, rfl, rfl, hi, hst, ?_⟩
       have hva₁ := volAbi_of_volVal hs hk (VolVal.int (m := m') (n := xi)) trivial
       have hva₂ := volAbi_of_volVal hs hk (VolVal.int (m := m₆) (n := convTo wl sl z)) trivial
       rw [convTo_convInt hty.sc' hty.nbc] at hi
@@ -416,16 +441,16 @@ theorem vcompound_read {o : ArithOp} {r : Ast.Expr} {tc fc : ConvKind} {y : Int}
       exact .compound hv hacc hnc hl hr hva₁ (.int hty.htc hlP hcP) hkar hi (.int hty.hfc hcP hlP) hst hwc hva₂
     · exact absurd trivial hnd
   · obtain ⟨mP, hfix, hdet⟩ := loadV_placed hw hpos hl
-    have hrp : C.RevealPick L.target (L.enums A.unit) (compRedex o k l r ct tc fc fe ty p f₁ y f₂) m mP := by
+    have hrp : C.RevealPick L.target (L.enums A.unit) (vcompRedex o k l r ct tc fc fe ty p f₁ yv f₂) m mP := by
       rcases hfix with hmore | ⟨m₀, xs, hmore, hpc, hsz, hres, hpick⟩
       · exact .reveal hmore
       · exact .pick hmore ⟨l.ty, p, _, al, rfl, hacc, hpc, hsz, hsz ▸ hres⟩ hpick
-    have hred : C.VolRMWRedex L.target (L.enums A.unit) (compRedex o k l r ct tc fc fe ty p f₁ y f₂) :=
+    have hred : C.VolRMWRedex L.target (L.enums A.unit) (vcompRedex o k l r ct tc fc fe ty p f₁ yv f₂) :=
       ⟨hv, by rw [hacc]; rfl, by rw [hkar]; rfl, ⟨_, hty.hlk⟩, ⟨_, hty.hct⟩⟩
     have hpl : ∀ pl, m₁.Placement pl → (pl b + off) % al = 0 := fun pl hp =>
       resolve_aligned (resolve_of_loadV hl) (loadV_placement_back hl hp)
     have hno : ¬ ∃ evs' r' m'', C.VolRMW L.target (L.enums A.unit) (L.prog A.unit)
-        (compRedex o k l r ct tc fc fe ty p f₁ y f₂) mP evs' r' m'' := by
+        (vcompRedex o k l r ct tc fc fe ty p f₁ yv f₂) mP evs' r' m'' := by
       rintro ⟨evs', r', m'', hrmw⟩
       cases hrmw with
       | compound _ hacc' hnc hl' hr' hva₁ hc₁ hk' hi hc₂ hst hwc _ =>
@@ -443,9 +468,9 @@ theorem vcompound_read {o : ArithOp} {r : Ast.Expr} {tc fc : ConvKind} {y : Int}
           obtain ⟨m₆, hst'⟩ := store_reveal_swap hr hr' hpl hst
           rw [← Frontend.MemberReprFacts.MemberRepr_congr (fixed_ty hfix _),
             ← Frontend.MemberReprFacts.touchKindAt_congr (fixed_ty hfix _)] at hwc hnc
-          exact hA ⟨_, _, m₆, rfl, by rw [convTo_convInt hty.sc' hty.nbc]; exact hi,
+          exact hA ⟨_, _, _, m₆, rfl, rfl, by rw [convTo_convInt hty.sc' hty.nbc]; exact hi,
             by rw [convTo_convInt hty.sl' hty.nbl]; exact hst', hnc, hwc⟩
-    by_cases hR : ∃ ev', C.VolRMWRead L.target (L.enums A.unit) (compRedex o k l r ct tc fc fe ty p f₁ y f₂) mP ev'
+    by_cases hR : ∃ ev', C.VolRMWRead L.target (L.enums A.unit) (vcompRedex o k l r ct tc fc fe ty p f₁ yv f₂) mP ev'
     · obtain ⟨ev', hrd⟩ := hR
       cases hrd with
       | mk hrt hacc' hl' hr' hva =>
@@ -460,7 +485,7 @@ theorem vcompound_read {o : ArithOp} {r : Ast.Expr} {tc fc : ConvKind} {y : Int}
         · exact absurd hd hnd
     · exact .inr (.inr ⟨hred, mP, hrp, .inr ⟨hR, rfl⟩, hno⟩)
 
-/-- **The lowered read of a volatile `++`/`--` decides C's step**, as
+/-- **The lowered read of a volatile `++`/`--`, against C's redex**, as
 `vcompound_read`: C's value is the new one for a prefix operator, the
 read one for a postfix one. -/
 theorem vincDec_read {pre inc : Bool} {fp : C.Footprint}
