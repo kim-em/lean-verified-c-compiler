@@ -2116,8 +2116,9 @@ M2's SSA premise and `keepsSsa` obligation (section 2.3).
   the tracking gives the callee's candidate temporaries the prologue's
   values; the invariant's privacy, instance and ownership facts gain
   the binding's case (a fresh block, initialised with a value that
-  cannot refer to it). M3-d-3 keeps x86-64's checks, sets `parPm`, and
-  is measured; the pass's test of a change (fewer ordinary loads)
+  cannot refer to it). M3-d-3 sets `parPm`, deletes the kernel check
+  (whose purpose ends there), adds the end-to-end test, and is
+  measured; the pass's test of a change (fewer ordinary loads)
   counts the prologue's, so M3-d-3 also revisits it.
 * **M4**: operand stability for substitution; no slot address or
   floating temporary substituted.
