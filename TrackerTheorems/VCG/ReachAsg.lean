@@ -23,8 +23,10 @@ variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : 
 
 /-! ### Conditions assigned (`AssignC.lean`) -/
 
-/-- **An assignment of a condition** evaluates silently to the value it
-stores, in an observed memory (`exec_assignC`). -/
+/-- **An assignment of a condition** evaluates silently to the elaborated
+right-hand side's value `v`: the condition is evaluated in a memory `m'`
+the start observes, and the final state is in `m'` after the store of
+`v`'s bytes (`storeMem m' b n v`; `exec_assignC`). -/
 theorem reach_assignC (hIK : IKeep I K) {a : Act} {m : Mem} {lhs rhs : Ast.Expr} {b n : Nat} {s : Bool} {al : Nat}
     {v : Int} (ha : AsgCnd ⟨L, a⟩ m lhs rhs b n s al v) {ty : QualType} {cat : ValueCat} {loc : SrcPos}
     {c : ExprCont} {k : Cont} {stk : List Frame} (hc : NotAsm c) (hK : ¬ K b)
@@ -61,8 +63,9 @@ theorem reach_assignCStmt (hIK : IKeep I K) {a : Act} {m : Mem} {lhs rhs : Ast.E
 
 /-! ### Assignments through an lvalue (`AssignLv.lean`) -/
 
-/-- **An assignment through an lvalue** evaluates silently to the value it
-stores, its bytes written (`exec_assignL`). -/
+/-- **An assignment through an lvalue** evaluates silently to the
+elaborated right-hand side's value `w`, with its byte encoding `bs`
+written (`exec_assignL`). -/
 theorem reach_assignL (hIK : IKeep I K) {a : Act} {m : Mem} {lhs rhs : Ast.Expr} {b off : Nat} {c : Chunk}
     {al : Nat} {w : Val} {bs : List AByte} (ha : AsgL ⟨L, a⟩ m lhs rhs b off c al w bs) {ty : QualType}
     {cat : ValueCat} {loc : SrcPos} {ec : ExprCont} {k : Cont} {stk : List Frame} (hc : NotAsm ec) (hK : ¬ K b)

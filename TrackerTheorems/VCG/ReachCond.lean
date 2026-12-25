@@ -7,9 +7,11 @@ import TrackerTheorems.VCG.ReachStmt
 /-!
 # Reach statement rules: conditions (`VerifiedCCLogic/Cond.lean`)
 
-A condition (`condVal`: comparisons of pointers, `&&`, `||`, `!`) is
-evaluated in memories that only add placement constraints (`Observed`),
-which keep every block, so `I` holds along it (`Kept.of_blocks`).
+A condition `condVal` recognizes (the comparisons it computes, with its
+same-live-block restriction on pointer equality, `&&`, `||`, `!`, and its
+`pureVal` fallback; not every comparison C17 defines) is evaluated in
+memories that only add placement constraints (`Observed`), which keep
+every block, so `I` holds along it (`Kept.of_blocks`).
 
 * `reach_CE`, `reach_cond`: a condition runs to its value.
 * `reach_testC`: a condition's test, split on its value.

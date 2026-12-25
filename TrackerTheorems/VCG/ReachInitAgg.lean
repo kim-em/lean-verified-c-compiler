@@ -276,7 +276,11 @@ theorem reach_initZeros (hIK : IKeep I K) {x : String} {steps : Array InitStep} 
   exact reach_initRestZero hIK hblk hal hsz hz (hIK.of_kept rfl hI rfl (Kept.zeroMem hK n)) h
 
 /-- **A declaration `T x = {0};` of a local structure, union or array of
-them**, its block not protected (`exec_initZeroAgg`). -/
+them**, its block not protected (`exec_initZeroAgg`). Only some such
+declarations: the explicit store must target an integer subobject
+(`hint`, `hacc`), and every remaining step must satisfy `ZeroStepOK`;
+`struct S { int *p; } x = {0};`, with a pointer first member, is not
+covered. -/
 theorem reach_initZeroAgg (hIK : IKeep I K) {x : String} {steps : Array InitStep} {path : Array SubobjectStep}
     {e : Ast.Expr} {zs : List InitStep} {k : Cont} {lv : LocalVar} {off : Nat} {sty : QualType} {kk : Nat} {sg : Bool}
     {al : Nat} (hb : a.locals x = some b) (hlv : a.localVar x = some lv) (hcomp : holdsComp lv.type.ty = true)

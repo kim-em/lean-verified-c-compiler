@@ -7,12 +7,15 @@ import TrackerTheorems.VCG.Reach
 /-!
 # The core of the Reach statement rules
 
-The rules of `VerifiedCCLogic` prove `Exec`, which says nothing of the
-states on the way; a derivation of `Reach` under a state invariant `I`
-must show `I` at each of them. The rules' own proofs follow one pattern:
+The rules of `VerifiedCCLogic` prove `Exec`: every step on the way
+exists, is silent, and each of its successors is covered, but `Exec`
+carries no supplied invariant of those intermediate states; a derivation
+of `Reach` under a state invariant `I` must show `I` at each of them. The rules' own proofs follow one pattern:
 a predicate of the states on the way (`AS`, `IS`, `CS`, ..., with the
-memory each has), every step from one of them silent and to another with
-a smaller measure, or to the rule's end. `reach_cutK` is that pattern for
+memory each has), and every step from one of them that is not an end
+silent and to another state of the predicate with a smaller measure
+(the step that enters an end included: ends are states of the
+predicate too). `reach_cutK` is that pattern for
 `Reach`: when every state of the predicate and every end has a memory
 that keeps the protected blocks `K` of the first state's (`Kept`), `I`
 holds at each of them (`IKeep`), and the continuation gets `I` at the end.
@@ -114,10 +117,12 @@ end
 section
 variable {σ ε : Type} {S : LTS σ ε} {I W Q : σ → Prop}
 
-/-- **The cut-point rule** (loops), for any `Reach`: if from each state of
-`P` (a loop head with its invariant, which may include `I`) every
-execution reaches `Q` or another state of `P` with a smaller measure,
-then from each state of `P` every execution reaches `Q`. -/
+/-- **The cut-point rule** (loops), for any `Reach`: `Reach` derivations
+from each state of `P` (a loop head with its invariant, which may include
+`I`) to `Q` or another state of `P` with a smaller measure compose into
+one to `Q` from each state of `P`. It keeps `Reach`'s meaning: a waiting
+state may wait forever and an environment that breaks its contract may
+end the run before `Q`. -/
 theorem reach_cut (P : σ → Prop) (μ : σ → Nat)
     (h : ∀ c, P c → Reach S I W (fun c' => Q c' ∨ (P c' ∧ μ c' < μ c)) c) : ∀ c, P c → Reach S I W Q c := by
   intro c

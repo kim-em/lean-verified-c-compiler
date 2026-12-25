@@ -12,7 +12,9 @@ The twins of the rules of `VerifiedCCLogic/Rules.lean` (and
 of memory that keep the protected blocks `K` (`IKeep`): each takes
 `hIK` first, then the `Exec` rule's premises, then `¬ K b` for the block
 it stores into, then `I` at its first state, and gives its continuations
-`I` at theirs.
+`I` at theirs. The loop cuts (`reach_loopStmt`, `reach_loop`,
+`reach_loopFor`) are the exception: they take no `hIK`, since the
+invariant they cut at is the caller's.
 
 * `reach_exprInv`: an expression state predicate with the memory each
   state has, as the `Exec` expression lemmas use (`IS`, `CS`, ...), whose
@@ -346,7 +348,11 @@ def LoopBackI (I : State × List Event → Prop) (s : Stmt) (k : Cont) (a : Act)
 
 /-- **A loop cut at a statement** (`exec_loopStmt`): an invariant `inv` of
 the memory and the trace, preserved, with `I`, by each pass back to the
-statement while the variant `μ` decreases. The pass may make events. -/
+statement while the variant `μ` decreases. The pass may make events.
+The back edge (`LoopBackI`) returns to the same statement under the same
+activation `a`, continuation `k` and stack `stk`: a pass that allocates
+and rebinds a block local, returning with a different activation, is
+not a back edge of this rule (as for `exec_loopStmt`). -/
 theorem reach_loopStmt {s : Stmt} {k a stk} (inv : Mem → List Event → Prop) (μ : Mem → Nat)
     (h : ∀ m log, inv m log → I (.stmt s k a stk m, log) →
       Reach (openLTS L E) I W (fun c => Q c ∨ LoopBackI I s k a stk inv μ m c) (.stmt s k a stk m, log)) :

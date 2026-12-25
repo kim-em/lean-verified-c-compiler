@@ -16,9 +16,11 @@ memory `m₀` (`Fr.slot_ge`), so they are not protected when every
 protected block is below `m₀.next` (`hK`, which `c_side` finds by
 assumption, as it does `hIK` and the continuation's `hI`): `Fr.notK`.
 
-* `reach_vcg_init`, `reach_vcg_assign`, `reach_vcg_initNone`, `reach_vcg_block`,
-  `reach_vcg_end`, `reach_vcg_endNil`; `reach_vcg_loop` and, for passes with
-  events, `reach_vcg_loopT`.
+* `reach_vcg_init` (a declaration with an initialiser), `reach_vcg_assign`
+  (an assignment), `reach_vcg_initNone` (a declaration without one),
+  `reach_vcg_block` (block entry), `reach_vcg_end` and `reach_vcg_endNil`
+  (the two block exits); `reach_vcg_loop` and, for passes with events,
+  `reach_vcg_loopT`.
 * The tags: `Reach` is a continuation (`@[c_cont]`), the rules are
   `@[c_stmt]`, the loop heads `@[c_enter_rule]`, the cut `@[c_loop_rule]`.
 -/

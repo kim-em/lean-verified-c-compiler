@@ -107,7 +107,11 @@ section
 variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {log : List Event}
   {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem} {k : Cont} {stk : List Frame}
 
-/-- **`if (++x op R) t else e`** for an integer slot `x` (`vcg_iteInc`). -/
+/-- **`if (x' op R) t else e`** for an integer slot `x`, where `x'` is
+`++x`, `--x`, `x++` or `x--` (`pre`, `inc`; `vcg_iteInc`). The comparison
+uses the new value for a prefix operator and the old one for a postfix
+one (C17 6.5.2.4p2); either branch starts from the memory with the
+updated `x`. -/
 theorem reach_vcg_iteInc (hIK : IKeep I K) (hF : Fr L m₀ A S M) (hK : ∀ b, K b → b < m₀.next) {x : String}
     {s : Slot} (hl : look S x = some s) {n : Nat} {sg : Bool}
     {al : Nat} (hlay : s.lay = .int n sg al) {z : Int} (hv : s.v = .int z) {t : QualType} {l : SrcPos}
