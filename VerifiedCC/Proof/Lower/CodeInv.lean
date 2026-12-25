@@ -141,7 +141,7 @@ theorem inv_load {cf fe : Bool} {rp} {e ty c l} (ih : LInvAt X fl e) : RInvAt X 
   refine ⟨_, hem.trans (Em.push (by rw [ho₅, ho₄])), ?_⟩
   rw [hn₅, hn₄]
   -- An `entry` read is of a variable, whose address is its slot (`LowLAt.local`).
-  have hen : convKind X e = .entry → ∃ s, a = .slot s := fun hk => by
+  have hen : convKind X e cf = .entry → ∃ s, a = .slot s := fun hk => by
     obtain ⟨x, t, c, l, rfl⟩ := convKind_entry_local hk
     exact hl.local_addr
   cases hv : e.ty.quals.volatile
@@ -149,7 +149,7 @@ theorem inv_load {cf fe : Bool} {rp} {e ty c l} (ih : LInvAt X fl e) : RInvAt X 
     simp only [ldInstr, stInstr, hv, Bool.false_eq_true, ↓reduceIte]; exact .load hl ht hal hv hen
   · simp only [ldInstr, stInstr, hv, ↓reduceIte]
     have hk := hok hv
-    rw [convKind_of_vol X hv] at hk ⊢
+    rw [convKind_of_vol X _ hv] at hk ⊢
     exact .vload hl ht hal hv hk
 
 theorem inv_arrayDecay {cf fe : Bool} {rp} {e ty c l} (ih : LInvAt X fl e) : RInvAt X fl (.mk (.conv .arrayDecay e cf fe rp) ty c l) := by

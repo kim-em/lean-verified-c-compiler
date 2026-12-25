@@ -3,7 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.IR.Lc.LowerTests
-import VerifiedCC.Compile.Pipeline
+import VerifiedCC.Compile.X64
 import VerifiedCC.Target.LinkTests
 import VerifiedCCSpec.Target.X64.Open
 

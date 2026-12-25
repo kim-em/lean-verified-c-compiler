@@ -53,6 +53,6 @@ mutant that changes the rule is rejected by the positive or negative
 theorem that distinguishes the changed premise, not by this macro: one
 adding a premise it can prove (`True`) passes here. -/
 macro "zeroVol_tac" : tactic =>
-  `(tactic| first | rfl | exact id | decide | exact .known rfl rfl rfl | exact fun h => by cases h)
+  `(tactic| first | rfl | exact id | decide | exact .known rfl rfl rfl | exact .inl rfl | exact fun h => by cases h)
 
 end VerifiedCC.C.SemTestsVolatile

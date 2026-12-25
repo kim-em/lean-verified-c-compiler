@@ -694,7 +694,7 @@ theorem init_slots_head_held (E : EnvSpec) (b : BlockId) (k : Cont) (a : Act) (s
 theorem init_first_runs (E : EnvSpec) (b : BlockId) (k : Cont) (a : Act) (stk : List Frame) (m : Mem) :
     Step L2 E log (.stmt .null (.initRest b tableTy [st0, st1] k) a stk m) none
       (.expr (.src (ex (.intConst 0))) (.init b 0 intTy) (.initRest b tableTy [st1] k) a stk m) :=
-  .initStore rfl (fun _ h => nomatch h)
+  .initStore rfl
 
 /-- A store before a zero step (`int t[2] = {0}`'s shape): the zero
 step does not overtake it (its place after the store is the frontend's,
@@ -762,7 +762,7 @@ theorem init_held_store (E : EnvSpec) (b : BlockId) (k : Cont) (a : Act) (stk : 
     (v : Val) (fp : Footprint) :
     Step L2 E log (.stmt .null (.initSlots b tableTy [.held #[.element 1] e1 v fp] k) a stk m) none
       (.expr (.val v fp) (.init b 4 intTy) (.initSlots b tableTy [] k) a stk m) :=
-  .initSlotsHeld rfl (fun _ h => nomatch h)
+  .initSlotsHeld rfl
 
 /-- **No slot left**: the initialisation is done (`Step.initSlotsNil`). -/
 theorem init_slots_done (E : EnvSpec) (b : BlockId) (k : Cont) (a : Act) (stk : List Frame) (m : Mem) :
