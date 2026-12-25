@@ -523,6 +523,10 @@ def SCtx.instr (c : SCtx) : Mx.Instr → Code
   | .axadd sub w d a s => c.ldV .rax s ++ c.addr a ++ xaddCore sub w ++ zext w .rax ++ c.stV d .rax
   | .alock op w a s => c.ldV .rax s ++ c.addr a ++ X86Asm.Atomic.rmwProg (kw w) (atomOp op) atomAt .rax
   | .afence => X86Asm.Atomic.fenceProg .seqCst
+  -- A `cmpxchg`-loop read-modify-write (PR A7) has no sequence yet: the
+  -- public `emit` refuses a unit containing one (`Emit.NoDynForms`,
+  -- whose interim refusal covers it) until its loop is emitted.
+  | .aloop .. => []
 
 /-- The code of instruction `j` of block `l`: `SCtx.instr`'s, with, for
 a volatile access, its label (`volLabel`) just before the access

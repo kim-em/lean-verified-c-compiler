@@ -509,6 +509,7 @@ theorem instr_ok {c : SCtx} {i : Mx.Instr}
     exact ICode_append.mpr ⟨ICode_append.mpr ⟨ICode_append.mpr ⟨ICode_append.mpr ⟨ld _ _, addr_ok hs⟩,
       xaddCore_ok _ _⟩, zext_ok _ _⟩, st _ _⟩
   | alock op w a s => exact ICode_append.mpr ⟨ICode_append.mpr ⟨ld _ _, addr_ok hs⟩, rmwProg_ok _ _⟩
+  | aloop => exact ICode_nil
   | afence => exact fenceProg_ok
   | fbin f op d a b =>
     exact ICode_append.mpr ⟨ICode_append.mpr ⟨ICode_append.mpr ⟨ld _ _, ld _ _⟩, fbinCore_text _ _⟩, st _ _⟩

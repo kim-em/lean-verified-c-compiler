@@ -49,6 +49,7 @@ none yet; docs/design/VLA.md section 10, row 5). -/
 def NotCall : Mx.Instr → Prop
   | .call .. | .callInd .. => False
   | .dynAlloc .. | .alloca .. | .release .. => False
+  | .aloop .. => False
   | _ => True
 
 /-- The instructions of `is` are no calls and no dynamic-stack
@@ -138,12 +139,13 @@ theorem selArgs_length' (T : Rules.ETiler) (args : List AExpr) (k : Nat) :
   have := congrArg List.length (selArgs_w T args k); simpa using this
 
 
-/-- `va_arg`'s code has no dynamic-stack instruction. -/
+/-- `va_arg`'s code has no dynamic-stack instruction and no `cmpxchg`
+loop. -/
 theorem vaArgCode_notDyn {t : Sty} {d : Mx.VReg} {a : Mx.Addr} {k : Nat} {y : Mx.Instr}
-    (hy : y ∈ Rules.vaArgCode t d a k) : y.isDyn = false := by
+    (hy : y ∈ Rules.vaArgCode t d a k) : y.isDyn = false ∧ y.isLoop = false := by
   simp only [Rules.vaArgCode, List.mem_cons, List.not_mem_nil, or_false] at hy
   rcases hy with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
-    rfl | rfl <;> rfl
+    rfl | rfl <;> exact ⟨rfl, rfl⟩
 
 /-- The instruction is no call. -/
 def IRNotCall : IR.Instr → Prop
@@ -199,7 +201,8 @@ theorem selInstr_syms (opt : List Rules.Rule) (va : VaOffs) (i : IR.Instr) (h : 
       obtain ⟨hs, hc₁, hc₂⟩ := vaArgCode_mem hy
       have hnd := vaArgCode_notDyn hy
       refine ⟨fun g hg => ha.2.2 g (hs g (by rwa [instrSyms_eq] at hg)), ?_⟩
-      cases y <;> first | trivial | exact hc₁ _ _ _ rfl | exact hc₂ _ _ _ rfl | simp [Mx.Instr.isDyn] at hnd
+      cases y <;> first | trivial | exact hc₁ _ _ _ rfl | exact hc₂ _ _ _ rfl |
+        simp [Mx.Instr.isDyn, Mx.Instr.isLoop] at hnd
     | _ => simp [IR.Instr.isVa] at hva
   by_cases hat : i.isAtomic = true
   · cases i with
@@ -318,6 +321,7 @@ def MCall (P : LeanCFrontend.Ast.Program) (S : List String) : Mx.Instr → Prop
       rs.map (·.w) = sig.params.map Mx.width ∧ ret.map (·.1) = sig.ret.map Mx.width ∧
       rs.map (·.flt) = sig.params.map Sty.isFlt ∧ ret.map (·.2.1) = sig.ret.map Sty.isFlt
   | .dynAlloc .. | .alloca .. | .release .. => False
+  | .aloop .. => False
   | _ => True
 
 open Proof.Lower (SymGood) in
@@ -335,6 +339,11 @@ theorem mCall_of_notCall {P : LeanCFrontend.Ast.Program} {S : List String} {i : 
 /-- Selection's instructions are no dynamic-stack instructions. -/
 theorem MCall.not_dyn {P : LeanCFrontend.Ast.Program} {S : List String} {i : Mx.Instr} (h : MCall P S i) :
     i.isDyn = false := by
+  cases i <;> first | rfl | exact h.elim
+
+/-- Selection makes no `cmpxchg`-loop read-modify-write yet (PR A7). -/
+theorem MCall.not_loop {P : LeanCFrontend.Ast.Program} {S : List String} {i : Mx.Instr} (h : MCall P S i) :
+    i.isLoop = false := by
   cases i <;> first | rfl | exact h.elim
 
 theorem mGood_of_syms {P : LeanCFrontend.Ast.Program} {S : List String} {is : List Mx.Instr}

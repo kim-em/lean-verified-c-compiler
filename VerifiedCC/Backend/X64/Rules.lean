@@ -65,14 +65,14 @@ namespace Mx
 code may contain. -/
 def Instr.straight : Instr → Bool
   | .call .. | .callInd .. | .vload .. | .vstore .. | .dynAlloc .. | .alloca .. | .release .. => false
-  | .aload .. | .astore .. | .axchg .. | .axadd .. | .alock .. => false
+  | .aload .. | .astore .. | .axchg .. | .axadd .. | .alock .. | .aloop .. => false
   | _ => true
 
 /-- Straight-line `Mx` instructions: no `call` or `callInd` (a call
 suspends the frame; it is a fixed rule's, not a rule's, code), and no
 volatile access (`vload`, `vstore`: its step, when it succeeds, has an
 event, and `exec`, the rules' semantics, does not run it; volatile part
-(c)), no atomic access (`aload`, `astore`, `axchg`, `axadd`, `alock`:
+(c)), no atomic access (`aload`, `astore`, `axchg`, `axadd`, `alock`, `aloop`:
 one that hits a volatile byte has an event when its access succeeds,
 `Step.atomVol`,
 docs/design/ATOMICS.md, A5-1c-iii-b; `afence` is straight), and no

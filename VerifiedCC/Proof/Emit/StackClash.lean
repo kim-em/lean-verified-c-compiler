@@ -403,6 +403,7 @@ theorem instr_probed {c : SCtx} (hc : HomesOk c.toFCtx) (i : Mx.Instr) : StackPr
     simp only [SCtx.instr, QCode_append]
     exact ⟨⟨ld _ (by decide) _, addr_q _⟩, by cases op <;> cases w <;> decide⟩
   | afence => exact QCode.stackProbed (show QCode (X86Asm.Atomic.fenceProg .seqCst) by decide)
+  | aloop => exact QCode.stackProbed QCode_nil
   | _ =>
     apply QCode.stackProbed
     simp only [SCtx.instr, QCode_append, QCode_cons, QCode_nil, and_true]

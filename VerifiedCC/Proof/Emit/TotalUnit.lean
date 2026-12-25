@@ -1483,7 +1483,8 @@ theorem vaFixed_of (hq : lower p = .ok q) (hvf : ∀ fn ∈ q.funcs, ∀ v, fn.v
 instruction** (`Emit.NoDynForms`, the interim condition of `emit`):
 selection makes none (`MCall.not_dyn`). -/
 theorem noDynForms_of_lower (hq : lower p = .ok q) : Emit.NoDynForms (selectWith opt cb (middleAt oa q)) :=
-  fun _ hf lb hlb i hi => MCall.not_dyn ((select_good (post_good hq) hf lb hlb).1 i hi).2
+  fun _ hf lb hlb i hi => ⟨MCall.not_dyn ((select_good (post_good hq) hf lb hlb).1 i hi).2,
+    MCall.not_loop ((select_good (post_good hq) hf lb hlb).1 i hi).2⟩
 
 /-- A function with no dynamic-stack instruction passes `releaseOk`. -/
 theorem releaseOk_of_noDyn {f : Mx.Func} (h : ∀ lb ∈ f.blocks, ∀ i ∈ lb.2.body, i.isDyn = false) :
@@ -1512,7 +1513,7 @@ theorem unitChecks_of_lower (hq : lower p = .ok q) (hvf : ∀ fn ∈ q.funcs, �
     (declsFit_of hq)
     (globalAlignOk_of hq)
     (fun f hf lb hlb i hi => callDeclared_of hq ((select_good (post_good hq) hf lb hlb).1 i hi).2)
-    (fun f hf => releaseOk_of_noDyn (noDynForms_of_lower hq f hf))
+    (fun f hf => releaseOk_of_noDyn fun lb hlb i hi => (noDynForms_of_lower hq f hf lb hlb i hi).1)
 
 end assemble
 

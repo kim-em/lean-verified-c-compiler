@@ -507,6 +507,7 @@ theorem enc_instr (c : SCtx) (i : Mx.Instr) : Enc (c.instr i) := by
   | alock op w a s =>
     exact ((enc_ldV _ _ ha _).append (enc_addr _ _)).append (Enc.of_all (by cases op <;> cases w <;> decide +kernel))
   | afence => exact show Enc (X86Asm.Atomic.fenceProg .seqCst) from Enc.of_all (by decide +kernel)
+  | aloop => exact Enc.of_all rfl
   | movx e w d s =>
     refine ((enc_ldOp _ _ _ ha _).append ?_).append (enc_stV _ _ _)
     cases e

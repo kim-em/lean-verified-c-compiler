@@ -529,7 +529,7 @@ def instrExtRefs : Mx.Instr → List String :=
   | .call f _ _ => if f.internal then [] else [f.name]
   | .vload _ _ a => addr a
   | .vstore _ a src => addr a ++ opnd src
-  | .aload _ _ a | .astore _ _ a _ | .axchg _ _ a _ | .axadd _ _ _ a _ | .alock _ _ a _ => addr a
+  | .aload _ _ a | .astore _ _ a _ | .axchg _ _ a _ | .axadd _ _ _ a _ | .alock _ _ a _ | .aloop _ _ _ a _ => addr a
   | _ => []
 
 /-- The external names the unit's code refers to, after optimisation
@@ -1405,14 +1405,16 @@ end Models
 (`dynAlloc`, `alloca`, `release`): the interim condition of the public
 `emit` (docs/design/VLA.md section 10, rows 4a and 5), which refuses
 dynamic functions until it is composed with the dynamic frame's
-emission (7b removes the condition). It is not in `unitChecks`, the
+emission (7b removes the condition), and no `cmpxchg`-loop
+read-modify-write (`aloop`, docs/design/ATOMICS.md, PR A7), which it
+refuses until the loop is emitted. It is not in `unitChecks`, the
 common object checks. -/
 def Emit.NoDynForms (u : Mx.Unit) : Prop :=
-  ∀ f ∈ u.funcs, ∀ lb ∈ f.blocks, ∀ i ∈ lb.2.body, i.isDyn = false
+  ∀ f ∈ u.funcs, ∀ lb ∈ f.blocks, ∀ i ∈ lb.2.body, i.isDyn = false ∧ i.isLoop = false
 
 /-- Decide `Emit.NoDynForms`. -/
 def Emit.noDynForms (u : Mx.Unit) : Bool :=
-  u.funcs.all fun f => f.blocks.all fun lb => lb.2.body.all fun i => !i.isDyn
+  u.funcs.all fun f => f.blocks.all fun lb => lb.2.body.all fun i => !i.isDyn && !i.isLoop
 
 theorem Emit.noDynForms_iff (u : Mx.Unit) : Emit.noDynForms u = true ↔ Emit.NoDynForms u := by
   simp [Emit.noDynForms, Emit.NoDynForms, List.all_eq_true]

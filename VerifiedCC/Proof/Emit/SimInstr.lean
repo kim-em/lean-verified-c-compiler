@@ -699,6 +699,7 @@ theorem allI_instr (c : SCtx) (i : Mx.Instr) (hc : ∀ f args ret, i ≠ .call f
     exact ((((allI_ldV _ _ _).append (allI_addr _ _)).append (AllI.of_all (by cases sub <;> cases w <;> rfl))).append
       (allI_zext _ _)).append (allI_stV _ _ _)
   | alock op w => exact ((allI_ldV _ _ _).append (allI_addr _ _)).append (AllI.of_all (by cases op <;> cases w <;> rfl))
+  | aloop => exact AllI.of_all rfl
   | afence => exact AllI.of_all rfl
   | fbin f op =>
     exact (((allI_ldV _ _ _).append (allI_ldV _ _ _)).append (AllI.of_all (by cases f <;> cases op <;> rfl))).append
