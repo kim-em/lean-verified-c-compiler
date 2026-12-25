@@ -7,8 +7,8 @@ import VerifiedCC.IR.Expr.Sem
 /-!
 # Constant folding (M1)
 
-docs/design/OPT.md, sections 3.2 and 8 (PR 1c). The first middle-end
-pass: every integer operator whose operands are constants, after their
+docs/design/OPT.md, sections 3.2 and 8 (PR 1c). A middle-end pass (the
+first when it landed; since M3-c-3b after slot promotion): every integer operator whose operands are constants, after their
 own folding, is replaced by the constant it evaluates to, where it
 evaluates (`Expr.eval`). An operator with an undefined case on its
 constant operands (signed overflow, a division by zero, a shift count
@@ -78,6 +78,8 @@ def mapInstr : Instr → Instr
   | .vaStart p => .vaStart (k _ p)
   | .vaEnd p => .vaEnd (k _ p)
   | .vaArg x p fn => .vaArg x (k _ p) fn
+  | .bfload x p bf sz => .bfload x (k _ p) bf sz
+  | .bfstore p v bf sz ini => .bfstore (k _ p) (k _ v) bf sz ini
 
 def mapInst : Inst → Inst
   | .op i => .op (mapInstr k i)
@@ -198,6 +200,8 @@ def instrSize : Instr → Nat
   | .astore p v _ _ | .armw _ _ p v _ _ _ => exprSize p + exprSize v
   | .afence _ => 0
   | .vaStart p | .vaEnd p | .vaArg _ p _ => exprSize p
+  | .bfload _ p _ _ => exprSize p
+  | .bfstore p v _ _ _ => exprSize p + exprSize v
 
 def instSize : Inst → Nat
   | .op i => instrSize i

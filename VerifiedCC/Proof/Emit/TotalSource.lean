@@ -201,8 +201,37 @@ theorem selInstr_syms (opt : List Rules.Rule) (va : VaOffs) (i : IR.Instr) (h : 
       refine ⟨fun g hg => ha.2.2 g (hs g (by rwa [instrSyms_eq] at hg)), ?_⟩
       cases y <;> first | trivial | exact hc₁ _ _ _ rfl | exact hc₂ _ _ _ rfl | simp [Mx.Instr.isDyn] at hnd
     | _ => simp [IR.Instr.isVa] at hva
+  by_cases hat : i.isAtomic = true
+  · cases i with
+    | aload x p al o kd =>
+      rw [selInstr_aload]
+      have ha := selAddr_in (S := fun _ => True) opt p k (exprIn_syms h)
+      exact (MxSyms.of_codeIn ha.1).append (MxSyms.one fun g hg => by
+        rw [instrSyms_eq] at hg; exact ha.2.2 g (by simpa [Mx.Instr.refSyms] using hg))
+    | astore p v al o =>
+      rw [selInstr_astore]
+      have ha := selAddr_in (S := fun _ => True) opt p k (exprIn_syms h.1)
+      refine ((MxSyms.of_codeIn ha.1).append
+        (MxSyms.of_codeIn (toReg_selExpr_in opt v _ (exprIn_syms h.2)))).append (MxSyms.one fun g hg => ?_)
+      rw [instrSyms_eq] at hg
+      exact ha.2.2 g (by simpa [Mx.Instr.refSyms] using hg)
+    | armw op x p v al o kd =>
+      rw [selInstr_armw]
+      split
+      · have ha := selAddr_in (S := fun _ => True) opt p k (exprIn_syms h.1)
+        refine ((MxSyms.of_codeIn ha.1).append
+          (MxSyms.of_codeIn (toReg_selExpr_in opt v _ (exprIn_syms h.2)))).append
+          (MxSyms.one (fun g hg => ?_) (by cases op <;> trivial))
+        rw [instrSyms_eq] at hg
+        exact ha.2.2 g (by cases op <;> simpa [Rules.armwInstr, Mx.Instr.refSyms] using hg)
+      · exact MxSyms.nil
+    | afence o =>
+      rw [selInstr_afence]
+      cases o <;> first | exact MxSyms.nil | exact MxSyms.one (fun g hg => by
+        rw [instrSyms_eq] at hg; simp [Mx.Instr.refSyms] at hg)
+    | _ => simp [IR.Instr.isAtomic] at hat
   cases hv : Cfg.isVol i
-  · rw [selInstr_tile opt va hnc hv (by simpa using hva)]
+  · rw [selInstr_tile opt va hnc hv (by simpa using hva) (by simpa using hat)]
     exact MxSyms.of_codeIn (tileInstr_in opt i ⟨fun _ _ => trivial, isyms_irSyms h hc⟩ k)
   · cases i with
     | vload x p al q =>

@@ -27,7 +27,8 @@ open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC
 def Instr.dst : Instr → Option Nat
   | .set x _ | .load x _ _ _ | .ptrAdd x .. | .ptrCmp x .. | .ptrDiff x .. | .ptrToInt x _ | .intToPtr x _
   | .ptrTruth x _ | .farith x .. | .fconv x _ | .vload x .. | .ptrAddDyn x .. | .ptrDiffDyn x .. => some x.idx
-  | .aload x .. | .armw _ x .. | .vaArg x .. => some x.idx
+  | .aload x .. | .armw _ x .. | .vaArg x .. | .bfload x .. => some x.idx
+  | .bfstore .. => none
   | .store .. | .init .. | .copy .. | .vstore .. | .astore .. | .afence _ | .vaStart _ | .vaEnd _ | .vaCopy _ _ => none
   | .call d .. => d.map (·.2.idx)
 

@@ -892,9 +892,10 @@ theorem instr_sim_va {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.F
     (hW : Avoids ta m W wSel)
     (hWs : ∀ s b blk x, X.slot s = some b → m.blocks b = some blk → blk.alive = true → ta b = some x →
       ∀ i, i < blk.size → W (x + i) = false)
-    (hVs : ∀ s b blk x, X.slot s = some b → m.blocks b = some blk → blk.alive = true → ta b = some x →
-      ∀ i, i < blk.size → V (x + i) = false)
-    (hva : VaTgts ta m X a) {i : Instr} {ρ₁ : Cfg.Temps} {m₁ : Mem}
+    {i : Instr}
+    (hVs : i.isEntryLoad = true → ∀ s b blk x, X.slot s = some b → m.blocks b = some blk → blk.alive = true →
+      ta b = some x → ∀ i, i < blk.size → V (x + i) = false)
+    (hva : VaTgts ta m X a) {ρ₁ : Cfg.Temps} {m₁ : Mem}
     (hs : InstrStep X ρ i m ρ₁ m₁) :
     VaArgOk ta X ρ FL a R V W m f i ∨
       (i.isVaArg = true ∧ ∃ M, C.Mem.RevealMore m M ∧ ¬ ∃ ρ' m', InstrStep X ρ i M ρ' m') := by
@@ -906,5 +907,37 @@ theorem instr_sim_va {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.F
     · exact .inr ⟨rfl, h⟩
   | false =>
     exact .inl (instr_sim hI hsym hslot hρ hR hV hW hWs hVs hva hva' hs)
+
+/-- **Instructions, at the flat machine's reserved bytes**
+(`Cfg.instrReserved`): `instr_sim_va` for the bytes `FStep.instr`
+checks. Every instruction is checked against `Cfg.accReserved`, which
+the source's accesses avoid (`hR`). To that an entry read
+(`IR.Instr.isEntryLoad`) adds the static volatile bytes only
+(`Cfg.entryReserved`), which its slot misses (`hVs`); every other
+instruction the static and the live frames' volatile bytes
+(`Cfg.volAllB`, `Cfg.ordReserved`), which an ordinary access the source
+makes misses (`hVA`). -/
+theorem instr_sim_rsv {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.FAct} {stk : List Cfg.FFrame}
+    {W : Nat → Bool} {m : Mem}
+    (hI : MemInv ta m f) (hsym : AddrRel ta m X.sym (a.symAddr FL)) (hslot : AddrRel ta m X.slot a.slotAddr)
+    (hρ : TempsRel ta m ρ a.temps) (hR : Avoids ta m (Cfg.accReserved FL a stk) fun _ => true)
+    (hVst : VolAt ta m FL.volB) (hVA : VolAt ta m (Cfg.volAllB FL a stk))
+    (hW : Avoids ta m W wSel)
+    (hWs : ∀ s b blk x, X.slot s = some b → m.blocks b = some blk → blk.alive = true → ta b = some x →
+      ∀ i, i < blk.size → W (x + i) = false)
+    (hVs : ∀ s b blk x, X.slot s = some b → m.blocks b = some blk → blk.alive = true → ta b = some x →
+      ∀ i, i < blk.size → FL.volB (x + i) = false)
+    (hva : VaTgts ta m X a) {i : Instr} {ρ₁ : Cfg.Temps} {m₁ : Mem}
+    (hs : InstrStep X ρ i m ρ₁ m₁) :
+    (∃ ρ' m' temps f', a.instr FL (Cfg.instrReserved FL a stk i) W f i = some (temps, f') ∧
+      InstrStep X ρ i m ρ' m' ∧ MemInv ta m' f' ∧ MemExt ta ta m m' ∧ Keeps m m' ∧ TempsRel ta m' ρ' temps) ∨
+      (i.isVaArg = true ∧ ∃ M, C.Mem.RevealMore m M ∧ ¬ ∃ ρ' m', InstrStep X ρ i M ρ' m') := by
+  cases he : i.isEntryLoad with
+  | true =>
+    rw [Cfg.instrReserved_of_entry he]
+    exact instr_sim_va hI hsym hslot hρ hR hVst hW hWs (fun _ => hVs) hva hs
+  | false =>
+    rw [Cfg.instrReserved_of_not_entry he]
+    exact instr_sim_va hI hsym hslot hρ hR hVA hW hWs (fun h => absurd h (by rw [he]; decide)) hva hs
 
 end VerifiedCC.Bridge

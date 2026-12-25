@@ -349,7 +349,7 @@ the names `B` in scope, typed at the flags `F` (`Typed.stmt` at
 `F.fl`, `F.va`, `F.vo` and `F.mem`), and at `F.va` with no form excluded at `va`
 (`Stmt.hasVlaStore`). -/
 def GoodSAt (F : Flags) (P : Program) (a : Act) (B : List String) (s : Stmt) : Prop :=
-  ((!F.va || !Stmt.hasVlaStore s) && Typed.stmt (ctxOf P a) a.fn.type.ret s F.fl F.va F.vo false F.mem) = true ∧ scS P.enums B s = true ∧ (∀ x ∈ Typed.blockVars s, x ∉ B) ∧
+  ((!F.va || !Stmt.hasVlaStore s) && Typed.stmt (ctxOf P a) a.fn.type.ret s F.fl F.va F.vo false false F.mem) = true ∧ scS P.enums B s = true ∧ (∀ x ∈ Typed.blockVars s, x ∉ B) ∧
     (Typed.blockVars s).Nodup ∧ (∀ r ∈ stmtRefs s, r ∈ usedSyms P) ∧
     ∀ l ∈ Typed.gotoNames s, l ∈ Typed.labelNames a.body.body
 
@@ -689,7 +689,7 @@ the slice. -/
 structure UnitsAt (F : Flags) (L : Linked) : Prop where
   target : L.target = Target.x86_64_linux
   typed : ∀ P ∈ L.units, ((!F.va || P.functions.toList.all fun d => d.body.all fun b => bodyVaOk P b) &&
-    Typed.checkAt F.fl P F.va F.vo false F.mem) = true
+    Typed.checkAt F.fl P F.va F.vo false false F.mem) = true
   scope : ∀ P ∈ L.units, Scoped P
   /-- The received types of the definitions' parameters slice as the
   declared ones (`Slice.checkFunction`; at `true`, as floating types
@@ -715,7 +715,7 @@ abbrev Units := UnitsAt {}
 
 /-- The typing of a unit of `UnitsAt`, at its flags. -/
 theorem UnitsAt.checkAt {F : Flags} {L : Linked} (hU : UnitsAt F L) {P : Program} (hP : P ∈ L.units) :
-    Typed.checkAt F.fl P F.va F.vo false F.mem = true := by
+    Typed.checkAt F.fl P F.va F.vo false false F.mem = true := by
   have h := hU.typed P hP
   simp only [Bool.and_eq_true] at h
   exact h.2

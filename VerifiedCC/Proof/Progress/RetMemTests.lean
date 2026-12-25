@@ -25,7 +25,7 @@ The fixture is a definition `f` returning `struct t { long a, b, c; }`
   through `Slice.copyTyOk` alone** (`unitL_old`, `unitL_not_copy`,
   `unitL_not_memRes`). **A result with a `qboolean` member has it**
   (`unitQ_copy`, `unitQ_memRes`; docs/design/ENUMS.md, E4), **one with a
-  one-byte enumerated member does not** (`unitP_not_copy`,
+  `bool`-backed enumerated member does not** (`unitP_not_copy`,
   `unitP_not_memRes`).
 * **The typed `return x;` takes `RetMemE`'s first form**
   (`retE_good`, `retE_shape`, `GoodSAt.retMem`), which unfolds to the
@@ -222,7 +222,7 @@ def eQ : EnumInfo :=
     complete := true }
 /-- `enum __attribute__((packed)) P { PA };`: `unsigned char`, one byte. -/
 def eP : EnumInfo :=
-  { tag := some "P", compatible := .uchar, fixedUnderlying := false, enumerators := #[("PA", 0)], complete := true }
+  { tag := some "P", compatible := .bool, fixedUnderlying := true, enumerators := #[("PA", 0)], complete := true }
 
 def qbTy : QualType := .mk (.enum 0) {} none
 def pTy : QualType := .mk (.enum 1) {} none
@@ -233,7 +233,8 @@ def qComp : Composite :=
   { tag := some "q", isUnion := false,
     members := #[mem "a" longTy 0, mem "b" longTy 8, { name := some "c", type := qbTy, offset := 16, align := 4 }],
     size := 24, align := 8, complete := true, hasFlexibleArray := false, packed := false }
-/-- `struct p { long a, b; enum P c; }`: the same with a one-byte enum. -/
+/-- `struct p { long a, b; enum P c; }`: the same with C23's `enum P :
+bool`. -/
 def pComp : Composite :=
   { qComp with tag := some "p", members := #[mem "a" longTy 0, mem "b" longTy 8,
       { name := some "c", type := pTy, offset := 16, align := 1 }] }
@@ -263,7 +264,7 @@ theorem unitQ_memRes : MemResOK Target.x86_64_linux unitQ := by
   exact ⟨Frontend.copyTyOk_laidOut _ _ unitQ_copy, by decide, by decide,
     fun q hq hv h => Frontend.copyTyOk_noVol h hv (hq ▸ unitQ_copy), unitQ_copy⟩
 
-/-- **`struct p`, whose enumerated member is one byte wide, is not**
+/-- **`struct p`, whose enumerated member is `bool`-backed, is not**
 (`enumSliceKind?` gives `enum P` no kind), so `memRes` fails of `unitP`. -/
 theorem unitP_not_copy : Slice.copyTyOk unitP.composites unitP.enums (unitP.composites.size + 1) fF.type.ret.ty = false := by
   show Slice.copyTyOk #[pComp] #[eQ, eP] 2 (.composite 0) = false
@@ -409,7 +410,7 @@ def unitM : Program := { unitT with functions := #[fF, gF] }
 /-- **A unit with a call returned in memory at statement position is not
 `Frontend.Typed`**, whose `mem` is `false`, and is typed at
 `mem := true` (`Typed.memStmt`): the flag is what admits it. -/
-theorem unitM_mem : ¬ Frontend.Typed unitM ∧ Typed.checkAt true unitM false true false true = true := by
+theorem unitM_mem : ¬ Frontend.Typed unitM ∧ Typed.checkAt true unitM false true false false true = true := by
   refine ⟨fun h => ?_, by decide +kernel⟩
   have : Typed.check unitM = false := by decide +kernel
   exact absurd h (by simp [Frontend.Typed, this])

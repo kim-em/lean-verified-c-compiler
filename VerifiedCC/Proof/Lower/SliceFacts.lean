@@ -355,20 +355,17 @@ theorem typedFunc_facts {fl vo : Bool} {P : Program} {d : FunctionDecl} {body : 
     (∀ p ∈ body.params.toList, Typed.qIsBool P.enums p.var.type vo = false) ∧ ((funcVars body).map (·.name)).Nodup ∧
       (∀ v ∈ funcVars body, ((C.objSize Target.x86_64_linux P.composites P.enums v.type.ty).all (0 < ·)) = true) ∧
       (∀ p ∈ body.params.toList, (Slice.QualType.sliceAt? P.enums vo p.var.type).isSome ∨
-        (fl = true ∧ (Slice.QualType.flt? p.var.type).isSome)) ∧
-      (d.type.variadic = true → ∀ p ∈ body.params.toList, Slice.CType.enumVal p.var.type.ty = false) := by
+        (fl = true ∧ (Slice.QualType.flt? p.var.type).isSome)) := by
   cases fl with
   | false =>
     simp only [Typed.func, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at h
     obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hnb, hnames⟩, hsz⟩, hpsl⟩, -⟩, -⟩, -⟩, -⟩, -⟩, -⟩, -⟩ := h
-    exact ⟨fun p hp => by simpa using hnb p hp, hnames, fun v hv => (hsz v hv).2.2, fun p hp => .inl (sliceAt_isSome_of_sigTyOk (hpsl p hp).1),
-      fun hv p hp => by have := (hpsl p hp).2; simp_all⟩
+    exact ⟨fun p hp => by simpa using hnb p hp, hnames, fun v hv => (hsz v hv).2.2, fun p hp => .inl (sliceAt_isSome_of_sigTyOk (hpsl p hp))⟩
   | true =>
     simp only [Typed.func, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq, Bool.or_eq_true] at h
     obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hnb, hnames⟩, hsz⟩, hpsl⟩, -⟩, -⟩, -⟩, -⟩, -⟩, -⟩, -⟩, -⟩ := h
     exact ⟨fun p hp => by simpa using hnb p hp, hnames, fun v hv => (hsz v hv).2.2,
-      fun p hp => (hpsl p hp).1.imp sliceAt_isSome_of_sigTyOk fun h => ⟨rfl, h⟩,
-      fun hv p hp => by have := (hpsl p hp).2; simp_all⟩
+      fun p hp => (hpsl p hp).imp sliceAt_isSome_of_sigTyOk fun h => ⟨rfl, h⟩⟩
 
 theorem lowerAt_unit {fl vo : Bool} {ps : List Program} {R : Nat → List String} {us : List Lc.Unit} (hl : LowersAt fl vo R ps us)
     {u : Nat} {P : Program} (hP : ps[u]? = some P) : ∃ U, lowerKAt fl (R u) P vo = .ok U := by
@@ -415,7 +412,7 @@ theorem defParams {fl vo : Bool} {ps : List Program} {R : Nat → List String} {
   have hps := checkFunction_paramsAt hb hcf
   have htf : Typed.func Target.x86_64_linux P d body fl false vo = true := by
     have := Frontend.Typed.checkAt_funcs ht d hd; rw [hb] at this; exact this
-  obtain ⟨hnb, hnames, hsz, hpsl, -⟩ := typedFunc_facts htf
+  obtain ⟨hnb, hnames, hsz, hpsl⟩ := typedFunc_facts htf
   refine ⟨fun p hp => ?_, fun v hv' n hn => ?_, hnames, hnb, typedFunc_pmap htf⟩
   · obtain ⟨hloc, -, hfi⟩ := hps p hp
     rcases hpsl p hp with hs | ⟨rfl, hf⟩
@@ -532,7 +529,7 @@ theorem defObjsPos {fl vo : Bool} {ps : List Program} {R : Nat → List String} 
   obtain ⟨-, ht, -⟩ := lowerAt_ok hU
   have htf : Typed.func Target.x86_64_linux P d body fl false vo = true := by
     have := Frontend.Typed.checkAt_funcs ht d hd; rw [hb] at this; exact this
-  obtain ⟨-, -, hsz, -, -⟩ := typedFunc_facts htf
+  obtain ⟨-, -, hsz, -⟩ := typedFunc_facts htf
   intro v hv n hn
   have := hsz v hv
   rw [hn] at this
