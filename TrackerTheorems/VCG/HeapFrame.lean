@@ -193,7 +193,8 @@ theorem PtrTo.of_notAmb {m M : Mem} {r : Ptr} {b : BlockId} {off : Nat} (h : Ptr
   rcases h with h | ⟨-, b₁, i, -, e, -⟩
   · left; cases r with
     | amb b₁ b₂ j s => exact absurd rfl (hr b₁ b₂ j s)
-    | _ => simpa [Mem.norm] using h
+    | blk => simpa [Mem.norm] using h
+    | addr => simp [Mem.norm] at h
   · exact absurd e (hr _ _ _ _)
 
 /-- **A pointer cell pointing to offset `off` of `b`** (nauty's `PtrToAt`,
