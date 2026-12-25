@@ -36,16 +36,16 @@ variable {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec} {
 
 /-- **The call-node search**: an operand match whose remaining code
 starts with a call instruction has the call's operands ready in C. -/
-def CallSearchAt (fl : Bool) : Prop :=
-  ∀ {vo : Bool} {ps us} [Profiles ps], SettingAt ⟨fl, vo, false, false⟩ ps us → ∀ {E log dst f sig args K a' m' e c k a stk m P X n rest r n' tail},
+def CallSearchAt (fl am : Bool) : Prop :=
+  ∀ {vo : Bool} {ps us} [Profiles ps], SettingAt ⟨fl, vo, false, am⟩ ps us → ∀ {E log dst f sig args K a' m' e c k a stk m P X n rest r n' tail},
     ActRAt fl ps us P a a' → X.E = (funcCtx Target.x86_64_linux P a.body).E → X.vars = funcVars a.body →
-    InvAt ⟨fl, vo, false, false⟩ ps (.expr e c k a stk m) → MemEq m m' →
+    InvAt ⟨fl, vo, false, am⟩ ps (.expr e c k a stk m) → MemEq m m' →
     MRAt X.E (a'.ctx us) a'.temps m fl e n (.instr (.call dst f sig args) :: rest) r n' →
     FullRAt fl (a'.ctx us) a'.fn.sig.ret X c k r n' tail (kflat K).2 → (kflat K).1 = rest ++ tail →
     CallReadyAt ((srcL ps).enums a.unit) fl (exprMatchAt fl us) ps us E log dst f sig args K a' m' e c k a stk m
 
 /-- `CallSearchAt` without the floats slice. -/
-abbrev CallSearch := CallSearchAt false
+abbrev CallSearch := CallSearchAt false false
 
 /-- The code before a condition's branch is not a call. -/
 theorem condR_head {r n cc cv n₁} (h : CondRAt fl r n cc cv n₁) {rest : List St} {i : Instr} {tl : List St}
@@ -86,10 +86,10 @@ theorem fullR_head {G rt X c k r n tail B} (h : FullRAt fl G rt X c k r n tail B
 /-- **An expression statement's code has run, its continuation calls**:
 C catches up and discards the value, and the `null` statement it reaches
 matches the same target state; or C goes wrong. -/
-theorem discard_handoff {vo : Bool} {i dst f sig args K a' stk' m' e k a stk m P X n r n'} (hS : SettingAt ⟨fl, vo, false, false⟩ ps us)
+theorem discard_handoff {am : Bool} {vo : Bool} {i dst f sig args K a' stk' m' e k a stk m P X n r n'} (hS : SettingAt ⟨fl, vo, false, am⟩ ps us)
     (hA : ActRAt fl ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E) (hV : X.vars = funcVars a.body)
     (hi : meas (.instr (.call dst f sig args)) K ≤ i) (hstk : StkRAt (exprMatchAt fl us) ps us fl stk stk')
-    (hd : DstChain a'.fn.sig.ret stk') (hmem : MemEq m m') (hinv : InvAt ⟨fl, vo, false, false⟩ ps (.expr e .discard k a stk m))
+    (hd : DstChain a'.fn.sig.ret stk') (hmem : MemEq m m') (hinv : InvAt ⟨fl, vo, false, am⟩ ps (.expr e .discard k a stk m))
     (hm : MRAt X.E (a'.ctx us) a'.temps m fl e n [] r n')
     (hk : LowKAt fl X k (cfg (.instr (.call dst f sig args)) K).1 (kflat K).2) :
     SilentBad (C.openLTS (srcL ps) E) (.expr e .discard k a stk m, log) ∨
@@ -108,10 +108,10 @@ theorem discard_handoff {vo : Bool} {i dst f sig args K a' stk' m' e k a stk m P
 
 /-- **`ExprFacts.call` for the expression match**, from the call-node
 search. -/
-theorem exprMatch_call_of {vo : Bool} (hC : CallSearchAt fl) {ps us} [Profiles ps] (hS : SettingAt ⟨fl, vo, false, false⟩ ps us)
+theorem exprMatch_call_of {am : Bool} {vo : Bool} (hC : CallSearchAt fl am) {ps us} [Profiles ps] (hS : SettingAt ⟨fl, vo, false, am⟩ ps us)
     {E log i dst f sig args K a' stk' m' e c k a stk m}
     (hms : MSAt (exprMatchAt fl us) ps us fl i (.stmt (.instr (.call dst f sig args)) K a' stk' m') (.expr e c k a stk m))
-    (hinv : InvAt ⟨fl, vo, false, false⟩ ps (.expr e c k a stk m)) :
+    (hinv : InvAt ⟨fl, vo, false, am⟩ ps (.expr e c k a stk m)) :
     CallReadyAt ((srcL ps).enums a.unit) fl (exprMatchAt fl us) ps us E log dst f sig args K a' m' e c k a stk m ∨
       HandoffAt fl (exprMatchAt fl us) ps us E i (.expr e c k a stk m, log) (.stmt (.instr (.call dst f sig args)) K a' stk' m') := by
   have hcall : Cfg.isCall (.call dst f sig args) = true := rfl

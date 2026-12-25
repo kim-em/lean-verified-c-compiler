@@ -270,10 +270,11 @@ def vaCallOf (fty : FunType) : Bool := fty.prototyped && fty.variadic
 /-- A definition's variadic record (`Lc.Func.va`): for a variadic one,
 the initial `gp_offset`, `fp_offset` and overflow offset past its named
 parameters, as `C.CallStep.internalVa` computes them (`C.vaFixed` at the
-types they are passed at, `Param.incoming`); `none` for any other. -/
-def vaOf (f : FunctionDecl) (body : FunctionBody) : Except CompileError (Option (Nat × Nat × Nat)) :=
+types they are passed at, `Param.incoming`, an enumerated one of the unit's
+enum table `es` at its compatible integer type, `C.vaTy`); `none` for any other. -/
+def vaOf (es : Array EnumInfo) (f : FunctionDecl) (body : FunctionBody) : Except CompileError (Option (Nat × Nat × Nat)) :=
   if f.type.variadic then
-    match C.vaFixed LeanCFrontend.Target.x86_64_linux 0 C.vaGpEnd 0 (body.params.toList.map (·.incoming.ty.nonAtomic)) with
+    match C.vaFixed LeanCFrontend.Target.x86_64_linux 0 C.vaGpEnd 0 (body.params.toList.map (C.vaTy es ·.incoming.ty.nonAtomic)) with
     | some r => pure (some r)
     | none => .error (.internal "lower" s!"the variadic function '{f.name}' has a named parameter with no psABI class")
   else pure none
@@ -1123,15 +1124,16 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
     -- `va_arg(ap, T)` (`Red.vaArgReg`, `vaArgOvf`, `vaArgSse`,
     -- `vaArgSseOvf`): the pointer `ap` elaborates to, then a `vaArg` at
     -- `T`'s IR type, for a promoted `T` of one eightbyte or `double`
-    -- (`vaArgTyOk`); `fn` for a pointer to a function type,
+    -- (`vaArgTyOk`; an enumerated `T` as its compatible integer type,
+    -- `C.vaTy`); `fn` for a pointer to a function type,
     -- read at C's chunk of one (`C.Chunk.fnPtr`).
     let t ← styOf X.P.enums X.T ty fl
-    if vaArgTyOk ty.ty then
+    if vaArgTyOk (C.vaTy X.P.enums ty.ty) then
       let p ← asTy .ptr (← needVal (← rvalue X e fl))
       let x ← fresh t
       emitI (.vaArg x p (isFnPtr ty.ty))
       pure (some ⟨t, .temp x⟩)
-    else fail "a va_arg of a type other than int, long, long long, their unsigned types, a pointer and double"
+    else fail "a va_arg of a type other than int, long, long long, their unsigned types, a pointer, double and an enumerated type compatible with one of these"
   | .builtin b ⟨[e]⟩ _ _, fl => do
     -- A byte swap or bit count (`Red.builtin`, `C.bitBuiltin`): one `set`
     -- of its tree (`BitOps.bitExpr?`).
@@ -1258,9 +1260,11 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
     -- `C.AtomicStep.fence`: `afence`, no value.
     emitI (.afence o)
     pure none
-  | .atomicSignalFence _, _ =>
-    -- `C.AtomicStep.signalFence`: no code, at every order
-    -- (docs/design/CONCURRENCY.md 7.1: a compiler barrier only).
+  | .atomicSignalFence o, _ => do
+    -- `C.AtomicStep.signalFence`: `asfence`, which selection drops (a
+    -- sequential no-op in a model without signal handlers;
+    -- docs/design/ATOMICS.md section 2, CONCURRENCY.md 7.1), no value.
+    emitI (.asfence o)
     pure none
   -- Milestone 9 (docs/design/VLA.md section 4.1): pointer arithmetic on a
   -- pointer to a variable length array (`Red.vmPtrAdd`, `Red.vmPtrDiff`):
@@ -2004,7 +2008,7 @@ def funcScalar (T : Target) (P : UnitView) (f : FunctionDecl) (body : FunctionBo
     (sigOf? P.enums T (Frontend.Slice.defType f body) floats)
   -- A variadic definition records its named parameters' initial offsets
   -- (`C.vaFixed`, as `C.CallStep.internalVa` computes them; `IR.VaEntry`).
-  let va ← vaOf f body
+  let va ← vaOf P.enums f body
   let L := labs body.body
   let X : SCtx := { E := { T, P, slotOf := fun x => vars.findIdx? (·.name == x),
                            lab := fun x => L.idxOf? (some x), entryAt := entryAtOf body }, vars }
@@ -2248,9 +2252,38 @@ def sourceCheck (p : Program) : Except CompileError Unit :=
     else .error (.internal "lower" "the unit does not have the facts of Typed and Scoped")
   else .error (.rejected rs)
 
-/-- Lower one translation unit: reject it if the intake does not accept
-it (`sourceCheck`), otherwise lower it for x86-64 Linux, with the floats
-slice (#692, S3b). -/
+/-- Lower one translation unit for the C-level target `T` (the back
+end's, `Backend.cTarget`; milestone 13, R3): if the intake does not
+accept it (`sourceCheck`), the intake's error unchanged (a rejection, or
+its internal error); otherwise, if the unit's recorded target name
+(`Program.target`) is not `T.name`, an internal error; otherwise lower
+it at `T`, with the floats slice (#692, S3b).
+
+The intake is still x86-64's (`Slice.checkAt` requires the recorded
+name `Slice.targetName`, x86-64 Linux's; per-target intake is milestone
+13's S2), so at `T := Target.x86_64_linux` the name check never fails on
+an accepted unit (`Proof.Lower.sourceCheck_target`,
+docs/COMPLETENESS.md, row 3b), and at a `T` whose name is not x86-64
+Linux's no unit reaches `Lower.unit`. The check compares names
+only, not the targets' other fields; it is made here so that a back end
+never lowers a unit whose recorded name is another target's, whatever
+the intake becomes. -/
+def lowerFor (T : Target) (p : Program) : Except CompileError Lc.Unit :=
+  match sourceCheck p with
+  | .ok () =>
+    if p.target == T.name then Lower.unit T p true
+    else .error (.internal "lower" s!"the unit was elaborated for '{p.target}', not the back end's target '{T.name}'")
+  | .error e => .error e
+
+/-- The lowering at x86-64 Linux, the C-level target of the x86-64 back
+end (`Backend.x64.cTarget`): `lowerFor Target.x86_64_linux`
+(`Proof.Lower.lowerFor_x86_64`), whose name check never fails on a
+unit the intake accepts, and the specialisation the lowering's proofs
+and the composition are stated about. It is defined without the check so
+that those proofs see the intake's decision and `Lower.unit` directly.
+It goes when they are stated over the supported targets (milestone 13,
+R4a, `Target.Supported`;
+docs/design/AARCH64.md). -/
 def lower (p : Program) : Except CompileError Lc.Unit :=
   match sourceCheck p with
   | .ok () => Lower.unit Target.x86_64_linux p true

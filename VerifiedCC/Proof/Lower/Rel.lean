@@ -308,7 +308,7 @@ theorem ObjsVolOK.volParam {ps : List Program} [Profiles ps] (h : ObjsVolOK ps) 
     rw [he] at h0; exact h0.2.2.2.2
 
 /-- The objects of a typed unit's definitions have distinct names. -/
-theorem bodyVars_nodup {fl vo : Bool} {L : C.Linked} (hU : Progress.UnitsAt ⟨fl, vo, false, false⟩ L) {u sym d body}
+theorem bodyVars_nodup {am : Bool} {fl vo : Bool} {L : C.Linked} (hU : Progress.UnitsAt ⟨fl, vo, false, am⟩ L) {u sym d body}
     (hd : L.funDefIn u sym = some (d, body)) : ((bodyVars body).map (·.name)).Nodup := by
   obtain ⟨P, hP⟩ := Progress.funDefIn_unit hd
   have hPm : P ∈ L.units := List.mem_of_getElem? hP
@@ -351,9 +351,9 @@ theorem LocalTys.noVol {ps : List Program} [Profiles ps] (hV : ObjsVolOK ps) {m 
   exact IR.NoVolTy.block (by rw [hty]; exact (hv.resolve_right hn) _ _ _) j k
 
 /-- **The access-level fact at a state's expression.** -/
-theorem InvAt.volAcc {vo : Bool} {fl : Bool} {ps : List Program} [Profiles ps] (hV : ObjsVolOK ps) {e c k a stk m}
-    (h : InvAt ⟨fl, vo, false, false⟩ ps (.expr e c k a stk m)) : VolAccAt (srcL ps) a e m := by
-  refine volAccAt_of (fl := fl) (vo := vo) h.wf (h.vdecl m rfl) (h.globalTys m rfl) (h.volSyms m rfl)
+theorem InvAt.volAcc {am : Bool} {vo : Bool} {fl : Bool} {ps : List Program} [Profiles ps] (hV : ObjsVolOK ps) {e c k a stk m}
+    (h : InvAt ⟨fl, vo, false, am⟩ ps (.expr e c k a stk m)) : VolAccAt (srcL ps) a e m := by
+  refine volAccAt_of (fl := fl) (vo := vo) (am := am) h.wf (h.vdecl m rfl) (h.globalTys m rfl) (h.volSyms m rfl)
     (fun _ _ hb => h.localTys.1.localVar hV h.acts.1 hb) h.desig.1 h.paths.1 ?_
   rcases h.typed.1 with ⟨P, hP, ht, -⟩ | ⟨-, P, hP, -, ⟨E, body, hp, hv, -⟩ | hp⟩
   · exact .inl ⟨P, hP, ht⟩
@@ -363,16 +363,16 @@ theorem InvAt.volAcc {vo : Bool} {fl : Bool} {ps : List Program} [Profiles ps] (
 /-- **A block a statement state's activation names** for an object that
 is not an automatic volatile object has no volatile byte, given
 `ObjsVolOK` (`LocalTys.noVol`). -/
-theorem InvAt.stmtNoVol {vo : Bool} {fl : Bool} {ps : List Program} [Profiles ps] (hV : ObjsVolOK ps)
-    {s k a stk m x b lv} (h : InvAt ⟨fl, vo, false, false⟩ ps (.stmt s k a stk m)) (hb : a.locals x = some b)
+theorem InvAt.stmtNoVol {am : Bool} {vo : Bool} {fl : Bool} {ps : List Program} [Profiles ps] (hV : ObjsVolOK ps)
+    {s k a stk m x b lv} (h : InvAt ⟨fl, vo, false, am⟩ ps (.stmt s k a stk m)) (hb : a.locals x = some b)
     (hlv : a.localVar x = some lv) (hn : ¬ AutoVolTy lv.type) : LocalNoVol m b :=
   h.localTys.1.noVol hV h.acts.1 hb hlv hn
 
 /-- **The object a non-volatile initialiser initialises** has no
 volatile byte: an initialised scalar of an automatic volatile object is
 volatile (`AutoVolTy.subobject_access`). -/
-theorem InvAt.initNoVol {vo : Bool} {fl : Bool} {ps : List Program} [Profiles ps] (hV : ObjsVolOK ps)
-    {e b off ty k a stk m} (h : InvAt ⟨fl, vo, false, false⟩ ps (.expr e (.init b off ty) k a stk m))
+theorem InvAt.initNoVol {am : Bool} {vo : Bool} {fl : Bool} {ps : List Program} [Profiles ps] (hV : ObjsVolOK ps)
+    {e b off ty k a stk m} (h : InvAt ⟨fl, vo, false, am⟩ ps (.expr e (.init b off ty) k a stk m))
     (hvol : ty.quals.volatile = false) : LocalNoVol m b := by
   obtain ⟨_, _, _, _, _, _, _, _, hgc, _⟩ := h.sinv
   obtain ⟨hc, -, x, lv, path, -, hxb, hlv, hsub⟩ := hgc.resolve_right (fun h => nomatch h.1)
@@ -391,8 +391,8 @@ theorem ResDestOK.noVolHit {L : C.Linked} {m : C.Mem} {a : C.Act} (h : ResDestOK
 
 /-- **The result object of a returning activation** has no volatile bit
 where its pointer resolves (`NoVolHit`), for the lowered return's `copy`. -/
-theorem InvAt.resNoVolHit {vo : Bool} {fl : Bool} {ps : List Program} [Profiles ps] {v k a stk m}
-    (h : InvAt ⟨fl, vo, false, false⟩ ps (.ret v k a stk m)) {p : C.Ptr} {n al : Nat} {b : C.BlockId} {off : Nat}
+theorem InvAt.resNoVolHit {am : Bool} {vo : Bool} {fl : Bool} {ps : List Program} [Profiles ps] {v k a stk m}
+    (h : InvAt ⟨fl, vo, false, am⟩ ps (.ret v k a stk m)) {p : C.Ptr} {n al : Nat} {b : C.BlockId} {off : Nat}
     (hp : a.resDest = some p)
     (hn : C.objSize (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) a.fn.type.ret.ty = some n) (hpos : 0 < n)
     (hr : C.Mem.Resolve m (m.norm p) n al b off) : NoVolHit m b off n :=
@@ -534,8 +534,8 @@ abbrev MS.expr := @MSAt.expr EM ps _ us false
 abbrev MS.ret := @MSAt.ret EM ps _ us false
 
 /-- A state that has gone wrong is related to every target state. -/
-theorem RelAt.bad {fl : Bool} {i t} {s : C.State × List C.Event} (ht : t.2 = s.2) (h : SilentBad (C.openLTS (srcL ps) E) s) :
-    RelAt EM ps us ⟨fl, vo, false, false⟩ E i t s := ⟨ht, .inl h⟩
+theorem RelAt.bad {am : Bool} {fl : Bool} {i t} {s : C.State × List C.Event} (ht : t.2 = s.2) (h : SilentBad (C.openLTS (srcL ps) E) s) :
+    RelAt EM ps us ⟨fl, vo, false, am⟩ E i t s := ⟨ht, .inl h⟩
 
 theorem silentBad_wrong (log : List C.Event) : SilentBad (C.openLTS (srcL ps) E) (.wrong, log) :=
   ⟨_, .refl _, .inl trivial⟩
@@ -548,11 +548,11 @@ state with the invariants has a matched step for the target's step
 `t ⟶ t'`, then the related states' step is matched as `Sem.BSim.step`
 asks: C has gone wrong, or C takes at least one step, with the target's
 label, to a related state. -/
-theorem RelAt.step {fl : Bool} {i : Nat} {t : Lc.State} {log : List C.Event} {s : C.State × List C.Event}
+theorem RelAt.step {am : Bool} {fl : Bool} {i : Nat} {t : Lc.State} {log : List C.Event} {s : C.State × List C.Event}
     {l : Option C.Event} {t' : Lc.State}
-    (h : RelAt EM ps us ⟨fl, vo, false, false⟩ E i (t, log) s) (hres' : LcRes t → LcRes t')
-    (hm : ∀ s₁, MSAt EM ps us fl i t s₁ → InvAt ⟨fl, vo, false, false⟩ ps s₁ → LcRes t → MatchedAt EM ps us ⟨fl, vo, false, false⟩ E log s₁ l t') :
-    SilentBad (C.openLTS (srcL ps) E) s ∨ ∃ i' s', RelAt EM ps us ⟨fl, vo, false, false⟩ E i' (t', log ++ l.toList) s' ∧
+    (h : RelAt EM ps us ⟨fl, vo, false, am⟩ E i (t, log) s) (hres' : LcRes t → LcRes t')
+    (hm : ∀ s₁, MSAt EM ps us fl i t s₁ → InvAt ⟨fl, vo, false, am⟩ ps s₁ → LcRes t → MatchedAt EM ps us ⟨fl, vo, false, am⟩ E log s₁ l t') :
+    SilentBad (C.openLTS (srcL ps) E) s ∨ ∃ i' s', RelAt EM ps us ⟨fl, vo, false, am⟩ E i' (t', log ++ l.toList) s' ∧
       (Plus (C.openLTS (srcL ps) E) s l.toList s' ∨ (Star (C.openLTS (srcL ps) E) s l.toList s' ∧ i' < i)) := by
   obtain ⟨hlog, hb | ⟨s₁, hs, hms, hinv, hres⟩⟩ := h
   · exact .inl hb
@@ -570,9 +570,9 @@ theorem RelAt.step {fl : Bool} {i : Nat} {t : Lc.State} {log : List C.Event} {s 
 placement refusal at a return, `Lc.Step.retOutRefused`) is matched by no C step: the
 refused state matches every C state (`MSAt.refused`), at the index `0`,
 below every positive index. -/
-theorem RelAt.refused_step {fl : Bool} {i : Nat} {t : Lc.State} {log : List C.Event} {s : C.State × List C.Event}
-    (h : RelAt EM ps us ⟨fl, vo, false, false⟩ E i (t, log) s) (hi : 0 < i) :
-    ∃ i' s', RelAt EM ps us ⟨fl, vo, false, false⟩ E i' (.refused, log) s' ∧
+theorem RelAt.refused_step {am : Bool} {fl : Bool} {i : Nat} {t : Lc.State} {log : List C.Event} {s : C.State × List C.Event}
+    (h : RelAt EM ps us ⟨fl, vo, false, am⟩ E i (t, log) s) (hi : 0 < i) :
+    ∃ i' s', RelAt EM ps us ⟨fl, vo, false, am⟩ E i' (.refused, log) s' ∧
       (Plus (C.openLTS (srcL ps) E) s [] s' ∨ (Star (C.openLTS (srcL ps) E) s [] s' ∧ i' < i)) := by
   obtain ⟨hlog, hb | ⟨s₁, hs, -, hinv⟩⟩ := h
   · exact ⟨0, s, RelAt.bad hlog hb, .inr ⟨.refl _, hi⟩⟩
@@ -580,9 +580,9 @@ theorem RelAt.refused_step {fl : Bool} {i : Nat} {t : Lc.State} {log : List C.Ev
 
 /-- A silent C step, to a state with the invariants, matches a refusal
 of the target (for `RelAt.step`, at the index `0`, whatever the target's). -/
-theorem MatchedAt.refused {fl : Bool} {log : List C.Event} {s s' : C.State}
-    (hst : C.Step (srcL ps) E log s none s') (hinv : InvAt ⟨fl, vo, false, false⟩ ps s') :
-    MatchedAt EM ps us ⟨fl, vo, false, false⟩ E log s none .refused :=
+theorem MatchedAt.refused {am : Bool} {fl : Bool} {log : List C.Event} {s s' : C.State}
+    (hst : C.Step (srcL ps) E log s none s') (hinv : InvAt ⟨fl, vo, false, am⟩ ps s') :
+    MatchedAt EM ps us ⟨fl, vo, false, am⟩ E log s none .refused :=
   ⟨s', hst, .inr (.inr ⟨0, .refused, hinv⟩)⟩
 
 /-- No matching state of `Lc` is undefined or a contract violation. -/
@@ -592,24 +592,24 @@ theorem msAt_bad {fl : Bool} {i : Nat} {t : Lc.State} {s : C.State} (h : MSAt EM
 
 /-- **Undefined behaviour of the target** is matched: no state of `Lc`
 that matches is undefined, so C has gone wrong. -/
-theorem RelAt.ub {fl : Bool} {i : Nat} {t : Lc.State × List C.Event} {s : C.State × List C.Event}
-    (h : RelAt EM ps us ⟨fl, vo, false, false⟩ E i t s) (hu : (Lc.lts us E).ub t) : SilentBad (C.openLTS (srcL ps) E) s := by
+theorem RelAt.ub {am : Bool} {fl : Bool} {i : Nat} {t : Lc.State × List C.Event} {s : C.State × List C.Event}
+    (h : RelAt EM ps us ⟨fl, vo, false, am⟩ E i t s) (hu : (Lc.lts us E).ub t) : SilentBad (C.openLTS (srcL ps) E) s := by
   obtain ⟨_, hb | ⟨s₁, _, hms, _⟩⟩ := h
   · exact hb
   · obtain ⟨t, log⟩ := t
     cases t <;> first | exact absurd rfl (msAt_bad hms).1 | exact absurd rfl (msAt_bad hms).2 | cases hu
 
 /-- The same for the environment's contract violations. -/
-theorem RelAt.envBad {fl : Bool} {i : Nat} {t : Lc.State × List C.Event} {s : C.State × List C.Event}
-    (h : RelAt EM ps us ⟨fl, vo, false, false⟩ E i t s) (hu : (Lc.lts us E).envBad t) : SilentBad (C.openLTS (srcL ps) E) s := by
+theorem RelAt.envBad {am : Bool} {fl : Bool} {i : Nat} {t : Lc.State × List C.Event} {s : C.State × List C.Event}
+    (h : RelAt EM ps us ⟨fl, vo, false, am⟩ E i t s) (hu : (Lc.lts us E).envBad t) : SilentBad (C.openLTS (srcL ps) E) s := by
   obtain ⟨_, hb | ⟨s₁, _, hms, _⟩⟩ := h
   · exact hb
   · obtain ⟨t, log⟩ := t
     cases t <;> first | exact absurd rfl (msAt_bad hms).1 | exact absurd rfl (msAt_bad hms).2 | cases hu
 
 /-- **A trap of the target** is matched by C's. -/
-theorem RelAt.trap {fl : Bool} {i : Nat} {t : Lc.State × List C.Event} {s : C.State × List C.Event}
-    (h : RelAt EM ps us ⟨fl, vo, false, false⟩ E i t s) (ht : (Lc.lts us E).trap t) :
+theorem RelAt.trap {am : Bool} {fl : Bool} {i : Nat} {t : Lc.State × List C.Event} {s : C.State × List C.Event}
+    (h : RelAt EM ps us ⟨fl, vo, false, am⟩ E i t s) (ht : (Lc.lts us E).trap t) :
     SilentBad (C.openLTS (srcL ps) E) s ∨ ∃ s', Star (C.openLTS (srcL ps) E) s [] s' ∧ (C.openLTS (srcL ps) E).trap s' := by
   obtain ⟨_, hb | ⟨s₁, hs, hms, _⟩⟩ := h
   · exact .inl hb
@@ -622,8 +622,8 @@ theorem RelAt.trap {fl : Bool} {i : Nat} {t : Lc.State × List C.Event} {s : C.S
 /-- **Termination of the target** is matched: by the environment with no
 pending call (the stacks are related, so C's is empty too), or by a
 terminated process. -/
-theorem RelAt.final {fl : Bool} {i : Nat} {t : Lc.State × List C.Event} {s : C.State × List C.Event}
-    (h : RelAt EM ps us ⟨fl, vo, false, false⟩ E i t s) (hf : (Lc.lts us E).final t) :
+theorem RelAt.final {am : Bool} {fl : Bool} {i : Nat} {t : Lc.State × List C.Event} {s : C.State × List C.Event}
+    (h : RelAt EM ps us ⟨fl, vo, false, am⟩ E i t s) (hf : (Lc.lts us E).final t) :
     SilentBad (C.openLTS (srcL ps) E) s ∨ ∃ s', Star (C.openLTS (srcL ps) E) s [] s' ∧ (C.openLTS (srcL ps) E).final s' := by
   obtain ⟨_, hb | ⟨s₁, hs, hms, _⟩⟩ := h
   · exact .inl hb

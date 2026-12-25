@@ -2,7 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import VerifiedCC.Compile.Opt.Pass
+import VerifiedCC.Compile.Opt.Schedule
 import VerifiedCC.Compile.Opt.Refs
 import VerifiedCC.Compile.Opt.Slots
 import VerifiedCC.Proof.Opt.Refines
@@ -268,6 +268,19 @@ def runOn (ps : List Pass) (o : Opts) (g : Cfg.Unit) : Cfg.Unit :=
 
 theorem run_eq_runOn (o : Opts) (g : Cfg.Unit) : (Opt.run o g).1 = runOn schedule o g :=
   runPasses_fst _ g
+
+/-- **Every pass of the schedule keeps every function's header**, from
+the passes' definitions alone (`Pass.Correct.header` of each pass gives
+it too). It supplies `header_runFunc_middle` (`Proof/Opt/Post.lean`) and
+the header facts of the passes' output that depend on it, apart from
+each pass's proof, so that a pass's proof may use those facts and the
+schedule's guarantee (`Proof/Opt/Schedule.lean`) may import every
+pass's proof. A pass whose header preservation is not by unfolding
+its `run` needs its own case here. -/
+theorem schedule_header : ∀ P ∈ schedule, ∀ g f, Header (P.func g f) = Header f := by
+  intro P h g f
+  simp only [schedule, List.mem_cons, List.not_mem_nil, or_false] at h
+  rcases h with rfl | rfl | rfl <;> simp only [Pass.func, promote, fold, cmpbr] <;> split <;> (try split) <;> rfl
 
 theorem runOn_nil (o : Opts) (g : Cfg.Unit) : runOn [] o g = g := rfl
 

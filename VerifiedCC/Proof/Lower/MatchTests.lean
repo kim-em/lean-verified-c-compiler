@@ -227,7 +227,7 @@ example {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Frontend.Typed.
     (hen : convKind X x cf = .entry → ∃ s, p = .slot s)
     (hg : Progress.GR L a (.op (.unary .neg ak e) ty [.op (.conv .lvalue x cf fe []) xty [kl]]))
     (ht : TRAt Y ⟨true, vo, false, false⟩ (.op (.unary .neg ak e) ty [.op (.conv .lvalue x cf fe []) xty [kl]])) :
-    DecompAt L a X G Y ρ m true vo (.op (.unary .neg ak e) ty [.op (.conv .lvalue x cf fe []) xty [kl]]) n
+    DecompAt L a X G Y ρ m ⟨true, vo, false, false⟩ (.op (.unary .neg ak e) ty [.op (.conv .lvalue x cf fe []) xty [kl]]) n
       ([] ++ [.instr (.load (⟨n₁⟩ : Temp (.flt f)) p al (convKind X x cf))] ++
         [.instr (.set (⟨n₁ + 1⟩ : Temp (.flt f)) (.fneg (.temp ⟨n₁⟩)))])
       (MRPAt X G true n (some ⟨.flt f, .temp ⟨n₁ + 1⟩⟩) (n₁ + 2)) :=

@@ -205,15 +205,22 @@ lookup. -/
 def placeTable (u : Mx.Unit) : Std.HashMap String (Mx.Func × Assignment) :=
   u.funcs.foldl (fun m f => m.insert f.name.name (f, place f)) ∅
 
+/-- A function's placement does not depend on its slots' type tables. -/
+theorem place_tables (f : Mx.Func) (tb : IR.ObjTables) : place { f with tables := tb } = place f := rfl
+
 /-- A function's assignment from the table: the entry under its name if
-that entry is for this very function, else `place` (a function not in
-the unit, or one whose name another function of the unit shares). One
-hash lookup and one comparison of the function with the entry's, which
-`withPtrEq` cuts short when the two are the same object, as they are
-when emission passes the unit's own functions. -/
+that entry is for a function with this very code (`Mx.Func.sameCode`; then the
+two differ at most in their tables, which `place` does not read), else
+`place` (a function not in the unit, or one whose name another function
+of the unit shares). One hash lookup and one comparison of the
+function's code with the entry's, whose blocks and positions
+`withPtrEq` compares at once when they are the same objects, as they
+are when emission passes the unit's own functions. -/
 def placeFrom (t : Std.HashMap String (Mx.Func × Assignment)) (g : Mx.Func) : Assignment :=
   match t[g.name.name]? with
-  | some p => if withPtrEq p.1 g (fun _ => decide (p.1 = g)) (fun h => by simp [h]) then p.2 else place g
+  | some p =>
+      if p.1.sameCode g then p.2
+      else place g
   | none => place g
 
 theorem placeTable_mem : ∀ (l : List Mx.Func) (m : Std.HashMap String (Mx.Func × Assignment))
@@ -236,9 +243,9 @@ theorem placeFrom_table (u : Mx.Unit) : placeFrom (placeTable u) = place := by
   · rename_i p h
     split
     · rename_i he
-      have he : p.1 = g := of_decide_eq_true he
+      have he : g = { p.1 with tables := g.tables } := Mx.Func.sameCode_eq he
       rcases placeTable_mem _ _ h with h | h
-      · rw [h, he]
+      · rw [h, he]; exact (place_tables p.1 g.tables).symm
       · simp at h
     · rfl
   · rfl

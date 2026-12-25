@@ -183,7 +183,7 @@ inductive LowRAt (X : ECtx) : Bool → Ast.Expr → Nat → List St → Option A
   /-- `va_arg(ap, T)` (`Red.vaArgReg`, `vaArgOvf`, `vaArgSse`,
   `vaArgSseOvf`): the pointer, then the `vaArg` through it at `T`'s IR
   type, for a `T` of one eightbyte (`vaArgTyOk`). -/
-  | vaArg {fl e ty c l n code p n₁ t} : styOf? X.P.enums X.T ty.ty fl = some t → vaArgTyOk ty.ty = true →
+  | vaArg {fl e ty c l n code p n₁ t} : styOf? X.P.enums X.T ty.ty fl = some t → vaArgTyOk (C.vaTy X.P.enums ty.ty) = true →
       LowRAt X fl e n code (some ⟨.ptr, p⟩) n₁ →
       LowRAt X fl (.mk (.vaArg e) ty c l) n (code ++ [.instr (.vaArg (⟨n₁⟩ : Temp t) p (isFnPtr ty.ty))])
         (some ⟨t, .temp ⟨n₁⟩⟩) (n₁ + 1)
@@ -466,8 +466,9 @@ inductive LowRAt (X : ECtx) : Bool → Ast.Expr → Nat → List St → Option A
         (some ⟨.int w s, .temp ⟨n₂ + 4⟩⟩) (n₂ + 5)
   /-- `atomic_thread_fence` (`C.AtomicStep.fence`). -/
   | afence {fl o ty c l n} : LowRAt X fl (.mk (.atomicFence o) ty c l) n [.instr (.afence o)] none n
-  /-- `atomic_signal_fence` (`C.AtomicStep.signalFence`): no code. -/
-  | asfence {fl o ty c l n} : LowRAt X fl (.mk (.atomicSignalFence o) ty c l) n [] none n
+  /-- `atomic_signal_fence` (`C.AtomicStep.signalFence`): `asfence`, which
+  selection drops. -/
+  | asfence {fl o ty c l n} : LowRAt X fl (.mk (.atomicSignalFence o) ty c l) n [.instr (.asfence o)] none n
   -- The floats slice (`floats`; docs/design/FLOATS.md, *Status (floats
   -- PR 3b-1)*).
   /-- A `float` constant: its bit pattern (`Red.floatConst`). -/

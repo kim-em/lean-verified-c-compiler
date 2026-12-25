@@ -365,8 +365,9 @@ inductive GE (L : Linked) (a : Act) : Ast.Expr → Prop
   `vmKids` operands (for `vlaSizeof`, its canonical size) and, for the
   four pointer operations, the stride in `seqRest`, started after them
   (`Red.vmStride`, `Red.vmCompoundStride`, `Red.vmCompoundStrideHeld`,
-  `Red.vmIncDecStride`), with no call it cannot give a held read up for
-  (`VmSzOK`). No such node is a volatile access (`VolOK`). -/
+  `Red.vmIncDecStride`), that stride `C.exprEarlyOk true` (`VmSzOK`: no
+  atomic operation, builtin or statement expression; ordinary calls
+  allowed). No such node is a volatile access (`VolOK`). -/
   | vm {n ty cat loc es} : vmKids n = some es → NodeOK L.target (L.comps a.unit) (L.enums a.unit) n ty →
       (∀ e ∈ es, GE L a e) → (∀ e ∈ seqRest n, GE L a e) → VmSzOK n → GE L a (.mk n ty cat loc)
 

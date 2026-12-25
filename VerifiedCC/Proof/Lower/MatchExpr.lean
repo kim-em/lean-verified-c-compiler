@@ -304,7 +304,7 @@ inductive MRAt : Bool → C.RExpr → Nat → List St → Option AExpr → Nat �
   | vaStart {fl e ty k n code p n₁ nm fe} : MRAt fl k n code (some ⟨.ptr, p⟩) n₁ →
       MRAt fl (.op (.builtin .vaStart ⟨[e]⟩ nm fe) ty [k]) n (code ++ [.instr (.vaStart p)]) none n₁
   /-- `va_arg(ap, T)`: its operand, then the `vaArg`. -/
-  | vaArg {fl e ty k n code p n₁ t} : styOf? X.P.enums X.T ty.ty fl = some t → vaArgTyOk ty.ty = true →
+  | vaArg {fl e ty k n code p n₁ t} : styOf? X.P.enums X.T ty.ty fl = some t → vaArgTyOk (C.vaTy X.P.enums ty.ty) = true →
       MRAt fl k n code (some ⟨.ptr, p⟩) n₁ →
       MRAt fl (.op (.vaArg e) ty [k]) n (code ++ [.instr (.vaArg (⟨n₁⟩ : Temp t) p (isFnPtr ty.ty))])
         (some ⟨t, .temp ⟨n₁⟩⟩) (n₁ + 1)

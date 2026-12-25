@@ -832,7 +832,7 @@ theorem node_atomicFence {ty : QualType} {o} :
 theorem node_atomicSignalFence {ty : QualType} {o} :
     Succ (rvalueNode X ty (.atomicSignalFence o) fl) (fun _ => True) := by
   rw [rvalueNode]
-  exact Succ.pure trivial
+  exact Succ.bind (succ_emitI _) fun _ _ => Succ.pure trivial
 
 mutual
 /-- **Expressions**: lowering a `Typed` expression succeeds, at either

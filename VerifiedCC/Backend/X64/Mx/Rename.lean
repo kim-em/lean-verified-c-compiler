@@ -81,7 +81,7 @@ def Block.rename (b : Block) : Block :=
   { params := b.params.map σ, body := b.body.map (Instr.rename σ), term := b.term.rename σ }
 
 def Func.rename (f : Func) : Func :=
-  { name := f.name, sig := f.sig, slots := f.slots, params := f.params.map (fun p => (p.1, σ p.2)),
+  { name := f.name, sig := f.sig, slots := f.slots, tables := f.tables, params := f.params.map (fun p => (p.1, σ p.2)),
     entry := f.entry, blocks := f.blocks.map fun lb => (lb.1, lb.2.rename σ),
     pos := f.pos, declPos := f.declPos, va := f.va, callsVa := f.callsVa }
 

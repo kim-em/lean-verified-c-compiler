@@ -217,6 +217,18 @@ theorem sameObj {m : Mem} {p q : Ptr} {m' : Mem} {b : BlockId} {o₁ o₂ : Nat}
     OwnK m m' := by
   cases h <;> first | exact refl _ | exact commit _ _ _ | exact (commit _ _ _).trans (commit _ _ _) | exact ofEq rfl rfl
 
+/-- A bit-field read (`Mem.BFRead`) only exposes blocks. -/
+theorem bfRead {m : Mem} {bf : LeanCFrontend.Ast.BitFieldLayout} {b : BlockId} {o : Nat} {m' : Mem} {v : Val}
+    (h : Mem.BFRead m bf b o m' v) : OwnK m m' := by
+  cases h with
+  | mk _ he => exact ofGrow (exposeFrags_grow he)
+
+/-- A bit-field write (`Mem.BFWrite`): exposures, then new bytes. -/
+theorem bfWrite {m : Mem} {bf : LeanCFrontend.Ast.BitFieldLayout} {b : BlockId} {o : Nat} {x : Int} {m' : Mem}
+    (h : Mem.BFWrite m bf b o x m') : OwnK m m' := by
+  cases h with
+  | mk _ he hb₁ _ => exact (ofGrow (exposeFrags_grow he)).trans (update hb₁ (by rfl))
+
 theorem instr {X : Cfg.Ctx} {ρ : Cfg.Temps} {i : Instr} {m : Mem} {ρ' : Cfg.Temps} {m' : Mem}
     (h : InstrStep X ρ i m ρ' m') : OwnK m m' := by
   cases h with
@@ -233,7 +245,7 @@ theorem instr {X : Cfg.Ctx} {ρ : Cfg.Temps} {i : Instr} {m : Mem} {ρ' : Cfg.Te
   | aload _ hL => exact loadAt hL
   | astore _ _ hS => exact store hS
   | armw _ _ hL _ hS => exact (loadAt hL).trans (store hS)
-  | afence => exact refl _
+  | afence | asfence => exact refl _
   | vaStart => exact (commit _ _ _).trans ((setAt _ _ _ _).trans (ofEq rfl rfl))
   | vaEnd => exact (commit _ _ _).trans (ofEq rfl rfl)
   | vaCopy => exact (commit _ _ _).trans ((commit _ _ _).trans ((setAt _ _ _ _).trans (ofEq rfl rfl)))
@@ -252,6 +264,9 @@ theorem instr {X : Cfg.Ctx} {ρ : Cfg.Temps} {i : Instr} {m : Mem} {ρ' : Cfg.Te
   | copyZero _ _ hZd hZs => exact (zeroPick hZd).trans (zeroPick hZs)
   | farith => exact refl _
   | fconv => exact refl _
+  | bfload _ _ _ _ _ hB => exact (commit _ _ _).trans (bfRead hB)
+  | bfstore _ _ _ _ _ _ _ _ hB => exact (commit _ _ _).trans (bfWrite hB)
+  | bfinit _ _ _ _ _ _ _ hB => exact (commit _ _ _).trans (bfWrite hB)
 
 theorem vinstr {X : Cfg.Ctx} {ρ : Cfg.Temps} {i : Instr} {m : Mem} {ev : Event} {ρ' : Cfg.Temps} {m' : Mem}
     (h : VolInstrStep X ρ i m ev ρ' m') : OwnK m m' := by

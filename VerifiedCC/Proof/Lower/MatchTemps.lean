@@ -27,8 +27,9 @@ open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC
 def Instr.dst : Instr → Option Nat
   | .set x _ | .load x _ _ _ | .ptrAdd x .. | .ptrCmp x .. | .ptrDiff x .. | .ptrToInt x _ | .intToPtr x _
   | .ptrTruth x _ | .farith x .. | .fconv x _ | .vload x .. | .ptrAddDyn x .. | .ptrDiffDyn x .. => some x.idx
-  | .aload x .. | .armw _ x .. | .vaArg x .. => some x.idx
-  | .store .. | .init .. | .copy .. | .vstore .. | .astore .. | .afence _ | .vaStart _ | .vaEnd _ | .vaCopy _ _ => none
+  | .aload x .. | .armw _ x .. | .vaArg x .. | .bfload x .. => some x.idx
+  | .bfstore .. => none
+  | .store .. | .init .. | .copy .. | .vstore .. | .astore .. | .afence _ | .asfence _ | .vaStart _ | .vaEnd _ | .vaCopy _ _ => none
   | .call d .. => d.map (·.2.idx)
 
 /-- The temporaries a statement sets. -/
@@ -326,7 +327,7 @@ theorem lowR_temps {fl : Bool} {X : ECtx} {e n code r n'} : LowRAt X fl e n code
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hc
     rcases hc with rfl | rfl | rfl | rfl | rfl <;> simp [stWrites, Instr.dst] at hi <;> omega
   | .afence => ⟨Nat.le_refl _, .instr (by simp [Instr.dst]), .none⟩
-  | .asfence => ⟨Nat.le_refl _, .nil, .none⟩
+  | .asfence => ⟨Nat.le_refl _, .instr (by simp [Instr.dst]), .none⟩
   | .vlaSizeof h => lowR_temps h
   | .vlaBoundExpr hs _ _ hr => by
     obtain ⟨h₁, h₂, -⟩ := lowR_temps hs

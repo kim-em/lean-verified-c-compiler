@@ -61,6 +61,17 @@ theorem setAt_withExt (m : Mem) (b off : Nat) (bs : List AByte) :
 theorem setLive_withExt (m : Mem) (b off : Nat) (x : Bool) :
     (m.setLive b off x).withExt d = (m.withExt d).setLive b off x := rfl
 
+theorem BFRead.ext {m m' : Mem} {bf b o v} (h : BFRead m bf b o m' v) : BFRead (m.withExt d) bf b o (m'.withExt d) v := by
+  cases h with
+  | mk h1 h2 => exact .mk h1 (h2.ext d)
+
+theorem BFWrite.ext {m m' : Mem} {bf b o x} (h : BFWrite m bf b o x m') :
+    BFWrite (m.withExt d) bf b o x (m'.withExt d) := by
+  cases h with
+  | mk h1 h2 h3 h4 =>
+    rw [update_ext]
+    exact BFWrite.mk (m := m.withExt d) h1 (h2.ext d) h3 h4
+
 theorem _root_.VerifiedCC.C.VaPtrField.ext {m m' : Mem} {bs q} (h : VaPtrField m bs m' q) : VaPtrField (m.withExt d) bs (m'.withExt d) q := by
   cases h with
   | dec h1 => exact .dec (h1.ext d)
@@ -206,6 +217,7 @@ theorem _root_.VerifiedCC.IR.InstrStep.ext {G : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {i
   | astore h1 h2 h3 h4 => exact .astore h1 h2 (h3.ext d) h4
   | armw h1 h2 h3 h4 h5 h6 => exact .armw h1 h2 (h3.ext d) h4 (h5.ext d) h6
   | afence => exact .afence
+  | asfence => exact .asfence
   | vaStart h1 h2 h3 h4 h5 h6 =>
     rw [setLive_withExt, setAt_withExt, commit_ext]
     exact .vaStart h1 h2 (h3.ext d) h4 h5 h6
@@ -234,6 +246,15 @@ theorem _root_.VerifiedCC.IR.InstrStep.ext {G : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {i
     rw [setAt_withExt]
     have h5' := h5.ext d; rw [commit_ext] at h5'
     exact .vaArgSseOvf h0 h1 (h2.ext d) h3 (h4.ext d) h5' h6 h7 h8 h9 (h10.ext d)
+  | bfload h0 h5 h1 h2 h3 h4 =>
+    have h4' := h4.ext d; rw [commit_ext] at h4'
+    exact .bfload h0 h5 h1 (h2.ext d) h3 h4'
+  | bfstore h0 h1 h2 h3 h4 h5 h6 h7 h8 =>
+    have h8' := h8.ext d; rw [commit_ext] at h8'
+    exact .bfstore h0 h1 h2 h3 (h4.ext d) h5 h6 h7 h8'
+  | bfinit h0 h1 h2 h3 h4 h5 h6 h7 =>
+    have h7' := h7.ext d; rw [commit_ext] at h7'
+    exact .bfinit h0 h1 h2 h3 (h4.ext d) h5 h6 h7'
 
 /-- The lowered memory's instruction step, from the C memory equal to it
 but for `extCalls`. -/
