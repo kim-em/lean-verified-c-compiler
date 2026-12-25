@@ -129,7 +129,7 @@ theorem exclL_forall₂ {N : Nat} {b : BlockId} (hb : b < N) :
 theorem exclL_fresh {N : Nat} {b : BlockId} (hb : b < N) :
     ∀ {pre L : List Cfg.Act}, (∀ x ∈ pre, FreshAct N x) → ExclL b L → ExclL b (pre ++ L)
   | [], _, _, h => h
-  | x :: pre, _, hp, h =>
+  | x :: _, _, hp, h =>
     .inr ⟨(hp x List.mem_cons_self).freeOf hb, exclL_fresh hb (fun y hy => hp y (List.mem_cons_of_mem _ hy)) h⟩
 
 theorem exclL_drop {b : BlockId} :

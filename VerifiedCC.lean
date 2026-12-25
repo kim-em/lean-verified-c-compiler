@@ -174,6 +174,10 @@ import VerifiedCC.Proof.Opt.PromotePrivState
 import VerifiedCC.Proof.Opt.PromoteInv
 import VerifiedCC.Proof.Opt.PromoteInvStep
 import VerifiedCC.Proof.Opt.PromoteOwned
+import VerifiedCC.Proof.Opt.PromoteKeep
+import VerifiedCC.Proof.Opt.PromoteFlow
+import VerifiedCC.Proof.Opt.PromoteClaims
+import VerifiedCC.Proof.Opt.PromoteFlowStep
 import VerifiedCC.Proof.Opt.SsaSel
 import VerifiedCC.Proof.Opt.SlotsLinearise
 import VerifiedCC.Proof.Opt.Middle
