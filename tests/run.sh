@@ -5977,10 +5977,11 @@ elif [ "$rc" -ne 1 ]; then fail "intake: knr-merged.c: exit $rc, not a refusal: 
 elif has -E -- "knr-merged\.c:2:[0-9]+: error: a call without a prototype of 'f', whose merged type has one .*, and write the K&R definition in prototype form too.*\[slice\.call\]$" < "$out/s1.err"; then
   pass "intake: a call without a prototype of a K&R definition with a later prototype asks for both fixes"
 else fail "intake: knr-merged.c: $(head -3 "$out/s1.err")"; fi
-# A lexer diagnostic in a token from a macro's replacement is at the
-# macro's name where it is used (2:26), as GCC 14 has it, not at its
-# column in the preprocessed text (2:31): the driver takes the frontend's
-# diagnostics with the text's provenance (lean-c-frontend#625).
+# A lexer diagnostic for an escape in a string from a macro's replacement
+# is at the token after the string where the macro is used (2:26, the '['
+# after 'S'), as GCC 14 has it, not at its column in the preprocessed
+# text (2:31): the driver takes the frontend's diagnostics with the text's
+# provenance (lean-c-frontend#625).
 printf '#define S "ab\\q"\nint main(void) { return S[0]; }\n' > "$out/esc-macro.c"
 "$cc" -fsyntax-only "$out/esc-macro.c" 2>"$out/s1.err"; rc=$?
 if [ "$rc" -ne 1 ]; then fail "intake: esc-macro.c: exit $rc, not a refusal: $(head -3 "$out/s1.err")"

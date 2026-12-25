@@ -1280,12 +1280,14 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
       -- frontend positions them with the provenance of the text
       -- (`Syntax.parseTextFullWithProvenance`, lean-c-frontend#625): at
       -- the column of their spelling in the file, or of the outermost
-      -- macro name for a token produced by macro replacement, with the
-      -- macros' notes, not at their column in the preprocessed text. Only
-      -- when they reject exactly when the text's own do, so the verdict is
-      -- unchanged. The tree keeps the text's positions, which the driver's
-      -- scans of the text (`FoldedRem.foldedRemsIn`, `CaseRange`,
-      -- `Overflow`) compare with their own lexing of it.
+      -- macro name for a token produced by macro replacement, and for an
+      -- escape in a string literal at the token after its run of string
+      -- literals, as GCC 14 reports them; with the macros' notes; not at
+      -- their column in the preprocessed text. Only when they reject
+      -- exactly when the text's own do, so the verdict is unchanged. The
+      -- tree keeps the text's positions, which a scan of the text by the
+      -- driver compares with its own lexing of it
+      -- (`FoldedRem.foldedRemsIn`).
       let ds := if ds.isEmpty then ds else
         let ds' := (Syntax.parseTextFullWithProvenance fo'.dialect (displayName path) text (full?.bind (·.2))).2.1
         if ds'.any (·.severity == .error) == ds.any (·.severity == .error) then ds' else ds

@@ -5240,6 +5240,21 @@ def escapeIntake (hdr src : String) : IO String := do
   finally
     IO.FS.removeDirAll d
 
+/-- The error and note lines the intake writes for the unit `src`, in
+C17, each from its file's name (without the scratch directory). -/
+def escapeRendered (src : String) : IO (List String) := do
+  let d ← scratchDir "escr"
+  try
+    IO.FS.writeFile (d ++ "/m.c") src
+    let (out, _) ← IO.FS.withIsolatedStreams
+      (frontendSlice { dialect := { std := .c17, gnu := false } } (d ++ "/m.c") (fun _ => pure none))
+    return (out.splitOn "\n").filterMap fun l =>
+      if (l.splitOn ": error: ").length > 1 || (l.splitOn ": note: ").length > 1 then
+        some ((l.splitOn (d ++ "/")).getLast!)
+      else none
+  finally
+    IO.FS.removeDirAll d
+
 /-- The frontend's diagnostics with the text's provenance
 (lean-c-frontend#625, `Driver/Frontend.lean`), and the fallback to the
 text's own. An escape the lexer refuses in a string from a macro's
@@ -5256,6 +5271,12 @@ theorem escape_diagnostics_provenance : True := by
   run_tac do
     expectEq (← escapeIntake "#pragma GCC system_header\nstatic const char *s = Q;\n"
       "#define Q \"\\q\"\n#include \"h.h\"\nint main(void) { return s[0] != 113; }\n") "refused [h.h:2:24]"
+  -- The rendered error and its macro's note, for a character constant
+  -- from a macro's replacement: at the macro's name, with its note.
+  run_tac do
+    expectEq (← escapeRendered "#define C '\\q'\nint main(void) { return C; }\n")
+      ["m.c:2:25: error: unknown escape sequence '\\q' [lex.bad-escape]",
+       "m.c:2:25: note: in expansion of macro 'C'"]
   trivial
 
 /-- Issue #132 (Codex's first review of PR #131): the designator check
