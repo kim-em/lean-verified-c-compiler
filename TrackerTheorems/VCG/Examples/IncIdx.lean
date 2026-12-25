@@ -28,14 +28,14 @@ abbrev cheapCond (p : SrcPos) (tP : QualType) : Ast.Expr :=
 
 example {L : Linked} {E : EnvSpec} {log : List Event} {Q : State → Prop} {m₀ : Mem} {A : Act}
     {Sc : List Scope} {M : Mem} {kk : Cont} {stk : List Frame} {p : SrcPos} {tP : QualType}
-    (hF : Fr L m₀ A Sc M) {s : Slot} (hl : look Sc "i" = some s) (hlay : s.lay = .int 32 true 4)
-    {z : Int} (hv : s.v = .int z) (hlo : LayOK L A tI (.int 32 true 4)) {r : Int}
+    (hF : Fr L m₀ A Sc M) {s : Slot} (hl : look Sc "i" = some s) (hlay : s.lay = .int 4 true 4)
+    {z : Int} (hv : s.v = .int z) (hlo : LayOK L A tI (.int 4 true 4)) {r : Int}
     (har : intArith .add true 32 (convInt L.target .int z) 1 = some r)
     {bo : BlockId} {off : Nat}
     (hO : ptrVal ⟨L, A⟩ M (.mk (.conv .lvalue (.mk (.var (.local "ptn")) tP .lvalue p) false false []) tP .rvalue p)
       = some (.blk bo off .whole))
     (hagO : ∀ e₀, Sub e₀ (.mk (.conv .lvalue (.mk (.var (.local "ptn")) tP .lvalue p) false false []) tP .rvalue p) →
-      ValsAgree ⟨L, A⟩ (storeMem M s.b 32 (convInt L.target .int r)) M e₀)
+      ValsAgree ⟨L, A⟩ (storeMem M s.b 4 (convInt L.target .int r)) M e₀)
     (havO : LoadsAvoid ⟨L, A⟩ M s.b (.mk (.conv .lvalue (.mk (.var (.local "ptn")) tP .lvalue p) false false [])
       tP .rvalue p))
     {len : Nat} {f : Nat → Int} (hAr : IntsAt M bo off 4 true len f) (hne : bo ≠ s.b)
@@ -49,14 +49,14 @@ example {L : Linked} {E : EnvSpec} {log : List Event} {Q : State → Prop} {m₀
     (hR : pureVal ⟨L, A⟩ M (.mk (.conv .lvalue (.mk (.var (.local "level")) tI .lvalue p) false false []) tI .rvalue p)
       = some y)
     (hag : ∀ e₀, Sub e₀ (.mk (.conv .lvalue (.mk (.var (.local "level")) tI .lvalue p) false false []) tI .rvalue p) →
-      ValsAgree ⟨L, A⟩ (storeMem M s.b 32 (convInt L.target .int r)) M e₀)
+      ValsAgree ⟨L, A⟩ (storeMem M s.b 4 (convInt L.target .int r)) M e₀)
     (hav : LoadsAvoid ⟨L, A⟩ M s.b (.mk (.conv .lvalue (.mk (.var (.local "level")) tI .lvalue p) false false [])
       tI .rvalue p))
     (ht : cmpRes .gt (f (incVal L.target true .int z r).toNat) y ≠ 0 → ∀ M',
-      Fr L m₀ A (upd Sc "i" (.int (wrapInt true 32 (convInt L.target .int r)))) M' →
+      Fr L m₀ A (upd Sc "i" (.int (wrapInt true 4 (convInt L.target .int r)))) M' →
       Exec L E log Q (.stmt (.block #[] #[]) (.loopWhile (cheapCond p tP) (.block #[] #[]) kk) A stk M'))
     (hf : cmpRes .gt (f (incVal L.target true .int z r).toNat) y = 0 → ∀ M',
-      Fr L m₀ A (upd Sc "i" (.int (wrapInt true 32 (convInt L.target .int r)))) M' →
+      Fr L m₀ A (upd Sc "i" (.int (wrapInt true 4 (convInt L.target .int r)))) M' →
       Exec L E log Q (.stmt .null kk A stk M')) :
     Exec L E log Q (.stmt (.while (cheapCond p tP) (.block #[] #[])) kk A stk M) :=
   vcg_whileIdx (pre := true) (inc := true) (kd := .signed 32) (ct := tI) (O := .mk (.conv .lvalue
