@@ -27,15 +27,19 @@ The unit is `SemTestsEnumConv.unitE`: `enum U` (entry 0, compatible with
 incomplete `F` (3), C23 `enum B : bool` (4), `W : __int128` (5) and
 packed `C` (6, `signed char`).
 
-* the access: `access_enum`, `access_senum`, `access_wenum`; still none
-  for a one-byte enum (ruling 5, E5's), the `bool`-backed one and an
-  incomplete one: `access_penum_none`, `access_cenum_none`,
-  `access_benum_none`, `access_fenum_none`, `access_bits_enum_none`;
+* the access: `access_enum`, `access_senum`, `access_wenum`, and since
+  E5a the one-byte ones, `access_penum`, `access_cenum`; still none for
+  the `bool`-backed one and an incomplete one: `access_benum_none`,
+  `access_fenum_none`, `access_bits_enum_none`;
 * loads and stores (6.3.2.1p2, 6.5.16.1p2): `enum_load_steps`,
   `enum_store_steps`, `senum_load_negative`;
 * a member of a structure value: `enum_member_val_steps`;
 * an indeterminate enumerated object (#574, `Mem.LoadV.wide`):
   `enum_read_picks`;
+* one-byte enumerations (E5a): `penum_access_uchar`, `cenum_access_schar`,
+  `penum_not_char`, `penum_load_ff`, `cenum_load_ff` (one byte decoded
+  both ways), `penum_read_picks`, `cenum_read_picks`, `pick_ff_both`,
+  `penum_reread`;
 * `++`/`--` (6.5.2.4, 6.5.3.1): `enum_inc_steps`, `enum_incDec_inSlice`,
   `incomplete_incDec_not_inSlice`; compound assignment's domain:
   `enum_compound_inSlice`, `enum_compound_steps`; `v += p` stays refused: `enum_intPtrAdd_not_inSlice`,
@@ -71,11 +75,11 @@ theorem access_enum : accessOf T unitE.enums eTy = some (.int 4 false, 4) := rfl
 theorem access_senum : accessOf T unitE.enums (qe 1) = some (.int 4 true, 4) := rfl
 theorem access_wenum : accessOf T unitE.enums (qe 5) = some (.int 16 true, 16) := rfl
 
-/-- A one-byte enum has no access yet (ruling 5: its loads and stores
-are E5's). -/
-theorem access_penum_none : accessOf T unitE.enums (qe 2) = none := rfl
-theorem access_cenum_none : accessOf T unitE.enums (qe 6) = none := rfl
-/-- Nor has C23 `enum B : bool`, a one-byte enum too. -/
+/-- A one-byte enum (E5a) is accessed as its compatible character type:
+packed `P` as `unsigned char`, packed `C` as `signed char`. -/
+theorem access_penum : accessOf T unitE.enums (qe 2) = some (.int 1 false, 1) := rfl
+theorem access_cenum : accessOf T unitE.enums (qe 6) = some (.int 1 true, 1) := rfl
+/-- C23 `enum B : bool`, outside C17, has none. -/
 theorem access_benum_none : accessOf T unitE.enums (qe 4) = none := rfl
 /-- An incomplete enum has none: its compatible type is not known. -/
 theorem access_fenum_none : accessOf T unitE.enums (qe 3) = none := rfl
@@ -181,6 +185,75 @@ theorem enum_read_picks (a b c d : BitVec 8) :
           rw [SemTestsIndet.pick4_bytes]
           exact .int (.other (fun _ _ h => by cases h) (.other (fun _ _ h => by cases h)
             (.other (fun _ _ h => by cases h) (.other (fun _ _ h => by cases h) .nil)))) rfl))
+
+/-! ### One-byte enumerations (E5a)
+
+The packed `P` (entry 2, `unsigned char`) and `C` (entry 6, `signed
+char`) are accessed as their compatible character types are, so every
+rule of a character read applies to them as it does to those types
+(`LoadChar`: the pick of an indeterminate byte, kept once chosen, and a
+foreign read leaving the byte `.undef`, `SemTestsIndet`), while their
+types are not character types. -/
+
+def ucQ : QualType := .mk (.int .uchar) {} none
+def scQ : QualType := .mk (.int .schar) {} none
+
+/-- **A one-byte enumeration has its compatible character type's access**,
+chunk and alignment alike. -/
+theorem penum_access_uchar : accessOf T unitE.enums (qe 2) = accessOf T unitE.enums ucQ := rfl
+theorem cenum_access_schar : accessOf T unitE.enums (qe 6) = accessOf T unitE.enums scQ := rfl
+
+/-- **...but is no character type** where a rule names those (7.16.1.1p2's
+character-pointer exception, `isCharPtr`). -/
+theorem penum_not_char : isCharPtr (.pointer (qe 2)) = false ∧ isCharPtr (.pointer (qe 6)) = false := ⟨rfl, rfl⟩
+
+def ffAt4 : Nat → AByte := fun i => if i = 4 then .int 0xff else .int 0
+
+def bload (e : Nat) : RExpr := .op (.conv .lvalue (lv (qe e)) false false []) (qe e) [.loc (.blk 0 4 .whole) []]
+
+theorem resolve1 : (mem 8 ffAt4 eArr).Resolve (.blk 0 4 .whole) 1 1 0 4 :=
+  .blk rfl rfl rfl (by simp [blk]) (fun _ _ => Nat.mod_one _)
+
+theorem decodeFF (s : Bool) : Mem.Decode ((mem 8 ffAt4 eArr).commit (.blk 0 4 .whole) true) (.int 1 s)
+    (Mem.getBytes (blk 8 ffAt4 eArr) 4 1) (mem 8 ffAt4 eArr) (.int (intOfBytes s [0xff])) := by
+  rw [show Mem.getBytes (blk 8 ffAt4 eArr) 4 1 = ([0xff] : List (BitVec 8)).map .int from rfl]
+  exact .int (exposeInts _ [0xff]) rfl
+
+/-- **One byte decoded both ways** (6.2.6.2p1, p2: GCC gives each its
+compatible type's representation): the byte `0xff` reads 255 through
+the `unsigned char`-compatible `enum P` and -1 through the `signed
+char`-compatible `enum C`. -/
+theorem penum_load_ff : ∃ fp, Red ctx (bload 2) (mem 8 ffAt4 eArr) (.val (.int 255) fp) (mem 8 ffAt4 eArr) :=
+  ⟨_, .load (c := .int 1 false) (al := 1) (b := 0) (off := 4) rfl rfl
+    (.ofLoad (.mk resolve1 rfl (decodeFF false)) (by simp)) (by simp [WriteClash])⟩
+theorem cenum_load_ff : ∃ fp, Red ctx (bload 6) (mem 8 ffAt4 eArr) (.val (.int (-1)) fp) (mem 8 ffAt4 eArr) :=
+  ⟨_, .load (c := .int 1 true) (al := 1) (b := 0) (off := 4) rfl rfl
+    (.ofLoad (.mk resolve1 rfl (decodeFF true)) (by simp)) (by simp [WriteClash])⟩
+
+def pload0 (e : Nat) : RExpr := .op (.conv .lvalue (lv (qe e)) false false []) (qe e) [.loc (.blk 0 0 .whole) []]
+
+/-- **A never-written one-byte enumerated object reads as a picked
+value** (`LoadChar.pick`, as `unsigned char` and `signed char` do,
+`c17-145`): an unspecified value, not undefined (6.2.6.1p5: no trap
+representation), the byte written back, so `0xff` picked is 255 through
+`enum P` and -1 through `enum C`. -/
+theorem penum_read_picks (x : BitVec 8) :
+    ∃ fp, Red ctx (pload0 2) SemTestsIndet.uMem (.val (.int (intOfBytes false [x])) fp) (SemTestsIndet.pickMem x) :=
+  ⟨_, .load (c := .int 1 false) (al := 1) (b := 0) (off := 0) rfl rfl (SemTestsIndet.pick_read false x)
+    (by simp [WriteClash])⟩
+theorem cenum_read_picks (x : BitVec 8) :
+    ∃ fp, Red ctx (pload0 6) SemTestsIndet.uMem (.val (.int (intOfBytes true [x])) fp) (SemTestsIndet.pickMem x) :=
+  ⟨_, .load (c := .int 1 true) (al := 1) (b := 0) (off := 0) rfl rfl (SemTestsIndet.pick_read true x)
+    (by simp [WriteClash])⟩
+theorem pick_ff_both : intOfBytes false [0xff] = 255 ∧ intOfBytes true [0xff] = -1 := by decide
+
+/-- **A repeated read agrees** (`c17-145`): after the first read of the
+never-written byte through `enum P` picked `x`, every later read of it
+at `enum P`'s chunk reads `x` again and changes nothing. -/
+theorem penum_reread {x : BitVec 8} {b off : Nat} {m'' : Mem} {v : Val}
+    (h : (SemTestsIndet.pickMem x).LoadV (.int 1 false) 1 (.blk 0 0 .whole) b off m'' v) :
+    v = .int (intOfBytes false [x]) ∧ m'' = SemTestsIndet.pickMem x :=
+  SemTestsIndet.pick_stable h
 
 /-! ### A member of a structure value
 

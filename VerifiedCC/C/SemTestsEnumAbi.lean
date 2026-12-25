@@ -41,7 +41,7 @@ enumerated type's compatible integer type (C17 6.7.2.2p4,
   `CallStep.external` use the table of the activation's unit, and the
   shape rule `RetShape` its table too);
 * the parameters no rule binds (`EnumParams`: atomic, or with no chunk,
-  such as the packed `enum c`): `enum_compat_ty` and
+  such as `enum b : bool`): `enum_compat_ty` and
   `enum_fun_compat` (an enumerated type and its compatible integer type
   are compatible, at any depth, by `Linked.CompatTy`), `int_enum_param_not_ub`
   (a call from the units into a definition with such a parameter
@@ -81,10 +81,12 @@ def eInfo (k : IntKind) (cs : Array (String × Int)) : EnumInfo :=
 (`unsigned char`), `enum x { X = 5 }` (`unsigned int` again) and the GNU
 forward declaration `enum p;` (incomplete, its compatible type the
 frontend's placeholder `unsigned int`): the frontend's entries for them
-(`SemTestsEnumAbiFrontend.frontend_enum_compatible`). -/
+(`SemTestsEnumAbiFrontend.frontend_enum_compatible`); and C23's `enum b :
+bool { F, T }` (hand-built), one byte with no chunk. -/
 def enums : Array EnumInfo :=
   #[eInfo .uint #[("A", 0), ("B", 1)], eInfo .int #[("M", -1)], eInfo .uchar #[("C", 200)],
-    eInfo .uint #[("X", 5)], { eInfo .uint #[] with complete := false }]
+    eInfo .uint #[("X", 5)], { eInfo .uint #[] with complete := false },
+    { eInfo .bool #[("F", 0), ("T", 1)] with fixedUnderlying := true }]
 
 /-- A unit with these enumerations. -/
 def unitE : Program := { unitA with enums }
@@ -134,7 +136,7 @@ compatible type a placeholder, even at that placeholder's width), is no
 value of an enumerated type. -/
 theorem ofAbi_enum_width (m m' : Mem) (v : Val) (x : BitVec 64) (y : BitVec 32) (z : BitVec 32) :
     ¬ OfAbi T #[] enums m (.enum 0) (.mk 64 x) m' v ∧ ¬ OfAbi T #[] enums m (.enum 2) (.mk 32 y) m' v ∧
-      ¬ OfAbi T #[] enums m (.enum 0) (.sse 32 y) m' v ∧ ¬ OfAbi T #[] enums m (.enum 5) (.mk 32 z) m' v ∧
+      ¬ OfAbi T #[] enums m (.enum 0) (.sse 32 y) m' v ∧ ¬ OfAbi T #[] enums m (.enum 6) (.mk 32 z) m' v ∧
       ¬ OfAbi T #[] enums m (.enum 4) (.mk 32 z) m' v := by
   refine ⟨fun h => ?_, fun h => ?_, fun h => ?_, fun h => ?_, fun h => ?_⟩
   · cases h with
@@ -280,23 +282,24 @@ def L2e : Linked :=
     profile := fun _ => VerifiedCC.C.Profile.base,
     units := [{ unitA with enums := #[eInfo .uchar #[("C", 200)]] }, { unitE with functions := #[cbDecl, takeDecl, getDecl, cbkDecl, stopDecl] }] }
 
-/-- `void cbc(enum c x) { return; }`, of unit 1: `enum c` is entry 2 of
-`enums`, a packed enumeration of compatible type `unsigned char`, one
-byte wide, so a parameter no rule binds (`EnumParams`, `chunkOf`; E5's,
-docs/design/ENUMS.md, ruling 5). Unit 0's table has no entry 2. -/
-def cbcTy : FunType := .mk (.mk .void {} none) [eTy 2] false true
+/-- `void cbc(enum b x) { return; }`, of unit 1: `enum b` is entry 5 of
+`enums`, C23's `enum b : bool`, of compatible type `_Bool`, which has no
+chunk, so a parameter no rule binds (`EnumParams`, `chunkOf`). (The
+packed `enum c`, entry 2, has had one since docs/design/ENUMS.md E5a.)
+Unit 0's table has no entry 5. -/
+def cbcTy : FunType := .mk (.mk .void {} none) [eTy 5] false true
 
 def cbcBody : FunctionBody :=
-  { params := #[⟨{ name := "x", type := eTy 2, align := 1, loc := default }, eTy 2, false, none⟩], locals := #[],
+  { params := #[⟨{ name := "x", type := eTy 5, align := 1, loc := default }, eTy 5, false, none⟩], locals := #[],
     body := .ret none }
 
 def cbcDecl : FunctionDecl := { fd "cbc" .external .external (some cbcBody) with type := cbcTy }
 
-/-- The old-style `void cbkx(x, y) enum c x; unsigned y; { return; }`:
-`x` passed as `int` (the promoted type of `unsigned char`), `y` as
+/-- The old-style `void cbkx(x, y) enum b x; unsigned y; { return; }`:
+`x` passed as `int` (the promoted type of `_Bool`), `y` as
 `unsigned int`. -/
 def cbkxBody : FunctionBody :=
-  { params := #[⟨{ name := "x", type := eTy 2, align := 1, loc := default }, .mk (.int .int) {} none, false, none⟩,
+  { params := #[⟨{ name := "x", type := eTy 5, align := 1, loc := default }, .mk (.int .int) {} none, false, none⟩,
       ⟨{ name := "y", type := .mk (.int .uint) {} none, align := 4, loc := default }, .mk (.int .uint) {} none, false, none⟩],
     locals := #[], knr := true, body := .ret none }
 
@@ -536,7 +539,7 @@ theorem take_get_trace {m m₂ m₃ : Mem} {fn : Ast.Expr} {args : Array Ast.Exp
   exact take_enum_step log (fps := [[], []]) hargs .here rfl hnc hn hb hal hk hm hcl hrs
 
 /-- **A callback into unit 1's `cbc`, whose parameter has an enumerated
-type no rule binds (a packed one, one byte wide), is outside the ABI
+type no rule binds (`enum b : bool`, which has no chunk), is outside the ABI
 relation's domain** (`DefCovered`; `cb`'s `enum u`, wider, is covered,
 `SemTestsEnumParams.defCovered_enum`): its event is
 `callInUncovered`, the environment's violation (with operations the
@@ -644,25 +647,25 @@ theorem int_enum_param_not_ub (L : Linked) (E : EnvSpec) {u₀ m args fty kids}
     ¬ CallUBGuard L E log u₀ m args fty kids :=
   fun ⟨_, h⟩ => h hx
 
-/-- `void (unsigned char)`, the type of a call into `cbc` through its
+/-- `void (_Bool)`, the type of a call into `cbc` through its
 parameter's compatible type. -/
-def ucTy : FunType := .mk (.mk .void {} none) [.mk (.int .uchar) {} none] false true
+def ucTy : FunType := .mk (.mk .void {} none) [.mk (.int .bool) {} none] false true
 
-/-- **Across units: `((void (*)(unsigned char))cbc)(1)` from unit 0 is not
-undefined**: `cbc`'s `enum c`, entry 2, is read in its own unit's table
-(unit 1, `unsigned char`), not the caller's, which has no entry 2; so the
+/-- **Across units: `((void (*)(_Bool))cbc)(1)` from unit 0 is not
+undefined**: `cbc`'s `enum b`, entry 5, is read in its own unit's table
+(unit 1, `_Bool`), not the caller's, which has no entry 5; so the
 call's type and argument are compatible with `cbc`'s (C17 6.2.7p1,
-6.7.2.2p4), `IntEnumCall` holds (`cbc`'s parameter, one byte wide, is one
+6.7.2.2p4), `IntEnumCall` holds (`cbc`'s parameter, with no chunk, is one
 no rule binds) and the guard of `Step.callUB` fails. -/
 theorem cb_cross_unit_not_ub (E : EnvSpec) {m args kids p fps b blk}
-    (hargs : args.toList.map (·.ty.ty) = [.int .uchar])
+    (hargs : args.toList.map (·.ty.ty) = [.int .bool])
     (hv : valsOf kids = some (.ptr p :: [.int 1], fps)) (hnc : NoConflict fps)
     (hn : m.norm p = .blk b 0 .whole) (hb : m.blocks b = some blk) (hal : blk.alive = true)
     (hk : blk.kind = .function (some 1) "cbc") :
     IntEnumCall L2c 0 m args ucTy kids ∧ ¬ CallUBGuard L2c E log 0 m args ucTy kids := by
   have hx : IntEnumCall L2c 0 m args ucTy kids := by
     refine ⟨p, [.int 1], fps, b, .whole, blk, 1, "cbc", cbcDecl, cbcBody, hv, hnc, hn, hb, hal, ?_, hk, rfl,
-      ⟨cbcBody.params[0], by simp [cbcBody], 2, rfl, rfl⟩, Linked.compatTy_none (by decide), ?_⟩
+      ⟨cbcBody.params[0], by simp [cbcBody], 5, rfl, rfl⟩, Linked.compatTy_none (by decide), ?_⟩
     · intro v hv'
       simp only [List.mem_singleton] at hv'
       subst hv'
@@ -914,7 +917,7 @@ theorem cbkm_knr_mixed_ub (E : EnvSpec) {m args kids p fps b blk z}
                     · exact hx _ h
 
 /-- **`((void (*)())cbkx)(1, 1)` is not undefined, `((void (*)())cbkx)(1, -1)` is**
-(C17 6.5.2.2p6: `cbkx`'s `x`, declared `enum c`, a parameter no rule
+(C17 6.5.2.2p6: `cbkx`'s `x`, declared `enum b`, a parameter no rule
 binds, has the promoted type `int`; `y` has `unsigned int`, and an `int`
 argument for it is allowed when its value is representable in both
 types): with `1` the call could be valid (`IntEnumCall`, by `ArgExc`),
@@ -935,7 +938,7 @@ theorem cbk_noproto_signed (E : EnvSpec) {m args kids p fps b blk}
     · cases h
   refine ⟨fun hv => ?_, fun hv => ⟨.inr ?_, ?_⟩⟩
   · refine int_enum_param_not_ub log L2c E ⟨p, [.int 1, .int 1], fps, b, .whole, blk, 1, "cbkx", cbkxDecl, cbkxBody, hv,
-      hnc, hn, hb, hal, ?_, hk, rfl, ⟨cbkxBody.params[0], by simp [cbkxBody], 2, rfl, rfl⟩,
+      hnc, hn, hb, hal, ?_, hk, rfl, ⟨cbkxBody.params[0], by simp [cbkxBody], 5, rfl, rfl⟩,
       Linked.compatTy_none (by decide), ?_⟩
     · intro v hv'
       simp only [List.mem_cons, List.not_mem_nil, or_false, or_self] at hv'
@@ -975,8 +978,8 @@ theorem cbk_noproto_signed (E : EnvSpec) {m args kids p fps b blk}
 /-- **`((void (*)())cbkx)(1.0, 1u)` is undefined** (C17 6.5.2.2p6):
 the function type is compatible with the old-style `cbkx`'s and the
 number of arguments agrees, but the promoted `double` argument is
-compatible neither with `x`'s promoted type `int` nor with `enum c`, and
-no exception admits it. `x`, of the packed `enum c`, is a parameter no
+compatible neither with `x`'s promoted type `int` nor with `enum b`, and
+no exception admits it. `x`, of `enum b : bool`, is a parameter no
 rule binds, so `EnumParams` holds and only the argument check keeps the
 call out of `IntEnumCall`: the guard holds. -/
 theorem cbkx_noproto_double_ub (E : EnvSpec) {m args kids p fps b blk x}

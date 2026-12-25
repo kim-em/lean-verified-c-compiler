@@ -633,11 +633,11 @@ end
 /-- The integer kind of the slice that a complete enumerated type of the
 unit's table `es` is (docs/design/ENUMS.md, E3-i): its compatible type
 (`C.enumKind`, C17 6.7.2.2p4) when that is a kind of the slice
-(`intKindOk`) wider than a byte, the types that have an access
-(`C.chunkOf`'s enumerated arm). An incomplete enumerated type, a one-byte
-one (a GCC `packed` enum compatible with a character type, or a C23
-`enum E : bool`) and one with a bit-precise or 128-bit compatible type
-have none. Since E3b a GNU enumeration with a constant outside `int`
+(`intKindOk`) other than `_Bool`, the types that have an access
+(`C.chunkOf`'s enumerated arm). Since E5a that includes a one-byte one
+(a GCC `packed` enum compatible with `unsigned char` or `signed char`).
+An incomplete enumerated type, a C23 `enum E : bool` and one with a
+bit-precise or 128-bit compatible type have none. Since E3b a GNU enumeration with a constant outside `int`
 (against the constraint of C17 6.7.2.2p2) is of the slice when its
 compatible type meets the same conditions (not one needing a 128-bit
 type): that type is GCC 14's, and so are the types of its constants,
@@ -645,7 +645,7 @@ the enumerated type after the closing brace
 (`EnumInfo.constantsHaveEnumType`; docs/C-SEMANTICS.md, `c17-845-1`). -/
 def enumSliceKind? (es : Array EnumInfo) (e : Nat) : Option IntKind :=
   match VerifiedCC.C.enumKind es e with
-  | some k => if intKindOk k && decide (1 < (Target.x86_64_linux.intLayout k).size) then some k else none
+  | some k => if intKindOk k && k != .bool then some k else none
   | none => none
 
 mutual
@@ -4687,9 +4687,9 @@ end
 
 /-- The enumerated types a member's type `t` names are of the slice
 (docs/design/ENUMS.md E3-i): through pointers and arrays, each a complete
-one wider than a byte with a compatible kind of the slice
-(`enumSliceKind?`; not a one-byte or `bool`-backed one, refused until
-E5, nor a bit-precise, 128-bit or incomplete one); inside
+one with a compatible kind of the slice (`enumSliceKind?`; one byte
+wide since E5a, but not a `bool`-backed, bit-precise, 128-bit or
+incomplete one); inside
 a function type none at all (`FunType.hasEnum`: E3-ii admits
 enumerated parameters and results of functions and of pointers to them,
 but not yet as members' types). -/
@@ -4701,7 +4701,8 @@ def CType.memberEnumOk (es : Array EnumInfo) : CType → Bool
   | _ => true
 
 /-- A member's enumerated types are of the slice (`CType.memberEnumOk`),
-and a bit-field names none (enumerated bit-fields are E5's). -/
+and a bit-field names none (enumerated bit-fields wait for the
+bit-field intake, which `ExprNode.forbidden?` refuses for every type). -/
 def memberEnumOk (es : Array EnumInfo) (m : Member) : Bool :=
   if m.bitField.isSome then !QualType.hasEnum m.type else CType.memberEnumOk es m.type.ty
 
@@ -4965,7 +4966,7 @@ def checkCompObj (cs : Array Composite) (es : Array EnumInfo) (loc : SrcPos) (wh
           reject "slice.align" loc s!"{what} has alignment {align}; explicit alignment is outside the slice"
       | _, _ => reject "slice.type" loc s!"{what} has an incomplete structure or union type"
     else reject "slice.type" loc
-      s!"{what} has the type '{QualType.show es q}' of a structure or union outside the slice (incomplete, empty, packed, with a flexible array member, an alignment above 16, a const or volatile member, an enumerated one outside the slice (one-byte, bit-precise, 128-bit, incomplete, GNU with a constant outside int and no fixed underlying type, in a function type, or a bit-field), an explicitly aligned or misaligned member, or such a structure or union inside)"
+      s!"{what} has the type '{QualType.show es q}' of a structure or union outside the slice (incomplete, empty, packed, with a flexible array member, an alignment above 16, a const or volatile member, an enumerated one outside the slice (`bool`-backed, bit-precise, 128-bit, incomplete, GNU with a constant outside int and no fixed underlying type, in a function type, or a bit-field), an explicitly aligned or misaligned member, or such a structure or union inside)"
   | none => ok
 
 /-- An argument type a call without a prototype through a pointer to a
@@ -5546,7 +5547,7 @@ function the unit defines, or declares and uses (`used`; its symbols of
 `C.unitSyms`). A restriction: the semantics compares these types across
 units as C17 6.2.7p1 does (`C.tyCompatIn`, `C.enumMatch`, an enumerated
 type with its compatible integer type too, 6.7.2.2p4), so the comparison
-is not what this keeps out: the semantics has no access to a one-byte,
+is not what this keeps out: the semantics has no access to a `bool`-backed,
 bit-precise or incomplete enumerated member object, nor to an enumerated
 bit-field, and the slice admits no complex or atomic type until the
 compiler supports them (`CType.unmodelled`). `memberOk` keeps these
@@ -5564,7 +5565,7 @@ def checkLinkReach (p : Program) (used : String → Bool) : Result :=
   let roots := gs.flatMap globalRoots ++ fs.flatMap funRoots
   if reachAll p.composites (linkFree p.enums) roots then ok else
     let msg (what : String) :=
-      s!"{what} names a structure or union that has, or reaches through its members, a member of an enumerated type outside the slice (a one-byte, bit-precise, 128-bit or incomplete one, a bit-field, or one in a function type), or of a complex or atomic type (or a malformed table entry); these types in structures and unions are outside the slice"
+      s!"{what} names a structure or union that has, or reaches through its members, a member of an enumerated type outside the slice (a `bool`-backed, bit-precise, 128-bit or incomplete one, a bit-field, or one in a function type), or of a complex or atomic type (or a malformed table entry); these types in structures and unions are outside the slice"
     match gs.find? (fun g => !reachAll p.composites (linkFree p.enums) (globalRoots g)) with
     | some g => reject "slice.type" g.loc (msg s!"the type of '{g.name}'")
     | none => match fs.find? (fun f => !reachAll p.composites (linkFree p.enums) (funRoots f)) with
@@ -5711,13 +5712,17 @@ def Expr.mayOverlap (cs : Array Composite) (e : Expr) : Bool :=
 
 /-- The lvalue is of a type whose accesses `Touch.Same` treats as byte
 accesses: a character type, which may access any object's
-representation (6.5p7), or `_Bool` (a `_Bool` member of a union the
-environment defines may share a byte with a member the units name); and
-it may share bytes with an object distinct from it (`Expr.mayOverlap`). -/
-def Expr.reprAccess (cs : Array Composite) (e : Expr) : Bool :=
+representation (6.5p7), `_Bool` (a `_Bool` member of a union the
+environment defines may share a byte with a member the units name), or,
+since docs/design/ENUMS.md E5a, a one-byte enumerated type, which has a
+character type's chunk (`C.chunkOf`; `Touch.Same` asks the access's size,
+not its type); and it may share bytes with an object distinct from it
+(`Expr.mayOverlap`). -/
+def Expr.reprAccess (cs : Array Composite) (es : Array EnumInfo) (e : Expr) : Bool :=
   (match e.ty with
    | .mk (.int .char) _ _ | .mk (.int .schar) _ _ | .mk (.int .uchar) _ _
    | .mk (.int .bool) _ _ => true
+   | .mk (.enum en) _ _ => (enumSliceKind? es en).any fun k => (Target.x86_64_linux.intLayout k).size == 1
    | _ => false) && Expr.mayOverlap cs e
 
 mutual
@@ -6054,7 +6059,7 @@ def ExprNode.facts (cs : Array Composite) (es : Array EnumInfo) (addr : List Str
     let w : Access := if track then Access.of es addr a else (none, none)
     let nested := !root && track
     { unionWrite := !root && Expr.unionPath cs a, riskyWrite := !root && Expr.mayOverlap cs a,
-      reprAcc := Expr.reprAccess cs a,
+      reprAcc := Expr.reprAccess cs es a,
       accs := if nested then [(w, 1)] else [], accsN := if nested then [(w, 1)] else [],
       rootWrite := if root then some w else none,
       nWrites := if nested then 1 else 0,
@@ -6065,7 +6070,7 @@ def ExprNode.facts (cs : Array Composite) (es : Array EnumInfo) (addr : List Str
     let w : Access := if track then Access.of es addr a else (none, none)
     let nested := !root && track
     { unionWrite := !root && Expr.unionPath cs a, riskyWrite := !root && Expr.mayOverlap cs a,
-      reprAcc := Expr.reprAccess cs a,
+      reprAcc := Expr.reprAccess cs es a,
       rmw := if root then [] else [Expr.localName? a],
       accs := if nested then [(w, 1)] else [], accsN := if nested then [(w, 1)] else [],
       rootWrite := if root then some w else none,
@@ -6078,7 +6083,7 @@ def ExprNode.facts (cs : Array Composite) (es : Array EnumInfo) (addr : List Str
     let w : Access := if track then Access.of es addr a else (none, none)
     let nested := !root && track
     { unionWrite := !root && Expr.unionPath cs a, riskyWrite := !root && Expr.mayOverlap cs a,
-      reprAcc := Expr.reprAccess cs a,
+      reprAcc := Expr.reprAccess cs es a,
       rmw := if root then [] else [Expr.localName? a],
       accs := if nested then [(w, 1)] else [], accsN := if nested then [(w, 1)] else [],
       rootWrite := if root then some w else none,
@@ -6138,7 +6143,7 @@ def ExprNode.facts (cs : Array Composite) (es : Array EnumInfo) (addr : List Str
   | .conv .lvalue e _ _ _, _ =>
     let fe := Expr.facts cs es addr track e
     let r := Access.of es addr e
-    { reprAcc := Expr.reprAccess cs e,
+    { reprAcc := Expr.reprAccess cs es e,
       accs := if track then [(r, 1)] else [], accsN := if track then [(r, 1)] else [] } ++
       { fe with nestedWrites := NestedWrite.pairAccess track fe.nestedWrites r }
   | .logAnd a b, _ | .logOr a b, _ => FullFacts.seq track (Expr.facts cs es addr track a) (Expr.facts cs es addr track b) false

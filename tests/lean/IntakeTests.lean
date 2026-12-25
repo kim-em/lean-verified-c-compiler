@@ -6167,17 +6167,37 @@ theorem ei_enum_beside_volatile_admitted : True := by
   run_tac expectEqI (ids? "enum e { A }; volatile int v; int f(void) { enum e x = A; v = 1; return x; }") (some [])
   trivial
 
-/-- A one-byte (`packed`) enumerated object stays out (no access until
-E5; `enumSliceKind?`'s size test). -/
-theorem ei_onebyte_refused : True := by
-  run_tac expectEqI ((ids? "enum __attribute__((packed)) P { A }; enum P g; int f(void) { return 0; }").map (·.contains "slice.type")) (some true)
+/-- A one-byte (`packed`) enumerated object is in since E5a, compatible
+with `unsigned char` or (with a negative constant) `signed char`: objects,
+members, arrays, pointers, parameters and results. -/
+theorem e5a_onebyte_admitted : True := by
+  run_tac expectEqI (ids? "enum __attribute__((packed)) P { A }; enum P g; int f(void) { return 0; }") (some [])
+  run_tac expectEqI (ids? ("enum __attribute__((packed)) P { A, B = 200 }; enum __attribute__((packed)) Q { QM = -1, QB = 100 }; " ++
+    "struct s { char c; enum P p; enum Q q[2]; } g = { 1, B, { QM, QB } }; " ++
+    "static enum Q id(enum Q a) { return a; } int f(enum P *x) { enum Q v = id(g.q[0]); v++; return *x + v + g.p; }")) (some [])
+  trivial
+
+/-- A one-byte enumerated access counts as a byte access for
+`slice.union-unseq` (`Expr.reprAccess`), as a character one does: its
+chunk is one byte, and `Touch.Same` asks the size, not the type. A wider
+enumerated access does not. -/
+theorem e5a_onebyte_repr_unseq : True := by
+  run_tac expectEqI (ids? "enum __attribute__((packed)) P { A }; union u { unsigned i; enum P c; }; void f(union u *g, enum P *q) { g->i = (*q = A); }") (some ["slice.union-unseq"])
+  run_tac expectEqI (ids? "union u { unsigned i; unsigned char c; }; void f(union u *g, unsigned char *q) { g->i = (*q = 1); }") (some ["slice.union-unseq"])
+  run_tac expectEqI (ids? "enum E { A }; union u { unsigned i; enum E c; }; void f(union u *g, enum E *q) { g->i = (*q = A); }") (some [])
+  trivial
+
+/-- C23 `enum B : bool`, a one-byte enumerated type with `_Bool`'s
+representation, stays out (`enumSliceKind?`). -/
+theorem e5a_boolenum_refused : True := by
+  run_tac expectEqI ((ids23? "enum B : bool { F, T }; enum B g; int f(void) { return 0; }").map (·.contains "slice.type")) (some true)
   trivial
 
 /-- A GNU enumeration with a constant outside `int` (its constants of
 the enumerated type, no fixed underlying type) is in the slice since
 docs/design/ENUMS.md E3b, with GCC 14's types: objects, members, arrays,
 parameters, results, calls and its constants as values, those that fit
-`int` (`N`) too; a one-byte one stays out (`ei_onebyte_refused`). -/
+`int` (`N`) too. -/
 theorem e3b_gnuwide_admitted : True := by
   run_tac expectEqI (ids? "enum w { N = 1, WIDE = 4294967296UL }; enum w g; int f(void) { return 0; }") (some [])
   run_tac expectEqI (ids? ("enum w { N = 1, WIDE = 4294967296UL }; struct s { int x; enum w k[2]; }; struct s g = { 1, { N, WIDE } }; " ++
@@ -6233,10 +6253,12 @@ theorem ei_enum_vararg_refused : True := by
   run_tac expectEqI ((ids? "enum e { A, B }; int g(int n, ...); int f(void) { enum e x = B; return g(1, x); }").map (·.contains "slice.conv")) (some true)
   trivial
 
-/-- An enumerated member outside the slice (a one-byte one) is refused
-(`memberEnumOk`); one of the slice is in. -/
-theorem ei_member_onebyte_refused : True := by
-  run_tac expectEqI ((ids? "enum __attribute__((packed)) P { A }; struct s { enum P k; int x; }; struct s g; int f(void) { return g.x; }").map (·.contains "slice.type")) (some true)
+/-- An enumerated member outside the slice (C23's `enum B : bool`) is
+refused (`memberEnumOk`); one of the slice is in, a one-byte (`packed`)
+one too since E5a. -/
+theorem ei_member_boolenum_refused : True := by
+  run_tac expectEqI ((ids23? "enum B : bool { A }; struct s { enum B k; int x; }; struct s g; int f(void) { return g.x; }").map (·.contains "slice.type")) (some true)
+  run_tac expectEqI (ids? "enum __attribute__((packed)) P { A }; struct s { enum P k; int x; }; struct s g; int f(void) { g.k = A; return g.k + g.x; }") (some [])
   run_tac expectEqI (ids? "enum e { A }; struct s { enum e k; int x; }; struct s g; int f(void) { g.k = A; return g.k; }") (some [])
   trivial
 

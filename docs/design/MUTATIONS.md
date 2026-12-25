@@ -6101,7 +6101,6 @@ test. Each mutant below was run once (`scripts/mutation_check.py`,
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
 | `ea-chunk-enum` | C/Value | chunkOf: a complete enumerated type has no chunk (no access) | C/SemTestsEnumAccess `enum_load_steps` | not measured |
-| `ea-chunk-onebyte` | C/Value | chunkOf: a one-byte enumerated type has its compatible type's chunk | C/SemTestsEnumAccess `access_penum_none` | not measured |
 | `ea-chunk-bits` | C/Value | chunkOf: an enumerated type with a bit-precise compatible type has that type's integer chunk | C/SemTestsEnumAccess `access_bits_enum_none` | not measured |
 | `ea-chunk-sign` | C/Value | chunkOf: an enumerated type's chunk is unsigned whatever its compatible type | C/SemTestsEnumAccess `senum_load_negative` | not measured |
 | `ea-volabi-width` | C/Value | VolAbi.enum: an enumerated value's event is `int`'s width, not its compatible type's | C/SemTestsEnumAccess `vol_wenum_abi` | not measured |
@@ -6134,7 +6133,6 @@ killed by the named test. The compiler's proofs were not run against the mutants
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
-| `ei-kind-size` | Frontend/Slice | enumSliceKind?: a one-byte (packed) enumerated type has a slice kind | IntakeTests `ei_onebyte_refused` | not measured |
 | `ei-slice-arm` | Frontend/Slice | CType.slice?: an enumerated type has no slice type | IntakeTests `ei_enum_object_admitted` | not measured |
 | `ei-sliceV-arm` | Frontend/Slice | CType.sliceV?: an enumerated type has no slice type at the volatile views | IntakeTests `ei_typed_enum_object_admitted` | not measured |
 | `ei-held-ptr` | Frontend/Slice | CType.enumHeld: a pointer to an enumerated type holds none (`enumPtrCompat` admits `enum E **` for `unsigned **`) | IntakeTests `ei_enum_ptr_compat_deep` | not measured |
@@ -6246,6 +6244,25 @@ against `int`'s range.
 | `e3b-kind-gnuwide` | Frontend/Slice | enumSliceKind?: a GNU enumeration with a constant outside `int` has no slice kind | IntakeTests `e3b_gnuwide_admitted` | not measured |
 | `e3b-kind-compat` | Frontend/Slice | enumSliceKind?: an enumeration whose constants have its type (`constantsHaveEnumType`, a C23 fixed-underlying one too) has the kind `unsigned int`, not its compatible type (no change where that already is `unsigned int`) | IntakeTests `e3b_gnuwide_kind` | not measured |
 | `e3b-const-range` | Frontend/Typed | constOk: a constant is checked against `int`'s range, not its type's (a range-check mutant: `WIDE = 4294967296UL` as a value is refused) | IntakeTests `e3b_gnuwide_admitted` | not measured |
+
+## Enumerated types: one-byte enums (ENUMS.md E5a)
+
+E5a gives a one-byte enumerated type (a GCC `packed` one, compatible
+with `unsigned char` or `signed char`) its compatible type's chunk and a
+slice kind, and keeps out C23's `enum E : bool`. So `ea-chunk-onebyte`
+and `ei-kind-size`, which gave a one-byte type the chunk and the kind
+before E5, are retired with the size tests; `ea-chunk-enum`,
+`ea-chunk-bits`, `ea-chunk-sign`, `e3b-kind-gnuwide` and
+`e3b-kind-compat` are re-anchored to the new conditions, their changes
+the same. These mutants undo the admission at either site, or let the
+`bool`-backed type in.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `e5a-chunk-onebyte` | C/Value | chunkOf: a one-byte enumerated type has no chunk | C/SemTestsEnumAccess `access_penum` | not measured |
+| `e5a-chunk-bool` | C/Value | chunkOf: a `bool`-backed enumerated type has its compatible type's integer chunk | C/SemTestsEnumAccess `access_benum_none` | not measured |
+| `e5a-kind-onebyte` | Frontend/Slice | enumSliceKind?: a one-byte enumerated type has no slice kind | IntakeTests `e5a_onebyte_admitted` | not measured |
+| `e5a-kind-bool` | Frontend/Slice | enumSliceKind?: a `bool`-backed enumerated type has a slice kind | IntakeTests `e5a_boolenum_refused` | not measured |
 
 ## Enumerated types: parameters (ENUMS.md E2c)
 
