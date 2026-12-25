@@ -90,6 +90,17 @@ def RetPlaces (C : Contract) : Prop :=
   ∀ std log args hist V₀ V r ops, C.allowed std log args hist V₀ V (.extRet r ops) →
     ∀ (A : Nat → Prop) (m : Mem), ¬ m.EnvPlaceFail A ops
 
+/-- `RetPlaces` at one memory `m`: an allowed return's operations
+exclude the `Mem.EnvPlaceFail` fallback from `m`. A contract whose
+returns read memory (`Libc.putcharS`'s reads of `stdout`) has it only
+of memories whose bytes it may read are settled. -/
+def RetPlacesAt (C : Contract) (m : Mem) : Prop :=
+  ∀ std log args hist V₀ V r ops, C.allowed std log args hist V₀ V (.extRet r ops) →
+    ∀ (A : Nat → Prop), ¬ m.EnvPlaceFail A ops
+
+theorem RetPlaces.at {C : Contract} (h : RetPlaces C) (m : Mem) : RetPlacesAt C m :=
+  fun std log args hist V₀ V r ops hal A => h std log args hist V₀ V r ops hal A m
+
 /-- Operations with no read exclude the `Mem.EnvPlaceFail` fallback. -/
 theorem not_placeFail_of_noRead {A : Nat → Prop} {m : Mem} {ops : List EnvOp}
     (h : ∀ a v, EnvOp.read a v ∉ ops) : ¬ m.EnvPlaceFail A ops := by
@@ -117,7 +128,7 @@ the contract, or it returns as the contract allows, the call's value in
 its hole. -/
 theorem step_extWait {C : Contract} {sym : String} {args : List AbiVal} {hist : List Event}
     {rt : QualType} {e : RExpr} {c : ExprCont} {k : Cont} {a : Act} {stk : List Frame} {m : Mem}
-    (hE : E.contract sym = C) (hro : RetOnly C) (hpl : RetPlaces C) (hod : a.outDest = none)
+    (hE : E.contract sym = C) (hro : RetOnly C) (hpl : RetPlacesAt C m) (hod : a.outDest = none)
     (hnr : ¬ ∃ d ∈ L.funDecls ⟨none, sym⟩, d.2.noreturn = true)
     {l : Option Event} {s : State}
     (hs : Step L E log (.wait (.pending sym args hist rt e c k a :: stk) m) l s) :
@@ -157,7 +168,7 @@ theorem step_extWait {C : Contract} {sym : String} {args : List AbiVal} {hist : 
     obtain ⟨r, ops, rfl⟩ := hco _ _ hok
     simp only [envRespOps, Option.some.injEq] at hro'; subst hro'
     simp only [ContractOK, hE, Event.erase] at hok
-    exact absurd hpf (hpl _ _ _ _ _ _ _ _ hok _ _)
+    exact absurd hpf (hpl _ _ _ _ _ _ _ _ hok _)
   | extRetNoreturnUB _ _ _ hd => exact absurd hd hnr
 end
 
@@ -318,7 +329,10 @@ end
 /-- **A state waiting in a call of the environment's function `sym`**,
 whose arguments, result type and memory have `P`, the call's hole at a
 position its return fills (`PlugRet`, for every value, as `Step.extRet`
-fills it), and the call the last event of the trace. It is the shape of
+fills it), and the trace ending in an `extCall` of the same symbol
+(its arguments and the pending history are not tied to the frame's: the
+rules reach only waits with matching arguments and an empty history,
+and ask `W` of this broader shape). It is the shape of
 the top level's waiting states for a library call (the top-level
 `LibWait` of the heap world, not yet on this branch; `CallW` and
 `WaitAt` in `TrackerTheorems/Top/Outcome.lean` are the waits of a world
@@ -329,8 +343,9 @@ def LibWait (sym : String) (P : List AbiVal → QualType → Mem → Prop) (c : 
     (∀ v, ∃ e', PlugRet e (.hole fp) (.val v fp.settleCall) e') ∧ P args rt m) ∧
   ∃ p args sp, c.2 = p ++ [.extCall sym args sp]
 
-/-- A call of `malloc`: one `size_t` argument, the result a pointer to
-an object type or to `void` (C17 7.22.3.4p1). -/
+/-- A call of `malloc`: one 64-bit argument, the result a pointer to
+anything but a function, the predicate's shape. It covers the
+prototype `void *malloc(size_t)` of C17 7.22.3.4p1. -/
 abbrev MallocW := LibWait "malloc" fun args rt _ =>
   (∃ n, args = [.mk 64 n]) ∧ ∃ q, rt.ty.nonAtomic = .pointer q ∧ ∀ f, q.ty ≠ .function f
 
@@ -366,7 +381,7 @@ the call's agreement with the definition (`ExtCallOK`) at the home `h`
 recorded. `I` holds at the waiting state as
 `hIw` gives it. -/
 theorem reach_extG {C : Contract} {m₀ : Mem} (hc : NotAsm c) (hE : E.contract sym = C) (hro : RetOnly C)
-    (hpl : RetPlaces C) (hk : ExtOK L E a sym fty bg es vs m₀)
+    (hpl : ∀ h, RetPlacesAt C (callMem L a m₀ sym h fty es vs)) (hk : ExtOK L E a sym fty bg es vs m₀)
     (hpo : ∀ k, CallG ⟨L, a⟩ m₀ f es fty gen ty cat l bg k → PreOK L E log k a m₀)
     (hpre : C.pre (L.profile a.unit).std (Event.eraseLog (m₀.histView log))
         (m₀.argViewsAt L.target (L.comps a.unit) (L.enums a.unit) (argTys es) vs) m₀.sharedView)
@@ -436,7 +451,7 @@ theorem reach_extG {C : Contract} {m₀ : Mem} (hc : NotAsm c) (hE : E.contract 
     obtain ⟨hs₂, hc₂⟩ := hs₂
     rcases c₂ with ⟨t₂, lg₂⟩
     simp only at hc₂ hs₂; subst hc₂
-    rcases step_extWait hE hro hpl hk.outDest hk.noret hs₂ with ⟨rfl, rfl⟩ | ⟨ev, rfl, rfl⟩ |
+    rcases step_extWait hE hro (hpl hh) hk.outDest hk.noret hs₂ with ⟨rfl, rfl⟩ | ⟨ev, rfl, rfl⟩ |
         ⟨r, ops, m₁, m₂, v, fp, e₂, rfl, hal', hops, hof, hpr, rfl⟩
     · exact absurd ⟨by simp, rfl⟩ hn
     · exact absurd (by simp [openLTS]) hbad

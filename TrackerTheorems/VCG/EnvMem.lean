@@ -8,8 +8,9 @@ import TrackerTheorems.Logic.MemOK
 # The memory of the environment's calls
 
 The memories the environment's contracts make (`Mem.EnvOps`): the
-block `EnvOps.alloc` creates (`envBlk`, `envAlloc`), the address the
-returned pointer converts to (`Mem.IntToPtr` at `envAlloc`), and
+block `EnvOps.alloc` creates (`envBlk`, `envAlloc`), the pointer
+obtained from the returned ABI address (`Mem.IntToPtr` at `envAlloc`),
+and
 `MemOK` kept by a call's views (`Mem.pushView`, `Mem.popView`) and by
 the conversion of a returned address (`Mem.bumpAmb`).
 -/
