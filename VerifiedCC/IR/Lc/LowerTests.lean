@@ -96,6 +96,8 @@ def Instr.tag : Instr → String
   | .vaEnd _ => "vaEnd"
   | .vaCopy _ _ => "vaCopy"
   | .vaArg .. => "vaArg"
+  | .bfload .. => "bfload"
+  | .bfstore .. => "bfstore"
 
 def tags : Lc.Stmt → List String
   | .skip => []

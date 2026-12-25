@@ -105,6 +105,8 @@ def instrCount (s : SlotId) : Instr → Nat
   | .vaStart p => slotCount s p
   | .vaEnd p => slotCount s p
   | .vaArg _ p _ => slotCount s p
+  | .bfload _ p _ _ => slotCount s p
+  | .bfstore p v _ _ _ => slotCount s p + slotCount s v
 
 def instCount (s : SlotId) : Inst → Nat
   | .op i => instrCount s i
