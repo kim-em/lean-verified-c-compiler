@@ -8743,6 +8743,8 @@ EVAL_EXEMPT = {
         "reads the compiled code of selBlock and selFunc and throws if it is wrong; adds nothing",
     ("VerifiedCC/Compile/PipelineTests.lean", "#eval checkPipeline"):
         "an IO check of the intake corpus that throws on a failure; adds no declaration",
+    ("VerifiedCC/Compile/NeutralTests.lean", "run_cmd do"):
+        "reads the environment's imported module names and throws if a back end's or a target instance's module is among them; adds no declaration",
     ("VerifiedCC/IR/Lc/SliceCorpusTests.lean", "#eval checkSlice"):
         "an IO check of the intake corpus that throws on a failure; adds no declaration",
     ("VerifiedCC/C/SemTestsRestriction1.lean", "run_meta do"):
