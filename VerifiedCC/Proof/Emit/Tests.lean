@@ -461,6 +461,27 @@ def dynU : Mx.Unit := { allocaU with funcs := [dynLeaf] }
   | .error (.internal "emit" m) => m.startsWith "a function has a dynAlloc, an alloca or a release"
   | _ => false
 
+/-- A one-block leaf with a `cmpxchg` loop (`aloop`, PR A7): `*v 0 ^= v 1`
+at 32 bits, its old value returned. `emit` refuses it with the loop's
+own message, after the common checks pass. -/
+def loopLeaf : Mx.Func where
+  name := { name := "lleaf" }
+  sig := { params := [.int .b64 true, .int .b32 true], ret := some (.int .b32 true) }
+  slots := []
+  params := [(.b64, v 0), (.b32, v 1)]
+  entry := 0
+  blocks := [(0, { params := [], body := [.aloop .xor .b32 (v 2) (Mx.Addr.mk (.reg (v 0)) none 0) (v 1)], term := .ret (some (.b32, v 2)) })]
+
+def loopU : Mx.Unit := { allocaU with funcs := [loopLeaf] }
+
+#guard loopU.check
+#guard (emitUnit opts1 loopU spillAll).asm.check.isEmpty
+#guard unitChecks loopU (emitUnit opts1 loopU spillAll).sections
+#guard !decide (Emit.NoDynForms loopU)
+#guard match emit opts1 loopU spillAll with
+  | .error (.internal "emit" m) => m.startsWith "a function has a cmpxchg-loop read-modify-write"
+  | _ => false
+
 /-- A release-only function: zero in a register, a `release` of it, a
 return. -/
 def relOnly (pre : List Mx.Instr) : Mx.Func where

@@ -72,10 +72,12 @@ def Instr.straight : Instr → Bool
 suspends the frame; it is a fixed rule's, not a rule's, code), and no
 volatile access (`vload`, `vstore`: its step, when it succeeds, has an
 event, and `exec`, the rules' semantics, does not run it; volatile part
-(c)), no atomic access (`aload`, `astore`, `axchg`, `axadd`, `alock`, `aloop`:
+(c)), no atomic access (`aload`, `astore`, `axchg`, `axadd`, `alock`:
 one that hits a volatile byte has an event when its access succeeds,
 `Step.atomVol`,
-docs/design/ATOMICS.md, A5-1c-iii-b; `afence` is straight), and no
+docs/design/ATOMICS.md, A5-1c-iii-b; `aloop`: a hit has no step, since
+`aexec` has no case for it, and its code is per position, PR A7;
+`afence` is straight), and no
 dynamic-stack instruction (`dynAlloc`, `alloca`, `release`: their own
 step rules, docs/design/VLA.md section 4.5). -/
 abbrev Straight := { i : Instr // i.straight = true }

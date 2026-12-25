@@ -10,8 +10,10 @@ import VerifiedCC.Proof.Emit.SeqLoop
 # Emission proof: the `cmpxchg` loop at a body position
 
 docs/design/ATOMICS.md, PR A7. An `Mx.Instr.aloop` whose bytes touch no
-volatile byte (`Mx.atomHit` false) runs as its code's one pass through
-the loop (`instrAt_aloop`, SeqLoop.lean): the code at its position has
+volatile byte (`Mx.atomHit` false) either goes wrong in the source (an
+address it cannot evaluate, a byte it may not read or write) or
+succeeds there, and then its code runs one pass through the loop
+(`instrAt_aloop`, SeqLoop.lean): the code at its position has
 its two labels inside it, so it is spanned through them
 (`spans_of_placedI`), runs to the next position (`simAt_body_runAt`),
 and its exit label resolves to the address after the loop
@@ -119,7 +121,9 @@ theorem aloop_val (op : Mx.LockOp) (w : Bits) {bs : List (BitVec 8)} (hl : bs.le
   exact (LockOp.eval_setWidth op _ _ (by cases w <;> decide)).symm
 
 /-- **`aloop` at a body position**, when its bytes touch no volatile
-byte: the old value to `dst`, `op` of it and the source to the object. -/
+byte: `SimAt`. Where the source's access succeeds, the code writes `op`
+of the old value and the source to the object and the old value to
+`dst`; elsewhere the source goes wrong. -/
 theorem simAt_aloop {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hSW : StoreWritable E)
     {s : MachineState} {ctl : List Open.Ctl} {h : Open.Heap}
     {a : Mx.Act} {op : Mx.LockOp} {w : Bits} {dst : Mx.VReg} {x : Mx.Addr} {src : Mx.VReg} {is : List Mx.Instr}

@@ -304,7 +304,7 @@ def Instr.isVol : Instr → Bool
 
 /-- Has the instruction its code at its position only (`SCtx.instrAt`:
 a volatile access, with its access's label; an `aloop`, with its
-loop's)? -/
+loop's retry and exit labels)? -/
 def Instr.atPos (i : Instr) : Bool := i.isVol || i.isLoop
 
 /-- Is the instruction one of the dynamic stack's (`dynAlloc`, `alloca`,

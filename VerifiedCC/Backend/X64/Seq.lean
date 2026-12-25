@@ -504,7 +504,8 @@ the old value in `rax`'s low `w` bits. Under IBT (milestone 11,
 docs/design/HARDENING.md C1a) the `jmp *rdx` is one of the
 register-indirect jumps within a function that become `notrack`, like
 the branches', so neither label is a tracked destination or needs an
-`endbr64`. -/
+`endbr64`. That holds when the run time enables `notrack`
+(Q10 (b)); with it disabled the jump is tracked and faults (C1a). -/
 def loopCore (op : Mx.LockOp) (w : Bits) (lr le : String) : Code :=
   movReg .r10 .rax :: loadAt w .rax ++
   [.label lr, movReg .r11 .rax, loopAlu op, X86Asm.Atomic.cmpxchgIns (kw w) atomAt .r11, leaLabel .r11 lr,
@@ -564,7 +565,8 @@ def SCtx.instr (c : SCtx) : Mx.Instr → Code
   | .alock op w a s => c.ldV .rax s ++ c.addr a ++ X86Asm.Atomic.rmwProg (kw w) (atomOp op) atomAt .rax
   | .afence => X86Asm.Atomic.fenceProg .seqCst
   -- A `cmpxchg`-loop read-modify-write (PR A7) has its code at its
-  -- position only (`instrAt`: its loop's label is per position).
+  -- position only (`instrAt` makes its loop's retry and exit labels
+  -- from the position).
   | .aloop .. => []
 
 /-- The code of instruction `j` of block `l`: `SCtx.instr`'s, with, for

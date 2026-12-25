@@ -366,8 +366,8 @@ resolves to the address just after the loop (`SCtx.instrAt`). -/
   every volatile range is in a symbol's extent, outside the stack), so an
   access to the stack avoids the volatile ranges (`Placed.spanAvoid_stack`). -/
   volsOff : ∀ x, E.I.base.stackLo ≤ x → x < E.I.base.top → E.FL.volB x = false
-  /-- **No function has a dynamic-stack instruction** (`Emit.NoDynForms`,
-  the interim condition of `emit`, `emit_noDynForms`). -/
+  /-- **No function has a dynamic-stack instruction or an `aloop`**
+  (`Emit.NoDynForms`, the interim condition of `emit`, `emit_noDynForms`). -/
   noDyn : ∀ (u : Nat) (un : Mx.Unit), E.P[u]? = some un → Emit.NoDynForms un
 
 /-! ## Ordinary accesses under `ordReserved`
