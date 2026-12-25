@@ -31,10 +31,12 @@ The responses:
   holds the placement conditions, `ValidAddr` and `KeepsBound`), a
   pointer `Mem.IntToPtr` gives for `p` in the memory after it (possibly
   an ambiguous one), and the path property `Z` at every state that
-  response leads to (`mallocWx_good`). A row proves it at the waits of its
-  path (`HeapRow.room`, `TrackerTheorems/Top/CanonIO.lean`), choosing
-  the response at each `malloc` wait; `Z` is closed under the path's
-  other transitions from a fixed startup.
+  response leads to other than an environment breach (`mallocWx_good`).
+  A row proves it (`HeapRow.room`, `TrackerTheorems/Top/CanonIO.lean`)
+  at every wait of `F.Wt` at the grid symbols with the empty image area
+  that has `Good`, `Z` and `MallocW`, choosing the response at each such
+  wait; `Z` is an invariant from a fixed startup, closed under the other
+  transitions.
 * `free`: for a null argument no operation, else the release of the
   environment's heap block at the argument's address. `FreeW` carries
   the facts of the waiting memory `EnvOps.free` needs (a live block of

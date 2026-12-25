@@ -36,9 +36,15 @@ their call-out witnesses (`HeapRow.z_step`), and by the return steps at
 destination is no environment breach (`HeapRow.z_ret`: every compliant
 response, `putchar`'s `EOF` included), and at each `malloc` wait it
 covers the row chooses one response, the room's, every non-breaching
-destination of which has `Z` (`MallocRoom`). With `Z` the states so
-reached from `startMem`, under the placements the row chooses, `Z`
-excludes the other startups and placements. From these,
+destination of which has `Z` (`MallocRoom`). So `Z` is an invariant
+from the fixed startup, not a single execution: it contains every state
+reachable from `startMem` under all program steps (from every non-wait
+member, `main`'s final return included, whatever the call-out
+witnesses) and all compliant responses (`putchar`'s `EOF` included),
+with the row's one chosen response at each `malloc` wait, and room is
+required at every member of it that is a wait of `F.Wt` at the grid
+symbols with the empty image area with `Good` and `MallocW`. Taking `Z`
+the least such set excludes the other startups and placements. From these,
 `GBase.genHeap` gives the row's facts (`GFacts`), and `GBase.c_run_heap`
 its full description.
 
@@ -88,8 +94,10 @@ and `free` waits with `Good` whose destination is no environment breach
 (`z_ret`); and at each wait of `F.Wt` at the grid symbols with the empty
 image area that has `Good`, `Z` and `MallocW`, there is room, every
 non-breaching destination of whose response has `Z` (`room`). `Z` is
-closed under the transitions the path may take, with one response chosen
-at each `malloc` wait it covers. -/
+an invariant from `c₀`: closed under every program step from each of
+its non-wait members (`main`'s final return included) and every
+non-breaching response at its `putchar`, `getchar` and `free` waits, with
+one response, the room's, chosen at each `malloc` wait it contains. -/
 structure HeapRow (F : GBase units W R) where
   wt : ∀ os, UnitOpts os units → ∀ syms A c, F.Wt os syms A c → HeapW c
   Z : List Compile.Opts → State × List Event → Prop
