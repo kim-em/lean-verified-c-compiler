@@ -23,7 +23,8 @@ premises, and every such execution tracked), and M3-c-2b-ii-1 (the
 raw rewrite's actual records move as a tracking at each matched,
 flow-sound step), and M3-c-2b-ii-2 (the raw program refines the input
 with no escape), and M3-c-2b-ii-3 (`promote` meets the pass contract,
-`Pass.Correct`, still unscheduled); the rest
+`Pass.Correct`), and M3-c-3a (`promote` keeps x86-64's checks after the
+middle end, `X64Keeps`, still unscheduled); the rest
 has not (section 8). It fixes
 where an optimisation can live in the pipeline, the contract every
 optional pass meets and how it joins the chain of refinements that
@@ -1937,7 +1938,14 @@ M2's SSA premise and `keepsSsa` obligation (section 2.3).
   references are among the input's (the pass adds none; a slot whose
   only reference was a replaced load may lose it), and the foreign
   references are kept; SSA construction gives `SsaInt` of a changed
-  function. The rewrite keeps the position
+  function. M3-c-3a (`Proof/Opt/PromoteX64.lean`) proves
+  `promote_x64Keeps : X64Keeps promote`, the schedule's other per-pass
+  obligation: the raw rewrite adds only `set`s, which the back end's
+  instruction checks accept, keeps the block parameters, terminators and
+  header, and names only slots the input's blocks name; SSA construction
+  of one function keeps the same facts (`Ssa.ssa_shapeExtra` and
+  `ssa_progExtra` on a unit of that function alone). M3-c-3b registers
+  `promote` in the schedule, with its measurement. The rewrite keeps the position
   table in step (`rwPosWith`: an added `set` takes its write's
   position).
 * **M4**: operand stability for substitution; no slot address or
