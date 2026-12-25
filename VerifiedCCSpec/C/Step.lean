@@ -586,11 +586,14 @@ def VolAggParams (cs : Array Composite) (body : FunctionBody) : Prop :=
 def hasVolParam (body : FunctionBody) : Bool := body.params.toList.any (·.var.type.quals.volatile)
 
 /-- The parameter `p` read through a non-volatile lvalue of its type: the
-value its binding stored, read with no event. -/
+value its binding stored, read with no event. Its lvalue conversion is
+marked `fromCast`, the entry-only marker (`EntryRead`): the frontend
+marks only a kind a cast performs (`CastFlagOK`, `ConvKind.castable`),
+never `lvalue`, and `Typed.func` refuses a body with the marker. -/
 def paramRead (p : Param) : Ast.Expr :=
   let t := p.var.type
   .mk (.conv .lvalue (.mk (.var (.local p.var.name)) (.mk t.ty { t.quals with volatile := false } t.written)
-      .lvalue p.var.loc) false false []) (.mk t.ty {} none) .rvalue p.var.loc
+      .lvalue p.var.loc) true false []) (.mk t.ty {} none) .rvalue p.var.loc
 
 /-- The body a function with volatile parameters runs on entry: first, in
 order, the initialisation of each volatile parameter with the value its

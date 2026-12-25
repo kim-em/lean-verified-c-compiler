@@ -1082,11 +1082,12 @@ def bodyV : FunctionBody := { params := #[pInt, pVol], locals := #[], body := .b
 
 /-- **A function with a volatile parameter first initialises it,** with
 the value its binding stored, read through a non-volatile lvalue (no
-event): `void f(int a, volatile int b)` runs `b = b` as an initialisation
+event, its lvalue conversion carrying the entry-only marker, `fromCast`):
+`void f(int a, volatile int b)` runs `b = b` as an initialisation
 (`Step.initVol`, a volatile write), then its body. -/
 theorem vol_param_entry : hasVolParam bodyV = true ∧
     volEntry bodyV = .block #[] #[.init "b" #[.store #[] (paramRead pVol)], bodyV.body] ∧
-    paramRead pVol = .mk (.conv .lvalue (.mk (.var (.local "b")) intTy .lvalue default) false false []) intTy .rvalue default :=
+    paramRead pVol = .mk (.conv .lvalue (.mk (.var (.local "b")) intTy .lvalue default) true false []) intTy .rvalue default :=
   ⟨rfl, rfl, rfl⟩
 
 /-! #### The entry of `void f(int a, volatile int b)`, called as `f(3, 7)`
@@ -1118,13 +1119,13 @@ theorem vol_param_entry_trace (d : FunctionDecl) (E : EnvSpec) (log : List Event
       Step L E log (.stmt .null (.initRest 1 vintTy [.store #[] (paramRead pVol)] bodyEnd) a₁ [] m₁) none
         (.expr (.src (paramRead pVol)) (.init 1 0 vintTy) (.initRest 1 vintTy [] bodyEnd) a₁ [] m₁) ∧
       Step L E log (.expr (.src (paramRead pVol)) (.init 1 0 vintTy) (.initRest 1 vintTy [] bodyEnd) a₁ [] m₁) none
-        (.expr (.op (.conv .lvalue readB false false []) intTy [.src readB]) (.init 1 0 vintTy) (.initRest 1 vintTy [] bodyEnd)
+        (.expr (.op (.conv .lvalue readB true false []) intTy [.src readB]) (.init 1 0 vintTy) (.initRest 1 vintTy [] bodyEnd)
           a₁ [] m₁) ∧
-      Step L E log (.expr (.op (.conv .lvalue readB false false []) intTy [.src readB]) (.init 1 0 vintTy)
+      Step L E log (.expr (.op (.conv .lvalue readB true false []) intTy [.src readB]) (.init 1 0 vintTy)
           (.initRest 1 vintTy [] bodyEnd) a₁ [] m₁) none
-        (.expr (.op (.conv .lvalue readB false false []) intTy [.loc (.blk 1 0 .whole) []]) (.init 1 0 vintTy)
+        (.expr (.op (.conv .lvalue readB true false []) intTy [.loc (.blk 1 0 .whole) []]) (.init 1 0 vintTy)
           (.initRest 1 vintTy [] bodyEnd) a₁ [] m₁) ∧
-      Step L E log (.expr (.op (.conv .lvalue readB false false []) intTy [.loc (.blk 1 0 .whole) []]) (.init 1 0 vintTy)
+      Step L E log (.expr (.op (.conv .lvalue readB true false []) intTy [.loc (.blk 1 0 .whole) []]) (.init 1 0 vintTy)
           (.initRest 1 vintTy [] bodyEnd) a₁ [] m₁) none
         (.expr (.val (.int 7) [⟨false, 1, 0, 4, false, false, false, .plain⟩]) (.init 1 0 vintTy) (.initRest 1 vintTy [] bodyEnd) a₁ [] m₁) ∧
       Step L E log (.expr (.val (.int 7) [⟨false, 1, 0, 4, false, false, false, .plain⟩]) (.init 1 0 vintTy) (.initRest 1 vintTy [] bodyEnd)
@@ -1138,7 +1139,7 @@ theorem vol_param_entry_trace (d : FunctionDecl) (E : EnvSpec) (log : List Event
     fun bk h => by injection h with h; subst h; rfl, .block .nil, .nullSeq, .initS (b := 1) (lv := pVol.var) rfl rfl (.inl rfl),
     .initStore rfl,
     .exprStep (noConflict_le1 _ (by decide)) (.of_plug (by rfl) .here)
-      (.unfold (n := .conv .lvalue readB false false []) (ty := intTy) (cat := .rvalue) (loc := default) rfl),
+      (.unfold (n := .conv .lvalue readB true false []) (ty := intTy) (cat := .rvalue) (loc := default) rfl),
     .exprStep (noConflict_le1 _ (by decide)) (.of_plug (by rfl) (.kid (i := 0) rfl .here)) (.localVar rfl),
     .exprStep (noConflict_le1 _ (by decide)) (.of_plug (by rfl) .here)
       (.load (c := .int 4 true) (al := 4) (b := 1) (off := 0) rfl rfl
@@ -1596,7 +1597,7 @@ theorem nonvol_obj_not_volatile (b : BlockId) (blk' : Block) (hb : memN.blocks b
 /-- `volEntry`'s read of `b`'s bound value (`paramRead pVol`), with `b`
 at block 0 (volatile) in `f`'s activation. -/
 def actV : Act := { unit := 0, fn := default, body := bodyV, locals := fun x => if x = "b" then some 0 else none, va := none }
-def entryRd : RExpr := .op (.conv .lvalue readB false false []) intTy [.loc (.blk 0 0 .whole) []]
+def entryRd : RExpr := .op (.conv .lvalue readB true false []) intTy [.loc (.blk 0 0 .whole) []]
 
 /-- **The entry read of a volatile parameter is the semantics' own**
 (`EntryRead`: the parameter by name, through its type without
@@ -1625,10 +1626,11 @@ theorem entry_read_not_volObj (h : RedUB ⟨L, actV⟩ entryRd (mem 8 seven vI2)
   | volObj _ _ hne => exact absurd entry_read hne
 
 /-- **Nothing else is exempt**: a read by name of a parameter that is not
-volatile (`a`), or of `b` through its declared type, is no `EntryRead`. -/
+volatile (`a`), or of `b` through its declared type, is no `EntryRead`,
+even with the entry-only marker ... -/
 theorem entry_read_narrow :
-    ¬ EntryRead ⟨L, actV⟩ (.op (.conv .lvalue (.mk (.var (.local "a")) intTy .lvalue default) false false []) intTy [.loc (.blk 0 4 .whole) []]) ∧
-      ¬ EntryRead ⟨L, actV⟩ (.op (.conv .lvalue (.mk (.var (.local "b")) vintTy .lvalue default) false false []) intTy [.loc (.blk 0 4 .whole) []]) := by
+    ¬ EntryRead ⟨L, actV⟩ (.op (.conv .lvalue (.mk (.var (.local "a")) intTy .lvalue default) true false []) intTy [.loc (.blk 0 4 .whole) []]) ∧
+      ¬ EntryRead ⟨L, actV⟩ (.op (.conv .lvalue (.mk (.var (.local "b")) vintTy .lvalue default) true false []) intTy [.loc (.blk 0 4 .whole) []]) := by
   refine ⟨fun ⟨p, hp, hn, hv, _⟩ => ?_, fun ⟨p, hp, hn, hv, ht⟩ => ?_⟩
   · simp [actV, bodyV] at hp; rcases hp with rfl | rfl
     · revert hv; decide
@@ -1636,6 +1638,26 @@ theorem entry_read_narrow :
   · simp [actV, bodyV] at hp; rcases hp with rfl | rfl
     · revert hv; decide
     · have := congrArg (fun q : QualType => q.quals.volatile) ht; revert this; decide
+
+/-- ... and **the shape without the marker is no `EntryRead`**: `b` read
+by name through `int`, as `paramRead` reads it, but by an unmarked lvalue
+conversion (`fromCast` false, as every source read is: `CastFlagOK`). -/
+theorem entry_read_unmarked :
+    ¬ EntryRead ⟨L, actV⟩ (.op (.conv .lvalue readB false false []) intTy [.loc (.blk 0 0 .whole) []]) := by
+  simp [EntryRead]
+
+/-- ... so `RedUB.volObj` applies to it: the unmarked read of `b` by name
+through `int`, of `b`'s volatile block, is a non-volatile access to a
+volatile object (C17 6.7.3p7 (N1570's p6)), undefined, where the marked
+`entryRd` of the same bytes is not (`entry_read_not_volObj`). -/
+theorem entry_read_unmarked_volObj :
+    RedUB ⟨L, actV⟩ (.op (.conv .lvalue readB false false []) intTy [.loc (.blk 0 0 .whole) []]) (mem 8 seven vI2) :=
+  .volObj rfl rfl entry_read_unmarked rfl (.blk rfl rfl rfl (by simp [blk]; decide) (aligned0 rfl rfl (by decide))) rfl
+    (by
+      simp [VolTouch, readB, namedObj, Act.localVar, actV, bodyV, pVol, pInt]
+      rw [if_pos (by decide)]
+      exact .inl ⟨rfl, ⟨0, by decide⟩, 0, by decide⟩)
+    (by vslice)
 
 /-! ### Which bytes are volatile (`volRanges`) -/
 

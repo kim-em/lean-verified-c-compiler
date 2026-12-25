@@ -264,8 +264,8 @@ inductive MRAt : Bool → C.RExpr → Nat → List St → Option AExpr → Nat �
   -- Nodes with one operand.
   | load {fl e ty k n code a n₁ t al cf fe rp} : MLAt fl k n code a n₁ → styOf? X.P.enums X.T ty.ty fl = some t →
       C.alignOf X.T X.P.enums e.ty.ty = some al → e.ty.quals.volatile = false →
-      (convKind X e = .entry → ∃ s, a = .slot s) →
-      MRAt fl (.op (.conv .lvalue e cf fe rp) ty [k]) n (code ++ [.instr (.load (⟨n₁⟩ : Temp t) a al (convKind X e))])
+      (convKind X e cf = .entry → ∃ s, a = .slot s) →
+      MRAt fl (.op (.conv .lvalue e cf fe rp) ty [k]) n (code ++ [.instr (.load (⟨n₁⟩ : Temp t) a al (convKind X e cf))])
         (some ⟨t, .temp ⟨n₁⟩⟩) (n₁ + 1)
   | arrayDecay {fl e ty k n code a n₁ cf fe rp} : MLAt fl k n code a n₁ →
       MRAt fl (.op (.conv .arrayDecay e cf fe rp) ty [k]) n code (some ⟨.ptr, a⟩) n₁

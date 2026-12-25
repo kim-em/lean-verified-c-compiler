@@ -3761,11 +3761,13 @@ def BFTouch (X : Ctx) (x : Ast.Expr) (c : CompositeId) (i : Nat) (blk : Block) (
 
 /-- The read `volEntry` makes of a volatile parameter's bound value
 (`paramRead`, `Step.lean`): parameter `p` of the activation, read by
-name through its type with `volatile` removed. It is the semantics' own
-read, not the program's, which names a parameter only with its declared
-type. -/
+name through its type with `volatile` removed, its lvalue conversion
+carrying the entry-only marker (`fromCast`). It is the semantics' own
+read, not the program's: the frontend never marks an lvalue conversion
+(`CastFlagOK`: only a kind a cast performs), and `Typed.func` refuses a
+body with the marker. -/
 def EntryRead (X : Ctx) : RExpr → Prop
-  | .op (.conv .lvalue (.mk (.var (.local x)) t _ _) _ _ _) _ [.loc _ _] =>
+  | .op (.conv .lvalue (.mk (.var (.local x)) t _ _) true _ _) _ [.loc _ _] =>
       ∃ p ∈ X.act.body.params.toList, p.var.name = x ∧ p.var.type.quals.volatile = true ∧
         t = .mk p.var.type.ty { p.var.type.quals with volatile := false } p.var.type.written
   | _ => False
