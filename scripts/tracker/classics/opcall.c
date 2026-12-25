@@ -7,8 +7,9 @@
  *
  * The enums-abi demo: its only construct outside lean-cc's intake is the
  * implicit conversion from `enum op *` to `unsigned int *` (`codes`),
- * pointers to compatible types (C17 6.7.2.2p4; GCC makes an enumeration
- * with no negative constant compatible with `unsigned int`), refused as
+ * pointers to compatible types (C17 6.7.2.2p4; GCC makes this
+ * enumeration, not packed, with no negative constant and all its
+ * constants in range, compatible with `unsigned int`), refused as
  * the semantics takes it as a conversion between different pointer
  * types (docs/design/ENUMS.md E3-ii, `enumPtrCompat`). It took the role
  * over from levels.c when docs/design/ENUMS.md E5 admitted named

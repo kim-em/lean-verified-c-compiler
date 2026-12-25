@@ -1545,7 +1545,7 @@ theorem ge_nodeAt (hc : SCtx L a P B) : ∀ (fl vl vo : Bool) (ty : QualType) (c
       (ge_exprAt hc fl _ vo y h₁.1.1.2 (by vla_guard) h₂.2 (by simpa using (refs_sub h₃).2))
   | fl, vl, vo, _, _, _, .builtin _ ⟨_ :: _ :: _ :: _ :: _⟩ _ _, h, _, _, _ => by cases fl <;> cases vl <;> simp [Typed.node'] at h
   | fl, vl, vo, ty, _, _, .vaArg ap, h₁, hg, h₂, h₃ => by
-    -- `va_arg(ap, T)` at an integer or pointer type (`Red.vaArgReg`, `Red.vaArgOvf`).
+    -- `va_arg(ap, T)` at an integer, pointer or enumerated type (`Red.vaArgReg`, `Red.vaArgOvf`; `C.vaTy`).
     have h₁' : Typed.expr (ctxOf P a) ap fl vl vo = true ∧ Slice.vaArgTyOk (ctxOf P a).P.enums ty.ty = true := by
       cases fl <;> simp only [Typed.node', Bool.and_eq_true] at h₁ <;> exact ⟨h₁.1.1.1, h₁.2⟩
     have hm : (Slice.vaArgTyMsgIn? (ctxOf P a).P.enums ty.ty).isNone = true := by

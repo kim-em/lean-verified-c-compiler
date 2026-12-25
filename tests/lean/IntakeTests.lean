@@ -6236,10 +6236,10 @@ theorem ei_enum_vararg_admitted : True := by
   run_tac expectEqI (ids? "enum w { W = 0x100000000 }; int g(int n, ...); int f(void) { enum w x = W; return g(1, x); }") (some [])
   trivial
 
-/-- `va_arg` of an enumerated type of the slice is in since E5
-(`Slice.vaArgTyMsgIn?`), read at its compatible integer type
-(`C.vaTy`): `unsigned int`, `int`, and `unsigned long` for a GNU-wide
-one. -/
+/-- `va_arg` of an enumerated type of the slice whose compatible type
+the default argument promotions leave unchanged is in since E5
+(`Slice.vaArgTyMsgIn?`), read at that type (`C.vaTy`): `unsigned int`,
+`int`, and `unsigned long` for a GNU-wide one. -/
 theorem ei_enum_va_arg_admitted : True := by
   run_tac expectEqI (ids? "enum e { A }; int f(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); enum e x = __builtin_va_arg(ap, enum e); __builtin_va_end(ap); return (int)x; }") (some [])
   run_tac expectEqI (ids? "enum s { SA = -1 }; int f(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); enum s x = __builtin_va_arg(ap, enum s); __builtin_va_end(ap); return (int)x; }") (some [])

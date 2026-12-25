@@ -1124,7 +1124,7 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
       let x ← fresh t
       emitI (.vaArg x p (isFnPtr ty.ty))
       pure (some ⟨t, .temp x⟩)
-    else fail "a va_arg of a type other than int, long, long long, their unsigned types, a pointer and double"
+    else fail "a va_arg of a type other than int, long, long long, their unsigned types, a pointer, double and an enumerated type compatible with one of these"
   | .builtin b ⟨[e]⟩ _ _, fl => do
     -- A byte swap or bit count (`Red.builtin`, `C.bitBuiltin`): one `set`
     -- of its tree (`BitOps.bitExpr?`).

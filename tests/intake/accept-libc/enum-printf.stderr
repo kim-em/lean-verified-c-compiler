@@ -1,2 +1,2 @@
-tests/intake/accept-libc/enum-printf.c:14:18: warning: enumerator value for 'UBIG' is outside the range of int [enum.value-out-of-range]
-tests/intake/accept-libc/enum-printf.c:16:18: warning: enumerator value for 'WHUGE' is outside the range of int [enum.value-out-of-range]
+tests/intake/accept-libc/enum-printf.c:16:18: warning: enumerator value for 'UBIG' is outside the range of int [enum.value-out-of-range]
+tests/intake/accept-libc/enum-printf.c:18:18: warning: enumerator value for 'WHUGE' is outside the range of int [enum.value-out-of-range]

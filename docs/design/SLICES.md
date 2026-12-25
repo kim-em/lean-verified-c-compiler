@@ -1548,7 +1548,9 @@ operand of `va_start`, `va_end`, `va_copy` and `va_arg` (`Expr.vaObj?`,
 transitively (`Slice.vaTainted`; `slice.va-arg-list`, at the `va_arg` or
 at the object's declaration), and `T` is `int`, `unsigned int`, `long`,
 `unsigned long`, `long long`, `unsigned long long`, a pointer type of the
-slice or `double` (`Slice.vaArgTyMsg?`), naming no structure or union
+slice, `double`, or an enumerated type of the slice compatible with one
+of these integer types (`Slice.vaArgTyMsgIn?`, docs/design/ENUMS.md E5),
+naming no structure or union
 (`CType.namesComp`, `slice.va-arg-comp`, decision 72:
 docs/C-SEMANTICS.md, the flexible-member compatibility entry).
 `Typed`'s `vaArg` arms type it (`node'` for the integer and pointer

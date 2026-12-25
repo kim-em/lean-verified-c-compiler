@@ -134,7 +134,7 @@ with a `.enum e` arm that is the compatible type's arm when
 | `chunkOf`, `accessOf` | `T` | `T es` |
 | `NodeInSlice`, `RedInSlice` | `T` | `T es`: their access cases go through `accessOf`, their conversion cases through `ConvInSlice` |
 | `ConvInSlice` | `T` | `T es`: its own integer and `toBool` arms (section 3.5); it does not use `accessOf` |
-| `vaClass`, `vaWords`, `vaFixed`, `vaLayout` | `T` | unthreaded, reading `#[]` (an enum has no `vaClass`, so its variadic paths stay outside the domain); threaded, with the enum behaviour, in E5 |
+| `vaClass`, `vaWords`, `vaFixed`, `vaLayout` | `T` | unthreaded, reading `#[]` (an enum has no `vaClass`); since E5b their callers class an enumerated `va_arg` type and named parameter through `vaTy es` (`Red.vaArgReg`/`vaArgOvf`, `VaArgLoad`, `VaArgRead`, `NodeInSlice`, `vaFixed` in `CallStep.internalVa` and `VaCallOut`), and `vaLayout` stays at `#[]`, an enumerated argument reaching `...` promoted |
 
 Write `enumKind es e : Option IntKind` once (EnumFloat's `enumCompat`)
 in Layout.lean or a module below it (Value.lean imports Mem.lean, which
@@ -354,13 +354,14 @@ sharing the compatible kind `unsigned int`:
 
 These pin both checks after the lowering has erased the distinction.
 
-### 3.7 Left for later (E5), each refused until its rules exist
+### 3.7 Left for later (E5), each refused until its rules exist (E5b shipped)
 
 - Done in E5b: `C.vaTy` classes a complete enumerated type as its
   compatible integer type, for `va_arg` (`Red.vaArgReg`, `Red.vaArgOvf`,
   `NodeInSlice`) and for the named parameters `vaFixed` places
-  (`CallStep.internalVa`, `VaCallOut`); `vaLayout` keeps `#[]`, as an
-  argument reaches `...` already promoted to an integer type. The intake
+  (`CallStep.internalVa`, `VaCallOut`), through `VaArgLoad` and
+  `VaArgRead` too; `vaLayout` keeps `#[]`, as an enumerated argument
+  reaches `...` already promoted to an integer type. The intake
   admits `va_arg` of an enumerated type of the slice whose compatible
   type the promotions leave unchanged (`Slice.vaArgTyMsgIn?`), the
   promoted arguments and the named parameters; a one-byte enum's
@@ -635,7 +636,8 @@ session through the coordinator.
   (`slice.type`, `slice.conv`). `lights` was its only-blocker demo. E3-i
   lifts the scalar refusals, E3-ii the parameter and result ones;
   `lights` compiles since E3-ii, and `levels` (a named enumerated
-  parameter of a variadic definition, refused until E5) is the demo now.
+  parameter of a variadic definition) since E5b; `opcall` (an implicit
+  conversion from `enum op *` to `unsigned int *`) is the demo now.
 - Quake's enum refusals (about 1600, plus most of about 4200 member
   messages, from ledger 188) are mostly members (`qboolean` in
   `trace_t` and others). So most of Quake's lift is E3-i (ruling 7). Quake also

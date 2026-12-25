@@ -7738,7 +7738,7 @@ def vaArgWideMsg : String :=
 def vaArgAggMsg : String :=
   "a va_arg of a structure or union type is outside the slice"
 def vaArgOtherMsg : String :=
-  "a va_arg of a type other than int, long, long long, their unsigned types, a pointer and double is outside the slice"
+  "a va_arg of a type other than int, long, long long, their unsigned types, a pointer, double and an enumerated type of the slice compatible with one of these is outside the slice"
 
 /-- The types `va_arg` reads in the slice (varargs-defs PR 2): one
 eightbyte of the INTEGER class after the default argument promotions

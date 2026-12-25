@@ -1,16 +1,17 @@
 /* In the slice since docs/design/ENUMS.md E5 (original work,
    Apache-2.0): enumerated values through `...`, compared with gcc. An
    argument of enumerated type arrives after the default argument
-   promotions (C17 6.5.2.2p6, p7), which leave an enumerated type of rank
-   int unchanged, and the frontend gives it its compatible integer type:
+   promotions (C17 6.5.2.2p6, p7, 6.3.1.1p2), which convert an
+   enumerated value of a compatible type at least as wide as int to that
+   type, its value preserved, as the frontend does:
    `unsigned int` for `enum u`, `int` for `enum s` (a negative constant),
    `unsigned long` for the GNU `enum w` (a constant outside int). Each is
    read back by va_arg at the enumerated type, and at its compatible
    type (6.7.2.2p4, 7.16.1.1p2), from the registers and from the stack;
    an enumerated named parameter of a variadic definition (placed as its
    compatible type), enumerated arguments of a call without a prototype
-   to a definition whose parameters have their compatible types; and a GCC `packed` enumeration compatible with `unsigned
-   short`, which the promotions give `int` (read at `int`; at its own
+   to a definition whose parameters have their compatible types; and a
+   GCC `packed` enumeration compatible with `unsigned short`, which the promotions give `int` (read at `int`; at its own
    type va_arg is undefined, 7.16.1.1p2, and the intake refuses it).
    Prints with putchar only; tests/intake/accept-libc/enum-printf.c
    passes such arguments to printf. */
@@ -97,7 +98,7 @@ int main(void) {
   put_l(sum_enums(3, a, b, c, a1, b7, c0, a, b7, c)); sp();
   put_l(sum_compat(3, a, b, c, a1, b7, c0, a, b7, c)); nl();
   put_l(named(c, b7, a1, 4)); sp();
-  put_l(named(c0, b, U0, -2)); nl();
+  put_l(named(c0, b, (enum u)U0, -2)); nl();
   put_l(old(a, b)); sp();
   put_l(old(a1, b7)); nl();
   enum h hv = H300;

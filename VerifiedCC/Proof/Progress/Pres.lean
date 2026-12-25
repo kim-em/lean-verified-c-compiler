@@ -220,9 +220,9 @@ theorem vmSlice_tyCases {es : Array EnumInfo} {q : QualType} (h : (Slice.QualTyp
   · cases h
 
 /-- The parameters of a definition `Typed.func` accepts at `vla := true`
-have a variably modified view, or, at `true`, a floating type; of a
-variadic definition, none of enumerated type (docs/design/ENUMS.md E3-ii,
-`Slice.CType.enumVal`). -/
+have a variably modified view, or, at `true`, a floating type (a named
+enumerated parameter of a variadic definition too, since
+docs/design/ENUMS.md E5). -/
 theorem func_paramTyV {T : Target} {p : Program} {d : FunctionDecl} {b : FunctionBody}
     (h : Typed.func T p d b fl true vo = true) :
     ∀ q ∈ b.params.toList, (Slice.QualType.vmSlice? p.enums q.var.type).isSome = true ∨

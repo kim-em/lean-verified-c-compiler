@@ -3976,8 +3976,9 @@ character type, or one with the fixed underlying type `bool`), whose
 accesses wait for their own rules (ENUMS.md ruling 5, E5), and one of a
 bit-precise compatible kind (`access_penum_none`, `access_cenum_none`,
 `access_benum_none`, `access_fenum_none`, `access_bits_enum_none`,
-`incomplete_incDec_not_inSlice`), as are enumerated bit-fields,
-`_Atomic` enumerated types and `va_arg` of an enumerated type.
+`incomplete_incDec_not_inSlice`), as are enumerated bit-fields and
+`_Atomic` enumerated types. `va_arg` of an enumerated type is classed at
+its compatible type since E5 (*Variadic functions*).
 
 ## Floating point (`Float.lean`, milestone 4)
 
@@ -7796,16 +7797,21 @@ activation has none.
   `va_arg` at an integer type or a pointer type (the INTEGER class) or
   at `float` or `double` (the SSE class) is of the slice, so one with no
   step is undefined; at another type, such as `long double`, it is stuck
-  (`va_inSlice`). A complete enumerated type is classed, and its slot
-  read, as its compatible integer type (`vaTy`, 6.7.2.2p4; ENUMS.md E5):
+  (`va_inSlice`). A complete enumerated type is classed as its
+  compatible integer type (`vaTy`, 6.7.2.2p4; ENUMS.md E5), and read at
+  its own chunk (`chunkOf`, which a one-byte one still lacks):
   `va_arg(ap, enum E)` of an argument of `enum E`, which the default
   argument promotions pass at that type (6.5.2.2p7), or of one of the
-  compatible type, reads it (7.16.1.1p2; `va_arg_enum_env_area`,
-  `va_arg_enum_env_no_reg`); one whose compatible type the promotions
+  compatible type, reads it, its recorded slot's type matched by
+  `VaArgOK` (7.16.1.1p2); `va_arg_enum_env_area` and
+  `va_arg_enum_env_no_reg` show the width and the cursor's move, on an
+  area of the environment's. One whose compatible type the promotions
   change (a GCC `packed` enumeration compatible with `unsigned short`)
-  reads an `int` slot at a type not compatible with it, which `VaArgOK`
-  makes undefined, and the intake refuses it (`vaArgEnumPromotedMsg`).
-  An incomplete one has no class and stays stuck (`enum_va_paths`).
+  reads an `int` slot recorded at a type not compatible with it, which
+  `VaArgOK` makes undefined (an area of the environment's, with no slot
+  record, is read as any); the intake refuses it in either case
+  (`vaArgEnumPromotedMsg`). One with no entry in the table has no class
+  and stays stuck (`enum_va_paths`).
   A pointer type with a runtime bound comes in two forms, which evaluate
   the bound at different points (`frontend_va_arg_bounds`). Through a
   typedef (`typedef int (*P)[n]; va_arg(ap, P)`, as C17's `va_arg` asks
@@ -8190,8 +8196,10 @@ the case as unreachable, and some forbid more, as said:
   `va_start` writes both pointers, so a list from it has provenance in
   at least one (`VaStarted`);
 
-* `va_arg` at a structure, union, enumerated, complex or `long double`
-  type, and variadic arguments of those types (`vaClass`, `vaLayout`):
+* `va_arg` at a structure, union, complex or `long double` type (or an
+  enumerated one with no compatible type, `vaTy`), and variadic
+  arguments of those types or of an enumerated type, which reach `...`
+  only after the default argument promotions (`vaClass`, `vaLayout`):
   `long double` is of the X87 and X87UP classes on the default target (passed in
   memory, psABI §3.2.3) and of the SSE class on `x86_64_linux_ldbl64`,
   and the slice's policy excludes it on every target (`FltCallOut`,
@@ -8285,7 +8293,8 @@ object of the function, named directly, used only as the operand of
 copies only such objects, transitively (`Slice.vaTainted`;
 `slice.va-arg-list`, a completeness limit), and its type is `int`, `unsigned int`, `long`,
 `unsigned long`, `long long`, `unsigned long long`, a pointer type of the
-slice or `double` (`Slice.vaArgTyMsg?`, `Typed`'s `vaArg` arms), naming
+slice, `double`, or an enumerated type of the slice compatible with one
+of these integer types (`Slice.vaArgTyMsgIn?`, `Typed`'s `vaArg` arms), naming
 no structure or union through pointers, arrays or function types
 (`CType.namesComp`, `slice.va-arg-comp`: the type check `VaArgOK`
 compares such a type with the argument's across units by `CompMatch`'s

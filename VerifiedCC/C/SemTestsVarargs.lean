@@ -2080,8 +2080,8 @@ every call step into a function body gives the activation a frame
 and `internalVol` ask a non-variadic one), with `gp_offset` past the
 named parameters' general-purpose registers and `fp_offset` past their
 vector registers (`vaFixed`, of their unqualified types, an enumerated one
-at its compatible integer type in the table of the definition's unit,
-`vaTy`), and both areas among the blocks that end when the function returns. -/
+at its compatible integer type in the table of some unit, `vaTy`: the
+rule's own is the definition's), and both areas among the blocks that end when the function returns. -/
 theorem call_va_frame {L' : Linked} {E : EnvSpec} {log e c k a stk m s bs k' a' stk' m'}
     (h : CallStep L' E log e c k a stk m none (.stmt s (.endBlock bs k') a' stk' m')) :
     (a'.fn.type.variadic = false ∧ a'.va = none) ∨
@@ -2173,9 +2173,10 @@ argument of enumerated type to the integer kind it computes for the
 default argument promotions (C17 6.5.2.2p7 and 6.3.1.1p2;
 tests/intake/accept/enum-va.c). `va_arg(ap, enum E)` and a named
 parameter of a variadic definition are classed at the compatible
-integer type (`vaTy`, docs/design/ENUMS.md E5): `va_arg` at an incomplete
-enumerated type is outside the slice (`NodeInSlice`), and at a complete
-one compatible with `unsigned int` it is in. -/
+integer type (`vaTy`, docs/design/ENUMS.md E5): `va_arg` at an
+enumerated type with no entry in the table (`#[]`, so no compatible
+type) is outside the slice (`NodeInSlice`), and at a complete one
+compatible with `unsigned int` it is in. -/
 theorem enum_va_paths (es : Array EnumInfo) (id u gp fo o : Nat) (v : Val) :
     vaClass T (.enum id) = none ∧ vaLayout T gp fo o (vaArgsOf u [.enum id] [v]) = none ∧
       ¬ NodeInSlice T #[] (.vaArg apE) (.mk (.enum id) {} none) ∧

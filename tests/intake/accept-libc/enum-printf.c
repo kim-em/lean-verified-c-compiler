@@ -2,11 +2,13 @@
    Apache-2.0), linked with the C library only (tests/run.sh,
    accept-libc): enumerated values as trailing arguments of the C
    library's printf and snprintf. The default argument promotions (C17
-   6.5.2.2p6, p7) pass each at its compatible integer type, as the
-   frontend converts it: `unsigned int` for `enum u`, `int` for `enum s`,
-   `unsigned long` for the GNU `enum w` (a constant outside int), and
-   `int` for a GCC `packed` enumeration compatible with `unsigned short`;
-   constants of each and enumerated variables, among the register and the
+   6.5.2.2p6, p7, 6.3.1.1p2) pass each at its compatible integer type, or
+   at int for one narrower than int, as the frontend converts it:
+   `unsigned int` for `enum u`, `int` for `enum s`, `unsigned long` for
+   the GNU `enum w` (a constant outside int), and `int` for a GCC
+   `packed` enumeration compatible with `unsigned short`; enumerated
+   variables and constants cast to their enumerated types (GCC 11 gives
+   a constant that fits int the type int), among the register and the
    stack arguments.
    calls (one name per call site): printf printf snprintf printf */
 #include <stdio.h>
@@ -27,7 +29,7 @@ int main(void) {
   enum w c = WHUGE;
   enum h d = H300;
   printf(three, a, b, c);
-  printf(many, U1, S7, W0, d, 1, 2, 3, a, b, c, d);
+  printf(many, (enum u)U1, (enum s)S7, (enum w)W0, d, 1, 2, 3, a, b, c, d);
   int n = snprintf(buf, sizeof buf, into, b, a);
   printf(got, buf, n);
   return 0;
