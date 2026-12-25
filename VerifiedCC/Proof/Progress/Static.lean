@@ -901,6 +901,26 @@ theorem vaArg_inSlice {es : Array EnumInfo} {t : CType} (h : (Slice.vaArgTyMsg? 
   all_goals refine ⟨rfl, ?_, ?_⟩
   all_goals first | rfl | (rename_i q; obtain ⟨t, _, _⟩ := q; cases t <;> rfl)
 
+/-- A `va_arg` type the intake admits with the enum table `es`
+(`Slice.vaArgTyMsgIn?`): an enumerated one has its compatible integer
+type's class (`vaTy`) and chunk. -/
+theorem vaArg_inSliceIn {es : Array EnumInfo} {t : CType} (h : (Slice.vaArgTyMsgIn? es t).isNone = true) :
+    Target.x86_64_linux.vaList = .sysvX86_64 ∧ (vaClass Target.x86_64_linux (vaTy es t)).isSome ∧
+      (chunkOf Target.x86_64_linux es t).isSome := by
+  cases t with
+  | enum e =>
+    simp only [Slice.vaArgTyMsgIn?] at h
+    cases hk : Frontend.Slice.enumSliceKind? es e with
+    | none => simp [hk] at h
+    | some k =>
+      have hm : (Slice.vaArgTyMsg? (.int k)).isNone = true := by
+        simp only [hk] at h; split at h <;> simp_all
+      have hek := Frontend.Slice.enumSliceKind?_enumKind hk
+      have hs := vaArg_inSlice (es := es) hm
+      refine ⟨rfl, by simpa [vaTy, hek] using hs.2.1, ?_⟩
+      rw [Frontend.Slice.chunkOf_enum_slice hk]; exact hs.2.2
+  | _ => exact vaArg_inSlice (es := es) h
+
 theorem ge_one {n : ExprNode} {ty : QualType} {c : ValueCat} {l : SrcPos} {e : Ast.Expr}
     (hk : kidsOf n = some [e]) (hn : NodeOK L.target (L.comps a.unit) (L.enums a.unit) n ty) (hs : seqRest n = []) (he : GE L a e)
     (hv : VolOK L.target (L.enums a.unit) n ty → VolKids n [.src e] := by intro hv; simp [VolOK] at hv) :
@@ -1526,12 +1546,12 @@ theorem ge_nodeAt (hc : SCtx L a P B) : ∀ (fl vl vo : Bool) (ty : QualType) (c
   | fl, vl, vo, _, _, _, .builtin _ ⟨_ :: _ :: _ :: _ :: _⟩ _ _, h, _, _, _ => by cases fl <;> cases vl <;> simp [Typed.node'] at h
   | fl, vl, vo, ty, _, _, .vaArg ap, h₁, hg, h₂, h₃ => by
     -- `va_arg(ap, T)` at an integer or pointer type (`Red.vaArgReg`, `Red.vaArgOvf`).
-    have h₁' : Typed.expr (ctxOf P a) ap fl vl vo = true ∧ Slice.vaArgTyOk ty.ty = true := by
+    have h₁' : Typed.expr (ctxOf P a) ap fl vl vo = true ∧ Slice.vaArgTyOk (ctxOf P a).P.enums ty.ty = true := by
       cases fl <;> simp only [Typed.node', Bool.and_eq_true] at h₁ <;> exact ⟨h₁.1.1.1, h₁.2⟩
-    have hm : (Slice.vaArgTyMsg? ty.ty).isNone = true := by
+    have hm : (Slice.vaArgTyMsgIn? (ctxOf P a).P.enums ty.ty).isNone = true := by
       have := h₁'.2; simp only [Slice.vaArgTyOk, Bool.and_eq_true] at this; exact this.1
     simp only [scN] at h₂
-    exact ge_one rfl (.inl (by simp only [NodeInSlice, hc.target]; exact vaArg_inSlice hm)) rfl
+    exact ge_one rfl (.inl (by simp only [NodeInSlice, hc.target, hc.enums]; exact vaArg_inSliceIn hm)) rfl
       (ge_exprAt hc fl _ vo ap h₁'.1 (by vla_guard) h₂ (by simpa [nodeRefs] using h₃))
   | fl, vl, vo, _, _, _, .compoundLit _ _, h, _, _, _ => by cases fl <;> cases vl <;> simp [Typed.node'] at h
   | fl, vl, vo, _, _, _, .stmtExpr _ _ _, h, _, _, _ => by cases fl <;> cases vl <;> simp [Typed.node'] at h

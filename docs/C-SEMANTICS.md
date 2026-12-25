@@ -7793,15 +7793,19 @@ activation has none.
     pointer unwritten, which reads as null (`VaPtrField`), and `va_arg`
     reads through the other (`va_arg_env_no_reg`); `va_start` in the
     units always sets both.
-  `va_arg` at an integer type or a pointer type (the INTEGER class, but
-  for enumerated types) or at `float` or `double` (the SSE class) is of
-  the slice, so one with no step is undefined; at another type, such as
-  `long double`, it is stuck (`va_inSlice`). That includes
-  an enumerated type, though it is of the INTEGER class: `va_arg(ap,
-  enum E)` of an `int` argument, defined when `int` is `enum E`'s
-  compatible type (6.7.2.2p4, 7.16.1.1p2), is stuck (outside the slice,
-  not undefined) even if its result is discarded: `va_arg` of an
-  enumerated type has no rule yet (ENUMS.md E5).
+  `va_arg` at an integer type or a pointer type (the INTEGER class) or
+  at `float` or `double` (the SSE class) is of the slice, so one with no
+  step is undefined; at another type, such as `long double`, it is stuck
+  (`va_inSlice`). A complete enumerated type is classed, and its slot
+  read, as its compatible integer type (`vaTy`, 6.7.2.2p4; ENUMS.md E5):
+  `va_arg(ap, enum E)` of an argument of `enum E`, which the default
+  argument promotions pass at that type (6.5.2.2p7), or of one of the
+  compatible type, reads it (7.16.1.1p2; `va_arg_enum_env_area`,
+  `va_arg_enum_env_no_reg`); one whose compatible type the promotions
+  change (a GCC `packed` enumeration compatible with `unsigned short`)
+  reads an `int` slot at a type not compatible with it, which `VaArgOK`
+  makes undefined, and the intake refuses it (`vaArgEnumPromotedMsg`).
+  An incomplete one has no class and stays stuck (`enum_va_paths`).
   A pointer type with a runtime bound comes in two forms, which evaluate
   the bound at different points (`frontend_va_arg_bounds`). Through a
   typedef (`typedef int (*P)[n]; va_arg(ap, P)`, as C17's `va_arg` asks
@@ -10698,9 +10702,9 @@ violation `callInUncovered` (`callIn_enum_param_uncovered`,
 parameters all have a chunk is no longer in this case
 (`enumParams_narrowed`, `intEnumCall_u_none`, `cb_cbk_not_enumCall`): it
 is judged as any call is, so it steps, is undefined, or is outside the
-domain for another reason (a named enumerated parameter of a variadic
-definition has no class in `vaFixed`, so `CallStep.internalVa` does not
-step; ENUMS.md 3.7, stage E5). The units' case
+domain for another reason. (A named enumerated parameter of a variadic
+definition is placed by `vaFixed` as its compatible integer type,
+`vaTy`, since ENUMS.md E5.) The units' case
 covers every such call that could be valid, not only one otherwise
 ready (`CallReady`): a call through a function type whose parameter is
 the compatible integer type, `((void (*)(unsigned char))cbc)(1)` for
@@ -12734,11 +12738,14 @@ the typing compares a direct call's type with the callee's declared type
 at the unit's own enumerated types (`Typed.calleeCompat`: `C.funCompatIn`
 with `C.EnumCmp.within`, which relates an enumerated type to its
 compatible integer type, C17 6.7.2.2p4, as the semantics' call rules do
-at the units' tables, `L.CompatTy` with `L.enumRel`). It still refuses an
-enumerated value as a trailing argument of a variadic call or an argument
-of a call without a prototype, and a named parameter of enumerated type
-of a variadic definition (`Slice.CType.enumVal`, `Slice.enumVaReject`,
-`Typed.callArity`, `Typed.func`; ENUMS.md E5). The intake also refuses an
+at the units' tables, `L.CompatTy` with `L.enumRel`). Since ENUMS.md E5
+it admits an enumerated value as a trailing argument of a variadic call
+or an argument of a call without a prototype, which the frontend
+converts by the default argument promotions to its compatible type or
+`int` (6.5.2.2p6, p7; `checkConv`), and a named parameter of enumerated
+type of a variadic definition; such an argument not so converted is
+refused (`Slice.CType.enumVal`, `Slice.enumVaReject`,
+`Typed.callArity`). The intake also refuses an
 implicit conversion between pointers to types compatible only through an
 enumerated type (`Slice.enumPtrCompat`: `p == q`, `q = p`, a
 conditional's arms, an argument or a return, for `enum e *p` and
@@ -19268,8 +19275,7 @@ refusal.
   boundary*). The intake admits enumerated parameters only of the
   slice's enumerated types, which have a chunk (`Slice.enumSliceKind?`,
   since docs/design/ENUMS.md E3-ii, which E2c's binding covers), and
-  refuses the rest (one-byte, bit-precise, incomplete and atomic ones,
-  and named enumerated parameters of variadic definitions), so no
+  refuses the rest (one-byte, bit-precise, incomplete and atomic ones), so no
   compiled program meets it. Stage E5, which gives the remaining
   enumerated types (no chunk, atomic) their rules, lifts this entry.
 * A floating-point operation in the scope of `#pragma STDC FENV_ACCESS

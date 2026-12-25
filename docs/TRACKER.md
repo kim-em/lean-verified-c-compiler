@@ -849,8 +849,11 @@ as is `vcopy.c`, which copies its list by `va_copy`, the demo until
 varargs-defs PR 3 admitted `va_copy`; `vpoints.c`, which reads pointers
 to a structure by `va_arg`, is the demo now. `lights.c`, a parameter of
 an enumerated type, was the `enums-abi` demo until docs/design/ENUMS.md
-E3-ii admitted enumerated parameters, and is among them too; `levels.c`,
-a named enumerated parameter of a variadic definition, is the demo now.
+E3-ii admitted enumerated parameters, and is among them too, as is
+`levels.c`, a named enumerated parameter of a variadic definition, the
+demo until E5 admitted it; `opcall.c`, an implicit conversion from a
+pointer to an enumerated type to one to its compatible type, is the
+demo now.
 The test's strict syntax check
 (`-std=c17 -pedantic-errors`) leaves out the demos whose construct is a
 GNU extension (`kadane.c`, `hooks.c`, `barrier.c`, `threaded.c`,

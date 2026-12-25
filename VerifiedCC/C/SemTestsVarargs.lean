@@ -1230,6 +1230,45 @@ theorem va_arg_env_no_reg : Red X (argR intTy ap) mEnvStk (.val (.int 11) []) (a
       (by decide) (by decide) (by decide))
     (.inr ⟨_, rfl, by decide⟩) rfl (by writable_bytes) rfl (by va_shape) (.inBlock rfl (by decide))
 
+/-- A unit whose enum table holds one complete enumerated type
+compatible with `int` (docs/design/ENUMS.md E5), and `X` at it. -/
+def unitE : Program where
+  target := "x86_64-linux"
+  composites := #[]
+  enums := #[{ (default : EnumInfo) with compatible := .int, complete := true }]
+  strings := #[]
+  globals := #[]
+  functions := #[]
+def XE : Ctx := ⟨{ L with units := [unitE] }, actVa⟩
+def enumTyE : QualType := .mk (.enum 0) {} none
+
+/-- **`va_arg` of an enumerated type reads its compatible integer type's
+slot** (`vaTy`: one word, from the registers): the `int` 5 of
+`va_arg_env_area`, read as `enum E`. -/
+theorem va_arg_enum_env_area : Red XE (argR enumTyE ap) mEnvArea (.val (.int 5) []) (afterReg mEnvArea 16) :=
+  .vaArgReg (w := 1) (u := 0) (t := intTy.ty) (sf := 0) (bo := 0) (oo := 0) rfl rfl
+    (get_ap 8 0 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)) (by decide)
+    (ptrAdd_of 8 rfl ⟨rfl, rfl⟩ (by decide))
+    (load_of [5, 0, 0, 0] 5 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide))
+    (.inr ⟨_, rfl, by decide⟩) rfl (by writable_bytes) rfl (by va_shape)
+
+/-- **And from the overflow area** once the registers are used up: the
+`int` 11 of `va_arg_env_no_reg`, read as `enum E`. -/
+theorem va_arg_enum_env_no_reg : Red XE (argR enumTyE ap) mEnvStk (.val (.int 11) []) (afterOvf mEnvStk 8) :=
+  .vaArgOvf (w := 1) (o' := 0) (u := 0) (t := intTy.ty) (sf := 0) rfl rfl
+    (get_fields (bytesOfInt 4 48) 48 (.blk 2 0 .whole) (.addr 0) rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)
+      (by decide) (field_of (by decide))
+      (by
+        rw [show bytesAt mEnvStk 0 16 8 = List.replicate 8 .undef by decide]
+        exact .none fun m' q h => by
+          cases h with
+          | ptrWhole hw => simp [Mem.wholePtr, List.replicate] at hw
+          | ptrInts _ _ hi => simp [Mem.intBytes, List.replicate, List.mapM_cons, Mem.intByte] at hi))
+    (by decide) (.blk rfl) rfl (fun h => by cases h) rfl
+    (load_of (b := 2) (off := 0) (s := true) [11, 0, 0, 0] 11 rfl ⟨rfl, rfl⟩ (by decide) (by decide)
+      (by decide) (by decide) (by decide))
+    (.inr ⟨_, rfl, by decide⟩) rfl (by writable_bytes) rfl (by va_shape) (.inBlock rfl (by decide))
+
 /-- `ap` at `gp_offset` 48 over an overflow area (2) that the
 environment allocated (`EnvOp.alloc`: alignment 1) at address 1032,
 holding the `__int128` 2^70 at offset 8, address 1040. -/
@@ -1419,7 +1458,8 @@ theorem va_arg_reads_slot {M : Mem} {t : QualType} {r' : RExpr} {m' : Mem} (gp o
       b = 0 ∧ off = 0 ∧ m₁ = M ∧ g = gp ∧ ovf = .blk 2 o .whole ∧ reg = .blk 1 0 .whole)
     (hown : ¬ VaEnvArea M 1 ∧ ¬ VaEnvArea M 2)
     (hO : ∀ blo, M.blocks 2 = some blo → ∀ a, blo.addr = some a → 16 ∣ a)
-    (h : Red X (argR t ap) M r' m') (hns : vaClass T t.ty ≠ some .sse := by decide) :
+    (h : Red X (argR t ap) M r' m') (hns : vaClass T t.ty ≠ some .sse := by decide)
+    (hne : vaTy (X.L.enums X.act.unit) t.ty = t.ty := by rfl) :
     ∃ w c bq oq m₂ v u t' sf, vaWords T t.ty = some w ∧ chunkOf T #[] t.ty = some c ∧
       ((gp + 8 * w ≤ vaGpEnd ∧ M.Load c 8 (.blk 1 gp .whole) bq oq m₂ v) ∨
         (vaGpEnd < gp + 8 * w ∧ M.Load c 8 (.blk 2 (if w = 2 then roundUp16 o else o) .whole) bq oq m₂ v)) ∧
@@ -1432,7 +1472,7 @@ theorem va_arg_reads_slot {M : Mem} {t : QualType} {r' : RExpr} {m' : Mem} (gp o
     rw [commitAdd_blk] at hl
     rcases hs with ⟨hn, hs, hok⟩ | he
     · obtain ⟨rfl, rfl⟩ := cursor_blk hn
-      exact ⟨_, _, _, _, _, _, _, _, _, hw, hc, .inl ⟨hle, by simpa using hl⟩, hs, hok⟩
+      exact ⟨_, _, _, _, _, _, _, _, _, hne ▸ hw, hc, .inl ⟨hle, by simpa using hl⟩, hs, hok⟩
     · simp at hl
       obtain ⟨rfl, -⟩ := load_at rfl hl
       exact absurd he hown.1
@@ -1442,7 +1482,7 @@ theorem va_arg_reads_slot {M : Mem} {t : QualType} {r' : RExpr} {m' : Mem} (gp o
     subst ho
     rw [vaOvfOff_al (hO _ hbo)] at hl
     rcases hs with ⟨hs, hok⟩ | he
-    · exact ⟨_, _, _, _, _, _, _, _, _, hw, hc, .inr ⟨hlt, hl⟩, hs, hok⟩
+    · exact ⟨_, _, _, _, _, _, _, _, _, hne ▸ hw, hc, .inr ⟨hlt, hl⟩, hs, hok⟩
     · obtain ⟨rfl, -⟩ := load_at rfl hl
       exact absurd he hown.2
   | vaArgSse hk => exact absurd hk hns
@@ -1456,7 +1496,8 @@ theorem va_arg_reads_slot_shape {A : Act} {M : Mem} {t : QualType} {r' : RExpr} 
       b = 0 ∧ off = 0 ∧ m₁ = M ∧ g = gp ∧ ovf = .blk 2 o .whole ∧ reg = .blk 1 0 .whole)
     (hown : ¬ VaEnvArea M 1 ∧ ¬ VaEnvArea M 2)
     (hO : ∀ blo, M.blocks 2 = some blo → ∀ a, blo.addr = some a → 16 ∣ a)
-    (h : Red ⟨L, A⟩ (argR t ap) M r' m') (hns : vaClass T t.ty ≠ some .sse := by decide) :
+    (h : Red ⟨L, A⟩ (argR t ap) M r' m') (hns : vaClass T t.ty ≠ some .sse := by decide)
+    (hne : vaTy (L.enums A.unit) t.ty = t.ty := by rfl) :
     ∃ w c bq oq m₂ v u t' sf, vaWords T t.ty = some w ∧ chunkOf T #[] t.ty = some c ∧
       ((gp + 8 * w ≤ vaGpEnd ∧ M.Load c 8 (.blk 1 gp .whole) bq oq m₂ v) ∨
         (vaGpEnd < gp + 8 * w ∧ M.Load c 8 (.blk 2 (if w = 2 then roundUp16 o else o) .whole) bq oq m₂ v)) ∧
@@ -1470,7 +1511,7 @@ theorem va_arg_reads_slot_shape {A : Act} {M : Mem} {t : QualType} {r' : RExpr} 
     rw [commitAdd_blk] at hl
     rcases hs with ⟨hn, hs, -⟩ | he
     · obtain ⟨rfl, rfl⟩ := cursor_blk hn
-      exact ⟨_, _, _, _, _, _, _, _, _, hw, hc, .inl ⟨hle, by simpa using hl⟩, hs, hsh _ _ _ _ _ _ hs⟩
+      exact ⟨_, _, _, _, _, _, _, _, _, hne ▸ hw, hc, .inl ⟨hle, by simpa using hl⟩, hs, hsh _ _ _ _ _ _ hs⟩
     · simp at hl
       obtain ⟨rfl, -⟩ := load_at rfl hl
       exact absurd he hown.1
@@ -1480,7 +1521,7 @@ theorem va_arg_reads_slot_shape {A : Act} {M : Mem} {t : QualType} {r' : RExpr} 
     subst ho
     rw [vaOvfOff_al (hO _ hbo)] at hl
     rcases hs with ⟨hs, -⟩ | he
-    · exact ⟨_, _, _, _, _, _, _, _, _, hw, hc, .inr ⟨hlt, hl⟩, hs, hsh _ _ _ _ _ _ hs⟩
+    · exact ⟨_, _, _, _, _, _, _, _, _, hne ▸ hw, hc, .inr ⟨hlt, hl⟩, hs, hsh _ _ _ _ _ _ hs⟩
     · obtain ⟨rfl, -⟩ := load_at rfl hl
       exact absurd he hown.2
   | vaArgSse hk => exact absurd hk hns
@@ -2038,13 +2079,15 @@ every call step into a function body gives the activation a frame
 (`Act.va`) exactly when the definition is variadic (`CallStep.internal`
 and `internalVol` ask a non-variadic one), with `gp_offset` past the
 named parameters' general-purpose registers and `fp_offset` past their
-vector registers (`vaFixed`, of their unqualified types), and both areas among
-the blocks that end when the function returns. -/
+vector registers (`vaFixed`, of their unqualified types, an enumerated one
+at its compatible integer type in the table of the definition's unit,
+`vaTy`), and both areas among the blocks that end when the function returns. -/
 theorem call_va_frame {L' : Linked} {E : EnvSpec} {log e c k a stk m s bs k' a' stk' m'}
     (h : CallStep L' E log e c k a stk m none (.stmt s (.endBlock bs k') a' stk' m')) :
     (a'.fn.type.variadic = false ∧ a'.va = none) ∨
       (a'.fn.type.variadic = true ∧ ∃ vf, a'.va = some vf ∧
-        vaFixed L'.target 0 vaGpEnd 0 (a'.body.params.toList.map (·.incoming.ty.nonAtomic)) = some (vf.gp, vf.fp, vf.ovfOff) ∧
+        (∃ u, vaFixed L'.target 0 vaGpEnd 0 (a'.body.params.toList.map (vaTy (L'.enums u) ·.incoming.ty.nonAtomic)) =
+          some (vf.gp, vf.fp, vf.ovfOff)) ∧
         vf.reg ∈ bs ∧ vf.ovf ∈ bs) := by
   cases h
   case internal =>
@@ -2061,7 +2104,7 @@ theorem call_va_frame {L' : Linked} {E : EnvSpec} {log e c k a stk m s bs k' a' 
     refine .inr ⟨by dsimp only; rw [hb.1]; simp only [Act.start]; assumption, _, rfl, ?_, by simp, by simp⟩
     dsimp only
     rw [hb.2.1]
-    exact ‹vaFixed _ _ _ _ _ = _›
+    exact ⟨_, ‹vaFixed _ _ _ _ _ = _›⟩
 
 /-- **A variadic definition returning a structure or union is not
 entered** (`CallStep.internalVa` asks another result type; the call is
@@ -2119,21 +2162,26 @@ theorem va_inSlice :
   · intro h; cases h.2.1
   · rfl
 
-/-- **An enumerated type has no variadic class, whatever the enum table
-and the entry** (`vaWords` gives a class to integer and pointer types
-only). So a trailing argument that still has an enumerated type has no
-layout (`vaLayout`), and an otherwise valid call to a definition in the
-linked units passing one is outside the domain (`VaCallOut`'s type-only
-clause, `call_va_enum_out`). `va_arg(ap, enum E)` is outside the slice
-(`NodeInSlice`). The two layouts read no enum table (`#[]`) on this
-ground. (The pinned frontend converts a source argument of enumerated
-type to the integer kind it computes for the default argument
-promotions, C17 6.5.2.2p7 and 6.3.1.1p2, and the intake refuses that
-conversion today, enum-variadic-arg.c.) -/
+/-- **An enumerated type has no variadic class of its own, whatever the
+enum table and the entry** (`vaWords` gives a class to integer and
+pointer types only). So a trailing argument that still has an enumerated
+type has no layout (`vaLayout`), and an otherwise valid call to a
+definition in the linked units passing one is outside the domain
+(`VaCallOut`'s type-only clause, `call_va_enum_out`). The layout reads no
+enum table (`#[]`) on this ground: the pinned frontend converts a source
+argument of enumerated type to the integer kind it computes for the
+default argument promotions (C17 6.5.2.2p7 and 6.3.1.1p2;
+tests/intake/accept/enum-va.c). `va_arg(ap, enum E)` and a named
+parameter of a variadic definition are classed at the compatible
+integer type (`vaTy`, docs/design/ENUMS.md E5): `va_arg` at an incomplete
+enumerated type is outside the slice (`NodeInSlice`), and at a complete
+one compatible with `unsigned int` it is in. -/
 theorem enum_va_paths (es : Array EnumInfo) (id u gp fo o : Nat) (v : Val) :
     vaClass T (.enum id) = none ∧ vaLayout T gp fo o (vaArgsOf u [.enum id] [v]) = none ∧
-      ¬ NodeInSlice T es (.vaArg apE) (.mk (.enum id) {} none) :=
-  ⟨rfl, rfl, fun h => by cases h.2.1⟩
+      ¬ NodeInSlice T #[] (.vaArg apE) (.mk (.enum id) {} none) ∧
+      NodeInSlice T #[{ (default : EnumInfo) with compatible := .uint, complete := true }] (.vaArg apE)
+        (.mk (.enum 0) {} none) :=
+  ⟨rfl, rfl, fun h => (by cases h.2.1), ⟨rfl, rfl, rfl⟩⟩
 
 /-! ### A variadic call, entered
 
@@ -2851,7 +2899,7 @@ theorem va_arg_sse_reads_slot {M : Mem} {t : QualType} {r' : RExpr} {m' : Mem} (
     (hget : ∀ {b off m₁ f ovf reg}, VaListGetFp M ap b off m₁ f ovf reg →
       b = 0 ∧ off = 0 ∧ m₁ = M ∧ f = fp ∧ ovf = .blk 2 o .whole ∧ reg = .blk 1 0 .whole)
     (hown : ¬ VaEnvArea M 1 ∧ ¬ VaEnvArea M 2)
-    (h : Red X (argR t ap) M r' m') (hnw : vaWords T t.ty = none := by decide) :
+    (h : Red X (argR t ap) M r' m') (hnw : vaWords T (vaTy (X.L.enums X.act.unit) t.ty) = none := by decide) :
     ∃ c bq oq m₂ v u t' sg, chunkOf T #[] t.ty = some c ∧
       ((fp + 16 ≤ vaFpEnd ∧ M.Load c 8 (.blk 1 fp .whole) bq oq m₂ v) ∨
         (vaFpEnd < fp + 16 ∧ M.Load c 8 (.blk 2 o .whole) bq oq m₂ v)) ∧
@@ -3334,7 +3382,7 @@ block 2, as the slot's record has it. -/
 theorem vaArg_amb_any_decoding (Ck : Prop) (h : VaArgRead X envM ap longTy Ck) : Ck := by
   cases h with
   | reg h1 h2 h3 h4 h5 h6 =>
-    rw [show vaWords X.L.target longTy.ty = some 1 from rfl] at h1; cases h1
+    rw [show vaWords X.L.target (vaTy (X.L.enums X.act.unit) longTy.ty) = some 1 from rfl] at h1; cases h1
     rw [show chunkOf X.L.target (X.L.enums X.act.unit) longTy.ty = some (.int 8 true) from rfl] at h2; cases h2
     obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := envM_get h3
     cases h5 with
@@ -3346,7 +3394,7 @@ theorem vaArg_amb_any_decoding (Ck : Prop) (h : VaArgRead X envM ap longTy Ck) :
       · rw [hs]; rfl
       · va_shape
   | ovf h1 _ h3 h4 =>
-    rw [show vaWords X.L.target longTy.ty = some 1 from rfl] at h1; cases h1
+    rw [show vaWords X.L.target (vaTy (X.L.enums X.act.unit) longTy.ty) = some 1 from rfl] at h1; cases h1
     obtain ⟨-, -, rfl, -⟩ := envM_get h3
     exact absurd h4 (by decide)
   | sse h1 => exact absurd h1 (by decide)
@@ -3443,8 +3491,8 @@ through the zero-size object's pair has its checks hold through the
 first two objects (`VaArgRead.sse`'s `ovf'`). -/
 theorem vaArg_sse_amb_any_decoding (Ck : Prop) (h : VaArgRead X envMF ap dTy Ck) : Ck := by
   cases h with
-  | reg h1 => rw [show vaWords X.L.target dTy.ty = none from rfl] at h1; cases h1
-  | ovf h1 => rw [show vaWords X.L.target dTy.ty = none from rfl] at h1; cases h1
+  | reg h1 => rw [show vaWords X.L.target (vaTy (X.L.enums X.act.unit) dTy.ty) = none from rfl] at h1; cases h1
+  | ovf h1 => rw [show vaWords X.L.target (vaTy (X.L.enums X.act.unit) dTy.ty) = none from rfl] at h1; cases h1
   | sse h1 h2 h3 h4 h5 h6 =>
     rw [show chunkOf X.L.target (X.L.enums X.act.unit) dTy.ty = some (.flt .f64) from rfl] at h2; cases h2
     obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := envMF_getFp h3

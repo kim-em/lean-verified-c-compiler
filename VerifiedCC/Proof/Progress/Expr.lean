@@ -737,7 +737,7 @@ theorem not_vaCallOut {L : Linked}
     (hR : ∀ {u sym d body}, L.funDefIn u sym = some (d, body) → d.type.variadic = true →
       ∀ c, d.type.ret.ty.nonAtomic ≠ .composite c)
     (hF : ∀ {u sym d body}, L.funDefIn u sym = some (d, body) → d.type.variadic = true →
-      (vaFixed L.target 0 vaGpEnd 0 (body.params.toList.map (·.incoming.ty.nonAtomic))).isSome = true)
+      (vaFixed L.target 0 vaGpEnd 0 (body.params.toList.map (vaTy (L.enums u) ·.incoming.ty.nonAtomic))).isSome = true)
     (hN : ∀ {u sym d body}, L.funDefIn u sym = some (d, body) → d.type.variadic = true →
       d.type.prototyped = true ∧ body.params.size = d.type.params.length)
     (hT : L.target.vaList = .sysvX86_64) {u₀ : Nat} {m : Mem}
@@ -1024,7 +1024,7 @@ theorem expr_step (E : EnvSpec) {log : List Event} {e : RExpr} {c : ExprCont} {k
     {m : Mem} (hR : ∀ {u sym d body}, L.funDefIn u sym = some (d, body) → d.type.variadic = true →
       ∀ c, d.type.ret.ty.nonAtomic ≠ .composite c)
     (hF : ∀ {u sym d body}, L.funDefIn u sym = some (d, body) → d.type.variadic = true →
-      (vaFixed L.target 0 vaGpEnd 0 (body.params.toList.map (·.incoming.ty.nonAtomic))).isSome = true)
+      (vaFixed L.target 0 vaGpEnd 0 (body.params.toList.map (vaTy (L.enums u) ·.incoming.ty.nonAtomic))).isSome = true)
     (hN : ∀ {u sym d body}, L.funDefIn u sym = some (d, body) → d.type.variadic = true →
       d.type.prototyped = true ∧ body.params.size = d.type.params.length)
     (hT : L.target.vaList = .sysvX86_64)

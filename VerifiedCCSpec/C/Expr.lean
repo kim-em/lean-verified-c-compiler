@@ -2555,7 +2555,8 @@ format has no rule). -/
   /-- `va_arg(ap, T)` (C11 7.16.1.1) for `T` of the INTEGER class, from the
   register save area, as GCC's expansion reads it (psABI §3.5.7, *The
   va_arg Macro*): with `gp_offset` at most `48 - 8 w` for a `T` of `w`
-  eightbytes, the value is read at `reg_save_area + gp_offset`, and
+  eightbytes (an enumerated `T`, as its compatible integer type, `vaTy`:
+  C17 6.7.2.2p4), the value is read at `reg_save_area + gp_offset`, and
   `gp_offset` goes up by `8 w`. The slot read must hold the next
   argument of its class (`Mem.vaSlots`: an argument whose recorded
   cursor is the `va_list`'s `gp_offset` and `overflow_arg_area`,
@@ -2587,7 +2588,7 @@ format has no rule). -/
   started; the units' `va_start` leaves it pointing at a register save
   area, and `va_copy` preserves the source's bytes): `Mem.PtrAdd` has no step from an address. -/
   | vaArgReg {ap ty p fp m b off m₁ gp ovf reg w c bo oo q bq oq m₂ v u t sf blk} :
-      vaWords X.L.target ty.ty = some w → chunkOf X.L.target (X.L.enums X.act.unit) ty.ty = some c →
+      vaWords X.L.target (vaTy (X.L.enums X.act.unit) ty.ty) = some w → chunkOf X.L.target (X.L.enums X.act.unit) ty.ty = some c →
       VaListGet m p b off m₁ gp ovf reg → gp + 8 * w ≤ vaGpEnd →
       m₁.PtrAdd (m₁.norm reg) gp q → (m₁.commitAdd reg gp).Load c 8 q bq oq m₂ v →
       ((VaCursor m₁ ovf bo oo ∧ m₂.vaSlots bq oq = some (u, t, gp, sf, bo, oo) ∧ VaArgOK X.L u t X.act.unit ty.ty v) ∨
@@ -2610,7 +2611,7 @@ format has no rule). -/
   (`VaCursor`), and the read commits it there, as an access does
   (`Mem.commit`). The slot and type checks are `vaArgReg`'s. -/
   | vaArgOvf {ap ty p fp m b off m₁ gp ovf reg w c bo oo blo o' bq oq m₂ v u t sf blk m₃ np} :
-      vaWords X.L.target ty.ty = some w → chunkOf X.L.target (X.L.enums X.act.unit) ty.ty = some c →
+      vaWords X.L.target (vaTy (X.L.enums X.act.unit) ty.ty) = some w → chunkOf X.L.target (X.L.enums X.act.unit) ty.ty = some c →
       VaListGet m p b off m₁ gp ovf reg → vaGpEnd < gp + 8 * w →
       VaCursor m₁ ovf bo oo →
       m₁.blocks bo = some blo → (w = 2 → 16 ∣ blo.align ∨ blo.addr.isSome) →
@@ -3024,10 +3025,11 @@ def NodeInSlice (T : Target) (es : Array EnumInfo) : ExprNode → QualType → P
   -- refuses them (`slice.expr`, as `fabs` at every type).
   | .builtin .fabs .., ty => ty.ty = .float .double
   -- Varargs: `va_start`, `va_end`, `va_copy`, and `va_arg` at a type of
-  -- the INTEGER or SSE class (`vaClass`; `Red.vaStart` ... `Red.vaArgSseOvf`), on a target
+  -- the INTEGER or SSE class (`vaClass`, an enumerated type at its
+  -- compatible type's, `vaTy`; `Red.vaStart` ... `Red.vaArgSseOvf`), on a target
   -- with System V's `va_list` (the rules' layout; AAPCS64's is not modelled).
   | .builtin .vaStart .., _ | .builtin .vaEnd .., _ | .builtin .vaCopy .., _ => T.vaList = .sysvX86_64
-  | .vaArg _, ty => T.vaList = .sysvX86_64 ∧ (vaClass T ty.ty).isSome ∧ (chunkOf T es ty.ty).isSome
+  | .vaArg _, ty => T.vaList = .sysvX86_64 ∧ (vaClass T (vaTy es ty.ty)).isSome ∧ (chunkOf T es ty.ty).isSome
   | .builtin b .., _ => bitWidthOk b = true
   | .member e _ _, _ => e.cat = .lvalue
   | .assign l _, _ | .ptrCompoundAssign l .., _ | .ptrIncDec _ _ l _, _ =>
@@ -3813,12 +3815,12 @@ argument loaded at chunk `c` from offset `oq` of block `bq`, in memory
 `m₂`. -/
 inductive VaArgLoad (X : Ctx) (m : Mem) (p : Ptr) (ty : QualType) : Chunk → BlockId → Nat → Mem → Prop
   | reg {w c b off m₁ gp ovf reg q bq oq m₂ v} :
-      vaWords X.L.target ty.ty = some w → chunkOf X.L.target (X.L.enums X.act.unit) ty.ty = some c →
+      vaWords X.L.target (vaTy (X.L.enums X.act.unit) ty.ty) = some w → chunkOf X.L.target (X.L.enums X.act.unit) ty.ty = some c →
       VaListGet m p b off m₁ gp ovf reg → gp + 8 * w ≤ vaGpEnd →
       m₁.PtrAdd (m₁.norm reg) gp q → (m₁.commitAdd reg gp).Load c 8 q bq oq m₂ v →
       VaArgLoad X m p ty c bq oq m₂
   | ovf {w c b off m₁ gp ovf reg bo oo blo o' bq oq m₂ v} :
-      vaWords X.L.target ty.ty = some w → chunkOf X.L.target (X.L.enums X.act.unit) ty.ty = some c →
+      vaWords X.L.target (vaTy (X.L.enums X.act.unit) ty.ty) = some w → chunkOf X.L.target (X.L.enums X.act.unit) ty.ty = some c →
       VaListGet m p b off m₁ gp ovf reg → vaGpEnd < gp + 8 * w →
       VaCursor m₁ ovf bo oo → m₁.blocks bo = some blo → (w = 2 → 16 ∣ blo.align ∨ blo.addr.isSome) →
       o' = vaOvfOff blo w oo → (m₁.commit ovf true).Load c 8 (.blk bo o' .whole) bq oq m₂ v →
@@ -3848,7 +3850,7 @@ every decoding of it fails, with the reading's decoding of
 `reg_save_area` fixed. -/
 inductive VaArgRead (X : Ctx) (m : Mem) (p : Ptr) (ty : QualType) : Prop → Prop
   | reg {w c b off m₁ gp ovf reg q bq oq m₂ v} :
-      vaWords X.L.target ty.ty = some w → chunkOf X.L.target (X.L.enums X.act.unit) ty.ty = some c →
+      vaWords X.L.target (vaTy (X.L.enums X.act.unit) ty.ty) = some w → chunkOf X.L.target (X.L.enums X.act.unit) ty.ty = some c →
       VaListGet m p b off m₁ gp ovf reg → gp + 8 * w ≤ vaGpEnd →
       m₁.PtrAdd (m₁.norm reg) gp q → (m₁.commitAdd reg gp).Load c 8 q bq oq m₂ v →
       VaArgRead X m p ty
@@ -3856,7 +3858,7 @@ inductive VaArgRead (X : Ctx) (m : Mem) (p : Ptr) (ty : QualType) : Prop → Pro
             m₂.vaSlots bq oq = some (u, t, gp, sf, bo, oo) ∧ VaArgOK X.L u t X.act.unit ty.ty v) ∨ VaEnvArea m₁ bq) ∧
           (∀ u' t' gp' fp' bo' oo', m₂.vaSlots bq oq = some (u', t', gp', fp', bo', oo') → VaShape X.act m ty.ty t'))
   | ovf {w c b off m₁ gp ovf reg bo oo blo o' bq oq m₂ v} :
-      vaWords X.L.target ty.ty = some w → chunkOf X.L.target (X.L.enums X.act.unit) ty.ty = some c →
+      vaWords X.L.target (vaTy (X.L.enums X.act.unit) ty.ty) = some w → chunkOf X.L.target (X.L.enums X.act.unit) ty.ty = some c →
       VaListGet m p b off m₁ gp ovf reg → vaGpEnd < gp + 8 * w →
       VaCursor m₁ ovf bo oo → m₁.blocks bo = some blo → (w = 2 → 16 ∣ blo.align ∨ blo.addr.isSome) →
       o' = vaOvfOff blo w oo → (m₁.commit ovf true).Load c 8 (.blk bo o' .whole) bq oq m₂ v →

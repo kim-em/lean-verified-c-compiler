@@ -66,7 +66,7 @@ DEMOS = {
     **{n_: (n_ + ".c", w_) for n_, w_ in (
         ("memflip", "provenance"), ("vpoints", "varargs-defs"), ("tagsort", "aggregates"),
         ("sentinel", "fn-ptr"), ("fwdcall", "functions"), ("bubble", "jumps"), ("bufsize", "builtins"),
-        ("levels", "enums-abi"), ("hooks", "attributes"), ("kadane", "gnu-ext"), ("dot", "pragma"),
+        ("opcall", "enums-abi"), ("hooks", "attributes"), ("kadane", "gnu-ext"), ("dot", "pragma"),
         ("utoa", "names"), ("states", "driver"), ("wordptr", "d72-unions"),
         ("cursor", "d72-sequencing"), ("popcount", "pic"),
         ("pascal", "vla"), ("tlscount", "tls"), ("refcount", "atomics"),
@@ -108,14 +108,16 @@ DEMOS = {
 # one, the demo now; wordbytes: a union member's address taken from the
 # declared union, d72-unions UA2', wordptr.c, the address through a
 # pointer, the demo now; lights: a parameter of an enumerated type,
-# docs/design/ENUMS.md E3-ii, levels.c, a named enumerated parameter of a
-# variadic definition, the demo now).
+# docs/design/ENUMS.md E3-ii; levels: a named enumerated parameter of a
+# variadic definition, docs/design/ENUMS.md E5, opcall.c, an implicit
+# conversion from a pointer to an enumerated type to one to its
+# compatible type, the demo now).
 # Former demos that are library units (compiled with -c, neither linked
 # nor run): trace.c, varargs-defs' demo before PR 1a admitted its
 # variadic definition.
 LEAN_LIB_OK = ["trace"]
 LEAN_OK = ["times", "ptrdiff", "rgb", "words", "records", "rpn", "qsort", "visit", "mandel", "gcdkr", "powkr", "dsum", "dnorm", "heapsort", "inssort", "revcast", "digits", "endian", "dprint", "bytes",
-           "isqrt", "crc32", "bytetype", "trace-va", "tentative", "ticks", "vsum", "vcopy", "membyte", "wordbytes", "lights"]
+           "isqrt", "crc32", "bytetype", "trace-va", "tentative", "ticks", "vsum", "vcopy", "membyte", "wordbytes", "lights", "levels"]
 # The extension demos the strict-C17 check (-std=c17 -pedantic-errors)
 # skips, their construct being GNU C's (some, such as hooks and barrier,
 # happen to pass it too).
@@ -1956,7 +1958,7 @@ try:
             with open(path_, "rb") as f:
                 return f.read()
         for name_ in list(DEMOS) + ["roman", "listsort", "cells", "arena", "collatz", "times", "lcg", "fizzbuzz", "ptrdiff", "rgb", "words", "records", "rpn", "qsort", "visit", "gcdkr", "powkr", "dsum", "dnorm", "mandel", "revcast", "digits", "endian", "dprint", "bytes", "isqrt", "crc32", "bytetype", "tentative",
-                                      "trace-va", "trace", "ticks", "vsum", "vcopy", "membyte", "wordbytes", "lights"]:
+                                      "trace-va", "trace", "ticks", "vsum", "vcopy", "membyte", "wordbytes", "lights", "levels"]:
             row_ = rows_by_name_.get(name_, {})
             src_ = (row_.get("srcs") or [name_ + ".c"])[0]
             # (A row with bench is always linked.)
@@ -9299,19 +9301,17 @@ check("classify_all: a float or double pointee conversion is floats only; a type
 # docs/design/ENUMS.md E3-i, Codex round 1, and E3-ii: the enum-specific
 # refusals (lean-cc's messages, from source, IntakeTests `ei_*`) are
 # enums-abi's. An argument of enumerated type of a call without a
-# prototype (`Slice.enumVaReject`, until E5), while the refusal of a call
+# prototype, not promoted (`Slice.enumVaReject`), while the refusal of a call
 # without a prototype through a pointer stays fn-ptr's; the implicit
 # conversion between pointers differing through an enumerated type
 # (`Slice.enumPtrCompat`); a string initialiser of a structure holding an
 # enum array (`Slice.checkGlobalEnumStr`); and tags the frontend accepts
 # beyond ASCII letters (`enum É`, from a universal character name too, C17
 # 6.4.2.1, 6.4.3) and `$` (GNU).
-ENUM_VA_ = ("an argument of 'f', called without a prototype, has type '{}', outside the slice: an enumerated type "
-            "has no variadic class and no default argument promotion until a later item (docs/design/ENUMS.md, E5), "
-            "so no trailing argument of a variadic call, argument of a call without a prototype, or named parameter "
-            "of a variadic definition may have one")
-VARARG_ENUM_ = ("a default argument promotion from '{}' to 'unsigned int' is outside the slice (an argument of "
-                "enumerated type to a variadic function or a function without a prototype)")
+ENUM_VA_ = ("an argument of 'f', called without a prototype, has type '{}', outside the slice: a trailing argument "
+            "of a variadic call or an argument of a call without a prototype is passed after the default argument "
+            "promotions (C17 6.5.2.2p6, p7), which give an enumerated value its compatible integer type or int, and "
+            "an enumerated type has no variadic class")
 check("classify_all: E3-i's enum-specific refusals are enums-abi's, for any tag the frontend accepts",
       ca_("slice.type", ENUM_VA_.format("enum e")) == ["enums-abi"]
       and gen.classify("slice.type", ENUM_VA_.format("enum e"), rules) == "enums-abi"
@@ -9327,10 +9327,10 @@ check("classify_all: E3-i's enum-specific refusals are enums-abi's, for any tag 
               "conversion between different pointer types, with its alignment requirement; use one pointer type (a "
               "cast is in the slice, but is C17 6.3.2.3p7's conversion, with that alignment requirement)")
       == ["enums-abi"]
-      and ca_("slice.conv", VARARG_ENUM_.format("enum \u00c9")) == ["enums-abi"]
-      and ca_("slice.conv", VARARG_ENUM_.format("enum \u00c9t\u00e9")) == ["enums-abi"]
-      and ca_("slice.conv", VARARG_ENUM_.format("enum $t")) == ["enums-abi"]
-      and ca_("slice.conv", VARARG_ENUM_.format("enum _$9")) == ["enums-abi"]
+      and ca_("slice.type", ENUM_VA_.format("enum \u00c9")) == ["enums-abi"]
+      and ca_("slice.type", ENUM_VA_.format("enum \u00c9t\u00e9")) == ["enums-abi"]
+      and ca_("slice.type", ENUM_VA_.format("enum $t")) == ["enums-abi"]
+      and ca_("slice.type", ENUM_VA_.format("enum _$9")) == ["enums-abi"]
       and ca_("slice.type", "'x' in 'main' has type 'enum \u00c9', outside the slice") == ["enums-abi"]
       and ca_("slice.expr", "a comparison of 'enum $t' values outside the supported integer and pointer comparisons")
       == ["enums-abi"]

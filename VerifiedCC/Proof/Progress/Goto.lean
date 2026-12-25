@@ -153,7 +153,7 @@ theorem func_noVolParamV {fl vo : Bool} {P : Program} {d : FunctionDecl} {body :
     intro q hq
     cases fl <;>
     · simp only [Typed.func, Bool.and_eq_true, List.all_eq_true] at h
-      exact (h.1.1.1.1.1.1.1.1.2 q hq).1
+      exact (h.1.1.1.1.1.1.1.1.2 q hq)
   simp only [hasVolParam, List.any_eq_false]
   intro q hq hv
   rcases Bool.or_eq_true _ _ ▸ hs q hq with h1 | h1

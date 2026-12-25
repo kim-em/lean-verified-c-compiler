@@ -963,6 +963,16 @@ root = "scripts/tracker/classics"
 srcs = ["levels.c"]
 link = true
 run = true
+
+[[program]]
+name = "opcall"
+title = "A total folded through a table of enumerated operations (a pointer to their compatible type)"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["opcall.c"]
+link = true
+run = true
 witness = "enums-abi"
 
 [[program]]

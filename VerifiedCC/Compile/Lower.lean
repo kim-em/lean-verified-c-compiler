@@ -270,10 +270,11 @@ def vaCallOf (fty : FunType) : Bool := fty.prototyped && fty.variadic
 /-- A definition's variadic record (`Lc.Func.va`): for a variadic one,
 the initial `gp_offset`, `fp_offset` and overflow offset past its named
 parameters, as `C.CallStep.internalVa` computes them (`C.vaFixed` at the
-types they are passed at, `Param.incoming`); `none` for any other. -/
-def vaOf (f : FunctionDecl) (body : FunctionBody) : Except CompileError (Option (Nat × Nat × Nat)) :=
+types they are passed at, `Param.incoming`, an enumerated one of the unit's
+enum table `es` at its compatible integer type, `C.vaTy`); `none` for any other. -/
+def vaOf (es : Array EnumInfo) (f : FunctionDecl) (body : FunctionBody) : Except CompileError (Option (Nat × Nat × Nat)) :=
   if f.type.variadic then
-    match C.vaFixed LeanCFrontend.Target.x86_64_linux 0 C.vaGpEnd 0 (body.params.toList.map (·.incoming.ty.nonAtomic)) with
+    match C.vaFixed LeanCFrontend.Target.x86_64_linux 0 C.vaGpEnd 0 (body.params.toList.map (C.vaTy es ·.incoming.ty.nonAtomic)) with
     | some r => pure (some r)
     | none => .error (.internal "lower" s!"the variadic function '{f.name}' has a named parameter with no psABI class")
   else pure none
@@ -1114,10 +1115,11 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
     -- `va_arg(ap, T)` (`Red.vaArgReg`, `vaArgOvf`, `vaArgSse`,
     -- `vaArgSseOvf`): the pointer `ap` elaborates to, then a `vaArg` at
     -- `T`'s IR type, for a promoted `T` of one eightbyte or `double`
-    -- (`vaArgTyOk`); `fn` for a pointer to a function type,
+    -- (`vaArgTyOk`; an enumerated `T` as its compatible integer type,
+    -- `C.vaTy`); `fn` for a pointer to a function type,
     -- read at C's chunk of one (`C.Chunk.fnPtr`).
     let t ← styOf X.P.enums X.T ty fl
-    if vaArgTyOk ty.ty then
+    if vaArgTyOk (C.vaTy X.P.enums ty.ty) then
       let p ← asTy .ptr (← needVal (← rvalue X e fl))
       let x ← fresh t
       emitI (.vaArg x p (isFnPtr ty.ty))
@@ -1995,7 +1997,7 @@ def funcScalar (T : Target) (P : UnitView) (f : FunctionDecl) (body : FunctionBo
     (sigOf? P.enums T (Frontend.Slice.defType f body) floats)
   -- A variadic definition records its named parameters' initial offsets
   -- (`C.vaFixed`, as `C.CallStep.internalVa` computes them; `IR.VaEntry`).
-  let va ← vaOf f body
+  let va ← vaOf P.enums f body
   let L := labs body.body
   let X : SCtx := { E := { T, P, slotOf := fun x => vars.findIdx? (·.name == x),
                            lab := fun x => L.idxOf? (some x), entryAt := entryAtOf body }, vars }

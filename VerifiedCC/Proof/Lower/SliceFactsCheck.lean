@@ -344,7 +344,7 @@ theorem checkFunction_paramsAt {es : Array LeanCFrontend.Ast.EnumInfo} {fl mr : 
   intro p hp
   have := foldl_empty' _ (fun acc p => by simp [rej_append, ok]) _ _ hps p hp
   simp only [rej_append, isEmpty_append] at this
-  refine ⟨this.1.1.1.1.2, ?_⟩
+  refine ⟨this.1.1.1.2, ?_⟩
   have h2 := this.1.2
   cases fl with
   | false =>

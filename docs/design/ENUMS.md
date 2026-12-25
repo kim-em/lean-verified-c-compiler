@@ -356,7 +356,18 @@ These pin both checks after the lowering has erased the distinction.
 
 ### 3.7 Left for later (E5), each refused until its rules exist
 
-- `va_arg(ap, enum E)` and a named enum parameter of a variadic
+- Done in E5b: `C.vaTy` classes a complete enumerated type as its
+  compatible integer type, for `va_arg` (`Red.vaArgReg`, `Red.vaArgOvf`,
+  `NodeInSlice`) and for the named parameters `vaFixed` places
+  (`CallStep.internalVa`, `VaCallOut`); `vaLayout` keeps `#[]`, as an
+  argument reaches `...` already promoted to an integer type. The intake
+  admits `va_arg` of an enumerated type of the slice whose compatible
+  type the promotions leave unchanged (`Slice.vaArgTyMsgIn?`), the
+  promoted arguments and the named parameters; a one-byte enum's
+  `va_arg` stays refused, and one compatible with `short` or `unsigned
+  short` is refused as its argument arrives as `int`
+  (`vaArgEnumPromotedMsg`). The plan was:
+  `va_arg(ap, enum E)` and a named enum parameter of a variadic
   definition, when variadic definitions are admitted: `vaFixed` places
   the named parameter, `vaLayout` the argument's slot by its owning
   unit's table, in register and overflow slots. 7.16.1.1p2 compares the
@@ -404,13 +415,13 @@ These pin both checks after the lowering has erased the distinction.
   `Typed.sigTyOk`), with the calls' compatibility checked at the unit's
   own enumerated types (`Typed.calleeCompat`: `C.funCompatIn` with
   `C.EnumCmp.within`, an enumerated type compatible with its integer
-  type, C17 6.7.2.2p4). What stays refused until E5: an enumerated value
-  passed as a trailing argument of a variadic call or as an argument of a
-  call without a prototype (`CType.enumVal`: `enumVaReject`,
-  `Typed.callArity`; the frontend promotes such arguments, so only a
-  constructed tree reaches the refusal), a named parameter of enumerated
-  type of a variadic definition (`checkFunction`, `Typed.func`), the
-  implicit conversion between pointers compatible only through an
+  type, C17 6.7.2.2p4). Since E5b also an enumerated value passed as a
+  trailing argument of a variadic call or as an argument of a call
+  without a prototype, after the frontend's default argument promotion
+  (`checkConv`; one not so converted, which only a constructed tree has,
+  is still refused: `CType.enumVal`, `enumVaReject`, `Typed.callArity`),
+  and a named parameter of enumerated type of a variadic definition. What
+  stays refused: the implicit conversion between pointers compatible only through an
   enumerated type (`enumPtrCompat`) and enumerated types in members'
   function types (`memberEnumOk`). Since E3-ii's third review round, until the
   environment's definition has type tables of its own (C-SEMANTICS,
