@@ -281,7 +281,7 @@ theorem volEntry_typed {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl a
       rw [hq]; rcases ctype_sliceVP ht with ⟨k, -, (rfl | ⟨e, rfl, -⟩), -⟩ | ⟨q', -, rfl, -⟩ <;> rfl
     cases fl <;> cases am <;>
       simp [Typed.stmt, hx, C.initPre, hhc, Typed.initStep, Typed.atomView, C.subobject, hτ, hte, hty', Typed.fits, hN, hab,
-        Typed.sameVal, hfl, flt?_volatile hv, Typed.tyOf]
+        Typed.sameVal, hfl, flt?_volatile hv, Typed.tyOf, C.inheritsVol, C.volAbove]
   · cases hps
 
 

@@ -5325,9 +5325,11 @@ def compInitStep (cs : Array Composite) (es : Array EnumInfo) (fs : Array Functi
   -- of c-2c's first flip). For a volatile scalar or array of scalars, the
   -- profile makes its initialisation's stores volatile accesses (what an
   -- access is is implementation-defined, C17 6.7.3p8, N1570's p7); a
-  -- structure or union's members do not inherit the qualifier in the
-  -- model yet (C-SEMANTICS, the inherited-qualifier entry), and are
-  -- refused here all the same. So `compInitStepNV`'s `.store` exemption is only for a type
+  -- structure or union's scalar members inherit the qualifier in the
+  -- model (`C.inheritVol`), but its structure and union stores and its
+  -- string steps have no rule there, and a structure or union is zeroed
+  -- by one plain write (C-SEMANTICS, the inherited-qualifier entry), so
+  -- such an object is refused here all the same. So `compInitStepNV`'s `.store` exemption is only for a type
   -- with no volatile part that `checkObjTy` refuses: the one caller,
   -- `compStmt`'s `.init`, initialises a local, whose type `checkLocal`
   -- checks.
@@ -7376,6 +7378,19 @@ def checkIncomplete (p : Program) : Result :=
   (match p.composites.toList.find? fun d => !d.linkedForward.isEmpty with
   | some d =>
     { rejections := #[{ id := "slice.type", message := s!"the structure or union table has an entry{(d.tag.map (s!" '" ++ · ++ "'")).getD ""} that a link made compatible with completions of its tag in other units (linkedForward), which no translation unit has" }] }
+  | none => ok)
+  ++
+  -- **No linked compatible entry** (`Composite.linkedCompatible`,
+  -- lean-c-frontend#619, its decision 95a): set by the frontend's linking
+  -- only, for a complete entry compatible with another unit's definition
+  -- of its kind and tag (or both untagged), a definition that is not the
+  -- same type (C17 6.2.7p1). As
+  -- above, the intake takes one translation unit, whose table lists none,
+  -- so an entry that lists any is refused, every entry of the table
+  -- whether or not the unit uses it.
+  (match p.composites.toList.find? fun d => !d.linkedCompatible.isEmpty with
+  | some d =>
+    { rejections := #[{ id := "slice.type", message := s!"the structure or union table has an entry{(d.tag.map (s!" '" ++ · ++ "'")).getD ""} that lists other entries as compatible definitions of other units (linkedCompatible), which only a link of several translation units sets" }] }
   | none => ok)
 
 mutual

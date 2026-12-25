@@ -258,9 +258,9 @@ structure AtomR (X : ECtx) (G : Cfg.Ctx) (L : C.Linked) (a : C.Act) : Prop where
 
 /-- **An `entry` load reads a volatile parameter** of the activation, by
 name, through its type with `volatile` removed (`convKind`'s shape, with
-`AtomR.entry`). -/
+`AtomR.entry`; its marker is `convKind_entry_marked`). -/
 theorem convKind_entry_param {X : ECtx} {G : Cfg.Ctx} {L : C.Linked} {a : C.Act} (hA : AtomR X G L a) {e : Ast.Expr}
-    (h : convKind X e = .entry) :
+    {cst : Bool} (h : convKind X e cst = .entry) :
     ∃ x t c l, e = .mk (.var (.local x)) t c l ∧ ∃ p ∈ a.body.params.toList, p.var.name = x ∧
       p.var.type.quals.volatile = true ∧ t = .mk p.var.type.ty { p.var.type.quals with volatile := false } p.var.type.written := by
   unfold convKind at h
@@ -277,28 +277,26 @@ theorem convKind_entry_param {X : ECtx} {G : Cfg.Ctx} {L : C.Linked} {a : C.Act}
 
 /-- **A load's kind is `entry` exactly at C's entry reads**
 (`Lower.convKind`, `C.EntryRead`): with the lowered context's entry-read
-test the activation's (`AtomR.entry`), an lvalue conversion of `e` is
-lowered to an `entry` load iff C's read of it is `C.EntryRead`, the read
-`C.volEntry` makes of a volatile parameter's bound value. The proof
-unfolds `C.EntryRead`'s shape (a volatile parameter by name, through its
-type with `volatile` removed), which `convKind` tests. Valid only while
-`C.EntryRead` is that shape: at the third flip, when ruling (iii) makes
-`C.EntryRead` test an entry-only marker, this lemma (and with it the
-load head's split, `head_load`) breaks until `convKind` tests the
-marker. -/
+test the activation's (`AtomR.entry`), an lvalue conversion of `e` with
+`fromCast` flag `cf` is lowered to an `entry` load iff C's read of it is
+`C.EntryRead`, the read `C.volEntry` makes of a volatile parameter's
+bound value. Both test the entry-only marker (`cf`, which only
+`C.paramRead` sets) and the shape (a volatile parameter by name, through
+its type with `volatile` removed). -/
 theorem convKind_entry_iff {X : ECtx} {G : Cfg.Ctx} {L : C.Linked} {a : C.Act} (hA : AtomR X G L a) {e : Ast.Expr}
     {cf fe : Bool} {rp : List ConvKind} {ty : QualType} {q : C.Ptr} {fp : C.Footprint} :
-    convKind X e = .entry ↔ C.EntryRead ⟨L, a⟩ (.op (.conv .lvalue e cf fe rp) ty [.loc q fp]) := by
+    convKind X e cf = .entry ↔ C.EntryRead ⟨L, a⟩ (.op (.conv .lvalue e cf fe rp) ty [.loc q fp]) := by
   constructor
   · intro h
+    obtain rfl := convKind_entry_marked h
     obtain ⟨x, _, _, _, rfl, p, hp, hn, hv, rfl⟩ := convKind_entry_param hA h
     exact ⟨p, hp, hn, hv, rfl⟩
   · intro hE
     unfold C.EntryRead at hE
     split at hE
-    · rename_i x t _ _ _ _ _ _ _ _ he
+    · rename_i x t _ _ _ _ _ _ _ he
       simp only [C.RExpr.op.injEq, ExprNode.conv.injEq] at he
-      obtain ⟨⟨-, rfl, -⟩, -⟩ := he
+      obtain ⟨⟨-, rfl, rfl, -⟩, -⟩ := he
       obtain ⟨p, hp, hn, hv, rfl⟩ := hE
       have hc : entryAtOf a.body x (.mk p.var.type.ty { p.var.type.quals with volatile := false } p.var.type.written) = true := by
         simp only [entryAtOf, List.any_eq_true, Bool.and_eq_true, beq_iff_eq]
@@ -558,6 +556,7 @@ theorem ge_node {nd ty c l es} (hg : GE L a (.mk nd ty c l)) (hk : C.kidsOf nd =
   | sizeofType => simp [C.kidsOf] at hk
   | alignofType => simp [C.kidsOf] at hk
   | node hk' hn hes hseq => rw [hk] at hk'; cases hk'; exact ⟨hn, hes, hseq⟩
+  | vm hk' => cases nd <;> simp [C.vmKids, C.kidsOf] at hk hk'
 
 /-- The operands of a volatile access a source node unfolds to are of
 its shape (`GE.node`, `VolKids`). -/
@@ -565,6 +564,7 @@ theorem ge_node_vol {nd ty c l es} (hg : GE L a (.mk nd ty c l)) (hk : C.kidsOf 
     VolOK L.target (L.enums a.unit) nd ty → VolKids nd (es.map .src) := by
   cases hg with
   | node hk' _ _ _ hv => rw [hk] at hk'; cases hk'; exact hv
+  | vm hk' => cases nd <;> simp [C.vmKids, C.kidsOf] at hk hk'
   | _ => simp [C.kidsOf] at hk
 
 theorem nodeOK_slice {T : Target} {cs : Array Ast.Composite} {es : Array Ast.EnumInfo} {n ty} (h : NodeOK T cs es n ty)
@@ -909,6 +909,7 @@ theorem LowLAt.catchUp (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums) :
       refine .inl ⟨_, _, .single (RStep.red (C.Red.localVar hb)), ?_⟩
       simp [Expr.eval, hA.slot _ _ hs, hb]
     | node hk => simp [C.kidsOf] at hk
+    | vm hk => simp [C.vmKids] at hk
   | _, _, _, _, _, _, .global hl, _, hg, _ => by
     cases hg with
     | globalVar hb =>
@@ -916,6 +917,7 @@ theorem LowLAt.catchUp (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums) :
       refine .inl ⟨_, _, .single (RStep.red (C.Red.globalVar hb)), ?_⟩
       simp [Expr.eval, hA.sym _ _ hl, hb]
     | node hk => simp [C.kidsOf] at hk
+    | vm hk => simp [C.vmKids] at hk
   | _, _, _, _, _, _, .str hn hs, _, hg, _ => by
     cases hg with
     | stringLit hb =>
@@ -923,6 +925,7 @@ theorem LowLAt.catchUp (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums) :
       refine .inl ⟨_, _, .single (RStep.red (C.Red.stringLit hb)), ?_⟩
       simp [Expr.eval, hA.str _ hn hs, hb]
     | node hk => simp [C.kidsOf] at hk
+    | vm hk => simp [C.vmKids] at hk
   | _, _, _, _, _, _, .deref (e := e) (sb := sb) h, hc, hg, ht => by
     have hk : C.kidsOf (.deref e sb) = some [e] := rfl
     obtain ⟨hn, hes, -⟩ := ge_node hg hk

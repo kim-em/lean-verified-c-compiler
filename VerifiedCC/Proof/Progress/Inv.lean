@@ -360,6 +360,15 @@ inductive GE (L : Linked) (a : Act) : Ast.Expr → Prop
   | node {n ty cat loc es} : kidsOf n = some es → NodeOK L.target (L.comps a.unit) (L.enums a.unit) n ty → (∀ e ∈ es, GE L a e) →
       (∀ e ∈ seqRest n, GE L a e) → (VolOK L.target (L.enums a.unit) n ty → VolKids n (es.map .src)) →
       (AtomOK L.target (L.enums a.unit) n → AtomKids n (es.map .src)) → VmSzOK n → GE L a (.mk n ty cat loc)
+  /-- A node of a variable length array (`vmKids`: `vlaSizeof`, `vmPtrAdd`,
+  `vmPtrDiff`, `vmPtrCompoundAssign`, `vmPtrIncDec`; `Red.vmUnfold`): its
+  `vmKids` operands (for `vlaSizeof`, its canonical size) and, for the
+  four pointer operations, the stride in `seqRest`, started after them
+  (`Red.vmStride`, `Red.vmCompoundStride`, `Red.vmCompoundStrideHeld`,
+  `Red.vmIncDecStride`), with no call it cannot give a held read up for
+  (`VmSzOK`). No such node is a volatile access (`VolOK`). -/
+  | vm {n ty cat loc es} : vmKids n = some es → NodeOK L.target (L.comps a.unit) (L.enums a.unit) n ty →
+      (∀ e ∈ es, GE L a e) → (∀ e ∈ seqRest n, GE L a e) → VmSzOK n → GE L a (.mk n ty cat loc)
 
 /-- `GE.node` at a node that is not a volatile access (`VolOK` is
 `False` there, by its definition), or with the operand shape `hv` of

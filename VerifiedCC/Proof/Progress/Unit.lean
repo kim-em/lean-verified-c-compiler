@@ -155,7 +155,7 @@ theorem func_jumps {fl vo va am : Bool} {P : Program} {d : FunctionDecl} {body :
 one of them. -/
 theorem func_labels {fl vo va am : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody}
     (h : Typed.func Target.x86_64_linux P d body fl va vo am = true) : Typed.labelsOk body.body = true := by
-  cases fl <;> cases va <;> simp only [Typed.func, Bool.and_eq_true] at h <;> exact h.2
+  cases fl <;> cases va <;> simp only [Typed.func, Bool.and_eq_true] at h <;> exact h.2.1
 
 /-- `Typed.func`: every `goto` of the body names one of its labels. -/
 theorem func_gotos {fl vo va am : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody}

@@ -756,6 +756,13 @@ theorem vptr_ty {es : Array EnumInfo} {q : QualType} (h : Typed.qIsVPtr es q = t
 theorem isVPtr_ty {es : Array EnumInfo} {e : Ast.Expr} (h : Typed.isVPtr es e = true) : ∃ q', e.ty.ty = .pointer q' :=
   vptr_ty (q := e.ty) h
 
+/-- An operand `Typed.isVPtr` accepts has a variably modified view
+(`vmSlice?` succeeds on its type). -/
+theorem isVPtr_vm {es : Array EnumInfo} {e : Ast.Expr} (h : Typed.isVPtr es e = true) :
+    (Slice.QualType.vmSlice? es e.ty).isSome = true := by
+  unfold Typed.isVPtr Typed.vtyOf at h
+  split at h <;> simp_all
+
 /-- The arguments of a call typed at `vla := true` have types `noAbiTy`
 does not exclude, none a structure or union, and those not of an
 enumerated type a `va_list` class and a chunk: their variably modified
@@ -1578,17 +1585,74 @@ theorem ge_nodeAt (hc : SCtx L a P B) : ∀ (fl vl vo am : Bool) (ty : QualType)
   | fl, vl, vo, am, _, _, _, .conv .toTransparentUnion _ _ _ _, h, _, _, _ => by cases fl <;> cases vl <;> simp [Typed.node', Typed.intConv] at h
   | fl, vl, vo, am, _, _, _, .complexConst .., h, _, _, _ => by cases fl <;> cases vl <;> simp [Typed.node'] at h
   | fl, false, vo, am, _, _, _, .vlaSizeof .., h, _, _, _ => by cases fl <;> simp [Typed.node'] at h
-  | fl, true, vo, am, _, _, _, .vlaSizeof .., _, hg, _, _ => absurd (hg rfl) (by simp [Expr.hasVlaStore, excludedNode])
+  | fl, true, vo, am, _, _, _, .vlaSizeof _ e, h₁, hg, h₂, h₃ => by
+    -- `sizeof` of a variable length array: its canonical size (`Red.vlaSizeof`).
+    simp only [Typed.node', Bool.and_eq_true] at h₁
+    simp only [scN] at h₂
+    exact GE.vm rfl (.inl trivial)
+      (by simpa using ge_exprAt hc fl _ vo am e h₁.1.1 (by vla_guard) h₂ (by simpa [nodeRefs] using h₃)) (by simp [seqRest])
+      (fun _ h => by simp [vmStride] at h)
   | fl, false, vo, am, _, _, _, .vmPtrAdd .., h, _, _, _ => by cases fl <;> simp [Typed.node'] at h
-  | fl, true, vo, am, _, _, _, .vmPtrAdd .., _, hg, _, _ => absurd (hg rfl) (by simp [Expr.hasVlaStore, excludedNode])
+  | fl, true, vo, am, _, _, _, .vmPtrAdd x y sz _, h₁, hg, h₂, h₃ => by
+    -- Pointer arithmetic on a pointer to a variable length array (`Red.vmPtrAdd`).
+    simp only [Typed.node', Bool.and_eq_true, and_assoc] at h₁
+    obtain ⟨hx, hy, hsz, -⟩ := h₁
+    simp only [scN, Bool.and_eq_true, and_assoc] at h₂
+    simp only [nodeRefs, List.append_assoc] at h₃
+    exact GE.vm rfl (.inl trivial)
+      (by simpa using ⟨ge_exprAt hc fl _ vo am x hx (by vla_guard) h₂.1 (refs_sub h₃).1,
+        ge_exprAt hc fl _ vo am y hy (by vla_guard) h₂.2.1 (refs_sub (refs_sub h₃).2).1⟩)
+      (by simpa [seqRest] using ge_exprAt hc fl _ vo am sz hsz (by vla_guard) h₂.2.2 (refs_sub (refs_sub h₃).2).2)
+      (fun _ h => by
+        cases h; have hg' := hg rfl
+        simp only [Expr.hasVlaStore, excludedNode, Bool.or_eq_false_iff, Bool.not_eq_false'] at hg'
+        exact hg'.1)
   | fl, false, vo, am, _, _, _, .vmPtrDiff .., h, _, _, _ => by cases fl <;> simp [Typed.node'] at h
   | fl, false, vo, am, _, _, _, .vlaBoundExpr .., h, _, _, _ => by cases fl <;> simp [Typed.node'] at h
   | fl, true, vo, am, _, _, _, .vlaBoundExpr .., _, hg, _, _ => absurd (hg rfl) (by simp [Expr.hasVlaStore, excludedNode])
   | fl, false, vo, am, _, _, _, .vmPtrCompoundAssign .., h, _, _, _ => by cases fl <;> simp [Typed.node'] at h
-  | fl, true, vo, am, _, _, _, .vmPtrCompoundAssign .., _, hg, _, _ => absurd (hg rfl) (by simp [Expr.hasVlaStore, excludedNode])
+  | fl, true, vo, am, _, _, _, .vmPtrCompoundAssign x y sz _, h₁, hg, h₂, h₃ => by
+    -- `p += n` and `p -= n` on a pointer to a variable length array
+    -- (`Red.vmPtrCompound`): the pointer object is not volatile (`vm_access`).
+    simp only [Typed.node', Bool.and_eq_true, and_assoc] at h₁
+    obtain ⟨hx, hv, hy, -, hsz, -⟩ := h₁
+    simp only [scN, Bool.and_eq_true, and_assoc] at h₂
+    simp only [nodeRefs, List.append_assoc] at h₃
+    exact GE.vm rfl (.inl (by simp only [NodeInSlice, hc.target, hc.enums]; exact vm_access (isVPtr_vm hv)))
+      (by simpa using ⟨ge_lvalueAt hc fl _ vo am x hx (by vla_guard) h₂.1 (refs_sub h₃).1,
+        ge_exprAt hc fl _ vo am y hy (by vla_guard) h₂.2.1 (refs_sub (refs_sub h₃).2).1⟩)
+      (by simpa [seqRest] using ge_exprAt hc fl _ vo am sz hsz (by vla_guard) h₂.2.2 (refs_sub (refs_sub h₃).2).2)
+      (fun _ h => by
+        cases h; have hg' := hg rfl
+        simp only [Expr.hasVlaStore, excludedNode, Bool.or_eq_false_iff, Bool.not_eq_false'] at hg'
+        exact hg'.1)
   | fl, false, vo, am, _, _, _, .vmPtrIncDec .., h, _, _, _ => by cases fl <;> simp [Typed.node'] at h
-  | fl, true, vo, am, _, _, _, .vmPtrIncDec .., _, hg, _, _ => absurd (hg rfl) (by simp [Expr.hasVlaStore, excludedNode])
-  | fl, true, vo, am, _, _, _, .vmPtrDiff .., _, hg, _, _ => absurd (hg rfl) (by simp [Expr.hasVlaStore, excludedNode])
+  | fl, true, vo, am, _, _, _, .vmPtrIncDec _ _ x sz, h₁, hg, h₂, h₃ => by
+    -- `++` and `--` on a pointer to a variable length array (`Red.vmPtrIncDec`).
+    simp only [Typed.node', Bool.and_eq_true, and_assoc] at h₁
+    obtain ⟨hx, hv, hsz, -⟩ := h₁
+    simp only [scN, Bool.and_eq_true] at h₂
+    exact GE.vm rfl (.inl (by simp only [NodeInSlice, hc.target, hc.enums]; exact vm_access (isVPtr_vm hv)))
+      (by simpa using ge_lvalueAt hc fl _ vo am x hx (by vla_guard) h₂.1 (refs_sub (by simpa [nodeRefs] using h₃)).1)
+      (by simpa [seqRest] using ge_exprAt hc fl _ vo am sz hsz (by vla_guard) h₂.2 (refs_sub (by simpa [nodeRefs] using h₃)).2)
+      (fun _ h => by
+        cases h; have hg' := hg rfl
+        simp only [Expr.hasVlaStore, excludedNode, Bool.or_eq_false_iff, Bool.not_eq_false'] at hg'
+        exact hg'.1)
+  | fl, true, vo, am, _, _, _, .vmPtrDiff x y sz, h₁, hg, h₂, h₃ => by
+    -- The difference of pointers to variable length arrays (`Red.vmPtrDiff`).
+    simp only [Typed.node', Bool.and_eq_true, and_assoc] at h₁
+    obtain ⟨hx, hy, hsz, -⟩ := h₁
+    simp only [scN, Bool.and_eq_true, and_assoc] at h₂
+    simp only [nodeRefs, List.append_assoc] at h₃
+    exact GE.vm rfl (.inl trivial)
+      (by simpa using ⟨ge_exprAt hc fl _ vo am x hx (by vla_guard) h₂.1 (refs_sub h₃).1,
+        ge_exprAt hc fl _ vo am y hy (by vla_guard) h₂.2.1 (refs_sub (refs_sub h₃).2).1⟩)
+      (by simpa [seqRest] using ge_exprAt hc fl _ vo am sz hsz (by vla_guard) h₂.2.2 (refs_sub (refs_sub h₃).2).2)
+      (fun _ h => by
+        cases h; have hg' := hg rfl
+        simp only [Expr.hasVlaStore, excludedNode, Bool.or_eq_false_iff, Bool.not_eq_false'] at hg'
+        exact hg'.1)
   | fl, vl, vo, am, _, _, _, .complexPart .., h, _, _, _ => by cases fl <;> cases vl <;> simp [Typed.node'] at h
   | fl, vl, vo, am, _, _, _, .intPtrAddAssign .., h, _, _, _ => by cases fl <;> cases vl <;> simp [Typed.node'] at h
   | fl, vl, vo, false, _, _, _, .atomicLoad .., h, _, _, _ | fl, vl, vo, false, _, _, _, .atomicStore .., h, _, _, _

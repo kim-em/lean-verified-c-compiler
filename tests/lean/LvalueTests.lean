@@ -280,10 +280,10 @@ theorem rs_init {E : EnvSpec} {log : List Event} {k : Cont} {stk : List Frame} {
     intro s hs
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hs
     rcases hs with rfl | rfl
-    · exact ⟨_, 4, tUInt, 4, rfl, rfl, rfl, rfl, by decide, rfl⟩
-    · exact ⟨_, 8, tR, 8, rfl, rfl, rfl, rfl, by decide, rfl⟩
+    · exact ⟨_, 4, tUInt, 4, rfl, rfl, rfl, rfl, by decide, rfl, rfl⟩
+    · exact ⟨_, 8, tR, 8, rfl, rfl, rfl, rfl, by decide, rfl, rfl⟩
   exact exec_initZeroAgg (lv := lvRs) (off := 0) (sty := tUInt) (kk := 4) (sg := false) (al := 4) rfl rfl rfl rfl rfl rfl
-    hblk hok.2.1 hsz rfl rfl rfl rfl hok (by decide) rfl hz (.done rfl)
+    hblk hok.2.1 hsz rfl rfl rfl rfl hok (by decide) rfl rfl hz (.done rfl)
 
 /-- **`unsigned d[3];`**: its 12 bytes are kept as they are or reset to
 indeterminate (`ResetOf`; C17 6.7.9p10 makes the initial value

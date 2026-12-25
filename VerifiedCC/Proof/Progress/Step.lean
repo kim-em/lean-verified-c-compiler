@@ -130,10 +130,10 @@ theorem store_notComp {X : Typed.Ctx} {ty : QualType} {path : Array SubobjectSte
   cases fl <;> cases va <;> simp only [Typed.initStep] at h <;> split at h <;> (try cases h) <;>
     rename_i off sty hsub <;> refine ⟨off, sty, hsub, ?_⟩ <;>
     simp only [Bool.and_eq_true, Bool.or_eq_true] at h
-  · exact atomView_notComp (sliceAt_notComp h.1.1.1)
-  · exact (paramV_facts h.1.1.1).1
-  · exact atomView_notComp (sliceAtFlt_notComp h.1.1.1)
-  · exact (paramV_facts (fl := true) (by simpa using h.1.1.1)).1
+  · exact atomView_notComp (sliceAt_notComp h.1.1.1.1)
+  · exact (paramV_facts h.1.1.1.1).1
+  · exact atomView_notComp (sliceAtFlt_notComp h.1.1.1.1)
+  · exact (paramV_facts (fl := true) (by simpa using h.1.1.1.1)).1
 
 /-- **Progress** of a state satisfying the invariant. -/
 theorem SInvAt.progress (hU : UnitsAt ⟨fl, vo, va, am⟩ L) {log : List Event} {s : State} (hs : SInvAt ⟨fl, vo, va, am⟩ L s) (hj : JInv s)
@@ -415,16 +415,17 @@ theorem SInvAt.progress (hU : UnitsAt ⟨fl, vo, va, am⟩ L) {log : List Event}
           obtain ⟨h₁, -⟩ := hsteps st (List.mem_cons_self ..)
           cases st with
           | store path e =>
-            obtain ⟨off, sty, hsub, hnc⟩ := store_notComp (vlaFree_typed h₁)
-            exact ⟨_, _, .initStore (by rw [hU.target, comps_of_unit hP, enums_of_unit hP]; exact hsub)
-              (fun c hc => absurd hc (hnc c))⟩
+            obtain ⟨off, sty, hsub, -⟩ := store_notComp (vlaFree_typed h₁)
+            exact ⟨_, _, .initStore (by rw [hU.target, comps_of_unit hP, enums_of_unit hP]; exact hsub)⟩
           | zero path =>
             replace h₁ := vlaFree_typed h₁
             simp only [Typed.initStep] at h₁
             split at h₁
             · rename_i off sty hsub
               simp only [Bool.and_eq_true, Bool.not_eq_true'] at h₁
-              obtain ⟨h₁, hnv⟩ := h₁
+              obtain ⟨⟨h₁, hnv⟩, hva⟩ := h₁
+              have hinh : inheritsVol (L.comps a.unit) ty path.toList sty = false := by
+                rw [comps_of_unit hP]; simp [inheritsVol, show volAbove P.composites ty path.toList = false from hva]
               replace hsub : subobject L.target (L.comps a.unit) (L.enums a.unit) ty path.toList = some (off, sty) := by
                 rw [hU.target, comps_of_unit hP, enums_of_unit hP]; exact hsub
               obtain ⟨lv', blk, hlv', hblk, hsz⟩ := hact.bound x b hb
@@ -440,7 +441,7 @@ theorem SInvAt.progress (hU : UnitsAt ⟨fl, vo, va, am⟩ L) {log : List Event}
               obtain ⟨blk', hblk', hal, -⟩ := hm.2.1.2 b (List.mem_append_left _ hb'm)
               rw [hblk] at hblk'
               cases hblk'
-              exact ⟨_, _, .initZero hsub hnv hn hblk hal hle⟩
+              exact ⟨_, _, .initZero hsub hnv (.inl hinh) hn hblk hal hle⟩
             · cases h₁
           | string path units count =>
             obtain ⟨off, sty, ek, qs, al, n, hsub, hsty, -, hnv, hva, hc, hn, hf⟩ := Typed.strStep_facts (vlaFree_typed h₁)
@@ -472,9 +473,8 @@ theorem SInvAt.progress (hU : UnitsAt ⟨fl, vo, va, am⟩ L) {log : List Event}
           | held path e v fp =>
             obtain ⟨hsl, -, -⟩ := hk
             obtain ⟨h₁, -⟩ := hsl _ (List.mem_cons_self ..)
-            obtain ⟨off, sty, hsub, hnc⟩ := store_notComp (vlaFree_typed h₁)
-            exact ⟨_, _, .initSlotsHeld (by rw [hU.target, comps_of_unit hP, enums_of_unit hP]; exact hsub)
-              (fun c hc => absurd hc (hnc c))⟩
+            obtain ⟨off, sty, hsub, -⟩ := store_notComp (vlaFree_typed h₁)
+            exact ⟨_, _, .initSlotsHeld (by rw [hU.target, comps_of_unit hP, enums_of_unit hP]; exact hsub)⟩
     | «break» =>
       obtain ⟨bs, k', h⟩ := inBrk_breakOut (k := k) (by simpa [Typed.jumps] using hj.1)
       exact ⟨_, _, .breakS h⟩
