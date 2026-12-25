@@ -2008,10 +2008,15 @@ M2's SSA premise and `keepsSsa` obligation (section 2.3).
   position).
   M3-d (parameter slots; the ruling of 2026-12-25, option (a)): a
   parameter's slot is promoted as M3-c promotes a local, with one
-  added load, in a new entry block with no predecessor (the prologue),
-  that reads the slot into a fresh temporary and jumps to the old
-  entry; the flow takes the binding as a write of the slot made before
-  the entry, and every write is kept, as in M3-c. The prologue's load
+  added load (the prologue): the rewrite puts it first in the entry
+  block's body, a plain load of the slot at the candidate's type, at the
+  slot's declared alignment, into the candidate's temporary (`promT`),
+  with no position (code no source construct gives, `IR/Pos.lean`), and
+  the selection makes no parameter candidate when the entry block has a
+  predecessor (lowering gives it none), so the prologue runs once, at
+  the activation's start, and the entry's state is the selection's
+  seed (`entrySt`); the flow takes the binding as a write of the slot
+  made before the entry, and every write is kept, as in M3-c. The prologue's load
   is one the source does not make, so it must be effect-free and must
   not fail wherever the source runs, and its value must be what every
   later source load of the slot reads until a write. Pointer parameters
@@ -2087,12 +2092,22 @@ M2's SSA premise and `keepsSsa` obligation (section 2.3).
   facts of points 1 and 2) is the selection: a parameter candidate
   (`Cand.par`) has its bits set at the entry, so each of its loads where
   the checked state still has `set` and `det` is replaceable; M3-d-2 is
-  the prologue's rewrite and the proof of points 1 to 4 with the
-  simulation, and also seeds the selection's entry from a
-  predecessor-free entry (now an edge back to the entry that writes one
-  parameter makes the entry check fail, and the whole choice with it);
-  M3-d-3 keeps x86-64's checks, turns `pm` on in the pass, and is
-  measured.
+  the prologue's rewrite, the selection's refusal of parameter
+  candidates when the entry block has a predecessor, and the proof of
+  points 1 to 4 with the simulation. The pass's selection takes `pm`
+  from a constant, `parPm`, false until M3-d-3, and the simulation, the
+  invariant and the pass's contract are proved without unfolding it,
+  so they hold for both values; only x86-64's checks
+  (`Proof/Opt/PromoteX64.lean`) use its value, which M3-d-3 changes. In
+  the simulation, the raw steps of an internal call or a callback into
+  a function running the rewrite are the call's step and then the
+  callee's prologue, silent steps each with one outcome (the one-step
+  lookahead of a certified write generalised to a chain of them), and
+  the tracking gives the callee's candidate temporaries the prologue's
+  values; the invariant's privacy, instance and ownership facts gain
+  the binding's case (a fresh block, initialised with a value that
+  cannot refer to it). M3-d-3 keeps x86-64's checks, sets `parPm`, and
+  is measured.
 * **M4**: operand stability for substitution; no slot address or
   floating temporary substituted.
 * **M5**: the executable-edge closure and per-edge values; witnesses
