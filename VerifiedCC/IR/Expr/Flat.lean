@@ -97,9 +97,12 @@ def fconvBits : (f f' : C.FFmt) → BitVec f.bits → BitVec f'.bits
 /-- The flat semantics' floating arithmetic and conversions between the
 floating formats: the target's choice among the results the C view
 permits (`FltOps.OK`). The layout's profile supplies them
-(`Bridge.FlatProfile.flt`; docs/design/AARCH64.md, R7). Integer-to-
-floating conversion is not among them: its C rule is a function
-(`C.intToFlt`, C17 6.3.1.4p2), which `intToFltS` restates. -/
+(`Bridge.FlatProfile.flt`; docs/design/AARCH64.md, R7-i). Integer-to-
+floating conversion is not among them. C17 6.3.1.4p2 lets an inexact
+in-range conversion give either adjacent value, chosen in an
+implementation-defined manner; the C semantics fixes the repository's
+choice as a function (`C.intToFlt`, round to nearest), and `intToFltS`
+computes that same choice. -/
 structure FltOps where
   arith : FBin → (f : C.FFmt) → BitVec f.bits → BitVec f.bits → BitVec f.bits
   conv : (f f' : C.FFmt) → BitVec f.bits → BitVec f'.bits

@@ -1060,9 +1060,12 @@ def VaTgts (ta : TA) (m : Mem) (X : Cfg.Ctx) (a : Cfg.FAct) : Prop :=
 
 /-! ### Floating operations
 
-The flat machine computes the profile's result of a floating operation
-(`FlatProfile.flt`), which is one of the results the source permits
-(`IR.FltOps.OK`, a field of `FlatProfile.WF`). -/
+The flat machine computes the profile's result of a binary floating
+operation and of a conversion between floating formats
+(`FlatProfile.flt`); the bridge relates it to a source step with the
+same bits, which the source permits (`IR.FltOps.OK`, a field of
+`FlatProfile.WF`). The other floating operations (`C.fltNeg`, the
+comparisons, `itof`, `ftoi`) are the C view's functions on both sides. -/
 
 theorem fltArith_fmt {fm : FFmt} {o : LeanCFrontend.Ast.ArithOp} {a b r : Val} (h : FltArith fm o a b r) :
     isFltOf fm a = true ∧ isFltOf fm b = true := by

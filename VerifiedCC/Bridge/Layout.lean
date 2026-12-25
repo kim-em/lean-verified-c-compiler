@@ -122,14 +122,18 @@ relies on besides 64-bit values and a stack growing down from `top`
 * `envSlot`: the room an environment's call in needs above `stackLo`
   (`Cfg.EnvSP`): x86-64's `call` pushes the 8-byte return address.
 * `retSlot`: the bytes a call leaves at the top of the callee's frame
-  (`Cfg.Func.headerSize`): x86-64's return address. -/
+  (`Cfg.Func.headerSize`): x86-64's return address.
+* `flt`: the flat semantics' binary floating arithmetic and conversions
+  from one floating format to another, the same format included
+  (`IR.FltOps`; R7-i): x86-64's `farithBits` and `fconvBits`. -/
 structure FlatProfile where
   privBound : Nat
   addrBound : Nat
   excl : Nat
   envSlot : Nat
   retSlot : Nat
-  /-- The floating arithmetic and conversions (R7). -/
+  /-- The binary floating arithmetic and the conversions between floating
+  formats (R7-i); not `itof` or `ftoi`. -/
   flt : IR.FltOps
 
 /-- x86-64's profile. -/
@@ -142,9 +146,10 @@ def FlatProfile.x86_64 : FlatProfile where
   flt := .x86_64
 
 /-- What the bridge's proofs need of a profile: the layout's bound is
-below `2 ^ 64` (so are the addresses below it), and the exclusion below
+below `2 ^ 64` (so are the addresses below it), the exclusion below
 the stack is not empty (so, with `FlatLayout.WF.stackLo`, the stack
-starts at 16 or above, `FlatLayout.WF.stackLo16`). -/
+starts at 16 or above, `FlatLayout.WF.stackLo16`), and the floating
+results are ones the C view permits (`IR.FltOps.OK`). -/
 structure FlatProfile.WF (P : FlatProfile) : Prop where
   addrBound : P.addrBound < 2 ^ 64
   excl : 0 < P.excl

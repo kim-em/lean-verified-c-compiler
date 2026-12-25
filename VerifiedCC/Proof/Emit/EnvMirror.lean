@@ -60,8 +60,9 @@ namespace VerifiedCC.Proof.Emit
 
 open VerifiedCC.Sem VerifiedCC.IR VerifiedCC.Target VerifiedCC.Target.X64 VerifiedCC.Backend.X64
 
-/-- What the environment's mirror needs of the layout (see the module
-documentation; a hypothesis, owed by the link). -/
+/-- What emission needs of the layout (a hypothesis, owed by the link):
+the environment's mirror (see the module documentation) all but `flt`,
+and the bodies' floating instructions `flt`. -/
 structure EnvAgree (E : ECtx) : Prop where
   stackLo : E.FL.stackLo = E.I.base.stackLo
   top : E.FL.top = E.I.base.top
