@@ -20,7 +20,10 @@ one positional `Bool` each, so that a further flag is one more field:
   takes `StateShape`;
 * `am`: atomic operations (`Typed`'s `atom`; docs/design/ATOMICS.md,
   the A5-3 row). `GoodSAt`, `GoodStepAt` and `UnitsAt.typed` type at
-  it; the steps keep `SInvAt` and it makes progress at either value.
+  it; `SInvAt.progress` holds at either value; the steps keep `SInvAt`
+  at either value at `va = false`, and at `am = false` at `va = true`
+  (`hvv : va = true → vo = false ∧ am = false`: `Typed.func` types a
+  body at `atom := false` there, `UnitsAt.vlaVo`).
 
 `{}` is the default index, with every flag `false`. The trusted checker
 (`Frontend.Typed.checkAt`) keeps its positional flags.

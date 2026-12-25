@@ -125,7 +125,9 @@ access (`atomicAccessOf`, volatile or not), a read-modify-write of
 `AtomicRMWOpIn` on a non-volatile one (`atomicAccessNV`), or a fence.
 Not a compare-exchange, nor GCC's buffer forms. With its operands of
 the shape `AtomKids` keeps, evaluated, it is an `AtomicRedex`
-(`AtomOK.atomicRedex`); `atomic_step` gives it a step by `Step.atomic`,
+(`AtomOK.atomicRedex`); at an evaluable position of a full expression
+with no expression conflict and no open read-modify-write
+(`rmwOpen = false`), `atomic_step` gives it a step by `Step.atomic`,
 `Step.atomicVol`, `Step.atomicUB`, `Step.atomicVolUB` or
 `Step.atomicHitUB` (others, such as `Step.atomicUBSome`, may also
 apply). -/
@@ -152,9 +154,9 @@ call type's parameters (`vaClass`, `chunkOf`: so a call to a variadic definition
 `VaCallOut` for its trailing arguments' types), `__builtin_trap()` (`Step.trap`), a structure or union node of the
 unit's table `cs` (`AggOK`, `Step.exprAggUB`), or a volatile scalar load
 or assignment (`VolOK`, `Step.vol` and `Step.volUB`, once its operands
-have the shape `VolKids` keeps), or an atomic operation of A5-1's forms
-(`AtomOK`, `Step.atomic` and the others, once its operands have the
-shape `AtomKids` keeps). -/
+have the shape `VolKids` keeps), or an atomic operation of `AtomOK`'s forms
+(which include A5-1's; `Step.atomic` and the others, once its operands
+have the shape `AtomKids` keeps). -/
 def NodeOK (T : Target) (cs : Array Composite) (es : Array EnumInfo) (n : ExprNode) (ty : QualType) : Prop :=
   NodeInSlice T es n ty ∨
     (∃ f args fty gen, n = .call f args fty gen ∧ (∀ x ∈ args.toList, noAbiTy T x.ty.ty = false) ∧
@@ -736,8 +738,8 @@ def bodyVaOk (P : Program) (b : FunctionBody) : Bool :=
 the flags `F` (`Typed.checkAt F.fl P F.va F.vo F.am`: the floats slice, the
 variably modified types and volatile lvalues, which
 `Slice.QualType.sliceV?` types at `true`; volatile part (c), c-2a-iii;
-at `F.va`, `Typed.func` checks the bodies at `vol := false` whatever
-`F.vo`, `UnitsAt.vlaVo`), at `F.va` with no body of a definition of
+at `F.va`, `Typed.func` checks the bodies at `vol := false` and
+`atom := false` whatever `F.vo` and `F.am`, `UnitsAt.vlaVo`), at `F.va` with no body of a definition of
 `P.functions` holding a form excluded at `va` (`Stmt.hasVlaStore`: a VLA
 storage statement or an `excludedNode`) or declaring a VLA object
 (`bodyVaOk`), and the scoping of `Scoped`, for the target of

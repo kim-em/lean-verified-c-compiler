@@ -10,8 +10,9 @@ import VerifiedCC.C.SemTestsVolatile
 
 Concrete atomic operations admitted by `NodeOK` (`AtomOK`): a load and a
 store of `_Atomic int x`. Their operands start as source expressions of
-the shape `GE.node` and `GR.op` ask (`AtomKids`); each operand's `Red`
-step keeps the shape (`AtomKids.set`); once both are evaluated the
+the shape `GE.node` and `GR.op` ask (`AtomKids`); replacing an operand
+as a `Red` step does keeps the shape (`AtomKids.set`, checked here on
+given replacements, not on `Red` witnesses); once both are evaluated the
 operation is an `AtomicRedex`, the redex of `Step.atomic`,
 `Step.atomicVol`, `Step.atomicUB`, `Step.atomicVolUB` and
 `Step.atomicHitUB`

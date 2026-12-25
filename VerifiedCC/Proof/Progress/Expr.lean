@@ -53,11 +53,6 @@ theorem heldOK_kidsOf {n : ExprNode} {es : List Ast.Expr} (hk : kidsOf n = some 
   left
   cases n <;> simp [compoundLhs] at hl <;> simp [kidsOf] at hk <;> subst hk <;> simp
 
-theorem heldOK_vmKids {n : ExprNode} {es : List Ast.Expr} (hk : vmKids n = some es) : HeldOK n (es.map .src) := by
-  intro hl
-  left
-  cases n <;> simp [compoundLhs] at hl <;> simp [vmKids] at hk <;> subst hk <;> simp
-
 /-- `HeldOK` when one operand steps: an operand that is not evaluated,
 whose `earlyOk` the step keeps. -/
 theorem HeldOK.set {n : ExprNode} {kids : List RExpr} {i : Nat} {k k' : RExpr} (h : HeldOK n kids)

@@ -8,7 +8,8 @@ import VerifiedCC.Proof.Progress.Step
 # Progress of the source semantics for the first slice
 
 `C.progress`: linked units satisfying `UnitsAt ⟨fl, vo, false, am⟩` (see it: the linked
-target, `TypedAt fl` at either flag of the floats slice, `Scoped`, the
+target, `Typed.checkAt fl P false vo am` at either flag of the floats
+slice, of volatile lvalues and of atomic operations, `Scoped`, the
 parameters' received types (`incoming`, and up to typedef names and
 qualifiers `incomingTy`), the result facts of definitions returning in
 memory (`memRes`))

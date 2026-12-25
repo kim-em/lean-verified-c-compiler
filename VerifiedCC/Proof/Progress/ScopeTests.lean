@@ -135,10 +135,10 @@ whose value operand alone is out of scope. -/
 def lvY : Ast.Expr := .mk (.var (.local "y")) (.mk (.int .int) {} none) .lvalue default
 
 /-- The operands of the atomic operations are scoped (`scN`, A5-3): an
-atomic load, store or exchange whose object names `x` out of its scope
-is not `Scoped` (`scS`), nor is a store or exchange whose object `y` is
-in scope but whose value operand names `x`, in the value and buffer
-forms. -/
+atomic load or store whose object names `x` out of its scope is not
+`Scoped` (`scS`), nor is a store whose object `y` is in scope but whose
+value operand names `x`, in the value and buffer forms (`scS_atomics₂`
+for an exchange and a read-modify-write). -/
 theorem scS_atomics :
     (scS #[] [] (stmtOf (.atomicLoad lvX .seqCst false)), scS #[] [] (stmtOf (.atomicLoad lvX .seqCst true)),
       scS #[] [] (stmtOf (.atomicStore lvX zero .seqCst false)), scS #[] ["y"] (stmtOf (.atomicStore lvY readX .seqCst false)),
@@ -158,8 +158,9 @@ theorem scS_atomics₂ :
   decide +kernel
 
 /-- A compare-exchange, each of its three operands alone out of scope
-(value and buffer forms), and each operation of the block with `x` and
-`y` in scope `Scoped`. -/
+in the value form and `expected` in the buffer form (`scS_atomics₄`
+for the buffer form's other two), and each operation of the block with
+`x` and `y` in scope `Scoped`. -/
 theorem scS_atomics₃ :
     (scS #[] [] (stmtOf (.atomicCompareExchange lvX zero zero false .seqCst .seqCst false false)),
       scS #[] [] (stmtOf (.atomicCompareExchange zero lvX zero false .seqCst .seqCst false false)),
@@ -173,6 +174,14 @@ theorem scS_atomics₃ :
         stmtOf (.atomicCompareExchange lvX lvY readX false .seqCst .seqCst true true),
         stmtOf (.atomicFence .seqCst), stmtOf (.atomicSignalFence .seqCst)])) =
       (false, false, false, false, true) := by
+  decide +kernel
+
+/-- A buffer compare-exchange whose object, or whose desired operand,
+alone is out of scope. -/
+theorem scS_atomics₄ :
+    (scS #[] [] (stmtOf (.atomicCompareExchange lvX zero zero false .seqCst .seqCst true true)),
+      scS #[] [] (stmtOf (.atomicCompareExchange zero zero readX false .seqCst .seqCst true true))) =
+      (false, false) := by
   decide +kernel
 
 end VerifiedCC.Proof.Progress.ScopeTests
