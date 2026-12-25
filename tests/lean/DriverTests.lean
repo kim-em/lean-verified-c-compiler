@@ -1283,6 +1283,20 @@ theorem macro_names : True := by
   run_tac expectEq (undefName "LOCAL\\u00E9") "LOCAL\u00E9"
   trivial
 
+/-- **A delimited or named universal character name in a macro operand
+is refused** (`delimitedUcnOperand?`; Codex round 2 of the
+lean-c-frontend bump to `ec2bbf49`): the frontend reads `-DM\u{e9}=9` as
+a definition of `Mé`, while lean-cc's reading of `-UM\u{e9}` stops at
+`M`, so the `-U` would leave the macro defined. Joined or separate, `-D`
+or `-U`, `\u{...}` or `\N{...}`, in the name or the value; not a
+fixed-width UCN, nor another option's operand. -/
+theorem delimited_ucn_operands : True := by
+  run_tac (expectEq ([["-DM\\u{e9}=9", "-UM\\u{e9}"], ["-UM\\u{e9}"], ["-D", "M\\u{e9}=9"], ["-U", "M\\N{LATIN SMALL LETTER E WITH ACUTE}"],
+      ["-DS=\"\\u{e9}\""], ["-DM\\u00e9=9", "-UM\\u00e9"], ["-I", "-DM\\u{e9}"], ["-Xpreprocessor", "-DM\\u{e9}"], ["-DA=1", "-UB"]].map delimitedUcnOperand?)
+    [some ("-D", "M\\u{e9}=9"), some ("-U", "M\\u{e9}"), some ("-D", "M\\u{e9}=9"), some ("-U", "M\\N{LATIN SMALL LETTER E WITH ACUTE}"),
+      some ("-D", "S=\"\\u{e9}\""), none, none, none, none])
+  trivial
+
 /-- **The compile-default probe runs only when the frontend uses it**
 (#187's third to fifth reviews): C it compiles or checks without a
 code-model flag, not a plan, `-E` or `-M` alone, assembly or a link of

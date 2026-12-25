@@ -25263,6 +25263,12 @@ DRV_NORETURN = "Driver/NoreturnAttr.lean"
 DRV_VISATTR = "Driver/VisAttr.lean"
 DRV_FNADDR = "Driver/FnAddr.lean"
 MUTATIONS += [
+    dict(id="drv-delimited-ucn-operand",
+         what="delimitedUcnOperand?: a -D or -U operand with a delimited or named universal character name is not refused (a -U can leave the -D's macro defined)",
+         file="Driver/Frontend.lean",
+         hunks=[("    (v.splitOn \"\\\\u{\").length > 1 || (v.splitOn \"\\\\N{\").length > 1\n",
+                 "    false\n")],
+         test=(DRV_TESTS, "delimited_ucn_operands")),
     dict(id="drv-case-range-ellipsis",
          what="CaseRange.isRange: a `...` at depth 0 does not make a case label a GNU range",
          file=DRV_CASERANGE,

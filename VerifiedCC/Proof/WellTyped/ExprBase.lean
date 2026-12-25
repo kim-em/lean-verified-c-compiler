@@ -72,7 +72,7 @@ structure Setting (Γ : Check.Env) (X : Typed.Ctx) : Prop where
   /-- The unit's string literals are as the compiler emits them
   (`Slice.checkStrings`). -/
   strs : Slice.stringsOk X.P = true
-  /-- No linked forward entry (`NoLinked`). -/
+  /-- No linked forward entry and no linked compatible entry (`NoLinked`). -/
   noLinked : NoLinked X.P
 
 /-- The checks of `va_start`, `va_end` and `va_arg` (`Slice.vaExpr`) find

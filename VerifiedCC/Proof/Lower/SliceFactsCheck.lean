@@ -126,7 +126,8 @@ theorem check_incompleteAt {fl : Bool} {p : Program} (h : (checkAt fl p).isEmpty
 /-- **No linked forward entry** in a unit the intake accepts
 (`Slice.checkIncomplete`, lean-c-frontend#495): no entry of its table
 lists completions of other units (`Composite.linkedForward`), so no two
-of its composite types are compatible by `Compatible.linkedTag`. -/
+of its composite types are compatible by `Compatible.linkedTag` that way
+(`check_linkedCompatibleAt` rules out the other). -/
 theorem check_linkedForwardAt {fl : Bool} {p : Program} (h : (checkAt fl p).isEmpty = true) :
     ∀ e ∈ p.composites.toList, e.linkedForward = #[] := by
   simp only [checkAt, rej_append, isEmpty_append] at h

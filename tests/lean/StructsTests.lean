@@ -2462,6 +2462,13 @@ def linkedPair (tag : String) : Option Ast.Program := do
   let b ← elab? s!"struct {tag} \{ int (*p)[4]; } y;"
   (Link.link #[a, b]).toOption
 
+/-- `linkedPair` with typedefs only, so that no object or function of
+either unit uses the entries. -/
+def linkedTypedefs (tag : String) : Option Ast.Program := do
+  let a ← elab? s!"typedef struct {tag} \{ int (*p)[]; } T; int main(void) \{ return 0; }"
+  let b ← elab? s!"typedef struct {tag} \{ int (*p)[4]; } U;"
+  (Link.link #[a, b]).toOption
+
 /-- The table's `linkedCompatible` lists, and the rejections of `Slice.check`. -/
 def compatOf (p : Ast.Program) : Array (Array Nat) × List (String × String × Option SrcPos) :=
   (p.composites.map (·.linkedCompatible), (Slice.check p).toList.map rejOf)
@@ -2475,6 +2482,10 @@ theorem linked_compatible_refused : True := by
   run_tac expectEq ((linkedPair "S").map compatOf) (some (#[#[], #[2], #[1]], [("slice.type", "the structure or union table has an entry 'S' that lists other entries as compatible definitions of other units (linkedCompatible), which only a link of several translation units sets", none)]))
   run_tac expectEq ((linkedPair "").map compatOf) (some (#[#[], #[2], #[1]], [("slice.type", "the structure or union table has an entry that lists other entries as compatible definitions of other units (linkedCompatible), which only a link of several translation units sets", none)]))
   run_tac expectEq ((linkedPair "S").map fun p => (Slice.check { p with composites := p.composites.map fun d => { d with linkedCompatible := #[] } }).toList.map rejOf) (some [])
+  run_tac expectEq ((linkedPair "").map fun p => (Slice.check { p with composites := p.composites.map fun d => { d with linkedCompatible := #[] } }).toList.map rejOf) (some [])
+  -- Entries no object or function uses: typedefs only.
+  run_tac expectEq ((linkedTypedefs "S").map compatOf) (some (#[#[], #[2], #[1]], [("slice.type", "the structure or union table has an entry 'S' that lists other entries as compatible definitions of other units (linkedCompatible), which only a link of several translation units sets", none)]))
+  run_tac expectEq ((linkedTypedefs "").map compatOf) (some (#[#[], #[2], #[1]], [("slice.type", "the structure or union table has an entry that lists other entries as compatible definitions of other units (linkedCompatible), which only a link of several translation units sets", none)]))
   trivial
 
 theorem incomplete_with_members : True := by
