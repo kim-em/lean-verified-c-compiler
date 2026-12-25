@@ -7,10 +7,12 @@ import TrackerTheorems.VCG.ReachEngines
 /-!
 # Assignment of an integer expression with conditionals to a variable
 
-`x = e`, for a non-volatile integer variable `x` whose object is a cell
-(`CellAt`), as in `VerifiedCCLogic/Assign.lean`, and a right operand `e`
-of `CS` (`CondEval.lean`): pure parts, conditionals `c ? t : e'` with a
-pure condition, and integer arithmetic over them, of value `v`, as
+`x = e`, for a non-volatile variable `x` of a frontend integer type
+`.int k` other than `_Bool` (`intTy`: not an enumerated type) whose object
+is a cell (`CellAt`), as in `VerifiedCCLogic/Assign.lean`, and a right
+operand `e` of `CS` (`CondEval.lean`): pure parts (unary arithmetic only
+inside them), conditionals `c ? t : e'` with a pure condition, and binary
+integer arithmetic over them, of value `v`, as
 nauty's `save = (allsamelevel > eqlev_canon ? allsamelevel-1 : eqlev_canon);`
 (nauty.c:1051). `pureVal` has no conditional, so `Assign.lean` does not
 take these. The value computation of the right operand is sequenced
@@ -31,9 +33,14 @@ and the cell reads back `wrapInt s n v`.
 `reach_vcg_assignCS` is the statement over the frame (`Fr`), for an
 integer slot, `@[c_stmt]`: `c_vcg` builds its `CS` premise with the
 `@[c_val]` rules `CS.cond'`, `CS.condT`, `CS.condF` and `CS.asrc`, and the
-`@[c_val_low]` fallback `CS.pure`. `CS.cond'` asks a value of both arms;
-when the arm not selected has none, `CS.condT` or `CS.condF` (the
-selected arm alone) is taken instead.
+`@[c_val_low]` fallback `CS.pure`; `c_vcg` tries these rules, and closes
+the premise only when their side goals close. `CS.cond'` asks a value of
+both arms; when the arm not selected has none, `CS.cond'` fails or leaves
+side goals, and `CS.condT` or `CS.condF` (the selected arm alone) is
+taken instead if its premises close: the condition's value proved
+nonzero (or zero) and a value for the selected arm. A guard decided only
+by a hypothesis (`y > 0` for a symbolic `y`) is not normalised by
+`c_side`, so there neither closes.
 -/
 
 namespace VerifiedCC.Logic.VCG
@@ -380,8 +387,8 @@ variable {X : Ctx} {m : Mem}
 /-- **`c ? t : e` with `c` true**: the value of `t`, nothing asked of `e`
 (C17 6.5.15p4: only the selected operand is evaluated). Tagged `@[c_val]`
 after `CS.cond'`, which asks a value of both arms: when `e` has none
-(`y - 1` at `y = INT_MIN`), `CS.cond'` leaves a side goal and this
-complete match wins (`c_val`'s fallback). -/
+(`y - 1` at `y = INT_MIN`, or a read with no value), `CS.cond'` fails or
+leaves a side goal and this complete match wins (`c_val`'s fallback). -/
 theorem CS.condT {c t e : Ast.Expr} {ty : QualType} {cat : ValueCat} {loc : SrcPos} {x z : Int}
     (hc : pureVal X m c = some x) (hx : x ≠ 0) (hty : ∃ k, ty.ty = .int k) (ht : CS X m z (.src t)) :
     CS X m z (.src (.mk (.cond c t e) ty cat loc)) :=
