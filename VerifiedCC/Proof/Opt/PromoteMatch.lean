@@ -16,14 +16,16 @@ function lookup giving the source function's raw rewrite where the
 pass chose it), related to the final output by SSA construction
 (`Opt.correct_sel`). This file relates the raw program's states to the
 input's (`Match`) and proves that a source step and its raw steps from
-matched states, to states of the same shape, move the raw activations'
+matched states whose records are flow-sound (`FlowSound`, which
+`Promote.Inv` gives), to states of the same shape, move the raw activations'
 actual temporaries as a tracking does (`trk_target`), so `inv_step`
 carries the invariant along them (`inv_target`). That these raw steps
 exist along the whole execution is the simulation's:
 
 * `Match`: the same shape and memory, each raw activation the source
   one with its function rewritten where the pass chose it (`rawFn`), its
-  temporaries equal off the candidates' (`pT`), its code the rewrite of
+  temporaries equal off the candidates' (`pT`) when it runs the rewrite
+  and equal everywhere otherwise, its code the rewrite of
   the source's code from the point's analysis state (`rawBody`); the
   records are the source's points and flags with the RAW activations'
   temporaries (`recsOf`);
@@ -59,9 +61,11 @@ def rawFn (rw : Bool) (f : Func) : Func := if rw then rwFunc f else f
 /-- **The raw program**: the same linked symbols (`syms`) and
 declaration lists, and every function lookup in unit `u` giving the raw
 rewrite of the source's `f` where the pass chose it (`En u f`), `f`
-itself elsewhere. It constrains nothing else (units' globals, for
-instance); the pass's output meets it by changing only the chosen
-functions. -/
+itself elsewhere; a lookup that misses in the source misses in the raw
+program. It constrains nothing else (units' globals, for instance). The
+intermediate program, the input with the chosen functions replaced by
+their raw rewrites, meets it; the pass's output (after SSA
+construction) is related to that program by `ssaSel`, not by this. -/
 structure RawRel (En : Nat → Func → Bool) (gs gsR : List Cfg.Unit) : Prop where
   syms : syms gsR = syms gs
   decls : gsR.map (·.decls) = gs.map (·.decls)
@@ -153,12 +157,22 @@ def FrameK : Cfg.Frame → Cfg.Frame → Prop
 /-- **The same shape**: both running or both waiting, in either case
 with the same memory and frame lists of the same kinds pairwise
 (`FrameK`: a pending frame's callee, arguments, history and result
-type equal), or the same final state. -/
+type equal), or the same terminal state. -/
 def ShapeM : Cfg.State → Cfg.State → Prop
   | .run _ _ _ stk m, .run _ _ _ stkR mR => mR = m ∧ F2 FrameK stk stkR
   | .wait stk m, .wait stkR mR => mR = m ∧ F2 FrameK stk stkR
   | .wrong, .wrong | .envWrong, .envWrong | .halted, .halted | .trapped, .trapped | .refused, .refused => True
   | _, _ => False
+
+/-- Regression: pending frames of the same shape agree on the callee,
+arguments, history and result type. -/
+theorem shapeM_pending {f f' : String} {args args' : List AbiVal} {h h' : List Event} {rt rt' : Option AbiTy}
+    {d d' : Option ATemp} {b b' : List Inst} {tm tm' : Term} {a a' : Cfg.Act} {m m' : Mem}
+    (hS : ShapeM (.wait [.pending f args h rt d b tm a] m) (.wait [.pending f' args' h' rt' d' b' tm' a'] m')) :
+    f' = f ∧ args' = args ∧ h' = h ∧ rt' = rt ∧ m' = m := by
+  obtain ⟨hm, hF⟩ := hS
+  cases hF with
+  | cons hk _ => exact ⟨hk.1, hk.2.1, hk.2.2.1, hk.2.2.2, hm⟩
 
 /-- The records read off the activations, one for each of the points
 `pts`: the source activation's flag (`En` of its unit and function) and
@@ -192,13 +206,15 @@ structure Match (En : Nat → Func → Bool) (s : Cfg.State) (ts : List Trk) (sR
 
 /-! ### The raw steps of a source step -/
 
-/-- A final state: no step leaves it. -/
+/-- A terminal state (`.wrong`, `.envWrong`, `.halted`, `.trapped`,
+`.refused`): no step leaves it. Not `Cfg.lts.final`, which also holds
+of `.wait [] m`. -/
 def Fin : Cfg.State → Prop
   | .wrong | .envWrong | .halted | .trapped | .refused => True
   | _ => False
 
 /-- How many raw instructions a source step from `s` with records `ts`
-runs: those of the running instruction's raw code (one, or two for a
+emits: those of the running instruction's raw code (one, or two for a
 certified write and its added `set`), one for every other step. A
 failing write takes only the first (`RawSteps`). -/
 def rawN : Cfg.State → List Trk → Nat
@@ -208,7 +224,7 @@ def rawN : Cfg.State → List Trk → Nat
 /-- The raw steps from `sR` to `sR'` of a source step with `n` raw
 instructions, the first step with label `l`. For `n = 1`, one step. For
 `n = 2` (a certified write and its added `set`), a first step and then
-either a silent second one, or the first step's final state itself (a
+either a silent second one, or the first step's terminal state itself (a
 write that fails, such as one whose operand is undefined, ends the
 execution before the added `set`). No other count arises (`rawN` is 1
 or 2), and none is accepted. -/
@@ -219,10 +235,17 @@ def RawSteps (gsR : List Cfg.Unit) (E : EnvSpec) (log : List Event) : Nat → Cf
   | _, _, _, _ => False
 
 /-- Regression: a write that fails at its first raw step has its raw
-steps, to the final state of that step. -/
+steps, to the terminal state of that step. -/
 theorem rawSteps_two_fin {gsR : List Cfg.Unit} {E : EnvSpec} {log : List Event} {sR sM : Cfg.State}
     {l : Option Event} (h : Cfg.Step instrSem gsR E log sR l sM) (hF : Fin sM) : RawSteps gsR E log 2 sR l sM :=
   ⟨sM, h, .inr ⟨hF, rfl⟩⟩
+
+/-- Regression: no count but 1 and 2 has raw steps. -/
+theorem rawSteps_other {gsR : List Cfg.Unit} {E : EnvSpec} {log : List Event} {n : Nat} {sR sR' : Cfg.State}
+    {l : Option Event} (h1 : n ≠ 1) (h2 : n ≠ 2) : ¬ RawSteps gsR E log n sR l sR' := by
+  match n, h1, h2 with
+  | 0, _, _ => exact id
+  | n + 3, _, _ => exact id
 
 /-! ### Steps within a block -/
 
@@ -450,7 +473,7 @@ theorem shapeM_fin {s sR : Cfg.State} (h : ShapeM s sR) (hs : Fin s) : Fin sR :=
 theorem shapeM_not_fin {s sR : Cfg.State} (h : ShapeM s sR) (hR : Fin sR) : Fin s := by
   cases s <;> cases sR <;> simp_all [ShapeM, Fin]
 
-/-- Records into a final state: none. -/
+/-- Records into a terminal state: none. -/
 theorem trkTemps_fin {s s' : Cfg.State} {ts : List Trk} (h : Fin s') {sR' : Cfg.State} {pts : List Ssa.Pt} :
     TrkTemps En gs s ts s' (recsOf En (Ssa.adv gs s pts s') s' sR') := by
   cases s' <;> simp only [Fin] at h <;> (cases s <;> cases ts <;> simp [Ssa.adv, recsOf, recsL, TrkTemps])
@@ -765,8 +788,9 @@ theorem env_codes {E : EnvSpec} {log : List Event} {stkR stkR' : List Cfg.Frame}
 /-- **The environment moves the records as `TrkTemps` says**: an
 external call's return keeps its caller's candidate temporaries, a
 callback pushes the callee's record, the environment's steps that stay
-waiting keep them, and a step to a final state (`exit`, `abort`, an
-undefined callback or environment) leaves none. -/
+waiting keep them, and a step to a terminal state (`exit`, `abort`,
+undefined behaviour of a callback, or the environment breaking its
+contract) leaves none. -/
 theorem trk_wait {E : EnvSpec} {log logR : List Event} {stk : List Cfg.Frame} {m : Mem} {ts : List Trk}
     {l lR : Option Event} {sR s' sR' : Cfg.State}
     (hF : FlowSound En (.wait stk m) ts) (hM : Match En (.wait stk m) ts sR)
@@ -855,7 +879,8 @@ theorem trk_wait {E : EnvSpec} {log logR : List Event} {stk : List Cfg.Frame} {m
 
 /-- **The raw execution's records are a tracking** (`Promote.trk_target`,
 M3-c-2b-ii's first obligation): from a source state with its records
-matching a raw state (`Match`), a step of the source and the raw steps
+matching a raw state (`Match`) and flow-sound (`FlowSound`), a step of
+the source and the raw steps
 of its rewrite (`RawSteps`, `rawN`) to a state of the same shape
 (`ShapeM`) move the records as `TrkStep` says, the new records being
 read off the raw state (`recsOf`: the source's points by `Ssa.adv` and
@@ -886,7 +911,9 @@ theorem trk_target (hG : RawRel En gs gsR) {E : EnvSpec} {log logR : List Event}
 /-- **The invariant of the raw execution's own temporaries**: with
 `trk_target`, `inv_step` carries `Promote.Inv` from the records of a
 matched state to those read off the raw state after the step's raw
-steps. -/
+steps, under `inv_step`'s source premises (`SymBelow`, `hEn`,
+`Prune.Inv` before the step and `LO` after it). `FlowSound` comes from
+`Promote.Inv`. -/
 theorem inv_target {n₀ : Nat} (hS : SymBelow gs n₀)
     (hEn : ∀ u sym f, Cfg.funcIn gs u sym = some f → En u f = true → SsaIntF f) (hG : RawRel En gs gsR)
     {E : EnvSpec} {log logR : List Event} {s sR s' sR' : Cfg.State} {ts : List Trk} {l lR : Option Event}
