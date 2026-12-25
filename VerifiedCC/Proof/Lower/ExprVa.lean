@@ -46,7 +46,7 @@ lowered `vaStart` is `Red.vaStart`. -/
 theorem va_startHead {fl vo : Bool} {nm : String} {fe : Bool} {e : Ast.Expr} {ty : QualType} {k : C.RExpr}
     {n n₁ : Nat} {p : Expr .ptr} (henv : NodeEnv X G L a (.op (.builtin .vaStart ⟨[e]⟩ nm fe) ty [k]) m) (hE : X.P.enums = Y.P.enums)
     (hg : GR L a (.op (.builtin .vaStart ⟨[e]⟩ nm fe) ty [k]))
-    (ht : TRAt Y fl false vo (.op (.builtin .vaStart ⟨[e]⟩ nm fe) ty [k]))
+    (ht : TRAt Y ⟨fl, vo, false, false⟩ (.op (.builtin .vaStart ⟨[e]⟩ nm fe) ty [k]))
     (h : MRAt X G ρ m fl k n [] (some ⟨.ptr, p⟩) n₁) :
     HeadOKAt L a X G ρ m fl (.op (.builtin .vaStart ⟨[e]⟩ nm fe) ty [k]) n (.instr (.vaStart p)) [] none n₁ := by
   have hA := henv.atom
@@ -80,7 +80,7 @@ lowered `vaEnd` is `Red.vaEnd`. -/
 theorem va_endHead {fl vo : Bool} {nm : String} {fe : Bool} {e : Ast.Expr} {ty : QualType} {k : C.RExpr}
     {n n₁ : Nat} {p : Expr .ptr} (henv : NodeEnv X G L a (.op (.builtin .vaEnd ⟨[e]⟩ nm fe) ty [k]) m) (hE : X.P.enums = Y.P.enums)
     (hg : GR L a (.op (.builtin .vaEnd ⟨[e]⟩ nm fe) ty [k]))
-    (ht : TRAt Y fl false vo (.op (.builtin .vaEnd ⟨[e]⟩ nm fe) ty [k]))
+    (ht : TRAt Y ⟨fl, vo, false, false⟩ (.op (.builtin .vaEnd ⟨[e]⟩ nm fe) ty [k]))
     (h : MRAt X G ρ m fl k n [] (some ⟨.ptr, p⟩) n₁) :
     HeadOKAt L a X G ρ m fl (.op (.builtin .vaEnd ⟨[e]⟩ nm fe) ty [k]) n (.instr (.vaEnd p)) [] none n₁ := by
   have hA := henv.atom
@@ -157,7 +157,7 @@ theorem va_copyHead {fl : Bool} {vo : Bool} {nm : String} {fe : Bool} {d s : Ast
     {ks : List C.RExpr} {n n₁ : Nat} {pd ps : Expr .ptr}
     (henv : NodeEnv X G L a (.op (.builtin .vaCopy ⟨[d, s]⟩ nm fe) ty ks) m) (hE : X.P.enums = Y.P.enums)
     (hg : GR L a (.op (.builtin .vaCopy ⟨[d, s]⟩ nm fe) ty ks))
-    (ht : TRAt Y fl false vo (.op (.builtin .vaCopy ⟨[d, s]⟩ nm fe) ty ks))
+    (ht : TRAt Y ⟨fl, vo, false, false⟩ (.op (.builtin .vaCopy ⟨[d, s]⟩ nm fe) ty ks))
     (hargs : MArgsAt X G ρ m fl ks n [] [⟨.ptr, pd⟩, ⟨.ptr, ps⟩] n₁) :
     HeadOKAt L a X G ρ m fl (.op (.builtin .vaCopy ⟨[d, s]⟩ nm fe) ty ks) n (.instr (.vaCopy pd ps)) [] none n₁ := by
   have hA := henv.atom
@@ -289,7 +289,7 @@ undefined: a volatile structure (`RedUB.volVa`, by `OrdAccess.vaArg`), a
 volatile argument (`RedUB.volVaArg`), or no step at the placement
 (`RedUB.placed`). -/
 theorem va_argCore {fl vo : Bool} {ap : Ast.Expr} {ty : QualType} {k : C.RExpr} {n n₁ : Nat} {p : Expr .ptr} {t : Sty}
-    (henv : NodeEnv X G L a (.op (.vaArg ap) ty [k]) m) (hE : X.P.enums = Y.P.enums) (hgk : GR L a k) (htk : TRAt Y fl false vo k)
+    (henv : NodeEnv X G L a (.op (.vaArg ap) ty [k]) m) (hE : X.P.enums = Y.P.enums) (hgk : GR L a k) (htk : TRAt Y ⟨fl, vo, false, false⟩ k)
     (hs : styOf? X.P.enums X.T ty.ty fl = some t) (hok : vaArgTyOk ty.ty = true)
     (h : MRAt X G ρ m fl k n [] (some ⟨.ptr, p⟩) n₁) :
     HeadOKAt L a X G ρ m fl (.op (.vaArg ap) ty [k]) n (.instr (.vaArg (⟨n₁⟩ : Temp t) p (isFnPtr ty.ty))) []

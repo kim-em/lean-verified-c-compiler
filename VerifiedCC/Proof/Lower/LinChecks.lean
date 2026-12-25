@@ -652,14 +652,14 @@ end rels
 
 /-! ## Lowered expressions -/
 
-theorem node_cmp {fl fe vo : Bool} {Y : Typed.Ctx} {op k a b ty} (h : Typed.node' Y ty (.cmp op k a b fe) fl false vo = true) :
-    Typed.expr Y a fl false vo = true ∧ Typed.expr Y b fl false vo = true := by
+theorem node_cmp {am : Bool} {fl fe vo : Bool} {Y : Typed.Ctx} {op k a b ty} (h : Typed.node' Y ty (.cmp op k a b fe) fl false vo am = true) :
+    Typed.expr Y a fl false vo am = true ∧ Typed.expr Y b fl false vo am = true := by
   cases k <;> simp_all [Typed.node']
   all_goals (rename_i n; split at h <;> simp_all)
 
-theorem node_conv {fl cf fe : Bool} {rp} {Y : Typed.Ctx} {k e ty}
+theorem node_conv {am : Bool} {fl cf fe : Bool} {rp} {Y : Typed.Ctx} {k e ty}
     (hk : k = .intPromotion ∨ k = .usualArith ∨ k = .defaultArgPromotion ∨ k = .assign ∨ k = .cast)
-    {vo : Bool} (h : Typed.node' Y ty (.conv k e cf fe rp) fl false vo = true) : Typed.expr Y e fl false vo = true := by
+    {vo : Bool} (h : Typed.node' Y ty (.conv k e cf fe rp) fl false vo am = true) : Typed.expr Y e fl false vo am = true := by
   rcases hk with rfl | rfl | rfl | rfl | rfl <;> simp_all [Typed.node']
 
 /-- The operands' typing facts, from either rule of the node

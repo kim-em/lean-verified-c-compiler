@@ -45,8 +45,8 @@ theorem flt?_none_of_void {q : QualType} (h : q.ty = .void) : Slice.QualType.flt
 
 /-- A `void` node other than a `?:` has none of the floats slice's typing
 facts. -/
-theorem nodeF_void {Y : Typed.Ctx} {node : ExprNode} {ty : QualType} {vl vo : Bool}
-    (h : Typed.nodeF Y ty node vl vo = true)
+theorem nodeF_void {Y : Typed.Ctx} {node : ExprNode} {ty : QualType} {vl vo am : Bool}
+    (h : Typed.nodeF Y ty node vl vo am = true)
     (hv : ty.ty = .void) (hnc : ∀ x y z, node ≠ .cond x y z) : False := by
   have hs := slice_none_of_void (es := Y.P.enums) hv
   have hsV : Slice.QualType.sliceV? Y.P.enums ty = none := sliceAt_voidTy (vo := true) hv
@@ -88,9 +88,9 @@ theorem nodeF_void {Y : Typed.Ctx} {node : ExprNode} {ty : QualType} {vl vo : Bo
 
 /-- The typing facts of a `void` node other than a `?:`, at either
 flag, are `node'`'s. -/
-theorem expr_void {fl vl vo : Bool} {Y : Typed.Ctx} {node : ExprNode} {ty : QualType} {c l}
-    (h : Typed.expr Y (.mk node ty c l) fl vl vo = true) (hv : ty.ty = .void) (hnc : ∀ x y z, node ≠ .cond x y z) :
-    Typed.node' Y ty node fl vl vo = true := by
+theorem expr_void {fl vl vo am : Bool} {Y : Typed.Ctx} {node : ExprNode} {ty : QualType} {c l}
+    (h : Typed.expr Y (.mk node ty c l) fl vl vo am = true) (hv : ty.ty = .void) (hnc : ∀ x y z, node ≠ .cond x y z) :
+    Typed.node' Y ty node fl vl vo am = true := by
   cases fl
   · exact h
   · simp only [Typed.expr] at h
@@ -116,8 +116,8 @@ set_option maxHeartbeats 400000 in
 set_option linter.unusedSimpArgs false in
 /-- **A `void` expression with the typing facts of `Typed` has no
 lowered result.** -/
-theorem lowR_void {X : ECtx} {Y : Typed.Ctx} {va vo : Bool} :
-    ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → Typed.expr Y e fl va vo = true → e.ty.ty = .void → r = none
+theorem lowR_void {X : ECtx} {Y : Typed.Ctx} {va vo am : Bool} :
+    ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → Typed.expr Y e fl va vo am = true → e.ty.ty = .void → r = none
   | _, _, _, _, _, _, .toVoid _, _, _ => rfl
   | _, _, _, _, _, _, .vlaSizeof .., ht, hv => by
     cases va
@@ -211,9 +211,19 @@ theorem lowR_void {X : ECtx} {Y : Typed.Ctx} {va vo : Bool} :
   | _, _, _, _, _, _, .afence, _, _ | _, _, _, _, _, _, .asfence, _, _ => rfl
   | _, _, _, _, _, _, .astore .., _, hv => by
     simp only [Ast.Expr.ty] at hv; simp [storeRes, hv]
-  -- atom: generalised by A5-4
-  | _, _, _, _, _, _, .aload .., ht, _ | _, _, _, _, _, _, .axchg .., ht, _
-  | _, _, _, _, _, _, .armwOld .., ht, _ | _, _, _, _, _, _, .armwNew .., ht, _ => by atom_untyped ht
+  -- The atomic nodes with a value (A5-4): of the object's slice type,
+  -- which is no `void` type.
+  | _, _, _, _, _, _, .aload .., ht, hv | _, _, _, _, _, _, .axchg .., ht, hv
+  | _, _, _, _, _, _, .armwOld .., ht, hv | _, _, _, _, _, _, .armwNew .., ht, hv => by
+    cases am
+    · atom_untyped ht
+    · replace ht := expr_void ht hv (fun _ _ _ h => by cases h)
+      simp only [Ast.Expr.ty] at hv
+      simp only [Typed.node', Bool.and_eq_true, beq_iff_eq] at ht
+      have hs : Slice.QualType.sliceAt? Y.P.enums vo _ = _ := ht.2
+      rw [sliceAt_voidTy hv] at hs
+      rw [← hs] at ht
+      simp at ht
   | _, _, _, _, _, _, .assign .., ht, hv => by
     replace ht := expr_void ht hv (fun _ _ _ h => by cases h)
     simp only [Ast.Expr.ty] at hv
@@ -347,7 +357,7 @@ theorem lowR_void {X : ECtx} {Y : Typed.Ctx} {va vo : Bool} :
     cases va <;> cases vo <;> (revert ht; simp only [Typed.expr, Typed.node', Typed.qIsVoidPtr, Typed.qIsVPtr, vmSlice_void hv, hv, VerifiedCC.C.fromVoidPtr, Typed.qIsInt, Typed.qIsIntTy, Typed.isIntTy, Typed.constOk, Typed.qIsPtr, Typed.qIsFnPtr, Typed.isFnPtrE, Typed.isScalar, Typed.isPtr, Typed.isInt, Typed.tyOf, Typed.qIsBool, Bool.and_eq_true, beq_iff_eq, Bool.or_eq_true, and_imp, hs, hsV, identityPtrCast_none hsV]; intros; simp_all [eq_comm (a := (none : Option Slice.Ty))])
 
 /-- The operands of a typed `void` `?:` are typed `void` expressions. -/
-theorem condVoid_kids {vo : Bool} {fl : Bool} {Y : Typed.Ctx} {c a b ty cc l} (h : SrcTAt Y fl false vo (.mk (.cond c a b) ty cc l))
+theorem condVoid_kids {vo : Bool} {fl : Bool} {Y : Typed.Ctx} {c a b ty cc l} (h : SrcTAt Y ⟨fl, vo, false, false⟩ (.mk (.cond c a b) ty cc l))
     (hv : ty.ty = .void) :
     Typed.expr Y a fl false vo = true ∧ a.ty.ty = .void ∧ Typed.expr Y b fl false vo = true ∧ b.ty.ty = .void := by
   have hn : ∀ (h : Typed.node' Y ty (.cond c a b) fl false vo = true),
@@ -378,7 +388,7 @@ theorem condVoid_kids {vo : Bool} {fl : Bool} {Y : Typed.Ctx} {c a b ty cc l} (h
 /-- **The premise of `MRAt.condVoidRight`**: the chosen operand of a typed
 `void` `?:` has no lowered result. -/
 theorem condVoid_branch {vo : Bool} {fl : Bool} {X : ECtx} {Y : Typed.Ctx} {c a b ty cc l}
-    (h : SrcTAt Y fl false vo (.mk (.cond c a b) ty cc l)) (hv : ty.ty = .void) (br : Bool) {n code r n'}
+    (h : SrcTAt Y ⟨fl, vo, false, false⟩ (.mk (.cond c a b) ty cc l)) (hv : ty.ty = .void) (br : Bool) {n code r n'}
     (hl : LowRAt X fl (if br then a else b) n code r n') : r = none := by
   obtain ⟨ha, hav, hb, hbv⟩ := condVoid_kids h hv
   cases br
@@ -388,7 +398,7 @@ theorem condVoid_branch {vo : Bool} {fl : Bool} {X : ECtx} {Y : Typed.Ctx} {c a 
 /-- The right operand of a typed `void` comma is a typed `void`
 expression, so it has no lowered result. -/
 theorem commaVoid_right {vo : Bool} {fl : Bool} {X : ECtx} {Y : Typed.Ctx} {a b ty cc l}
-    (h : SrcTAt Y fl false vo (.mk (.comma a b) ty cc l)) (hv : ty.ty = .void) {n code r n'} (hl : LowRAt X fl b n code r n') :
+    (h : SrcTAt Y ⟨fl, vo, false, false⟩ (.mk (.comma a b) ty cc l)) (hv : ty.ty = .void) {n code r n'} (hl : LowRAt X fl b n code r n') :
     r = none := by
   rcases h with h | h | h | h
   · replace h := expr_void h hv (fun _ _ _ h => by cases h)

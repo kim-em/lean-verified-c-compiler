@@ -512,9 +512,9 @@ theorem slice_void {es : Array EnumInfo} {q : QualType} (h : Slice.isVoidTy q = 
 /-- `Typed`'s arm for a one-operand builtin other than `va_start` and
 `va_end` (varargs-defs PR 1b): a byte swap or bit count
 (`Typed.bitBuiltinOk`). -/
-theorem node'_bit {X : Typed.Ctx} {ty : QualType} {b : Builtin} {e : Ast.Expr} {nm : String} {fe fl vla vo : Bool}
+theorem node'_bit {X : Typed.Ctx} {ty : QualType} {b : Builtin} {e : Ast.Expr} {nm : String} {fe fl vla vo am : Bool}
     (hb : b ≠ .vaStart ∧ b ≠ .vaEnd) :
-    Typed.node' X ty (.builtin b ⟨[e]⟩ nm fe) fl vla vo = (Typed.expr X e fl vla vo &&
+    Typed.node' X ty (.builtin b ⟨[e]⟩ nm fe) fl vla vo am = (Typed.expr X e fl vla vo am &&
       Typed.bitBuiltinOk b (Typed.tyOf X.P.enums e vo) (match vo with | false => Slice.QualType.slice? X.P.enums ty | true => Slice.QualType.sliceV? X.P.enums ty)) := by
   cases b <;> first | exact absurd rfl hb.1 | exact absurd rfl hb.2 | (simp only [Typed.node']; done) | rfl
 
@@ -578,11 +578,18 @@ theorem sty_scalar (τ : Ty) : IsIntSty (sty τ) ∨ sty τ = .ptr := by
 /-- The expression context of the lowering and the typing context
 `Typed.Ctx` describe the same function, of units that agree on the
 lowering's view (`Lower.UnitView`: the typing context's unit's view is
-the lowering's), every variable it types having a slot. -/
+the lowering's), every variable it types having a slot, for the same
+target (the typing's facts of an atomic object's access are at its
+target, `Typed.atomTyOf`). -/
 structure Compat (X : ECtx) (Y : Typed.Ctx) : Prop where
   T : X.T = Target.x86_64_linux
   P : X.P = Y.P.view
   slot : ∀ x, (Y.varTy x).isSome → (X.slotOf x).isSome
+  YT : Y.T = X.T
+
+/-- The typing context's target is x86-64 (`Compat.YT`, `Compat.T`). -/
+theorem Compat.typedT {X : ECtx} {Y : Typed.Ctx} (hc : Compat X Y) : Y.T = Target.x86_64_linux :=
+  hc.YT.trans hc.T
 
 theorem succ_styOf' {es : Array EnumInfo} {T : Target} (hT : T = Target.x86_64_linux) {q : QualType} {τ : Ty} {fl : Bool}
     (h : Slice.QualType.slice? es q = some τ) : Succ (styOf es T q fl) (· = sty τ) := by

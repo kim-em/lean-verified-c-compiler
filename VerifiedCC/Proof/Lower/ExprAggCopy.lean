@@ -168,16 +168,19 @@ theorem not_aggSrcOverlap_read {f : C.Footprint} {m : C.Mem} {e : Ast.Expr} {bs 
 /-! ### The head -/
 
 /-- A node of `NodeOK` that is not of `NodeInSlice`, a call,
-`__builtin_trap()` or a volatile access (`VolOK`) is a structure or union node (`AggOK`). -/
+`__builtin_trap()`, a volatile access (`VolOK`) or an atomic operation
+(`AtomOK`) is a structure or union node (`AggOK`). -/
 theorem aggOK_of_noSlice {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite} {nd : ExprNode} {ty : QualType} (h : NodeOK T cs es nd ty)
     (hn : ¬ C.NodeInSlice T es nd ty) (hc : ∀ f args fty gen, nd ≠ .call f args fty gen)
-    (ht : ∀ nm fe, nd ≠ .builtin .trap ⟨[]⟩ nm fe) (hv : ¬ VolOK T es nd ty) : AggOK T cs es nd ty := by
-  rcases h with h | ⟨f, args, fty, gen, rfl, -⟩ | ⟨nm, fe, rfl⟩ | h | h
+    (ht : ∀ nm fe, nd ≠ .builtin .trap ⟨[]⟩ nm fe) (hv : ¬ VolOK T es nd ty)
+    (hat : ¬ AtomOK T es nd := by simp [AtomOK]) : AggOK T cs es nd ty := by
+  rcases h with h | ⟨f, args, fty, gen, rfl, -⟩ | ⟨nm, fe, rfl⟩ | h | h | h
   · exact absurd h hn
   · exact absurd rfl (hc f args fty gen)
   · exact absurd rfl (ht nm fe)
   · exact h
   · exact absurd h hv
+  · exact absurd h hat
 
 theorem accessOf_comp {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {q : QualType} {k : Nat} (h : q.ty = .composite k) : C.accessOf T es q = none := by
   simp [C.accessOf, C.chunkOf, h]
@@ -300,7 +303,7 @@ theorem copy_aggSteps (hE : X.P.enums = Y.P.enums) {fl : Bool} {vo : Bool} {lv e
     {ty : QualType} {kl ke : C.RExpr} {n n₁ n₂ k sz : Nat} {pa pb : Expr .ptr}
     (henv : NodeEnv X G L a (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty [kl, .op (.conv .lvalue e cf fe rp) rty [ke]]) m)
     (hg : GR L a (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty [kl, .op (.conv .lvalue e cf fe rp) rty [ke]]))
-    (ht : TRAt Y fl false vo (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty [kl, .op (.conv .lvalue e cf fe rp) rty [ke]]))
+    (ht : TRAt Y ⟨fl, vo, false, false⟩ (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty [kl, .op (.conv .lvalue e cf fe rp) rty [ke]]))
     (hk : lv.ty.ty = .composite k) (hl : MLAt X G ρ m fl kl n [] pa n₁) (he : MLAt X G ρ m fl ke n₁ [] pb n₂)
     (hz : AggCopy X k sz) :
     (∀ ρ' m', InstrStep G ρ (.copy pa pb sz (Compile.aggPad X.T X.P.composites X.P.enums k sz)) m ρ' m' →
@@ -311,7 +314,7 @@ theorem copy_aggSteps (hE : X.P.enums = Y.P.enums) {fl : Bool} {vo : Bool} {lv e
           [kl, .op (.conv .lvalue e cf fe rp) rty [ke]]) m) := by
   have hA := henv.atom
   have hgc : GR L a (.op (.conv .lvalue e cf fe rp) rty [ke]) := gr_kid hg (by simp)
-  have htc : TRAt Y fl false vo (.op (.conv .lvalue e cf fe rp) rty [ke]) := tr_kid ht (by simp)
+  have htc : TRAt Y ⟨fl, vo, false, false⟩ (.op (.conv .lvalue e cf fe rp) rty [ke]) := tr_kid ht (by simp)
   -- The structure: of the left operand's type, one the slice assigns.
   have hek : e.ty.ty = .composite k := by
     rcases tr_nodeFl ht (fun _ _ => rfl) (fun _ _ => rfl) with ⟨-, hf, -⟩ | h
@@ -359,7 +362,7 @@ theorem copy_aggHeadOp (hE : X.P.enums = Y.P.enums) {fl : Bool} {vo : Bool} {lv 
     {ty : QualType} {kl ke : C.RExpr} {n n₁ n₂ k sz : Nat} {pa pb : Expr .ptr}
     (henv : NodeEnv X G L a (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty [kl, .op (.conv .lvalue e cf fe rp) rty [ke]]) m)
     (hg : GR L a (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty [kl, .op (.conv .lvalue e cf fe rp) rty [ke]]))
-    (ht : TRAt Y fl false vo (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty [kl, .op (.conv .lvalue e cf fe rp) rty [ke]]))
+    (ht : TRAt Y ⟨fl, vo, false, false⟩ (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty [kl, .op (.conv .lvalue e cf fe rp) rty [ke]]))
     (hk : lv.ty.ty = .composite k) (hl : MLAt X G ρ m fl kl n [] pa n₁) (he : MLAt X G ρ m fl ke n₁ [] pb n₂)
     (hz : AggCopy X k sz) :
     HeadOKAt L a X G ρ m fl (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty
@@ -372,7 +375,7 @@ theorem copy_aggHead (hE : X.P.enums = Y.P.enums) {fl : Bool} {vo : Bool} {lv e 
     (henv : NodeEnv X G L a (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty
       [kl, .src (.mk (.conv .lvalue e cf fe rp) rty c' l')]) m)
     (hg : GR L a (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty [kl, .src (.mk (.conv .lvalue e cf fe rp) rty c' l')]))
-    (ht : TRAt Y fl false vo (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty [kl, .src (.mk (.conv .lvalue e cf fe rp) rty c' l')]))
+    (ht : TRAt Y ⟨fl, vo, false, false⟩ (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty [kl, .src (.mk (.conv .lvalue e cf fe rp) rty c' l')]))
     (hk : lv.ty.ty = .composite k) (hl : MLAt X G ρ m fl kl n [] pa n₁) (he : LowLAt X fl e n₁ [] pb n₂)
     (hz : AggCopy X k sz) :
     HeadOKAt L a X G ρ m fl (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty

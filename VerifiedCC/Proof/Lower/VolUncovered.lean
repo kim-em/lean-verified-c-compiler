@@ -120,7 +120,7 @@ theorem not_lit_typed (h : NodeTypedAt Y fl vla vol n ty) : ∀ x st, n ≠ .com
 (`SrcTAt`, at any `vol`): one typed as an expression, an lvalue or a
 callee (`nodeTyped_not_uncovered`), or the right operand of a structure
 or union assignment (`AggSrcT`), an lvalue conversion. -/
-theorem srcT_not_uncovered {vo : Bool} (h : SrcTAt Y fl false vo (.mk n ty c l)) (hu : Uncovered n) : False := by
+theorem srcT_not_uncovered {vo : Bool} (h : SrcTAt Y ⟨fl, vo, false, false⟩ (.mk n ty c l)) (hu : Uncovered n) : False := by
   rcases h with h | h | h | ⟨_, _, _, _, _, _, _, _, he, -⟩
   · exact typed_not_uncovered h hu
   · exact lvalue_not_uncovered h hu
@@ -134,13 +134,13 @@ the lowering invariant's consumers, which hold `TRAt`: `NodeTypedAt` and
 its `_typed` lemmas stay the interface of the source typing, without the
 `AggSrcT` arm. They have no consumer in the lowering proof yet; the
 first one wires them. -/
-theorem tr_not_uncovered {vo : Bool} {kids : List C.RExpr} (h : TRAt Y fl false vo (.op n ty kids)) (hu : Uncovered n) :
+theorem tr_not_uncovered {vo : Bool} {kids : List C.RExpr} (h : TRAt Y ⟨fl, vo, false, false⟩ (.op n ty kids)) (hu : Uncovered n) :
     False := by
   cases h with
   | op hs _ => obtain ⟨_, _, hs⟩ := hs; exact srcT_not_uncovered hs hu
 
 /-- **No bit-field access** at a redex with the runtime typing facts. -/
-theorem bfAccessed_tr {vo : Bool} {kids : List C.RExpr} (h : TRAt Y fl false vo (.op n ty kids)) :
+theorem bfAccessed_tr {vo : Bool} {kids : List C.RExpr} (h : TRAt Y ⟨fl, vo, false, false⟩ (.op n ty kids)) :
     C.bfAccessed (.op n ty kids) = none := by
   rcases hb : C.bfAccessed (.op n ty kids) with _ | ⟨x, c, i, bty, p⟩
   · rfl
@@ -150,7 +150,7 @@ theorem bfAccessed_tr {vo : Bool} {kids : List C.RExpr} (h : TRAt Y fl false vo 
 
 /-- **No `va_list` access** at a redex with the runtime typing facts,
 other than a `va_start`, `va_end`, `va_copy` or `va_arg`'s (as `vaAccessed_typed`). -/
-theorem vaAccessed_tr {vo : Bool} {kids : List C.RExpr} (h : TRAt Y fl false vo (.op n ty kids))
+theorem vaAccessed_tr {vo : Bool} {kids : List C.RExpr} (h : TRAt Y ⟨fl, vo, false, false⟩ (.op n ty kids))
     (hn : ∀ b args nm fe, n = .builtin b args nm fe → b ≠ .vaStart ∧ b ≠ .vaEnd ∧ b ≠ .vaCopy) (hva : ∀ ap, n ≠ .vaArg ap) :
     C.vaAccessed (.op n ty kids) = [] := by
   unfold C.vaAccessed
@@ -163,7 +163,7 @@ theorem vaAccessed_tr {vo : Bool} {kids : List C.RExpr} (h : TRAt Y fl false vo 
     | (exfalso; rename_i heq; cases heq; exact hva _ rfl)
 
 /-- **No compound literal** at a redex with the runtime typing facts. -/
-theorem not_lit_tr {vo : Bool} {kids : List C.RExpr} (h : TRAt Y fl false vo (.op n ty kids)) :
+theorem not_lit_tr {vo : Bool} {kids : List C.RExpr} (h : TRAt Y ⟨fl, vo, false, false⟩ (.op n ty kids)) :
     ∀ x st, n ≠ .compoundLit x st := by
   rintro x st rfl; exact tr_not_uncovered h trivial
 

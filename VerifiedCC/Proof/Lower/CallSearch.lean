@@ -167,7 +167,7 @@ theorem argList_abi {fl vo : Bool} {Y : Typed.Ctx} {es : List Ast.Expr} {qs : Li
   | true => exact argList_abi_true h hv
 
 theorem call_argList {fl vo : Bool} {Y : Typed.Ctx} {fn args fty gen ty c l}
-    (h : SrcTAt Y fl false vo (.mk (.call fn args fty gen) ty c l)) :
+    (h : SrcTAt Y ⟨fl, vo, false, false⟩ (.mk (.call fn args fty gen) ty c l)) :
     Typed.argList Y args.toList (Frontend.Slice.callType fty args).params fl false vo = true := by
   cases fl with
   | false =>
@@ -252,7 +252,7 @@ theorem callSearch {fl : Bool} : CallSearchAt fl := by
   · exact .inl hbad
   by_cases hcf : C.ExprConflict (K₁ h')
   · exact .inl (silentBad_of_star hstar (silentBad_of_conflict hcf))
-  have hsrc : ∃ c l, SrcTAt _ fl false vo (.mk (.call fn cargs fty gen) ty c l) := (tr_op hth).1
+  have hsrc : ∃ c l, SrcTAt _ ⟨fl, vo, false, false⟩ (.mk (.call fn cargs fty gen) ty c l) := (tr_op hth).1
   obtain ⟨cc, ll, hsrc⟩ := hsrc
   refine .inr ⟨K₁ h', m, fn, cargs, fty, gen, ty, .val vp fpf :: ks', vp, ws, fpf :: fps, X, hstar, hmem, hcf, hgood.1.2,
     fun x => ⟨_, hK₁ h' x⟩, by simp [C.valsOf, hvals], ?_, hvp, evalList_of hpw,

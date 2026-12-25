@@ -78,7 +78,7 @@ variable {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Typed.Ctx} {ρ
 /-- The typing of an overflow-checking builtin, at either flag: no
 floating node. -/
 theorem ovf_node {vo : Bool} {fl : Bool} {o : OverflowOp} {args : Array Ast.Expr} {nm : String} {fe : Bool} {ty : QualType}
-    {ks : List C.RExpr} (ht : TRAt Y fl false vo (.op (.builtin (.overflow o) args nm fe) ty ks)) :
+    {ks : List C.RExpr} (ht : TRAt Y ⟨fl, vo, false, false⟩ (.op (.builtin (.overflow o) args nm fe) ty ks)) :
     Typed.node' Y ty (.builtin (.overflow o) args nm fe) fl false vo = true := by
   obtain ⟨⟨c, l, hs⟩, -⟩ := tr_op ht
   exact node'_builtin hs
@@ -224,7 +224,7 @@ theorem ovf_start {fl : Bool} {vo : Bool} {nm : String} {fe : Bool} {o : Overflo
     {s : St} {rest : List St}
     (henv : NodeEnv X G L a (.op (.builtin (.overflow o) ⟨[a₁, a₂, a₃]⟩ nm fe) ty ks) m) (hE : X.P.enums = Y.P.enums)
     (hg : GR L a (.op (.builtin (.overflow o) ⟨[a₁, a₂, a₃]⟩ nm fe) ty ks))
-    (ht : TRAt Y fl false vo (.op (.builtin (.overflow o) ⟨[a₁, a₂, a₃]⟩ nm fe) ty ks))
+    (ht : TRAt Y ⟨fl, vo, false, false⟩ (.op (.builtin (.overflow o) ⟨[a₁, a₂, a₃]⟩ nm fe) ty ks))
     (hk : C.ovfTarget [a₁, a₂, a₃] = some (k, pq))
     (hargs : MArgsAt X G ρ m fl ks n [] [⟨.int wa sa, ea⟩, ⟨.int wb sb, eb⟩, ⟨.ptr, ep⟩] n₁)
     (hs : styOf? X.P.enums X.T pq.ty fl = some (.int wk sk)) (hal : C.alignOf X.T X.P.enums pq.ty = some al)

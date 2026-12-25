@@ -10,7 +10,7 @@ import VerifiedCC.Proof.Lower.TotalVolTests
 
 `lowerAt fl · vo` runs the intake's decision at the flag `vo` of volatile
 lvalues (`sourceCheckAt fl · vo`). Its setting is `SettingAt fl vo`, whose
-`units` are the progress invariant's facts at `vo` (`UnitsAt ⟨fl, vo, false⟩`), and
+`units` are the progress invariant's facts at `vo` (`UnitsAt ⟨fl, vo, false, false⟩`), and
 `settingAt` and `correctAt` hold at every `vo`.
 
 - The closed unit of `ClosedAtTests` lowers at `vol := true` as at

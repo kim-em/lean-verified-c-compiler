@@ -6689,6 +6689,12 @@ MUTATIONS += [
          file="VerifiedCCSpec/Frontend/Scoped.lean",
          hunks=[('  | .builtin _ args _ _ => scArgs es B args\n', "")],
          test=(SCOPE_TESTS, "scN_builtin")),
+    dict(id="a5-3-scoped-atomic-store",
+         what="Scoped (scN): an atomic store's operands are not scoped",
+         file="VerifiedCCSpec/Frontend/Scoped.lean",
+         hunks=[("  | .atomicStore a b _ _ | .atomicExchange a b _ _ | .atomicRMW _ a b _ _ => scE es B a && scE es B b\n",
+                 "  | .atomicExchange a b _ _ | .atomicRMW _ a b _ _ => scE es B a && scE es B b\n")],
+         test=(SCOPE_TESTS, "scS_atomics")),
 ]
 
 # --- Issue #70: `imageProblems` checks our branches in one pass
