@@ -149,16 +149,20 @@ may run in parallel.
   in an admitted object no byte that holds a field holds a volatile
   bit. Refusing is allowed (decision 72). BF-5 records the limit in
   COMPLETENESS.md and in its digest line.
-- **Wide fields' read-modify-writes (a completeness limit, BF-4a).**
-  `++`, `--` and a compound assignment whose computation type is the
-  frontend's type of a field wider than `int` (`IntKind.bits`: `p->z++`
-  for `unsigned long z : 40` or `long z : 33`, or `p->z += 1`) are
-  refused by the lowering, that type being outside its types
-  (`Lower.styOf?`; `LowerTestsBitfield`). A full-width field keeps its
-  declared type, and an `unsigned long` operand gives `unsigned long`
-  (C17 6.3.1.1p2, 6.3.1.8p1); those, and every load and assignment, are
-  lowered. BF-5 keeps the refused ones out at intake and records the
-  limit in COMPLETENESS.md beside the volatile one.
+- **Wide fields in arithmetic (a completeness limit, BF-4a).** A field
+  wider than `int` that does not fill its type promotes to the
+  frontend's type of the field (`IntKind.bits`: GCC's wide-field
+  promotion, an implementation choice), which is outside the lowering's
+  types (`Lower.styOf?`). An access whose computation, or an operand's
+  promoted type, is that type is refused: `p->z++` and `p->z += 1` for
+  `unsigned long z : 40` or `long z : 33`, an assignment of `p->z + 1`,
+  and `p->y += p->z` or `p->y <<= p->z` with `z` such a field. Loads and
+  plain assignments of such a field are lowered, as are the
+  full-width `unsigned long x : 64`'s arithmetic (it keeps its type) and
+  `p->z += v` with `unsigned long v` (computed in `unsigned long`; C17
+  6.3.1.1p2, 6.3.1.8p1) (`LowerTestsBitfield`). BF-5 keeps the refused
+  ones out at intake and records the limit in COMPLETENESS.md beside
+  the volatile one.
 - **`slice.bf-unseq`** (decision 72): an unsequenced pair of bit-field
   accesses, one a write, with distinct designations and the same first
   bit and width, is refused. `Touch.Same` makes two such fields of

@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.IR.Lc.LowerTestsVolatile
+import VerifiedCC.Proof.Select.BitFieldTests
 
 /-!
 # Tests of the lowering of bit-field accesses (docs/design/BITFIELDS.md, BF-4a)
@@ -27,15 +28,22 @@ both), which the last section checks.
 namespace VerifiedCC.IR.Lc.LowerTestsBitfield
 
 open LeanCFrontend VerifiedCC.IR VerifiedCC.Compile VerifiedCC.IR.Lc.LowerTests
-open VerifiedCC.IR.Lc.LowerTestsVolatile (styS)
+
+/-- An IR type, briefly, the floating formats distinguished. -/
+def styS : Sty → String
+  | .int w s => s!"{if s then "i" else "u"}{w.n}"
+  | .ptr => "ptr"
+  | .flt .f32 => "f32"
+  | .flt .f64 => "f64"
 
 /-- A field's layout: its unit's offset and size, bit position, width
 and signedness. -/
 def bfS (bf : Ast.BitFieldLayout) : String :=
   s!"[{bf.unitOffset}/{bf.unitSize} @{bf.bitPos} w{bf.width}{if bf.signed then "s" else "u"}]"
 
-/-- An IR expression, every temporary with its type (`Lc` names a
-temporary by its index and its type): constants with their type,
+/-- An IR expression, every temporary with its type (`styS`, the
+floating formats distinguished; `Lc` names a temporary by its index
+and its type): constants with their type,
 slot and symbol addresses, the integer operators, conversions with the
 type converted to, and the conversions between floating and integer
 types; other floating forms as `?`. -/
@@ -109,6 +117,7 @@ def accBoth (src : String) : List String :=
   if a == b then a else a ++ ["--- floats"] ++ b
 
 
+
 /-- A structure with an unsigned field, a plain `int` one (signed,
 docs/PROFILE.md) and a wide one. -/
 def T1 := "struct b { unsigned x : 3; int y : 5; unsigned long z : 40; }; "
@@ -168,7 +177,9 @@ read back by a `bfload`. -/
 -- A floating value assigned is converted to the field's type first
 -- (`ftoi`), and that value stored (C17 6.3.1.4p1).
 #guard accOf (T1 ++ "void f(struct b *p, double d) { p->x = d; }") true =
-  ["scope []", "t0:ptr := load @&slot0 al8", "t1:flt := load @&slot1 al8", "t2:u32 := ftoi:u32(t1:flt)", "bfstore @t0:ptr t2:u32 [0/4 @0 w3u] sz8", "t3:u32 := bfload @t0:ptr [0/4 @0 w3u] sz8", "end"]
+  ["scope []", "t0:ptr := load @&slot0 al8", "t1:f64 := load @&slot1 al8", "t2:u32 := ftoi:u32(t1:f64)", "bfstore @t0:ptr t2:u32 [0/4 @0 w3u] sz8", "t3:u32 := bfload @t0:ptr [0/4 @0 w3u] sz8", "end"]
+#guard accOf (T1 ++ "void f(struct b *p, float d) { p->x = d; }") true =
+  ["scope []", "t0:ptr := load @&slot0 al8", "t1:f32 := load @&slot1 al4", "t2:u32 := ftoi:u32(t1:f32)", "bfstore @t0:ptr t2:u32 [0/4 @0 w3u] sz8", "t3:u32 := bfload @t0:ptr [0/4 @0 w3u] sz8", "end"]
 
 /-! ### Compound assignments, `++` and `--`: in the computation type
 
@@ -180,13 +191,19 @@ for the postfix forms. -/
 -- The right operand is evaluated before the field is read.
 #guard accBoth (T1 ++ "long f(struct b *p, long v) { return p->y *= v; }") =
   ["scope []", "t0:ptr := load @&slot0 al8", "t1:i64 := load @&slot1 al8", "t2:i32 := bfload @t0:ptr [0/4 @3 w5s] sz8", "t3:i64 := i64(t2:i32)", "t4:i64 := (t3:i64 * t1:i64)", "t5:i32 := i32(t4:i64)", "bfstore @t0:ptr t5:i32 [0/4 @3 w5s] sz8", "t6:i32 := bfload @t0:ptr [0/4 @3 w5s] sz8", "t7:i64 := i64(t6:i32)", "ret t7:i64", "end"]
--- The designator is evaluated once, then the right operand (a call),
--- then the field is read (C17 6.5.16.2p3).
+-- The designator is evaluated once (C17 6.5.16.2p3), before the right
+-- operand, a call (the lowering's order: C17 6.5.16p3 leaves the two
+-- unsequenced); the field is read after the call returns
+-- (`Red.bfCompound` reads it once both operands are values).
 #guard accBoth (T1 ++ T2 ++ "int f(void) { return base()->nested.y += rhs(); }") =
   ["scope []", "t0:ptr := call base()", "t1:ptr := ptrAdd t0:ptr 8:i64 x1", "t2:i32 := call rhs()", "t3:i32 := bfload @t1:ptr [0/4 @3 w5s] sz8", "t4:i32 := i32(t3:i32)", "t5:i32 := (t4:i32 + t2:i32)", "t6:i32 := i32(t5:i32)", "bfstore @t1:ptr t6:i32 [0/4 @3 w5s] sz8", "t7:i32 := bfload @t1:ptr [0/4 @3 w5s] sz8", "ret t7:i32", "end"]
--- A shift keeps its count's own type (C17 6.5.7p3).
+-- A shift's count is integer-promoted on its own and keeps its
+-- promoted type (C17 6.5.7p3): an `unsigned long` stays one, an
+-- `unsigned char` becomes `int`; the right shift of `>>=`.
 #guard accBoth (T1 ++ "int f(struct b *p, unsigned long n) { return p->x <<= n; }") =
   ["scope []", "t0:ptr := load @&slot0 al8", "t1:u64 := load @&slot1 al8", "t2:u32 := bfload @t0:ptr [0/4 @0 w3u] sz8", "t3:i32 := i32(t2:u32)", "t4:i32 := (t3:i32 << t1:u64)", "t5:u32 := u32(t4:i32)", "bfstore @t0:ptr t5:u32 [0/4 @0 w3u] sz8", "t6:u32 := bfload @t0:ptr [0/4 @0 w3u] sz8", "t7:i32 := i32(t6:u32)", "ret t7:i32", "end"]
+#guard accBoth (T1 ++ "int f(struct b *p, unsigned char n) { return p->x >>= n; }") =
+  ["scope []", "t0:ptr := load @&slot0 al8", "t1:u8 := load @&slot1 al1", "t2:i32 := i32(t1:u8)", "t3:u32 := bfload @t0:ptr [0/4 @0 w3u] sz8", "t4:i32 := i32(t3:u32)", "t5:i32 := (t4:i32 >> t2:i32)", "t6:u32 := u32(t5:i32)", "bfstore @t0:ptr t6:u32 [0/4 @0 w3u] sz8", "t7:u32 := bfload @t0:ptr [0/4 @0 w3u] sz8", "t8:i32 := i32(t7:u32)", "ret t8:i32", "end"]
 -- Each of `++` and `--`, prefix and postfix: the prefix forms give the
 -- read-back, the postfix ones the value read first.
 #guard accBoth (T1 ++ "int f(struct b *p) { return p->x++; }") =
@@ -200,24 +217,25 @@ for the postfix forms. -/
 -- A 32-bit `unsigned long` field computes in `unsigned int`.
 #guard accBoth "struct g { unsigned long z : 32; }; long f(struct g *p) { return p->z++; }" =
   ["scope []", "t0:ptr := load @&slot0 al8", "t1:u64 := bfload @t0:ptr [0/8 @0 w32u] sz8", "t2:u32 := u32(t1:u64)", "t3:u32 := (t2:u32 + 1:u32)", "t4:u64 := u64(t3:u32)", "bfstore @t0:ptr t4:u64 [0/8 @0 w32u] sz8", "t5:u64 := bfload @t0:ptr [0/8 @0 w32u] sz8", "t6:i64 := i64(t1:u64)", "ret t6:i64", "end"]
--- These fields wider than `int`'s compute in the frontend's type of the
--- field (`IntKind.bits`), outside the lowering's types (a completeness
--- limit): its `++`, and a compound assignment whose other operand is
--- `int`.
+-- These fields wider than `int` promote to the frontend's type of the
+-- field (`IntKind.bits`; GCC's wide-field promotion, an implementation
+-- choice), outside the lowering's types (a completeness limit): their
+-- `++`, and a compound assignment whose other operand is `int`.
 #guard accBoth (T1 ++ "long f(struct b *p) { return p->z++; }") = ["internal: a type outside the lowering's scalar types"]
 #guard accBoth (T1 ++ "long f(struct b *p) { return p->z += 1; }") = ["internal: a type outside the lowering's scalar types"]
 #guard accBoth "struct g { long z : 33; }; long f(struct g *p) { return p->z++; }" = ["internal: a type outside the lowering's scalar types"]
--- The controls: a full-width field keeps its declared type, and the
--- usual arithmetic conversions give a wide field and an `unsigned long`
--- `unsigned long` (C17 6.3.1.1p2, 6.3.1.8p1).
+-- The controls: the full-width `unsigned long x : 64` keeps its declared
+-- type, and the 40-bit `z` with an ordinary `unsigned long` operand
+-- computes in `unsigned long` (C17 6.3.1.1p2, 6.3.1.8p1).
 #guard accBoth "struct g { unsigned long x : 64; }; long f(struct g *p) { return p->x++; }" =
   ["scope []", "t0:ptr := load @&slot0 al8", "t1:u64 := bfload @t0:ptr [0/8 @0 w64u] sz8", "t2:u64 := u64(t1:u64)", "t3:u64 := (t2:u64 + 1:u64)", "t4:u64 := u64(t3:u64)", "bfstore @t0:ptr t4:u64 [0/8 @0 w64u] sz8", "t5:u64 := bfload @t0:ptr [0/8 @0 w64u] sz8", "t6:i64 := i64(t1:u64)", "ret t6:i64", "end"]
 #guard accBoth (T1 ++ "long f(struct b *p, unsigned long v) { return p->z += v; }") =
   ["scope []", "t0:ptr := load @&slot0 al8", "t1:u64 := load @&slot1 al8", "t2:u64 := bfload @t0:ptr [0/8 @8 w40u] sz8", "t3:u64 := u64(t2:u64)", "t4:u64 := (t3:u64 + t1:u64)", "t5:u64 := u64(t4:u64)", "bfstore @t0:ptr t5:u64 [0/8 @8 w40u] sz8", "t6:u64 := bfload @t0:ptr [0/8 @8 w40u] sz8", "t7:i64 := i64(t6:u64)", "ret t7:i64", "end"]
--- A `_Bool` field's read-modify-writes convert back by narrowing, not by
--- `toBool`, as a plain `_Bool`'s do (`Lower.loadI`): the source
--- predicates keep them out (`Slice.notBoolTy`, and `Typed.bfMemberOk`
--- types no `_Bool` field; BF-7 admits them).
+-- A `_Bool` field's read-modify-writes convert back by narrowing, where
+-- C converts by comparison with zero (C17 6.3.1.2p1, 6.5.16.2p3); the
+-- unchecked lowering of a plain `_Bool`'s (`*p += 2`) narrows too. The
+-- source predicates keep both out (`Slice.notBoolTy`, and
+-- `Typed.bfMemberOk` types no `_Bool` field; BF-7 admits them).
 #guard accBoth "struct d { _Bool b : 1; }; int f(struct d *p) { return p->b += 2; }" =
   ["scope []", "t0:ptr := load @&slot0 al8", "t1:u8 := bfload @t0:ptr [0/1 @0 w1u] sz1", "t2:i32 := i32(t1:u8)", "t3:i32 := (t2:i32 + 2:i32)", "t4:u8 := u8(t3:i32)", "bfstore @t0:ptr t4:u8 [0/1 @0 w1u] sz1", "t5:u8 := bfload @t0:ptr [0/1 @0 w1u] sz1", "t6:i32 := i32(t5:u8)", "ret t6:i32", "end"]
 #guard rejections "struct d { _Bool b : 1; }; int f(struct d *p) { return p->b += 2; }" = ["slice.expr", "slice.expr"]
@@ -235,6 +253,97 @@ def bfOut : List String := ["internal: a bit-field access outside the lowering's
   ["internal: a compound assignment to a bit-field in a floating type"]
 #guard accOf (T1 ++ "void f(struct b *p) { p->x += 1.5; }") false = ["internal: an expression outside the lowering's scope"]
 #guard accBoth "struct w { unsigned __int128 x : 3; }; int f(struct w *p) { return p->x; }" = bfOut
+
+/-! ### `Lower.bfAcc`'s conditions, one at a time
+
+A structure of `sz` bytes whose only member is the bit-field `bf`,
+accessed through a designator of type `bty` of an object that is
+volatile or not (`xv`). -/
+
+def compOf (bf : Ast.BitFieldLayout) (sz : Nat) : Array Ast.Composite :=
+  #[{ tag := none, isUnion := false, size := sz, align := 4, complete := true, hasFlexibleArray := false,
+      packed := false, members := #[{ name := some "x", type := .ofType (.int .uint), offset := 0, bitField := some bf }] }]
+
+def uintQ : Ast.QualType := .ofType (.int .uint)
+def accD (bf : Ast.BitFieldLayout) (sz : Nat) (bty : Ast.QualType := uintQ) (xv : Bool := false) : Bool :=
+  (Lower.bfAcc Target.x86_64_linux #[] (compOf bf sz) 0 0 bty xv).isSome
+
+
+-- The field's bytes end exactly at the structure's end; one byte past it.
+#guard accD ⟨0, 4, 0, 32, false⟩ 4 = true
+#guard accD ⟨0, 4, 1, 32, false⟩ 4 = false
+-- Zero width; wider than the type; signed against an unsigned type.
+#guard accD ⟨0, 4, 0, 0, false⟩ 4 = false
+#guard accD ⟨0, 8, 0, 33, false⟩ 8 = false
+#guard accD ⟨0, 4, 0, 3, true⟩ 4 = false
+#guard accD ⟨0, 4, 0, 3, true⟩ 4 (.ofType (.int .int)) = true
+-- A volatile designator; a volatile object; neither.
+#guard accD ⟨0, 4, 0, 3, false⟩ 4 (.mk (.int .uint) { volatile := true } none) = false
+#guard accD ⟨0, 4, 0, 3, false⟩ 4 (xv := true) = false
+#guard accD ⟨0, 4, 0, 3, false⟩ 4 = true
+-- An unsupported declared type.
+#guard accD ⟨0, 4, 0, 3, false⟩ 4 (.ofType (.int .uint128)) = false
+
+
+/-! ### The lowered accesses, run
+
+The lowered instructions of `f` (`p`'s loads from its slot read `t0`),
+selected (`Select.selInstr`) and run on `Mx` (`Mx.execs`) with `p`'s
+temporary `t0` holding `0x100` and the given bytes from there
+(`Select.BitFieldTests`' fixture): the bytes from `0xFF` to `0x110`
+after, and the value of the temporary `t1` (an `int`). -/
+
+open VerifiedCC.Backend.X64 in
+/-- The instructions of a lowered body, in order. -/
+def instrsOf : Lc.Stmt → List Instr
+  | .instr i => [i]
+  | .seq a b => instrsOf a ++ instrsOf b
+  | .scope _ b => instrsOf b
+  | _ => []
+
+/-- The fixture holds `p` in `t0`, not in its slot (slot 0 is the
+fixture's bytes): a load of `p` from its slot reads `t0` instead. -/
+def unslot (i : Instr) : Instr :=
+  match i with
+  | .load (t := t) x (.slot 0) _ _ => match t, x with
+    | .ptr, x => .set x (.temp ⟨0⟩)
+    | _, _ => i
+  | _ => i
+
+open VerifiedCC.Backend.X64 VerifiedCC.Backend.X64.Select.BitFieldTests in
+def runF (src : String) (bs : List (BitVec 8)) (r : Nat := 1) : Option (List (Option (BitVec 8)) × BitVec 64) :=
+  match parse src with
+  | .error _ => none
+  | .ok p => match Lower.unit Target.x86_64_linux p false with
+    | .error _ => none
+    | .ok u => match u.funcs.find? (·.name.name == "f") with
+      | none => none
+      | some fn =>
+        let code := ((instrsOf fn.body).map unslot).foldl
+          (fun (acc : List Mx.Instr × Nat) i => let (c, k) := Select.selInstr [] none i acc.2; (acc.1 ++ c, k)) ([], 0)
+        match Mx.execs [] (FLt) (fun _ => false) act0 (memOf bs) code.1 with
+        | .ok (ρ, m) => some (window m, ρ (Select.tempReg (⟨r⟩ : Temp (.int .b32 true))))
+        | _ => none
+
+
+-- Distinct memory locations in one storage unit (C17 3.14): fields split
+-- by a zero-width bit-field, and a bit-field beside an ordinary member.
+-- Each write keeps the other's bytes and bits.
+#guard (runF "struct s { unsigned a : 3; unsigned : 0; unsigned b : 5; }; void f(struct s *p) { p->a = 1; p->b = 2; }"
+    [0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF]).map (·.1) =
+  some (VerifiedCC.Backend.X64.Select.BitFieldTests.window
+    (VerifiedCC.Backend.X64.Select.BitFieldTests.memOf [0xF9, 0xFF, 0xFF, 0xFF, 0xE2, 0xFF, 0xFF, 0xFF]))
+#guard (runF "struct s { unsigned a : 3; char c; }; void f(struct s *p) { p->a = 1; p->c = 2; }"
+    [0xFF, 0xFF, 0xFF, 0xFF]).map (·.1) =
+  some (VerifiedCC.Backend.X64.Select.BitFieldTests.window
+    (VerifiedCC.Backend.X64.Select.BitFieldTests.memOf [0xF9, 0x02, 0xFF, 0xFF]))
+-- `T1`'s `int y : 5` at bit 3: storing 16 reads back -16 (`t1`), the
+-- covered byte's other bits and the bytes beyond kept.
+#guard runF (T1 ++ "int f(struct b *p) { return p->y = 16; }") [0xFF, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA] =
+  some (VerifiedCC.Backend.X64.Select.BitFieldTests.window
+    (VerifiedCC.Backend.X64.Select.BitFieldTests.memOf [0x87, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA]),
+    BitVec.ofInt 64 (-16))
+
 
 /-! ### The store's value, read back
 
