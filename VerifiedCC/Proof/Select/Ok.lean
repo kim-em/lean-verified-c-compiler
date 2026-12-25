@@ -553,8 +553,9 @@ selected by their fixed rules (docs/design/ATOMICS.md, PR A4), but for a
 bitwise read-modify-write (`Rules.armwSel`), refused until PR A7's
 `cmpxchg` loop, whether or not its old value is used: a completeness
 limit. A bit-field access's layout is one selection lowers
-(`Rules.BfSel`: a guard that BF-3's planned typing check for an accessed
-field implies, docs/design/BITFIELDS.md, section 2). -/
+(`Rules.BfSel`: a guard that BF-3's typing check for an accessed field,
+`Typed.bfMemberOk` at `bf := true`, implies; docs/design/BITFIELDS.md,
+section 2). -/
 def scaleOkB : IR.Instr → Bool
   | .ptrDiff _ _ _ scale => decide (0 < scale) && decide (scale < 2 ^ 63)
   | .ptrAddDyn .. | .ptrDiffDyn .. => false
