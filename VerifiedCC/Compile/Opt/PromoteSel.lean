@@ -413,14 +413,36 @@ def flowRoundC (f : Func) (C : Std.HashMap SlotId Cand) (D : Claims) (top : St) 
     (lb.2.term.edges.map (·.target)).foldl (fun acc l' => acc.insert l' ((acc.getD l' top).meet o)) acc)
     (({} : Std.HashMap Label St).insert f.entry .zero)
 
-/-- The flow analysis's states, iterated to stability (or fuel). -/
-def flowSolveC (f : Func) (C : Std.HashMap SlotId Cand) (D : Claims) (top : St) :
-    Nat → Std.HashMap Label St → Std.HashMap Label St
-  | 0, ins => ins
-  | n + 1, ins =>
-    let ins' := flowRoundC f C D top ins
-    if (f.blocks.all fun lb => ins'.getD lb.1 top == ins.getD lb.1 top) && ins'.getD f.entry top == ins.getD f.entry top
-    then ins' else flowSolveC f C D top n ins'
+/-- The labels the flow analysis solves for: the entry and every
+block's. -/
+def flowLabels (f : Func) : List Label := f.entry :: f.blocks.map (·.1)
+
+/-- The bits of a state, as numbers: a meet is at most each side
+(`Nat.and_le_left`), so this falls with the states. -/
+def St.size (st : St) : Nat := st.live + st.set + st.det
+
+/-- The measure the flow analysis descends: its labels' states' sizes. -/
+def flowMeasure (f : Func) (top : St) (ins : Std.HashMap Label St) : Nat :=
+  ((flowLabels f).map fun l => (ins.getD l top).size).sum
+
+/-- One round of the flow analysis, met with the states before it, at
+its labels: the states only fall. -/
+def flowStepC (f : Func) (C : Std.HashMap SlotId Cand) (D : Claims) (top : St) (ins : Std.HashMap Label St) :
+    Std.HashMap Label St :=
+  let r := flowRoundC f C D top ins
+  (flowLabels f).foldl (fun m l => m.insert l ((ins.getD l top).meet (r.getD l top))) {}
+
+/-- The flow analysis's states, iterated until the measure stops
+falling (well-founded recursion on `flowMeasure`, PLAN.md, *No fuel and
+no iteration caps*). Each state is at most the one before it, so when
+the measure does not fall every state is unchanged, and each label's
+state says at most what one more round gives it (`selOk` checks the
+result whatever it is). -/
+def flowSolveC (f : Func) (C : Std.HashMap SlotId Cand) (D : Claims) (top : St)
+    (ins : Std.HashMap Label St) : Std.HashMap Label St :=
+  let ins' := flowStepC f C D top ins
+  if flowMeasure f top ins' < flowMeasure f top ins then flowSolveC f C D top ins' else ins'
+termination_by flowMeasure f top ins
 
 /-- The claims an instruction's definition keeps, given the state. -/
 def keepClaims (C : Std.HashMap SlotId Cand) (D : Claims) (st : St) (i : Inst) (D' : Claims) : Claims :=
@@ -447,21 +469,20 @@ def allTemps (f : Func) : Claims :=
 
 /-- **The search**: candidates from one walk, then claims from all
 temporaries down, each round's flow states solved for the round's
-claims, to stability or fuel. -/
+claims, until a round drops no claim (well-founded recursion on the
+number of claims; a round only drops claims). -/
 def select (f : Func) : Sel :=
   let cs := findCands f
   let C := candTab cs
   let k := cs.length
   let top : St := ⟨allBits k, allBits k, allBits k⟩
-  let fuel := 2 * f.blocks.length + 2
   let ix := f.index
-  let rec go : Nat → Claims → Sel
-    | 0, D => { cands := cs, claims := D, ins := flowSolveC f C D top fuel {} }
-    | n + 1, D =>
-      let ins := flowSolveC f C D top fuel {}
-      let D' := claimRound f ix C D (fun l => ins.getD l top)
-      if D'.size == D.size then { cands := cs, claims := D, ins } else go n D'
-  let σ := go (f.blocks.foldl (fun n lb => n + lb.2.body.length + lb.2.params.length) 1) (allTemps f)
+  let rec go (D : Claims) : Sel :=
+    let ins := flowSolveC f C D top {}
+    let D' := claimRound f ix C D (fun l => ins.getD l top)
+    if D'.size < D.size then go D' else { cands := cs, claims := D, ins }
+  termination_by D.size
+  let σ := go (allTemps f)
   -- The states are read as `Sel.st`, absent labels as `zero`: give every
   -- block its state explicitly.
   { σ with ins := f.blocks.foldl (fun m lb => m.insert lb.1 (σ.ins.getD lb.1 top)) σ.ins }
