@@ -9340,7 +9340,7 @@ The line rows of a compiled unit (`VerifiedCCSpec/Target/X64/LineRows.lean`)
 and the driver's check that the debug sections carry them
 (`Driver/DebugRead.lean`, docs/TRUST.md, *The line rows read back*).
 Six mutations change the model rows, their section or the lookup.
-Thirty-five change the
+Thirty-seven change the
 decoder or the verdict: an opcode's arithmetic, the file entries and
 directory 0 GNU `as` writes, a refusal of what the producer never
 writes, a relocation check, or one of the comparisons and ownership
@@ -9383,7 +9383,9 @@ or tests/lean/DriverTests.lean. Registered and run on the PR.
 | `dr-touch-end` | Driver/DebugRead | lineRanges: a row's or explicit address's byte not counted (a row at the code's start escapes the range) | DriverTests `linerows_ownership` | not measured |
 | `dr-first-file` | Driver/DebugRead | lineProg: a DW_LNS_set_file before DW_LNE_set_address refused (GNU as's first row in file 2) | DriverTests `linerows_first_file` | not measured |
 | `dr-first-file-once` | Driver/DebugRead | lineProg: any number of DW_LNS_set_file before DW_LNE_set_address accepted | DriverTests `linerows_first_file` | not measured |
-| `dr-op-overrun` | Driver/DebugRead | lineProg: an operand read past the unit's end | DriverTests `lineprog_header` | not measured |
+| `dr-dangling-file` | Driver/DebugRead | lineProg: a DW_LNS_set_file after the last sequence accepted | DriverTests `linerows_first_file` | not measured |
+| `dr-touch-empty` | Driver/DebugRead | verdict: an empty sequence range (only its end) inside the code touches it | DriverTests `linerows_ownership` | not measured |
+| `dr-op-overrun` | Driver/DebugRead | lineProg: no refusal of an opcode whose operand runs past the unit's end (only the later unit-length refusal) | DriverTests `lineprog_header` | not measured |
 | `dr-set-column` | Driver/DebugRead | lineProg: DW_LNS_set_column read (its operand skipped) instead of refused | DriverTests `lineprog_refusals` | not measured |
 | `dr-scan-maxops` | Driver/DebugRead | lineRanges: more than one operation per instruction scanned with one's arithmetic | DriverTests `lineprog_header` | not measured |
 | `dr-empty-forms` | Driver/DebugRead | lineProg: the file format's index form unchecked when the file table is empty | DriverTests `lineprog_header` | not measured |

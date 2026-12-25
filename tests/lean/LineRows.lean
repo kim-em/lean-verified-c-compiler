@@ -60,6 +60,8 @@ GNU `as` 2.41 to write for the `.file` name `NAME` in the compilation
 directory `CD` at DWARF version `V` (`DebugRead.asDir0`,
 `DebugRead.asFileEnt`), one per line: the directory 0, then the entry's
 directory (`0` for directory 0, else `d:` and its name), then its name.
+The first line is the DWARF 5 directory 0 whatever `V` is (the harness
+drops it under DWARF 4).
 tests/debug/run.sh compares them with what `as` writes, over a table of
 path shapes.
 

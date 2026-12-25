@@ -498,12 +498,13 @@ unit records:
   of its addresses to past the highest at which it emits a row or is set
   by an explicit `DW_LNE_set_address`, or up to its end, which is
   exclusive; a sequence whose range overlaps our code's, across a gap
-  between its addresses too, meets it, so a table that sets an address
+  between its addresses too, meets it (one of only its end, whose range
+  is empty, meets nothing), so a table that sets an address
   in our code is ours even if it emits no row there; the opcodes that set or advance the address are interpreted,
   the other standard opcodes stepped over by the header's operand counts
   and the other extended ones by their length, and a header whose
-  fields overrun its `header_length`, a header of more than one
-  operation per instruction, or an opcode that overruns the program, is
+  fields overrun its `header_length`, a header that does not give
+  exactly one operation per instruction, or an opcode that overruns the program, is
   refused; the address register starts at 0, the address 0
   in a linked file and no section's in an object). The scan assumes of
   addresses only what any producer's relocations give (`scanAddr`): in

@@ -1660,7 +1660,8 @@ per occurrence):
   past the highest at which it emits a row or is set by
   `DW_LNE_set_address`, or up to its end (exclusive); it meets the code
   when that range overlaps the code, conservatively, across any gap
-  between its addresses too. In an
+  between its addresses too; a sequence of only its end has an empty
+  range and meets nothing. In an
   object an address is the `.text` offset that an `R_X86_64_64`
   against a symbol defined in `.text` gives, the symbol's value plus the
   signed addend; any other operand is unresolved. In an image, by
@@ -1700,15 +1701,16 @@ per occurrence):
 
   Completeness limits: these are refused rather than read, whoever wrote
   them. A relocatable object with two sections named `.text`. A line
-  program, of any compilation unit of a checked pair, whose header gives
-  more than one operation per instruction, or a `DW_LNE_set_address`
+  program, of any compilation unit of a checked pair, whose header does
+  not give exactly one operation per instruction, or a `DW_LNE_set_address`
   whose operand is not 8 bytes. A sequence with both resolved and
   unresolved addresses. A table of the pair, of any producer, that meets
   our code and is not in GNU `as` 2.41's encoding for our units, does
   not equal the model, or is a second claim on the code. In a
   relocatable object, for a table decoded in full, a relocation of a
   type not listed in `DebugRead.relWidth` in the 7 bytes before it: the
-  check falls back to taking it to write 8 bytes.
+  check falls back to taking it to write 8 bytes, this reader's fallback
+  width, not that type's.
 
 **Prefix maps and the compilation directory** (D1b3b). At a debug
 level above 0 the compiler maps every name it writes under the

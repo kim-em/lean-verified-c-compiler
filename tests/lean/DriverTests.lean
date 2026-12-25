@@ -7180,6 +7180,10 @@ theorem linerows_first_file : True := by
   run_tac expectEq (okV (verdict "o" (dbgOf [cuA 5 (some 5)] (progFile2 [4, 2])) [eFile2] true true) &&
     errHas (verdict "o" (dbgOf [cuA 5 (some 5)] (progFile2 [4, 2, 3, 1])) [eFile2] true true) "does not begin with DW_LNE_set_address" &&
     errHas (verdict "o" (dbgOf [cuA 5 (some 5)] (progFile2 [4, 3, 4, 2])) [eFile2] true true) "after at most one DW_LNS_set_file") true
+  -- A `DW_LNS_set_file` after the last sequence, with no sequence after
+  -- it: an unfinished sequence.
+  run_tac expectEq (errHas (verdict "o" (dbgOf [cuA 5 (some 5)] (prog5 (bodyAt 0 ++ [4, 2]))) [eA] true true)
+    "no DW_LNE_end_sequence") true
   trivial
 
 theorem linerows_paths : True := by
@@ -7294,6 +7298,25 @@ theorem linerows_ownership : True := by
     okV (verdict "i" (dbgOf [cuA 5 (some 5), cu2] (prog5 (bodyAt 0x1000) ++ prog5 (setAddr 0xff8 ++ [1, 9, 8, 0] ++ endSeq))
       [("__vcc_text.a", [0x1000])]) [eA] false false) &&
     okV (verdict "r" (relDbg [(n1 + addrOff, r64 1 8)] (second := setAddr 0 ++ [1, 9, 8, 0] ++ endSeq) (at_ := 16)) [eA] true false)) true
+  -- An explicit address at the code's start after a row before it, the
+  -- sequence ending there: the explicit address's byte is in the code,
+  -- so the table is ours (and refused for its second set_address); in an
+  -- image and in an object.
+  run_tac expectEq (errHas (verdict "i" (dbgOf [cuA 5 (some 5), cu2] (prog5 (bodyAt 0x1000) ++ prog5 (setAddr 0xff8 ++ [1] ++ setAddr 0x1000 ++ endSeq))
+      [("__vcc_text.a", [0x1000])]) [eA] false false) "a second DW_LNE_set_address" &&
+    errHas (verdict "r" (relDbg [(n1 + addrOff, r64 1 8), (n1 + addrOff + 12, r64 1 16)] (second := setAddr 0 ++ [1] ++ setAddr 0 ++ endSeq) (at_ := 16))
+      [eA] true false) "a second DW_LNE_set_address") true
+  -- A sequence of only its end, inside the code (the initial address
+  -- advanced to 0x1004): an empty range, not ours.
+  run_tac expectEq (okV (verdict "i" (dbgOf [cuA 5 (some 5), cu2] (prog5 (bodyAt 0x1000) ++ prog5 ([2, 0x84, 0x20] ++ endSeq))
+      [("__vcc_text.a", [0x1000])]) [eA] false false)) true
+  -- The scan refuses a 4-byte `DW_LNE_set_address`; in an object, a
+  -- sequence with a resolved address and one whose addend takes it below
+  -- 0 is refused as mixed, for no .text offset.
+  run_tac expectEq ((match lineRanges { line := prog5 ([0, 5, 2] ++ le 0 4 ++ [1] ++ endSeq) } true 0 with
+      | .error e => (e.splitOn "operand is not 8 bytes, which the scan does not read").length > 1 | _ => false) &&
+    errHas (verdict "r" (relDbg [(n1 + addrOff, r64 1 8), (n1 + addrOff + 12, r64 1 (2 ^ 64 - 1))] (second := setAddr 0 ++ [1] ++ setAddr 0 ++ [1] ++ endSeq) (at_ := 16))
+      [eA] true false) "for which the scan finds no .text offset") true
   -- A sequence with a row at the initial address 0 and one after an
   -- explicit 0 (unresolved, our code being at 0x1000): refused, as
   -- mixing resolved and unresolved addresses.

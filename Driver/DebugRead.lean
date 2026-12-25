@@ -231,9 +231,9 @@ structure Rel where
 the relocations of a line program decoded in full (`lineProg`; a program
 only scanned has its relocations judged by `scanAddr` alone): 4 for `R_X86_64_32`,
 `32S` and `PC32` (10, 11, 2), 2 for `R_X86_64_16` and `PC16` (12, 13),
-1 for `R_X86_64_8` and `PC8` (14, 15), and for every other type 8, the
-widest, a conservative fallback rather than its width (`R_X86_64_NONE`
-writes nothing): such a relocation in the 7 bytes before a line program
+1 for `R_X86_64_8` and `PC8` (14, 15), and for every other type 8, this
+reader's fallback for a type it does not list, not that type's width
+(`R_X86_64_NONE` writes nothing, a TLS descriptor two words): such a relocation in the 7 bytes before a line program
 refuses it, a completeness limit (docs/DRIVER.md, *The line rows*). -/
 def relWidth (t : Nat) : Nat :=
   if t == 10 || t == 11 || t == 2 then 4
@@ -433,13 +433,15 @@ A compilation unit's line program, read in two ways (docs/TRUST.md,
   `scanAddr`, the special opcodes, `advance_pc`, `const_add_pc`,
   `fixed_advance_pc`), steps over the other standard opcodes by the
   header's operand counts and the other extended ones by their length,
-  and fails on a header or opcode it cannot step over (and on more than
-  one operation per instruction). It decides ownership (`verdict`): a
+  and fails on a header or opcode it cannot step over (and on a header
+  that does not give exactly one operation per instruction). It decides
+  ownership (`verdict`): a
   sequence's range runs from the lowest of its addresses (where it emits
   a row, is set by `DW_LNE_set_address`, or ends) to past the highest
   row or explicit address, or up to its end, which is exclusive; it
   meets our code when that range overlaps it (conservatively: across a
-  gap between its addresses too); a compilation unit none of whose
+  gap between its addresses too; an empty range, a sequence of only its
+  end, meets nothing); a compilation unit none of whose
   sequences meets our code's placements is taken for another's and
   not compared, which a misplaced table of ours would be too; the
   placements of our code are each needed to have their table.
@@ -648,7 +650,8 @@ from the lowest of its addresses to past the highest, when each of them
 is known, `none` when none is. Its addresses are those at which it
 emits a row or is set by `DW_LNE_set_address`, each standing for its
 byte (`[a, a + 1)`), and the one at which it ends, which is exclusive
-(the range reaches it, not past it). The address register starts at 0, which in
+(the range reaches it, not past it). A sequence of only its end has an
+empty range, which meets no code (`verdict`). The address register starts at 0, which in
 an image or other linked file is the address 0 and in a relocatable
 object is no section's (unknown, as is an address a
 `DW_LNE_set_address` gives that is not one of our code's, `scanAddr`:
@@ -920,11 +923,11 @@ def lineProg (s : LineSrc) (o : Nat) : Except String LineProg := do
     -- Its operands lie in the unit.
     if q > h.unitEnd then throw "an opcode that overruns its line program"
   unless q == h.unitEnd do throw "a line program that overruns its unit"
-  if inSeq then throw "a line program whose last sequence has no DW_LNE_end_sequence"
+  if inSeq || preFile then throw "a line program whose last sequence has no DW_LNE_end_sequence"
   -- Every relocation that writes any of the unit's bytes is one read
   -- here, at the field it read: one starting up to 7 bytes before the
-  -- unit (the widest x86-64 write is 8 bytes; an unknown type is taken
-  -- to be that wide) is refused too.
+  -- unit (8 bytes is this reader's fallback width for a type `relWidth`
+  -- does not list) is refused too.
   if s.rel then
     for k in [o - 7 : h.unitEnd] do
       let some x := s.r.rel.get? k | continue
@@ -1223,7 +1226,7 @@ def verdict (file : String) (d : Debug) (us : List Expect) (input exclusive : Bo
               throw s!"lean-cc: {file}: two placements of lean-cc code at {hexAddr a} (the label {l.anchor}), so its line rows cannot be placed"
             owners := owners.push (a, v, l)
         let touches (r : Option (Nat × Nat)) : Bool := match r with
-          | some (lo, hi) => owners.any fun (a, _, l) => (lo < a + l.size && a < hi) || lo == a
+          | some (lo, hi) => owners.any fun (a, _, l) => lo < hi && lo < a + l.size && a < hi
           | none => false
         let mut covered : Array Nat := #[]
         for c in ms do
