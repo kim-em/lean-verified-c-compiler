@@ -23,7 +23,7 @@ an open scope are alive and private (`Pushed`).
   (`Chain.setMem`); so does a write into a block of the caller, made on
   both sides (`Chain.setMem_lt`), which is how a write through a pointer
   to the caller's objects is carried.
-* A scope opened (`Chain.push`) and closed (`Chain.pop`: its blocks
+* A scope opened (`Chain.push'`) and closed (`Chain.pop`: its blocks
   freed) keep it; with no scope open the chain is `Keeps m M`, the frame
   of a call that has returned (`Chain.keeps`).
 

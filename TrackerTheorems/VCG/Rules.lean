@@ -13,8 +13,9 @@ The rules of `VerifiedCCLogic/Rules.lean` restated over `Fr`: each one
 that changes the memory hands its continuation the frame in an arbitrary
 memory (`∀ M', Fr .. M' → ..`), so no memory term grows in the goal.
 
-* `vcg_assign`, `vcg_init`, `vcg_initNone`: an assignment to, and a
-  declaration of, an integer local.
+* `vcg_assign`, `vcg_init`: an assignment to, and an initialised
+  declaration of, an integer local; `vcg_initNone`: a declaration with no
+  initialiser, of an integer or pointer local, resets its slot.
 * `vcg_block`, `vcg_end`: a block with objects opens a scope; its end
   closes it. `vcg_endNil` is the end of a block with none.
 * `vcg_iteInc`: `if (++x op R)` (`exec_iteIncV`).

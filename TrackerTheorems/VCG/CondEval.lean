@@ -17,7 +17,8 @@ operand of `+`. This file adds the general case.
 `CS X m z r`: `r` is an integer expression partly evaluated in `m` whose
 value is `z`. It is built from pure parts (`PE`), conditionals with a pure
 condition whose picked branch is again such an expression, and integer
-arithmetic over such expressions. Every execution from it reaches the
+arithmetic over such expressions. Every execution from it, under a
+continuation that is not an `asm` operand's (`NotAsm`), reaches the
 value `z` silently, the memory unchanged (`exec_CS`). Only the picked branch
 of a conditional is ever evaluated (C17 6.5.15p4), so nothing is asked of
 the other. `exec_retCS` is `return e` for such an `e`.
@@ -276,7 +277,7 @@ variable {L : Linked} {E : EnvSpec} {log : List Event} {a : Act} {m : Mem} {c : 
   {stk : List Frame}
 
 /-- **An expression of `CS` evaluates silently to its value**, the memory
-unchanged. -/
+unchanged, under a continuation `c` that is not an `asm` operand's. -/
 theorem exec_CS (hc : NotAsm c) {z : Int} :
     ∀ r, CS ⟨L, a⟩ m z r → Exec L E log (fun s => ∃ fp, s = .expr (.val (.int z) fp) c k a stk m)
       (.expr r c k a stk m) := by
