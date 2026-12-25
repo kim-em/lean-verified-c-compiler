@@ -88,6 +88,7 @@ import VerifiedCC.Spike.WitnessCheck
 import VerifiedCC.Target.LinkCheck
 import VerifiedCC.Target.StackProbed
 import VerifiedCC.Target.LinkTests
+import VerifiedCC.Target.VarLocTests
 import VerifiedCC.Target.LinkLowTests
 import VerifiedCC.Target.LinkWithFacts
 import VerifiedCC.Target.CommonEvidence

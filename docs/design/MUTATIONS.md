@@ -8663,6 +8663,24 @@ yet.
 | `sf-no-fault` | Target/X64/StackFrontier | StackFrontier: a step into the guard need not be followed by the fault | Proof/Emit/StackFrontierTests `guard_then_quiet` | not measured |
 | `codeat-extent` | Target/X64/StackFrontier | CodeAt: the code must end at or below 2 ^ 12, which the test image (code from 0x1000) does not meet | Proof/Emit/StackFrontierTests `codeAt` | not measured |
 
+## The interpreter of variable locations (milestone 11, D2a1)
+
+Registered and run once on the PR (all killed by their named test). The
+mutants change the register numbering, a register's width, the slot's
+address and span, and how a composite's pieces combine.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `vl-gpr-order` | Target/X64/VarLoc | gprOfDwarf: DWARF register 1 is rcx, not rdx (the psABI's order is rax, rdx, rcx, rbx) | Target/VarLocTests `dwarf_gpr_map` | not measured |
+| `vl-ra-column` | Target/X64/VarLoc | xmmOfDwarf: DWARF register 16, the return-address column, is xmm0 | Target/VarLocTests `ra_column_none` | not measured |
+| `vl-gpr-width` | Target/X64/VarLoc | SimpleLoc.read: a general-purpose register holds a 9-byte object | Target/VarLocTests `reg_too_wide` | not measured |
+| `vl-xmm-width` | Target/X64/VarLoc | SimpleLoc.read: an xmm register holds a 17-byte object | Target/VarLocTests `xmm_too_wide` | not measured |
+| `vl-breg-sign` | Target/X64/VarLoc | SimpleLoc.read: DW_OP_breg7 k reads at %rsp - k | Target/VarLocTests `breg7_read` | not measured |
+| `vl-pieces-sum` | Target/X64/VarLoc | VarLoc.read: a composite whose pieces cover fewer bytes than the object is defined | Target/VarLocTests `pieces_short` | not measured |
+| `vl-pieces-order` | Target/X64/VarLoc | VarLoc.read: a composite's pieces are taken in reverse order (each piece's bytes kept in order) | Target/VarLocTests `pieces_concat` | not measured |
+| `vl-span-wrap` | Target/X64/VarLoc | SimpleLoc.read: a slot's bytes wrap past the end of the address space to address 0 | Target/VarLocTests `breg7_span_end` | not measured |
+| `vl-xmm-index` | Target/X64/VarLoc | xmmOfDwarf: DWARF register 17 is xmm1 (an off-by-one in the xmm numbering) | Target/VarLocTests `dwarf_xmm_map` | not measured |
+
 ## The call in's stack bottom and the heap-aware free stack (#645 PR C1)
 
 Registered and run once on the PR (all killed by their named test).
