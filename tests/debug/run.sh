@@ -934,8 +934,8 @@ for v in 5 4; do
      && "$cc" -fvcc-require-image-check ff.o -o rb-ff 2>> rb.err && "$cc" --check-image=rb-ff 2>> rb.err \
      && ! grep -q "no .debug_info or .debug_line section" rb.err \
      && ops=$(LC_ALL=C readelf --debug-dump=rawline ff.o | sed -n '/Line Number Statements/,$p' | grep -E '^ +\[0x' | head -2); then
-    if [ "$(grep -m1 $'^\t\.loc ' ff.s | cut -d' ' -f2)" = 2 ] && printf '%s\n' "$ops" | head -1 | grep -q "Set File Name to entry 2" \
-       && printf '%s\n' "$ops" | tail -1 | grep -q "Extended opcode 2: set Address"; then
+    if [ "$(grep -m1 $'^\t\.loc ' ff.s | cut -d' ' -f2)" = 2 ] && printf '%s\n' "$ops" | head -1 | has "Set File Name to entry 2" \
+       && printf '%s\n' "$ops" | tail -1 | has "Extended opcode 2: set Address"; then
       pass "readback: a first row in file 2 (set_file before set_address), DWARF $v: the checked link and --check-image pass"
     else fail "readback: a first row in file 2, DWARF $v: the first .loc is not in file 2, or the program does not begin with set_file then set_address: $(grep -m1 $'^\t\.loc ' ff.s); $ops"; fi
   else fail "readback: a first row in file 2, DWARF $v: $(head -2 rb.err)"; fi
