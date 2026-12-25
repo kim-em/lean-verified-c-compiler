@@ -33,6 +33,10 @@ when it reports a change, is the rewrite in SSA form, `promoteBody`):
   (`ShapeExtra.check`, `progExtra`) before and after the pass
   (`Proof/Opt/PromoteX64.lean` proves them kept).
 
+With parameters admitted (M3-d-2): the prologue's loads at the entry's
+start, of the parameter candidates' slots, at position `none`, and
+none in the pass as run.
+
 By hand: a write sets the candidate's temporary to its value converted
 to the candidate's type (`roundExpr`), so an integer temporary holding a
 value outside its type's range (`u8` holding 300) gives the temporary
@@ -226,5 +230,46 @@ def unitSumm (src : String) : Option (List (String × Bool × Bool) × Bool) :=
         Backend.X64.Select.ShapeExtra.check g' && progExtra g')
   | .error _ => none
 #guard unitSumm incCall == some ([("inc", true, true), ("fromCall", false, true)], true)
+
+/-! ### The prologue (M3-d-2, parameters admitted)
+
+With parameters admitted (`selection f true`), the entry block starts
+with one load per parameter candidate, of its slot into its temporary
+(index at least `N`), at position `none`; no other block has one, and
+the pass as run (`rwFunc`, parameters not admitted until M3-d-3) emits
+none. `pinc`'s two loads of `p` are replaced by the prologue's one;
+`pl`'s three of two parameters by two; `ps` reads its parameter in a
+successor block. -/
+
+/-- The prologue's loads: of slot `s` into a temporary of index at least `N`. -/
+def proLoad (N : Nat) : Inst → Option SlotId
+  | .op (.load x (.slot s) _ .plain) => if N ≤ x.idx then some s else none
+  | _ => none
+
+/-- For the rewrite with parameters admitted: the loads before and
+after; the slots the entry block's leading prologue loads; whether any
+block other than the entry has such a load; whether the entry's position
+entry starts with that many `none`s and the table stays aligned; the
+checker and distinct block parameters on the output, and SSA form after
+SSA construction; and the number of prologue loads in the pass's own
+rewrite. -/
+def proSumm (src fname : String) : Option (Nat × Nat × List SlotId × Bool × Bool × Bool × Nat) :=
+  match middleOf src with
+  | .ok g => (g.funcs.find? (·.name.name == fname)).map fun f =>
+    let N := Compile.Ssa.modulus f
+    let f' := rwFuncWith f (selection f true)
+    let lead (b : Block) : List SlotId := (b.body.takeWhile fun i => (proLoad N i).isSome).filterMap (proLoad N)
+    let pro := match f'.block f'.entry with | some b => lead b | none => []
+    let others := f'.blocks.any fun lb => lb.1 != f'.entry && lb.2.body.any fun i => (proLoad N i).isSome
+    let posOk := f'.posAligned && f'.pos.all fun lp =>
+      lp.1 != f'.entry || lp.2.body.take pro.length == List.replicate pro.length none
+    let nd (h : Func) : Bool := h.blocks.all fun lb => lb.2.params.Nodup
+    let mine := match (rwFunc f).block f.entry with | some b => (lead b).length | none => 0
+    (loadCount f, loadCount f', pro, others, posOk, checkFunc f' && nd f' && Ssa.check (Compile.Ssa.func f'), mine)
+  | .error _ => none
+
+#guard proSumm pinc "pinc" == some (2, 1, [0], false, true, true, 0)
+#guard proSumm "long pl(char c, long l) { return c + l + c; }" "pl" == some (3, 2, [0, 1], false, true, true, 0)
+#guard proSumm "int ps(int c, int p) { if (c) return p; return 0; }" "ps" == some (2, 2, [0, 1], false, true, true, 0)
 
 end VerifiedCC.Compile.Opt.PromoteRwTests

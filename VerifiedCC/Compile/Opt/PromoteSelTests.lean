@@ -25,7 +25,9 @@ choice passes its check (`selOk`) on each.
 * not a candidate: a slot whose address is passed (`addrCall`);
 * parameters (M3-d-1, with `pm`): promoted integer and enumeration
   parameters, and not an `int` parameter whose address is passed
-  (`paddr`) or a pointer parameter.
+  (`paddr`) or a pointer parameter; an entry block with no predecessor
+  for loops and labels at a function's top, and a parameter refused
+  when the entry has one or its slot is not referenced (M3-d-2).
 
 Hand-built choices that the check refuses (`selOk`), each beside one it
 accepts where the refusal is not otherwise forced: a claim on a call's
@@ -384,5 +386,42 @@ def parLocSel (en : St) : Sel :=
 #guard !selOk parLocF (parLocSel ⟨1, 1, 3⟩) true
 /- The search finds the honest choice. -/
 #guard selOk parF (select parF true) true && nRep parF (select parF true) == 1
+
+/-! #### The entry block with no predecessor (M3-d-2)
+
+A parameter candidate needs an entry block no edge targets (`entryFree`):
+the rewrite's prologue in the entry block then runs once, at the
+activation's start. Lowering gives the entry no predecessor even for a
+loop or label at the top of the function (each shape below, the
+parameter still a candidate); a hand-built entry with a predecessor
+refuses the parameter, beside the same function whose second block
+returns instead. And a parameter whose slot nothing references (no
+load: the prologue's load would be a new reference) is refused. -/
+
+/-- Whether the named function's entry has no predecessor, and whether
+its parameter `0` is a parameter candidate with parameters admitted. -/
+def entrySumm (src fname : String) : Option (Bool × Bool) :=
+  match middleOf src with
+  | .ok g => (g.funcs.find? (·.name.name == fname)).map fun f =>
+      (entryFree f, (selection f true).cands.any fun c => c.slot == 0 && c.par)
+  | .error _ => none
+
+#guard entrySumm "int gt(int p) { top: if (p > 0) { p--; goto top; } return p; }" "gt" == some (true, true)
+#guard entrySumm "int wh(int p) { while (p > 0) p--; return p; }" "wh" == some (true, true)
+#guard entrySumm "int fe(int p) { for (;;) { if (p > 3) return p; p++; } }" "fe" == some (true, true)
+#guard entrySumm "int dw(int p) { do p--; while (p > 0); return p; }" "dw" == some (true, true)
+#guard (entrySumm "void k(void) { L: goto L; }" "k").map (·.1) == some true
+
+/-- `parF` with a second block, ending in `t`. -/
+def parF2 (t : Term) : Func :=
+  { parF with blocks := parF.blocks ++ [(1, { params := [], body := [], term := t })] }
+def parSel2 : Sel := { parSel with ins := parIns.insert 1 ⟨1, 1, 1⟩ }
+/- The control: the second block returns. -/
+#guard selOk (parF2 ret1) parSel2 true
+/- The second block jumps to the entry: refused. -/
+#guard !entryFree (parF2 (.jump { target := 0, args := [] }))
+#guard !selOk (parF2 (.jump { target := 0, args := [] })) parSel2 true
+/- No reference of the parameter's slot. -/
+#guard !selOk (parF []) { parSel with claims := {} } true
 
 end VerifiedCC.Compile.Opt.PromoteSelTests
