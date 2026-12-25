@@ -167,8 +167,9 @@ def promote : Pass where
   name := "promote"
   prep g := { unit := g }
   run _ f :=
-    if loadCount (rwFunc f) < loadCount f then
-      let f' := promoteBody f
+    let r := rwFunc f
+    if loadCount r < loadCount f then
+      let f' := Ssa.func r
       if h : loadCount f' < loadCount f then
         .changed f' fun e => by rw [e] at h; exact Nat.lt_irrefl _ h
       else .noChange

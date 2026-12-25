@@ -23,7 +23,7 @@ out the environment's other operations on `b`: `EnvOps.free` needs
 the owner `.envHeap` and `loaderWrite` a loader mark
 (`Block.loaderData`), and a slot's instance, allocated by the unit, has
 neither (owner `.unit`, no mark); `Proof/Opt/PromoteInv.lean`'s
-`slot_owned` records this for 2b.
+`slot_inst` records this for 2b.
 
 The bytes constrained are those of objects, below their size: the only
 bytes any `Cfg` read takes (`Mem.Resolve`: a live object, in bounds;

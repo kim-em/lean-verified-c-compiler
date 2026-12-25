@@ -80,8 +80,10 @@ def rwSumm (src fname : String) : Option (Nat × Nat × Bool × Bool) :=
     let f' := rwFunc f
     let nd (h : Func) : Bool := h.blocks.all fun lb => lb.2.params.Nodup
     let (changed, bodyOk) := match promote.run (promote.prep g) f with
-      | .changed h _ => (true, checkFunc h && nd h && Ssa.check h && h.posAligned)
-      | _ => (false, true)
+      | .changed h _ => (true, checkFunc h && nd h && Ssa.check h && h.posAligned &&
+          loadCount h == loadCount f' && reprStr h == reprStr (promoteBody f))
+      | .noChange => (false, true)
+      | _ => (false, false)
     (loadCount f, loadCount f', changed,
       f.posAligned && !f.pos.isEmpty && checkFunc f' && nd f' && posOk f f' && bodyOk)
   | .error _ => none
@@ -131,6 +133,9 @@ store alone. -/
   reprStr ([.op (.store (.slot 0) (.temp x8) 1), .op (.set (⟨9⟩ : Temp u8) (.conv (.temp x8)))] : List Inst)
 #guard reprStr (rwInstP CU {} 9 stU (.op (.store (.slot 0) (.temp x8) 1))) ==
   reprStr ([.op (.store (.slot 0) (.temp x8) 1)] : List Inst)
+/- An initialisation too. -/
+#guard reprStr (rwInstP CU DU 9 stU (.op (.init (.slot 0) (.temp x8) 1))) ==
+  reprStr ([.op (.init (.slot 0) (.temp x8) 1), .op (.set (⟨9⟩ : Temp u8) (.conv (.temp x8)))] : List Inst)
 
 /-- `x8` holding 300: the temporary gets 44. -/
 def ρU : Cfg.Temps := fun y => if y = ⟨u8, x8⟩ then .int 300 else .undef
@@ -152,5 +157,14 @@ def ρS : Cfg.Temps := fun y => if y = ⟨i8, x8s⟩ then .int 128 else .undef
 example : (roundExpr i8 (.temp x8s)).eval { sym := fun _ => none, slot := fun _ => none } ρS = some (.int (-128)) := by
   decide
 example : C.intOfBytes true (C.bytesOfInt 1 128) = -128 := by decide
+def cS : Cand := { slot := 0, idx := 0, ty := i8, decl := ucD }
+def DS : Claims := cl [⟨i8, x8s⟩]
+/- The emitted assignment of a signed store, evaluated: −128. -/
+#guard reprStr (rwInstP (candTab [cS]) DS 9 stU (.op (.store (.slot 0) (.temp x8s) 1))) ==
+  reprStr ([.op (.store (.slot 0) (.temp x8s) 1), .op (.set (⟨9⟩ : Temp i8) (.conv (.temp x8s)))] : List Inst)
+#guard match rwInstP (candTab [cS]) DS 9 stU (.op (.store (.slot 0) (.temp x8s) 1)) with
+  | [_, .op (.set (t := .int .b8 true) _ e)] =>
+    e.eval { sym := fun _ => none, slot := fun _ => none } ρS == some (.int (-128))
+  | _ => false
 
 end VerifiedCC.Compile.Opt.PromoteRwTests

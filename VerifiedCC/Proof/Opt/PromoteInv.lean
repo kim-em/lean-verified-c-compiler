@@ -12,50 +12,61 @@ import VerifiedCC.Compile.Opt.PromoteRw
 
 docs/design/OPT.md, section 3.3 (M3). This file defines the invariant
 of the input's executions that slot promotion's simulation (M3-c-2b)
-keeps. It is one structure (the coordinator's DP2) with four projections.
-Each activation is tracked (`Trk`) by three things:
+keeps, for the pass's choice `En` of the functions it rewrote (by
+unit). It is one structure (the coordinator's DP2). Each activation is
+tracked (`Trk`) by three things, which `flow_sound` binds to it
+(`ActFlow`):
 
 * its point, the label and position the SSA value proof's `Ssa.adv`
-  tracks (`Ssa.Pt`). A suspended caller's point is its call, and its
-  code resumes after the call (`codesOf`'s offset 1);
-* whether it runs the rewrite (`rw`: an activation of a function the
-  pass rewrote and reported changed). Only such an activation owes the
-  flow and claim facts, and its function is in SSA form of its
-  non-floating temporaries (`Cfg.SsaIntF`, the pass's `needsSsa`);
+  tracks (`Ssa.Pt`), in a block reachable from the entry (`CodeAt`). The
+  running activation's code is the rest of the block from the point; a
+  suspended caller's point is its call (with the frame's destination),
+  and its code the rest after the call, as `Ssa.ActAt` and
+  `Ssa.CallerAt` have it;
+* whether it runs the rewrite (`rw`), exactly when `En` holds of its
+  unit and function. Only such an activation owes the flow and claim
+  facts, and its function is in SSA form of its non-floating
+  temporaries (`Cfg.SsaIntF`, the pass's `needsSsa`);
 * the temporaries of the rewritten activation: those of the rewrite
   before SSA construction (`rwFunc`), whose promoted temporaries are
   `promT`'s, unversioned.
 
-The projections:
+The fields:
 
 * `slot_private`: every promoted slot's instance is private
   (`Priv.Inv`, proved of every reachable state in
   `Proof/Opt/PromotePrivState.lean`, `Priv.owned_priv_start`);
-* `slot_owned`: such an instance is exclusively its slot's. No other
-  slot of any activation maps to it, no other activation's live list
-  holds it (so no other `free` or return frees it), and its block is
-  the units' own, not the loader's data (`Excl`: no `EnvOps.free` or
-  `loaderWrite` reaches it);
-* `flow_sound`: at a rewriting activation's point, each candidate's bits
-  in the analysis's state there (`proj` of the block's start state
-  folded over the instructions before the point, `stepC`) are true of
-  the memory and of the rewritten temporaries (`CandOK`). A `live` bit
-  means the current instance is a live object. A `det` bit means the
-  current instance is a live object whose bytes at offset 0 are the
-  encoding of a determinate value at the candidate's type (`SlotHolds`),
-  and the candidate's temporary holds that value rounded (`roundVal`,
-  what `roundExpr` computes). A load of those bytes reads that value
-  back (`Proof.Opt.load_roundTrip`, `loadV_roundTrip`), given the
-  load's own access facts;
-* `claims_hold`: at a rewriting activation's point, every claimed
-  temporary whose definition site is in scope there (`DefIn`: earlier
-  in the block, a parameter of the block, or in a dominating block)
-  holds a determinate value. An execution reaches the point only
-  through that definition, so a claimed read in SSA form is of an
-  assigned temporary.
+* `slot_inst`: a candidate slot's instance has its allocation's
+  attributes (`SlotInst`: the slot's size, alignment and type, a
+  writable object of the units' own, no loader mark), which with the
+  candidate's checks give a replaced load's bounds, alignment and
+  `NoVolHit`, and rule out `EnvOps.free` and `loaderWrite` on it;
+* `live_below`: every live list holds blocks already allocated, so an
+  allocation's new block is in none;
+* `slot_owned`: a promoted instance is exclusively its slot's. No other
+  slot of any activation maps to it, and no other activation's live
+  list holds it, so no other `free` or return frees it (`Excl`);
+* `flow_sound`: the tracking describes the activations, and at a
+  rewriting activation's point each candidate's bits in the analysis's
+  state there (`proj` of the block's start state folded over the
+  instructions executed, `stepC`; after the call for a suspended
+  caller) are true of the memory and of the rewritten temporaries
+  (`CandOK`). A `live` bit means the current instance is a live object.
+  A `det` bit means the current instance is a live object whose bytes
+  at offset 0 are the encoding of a determinate value at the
+  candidate's type (`SlotHolds`), and the candidate's temporary holds
+  that value rounded (`roundVal`, what `roundExpr` computes). A load of
+  those bytes reads that value back (`Proof.Opt.load_roundTrip`,
+  `loadV_roundTrip`), given the load's access facts (`slot_inst`);
+* `claims_hold` (a projection of `flow_sound`): at a rewriting
+  activation's point, every claimed temporary whose definition site is
+  in scope there (`DefIn`: earlier in the block, a parameter of the
+  block, or in a dominating block) holds a determinate value. The point
+  is reachable and the function in SSA form, so an execution reaches it
+  only through that definition, and a claimed read is of an assigned
+  temporary.
 
-Preserving `slot_owned`, `flow_sound` and `claims_hold`, and the
-simulation, are M3-c-2b.
+Preserving all but `slot_private`, and the simulation, are M3-c-2b.
 -/
 
 namespace VerifiedCC.Proof.Opt.Promote
@@ -87,11 +98,10 @@ structure CandOK (m : Mem) (a : Cfg.Act) (ρ' : Cfg.Temps) (c : Cand) (p : SStat
     ρ' ⟨c.ty, promT (Compile.Ssa.modulus a.fn) c c.ty⟩ = Proof.Opt.roundVal c.ty v
 
 /-- **The analysis's state is true at position `k` of block `l`** of
-`a.fn`, the code `body`, `term` being the rest of that block: every
-candidate's bits there (the block's start state folded over its first
-`k` instructions) true of `m` and `ρ'`. -/
-def FlowAt (m : Mem) (a : Cfg.Act) (ρ' : Cfg.Temps) (l : IR.Label) (k : Nat) (body : List Inst) (term : Term) : Prop :=
-  ∃ blk, a.fn.block l = some blk ∧ body = blk.body.drop k ∧ term = blk.term ∧
+`a.fn`: every candidate's bits there (the block's start state folded
+over its first `k` instructions) true of `m` and `ρ'`. -/
+def FlowAt (m : Mem) (a : Cfg.Act) (ρ' : Cfg.Temps) (l : IR.Label) (k : Nat) : Prop :=
+  ∃ blk, a.fn.block l = some blk ∧
     ∀ c ∈ (selection a.fn).cands,
       CandOK m a ρ' c (proj c.idx ((blk.body.take k).foldl
         (stepC (candTab (selection a.fn).cands) (selection a.fn).claims) ((selection a.fn).st l)))
@@ -118,28 +128,67 @@ structure Trk where
   rw : Bool
   temps : Cfg.Temps
 
-/-- The code each activation of a state runs, with the activation and
-the offset of the code's start past its point (0 for the running
-activation, 1 for a suspended caller, whose point is its call), in the
-order of `actsOf`. -/
-def codesOf : Cfg.State → List (Cfg.Act × List Inst × Term × Nat)
-  | .run body term a stk _ => (a, body, term, 0) :: stk.map frameCode
+/-- An activation of a state with its code: the running one (`dst =
+none`), or a suspended caller, waiting at a call with destination `d`
+(`dst = some d`). -/
+structure Code where
+  act : Cfg.Act
+  body : List Inst
+  term : Term
+  dst : Option (Option ATemp)
+
+/-- The activations of a state with their code, in the order of
+`actsOf`. -/
+def codesOf : Cfg.State → List Code
+  | .run body term a stk _ => ⟨a, body, term, none⟩ :: stk.map frameCode
   | .wait stk _ => stk.map frameCode
   | _ => []
 where
-  frameCode : Cfg.Frame → Cfg.Act × List Inst × Term × Nat
-    | .internal _ body term a => (a, body, term, 1)
-    | .pending _ _ _ _ _ body term a => (a, body, term, 1)
+  frameCode : Cfg.Frame → Code
+    | .internal d body term a => ⟨a, body, term, some d⟩
+    | .pending _ _ _ _ d body term a => ⟨a, body, term, some d⟩
 
-/-- One activation's flow and claim facts, if it runs the rewrite. -/
-def ActFlow (m : Mem) (x : Cfg.Act × List Inst × Term × Nat) (t : Trk) : Prop :=
-  t.rw = true → SsaIntF x.1.fn ∧ FlowAt m x.1 t.temps t.pt.1 (t.pt.2 + x.2.2.2) x.2.1 x.2.2.1 ∧
-    ClaimsAt x.1 t.pt.1 (t.pt.2 + x.2.2.2)
+/-- **The code is at the point** `p` of a block reachable from the
+entry: for the running activation, the rest of the block from position
+`p.2`, at most its body's length; for a suspended caller, a call with
+its destination at `p.2`, and the rest of the block after it (as
+`Ssa.ActAt` and `Ssa.CallerAt`). -/
+def CodeAt (x : Code) (p : Ssa.Pt) : Prop :=
+  (∃ ls, Path x.act.fn x.act.fn.entry ls p.1) ∧ ∃ blk, x.act.fn.block p.1 = some blk ∧ x.term = blk.term ∧
+    match x.dst with
+    | none => p.2 ≤ blk.body.length ∧ x.body = blk.body.drop p.2
+    | some d => (∃ f sig args, blk.body[p.2]? = some (.op (.call d f sig args))) ∧ x.body = blk.body.drop (p.2 + 1)
 
-/-- **The analysis's states and the claims are true** in `S`, with the
-activations' tracking `ts`. -/
-def FlowSound (S : Cfg.State) (ts : List Trk) : Prop :=
-  (codesOf S).length = ts.length ∧ ∀ x ∈ (codesOf S).zip ts, ActFlow (memOf S) x.1 x.2
+/-- Where the analysis's state is read: the point itself for the running
+activation, after the call for a suspended caller (the state its
+resumption continues from). -/
+def Code.flowPos (x : Code) (p : Ssa.Pt) : Nat := if x.dst.isSome then p.2 + 1 else p.2
+
+/-- **One activation's tracking describes it**: its code is at its
+point, it runs the rewrite exactly when the pass's choice `En` rewrote
+its function (of its unit), and then its function is in SSA form, the
+analysis's state is true after the instructions it executed, and the
+claims in scope at its point (before a suspended caller's call) hold. -/
+def ActFlow (En : Nat → Func → Bool) (m : Mem) (x : Code) (t : Trk) : Prop :=
+  CodeAt x t.pt ∧ t.rw = En x.act.unit x.act.fn ∧
+    (t.rw = true → SsaIntF x.act.fn ∧ FlowAt m x.act t.temps t.pt.1 (x.flowPos t.pt) ∧
+      ClaimsAt x.act t.pt.1 t.pt.2)
+
+/-- **The tracking describes the activations of `S`**, one record each,
+in order. -/
+def FlowSound (En : Nat → Func → Bool) (S : Cfg.State) (ts : List Trk) : Prop :=
+  (codesOf S).length = ts.length ∧ ∀ x ∈ (codesOf S).zip ts, ActFlow En (memOf S) x.1 x.2
+
+/-- **A candidate slot's instance has its allocation's attributes**: the
+slot's declared size, alignment and type (`Cfg.AllocSlots`), a writable
+object of the units' own (owner `.unit`), with no loader mark. With the
+candidate's checks (`cand_spec`: its accesses of the slot's full size at
+an alignment dividing the slot's, of a non-volatile type) this gives a
+replaced load's bounds, alignment and `NoVolHit`. -/
+def SlotInst (m : Mem) (a : Cfg.Act) (s : SlotId) (b : BlockId) : Prop :=
+  ∃ d blk, a.fn.slotDecl s = some d ∧ m.blocks b = some blk ∧ blk.size = d.size ∧ blk.align = d.align ∧
+    blk.ty = a.fn.tables.declTy a.unit d.type ∧ blk.kind = .object true ∧ blk.owner = .unit ∧
+    blk.loaderData = none
 
 /-- No slot of `a` maps to `b`, and `a`'s live list does not hold it. -/
 def FreeOf (b : BlockId) (a : Cfg.Act) : Prop := (∀ s, a.slots s ≠ some b) ∧ b ∉ a.live
@@ -149,26 +198,27 @@ def OwnedBy (b : BlockId) (a : Cfg.Act) : Prop :=
   ∃ s, s ∈ candSlots a.fn ∧ a.slots s = some b ∧ ∀ s', a.slots s' = some b → s' = s
 
 /-- **`b` is exclusively one candidate's instance** in the activations
-`L`, and its block is the units' own (no environment `free`, no loader
-write). -/
-def Excl (m : Mem) (b : BlockId) (L : List Cfg.Act) : Prop :=
-  (∀ blk, m.blocks b = some blk → blk.owner = .unit ∧ blk.loaderData = none) ∧
-    ∃ L₁ A L₂, L = L₁ ++ A :: L₂ ∧ OwnedBy b A ∧ ∀ a ∈ L₁ ++ L₂, FreeOf b a
+`L`. -/
+def Excl (b : BlockId) (L : List Cfg.Act) : Prop :=
+  ∃ L₁ A L₂, L = L₁ ++ A :: L₂ ∧ OwnedBy b A ∧ ∀ a ∈ L₁ ++ L₂, FreeOf b a
 
 /-- **Slot promotion's invariant** of the input's state `S`, with the
-activations' tracking `ts`, above the symbols' blocks (`n₀`). -/
-structure Inv (n₀ : Nat) (S : Cfg.State) (ts : List Trk) : Prop where
+activations' tracking `ts`, above the symbols' blocks (`n₀`), for the
+pass's choice `En` of rewritten functions. -/
+structure Inv (En : Nat → Func → Bool) (n₀ : Nat) (S : Cfg.State) (ts : List Trk) : Prop where
   slot_private : Priv.Inv n₀ S
-  slot_owned : ∀ b, n₀ ≤ b → Owned b S → Excl (memOf S) b (actsOf S)
-  flow_sound : FlowSound S ts
+  slot_inst : ∀ a ∈ actsOf S, ∀ s ∈ candSlots a.fn, ∀ b, a.slots s = some b → SlotInst (memOf S) a s b
+  live_below : ∀ a ∈ actsOf S, ∀ b ∈ a.live, b < (memOf S).next
+  slot_owned : ∀ b, n₀ ≤ b → Owned b S → Excl b (actsOf S)
+  flow_sound : FlowSound En S ts
 
-/-- `flow_sound`'s claim facts (`ActFlow`'s last component), as a
-projection. -/
-theorem Inv.claims_hold {n₀ : Nat} {S : Cfg.State} {ts : List Trk} (h : Inv n₀ S ts) :
-    ∀ x ∈ (codesOf S).zip ts, x.2.rw = true → ClaimsAt x.1.1 x.2.pt.1 (x.2.pt.2 + x.1.2.2.2) :=
-  fun x hx hr => (h.flow_sound.2 x hx hr).2.2
+/-- `flow_sound`'s claim facts, as a projection. -/
+theorem Inv.claims_hold {En : Nat → Func → Bool} {n₀ : Nat} {S : Cfg.State} {ts : List Trk}
+    (h : Inv En n₀ S ts) :
+    ∀ x ∈ (codesOf S).zip ts, x.2.rw = true → ClaimsAt x.1.act x.2.pt.1 x.2.pt.2 :=
+  fun x hx hr => ((h.flow_sound.2 x hx).2.2 hr).2.2
 
-theorem codesOf_acts (S : Cfg.State) : (codesOf S).map (·.1) = actsOf S := by
+theorem codesOf_acts (S : Cfg.State) : (codesOf S).map (·.act) = actsOf S := by
   cases S with
   | run body term a stk m =>
     simp only [codesOf, actsOf, List.map_cons, List.map_map]
@@ -184,8 +234,10 @@ theorem codesOf_acts (S : Cfg.State) : (codesOf S).map (·.1) = actsOf S := by
   | _ => rfl
 
 /-- **At the start**, with no activation. -/
-theorem inv_start {gs : List Cfg.Unit} {m₀ : Mem} (h : Proof.Opt.Start gs m₀) : Inv m₀.next (.wait [] m₀) [] :=
-  ⟨Priv.inv_of_start h, fun _ _ hO => by obtain ⟨a, ha, -⟩ := hO; simp [actsOf] at ha,
+theorem inv_start {En : Nat → Func → Bool} {gs : List Cfg.Unit} {m₀ : Mem} (h : Proof.Opt.Start gs m₀) :
+    Inv En m₀.next (.wait [] m₀) [] :=
+  ⟨Priv.inv_of_start h, fun _ ha => by simp [actsOf] at ha, fun _ ha => by simp [actsOf] at ha,
+    fun _ _ hO => by obtain ⟨a, ha, -⟩ := hO; simp [actsOf] at ha,
     ⟨rfl, fun _ h => by simp [codesOf] at h⟩⟩
 
 end VerifiedCC.Proof.Opt.Promote

@@ -1814,16 +1814,22 @@ M2's SSA premise and `keepsSsa` obligation (section 2.3).
   future memory operation that consumed such a fragment would break
   the argument. The invariant the
   simulation keeps (`Proof/Opt/PromoteInv.lean`'s `Promote.Inv`) is
-  defined. It tracks each activation's point (as the SSA value proof
-  does, `Ssa.adv`) and whether it runs the rewrite (only those owe the
-  flow and claim facts, and are in SSA form). Its projections:
-  `slot_private`; `slot_owned`, each promoted instance exclusively its
-  slot's (no other slot or live list holds it, and it is the units'
-  own block, not the loader's data); `flow_sound`, the analysis's bits
-  true at the point (a `det` bit giving a live object whose bytes
-  encode a determinate value the temporary holds rounded); and
-  `claims_hold`, a claimed temporary whose definition is in scope at
-  the point determinate. Preserving the last three, and
+  defined, for the pass's choice of rewritten functions. It tracks each
+  activation's point (as the SSA value proof does, `Ssa.adv`: a
+  reachable block, a suspended caller at its call) and whether it runs
+  the rewrite (exactly the chosen functions; only those owe the flow
+  and claim facts, and are in SSA form). Its fields: `slot_private`;
+  `slot_inst`, a candidate's instance with its allocation's size,
+  alignment, type and owner, so that a replaced load's checks pass and
+  no environment `free` or loader write reaches it; `live_below`, live
+  lists holding allocated blocks only; `slot_owned`, each promoted
+  instance exclusively its slot's (no other slot or live list holds
+  it); and `flow_sound`, the tracking describing the execution and the
+  analysis's bits true at the point (a `det` bit giving a live object
+  whose bytes encode a determinate value the temporary holds rounded),
+  with its projection `claims_hold`, a claimed temporary whose
+  definition is in scope at the point determinate. Preserving all but
+  the first, and
   the simulation, are the second part. The rewrite keeps the position
   table in step (`rwPosWith`: an added `set` takes its write's
   position).
