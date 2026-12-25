@@ -327,7 +327,7 @@ structure Func where
   /-- The tables interpreting the slots' types, as `Cfg.Func.tables`
   (selection keeps them): with the slots, they give the frame's volatile
   bytes (`Bridge.slotVolB`), at which an atomic access hits
-  (`Mx.volByte`, docs/design/ATOMICS.md, A5-1c-iii-b). No other part of
+  (`Mx.volByte`, docs/design/ATOMICS.md, A4). No other part of
   the semantics reads them. -/
   tables : ObjTables := {}
   /-- The virtual registers receiving the arguments, with their widths. -/

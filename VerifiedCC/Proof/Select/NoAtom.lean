@@ -43,10 +43,10 @@ theorem NoAtom.append {a b : List Mx.Instr} (ha : NoAtom a) (hb : NoAtom b) : No
 
 theorem NoAtom.sub {a b : List Mx.Instr} (h : NoAtom b) (hs : ∀ i ∈ a, i ∈ b) : NoAtom a := fun i hi => h i (hs i hi)
 
-/-- An instruction not atomic but for `afence`, written out. -/
+/-- Instructions all non-atomic satisfy `NoAtom`. -/
 theorem NoAtom.of_mem {is : List Mx.Instr} (h : ∀ i ∈ is, i.isAtomic = false) : NoAtom is := fun i hi => .inl (h i hi)
 
-/-- A straight-line instruction is no atomic access but `afence`. -/
+/-- A straight-line instruction is non-atomic or is `afence`. -/
 theorem noAtom_of_straight {i : Mx.Instr} (h : i.straight = true) : i.isAtomic = false ∨ i = .afence := by
   cases i <;> simp_all [Mx.Instr.straight, Mx.Instr.isAtomic]
 

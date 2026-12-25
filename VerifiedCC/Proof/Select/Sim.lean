@@ -89,7 +89,8 @@ theorem stut_fence (opt : List Rules.Rule) (cb : Bool) (va : VaOffs) (k : Nat) {
   cases o <;> first | rfl | exact absurd rfl ho
 
 /-- The code `stut` runs silently has no atomic access (`NoAtom`), so
-`Mx.Step.exec` steps each of its instructions. -/
+it supplies `Mx.Step.exec`'s no-hit premise for each of its
+instructions whose ordinary evaluation succeeds. -/
 theorem stut_noAtom (opt : List Rules.Rule) (cb : Bool) (va : VaOffs) (k : Nat) :
     ∀ (b : List Cfg.Inst) (t : Cfg.Term), NoAtom (stut opt cb va k b t)
   | [], t => selTerm_noAtom cb t k

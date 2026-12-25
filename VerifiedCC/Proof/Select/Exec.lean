@@ -11,8 +11,9 @@ import VerifiedCC.Backend.X64.Mx.Sem
 does one at a time; `execs_star` turns a successful run into silent
 `Mx.lts` steps, `execs_wrong_star` a run that reaches undefined behaviour
 into silent steps to `wrong`, for instructions that are no atomic access
-but `afence` (an atomic access that hits a volatile byte has its own
-rules, `Mx.Step.atomVol`). Lemmas about widths (`Regs.setW_same`, ...)
+but `afence` (`execs_star`'s premise; it supplies `Mx.Step.exec`'s no-hit
+premise). A successful `execs` evaluation of an atomic access may still
+be a hit, whose step is `Mx.Step.atomVol`, not `Step.exec`. Lemmas about widths (`Regs.setW_same`, ...)
 used by the tile proofs.
 
 Owner: lane D.

@@ -535,10 +535,10 @@ theorem actVS_volByte (x : Nat) : volByte FLV actVS [] x = (FLV.volB x || decide
       volByteB (slotObjTy FrameVolTests.vFun.tables 0 FrameVolTests.volIntQT) 4 (x - (0x400 - 16))) = _
     by_cases h : 0x3F0 ≤ x ∧ x < 0x3F4
     · have h1 : 0x400 - 16 ≤ x ∧ x < 0x400 - 16 + 4 := by omega
-      simp only [h1, decide_true, Bool.true_and]
+      simp only [h1]
       exact volByteB_iff.2 ⟨0, FrameVolTests.vint_volatileAt _ (by omega)⟩
     · have h1 : ¬(0x400 - 16 ≤ x ∧ x < 0x400 - 16 + 4) := by omega
-      simp only [h1, h, decide_false, Bool.false_and]
+      simp only [h1, decide_false, Bool.false_and]
   simp only [volByte, hs, stkVolB, Bool.or_false]
 
 theorem actVS_hit : atomHit FLV actVS [] ldVS = true := by

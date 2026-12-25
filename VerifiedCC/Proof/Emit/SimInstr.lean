@@ -42,8 +42,8 @@ set_option linter.unusedVariables false
 namespace VerifiedCC.Proof.Emit
 
 open VerifiedCC.Sem VerifiedCC.IR VerifiedCC.Target VerifiedCC.Target.X64 VerifiedCC.Backend.X64
-open scoped VerifiedCC.Backend.X64.Mx.FuncEq
   VerifiedCC.Compile
+open scoped VerifiedCC.Backend.X64.Mx.FuncEq
 
 /-! ## Homes and saved registers -/
 

@@ -742,14 +742,15 @@ def ScaleLegal : IR.Instr → Prop
   | .bfload .. | .bfstore .. => False
   | _ => True
 
-/-- The IR facts selection's proof assumes of an instruction
-(`ShapeExtra`, checked by `checkLinearised`): a `ptrDiff`'s scale in
-range, no dynamic pointer operation (`ptrAddDyn`, `ptrDiffDyn`), which
-selection refuses until milestone 9's PR 5, no bit-field access
-(`bfload`, `bfstore`), which it refuses until BF-2
-(docs/design/BITFIELDS.md), and no atomic operation. `Legal` is the table rules' premise; the atomic operations have fixed
-rules instead (docs/design/ATOMICS.md, PR A4; `Select.item_atom`), and
-selection refuses a bitwise read-modify-write (`Select.scaleOkB`). -/
+/-- The premise of table tiling: a `ptrDiff`'s scale in range, no
+dynamic pointer operation (`ptrAddDyn`, `ptrDiffDyn`), which selection
+refuses until milestone 9's PR 5, no bit-field access (`bfload`,
+`bfstore`), which it refuses until BF-2 (docs/design/BITFIELDS.md), and
+no atomic operation. The checker (`ShapeExtra`, `checkLinearised`)
+accepts more: the atomic operations, which have fixed rules instead of
+table rules (docs/design/ATOMICS.md, PR A4; `Select.item_atom`), but for
+a bitwise read-modify-write, which selection refuses
+(`Select.scaleOkB`). -/
 def Legal (i : IR.Instr) : Prop := ScaleLegal i
 
 /-- A hole's operand holds the hole's flat value, at its IR width (an
@@ -1109,9 +1110,9 @@ lowers their operand expressions. The soundness of the calls,
 terminators, volatile accesses and atomic operations is a
 simulation-step lemma each (a call suspends the frame, a terminator
 transfers control, a volatile access is a labelled step; none of these
-is a straight-line `Mx.execs` run; an atomic access is one but where it
-hits a volatile byte, and then its step is labelled, so it has its own
-lemma): `item_call` (`Proof/Select/Calls.lean`),
+is a straight-line `Mx.execs` run; an atomic access steps by
+`Mx.Step.exec` where it hits no volatile byte and by the labelled
+`Mx.Step.atomVol` where it hits one, so it has its own lemma): `item_call` (`Proof/Select/Calls.lean`),
 `item_jump`, `item_branch`, `item_ret`, `item_trap`
 (`Proof/Select/Terms.lean`), `item_vol` (`Proof/Select/Vol.lean`),
 `item_atom` (`Proof/Select/Atom.lean`), and the erasure of `alloc`,

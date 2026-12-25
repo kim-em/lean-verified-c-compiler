@@ -250,8 +250,9 @@ def tileInstr (opt : List Rule) (i : IR.Instr) (k : Nat) : List Mx.Instr × Nat 
 
 /-- The tile of an instruction from scratch index `k`, and the next free
 index, in a function with variadic offsets `va`: a call, a volatile
-access or a varargs builtin by its fixed rule (`va_start`'s given `va`),
-any other instruction by its rule. -/
+access, an atomic operation (`aload`, `astore`, `armw`, `afence`) or a
+varargs builtin by its fixed rule (`va_start`'s given `va`), any other
+instruction by its rule. -/
 def selInstr (opt : List Rule) (va : VaOffs) : IR.Instr → Nat → List Mx.Instr × Nat
   | .call dst (.direct f) sig args, k => (fixedFor (.callDirect sig.ret)).lower (ET opt) (dst, f, args) k
   | .call dst (.indirect p) sig args, k => (fixedFor (.callInd sig.ret)).lower (ET opt) (dst, p, args) k

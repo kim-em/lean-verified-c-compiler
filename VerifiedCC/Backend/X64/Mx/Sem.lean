@@ -333,11 +333,11 @@ runs on call stack `stk` (as `Cfg.volAllB`, which the flat machine's
 `FAct.atomHit` reads): the units' static objects' (`FlatLayout.volB`)
 and the live frames' slots' (`Act.volSlotB`, `stkVolB`; the third
 volatile flip, docs/design/VOLATILE.md). Unlike `Cfg.ordReserved`,
-`ordReserved` holds only the static ones: an ordinary access to a
-frame's volatile byte, the entry read of a volatile parameter among
-them, is defined in `Mx` (which may be more defined than the flat
-machine); an atomic access that touches one is a hit, which `Step.exec`
-and `Step.execWrong` exclude. -/
+`ordReserved` holds only the static ones: a frame's volatile byte alone
+does not make an ordinary access fail in `Mx` (its other checks still
+apply; the entry read of a volatile parameter stays defined; `Mx` may be
+more defined than the flat machine); an atomic access that touches one
+is a hit, which `Step.exec` and `Step.execWrong` exclude. -/
 noncomputable def volByte (FL : FlatLayout) (a : Act) (stk : List Frame) (x : Nat) : Bool :=
   FL.volB x || a.volSlotB x || stkVolB stk x
 
@@ -823,13 +823,6 @@ theorem atomHit_of_not_atomic {a : Act} {stk : List Frame} {i : Instr} (h : i.is
     atomHit FL a stk i = false := by
   cases i <;> simp_all [Instr.isAtomic, atomHit]
 
-/-- A superset of touched bytes is touched. -/
-theorem touches_mono' {R V : Nat → Bool} (h : ∀ x, V x = true → R x = true) {a n : Nat}
-    (hv : touches V a n = true) : touches R a n = true := by
-  simp only [touches, List.any_eq_true] at hv ⊢
-  obtain ⟨i, hi, hx⟩ := hv
-  exact ⟨i, hi, h _ hx⟩
-
 /-- An instruction is run by at most one of `exec` and `vexec`. -/
 theorem exec_or_vexec_stuck (R R' Ro : Nat → Bool) (a : Act) (m : FMem) (i : Instr) :
     exec P FL R a m i = .stuck ∨ vexec P FL R' Ro a m i = .stuck := by
@@ -939,8 +932,10 @@ def EnvWrong (stk : List Frame) (m : FMem) (sp : Nat) (h : Heap) : C.Event → P
 inductive Step : State → Option C.Event → State → Prop
   /-- An instruction other than a call, a volatile access or a
   dynamic-stack instruction (each has its own rules below), and other
-  than an atomic access that hits a volatile byte (`atomHit`; for every
-  other instruction the premise holds by `rfl`): neither this rule nor
+  than an atomic access that hits a volatile byte (`atomHit`; for a
+  concrete instruction constructor without an atomic memory access,
+  `afence` among them, the premise holds by `rfl`; otherwise it needs a
+  proof): neither this rule nor
   `execWrong` applies to a hit, which has only its own rules (`atomVol`,
   `atomVolWrong`), whether or not its `exec` succeeds (it may, at a
   frame's volatile byte, which `ordReserved` does not hold). -/
