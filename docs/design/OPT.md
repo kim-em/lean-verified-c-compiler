@@ -1899,17 +1899,20 @@ M2's SSA premise and `keepsSsa` obligation (section 2.3).
   certified write's raw step, a running raw state whose only step,
   silent, is the added `set` to a state matched with the source's
   after the write (`R1`, one step of lookahead, at index 1, so that
-  step is matched by no source step). Each raw step gives the source's
-  (`sim_back`): a kept instruction, a terminator, a call and an
+  step is matched by no source step: the simulation consumes zero
+  source steps there). Each raw step from an `R0` pair gives the
+  source's (`sim_back`): a kept instruction, a terminator, a call and an
   environment step are the source's own; a replaced load's `set`
   reads the value the candidate's temporary holds, which is what the
   source's load reads, the `det` bit giving the slot's bytes and the
   slot instance's attributes (`SlotInst`) with the candidate's access
   facts giving the load's bounds, alignment and `NoVolHit`
   (`load_back`); a certified write's first raw step is the source's
-  write, and its added `set` evaluates, the claims making the written
-  value determinate (`write_back`). Every source step has a raw step
-  (`sim_fwd`), for progress. `Promote.refines` gives `Opt.Refines MO`
+  write: one that fails ends both executions at the same terminal
+  state, and after one that succeeds the added `set` evaluates, the
+  claims making the written value determinate (`write_back`). Every
+  source step from an `R0` pair has a raw step (`sim_fwd`), for
+  progress. `Promote.refines` gives `Opt.Refines MO`
   for every marking from every start, under `SymBelow` of the start
   memory's next block and `hEn`. Its composition with `ssaSel`'s and
   `Pass.Correct` for `promote` (M3-c-2b-ii-3) follow. The rewrite keeps the position

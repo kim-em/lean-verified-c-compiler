@@ -13,21 +13,25 @@ import VerifiedCC.C.VolFacts
 docs/design/OPT.md, section 3.3 (M3). The raw program (`RawRel`: the
 input with the chosen functions' raw rewrites, `rwFunc`) refines the
 input with no escape (`Promote.sim`, an `Opt.MxBSim`; `Promote.refines`
-from every start). The relation is `Match` (from
+from every start memory meeting `Start`, under `RawRel`, `SymBelow gs
+m₀.next` and `hEn`). The relation is `Match` (from
 `Proof/Opt/PromoteMatch.lean`) with slot promotion's invariant of the
 records (`Promote.Inv`) and the input's own invariants (`Prune.Inv`,
 `Bridge.LiveOwner.LO`) (`R0`), or one step past a certified write,
 before its added `set` (`R1`, the lookahead state, whose one raw step
 no source step matches).
 
-* Each raw step gives the source's (`sim_back`, `BackOut`): an
+* Each raw step from a matched state (`R0`) gives the source's
+  (`sim_back`, `BackOut`); the lookahead's one step (`R1`) is matched
+  by no source step. Among the steps from a matched state, an
   instruction the rewrite keeps (`inst_back`), a terminator
   (`term_back`), a call (`call_back`) and an environment step
   (`wait_back`) are the source's own, the activations and frames
   matching after them; a replaced load's `set` is the source's load,
   which reads the value the candidate's temporary holds
   (`load_back`); a certified write's first raw step is the source's
-  write, then its added `set` takes exactly one silent step
+  write: if it fails, both executions end at the same terminal state;
+  if it succeeds, its added `set` takes exactly one silent step
   (`write_back`).
 * Every source step from a matched state has a raw step (`sim_fwd`),
   for progress.
@@ -998,7 +1002,8 @@ theorem aligned_zero {m : Mem} {b : BlockId} {blk : C.Block} {al : Nat} (hb : m.
 
 /-- **A plain or `char` load of a slot holding a determinate value's
 bytes** steps, reading that value rounded and keeping the memory, given
-the access's bounds, alignment and the block's lack of volatile bits. -/
+that the slot's instance is a live object, the access's bounds and
+alignment, and the block's lack of volatile bits. -/
 theorem load_slot_step {m : Mem} {X : Cfg.Ctx} {ρ : Cfg.Temps} {t : Sty} {x : Temp t} {s : SlotId} {al : Nat}
     {k : LoadKind} (hk : k = .plain ∨ k = .char) {b : BlockId} {blk : C.Block} {v : Val} {bs : List AByte}
     (hs : X.slot s = some b) (hb : m.blocks b = some blk) (hal : blk.alive = true) (hob : blk.isObject = true)
@@ -1275,7 +1280,8 @@ section
 variable {En : Nat → Func → Bool} {gs gsR : List Cfg.Unit} (hG : RawRel En gs gsR)
 include hG
 
-/-- **A raw step of an instruction is matched by the source's.** -/
+/-- **A raw step of an instruction from a matched state is matched by
+the source's.** -/
 theorem instr_back {n₀ : Nat} {E : EnvSpec} {log : List Event} {ins : Inst} {body : List Inst} {term : Term}
     {a : Cfg.Act} {stk : List Cfg.Frame} {m : Mem} {t : Trk} {tr : List Trk} {sR sR₁ : Cfg.State}
     {l : Option Event} (hM : Match En (.run (ins :: body) term a stk m) (t :: tr) sR)
@@ -1381,7 +1387,8 @@ section
 variable {En : Nat → Func → Bool} {gs gsR : List Cfg.Unit} (hG : RawRel En gs gsR)
 include hG
 
-/-- **Every raw step is matched by a source step** (`BackOut`). -/
+/-- **Every raw step from a matched state** (`Match`, with `Inv` of the
+records) **is matched by a source step** (`BackOut`). -/
 theorem sim_back {n₀ : Nat} {E : EnvSpec} {log : List Event} {s sR sR₁ : Cfg.State} {ts : List Trk}
     {l : Option Event} (hM : Match En s ts sR) (hI : Inv En n₀ s ts)
     (h : Cfg.Step instrSem gsR E log sR l sR₁) :
@@ -1600,7 +1607,7 @@ end
 /-- **The raw program refines its input**, from every start, with no
 escape: `Opt.Refines MO` for every marking, given the symbols' blocks
 below the start memory's next block (`SymBelow`) and the chosen
-functions in SSA form. -/
+functions in SSA form of their non-floating temporaries (`SsaIntF`). -/
 theorem refines {En : Nat → Func → Bool} {gs gsR : List Cfg.Unit} (hG : RawRel En gs gsR) {m₀ : Mem}
     (hst : Proof.Opt.Start gs m₀) (hSB : SymBelow gs m₀.next)
     (hEn : ∀ u sym f, Cfg.funcIn gs u sym = some f → En u f = true → SsaIntF f) (E : EnvSpec)
