@@ -86,10 +86,18 @@ partial def ctorForm (e : Expr) : MetaM Expr := do
       let some k := n.nat? | throwError "c_body: a natural number that is not a numeral: {e}"
       return mkNatLit (k + 1)
     if c == ``Nat.zero then return mkNatLit 0
-    -- Parameters (types) are kept; fields are reduced.
+    -- A bit vector (under `UInt64` and the like): the literal
+    -- `BitVec.ofNat w v`, not `Fin.mk`'s bound proof.
+    if c == ``BitVec.ofFin && args.size == 2 then
+      let fe ← kwhnf args[1]!
+      if fe.isAppOfArity ``Fin.mk 3 then
+        let v ← ctorForm fe.getAppArgs[1]!
+        if v.nat?.isSome then return mkApp2 (mkConst ``BitVec.ofNat) args[0]! v
+    -- Parameters (types) and proofs are kept; fields are reduced.
     let mut out := #[]
     for i in [0:args.size] do
-      if i < ci.numParams then out := out.push args[i]! else out := out.push (← ctorForm args[i]!)
+      if i < ci.numParams || (← isProof args[i]!) then out := out.push args[i]!
+      else out := out.push (← ctorForm args[i]!)
     let r := mkAppN (.const c us) out
     if c == ``Array.mk then
       return mkAppN (.const ``List.toArray us) out

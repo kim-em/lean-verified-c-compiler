@@ -94,9 +94,10 @@ theorem ObjVar.unique {T : Target} {lv : LocalVar} {n n' : Nat} (h : ObjVar T lv
 
 /-- **An integer object** declared `lv`, of `n` bytes, signed if `sg`:
 an unqualified integer type other than `_Bool`, of size and alignment
-`n` (which divides 8), with no volatile bytes. -/
+`n` (which divides 8), with no volatile bytes, whatever its written
+spelling (`written`: a typedef's name, say). -/
 structure IntVar (T : Target) (lv : LocalVar) (n : Nat) (sg : Bool) : Prop where
-  kind : ∃ k, lv.type = .mk (.int k) {} none ∧ k ≠ .bool ∧ T.isSigned k = sg ∧ T.intWidth k = 8 * n
+  kind : ∃ k an, lv.type = .mk (.int k) {} an ∧ k ≠ .bool ∧ T.isSigned k = sg ∧ T.intWidth k = 8 * n
   size : ∀ es, sizeOf T es lv.type.ty = some n
   objSize : ∀ cs es, objSize T cs es lv.type.ty = some n
   access : ∀ es, accessOf T es lv.type = some (.int n sg, n)
@@ -122,40 +123,40 @@ namespace IntVar
 variable {T : Target} {lv : LocalVar} {n : Nat} {sg : Bool}
 
 /-- **The x86-64 integer objects.** -/
-theorem x86 {k : IntKind} (ht : lv.type = .mk (.int k) {} none) (ha : lv.align = n) (hk : (k, n, sg) ∈ x86Ints) :
+theorem x86 {k : IntKind} {an} (ht : lv.type = .mk (.int k) {} an) (ha : lv.align = n) (hk : (k, n, sg) ∈ x86Ints) :
     IntVar Target.x86_64_linux lv n sg := by
   simp only [x86Ints, List.mem_cons, Prod.mk.injEq, List.not_mem_nil, or_false] at hk
   rcases hk with ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ |
     ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ <;>
-  exact ⟨⟨_, ht, by decide, rfl, rfl⟩, fun _ => by rw [ht]; rfl, fun _ _ => by rw [ht]; rfl, fun _ => by rw [ht]; rfl, ha,
+  exact ⟨⟨_, _, ht, by decide, rfl, rfl⟩, fun _ => by rw [ht]; rfl, fun _ _ => by rw [ht]; rfl, fun _ => by rw [ht]; rfl, ha,
     rfl, by decide⟩
 
 theorem le_eight (h : IntVar T lv n sg) : n ≤ 8 := Nat.le_of_dvd (by decide) (Nat.dvd_of_mod_eq_zero h.dvd)
 
 theorem noConst (h : IntVar T lv n sg) : qtNoConst lv.type = true := by
-  obtain ⟨k, ht, -⟩ := h.kind; rw [ht]; rfl
+  obtain ⟨k, an, ht, -⟩ := h.kind; rw [ht]; rfl
 
 theorem noComp (h : IntVar T lv n sg) : qtReachesComp lv.type = false := by
-  obtain ⟨k, ht, -⟩ := h.kind; rw [ht]; rfl
+  obtain ⟨k, an, ht, -⟩ := h.kind; rw [ht]; rfl
 
 theorem noVol (h : IntVar T lv n sg) : qtNoVol lv.type = true := by
-  obtain ⟨k, ht, -⟩ := h.kind; rw [ht]; rfl
+  obtain ⟨k, an, ht, -⟩ := h.kind; rw [ht]; rfl
 
 theorem not_comp (h : IntVar T lv n sg) : holdsComp lv.type.ty = false := by
-  obtain ⟨k, ht, -⟩ := h.kind; rw [ht]; rfl
+  obtain ⟨k, an, ht, -⟩ := h.kind; rw [ht]; rfl
 
 theorem no_bf (h : IntVar T lv n sg) (cs : Array Composite) (es : Array EnumInfo) : bfSubobject T cs es lv.type [] = none := by
-  obtain ⟨k, ht, -⟩ := h.kind; rw [ht]; rfl
+  obtain ⟨k, an, ht, -⟩ := h.kind; rw [ht]; rfl
 
 theorem not_vol (h : IntVar T lv n sg) : lv.type.quals.volatile = false := by
-  obtain ⟨k, ht, -⟩ := h.kind; rw [ht]; rfl
+  obtain ⟨k, an, ht, -⟩ := h.kind; rw [ht]; rfl
 
 theorem align_eq (h : IntVar T lv n sg) (cs : Array Composite) (es : Array EnumInfo) : localAlign T cs es lv = n := by
-  obtain ⟨k, ht, -⟩ := h.kind
+  obtain ⟨k, an, ht, -⟩ := h.kind
   unfold localAlign; rw [ht]; split <;> simp_all [QualType.ty, h.align]
 
 theorem intTy (h : IntVar T lv n sg) : VerifiedCC.Logic.intTy lv.type = true := by
-  obtain ⟨k, ht, hb, -⟩ := h.kind; rw [ht]; cases k <;> first | exact absurd rfl hb | rfl
+  obtain ⟨k, an, ht, hb, -⟩ := h.kind; rw [ht]; cases k <;> first | exact absurd rfl hb | rfl
 
 /-- A value in range is stored as itself. -/
 theorem wrap (h : IntVar T lv n sg) {x : Int} (hx : Fits sg n x) : wrapInt sg n x = x := by
@@ -171,7 +172,7 @@ theorem wrap (h : IntVar T lv n sg) {x : Int} (hx : Fits sg n x) : wrapInt sg n 
 
 /-- A value in range converts to itself. -/
 theorem conv (h : IntVar T lv n sg) {x : Int} (hx : Fits sg n x) : ∃ k, lv.type.ty = .int k ∧ convInt T k x = x := by
-  obtain ⟨k, ht, hb, hs, hw⟩ := h.kind
+  obtain ⟨k, an, ht, hb, hs, hw⟩ := h.kind
   refine ⟨k, by simp [ht, QualType.ty], ?_⟩
   cases sg with
   | true =>
@@ -195,7 +196,7 @@ theorem obj (h : IntVar T lv n sg) : ObjVar T lv n where
   noVol := h.noVol
   noConst := h.noConst
   noComp := h.noComp
-  notArray e l := by obtain ⟨k, ht, -⟩ := h.kind; rw [ht]; simp [QualType.ty]
+  notArray e l := by obtain ⟨k, an, ht, -⟩ := h.kind; rw [ht]; simp [QualType.ty]
   dvd := h.dvd
   pos := h.pos
 
@@ -239,7 +240,7 @@ namespace IntParam
 variable {T : Target} {p : Param} {n : Nat} {sg : Bool}
 
 /-- **The x86-64 integer parameters.** -/
-theorem x86 {k : IntKind} (ht : p.var.type = .mk (.int k) {} none) (hi : p.incoming = .mk (.int k) {} none)
+theorem x86 {k : IntKind} {an} (ht : p.var.type = .mk (.int k) {} an) (hi : p.incoming = .mk (.int k) {} an)
     (ha : p.var.align = n) (hk : (k, n, sg) ∈ x86Ints) : IntParam Target.x86_64_linux p n sg :=
   ⟨IntVar.x86 ht ha hk, by rw [ht, hi]⟩
 
