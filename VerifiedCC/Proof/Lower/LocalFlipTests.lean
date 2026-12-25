@@ -187,15 +187,16 @@ example : (localsAdmitted #[] "f" { fBody with locals := #[ly, { name := "d", so
 
 -- The K&R boundary of the received type: for `void f(p) volatile int p;
 -- { }` the frontend gives the parameter object the type `volatile int`
--- and the received type unqualified `int` (`ProgressVolTests`,
--- `volParam_not_incomingOK`), while a prototyped definition receives
--- `volatile int` (`parsedObjs`).
+-- and the received type unqualified `int`, while a prototyped definition
+-- receives `volatile int` (`parsedObjs`). This guard pins the parsed
+-- annotation; `ProgressVolTests`' `ku_incomingOK` proves `IncomingOK` of
+-- a hand-built K&R unit with it.
 #guard (match parse "void f(p) volatile int p; { }" with
   | .ok p => (p.functions.toList.find? (fun (d : FunctionDecl) => d.symbol == "f")).bind (·.body) |>.map fun b =>
       b.params.toList.map fun q => (q.var.type, q.incoming)
   | .error _ => none) =
   some [(vInt, intTy)]
--- ... and such a K&R definition is in the slice since K&R option B. The
+-- ... and such a K&R definition is in the slice since #1679. The
 -- separate check of K&R parameter types (`Slice.checkSigTy`) refuses the
 -- declared type `volatile int` itself, at both flags, and accepts it
 -- with its volatile qualifiers removed (`Slice.QualType.unVol`), which is

@@ -6564,7 +6564,7 @@ knr_param() {  # NAME SOURCE WANT-PASSED(yes|no) [DECLARED-TYPE, for no]
     pass "intake: $1 is refused$( [ "$3" = yes ] && echo ' as passed with another type' || echo ' for its type alone')"
   else fail "intake: $1: $(head -3 "$out/s1.err")"; fi
 }
-# A K&R volatile int parameter is in the slice since K&R option B
+# A K&R volatile int parameter is in the slice since #1679
 # (accept/volatile-param-knr.c); a volatile short one, which the
 # promotions change, is refused as passed with another type, as a short
 # one is.
@@ -6653,7 +6653,7 @@ else fail "intake: string-init-volatile.c: slice.volatile not at line 8: $(head 
 # leaves out, one per element), R4 (no initialiser), and a K&R
 # definition's volatile parameter of a type the default argument
 # promotions change (slice.function; one they leave unchanged is in the
-# slice since K&R option B, accept/volatile-param-knr.c). From the loop's
+# slice since #1679, accept/volatile-param-knr.c). From the loop's
 # run.
 vo="outside the slice's volatile objects"
 for t in "volatile-local-ptr|7:29|slice.volatile|'p' in 'f' has type 'volatile pointer to int', $vo|1" \

@@ -30,10 +30,12 @@ int main(void) {
   /* A double argument, in %xmm0 (an SSE parameter of a K&R definition). */
   print_ulong((unsigned long)half(42.0));
   putchar('\n');
-  /* A K&R definition's volatile parameters (K&R option B), called
-     through a prototype: 5000000000 needs the high word, and 3000000000
-     is above INT_MAX, so a narrowed or sign-extended pass fails. */
-  print_ulong((unsigned long)vdiff(5000000000L, 3000000000u));
+  /* A K&R definition's volatile parameters (#1679), called
+     through a prototype. 9000000000 is above UINT32_MAX, so it is kept
+     only if the long is passed whole, and 3000000000 is above INT_MAX,
+     so it must convert to long as unsigned. The difference observed is
+     wrong under either error and under both. */
+  print_ulong((unsigned long)vdiff(9000000000L, 3000000000u));
   putchar('\n');
   return zero();
 }

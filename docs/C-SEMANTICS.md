@@ -8576,13 +8576,15 @@ non-volatile lvalue), so no access is silent (`vol_read_not_silent`,
   volatile objects since the third volatile flip, whose incoming type the
   frontend records as the qualified declared one (*What the intake
   admits*, [automatic objects and parameters](#volatile-locals)). Since
-  K&R option B it also admits a K&R definition's volatile parameter of
+  #1679 it also admits a K&R definition's volatile parameter of
   those types that the default argument promotions leave unchanged
   (6.3.1.1p2, 6.5.2.2p6: all but the character and `short` types; `int
   f(b) volatile int b;`), the promoted ones staying refused. The frontend
-  represents its received type (`Param.incoming`) as the unqualified
-  `int`, which is compatible with the parameter's type (6.7.6.3p15
-  compares the unqualified versions); the argument is converted to the
+  represents its received type (`Param.incoming`) as the corresponding
+  unqualified integer type (`int` here); a function type with a
+  prototype is compatible with the definition's when each parameter's
+  type is compatible with the promoted declared one, top-level
+  qualifiers ignored (6.7.6.3p15); the argument is converted to the
   parameter's type on entry (6.9.1p10), and the parameter is bound and
   initialised as a prototyped one is (`volEntry`, `Step.initVol`). <a id="c17-59"></a>*More defined than C17 (6.5.2.2p4, 6.9.1p10): forbids* emitting the volatile parameter writes in another order than the parameter list's, an order the trace observes.
 * **Undefined behaviour.** A volatile access with no step is undefined
@@ -9071,8 +9073,9 @@ domain):
   `vol_locals_admitted`, tests/intake/accept/volatile-locals.c,
   volatile-int-param.c and retmem-volatile-param.c, and
   tests/lean/VolLocalTests.lean's instance of Theorem 2'). Its
-  completeness limits, each refused (`slice.volatile` but the promoted
-  K&R ones;
+  completeness limits, each refused (`slice.volatile`, but
+  `slice.function` for the promoted K&R ones, a `volatile float` one
+  getting `slice.volatile` too;
   `vol_locals_refused`, `vol_local_leaf_refused`, tests/intake/reject/volatile-local-*.c):
   * one not of those shapes (`_Bool`, a pointer, a structure or union,
     a floating type; `Slice.checkObjTyV`), and a store into one;
@@ -9100,12 +9103,13 @@ domain):
     the slice's automatic volatile objects (`Slice.autoVolTy`: `volatile
     int`, `unsigned`, `long`, `unsigned long`, `long long`, `unsigned long
     long`, which the promotions leave unchanged; `int f(b) volatile int b;
-    { ... }`, received as an `int`) is admitted since K&R option B, subject
+    { ... }`, received as an `int`) is admitted since #1679, subject
     to the other checks of the function, and initialised
     at entry as a prototyped one is: `Slice.checkFunction` checks its
-    declared type and compares it with the received one without their
-    volatile qualifiers (`Slice.QualType.unVol`), and `checkLocal` checks
-    it as above (tests/intake/accept/volatile-param-knr.c);
+    declared type without its volatile qualifiers (`Slice.QualType.unVol`)
+    and compares that with the received type as recorded
+    (`Param.incoming`), in a K&R definition only (`FunctionBody.knr`),
+    and `checkLocal` checks the declared type as above (tests/intake/accept/volatile-param-knr.c);
   * a member access rooted at one (`Slice.checkVolMembers`, as for a
     global below; `Admit.localPaths`): the root guard catches a member
     operand reached through an otherwise admitted cast (`((struct S
@@ -14746,7 +14750,7 @@ numbers here are C17's (unchanged from C11).
   still be refused for other reasons (a `const volatile` parameter, or
   a volatile pointer object such as `char **volatile argv`, outside the
   slice's volatile objects, *What the intake admits*); a K&R `main` with
-  a `volatile int argc` is admitted since K&R option B (C17 5.1.2.2.1p1,
+  a `volatile int argc` is admitted since #1679 (C17 5.1.2.2.1p1,
   6.7.6.3p15; tests/intake/accept-libc/main-knr-volatile.c). The freestanding link, whose
   startup code calls `main` with no arguments, still refuses it
   (`Driver/CLinkCheck.lean`, `mainProblem`).

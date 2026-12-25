@@ -4474,14 +4474,15 @@ def checkFunction (es : Array EnumInfo) (f : FunctionDecl) (floats : Bool := fal
      else ok) ++
     -- Without a prototype, the parameters' declared types are the type
     -- the definition is entered at (`defType`), which `checkFunType` did
-    -- not see. They are checked without their volatile qualifiers
-    -- (`QualType.unVol`): a parameter with a volatile part is checked by
-    -- `checkLocal` below, as a prototyped one is. A refusal is reported
-    -- at the declared type itself.
+    -- not see. In a K&R definition (`b.knr`) they are checked without
+    -- their volatile qualifiers (`QualType.unVol`): a parameter with a
+    -- volatile part is checked by `checkLocal` below, as a prototyped one
+    -- is. Any other body is checked at the declared type, and a refusal
+    -- is reported at the declared type itself.
     (if f.type.prototyped then ok else
       b.params.foldl (fun acc p => acc ++
         let c := fun q => checkSigTy es p.var.loc s!"a parameter of '{f.name}'" q floats
-        if (c (QualType.unVol p.var.type)).rejections.isEmpty then ok else c p.var.type) ok) ++
+        if b.knr && (c (QualType.unVol p.var.type)).rejections.isEmpty then ok else c p.var.type) ok) ++
     b.params.foldl (fun acc p => acc ++ checkLocal es f.name p.var floats ++
       -- C converts an argument to a `_Bool` parameter at entry (`C.entryVal`),
       -- which the proof does not yet follow (`Typed.func`).

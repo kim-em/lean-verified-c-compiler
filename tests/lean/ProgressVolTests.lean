@@ -23,10 +23,12 @@ The parameter's received type is its declared type, `volatile int`
 (`vp`), as the frontend gives it for a prototyped definition
 (`LocalFlipTests.parsedObjs`). A K&R definition `void f(p) volatile int
 p; { }` receives it as unqualified `int` (the received type the frontend
-gives it is pinned by `LocalFlipTests`' K&R guard). Since K&R option B,
-`IncomingOK` compares the two without their volatile qualifiers
-(`Slice.QualType.unVol`, as `Slice.checkFunction` does), so that unit is
-`IncomingOK` too (`ku_incomingOK`, on the hand-built `TInvTests.volParam`
+gives it is pinned by `LocalFlipTests`' K&R guard). Since #1679,
+`IncomingOK` compares the received type, as recorded, with the declared
+type without its volatile qualifiers (`Slice.QualType.unVol`), in a K&R
+definition only (`FunctionBody.knr`), as `Slice.checkFunction` does; a
+K&R declared `volatile int` received as `volatile int` still does not
+match. So that unit is `IncomingOK` too (`ku_incomingOK`, on the hand-built `TInvTests.volParam`
 in a K&R body without a prototype, `ku`), and both interfaces are
 instantiated on it.
 
@@ -91,7 +93,7 @@ theorem ku_typed : Frontend.Typed ku := by decide +kernel
 
 theorem ku_scoped : Proof.Progress.Scoped ku := by decide +kernel
 
-/-- **K&R option B**: with the unqualified received type, the unit is
+/-- **#1679**: with the unqualified received type, the unit is
 `IncomingOK`, compared without `volatile` (`Slice.QualType.unVol`); it
 would not be at the types themselves (`Slice.QualType.slice?` types
 `int` and refuses `volatile int`). -/

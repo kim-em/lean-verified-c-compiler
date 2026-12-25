@@ -2075,8 +2075,11 @@ argument through `T f();` converts nothing (no prototype, 6.5.2.2p7
 does not apply); C's `ArgsOK` asks the definition for no parameter
 (6.5.2.2p6), the call is lowered at `T (void)`, and so is the
 definition (`Proof.Lower.call_sig_noArg`). The environment
-calls in at the parameters' passed types (`C.Step.callIn`, `InArgs`),
-the declared ones in the slice. `tests/fixtures/knr-proto` calls a K&R
+calls in at the parameters' passed types (`Param.incoming.ty`;
+`C.Step.callIn`, `InArgs`), which in the slice have the declared ones'
+underlying types; since #1679 a K&R definition's volatile
+parameter is received unqualified while its object keeps the declared
+`volatile`. `tests/fixtures/knr-proto` calls a K&R
 definition and one with an empty list from another unit, and
 `tests/run.sh` refuses the links of prototypes that disagree (`int
 f(int);` against `int f() { ... }`, `int g(long);` against a K&R `int`

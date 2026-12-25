@@ -89,6 +89,13 @@ def refusedWith (src m : String) : Bool :=
   | .error _ => false
   | .ok p => (Slice.checkAt true p).toList.any (·.message.contains m)
 
+/-- Whether a slice refusal of a program, at the floats flag `fl`, has a
+message containing `m`. -/
+def refusedWithAt (src m : String) (fl : Bool) : Bool :=
+  match parse src with
+  | .error _ => false
+  | .ok p => (Slice.checkAt fl p).toList.any (·.message.contains m)
+
 /-- Every program is admitted: no slice or bounds refusal, and typed. -/
 def admitted (srcs : List String) : Lean.Elab.Tactic.TacticM Unit :=
   for s in srcs do expectEq (s, verdict s) (s, ([], [], true))
@@ -598,7 +605,7 @@ theorem vol_locals_admitted : True := by
     "int f(void) { volatile int v = 1; goto use; use: return v; }",
     "typedef int A[2]; int f(void) { volatile A a = {1, 2}; return a[1]; }",
     "int f(int n) { volatile int v = n; v = v + 1; return v; }",
-    -- K&R option B: a K&R definition's volatile parameter of a type the
+    -- #1679: a K&R definition's volatile parameter of a type the
     -- default argument promotions leave unchanged, received as the
     -- unqualified type, and called without a prototype.
     "int f(b) volatile int b; { return b; } int g(void) { return f(1); }",
@@ -607,7 +614,7 @@ theorem vol_locals_admitted : True := by
     "int f(void) { for (int i = 0; i < 2; i++) { volatile int v = i; (void)v; } return 0; }",
     "int f(void) { volatile int v = 7; volatile int *p = &v; *p = 3; return v; }",
     "struct S { long a, b, c; }; struct S f(volatile long x) { struct S s; s.a = x; s.b = x; s.c = x; return s; }"]
-  -- K&R option B without the floats flag too.
+  -- #1679 without the floats flag too.
   run_tac expectEq (verdict "int f(b) volatile int b; { return b; } int g(void) { return f(1); }" false) ([], [], true)
   trivial
 
@@ -616,7 +623,7 @@ parameter or automatic object outside the slice's volatile objects (R1),
 `const volatile` (R2), an automatic one without an initialiser (R4), a
 zero or string step of one (N1), the stores into another type with a
 volatile part (R3), a K&R definition's volatile parameter of a type the
-default argument promotions change (K&R option B admits the members of
+default argument promotions change (#1679 admits the members of
 `Slice.autoVolTy` they leave unchanged), a
 member access rooted at one, and a volatile read-modify-write. -/
 theorem vol_locals_refused : True := by
@@ -646,7 +653,7 @@ theorem vol_locals_refused : True := by
       "an initialiser of an automatic object of type 'volatile _Bool' (with a volatile part) is outside the slice") true
     -- A K&R definition's volatile parameter of a type the promotions
     -- change stays refused, as a plain one is (`slice.function`, the
-    -- passing; K&R option B admits only the unchanged ones); one not of
+    -- passing; #1679 admits only the unchanged ones); one not of
     -- the slice's volatile objects (R1) or `const volatile` (R2) too.
     -- (Empty bodies, so that only the parameter's own checks refuse.)
     for fl in [true, false] do
@@ -660,6 +667,14 @@ theorem vol_locals_refused : True := by
     expectEq (refusedWith "void f(b) volatile _Bool b; { }" "'b' in 'f' has type 'volatile _Bool', outside the slice's volatile objects") true
     expectEq (verdict "void f(p) int *volatile p; { }").1 ["slice.volatile"]
     expectEq (refusedWith "void f(p) int *volatile p; { }" "outside the slice's volatile objects") true
+    -- R1 and R2's own diagnostics, at both flags (with any signature
+    -- refusal besides at `false`).
+    for fl in [true, false] do
+      for (s, m) in [("void f(x) volatile float x; { }", "'x' in 'f' has type 'volatile float', outside the slice's volatile objects"),
+          ("void f(x) const volatile int x; { }", "a const volatile automatic object or parameter is outside the slice"),
+          ("void f(b) volatile _Bool b; { }", "'b' in 'f' has type 'volatile _Bool', outside the slice's volatile objects"),
+          ("void f(p) int *volatile p; { }", "outside the slice's volatile objects")] do
+        expectEq (fl, s, refusedWithAt s m fl) (fl, s, true)
     -- A refused K&R parameter's signature diagnostic names its declared
     -- type, volatile qualifiers included.
     expectEq (refusedWith "void f(x) volatile long double x; { }" "a parameter of 'f' has type 'volatile long double'") true
@@ -690,22 +705,37 @@ def withIncoming (src : String) (inc : QualType) (fl : Bool) : List String :=
   | .ok p => (Slice.checkAt fl { p with functions := p.functions.map fun d =>
       { d with body := d.body.map fun b => { b with params := b.params.map ({ · with incoming := inc }) } } }).toList.map (·.id)
 
-/-- **K&R option B is only for K&R definitions** (frozen-AST controls,
+/-- As `withIncoming`, with each body marked as not K&R (`knr = false`). -/
+def withIncomingNoKnr (src : String) (inc : QualType) (fl : Bool) : List String :=
+  match parse src with
+  | .error e => [e]
+  | .ok p => (Slice.checkAt fl { p with functions := p.functions.map fun d =>
+      { d with body := d.body.map fun b => { b with
+        knr := false, params := b.params.map ({ · with incoming := inc }) } } }).toList.map (·.id)
+
+/-- **#1679 is only for K&R definitions** (frozen-AST controls,
 at both flags): `Slice.checkFunction` compares the received type with the
 declared one without its volatile qualifiers only in a K&R definition
 (`FunctionBody.knr`). A prototyped definition whose received and declared
 types differ in volatility, either way, and a K&R definition with a plain
 declared type received as a volatile one, are refused (`slice.type`); the
-K&R definition as the frontend gives it is admitted. -/
+K&R definition as the frontend gives it is admitted. An unprototyped body
+not marked K&R has its declared `volatile int` checked as it stands, and
+refused, whether received as `volatile int` or as an aligned `int`. -/
 theorem knr_vol_ast_controls : True := by
   run_tac do
     let vi : QualType := .mk (.int .int) { volatile := true } none
     let i : QualType := .mk (.int .int) {} none
+    let ia : QualType := .mk (.int .int) { align := 8 } none
     for fl in [true, false] do
       expectEq (fl, withIncoming "void f(volatile int p) { }" i fl) (fl, ["slice.type"])
       expectEq (fl, withIncoming "void f(int p) { }" vi fl) (fl, ["slice.type"])
       expectEq (fl, withIncoming "void f(p) int p; { }" vi fl) (fl, ["slice.type"])
       expectEq (fl, withIncoming "void f(p) volatile int p; { }" i fl) (fl, [])
+      -- An unprototyped body that is not K&R (`knr = false`) is checked
+      -- at its declared type, received as itself or as an aligned `int`.
+      expectEq (fl, withIncomingNoKnr "void f(p) volatile int p; { }" vi fl) (fl, ["slice.type"])
+      expectEq (fl, withIncomingNoKnr "void f(p) volatile int p; { }" ia fl) (fl, ["slice.type"])
   trivial
 
 /-- N2, and R2 at an array level (not shapes the frontend makes, which

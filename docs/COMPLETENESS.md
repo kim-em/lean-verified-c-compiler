@@ -504,7 +504,7 @@ Tests: `vol_ptr_rmw_refused`, `vol_decay_conv_refused`, `vol_ptr_memcpy`,
 
 **Refused: the completeness limits of automatic objects and parameters
 with a volatile part** (the third volatile flip; docs/C-SEMANTICS.md,
-*What the intake admits*, `volatile-locals`). Parameters (prototyped, and since K&R option B a K&R definition's of a
+*What the intake admits*, `volatile-locals`). Parameters (prototyped, and since #1679 a K&R definition's of a
 type the default argument promotions leave unchanged) and
 automatic objects of the slice's volatile objects (an integer type other
 than `_Bool` and the enumerated types, or a one-dimensional automatic
@@ -518,7 +518,7 @@ stores; these are refused, each a completeness limit (decision 72):
   automatic volatile objects (`Slice.autoVolTy`) of a type the
   promotions leave unchanged (`volatile int`, `unsigned`, `long`,
   `unsigned long`, `long long`, `unsigned long long`; `int f(b) volatile
-  int b; { ... }`) is admitted since K&R option B;
+  int b; { ... }`) is admitted since #1679;
 * one not of the slice's volatile objects (`volatile _Bool`, a volatile
   pointer, structure, union or floating object), a `const volatile` one,
   and a volatile array whose innermost elements are not volatile
