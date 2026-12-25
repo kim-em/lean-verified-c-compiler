@@ -941,6 +941,8 @@ private theorem LowRAt.catchUp₀ (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enu
   | _, _, _, _, _, _, .axchg .., hc, _, _ | _, _, _, _, _, _, .armwOld .., hc, _, _
   | _, _, _, _, _, _, .armwNew .., hc, _, _ | _, _, _, _, _, _, .afence, hc, _, _
   | _, _, _, _, _, _, .asfence, hc, _, _ => by simp at hc
+  | _, _, _, _, _, _, .bfload .., hc, _, _ | _, _, _, _, _, _, .bfassign .., hc, _, _
+  | _, _, _, _, _, _, .bfcompound .., hc, _, _ | _, _, _, _, _, _, .bfincDec .., hc, _, _ => by simp at hc
   | _, _, _, _, _, _, .ptrAdd _ _ hx, hc, _, _ => by cases hx <;> simp at hc
   -- `sizeof` of a variable length array type: no code of its own; C
   -- unfolds it (`Red.vmUnfold`) and catches up on its size operand.

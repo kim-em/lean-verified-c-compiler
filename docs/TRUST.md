@@ -274,6 +274,25 @@ C source, one trusts:
   a compile and at the linked-image check's replay
   (`CUnit.replayOptions`) alike, so for `lean-cc` the probe and the
   built-in guard apply;
+- that the host compiler, the files and directories it reads and the
+  files on `PATH` do not change within one `lean-cc` run, and that its
+  answers to the frontend's probe do not depend on the driver's outputs,
+  intermediates and scratch files: a successful probe of the host compiler
+  is reused for a later probe with the same inputs in a `--check-image`
+  run or a checked link's replays (`Driver.probeCheckedMemo`, keyed on the compiler's name, the target,
+  the dialect, the working directory and the variables of
+  `probeMemoEnvVars`). The probe's own write of the header cache
+  (`Headers.materialise`, which creates its directories and rewrites a
+  bundled header that is missing, not a regular file or of other bytes;
+  an extra entry it refuses) is not trusted to leave the answers alone: a
+  probe is reused only if the cache was already as that write leaves it,
+  and only while it still is. A checked link's or `--check-image`'s loop
+  of replays, for its replays that start with the cache so, resolves the
+  host compiler once per name, `PATH` and caller's directory and shares a
+  replay script per name and text (`CUnit.ReplayScripts`; a replay that
+  starts with the cache not so, or from a caller's directory with a `:`
+  and a relative `PATH` entry, has its own resolution and script), so
+  that their probes have one compiler;
 - the specification: the C semantics, the target lifting and Kraken
   (above), and its known weaknesses (below);
 - the asm library's printer (`VerifiedAsm.Program.print`: that the text
@@ -448,7 +467,12 @@ the replay regenerates. Two things are read back from the debug
 sections and compared with the record (`Driver.DebugRead`, D1b3b-ii):
 the DWARF version, and whether the sections are present, which follows
 from the recorded level and whether the unit has code. The checked link
-reads them in its C inputs that carry source records. `--check-image`
+reads them in its C inputs that carry source records, not in its
+output, so in a relocatable input every offset a root entry gives into
+another debug section (the abbreviation offset, `DW_AT_stmt_list`, a
+`strp` or `line_strp` string) must be relocated, as GNU `as` writes it:
+the link would leave an unrelocated one as it is while moving its target
+section (issue #1662). `--check-image`
 reads them in the image, in its record-based mode, for the source units
 the link kept. Each compilation unit is matched to a C unit by its name
 and directory, which are read from its root entry. The two versions are

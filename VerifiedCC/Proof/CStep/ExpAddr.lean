@@ -317,11 +317,11 @@ theorem expAddr_atomicRMWNew {T : Target} {P : LeanCFrontend.Ast.Program} {A op}
   | ptrAddr h₁ h₂ => exact expAddr_conv h₂ (expAddr_conv h₁ hp)
 
 /-- An atomic operation (`AtomicStep`) keeps `ExpAddr` (docs/design/ATOMICS.md, A5-4):
-its memory effects are those of the sequential relations (`Mem.LoadV`,
-`Mem.Load`, `Mem.Store`, the conversions), and of a compare-exchange's
-write-back (`CasWriteBack`, of a failure or of GNU's successful form), which
-copies bytes without decoding them; the accesses stay atomic in C (C17
-5.1.2.4, 7.17.7.4). -/
+its memory effects are those of the sequential relations: the atomic
+object's read and write (`Mem.LoadV`, `Mem.Store`, the conversions), atomic
+in C (C17 5.1.2.4), and a compare-exchange's ordinary read of `*expected`
+(`Mem.Load`) and its write-back there (`CasWriteBack`, of a failure or of
+GNU's successful form), a byte copy without decoding (C17 7.17.7.4p2-4). -/
 theorem expAddr_atomicStep {X : Ctx} {r r' : RExpr} {m m' : Mem} {acc} (h : AtomicStep X r m acc r' m') (hp : ExpAddr m) :
     ExpAddr m' := by
   cases h with
