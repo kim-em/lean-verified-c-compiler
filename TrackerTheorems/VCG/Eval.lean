@@ -109,6 +109,12 @@ attribute [c_val_low] pv_ptrIdxI pv_globIdxI
     (h1 : x.tdiv y < 2 ^ (w - 1)) : intArith .rem true w x y = some (x.tmod y) := by
   simp [intArith, hy, FitsSigned, h0, h1]
 
+/-- `>>` of a nonnegative value: a natural. -/
+@[c_val] theorem ia_shr_n {s : Bool} {w : Nat} {x y : Int} (hx : 0 ≤ x) (h0 : 0 ≤ y) (h1 : y < w) :
+    intArith .shr s w x y = some ((x.toNat >>> y.toNat : Nat) : Int) := by
+  simp only [intArith, show ¬ (y < 0 ∨ (w : Int) ≤ y) from by omega, ↓reduceIte, Nat.shiftRight_eq_div_pow]
+  push_cast; rw [Int.toNat_of_nonneg hx]
+
 @[c_val] theorem ia_shr {s : Bool} {w : Nat} {x y : Int} (h0 : 0 ≤ y) (h1 : y < w) :
     intArith .shr s w x y = some (x / 2 ^ y.toNat) := by
   simp only [intArith, show ¬ (y < 0 ∨ (w : Int) ≤ y) from by omega, ↓reduceIte]
