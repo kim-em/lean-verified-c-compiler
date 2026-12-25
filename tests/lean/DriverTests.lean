@@ -6898,10 +6898,14 @@ private def errHas (r : Except String (Option String)) (t : String) : Bool :=
 -- No compilation unit of the name and directory, or one in another directory.
 #guard errHas (verdict "i" (dbgOf [cuX]) [eA] false false) "has 0 compilation units" &&
   errHas (verdict "i" (dbgOf [{ cuA 5 (some 5) with compDir := some "/v" }]) [eA] false false) "has 0 compilation units"
--- One compilation unit does not satisfy two units of its pair; two do,
--- and in an exclusive input exactly as many as its units.
-#guard errHas (verdict "o" (dbgOf [cuA 5 (some 5)]) [eA, { eA with what := "b" }] true false) "has 1 compilation units" &&
-  okV (verdict "o" (dbgOf [cuA 5 (some 5), cuA 5 (some 5)]) [eA, { eA with what := "b" }] true false) &&
+-- One compilation unit does not satisfy two units of its pair; two do
+-- (`eB`, `eA`'s twin with its code at 32, and `dbgAB`, a line table for
+-- each), and in an exclusive input exactly as many as its units.
+private def eB : Expect := { eA with what := "b", lines := some { linesA with anchor := "__vcc_text.b" } }
+private def dbgAB : Debug := dbgOf [cuA 5 (some 5), { cuA 5 (some 5) with stmt := some (prog5 (bodyAt 0)).size }]
+  (prog5 (bodyAt 0) ++ prog5 (bodyAt 32)) [("__vcc_text.a", [0]), ("__vcc_text.b", [32])]
+#guard errHas (verdict "o" (dbgOf [cuA 5 (some 5)]) [eA, eB] true false) "has 1 compilation units" &&
+  okV (verdict "o" dbgAB [eA, eB] true false) &&
   errHas (verdict "o" (dbgOf [cuA 5 (some 5), cuA 5 (some 5)]) [eA] true true) "has 2 compilation units"
 -- A unit expecting none (level 0, or no code) with one of its name; an
 -- exclusive input of such a unit with debug sections at all (a line
@@ -6914,7 +6918,7 @@ private def errHas (r : Except String (Option String)) (t : String) : Bool :=
 -- names it; each control alone passes).
 #guard errHas (verdict "i" (dbgOf [cuA 5 (some 5), cuA 4 (some 4)]) [eA, { eA with what := "b", version := 4 }] false false) "cannot be told apart" &&
   errHas (verdict "i" (dbgOf [cuA 5 (some 5)]) [eA, { eA with what := "b", present := false }] false false) "cannot be told apart" &&
-  okV (verdict "i" (dbgOf [cuA 5 (some 5), cuA 5 (some 5)]) [eA, { eA with what := "b" }] false false)
+  okV (verdict "i" dbgAB [eA, eB] false false)
 -- Two units expecting none (data-only units, whose pair is ("", dir))
 -- at different versions, beside another unit's compilation unit: not
 -- ambiguous, since neither expects a version.
@@ -7088,7 +7092,8 @@ theorem linerows_verdict : True := by
 -- image, each with its line table, and a copy whose table is elsewhere;
 -- another producer's (with an opcode this reader refuses) elsewhere, not
 -- compared; a second table for code already covered; one whose sequence
--- starts inside the code; one with a second sequence over the code.
+-- starts inside the code; one with a second sequence over the code; rows
+-- before a `DW_LNE_set_address`; two placements at one address.
 private def cu2 : CU := { cuA 5 (some 5) with stmt := some (prog5 (bodyAt 0)).size }
 theorem linerows_copies : True := by
   run_tac expectEq (okV (verdict "i" (dbgOf [cuA 5 (some 5), cu2] (prog5 (bodyAt 0) ++ prog5 (bodyAt 32)) [("__vcc_text.a", [0, 32])])
@@ -7102,6 +7107,16 @@ theorem linerows_copies : True := by
     "which overlaps its unit's code but is not at a placement of it") true
   run_tac expectEq (errHas (verdict "i" (dbgOf [cuA 5 (some 5), cu2] (prog5 (bodyAt 0) ++ prog5 (setAddr 64 ++ [1] ++ endSeq ++ bodyAt 0)))
     [eA] false false) "has 2 sequences, not one") true
+  -- In an image the address register starts at 0: rows before any
+  -- `DW_LNE_set_address`, in a sequence of their own, after another
+  -- sequence or before a `set_address`, are at the code's addresses
+  -- there, so the table is ours and is read in full (and refused).
+  run_tac expectEq ([[1, 2, 8] ++ endSeq, setAddr 64 ++ [1, 2, 1] ++ endSeq ++ [1, 2, 8] ++ endSeq,
+      [1, 2, 8, 1] ++ setAddr 64 ++ [1, 2, 1] ++ endSeq].all fun body =>
+    errHas (verdict "i" (dbgOf [cuA 5 (some 5), cu2] (prog5 (bodyAt 0) ++ prog5 body)) [eA] false false) "at its unit's code") true
+  -- Two placements of the code at one address.
+  run_tac expectEq (errHas (verdict "i" (dbgOf [cuA 5 (some 5), cuA 5 (some 5)] (prog5 (bodyAt 0)) [("__vcc_text.a", [0, 0])])
+    [eA, eA] false false) "two placements of lean-cc code at 0x0") true
   trivial
 end DebugVerdict
 

@@ -581,65 +581,78 @@ def scanAddr (s : LineSrc) (q : Nat) : Except String (Option Nat) := do
   return some (← fieldAt s.line s.r q 8 ".text")
 
 /-- The address ranges of the sequences of the line program at `o`, of
-any producer: for each sequence, `some (lo, hi)`, its lowest and highest
-address, when every `DW_LNE_set_address` in it gives one (`scanAddr`),
-`none` when none does. A sequence with both is refused, and so is a
-program that overruns its unit. -/
+any producer: for each sequence, `some (lo, hi)`, the lowest and highest
+of the addresses at which it emits a row or ends, when each of them is
+known, `none` when none is. The address register starts at 0, which in
+an image or other linked file is the address 0 and in a relocatable
+object is no section's (unknown, as is an address a
+`DW_LNE_set_address` gives against another section, `scanAddr`), and
+the opcodes that advance it advance a known address. A sequence with
+known and unknown ones is refused, and so is a program that overruns
+its unit. -/
 def lineRanges (s : LineSrc) (o : Nat) : Except String (List (Option (Nat × Nat))) := do
   let d := s.line
   let h ← lineHdr d o
+  let start : Option Nat := if s.rel then none else some 0
   let mut q := h.progStart
   let mut out : Array (Option (Nat × Nat)) := #[]
-  let mut addr := 0
+  let mut addr := start
   let mut lo := 0
   let mut hi := 0
-  let mut ours := false
-  let mut other := false
+  let mut known := false
+  let mut unknown := false
   let mut open_ := false
   while q < h.unitEnd do
     let some op := readLE d q 1 | throw "a truncated line program"
     q := q + 1
     open_ := true
+    -- Whether this opcode emits a row, or ends its sequence, at `addr`
+    -- (after its own advance).
+    let mut emits := false
+    let mut ends := false
     if op ≥ h.opBase then
-      addr := addr + h.minInst * ((op - h.opBase) / h.lineRange)
+      addr := addr.map (· + h.minInst * ((op - h.opBase) / h.lineRange))
+      emits := true
     else if op == 0 then
       let (elen, q1) ← uleb d q
       if elen == 0 || q1 + elen > h.unitEnd then throw "an extended opcode that overruns its line program"
       let some sub := readLE d q1 1 | throw "a truncated line program"
-      if sub == 2 && elen == 9 then
-        match ← scanAddr s (q1 + 1) with
-        | some a =>
-          hi := max hi addr
-          addr := a
-          if ours then
-            lo := min lo a
-            hi := max hi a
-          else
-            lo := a
-            hi := a
-          ours := true
-        | none => other := true
-      q := q1 + elen
+      if sub == 2 && elen == 9 then addr ← scanAddr s (q1 + 1)
       if sub == 1 then
-        if ours && other then throw "a line program sequence with addresses in .text and elsewhere"
-        out := out.push (if ours then some (lo, max hi addr) else none)
-        addr := 0; ours := false; other := false; open_ := false
-        continue
+        emits := true
+        ends := true
+      q := q1 + elen
+    else if op == 1 then
+      emits := true
     else if op == 2 then
       let (x, q') ← uleb d q
-      addr := addr + h.minInst * x; q := q'
+      addr := addr.map (· + h.minInst * x); q := q'
     else if op == 8 then
-      addr := addr + h.minInst * ((255 - h.opBase) / h.lineRange)
+      addr := addr.map (· + h.minInst * ((255 - h.opBase) / h.lineRange))
     else if op == 9 then
       let some x := readLE d q 2 | throw "a truncated line program"
-      addr := addr + x; q := q + 2
+      addr := addr.map (· + x); q := q + 2
     else
       for _ in [0:h.lens[op - 1]!] do q ← lebEnd d q
-    hi := max hi addr
+    if emits then
+      match addr with
+      | some a =>
+        if known then
+          lo := min lo a
+          hi := max hi a
+        else
+          lo := a
+          hi := a
+        known := true
+      | none => unknown := true
+    if ends then
+      if known && unknown then throw "a line program sequence with addresses in .text and elsewhere"
+      out := out.push (if known then some (lo, hi) else none)
+      addr := start; known := false; unknown := false; open_ := false
   unless q == h.unitEnd do throw "a line program that overruns its unit"
   if open_ then
-    if ours && other then throw "a line program sequence with addresses in .text and elsewhere"
-    out := out.push (if ours then some (lo, max hi addr) else none)
+    if known && unknown then throw "a line program sequence with addresses in .text and elsewhere"
+    out := out.push (if known then some (lo, hi) else none)
   return out.toList
 
 /-- The line program at offset `o` of `.debug_line`, decoded in full
@@ -1083,7 +1096,10 @@ def verdict (file : String) (d : Debug) (us : List Expect) (input exclusive : Bo
           let k := (us.filter (· == v)).length
           unless as.length == k do
             throw s!"lean-cc: {file}: the unit {v.what} occurs {k} times, but its code's label {l.anchor} has {as.length} symbols in {file}{if input then " at .text offsets" else ""}, so its line rows cannot be placed"
-          for a in as do owners := owners.push (a, v, l)
+          for a in as do
+            if owners.any (·.1 == a) then
+              throw s!"lean-cc: {file}: two placements of lean-cc code at {hexAddr a} (the label {l.anchor}), so its line rows cannot be placed"
+            owners := owners.push (a, v, l)
         let touches (r : Option (Nat × Nat)) : Bool := match r with
           | some (lo, hi) => owners.any fun (a, _, l) => (lo < a + l.size && a < hi) || lo == a
           | none => false

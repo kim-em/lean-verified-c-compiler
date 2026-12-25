@@ -9339,7 +9339,7 @@ tests/lean/IntakeTests.lean. Registered and run on the PR.
 The line rows of a compiled unit (`VerifiedCCSpec/Target/X64/LineRows.lean`)
 and the driver's check that the debug sections carry them
 (`Driver/DebugRead.lean`, docs/TRUST.md, *The line rows read back*).
-Five mutations change the model rows or the lookup. Seventeen change
+Five mutations change the model rows or the lookup. Nineteen change
 the decoder or the verdict: an opcode's arithmetic, the file path join,
 a refusal of what the producer never writes, a relocation check, or one
 of the comparisons and ownership rules.
@@ -9369,4 +9369,6 @@ or tests/lean/DriverTests.lean. Registered and run on the PR.
 | `dr-file-time` | Driver/DebugRead | lineProg: a DWARF 2 to 4 file entry's time and size not checked | DriverTests `lineprog_refusals` | not measured |
 | `dr-reloc-unused` | Driver/DebugRead | lineProg: a relocation of a field the reader does not relocate accepted | DriverTests `lineprog_relocs` | not measured |
 | `dr-second-claim` | Driver/DebugRead | verdict: a second line table for code already covered accepted | DriverTests `linerows_copies` | not measured |
+| `dr-scan-start` | Driver/DebugRead | lineRanges: the address register's initial 0 unknown in a linked file | DriverTests `linerows_copies` | not measured |
+| `dr-placements-distinct` | Driver/DebugRead | verdict: two placements of lean-cc code at one address accepted | DriverTests `linerows_copies` | not measured |
 | `dr-touch` | Driver/DebugRead | verdict: only a table starting at a placement touches the code | DriverTests `linerows_copies` | not measured |

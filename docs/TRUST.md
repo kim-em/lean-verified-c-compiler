@@ -487,10 +487,12 @@ The driver checks that the debug sections carry these rows
 - **Which compilation units are ours.** Of the compilation units with a
   checked group's pair (as above), each line program is first scanned,
   whatever its producer, for its sequences' address ranges
-  (`lineRanges`: every standard opcode stepped over by the header's
-  operand counts, every extended one by its length; in an object, a
-  `DW_LNE_set_address` not relocated against `.text` addresses another
-  section's code). One whose sequences meet no placement of the group's
+  (`lineRanges`: the addresses at which each sequence emits a row or
+  ends, every standard opcode stepped over by the header's operand
+  counts and every extended one by its length; the address register
+  starts at 0, the address 0 in a linked file and no section's in an
+  object, where a `DW_LNE_set_address` not relocated against `.text`
+  addresses another section's code too). One whose sequences meet no placement of the group's
   units' code is another producer's (a frozen unit's, say): refused in
   an input of one record, not decoded elsewhere. One that meets one is
   decoded in full and must hold that unit's rows exactly.
@@ -517,7 +519,8 @@ The driver checks that the debug sections carry these rows
 - **What is compared.** For each unit expecting a compilation unit: its
   code's start label (`ObjSection.start`) has as many symbols in the
   file as the unit has occurrences, at `.text` offsets in an object and
-  at addresses in an image; each placement is claimed by exactly one of
+  at addresses in an image, no two placements at one address; each
+  placement is claimed by exactly one of
   our compilation units, whose line program has exactly one sequence,
   from the placement, whose rows are the model rows moved there, which
   ends at the code's end; whose file table names each file a row uses as
