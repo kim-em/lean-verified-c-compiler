@@ -100,7 +100,8 @@ def Instr.refSyms : Instr → List SymRef
   | .call f _ _ => [f]
   | .vload _ _ a => a.refSyms
   | .vstore _ a src => a.refSyms ++ src.refSyms
-  | .aload _ _ a | .astore _ _ a _ | .axchg _ _ a _ | .axadd _ _ _ a _ | .alock _ _ a _ => a.refSyms
+  | .aload _ _ a | .astore _ _ a _ | .axchg _ _ a _ | .axadd _ _ _ a _ | .alock _ _ a _
+  | .aloop _ _ _ a _ => a.refSyms
   | _ => []
 
 end Mx

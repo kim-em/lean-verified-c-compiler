@@ -429,12 +429,25 @@ theorem instr_probed {c : SCtx} (hc : HomesOk c.toFCtx) (i : Mx.Instr) : StackPr
         first | exact st _ _ | exact QCode_nil)
 
 
+/-- A `cmpxchg` loop writes no `%rsp`. -/
+theorem loopCore_q (op : Mx.LockOp) (w : Bits) (lr le : Kraken.Label) : QCode (loopCore op w lr le) := by
+  unfold loopCore
+  simp only [QCode_append, QCode_cons, QCode_nil, and_true]
+  repeat' constructor
+  all_goals first | (cases w <;> decide) | (cases op <;> cases w <;> decide) | q_ok
+
 theorem instrAt_probed {c : SCtx} (hc : HomesOk c.toFCtx) (l : IR.Label) (j : Nat) (i : Mx.Instr) :
     StackProbed (c.instrAt l j i) := by
-  by_cases hv : i.isVol = false
-  · rw [show c.instrAt l j i = c.instr i by cases i <;> first | rfl | cases hv]
+  by_cases hv : i.atPos = false
+  · rw [show c.instrAt l j i = c.instr i by
+      cases i <;> first | rfl | simp [Mx.Instr.atPos, Mx.Instr.isVol, Mx.Instr.isLoop] at hv]
     exact instr_probed hc i
-  cases i <;> simp only [Mx.Instr.isVol, not_true_eq_false] at hv
+  cases i <;> simp only [Mx.Instr.atPos, Mx.Instr.isVol, Mx.Instr.isLoop, Bool.or_false, Bool.false_or,
+    not_true_eq_false] at hv
+  case aloop op w d a s =>
+    apply QCode.stackProbed
+    simp only [SCtx.instrAt, QCode_append]
+    exact ⟨⟨⟨⟨ldV_q (by decide) _, addr_q _⟩, loopCore_q _ _ _ _⟩, zext_q _ (by decide)⟩, stV_q hc _ _⟩
   case vload w d a =>
     apply QCode.stackProbed
     simp only [SCtx.instrAt, QCode_append, QCode_cons]

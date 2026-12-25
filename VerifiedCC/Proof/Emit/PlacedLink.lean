@@ -757,15 +757,31 @@ theorem allI_instrAll (c : SCtx) (i : Mx.Instr) : AllI (c.instr i) := by
       (allI_optStV _ _ _)).append (allI_optStV _ _ _)
   | _ => exact allI_instr c _ (by simp) (by simp) (by simp)
 
+/-- A `cmpxchg` loop is instructions and its two labels. -/
+theorem ilCode_loopCore (op : Mx.LockOp) (w : Bits) (lr le : Kraken.Label) : ILCode (loopCore op w lr le) := by
+  intro d hd
+  unfold loopCore at hd
+  simp only [List.mem_append, List.mem_cons, List.not_mem_nil, or_false] at hd
+  rcases hd with ((rfl | rfl | rfl | rfl) | hd) | (rfl | rfl | rfl | rfl | rfl | rfl)
+  all_goals first | exact .inl ⟨_, rfl⟩ | exact .inr ⟨_, rfl⟩ | skip
+  unfold X86Asm.Atomic.loopOp at hd
+  split at hd <;> simp only [List.mem_append, List.mem_cons, List.not_mem_nil, or_false] at hd <;>
+    rcases hd with rfl | rfl <;> exact .inl ⟨_, rfl⟩
+
 /-- The code of a block's instruction at a position is instructions,
-and, for a volatile access, its label. -/
+and, for a volatile access, its label, for a `cmpxchg` loop its two. -/
 theorem ilCode_instrAt (c : SCtx) (l : IR.Label) (j : Nat) (i : Mx.Instr) : ILCode (c.instrAt l j i) := by
   intro d hd
   have hA := allI_instrAll c i
-  by_cases hv : i.isVol = false
-  · rw [show c.instrAt l j i = c.instr i by cases i <;> first | rfl | cases hv] at hd
+  by_cases hv : i.atPos = false
+  · rw [show c.instrAt l j i = c.instr i by
+      cases i <;> first | rfl | simp [Mx.Instr.atPos, Mx.Instr.isVol, Mx.Instr.isLoop] at hv] at hd
     exact .inl (hA d hd)
-  cases i <;> simp only [Mx.Instr.isVol, not_true_eq_false] at hv
+  cases i <;> simp only [Mx.Instr.atPos, Mx.Instr.isVol, Mx.Instr.isLoop, Bool.or_false, Bool.false_or,
+    not_true_eq_false] at hv
+  case aloop op w dst a s =>
+    exact ((((ILCode.ofAllI (allI_ldV _ _ _)).append (ILCode.ofAllI (allI_addr _ _))).append
+      (ilCode_loopCore _ _ _ _)).append (ILCode.ofAllI (allI_zext _ _))).append (ILCode.ofAllI (allI_stV _ _ _)) d hd
   all_goals
     simp only [SCtx.instrAt, List.mem_append, List.mem_cons] at hd
     first

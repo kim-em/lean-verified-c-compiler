@@ -302,6 +302,11 @@ def Instr.isVol : Instr → Bool
   | .vload .. | .vstore .. => true
   | _ => false
 
+/-- Has the instruction its code at its position only (`SCtx.instrAt`:
+a volatile access, with its access's label; an `aloop`, with its
+loop's)? -/
+def Instr.atPos (i : Instr) : Bool := i.isVol || i.isLoop
+
 /-- Is the instruction one of the dynamic stack's (`dynAlloc`, `alloca`,
 `release`; docs/design/VLA.md section 4.5)? -/
 def Instr.isDyn : Instr → Bool

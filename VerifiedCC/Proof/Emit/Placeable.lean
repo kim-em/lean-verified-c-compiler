@@ -605,12 +605,24 @@ theorem saves_ne (f : Mx.Func) (a : Assignment) : ∀ p ∈ (Frame.ofFunc f a).s
   simp only [allocatable, List.mem_cons, List.not_mem_nil, or_false] at this
   rcases this with h | h | h | h | h | h <;> rw [h] <;> decide
 
+theorem enc_loopCore (op : Mx.LockOp) (w : Bits) (lr le : Kraken.Label) : Enc (loopCore op w lr le) := by
+  unfold loopCore
+  refine ((Enc.cons ?_ (Enc.cons ?_ (Enc.cons (Enc.label _) (Enc.one ?_)))).append ?_).append
+    (Enc.cons ?_ (Enc.cons (encB_leaLabel _ _) (Enc.cons (encB_leaLabel _ _)
+      (Enc.cons ?_ (Enc.cons ?_ (Enc.one (Enc.label _)))))))
+  all_goals first | (cases w <;> decide +kernel) | (exact Enc.of_all (by cases op <;> cases w <;> decide +kernel))
+
 theorem enc_instrAt (c : SCtx) (l : IR.Label) (j : Nat) (i : Mx.Instr) : Enc (c.instrAt l j i) := by
   have ha : Reg64.rax ≠ .rsp := by decide
-  by_cases hv : i.isVol = false
-  · rw [show c.instrAt l j i = c.instr i by cases i <;> first | rfl | cases hv]
+  by_cases hv : i.atPos = false
+  · rw [show c.instrAt l j i = c.instr i by
+      cases i <;> first | rfl | simp [Mx.Instr.atPos, Mx.Instr.isVol, Mx.Instr.isLoop] at hv]
     exact enc_instr c i
-  cases i <;> simp only [Mx.Instr.isVol, not_true_eq_false] at hv
+  cases i <;> simp only [Mx.Instr.atPos, Mx.Instr.isVol, Mx.Instr.isLoop, Bool.or_false, Bool.false_or,
+    not_true_eq_false] at hv
+  case aloop op w d a s =>
+    exact ((((enc_ldV _ _ ha _).append (enc_addr _ _)).append (enc_loopCore _ _ _ _)).append (enc_zext _ _)).append
+      (enc_stV _ _ _)
   case vload w d a =>
     exact (((enc_addr _ _).append (Enc.cons (Enc.label _) (enc_loadAt _ _))).append (enc_zext _ _)).append
       (enc_stV _ _ _)

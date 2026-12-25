@@ -46,11 +46,19 @@ abbrev sctxOf (o : Opts) (fns : List SymRef) (fi : Nat) (f : Mx.Func) (a : Assig
 
 /-! ### The code of a block's instructions (`SCtx.bodyFrom`) -/
 
-/-- An instruction other than a volatile access has `SCtx.instr`'s code
-at every position. -/
-theorem instrAt_of {c : SCtx} {l : IR.Label} {j : Nat} {i : Mx.Instr} (hv : i.isVol = false) :
+/-- An instruction other than a volatile access and an `aloop` has
+`SCtx.instr`'s code at every position. -/
+theorem instrAt_of {c : SCtx} {l : IR.Label} {j : Nat} {i : Mx.Instr} (hv : i.atPos = false) :
     c.instrAt l j i = c.instr i := by
   cases i <;> first | rfl | cases hv
+
+theorem atPos_false {i : Mx.Instr} (hv : i.isVol = false) (hl : i.isLoop = false) : i.atPos = false := by
+  simp [Mx.Instr.atPos, hv, hl]
+
+/-- An instruction with code (`SCtx.instr`) is no `aloop`, whose code is
+at its position only. -/
+theorem isLoop_of_instr_ne {c : SCtx} {i : Mx.Instr} (h : c.instr i ≠ []) : i.isLoop = false := by
+  cases i <;> first | rfl | exact absurd rfl h
 
 @[simp] theorem bodyFrom_nil (c : SCtx) (l : IR.Label) (j : Nat) : c.bodyFrom l j [] = [] := rfl
 
@@ -58,7 +66,7 @@ theorem bodyFrom_cons (c : SCtx) (l : IR.Label) (j : Nat) (i : Mx.Instr) (is : L
     c.bodyFrom l j (i :: is) = c.instrAt l j i ++ c.bodyFrom l (j + 1) is := SCtx.bodyFrom_cons c l j i is
 
 theorem bodyFrom_cons_of {c : SCtx} {l : IR.Label} {j : Nat} {i : Mx.Instr} (is : List Mx.Instr)
-    (hv : i.isVol = false) : c.bodyFrom l j (i :: is) = c.instr i ++ c.bodyFrom l (j + 1) is := by
+    (hv : i.atPos = false) : c.bodyFrom l j (i :: is) = c.instr i ++ c.bodyFrom l (j + 1) is := by
   rw [bodyFrom_cons, instrAt_of hv]
 
 /-- An instruction `Mx.exec` runs to `.ok` is no volatile access (`exec`

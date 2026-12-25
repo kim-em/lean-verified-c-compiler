@@ -83,6 +83,17 @@ label of its entry in the unit's table of volatile accesses
 def volLabel (o : Opts) (fi : Nat) (l : IR.Label) (j : Nat) : String :=
   s!".Lv{encTag o.unitTag}_{fi}_v{l}v{j}"
 
+/-- The local label of the `cmpxchg` loop of instruction `j` of block
+`l` of function `fi` (an `Mx.Instr.aloop`): its retry point
+(`SCtx.instrAt`). -/
+def loopLabel (o : Opts) (fi : Nat) (l : IR.Label) (j : Nat) : String :=
+  s!".Lv{encTag o.unitTag}_{fi}_r{l}v{j}"
+
+/-- The local label of the end of the `cmpxchg` loop of instruction `j`
+of block `l` of function `fi` (`loopLabel`'s), where it exits. -/
+def loopEndLabel (o : Opts) (fi : Nat) (l : IR.Label) (j : Nat) : String :=
+  s!".Lv{encTag o.unitTag}_{fi}_d{l}v{j}"
+
 /-- The local label of the trampoline `n` of function `fi` (an edge with
 arguments of a conditional branch). -/
 def trampLabel (o : Opts) (fi : Nat) (n : Nat) : String :=
@@ -471,6 +482,21 @@ in `rax`, which gets the old value: `lock xadd`
 def xaddCore (sub : Bool) (w : Bits) : Code :=
   if sub then X86Asm.Atomic.fetchSubProg (kw w) atomAt .rax else X86Asm.Atomic.fetchAddProg (kw w) atomAt .rax
 
+/-- The `cmpxchg` loop of an `aloop` at width `w` on `[rcx]`, the
+source in `rax`, the retry point `lr` and the exit `le`: the source to
+`r10`, `mov (rcx), rax`; `lr:`; `mov rax, r11`; `op r10, r11`
+(`X86Asm.Atomic.loopOp`); `lock cmpxchg r11, (rcx)`; then the back edge
+as `SCtx.term`'s branches are, an indirect jump (the target model
+refuses a `jcc`, whose size the layout decides, `layoutBranch`): `lea
+lr, r11`; `lea le, rdx`; `cmovne r11, rdx`; `jmp *rdx`; `le:`. It
+leaves the old value in `rax`. -/
+def loopCore (op : Mx.LockOp) (w : Bits) (lr le : String) : Code :=
+  [X86Asm.Atomic.movRR (kw w) .r10 .rax, X86Asm.Atomic.loadIns (kw w) atomAt .rax, .label lr,
+    X86Asm.Atomic.movRR (kw w) .r11 .rax] ++ X86Asm.Atomic.loopOp (kw w) (atomOp op) .r10 .r11 ++
+  [X86Asm.Atomic.cmpxchgIns (kw w) atomAt .r11, leaLabel .r11 lr, leaLabel .rdx le,
+    i64 (w := .W64) (.cmovcc .nz (r64 .rdx) (.reg (r64 .r11))), i64 (w := .W64) (.jmp (.reg (r64 .rdx)) false),
+    .label le]
+
 /-- The Kraken sequence of an `Mx` instruction. -/
 def SCtx.instr (c : SCtx) : Mx.Instr → Code
   | .mov w d s => c.ldOp w .rax s ++ zext w .rax ++ c.stV d .rax
@@ -523,17 +549,21 @@ def SCtx.instr (c : SCtx) : Mx.Instr → Code
   | .axadd sub w d a s => c.ldV .rax s ++ c.addr a ++ xaddCore sub w ++ zext w .rax ++ c.stV d .rax
   | .alock op w a s => c.ldV .rax s ++ c.addr a ++ X86Asm.Atomic.rmwProg (kw w) (atomOp op) atomAt .rax
   | .afence => X86Asm.Atomic.fenceProg .seqCst
-  -- A `cmpxchg`-loop read-modify-write (PR A7) has no sequence yet: the
-  -- public `emit` refuses a unit containing one (`Emit.NoDynForms`,
-  -- whose interim refusal covers it) until its loop is emitted.
+  -- A `cmpxchg`-loop read-modify-write (PR A7) has its code at its
+  -- position only (`instrAt`: its loop's label is per position).
   | .aloop .. => []
 
 /-- The code of instruction `j` of block `l`: `SCtx.instr`'s, with, for
 a volatile access, its label (`volLabel`) just before the access
-instruction (the load's read, the store's final write). -/
+instruction (the load's read, the store's final write), and for an
+`aloop` its `cmpxchg` loop (`loopCore`), with its retry and exit labels
+(`loopLabel`, `loopEndLabel`) at its position. -/
 def SCtx.instrAt (c : SCtx) (l : IR.Label) (j : Nat) : Mx.Instr → Code
   | .vload w d a => c.addr a ++ .label (volLabel c.o c.fi l j) :: loadAt w .rax ++ zext w .rax ++ c.stV d .rax
   | .vstore w a s => c.ldOp w .rax s ++ c.addr a ++ .label (volLabel c.o c.fi l j) :: storeAt w
+  | .aloop op w d a s =>
+      c.ldV .rax s ++ c.addr a ++ loopCore op w (loopLabel c.o c.fi l j) (loopEndLabel c.o c.fi l j) ++
+        zext w .rax ++ c.stV d .rax
   | i => c.instr i
 
 /-- The code of the instructions `is` of block `l`, the first numbered
