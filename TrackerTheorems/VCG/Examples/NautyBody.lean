@@ -36,4 +36,16 @@ example {L : Linked} {u b : Nat} (hT : L.target = .x86_64_linux) (gp pp : Ptr) :
       iaBody.params.toList [.ptr gp, .ptr pp, .int 1, .int 3, .int 5] ls :=
   ⟨_, by c_side⟩
 
+/-- `densenauty`'s body (naugraph.c), through a lookup like the nauty
+proofs' `fb`. -/
+def dnBody : FunctionBody :=
+  ((naugraph.functions.toList.find? (·.symbol == "densenauty")).bind (·.body)).getD iaBody
+
+/-- Nine parameters, six of them pointers to structures and typedefs. -/
+example {L : Linked} {u b : Nat} (hT : L.target = .x86_64_linux) (p₁ p₂ p₃ p₄ p₅ p₆ p₇ : Ptr) :
+    ∃ ls, ParamsOK L (bindFrom (Act.start u iaDecl dnBody)
+        ["g", "lab", "ptn", "orbits", "options", "stats", "m", "n", "h"] b)
+      dnBody.params.toList [.ptr p₁, .ptr p₂, .ptr p₃, .ptr p₄, .ptr p₅, .ptr p₆, .int 1, .int 7, .ptr p₇] ls :=
+  ⟨_, by c_side⟩
+
 end VerifiedCC.Logic.VCG.Examples

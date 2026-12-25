@@ -12,7 +12,7 @@ nauty's `FIRSTBITNZ(x)` (nauty.h:608-615, `WORDSIZE` 64, `HAVE_HWLZCNT`
 `leftbit` (nautil.c:57-74). `fbnzE` is its expansion as lvcc's frontend
 gives it, its 15 reads of `x` (`r0` to `r14`) and its source positions
 (`l0` to `l92`) left open, `tS` the type of `x` (an `unsigned long`).
-`cs_fbnz`, a value rule of `c_val` (`@[c_val]`), says it evaluates, with
+`cs_fbnz`, an expression rule of `c_val` (`@[c_expr]`), says it evaluates, with
 no undefined behaviour, to `fbN x` (the model's first-set-bit index) for
 any `x < 2 ^ 64` the reads give, with `leftbit` holding `lbN`.
 -/
@@ -185,7 +185,7 @@ macro "fb_bnd" : tactic => `(tactic| (
   | (have := b8; omega)))
 
 set_option maxHeartbeats 4000000 in
-@[c_val] theorem cs_fbnz {X : Ctx} {m : Mem} {an : Option String} {n0 n1 n2 n3 n4 n5 n6 n7 n8 n9 n10 n11 n12
+@[c_expr] theorem cs_fbnz {X : Ctx} {m : Mem} {an : Option String} {n0 n1 n2 n3 n4 n5 n6 n7 n8 n9 n10 n11 n12
     n13 n14 : ExprNode} {q0 q1 q2 q3 q4 q5 q6 q7 q8 q9 q10 q11 q12 q13 q14 l0 l1 l2 l3 l4 l5 l6 l7 l8 l9 l10
     l11 l12 l13 l14 l15 l16 l17 l18 l19 l20 l21 l22 l23 l24 l25 l26 l27 l28 l29 l30 l31 l32 l33 l34 l35 l36 l37
     l38 l39 l40 l41 l42 l43 l44 l45 l46 l47 l48 l49 l50 l51 l52 l53 l54 l55 l56 l57 l58 l59 l60 l61 l62 l63 l64
