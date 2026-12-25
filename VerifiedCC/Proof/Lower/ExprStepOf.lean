@@ -621,7 +621,10 @@ step (`exprCode_volStep`: C's `Step.vol` with the same event, or C is
 undefined, `Step.volUB`, after the target's success or its failure, or C
 goes wrong silently in the catch-up or the surrounding expression); at an atomic
 operation, its step (`exprCode_atomStep`: C's atomic transition, silent or
-with the event of a volatile hit, or C's operation undefined); at every other head, its `HeadOKAt` (`own_headOK`),
+with the event of a volatile hit; a stutter at the conversion before a
+read-modify-write's `armw`; or C's operation undefined, after the
+target's success or its failure; or C goes wrong silently on conflicting
+accesses in the catch-up); at every other head, its `HeadOKAt` (`own_headOK`),
 lifted through the decomposition. -/
 theorem exprCode_step {am : Bool} {vo : Bool} (hP : StepPartsAt fl) (hEnter : MidEnterAt fl) (hS : SettingAt ⟨fl, vo, false, am⟩ ps us)
     {i S K a' stk' m' e c k a stk m l t' P X n code₀ r n' tail}

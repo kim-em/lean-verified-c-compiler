@@ -447,9 +447,11 @@ def CombinedHead : C.RExpr → Prop
   | _ => False
 
 /-- The atomic operations (docs/design/ATOMICS.md, A5-4b): their own code
-is matched by C's atomic steps (`exprCode_atomStep`), not by redex steps,
-also the conversion before a read-modify-write's `armw` (C's operation is
-undefined when that conversion has no step). -/
+is matched by C's atomic steps (`exprCode_atomStep`), not by redex steps.
+That includes the conversion (`set`) of a read-modify-write's operand
+before its `armw`: where it steps, it is a stutter (`armwOldArm`,
+`armwNewArm`); where it has no step, C's operation has no rule either and
+C goes wrong (`Step.atomicUB`). -/
 def AtomHead : C.RExpr → Prop
   | .op (.atomicLoad ..) _ _ | .op (.atomicStore ..) _ _ | .op (.atomicExchange ..) _ _
   | .op (.atomicRMW ..) _ _ | .op (.atomicFence ..) _ _ | .op (.atomicSignalFence ..) _ _ => True

@@ -22,7 +22,9 @@ step is matched by C's atomic transitions, which are not redex steps
   operation, makes it silently, or with the event of a volatile hit, unless
   a state on the way has conflicting accesses;
 * `rstar_atomicUB`, `rstar_atomicHitUB`, `rstar_atomicUBSome`: C's
-  operation is undefined (no outcome, a hit with no event, or a
+  operation is undefined, each from its witness, which the caller
+  supplies (`AtomNoStep`: once more addresses are revealed, no step;
+  `HitUBAt`: an outcome hits a volatile bit and has no event; or a
   read-modify-write's result undefined after a pick);
 * `lcStep_atom`: the target's step at an atomic instruction is an
   ordinary one (`InstrStep`, no volatile hit), a hit with its event
@@ -31,7 +33,7 @@ step is matched by C's atomic transitions, which are not redex steps
   correspondence is `AtomSim`'s and `AtomHitSim`'s. A read-modify-write's
   operand is converted to the object's type first (a `set`), which is no
   C step: the operands are caught up (`armwOldArm`, `armwNewArm`), or,
-  where the conversion has no step (the operand indeterminate), C's
+  where the conversion has no step (the operand has no `.int` form), C's
   operation has none either (`Step.atomicUB`). An operate-then-fetch
   read-modify-write's new value is computed after its `armw` by `set`s
   (`MRAt.valSets`, `head_valSets`).
@@ -87,7 +89,9 @@ theorem rstar_atomicVol {x r r' : C.RExpr} {K : C.RExpr → C.RExpr} (hK : IsCtx
   · exact .inr h
 
 /-- **An atomic operation with no outcome reached by redex steps**: C
-silently goes wrong (`Step.atomicUB`). -/
+silently goes wrong (`Step.atomicUB`). The witness `hno` (`AtomNoStep`:
+once more addresses are revealed, the operation has no step) is the
+caller's. -/
 theorem rstar_atomicUB {x r : C.RExpr} {K : C.RExpr → C.RExpr} (hK : IsCtx K) {m m₁ : C.Mem}
     {c : C.ExprCont} {k : C.Cont} {stk : List C.Frame} {log : List C.Event}
     (h : RStar L a x m (K r) m₁) (hred : C.AtomicRedex L.target (L.enums a.unit) r) (hnv : ¬ C.AtomicVolRedex r)
@@ -100,7 +104,9 @@ theorem rstar_atomicUB {x r : C.RExpr} {K : C.RExpr → C.RExpr} (hK : IsCtx K) 
   · exact h
 
 /-- **An atomic hit with no event reached by redex steps**: C silently
-goes wrong (`Step.atomicHitUB`). -/
+goes wrong (`Step.atomicHitUB`). The witness (`HitUBAt`: once more
+addresses are revealed, an outcome hits a volatile bit and has no
+`HitEv`) is the caller's. -/
 theorem rstar_atomicHitUB {x r : C.RExpr} {K : C.RExpr → C.RExpr} (hK : IsCtx K) {m m₁ : C.Mem}
     {c : C.ExprCont} {k : C.Cont} {stk : List C.Frame} {log : List C.Event}
     (h : RStar L a x m (K r) m₁) (hred : C.AtomicRedex L.target (L.enums a.unit) r) (hnv : ¬ C.AtomicVolRedex r)
