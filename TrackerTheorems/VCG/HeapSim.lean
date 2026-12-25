@@ -470,7 +470,7 @@ theorem hred_decay {a₁ : Ast.Expr} {cst fe : Bool} {rp} {ty : QualType} {cat :
   cases hs with | cons h₁ hs =>
   cases hs
   rcases decayPtr_some hd with ⟨r, t, l, b, blk, rfl, -, hb, hbk, hok, rfl⟩ |
-    ⟨r, tv, lv, c, i, t, l, b, blk, rfl, -⟩ | ⟨s, t, l, b, blk, rfl, -⟩
+    ⟨r, tv, lv, c, i, t, l, b, blk, rfl, -, hb, hmp, hbk, hok, rfl⟩ | ⟨s, t, l, b, blk, rfl, -⟩
   · rcases hk.var_cases with rfl | ⟨b', hb', rfl⟩
     · cases h₁; cases hr <;> simp_all [liftThrough]
       all_goals exact (hs'.not_pend ‹_›).elim
@@ -481,8 +481,144 @@ theorem hred_decay {a₁ : Ast.Expr} {cst fe : Bool} {rp} {ty : QualType} {cat :
         exact ⟨_, .arrayDecay rfl (resolve_decay (ShapeLE.refl _ _) hbk hok), .ptr hl, .inl rfl⟩
       all_goals simp_all [storeLhs, liftThrough]
       all_goals exact (hs'.not_pend ‹_›).elim
+  · rcases hk.member_cases with rfl | ⟨ka', rfl, -⟩ | ⟨q, fp, hq, -, rfl⟩
+    · cases h₁; cases hr <;> simp_all [liftThrough]
+      all_goals exact (hs'.not_pend ‹_›).elim
+    · cases h₁; cases hr <;> simp_all [liftThrough]
+      all_goals exact (hs'.not_pend ‹_›).elim
+    · rw [locVal_member, locVal_var hb] at hq
+      simp only [Option.bind_some, hmp, Option.some.injEq] at hq
+      subst hq
+      cases h₁ with | loc hl =>
+      cases hr
+      case arrayDecay =>
+        exact ⟨_, .arrayDecay rfl (resolve_decay (ShapeLE.refl _ _) hbk hok), .ptr hl, .inl rfl⟩
+      all_goals simp_all [storeLhs, liftThrough]
+      all_goals exact (hs'.not_pend ‹_›).elim
   · cases hf
-  · cases hf
+
+/-! ### Members and `&` -/
+
+/-- **A member's designation through a related leaf** (`Red.member`): the
+view's twin steps to a related location; the real memory commits at most
+the cell's pointer (`leaf_ptrAdd`, once for the whole structure, once for
+the member's offset). -/
+theorem hred_member (hE : HCells m₀ E) (hI : HInv m₀ E m) {a₁ : Ast.Expr} {c : CompositeId} {i : Nat}
+    {t : QualType} {l : SrcPos} {ka : RExpr} {ks : List RExpr}
+    (hv : (locVal ⟨L, a⟩ (hview m₀ E) (.mk (.member a₁ c i) t .lvalue l)).isSome)
+    (hk : PE ⟨L, a⟩ (hview m₀ E) a₁ ka) (hs : RRels E ks [ka])
+    {x' : RExpr} {m' : Mem} (hr : Red ⟨L, a⟩ (.op (.member a₁ c i) t ks) m x' m') :
+    ∃ xv', Red ⟨L, a⟩ (.op (.member a₁ c i) t [ka]) (hview m₀ E) xv' (hview m₀ E) ∧ RRel E x' xv' ∧
+      MStep E m m' := by
+  obtain ⟨q, hq⟩ := isSome_iff'.mp hv
+  obtain ⟨q₀, hq₀, hm⟩ := locVal_member_inv hq
+  obtain ⟨b, off, ps, mb, sz, blk, rfl, hmb, hsz, hle, hb, hal, hob, hin, rfl⟩ := memberPtr_some hm
+  have hs' := hs
+  cases hs with | cons h₁ hs =>
+  cases hs
+  cases hr
+  case member =>
+    rename_i mb' sz' _ hle' hsz' hmb' hpa hpo
+    rw [hmb] at hmb'; cases hmb'
+    rw [hsz] at hsz'; cases hsz'
+    cases h₁ with | loc hl =>
+    obtain ⟨hl', -⟩ := hk.loc_inv (locVal_not_slit hq₀)
+    rw [hq₀] at hl'; cases hl'
+    have haddO : addPtr (hview m₀ E) (.blk b off ps) (mb.offset : Int) = some (.blk b (off + mb.offset) ps) :=
+      addPtr_of_le hb hal hob (by omega)
+    have haddS : addPtr (hview m₀ E) (.blk b off ps) (sz : Int) = some (.blk b (off + sz) ps) :=
+      addPtr_of_le hb hal hob hin
+    obtain ⟨hlO, -⟩ := leaf_ptrAdd hI hE hl haddO hpo
+    obtain ⟨-, hms⟩ := leaf_ptrAdd hI hE hl haddS hpa
+    have hpS : (hview m₀ E).PtrAdd ((hview m₀ E).norm (.blk b off ps)) (sz : Int) _ :=
+      ptrAdd_of_addPtr (m₁ := hview m₀ E) (ShapeLE.refl _ _) haddS
+    have hpO : (hview m₀ E).PtrAdd ((hview m₀ E).norm (.blk b off ps)) (mb.offset : Int) _ :=
+      ptrAdd_of_addPtr (m₁ := hview m₀ E) (ShapeLE.refl _ _) haddO
+    refine ⟨_, ?_, .loc hlO, hms⟩
+    have hrv := Red.member (X := ⟨L, a⟩) (e := a₁) (ty := t) (fp := ‹Footprint›) hmb hsz hpS hle hpO
+    rwa [commitAdd_blk] at hrv
+  case memberVal => cases h₁ <;> cases hk <;> simp_all
+  case memberValAgg => cases h₁ <;> cases hk <;> simp_all
+  all_goals simp_all [storeLhs, liftThrough]
+  all_goals exact (hs'.not_pend ‹_›).elim
+
+/-- **An integer read of a member through a related location.** -/
+theorem hred_mload (hE : HCells m₀ E) (hI : HInv m₀ E m) {a₁ : Ast.Expr} {c : CompositeId} {i : Nat}
+    {t : QualType} {l : SrcPos} {cst fe : Bool} {rp} {ty : QualType} {cat : ValueCat} {loc : SrcPos} {kv k : RExpr}
+    (hv : (pureVal ⟨L, a⟩ (hview m₀ E) (.mk (.conv .lvalue (.mk (.member a₁ c i) t .lvalue l) cst fe rp) ty cat loc)).isSome)
+    (hk : PE ⟨L, a⟩ (hview m₀ E) (.mk (.member a₁ c i) t .lvalue l) kv) (hrel : RRel E k kv) {x' : RExpr} {m' : Mem}
+    (hr : Red ⟨L, a⟩ (.op (.conv .lvalue (.mk (.member a₁ c i) t .lvalue l) cst fe rp) ty [k]) m x' m') :
+    ∃ xv', Red ⟨L, a⟩ (.op (.conv .lvalue (.mk (.member a₁ c i) t .lvalue l) cst fe rp) ty [kv]) (hview m₀ E) xv'
+      (hview m₀ E) ∧ RRel E x' xv' ∧ MStep E m m' := by
+  obtain ⟨hit, -, b, off, ps, n, s, al, x, hp, ha, hc⟩ := mload_facts hv
+  obtain ⟨ik, htk, -, htv⟩ := intTy_ty hit
+  have hs := RRels.cons hrel .nil
+  rcases hk.member_cases with rfl | ⟨ka, rfl, -⟩ | ⟨q, fp, hq, hf, rfl⟩
+  · cases hrel; cases hr <;> simp_all [liftThrough]
+    all_goals exact (hs.not_pend ‹_›).elim
+  · cases hrel; cases hr <;> simp_all [liftThrough]
+    all_goals exact (hs.not_pend ‹_›).elim
+  · rw [hp] at hq; cases hq
+    cases hrel with | loc hl =>
+    cases hr
+    case load =>
+      have ha'' : accessOf L.target (L.enums a.unit) t = _ := ‹accessOf _ _ _ = some _›
+      rw [ha] at ha''; cases ha''
+      obtain ⟨rfl, rfl, hms, rfl⟩ := leaf_loadV_cellAt_inv hI hE hl hc ‹m.LoadV _ _ _ _ _ _ _›
+      refine ⟨_, .load htv ha (loadV_cellAt hc) (not_writeClash_reads hf _), ?_, hms⟩
+      rw [memberRepr_hview hI.blocks, touchKindAt_hview hI.blocks]
+      exact RRel.val (by simp)
+    all_goals simp_all [storeLhs, liftThrough, Ast.Expr.ty]
+    all_goals exact (hs.not_pend ‹_›).elim
+
+/-- **A pointer read of a member through a related location**: a pointer
+related to the view's. -/
+theorem hred_mpload (hE : HCells m₀ E) (hI : HInv m₀ E m) {a₁ : Ast.Expr} {c : CompositeId} {i : Nat}
+    {t : QualType} {l : SrcPos} {cst fe : Bool} {rp} {ty : QualType} {cat : ValueCat} {loc : SrcPos} {kv k : RExpr}
+    (hv : (ptrVal ⟨L, a⟩ (hview m₀ E) (.mk (.conv .lvalue (.mk (.member a₁ c i) t .lvalue l) cst fe rp) ty cat loc)).isSome)
+    (hk : PE ⟨L, a⟩ (hview m₀ E) (.mk (.member a₁ c i) t .lvalue l) kv) (hrel : RRel E k kv) {x' : RExpr} {m' : Mem}
+    (hr : Red ⟨L, a⟩ (.op (.conv .lvalue (.mk (.member a₁ c i) t .lvalue l) cst fe rp) ty [k]) m x' m') :
+    ∃ xv', Red ⟨L, a⟩ (.op (.conv .lvalue (.mk (.member a₁ c i) t .lvalue l) cst fe rp) ty [kv]) (hview m₀ E) xv'
+      (hview m₀ E) ∧ RRel E x' xv' ∧ MStep E m m' := by
+  obtain ⟨hpt, -, b, off, ps, al, ch, pv, hp, hch, ha, hc⟩ := mpload_facts hv
+  obtain ⟨q', htq, htv⟩ := ptrTy_ty hpt
+  have hs := RRels.cons hrel .nil
+  rcases hk.member_cases with rfl | ⟨ka, rfl, -⟩ | ⟨q, fp, hq, hf, rfl⟩
+  · cases hrel; cases hr <;> simp_all [liftThrough]
+    all_goals exact (hs.not_pend ‹_›).elim
+  · cases hrel; cases hr <;> simp_all [liftThrough]
+    all_goals exact (hs.not_pend ‹_›).elim
+  · rw [hp] at hq; cases hq
+    cases hrel with | loc hl =>
+    cases hr
+    case load =>
+      have ha'' : accessOf L.target (L.enums a.unit) t = _ := ‹accessOf _ _ _ = some _›
+      rw [ha] at ha''; cases ha''
+      obtain ⟨rfl, rfl, hms, p', rfl, hl'⟩ := leaf_loadV_ptrCellAt_inv hI hE hl hch hc ‹m.LoadV _ _ _ _ _ _ _›
+      refine ⟨_, .load htv ha (loadV_ptrCellAt hch hc) (not_writeClash_reads hf _), ?_, hms⟩
+      rw [memberRepr_hview hI.blocks, touchKindAt_hview hI.blocks]
+      exact RRel.ptr hl'
+    all_goals simp_all [storeLhs, liftThrough, Ast.Expr.ty]
+    all_goals exact (hs.not_pend ‹_›).elim
+
+/-- **`&a` of a related location**: the related pointer. -/
+theorem hred_addrOf {a₁ : Ast.Expr} {ty : QualType} {cat : ValueCat} {loc : SrcPos} {ka : RExpr} {ks : List RExpr}
+    (hv : (ptrVal ⟨L, a⟩ (hview m₀ E) (.mk (.addrOf a₁) ty cat loc)).isSome)
+    (hk : PE ⟨L, a⟩ (hview m₀ E) a₁ ka) (hs : RRels E ks [ka])
+    {x' : RExpr} {m' : Mem} (hr : Red ⟨L, a⟩ (.op (.addrOf a₁) ty ks) m x' m') :
+    ∃ xv', Red ⟨L, a⟩ (.op (.addrOf a₁) ty [ka]) (hview m₀ E) xv' (hview m₀ E) ∧ RRel E x' xv' ∧
+      MStep E m m' := by
+  obtain ⟨p, hp⟩ := isSome_iff'.mp hv
+  have hl : locVal ⟨L, a⟩ (hview m₀ E) a₁ = some p := by simpa [ptrVal] using hp
+  have hs' := hs
+  cases hs with | cons h₁ hs =>
+  cases hs
+  cases hr
+  case addrOf =>
+    cases h₁ with
+    | loc hl' => exact ⟨_, .addrOf, .ptr hl', .inl rfl⟩
+  all_goals simp_all [storeLhs, liftThrough]
+  all_goals exact (hs'.not_pend ‹_›).elim
 
 /-- **A step of a redex of the fragment, real to view**: the view's
 redex steps, in the view and leaving it, to a related result; the real
@@ -520,10 +656,12 @@ theorem hred (hE : HCells m₀ E) (hI : HInv m₀ E m) {e₀ : Ast.Expr} {x xv :
     obtain ⟨_, _, _, hf⟩ := hn
     cases hf with | conv _ hf => exact hred_decay hf hv hk hs hr
   | ptrDiff => cases hrel with | op hn _ => obtain ⟨_, _, _, hf⟩ := hn; cases hf
-  | member => cases hrel with | op hn _ => obtain ⟨_, _, _, hf⟩ := hn; cases hf
-  | mload => cases hrel with | op hn _ => obtain ⟨_, _, _, hf⟩ := hn; cases hf with | conv _ hf => cases hf
-  | mpload => cases hrel with | op hn _ => obtain ⟨_, _, _, hf⟩ := hn; cases hf with | conv _ hf => cases hf
-  | addrOf => cases hrel with | op hn _ => obtain ⟨_, _, _, hf⟩ := hn; cases hf
+  | member hv hk => cases hrel with | op _ hs => exact hred_member hE hI hv hk hs hr
+  | mload hv hk =>
+    cases hrel with | op _ hs => cases hs with | cons h hs => cases hs; exact hred_mload hE hI hv hk h hr
+  | mpload hv hk =>
+    cases hrel with | op _ hs => cases hs with | cons h hs => cases hs; exact hred_mpload hE hI hv hk h hr
+  | addrOf hv hk => cases hrel with | op _ hs => exact hred_addrOf hv hk hs hr
   | pconv => cases hrel with | op hn _ => obtain ⟨_, _, _, hf⟩ := hn; cases hf with | conv hc _ => simp [HConv, intConvKind] at hc
   | pnull => cases hrel with | op hn _ => obtain ⟨_, _, _, hf⟩ := hn; cases hf with | conv hc _ => simp [HConv, intConvKind] at hc
   | pcast hv _ =>
