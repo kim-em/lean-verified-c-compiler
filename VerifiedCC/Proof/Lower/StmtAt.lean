@@ -97,9 +97,16 @@ theorem msAt_reach {fl : Bool} {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt
         have hl₂ : l₂ = log := by simpa using star_log hs₂
         subst hl₂
         exact Reach.prepend hs₂ (stmtAt_reach hS hms₂ (InvM.star hS.units hS.objs (SettingAt.novol hS) hs₂ hinv) hlr h)
-  | ret hA hk hrv hstk hd hm hrn =>
-    exact Matched.reach (ret_step (i := i) hS.units hS.novol hS.rets (exprMatch_resumesInt us) (.ret hA hk hrv hstk hd hm hrn)
-      hinv hlr h)
+  | @ret v k a stk m K a' stk' m' P hA hk hrv hstk hd hm hrn =>
+    -- A callee with a result object, into an internal caller.
+    by_cases hri : ∃ p dst K₀ a'' stk₀, a.resDest = some p ∧ stk' = .internal dst K₀ a'' :: stk₀
+    · obtain ⟨p, dst, K₀, a'', stk₀, hp, rfl⟩ := hri
+      exact retRes_internal_reach (exprMatch_noTmpsSusp fl us) hinv hp hA hk hstk hd hm hrn h
+    refine Matched.reach (ret_step (i := i) hS.units hS.novol hS.rets (exprMatch_resumesInt us) (.ret hA hk hrv hstk hd hm hrn)
+      hinv hlr (fun dst K₀ a'' stk₀ he => ?_) h)
+    cases hr : a.resDest with
+    | none => rfl
+    | some p => exact (hri ⟨p, dst, K₀, a'', stk₀, hr, he⟩).elim
   | retMem hp hA hn hal hps hst hstk hd hw =>
     exact retMemWin_reach hS.units hS.novol (exprMatch_noTmpsSusp fl us) hinv hp hA hn hal hps hst hstk hd hw h
   | wait hstk hd hm =>

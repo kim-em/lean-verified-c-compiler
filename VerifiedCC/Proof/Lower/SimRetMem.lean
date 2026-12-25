@@ -471,4 +471,27 @@ theorem retMem_run {vo : Bool} (hS : SettingAt fl vo false ps us) (hU : Progress
   | callUB hc => cases hc
   | vaArgPlacedUB hva => cases hva
 
+/-- **The return of a callee with a result object into an internal
+caller** (`MSAt.ret`, so of no value, `.void`): an ordinary suspended
+caller is refuted (`susp_not_res`); one suspended in a call returned in
+memory resumes (`retMissing_internalMem`). -/
+theorem retRes_internal_reach {vo : Bool} (hN : NoTmpsSusp EM) {E : C.EnvSpec} {log : List C.Event}
+    {i v k a stk m K a' dst K₀ a'' stk₀ m' P p l t'}
+    (hinv : InvAt fl vo ps (.ret v k a stk m)) (hp : a.resDest = some p) (hA : ActRAt fl ps us P a a')
+    (hk : k.scopes = K.scopes) (hs : StkRAt EM ps us fl stk (.internal dst K₀ a'' :: stk₀))
+    (hdc : DstChain a'.fn.sig.ret (.internal dst K₀ a'' :: stk₀)) (hm : MemEq m m') (hrn : a.resDest = none ∨ v = .void)
+    (h : Lc.Step us E log (.ret v K a' (.internal dst K₀ a'' :: stk₀) m') l t') :
+    ReachAt fl EM ps us E i (.ret v k a stk m, log) l t' := by
+  obtain rfl : v = .void := hrn.resolve_left (by rw [hp]; nofun)
+  obtain ⟨e, c, k₀, a₀, stk₁, rfl, hf, hs₁⟩ := hs.internal
+  rcases hf with ⟨P₀, X, -, -, -, hsu⟩ | ⟨rfl, k₁, bs₀, P₀, X, L, B, rfl, hA₀, htm₀, hbs, hX, hV', he, hc, hk', hK₀⟩
+  · obtain ⟨-, _, _, -, -, hh, -⟩ := hinv.sinv.1.2.2 _ List.mem_cons_self
+    exact (susp_not_res hN hinv.intRes hp hsu (by omega)).elim
+  · have hrm : C.retInMem (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit)
+        a.fn.type.ret.ty = true := by
+      rcases hinv.sinv.2 with ⟨-, -, hd⟩ | ⟨-, hrm, -⟩
+      · rw [hp] at hd; cases hd
+      · exact hrm
+    exact retMissing_internalMem hrm hp hA.tmps hk hm hA₀ htm₀ hbs hX hV' he hc hk' hK₀ hs₁ hdc.2 h
+
 end VerifiedCC.Proof.Lower

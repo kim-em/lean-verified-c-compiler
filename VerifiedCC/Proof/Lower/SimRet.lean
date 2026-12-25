@@ -153,7 +153,8 @@ theorem internal_retNone {vo : Bool} {L : C.Linked} {m : C.Mem} {cur e c k a stk
 theorem retInternal_step (hU : Progress.UnitsAt ⟨fl, vo, false, false⟩ (srcL ps)) (hV : ObjsVolOK ps) (hres : ResumesInt EM)
     {i v k a stk m K a' dst K' a'' stk' m'}
     (hms : MSAt EM ps us fl i (.ret v K a' (.internal dst K' a'' :: stk') m') (.ret v k a stk m))
-    (hinv : InvAt fl vo ps (.ret v k a stk m)) (hlr : LcRes (.ret v K a' (.internal dst K' a'' :: stk') m')) :
+    (hinv : InvAt fl vo ps (.ret v k a stk m)) (hlr : LcRes (.ret v K a' (.internal dst K' a'' :: stk') m'))
+    (hd₀ : a.resDest = none) :
     MatchedAt EM ps us fl vo false E log (.ret v k a stk m) none (.stmt .skip K' (a''.setDst dst v) stk' (m'.freeAll K.scopes)) := by
   cases hms with
   | retMem _ _ _ _ _ _ _ _ hw => cases hw
@@ -165,7 +166,7 @@ theorem retInternal_step (hU : Progress.UnitsAt ⟨fl, vo, false, false⟩ (srcL
     · obtain ⟨fp, hplug⟩ := internal_hole hinv.1.1
       obtain ⟨e₀, hpl₀⟩ := hplug (.val v fp.settleCall)
       obtain ⟨e', hpl⟩ := hpl₀.plugRet
-      have hst := C.Step.retInternal (L := srcL ps) (E := E) (log := log) (k := k) (a := a) (c := c) (k' := k') (a' := a₀) (stk := stk₀) (Progress.SInvAt.ret_notMem hinv.1 (intRes_none hinv.intRes hinv.typed)) hp hpl
+      have hst := C.Step.retInternal (L := srcL ps) (E := E) (log := log) (k := k) (a := a) (c := c) (k' := k') (a' := a₀) (stk := stk₀) (Progress.SInvAt.ret_notMem hinv.1 hd₀) hp hpl
       have hfm : MemEq (m.freeAll k.scopes) (m'.freeAll K.scopes) := by rw [hk]; exact (hm.freeAll K.scopes).2
       refine ⟨_, hst, .inr (.inr ⟨meas .skip K', .expr (hA'.setDst dst v (hA'.frameDst hlr.2.1)) hX hXv
         (hres X e c k' a₀ dst _ _ a'' fp e' v _ _ hsusp hpl (passable_not_indet hp) (dstOK_of hdc.1 hrv) hfm)
@@ -340,13 +341,14 @@ theorem ret_step (hU : Progress.UnitsAt ⟨fl, vo, false, false⟩ (srcL ps)) (h
     {i v k a stk m K a' stk' m' l t'}
     (hms : MSAt EM ps us fl i (.ret v K a' stk' m') (.ret v k a stk m)) (hinv : InvAt fl vo ps (.ret v k a stk m))
     (hlr : LcRes (.ret v K a' stk' m'))
+    (hd₀ : ∀ dst K₀ a'' stk₀, stk' = .internal dst K₀ a'' :: stk₀ → a.resDest = none)
     (h : Lc.Step us E log (.ret v K a' stk' m') l t') : MatchedAt EM ps us fl vo false E log (.ret v k a stk m) l t' := by
   have htm : a'.tmps = [] := by
     cases hms with
     | ret hA => exact hA.tmps
     | retMem _ hA _ _ _ _ _ _ hw => cases hw
   cases h with
-  | retInternal _ => rw [htm, List.append_nil]; exact retInternal_step hU hV hres hms hinv hlr
+  | retInternal _ => rw [htm, List.append_nil]; exact retInternal_step hU hV hres hms hinv hlr (hd₀ _ _ _ _ rfl)
   | retIndetUB hv => exact retIndetUB_step hms hv
   | retOut hn hr hx hrs hsn =>
     rw [htm, List.append_nil] at hx; exact retOut_step hU hV hR hms hinv hn hr hx hrs hsn
