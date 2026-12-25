@@ -457,11 +457,16 @@ does not see, and a startup memory may pick either of two compatible
 declarations' types for an environment object (`InitBlock.objEnv`), so
 a contract reading them could tell equal executions apart. Whether
 the declared type is `const` stays visible in the kind
-(`Block.viewKind`); compatible declarations agree on it (6.7.3p10). -/
+(`Block.viewKind`); compatible declarations agree on it (6.7.3p10).
+The mark that the environment may no longer write a returned call
+out's result buffer (`Block.envNoWrite`) is erased too: it is a premise
+of the environment's own write rules only (`Block.EnvWritable`), so an
+`asm` block's contract cannot tell a returned call's buffer from one
+still being filled (Quake Q5 PR C2, F2). -/
 def envView (m : Mem) : Mem :=
   { m with extCalls := fun _ => none, handoffViews := [], retMasks := [],
            blocks := fun b => (m.blocks b).map fun blk =>
-             { blk with kind := blk.viewKind, ty := .unknown, eff := fun _ => none } }
+             { blk with kind := blk.viewKind, ty := .unknown, eff := fun _ => none, envNoWrite := false } }
 
 /-- The environment's view does not depend on `extCalls`. -/
 @[simp] theorem envView_extCalls (m : Mem) (d : String → Option (Nat × List ExtCall)) :
@@ -553,7 +558,10 @@ inductive ArgView where
 6.7.3p6) is read-only to a contract, as its kind made it before the
 declared type carried it; an object with some `const` part only is
 writable, its `const` bytes refused write by write (`EnvOps.write`,
-`Block.EnvWritable`). -/
+`Block.WritableBytes`). The kind classifies the storage; whether the
+environment may write a byte is the separate premise `Block.EnvWritable`
+of its write rules, which also refuses a returned call out's result
+buffer (`Block.envNoWrite`) that still has a writable kind. -/
 def Block.shKind (blk : Block) : ShKind :=
   match blk.viewKind with
   | .object w => .object w blk.owner

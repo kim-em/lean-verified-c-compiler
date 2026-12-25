@@ -130,15 +130,20 @@ structure Block where
   handoff (`Mem.EnvOps.loaderWrite`, `Mem.handedOff`). `none` for every
   other block, every allocation's included. -/
   loaderData : Option String := none
-  /-- **The environment may no longer write the block** (Quake Q5 PR
-  C2, F2): the result buffer of a call out returned in memory after
-  that call's return (C17 6.2.4p8; psABI §3.2.3). Set only by
-  `Step.extRet`, on the block `Act.outDest` keeps; read only by the
+  /-- **The environment may no longer write the block**: the result
+  buffer of a call out returned in memory (psABI §3.2.3: the hidden
+  argument), after that call's return. The buffer has the lifetime C17
+  6.2.4p8 gives the call's value (docs/C-SEMANTICS.md, row
+  c17-1568-1); that the environment's write access to it ends at the
+  return is the premise of Quake Q5 PR C2, F2 (docs/TRUST.md). Set only
+  by `Step.extRet`, on the block `Act.outDest` keeps; read only by the
   environment's write rules (`Block.EnvWritable`: the `write` rules of
   `Mem.EnvOps`, `Mem.EnvBadOps` and `Mem.EnvPlaceFail`, and
-  `Mem.EnvBadOps.writeBad`). The block stays shared: the environment
-  still reads it and contracts still see it (`Mem.SharedAt`,
-  `Mem.sharedView`), and a store of the units' is unaffected. `false`
+  `Mem.EnvBadOps.writeBad`), and erased from the views contracts get
+  (`Mem.envView`; `Mem.sharedView` has no such field). The block stays
+  shared: the environment still reads it and contracts still see it
+  (`Mem.SharedAt`, `Mem.sharedView`), and neither a store of the units'
+  nor an `asm` block's own access (`AsmAccess`) reads the mark. `false`
   for every other block, every allocation's included. -/
   envNoWrite : Bool := false
 
@@ -208,9 +213,11 @@ def Block.WritableAt (blk : Block) (off n : Nat) (mask : Nat → BitVec 8) : Pro
 def Block.WritableBytes (blk : Block) (off n : Nat) : Prop :=
   blk.WritableAt off n (fun _ => 255)
 
-/-- The environment may write byte `off` of the block: it may be
-modified (`WritableBytes`), and the block is not a returned call out's
-result buffer (`Block.envNoWrite`). -/
+/-- The byte-writability premise of the environment's write rules,
+used with `Mem.SharedAt` (which gives the block's liveness, sharing and
+range): byte `off` of the block may be modified (`WritableBytes`), and
+the block is not a returned call out's result buffer
+(`Block.envNoWrite`). -/
 def Block.EnvWritable (blk : Block) (off : Nat) : Prop :=
   blk.WritableBytes off 1 ∧ blk.envNoWrite = false
 

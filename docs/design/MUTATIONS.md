@@ -6843,7 +6843,6 @@ with the same named targets:
 | `q5-retshape-mem` | C/Step | RetShape: a result returned in memory answered in the result type's shape | C/SemTestsCallOutMem `retShape_mem` | not measured |
 | `q5-extretval-ofabiret` | C/Step | ExtRetVal: a result returned in memory read as OfAbiRet reads it | C/SemTestsCallOutMem `extRetVal_reads` | not measured |
 | `q5-extret-reset` | C/Step | Step.extRet: the resumed activation keeps its `Act.outDest` (the temporary's designation), not cleared | C/SemTestsCallOutMemPlace `extRet_outDest` | not measured |
-| `q5-extret-envnowrite` | C/Step | Step.extRet: the return does not mark the temporary, so the environment may still write it | C/SemTestsCallOutMem `write_after_return_bad` | not measured |
 | `q5-noreturn-extretval` | C/Step | Step.extRetNoreturnUB: the result read as OfAbiRet reads it | C/SemTestsCallOutMem `noreturn_mem_ret_ub` | not measured |
 | `q5-sig-outbound-mem` | C/AbiDomain | SigCovered: a call out with a result returned in memory not covered | C/SemTestsCallOutMem `sig_outbound_mem` | not measured |
 | `q5-envviol-ofabiret` | C/Step | EnvViolation: a return checked as OfAbiRet reads it | C/SemTestsCallOutMem `mem_ret_no_violation` | not measured |
@@ -6888,6 +6887,22 @@ semantics and `SemTestsRetMemFixtures`.
 | `q5-c2e-extmem-tmp` | C/Step | CallStep.externalMem: the temporary not among the full expression's temporaries | C/SemTestsCallOutMem `call_out_mem_tmps` | not measured |
 | `q5-c2e-extmem-base` | C/Step | CallStep.externalMem: the temporary not in the caller's base | C/SemTestsCallOutMem `call_out_mem_tmps` | not measured |
 | `q5-c2e-extmem-exposed` | C/Step | CallStep.externalMem: the buffer is exposed, so it becomes a candidate for an integer-to-pointer conversion | C/SemTestsCallOutMem `call_out_mem_unexposed` | not measured |
+
+## Quake Q5 PR C2, F2: the environment may not write a call out's result buffer after the return
+
+The rules mutated here are `C.Step.extRet` (which marks the buffer,
+`Mem.endEnvWrite`), `C.Mem.EnvOps.write` (which reads the mark through
+`Block.EnvWritable`) and `C.Mem.envView` (which erases it from an `asm`
+block's contract's view). Each of the three below is killed by its
+named test when run locally. `q5-envops-write-mark` also breaks
+`Proof.CStep.envOps_widen`, which `SemTestsCallOutMem` imports, so its
+test is in VerifiedCC/C/SemTestsCallOutMemPlace.lean.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `q5-extret-envnowrite` | C/Step | Step.extRet: the return does not mark the temporary, so the environment may still write it | C/SemTestsCallOutMem `write_after_return_bad` | not measured |
+| `q5-envops-write-mark` | C/Env | EnvOps.write: the environment's write ignores the mark | C/SemTestsCallOutMemPlace `no_env_write_marked` | not measured |
+| `q5-envview-mark` | C/Env | Mem.envView: an `asm` block's contract sees the mark | C/SemTestsCallOutMem `envView_after_return` | not measured |
 
 ## #440 PR 3b: conversions between pointers and integers
 

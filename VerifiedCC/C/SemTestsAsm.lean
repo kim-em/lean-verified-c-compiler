@@ -1455,10 +1455,10 @@ theorem asm_pre_placement_operand_ub (log : List Event) (k : Cont) (a : Act) :
 
 /-- A block of the environment's view (`Mem.envView`) is a block of the
 memory, its kind projected (`Block.viewKind`) and its declared type and
-effective-type tags erased. -/
+effective-type tags and its `envNoWrite` mark erased. -/
 theorem envView_blocks {m : Mem} {b : BlockId} {blk : Block} (h : m.envView.blocks b = some blk) :
     ∃ blk₀, m.blocks b = some blk₀ ∧
-      blk = { blk₀ with kind := blk₀.viewKind, ty := .unknown, eff := fun _ => none } := by
+      blk = { blk₀ with kind := blk₀.viewKind, ty := .unknown, eff := fun _ => none, envNoWrite := false } := by
   simp only [Mem.envView, Option.map_eq_some_iff] at h
   obtain ⟨blk₀, h, rfl⟩ := h
   exact ⟨blk₀, h, rfl⟩
@@ -1472,7 +1472,7 @@ theorem asm_pre_placement_enter (log : List Event) (k : Cont) (a : Act) :
         (pmem.update 0 { blkAt 0 (intBytes 0) with addr := some 0x1008 }).pushView) :=
   .asmS0 rfl (.step (.fresh rfl rfl rfl pmem_valid) .refl) (pmem_placed _) (share_none (by simp [asmMemory, mkInfo]))
     ⟨{ blkAt 0 (intBytes 0) with
-        addr := some 0x1008, kind := (blkAt 0 (intBytes 0)).viewKind, ty := .unknown, eff := fun _ => none },
+        addr := some 0x1008, kind := (blkAt 0 (intBytes 0)).viewKind, ty := .unknown, eff := fun _ => none, envNoWrite := false },
       by simp [Mem.envView, Mem.update]; rfl, rfl⟩
 
 /-- `c` (block 0): a placed object defined `const int`. Its kind is
@@ -1633,7 +1633,7 @@ theorem asm_entry_places_dead (log : List Event) (k : Cont) (a : Act) (s' : Stat
     rw [h0] at hsh; cases hsh
     obtain ⟨blk, hb, -⟩ := revealMore_alive hrm (b := 0) rfl
     have h1 := hpl 0 blk hb
-    have h2 : blk.addr = none := hpre { blk with kind := blk.viewKind, ty := .unknown, eff := fun _ => none } (by simp [Mem.envView, hb])
+    have h2 : blk.addr = none := hpre { blk with kind := blk.viewKind, ty := .unknown, eff := fun _ => none, envNoWrite := false } (by simp [Mem.envView, hb])
     simp [h2] at h1
 
 /-- Killing dead bytes keeps every block, and whether it is alive. -/
@@ -1717,7 +1717,7 @@ theorem asm_operand_entry_places (log : List Event) (k : Cont) (a : Act) (ev : E
       obtain ⟨blk', hk, -⟩ := kill_blocks [] hb
       have := allPlaced_kill [] hpl 0 _ hk
       have hz : blk'.addr = none :=
-        hpre { blk' with kind := blk'.viewKind, ty := .unknown, eff := fun _ => none } (by simp [Mem.envView, hk])
+        hpre { blk' with kind := blk'.viewKind, ty := .unknown, eff := fun _ => none, envNoWrite := false } (by simp [Mem.envView, hk])
       rw [hz] at this; cases this
     | outW h => exact absurd h (by vdecide)
     | outRW h => exact absurd h (by vdecide)

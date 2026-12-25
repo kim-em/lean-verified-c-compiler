@@ -865,9 +865,10 @@ inductive OfAbiRet (cs : Array Composite) (es : Array EnumInfo) : Mem → CType 
 /-- The memory after the return of a call out whose result buffer is
 `p` (`Act.outDest`, a call with a result in memory): the environment may
 no longer write the buffer (`Block.envNoWrite`; Quake Q5 PR C2, F2),
-which stays shared, so the environment may still read it until the end
-of the full expression frees it (`Step.tmpsEnd`). Unchanged for a call
-with no buffer. -/
+which stays shared, so the environment may still read it while it is
+live: until the end of the full expression frees it (`Step.tmpsEnd`),
+or, where a jump abandons the full expression, until the caller's
+activation returns. Unchanged for a call with no buffer. -/
 def Mem.endEnvWrite (m : Mem) : Option Ptr → Mem
   | some (.blk b _ _) =>
     { m with blocks := fun b' => if b' = b then (m.blocks b').map ({ · with envNoWrite := true }) else m.blocks b' }
@@ -2843,7 +2844,8 @@ inductive Step : State → Option Event → State → Prop
   evaluated after (`PlugRet`), as for `retInternal`. After the return
   the environment may no longer write the call's result buffer, if it
   has one (`Mem.endEnvWrite`, `Block.envNoWrite`), which it may still
-  read until the end of the full expression (`Step.tmpsEnd`). -/
+  read while the buffer is live (until `Step.tmpsEnd`, or the caller's
+  return where a jump abandons the full expression). -/
   | extRet {f args hist rt e c k a stk m r ops m₁ m₂ v fp e'} :
       (E.contract f).allowed (L.profile a.unit).std (Event.eraseLog (m.histView log)) args (Event.eraseLog hist) m.lastView m.sharedView (.extRet r ops) → m.EnvOps (E.area log) ops m₁ →
       ExtRetVal L m₁ a rt r m₂ v → PlugRet e (.hole fp) (.val v fp.settleCall) e' →

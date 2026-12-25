@@ -20,7 +20,9 @@ which `SemTestsCallOutMem` imports through `SemTestsRetMem`;
 which it imports through `Proof.Lower.DesigMem`. `q5-placemem-noplace`
 shares `call_mem_refused`, and `q5-placemem-pre` breaks
 `call_mem_refused`'s proof too, so its test is beside it here, not in a
-module that imports this one.
+module that imports this one. `q5-envops-write-mark` (the environment's
+write ignores `Block.envNoWrite`) breaks `Proof.CStep.envOps_widen`, so
+its test `no_env_write_marked` is here too.
 -/
 namespace VerifiedCC.C.SemTestsCallOutMem
 
@@ -104,5 +106,21 @@ theorem refused_needs_pre {L : Linked} {E : EnvSpec} {e : RExpr} {c : ExprCont} 
   cases hs with
   | placeRefused _ _ _ _ _ _ _ _ _ _ hps => obtain ⟨_, _, _, _, _, _, -, -, -, -, hp⟩ := hps; exact hE _ _ _ _ _ hp
   | placeMemRefused _ _ _ _ _ _ _ _ _ _ hpre => exact hE _ _ _ _ _ hpre
+
+/-! ### The mark of a returned call's buffer (Quake Q5 PR C2, F2) -/
+
+/-- **The environment's write operation needs the byte unmarked**: where
+every shared block at `a` is marked (`Block.envNoWrite`, as `Step.extRet`
+marks a returned call out's result buffer), a write of `a` is no
+operation of the environment (`Mem.EnvOps.write` needs
+`Block.EnvWritable`). Here, not in `SemTestsCallOutMem`, so that the
+mutant `q5-envops-write-mark` is not hidden by a proof it also breaks
+(`Proof.CStep.envOps_widen`). -/
+theorem no_env_write_marked {A : Nat → Prop} {m m' : Mem} {a : Nat} {v : BitVec 8}
+    (hmark : ∀ b blk base, Mem.SharedAt m a b blk base → blk.envNoWrite = true) :
+    ¬ m.EnvOps A [.write a v] m' := by
+  intro h
+  cases h with
+  | write hs hw _ => simp [Block.EnvWritable, hmark _ _ _ hs] at hw
 
 end VerifiedCC.C.SemTestsCallOutMem

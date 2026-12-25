@@ -638,9 +638,37 @@ theorem write_after_return_bad (A : Nat → Prop) (hbr : ¬ RetBreach log mT) :
       Mem.EnvBadOps A M [.write 4096 1] :=
   ⟨_, .extRet trivial .nil extRetVal_reads .here hbr, write_4096_bad rfl 1⟩
 
+/-- **Nor is the write an operation it may do**: in the memory
+`Step.extRet` resumes with, a write of byte 0 has no outcome
+(`Mem.EnvOps.write` needs `Block.EnvWritable`), so the response is a
+violation only, not also a step. -/
+theorem no_write_after_return (A : Nat → Prop) (v : BitVec 8) :
+    ¬ ∃ m', mR.popView.EnvOps A [.write 4096 v] m' := by
+  rintro ⟨m', h⟩
+  cases h with
+  | write hs hw _ =>
+    obtain ⟨hb, -, -, -, hadd, hle, hlt⟩ := hs
+    simp only [Mem.popView, mR_blocks] at hb
+    split at hb
+    · cases hb; simp [sBlk] at hadd; subst hadd; simp [sBlk] at hlt
+    · split at hb
+      · cases hb; simp [tmpBlkR, Block.EnvWritable] at hw
+      · cases hb
+
+/-- **An `asm` block's contract cannot see the mark**: the view it is
+given (`Mem.envView`) of the memory after the return is the view of the
+memory before it (`Block.envNoWrite` erased), so its precondition's
+verdict cannot depend on whether the call has returned. -/
+theorem envView_after_return : mR.envView = mT.envView := by
+  simp only [mR, aT, Mem.envView, Mem.endEnvWrite]
+  congr 1
+  funext b
+  by_cases h : b = 1
+  · subst h; rfl
+  · simp [h]
+
 /-- **A store of the units' to the temporary after the return is
-unaffected** (`Block.envNoWrite` is read only by the environment's write
-rules): in the resumed memory, a 24-byte store to the temporary's start
+unaffected**: in the resumed memory, a 24-byte store to the temporary's start
 (`Mem.StoreAgg`, as a structure assignment's) has its premises. The
 units have no pointer to the temporary (`call_out_mem_unexposed`); this
 pins the store rule alone. -/

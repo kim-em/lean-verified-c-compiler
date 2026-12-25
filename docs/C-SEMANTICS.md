@@ -3333,16 +3333,20 @@ destination's padding through a character type is defined. Indeterminate member 
   `volatile` object), or the bounded-placement imprecision of
   [c17-129](#c17-129). The environment can read and write the buffer
   through its shared storage (`Mem.SharedAt`, `Mem.EnvOps`) until the
-  call returns. After the return it may still read the buffer, until the
-  end of the full expression frees it, but may not write it: `Step.extRet`
+  call returns. After the return it may still read the buffer while the
+  buffer is live (until the end of the full expression frees it, or,
+  where a jump abandons the full expression, until the caller's
+  activation returns), but its operations may not write it: `Step.extRet`
   marks the buffer (`Mem.endEnvWrite`, `Block.envNoWrite`), and a later
-  write of the environment's to it is the environment's violation
-  (`Block.EnvWritable`, `Mem.EnvBadOps.writeBad`; Quake Q5 PR C2, F2).
-  The buffer stays shared: a later call's contract sees it in its views
-  as before, so its precondition's verdict can still depend on it
-  (docs/TRUST.md). This takes nothing from a program: no store of the
-  units' reads the mark, and the units have no pointer to the buffer
-  anyway.
+  write operation of the environment's to it is the environment's
+  violation (`Block.EnvWritable`, `Mem.EnvBadOps.writeBad`; Quake Q5 PR
+  C2, F2). The buffer stays shared: a later call's contract sees it in
+  the current shared view as before, so its precondition's verdict can
+  still depend on it (docs/TRUST.md). This takes nothing from a program:
+  no store of the units' reads the mark, an `asm` block's own access
+  (`Mem.AsmAccess`) does not either, the views contracts are given do not
+  carry it (`Mem.envView` erases it, `Mem.sharedView` has no such field),
+  and the units have no pointer to the buffer anyway.
 * A whole read or assignment through a non-volatile structure lvalue
   designating a volatile object (`*(struct s *)&v` for `volatile struct
   s v`, 6.7.3p6) is undefined (`RedUB.volAgg`, *Volatile accesses*).
