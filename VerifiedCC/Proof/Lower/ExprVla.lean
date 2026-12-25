@@ -11,9 +11,6 @@ Milestone 9, PR 2c-i (docs/design/VLA.md, section 10): the lowered code
 of `sizeof` of a variable length array type and of pointer arithmetic on
 a pointer to one, against C's rules at `vla := true`.
 
-* `cu_vlaSizeof`: `sizeof` of a variable length array type has no code
-  of its own. C catches up on it through its size operand
-  (`Red.vlaSizeof`).
 * `step_vmPtrAdd`, `step_vmPtrDiff`: once both operands are values and
   the element size is started (`Red.vmStride`), the lowered `ptrAddDyn`
   is C's `Red.vmPtrAdd`, and `ptrDiffDyn` is `Red.vmPtrDiff` where C has
@@ -51,15 +48,6 @@ theorem isCtx_three_right (n : ExprNode) (ty : QualType) (x y : C.RExpr) :
 theorem inSlice3 {n ty} {x y z : C.RExpr} (hx : x.done.isSome) (hy : y.done.isSome) (hz : z.done.isSome)
     (hn : C.NodeInSlice L.target (L.enums a.unit) n ty) :
     C.RedInSlice L.target (L.enums a.unit) (.op n ty [x, y, z]) := ⟨by simp_all, hn⟩
-
-/-- **`sizeof` of a variable length array type**: C catches up on its
-size operand, and the node's value is the operand's (`Red.vlaSizeof`). -/
-theorem cu_vlaSizeof {t : QualType} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {r : Option AExpr}
-    (hk : CU L a G ρ k m r) : CU L a G ρ (.op (.vlaSizeof t e) ty [k]) m r :=
-  CU.node1 trivial hk fun v fp r' m' hv hr => by
-    cases hr with
-    | vlaSizeof => exact ⟨rfl, v, fp, rfl, hv⟩
-    | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
 
 /-- A node whose two first operands are values and whose third C
 evaluates: the node once the third is a value too. -/

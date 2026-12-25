@@ -465,6 +465,7 @@ import VerifiedCC.Proof.Lower.EntryReadTests
 import VerifiedCC.Proof.Lower.LocalFlipTests
 import VerifiedCC.Proof.Lower.TInvTests
 import VerifiedCC.Proof.Lower.TInvVlaTests
+import VerifiedCC.Proof.Lower.ExprVlaTests
 import VerifiedCC.Proof.Lower.SInvAtTests
 import VerifiedCC.Proof.Progress.RetMemTests
 import VerifiedCC.Proof.Lower.MatchAtTests

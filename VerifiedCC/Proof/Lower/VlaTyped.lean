@@ -25,7 +25,9 @@ instructions (PR 5) and emission the calls through variably modified
 parameter types (PRs 6a, 7b). PR 2b-p states the progress invariant
 (`Progress.SInvAt`) at `vla := true`, PR 2b-ii threads the flag through
 the typing invariant of C's states, and PR 2c proves the simulation of
-each form at `vla := true`, and totality.
+each form at `vla := true`, and totality (2c-i: the expression match of
+`vlaSizeof`, `vmPtrAdd` and `vmPtrDiff`, the catch-up at either flag,
+and the steps of `ptrAddDyn` and `ptrDiffDyn`, `ExprVla.lean`).
 -/
 
 namespace VerifiedCC.Proof.Lower
