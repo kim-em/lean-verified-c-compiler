@@ -429,6 +429,7 @@ import TrackerTheorems.VCG.ReachAsg
 import TrackerTheorems.VCG.ReachRules
 import TrackerTheorems.VCG.ReachEngines
 import TrackerTheorems.VCG.Examples.ReachGcd
+import TrackerTheorems.VCG.Examples.ReachTypedef
 import TrackerTheorems.VCG
 import TrackerTheorems.VCG.ReachAssignAgg
 import TrackerTheorems.VCG.ReachInitAgg
