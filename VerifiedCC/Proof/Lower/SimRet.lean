@@ -160,13 +160,28 @@ theorem retInternal_step (hU : Progress.UnitsAt ⟨fl, vo, false, false⟩ (srcL
   | retMem _ _ _ _ _ _ _ _ hw => cases hw
   | ret hA hk hrv hs hdc hm =>
     obtain ⟨e, c, k', a₀, stk₀, rfl, hsr, hs₀⟩ := hs.internal
-    obtain ⟨P, X, hA', hX, hXv, hsusp⟩ :=
-      hsr.resolve_right fun hmem => typedF_not_memSusp (hinv.typed _ (List.mem_cons_self ..)) hmem
+    have hrm := Progress.SInvAt.ret_notMem hinv.1 hd₀
+    rcases hsr with ⟨P, X, hA', hX, hXv, hsusp⟩ |
+      ⟨rfl, k₁, bs₀, P₀, X, L, B, rfl, hA₀, htm₀, hbs, hX, hV', ⟨fp, rfl⟩, rfl, hk₁, hK₀⟩
+    rotate_left
+    · -- A caller suspended in a call returned in memory, of a callee with
+      -- no result object: C returns the value into its hole
+      -- (`retInternal`), the full expression's value (`MemMRAt.done`).
+      by_cases hp : C.Passable m v
+      · have hst : C.Step (srcL ps) E log (.ret v k a (.internal (.hole fp) (.tmps bs₀ .discard) (k₁.addBases bs₀) a₀ :: stk₀) m)
+            none (.expr (.val v fp.settleCall) (.tmps bs₀ .discard) (k₁.addBases bs₀) a₀ stk₀ (m.freeAll k.scopes)) :=
+          .retInternal hrm hp .here
+        refine ⟨_, hst, .inr (.inr ⟨meas .skip K', .memExpr hA₀ htm₀ hX hV' (.done (n := 0) (n' := 0) (Nat.le_refl _))
+          (.inr ⟨hbs, rfl⟩) hk₁ (by simp [cfg, flatS, hK₀]) ?_ (Nat.le_refl _) hs₀ hdc.2, ?_⟩)⟩
+        · rw [hk]; exact (hm.freeAll K.scopes).2
+        · exact InvM.step hU hV hst hinv (fun m₃ h₃ => by
+            cases h₃; exact objPos_freeAll _ (ret_objPos hinv))
+      · exact ⟨_, .retIndetUB hp, .inl rfl⟩
     by_cases hp : C.Passable m v
     · obtain ⟨fp, hplug⟩ := internal_hole hinv.1.1
       obtain ⟨e₀, hpl₀⟩ := hplug (.val v fp.settleCall)
       obtain ⟨e', hpl⟩ := hpl₀.plugRet
-      have hst := C.Step.retInternal (L := srcL ps) (E := E) (log := log) (k := k) (a := a) (c := c) (k' := k') (a' := a₀) (stk := stk₀) (Progress.SInvAt.ret_notMem hinv.1 hd₀) hp hpl
+      have hst := C.Step.retInternal (L := srcL ps) (E := E) (log := log) (k := k) (a := a) (c := c) (k' := k') (a' := a₀) (stk := stk₀) hrm hp hpl
       have hfm : MemEq (m.freeAll k.scopes) (m'.freeAll K.scopes) := by rw [hk]; exact (hm.freeAll K.scopes).2
       refine ⟨_, hst, .inr (.inr ⟨meas .skip K', .expr (hA'.setDst dst v (hA'.frameDst hlr.2.1)) hX hXv
         (hres X e c k' a₀ dst _ _ a'' fp e' v _ _ hsusp hpl (passable_not_indet hp) (dstOK_of (hdc.1.resolve_right fun h => h.2.2 hA'.tmps) hrv) hfm)
