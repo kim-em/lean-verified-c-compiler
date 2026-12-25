@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import LeanCFrontend.Syntax.Parser
 import LeanCFrontend.Elab.Decl
+import LeanCFrontend.Link
 import VerifiedCCSpec.Frontend.Slice
 import VerifiedCCSpec.Frontend.Typed
 import VerifiedCC.Compile.PadMask
@@ -2450,23 +2451,30 @@ theorem linked_forward_refused : True := by
   run_tac expectEq (incompleteProg.map fun p => (Slice.check (withLinked p)).toList.map rejOf) (some [("slice.type", "the structure or union table has an entry 's' that a link made compatible with completions of its tag in other units (linkedForward), which no translation unit has", none)])
   trivial
 
-/-- The fixture with a complete `struct s` entry appended that lists entry
-1 as a compatible definition of another unit (`Composite.linkedCompatible`,
-which only the frontend's linking sets, lean-c-frontend#619). -/
-def withCompat (p : Ast.Program) : Ast.Program :=
-  match p.composites.toList.find? (!·.complete) with
-  | some d =>
-    let e : Composite := { d with complete := true, members := #[], linkedCompatible := #[p.composites.size] }
-    { p with composites := p.composites.push e }
-  | none => p
+/-- Two units linked by the frontend (`Link.link`), each defining a
+structure whose member points to an array, of unknown length in one and of
+length 4 in the other: compatible definitions (C17 6.2.7p1, 6.7.6.2p6)
+though not the same type, which linking keeps as two entries, each listing
+the other (`Composite.linkedCompatible`, lean-c-frontend#619). `tag` is
+`S`, or none for untagged structures. -/
+def linkedPair (tag : String) : Option Ast.Program := do
+  let a ← elab? s!"struct {tag} \{ int (*p)[]; } x; int main(void) \{ return 0; }"
+  let b ← elab? s!"struct {tag} \{ int (*p)[4]; } y;"
+  (Link.link #[a, b]).toOption
+
+/-- The table's `linkedCompatible` lists, and the rejections of `Slice.check`. -/
+def compatOf (p : Ast.Program) : Array (Array Nat) × List (String × String × Option SrcPos) :=
+  (p.composites.map (·.linkedCompatible), (Slice.check p).toList.map rejOf)
 
 /-- **No linked compatible entry** (`Slice.checkIncomplete`): an entry that
 lists compatible definitions of other units is refused, every entry of
 the table whether or not the unit uses it, as no single translation unit
-has one. -/
+has one; tagged or not. With the lists cleared, the same table is
+admitted, so the refusal is theirs. -/
 theorem linked_compatible_refused : True := by
-  run_tac expectEq (incompleteProg.map fun p => (Slice.check p).toList.map rejOf) (some [])
-  run_tac expectEq (incompleteProg.map fun p => (Slice.check (withCompat p)).toList.map rejOf) (some [("slice.type", "the structure or union table has an entry 's' that a link made compatible with definitions of its tag in other units (linkedCompatible), which no translation unit has", none)])
+  run_tac expectEq ((linkedPair "S").map compatOf) (some (#[#[], #[2], #[1]], [("slice.type", "the structure or union table has an entry 'S' that lists other entries as compatible definitions of other units (linkedCompatible), which only a link of several translation units sets", none)]))
+  run_tac expectEq ((linkedPair "").map compatOf) (some (#[#[], #[2], #[1]], [("slice.type", "the structure or union table has an entry that lists other entries as compatible definitions of other units (linkedCompatible), which only a link of several translation units sets", none)]))
+  run_tac expectEq ((linkedPair "S").map fun p => (Slice.check { p with composites := p.composites.map fun d => { d with linkedCompatible := #[] } }).toList.map rejOf) (some [])
   trivial
 
 theorem incomplete_with_members : True := by

@@ -12573,11 +12573,12 @@ sound, not complete. The frontend's own linking marks an incomplete
 entry that units complete differently elsewhere as compatible with each
 of those completions (`Composite.linkedForward`,
 `Compatible.linkedTag`, lean-c-frontend#495, as 6.2.7p1 allows:
-compatibility across units is not transitive), and a complete entry as
-compatible with each other unit's definition of its tag that is
-compatible with it though not the same type (`Composite.linkedCompatible`,
-lean-c-frontend#619); the intake takes single units, whose tables list
-neither, and refuses an entry that lists any
+compatibility across units is not transitive), and may mark a complete
+entry as compatible with other entries, of the same kind and tag (or both
+untagged), that other units define compatibly though not as the same
+type (`Composite.linkedCompatible`, lean-c-frontend#619); the intake takes
+single units, whose tables list neither, and refuses an entry that lists
+any
 (`Slice.checkIncomplete`), so the slice's typing compares composite
 types by entry alone. Enumerated types are
 compared through their entries too (`Linked.enumRel`, `enumMatch`;
