@@ -20,12 +20,13 @@ literals too, in the shape of `C.Stmt.hasDynAlloc` (`hasVlaStore`):
 * the statements of a variable length array object's storage, its
   allocation (`vlaAlloc`) and its release (`vlaFree`, `vlaExit`), VLA
   PR 3's;
-* the expression nodes of `excludedNode`: those that store or allocate,
+* the expression nodes of `excludedNode`, those that store or allocate:
   a type name's bound (`vlaBoundExpr`, `Red.vlaBoundL`) and
-  `__builtin_alloca` in any of its forms, and the storage-free ones
-  whose operands are `vmKids` (`vlaSizeof`, `vmPtrAdd`, `vmPtrDiff`,
-  `vmPtrCompoundAssign`, `vmPtrIncDec`), whose states the expression
-  invariant `GE` does not describe yet (2b-p-3).
+  `__builtin_alloca` in any of its forms.
+
+The storage-free nodes whose operands are `vmKids` (`vlaSizeof`,
+`vmPtrAdd`, `vmPtrDiff`, `vmPtrCompoundAssign`, `vmPtrIncDec`) are not
+excluded: the expression invariant has a rule for each (`GE.vm`; 2b-p-3).
 -/
 
 namespace VerifiedCC.Proof.Progress
@@ -33,14 +34,11 @@ namespace VerifiedCC.Proof.Progress
 open LeanCFrontend LeanCFrontend.Ast
 
 /-- The node itself is excluded at `va`: a type name's bound
-(`vlaBoundExpr`, which stores into its bound object), a call of
+(`vlaBoundExpr`, which stores into its bound object), or a call of
 `__builtin_alloca`, with or without its alignment and maximum (a wider
-criterion than `C.allocaNode`'s), or a node whose operands are
-`vmKids` (`sizeof` of a variably modified type, pointer arithmetic
-through a pointer to a variable length array; 2b-p-3). -/
+criterion than `C.allocaNode`'s). -/
 def excludedNode : ExprNode → Bool
   | .vlaBoundExpr .. | .builtin (.alloca ..) _ _ _ => true
-  | .vlaSizeof .. | .vmPtrAdd .. | .vmPtrDiff .. | .vmPtrCompoundAssign .. | .vmPtrIncDec .. => true
   | _ => false
 
 mutual

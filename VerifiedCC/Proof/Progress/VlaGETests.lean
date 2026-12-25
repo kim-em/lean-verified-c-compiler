@@ -38,15 +38,15 @@ assignment's proof is the one at `vla := false`):
 The instances over variably modified types are not typed at `vla :=
 false` (`vm_refused_at_false`). The decay of the designator `f` (of
 `void (void)`) is typed at `vla := false` and not at `true`
-(`functionDecay_refused`). The typing accepts the VLA nodes (`vlaSizeof`,
-`sizeof` of a variable length array type, and pointer arithmetic on
-`p`), here with constant operands standing in for the size and the
-stride, which the guard excludes (`vlaSizeof_excluded`,
-`vmPtrAdd_excluded`), also as a call's argument and as the sequenced
-operand of `&&` (`nested_excluded`): `ge_exprAt` asks for the guard, so
-it does not apply to them.
+(`functionDecay_refused`). The VLA nodes (`vlaSizeof`, `sizeof` of a variable length array type,
+and pointer arithmetic on `p`: `p + 1`, `p - p`, `p += 1`, `p++`), here
+with constant operands standing in for the size and the stride, have a
+rule (`GE.vm`; 2b-p-3: `ge_vlaSz`, `ge_vmAdd`, `ge_vmDiff`, `ge_vmCAdd`,
+`ge_vmInc`), also as a call's argument and as the sequenced operand of
+`&&` (`ge_callAdd`, `ge_andAdd`); they are not typed at `vla := false`
+(`vmNodes_refused_at_false`).
 
-Owner: the VLA lane (2b-p-2a).
+Owner: the VLA lane (2b-p-2a, 2b-p-3).
 -/
 
 namespace VerifiedCC.Proof.Progress.VlaGETests
@@ -227,22 +227,50 @@ run-time size. -/
 def vmAdd : Ast.Expr :=
   .mk (.vmPtrAdd pR (.mk (.intConst 1) intQ .rvalue pos) (.mk (.intConst 4) ulQ .rvalue pos) false) vptrQ .rvalue pos
 
-/-- The typing accepts both at `vla`; the guard excludes them, so
-`ge_exprAt`'s hypothesis fails. -/
-theorem vlaSizeof_excluded : Typed.expr X vlaSz false true false = true ∧ Expr.hasVlaStore vlaSz = true := by
-  decide +kernel
+/-- `p - p`, with the same stand-in stride. -/
+def vmDiff : Ast.Expr :=
+  .mk (.vmPtrDiff pR pR (.mk (.intConst 4) ulQ .rvalue pos)) longQ .rvalue pos
 
-theorem vmPtrAdd_excluded : Typed.expr X vmAdd false true false = true ∧ Expr.hasVlaStore vmAdd = true := by
-  decide +kernel
+/-- `p += 1`. -/
+def vmCAdd : Ast.Expr :=
+  .mk (.vmPtrCompoundAssign pL (.mk (.intConst 1) intQ .rvalue pos) (.mk (.intConst 4) ulQ .rvalue pos) false) vptrQ .rvalue pos
 
-/-- The guard reaches nested excluded nodes in otherwise typed
-expressions: `g(p + 1)`, and `n && p + 1 == p` (a sequenced operand). -/
+/-- `p++`. -/
+def vmInc : Ast.Expr :=
+  .mk (.vmPtrIncDec false true pL (.mk (.intConst 4) ulQ .rvalue pos)) vptrQ .rvalue pos
+
+/-- The VLA nodes have a rule (`GE.vm`, `Red.vmUnfold`; 2b-p-3). -/
+theorem ge_vlaSz : GE LW aW vlaSz :=
+  ge_exprAt hcW false true false vlaSz (by decide +kernel) (fun _ => rfl) (by decide +kernel) (by decide +kernel)
+
+theorem ge_vmAdd : GE LW aW vmAdd :=
+  ge_exprAt hcW false true false vmAdd (by decide +kernel) (fun _ => rfl) (by decide +kernel) (by decide +kernel)
+
+theorem ge_vmDiff : GE LW aW vmDiff :=
+  ge_exprAt hcW false true false vmDiff (by decide +kernel) (fun _ => rfl) (by decide +kernel) (by decide +kernel)
+
+theorem ge_vmCAdd : GE LW aW vmCAdd :=
+  ge_exprAt hcW false true false vmCAdd (by decide +kernel) (fun _ => rfl) (by decide +kernel) (by decide +kernel)
+
+theorem ge_vmInc : GE LW aW vmInc :=
+  ge_exprAt hcW false true false vmInc (by decide +kernel) (fun _ => rfl) (by decide +kernel) (by decide +kernel)
+
+/-- Also nested in otherwise typed expressions: `g(p + 1)`, and
+`n && p + 1 == p` (a sequenced operand). -/
 def callAdd : Ast.Expr := .mk (.call gFn #[vmAdd] gTy false) voidQ .rvalue pos
 def andAdd : Ast.Expr := .mk (.logAnd nR (.mk (.cmp .eq .pointer vmAdd pR false) intQ .rvalue pos)) intQ .rvalue pos
 
-theorem nested_excluded :
-    Typed.expr X callAdd false true false = true ∧ Expr.hasVlaStore callAdd = true ∧
-      Typed.expr X andAdd false true false = true ∧ Expr.hasVlaStore andAdd = true := by
+theorem ge_callAdd : GE LW aW callAdd :=
+  ge_exprAt hcW false true false callAdd (by decide +kernel) (fun _ => rfl) (by decide +kernel) (by decide +kernel)
+
+theorem ge_andAdd : GE LW aW andAdd :=
+  ge_exprAt hcW false true false andAdd (by decide +kernel) (fun _ => rfl) (by decide +kernel) (by decide +kernel)
+
+/-- The nodes are not typed at `vla := false`. -/
+theorem vmNodes_refused_at_false :
+    Typed.expr X vlaSz false false false = false ∧ Typed.expr X vmAdd false false false = false ∧
+      Typed.expr X vmDiff false false false = false ∧ Typed.expr X vmCAdd false false false = false ∧
+      Typed.expr X vmInc false false false = false := by
   decide +kernel
 
 end VerifiedCC.Proof.Progress.VlaGETests

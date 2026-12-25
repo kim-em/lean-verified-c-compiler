@@ -41,11 +41,14 @@ conjunct refuses (`tableOnly_refused`), and the guard refuses a
 
 The guard `Stmt.hasVlaStore` refuses each form excluded at `va`, also
 nested in a statement expression, a compound literal's initialiser and
-a call's argument (`guard_*`); `GoodSAt`, `GoodStepAt` and `UnitsAt`
-consult it (`goodS_refuses`, `goodStep_refuses`,
-`vsUnit_not_unitsAt`, on a unit `Typed` accepts).
+a call's argument (`guard_*`); `GoodSAt` and `GoodStepAt` consult it
+(`goodS_refuses`, `goodStep_refuses`). It admits the nodes whose
+operands are `vmKids` (`sizeof` of a variable length array type and the
+pointer arithmetic through a pointer to one; 2b-p-3): a unit returning
+`sizeof` of a saved typedef is one of `UnitsAt` (`vsUnit_unitsAt`), and
+`C.progress_vla` applies to it (`vs_progress`).
 
-Owner: the VLA lane (2b-p-1).
+Owner: the VLA lane (2b-p-1, 2b-p-3).
 -/
 
 namespace VerifiedCC.Proof.Progress.VlaProgressTests
@@ -472,17 +475,21 @@ private def pv : Ast.Expr := .mk (.var (.local "p")) ulQ .rvalue pos
 private def pl : Ast.Expr := .mk (.var (.local "p")) ulQ .lvalue pos
 /-- A constructor fixture in the shape of `typedef int Row[n]; return
 sizeof(Row);`: a declarator's bound, then a `vlaSizeof` node (here with
-a constant size operand, not the frontend's read of the saved bound;
-2b-p-3). -/
+a constant size operand, not the frontend's read of the saved bound).
+The guard admits it, and the nodes of pointer arithmetic through a
+pointer to a variable length array (2b-p-3). -/
 theorem guard_vlaSizeof :
-    Progress.Stmt.hasVlaStore (.block #["b"] #[.vlaBound "b" ul3, .ret (some vlaSz)]) = true := rfl
-theorem guard_vlaSizeof_bound : Progress.Stmt.hasVlaStore (.vlaBound "c" vlaSz) = true := rfl
-theorem guard_vmPtrAdd : Progress.Stmt.hasVlaStore (.init "q" #[.store #[] (eOf (.vmPtrAdd pv i0 ul3 false))]) = true := rfl
-theorem guard_vmPtrDiff : Progress.Stmt.hasVlaStore (.ret (some (eOf (.vmPtrDiff pv pv ul3)))) = true := rfl
+    Progress.Stmt.hasVlaStore (.block #["b"] #[.vlaBound "b" ul3, .ret (some vlaSz)]) = false := rfl
+theorem guard_vlaSizeof_bound : Progress.Stmt.hasVlaStore (.vlaBound "c" vlaSz) = false := rfl
+theorem guard_vmPtrAdd : Progress.Stmt.hasVlaStore (.init "q" #[.store #[] (eOf (.vmPtrAdd pv i0 ul3 false))]) = false := rfl
+theorem guard_vmPtrDiff : Progress.Stmt.hasVlaStore (.ret (some (eOf (.vmPtrDiff pv pv ul3)))) = false := rfl
 theorem guard_vmPtrCompoundAssign (sub) :
-    Progress.Stmt.hasVlaStore (.expr (eOf (.vmPtrCompoundAssign pl i0 ul3 sub))) = true := rfl
+    Progress.Stmt.hasVlaStore (.expr (eOf (.vmPtrCompoundAssign pl i0 ul3 sub))) = false := by cases sub <;> rfl
 theorem guard_vmPtrIncDec (pre inc) :
-    Progress.Stmt.hasVlaStore (.expr (eOf (.vmPtrIncDec pre inc pl ul3))) = true := rfl
+    Progress.Stmt.hasVlaStore (.expr (eOf (.vmPtrIncDec pre inc pl ul3))) = false := by cases pre <;> cases inc <;> rfl
+/-- An excluded form below an admitted node is still refused. -/
+theorem guard_vmPtrAdd_nested :
+    Progress.Stmt.hasVlaStore (.expr (eOf (.vmPtrAdd pv (eOf (.vlaBoundExpr "b" ul3 i0)) ul3 false))) = true := rfl
 theorem guard_stmtExpr :
     Progress.Stmt.hasVlaStore (.expr (eOf (.stmtExpr #[] #[.vlaFree #["x"]] none))) = true := rfl
 theorem guard_compoundLit :
@@ -529,11 +536,42 @@ def vsUnit : Program := { vbUnit with functions := #[vsFn] }
 /-- `Typed` accepts it at `vla := true`. -/
 theorem vsUnit_typed : Typed.checkAt false vsUnit true false = true := by decide +kernel
 
-/-- The unit is not one of `UnitsAt` at `va := true`: its body holds
-`vlaSizeof`. -/
-theorem vsUnit_not_unitsAt :
-    ¬ Progress.UnitsAt ⟨false, false, true⟩ { LV with units := [vsUnit] } := fun h => by
-  have h1 := h.typed vsUnit (List.mem_singleton_self _)
-  revert h1; decide +kernel
+/-- The unit is one of `UnitsAt` at `va := true` (2b-p-3: the guard
+admits `vlaSizeof`). -/
+theorem vsUnit_unitsAt : Progress.UnitsAt ⟨false, false, true⟩ { LV with units := [vsUnit] } where
+  target := rfl
+  typed := by
+    intro P hP
+    simp only [List.mem_singleton] at hP; subst hP
+    decide +kernel
+  scope := by
+    intro P hP
+    simp only [List.mem_singleton] at hP; subst hP
+    show Progress.Scoped.check vsUnit = true
+    decide +kernel
+  incoming := by
+    intro P hP d hd b hb p hp
+    simp only [List.mem_singleton] at hP; subst hP
+    have hd' : d = vsFn := by simpa [vsUnit] using hd
+    subst hd'
+    simp only [vsFn, Option.some.injEq] at hb; subst hb
+    simp [vsBody] at hp
+  memRes := fun P hP d hd b hb hr => by
+    simp only [List.mem_singleton] at hP; subst hP
+    have hd' : d = vsFn := by simpa [vsUnit] using hd
+    subst hd'
+    simp [vsFn, retInMem, ulQ, FunType.ret, QualType.ty] at hr
+  incomingTy := by
+    intro P hP d hd b hb p hp
+    simp only [List.mem_singleton] at hP; subst hP
+    have hd' : d = vsFn := by simpa [vsUnit] using hd
+    subst hd'
+    simp only [vsFn, Option.some.injEq] at hb; subst hb
+    simp [vsBody] at hp
+
+/-- The corollary applies to it. -/
+theorem vs_progress (E : EnvSpec) {m₀ : Mem} (h₀ : Progress.InitMemUpTo { LV with units := [vsUnit] } m₀)
+    (tr : List Event) : ¬ Behaves (openLTS { LV with units := [vsUnit] } E) (.wait [] m₀, []) (.stuck tr) :=
+  C.progress_vla E _ vsUnit_unitsAt h₀ tr
 
 end VerifiedCC.Proof.Progress.VlaProgressTests
