@@ -417,16 +417,18 @@ declaration `gdb` finds for a name (C17 6.2.1p4).
 **The scope tree.** D2b1a builds it from the AST's block occurrences, not
 from the blocks' allocation lists (`Lc.Func.dbg`, `Compile/LowerDbg.lean`):
 - each `Stmt.block` occurrence is a scope, the half-open range of the
-  nodes of its lowering (a `Lc.Stmt.scope`) in the body's pre-order,
-  which is source order;
+  nodes of its lowering (a `Lc.Stmt.scope`) in the lowered body's
+  pre-order (the lowered tree's order: a `for`'s step follows its body);
 - a variable's scope is the block in which it is declared, and its
   declaration point the node of its `Stmt.init` (C17 6.8p3);
 - formal parameters are children of the subprogram.
 
 **Visibility.** Each declaration's *visibility* is separate from its
-object's lifetime. It is the set of source points from its declarator
-to the end of its block (C17 6.2.1p4, p7): the nodes from its
-declaration point to the end of its scope's range (`DbgInfo.visible`;
+object's lifetime. It is the set of source points from just after the
+completion of its declarator to the end of its block (C17 6.2.1p4, p7):
+the nodes from its declaration point (the `Stmt.init` node, which holds
+the initialiser and no code of the declarator) to the end of its
+scope's range (`DbgInfo.visible`;
 a parameter's is the whole body). It changes only at declaration
 points and block ends, statement boundaries, so it is the same at
 every point of one full expression, whichever position ledger 230
@@ -546,15 +548,25 @@ reads it. Where the lowered body is not of the shape the walk expects,
 the subtree's blocks get no scope and its objects no declaration
 point: they are then visible nowhere, which claims less.
 
-D2b1a proves (`LowerDbg.tables_rows` … `tables_decl`) that each row is
-the `i`-th object, the slot lowering gives it, with every field taken
-from that declaration, and `param` exactly for the parameters; that two
-rows never share a slot; that an unnamed object (a compound literal,
-outside the slice today) has no row; that each scope's range lies in
-its parent's, the parent first; and that each block-scope row's
-declaration point lies in its scope. The last two hold by
+D2b1a proves (`LowerDbg.tables_rows` … `tables_decl`):
+- each row is the `i`-th object, the slot lowering gives it, with its
+  identifier, declarator position and type, and `param` exactly for the
+  parameters;
+- two rows never share a slot;
+- an unnamed object (a compound literal, a GNU range designator's
+  temporary) has no row;
+- each scope's range lies in its parent's, the parent first;
+- a row with both a scope and a declaration point has the point in its
+  scope's range.
+
+The walk, not a proof, gives the scope and declaration point of a row;
+a row may have neither (an object with no executable declaration, as
+one the frontend keeps from a discarded `sizeof(({ int x = 1; x; }))`),
+and is then visible nowhere. The last two invariants hold by
 normalisation (a range is cut to its parent's, a point outside its
-scope dropped), which the corpus test checks changes nothing. D2b1a'
+scope dropped); the corpus test compares the walk's raw output with the
+tables, and the scopes with an independent enumeration of the body's
+`scope` nodes. D2b1a'
 carries the node indices through linearisation and the Cfg passes
 (the node table, beside `PosTable`), and D2b1b adds the lifetime
 analysis of section 4.

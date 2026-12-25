@@ -29,15 +29,21 @@ The tables then hold, by construction (`tables_rows`, `tables_slots`,
    lowering gives it, `Lower.funcScalar`), with its identifier,
    declarator position and type, and `param` exactly for the parameters;
 2. no two rows have one slot;
-3. no row is a compound literal's (an object with no identifier);
+3. no row is an unnamed object's (one with no identifier: a compound
+   literal, a GNU range designator's temporary);
 4. each scope's range lies in its parent's, and its parent comes first;
-5. each block-scope row's declaration point lies in its scope's range.
+5. each block-scope row that has both a scope and a declaration point
+   has the point in its scope's range (an object with no executable
+   declaration, as one the frontend keeps from a discarded expression,
+   `sizeof(({ int x = 1; x; }))`, has neither, and is visible nowhere).
 
 Invariants 4 and 5 hold by normalisation (`clamp`, and the check of a
 row's declaration point against its scope): a range is cut to its
 parent's, and a declaration point outside its scope is dropped. The walk
-gives ranges and points that already satisfy them, so the normalisation
-changes nothing on the programs the tests run (`VerifiedCC/Compile/DbgTests.lean`).
+gives ranges and points that already satisfy them: the corpus test
+(`PosCorpusTests.dbgCheck`) compares the walk's raw output (`raw`) with
+the tables, and the scopes with an independent enumeration of the
+body's `scope` nodes.
 -/
 
 namespace VerifiedCC.Compile.LowerDbg
@@ -176,6 +182,10 @@ def rowOf (np : Nat) (sc : List ScopeInfo) (ds : List (String × Option Nat × N
       | none => base
     | _ => base
 
+/-- The walk's output before normalisation, for the tests (the corpus
+test compares it with the tables). -/
+def raw (s : FunctionBody) (b : Lc.Stmt) : Acc := walk none 0 s.body b {}
+
 /-- **The tables of a lowered body** `b` of the function body `s`. -/
 def tables (s : FunctionBody) (b : Lc.Stmt) : DbgInfo :=
   let a := walk none 0 s.body b {}
@@ -214,7 +224,8 @@ theorem tables_slots (s : FunctionBody) (b : Lc.Stmt) : ((tables s b).vars.map (
   rw [he]
   exact (List.nodup_range' ..).sublist hs
 
-/-- **Invariant 3**: no row is an unnamed object's (a compound literal's). -/
+/-- **Invariant 3**: no row is an unnamed object's (a compound literal's,
+a GNU range designator's temporary's). -/
 theorem tables_named (s : FunctionBody) (b : Lc.Stmt) : ∀ i v, (i, v) ∈ (tables s b).vars → v.source ≠ "" := by
   intro i v hv
   simp only [tables, List.mem_map, List.mem_filter, Prod.mk.injEq] at hv
@@ -232,8 +243,9 @@ theorem tables_named (s : FunctionBody) (b : Lc.Stmt) : ∀ i v, (i, v) ∈ (tab
 /-- **Invariant 4**: the scopes nest. -/
 theorem tables_nested (s : FunctionBody) (b : Lc.Stmt) : Nested (tables s b).scopes := clamp_nested _
 
-/-- **Invariant 5**: a block-scope row's declaration point lies in its
-scope's range. -/
+/-- **Invariant 5**: a row with a scope and a declaration point has the
+point in its scope's range (a row may have neither: it is then visible
+nowhere). -/
 theorem tables_decl (s : FunctionBody) (b : Lc.Stmt) : ∀ i v, (i, v) ∈ (tables s b).vars →
     ∀ k n, v.scope = some k → v.decl = some n → ∃ sc, (tables s b).scopes[k]? = some sc ∧ sc.lo ≤ n ∧ n < sc.hi := by
   intro i v hv k n hk hn

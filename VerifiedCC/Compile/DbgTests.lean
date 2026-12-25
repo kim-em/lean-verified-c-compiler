@@ -74,7 +74,9 @@ theorem dbg_tables : True := by
     check (f.dbg.vars.map (·.2.source) == ["p", "x", "x", "i", "y"])
       s!"rows: {reprStr (f.dbg.vars.map (·.2.source))}"
     check (f.slots.length == 5) s!"slots: {f.slots.length}"
-    check ((f.dbg.vars.map (·.1)) == ((f.dbg.vars.map (·.1)).mergeSort (· ≤ ·))) "rows not in slot order"
+    check (f.dbg.vars.map (·.1) == [0, 1, 2, 3, 4]) s!"row slots: {reprStr (f.dbg.vars.map (·.1))}"
+    check (f.dbg.vars.map (·.2.loc.line) == [2, 3, 6, 9, 10]) "row declarator lines"
+    check (f.dbg.vars.all fun (i, v) => (f.slots[i]?.map (·.type)) == some v.type) "row types are their slots'"
     check (f.dbg.vars.map (·.2.param) == [true, false, false, false, false]) "param flags"
     -- The scopes: the body, the inner block, the for's own block, its body.
     check (f.dbg.scopes.map (·.parent) == [none, some 0, some 0, some 2]) s!"scopes: {reprStr f.dbg.scopes}"
@@ -92,6 +94,22 @@ theorem dbg_tables : True := by
     let use2 ← nodeAt f 7
     let useY ← nodeAt f 11
     let useQ ← nodeAt f 13
+    let [yr] := rowsNamed f "y" | throw (IO.userError "one y row")
+    -- The inner x's declaration point is the node of its line, and its
+    -- visibility runs to its block's last node.
+    let d6 ← nodeAt f 6
+    let some inner := f.dbg.scopes[1]? | throw (IO.userError "no inner scope")
+    check (xi.decl == some d6 && xi.scope == some 1) s!"inner x: {reprStr xi}"
+    check (vis f xi d6 && !vis f xi (d6 - 1) && vis f xi (inner.hi - 1) && !vis f xi inner.hi) "inner x at its bounds"
+    -- y is in the for body's block (3), and not visible at the step,
+    -- whose nodes follow the body; i is visible at the condition and
+    -- the step (every node of line 9 after its declaration point).
+    let some fb := f.dbg.scopes[3]? | throw (IO.userError "no for body scope")
+    check (yr.scope == some 3) s!"y: {reprStr yr}"
+    let l9 := (f.pos.zipIdx.filter (·.1.line == 9)).map (·.2)
+    let some id := ir.decl | throw (IO.userError "i: no declaration point")
+    check (l9.any (· ≥ fb.hi) && l9.all fun n => n < fb.hi || !vis f yr n) "y at the step"
+    check (l9.all fun n => n < id || vis f ir n) "i at the condition and the step"
     check (vis f xo use1 && !vis f xi use1) "the first use sees only the outer x"
     check (vis f xo use2 && vis f xi use2) "the second use: both x's visible"
     check (vis f ir useY && !vis f ir useQ) "i: visible in the loop's body, not after"

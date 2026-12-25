@@ -16,20 +16,25 @@ object, by slot, and the tree of its blocks. Like the positions
 theorems are about the compiled code, whatever they say.
 
 Points are the nodes of the lowered body in pre-order (`Lc.Stmt.size` of
-them, as `Lc.Func.pos` counts them), which is source order:
+them, as `Lc.Func.pos` counts them). That is the lowered tree's order,
+not always the source's (a `for`'s step follows its body), but a block's
+nodes are a contiguous range, and its statements' nodes are in their
+order:
 
 * a **scope** is a `Stmt.block` occurrence of the body (C17 6.8.2), as
   the half-open range `[lo, hi)` of the nodes of its lowering (a
   `Lc.Stmt.scope`), with the scope it is nested in;
-* a **row** is a named object (a compound literal, whose `source` is
-  empty, has none), with its slot, its C identifier, its declarator's
+* a **row** is a named object (an unnamed one, whose `source` is empty, a
+  compound literal or a GNU range designator's temporary, has none), with its slot, its C identifier, its declarator's
   position, its type, and either `param` (a formal parameter, a child of
   the subprogram, visible in the whole body) or the scope it is declared
   in and the node of its declaration point (`Stmt.init`, C17 6.8p3);
 * a row is **visible** at node `n` (`DbgInfo.visible`) when `n` lies
   from its declaration point to the end of its scope (C17 6.2.1p4, p7:
-  the scope begins just after the declarator, and the declaration point
-  holds the initialiser, which already sees the object).
+  the scope begins just after the completion of the declarator; in this
+  slice the declaration point, the `Stmt.init` node, holds the
+  initialiser, which already sees the object, and no code of the
+  declarator itself).
 
 Visibility changes only at declaration points and block ends, which are
 statement boundaries, so it is the same at every point of one full
@@ -52,7 +57,8 @@ block-scope object its `scope` and its declaration point `decl`, both
 `none` when the lowered body has no node of it (it is then visible
 nowhere). -/
 structure VarInfo where
-  /-- The C identifier as written (`LocalVar.source`). -/
+  /-- The C identifier, in the frontend's spelling (`LocalVar.source`:
+  universal character names decoded, C17 6.4.3). -/
   source : String
   /-- The declarator's position (`LocalVar.loc`). -/
   loc : LeanCFrontend.SrcPos
