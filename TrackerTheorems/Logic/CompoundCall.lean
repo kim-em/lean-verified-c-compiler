@@ -336,7 +336,7 @@ theorem CpdV.not_redUB (h : CpdV X m lhs o k ct tc fc b n s al x y z kl) {fe : B
   cases hu with
   | placed hrm hs hn =>
     obtain ⟨v, fp, m', hred⟩ := h.red_exists hl hr (hs.1 _ (by simp)) (hs.1 _ (by simp))
-      (by rw [cellVal_revealMore hrm]; exact hcell)
+      (cellVal_revealMore hrm hcell)
     exact hn ⟨_, _, hred⟩
   | picked hrm hrc hpk =>
     obtain ⟨t', p, c', al', hrt, ha', -, hsz, hres⟩ := hrc
@@ -350,7 +350,7 @@ theorem CpdV.not_redUB (h : CpdV X m lhs o k ct tc fc b n s al x y z kl) {fe : B
     obtain ⟨hbe, rfl⟩ := resolve_blk_inv (by simpa [Mem.norm] using hres)
     subst hbe
     have hc := hcell
-    rw [← cellVal_revealMore hrm] at hc
+    replace hc := cellVal_revealMore hrm hc
     obtain ⟨blk, ints, hblk, hok, -, -⟩ := cellVal_some hc
     cases hpk with
     | mk hb₀ _ _ hex =>
@@ -384,7 +384,7 @@ theorem CpdV.not_redUB (h : CpdV X m lhs o k ct tc fc b n s al x y z kl) {fe : B
     rw [hb] at hb'; cases hb'; cases hkk
     simp only [Ast.Expr.ty, ha, Option.some.injEq, Prod.mk.injEq] at hacc
     obtain ⟨rfl, rfl⟩ := hacc
-    exact hno ⟨_, _, _, _, load_cell (by rw [cellVal_revealMore hrm]; exact hcell)⟩
+    exact hno ⟨_, _, _, _, load_cell (cellVal_revealMore hrm hcell)⟩
   | earlyVolObj hl' hvol hacc hsl hdn hok hload hblk hheld hvt =>
     simp only [compoundLhs, Option.some.injEq] at hl'
     subst hl'
@@ -671,7 +671,7 @@ theorem CpdV.not_redUB_pre (h : CpdV X m lhs o k ct tc fc b n s al x y z kl) {kl
     rw [hb] at hb'; cases hb'; cases hkk
     simp only [Ast.Expr.ty, ha, Option.some.injEq, Prod.mk.injEq] at hacc
     obtain ⟨rfl, rfl⟩ := hacc
-    exact hno ⟨_, _, _, _, load_cell (by rw [cellVal_revealMore hrm]; exact hcell)⟩
+    exact hno ⟨_, _, _, _, load_cell (cellVal_revealMore hrm hcell)⟩
   | earlyVolObj hl' hvol hacc hsl hdn hok hload hblk hheld hvt =>
     simp only [compoundLhs, Option.some.injEq] at hl'
     subst hl'

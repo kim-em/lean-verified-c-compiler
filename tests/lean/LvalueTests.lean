@@ -151,7 +151,7 @@ theorem h_exec {E : EnvSpec} {log : List Event} {k : Cont} {stk : List Frame} {b
   have hcast : ptrVal ⟨L, a⟩ m hCast = some (.blk b off .whole) := by
     rw [hCast, ptrVal_pconv hr]
     have h1 : ptrAlign L.target (L.prog a.unit) tUChar = 1 := by rw [hu]; rfl
-    exact castPtr_aligned hblk hal (by rw [h1]; exact Nat.one_dvd _) (by rw [h1]; exact Nat.one_dvd _)
+    exact castPtr_aligned hblk hal (by rw [h1]; exact Nat.one_dvd _) (.inl (by rw [h1]; exact Nat.one_dvd _))
   have hv : volFree ⟨L, a⟩ (.mk (.deref hCast false) tUChar .lvalue (ps 144)) = true := by
     simp [volFree, namedObj, ptrObj, hCast, rdPtr]
   refine exec_ret ?_ (.done rfl)
@@ -387,16 +387,17 @@ example {a : Act} {m : Mem} {b : BlockId} {blk : Block} (hu : a.unit = 0) (hblk 
     (hs : blk.size = 24) : memberPtr ⟨L, a⟩ m 1 0 (.blk b 16 .whole) = none := by
   simp [memberPtr, hu, L, P, Linked.comps, memberOf, compSize, cS, addPtr, hblk, hs]
 
-/-- Offset 0 of a live block whose recorded alignment is 1: `castPtr`
-gives no conversion of `unsigned char *` to `unsigned *` (its check that
-4 divides the recorded alignment; the block may still be placed at an
-address that is a multiple of 4). -/
+/-- Offset 0 of a live block whose recorded alignment is 1 and that has
+no fixed address: `castPtr` gives no conversion of `unsigned char *` to
+`unsigned *` (its check that the block is aligned to 4, `BlkAligned`;
+the block may still be placed at an address that is a multiple of 4). -/
 example {a : Act} {m : Mem} {b : BlockId} {blk : Block} (hu : a.unit = 0) (hblk : m.blocks b = some blk)
-    (hal : blk.align = 1) : castPtr ⟨L, a⟩ m tPUChar.ty tPUInt.ty (.blk b 0 .whole) = none := by
+    (hal : blk.align = 1) (hna : blk.addr = none) :
+    castPtr ⟨L, a⟩ m tPUChar.ty tPUInt.ty (.blk b 0 .whole) = none := by
   have h4 : ptrAlign L.target (L.prog a.unit) tUInt = 4 := by rw [hu]; rfl
   have hq : addsQuals (.pointer tUChar) tUInt = false := rfl
   simp only [castPtr, tPUChar, tPUInt, QualType.ty, hq, hblk]
-  simp (config := { decide := true }) [h4, hal]
+  simp (config := { decide := true }) [h4, hal, BlkAligned, hna]
 
 /-- Adding `const` keeps even a misaligned pointer, of any block: the
 qualifier-only case is tried before the alignment check. -/
@@ -423,7 +424,7 @@ example {a : Act} {m : Mem} {b : BlockId} {blk : Block} (hu : a.unit = 0) (hblk 
       some (.blk b 0 .whole) := by
   have h4 : ptrAlign L.target (L.prog a.unit) tUInt = 4 := by rw [hu]; rfl
   exact castPtr_aligned (q := tUInt) hblk hal (by rw [h4]; exact Nat.dvd_zero _)
-    (by rw [h4, hba]; exact Nat.dvd_refl 4)
+    (.inl (by rw [h4, hba]; exact Nat.dvd_refl 4))
 
 /-- Offset 2 is not a multiple of `unsigned`'s alignment (4): `castPtr`
 gives no conversion of `unsigned char *` to `unsigned *` there (its

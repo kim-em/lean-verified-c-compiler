@@ -98,7 +98,7 @@ theorem update_setBytes_getBytes {m : Mem} {b : BlockId} {blk : Block} (hb : m.b
 theorem cellVal_update_setBytes {m : Mem} {b : BlockId} {blk : Block} {n : Nat} {s : Bool} {al : Nat}
     (hok : CellOK blk n al) {bs : List AByte} (hl : bs.length = n) :
     cellVal (m.update b (Mem.setBytes blk 0 bs)) b n s al = (intsOf bs).map (intOfBytes s) := by
-  have hok' : CellOK (Mem.setBytes blk 0 bs) n al := by simpa [CellOK, Mem.setBytes, blockConstFree, blockVolFree] using hok
+  have hok' : CellOK (Mem.setBytes blk 0 bs) n al := by simpa [CellOK, BlkAligned, Mem.setBytes, blockConstFree, blockVolFree] using hok
   have hg := getBytes_setBytes blk bs
   rw [hl] at hg
   simp [cellVal, Mem.update, hok', hg]
@@ -441,7 +441,7 @@ theorem Cpd.not_redUB (h : Cpd X m lhs rhs o k ct tc fc b n s al x y z kl) {fe :
   cases hu with
   | placed hrm hs hn =>
     obtain ⟨v, fp, m', hred⟩ := h.red_exists hl hr (hs.1 _ (by simp)) (hs.1 _ (by simp))
-      (by rw [cellVal_revealMore hrm]; exact hcell)
+      (cellVal_revealMore hrm hcell)
     exact hn ⟨_, _, hred⟩
   | picked hrm hrc hpk =>
     obtain ⟨t', p, c', al', hrt, ha', -, hsz, hres⟩ := hrc
@@ -455,7 +455,7 @@ theorem Cpd.not_redUB (h : Cpd X m lhs rhs o k ct tc fc b n s al x y z kl) {fe :
     obtain ⟨hbe, rfl⟩ := resolve_blk_inv (by simpa [Mem.norm] using hres)
     subst hbe
     have hc := hcell
-    rw [← cellVal_revealMore hrm] at hc
+    replace hc := cellVal_revealMore hrm hc
     obtain ⟨blk, ints, hblk, hok, -, -⟩ := cellVal_some hc
     cases hpk with
     | mk hb₀ _ _ hex =>
@@ -489,7 +489,7 @@ theorem Cpd.not_redUB (h : Cpd X m lhs rhs o k ct tc fc b n s al x y z kl) {fe :
     rw [hb] at hb'; cases hb'; cases hkk
     simp only [Ast.Expr.ty, ha, Option.some.injEq, Prod.mk.injEq] at hacc
     obtain ⟨rfl, rfl⟩ := hacc
-    exact hno ⟨_, _, _, _, load_cell (by rw [cellVal_revealMore hrm]; exact hcell)⟩
+    exact hno ⟨_, _, _, _, load_cell (cellVal_revealMore hrm hcell)⟩
   | earlyVolObj hl' hvol hacc hsl hdn hok hload hblk hheld hvt =>
     simp only [compoundLhs, Option.some.injEq] at hl'
     subst hl'

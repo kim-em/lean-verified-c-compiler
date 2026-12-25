@@ -78,6 +78,21 @@ theorem HFwd.blk (h : HFwd m₀ E m₁) {b : BlockId} {blkV : Block} (hb : (hvie
   · rw [hb₀] at h₂; cases h₂
     exact ⟨blk, hb₁, e1, e2, e3, e4⟩
 
+/-- An address a view block has, its block of `m₁` has. -/
+theorem HFwd.blk_addr (h : HFwd m₀ E m₁) {b : BlockId} {blkV blk : Block} (hb : (hview m₀ E).blocks b = some blkV)
+    (hb₁ : m₁.blocks b = some blk) : ∀ x, blkV.addr = some x → blk.addr = some x := by
+  rw [hview_blocks] at hb
+  obtain ⟨blk₀, hb₀, rfl⟩ := Option.map_eq_some_iff.mp hb
+  intro x hx; exact (h.shape b).addr hb₁ hb₀ x hx
+
+/-- A view block aligned to `al` is so in `m₁`. -/
+theorem HFwd.blkAligned (h : HFwd m₀ E m₁) {b : BlockId} {blkV blk : Block} (hb : (hview m₀ E).blocks b = some blkV)
+    (hb₁ : m₁.blocks b = some blk) (he : blk.align = blkV.align) {al : Nat} (ha : BlkAligned blkV al) :
+    BlkAligned blk al := by
+  rcases ha with ha | ⟨x, hx, ha⟩
+  · exact .inl (by rw [he]; exact ha)
+  · exact .inr ⟨x, h.blk_addr hb hb₁ x hx, ha⟩
+
 /-- **Pointer arithmetic the view makes on a related leaf** has a real step. -/
 theorem HFwd.leaf_ptrAdd (h : HFwd m₀ E m₁) {p : Ptr} {b off : Nat} {ps : PtrSub}
     (hl : LeafRel E p (.blk b off ps)) {k : Int} {pv : Ptr}
@@ -100,7 +115,7 @@ theorem HFwd.leaf_decay (h : HFwd m₀ E m₁) {p : Ptr} {b : BlockId} (hl : Lea
   obtain ⟨blk, hb, e1, e2, e3, e4⟩ := h.blk hbV
   have hal' : blk.alive = true := by rw [e3]; exact hok.1
   have hob' : blk.isObject = true := by simpa [Block.isObject, e4] using hok.2.1
-  have hA : Mem.Aligned m₁ (.blk b 0 .whole) al := aligned_at hb (by rw [e2]; exact hok.2.2.2) (Nat.dvd_zero _)
+  have hA : Mem.Aligned m₁ (.blk b 0 .whole) al := BlkAligned.aligned hb (h.blkAligned hbV hb e2 hok.2.2.2) (Nat.dvd_zero _)
   rcases hl with rfl | ⟨c, hcE, rfl, he⟩
   · exact .blk hb hal' hob' (by rw [e1]; simpa using hok.2.2.1) hA
   · simp only [HCell.lit, Ptr.blk.injEq] at he
