@@ -138,7 +138,7 @@ example {u : Nat} {sym : String} {d : FunctionDecl} {body : FunctionBody}
 example {a : C.Act} {m : C.Mem} (hact : Progress.ActOK (srcL [dblUnit]) a m)
     (hP : (srcL [dblUnit]).units[a.unit]? = some dblUnit) :
     Progress.GoodSAt ⟨true, true, false⟩ dblUnit a (Progress.pnames a.body) a.body.body :=
-  (Progress.body_good dblUnit_unitsAt hact hP).1
+  (Progress.body_good dblUnit_unitsAt (by simp) hact hP).1
 
 /-- And no `SInv` without the flag: `return 1.0;` is untyped at `false`. -/
 example {a' : C.Act} (hu : a'.unit = 0) (hf : a'.fn = dblFn)
@@ -467,7 +467,7 @@ of the progress invariant (`NodeOK`'s call, `noAbiTy` of `double`
 being `false`), in an activation of `g`'s unit, where `g` resolves. -/
 example {a : C.Act} (ha : a.unit = 0) : Progress.GE (srcL [gUnit]) a gCall := by
   refine .node rfl (.inr (.inl ⟨_, _, _, _, rfl, ?_, ?_, rfl, (fun _ h => by cases h), fun x hx => by
-    simp only [Array.toList, List.mem_singleton] at hx; subst hx; exact ⟨rfl, rfl⟩⟩)) ?_ (fun e h => by cases h)
+    simp [gTy, FunType.params] at hx⟩)) ?_ (fun e h => by cases h)
     nofun
   · intro x hx; simp only [List.mem_singleton] at hx; subst hx; rfl
   · intro x hx c hc; simp only [List.mem_singleton] at hx; subst hx; cases hc
@@ -485,7 +485,7 @@ example {a : C.Act} {vf vx : C.Val} {fp₁ fp₂ : C.Footprint} :
       (.op (.call (.mk (.var (.global "g")) (.mk (.function gTy) {} none) .lvalue pos0) #[oneD] gTy false) dblTy
         [.val vf fp₁, .val vx fp₂]) := by
   refine .op (.inr (.inl ⟨_, _, _, _, rfl, ?_, ?_, rfl, (fun _ h => by cases h), fun x hx => by
-    simp only [Array.toList, List.mem_singleton] at hx; subst hx; exact ⟨rfl, rfl⟩⟩)) (fun e h => by cases h) ?_ (fun _ _ h => by cases h)
+    simp [gTy, FunType.params] at hx⟩)) (fun e h => by cases h) ?_ (fun _ _ h => by cases h)
     nofun
   · intro x hx; simp only [Array.toList, List.mem_singleton] at hx; subst hx; rfl
   · intro x hx c hc; simp only [Array.toList, List.mem_singleton] at hx; subst hx; cases hc

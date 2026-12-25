@@ -950,7 +950,7 @@ def slotVol (src : String) : List (List (Nat × Bool × Bool)) := match parse sr
    "if (t1 < 24:i64)", "else", "exit 0", "end", "t2 := ptrAdd &slot1 t1 x1 whole none", "init u8 @t2 0:u8 al1",
    "t1 := (t1 + 1:i64)", "end", "t3 := i64(1:i32)", "init i64 @&slot1 t3 al8", "t4 := i64(2:i32)",
    "t5 := ptrAdd &slot1 8:i64 x1 whole none", "init i64 @t5 t4 al8", "t6 := i64(3:i32)",
-   "t7 := ptrAdd &slot1 16:i64 x1 whole none", "init i64 @t7 t6 al8", "instr", "instr", "ret t0", "end"]
+   "t7 := ptrAdd &slot1 16:i64 x1 whole none", "init i64 @t7 t6 al8", "instr", "ret t0", "end"]
 
 /-- Whether `Typed` accepts `src`, with floats, at `vol := false` and at
 `vol := true`. -/
@@ -1070,7 +1070,7 @@ def arrVol (src : String) : List (Bool × Bool) := match parse src with
     "t3 := ptrAdd &slot1 t2 x1 whole none", "init u8 @t3 0:u8 al1", "t2 := (t2 + 1:i64)", "end",
     "t4 := vload i32 @&slot0 al4 char", "t5 := i64(t4)", "init i64 @&slot1 t5 al8", "t6 := i64(2:i32)",
     "t7 := ptrAdd &slot1 8:i64 x1 whole none", "init i64 @t7 t6 al8", "t8 := i64(3:i32)",
-    "t9 := ptrAdd &slot1 16:i64 x1 whole none", "init i64 @t9 t8 al8", "instr", "instr", "ret t0", "end", "end"]
+    "t9 := ptrAdd &slot1 16:i64 x1 whole none", "init i64 @t9 t8 al8", "instr", "ret t0", "end", "end"]
 -- The body's labels and `case`s keep their numbers inside the entry block.
 #guard accBoth "int f(volatile int x) { goto l; l: return x; }" =
   ["scope []", "t0 := load i32 @&slot0 al4 entry", "vstore i32 @&slot0 t0 al4", "scope []", "goto 0", "label 0",
@@ -1305,7 +1305,7 @@ def instrLines (f : Lc.Func) : List (String × Nat) :=
       ("t5 := vload i32 @&slot0 al4 char", 6), ("t6 := i64(t5)", 6), ("init i64 @&slot2 t6 al8", 6),
       ("t7 := vload i8 @&slot1 al1 char", 6), ("t8 := i64(t7)", 6), ("t9 := ptrAdd &slot2 8:i64 x1 whole none", 6),
       ("init i64 @t9 t8 al8", 6), ("t10 := i64(3:i32)", 6), ("t11 := ptrAdd &slot2 16:i64 x1 whole none", 6),
-      ("init i64 @t11 t10 al8", 6), ("instr", 7), ("instr", 7), ("ret t0", 7)])
+      ("init i64 @t11 t10 al8", 6), ("instr", 7), ("ret t0", 7)])
 -- Its result pointer is the entry temporary 0 (`resParam`), at both flags.
 #guard [false, true].map (fun fl => (fnOf "struct S { long a, b, c; };\nstruct S f(\n  volatile int x,\n  volatile char c)\n{\n  struct S r = {x, c, 3};\n  return r;\n}" fl).map (·.resParam)) =
   [some (some ⟨.ptr, ⟨0⟩⟩), some (some ⟨.ptr, ⟨0⟩⟩)]

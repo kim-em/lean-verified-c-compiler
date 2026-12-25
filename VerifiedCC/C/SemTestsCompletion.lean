@@ -1003,7 +1003,7 @@ theorem undef_str_not_wrong (c : ExprCont) (hasm : ∀ info outs ins res i, c �
     cases hp with
     | here => simp [VolRedex, callF] at hvr
     | kid hi hp' => obtain rfl := kidv hi; cases hp'; simp [VolRedex] at hvr
-  | atomicUB hp har _ _ _ _ | atomicVolUB hp har _ _ _ _ =>
+  | atomicUB hp har _ _ _ _ | atomicVolUB hp har _ _ _ _ | atomicHitUB hp har _ _ _ _ _ _ =>
     cases hs
     cases hp with
     | here => simp [AtomicRedex, AtomicNodeIn, callF] at har
@@ -1341,7 +1341,7 @@ theorem bc_not_wrong (c : ExprCont) (hasm : ∀ info outs ins res i, c ≠ .asmO
     cases hp with
     | here => simp [VolRedex, callBc] at hvr
     | kid hi hp' => rcases kidv hi with rfl | rfl <;> cases hp' <;> simp [VolRedex] at hvr
-  | atomicUB hp har _ _ _ _ | atomicVolUB hp har _ _ _ _ =>
+  | atomicUB hp har _ _ _ _ | atomicVolUB hp har _ _ _ _ | atomicHitUB hp har _ _ _ _ _ _ =>
     cases hs
     cases hp with
     | here => simp [AtomicRedex, AtomicNodeIn, callBc] at har

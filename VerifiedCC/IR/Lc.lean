@@ -321,6 +321,16 @@ structure Func where
   (psABI §3.2.3), the first INTEGER argument. `none`: every parameter is
   a slot. -/
   resParam : Option ATemp := none
+  /-- **The size of a result returned in memory** (`some n`, with the
+  temp entry parameter holding the result object's address,
+  `resParam`; Quake Q5 PR C2): a return of the object's address to the
+  environment exposes the pointer fragments among the object's `n`
+  bytes (`Cfg.RetExpose`, as `C.Step.retOutMem`); a return with no value
+  (`.void`, falling through the closing `}`) skips the exposure
+  (`C.Step.retOutMemMissing`); a return into a caller of the units
+  exposes nothing (`C.Step.retInternalMem`). `none` for every other
+  definition. -/
+  resBytes : Option Nat := none
   /-- For a variadic definition, the initial `gp_offset`, `fp_offset`
   and overflow offset past its named parameters (`C.vaFixed`); `none`
   for every other (`IR.VaEntry`). -/

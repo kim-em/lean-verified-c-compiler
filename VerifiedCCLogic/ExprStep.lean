@@ -279,7 +279,7 @@ theorem step_PE {L : Linked} {E : EnvSpec} {log : List Event} {e : Ast.Expr} {r 
   case atomicVol =>
     obtain ⟨e₀, he₀⟩ := plugRet_PE ‹PlugRet _ _ _ _› h; exact he₀.not_atomicVolStep ‹AtomicVolStep _ _ _ _ _ _ _›
   case atomicUB => obtain ⟨e₀, he₀, -⟩ := plug_PE ‹Plug _ _ _ _› h; exact he₀.not_atomicRedex ‹AtomicRedex _ _ _›
-  case atomicVolUB => obtain ⟨e₀, he₀, -⟩ := plug_PE ‹Plug _ _ _ _› h; exact he₀.not_atomicRedex ‹AtomicRedex _ _ _›
+  case atomicVolUB | atomicHitUB => obtain ⟨e₀, he₀, -⟩ := plug_PE ‹Plug _ _ _ _› h; exact he₀.not_atomicRedex ‹AtomicRedex _ _ _›
   case atomicUBSome => obtain ⟨e₀, he₀, -⟩ := plug_PE ‹Plug _ _ _ _› h; exact he₀.not_atomicUBSome ‹AtomicUBSome _ _ _›
   case callUB => obtain ⟨e₀, he₀, -⟩ := plug_PE ‹Plug _ _ _ _› h; cases he₀
   case callPreUB => obtain ⟨e₀, he₀, -⟩ := plug_PE ‹Plug _ _ _ _› h; cases he₀
@@ -453,7 +453,7 @@ theorem step_inertA {L : Linked} {E : EnvSpec} {log : List Event} {r : RExpr} {c
   case atomic => exact (hpr _ _ _ ‹PlugRet _ _ _ _›).notAtomic _ _ _ _ _ ‹AtomicStep _ _ _ _ _ _›
   case atomicVol => exact (hpr _ _ _ ‹PlugRet _ _ _ _›).notAtomicVol _ _ _ _ _ ‹AtomicVolStep _ _ _ _ _ _ _›
   case atomicUB => exact (hp _ _ _ ‹Plug _ _ _ _›).notAtomicRedex ‹AtomicRedex _ _ _›
-  case atomicVolUB => exact (hp _ _ _ ‹Plug _ _ _ _›).notAtomicRedex ‹AtomicRedex _ _ _›
+  case atomicVolUB | atomicHitUB => exact (hp _ _ _ ‹Plug _ _ _ _›).notAtomicRedex ‹AtomicRedex _ _ _›
   case atomicUBSome => exact (hp _ _ _ ‹Plug _ _ _ _›).notAtomicUBSome _ _ ‹AtomicUBSome _ _ _›
   case callUB => exact (hp _ _ _ ‹Plug _ _ _ _›).notCall _ _ _ _ _ _ rfl
   case callPreUB => exact (hp _ _ _ ‹Plug _ _ _ _›).notCall _ _ _ _ _ _ rfl

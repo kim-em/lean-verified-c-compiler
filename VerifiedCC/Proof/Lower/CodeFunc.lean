@@ -286,6 +286,35 @@ theorem func_resParam {T : Target} {P : Program} {f : FunctionDecl} {body : Func
   obtain ⟨b, -, h⟩ := bind_ok h
   cases h; rfl
 
+/-- A function lowered by `funcScalar` records no result in memory
+(`Lc.Func.resBytes`). -/
+theorem func_resBytes {T : Target} {P : Program} {f : FunctionDecl} {body : FunctionBody} {fn : Lc.Func} {fl : Bool}
+    (h : func T P.view f body fl = .ok fn) (hm : C.retInMem T P.composites P.enums f.type.ret.ty = false) :
+    fn.resBytes = none := by
+  rw [func_eq_scalar hm] at h; unfold funcScalar at h
+  obtain ⟨slots, -, h⟩ := bind_ok h
+  obtain ⟨params, -, h⟩ := bind_ok h
+  obtain ⟨sig, -, h⟩ := bind_ok h
+  obtain ⟨_, -, h⟩ := bind_ok h
+  obtain ⟨b, -, h⟩ := bind_ok h
+  cases h; rfl
+
+/-- A function lowered by `funcMem` records its result's size
+(`Lc.Func.resBytes`), whose bytes a return to the environment exposes
+(`Cfg.RetExpose`). -/
+theorem funcMem_resBytes {T : Target} {P : Program} {f : FunctionDecl} {body : FunctionBody} {fn : Lc.Func} {fl : Bool}
+    (h : func T P.view f body fl = .ok fn) (hm : C.retInMem T P.composites P.enums f.type.ret.ty = true) :
+    fn.resBytes = C.objSize T P.composites P.enums f.type.ret.ty := by
+  rw [func_eq_mem hm] at h
+  unfold Lower.funcMem at h
+  obtain ⟨slots, -, h⟩ := bind_ok h
+  obtain ⟨params, -, h⟩ := bind_ok h
+  obtain ⟨sig, -, h⟩ := bind_ok h
+  split at h
+  · cases h
+  obtain ⟨bd, -, h⟩ := bind_ok h
+  cases h; rfl
+
 /-- A function lowered by `funcMem` receives the result object's address
 in `resTemp`, its temp entry parameter. -/
 theorem funcMem_resParam {T : Target} {P : Program} {f : FunctionDecl} {body : FunctionBody} {fn : Lc.Func} {fl : Bool}
