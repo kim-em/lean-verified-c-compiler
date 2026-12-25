@@ -22,9 +22,18 @@ partly evaluated (`PE`) and the right a partly evaluated `CS`, the
 pending store over the value if the store is deferred (`Red.defer`), and
 the value.
 
+`v` is the value of the right operand as the frontend gives it, any
+conversion to the variable's type included; a conversion around a
+conditional (`unsigned char x; x = c ? 256 : 1;`) is not a form of `CS`,
+so such an assignment is not taken. The store writes `bytesOfInt n v`,
+and the cell reads back `wrapInt s n v`.
+
 `reach_vcg_assignCS` is the statement over the frame (`Fr`), for an
 integer slot, `@[c_stmt]`: `c_vcg` builds its `CS` premise with the
-`@[c_val]` rules (`CS.cond'`, `CS.asrc`, `CS.pure`).
+`@[c_val]` rules `CS.cond'`, `CS.condT`, `CS.condF` and `CS.asrc`, and the
+`@[c_val_low]` fallback `CS.pure`. `CS.cond'` asks a value of both arms;
+when the arm not selected has none, `CS.condT` or `CS.condF` (the
+selected arm alone) is taken instead.
 -/
 
 namespace VerifiedCC.Logic.VCG
@@ -34,7 +43,8 @@ open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Sem VerifiedCC.Logic Le
 
 /-- The assignment `lhs = rhs` stores the integer `v`, the value of the
 expression `rhs` of `CS`, into cell `b`, read with chunk `.int n s` and
-alignment `al`. -/
+alignment `al`: the bytes `bytesOfInt n v`, which read back as
+`wrapInt s n v`. -/
 structure AsgCS (X : Ctx) (m : Mem) (lhs rhs : Ast.Expr) (b n : Nat) (s : Bool) (al : Nat) (v : Int) : Prop where
   var : ∃ r t l, lhs = .mk (.var r) t .lvalue l ∧ refBlock X r = some b ∧ intTy t = true ∧ declVol X r = false ∧
     accessOf X.L.target (X.L.enums X.act.unit) t = some (.int n s, al)
@@ -361,6 +371,32 @@ theorem step_ACS_exists {E : EnvSpec} {log : List Event} (ha : AsgCS ⟨L, a⟩ 
   | done => simp [RExpr.done] at hd
 
 end
+
+/-! ### The selected arm alone (`c_val`) -/
+
+section
+variable {X : Ctx} {m : Mem}
+
+/-- **`c ? t : e` with `c` true**: the value of `t`, nothing asked of `e`
+(C17 6.5.15p4: only the selected operand is evaluated). Tagged `@[c_val]`
+after `CS.cond'`, which asks a value of both arms: when `e` has none
+(`y - 1` at `y = INT_MIN`), `CS.cond'` leaves a side goal and this
+complete match wins (`c_val`'s fallback). -/
+theorem CS.condT {c t e : Ast.Expr} {ty : QualType} {cat : ValueCat} {loc : SrcPos} {x z : Int}
+    (hc : pureVal X m c = some x) (hx : x ≠ 0) (hty : ∃ k, ty.ty = .int k) (ht : CS X m z (.src t)) :
+    CS X m z (.src (.mk (.cond c t e) ty cat loc)) :=
+  CS.cond hc hty (fun _ => ht) (fun h => absurd h hx)
+
+/-- **`c ? t : e` with `c` false**: the value of `e`, nothing asked of
+`t` (`CS.condT`). -/
+theorem CS.condF {c t e : Ast.Expr} {ty : QualType} {cat : ValueCat} {loc : SrcPos} {x z : Int}
+    (hc : pureVal X m c = some x) (hx : x = 0) (hty : ∃ k, ty.ty = .int k) (he : CS X m z (.src e)) :
+    CS X m z (.src (.mk (.cond c t e) ty cat loc)) :=
+  CS.cond hc hty (fun h => absurd hx h) (fun _ => he)
+
+end
+
+attribute [c_val] CS.condT CS.condF
 
 /-! ### Reach rules -/
 
