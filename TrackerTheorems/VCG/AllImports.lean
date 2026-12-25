@@ -32,6 +32,7 @@ import TrackerTheorems.VCG.FirstBit
 import TrackerTheorems.VCG.Frame
 import TrackerTheorems.VCG.FrameObs
 import TrackerTheorems.VCG.PtrEq
+import TrackerTheorems.VCG.HeapIte
 import TrackerTheorems.VCG.IncCmpV
 import TrackerTheorems.VCG.IncIdx
 import TrackerTheorems.VCG.Reach
