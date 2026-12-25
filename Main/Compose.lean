@@ -364,10 +364,11 @@ theorem staticProg_of_shapeExtra {gs : List Cfg.Unit} (hs : ∀ g ∈ gs, X64.Se
 
 /-- **A lowered variadic function's offsets are its parameters'**
 (`IR.fvaFixed`, `Bridge.ProgOk.vaFix`): Lower's `vaOf` is `C.vaFixed`
-over the named parameters' received types from `(0, vaGpEnd, 0)`, each
-of the class of the parameter's lowered IR type (`Slice.checkFunction`:
-the received type is the declared one up to typedef names, or of its
-floating type, `Proof.Lower.vaClass_incoming`; `Proof.Lower.vaClass_of_styOf?`). -/
+over the named parameters' received types from `(0, vaGpEnd, 0)`, an
+enumerated one at its compatible integer type (`C.vaTy`), each of the
+class of the parameter's lowered IR type (`Slice.checkFunction`: the
+received type is the declared one up to typedef names, or of its
+floating type, `Proof.Lower.vaClass_vaTy_incoming`). -/
 theorem func_vaFix {P : Ast.Program} {f : Ast.FunctionDecl} {b : Ast.FunctionBody} {fl vo : Bool} {fn : Lc.Func}
     (hf : Lower.func Target.x86_64_linux P.view f b fl = .ok fn)
     (htf : Frontend.Typed.func Target.x86_64_linux P f b fl false vo = true)
@@ -397,11 +398,7 @@ theorem func_vaFix {P : Ast.Program} {f : Ast.FunctionDecl} {b : Ast.FunctionBod
       obtain ⟨t₀, ht₀, hst⟩ := Proof.Lower.SF.func_param hf hq
       rw [hj] at ht₀; cases ht₀
       have hmem := List.mem_of_getElem? hq
-      rw [Proof.Lower.vaClass_incoming (hinc q hmem).1 (hinc q hmem).2 (hpsl.1 q hmem)]
-      refine Proof.Lower.vaClass_of_styOf? hst fun e he => ?_
-      have hn := hpsl.2 ‹f.type.variadic = true› q hmem
-      rw [he] at hn
-      simp [Frontend.Slice.CType.enumVal] at hn
+      exact Proof.Lower.vaClass_vaTy_incoming (hinc q hmem).1 (hinc q hmem).2 (hpsl q hmem) hst
     · cases h
   · cases h
 

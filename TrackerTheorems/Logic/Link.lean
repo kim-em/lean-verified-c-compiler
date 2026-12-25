@@ -400,9 +400,9 @@ theorem vaArgLoad_agree {L L' : Linked} {a : Act} (hT : L'.target = L.target) (h
     VaArgLoad ⟨L', a⟩ m p ty c bq oq m₂ := by
   cases h with
   | reg h1 h2 h3 h4 h5 h6 =>
-    exact .reg (by dsimp only; rw [hT]; exact h1) (by dsimp only; rw [hT, hE]; exact h2) h3 h4 h5 h6
+    exact .reg (by dsimp only; rw [hT, hE]; exact h1) (by dsimp only; rw [hT, hE]; exact h2) h3 h4 h5 h6
   | ovf h1 h2 h3 h4 h5 h6 h7 h8 h9 =>
-    exact .ovf (by dsimp only; rw [hT]; exact h1) (by dsimp only; rw [hT, hE]; exact h2) h3 h4 h5 h6 h7 h8 h9
+    exact .ovf (by dsimp only; rw [hT, hE]; exact h1) (by dsimp only; rw [hT, hE]; exact h2) h3 h4 h5 h6 h7 h8 h9
   | sse h1 h2 h3 h4 h5 h6 =>
     exact .sse (by dsimp only; rw [hT]; exact h1) (by dsimp only; rw [hT, hE]; exact h2) h3 h4 h5 h6
   | sseOvf h1 h2 h3 h4 h5 h6 =>
@@ -418,12 +418,12 @@ theorem vaArgRead_agree {L L' : Linked} {a : Act} {B : Nat} (hA : CtxAgree L L' 
   have hE := hA.at_.enums
   cases h with
   | reg h1 h2 h3 h4 h5 h6 =>
-    refine ⟨_, .reg (by dsimp only; rw [hT]; exact h1) (by dsimp only; rw [hT, hE]; exact h2) h3 h4 h5 h6, ?_⟩
+    refine ⟨_, .reg (by dsimp only; rw [hT, hE]; exact h1) (by dsimp only; rw [hT, hE]; exact h2) h3 h4 h5 h6, ?_⟩
     rintro ⟨⟨ovf', bo, oo, u, t, sf, ⟨hg, hc, hs, hk⟩ | he'⟩, hsh⟩
     · exact ⟨⟨ovf', bo, oo, u, t, sf, .inl ⟨hg, hc, hs, (hA.va _ (NB.slot hN (by va_close) hs) _ _ _).1 hk⟩⟩, hsh⟩
     · exact ⟨⟨ovf', bo, oo, u, t, sf, .inr he'⟩, hsh⟩
   | ovf h1 h2 h3 h4 h5 h6 h7 h8 h9 =>
-    refine ⟨_, .ovf (by dsimp only; rw [hT]; exact h1) (by dsimp only; rw [hT, hE]; exact h2) h3 h4 h5 h6 h7 h8 h9, ?_⟩
+    refine ⟨_, .ovf (by dsimp only; rw [hT, hE]; exact h1) (by dsimp only; rw [hT, hE]; exact h2) h3 h4 h5 h6 h7 h8 h9, ?_⟩
     rintro ⟨⟨u, t, sf, hs, hk⟩ | he', hsh⟩
     · exact ⟨.inl ⟨u, t, sf, hs, (hA.va _ (NB.slot hN (by va_close) hs) _ _ _).1 hk⟩, hsh⟩
     · exact ⟨.inr he', hsh⟩

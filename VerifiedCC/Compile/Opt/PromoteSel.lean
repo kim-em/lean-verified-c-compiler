@@ -141,6 +141,8 @@ def instrSlots : Instr → List SlotId
   | .vaStart p => slotsOf p
   | .vaEnd p => slotsOf p
   | .vaArg _ p _ => slotsOf p
+  | .bfload _ p _ _ => slotsOf p
+  | .bfstore p v _ _ _ => slotsOf p ++ slotsOf v
 
 def instSlots : Inst → List SlotId
   | .op i => instrSlots i
