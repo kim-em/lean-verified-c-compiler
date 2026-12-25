@@ -3397,7 +3397,9 @@ rm -rf "$cp" "$sl/src/x"
 #     with a ':' and no relative PATH entry, which shares the script too.
 #     With a ready header cache (an absolute XDG_CACHE_HOME, primed by a
 #     compile), once; with a fresh one, which the first probe makes, the
-#     second repeats it: twice, for the link and for --check-image.
+#     second repeats it: twice, for the link and for --check-image; and so
+#     with a ready cache whose bundled headers were changed, which the
+#     first probe repairs.
 printf 'int third(void) { return 3; }\n' > "$sl/src/third.c"
 (cd "$sl/src" && "$cc" -c third.c -o ../third.o) 2>"$out/stage.err" || fail "separate link: the third unit's compile: $(head -3 "$out/stage.err")"
 #     PATH's absolute entries only, so that the shared script is used.
@@ -3414,18 +3416,23 @@ probes() { local n v a; n=$(grep -cxF -- '--version' "$1")
 empty() { local l; [ -d "$1" ] && l=$(ls -A -- "$1") && [ -z "$l" ]; }
 px="$sl/pcxdg"; rm -rf "$px"
 if mkdir -p "$px" && (cd "$sl/src" && XDG_CACHE_HOME="$px" "$cc" -fsyntax-only third.c) 2>"$out/stage.err"; then
-for pc in "$sl/pc" "$sl/pc:z" "$sl/pc-cold"; do
+# damage: append a comment to each bundled stddef.h of the primed cache.
+damage() { local d; for d in "$px"/cfrontend/*; do case $d in *.tmp) ;; *) [ -f "$d/stddef.h" ] && printf '/* changed */\n' >> "$d/stddef.h" ;; esac; done; }
+for pc in "$sl/pc" "$sl/pc:z" "$sl/pc-cold" "$sl/pc-repair"; do
   # The logging gcc, the scratch and the caches outside it (a ':' would split PATH).
   pt="$sl/pctmp"; pb="$sl/pcbin"; rm -rf "$pc" "$pt" "$pb" "$sl/pcx1" "$sl/pcx2"; links=; checks=; want=1; x1=$px; x2=$px
   mkdir -p "$pc" "$pt" "$pb" || { fail "separate link: one probe for a loop of replays: fixture directories"; continue; }
   printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> %s\nexec %s "$@"\n' "$(sq "$pb/n")" "$(sq "$(abs_cmd gcc)")" > "$pb/gcc" && chmod +x "$pb/gcc" \
     || { fail "separate link: one probe for a loop of replays: the logging gcc"; continue; }
-  case $pc in *:*) what=" from a caller's directory with ':'" ;; *-cold) what=" with a fresh header cache"; want=2; x1="$sl/pcx1"; x2="$sl/pcx2" ;; *) what="" ;; esac
+  case $pc in *:*) what=" from a caller's directory with ':'" ;; *-cold) what=" with a fresh header cache"; want=2; x1="$sl/pcx1"; x2="$sl/pcx2" ;; *-repair) what=" with changed bundled headers"; want=2 ;; *) what="" ;; esac
+  case $pc in *-repair) damage ;; esac
   : > "$pb/n"
   if (cd "$pc" && XDG_CACHE_HOME="$x1" TMPDIR="$pt" PATH="$pb${abs_path:+:$abs_path}" "$cc" -fvcc-require-image-check "$sl/a.o" "$sl/b.o" "$sl/third.o" -o app 2>"$out/stage.err") \
      && links=$(probes "$pb/n") && empty "$pt" && : > "$pb/n" \
+     && { case $pc in *-repair) damage ;; esac; } \
      && (cd "$pc" && XDG_CACHE_HOME="$x2" TMPDIR="$pt" PATH="$pb${abs_path:+:$abs_path}" "$cc" --check-image=app 2>>"$out/stage.err") \
-     && checks=$(probes "$pb/n") && empty "$pt" && [ "$links" = "$want" ] && [ "$checks" = "$want" ]; then
+     && checks=$(probes "$pb/n") && empty "$pt" && [ "$links" = "$want" ] && [ "$checks" = "$want" ] \
+     && ! grep -rqF '/* changed */' "$px/cfrontend"; then
     check_run "separate link: $want probe set(s) for the three replayed units of a checked link and of --check-image$what, no replay directory left" "$pc/app"
   else fail "separate link: one probe for a loop of replays$what: link ${links:-?}, --check-image ${checks:-?} probe sets (want $want); $(head -3 "$out/stage.err"); left: $(ls -A "$pt" 2>&1)"; fi
   rm -rf "$pc" "$pt" "$pb" "$sl/pcx1" "$sl/pcx2"

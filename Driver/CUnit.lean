@@ -661,16 +661,19 @@ the loop whose script would have the same name and text (not to a replay
 whose script names the caller's directory through a link in its own
 directory, `callerPathNeedsLink`, which has its own as without sharing),
 so that those replays name one host compiler. That makes the compiler
-part of the frontend's probe key the same (`Driver.probeCheckedMemo`): the
-probe is reused for the replays whose other inputs (recorded directory,
-dialect, include-path variables) agree too, and runs again for the
-others. The first replay of the loop with a script of a name makes its
+part of the frontend's probe key the same (`Driver.probeCheckedMemo`): a
+successful probe is reused, while the header cache is ready, for the
+replays whose other inputs (recorded directory, dialect, include-path
+variables) agree too, and runs again for the others. A replay shares
+only while the header cache is ready (`Driver.headerCacheReady`); before
+that it has its own script and resolution, as without sharing. The first replay of the loop with a script of a name makes its
 private directory before it finds the host compiler, as without sharing:
 the loop keeps one made directory spare (`spare`) for a new script. The
 loop's owner removes the directories (`cleanup`) after its last replay,
 before the checks that follow the loop and any publication, and again
-however it ends. And the host compiler as `resolveHostCC` found it for a
-name, `PATH` and caller's directory is found once per loop: what this
+however it ends. And, for the replays that share, the host compiler as
+`resolveHostCC` found it for a name, `PATH` and caller's directory is
+found once per loop: what this
 trusts is that the files on `PATH` do not change within the loop, as the
 probe's memo trusts of the host compiler. -/
 structure ReplayScripts where
@@ -763,12 +766,17 @@ def withReplayCpp {α : Type} (scratch : IO String) (r : UnitRecord.Record)
   let name := (System.FilePath.mk fo.hostCC).fileName.getD "cc"
   -- Shared unless the script would name the caller's directory through a
   -- link in its own directory, or that directory cannot be read (then the
-  -- per-unit path below reports it, as without `scripts`).
+  -- per-unit path below reports it, as without `scripts`), or the
+  -- frontend's header cache is not ready (`Driver.headerCacheReady`): this
+  -- replay's probe would then write it, which could change what a later
+  -- resolution or scratch directory finds (a `PATH` entry or `TMPDIR`
+  -- through the cache's directory), so it takes the per-unit path, and the
+  -- loop's resolutions and scripts are all made while the cache is ready.
   let shared ← match scripts with
     | none => pure none
     | some rs => do
       match ← callerPathNeedsLink.toBaseIO with
-      | .ok false => pure (some rs)
+      | .ok false => if ← Driver.headerCacheReady then pure (some rs) else pure none
       | _ => pure none
   if let some rs := shared then
     do

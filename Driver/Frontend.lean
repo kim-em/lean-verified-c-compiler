@@ -1217,8 +1217,10 @@ def headerCacheReady : IO Bool := do
     return (← d.isDir) && (← (LeanCFrontend.Headers.tmpDirOf d).isDir) &&
       (← LeanCFrontend.Headers.validate d.toString).isNone
 
-/-- `ExternalCpp.probeChecked fo`, run once per set of inputs in a process
-(`ProbeMemoKey`): a later call with the same inputs (the units of one
+/-- `ExternalCpp.probeChecked fo`, its success reused within a process
+for the same inputs (`ProbeMemoKey`) while the frontend's header cache is
+ready (`headerCacheReady`; a cold or damaged cache takes one more probe,
+which makes it ready, before any reuse): a later call with the same inputs (the units of one
 `--check-image --c-unit=`, one compile's sources, or a loop of replays
 whose shared script makes their compiler the same, `CUnit.ReplayScripts`)
 is given the checked environment of the first, without running the host
@@ -1226,15 +1228,15 @@ compiler again (its runs, nine for GCC, five of them with `cc1`, are most
 of the processes a small unit's compile starts). The probe's
 `Headers.materialise` is the one write of the driver's that is taken to
 change what the host compiler finds (it creates the header cache's
-directories, and replaces an entry of it that is not the bundled
-header's bytes as a regular file): so a probe is kept only if the cache
+directories, and rewrites a bundled header that is missing, not a
+regular file or of other bytes; an extra entry it refuses): so a probe is kept only if the cache
 was ready before it (`headerCacheReady`), when that write changes nothing,
 and a kept probe is given only while the cache is ready; otherwise the
 probe runs again (and its write makes the cache ready). Only a successful
 probe is kept: a failed one is run again, and fails with its own
 diagnostic. On a hit `Headers.materialise` runs as in the probe (it
-checks the directory, refusing an entry not its own, and writes only a
-header that is missing or differs): it must give the directory the kept
+checks the directory, refusing an entry not its own, and rewrites only
+a bundled header that is missing, not a regular file or of other bytes): it must give the directory the kept
 environment names, and its failure is the probe's (`cpp.probe`). Without
 a key (the working directory cannot be read), the probe runs as without
 the memo. What a hit trusts is that the host compiler, the files and
