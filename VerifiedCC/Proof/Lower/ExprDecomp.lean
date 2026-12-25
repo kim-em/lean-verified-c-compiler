@@ -59,7 +59,8 @@ inductive OwnAt : Bool → C.RExpr → Nat → List St → Option AExpr → Nat 
       OwnAt fl (.val v fp) n [.instr (.set (⟨x⟩ : Temp t) e)] (some ⟨t, .temp ⟨x⟩⟩) n'
   | load {fl e ty k n a n₁ t al cf fe rp} : MLAt X G ρ m fl k n [] a n₁ → styOf? X.P.enums X.T ty.ty fl = some t →
       C.alignOf X.T X.P.enums e.ty.ty = some al → e.ty.quals.volatile = false →
-      OwnAt fl (.op (.conv .lvalue e cf fe rp) ty [k]) n [.instr (.load (⟨n₁⟩ : Temp t) a al (readKind X.T X.P.enums e.ty))] (some ⟨t, .temp ⟨n₁⟩⟩) (n₁ + 1)
+      (convKind X e cf = .entry → ∃ s, a = .slot s) →
+      OwnAt fl (.op (.conv .lvalue e cf fe rp) ty [k]) n [.instr (.load (⟨n₁⟩ : Temp t) a al (convKind X e cf))] (some ⟨t, .temp ⟨n₁⟩⟩) (n₁ + 1)
   | ptrToInt {fl e ty k n p n₁ w s cf fe rp} : MRAt X G ρ m fl k n [] (some ⟨.ptr, p⟩) n₁ → styOf? X.P.enums X.T ty.ty fl = some (.int w s) →
       OwnAt fl (.op (.conv .pointerToInt e cf fe rp) ty [k]) n [.instr (.ptrToInt (⟨n₁⟩ : Temp (.int w s)) p)]
         (some ⟨.int w s, .temp ⟨n₁⟩⟩) (n₁ + 1)
@@ -423,12 +424,13 @@ variable {lo : Nat}
 
 theorem dec_load {cf fe : Bool} {rp} {e ty k n cl p n₁ t al} (hl : MLAt X G ρ m fl k n cl p n₁) (hs : styOf? X.P.enums X.T ty.ty fl = some t)
     (hal : C.alignOf X.T X.P.enums e.ty.ty = some al) (hv : e.ty.quals.volatile = false)
+    (hen : convKind X e cf = .entry → ∃ s, p = .slot s)
     (d : cl ≠ [] → GR L a k → TRAt Y fl vo k → DecompAt L a X G Y ρ m fl vo k n cl (MLPAt X G fl n p n₁))
     (hg : GR L a (.op (.conv .lvalue e cf fe rp) ty [k])) (ht : TRAt Y fl vo (.op (.conv .lvalue e cf fe rp) ty [k])) :
-    DecompAt L a X G Y ρ m fl vo (.op (.conv .lvalue e cf fe rp) ty [k]) n (cl ++ [.instr (.load (⟨n₁⟩ : Temp t) p al (readKind X.T X.P.enums e.ty))])
+    DecompAt L a X G Y ρ m fl vo (.op (.conv .lvalue e cf fe rp) ty [k]) n (cl ++ [.instr (.load (⟨n₁⟩ : Temp t) p al (convKind X e cf))])
       (MRPAt X G fl n (some ⟨t, .temp ⟨n₁⟩⟩) (n₁ + 1)) :=
   dec_one (isCtx_one _ _) (Nat.le_refl _) (fun h => d h (gr_kid hg (by simp)) (tr_kid ht (by simp)))
-    (fun _ _ _ _ h _ => MRAt.load h hs hal hv) (fun h0 => by subst h0; exact DecompAt.own (.load hl hs hal hv) hg ht)
+    (fun _ _ _ _ h _ => MRAt.load h hs hal hv hen) (fun h0 => by subst h0; exact DecompAt.own (.load hl hs hal hv hen) hg ht)
 
 /-- A read through a volatile lvalue: as `dec_load`, with the `vload` head. -/
 theorem dec_vload {cf fe : Bool} {rp} {e ty k n cl p n₁ t al} (hl : MLAt X G ρ m fl k n cl p n₁)
@@ -1210,8 +1212,8 @@ theorem LowRAt.decomp : ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → co
   | _, _, _, _, _, _, .vcompound _ _ _ _ _ _ _ hw, _, hg, _ | _, _, _, _, _, _, .vptrCompound _ _ _ _ hw _, _, hg, _
   | _, _, _, _, _, _, .vincDec _ _ _ _ _ hw, _, hg, _ | _, _, _, _, _, _, .vptrIncDec _ _ hw _, _, hg, _ =>
     (ge_not_volRMWNode hg hw).elim
-  | _, _, _, _, _, _, .load hl hs hal hv, _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
-    dec_load (.src hl) hs hal hv (fun h1 h2 h3 => LowLAt.decomp hl h1 (gr_src h2) (tr_src h3)) gg tt
+  | _, _, _, _, _, _, .load hl hs hal hv hen, _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
+    dec_load (.src hl) hs hal hv hen (fun h1 h2 h3 => LowLAt.decomp hl h1 (gr_src h2) (tr_src h3)) gg tt
   | _, _, _, _, _, _, .arrayDecay hl, hc, hg, ht => dec_unfold rfl hg ht fun gg tt =>
     dec_passL hc (fun h1 h2 h3 => LowLAt.decomp hl h1 (gr_src h2) (tr_src h3)) (fun _ _ _ _ h => .arrayDecay h) gg tt
   | _, _, _, _, _, _, .funDecay hl, hc, hg, ht => dec_unfold rfl hg ht fun gg tt =>
@@ -1432,8 +1434,8 @@ theorem MRAt.decomp : ∀ {fl k n code r n'}, MRAt X G ρ m fl k n code r n' →
   | _, _, _, _, _, _, .src h, hc, hg, ht => LowRAt.decomp hA hE h hc (gr_src hg) (tr_src ht)
   | _, _, _, _, _, _, .val _ _ _, hc, _, _ => absurd rfl hc
   | _, _, _, _, _, _, .valSet hv hty hx hx', _, hg, ht => DecompAt.own (.valSet hv hty hx hx') hg ht
-  | _, _, _, _, _, _, .load hl hs hal hv, _, hg, ht =>
-    dec_load hl hs hal hv (fun h1 h2 h3 => MLAt.decomp hl h1 h2 h3) hg ht
+  | _, _, _, _, _, _, .load hl hs hal hv hen, _, hg, ht =>
+    dec_load hl hs hal hv hen (fun h1 h2 h3 => MLAt.decomp hl h1 h2 h3) hg ht
   | _, _, _, _, _, _, .vload hl hs hal hv hk, _, hg, ht =>
     dec_vload hl hs hal hv hk (fun h1 h2 h3 => MLAt.decomp hl h1 h2 h3) hg ht
   | _, _, _, _, _, _, .arrayDecay hl, hc, hg, ht =>

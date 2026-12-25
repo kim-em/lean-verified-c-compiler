@@ -186,10 +186,10 @@ theorem objPos_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') (
   | vmPtrIncDec _ _ hl _ hs _ => exact objPos_store hs (objPos_commitAdd (objPos_loadV hl hp) _ _)
   | vlaBoundL _ _ _ _ _ _ hi => exact objPos_initialise hi hp
   | litStartAgg _ _ _ _ _ _ hb => exact objPos_setBytes hp hb _ _
-  | litZero _ _ _ _ _ _ hb => exact objPos_setBytes hp hb _ _
-  | litZeroAgg _ _ _ _ _ _ hb => exact objPos_setBytes hp hb _ _
+  | litZero _ _ _ _ _ _ _ hb => exact objPos_setBytes hp hb _ _
+  | litZeroAgg _ _ _ _ _ _ _ hb => exact objPos_setBytes hp hb _ _
   | litString _ _ _ _ _ _ _ _ _ hb => exact objPos_setBytes hp hb _ _
-  | litStore _ _ _ _ _ _ hi => exact objPos_initialise hi hp
+  | litStore _ _ _ _ _ _ _ hi => exact objPos_initialise hi hp
   | litStoreBF _ _ _ _ _ _ hw => exact objPos_bfWrite hw hp
   | litBFIndet _ _ _ _ _ _ _ hw => exact objPos_bfWrite hw hp
   | litZeroBF _ _ _ _ _ hw => exact objPos_bfWrite hw hp
@@ -276,7 +276,7 @@ theorem objPos_step (hO : ObjsPos ps)
   cases h with
   | nullEnd => cases hm'; exact objPos_freeAll _ (hp _ rfl)
   | block hal => cases hm'; exact objPos_allocLocals hal (hO.locals hinv.acts.1) (hp _ rfl)
-  | initZero _ _ _ hb => cases hm'; exact objPos_setBytes (hp _ rfl) hb _ _
+  | initZero _ _ _ _ hb => cases hm'; exact objPos_setBytes (hp _ rfl) hb _ _
   | initString _ _ _ _ _ _ _ hb => cases hm'; exact objPos_setBytes (hp _ rfl) hb _ _
   | initZeroBF _ _ hw => cases hm'; exact objPos_bfWrite hw (hp _ rfl)
   | initBFV _ _ hw => cases hm'; exact objPos_bfWrite hw (hp _ rfl)
@@ -387,17 +387,15 @@ theorem objPos_step (hO : ObjsPos ps)
 
 /-- **The invariants along every C step.** -/
 theorem InvAt.cstep {fl : Bool} (hU : Progress.UnitsAt ⟨fl, vo, false⟩ (srcL ps)) (hO : ObjsPos ps) (hV : ObjsVolOK ps)
-    (hAN : ∀ P ∈ (srcL ps).units, Progress.AutoNoVol (srcL ps).target P)
     {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') (hinv : InvAt fl vo ps s) : InvAt fl vo ps s' :=
-  InvAt.step hU hV hAN h hinv (objPos_step hO h hinv)
+  InvAt.step hU hV h hinv (objPos_step hO h hinv)
 
 /-- The invariants along executions of `C.openLTS`. -/
 theorem InvAt.star {fl : Bool} (hU : Progress.UnitsAt ⟨fl, vo, false⟩ (srcL ps)) (hO : ObjsPos ps) (hV : ObjsVolOK ps)
-    (hAN : ∀ P ∈ (srcL ps).units, Progress.AutoNoVol (srcL ps).target P)
     {s s' : C.State × List C.Event} {tr}
     (h : Star (C.openLTS (srcL ps) E) s tr s') (hinv : InvAt fl vo ps s.1) : InvAt fl vo ps s'.1 := by
   induction h with
   | refl => exact hinv
-  | step hs _ ih => exact ih (InvAt.cstep hU hO hV hAN hs.1 hinv)
+  | step hs _ ih => exact ih (InvAt.cstep hU hO hV hs.1 hinv)
 
 end VerifiedCC.Proof.Lower

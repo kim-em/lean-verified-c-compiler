@@ -10,19 +10,29 @@ import VerifiedCC.Proof.Lower.TInvTests
 
 Since c-2a-iii-2d-2a, source progress (`C.progress_units`, and the
 composition's `Main.ProgressUnits`, proved by `Main.progressUnits`) has
-no `AutoNoVol` premise. This file instantiates both on
+no premise that no subobject of a parameter or an automatic object is
+volatile (restated here as `OldAutoNoVol`, the form Progress once
+required and has deleted). This file instantiates both on
 `void f(volatile int p) { }` (`vu`), a unit with `Typed`, `Scoped`,
-`IncomingOK` and `MemResOK`, which is not `AutoNoVol`: its parameter is
+`IncomingOK` and `MemResOK`, which is not `OldAutoNoVol`: its parameter is
 itself a volatile subobject, at the empty path (`vu_not_autoNoVol`). So
 the interfaces really are independent of the old premise, before the
 third flip's intake admits such a unit.
 
 The parameter's received type is its declared type, `volatile int`
-(`vp`). With the unqualified received type `int` that the frontend
-gives (`TInvTests.volParam`), `IncomingOK` fails: `Slice.QualType.slice?`
-types `int` and refuses `volatile int` (`volParam_not_incomingOK`).
-The third flip has to restate `IncomingOK` (and `UnitsAt.incoming`) for a
-volatile parameter.
+(`vp`), as the frontend gives it for a prototyped definition
+(`LocalFlipTests.parsedObjs`). With an unqualified received type `int`
+(`TInvTests.volParam`, hand-built; the received type of a K&R definition
+`void f(p) volatile int p; { }`), `IncomingOK` fails:
+`Slice.QualType.slice?` types `int` and refuses `volatile int`
+(`volParam_not_incomingOK`). So the third flip has to restate
+`IncomingOK` only for volatile parameters of K&R definitions, which the
+slice admits (`Slice.checkFunction`, its K&R check) when their
+parameters pass `Slice.checkSigTy`: that check of a K&R parameter's
+declared type refuses `volatile int` today independently, and the flip
+has to admit it there too for such a definition to reach `IncomingOK`
+(the received type the frontend gives it is pinned by
+`LocalFlipTests`' K&R guard).
 
 Owner: lane A.
 -/
@@ -59,14 +69,21 @@ theorem vu_memResOK : Proof.Progress.MemResOK Target.x86_64_linux vu := fun d hd
   subst hd'
   exact absurd hr (by decide +kernel)
 
-/-- **`vu` is not `AutoNoVol`**: the parameter, at the empty path, is a
+/-- The premise source progress no longer has, restated locally: no
+subobject of a parameter or an automatic object of a unit's definitions
+is `volatile`. -/
+def OldAutoNoVol (T : Target) (P : Ast.Program) : Prop :=
+  ∀ d ∈ P.functions.toList, ∀ b, d.body = some b → ∀ v ∈ b.params.toList.map (·.var) ++ b.locals.toList,
+    ∀ path off sty, C.subobject T P.composites P.enums v.type path = some (off, sty) → sty.quals.volatile = false
+
+/-- **`vu` is not `OldAutoNoVol`**: the parameter, at the empty path, is a
 volatile subobject of itself. -/
-theorem vu_not_autoNoVol : ¬ Proof.Progress.AutoNoVol Target.x86_64_linux vu := fun h => by
+theorem vu_not_autoNoVol : ¬ OldAutoNoVol Target.x86_64_linux vu := fun h => by
   have := h vf (by simp [vu]) vb rfl vp.var (by simp [vb]) [] 0 vp.var.type rfl
   cases this
 
-/-- With the frontend's unqualified received type (`volParam`), the unit
-is not `IncomingOK`. -/
+/-- With a hand-built unqualified received type (`volParam`, as a K&R
+definition's), the unit is not `IncomingOK`. -/
 theorem volParam_not_incomingOK : ¬ Proof.Progress.IncomingOK volUnit := fun h => by
   have := (h volFn (by simp [volUnit]) volBody rfl volParam (by simp [volBody])).1
   revert this; decide +kernel

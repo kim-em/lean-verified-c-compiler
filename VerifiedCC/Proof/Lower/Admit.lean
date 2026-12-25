@@ -62,10 +62,9 @@ structure Admit (p : Program) : Prop where
   automatic objects have a root whose declared type passes
   `C.hasVolatile v.type = false` (`LocalMembersOK`, the shallow
   qualifier-and-array test; the slice's own facts exclude volatile
-  members), and no lvalue conversion of a body is an entry read of a
-  volatile parameter (`LocalNoEntryRead`; c-2a-iii-2d-2b-2). -/
+  members). -/
   localPaths : ∀ d ∈ p.functions.toList, ∀ b, d.body = some b →
-    (∀ e ∈ stmtMems b.body, LocalMembersOK b e) ∧ ∀ e ∈ stmtReads b.body, LocalNoEntryRead b e
+    ∀ e ∈ stmtMems b.body, LocalMembersOK b e
 
 open VolFree in
 /-- **The intake admits**: a unit of the slice, at either flag, satisfies
@@ -79,16 +78,6 @@ theorem admit_of_intake {fl : Bool} {p : Program} (h : Frontend.Slice.InSliceAt 
     have hc := SliceCheck.check_volMembersAt h hd hb he
     simp only [Frontend.Slice.volMemberRoot, hr, hg, hv, ↓reduceIte] at hc
     exact absurd hc (by simp [SliceCheck.reject_ne])
-  localPaths _ hd b hb :=
-    ⟨fun _ _ _ _ v hv _ => (def_vars_good h hd hb v hv).1,
-     fun _ _ x t c l _ p hp _ hpv => by
-      have := (def_vars_good h hd hb p.var (List.mem_append_left _ (List.mem_map_of_mem hp))).1
-      have hv : C.hasVolatile p.var.type = true := by
-        revert hpv
-        obtain ⟨t, q, w⟩ := p.var.type
-        intro h
-        simp only [QualType.quals] at h
-        cases t <;> simp [C.hasVolatile, h]
-      rw [hv] at this; cases this⟩
+  localPaths _ hd b hb := fun _ _ _ _ v hv _ => (def_vars_good h hd hb v hv).1
 
 end VerifiedCC.Proof.Lower
