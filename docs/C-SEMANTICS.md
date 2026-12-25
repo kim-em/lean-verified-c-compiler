@@ -9291,7 +9291,9 @@ never silent (`vol_add_not_silent`).
   GNU `int += pointer` form has no lowering case; the integer and pointer
   read-modify-writes do (their volatile instructions included), but the
   lowering's simulation of a volatile one is not done (iii-3), and the
-  proofs rely on the refusal (`GR.not_volRMW`).
+  proofs rely on the refusal: the progress invariant asks these nodes
+  for a non-volatile lvalue (`NodeInSlice`), so the lowering's
+  decomposition meets no volatile one (`ge_not_volRMWNode`).
 
 ## Atomics (`Atomic.lean`, `AtomicStep`, milestone 9)
 
