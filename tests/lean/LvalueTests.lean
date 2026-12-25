@@ -360,11 +360,12 @@ pointer on (C17 6.5.2.3p4 designates a member of an object of the
 structure's type), even when the selected member alone would fit, and a
 block that is dead or not an object, and `castPtr`, outside the
 qualifier-only case (6.3.2.3p2, tried first), refuses a pointer whose
-offset or whose block's recorded alignment is not a multiple of the new
-pointee's alignment, or whose block is dead. These are the helpers'
-checks, not C's: a block whose recorded alignment is 1 may still be
-placed at an address aligned for the pointee, where 6.3.2.3p7 permits
-the conversion; outside the qualifier-only case, `castPtr` covers only
+offset is not a multiple of the new pointee's alignment, or whose block
+is aligned to it neither by its recorded alignment nor by its fixed
+address (`BlkAligned`), or whose block is dead. These are the helpers'
+checks, not C's: a block whose recorded alignment is 1 and that has no
+fixed address may still be placed at an address aligned for the
+pointee, where 6.3.2.3p7 permits the conversion; outside the qualifier-only case, `castPtr` covers only
 the conversions that are aligned in every placement (6.3.2.3p7). Dropping any of these checks makes one of them
 fail. -/
 
