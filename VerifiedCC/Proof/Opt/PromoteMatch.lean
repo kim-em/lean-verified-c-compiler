@@ -232,6 +232,9 @@ theorem step_noCall {gs : List Cfg.Unit} {E : EnvSpec} {log : List Event} {j : I
   | vol hv _ hx =>
     exact .inl ⟨_, _, _, rfl, rfl, rfl, Proof.Ssa.volInstrStep_frame hx, frameCode_recordEv _ _,
       fun ty x e he => absurd he (Proof.Ssa.vol_not_set hv ty x e), fun _ _ => ⟨rfl, rfl⟩⟩
+  | atomVol hv _ hx =>
+    exact .inl ⟨_, _, _, rfl, rfl, rfl, Proof.Ssa.atomVolInstrStep_frame hx, frameCode_recordEv _ _,
+      (fun ty x e he => by cases he; cases hv), fun _ _ => ⟨rfl, rfl⟩⟩
   | call => exact absurd rfl (hj _ _ _ _)
   | alloc => exact .inl ⟨_, _, _, rfl, rfl, rfl, fun _ _ => rfl, rfl, (fun _ _ _ he => by cases he),
       fun _ he => by cases he⟩
@@ -567,6 +570,7 @@ theorem trk_call {E : EnvSpec} {log logR : List Event} {dst : Option ATemp} {g :
         | opUB hc => simp [Cfg.isCall] at hc
         | vaArgPlacedUB hv => simp [Instr.isVaArg] at hv
         | vol hv => simp [Cfg.isVol] at hv
+        | atomVol hv => simp [Instr.isAtomic] at hv
         | volUB hv => simp [Cfg.isVol] at hv
         | callUB => simp [ShapeM] at hS'
       | external =>
@@ -582,11 +586,13 @@ theorem trk_call {E : EnvSpec} {log logR : List Event} {dst : Option ATemp} {g :
         | opUB hc => simp [Cfg.isCall] at hc
         | vaArgPlacedUB hv => simp [Instr.isVaArg] at hv
         | vol hv => simp [Cfg.isVol] at hv
+        | atomVol hv => simp [Instr.isAtomic] at hv
         | volUB hv => simp [Cfg.isVol] at hv
         | callUB => simp [ShapeM] at hS'
       | placeRefused => exact trkTemps_fin (by trivial)
     | op hc => simp [Cfg.isCall] at hc
     | vol hv => simp [Cfg.isVol] at hv
+    | atomVol hv => simp [Instr.isAtomic] at hv
     | _ => exact trkTemps_fin (by trivial)
 
 theorem rawBody_nil (rw : Bool) (f : Func) (l : IR.Label) (k : Nat) : rawBody rw f l k [] = [] := by
