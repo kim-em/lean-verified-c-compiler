@@ -270,7 +270,7 @@ theorem memExpr_kidStep {vo mem : Bool} (hS : SettingAt fl vo mem ps us)
     (hstk : StkRAt EM ps us fl stk stk') (hdc : DstChain a'.fn.sig.ret stk')
     (hinv : InvM fl vo mem ps (.expr (.op (.call fn args fty gen) ty kids) c (k.addBases bs) a stk m))
     (hnc : NotCall S) (hns : NoStutter S K) (hres : ActRes a'.fn S K)
-    (hcm : ∀ d f sg sz al vs rest, code ≠ .callMem d f sg sz al vs :: rest)
+    (hcm : ∀ d f sg sz al vs, code ≠ [.callMem d f sg sz al vs])
     (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt fl EM ps us E i (.expr (.op (.call fn args fty gen) ty kids) c (k.addBases bs) a stk m, log) l t' := by
   have hAt := hA.atomR hS.lower
@@ -281,7 +281,7 @@ theorem memExpr_kidStep {vo mem : Bool} (hS : SettingAt fl vo mem ps us)
   cases hm with
   | @op _ _ _ _ _ kf ks _ cc callee n₁ ca vs n₂ sig sz al hcal hargs hq hrm hna hnf hva hsig hsz hal hat hco hcf₀ hkne =>
   have hne₀ : cc ++ ca ≠ [] := by
-    intro h; rw [h] at hcm; exact hcm _ _ _ _ _ _ [] rfl
+    intro h; rw [h] at hcm; exact hcm _ _ _ _ _ _ rfl
   obtain ⟨P', hP', hty, hgr, -⟩ := hinv.memOp hrm
   rw [hA.prog] at hP'; cases hP'
   have hdec := kids_decomp hAt hE hcal hargs hq hne₀ (rest := [.callMem ⟨n₂⟩ callee sig sz al vs])
