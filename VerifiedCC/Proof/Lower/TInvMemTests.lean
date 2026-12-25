@@ -56,6 +56,14 @@ theorem gStmt_not_tinvAt {bs : List C.BlockId} {m : C.Mem} :
   cases hP
   revert h; decide +kernel
 
+/-- Nor at `vla := true`, even at `mem := true`: `Typed.stmt` types a
+memory statement only at `vla := false`. -/
+theorem gStmt_not_tinvVla {bs : List C.BlockId} {m : C.Mem} :
+    ¬ TInvM [unitM] true true true true (.stmt (.expr fCall) (.endBlock bs .stop) aG [] m) := by
+  rintro ⟨⟨P, hP, h, -⟩, -⟩
+  cases hP
+  revert h; decide +kernel
+
 /-- The full expression of `f();` is of `MemETAt` (`memR_of_memStmt`). -/
 theorem fCall_memET {k : C.Cont} (hk : ActT [unitM] aG fun Y ret => TypedKAt Y ret true false true true k) :
     MemETAt [unitM] true true (.src fCall) .discard k aG := by

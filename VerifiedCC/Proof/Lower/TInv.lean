@@ -31,17 +31,20 @@ At `mem := true` (`TInvM`) a full expression may also be a call
 returned in memory at statement position (`Typed.memStmt`, `MemRAt`,
 `MemETAt`), as may a suspended caller (`TypedFAt`).
 
-All of it is indexed by three flags: `fl` (the floats slice), `vl`
-(`vla`) and `vo` (`vol`) (`TInvAt ps fl vl vo`, `TypedKAt`, `TypedCAt`,
-`ExprTAt`, `TypedFAt`: `Typed`'s facts and `TRAt` at the flags, for
-units with `Typed.checkAt fl P vl vo false false mem`). At `vla := true` the units are
-checked at `vol := false`, hence `hvv : vl = true → vo = false` on the
-entry lemmas and `TInvAt.cstep`. The names without `At` are the `false`
-instances. At `vla := true` (VLA PR 2b-ii) the bound statement and the
+All of it is indexed by four flags: `fl` (the floats slice), `vl`
+(`vla`), `vo` (`vol`) and `mem` (`TInvM ps fl vl vo mem`, `TypedKAt`,
+`TypedCAt`, `ExprTAt`, `TypedFAt`: `Typed`'s facts and `TRAt` at the
+flags, for units with `Typed.checkAt fl P vl vo false false mem`).
+`TInvAt` is `TInvM` at `mem := false`. At `vla := true` the units are
+checked at `vol := false` and the body at `mem := false`, hence
+`hvv : vl = true → vo = false` on the entry lemmas and `TInvAt.cstep`,
+and also `hvm : vl = true → mem = false` on `TInvM.cstep`. `TypedK`,
+`TypedC`, `ExprT`, `TypedF` and `TInv` are the instances with every flag
+`false`. At `vla := true` (VLA PR 2b-ii) the bound statement and the
 variably-modified declarations are typed. The VLA storage statements
 (`vlaAlloc`, `vlaFree`, `vlaExit`) and the expressions `vlaBoundExpr`
 and `__builtin_alloca` are excluded by the progress invariant at the
-same flags (`Progress.SInvAt ⟨fl, vo, vl⟩`, its guard
+same flags (`Progress.SInvAt ⟨fl, vo, vl, mem⟩`, its guard
 `Progress.Stmt.hasVlaStore`).
 
 The statements' half of its preservation is with the statement steps;
@@ -78,7 +81,8 @@ def slotStep : C.InitSlot → InitStep
 
 /-- A statement continuation with the typing facts of `Typed`, in
 context `Y`, of a function of result type `ret`; `Typed`'s at the flags
-`fl` (floats), `vl` (`vla`) and `vo` (`vol`). -/
+`fl` (floats), `vl` (`vla`), `vo` (`vol`) and `mem` (the statements it
+holds). -/
 def TypedKAt (Y : Typed.Ctx) (ret : QualType) (fl : Bool) (vl : Bool) (vo : Bool) (mem : Bool) : C.Cont → Prop
   | .stop => True
   | .seq rest k => Typed.stmtList Y ret rest fl vl vo false false mem = true ∧ TypedKAt Y ret fl vl vo mem k
@@ -94,7 +98,7 @@ def TypedKAt (Y : Typed.Ctx) (ret : QualType) (fl : Bool) (vl : Bool) (vo : Bool
   | .stmtExpr bs v _ e c k => bs = [] ∧ v = none ∧ c = .discard ∧ Progress.SEHole e ∧ TypedKAt Y ret fl vl vo mem k
   | .initSlots _ ty slots k => (∀ sl ∈ slots, Typed.initStep Y ty (slotStep sl) fl vl vo = true) ∧ TypedKAt Y ret fl vl vo mem k
 
-/-- `TypedKAt` at `fl`, `vl` and `vo` all `false`. -/
+/-- `TypedKAt` at `fl`, `vl`, `vo` and `mem` all `false`. -/
 abbrev TypedK (Y : Typed.Ctx) (ret : QualType) := TypedKAt Y ret false false false false
 
 /-- What is done with the value of the full expression `e`, with the
@@ -102,7 +106,8 @@ typing facts of `Typed`. For `return e`, `Typed`'s check of the
 `return` statement (a value of the function's result type) while `e` is
 still unevaluated (`.src`): what ties the lowered result to the
 function's lowered result type when the expression starts (`RetR`).
-`Typed`'s at the flags `fl`, `vl` and `vo`. -/
+`Typed`'s at the flags `fl`, `vl`, `vo` and `mem` (the branch and loop
+bodies it holds). -/
 def TypedCAt (Y : Typed.Ctx) (ret : QualType) (fl : Bool) (vl : Bool) (vo : Bool) (mem : Bool) (e : C.RExpr) : C.ExprCont → Prop
   | .discard | .init .. | .initBF .. => True
   | .ret => ∀ e₀, e = .src e₀ → Typed.stmt Y ret (.ret (some e₀)) fl vl vo false false mem = true
@@ -122,7 +127,7 @@ def TypedCAt (Y : Typed.Ctx) (ret : QualType) (fl : Bool) (vl : Bool) (vo : Bool
   | .initHold _ ty pre path e' post => (∀ sl ∈ pre ++ post, Typed.initStep Y ty (slotStep sl) fl vl vo = true) ∧
       Typed.initStep Y ty (.store path e') fl vl vo = true
 
-/-- `TypedCAt` at `fl`, `vl` and `vo` all `false`. -/
+/-- `TypedCAt` at `fl`, `vl`, `vo` and `mem` all `false`. -/
 abbrev TypedC (Y : Typed.Ctx) (ret : QualType) := TypedCAt Y ret false false false false
 
 /-- A property of the typing context of activation `a`, in its unit. -/
@@ -130,11 +135,12 @@ def ActT (ps : List Program) (a : C.Act) (f : Typed.Ctx → QualType → Prop) :
   ∃ P, ps[a.unit]? = some P ∧ f (actY P a) a.fn.type.ret
 
 /-- A full expression in mid-evaluation, its use and its continuation,
-typed (at the flags `fl`, `vl` and `vo`). -/
+typed (at the flags `fl`, `vl` and `vo`; `mem` is passed to its value
+context and its continuation). -/
 def ExprTAt (ps : List Program) (fl : Bool) (vl : Bool) (vo : Bool) (mem : Bool) (e : C.RExpr) (c : C.ExprCont) (k : C.Cont) (a : C.Act) : Prop :=
   ActT ps a fun Y ret => TRAt Y fl vl vo e ∧ TypedCAt Y ret fl vl vo mem e c ∧ TypedKAt Y ret fl vl vo mem k
 
-/-- `ExprTAt` at `fl`, `vl` and `vo` all `false`. -/
+/-- `ExprTAt` at `fl`, `vl`, `vo` and `mem` all `false`. -/
 abbrev ExprT (ps : List Program) := ExprTAt ps false false false false
 
 /-- The full expression of a statement expression at statement position
@@ -212,8 +218,9 @@ frees them once the expression is done. -/
 def MemETAt (ps : List Program) (fl : Bool) (vo : Bool) (e : C.RExpr) (c : C.ExprCont) (k : C.Cont) (a : C.Act) : Prop :=
   (c = .discard ∨ ∃ bs, c = .tmps bs .discard) ∧ ActT ps a fun Y ret => TypedKAt Y ret fl false vo true k ∧ MemRAt Y fl vo e
 
-/-- A suspended caller, typed (at the flags `fl`, `vl` and `vo`); at `mem`, also one of
-`MemETAt`, such as a caller suspended in a call returned in memory at
+/-- A suspended caller, typed (`ExprTAt`, at the flags `fl`, `vl`, `vo`
+and `mem`); at `mem := true`, also one of `MemETAt` (which fixes
+`vla := false`), such as a caller suspended in a call returned in memory at
 statement position. `MemETAt` says nothing of the callee's result class:
 a scalar call suspended at a root `.hole` under `.discard` is of it too
 (`MemRAt.tr`). -/
@@ -224,13 +231,14 @@ def TypedFAt (ps : List Program) (fl : Bool) (vl : Bool) (vo : Bool) (mem : Bool
     | true => ExprTAt ps fl vl vo true e c k a ∨ MemETAt ps fl vo e c k a
   | .asm .. => False
 
-/-- `TypedFAt` at `fl`, `vl` and `vo` all `false`. -/
+/-- `TypedFAt` at `fl`, `vl`, `vo` and `mem` all `false`. -/
 abbrev TypedF (ps : List Program) := TypedFAt ps false false false false
 
 /-- **The typing invariant** of a C state, at the flags `fl`, `vl` and `vo` (`Typed`'s
 facts at the flags, `TRAt`) and `mem` (calls returned in memory at
 statement position, `MemETAt`): of the units with `Typed.checkAt` at
-the flags, kept by every step (`TInvM.cstep`). At `mem := false` the
+the flags, kept by every step (`TInvM.cstep`; at `vla := true` it asks
+`vol := false` and `mem := false`). At `mem := false` the
 expression arm omits the `MemETAt` disjunct (the `match`); a state may
 still satisfy both, such as a discarded `.val` with a typed
 continuation. -/
@@ -337,7 +345,8 @@ theorem tinv_entry {ps : List Program} [Profiles ps] {fl vl vo mem : Bool} (hT :
       cases vl <;> cases vo <;> cases fl <;> simp only [Typed.func, Bool.and_eq_true] at h <;>
         first | exact absurd (hvv rfl) (by decide) | exact h.1.1.1.2 | (rw [Progress.stmt_vla_mem _ _ _ _ _ _ _ rfl]; exact h.1.1.1.2)
 
-/-- A function of units with `Typed.checkAt fl P vl false` has no
+/-- A function of units with `Typed.checkAt fl P vl false false false mem`
+(any `mem`) has no
 volatile parameter: at `vla := false` by `Typed.func_noVolParamAt`, at
 `vla := true` by `Progress.func_noVolParamV`. At `vol := true`
 a call to a function with a volatile parameter enters it by `volEntry`
