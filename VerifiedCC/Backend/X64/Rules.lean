@@ -734,7 +734,8 @@ def RefsOk (pat : Pat) (code : Match → Operands → Dest → Nat → List Mx.S
 dynamic pointer operation or bit-field access (until BF-2,
 docs/design/BITFIELDS.md), which have no tile yet, and no atomic
 operation, which has no tile: selection lowers the ones it accepts by
-their fixed rules, and refuses a bitwise read-modify-write. -/
+their fixed rules (a bitwise read-modify-write only where its destination
+is write-only, `Select.wonlyB`, as `alock`). -/
 def ScaleLegal : IR.Instr → Prop
   | .ptrDiff _ _ _ scale => 0 < scale ∧ scale < 2 ^ 63
   | .ptrAddDyn .. | .ptrDiffDyn .. => False
@@ -750,8 +751,9 @@ no atomic operation. The checker (`ShapeExtra`, `checkLinearised`)
 accepts more: the atomic operations, which have fixed rules instead of
 table rules (docs/design/ATOMICS.md, PR A4; `Select.item_atom`, and for
 a bitwise read-modify-write with a write-only destination
-`Select.item_alock`), but for a bitwise read-modify-write whose old
-value is used, which selection refuses (`Select.scaleOkB`). -/
+`Select.item_alock`), but for a bitwise read-modify-write whose typed
+destination fails `Select.wonlyB`, which the checker refuses
+(`Select.scaleOkB`). -/
 def Legal (i : IR.Instr) : Prop := ScaleLegal i
 
 /-- A hole's operand holds the hole's flat value, at its IR width (an
@@ -920,8 +922,9 @@ inductive FSig where
   access of exactly its width). A load is its address, then one
   `Mx.aload` (`Rules.aloadRule`); a store and a read-modify-write are
   their address and their value in a register, then one `Mx` atomic
-  instruction (`Rules.astoreRule`, `armwRule`); a bitwise
-  read-modify-write, which selection refuses, has no code. -/
+  instruction (`Rules.astoreRule`, `armwRule`; for a bitwise one
+  `alock`, which the checker admits only where its destination is
+  write-only, `Select.wonlyB`). -/
   | aload (t : Sty)
   | astore (t : Sty)
   | armw (t : Sty)
@@ -1116,7 +1119,8 @@ is a straight-line `Mx.execs` run; an atomic access steps by
 `Mx.Step.atomVol` where it hits one, so it has its own lemma): `item_call` (`Proof/Select/Calls.lean`),
 `item_jump`, `item_branch`, `item_ret`, `item_trap`
 (`Proof/Select/Terms.lean`), `item_vol` (`Proof/Select/Vol.lean`),
-`item_atom` (`Proof/Select/Atom.lean`), and the erasure of `alloc`,
+`item_atom` and, for a bitwise read-modify-write, `item_alock`
+(`Proof/Select/Atom.lean`), and the erasure of `alloc`,
 `free`, `vaEnd` and a fence weaker than `seq_cst`
 (`Proof/Select/Correct.lean`, `itemOK`'s cases, by `itemOK_lift`); `va_start`'s and `va_arg`'s code are straight-line
 runs, proved with the other instructions' tiles (`Select.selInstr_flat`,

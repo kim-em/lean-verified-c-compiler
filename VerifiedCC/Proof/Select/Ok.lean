@@ -458,8 +458,10 @@ milestone 9's PR 5 selects it (interim). The atomic operations are
 selected by their fixed rules (docs/design/ATOMICS.md, PR A4); a bitwise
 read-modify-write (not `Rules.armwSel`), selected as `alock`, which writes
 no register, only where its destination is write-only in `f`
-(`wonlyB`: a discarded fetch, PR A4d), and refused where its old value is
-used until the `cmpxchg` loop is selected: a completeness limit. The
+(`wonlyB`, PR A4d: such as a discarded fetch's fresh destination), and
+refused where its typed destination is not write-only (read, bound as a
+block parameter, or written by another instruction) until the `cmpxchg`
+loop is selected: a completeness limit. The
 bit-field accesses are refused until BF-2
 (docs/design/BITFIELDS.md, section 3) selects them (interim). -/
 def scaleOkB (f : Cfg.Func) : IR.Instr → Bool

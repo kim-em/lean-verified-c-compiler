@@ -285,7 +285,8 @@ theorem itemOK_lift {a : Act} {code : List Mx.Instr} {term : Mx.Term} {stk : Lis
 
 /-- An instruction other than a call, a volatile access (`hv`; a
 volatile access is `item_vol`'s, in `Proof/Select/Vol.lean`), an atomic
-operation (`ha`; `item_atom`'s, in `Proof/Select/Atom.lean`) or a
+operation (`ha`; `item_atom`'s or `item_alock`'s, in
+`Proof/Select/Atom.lean`) or a
 `va_end` (`hve`; it has no code, and `itemOK` steps over it). -/
 theorem item_instr (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) {a : Act} {code : List Mx.Instr} {term : Mx.Term}
     {stk : List Mx.Frame} {m : Mx.FMem} {fa : Cfg.FAct} {i : IR.Instr} {b : List Cfg.Inst} {fterm : Cfg.Term}

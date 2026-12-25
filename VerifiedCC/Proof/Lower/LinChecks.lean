@@ -16,8 +16,10 @@ import VerifiedCC.Proof.Lower.VlaTyped
 `lin_checks_of_lower`: the linearisation of a lowered unit passes the
 pipeline's checks after linearisation (`Compile.checkLinearised`): lane
 D's `ShapeExtra`, in its strict form `ShapeExtraI` (which gives it), and
-the bridge's `progExtra`. This is
-`Main.total_of_passes`'s premise `lin_checks`.
+the bridge's `progExtra`, of `linearise q`. `Main.lin_checks_of_slice`
+composes it with the prune, SSA construction and the scheduled passes,
+which keep both, and `ShapeExtraI.toShapeExtra`, into
+`Main.total_of_passes`'s premise `lin_checks` (about `middleAt o q`).
 
 The proof has three layers, each reusable for other facts about the code
 the passes produce:
@@ -1503,9 +1505,10 @@ theorem lower_dynScoped {p : Ast.Program} {q : Lc.Unit} (hq : lower p = .ok q) :
   exact Lc.Func.dynScoped_static hck.1.1.1.1.1.2 (lower_static hq f hf)
 
 /-- **The checks after linearisation pass on a lowered unit**
-(`Main.total_of_passes`'s `lin_checks`, through
-`ShapeExtraI.toShapeExtra`): lane D's `ShapeExtraI` and the bridge's
-`progExtra` of its linearisation. -/
+(the first step of `Main.total_of_passes`'s `lin_checks`, which
+`Main.lin_checks_of_slice` carries through the prune, SSA construction
+and the scheduled passes, then `ShapeExtraI.toShapeExtra`): lane D's
+`ShapeExtraI` and the bridge's `progExtra` of its linearisation. -/
 theorem lin_checks_of_lower {p : Ast.Program} {q : Lc.Unit} (h1 : Slice.InSlice p) (hq : lower p = .ok q) :
     ShapeExtraI (linearise q) ∧ progExtra (linearise q) = true := by
   have hok := lower_lcOk hq

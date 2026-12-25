@@ -8,8 +8,9 @@ import VerifiedCC.Proof.Select.Vol
 # The backward simulation of selection: atomic operations
 
 docs/design/ATOMICS.md, PR A4. An atomic operation selection takes
-(`atomSelB`: a load, a store, an exchange, an add or sub, a `seq_cst`
-fence) is lowered by its fixed rule (`Rules.aloadRule`, `astoreRule`,
+(`atomSelB`, `item_atom`'s subset: a load, a store, an exchange, an add
+or sub, a `seq_cst` fence; and, PR A4d, `item_alock`'s: a bitwise
+read-modify-write whose destination is write-only, `wonlyB`) is lowered by its fixed rule (`Rules.aloadRule`, `astoreRule`,
 `armwRule`, `afenceRule`): a load's address (`selAddr`), or a store's or
 read-modify-write's address and then its value in a register, code which
 runs silently, then one `Mx` atomic instruction; a `seq_cst` fence is
@@ -31,7 +32,11 @@ steps over it.
   `Step.atomVol`;
 * `item_atom`: the boundary before a selected atomic operation has its
   `ItemOK`. An undefined flat access goes wrong silently, and nothing
-  is matched.
+  is matched;
+* `selAlock_on`, `selAlockHit_on`, `item_alock`: the same for a bitwise
+  read-modify-write, selected as `alock`, which stores the flat word and
+  writes no register, its destination being outside the related
+  registers (`selTemps`).
 -/
 
 namespace VerifiedCC.Backend.X64.Select
@@ -39,8 +44,9 @@ namespace VerifiedCC.Backend.X64.Select
 open VerifiedCC.IR VerifiedCC.Sem VerifiedCC.Bridge VerifiedCC.Backend.X64.Mx
 open VerifiedCC.Backend.X64.Rules
 
-/-- The atomic operations selection takes and gives code: a load, a
-store, a read-modify-write that `armwSel` takes, a `seq_cst` fence. -/
+/-- The atomic operations `item_atom` takes: a load, a store, a
+read-modify-write that `armwSel` takes, a `seq_cst` fence (a bitwise one
+is `item_alock`'s). -/
 def atomSelB : IR.Instr → Bool
   | .aload .. | .astore .. => true
   | .armw op .. => armwSel op

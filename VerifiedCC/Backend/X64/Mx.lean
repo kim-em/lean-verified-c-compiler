@@ -226,7 +226,8 @@ inductive Instr where
   `X86Asm.Atomic`'s directives (docs/design/CONCURRENCY.md 7.1), and
   selection's fixed rules (PR A4; `Rules.aloadRule`, `astoreRule`,
   `armwRule`, `afenceRule`) produce `aload`, `astore`, `axchg`, `axadd`
-  and, at `seq_cst`, `afence`; no rule produces `alock` yet. An atomic
+  and, at `seq_cst`, `afence`, and `alock` for a bitwise read-modify-write
+  whose destination is write-only (PR A4d, `Select.wonlyB`). An atomic
   load, `dst := *a` at
   width `w`, zero-extended: `mov`'s meaning (one load of exactly
   `w.bytes` bytes, at every order). -/

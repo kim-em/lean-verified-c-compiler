@@ -38,7 +38,8 @@ open VerifiedCC.Backend.X64.Select (ShapeExtraI FuncExtraI exprSlots argsSlots i
   instExtraI termExtra scaleOkI isTempArg paramOkB)
 
 /-- **x86-64's obligation**: the pass keeps the checks after the middle
-end. -/
+end, in their strict form (`ShapeExtraI`, which gives `ShapeExtra`, and
+`progExtra`). -/
 def X64Keeps (P : Pass) : Prop :=
   ∀ g, Backend.X64.Select.ShapeExtraI g → progExtra g = true →
     Backend.X64.Select.ShapeExtraI (P.unit g) ∧ progExtra (P.unit g) = true
@@ -305,7 +306,8 @@ theorem foldl_x64 : ∀ (qs : List Pass), (∀ P ∈ qs, X64Keeps P) → ∀ g,
     obtain ⟨h₁', h₂'⟩ := h P List.mem_cons_self g h₁ h₂
     exact foldl_x64 qs (fun Q hQ => h Q (List.mem_cons_of_mem _ hQ)) _ h₁' h₂'
 
-/-- The checks after the middle end hold through the passes of a level. -/
+/-- The checks after the middle end, in their strict form
+(`ShapeExtraI`), hold through the passes of a level. -/
 theorem runOn_x64 (ps : List Pass) (h : ∀ P ∈ ps, X64Keeps P) (o : Opts) {g : Cfg.Unit}
     (h₁ : Backend.X64.Select.ShapeExtraI g) (h₂ : progExtra g = true) :
     Backend.X64.Select.ShapeExtraI (runOn ps o g) ∧ progExtra (runOn ps o g) = true :=

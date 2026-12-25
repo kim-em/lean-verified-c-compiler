@@ -324,7 +324,8 @@ theorem ptrDiff_select_floor :
 /-! ### Atomic operations (docs/design/ATOMICS.md, PR A4)
 
 Selection accepts each atomic operation since PR A4 (`scaleOkB`), but
-for a bitwise read-modify-write. The bridge's premise accepts it
+for a bitwise read-modify-write, which it accepts since PR A4d only where
+its destination is write-only (`wonlyB`). The bridge's premise accepts it
 (`StaticInst`), as it accepts a plain load of the same object: since PR
 A2; A5-1c-ii refused the atomic accesses there in the interim, and
 A5-1c-iii-a lifted that refusal once the flat machine matched their hit
@@ -360,9 +361,10 @@ theorem atomic_accepted :
       ShapeExtra.check (unitOf xchgOnly) = true ∧ ShapeExtra.check (unitOf subOnly) = true ∧
       ShapeExtra.check (unitOf acquireOnly) = true ∧ ShapeExtra.check (unitOf plainLoadOnly) = true := by decide
 
-/-- A discarded bitwise read-modify-write is accepted; one whose old
-value is used is refused (until the `cmpxchg` loop is selected); a used
-add is accepted. -/
+/-- The bitwise read-modify-writes whose destination is write-only (the
+`*Only` functions) are accepted; those returning the old value
+(`rmwUsed`) are refused (until the `cmpxchg` loop is selected); an add
+returning it is accepted. -/
 theorem bitwise_rmw_discarded :
     ShapeExtra.check (unitOf andOnly) = true ∧ ShapeExtra.check (unitOf orOnly) = true ∧
       ShapeExtra.check (unitOf xorOnly) = true ∧ ShapeExtra.check (unitOf (rmwUsed .and)) = false ∧

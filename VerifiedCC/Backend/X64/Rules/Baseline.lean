@@ -663,8 +663,10 @@ def armwSel : IR.ARmwOp → Bool
 
 /-- The `Mx` instruction of a read-modify-write: `axchg` for an
 exchange, `axadd` for an add or a sub, into `dst`; for a bitwise
-operation `alock`, which writes no register (`dst` unused; selected only
-where the destination is write-only, `Select.wonlyB`). -/
+operation `alock`, which writes no register (`dst` unused). It builds
+the instruction unconditionally; on the checked path `ShapeExtra.check`
+(`Select.scaleOkB`) admits a bitwise one only where its destination is
+write-only (`Select.wonlyB`). -/
 def armwInstr (w : Bits) (dst : Mx.VReg) (a : Mx.Addr) (src : Mx.VReg) : IR.ARmwOp → Mx.Instr
   | .xchg => .axchg w dst a src
   | .sub => .axadd true w dst a src

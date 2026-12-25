@@ -1229,7 +1229,7 @@ theorem tileInstr_ne_nil (opt : List Rule) (i : IR.Instr) (hi : ∀ dst f sig ar
       | cases hv
 
 /-- The code of an instruction other than an atomic operation (whose
-step is `Select.item_atom`'s) is never empty (but for milestone 9's
+step is `Select.item_atom`'s or `Select.item_alock`'s) is never empty (but for milestone 9's
 dynamic pointer arithmetic and the bit-field accesses, as
 `tileInstr_ne_nil`, `va_end`, which has no code, and
 `va_start` in a function that is not variadic, where the flat
