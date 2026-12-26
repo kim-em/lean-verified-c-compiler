@@ -35,7 +35,11 @@ def scanC (ws : List (BitVec 64)) (m : Nat) : Nat → Nat → Nat → Int
     else if w + 1 = m then -1 else scanC ws m fuel (w + 1) (wordN ws (w + 1))
 
 /-- What `nextelement(set1, m, pos)` computes: the scan from `pos`'s
-word, its bits up to `pos` masked off (`BITMASK`). -/
+word, its bits up to `pos` masked off (`BITMASK`), or from word zero
+unmasked for a negative `pos`. Its agreement with the C result is
+proved on `NextSpecV`'s domain (`ws` of `m ≥ 1` words, `64 * m < 2 ^ 31`,
+`-1 ≤ pos < 64 * m`, and the memory premises listed there); `nextC` is
+total, and outside that domain nothing is claimed (`nextC [] 0 (-1) = -1`). -/
 def nextC (ws : List (BitVec 64)) (mN : Nat) (pos : Int) : Int :=
   if pos < 0 then scanC ws mN mN 0 (wordN ws 0)
   else scanC ws mN (mN - pos.toNat / 64) (pos.toNat / 64)
@@ -48,9 +52,16 @@ c_body nxB := nextBody.body
 /-- The activation at entry. -/
 abbrev nPA (u : Nat) (b : BlockId) : Act := bindFrom (Act.start u nextDecl nextBody) ["set1", "m", "pos"] b
 
-/-- **`nextelement` returns `nextC`**: from its entry with `set1` at the
-words `ws` (`mN` of them) and `leftbit` at block `bl`, every execution
-returns `nextC ws mN pos`, silently, the caller's memory kept. -/
+/-- **`nextelement` returns `nextC`**: from its body's start, the
+arguments bound (`nPA`), with `set1` at the words `ws` (`mN` of them,
+`1 ≤ mN`, `64 * mN < 2 ^ 31`), `-1 ≤ pos < 64 * mN` and the table
+`leftbit`'s contents and alignment at block `bl` (that `bl` is
+`leftbit`'s block, `L.resolve u "leftbit" = some bl`, the unit and the
+x86-64 target are premises of `nextSpecV`), the memory sound (`MemOK m`),
+every execution runs silently to the return of `nextC ws mN pos` and
+continues as the given return continuation does from there, given the
+facts of the memory with the return's scopes (`k.scopes`) freed: the
+caller's memory kept (`Keeps`) and the memory sound (`MemOK`). -/
 def NextSpecV (L : Linked) (E : EnvSpec) (u bl : Nat) : Prop :=
   ∀ (log : List Event) (Q : State → Prop) (ws : List (BitVec 64)) (mN : Nat) (pos : Int) (bs : BlockId) (off : Nat)
     (m : Mem) (stk : List Frame),
@@ -122,5 +133,23 @@ theorem nextSpecV {L : Linked} {E : EnvSpec} {u bl : Nat} (hT : L.target = Targe
        c_arith_prep
        simp_all [scanC, Int.natCast_add, Int.natCast_mul]
        try omega)
+
+
+/-- A caller of `nextSpecV` whose `leftbit` block has recorded alignment 1
+at a fixed address that 4 divides (`BlkAligned`'s second case). -/
+example {L : Linked} {E : EnvSpec} {u bl : Nat} (hT : L.target = Target.x86_64_linux)
+    (hu : L.units[u]? = some nautil) (hres : L.resolve u "leftbit" = some bl)
+    {log : List Event} {Q : State → Prop} {ws : List (BitVec 64)} {mN : Nat} {pos : Int} {bs : BlockId}
+    {off : Nat} {m : Mem} {stk : List Frame} (hlen : ws.length = mN) (hm1 : 1 ≤ mN) (hm : 64 * mN < 2 ^ 31)
+    (hp0 : -1 ≤ pos) (hp1 : pos < 64 * mN) (hok : MemOK m)
+    (hS : IntsAt m bs off 8 false mN (fun i => (wordN ws i : Int)))
+    (hLB : IntsAt m bl 0 4 true 256 (fun j => (lbN j : Int)))
+    (hfix : ∀ blk, m.blocks bl = some blk → blk.align = 1 ∧ blk.addr = some 0x2000)
+    (hk : ∀ (k : Cont) m₂ (a' : Act), a'.fn = nextDecl → Keeps m (m₂.freeAll k.scopes) →
+      MemOK (m₂.freeAll k.scopes) → Exec L E log Q (.ret (.int (nextC ws mN pos)) k a' stk m₂)) :
+    Exec L E log Q (.stmt nextBody.body (.endBlock (List.range' m.next 3) .stop) (nPA u m.next) stk
+      (pushArgs (L.declTy u) m nextBody.params.toList [.ptr (.blk bs off .whole), .int (mN : Int), .int pos])) :=
+  nextSpecV (E := E) hT hu hres log Q ws mN pos bs off m stk hlen hm1 hm hp0 hp1 hok hS hLB
+    (fun blk hb => .inr ⟨0x2000, (hfix blk hb).2, by decide⟩) hk
 
 end VerifiedCC.Logic.VCG.Examples

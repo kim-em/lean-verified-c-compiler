@@ -13,11 +13,18 @@ object holding `len` integers of `n` bytes, signed if `sg`, from byte
 keeps the caller's blocks (`Fr`, through `Chain.blocks_lt`), so such a
 predicate of the caller's memory holds in the call's (`IntsAt.ofFr`).
 
-* `pv_ptrIdx`: `p[i]` for a pointer `p` to the start of such a block and
+* `pv_ptrIdx`: `p[i]` for a pointer `p` to the start of such a region and
   an index of value `k < len` reads `f k` (`pv_ptrIdxI` for an index
-  given as an `Int`).
+  `0 ≤ k < len`
+  given as an `Int`), the element read of a non-volatile integer type
+  (`intTy t`, which excludes a volatile-qualified lvalue type), no named
+  designation of the access volatile (`volFree`: true when `namedObj`
+  finds none), with the region's access layout (`accessOf` giving
+  `.int n sg`).
 * `pv_globIdx`: `a[i]` for a global array `a` whose block holds such
-  integers from its start reads `f k` (`pv_globIdxI`).
+  integers from its start reads `f k` (`pv_globIdxI`), for `k` below the
+  `IntsAt` region's length `N` (the modelled block region; the
+  declaration's own length is not compared with it).
 
 `bomega` decides the linear facts about block numbers these need
 (`TrackerTheorems/Logic/Keeps.lean`).
@@ -115,10 +122,23 @@ theorem pv_ptrIdxI {p i : Ast.Expr} {sb : Bool} {pt t ty : QualType} {cat cat' :
       ty cat' l'') = some (f k.toNat) :=
   pv_ptrIdx hp hA (by rw [hi, Int.toNat_of_nonneg h0]) (by omega) ht hv hacc
 
+/-- **The decay of a named array of integers**, its alignment in
+closed form (`max` of the qualifiers' and the element kind's), for
+`pv_globIdx`'s `hd`: `rfl` there would leave `arrayExtent` unreduced. -/
+theorem decay_intArr {L : Linked} {a : Act} {m : Mem} {r : VarRef} {k : IntKind} {q q' : Quals}
+    {an an' : Option String} {n sz al : Nat} {l : SrcPos}
+    (hs : objSize L.target (L.prog a.unit).composites (L.prog a.unit).enums (.int k) = some sz)
+    (ha : objAlign L.target (L.prog a.unit).composites (L.prog a.unit).enums (.int k) = some al) :
+    decayExtent L a m (.mk (.var r) (.mk (.array (.mk (.int k) q an) (.fixed n)) q' an') .lvalue l) =
+      (0, max q'.align (max q.align al)) := by
+  rw [decayExtent_arrayVar rfl]; simp only [QualType.ty, QualType.quals]; rw [arrayExtent_int hs ha]
+
 /-- **`a[i]`** for a global array `a` of the unit, of `n`-byte integers,
 whose block holds such integers from its start, and `i` of value `k`, an
-element. `hd` is the decay's extent, (`0`, its alignment), which divides
-the block's (`DecayOK`). -/
+element. `hd` gives the decay's extent, (`0`, its alignment `al`); `hal`
+says the block is aligned to `al` (`BlkAligned`: its recorded alignment
+a multiple of `al`, or a fixed address that `al` divides, as `DecayOK`
+allows). -/
 theorem pv_globIdx {P : Program} {g : GlobalVar} {s : String} {el : QualType} {len : ArrayLen} {q : Quals}
     {an : Option String} {t pt pt' ty : QualType} {cat : ValueCat} {l l₁ l₂ l₃ l₄ : SrcPos} {f₁ f₂ f₃ f₄ sb : Bool}
     {rp₂} {rp} {i : Ast.Expr} {b : BlockId} {k : Nat} {n : Nat} {sg : Bool} {al : Nat} {N : Nat} {f : Nat → Int}
