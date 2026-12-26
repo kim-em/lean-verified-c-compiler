@@ -285,10 +285,16 @@ non-atomic view, `Typed.atomView`, at the atomic type's alignment, which
 `Typed.fits`'s size gives; a volatile atomic destination has no view,
 `Typed.atomVolInit`, so `Lower.initStep`'s refusal is not reached), and
 the statement and function lemmas above them. A5-4b-ii-c takes the
-lowered-code checks (`lowR_ok`) at `am`, under an internal premise that
-no read-modify-write selection refuses reaches lowering, discharged at
-`am := false` (where no atomic node is typed); the intake refuses the
-bitwise read-modify-writes (A6's row of section 3).
+lowered-code checks (`lowR_ok`) at `am`, under an internal premise,
+NoBitRmw: no atomic `&=`, `|=`, `^=` and no `fetch_and`/`or`/`xor`, so
+no bitwise `armw` reaches lowering. It is exactly what `scaleOkI`, the
+per-instruction check `IOkAt` carries, refuses. It is stricter than
+`scaleOkB f` after A7, which also accepts a bitwise `armw` into a
+write-only destination (`wonlyB`): a per-expression lemma cannot see that
+whole-function property. Narrowing it is left to the retirement of
+`ShapeExtraI` or to ledger 233. It is discharged at `am := false` (where
+no atomic node is typed), so the public guarantee does not change; the
+intake refuses the bitwise read-modify-writes (A6's row of section 3).
 
 At an atomic head the target's step is matched by C's atomic
 transition, not a redex step (`C.Step.atomic` fills its result in by
