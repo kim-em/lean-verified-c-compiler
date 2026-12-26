@@ -9,7 +9,8 @@ import VerifiedCC.Compile.X64
 # What SSA construction preserves
 
 Construction keeps a unit well formed (`Cfg.Ok`), and keeps the checks the
-pipeline runs after it (`ShapeExtra`, `progExtra`): renaming changes no
+pipeline runs after it (`ShapeExtra` in its strict form `ShapeExtraI`,
+and `progExtra`): renaming changes no
 type, slot, symbol or operation, the new block parameters are distinct
 and not floating, and each new edge argument is a temporary of its
 parameter's type.
@@ -48,7 +49,7 @@ theorem instrSlots_renI (u d : ATemp → Nat) (i : IR.Instr) : instrSlots (renI 
       cases fc <;> simp only [renI, renCallee, instrSlots, argsSlots_renA, exprSlots_renE]
   | _ => simp only [renI, instrSlots, exprSlots_renE]
 
-theorem scaleOkB_renI (u d : ATemp → Nat) (i : IR.Instr) : scaleOkB (renI u d i) = scaleOkB i := by
+theorem scaleOkI_renI (u d : ATemp → Nat) (i : IR.Instr) : scaleOkI (renI u d i) = scaleOkI i := by
   cases i <;> rfl
 
 theorem map_fst_renA (r : ATemp → Nat) (args : List AExpr) : (args.map (renA r)).map (·.1) = args.map (·.1) := by
@@ -91,8 +92,8 @@ theorem first_rwTerm (N : Nat) (phi : IR.Label → List ATemp) (σ : Env) (t : T
 theorem instSlots_rwInst (N : Nat) (σ : Env) (n : Nat) (i : Inst) : instSlots (rwInst N σ n i) = instSlots i := by
   cases i <;> simp [rwInst, instSlots, instrSlots_renI, exprSlots_renE, List.flatMap_map]
 
-theorem instExtra_rwInst (N : Nat) (σ : Env) (n : Nat) (i : Inst) : instExtra (rwInst N σ n i) = instExtra i := by
-  cases i <;> simp [rwInst, instExtra, scaleOkB_renI, sigOk_renI]
+theorem instExtraI_rwInst (N : Nat) (σ : Env) (n : Nat) (i : Inst) : instExtraI (rwInst N σ n i) = instExtraI i := by
+  cases i <;> simp [rwInst, instExtraI, scaleOkI_renI, sigOk_renI]
 
 theorem callTypedB_rwInst (N : Nat) (σ : Env) (n : Nat) (i : Inst) : callTypedB (rwInst N σ n i) = callTypedB i := by
   cases i <;> simp [rwInst, callTypedB, sigOk_renI]
@@ -320,11 +321,11 @@ theorem rwBlock_params_nodup {f : Func} (h : ok f = true) {l : IR.Label} {b : Bl
     · exact hc.phiBound l x hx
   exact nodup_map_on (fun x hx y hy e => (verT_inj (hbv x hx) (hbv y hy) e).1) (hc.nodup l b hpb)
 
-/-- **Construction keeps `ShapeExtra`.** -/
-theorem ssa_shapeExtra {g : Cfg.Unit} (h : ShapeExtra g) : ShapeExtra (ssa g) := by
+/-- **Construction keeps `ShapeExtraI`.** -/
+theorem ssa_shapeExtra {g : Cfg.Unit} (h : ShapeExtraI g) : ShapeExtraI (ssa g) := by
   have key : ∀ f ∈ g.funcs, ok f = true → ∀ lb ∈ (pre f).blocks,
       (∀ s ∈ blockSlots lb.2, s ∈ f.slots.map (·.id)) ∧
-      (lb.2.body.all instExtra && termExtra lb.2.term) = true := by
+      (lb.2.body.all instExtraI && termExtra lb.2.term) = true := by
     intro f hf _
     apply pre_blocks_cases
     · intro lb hlb
@@ -366,7 +367,7 @@ theorem ssa_shapeExtra {g : Cfg.Unit} (h : ShapeExtra g) : ShapeExtra (ssa g) :=
         obtain ⟨b, hb, e⟩ := mem_func_blocks hk hlb
         rw [e] at hi
         obtain ⟨i, hi', σ, n, rfl⟩ := mem_rwBody hi
-        rw [instExtra_rwInst]
+        rw [instExtraI_rwInst]
         have := (key f hf hk _ hb).2
         simp only [Bool.and_eq_true, List.all_eq_true] at this
         exact this.1 i hi'

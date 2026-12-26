@@ -79,7 +79,7 @@ namespace Kept
 variable {K : BlockId → Prop}
 
 theorem refl (m : Mem) : Kept K m m :=
-  ⟨fun b blk h => .inr ⟨blk, h, rfl, fun _ => rfl⟩, fun b blk h => ⟨blk, h⟩⟩
+  ⟨fun _ blk h => .inr ⟨blk, h, rfl, fun _ => rfl⟩, fun _ blk h => ⟨blk, h⟩⟩
 
 /-- A protected block of `m'` is one of `m`'s, at the same address. -/
 theorem protected_old {m m' : Mem} (h : Kept K m m') {b : BlockId} {blk' : Block} (hk : K b)
