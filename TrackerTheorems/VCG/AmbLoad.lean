@@ -768,6 +768,65 @@ theorem BlkRel.setBytes {blk : Block} {cs : Nat → AByte} (hcs : ∀ j, ByteRel
             | none => rfl
             | some q => exact absurd (hov _ _ q (by simp) (hidx pv) e) ho
 
+theorem encode_noFrag {c : Chunk} {v : Val} {bs : List AByte} (hv : NoFragVal v) (he : encode c v = some bs) :
+    ∀ o ∈ bs, ∀ p k, o ≠ .frag p k := by
+  obtain ⟨hp, hm⟩ := hv
+  intro o ho p k e
+  subst e
+  unfold encode at he
+  split at he <;> (try (cases he; simp at ho; done))
+  · exact hp _ rfl
+  · exact hp _ rfl
+  · split at he
+    · cases he; exact hm _ rfl _ ho p k rfl
+    · cases he
+  · cases he
+
+/-- **Related values encode to related bytes.** -/
+theorem VRel.encode {c : Chunk} {v vv : Val} {bs : List AByte} (hv : VRel K M v vv) (he : encode c v = some bs) :
+    ∃ bsv, encode c vv = some bsv ∧ StoreBytes K M bs bsv := by
+  rcases hv with ⟨rfl, hn⟩ | ⟨p, pv, rfl, rfl, hp⟩
+  · exact ⟨bs, he, .inl ⟨rfl, encode_noFrag hn he⟩⟩
+  · have hc : (c = .ptr ∨ c = .fnPtr) ∧ bs = (List.range 8).map (fun i => .frag p i) := by
+      unfold Mem.encode at he; split at he <;> simp_all
+    obtain ⟨hc | hc, rfl⟩ := hc <;> subst hc <;> exact ⟨_, rfl, .inr ⟨p, pv, hp, rfl, rfl⟩⟩
+
+/-- **A block changed alike** in `M` and its view, its size, address and
+exposure kept, the blocks after it related. -/
+theorem MRel.update_blk (h : MRel K M V) {x : BlockId} {blk blk' blkv' : Block} (hx : M.blocks x = some blk)
+    (hs : blk'.size = blk.size) (ha : blk'.addr = blk.addr) (he : blk'.exposed = blk.exposed)
+    (hr : BlkRel K M blk' blkv') : MRel K (M.update x blk') (V.update x blkv') := by
+  have hk : MemKeep M (M.update x blk') := MemKeep.update hx hs (fun _ => ha) (fun h => he.trans h)
+  refine ⟨fun y => ?_, fun j hj => ?_, fun j hj => ?_, h.cons, fun j hj h' => ?_, ?_⟩
+  · by_cases e' : y = x
+    · subst e'; exact .inr ⟨blk', blkv', by simp [Mem.update], by simp [Mem.update], hr.mono hk⟩
+    · simp only [Mem.update, e', ↓reduceIte]
+      rcases h.blocks y with hn | ⟨b₁, b₂, h₁, h₂, hr'⟩
+      · exact .inl hn
+      · exact .inr ⟨b₁, b₂, h₁, h₂, hr'.mono hk⟩
+  · exact h.choiceK j ((InK.congr hk.rep).mp hj)
+  · exact h.choice j (fun h' => hj ((InK.congr hk.rep).mpr h'))
+  · exact h.fresh j hj ((InK.congr hk.rep).mp h')
+  · have e₁ := h.rest
+    simp only [Mem.update]
+    rw [← e₁]
+
+/-- **A store through related pointers of related values, made alike in
+the view**, of a positive width: the memories after it related. -/
+theorem MRel.store (hpl : PlIff K) (h : MRel K M V) {p pv : Ptr} (hp : PRel K M p pv) {v vv : Val}
+    (hv : VRel K M v vv) {c : Chunk} {al : Nat} {b off : Nat} {M' : Mem} (hc : 0 < c.size)
+    (hs : Store M c al p v b off M') : ∃ V', Store V c al pv vv b off V' ∧ MRel K M' V' ∧ MemKeep M M' := by
+  cases hs with
+  | @mk blk bs hr hb hwr he =>
+    have hr' := h.resolve (hpl _ _ h) hp hc hr
+    obtain ⟨cs, hvb, hcs, hw⟩ := h.blocks_some hb
+    obtain ⟨bsv, he', hsb⟩ := hv.encode he
+    have hk₁ := memKeep_commit M p true
+    have h₁ := h.commit hp
+    have hb₁ : (M.commit p true).blocks b = some blk := by rw [PtrTo.commit_blocks]; exact hb
+    have hrel := BlkRel.setBytes (fun j => (hcs j).mono hk₁) (fun o => (hw o).mono hk₁) (off := off) (hsb.mono hk₁)
+    refine ⟨_, .mk hr' hvb hwr he', h₁.update_blk hb₁ rfl rfl rfl hrel, hk₁.trans (MemKeep.update hb₁ rfl (fun _ => rfl) id)⟩
+
 end
 
 end VerifiedCC.Logic.VCG
