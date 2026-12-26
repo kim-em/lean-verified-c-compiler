@@ -1,0 +1,1421 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import TrackerTheorems.VCG.PIncRd
+import TrackerTheorems.VCG.ReachEngines
+import TrackerTheorems.VCG.ReachPtrCompound
+
+/-!
+# `(x = (*I₁ op *I₂)) cmp R`, `I₁`, `I₂` pointer increments
+
+naugraph.c:269 and 280, `if ((x = ((*set1++) & (*set2++))) != 0)`:
+the comparison with a pure `R` of the assignment to an integer variable
+`x` of the integer arithmetic of two reads `*I₁`, `*I₂` (`PIncRd.lean`),
+each `Iᵢ` a `++`/`--` on its own pointer variable. Three stores: `I₁`'s,
+`I₂`'s and the assignment's. Each is made at once or deferred, and a
+deferred one may be lifted through every node above it (`Red.pendLift`)
+and made at any point after (`Red.pendFire`), in any order with the
+others. They are to distinct blocks (`b₁`, `b₂`, `x`'s `bx`), which no
+read of the expression reads, so every order makes the same memory, and
+every execution reaches the comparison of `x`'s new value with `R`'s, the
+three stores made (`reach_rdAsgCmp`).
+
+The forms are by level, each with the status of the three stores inside
+it (`PSt`): the arithmetic (`AR`, over the reads' `RRd`), the assignment
+(`AS`), the comparison (`CM`). The memory of a form at the top is the
+initial memory with the stores of status `out` made (`RAC.ap`); a form's
+lemmas take the facts of the memory (`RAC.Mf`), and a step moves one
+store's status (`Adv3`).
+-/
+
+namespace VerifiedCC.Logic.VCG
+
+open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Sem VerifiedCC.Logic LeanCFrontend LeanCFrontend.Ast
+  TrackerTheorems.Run
+
+/-! ### Footprints -/
+
+/-- Every touch of `fp` is to a block `W` holds of, or a read of one `R`
+holds of. -/
+def TW (W R : BlockId → Prop) (fp : Footprint) : Prop := ∀ t ∈ fp, W t.blk ∨ (R t.blk ∧ t.write = false)
+
+theorem TW.append {W R : BlockId → Prop} {f g : Footprint} (hf : TW W R f) (hg : TW W R g) : TW W R (f ++ g) := by
+  intro t ht
+  rcases List.mem_append.1 ht with ht | ht
+  · exact hf t ht
+  · exact hg t ht
+
+theorem TW.mono {W R W' R' : BlockId → Prop} {f : Footprint} (h : TW W R f) (hw : ∀ b, W b → W' b)
+    (hr : ∀ b, R b → R' b) : TW W' R' f := by
+  intro t ht
+  rcases h t ht with h | ⟨h, h'⟩
+  · exact .inl (hw _ h)
+  · exact .inr ⟨hr _ h, h'⟩
+
+theorem TIn.tw {bw br : BlockId} {fp : Footprint} {W R : BlockId → Prop} (h : TIn bw br fp) (hw : W bw)
+    (hr : R br) : TW W R fp := by
+  intro t ht
+  rcases h t ht with h | ⟨h, h'⟩
+  · exact .inl (h ▸ hw)
+  · exact .inr ⟨h ▸ hr, h'⟩
+
+/-- Two footprints whose writes are each to blocks the other neither
+reads nor writes do not conflict. -/
+theorem not_conflict_tw {W R W' R' : BlockId → Prop} {f g : Footprint} (hf : TW W R f) (hg : TW W' R' g)
+    (h₁ : ∀ b, W b → ¬ W' b ∧ ¬ R' b) (h₂ : ∀ b, W' b → ¬ R b) : ¬ Conflict f g := by
+  rintro ⟨x, hx, y, hy, hs, hw⟩
+  have e := hs.2.2.1
+  rcases hf x hx with h | ⟨h, hxw⟩ <;> rcases hg y hy with h' | ⟨h', hyw⟩
+  · exact (h₁ _ h).1 (e ▸ h')
+  · exact (h₁ _ h).2 (e ▸ h')
+  · exact h₂ _ h' (e ▸ h)
+  · rw [hxw, hyw] at hw; simp at hw
+
+theorem not_conflict_nil_left {g : Footprint} : ¬ Conflict [] g := by
+  rintro ⟨x, hx, -⟩; cases hx
+
+theorem not_conflict_nil_right {f : Footprint} : ¬ Conflict f [] := by
+  rintro ⟨x, -, y, hy, -⟩; cases hy
+
+/-- No write of `fp` clashes with a write to a block `fp` does not write. -/
+theorem not_writeClash_of {fp : Footprint} {t : Touch} (h : ∀ x ∈ fp, x.write = true → x.blk ≠ t.blk) :
+    ¬ WriteClash fp t := by
+  rintro ⟨x, hx, hw, -, hs⟩
+  exact h x hx hw hs.2.2.1
+
+/-! ### The assignment's node, its right operand any value -/
+
+/-- `lhs` is a non-volatile integer variable of block `b`, written with
+chunk `.int n s` at alignment `al` (`Asg.var`). -/
+def AsgX (X : Ctx) (lhs : Ast.Expr) (b n : Nat) (s : Bool) (al : Nat) : Prop :=
+  ∃ r t l, lhs = .mk (.var r) t .lvalue l ∧ refBlock X r = some b ∧ intTy t = true ∧ declVol X r = false ∧
+    accessOf X.L.target (X.L.enums X.act.unit) t = some (.int n s, al)
+
+/-- The forms of the variable: its source or its cell. -/
+abbrev XK (lhs : Ast.Expr) (b : BlockId) (k : RExpr) : Prop := k = .src lhs ∨ k = .loc (.blk b 0 .whole) []
+
+section
+variable {X : Ctx} {lhs : Ast.Expr} {b n : Nat} {s : Bool} {al : Nat}
+
+theorem AsgX.pe (h : AsgX X lhs b n s al) {M : Mem} {k : RExpr} (hk : XK lhs b k) : PE X M lhs k := by
+  obtain ⟨r, t, l, rfl, hb, -⟩ := h
+  rcases hk with rfl | rfl
+  · exact .src (.inr (.inl ⟨r, t, l, rfl, by simp [hb]⟩))
+  · exact .loc hb
+
+theorem AsgX.xk (h : AsgX X lhs b n s al) {M : Mem} {k : RExpr} (hk : PE X M lhs k) : XK lhs b k := by
+  obtain ⟨r, t, l, rfl, hb, -⟩ := h
+  rcases hk.var_cases with h | ⟨b', hb', h⟩
+  · exact .inl h
+  · rw [hb] at hb'; cases hb'; exact .inr h
+
+theorem XK.touched {k : RExpr} (h : XK lhs b k) : k.touched = [] := by
+  rcases h with rfl | rfl <;> rfl
+
+theorem XK.not_pend {k : RExpr} (h : XK lhs b k) {st : PendStore} {e : RExpr} : k ≠ .pend st e := by
+  rcases h with rfl | rfl <;> simp
+
+/-- The steps of the node with its operands evaluated that make a
+value: the store. -/
+theorem AsgX.red_val (h : AsgX X lhs b n s al) {M : Mem} (hc : CellAt M b n al) {rhs : Ast.Expr} {ty : QualType}
+    {kl : RExpr} (hl : XK lhs b kl) {v : Int} {f₂ : Footprint} {v' : Val} {fp' : Footprint} {M' : Mem}
+    (hred : Red X (.op (.assign lhs rhs) ty [kl, .val (.int v) f₂]) M (.val v' fp') M') :
+    v' = .int v ∧ M' = storeMem M b n v ∧ fp' = f₂ ++ [asgTouch lhs b n s] := by
+  obtain ⟨r, t, l, rfl, hb, hit, hdv, ha⟩ := h
+  obtain ⟨ik, htk, hkb, htv⟩ := intTy_ty hit
+  cases hred
+  all_goals first
+    | (simp [Ast.Expr.ty, htv] at *; done)
+    | (simp [Ast.Expr.ty, htk] at *; done)
+    | (rcases hl with hl | hl <;> cases hl; done)
+    | skip
+  have hacc := ‹accessOf X.L.target (X.L.enums X.act.unit) (Expr.mk _ t _ _).ty = some _›
+  have hst := ‹M.Store _ _ _ _ _ _ _›
+  simp only [Ast.Expr.ty, ha, Option.some.injEq, Prod.mk.injEq] at hacc
+  obtain ⟨rfl, rfl⟩ := hacc
+  rcases hl with hl | hl
+  · cases hl
+  · cases hl
+    obtain ⟨rfl, rfl, rfl⟩ := store_cell_inv hc hst
+    refine ⟨rfl, rfl, ?_⟩
+    simp [asgTouch, Chunk.size, MemberRepr, memberPath, touchKindAt, rootedLv]
+
+/-- **The steps of the node**, its operands evaluated: the store, made or
+deferred. -/
+theorem AsgX.red_node (h : AsgX X lhs b n s al) {M : Mem} (hc : CellAt M b n al) {rhs : Ast.Expr} {ty : QualType}
+    {kl : RExpr} (hl : XK lhs b kl) {v : Int} {f₂ : Footprint} {r' : RExpr} {M' : Mem}
+    (hred : Red X (.op (.assign lhs rhs) ty [kl, .val (.int v) f₂]) M r' M') :
+    (r' = .val (.int v) (f₂ ++ [asgTouch lhs b n s]) ∧ M' = storeMem M b n v) ∨
+      (r' = .pend (asgPend b n v) (.val (.int v) (f₂ ++ [asgTouch lhs b n s])) ∧ M' = M) := by
+  match r', hred with
+  | .val v' fp', hred =>
+    obtain ⟨rfl, rfl, rfl⟩ := h.red_val hc hl hred
+    exact .inl ⟨rfl, rfl⟩
+  | .pend st e, hred =>
+    cases hred with
+    | @defer n' ty' p f ks m₀ v₀ fp₀ m₂ l₀ t₀ blk₁ blk₂ hsl hnc hin hlast hw hb₁ hb₂ hcm =>
+      obtain ⟨rfl, rfl, rfl⟩ := h.red_val hc hl hin
+      simp at hlast
+      subst hlast
+      refine .inr ⟨?_, ?_⟩
+      · obtain ⟨blk, hb, hok⟩ := hc
+        simp only [asgTouch] at hb₁ hb₂ ⊢
+        rw [hb] at hb₁; have hbe := Option.some.inj hb₁; subst hbe
+        simp [storeMem, hb, Mem.update] at hb₂
+        subst hb₂
+        have hlen : ((bytesOfInt n v).map VerifiedCC.C.AByte.int).length = n := by simp [bytesOfInt]
+        have := getBytes_setBytes blk ((bytesOfInt n v).map VerifiedCC.C.AByte.int)
+        rw [hlen] at this
+        simp [asgPend, this, rmwNode]
+      · obtain ⟨blk, hb, hok⟩ := hc
+        simp only [asgTouch] at hb₁ hb₂ ⊢
+        rw [hb] at hb₁; have hbe := Option.some.inj hb₁; subst hbe
+        have hb₂' := hb₂
+        simp [storeMem, hb, Mem.update] at hb₂'
+        subst hb₂'
+        exact storeMem_revert hb
+    | @pendLift _ _ _ i _ _ _ _ hk =>
+      match i, hk with
+      | 0, hk => simp at hk; exact absurd hk hl.not_pend
+      | 1, hk => simp at hk
+  | .src _, hred => cases hred
+  | .loc _ _, hred =>
+    cases hred <;> first | (rcases hl with hl | hl <;> cases hl; done) | (simp [compoundLhs] at *; done)
+  | .op _ _ _, hred =>
+    cases hred <;> first | (rcases hl with hl | hl <;> cases hl; done) | (simp [compoundLhs] at *; done)
+  | .seqd _ _ _ _, hred =>
+    cases hred <;> first | (rcases hl with hl | hl <;> cases hl; done) | (simp [compoundLhs, vmStride] at *; done)
+  | .hole _, hred =>
+    cases hred <;> first | (rcases hl with hl | hl <;> cases hl; done) | (simp [compoundLhs, vmStride] at *; done)
+
+/-- The node's steps, its right operand pending: the store lifted. -/
+theorem AsgX.red_kpend (h : AsgX X lhs b n s al) {rhs : Ast.Expr} {ty : QualType} {kl : RExpr} (hl : XK lhs b kl)
+    {st : PendStore} {e r' : RExpr} {M M' : Mem}
+    (hred : Red X (.op (.assign lhs rhs) ty [kl, .pend st e]) M r' M') :
+    r' = .pend st (.op (.assign lhs rhs) ty [kl, e]) ∧ M' = M := by
+  obtain ⟨r, t, l, rfl, hb, hit, hdv, ha⟩ := h
+  cases hred
+  case pendLift i _ _ _ hk =>
+    match i, hk with
+    | 0, hk => simp at hk; exact absurd hk hl.not_pend
+    | 1, hk => simp at hk; obtain ⟨rfl, rfl⟩ := hk; exact ⟨rfl, rfl⟩
+  all_goals first
+    | (rcases hl with hl | hl <;> cases hl; done)
+    | (cases ‹Red _ (.op _ _ _) _ (.val _ _) _›; done)
+    | (cases ‹Red _ (.op _ _ _) _ (.val _ _) _› <;> simp_all; done)
+    | (simp_all [compoundLhs]; done)
+
+/-- The node has no step when its right operand is neither done nor
+pending, or its left one is not done. -/
+theorem AsgX.red_np (h : AsgX X lhs b n s al) {rhs : Ast.Expr} {ty : QualType} {kl kr r' : RExpr} {M M' : Mem}
+    (hl : XK lhs b kl) (hkr : ∀ st e, kr ≠ .pend st e)
+    (hred : Red X (.op (.assign lhs rhs) ty [kl, kr]) M r' M') :
+    kl = .loc (.blk b 0 .whole) [] ∧ ∃ w f₂, kr = .val w f₂ := by
+  obtain ⟨r, t, l, rfl, hb, hit, hdv, ha⟩ := h
+  cases hred
+  case pendLift i _ _ _ hk =>
+    match i, hk with
+    | 0, hk => simp at hk; exact absurd hk hl.not_pend
+    | 1, hk => simp at hk; exact absurd hk (hkr _ _)
+  all_goals first
+    | (rcases hl with hl | hl <;> cases hl; done)
+    | (rcases hl with hl | hl <;> cases hl; exact ⟨rfl, _, _, rfl⟩)
+    | (cases ‹Red _ (.op _ _ _) _ (.val _ _) _› <;>
+        first
+          | (rcases hl with hl | hl <;> cases hl; done)
+          | (rcases hl with hl | hl <;> cases hl; exact ⟨rfl, _, _, rfl⟩)
+          | (simp_all [compoundLhs]; done))
+    | (simp_all [compoundLhs]; done)
+
+/-- The node with its operands evaluated has a step, in a memory where
+the variable's object is a cell, when the right operand does not write
+the variable's block. -/
+theorem AsgX.red_exists (h : AsgX X lhs b n s al) {M : Mem} (hc : CellAt M b n al) {rhs : Ast.Expr} {ty : QualType}
+    {v : Int} {f₂ : Footprint} (hf : ∀ t ∈ f₂, t.write = true → t.blk ≠ b) :
+    ∃ r' m', Red X (.op (.assign lhs rhs) ty [.loc (.blk b 0 .whole) [], .val (.int v) f₂]) M r' m' := by
+  obtain ⟨r, t, l, rfl, hb, hit, hdv, ha⟩ := h
+  obtain ⟨ik, htk, hkb, htv⟩ := intTy_ty hit
+  refine ⟨_, _, .assign (by simpa [Ast.Expr.ty] using htv) (by simpa [Ast.Expr.ty] using ha) ?_ (store_cell hc v)
+    (not_writeClash_of fun x hx hw => by simpa using hf x (by simpa using hx) hw)⟩
+  exact noConflict_pair not_conflict_nil_left not_conflict_nil_right
+
+/-- **The node is not undefined**, its right operand, once done, a value
+not writing the variable's block. -/
+theorem AsgX.not_redUB (h : AsgX X lhs b n s al) {M : Mem} (hc : CellAt M b n al) {rhs : Ast.Expr} {ty : QualType}
+    {kl kr : RExpr} (hl : XK lhs b kl) {v : Int}
+    (hkr : kr.done.isSome → ∃ f₂, kr = .val (.int v) f₂ ∧ ∀ t ∈ f₂, t.write = true → t.blk ≠ b) :
+    ¬ RedUB X (.op (.assign lhs rhs) ty [kl, kr]) M := by
+  have h' := h
+  obtain ⟨r, t, l, rfl, hb, hit, hdv, ha⟩ := h
+  obtain ⟨ik, htk, hkb, htv⟩ := intTy_ty hit
+  intro hu
+  cases hu with
+  | placed hrm hs hn =>
+    have hdl := hs.1 kl (by simp)
+    obtain ⟨f₂, rfl, hf⟩ := hkr (hs.1 _ (by simp))
+    rcases hl with rfl | rfl
+    · simp [RExpr.done] at hdl
+    · exact hn (h'.red_exists (cellAt_revealMore hrm hc) hf)
+  | picked _ hrc =>
+    obtain ⟨_, _, _, _, hrt, -⟩ := hrc
+    simp [readTarget] at hrt
+  | volObj hacc htv' hen hva hres hb₁ hvt hs =>
+    rcases hl with rfl | rfl
+    · simp [accessed] at hacc
+    cases kr <;> simp only [accessed, reduceCtorEq, Option.some.injEq, Prod.mk.injEq] at hacc
+    obtain ⟨rfl, rfl, rfl⟩ := hacc
+    obtain ⟨hbe, rfl⟩ := resolve_blk_inv (by simpa [Mem.norm] using hres)
+    subst hbe
+    obtain ⟨blk, hbk, hok⟩ := hc
+    rw [hbk] at hb₁; cases hb₁
+    exact not_volTouch (by simpa using namedObj_var hdv) hok.2.2.2.2.2.2.1 hvt
+  | volCplxStore hvol => simp [Ast.Expr.ty, htv] at hvol
+  | nullptrAccess hn =>
+    rcases hl with rfl | rfl <;> cases kr <;> simp [NullptrRedex, Ast.Expr.ty, htk] at hn
+  | bitField _ hbf => cases hbf; rcases hl with hl | hl <;> cases hl
+  | volBitField hba => rcases hl with rfl | rfl <;> simp [bfAccessed] at hba
+  | volAgg hacc _ _ htc =>
+    rcases hl with rfl | rfl
+    · simp [accessed] at hacc
+    cases kr <;> simp only [accessed, reduceCtorEq, Option.some.injEq, Prod.mk.injEq] at hacc
+    obtain ⟨rfl, rfl, rfl⟩ := hacc
+    simp [Ast.Expr.ty, htk] at htc
+  | earlyRead hl' => simp [compoundLhs] at hl'
+  | earlyVolObj hl' => simp [compoundLhs] at hl'
+  | volVa hva => simp [vaAccessed] at hva
+
+end
+
+section
+variable {L : Linked} {a : Act} {lhs : Ast.Expr} {b n : Nat} {s : Bool} {al : Nat}
+
+/-- **The assignment's node is inert** (`AsgX.not_redUB`). -/
+theorem AsgX.inert_node (h : AsgX ⟨L, a⟩ lhs b n s al) {M : Mem} (hc : CellAt M b n al) {rhs : Ast.Expr}
+    {ty : QualType} {kl kr : RExpr} (hl : XK lhs b kl) {v : Int}
+    (hkr : kr.done.isSome → ∃ f₂, kr = .val (.int v) f₂ ∧ ∀ t ∈ f₂, t.write = true → t.blk ≠ b) :
+    Inert L a M (.op (.assign lhs rhs) ty [kl, kr]) := by
+  have h' := h
+  obtain ⟨r, t, l, rfl, hb, hit, hdv, ha⟩ := h
+  obtain ⟨ik, htk, hkb, htv⟩ := intTy_ty hit
+  exact {
+    notBuiltin := rfl
+    notCall := by intros; simp
+    notVol := by
+      intro _ _ _ _ hv
+      cases hv with
+      | store hvol => simp [Ast.Expr.ty, htv] at hvol
+    notVolRedex := by
+      rcases hl with rfl | rfl <;> cases kr <;> simp [VolRedex, Ast.Expr.ty, htv]
+    notAtomic := by intro _ _ _ _ _ h; cases h
+    notAtomicVol := by intro _ _ _ _ _ h; cases h
+    notAtomicRedex := by simp [AtomicRedex, AtomicNodeIn]
+    notAtomicUBSome := by intro _ _ h; cases h
+    notAgg := by
+      intro _ _ _ he hagg
+      cases he
+      simp [AggNodeIn, Ast.Expr.ty, htk] at hagg
+    notStmtExpr := by intros; simp
+    notVolRMW := by intro _ _ _ _ _ _ _ h; cases h
+    notVolRMWRedex := by simp [VolRMWRedex]
+    notUB := h'.not_redUB hc hl hkr
+    slice := fun hs => by
+      have hdl := hs.1 kl (by simp)
+      obtain ⟨f₂, rfl, hf⟩ := hkr (hs.1 _ (by simp))
+      rcases hl with rfl | rfl
+      · simp [RExpr.done] at hdl
+      · exact h'.red_exists hc hf }
+
+/-- The assignment's pending store over any expression is inert. -/
+theorem inert_asgPend {M : Mem} (hc : CellAt M b n al) {v : Int} {e : RExpr} :
+    Inert L a M (.pend (asgPend b n v) e) := by
+  have hfire : ∀ m₁, CellAt m₁ b n al → ∃ r' m', Red ⟨L, a⟩ (.pend (asgPend b n v) e) m₁ r' m' := by
+    intro m₁ hc
+    obtain ⟨blk, hb, hok⟩ := hc
+    exact ⟨_, _, .pendFire (by simpa [asgPend] using hb) hok.2.1⟩
+  exact {
+    notBuiltin := rfl
+    notCall := by intros; simp
+    notVol := by intro _ _ _ _ h; cases h
+    notVolRedex := by simp [VolRedex]
+    notAtomic := by intro _ _ _ _ _ h; cases h
+    notAtomicVol := by intro _ _ _ _ _ h; cases h
+    notAtomicRedex := by simp [AtomicRedex]
+    notAtomicUBSome := by intro _ _ h; cases h
+    notAgg := by intros; simp_all
+    notStmtExpr := by intros; simp
+    notVolRMW := by intro _ _ _ _ _ _ _ h; cases h
+    notVolRMWRedex := by simp [VolRMWRedex]
+    notUB := by
+      intro hu
+      cases hu with
+      | placed hrm _ hn => exact hn (hfire _ (cellAt_revealMore hrm hc))
+      | picked _ hrc => obtain ⟨_, _, _, _, hrt, -⟩ := hrc; simp [readTarget] at hrt
+      | volObj hacc => simp [accessed] at hacc
+      | nullptrAccess hn => simp [NullptrRedex] at hn
+      | bitField _ hbf => cases hbf
+      | volBitField hba => simp [bfAccessed] at hba
+      | volAgg hacc => simp [accessed] at hacc
+      | volVa hva => simp [vaAccessed] at hva
+    slice := fun _ => hfire _ hc }
+
+/-- The assignment's pending store fires: the store made. -/
+theorem red_asgPend {M : Mem} (hc : CellAt M b n al) {v : Int} {e r' : RExpr} {M' : Mem}
+    (hred : Red ⟨L, a⟩ (.pend (asgPend b n v) e) M r' M') : r' = e ∧ M' = storeMem M b n v := by
+  cases hred with
+  | pendFire hb hal =>
+    obtain ⟨blk, hb', hok⟩ := hc
+    simp only [asgPend] at hb
+    rw [hb'] at hb; cases hb
+    exact ⟨rfl, by simp [storeMem, hb', asgPend]⟩
+
+end
+
+/-! ### The arithmetic node -/
+
+section
+variable {L : Linked} {a : Act} {M : Mem}
+
+/-- **The arithmetic node is inert** when its operands, once values, are
+integers whose arithmetic is defined, of footprints not conflicting. -/
+theorem inert_arithRd {o : ArithOp} {kb : ArithKind} {A B : Ast.Expr} {fe : Bool} {ty : QualType} {k₀ k₁ : RExpr}
+    (hv : ∀ f₁ f₂, k₀.done = some f₁ → k₁.done = some f₂ → ∃ x y s w r, k₀ = .val (.int x) f₁ ∧
+      k₁ = .val (.int y) f₂ ∧ arithIntOf kb = some (s, w) ∧ intArith o s w x y = some r ∧ NoConflict [f₁, f₂]) :
+    Inert L a M (.op (.arith o kb A B fe) ty [k₀, k₁]) := by
+  have hex : ∀ m₀, (∀ k ∈ [k₀, k₁], k.done.isSome) →
+      ∃ r' m', Red ⟨L, a⟩ (.op (.arith o kb A B fe) ty [k₀, k₁]) m₀ r' m' := by
+    intro m₀ hd
+    obtain ⟨f₁, hf₁⟩ := Option.isSome_iff_exists.mp (hd k₀ (by simp))
+    obtain ⟨f₂, hf₂⟩ := Option.isSome_iff_exists.mp (hd k₁ (by simp))
+    obtain ⟨x, y, s, w, r, rfl, rfl, hs, hr, hnc⟩ := hv f₁ f₂ hf₁ hf₂
+    exact ⟨_, _, .arith hs hnc hr⟩
+  exact {
+    notBuiltin := rfl
+    notCall := by intros; simp
+    notVol := by intro _ _ _ _ hv; cases hv
+    notVolRedex := by simp [VolRedex]
+    notAtomic := by intro _ _ _ _ _ h; cases h
+    notAtomicVol := by intro _ _ _ _ _ h; cases h
+    notAtomicRedex := by simp [AtomicRedex, AtomicNodeIn]
+    notAtomicUBSome := by intro _ _ h; cases h
+    notAgg := by intro _ _ _ he hagg; cases he; simp [AggNodeIn] at hagg
+    notStmtExpr := by intros; simp
+    notVolRMW := by intro _ _ _ _ _ _ _ h; cases h
+    notVolRMWRedex := by simp [VolRMWRedex]
+    notUB := by
+      intro hu
+      cases hu with
+      | placed hrm hs hn => exact hn (hex _ hs.1)
+      | picked _ hrc => obtain ⟨_, _, _, _, hrt, -⟩ := hrc; simp [readTarget] at hrt
+      | volObj hacc => simp [accessed] at hacc
+      | nullptrAccess hn => simp [NullptrRedex] at hn
+      | bitField _ hbf => cases hbf
+      | volBitField hba => simp [bfAccessed] at hba
+      | volAgg hacc => simp [accessed] at hacc
+      | volVa hva => simp [vaAccessed] at hva
+      | earlyRead hl => simp [compoundLhs] at hl
+      | earlyVolObj hl => simp [compoundLhs] at hl
+    slice := fun hs => hex _ hs.1 }
+
+/-- **The arithmetic node's steps**: the arithmetic of its operands'
+values, or the lift of a pending store of one of them. -/
+theorem red_arithRd {X : Ctx} {o : ArithOp} {kb : ArithKind} {A B : Ast.Expr} {fe : Bool} {ty : QualType}
+    {M M' : Mem} {k₁ k₂ r' : RExpr} {s : Bool} {w : Nat} (hk : arithIntOf kb = some (s, w))
+    (hred : Red X (.op (.arith o kb A B fe) ty [k₁, k₂]) M r' M') :
+    M' = M ∧ ((∃ x f₁ y f₂ r, k₁ = .val (.int x) f₁ ∧ k₂ = .val (.int y) f₂ ∧ intArith o s w x y = some r ∧
+        r' = .val (.int r) (f₁ ++ f₂)) ∨
+      (∃ st e, k₁ = .pend st e ∧ r' = .pend st (.op (.arith o kb A B fe) ty [e, k₂])) ∨
+      (∃ st e, k₂ = .pend st e ∧ r' = .pend st (.op (.arith o kb A B fe) ty [k₁, e]))) := by
+  cases hred with
+  | arith hs hnc hr => rw [hk] at hs; cases hs; exact ⟨rfl, .inl ⟨_, _, _, _, _, rfl, rfl, hr, rfl⟩⟩
+  | @pendLift _ _ _ i _ _ _ _ hi =>
+    match i, hi with
+    | 0, hi => simp at hi; subst hi; exact ⟨rfl, .inr (.inl ⟨_, _, rfl, rfl⟩)⟩
+    | 1, hi => simp at hi; subst hi; exact ⟨rfl, .inr (.inr ⟨_, _, rfl, rfl⟩)⟩
+  | _ => cases kb <;> simp_all [arithIntOf, arithFltOf, cplxArithOf, vmStride, storeLhs, compoundLhs]
+
+end
+
+/-! ### The syntax and premises -/
+
+/-- `f M` if the status is `out`, `M` otherwise. -/
+def cnd (s : PSt) (f : Mem → Mem) (M : Mem) : Mem := if s = .out then f M else M
+
+theorem cnd_ind {P : Mem → Prop} {s : PSt} {f : Mem → Mem} {M : Mem} (h : P M) (hf : s = .out → P (f M)) :
+    P (cnd s f M) := by
+  unfold cnd
+  split
+  · exact hf ‹_›
+  · exact h
+
+theorem cnd_out {f : Mem → Mem} {M : Mem} : cnd .out f M = f M := by simp [cnd]
+
+theorem cnd_not {s : PSt} {f : Mem → Mem} {M : Mem} (h : s ≠ .out) : cnd s f M = M := by simp [cnd, h]
+
+theorem cnd_comm {s : PSt} {f g : Mem → Mem} (h : ∀ M, f (g M) = g (f M)) (M : Mem) :
+    f (cnd s g M) = cnd s g (f M) := by
+  unfold cnd
+  split
+  · exact h M
+  · rfl
+
+/-- The syntax and numbers of `(x = (*I₁ op *I₂)) cmp R`: the reads
+`S₁`, `S₂` (`PRd`); the arithmetic `ob` of kind `kb`, of value `v`; the
+assignment to `lhs`, the cell at block `bx` read with chunk
+`.int nx sx` at alignment `alx`; the comparison with `R`, of value `y`. -/
+structure RAC where
+  S₁ : PRd
+  S₂ : PRd
+  ob : ArithOp
+  kb : ArithKind
+  feB : Bool
+  tyB : QualType
+  catB : ValueCat
+  locB : SrcPos
+  lhs : Ast.Expr
+  tyA : QualType
+  catA : ValueCat
+  locA : SrcPos
+  o : CmpOp
+  kc : CmpKind
+  R : Ast.Expr
+  fe' : Bool
+  ty : QualType
+  cat : ValueCat
+  loc : SrcPos
+  bx : BlockId
+  nx : Nat
+  sx : Bool
+  alx : Nat
+  v : Int
+  y : Int
+
+namespace RAC
+variable (S : RAC)
+
+/-- The arithmetic's node. -/
+abbrev nB : ExprNode := .arith S.ob S.kb S.S₁.Lc S.S₂.Lc S.feB
+/-- `*I₁ op *I₂`. -/
+abbrev B : Ast.Expr := .mk S.nB S.tyB S.catB S.locB
+/-- The assignment's node. -/
+abbrev nA : ExprNode := .assign S.lhs S.B
+/-- `x = (*I₁ op *I₂)`. -/
+abbrev A : Ast.Expr := .mk S.nA S.tyA S.catA S.locA
+/-- The comparison's node. -/
+abbrev nE : ExprNode := .cmp S.o S.kc S.A S.R S.fe'
+/-- `(x = (*I₁ op *I₂)) cmp R`. -/
+abbrev E : Ast.Expr := .mk S.nE S.ty S.cat S.loc
+/-- The assignment's pending store. -/
+abbrev aP : PendStore := asgPend S.bx S.nx S.v
+/-- The memory after the assignment's store. -/
+abbrev mA (M : Mem) : Mem := storeMem M S.bx S.nx S.v
+/-- The comparison's value. -/
+abbrev z : Int := cmpRes S.o S.v S.y
+
+/-- The blocks written by the reads. -/
+abbrev W₂ (b : BlockId) : Prop := b = S.S₁.bx ∨ b = S.S₂.bx
+/-- The blocks written. -/
+abbrev W₃ (b : BlockId) : Prop := S.W₂ b ∨ b = S.bx
+/-- The blocks read. -/
+abbrev Rd (b : BlockId) : Prop := b = S.S₁.bo ∨ b = S.S₂.bo
+
+/-- The memory after the stores of status `out`. -/
+def ap (m : Mem) (s₁ s₂ sa : PSt) : Mem := cnd sa S.mA (cnd s₂ S.S₂.mS (cnd s₁ S.S₁.mS m))
+
+end RAC
+
+/-- **The premises of `(x = (*I₁ op *I₂)) cmp R`** (module documentation),
+in the memory `m` before the stores. -/
+structure RAC.OK (L : Linked) (a : Act) (m : Mem) (S : RAC) : Prop where
+  r₁ : S.S₁.OK L a
+  r₂ : S.S₂.OK L a
+  m₁ : S.S₁.Mf m .pre
+  m₂ : S.S₂.Mf m .pre
+  ar : ∃ s w, arithIntOf S.kb = some (s, w) ∧ intArith S.ob s w S.S₁.c S.S₂.c = some S.v
+  asg : AsgX ⟨L, a⟩ S.lhs S.bx S.nx S.sx S.alx
+  cell : CellAt m S.bx S.nx S.alx
+  b₁₂ : S.S₁.bx ≠ S.S₂.bx
+  b₁x : S.S₁.bx ≠ S.bx
+  b₂x : S.S₂.bx ≠ S.bx
+  o₁₂ : S.S₁.bo ≠ S.S₂.bx
+  o₂₁ : S.S₂.bo ≠ S.S₁.bx
+  o₁x : S.S₁.bo ≠ S.bx
+  o₂x : S.S₂.bo ≠ S.bx
+  kc : cmpIsInt S.kc
+  rv : pureVal ⟨L, a⟩ m S.R = some S.y
+  agR : ∀ M e₀, Sub e₀ S.R → ValsAgree ⟨L, a⟩ M m e₀
+  av₁ : LoadsAvoid ⟨L, a⟩ m S.S₁.bx S.R
+  av₂ : LoadsAvoid ⟨L, a⟩ m S.S₂.bx S.R
+  avx : LoadsAvoid ⟨L, a⟩ m S.bx S.R
+
+/-- **The facts of a memory** the evaluation is in, the reads' stores of
+status `s₁`, `s₂`. -/
+structure RAC.Mf (S : RAC) (M : Mem) (s₁ s₂ : PSt) : Prop where
+  r₁ : S.S₁.Mf M s₁
+  r₂ : S.S₂.Mf M s₂
+  cell : CellAt M S.bx S.nx S.alx
+
+/-- `R`'s forms avoid the written blocks. -/
+abbrev RAC.Av (S : RAC) (k : RExpr) : Prop := TAvoid S.S₁.bx k ∧ TAvoid S.S₂.bx k ∧ TAvoid S.bx k
+
+/-- **How a step moves the three stores' statuses.** -/
+abbrev RAC.Adv3 (S : RAC) (s₁ s₂ sa s₁' s₂' sa' : PSt) (M M' : Mem) : Prop :=
+  (Adv S.S₁.mS s₁ s₁' M M' ∧ s₂' = s₂ ∧ sa' = sa) ∨ (s₁' = s₁ ∧ Adv S.S₂.mS s₂ s₂' M M' ∧ sa' = sa) ∨
+    (s₁' = s₁ ∧ s₂' = s₂ ∧ Adv S.mA sa sa' M M')
+
+/-! ### The forms -/
+
+section
+variable (L : Linked) (a : Act) (m : Mem) (S : RAC)
+
+/-- The forms of `*I₁ op *I₂`. -/
+inductive AR : RExpr → PSt → PSt → Prop
+  | src : AR (.src S.B) .pre .pre
+  | node {k₁ k₂ s₁ s₂} : RRd S.S₁ k₁ s₁ → RRd S.S₂ k₂ s₂ → AR (.op S.nB S.tyB [k₁, k₂]) s₁ s₂
+  | val {fp} : TW S.W₂ S.Rd fp → AR (.val (.int S.v) fp) .out .out
+  | p₁ {k s₂} : AR k .out s₂ → AR (.pend S.S₁.iP k) .inn s₂
+  | p₂ {k s₁} : AR k s₁ .out → AR (.pend S.S₂.iP k) s₁ .inn
+
+/-- The forms of `x = (*I₁ op *I₂)`. -/
+inductive AS : RExpr → PSt → PSt → PSt → Prop
+  | src : AS (.src S.A) .pre .pre .pre
+  | node {kl kr s₁ s₂} : XK S.lhs S.bx kl → AR S kr s₁ s₂ → AS (.op S.nA S.tyA [kl, kr]) s₁ s₂ .pre
+  | val {fp} : TW S.W₃ S.Rd fp → AS (.val (.int S.v) fp) .out .out .out
+  | p₁ {k s₂ sa} : AS k .out s₂ sa → AS (.pend S.S₁.iP k) .inn s₂ sa
+  | p₂ {k s₁ sa} : AS k s₁ .out sa → AS (.pend S.S₂.iP k) s₁ .inn sa
+  | pA {k s₁ s₂} : AS k s₁ s₂ .out → AS (.pend S.aP k) s₁ s₂ .inn
+
+/-- The forms of `(x = (*I₁ op *I₂)) cmp R`. -/
+inductive CM : RExpr → PSt → PSt → PSt → Prop
+  | src : CM (.src S.E) .pre .pre .pre
+  | node {kA kR s₁ s₂ sa} : AS S kA s₁ s₂ sa → PE ⟨L, a⟩ m S.R kR → S.Av kR →
+      CM (.op S.nE S.ty [kA, kR]) s₁ s₂ sa
+  | val {fp} : CM (.val (.int S.z) fp) .out .out .out
+  | p₁ {k s₂ sa} : CM k .out s₂ sa → CM (.pend S.S₁.iP k) .inn s₂ sa
+  | p₂ {k s₁ sa} : CM k s₁ .out sa → CM (.pend S.S₂.iP k) s₁ .inn sa
+  | pA {k s₁ s₂} : CM k s₁ s₂ .out → CM (.pend S.aP k) s₁ s₂ .inn
+
+end
+
+/-! ### The work left -/
+
+/-- In `*I₁ op *I₂`. -/
+def arW (S : RAC) : RExpr → Nat
+  | .src _ => ew S.S₁.lv + ew S.S₂.lv + 26
+  | .op _ _ [k₁, k₂] => rrW 3 S.S₁.lv k₁ + rrW 3 S.S₂.lv k₂ + 1
+  | .pend _ k => arW S k + 3
+  | _ => 0
+
+/-- In `x = (*I₁ op *I₂)`. -/
+def asW (S : RAC) : RExpr → Nat
+  | .src _ => ew S.lhs + ew S.S₁.lv + ew S.S₂.lv + 30
+  | .op _ _ [kl, kr] => W kl + arW S kr + 3
+  | .pend _ k => asW S k + 2
+  | _ => 0
+
+/-- In `(x = (*I₁ op *I₂)) cmp R`. -/
+def cmW (S : RAC) : RExpr → Nat
+  | .src _ => ew S.lhs + ew S.S₁.lv + ew S.S₂.lv + ew S.R + 32
+  | .op _ _ [kA, kR] => asW S kA + W kR + 1
+  | .pend _ k => cmW S k + 1
+  | _ => 0
+
+/-! ### Facts -/
+
+section
+variable {L : Linked} {a : Act} {m : Mem} {S : RAC}
+
+theorem RAC.Mf.out₁ {M : Mem} {s₁ s₂ : PSt} (h : S.Mf M s₁ s₂) : S.Mf M .out s₂ := ⟨h.r₁.out, h.r₂, h.cell⟩
+
+theorem RAC.Mf.out₂ {M : Mem} {s₁ s₂ : PSt} (h : S.Mf M s₁ s₂) : S.Mf M s₁ .out := ⟨h.r₁, h.r₂.out, h.cell⟩
+
+variable (hS : S.OK L a m)
+include hS
+
+theorem RAC.OK.nc₁₂ {f g : Footprint} (hf : TIn S.S₁.bx S.S₁.bo f) (hg : TIn S.S₂.bx S.S₂.bo g) :
+    ¬ Conflict f g := by
+  refine not_conflict_tw (W := (· = S.S₁.bx)) (R := (· = S.S₁.bo)) (W' := (· = S.S₂.bx)) (R' := (· = S.S₂.bo))
+    (hf.tw rfl rfl) (hg.tw rfl rfl) ?_ ?_
+  · rintro b rfl; exact ⟨hS.b₁₂, fun h => hS.o₂₁ h.symm⟩
+  · rintro b rfl h; exact hS.o₁₂ h.symm
+
+theorem RAC.OK.nc₂₁ {f g : Footprint} (hf : TIn S.S₂.bx S.S₂.bo f) (hg : TIn S.S₁.bx S.S₁.bo g) :
+    ¬ Conflict f g := by
+  refine not_conflict_tw (W := (· = S.S₂.bx)) (R := (· = S.S₂.bo)) (W' := (· = S.S₁.bx)) (R' := (· = S.S₁.bo))
+    (hf.tw rfl rfl) (hg.tw rfl rfl) ?_ ?_
+  · rintro b rfl; exact ⟨fun h => hS.b₁₂ h.symm, fun h => hS.o₁₂ h.symm⟩
+  · rintro b rfl h; exact hS.o₂₁ h.symm
+
+/-- The written blocks are not `x`'s, the read ones none written. -/
+theorem RAC.OK.w₂x {b : BlockId} (h : S.W₂ b) : b ≠ S.bx := by
+  rcases h with rfl | rfl
+  · exact hS.b₁x
+  · exact hS.b₂x
+
+theorem RAC.OK.rd_w₃ {b : BlockId} (hr : S.Rd b) (hw : S.W₃ b) : False := by
+  rcases hr with rfl | rfl <;> rcases hw with (h | h) | h
+  · exact hS.r₁.ne h
+  · exact hS.o₁₂ h
+  · exact hS.o₁x h
+  · exact hS.o₂₁ h
+  · exact hS.r₂.ne h
+  · exact hS.o₂x h
+
+end
+
+/-! ### `*I₁ op *I₂` -/
+
+section
+variable {L : Linked} {a : Act} {m : Mem} {S : RAC}
+
+theorem AR.touched {k : RExpr} {s₁ s₂ : PSt} (h : AR S k s₁ s₂) : TW S.W₂ S.Rd k.touched := by
+  induction h with
+  | src => intro t ht; cases ht
+  | node h₁ h₂ =>
+    simp only [RExpr.touched, touchedList, List.append_nil]
+    exact (h₁.touched.tw (.inl rfl) (.inl rfl)).append (h₂.touched.tw (.inr rfl) (.inr rfl))
+  | val hf => simpa [RExpr.touched] using hf
+  | p₁ _ ih => simpa [RExpr.touched] using ih
+  | p₂ _ ih => simpa [RExpr.touched] using ih
+
+theorem AR.done {k : RExpr} {s₁ s₂ : PSt} (h : AR S k s₁ s₂) (hd : k.done.isSome) :
+    s₁ = .out ∧ s₂ = .out ∧ ∃ fp, k = .val (.int S.v) fp ∧ TW S.W₂ S.Rd fp := by
+  cases h with
+  | val hf => exact ⟨rfl, rfl, _, rfl, hf⟩
+  | _ => simp [RExpr.done] at hd
+
+theorem AR.pend_inv {st : PendStore} {e : RExpr} {s₁ s₂ : PSt} (h : AR S (.pend st e) s₁ s₂) :
+    (st = S.S₁.iP ∧ s₁ = .inn ∧ AR S e .out s₂) ∨ (st = S.S₂.iP ∧ s₂ = .inn ∧ AR S e s₁ .out) := by
+  cases h with
+  | p₁ hk => exact .inl ⟨rfl, rfl, hk⟩
+  | p₂ hk => exact .inr ⟨rfl, rfl, hk⟩
+
+variable (hS : S.OK L a m)
+include hS
+
+theorem AR.nc {k : RExpr} {s₁ s₂ : PSt} (h : AR S k s₁ s₂) : ¬ ExprConflict k := by
+  induction h with
+  | src => exact not_exprConflict_src
+  | node h₁ h₂ =>
+    exact not_exprConflict_two h₁.nc h₂.nc
+      (not_kidsConflict_pair (hS.nc₁₂ h₁.touched h₂.touched) (hS.nc₂₁ h₂.touched h₁.touched))
+  | val => exact not_exprConflict_val
+  | p₁ _ ih => exact not_exprConflict_pend' ih
+  | p₂ _ ih => exact not_exprConflict_pend' ih
+
+theorem AR.inert {k r₀ x k' : RExpr} {s₁ s₂ : PSt} {M : Mem} (h : AR S k s₁ s₂) (hM : S.Mf M s₁ s₂)
+    (hp : Plug k r₀ x k') : Inert L a M r₀ := by
+  induction h generalizing r₀ x k' with
+  | src => obtain ⟨rfl, -⟩ := plug_src hp; exact inert_src (by intros; simp)
+  | node h₁ h₂ =>
+    rcases plug_pair hp with ⟨rfl, -⟩ | ⟨_, hp', -⟩ | ⟨_, hp', -⟩
+    · refine inert_arithRd fun f₁ f₂ hd₁ hd₂ => ?_
+      obtain ⟨-, fp₁, rfl, hf₁⟩ := h₁.done (by simp [hd₁])
+      obtain ⟨-, fp₂, rfl, hf₂⟩ := h₂.done (by simp [hd₂])
+      simp [RExpr.done] at hd₁ hd₂; subst hd₁ hd₂
+      obtain ⟨s, w, hs, hr⟩ := hS.ar
+      exact ⟨_, _, s, w, _, rfl, rfl, hs, hr, noConflict_pair (hS.nc₁₂ hf₁ hf₂) (hS.nc₂₁ hf₂ hf₁)⟩
+    · exact h₁.inert hS.r₁ hM.r₁ hp'
+    · exact h₂.inert hS.r₂ hM.r₂ hp'
+  | val => obtain ⟨rfl, -⟩ := plug_val hp; exact inert_val
+  | p₁ _ ih =>
+    cases hp with
+    | here => exact inert_ptrPend (hM.r₁.slot (by decide))
+    | pend hp' => exact ih hM.out₁ hp'
+  | p₂ _ ih =>
+    cases hp with
+    | here => exact inert_ptrPend (hM.r₂.slot (by decide))
+    | pend hp' => exact ih hM.out₂ hp'
+
+theorem AR.inertRet {k r₀ x k' : RExpr} {s₁ s₂ : PSt} {M : Mem} (h : AR S k s₁ s₂) (hM : S.Mf M s₁ s₂)
+    (hp : PlugRet k r₀ x k') : Inert L a M r₀ := by
+  induction h generalizing r₀ x k' with
+  | src => obtain ⟨rfl, -⟩ := plugRet_src hp; exact inert_src (by intros; simp)
+  | node h₁ h₂ =>
+    rcases plugRet_pair hp with rfl | ⟨_, hp'⟩ | ⟨_, hp'⟩
+    · refine inert_arithRd fun f₁ f₂ hd₁ hd₂ => ?_
+      obtain ⟨-, fp₁, rfl, hf₁⟩ := h₁.done (by simp [hd₁])
+      obtain ⟨-, fp₂, rfl, hf₂⟩ := h₂.done (by simp [hd₂])
+      simp [RExpr.done] at hd₁ hd₂; subst hd₁ hd₂
+      obtain ⟨s, w, hs, hr⟩ := hS.ar
+      exact ⟨_, _, s, w, _, rfl, rfl, hs, hr, noConflict_pair (hS.nc₁₂ hf₁ hf₂) (hS.nc₂₁ hf₂ hf₁)⟩
+    · exact h₁.inertRet hS.r₁ hM.r₁ hp'
+    · exact h₂.inertRet hS.r₂ hM.r₂ hp'
+  | val => obtain ⟨rfl, -⟩ := plugRet_val hp; exact inert_val
+  | p₁ _ ih =>
+    cases hp with
+    | here => exact inert_ptrPend (hM.r₁.slot (by decide))
+    | pend hp' => exact ih hM.out₁ hp'
+  | p₂ _ ih =>
+    cases hp with
+    | here => exact inert_ptrPend (hM.r₂.slot (by decide))
+    | pend hp' => exact ih hM.out₂ hp'
+
+/-- **The steps of `*I₁ op *I₂`.** -/
+theorem AR.step {k r₀ x k' : RExpr} {s₁ s₂ : PSt} {M M' : Mem} (h : AR S k s₁ s₂) (hM : S.Mf M s₁ s₂)
+    (hp : Plug k r₀ x k') (hred : Red ⟨L, a⟩ r₀ M x M') :
+    ∃ s₁' s₂', AR S k' s₁' s₂' ∧ S.Adv3 s₁ s₂ .pre s₁' s₂' .pre M M' ∧ arW S k' < arW S k := by
+  induction h generalizing r₀ x k' M' with
+  | src =>
+    obtain ⟨rfl, rfl⟩ := plug_src hp
+    cases hred with
+    | unfold hk' =>
+      simp [kidsOf] at hk'; subst hk'
+      exact ⟨_, _, .node .src .src, .inl ⟨.same, rfl, rfl⟩, by simp [arW, rrW]; omega⟩
+    | vmUnfold hk' => simp [vmKids] at hk'
+  | @node k₁ k₂ s₁ s₂ h₁ h₂ =>
+    rcases plug_pair hp with ⟨rfl, rfl⟩ | ⟨k₁', hp', rfl⟩ | ⟨k₂', hp', rfl⟩
+    · obtain ⟨s, w, hs, hr⟩ := hS.ar
+      obtain ⟨rfl, hv | ⟨st, e, rfl, rfl⟩ | ⟨st, e, rfl, rfl⟩⟩ := red_arithRd hs hred
+      · obtain ⟨x₁, f₁, x₂, f₂, r, rfl, rfl, hr', rfl⟩ := hv
+        obtain ⟨rfl, fp₁, he₁, hf₁⟩ := h₁.done (by simp [RExpr.done])
+        obtain ⟨rfl, fp₂, he₂, hf₂⟩ := h₂.done (by simp [RExpr.done])
+        cases he₁; cases he₂
+        rw [hr] at hr'; cases hr'
+        exact ⟨_, _, .val ((hf₁.tw (.inl rfl) (.inl rfl)).append (hf₂.tw (.inr rfl) (.inr rfl))),
+          .inl ⟨.same, rfl, rfl⟩, by simp [arW, rrW]⟩
+      · obtain ⟨rfl, rfl, he⟩ := h₁.pend_inv
+        exact ⟨_, _, .p₁ (.node he h₂), .inl ⟨.same, rfl, rfl⟩, by simp [arW, rrW]; omega⟩
+      · obtain ⟨rfl, rfl, he⟩ := h₂.pend_inv
+        exact ⟨_, _, .p₂ (.node h₁ he), .inl ⟨.same, rfl, rfl⟩, by simp [arW, rrW]; omega⟩
+    · obtain ⟨s₁', h₁', hadv, hw⟩ := h₁.step hS.r₁ 3 hM.r₁ hp' hred
+      exact ⟨_, _, .node h₁' h₂, .inl ⟨hadv, rfl, rfl⟩, by simp [arW]; omega⟩
+    · obtain ⟨s₂', h₂', hadv, hw⟩ := h₂.step hS.r₂ 3 hM.r₂ hp' hred
+      exact ⟨_, _, .node h₁ h₂', .inr (.inl ⟨rfl, hadv, rfl⟩), by simp [arW]; omega⟩
+  | val => obtain ⟨rfl, -⟩ := plug_val hp; cases hred
+  | @p₁ k s₂ hk ih =>
+    cases hp with
+    | here =>
+      obtain ⟨rfl, rfl⟩ := red_ptrPend (hM.r₁.slot (by decide)) hred
+      exact ⟨_, _, hk, .inl ⟨.made (by decide), rfl, rfl⟩, by simp [arW]⟩
+    | pend hp' =>
+      obtain ⟨s₁', s₂', hk', hadv, hw⟩ := ih hM.out₁ hp' hred
+      refine ⟨.inn, s₂', ?_, ?_, by simp [arW]; omega⟩
+      · rcases hadv with ⟨ha, -, -⟩ | ⟨rfl, -, -⟩ | ⟨rfl, -, -⟩
+        · obtain ⟨rfl, -⟩ := ha.out_inv; exact .p₁ hk'
+        · exact .p₁ hk'
+        · exact .p₁ hk'
+      · rcases hadv with ⟨ha, rfl, -⟩ | ⟨-, ha, -⟩ | ⟨-, rfl, ha⟩
+        · obtain ⟨-, rfl⟩ := ha.out_inv; exact .inl ⟨.same, rfl, rfl⟩
+        · exact .inr (.inl ⟨rfl, ha, rfl⟩)
+        · exact .inr (.inr ⟨rfl, rfl, ha⟩)
+  | @p₂ k s₁ hk ih =>
+    cases hp with
+    | here =>
+      obtain ⟨rfl, rfl⟩ := red_ptrPend (hM.r₂.slot (by decide)) hred
+      exact ⟨_, _, hk, .inr (.inl ⟨rfl, .made (by decide), rfl⟩), by simp [arW]⟩
+    | pend hp' =>
+      obtain ⟨s₁', s₂', hk', hadv, hw⟩ := ih hM.out₂ hp' hred
+      refine ⟨s₁', .inn, ?_, ?_, by simp [arW]; omega⟩
+      · rcases hadv with ⟨-, rfl, -⟩ | ⟨-, ha, -⟩ | ⟨-, rfl, -⟩
+        · exact .p₂ hk'
+        · obtain ⟨rfl, -⟩ := ha.out_inv; exact .p₂ hk'
+        · exact .p₂ hk'
+      · rcases hadv with ⟨ha, -, -⟩ | ⟨rfl, ha, -⟩ | ⟨rfl, -, ha⟩
+        · exact .inl ⟨ha, rfl, rfl⟩
+        · obtain ⟨-, rfl⟩ := ha.out_inv; exact .inl ⟨.same, rfl, rfl⟩
+        · exact .inr (.inr ⟨rfl, rfl, ha⟩)
+
+/-- `*I₁ op *I₂` not done has a step. -/
+theorem AR.exists {k : RExpr} {s₁ s₂ : PSt} {M : Mem} (h : AR S k s₁ s₂) (hM : S.Mf M s₁ s₂)
+    (hd : k.done = none) : ∃ r₀ x k' M', Plug k r₀ x k' ∧ Red ⟨L, a⟩ r₀ M x M' ∧ r₀.isBuiltin = false := by
+  cases h with
+  | src => exact ⟨_, _, _, _, .here, .unfold rfl, rfl⟩
+  | @node k₁ k₂ s₁ s₂ h₁ h₂ =>
+    cases hd₁ : k₁.done with
+    | none =>
+      obtain ⟨r₀, x', k', M', hp, hred, hb⟩ := h₁.exists hS.r₁ hM.r₁ hd₁
+      exact ⟨_, _, _, _, .kid (i := 0) rfl hp, hred, hb⟩
+    | some _ =>
+      cases hd₂ : k₂.done with
+      | none =>
+        obtain ⟨r₀, x', k', M', hp, hred, hb⟩ := h₂.exists hS.r₂ hM.r₂ hd₂
+        exact ⟨_, _, _, _, .kid (i := 1) rfl hp, hred, hb⟩
+      | some _ =>
+        obtain ⟨-, fp₁, rfl, hf₁⟩ := h₁.done (by simp [hd₁])
+        obtain ⟨-, fp₂, rfl, hf₂⟩ := h₂.done (by simp [hd₂])
+        obtain ⟨s, w, hs, hr⟩ := hS.ar
+        exact ⟨_, _, _, _, .here, .arith hs (noConflict_pair (hS.nc₁₂ hf₁ hf₂) (hS.nc₂₁ hf₂ hf₁)) hr, rfl⟩
+  | val => simp [RExpr.done] at hd
+  | p₁ =>
+    obtain ⟨blk, hb, hok, -⟩ := hM.r₁.slot (by decide)
+    exact ⟨_, _, _, _, .here, .pendFire (by simpa [ptrIncPend] using hb) hok.2.1, rfl⟩
+  | p₂ =>
+    obtain ⟨blk, hb, hok, -⟩ := hM.r₂.slot (by decide)
+    exact ⟨_, _, _, _, .here, .pendFire (by simpa [ptrIncPend] using hb) hok.2.1, rfl⟩
+
+end
+
+/-! ### `x = (*I₁ op *I₂)` -/
+
+section
+variable {L : Linked} {a : Act} {m : Mem} {S : RAC}
+
+theorem RAC.Adv3.wrap₁ {s₂ sa s₁' s₂' sa' : PSt} {M M' : Mem} (h : S.Adv3 .out s₂ sa s₁' s₂' sa' M M') :
+    s₁' = .out ∧ S.Adv3 .inn s₂ sa .inn s₂' sa' M M' := by
+  rcases h with ⟨ha, rfl, rfl⟩ | ⟨rfl, ha, rfl⟩ | ⟨rfl, rfl, ha⟩
+  · obtain ⟨rfl, rfl⟩ := ha.out_inv; exact ⟨rfl, .inl ⟨.same, rfl, rfl⟩⟩
+  · exact ⟨rfl, .inr (.inl ⟨rfl, ha, rfl⟩)⟩
+  · exact ⟨rfl, .inr (.inr ⟨rfl, rfl, ha⟩)⟩
+
+theorem RAC.Adv3.wrap₂ {s₁ sa s₁' s₂' sa' : PSt} {M M' : Mem} (h : S.Adv3 s₁ .out sa s₁' s₂' sa' M M') :
+    s₂' = .out ∧ S.Adv3 s₁ .inn sa s₁' .inn sa' M M' := by
+  rcases h with ⟨ha, rfl, rfl⟩ | ⟨rfl, ha, rfl⟩ | ⟨rfl, rfl, ha⟩
+  · exact ⟨rfl, .inl ⟨ha, rfl, rfl⟩⟩
+  · obtain ⟨rfl, rfl⟩ := ha.out_inv; exact ⟨rfl, .inl ⟨.same, rfl, rfl⟩⟩
+  · exact ⟨rfl, .inr (.inr ⟨rfl, rfl, ha⟩)⟩
+
+theorem RAC.Adv3.wrapA {s₁ s₂ s₁' s₂' sa' : PSt} {M M' : Mem} (h : S.Adv3 s₁ s₂ .out s₁' s₂' sa' M M') :
+    sa' = .out ∧ S.Adv3 s₁ s₂ .inn s₁' s₂' .inn M M' := by
+  rcases h with ⟨ha, rfl, rfl⟩ | ⟨rfl, ha, rfl⟩ | ⟨rfl, rfl, ha⟩
+  · exact ⟨rfl, .inl ⟨ha, rfl, rfl⟩⟩
+  · exact ⟨rfl, .inr (.inl ⟨rfl, ha, rfl⟩)⟩
+  · obtain ⟨rfl, rfl⟩ := ha.out_inv; exact ⟨rfl, .inl ⟨.same, rfl, rfl⟩⟩
+
+theorem AS.touched {k : RExpr} {s₁ s₂ sa : PSt} (h : AS S k s₁ s₂ sa) : TW S.W₃ S.Rd k.touched := by
+  induction h with
+  | src => intro t ht; cases ht
+  | node hk hr =>
+    simp only [RExpr.touched, touchedList, List.append_nil, hk.touched, List.nil_append]
+    exact hr.touched.mono (fun _ h => .inl h) (fun _ h => h)
+  | val hf => simpa [RExpr.touched] using hf
+  | p₁ _ ih => simpa [RExpr.touched] using ih
+  | p₂ _ ih => simpa [RExpr.touched] using ih
+  | pA _ ih => simpa [RExpr.touched] using ih
+
+theorem AS.done {k : RExpr} {s₁ s₂ sa : PSt} (h : AS S k s₁ s₂ sa) (hd : k.done.isSome) :
+    s₁ = .out ∧ s₂ = .out ∧ sa = .out ∧ ∃ fp, k = .val (.int S.v) fp ∧ TW S.W₃ S.Rd fp := by
+  cases h with
+  | val hf => exact ⟨rfl, rfl, rfl, _, rfl, hf⟩
+  | _ => simp [RExpr.done] at hd
+
+theorem AS.pend_inv {st : PendStore} {e : RExpr} {s₁ s₂ sa : PSt} (h : AS S (.pend st e) s₁ s₂ sa) :
+    (st = S.S₁.iP ∧ s₁ = .inn ∧ AS S e .out s₂ sa) ∨ (st = S.S₂.iP ∧ s₂ = .inn ∧ AS S e s₁ .out sa) ∨
+      (st = S.aP ∧ sa = .inn ∧ AS S e s₁ s₂ .out) := by
+  cases h with
+  | p₁ hk => exact .inl ⟨rfl, rfl, hk⟩
+  | p₂ hk => exact .inr (.inl ⟨rfl, rfl, hk⟩)
+  | pA hk => exact .inr (.inr ⟨rfl, rfl, hk⟩)
+
+theorem XK.nc {lhs : Ast.Expr} {b : BlockId} {k : RExpr} (h : XK lhs b k) : ¬ ExprConflict k := by
+  rcases h with rfl | rfl
+  · exact not_exprConflict_src
+  · exact not_exprConflict_loc
+
+variable (hS : S.OK L a m)
+include hS
+
+/-- The right operand, once done, does not write `x`'s block. -/
+theorem RAC.OK.ar_done {kr : RExpr} {s₁ s₂ : PSt} (hr : AR S kr s₁ s₂) (hd : kr.done.isSome) :
+    ∃ f₂, kr = .val (.int S.v) f₂ ∧ ∀ t ∈ f₂, t.write = true → t.blk ≠ S.bx := by
+  obtain ⟨-, -, fp, rfl, hf⟩ := hr.done hd
+  refine ⟨fp, rfl, fun t ht hw => ?_⟩
+  rcases hf t ht with h | ⟨-, h⟩
+  · exact hS.w₂x h
+  · rw [h] at hw; cases hw
+
+theorem AS.nc {k : RExpr} {s₁ s₂ sa : PSt} (h : AS S k s₁ s₂ sa) : ¬ ExprConflict k := by
+  induction h with
+  | src => exact not_exprConflict_src
+  | node hk hr =>
+    exact not_exprConflict_two hk.nc (hr.nc hS)
+      (not_kidsConflict_pair (by rw [hk.touched]; exact not_conflict_nil_left)
+        (by rw [hk.touched]; exact not_conflict_nil_right))
+  | val => exact not_exprConflict_val
+  | p₁ _ ih => exact not_exprConflict_pend' ih
+  | p₂ _ ih => exact not_exprConflict_pend' ih
+  | pA _ ih => exact not_exprConflict_pend' ih
+
+theorem AS.inert {k r₀ x k' : RExpr} {s₁ s₂ sa : PSt} {M : Mem} (h : AS S k s₁ s₂ sa) (hM : S.Mf M s₁ s₂)
+    (hp : Plug k r₀ x k') : Inert L a M r₀ := by
+  induction h generalizing r₀ x k' with
+  | src => obtain ⟨rfl, -⟩ := plug_src hp; exact inert_src (by intros; simp)
+  | node hk hr =>
+    rcases plug_pair hp with ⟨rfl, -⟩ | ⟨_, hp', -⟩ | ⟨_, hp', -⟩
+    · exact hS.asg.inert_node hM.cell hk (hS.ar_done hr)
+    · obtain ⟨_, he₀, -⟩ := plug_PE hp' (hS.asg.pe (M := M) hk); exact he₀.inert
+    · exact hr.inert hS hM hp'
+  | val => obtain ⟨rfl, -⟩ := plug_val hp; exact inert_val
+  | p₁ _ ih =>
+    cases hp with
+    | here => exact inert_ptrPend (hM.r₁.slot (by decide))
+    | pend hp' => exact ih hM.out₁ hp'
+  | p₂ _ ih =>
+    cases hp with
+    | here => exact inert_ptrPend (hM.r₂.slot (by decide))
+    | pend hp' => exact ih hM.out₂ hp'
+  | pA _ ih =>
+    cases hp with
+    | here => exact inert_asgPend hM.cell
+    | pend hp' => exact ih hM hp'
+
+theorem AS.inertRet {k r₀ x k' : RExpr} {s₁ s₂ sa : PSt} {M : Mem} (h : AS S k s₁ s₂ sa) (hM : S.Mf M s₁ s₂)
+    (hp : PlugRet k r₀ x k') : Inert L a M r₀ := by
+  induction h generalizing r₀ x k' with
+  | src => obtain ⟨rfl, -⟩ := plugRet_src hp; exact inert_src (by intros; simp)
+  | node hk hr =>
+    rcases plugRet_pair hp with rfl | ⟨_, hp'⟩ | ⟨_, hp'⟩
+    · exact hS.asg.inert_node hM.cell hk (hS.ar_done hr)
+    · obtain ⟨_, he₀⟩ := plugRet_PE hp' (hS.asg.pe (M := M) hk); exact he₀.inert
+    · exact hr.inertRet hS hM hp'
+  | val => obtain ⟨rfl, -⟩ := plugRet_val hp; exact inert_val
+  | p₁ _ ih =>
+    cases hp with
+    | here => exact inert_ptrPend (hM.r₁.slot (by decide))
+    | pend hp' => exact ih hM.out₁ hp'
+  | p₂ _ ih =>
+    cases hp with
+    | here => exact inert_ptrPend (hM.r₂.slot (by decide))
+    | pend hp' => exact ih hM.out₂ hp'
+  | pA _ ih =>
+    cases hp with
+    | here => exact inert_asgPend hM.cell
+    | pend hp' => exact ih hM hp'
+
+/-- **The steps of `x = (*I₁ op *I₂)`.** -/
+theorem AS.step {k r₀ x k' : RExpr} {s₁ s₂ sa : PSt} {M M' : Mem} (h : AS S k s₁ s₂ sa) (hM : S.Mf M s₁ s₂)
+    (hp : Plug k r₀ x k') (hred : Red ⟨L, a⟩ r₀ M x M') :
+    ∃ s₁' s₂' sa', AS S k' s₁' s₂' sa' ∧ S.Adv3 s₁ s₂ sa s₁' s₂' sa' M M' ∧ asW S k' < asW S k := by
+  induction h generalizing r₀ x k' M' with
+  | src =>
+    obtain ⟨rfl, rfl⟩ := plug_src hp
+    cases hred with
+    | unfold hk' =>
+      simp [kidsOf] at hk'; subst hk'
+      exact ⟨_, _, _, .node (.inl rfl) .src, .inl ⟨.same, rfl, rfl⟩, by simp [asW, arW, W]; omega⟩
+    | vmUnfold hk' => simp [vmKids] at hk'
+  | @node kl kr s₁ s₂ hk hr =>
+    rcases plug_pair hp with ⟨rfl, rfl⟩ | ⟨kl', hp', rfl⟩ | ⟨kr', hp', rfl⟩
+    · by_cases hpd : ∃ st e, kr = .pend st e
+      · obtain ⟨st, e, rfl⟩ := hpd
+        obtain ⟨rfl, rfl⟩ := hS.asg.red_kpend hk hred
+        rcases hr.pend_inv with ⟨rfl, rfl, he⟩ | ⟨rfl, rfl, he⟩
+        · exact ⟨_, _, _, .p₁ (.node hk he), .inl ⟨.same, rfl, rfl⟩, by simp [asW, arW]; omega⟩
+        · exact ⟨_, _, _, .p₂ (.node hk he), .inl ⟨.same, rfl, rfl⟩, by simp [asW, arW]; omega⟩
+      · have hnp : ∀ st e, kr ≠ .pend st e := fun st e he => hpd ⟨st, e, he⟩
+        obtain ⟨rfl, w, f₂, rfl⟩ := hS.asg.red_np hk hnp hred
+        obtain ⟨rfl, rfl, fp, he, hf⟩ := hr.done (by simp [RExpr.done])
+        simp only [RExpr.val.injEq] at he
+        obtain ⟨rfl, rfl⟩ := he
+        have hf' : TW S.W₃ S.Rd (f₂ ++ [asgTouch S.lhs S.bx S.nx S.sx]) :=
+          (hf.mono (fun _ h => .inl h) (fun _ h => h)).append (fun t ht => by
+            simp at ht; subst ht; exact .inl (.inr rfl))
+        rcases hS.asg.red_node hM.cell hk hred with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+        · exact ⟨_, _, _, .val hf', .inr (.inr ⟨rfl, rfl, .made (by decide)⟩), by simp [asW, arW, W]⟩
+        · exact ⟨_, _, _, .pA (.val hf'), .inr (.inr ⟨rfl, rfl, .defer⟩), by simp [asW, arW, W]⟩
+    · obtain ⟨e₀, he₀, back⟩ := plug_PE hp' (hS.asg.pe (M := M) hk)
+      obtain ⟨rfl, hx, hw⟩ := red_PE he₀ hred
+      have := plug_W hp' hw
+      exact ⟨_, _, _, .node (hS.asg.xk (back hx)) hr, .inl ⟨.same, rfl, rfl⟩, by simp [asW]; omega⟩
+    · obtain ⟨s₁', s₂', hr', hadv, hw⟩ := hr.step hS hM hp' hred
+      exact ⟨_, _, _, .node hk hr', hadv, by simp [asW]; omega⟩
+  | val => obtain ⟨rfl, -⟩ := plug_val hp; cases hred
+  | @p₁ k s₂ sa hk ih =>
+    cases hp with
+    | here =>
+      obtain ⟨rfl, rfl⟩ := red_ptrPend (hM.r₁.slot (by decide)) hred
+      exact ⟨_, _, _, hk, .inl ⟨.made (by decide), rfl, rfl⟩, by simp [asW]⟩
+    | pend hp' =>
+      obtain ⟨s₁', s₂', sa', hk', hadv, hw⟩ := ih hM.out₁ hp' hred
+      obtain ⟨rfl, hadv'⟩ := hadv.wrap₁
+      exact ⟨_, _, _, .p₁ hk', hadv', by simp [asW]; omega⟩
+  | @p₂ k s₁ sa hk ih =>
+    cases hp with
+    | here =>
+      obtain ⟨rfl, rfl⟩ := red_ptrPend (hM.r₂.slot (by decide)) hred
+      exact ⟨_, _, _, hk, .inr (.inl ⟨rfl, .made (by decide), rfl⟩), by simp [asW]⟩
+    | pend hp' =>
+      obtain ⟨s₁', s₂', sa', hk', hadv, hw⟩ := ih hM.out₂ hp' hred
+      obtain ⟨rfl, hadv'⟩ := hadv.wrap₂
+      exact ⟨_, _, _, .p₂ hk', hadv', by simp [asW]; omega⟩
+  | @pA k s₁ s₂ hk ih =>
+    cases hp with
+    | here =>
+      obtain ⟨rfl, rfl⟩ := red_asgPend hM.cell hred
+      exact ⟨_, _, _, hk, .inr (.inr ⟨rfl, rfl, .made (by decide)⟩), by simp [asW]⟩
+    | pend hp' =>
+      obtain ⟨s₁', s₂', sa', hk', hadv, hw⟩ := ih hM hp' hred
+      obtain ⟨rfl, hadv'⟩ := hadv.wrapA
+      exact ⟨_, _, _, .pA hk', hadv', by simp [asW]; omega⟩
+
+/-- `x = (*I₁ op *I₂)` not done has a step. -/
+theorem AS.exists {k : RExpr} {s₁ s₂ sa : PSt} {M : Mem} (h : AS S k s₁ s₂ sa) (hM : S.Mf M s₁ s₂)
+    (hd : k.done = none) : ∃ r₀ x k' M', Plug k r₀ x k' ∧ Red ⟨L, a⟩ r₀ M x M' ∧ r₀.isBuiltin = false := by
+  cases h with
+  | src => exact ⟨_, _, _, _, .here, .unfold rfl, rfl⟩
+  | @node kl kr s₁ s₂ hk hr =>
+    rcases hk with rfl | rfl
+    · obtain ⟨r₀, x', r', hp, ⟨e₀, he₀⟩, hred⟩ := exists_red (hS.asg.pe (M := M) (.inl rfl)) rfl
+      exact ⟨_, _, _, _, .kid (i := 0) rfl hp, hred, he₀.not_builtin⟩
+    · cases hdr : kr.done with
+      | none =>
+        obtain ⟨r₀, x', k', M', hp, hred, hb⟩ := hr.exists hS hM hdr
+        exact ⟨_, _, _, _, .kid (i := 1) rfl hp, hred, hb⟩
+      | some _ =>
+        obtain ⟨f₂, rfl, hf⟩ := hS.ar_done hr (by simp [hdr])
+        obtain ⟨r', m', hred⟩ := hS.asg.red_exists (rhs := S.B) (ty := S.tyA) hM.cell hf
+        exact ⟨_, _, _, _, .here, hred, rfl⟩
+  | val => simp [RExpr.done] at hd
+  | p₁ =>
+    obtain ⟨blk, hb, hok, -⟩ := hM.r₁.slot (by decide)
+    exact ⟨_, _, _, _, .here, .pendFire (by simpa [ptrIncPend] using hb) hok.2.1, rfl⟩
+  | p₂ =>
+    obtain ⟨blk, hb, hok, -⟩ := hM.r₂.slot (by decide)
+    exact ⟨_, _, _, _, .here, .pendFire (by simpa [ptrIncPend] using hb) hok.2.1, rfl⟩
+  | pA =>
+    obtain ⟨blk, hb, hok⟩ := hM.cell
+    exact ⟨_, _, _, _, .here, .pendFire (by simpa [asgPend] using hb) hok.2.1, rfl⟩
+
+end
+
+/-! ### `(x = (*I₁ op *I₂)) cmp R` -/
+
+section
+variable {L : Linked} {a : Act} {m : Mem} {S : RAC}
+
+theorem CM.done {k : RExpr} {s₁ s₂ sa : PSt} (h : CM L a m S k s₁ s₂ sa) (hd : k.done.isSome) :
+    s₁ = .out ∧ s₂ = .out ∧ sa = .out ∧ ∃ fp, k = .val (.int S.z) fp := by
+  cases h with
+  | val => exact ⟨rfl, rfl, rfl, _, rfl⟩
+  | _ => simp [RExpr.done] at hd
+
+/-- The written blocks avoided by `R`'s reads. -/
+theorem RAC.Av.not_w₃ {k : RExpr} (h : S.Av k) {t : Touch} (ht : t ∈ k.touched) : ¬ S.W₃ t.blk := by
+  rintro ((e | e) | e)
+  · exact h.1 t ht e
+  · exact h.2.1 t ht e
+  · exact h.2.2 t ht e
+
+theorem not_conflict_w₃ {f g : Footprint} (hf : TW S.W₃ S.Rd f) (hg : Reads g) (hav : ∀ t ∈ g, ¬ S.W₃ t.blk) :
+    ¬ Conflict f g ∧ ¬ Conflict g f := by
+  constructor
+  · rintro ⟨x, hx, y, hy, hs, hw⟩
+    simp only [hg y hy, Bool.false_eq_true, or_false] at hw
+    rcases hf x hx with h | ⟨-, h⟩
+    · exact hav y hy (hs.2.2.1 ▸ h)
+    · rw [h] at hw; cases hw
+  · rintro ⟨y, hy, x, hx, hs, hw⟩
+    simp only [hg y hy, Bool.false_eq_true, false_or] at hw
+    rcases hf x hx with h | ⟨-, h⟩
+    · exact hav y hy (hs.2.2.1 ▸ h)
+    · rw [h] at hw; cases hw
+
+theorem TAvoid.src' {bx : BlockId} {e : Ast.Expr} : TAvoid bx (.src e) := fun t ht => by cases ht
+
+variable (hS : S.OK L a m)
+include hS
+
+theorem RAC.OK.r_done {kR : RExpr} (hR : PE ⟨L, a⟩ m S.R kR) {fp : Footprint} (hd : kR.done = some fp) :
+    kR = .val (.int S.y) fp ∧ Reads fp := by
+  obtain ⟨v, f, hv, hf, rfl⟩ := hR.done_val (by simp [hd]) (by simp [hS.rv])
+  rw [hS.rv] at hv; cases hv
+  simp [RExpr.done] at hd; subst hd; exact ⟨rfl, hf⟩
+
+theorem CM.nc {k : RExpr} {s₁ s₂ sa : PSt} (h : CM L a m S k s₁ s₂ sa) : ¬ ExprConflict k := by
+  induction h with
+  | src => exact not_exprConflict_src
+  | node hA hR hav =>
+    obtain ⟨h₁, h₂⟩ := not_conflict_w₃ hA.touched hR.reads (fun t ht => hav.not_w₃ ht)
+    exact not_exprConflict_two (hA.nc hS) hR.not_exprConflict (not_kidsConflict_pair h₁ h₂)
+  | val => exact not_exprConflict_val
+  | p₁ _ ih => exact not_exprConflict_pend' ih
+  | p₂ _ ih => exact not_exprConflict_pend' ih
+  | pA _ ih => exact not_exprConflict_pend' ih
+
+theorem CM.inert {k r₀ x k' : RExpr} {s₁ s₂ sa : PSt} {M : Mem} (h : CM L a m S k s₁ s₂ sa) (hM : S.Mf M s₁ s₂)
+    (hp : Plug k r₀ x k') : Inert L a M r₀ := by
+  induction h generalizing r₀ x k' with
+  | src => obtain ⟨rfl, -⟩ := plug_src hp; exact inert_src (by intros; simp)
+  | @node kA kR s₁ s₂ sa hA hR hav =>
+    rcases plug_pair hp with ⟨rfl, -⟩ | ⟨_, hp', -⟩ | ⟨_, hp', -⟩
+    · refine inert_cmpV hS.kc fun f₁ f₂ hd₁ hd₂ => ?_
+      obtain ⟨-, -, -, fp, rfl, hf⟩ := hA.done (by simp [hd₁])
+      simp [RExpr.done] at hd₁; subst hd₁
+      obtain ⟨rfl, hf₂⟩ := hS.r_done hR hd₂
+      obtain ⟨h₁, h₂⟩ := not_conflict_w₃ hf hf₂ (fun t ht => hav.not_w₃ (by simpa [RExpr.touched] using ht))
+      exact ⟨_, _, rfl, rfl, noConflict_pair h₁ h₂⟩
+    · exact hA.inert hS hM hp'
+    · obtain ⟨_, he₀, -⟩ := plug_PE hp' (hR.agree (hS.agR M)); exact he₀.inert
+  | val => obtain ⟨rfl, -⟩ := plug_val hp; exact inert_val
+  | p₁ _ ih =>
+    cases hp with
+    | here => exact inert_ptrPend (hM.r₁.slot (by decide))
+    | pend hp' => exact ih hM.out₁ hp'
+  | p₂ _ ih =>
+    cases hp with
+    | here => exact inert_ptrPend (hM.r₂.slot (by decide))
+    | pend hp' => exact ih hM.out₂ hp'
+  | pA _ ih =>
+    cases hp with
+    | here => exact inert_asgPend hM.cell
+    | pend hp' => exact ih hM hp'
+
+theorem CM.inertRet {k r₀ x k' : RExpr} {s₁ s₂ sa : PSt} {M : Mem} (h : CM L a m S k s₁ s₂ sa)
+    (hM : S.Mf M s₁ s₂) (hp : PlugRet k r₀ x k') : Inert L a M r₀ := by
+  induction h generalizing r₀ x k' with
+  | src => obtain ⟨rfl, -⟩ := plugRet_src hp; exact inert_src (by intros; simp)
+  | @node kA kR s₁ s₂ sa hA hR hav =>
+    rcases plugRet_pair hp with rfl | ⟨_, hp'⟩ | ⟨_, hp'⟩
+    · refine inert_cmpV hS.kc fun f₁ f₂ hd₁ hd₂ => ?_
+      obtain ⟨-, -, -, fp, rfl, hf⟩ := hA.done (by simp [hd₁])
+      simp [RExpr.done] at hd₁; subst hd₁
+      obtain ⟨rfl, hf₂⟩ := hS.r_done hR hd₂
+      obtain ⟨h₁, h₂⟩ := not_conflict_w₃ hf hf₂ (fun t ht => hav.not_w₃ (by simpa [RExpr.touched] using ht))
+      exact ⟨_, _, rfl, rfl, noConflict_pair h₁ h₂⟩
+    · exact hA.inertRet hS hM hp'
+    · obtain ⟨_, he₀⟩ := plugRet_PE hp' (hR.agree (hS.agR M)); exact he₀.inert
+  | val => obtain ⟨rfl, -⟩ := plugRet_val hp; exact inert_val
+  | p₁ _ ih =>
+    cases hp with
+    | here => exact inert_ptrPend (hM.r₁.slot (by decide))
+    | pend hp' => exact ih hM.out₁ hp'
+  | p₂ _ ih =>
+    cases hp with
+    | here => exact inert_ptrPend (hM.r₂.slot (by decide))
+    | pend hp' => exact ih hM.out₂ hp'
+  | pA _ ih =>
+    cases hp with
+    | here => exact inert_asgPend hM.cell
+    | pend hp' => exact ih hM hp'
+
+/-- **The steps of `(x = (*I₁ op *I₂)) cmp R`.** -/
+theorem CM.step {k r₀ x k' : RExpr} {s₁ s₂ sa : PSt} {M M' : Mem} (h : CM L a m S k s₁ s₂ sa)
+    (hM : S.Mf M s₁ s₂) (hp : Plug k r₀ x k') (hred : Red ⟨L, a⟩ r₀ M x M') :
+    ∃ s₁' s₂' sa', CM L a m S k' s₁' s₂' sa' ∧ S.Adv3 s₁ s₂ sa s₁' s₂' sa' M M' ∧ cmW S k' < cmW S k := by
+  induction h generalizing r₀ x k' M' with
+  | src =>
+    obtain ⟨rfl, rfl⟩ := plug_src hp
+    cases hred with
+    | unfold hk' =>
+      simp [kidsOf] at hk'; subst hk'
+      exact ⟨_, _, _, .node .src (.src (.inl (by simp [hS.rv]))) ⟨TAvoid.src', TAvoid.src', TAvoid.src'⟩,
+        .inl ⟨.same, rfl, rfl⟩, by simp [cmW, asW, W]; omega⟩
+    | vmUnfold hk' => simp [vmKids] at hk'
+  | @node kA kR s₁ s₂ sa hA hR hav =>
+    rcases plug_pair hp with ⟨rfl, rfl⟩ | ⟨kA', hp', rfl⟩ | ⟨kR', hp', rfl⟩
+    · cases hdA : kA.done with
+      | none =>
+        obtain ⟨st, e, rfl, rfl, rfl⟩ := red_cmpNode hS.kc hdA (fun _ _ he => by subst he; exact hR.not_pend) hred
+        rcases hA.pend_inv with ⟨rfl, rfl, he⟩ | ⟨rfl, rfl, he⟩ | ⟨rfl, rfl, he⟩
+        · exact ⟨_, _, _, .p₁ (.node he hR hav), .inl ⟨.same, rfl, rfl⟩, by simp [cmW, asW]; omega⟩
+        · exact ⟨_, _, _, .p₂ (.node he hR hav), .inl ⟨.same, rfl, rfl⟩, by simp [cmW, asW]; omega⟩
+        · exact ⟨_, _, _, .pA (.node he hR hav), .inl ⟨.same, rfl, rfl⟩, by simp [cmW, asW]; omega⟩
+      | some _ =>
+        obtain ⟨rfl, rfl, rfl, fp, rfl, -⟩ := hA.done (by simp [hdA])
+        obtain ⟨rfl, y, fR, rfl, rfl⟩ := red_cmpV hS.kc (fun _ _ he => by subst he; exact hR.not_pend) hred
+        obtain ⟨he, -⟩ := hS.r_done hR rfl
+        cases he
+        exact ⟨_, _, _, .val, .inl ⟨.same, rfl, rfl⟩, by simp [cmW, asW]⟩
+    · obtain ⟨s₁', s₂', sa', hA', hadv, hw⟩ := hA.step hS hM hp' hred
+      exact ⟨_, _, _, .node hA' hR hav, hadv, by simp [cmW]; omega⟩
+    · obtain ⟨rfl, hR', h₁, hw⟩ := hR.step_agree (hS.agR _) hS.av₁ hav.1 hp' hred
+      obtain ⟨-, -, h₂, -⟩ := hR.step_agree (hS.agR _) hS.av₂ hav.2.1 hp' hred
+      obtain ⟨-, -, h₃, -⟩ := hR.step_agree (hS.agR _) hS.avx hav.2.2 hp' hred
+      exact ⟨_, _, _, .node hA hR' ⟨h₁, h₂, h₃⟩, .inl ⟨.same, rfl, rfl⟩, by simp [cmW]; omega⟩
+  | val => obtain ⟨rfl, -⟩ := plug_val hp; cases hred
+  | @p₁ k s₂ sa hk ih =>
+    cases hp with
+    | here =>
+      obtain ⟨rfl, rfl⟩ := red_ptrPend (hM.r₁.slot (by decide)) hred
+      exact ⟨_, _, _, hk, .inl ⟨.made (by decide), rfl, rfl⟩, by simp [cmW]⟩
+    | pend hp' =>
+      obtain ⟨s₁', s₂', sa', hk', hadv, hw⟩ := ih hM.out₁ hp' hred
+      obtain ⟨rfl, hadv'⟩ := hadv.wrap₁
+      exact ⟨_, _, _, .p₁ hk', hadv', by simp [cmW]; omega⟩
+  | @p₂ k s₁ sa hk ih =>
+    cases hp with
+    | here =>
+      obtain ⟨rfl, rfl⟩ := red_ptrPend (hM.r₂.slot (by decide)) hred
+      exact ⟨_, _, _, hk, .inr (.inl ⟨rfl, .made (by decide), rfl⟩), by simp [cmW]⟩
+    | pend hp' =>
+      obtain ⟨s₁', s₂', sa', hk', hadv, hw⟩ := ih hM.out₂ hp' hred
+      obtain ⟨rfl, hadv'⟩ := hadv.wrap₂
+      exact ⟨_, _, _, .p₂ hk', hadv', by simp [cmW]; omega⟩
+  | @pA k s₁ s₂ hk ih =>
+    cases hp with
+    | here =>
+      obtain ⟨rfl, rfl⟩ := red_asgPend hM.cell hred
+      exact ⟨_, _, _, hk, .inr (.inr ⟨rfl, rfl, .made (by decide)⟩), by simp [cmW]⟩
+    | pend hp' =>
+      obtain ⟨s₁', s₂', sa', hk', hadv, hw⟩ := ih hM hp' hred
+      obtain ⟨rfl, hadv'⟩ := hadv.wrapA
+      exact ⟨_, _, _, .pA hk', hadv', by simp [cmW]; omega⟩
+
+/-- `(x = (*I₁ op *I₂)) cmp R` not done has a step. -/
+theorem CM.exists {k : RExpr} {s₁ s₂ sa : PSt} {M : Mem} (h : CM L a m S k s₁ s₂ sa) (hM : S.Mf M s₁ s₂)
+    (hd : k.done = none) : ∃ r₀ x k' M', Plug k r₀ x k' ∧ Red ⟨L, a⟩ r₀ M x M' ∧ r₀.isBuiltin = false := by
+  cases h with
+  | src => exact ⟨_, _, _, _, .here, .unfold rfl, rfl⟩
+  | @node kA kR s₁ s₂ sa hA hR hav =>
+    cases hdA : kA.done with
+    | none =>
+      obtain ⟨r₀, x', k', M', hp, hred, hb⟩ := hA.exists hS hM hdA
+      exact ⟨_, _, _, _, .kid (i := 0) rfl hp, hred, hb⟩
+    | some _ =>
+      obtain ⟨-, -, -, fp, rfl, hf⟩ := hA.done (by simp [hdA])
+      cases hdR : kR.done with
+      | none =>
+        obtain ⟨r₀, x', r', hp, ⟨e₀, he₀⟩, hred⟩ := exists_red (hR.agree (hS.agR M)) hdR
+        exact ⟨_, _, _, _, .kid (i := 1) rfl hp, hred, he₀.not_builtin⟩
+      | some f =>
+        obtain ⟨rfl, hf₂⟩ := hS.r_done hR hdR
+        obtain ⟨h₁, h₂⟩ := not_conflict_w₃ hf hf₂ (fun t ht => hav.not_w₃ (by simpa [RExpr.touched] using ht))
+        exact ⟨_, _, _, _, .here, .cmpInt hS.kc (noConflict_pair h₁ h₂), rfl⟩
+  | val => simp [RExpr.done] at hd
+  | p₁ =>
+    obtain ⟨blk, hb, hok, -⟩ := hM.r₁.slot (by decide)
+    exact ⟨_, _, _, _, .here, .pendFire (by simpa [ptrIncPend] using hb) hok.2.1, rfl⟩
+  | p₂ =>
+    obtain ⟨blk, hb, hok, -⟩ := hM.r₂.slot (by decide)
+    exact ⟨_, _, _, _, .here, .pendFire (by simpa [ptrIncPend] using hb) hok.2.1, rfl⟩
+  | pA =>
+    obtain ⟨blk, hb, hok⟩ := hM.cell
+    exact ⟨_, _, _, _, .here, .pendFire (by simpa [asgPend] using hb) hok.2.1, rfl⟩
+
+end
+
+/-! ### The memory and the forms of the whole -/
+
+section
+variable {L : Linked} {a : Act} {m : Mem} {S : RAC}
+
+theorem RAC.ap_ind {P : Mem → Prop} {s₁ s₂ sa : PSt} (h₀ : P m) (h₁ : s₁ = .out → ∀ M, P M → P (S.S₁.mS M))
+    (h₂ : s₂ = .out → ∀ M, P M → P (S.S₂.mS M)) (h₃ : sa = .out → ∀ M, P M → P (S.mA M)) :
+    P (S.ap m s₁ s₂ sa) := by
+  have p₁ : P (cnd s₁ S.S₁.mS m) := cnd_ind h₀ fun e => h₁ e _ h₀
+  have p₂ : P (cnd s₂ S.S₂.mS (cnd s₁ S.S₁.mS m)) := cnd_ind p₁ fun e => h₂ e _ p₁
+  exact cnd_ind p₂ fun e => h₃ e _ p₂
+
+theorem RAC.mA_eq (M : Mem) : S.mA M = setMem M S.bx 0 ((bytesOfInt S.nx S.v).map VerifiedCC.C.AByte.int) :=
+  storeMem_eq_setMem _ _ _ _
+
+theorem RAC.ap_pre : S.ap m .pre .pre .pre = m := by simp [RAC.ap, cnd]
+
+variable (hS : S.OK L a m)
+/-- A read's facts survive a store to another block, or to its own once
+its status is `out`. -/
+theorem PRd.Mf.setMem {R₀ : PRd} {s : PSt} {M : Mem} (h : R₀.Mf M s) {b off : Nat} {bs : List AByte}
+    (hbo : R₀.bo ≠ b) (hbx : s ≠ .out → R₀.bx ≠ b) : R₀.Mf (setMem M b off bs) s where
+  cell := by rw [cellValAt_setMem_ne hbo]; exact h.cell
+  slot := fun e => slotAt_setMem (h.slot e)
+  pc := fun e => by
+    rw [ptrCellAt_setMem_ne (hbx (by rw [e]; decide))]; exact h.pc e
+  add := fun e => by rw [addPtr_setMem]; exact h.add e
+
+include hS
+
+/-- **The facts of the memory of a form.** -/
+theorem RAC.OK.mf {s₁ s₂ sa : PSt} : S.Mf (S.ap m s₁ s₂ sa) s₁ s₂ := by
+  refine ⟨?_, ?_, ?_⟩
+  · refine RAC.ap_ind (P := fun M => S.S₁.Mf M s₁) ?_ ?_ ?_ ?_
+    · cases s₁ with
+      | pre => exact hS.m₁
+      | inn => exact ⟨hS.m₁.cell, fun _ => hS.m₁.slot (by decide), fun h => (by cases h), fun h => (by cases h)⟩
+      | out => exact hS.m₁.out
+    · intro e M hM; subst e; exact PRd.Mf.setMem hM hS.r₁.ne (fun h => absurd rfl h)
+    · intro _ M hM; exact PRd.Mf.setMem hM hS.o₁₂ (fun _ => hS.b₁₂)
+    · intro _ M hM; rw [RAC.mA_eq]; exact PRd.Mf.setMem hM hS.o₁x (fun _ => hS.b₁x)
+  · refine RAC.ap_ind (P := fun M => S.S₂.Mf M s₂) ?_ ?_ ?_ ?_
+    · cases s₂ with
+      | pre => exact hS.m₂
+      | inn => exact ⟨hS.m₂.cell, fun _ => hS.m₂.slot (by decide), fun h => (by cases h), fun h => (by cases h)⟩
+      | out => exact hS.m₂.out
+    · intro _ M hM; exact PRd.Mf.setMem hM hS.o₂₁ (fun _ h => hS.b₁₂ h.symm)
+    · intro e M hM; subst e; exact PRd.Mf.setMem hM hS.r₂.ne (fun h => absurd rfl h)
+    · intro _ M hM; rw [RAC.mA_eq]; exact PRd.Mf.setMem hM hS.o₂x (fun _ => hS.b₂x)
+  · exact RAC.ap_ind (P := fun M => CellAt M S.bx S.nx S.alx) hS.cell (fun _ _ h => cellAt_setMem h)
+      (fun _ _ h => cellAt_setMem h) (fun _ _ h => cellAt_storeMem h)
+
+theorem RAC.OK.c₁₂ (M : Mem) : S.S₁.mS (S.S₂.mS M) = S.S₂.mS (S.S₁.mS M) := setMem_comm hS.b₁₂.symm
+
+theorem RAC.OK.c₁x (M : Mem) : S.S₁.mS (S.mA M) = S.mA (S.S₁.mS M) := by
+  rw [RAC.mA_eq, RAC.mA_eq]; exact setMem_comm hS.b₁x.symm
+
+theorem RAC.OK.c₂x (M : Mem) : S.S₂.mS (S.mA M) = S.mA (S.S₂.mS M) := by
+  rw [RAC.mA_eq, RAC.mA_eq]; exact setMem_comm hS.b₂x.symm
+
+/-- **A step's memory is the form's after it.** -/
+theorem RAC.OK.ap_adv {s₁ s₂ sa s₁' s₂' sa' : PSt} {M' : Mem}
+    (h : S.Adv3 s₁ s₂ sa s₁' s₂' sa' (S.ap m s₁ s₂ sa) M') : M' = S.ap m s₁' s₂' sa' := by
+  rcases h with ⟨ha, rfl, rfl⟩ | ⟨rfl, ha, rfl⟩ | ⟨rfl, rfl, ha⟩
+  · cases ha with
+    | same => rfl
+    | defer => simp [RAC.ap, cnd]
+    | made hs =>
+      simp only [RAC.ap, cnd_out, cnd_not hs]
+      rw [cnd_comm (f := S.S₁.mS) (g := S.mA) hS.c₁x, cnd_comm (f := S.S₁.mS) (g := S.S₂.mS) hS.c₁₂]
+  · cases ha with
+    | same => rfl
+    | defer => simp [RAC.ap, cnd]
+    | made hs =>
+      simp only [RAC.ap, cnd_out, cnd_not hs]
+      rw [cnd_comm (f := S.S₂.mS) (g := S.mA) hS.c₂x]
+  · cases ha with
+    | same => rfl
+    | defer => simp [RAC.ap, cnd]
+    | made hs => simp only [RAC.ap, cnd_out, cnd_not hs]
+
+/-- The forms with their memories. -/
+abbrev RAC.F (L : Linked) (a : Act) (m : Mem) (S : RAC) (r : RExpr) (M : Mem) : Prop :=
+  ∃ s₁ s₂ sa, CM L a m S r s₁ s₂ sa ∧ M = S.ap m s₁ s₂ sa
+
+/-- **The forms of `(x = (*I₁ op *I₂)) cmp R`.** -/
+theorem RAC.OK.forms : Forms L a (RAC.F L a m S) (cmW S) where
+  nc := fun ⟨_, _, _, h, _⟩ _ => h.nc hS
+  inert := by
+    rintro r M ⟨s₁, s₂, sa, h, rfl⟩ - r₀ x r' hp
+    exact h.inert hS hS.mf hp
+  inertRet := by
+    rintro r M ⟨s₁, s₂, sa, h, rfl⟩ - r₀ x r' hp
+    exact h.inertRet hS hS.mf hp
+  step := by
+    rintro r M ⟨s₁, s₂, sa, h, rfl⟩ - r₀ x r' M' hp hred
+    obtain ⟨s₁', s₂', sa', h', hadv, hw⟩ := h.step hS hS.mf hp hred
+    exact ⟨⟨_, _, _, h', hS.ap_adv hadv⟩, hw⟩
+  ex := by
+    rintro r M ⟨s₁, s₂, sa, h, rfl⟩ hd
+    exact h.exists hS hS.mf hd
+
+omit hS in
+theorem RAC.OK.kept {K : BlockId → Prop} (hK₁ : ¬ K S.S₁.bx) (hK₂ : ¬ K S.S₂.bx) (hKx : ¬ K S.bx)
+    {s₁ s₂ sa : PSt} : Kept K m (S.ap m s₁ s₂ sa) :=
+  RAC.ap_ind (P := Kept K m) (Kept.refl m) (fun _ _ h => h.trans (Kept.setMem hK₁ _ _))
+    (fun _ _ h => h.trans (Kept.setMem hK₂ _ _)) (fun _ _ h => h.trans (Kept.storeMem hKx _ _))
+
+end
+
+/-! ### Reach rules -/
+
+section
+variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {log : List Event}
+  {a : Act} {m : Mem} {S : RAC}
+
+/-- **`(x = (*I₁ op *I₂)) cmp R` evaluates silently** to the comparison
+of `x`'s new value with `R`'s, the three stores made, into blocks not
+protected. -/
+theorem reach_rdAsgCmp (hIK : IKeep I K) (hS : S.OK L a m) {ec : ExprCont} {k : Cont} {stk : List Frame}
+    (hc : NotAsm ec) (hK₁ : ¬ K S.S₁.bx) (hK₂ : ¬ K S.S₂.bx) (hKx : ¬ K S.bx)
+    (hI : I (.expr (.src S.E) ec k a stk m, log))
+    (hk : ∀ fp, I (.expr (.val (.int S.z) fp) ec k a stk (S.ap m .out .out .out), log) →
+      Reach (openLTS L E) I W Q (.expr (.val (.int S.z) fp) ec k a stk (S.ap m .out .out .out), log)) :
+    Reach (openLTS L E) I W Q (.expr (.src S.E) ec k a stk m, log) :=
+  reach_forms hIK hS.forms hc ⟨_, _, _, .src, RAC.ap_pre.symm⟩
+    (fun _ _ ⟨_, _, _, _, hM⟩ => by rw [hM]; exact RAC.OK.kept hK₁ hK₂ hKx) hI
+    (fun r M ⟨s₁, s₂, sa, h, hM⟩ hd hI' => by
+      obtain ⟨rfl, rfl, rfl, fp, rfl⟩ := h.done hd
+      subst hM
+      exact hk fp hI')
+
+/-- **`if ((x = (*I₁ op *I₂)) cmp R) t else e`**, the stores into blocks
+not protected. -/
+theorem reach_iteRdAsgCmp (hIK : IKeep I K) (hS : S.OK L a m) {t e : Stmt} {k : Cont} {stk : List Frame}
+    (hK₁ : ¬ K S.S₁.bx) (hK₂ : ¬ K S.S₂.bx) (hKx : ¬ K S.bx) (hI : I (.stmt (.ite S.E t e) k a stk m, log))
+    (hk : I (.stmt (if S.z ≠ 0 then t else e) k a stk (S.ap m .out .out .out), log) →
+      Reach (openLTS L E) I W Q (.stmt (if S.z ≠ 0 then t else e) k a stk (S.ap m .out .out .out), log)) :
+    Reach (openLTS L E) I W Q (.stmt (.ite S.E t e) k a stk m, log) :=
+  Only.reachSame hIK ⟨.iteS, by intro l s hs; cases hs <;> simp_all⟩ rfl rfl hI fun hI₀ =>
+    reach_rdAsgCmp hIK hS notAsm_ite hK₁ hK₂ hKx hI₀ fun _ hI₁ => Only.reachSame hIK only_iteV rfl rfl hI₁ hk
+
+end
+
+end VerifiedCC.Logic.VCG
