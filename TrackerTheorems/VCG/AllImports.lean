@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import TrackerTheorems.VCG
 import TrackerTheorems.VCG.Arrays
+import TrackerTheorems.VCG.AssignCS
 import TrackerTheorems.VCG.Attr
 import TrackerTheorems.VCG.Body
 import TrackerTheorems.VCG.CallAsg
@@ -18,6 +19,7 @@ import TrackerTheorems.VCG.AssignChainLt
 import TrackerTheorems.VCG.CondEval
 import TrackerTheorems.VCG.Eval
 import TrackerTheorems.VCG.FrameStore
+import TrackerTheorems.VCG.Examples.AssignCS
 import TrackerTheorems.VCG.Examples.Call
 import TrackerTheorems.VCG.Examples.CallFacts
 import TrackerTheorems.VCG.Examples.CallProgram
