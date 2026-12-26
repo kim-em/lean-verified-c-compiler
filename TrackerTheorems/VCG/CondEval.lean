@@ -9,8 +9,9 @@ import TrackerTheorems.Logic.Nodes
 # Integer expressions with conditionals, evaluated
 
 lvcc's rules evaluate pure expressions (`pureVal`, `exec_PE`) and a
-conditional `c ? t : e` only as a call's argument, with pointer branches,
-or as the whole right side of an assignment (`exec_asgCondStmt`).
+conditional `c ? t : e` only as a call's argument with pure integer
+branches (`exec_call1Cond`), with pointer branches, or as the whole right
+side of an assignment (`exec_asgCondStmt`).
 nauty's `FIRSTBITNZ` (table version) is a tree of conditionals of depth 3
 whose leaves are pure, and `nextelement` returns it, alone or as the right
 operand of `+`. This file adds integer conditionals inside arithmetic.

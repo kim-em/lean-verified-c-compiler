@@ -5,10 +5,12 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import TrackerTheorems.VCG.Examples.Regress
 
 /-! A sweep of the shapes the `Limits` section of `VCG.Tactic` lists as
-handled: for each, a concrete instance, a symbolic one with its facts as
-hypotheses, and one with an unrelated hypothesis of the same head (a
-`SameFn`, a block's alignment, an `IntsAt` of another block, a read of
-another local) that the tactic must pass over. -/
+handled: concrete instances of the arithmetic, symbolic ones with their
+facts as hypotheses (beside an unrelated hypothesis), and side
+conditions, reads and array reads with an unrelated hypothesis of the
+same head (a `SameFn`, a block's alignment, an `IntsAt` of another
+block, a read of another local) that the tactic must pass over.
+Conditionals are symbolic only. -/
 
 set_option linter.unusedVariables false
 
@@ -70,6 +72,7 @@ example : wrapInt true 1 128 = -128 := by c_val
 -- symbolic, facts as hypotheses, an unrelated earlier hypothesis of the same head
 section
 variable (x y w : Int) (_hw : w < 0)
+include _hw
 example (h0 : 0 ≤ x) (h1 : x < 100) (h2 : -5 ≤ y) (h3 : y < 100) : intArith .add true 32 x y = some (x + y) := by c_val
 example (h0 : 0 ≤ x) (h1 : x < 100) (h2 : -5 ≤ y) (h3 : y < 100) : ∃ z, intArith .add true 32 x y = some z := ⟨_, by c_val⟩
 example (h0 : 0 ≤ x) (h1 : x < 100) (h2 : -5 ≤ y) (h3 : y < 100) : intArith .add true 32 x y = some (y + x) := by c_val
@@ -108,6 +111,7 @@ example (h : 0 ≤ x ∧ x < 100) : intArith .add true 32 x 1 = some (x + 1) := 
 end
 section
 variable (x y w : Int) (_hw : w < 0)
+include _hw
 example (h0 : 0 ≤ x) (h1 : x < 100) : intArith .bitOr false 32 x 256 = some ((x.toNat ||| 256 : Nat) : Int) := by c_val
 example (h0 : 0 ≤ x) (h1 : x < 100) : intArith .bitXor true 32 x 256 = some ((x.toNat ^^^ 256 : Nat) : Int) := by c_val
 example (h0 : 0 ≤ x) (h1 : x < 100) : ∃ z, intArith .bitOr true 32 x y = some z := ⟨_, by c_val⟩
@@ -150,7 +154,7 @@ example (L : Linked) (A : Act) (S : List Scope) (m₀ M : Mem) (b b' : BlockId) 
     (hF : Fr L m₀ A S M) (hA : IntsAt m₀ b 0 4 true 3 f) (_hA' : IntsAt m₀ b' 0 4 true 3 f) :
     IntsAt M b 0 4 true 3 f := by c_side
 -- Fits / ranges
-example (d : Int) (_e : 5 < (0 : Int)) (hd : 0 ≤ d ∧ d ≤ 1) : Fits true 4 d := by c_side
+example (d e : Int) (_e : e < 0) (hd : 0 ≤ d ∧ d ≤ 1) : Fits true 1 (d + 126) := by c_side
 example (d : Int) (hd0 : -5 ≤ d) (hd1 : d ≤ 1) : Fits true 4 (d + 1) := by c_side
 example : Fits false 1 255 := by c_side
 -- c_ret with an unrelated SameFn later
@@ -192,6 +196,9 @@ example (h0 : -100 ≤ z) (h1 : z < 0) : pureVal ⟨L, A⟩ M (.mk (.conv .usual
 example (h0 : 0 ≤ z) (h1 : z < 100) : pureVal ⟨L, A⟩ M (.mk (.arith .shl (.signed 32) (swRdI "x" l) (swC 2 l) false) rgI .rvalue l) = some (z * 4) := by c_val
 example (h0 : 0 ≤ z) (h1 : z < 100) : pureVal ⟨L, A⟩ M (.mk (.arith .bitAnd (.signed 32) (swRdI "x" l) (swC 7 l) false) rgI .rvalue l) = some ((z.toNat &&& 7 : Nat) : Int) := by c_val
 example (h0 : 0 ≤ z) (h1 : z < 100) : pureVal ⟨L, A⟩ M (.mk (.arith .div (.signed 32) (swRdI "x" l) (swC 2 l) false) rgI .rvalue l) = some (z.tdiv 2) := by c_val
+-- integer conversions to `_Bool` (C17 6.3.1.2p1)
+example (h : z = 0) : pureVal ⟨L, A⟩ M (.mk (.conv .assign (swRdI "x" l) false false []) (.mk (.int .bool) {} none) .rvalue l) = some 0 := by c_val
+example (h : 0 < z) : pureVal ⟨L, A⟩ M (.mk (.conv .assign (swRdI "x" l) false false []) (.mk (.int .bool) {} none) .rvalue l) = some 1 := by c_val
 -- an unrelated later read fact for another local
 example (hl' : look S "y" = some t) (hlay' : t.lay = .int 4 true 4) (hv' : t.v = .int y) (h0 : 0 ≤ z) (h1 : z < 100)
     (h2 : 0 ≤ y) (h3 : y < 100) :

@@ -143,13 +143,17 @@ macro_rules | `(tactic| c_side_ext) => `(tactic| fail "c_side_ext: no rule")
 
 /-- A truncated quotient by the floor quotient (`/`), which `omega`
 handles for a literal divisor. -/
+theorem tmod_cases (a b : Int) : (0 ≤ a → a.tmod b = a % b) ∧ (a < 0 → a.tmod b = -((-a) % b)) :=
+  ⟨Int.tmod_eq_emod_of_nonneg, fun h => by
+    rw [← Int.tmod_eq_emod_of_nonneg (by omega), Int.neg_tmod, Int.neg_neg]⟩
+
 theorem tdiv_cases (a b : Int) : (0 ≤ a → a.tdiv b = a / b) ∧ (a < 0 → a.tdiv b = -((-a) / b)) :=
   ⟨Int.tdiv_eq_ediv_of_nonneg, fun h => by
     rw [← Int.tdiv_eq_ediv_of_nonneg (by omega), Int.neg_tdiv, Int.neg_neg]⟩
 
 /-- Add bounds for `omega` on the goal's terms it takes as atoms or
 cannot bound: `a % b ≤ a` and `a / b ≤ a` for naturals, a truncated
-quotient by the floor one (`tdiv_cases`), and those of shifts, masks,
+quotient and remainder by the floor ones (`tdiv_cases`, `tmod_cases`), and those of shifts, masks,
 `BitVec.toNat` and the registered `@[c_bound]` facts. -/
 elab "c_mod_facts" : tactic => withMainContext do
   let t ← instantiateMVars (← getMainTarget)
@@ -161,7 +165,8 @@ elab "c_mod_facts" : tactic => withMainContext do
     if (e.isAppOfArity ``HMod.hMod 6 || e.isAppOfArity ``HDiv.hDiv 6 || e.isAppOfArity ``HShiftRight.hShiftRight 6
         || e.isAppOfArity ``HAnd.hAnd 6) && e.getAppArgs[0]!.isConstOf ``Nat then
       r.modify (·.push e)
-    if e.isAppOfArity ``BitVec.toNat 2 || e.isAppOfArity ``Int.tdiv 2 then r.modify (·.push e)
+    if e.isAppOfArity ``BitVec.toNat 2 || e.isAppOfArity ``Int.tdiv 2 || e.isAppOfArity ``Int.tmod 2 then
+      r.modify (·.push e)
   -- The `@[c_bound]` lemmas of the goal's applications.
   let bounds ← labelled `c_bound
   let r2 ← IO.mkRef (#[] : Array Expr)
@@ -195,8 +200,8 @@ elab "c_mod_facts" : tactic => withMainContext do
       let (_, g) ← g.intro1P
       replaceMainGoal [g]
       continue
-    if e.isAppOfArity ``Int.tdiv 2 then
-      let pf ← mkAppM ``tdiv_cases #[e.appFn!.appArg!, e.appArg!]
+    if e.isAppOfArity ``Int.tdiv 2 || e.isAppOfArity ``Int.tmod 2 then
+      let pf ← mkAppM (if e.isAppOfArity ``Int.tdiv 2 then ``tdiv_cases else ``tmod_cases) #[e.appFn!.appArg!, e.appArg!]
       let g ← getMainGoal
       let g ← g.assert `htd (← inferType pf) pf
       let (_, g) ← g.intro1P
@@ -367,6 +372,19 @@ elab_rules : tactic
       if ok then setGoals rest; return
     throwError "c_first: no alternative applies"
 
+/-- A side goal about the goal's activation by the newest `SameFn`
+hypothesis (`c_side`): a declaration, its volatility or the unit,
+through any block bindings. -/
+macro "c_samefn_side" : tactic => `(tactic| first
+  | ((try simp only [bindFrom_localVar, declVol_bindFrom]); rw [‹SameFn _ _›.localVar] <;> first | rfl | with_reducible assumption)
+  | ((try simp only [bindFrom_localVar, declVol_bindFrom]); rw [‹SameFn _ _›.declVol] <;> first | rfl | with_reducible assumption)
+  | (simp only [VerifiedCC.Logic.declVol]; (try simp only [bindFrom_localVar]); rw [‹SameFn _ _›.localVar] <;> first | rfl | with_reducible assumption)
+  | ((try simp only [bindFrom_unit, ‹SameFn _ _›.unit]); c_tgt; first | rfl | decide)
+  | (simp only [bindFrom_unit, ‹SameFn _ _›.unit]; with_reducible assumption)
+  | (simp only [‹SameFn _ _›.unit, bindFrom_unit, VerifiedCC.C.Act.start]; with_reducible assumption)
+  | (simp only [bindFrom_localVar, declVol_bindFrom, bindFrom_unit, ‹SameFn _ _›.localVar, ‹SameFn _ _›.declVol,
+      ‹SameFn _ _›.unit] at *; with_reducible assumption))
+
 /-- A side condition (module documentation). -/
 syntax "c_side" : tactic
 
@@ -462,16 +480,13 @@ macro_rules
       | (simp only [volFree, namedObj, ptrObj, pendAcc, subscriptObj]; c_done)
       | (simp only [bindFrom_unit, bindFrom_fn, bindFrom_body]; with_reducible assumption)
       | (simp only [bindFrom_unit, VerifiedCC.C.Act.start]; with_reducible assumption)
+      -- A declaration's facts through a block's bindings.
+      | (simp only [bindFrom_localVar, declVol_bindFrom, bindFrom_unit] at *; with_reducible assumption)
       -- Facts of an activation `SameFn` relates to the goal's, each
-      -- `SameFn` hypothesis tried.
+      -- `SameFn` hypothesis tried in either direction.
       | (c_each_hyp (SameFn _ _) => first
-          | ((try simp only [bindFrom_localVar]); rw [‹SameFn _ _›.localVar] <;> first | rfl | with_reducible assumption)
-          | (rw [‹SameFn _ _›.declVol] <;> first | rfl | with_reducible assumption)
-          | (rw [(‹SameFn _ _›.bindFrom _ _).declVol] <;> first | rfl | with_reducible assumption)
-          | (simp only [VerifiedCC.Logic.declVol]; (try simp only [bindFrom_localVar]); rw [‹SameFn _ _›.localVar] <;> first | rfl | with_reducible assumption)
-          | ((try simp only [bindFrom_unit, ‹SameFn _ _›.unit]); c_tgt; first | rfl | decide)
-          | (simp only [bindFrom_unit, ‹SameFn _ _›.unit]; with_reducible assumption)
-          | (simp only [‹SameFn _ _›.unit, bindFrom_unit, VerifiedCC.C.Act.start]; with_reducible assumption))
+          | c_samefn_side
+          | (have _hsym := (‹SameFn _ _›).symm; c_samefn_side))
       | c_spine
       | (exact IntParam.x86' rfl rfl rfl rfl)
       | (exact PtrParam.x86 rfl rfl (by intro _ _ _ h; cases h) rfl)
@@ -508,21 +523,36 @@ partial def listElems (e : Expr) : MetaM (List Expr) := do
 
 /-- The layout of the local `x` of the activation `A`, from its declared
 type (an x86-64 integer kind or a pointer). -/
-partial def layOf (A x : Expr) : MetaM Expr := do
+partial def layOf (A x : Expr) (seen : List Expr := []) : MetaM Expr := do
   -- A block's bindings keep the locals (`bindFrom_localVar`).
   let A' := (← instantiateMVars A).cleanupAnnotations
-  if A'.isAppOfArity ``bindFrom 3 then return ← layOf A'.appFn!.appFn!.appArg! x
+  if A'.isAppOfArity ``bindFrom 3 then return ← layOf A'.appFn!.appFn!.appArg! x seen
   let o ← whnf (mkApp2 (mkConst ``Act.localVar) A x)
-  unless o.isAppOfArity ``Option.some 2 do
-    -- `A` a loop's activation: its locals are those of `A₀`, `SameFn A₀ A`.
+  let mut lv? := if o.isAppOfArity ``Option.some 2 then some o.appArg! else none
+  -- A hypothesis `A.localVar x = some lv`.
+  if lv?.isNone then
+    for d in ← getLCtx do
+      if d.isImplementationDetail then continue
+      let t ← instantiateMVars d.type
+      unless t.isAppOfArity ``Eq 3 do continue
+      let lhs := t.appFn!.appArg!
+      let rhs ← whnf t.appArg!
+      unless lhs.isAppOfArity ``Act.localVar 2 && rhs.isAppOfArity ``Option.some 2 do continue
+      if ← withNewMCtxDepth (isDefEq lhs.appFn!.appArg! A <&&> isDefEq lhs.appArg! x) then
+        lv? := some rhs.appArg!; break
+  let some lv := lv? | do
+    -- `A` a loop's activation: its locals are those of an activation
+    -- `SameFn` relates it to (either direction), each tried.
     for d in ← getLCtx do
       let t ← instantiateMVars d.type
-      if t.isAppOfArity ``SameFn 2 then
-        let A₀ := t.appFn!.appArg!
-        if (← isDefEq t.appArg! A) then
-          unless ← isDefEq A₀ A do return ← layOf A₀ x
+      unless t.isAppOfArity ``SameFn 2 do continue
+      for (this, other) in [(t.appArg!, t.appFn!.appArg!), (t.appFn!.appArg!, t.appArg!)] do
+        unless ← withNewMCtxDepth (isDefEq this A) do continue
+        if ← withNewMCtxDepth (isDefEq other A) then continue
+        if ← seen.anyM (fun s => withNewMCtxDepth (isDefEq s other)) then continue
+        try return ← layOf other x (A :: seen) catch _ => pure ()
     throwError "c_vcg: no local{indentExpr x}"
-  let qt ← whnf (mkApp (mkConst ``LeanCFrontend.Ast.LocalVar.type) o.appArg!)
+  let qt ← whnf (mkApp (mkConst ``LeanCFrontend.Ast.LocalVar.type) lv)
   let ct ← whnf qt.getAppArgs[0]!
   if ct.isAppOf ``LeanCFrontend.Ast.CType.pointer then return mkConst ``Lay.ptr
   if ct.isAppOf ``LeanCFrontend.Ast.CType.int then
@@ -842,8 +872,9 @@ def enter (g : MVarId) : TacticM (Option MVarId) := do
   for fv in fvs do
     let ok ← g.withContext do
       let t ← instantiateMVars (← fv.getType)
-      -- Only the frame and a branch's condition are normalised; any other
-      -- hypothesis (an invariant `I c`, `hI`) is kept as it is.
+      -- Only the frame and a hypothesis headed `Eq`, `Ne` or `Not` (a
+      -- branch's condition, or an invariant written as one) are
+      -- normalised; any other (an invariant `I c`, `hI`) is kept as it is.
       return t.getAppFn.isConstOf ``Fr || isBranchHyp t
     if ok then
       match ← normHyp g fv with

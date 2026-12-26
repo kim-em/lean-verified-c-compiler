@@ -24,8 +24,9 @@ slot's layout (`LayOK`).
 * An assignment to an integer slot (`Fr0.asg`, `Fr0.store`) and a
   declaration with no initialiser (`Fr0.reset`) update the slot.
 * Writes to the caller's objects have no statement rule: a proof that
-  updates the caller's memory and the current one alike carries the
-  frame by `Chain.setMem_lt` itself.
+  updates the caller's memory and the current one alike gets the
+  frame's chain by `Chain.setMem_lt`, and must itself show `MemOK` of the
+  new memory and that the tracked slots are kept.
 * Entering a block (`Fr0.alloc`) opens a scope with a slot per object;
   its end (`Fr0.pop`) closes it and drops them. With no scope left the
   caller's memory is kept (`Fr0.close`); the scopes a `return` frees are

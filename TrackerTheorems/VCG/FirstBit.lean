@@ -13,8 +13,9 @@ nauty's `FIRSTBITNZ(x)` (nauty.h:608-615, `WORDSIZE` 64, `HAVE_HWLZCNT`
 gives it, its 15 reads of `x` (the nodes `n0` to `n14`, at positions
 `q0` to `q14`) and its other source positions (`l0` to `l92`) left open, `tS` the type of `x` (an `unsigned long`).
 `cs_fbnz`, an expression rule of `c_val` (`@[c_expr]`), says it evaluates, with
-no undefined behaviour, to `fbN x` (the model's first-set-bit index, 64 at
-`x = 0`) for any `x < 2 ^ 64` the reads give, with `leftbit` holding `lbN`, given
+no undefined behaviour, to `fbN x` (the model's first-set-bit index,
+counted from the most significant bit: the leading-zero count, 63 at
+`x = 1` and 64 at `x = 0`) for any `x < 2 ^ 64` the reads give, with `leftbit` holding `lbN`, given
 the unit's lookup, `leftbit`'s resolution to its block, the target
 (x86-64) and the block's alignment.
 -/

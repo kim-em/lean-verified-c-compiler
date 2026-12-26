@@ -240,4 +240,86 @@ example {L : Linked} {E : EnvSpec} {log : List Event} {Q : State → Prop} {k : 
   c_ret hk
   rfl
 
+/-! Round 10 -/
+
+/-- Signed `%` given as a floor remainder, both signs of the dividend. -/
+example (x : Int) (h0 : 0 ≤ x) (h1 : x < 100) : intArith .rem true 32 x 3 = some (x % 3) := by c_val
+
+example (x : Int) (h0 : -100 ≤ x) (h1 : x ≤ 0) : intArith .rem true 32 x 3 = some (-((-x) % 3)) := by c_val
+
+/-- A declaration's facts through block bindings, with and without
+`SameFn`, and `SameFn` in either direction. -/
+example (A : Act) (x : String) (lv : LocalVar) (_hL : A.localVar x = some lv) :
+    (bindFrom A ["y"] 1).localVar x = some lv := by c_side
+
+example (L : Linked) (A : Act) (x : String) (_hv : declVol ⟨L, A⟩ (.local x) = false) :
+    declVol ⟨L, bindFrom A ["y"] 1⟩ (.local x) = false := by c_side
+
+example (L : Linked) (A B : Act) (_h : SameFn A B) (x : String) (_hv : declVol ⟨L, A⟩ (.local x) = false) :
+    declVol ⟨L, bindFrom (bindFrom B ["y"] 1) ["z"] 2⟩ (.local x) = false := by c_side
+
+example (A B : Act) (_h : SameFn A B) (x : String) (lv : LocalVar) (_hL : B.localVar x = some lv) :
+    A.localVar x = some lv := by c_side
+
+example (L : Linked) (A B : Act) (_h : SameFn A B) (x : String) (_hv : declVol ⟨L, B⟩ (.local x) = false) :
+    declVol ⟨L, A⟩ (.local x) = false := by c_side
+
+example (L : Linked) (A B : Act) (bb : BlockId) (_h : SameFn A B) (_hres : L.resolve B.unit "g" = some bb) :
+    L.resolve A.unit "g" = some bb := by c_side
+
+/-- `int x`, naturally aligned. -/
+abbrev rgLx : LocalVar := { name := "x", type := rgI, align := 4, loc := default }
+
+/-- A block whose local's layout comes from `A₀`'s declaration
+(a hypothesis), past an unrelated `SameFn C A` and with `SameFn` in
+either direction. -/
+example {L : Linked} {E : EnvSpec} {log : List Event} {Q : State → Prop} {k : Cont} {stk : List Frame}
+    (A₀ A C : Act) (m₀ M : Mem) (hT : L.target = .x86_64_linux) (hF : Fr L m₀ A [] M) (_hC : SameFn C A)
+    (_h : SameFn A₀ A) (_hL : A₀.localVar "x" = some rgLx) (_hv : declVol ⟨L, A₀⟩ (.local "x") = false)
+    (h : ∀ M', Exec L E log Q (.stmt .null (.seq [] (.endBlock (List.range' M.next 1) k))
+      (bindFrom A ["x"] M.next) stk M')) :
+    Exec L E log Q (.stmt (.block #["x"] #[]) k A stk M) := by
+  c_step
+  all_goals first | exact h _ | skip
+
+example {L : Linked} {E : EnvSpec} {log : List Event} {Q : State → Prop} {k : Cont} {stk : List Frame}
+    (A₀ A : Act) (m₀ M : Mem) (hT : L.target = .x86_64_linux) (hF : Fr L m₀ A [] M)
+    (_h : SameFn A A₀) (_hL : A₀.localVar "x" = some rgLx) (_hv : declVol ⟨L, A₀⟩ (.local "x") = false)
+    (h : ∀ M', Exec L E log Q (.stmt .null (.seq [] (.endBlock (List.range' M.next 1) k))
+      (bindFrom A ["x"] M.next) stk M')) :
+    Exec L E log Q (.stmt (.block #["x"] #[]) k A stk M) := by
+  c_step
+  all_goals first | exact h _ | skip
+
+/-- The local's declaration given for `A` itself. -/
+example {L : Linked} {E : EnvSpec} {log : List Event} {Q : State → Prop} {k : Cont} {stk : List Frame}
+    (A : Act) (m₀ M : Mem) (hT : L.target = .x86_64_linux) (hF : Fr L m₀ A [] M)
+    (_hL : A.localVar "x" = some rgLx) (_hv : declVol ⟨L, A⟩ (.local "x") = false)
+    (h : ∀ M', Exec L E log Q (.stmt .null (.seq [] (.endBlock (List.range' M.next 1) k))
+      (bindFrom A ["x"] M.next) stk M')) :
+    Exec L E log Q (.stmt (.block #["x"] #[]) k A stk M) := by
+  c_step
+  all_goals first | exact h _ | skip
+
+/-- `c_ret` with `SameFn A A₀`, and with symbolic bindings and `A.fn = d`. -/
+example {L : Linked} {E : EnvSpec} {log : List Event} {Q : State → Prop} {k : Cont} {stk : List Frame}
+    (d : FunctionDecl) (A₀ A : Act) (b : BlockId) (m₀ M : Mem) (S : List Scope)
+    (hA : SameFn A A₀) (hfn : A₀.fn = d) (hF : Fr L m₀ (bindFrom A ["x"] b) S M)
+    (hsc : k.scopes = scopes S)
+    (hk : ∀ (k : Cont) (m₂ : Mem) (a' : Act), a'.fn = d → Keeps m₀ (m₂.freeAll k.scopes) →
+      MemOK (m₂.freeAll k.scopes) → Exec L E log Q (.ret (.int 3) k a' stk m₂)) :
+    Exec L E log Q (.ret (.int 3) k (bindFrom A ["x"] b) stk M) := by
+  c_ret hk
+  rfl
+
+example {L : Linked} {E : EnvSpec} {log : List Event} {Q : State → Prop} {k : Cont} {stk : List Frame}
+    (d : FunctionDecl) (A : Act) (xs : List String) (b : BlockId) (m₀ M : Mem) (S : List Scope)
+    (hfn : A.fn = d) (hF : Fr L m₀ (bindFrom A xs b) S M)
+    (hsc : k.scopes = scopes S)
+    (hk : ∀ (k : Cont) (m₂ : Mem) (a' : Act), a'.fn = d → Keeps m₀ (m₂.freeAll k.scopes) →
+      MemOK (m₂.freeAll k.scopes) → Exec L E log Q (.ret (.int 3) k a' stk m₂)) :
+    Exec L E log Q (.ret (.int 3) k (bindFrom A xs b) stk M) := by
+  c_ret hk
+  rfl
+
 end VerifiedCC.Logic.VCG.Examples

@@ -228,6 +228,8 @@ structure SameFn (A₀ A : Act) : Prop where
 
 theorem SameFn.refl (A : Act) : SameFn A A := ⟨rfl, rfl, rfl⟩
 
+theorem SameFn.symm {A₀ A : Act} (h : SameFn A₀ A) : SameFn A A₀ := ⟨h.unit.symm, h.fn.symm, h.body.symm⟩
+
 theorem SameFn.bindFrom {A₀ A : Act} (h : SameFn A₀ A) (xs : List String) (b : BlockId) :
     SameFn A₀ (VerifiedCC.Logic.bindFrom A xs b) := ⟨by simp [h.unit], by simp [h.fn], by simp [h.body]⟩
 
@@ -237,6 +239,11 @@ theorem SameFn.localVar {A₀ A : Act} (h : SameFn A₀ A) (x : String) : A.loca
 theorem SameFn.declVol {A₀ A : Act} (h : SameFn A₀ A) (L : Linked) (x : String) :
     declVol ⟨L, A⟩ (.local x) = declVol ⟨L, A₀⟩ (.local x) := by
   simp [VerifiedCC.Logic.declVol, h.localVar]
+
+/-- A block's bindings keep a local's volatility. -/
+@[simp] theorem declVol_bindFrom (L : Linked) (A : Act) (xs : List String) (b : BlockId) (x : String) :
+    declVol ⟨L, VerifiedCC.Logic.bindFrom A xs b⟩ (.local x) = declVol ⟨L, A⟩ (.local x) :=
+  ((SameFn.refl A).bindFrom xs b).declVol L x
 
 section
 variable {L : Linked} {E : EnvSpec} {log : List Event} {Q : State → Prop} {s : Stmt} {k : Cont} {stk : List Frame}
@@ -268,6 +275,15 @@ theorem vcg_retSpec {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem} {fn₀ : F
 
 end
 
+/-- The function goal of `c_ret` by the newest `SameFn` hypothesis. -/
+macro "c_ret_fn" : tactic => `(tactic| first
+  | (simp only [bindFrom_fn, ‹SameFn _ _›.fn]; done)
+  | (rw [‹SameFn _ _›.fn]; simp only [bindFrom_fn, VerifiedCC.C.Act.start]; done)
+  | (simp only [bindFrom_fn]; rw [‹SameFn _ _›.fn]; simp only [VerifiedCC.C.Act.start]; done)
+  | (simp only [bindFrom_fn]; rw [‹SameFn _ _›.fn]; done)
+  | ((try simp only [bindFrom_fn]); rw [‹SameFn _ _›.fn] <;>
+      first | assumption | (simp only [VerifiedCC.C.Act.start] at *; assumption)))
+
 /-- `c_ret hk`: a `return` goal by `vcg_retSpec` with the specification's
 continuation `hk`; the goal left is the value's equation. -/
 macro "c_ret " hk:term : tactic => `(tactic| (
@@ -275,12 +291,10 @@ macro "c_ret " hk:term : tactic => `(tactic| (
   · first
     | assumption
     | (simp only [bindFrom_fn, VerifiedCC.C.Act.start]; done)
+    | (simp only [bindFrom_fn]; assumption)
+    -- Each `SameFn` hypothesis, in either direction.
     | (c_each_hyp (SameFn _ _) => first
-        | (simp only [bindFrom_fn, ‹SameFn _ _›.fn]; done)
-        | (rw [‹SameFn _ _›.fn]; simp only [bindFrom_fn, VerifiedCC.C.Act.start]; done)
-        | (simp only [bindFrom_fn]; rw [‹SameFn _ _›.fn]; simp only [VerifiedCC.C.Act.start]; done)
-        | (simp only [bindFrom_fn]; rw [‹SameFn _ _›.fn]; done)
-        | ((try simp only [bindFrom_fn]); rw [‹SameFn _ _›.fn] <;>
-            first | assumption | (simp only [VerifiedCC.C.Act.start] at *; assumption)))))
+        | c_ret_fn
+        | (have _hsym := (‹SameFn _ _›).symm; c_ret_fn))))
 
 end VerifiedCC.Logic.VCG
