@@ -32,6 +32,7 @@ import TrackerTheorems.VCG.Examples.CallFacts
 import TrackerTheorems.VCG.Examples.CallProgram
 import TrackerTheorems.VCG.Examples.Gcd
 import TrackerTheorems.VCG.Examples.IncIdx
+import TrackerTheorems.VCG.Examples.IncLv
 import TrackerTheorems.VCG.Examples.NautyBody
 import TrackerTheorems.VCG.Examples.Permset
 import TrackerTheorems.VCG.Examples.PermsetModel
@@ -66,6 +67,7 @@ import TrackerTheorems.VCG.Examples.HeapAmb
 import TrackerTheorems.VCG.HeapAssign
 import TrackerTheorems.VCG.IncCmpV
 import TrackerTheorems.VCG.IncIdx
+import TrackerTheorems.VCG.IncLt
 import TrackerTheorems.VCG.Reach
 import TrackerTheorems.VCG.ReachAsg
 import TrackerTheorems.VCG.ReachAssignAgg
