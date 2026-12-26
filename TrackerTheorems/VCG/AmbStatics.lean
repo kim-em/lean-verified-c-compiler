@@ -8,17 +8,32 @@ import TrackerTheorems.VCG.AmbPost
 /-!
 # Pointer cells that point to a heap block, in the view
 
-A cell holding a pointer to the start of a heap block `H`
-(`PtrToAt m b o H 0`: memory reads it as `.blk H 0`, or it is a
-`malloc` result still ambiguous with `H` its upper candidate and no
-choice recorded) reads, in the view of a class list `Kc`
-(`viewMem Kc m`, AmbEntry.lean), as the literal `.blk H 0 .whole`,
-provided `Kc` holds the cell's class when the cell holds an ambiguity
-(`view_cell_lit`). `cellsKc` collects the classes of the ambiguities a
-list of cells holds; the view of `cellsKc` makes every cell of the list
-literal (`view_cells_lit`), and its classes have the facts
-`entry_simR_of_memOK` asks of them (`hcells_of_cells`): held whole by a
-cell, not committed to the lower block, of candidates a `HeapPair`.
+`PtrToAt m b o H 0` says the cell at offset `o` of block `b` stores a
+whole pointer `q` with one of two shapes:
+* `Mem.norm` sends `q` to `.blk H 0 .whole`. The stored `q` may be a
+  literal `.blk H 0 .whole`, or an ambiguity `.amb b₁ H j .whole` whose
+  normalization picks the upper candidate: by a recorded upper choice,
+  or, with no choice recorded, because `b₁` is dead and `H` live;
+* the stored `q` is an ambiguity `.amb b₁ H j .whole` with `b₁ ≠ H` and
+  no choice recorded for `j`. This is the shape of a `malloc` result
+  whose address is also one past the end of `b₁`; the premise records
+  only the shape, not where it came from.
+
+Such a cell reads, in the view of an id list `Kc` (`viewMem Kc m`,
+AmbEntry.lean), as the literal `.blk H 0 .whole`, provided that `H` is
+not empty and, when the cell stores an ambiguity, `Kc` holds its class
+(`inKc`, which compares through `ambRep`) (`view_cell_lit`).
+
+`cellsKc m cs` collects, in list order, the stored id of each cell of
+`cs` that stores a whole-pointer ambiguity. Linked ids or copies can
+give several entries for one class. For each listed cell satisfying
+`PtrToAt` to the start of a non-empty block, the view of `cellsKc` reads
+the cell as that literal (`view_cells_lit`). A listed cell with no such
+fact is not covered: one storing `.addr 0` stays `.addr 0` in the view.
+Where, in addition, each listed ambiguity's candidates are a `HeapPair`,
+the ids have the facts `entry_simR_of_memOK` asks of them
+(`hcells_of_cells`): stored whole by a cell, not committed to the lower
+candidate, of candidates a `HeapPair`.
 
 For nauty's static heap pointers (`stats`, `firstcode`, `firsttc`,
 `firstlab`, `canonlab`, `canoncode`; `NautyState`'s `PtrToAt`), the
@@ -26,11 +41,16 @@ literal cells are the view's: a fact about the view's memory, not the
 real one's, where a cell may hold the ambiguity.
 
 The premises:
-* `H` is not empty (`0 < m.blockSize H`): a pointer committed to its
-  lower block `b₁` reads as `.blk b₁ (blockSize b₁)`, which is
-  `.blk H 0` only for an empty `H = b₁`; such a class is not committed
-  by the view (`entry_simR` asks `choiceOf ≠ some false`);
-* for a cell holding an ambiguity, its candidates are a `HeapPair`
+* `H` is not empty (`0 < m.blockSize H`). An ambiguity normalizes to its
+  lower candidate as `.blk b₁ (m.blockSize b₁) .whole`, both when the
+  lower choice is recorded and when no choice is recorded and the upper
+  candidate is dead. That is `.blk H 0` only when `H = b₁` has size
+  zero, which includes a block absent from memory. The guard rules
+  out a lower-committed ambiguity satisfying `PtrToAt`. `viewMem` itself
+  would set any listed class to the upper choice; it is
+  `entry_simR`'s premise `choiceOf ≠ some false` that excludes such a
+  class, and the guard is what lets `hcells_of_cells` discharge it;
+* for a cell storing an ambiguity, its candidates are a `HeapPair`
   (AmbCall.lean): the caller's facts about the lower block and the
   heap block.
 -/
@@ -39,8 +59,10 @@ namespace VerifiedCC.Logic.VCG
 
 open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Logic
 
-/-- The classes of the ambiguities the cells hold whole (offset `o` of
-block `b`, read with alignment 8). -/
+/-- The stored id of each cell's whole-pointer ambiguity, one entry per
+matching cell, in list order (offset `o` of block `b`, read with
+alignment 8). Linked ids or copies can give several entries for one
+class. -/
 def cellsKc (m : Mem) : List (BlockId × Nat) → List Nat
   | [] => []
   | (b, o) :: cs =>
@@ -118,7 +140,8 @@ theorem view_cell_lit {m : Mem} {Kc : List Nat} {b o H : BlockId} (h : PtrToAt m
     obtain ⟨rfl, rfl, -⟩ := hp.amb_upper hz
     simp [litPtr, hin _ _ _ _ hc]
 
-/-- **Every cell of the list is literal in the view of `cellsKc`.** -/
+/-- **A listed cell satisfying `PtrToAt` to the start of a non-empty
+block is literal in the view of `cellsKc`.** -/
 theorem view_cells_lit {m : Mem} {cs : List (BlockId × Nat)} {b o H : BlockId} (hm : (b, o) ∈ cs)
     (h : PtrToAt m b o H 0) (hz : 0 < m.blockSize H) :
     ptrCellAt (viewMem (cellsKc m cs) m) b o 8 = some (.blk H 0 .whole) :=
