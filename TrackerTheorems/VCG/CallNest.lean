@@ -44,6 +44,10 @@ nautinv.c no internal call returning a pointer sits under `&&`, `||` or a compar
 pointer results compared there are the allocators' (`(p = (T*)ALLOCS(..)) == NULL` in
 `DYNALLOC1`/`DYNALLOC2`/`DYNREALLOC`, 89 uses, and nauty.c:576 and :736), which are external
 calls with an assignment on the spine, outside `reach_nestG` on both counts.
+
+The conversions a context may apply to the call's value are the integer ones (`CastKind`): a
+conversion to `_Bool` (`.toBool`, C17 6.3.1.2p1: `(_Bool)f()` is `1` for a result of `256`) is
+not one, so `(_Bool)f()` is not covered. No nauty row named here needs it.
 -/
 
 namespace VerifiedCC.Logic.VCG
