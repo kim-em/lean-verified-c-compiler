@@ -1,0 +1,651 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import TrackerTheorems.VCG.MallocCtx
+import TrackerTheorems.VCG.AsgPtrVar
+import TrackerTheorems.VCG.ReachCond
+import TrackerTheorems.Logic.Observed
+import VerifiedCCLogic.IncAsg
+import TrackerTheorems.Logic.CallValR
+
+/-!
+# `(x = (T *)malloc(e)) == NULL`
+
+The condition nauty's allocator macro `DYNALLOC1` tests. lean-cc's
+frontend gives it as a pointer comparison `A == N` whose left operand is
+the assignment `A` of the conversion `C` of the call `G` of `malloc` to
+a pointer variable `x`, and whose right operand `N` is `NULL`
+(`NullE`: `0` converted twice by `nullToPointer`).
+
+* Before the call (`CPre`, `APre`, `EPre`): the source, or the nodes with
+  `x` and `N` partly evaluated and the call as it is evaluated
+  (`CallG`). Every execution makes the call (`reach_mallocCtx`).
+* After the return of the pointer `q` (`Post`): the conversion's node
+  over `q`, the assignment's node, its pending store under the
+  comparison or lifted above it, the comparison of `q` with `N`, and
+  its value. The store may be made before or after the comparison.
+  The comparison of a successful `malloc`'s pointer with null is false
+  (`NullFacts`: proved for the block pointer, `NullFacts.blk`; a premise
+  for the ambiguous pointer `Mem.IntToPtr.two` may give).
+* `reach_allocNullG`: every execution stores `q` into `x` and ends with
+  the comparison's value 0, the memory the store's with the comparison's
+  observation added (`Observed`). `reach_iteAllocNull`: the `if`
+  statement on it takes its `else` branch.
+-/
+
+namespace VerifiedCC.Logic.VCG
+
+open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Sem VerifiedCC.Logic LeanCFrontend LeanCFrontend.Ast
+  TrackerTheorems.Run
+
+/-! ### The syntax -/
+
+/-- `NULL` as the frontend gives it: `0` converted to a pointer type
+twice by `nullToPointer`. -/
+def NullE (N : Ast.Expr) : Prop :=
+  ∃ (ti : QualType) (ci : ValueCat) (li : SrcPos) (c₁ f₁ : Bool) (r₁ : List ConvKind) (tv : QualType) (cv : ValueCat)
+    (lv : SrcPos) (c₂ f₂ : Bool) (r₂ : List ConvKind) (tn : QualType) (cn : ValueCat) (ln : SrcPos),
+    N = .mk (.conv .nullToPointer (.mk (.conv .nullToPointer (.mk (.intConst 0) ti ci li) c₁ f₁ r₁) tv cv lv) c₂ f₂ r₂)
+      tn cn ln ∧ ptrDst tv.ty = true ∧ ptrDst tn.ty = true
+
+section
+variable (lhs f : Ast.Expr) (es : Array Ast.Expr) (fty : FunType) (gen : Bool) (tyg : QualType) (catg : ValueCat)
+  (lg : SrcPos) (cst fe' : Bool) (rp : List ConvKind) (tC : QualType) (catC : ValueCat) (lC : SrcPos)
+  (tA : QualType) (catA : ValueCat) (lA : SrcPos) (N : Ast.Expr) (fe : Bool) (ty : QualType) (cat : ValueCat)
+  (loc : SrcPos)
+
+/-- The conversion `(T *)malloc(…)`. -/
+abbrev convGE : Ast.Expr := .mk (.conv .pointerToPointer (callGE f es fty gen tyg catg lg) cst fe' rp) tC catC lC
+
+/-- The assignment `x = (T *)malloc(…)`. -/
+abbrev asgCE : Ast.Expr := .mk (.assign lhs (convGE f es fty gen tyg catg lg cst fe' rp tC catC lC)) tA catA lA
+
+/-- **`(x = (T *)malloc(…)) == N`.** -/
+abbrev allocNullE : Ast.Expr :=
+  .mk (.cmp .eq .pointer (asgCE lhs f es fty gen tyg catg lg cst fe' rp tC catC lC tA catA lA) N fe) ty cat loc
+end
+
+/-! ### `NULL` -/
+
+section
+variable {X : Ctx} {N : Ast.Expr}
+
+theorem NullE.ptrVal (h : NullE N) (m : Mem) : ptrVal X m N = some (.addr 0) := by
+  obtain ⟨ti, ci, li, c₁, f₁, r₁, tv, cv, lv, c₂, f₂, r₂, tn, cn, ln, rfl, hv, hn⟩ := h
+  simp [Logic.ptrVal, pureVal, hv, hn]
+
+theorem NullE.agree (h : NullE N) (m m' : Mem) : ∀ e₀, Sub e₀ N → ValsAgree X m' m e₀ := by
+  obtain ⟨ti, ci, li, c₁, f₁, r₁, tv, cv, lv, c₂, f₂, r₂, tn, cn, ln, rfl, hv, hn⟩ := h
+  intro e₀ hs
+  rcases hs with _ | ⟨hs, hk⟩
+  · simp [ValsAgree, Logic.ptrVal, pureVal, locVal]
+  · cases hk
+    rcases hs with _ | ⟨hs, hk⟩
+    · simp [ValsAgree, Logic.ptrVal, pureVal, locVal]
+    · cases hk
+      rcases hs with _ | ⟨hs, hk⟩
+      · simp [ValsAgree, Logic.ptrVal, pureVal, locVal]
+      · cases hk
+
+/-- **`NULL`'s forms do not depend on the memory.** -/
+theorem NullE.pe (h : NullE N) {m m' : Mem} {k : RExpr} (hk : PE X m N k) : PE X m' N k :=
+  hk.agree (h.agree m m')
+
+theorem NullE.loadsAvoid (h : NullE N) (m : Mem) (bx : BlockId) : LoadsAvoid X m bx N := by
+  obtain ⟨ti, ci, li, c₁, f₁, r₁, tv, cv, lv, c₂, f₂, r₂, tn, cn, ln, rfl, hv, hn⟩ := h
+  intro s cst fe rp ty cat loc hs
+  rcases hs with _ | ⟨hs, hk⟩
+  cases hk
+  rcases hs with _ | ⟨hs, hk⟩
+  cases hk
+  rcases hs with _ | ⟨hs, hk⟩
+  cases hk
+
+/-- `NULL` done is the null pointer. -/
+theorem NullE.done (h : NullE N) {m : Mem} {k : RExpr} (hk : PE X m N k) {fp : Footprint} (hd : k.done = some fp) :
+    k = .val (.ptr (.addr 0)) fp ∧ Reads fp := by
+  obtain ⟨q, fp', hq, hf, rfl⟩ := hk.done_ptr (by simp [hd]) (by simp [h.ptrVal m])
+  rw [h.ptrVal m] at hq; cases hq
+  simp [RExpr.done] at hd; subst hd
+  exact ⟨rfl, hf⟩
+
+theorem NullE.src (h : NullE N) (m : Mem) : PE X m N (.src N) := .src (.inr (.inr (.inl (by simp [h.ptrVal m]))))
+
+end
+
+/-! ### The nodes -/
+
+section
+variable {X : Ctx} {m m' : Mem} {G : Ast.Expr} {cst fe : Bool} {rp : List ConvKind} {tC : QualType} {r' : RExpr}
+
+/-- **The conversion of a pointer has one step**, keeping it. -/
+theorem red_pconv_val {q : Ptr} {fp : Footprint}
+    (h : Red X (.op (.conv .pointerToPointer G cst fe rp) tC [.val (.ptr q) fp]) m r' m') :
+    r' = .val (.ptr q) fp ∧ m' = m := by
+  cases h with
+  | conv hc =>
+    cases hc with
+    | ptrToPtr => exact ⟨rfl, rfl⟩
+    | _ => simp_all
+  | convQualImplicit => exact ⟨rfl, rfl⟩
+  | pendLift _ hi =>
+    rcases List.getElem?_eq_some_iff.mp hi with ⟨hlt, hget⟩
+    simp at hlt; subst hlt
+    simp at hget
+  | _ => simp_all [storeLhs, Ast.Expr.ty]
+
+/-- The conversion's node has no step before its operand is done. -/
+theorem not_red_pconv {k : RExpr} (hd : k.done = none) (hk : ∀ st r, k ≠ .pend st r)
+    (h : Red X (.op (.conv .pointerToPointer G cst fe rp) tC [k]) m r' m') : False := by
+  cases h with
+  | pendLift _ hi =>
+    rcases List.getElem?_eq_some_iff.mp hi with ⟨hlt, hget⟩
+    simp at hlt; subst hlt
+    exact hk _ _ (by simpa using hget)
+  | _ => simp_all [storeLhs, Ast.Expr.ty, RExpr.done]
+
+end
+
+section
+variable {L : Linked} {a : Act} {m : Mem} {G : Ast.Expr} {cst fe : Bool} {rp : List ConvKind} {tC : QualType}
+
+/-- **The conversion's node is inert** for a conversion from `void *` to
+a pointer type, its operand a pointer once it is a value. -/
+theorem inert_pconv {k : RExpr} (hvd : fromVoidPtr G.ty.ty = true) (htC : ∃ q, tC.ty = .pointer q)
+    (hk : ∀ st r, k ≠ .pend st r) (hv : ∀ v fp, k = .val v fp → ∃ p, v = .ptr p) (hl : ∀ p fp, k ≠ .loc p fp) :
+    Inert L a m (.op (.conv .pointerToPointer G cst fe rp) tC [k]) := by
+  obtain ⟨qc, hqc⟩ := htC
+  have hred : ∀ m₁, RedInSlice L.target (L.enums a.unit) (.op (.conv .pointerToPointer G cst fe rp) tC [k]) →
+      ∃ r' m', Red ⟨L, a⟩ (.op (.conv .pointerToPointer G cst fe rp) tC [k]) m₁ r' m' := by
+    intro m₁ hs
+    simp only [RedInSlice, List.mem_singleton, forall_eq] at hs
+    obtain ⟨hd, -⟩ := hs
+    cases k with
+    | val v fp => obtain ⟨p, rfl⟩ := hv v fp rfl; exact ⟨_, _, .conv (.ptrToPtr hqc (.inl hvd))⟩
+    | loc p fp => exact (hl p fp rfl).elim
+    | _ => simp [RExpr.done] at hd
+  exact {
+    notBuiltin := rfl
+    notCall := by intros; simp
+    notVol := by intro _ _ _ _ h; cases h
+    notVolRedex := by simp [VolRedex]
+    notAtomic := by intro _ _ _ _ _ h; cases h
+    notAtomicVol := by intro _ _ _ _ _ h; cases h
+    notAtomicRedex := by simp [AtomicRedex, AtomicNodeIn]
+    notAtomicUBSome := by intro _ _ h; cases h
+    notAgg := by intro _ _ _ h; cases h; simp [AggNodeIn]
+    notStmtExpr := by intros; simp
+    notVolRMW := by intro _ _ _ _ _ _ _ h; cases h
+    notVolRMWRedex := by simp [VolRMWRedex]
+    notUB := by
+      intro h
+      cases h with
+      | placed _ hs hn => exact hn (hred _ hs)
+      | picked _ _ _ hs hn => exact hn (hred _ hs)
+      | bitField _ hbf => cases hbf
+      | _ => simp_all [NullptrRedex, accessed, bfAccessed, vaAccessed]
+    slice := fun hs => hred _ hs }
+
+end
+
+section
+variable {X : Ctx} {m m' : Mem} {o : CmpOp} {kc : CmpKind} {A B : Ast.Expr} {fe : Bool} {ty : QualType} {r' : RExpr}
+
+/-- The comparison's node has no step before both operands are done,
+neither a pending store. -/
+theorem not_red_cmp {kA kN : RExpr} (hd : kA.done = none ∨ kN.done = none) (hA : ∀ st e, kA ≠ .pend st e)
+    (hN : ∀ st e, kN ≠ .pend st e) (h : Red X (.op (.cmp o kc A B fe) ty [kA, kN]) m r' m') : False := by
+  cases h with
+  | @pendLift _ _ _ i _ _ _ _ hi =>
+    match i, hi with
+    | 0, hi => simp at hi; exact hA _ _ hi
+    | 1, hi => simp at hi; exact hN _ _ hi
+  | _ => simp_all [storeLhs, RExpr.done, compoundLhs, vmStride]
+
+/-- The comparison's node over a pending store lifts it. -/
+theorem red_cmp_pend {st : PendStore} {e kN : RExpr} (hN : ∀ st e, kN ≠ .pend st e)
+    (h : Red X (.op (.cmp o kc A B fe) ty [.pend st e, kN]) m r' m') :
+    r' = .pend st (.op (.cmp o kc A B fe) ty [e, kN]) ∧ m' = m := by
+  cases h with
+  | @pendLift _ _ _ i _ _ _ _ hi =>
+    match i, hi with
+    | 0, hi => simp at hi; obtain ⟨rfl, rfl⟩ := hi; exact ⟨rfl, rfl⟩
+    | 1, hi => simp at hi; exact (hN _ _ hi).elim
+  | _ => simp_all [storeLhs, compoundLhs, vmStride]
+
+/-- **The pointer comparison `==`**: `Red.ptrEq`'s step. -/
+theorem red_cmp_ptr {p q : Ptr} {f₁ f₂ : Footprint}
+    (h : Red X (.op (.cmp .eq .pointer A B fe) ty [.val (.ptr p) f₁, .val (.ptr q) f₂]) m r' m') :
+    ∃ r, m.PtrEq (m.norm p) (m.norm q) r ∧ r' = .val (.int (if r then 1 else 0)) (f₁ ++ f₂) ∧
+      m' = m.observe (m.norm p) (m.norm q) r := by
+  cases h with
+  | @ptrEq _ _ _ _ _ _ _ _ _ _ r _ _ hpe => exact ⟨_, hpe, by cases r <;> rfl, rfl⟩
+  | ptrRel ho => simp at ho
+  | cmpFlt hf => simp [cmpFltOf] at hf
+  | cmpCplx => simp_all [cmpCplxOf]
+  | @pendLift _ _ _ i _ _ _ _ hi =>
+    match i, hi with
+    | 0, hi => simp at hi
+    | 1, hi => simp at hi
+  | _ => simp_all [vmStride]
+
+end
+
+section
+variable {L : Linked} {a : Act} {m : Mem} {o : CmpOp} {kc : CmpKind} {A B : Ast.Expr} {fe : Bool} {ty : QualType}
+
+/-- **The comparison's node is inert** when, with its operands done, it
+has a step in every memory with more addresses revealed. -/
+theorem inert_cmp {kA kN : RExpr}
+    (hex : ∀ m₁, Mem.RevealMore m m₁ → (∀ k ∈ [kA, kN], k.done.isSome) →
+      ∃ r' m', Red ⟨L, a⟩ (.op (.cmp o kc A B fe) ty [kA, kN]) m₁ r' m') :
+    Inert L a m (.op (.cmp o kc A B fe) ty [kA, kN]) := by
+  exact {
+    notBuiltin := rfl
+    notCall := by intros; simp
+    notVol := by intro _ _ _ _ hv; cases hv
+    notVolRedex := by simp [VolRedex]
+    notAtomic := by intro _ _ _ _ _ h; cases h
+    notAtomicVol := by intro _ _ _ _ _ h; cases h
+    notAtomicRedex := by simp [AtomicRedex, AtomicNodeIn]
+    notAtomicUBSome := by intro _ _ h; cases h
+    notAgg := by intro _ _ _ he hagg; cases he; simp [AggNodeIn] at hagg
+    notStmtExpr := by intros; simp
+    notVolRMW := by intro _ _ _ _ _ _ _ h; cases h
+    notVolRMWRedex := by simp [VolRMWRedex]
+    notUB := by
+      intro hu
+      cases hu with
+      | placed hrm hs hn => exact hn (hex _ hrm hs.1)
+      | picked _ hrc => obtain ⟨_, _, _, _, hrt, -⟩ := hrc; simp [readTarget] at hrt
+      | volObj hacc => simp [accessed] at hacc
+      | nullptrAccess hn => simp [NullptrRedex] at hn
+      | bitField _ hbf => cases hbf
+      | volBitField hba => simp [bfAccessed] at hba
+      | volAgg hacc => simp [accessed] at hacc
+      | volVa hva => simp [vaAccessed] at hva
+      | earlyRead hl => simp [compoundLhs] at hl
+      | earlyVolObj hl => simp [compoundLhs] at hl
+    slice := fun hs => hex _ .refl hs.1 }
+
+/-- Before its left operand is done, the comparison's node is inert. -/
+theorem inert_cmp_pre {kA kN : RExpr} (hd : kA.done = none) :
+    Inert L a m (.op (.cmp o kc A B fe) ty [kA, kN]) :=
+  inert_cmp fun _ _ hk => by simp [hd] at hk
+
+end
+
+/-! ### The pending store, over any expression -/
+
+section
+variable {L : Linked} {a : Act} {m : Mem} {lhs : Ast.Expr} {b al : Nat} {q : Ptr}
+
+theorem _root_.VerifiedCC.Logic.AsgPVar.red_pendE (h : AsgPVar ⟨L, a⟩ m lhs b al) {e r' : RExpr} {m' : Mem}
+    (hred : Red ⟨L, a⟩ (.pend (asgPPend b q) e) m r' m') : r' = e ∧ m' = storePtrMem m b 0 q := by
+  cases hred with
+  | pendFire hb hal =>
+    obtain ⟨blk, hb', -⟩ := h.slot
+    simp only [asgPPend] at hb
+    rw [hb'] at hb; cases hb
+    exact ⟨rfl, by simp [setMem, hb', asgPPend]⟩
+
+theorem _root_.VerifiedCC.Logic.AsgPVar.inert_pendE (h : AsgPVar ⟨L, a⟩ m lhs b al) {e : RExpr} :
+    Inert L a m (.pend (asgPPend b q) e) := by
+  have hfire : ∀ m₁, SlotAt m₁ b 0 8 al → ∃ r' m', Red ⟨L, a⟩ (.pend (asgPPend b q) e) m₁ r' m' := by
+    intro m₁ hs
+    obtain ⟨blk, hb, hok, -⟩ := hs
+    exact ⟨_, _, .pendFire (by simpa [asgPPend] using hb) hok.2.1⟩
+  exact {
+    notBuiltin := rfl
+    notCall := by intros; simp
+    notVol := by intro _ _ _ _ h; cases h
+    notVolRedex := by simp [VolRedex]
+    notAtomic := by intro _ _ _ _ _ h; cases h
+    notAtomicVol := by intro _ _ _ _ _ h; cases h
+    notAtomicRedex := by simp [AtomicRedex]
+    notAtomicUBSome := by intro _ _ h; cases h
+    notAgg := by intros; simp_all
+    notStmtExpr := by intros; simp
+    notVolRMW := by intro _ _ _ _ _ _ _ h; cases h
+    notVolRMWRedex := by simp [VolRMWRedex]
+    notUB := by
+      intro hu
+      cases hu with
+      | placed hrm _ hn => exact hn (hfire _ (slotAt_revealMore hrm h.slot))
+      | picked _ hrc => obtain ⟨_, _, _, _, hrt, -⟩ := hrc; simp [readTarget] at hrt
+      | volObj hacc => simp [accessed] at hacc
+      | nullptrAccess hn => simp [NullptrRedex] at hn
+      | bitField _ hbf => cases hbf
+      | volBitField hba => simp [bfAccessed] at hba
+      | volAgg hacc => simp [accessed] at hacc
+      | volVa hva => simp [vaAccessed] at hva
+    slice := fun _ => hfire _ h.slot }
+
+end
+
+/-! ### Every redex inert -/
+
+/-- Every redex of `r` is inert. -/
+structure AllInert (L : Linked) (a : Act) (m : Mem) (r : RExpr) : Prop where
+  plug : ∀ r₀ x r', Plug r r₀ x r' → Inert L a m r₀
+  plugRet : ∀ r₀ x r', PlugRet r r₀ x r' → Inert L a m r₀
+
+namespace AllInert
+variable {L : Linked} {a : Act} {m : Mem}
+
+theorem val {v : Val} {fp : Footprint} : AllInert L a m (.val v fp) where
+  plug r₀ x r' h := by cases h; exact inert_val
+  plugRet r₀ x r' h := by cases h; exact inert_val
+
+theorem pe {e : Ast.Expr} {r : RExpr} (h : PE ⟨L, a⟩ m e r) : AllInert L a m r where
+  plug r₀ x r' hp := by obtain ⟨e₀, he₀, -⟩ := plug_PE hp h; exact he₀.inert
+  plugRet r₀ x r' hp := by obtain ⟨e₀, he₀⟩ := plugRet_PE hp h; exact he₀.inert
+
+theorem op {n : ExprNode} {ty : QualType} {kids : List RExpr} (hr : Inert L a m (.op n ty kids))
+    (hk : ∀ k ∈ kids, AllInert L a m k) : AllInert L a m (.op n ty kids) where
+  plug r₀ x r' hp := by
+    cases hp with
+    | here => exact hr
+    | kid hi hp' => exact (hk _ (List.mem_of_getElem? hi)).plug _ _ _ hp'
+  plugRet r₀ x r' hp := by
+    cases hp with
+    | here => exact hr
+    | kid hi hp' => exact (hk _ (List.mem_of_getElem? hi)).plugRet _ _ _ hp'
+
+theorem pend {st : PendStore} {e : RExpr} (hr : Inert L a m (.pend st e)) (hk : AllInert L a m e) :
+    AllInert L a m (.pend st e) where
+  plug r₀ x r' hp := by
+    cases hp with
+    | here => exact hr
+    | pend hp' => exact hk.plug _ _ _ hp'
+  plugRet r₀ x r' hp := by
+    cases hp with
+    | here => exact hr
+    | pend hp' => exact hk.plugRet _ _ _ hp'
+
+theorem noCall {r : RExpr} (h : AllInert L a m r) {fn args fty gen ty kids x e'}
+    (hp : Plug r (.op (.call fn args fty gen) ty kids) x e') : False :=
+  (h.plug _ _ _ hp).notCall _ _ _ _ _ _ rfl
+
+end AllInert
+
+/-! ### The comparison with null -/
+
+/-- **What the comparison of the pointer `q` with null needs, in the
+memory `M` it is made in**: `Red.ptrEq` has an outcome in every memory
+with more addresses revealed (so the comparison is not undefined,
+`RedUB.placed`, and has a step), and every outcome in `M` is "unequal",
+an observation that holds in every consistent placement (`ObsCon`). -/
+def NullFacts (M : Mem) (q : Ptr) : Prop :=
+  (∀ m₁, Mem.RevealMore M m₁ → ∃ r, m₁.PtrEq (m₁.norm q) (m₁.norm (.addr 0)) r) ∧
+  ∀ r, M.PtrEq (M.norm q) (M.norm (.addr 0)) r →
+    r = false ∧ ObsCon M ⟨(M.norm q).loc, (M.norm (.addr 0)).loc, false⟩
+
+/-- **A pointer to the start of a live block not at address 0 is not
+null.** -/
+theorem NullFacts.blk {M : Mem} {b : BlockId} {blk : Block} {s : PtrSub} (hb : M.blocks b = some blk)
+    (hal : blk.alive = true) (ha : ∀ x, blk.addr = some x → x ≠ 0) : NullFacts M (.blk b 0 s) := by
+  have hlive : M.isAlive b := ⟨blk, hb, hal⟩
+  have hn : nonNullB M b 0 = true := by
+    unfold nonNullB
+    cases e : blk.addr with
+    | none => simp [hb, e]
+    | some x => simpa [hb, e] using ha x e
+  have hv : ptrEqVal M (.blk b 0 s) (.addr 0) = some false := by
+    simp [ptrEqVal, aliveB_iff.mpr hlive, hn]
+  refine ⟨fun m₁ hrm => ?_, fun r hr => ?_⟩
+  · simpa [Mem.norm] using ptrEq_exists (livePtr_cellsLE (cellsLE_revealMore hrm) (p := .blk b 0 s) hlive)
+      (q := .addr 0) trivial
+  · simp only [Mem.norm] at hr ⊢
+    exact ⟨ptrEqVal_det hv hr, ptrEqVal_obsCon hv⟩
+
+/-! ### The syntax, bundled -/
+
+/-- The syntax of `(x = (T *)malloc(…)) == N`. -/
+structure ANS where
+  lhs : Ast.Expr
+  f : Ast.Expr
+  es : Array Ast.Expr
+  fty : FunType
+  gen : Bool
+  tyg : QualType
+  catg : ValueCat
+  lg : SrcPos
+  cst : Bool
+  fe' : Bool
+  rp : List ConvKind
+  tC : QualType
+  catC : ValueCat
+  lC : SrcPos
+  tA : QualType
+  catA : ValueCat
+  lA : SrcPos
+  N : Ast.Expr
+  fe : Bool
+  ty : QualType
+  cat : ValueCat
+  loc : SrcPos
+
+namespace ANS
+variable (S : ANS)
+
+/-- The call `malloc(…)`. -/
+abbrev G : Ast.Expr := callGE S.f S.es S.fty S.gen S.tyg S.catg S.lg
+/-- The conversion. -/
+abbrev C : Ast.Expr := convGE S.f S.es S.fty S.gen S.tyg S.catg S.lg S.cst S.fe' S.rp S.tC S.catC S.lC
+/-- The assignment. -/
+abbrev A : Ast.Expr :=
+  asgCE S.lhs S.f S.es S.fty S.gen S.tyg S.catg S.lg S.cst S.fe' S.rp S.tC S.catC S.lC S.tA S.catA S.lA
+/-- The comparison. -/
+abbrev E : Ast.Expr :=
+  allocNullE S.lhs S.f S.es S.fty S.gen S.tyg S.catg S.lg S.cst S.fe' S.rp S.tC S.catC S.lC S.tA S.catA S.lA S.N
+    S.fe S.ty S.cat S.loc
+/-- The conversion's node. -/
+abbrev nC : ExprNode := .conv .pointerToPointer S.G S.cst S.fe' S.rp
+/-- The assignment's node. -/
+abbrev nA : ExprNode := .assign S.lhs S.C
+/-- The comparison's node. -/
+abbrev nE : ExprNode := .cmp .eq .pointer S.A S.N S.fe
+
+end ANS
+
+/-! ### Before the call -/
+
+section
+variable (X : Ctx) (m : Mem) (S : ANS) (bg bx : BlockId)
+
+/-- The conversion before the call. -/
+inductive CPre : RExpr → Prop
+  | src : CPre (.src S.C)
+  | node {kG} : CallG X m S.f S.es S.fty S.gen S.tyg S.catg S.lg bg kG → CPre (.op S.nC S.tC [kG])
+
+/-- The assignment before the call. -/
+inductive APre : RExpr → Prop
+  | src : APre (.src S.A)
+  | node {kx kC} : PE X m S.lhs kx → CPre X m S bg kC → APre (.op S.nA S.tA [kx, kC])
+
+/-- **The comparison before the call.** -/
+inductive EPre : RExpr → Prop
+  | src : EPre (.src S.E)
+  | node {kA kN} : APre X m S bg kA → PE X m S.N kN → TAvoid bx kN → EPre (.op S.nE S.ty [kA, kN])
+
+end
+
+/-- The work left before the call. -/
+def μpre : RExpr → Nat
+  | .src (.mk (.cmp _ _ a b _) _ _ _) => μa (.src a) + esz b + 3
+  | .op _ _ [kA, kN] => μa kA + μ kN + 2
+  | _ => 0
+
+/-! ### After the return -/
+
+section
+variable (X : Ctx) (M : Mem) (S : ANS) (bx : BlockId) (q : Ptr)
+
+/-- The assignment after the return of `q`. -/
+inductive APost : RExpr → Prop
+  | conv {kx fp} : PE X M S.lhs kx → Reads fp → APost (.op S.nA S.tA [kx, .op S.nC S.tC [.val (.ptr q) fp]])
+  | val {kx fp} : PE X M S.lhs kx → Reads fp → APost (.op S.nA S.tA [kx, .val (.ptr q) fp])
+  | pend {fp} : WAt bx fp → APost (.pend (asgPPend bx q) (.val (.ptr q) fp))
+
+/-- **The comparison after the return of `q`**, in the memory `M` of the
+return, after the store (`storePtrMem M bx 0 q`), or after the
+comparison's observation. -/
+inductive Post : Mem → RExpr → Prop
+  | node {kA kN} : APost X M S bx q kA → PE X M S.N kN → TAvoid bx kN → Post M (.op S.nE S.ty [kA, kN])
+  | lift {fp kN} : WAt bx fp → PE X M S.N kN → TAvoid bx kN →
+      Post M (.pend (asgPPend bx q) (.op S.nE S.ty [.val (.ptr q) fp, kN]))
+  | vd {fp kN} : WAt bx fp → PE X M S.N kN → TAvoid bx kN →
+      Post (storePtrMem M bx 0 q) (.op S.nE S.ty [.val (.ptr q) fp, kN])
+  | pval {M' fp} : Observed M M' → Post M' (.pend (asgPPend bx q) (.val (.int 0) fp))
+  | done {M' fp} : Observed (storePtrMem M bx 0 q) M' → Post M' (.val (.int 0) fp)
+
+end
+
+/-- The work left in the left operand after the return. -/
+def νA : RExpr → Nat
+  | .op _ _ [kx, kC] => μ kx + μ kC + 3
+  | .pend _ _ => 2
+  | _ => 0
+
+/-- The work left after the return. -/
+def ν : RExpr → Nat
+  | .op _ _ [kA, kN] => νA kA + μ kN + 3
+  | .pend _ e => ν e + 1
+  | _ => 0
+
+/-! ### The assignment after the return -/
+
+section
+variable {L : Linked} {a : Act} {M : Mem} {S : ANS} {bx al : Nat} {q : Ptr}
+
+theorem rhsP_conv {fp : Footprint} : RhsP q (.op S.nC S.tC [.val (.ptr q) fp]) := by
+  unfold RhsP
+  exact ⟨fun _ _ h => (by cases h), fun _ hf => by simp [RExpr.done] at hf⟩
+
+theorem rhsP_val {fp : Footprint} (hf : Reads fp) : RhsP q (.val (.ptr q) fp) := by
+  unfold RhsP
+  exact ⟨fun _ _ h => (by cases h), fun f' hf' => by simp [RExpr.done] at hf'; subst hf'; exact ⟨rfl, hf⟩⟩
+
+theorem not_red_val {X : Ctx} {v : Val} {fp : Footprint} {m m' : Mem} {r' : RExpr} (h : Red X (.val v fp) m r' m') :
+    False := by cases h
+
+theorem APost.not_done {k : RExpr} (h : APost ⟨L, a⟩ M S bx q k) : k.done = none := by cases h <;> rfl
+
+theorem APost.wat {k : RExpr} (h : APost ⟨L, a⟩ M S bx q k) : WAt bx k.touched := by
+  cases h with
+  | conv hpe hf => exact wat_reads (by simpa [RExpr.touched, touchedList] using reads_append hpe.reads hf)
+  | val hpe hf => exact wat_reads (by simpa [RExpr.touched, touchedList] using reads_append hpe.reads hf)
+  | pend hf => simpa [RExpr.touched] using hf
+
+theorem APost.nc {k : RExpr} (h : APost ⟨L, a⟩ M S bx q k) : ¬ ExprConflict k := by
+  cases h with
+  | conv hpe hf =>
+    exact not_exprConflict_of_reads (by simpa [RExpr.touched, touchedList] using reads_append hpe.reads hf)
+  | val hpe hf =>
+    exact not_exprConflict_of_reads (by simpa [RExpr.touched, touchedList] using reads_append hpe.reads hf)
+  | pend => exact not_exprConflict_pend
+
+variable (hlv : AsgPVar ⟨L, a⟩ M S.lhs bx al)
+include hlv
+
+theorem APost.allInert {k : RExpr} (h : APost ⟨L, a⟩ M S bx q k) (hvd : fromVoidPtr S.tyg.ty = true)
+    (htC : ∃ t, S.tC.ty = .pointer t) : AllInert L a M k := by
+  cases h with
+  | conv hpe hf =>
+    refine .op (hlv.inert_node hpe rhsP_conv) fun k hk => ?_
+    simp at hk; rcases hk with rfl | rfl
+    · exact .pe hpe
+    · exact .op (inert_pconv hvd htC (fun _ _ h => by cases h) (fun v fp h => by cases h; exact ⟨_, rfl⟩)
+        (fun _ _ h => by cases h)) fun k hk => by simp at hk; subst hk; exact .val
+  | val hpe hf =>
+    refine .op (hlv.inert_node hpe (rhsP_val hf)) fun k hk => ?_
+    simp at hk; rcases hk with rfl | rfl
+    · exact .pe hpe
+    · exact .val
+  | pend hf => exact .pend hlv.inert_pendE .val
+
+theorem APost.progress {k : RExpr} (h : APost ⟨L, a⟩ M S bx q k) (hvd : fromVoidPtr S.tyg.ty = true)
+    (htC : ∃ t, S.tC.ty = .pointer t) :
+    ∃ r₀ x k' m', Plug k r₀ x k' ∧ r₀.isBuiltin = false ∧ Red ⟨L, a⟩ r₀ M x m' := by
+  obtain ⟨tq, htq⟩ := htC
+  cases h with
+  | @conv kx fp hpe hf =>
+    cases hdl : kx.done with
+    | none =>
+      obtain ⟨r₀, y, r', hp, ⟨e₀, he₀⟩, hred⟩ := exists_red hpe hdl
+      exact ⟨_, _, _, _, .kid (i := 0) rfl hp, he₀.not_builtin, hred⟩
+    | some _ =>
+      exact ⟨_, _, _, _, .kid (i := 1) rfl .here, rfl, .conv (.ptrToPtr htq (.inl hvd))⟩
+  | @val kx fp hpe hf =>
+    cases hdl : kx.done with
+    | none =>
+      obtain ⟨r₀, y, r', hp, ⟨e₀, he₀⟩, hred⟩ := exists_red hpe hdl
+      exact ⟨_, _, _, _, .kid (i := 0) rfl hp, he₀.not_builtin, hred⟩
+    | some _ =>
+      obtain ⟨r', m'', hred⟩ := hlv.red_exists (ty := S.tA) (rhs := S.C) hpe (rhsP_val hf) (by simp [hdl])
+        (by simp [RExpr.done]) hlv.slot
+      exact ⟨_, _, _, _, .here, rfl, hred⟩
+  | pend =>
+    obtain ⟨blk, hb, hok, -⟩ := hlv.slot
+    exact ⟨_, _, _, _, .here, rfl, .pendFire (by simpa [asgPPend] using hb) hok.2.1⟩
+
+/-- **The assignment's node stores `q`, or defers the store**, with the
+value's footprint writing only `x`'s slot. -/
+theorem asg_red_post {kx kr : RExpr} (hpe : PE ⟨L, a⟩ M S.lhs kx) (hr : RhsP q kr) {r' : RExpr} {m' : Mem}
+    (hred : Red ⟨L, a⟩ (.op S.nA S.tA [kx, kr]) M r' m') :
+    (∃ fp, r' = .val (.ptr q) fp ∧ m' = storePtrMem M bx 0 q ∧ WAt bx fp) ∨
+      (∃ fp, r' = .pend (asgPPend bx q) (.val (.ptr q) fp) ∧ m' = M ∧ WAt bx fp) := by
+  have hw : ∀ st e, r' = .pend st e → ∃ fp, e = .val (.ptr q) fp ∧ WAt bx fp := by
+    intro st e he; subst he
+    cases hred with
+    | defer _ _ hin =>
+      obtain ⟨rfl, -, hl, hrd⟩ := hlv.red_val hpe hr hin
+      exact ⟨_, rfl, wat_of_last hl rfl hrd⟩
+    | @pendLift _ _ _ i _ _ _ _ hk =>
+      match i, hk with
+      | 0, hk => simp at hk; subst hk; exact absurd hpe PE.not_pend
+      | 1, hk => simp at hk; exact (hr.1 _ _ hk).elim
+  rcases hlv.red_node hpe hr hred with ⟨fp, rfl, rfl⟩ | ⟨fp, rfl, rfl⟩
+  · obtain ⟨-, -, hl, hrd⟩ := hlv.red_val hpe hr hred
+    exact .inl ⟨fp, rfl, rfl, wat_of_last hl rfl hrd⟩
+  · obtain ⟨fp', he, hw'⟩ := hw _ _ rfl
+    cases he
+    exact .inr ⟨fp, rfl, rfl, hw'⟩
+
+/-- **The steps of the assignment after the return**: to another of its
+forms, in the same memory, or to `q`, stored. -/
+theorem APost.step {k r₀ x k' : RExpr} {m' : Mem} (h : APost ⟨L, a⟩ M S bx q k) (hp : Plug k r₀ x k')
+    (hred : Red ⟨L, a⟩ r₀ M x m') :
+    (m' = M ∧ APost ⟨L, a⟩ M S bx q k' ∧ νA k' < νA k) ∨
+      (m' = storePtrMem M bx 0 q ∧ ∃ fp, k' = .val (.ptr q) fp ∧ WAt bx fp) := by
+  cases h with
+  | @conv kx fp hpe hf =>
+    rcases plug_pair hp with ⟨rfl, rfl⟩ | ⟨kx', hp', rfl⟩ | ⟨kr', hp', rfl⟩
+    · have := red_assign_rdone (fun _ _ h => PE.not_pend (h ▸ hpe)) rhsP_conv.1 hred
+      simp [RExpr.done] at this
+    · obtain ⟨rfl, hpe', hlt⟩ := pe_plug_red hpe hp' hred
+      exact .inl ⟨rfl, .conv hpe' hf, by simp only [νA]; omega⟩
+    · rcases plug_single hp' with ⟨rfl, rfl⟩ | ⟨k₁, hp₁, rfl⟩
+      · obtain ⟨rfl, rfl⟩ := red_pconv_val hred
+        exact .inl ⟨rfl, .val hpe hf, by simp [νA, μ, μl]⟩
+      · obtain ⟨rfl, -⟩ := plug_val hp₁; exact (not_red_val hred).elim
+  | @val kx fp hpe hf =>
+    rcases plug_pair hp with ⟨rfl, rfl⟩ | ⟨kx', hp', rfl⟩ | ⟨kr', hp', rfl⟩
+    · rcases asg_red_post hlv hpe (rhsP_val hf) hred with ⟨fp', rfl, rfl, hw⟩ | ⟨fp', rfl, rfl, hw⟩
+      · exact .inr ⟨rfl, fp', rfl, hw⟩
+      · exact .inl ⟨rfl, .pend hw, by simp [νA]⟩
+    · obtain ⟨rfl, hpe', hlt⟩ := pe_plug_red hpe hp' hred
+      exact .inl ⟨rfl, .val hpe' hf, by simp only [νA]; omega⟩
+    · obtain ⟨rfl, -⟩ := plug_val hp'; exact (not_red_val hred).elim
+  | @pend fp hf =>
+    cases hp with
+    | here =>
+      obtain ⟨rfl, rfl⟩ := hlv.red_pendE hred
+      exact .inr ⟨rfl, fp, rfl, hf⟩
+    | pend hp' => obtain ⟨rfl, -⟩ := plug_val hp'; exact (not_red_val hred).elim
+
+end
+
+end VerifiedCC.Logic.VCG
