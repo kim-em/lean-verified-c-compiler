@@ -57,7 +57,7 @@ def NodeOK : ExprNode → Bool
   | .cmp _ k _ _ fe => !fe && CmpOK k
   | .ptrAdd .. | .ptrDiff .. | .logAnd .. | .logOr .. | .cond .. | .comma .. | .deref .. | .addrOf _ => true
   | .assign l _ | .ptrCompoundAssign l .. | .ptrIncDec _ _ l _ => !l.ty.quals.volatile
-  | .compoundAssign _ k l .. => IntArith k && !l.ty.quals.volatile
+  | .compoundAssign _ k l _ _ tc fc _ => IntArith k && !l.ty.quals.volatile && ConvOK tc && ConvOK fc
   | .incDec _ _ l k .. => IntArith k && !l.ty.quals.volatile
   | _ => false
 
@@ -188,12 +188,15 @@ end
 
 /-! ### Related states -/
 
-/-- A real state against the view's: the same syntax, continuations,
-activation and frames; related memories, expressions and returned values. -/
+/-- A real state against the view's: the same syntax, continuations and
+activation; related memories, expressions and returned values. The
+frames may differ: the fragment never reaches them (the view is run with
+no frames, `[]`, so that its return ends the derivation). -/
 inductive StRel (K : List Nat) : State → State → Prop
-  | stmt {s k a stk m mv} : MRel K m mv → StRel K (.stmt s k a stk m) (.stmt s k a stk mv)
-  | expr {e ev c k a stk m mv} : MRel K m mv → ERel K m e ev → StRel K (.expr e c k a stk m) (.expr ev c k a stk mv)
-  | ret {v vv k a stk m mv} : MRel K m mv → VRel K m v vv → StRel K (.ret v k a stk m) (.ret vv k a stk mv)
+  | stmt {s k a stk stkv m mv} : MRel K m mv → StRel K (.stmt s k a stk m) (.stmt s k a stkv mv)
+  | expr {e ev c k a stk stkv m mv} : MRel K m mv → ERel K m e ev →
+      StRel K (.expr e c k a stk m) (.expr ev c k a stkv mv)
+  | ret {v vv k a stk stkv m mv} : MRel K m mv → VRel K m v vv → StRel K (.ret v k a stk m) (.ret vv k a stkv mv)
   | wrong : StRel K .wrong .wrong
   | envWrong : StRel K .envWrong .envWrong
   | halted : StRel K .halted .halted
