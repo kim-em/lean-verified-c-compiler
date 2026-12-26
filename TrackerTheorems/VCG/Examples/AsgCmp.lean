@@ -7,19 +7,21 @@ import TrackerTheorems.VCG.AsgCmpV
 /-!
 `reach_vcg_iteAsg` at the shape of nauty's
 `if ((x = workset0 & g[lab[i]]) != 0)` (naugraph.c:422): `x` a `setword`
-(`unsigned long`) local. The tree is the frontend's for that test (lean-cc's
-AST record): the assignment's node, then `0` converted by the usual
-arithmetic conversions. The right operand `e` and the side facts are
-hypotheses; the point is that the rule's conclusion matches the frontend's
-tree, and that the branch taken is the `then` branch exactly when the
+(`unsigned long`) local. The tree has the node shape of the frontend's for
+that test (lean-cc's AST record), source positions abstracted to one `p`:
+the assignment's node, then `0` converted by the usual arithmetic
+conversions. The right operand `e` (abstracted too) and the side facts
+are hypotheses; the point is that the rule's conclusion matches that
+node shape, and that the branch taken is the `then` branch exactly when the
 value stored is nonzero: `v` fits the `unsigned long` cell
 (`wrapInt false 8 v = v`, as the frontend's right operand converted to
 `unsigned long` does), so the value compared is the value stored.
 
 `reach_vcg_iteAsgLt` at the shape of nautil.c:284's
 `if ((orbits[i] = orbits[orbits[i]]) == i)`, `orbits` an `int *` local
-pointing into the caller's array, `i` an `int` local (lean-cc's AST
-record): the store through `orbits[i]` (`asgL_int`), compared with `i`.
+pointing into the caller's array, `i` an `int` local (the node shape of
+lean-cc's AST record, source positions abstracted to one `p`): the store
+through `orbits[i]` (`asgL_int`), compared with `i`.
 -/
 
 namespace VerifiedCC.Logic.VCG.Examples.AsgCmpEx
