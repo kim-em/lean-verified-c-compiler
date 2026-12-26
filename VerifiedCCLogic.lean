@@ -30,11 +30,11 @@ import VerifiedCCLogic.SubVals
 import VerifiedCCLogic.AssignC
 import VerifiedCCLogic.AssignAgg
 import VerifiedCCLogic.DoWhile
+import VerifiedCCLogic.CompoundLv
+import VerifiedCCLogic.AssignPreInc
 import VerifiedCCLogic.Forms
 import VerifiedCCLogic.PtrCompound
 import VerifiedCCLogic.Comma
-import VerifiedCCLogic.CompoundLv
-import VerifiedCCLogic.AssignPreInc
 
 /-!
 # Proof tools for C units (milestone 14, #241)
