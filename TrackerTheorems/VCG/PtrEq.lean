@@ -142,11 +142,12 @@ attribute [c_val_low] condVal_of_pureVal
     (h : opVal X m a = some x) : condVal X m (.mk (.logNot a) ty cat loc) = some (if x = 0 then 1 else 0) := by
   simp only [opVal] at h; simp only [condVal, h]; rfl
 
-/-- `a && b` with `a` 0: `b` is not looked at (C17 6.5.13p4). Tried after
-`cv_logAnd` (`@[c_val_low]`), for a `b` with no value. -/
-@[c_val_low] theorem cv_logAnd0 {a b : Ast.Expr} {ty : QualType} {cat : ValueCat} {loc : SrcPos}
-    (h : opVal X m a = some 0) : condVal X m (.mk (.logAnd a b) ty cat loc) = some 0 := by
-  simp only [opVal] at h; simp only [condVal, h]; rfl
+/-- `a && b` with `a` 0: `b` is not looked at (C17 6.5.13p4). Tried before
+`cv_logAnd`: `a`'s value is computed (`?x`), and the rule is taken when
+`c_side` shows it 0; otherwise the general rule follows. -/
+@[c_val] theorem cv_logAnd0 {a b : Ast.Expr} {ty : QualType} {cat : ValueCat} {loc : SrcPos} {x : Int}
+    (h : opVal X m a = some x) (hx : x = 0) : condVal X m (.mk (.logAnd a b) ty cat loc) = some 0 := by
+  subst hx; simp only [opVal] at h; simp only [condVal, h]; rfl
 
 /-- `a && b` (C17 6.5.13p3). -/
 @[c_val] theorem cv_logAnd {a b : Ast.Expr} {ty : QualType} {cat : ValueCat} {loc : SrcPos} {x y : Int}
@@ -158,8 +159,9 @@ attribute [c_val_low] condVal_of_pureVal
   · simp only [hx, ↓reduceIte, hb]; rfl
 
 /-- `a || b` with `a` nonzero: `b` is not looked at (C17 6.5.14p4). Tried
-after `cv_logOr` (`@[c_val_low]`), for a `b` with no value. -/
-@[c_val_low] theorem cv_logOr1 {a b : Ast.Expr} {ty : QualType} {cat : ValueCat} {loc : SrcPos} {x : Int}
+before `cv_logOr`: `a`'s value is computed (`?x`), and the rule is taken when
+`c_side` shows it nonzero; otherwise the general rule follows. -/
+@[c_val] theorem cv_logOr1 {a b : Ast.Expr} {ty : QualType} {cat : ValueCat} {loc : SrcPos} {x : Int}
     (h : opVal X m a = some x) (hx : x ≠ 0) : condVal X m (.mk (.logOr a b) ty cat loc) = some 1 := by
   simp only [opVal] at h; simp [condVal, h, hx]
 

@@ -146,6 +146,26 @@ example (hF : Fr L m₀ A S M) {s : Slot} (hl : look S "p" = some s) (hlay : s.l
     by c_val]
   rfl
 
+
+/-! The short-circuit rules first (`cv_logAnd0`, `cv_logOr1`): the inferred
+value is the constant, also when the other operand has a value. -/
+
+example {X : Ctx} {m : Mem} {a b : Ast.Expr} {ty : QualType} {cat : ValueCat} {loc : SrcPos} {x y : Int}
+    (ha : opVal X m a = some x) (hx : x ≠ 0) (hb : opVal X m b = some y) :
+    condVal X m (.mk (.logOr a b) ty cat loc) = some 1 := by
+  rw [show condVal X m (.mk (.logOr a b) ty cat loc) = some _ by c_val]
+
+example {X : Ctx} {m : Mem} {a b : Ast.Expr} {ty : QualType} {cat : ValueCat} {loc : SrcPos} {y : Int}
+    (ha : opVal X m a = some 0) (hb : opVal X m b = some y) :
+    condVal X m (.mk (.logAnd a b) ty cat loc) = some 0 := by
+  rw [show condVal X m (.mk (.logAnd a b) ty cat loc) = some _ by c_val]
+
+/-- `b` with no value: only the short-circuit rule applies. -/
+example {X : Ctx} {m : Mem} {a b : Ast.Expr} {ty : QualType} {cat : ValueCat} {loc : SrcPos}
+    (ha : opVal X m a = some 0) :
+    condVal X m (.mk (.logAnd a b) ty cat loc) = some 0 := by
+  rw [show condVal X m (.mk (.logAnd a b) ty cat loc) = some _ by c_val]
+
 end
 
 end VerifiedCC.Logic.VCG.Examples.PtrEqEx

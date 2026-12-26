@@ -654,6 +654,26 @@ example {L : Linked} {A : Act} {m₀ M : Mem} {bx by' c : BlockId} {l : SrcPos}
     LoadsAvoid ⟨L, A⟩ M bx (.mk (.conv .lvalue (.mk (.var (.local "y")) rgI .lvalue l) false false []) rgI .rvalue l) := by
   c_side
 
+/-- The same premises over the heap mode's frame (`FrB true`, the `FrB`
+branch of `c_frame_looks`): a frame written out with no lookups, and a
+symbolic frame with the lookups given. -/
+example {L : Linked} {A : Act} {m₀ M : Mem} {bx by' c : BlockId} {v : Int} {l : SrcPos}
+    (hF : FrB true L m₀ A [⟨c, 2, [⟨"x", bx, .int 4 true 4, .int 5⟩, ⟨"y", by', .int 4 true 4, .int 6⟩]⟩] M) :
+    ∀ e₀, Sub e₀ (.mk (.conv .lvalue (.mk (.var (.local "y")) rgI .lvalue l) false false []) rgI .rvalue l) →
+      ValsAgree ⟨L, A⟩ (storeMem M bx 4 v) M e₀ := by c_side
+example {L : Linked} {A : Act} {m₀ M : Mem} {bx by' c : BlockId} {l : SrcPos}
+    (hF : FrB true L m₀ A [⟨c, 2, [⟨"x", bx, .int 4 true 4, .int 5⟩, ⟨"y", by', .int 4 true 4, .int 6⟩]⟩] M) :
+    LoadsAvoid ⟨L, A⟩ M bx (.mk (.conv .lvalue (.mk (.var (.local "y")) rgI .lvalue l) false false []) rgI .rvalue l) := by
+  c_side
+example {L : Linked} {A : Act} {S : List Scope} {m₀ M : Mem} {s t : Slot} {v : Int} {l : SrcPos}
+    (hF : FrB true L m₀ A S M) (hx : look S "x" = some s) (hy : look S "y" = some t) :
+    ∀ e₀, Sub e₀ (.mk (.conv .lvalue (.mk (.var (.local "y")) rgI .lvalue l) false false []) rgI .rvalue l) →
+      ValsAgree ⟨L, A⟩ (storeMem M s.b 4 v) M e₀ := by c_side
+example {L : Linked} {A : Act} {S : List Scope} {m₀ M : Mem} {s t : Slot} {l : SrcPos}
+    (hF : FrB true L m₀ A S M) (hx : look S "x" = some s) (hy : look S "y" = some t) :
+    LoadsAvoid ⟨L, A⟩ M s.b (.mk (.conv .lvalue (.mk (.var (.local "y")) rgI .lvalue l) false false []) rgI .rvalue l) := by
+  c_side
+
 /-- The agreement premise after a `have` (the goal annotated). -/
 example {L : Linked} {A : Act} {S : List Scope} {m₀ M : Mem} {bx by' : BlockId} {z w v : Int} {l : SrcPos}
     (hF : Fr L m₀ A S M) (hx : look S "x" = some ⟨"x", bx, .int 4 true 4, .int z⟩)
