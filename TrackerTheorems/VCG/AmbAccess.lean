@@ -29,14 +29,16 @@ section
 variable {K : List Nat} {M V : Mem}
 
 theorem MRel.blocks_some (h : MRel K M V) {x : BlockId} {blk : Block} (hb : M.blocks x = some blk) :
-    ∃ cs, V.blocks x = some { blk with contents := cs } ∧ ∀ j, ByteRel K M (blk.contents j) (cs j) := by
+    ∃ cs, V.blocks x = some { blk with contents := cs } ∧ (∀ j, ByteRel K M (blk.contents j) (cs j)) ∧
+      ∀ off, WholeRel K M (getBytes blk off 8) (getBytes { blk with contents := cs } off 8) := by
   rcases h.blocks x with ⟨h₁, -⟩ | ⟨blk', blkv, h₁, h₂, cs, rfl, hc⟩
   · simp [hb] at h₁
   · rw [hb] at h₁; cases h₁; exact ⟨cs, h₂, hc⟩
 
 theorem MRel.blocks_some' (h : MRel K M V) {x : BlockId} {blkv : Block} (hb : V.blocks x = some blkv) :
     ∃ blk cs, M.blocks x = some blk ∧ blkv = { blk with contents := cs } ∧
-      ∀ j, ByteRel K M (blk.contents j) (cs j) := by
+      (∀ j, ByteRel K M (blk.contents j) (cs j)) ∧
+      ∀ off, WholeRel K M (getBytes blk off 8) (getBytes { blk with contents := cs } off 8) := by
   rcases h.blocks x with ⟨-, h₂⟩ | ⟨blk, blkv', h₁, h₂, cs, rfl, hc⟩
   · simp [hb] at h₂
   · rw [hb] at h₂; cases h₂; exact ⟨blk, cs, h₁, rfl, hc⟩
@@ -140,13 +142,13 @@ alike** in `M` and in its view (module documentation). -/
 theorem MRel.resolve (h : MRel K M V) (hpl : ∀ pl, Placement M pl ↔ Placement V pl) {p pv : Ptr}
     (hp : PRel K M p pv) {n al b' off' : Nat} (hn : 0 < n) (hr : M.Resolve (M.norm p) n al b' off') :
     V.Resolve (V.norm pv) n al b' off' := by
-  rcases hp with rfl | ⟨b₁, b₂, i, s, rfl, hk, rfl⟩
+  rcases hp with ⟨rfl, hnk⟩ | ⟨b₁, b₂, i, s, rfl, hk, -, rfl⟩
   · cases p with
     | blk b off s => exact h.resolve_blk hpl hr
     | addr a => cases hr
     | amb b₁ b₂ i s =>
       by_cases hk : InK M K i
-      · rw [h.norm_K hk]; exact h.resolve_K hpl hk hn hr
+      · exact absurd hk (hnk _ _ _ _ rfl)
       · rw [h.norm_amb_eq (h.choice i hk)]
         generalize hq : M.norm (.amb b₁ b₂ i s) = q at hr
         cases q with
@@ -163,13 +165,13 @@ resolves alike in `M`** (the converse of `MRel.resolve`). -/
 theorem MRel.resolve' (h : MRel K M V) (hpl : ∀ pl, Placement M pl ↔ Placement V pl) {p pv : Ptr}
     (hp : PRel K M p pv) {n al b' off' : Nat} (hr : V.Resolve (V.norm pv) n al b' off') :
     M.Resolve (M.norm p) n al b' off' := by
-  rcases hp with rfl | ⟨b₁, b₂, i, s, rfl, hk, rfl⟩
+  rcases hp with ⟨rfl, hnk⟩ | ⟨b₁, b₂, i, s, rfl, hk, -, rfl⟩
   · cases p with
     | blk b off s => exact h.resolve_blk' hpl hr
     | addr a => cases hr
     | amb b₁ b₂ i s =>
       by_cases hk : InK M K i
-      · rw [h.norm_K hk] at hr; exact h.resolve_K' hpl hk hr
+      · exact absurd hk (hnk _ _ _ _ rfl)
       · rw [h.norm_amb_eq (h.choice i hk)] at hr
         generalize hq : M.norm (.amb b₁ b₂ i s) = q at hr
         cases q with
@@ -182,28 +184,30 @@ theorem MRel.resolve' (h : MRel K M V) (hpl : ∀ pl, Placement M pl ↔ Placeme
   · exact h.resolve_K' hpl hk hr
 
 /-- **A change of a block's address, exposure or sharing**, made alike
-in `M` and its view, keeps them related. -/
+in `M` and its view, keeps them related, the address kept once revealed
+and the exposure kept. -/
 theorem MRel.update_meta (h : MRel K M V) {x : BlockId} {blk : Block} {cs : Nat → AByte}
     (hx : M.blocks x = some blk) (hxv : V.blocks x = some { blk with contents := cs })
-    (a : Option Nat) (e sh : Bool) :
+    (a : Option Nat) (e sh : Bool) (ha : blk.addr ≠ none → a = blk.addr) (he : blk.exposed = true → e = true) :
     MRel K (M.update x { blk with addr := a, exposed := e, shared := sh })
       (V.update x { blk with contents := cs, addr := a, exposed := e, shared := sh }) := by
-  have hrep : (M.update x { blk with addr := a, exposed := e, shared := sh }).ambRep = M.ambRep := rfl
+  have hk : MemKeep M (M.update x { blk with addr := a, exposed := e, shared := sh }) :=
+    MemKeep.update hx rfl ha he
   refine ⟨fun y => ?_, fun j hj => ?_, fun j hj => ?_, h.cons, ?_⟩
   · by_cases e' : y = x
     · subst e'
-      obtain ⟨cs', hv', hc'⟩ := h.blocks_some hx
+      obtain ⟨cs', hv', hc', hw'⟩ := h.blocks_some hx
       rw [hxv] at hv'
       have hcs : cs = cs' := by cases hv'; rfl
       subst hcs
       exact .inr ⟨{ blk with addr := a, exposed := e, shared := sh }, { blk with contents := cs, addr := a, exposed := e, shared := sh },
-        by simp [Mem.update], by simp [Mem.update], cs, rfl, fun j => (hc' j).congr hrep⟩
+        by simp [Mem.update], by simp [Mem.update], cs, rfl, fun j => (hc' j).mono hk, fun off => (hw' off).mono hk⟩
     · simp only [Mem.update, e', ↓reduceIte]
       rcases h.blocks y with hn | ⟨b₁, b₂, h₁, h₂, hr⟩
       · exact .inl hn
-      · exact .inr ⟨b₁, b₂, h₁, h₂, hr.congr hrep⟩
-  · exact h.choiceK j ((InK.congr hrep).mp hj)
-  · exact h.choice j (fun h' => hj ((InK.congr hrep).mpr h'))
+      · exact .inr ⟨b₁, b₂, h₁, h₂, hr.mono hk⟩
+  · exact h.choiceK j ((InK.congr hk.rep).mp hj)
+  · exact h.choice j (fun h' => hj ((InK.congr hk.rep).mpr h'))
   · have e₁ := h.rest
     simp only [Mem.update]
     rw [← e₁]
@@ -226,7 +230,7 @@ theorem MRel.reveal (h : MRel K M V) (hpl : ∀ pl, Placement M pl ↔ Placement
     exact ⟨V, .known hv ha hadr, h⟩
   | @fresh blk _ hb ha hadr hv =>
     obtain ⟨cs, hbv, -⟩ := h.blocks_some hb
-    exact ⟨_, .fresh hbv ha hadr (h.validAddr hpl hv), h.update_meta hb hbv (some a) blk.exposed blk.shared⟩
+    exact ⟨_, .fresh hbv ha hadr (h.validAddr hpl hv), h.update_meta hb hbv (some a) blk.exposed blk.shared (by simp [hadr]) id⟩
 
 /-- **An exposure in `M` is an exposure in its view**, the memories
 after it related. -/
@@ -236,7 +240,7 @@ theorem MRel.expose (h : MRel K M V) (hpl : ∀ pl, Placement M pl ↔ Placement
   | @mk M₁ blk₁ _ hrv hb₁ =>
     obtain ⟨V₁, hrv', h₁⟩ := h.reveal hpl hrv
     obtain ⟨cs, hbv, -⟩ := h₁.blocks_some hb₁
-    exact ⟨_, .mk hrv' hbv, h₁.update_meta hb₁ hbv blk₁.addr true blk₁.shared⟩
+    exact ⟨_, .mk hrv' hbv, h₁.update_meta hb₁ hbv blk₁.addr true blk₁.shared (fun _ => rfl) (fun _ => rfl)⟩
 
 /-- **A share in `M` is a share in its view**, the memories after it
 related. -/
@@ -246,7 +250,7 @@ theorem MRel.share (h : MRel K M V) (hpl : ∀ pl, Placement M pl ↔ Placement 
   | @mk M₁ blk₁ _ hrv hb₁ =>
     obtain ⟨V₁, hrv', h₁⟩ := h.reveal hpl hrv
     obtain ⟨cs, hbv, -⟩ := h₁.blocks_some hb₁
-    exact ⟨_, .mk hrv' hbv, h₁.update_meta hb₁ hbv blk₁.addr true true⟩
+    exact ⟨_, .mk hrv' hbv, h₁.update_meta hb₁ hbv blk₁.addr true true (fun _ => rfl) (fun _ => rfl)⟩
 
 end
 
