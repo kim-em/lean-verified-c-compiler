@@ -183,7 +183,7 @@ theorem instr_dom {FL : FlatLayout} {fa : Cfg.FAct} {R W : Nat → Bool} {m m' :
   case armw =>
     obtain ⟨_, _, _, _, _, _, m₁, hm, -, rfl⟩ := h
     exact storeBytes_dom hm
-  case afence =>
+  case afence | asfence =>
     obtain ⟨-, rfl⟩ := h; exact .refl _
   case bfstore =>
     obtain ⟨_, _, _, _, h⟩ := h

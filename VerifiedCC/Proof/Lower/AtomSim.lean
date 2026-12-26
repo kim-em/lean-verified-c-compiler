@@ -27,13 +27,14 @@ which A5-2's `Typed` rule supplies to A5-3 and A5-4:
 * `armw_apply`: the locked operation, at the object's width, is C's
   integer operation in a computation type at least as wide (`armwOf`; the
   lowering checks the width), converted back;
-* `aload_sim`, `astore_sim`, `axchg_sim`, `armw_rmw_sim`, `afence_sim`:
+* `aload_sim`, `astore_sim`, `axchg_sim`, `armw_rmw_sim`, `afence_sim`,
+  `asfence_sim`:
   the operations; `armwNew_sets`: the new value of an operate-then-fetch,
   recomputed after the read-modify-write.
 
-`atomic_signal_fence` emits no code (`LowRAt.asfence`): C's
-`AtomicStep.signalFence` is a step with no lowered counterpart, which
-A5-4's catch-up takes.
+`atomic_signal_fence` is `asfence` (`LowRAt.asfence`), which does
+nothing, as C's `AtomicStep.signalFence` (`asfence_sim`); selection
+drops it.
 
 Owner: lane A (`Lower.correct`).
 -/
@@ -319,40 +320,47 @@ open VerifiedCC.Proof.CStep
 variable {L : C.Linked} {a : C.Act} {G : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {m m' : C.Mem} {fl : Bool} {obj val : Ast.Expr}
   {o : MemOrder} {ty : QualType} {q : C.Ptr} {pa : Expr .ptr} {al : Nat} {lk : LoadKind}
 
+/-- An access the lowered instruction makes with no volatile hit
+(`NoVolHit`) hits none in C (`AtomicAcc.VolHit`). -/
+theorem not_volHitAt_of {m : C.Mem} {b : C.BlockId} {off n : Nat} (h : NoVolHit m b off n) : ¬ m.VolHitAt b off n :=
+  fun ⟨blk, hb, hv⟩ => h blk hb hv
+
 /-- **An atomic load** (`Instr.aload`) is C's `AtomicStep.load`, with the
-same value and memory, or C's load is undefined (a `_Bool` byte above 1). -/
+same value and memory and no volatile hit, or C's load is undefined (a
+`_Bool` byte above 1). -/
 theorem aload_sim {fp : C.Footprint} {t : Sty} {x : Temp t}
     (hA : atomAcc L.target (L.enums a.unit) obj.ty fl = some (t, al, lk)) (ho : o.isLoadOrder = true)
     (hw : C.MInv m) (hpos : ObjPos m) (hp : pa.eval G ρ = some (.ptr q))
     (h : InstrStep G ρ (.aload x pa al o lk) m ρ' m') :
     ∃ v, ρ' = ρ.set ⟨_, x⟩ v ∧
-      ((∃ acc, C.AtomicStep ⟨L, a⟩ (.op (.atomicLoad obj o false) ty [.loc q fp]) m acc (.val v fp.settleCall) m') ∨
+      ((∃ acc, C.AtomicStep ⟨L, a⟩ (.op (.atomicLoad obj o false) ty [.loc q fp]) m acc (.val v fp.settleCall) m' ∧
+          ¬ acc.VolHit m) ∨
         AtomNoStep L a (.op (.atomicLoad obj o false) ty [.loc q fp]) m) := by
   obtain ⟨-, -, -, c, hacc, hac, hcr, rfl⟩ := atomAcc_spec hA
   cases h with
-  | aload hp' hl _ =>
+  | aload hp' hl hnv =>
     rw [hp] at hp'; cases hp'
     refine ⟨_, rfl, ?_⟩
     rcases load_achunk hac hcr hw hpos hl with hl' | ⟨rfl, hmore, hno⟩
-    · exact .inl ⟨_, .load ho hacc hl'⟩
+    · exact .inl ⟨_, .load ho hacc hl', fun hh => not_volHitAt_of hnv (hcr.size ▸ hh)⟩
     · refine .inr ⟨_, hmore, fun ⟨_, _, _, hs⟩ => ?_⟩
       cases hs with
       | load _ hacc' hl₂ => rw [hacc] at hacc'; cases hacc'; exact hno _ _ _ _ hl₂
 
 /-- **An atomic store** (`Instr.astore`) is C's `AtomicStep.store`, with
-the same memory. -/
+the same memory and no volatile hit. -/
 theorem astore_sim {f₁ f₂ : C.Footprint} {t : Sty} {e : Expr t} {v : C.Val}
     (hA : atomAcc L.target (L.enums a.unit) obj.ty fl = some (t, al, lk)) (ho : o.isStoreOrder = true)
     (hnc : C.NoConflict [f₁, f₂]) (hp : pa.eval G ρ = some (.ptr q)) (he : e.eval G ρ = some v)
     (h : InstrStep G ρ (.astore pa e al o) m ρ' m') :
     ρ' = ρ ∧ ∃ acc, C.AtomicStep ⟨L, a⟩ (.op (.atomicStore obj val o false) ty [.loc q f₁, .val v f₂]) m acc
-      (.val (C.storeResult ty.ty v) (f₁ ++ f₂).settleCall) m' := by
+      (.val (C.storeResult ty.ty v) (f₁ ++ f₂).settleCall) m' ∧ ¬ acc.VolHit m := by
   obtain ⟨-, -, -, c, hacc, -, hcr, -⟩ := atomAcc_spec hA
   cases h with
-  | astore hp' he' hst _ =>
+  | astore hp' he' hst hnv =>
     rw [hp] at hp'; cases hp'
     rw [he] at he'; cases he'
-    exact ⟨rfl, _, .store ho hacc hnc (hcr.store_iff.2 hst)⟩
+    exact ⟨rfl, _, .store ho hacc hnc (hcr.store_iff.2 hst), fun hh => not_volHitAt_of hnv (hcr.size ▸ hh)⟩
 
 /-- **An atomic exchange** (`Instr.armw .xchg`) is C's
 `AtomicStep.exchange`, with the same old value and memory, or C's
@@ -363,20 +371,121 @@ theorem axchg_sim {f₁ f₂ : C.Footprint} {t : Sty} {x : Temp t} {e : Expr t} 
     (he : e.eval G ρ = some v) (h : InstrStep G ρ (.armw .xchg x pa e al o lk) m ρ' m') :
     ∃ v₀, ρ' = ρ.set ⟨_, x⟩ v₀ ∧
       ((∃ acc, C.AtomicStep ⟨L, a⟩ (.op (.atomicExchange obj val o false) ty [.loc q f₁, .val v f₂]) m acc
-        (.val v₀ (f₁ ++ f₂).settleCall) m') ∨
+        (.val v₀ (f₁ ++ f₂).settleCall) m' ∧ ¬ acc.VolHit m) ∨
         AtomNoStep L a (.op (.atomicExchange obj val o false) ty [.loc q f₁, .val v f₂]) m) := by
   obtain ⟨-, -, -, c, hacc, hac, hcr, rfl⟩ := atomAcc_spec hA
   cases h with
-  | armw hp' he' hl happ hst _ =>
+  | armw hp' he' hl happ hst hnv =>
     rw [hp] at hp'; cases hp'
     rw [he] at he'; cases he'
     simp only [ARmwOp.apply, Option.some.injEq] at happ; subst happ
     refine ⟨_, rfl, ?_⟩
     rcases load_achunk hac hcr hw hpos hl with hl' | ⟨rfl, hmore, hno⟩
-    · exact .inl ⟨_, .exchange hacc hnc ⟨hl', hcr.store_iff.2 hst⟩⟩
+    · exact .inl ⟨_, .exchange hacc hnc ⟨hl', hcr.store_iff.2 hst⟩, fun hh => not_volHitAt_of hnv (hcr.size ▸ hh)⟩
     · refine .inr ⟨_, hmore, fun ⟨_, _, _, hs⟩ => ?_⟩
       cases hs with
       | exchange hacc' _ har => rw [hacc] at hacc'; cases hacc'; exact hno _ _ _ _ har.1
+
+/-- The types of an atomic integer read-modify-write the lowering admits:
+the object's and the computation's integer kinds, the lowered
+conversions into them C's (`convInt`), and the object's chunk the
+lowered type's. -/
+theorem armw_rmw_types {ct : QualType} {w wc : Bits} {s sc : Bool}
+    (hA : atomAcc L.target (L.enums a.unit) obj.ty fl = some (.int w s, al, lk))
+    (hb : isBoolQ (QualType.mk obj.ty.ty.nonAtomic {} none) = false)
+    (hct : styOf? (L.enums a.unit) L.target ct.ty fl = some (.int wc sc)) (hcb : ct.ty ≠ .int .bool) :
+    ∃ kA kc, C.intKindIn (L.prog a.unit).enums obj.ty.ty.nonAtomic = some kA ∧
+      C.intKindIn (L.prog a.unit).enums ct.ty = some kc ∧ (∀ x, convTo w s x = C.convInt L.target kA x) ∧
+      (∀ x, convTo wc sc x = C.convInt L.target kc x) ∧
+      C.atomicAccessNV L.target (L.enums a.unit) obj.ty = some (Cfg.chunkOf (.int w s), al) ∧
+      C.accessOf L.target (L.enums a.unit) obj.ty = some (Cfg.chunkOf (.int w s), al) ∧
+      lk = readKind L.target (L.enums a.unit) obj.ty := by
+  obtain ⟨hv, hs, -, c, hacc, hac, hcr, rfl⟩ := atomAcc_spec hA
+  have hs₀ := styOf?_scalar_fl hs (by simp)
+  have hnb : obj.ty.ty.nonAtomic ≠ .int .bool := by rintro h; rw [h] at hb; exact absurd hb (by decide)
+  obtain ⟨kA, hiA, hs', hkAb, -⟩ := styOf_int_inv hs₀
+  replace hkAb := hkAb hnb
+  have hct₀ := styOf?_scalar_fl hct (by simp)
+  obtain ⟨kc, hic, hct', hkcb, -⟩ := styOf_int_inv hct₀
+  replace hkcb := hkcb hcb
+  have hcc : c = Cfg.chunkOf (.int w s) := by
+    rcases hcr with hc | ⟨rfl, -⟩ | ⟨-, h⟩
+    · exact hc
+    · exact absurd (chunkOf_bool_inv (chunkOf_of_atomicAccessOf hacc).2) hnb
+    · cases h
+  subst hcc
+  exact ⟨kA, kc, by rw [prog_enums₀]; exact hiA, by rw [prog_enums₀]; exact hic, convTo_convInt hs' hkAb,
+    convTo_convInt hct' hkcb, by simp [C.atomicAccessNV, hv, hacc], hac, rfl⟩
+
+/-- **An atomic integer read-modify-write, from its parts**: the lowered
+read, locked operation and write (`InstrStep.armw`'s premises but
+`NoVolHit`, `AtomVolInstrStep.rmw`'s but the event's) are C's
+`AtomicStep.rmw` where C's operation is defined, with its access at the
+same place and the same old and new values, and the same memory; where
+it is undefined, so is C's step (`armw_rmw_sim`). -/
+theorem armw_rmw_core {op : ArithOp} {k : ArithKind} {ct : QualType} {tc fc : ConvKind} {old : Bool}
+    {f₁ f₂ : C.Footprint} {w wc : Bits} {s sc : Bool} {rop : ARmwOp} {yb : Int}
+    {b : C.BlockId} {off : Nat} {m₁ m₂ : C.Mem} {v z : C.Val}
+    (hA : atomAcc L.target (L.enums a.unit) obj.ty fl = some (.int w s, al, lk)) (hop : armwOf op = some rop)
+    (hb : isBoolQ (QualType.mk obj.ty.ty.nonAtomic {} none) = false)
+    (hct : styOf? (L.enums a.unit) L.target ct.ty fl = some (.int wc sc)) (hcb : ct.ty ≠ .int .bool) (hwc : w.n ≤ wc.n)
+    (hk : KindR k (.int wc sc)) (htc : IntConv tc) (hfc : IntConv fc)
+    (hnc : C.NoConflict [f₁, f₂]) (hw : C.MInv m) (hpos : ObjPos m)
+    (hl : LoadAt lk m (Cfg.chunkOf (.int w s)) al q b off m₁ v)
+    (happ : rop.apply (.int w s) v (.int (convTo w s yb)) = some z)
+    (hst : m₁.Store (Cfg.chunkOf (.int w s)) al q z b off m₂) :
+    ∃ xi, v = .int xi ∧
+      (∀ zc, C.intArith op sc wc.n (convTo wc sc xi) yb = some zc → z = .int (convTo w s zc) ∧
+        C.AtomicStep ⟨L, a⟩ (.op (.atomicRMW (.arith op k ct tc fc false) obj val old o) ty
+          [.loc q f₁, .val (.int yb) f₂]) m
+          (.access (C.labelOrder o) b off (Cfg.chunkOf (.int w s)).size (some (.int xi)) (some z))
+          (.val (if old then .int xi else z) (f₁ ++ f₂).settleCall) m₂) ∧
+      (C.intArith op sc wc.n (convTo wc sc xi) yb = none →
+        AtomNoStep L a (.op (.atomicRMW (.arith op k ct tc fc false) obj val old o) ty
+          [.loc q f₁, .val (.int yb) f₂]) m ∨
+        C.AtomicUBSome ⟨L, a⟩ (.op (.atomicRMW (.arith op k ct tc fc false) obj val old o) ty
+          [.loc q f₁, .val (.int yb) f₂]) m) := by
+  obtain ⟨kA, kc, hiA', hic', hcA, hcc, hNV, hac, rfl⟩ := armw_rmw_types hA hb hct hcb
+  replace hl := loadAt_readKind hac hl
+  obtain ⟨xi, rfl⟩ : ∃ xi, v = .int xi := by
+    cases v <;> first | exact ⟨_, rfl⟩ |
+      (cases op <;> simp only [armwOf, reduceCtorEq, Option.some.injEq] at hop <;> subst hop <;>
+        simp [ARmwOp.apply] at happ)
+  refine ⟨xi, rfl, fun zc hz => ?_, fun hz => ?_⟩
+  · have ha : BitVec.ofInt w.n (convTo wc sc xi) = BitVec.ofInt w.n xi := by
+      rw [← ofInt_setWidth_le hwc, ofInt_convTo, ofInt_setWidth_le hwc]
+    rw [armw_apply hop hwc ha hz] at happ
+    cases happ
+    have hconv : C.Conv L.target (L.prog a.unit) m₁ tc obj.ty.ty.nonAtomic ct.ty (.int xi) m₁
+        (.int (C.convInt L.target kc xi)) := .int htc hiA' hic'
+    have hback : C.Conv L.target (L.prog a.unit) m₁ fc ct.ty obj.ty.ty.nonAtomic (.int zc) m₁
+        (.int (C.convInt L.target kA zc)) := .int hfc hic' hiA'
+    rw [← hcc] at hconv
+    rw [← hcA] at hback
+    have hnew : C.AtomicRMWNew L.target (L.prog a.unit) obj.ty.ty.nonAtomic (.arith op k ct tc fc false) m₁ (.int xi)
+        (.int yb) m₁ (.int (convTo w s zc)) := .arith hconv (kindR_arith hk) hz hback
+    exact ⟨rfl, C.AtomicStep.rmw (X := ⟨L, a⟩) (old := old) (o := o) (ty := ty) (val := val) hNV hnc hnew ⟨hl, hst⟩⟩
+  · obtain ⟨m₂', hfix, hdet⟩ := loadV_placed hw hpos hl
+    have hno : ¬ ∃ acc r' m', C.AtomicStep ⟨L, a⟩ (.op (.atomicRMW (.arith op k ct tc fc false) obj val old o) ty
+        [.loc q f₁, .val (.int yb) f₂]) m₂' acc r' m' := by
+      rintro ⟨_, _, _, hs₂⟩
+      cases hs₂ with
+      | rmw hacc' _ hnew har =>
+        rw [hNV] at hacc'; cases hacc'
+        have hx := (hdet _ _ _ _ har.1).2.2.2
+        rw [hx] at hnew
+        cases hnew with
+        | arith hconv hk' hz' _ =>
+          obtain ⟨_, he₁, -, he₂⟩ := conv_intKind_inv htc hiA' hic' hconv
+          cases he₁; cases he₂
+          rw [kindR_arith hk] at hk'; cases hk'
+          rw [hcc] at hz
+          rw [hz] at hz'; cases hz'
+        | farith hf => cases hk <;> simp [C.arithFltOf] at hf
+    rcases hfix with hmore | ⟨m₀, xs, hmore, hpc, hsz, hres, hpk⟩
+    · exact .inl ⟨_, hmore, hno⟩
+    · exact .inr (.pickedRMW ⟨_, _, m₀, _, _, xs, hNV, by simpa using hpc, hsz, hmore, hres, hpk⟩
+        ⟨by simp [hNV], .inl (by simp [kindR_arith hk])⟩ hno)
 
 /-- **An atomic integer read-modify-write** (`Instr.armw` of an integer
 operation, `armwOf`) is C's `AtomicStep.rmw` where C's operation is
@@ -401,84 +510,33 @@ theorem armw_rmw_sim {op : ArithOp} {k : ArithKind} {ct : QualType} {tc fc : Con
       (∀ zc, C.intArith op sc wc.n (convTo wc sc xi) yb = some zc →
         ∃ acc, C.AtomicStep ⟨L, a⟩ (.op (.atomicRMW (.arith op k ct tc fc false) obj val old o) ty
           [.loc q f₁, .val (.int yb) f₂]) m acc
-          (.val (if old then .int xi else .int (convTo w s zc)) (f₁ ++ f₂).settleCall) m') ∧
+          (.val (if old then .int xi else .int (convTo w s zc)) (f₁ ++ f₂).settleCall) m' ∧ ¬ acc.VolHit m) ∧
       (C.intArith op sc wc.n (convTo wc sc xi) yb = none →
         AtomNoStep L a (.op (.atomicRMW (.arith op k ct tc fc false) obj val old o) ty
           [.loc q f₁, .val (.int yb) f₂]) m ∨
         C.AtomicUBSome ⟨L, a⟩ (.op (.atomicRMW (.arith op k ct tc fc false) obj val old o) ty
           [.loc q f₁, .val (.int yb) f₂]) m) := by
-  obtain ⟨hv, hs, -, c, hacc, hac, hcr, rfl⟩ := atomAcc_spec hA
-  -- The object's and the computation's integer types.
-  have hs₀ := styOf?_scalar_fl hs (by simp)
-  have hnb : obj.ty.ty.nonAtomic ≠ .int .bool := by rintro h; rw [h] at hb; exact absurd hb (by decide)
-  obtain ⟨kA, hiA, hs', hkAb, -⟩ := styOf_int_inv hs₀
-  replace hkAb := hkAb hnb
-  have hct₀ := styOf?_scalar_fl hct (by simp)
-  obtain ⟨kc, hic, hct', hkcb, -⟩ := styOf_int_inv hct₀
-  replace hkcb := hkcb hcb
-  have hiA' : C.intKindIn (L.prog a.unit).enums obj.ty.ty.nonAtomic = some kA := by rw [prog_enums₀]; exact hiA
-  have hic' : C.intKindIn (L.prog a.unit).enums ct.ty = some kc := by rw [prog_enums₀]; exact hic
-  have hcc : c = Cfg.chunkOf (.int w s) := by
-    rcases hcr with hc | ⟨rfl, -⟩ | ⟨-, h⟩
-    · exact hc
-    · exact absurd (chunkOf_bool_inv (chunkOf_of_atomicAccessOf hacc).2) hnb
-    · cases h
-  subst hcc
-  have hNV : C.atomicAccessNV L.target (L.enums a.unit) obj.ty = some (Cfg.chunkOf (.int w s), al) := by
-    simp [C.atomicAccessNV, hv, hacc]
   cases h with
-  | @armw _ _ _ _ _ _ _ _ _ _ _ b off m₁ v z _ hp' he' hl happ hst _ =>
+  | armw hp' he' hl happ hst hnv =>
     rw [hp] at hp'; cases hp'
     rw [he] at he'; cases he'
-    replace hl := loadAt_readKind hac hl
-    obtain ⟨xi, rfl⟩ : ∃ xi, v = .int xi := by
-      cases v <;> first | exact ⟨_, rfl⟩ |
-        (cases op <;> simp only [armwOf, reduceCtorEq, Option.some.injEq] at hop <;> subst hop <;>
-          simp [ARmwOp.apply] at happ)
-    refine ⟨xi, rfl, fun zc hz => ?_, fun hz => ?_⟩
-    · have ha : BitVec.ofInt w.n (convTo wc sc xi) = BitVec.ofInt w.n xi := by
-        rw [← ofInt_setWidth_le hwc, ofInt_convTo, ofInt_setWidth_le hwc]
-      rw [armw_apply hop hwc ha hz] at happ
-      cases happ
-      have hconv : C.Conv L.target (L.prog a.unit) m₁ tc obj.ty.ty.nonAtomic ct.ty (.int xi) m₁
-          (.int (C.convInt L.target kc xi)) := .int htc hiA' hic'
-      have hback : C.Conv L.target (L.prog a.unit) m₁ fc ct.ty obj.ty.ty.nonAtomic (.int zc) m₁
-          (.int (C.convInt L.target kA zc)) := .int hfc hic' hiA'
-      rw [← convTo_convInt hct' hkcb] at hconv
-      rw [← convTo_convInt hs' hkAb] at hback
-      have hnew : C.AtomicRMWNew L.target (L.prog a.unit) obj.ty.ty.nonAtomic (.arith op k ct tc fc false) m₁ (.int xi)
-          (.int yb) m₁ (.int (convTo w s zc)) := by
-        exact .arith hconv (kindR_arith hk) hz hback
-      have := C.AtomicStep.rmw (X := ⟨L, a⟩) (old := old) (o := o) (ty := ty) (val := val) hNV hnc hnew
-        ⟨hl, hst⟩
-      exact ⟨_, this⟩
-    · obtain ⟨m₂', hfix, hdet⟩ := loadV_placed hw hpos hl
-      have hno : ¬ ∃ acc r' m', C.AtomicStep ⟨L, a⟩ (.op (.atomicRMW (.arith op k ct tc fc false) obj val old o) ty
-          [.loc q f₁, .val (.int yb) f₂]) m₂' acc r' m' := by
-        rintro ⟨_, _, _, hs₂⟩
-        cases hs₂ with
-        | rmw hacc' _ hnew har =>
-          rw [hNV] at hacc'; cases hacc'
-          have hx := (hdet _ _ _ _ har.1).2.2.2
-          rw [hx] at hnew
-          cases hnew with
-          | arith hconv hk' hz' _ =>
-            obtain ⟨_, he₁, -, he₂⟩ := conv_intKind_inv htc hiA' hic' hconv
-            cases he₁; cases he₂
-            rw [kindR_arith hk] at hk'; cases hk'
-            rw [convTo_convInt hct' hkcb] at hz
-            rw [hz] at hz'; cases hz'
-          | farith hf => cases hk <;> simp [C.arithFltOf] at hf
-      rcases hfix with hmore | ⟨m₀, xs, hmore, hpc, hsz, hres, hpk⟩
-      · exact .inl ⟨_, hmore, hno⟩
-      · exact .inr (.pickedRMW ⟨_, _, m₀, _, _, xs, hNV, by simpa using hpc, hsz, hmore, hres, hpk⟩
-          ⟨by simp [hNV], .inl (by simp [kindR_arith hk])⟩ hno)
+    obtain ⟨xi, rfl, hdef, hund⟩ := armw_rmw_core (val := val) (old := old) (ty := ty) (k := k) (tc := tc)
+      (fc := fc) (o := o) hA hop hb hct hcb hwc hk htc hfc hnc hw hpos hl happ hst
+    refine ⟨xi, rfl, fun zc hz => ?_, hund⟩
+    obtain ⟨rfl, hs⟩ := hdef zc hz
+    exact ⟨_, hs, not_volHitAt_of hnv⟩
 
 /-- **A fence** (`Instr.afence`) is C's `AtomicStep.fence`. -/
 theorem afence_sim (h : InstrStep G ρ (.afence o) m ρ' m') :
     ρ' = ρ ∧ m' = m ∧ ∃ acc, C.AtomicStep ⟨L, a⟩ (.op (.atomicFence o) ty []) m acc (.val .void []) m := by
   cases h with
   | afence => exact ⟨rfl, rfl, _, .fence⟩
+
+/-- **A signal fence** (`Instr.asfence`) is C's `AtomicStep.signalFence`. -/
+theorem asfence_sim (h : InstrStep G ρ (.asfence o) m ρ' m') :
+    ρ' = ρ ∧ m' = m ∧ ∃ acc, C.AtomicStep ⟨L, a⟩ (.op (.atomicSignalFence o) ty []) m acc (.val .void []) m := by
+  cases h with
+  | asfence => exact ⟨rfl, rfl, _, .signalFence⟩
 
 
 /-- **The new value, recomputed** (`LowRAt.armwNew`): from the old value

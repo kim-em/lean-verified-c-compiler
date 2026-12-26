@@ -222,11 +222,11 @@ theorem copyOk_facts {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composi
   · cases hs
 
 /-- What `Typed` asks of a structure assignment (`Typed.aggAssignOk`). -/
-theorem aggAssignOk_spec {Y : Typed.Ctx} {l r : Expr} {ty : QualType} {fl vl vo : Bool}
-    (h : Typed.aggAssignOk Y l r ty fl vl vo = true) :
+theorem aggAssignOk_spec {Y : Typed.Ctx} {l r : Expr} {ty : QualType} {fl vl vo am bf : Bool}
+    (h : Typed.aggAssignOk Y l r ty fl vl vo am bf = true) :
     ∃ k e cf fe rp rty c lc, r = .mk (.conv .lvalue e cf fe rp) rty c lc ∧ l.ty.ty = .composite k ∧ ty.ty = .composite k ∧
       e.ty.ty = .composite k ∧ rty.ty = .composite k ∧ l.ty.quals.volatile = false ∧
-      e.ty.quals.volatile = false ∧ Typed.lvalue Y e fl vl vo = true ∧ Slice.copyOk Y.P.composites Y.P.enums k = true := by
+      e.ty.quals.volatile = false ∧ Typed.lvalue Y e fl vl vo am bf = true ∧ Slice.copyOk Y.P.composites Y.P.enums k = true := by
   unfold Typed.aggAssignOk at h
   split at h
   · rename_i e cf fe rp rty c lc

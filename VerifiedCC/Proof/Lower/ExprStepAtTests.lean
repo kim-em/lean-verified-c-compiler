@@ -81,10 +81,10 @@ example : MidEnterAt true := midEnter_holds true
 
 /-- **The expression-step theorem at the flag**, with every part and
 seam proved at `true`. -/
-example {vo : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit} (hS : SettingAt true vo ps us) {E : C.EnvSpec} {log : List C.Event}
+example {vo : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit} (hS : SettingAt ⟨true, vo, false, false⟩ ps us) {E : C.EnvSpec} {log : List C.Event}
     {i S K a' stk' m' e c k a stk m l t'}
     (hms : MSAt (exprMatchAt true us) ps us true i (.stmt S K a' stk' m') (.expr e c k a stk m))
-    (hinv : InvAt true vo ps (.expr e c k a stk m)) (hnc : NotCall S) (hlr : LcRes (.stmt S K a' stk' m'))
+    (hinv : InvAt ⟨true, vo, false, false⟩ ps (.expr e c k a stk m)) (hnc : NotCall S) (hlr : LcRes (.stmt S K a' stk' m'))
     (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt true (exprMatchAt true us) ps us E i (.expr e c k a stk m, log) l t' ∨
       HandoffAt true (exprMatchAt true us) ps us E i (.expr e c k a stk m, log) (.stmt S K a' stk' m') :=
@@ -347,6 +347,7 @@ def ppI : Instr → String
   | .armw (t := t) op x p v al o ch =>
     s!"t{x.idx}:{tyS t} := armw{match ch with | .char => " char" | .fnPtr => " fnptr" | .entry => " entry" | .plain => ""} {ctor (reprStr op)} {ctor (reprStr o)} {ppE p} {ppE v} @{al}"
   | .afence o => s!"afence {ctor (reprStr o)}"
+  | .asfence o => s!"asfence {ctor (reprStr o)}"
   | .vaStart p => s!"vaStart {ppE p}"
   | .vaEnd p => s!"vaEnd {ppE p}"
   | .vaCopy d q => s!"vaCopy {ppE d} {ppE q}"

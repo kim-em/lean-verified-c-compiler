@@ -82,7 +82,7 @@ example {b₁ : BlockId} {o : Nat} {sb : PtrSub} {blk : Block} (hok : MemOK M)
     (had : blk.addr.isSome = true) (off : Nat) : MemOK (VerifiedCC.Logic.setMem M b off bs) :=
   hok.setMem_store (StoreOK.encode_ptr h fun b₀ hp => by
     rcases hp with ⟨_, _, e⟩ | ⟨_, _, _, _, e, _⟩ <;> cases e
-    exact ⟨blk, hb, hsh, had⟩) off
+    exact ⟨blk, hb, hsh, had⟩) off (AmbJoin.encode_blk h)
 
 end storeOK
 
@@ -142,7 +142,7 @@ itself, so the caller's ambiguity counter and external-call record
 example {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {log : List Event} {u : Nat} {m : Mem}
     {ps : List Param} {vs : List Val} {xs : List String} {A₀ A : Act} {s : Stmt} {k : Cont} {stk : List Frame}
     (hok : MemOK m) (hn : ps.map (·.var.name) = xs) (hA : A = bindFrom A₀ xs m.next) (hnd : xs.Nodup)
-    {ls : List Lay} (hp : ParamsOK L A ps vs ls) (h8 : m.ambNext = 8)
+    {ls : List Lay} (hp : ParamsOK L A ps vs ls) (h8 : m.ambNext = 8) (hv : AmbJoin m (ValsAmb vs))
     (hI : I (.stmt s k A stk (pushArgs (L.declTy u) m ps vs), log))
     (hk : ∀ M', M'.ambNext = 8 → M'.extCalls = m.extCalls →
       FrB true L m A [⟨m.next, vs.length, namedSlots xs vs ls m.next⟩] M' →

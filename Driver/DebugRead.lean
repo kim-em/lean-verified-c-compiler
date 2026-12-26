@@ -274,20 +274,30 @@ def relocsFor (b : ByteArray) (secs : Array Section) (target : Nat) :
   return (out, symtab.getD .empty)
 
 /-- The relocation context of a section: its relocations, its symbol
-table, and the sections (for a symbol's section). -/
+table, the sections (for a symbol's section), and whether every field
+read through it must be relocated (`obj`: the `.debug_info` of a
+relocatable object, `fieldAt`). -/
 structure Relocs where
   rel : Std.HashMap Nat Rel := {}
   symtab : ByteArray := .empty
   secs : Array Section := #[]
+  obj : Bool := false
 
 /-- The value of the `n`-byte field (4 or 8) at `off` of a section, as
 an offset into the section named `into`: with a relocation, the value
 of its symbol, which must be defined in `into`, plus its nonnegative
 addend, for `R_X86_64_32` (10) on a 4-byte field and `R_X86_64_64` (1)
-on an 8-byte one, fitting the field; without, the field's bytes. -/
+on an 8-byte one, fitting the field; without, the field's bytes, except
+where `r.obj` requires a relocation. In a relocatable object, GNU `as`
+relocates every offset into another debug section, and a field without
+one would be read here as the input has it but left as it is by the
+link, which moves the section it points into (issue #1662): such a
+field is refused. -/
 def fieldAt (d : ByteArray) (r : Relocs) (off n : Nat) (into : String) : Except String Nat := do
   match r.rel.get? off with
   | none =>
+    if r.obj then
+      throw s!"an unrelocated offset into {into} in a relocatable object's .debug_info, which a link would not adjust as it moves {into}"
     let some v := readLE d off n | throw "a truncated attribute"
     pure v
   | some x =>
@@ -1023,7 +1033,9 @@ def read (b : ByteArray) : Except String Debug := do
   let lineStr := (find ".debug_line_str").map (·.2.data) |>.getD ByteArray.empty
   let line := (find ".debug_line").map (·.2.data) |>.getD ByteArray.empty
   let (rel, symtab) ← relocsFor b secs ii
-  let r : Relocs := { rel, symtab, secs }
+  -- In a relocatable object, every offset the root entries give into
+  -- another section must be relocated (`fieldAt`).
+  let r : Relocs := { rel, symtab, secs, obj := UnitRecord.elfType b == some 1 }
   -- The line programs' sources: `.debug_line` with its own relocations.
   let lr ← match secs.zipIdx.find? (·.1.name == ".debug_line") with
     | some (_, li) => do

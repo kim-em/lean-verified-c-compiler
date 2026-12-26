@@ -61,8 +61,8 @@ theorem noDynForms_prepare {m : Mx.Unit} (h : Emit.NoDynForms m) : Emit.NoDynFor
     simp only [Block.rename, List.mem_map] at hi0
     obtain ⟨i1, hi1, rfl⟩ := hi0
     have := h f0 hf0 lb1 h1 i1 hi1
-    cases i1 <;> simp_all [Instr.rename, Mx.Instr.isDyn]
-  · rfl
+    cases i1 <;> simp_all [Instr.rename, Mx.Instr.isDyn, Mx.Instr.isLoop]
+  · exact ⟨rfl, rfl⟩
 
 /-- **Allocation and destruction refine**, on `Mx.Ok` units. -/
 theorem prepare_correct {P : List Mx.Unit} (hP : ∀ m ∈ P, m.Ok) (FL : Bridge.FlatLayout) (f₀ : Bridge.Flat.FMem) :

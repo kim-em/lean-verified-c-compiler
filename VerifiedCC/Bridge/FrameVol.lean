@@ -44,7 +44,7 @@ namespace VerifiedCC.Bridge
 open C IR Flat IR.Cfg Sem
 open CallStep (live_loc slotDecl_mem stk_avoid funcOk_of_mem)
 
-variable {gs : List Cfg.Unit} {FL : FlatLayout} {ta : TA} {m : Mem}
+variable {gs : List Cfg.Unit} {FL : FlatLayout} {ta : TA} {m : Mem} {P : FlatProfile}
 
 /-! ### Volatile slot bytes -/
 
@@ -65,27 +65,29 @@ theorem volBits_of_slot {blk : C.Block} {tb : ObjTables} {u : Nat} {d : SlotDecl
   ⟨i, k, Nat.le_refl _, Nat.lt_succ_self _, allOnes_getLsbD (volatileAt_k_lt hk), by
     unfold C.Block.VolatileAt; rw [hty, declTy_eq_slotObjTy, hsz]; exact ⟨hsz ▸ hi, hk⟩⟩
 
-/-- Where a volatile slot byte of a frame is: in a slot of the frame,
-below its return address and above its outgoing area. -/
-theorem volSlotB_slot {fa : FAct} (hwf : fa.fl.WF fa.fn) {y : Nat} (h : fa.volSlotB y = true) :
+/-- Where a volatile slot byte of a frame is: in a slot of the frame, at
+an offset below the return slot and above the outgoing area (the bounds
+on `o`). The absolute bounds against the stack pointer and the frame
+base need a fitting frame (`volSlotB_bounds`, from `Fits`). -/
+theorem volSlotB_slot {fa : FAct} (hwf : fa.fl.WF P fa.fn) {y : Nat} (h : fa.volSlotB y = true) :
     ∃ d ∈ fa.fn.slots, ∃ o, fa.fl.slotOff d.id = some o ∧ fa.base - o ≤ y ∧ y < fa.base - o + d.size ∧
-      d.size + 8 ≤ o ∧ o ≤ fa.fl.size ∧ o + fa.fl.outArea ≤ fa.fl.size ∧
+      d.size + P.retSlot ≤ o ∧ o ≤ fa.fl.size ∧ o + fa.fl.outArea ≤ fa.fl.size ∧
       ∃ k, C.VolatileAt .empty (slotObjTy fa.fn.tables fa.unit d.type) d.size (y - (fa.base - o)) k := by
   obtain ⟨d, hd, o, ho, h1, h2, hk⟩ := slotVolB_iff.1 h
-  obtain ⟨o', ho', g1, g2, -⟩ := hwf.slot8 d hd
+  obtain ⟨o', ho', g1, g2, -⟩ := hwf.slotRet d hd
   rw [ho] at ho'; cases ho'
   exact ⟨d, hd, o, ho, h1, h2, g1, g2, hwf.outSlots d hd o ho, hk⟩
 
 /-- A volatile slot byte of a fitting frame lies between its stack
 pointer past the outgoing area and its frame base. -/
-theorem volSlotB_bounds {fa : FAct} {hi : Nat} (hwf : fa.fl.WF fa.fn) (hf : Fits FL fa hi) {y : Nat}
-    (h : fa.volSlotB y = true) : fa.sp + fa.fl.outArea ≤ y ∧ y + 8 < fa.base := by
+theorem volSlotB_bounds {fa : FAct} {hi : Nat} (hwf : fa.fl.WF P fa.fn) (hf : Fits FL fa hi) {y : Nat}
+    (h : fa.volSlotB y = true) : fa.sp + fa.fl.outArea ≤ y ∧ y + P.retSlot < fa.base := by
   obtain ⟨d, -, o, -, h1, h2, g1, g2, g3, -⟩ := volSlotB_slot hwf h
   have := hf.sp_eq; have := hf.lo
   omega
 
 /-- A volatile slot byte of a pending frame is above its argument window. -/
-theorem volSlotB_room {fa : FAct} {hi : Nat} (hwf : fa.fl.WF fa.fn) (hf : Fits FL fa hi) (hr : fa.Room) {y : Nat}
+theorem volSlotB_room {fa : FAct} {hi : Nat} (hwf : fa.fl.WF P fa.fn) (hf : Fits FL fa hi) (hr : fa.Room) {y : Nat}
     (h : fa.volSlotB y = true) : inWindow FL.top fa.sp y = false := by
   obtain ⟨d, hd, o, ho, h1, h2, g1, g2, g3, -⟩ := volSlotB_slot hwf h
   have := hr.2.1 d hd o ho
@@ -143,7 +145,7 @@ theorem stackVolB_held {stk : List Cfg.Frame} {fstk : List FFrame} (hs : StackRe
   obtain ⟨fr, hfr, hv⟩ := stackVolB_mem h
   obtain ⟨ca, ha⟩ := StackRel.mem_act hs fr hfr
   obtain ⟨hi, hf, hhi⟩ := Nested.mem_fits hn fr hfr
-  have hwf : (fframeAct fr).fl.WF (fframeAct fr).fn := by rw [ha.fn]; exact ha.frame.2
+  have hwf : (fframeAct fr).fl.WF FL.prof (fframeAct fr).fn := by rw [ha.fn]; exact ha.frame.2
   have hbd := volSlotB_bounds hwf hf hv
   have := hf.sp_eq; have := hf.lo; have := hf.caller; have := hf.hi
   refine ⟨by omega, by omega, stk_frame_held hn hr hb (fun _ h => by cases h) fr hfr y (by omega) (by omega) ?_⟩
@@ -160,7 +162,7 @@ theorem stackVolB_lo : ∀ {stk : List Cfg.Frame} {fstk : List FFrame}, StackRel
   | _, _, .internal (fa := fa) (fstk := fstk) ha hs, ⟨hf, hn⟩, y, h
   | _, _, .pending (fa := fa) (fstk := fstk) ha hs, ⟨hf, hn⟩, y, h => by
     have hf : Fits FL fa (stkSp FL fstk) := hf
-    have hwf : fa.fl.WF fa.fn := by rw [ha.fn]; exact ha.frame.2
+    have hwf : fa.fl.WF FL.prof fa.fn := by rw [ha.fn]; exact ha.frame.2
     simp only [stackVolB, Bool.or_eq_true] at h
     refine ⟨_, _, rfl, ?_⟩
     simp only [fframeAct]
@@ -197,7 +199,7 @@ instance. -/
 theorem ActRel.volSlot {ca : Cfg.Act} {fa : FAct} (ha : ActRel FL ta m ca fa) (hnd : ca.fn.slotIds.Nodup)
     (hfs : fa.fl.size ≤ fa.base) : LiveVolAt ta m ca.live fa.volSlotB := by
   intro b hb blk x i hblk hx hi hv
-  have hwf : fa.fl.WF fa.fn := by rw [ha.fn]; exact ha.frame.2
+  have hwf : fa.fl.WF FL.prof fa.fn := by rw [ha.fn]; exact ha.frame.2
   obtain ⟨d, hdm, o, ho, h1, h2, g1, g2, g3, k, hk⟩ := volSlotB_slot hwf hv
   by_cases hnv : IsVaBlock ca b
   · exfalso
@@ -242,7 +244,7 @@ theorem frame_volAt {ca : Cfg.Act} {fa : FAct} {stk : List Cfg.Frame} {fstk : Li
     (ih : LiveVolAt ta m (stkLive stk) (stackVolB fstk)) :
     LiveVolAt ta m (ca.live ++ stkLive stk) (frameVolB fa fstk) := by
   intro b hb blk x i hblk hx hi hV
-  have hwf : fa.fl.WF fa.fn := by rw [ha.fn]; exact ha.frame.2
+  have hwf : fa.fl.WF FL.prof fa.fn := by rw [ha.fn]; exact ha.frame.2
   have := hf.sp_eq; have := hf.lo; have := hf.caller; have := hf.hi
   simp only [frameVolB, Bool.or_eq_true] at hV
   rcases List.mem_append.1 hb with hb | hb <;> rcases hV with hV | hV
@@ -291,7 +293,7 @@ theorem run_volAt (hok : ProgOk gs) {ca : Cfg.Act} {fa : FAct} {stk : List Cfg.F
   simp only [volAllB, Bool.or_eq_true] at hV
   rcases hV with hV | hV
   · exact hvol b blk x i hblk hal ho hx hi hV
-  have hwf : fa.fl.WF fa.fn := by rw [ha.fn]; exact ha.frame.2
+  have hwf : fa.fl.WF FL.prof fa.fn := by rw [ha.fn]; exact ha.frame.2
   have := hf.sp_eq; have := hf.lo; have := hf.caller; have := hf.hi
   have htop := stkSp_le_top hn
   -- The byte is in the stack, held by a call.

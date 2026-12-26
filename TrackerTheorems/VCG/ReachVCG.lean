@@ -29,7 +29,8 @@ assumption, as it does `hIK` and the continuation's `hI`): `Fr.notK`.
   so facts about bytes the frame does not track (a heap block's, an object
   slot's) survive the statement.
 * The tags: `Reach` is a continuation (`@[c_cont]`), the rules are
-  `@[c_stmt]`, the loop heads `@[c_enter_rule]`, the cut `@[c_loop_rule]`;
+  `@[c_stmt]`, the loop heads `@[c_enter_rule]` (`while`, `for` and `do`,
+  whose end of body, `reach_nullDo`, is the test), the cut `@[c_loop_rule]`;
   `c_reach_inv`, a `c_side_ext` rule, closes the rules' `hI` premises.
 -/
 
@@ -171,10 +172,11 @@ theorem reach_vcg_entry {u : Nat} {m : Mem} {ps : List Param} {vs : List Val} {x
     {s : Stmt} (hok : MemOK m) (hn : ps.map (·.var.name) = xs) (hA : A = bindFrom A₀ xs m.next) (hnd : xs.Nodup)
     {ls : List Lay} (hp : ParamsOK L A ps vs ls) (hI : I (.stmt s k A stk (pushArgs (L.declTy u) m ps vs), log))
     (h : ∀ M', AtMem (pushArgs (L.declTy u) m ps vs) M' → Fr L m A [⟨m.next, vs.length, namedSlots xs vs ls m.next⟩] M' →
-      I (.stmt s k A stk M', log) → Reach (openLTS L E) I W Q (.stmt s k A stk M', log)) :
+      I (.stmt s k A stk M', log) → Reach (openLTS L E) I W Q (.stmt s k A stk M', log))
+    (hv : AmbJoin m (ValsAmb vs) := by amb_none) :
     Reach (openLTS L E) I W Q (.stmt s k A stk (pushArgs (L.declTy u) m ps vs), log) := by
   subst hA hn
-  have hF := FrB.entry (heap := false) (u := u) (A₀ := A₀) hok hp hnd
+  have hF := FrB.entry (heap := false) (u := u) (A₀ := A₀) hok hp hnd hv
   rw [entrySlots_named] at hF
   exact h _ rfl hF hI
 
@@ -188,10 +190,11 @@ theorem reach_vcg_entryH {u : Nat} {m : Mem} {ps : List Param} {vs : List Val} {
     {s : Stmt} (hok : MemOK m) (hn : ps.map (·.var.name) = xs) (hA : A = bindFrom A₀ xs m.next) (hnd : xs.Nodup)
     {ls : List Lay} (hp : ParamsOK L A ps vs ls) (hI : I (.stmt s k A stk (pushArgs (L.declTy u) m ps vs), log))
     (h : ∀ M', AtMem (pushArgs (L.declTy u) m ps vs) M' → FrB true L m A [⟨m.next, vs.length, namedSlots xs vs ls m.next⟩] M' →
-      I (.stmt s k A stk M', log) → Reach (openLTS L E) I W Q (.stmt s k A stk M', log)) :
+      I (.stmt s k A stk M', log) → Reach (openLTS L E) I W Q (.stmt s k A stk M', log))
+    (hv : AmbJoin m (ValsAmb vs) := by amb_none) :
     Reach (openLTS L E) I W Q (.stmt s k A stk (pushArgs (L.declTy u) m ps vs), log) := by
   subst hA hn
-  have hF := FrB.entry (heap := true) (u := u) (A₀ := A₀) hok hp hnd
+  have hF := FrB.entry (heap := true) (u := u) (A₀ := A₀) hok hp hnd hv
   rw [entrySlots_named] at hF
   exact h _ rfl hF hI
 
@@ -200,7 +203,70 @@ theorem reach_vcg_endNil (hIK : IKeep I K) (hI : I (.stmt .null (.endBlock [] k)
     (h : I (.stmt .null k A stk M, log) → Reach (openLTS L E) I W Q (.stmt .null k A stk M, log)) :
     Reach (openLTS L E) I W Q (.stmt .null (.endBlock [] k) A stk M, log) :=
   reach_nullEnd hIK hI (by simpa [Mem.freeAll] using h)
+
+/-- **A `return` to an open specification's continuation**
+(`vcg_retSpec`, for `Reach`): the `.ret` state over `M`, given to the
+continuation `hk` of a function `d` of unit `u` returning `R`, with the
+facts of `M.freeAll k.scopes` (`KeepsB heap`: `Keeps` for a frame `Fr`,
+`KeepsH` for a heap-mode frame `FrB true`; `MemOK`); the value `v`
+returned `R`. An `OpenSpec`'s return continuation, which quantifies the
+value and trace and asks for its `Post`, is brought to the shape of `hk`
+by the caller (`Examples.ReachGcdH`). -/
+theorem reach_retSpec {d : FunctionDecl} {u : Nat} {v R : Int} (hF : FrB heap L m₀ A S M)
+    (hsc : k.scopes = scopes S)
+    (hk : ∀ (k : Cont) (m₂ : Mem) (a' : Act), I (.ret (.int R) k a' stk m₂, log) → a'.fn = d → a'.unit = u →
+      KeepsB heap m₀ (m₂.freeAll k.scopes) → MemOK (m₂.freeAll k.scopes) →
+      Reach (openLTS L E) I W Q (.ret (.int R) k a' stk m₂, log))
+    (hfn : A.fn = d) (hu : A.unit = u) (hv : v = R) (hI : I (.ret (.int v) k A stk M, log)) :
+    Reach (openLTS L E) I W Q (.ret (.int v) k A stk M, log) := by
+  subst hv
+  exact hk k M A hI hfn hu (hF.ret hsc).1 (hF.ret hsc).2
 end
+
+/-- The unit goal of `c_reach_ret` by the newest `SameFn` hypothesis
+(`c_ret_fn`'s unit counterpart). -/
+macro "c_ret_unit" : tactic => `(tactic| first
+  | (simp only [bindFrom_unit, ‹SameFn _ _›.unit]; done)
+  | (rw [‹SameFn _ _›.unit]; simp only [bindFrom_unit, VerifiedCC.C.Act.start]; done)
+  | (simp only [bindFrom_unit]; rw [‹SameFn _ _›.unit]; simp only [VerifiedCC.C.Act.start]; done)
+  | (simp only [bindFrom_unit]; rw [‹SameFn _ _›.unit]; done)
+  | ((try simp only [bindFrom_unit]); rw [‹SameFn _ _›.unit] <;>
+      first | c_assum | (simp only [bindFrom_unit, VerifiedCC.C.Act.start] at *; c_assum)))
+
+/-- `c_reach_ret hk`: a `Reach` goal at a `.ret` state (or the implication
+from its invariant, as `reach_ret`'s continuation is) by `reach_retSpec`
+with the specification's continuation `hk`, over the frame hypothesis
+(`Fr` or `FrB`, the one `‹FrB _ _ _ _ _ _›` finds). The scopes
+`k.scopes = scopes S` by `c_assum` or by `simp` over `Cont.scopes` and
+`scopes`; the function `A.fn = d` as `c_ret`'s (an assumption, the
+activation's start up to bindings, or across one `SameFn` hypothesis in
+either direction); the unit `A.unit = u` the same way. The goal left is
+the value's equation. -/
+macro "c_reach_ret " hk:term : tactic => `(tactic| (
+  try intro
+  refine reach_retSpec ‹FrB _ _ _ _ _ _› (by first | c_assum | simp [Cont.scopes, scopes]) $hk ?fn ?unit ?_ ‹_›
+  case fn =>
+    first
+    | c_assum
+    | (simp only [bindFrom_fn, VerifiedCC.C.Act.start]; done)
+    | (simp only [bindFrom_fn]; c_assum)
+    | (simp only [bindFrom_fn, VerifiedCC.C.Act.start]; c_assum)
+    | (simp only [bindFrom_fn, VerifiedCC.C.Act.start] at *; c_assum)
+    | (c_each_hyp (SameFn _ _) =>
+        (try simp only [sameFn_bindFrom_left, sameFn_bindFrom_right] at $(Lean.mkIdent `_hsel):ident); first
+        | c_ret_fn
+        | (have _hsym := (‹SameFn _ _›).symm; c_ret_fn))
+  case unit =>
+    first
+    | c_assum
+    | (simp only [bindFrom_unit, VerifiedCC.C.Act.start]; done)
+    | (simp only [bindFrom_unit]; c_assum)
+    | (simp only [bindFrom_unit, VerifiedCC.C.Act.start]; c_assum)
+    | (simp only [bindFrom_unit, VerifiedCC.C.Act.start] at *; c_assum)
+    | (c_each_hyp (SameFn _ _) =>
+        (try simp only [sameFn_bindFrom_left, sameFn_bindFrom_right] at $(Lean.mkIdent `_hsel):ident); first
+        | c_ret_unit
+        | (have _hsym := (‹SameFn _ _›).symm; c_ret_unit))))
 
 open Lean Meta Elab Tactic in
 /-- `c_reach_inv`: close a goal `I c`, `I` a local (the invariant premise
@@ -229,12 +295,13 @@ macro_rules | `(tactic| c_side_ext) => `(tactic| c_reach_inv)
 
 attribute [c_cont] TrackerTheorems.Run.Reach
 
-attribute [c_enter_rule] reach_while reach_for reach_forNone
+attribute [c_enter_rule] reach_while reach_for reach_forNone reach_doWhile
 
 attribute [c_loop_rule] reach_vcg_loop reach_vcg_loopT
 
 attribute [c_stmt] reach_vcg_entry reach_nullSeq reach_nullSeqEnd reach_vcg_endNil reach_vcg_end reach_nullWhile reach_nullFor
   reach_block_nil reach_vcg_block reach_vcg_initNone reach_vcg_init reach_vcg_assign reach_ite reach_ret reach_label
+  reach_nullDo
 
 open Lean Meta Elab Tactic in
 /-- `c_rule r`: one step of `c_vcg` by the rule `r` (a rule a proof

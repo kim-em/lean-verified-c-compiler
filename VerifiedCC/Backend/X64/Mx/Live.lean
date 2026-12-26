@@ -43,7 +43,7 @@ def Instr.uses : Instr → List VReg
   | .vload _ _ a => a.vregs
   | .vstore _ a s => a.vregs ++ s.vregs
   | .aload _ _ a => a.vregs
-  | .astore _ _ a s | .axchg _ _ a s | .axadd _ _ _ a s | .alock _ _ a s => a.vregs ++ [s]
+  | .astore _ _ a s | .axchg _ _ a s | .axadd _ _ _ a s | .alock _ _ a s | .aloop _ _ _ a s => a.vregs ++ [s]
   | .afence => []
   | .dynAlloc _ _ n | .alloca _ n => [n]
   | .release mk => [mk]
@@ -59,7 +59,7 @@ def Instr.defs : Instr → List VReg
   | .call _ _ ret | .callInd _ _ ret => (ret.bind (·.2.2)).toList
   | .vload _ d _ => [d]
   | .vstore .. => []
-  | .aload _ d _ | .axchg _ d _ _ | .axadd _ _ d _ _ => [d]
+  | .aload _ d _ | .axchg _ d _ _ | .axadd _ _ d _ _ | .aloop _ _ d _ _ => [d]
   | .astore .. | .alock .. | .afence => []
   | .dynAlloc d mk _ => [mk, d]
   | .alloca d _ => [d]

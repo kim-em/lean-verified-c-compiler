@@ -282,7 +282,7 @@ theorem length_mxBytesOf (w : Bits) (v : BitVec 64) : (Mx.bytesOf w v).length = 
 `bindParams`'s write does: the slot lies in the frame, outside every
 reserved byte, and the frame's bytes writable (`hro`). -/
 theorem paramStores_ok {P : List Mx.Unit} {FL : FlatLayout} {fn : Cfg.Func} {a : Act} {R : Nat → Bool}
-    {fl : FrameLayout} (hslots : a.fn.slots = fn.slots) (hfr : a.frame = fl) (hfl : fl.WF fn)
+    {fl : FrameLayout} (hslots : a.fn.slots = fn.slots) (hfr : a.frame = fl) {pr : FlatProfile} (hfl : fl.WF pr fn)
     (hB : a.base < 2 ^ 64) (hsize : fl.size ≤ a.base) (hstk : ∀ x, R x = true → a.base - fl.size ≤ x → x < a.base → a.reserved x = true)
     (hro : ∀ x, a.base - fl.size ≤ x → x < a.base → writable P FL a.heap x = true) :
     ∀ (ps : List (SlotId × Sty)) (k : Nat) {m m' : FMem} {vs : List FVal}, (∀ p ∈ ps, paramOkB fn p = true) →
@@ -318,7 +318,7 @@ theorem paramStores_ok {P : List Mx.Unit} {FL : FlatLayout} {fn : Cfg.Func} {a :
         simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hdp
         obtain ⟨hid, hsz⟩ := hdp
         subst hid
-        obtain ⟨o', ho', hdo, hof, -⟩ := hfl.slot8 d hd
+        obtain ⟨o', ho', hdo, hof, -⟩ := hfl.slotRet d hd
         rw [ho] at ho'
         obtain rfl : o = o' := Option.some.inj ho'
         have hoB : o ≤ a.base := by omega
@@ -361,7 +361,7 @@ holds the first argument (`resMov`); the other arguments in their
 parameter slots, as `bindParams` stores them. -/
 theorem entry_ok {P : List Mx.Unit} {FL : FlatLayout} {fn : Cfg.Func} {a : Act} {R : Nat → Bool}
     {fl : FrameLayout} {m m' : FMem} {vs : List FVal} (hfn : a.fn = selFunc opt cb fn) (hfr : a.frame = fl)
-    (hfl : fl.WF fn) (hB : a.base < 2 ^ 64) (hsize : fl.size ≤ a.base)
+    {pr : FlatProfile} (hfl : fl.WF pr fn) (hB : a.base < 2 ^ 64) (hsize : fl.size ≤ a.base)
     (hstk : ∀ x, R x = true → a.base - fl.size ≤ x → x < a.base → a.reserved x = true)
     (hro : ∀ x, a.base - fl.size ≤ x → x < a.base → writable P FL a.heap x = true)
     (hpar : ∀ p ∈ fn.params, paramOkB fn p = true) (hty : vs.map (·.1) = fn.paramTys)
@@ -435,7 +435,7 @@ theorem length_flatBytesOf {w : Nat} (v : BitVec w) (n : Nat) : (Flat.bytesOf v 
 
 /-- With the stack mapped, `bindParams` stores the arguments of a call in
 (their types the parameters'). -/
-theorem bindParams_some {FL : FlatLayout} {fn : Cfg.Func} {fl : FrameLayout} {B : Nat} (hfl : fl.WF fn)
+theorem bindParams_some {FL : FlatLayout} {fn : Cfg.Func} {fl : FrameLayout} {B : Nat} {pr : FlatProfile} (hfl : fl.WF pr fn)
     (hlo : FL.stackLo + fl.size ≤ B) (htop : B ≤ FL.top) :
     ∀ (ps : List (SlotId × Sty)) {m : FMem} {vs : List FVal}, (∀ p ∈ ps, paramOkB fn p = true) →
       vs.map (·.1) = ps.map (·.2) → Mapped FL m → ∃ m', Cfg.bindParams (Cfg.slotAddrAt fl B) m ps vs = some m'
@@ -449,7 +449,7 @@ theorem bindParams_some {FL : FlatLayout} {fn : Cfg.Func} {fl : FrameLayout} {B 
       simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hdp
       obtain ⟨hid, hsz⟩ := hdp
       subst hid
-      obtain ⟨o, ho, hdo, hof, -⟩ := hfl.slot8 d hd
+      obtain ⟨o, ho, hdo, hof, -⟩ := hfl.slotRet d hd
       have hw8 : t'.width / 8 = (width t').bytes := (width_bytes t').symm
       obtain ⟨m₁, hw⟩ := writeBytes_some (m := m) (a := B - o) (bs := Flat.bytesOf x (t'.width / 8)) (by
         intro i hi

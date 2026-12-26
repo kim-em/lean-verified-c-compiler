@@ -240,6 +240,23 @@ structure OvfTail (G : Cfg.Ctx) (ρ : Cfg.Temps) (o : OverflowOp) (x y : Int) (q
   fy : In64 y
   done : OvfDone ρ o x y wk sk n₀ i
 
+/-- `code`, `set`s only, run from the temporaries `ρ`, leaves `v` in the
+temporary `x` of type `t`, the last it sets: the new value of an
+operate-then-fetch read-modify-write, recomputed after its `armw`
+(`MRAt.valSets`). -/
+inductive SetsTo (G : Cfg.Ctx) : Cfg.Temps → List St → Sty → Nat → C.Val → Prop
+  | last {ρ t x v} {e : Expr t} : e.eval G ρ = some v → SetsTo G ρ [.instr (.set (⟨x⟩ : Temp t) e)] t x v
+  | cons {ρ t₁ y u rest t x v} {e : Expr t₁} : e.eval G ρ = some u →
+      SetsTo G (ρ.set ⟨t₁, ⟨y⟩⟩ u) rest t x v → SetsTo G ρ (.instr (.set (⟨y⟩ : Temp t₁) e) :: rest) t x v
+
+theorem SetsTo.not_nil {G : Cfg.Ctx} {ρ : Cfg.Temps} {t : Sty} {x : Nat} {v : C.Val} (h : SetsTo G ρ [] t x v) : False := by
+  cases h
+
+/-- `SetsTo`'s code is `set`s: no other instruction starts it. -/
+theorem SetsTo.head {G : Cfg.Ctx} {ρ : Cfg.Temps} {t : Sty} {x : Nat} {v : C.Val} {s : St} {rest : List St}
+    (h : SetsTo G ρ (s :: rest) t x v) : ∃ t₁ y, ∃ e : Expr t₁, s = .instr (.set (⟨y⟩ : Temp t₁) e) := by
+  cases h <;> exact ⟨_, _, _, rfl⟩
+
 /-- The lowered arguments of a call have the types of its argument
 expressions: their slice types (`ValOk`), and with the flag also their
 floating types (`FltOk`). -/
@@ -351,6 +368,102 @@ inductive MRAt : Bool → C.RExpr → Nat → List St → Option AExpr → Nat �
       MRAt fl kb n₁ cb (some ⟨.ptr, pb⟩) n₂ → Seq2 ca kb → styOf? X.P.enums X.T ty.ty fl = some .offset →
       MRAt fl (.op (.ptrDiff a b sz) ty [ka, kb]) n (ca ++ cb ++ [.instr (.ptrDiff ⟨n₂⟩ pa pb sz)])
         (some ⟨.offset, .temp ⟨n₂⟩⟩) (n₂ + 1)
+  -- Milestone 9 (docs/design/VLA.md section 10, PR 2c-i): the variably
+  -- modified nodes, unfolded (`Red.vmUnfold`) and, for pointer arithmetic,
+  -- with the element size appended once both operands are values
+  -- (`Red.vmStride`).
+  /-- `sizeof` of a variable length array type: the size operand's
+  match; the node has no code of its own (`Red.vlaSizeof`). -/
+  | vlaSizeof {fl t sz ty k n code r n'} : MRAt fl k n code r n' →
+      MRAt fl (.op (.vlaSizeof t sz) ty [k]) n code r n'
+  /-- Pointer plus or minus an integer on a pointer to a variable length
+  array, before its element size is started: the operands, the size's
+  lowering, then `ptrAddDyn`. -/
+  | vmPtrAdd {fl p i sz sub ty kp ki n cp vp n₁ ci w s ei n₂ cs es n₃} : MRAt fl kp n cp (some ⟨.ptr, vp⟩) n₁ →
+      MRAt fl ki n₁ ci (some ⟨.int w s, ei⟩) n₂ → Seq2 cp ki → LowRAt X fl sz n₂ cs (some ⟨.size, es⟩) n₃ →
+      MRAt fl (.op (.vmPtrAdd p i sz sub) ty [kp, ki]) n (cp ++ ci ++ cs ++ [.instr (.ptrAddDyn ⟨n₃⟩ vp ei sub es)])
+        (some ⟨.ptr, .temp ⟨n₃⟩⟩) (n₃ + 1)
+  /-- The same once both operands are values and the element size is
+  started (`Red.vmStride`): the size's match, then `ptrAddDyn`. -/
+  | vmPtrAddSz {fl p i sz sub ty v₁ f₁ v₂ f₂ ks n vp n₁ w s ei n₂ cs es n₃} :
+      MRAt fl (.val v₁ f₁) n [] (some ⟨.ptr, vp⟩) n₁ → MRAt fl (.val v₂ f₂) n₁ [] (some ⟨.int w s, ei⟩) n₂ →
+      MRAt fl ks n₂ cs (some ⟨.size, es⟩) n₃ →
+      MRAt fl (.op (.vmPtrAdd p i sz sub) ty [.val v₁ f₁, .val v₂ f₂, ks]) n
+        (cs ++ [.instr (.ptrAddDyn ⟨n₃⟩ vp ei sub es)]) (some ⟨.ptr, .temp ⟨n₃⟩⟩) (n₃ + 1)
+  /-- A difference of pointers to a variable length array, before its
+  element size is started: the operands, the size's lowering, then
+  `ptrDiffDyn`. -/
+  | vmPtrDiff {fl a b sz ty ka kb n ca pa n₁ cb pb n₂ cs es n₃} : MRAt fl ka n ca (some ⟨.ptr, pa⟩) n₁ →
+      MRAt fl kb n₁ cb (some ⟨.ptr, pb⟩) n₂ → Seq2 ca kb → LowRAt X fl sz n₂ cs (some ⟨.size, es⟩) n₃ →
+      styOf? X.P.enums X.T ty.ty fl = some .offset →
+      MRAt fl (.op (.vmPtrDiff a b sz) ty [ka, kb]) n (ca ++ cb ++ cs ++ [.instr (.ptrDiffDyn ⟨n₃⟩ pa pb es)])
+        (some ⟨.offset, .temp ⟨n₃⟩⟩) (n₃ + 1)
+  /-- The same once both operands are values and the element size is
+  started (`Red.vmStride`). -/
+  | vmPtrDiffSz {fl a b sz ty v₁ f₁ v₂ f₂ ks n pa n₁ pb n₂ cs es n₃} :
+      MRAt fl (.val v₁ f₁) n [] (some ⟨.ptr, pa⟩) n₁ → MRAt fl (.val v₂ f₂) n₁ [] (some ⟨.ptr, pb⟩) n₂ →
+      MRAt fl ks n₂ cs (some ⟨.size, es⟩) n₃ → styOf? X.P.enums X.T ty.ty fl = some .offset →
+      MRAt fl (.op (.vmPtrDiff a b sz) ty [.val v₁ f₁, .val v₂ f₂, ks]) n
+        (cs ++ [.instr (.ptrDiffDyn ⟨n₃⟩ pa pb es)]) (some ⟨.offset, .temp ⟨n₃⟩⟩) (n₃ + 1)
+  -- VLA PR 2c-ii: `+=`/`-=` and `++`/`--` on a pointer to a variable
+  -- length array, unfolded (`Red.vmUnfold`) and, once the operands are
+  -- evaluated, with the element size appended (`Red.vmCompoundStride`,
+  -- `Red.vmIncDecStride`); and the bound of a VLA type name in an
+  -- expression (`vlaBoundExpr`), unfolded, then sequenced (`Red.vlaBoundL`).
+  /-- `l += i`, `l -= i` on a pointer to a variable length array, before
+  its element size is started: the designator, the index, the size's
+  lowering, then the read, `ptrAddDyn` and the write. -/
+  | vmPtrCompound {fl lv i sz sub ty kl ki n cl a n₁ ci w s ei n₂ cs es n₃ al} : lv.ty.quals.volatile = false →
+      MLAt fl kl n cl a n₁ → MRAt fl ki n₁ ci (some ⟨.int w s, ei⟩) n₂ → Seq2 cl ki →
+      LowRAt X fl sz n₂ cs (some ⟨.size, es⟩) n₃ → C.alignOf X.T X.P.enums lv.ty.ty = some al →
+      MRAt fl (.op (.vmPtrCompoundAssign lv i sz sub) ty [kl, ki]) n
+        (cl ++ ci ++ cs ++ [.instr (.load (⟨n₃⟩ : Temp .ptr) a al .char),
+          .instr (.ptrAddDyn ⟨n₃ + 1⟩ (.temp ⟨n₃⟩) ei sub es),
+          .instr (.store a (.temp (⟨n₃ + 1⟩ : Temp .ptr)) al)])
+        (some ⟨.ptr, .temp ⟨n₃ + 1⟩⟩) (n₃ + 2)
+  /-- The same once the designator and the index are evaluated and the
+  element size is started (`Red.vmCompoundStride`), with no read of the
+  designator held (`C.heldRead`; the held stages, `Red.vmCompoundStrideHeld`,
+  are C steps the simulation does not take): the size's match, then the
+  read, `ptrAddDyn` and the write. -/
+  | vmPtrCompoundSz {fl lv i sz sub ty p f₁ y f₂ ks n a n₁ w s ei n₂ cs es n₃ al} : lv.ty.quals.volatile = false →
+      MLAt fl (.loc p f₁) n [] a n₁ → MRAt fl (.val y f₂) n₁ [] (some ⟨.int w s, ei⟩) n₂ →
+      MRAt fl ks n₂ cs (some ⟨.size, es⟩) n₃ → C.alignOf X.T X.P.enums lv.ty.ty = some al →
+      C.heldRead (.vmPtrCompoundAssign lv i sz sub) [.loc p f₁, .val y f₂, ks] = false →
+      MRAt fl (.op (.vmPtrCompoundAssign lv i sz sub) ty [.loc p f₁, .val y f₂, ks]) n
+        (cs ++ [.instr (.load (⟨n₃⟩ : Temp .ptr) a al .char),
+          .instr (.ptrAddDyn ⟨n₃ + 1⟩ (.temp ⟨n₃⟩) ei sub es),
+          .instr (.store a (.temp (⟨n₃ + 1⟩ : Temp .ptr)) al)])
+        (some ⟨.ptr, .temp ⟨n₃ + 1⟩⟩) (n₃ + 2)
+  /-- `++`/`--` on a pointer to a variable length array, before its
+  element size is started: the designator, the size's lowering, then
+  the read, `ptrAddDyn` by one and the write. -/
+  | vmPtrIncDec {fl pre inc lv sz ty kl n cl a n₁ cs es n₂ al} : lv.ty.quals.volatile = false →
+      MLAt fl kl n cl a n₁ → LowRAt X fl sz n₁ cs (some ⟨.size, es⟩) n₂ → C.alignOf X.T X.P.enums lv.ty.ty = some al →
+      MRAt fl (.op (.vmPtrIncDec pre inc lv sz) ty [kl]) n
+        (cl ++ cs ++ [.instr (.load (⟨n₂⟩ : Temp .ptr) a al .char),
+          .instr (.ptrAddDyn ⟨n₂ + 1⟩ (.temp ⟨n₂⟩) (constOf .b32 true 1) (!inc) es),
+          .instr (.store a (.temp (⟨n₂ + 1⟩ : Temp .ptr)) al)])
+        (some ⟨.ptr, .temp (if pre then ⟨n₂ + 1⟩ else ⟨n₂⟩)⟩) (n₂ + 2)
+  /-- The same once the designator is evaluated and the element size is
+  started (`Red.vmIncDecStride`). -/
+  | vmPtrIncDecSz {fl pre inc lv sz ty p fp ks n a n₁ cs es n₂ al} : lv.ty.quals.volatile = false →
+      MLAt fl (.loc p fp) n [] a n₁ → MRAt fl ks n₁ cs (some ⟨.size, es⟩) n₂ → C.alignOf X.T X.P.enums lv.ty.ty = some al →
+      MRAt fl (.op (.vmPtrIncDec pre inc lv sz) ty [.loc p fp, ks]) n
+        (cs ++ [.instr (.load (⟨n₂⟩ : Temp .ptr) a al .char),
+          .instr (.ptrAddDyn ⟨n₂ + 1⟩ (.temp ⟨n₂⟩) (constOf .b32 true 1) (!inc) es),
+          .instr (.store a (.temp (⟨n₂ + 1⟩ : Temp .ptr)) al)])
+        (some ⟨.ptr, .temp (if pre then ⟨n₂ + 1⟩ else ⟨n₂⟩)⟩) (n₂ + 2)
+  /-- The bound of a VLA type name in an expression, its size operand
+  running: the size's match, the `init` of the hidden bound object, then
+  the lowering of `rest`. -/
+  | vlaBound {fl x sz rest ty ks n cs w s e n₁ sl al cr r n₂} : MRAt fl ks n cs (some ⟨.int w s, e⟩) n₁ →
+      X.slotOf x = some sl → C.alignOf X.T X.P.enums (.int X.T.sizeT) = some al → LowRAt X fl rest n₁ cr r n₂ →
+      MRAt fl (.op (.vlaBoundExpr x sz rest) ty [ks]) n (cs ++ [.instr (.init (.slot sl) (.conv e : Expr .size) al)] ++ cr) r n₂
+  /-- The same once the bound is stored (`Red.vlaBoundL`): `rest` running,
+  as the second operand of a comma. -/
+  | vlaBoundRight {fl x sz rest ty fp kr n n₁ cr r n₂} : n ≤ n₁ → MRAt fl kr n₁ cr r n₂ →
+      MRAt fl (.seqd (.vlaBoundExpr x sz rest) ty fp kr) n cr r n₂
   -- Sequenced operators.
   | logAnd {fl a b ty ka n ca va n₁ cc cv n₂ cb vb n₃ sb} : MRAt fl ka n ca (some va) n₁ → CondRAt fl va n₁ cc cv n₂ →
       LowRAt X fl b (n₂ + 1) cb (some vb) n₃ → TruthRAt ⟨n₂⟩ fl vb sb →
@@ -554,6 +667,85 @@ inductive MRAt : Bool → C.RExpr → Nat → List St → Option AExpr → Nat �
       CalleeOf X fn callee →
       MRAt fl (.op (.call fn args fty gen) ty (kf :: ks)) n
         (cc ++ ca ++ [.instr (.call (some ⟨t, ⟨n₂⟩⟩) callee { sig with vaTys := vaTysOf fty args, va := vaCallOf fty } vs)]) (some ⟨t, .temp ⟨n₂⟩⟩) (n₂ + 1)
+  -- The atomic operations (docs/design/ATOMICS.md, A5-4b), unfolded: the
+  -- object's designator, then the value operand, left to right, then the
+  -- access (`LowRAt.aload` .. `LowRAt.asfence`).
+  /-- An atomic load (`LowRAt.aload`), unfolded. -/
+  | aload {fl obj o ty k n code a n₁ t al lk} : MLAt fl k n code a n₁ →
+      atomAcc X.T X.P.enums obj.ty fl = some (t, al, lk) → o.isLoadOrder = true →
+      MRAt fl (.op (.atomicLoad obj o false) ty [k]) n (code ++ [.instr (.aload (⟨n₁⟩ : Temp t) a al o lk)])
+        (some ⟨t, .temp ⟨n₁⟩⟩) (n₁ + 1)
+  /-- An atomic store (`LowRAt.astore`), unfolded. -/
+  | astore {fl obj val o ty kl kr n cl a n₁ t al lk cr v n₂} : MLAt fl kl n cl a n₁ →
+      atomAcc X.T X.P.enums obj.ty fl = some (t, al, lk) → o.isStoreOrder = true →
+      MRAt fl kr n₁ cr (some ⟨t, v⟩) n₂ → Seq2 cl kr →
+      MRAt fl (.op (.atomicStore obj val o false) ty [kl, kr]) n (cl ++ cr ++ [.instr (.astore a v al o)])
+        (storeRes ty ⟨t, v⟩) n₂
+  /-- An atomic exchange (`LowRAt.axchg`), unfolded. -/
+  | axchg {fl obj val o ty kl kr n cl a n₁ t al lk cr v n₂} : MLAt fl kl n cl a n₁ →
+      atomAcc X.T X.P.enums obj.ty fl = some (t, al, lk) → MRAt fl kr n₁ cr (some ⟨t, v⟩) n₂ → Seq2 cl kr →
+      MRAt fl (.op (.atomicExchange obj val o false) ty [kl, kr]) n
+        (cl ++ cr ++ [.instr (.armw .xchg (⟨n₂⟩ : Temp t) a v al o lk)]) (some ⟨t, .temp ⟨n₂⟩⟩) (n₂ + 1)
+  /-- A fetch-then-operate read-modify-write (`LowRAt.armwOld`), unfolded. -/
+  | armwOld {fl op k ct tc fc obj val o ty kl kr n cl a n₁ cr wv sv ev n₂ w s al lk rop wc sc} :
+      atomAcc X.T X.P.enums obj.ty fl = some (.int w s, al, lk) → armwOf op = some rop →
+      styOf? X.P.enums X.T ct.ty fl = some (.int wc sc) → isBoolQ (QualType.mk obj.ty.ty.nonAtomic {} none) = false →
+      w.n ≤ wc.n → KindR k (.int wc sc) →
+      MLAt fl kl n cl a n₁ → MRAt fl kr n₁ cr (some ⟨.int wv sv, ev⟩) n₂ → Seq2 cl kr →
+      MRAt fl (.op (.atomicRMW (.arith op k ct tc fc false) obj val true o) ty [kl, kr]) n
+        (cl ++ cr ++ [.instr (.set (⟨n₂⟩ : Temp (.int w s)) (.conv ev)),
+          .instr (.armw rop (⟨n₂ + 1⟩ : Temp (.int w s)) a (.temp ⟨n₂⟩) al o lk)])
+        (some ⟨.int w s, .temp ⟨n₂ + 1⟩⟩) (n₂ + 2)
+  /-- An operate-then-fetch read-modify-write (`LowRAt.armwNew`), unfolded. -/
+  | armwNew {fl op k ct tc fc obj val o ty kl kr n cl a n₁ cr wv sv ev n₂ w s al lk rop wc sc er} :
+      atomAcc X.T X.P.enums obj.ty fl = some (.int w s, al, lk) → armwOf op = some rop →
+      styOf? X.P.enums X.T ct.ty fl = some (.int wc sc) → isBoolQ (QualType.mk obj.ty.ty.nonAtomic {} none) = false →
+      w.n ≤ wc.n → KindR k (.int wc sc) →
+      MLAt fl kl n cl a n₁ → MRAt fl kr n₁ cr (some ⟨.int wv sv, ev⟩) n₂ → Seq2 cl kr →
+      ArithR op ⟨.int wc sc, .temp ⟨n₂ + 2⟩⟩ ⟨.int wv sv, ev⟩ ⟨.int wc sc, er⟩ →
+      MRAt fl (.op (.atomicRMW (.arith op k ct tc fc false) obj val false o) ty [kl, kr]) n
+        (cl ++ cr ++ [.instr (.set (⟨n₂⟩ : Temp (.int w s)) (.conv ev)),
+          .instr (.armw rop (⟨n₂ + 1⟩ : Temp (.int w s)) a (.temp ⟨n₂⟩) al o lk),
+          .instr (.set (⟨n₂ + 2⟩ : Temp (.int wc sc)) (.conv (.temp (⟨n₂ + 1⟩ : Temp (.int w s))))),
+          .instr (.set (⟨n₂ + 3⟩ : Temp (.int wc sc)) er),
+          .instr (.set (⟨n₂ + 4⟩ : Temp (.int w s)) (.conv (.temp (⟨n₂ + 3⟩ : Temp (.int wc sc)))))])
+        (some ⟨.int w s, .temp ⟨n₂ + 4⟩⟩) (n₂ + 5)
+  /-- `atomic_thread_fence` (`LowRAt.afence`), unfolded: no operand. -/
+  | afence {fl o ty n} : MRAt fl (.op (.atomicFence o) ty []) n [.instr (.afence o)] none n
+  /-- `atomic_signal_fence` (`LowRAt.asfence`), unfolded: no operand. -/
+  | asfence {fl o ty n} : MRAt fl (.op (.atomicSignalFence o) ty []) n [.instr (.asfence o)] none n
+  /-- A fetch-then-operate read-modify-write on values, its operand
+  converted to the object's type (in `n₂`): the `armw` still to run. -/
+  | armwOldArm {fl op k ct tc fc obj val o ty q f₁ yb f₂ n pa n₂ w s al lk rop wc sc} :
+      atomAcc X.T X.P.enums obj.ty fl = some (.int w s, al, lk) → armwOf op = some rop →
+      styOf? X.P.enums X.T ct.ty fl = some (.int wc sc) → isBoolQ (QualType.mk obj.ty.ty.nonAtomic {} none) = false →
+      w.n ≤ wc.n → KindR k (.int wc sc) →
+      pa.eval G ρ = some (.ptr q) → ReadsBelow n₂ pa → n ≤ n₂ →
+      (Expr.temp (⟨n₂⟩ : Temp (.int w s))).eval G ρ = some (.int (convTo w s yb)) →
+      MRAt fl (.op (.atomicRMW (.arith op k ct tc fc false) obj val true o) ty [.loc q f₁, .val (.int yb) f₂]) n
+        [.instr (.armw rop (⟨n₂ + 1⟩ : Temp (.int w s)) pa (.temp ⟨n₂⟩) al o lk)]
+        (some ⟨.int w s, .temp ⟨n₂ + 1⟩⟩) (n₂ + 2)
+  /-- An operate-then-fetch read-modify-write on values, its operand
+  converted (in `n₂`): the `armw` and the new value's `set`s still to
+  run. -/
+  | armwNewArm {fl op k ct tc fc obj val o ty q f₁ yb f₂ n pa n₂ w s al lk rop wc sc wv sv ev er} :
+      atomAcc X.T X.P.enums obj.ty fl = some (.int w s, al, lk) → armwOf op = some rop →
+      styOf? X.P.enums X.T ct.ty fl = some (.int wc sc) → isBoolQ (QualType.mk obj.ty.ty.nonAtomic {} none) = false →
+      w.n ≤ wc.n → KindR k (.int wc sc) →
+      pa.eval G ρ = some (.ptr q) → ReadsBelow n₂ pa → n ≤ n₂ →
+      (Expr.temp (⟨n₂⟩ : Temp (.int w s))).eval G ρ = some (.int (convTo w s yb)) →
+      (ev : Expr (.int wv sv)).eval G ρ = some (.int yb) → ReadsBelow n₂ ev →
+      ArithR op ⟨.int wc sc, .temp ⟨n₂ + 2⟩⟩ ⟨.int wv sv, ev⟩ ⟨.int wc sc, er⟩ →
+      MRAt fl (.op (.atomicRMW (.arith op k ct tc fc false) obj val false o) ty [.loc q f₁, .val (.int yb) f₂]) n
+        [.instr (.armw rop (⟨n₂ + 1⟩ : Temp (.int w s)) pa (.temp ⟨n₂⟩) al o lk),
+          .instr (.set (⟨n₂ + 2⟩ : Temp (.int wc sc)) (.conv (.temp (⟨n₂ + 1⟩ : Temp (.int w s))))),
+          .instr (.set (⟨n₂ + 3⟩ : Temp (.int wc sc)) er),
+          .instr (.set (⟨n₂ + 4⟩ : Temp (.int w s)) (.conv (.temp (⟨n₂ + 3⟩ : Temp (.int wc sc)))))]
+        (some ⟨.int w s, .temp ⟨n₂ + 4⟩⟩) (n₂ + 5)
+  /-- A value whose lowered `set`s (`SetsTo`) are still to run: an
+  operate-then-fetch read-modify-write after its `armw`. -/
+  | valSets {fl v fp n code t x n'} : SetsTo G ρ code t x v → TyOK t v → WritesIn n n' code → x < n' → n ≤ n' →
+      MRAt fl (.val v fp) n code (some ⟨t, .temp ⟨x⟩⟩) n'
 
 /-- A runtime designator, against the lowered code still to run for its
 address `a`. -/
@@ -637,6 +829,13 @@ theorem MRAt.done {fl : Bool} {X : ECtx} {G : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {m m
     have := lowR_temps hb
     exact .comma (MRAt.done ha' rfl (ha.mono this.1)) hb
   | _, _, _, _, _, .commaRight hn h, hc, ha => .commaRight hn (MRAt.done h hc ha)
+  | _, _, _, _, _, .vlaSizeof h, hc, ha => .vlaSizeof (MRAt.done h hc ha)
+  | _, _, _, _, _, .vmPtrAdd .., hc, _ | _, _, _, _, _, .vmPtrAddSz .., hc, _
+  | _, _, _, _, _, .vmPtrDiff .., hc, _ | _, _, _, _, _, .vmPtrDiffSz .., hc, _ => by simp at hc
+  | _, _, _, _, _, .vmPtrCompound .., hc, _ | _, _, _, _, _, .vmPtrCompoundSz .., hc, _
+  | _, _, _, _, _, .vmPtrIncDec .., hc, _ | _, _, _, _, _, .vmPtrIncDecSz .., hc, _
+  | _, _, _, _, _, .vlaBound .., hc, _ => by simp at hc
+  | _, _, _, _, _, .vlaBoundRight hn h, hc, ha => .vlaBoundRight hn (MRAt.done h hc ha)
   | _, _, _, _, _, .condVoidRight hv h₁ h₂ h, hc, ha => .condVoidRight hv h₁ h₂ (MRAt.done h hc (ha.mono h₂))
   | _, _, _, _, _, .valSet .., hc, _ => by cases hc
   | _, _, _, _, _, .load .., hc, _ | _, _, _, _, _, .ptrToInt .., hc, _ | _, _, _, _, _, .intToPtr .., hc, _
@@ -656,6 +855,11 @@ theorem MRAt.done {fl : Bool} {X : ECtx} {G : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {m m
   | _, _, _, _, _, .fcmp .., hc, _ | _, _, _, _, _, .fcompound .., hc, _ | _, _, _, _, _, .fincDec .., hc, _ => by
     simp at hc
   | _, _, _, _, _, .overflow .., hc, _ => by simp [Overflow.code] at hc
+  | _, _, _, _, _, .aload .., hc, _ | _, _, _, _, _, .astore .., hc, _ | _, _, _, _, _, .axchg .., hc, _
+  | _, _, _, _, _, .armwOld .., hc, _ | _, _, _, _, _, .armwNew .., hc, _ | _, _, _, _, _, .afence, hc, _
+  | _, _, _, _, _, .asfence, hc, _ | _, _, _, _, _, .armwOldArm .., hc, _ | _, _, _, _, _, .armwNewArm .., hc, _ => by
+    simp at hc
+  | _, _, _, _, _, .valSets hs .., hc, _ => by subst hc; cases hs
   | _, _, _, _, _, .logNotReady .., hc, _ | _, _, _, _, _, .logAndReady .., hc, _
   | _, _, _, _, _, .toBoolReady .., hc, _
   | _, _, _, _, _, .logOrReady .., hc, _ | _, _, _, _, _, .condVoidReady .., hc, _
@@ -724,6 +928,56 @@ theorem MRAt.bounds {fl : Bool} {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C
     exact ⟨by omega, ((h₂.mono (by omega) (by omega)).append (h₅.mono (by omega) (by omega))).append
       (h₇.mono (by omega) (by omega)), .some h₈⟩
   | _, _, _, _, _, .ptrAddTail _ h₀ _ _ hn hw hx => ⟨by omega, hw.mono h₀ (Nat.le_refl _), .some hx⟩
+  | _, _, _, _, _, .vlaSizeof h => MRAt.bounds h
+  | _, _, _, _, _, .vmPtrAdd ha hb _ hs | _, _, _, _, _, .vmPtrDiff ha hb _ hs _ => by
+    obtain ⟨h₁, h₂, -⟩ := MRAt.bounds ha
+    obtain ⟨h₄, h₅, -⟩ := MRAt.bounds hb
+    obtain ⟨h₆, h₇, -⟩ := lowR_temps hs
+    exact ⟨by omega, (((h₂.mono (by omega) (by omega)).append (h₅.mono (by omega) (by omega))).append
+      (h₇.mono (by omega) (by omega))).append (.instr (by simp [Instr.dst]; omega)), .some (.temp (by omega))⟩
+  | _, _, _, _, _, .vmPtrAddSz ha hb hs | _, _, _, _, _, .vmPtrDiffSz ha hb hs _ => by
+    obtain ⟨h₁, -, -⟩ := MRAt.bounds ha
+    obtain ⟨h₄, -, -⟩ := MRAt.bounds hb
+    obtain ⟨h₆, h₇, -⟩ := MRAt.bounds hs
+    exact ⟨by omega, (h₇.mono (by omega) (by omega)).append (.instr (by simp [Instr.dst]; omega)),
+      .some (.temp (by omega))⟩
+  | _, _, _, _, _, .vmPtrCompound _ hl hr _ hs _ => by
+    obtain ⟨h₁, h₂, -⟩ := MLAt.bounds hl
+    obtain ⟨h₄, h₅, -⟩ := MRAt.bounds hr
+    obtain ⟨h₆, h₇, -⟩ := lowR_temps hs
+    exact ⟨by omega, (((h₂.mono (by omega) (by omega)).append (h₅.mono (by omega) (by omega))).append
+      (h₇.mono (by omega) (by omega))).append (fun c hc i hi => by
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hc
+      rcases hc with rfl | rfl | rfl <;> simp [stWrites, Instr.dst] at hi <;> omega), .some (.temp (by omega))⟩
+  | _, _, _, _, _, .vmPtrCompoundSz _ hl hr hs _ _ => by
+    obtain ⟨h₁, -, -⟩ := MLAt.bounds hl
+    obtain ⟨h₄, -, -⟩ := MRAt.bounds hr
+    obtain ⟨h₆, h₇, -⟩ := MRAt.bounds hs
+    exact ⟨by omega, (h₇.mono (by omega) (by omega)).append (fun c hc i hi => by
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hc
+      rcases hc with rfl | rfl | rfl <;> simp [stWrites, Instr.dst] at hi <;> omega), .some (.temp (by omega))⟩
+  | _, _, _, _, _, .vmPtrIncDec (pre := pre) _ hl hs _ => by
+    obtain ⟨h₁, h₂, -⟩ := MLAt.bounds hl
+    obtain ⟨h₆, h₇, -⟩ := lowR_temps hs
+    refine ⟨by omega, ((h₂.mono (by omega) (by omega)).append (h₇.mono (by omega) (by omega))).append (fun c hc i hi => by
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hc
+      rcases hc with rfl | rfl | rfl <;> simp [stWrites, Instr.dst] at hi <;> omega), ?_⟩
+    cases pre <;> exact .some (.temp (by omega))
+  | _, _, _, _, _, .vmPtrIncDecSz (pre := pre) _ hl hs _ => by
+    obtain ⟨h₁, -, -⟩ := MLAt.bounds hl
+    obtain ⟨h₆, h₇, -⟩ := MRAt.bounds hs
+    refine ⟨by omega, (h₇.mono (by omega) (by omega)).append (fun c hc i hi => by
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hc
+      rcases hc with rfl | rfl | rfl <;> simp [stWrites, Instr.dst] at hi <;> omega), ?_⟩
+    cases pre <;> exact .some (.temp (by omega))
+  | _, _, _, _, _, .vlaBound ha _ _ hb => by
+    obtain ⟨h₁, h₂, -⟩ := MRAt.bounds ha
+    obtain ⟨h₄, h₅, h₆⟩ := lowR_temps hb
+    exact ⟨by omega, ((h₂.mono (by omega) (by omega)).append (.instr (by simp [Instr.dst]))).append
+      (h₅.mono (by omega) (by omega)), h₆⟩
+  | _, _, _, _, _, .vlaBoundRight hn hb => by
+    obtain ⟨h₄, h₅, h₆⟩ := MRAt.bounds hb
+    exact ⟨by omega, h₅.mono (by omega) (by omega), h₆⟩
   | _, _, _, _, _, .logAnd ha hc hb ht | _, _, _, _, _, .logOr ha hc hb ht => by
     obtain ⟨h₁, h₂, h₃⟩ := MRAt.bounds ha
     obtain ⟨h₄, h₅, -⟩ := condR_temps hc (h₃ _ rfl)
@@ -796,6 +1050,40 @@ theorem MRAt.bounds {fl : Bool} {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C
     obtain ⟨h₄, h₅, h₆⟩ := MRAt.bounds hr
     exact ⟨by omega, ((h₂.mono (by omega) (by omega)).append (h₅.mono (by omega) (by omega))).append
       (.instr (by simp [Instr.dst])), h₆⟩
+  | _, _, _, _, _, .aload h _ _ => by
+    obtain ⟨h₁, h₂, h₃⟩ := MLAt.bounds h
+    exact ⟨by omega, (h₂.mono (by omega) (by omega)).append (.instr (by simp [Instr.dst]; omega)), .some (.temp (by omega))⟩
+  | _, _, _, _, _, .astore hl _ _ hr _ => by
+    obtain ⟨h₁, h₂, -⟩ := MLAt.bounds hl
+    obtain ⟨h₄, h₅, h₆⟩ := MRAt.bounds hr
+    refine ⟨by omega, ((h₂.mono (by omega) (by omega)).append (h₅.mono (by omega) (by omega))).append
+      (.instr (by simp [Instr.dst])), ?_⟩
+    unfold storeRes; split
+    · exact .none
+    · exact h₆
+  | _, _, _, _, _, .axchg hl _ hr _ => by
+    obtain ⟨h₁, h₂, -⟩ := MLAt.bounds hl
+    obtain ⟨h₄, h₅, -⟩ := MRAt.bounds hr
+    exact ⟨by omega, ((h₂.mono (by omega) (by omega)).append (h₅.mono (by omega) (by omega))).append
+      (.instr (by simp [Instr.dst]; omega)), .some (.temp (by omega))⟩
+  | _, _, _, _, _, .armwOld _ _ _ _ _ _ hl hr _ | _, _, _, _, _, .armwNew _ _ _ _ _ _ hl hr _ _ => by
+    obtain ⟨h₁, h₂, -⟩ := MLAt.bounds hl
+    obtain ⟨h₄, h₅, -⟩ := MRAt.bounds hr
+    refine ⟨by omega, ((h₂.mono (by omega) (by omega)).append (h₅.mono (by omega) (by omega))).append ?_,
+      .some (.temp (by omega))⟩
+    intro c hc i hi
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hc
+    rcases hc with rfl | rfl | rfl | rfl | rfl <;> simp [stWrites, Instr.dst] at hi <;> omega
+  | _, _, _, _, _, .afence => ⟨Nat.le_refl _, .instr (by simp [Instr.dst]), .none⟩
+  | _, _, _, _, _, .asfence => ⟨Nat.le_refl _, .instr (by simp [Instr.dst]), .none⟩
+  | _, _, _, _, _, .armwOldArm _ _ _ _ _ _ _ _ h₀ _ =>
+    ⟨by omega, .instr (by simp [Instr.dst]; omega), .some (.temp (by omega))⟩
+  | _, _, _, _, _, .armwNewArm _ _ _ _ _ _ _ _ h₀ _ _ _ _ => by
+    refine ⟨by omega, ?_, .some (.temp (by omega))⟩
+    intro c hc i hi
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hc
+    rcases hc with rfl | rfl | rfl | rfl <;> simp [stWrites, Instr.dst] at hi <;> omega
+  | _, _, _, _, _, .valSets _ _ hw hx hn => ⟨hn, hw, .some (.temp hx)⟩
   | _, _, _, _, _, .compound hl hr _ _ _ _ _ _ => by
     obtain ⟨h₁, h₂, -⟩ := MLAt.bounds hl
     obtain ⟨h₄, h₅, -⟩ := MRAt.bounds hr
@@ -935,5 +1223,12 @@ theorem MRAt.valSet_run {fl : Bool} {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m
     rw [he] at he'
     cases he'
     exact .val ⟨by simp [Expr.eval, Cfg.Temps.set], hv⟩ (.some (.temp h₂)) (by omega)
+  | valSets hs hv _ h₂ hn =>
+    cases hs with
+    | last he' =>
+      rw [he] at he'
+      cases he'
+      exact .val ⟨by simp [Expr.eval, Cfg.Temps.set], hv⟩ (.some (.temp h₂)) hn
+    | cons _ hr => cases hr
 
 end VerifiedCC.Proof.Lower

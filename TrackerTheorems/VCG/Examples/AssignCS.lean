@@ -7,10 +7,13 @@ import TrackerTheorems.VCG.AssignCS
 /-!
 # A conditional assigned to an integer variable, by `c_vcg`
 
-Regressions for `VCG/AssignCS.lean`, the expressions as the frontend gives
-them: nauty's `save = (allsamelevel > eqlev_canon ? allsamelevel-1 : eqlev_canon);`
-(nauty.c:1051) on slots `x`, `y`, `z`, with both branches taken, and a
-pure right operand, still closed.
+Regressions for `VCG/AssignCS.lean`, in the operator shape the frontend
+gives nauty's `save = (allsamelevel > eqlev_canon ? allsamelevel-1 : eqlev_canon);`
+(nauty.c:1051), adapted to local slots `x`, `y`, `z` (nauty reads
+globals there) with default source positions: both branches taken, the
+`else` branch with `y = INT_MIN` (the arm not taken, `y - 1`, has no
+value), a conditional under arithmetic reading the variable assigned, and
+a pure right operand.
 -/
 
 namespace VerifiedCC.Logic.VCG.Examples.AssignCSEx
@@ -58,6 +61,40 @@ example (hIK : IKeep I K) (hF : Fr L m₀ A S M) {sx sy sz : Slot} (hx : look S 
     (h : ∀ M', Fr L m₀ A (upd S "x" (.int 3)) M' → I (.stmt .null k A stk M', log) →
       Reach (openLTS L E) I W Q (.stmt .null k A stk M', log)) :
     Reach (openLTS L E) I W Q (.stmt (asgS "x" rhsE) k A stk M, log) := by
+  c_vcg
+  exact h _ ‹_› ‹_›
+
+/-- `y = INT_MIN`, `z = 3`: the `else` branch; the arm not taken, `y - 1`,
+overflows and is not asked for (`CS.condF`). -/
+example (hIK : IKeep I K) (hF : Fr L m₀ A S M) {sx sy sz : Slot} (hx : look S "x" = some sx)
+    (hy : look S "y" = some sy) (hz : look S "z" = some sz) (hlx : sx.lay = .int 4 true 4)
+    (hly : sy.lay = .int 4 true 4) (hlz : sz.lay = .int 4 true 4) (hvy : sy.v = .int (-2147483648))
+    (hvz : sz.v = .int 3) (hlo : LayOK L A intT (.int 4 true 4)) (hK : ∀ b, K b → b < m₀.next)
+    (hI : I (.stmt (asgS "x" rhsE) k A stk M, log))
+    (h : ∀ M', Fr L m₀ A (upd S "x" (.int 3)) M' → I (.stmt .null k A stk M', log) →
+      Reach (openLTS L E) I W Q (.stmt .null k A stk M', log)) :
+    Reach (openLTS L E) I W Q (.stmt (asgS "x" rhsE) k A stk M, log) := by
+  c_vcg
+  exact h _ ‹_› ‹_›
+
+/-- `x > z ? x - 1 : z`, reading the variable assigned. -/
+abbrev rhsX : Ast.Expr :=
+  .mk (.cond (.mk (.cmp .gt (.signed 32) (rd "x") (rd "z") false) intT .rvalue default)
+    (.mk (.arith .sub (.signed 32) (rd "x") (.mk (.intConst 1) intT .rvalue default) false) intT .rvalue default)
+    (rd "z")) intT .rvalue default
+
+/-- **`x = 2 + (x > z ? x - 1 : z);`**, `x = 5`, `z = 3`: a conditional
+under arithmetic, the variable read before its store; `x` is `6`. -/
+example (hIK : IKeep I K) (hF : Fr L m₀ A S M) {sx sz : Slot} (hx : look S "x" = some sx)
+    (hz : look S "z" = some sz) (hlx : sx.lay = .int 4 true 4) (hlz : sz.lay = .int 4 true 4)
+    (hvx : sx.v = .int 5) (hvz : sz.v = .int 3) (hlo : LayOK L A intT (.int 4 true 4))
+    (hK : ∀ b, K b → b < m₀.next)
+    (hI : I (.stmt (asgS "x" (.mk (.arith .add (.signed 32) (.mk (.intConst 2) intT .rvalue default) rhsX false)
+      intT .rvalue default)) k A stk M, log))
+    (h : ∀ M', Fr L m₀ A (upd S "x" (.int 6)) M' → I (.stmt .null k A stk M', log) →
+      Reach (openLTS L E) I W Q (.stmt .null k A stk M', log)) :
+    Reach (openLTS L E) I W Q (.stmt (asgS "x" (.mk (.arith .add (.signed 32)
+      (.mk (.intConst 2) intT .rvalue default) rhsX false) intT .rvalue default)) k A stk M, log) := by
   c_vcg
   exact h _ ‹_› ‹_›
 

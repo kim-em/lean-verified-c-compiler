@@ -69,7 +69,9 @@ BS_RESULTS="$WORK/.results.count"; : > "$BS_RESULTS" || exit 2
 make_scratch "$WORK" selftest || exit 2
 out=$SCRATCH
 cd -- "$out" || exit 2
-ulimit -c 0
+# A 1-byte core limit, not 0, so that no core-dump helper runs either
+# (docs/TESTING.md, *Deliberate crashes and the core-dump helper*).
+prlimit --pid $$ --core=1:1 || exit 2
 export LEANCC_REAL=$cc
 
 # expect WANT NAME: the last helper verdict starts with WANT (pass/fail).
@@ -182,7 +184,7 @@ printf 'long double f(long double x) { return x; }\n' > "$out/rej.c"
 # Stand-ins for lean-cc (the wrapper runs nothing not named lean-cc): one
 # that crashes, one that fails silently.
 mkdir "$out/crashing" "$out/silent"
-printf '#!/usr/bin/env bash\nkill -SEGV $$\n' > "$out/crashing/lean-cc"; chmod +x "$out/crashing/lean-cc"
+printf '#!/usr/bin/env bash\nprlimit --pid $$ --core=1:1\nkill -SEGV $$\n' > "$out/crashing/lean-cc"; chmod +x "$out/crashing/lean-cc"
 printf '#!/bin/sh\nexit 1\n' > "$out/silent/lean-cc"; chmod +x "$out/silent/lean-cc"
 rej() { "$wrap" -c "$out/rej.c" -o "$out/rej.o" 2>/dev/null; }
 inv() { new_invocations "$out" "$1"; I=$LEANCC_INVOCATIONS; }

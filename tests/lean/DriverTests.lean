@@ -5219,6 +5219,91 @@ theorem vol_header_used_object : True := by
   run_tac do expectEq (← headerIntake "static int vo;\nint vget(void) { return vo; }") "ok [vo]"
   trivial
 
+/-- The intake's result for the unit `src` beside the header `h.h` with
+the text `hdr`, in C17 (with the built-in preprocessor, or the host's
+for `cpp := .external`): `ok`, or `refused` and the positions (file, line
+and column) of the diagnostics `[lex.bad-escape]` it writes. -/
+def escapeIntake (hdr src : String) (cpp : LeanCFrontend.CppMode := .internal) : IO String := do
+  let d ← scratchDir "esci"
+  try
+    IO.FS.writeFile (d ++ "/h.h") hdr
+    IO.FS.writeFile (d ++ "/m.c") src
+    let (out, r) ← IO.FS.withIsolatedStreams
+      (frontendSlice { dialect := { std := .c17, gnu := false }, cpp } (d ++ "/m.c") (fun _ => pure none))
+    match r with
+    | .ok _ => return "ok"
+    | .error _ =>
+      let at_ := (out.splitOn "\n").filterMap fun l =>
+        if (l.splitOn "[lex.bad-escape]").length > 1 then
+          some (((l.splitOn ": error:").head!.splitOn "/").getLast!)
+        else none
+      return s!"refused {at_}"
+  finally
+    IO.FS.removeDirAll d
+
+/-- The error and note lines the intake writes for the unit `src`, in
+C17, each from its file's name (without the scratch directory). -/
+def escapeRendered (src : String) : IO (List String) := do
+  let d ← scratchDir "escr"
+  try
+    IO.FS.writeFile (d ++ "/m.c") src
+    let (out, _) ← IO.FS.withIsolatedStreams
+      (frontendSlice { dialect := { std := .c17, gnu := false } } (d ++ "/m.c") (fun _ => pure none))
+    return (out.splitOn "\n").filterMap fun l =>
+      if (l.splitOn ": error: ").length > 1 || (l.splitOn ": note: ").length > 1 then
+        some ((l.splitOn (d ++ "/")).getLast!)
+      else none
+  finally
+    IO.FS.removeDirAll d
+
+/-- The frontend's diagnostics with the text's provenance
+(lean-c-frontend#625, `Driver/Frontend.lean`), and the fallback to the
+text's own. An escape the lexer refuses in a string from a macro's
+replacement is at the token after the string where the macro is used
+(2:26, the `[` after `S`, as GCC 14 has it), not at its column in the
+preprocessed text (2:31). With the provenance, the
+program's `"\q"` used in a header marked by `#pragma GCC system_header`
+is read with the header's rules, as `q` (lean-c-frontend#628), and the
+lexing of the text alone refuses it: the error verdicts differ, so the
+driver keeps the text's own diagnostics and refuses the unit, whose tree
+is that lexing's. -/
+theorem escape_diagnostics_provenance : True := by
+  run_tac do expectEq (← escapeIntake "" "#define S \"ab\\q\"\nint main(void) { return S[0]; }\n") "refused [m.c:2:26]"
+  run_tac do
+    expectEq (← escapeIntake "#pragma GCC system_header\nstatic const char *s = Q;\n"
+      "#define Q \"\\q\"\n#include \"h.h\"\nint main(void) { return s[0] != 113; }\n") "refused [h.h:2:24]"
+  -- A system header's macro whose escape (`\é`) its own rules allow, used
+  -- in the program: the text's lexing reads it by the header's rules and
+  -- accepts, the lexing with the provenance by the program's and refuses,
+  -- so the unit is refused, in a string and in a character constant.
+  run_tac do
+    expectEq (← escapeIntake "#pragma GCC system_header\n#define S \"a\\é\"\n"
+      "#include \"h.h\"\nint main(void) { return S[0] != 97; }\n") "refused [m.c:2:26]"
+  run_tac do
+    expectEq (← escapeIntake "#pragma GCC system_header\n#define C '\\é'\n"
+      "#include \"h.h\"\nint main(void) { return C == 0; }\n") "refused [m.c:2:25]"
+  -- The control: the same escape used in the header itself is accepted.
+  run_tac do
+    expectEq (← escapeIntake "#pragma GCC system_header\nstatic const char *hs = \"a\\é\";\n"
+      "#include \"h.h\"\nint main(void) { return hs[0] != 97; }\n") "ok"
+  -- The tree is the text's own: a remainder from a macro's replacement is
+  -- at its column in the text, where `FoldedRem.foldedRemsIn`'s lexing of
+  -- the text finds it kept (with the provenance's positions it would be
+  -- taken for a folded one, and the unit refused).
+  run_tac do
+    expectEq (← escapeIntake "" "#define REM(n) ((n) % 3)\nint rem(int n) { return REM(n); }\nint main(void) { return rem(4) != 1; }\n") "ok"
+  -- With the host preprocessor there is no provenance: the text's own
+  -- diagnostic, at its column in the preprocessed text.
+  run_tac do
+    expectEq (← escapeIntake "" "#define S \"ab\\q\"\nint main(void) { return S[0]; }\n" .external) "refused [m.c:2:31]"
+  -- The rendered error and its macro's note, for a character constant
+  -- from a macro's replacement: at the macro's name, with its note.
+  run_tac do
+    expectEq (← escapeRendered "#define C '\\q'\nint main(void) { return C; }\n")
+      ["m.c:2:25: error: unknown escape sequence '\\q' [lex.bad-escape]",
+       "m.c:2:25: note: in expansion of macro 'C'"]
+  trivial
+
 /-- Issue #132 (Codex's first review of PR #131): the designator check
 is made of the unit without the unused definitions of system headers
 (`Slice.prune`), so an unused helper in a system header does not refuse
@@ -7285,6 +7370,62 @@ private def relR (rs : List (Nat × Rel)) : Relocs :=
   { symtab := ⟨(symEnt 0 0 0 ++ symEnt 3 1 0 ++ symEnt 0x12 1 100 ++ symEnt 3 2 0).toArray⟩,
     secs := #[secR "", secR ".text", secR ".debug_str"], rel := Std.HashMap.ofList rs }
 private def r64 (sym addend : Nat) : Rel := { type := 1, sym, addend }
+-- The root entries' offsets into other sections in a relocatable object
+-- (`rootEntry`, `fieldAt` with `obj`; issue #1662): a DWARF 5 unit
+-- (`unit_type`, then the abbreviation offset at 8) naming `a.c` (`strp`
+-- at 13), its line program (`sec_offset` at 17) and `/w` (`line_strp` at
+-- 21), and a DWARF 4 one (the abbreviation offset at 6, then `strp`,
+-- `sec_offset` and `strp` at 12, 16 and 20), each relocated against its
+-- section's symbol (1 to 4). Relocated, they read; in an image (no `obj`)
+-- the fields' bytes are read; in a relocatable object each one left
+-- unrelocated is refused, as a link would not adjust it.
+private def rootRels : Relocs :=
+  { symtab := ⟨(symEnt 0 0 0 ++ symEnt 3 1 0 ++ symEnt 3 2 0 ++ symEnt 3 3 0 ++ symEnt 3 4 0).toArray⟩,
+    secs := #[secR "", secR ".debug_abbrev", secR ".debug_str", secR ".debug_line", secR ".debug_line_str"] }
+private def rel32 (sym : Nat) : Rel := { type := 10, sym, addend := 0 }
+private def cu5 : ByteArray := ⟨(le 21 4 ++ le 5 2 ++ [1, 8] ++ le 0 4 ++ [1] ++ le 0 4 ++ le 0 4 ++ le 0 4).toArray⟩
+private def cu4 : ByteArray := ⟨(le 20 4 ++ le 4 2 ++ le 0 4 ++ [8] ++ [1] ++ le 0 4 ++ le 0 4 ++ le 4 4).toArray⟩
+private def abv5 : ByteArray := ⟨#[1, 0x11, 0, 0x03, 0x0e, 0x10, 0x17, 0x1b, 0x1f, 0, 0, 0]⟩
+private def abv4 : ByteArray := ⟨#[1, 0x11, 0, 0x03, 0x0e, 0x10, 0x17, 0x1b, 0x0e, 0, 0, 0]⟩
+private def rels5 : List (Nat × Rel) := [(8, rel32 1), (13, rel32 2), (17, rel32 3), (21, rel32 4)]
+private def rels4 : List (Nat × Rel) := [(6, rel32 1), (12, rel32 2), (16, rel32 3), (20, { type := 10, sym := 2, addend := 4 })]
+private def root5 (rs : List (Nat × Rel)) (obj : Bool) :=
+  rootEntry cu5 abv5 ⟨(cstr "a.c").toArray⟩ ⟨(cstr "/w").toArray⟩ { rootRels with rel := Std.HashMap.ofList rs, obj } 0
+private def root4 (rs : List (Nat × Rel)) (obj : Bool) :=
+  rootEntry cu4 abv4 ⟨(cstr "a.c" ++ cstr "/w").toArray⟩ .empty { rootRels with rel := Std.HashMap.ofList rs, obj } 0
+private def rootOk (r : Except String (CU × Option Nat × Nat)) : Bool :=
+  match r with | .ok (c, st, _) => c.name == some "a.c" && c.compDir == some "/w" && st == some 0 | _ => false
+private def errRoot (r : Except String (CU × Option Nat × Nat)) (t : String) : Bool :=
+  match r with | .error e => (e.splitOn t).length > 1 | _ => false
+-- DWARF 3: a 32-bit unit with a `data4` statement list (at 16) and a
+-- 64-bit one (`0xffffffff`, then 8-byte offsets: the abbreviation offset
+-- at 14, `strp`, `data8` and `strp` at 24, 32 and 40, relocated by
+-- `R_X86_64_64`); and the DWARF 5 unit with nonzero bytes in its name
+-- field, which a relocation, not the bytes, gives.
+private def cu3 : ByteArray := ⟨(le 20 4 ++ le 3 2 ++ le 0 4 ++ [8] ++ [1] ++ le 0 4 ++ le 0 4 ++ le 4 4).toArray⟩
+private def abv3 : ByteArray := ⟨#[1, 0x11, 0, 0x03, 0x0e, 0x10, 0x06, 0x1b, 0x0e, 0, 0, 0]⟩
+private def cu3w : ByteArray := ⟨(le 0xffffffff 4 ++ le 36 8 ++ le 3 2 ++ le 0 8 ++ [8] ++ [1] ++ le 0 8 ++ le 0 8 ++ le 4 8).toArray⟩
+private def abv3w : ByteArray := ⟨#[1, 0x11, 0, 0x03, 0x0e, 0x10, 0x07, 0x1b, 0x0e, 0, 0, 0]⟩
+private def rels3w : List (Nat × Rel) := [(14, r64 1 0), (24, r64 2 0), (32, r64 3 0), (40, r64 2 4)]
+private def root3 (cu abv : ByteArray) (rs : List (Nat × Rel)) (obj : Bool) :=
+  rootEntry cu abv ⟨(cstr "a.c" ++ cstr "/w").toArray⟩ .empty { rootRels with rel := Std.HashMap.ofList rs, obj } 0
+private def cu5raw : ByteArray := ⟨(le 21 4 ++ le 5 2 ++ [1, 8] ++ le 0 4 ++ [1] ++ le 99 4 ++ le 0 4 ++ le 0 4).toArray⟩
+theorem root_relocs : True := by
+  run_tac expectEq (rootOk (root3 cu3 abv3 rels4 true) && rootOk (root3 cu3w abv3w rels3w true) &&
+    errRoot (root3 cu3 abv3 (rels4.eraseIdx 2) true) "unrelocated offset into .debug_line in" &&
+    errRoot (root3 cu3w abv3w (rels3w.eraseIdx 2) true) "unrelocated offset into .debug_line in") true
+  run_tac expectEq (rootOk (rootEntry cu5raw abv5 ⟨(cstr "a.c").toArray⟩ ⟨(cstr "/w").toArray⟩
+      { rootRels with rel := Std.HashMap.ofList rels5, obj := true } 0) &&
+    !rootOk (rootEntry cu5raw abv5 ⟨(cstr "a.c").toArray⟩ ⟨(cstr "/w").toArray⟩ { rootRels with obj := false } 0)) true
+  run_tac expectEq (rootOk (root5 rels5 true) && rootOk (root5 [] false) && rootOk (root4 rels4 true) && rootOk (root4 [] false)) true
+  run_tac expectEq (errRoot (root5 (rels5.eraseIdx 0) true) "unrelocated offset into .debug_abbrev" &&
+    errRoot (root4 (rels4.eraseIdx 0) true) "unrelocated offset into .debug_abbrev") true
+  run_tac expectEq (errRoot (root5 (rels5.eraseIdx 1) true) "unrelocated offset into .debug_str" &&
+    errRoot (root4 (rels4.eraseIdx 3) true) "unrelocated offset into .debug_str") true
+  run_tac expectEq (errRoot (root5 (rels5.eraseIdx 2) true) "unrelocated offset into .debug_line in" &&
+    errRoot (root4 (rels4.eraseIdx 2) true) "unrelocated offset into .debug_line in") true
+  run_tac expectEq (errRoot (root5 (rels5.eraseIdx 3) true) "unrelocated offset into .debug_line_str") true
+  trivial
 -- A write that starts before the unit (at 4, the unit at 8) and reaches
 -- into it is refused; one that ends where the unit starts is not. The
 -- 64-bit program's `strp` paths (at 46, 60 and 70) relocated against

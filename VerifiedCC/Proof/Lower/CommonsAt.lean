@@ -70,8 +70,8 @@ theorem oneEntry_of_nodup {N : List String} {P : Ast.Program} (h : (P.globals.to
 
 /-- A unit that lowers has distinct symbols among its globals
 (`Names.check`'s `allSyms`). -/
-theorem globals_nodup_of_lowerKAt {fl vo : Bool} {k : List String} {P : Ast.Program} {U : Lc.Unit}
-    (h : lowerKAt fl k P vo = .ok U) : (P.globals.toList.map (·.symbol)).Nodup := by
+theorem globals_nodup_of_lowerKAt {am : Bool} {fl vo : Bool} {k : List String} {P : Ast.Program} {U : Lc.Unit}
+    (h : lowerKAt ⟨fl, vo, false, am⟩ k P = .ok U) : (P.globals.toList.map (·.symbol)).Nodup := by
   have hs := (lowerAt_ok h).1
   unfold sourceRejectionsAt at hs
   rw [Array.isEmpty_iff, Array.append_eq_empty_iff] at hs
@@ -86,9 +86,9 @@ theorem globals_nodup_of_lowerKAt {fl vo : Bool} {k : List String} {P : Ast.Prog
 /-- **Lowering a rewritten unit**, retaining its rewritten entries besides,
 is rewriting the lowered unit: the rewritten unit passes the intake
 (`sourceCheckAt_rewriteProg`) and lowers so (`unit_rewriteCommons`). -/
-theorem lowerKAt_rewriteProg (N : List String) {fl vo : Bool} {k : List String} {P : Ast.Program} {U : Lc.Unit}
-    (h : lowerKAt fl k P vo = .ok U) :
-    lowerKAt fl (k ++ C.commonsOf N P) (rewriteProg N P) vo = .ok (U.rewriteCommons N) := by
+theorem lowerKAt_rewriteProg {am : Bool} (N : List String) {fl vo : Bool} {k : List String} {P : Ast.Program} {U : Lc.Unit}
+    (h : lowerKAt ⟨fl, vo, false, am⟩ k P = .ok U) :
+    lowerKAt ⟨fl, vo, false, am⟩ (k ++ C.commonsOf N P) (rewriteProg N P) = .ok (U.rewriteCommons N) := by
   have hone := oneEntry_of_nodup (N := N) (globals_nodup_of_lowerKAt h)
   have hU := (lowerAt_ok h).2.2
   unfold lowerKAt at h ⊢
@@ -98,10 +98,10 @@ theorem lowerKAt_rewriteProg (N : List String) {fl vo : Bool} {k : List String} 
     exact unit_rewriteCommons hU hone
   · cases h
 
-theorem LowersFrom.rewrite (N : List String) {fl vo : Bool} {R R' : Nat → List String} :
-    ∀ {n : Nat} {ps : List Ast.Program} {us : List Lc.Unit}, LowersFrom fl vo R n ps us →
+theorem LowersFrom.rewrite {am : Bool} (N : List String) {fl vo : Bool} {R R' : Nat → List String} :
+    ∀ {n : Nat} {ps : List Ast.Program} {us : List Lc.Unit}, LowersFrom ⟨fl, vo, false, am⟩ R n ps us →
       (∀ i (P : Ast.Program), ps[i]? = some P → R' (n + i) = R (n + i) ++ C.commonsOf N P) →
-      LowersFrom fl vo R' n (ps.map (rewriteProg N)) (us.map (Lc.Unit.rewriteCommons N))
+      LowersFrom ⟨fl, vo, false, am⟩ R' n (ps.map (rewriteProg N)) (us.map (Lc.Unit.rewriteCommons N))
   | _, [], [], .nil, _ => .nil
   | n, p :: ps, U :: us, .cons h hs, hR => by
     refine .cons ?_ (LowersFrom.rewrite N hs fun i P hP => ?_)
@@ -153,9 +153,9 @@ variable {units foreign}
 /-- **The units of `srcAt` lower**, each retaining what `srcAt` retains,
 to the rewrites of the units the compiler lowers. -/
 theorem lowersAt_srcAt {lcs : List Lc.Unit} (hl : units.mapM (fun u => lower u.2) = .ok lcs) :
-    LowersAt true true (srcAt .x86_64_linux units foreign).retained (srcAt .x86_64_linux units foreign).units
+    LowersAt ⟨true, true, false, false⟩ (srcAt .x86_64_linux units foreign).retained (srcAt .x86_64_linux units foreign).units
       (lowersAtSrc units foreign lcs) := by
-  have h0 : LowersAt true true (fun _ => []) (units.map (·.2)) lcs :=
+  have h0 : LowersAt ⟨true, true, false, false⟩ (fun _ => []) (units.map (·.2)) lcs :=
     lowersFrom_of_mapM (fun _ => rfl) (by rw [mapM_map']; exact hl)
   have h1 := LowersFrom.rewrite (shadowedAt units)
     (R' := fun u => [] ++ (((units.map (·.2))[u]?).map (C.commonsOf (shadowedAt units))).getD []) h0
@@ -206,7 +206,7 @@ size (`Typed.checkAt`'s sizes of the definitions); the rewrites keep its
 type and the unit's composite table. -/
 theorem retainedOK_srcAt {lcs : List Lc.Unit} (hl : units.mapM (fun u => lower u.2) = .ok lcs) :
     RetainedOK (srcAt .x86_64_linux units foreign) := by
-  have h0 : LowersAt true true (fun _ => []) (units.map (·.2)) lcs :=
+  have h0 : LowersAt ⟨true, true, false, false⟩ (fun _ => []) (units.map (·.2)) lcs :=
     lowersFrom_of_mapM (fun _ => rfl) (by rw [mapM_map']; exact hl)
   intro u P hP g hg hc
   rw [srcAt_units, List.getElem?_map, List.getElem?_map] at hP

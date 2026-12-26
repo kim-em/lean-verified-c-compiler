@@ -22,9 +22,10 @@ another pointer type,
 the generic callee interface (`castCallee`, `CalleeSpec`): a call from
 an activation of the definition's unit `u` (a call from another
 translation unit, through a compatible prototype, is not covered) with
-the argument a block pointer `.blk b o .whole` of a live block, `o` and the
-block's recorded alignment multiples of the alignment `ptrAlign` gives
-for the result's pointee type (`CastArg`; for an ordinary character
+the argument a block pointer `.blk b o .whole` of a live block, `o` a
+multiple of the alignment `ptrAlign` gives for the result's pointee type
+and the block aligned to it by its recorded alignment or its fixed
+address (`CastArg`, `BlkAligned`; for an ordinary character
 pointee that is 1 on this target, so every offset qualifies), returns
 the same pointer, silently, in a sound memory that keeps the caller's.
 `CastArg` asks no bounds: callers establish those for any later access

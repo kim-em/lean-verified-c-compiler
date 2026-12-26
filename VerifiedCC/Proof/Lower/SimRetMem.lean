@@ -150,9 +150,9 @@ theorem retMemRet_step {L : C.Linked} {us : List Lc.Unit} {E : C.EnvSpec} {log l
 
 /-- **The steps of `Lc` in the windows of the return of a result in
 memory** (`MSAt.retMem`, `RetWin`). -/
-theorem retMemWin_reach {vo : Bool} (hU : Progress.UnitsAt ⟨fl, vo, false⟩ (srcL ps)) (hV : ObjsVolOK ps)
+theorem retMemWin_reach {am : Bool} {vo : Bool} (hU : Progress.UnitsAt ⟨fl, vo, false, am⟩ (srcL ps)) (hV : ObjsVolOK ps)
     {log i t l t' bs k a stk m a' stk' P p n al bs' b off mS}
-    (hinv : InvAt fl vo ps (.ret (.agg bs) k a stk m)) (hp : a.resDest = some p) (hA : ActRAt fl ps us P a a')
+    (hinv : InvAt ⟨fl, vo, false, am⟩ ps (.ret (.agg bs) k a stk m)) (hp : a.resDest = some p) (hA : ActRAt fl ps us P a a')
     (hn : C.objSize (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) a.fn.type.ret.ty = some n)
     (hal : C.objAlign (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) a.fn.type.ret.ty = some al)
     (hps : C.PadStore (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) a.fn.type.ret.ty bs bs')
@@ -185,7 +185,7 @@ theorem retMemWin_reach {vo : Bool} (hU : Progress.UnitsAt ⟨fl, vo, false⟩ (
       ⟨rfl, rfl⟩ | ⟨rfl, rfl, hstep⟩ | ⟨r, sn, m₁, m₃, m₄, w, mX, rfl, -, rfl, hef, hto', hcl', hrs', hstep⟩
     · exact reach_refused hi0
     · exact .inl ⟨(.wrong, log), Star.single (l := none) ⟨hstep, by simp⟩, .inl trivial⟩
-    · refine Matched.reach (vo := vo) ⟨_, hstep, .inr (.inr ⟨0, .wait (hs.recordEv _) (fun r => (hdc.any hn' r).recordEv _)
+    · refine Matched.reach (vo := vo) (am := am) ⟨_, hstep, .inr (.inr ⟨0, .wait (hs.recordEv _) (fun r => (hdc.any hn' r).recordEv _)
         (memEq_withExt m₄.recordRet mX.extCalls), ?_⟩)⟩
       exact InvAt.step hU hV hstep hinv (fun m₅ h₅ => by
         cases h₅
@@ -223,7 +223,7 @@ resolution of the result object's address gives one at alignment 1
 source, of the result's size, at offset 0, so it overlaps the result
 object only exactly, and neither touches a volatile byte (`LocalNoVol`,
 `InvAt.resNoVolHit`). -/
-theorem retMem_run {vo : Bool} (hS : SettingAt fl vo ps us) (hU : Progress.UnitsAt ⟨fl, vo, false⟩ (srcL ps))
+theorem retMem_run {am : Bool} {vo : Bool} (hS : SettingAt ⟨fl, vo, false, am⟩ ps us) (hU : Progress.UnitsAt ⟨fl, vo, false, am⟩ (srcL ps))
     {log i S K a' stk' m' v xt xc xl fc fe rp ty c l k a stk m l' t' P X n₀ code ad n₁ L B kk sz}
     (hA : ActRAt fl ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E)
     (hty : ty.ty = .composite kk) (hsz : C.objSize X.E.T X.E.P.composites X.E.P.enums ty.ty = some sz)
@@ -231,7 +231,7 @@ theorem retMem_run {vo : Bool} (hS : SettingAt fl vo ps us) (hU : Progress.Units
     (hc : cfg S K = (flatS (.seq (seqList code) (.seq (.instr (.copy (.temp resTemp) ad sz
         (aggPad X.E.T X.E.P.composites X.E.P.enums kk sz))) (.ret (some ⟨.ptr, .temp resTemp⟩)))) ++ L, B))
     (hm : MemEq m m') (hstk : StkRAt EM ps us fl stk stk') (hd : DstChain a'.fn.sig.ret stk')
-    (hinv : InvAt fl vo ps (.stmt (.ret (some (.mk (.conv .lvalue (.mk (.var (.local v)) xt xc xl) fc fe rp) ty c l)))
+    (hinv : InvAt ⟨fl, vo, false, am⟩ ps (.stmt (.ret (some (.mk (.conv .lvalue (.mk (.var (.local v)) xt xc xl) fc fe rp) ty c l)))
       k a stk m))
     (hn : ¬ Stutter S K) (h : Lc.Step us E log (.stmt S K a' stk' m') l' t') :
     ReachAt fl EM ps us E i (.stmt (.ret (some (.mk (.conv .lvalue (.mk (.var (.local v)) xt xc xl) fc fe rp) ty c l)))

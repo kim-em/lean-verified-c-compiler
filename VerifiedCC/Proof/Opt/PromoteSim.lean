@@ -70,7 +70,7 @@ theorem rawFn_block (rw : Bool) (f : Func) (l : IR.Label) :
     simp only [rawFn_true, rwFunc, Proof.Opt.block_rwFuncWith]
     cases h : f.block l with
     | none => rfl
-    | some blk => simp [Proof.Opt.rwBlk, rawBody, h, stAt]
+    | some blk => simp [Proof.Opt.rwBlk, rawBody, h, stAt, prologueAt_nil]
 
 theorem allocSlots_rawFn {rw : Bool} {f : Func} {u σ m ss σ' m' bs} :
     AllocSlots (rawFn rw f) u σ m ss σ' m' bs ↔ AllocSlots f u σ m ss σ' m' bs := by
@@ -1069,7 +1069,7 @@ theorem load_back {gs gsR : List Cfg.Unit} {E : EnvSpec} {log : List Event} {a a
   obtain ⟨d, bk', hd, hbk', hsz, hali, hbty, -, -, -⟩ :=
     hSI c.slot (List.mem_map_of_mem hmem) b hbs
   rw [hbk] at hbk'; cases hbk'
-  obtain ⟨-, hd', -, -, hpt, hacc⟩ := Proof.Opt.cand_spec hsel hCs
+  obtain ⟨-, hd', -, -, -, hpt, hacc⟩ := Proof.Opt.cand_specP hsel hCs
   rw [hd] at hd'; cases hd'
   have hin : Inst.op (.load x (.slot c.slot) al ld) ∈ blk.body := List.mem_of_getElem? hi
   obtain ⟨hal0, hdal⟩ : al ≠ 0 ∧ c.decl.align % al = 0 := by

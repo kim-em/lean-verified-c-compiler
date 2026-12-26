@@ -306,28 +306,36 @@ def decayPtr (X : Ctx) (m : Mem) : Ast.Expr → Option Ptr
   | _ => none
 
 /-- **A conversion between pointer types** (`Conv.ptrToPtr`, C17
-6.3.2.3p2, p7), in a supported subset: it keeps the pointer from `src` to
-a pointer to `q` when it only adds qualifiers (`addsQuals`, tried first),
-or when the pointer is a block pointer of a live block aligned to the
+6.3.2.3p1, p2, p7), in a supported subset: it keeps the pointer from `src` to
+a pointer to `q` when it only adds qualifiers (`addsQuals`) or converts
+from a pointer to qualified or unqualified `void` (`fromVoidPtr`, which `Conv.ptrToPtr` accepts with no
+alignment check, the model's exception to 6.3.2.3p7; docs/C-SEMANTICS.md,
+*Alignment*), both tried first and keeping any pointer, or when the pointer is a block pointer of a live block aligned to the
 alignment a pointer to `q` must have (`ptrAlign`) by its recorded
 alignment or its fixed address (`BlkAligned`, as for a block `malloc`
 gives), with the offset a multiple of it, so that it is aligned in every
 placement (`BlkAligned.aligned`). An ordinary character pointee, with no stronger
 alignment on it, asks alignment 1. Both types must be pointer types
-(`ConvInSlice`). The qualifier case keeps any pointer, block or not
-(a null `.addr 0` or a foreign address included); only the alignment
+(`ConvInSlice`). The qualifier and `void *` cases keep any pointer,
+block or not (a null `.addr 0`, a foreign address or an ambiguous
+pointer included). An ambiguous pointer
+(`.amb`, such as a stored `malloc` result whose address is also one past
+another block), when neither `addsQuals` nor `fromVoidPtr` applies, is
+kept when `q` asks alignment 1 (`void *`, `char *`),
+which every pointer meets in every placement, whatever `Mem.norm` makes
+of it in the memory of the step; to a type aligned more than 1 it is
+not covered (`none`), since its normalised block depends on the
+memory's recorded choice (`Mem.choiceOf`), which the relations between
+memories here (`LiveLE`, `CellsLE`) do not keep. Otherwise the alignment
 case asks for a block pointer. `ptrVal` applies it to the frontend's
 `.conv .pointerToPointer` nodes only; an identity cast (`.conv .cast`)
 is not one (`ptrVal` keeps its pointer by `castSameB`). So other defined conversions, those that
-do more than add qualifiers, give `none`, not their result: of a null
-pointer (`.addr 0`, which 6.3.2.3p4 converts to null) or another
-non-block pointer, of a pointer whose block is aligned for `q` neither
+do more than add qualifiers and are not from `void *`, give `none`, not
+their result: of a null pointer (`.addr 0`, which 6.3.2.3p4 converts to
+null) or another `.addr` pointer, of a pointer whose block is aligned for `q` neither
 by its recorded alignment nor by its fixed address (`BlkAligned`; one
-aligned only by a placement other constraints force), and of
-a conversion from `void *`, which `Conv.ptrToPtr` accepts with no
-alignment check (`fromVoidPtr`, the model's exception to 6.3.2.3p7;
-docs/C-SEMANTICS.md, *Alignment*): `.blk b 2 .whole` of a live block of
-recorded alignment 4, from `void *` to `unsigned *`, is one; and of the
+aligned only by a placement other constraints force), of an ambiguous
+pointer to a type aligned more than 1 (above), and of the
 implicit removal of a qualifier from an operand of a comparison
 (`Red.convQualImplicit`, which keeps the pointer, aligned or not:
 `p == q` for `int *p` and `const int *q`, C17 6.5.9p2, p6) where the
@@ -336,7 +344,7 @@ for it too. (Sketch; the definition is normative.) -/
 def castPtr (X : Ctx) (m : Mem) (src dst : CType) (p : Ptr) : Option Ptr :=
   match src, dst with
   | .pointer _, .pointer q =>
-    if addsQuals src q then some p else
+    if addsQuals src q = true ∨ fromVoidPtr src = true then some p else
     match p with
     | .blk b off _ => match m.blocks b with
       | some blk =>
@@ -344,6 +352,7 @@ def castPtr (X : Ctx) (m : Mem) (src dst : CType) (p : Ptr) : Option Ptr :=
           BlkAligned blk (ptrAlign X.L.target (X.L.prog X.act.unit) q)
         then some p else none
       | none => none
+    | .amb .. => if ptrAlign X.L.target (X.L.prog X.act.unit) q = 1 then some p else none
     | _ => none
   | _, _ => none
 
@@ -1768,10 +1777,18 @@ theorem castPtr_of_addsQuals {X : Ctx} {m : Mem} {q₀ q : QualType} (p : Ptr) (
     castPtr X m (.pointer q₀) (.pointer q) p = some p := by
   simp [castPtr, h]
 
+/-- A conversion from a pointer to qualified or unqualified `void`
+(`fromVoidPtr`, which `Conv.ptrToPtr` accepts with no alignment check,
+C17 6.3.2.3p1) keeps any pointer. -/
+theorem castPtr_of_fromVoidPtr {X : Ctx} {m : Mem} {q₀ q : QualType} (p : Ptr) (h : fromVoidPtr (.pointer q₀) = true) :
+    castPtr X m (.pointer q₀) (.pointer q) p = some p := by
+  simp [castPtr, h]
+
 theorem castPtr_some {X : Ctx} {m : Mem} {src dst : CType} {p p' : Ptr} (h : castPtr X m src dst p = some p') :
-    p' = p ∧ (∃ q₀, src = .pointer q₀) ∧ ∃ q, dst = .pointer q ∧ (addsQuals src q = true ∨ ∃ b off s blk, p = .blk b off s ∧ m.blocks b = some blk ∧
+    p' = p ∧ (∃ q₀, src = .pointer q₀) ∧ ∃ q, dst = .pointer q ∧ ((addsQuals src q = true ∨ fromVoidPtr src = true) ∨ (∃ b off s blk, p = .blk b off s ∧ m.blocks b = some blk ∧
       blk.alive = true ∧ ptrAlign X.L.target (X.L.prog X.act.unit) q ∣ off ∧
-      BlkAligned blk (ptrAlign X.L.target (X.L.prog X.act.unit) q)) := by
+      BlkAligned blk (ptrAlign X.L.target (X.L.prog X.act.unit) q)) ∨
+      ∃ b₁ b₂ i s, p = .amb b₁ b₂ i s ∧ ptrAlign X.L.target (X.L.prog X.act.unit) q = 1) := by
   unfold castPtr at h
   split at h
   · rename_i q₀ q
@@ -1782,8 +1799,12 @@ theorem castPtr_some {X : Ctx} {m : Mem} {src dst : CType} {p p' : Ptr} (h : cas
         split at h
         · rename_i blk hb
           split at h
-          · rename_i hc; cases h; exact ⟨rfl, ⟨q₀, rfl⟩, q, rfl, .inr ⟨b, off, sb', blk, rfl, hb, hc⟩⟩
+          · rename_i hc; cases h; exact ⟨rfl, ⟨q₀, rfl⟩, q, rfl, .inr (.inl ⟨b, off, sb', blk, rfl, hb, hc⟩)⟩
           · cases h
+        · cases h
+      · rename_i b₁ b₂ i sb'
+        split at h
+        · rename_i hc; cases h; exact ⟨rfl, ⟨q₀, rfl⟩, q, rfl, .inr (.inr ⟨b₁, b₂, i, sb', rfl, hc⟩)⟩
         · cases h
       · cases h
   · cases h
@@ -2141,9 +2162,7 @@ theorem readPtr_liveLE {X : Ctx} {m₁ m : Mem} (h : LiveLE m₁ m) {r : VarRef}
   · rename_i hc
     simp only [hc, ↓reduceIte]
     revert hq; split
-    · intro hq; exact ptrCellAt_liveLE h hq
-    · intro hq; exact ptrCellAt_liveLE h hq
-    · intro hq; cases hq
+    all_goals first | (intro hq; exact ptrCellAt_liveLE h hq) | (intro hq; cases hq)
   · cases hq
 
 /-- The extent and alignment `decayExtent` computes for a variable of an
@@ -2238,16 +2257,29 @@ theorem ptrDiffVal_liveLE {m₁ m : Mem} (h : LiveLE m₁ m) (T : Target) (k : I
 theorem castPtr_liveLE {X : Ctx} {m₁ m : Mem} (h : LiveLE m₁ m) {src dst : CType} {p p' : Ptr}
     (hp : castPtr X m src dst p = some p') : castPtr X m₁ src dst p = some p' := by
   obtain ⟨rfl, ⟨q₀, rfl⟩, q, rfl, ha⟩ := castPtr_some hp
-  rcases ha with ha | ⟨b, off, sb, blk, rfl, hb, hal, h1, h2⟩
-  · exact castPtr_of_addsQuals _ ha
+  rcases ha with ha | ⟨b, off, sb, blk, rfl, hb, hal, h1, h2⟩ | ⟨b₁, b₂, i, sb, rfl, h1⟩
+  · rcases ha with ha | ha
+    · exact castPtr_of_addsQuals _ ha
+    · exact castPtr_of_fromVoidPtr _ ha
   · have hd : ¬ (DeadIn m₁ b ∧ DeadIn m b) := fun hd => by simp [hd.2 blk hb] at hal
     rcases h b hd with ⟨-, h₂⟩ | ⟨blk₁, blk', h₁, h₂, hle⟩
     · rw [hb] at h₂; cases h₂
     · rw [hb] at h₂; cases h₂
-      by_cases hq : addsQuals (.pointer q₀) q = true
+      by_cases hq : addsQuals (.pointer q₀) q = true ∨ fromVoidPtr (.pointer q₀) = true
+      · rcases hq with hq | hq
+        · exact castPtr_of_addsQuals _ hq
+        · exact castPtr_of_fromVoidPtr _ hq
+      · simp only [not_or] at hq
+        simp [castPtr, hq.1, hq.2, h₁, hle.2.2.1, hal, h1, h2.le hle]
+  · by_cases hq : addsQuals (.pointer q₀) q = true ∨ fromVoidPtr (.pointer q₀) = true
+    · rcases hq with hq | hq
       · exact castPtr_of_addsQuals _ hq
-      · simp [castPtr, hq, h₁, hle.2.2.1, hal, h1, h2.le hle]
+      · exact castPtr_of_fromVoidPtr _ hq
+    · simp only [not_or] at hq
+      simp [castPtr, hq.1, hq.2, h1]
 
+/-- **A value a pure expression has in `m` it has in a memory `m₁` that
+reads at least as `m` does** (`LiveLE`). -/
 theorem vals_liveLE_all {X : Ctx} {m₁ m : Mem} (h : LiveLE m₁ m) :
     (∀ e v, pureVal X m e = some v → pureVal X m₁ e = some v) ∧
       (∀ e q, locVal X m e = some q → locVal X m₁ e = some q) ∧
@@ -2417,10 +2449,8 @@ theorem castPtr_liveEq {X : Ctx} {m₁ m : Mem} (h : LiveEq m₁ m) (src dst : C
               simp [BlkAligned, e2, shapeOf_addr (h b hd) h₁ h₂]
             simp [h₁, h₂, e3, ha]
       · rfl
+      · rfl
   · rfl
-
-/-- **A value a pure expression has in `m` it has in a memory `m₁` that
-reads at least as `m` does** (`LiveLE`). -/
 
 theorem decayPtr_liveEq {X : Ctx} {m₁ m : Mem} (h : LiveEq m₁ m) (a : Ast.Expr) :
     decayPtr X m₁ a = decayPtr X m a := by
@@ -2788,13 +2818,16 @@ theorem progress_slice {X : Ctx} {m₁ m : Mem} (hce : CellsLE m₁ m) {e : Ast.
       rw [hq] at hq'; cases hq'
       obtain ⟨rfl, -, pq, hpq, ha⟩ := castPtr_some hp
       refine ⟨_, _, .conv (.ptrToPtr hpq ?_)⟩
-      rcases ha with ha | ⟨b, off, _, blk, rfl, hb, hal, h1, h2⟩
-      · exact .inr (.inl ha)
+      rcases ha with ha | ⟨b, off, _, blk, rfl, hb, hal, h1, h2⟩ | ⟨b₁, b₂, i, sb, rfl, h1⟩
+      · rcases ha with ha | ha
+        · exact .inr (.inl ha)
+        · exact .inl ha
       · refine .inr (.inr ?_)
         rcases hce b with ⟨-, h₂⟩ | ⟨blk₁, blk', h₁, h₂, hle⟩
         · rw [hb] at h₂; cases h₂
         · rw [hb] at h₂; cases h₂
           exact BlkAligned.aligned (by simpa [Mem.norm] using h₁) (h2.le hle) h1
+      · exact .inr (.inr fun pl _ => by rw [h1]; exact Nat.mod_one _)
     · cases hp
   | @pcast e cst fe _ ty cat loc k hv hk =>
     obtain ⟨p, hp⟩ := isSome_iff'.mp hv

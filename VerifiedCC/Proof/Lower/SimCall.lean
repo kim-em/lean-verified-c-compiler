@@ -157,11 +157,11 @@ theorem cstep_at {L : C.Linked} {e₁ : C.RExpr} {c k a stk m fn cargs fty gen t
     exact .inr (.inr ⟨_, _, _, _, _, _, _, _, _, _, _, _, rfl, hnc, hn, hb, hal, hk, hext, hta, hlen, hx, .inl hsa⟩)
 
 /-- The definition C calls, and its lowering, with their facts. -/
-theorem def_facts {fl vo : Bool} (hS : SettingAt fl vo ps us) {u sym d body}
+theorem def_facts {am : Bool} {fl vo : Bool} (hS : SettingAt ⟨fl, vo, false, am⟩ ps us) {u sym d body}
     (hdef : (srcL ps).funDefIn u sym = some (d, body)) :
     ∃ P fn, ps[u]? = some P ∧ Lc.funcIn us u sym = some fn ∧ Lower.func Target.x86_64_linux P.view d body fl = .ok fn ∧
       (C.retInMem Target.x86_64_linux P.composites P.enums d.type.ret.ty = false → DefOKAt fl P d body fn) ∧
-      Typed.func Target.x86_64_linux P d body fl false vo = true := by
+      Typed.func Target.x86_64_linux P d body fl false vo am = true := by
   obtain ⟨P, fn, hP, hfi, hf⟩ := funcIn_of_funDefInAt hS.lower hdef
   obtain ⟨P', hP', ht⟩ := typed_funDefIn hS.units.typed hdef
   rw [hP] at hP'; cases hP'
@@ -169,7 +169,7 @@ theorem def_facts {fl vo : Bool} (hS : SettingAt fl vo ps us) {u sym d body}
 
 /-- The received parameter types of the definition C calls are the
 declared ones up to typedef names and qualifiers (`Slice.checkFunction`). -/
-theorem incoming_erase {fl vo : Bool} (hS : SettingAt fl vo ps us) {u sym d body}
+theorem incoming_erase {am : Bool} {fl vo : Bool} (hS : SettingAt ⟨fl, vo, false, am⟩ ps us) {u sym d body}
     (hd : (srcL ps).funDefIn u sym = some (d, body)) :
     ∀ p ∈ body.params.toList, p.incoming.ty.erase = p.var.type.ty.erase := by
   unfold C.Linked.funDefIn at hd
@@ -199,7 +199,7 @@ theorem funTypeOk_proto {es : Array EnumInfo} {fl : Bool} {f : FunType} (h : Typ
 
 /-- The definition C calls is received at its declared types
 (`SF.DefSliceAt`). -/
-theorem def_slice {fl vo : Bool} (hS : SettingAt fl vo ps us) {u sym d body}
+theorem def_slice {am : Bool} {fl vo : Bool} (hS : SettingAt ⟨fl, vo, false, am⟩ ps us) {u sym d body}
     (hd : (srcL ps).funDefIn u sym = some (d, body)) : SF.DefSliceAt fl vo ((srcL ps).enums u) d body := by
   unfold C.Linked.funDefIn at hd
   cases hP : ps[u]? with
@@ -214,7 +214,7 @@ theorem def_slice {fl vo : Bool} (hS : SettingAt fl vo ps us) {u sym d body}
       rw [CStep.enums_of_unit (L := srcL ps) hP]; exact SF.defSlice hS.lower hP (List.mem_of_find?_eq_some hf) hfb
 
 /-- **Whenever C can make the call, so can `Lc`.** -/
-theorem lc_of_c {fl vo : Bool} (hS : SettingAt fl vo ps us) {a : C.Act} {a' : Lc.Act} {K stk' m₁ m' dst f sig args
+theorem lc_of_c {am : Bool} {fl vo : Bool} (hS : SettingAt ⟨fl, vo, false, am⟩ ps us) {a : C.Act} {a' : Lc.Act} {K stk' m₁ m' dst f sig args
     cargs fty vp vs fps} (hm₁ : MemEq m₁ m')
     (hcv : Cfg.calleeVal instrSem (a'.ctx us) a'.temps f = some vp)
     (hev : Cfg.evalList instrSem (a'.ctx us) a'.temps args = some vs)
@@ -224,7 +224,7 @@ theorem lc_of_c {fl vo : Bool} (hS : SettingAt fl vo ps us) {a : C.Act} {a' : Lc
     (hvt : sig.vaTys = vaTysOf fty cargs) (hvb : sig.va = vaCallOf fty)
     (hft : Typed.funTypeOk ((srcL ps).enums a.unit) (Frontend.Slice.callType fty cargs) fl vo = true) {Y : Typed.Ctx}
     (hY : Y.P.enums = (srcL ps).enums a.unit)
-    (hal : Typed.argList Y cargs.toList (Frontend.Slice.callType fty cargs).params fl false vo = true)
+    (hal : Typed.argList Y cargs.toList (Frontend.Slice.callType fty cargs).params fl false vo am = true)
     (hcd : ∀ p b sb blk u sym d body, vp = .ptr p → m₁.norm p = .blk b 0 sb → m₁.blocks b = some blk →
       blk.kind = .function (some u) sym → (srcL ps).funDefIn u sym = some (d, body) →
       ((d.type.prototyped = true ∧ fty.prototyped = true) ∨
@@ -396,9 +396,9 @@ theorem calleeBlock_c {m₁ m' : C.Mem} (hm : MemEq m₁ m') {p b sb blk b' kind
   exact ⟨rfl, hk⟩
 
 /-- **The calls of `Lc`, from a ready call of C** (the calls of `stmtAt_reach`). -/
-theorem call_reach {fl : Bool} {vo : Bool} (hS : SettingAt fl vo ps us) {i dst f sig args K a' stk' m' e c k a stk m l t'}
+theorem call_reach {am : Bool} {fl : Bool} {vo : Bool} (hS : SettingAt ⟨fl, vo, false, am⟩ ps us) {i dst f sig args K a' stk' m' e c k a stk m l t'}
     (hms : MSAt EM ps us fl i (.stmt (.instr (.call dst f sig args)) K a' stk' m') (.expr e c k a stk m))
-    (hinv : InvAt fl vo ps (.expr e c k a stk m)) (hR : CallReadyAt ((srcL ps).enums a.unit) fl EM ps us E log dst f sig args K a' m' e c k a stk m)
+    (hinv : InvAt ⟨fl, vo, false, am⟩ ps (.expr e c k a stk m)) (hR : CallReadyAt ((srcL ps).enums a.unit) fl EM ps us E log dst f sig args K a' m' e c k a stk m)
     (h : Lc.Step us E log (.stmt (.instr (.call dst f sig args)) K a' stk' m') l t') :
     ReachAt fl EM ps us E i (.expr e c k a stk m, log) l t' := by
   rcases hR with hbad | ⟨e₁, m₁, fn, cargs, fty, gen, ty, kids, vp, vs, fps, X, hst, hm₁, hnc, hrmw, hplug, hvals, huniq, hcv,
@@ -407,7 +407,7 @@ theorem call_reach {fl : Bool} {vo : Bool} (hS : SettingAt fl vo ps us) {i dst f
   cases hms with
   | expr hA _ _ _ _ hstk hdc => ?_
   obtain ⟨e', hpe'⟩ := hplug (.hole fps.flatten)
-  have hinv₁ : InvAt fl vo ps (.expr e₁ c k a stk m₁) := InvAt.star hS.units hS.objs (SettingAt.novol hS) hst hinv
+  have hinv₁ : InvAt ⟨fl, vo, false, am⟩ ps (.expr e₁ c k a stk m₁) := InvAt.star hS.units hS.objs (SettingAt.novol hS) hst hinv
   obtain ⟨Y, hYe, hal, hft, hca⟩ := call_typed hinv₁ hpe'
   rw [hYe] at hft
   -- The definition C enters is the one the call is checked against

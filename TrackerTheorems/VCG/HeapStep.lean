@@ -246,6 +246,13 @@ theorem hstep (hE : HCells m₀ E) (hI : HInv m₀ E m) {e : Ast.Expr} {r rv : R
       cases hf with
       | @conv k _ _ _ _ _ _ _ _ _ =>
         cases k <;> first | (simp [AggNodeIn] at hagg; done) | exact he₀.not_aggNodeIn hagg
+      | member _ =>
+        cases he₀ with
+        | member hv _ =>
+          obtain ⟨q, hq⟩ := isSome_iff'.mp hv
+          obtain ⟨q₀, hq₀, -⟩ := locVal_member_inv hq
+          rcases locVal_cases hq₀ with ⟨_, _, _, _, rfl, -⟩ | ⟨_, _, _, _, rfl, -⟩ | ⟨_, _, _, _, _, rfl⟩ <;>
+            simp [AggNodeIn, Ast.Expr.cat] at hagg
       | _ => simp [AggNodeIn] at hagg
   case stmtExprS | stmtExprUB =>
     obtain ⟨_, _, h₀, -⟩ := hrel.sub ‹Plug _ _ _ _› hpe

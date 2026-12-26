@@ -497,7 +497,7 @@ theorem retInternal_goal (hlo : FL.stackLo % 16 = 0) {ta : TA} {fa : FAct} {r : 
 
 /-- A return to the environment, given how the source's value and the
 flat one are related. -/
-theorem retOut_goal {ta : TA} {fa : FAct} {r : Option AExpr} {fstk : List FFrame}
+theorem retOut_goal (hlo : FL.stackLo % 16 = 0) {ta : TA} {fa : FAct} {r : Option AExpr} {fstk : List FFrame}
     {f f' : FMem} {s : Cfg.State} {log : List Event} {res : Option FVal} {sn : Snapshot}
     (hI : Inv gs E FL m₀ ta (.run fa [] (.ret r []) fstk f) s log) (hni : NotInternal fstk)
     (hty : res.map (·.1) = fa.fn.sig.ret) (hfm : FrameMem fa.sp fa.base f f')
@@ -540,7 +540,7 @@ theorem retOut_goal {ta : TA} {fa : FAct} {r : Option AExpr} {fstk : List FFrame
           (VaOutStk.sized (freeAll_sizes a.live)
             (VaOutStk.sized (keeps_sizes hk₁) hI.va.2))
       have hsnC : m₄.SnapOK sn :=
-        snapOK_of_snapAt hM₃₀ (hsk₂.keeps (hg₃₀.memExt ta) (Keeps.ofGrow hg₃₀)) ⟨hgf.hi, hgn⟩ hI.room hni
+        snapOK_of_snapAt hlo hM₃₀ (hsk₂.keeps (hg₃₀.memExt ta) (Keeps.ofGrow hg₃₀)) ⟨hgf.hi, hgn⟩ hI.room hni
           (StackOwn.keeps hown₂' (Keeps.ofGrow hg₃₀)) (hH₂.keeps (Keeps.ofGrow hg₃₀)) hva₃ hsn
       have hM₃ := hM₃₀.recordRet
       have hg₃ := hg₃₀.trans (Grow.recordRet m₄)
@@ -594,13 +594,13 @@ theorem ret_sim (hlo : FL.stackLo % 16 = 0) (hok : ProgOk gs) (hdt : RetDstTyped
       · exact .inr ⟨t, y, h, hr⟩
   | retInternalMissing _ hfm hset => exact retInternal_goal hlo hI hfm hset (hvoid _ _)
   | retOut hni hf hty hfm hsn =>
-    exact retOut_goal hI hni hty hfm hsn fun a₁ stk₁ m₁ he val hv => by
+    exact retOut_goal hlo hI hni hty hfm hsn fun a₁ stk₁ m₁ he val hv => by
       cases he
       rcases ret_rel ha hsr hf hv with ⟨-, h, -⟩ | ⟨t, e, y, -, h, hr⟩
       · exact .inl h
       · exact .inr ⟨t, y, h, hr⟩
   | @retOutMissing _ t x _ _ f' _ _ hni hret hfm hsn =>
-    exact retOut_goal (res := some ⟨t, x⟩) hI hni (by simp [hret]) hfm hsn (hvoid _ _)
+    exact retOut_goal hlo (res := some ⟨t, x⟩) hI hni (by simp [hret]) hfm hsn (hvoid _ _)
   | retWrong hw hm =>
     cases hv : retVal instrSem gs a r with
     | none => exact .inl (bad hv)

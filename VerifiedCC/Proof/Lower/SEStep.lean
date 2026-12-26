@@ -248,9 +248,9 @@ returned in memory (`CallStep.internalMem`): a call in a full expression
 of the slice has a result not returned in memory
 (`Progress.internal_retNotComp`), and a statement expression's
 pre-statements make no call (`sePre_pos`). -/
-theorem no_internalMem {fl vo : Bool} {L : Linked} {e c k a stk m fn args fty gen ty kids r' e' u}
+theorem no_internalMem {am : Bool} {fl vo : Bool} {L : Linked} {e c k a stk m fn args fty gen ty kids r' e' u}
     {d : FunctionDecl}
-    (hs : Progress.SInvAt ⟨fl, vo, false⟩ L (.expr e c k a stk m))
+    (hs : Progress.SInvAt ⟨fl, vo, false, am⟩ L (.expr e c k a stk m))
     (hp : Plug e (.op (.call fn args fty gen) ty kids) r' e')
     (hc : L.CompatTy u a.unit (.function d.type) (.function fty))
     (hr : retInMem L.target (L.comps u) (L.enums u) d.type.ret.ty = true) : False := by

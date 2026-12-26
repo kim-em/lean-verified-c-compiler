@@ -42,7 +42,7 @@ example (hIK : IKeep I K) (hF : FrB true L m₀ A S M) {s : Slot} (hl : look S "
 /-- A function's entry (the ordinary one) knows the caller's counter. -/
 example {u : Nat} {m : Mem} {ps : List Param} {vs : List Val} {xs : List String} {A₀ : Act} {s : Stmt}
     (hok : MemOK m) (hn : ps.map (·.var.name) = xs) (hA : A = bindFrom A₀ xs m.next) (hnd : xs.Nodup)
-    {ls : List Lay} (hp : ParamsOK L A ps vs ls) (h8 : m.ambNext = 8)
+    {ls : List Lay} (hp : ParamsOK L A ps vs ls) (h8 : m.ambNext = 8) (hv : AmbJoin m (ValsAmb vs))
     (hI : I (.stmt s k A stk (pushArgs (L.declTy u) m ps vs), log))
     (hk : ∀ M', M'.ambNext = 8 → Fr L m A [⟨m.next, vs.length, namedSlots xs vs ls m.next⟩] M' →
       I (.stmt s k A stk M', log) → Reach (openLTS L E) I W Q (.stmt s k A stk M', log)) :
@@ -113,7 +113,8 @@ example (hok : MemOK M) {b₁ : BlockId} {o : Nat} {psb : PtrSub} {blk₁ : Bloc
     obtain ⟨j, -, rfl⟩ := List.mem_map.mp hx
     cases e
     rcases hp with ⟨_, _, e⟩ | ⟨_, _, _, _, e, _⟩ <;> cases e
-    exact ⟨blk₁, hb₁, hs₁, ha₁⟩) 4, ?_⟩
+    exact ⟨blk₁, hb₁, hs₁, ha₁⟩) 4
+    (AmbJoin.none fun _ _ _ ⟨_, _, hm⟩ => by obtain ⟨j, -, e⟩ := List.mem_map.mp hm; cases e), ?_⟩
   · simp [ptrCellAt, hb, hrd, Mem.wholePtr, Mem.getBytes, List.range_succ, hpre 0 (by omega), h4]
   · have hrd' : ReadOK (Mem.setBytes blk 4 ((List.range' 4 4).map fun j => .frag (.blk b₁ o psb) j)) 0 8 al := by
       simpa [ReadOK, BlkAligned, Block.isObject, Mem.setBytes, blockVolFree] using hrd
