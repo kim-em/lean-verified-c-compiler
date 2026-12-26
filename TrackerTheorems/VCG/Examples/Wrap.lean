@@ -8,8 +8,9 @@ import TrackerTheorems.VCG.Tactic
 premises of `vcg_iteInc`/`vcg_incStmt` (operand conversion, the
 arithmetic, the result conversion, the slot's wrap), each value left to
 `c_val`. The wrapping rules `ia_add_uw`/`ia_sub_uw` must win over the
-bounded `ia_add_u`/`ia_sub_u`, whose side goal (`4294967295 + 1 < 2 ^ 32`)
-is false. -/
+bounded `ia_add_u`/`ia_sub_u`, whose side goals are false
+(`4294967295 + 1 < 2 ^ 32` for the increment, `0 ≤ 0 - 1` for the
+decrement). -/
 
 namespace VerifiedCC.Logic.VCG.Examples
 

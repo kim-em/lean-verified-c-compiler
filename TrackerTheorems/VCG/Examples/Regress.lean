@@ -9,6 +9,8 @@ import TrackerTheorems.VCG.Tactic
 operands are computed (`c_val`), unsigned `<<` and unary minus that wrap,
 and `c_arith` on compound hypotheses. -/
 
+universe u
+
 namespace VerifiedCC.Logic.VCG.Examples
 
 open VerifiedCC VerifiedCC.C VerifiedCC.Logic LeanCFrontend LeanCFrontend.Ast
@@ -207,5 +209,35 @@ example {L : Linked} {E : EnvSpec} {log : List Event} {Q : State → Prop} {k : 
     Exec L E log Q (.stmt (.block #["x"] #[]) k A stk M) := by
   c_step
   all_goals first | exact h _ | skip
+
+/-- A universe-polymorphic `c_bound` lemma. -/
+def rgPoly {α : Type u} (xs : List α) : Nat := xs.length % 2
+
+@[c_bound] theorem rgPoly_lt {α : Type u} (xs : List α) : rgPoly xs < 2 := Nat.mod_lt _ (by decide)
+
+example (xs : List Int) : rgPoly xs ≤ 1 := by c_arith
+
+/-- A local's declaration and its non-volatility across `SameFn`. -/
+example (A B : Act) (_h : SameFn A B) (x : String) (lv : LocalVar) (_hL : A.localVar x = some lv) :
+    B.localVar x = some lv := by c_side
+
+example (A B : Act) (_h : SameFn A B) (x : String) : B.localVar x = A.localVar x := by c_side
+
+example (L : Linked) (A B : Act) (_h : SameFn A B) (x : String) (_hv : declVol ⟨L, A⟩ (.local x) = false) :
+    declVol ⟨L, B⟩ (.local x) = false := by c_side
+
+/-- A signed `<<` of a negative operand whose product fits (GCC). -/
+example (x : Int) (h0 : -1073741824 ≤ x) (h1 : x < 0) : intArith .shl true 32 x 1 = some (x * 2) := by c_val
+
+/-- `c_ret` from a nested block, the function given as `A₀.fn = d`. -/
+example {L : Linked} {E : EnvSpec} {log : List Event} {Q : State → Prop} {k : Cont} {stk : List Frame}
+    (d : FunctionDecl) (A₀ A : Act) (b : BlockId) (m₀ M : Mem) (S : List Scope)
+    (hA : SameFn A₀ A) (hfn : A₀.fn = d) (hF : Fr L m₀ (bindFrom A ["x"] b) S M)
+    (hsc : k.scopes = scopes S)
+    (hk : ∀ (k : Cont) (m₂ : Mem) (a' : Act), a'.fn = d → Keeps m₀ (m₂.freeAll k.scopes) →
+      MemOK (m₂.freeAll k.scopes) → Exec L E log Q (.ret (.int 3) k a' stk m₂)) :
+    Exec L E log Q (.ret (.int 3) k (bindFrom A ["x"] b) stk M) := by
+  c_ret hk
+  rfl
 
 end VerifiedCC.Logic.VCG.Examples

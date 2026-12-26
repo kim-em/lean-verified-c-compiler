@@ -124,11 +124,17 @@ attribute [c_val_low] pv_ptrIdxI pv_globIdxI
     intArith .shr s w x y = some (x / 2 ^ y.toNat) := by
   simp only [intArith, show ¬ (y < 0 ∨ (w : Int) ≤ y) from by omega, ↓reduceIte]
 
-@[c_val] theorem ia_shl_s {w : Nat} {x y : Int} (hw : 0 < w) (h0 : 0 ≤ y) (h1 : y < w) (hx : 0 ≤ x)
+/-- `<<`, signed, of a product that fits: a nonnegative operand, or a
+negative one whose product is at least `-2 ^ (w - 1)` (GCC's reading). -/
+@[c_val] theorem ia_shl_s {w : Nat} {x y : Int} (hw : 0 < w) (h0 : 0 ≤ y) (h1 : y < w)
+    (hx : 0 ≤ x ∨ -2 ^ (w - 1) ≤ x * 2 ^ y.toNat)
     (hx' : x * 2 ^ y.toNat < 2 ^ (w - 1)) : intArith .shl true w x y = some (x * 2 ^ y.toNat) := by
   simp only [intArith, show ¬ (y < 0 ∨ (w : Int) ≤ y) from by omega, ↓reduceIte]; simp only [Option.some.injEq]
-  have : (0 : Int) ≤ x * 2 ^ y.toNat := Int.mul_nonneg hx (Int.pow_nonneg (by decide))
-  exact wrapS_of_fits hw (by have : (0 : Int) ≤ 2 ^ (w - 1) := Int.pow_nonneg (by decide); omega) hx'
+  refine wrapS_of_fits hw ?_ hx'
+  rcases hx with hx | hx
+  · have : (0 : Int) ≤ x * 2 ^ y.toNat := Int.mul_nonneg hx (Int.pow_nonneg (by decide))
+    have : (0 : Int) ≤ 2 ^ (w - 1) := Int.pow_nonneg (by decide); omega
+  · exact hx
 
 @[c_val] theorem ia_shl_u {w : Nat} {x y : Int} (h0 : 0 ≤ y) (h1 : y < w) (hx : 0 ≤ x)
     (hx' : x * 2 ^ y.toNat < 2 ^ w) : intArith .shl false w x y = some (x * 2 ^ y.toNat) := by

@@ -175,7 +175,9 @@ elab "c_mod_facts" : tactic => withMainContext do
         let lem ← mkConstWithFreshMVarLevels nm
         let (xs, _, concl) ← forallMetaTelescopeReducing (← inferType lem)
         let lhs := concl.appFn!.appArg!
-        unless lhs.getAppFn == e.getAppFn do s.restore; continue
+        -- Heads compared by name: a universe-polymorphic lemma's fresh level
+        -- metavariables are instantiated by `isDefEq` below.
+        unless lhs.getAppFn.constName? == e.getAppFn.constName? do s.restore; continue
         unless ← isDefEq lhs e do s.restore; continue
         let pf ← instantiateMVars (mkAppN lem xs)
         if pf.hasExprMVar then s.restore; continue
@@ -260,8 +262,9 @@ elab "c_arith_split" : tactic => withMainContext do
 
 /-- Clear the hypotheses `c_arith` does not use (`arithKeep`: any but
 equalities of naturals, integers, Booleans and targets, relations,
-negations, `Fits` and `FitsSigned`, and their `∧`, `∨`, `↔`), so that
-its `simp at *` sees no statement or frame. -/
+negations, `Fits` and `FitsSigned`, and their `∧`, `∨`, `↔`), where
+the goal's dependencies allow, so that its `simp at *` sees few
+statements or frames. A negation is kept whatever it negates. -/
 elab "c_arith_prep" : tactic => withMainContext do
   let mut g ← getMainGoal
   for d in (← getLCtx).decls.toList.reverse do
@@ -455,8 +458,10 @@ macro_rules
       | (refine ⟨?_, ?_⟩ <;> first | rfl | (c_tgt; rfl))
       | (c_tgt; (try simp only [c_norm]); c_done)
       | (simp only [volFree, namedObj, ptrObj, pendAcc, subscriptObj]; c_done)
-      | ((try simp only [bindFrom_localVar]); rw [‹SameFn _ _›.localVar]; rfl)
-      | (simp only [VerifiedCC.Logic.declVol]; (try simp only [bindFrom_localVar]); rw [‹SameFn _ _›.localVar]; rfl)
+      | ((try simp only [bindFrom_localVar]); rw [‹SameFn _ _›.localVar] <;> first | rfl | with_reducible assumption)
+      | (rw [‹SameFn _ _›.declVol] <;> first | rfl | with_reducible assumption)
+      | (rw [(‹SameFn _ _›.bindFrom _ _).declVol] <;> first | rfl | with_reducible assumption)
+      | (simp only [VerifiedCC.Logic.declVol]; (try simp only [bindFrom_localVar]); rw [‹SameFn _ _›.localVar] <;> first | rfl | with_reducible assumption)
       | ((try simp only [bindFrom_unit, ‹SameFn _ _›.unit]); c_tgt; first | rfl | decide)
       | (simp only [bindFrom_unit, bindFrom_fn, bindFrom_body]; with_reducible assumption)
       | (simp only [bindFrom_unit, VerifiedCC.C.Act.start]; with_reducible assumption)

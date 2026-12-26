@@ -277,6 +277,8 @@ macro "c_ret " hk:term : tactic => `(tactic| (
     | (simp only [bindFrom_fn, ‹SameFn _ _›.fn]; done)
     | (rw [‹SameFn _ _›.fn]; simp only [bindFrom_fn, VerifiedCC.C.Act.start]; done)
     | (simp only [bindFrom_fn]; rw [‹SameFn _ _›.fn]; simp only [VerifiedCC.C.Act.start]; done)
-    | (simp only [bindFrom_fn]; rw [‹SameFn _ _›.fn]; done)))
+    | (simp only [bindFrom_fn]; rw [‹SameFn _ _›.fn]; done)
+    | ((try simp only [bindFrom_fn]); rw [‹SameFn _ _›.fn] <;>
+        first | assumption | (simp only [VerifiedCC.C.Act.start] at *; assumption))))
 
 end VerifiedCC.Logic.VCG

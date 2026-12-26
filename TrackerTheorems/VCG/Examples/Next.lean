@@ -50,7 +50,7 @@ abbrev nPA (u : Nat) (b : BlockId) : Act := bindFrom (Act.start u nextDecl nextB
 
 /-- **`nextelement` returns `nextC`**: from its body's start, the
 arguments bound (`nPA`), with `set1` at the words `ws` (`mN` of them,
-`64 * mN < 2 ^ 31`), `-1 ≤ pos < 64 * mN` and `leftbit` at block `bl`,
+`1 ≤ mN`, `64 * mN < 2 ^ 31`), `-1 ≤ pos < 64 * mN` and `leftbit` at block `bl`,
 every execution runs silently to the return of `nextC ws mN pos` and
 continues as the given return continuation does from there, given the
 facts of the memory with the return's scopes (`k.scopes`) freed: the

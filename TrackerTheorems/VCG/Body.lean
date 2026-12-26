@@ -23,7 +23,8 @@ and defines
   a positive line); `N.body` and each of
   these refer to the definitions of the statements in them, so a goal
   that runs through the body shows the statement it is at by its name;
-* `N.ty<k>`, an abbreviation of each type (`QualType`) in the body;
+* `N.ty<k>`, an abbreviation of each position-free type (`QualType`)
+  the walk reaches (not the types inside one it abbreviates);
 * `N.eq : ∃ p, t = N.body p`, checked by the kernel (`rfl`).
 
 The positions are in the program's terms (and a few facts of the
