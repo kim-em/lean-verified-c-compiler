@@ -484,9 +484,9 @@ example : ¬ AmbAdj (ambOne 1) := fun h => by
   simp [ambOne, Mem.empty] at hb
 
 /-- The empty memory recording `.amb 0 1 0 ≠ .addr 0` and its mirror,
-with no identifier issued: a comparison with null found unequal holds
-for either candidate, so it is not where memory holds the ambiguity
-(`PlaceCon.AmbNull`), and the memory is fresh. -/
+with no identifier issued. It tests the syntactic exclusion: neither
+record is where memory holds the ambiguity (`PlaceCon.AmbNull`), so the
+memory is fresh and adjacent (`AmbFresh`, `AmbAdj`). -/
 def ambNullOne : Mem :=
   { Mem.empty with constraints := [⟨.amb 0 1 0, .addr 0, false⟩, ⟨.addr 0, .amb 0 1 0, false⟩] }
 
