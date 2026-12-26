@@ -23,6 +23,10 @@ import TrackerTheorems.VCG.CallNest
 * `OpReach.asgPureCmp`: `(x = R) op B`, `R` pure, the same with no call (`AKF.asrc`, the
   assignment still a source, and `ARV`, its right operand partly evaluated). In `(x = 1) >= y` the
   store may lift out of the comparison and fire before `y` is read.
+* `OpReach.orChain`, `OpReach.andChain`: left-nested chains of `||` and `&&` (`orChain`,
+  `andChain`) whose operands may each make a call and leave a store pending, operand `i` run
+  from a memory where the caller's invariant `Inv i` holds, `Inv (i + 1)` given back by its
+  deciding result once its stores fire (`PendsFired.append`).
 * Over the frame (`FrB`): `FrB.asgVar` (an integer slot's variable is an assignment target),
   `reach_vcg_andP`, `reach_vcg_orP`, the twins of `reach_vcg_andG`/
   `reach_vcg_orG` for operands that may leave stores pending, each into a slot of a frame whose
@@ -52,11 +56,19 @@ evaluated before the call, after it, or after the store).
 The comparison's operator is any integer comparison (`cmpIsInt`); `x = f(..)` under another
 operator (`(x = f(..)) + 1`) is not covered.
 
-naugraph.c:206 (and :363), `*numcells < n && (D1 || D2 || D3)` with `D2` and `D3` both
-`(split1 = f(..)) >= 0`-shaped calls, is not covered in full: `D3`'s call needs its call facts
-(`CallOK`, the callee's precondition) in the memory `D2`'s call and store leave, and
-`fixRefine` asks its operands to run from every memory. `fixD2` in `Examples/CallNest.lean`
-covers `D1 || D2`, `D1` pure.
+Chains: `OpReach.orChain`/`OpReach.andChain` take an invariant per position (`Inv i`), which
+the caller builds from the previous operand's result; their result (`OrCR`, `AndCR`) says which
+operand gave the deciding value only through that operand's `Inv i` (that the operands before
+it gave `0`, resp. nonzero, is what the caller's `Inv i` records, not a clause of `OrCR`). A
+call's facts after an earlier call: `CallOK.transport` moves them from the first call's memory
+(the callee and arguments the same); the callee's precondition is taken as an argument part and
+a memory part depending only on the blocks below the frame's entry memory (`MemBelow`,
+`MemBelow.after`).
+
+naugraph.c:206-208 (`fix206` in `Examples/CallNest.lean`): `D1`, nauty's
+`(split1 = hint, ISELEMENT(active,split1))`, a comma with an assignment, is not covered: `fix206`
+takes `D1` pure. (`commaForms`, `VerifiedCCLogic/Comma.lean`, is a root-level `Forms` rule, not an
+operand under a wrapper.)
 -/
 
 namespace VerifiedCC.Logic.VCG
@@ -1137,10 +1149,251 @@ theorem FrB.asgVar (hF : FrB heap L m₀ A S M) {x : String} {s : Slot} (hl : lo
   have h := hF.asg hl hlay hlo (rhs := constE 0) (v := 0) rfl
   ⟨h.var, h.cell⟩
 
+/-- The slot named `x` after its value is updated. -/
+theorem look_upd_self {S : List Scope} {x : String} {s : Slot} {v : SV} (h : look S x = some s) :
+    look (upd S x v) x = some { s with v := v } := by
+  have hx := (lookL_mem h).2
+  unfold look at *; rw [flat_upd]; unfold lookL updL at *
+  rw [List.find?_map]
+  have : ((fun t : Slot => t.x == x) ∘ fun t : Slot => if t.x = x then { t with v := v } else t) =
+      fun t => t.x == x := by
+    funext t; by_cases ht : t.x = x <;> simp [ht]
+  rw [this, h]; simp [hx]
+
 /-- **A store into a slot is into the frame's slots** (`PendsFr`). -/
 theorem FrB.pendsFr {K : BlockId → Prop} (hF : FrB true L m₀ A S M) (hK : ∀ b, K b → b < m₀.next) {x : String}
     {s : Slot} (hl : look S x = some s) (n : Nat) (v : Int) : PendsFr L A K [asgPend s.b n v] M :=
   ⟨m₀, S, hF, hK, by simpa [asgPend] using ⟨s, (lookL_mem hl).1, rfl⟩⟩
 end
+
+/-! ### Chains of `||` and `&&` -/
+
+/-- Firing `psf` then `ps'` fires `psf ++ ps'`. -/
+theorem PendsFired.append {psf ps' : List PendStore} {M M' M₂ : Mem} (h : PendsFired psf M M')
+    (h' : PendsFired ps' M' M₂) : PendsFired (psf ++ ps') M M₂ := by
+  induction h with
+  | nil => simpa using h'
+  | @fire qs M M' blk i st hi hb ha _ ih =>
+    have hlt : i < qs.length := (List.getElem?_eq_some_iff.mp hi).1
+    refine .fire i st (by rw [List.getElem?_append_left hlt]; exact hi) hb ha ?_
+    rw [List.eraseIdx_append_of_lt_length hlt]
+    exact ih h'
+
+/-- The stores `psB` of an operand, of which `psf` fired and `ps'` are left: firing `ps'` too
+fires `psB`. -/
+theorem PendsFired.perm_append {psB psf ps' : List PendStore} {M M' M₂ : Mem} (hp : psB.Perm (psf ++ ps'))
+    (h : PendsFired psf M M') (h' : PendsFired ps' M' M₂) : PendsFired psB M M₂ :=
+  (h.append h').perm hp
+
+/-- **A left-nested chain of `||`**: `((A || B₁) || B₂) ..`. -/
+def orChain : Ast.Expr → List (Ast.Expr × QualType × ValueCat × SrcPos) → Ast.Expr
+  | A, [] => A
+  | A, (B, ty, cat, l) :: Ds => orChain (.mk (.logOr A B) ty cat l) Ds
+
+/-- **A left-nested chain of `&&`**. -/
+def andChain : Ast.Expr → List (Ast.Expr × QualType × ValueCat × SrcPos) → Ast.Expr
+  | A, [] => A
+  | A, (B, ty, cat, l) :: Ds => andChain (.mk (.logAnd A B) ty cat l) Ds
+
+section
+variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {a : Act}
+
+/-- **The result of an `||` chain of `n` operands** under the invariants `Inv i` (operand `i`
+runs from a memory where `Inv i` holds), the operands' results `P i`: the stores left pending
+are live and unprotected; at `0`, `Inv n` holds once they fire; otherwise an operand `i` gave a
+nonzero value from a memory where `Inv i` held. -/
+def OrCR (K : BlockId → Prop) (Inv : Nat → Mem → List Event → Prop)
+    (P : Nat → Mem → List Event → Int → List PendStore → Mem → List Event → Prop) (n : Nat) :
+    Int → List PendStore → Mem → List Event → Prop := fun r ps M' lg' =>
+  (PendsLive ps M' ∧ PendsOut K ps) ∧ (r = 0 → ∀ M₁, PendsFired ps M' M₁ → Inv n M₁ lg') ∧
+    (r ≠ 0 → ∃ i < n, ∃ M lg z ps₀ M₀ lg₀, Inv i M lg ∧ P i M lg z ps₀ M₀ lg₀ ∧ z ≠ 0)
+
+/-- **The result of an `&&` chain**: at a nonzero value, `Inv n` holds once the stores left
+pending fire; at `0`, an operand `i` gave `0` from a memory where `Inv i` held. -/
+def AndCR (K : BlockId → Prop) (Inv : Nat → Mem → List Event → Prop)
+    (P : Nat → Mem → List Event → Int → List PendStore → Mem → List Event → Prop) (n : Nat) :
+    Int → List PendStore → Mem → List Event → Prop := fun r ps M' lg' =>
+  (PendsLive ps M' ∧ PendsOut K ps) ∧ (r ≠ 0 → ∀ M₁, PendsFired ps M' M₁ → Inv n M₁ lg') ∧
+    (r = 0 → ∃ i < n, ∃ M lg ps₀ M₀ lg₀, Inv i M lg ∧ P i M lg 0 ps₀ M₀ lg₀)
+
+theorem orChain_aux (hIK : IKeep I K) {Inv : Nat → Mem → List Event → Prop}
+    {P : Nat → Mem → List Event → Int → List PendStore → Mem → List Event → Prop} {n : Nat}
+    (hFr : ∀ i M lg r ps M' lg', i < n → Inv i M lg → P i M lg r ps M' lg' → PendsFr L a K ps M')
+    (hInv : ∀ i M lg ps M' lg' M₁, i < n → Inv i M lg → P i M lg 0 ps M' lg' → PendsFired ps M' M₁ →
+      Inv (i + 1) M₁ lg') :
+    ∀ (Ds : List (Ast.Expr × QualType × ValueCat × SrcPos)) (k : Nat) (A : Ast.Expr)
+      (QA : Mem → List Event → Int → List PendStore → Mem → List Event → Prop),
+      k + 1 + Ds.length = n →
+      (∀ j D, (Ds.map (·.1))[j]? = some D → ∀ M lg, Inv (k + 1 + j) M lg →
+        OpReach L E I W Q a D (fun M' lg' => M' = M ∧ lg' = lg) (P (k + 1 + j) M lg)) →
+      (∀ M lg, Inv 0 M lg → OpReach L E I W Q a A (fun M' lg' => M' = M ∧ lg' = lg) (QA M lg)) →
+      (∀ M lg r ps M' lg', Inv 0 M lg → QA M lg r ps M' lg' → OrCR K Inv P (k + 1) r ps M' lg') →
+      ∀ M lg, Inv 0 M lg → OpReach L E I W Q a (orChain A Ds) (fun M' lg' => M' = M ∧ lg' = lg)
+        (OrCR K Inv P n) := by
+  intro Ds
+  induction Ds with
+  | nil =>
+    intro k A QA hn _ hA hQ M lg hM
+    simp at hn; subst hn
+    exact (hA M lg hM).mono fun r ps M' lg' h => hQ M lg r ps M' lg' hM h
+  | cons x Ds ih =>
+    obtain ⟨B, ty, cat, l⟩ := x
+    intro k A QA hn hDs hA hQ
+    have hkn : k + 1 < n := by simp at hn; omega
+    have hB := hDs 0 B rfl
+    simp only [Nat.add_zero] at hB
+    refine ih (k + 1) (.mk (.logOr A B) ty cat l) (fun _ _ => OrCR K Inv P (k + 1 + 1))
+      (by simp at hn ⊢; omega) (fun j D hj => by
+        have := hDs (j + 1) D (by simpa using hj)
+        rwa [show k + 1 + (j + 1) = k + 1 + 1 + j by omega] at this)
+      (fun M lg hM => ?_) (fun _ _ _ _ _ _ _ h => h)
+    refine (reach_orG (PB := fun M₁ lg₁ y psB MB lg' => Inv (k + 1) M₁ lg₁ ∧ P (k + 1) M₁ lg₁ y psB MB lg') hIK
+      (hA M lg hM)
+      (fun z ps M' lg' h => (hQ M lg z ps M' lg' hM h).1)
+      (fun ps M₀ lg₀ M₁ hq hpf => by
+        have hI₁ := (hQ M lg 0 ps M₀ lg₀ hM hq).2.1 rfl M₁ hpf
+        exact (hB M₁ lg₀ hI₁).mono fun _ _ _ _ h => ⟨hI₁, h⟩)
+      (fun M₁ lg₁ y psB MB lg' h => (hFr _ M₁ lg₁ y psB MB lg' hkn h.1 h.2).live)).mono ?_
+    rintro r ps' M' lg' (⟨z, ps, M₀, hq, -, hz, rfl, rfl⟩ |
+      ⟨ps, M₀, M₁, lg₁, y, psB, MB, psf, -, -, ⟨hI₁, hPB⟩, hperm, hpf, rfl⟩)
+    · refine ⟨⟨by simp [PendsLive], by simp [PendsOut]⟩, fun h => absurd h (by decide), fun _ => ?_⟩
+      obtain ⟨i, hi, h⟩ := (hQ M lg z ps M₀ lg' hM hq).2.2 hz
+      exact ⟨i, by omega, h⟩
+    · obtain ⟨hl, ho⟩ := (hFr _ M₁ lg₁ y psB MB lg' hkn hI₁ hPB).live
+      refine ⟨⟨hl.perm_after hperm hpf, ho.perm_after hperm⟩, fun hr M₂ hpf' => ?_, fun hr => ?_⟩
+      · rcases Classical.em (y = 0) with hy | hy
+        · subst hy
+          exact hInv _ M₁ lg₁ psB MB lg' M₂ hkn hI₁ hPB (hpf.perm_append hperm hpf')
+        · simp [hy] at hr
+      · have hy : y ≠ 0 := by intro hy; simp [hy] at hr
+        exact ⟨k + 1, by omega, M₁, lg₁, y, psB, MB, lg', hI₁, hPB, hy⟩
+
+/-- **A chain of `||`** (`reach_orG`), `n = Ds.length + 1` operands. Operand `i` is any
+`OpReach` from a memory where the invariant `Inv i` holds (`hD`), leaves its stores pending
+into the frame's slots (`hFr`), and at `0` gives `Inv (i + 1)` once its stores fire (`hInv`):
+the next operand runs from there. An operand that makes a call takes its call's facts from its
+`Inv i`, so from the previous operand's result, not from every memory. -/
+theorem OpReach.orChain (hIK : IKeep I K) {Inv : Nat → Mem → List Event → Prop}
+    {P : Nat → Mem → List Event → Int → List PendStore → Mem → List Event → Prop} {A : Ast.Expr}
+    {Ds : List (Ast.Expr × QualType × ValueCat × SrcPos)}
+    (hD : ∀ i D, (A :: Ds.map (·.1))[i]? = some D → ∀ M lg, Inv i M lg →
+      OpReach L E I W Q a D (fun M' lg' => M' = M ∧ lg' = lg) (P i M lg))
+    (hFr : ∀ i M lg r ps M' lg', i < Ds.length + 1 → Inv i M lg → P i M lg r ps M' lg' → PendsFr L a K ps M')
+    (hInv : ∀ i M lg ps M' lg' M₁, i < Ds.length + 1 → Inv i M lg → P i M lg 0 ps M' lg' →
+      PendsFired ps M' M₁ → Inv (i + 1) M₁ lg') :
+    ∀ M lg, Inv 0 M lg → OpReach L E I W Q a (orChain A Ds) (fun M' lg' => M' = M ∧ lg' = lg)
+      (OrCR K Inv P (Ds.length + 1)) := by
+  refine orChain_aux hIK hFr hInv Ds 0 A (P 0) (by omega) (fun j D hj => ?_) (hD 0 A rfl)
+    fun M lg r ps M' lg' hM h => ⟨(hFr 0 M lg r ps M' lg' (by omega) hM h).live, fun hr M₁ hpf => ?_, fun hr => ?_⟩
+  · rw [show 0 + 1 + j = j + 1 by omega]; exact hD (j + 1) D (by simpa using hj)
+  · subst hr; exact hInv 0 M lg ps M' lg' M₁ (by omega) hM h hpf
+  · exact ⟨0, by omega, M, lg, r, ps, M', lg', hM, h, hr⟩
+
+theorem andChain_aux (hIK : IKeep I K) {Inv : Nat → Mem → List Event → Prop}
+    {P : Nat → Mem → List Event → Int → List PendStore → Mem → List Event → Prop} {n : Nat}
+    (hFr : ∀ i M lg r ps M' lg', i < n → Inv i M lg → P i M lg r ps M' lg' → PendsFr L a K ps M')
+    (hInv : ∀ i M lg z ps M' lg' M₁, i < n → Inv i M lg → P i M lg z ps M' lg' → z ≠ 0 →
+      PendsFired ps M' M₁ → Inv (i + 1) M₁ lg') :
+    ∀ (Ds : List (Ast.Expr × QualType × ValueCat × SrcPos)) (k : Nat) (A : Ast.Expr)
+      (QA : Mem → List Event → Int → List PendStore → Mem → List Event → Prop),
+      k + 1 + Ds.length = n →
+      (∀ j D, (Ds.map (·.1))[j]? = some D → ∀ M lg, Inv (k + 1 + j) M lg →
+        OpReach L E I W Q a D (fun M' lg' => M' = M ∧ lg' = lg) (P (k + 1 + j) M lg)) →
+      (∀ M lg, Inv 0 M lg → OpReach L E I W Q a A (fun M' lg' => M' = M ∧ lg' = lg) (QA M lg)) →
+      (∀ M lg r ps M' lg', Inv 0 M lg → QA M lg r ps M' lg' → AndCR K Inv P (k + 1) r ps M' lg') →
+      ∀ M lg, Inv 0 M lg → OpReach L E I W Q a (andChain A Ds) (fun M' lg' => M' = M ∧ lg' = lg)
+        (AndCR K Inv P n) := by
+  intro Ds
+  induction Ds with
+  | nil =>
+    intro k A QA hn _ hA hQ M lg hM
+    simp at hn; subst hn
+    exact (hA M lg hM).mono fun r ps M' lg' h => hQ M lg r ps M' lg' hM h
+  | cons x Ds ih =>
+    obtain ⟨B, ty, cat, l⟩ := x
+    intro k A QA hn hDs hA hQ
+    have hkn : k + 1 < n := by simp at hn; omega
+    have hB := hDs 0 B rfl
+    simp only [Nat.add_zero] at hB
+    refine ih (k + 1) (.mk (.logAnd A B) ty cat l) (fun _ _ => AndCR K Inv P (k + 1 + 1))
+      (by simp at hn ⊢; omega) (fun j D hj => by
+        have := hDs (j + 1) D (by simpa using hj)
+        rwa [show k + 1 + (j + 1) = k + 1 + 1 + j by omega] at this)
+      (fun M lg hM => ?_) (fun _ _ _ _ _ _ _ h => h)
+    refine (reach_andG (PB := fun M₁ lg₁ y psB MB lg' => Inv (k + 1) M₁ lg₁ ∧ P (k + 1) M₁ lg₁ y psB MB lg') hIK
+      (hA M lg hM)
+      (fun z ps M' lg' h => (hQ M lg z ps M' lg' hM h).1)
+      (fun z ps M₀ lg₀ M₁ hq hpf hz => by
+        have hI₁ := (hQ M lg z ps M₀ lg₀ hM hq).2.1 hz M₁ hpf
+        exact (hB M₁ lg₀ hI₁).mono fun _ _ _ _ h => ⟨hI₁, h⟩)
+      (fun M₁ lg₁ y psB MB lg' h => (hFr _ M₁ lg₁ y psB MB lg' hkn h.1 h.2).live)).mono ?_
+    rintro r ps' M' lg' (⟨ps, M₀, hq, -, rfl, rfl⟩ |
+      ⟨z, ps, M₀, M₁, lg₁, y, psB, MB, psf, -, -, -, ⟨hI₁, hPB⟩, hperm, hpf, rfl⟩)
+    · refine ⟨⟨by simp [PendsLive], by simp [PendsOut]⟩, fun h => absurd rfl h, fun _ => ?_⟩
+      obtain ⟨i, hi, h⟩ := (hQ M lg 0 ps M₀ lg' hM hq).2.2 rfl
+      exact ⟨i, by omega, h⟩
+    · obtain ⟨hl, ho⟩ := (hFr _ M₁ lg₁ y psB MB lg' hkn hI₁ hPB).live
+      refine ⟨⟨hl.perm_after hperm hpf, ho.perm_after hperm⟩, fun hr M₂ hpf' => ?_, fun hr => ?_⟩
+      · have hy : y ≠ 0 := by intro hy; simp [hy] at hr
+        exact hInv _ M₁ lg₁ y psB MB lg' M₂ hkn hI₁ hPB hy (hpf.perm_append hperm hpf')
+      · rcases Classical.em (y = 0) with hy | hy
+        · subst hy
+          exact ⟨k + 1, by omega, M₁, lg₁, psB, MB, lg', hI₁, hPB⟩
+        · simp [hy] at hr
+
+/-- **A chain of `&&`** (`reach_andG`): the same, the next operand running after a nonzero
+value. -/
+theorem OpReach.andChain (hIK : IKeep I K) {Inv : Nat → Mem → List Event → Prop}
+    {P : Nat → Mem → List Event → Int → List PendStore → Mem → List Event → Prop} {A : Ast.Expr}
+    {Ds : List (Ast.Expr × QualType × ValueCat × SrcPos)}
+    (hD : ∀ i D, (A :: Ds.map (·.1))[i]? = some D → ∀ M lg, Inv i M lg →
+      OpReach L E I W Q a D (fun M' lg' => M' = M ∧ lg' = lg) (P i M lg))
+    (hFr : ∀ i M lg r ps M' lg', i < Ds.length + 1 → Inv i M lg → P i M lg r ps M' lg' → PendsFr L a K ps M')
+    (hInv : ∀ i M lg z ps M' lg' M₁, i < Ds.length + 1 → Inv i M lg → P i M lg z ps M' lg' → z ≠ 0 →
+      PendsFired ps M' M₁ → Inv (i + 1) M₁ lg') :
+    ∀ M lg, Inv 0 M lg → OpReach L E I W Q a (andChain A Ds) (fun M' lg' => M' = M ∧ lg' = lg)
+      (AndCR K Inv P (Ds.length + 1)) := by
+  refine andChain_aux hIK hFr hInv Ds 0 A (P 0) (by omega) (fun j D hj => ?_) (hD 0 A rfl)
+    fun M lg r ps M' lg' hM h => ⟨(hFr 0 M lg r ps M' lg' (by omega) hM h).live, fun hr M₁ hpf => ?_, fun hr => ?_⟩
+  · rw [show 0 + 1 + j = j + 1 by omega]; exact hD (j + 1) D (by simpa using hj)
+  · exact hInv 0 M lg r ps M' lg' M₁ (by omega) hM h hr hpf
+  · subst hr; exact ⟨0, by omega, M, lg, ps, M', lg', hM, h⟩
+end
+
+/-! ### The facts of a call after the previous one -/
+
+/-- **A call's facts in a later memory**: the callee and the arguments as before, the memory
+sound, the designated function's block as it was, the arguments passable there. -/
+theorem CallOK.transport {L : Linked} {a : Act} {u : Nat} {sym : String} {d : FunctionDecl} {b : FunctionBody}
+    {fty : FunType} {bg : BlockId} {es : Array Ast.Expr} {vs : List Val} {m m' : Mem}
+    (h : CallOK L a u sym d b fty bg es vs m) (hok : MemOK m') (hb : m'.blocks bg = m.blocks bg)
+    (hp : ∀ v ∈ vs, Passable m' v) : CallOK L a u sym d b fty bg es vs m' :=
+  ⟨h.callee, h.fit, h.agree, hok, by obtain ⟨blk, h1, h2⟩ := h.fn; exact ⟨blk, hb.trans h1, h2⟩, hp⟩
+
+/-- **A memory fact that depends only on the blocks below `m₀'.next`** (the frame's entry
+memory): a callee's precondition's memory part that a call keeping the caller's memory and a
+store into a slot of the frame keep. -/
+def MemBelow (PM : Mem → Prop) (m₀' : Mem) : Prop :=
+  ∀ M M', PM M → (∀ b, b < m₀'.next → M'.blocks b = M.blocks b) → PM M'
+
+theorem memBelow_of_blocks {PM : Mem → Prop} {m₀' : Mem} {b : BlockId} (hb : b < m₀'.next)
+    (h : ∀ M M', PM M → M'.blocks b = M.blocks b → PM M') : MemBelow PM m₀' :=
+  fun M M' hP he => h M M' hP (he b hb)
+
+theorem MemBelow.and {PM PM' : Mem → Prop} {m₀' : Mem} (h : MemBelow PM m₀') (h' : MemBelow PM' m₀') :
+    MemBelow (fun M => PM M ∧ PM' M) m₀' :=
+  fun M M' hP he => ⟨h M M' hP.1 he, h' M M' hP.2 he⟩
+
+theorem MemBelow.const {p : Prop} {m₀' : Mem} : MemBelow (fun _ => p) m₀' := fun _ _ h _ => h
+
+/-- **Kept by a call and a store into the frame**: a call keeping the caller's memory (`KeepsOn`)
+from `M`, above the entry memory, then a store into a block at or above the entry memory's
+`next`. -/
+theorem MemBelow.after {PM : Mem → Prop} {m₀' M Mr : Mem} (h : MemBelow PM m₀') (hP : PM M)
+    (hle : m₀'.next ≤ M.next) {cs : List PlaceCon} (hk : KeepsOn M Mr [] cs) {bx n : Nat} {z : Int}
+    (hbx : m₀'.next ≤ bx) : PM (storeMem Mr bx n z) :=
+  h M _ hP fun b hb => by
+    rw [storeMem_blocks_ne (by intro he; subst he; bomega)]
+    exact hk.old b (by bomega) (by simp)
 
 end VerifiedCC.Logic.VCG
