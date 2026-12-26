@@ -646,17 +646,20 @@ theorem neE_val {L : Linked} {a : Act} {m : Mem} (hT : L.target = Target.x86_64_
     condVal ⟨L, a⟩ m neE = some (if o = oe then 0 else 1) := by
   have hl : m.aliveB b = true := aliveB_iff.mpr hal
   have hne : (CmpOp.ne == CmpOp.eq) = false := rfl
-  simp only [neE, condVal, ptrRd_val hT hbp hdp hp, ptrRd_val hT hbe hde he, hl]
+  simp only [neE, condVal, ptrRd_val hT hbp hdp hp, ptrRd_val hT hbe hde he, ptrEqVal_blk_self, hl]
   by_cases h : o = oe <;> simp [h, hne]
 
-/-- Two pointers into different blocks are outside `condVal` (their
-comparison may depend on the placement, `Mem.PtrEq.unknownMay`). -/
+/-- Two pointers into different blocks that the model does not keep
+apart (`apartB`: both alive, strictly inside, lifetimes overlapping,
+addresses apart) are outside `condVal` (their comparison may depend on
+the placement, `Mem.PtrEq.unknownMay`; one past the end of one may be
+the start of the other, C17 6.5.9p6). -/
 theorem neE_none {L : Linked} {a : Act} {m : Mem} (hT : L.target = Target.x86_64_linux) {bp be b b' o oe : Nat}
     (hbp : a.locals "p" = some bp) (hbe : a.locals "e" = some be) (hdp : declVol ⟨L, a⟩ (.local "p") = false)
     (hde : declVol ⟨L, a⟩ (.local "e") = false) (hp : ptrCellAt m bp 0 8 = some (.blk b o .whole))
-    (he : ptrCellAt m be 0 8 = some (.blk b' oe .whole)) (hb : b ≠ b') :
+    (he : ptrCellAt m be 0 8 = some (.blk b' oe .whole)) (hb : b ≠ b') (hap : apartB m b o b' oe = false) :
     condVal ⟨L, a⟩ m neE = none := by
-  simp [neE, condVal, ptrRd_val hT hbp hdp hp, ptrRd_val hT hbe hde he, hb]
+  simp [neE, condVal, ptrRd_val hT hbp hdp hp, ptrRd_val hT hbe hde he, ptrEqVal, hb, hap]
 
 /-- `*p != v`. -/
 theorem neV_val {L : Linked} {a : Act} {m : Mem} (hT : L.target = Target.x86_64_linux) {bp b o : Nat} {x v : Int}
@@ -791,7 +794,8 @@ theorem notOr_val {L : Linked} {a : Act} {m : Mem} (hT : L.target = Target.x86_6
   · simp [notOr, eqPQ, condVal, ptrRd_val hT hbp hdp hp, ptrRd_val hT hbq hdq hq, hl, h, heq]
   · have hr : condVal ⟨L, a⟩ m (rdU "n" tInt 51) = some n := condVal_of_pureVal (hn h)
     have hb : (o₁ == o₂) = false := by simpa using h
-    simp only [notOr, eqPQ, condVal, ptrRd_val hT hbp hdp hp, ptrRd_val hT hbq hdq hq, hl, h, hr, heq, hb]
+    simp only [notOr, eqPQ, condVal, ptrRd_val hT hbp hdp hp, ptrRd_val hT hbq hdq hq, ptrEqVal_blk_self, hl, h, hr, heq,
+      hb]
     by_cases h' : n = 0 <;> simp [h']
 
 /-- **`return !(p == q || n);` returns 0** for equal `p` and `q`,

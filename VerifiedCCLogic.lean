@@ -30,6 +30,9 @@ import VerifiedCCLogic.SubVals
 import VerifiedCCLogic.AssignC
 import VerifiedCCLogic.AssignAgg
 import VerifiedCCLogic.DoWhile
+import VerifiedCCLogic.Forms
+import VerifiedCCLogic.PtrCompound
+import VerifiedCCLogic.Comma
 import VerifiedCCLogic.CompoundLv
 import VerifiedCCLogic.AssignPreInc
 

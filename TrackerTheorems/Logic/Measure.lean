@@ -81,7 +81,8 @@ theorem esz_eq_ew_all (X : Ctx) (m : Mem) :
     | (obtain ⟨q, hq⟩ := isSome_iff'.mp hv
        rcases ptrVal_cases hq with ⟨a, cst, fe, _, ty, cat, loc, h, hd⟩ | ⟨a, i, sz, sub, ty, cat, loc, q, n, h, hq, hn, -⟩ |
          ⟨_, _, _, _, _, _, _, _, _, h, -⟩ | ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, h, hpt, hvf, hl, -⟩ |
-         ⟨_, _, _, _, _, _, _, _, h, hq, -⟩ | ⟨_, _, _, _, h, hl⟩ | ⟨_, _, _, _, _, _, _, h, hq, -⟩ <;>
+         ⟨_, _, _, _, _, _, _, _, h, hq, -⟩ | ⟨_, _, _, _, h, hl⟩ | ⟨_, _, _, _, _, _, _, h, hq, -⟩ |
+         ⟨_, _, _, _, _, _, _, h, -, hq | ⟨-, hq, -⟩⟩ <;>
          cases h <;>
          first
            | (rcases decayPtr_some ‹decayPtr _ _ _ = _› with ⟨r, t, l, b, blk, rfl, -⟩ | ⟨r, tv, lv, c, i, t, l, b, blk, rfl, -⟩ |
@@ -135,6 +136,7 @@ theorem PE.μ_eq {X : Ctx} {m : Mem} {e : Ast.Expr} {r : RExpr} (h : PE X m e r)
   | addrOf _ _ ih => simp [μ, μl, W, Wl, ih]
   | pconv _ _ ih => simp [μ, μl, W, Wl, ih]
   | pcast _ _ ih => simp [μ, μl, W, Wl, ih]
+  | pnull _ _ ih => simp [μ, μl, W, Wl, ih]
 
 theorem μl_set {kids : List RExpr} {i : Nat} {k k' : RExpr} (hk : kids[i]? = some k) (h : μ k' < μ k) :
     μl (kids.set i k') < μl kids := by

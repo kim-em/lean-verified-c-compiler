@@ -41,9 +41,13 @@ theorem consBelow (ho : Observed m m') (hf : Mem.Fresh m) {N : Nat} (hN : m.next
   intro c hcm
   rw [hc] at hcm
   rcases List.mem_append.mp hcm with hcm | hcm
-  · obtain ⟨b, o₁, o₂, hal, rfl⟩ := hcs c hcm
-    have := Nat.lt_of_lt_of_le (lt_next hf hal) hN
-    exact ⟨this, this⟩
+  · have hlt : ∀ {b}, m.isAlive b → b < N := fun hal => Nat.lt_of_lt_of_le (lt_next hf hal) hN
+    cases hcs c hcm with
+    | sameBlock hal => exact ⟨hlt hal, hlt hal⟩
+    | nullR hal => exact ⟨hlt hal, trivial⟩
+    | nullL hal => exact ⟨trivial, hlt hal⟩
+    | addr => exact ⟨trivial, trivial⟩
+    | apart _ h₁ h₂ ha₁ ha₂ => exact ⟨hlt ⟨_, h₁, ha₁⟩, hlt ⟨_, h₂, ha₂⟩⟩
   · exact h c hcm
 
 theorem minv (ho : Observed m m') (h : MInv m) : MInv m' where
@@ -93,8 +97,7 @@ theorem Keeps.observed {m₀ m₁ m₂ : Mem} (hk : Keeps m₀ m₁) (ho : Obser
   have hcon : m₁.constraints = m₀.constraints := by
     have := congrArg Mem.constraints hk.rest; simpa using this
   refine ⟨{ m₀ with constraints := cs ++ m₀.constraints }, ⟨cs, rfl, fun c hc => ?_⟩, ?_⟩
-  · obtain ⟨b, o₁, o₂, ⟨blk, hb, hal⟩, rfl⟩ := hcs c hc
-    refine ⟨b, o₁, o₂, ⟨blk, ?_, hal⟩, rfl⟩
+  · refine (hcs c hc).mono fun b blk hb hal => ⟨blk, ?_, hal, rfl, rfl, rfl⟩
     by_cases hlt : b < m₀.next
     · rw [← hk.old b hlt]; exact hb
     · rw [(hk.dead b blk (Nat.le_of_not_lt hlt) hb).1] at hal; cases hal
@@ -128,12 +131,12 @@ theorem Observed.setMem {m m' : Mem} (h : Observed m m') (b : BlockId) (off : Na
   refine ⟨cs, ?_, fun c hcs => ?_⟩
   · unfold VerifiedCC.Logic.setMem
     cases m.blocks b <;> simp [Mem.update]
-  · obtain ⟨b', o₁, o₂, ⟨blk, hb', hal⟩, rfl⟩ := hc c hcs
-    refine ⟨b', o₁, o₂, ?_, rfl⟩
+  · refine (hc c hcs).mono fun b' blk hb' hal => ?_
     by_cases e : b' = b
     · subst e
-      exact ⟨_, setMem_blocks_self hb', by simpa [Mem.setBytes] using hal⟩
-    · exact ⟨blk, by rw [setMem_blocks_ne e, hb'], hal⟩
+      exact ⟨_, setMem_blocks_self hb', by simpa [Mem.setBytes] using hal, by simp [Mem.setBytes],
+        by simp [Mem.setBytes], by simp [Mem.setBytes]⟩
+    · exact ⟨blk, by rw [setMem_blocks_ne e, hb'], hal, rfl, rfl, rfl⟩
 
 /-- Frees commute with setting the constraints. -/
 theorem freeAll_setCons (cs : List PlaceCon) :
