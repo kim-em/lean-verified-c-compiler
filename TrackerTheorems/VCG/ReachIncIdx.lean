@@ -89,14 +89,14 @@ variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : 
   {m₀ : Mem} {A : Act} {Sc : List Scope} {M : Mem} {kk : Cont} {stk : List Frame}
 
 /-- **`while (O[I] op R) body`** for `I` a `++`/`--` of an integer slot `x`
-(`vcg_whileIdxF`), `O`'s value fixed (`PtrFixed`), under `I`. -/
-theorem reach_vcg_whileIdxF (hIK : IKeep I K) (hF : Fr L m₀ A Sc M) {x : String} {s : Slot} (hl : look Sc x = some s) {n : Nat}
+(`vcg_whileIdx`), under `I`. -/
+theorem reach_vcg_whileIdx (hIK : IKeep I K) (hF : Fr L m₀ A Sc M) {x : String} {s : Slot} (hl : look Sc x = some s) {n : Nat}
     {sg : Bool} {al : Nat} (hlay : s.lay = .int n sg al) {z : Int} (hv : s.v = .int z) {t : QualType}
     {l : SrcPos} (hlo : LayOK L A t (.int n sg al)) {kl : IntKind} (hkl : t.ty = .int kl) {pre inc : Bool}
     {kd : ArithKind} {ct : QualType} {fe : Bool} {kc : IntKind} {sg' : Bool} {w : Nat} {r : Int}
     (hct : ct.ty = .int kc) (hkd : arithIntOf kd = some (sg', w))
     (har : intArith (if inc then .add else .sub) sg' w (convInt L.target kc z) 1 = some r)
-    {O : Ast.Expr} {bo : BlockId} {off : Nat} {p : Ptr} (hO : ptrVal ⟨L, A⟩ M O = some p) (hfx : PtrFixed M p bo off)
+    {O : Ast.Expr} {bo : BlockId} {off : Nat} (hO : ptrVal ⟨L, A⟩ M O = some (.blk bo off .whole))
     (hagO : ∀ e₀, Sub e₀ O → ValsAgree ⟨L, A⟩ (storeMem M s.b n (convInt L.target kl r)) M e₀)
     (havO : LoadsAvoid ⟨L, A⟩ M s.b O)
     {ne : Nat} {sge : Bool} {len : Nat} {f : Nat → Int} (hAr : IntsAt M bo off ne sge len f) (hne : bo ≠ s.b)
@@ -145,7 +145,7 @@ theorem reach_vcg_whileIdxF (hIK : IKeep I K) (hF : Fr L m₀ A Sc M) {x : Strin
       w := .int 0, bs := [] }
   have hS : S.PtrOK L A M :=
     { inc := ⟨⟨.local s.x, t, l, rfl, hok.loc, hlo.1, hok.vol, hlo.2, hkl⟩, hva.2, kc, sg', w, hct, hkd, har⟩
-      ptr := ⟨p, hO, hfx⟩
+      ptr := hO
       add := by
         show addPtr M _ ((if false then -incVal L.target pre kl z r else incVal L.target pre kl z r) * ne) = _
         simp only [Bool.false_eq_true, ↓reduceIte]; rw [hk, show ((k : Int) * (ne : Int)) = ((ne * k : Nat) : Int) by
@@ -169,15 +169,15 @@ theorem reach_vcg_whileIdxF (hIK : IKeep I K) (hF : Fr L m₀ A Sc M) {x : Strin
   exact reach_whileIdx (S := S) (D := D) (C := C) hIK hS hD hC hnk hI (fun hz => ht hz _ hF') (fun hz => hf hz _ hF')
 
 /-- **`if (O[I] op R) tb else eb`** for `I` a `++`/`--` of an integer slot
-`x`, `O`'s value fixed (`PtrFixed`), under `I`: the branch taken, `x`
+`x` (`reach_vcg_whileIdx`'s premises), under `I`: the branch taken, `x`
 updated. -/
-theorem reach_vcg_iteIdxF (hIK : IKeep I K) (hF : Fr L m₀ A Sc M) {x : String} {s : Slot} (hl : look Sc x = some s) {n : Nat}
+theorem reach_vcg_iteIdx (hIK : IKeep I K) (hF : Fr L m₀ A Sc M) {x : String} {s : Slot} (hl : look Sc x = some s) {n : Nat}
     {sg : Bool} {al : Nat} (hlay : s.lay = .int n sg al) {z : Int} (hv : s.v = .int z) {t : QualType}
     {l : SrcPos} (hlo : LayOK L A t (.int n sg al)) {kl : IntKind} (hkl : t.ty = .int kl) {pre inc : Bool}
     {kd : ArithKind} {ct : QualType} {fe : Bool} {kc : IntKind} {sg' : Bool} {w : Nat} {r : Int}
     (hct : ct.ty = .int kc) (hkd : arithIntOf kd = some (sg', w))
     (har : intArith (if inc then .add else .sub) sg' w (convInt L.target kc z) 1 = some r)
-    {O : Ast.Expr} {bo : BlockId} {off : Nat} {p : Ptr} (hO : ptrVal ⟨L, A⟩ M O = some p) (hfx : PtrFixed M p bo off)
+    {O : Ast.Expr} {bo : BlockId} {off : Nat} (hO : ptrVal ⟨L, A⟩ M O = some (.blk bo off .whole))
     (hagO : ∀ e₀, Sub e₀ O → ValsAgree ⟨L, A⟩ (storeMem M s.b n (convInt L.target kl r)) M e₀)
     (havO : LoadsAvoid ⟨L, A⟩ M s.b O)
     {ne : Nat} {sge : Bool} {len : Nat} {f : Nat → Int} (hAr : IntsAt M bo off ne sge len f) (hne : bo ≠ s.b)
@@ -221,7 +221,7 @@ theorem reach_vcg_iteIdxF (hIK : IKeep I K) (hF : Fr L m₀ A Sc M) {x : String}
       w := .int 0, bs := [] }
   have hS : S.PtrOK L A M :=
     { inc := ⟨⟨.local s.x, t, l, rfl, hok.loc, hlo.1, hok.vol, hlo.2, hkl⟩, hva.2, kc, sg', w, hct, hkd, har⟩
-      ptr := ⟨p, hO, hfx⟩
+      ptr := hO
       add := by
         show addPtr M _ ((if false then -incVal L.target pre kl z r else incVal L.target pre kl z r) * ne) = _
         simp only [Bool.false_eq_true, ↓reduceIte]; rw [hk, show ((k : Int) * (ne : Int)) = ((ne * k : Nat) : Int) by
@@ -243,48 +243,6 @@ theorem reach_vcg_iteIdxF (hIK : IKeep I K) (hF : Fr L m₀ A Sc M) {x : String}
   have hC : C.OK L A M S := { kc := hkc, rv := hR, agR := hag, avR := hav }
   have hF' := hw ▸ hF.store hl hlay (convInt L.target kl r)
   exact reach_iteIdx (S := S) (D := D) (C := C) hIK hS hD hC hnk hI (hbr _ hF')
-
-/-- **`while (O[I] op R) body`** for `I` a `++`/`--` of an integer slot `x`
-(`vcg_whileIdx`), under `I`. -/
-theorem reach_vcg_whileIdx (hIK : IKeep I K) (hF : Fr L m₀ A Sc M) {x : String} {s : Slot} (hl : look Sc x = some s) {n : Nat}
-    {sg : Bool} {al : Nat} (hlay : s.lay = .int n sg al) {z : Int} (hv : s.v = .int z) {t : QualType}
-    {l : SrcPos} (hlo : LayOK L A t (.int n sg al)) {kl : IntKind} (hkl : t.ty = .int kl) {pre inc : Bool}
-    {kd : ArithKind} {ct : QualType} {fe : Bool} {kc : IntKind} {sg' : Bool} {w : Nat} {r : Int}
-    (hct : ct.ty = .int kc) (hkd : arithIntOf kd = some (sg', w))
-    (har : intArith (if inc then .add else .sub) sg' w (convInt L.target kc z) 1 = some r)
-    {O : Ast.Expr} {bo : BlockId} {off : Nat} (hO : ptrVal ⟨L, A⟩ M O = some (.blk bo off .whole))
-    (hagO : ∀ e₀, Sub e₀ O → ValsAgree ⟨L, A⟩ (storeMem M s.b n (convInt L.target kl r)) M e₀)
-    (havO : LoadsAvoid ⟨L, A⟩ M s.b O)
-    {ne : Nat} {sge : Bool} {len : Nat} {f : Nat → Int} (hAr : IntsAt M bo off ne sge len f) (hne : bo ≠ s.b)
-    (h0 : 0 ≤ incVal L.target pre kl z r) (hlt : incVal L.target pre kl z r < len)
-    {tyI : QualType} {catI : ValueCat} {locI : SrcPos} {tP : QualType} {catP : ValueCat} {locP : SrcPos}
-    {sb : Bool} {tL : QualType} {lL : SrcPos} {kC : IntKind} (htL : tL.ty = .int kC)
-    (htv : tL.quals.volatile = false) (hacc : accessOf L.target (L.enums A.unit) tL = some (.int ne sge, ne))
-    (hvol : volFree ⟨L, A⟩ (.mk (.deref (.mk (.ptrAdd O (.mk (.incDec pre inc (.mk (.var (.local x)) t .lvalue l)
-      kd ct fe) tyI catI locI) ne false) tP catP locP) sb) tL .lvalue lL) = true)
-    {cL fL : Bool} {rL : List ConvKind} {tC : QualType} {catC : ValueCat} {lC : SrcPos} (htC : tC.ty = .int kC)
-    {o : CmpOp} {kcm : CmpKind} {R : Ast.Expr} {fe' : Bool} {ty : QualType} {cat : ValueCat} {loc : SrcPos}
-    {y : Int} (hkc : cmpIsInt kcm) (hR : pureVal ⟨L, A⟩ M R = some y)
-    (hag : ∀ e₀, Sub e₀ R → ValsAgree ⟨L, A⟩ (storeMem M s.b n (convInt L.target kl r)) M e₀)
-    (hav : LoadsAvoid ⟨L, A⟩ M s.b R) {v' : Int} (hw : wrapInt sg n (convInt L.target kl r) = v')
-    {body : Stmt}
-    (hK : ∀ b, K b → b < m₀.next)
-    (hI : I (.stmt (.while (.mk (.cmp o kcm (.mk (.conv .lvalue (.mk (.deref (.mk (.ptrAdd O
-        (.mk (.incDec pre inc (.mk (.var (.local x)) t .lvalue l) kd ct fe) tyI catI locI) ne false) tP catP locP)
-        sb) tL .lvalue lL) cL fL rL) tC catC lC) R fe') ty cat loc) body) kk A stk M, log))
-    (ht : cmpRes o (f (incVal L.target pre kl z r).toNat) y ≠ 0 → ∀ M', Fr L m₀ A (upd Sc x (.int v')) M' →
-      I (.stmt body (.loopWhile (.mk (.cmp o kcm (.mk (.conv .lvalue (.mk (.deref (.mk (.ptrAdd O
-        (.mk (.incDec pre inc (.mk (.var (.local x)) t .lvalue l) kd ct fe) tyI catI locI) ne false) tP catP locP)
-        sb) tL .lvalue lL) cL fL rL) tC catC lC) R fe') ty cat loc) body kk) A stk M', log) →
-      Reach (openLTS L E) I W Q (.stmt body (.loopWhile (.mk (.cmp o kcm (.mk (.conv .lvalue (.mk (.deref (.mk (.ptrAdd O
-        (.mk (.incDec pre inc (.mk (.var (.local x)) t .lvalue l) kd ct fe) tyI catI locI) ne false) tP catP locP)
-        sb) tL .lvalue lL) cL fL rL) tC catC lC) R fe') ty cat loc) body kk) A stk M', log))
-    (hf : cmpRes o (f (incVal L.target pre kl z r).toNat) y = 0 → ∀ M', Fr L m₀ A (upd Sc x (.int v')) M' →
-      I (.stmt .null kk A stk M', log) → Reach (openLTS L E) I W Q (.stmt .null kk A stk M', log)) :
-    Reach (openLTS L E) I W Q (.stmt (.while (.mk (.cmp o kcm (.mk (.conv .lvalue (.mk (.deref (.mk (.ptrAdd O
-        (.mk (.incDec pre inc (.mk (.var (.local x)) t .lvalue l) kd ct fe) tyI catI locI) ne false) tP catP locP)
-        sb) tL .lvalue lL) cL fL rL) tC catC lC) R fe') ty cat loc) body) kk A stk M, log) :=
-  reach_vcg_whileIdxF hIK hF hl hlay hv hlo hkl hct hkd har hO (.blk _ _) hagO havO hAr hne h0 hlt htL htv hacc hvol htC hkc hR hag hav hw hK hI ht hf
 
 end
 
