@@ -56,7 +56,8 @@ theorem reach_vcg_iteAsgLtS (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {lhs 
   let J : ACmp := ⟨lhs, rhs, tyA, catA, locA, o, kcm, R, fe', ty, cat, loc, b, asgLPend b off bs,
     VerifiedCC.Logic.setMem M b off bs, v, y⟩
   have hS : J.OK L A M := { asg := AsgL.asgOK ha, kc := hkc, rv := hR, agR := hag, avR := hav }
-  exact reach_iteAsgV (S := J) hIK hS hKb hI (h _ (hF.setMemS_lt hb hst off) (by simpa using hK))
+  exact reach_iteAsgV (S := J) hIK hS hKb hI
+    (h _ (hF.setMemS_lt hb hst off (ha.ambJoin hF.base.ok)) (by simpa using hK))
 
 end
 
