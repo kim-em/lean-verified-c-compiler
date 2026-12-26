@@ -8575,9 +8575,20 @@ non-volatile lvalue), so no access is silent (`vol_read_not_silent`,
   admits a prototyped definition's volatile parameter of the slice's
   volatile objects since the third volatile flip, whose incoming type the
   frontend records as the qualified declared one (*What the intake
-  admits*, [automatic objects and parameters](#volatile-locals)); a K&R
-  definition's stays refused, a completeness limit
-  (docs/COMPLETENESS.md). <a id="c17-59"></a>*More defined than C17 (6.5.2.2p4, 6.9.1p10): forbids* emitting the volatile parameter writes in another order than the parameter list's, an order the trace observes.
+  admits*, [automatic objects and parameters](#volatile-locals)). Since
+  #1679 it also admits a K&R definition's volatile parameter of
+  those types that the default argument promotions leave unchanged
+  (6.3.1.1p2, 6.5.2.2p6: of the slice's volatile integer objects, all
+  but the character and `short` types; `int f(b) volatile int b;`), the
+  promoted ones staying refused. The frontend represents its received
+  type (`Param.incoming`) as the corresponding unqualified integer type
+  (`int` here). A function type with a prototype is compatible with the
+  definition's (6.7.6.3p15) when the return types are compatible, the
+  prototype has no ellipsis and as many parameters as the definition,
+  and each parameter's type, top-level qualifiers ignored, is compatible
+  with the promoted declared one; the argument is converted to the
+  parameter's type on entry (6.9.1p10), and the parameter is bound and
+  initialised as a prototyped one is (`volEntry`, `Step.initVol`). <a id="c17-59"></a>*More defined than C17 (6.5.2.2p4, 6.9.1p10): forbids* emitting the volatile parameter writes in another order than the parameter list's, an order the trace observes.
 * **Undefined behaviour.** A volatile access with no step is undefined
   (`Step.volUB`): a dead, out-of-bounds or misaligned access, or one with
   empty provenance (`vol_misaligned_ub`, `vol_misaligned_step_ub`), the clauses of an ordinary
@@ -9064,7 +9075,10 @@ domain):
   `vol_locals_admitted`, tests/intake/accept/volatile-locals.c,
   volatile-int-param.c and retmem-volatile-param.c, and
   tests/lean/VolLocalTests.lean's instance of Theorem 2'). Its
-  completeness limits, each refused (`slice.volatile` but the K&R one;
+  completeness limits, each refused (`slice.volatile`, but
+  `slice.function` for the promotion mismatch of the promoted K&R ones,
+  to which independent checks can add `slice.volatile`: R1 for a
+  `volatile float`, R2 for a `const volatile short`;
   `vol_locals_refused`, `vol_local_leaf_refused`, tests/intake/reject/volatile-local-*.c):
   * one not of those shapes (`_Bool`, a pointer, a structure or union,
     a floating type; `Slice.checkObjTyV`), and a store into one;
@@ -9083,11 +9097,22 @@ domain):
     volatile writes with their events (`Step.initZeroVol`), but the
     lowering's zero path is ordinary `init` instructions; a volatile
     string step has no rule (`Step.initString`, [`c17-138`](#c17-138));
-  * a parameter of a K&R definition (`int f(b) volatile int b; { ... }`,
-    `slice.type`; tests/intake/reject/volatile-param-knr.c; docs/COMPLETENESS.md):
-    the frontend's incoming annotation is the promoted argument's type,
-    `int`, while the parameter object's declared type is `volatile int`,
-    and the received-type comparison refuses the difference;
+  * a parameter of a K&R definition of a type the default argument
+    promotions change (`volatile char` or `volatile short`, received as an
+    `int`, `slice.function`, tests/intake/reject/volatile-param-knr.c; a
+    `volatile float`, received as a `double`, refused by `slice.volatile`
+    too; docs/COMPLETENESS.md), as a plain `char` one is
+    (knr-char-param.c). A K&R definition's volatile parameter of one of
+    the slice's automatic volatile objects (`Slice.autoVolTy`: `volatile
+    int`, `unsigned`, `long`, `unsigned long`, `long long`, `unsigned long
+    long`, which the promotions leave unchanged; `int f(b) volatile int b;
+    { ... }`, received as an `int`) is admitted since #1679, subject
+    to the other checks of the function, and initialised
+    at entry as a prototyped one is: `Slice.checkFunction` checks its
+    declared type without its volatile qualifiers (`Slice.QualType.unVol`)
+    and compares that with the received type as recorded
+    (`Param.incoming`), in a K&R definition only (`FunctionBody.knr`),
+    and `checkLocal` checks the declared type as above (tests/intake/accept/volatile-param-knr.c);
   * a member access rooted at one (`Slice.checkVolMembers`, as for a
     global below; `Admit.localPaths`): the root guard catches a member
     operand reached through an otherwise admitted cast (`((struct S
@@ -14730,9 +14755,11 @@ numbers here are C17's (unchanged from C11).
   nothing in the statements changes. The intake applies its ordinary
   function checks to a `main` with parameters and adds no check of its
   own for the hosted forms, as before: a form `ArgvParams` boots can
-  still be refused for other reasons (a `const volatile` parameter, or a
-  `volatile` one of a K&R definition, outside the slice, *What the
-  intake admits*). The freestanding link, whose
+  still be refused for other reasons (a `const volatile` parameter, or
+  a volatile pointer object such as `char **volatile argv`, outside the
+  slice's volatile objects, *What the intake admits*); a K&R `main` with
+  a `volatile int argc` is admitted since #1679 (C17 5.1.2.2.1p1,
+  6.7.6.3p15; tests/intake/accept-libc/main-knr-volatile.c). The freestanding link, whose
   startup code calls `main` with no arguments, still refuses it
   (`Driver/CLinkCheck.lean`, `mainProblem`).
 * **The target side** (not modelled yet). On x86-64 Linux the process

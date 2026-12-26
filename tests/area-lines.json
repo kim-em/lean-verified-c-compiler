@@ -2453,7 +2453,7 @@
   ]
  },
  "tests/run.sh": {
-  "digest": "a35b52f31117be6d163314dbca7558538852bbffa45f82522ba611c88d9953b7",
+  "digest": "ddd91b318a19a8018886f54b8cedb4b7394eb0b858794968862837988b1fa129",
   "none": [
    "#     Compare-and-branch (OPT.md B3): a branch whose condition is a",
    "if python3 -I -c 'import sys",
@@ -2872,6 +2872,11 @@
    "for c in \"va-copy-env.c|16:$vc_re|2|operand (slice.expr)\" \"va-copy-env.c|16:$vp_re|2|cast (slice.va-list-ptr)\"; do",
    "for t in \"twin-get twin-call foreign.o:twin-get.c:10:\" \"twin-flex-get twin-flex-call :twin-flex-get.c:10:\" \\\n\"ext-bind-twin-a ext-bind-twin-b foreign.o:ext-bind-twin-a.c:15:\" \\\n\"twin-packed-get twin-packed-call :twin-packed-get.c:10:\"; do",
    "pass \"intake: memcpy-volatile-dst.c is refused for its operand alone\"",
+   "pass \"intake: volatile-param-knr.c has exactly its two slice.function refusals\"",
+   "# (accept/volatile-param-knr.c); a volatile short one, which the",
+   "# slice since #1679, accept/volatile-param-knr.c). From the loop's",
+   "# volatile-param-knr.c has exactly its two refusals, both slice.function",
+   "else fail \"intake: volatile-param-knr.c: expected exactly two slice.function refusals; got: $(head -5 \"$e\" 2>/dev/null)\"; fi",
    "e=\"$out/reject-memcpy-volatile-dst.c.err\"; mvp=\"$root/tests/intake/reject/memcpy-volatile-dst.c\"",
    "#   branch on comparisons, so its counts differ from b.c's, which has",
    "#   unit, each the unit's own compilation's (a.c's main promotes its",
