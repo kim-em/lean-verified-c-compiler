@@ -1589,9 +1589,17 @@ theorem MRAt.decomp : ∀ {fl k n code r n'}, MRAt X G ρ m fl k n code r n' →
   -- At `vla := false` no variably modified node is typed (`not_srcT_vm`).
   | _, _, _, _, _, _, .vlaSizeof .., _, _, ht | _, _, _, _, _, _, .vmPtrAdd .., _, _, ht
   | _, _, _, _, _, _, .vmPtrAddSz .., _, _, ht | _, _, _, _, _, _, .vmPtrDiff .., _, _, ht
-  | _, _, _, _, _, _, .vmPtrDiffSz .., _, _, ht => by
+  | _, _, _, _, _, _, .vmPtrDiffSz .., _, _, ht | _, _, _, _, _, _, .vmPtrCompound .., _, _, ht
+  | _, _, _, _, _, _, .vmPtrCompoundSz .., _, _, ht | _, _, _, _, _, _, .vmPtrIncDec .., _, _, ht
+  | _, _, _, _, _, _, .vmPtrIncDecSz .., _, _, ht => by
     obtain ⟨⟨_, _, h⟩, -⟩ := tr_op ht
     exact (not_srcT_vm rfl h).elim
+  | _, _, _, _, _, _, .vlaBound .., _, _, ht => by
+    obtain ⟨⟨_, _, h⟩, -⟩ := tr_op ht
+    exact (not_srcT_vlaBound h).elim
+  | _, _, _, _, _, _, .vlaBoundRight .., _, _, ht => by
+    cases ht with
+    | seqd hn _ => obtain ⟨_, _, h⟩ := hn; exact (not_srcT_vlaBound h).elim
 
 theorem MLAt.decomp : ∀ {fl k n code p n'}, MLAt X G ρ m fl k n code p n' → code ≠ [] → GR L a k → TRAt Y ⟨fl, vo, false, am⟩ k →
     DecompAt L a X G Y ρ m ⟨fl, vo, false, am⟩ k n code (MLPAt X G fl n p n')
