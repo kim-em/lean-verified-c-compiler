@@ -2,7 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import TrackerTheorems.VCG.AmbConv
+import TrackerTheorems.VCG.AmbRedA
 
 /-!
 # The value, arithmetic, comparison and sequencing rules, real against view
@@ -837,6 +837,147 @@ theorem heldBytes_view {c : Chunk} {blk : Block} {cs : Nat → AByte} {off : Nat
 
 end
 
+/-! ### Loads that leave memory as it was -/
+
+/-- `m'` is `m` but for blocks' addresses and exposure: the same choices,
+constraints and contents. -/
+structure Frame (m m' : Mem) : Prop where
+  choice : m'.ambChoice = m.ambChoice
+  cons : m'.constraints = m.constraints
+  blocks : ∀ x, (m'.blocks x).map Block.contents = (m.blocks x).map Block.contents
+
+theorem Frame.refl (m : Mem) : Frame m m := ⟨rfl, rfl, fun _ => rfl⟩
+
+theorem Frame.trans {m₁ m₂ m₃ : Mem} (h₁ : Frame m₁ m₂) (h₂ : Frame m₂ m₃) : Frame m₁ m₃ :=
+  ⟨h₂.choice.trans h₁.choice, h₂.cons.trans h₁.cons, fun x => (h₂.blocks x).trans (h₁.blocks x)⟩
+
+theorem Frame.update {m : Mem} {x : BlockId} {blk blk' : Block} (hx : m.blocks x = some blk)
+    (hc : blk'.contents = blk.contents) : Frame m (m.update x blk') := by
+  refine ⟨rfl, rfl, fun y => ?_⟩
+  by_cases e : y = x
+  · subst e; simp [Mem.update, hx, hc]
+  · simp [Mem.update, e]
+
+theorem frame_reveal {m m' : Mem} {b : BlockId} {a : Nat} (h : Reveal m b m' a) : Frame m m' := by
+  cases h with
+  | known => exact Frame.refl _
+  | fresh hb => exact Frame.update hb rfl
+
+theorem frame_expose {m m' : Mem} {b : BlockId} {a : Nat} (h : Expose m b m' a) : Frame m m' := by
+  cases h with
+  | mk hr hb => exact (frame_reveal hr).trans (Frame.update hb rfl)
+
+theorem frame_ptrToInt {m m' : Mem} {q : Ptr} {v : BitVec 64} (h : PtrToInt m q m' v) : Frame m m' := by
+  cases h with
+  | blk _ _ he => exact frame_expose he
+  | addr => exact Frame.refl _
+  | amb he => exact frame_expose he
+
+theorem frame_revealDead {m m' : Mem} {q : Ptr} (h : RevealDead m q m') : Frame m m' := by
+  cases h with
+  | fresh hb => exact Frame.update hb rfl
+  | _ => exact Frame.refl _
+
+theorem frame_revealPtr {m m' : Mem} {q : Ptr} (h : RevealPtr m q m') : Frame m m' := by
+  cases h with
+  | blk hr => exact frame_reveal hr
+  | addr => exact Frame.refl _
+  | amb hr => exact frame_reveal hr
+
+theorem frame_exposeFrags {m m' : Mem} {bs : List AByte} (h : ExposeFrags m bs m') : Frame m m' := by
+  induction h with
+  | nil => exact Frame.refl _
+  | fragLive _ h₁ _ ih => exact (frame_ptrToInt h₁).trans ih
+  | fragDead _ h₁ _ ih => exact (frame_revealDead h₁).trans ih
+  | other _ _ ih => exact ih
+
+theorem frame_revealFrags {m m' : Mem} {bs : List AByte} (h : RevealFrags m bs m') : Frame m m' := by
+  induction h with
+  | nil => exact Frame.refl _
+  | fragLive _ h₁ _ ih => exact (frame_revealPtr h₁).trans ih
+  | fragDead _ h₁ _ ih => exact (frame_revealDead h₁).trans ih
+  | other _ _ ih => exact ih
+
+theorem frame_bumpAmb (m : Mem) : Frame m m.bumpAmb := ⟨rfl, rfl, fun _ => rfl⟩
+
+theorem frame_decode {m m' : Mem} {c : Chunk} {bs : List AByte} {v : Val} (h : Decode m c bs m' v) : Frame m m' := by
+  cases h with
+  | ptrWhole => exact Frame.refl _
+  | ptrInts _ hr => exact (frame_revealFrags hr).trans (frame_bumpAmb _)
+  | int he => exact frame_exposeFrags he
+  | bool he => exact frame_exposeFrags he
+  | flt he => exact frame_exposeFrags he
+  | cplx he => exact frame_exposeFrags he
+  | indet _ _ he => exact frame_exposeFrags he
+  | ptrIndet _ hr => exact frame_revealFrags hr
+  | fnWhole => exact Frame.refl _
+  | fnInts _ hr => exact frame_revealFrags hr
+  | fnIndet _ hr => exact frame_revealFrags hr
+
+theorem commit_frame (m : Mem) (p : Ptr) (c : Bool) : (m.commit p c).constraints = m.constraints ∧
+    ∀ x, (m.commit p c).blocks x = m.blocks x := by
+  obtain ⟨f, e⟩ := commit_eta m p c
+  rw [e]; exact ⟨rfl, fun _ => rfl⟩
+
+/-- A memory is determined by what `MRel` leaves free, given the rest. -/
+theorem mem_eq_of {V V' : Mem} (hb : V'.blocks = V.blocks) (hc : V'.ambChoice = V.ambChoice)
+    (hk : V'.constraints = V.constraints) {B : BlockId → Option Block} {A : Nat → Option Bool} {C : List PlaceCon}
+    (hr : { V' with blocks := B, ambChoice := A, constraints := C } = { V with blocks := B, ambChoice := A, constraints := C }) :
+    V' = V := by
+  cases V; cases V'
+  simp only [Mem.mk.injEq] at hr hb hc hk ⊢
+  simp_all
+
+section
+variable {K : List Nat} {M V : Mem}
+
+/-- **A real load that leaves memory as it was is one in the view**,
+also leaving the view's memory as it was. -/
+theorem MRel.load_same (h : MRel K M V) {p pv : Ptr} (hp : PRel K M p pv) {c : Chunk} {al b off : Nat} {x : Val}
+    (hl : M.Load c al p b off M x) : ∃ xv, V.Load c al pv b off V xv := by
+  obtain ⟨V', xv, hl', h', -, -⟩ := h.load0 (plIff K) hp hl
+  refine ⟨xv, ?_⟩
+  -- the real commit is no change
+  have hcm : (M.commit p true).ambChoice = M.ambChoice := by
+    cases hl with
+    | mk _ _ hd => exact (frame_decode hd).choice.symm
+  have hcv : V.commit pv true = V := by
+    rcases hp with ⟨rfl, hn⟩ | ⟨b₁, b₂, i, s, rfl, -, -, rfl⟩
+    · cases p with
+      | blk => rfl
+      | addr => rfl
+      | amb b₁ b₂ i s =>
+        have hi : M.choiceOf i ≠ none := by
+          intro hn'
+          have e := congrFun hcm (M.ambRep i)
+          simp [Mem.commit, hn'] at e
+          simp [Mem.choiceOf] at hn'
+          rw [hn'] at e; cases e
+        have hv : V.choiceOf i ≠ none := by rw [h.choice i (hn _ _ _ _ rfl)]; exact hi
+        simp [Mem.commit, hv]
+    · rfl
+  have hfv : Frame V V' := by
+    cases hl' with
+    | mk _ _ hd =>
+      have := frame_decode hd
+      rw [hcv] at this; exact this
+  have he : V' = V := by
+    refine mem_eq_of (funext fun x => ?_) hfv.choice hfv.cons (h'.rest.trans h.rest.symm)
+    have hx := hfv.blocks x
+    rcases h.blocks x with ⟨h₁, h₂⟩ | ⟨blk, blkv, h₁, h₂, cs, rfl, -⟩
+    · rcases h'.blocks x with ⟨-, h₃⟩ | ⟨_, _, h₃, h₄, -⟩
+      · rw [h₂, h₃]
+      · rw [h₁] at h₃; cases h₃
+    · rcases h'.blocks x with ⟨h₃, -⟩ | ⟨blk', blkv', h₃, h₄, cs', rfl, -⟩
+      · rw [h₁] at h₃; cases h₃
+      · rw [h₁] at h₃; cases h₃
+        rw [h₂, h₄] at hx ⊢
+        simp only [Option.map_some, Option.some.injEq] at hx
+        rw [show cs' = cs from hx]
+  rw [he] at hl'; exact hl'
+
+end
+
 /-! ### Undefined behaviour
 
 `RedUBSim.C` for each `RedUB` rule. The rules that cannot fire on a
@@ -1122,17 +1263,53 @@ theorem RedUBSim.earlyVolObj {n ty p f₁ r m l c al b off blk x}
     (h₇ : m.Load c al p b off m x)
     (h₈ : m.blocks b = some blk)
     (h₉ : (heldBytes c (Mem.getBytes blk off c.size)).isSome)
-    (h₁₀ : VolTouch X (some l) blk off c.size (fun _ => 255))
-    (hload : ∀ V pv, MRel K m V → PRel K m p pv → ∃ xv, V.Load c al pv b off V xv) :
+    (h₁₀ : VolTouch X (some l) blk off c.size (fun _ => 255)) :
     RedUBSim K X (.op n ty [.loc p f₁, r]) m := by
   intro V rv hM hE hf
   obtain ⟨pv, rv', rfl, hp, hr⟩ := erel_loc_kid hE
   obtain ⟨cs, hbv, -, hw⟩ := hM.blocks_some h₈
   have hfr : rfragOK r = true := by
     simp only [rfragOK, rfragList, Bool.and_eq_true, Bool.and_true] at hf; exact hf.2.2
-  obtain ⟨xv, hl⟩ := hload V pv hM hp
+  obtain ⟨xv, hl⟩ := hM.load_same hp h₇
   exact .earlyVolObj h₁ h₂ h₃ h₄ (by rw [hr.done]; exact h₅) (by rw [ERel.earlyOk_eq false hr hfr]; exact h₆)
     hl hbv (heldBytes_view hw h₉) h₁₀
+
+theorem RedUBSim.earlyRead {n ty p f₁ r m m₁ l c al}
+    (h₁ : compoundLhs n = some l)
+    (h₂ : l.ty.quals.volatile = false)
+    (h₃ : accessOf X.L.target (X.L.enums X.act.unit) l.ty = some (c, al))
+    (h₄ : NodeInSlice X.L.target (X.L.enums X.act.unit) n ty)
+    (h₅ : r.done = none)
+    (h₆ : r.earlyOk false = true)
+    (h₇ : Mem.RevealMore m m₁)
+    (h₈ : (¬ ∃ b off m₂ x, m₁.Load c al p b off m₂ x)) :
+    RedUBSim K X (.op n ty [.loc p f₁, r]) m := by
+  intro V rv hM hE hf
+  obtain ⟨pv, rv', rfl, hp, hr⟩ := erel_loc_kid hE
+  have hfr : rfragOK r = true := by
+    simp only [rfragOK, rfragList, Bool.and_eq_true, Bool.and_true] at hf; exact hf.2.2
+  obtain ⟨V₁, hR, hM₁, hk⟩ := hM.revealMore h₇
+  refine .earlyRead h₁ h₂ h₃ h₄ (by rw [hr.done]; exact h₅) (by rw [ERel.earlyOk_eq false hr hfr]; exact h₆) hR ?_
+  rintro ⟨b, off, V₂, xv, hl⟩
+  obtain ⟨M₂, x, hl', -⟩ := hM₁.load' (plIff K) (hp.mono hk) hl
+  exact h₈ ⟨b, off, M₂, x, hl'⟩
+
+theorem RedUBSim.picked {r m m₀ b off xs m₁}
+    (h₁ : Mem.RevealMore m m₀)
+    (h₂ : RedReadsPick X.L.target (X.L.enums X.act.unit) m₀ r b off xs.length)
+    (h₃ : Mem.PickAt m₀ b off xs m₁)
+    (h₄ : RedInSlice X.L.target (X.L.enums X.act.unit) r)
+    (h₅ : (¬ ∃ r' m', Red X r m₁ r' m'))
+    (hprog : ∀ rv V rv' V', Red X rv V rv' V' → RedProg K X rv V) :
+    RedUBSim K X r m := by
+  intro V rv hM hE hf
+  obtain ⟨V₀, hR, hM₀, hk₀⟩ := hM.revealMore h₁
+  have hE₀ := hE.pkeep hk₀.pkeep
+  obtain ⟨t, p, c, al, ht, hacc, hpk, hsz, hres⟩ := h₂
+  obtain ⟨pv, ht', hp⟩ := erel_readTarget hE₀ hf ht
+  obtain ⟨V₁, hpv, hM₁, hk₁⟩ := hM₀.pickAt h₃
+  exact .picked hR ⟨t, pv, c, al, ht', hacc, hpk, hsz, hM₀.resolve₀ hp hres⟩ hpv (hE.redInSlice h₄)
+    (fun ⟨_, _, hst⟩ => h₅ (hprog _ _ _ _ hst m₁ r hM₁ (hE₀.pkeep hk₁.pkeep) hf))
 
 end
 
