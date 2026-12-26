@@ -46,17 +46,24 @@ def CmpOK : CmpKind → Bool
   | .signed _ | .unsigned _ | .pointer => true
   | _ => false
 
+/-- Not a structure or union type. -/
+def NotComposite : CType → Bool
+  | .composite _ => false
+  | _ => true
+
 /-- The node kinds of the fragment (its top node only); no access through
-a volatile lvalue. -/
+a volatile lvalue, and no load, store or cast of a structure or union. -/
 def NodeOK : ExprNode → Bool
   | .var _ | .intConst _ | .sizeofType .. | .alignofType .. | .logNot _ => true
-  | .conv .lvalue e _ fe _ => !fe && !e.ty.quals.volatile
+  | .conv .lvalue e _ fe _ => !fe && !e.ty.quals.volatile && NotComposite e.ty.ty
+  | .conv .cast e _ fe _ => !fe && NotComposite e.ty.ty
   | .conv k _ _ fe _ => !fe && ConvOK k
   | .unary _ k _ => IntArith k
   | .arith _ k _ _ fe => !fe && IntArith k
   | .cmp _ k _ _ fe => !fe && CmpOK k
   | .ptrAdd .. | .ptrDiff .. | .logAnd .. | .logOr .. | .cond .. | .comma .. | .deref .. | .addrOf _ => true
-  | .assign l _ | .ptrCompoundAssign l .. | .ptrIncDec _ _ l _ => !l.ty.quals.volatile
+  | .assign l _ => !l.ty.quals.volatile && NotComposite l.ty.ty
+  | .ptrCompoundAssign l .. | .ptrIncDec _ _ l _ => !l.ty.quals.volatile
   | .compoundAssign _ k l _ _ tc fc _ => IntArith k && !l.ty.quals.volatile && ConvOK tc && ConvOK fc
   | .incDec _ _ l k .. => IntArith k && !l.ty.quals.volatile
   | _ => false

@@ -35,21 +35,11 @@ classes are both outside `K` (`RedSim.ptrRel`'s `hlink`). -/
 def LinkOK (K : List Nat) (m : Mem) (p q : Ptr) : Prop :=
   ∀ b₁ b₂ i j s₁ s₂, m.norm p = .amb b₁ b₂ i s₁ → m.norm q = .amb b₁ b₂ j s₂ → i ≠ j → ¬ InK m K i ∧ ¬ InK m K j
 
-/-- A load, store or cast of a structure or union (`Red.loadAgg`,
-`Red.assignAgg`, `Red.castAgg`): a redex `NodeOK` admits, with no lemma
-yet. -/
-def AggRedex (r : RExpr) : Prop :=
-  (∃ e cst fe rp ty p fp c, r = .op (.conv .lvalue e cst fe rp) ty [.loc p fp] ∧ e.ty.ty = .composite c) ∨
-  (∃ l r₀ ty p f₁ bs f₂ c, r = .op (.assign l r₀) ty [.loc p f₁, .val (.agg bs) f₂] ∧ l.ty.ty = .composite c) ∨
-  (∃ e cst fe rp ty bs fp c, r = .op (.conv .cast e cst fe rp) ty [.val (.agg bs) fp] ∧ e.ty.ty = .composite c)
-
-/-- PENDING (sim-red-a): the redexes of `Red.defer`, `Red.compoundRead`
-and `Red.compoundHeld`, whose lemmas are not in yet. The hypotheses
-about them go when the lemmas land. -/
+/-- PENDING: the redex of `Red.compoundRead`. Its real-to-view lemma
+still carries `hnofrag` (sim-red-a), and its view-to-real case is made at
+the `Step` level. The hypotheses about it go when the lemma changes. -/
 def PendRedex (r : RExpr) : Prop :=
-  (∃ n ty p f ks l, r = .op n ty (.loc p f :: ks) ∧ storeLhs n = some l) ∨
-  (∃ n ty p f₁ r₀ l, r = .op n ty [.loc p f₁, r₀] ∧ compoundLhs n = some l) ∨
-  (∃ n ty p f₁ y f₂ bs l, r = .op n ty [.loc p f₁, .val y f₂, .val (.agg bs) []] ∧ compoundLhs n = some l)
+  ∃ n ty p f₁ r₀ l, r = .op n ty [.loc p f₁, r₀] ∧ compoundLhs n = some l
 
 /-! ### Kinds outside the fragment -/
 
@@ -87,7 +77,7 @@ section
 variable {K : List Nat} {X : Ctx}
 
 macro "red_vac" : tactic =>
-  `(tactic| (exfalso; simp_all [rfragOK, rfragList, NodeOK', NodeOK, ExprOK, ConvOK, IntArith, CmpOK,
+  `(tactic| (exfalso; simp_all [rfragOK, rfragList, NodeOK', NodeOK, NotComposite, ExprOK, ConvOK, IntArith, CmpOK,
       VerifiedCC.Frontend.Slice.Expr.anyNode, VerifiedCC.Frontend.Slice.ExprNode.anyKid]; done))
 
 set_option maxHeartbeats 4000000 in
@@ -95,16 +85,14 @@ set_option maxHeartbeats 4000000 in
 theorem red_sim {r M r' M'} (hs : Red X r M r' M')
     (hplex : PtrCmpRedex r → ∃ pl, Placement M pl)
     (hlink : ∀ p q, PtrRelRedex r p q → LinkOK K M p q)
-    (hagg : AggRedex r → False)
+    (hheld : ∀ n ty p f ks v fp m₂ t, r = .op n ty (.loc p f :: ks) → Red X r M (.val v fp) m₂ →
+      fp.getLast? = some t → ∀ y f₂ bs, ks = [.val y f₂, .val (.agg bs) []] → bs.length ≤ t.size)
     (hpend : PendRedex r → RedSim K X r M r' M') :
     RedSim K X r M r' M' := by
   cases hs
-  case loadAgg => exact (hagg (.inl ⟨_, _, _, _, _, _, _, _, rfl, ‹_›⟩)).elim
-  case assignAgg => exact (hagg (.inr (.inl ⟨_, _, _, _, _, _, _, _, rfl, ‹_›⟩))).elim
-  case castAgg => exact (hagg (.inr (.inr ⟨_, _, _, _, _, _, _, _, rfl, ‹_›⟩))).elim
-  case defer => exact hpend (.inl ⟨_, _, _, _, _, _, rfl, ‹_›⟩)
-  case compoundRead => exact hpend (.inr (.inl ⟨_, _, _, _, _, _, rfl, ‹_›⟩))
-  case compoundHeld => exact hpend (.inr (.inr ⟨_, _, _, _, _, _, _, _, rfl, ‹_›⟩))
+  case defer => apply RedSim.defer <;> first | assumption | exact hheld _ _ _ _ _ _ _ _ _ rfl ‹_› ‹_›
+  case compoundRead => exact hpend ⟨_, _, _, _, _, _, rfl, ‹_›⟩
+  case compoundHeld => apply RedSim.compoundHeld <;> assumption
   case arrayDecay => apply RedSim.arrayDecay <;> assumption
   case localVar => apply RedSim.localVar <;> assumption
   case globalVar => apply RedSim.globalVar <;> assumption
@@ -150,16 +138,12 @@ set_option maxHeartbeats 4000000 in
 theorem red_prog {rv V rv' V'} (hs : Red X rv V rv' V')
     (hplex : PtrCmpRedex rv → ∃ pl, Placement V pl)
     (hamb : ∀ p q, PtrRelRedex rv p q → AmbPair K V p q)
-    (hagg : AggRedex rv → False)
     (hpend : PendRedex rv → RedProg K X rv V) :
     RedProg K X rv V := by
   cases hs
-  case loadAgg => exact (hagg (.inl ⟨_, _, _, _, _, _, _, _, rfl, ‹_›⟩)).elim
-  case assignAgg => exact (hagg (.inr (.inl ⟨_, _, _, _, _, _, _, _, rfl, ‹_›⟩))).elim
-  case castAgg => exact (hagg (.inr (.inr ⟨_, _, _, _, _, _, _, _, rfl, ‹_›⟩))).elim
-  case defer => exact hpend (.inl ⟨_, _, _, _, _, _, rfl, ‹_›⟩)
-  case compoundRead => exact hpend (.inr (.inl ⟨_, _, _, _, _, _, rfl, ‹_›⟩))
-  case compoundHeld => exact hpend (.inr (.inr ⟨_, _, _, _, _, _, _, _, rfl, ‹_›⟩))
+  case defer => apply RedProg.defer <;> assumption
+  case compoundRead => exact hpend ⟨_, _, _, _, _, _, rfl, ‹_›⟩
+  case compoundHeld => apply RedProg.compoundHeld <;> assumption
   case arrayDecay => apply RedProg.arrayDecay <;> assumption
   case localVar => apply RedProg.localVar <;> assumption
   case globalVar => apply RedProg.globalVar <;> assumption
