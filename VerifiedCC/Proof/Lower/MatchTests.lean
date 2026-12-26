@@ -907,10 +907,11 @@ example {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {e : Ast.Expr} {ty
     (hnb : ty.ty ≠ .int .bool) (hv : ValOkAt X.P.enums true e.ty (some ⟨.flt .f64, x⟩) ∧ FltOk X.P.enums e.ty (some ⟨.flt .f64, x⟩)) :
     HeadOf [.instr (.set (⟨n₁⟩ : Temp (.int .b32 true)) (.ftoi x))] := by
   rcases OwnAt.headOf (.fltConv (cf := cf) (fe := fe) (rp := []) (.inr (.inr (.inr (.inr rfl)))) h hs hnb .ftoi hv) with
-    h | ⟨_, _, _, hk, _⟩ | ⟨_, hc, hv, -⟩
+    h | ⟨_, _, _, hk, _⟩ | ⟨_, hc, hv, -⟩ | ⟨hat, _⟩
   · exact h
   · cases hk
   · cases hc; cases hv
+  · cases hat
 
 /-- A volatile `int` read, its lvalue's code run (`OwnAt.vload`): its
 own code is the one `vload` into the node's temporary, classified as a
@@ -927,10 +928,11 @@ example {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {e : Ast.Expr} {ty
         (some ⟨.int .b32 true, .temp ⟨n₁⟩⟩) (n₁ + 1) := by
   have ho : OwnAt X G ρ m true _ _ _ _ _ := .vload (cf := cf) (fe := fe) (rp := rp) hl hs hal hv hk
   refine ⟨?_, ho.toMR⟩
-  rcases ho.headOf with h | ⟨_, _, _, hk', _⟩ | h
+  rcases ho.headOf with h | ⟨_, _, _, hk', _⟩ | h | ⟨hat, _⟩
   · simp [HeadOf, CodeHead, Cfg.isVol] at h
   · cases hk'
   · exact h
+  · cases hat
 
 /-- A volatile `int` assignment, both operands' code run
 (`OwnAt.vstore`): its own code is the one `vstore` of the right
@@ -946,10 +948,11 @@ example {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {lv rv : Ast.Expr}
         (some ⟨.int .b32 true, v⟩) n₂ := by
   have ho : OwnAt X G ρ m true (.op (.assign lv rv) ty [kl, kr]) _ _ _ _ := .vstore hl hs hr hal hv hk
   refine ⟨?_, ho.toMR⟩
-  rcases ho.headOf with h | ⟨_, _, _, hk', _⟩ | h
+  rcases ho.headOf with h | ⟨_, _, _, hk', _⟩ | h | ⟨hat, _⟩
   · simp [HeadOf, CodeHead, Cfg.isVol] at h
   · cases hk'
   · exact h
+  · cases hat
 
 /-- `d = v` of a `double` `d`, its operands evaluated with no access
 between them: the lowered `store` is C's `Red.assign` to the same

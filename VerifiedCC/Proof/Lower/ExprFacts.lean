@@ -261,7 +261,7 @@ def NotCall (S : St) : Prop := ∀ i, S = .instr i → Cfg.isCall i = false
 /-- **What the assembly takes of the expression match**, of the lowering
 at the flag `fl` and the atomic flag `am` (`SettingAt ⟨fl, vo, false, am⟩`, `MSAt`,
 `InvAt ⟨fl, vo, false, am⟩`, at the setting's `vo`). The record built from the
-expression match, `exprFactsAt`, is at `am := false` until A5-4b. -/
+expression match, `exprFactsAt`, is at either `am`. -/
 structure ExprFactsAt (fl am : Bool) where
   /-- The expression match, for the C units `ps` and their lowerings `us`. -/
   EM : List Program → List Lc.Unit → EMatch

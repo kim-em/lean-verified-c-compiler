@@ -57,7 +57,7 @@ theorem InvAt.cu {am : Bool} {fl : Bool} {vo : Bool} {ps : List Program} [Profil
 
 /-- A full expression in mid-evaluation whose matched lowered code starts
 with a call is neither in the prelude (`not_MR_sePre`) nor in the
-postlude (whose code is at most the setting of its value) of a
+postlude (whose code cannot start with a call) of a
 statement expression at statement position: it has the invariants of
 an ordinary full expression. -/
 theorem InvAt.gr_exprT {am : Bool} {vo : Bool} {fl : Bool} {ps : List Program} [Profiles ps] {e c k a stk m}
@@ -70,7 +70,8 @@ theorem InvAt.gr_exprT {am : Bool} {vo : Bool} {fl : Bool} {ps : List Program} [
     generalize hcd : (Lc.Stmt.instr (.call dst f sig args) :: rest) = code at hm
     cases hp <;> cases hm
     all_goals try simp_all
-    all_goals (rename_i hk; cases hk <;> simp_all)
+    all_goals (rename_i hk; cases hk <;> first | simp_all |
+      (subst hcd; obtain ⟨_, _, _, h⟩ := SetsTo.head ‹_›; cases h))
   obtain ⟨_, _, _, _, _, hg, _⟩ := hinv.sinv
   obtain ⟨ht, _⟩ := hinv.typed
   rcases ht with ht | ⟨_, _, _, _, ⟨E, body, hp, hv, _⟩ | hp⟩
@@ -87,9 +88,7 @@ matches no lowered code, `not_MR_sePre`). -/
 theorem InvAt.decomp {am : Bool} {fl : Bool} {vo : Bool} {ps : List Program} [Profiles ps] {e c k a stk m P}
     {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {n code r n'}
     (hinv : InvAt ⟨fl, vo, false, am⟩ ps (.expr e c k a stk m)) (hA : AtomR X G (srcL ps) a) (hP : ps[a.unit]? = some P)
-    (hm : MRAt X G ρ m fl e n code r n') (hc : code ≠ [])
-    -- atom: generalised by A5-4b (`ham`, as `MRAt.decomp`)
-    (ham : am = false) :
+    (hm : MRAt X G ρ m fl e n code r n') (hc : code ≠ []) :
     DecompAt (srcL ps) a X G (actY P a) ρ m ⟨fl, vo, false, am⟩ e n code (MRPAt X G fl n r n') := by
   obtain ⟨_, _, _, _, _, hg, _⟩ := hinv.sinv
   obtain ⟨ht, _⟩ := hinv.typed
@@ -97,7 +96,7 @@ theorem InvAt.decomp {am : Bool} {fl : Bool} {vo : Bool} {ps : List Program} [Pr
   rcases ht with ⟨P', hP', ht, _⟩ | ⟨_, _, _, _, ⟨E, body, hp, hv, _⟩ | hp⟩
   · rw [hP] at hP'; cases hP'
     rcases hg with hg | ⟨_, E, body, hp, hv, _⟩
-    · exact MRAt.decomp hA hE ham hm hc hg ht
+    · exact MRAt.decomp hA hE hm hc hg ht
     · exact (not_MR_sePre hp hv hm).elim
   · exact (not_MR_sePre hp hv hm).elim
   · exact sePost_decomp hp hm hc

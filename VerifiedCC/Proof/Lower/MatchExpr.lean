@@ -240,6 +240,23 @@ structure OvfTail (G : Cfg.Ctx) (ρ : Cfg.Temps) (o : OverflowOp) (x y : Int) (q
   fy : In64 y
   done : OvfDone ρ o x y wk sk n₀ i
 
+/-- `code`, `set`s only, run from the temporaries `ρ`, leaves `v` in the
+temporary `x` of type `t`, the last it sets: the new value of an
+operate-then-fetch read-modify-write, recomputed after its `armw`
+(`MRAt.valSets`). -/
+inductive SetsTo (G : Cfg.Ctx) : Cfg.Temps → List St → Sty → Nat → C.Val → Prop
+  | last {ρ t x v} {e : Expr t} : e.eval G ρ = some v → SetsTo G ρ [.instr (.set (⟨x⟩ : Temp t) e)] t x v
+  | cons {ρ t₁ y u rest t x v} {e : Expr t₁} : e.eval G ρ = some u →
+      SetsTo G (ρ.set ⟨t₁, ⟨y⟩⟩ u) rest t x v → SetsTo G ρ (.instr (.set (⟨y⟩ : Temp t₁) e) :: rest) t x v
+
+theorem SetsTo.not_nil {G : Cfg.Ctx} {ρ : Cfg.Temps} {t : Sty} {x : Nat} {v : C.Val} (h : SetsTo G ρ [] t x v) : False := by
+  cases h
+
+/-- `SetsTo`'s code is `set`s: no other instruction starts it. -/
+theorem SetsTo.head {G : Cfg.Ctx} {ρ : Cfg.Temps} {t : Sty} {x : Nat} {v : C.Val} {s : St} {rest : List St}
+    (h : SetsTo G ρ (s :: rest) t x v) : ∃ t₁ y, ∃ e : Expr t₁, s = .instr (.set (⟨y⟩ : Temp t₁) e) := by
+  cases h <;> exact ⟨_, _, _, rfl⟩
+
 /-- The lowered arguments of a call have the types of its argument
 expressions: their slice types (`ValOk`), and with the flag also their
 floating types (`FltOk`). -/
@@ -650,6 +667,85 @@ inductive MRAt : Bool → C.RExpr → Nat → List St → Option AExpr → Nat �
       CalleeOf X fn callee →
       MRAt fl (.op (.call fn args fty gen) ty (kf :: ks)) n
         (cc ++ ca ++ [.instr (.call (some ⟨t, ⟨n₂⟩⟩) callee { sig with vaTys := vaTysOf fty args, va := vaCallOf fty } vs)]) (some ⟨t, .temp ⟨n₂⟩⟩) (n₂ + 1)
+  -- The atomic operations (docs/design/ATOMICS.md, A5-4b), unfolded: the
+  -- object's designator, then the value operand, left to right, then the
+  -- access (`LowRAt.aload` .. `LowRAt.asfence`).
+  /-- An atomic load (`LowRAt.aload`), unfolded. -/
+  | aload {fl obj o ty k n code a n₁ t al lk} : MLAt fl k n code a n₁ →
+      atomAcc X.T X.P.enums obj.ty fl = some (t, al, lk) → o.isLoadOrder = true →
+      MRAt fl (.op (.atomicLoad obj o false) ty [k]) n (code ++ [.instr (.aload (⟨n₁⟩ : Temp t) a al o lk)])
+        (some ⟨t, .temp ⟨n₁⟩⟩) (n₁ + 1)
+  /-- An atomic store (`LowRAt.astore`), unfolded. -/
+  | astore {fl obj val o ty kl kr n cl a n₁ t al lk cr v n₂} : MLAt fl kl n cl a n₁ →
+      atomAcc X.T X.P.enums obj.ty fl = some (t, al, lk) → o.isStoreOrder = true →
+      MRAt fl kr n₁ cr (some ⟨t, v⟩) n₂ → Seq2 cl kr →
+      MRAt fl (.op (.atomicStore obj val o false) ty [kl, kr]) n (cl ++ cr ++ [.instr (.astore a v al o)])
+        (storeRes ty ⟨t, v⟩) n₂
+  /-- An atomic exchange (`LowRAt.axchg`), unfolded. -/
+  | axchg {fl obj val o ty kl kr n cl a n₁ t al lk cr v n₂} : MLAt fl kl n cl a n₁ →
+      atomAcc X.T X.P.enums obj.ty fl = some (t, al, lk) → MRAt fl kr n₁ cr (some ⟨t, v⟩) n₂ → Seq2 cl kr →
+      MRAt fl (.op (.atomicExchange obj val o false) ty [kl, kr]) n
+        (cl ++ cr ++ [.instr (.armw .xchg (⟨n₂⟩ : Temp t) a v al o lk)]) (some ⟨t, .temp ⟨n₂⟩⟩) (n₂ + 1)
+  /-- A fetch-then-operate read-modify-write (`LowRAt.armwOld`), unfolded. -/
+  | armwOld {fl op k ct tc fc obj val o ty kl kr n cl a n₁ cr wv sv ev n₂ w s al lk rop wc sc} :
+      atomAcc X.T X.P.enums obj.ty fl = some (.int w s, al, lk) → armwOf op = some rop →
+      styOf? X.P.enums X.T ct.ty fl = some (.int wc sc) → isBoolQ (QualType.mk obj.ty.ty.nonAtomic {} none) = false →
+      w.n ≤ wc.n → KindR k (.int wc sc) →
+      MLAt fl kl n cl a n₁ → MRAt fl kr n₁ cr (some ⟨.int wv sv, ev⟩) n₂ → Seq2 cl kr →
+      MRAt fl (.op (.atomicRMW (.arith op k ct tc fc false) obj val true o) ty [kl, kr]) n
+        (cl ++ cr ++ [.instr (.set (⟨n₂⟩ : Temp (.int w s)) (.conv ev)),
+          .instr (.armw rop (⟨n₂ + 1⟩ : Temp (.int w s)) a (.temp ⟨n₂⟩) al o lk)])
+        (some ⟨.int w s, .temp ⟨n₂ + 1⟩⟩) (n₂ + 2)
+  /-- An operate-then-fetch read-modify-write (`LowRAt.armwNew`), unfolded. -/
+  | armwNew {fl op k ct tc fc obj val o ty kl kr n cl a n₁ cr wv sv ev n₂ w s al lk rop wc sc er} :
+      atomAcc X.T X.P.enums obj.ty fl = some (.int w s, al, lk) → armwOf op = some rop →
+      styOf? X.P.enums X.T ct.ty fl = some (.int wc sc) → isBoolQ (QualType.mk obj.ty.ty.nonAtomic {} none) = false →
+      w.n ≤ wc.n → KindR k (.int wc sc) →
+      MLAt fl kl n cl a n₁ → MRAt fl kr n₁ cr (some ⟨.int wv sv, ev⟩) n₂ → Seq2 cl kr →
+      ArithR op ⟨.int wc sc, .temp ⟨n₂ + 2⟩⟩ ⟨.int wv sv, ev⟩ ⟨.int wc sc, er⟩ →
+      MRAt fl (.op (.atomicRMW (.arith op k ct tc fc false) obj val false o) ty [kl, kr]) n
+        (cl ++ cr ++ [.instr (.set (⟨n₂⟩ : Temp (.int w s)) (.conv ev)),
+          .instr (.armw rop (⟨n₂ + 1⟩ : Temp (.int w s)) a (.temp ⟨n₂⟩) al o lk),
+          .instr (.set (⟨n₂ + 2⟩ : Temp (.int wc sc)) (.conv (.temp (⟨n₂ + 1⟩ : Temp (.int w s))))),
+          .instr (.set (⟨n₂ + 3⟩ : Temp (.int wc sc)) er),
+          .instr (.set (⟨n₂ + 4⟩ : Temp (.int w s)) (.conv (.temp (⟨n₂ + 3⟩ : Temp (.int wc sc)))))])
+        (some ⟨.int w s, .temp ⟨n₂ + 4⟩⟩) (n₂ + 5)
+  /-- `atomic_thread_fence` (`LowRAt.afence`), unfolded: no operand. -/
+  | afence {fl o ty n} : MRAt fl (.op (.atomicFence o) ty []) n [.instr (.afence o)] none n
+  /-- `atomic_signal_fence` (`LowRAt.asfence`), unfolded: no operand. -/
+  | asfence {fl o ty n} : MRAt fl (.op (.atomicSignalFence o) ty []) n [.instr (.asfence o)] none n
+  /-- A fetch-then-operate read-modify-write on values, its operand
+  converted to the object's type (in `n₂`): the `armw` still to run. -/
+  | armwOldArm {fl op k ct tc fc obj val o ty q f₁ yb f₂ n pa n₂ w s al lk rop wc sc} :
+      atomAcc X.T X.P.enums obj.ty fl = some (.int w s, al, lk) → armwOf op = some rop →
+      styOf? X.P.enums X.T ct.ty fl = some (.int wc sc) → isBoolQ (QualType.mk obj.ty.ty.nonAtomic {} none) = false →
+      w.n ≤ wc.n → KindR k (.int wc sc) →
+      pa.eval G ρ = some (.ptr q) → ReadsBelow n₂ pa → n ≤ n₂ →
+      (Expr.temp (⟨n₂⟩ : Temp (.int w s))).eval G ρ = some (.int (convTo w s yb)) →
+      MRAt fl (.op (.atomicRMW (.arith op k ct tc fc false) obj val true o) ty [.loc q f₁, .val (.int yb) f₂]) n
+        [.instr (.armw rop (⟨n₂ + 1⟩ : Temp (.int w s)) pa (.temp ⟨n₂⟩) al o lk)]
+        (some ⟨.int w s, .temp ⟨n₂ + 1⟩⟩) (n₂ + 2)
+  /-- An operate-then-fetch read-modify-write on values, its operand
+  converted (in `n₂`): the `armw` and the new value's `set`s still to
+  run. -/
+  | armwNewArm {fl op k ct tc fc obj val o ty q f₁ yb f₂ n pa n₂ w s al lk rop wc sc wv sv ev er} :
+      atomAcc X.T X.P.enums obj.ty fl = some (.int w s, al, lk) → armwOf op = some rop →
+      styOf? X.P.enums X.T ct.ty fl = some (.int wc sc) → isBoolQ (QualType.mk obj.ty.ty.nonAtomic {} none) = false →
+      w.n ≤ wc.n → KindR k (.int wc sc) →
+      pa.eval G ρ = some (.ptr q) → ReadsBelow n₂ pa → n ≤ n₂ →
+      (Expr.temp (⟨n₂⟩ : Temp (.int w s))).eval G ρ = some (.int (convTo w s yb)) →
+      (ev : Expr (.int wv sv)).eval G ρ = some (.int yb) → ReadsBelow n₂ ev →
+      ArithR op ⟨.int wc sc, .temp ⟨n₂ + 2⟩⟩ ⟨.int wv sv, ev⟩ ⟨.int wc sc, er⟩ →
+      MRAt fl (.op (.atomicRMW (.arith op k ct tc fc false) obj val false o) ty [.loc q f₁, .val (.int yb) f₂]) n
+        [.instr (.armw rop (⟨n₂ + 1⟩ : Temp (.int w s)) pa (.temp ⟨n₂⟩) al o lk),
+          .instr (.set (⟨n₂ + 2⟩ : Temp (.int wc sc)) (.conv (.temp (⟨n₂ + 1⟩ : Temp (.int w s))))),
+          .instr (.set (⟨n₂ + 3⟩ : Temp (.int wc sc)) er),
+          .instr (.set (⟨n₂ + 4⟩ : Temp (.int w s)) (.conv (.temp (⟨n₂ + 3⟩ : Temp (.int wc sc)))))]
+        (some ⟨.int w s, .temp ⟨n₂ + 4⟩⟩) (n₂ + 5)
+  /-- A value whose lowered `set`s (`SetsTo`) are still to run: an
+  operate-then-fetch read-modify-write after its `armw`. -/
+  | valSets {fl v fp n code t x n'} : SetsTo G ρ code t x v → TyOK t v → WritesIn n n' code → x < n' → n ≤ n' →
+      MRAt fl (.val v fp) n code (some ⟨t, .temp ⟨x⟩⟩) n'
 
 /-- A runtime designator, against the lowered code still to run for its
 address `a`. -/
@@ -759,6 +855,11 @@ theorem MRAt.done {fl : Bool} {X : ECtx} {G : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {m m
   | _, _, _, _, _, .fcmp .., hc, _ | _, _, _, _, _, .fcompound .., hc, _ | _, _, _, _, _, .fincDec .., hc, _ => by
     simp at hc
   | _, _, _, _, _, .overflow .., hc, _ => by simp [Overflow.code] at hc
+  | _, _, _, _, _, .aload .., hc, _ | _, _, _, _, _, .astore .., hc, _ | _, _, _, _, _, .axchg .., hc, _
+  | _, _, _, _, _, .armwOld .., hc, _ | _, _, _, _, _, .armwNew .., hc, _ | _, _, _, _, _, .afence, hc, _
+  | _, _, _, _, _, .asfence, hc, _ | _, _, _, _, _, .armwOldArm .., hc, _ | _, _, _, _, _, .armwNewArm .., hc, _ => by
+    simp at hc
+  | _, _, _, _, _, .valSets hs .., hc, _ => by subst hc; cases hs
   | _, _, _, _, _, .logNotReady .., hc, _ | _, _, _, _, _, .logAndReady .., hc, _
   | _, _, _, _, _, .toBoolReady .., hc, _
   | _, _, _, _, _, .logOrReady .., hc, _ | _, _, _, _, _, .condVoidReady .., hc, _
@@ -949,6 +1050,40 @@ theorem MRAt.bounds {fl : Bool} {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C
     obtain ⟨h₄, h₅, h₆⟩ := MRAt.bounds hr
     exact ⟨by omega, ((h₂.mono (by omega) (by omega)).append (h₅.mono (by omega) (by omega))).append
       (.instr (by simp [Instr.dst])), h₆⟩
+  | _, _, _, _, _, .aload h _ _ => by
+    obtain ⟨h₁, h₂, h₃⟩ := MLAt.bounds h
+    exact ⟨by omega, (h₂.mono (by omega) (by omega)).append (.instr (by simp [Instr.dst]; omega)), .some (.temp (by omega))⟩
+  | _, _, _, _, _, .astore hl _ _ hr _ => by
+    obtain ⟨h₁, h₂, -⟩ := MLAt.bounds hl
+    obtain ⟨h₄, h₅, h₆⟩ := MRAt.bounds hr
+    refine ⟨by omega, ((h₂.mono (by omega) (by omega)).append (h₅.mono (by omega) (by omega))).append
+      (.instr (by simp [Instr.dst])), ?_⟩
+    unfold storeRes; split
+    · exact .none
+    · exact h₆
+  | _, _, _, _, _, .axchg hl _ hr _ => by
+    obtain ⟨h₁, h₂, -⟩ := MLAt.bounds hl
+    obtain ⟨h₄, h₅, -⟩ := MRAt.bounds hr
+    exact ⟨by omega, ((h₂.mono (by omega) (by omega)).append (h₅.mono (by omega) (by omega))).append
+      (.instr (by simp [Instr.dst]; omega)), .some (.temp (by omega))⟩
+  | _, _, _, _, _, .armwOld _ _ _ _ _ _ hl hr _ | _, _, _, _, _, .armwNew _ _ _ _ _ _ hl hr _ _ => by
+    obtain ⟨h₁, h₂, -⟩ := MLAt.bounds hl
+    obtain ⟨h₄, h₅, -⟩ := MRAt.bounds hr
+    refine ⟨by omega, ((h₂.mono (by omega) (by omega)).append (h₅.mono (by omega) (by omega))).append ?_,
+      .some (.temp (by omega))⟩
+    intro c hc i hi
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hc
+    rcases hc with rfl | rfl | rfl | rfl | rfl <;> simp [stWrites, Instr.dst] at hi <;> omega
+  | _, _, _, _, _, .afence => ⟨Nat.le_refl _, .instr (by simp [Instr.dst]), .none⟩
+  | _, _, _, _, _, .asfence => ⟨Nat.le_refl _, .instr (by simp [Instr.dst]), .none⟩
+  | _, _, _, _, _, .armwOldArm _ _ _ _ _ _ _ _ h₀ _ =>
+    ⟨by omega, .instr (by simp [Instr.dst]; omega), .some (.temp (by omega))⟩
+  | _, _, _, _, _, .armwNewArm _ _ _ _ _ _ _ _ h₀ _ _ _ _ => by
+    refine ⟨by omega, ?_, .some (.temp (by omega))⟩
+    intro c hc i hi
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hc
+    rcases hc with rfl | rfl | rfl | rfl <;> simp [stWrites, Instr.dst] at hi <;> omega
+  | _, _, _, _, _, .valSets _ _ hw hx hn => ⟨hn, hw, .some (.temp hx)⟩
   | _, _, _, _, _, .compound hl hr _ _ _ _ _ _ => by
     obtain ⟨h₁, h₂, -⟩ := MLAt.bounds hl
     obtain ⟨h₄, h₅, -⟩ := MRAt.bounds hr
@@ -1088,5 +1223,12 @@ theorem MRAt.valSet_run {fl : Bool} {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m
     rw [he] at he'
     cases he'
     exact .val ⟨by simp [Expr.eval, Cfg.Temps.set], hv⟩ (.some (.temp h₂)) (by omega)
+  | valSets hs hv _ h₂ hn =>
+    cases hs with
+    | last he' =>
+      rw [he] at he'
+      cases he'
+      exact .val ⟨by simp [Expr.eval, Cfg.Temps.set], hv⟩ (.some (.temp h₂)) hn
+    | cons _ hr => cases hr
 
 end VerifiedCC.Proof.Lower
