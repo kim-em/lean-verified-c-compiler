@@ -9,7 +9,9 @@ import TrackerTheorems.VCG.RdAsgCmp
 `if ((x = ((*set1++) & (*set2++))) != 0)`: `set1`, `set2` `set *`
 locals, `x` a `setword` local. `set2` points into a row of the graph `g`,
 the caller's; `set1` into `refine`'s scratch `workset`, here one in memory
-below the entry memory's `next` (a call reusing it), as `Fr` requires:
+below the entry memory's `next` (a call reusing it), as `Fr` requires,
+its clearing and the bits set in it before the test (lines 255-257) in
+the frame's baseline `m₀` (`Fr.setMem_lt`):
 the call that allocates it is the heap frame's (`reach_vcg_iteRdAsgCmpB`,
 branch `pr3d-engB`).
 
@@ -25,7 +27,9 @@ pointers move one word on, and the branch taken is the `then` branch
 exactly when the word stored in `x` is nonzero.
 
 The second check is the agreement premise for an `R` that reads a
-variable, of a block none of the stores writes.
+variable, of a block none of the stores writes: its value computations
+agree in every memory the stores make (that a value exists is `hR`'s,
+separately).
 -/
 
 namespace VerifiedCC.Logic.VCG.Examples.RdAsgCmpEx
@@ -167,9 +171,10 @@ example {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : B
 abbrev lim (tL : QualType) (l l' : SrcPos) : Ast.Expr :=
   .mk (.conv .lvalue (.mk (.var (.local "limit")) tL .lvalue l) false false []) tL .rvalue l'
 
-/-- **The agreement premise for an `R` that reads**: `(x = (*set1++ &
+/-- **The agreement premise for an `R` that reads**: in `(x = (*set1++ &
 *set2++)) != limit`, `limit` a local of a block none of the three stores
-writes, has its values in every memory some of the stores make. -/
+writes, `limit`'s value computations agree in every memory some of the
+stores make (whether it has a value is a separate premise). -/
 example {L : Linked} {A : Act} {M : Mem} {S : RAC} {tL : QualType} {l l' : SrcPos} {bl : BlockId}
     (hbl : VerifiedCC.Logic.refBlock ⟨L, A⟩ (.local "limit") = some bl)
     (h₁ : bl ≠ S.S₁.bx) (h₂ : bl ≠ S.S₂.bx) (hx : bl ≠ S.bx) :

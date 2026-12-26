@@ -10,7 +10,8 @@ import TrackerTheorems.VCG.ReachPtrCompound
 # `(x = (*I₁ op *I₂)) cmp R`, `I₁`, `I₂` pointer increments
 
 naugraph.c:269 and 280, `if ((x = ((*set1++) & (*set2++))) != 0)`:
-the comparison with a pure `R` of the assignment to an integer variable
+the comparison with a pure `R` (one `pureVal` evaluates: no
+conditional, call, assignment or other side effect) of the assignment to an integer variable
 `x` of the integer arithmetic of two reads `*I₁`, `*I₂` (`PIncRd.lean`),
 each `Iᵢ` a `++`/`--` on its own pointer variable. Three stores: `I₁`'s,
 `I₂`'s and the assignment's. Each is made at once or deferred once it is
@@ -32,8 +33,8 @@ The forms are by level, each with the status of the three stores inside
 it (`PSt`): the arithmetic (`AR`, over the reads' `RRd`), the assignment
 (`AS`), the comparison (`CM`). The memory of a form at the top is the
 initial memory with the stores of status `out` made (`RAC.ap`); a form's
-lemmas take the facts of the memory (`RAC.Mf`), and a step moves one
-store's status (`Adv3`).
+lemmas take the facts of the memory (`RAC.Mf`), and a step changes at
+most one store's status (`Adv3`).
 -/
 
 namespace VerifiedCC.Logic.VCG
@@ -91,7 +92,7 @@ theorem not_writeClash_of {fp : Footprint} {t : Touch} (h : ∀ x ∈ fp, x.writ
   rintro ⟨x, hx, hw, -, hs⟩
   exact h x hx hw hs.2.2.1
 
-/-! ### The assignment's node, its right operand any value -/
+/-! ### The assignment's node, its right operand any integer value -/
 
 /-- `lhs` is a non-volatile integer variable of block `b`, written with
 chunk `.int n s` at alignment `al` (`Asg.var`). -/
@@ -213,9 +214,9 @@ theorem AsgX.red_kpend (h : AsgX X lhs b n s al) {rhs : Ast.Expr} {ty : QualType
     | (cases ‹Red _ (.op _ _ _) _ (.val _ _) _› <;> simp_all; done)
     | (simp_all [compoundLhs]; done)
 
-/-- The node has no step when its right operand is neither done nor
-pending (`hkr`), unless its left operand is the cell's location and its
-right one a value. -/
+/-- Given a right operand that is not pending (`hkr`), a step of the node
+means its left operand is the cell's location and its right one a
+value. -/
 theorem AsgX.red_np (h : AsgX X lhs b n s al) {rhs : Ast.Expr} {ty : QualType} {kl kr r' : RExpr} {M M' : Mem}
     (hl : XK lhs b kl) (hkr : ∀ st e, kr ≠ .pend st e)
     (hred : Red X (.op (.assign lhs rhs) ty [kl, kr]) M r' M') :
@@ -655,13 +656,14 @@ theorem RAC.OK.nc₂₁ {f g : Footprint} (hf : TIn S.S₂.bx S.S₂.bo f) (hg :
   · rintro b rfl; exact ⟨fun h => hS.b₁₂ h.symm, fun h => hS.o₁₂ h.symm⟩
   · rintro b rfl h; exact hS.o₂₁ h.symm
 
-/-- The reads' written slots are not `x`'s, and the blocks of the two
-loaded integer objects are none of the three written. -/
+/-- The reads' written slots are not `x`'s. -/
 theorem RAC.OK.w₂x {b : BlockId} (h : S.W₂ b) : b ≠ S.bx := by
   rcases h with rfl | rfl
   · exact hS.b₁x
   · exact hS.b₂x
 
+/-- The blocks of the two loaded integer objects are none of the three
+written. -/
 theorem RAC.OK.rd_w₃ {b : BlockId} (hr : S.Rd b) (hw : S.W₃ b) : False := by
   rcases hr with rfl | rfl <;> rcases hw with (h | h) | h
   · exact hS.r₁.ne h
@@ -1304,7 +1306,9 @@ theorem RAC.mA_eq (M : Mem) : S.mA M = setMem M S.bx 0 ((bytesOfInt S.nx S.v).ma
 theorem RAC.ap_pre : S.ap m .pre .pre .pre = m := by simp [RAC.ap, cnd]
 
 /-- A block none of the three stores writes is the same in every memory
-some of them make: `RAC.OK.agR` for a read of an object there. -/
+some of them make. This gives `RAC.OK.agR` for a direct read of a
+variable there (`va_rdVar`); a read through a pointer needs agreement of
+the pointer's value too (`*p₁` changes with `p₁`'s store). -/
 theorem RAC.ap_blocks_ne {b : BlockId} (h₁ : b ≠ S.S₁.bx) (h₂ : b ≠ S.S₂.bx) (hx : b ≠ S.bx) {s₁ s₂ sa : PSt} :
     (S.ap m s₁ s₂ sa).blocks b = m.blocks b :=
   RAC.ap_ind (P := fun M => M.blocks b = m.blocks b) rfl
@@ -1501,7 +1505,10 @@ promotion of the reads, an assignment conversion or a conversion of the
 comparison's left operand are not covered.
 
 `Fr` describes memory below the entry memory's `next` and the open scopes'
-slots only, so an object allocated in the function (naugraph's `refine`
+slots only. Stores the function made before the test into such memory
+(`refine` clearing `workset` and setting bits in it, lines 255-257) are in
+the frame's baseline `m₀` (`Fr.setMem_lt`), which keeps the entry
+allocation boundary. An object allocated in the function (naugraph's `refine`
 allocating `workset`, line 198) is outside it; the heap frame's twin
 `reach_vcg_iteRdAsgCmpB` (branch `pr3d-engB`) covers that path. -/
 theorem reach_vcg_iteRdAsgCmp (hIK : IKeep I K) (hF : Fr L m₀ A Sc M) {S : RAC}
