@@ -339,7 +339,7 @@ theorem TxBlk.priv {m : Mem} (h : TxBlk m) : ∀ blk, m.blocks 0 = some blk → 
 /-- A byte of `text` is a writable one-byte slot. -/
 theorem TxBlk.slot {m : Mem} (h : TxBlk m) {i : Nat} (hi : i < 31) : SlotAt m 0 i 1 1 := by
   obtain ⟨blk, hb, ha, hk, hs, hv, -, hcf⟩ := h
-  exact ⟨blk, hb, ⟨by decide, ha, by simp [Block.isObject, hk], by omega, Nat.one_dvd _, Nat.one_dvd _, by decide, hv⟩,
+  exact ⟨blk, hb, ⟨by decide, ha, by simp [Block.isObject, hk], by omega, .inl (Nat.one_dvd _), Nat.one_dvd _, by decide, hv⟩,
     writableBytes_of_blockConstFree (by simp [Block.isWritable, hk]) hcf _ _⟩
 
 theorem TxBlk.alive {m : Mem} (h : TxBlk m) : m.isAlive 0 := by
