@@ -24,6 +24,10 @@ of two entry 41).
   entries 41, 42 and 43 with the fuel `copyOk` gives.
 * `kernel_arr_fuel1`, `kernel_arr_fuel0`: an array of entry 41 at fuel 1
   (admitted) and 0 (refused).
+* `kernel_arr2_fuel1`, `kernel_arr2_fuel0`: two levels of array of entry
+  41 at fuel 1 (admitted) and 0 (refused).
+* `kernel_enum_uchar`, `kernel_enum_bool`: an enumeration compatible with
+  `unsigned char` (admitted) and one with `bool` (refused).
 * `kernel_holder_short`: entry 42 at fuel 1, refused (its member entry 41 is
   met at fuel 0).
 * `kernel_nofuel`: an empty structure at fuel 0, refused (only the
@@ -81,6 +85,24 @@ theorem kernel_arr_fuel0 : copyTyOk table #[] 0 (.array (.mk (.composite 41) {} 
   decide +kernel
 
 theorem kernel_holder_short : copyTyOk table #[] 1 (.composite 42) = false := by decide +kernel
+
+/-- Two levels of fixed array of entry 41 (`copyTyAtQ` twice before the
+structure): admitted at fuel 1, refused at fuel 0. -/
+def arr2Ty : CType := .array (.mk (.array (.mk (.composite 41) {} none) (.fixed 2)) {} none) (.fixed 3)
+
+theorem kernel_arr2_fuel1 : copyTyOk table #[] 1 arr2Ty = true := by decide +kernel
+
+theorem kernel_arr2_fuel0 : copyTyOk table #[] 0 arr2Ty = false := by decide +kernel
+
+/-- A complete enumeration compatible with `unsigned char` (a kind of the
+slice), and one compatible with `bool` (refused, `enumSliceKind?`). -/
+def enums : Array EnumInfo :=
+  #[{ tag := some "u", compatible := .uchar, fixedUnderlying := true, enumerators := #[("A", 0)], complete := true },
+    { tag := some "b", compatible := .bool, fixedUnderlying := true, enumerators := #[("B", 0)], complete := true }]
+
+theorem kernel_enum_uchar : copyTyOk #[] enums 0 (.enum 0) = true := by decide +kernel
+
+theorem kernel_enum_bool : copyTyOk #[] enums 0 (.enum 1) = false := by decide +kernel
 
 /-- An empty structure, which only the fuel check refuses at no fuel. -/
 def emptyComp : Composite :=
