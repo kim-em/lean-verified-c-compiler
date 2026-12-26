@@ -60,6 +60,7 @@ import TrackerTheorems.VCG.Examples.PermsetOpen
 import TrackerTheorems.VCG.Examples.PtrEq
 import TrackerTheorems.VCG.Examples.VolRead
 import TrackerTheorems.VCG.Examples.ZeroPtr
+import TrackerTheorems.VCG.Examples.ZeroPtrAsg
 import TrackerTheorems.VCG.Examples.PtrCompound
 import TrackerTheorems.VCG.Examples.Next
 import TrackerTheorems.VCG.Examples.ReachGcd
@@ -90,6 +91,7 @@ import TrackerTheorems.VCG.PermsetRules
 import TrackerTheorems.VCG.PtrEq
 import TrackerTheorems.VCG.VolRead
 import TrackerTheorems.VCG.ZeroPtr
+import TrackerTheorems.VCG.ZeroPtrAsg
 import TrackerTheorems.VCG.HeapStep
 import TrackerTheorems.VCG.HeapIte
 import TrackerTheorems.VCG.Examples.HeapAmb
