@@ -18,9 +18,9 @@ exists.
 * (iii) `ptrAddr` and `LivePtr`: `MRel.ptrAddr_norm`, `MRel.livePtr_norm`.
 * (iv) `PtrAdd`: `MRel.ptrAdd_norm`, `MRel.ptrAdd_norm'`.
 * (v) `SameObj`, with the memories after it related: `MRel.sameObj_norm`,
-  `MRel.sameObj_norm'`. Premises: a real link is of classes outside `K`;
-  view to real, the real comparison is defined and its ambiguities have
-  distinct candidates.
+  `MRel.sameObj_norm'`. Premises: view to real, the real comparison is
+  defined and its ambiguities have distinct candidates. A real link
+  touching `K`: `MRel.link_K`, `MRel.link_KK`.
 * (vi) `PtrEq`: `MRel.ptrEq_norm`, `MRel.ptrEq_norm'` (a placement
   exists); `observe`: `MRel.observe_norm`.
 * (vii) `ptrTruth`: `MRel.ptrTruth_norm`.
@@ -722,6 +722,296 @@ theorem MRel.link_out (h : MRel K M V) {i j : Nat} (hi : ¬ InK M K i) (hj : ¬ 
     · exact h.repFresh k hk' i hik
     · exact h.repFresh k hk' x hxk
 
+/-! ### Links touching `K` -/
+
+/-- `x` is in one of the two classes a link `i j` merges. -/
+def LinkS (M : Mem) (i j x : Nat) : Prop := M.ambRep x = M.ambRep i ∨ M.ambRep x = M.ambRep j
+
+theorem link_rep_S {M : Mem} {i j x : Nat} (hx : LinkS M i j x) : (M.link i j).ambRep x = M.ambRep i := by
+  simp only [Mem.link]; split
+  · rfl
+  · rcases hx with e | e
+    · exact e
+    · contradiction
+
+theorem link_rep_nS {M : Mem} {i j x : Nat} (hx : ¬ LinkS M i j x) : (M.link i j).ambRep x = M.ambRep x := by
+  simp only [Mem.link]; split
+  · exact absurd (.inr ‹_›) hx
+  · rfl
+
+theorem link_rep_eq {M : Mem} {i j x y : Nat} :
+    (M.link i j).ambRep x = (M.link i j).ambRep y ↔
+      (LinkS M i j x ∧ LinkS M i j y) ∨ (¬ LinkS M i j x ∧ ¬ LinkS M i j y ∧ M.ambRep x = M.ambRep y) := by
+  by_cases hx : LinkS M i j x <;> by_cases hy : LinkS M i j y
+  · simp [link_rep_S hx, link_rep_S hy, hx, hy]
+  · rw [link_rep_S hx, link_rep_nS hy]
+    constructor
+    · intro e; exact absurd (.inl e.symm) hy
+    · rintro (⟨-, h⟩ | ⟨h, -⟩)
+      · exact absurd h hy
+      · exact absurd hx h
+  · rw [link_rep_nS hx, link_rep_S hy]
+    constructor
+    · intro e; exact absurd (.inl e) hx
+    · rintro (⟨h, -⟩ | ⟨-, h, -⟩)
+      · exact absurd h hx
+      · exact absurd hy h
+  · rw [link_rep_nS hx, link_rep_nS hy]
+    constructor
+    · intro e; exact .inr ⟨hx, hy, e⟩
+    · rintro (⟨h, -⟩ | ⟨-, -, e⟩)
+      · exact absurd h hx
+      · exact e
+
+/-- After a link with a class of `K`, `K`'s classes are the old ones and
+the two merged ones. -/
+theorem inK_link_K {i j : Nat} (hij : InK M K i ∨ InK M K j) (x : Nat) :
+    InK (M.link i j) K x ↔ InK M K x ∨ LinkS M i j x := by
+  have hroot : ∃ k ∈ K.cls, LinkS M i j k := by
+    rcases hij with ⟨k, hk, e⟩ | ⟨k, hk, e⟩
+    · exact ⟨k, hk, .inl e.symm⟩
+    · exact ⟨k, hk, .inr e.symm⟩
+  constructor
+  · rintro ⟨k, hk, e⟩
+    rcases link_rep_eq.mp e with ⟨hx, -⟩ | ⟨-, -, e'⟩
+    · exact .inr hx
+    · exact .inl ⟨k, hk, e'⟩
+  · rintro (⟨k, hk, e⟩ | hx)
+    · by_cases hx : LinkS M i j x
+      · obtain ⟨k₀, hk₀, hs⟩ := hroot
+        exact ⟨k₀, hk₀, link_rep_eq.mpr (.inl ⟨hx, hs⟩)⟩
+      · have hks : ¬ LinkS M i j k := fun h' => hx (by
+          rcases h' with e' | e'
+          · exact .inl (e.trans e')
+          · exact .inr (e.trans e'))
+        exact ⟨k, hk, link_rep_eq.mpr (.inr ⟨hx, hks, e⟩)⟩
+    · obtain ⟨k₀, hk₀, hs⟩ := hroot
+      exact ⟨k₀, hk₀, link_rep_eq.mpr (.inl ⟨hx, hs⟩)⟩
+
+/-- A link keeps the ghost's agreement within classes, for identifiers
+issued with the same candidates. -/
+theorem MRel.classPair_link (h : MRel K M V) {i j : Nat} (hil : i < M.ambNext) (hjl : j < M.ambNext)
+    (hij : K.pair i = K.pair j) :
+    ∀ x y, x < (M.link i j).ambNext → y < (M.link i j).ambNext → (M.link i j).ambRep x = (M.link i j).ambRep y →
+      K.pair x = K.pair y := by
+  intro x y hx hy e
+  have hx' : x < M.ambNext := hx
+  have hy' : y < M.ambNext := hy
+  have pS : ∀ z, z < M.ambNext → LinkS M i j z → K.pair z = K.pair i := fun z hz hs => by
+    rcases hs with e' | e'
+    · exact h.classPair z i hz hil e'
+    · exact (h.classPair z j hz hjl e').trans hij.symm
+  rcases link_rep_eq.mp e with ⟨sx, sy⟩ | ⟨-, -, e'⟩
+  · exact (pS x hx' sx).trans (pS y hy' sy).symm
+  · exact h.classPair x y hx' hy' e'
+
+theorem MRel.repFresh_link (h : MRel K M V) {i j : Nat} (hil : i < M.ambNext) (hjl : j < M.ambNext) :
+    ∀ k, (M.link i j).ambNext ≤ k → ∀ x, x ≠ k → (M.link i j).ambRep x ≠ (M.link i j).ambRep k := by
+  intro k hk x hxk
+  have hk' : M.ambNext ≤ k := hk
+  have hks : ¬ LinkS M i j k := by
+    rintro (e | e)
+    · exact h.repFresh k hk' i (Nat.ne_of_lt (Nat.lt_of_lt_of_le hil hk')) e.symm
+    · exact h.repFresh k hk' j (Nat.ne_of_lt (Nat.lt_of_lt_of_le hjl hk')) e.symm
+  intro e
+  rcases link_rep_eq.mp e with ⟨-, hk₂⟩ | ⟨-, -, e'⟩
+  · exact hks hk₂
+  · exact h.repFresh k hk' x hxk e'
+
+/-- **A link of a class of `K` with an ambiguity `n` outside it** of the
+same candidates: what was related stays related, `n`'s class now
+read as of `K`. -/
+theorem PRel.link_K (h : MRel K M V) {i j n : Nat} {b₁ b₂ : BlockId} (hij : InK M K i ∨ InK M K j)
+    (hn : n < M.ambNext) (hnp : K.pair n = (b₁, b₂)) (hadj : Adj M b₁ b₂)
+    (hS : ∀ x, LinkS M i j x → InK M K x ∨ M.ambRep x = M.ambRep n) {p pv : Ptr} (hp : PRel K M p pv) :
+    PRel K (M.link i j) p pv := by
+  have hlk := inK_link_K (K := K) hij
+  rcases hp with ⟨rfl, hnk, hpo⟩ | ⟨c₁, c₂, x, s, rfl, hpo, hk, ha, hpv⟩
+  · cases p with
+    | amb c₁ c₂ x s =>
+      by_cases hs : LinkS M i j x
+      · rcases hS x hs with hk | e
+        · exact absurd hk (hnk _ _ _ _ rfl)
+        · obtain ⟨hxl, hxp⟩ := hpo _ _ _ _ rfl
+          have e₂ : (c₁, c₂) = (b₁, b₂) := hxp.symm.trans ((h.classPair x n hxl hn e).trans hnp)
+          cases e₂
+          exact .inr ⟨b₁, b₂, x, s, rfl, hpo, (hlk x).mpr (.inr hs), hadj, .inr rfl⟩
+      · exact .inl ⟨rfl, fun _ _ _ _ e hk' => by
+          cases e; rcases (hlk x).mp hk' with hk'' | hs'
+          · exact hnk _ _ _ _ rfl hk''
+          · exact hs hs', hpo⟩
+    | blk => exact .inl ⟨rfl, notK_blk _ _ _, pairOK_blk _ _ _⟩
+    | addr => exact .inl ⟨rfl, notK_addr _, pairOK_addr _⟩
+  · exact .inr ⟨c₁, c₂, x, s, rfl, hpo, (hlk x).mpr (.inl hk), ha, hpv⟩
+
+theorem BlkRel.link_K (h : MRel K M V) {i j n : Nat} {b₁ b₂ : BlockId} (hij : InK M K i ∨ InK M K j)
+    (hn : n < M.ambNext) (hnp : K.pair n = (b₁, b₂)) (hadj : Adj M b₁ b₂)
+    (hS : ∀ x, LinkS M i j x → InK M K x ∨ M.ambRep x = M.ambRep n) {blk blkv : Block}
+    (hb : BlkRel K M blk blkv) : BlkRel K (M.link i j) blk blkv := by
+  obtain ⟨cs, h₁, h₂, h₃⟩ := hb
+  refine ⟨cs, h₁, fun j' => ?_, fun off => ?_⟩
+  · rcases h₂ j' with h' | ⟨p, pv, k, e₁, e₂, hp⟩
+    · exact .inl h'
+    · exact .inr ⟨p, pv, k, e₁, e₂, hp.link_K h hij hn hnp hadj hS⟩
+  · rcases h₃ off with h' | ⟨p, pv, e₁, e₂, hp⟩
+    · exact .inl h'
+    · exact .inr ⟨p, pv, e₁, e₂, hp.link_K h hij hn hnp hadj hS⟩
+
+/-- **A real link of a class of `K` with an unchosen ambiguity `n`
+outside it**, of the same candidates, against the view's commit of `n`
+to its upper block (`SameObj.secondAmb`, `SameObj.ambSecond`). -/
+theorem MRel.link_K (h : MRel K M V) {i j n : Nat} {b₁ b₂ : BlockId} {s : PtrSub}
+    (hkn : (InK M K i ∧ n = j) ∨ (InK M K j ∧ n = i)) (hnk : ¬ InK M K n) (hcn : M.choiceOf n = none)
+    (hil : i < M.ambNext) (hjl : j < M.ambNext) (hpij : K.pair i = K.pair j)
+    (hnp : K.pair n = (b₁, b₂)) (hadj : Adj M b₁ b₂) :
+    MRel K (M.link i j) (V.commit (.amb b₁ b₂ n s) true) := by
+  have hij : InK M K i ∨ InK M K j := by
+    rcases hkn with ⟨h', -⟩ | ⟨h', -⟩
+    · exact .inl h'
+    · exact .inr h'
+  have hn : n < M.ambNext := by rcases hkn with ⟨-, rfl⟩ | ⟨-, rfl⟩ <;> assumption
+  have hS : ∀ x, LinkS M i j x → InK M K x ∨ M.ambRep x = M.ambRep n := by
+    intro x hx
+    rcases hkn with ⟨hk, rfl⟩ | ⟨hk, rfl⟩ <;> rcases hx with e | e
+    · exact .inl (inK_of_rep hk e)
+    · exact .inr e
+    · exact .inr e
+    · exact .inl (inK_of_rep hk e)
+  have hSn : LinkS M i j n := by
+    rcases hkn with ⟨-, rfl⟩ | ⟨-, rfl⟩
+    · exact .inr rfl
+    · exact .inl rfl
+  have hlk := inK_link_K (K := K) hij
+  have hvn : V.choiceOf n = none := (h.choice n hnk).trans hcn
+  have hVc : ∀ x, (V.commit (.amb b₁ b₂ n s) true).choiceOf x =
+      if V.ambRep x = V.ambRep n then some true else V.choiceOf x := fun x => by
+    rw [commit_choiceOf]; simp [hvn]
+  -- the choice in `M.link i j` of a merged class: `i`'s
+  have hMS : ∀ x, LinkS M i j x → (M.link i j).choiceOf x = M.choiceOf i := fun x hx => by
+    simp only [Mem.choiceOf, link_rep_S hx]; rfl
+  have hMn : ∀ x, ¬ LinkS M i j x → (M.link i j).choiceOf x = M.choiceOf x := fun x hx => by
+    simp only [Mem.choiceOf, link_rep_nS hx]; rfl
+  have hci : M.choiceOf i ≠ some false := by
+    rcases hkn with ⟨hk, -⟩ | ⟨-, rfl⟩
+    · exact (h.choiceK i hk).2
+    · rw [hcn]; simp
+  refine {
+    blocks := fun x => ?_
+    choiceK := fun x hx => ?_
+    choice := fun x hx => ?_
+    cons := ?_
+    fresh := fun x hx h' => ?_
+    rest := ?_
+    bounded := h.bounded
+    repOff := fun x y hx => ?_
+    classPair := h.classPair_link hil hjl hpij
+    repFresh := h.repFresh_link hil hjl }
+  · rw [PtrTo.commit_blocks]
+    rcases h.blocks x with ⟨h₁, h₂⟩ | ⟨blk, blkv, h₁, h₂, hb⟩
+    · exact .inl ⟨h₁, h₂⟩
+    · exact .inr ⟨blk, blkv, h₁, h₂, hb.link_K h hij hn hnp hadj hS⟩
+  · rw [hVc]
+    refine ⟨?_, ?_⟩
+    · split
+      · rfl
+      · rename_i hne
+        rcases (hlk x).mp hx with hk | hs
+        · exact (h.choiceK x hk).1
+        · rcases hS x hs with hk | e
+          · exact (h.choiceK x hk).1
+          · exact absurd ((h.repOff n x hnk).mp e.symm).symm hne
+    · by_cases hs : LinkS M i j x
+      · rw [hMS x hs]; exact hci
+      · rw [hMn x hs]
+        rcases (hlk x).mp hx with hk | hs'
+        · exact (h.choiceK x hk).2
+        · exact absurd hs' hs
+  · have hx' : ¬ InK M K x ∧ ¬ LinkS M i j x := ⟨fun h' => hx ((hlk x).mpr (.inl h')), fun h' => hx ((hlk x).mpr (.inr h'))⟩
+    have hxn : ¬ V.ambRep x = V.ambRep n := fun e => hx'.2 (by
+      rcases hkn with ⟨-, rfl⟩ | ⟨-, rfl⟩
+      · exact .inr ((h.repOff x _ hx'.1).mpr e)
+      · exact .inl ((h.repOff x _ hx'.1).mpr e))
+    rw [hVc, hMn x hx'.2]; simp only [hxn, ↓reduceIte]; exact h.choice x hx'.1
+  · rw [commit_constraints]; exact h.cons
+  · rcases (hlk x).mp h' with hk | hs
+    · exact h.fresh x hx hk
+    · have hx' : M.ambNext ≤ x := hx
+      rcases hs with e | e
+      · exact h.repFresh x hx' i (Nat.ne_of_lt (Nat.lt_of_lt_of_le hil hx')) e.symm
+      · exact h.repFresh x hx' j (Nat.ne_of_lt (Nat.lt_of_lt_of_le hjl hx')) e.symm
+  · have e := congrArg (fun X : Mem => ({ X with ambRep := (M.link i j).ambRep } : Mem)) h.rest
+    simp only [Mem.commit, hvn, ↓reduceIte]
+    simpa [Mem.link] using e
+  · have hx' : ¬ InK M K x ∧ ¬ LinkS M i j x := ⟨fun h' => hx ((hlk x).mpr (.inl h')), fun h' => hx ((hlk x).mpr (.inr h'))⟩
+    rw [commit_ambRep]
+    constructor
+    · intro e
+      rcases link_rep_eq.mp e with ⟨hs, -⟩ | ⟨-, -, e'⟩
+      · exact absurd hs hx'.2
+      · exact (h.repOff x y hx'.1).mp e'
+    · intro e
+      have e' := (h.repOff x y hx'.1).mpr e
+      have hy : ¬ LinkS M i j y := fun hy => hx'.2 (by
+        rcases hy with e'' | e''
+        · exact .inl (e'.trans e'')
+        · exact .inr (e'.trans e''))
+      exact link_rep_eq.mpr (.inr ⟨hx'.2, hy, e'⟩)
+
+/-- **A real link of two classes of `K`**: the view has both chosen
+already. -/
+theorem MRel.link_KK (h : MRel K M V) {i j : Nat} (hi : InK M K i) (hj : InK M K j)
+    (hil : i < M.ambNext) (hjl : j < M.ambNext) (hpij : K.pair i = K.pair j) :
+    MRel K (M.link i j) V := by
+  have hlk := inK_link_K (K := K) (j := j) (.inl hi)
+  have hSK : ∀ x, LinkS M i j x → InK M K x := fun x hx => by
+    rcases hx with e | e
+    · exact inK_of_rep hi e
+    · exact inK_of_rep hj e
+  have hlk' : ∀ x, InK (M.link i j) K x ↔ InK M K x := fun x =>
+    ⟨fun h' => ((hlk x).mp h').elim id (hSK x), fun h' => (hlk x).mpr (.inl h')⟩
+  have hMS : ∀ x, LinkS M i j x → (M.link i j).choiceOf x = M.choiceOf i := fun x hx => by
+    simp only [Mem.choiceOf, link_rep_S hx]; rfl
+  have hMn : ∀ x, ¬ LinkS M i j x → (M.link i j).choiceOf x = M.choiceOf x := fun x hx => by
+    simp only [Mem.choiceOf, link_rep_nS hx]; rfl
+  refine {
+    blocks := fun x => ?_
+    choiceK := fun x hx => ?_
+    choice := fun x hx => ?_
+    cons := h.cons
+    fresh := fun x hx h' => h.fresh x hx ((hlk' x).mp h')
+    rest := ?_
+    bounded := h.bounded
+    repOff := fun x y hx => ?_
+    classPair := h.classPair_link hil hjl hpij
+    repFresh := h.repFresh_link hil hjl }
+  · rcases h.blocks x with ⟨h₁, h₂⟩ | ⟨blk, blkv, h₁, h₂, hb⟩
+    · exact .inl ⟨h₁, h₂⟩
+    · exact .inr ⟨blk, blkv, h₁, h₂, hb.congrK (fun y => (hlk' y).symm) rfl rfl⟩
+  · have hx' := (hlk' x).mp hx
+    refine ⟨(h.choiceK x hx').1, ?_⟩
+    by_cases hs : LinkS M i j x
+    · rw [hMS x hs]; exact (h.choiceK i hi).2
+    · rw [hMn x hs]; exact (h.choiceK x hx').2
+  · have hx' : ¬ InK M K x := fun h' => hx ((hlk' x).mpr h')
+    have hs : ¬ LinkS M i j x := fun h' => hx' (hSK x h')
+    rw [hMn x hs]; exact h.choice x hx'
+  · have e := congrArg (fun X : Mem => ({ X with ambRep := (M.link i j).ambRep } : Mem)) h.rest
+    simpa [Mem.link] using e
+  · have hx' : ¬ InK M K x := fun h' => hx ((hlk' x).mpr h')
+    have hs : ¬ LinkS M i j x := fun h' => hx' (hSK x h')
+    constructor
+    · intro e
+      rcases link_rep_eq.mp e with ⟨hs', -⟩ | ⟨-, -, e'⟩
+      · exact absurd hs' hs
+      · exact (h.repOff x y hx').mp e'
+    · intro e
+      have e' := (h.repOff x y hx').mpr e
+      have hy : ¬ LinkS M i j y := fun hy => hs (by
+        rcases hy with e'' | e''
+        · exact .inl (e'.trans e'')
+        · exact .inr (e'.trans e''))
+      exact link_rep_eq.mpr (.inr ⟨hs, hy, e'⟩)
+
 /-! ### (v) Relational comparison and subtraction -/
 
 /-- An ambiguity the view still reads as one is of a class outside `K`,
@@ -776,11 +1066,10 @@ theorem InK.commit {m : Mem} {p : Ptr} {c : Bool} {j : Nat} : InK (m.commit p c)
 
 /-- **(v), real to view**: a real relational comparison (or difference)
 of related pointers, given the view's, is the view's with the same
-block and offsets, and the memories after them are related. Premise: a
-real link (`SameObj.ambLink`) is of classes outside `K`. -/
+block and offsets, and the memories after them are related. A real
+link (`SameObj.ambLink`) touching `K` is the view's commit of the other
+ambiguity to its upper block (`MRel.link_K`, `MRel.link_KK`). -/
 theorem MRel.sameObj_norm (h : MRel K M V) {p pv q qv : Ptr} (hp : PRel K M p pv) (hq : PRel K M q qv)
-    (hlink : ∀ b₁ b₂ i j s₁ s₂, M.norm p = .amb b₁ b₂ i s₁ → M.norm q = .amb b₁ b₂ j s₂ → i ≠ j →
-      ¬ InK M K i ∧ ¬ InK M K j)
     {V₀ : Mem} {bk₀ : BlockId} {o₁₀ o₂₀ : Nat} (hv : V.SameObj (V.norm pv) (V.norm qv) V₀ bk₀ o₁₀ o₂₀)
     {M' : Mem} {bk : BlockId} {o₁ o₂ : Nat} (hr : M.SameObj (M.norm p) (M.norm q) M' bk o₁ o₂) :
     ∃ V', V.SameObj (V.norm pv) (V.norm qv) V' bk o₁ o₂ ∧ MRel K M' V' := by
@@ -790,8 +1079,8 @@ theorem MRel.sameObj_norm (h : MRel K M V) {p pv q qv : Ptr} (hp : PRel K M p pv
   have vq := fun {b₁ b₂ i s} (e : V.norm qv = .amb b₁ b₂ i s) => h.vnorm_amb e
   generalize V.norm pv = Pv at np hv vp ⊢
   generalize V.norm qv = Qv at nq hv vq ⊢
-  generalize M.norm p = P at np hr hlink
-  generalize M.norm q = Q at nq hr hlink
+  generalize M.norm p = P at np hr
+  generalize M.norm q = Q at nq hr
   have hbs := h.blockSize
   cases hr with
   | blk hl =>
@@ -836,14 +1125,28 @@ theorem MRel.sameObj_norm (h : MRel K M V) {p pv q qv : Ptr} (hp : PRel K M p pv
       · exact absurd hkp (hnq _ _ _ _ rfl)
       · cases hc; exact ⟨V, .blk ((h.isLiveObject _).mpr hl), h⟩
   | @ambLink b₁ b₂ i j s₁ s₂ hij hci hcj hl =>
-    obtain ⟨hni, hnj⟩ := hlink _ _ _ _ _ _ rfl rfl hij
-    rcases np with ⟨rfl, -, hpp⟩ | ⟨_, _, _, _, hc, rfl, hkp, -⟩
-    · rcases nq with ⟨rfl, -, hpq⟩ | ⟨_, _, _, _, hc, rfl, hkq, -⟩
-      · obtain ⟨hil, hpi⟩ := hpp _ _ _ _ rfl
+    rcases np with ⟨rfl, hnp, hpp⟩ | ⟨_, _, _, _, hc, rfl, hkp, hadjp, -, -, -, hpp⟩
+    · obtain ⟨hil, hpi⟩ := hpp _ _ _ _ rfl
+      have hni := hnp _ _ _ _ rfl
+      rcases nq with ⟨rfl, hnq, hpq⟩ | ⟨_, _, _, _, hc, rfl, hkq, hadjq, -, -, -, hpq⟩
+      · obtain ⟨hjl, hpj⟩ := hpq _ _ _ _ rfl
+        have hnj := hnq _ _ _ _ rfl
+        exact ⟨_, .ambLink hij (vp rfl).2 (vq rfl).2 ((h.isLiveObject _).mpr hl),
+          h.link_out hni hnj hil hjl (hpi.trans hpj.symm)⟩
+      · cases hc
         obtain ⟨hjl, hpj⟩ := hpq _ _ _ _ rfl
-        exact ⟨_, .ambLink hij (vp rfl).2 (vq rfl).2 ((h.isLiveObject _).mpr hl), h.link_out hni hnj hil hjl (hpi.trans hpj.symm)⟩
-      · cases hc; exact absurd hkq hnj
-    · cases hc; exact absurd hkp hni
+        exact ⟨_, .ambSecond ((h.isLiveObject _).mpr hl),
+          h.link_K (.inr ⟨hkq, rfl⟩) hni hci hil hjl (hpi.trans hpj.symm) hpi hadjq⟩
+    · cases hc
+      obtain ⟨hil, hpi⟩ := hpp _ _ _ _ rfl
+      rcases nq with ⟨rfl, hnq, hpq⟩ | ⟨_, _, _, _, hc, rfl, hkq, -, -, -, -, hpq⟩
+      · obtain ⟨hjl, hpj⟩ := hpq _ _ _ _ rfl
+        have hnj := hnq _ _ _ _ rfl
+        exact ⟨_, .secondAmb ((h.isLiveObject _).mpr hl),
+          h.link_K (.inl ⟨hkp, rfl⟩) hnj hcj hil hjl (hpi.trans hpj.symm) hpj hadjp⟩
+      · cases hc
+        obtain ⟨hjl, hpj⟩ := hpq _ _ _ _ rfl
+        exact ⟨V, .blk ((h.isLiveObject _).mpr hl), h.link_KK hkp hkq hil hjl (hpi.trans hpj.symm)⟩
   | @ambUpLow a b c i j s₁ s₂ hac hci hcj hrep hl =>
     rcases np with ⟨rfl, hnp, -⟩ | ⟨_, _, _, _, hc, rfl, hkp, hadjp, -⟩
     · rcases nq with ⟨rfl, hnq, -⟩ | ⟨_, _, _, _, hc, rfl, hkq, hadjq, -⟩
