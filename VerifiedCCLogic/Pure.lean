@@ -2141,9 +2141,7 @@ theorem readPtr_liveLE {X : Ctx} {m₁ m : Mem} (h : LiveLE m₁ m) {r : VarRef}
   · rename_i hc
     simp only [hc, ↓reduceIte]
     revert hq; split
-    · intro hq; exact ptrCellAt_liveLE h hq
-    · intro hq; exact ptrCellAt_liveLE h hq
-    · intro hq; cases hq
+    all_goals first | (intro hq; exact ptrCellAt_liveLE h hq) | (intro hq; cases hq)
   · cases hq
 
 /-- The extent and alignment `decayExtent` computes for a variable of an
