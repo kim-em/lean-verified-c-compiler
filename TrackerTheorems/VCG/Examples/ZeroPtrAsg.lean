@@ -8,8 +8,11 @@ import TrackerTheorems.VCG.Examples.ZeroPtr
 /-!
 # A null object pointer held as zero bytes, assigned
 
-Regressions for `VCG/ZeroPtrAsg.lean`, the expressions as the frontend
-gives them for nauty.c (the frozen AST of `NautyCanon/Program.lean`).
+Regressions for `VCG/ZeroPtrAsg.lean`, on hand-built versions of the
+nauty.c expressions of the frozen AST (`NautyCanon/Program.lean`): their
+types are simplified (one pointer type for both sides of nauty.c:366, no
+`FILE` spelling at nauty.c:393) and their source positions are default;
+their correspondence to the frozen record is not checked.
 
 * nauty.c:366, `tcp = tcnode0.next;`: `tcp` a local pointer slot,
   `tcnode0.next` member 0 of a static struct, its bytes integer zero
