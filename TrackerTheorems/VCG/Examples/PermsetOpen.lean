@@ -8,20 +8,29 @@ import TrackerTheorems.VCG.Spec
 nautil.c's `permset(set1, set2, m, perm)`, as lvcc's frontend elaborates
 it, against the pure model `permsetModel` (`PermsetModel.lean`): an
 `OpenSpec` whose precondition `PsPre` states, in lvcc's own terms, the
-conjuncts of lvcc-nauty-proofs' `PermsetSpec` (spec v14) one for one:
+conjuncts of lvcc-nauty-proofs' `PermsetSpec` (spec v16) that this proof
+uses, projected to lvcc's predicates:
 
 * `AllTables`, for the calling unit: `bit` (`bitLive`, `bitV`) and
   `leftbit` (`lbBlk`, `lbV`) hold their values, and the constant blocks
   `cb` (`constBlocks`) are below `next`;
-* `n ≤ nMax` and `m = words n`; `SetAt m n b1 0 s` as `setword` cells
+* `n ≤ nMax` and `m = words n`; `SetAt m n b1 o1 s` as `setword` cells
   `ws` of `words n` entries whose members are below `n` (`Rep`);
 * `NatsAt m bp 0 perm`, `perm.size = n` and its entries below `n`;
-* `LiveAt m b2 (8 * words n) 8` and `Writes S m [b2]` (`Writable`, not a
-  constant block); `b2 ≠ b1`, `b2 ≠ bp`.
+* `LiveAt m b2 (o2 + 8 * words n) 8`, `8 ∣ o2` and `Writes S m [b2]`
+  (`Writable`, not a constant block); `b2 ≠ b1`, `b2 ≠ bp`.
+
+`set1` and `set2` may point inside their blocks, at offsets `o1` and `o2`
+(a graph's rows, as `testcanlab` and `updatecan` pass them).
 
 `hKc` is `IFits`'s bound of the protected blocks `K` by the constant
 blocks. Every other fact the body proof needs (`PsArgs`) is derived here
-(`PsPre.args`). The arguments are the literal pointers `pb b`.
+(`PsPre.args`). The arguments are the literal pointers `.blk b o`.
+
+The postcondition gives the result row's cells at `o2`, `set2`'s bytes
+outside that row as they were (`KeptOutside`, v16's text), the return's
+frame in `KeepsOn` form (`∃ cs, KeepsOn m M [b2] cs`, from which v16's
+`ChangesOnly` follows), and the block-level `ChangesOnly m M [b2]`.
 -/
 
 namespace VerifiedCC.Logic.VCG.Examples
@@ -29,7 +38,7 @@ open VerifiedCC VerifiedCC.C VerifiedCC.Sem VerifiedCC.Logic LeanCFrontend LeanC
 
 /-- `permset`'s precondition (module documentation). -/
 structure PsPre (L : Linked) (u : Nat) (K : BlockId → Prop) (m : Mem) (n : Nat) (ws : List (BitVec 64)) (ps : List Nat)
-    (b1 b2 bp bl bb : BlockId) (cb : List BlockId) : Prop where
+    (b1 b2 bp bl bb : BlockId) (o1 o2 : Nat) (cb : List BlockId) : Prop where
   target : L.target = .x86_64_linux
   unit : L.units[u]? = some nautil
   lb : L.resolve u "leftbit" = some bl
@@ -43,22 +52,23 @@ structure PsPre (L : Linked) (u : Nat) (K : BlockId → Prop) (m : Mem) (n : Nat
   cbLt : ∀ b ∈ cb, b < m.next
   hKc : ∀ b, K b → b ∈ cb
   nMax : n ≤ 2 ^ 23
-  set1 : CellsAt m b1 0 8 false (ws.map fun w => (w.toNat : Int))
+  set1 : CellsAt m b1 o1 8 false (ws.map fun w => (w.toNat : Int))
   set1len : ws.length = TrackerTheorems.Graphs.words n
   set1lt : ∀ v, sMem (ws.map BitVec.toNat) v = true → v < n
   perm : CellsAt m bp 0 4 true (ps.map Int.ofNat)
   permlen : ps.length = n
   permlt : ∀ i (h : i < ps.length), ps[i] < n
-  live2 : LiveAt m b2 (8 * TrackerTheorems.Graphs.words n) 8
-  wr2 : Writable m b2 (8 * TrackerTheorems.Graphs.words n)
+  live2 : LiveAt m b2 (o2 + 8 * TrackerTheorems.Graphs.words n) 8
+  al2 : 8 ∣ o2
+  wr2 : Writable m b2 (o2 + 8 * TrackerTheorems.Graphs.words n)
   notC : b2 ∉ cb
   ne1 : b2 ≠ b1
   nep : b2 ≠ bp
 
 theorem PsPre.args {L : Linked} {u : Nat} {K : BlockId → Prop} {m : Mem} {n : Nat} {ws : List (BitVec 64)}
-    {ps : List Nat} {b1 b2 bp bl bb : BlockId} {cb : List BlockId}
-    (h : PsPre L u K m n ws ps b1 b2 bp bl bb cb) (hm : MemOK m) :
-    PsArgs L u K m n (TrackerTheorems.Graphs.words n) (ws.map BitVec.toNat) ps b1 b2 bp bl bb := by
+    {ps : List Nat} {b1 b2 bp bl bb : BlockId} {o1 o2 : Nat} {cb : List BlockId}
+    (h : PsPre L u K m n ws ps b1 b2 bp bl bb o1 o2 cb) (hm : MemOK m) :
+    PsArgs L u K m n (TrackerTheorems.Graphs.words n) (ws.map BitVec.toNat) ps b1 b2 bp bl bb o1 o2 := by
   have hlt : ∀ b blk, m.blocks b = some blk → b < m.next := fun b blk hb =>
     Nat.lt_of_not_le fun hle => by rw [hm.fresh b hle] at hb; cases hb
   obtain ⟨lbk, hlb, ⟨la, lo, -, lal⟩, lsz⟩ := h.lbBlk
@@ -81,7 +91,7 @@ theorem PsPre.args {L : Linked} {u : Nat} {K : BlockId → Prop} {m : Mem} {n : 
       set1lt := h.set1lt
       set1w := fun x hx => by obtain ⟨w, -, rfl⟩ := List.mem_map.1 hx; exact w.isLt
       perm := h.perm, permlen := h.permlen, permlt := h.permlt
-      live2 := h.live2, wr2 := h.wr2, ne1 := h.ne1, nep := h.nep
+      live2 := h.live2, al2 := h.al2, wr2 := h.wr2, ne1 := h.ne1, nep := h.nep
       notK := fun hk => h.notC (h.hKc _ hk)
       ok := hm
       protect := fun b hk => h.cbLt b (h.hKc b hk) }
@@ -90,25 +100,28 @@ theorem psBody_size : psBody.params.size = 4 := by decide
 theorem psBody_names : paramNames psBody = ["set1", "set2", "m", "perm"] := by decide
 
 /-- **`permset` meets its open specification**: on the literal arguments
-`set1`, `set2`, `words n`, `perm` and `PsPre`, it returns, with the trace
-unchanged, `set2`'s block holding the pure model `permsetModel` of
-`{perm[i] | i ∈ set1}` and every other block unchanged. -/
+`set1` at `b1 + o1`, `set2` at `b2 + o2`, `words n`, `perm`, and `PsPre`,
+it returns, with the trace unchanged, `set2`'s row at `o2` holding the pure
+model `permsetModel` of `{perm[i] | i ∈ set1}`, `set2`'s other bytes as
+they were, and every other block below the caller's `next` unchanged
+(`KeepsOn`, `ChangesOnly`). -/
 theorem permset_open {L : Linked} {E : EnvSpec} {u : Nat} {I W : State × List Event → Prop} {K : BlockId → Prop}
     (hIK : IKeep I K) {n : Nat} {ws : List (BitVec 64)} {ps : List Nat} {b1 b2 bp bl bb : BlockId}
-    {cb : List BlockId} :
+    {cb : List BlockId} {o1 o2 : Nat} :
     OpenSpec L E I W u psDecl psBody
-      (fun _ args m => args = [.ptr (.blk b1 0 .whole), .ptr (.blk b2 0 .whole), .int (TrackerTheorems.Graphs.words n),
-          .ptr (.blk bp 0 .whole)] ∧ PsPre L u K m n ws ps b1 b2 bp bl bb cb)
-      (fun log _ m r log' M => r = .void ∧ log' = log ∧ ChangesOnly m M [b2] ∧
-        CellsAt M b2 0 8 false ((permsetModel n (TrackerTheorems.Graphs.words n) (ws.map BitVec.toNat) ps).map Int.ofNat)) := by
+      (fun _ args m => args = [.ptr (.blk b1 o1 .whole), .ptr (.blk b2 o2 .whole), .int (TrackerTheorems.Graphs.words n),
+          .ptr (.blk bp 0 .whole)] ∧ PsPre L u K m n ws ps b1 b2 bp bl bb o1 o2 cb)
+      (fun log _ m r log' M => r = .void ∧ log' = log ∧ ChangesOnly m M [b2] ∧ (∃ cs, KeepsOn m M [b2] cs) ∧
+        KeptOutside m M b2 o2 (8 * TrackerTheorems.Graphs.words n) ∧
+        CellsAt M b2 o2 8 false ((permsetModel n (TrackerTheorems.Graphs.words n) (ws.map BitVec.toNat) ps).map Int.ofNat)) := by
   intro log Q m stk args _ hI hm hpre hk
   obtain ⟨hargs, hP⟩ := hpre
   subst hargs
   unfold entryState at hI ⊢
   rw [psBody_size, psBody_names] at hI ⊢
-  refine permset_body hIK (hP.args hm) (fun a' M' hfn hu hc hC hok hI' => ?_) hI
+  refine permset_body hIK (hP.args hm) (fun a' M' hfn hu hc hKO hKt hC hok hI' => ?_) hI
   refine Only.reachSame hIK only_nullStop rfl rfl hI' fun hI'' => ?_
   exact hk .stop M' a' .void log hI'' hfn hu (by simpa [Cont.scopes, Mem.freeAll] using hok)
-    (by simp only [Cont.scopes, Mem.freeAll]; exact ⟨trivial, trivial, hc, hC⟩)
+    (by simp only [Cont.scopes, Mem.freeAll]; exact ⟨trivial, trivial, hc, hKO, hKt, hC⟩)
 
 end VerifiedCC.Logic.VCG.Examples
