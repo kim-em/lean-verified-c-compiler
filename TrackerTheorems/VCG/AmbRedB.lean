@@ -750,6 +750,93 @@ theorem erel_entryRead {r rv : RExpr} (h : ERel K M r rv) (he : EntryRead X rv) 
 
 end
 
+/-! ### Early reads -/
+
+section
+variable {K : List Nat} {M : Mem}
+
+theorem vmStride_frag {n : ExprNode} (hn : NodeOK n = true) : vmStride n = none := by
+  cases n <;> simp_all [NodeOK, vmStride]
+
+theorem earlyOk_op_frag {n : ExprNode} {ty : QualType} {ks : List RExpr} {c : Bool} (hn : NodeOK n = true) :
+    RExpr.earlyOk c (.op n ty ks) =
+      ((liftThrough n || (vmKids n).isSome || (liftSeqd n && seqRestEarlyOk c n)) && earlyOkList c ks) := by
+  cases n <;> simp_all [NodeOK, RExpr.earlyOk, vmStride]
+
+mutual
+/-- Related redexes of the fragment have the same early reads. -/
+theorem ERel.earlyOk_eq (c : Bool) : ∀ {e ev : RExpr}, ERel K M e ev → rfragOK e = true → ev.earlyOk c = e.earlyOk c
+  | _, _, .src _, _ => rfl
+  | _, _, .val _ _, _ => rfl
+  | _, _, .loc _ _, _ => rfl
+  | _, _, .held _ _, _ => rfl
+  | _, _, .hole _, _ => rfl
+  | _, _, .op _ _ hs, hf => by
+    rw [earlyOk_op_frag (nodeOK_of_frag hf), earlyOk_op_frag (nodeOK_of_frag hf), ERels.earlyOk_eq c hs (rfragList_of hf)]
+  | _, _, .seqd _ _ _ h, hf => by
+    simp only [RExpr.earlyOk]
+    simp only [rfragOK, Bool.and_eq_true] at hf
+    exact ERel.earlyOk_eq c h hf.2
+  | _, _, .pend _ h, hf => by
+    simp only [RExpr.earlyOk]
+    simp only [rfragOK] at hf
+    exact ERel.earlyOk_eq c h hf
+
+theorem ERels.earlyOk_eq (c : Bool) : ∀ {ks ksv : List RExpr}, ERels K M ks ksv → rfragList ks = true →
+    earlyOkList c ksv = earlyOkList c ks
+  | _, _, .nil, _ => rfl
+  | _, _, .cons h hs, hf => by
+    simp only [rfragList, Bool.and_eq_true] at hf
+    simp only [earlyOkList, ERel.earlyOk_eq c h hf.1, ERels.earlyOk_eq c hs hf.2]
+end
+
+end
+
+section
+variable {K : List Nat} {M : Mem}
+
+theorem erel_loc_kid {n : ExprNode} {ty : QualType} {p : Ptr} {f : Footprint} {r rv : RExpr}
+    (h : ERel K M (.op n ty [.loc p f, r]) rv) :
+    ∃ pv rv', rv = .op n ty [.loc pv f, rv'] ∧ PRel K M p pv ∧ ERel K M r rv' := by
+  cases h with
+  | op _ _ hs => cases hs with
+    | cons h₁ h₂ => cases h₂ with
+      | cons h₃ h₄ =>
+        cases h₄
+        cases h₁ with
+        | loc _ hp => exact ⟨_, _, rfl, hp, h₃⟩
+
+/-- **The read target of a related redex of the fragment**: the same
+type, through the related pointer. -/
+theorem erel_readTarget {r rv : RExpr} (h : ERel K M r rv) (hf : rfragOK r = true) {p : Ptr} {t : QualType}
+    (ha : readTarget r = some (t, p)) : ∃ pv, readTarget rv = some (t, pv) ∧ PRel K M p pv := by
+  unfold readTarget at ha
+  split at ha <;> (try cases ha) <;>
+    first
+    | (obtain ⟨pv, rfl, hp⟩ := erel_loc1 h; exact ⟨pv, by simp [readTarget], hp⟩)
+    | (obtain ⟨pv, _, rfl, hp, -⟩ := erel_locval h; exact ⟨pv, by simp [readTarget], hp⟩)
+    | (simp [rfragOK, NodeOK', NodeOK] at hf)
+
+/-- Held bytes of a view block, against the real ones. -/
+theorem heldBytes_view {c : Chunk} {blk : Block} {cs : Nat → AByte} {off : Nat}
+    (hw : ∀ o, WholeRel K M (getBytes blk o 8) (getBytes { blk with contents := cs } o 8))
+    (h : (heldBytes c (getBytes blk off c.size)).isSome) :
+    (heldBytes c (getBytes { blk with contents := cs } off c.size)).isSome := by
+  cases c with
+  | ptr =>
+    simp only [heldBytes, Chunk.size, Option.isSome_map] at h ⊢
+    rcases hw off with ⟨e, -⟩ | ⟨_, _, -, e, -⟩
+    · rw [e] at h; cases h
+    · rw [e]; rfl
+  | fnPtr =>
+    simp only [heldBytes, Chunk.size, Option.isSome_map] at h ⊢
+    rcases hw off with ⟨e, -⟩ | ⟨_, _, -, e, -⟩
+    · rw [e] at h; cases h
+    · rw [e]; rfl
+  | _ => rfl
+
+end
+
 /-! ### Undefined behaviour
 
 `RedUBSim.C` for each `RedUB` rule. The rules that cannot fire on a
@@ -1024,6 +1111,28 @@ theorem RedUBSim.volAgg {r m p t e c n al b off blk}
   subst e
   obtain ⟨ks, rfl⟩ := erel_op_inv' hE
   exact h₈ l q ty ks rfl
+
+theorem RedUBSim.earlyVolObj {n ty p f₁ r m l c al b off blk x}
+    (h₁ : compoundLhs n = some l)
+    (h₂ : l.ty.quals.volatile = false)
+    (h₃ : volAccessOf X.L.target (X.L.enums X.act.unit) l.ty = some (c, al))
+    (h₄ : NodeInSlice X.L.target (X.L.enums X.act.unit) n ty)
+    (h₅ : r.done = none)
+    (h₆ : r.earlyOk false = true)
+    (h₇ : m.Load c al p b off m x)
+    (h₈ : m.blocks b = some blk)
+    (h₉ : (heldBytes c (Mem.getBytes blk off c.size)).isSome)
+    (h₁₀ : VolTouch X (some l) blk off c.size (fun _ => 255))
+    (hload : ∀ V pv, MRel K m V → PRel K m p pv → ∃ xv, V.Load c al pv b off V xv) :
+    RedUBSim K X (.op n ty [.loc p f₁, r]) m := by
+  intro V rv hM hE hf
+  obtain ⟨pv, rv', rfl, hp, hr⟩ := erel_loc_kid hE
+  obtain ⟨cs, hbv, -, hw⟩ := hM.blocks_some h₈
+  have hfr : rfragOK r = true := by
+    simp only [rfragOK, rfragList, Bool.and_eq_true, Bool.and_true] at hf; exact hf.2.2
+  obtain ⟨xv, hl⟩ := hload V pv hM hp
+  exact .earlyVolObj h₁ h₂ h₃ h₄ (by rw [hr.done]; exact h₅) (by rw [ERel.earlyOk_eq false hr hfr]; exact h₆)
+    hl hbv (heldBytes_view hw h₉) h₁₀
 
 end
 
