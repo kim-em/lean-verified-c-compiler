@@ -50,7 +50,7 @@ records. `CallSlot`'s
 placements are `Mem.Consistent` ones; it asks no `Bounded`, so reading
 them as realizable addresses needs a separate bound. `IntVar.x86` gives the x86-64 layout of every integer
 kind of `x86Ints` (the integer types other than `_Bool` and the 128-bit
-kinds), `PtrVar.x86` of every pointer to an object type.
+kinds), `PtrVar.x86` of every pointer, to an object or a function.
 -/
 
 namespace VerifiedCC.Logic
@@ -106,10 +106,12 @@ structure IntVar (T : Target) (lv : LocalVar) (n : Nat) (sg : Bool) : Prop where
   pos : 0 < n
 
 /-- **An integer parameter**: an integer object (`IntVar`), passed as its
-own type. -/
+own type, whatever either's written spelling (a K&R definition's
+parameter `I x;`, `I` a typedef of `int`, comes in as the promoted,
+unspelled `int`). -/
 structure IntParam (T : Target) (p : Param) (n : Nat) (sg : Bool) : Prop where
   var : IntVar T p.var n sg
-  incoming : p.incoming = p.var.type
+  incoming : p.incoming.ty = p.var.type.ty
 
 /-- The integer kinds of x86-64 other than `_Bool`, with their sizes and
 signedness. -/
@@ -203,35 +205,39 @@ theorem obj (h : IntVar T lv n sg) : ObjVar T lv n where
 end IntVar
 
 /-- **A pointer object** declared `lv`: an unqualified pointer type, to
-an object type (not a function: its chunk is `.ptr`), of 8 bytes aligned
-to 8, with no volatile bytes. -/
+an object type (its chunk `.ptr`) or a function type (`.fnPtr`), of 8
+bytes aligned to 8, with no volatile bytes. -/
 structure PtrVar (T : Target) (lv : LocalVar) : Prop where
-  kind : ∃ t, lv.type = .mk (.pointer t) {} none
-  access : ∀ es, accessOf T es lv.type = some (.ptr, 8)
+  kind : ∃ t an, lv.type = .mk (.pointer t) {} an
+  access : ∃ c, (c = .ptr ∨ c = .fnPtr) ∧ ∀ es, accessOf T es lv.type = some (c, 8)
   obj : ObjVar T lv 8
 
 namespace PtrVar
 
 variable {T : Target} {lv : LocalVar}
 
-/-- **The x86-64 pointer objects**: a pointer to any object type. -/
-theorem x86 {t : QualType} (ht : lv.type = .mk (.pointer t) {} none) (hf : ∀ f q an, t ≠ .mk (.function f) q an)
-    (ha : lv.align = 8) : PtrVar Target.x86_64_linux lv := by
-  have hc : ∀ es, chunkOf Target.x86_64_linux es (.pointer t) = some .ptr := by
-    intro es; obtain ⟨ty, q, an⟩ := t
-    cases ty <;> first | rfl | exact absurd rfl (hf _ q an)
-  refine ⟨⟨t, ht⟩, ?_, ⟨fun _ => by rw [ht]; rfl, fun _ _ => by rw [ht]; rfl, ha, by rw [ht]; rfl, by rw [ht]; rfl,
-    by rw [ht]; rfl, fun e l => by rw [ht]; simp [QualType.ty], rfl, by decide⟩⟩
-  intro es; rw [ht]; simp only [accessOf, QualType.ty, hc]; rfl
+/-- **The x86-64 pointer objects**: a pointer to any object or function
+type. -/
+theorem x86 {t : QualType} {an} (ht : lv.type = .mk (.pointer t) {} an) (ha : lv.align = 8) :
+    PtrVar Target.x86_64_linux lv := by
+  have hc : ∃ c, (c = .ptr ∨ c = .fnPtr) ∧ ∀ es, chunkOf Target.x86_64_linux es (.pointer t) = some c := by
+    obtain ⟨ty, q, an⟩ := t
+    cases ty
+    case function => exact ⟨_, .inr rfl, fun _ => rfl⟩
+    all_goals exact ⟨_, .inl rfl, fun _ => rfl⟩
+  obtain ⟨c, hc, hch⟩ := hc
+  refine ⟨⟨t, an, ht⟩, ⟨c, hc, ?_⟩, ⟨fun _ => by rw [ht]; rfl, fun _ _ => by rw [ht]; rfl, ha, by rw [ht]; rfl,
+    by rw [ht]; rfl, by rw [ht]; rfl, fun e l => by rw [ht]; simp [QualType.ty], rfl, by decide⟩⟩
+  intro es; rw [ht]; simp only [accessOf, QualType.ty, hch]; rfl
 
 theorem not_comp (h : PtrVar T lv) : holdsComp lv.type.ty = false := by
-  obtain ⟨t, ht⟩ := h.kind; rw [ht]; rfl
+  obtain ⟨t, an, ht⟩ := h.kind; rw [ht]; rfl
 
 theorem no_bf (h : PtrVar T lv) (cs : Array Composite) (es : Array EnumInfo) : bfSubobject T cs es lv.type [] = none := by
-  obtain ⟨t, ht⟩ := h.kind; rw [ht]; rfl
+  obtain ⟨t, an, ht⟩ := h.kind; rw [ht]; rfl
 
 theorem not_vol (h : PtrVar T lv) : lv.type.quals.volatile = false := by
-  obtain ⟨t, ht⟩ := h.kind; rw [ht]; rfl
+  obtain ⟨t, an, ht⟩ := h.kind; rw [ht]; rfl
 
 end PtrVar
 
@@ -240,9 +246,9 @@ namespace IntParam
 variable {T : Target} {p : Param} {n : Nat} {sg : Bool}
 
 /-- **The x86-64 integer parameters.** -/
-theorem x86 {k : IntKind} {an} (ht : p.var.type = .mk (.int k) {} an) (hi : p.incoming = .mk (.int k) {} an)
+theorem x86 {k : IntKind} {an} (ht : p.var.type = .mk (.int k) {} an) (hi : p.incoming.ty = .int k)
     (ha : p.var.align = n) (hk : (k, n, sg) ∈ x86Ints) : IntParam Target.x86_64_linux p n sg :=
-  ⟨IntVar.x86 ht ha hk, by rw [ht, hi]⟩
+  ⟨IntVar.x86 ht ha hk, by rw [ht, hi]; rfl⟩
 
 /-- An argument in range enters as itself. -/
 theorem entry (h : IntParam T p n sg) {es : Array EnumInfo} {x : Int} (hx : Fits sg n x) :
@@ -261,23 +267,23 @@ theorem alloc (h : IntParam T p n sg) (L : Linked) (a : Act) (m : Mem) (hT : L.t
 end IntParam
 
 /-- **A pointer parameter**: a pointer object (`PtrVar`), passed as its
-own type. -/
+own type, whatever either's written spelling. -/
 structure PtrParam (T : Target) (p : Param) : Prop where
   var : PtrVar T p.var
-  incoming : p.incoming = p.var.type
+  incoming : p.incoming.ty = p.var.type.ty
 
 namespace PtrParam
 
 variable {T : Target} {p : Param}
 
 /-- **The x86-64 pointer parameters.** -/
-theorem x86 {t : QualType} (ht : p.var.type = .mk (.pointer t) {} none) (hi : p.incoming = .mk (.pointer t) {} none)
-    (hf : ∀ f q an, t ≠ .mk (.function f) q an) (ha : p.var.align = 8) : PtrParam Target.x86_64_linux p :=
-  ⟨PtrVar.x86 ht hf ha, by rw [ht, hi]⟩
+theorem x86 {t : QualType} {an} (ht : p.var.type = .mk (.pointer t) {} an) (hi : p.incoming.ty = .pointer t)
+    (ha : p.var.align = 8) : PtrParam Target.x86_64_linux p :=
+  ⟨PtrVar.x86 ht ha, by rw [ht, hi]; rfl⟩
 
 /-- A pointer argument enters as itself. -/
 theorem entry (h : PtrParam T p) {es : Array EnumInfo} (q : Ptr) : entryVal T es p.incoming.ty p.var.type.ty (.ptr q) = .ptr q := by
-  obtain ⟨t, ht⟩ := h.var.kind
+  obtain ⟨t, an, ht⟩ := h.var.kind
   rw [h.incoming, ht]; rfl
 
 /-- The block of the parameter, as `BindParams` allocates it. -/
@@ -765,7 +771,8 @@ theorem bindParams_args {ps : List Param} {vs : List Val} (h : ArgsFit L.target 
     have hrest := ih (a := a.bind p.var.name m.next) (hs.pushPtr (L.declTy a.unit p.var.type) q)
     rw [pushPtr_next] at hrest
     simp only [List.map_cons, pushArgs, pushVal, bindFrom, List.length_cons, List.range'_succ]
-    refine bindParams_cons_ptr_exists (hp.var.obj.size _) (hp.var.access _) (hp.entry q) ?_ ?_ ?_
+    obtain ⟨c, hc, hacc⟩ := hp.var.access
+    refine bindParams_cons_ptr_exists hc (hp.var.obj.size _) (hacc _) (hp.entry q) ?_ ?_ ?_
     · rw [hp.alloc L a m rfl]
       exact slotAt_of_cellAt (cellAt_alloc (by decide) (Nat.le_refl _) (Nat.dvd_refl _) (by decide)
         (tyVolFree_declared hp.var.obj.noVol hp.var.obj.noComp)
@@ -792,7 +799,8 @@ theorem bindParams_args_inv {ps : List Param} {vs : List Val} (h : ArgsFit L.tar
     simp [pushCell_next, pushArgs, pushVal, bindFrom, List.range'_succ, hp.var.align]
   | @ptr p ps q vs hp _ ih =>
     intro a m a' m' bs hb
-    obtain ⟨bs', rfl, hb'⟩ := bindParams_cons_ptr hb (hp.var.obj.size _) (hp.var.access _) (hp.entry q)
+    obtain ⟨c, hc, hacc⟩ := hp.var.access
+    obtain ⟨bs', rfl, hb'⟩ := bindParams_cons_ptr hc hb (hp.var.obj.size _) (hacc _) (hp.entry q)
       (by rw [hp.alloc L a m rfl]
           exact slotAt_of_cellAt (cellAt_alloc (by decide) (Nat.le_refl _) (Nat.dvd_refl _) (by decide)
             (tyVolFree_declared hp.var.obj.noVol hp.var.obj.noComp)
@@ -1073,8 +1081,9 @@ theorem exec_initPtrVar {E : EnvSpec} {log : List Event} {Q : State → Prop} {x
     {a : Act} {stk : List Frame} {m : Mem} {b : BlockId} {lv : LocalVar} {q : Ptr}
     (hb : a.locals x = some b) (hlv : a.localVar x = some lv) (hi : PtrVar L.target lv) (hc : CellAt m b 8 8)
     (hv : ptrVal ⟨L, a⟩ m e = some q) (h : Exec L E log Q (.stmt .null k a stk (storePtrMem m b 0 q))) :
-    Exec L E log Q (.stmt (.init x #[.store #[] e]) k a stk m) :=
-  exec_initPtr hb hlv hi.not_comp (hi.no_bf _ _) (hi.access _) hi.not_vol hc.readAt hv h
+    Exec L E log Q (.stmt (.init x #[.store #[] e]) k a stk m) := by
+  obtain ⟨c, hch, hacc⟩ := hi.access
+  exact exec_initPtr hch hb hlv hi.not_comp (hi.no_bf _ _) (hacc _) hi.not_vol hc.readAt hv h
 
 /-- The read of an integer local or parameter whose cell holds `x`. -/
 theorem readVal_intVar {a : Act} {m : Mem} {y : String} {b : BlockId} {lv : LocalVar} {n : Nat} {sg : Bool} {x : Int}

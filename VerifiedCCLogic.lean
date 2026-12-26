@@ -6,6 +6,7 @@ import VerifiedCCLogic.ConstFree
 import VerifiedCCLogic.VolFree
 import VerifiedCCLogic.Exec
 import VerifiedCCLogic.Cells
+import VerifiedCCLogic.MonoTac
 import VerifiedCCLogic.PtrCells
 import VerifiedCCLogic.Pure
 import VerifiedCCLogic.Arrays
@@ -54,9 +55,9 @@ only.
 * `Arrays`: the read of an element of a named array, `a[k]`.
 * `Lvalue`: the runtime designator of a member (`e.i`, `p->i`) or of
   `*p` (`locVal`); integer reads through `*p` and through a member
-  (of integer bytes), pointer reads of an object or `void` pointer member
-  only (of a whole stored pointer's fragments; no pointer-valued `*p`,
-  no function pointer member); `&e` when `locVal` computes `e`'s
+  (of integer bytes), pointer reads of a pointer member only (an object,
+  `void` or function pointer, of a whole stored pointer's fragments; no
+  pointer-valued `*p`); `&e` when `locVal` computes `e`'s
   designator (not `&s.a[0]`, whose subscript needs the decay of the
   member array `s.a`, which `decayPtr` does not cover); and the frontend's
   `.conv .pointerToPointer` conversions between object pointer types,

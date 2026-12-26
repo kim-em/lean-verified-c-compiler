@@ -1060,25 +1060,12 @@ def VaTgts (ta : TA) (m : Mem) (X : Cfg.Ctx) (a : Cfg.FAct) : Prop :=
 
 /-! ### Floating operations
 
-The flat machine computes the x86 result of a floating operation
-(`farithBits`, `fconvBits`), which is one of the results the source
-permits (`X86Float.C.BinOp.eval_permitted`, `convertEval_permitted`,
-`IEEEFloat.C.convertPermitted_self`). -/
-
-theorem farith_permitted (op : FBin) (fm : FFmt) (x y : BitVec fm.bits) :
-    FltArith fm op.op (fltVal fm x) (fltVal fm y) (fltVal fm (farithBits op fm x y)) := by
-  have hop : fltBinOp op.op = some op.cop := by cases op <;> rfl
-  cases fm
-  · exact .f32 hop (X86Float.C.BinOp.eval_permitted IEEEFloat.Format.binary32_wf op.cop x y)
-  · exact .f64 hop (X86Float.C.BinOp.eval_permitted IEEEFloat.Format.binary64_wf op.cop x y)
-
-theorem fconv_permitted (fm fm' : FFmt) (x : BitVec fm.bits) :
-    FltConv fm fm' (fltVal fm x) (fltVal fm' (fconvBits fm fm' x)) := by
-  cases fm <;> cases fm'
-  · exact .f32f32 (IEEEFloat.C.convertPermitted_self _)
-  · exact .f32f64 (X86Float.C.convertEval_permitted IEEEFloat.Format.binary32 _ IEEEFloat.Format.binary64_wf (by decide) x)
-  · exact .f64f32 (X86Float.C.convertEval_permitted IEEEFloat.Format.binary64 _ IEEEFloat.Format.binary32_wf (by decide) x)
-  · exact .f64f64 (IEEEFloat.C.convertPermitted_self _)
+The flat machine computes the profile's result of a binary floating
+operation and of a conversion between floating formats
+(`FlatProfile.flt`); the bridge relates it to a source step with the
+same bits, which the source permits (`IR.FltOps.OK`, a field of
+`FlatProfile.WF`). The other floating operations (`C.fltNeg`, the
+comparisons, `itof`, `ftoi`) are the C view's functions on both sides. -/
 
 theorem fltArith_fmt {fm : FFmt} {o : LeanCFrontend.Ast.ArithOp} {a b r : Val} (h : FltArith fm o a b r) :
     isFltOf fm a = true ∧ isFltOf fm b = true := by
@@ -1101,7 +1088,7 @@ theorem instr_sim {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.FAct
     {i : Instr}
     (hVs : i.isEntryLoad = true → ∀ s b blk x, X.slot s = some b → m.blocks b = some blk → blk.alive = true →
       ta b = some x → ∀ i, i < blk.size → V (x + i) = false)
-    (hva : VaTgts ta m X a) (hnva : i.isVaArg = false) {ρ₁ : Cfg.Temps} {m₁ : Mem}
+    (hva : VaTgts ta m X a) (hnva : i.isVaArg = false) (hflt : FL.prof.flt.OK) {ρ₁ : Cfg.Temps} {m₁ : Mem}
     (hs : InstrStep X ρ i m ρ₁ m₁) :
     ∃ ρ' m' temps f', a.instr FL (fun x => R x || V x) W f i = some (temps, f') ∧
       InstrStep X ρ i m ρ' m' ∧ MemInv ta m' f' ∧ MemExt ta ta m m' ∧ Keeps m m' ∧ TempsRel ta m' ρ' temps := by
@@ -1403,16 +1390,16 @@ theorem instr_sim {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.FAct
     obtain ⟨xa, hxa, hra⟩ := ev pa ha
     obtain ⟨xb, hxb, hrb⟩ := ev pb hb
     have hf := fltArith_fmt hA
-    have hA' : FltArith fm op.op va vb (fltVal fm (farithBits op fm xa xb)) := by
-      rw [trel_flt_eq hra hf.1, trel_flt_eq hrb hf.2]; exact farith_permitted op fm xa xb
-    exact ⟨_, m, a.temps.set x (farithBits op fm xa xb), f,
+    have hA' : FltArith fm op.op va vb (fltVal fm (FL.prof.flt.arith op fm xa xb)) := by
+      rw [trel_flt_eq hra hf.1, trel_flt_eq hrb hf.2]; exact hflt.arith op fm xa xb
+    exact ⟨_, m, a.temps.set x (FL.prof.flt.arith op fm xa xb), f,
       by simp [Cfg.FAct.instr, Cfg.FAct.eval, hxa, hxb], .farith ha hb hA', hI, MemExt.refl _ _,
       Keeps.refl _, hρ.set x (trel_fltVal fm _)⟩
   | @fconv fm fm' x pa _ va r ha hC =>
     obtain ⟨xa, hxa, hra⟩ := ev pa ha
-    have hC' : FltConv fm fm' va (fltVal fm' (fconvBits fm fm' xa)) := by
-      rw [trel_flt_eq hra (fltConv_fmt hC)]; exact fconv_permitted fm fm' xa
-    exact ⟨_, m, a.temps.set x (fconvBits fm fm' xa), f,
+    have hC' : FltConv fm fm' va (fltVal fm' (FL.prof.flt.conv fm fm' xa)) := by
+      rw [trel_flt_eq hra (fltConv_fmt hC)]; exact hflt.conv fm fm' xa
+    exact ⟨_, m, a.temps.set x (FL.prof.flt.conv fm fm' xa), f,
       by simp [Cfg.FAct.instr, Cfg.FAct.eval, hxa], .fconv ha hC', hI, MemExt.refl _ _,
       Keeps.refl _, hρ.set x (trel_fltVal fm' _)⟩
   | @ptrAddDyn x p w s k sub stride _ q n sz q' hp hk hst hA =>
