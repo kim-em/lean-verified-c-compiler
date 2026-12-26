@@ -1,4 +1,6 @@
 import TrackerTheorems.VCG.AmbExprInv
+import TrackerTheorems.VCG.AmbDispatch
+import TrackerTheorems.VCG.AmbHeld
 open Lean Elab Tactic in
 elab "show_tag" : tactic => do
   let g ← getMainGoal
@@ -7,6 +9,53 @@ elab "show_tag" : tactic => do
 namespace VerifiedCC.Logic.VCG
 open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Sem VerifiedCC.Logic LeanCFrontend LeanCFrontend.Ast
 open TrackerTheorems.Run
+
+/-! ### The reduct of a fragment redex is of the fragment -/
+
+theorem exprOK_mk (n ty cat loc) : ExprOK (.mk n ty cat loc) = NodeOK' n := by
+  simp only [ExprOK, VerifiedCC.Frontend.Slice.Expr.anyNode, NodeOK', Bool.not_or, Bool.not_not]
+
+theorem nodeOK'_kids {n : ExprNode} (hn : NodeOK' n = true) : VerifiedCC.Frontend.Slice.ExprNode.anyKid (fun n => !NodeOK n) n = false := by
+  simp only [NodeOK', Bool.and_eq_true, Bool.not_eq_true'] at hn; exact hn.2
+
+theorem kidsOf_frag {n : ExprNode} {es : List Ast.Expr} (hk : kidsOf n = some es) (hn : NodeOK' n = true) :
+    rfragList (es.map .src) = true := by
+  have ha := nodeOK'_kids hn
+  have hn₁ : NodeOK n = true := by simp only [NodeOK', Bool.and_eq_true] at hn; exact hn.1
+  cases n <;> (try simp [NodeOK] at hn₁) <;> (clear hn hn₁; simp_all [kidsOf, VerifiedCC.Frontend.Slice.ExprNode.anyKid, rfragList, rfragOK, ExprOK])
+
+theorem nodeOK_of_vmStride {n : ExprNode} {sz} (h : vmStride n = some sz) : NodeOK n = false := by
+  cases n <;> simp_all [vmStride, NodeOK]
+
+set_option maxHeartbeats 4000000 in
+theorem Red.frag {X : Ctx} {r m r' m'} (h : Red X r m r' m') (hf : rfragOK r = true) : rfragOK r' = true := by
+  cases h
+  all_goals (try (simp_all [rfragOK, rfragList]; done))
+  all_goals (try (have := nodeOK_of_frag hf; simp [NodeOK] at this; done))
+  all_goals (try (simp [rfragOK, ExprOK, VerifiedCC.Frontend.Slice.Expr.anyNode, VerifiedCC.Frontend.Slice.ExprNode.anyKid, NodeOK] at hf; done))
+  all_goals (try (split <;> simp_all [rfragOK, rfragList, NodeOK', ExprOK, VerifiedCC.Frontend.Slice.Expr.anyNode, VerifiedCC.Frontend.Slice.ExprNode.anyKid]; done))
+  all_goals (try (simp_all [rfragOK, rfragList, NodeOK', ExprOK, VerifiedCC.Frontend.Slice.Expr.anyNode, VerifiedCC.Frontend.Slice.ExprNode.anyKid]; done))
+  case unfold =>
+    rw [rfragOK, exprOK_mk] at hf
+    simp only [rfragOK, hf, Bool.true_and]
+    exact kidsOf_frag ‹_› hf
+  case vmUnfold =>
+    rw [rfragOK, exprOK_mk] at hf
+    have := nodeOK_of_vmKids ‹_›
+    simp [NodeOK', this] at hf
+  case vmStride =>
+    have := nodeOK_of_frag hf
+    rw [nodeOK_of_vmStride ‹_›] at this; cases this
+  case pendLift =>
+    simp only [rfragOK, Bool.and_eq_true] at hf ⊢
+    have hk := rfragList_get ‹_› hf.2
+    simp only [rfragOK] at hk
+    exact ⟨hf.1, rfragList_set hf.2 hk⟩
+  all_goals
+    have hn := nodeOK'_of_op hf
+    have hk := nodeOK'_kids hn
+    simp only [VerifiedCC.Frontend.Slice.ExprNode.anyKid, Bool.or_eq_false_iff] at hk
+    (try split) <;> simp [rfragOK, hn, ExprOK, hk]
 
 /-- Close a goal whose step needs a redex outside the fragment. -/
 macro "frag_vac " h:term : tactic =>
