@@ -2,7 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import VerifiedCC.Proof.Select.Tiler
+import VerifiedCC.Proof.Select.BitField
 
 /-!
 # The slots and symbols selected code names
@@ -53,7 +53,7 @@ def instrSlots : IR.Instr → List SlotId
   | .ptrDiffDyn _ p q st => exprSlots p ++ exprSlots q ++ exprSlots st
   | .aload _ p _ _ _ => exprSlots p
   | .astore p v _ _ | .armw _ _ p v _ _ _ => exprSlots p ++ exprSlots v
-  | .afence _ => []
+  | .afence _ | .asfence _ => []
   | .vaStart p | .vaEnd p | .vaArg _ p _ => exprSlots p
   | .vaCopy p q => exprSlots p ++ exprSlots q
   | .bfload _ p _ _ => exprSlots p
@@ -83,7 +83,7 @@ def instrSymsIR : IR.Instr → List SymRef
   | .ptrDiffDyn _ p q st => exprSyms p ++ exprSyms q ++ exprSyms st
   | .aload _ p _ _ _ => exprSyms p
   | .astore p v _ _ | .armw _ _ p v _ _ _ => exprSyms p ++ exprSyms v
-  | .afence _ => []
+  | .afence _ | .asfence _ => []
   | .vaStart p | .vaEnd p | .vaArg _ p _ => exprSyms p
   | .vaCopy p q => exprSyms p ++ exprSyms q
   | .bfload _ p _ _ => exprSyms p

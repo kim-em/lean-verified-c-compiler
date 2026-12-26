@@ -293,10 +293,32 @@ theorem sliceAt_local_align {es : Array EnumInfo} {fl vo : Bool} {fn : String} {
       rw [hq]; rcases hsh with ⟨k, -, rfl | ⟨_, rfl, -⟩, -⟩ | ⟨q', τ', rfl, -⟩ <;> simp [Slice.QualType.compObject?]
     have hf : Slice.QualType.flt? v.type = none := by
       rw [hq]; rcases hsh with ⟨k, -, rfl | ⟨_, rfl, -⟩, -⟩ | ⟨q', τ', rfl, -⟩ <;> simp [Slice.QualType.flt?]
-    simp only [Slice.checkLocal, rej_append, isEmpty_append] at h
-    have h1 := h.1.2
-    split at h1
-    · simp [reject_append_ne] at h1
+    cases hvv : C.hasVolatile v.type
+    case true =>
+      -- A volatile parameter or automatic object of the slice (the third
+      -- volatile flip): a volatile integer, aligned as its type without
+      -- the qualifier (`Slice.checkAlign`).
+      have hA := SliceCheck.checkLocal_autoVol h hvv
+      have hal := (SliceCheck.checkLocal_parts h).2.2
+      rw [hq] at hA hal hvv
+      rcases hsh with ⟨k, hk, rfl | ⟨_, rfl, -⟩, rfl⟩ | ⟨q', τ', rfl, -⟩
+      · simp only [Slice.autoVolTy, Slice.volObjTy, Bool.and_eq_true] at hA
+        unfold Slice.checkAlign at hal
+        simp only [hvv, ↓reduceIte, Slice.QualType.unVol, Slice.QualType.object?, Slice.QualType.slice?] at hal
+        simp only [Slice.sliceQualsAt, Bool.true_or, Bool.true_and, Bool.and_eq_true, beq_iff_eq,
+          Bool.not_eq_true'] at hA
+        simp only [Slice.sliceQuals, Slice.sliceQualsAt, hA.1.1.1.1, hA.1.1.1.2, Slice.CType.slice?, hk] at hal
+        simp only [Bool.not_false, beq_self_eq_true, Bool.and_self, Bool.or_false, ↓reduceIte, Option.map_some] at hal
+        split at hal
+        · rename_i hc'
+          simp only [Bool.or_eq_true, beq_iff_eq, Bool.and_eq_true, decide_eq_true_eq] at hc'
+          rcases hc' with hc' | ⟨⟨hc', -⟩, -⟩
+          · exact hc'
+          · omega
+        · simp [reject_ne] at hal
+      · simp [Slice.autoVolTy, Slice.volObjTy] at hA
+      · simp [Slice.autoVolTy, Slice.volObjTy] at hA
+    have h1 := SliceCheck.checkLocal_noVol h hvv
     simp only [Slice.checkObjTy, ho, hc] at h1
     cases hp : Slice.QualType.sliceP? es v.type with
     | none =>
@@ -307,7 +329,7 @@ theorem sliceAt_local_align {es : Array EnumInfo} {fl vo : Bool} {fn : String} {
       have := Lower.sliceV_of_sliceP hp
       change Slice.QualType.sliceV? es v.type = some τ at hτ
       rw [hτ] at this; cases this
-      exact check_align_sliceP (by simp only [Slice.checkLocal, rej_append, isEmpty_append]; exact h) ho hp
+      exact check_align_sliceP h ho hp
 
 /-- `DefSliceAt` without its function type's fact: what `Slice.checkAt
 fl` and `Typed.checkAt fl · false vo` say of the parameters and objects
@@ -350,8 +372,8 @@ theorem sliceAt_isSome_of_sigTyOk {es : Array EnumInfo} {q : QualType} {vo : Boo
   cases vo <;> simpa only [Typed.sigTyOk] using h
 
 /-- `Typed.func` at the flag, the facts `DefSliceAt` takes. -/
-theorem typedFunc_facts {fl vo : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody}
-    (h : Typed.func Target.x86_64_linux P d body fl false vo = true) :
+theorem typedFunc_facts {am : Bool} {fl vo : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody}
+    (h : Typed.func Target.x86_64_linux P d body fl false vo am = true) :
     (∀ p ∈ body.params.toList, Typed.qIsBool P.enums p.var.type vo = false) ∧ ((funcVars body).map (·.name)).Nodup ∧
       (∀ v ∈ funcVars body, ((C.objSize Target.x86_64_linux P.composites P.enums v.type.ty).all (0 < ·)) = true) ∧
       (∀ p ∈ body.params.toList, (Slice.QualType.sliceAt? P.enums vo p.var.type).isSome ∨
@@ -367,15 +389,15 @@ theorem typedFunc_facts {fl vo : Bool} {P : Program} {d : FunctionDecl} {body : 
     exact ⟨fun p hp => by simpa using hnb p hp, hnames, fun v hv => (hsz v hv).2.2,
       fun p hp => (hpsl p hp).imp sliceAt_isSome_of_sigTyOk fun h => ⟨rfl, h⟩⟩
 
-theorem lowerAt_unit {fl vo : Bool} {ps : List Program} {R : Nat → List String} {us : List Lc.Unit} (hl : LowersAt fl vo R ps us)
-    {u : Nat} {P : Program} (hP : ps[u]? = some P) : ∃ U, lowerKAt fl (R u) P vo = .ok U := by
+theorem lowerAt_unit {am : Bool} {fl vo : Bool} {ps : List Program} {R : Nat → List String} {us : List Lc.Unit} (hl : LowersAt ⟨fl, vo, false, am⟩ R ps us)
+    {u : Nat} {P : Program} (hP : ps[u]? = some P) : ∃ U, lowerKAt ⟨fl, vo, false, am⟩ (R u) P = .ok U := by
   rcases hl.getElem? u with ⟨h1, -⟩ | ⟨P', U, h1, -, hl'⟩
   · rw [h1] at hP; cases hP
   · rw [h1] at hP; cases hP; exact ⟨U, hl'⟩
 
 /-- The units that lower at the flag are `TypedAt` it and `Scoped`. -/
-theorem lowerAt_units {fl vo : Bool} {ps : List Program} {R : Nat → List String} {us : List Lc.Unit} (hl : LowersAt fl vo R ps us) :
-    ∀ p ∈ ps, Frontend.Typed.checkAt fl p false vo = true ∧ Proof.Progress.Scoped p := by
+theorem lowerAt_units {am : Bool} {fl vo : Bool} {ps : List Program} {R : Nat → List String} {us : List Lc.Unit} (hl : LowersAt ⟨fl, vo, false, am⟩ R ps us) :
+    ∀ p ∈ ps, Frontend.Typed.checkAt fl p false vo am = true ∧ Proof.Progress.Scoped p := by
   intro p hp
   obtain ⟨u, hu, rfl⟩ := List.getElem_of_mem hp
   obtain ⟨U, hU⟩ := lowerAt_unit hl (List.getElem?_eq_getElem hu)
@@ -395,14 +417,14 @@ theorem isFnPtr_sliceFlt {es : Array EnumInfo} {vo : Bool} {q : QualType} (h : T
 
 /-- The parameters' slice types of a definition `Typed.func` accepts are
 its function type's. -/
-theorem typedFunc_pmap {fl vo : Bool} {T : Target} {P : Program} {d : FunctionDecl} {b : FunctionBody}
-    (h : Typed.func T P d b fl false vo = true) :
+theorem typedFunc_pmap {am : Bool} {fl vo : Bool} {T : Target} {P : Program} {d : FunctionDecl} {b : FunctionBody}
+    (h : Typed.func T P d b fl false vo am = true) :
     b.params.toList.map (fun p => Slice.QualType.sliceAt? P.enums vo p.var.type) =
       (Slice.defType d b).params.map (Slice.QualType.sliceAt? P.enums vo) := by
   cases fl <;> cases vo <;> simp only [Typed.func, Bool.and_eq_true, beq_iff_eq] at h <;>
     first | exact h.1.1.1.1.1.1.2 | exact h.1.1.1.1.1.1.1.2
 
-theorem defParams {fl vo : Bool} {ps : List Program} {R : Nat → List String} {us : List Lc.Unit} (hl : LowersAt fl vo R ps us) {u : Nat}
+theorem defParams {am : Bool} {fl vo : Bool} {ps : List Program} {R : Nat → List String} {us : List Lc.Unit} (hl : LowersAt ⟨fl, vo, false, am⟩ R ps us) {u : Nat}
     {P : Program} (hP : ps[u]? = some P) {d : FunctionDecl} {body : FunctionBody} (hd : d ∈ P.functions.toList)
     (hb : d.body = some body) : DefParamsAt fl vo P.enums d body := by
   obtain ⟨U, hU⟩ := lowerAt_unit hl hP
@@ -410,7 +432,7 @@ theorem defParams {fl vo : Bool} {ps : List Program} {R : Nat → List String} {
   have hc : (Slice.checkAt fl P).isEmpty = true := (isEmpty_append.1 (isEmpty_append.1 hsrc).1).1
   have hcf := check_functionAt hc hd (by simp [hb])
   have hps := checkFunction_paramsAt hb hcf
-  have htf : Typed.func Target.x86_64_linux P d body fl false vo = true := by
+  have htf : Typed.func Target.x86_64_linux P d body fl false vo am = true := by
     have := Frontend.Typed.checkAt_funcs ht d hd; rw [hb] at this; exact this
   obtain ⟨hnb, hnames, hsz, hpsl⟩ := typedFunc_facts htf
   refine ⟨fun p hp => ?_, fun v hv' n hn => ?_, hnames, hnb, typedFunc_pmap htf⟩
@@ -425,7 +447,7 @@ theorem defParams {fl vo : Bool} {ps : List Program} {R : Nat → List String} {
     rw [CStep.objSize_of_sizeOf hn] at this
     simpa using this
 
-theorem defSlice {fl vo : Bool} {ps : List Program} {R : Nat → List String} {us : List Lc.Unit} (hl : LowersAt fl vo R ps us) {u : Nat}
+theorem defSlice {am : Bool} {fl vo : Bool} {ps : List Program} {R : Nat → List String} {us : List Lc.Unit} (hl : LowersAt ⟨fl, vo, false, am⟩ R ps us) {u : Nat}
     {P : Program} (hP : ps[u]? = some P) {d : FunctionDecl} {body : FunctionBody} (hd : d ∈ P.functions.toList)
     (hb : d.body = some body) : DefSliceAt fl vo P.enums d body := by
   have h := defParams hl hP hd hb
@@ -433,26 +455,26 @@ theorem defSlice {fl vo : Bool} {ps : List Program} {R : Nat → List String} {u
 
 /-- A definition of a unit that lowers whose result is not returned in
 memory has a type of the slice (`Typed.func`'s `funTypeOk` arm). -/
-theorem defFunType {fl vo : Bool} {ps : List Program} {R : Nat → List String} {us : List Lc.Unit} (hl : LowersAt fl vo R ps us) {u : Nat}
+theorem defFunType {am : Bool} {fl vo : Bool} {ps : List Program} {R : Nat → List String} {us : List Lc.Unit} (hl : LowersAt ⟨fl, vo, false, am⟩ R ps us) {u : Nat}
     {P : Program} (hP : ps[u]? = some P) {d : FunctionDecl} {body : FunctionBody} (hd : d ∈ P.functions.toList)
     (hb : d.body = some body) (hm : C.retInMem Target.x86_64_linux P.composites P.enums d.type.ret.ty = false) :
     Typed.funTypeOk P.enums (Slice.namedType (Slice.defType d body)) fl vo = true := by
   obtain ⟨U, hU⟩ := lowerAt_unit hl hP
   obtain ⟨-, ht, -⟩ := lowerAt_ok hU
-  have htf : Typed.func Target.x86_64_linux P d body fl false vo = true := by
+  have htf : Typed.func Target.x86_64_linux P d body fl false vo am = true := by
     have := Frontend.Typed.checkAt_funcs ht d hd; rw [hb] at this; exact this
   exact Progress.func_funType htf (.inl hm)
 
 /-- A definition of a unit that lowers whose result is returned in
 memory is typed by `Typed.defRetMemOk` (`Typed.func`'s other arm,
 `funTypeOk`, asks a result type of the slices). -/
-theorem defRetMem {fl vo : Bool} {ps : List Program} {R : Nat → List String} {us : List Lc.Unit} (hl : LowersAt fl vo R ps us) {u : Nat}
+theorem defRetMem {am : Bool} {fl vo : Bool} {ps : List Program} {R : Nat → List String} {us : List Lc.Unit} (hl : LowersAt ⟨fl, vo, false, am⟩ R ps us) {u : Nat}
     {P : Program} (hP : ps[u]? = some P) {d : FunctionDecl} {body : FunctionBody} (hd : d ∈ P.functions.toList)
     (hb : d.body = some body) (hm : C.retInMem Target.x86_64_linux P.composites P.enums d.type.ret.ty = true) :
     Typed.defRetMemOk Target.x86_64_linux P d body fl vo = true := by
   obtain ⟨U, hU⟩ := lowerAt_unit hl hP
   obtain ⟨-, ht, -⟩ := lowerAt_ok hU
-  have h : Typed.func Target.x86_64_linux P d body fl false vo = true := by
+  have h : Typed.func Target.x86_64_linux P d body fl false vo am = true := by
     have := Frontend.Typed.checkAt_funcs ht d hd; rw [hb] at this; exact this
   have hnf : ∀ fl', Typed.funTypeOk P.enums (Slice.namedType (Slice.defType d body)) fl' vo = false := fun fl' => by
     cases hf : Typed.funTypeOk P.enums (Slice.namedType (Slice.defType d body)) fl' vo
@@ -467,21 +489,24 @@ theorem defRetMem {fl vo : Bool} {ps : List Program} {R : Nat → List String} {
 /-- At either flag, the result facts of the definitions of a unit that
 lowers returning their result in memory (`SliceCheck.memRes_of_check`):
 `Progress.UnitsAt.memRes`. -/
-theorem memResAt {fl vo : Bool} {ps : List Program} {R : Nat → List String} {us : List Lc.Unit}
-    (hl : LowersAt fl vo R ps us) {P : Program} (hP : P ∈ ps) : Progress.MemResOK Target.x86_64_linux P := by
+theorem memResAt {am : Bool} {fl vo : Bool} {ps : List Program} {R : Nat → List String} {us : List Lc.Unit}
+    (hl : LowersAt ⟨fl, vo, false, am⟩ R ps us) {P : Program} (hP : P ∈ ps) : Progress.MemResOK Target.x86_64_linux P := by
   obtain ⟨u, hu, rfl⟩ := List.getElem_of_mem hP
   obtain ⟨U, hU⟩ := lowerAt_unit hl (List.getElem?_eq_getElem hu)
   obtain ⟨hsrc, -, -⟩ := lowerAt_ok hU
   exact memRes_of_check (isEmpty_append.1 (isEmpty_append.1 hsrc).1).1
 
 /-- At the flag `fl`, the received types of the parameters of a
-definition of a unit that lowers slice as the declared ones and, at
-`true`, are of the declared ones' floating types (`Slice.checkFunction`):
-`Progress.UnitsAt.incoming`. -/
-theorem defIncomingFlAt {fl vo : Bool} {ps : List Program} {R : Nat → List String} {us : List Lc.Unit} (hl : LowersAt fl vo R ps us)
+definition of a unit that lowers slice as the declared ones (for a K&R
+definition, as the declared ones without their volatile qualifiers,
+`Slice.QualType.unVol`) and, at `true`, are of the declared ones'
+floating types (`Slice.checkFunction`): `Progress.UnitsAt.incoming`. -/
+theorem defIncomingFlAt {am : Bool} {fl vo : Bool} {ps : List Program} {R : Nat → List String} {us : List Lc.Unit} (hl : LowersAt ⟨fl, vo, false, am⟩ R ps us)
     {P : Program} (hP : P ∈ ps) {d : FunctionDecl} (hd : d ∈ P.functions.toList) {body : FunctionBody}
     (hb : d.body = some body) :
-    ∀ p ∈ body.params.toList, Slice.QualType.slice? P.enums p.incoming = Slice.QualType.slice? P.enums p.var.type ∧
+    ∀ p ∈ body.params.toList,
+      Slice.QualType.slice? P.enums p.incoming =
+        Slice.QualType.slice? P.enums (if body.knr && !d.type.prototyped then Slice.QualType.unVol p.var.type else p.var.type) ∧
       (fl = true → Slice.QualType.flt? p.incoming = Slice.QualType.flt? p.var.type) := by
   obtain ⟨u, hu, rfl⟩ := List.getElem_of_mem hP
   obtain ⟨U, hU⟩ := lowerAt_unit hl (List.getElem?_eq_getElem hu)
@@ -495,8 +520,8 @@ theorem defIncomingFlAt {fl vo : Bool} {ps : List Program} {R : Nat → List Str
 definition of a unit that lowers are the declared ones up to typedef
 names and qualifiers (`Slice.checkFunction`'s passing check):
 `Progress.UnitsAt.incomingTy`. -/
-theorem defIncomingTyAt {fl vo : Bool} {ps : List Program} {R : Nat → List String} {us : List Lc.Unit}
-    (hl : LowersAt fl vo R ps us)
+theorem defIncomingTyAt {am : Bool} {fl vo : Bool} {ps : List Program} {R : Nat → List String} {us : List Lc.Unit}
+    (hl : LowersAt ⟨fl, vo, false, am⟩ R ps us)
     {P : Program} (hP : P ∈ ps) {d : FunctionDecl} (hd : d ∈ P.functions.toList) {body : FunctionBody}
     (hb : d.body = some body) : ∀ p ∈ body.params.toList, p.incoming.ty.erase = p.var.type.ty.erase := by
   obtain ⟨u, hu, rfl⟩ := List.getElem_of_mem hP
@@ -509,7 +534,7 @@ theorem defIncomingTyAt {fl vo : Bool} {ps : List Program} {R : Nat → List Str
 variadic (`hv`), is in the ABI relation's domain (`slice.abi`). A
 variadic one is checked at its named-parameter type
 (`Slice.namedType`), since `DefCovered` excludes every variadic type. -/
-theorem defCovered {fl vo : Bool} {ps : List Program} {R : Nat → List String} {us : List Lc.Unit} (hl : LowersAt fl vo R ps us) {u : Nat}
+theorem defCovered {am : Bool} {fl vo : Bool} {ps : List Program} {R : Nat → List String} {us : List Lc.Unit} (hl : LowersAt ⟨fl, vo, false, am⟩ R ps us) {u : Nat}
     {P : Program} (hP : ps[u]? = some P) {d : FunctionDecl} {body : FunctionBody} (hd : d ∈ P.functions.toList)
     (hb : d.body = some body) (hv : d.type.variadic = false) :
     C.DefCovered Target.x86_64_linux P.composites P.enums d.type body = true := by
@@ -520,14 +545,14 @@ theorem defCovered {fl vo : Bool} {ps : List Program} {R : Nat → List String} 
 
 /-- The objects of a definition of a unit that lowers, at either flag,
 have positive sizes (`Typed.func`). -/
-theorem defObjsPos {fl vo : Bool} {ps : List Program} {R : Nat → List String} {us : List Lc.Unit} (hl : LowersAt fl vo R ps us) {u : Nat}
+theorem defObjsPos {am : Bool} {fl vo : Bool} {ps : List Program} {R : Nat → List String} {us : List Lc.Unit} (hl : LowersAt ⟨fl, vo, false, am⟩ R ps us) {u : Nat}
     {P : Program} (hP : ps[u]? = some P) {d : FunctionDecl} {body : FunctionBody} (hd : d ∈ P.functions.toList)
     (hb : d.body = some body) :
     ∀ v ∈ body.params.toList.map (·.var) ++ body.locals.toList, ∀ n,
       C.objSize Target.x86_64_linux P.composites P.enums v.type.ty = some n → 0 < n := by
   obtain ⟨U, hU⟩ := lowerAt_unit hl hP
   obtain ⟨-, ht, -⟩ := lowerAt_ok hU
-  have htf : Typed.func Target.x86_64_linux P d body fl false vo = true := by
+  have htf : Typed.func Target.x86_64_linux P d body fl false vo am = true := by
     have := Frontend.Typed.checkAt_funcs ht d hd; rw [hb] at this; exact this
   obtain ⟨-, -, hsz, -⟩ := typedFunc_facts htf
   intro v hv n hn
@@ -793,8 +818,8 @@ end SF
 open SF in
 /-- **The facts of the first slice, of units that lower**, at either
 flag. -/
-theorem sliceFacts_setting {fl vo : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit}
-    (hl : LowersAt fl vo (Profiles.retained ps) ps us) : DefsOKAt fl ps ∧ RetsOKAt fl ps ∧ ObjsPos ps := by
+theorem sliceFacts_setting {am : Bool} {fl vo : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit}
+    (hl : LowersAt ⟨fl, vo, false, am⟩ (Profiles.retained ps) ps us) : DefsOKAt fl ps ∧ RetsOKAt fl ps ∧ ObjsPos ps := by
   refine ⟨fun u sym P d body fn hP hd hf => ?_, retsOKAt fl ps, fun u sym d body hd => ?_⟩
   · obtain ⟨hmem, hb⟩ := Progress.funDefIn_mem (L := srcL ps) hP hd
     refine ⟨fun hm => defOK (defSlice hl hP hmem hb) (defCovered hl hP hmem hb) hf hm
@@ -837,8 +862,8 @@ theorem unitsOf_get {L : C.Linked} {s : C.Sym} {u : Nat} {P : Program} (h : (u, 
     cases he
     exact List.mem_zipIdx_iff_getElem?.1 hm
 
-theorem objDef_pos {fl vo : Bool} {ps : List Program} [Profiles ps]
-    (ht : ∀ p ∈ ps, Frontend.Typed.checkAt fl p false vo = true ∧ Proof.Progress.Scoped p) {s : C.Sym}
+theorem objDef_pos {am : Bool} {fl vo : Bool} {ps : List Program} [Profiles ps]
+    (ht : ∀ p ∈ ps, Frontend.Typed.checkAt fl p false vo am = true ∧ Proof.Progress.Scoped p) {s : C.Sym}
     {u : Nat} {g : GlobalVar} (hd : (u, g) ∈ (srcL ps).objDefs s) {n : Nat}
     (hn : C.objSize Target.x86_64_linux ((srcL ps).comps u) ((srcL ps).enums u) g.type.ty = some n) : 0 < n := by
   unfold C.Linked.objDefs at hd
@@ -857,8 +882,8 @@ theorem objDef_pos {fl vo : Bool} {ps : List Program} [Profiles ps]
 /-- **The objects of a startup memory have positive sizes**, for units
 that lower at either flag: the units' (`TypedAt fl`), the environment's external objects and its own static
 storage (`InitMem`, C17 6.2.6.1p2). -/
-theorem objPos_init {fl vo : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {m₀ : C.Mem}
-    (hl : LowersAt fl vo (Profiles.retained ps) ps us) (ht : ∀ p ∈ ps, Frontend.Typed.checkAt fl p false vo = true ∧ Proof.Progress.Scoped p)
+theorem objPos_init {am : Bool} {fl vo : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {m₀ : C.Mem}
+    (hl : LowersAt ⟨fl, vo, false, am⟩ (Profiles.retained ps) ps us) (ht : ∀ p ∈ ps, Frontend.Typed.checkAt fl p false vo am = true ∧ Proof.Progress.Scoped p)
     (hm : C.InitMem (srcL ps) m₀) : CStep.ObjPos m₀ := by
   intro b blk hb _ hob
   by_cases hs : b < (srcL ps).syms.length
@@ -893,5 +918,41 @@ theorem objPos_init {fl vo : Bool} {ps : List Program} [Profiles ps] {us : List 
       rw [hb] at hb'; cases hb'
       exact hst.2.2.2.2.2.1
     · rw [hm.noOther b (Nat.le_of_not_lt hn)] at hb; cases hb
+
+open VolFree in
+/-- **The parameters and automatic objects of a unit that lowers have
+`AutoVolOK`** (the third volatile flip): an object with no volatile part
+has case (a), no subobject of it volatile (its type is `Good`,
+`def_vars_good`, and so is each subobject, `WellTyped.subobject_good`,
+whose qualifiers have no `volatile`); one with a volatile part case (b),
+an `AutoVolTy` (`Slice.checkLocal`'s `autoVolTy`, `autoVolTy_of_bool`).
+A parameter of case (b) is a scalar, since a parameter has a `sliceAt?`
+type or a floating one (`defParams`), and an array has neither; a local
+of case (b) is initialised at its declaration (`Slice.compFunction`'s
+R4, `def_vars_checks`). -/
+theorem autoVolOK_of_lower {am : Bool} {fl vo : Bool} {ps : List Program} {R : Nat → List String} {us : List Lc.Unit}
+    (hl : LowersAt ⟨fl, vo, false, am⟩ R ps us) : ∀ P ∈ ps, AutoVolOK Target.x86_64_linux P := by
+  intro P hP
+  obtain ⟨u, hu, rfl⟩ := List.getElem_of_mem hP
+  have h := inSlice_of_lowers hl (List.getElem?_eq_getElem hu)
+  intro d hd b hb
+  have hg := def_vars_good h hd hb
+  refine ⟨fun v hv => ?_, fun p hp hA => ?_, fun v hv hA => ?_⟩
+  · cases hnv : C.hasVolatile v.type
+    · exact .inl fun path _ _ hsub =>
+        C.VolFree.hasVolatile_quals (WellTyped.subobject_good path v.type ((hg v hv).1 hnv) hsub).1
+    · exact .inr (autoVolTy_of_bool ((hg v hv).2 hnv))
+  · have hpar := (SF.defParams hl (List.getElem?_eq_getElem hu) hd hb).params p hp
+    generalize p.var.type = pt at hA hpar ⊢
+    obtain ⟨t, q, w⟩ := pt
+    cases t
+    case int k => exact ⟨k, q, w, rfl⟩
+    case array e n =>
+      exfalso
+      rcases hpar with ⟨τ, hτ, -⟩ | ⟨-, k, hk, -⟩
+      · rw [sliceAt_array] at hτ; cases hτ
+      · simp [Frontend.Slice.QualType.flt?] at hk
+    all_goals exact hA.elim
+  · exact (def_vars_checks h hd hb).2 v hv hA.hasVolatile
 
 end VerifiedCC.Proof.Lower

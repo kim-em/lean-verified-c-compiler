@@ -2141,9 +2141,7 @@ theorem readPtr_liveLE {X : Ctx} {m₁ m : Mem} (h : LiveLE m₁ m) {r : VarRef}
   · rename_i hc
     simp only [hc, ↓reduceIte]
     revert hq; split
-    · intro hq; exact ptrCellAt_liveLE h hq
-    · intro hq; exact ptrCellAt_liveLE h hq
-    · intro hq; cases hq
+    all_goals first | (intro hq; exact ptrCellAt_liveLE h hq) | (intro hq; cases hq)
   · cases hq
 
 /-- The extent and alignment `decayExtent` computes for a variable of an
@@ -2418,9 +2416,6 @@ theorem castPtr_liveEq {X : Ctx} {m₁ m : Mem} (h : LiveEq m₁ m) (src dst : C
             simp [h₁, h₂, e3, ha]
       · rfl
   · rfl
-
-/-- **A value a pure expression has in `m` it has in a memory `m₁` that
-reads at least as `m` does** (`LiveLE`). -/
 
 theorem decayPtr_liveEq {X : Ctx} {m₁ m : Mem} (h : LiveEq m₁ m) (a : Ast.Expr) :
     decayPtr X m₁ a = decayPtr X m a := by

@@ -68,14 +68,48 @@
 # interpreted by this script.
 #
 # Concurrency: a fetch that may write (no --verify-only) holds the lock
-# file $BENCH_CACHE/.lock.<record> (flock) while it processes that record,
-# so fetches sharing a cache do not replace one record's files at once.
-# The cache must be on a local file system (the lock is taken through a
-# read-only descriptor, which NFS's emulation of flock refuses) that has
-# hard links (a lock file is published by ln, so that two fetches never
+# file $BENCH_CACHE/.lock.<record> (flock, exclusive) while it processes
+# that record, so fetches sharing a cache do not replace one record's
+# files at once. --verify-only holds the same lock shared, where the lock
+# file exists, so that no fetch replaces an archive or the tree while it
+# is checked (it waits for a fetch that holds it); where the file is
+# absent it checks unlocked and is refused if the file appeared meanwhile
+# (a fetch makes it before it writes anything), so its verdict is never
+# one of a record changed while it was checked.
+# A lock file must be a regular file (any other object there is refused).
+# The cache must be on a local file system (a fetch takes its exclusive
+# lock through a read-only descriptor, which NFS's emulation of flock
+# refuses) that has hard links (a lock file is published by ln, so that two fetches never
 # make two; exFAT, say, has none).
 
 set -euo pipefail
+
+# The archivers read options from the environment: GNU tar TAR_OPTIONS,
+# gzip (which tar -z runs) GZIP, unzip UNZIP and UNZIPOPT, and its
+# zipinfo mode (unzip -Z) ZIPINFO and ZIPINFOOPT; patched unzips also
+# read UNZIP_DISABLE_ZIPBOMB_DETECTION, which turns their check for
+# overlapping members off. An inherited one could change what is listed
+# or extracted (TAR_OPTIONS=--exclude=FILE leaves a member that no select
+# line names out of the tree, with every checksum still matching), so
+# none is honoured here (#1610). Only .tar.gz, .tgz and .zip are unpacked
+# (process_record refuses any other), so the variables of xz, bzip2 and
+# zstd (XZ_DEFAULTS, XZ_OPT, BZIP, BZIP2, ZSTD_CLEVEL) reach no
+# decompressor; a new format must unset those of the tool it runs. PIGZ
+# is pigz's, where pigz stands in for gzip. POSIXLY_CORRECT changes GNU
+# tools' option parsing: chmod then stops reading options at its first
+# operand (make_lock's `chmod 644 -- FILE` names a file "--"), and
+# getfacl refuses -s (#1610). Every tar and unzip listing and extraction
+# runs under LC_ALL=C (below), since the caller's locale chooses how they
+# turn a member's name into the bytes of a file name: GNU tar converts a
+# pax (UTF-8) name to an ISO-8859-1 locale's single bytes, and a
+# Unicode-enabled Info-ZIP unzip (such as this repository's hosts' 6.0)
+# converts a CP437 name not marked UTF-8 under a UTF-8 locale; under C
+# both write the archive's bytes as the file name in these two cases
+# (tests/bench-smoke.sh's pax and CP437 fixtures). (What a listing shows
+# may still differ from those bytes: GNU tar escapes a non-printable byte
+# in it. The listings are read only for the type column and for "/", "."
+# and ".." components, which no escape hides.)
+unset TAR_OPTIONS GZIP PIGZ UNZIP UNZIPOPT ZIPINFO ZIPINFOOPT UNZIP_DISABLE_ZIPBOMB_DETECTION POSIXLY_CORRECT
 
 repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 manifest=${BENCH_MANIFEST:-"$repo/tests/MANIFEST"}
@@ -127,6 +161,29 @@ safe_rel() { # a relative path with no empty, "." or ".." components
 }
 
 sha_of() { sha256sum -- "$1" | cut -c1-64; }
+
+# same_exec_bits FRESH CACHED SCRATCH: whether the same regular files of
+# the two trees (whose names and contents diff -rq has found equal) are
+# executable by their owner. diff compares no mode; an executable that
+# lost its execute bit would otherwise pass, and stay (#1610). A
+# difference is written to SCRATCH/diff; a listing or a comparison that
+# fails is a refusal. (A relative tree is given to find as ./TREE, so
+# that a cache path beginning with "-" is not read as an expression.)
+same_exec_bits() {
+  local d k=fresh rc
+  for d in "$1" "$2"; do
+    [[ "$d" == /* ]] || d=./$d
+    find "$d" -type f -perm -u+x -printf '%P\0' | LC_ALL=C sort -z > "$3/x.$k" \
+      || die "cannot list the files executable by their owner in $d"
+    k=cached
+  done
+  rc=0; cmp -s -- "$3/x.fresh" "$3/x.cached" || rc=$?
+  case $rc in
+    0) return 0 ;;
+    1) echo "the files executable by their owner differ between $1 and $2" >> "$3/diff"; return 1 ;;
+    *) die "cannot compare the lists of files executable by their owner in $1 and $2 (cmp exited with status $rc)" ;;
+  esac
+}
 
 check_sha() { # file expected
   local got; got=$(sha_of "$1")
@@ -213,8 +270,11 @@ download() { # url dest-abs expected-sha
     rm -rf -- "$tmp"
     die "checksum mismatch for $url: expected $sha, got $got (refusing)"
   fi
-  mkdir -p -- "$(dirname "$dest")"
-  mv -f -- "$tmp/file" "$dest"
+  # (-T: DEST is the target path itself, so a directory there makes the
+  # move fail rather than receive the file. Either failure removes the
+  # scratch first.)
+  mkdir -p -- "$(dirname "$dest")" && mv -f -T -- "$tmp/file" "$dest" \
+    || { rm -rf -- "$tmp"; die "cannot install $url at $dest"; }
   rm -rf -- "$tmp"
 }
 
@@ -229,28 +289,28 @@ download() { # url dest-abs expected-sha
 # status.)
 list_safe_tar() { # archive: fail unless every member is a safe regular file/dir
   local line
-  tar -tvzf "$1" >/dev/null || die "cannot list $1"
+  LC_ALL=C tar -tvzf "$1" >/dev/null || die "cannot list $1"
   while IFS= read -r line; do
     case "${line:0:1}" in -|d) ;; *) die "refusing $1: member is not a regular file or directory: $line" ;; esac
-  done < <(tar -tvzf "$1")
+  done < <(LC_ALL=C tar -tvzf "$1")
   wait "$!" || die "cannot list $1: tar -tvzf exited with status $?"
   while IFS= read -r line; do
     safe_rel "${line%/}" || die "refusing $1: unsafe member path '$line'"
-  done < <(tar -tzf "$1")
+  done < <(LC_ALL=C tar -tzf "$1")
   wait "$!" || die "cannot list $1: tar -tzf exited with status $?"
 }
 
-list_safe_zip() {
-  local line
+list_safe_zip() { # archive [name shown]: as list_safe_tar
+  local line n=${2:-$1}
   while IFS= read -r line; do
-    safe_rel "${line%/}" || die "refusing $1: unsafe member path '$line'"
-  done < <(unzip -Z1 "$1")
-  wait "$!" || die "cannot list $1: unzip -Z1 exited with status $?"
+    safe_rel "${line%/}" || die "refusing $n: unsafe member path '$line'"
+  done < <(LC_ALL=C unzip -Z1 "$1")
+  wait "$!" || die "cannot list $n: unzip -Z1 exited with status $?"
   # Symlinks in zip files show as 'l' in the mode column of zipinfo.
   while IFS= read -r line; do
-    case "${line:0:1}" in -|d) ;; *) die "refusing $1: member is not a regular file or directory: $line" ;; esac
-  done < <(unzip -Z -l "$1" | sed -n '/^[-dl?]/p')
-  wait "$!" || die "cannot list $1: the mode listing (unzip -Z -l | sed) exited with status $?"
+    case "${line:0:1}" in -|d) ;; *) die "refusing $n: member is not a regular file or directory: $line" ;; esac
+  done < <(LC_ALL=C unzip -Z -l "$1" | sed -n '/^[-dl?]/p')
+  wait "$!" || die "cannot list $n: the mode listing (unzip -Z -l | sed) exited with status $?"
 }
 
 # canon VAR PATH: VAR set to PATH resolved (realpath -m, symlinks
@@ -284,10 +344,11 @@ verify_scratch_ok() {
   vscratch=$s
 }
 
-process_record() { # name, then fields on stdin as "key<TAB>value"
-  local name=$1 key val
+process_record() { # name; its fields are rec_fields' "key<TAB>value" lines
+  local name=$1 key val line
   local -a fetches=() unpacks=() selects=()
-  while IFS=$'\t' read -r key val; do
+  for line in "${rec_fields[@]}"; do
+    IFS=$'\t' read -r key val < <(printf '%s\n' "$line")
     case "$key" in
       fetch) fetches+=("$val") ;;
       unpack) unpacks+=("$val") ;;
@@ -308,12 +369,12 @@ process_record() { # name, then fields on stdin as "key<TAB>value"
   else
     mkdir -p -- "$dir"
   fi
-  local f sha dest url
+  local f sha dest url e
+  # (Each fetch line's checksum syntax and dest were checked before any
+  # record was processed: check_fetch_lines, below. download checks the
+  # URL's scheme and the file's contents.)
   for f in "${fetches[@]}"; do
     read -r sha dest url < <(printf '%s\n' "$f")
-    [[ "$sha" =~ ^[0-9a-f]{64}$ ]] || die "$name: bad sha256 '$sha'"
-    safe_rel "$dest" || die "$name: unsafe dest '$dest'"
-    [[ "$dest" != unpacked && "$dest" != unpacked/* ]] || die "$name: dest may not be under unpacked/"
     download "$url" "$dir/$dest" "$sha"
   done
   if ((${#unpacks[@]})); then
@@ -327,7 +388,7 @@ process_record() { # name, then fields on stdin as "key<TAB>value"
     # (it may be read-only); otherwise it is in the cache, so that the tree
     # is moved into place within one file system (when the record's
     # directory is on the cache's: a record mounted apart is copied).
-    local tmp
+    local tmp za zl
     # (A missing tree is refused first: it needs no scratch to compare.)
     if ((verify_only)) && [[ ! -e "$dir/unpacked" && ! -L "$dir/unpacked" ]]; then
       die "$name: unpacked tree missing (run without --verify-only to extract it)"
@@ -336,7 +397,7 @@ process_record() { # name, then fields on stdin as "key<TAB>value"
     else tmp=$(mktemp -d "$cache/.tmp.XXXXXX"); fi
     # Until the scratch is removed, an exit (a refusal, or a failed listing
     # or extraction) attempts its removal after its diagnostic is printed:
-    # process_record runs in a subshell of its own (the two call sites,
+    # process_record runs in a subshell of its own (the three call sites,
     # below), so the trap is the record's alone, and it is cleared once
     # the scratch is gone.
     trap 'scrub "$tmp"' EXIT
@@ -346,18 +407,33 @@ process_record() { # name, then fields on stdin as "key<TAB>value"
       case "$f" in
         *.tar.gz|*.tgz)
           list_safe_tar "$dir/$f"
-          tar -xzf "$dir/$f" -C "$tmp/unpacked" --no-same-owner --no-same-permissions ;;
+          LC_ALL=C tar -xzf "$dir/$f" -C "$tmp/unpacked" --no-same-owner --no-same-permissions ;;
         *.zip)
-          list_safe_zip "$dir/$f"
-          unzip -q -o "$dir/$f" -d "$tmp/unpacked" ;;
+          # Info-ZIP reads its archive operand as a wildcard pattern first
+          # (no escape turns that off), falling back to the literal name
+          # only where nothing matches: given pkg[1].zip, where pkg1.zip
+          # is present, it opens pkg1.zip, a different file of the
+          # record. So it is given a
+          # symbolic link of a fixed name in the scratch, to the verified
+          # archive by its absolute path (and never a name beginning with
+          # "-").
+          za=$dir/$f; [[ "$za" == /* ]] || za=$PWD/$za
+          zl=$tmp/archive.zip; [[ "$zl" == /* ]] || zl=./$zl
+          rm -f -- "$zl"
+          ln -s -- "$za" "$zl" || die "$name: cannot link $f into the scratch"
+          list_safe_zip "$zl" "$dir/$f"
+          LC_ALL=C unzip -q -o "$zl" -d "$tmp/unpacked" \
+            || die "$name: cannot extract $dir/$f (unzip exited with status $?)" ;;
         *) die "$name: don't know how to unpack $f" ;;
       esac
     done
-    # (unpacked's type as seen once, before the comparison: an unlocked
-    # --verify-only may see a writer replace the tree meanwhile.)
+    # (unpacked's type as seen once, before the comparison. diff -rq runs
+    # under C: a diffutils before 3.4 compares names by the locale's
+    # collation, which may equate two different names.)
     local ut=missing
     if [[ -d "$dir/unpacked" ]]; then ut=dir; elif [[ -e "$dir/unpacked" || -L "$dir/unpacked" ]]; then ut=other; fi
-    if [[ "$ut" == dir ]] && diff -rq --no-dereference -- "$tmp/unpacked" "$dir/unpacked" >"$tmp/diff" 2>&1; then
+    if [[ "$ut" == dir ]] && LC_ALL=C diff -rq --no-dereference -- "$tmp/unpacked" "$dir/unpacked" >"$tmp/diff" 2>&1 \
+       && same_exec_bits "$tmp/unpacked" "$dir/unpacked" "$tmp"; then
       scrub "$tmp"
     elif ((verify_only)); then
       if [[ "$ut" == dir ]]; then
@@ -420,15 +496,20 @@ process_record() { # name, then fields on stdin as "key<TAB>value"
     [[ -f "$dir/unpacked/$dest" ]] || die "$name: selected file missing: $dest"
     check_sha "$dir/unpacked/$dest" "$sha"
   done
+  # (An unlocked --verify-only, after its last read of the record's files
+  # and before its verdict: see the record loop.)
+  if [[ -n "$unlocked_lock" && ( -e "$unlocked_lock" || -L "$unlocked_lock" ) ]]; then
+    die "$name: a fetch that may write it started while it was checked (run again)"
+  fi
   echo "  ok: ${#fetches[@]} fetched, ${#unpacks[@]} unpacked trees and ${#selects[@]} selected files verified"
 }
 
 [[ -f "$manifest" ]] || die "no manifest at $manifest"
 # --verify-only writes nothing in the cache, so it must already exist.
+# (A fetch makes it after every selected record's fetch lines are
+# checked, below.)
 if ((verify_only)); then
   [[ -d "$cache" ]] || die "no cache at $cache (run without --verify-only to fetch into it)"
-else
-  mkdir -p -- "$cache"
 fi
 
 # make_lock LOCK: the lock file made if absent, readable to all (whatever
@@ -436,9 +517,15 @@ fi
 # may write the record can take its lock: the ACL entries the scratch
 # file inherits are removed (where setfacl is installed: with no setfacl
 # and a default ACL naming users, the lock may stay unreadable to them;
-# where getfacl shows an entry left, the lock is not published) and its
+# where getfacl fails, or shows an entry left, the lock is not published) and its
 # mode set, and then it is linked to LOCK. ln, unlike a rename, never replaces
 # a lock another fetch made meanwhile, which stays the lock.
+acl_none() { # file: getfacl (where installed) succeeds and shows no extended entry on it
+  command -v getfacl > /dev/null || return 0
+  local a
+  a=$(getfacl -s -- "$1" 2> /dev/null) || return 1
+  [[ -z "$a" ]]
+}
 make_lock() {
   local t ok=0
   [[ -e "$1" ]] && return 0
@@ -446,7 +533,7 @@ make_lock() {
   # (Where the file system has no ACLs, setfacl fails, and there is none
   # to remove.)
   if command -v setfacl > /dev/null; then setfacl -b -- "$t" 2> /dev/null || true; fi
-  if chmod 644 -- "$t" && ! { command -v getfacl > /dev/null && [[ -n "$(getfacl -s -- "$t" 2> /dev/null)" ]]; } \
+  if chmod 644 -- "$t" && acl_none "$t" \
      && { ln -T -- "$t" "$1" 2> /dev/null || [[ -e "$1" ]]; }; then ok=1; fi
   rm -f -- "$t"
   ((ok)) || die "cannot make the lock file $1"
@@ -494,14 +581,90 @@ else
 fi
 
 # A fetch that may write a record holds that record's lock, the file
-# $BENCH_CACHE/.lock.<record>, for all of it: two fetches that may write,
-# sharing a cache, do not download, replace or check one record at once
-# (a --verify-only run may check it meanwhile). --verify-only
-# writes nothing in the cache (no lock, no directory, its scratch outside
-# it), so its cache may be read-only.
+# $BENCH_CACHE/.lock.<record>, exclusively for all of it: two fetches that
+# may write, sharing a cache, do not download, replace or check one record
+# at once. --verify-only writes nothing in the cache (no lock, no
+# directory, its scratch outside it), so its cache may be read-only: it
+# holds the lock shared where the lock file exists (taken through a
+# read-only descriptor, as a fetch's is), so a fetch replaces nothing of
+# the record while it checks it; where the file is absent it checks
+# unlocked, and then refuses the record if the file has appeared (a fetch
+# makes it before it writes anything, and no fetch removes it), since a
+# fetch may have replaced the record's files while they were checked
+# (process_record checks that last, before it prints the record's ok
+# line). A lock path holding anything but a regular file (a FIFO, whose
+# opening would wait for a writer; a dangling symlink) is refused, in
+# both modes.
+# A record's fields are read in full first, and the reading's status
+# taken (as the record lists are, above), before process_record runs: a
+# producer that failed after writing them all would otherwise fail the
+# pipeline only after the record's ok line was printed (#1610).
+unlocked_lock=
+rec_fields=()
+read_fields() { # RECORD: its fields into rec_fields, the listing's status checked
+  mapfile -t rec_fields < <(parsed_out | awk -F'\t' -v r="$1" '$1 == r { print $2 "\t" $3 }')
+  wait "$!" || die "$1: cannot list its fields (the listing exited with status $?)"
+}
+# check_fetch_lines RECORD: every fetch line of rec_fields names its own
+# file (#1610): a checksum, and a dest that is a safe relative path
+# (safe_rel: no empty, "." or ".." component, no "//", no leading "/"),
+# with no trailing "/", not under unpacked/, named by no other line, and
+# neither inside another's file nor a directory of another's path. Two
+# lines naming one file with different checksums would each be verified
+# in turn, the second replacing the first, so a fetch would print success
+# for a cache that fails the first pin. Dests are compared as bytes,
+# which name one file each only where the file system distinguishes
+# names by their bytes (case-sensitive, and no Unicode normalisation, as
+# ext4, xfs and btrfs do): the cache must be on such a file system.
+check_fetch_lines() {
+  local name=$1 line key val sha dest url e
+  local -A dests=()
+  for line in "${rec_fields[@]}"; do
+    IFS=$'\t' read -r key val < <(printf '%s\n' "$line")
+    [[ "$key" == fetch ]] || continue
+    read -r sha dest url < <(printf '%s\n' "$val")
+    [[ "$sha" =~ ^[0-9a-f]{64}$ ]] || die "$name: bad sha256 '$sha'"
+    safe_rel "$dest" && [[ "$dest" != */ ]] || die "$name: unsafe dest '$dest'"
+    [[ "$dest" != unpacked && "$dest" != unpacked/* ]] || die "$name: dest may not be under unpacked/"
+    case "${dests[$dest]:-}" in
+      f) die "$name: two fetch lines name $dest (refusing)" ;;
+      d) die "$name: fetch line $dest is a directory of another's path (refusing)" ;;
+    esac
+    dests["$dest"]=f
+    e=$dest
+    while [[ "$e" == */* ]]; do
+      e=${e%/*}
+      [[ "${dests[$e]:-}" != f ]] || die "$name: fetch line $dest is inside $e, another's file (refusing)"
+      dests["$e"]=d
+    done
+  done
+}
+# Every selected record's fetch lines are checked before any is
+# processed, and before the cache is made or a lock taken.
 for r in "${records[@]}"; do
+  read_fields "$r"
+  check_fetch_lines "$r"
+done
+# Then a fetch makes the cache (also where no record is selected, so
+# that --verify-only finds it).
+if ! ((verify_only)); then mkdir -p -- "$cache" || die "cannot make the cache $cache"; fi
+lock_ok() { # LOCK RECORD: die unless LOCK, where anything is there, is a regular file
+  if [[ (-e "$1" || -L "$1") && ! -f "$1" ]]; then die "$2: the lock file $1 is not a regular file"; fi
+}
+for r in "${records[@]}"; do
+  lk="$cache/.lock.$r"
+  read_fields "$r"
   if ((verify_only)); then
-    parsed_out | awk -F'\t' -v r="$r" '$1 == r { print $2 "\t" $3 }' | (process_record "$r")
+    lock_ok "$lk" "$r"
+    if [[ -e "$lk" ]]; then
+      unlocked_lock=
+      (exec 3< "$lk" || die "$r: cannot read the lock file $lk"
+       flock -s 3 || die "$r: cannot take the lock file $lk"
+       process_record "$r")
+    else
+      unlocked_lock=$lk
+      (process_record "$r")
+    fi
   else
     # (Read-only, as scripts/pipefail-lint.sh's subset has it: a local file
     # system's flock takes an exclusive lock through any descriptor, but
@@ -510,9 +673,9 @@ for r in "${records[@]}"; do
     # Made only if absent (another user's lock may not be writable to this
     # one, who only reads it; two fetches may make it at once).
     mkdir -p -- "$cache" || die "cannot make the cache $cache"
-    make_lock "$cache/.lock.$r"
-    parsed_out | awk -F'\t' -v r="$r" '$1 == r { print $2 "\t" $3 }' \
-      | (flock 3 && process_record "$r") 3< "$cache/.lock.$r"
+    lock_ok "$lk" "$r"
+    make_lock "$lk"
+    (flock 3 && process_record "$r") 3< "$lk"
   fi
 done
 echo "fetch.sh: all checksums verified"
