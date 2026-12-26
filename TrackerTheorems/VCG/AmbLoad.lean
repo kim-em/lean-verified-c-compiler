@@ -470,7 +470,8 @@ theorem MRel.revealFrags (hpl : PlIff K) {bs : List AByte} {M' : Mem} (he : Reve
 /-! ### Values and decoding -/
 
 /-- A value that is no pointer and holds no pointer's fragment. -/
-def NoFragVal (v : Val) : Prop := (∀ p, v ≠ .ptr p) ∧ ∀ bs, v = .mixed bs → ∀ o ∈ bs, ∀ p k, o ≠ .frag p k
+def NoFragVal (v : Val) : Prop := (∀ p, v ≠ .ptr p) ∧ (∀ bs, v = .mixed bs → ∀ o ∈ bs, ∀ p k, o ≠ .frag p k) ∧
+  ∀ bs, v = .agg bs → ∀ o ∈ bs, ∀ p k, o ≠ .frag p k
 
 /-- A real value against the view's: the same, holding no pointer, or
 related pointers. -/
@@ -482,8 +483,9 @@ theorem VRel.mono {M' : Mem} (hk : MemKeep M M') {v vv : Val} (h : VRel K M v vv
   · exact .inl h
   · exact .inr ⟨p, pv, h₁, h₂, hp.mono hk⟩
 
-theorem NoFragVal.of_ne {v : Val} (hp : ∀ p, v ≠ .ptr p) (hm : ∀ bs, v ≠ .mixed bs) : NoFragVal v :=
-  ⟨hp, fun bs e => absurd e (hm bs)⟩
+theorem NoFragVal.of_ne {v : Val} (hp : ∀ p, v ≠ .ptr p) (hm : ∀ bs, v ≠ .mixed bs) (hg : ∀ bs, v ≠ .agg bs) :
+    NoFragVal v :=
+  ⟨hp, fun bs e => absurd e (hm bs), fun bs e => absurd e (hg bs)⟩
 
 theorem noFragVal_intABytes (m : Mem) (bs : List AByte) : ∀ o ∈ bs.map m.intAByte, ∀ p k, o ≠ .frag p k := by
   intro o ho p k he
@@ -493,9 +495,10 @@ theorem noFragVal_intABytes (m : Mem) (bs : List AByte) : ∀ o ∈ bs.map m.int
 
 theorem NoFragVal.intABytes (m : Mem) (bs : List AByte) : NoFragVal (.mixed (bs.map m.intAByte)) := by
   unfold NoFragVal
-  constructor
+  refine ⟨?_, ?_, ?_⟩
   · intro p e; cases e
   · intro bs' e; cases e; exact noFragVal_intABytes _ _
+  · intro bs' e; cases e
 
 theorem MRel.bumpAmb (h : MRel K M V) : MRel K M.bumpAmb V.bumpAmb := by
   have hk : MemKeep M M.bumpAmb := ⟨rfl, fun x blk hb => ⟨blk, hb, rfl, fun _ => rfl, id⟩⟩
@@ -579,25 +582,27 @@ theorem MRel.decode (hpl : PlIff K) (h : MRel K M V) {c : Chunk} {bs bsv : List 
   | int he hi =>
     obtain ⟨V₂, he', h₂, hk⟩ := h.exposeFrags hpl he hb
     exact ⟨V₂, _, .int he' (by rw [h₂.intBytes (hb.mono hk)]; exact hi), h₂,
-      .inl ⟨rfl, .of_ne (fun _ e => by cases e) (fun _ e => by cases e)⟩, hk⟩
+      .inl ⟨rfl, .of_ne (fun _ e => by cases e) (fun _ e => by cases e) (fun _ e => by cases e)⟩, hk⟩
   | bool he hi hv =>
     obtain ⟨V₂, he', h₂, hk⟩ := h.exposeFrags hpl he hb
     exact ⟨V₂, _, .bool he' (by rw [h₂.intBytes (hb.mono hk)]; exact hi) hv, h₂,
-      .inl ⟨rfl, .of_ne (fun _ e => by cases e) (fun _ e => by cases e)⟩, hk⟩
+      .inl ⟨rfl, .of_ne (fun _ e => by cases e) (fun _ e => by cases e) (fun _ e => by cases e)⟩, hk⟩
   | @flt f _ _ _ he hi =>
     obtain ⟨V₂, he', h₂, hk⟩ := h.exposeFrags hpl he hb
     exact ⟨V₂, _, .flt he' (by rw [h₂.intBytes (hb.mono hk)]; exact hi), h₂,
-      .inl ⟨rfl, .of_ne (fun _ e => by cases f <;> simp [fltOfBytes] at e) (fun _ e => by cases f <;> simp [fltOfBytes] at e)⟩, hk⟩
+      .inl ⟨rfl, .of_ne (fun _ e => by cases f <;> simp [fltOfBytes] at e) (fun _ e => by cases f <;> simp [fltOfBytes] at e)
+        (fun _ e => by cases f <;> simp [fltOfBytes] at e)⟩, hk⟩
   | @cplx f _ _ _ he hi =>
     obtain ⟨V₂, he', h₂, hk⟩ := h.exposeFrags hpl he hb
     exact ⟨V₂, _, .cplx he' (by rw [h₂.intBytes (hb.mono hk)]; exact hi), h₂,
-      .inl ⟨rfl, .of_ne (fun _ e => by cases f <;> simp [cplxOfBytes] at e) (fun _ e => by cases f <;> simp [cplxOfBytes] at e)⟩, hk⟩
+      .inl ⟨rfl, .of_ne (fun _ e => by cases f <;> simp [cplxOfBytes] at e) (fun _ e => by cases f <;> simp [cplxOfBytes] at e)
+        (fun _ e => by cases f <;> simp [cplxOfBytes] at e)⟩, hk⟩
   | @indet _ _ m₂ hc₁ hc₂ he hi =>
     obtain ⟨V₂, he', h₂, hk⟩ := h.exposeFrags hpl he hb
     refine ⟨V₂, _, .indet hc₁ hc₂ he' (by rw [h₂.intBytes (hb.mono hk)]; exact hi), h₂, .inl ⟨?_, ?_⟩, hk⟩
     · rw [h₂.intABytes (hb.mono hk)]
     · split
-      · exact .of_ne (fun _ e => by cases e) (fun _ e => by cases e)
+      · exact .of_ne (fun _ e => by cases e) (fun _ e => by cases e) (fun _ e => by cases e)
       · exact .intABytes _ _
   | @ptrIndet _ m₂ hwp hr hi =>
     rcases hw (.inl rfl) with ⟨-, hn⟩ | ⟨p, pv, h₁, -, -⟩
@@ -770,7 +775,7 @@ theorem BlkRel.setBytes {blk : Block} {cs : Nat → AByte} (hcs : ∀ j, ByteRel
 
 theorem encode_noFrag {c : Chunk} {v : Val} {bs : List AByte} (hv : NoFragVal v) (he : encode c v = some bs) :
     ∀ o ∈ bs, ∀ p k, o ≠ .frag p k := by
-  obtain ⟨hp, hm⟩ := hv
+  obtain ⟨hp, hm, -⟩ := hv
   intro o ho p k e
   subst e
   unfold encode at he
