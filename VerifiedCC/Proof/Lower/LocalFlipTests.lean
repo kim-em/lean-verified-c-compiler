@@ -187,22 +187,32 @@ example : (localsAdmitted #[] "f" { fBody with locals := #[ly, { name := "d", so
 
 -- The K&R boundary of the received type: for `void f(p) volatile int p;
 -- { }` the frontend gives the parameter object the type `volatile int`
--- and the received type unqualified `int` (`ProgressVolTests`,
--- `volParam_not_incomingOK`), while a prototyped definition receives
--- `volatile int` (`parsedObjs`).
+-- and the received type unqualified `int`, while a prototyped definition
+-- receives `volatile int` (`parsedObjs`). This guard pins the parsed
+-- annotation; `ProgressVolTests`' `ku_incomingOK` proves `IncomingOK` of
+-- a hand-built K&R unit with it.
 #guard (match parse "void f(p) volatile int p; { }" with
   | .ok p => (p.functions.toList.find? (fun (d : FunctionDecl) => d.symbol == "f")).bind (·.body) |>.map fun b =>
       b.params.toList.map fun q => (q.var.type, q.incoming)
   | .error _ => none) =
   some [(vInt, intTy)]
--- ... and such a K&R definition stays outside the slice (K&R option A, a
--- completeness limit): its parameter's declared type is refused by the
--- separate check of K&R parameter types (`Slice.checkSigTy`), at both
--- flags, and by the received-type comparison, `slice.type` both.
+-- ... and such a K&R definition is in the slice since #1679. The
+-- separate check of K&R parameter types (`Slice.checkSigTy`) refuses the
+-- declared type `volatile int` itself, at both flags, and accepts it
+-- with its volatile qualifiers removed (`Slice.QualType.unVol`), which is
+-- how `Slice.checkFunction` checks it; the received-type comparison
+-- compares the received type with the declared one so stripped ...
 #guard [false, true].map (fun fl => (Slice.checkSigTy #[] pos0 "p" vInt fl).rejections.isEmpty) = [false, false]
-#guard (match parse "void f(p) volatile int p; { }" with
+#guard [false, true].map (fun fl => (Slice.checkSigTy #[] pos0 "p" (Slice.QualType.unVol vInt) fl).rejections.isEmpty) =
+  [true, true]
+#guard [false, true].map (fun fl => match parse "void f(p) volatile int p; { }" with
+  | .ok p => some ((Slice.checkAt fl p).toList.map (·.id))
+  | .error _ => none) = [some [], some []]
+-- ... while one the default argument promotions change stays refused
+-- (`slice.function`, as for a plain `char`).
+#guard (match parse "void f(c) volatile char c; { }" with
   | .ok p => some ((Slice.checkAt true p).toList.map (·.id))
-  | .error _ => none) = some ["slice.type", "slice.type"]
+  | .error _ => none) = some ["slice.function"]
 
 /-- `slice.range` stays: a (plain) GNU range temporary is refused. -/
 example : (localIds #[] "f"

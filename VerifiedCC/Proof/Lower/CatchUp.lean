@@ -41,8 +41,10 @@ dismissed by typing), in particular at either flag `va` (VLA PR 2c-i).
 is typed only at `va = true`. As a source node, C unfolds it
 (`Red.vmUnfold`) and catches up on its size operand; as a runtime node
 in mid-evaluation it already has its operand, which catches up, and
-`Red.vlaSizeof` gives the value (`cu_vlaSizeof`). The other variably
-modified nodes always have code. The public theorems wrap the private
+`Red.vlaSizeof` gives the value (`cu_vlaSizeof`). Once a VLA type
+name's bound is stored, its `rest` catches up as a comma's second
+operand does, and `Red.vlaBoundR` gives its value (`CU.vlaBoundR`, VLA
+PR 2c-ii-a). The other variably modified nodes always have code. The public theorems wrap the private
 `*₀` proofs at `⟨fl, vo, va, false⟩`.
 
 Owner: lane A (`Lower.correct`).
@@ -501,6 +503,15 @@ theorem CU.seqd {nd ty fp k r₁ r} (hnd : (∃ c t e, nd = .cond c t e) ∨ ∃
     exact .inl ⟨v, fp ++ fp' ++ g, (hs.ctx (IsCtx.seqd nd ty fp)).trans (.single (RStep.red (C.Red.valR hnd hg))),
       hv v hv'⟩
   · exact .inr (hw.ctx (IsCtx.seqd nd ty fp))
+
+/-- The value of a VLA type name's bound expression, once the bound is
+stored, is that of its `rest` (`Red.vlaBoundR`), as for a comma. -/
+theorem CU.vlaBoundR {x sz rest ty fp k r} (hk : CU L a G ρ k m r) :
+    CU L a G ρ (.seqd (.vlaBoundExpr x sz rest) ty fp k) m r := by
+  rcases hk with ⟨v, fp', hs, hv'⟩ | hw
+  · obtain ⟨g, hg⟩ := tmpFp_exists (L.comps a.unit) ty.ty
+    exact .inl ⟨v, fp ++ fp' ++ g, (hs.ctx (IsCtx.seqd _ ty fp)).trans (.single (RStep.red (C.Red.vlaBoundR hg))), hv'⟩
+  · exact .inr (hw.ctx (IsCtx.seqd _ ty fp))
 
 /-! ### The nodes -/
 
@@ -1131,9 +1142,15 @@ private theorem MRAt.catchUp₀ (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums
   | _, _, _, _, _, _, .condValRight .., hc, _, _
   | _, _, _, _, _, _, .assign .., hc, _, _ | _, _, _, _, _, _, .compound .., hc, _, _
   | _, _, _, _, _, _, .vload .., hc, _, _ | _, _, _, _, _, _, .vassign .., hc, _, _
+  | _, _, _, _, _, _, .aload .., hc, _, _ | _, _, _, _, _, _, .astore .., hc, _, _
+  | _, _, _, _, _, _, .axchg .., hc, _, _ | _, _, _, _, _, _, .armwOld .., hc, _, _
+  | _, _, _, _, _, _, .armwNew .., hc, _, _ | _, _, _, _, _, _, .afence, hc, _, _
+  | _, _, _, _, _, _, .asfence, hc, _, _
   | _, _, _, _, _, _, .ptrCompound .., hc, _, _ | _, _, _, _, _, _, .incDec .., hc, _, _
   | _, _, _, _, _, _, .ptrIncDec .., hc, _, _ | _, _, _, _, _, _, .callVoid .., hc, _, _
-  | _, _, _, _, _, _, .callVal .., hc, _, _ | _, _, _, _, _, _, .ovfTail .., hc, _, _ => by simp at hc
+  | _, _, _, _, _, _, .callVal .., hc, _, _ | _, _, _, _, _, _, .ovfTail .., hc, _, _
+  | _, _, _, _, _, _, .armwOldArm .., hc, _, _ | _, _, _, _, _, _, .armwNewArm .., hc, _, _ => by simp at hc
+  | _, _, _, _, _, _, .valSets hs .., hc, _, _ => by subst hc; cases hs
   | _, _, _, _, _, _, .memcpy .., hc, _, _ => by simp at hc
   | _, _, _, _, _, _, .vaStart .., hc, _, _ | _, _, _, _, _, _, .vaEnd .., hc, _, _
   | _, _, _, _, _, _, .vaCopy .., hc, _, _
@@ -1146,7 +1163,12 @@ private theorem MRAt.catchUp₀ (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums
   | _, _, _, _, _, _, .ptrAdd _ _ _ hx _, hc, _, _ => by cases hx <;> simp at hc
   | _, _, _, _, _, _, .ptrAddTail _ _ _ hx _ _ _, hc, _, _ => by cases hx <;> simp at hc
   | _, _, _, _, _, _, .vmPtrAdd .., hc, _, _ | _, _, _, _, _, _, .vmPtrAddSz .., hc, _, _
-  | _, _, _, _, _, _, .vmPtrDiff .., hc, _, _ | _, _, _, _, _, _, .vmPtrDiffSz .., hc, _, _ => by simp at hc
+  | _, _, _, _, _, _, .vmPtrDiff .., hc, _, _ | _, _, _, _, _, _, .vmPtrDiffSz .., hc, _, _
+  | _, _, _, _, _, _, .vmPtrCompound .., hc, _, _ | _, _, _, _, _, _, .vmPtrCompoundSz .., hc, _, _
+  | _, _, _, _, _, _, .vmPtrIncDec .., hc, _, _ | _, _, _, _, _, _, .vmPtrIncDecSz .., hc, _, _
+  | _, _, _, _, _, _, .vlaBound .., hc, _, _ => by simp at hc
+  | _, _, _, _, _, _, .vlaBoundRight _ hb, hc, hg, ht =>
+    CU.vlaBoundR (MRAt.catchUp₀ hA hE hb hc (gr_seqd hg) (tr_seqd ht))
   | _, _, _, _, _, _, .vlaSizeof h, hc, hg, ht => by
     obtain ⟨-, hg', ht'⟩ := kid1₀ hg ht
     exact cu_vlaSizeof (MRAt.catchUp₀ hA hE h hc hg' ht')

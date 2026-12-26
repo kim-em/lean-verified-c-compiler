@@ -94,6 +94,43 @@ def fconvBits : (f f' : C.FFmt) → BitVec f.bits → BitVec f'.bits
   | .f32, .f64, a => (X86Float.C.Single.toDouble (IEEEFloat.F32.ofBits a)).toBits
   | .f64, .f32, a => (X86Float.C.Double.toFloat (IEEEFloat.F64.ofBits a)).toBits
 
+/-- The flat semantics' floating arithmetic and conversions between the
+floating formats: the target's choice among the results the C view
+permits (`FltOps.OK`). The layout's profile supplies them
+(`Bridge.FlatProfile.flt`; docs/design/AARCH64.md, R7-i). Integer-to-
+floating conversion is not among them. C17 6.3.1.4p2 lets an inexact
+in-range conversion give either adjacent value, chosen in an
+implementation-defined manner; the C semantics fixes the repository's
+choice as a function (`C.intToFlt`, round to nearest), and `intToFltS`
+computes that same choice. -/
+structure FltOps where
+  arith : FBin → (f : C.FFmt) → BitVec f.bits → BitVec f.bits → BitVec f.bits
+  conv : (f f' : C.FFmt) → BitVec f.bits → BitVec f'.bits
+
+/-- x86-64's: `farithBits` and `fconvBits`. -/
+def FltOps.x86_64 : FltOps := ⟨farithBits, fconvBits⟩
+
+/-- Each result is one the C view permits (`C.FltArith`, `C.FltConv`). -/
+structure FltOps.OK (F : FltOps) : Prop where
+  arith : ∀ (op : FBin) (fm : C.FFmt) (x y : BitVec fm.bits),
+    C.FltArith fm op.op (fltVal fm x) (fltVal fm y) (fltVal fm (F.arith op fm x y))
+  conv : ∀ (fm fm' : C.FFmt) (x : BitVec fm.bits), C.FltConv fm fm' (fltVal fm x) (fltVal fm' (F.conv fm fm' x))
+
+/-- The x86 results are permitted (`X86Float.C.BinOp.eval_permitted`,
+`convertEval_permitted`, `IEEEFloat.C.convertPermitted_self`). -/
+theorem FltOps.x86_64_ok : FltOps.x86_64.OK where
+  arith op fm x y := by
+    have hop : C.fltBinOp op.op = some op.cop := by cases op <;> rfl
+    cases fm
+    · exact .f32 hop (X86Float.C.BinOp.eval_permitted IEEEFloat.Format.binary32_wf op.cop x y)
+    · exact .f64 hop (X86Float.C.BinOp.eval_permitted IEEEFloat.Format.binary64_wf op.cop x y)
+  conv fm fm' x := by
+    cases fm <;> cases fm'
+    · exact .f32f32 (IEEEFloat.C.convertPermitted_self _)
+    · exact .f32f64 (X86Float.C.convertEval_permitted IEEEFloat.Format.binary32 _ IEEEFloat.Format.binary64_wf (by decide) x)
+    · exact .f64f32 (X86Float.C.convertEval_permitted IEEEFloat.Format.binary64 _ IEEEFloat.Format.binary32_wf (by decide) x)
+    · exact .f64f64 (IEEEFloat.C.convertPermitted_self _)
+
 /-- Flat evaluation. `none`: the C operator is undefined, or a symbol or
 slot has no address. -/
 def Expr.feval (sym : SymRef → Option Nat) (slot : SlotId → Option Nat) (env : FTemps) :

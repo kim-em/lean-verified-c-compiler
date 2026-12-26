@@ -17,7 +17,8 @@ extracts from an empty list of rejections what the facts of the first
 slice (`SliceFacts.lean`) take of each function definition:
 
 * `checkFunction_paramsAt`: each parameter is an object of the slice,
-  passed with a type of the same slice type as its declared one;
+  passed with a type of the same slice type as its declared one (for a
+  K&R definition, as its declared one without its volatile qualifiers);
 * `object_size`: an object type of the slice has a positive size.
 
 Owner: lane A (`Lower.correct`).
@@ -356,7 +357,7 @@ also the declared type's floating type. -/
 theorem checkFunction_paramsAt {es : Array LeanCFrontend.Ast.EnumInfo} {fl mr : Bool} {f : FunctionDecl} {b : FunctionBody} (hb : f.body = some b)
     (h : (checkFunction es f fl mr).rejections.isEmpty = true) :
     ∀ p ∈ b.params.toList, (checkLocal es f.name p.var fl).rejections.isEmpty = true ∧
-      QualType.slice? es p.incoming = QualType.slice? es p.var.type ∧
+      QualType.slice? es p.incoming = QualType.slice? es (if b.knr && !f.type.prototyped then QualType.unVol p.var.type else p.var.type) ∧
       (fl = true → QualType.flt? p.incoming = QualType.flt? p.var.type) := by
   simp only [checkFunction, hb, rej_append, isEmpty_append] at h
   obtain ⟨-, ⟨⟨⟨⟨-, hps⟩, -⟩, -⟩, -⟩⟩ := h
@@ -369,11 +370,13 @@ theorem checkFunction_paramsAt {es : Array LeanCFrontend.Ast.EnumInfo} {fl mr : 
   cases fl with
   | false =>
     simp only at h2
+    generalize (if b.knr && !f.type.prototyped then QualType.unVol p.var.type else p.var.type) = dt at h2 ⊢
     split at h2
     · rename_i hc; simp only [Bool.and_eq_true] at hc; exact ⟨beq_iff_eq.1 hc.1, fun h => by cases h⟩
     · simp [reject_ne] at h2
   | true =>
     simp only at h2
+    generalize (if b.knr && !f.type.prototyped then QualType.unVol p.var.type else p.var.type) = dt at h2 ⊢
     split at h2
     · rename_i hc
       simp only [Bool.and_eq_true] at hc
@@ -398,11 +401,13 @@ theorem checkFunction_paramsErase {es : Array LeanCFrontend.Ast.EnumInfo} {fl mr
   cases fl with
   | false =>
     simp only at h2
+    generalize (if b.knr && !f.type.prototyped then QualType.unVol p.var.type else p.var.type) = dt at h2
     split at h2
     · rename_i hc; simp only [Bool.and_eq_true, decide_eq_true_eq] at hc; exact hc.2
     · simp [reject_ne] at h2
   | true =>
     simp only at h2
+    generalize (if b.knr && !f.type.prototyped then QualType.unVol p.var.type else p.var.type) = dt at h2
     split at h2
     · rename_i hc; simp only [Bool.and_eq_true, decide_eq_true_eq] at hc; exact hc.2
     · simp [reject_ne] at h2
@@ -556,11 +561,15 @@ theorem check_align_sliceP {es : Array EnumInfo} {fl : Bool} {fn : String} {v : 
 
 /-- **A unit of the slice has `Progress.IncomingOK`** (unfolded here):
 its definitions' parameters are received at types that slice as the
-declared ones, as floating types too, and are the declared ones up to
-typedef names and qualifiers (`checkFunction` at `true`). -/
+declared ones (for a K&R definition of a function without a prototype,
+as the declared ones without their volatile qualifiers, `QualType.unVol`),
+as floating types too, and are the declared ones up to typedef spellings
+and top-level qualifiers, nested qualifiers kept (`CType.erase` of `.ty`;
+`checkFunction` at `true`). -/
 theorem incomingOK_of_inSlice {p : Program} (h : InSlice p) :
     ∀ d ∈ p.functions.toList, ∀ b, d.body = some b → ∀ q ∈ b.params.toList,
-      QualType.slice? p.enums q.incoming = QualType.slice? p.enums q.var.type ∧ QualType.flt? q.incoming = QualType.flt? q.var.type ∧
+      QualType.slice? p.enums q.incoming = QualType.slice? p.enums (if b.knr && !d.type.prototyped then QualType.unVol q.var.type else q.var.type) ∧
+        QualType.flt? q.incoming = QualType.flt? q.var.type ∧
         q.incoming.ty.erase = q.var.type.ty.erase := by
   intro f hf b hb q hq
   have hc := check_functionAt (fl := true) h hf (by simp [hb])

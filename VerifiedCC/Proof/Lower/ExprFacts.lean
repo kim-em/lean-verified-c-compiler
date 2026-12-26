@@ -121,11 +121,17 @@ inductive StartAt (fl : Bool) (G : Cfg.Ctx) : SCtx → Ast.Expr → C.ExprCont �
   | ret {X e k n code r n₁ L B} : (∀ k, e.ty.ty ≠ .composite k) → LowRAt X.E fl e n code r n₁ → LowKAt fl X k L B →
       StartAt fl G X e .ret k (code ++ .ret r :: L) B
   /-- The first remaining initialiser of an automatic object, in slot
-  `s` of block `b` (`C.Step.initStore` of the first step). -/
+  `s` of block `b` (`C.Step.initStore` of the first step). An `_Atomic`
+  subobject is stored at its non-atomic type (`Frontend.Typed.atomBase`; a
+  scalar's initialisation is a store of its value, C17 6.7.9p11, not an
+  atomic operation). The match excludes a volatile atomic destination
+  (the last premise; `Typed.atomVolInit` and `Lower.initStep` refuse one,
+  volatility inherited from an enclosing object included, 6.5.2.3p3). -/
   | init {X b ty} {path : Array SubobjectStep} {e rest k s n off sty t al code v n₁ co addr n₂ sts n₃ L B} : G.slot s = some b →
-      C.subobject X.E.T X.E.P.composites X.E.P.enums ty path.toList = some (off, sty) → styOf? X.E.P.enums X.E.T sty.ty fl = some t →
+      C.subobject X.E.T X.E.P.composites X.E.P.enums ty path.toList = some (off, sty) → styOf? X.E.P.enums X.E.T sty.ty.nonAtomic fl = some t →
       C.alignOf X.E.T X.E.P.enums sty.ty = some al → LowRAt X.E fl e n code (some ⟨t, v⟩) n₁ → OffR (.slot s) off n₁ co addr n₂ →
-      LowIsAt fl X s ty rest n₂ sts n₃ → LowKAt fl X k L B → initTy X.E.P.enums fl sty = true →
+      LowIsAt fl X s ty rest n₂ sts n₃ → LowKAt fl X k L B → initTy X.E.P.enums fl (Frontend.Typed.atomBase sty) = true →
+      (sty.ty.isAtomic = true → sty.quals.volatile = false) →
       StartAt fl G X e (.init b off sty) (.initRest b ty rest k)
         (code ++ co ++ [.instr (initInstr addr v al sty.quals.volatile)] ++ sts.flatMap flatS ++ L) B
   /-- The controlling expression of `switch` (`C.Step.switchS`), of
@@ -261,7 +267,7 @@ def NotCall (S : St) : Prop := ∀ i, S = .instr i → Cfg.isCall i = false
 /-- **What the assembly takes of the expression match**, of the lowering
 at the flag `fl` and the atomic flag `am` (`SettingAt ⟨fl, vo, false, am⟩`, `MSAt`,
 `InvAt ⟨fl, vo, false, am⟩`, at the setting's `vo`). The record built from the
-expression match, `exprFactsAt`, is at `am := false` until A5-4b. -/
+expression match, `exprFactsAt`, is at either `am`. -/
 structure ExprFactsAt (fl am : Bool) where
   /-- The expression match, for the C units `ps` and their lowerings `us`. -/
   EM : List Program → List Lc.Unit → EMatch

@@ -14,7 +14,9 @@ schedule meets besides `Pass.Correct` (`Opt.schedule_x64Keeps`).
 
 * The raw rewrite keeps the block parameters, the terminators, the
   header and each instruction it keeps, and adds only `set`s
-  (`mem_rwBodyP_set`), which `instExtraI` and `callTypedB` accept; the
+  (`mem_rwBodyP_set`) and the prologue's plain loads of candidates'
+  declared slots (`mem_prologueAt_load`, `sel_slot_mem`; M3-d-2, none
+  while `parPm` is false), which `instExtraI` and `callTypedB` accept; the
   slots its blocks name are among the input's (`bodySlots_rwBodyP`: a
   replaced load's `set` names none, a write's added `set` its value's
   slots, which the write names).
@@ -86,6 +88,23 @@ theorem bodySlots_rwBodyP {C : Std.HashMap SlotId Cand} {D : Claims} {N : Nat} {
     · exact .inl (instSlots_rwInstP h)
     · exact .inr (bodySlots_rwBodyP h)
 
+/-- A candidate of the selection has a declared slot. -/
+theorem sel_slot_mem {f : Func} {c : Cand} (hc : c ∈ (selection f).cands) : c.slot ∈ f.slots.map (·.id) := by
+  have h := (selOk_cands (Priv.selection_cands hc)).2 c hc
+  simp only [candOk, Bool.and_eq_true, declTab_get] at h
+  have h1 := h.1.1.1.1
+  have hd : f.slotDecl c.slot = some c.decl := by
+    revert h1; cases f.slotDecl c.slot <;> simp [Option.isEqSome]
+  obtain ⟨hm, he⟩ := Bridge.slotDecl_mem hd
+  exact List.mem_map.mpr ⟨_, hm, he⟩
+
+/-- The prologue's slots are candidates'. -/
+theorem prologueAt_slots {f : Func} {cs : List Cand} {l : IR.Label} {s : SlotId}
+    (h : s ∈ (prologueAt f cs l).flatMap Backend.X64.Select.instSlots) : ∃ c ∈ cs, s = c.slot := by
+  obtain ⟨j, hj, hs⟩ := List.mem_flatMap.mp h
+  obtain ⟨c, hc, -, x, a, rfl⟩ := mem_prologueAt_load hj
+  exact ⟨c, hc, by simpa [Backend.X64.Select.instSlots, Backend.X64.Select.instrSlots, exprSlots] using hs⟩
+
 theorem instExtraI_set {t : Sty} (x : Temp t) (e : Expr t) : instExtraI (.op (.set x e)) = true := rfl
 
 theorem callTypedB_set {t : Sty} (x : Temp t) (e : Expr t) : callTypedB (.op (.set x e)) = true := rfl
@@ -99,13 +118,17 @@ theorem rwFunc_x64 {f : Func} (hp : ∀ lb ∈ f.blocks, lb.2.params.Nodup)
   refine ⟨params_rwFuncWith hp, ?_, ⟨?_, ?_, hx.params, hx.dyns⟩⟩
   · rintro ⟨l, b'⟩ hm s hs'
     obtain ⟨b, hb, rfl⟩ := mem_rwFuncWith_blocks hm
-    refine hs (l, b) hb s ?_
-    simp only [blockSlots, rwBlk, List.mem_append] at hs' ⊢
-    rcases hs' with h | h
-    · exact .inl (bodySlots_rwBodyP h)
-    · exact .inr h
+    simp only [blockSlots, rwBlk, List.flatMap_append, List.mem_append] at hs'
+    rcases hs' with (h | h) | h
+    · obtain ⟨c, hc, rfl⟩ := prologueAt_slots h
+      exact (sel_slot_mem hc : c.slot ∈ f.slots.map (·.id))
+    · exact hs (l, b) hb s (List.mem_append.mpr (.inl (bodySlots_rwBodyP h)))
+    · exact hs (l, b) hb s (List.mem_append.mpr (.inr h))
   · rintro ⟨l, b'⟩ hm i hi
     obtain ⟨b, hb, rfl⟩ := mem_rwFuncWith_blocks hm
+    rcases List.mem_append.mp hi with hi | hi
+    · obtain ⟨c, -, -, x, a, rfl⟩ := mem_prologueAt_load hi
+      rfl
     rcases mem_rwBodyP_set hi with hi | ⟨_, _, _, rfl⟩
     · exact hx.insts (l, b) hb i hi
     · rfl
@@ -125,6 +148,9 @@ theorem rwFunc_progExtra {f : Func}
   obtain ⟨b, hb, rfl⟩ := mem_rwFuncWith_blocks hm
   obtain ⟨h1, h2⟩ := h.2 (l, b) hb
   refine ⟨fun i hi => ?_, h2⟩
+  rcases List.mem_append.mp hi with hi | hi
+  · obtain ⟨c, -, -, x, a, rfl⟩ := mem_prologueAt_load hi
+    rfl
   rcases mem_rwBodyP_set hi with hi | ⟨_, _, _, rfl⟩
   · exact h1 i hi
   · rfl

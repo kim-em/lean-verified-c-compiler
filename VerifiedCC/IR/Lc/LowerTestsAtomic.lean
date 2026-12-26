@@ -359,7 +359,7 @@ theorem bload_ub : AtomNoStep L a cbload (memAt byte2) := by
   obtain ⟨m', h⟩ := bload_steps
   obtain ⟨v, hv, hc | hub⟩ := aload_sim (L := L) (a := a) (fl := false) (obj := bA) (fp := []) (ty := bTy) accB rfl (minv _) (objPos _) rfl h
   · exfalso
-    obtain ⟨_, hs⟩ := hc
+    obtain ⟨_, hs, -⟩ := hc
     have hv' : v = .int 2 := by
       have := congrFun hv ⟨.int .b8 false, ⟨1⟩⟩
       simpa [Cfg.Temps.set] using this.symm
@@ -445,7 +445,7 @@ theorem fadd_run {c : Nat → C.AByte} {x zc : Int} {m₁ m₂ : Mem}
     (hs : m₁.Store (.int 4 true) 4 (.blk 0 4 .whole) (.int (convTo .b32 true zc)) 0 4 m₂)
     (hzc : C.intArith .add false 32 (convTo .b32 false x) 1 = some zc) :
     InstrStep G ρ₃ fadd (memAt c) (ρ₃.set ⟨.int .b32 true, ⟨4⟩⟩ (.int x)) m₂ ∧
-      ∃ acc, C.AtomicStep ⟨L, a⟩ cfadd (memAt c) acc (.val (.int x) []) m₂ := by
+      ∃ acc, C.AtomicStep ⟨L, a⟩ cfadd (memAt c) acc (.val (.int x) []) m₂ ∧ ¬ acc.VolHit (memAt c) := by
   have h : InstrStep G ρ₃ fadd (memAt c) (ρ₃.set ⟨.int .b32 true, ⟨4⟩⟩ (.int x)) m₂ :=
     .armw rfl rfl hl hz hs (novol (by decide))
   refine ⟨h, ?_⟩
@@ -480,11 +480,14 @@ theorem store_holding (bs bs' : List (BitVec 8)) (v : Int) (he : C.Mem.encode (.
   .mk (.blk rfl rfl rfl (by simp [C.SemTestsVolatile.blk, C.Chunk.size]) (C.SemTestsVolatile.aligned0 rfl rfl (by decide))) rfl
     (C.Block.writableBytes_of_constFree rfl (constFree_ord _) _ _) he
 
-/-- **On 7: the lowered fetch steps, yielding 7 and leaving 8, and is C's.** -/
+/-- **On 7: the lowered fetch steps, yielding 7 and leaving 8, and is C's**,
+an access that hits no volatile bit (`¬ VolHit`, the no-hit premise of
+C's `Step.atomic`). -/
 theorem fadd_seven : ∃ m₂, InstrStep G ρ₃ fadd (memAt (holding [7, 0, 0, 0]))
       (ρ₃.set ⟨.int .b32 true, ⟨4⟩⟩ (.int 7)) m₂ ∧
     (∃ blk, m₂.blocks 0 = some blk ∧ C.Mem.getBytes blk 4 4 = ([8, 0, 0, 0] : List (BitVec 8)).map .int) ∧
-    ∃ acc, C.AtomicStep ⟨L, a⟩ cfadd (memAt (holding [7, 0, 0, 0])) acc (.val (.int 7) []) m₂ := by
+    ∃ acc, C.AtomicStep ⟨L, a⟩ cfadd (memAt (holding [7, 0, 0, 0])) acc (.val (.int 7) []) m₂ ∧
+      ¬ acc.VolHit (memAt (holding [7, 0, 0, 0])) := by
   have h := fadd_run (zc := 8) (.ofLoad (load_holding [7, 0, 0, 0] rfl) (by simp)) (by decide)
     (store_holding [7, 0, 0, 0] [8, 0, 0, 0] _ (by decide)) (by decide)
   exact ⟨_, h.1, ⟨_, rfl, by decide⟩, h.2⟩
@@ -495,7 +498,8 @@ unsigned computation wraps (7.17.7.5p3; `x++` would be undefined,
 theorem fadd_intMax : ∃ m₂, InstrStep G ρ₃ fadd (memAt (holding [0xff, 0xff, 0xff, 0x7f]))
       (ρ₃.set ⟨.int .b32 true, ⟨4⟩⟩ (.int 2147483647)) m₂ ∧
     (∃ blk, m₂.blocks 0 = some blk ∧ C.Mem.getBytes blk 4 4 = ([0, 0, 0, 0x80] : List (BitVec 8)).map .int) ∧
-    ∃ acc, C.AtomicStep ⟨L, a⟩ cfadd (memAt (holding [0xff, 0xff, 0xff, 0x7f])) acc (.val (.int 2147483647) []) m₂ := by
+    ∃ acc, C.AtomicStep ⟨L, a⟩ cfadd (memAt (holding [0xff, 0xff, 0xff, 0x7f])) acc (.val (.int 2147483647) []) m₂ ∧
+      ¬ acc.VolHit (memAt (holding [0xff, 0xff, 0xff, 0x7f])) := by
   have h := fadd_run (zc := 2147483648) (.ofLoad (load_holding [0xff, 0xff, 0xff, 0x7f] rfl) (by simp)) (by decide)
     (store_holding [0xff, 0xff, 0xff, 0x7f] [0, 0, 0, 0x80] _ (by decide)) (by decide)
   exact ⟨_, h.1, ⟨_, rfl, by decide⟩, h.2⟩

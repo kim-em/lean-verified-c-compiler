@@ -118,6 +118,28 @@ theorem head_valSet {fl : Bool} {v fp n t x n'} {e : Expr t} (he : e.eval G ρ =
       | set he' => rw [he] at he'; cases he'; exact .inl ⟨v, fp, RStar.toB .refl, valR_set hty⟩)
     (rb_temp hx') (by omega) fun h => (h ⟨_, _, .set he⟩).elim
 
+/-- A value whose `set`s are still to run (`OwnAt.valSets`): each `set`
+runs, C does not step, and the value matches the rest, or with no code
+left. -/
+theorem head_valSets {fl : Bool} {v fp n code t x n' s rest} (hs : SetsTo G ρ code t x v) (hty : TyOK t v)
+    (hw : WritesIn n n' code) (hx : x < n') (hn : n ≤ n') (hc : code = s :: rest) :
+    HeadOKAt L a X G ρ m fl (.val v fp) n s rest (some ⟨t, .temp ⟨x⟩⟩) n' := by
+  subst hc
+  cases hs with
+  | last he =>
+    have hx₀ := (hw _ List.mem_cons_self x (by simp [stWrites, Instr.dst])).1
+    exact head_valSet he hty hx₀ hx
+  | @cons _ t₁ y u _ _ _ _ e he hr =>
+    refine ⟨fun ρ' m' s' h => ?_, fun h => ((h.2.of_not_va rfl) ⟨_, _, .set he⟩).elim⟩
+    cases h with
+    | instr hi =>
+      cases hi with
+      | set he' =>
+        rw [he] at he'; cases he'
+        exact .inr ⟨_, RStar.toB .refl, by
+          simpa [flatS] using MRAt.valSets (X := X) (m := m) (fl := fl) (fp := fp) hr hty
+            (fun c hc => hw c (List.mem_cons_of_mem _ hc)) hx hn⟩
+
 /-- A conversion of an operand of a floating type, whose value is an
 integer one, has no C step. -/
 theorem conv_flt_wrongs {cf fe : Bool} {rp} {ck : ConvKind} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {w s}
@@ -545,7 +567,7 @@ theorem head_assign {am : Bool} (hE : X.P.enums = Y.P.enums) {fl : Bool} {fl₀ 
       simp only [Typed.nodeF, Bool.and_eq_true] at hty
       obtain ⟨fk, hfk⟩ := Option.isSome_iff_exists.mp hty.1.1.1.2
       exact ⟨_, flt_access (flt?_ty hfk) (by rw [hA.enums]; exact hs) hal, .refl _⟩
-    · obtain ⟨-, hsc, -⟩ := node'_assignScalarAt hty hnc
+    · obtain ⟨-, hsc, -⟩ := node'_assignScalarAt hty hnc (by simp)
       simp only [Typed.isScalar, Typed.tyOf] at hsc
       obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp hsc
       rw [hE, styOf?_sliceAt_fl (vo := vo) (q := lv.ty) fl hτ, ← hE, ← hA.enums] at hs
