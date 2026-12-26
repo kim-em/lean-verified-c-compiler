@@ -648,4 +648,210 @@ theorem APost.step {k r₀ x k' : RExpr} {m' : Mem} (h : APost ⟨L, a⟩ M S bx
 
 end
 
+/-! ### The comparison after the return -/
+
+section
+variable {L : Linked} {a : Act} {S : ANS} {bx : Nat} {q : Ptr}
+
+theorem cmp_hex {M₀ M₁ : Mem} (hnl : NullE S.N) (hnf : NullFacts M₁ q) {fp : Footprint} (hf : WAt bx fp)
+    {kN : RExpr} (hN : PE ⟨L, a⟩ M₀ S.N kN) (ha : TAvoid bx kN) :
+    ∀ m₁, Mem.RevealMore M₁ m₁ → (∀ k ∈ [RExpr.val (.ptr q) fp, kN], k.done.isSome) →
+      ∃ r' m', Red ⟨L, a⟩ (.op S.nE S.ty [.val (.ptr q) fp, kN]) m₁ r' m' := by
+  intro m₁ hrm hd
+  obtain ⟨f₂, hf₂⟩ := Option.isSome_iff_exists.mp (hd kN (by simp))
+  obtain ⟨rfl, hr₂⟩ := hnl.done hN hf₂
+  obtain ⟨r, hr⟩ := hnf.1 m₁ hrm
+  have ha' : ∀ t ∈ f₂, t.blk ≠ bx := fun t ht => ha t (by simpa [RExpr.touched] using ht)
+  obtain ⟨h₁, h₂⟩ := not_conflict_avoid hr₂ ha' hf
+  exact ⟨_, _, .ptrEq (.inl rfl) (noConflict_pair h₂ h₁) hr⟩
+
+/-- **The comparison's step: unequal**, observed. -/
+theorem cmp_red {M₀ M₁ : Mem} (hnl : NullE S.N) (hnf : NullFacts M₁ q) {fp : Footprint} {kN : RExpr}
+    (hN : PE ⟨L, a⟩ M₀ S.N kN) {r' : RExpr} {m' : Mem}
+    (hred : Red ⟨L, a⟩ (.op S.nE S.ty [.val (.ptr q) fp, kN]) M₁ r' m') :
+    ∃ fp', r' = .val (.int 0) fp' ∧ Observed M₁ m' := by
+  cases hd : kN.done with
+  | none =>
+    exact (not_red_cmp (.inr hd) (fun _ _ h => by cases h) (fun _ _ h => PE.not_pend (h ▸ hN)) hred).elim
+  | some f₂ =>
+    obtain ⟨rfl, -⟩ := hnl.done hN hd
+    obtain ⟨r, hpe, rfl, rfl⟩ := red_cmp_ptr hred
+    obtain ⟨rfl, ho⟩ := hnf.2 r hpe
+    exact ⟨_, by simp; rfl, Observed.observe_obsCon ho⟩
+
+theorem not_exprConflict_valN {M₀ : Mem} {fp : Footprint} (hf : WAt bx fp) {kN : RExpr} (hN : PE ⟨L, a⟩ M₀ S.N kN)
+    (ha : TAvoid bx kN) : ¬ ExprConflict (.op S.nE S.ty [.val (.ptr q) fp, kN]) := by
+  refine not_exprConflict_two (by rintro ⟨_, _, _, _, _, hp, -⟩; cases (plug_val hp).1) hN.not_exprConflict ?_
+  obtain ⟨h₁, h₂⟩ := hN.not_conflict ha (g := fp) hf
+  exact not_kidsConflict_pair (k₁ := .val (.ptr q) fp) h₂ h₁
+
+end
+
+section
+variable {L : Linked} {a : Act} {M : Mem} {S : ANS} {bx al : Nat} {q : Ptr} {K : BlockId → Prop}
+
+theorem Post.kept {M' : Mem} {r : RExpr} (hkx : ¬ K bx) (h : Post ⟨L, a⟩ M S bx q M' r) : Kept K M M' := by
+  cases h with
+  | node => exact Kept.refl _
+  | lift => exact Kept.refl _
+  | vd => exact Kept.setMem hkx _ _
+  | pval ho => exact Observed.kept ho
+  | done ho => exact (Kept.setMem hkx _ _).trans (Observed.kept ho)
+
+theorem Post.nc {M' : Mem} {r : RExpr} (h : Post ⟨L, a⟩ M S bx q M' r) : ¬ ExprConflict r := by
+  cases h with
+  | node hA hN ha =>
+    refine not_exprConflict_two hA.nc hN.not_exprConflict ?_
+    obtain ⟨h₁, h₂⟩ := hN.not_conflict ha hA.wat
+    exact not_kidsConflict_pair h₂ h₁
+  | lift hf hN ha => exact not_exprConflict_pend' (not_exprConflict_valN hf hN ha)
+  | vd hf hN ha => exact not_exprConflict_valN hf hN ha
+  | pval => exact not_exprConflict_pend
+  | done => rintro ⟨_, _, _, _, _, hp, -⟩; cases (plug_val hp).1
+
+theorem APost.νA_pos {k : RExpr} (h : APost ⟨L, a⟩ M S bx q k) : 0 < νA k := by
+  cases h <;> simp [νA]
+
+variable (hlv : AsgPVar ⟨L, a⟩ M S.lhs bx al) (hnl : NullE S.N) (hvd : fromVoidPtr S.tyg.ty = true)
+  (htC : ∃ t, S.tC.ty = .pointer t) (hnf : NullFacts M q) (hnf' : NullFacts (storePtrMem M bx 0 q) q)
+include hlv hnl hvd htC hnf hnf'
+
+theorem Post.allInert {M' : Mem} {r : RExpr} (h : Post ⟨L, a⟩ M S bx q M' r) (hd : r.done = none) :
+    AllInert L a M' r := by
+  cases h with
+  | node hA hN ha =>
+    refine .op (inert_cmp_pre hA.not_done) fun k hk => ?_
+    simp at hk; rcases hk with rfl | rfl
+    · exact hA.allInert hlv hvd htC
+    · exact .pe hN
+  | lift hf hN ha =>
+    refine .pend hlv.inert_pendE (.op (inert_cmp (cmp_hex hnl hnf hf hN ha)) fun k hk => ?_)
+    simp at hk; rcases hk with rfl | rfl
+    · exact .val
+    · exact .pe hN
+  | vd hf hN ha =>
+    refine .op (inert_cmp (cmp_hex hnl hnf' hf hN ha)) fun k hk => ?_
+    simp at hk; rcases hk with rfl | rfl
+    · exact .val
+    · exact .pe (hnl.pe hN)
+  | pval ho => exact .pend (hlv.of_blocks (congrFun ho.blocks bx)).inert_pendE .val
+  | done => simp [RExpr.done] at hd
+
+omit hnf in
+theorem Post.progress {M' : Mem} {r : RExpr} (h : Post ⟨L, a⟩ M S bx q M' r) (hd : r.done = none) :
+    ∃ r₀ x r' m', Plug r r₀ x r' ∧ r₀.isBuiltin = false ∧ Red ⟨L, a⟩ r₀ M' x m' := by
+  cases h with
+  | node hA hN ha =>
+    obtain ⟨r₀, y, k', m', hp, hb, hred⟩ := hA.progress hlv hvd htC
+    exact ⟨_, _, _, _, .kid (i := 0) rfl hp, hb, hred⟩
+  | lift hf hN ha =>
+    obtain ⟨blk, hb, hok, -⟩ := hlv.slot
+    exact ⟨_, _, _, _, .here, rfl, .pendFire (by simpa [asgPPend] using hb) hok.2.1⟩
+  | @vd fp kN hf hN ha =>
+    have hN' := hnl.pe (m' := storePtrMem M bx 0 q) hN
+    cases hdn : kN.done with
+    | none =>
+      obtain ⟨r₀, y, r', hp, ⟨e₀, he₀⟩, hred⟩ := exists_red hN' hdn
+      exact ⟨_, _, _, _, .kid (i := 1) rfl hp, he₀.not_builtin, hred⟩
+    | some _ =>
+      obtain ⟨r', m', hred⟩ := cmp_hex hnl hnf' hf hN ha _ .refl (by
+        intro k hk; simp at hk; rcases hk with rfl | rfl
+        · simp [RExpr.done]
+        · simp [hdn])
+      exact ⟨_, _, _, _, .here, rfl, hred⟩
+  | pval ho =>
+    obtain ⟨blk, hb, hok, -⟩ := (hlv.of_blocks (congrFun ho.blocks bx)).slot
+    exact ⟨_, _, _, _, .here, rfl, .pendFire (by simpa [asgPPend] using hb) hok.2.1⟩
+  | done => simp [RExpr.done] at hd
+
+omit hvd htC in
+/-- **The steps after the return** stay among the forms, and the work
+decreases. -/
+theorem Post.step {M' : Mem} {r r₀ x r' : RExpr} {m' : Mem} (h : Post ⟨L, a⟩ M S bx q M' r) (hd : r.done = none)
+    (hp : Plug r r₀ x r') (hred : Red ⟨L, a⟩ r₀ M' x m') :
+    Post ⟨L, a⟩ M S bx q m' r' ∧ ν r' < ν r := by
+  cases h with
+  | node hA hN ha =>
+    rcases plug_pair hp with ⟨rfl, rfl⟩ | ⟨kA', hp', rfl⟩ | ⟨kN', hp', rfl⟩
+    · cases hA with
+      | conv => exact (not_red_cmp (.inl rfl) (fun _ _ h => by cases h) (fun _ _ h => PE.not_pend (h ▸ hN)) hred).elim
+      | val => exact (not_red_cmp (.inl rfl) (fun _ _ h => by cases h) (fun _ _ h => PE.not_pend (h ▸ hN)) hred).elim
+      | pend hf =>
+        obtain ⟨rfl, rfl⟩ := red_cmp_pend (fun _ _ h => PE.not_pend (h ▸ hN)) hred
+        exact ⟨.lift hf hN ha, by simp only [ν, νA]; omega⟩
+    · have hpos := hA.νA_pos
+      rcases hA.step hlv hp' hred with ⟨rfl, hA', hlt⟩ | ⟨rfl, fp, rfl, hw⟩
+      · exact ⟨.node hA' hN ha, by simp only [ν]; omega⟩
+      · refine ⟨.vd hw hN ha, ?_⟩
+        simp only [ν]
+        rw [show νA (RExpr.val (.ptr q) fp) = 0 from rfl]
+        omega
+    · obtain ⟨rfl, hN', hlt⟩ := pe_plug_red hN hp' hred
+      exact ⟨.node hA hN' (red_PE_avoid hN ha (hnl.loadsAvoid _ _) hp' hred), by simp only [ν]; omega⟩
+  | lift hf hN ha =>
+    cases hp with
+    | here =>
+      obtain ⟨rfl, rfl⟩ := hlv.red_pendE hred
+      exact ⟨.vd hf hN ha, by simp [ν]⟩
+    | pend hp' =>
+      rcases plug_pair hp' with ⟨rfl, rfl⟩ | ⟨kA', hp'', rfl⟩ | ⟨kN', hp'', rfl⟩
+      · obtain ⟨fp', rfl, ho⟩ := cmp_red hnl hnf hN hred
+        exact ⟨.pval ho, by simp [ν]⟩
+      · obtain ⟨rfl, -⟩ := plug_val hp''; exact (not_red_val hred).elim
+      · obtain ⟨rfl, hN', hlt⟩ := pe_plug_red hN hp'' hred
+        exact ⟨.lift hf hN' (red_PE_avoid hN ha (hnl.loadsAvoid _ _) hp'' hred), by simp only [ν, νA]; omega⟩
+  | @vd fp kN hf hN ha =>
+    have hN₁ := hnl.pe (m' := storePtrMem M bx 0 q) hN
+    rcases plug_pair hp with ⟨rfl, rfl⟩ | ⟨kA', hp', rfl⟩ | ⟨kN', hp', rfl⟩
+    · obtain ⟨fp', rfl, ho⟩ := cmp_red hnl hnf' hN hred
+      exact ⟨.done ho, by simp [ν]⟩
+    · obtain ⟨rfl, -⟩ := plug_val hp'; exact (not_red_val hred).elim
+    · obtain ⟨rfl, hN', hlt⟩ := pe_plug_red hN₁ hp' hred
+      exact ⟨.vd hf (hnl.pe hN') (red_PE_avoid hN₁ ha (hnl.loadsAvoid _ _) hp' hred), by simp only [ν, νA]; omega⟩
+  | pval ho =>
+    cases hp with
+    | here =>
+      obtain ⟨rfl, rfl⟩ := (hlv.of_blocks (congrFun ho.blocks bx)).red_pendE hred
+      exact ⟨.done (ho.setMem bx 0 (ptrFrags q)), by simp [ν]⟩
+    | pend hp' => obtain ⟨rfl, -⟩ := plug_val hp'; exact (not_red_val hred).elim
+  | done => simp [RExpr.done] at hd
+
+end
+
+/-- **After the return of `q`**: every execution stores `q` into `x`'s
+slot `bx` and compares `q` with `NULL`, in either order, the comparison
+false (`NullFacts`, in the memory of the return and in that of the
+store). It ends with the value 0, in the store's memory with the
+comparison's observation (`Observed`). -/
+theorem reach_allocPost {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {log : List Event}
+    {L : Linked} {a : Act} {c : ExprCont} {kk : Cont} {stk : List Frame} {M : Mem} {S : ANS} {bx al : Nat}
+    {q : Ptr} (hc : NotAsm c) (hlv : AsgPVar ⟨L, a⟩ M S.lhs bx al) (hnl : NullE S.N)
+    (hvd : fromVoidPtr S.tyg.ty = true) (htC : ∃ t, S.tC.ty = .pointer t) (hnf : NullFacts M q)
+    (hnf' : NullFacts (storePtrMem M bx 0 q) q) (hIK : IKeep I K) (hkx : ¬ K bx) {r : RExpr}
+    (hP : Post ⟨L, a⟩ M S bx q M r) (hI : I (.expr r c kk a stk M, log))
+    (h : ∀ M' fp, Observed (storePtrMem M bx 0 q) M' → I (.expr (.val (.int 0) fp) c kk a stk M', log) →
+      Reach (openLTS L E) I W Q (.expr (.val (.int 0) fp) c kk a stk M', log)) :
+    Reach (openLTS L E) I W Q (.expr r c kk a stk M, log) := by
+  have hI' : ∀ M' r', Post ⟨L, a⟩ M S bx q M' r' → I (.expr r' c kk a stk M', log) :=
+    fun M' r' hP' => hIK _ _ log M M' rfl rfl (hP'.kept hkx) hI
+  refine reach_calls (L := L) (E := E) (log := log) (c := c) (k := kk) (a := a) (stk := stk)
+    (fun M' r' => Post ⟨L, a⟩ M S bx q M' r') ν hc hI' ?_ ?_ ?_ ?_ ?_ M r hP
+  · rintro M' r' hP' hd
+    cases hP' with
+    | done ho => exact h _ _ ho (hI' _ _ (.done ho))
+    | _ => simp [RExpr.done] at hd
+  · intro M' r' hP' hd
+    have hai := hP'.allInert hlv hnl hvd htC hnf hnf' hd
+    exact ⟨preOK_none fun _ _ _ _ _ _ _ _ hp => hai.noCall hp, fun _ _ _ hp => .inl (hai.plug _ _ _ hp),
+      fun _ _ _ hp => .inl (hai.plugRet _ _ _ hp), hP'.nc, fun _ _ _ _ _ _ _ _ hp => (hai.noCall hp).elim⟩
+  · intro M' r' hP' hd
+    obtain ⟨r₀, x, r'', m', hp, hb, hred⟩ := hP'.progress hlv hnl hvd htC hnf' hd
+    exact step_of_red hP'.nc hb hp hred
+  · intro M' r' hP' hd r₀ x r'' m' hp _ hred
+    exact hP'.step hlv hnl hnf hnf' hd hp hred
+  · intro M' r' hP' hd l s hcs
+    exfalso
+    obtain ⟨fn, args, fty', gen', ty', kids, y, e', hp, -⟩ := callStep_call hcs
+    exact (hP'.allInert hlv hnl hvd htC hnf hnf' hd).noCall hp
+
 end VerifiedCC.Logic.VCG
