@@ -42,6 +42,10 @@ ask their continuation for every such `ys`.
 Limits: a one-byte read (`LoadV.char`, `LoadChar.pick`) is not covered
 (`IndCell.wide`); nor is a cell holding pointer fragments, or an object
 that is `register`-like (whose indeterminate read is `mixed`, `c17-2`).
+The cell's location is a premise (`IndCell.loc`), not computed here. At
+nauty.c:884, canoncode and firstcode are static heap pointers, so the
+IndCell.loc premise is discharged through the static-cell/view work
+(tracker row ft-G1, afc3).
 -/
 
 namespace VerifiedCC.Logic.VCG
