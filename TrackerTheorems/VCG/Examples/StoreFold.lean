@@ -14,7 +14,7 @@ frame: the fields `KeptOut` keeps besides the blocks, the entry memory
 `AtMem` names, the paired choice update of a heap condition; the else
 branch of a pointer test; and `StoreOK` refusing a shared destination for
 an ambiguous pointer with a private candidate, and a partial overwrite
-completing a pointer in a shared block.
+completing a pointer in an existing shared cell.
 -/
 
 namespace VerifiedCC.Logic.VCG.Examples
@@ -96,17 +96,33 @@ example {blk blk₂ : Block} {b₁ b₂ : BlockId} {i : Nat} {sb : PtrSub} (hb :
   · obtain ⟨blk', h', hs', -⟩ := hsb _ (List.mem_singleton_self _) _ _ rfl b₂ (.inr ⟨_, _, _, _, rfl, .inr rfl⟩)
     rw [hb₂] at h'; cases h'; simp [hs₂] at hs'
 
-/-- Writing the last four fragments of a pointer into a shared block whose
-first four already hold its other fragments keeps the memory sound, the
-referent shared with an address. -/
+/-- **A partial overwrite completing a pointer in a shared block**: an
+existing shared, readable eight-byte cell holds fragments 0–3 of a pointer
+and `.undef` at 4, so it reads no pointer; writing fragments 4–7 keeps the
+memory sound (the referent shared with an address) and the cell then reads
+the pointer. -/
 example (hok : MemOK M) {b₁ : BlockId} {o : Nat} {psb : PtrSub} {blk₁ : Block} (hb₁ : M.blocks b₁ = some blk₁)
-    (hs₁ : blk₁.shared = true) (ha₁ : blk₁.addr.isSome = true) :
-    MemOK (VerifiedCC.Logic.setMem M b 4 ((List.range' 4 4).map fun j => .frag (.blk b₁ o psb) j)) :=
-  hok.setMem_store (.inr fun x hx p k e b₀ hp => by
+    (hs₁ : blk₁.shared = true) (ha₁ : blk₁.addr.isSome = true) {blk : Block} {al : Nat}
+    (hb : M.blocks b = some blk) (_hsh : blk.shared = true) (hrd : ReadOK blk 0 8 al)
+    (hpre : ∀ j, j < 4 → blk.contents j = .frag (.blk b₁ o psb) j) (h4 : blk.contents 4 = .undef) :
+    ptrCellAt M b 0 al = none ∧
+      MemOK (VerifiedCC.Logic.setMem M b 4 ((List.range' 4 4).map fun j => .frag (.blk b₁ o psb) j)) ∧
+      ptrCellAt (VerifiedCC.Logic.setMem M b 4 ((List.range' 4 4).map fun j => .frag (.blk b₁ o psb) j)) b 0 al =
+        some (.blk b₁ o psb) := by
+  refine ⟨?_, hok.setMem_store (.inr fun x hx p k e b₀ hp => by
     obtain ⟨j, -, rfl⟩ := List.mem_map.mp hx
     cases e
     rcases hp with ⟨_, _, e⟩ | ⟨_, _, _, _, e, _⟩ <;> cases e
-    exact ⟨blk₁, hb₁, hs₁, ha₁⟩) 4
+    exact ⟨blk₁, hb₁, hs₁, ha₁⟩) 4, ?_⟩
+  · simp [ptrCellAt, hb, hrd, Mem.wholePtr, Mem.getBytes, List.range_succ, hpre 0 (by omega), h4]
+  · have hrd' : ReadOK (Mem.setBytes blk 4 ((List.range' 4 4).map fun j => .frag (.blk b₁ o psb) j)) 0 8 al := by
+      simpa [ReadOK, BlkAligned, Block.isObject, Mem.setBytes, blockVolFree] using hrd
+    have hg : Mem.getBytes (Mem.setBytes blk 4 ((List.range' 4 4).map fun j => .frag (.blk b₁ o psb) j)) 0 8 =
+        (List.range 8).map fun i => (.frag (.blk b₁ o psb) i : AByte) := by
+      simp [Mem.getBytes, Mem.setBytes, List.range_succ, List.range', hpre 0 (by omega),
+        hpre 1 (by omega), hpre 2 (by omega), hpre 3 (by omega)]
+    simp only [ptrCellAt, setMem_blocks_self hb, hrd', ite_true, hg]
+    simp [Mem.wholePtr, List.range_succ]
 
 end storeOK
 

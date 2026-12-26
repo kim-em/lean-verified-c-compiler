@@ -38,10 +38,12 @@ variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : 
 /-- `stats` of the type `t` at `l`. -/
 abbrev statsV (t : QualType) (l : SrcPos) : Ast.Expr := .mk (.var (.local "stats")) t .lvalue l
 
-/-- **`statsblk stats; f(&stats);` then `stats.errstatus`**: the callee
-writes `stats` (its block in `bs`) and its postcondition gives the
-member's new value `e`; after the call the frame has `stats` forgotten
-and the member reads `e` in the return memory. -/
+/-- **`statsblk stats; f(&stats);` then `stats.errstatus`**: the callee's
+footprint is `stats`'s block (`bs = [s.b]`) and its abstract postcondition
+says the member's bytes read `e` (not that `e` differs from the old value).
+The call's premises need only hold for the two initial byte representations
+the declaration may choose (zero or `.undef`). At the post-call cut the
+frame has `stats` forgotten and the member's symbolic `pureVal` is `e`. -/
 example (hIK : IKeep I K) (hF : FrB true L m₀ A S M) {s : Slot} (hl : look S "stats" = some s) {n al : Nat}
     (hlay : s.lay = .obj n al) {lv : LocalVar} (hlv : A.localVar "stats" = some lv)
     (hcomp : holdsComp lv.type.ty = true) (hn : objSize L.target (L.comps A.unit) (L.enums A.unit) lv.type.ty = some n)
@@ -52,10 +54,10 @@ example (hIK : IKeep I K) (hF : FrB true L m₀ A S M) {s : Slot} (hl : look S "
     (hS : OpenSpec L E I W u d b Pre fun log vs m w log' M' =>
       KeepsOn m M' [s.b] [] ∧ ScalarVal w ∧ cellValAt M' s.b mb.offset 4 true 4 = some e ∧ R log vs m w log' M')
     (hstk : Internal stk)
-    (hk : ∀ z : AByte, CallOK L A u sym d b fty bg #[.mk (.addrOf (statsV t lt)) pt .rvalue lt]
+    (hk : ∀ z : AByte, z = .int 0 ∨ z = .undef → CallOK L A u sym d b fty bg #[.mk (.addrOf (statsV t lt)) pt .rvalue lt]
       [.ptr (.blk s.b 0 .whole)] (VerifiedCC.Logic.setMem M s.b 0 (List.replicate n z)))
-    (hpre : ∀ z : AByte, Pre log [.ptr (.blk s.b 0 .whole)] (VerifiedCC.Logic.setMem M s.b 0 (List.replicate n z)))
-    (hfs : ∀ z : AByte, FnG ⟨L, A⟩ (VerifiedCC.Logic.setMem M s.b 0 (List.replicate n z)) bg f (.src f))
+    (hpre : ∀ z : AByte, z = .int 0 ∨ z = .undef → Pre log [.ptr (.blk s.b 0 .whole)] (VerifiedCC.Logic.setMem M s.b 0 (List.replicate n z)))
+    (hfs : ∀ z : AByte, z = .int 0 ∨ z = .undef → FnG ⟨L, A⟩ (VerifiedCC.Logic.setMem M s.b 0 (List.replicate n z)) bg f (.src f))
     (hmb : memberOf (L.comps A.unit) c i = some mb) (hsz : compSize (L.comps A.unit) c = some sz) (hle : mb.offset ≤ sz)
     (hszn : sz ≤ n) (ht : intTy te = true)
     (hvf : volFree ⟨L, A⟩ (.mk (.member (statsV t lt) c i) te .lvalue lt) = true)
@@ -71,12 +73,12 @@ example (hIK : IKeep I K) (hF : FrB true L m₀ A S M) {s : Slot} (hl : look S "
         A stk M, log) := by
   obtain ⟨hs, hx⟩ := lookL_mem hl
   have hloc : A.locals "stats" = some s.b := hx ▸ (hF.base.slots s hs).loc
-  refine reach_vcg_initNoneObj hIK hF hl hlay hlv hcomp hn hK hI fun z _ hF₁ hI₁ => ?_
+  refine reach_vcg_initNoneObj hIK hF hl hlay hlv hcomp hn hK hI fun z hz hF₁ hI₁ => ?_
   refine reach_nullSeq hIK hI₁ fun hI₂ => ?_
   have hv : argVals ⟨L, A⟩ (VerifiedCC.Logic.setMem M s.b 0 (List.replicate n z))
       (#[Ast.Expr.mk (.addrOf (statsV t lt)) pt .rvalue lt] : Array Ast.Expr).toList = some [.ptr (.blk s.b 0 .whole)] := by
     simp only [argVals, argVal_addrLocal (X := ⟨L, A⟩) hloc]
-  refine reach_vcg_callGStmt hF₁ hS hstk (hk z) hIK hK hI₂ (hpre z) (fun _ _ _ hpo => hpo.2.1) (hfs z) hv [s.b]
+  refine reach_vcg_callGStmt hF₁ hS hstk (hk z hz) hIK hK hI₂ (hpre z hz) (fun _ _ _ hpo => hpo.2.1) (hfs z hz) hv [s.b]
     (fun _ _ _ hpo => ⟨[], hpo.1⟩) fun w log' M' cs hpo hC hF' hI' => ?_
   -- the constraints: `cs` is the postcondition's `[]`
   have hcs : cs = [] := List.append_cancel_right (hC.cons.symm.trans hpo.1.cons)
@@ -157,6 +159,19 @@ example (hIK : IKeep I K) (hF : FrB true L m₀ A S M) {s : Slot} (hl : look S "
       subst hcs
       exact hfin z log' M' fp hpo.2.2 hF' hI'
 
+/-- **Two calls whose footprints miss the slots, composed** (v16's
+`ChangesOnly` of the whole run): freshness of the entry memory comes from
+`MemOK.fresh`, the second call's from the first relation (`KeepsOn.fresh`),
+and the two relations compose with the footprints concatenated and the
+second call's constraints first. -/
+example (hF : FrB true L m₀ A S M) (hok₀ : MemOK m₀) {M₁ M₂ : Mem} {bs₁ bs₂ : List BlockId}
+    {cs₁ cs₂ : List PlaceCon} (hC₁ : KeepsOn M M₁ bs₁ cs₁) (hC₂ : KeepsOn M₁ M₂ bs₂ cs₂)
+    (hd₁ : ∀ s ∈ flat S, s.b ∉ bs₁) (hd₂ : ∀ s ∈ flat S, s.b ∉ bs₂) (hok₁ : MemOK M₁) (hok₂ : MemOK M₂) :
+    ∃ m₂, (∃ cs, KeepsOn m₀ m₂ (bs₁ ++ bs₂) cs) ∧ FrB true L m₂ A S M₂ := by
+  obtain ⟨m₁, -, -, hK₁, hF₁⟩ := hF.overwrite_keepOn hC₁ hd₁ hok₁ hok₀.fresh
+  obtain ⟨m₂, -, -, hK₂, hF₂⟩ := hF₁.overwrite_keepOn hC₂ hd₂ hok₂ hK₁.fresh
+  exact ⟨m₂, ⟨_, hK₁.trans hK₂⟩, hF₂⟩
+
 theorem scopes_forget (S : List Scope) (bs : List BlockId) : scopes (forget S bs) = scopes S := by
   simp [scopes, forget, Function.comp_def]
 
@@ -194,28 +209,41 @@ example (hF : FrB true L m₀ A S M) {s : Slot} (hl : look S "x" = some s) (hIK 
   exact hfin z log' M' hpo.2.2 (KeepsB.true_iff.mp hkp) hok hI'
 
 /-- **A call in an inner scope writing an outer slot**: `{ int y = …; f(&x); … y … }`
-with `x` an outer scope's slot and `y` the inner scope's. After the call
-`x` is forgotten (its block in `bs`), `y` keeps its value and reads it in
-the return memory, and the inner scope closes from the rebuilt frame. -/
+with `x` an outer scope's slot (`sx ∈ flat S`) and `y` the inner scope's
+(`sy ∈ τ`), the call passing `&x`. At the post-call cut `x` is forgotten
+(its block in `bs`) and `y` reads its old value in the return memory; the
+frame popped over the memory with the inner scope's blocks freed is what a
+following scope exit receives. -/
 example (hIK : IKeep I K) {c nk : Nat} {τ : List Slot} (hF : FrB true L m₀ A (⟨c, nk, τ⟩ :: S) M)
     {sx sy : Slot} (hlx : look (⟨c, nk, τ⟩ :: S) "x" = some sx) (hly : look (⟨c, nk, τ⟩ :: S) "y" = some sy)
+    (_hxS : sx ∈ flat S) (_hyτ : sy ∈ τ)
     {n : Nat} {sg : Bool} {al : Nat} (hlay : sy.lay = .int n sg al) {v : Int} (hvy : sy.v = .int v)
     {ty' : QualType} (hlo : LayOK L A ty' (.int n sg al)) (hK : ∀ b, K b → b < m₀.next)
-    {es : Array Ast.Expr} {vs : List Val} {Pre : List Event → List Val → Mem → Prop}
+    {t pt : QualType} {lt : SrcPos} {Pre : List Event → List Val → Mem → Prop}
     {R : List Event → List Val → Mem → Val → List Event → Mem → Prop}
     (hS : OpenSpec L E I W u d b Pre fun log vs m w log' M' => KeepsOn m M' [sx.b] [] ∧ ScalarVal w ∧
       R log vs m w log' M')
-    (hstk : Internal stk) (hk : CallOK L A u sym d b fty bg es vs M) (hpre : Pre log vs M)
-    (hfs : FnG ⟨L, A⟩ M bg f (.src f)) (hv : argVals ⟨L, A⟩ M es.toList = some vs)
-    (hI : I (.stmt (.expr (callGE f es fty gen ty cat l)) k A stk M, log))
-    (hfin : ∀ w log' M', R log vs M w log' M' →
+    (hstk : Internal stk)
+    (hk : CallOK L A u sym d b fty bg #[.mk (.addrOf (.mk (.var (.local "x")) t .lvalue lt)) pt .rvalue lt]
+      [.ptr (.blk sx.b 0 .whole)] M)
+    (hpre : Pre log [.ptr (.blk sx.b 0 .whole)] M) (hfs : FnG ⟨L, A⟩ M bg f (.src f))
+    (hI : I (.stmt (.expr (callGE f #[.mk (.addrOf (.mk (.var (.local "x")) t .lvalue lt)) pt .rvalue lt]
+      fty gen ty cat l)) k A stk M, log))
+    (hfin : ∀ w log' M', R log [.ptr (.blk sx.b 0 .whole)] M w log' M' →
       pureVal ⟨L, A⟩ M' (.mk (.conv .lvalue (.mk (.var (.local "y")) ty' .lvalue l) false false []) ty' .rvalue l)
         = some v →
       FrB true L (overlay m₀ M' [sx.b] []) A (forget S [sx.b]) (M'.freeAll (List.range' c nk)) →
       I (.stmt .null k A stk M', log') → Reach (openLTS L E) I W Q (.stmt .null k A stk M', log')) :
-    Reach (openLTS L E) I W Q (.stmt (.expr (callGE f es fty gen ty cat l)) k A stk M, log) := by
+    Reach (openLTS L E) I W Q (.stmt (.expr (callGE f #[.mk (.addrOf (.mk (.var (.local "x")) t .lvalue lt)) pt
+      .rvalue lt] fty gen ty cat l)) k A stk M, log) := by
   have hne : sy.b ≠ sx.b := fun e => by
     have := hF.b_ne hly hlx; simp_all
+  obtain ⟨hs, hx⟩ := lookL_mem hlx
+  have hloc : A.locals "x" = some sx.b := hx ▸ (hF.base.slots sx hs).loc
+  have hv : argVals ⟨L, A⟩ M
+      (#[Ast.Expr.mk (.addrOf (.mk (.var (.local "x")) t .lvalue lt)) pt .rvalue lt] : Array Ast.Expr).toList =
+        some [.ptr (.blk sx.b 0 .whole)] := by
+    simp only [argVals, argVal_addrLocal (X := ⟨L, A⟩) hloc]
   refine reach_vcg_callGStmt hF hS hstk hk hIK hK hI hpre (fun _ _ _ hpo => hpo.2.1) hfs hv [sx.b]
     (fun _ _ _ hpo => ⟨[], hpo.1⟩) fun w log' M' cs hpo hC hF' hI' => ?_
   have hcs : cs = [] := List.append_cancel_right (hC.cons.symm.trans hpo.1.cons)

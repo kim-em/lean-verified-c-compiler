@@ -114,6 +114,69 @@ theorem KeepsOn.setMem_left {m M : Mem} {b : BlockId} {off : Nat} {bs : List ABy
       dead := h.dead, priv := h.priv, fresh := h.fresh, clock_le := h.clock_le, ambNext_le := h.ambNext_le
       choice := h.choice, cons := h.cons, rest := h.rest }
 
+/-- Two block shapes in a row are one. -/
+theorem BlkShape.trans {a b c : Option Block} (h₁ : BlkShape a b) (h₂ : BlkShape b c) : BlkShape a c := by
+  match a, h₁ with
+  | none, h₁ => simp only [BlkShape] at h₁; subst h₁; exact h₂
+  | some o, ⟨b₁, e₁, s₁, a₁, sh₁, x₁, ad₁, k₁, o₁, bo₁, t₁, l₁⟩ =>
+    subst e₁
+    obtain ⟨b₂, e₂, s₂, a₂, sh₂, x₂, ad₂, k₂, o₂, bo₂, t₂, l₂⟩ := h₂
+    have hE := BlkShape.envHeap_iff sh₁ x₁ o₁
+    refine ⟨b₂, e₂, s₂.trans s₁, a₂.trans a₁, sh₂.trans sh₁, x₂.trans x₁, ad₂.trans ad₁, k₂.trans k₁,
+      o₂.trans o₁, bo₂.trans bo₁, t₂.trans t₁, ?_⟩
+    rcases l₂ with ⟨al₂, d₂⟩ | ⟨hh₂, al₂⟩
+    · rcases l₁ with ⟨al₁, d₁⟩ | ⟨hh₁, al₁⟩
+      · exact .inl ⟨al₂.trans al₁, d₂.trans d₁⟩
+      · exact .inr ⟨hh₁, al₂.trans al₁⟩
+    · exact .inr ⟨hE.mp hh₂, al₂⟩
+
+theorem callRest_callRest (a b c : Mem) : callRest a (callRest b c) = callRest a c := by
+  cases c; rfl
+
+/-- **Two calls in a row are one call** (v16's `ChangesOnly` composes): the
+footprints concatenate and the second call's constraints come first. -/
+theorem KeepsOn.trans {m M₁ M₂ : Mem} {bs₁ bs₂ : List BlockId} {cs₁ cs₂ : List PlaceCon}
+    (h₁ : KeepsOn m M₁ bs₁ cs₁) (h₂ : KeepsOn M₁ M₂ bs₂ cs₂) : KeepsOn m M₂ (bs₁ ++ bs₂) (cs₂ ++ cs₁) where
+  next_le := Nat.le_trans h₁.next_le h₂.next_le
+  old b hb hn := by
+    rw [h₂.old b (Nat.lt_of_lt_of_le hb h₁.next_le) fun h => hn (List.mem_append_right _ h),
+      h₁.old b hb fun h => hn (List.mem_append_left _ h)]
+  shape b hm hb := by
+    have hb₁ := Nat.lt_of_lt_of_le hb h₁.next_le
+    by_cases h₂m : b ∈ bs₂
+    · by_cases h₁m : b ∈ bs₁
+      · exact (h₁.shape b h₁m hb).trans (h₂.shape b h₂m hb₁)
+      · rw [← h₁.old b hb h₁m]; exact h₂.shape b h₂m hb₁
+    · have h₁m : b ∈ bs₁ := by simpa [h₂m] using hm
+      rw [h₂.old b hb₁ h₂m]; exact h₁.shape b h₁m hb
+  dead b blk hb e := by
+    by_cases hlt : b < M₁.next
+    · by_cases h₂m : b ∈ bs₂
+      · have hs := h₂.shape b h₂m hlt
+        cases hM : M₁.blocks b with
+        | none => rw [hM] at hs; simp only [BlkShape] at hs; rw [hs] at e; cases e
+        | some o => rw [hM] at hs; exact (hs.keep e h₂.clock_le).1 (h₁.dead b o hb hM)
+      · rw [h₂.old b hlt h₂m] at e
+        rcases h₁.dead b blk hb e with h | ⟨ha, d, hd, hl⟩
+        · exact .inl h
+        · exact .inr ⟨ha, d, hd, Nat.lt_of_lt_of_le hl h₂.clock_le⟩
+    · exact h₂.dead b blk (Nat.le_of_not_lt hlt) e
+  priv b blk hb e := by
+    by_cases hlt : b < M₁.next
+    · by_cases h₂m : b ∈ bs₂
+      · have hs := h₂.shape b h₂m hlt
+        cases hM : M₁.blocks b with
+        | none => rw [hM] at hs; simp only [BlkShape] at hs; rw [hs] at e; cases e
+        | some o => rw [hM] at hs; exact (hs.keep e (Nat.le_refl 0)).2 (h₁.priv b o hb hM)
+      · rw [h₂.old b hlt h₂m] at e; exact h₁.priv b blk hb e
+    · exact h₂.priv b blk (Nat.le_of_not_lt hlt) e
+  fresh := h₂.fresh
+  clock_le := Nat.le_trans h₁.clock_le h₂.clock_le
+  ambNext_le := Nat.le_trans h₁.ambNext_le h₂.ambNext_le
+  choice i v e := h₂.choice i v (h₁.choice i v e)
+  cons := by rw [h₂.cons, h₁.cons, List.append_assoc]
+  rest := by rw [← callRest_callRest m M₁ M₂, h₂.rest, h₁.rest]
+
 end VerifiedCC.Logic
 
 namespace VerifiedCC.Logic.VCG
@@ -302,12 +365,10 @@ theorem FrB.overwrite_keepOn (hF : FrB true L m₀ A S M) {M' : Mem} {bs : List 
     (hC : KeepsOn M M' bs cs) (hd : ∀ s ∈ flat S, s.b ∉ bs) (hok : MemOK M') (hf₀ : Mem.Fresh m₀) :
     ∃ m₁ : Mem, m₁.next = m₀.next ∧ (∀ b, b ∉ bs → m₁.blocks b = m₀.blocks b) ∧ KeepsOn m₀ m₁ bs cs ∧
       FrB true L m₁ A S M' := by
-  obtain ⟨m₁, hn, hb, hF'⟩ := hF.overwrite_keep hC hd hok
   have hch := hF.base.chain.choice
   have hlt : ∀ b, b < m₀.next → M.blocks b = m₀.blocks b := fun b h => hF.base.chain.blocks_lt h
   refine ⟨overlay m₀ M' bs cs, rfl, fun b hb => overlay_blocks_of_not fun h => hb h.1, ?_, ?_⟩
-  · have hab : ∀ b, m₀.next ≤ b → (overlay m₀ M' bs cs).blocks b = none := fun b h => by
-      rw [overlay_blocks_of_not fun h' => absurd h'.2 (Nat.not_lt.mpr h)]; exact hf₀ b h
+  · have hab : ∀ b, m₀.next ≤ b → (overlay m₀ M' bs cs).blocks b = none := hf₀.overlay bs cs
     exact {
       next_le := Nat.le_refl _
       old := fun b _ hn => overlay_blocks_of_not fun h => hn h.1
