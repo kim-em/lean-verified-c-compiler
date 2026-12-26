@@ -161,8 +161,8 @@ structure MRel (K : KG) (M V : Mem) : Prop where
   related as a pointer would be (`PRel`): issued, of the ghost's
   candidates, and adjacent (`Adj` too if of a class of `K`). -/
   held : ∀ b₁ b₂ i s, AmbOff M b₁ b₂ i → ∃ pv, PRel K M (.amb b₁ b₂ i s) pv
-  /-- The candidates of an ambiguity of a recorded comparison are blocks
-  already allocated (`ConsBelow`). -/
+  /-- Both candidate identifiers of an ambiguity of a recorded comparison
+  are below `next` (`ConsBelow`). -/
   consBelow : ∀ c ∈ M.constraints, ∀ b₁ b₂ i, (c.p = .amb b₁ b₂ i ∨ c.q = .amb b₁ b₂ i) →
     b₁ < M.next ∧ b₂ < M.next
 
@@ -241,7 +241,7 @@ theorem PRel.mono {M' : Mem} (hk : MemKeep M M') {p pv : Ptr} (h : PRel K M p pv
 
 /-- **The fields of `MRel` on what memory holds outside its bytes**
 (`held`, `consBelow`), for a memory kept (`MemKeep`) with the same
-constraints and external calls, and no fewer blocks. -/
+constraints and external calls, and `next` no lower. -/
 theorem MRel.offKeep {V M' : Mem} (h : MRel K M V) (hk : MemKeep M M') (hc : M'.constraints = M.constraints)
     (he : M'.extCalls = M.extCalls) (hn : M.next ≤ M'.next) :
     (∀ b₁ b₂ i s, AmbOff M' b₁ b₂ i → ∃ pv, PRel K M' (.amb b₁ b₂ i s) pv) ∧

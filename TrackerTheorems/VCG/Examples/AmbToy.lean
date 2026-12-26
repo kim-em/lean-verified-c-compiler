@@ -193,8 +193,9 @@ abbrev entS (L : Linked) (u : Nat) (M : Mem) (q : Ptr) (stk : List Frame) : Stat
 premises named:
 * `hS`, `SInvAt` at entry (ALL.txt row 838facbe);
 * `hP`, `PInv` at entry (the `PInv` row);
-* `hne`, `hf`, `hadj`, the memory facts `NoEmptyLive`, `EAmbFresh`,
-  `EAdj` (the last from `MemOK.ambAdj`, memok-ambfresh, not yet merged);
+* `hne`, `hf`, `hadj`, `hcb`, the memory facts `NoEmptyLive`,
+  `EAmbFresh`, `EAdj` and `ConsBelow` (from `MemOK.ambFresh`,
+  `MemOK.ambAdj` and `MemOK.cons`, `entry_simR_of_memOK`);
 * `hcells`, each committed class `Kc` has a pointer cell with adjacent
   candidates (`UpperOK`), discharged for an explicit memory by
   `fix_hcells`. -/
@@ -455,7 +456,7 @@ theorem fix_adj (L : Linked) (u : Nat) : EAdj (fixM L u) := by
 
 /-- **`entry_simR_of_call` at the explicit memory**, `Kc = [0]`, the cells
 premise (`fix_hcells`) and the memory facts (`fix_ne`, `fix_fresh`,
-`fix_adj`) discharged. -/
+`fix_adj`, `fix_cons`) discharged. -/
 theorem fix_simR {F : Flags} {L : Linked} {u : Nat} {stk : List Frame} {log : List Event}
     (hT : L.target = Target.x86_64_linux) (hu : L.units[u]? = some toyP)
     (hS : SInvAt F L (entS L u m₀ qAmb stk)) (hP : PInv F (entS L u m₀ qAmb stk)) :

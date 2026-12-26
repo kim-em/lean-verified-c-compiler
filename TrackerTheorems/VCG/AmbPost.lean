@@ -42,8 +42,8 @@ ambiguities are as they were. What is carried over of its constraints and
 external calls: every ambiguity they hold, but for a comparison with null
 found unequal, is related as a pointer would be (`MRel.held`: issued, of
 the ghost's candidates, adjacent, and `Adj` if of a class of `K`), and
-the candidates of every ambiguity of a constraint are allocated
-(`MRel.consBelow`). A real link of a class of the view's
+both candidate identifiers of every ambiguity of a constraint are below
+`next` (`MRel.consBelow`). A real link of a class of the view's
 committed ambiguities (`MRel.link_K`) changes the real classes and not the
 view's.
 -/

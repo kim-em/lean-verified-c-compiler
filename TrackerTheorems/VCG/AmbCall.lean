@@ -15,7 +15,8 @@ import TrackerTheorems.Logic.MemOK
 `SimR`, from the facts a caller has:
 * the progress invariants of the state (`SInvAt`, `PInv`);
 * the memory's ambiguity invariants (`EAmbFresh`, `EAdj`: `MemOK.ambFresh`
-  and `MemOK.ambAdj`) and no empty live block (`NoEmptyLive`);
+  and `MemOK.ambAdj`), its comparisons naming only blocks below `next`
+  (`ConsBelow`: `MemOK.cons`) and no empty live block (`NoEmptyLive`);
 * the leaf's kernel-decided fragment check (`LeafOK`, LeafFrag.lean) on
   x86-64;
 * for each class the view commits, a cell holding a pointer of it whole

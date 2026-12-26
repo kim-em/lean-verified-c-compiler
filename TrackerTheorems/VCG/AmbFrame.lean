@@ -26,9 +26,11 @@ frame is carried across in two steps.
 
 `rMem N X` is `X`'s blocks with `N`'s contents, and `N`'s choices,
 classes and constraints. A chain of frames (`ChainB`) between memories
-is one between their `rMem N` (`chainB_rMem`), because its links ask
-nothing of contents, and they ask the same choices, classes and
-constraints at both ends. When `N` differs from `X` only in contents,
+is one between their `rMem N` (`chainB_rMem`). Its links compare old
+blocks whole (`Keeps.old`, `KeepsH.old`, `Pushed.old`), contents
+included, and `rMem N` gives a block the same contents at both ends of a
+link, `N`'s; the other parts its links compare (choices, classes,
+constraints) are `N`'s at both ends too. When `N` differs from `X` only in contents,
 choices, classes and constraints, `rMem N X = N`. So a chain ending at
 `X` gives one ending at `N`. Two such `N` are used: the view at
 re-entry (`rMem_viewMem`), and the real memory at the segment's end,
@@ -42,8 +44,11 @@ the view's frame at the segment's end. So the view derivation given to
 the states where the segment is done (`CutNull`), must give
 `FrB heap L m₀' A S' V'` of the view memory `V'` there. The view-mode
 rules all take and give `FrB`, and `FrB.view` gives it at the start.
-The view memory's frame is not mapped back from the real one, because
-`MRel` relates only the bytes of the two memories.
+The real frame at the segment's end is not mapped from the real frame at
+re-entry: `MRel` relates the real and view memories at one point of the
+run (their blocks' bytes and attributes, choices, constraints and
+classes, the rest equal), and says nothing of how the real memory at the
+segment's end came from the one at re-entry.
 
 **The real memory sound at the end** (`memOK_of_view`) comes from the
 view's (`MemOK V`) and `MRel`, with no invariant of the real run of its
@@ -53,13 +58,17 @@ ambiguity the real memory holds in its bytes is related as a pointer
 (`PRel`, so issued, of the ghost's candidates, adjacent). The spike
 assumed `MRel` as it was would give the rest. It does not: `MRel.cons`
 relates a real constraint to the view's only up to its locations
-(`LocRel`), and says nothing of an ambiguity a real constraint or
-external call holds, which a comparison of a real pointer with null or
-another pointer records. So `MRel` carries that too (`MRel.held`: such
-an ambiguity is related as a pointer would be, `Adj` included for a
-class of `K`; `MRel.consBelow`: a constraint's candidates are
-allocated), kept by every step of the fragment and given at entry from
-`MemOK`'s `ConsBelow`.
+(`LocRel`), and says nothing of an ambiguity a real constraint or a
+recorded external call's argument holds. A comparison of a real pointer
+records the first kind; the second comes from calls before the segment
+(the fragment makes none). So `MRel` carries that too. `MRel.held`: an
+ambiguity of a constraint other than one with null found unequal
+(`PlaceCon.AmbNull`), or of a recorded argument, is related as a pointer
+would be, `Adj` included for a class of `K`; at entry from `EAmbFresh`
+and `EAdj`, as a pointer held in memory is. `MRel.consBelow`: both
+candidate identifiers of an ambiguity of any constraint, one with null
+included, are below `next`; at entry from `MemOK`'s `ConsBelow`. Both
+are kept by every step of the fragment.
 -/
 
 namespace VerifiedCC.Logic.VCG
@@ -264,7 +273,7 @@ theorem litBlk_wholePtr {M : Mem} {blk : Block} {o : Nat} {p : Ptr}
       rw [e, hw] at h
       exact .inl (Option.some.inj h).symm
 
-/-- What the view memory holds, the real one holds. -/
+/-- Every ambiguity the view memory holds (`Mem.AmbAt`), the real one holds. -/
 theorem ambAt_viewMem {M : Mem} {b₁ b₂ : BlockId} {j : Nat} (h : (viewMem Kc M).AmbAt b₁ b₂ j) : M.AmbAt b₁ b₂ j := by
   rcases h with ⟨b, blk, i, s, k, hb, ha, ho, hi, hc⟩ | hc | he
   · simp only [viewMem_blocks, Option.map_eq_some_iff] at hb
@@ -558,9 +567,8 @@ theorem PRel.amb_pairOK {b₁ b₂ : BlockId} {j : Nat} {s : PtrSub} {pv : Ptr} 
     j < M.ambNext ∧ K.pair j = (b₁, b₂) ∧ AdjP M b₁ b₂ :=
   h.pairOK _ _ _ _ rfl
 
-/-- **V2: the real memory is sound** at the segment's end: the view's is
-(`MemOK V`), the real memory well formed (`MInv`, from the progress
-invariant), and the two related (`MRel`). -/
+/-- **V2: the real memory is sound** at the segment's end, from the
+view's (`MemOK V`) and the two related (`MRel`). -/
 theorem memOK_of_view (h : MRel K M V) (hV : MemOK V) : MemOK M := by
   -- the attributes of blocks are the view's
   have hto : ∀ {b blk}, M.blocks b = some blk → ∃ cs, V.blocks b = some { blk with contents := cs } :=
@@ -600,7 +608,7 @@ theorem memOK_of_view (h : MRel K M V) (hV : MemOK V) : MemOK M := by
   · obtain ⟨cs, hv⟩ := hto hb
     have := hV.clocked b { blk with contents := cs } d hv hd
     rwa [h.clock] at this
-  · -- a constraint's locations: the view's, or ambiguities whose candidates are allocated
+  · -- a constraint's locations: the view's, or ambiguities whose candidate identifiers are below `next`
     obtain ⟨cv, hcv, hp, hq, -⟩ := h.cons.mem hc
     have hcb := hV.cons cv hcv
     rw [h.next] at hcb
