@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Target.LinkCheck
 import VerifiedCC.Target.ImageRuns
+import VerifiedCCSpec.Target.X64.DynLink
 
 /-!
 # Regression tests of the linked-program model and the linked-image check
@@ -84,7 +85,16 @@ f4 1f 00 00` (the load, `0x403000 - 0x40100c`), `c3`; `.quad 0x402000`.
 * `writable_outside_rodata`, `writable_in_rodata_rejected`,
   `writable_foreign_rodata_rejected`, `writable_foreign_unchecked` (lane
   E6): an object our unit may modify links in `.data` or `.bss`, and
-  overlapping `.rodata` (ours or a foreign definition) is a link error.
+  overlapping `.rodata` (ours or a foreign definition) is a link error;
+* `got_slots_kept`, `got_fixedLoad_any`, `got_slot_outside_data_dropped`,
+  `got_slot_kind_dropped`, `got_slot_overlap_dropped`, `got_slot_twice_dropped`,
+  `got_slot_dropped_still_clashes`, `got_slot_ours_dropped`, `got_slot_renamed`,
+  `got_ref_dropped_slot_rejected`, `got_ref_undefined_rejected`,
+  `Commons.got_slot_common`, `Commons.got_slot_dropped_no_effect` (#859): a foreign component's GOT slots
+  inside one of its own `.data` pieces, apart, one per name and for no
+  name of our units are the link's GOT, in link order; any other slot is
+  dropped (both of a clash), and a `.got` operand stays refused
+  (`modifier`).
 -/
 
 namespace VerifiedCC.Target.LinkTests
@@ -1079,6 +1089,183 @@ theorem two_object_own_rodata_rejected :
       errors (link [unitW [("ltab", 8)], libc, libHi] envRetL) = [.readOnlyObject "ltab"] := by
   decide +kernel
 
+/-! ### GOT slots (#859)
+
+The kept GOT slots (`gotKept`, docs/design/CODE-MODELS.md, section 11).
+A candidate slot of a component (`Component.gotSlots`) is in the link's
+GOT (`Linked.got`) when its component is foreign, it lies inside one of
+that component's own `.data` pieces, it meets no other candidate slot,
+it is the only candidate for its name, and its name is no definition
+row or label of our units. Any other slot is dropped, not refused: it
+adds no link error, so an otherwise valid link succeeds without it. A
+clash of two drops both. With no slots the GOT is empty
+(`LinkWithFacts.gotKept_eq_nil`), and with no `fixedLoad` component the
+flag is `false` (`LinkWithFacts.linkWith_got_free`); the kept slots are
+apart (`LinkWithFacts.gotKept_pairwise`). -/
+
+/-- The C library with a 24-byte `.data` piece at `0x403100` and the
+candidate slots `got` (which may point anywhere). -/
+def libcG (got : List (Label × Nat)) : Component :=
+  { libc with pieces := libc.pieces ++ [opaquePiece .data 0x403100 24 []], gotSlots := got }
+
+/-- A second foreign component: a 16-byte `.data` piece at `0x403200`
+and the candidate slots `got` (which may point anywhere). -/
+def libG2 (got : List (Label × Nat)) : Component :=
+  { relro := [], foreign := true, pieces := [opaquePiece .data 0x403200 16 []], defs := [], gotSlots := got }
+
+/-- A link's errors (`.inl`), or its GOT and `fixedLoad` (`.inr`). -/
+def gotRes (r : Except (List LinkError) Linked) : List LinkError ⊕ (List (Label × Nat) × Bool) :=
+  match r with | .ok L => .inr (L.got, L.fixedLoad) | .error e => .inl e
+
+/-- Kept slots in link order (components as listed, each in its own
+order), not sorted by address. -/
+theorem got_slots_kept :
+    gotRes (link [unitA, libG2 [("abs", 0x403200)], libcG [("helper", 0x403108), ("puts", 0x403100)]] envRetL) =
+        .inr ([("abs", 0x403200), ("helper", 0x403108), ("puts", 0x403100)], false) ∧
+      gotRes (linkWith [] [unitA, libG2 [("abs", 0x403200)], libcG [("helper", 0x403108), ("puts", 0x403100)]]
+        envRetL) = .inr ([("abs", 0x403200), ("helper", 0x403108), ("puts", 0x403100)], false) := by
+  refine ⟨?_, ?_⟩ <;> decide +kernel
+
+/-- `fixedLoad` is set when any component has it: only the last, or only
+ours. -/
+theorem got_fixedLoad_any :
+    gotRes (link [unitA, libG2 [], { libcG [] with fixedLoad := true }] envRetL) = .inr ([], true) ∧
+      gotRes (linkWith [] [unitA, libG2 [], { libcG [] with fixedLoad := true }] envRetL) = .inr ([], true) ∧
+      gotRes (link [{ unitA with fixedLoad := true }, libcG []] envRetL) = .inr ([], true) ∧
+      gotRes (linkWith [] [{ unitA with fixedLoad := true }, libcG []] envRetL) = .inr ([], true) := by
+  refine ⟨?_, ?_, ?_, ?_⟩ <;> decide +kernel
+
+/-- A slot past the end of its component's `.data` piece, in its `.text`,
+in our `.data` (`0x403000`) or across two adjacent `.data` pieces of its
+own component is dropped; another slot is kept. -/
+theorem got_slot_outside_data_dropped :
+    gotRes (link [unitA, libcG [("puts", 0x403114), ("helper", 0x403100)]] envRetL) =
+        .inr ([("helper", 0x403100)], false) ∧
+      gotRes (link [unitA, libcG [("puts", 0x401010)]] envRetL) = .inr ([], false) ∧
+      gotRes (link [unitA, libcG [("puts", 0x403000)]] envRetL) = .inr ([], false) ∧
+      gotRes (link [unitA, { libc with pieces := libc.pieces ++ [opaquePiece .data 0x403100 16 [],
+        opaquePiece .data 0x403110 16 []], gotSlots := [("puts", 0x40310c), ("helper", 0x403118)] }] envRetL) =
+        .inr ([("helper", 0x403118)], false) := by
+  refine ⟨?_, ?_, ?_, ?_⟩ <;> decide +kernel
+
+/-- Only `.data` holds a slot: one in a foreign `.rodata` or `.bss`
+piece is dropped. No alignment is asked: a contained slot at an odd
+address is kept. -/
+theorem got_slot_kind_dropped :
+    gotRes (link [unitA, { libc with pieces := libc.pieces ++ [opaquePiece .rodata 0x402100 16 []], gotSlots := [("puts", 0x402100)] }] envRetL) = .inr ([], false) ∧
+      gotRes (link [unitA, { libc with pieces := libc.pieces ++ [opaquePiece .bss 0x404100 16 []], gotSlots := [("puts", 0x404100)] }] envRetL) = .inr ([], false) ∧
+      gotRes (link [unitA, libcG [("puts", 0x403103)]] envRetL) = .inr ([("puts", 0x403103)], false) := by
+  refine ⟨?_, ?_, ?_⟩ <;> decide +kernel
+
+/-- Two slots that meet are both dropped, not the later one alone; a
+third, apart, is kept. A candidate dropped for its place still counts:
+one extending past its own piece's end, or one outside every piece of
+its component (on `libG2`, at `0x403114`), drops the slot it meets. -/
+theorem got_slot_overlap_dropped :
+    gotRes (link [unitA, libcG [("puts", 0x403100), ("helper", 0x403104), ("abs", 0x403110)]] envRetL) =
+        .inr ([("abs", 0x403110)], false) ∧
+      gotRes (link [unitA, libcG [("puts", 0x403114), ("helper", 0x403110)]] envRetL) = .inr ([], false) ∧
+      gotRes (link [unitA, libG2 [("abs", 0x403114)], libcG [("helper", 0x403110)]] envRetL) =
+        .inr ([], false) := by
+  refine ⟨?_, ?_, ?_⟩ <;> decide +kernel
+
+/-- Two slots for one name are both dropped: at two addresses, at one,
+or in two components, by both links. -/
+theorem got_slot_twice_dropped :
+    gotRes (link [unitA, libcG [("puts", 0x403100), ("puts", 0x403108)]] envRetL) = .inr ([], false) ∧
+      gotRes (link [unitA, libcG [("puts", 0x403100), ("puts", 0x403100)]] envRetL) = .inr ([], false) ∧
+      gotRes (link [unitA, libG2 [("puts", 0x403200)], libcG [("puts", 0x403100)]] envRetL) = .inr ([], false) ∧
+      gotRes (linkWith [] [unitA, libG2 [("puts", 0x403200)], libcG [("puts", 0x403100)]] envRetL) =
+        .inr ([], false) := by
+  refine ⟨?_, ?_, ?_, ?_⟩ <;> decide +kernel
+
+/-- A candidate dropped for its owner or its name still counts: a slot
+on our unit for `puts` drops the foreign `puts` slot, and a slot for our
+`counter` drops the slot it meets; a `puts` slot outside its piece drops
+the contained `puts` slot. -/
+theorem got_slot_dropped_still_clashes :
+    gotRes (link [{ unitA with gotSlots := [("puts", 0x403000)] }, libcG [("puts", 0x403100)]] envRetL) =
+        .inr ([], false) ∧
+      gotRes (link [unitA, libcG [("counter", 0x403100), ("puts", 0x403104)]] envRetL) = .inr ([], false) ∧
+      gotRes (link [unitA, libcG [("puts", 0x403100), ("puts", 0x403120)]] envRetL) = .inr ([], false) := by
+  refine ⟨?_, ?_, ?_⟩ <;> decide +kernel
+
+/-- A slot for a name our unit defines (`counter`), for a label of ours
+that no row defines (`msg`), and a slot on our unit, are dropped. -/
+theorem got_slot_ours_dropped :
+    gotRes (link [unitA, libcG [("counter", 0x403100)]] envRetL) = .inr ([], false) ∧
+      gotRes (link [unitA, libcG [("msg", 0x403100)]] envRetL) = .inr ([], false) ∧
+      gotRes (link [{ unitA with gotSlots := [("puts", 0x403000)] }, libc] envRetL) = .inr ([], false) ∧
+      gotRes (linkWith [] [unitA, libcG [("counter", 0x403100)]] envRetL) = .inr ([], false) := by
+  refine ⟨?_, ?_, ?_, ?_⟩ <;> decide +kernel
+
+/-- The renaming of the joint link (`renameComp`, `qualName`) for image
+`i`, whose private name is `helper`. -/
+def renHelper (i : Nat) (s : Label) : Label := if s == "helper" then qualName i s else s
+
+/-- **The joint link renames slot names with the image's other names**
+(`renameComp`, with a renaming `renHelper i` that qualifies `helper` as
+image `i`'s `DynImage.ren` does a private name): two images' slots for
+`helper` become two names, both kept.
+A slot whose name as written holds a `$` (a qualified spelling) is not
+renamed but listed twice, so the clash rule drops it: it cannot stand
+for another image's private name (here it takes `helper$1`'s slot with
+it), and its range still counts, so a slot it meets is dropped too. -/
+theorem got_slot_renamed :
+    gotKept [renameComp (renHelper 0) (libcG [("helper", 0x403100)]),
+        renameComp (renHelper 1) (libG2 [("helper", 0x403200)])] =
+      [("helper$0", 0x403100), ("helper$1", 0x403200)] ∧
+    gotKept [renameComp (renHelper 0) (libcG [("helper", 0x403100), ("helper$1", 0x403108)]),
+        renameComp (renHelper 1) (libG2 [("helper", 0x403200)])] = [("helper$0", 0x403100)] ∧
+    gotKept [renameComp (renHelper 0) (libcG [("helper", 0x403100), ("raw$1", 0x403104)])] = [] ∧
+    gotKept [renameComp (renHelper 0) (libcG [("raw$1", 0x403204)]),
+        renameComp (renHelper 1) (libG2 [("helper", 0x403200)])] = [] ∧
+    gotKept [renameComp (renHelper 1) (libcG [("helper", 0x403100), ("helper$1", 0x403108)])] = [] ∧
+    gotKept [renameComp (renHelper 1) (libG2 [("helper", 0x403200)]),
+        renameComp (renHelper 0) (libcG [("helper", 0x403100), ("helper$1", 0x403108)])] =
+      [("helper$0", 0x403100)] := by
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩ <;> decide +kernel
+
+/-- A GOT load of `helper` from our unit. -/
+def gotHelper : AddrExpr := { base := some .rip, idx := none, disp := .sym .got "helper", seg := none }
+
+def gotLoadI : Instr := .regular .W64 .W64 (.mov (.reg (.low .rax .W64)) (.regOrMem (.mem gotHelper))) false
+
+/-- **A `.got` operand whose name has no kept slot stays refused**
+(`modifier`, from `Linked.wfErrors`): here both of `helper`'s slots are
+dropped, as the same links without the `.got` operand show. Until the
+model reads the GOT, an operand with a kept slot is refused as well. -/
+theorem got_ref_dropped_slot_rejected :
+    gotRes (link [unitLoad gotLoadI, libcG [("helper", 0x403100), ("helper", 0x403108)]] envRetL) =
+        .inl [.modifier 0x401000 .got "helper"] ∧
+      gotRes (link [unitA, libcG [("helper", 0x403100), ("helper", 0x403108)]] envRetL) = .inr ([], false) ∧
+      gotRes (linkWith [] [unitLoad gotLoadI, libcG [("helper", 0x403100), ("helper", 0x403108)]] envRetL) =
+        .inl [.modifier 0x401000 .got "helper"] ∧
+      gotRes (link [unitLoad gotLoadI, libcG [("helper", 0x403100)]] envRetL) =
+        .inl [.modifier 0x401000 .got "helper"] ∧
+      gotRes (linkWith [] [unitLoad gotLoadI, libcG [("helper", 0x403100)]] envRetL) =
+        .inl [.modifier 0x401000 .got "helper"] ∧
+      gotRes (link [unitA, libcG [("helper", 0x403100)]] envRetL) = .inr ([("helper", 0x403100)], false) := by
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩ <;> decide +kernel
+
+/-- A GOT load of `missing`, which nothing defines. -/
+def gotMissingI : Instr := .regular .W64 .W64 (.mov (.reg (.low .rax .W64)) (.regOrMem (.mem
+  { base := some .rip, idx := none, disp := .sym .got "missing", seg := none }))) false
+
+/-- A `.got` operand of a name nothing defines gets `undefinedRef` and
+`modifier`, with or without a keepable slot for it: the slot defines
+nothing. -/
+theorem got_ref_undefined_rejected :
+    gotRes (link [unitLoad gotMissingI, libcG [("missing", 0x403100)]] envRetL) =
+        .inl [.undefinedRef 0 "missing", .modifier 0x401000 .got "missing"] ∧
+      gotRes (link [unitLoad gotMissingI, libcG []] envRetL) =
+        .inl [.undefinedRef 0 "missing", .modifier 0x401000 .got "missing"] ∧
+      gotRes (linkWith [] [unitLoad gotMissingI, libcG [("missing", 0x403100)]] envRetL) =
+        .inl [.undefinedRef 0 "missing", .modifier 0x401000 .got "missing"] ∧
+      gotRes (linkWith [] [unitLoad gotMissingI, libcG []] envRetL) =
+        .inl [.undefinedRef 0 "missing", .modifier 0x401000 .got "missing"] := by
+  refine ⟨?_, ?_, ?_, ?_⟩ <;> decide +kernel
+
 /-! ### RELRO ranges (`Linked.relroKept`)
 
 A foreign component's `PT_GNU_RELRO` range reaches `Linked.relro`, and so
@@ -1690,10 +1877,10 @@ theorem relro_transfer_needs_one_foreign :
       relroOf (link cs envRetL) = [] ∧ relroOf (linkWith [] cs envRetL) = [(0x403800, 0x403c00)] := by
   refine ⟨?_, ?_, ?_, ?_⟩ <;> decide +kernel
 
-/-! #### `Link.link` is its definition before this PR -/
+/-! #### `Link.link` is its definition at 29b9253fb -/
 
-/-- `Linked.relroKept` as it was before this PR, when it computed its
-candidates (`relroCandidates`) itself. -/
+/-- `Linked.relroKept` as it was at origin/main 29b9253fb, when it
+computed its candidates (`relroCandidates`) itself. -/
 def relroKeptOld (cs : List Component) (L : Linked) : List (Nat × Nat) :=
   match Linked.relroCandidates cs with
   | [] => []
@@ -1701,11 +1888,13 @@ def relroKeptOld (cs : List Component) (L : Linked) : List (Nat × Nat) :=
     let ws := L.writableExtents cs
     rs.filter fun (lo, hi) => ws.all fun (a, b) => b ≤ a || b ≤ lo || hi ≤ a
 
-/-- `Link.link` as it was before this PR, verbatim but for the name,
-`relroKeptOld` and the later per-object read-only check
-(`Linked.readOnlyObjects`, B(iv)a) (origin/main at 29b9253fb). The `Linked` it builds takes
-the new fields' defaults (`inputs`, `owners`, `commonPieces`,
-`commonTails`, all empty), as before this PR's fields existed. -/
+/-- `Link.link` as it was at origin/main 29b9253fb (the baseline),
+verbatim but for the name, `relroKeptOld`, the later per-object
+read-only check (`Linked.readOnlyObjects`, B(iv)a) and the later GOT
+fields (`Linked.got`, `Linked.fixedLoad`, #859), which it fills exactly
+as `Link.link` does. The `Linked` it builds leaves the commons fields
+(`inputs`, `owners`, `commonPieces`, `commonTails`) at their empty
+defaults, as at the baseline. -/
 def linkOld (cs : List Component) (envRet : Label) (prof : Profile := .exe) : Except (List LinkError) Linked :=
   let names := (cs.flatMap (·.defs)).map (·.name) |>.eraseDups
   let multi := names.filterMap fun l =>
@@ -1724,7 +1913,9 @@ def linkOld (cs : List Component) (envRet : Label) (prof : Profile := .exe) : Ex
       symbols := wins.map (·.2)
       vols := (cs.filter (!·.foreign)).flatMap Component.ownVols
       relro := []
-      profile := prof }
+      profile := prof
+      got := gotKept cs
+      fixedLoad := cs.any (·.fixedLoad) }
   let env := if prof == .lib || pieces.any fun p => p.foreign && p.kind == .text && envRet ∈ p.labels then []
     else [LinkError.envRet envRet]
   let noArity := ((cs.filter (!·.foreign)).flatMap Component.mentions).eraseDups.filterMap fun l =>
@@ -1740,10 +1931,55 @@ def linkOld (cs : List Component) (envRet : Label) (prof : Profile := .exe) : Ex
   else .error errs
 
 
-/-- **`Link.link` is unchanged**: it is its definition before this PR, on
-every input. -/
+/-- **`Link.link` is unchanged**: it is its definition at 29b9253fb, as
+amended above, on every input. -/
 theorem link_eq_old (cs : List Component) (envRet : Label) (prof : Profile) :
     link cs envRet prof = linkOld cs envRet prof := rfl
+
+/-! #### GOT slots and common allocations (#859) -/
+
+/-- **A common allocation and a GOT slot** (#859): our common `x` placed
+over a slot inside the GOT's `.data` piece fails the layout; placed at
+the piece's end, where the slot ends, the link succeeds and keeps the
+slot. A slot for `x`, a name of ours by its definition row alone (the
+request has no label), is dropped. A wholly foreign common `y` over the
+GOT piece, and the foreign tail of a split common `z` (our 8-byte
+prefix at `0x4030d8`, the foreign 32-byte request's tail from
+`0x4030e0`) reaching into it, fail the layout too. -/
+theorem got_slot_common :
+    gotRes (linkWith [("x", 0x403108)] [ourC [comm "x" 8 8] ["x"], libcG [("puts", 0x403108)]] envRetL) =
+        .inl [.layout 0x403108] ∧
+      gotRes (linkWith [("x", 0x403118)] [ourC [comm "x" 8 8] ["x"], libcG [("puts", 0x403110)]] envRetL) =
+        .inr ([("puts", 0x403110)], false) ∧
+      gotRes (linkWith [("x", 0x403118)] [ourC [comm "x" 8 8] ["x"], libcG [("x", 0x403100)]] envRetL) =
+        .inr ([], false) ∧
+      gotRes (linkWith [("y", 0x403108)] [ourC [] [], libcG [("puts", 0x403100)], fc [comm "y" 8 8]] envRetL) =
+        .inl [.layout 0x403108] ∧
+      gotRes (linkWith [("z", 0x4030d8)] [ourC [comm "z" 8 8] ["z"], libcG [("puts", 0x403100)],
+        fc [comm "z" 32 8]] envRetL) = .inl [.layout 0x403100] := by
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩ <;> decide +kernel
+
+/-- A link's pieces, each by its shape (`shape`), its loaded object
+(`Piece.image`) and its directives' sizes, with its kept read-only
+ranges, or `none`. Directives have no equality, so their sizes stand
+for them. -/
+def piecesOf (r : Except (List LinkError) Linked) :
+    Option (List ((Bool × SecKind × Nat × Nat × List Label) × Nat × List Nat) × List (Nat × Nat)) :=
+  match r with
+  | .ok L => some (L.pieces.map fun p => (shape p, p.image, p.dirs.map (·.size)), L.relro)
+  | .error _ => none
+
+/-- A dropped candidate changes nothing else of the link: its pieces (by
+shape, loaded object and directive sizes) and kept read-only ranges are
+those of the link without it, and its GOT is empty. -/
+theorem got_slot_dropped_no_effect :
+    (piecesOf (linkWith [] [unitA, { libcG [("puts", 0x403100), ("puts", 0x403108)] with
+        relro := [(0x403100, 0x403118)] }] envRetL) ==
+      piecesOf (linkWith [] [unitA, { libcG [] with relro := [(0x403100, 0x403118)] }] envRetL)) = true ∧
+      (piecesOf (linkWith [] [unitA, { libcG [] with relro := [(0x403100, 0x403118)] }] envRetL)).isSome ∧
+      gotRes (linkWith [] [unitA, { libcG [("puts", 0x403100), ("puts", 0x403108)] with
+        relro := [(0x403100, 0x403118)] }] envRetL) = .inr ([], false) := by
+  refine ⟨?_, ?_, ?_⟩ <;> decide +kernel
 
 end Commons
 

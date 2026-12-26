@@ -645,4 +645,28 @@ theorem vol_not_straight :
     (Mx.Instr.store .b8 { base := .slot 0 } (.imm 0)).straight = true :=
   ⟨rfl, rfl, rfl, rfl⟩
 
+/-! ### Write-only destinations (`wonlyB`, `selTemps`) -/
+
+/-- `atomic_fetch_op(p, v)` into `t1`, then a return of `ret`. -/
+def orB (op : ARmwOp) (v : Expr .cint) (ret : Option AExpr) : Cfg.Block :=
+  { params := [],
+    body := [.op (.armw (t := .cint) op (ti 1) (.temp pd) v 4 .seqCst .plain)],
+    term := .ret ret }
+
+def orF (op : ARmwOp) (ret : Option AExpr) (v : Expr .cint := .const 1) : Cfg.Func :=
+  { name := { name := "fo" }, sig := { params := [], ret := ret.map (·.1) }, slots := [], params := [], entry := 0,
+    blocks := [(0, orB op v ret)] }
+
+/-- A discarded bitwise fetch's destination is write-only, and not kept. -/
+theorem wonly_discarded : wonlyB (orF .or none) (1, .cint) = true ∧ (1, .cint) ∉ selTemps (orF .or none) ∧
+    (0, .ptr) ∈ selTemps (orF .or none) := by decide +kernel
+
+/-- A read destination, or one of an operation for which the selector
+has an instruction producing the old value (`armwSel`), is kept. -/
+theorem wonly_read : wonlyB (orF .or (some ⟨.cint, .temp (ti 1)⟩)) (1, .cint) = false ∧
+    wonlyB (orF .add none) (1, .cint) = false := by decide +kernel
+
+/-- A destination its own operand reads is not write-only. -/
+theorem wonly_self : wonlyB (orF .xor none (.temp (ti 1))) (1, .cint) = false := by decide +kernel
+
 end VerifiedCC.Backend.X64.RulesTests

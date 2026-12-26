@@ -32,9 +32,9 @@ The instructions' premise that no byte that holds the field has a
 volatile bit (`NoVolHit`, BF-1's ruling: byte granularity) is a premise
 here, which BF-5's admission supplies (the intake keeps a volatile
 neighbour out, docs/design/BITFIELDS.md, section 4). These facts do
-not match a run: which C step each instruction answers, the read-back
-after a store (whose value C does not read) and the sequencing are
-BF-4b's.
+not match a run: which C step each instruction answers and the
+sequencing are BF-4b-iii's; the value of the read-back after a store
+(which C does not read) is `BfReadBack.bfreadback_sim`'s (BF-4b-i).
 
 Owner: lane A (`Lower.correct`).
 -/

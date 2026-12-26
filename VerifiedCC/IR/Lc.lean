@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.IR.Instr
 import VerifiedCC.IR.Pos
+import VerifiedCC.IR.Dbg
 import LeanCFrontend.Ast.Program
 
 /-!
@@ -343,10 +344,13 @@ structure Func where
   rows before the first positioned code, the prologue). No semantics
   reads it. -/
   declPos : Option LinePos := none
+  /-- The variable table and scope tree (`IR/Dbg.lean`, milestone 11
+  D2b1a), over `body`'s nodes in pre-order. No semantics reads it. -/
+  dbg : DbgInfo := {}
   deriving Repr
 
-/-- The function without its positions. -/
-def Func.erasePos (f : Func) : Func := { f with pos := [], declPos := none }
+/-- The function without its positions and debug tables. -/
+def Func.erasePos (f : Func) : Func := { f with pos := [], declPos := none, dbg := {} }
 
 /-- The parameters' types, in the order of the arguments: the temp entry
 parameter's (`resTys`), then the slot parameters'. -/

@@ -107,7 +107,7 @@ theorem slotAt_elem {M : Mem} {b : BlockId} (h : CellAt M b 32 16) {j : Nat} (hj
     SlotAt M b (4 * j) 4 4 := by
   obtain ⟨blk, hb, h0, hal, hkd, hsz, hdv, -, hvol, hcf⟩ := h
   exact ⟨blk, hb, ⟨by decide, hal, by simp [Block.isObject, hkd], by omega,
-    Nat.dvd_trans (by decide) hdv, Nat.dvd_mul_right 4 j, by decide, hvol⟩,
+    hdv.mono (by decide), Nat.dvd_mul_right 4 j, by decide, hvol⟩,
     writableBytes_of_blockConstFree (by simp [Block.isWritable, hkd]) hcf _ _⟩
 
 /-! ### The values -/
@@ -150,7 +150,7 @@ theorem ptrVal_dataD (hD : CellAt M b 32 16) {f₁ f₂ : Bool} {rp} {pt : QualT
   refine ptrVal_decay rfl (mA_data u b) hb ?_
   show DecayOK blk (decayExtent L (mA u b) M _).1 (decayExtent L (mA u b) M _).2
   rw [decayExtent_data hT]
-  exact ⟨hal, by simp [Block.isObject, hkd], Nat.zero_le _, Nat.dvd_trans (by decide) hdv⟩
+  exact ⟨hal, by simp [Block.isObject, hkd], Nat.zero_le _, hdv.mono (by decide)⟩
 
 /-- **`data[i]`**, `i = j < 8`: `4 j` bytes into `data`'s block. -/
 theorem locVal_elemD (hD : CellAt M b 32 16) {j : Nat} (hj : j < 8)
@@ -192,8 +192,8 @@ theorem ptrVal_dataArg (hD : CellAt M b 32 16) (l : List SrcPos) :
   rw [dataArg, ptrVal_pconv (ptrVal_dataD hT hD l[0]! l[1]!)]
   simp only [Ast.Expr.ty]
   have ha : ptrAlign L.target (L.prog u) tcU = 4 := by rw [hT]; rfl
-  exact castPtr_aligned hb hal (Nat.dvd_zero _) (show ptrAlign L.target (L.prog u) tcU ∣ blk.align by
-    rw [ha]; exact Nat.dvd_trans (by decide) hdv)
+  exact castPtr_aligned hb hal (Nat.dvd_zero _) (show BlkAligned blk (ptrAlign L.target (L.prog u) tcU) by
+    rw [ha]; exact hdv.mono (by decide))
 
 /-- **The arguments of `checksum(data, 8)`**: the start of `data`'s block
 and `8`. -/

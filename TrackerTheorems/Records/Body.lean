@@ -125,7 +125,7 @@ theorem boBody_body : ∃ l₁ l₂ l₃ f₁ f₂, boBody.body = .block #[] #[c
 /-- `bytes_of`'s parameter, `r`. -/
 theorem boBody_param : ∃ p₁, boBody.params.toList = [p₁] ∧ PtrParam Target.x86_64_linux p₁ ∧ p₁.var.name = "r" ∧
     p₁.incoming.ty.nonAtomic = tPcR.ty :=
-  ⟨_, rfl, PtrParam.x86 rfl rfl (by intro _ _ _ h; cases h) rfl, rfl, rfl⟩
+  ⟨_, rfl, PtrParam.x86 rfl rfl rfl, rfl, rfl⟩
 
 /-! ### `checksum` -/
 
@@ -209,7 +209,7 @@ theorem ckBody_body : ∃ (l₀ l₁ : SrcPos) (lz lc li : List SrcPos) (bT bP :
 /-- `checksum`'s parameters. -/
 theorem ckBody_params : ∃ p₁ p₂, ckBody.params.toList = [p₁, p₂] ∧ PtrParam Target.x86_64_linux p₁ ∧
     IntParam Target.x86_64_linux p₂ 4 true :=
-  ⟨_, _, rfl, PtrParam.x86 rfl rfl (by intro _ _ _ h; cases h) rfl, IntParam.x86 rfl rfl rfl (by simp [x86Ints])⟩
+  ⟨_, _, rfl, PtrParam.x86 rfl rfl rfl, IntParam.x86 rfl rfl rfl (by simp [x86Ints])⟩
 
 theorem ckBody_names : ckBody.params.toList.map (·.var.name) = ["recs", "n"] := by rfl
 

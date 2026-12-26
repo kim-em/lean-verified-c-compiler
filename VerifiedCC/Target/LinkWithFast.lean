@@ -548,7 +548,9 @@ def linkL0Fast (ix : LinkIndex) (cb : Std.HashMap Label (List (Label × Nat))) (
     inputs := ix.inputs
     owners := placed.map (·.2)
     commonPieces := cps
-    commonTails := allocs.flatMap fun (_, s, o, b) => commonTailFor s o b }
+    commonTails := allocs.flatMap fun (_, s, o, b) => commonTailFor s o b
+    got := gotKept cs
+    fixedLoad := cs.any (·.fixedLoad) }
 
 theorem linkL0Fast_eq (commons : List (Label × Nat)) (cs : List Component) (envRet : Label) (prof : Profile) :
     linkL0Fast (LinkIndex.build cs) (groupRev (·.1) ∅ commons) cs envRet prof = linkWithL0 commons cs envRet prof := by

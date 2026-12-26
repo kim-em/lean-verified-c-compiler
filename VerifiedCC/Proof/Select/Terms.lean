@@ -81,9 +81,8 @@ theorem item_jump {k : Nat} {a : Act} {code : List Mx.Instr} {term : Mx.Term} {s
     obtain ⟨_, _, vs, hvs, _⟩ := hed; exact ⟨vs, hvs⟩
   obtain ⟨vs, hvs⟩ := hvs
   obtain ⟨lb, bb, hlb, hbt⟩ := hB.body.term_mem
-  have hT : ∀ p ∈ e.args.flatMap (·.2.temps), p ∈ funcTemps fa.fn := fun p hp =>
-    mem_funcTemps hlb (by
-      simp only [blockTemps, List.mem_append, hbt, termTemps]; exact .inr hp)
+  have hT : ∀ p ∈ e.args.flatMap (·.2.temps), p ∈ selTemps fa.fn := fun p hp =>
+    mem_selTemps_term hlb (by rw [hbt]; simp only [termTemps]; exact hp)
   obtain ⟨⟨ia, rs, k₁⟩, hsa⟩ : ∃ x, selArgs (ET opt) e.args k = x := ⟨_, rfl⟩
   obtain ⟨ρs, he, hf, -, hh, -⟩ :=
     selArgs_ok (P := selUnits O gs) (R := rsv FL a stk) (m := m) e.args k hB.act.on hT hvs
@@ -124,9 +123,9 @@ theorem item_branch_fixed (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) {k : N
   obtain ⟨lb, bb, hlb, hbt⟩ := hB.body.term_mem
   have hx := (fn_facts hgs hB.act.mem).2.terms _ hlb
   simp only [hbt, termExtra, Bool.and_eq_true] at hx
-  have hmem : ∀ p ∈ termTemps (.branch c t f), p ∈ funcTemps fa.fn := fun p hp =>
-    mem_funcTemps hlb (by simp only [blockTemps, List.mem_append, hbt]; exact .inr hp)
-  have hcT : ∀ p ∈ c.temps, p ∈ funcTemps fa.fn := fun p hp =>
+  have hmem : ∀ p ∈ termTemps (.branch c t f), p ∈ selTemps fa.fn := fun p hp =>
+    mem_selTemps_term hlb (by rw [hbt]; exact hp)
+  have hcT : ∀ p ∈ c.temps, p ∈ selTemps fa.fn := fun p hp =>
     hmem p (by simp only [termTemps, List.mem_append]; exact .inl (.inl hp))
   have ht0 := toReg_ok (exprTile_on (opt := opt) (P := selUnits O gs) (R := rsv FL a stk) (m := m) hB.act.on hcT hv k)
   obtain ⟨⟨ic, rc, k₁⟩, ht⟩ : ∃ x, toReg (ET opt _ c k) = x := ⟨_, rfl⟩
@@ -160,7 +159,7 @@ theorem item_branch_fixed (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) {k : N
     simp only [Cfg.FAct.edge, Option.bind_eq_bind, Option.bind_eq_some_iff] at hed
     obtain ⟨_, _, vs, hvs, _⟩ := hed; exact ⟨vs, hvs⟩
   obtain ⟨vs, hvs⟩ := hvs
-  have heT : ∀ p ∈ (if v ≠ 0 then t else f).args.flatMap (·.2.temps), p ∈ funcTemps fa.fn := by
+  have heT : ∀ p ∈ (if v ≠ 0 then t else f).args.flatMap (·.2.temps), p ∈ selTemps fa.fn := by
     intro p hp
     apply hmem
     simp only [termTemps, List.mem_append]
@@ -216,11 +215,11 @@ theorem item_branch_cmp (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) {k : Nat
   obtain ⟨lb, bb, hlb, hbt⟩ := hB.body.term_mem
   have hx := (fn_facts hgs hB.act.mem).2.terms _ hlb
   simp only [hbt, termExtra, Bool.and_eq_true] at hx
-  have hmem : ∀ p ∈ termTemps (.branch (.cmp op x y) t f), p ∈ funcTemps fa.fn := fun p hp =>
-    mem_funcTemps hlb (by simp only [blockTemps, List.mem_append, hbt]; exact .inr hp)
-  have hxT : ∀ p ∈ x.temps, p ∈ funcTemps fa.fn := fun p hp =>
+  have hmem : ∀ p ∈ termTemps (.branch (.cmp op x y) t f), p ∈ selTemps fa.fn := fun p hp =>
+    mem_selTemps_term hlb (by rw [hbt]; exact hp)
+  have hxT : ∀ p ∈ x.temps, p ∈ selTemps fa.fn := fun p hp =>
     hmem p (by simp only [termTemps, Expr.temps, List.mem_append]; exact .inl (.inl (.inl hp)))
-  have hyT : ∀ p ∈ y.temps, p ∈ funcTemps fa.fn := fun p hp =>
+  have hyT : ∀ p ∈ y.temps, p ∈ selTemps fa.fn := fun p hp =>
     hmem p (by simp only [termTemps, Expr.temps, List.mem_append]; exact .inl (.inl (.inr hp)))
   -- The first operand into a register.
   have ht0 := toReg_ok (exprTile_on (opt := opt) (P := selUnits O gs) (R := rsv FL a stk) (m := m) hB.act.on hxT hva k)
@@ -260,7 +259,7 @@ theorem item_branch_cmp (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) {k : Nat
     simp only [Cfg.FAct.edge, Option.bind_eq_bind, Option.bind_eq_some_iff] at hed
     obtain ⟨_, _, vs, hvs, _⟩ := hed; exact ⟨vs, hvs⟩
   obtain ⟨vs, hvs⟩ := hvs
-  have heT : ∀ p ∈ (if v ≠ 0 then t else f).args.flatMap (·.2.temps), p ∈ funcTemps fa.fn := by
+  have heT : ∀ p ∈ (if v ≠ 0 then t else f).args.flatMap (·.2.temps), p ∈ selTemps fa.fn := by
     intro p hp
     apply hmem
     simp only [termTemps, List.mem_append]
@@ -374,7 +373,7 @@ theorem ret_code {k : Nat} {a : Act} {code : List Mx.Instr} {term : Mx.Term} {st
     (hr : (v.map fun e => (fa.eval FL e.2).map fun x => (⟨e.1, x⟩ : FVal)) = some <$> r) :
     ∃ ρs mv, (selTerm opt cb (.ret v []) k).2 = .ret mv ∧
       execs (selUnits O gs) FL (rsv FL a stk) a m (selTerm opt cb (.ret v []) k).1 = .ok (ρs, m) ∧
-      RegsOn (funcTemps fa.fn) (ofFTemps fa.temps) ρs ∧ RetHold ρs mv r := by
+      RegsOn (selTemps fa.fn) (ofFTemps fa.temps) ρs ∧ RetHold ρs mv r := by
   cases v with
   | none =>
     cases r with
@@ -383,8 +382,8 @@ theorem ret_code {k : Nat} {a : Act} {code : List Mx.Instr} {term : Mx.Term} {st
   | some e =>
     obtain ⟨t, e⟩ := e
     obtain ⟨lb, bb, hlb, hbt⟩ := hB.body.term_mem
-    have heT : ∀ p ∈ e.temps, p ∈ funcTemps fa.fn := fun p hp =>
-      mem_funcTemps hlb (by simp only [blockTemps, List.mem_append, hbt, termTemps]; exact .inr hp)
+    have heT : ∀ p ∈ e.temps, p ∈ selTemps fa.fn := fun p hp =>
+      mem_selTemps_term hlb (by rw [hbt]; simp only [termTemps]; exact hp)
     cases he : fa.eval FL e with
     | none => cases r <;> simp [he] at hr
     | some x =>

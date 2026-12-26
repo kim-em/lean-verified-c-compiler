@@ -12,6 +12,7 @@ unsigned long scale(unsigned long v, int *k);
 int zero(void);
 long diff(long a, long b);
 double half(double x);
+long vdiff(long a, unsigned b);
 
 static void print_ulong(unsigned long v) {
   if (v >= 10) print_ulong(v / 10);
@@ -28,6 +29,13 @@ int main(void) {
   putchar('\n');
   /* A double argument, in %xmm0 (an SSE parameter of a K&R definition). */
   print_ulong((unsigned long)half(42.0));
+  putchar('\n');
+  /* A K&R definition's volatile parameters (#1679), called
+     through a prototype. 9000000000 is above UINT32_MAX, so narrowing the
+     long to 32 bits changes the result, and 3000000000 is above INT_MAX,
+     so it must convert to long as unsigned. The difference observed is
+     wrong under either error and under both. */
+  print_ulong((unsigned long)vdiff(9000000000L, 3000000000u));
   putchar('\n');
   return zero();
 }

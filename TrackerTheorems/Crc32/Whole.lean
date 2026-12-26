@@ -394,8 +394,9 @@ and leave a placement (the image's placement facts, `Main.pin`):
 `Logic.memOK_initMem`, since the statics' initialisers hold no
 address. -/
 theorem memOK_start (hm : InitMem (linked o) m) {cs : List PlaceCon} (hcs : ∀ c ∈ cs, PtrBelow 9 c.p ∧ PtrBelow 9 c.q)
+    (hca : ConsNoAmb cs)
     (hpl : ∃ pl, Consistent { m with constraints := cs } pl) : MemOK { m with constraints := cs } :=
-  memOK_initMem hm (noInitAddrs_linked o) (by rw [blocks_eq]; exact hcs) hpl
+  memOK_initMem hm (noInitAddrs_linked o) (by rw [blocks_eq]; exact hcs) hca hpl
 
 end
 
@@ -438,7 +439,7 @@ theorem mainPre_start : MPre (linked o) (Common.env A) 0 ids m₁ := by
       (by simp [Block.isObject, hkh]) hih.size hih.vol (fun d _ => hih.contents d),
     arrBlk_after hm hok hops hr (init_table hm), arrBlk_after hm hok hops hr (init_buf hm), ⟨⟨blkc, hbc₁, hic.alive,
       hobj, by rw [hic.size, checkBytes_length]; decide⟩, fun k hk => ?_⟩,
-    ⟨blkc, hbc₁, hic.alive, hobj, by rw [hic.size]; exact Nat.le_refl _, Nat.one_dvd _⟩, ?_⟩
+    ⟨blkc, hbc₁, hic.alive, hobj, by rw [hic.size]; exact Nat.le_refl _, .inl (Nat.one_dvd _)⟩, ?_⟩
   · have hk9 : k < 9 := by rw [checkBytes_length] at hk; exact hk
     obtain ⟨h1, h2, h3⟩ := ckBytes_byte k hk9
     refine ⟨h3, ?_⟩
