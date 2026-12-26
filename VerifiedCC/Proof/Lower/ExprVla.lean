@@ -11,22 +11,26 @@ Milestone 9, PR 2c-i (docs/design/VLA.md, section 10): the lowered code
 of `sizeof` of a variable length array type and of pointer arithmetic on
 a pointer to one, against C's rules at `vla := true`.
 
-* `step_vmPtrAdd`, `step_vmPtrDiff`: once both operands are values and
-  the element size is started (`Red.vmStride`), the lowered `ptrAddDyn`
-  is C's `Red.vmPtrAdd`, and `ptrDiffDyn` is `Red.vmPtrDiff` where C has
-  a step. C goes wrong where the operands' accesses conflict (C17 6.5p2),
-  and, for the difference, where the two pointee types' evaluated
-  lengths differ (`SameVmSize`, C17 6.5.6p9 with 6.7.6.2p6), which
-  `ptrDiffDyn` does not check.
-* `step_vmPtrAdd_stuck`, `step_vmPtrDiff_stuck`: when the lowered
-  instruction has no step, C's redex has none either.
-* `MRAt.vmPtrAdd_stride`, `MRAt.vmPtrDiff_stride`: once both operands
-  are values, C starts the element size (`Red.vmStride`) and the match
+* `MRAt.vmPtrAdd_stride`, `MRAt.vmPtrDiff_stride` (a `Red` step and the
+  new `MRAt`): once both operands are values, C starts the element size
+  (`Red.vmStride`, the third operand still `.src sz`) and the match
   moves to the stage with three operands, with the same lowered code.
+* `step_vmPtrAdd`, `step_vmPtrDiff` (`CUm`): once the third operand has
+  caught up to the element size's value, the lowered `ptrAddDyn` is C's
+  `Red.vmPtrAdd` on the completed redex, and `ptrDiffDyn` is
+  `Red.vmPtrDiff` where C has a step. C goes wrong where the operands'
+  accesses conflict (C17 6.5p2), and, for the difference, where
+  corresponding bounds known to the model differ (`SameVmSize`: the
+  pointee types are not compatible, C17 6.5.6p3 with 6.7.6.2p6; the
+  difference itself is 6.5.6p9), which `ptrDiffDyn` does not check.
+  Catch-up on the third operand may itself go wrong (`Wrongs`).
+* `step_vmPtrAdd_stuck`, `step_vmPtrDiff_stuck` (no step): when the
+  lowered instruction has no step at the completed redex, C's redex has
+  none either.
 
-The lemmas are stated over `CU` and `CUm`, at either flag of the
-lowering; the match (`MRAt.vmPtrAddSz`, `vmPtrDiffSz`) and the
-decomposition at `vla := true` use them.
+The decomposition at `vla := true`, which will use them, is VLA PR
+2c-iv; `MRAt.decomp` still dismisses these constructors at
+`va = false`.
 
 Owner: the VLA lane (2c-i).
 -/
@@ -98,7 +102,8 @@ theorem MRAt.vmPtrDiff_stride {X : ECtx} {fl : Bool} {x y sz : Ast.Expr} {ty : Q
 both operands are values and C evaluates the element size, the lowered
 `ptrAddDyn` is C's `Red.vmPtrAdd`, with the same scaled displacement and
 the same commitment of an ambiguous pointer (`Mem.commitAdd`). C goes
-wrong if the operands' accesses conflict (C17 6.5p2). -/
+wrong if the operands' accesses conflict (C17 6.5p2); Lc does not check
+footprints, so only the arithmetic and the memory update agree. -/
 theorem step_vmPtrAdd {p i e : Ast.Expr} {sub : Bool} {ty : QualType} {v₁ v₂ : C.Val} {f₁ f₂ : C.Footprint}
     {ks : C.RExpr} {vp : Expr .ptr} {w s} {ei : Expr (.int w s)} {es : Expr .size} {n₃ : Nat}
     (hv₁ : vp.eval G ρ = some v₁) (hv₂ : ei.eval G ρ = some v₂) (hs : CU L a G ρ ks m (some ⟨.size, es⟩))
@@ -122,8 +127,10 @@ theorem step_vmPtrAdd {p i e : Ast.Expr} {sub : Bool} {ty : QualType} {v₁ v₂
       | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
 
 /-- Pointer arithmetic on a pointer to a variable length array with no
-lowered step: C's redex has none either. Its displacement points
-outside the object and past its end (C17 6.5.6p8: undefined). -/
+lowered step: C's redex has none either. The model's `PtrAdd` premise
+fails: the base is not a valid pointer (for instance null), or the
+result is outside the object in either direction and not one past its
+end (C17 6.5.6p7-p8: undefined). -/
 theorem step_vmPtrAdd_stuck {p i e : Ast.Expr} {sub : Bool} {ty : QualType} {v₁ v₂ : C.Val} {f₁ f₂ : C.Footprint}
     {ks : C.RExpr} {vp : Expr .ptr} {w s} {ei : Expr (.int w s)} {es : Expr .size} {n₃ : Nat}
     (hv₁ : vp.eval G ρ = some v₁) (hv₂ : ei.eval G ρ = some v₂) (hs : CU L a G ρ ks m (some ⟨.size, es⟩))
@@ -140,9 +147,12 @@ theorem step_vmPtrAdd_stuck {p i e : Ast.Expr} {sub : Bool} {ty : QualType} {v�
 both operands are values and C evaluates the element size, the lowered
 `ptrDiffDyn` is C's `Red.vmPtrDiff`, with the result in range of
 `ptrdiff_t`. C goes wrong if the operands' accesses conflict (C17 6.5p2),
-or if the two pointee types' evaluated lengths differ in some dimension
-(`SameVmSize`, C17 6.5.6p9 with 6.7.6.2p6), which `ptrDiffDyn` does not
-check: its pointer values and its one stride carry no saved bounds. -/
+or if corresponding bounds of the two pointee types known to the model
+differ (`SameVmSize`, through `SameShape`, which compares bounds where
+both are known and recurses into function return types but not their
+parameters: the types are not compatible, C17 6.5.6p3 with 6.7.6.2p6;
+the difference is 6.5.6p9), which `ptrDiffDyn` does not check: its
+pointer values and its one stride carry no saved bounds. -/
 theorem step_vmPtrDiff {es' : Array EnumInfo} {x y e : Ast.Expr} {ty : QualType} {v₁ v₂ : C.Val} {f₁ f₂ : C.Footprint}
     {ks : C.RExpr} {pa pb : Expr .ptr} {es : Expr .size} {n₃ : Nat} {k₂ : IntKind}
     (hty : C.intKindIn (L.enums a.unit) ty.ty = some k₂) (hst : styOf? es' L.target (.int k₂) = some .offset)
@@ -181,8 +191,10 @@ theorem step_vmPtrDiff {es' : Array EnumInfo} {x y e : Ast.Expr} {ty : QualType}
     · exact hno (.inl hnc)
 
 /-- Pointer difference of pointers to a variable length array with no
-lowered step: C's redex has none either (C17 6.5.6p9: the pointers are
-not into one object, or the difference is not representable). -/
+lowered step: C's redex has none either (C17 6.5.6p9): the pointers are
+not into one object, the model's stride is not positive (a wrapped zero
+stride is a model case), the byte distance is not a multiple of it, or
+the element difference is not representable in `ptrdiff_t`. -/
 theorem step_vmPtrDiff_stuck {es' : Array EnumInfo} {x y e : Ast.Expr} {ty : QualType} {v₁ v₂ : C.Val} {f₁ f₂ : C.Footprint}
     {ks : C.RExpr} {pa pb : Expr .ptr} {es : Expr .size} {n₃ : Nat} {k₂ : IntKind}
     (hty : C.intKindIn (L.enums a.unit) ty.ty = some k₂) (hst : styOf? es' L.target (.int k₂) = some .offset)

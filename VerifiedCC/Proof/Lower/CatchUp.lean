@@ -33,11 +33,17 @@ C activation's objects (`AtomR`), C's expression has a rule everywhere
 at the flags `fl` (floats), `vl` (`vla`) and `vo` (`vol`) (`TRAt`,
 `SrcTAt`; for the range of an integer constant). `TR` and `SrcT` are
 the instances at `fl`, `vl` and `vo` all `false`. The catch-up on an
-operand with no code left (`LowRAt.catchUp₀`, `MRAt.catchUp₀`) holds at
-either flag `va` (VLA PR 2c-i): `sizeof` of a variable length array
-type has no code of its own, and C unfolds it (`Red.vmUnfold`) and
-catches up on its size operand (`cu_vlaSizeof`); the other variably
-modified nodes always have code.
+operand with no code left (`LowRAt.catchUp`, `LowLAt.catchUp`,
+`MRAt.catchUp`, `MLAt.catchUp`) holds at any flags `F` whose atomic flag
+is off (`F.am = false`, an autoParam; the atomic cases are still
+dismissed by typing), in particular at either flag `va` (VLA PR 2c-i).
+`sizeof` of a variable length array type has no code of its own, and
+is typed only at `va = true`. As a source node, C unfolds it
+(`Red.vmUnfold`) and catches up on its size operand; as a runtime node
+in mid-evaluation it already has its operand, which catches up, and
+`Red.vlaSizeof` gives the value (`cu_vlaSizeof`). The other variably
+modified nodes always have code. The public theorems wrap the private
+`*₀` proofs at `⟨fl, vo, va, false⟩`.
 
 Owner: lane A (`Lower.correct`).
 -/
@@ -829,7 +835,8 @@ private theorem intConst_valR₀ {am bf : Bool} {fl va : Bool} {Y : Typed.Ctx} {
   simp only [constOf, Expr.eval, Option.some.injEq, C.Val.int.injEq]
   exact constVal_ofInt hf
 
-/-- `sizeof` of a type: an integer constant (`intConst_valR₀`). -/
+/-- The frontend's `sizeofType` node, whose operand type has a constant
+size (C17 6.5.3.4p2): an integer constant (`intConst_valR₀`). -/
 private theorem sizeofType_valR₀ {am bf : Bool} {fl va : Bool} {Y : Typed.Ctx} {T : Target} (hT : T = Target.x86_64_linux) {t v e ty c l w s}
     (hs : styOf? Y.P.enums T ty.ty fl = some (.int w s)) (ht : SrcTAt Y ⟨fl, vo, va, am⟩ (.mk (.sizeofType t v e) ty c l) bf) :
     ValR G ρ (.int v) (some ⟨.int w s, constOf w s v⟩) :=

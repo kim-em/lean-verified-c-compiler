@@ -249,6 +249,15 @@ inductive Instr where
   operation whose old value is used has no form (the `cmpxchg` loop,
   ATOMICS.md's PR A7). -/
   | alock (op : LockOp) (w : Bits) (a : Addr) (src : VReg)
+  /-- An atomic fetch-and-op by a `cmpxchg` loop (PR A7; for the bitwise
+  operations, which have no fetching locked instruction): with the
+  address, `src`'s value `y` and the old word `old` read first, `*a :=
+  old op y` at width `w`, wrapping, in one access (under the sequential
+  semantics the loop's first `lock cmpxchg` succeeds), then `dst := old`.
+  The emitted code also loads the object first (its `mov`); a hit of
+  that load is ledger 233's (docs/design/ATOMICS.md, A7), and `aexec`
+  has no case for this form yet. -/
+  | aloop (op : LockOp) (w : Bits) (dst : VReg) (a : Addr) (src : VReg)
   /-- A sequentially consistent fence (`mfence`): nothing, under the
   sequential semantics. Weaker fences need no instruction on x86-64
   (x86-TSO) and have no `Mx` code. -/
@@ -277,15 +286,26 @@ def Instr.retReg (ret : Option (Bits × Bool × Option VReg)) : Option (Bits × 
 def Instr.retFlt (ret : Option (Bits × Bool × Option VReg)) : Bool := ret.any (·.2.1)
 
 /-- Is the instruction an atomic operation (`aload`, `astore`, `axchg`,
-`axadd`, `alock`, `afence`; docs/design/ATOMICS.md)? -/
+`axadd`, `alock`, `aloop`, `afence`; docs/design/ATOMICS.md)? -/
 def Instr.isAtomic : Instr → Bool
-  | .aload .. | .astore .. | .axchg .. | .axadd .. | .alock .. | .afence => true
+  | .aload .. | .astore .. | .axchg .. | .axadd .. | .alock .. | .aloop .. | .afence => true
+  | _ => false
+
+/-- Is the instruction a `cmpxchg`-loop read-modify-write (`aloop`,
+PR A7), which emission refuses for now (`Emit.NoDynForms`)? -/
+def Instr.isLoop : Instr → Bool
+  | .aloop .. => true
   | _ => false
 
 /-- Is the instruction a volatile access (`vload`, `vstore`)? -/
 def Instr.isVol : Instr → Bool
   | .vload .. | .vstore .. => true
   | _ => false
+
+/-- Has the instruction its code at its position only (`SCtx.instrAt`:
+a volatile access, with its access's label; an `aloop`, with its
+loop's retry and exit labels)? -/
+def Instr.atPos (i : Instr) : Bool := i.isVol || i.isLoop
 
 /-- Is the instruction one of the dynamic stack's (`dynAlloc`, `alloca`,
 `release`; docs/design/VLA.md section 4.5)? -/
@@ -488,7 +508,7 @@ def Instr.slots : Instr → List SlotId
   | .lea _ a => a.slots
   | .vload _ _ a => a.slots
   | .vstore _ a src => a.slots ++ src.slots
-  | .aload _ _ a | .astore _ _ a _ | .axchg _ _ a _ | .axadd _ _ _ a _ | .alock _ _ a _ => a.slots
+  | .aload _ _ a | .astore _ _ a _ | .axchg _ _ a _ | .axadd _ _ _ a _ | .alock _ _ a _ | .aloop _ _ _ a _ => a.slots
   | .alu _ _ _ _ b | .shift _ _ _ _ b | .setcc _ _ _ _ b => b.slots
   | _ => []
 

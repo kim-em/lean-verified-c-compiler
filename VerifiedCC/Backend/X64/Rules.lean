@@ -65,7 +65,7 @@ namespace Mx
 code may contain. -/
 def Instr.straight : Instr → Bool
   | .call .. | .callInd .. | .vload .. | .vstore .. | .dynAlloc .. | .alloca .. | .release .. => false
-  | .aload .. | .astore .. | .axchg .. | .axadd .. | .alock .. => false
+  | .aload .. | .astore .. | .axchg .. | .axadd .. | .alock .. | .aloop .. => false
   | _ => true
 
 /-- Straight-line `Mx` instructions: no `call` or `callInd` (a call
@@ -75,7 +75,9 @@ event, and `exec`, the rules' semantics, does not run it; volatile part
 (c)), no atomic access (`aload`, `astore`, `axchg`, `axadd`, `alock`:
 one that hits a volatile byte has an event when its access succeeds,
 `Step.atomVol`,
-docs/design/ATOMICS.md, A5-1c-iii-b; `afence` is straight), and no
+docs/design/ATOMICS.md, A5-1c-iii-b; `aloop`: a hit has no step, since
+`aexec` has no case for it, and its code is per position, PR A7;
+`afence` is straight), and no
 dynamic-stack instruction (`dynAlloc`, `alloca`, `release`: their own
 step rules, docs/design/VLA.md section 4.5). -/
 abbrev Straight := { i : Instr // i.straight = true }
@@ -100,7 +102,8 @@ def Instr.refSyms : Instr → List SymRef
   | .call f _ _ => [f]
   | .vload _ _ a => a.refSyms
   | .vstore _ a src => a.refSyms ++ src.refSyms
-  | .aload _ _ a | .astore _ _ a _ | .axchg _ _ a _ | .axadd _ _ _ a _ | .alock _ _ a _ => a.refSyms
+  | .aload _ _ a | .astore _ _ a _ | .axchg _ _ a _ | .axadd _ _ _ a _ | .alock _ _ a _
+  | .aloop _ _ _ a _ => a.refSyms
   | _ => []
 
 end Mx
