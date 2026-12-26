@@ -1229,65 +1229,70 @@ def SpineNode : ExprNode → Prop
   | .conv k a .. => CastKind k a
   | _ => False
 
-/-- **A one-call context partly evaluated**: `NT X m₀ H e k`, the spine of `e` unfolded down to
-an innermost subexpression `x` in a state `H x k`, each sibling partly evaluated at `m₀`. -/
-inductive NT (X : Ctx) (m₀ : Mem) (H : Ast.Expr → RExpr → Prop) : Ast.Expr → RExpr → Prop
-  | inner {e k} : H e k → NT X m₀ H e k
-  | unary {op kd a ty cat l k} : NT X m₀ H a k →
-      NT X m₀ H (.mk (.unary op kd a) ty cat l) (.op (.unary op kd a) ty [k])
-  | logNot {a ty cat l k} : NT X m₀ H a k → NT X m₀ H (.mk (.logNot a) ty cat l) (.op (.logNot a) ty [k])
-  | conv {kd a cst fe rp ty cat l k} : CastKind kd a → NT X m₀ H a k →
-      NT X m₀ H (.mk (.conv kd a cst fe rp) ty cat l) (.op (.conv kd a cst fe rp) ty [k])
-  | arithL {o kd a b fe ty cat l k kb} : NT X m₀ H a k → PE X m₀ b kb →
-      NT X m₀ H (.mk (.arith o kd a b fe) ty cat l) (.op (.arith o kd a b fe) ty [k, kb])
-  | arithR {o kd a b fe ty cat l ka k} : PE X m₀ a ka → NT X m₀ H b k →
-      NT X m₀ H (.mk (.arith o kd a b fe) ty cat l) (.op (.arith o kd a b fe) ty [ka, k])
-  | cmpL {o kd a b fe ty cat l k kb} : NT X m₀ H a k → PE X m₀ b kb →
-      NT X m₀ H (.mk (.cmp o kd a b fe) ty cat l) (.op (.cmp o kd a b fe) ty [k, kb])
-  | cmpR {o kd a b fe ty cat l ka k} : PE X m₀ a ka → NT X m₀ H b k →
-      NT X m₀ H (.mk (.cmp o kd a b fe) ty cat l) (.op (.cmp o kd a b fe) ty [ka, k])
+/-- **A one-call context partly evaluated**: `NT H S e k`, the spine of `e` unfolded down to an
+innermost subexpression `x` in a state `H x k`, each sibling `b` partly evaluated as `S b`. -/
+inductive NT (H S : Ast.Expr → RExpr → Prop) : Ast.Expr → RExpr → Prop
+  | inner {e k} : H e k → NT H S e k
+  | unary {op kd a ty cat l k} : NT H S a k →
+      NT H S (.mk (.unary op kd a) ty cat l) (.op (.unary op kd a) ty [k])
+  | logNot {a ty cat l k} : NT H S a k → NT H S (.mk (.logNot a) ty cat l) (.op (.logNot a) ty [k])
+  | conv {kd a cst fe rp ty cat l k} : CastKind kd a → NT H S a k →
+      NT H S (.mk (.conv kd a cst fe rp) ty cat l) (.op (.conv kd a cst fe rp) ty [k])
+  | arithL {o kd a b fe ty cat l k kb} : NT H S a k → S b kb →
+      NT H S (.mk (.arith o kd a b fe) ty cat l) (.op (.arith o kd a b fe) ty [k, kb])
+  | arithR {o kd a b fe ty cat l ka k} : S a ka → NT H S b k →
+      NT H S (.mk (.arith o kd a b fe) ty cat l) (.op (.arith o kd a b fe) ty [ka, k])
+  | cmpL {o kd a b fe ty cat l k kb} : NT H S a k → S b kb →
+      NT H S (.mk (.cmp o kd a b fe) ty cat l) (.op (.cmp o kd a b fe) ty [k, kb])
+  | cmpR {o kd a b fe ty cat l ka k} : S a ka → NT H S b k →
+      NT H S (.mk (.cmp o kd a b fe) ty cat l) (.op (.cmp o kd a b fe) ty [ka, k])
 
 section
-variable {X : Ctx} {m₀ : Mem} {H : Ast.Expr → RExpr → Prop}
+variable {H S : Ast.Expr → RExpr → Prop}
 
-theorem NT.mono {H' : Ast.Expr → RExpr → Prop} (hH : ∀ e k, H e k → H' e k) {e : Ast.Expr} {k : RExpr}
-    (h : NT X m₀ H e k) : NT X m₀ H' e k := by
+theorem NT.mono {H' S' : Ast.Expr → RExpr → Prop} (hH : ∀ e k, H e k → H' e k) (hS : ∀ e k, S e k → S' e k)
+    {e : Ast.Expr} {k : RExpr} (h : NT H S e k) : NT H' S' e k := by
   induction h with
   | inner h => exact .inner (hH _ _ h)
   | unary _ ih => exact .unary ih
   | logNot _ ih => exact .logNot ih
   | conv hc _ ih => exact .conv hc ih
-  | arithL _ hb ih => exact .arithL ih hb
-  | arithR ha _ ih => exact .arithR ha ih
-  | cmpL _ hb ih => exact .cmpL ih hb
-  | cmpR ha _ ih => exact .cmpR ha ih
+  | arithL _ hb ih => exact .arithL ih (hS _ _ hb)
+  | arithR ha _ ih => exact .arithR (hS _ _ ha) ih
+  | cmpL _ hb ih => exact .cmpL ih (hS _ _ hb)
+  | cmpR ha _ ih => exact .cmpR (hS _ _ ha) ih
 
-theorem NT.reads (hH : ∀ e k, H e k → Reads k.touched) {e : Ast.Expr} {k : RExpr} (h : NT X m₀ H e k) :
-    Reads k.touched := by
+theorem NT.reads (hH : ∀ e k, H e k → Reads k.touched) (hS : ∀ e k, S e k → Reads k.touched) {e : Ast.Expr}
+    {k : RExpr} (h : NT H S e k) : Reads k.touched := by
   induction h with
   | inner h => exact hH _ _ h
   | unary _ ih | logNot _ ih | conv _ _ ih => simpa [RExpr.touched, touchedList] using ih
-  | arithL _ hb ih | cmpL _ hb ih => simpa [RExpr.touched, touchedList] using reads_append ih hb.reads
-  | arithR ha _ ih | cmpR ha _ ih => simpa [RExpr.touched, touchedList] using reads_append ha.reads ih
+  | arithL _ hb ih | cmpL _ hb ih => simpa [RExpr.touched, touchedList] using reads_append ih (hS _ _ hb)
+  | arithR ha _ ih | cmpR ha _ ih => simpa [RExpr.touched, touchedList] using reads_append (hS _ _ ha) ih
 
-theorem NT.rmwOpen (hH : ∀ e k, H e k → k.rmwOpen = false) {e : Ast.Expr} {k : RExpr} (h : NT X m₀ H e k) :
-    k.rmwOpen = false := by
+theorem NT.rmwOpen (hH : ∀ e k, H e k → k.rmwOpen = false) (hS : ∀ e k, S e k → k.rmwOpen = false) {e : Ast.Expr}
+    {k : RExpr} (h : NT H S e k) : k.rmwOpen = false := by
   induction h with
   | inner h => exact hH _ _ h
-  | arithL _ hb ih | cmpL _ hb ih => simp_all [RExpr.rmwOpen, heldRead, rmwOpenList, hb.rmwOpen]
-  | arithR ha _ ih | cmpR ha _ ih => simp_all [RExpr.rmwOpen, heldRead, rmwOpenList, ha.rmwOpen]
+  | arithL _ hb ih | cmpL _ hb ih => simp_all [RExpr.rmwOpen, heldRead, rmwOpenList, hS _ _ hb]
+  | arithR ha _ ih | cmpR ha _ ih => simp_all [RExpr.rmwOpen, heldRead, rmwOpenList, hS _ _ ha]
   | _ => simp_all [RExpr.rmwOpen, heldRead, rmwOpenList]
 
-theorem NT.notPend (hH : ∀ e k, H e k → NotPend k) {e : Ast.Expr} {k : RExpr} (h : NT X m₀ H e k) : NotPend k := by
+theorem NT.notPend (hH : ∀ e k, H e k → NotPend k) {e : Ast.Expr} {k : RExpr} (h : NT H S e k) : NotPend k := by
   cases h with
   | inner h => exact hH _ _ h
   | _ => simp [NotPend]
 
 /-- A node that is not the innermost one is not done. -/
-theorem NT.done_inner {e : Ast.Expr} {k : RExpr} (h : NT X m₀ H e k) (hd : k.done.isSome) : H e k := by
+theorem NT.done_inner {e : Ast.Expr} {k : RExpr} (h : NT H S e k) (hd : k.done.isSome) : H e k := by
   cases h with
   | inner h => exact h
   | _ => simp [RExpr.done] at hd
+
+theorem NT.done (hH : ∀ e k, H e k → k.done = none) {e : Ast.Expr} {k : RExpr} (h : NT H S e k) : k.done = none := by
+  cases h with
+  | inner h => exact hH _ _ h
+  | _ => rfl
 
 end
 
@@ -1362,5 +1367,27 @@ theorem red_src_spine {X : Ctx} {n : ExprNode} {ty : QualType} {cat : ValueCat} 
     (try rcases hk with rfl | rfl | rfl | rfl | rfl) <;>
   cases h <;> first | exact ⟨_, ‹_›, rfl, rfl⟩ | simp_all [vmKids]
 
+
+
+/-- **The call subtree's root**: the call's source, or its node (its operands partly
+evaluated). Every state the run reaches from the source has this root, so it is never a
+pending store (`Red.pendLift` does not lift out of a call's operands). -/
+def TopCall (f : Ast.Expr) (es : Array Ast.Expr) (fty : FunType) (gen : Bool) (ty : QualType) (cat : ValueCat)
+    (l : SrcPos) (k : RExpr) : Prop :=
+  k = .src (callGE f es fty gen ty cat l) ∨ ∃ kids, k = .op (.call f es fty gen) ty kids
+
+theorem TopCall.notPend {f : Ast.Expr} {es : Array Ast.Expr} {fty : FunType} {gen : Bool} {ty : QualType}
+    {cat : ValueCat} {l : SrcPos} {k : RExpr} (h : TopCall f es fty gen ty cat l k) : NotPend k := by
+  rcases h with rfl | ⟨_, rfl⟩ <;> simp [NotPend]
+
+theorem TopCall.step {X : Ctx} {f : Ast.Expr} {es : Array Ast.Expr} {fty : FunType} {gen : Bool} {ty : QualType}
+    {cat : ValueCat} {l : SrcPos} {k r₀ x k' : RExpr} {m m' : Mem} (h : TopCall f es fty gen ty cat l k)
+    (hp : Plug k r₀ x k') (hr : Red X r₀ m x m') : TopCall f es fty gen ty cat l k' := by
+  rcases h with rfl | ⟨kids, rfl⟩
+  · obtain ⟨rfl, rfl⟩ := plug_src hp
+    exact .inr ⟨_, (red_call_src hr).1⟩
+  · cases hp with
+    | here => cases hr <;> simp_all [liftThrough, vmStride, storeLhs, compoundLhs]
+    | kid _ _ => exact .inr ⟨_, rfl⟩
 
 end VerifiedCC.Logic.VCG
