@@ -297,6 +297,9 @@ abbrev qAmb : Ptr := .amb 0 1 0 .whole
 /-- The real entry memory at `qAmb`: `p`'s cell is block `2`. -/
 abbrev fixM (L : Linked) (u : Nat) : Mem := entM L u m₀ qAmb
 
+/-- The classes the fixture's view commits: the class `0` of `qAmb`. -/
+abbrev fixKc : List Nat := [0]
+
 theorem setMem_ambRep (m : Mem) (b off : Nat) (bs : List AByte) : (setMem m b off bs).ambRep = m.ambRep := by
   unfold setMem; split <;> rfl
 
@@ -318,7 +321,7 @@ theorem fixM_cell (L : Linked) (u : Nat) : ptrCellAt (fixM L u) (m₀.next + 0) 
 has `p`'s cell holding `.amb 0 1 0 .whole`, its choice not the lower,
 with adjacent candidates, `UpperOK` included. -/
 theorem fix_hcells (L : Linked) (u : Nat) :
-    ∀ i ∈ [0], ∃ b off al b₁ b₂ j sb, ptrCellAt (fixM L u) b off al = some (.amb b₁ b₂ j sb) ∧
+    ∀ i ∈ fixKc, ∃ b off al b₁ b₂ j sb, ptrCellAt (fixM L u) b off al = some (.amb b₁ b₂ j sb) ∧
       (fixM L u).ambRep j = (fixM L u).ambRep i ∧ (fixM L u).choiceOf j ≠ some false ∧ UpperOK (fixM L u) b₁ b₂ := by
   intro i hi
   simp only [List.mem_singleton] at hi
@@ -335,10 +338,18 @@ theorem fix_hcells (L : Linked) (u : Nat) :
 /-- The committed class is not empty, and its pointer is an ambiguity. -/
 example (L : Linked) (u : Nat) : ptrCellAt (fixM L u) 2 0 8 = some (.amb 0 1 0 .whole) := fixM_cell L u
 
-example : ([0] : List Nat) ≠ [] := by decide
 
-theorem fix_inKc (L : Linked) (u : Nat) : inKc [0] (fixM L u) 0 = true := by
+theorem fix_inKc (L : Linked) (u : Nat) : inKc fixKc (fixM L u) 0 = true := by
   simp [inKc, fixM_ambRep]
+
+/-- **The fixture's view commits the argument's class**: in the view's
+entry memory (`viewMem fixKc`), `p`'s cell holds the literal pointer to
+the upper block's start. Fails if `fixKc` selects no class or the literal
+rewrite stops. -/
+theorem fix_view_cell (L : Linked) (u : Nat) :
+    ptrCellAt (viewMem fixKc (fixM L u)) 2 0 8 = some (.blk 1 0 .whole) := by
+  rw [ptrCellAt_viewMem, show (2 : Nat) = m₀.next + 0 from rfl, fixM_cell]
+  simp only [Option.map_some, litPtr, fix_inKc, reduceIte]
 
 theorem fix_slot : SlotAt m₀ 1 0 4 4 :=
   ⟨blkHi, rfl, by decide, rfl, fun _ _ _ _ _ h => h⟩
@@ -442,7 +453,7 @@ premise (`fix_hcells`) and the memory facts (`fix_ne`, `fix_fresh`,
 theorem fix_simR {F : Flags} {L : Linked} {u : Nat} {stk : List Frame} {log : List Event}
     (hT : L.target = Target.x86_64_linux) (hu : L.units[u]? = some toyP)
     (hS : SInvAt F L (entS L u m₀ qAmb stk)) (hP : PInv F (entS L u m₀ qAmb stk)) :
-    SimR F L (entS L u m₀ qAmb stk, log) (viewAt [0] (entS L u m₀ qAmb stk, log)) :=
+    SimR F L (entS L u m₀ qAmb stk, log) (viewAt fixKc (entS L u m₀ qAmb stk, log)) :=
   toy_simR hT hu hS hP (fix_ne L u) (fix_fresh L u) (fix_adj L u) (fix_hcells L u)
 
 /-- **`toy_real_cell` at the explicit memory**: from the real entry with

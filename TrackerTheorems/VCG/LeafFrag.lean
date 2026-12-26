@@ -114,4 +114,39 @@ in the unit and calls, is not of the fragment. -/
 example : (defBody? TrackerTheorems.NautyCanon.naugraph "refine").isSome = true ∧
     LeafOK TrackerTheorems.NautyCanon.naugraph "refine" = false := by decide
 
+/-! ### The call check, isolated
+
+`int f(int (*g)(void)) { g; return g(); }` against the same definition
+with `return 0;`: both read `g`, and the bodies differ only in the call
+node, so the rejection is the call's. -/
+
+section CallTest
+
+private abbrev cI : QualType := .mk (.int .int) {} none
+private abbrev cFT : FunType := .mk cI [] false true
+private abbrev cG : QualType := .mk (.pointer (.mk (.function cFT) {} none)) {} none
+
+/-- `g`, read. -/
+private def cGRd : Ast.Expr :=
+  .mk (.conv .lvalue (.mk (.var (.local "g")) cG .lvalue default) false false []) cG .rvalue default
+
+/-- `f`'s body `g; return e;`, `g` its one parameter. -/
+private def cBody (e : Ast.Expr) : FunctionBody :=
+  { params := #[{ var := { name := "g", type := cG, align := 8, loc := default }, incoming := cG }]
+    locals := #[]
+    body := .block #[] #[.expr cGRd, .ret (some e)] }
+
+private def cUnit (e : Ast.Expr) : Program :=
+  { (default : Program) with
+    target := "x86_64-linux"
+    functions := #[{ (default : FunctionDecl) with name := "f", symbol := "f", body := some (cBody e) }] }
+
+/-- `g; return 0;` is of the fragment. -/
+example : LeafOK (cUnit (.mk (.intConst 0) cI .rvalue default)) "f" = true := by decide
+
+/-- `g; return g();` is not: only its call node differs. -/
+example : LeafOK (cUnit (.mk (.call cGRd #[] cFT false) cI .rvalue default)) "f" = false := by decide
+
+end CallTest
+
 end VerifiedCC.Logic.VCG
