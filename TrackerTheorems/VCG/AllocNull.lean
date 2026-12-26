@@ -1124,4 +1124,206 @@ theorem EPre.step {k r₀ x k' : RExpr} {m' : Mem} (h : EPre ⟨L, a⟩ m S bg b
 
 end
 
+/-! ### The rule -/
+
+section
+variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {log : List Event}
+  {a : Act} {c : ExprCont} {kk : Cont} {stk : List Frame} {bg : BlockId} {vs : List Val}
+
+/-- The expression the return of `v` plugs, from the waiting one. -/
+theorem plugRet_allocHole {S : ANS} {m : Mem} {kx kN : RExpr} {fp₀ fp : Footprint} {v : Val} {e : RExpr}
+    (hpe : PE ⟨L, a⟩ m S.lhs kx) (hN : PE ⟨L, a⟩ m S.N kN)
+    (hpr : PlugRet (.op S.nE S.ty [.op S.nA S.tA [kx, .op S.nC S.tC [.hole fp₀]], kN]) (.hole fp)
+      (.val v fp.settleCall) e) :
+    e = .op S.nE S.ty [.op S.nA S.tA [kx, .op S.nC S.tC [.val v fp₀.settleCall]], kN] := by
+  rcases plugRet_pair_eq hpr with ⟨he, -⟩ | ⟨k₁, hpr₁, rfl⟩ | ⟨k₂, hpr₂, -⟩
+  · cases he
+  · rcases plugRet_pair_eq hpr₁ with ⟨he, -⟩ | ⟨k₃, hpr₃, -⟩ | ⟨k₃, hpr₃, rfl⟩
+    · cases he
+    · obtain ⟨e₀, he₀⟩ := plugRet_PE hpr₃ hpe; cases he₀
+    · rcases plugRet_single_eq hpr₃ with ⟨he, -⟩ | ⟨k₄, hpr₄, rfl⟩
+      · cases he
+      · obtain ⟨he, rfl⟩ := plugRet_hole hpr₄
+        cases he; rfl
+  · obtain ⟨e₀, he₀⟩ := plugRet_PE hpr₂ hN; cases he₀
+
+/-- **`(x = (T *)malloc(n)) == NULL`**, the syntax bundled (`ANS`);
+`reach_allocNullG`. -/
+theorem reach_allocNullS {S : ANS} {m₀ : Mem} {n : BitVec 64} {bx al : Nat} {tv : QualType}
+    (hc : NotAsm c) (hE : E.contract "malloc" = Libc.malloc) (hk : ExtOK L E a "malloc" S.fty bg S.es vs m₀)
+    (hrt : S.fty.ret.ty.nonAtomic = .pointer tv) (hvd : fromVoidPtr (.pointer tv) = true)
+    (hvg : fromVoidPtr S.tyg.ty = true) (htC : ∃ t, S.tC.ty = .pointer t)
+    (hab : ∀ abis, ToAbiList L.target (L.comps a.unit) (L.enums a.unit) m₀ ((argTys S.es).zip vs) m₀ abis →
+      abis = [.mk 64 n]) (hn : n ≠ 0)
+    (hok : MemOK m₀) (hfa : m₀.choiceOf m₀.ambNext = none) (hz : NoEmptyExposed m₀)
+    (hK : ∀ b, K b → b < m₀.next) (hKb : ∀ b blk, K b → m₀.blocks b = some blk → blk.alive = true ∧ 0 < blk.size)
+    (hIK : IKeep I K) (hI : I (.expr (.src S.E) c kk a stk m₀, log))
+    (hIc : ∀ s sp, I (s, log) → I (s, log ++ [.extCall "malloc" [.mk 64 n] sp]))
+    (hIr : ∀ s sp hh p, MallocAddr n p →
+      (n ≠ 0 → MallocPlaced (E.area (log ++ [.extCall "malloc" [.mk 64 n] sp]))
+        (callMem L a m₀ "malloc" hh S.fty S.es vs) n.toNat p.toNat) →
+      I (s, log) → I (s, log ++ mallocEvs n p sp))
+    (hW : ∀ c', MallocW c' → W c')
+    (hfs : FnG ⟨L, a⟩ m₀ bg S.f (.src S.f)) (hv : argVals ⟨L, a⟩ m₀ S.es.toList = some vs)
+    (hlv : AsgPVar ⟨L, a⟩ m₀ S.lhs bx al) (hkx : ¬ K bx) (hxs : ∀ blk, m₀.blocks bx = some blk → blk.shared = false)
+    (hnl : NullE S.N)
+    (hamb : ∀ hh p b₁ M, MallocRet m₀ hh ⟨a.unit, S.fty, argTys S.es, vs⟩ n p (.ptr (.amb b₁ m₀.next m₀.ambNext .whole)) M →
+      NullFacts M (.amb b₁ m₀.next m₀.ambNext .whole) ∧
+        NullFacts (storePtrMem M bx 0 (.amb b₁ m₀.next m₀.ambNext .whole)) (.amb b₁ m₀.next m₀.ambNext .whole))
+    (h : ∀ sp hh p q M M' fp, MallocRet m₀ hh ⟨a.unit, S.fty, argTys S.es, vs⟩ n p (.ptr q) M →
+      MallocPlaced (E.area (log ++ [.extCall "malloc" [.mk 64 n] sp])) (callMem L a m₀ "malloc" hh S.fty S.es vs)
+        n.toNat p.toNat →
+      HeapPtr M q m₀.next → HeapBlk M m₀.next n.toNat p.toNat →
+      Observed (storePtrMem M bx 0 q) M' → MemOK M' → Kept K m₀ M' →
+      I (.expr (.val (.int 0) fp) c kk a stk M', log ++ mallocEvs n p sp) →
+      Reach (openLTS L E) I W Q (.expr (.val (.int 0) fp) c kk a stk M', log ++ mallocEvs n p sp)) :
+    Reach (openLTS L E) I W Q (.expr (.src S.E) c kk a stk m₀, log) := by
+  have hrf : ∀ g, tv.ty ≠ .function g := by
+    rcases tv with ⟨t, qs, x⟩
+    cases t <;> simp [fromVoidPtr] at hvd
+    intro g h; cases h
+  obtain ⟨blk₀, hb₀, -, hkd₀⟩ := hk.blk
+  have hpre : ∀ r, EPre ⟨L, a⟩ m₀ S bg bx r → PreOK L E log r a m₀ := fun r h' =>
+    preOK_ext hb₀ hkd₀ (by rw [hE]; exact malloc_preAlways) fun fn args fty' gen' ty' kids y e' hp hkd => by
+      obtain ⟨fpf, kas, hrf', hav, he⟩ := h'.pos hv _ _ _ _ _ _ _ _ hp hkd
+      exact ⟨_, _, _, fpf, kas, hrf', hav, he⟩
+  have hbx : bx ≠ m₀.next := by
+    obtain ⟨blk, hb, -⟩ := hlv.slot
+    intro he; rw [he, hok.fresh _ (Nat.le_refl _)] at hb; cases hb
+  refine reach_mallocCtx (P := EPre ⟨L, a⟩ m₀ S bg bx) μpre hc hE hk hrt hrf hab hok hfa hz hK hKb
+    (fun r h' => h'.not_done)
+    (fun r h' => ⟨hpre r h', (h'.redexes hlv hvg htC).plug, (h'.redexes hlv hvg htC).plugRet,
+      not_exprConflict_of_reads h'.reads, h'.rmwOpen⟩)
+    (fun r h' => h'.pos hv) (fun r h' => h'.progress hv)
+    (fun r h' r₀ x r' m' hp hin hred => h'.step hlv hnl hfs hv hp hin hred)
+    ?_ hIK .src hI hIc hIr hW ?_
+  · intro r fpf kas fp e' h' hp v
+    obtain ⟨kx, kN, -, -, -, rfl⟩ := h'.plug_call hp
+    exact ⟨_, .kid (i := 0) rfl (.kid (i := 1) rfl (.kid (i := 0) rfl .here))⟩
+  · rintro r e' e'' sp hh p v M fp h' ⟨fpf, kas, fp₀, hp, hfp₀⟩ hpr - hret hpl hokM hKt hI'
+    obtain ⟨kx, kN, hpe, hN, ha, rfl⟩ := h'.plug_call hp
+    obtain rfl := plugRet_allocHole hpe hN hpr
+    have hret' := hret
+    rcases hret with ⟨rfl, -⟩ | ⟨-, hp0, -, ⟨q, rfl, hhp, -, hq⟩, hhb, hbo, -⟩
+    · exact absurd rfl hn
+    have hMbx : M.blocks bx = m₀.blocks bx := hbo bx hbx
+    have hlvM := hlv.of_blocks hMbx
+    have hpeM : PE ⟨L, a⟩ M S.lhs kx := by
+      obtain ⟨r, t, l, he, -⟩ := hlv.var
+      rw [he] at hpe ⊢; exact hpe.var_mem
+    have hnf : NullFacts M q ∧ NullFacts (storePtrMem M bx 0 q) q := by
+      rcases hq with rfl | ⟨b₁, -, rfl⟩
+      · obtain ⟨⟨blk, hb, hal, -, -, -, ha', -⟩, -⟩ := hhb
+        have hna : ∀ x, blk.addr = some x → x ≠ 0 := by
+          intro x hx h0; rw [ha'] at hx; cases hx
+          exact hp0 (BitVec.eq_of_toNat_eq (by simpa using h0))
+        exact ⟨NullFacts.blk hb hal hna, NullFacts.blk ((setMem_blocks_ne hbx.symm).trans hb) hal hna⟩
+      · exact hamb hh p b₁ M hret'
+    refine reach_allocPost (S := S) hc hlvM hnl hvg htC hnf.1 hnf.2 hIK hkx
+      (.node (.conv hpeM (reads_settleCall hfp₀)) (hnl.pe hN) ha) hI' fun M' fp' ho hI'' => ?_
+    have hokS : MemOK (storePtrMem M bx 0 q) := hokM.setMem (fun blk hb => hxs blk (hMbx ▸ hb)) 0 _
+    exact h sp hh p q M M' fp' hret' (hpl hn) hhp hhb ho (hokS.observed ho)
+      (hKt.trans ((Kept.setMem hkx _ _).trans (Observed.kept ho))) hI''
+
+end
+
+section
+variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {log : List Event}
+  {a : Act} {c : ExprCont} {kk : Cont} {stk : List Frame} {bg : BlockId} {vs : List Val}
+  {lhs f : Ast.Expr} {es : Array Ast.Expr} {fty : FunType} {gen : Bool} {tyg : QualType} {catg : ValueCat}
+  {lg : SrcPos} {cst fe' : Bool} {rp : List ConvKind} {tC : QualType} {catC : ValueCat} {lC : SrcPos}
+  {tA : QualType} {catA : ValueCat} {lA : SrcPos} {N : Ast.Expr} {fe : Bool} {ty : QualType} {cat : ValueCat}
+  {loc : SrcPos} {m₀ : Mem} {n : BitVec 64} {bx al : Nat} {tv : QualType}
+
+/-- **`(x = (T *)malloc(n)) == NULL`** (module documentation): `x` a
+pointer variable whose slot `bx` is not protected (`AsgPVar`, `¬ K bx`)
+nor shared, `n ≠ 0`, `NULL` as the frontend gives it (`NullE`), the call
+of `malloc` as `reach_mallocCtx` asks, its result converted from `void *`
+(`fromVoidPtr`). Every execution makes the call, stores the pointer `q`
+returned into `x`'s slot and compares `q` with `NULL`, in either order;
+the comparison is false (`NullFacts`: proved for the block pointer
+`malloc` may return, a premise, `hamb`, for the ambiguous pointer). It
+ends with the value 0, in a memory `M'` that is the store's with the
+comparison's observation added (`Observed`). -/
+theorem reach_allocNullG
+    (hc : NotAsm c) (hE : E.contract "malloc" = Libc.malloc) (hk : ExtOK L E a "malloc" fty bg es vs m₀)
+    (hrt : fty.ret.ty.nonAtomic = .pointer tv) (hvd : fromVoidPtr (.pointer tv) = true)
+    (hvg : fromVoidPtr tyg.ty = true) (htC : ∃ t, tC.ty = .pointer t)
+    (hab : ∀ abis, ToAbiList L.target (L.comps a.unit) (L.enums a.unit) m₀ ((argTys es).zip vs) m₀ abis →
+      abis = [.mk 64 n]) (hn : n ≠ 0)
+    (hok : MemOK m₀) (hfa : m₀.choiceOf m₀.ambNext = none) (hz : NoEmptyExposed m₀)
+    (hK : ∀ b, K b → b < m₀.next) (hKb : ∀ b blk, K b → m₀.blocks b = some blk → blk.alive = true ∧ 0 < blk.size)
+    (hIK : IKeep I K)
+    (hI : I (.expr (.src (allocNullE lhs f es fty gen tyg catg lg cst fe' rp tC catC lC tA catA lA N fe ty cat loc))
+      c kk a stk m₀, log))
+    (hIc : ∀ s sp, I (s, log) → I (s, log ++ [.extCall "malloc" [.mk 64 n] sp]))
+    (hIr : ∀ s sp hh p, MallocAddr n p →
+      (n ≠ 0 → MallocPlaced (E.area (log ++ [.extCall "malloc" [.mk 64 n] sp]))
+        (callMem L a m₀ "malloc" hh fty es vs) n.toNat p.toNat) →
+      I (s, log) → I (s, log ++ mallocEvs n p sp))
+    (hW : ∀ c', MallocW c' → W c')
+    (hfs : FnG ⟨L, a⟩ m₀ bg f (.src f)) (hv : argVals ⟨L, a⟩ m₀ es.toList = some vs)
+    (hlv : AsgPVar ⟨L, a⟩ m₀ lhs bx al) (hkx : ¬ K bx) (hxs : ∀ blk, m₀.blocks bx = some blk → blk.shared = false)
+    (hnl : NullE N)
+    (hamb : ∀ hh p b₁ M, MallocRet m₀ hh ⟨a.unit, fty, argTys es, vs⟩ n p (.ptr (.amb b₁ m₀.next m₀.ambNext .whole)) M →
+      NullFacts M (.amb b₁ m₀.next m₀.ambNext .whole) ∧
+        NullFacts (storePtrMem M bx 0 (.amb b₁ m₀.next m₀.ambNext .whole)) (.amb b₁ m₀.next m₀.ambNext .whole))
+    (h : ∀ sp hh p q M M' fp, MallocRet m₀ hh ⟨a.unit, fty, argTys es, vs⟩ n p (.ptr q) M →
+      MallocPlaced (E.area (log ++ [.extCall "malloc" [.mk 64 n] sp])) (callMem L a m₀ "malloc" hh fty es vs)
+        n.toNat p.toNat →
+      HeapPtr M q m₀.next → HeapBlk M m₀.next n.toNat p.toNat →
+      Observed (storePtrMem M bx 0 q) M' → MemOK M' → Kept K m₀ M' →
+      I (.expr (.val (.int 0) fp) c kk a stk M', log ++ mallocEvs n p sp) →
+      Reach (openLTS L E) I W Q (.expr (.val (.int 0) fp) c kk a stk M', log ++ mallocEvs n p sp)) :
+    Reach (openLTS L E) I W Q
+      (.expr (.src (allocNullE lhs f es fty gen tyg catg lg cst fe' rp tC catC lC tA catA lA N fe ty cat loc))
+        c kk a stk m₀, log) :=
+  reach_allocNullS (S := ⟨lhs, f, es, fty, gen, tyg, catg, lg, cst, fe', rp, tC, catC, lC, tA, catA, lA, N, fe, ty,
+    cat, loc⟩) hc hE hk hrt hvd hvg htC hab hn hok hfa hz hK hKb hIK hI hIc hIr hW hfs hv hlv hkx hxs hnl hamb h
+
+/-- **`if ((x = (T *)malloc(n)) == NULL) t else e`** (`reach_allocNullG`):
+the `else` branch, from the memory after the store and the comparison's
+observation. -/
+theorem reach_iteAllocNull {t e : Stmt}
+    (hE : E.contract "malloc" = Libc.malloc) (hk : ExtOK L E a "malloc" fty bg es vs m₀)
+    (hrt : fty.ret.ty.nonAtomic = .pointer tv) (hvd : fromVoidPtr (.pointer tv) = true)
+    (hvg : fromVoidPtr tyg.ty = true) (htC : ∃ t, tC.ty = .pointer t)
+    (hab : ∀ abis, ToAbiList L.target (L.comps a.unit) (L.enums a.unit) m₀ ((argTys es).zip vs) m₀ abis →
+      abis = [.mk 64 n]) (hn : n ≠ 0)
+    (hok : MemOK m₀) (hfa : m₀.choiceOf m₀.ambNext = none) (hz : NoEmptyExposed m₀)
+    (hK : ∀ b, K b → b < m₀.next) (hKb : ∀ b blk, K b → m₀.blocks b = some blk → blk.alive = true ∧ 0 < blk.size)
+    (hIK : IKeep I K)
+    (hI : I (.stmt (.ite (allocNullE lhs f es fty gen tyg catg lg cst fe' rp tC catC lC tA catA lA N fe ty cat loc)
+      t e) kk a stk m₀, log))
+    (hIc : ∀ s sp, I (s, log) → I (s, log ++ [.extCall "malloc" [.mk 64 n] sp]))
+    (hIr : ∀ s sp hh p, MallocAddr n p →
+      (n ≠ 0 → MallocPlaced (E.area (log ++ [.extCall "malloc" [.mk 64 n] sp]))
+        (callMem L a m₀ "malloc" hh fty es vs) n.toNat p.toNat) →
+      I (s, log) → I (s, log ++ mallocEvs n p sp))
+    (hW : ∀ c', MallocW c' → W c')
+    (hfs : FnG ⟨L, a⟩ m₀ bg f (.src f)) (hv : argVals ⟨L, a⟩ m₀ es.toList = some vs)
+    (hlv : AsgPVar ⟨L, a⟩ m₀ lhs bx al) (hkx : ¬ K bx) (hxs : ∀ blk, m₀.blocks bx = some blk → blk.shared = false)
+    (hnl : NullE N)
+    (hamb : ∀ hh p b₁ M, MallocRet m₀ hh ⟨a.unit, fty, argTys es, vs⟩ n p (.ptr (.amb b₁ m₀.next m₀.ambNext .whole)) M →
+      NullFacts M (.amb b₁ m₀.next m₀.ambNext .whole) ∧
+        NullFacts (storePtrMem M bx 0 (.amb b₁ m₀.next m₀.ambNext .whole)) (.amb b₁ m₀.next m₀.ambNext .whole))
+    (h : ∀ sp hh p q M M', MallocRet m₀ hh ⟨a.unit, fty, argTys es, vs⟩ n p (.ptr q) M →
+      MallocPlaced (E.area (log ++ [.extCall "malloc" [.mk 64 n] sp])) (callMem L a m₀ "malloc" hh fty es vs)
+        n.toNat p.toNat →
+      HeapPtr M q m₀.next → HeapBlk M m₀.next n.toNat p.toNat →
+      Observed (storePtrMem M bx 0 q) M' → MemOK M' → Kept K m₀ M' →
+      I (.stmt e kk a stk M', log ++ mallocEvs n p sp) →
+      Reach (openLTS L E) I W Q (.stmt e kk a stk M', log ++ mallocEvs n p sp)) :
+    Reach (openLTS L E) I W Q
+      (.stmt (.ite (allocNullE lhs f es fty gen tyg catg lg cst fe' rp tC catC lC tA catA lA N fe ty cat loc) t e)
+        kk a stk m₀, log) :=
+  Only.reachK ⟨.iteS, by intro l s hs; cases hs <;> simp_all⟩ hI <|
+    reach_allocNullG notAsm_ite hE hk hrt hvd hvg htC hab hn hok hfa hz hK hKb hIK (hIK.same rfl rfl hI) hIc hIr hW
+      hfs hv hlv hkx hxs hnl hamb fun sp hh p q M M' fp hr hpl hhp hhb ho hokM hKt hI' => by
+        refine Only.reachK only_iteV hI' ?_
+        simp only [ne_eq, not_true_eq_false, ↓reduceIte]
+        exact h sp hh p q M M' hr hpl hhp hhb ho hokM hKt (hIK.same rfl rfl hI')
+
+end
+
 end VerifiedCC.Logic.VCG
