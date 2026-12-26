@@ -12,7 +12,7 @@ The postlude state of a statement expression at statement position
 (`SEPost`) is not typed as a source expression (its statement expression
 is no `Typed` node), so `MRAt.decomp` does not apply to it. Its lowered
 code is at most that of its `.void` value, whose decomposition does not
-need the node's typing (`sePost_decomp`).
+need the node's typing (`MRAt.decomp_val`, at any flags: `sePost_decomp`).
 
 Owner: gnu-ext.
 -/
@@ -23,24 +23,23 @@ open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC
 open VerifiedCC.Proof.CStep VerifiedCC.Proof.Progress VerifiedCC.Frontend
 
 section
-variable {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Typed.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {vo : Bool}
-variable (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums)
-include hA hE
+variable {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Typed.Ctx} {ρ : Cfg.Temps} {m : C.Mem}
 
-theorem sePost_decomp {fl e n code r n'} (hp : SEPost e) (hm : MRAt X G ρ m fl e n code r n') (hc : code ≠ []) :
-    DecompAt L a X G Y ρ m fl vo e n code (MRPAt X G fl n r n') := by
+theorem sePost_decomp {F : Progress.Flags} {e n code r n'} (hp : SEPost e) (hm : MRAt X G ρ m F.fl e n code r n') (hc : code ≠ []) :
+    DecompAt L a X G Y ρ m F e n code (MRPAt X G F.fl n r n') := by
+  obtain ⟨_, _, _, _⟩ := F
   cases hp with
   | conv =>
     cases hm
     all_goals try simp_all
     rename_i h
-    exact dec_pass (isCtx_one _ _) (Nat.le_refl _) hc (fun h0 => MRAt.decomp hA hE h h0 .val .val)
+    exact dec_pass (isCtx_one _ _) (Nat.le_refl _) hc (fun h0 => MRAt.decomp_val h h0 .val .val)
       fun _ _ _ _ h _ => .toVoid h
   | comma =>
     cases hm
     all_goals try simp_all
     rename_i hn hb
-    exact (DecompAt.lift (IsCtx.seqd _ _ _) hn (MRAt.decomp hA hE hb hc .val .val) (rest := [])
+    exact (DecompAt.lift (IsCtx.seqd _ _ _) hn (MRAt.decomp_val hb hc .val .val) (rest := [])
       fun _ _ _ _ h _ => by simpa using MRAt.commaRight hn h).code (by simp)
 
 end

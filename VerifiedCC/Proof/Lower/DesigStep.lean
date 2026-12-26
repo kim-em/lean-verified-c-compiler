@@ -39,7 +39,7 @@ theorem inArgs_pres {L : C.Linked} {m m' : C.Mem} {u d body args vs dest} (h : C
   | mem _ ha _ _ _ _ _ _ h => exact (CStep.ofAbi_pres ha).trans (CStep.ofAbiList_pres h)
 
 /-- The memory invariant of a state's memory, from the progress invariant. -/
-theorem minv_of_sinv {fl vo : Bool} {L : C.Linked} : ∀ {s : C.State} {m : C.Mem}, Progress.SInvAt ⟨fl, vo, false⟩ L s → memOf s = some m → C.MInv m
+theorem minv_of_sinv {am : Bool} {fl vo : Bool} {L : C.Linked} : ∀ {s : C.State} {m : C.Mem}, Progress.SInvAt ⟨fl, vo, false, am⟩ L s → memOf s = some m → C.MInv m
   | .stmt .., _, h, hm | .expr .., _, h, hm | .ret .., _, h, hm => by cases hm; exact h.1.1
   | .wait .., _, h, hm => by cases hm; exact h.1
   | .emit _ s, _, h, hm => minv_of_sinv (s := s) h hm
@@ -75,8 +75,8 @@ DesigMem.lean), under `ObjsVolOK` (the objects a step allocates have
 successor with a memory: the allocations are of those objects or of
 no declared type, and the other operations keep each block's declared
 type, size and kind. -/
-theorem memGrow_step (hV : ObjsVolOK ps)
-    {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') {fl : Bool} (hinv : InvAt fl vo ps s) :
+theorem memGrow_step {am : Bool} (hV : ObjsVolOK ps)
+    {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') {fl : Bool} (hinv : InvAt ⟨fl, vo, false, am⟩ ps s) :
     ∀ m', memOf s' = some m' → ∃ m, memOf s = some m ∧ TyGrow m m' ∧ NVBack m m' := by
   have hw : ∀ m, memOf s = some m → C.MInv m := fun _ hm => minv_of_sinv hinv.sinv hm
   have kp : ∀ {m m'}, memOf s = some m → TyKeep m m' → ∃ m, memOf s = some m ∧ TyGrow m m' ∧ NVBack m m' :=
@@ -101,14 +101,8 @@ theorem memGrow_step (hV : ObjsVolOK ps)
     obtain ⟨-, -, P, B, -, he | ⟨-, E₀, body, hp, -⟩, -⟩ := hinv.sinv
     · exact ((Progress.plug_GR hpl.plug he).1.not_volRMW hv).elim
     · exact ((sePre_pos hp hpl.plug).no_volRMW hv).elim
-  | atomic _ hpl _ ha =>
-    obtain ⟨-, -, P, B, -, he | ⟨-, E₀, body, hp, -⟩, -⟩ := hinv.sinv
-    · exact ((Progress.plug_GR hpl.plug.choose_spec.1 he).1.not_atomicStep ha).elim
-    · exact ((sePre_pos hp hpl.plug.choose_spec.1).no_atomic ha).elim
-  | atomicVol _ hpl hv =>
-    obtain ⟨-, -, P, B, -, he | ⟨-, E₀, body, hp, -⟩, -⟩ := hinv.sinv
-    · exact ((Progress.plug_GR hpl.plug.choose_spec.1 he).1.not_atomicVolStep hv).elim
-    · exact ((sePre_pos hp hpl.plug.choose_spec.1).no_atomicVol hv).elim
+  | atomic _ _ _ ha => cases hm'; exact kp rfl (TyKeep.atomicStep ha)
+  | atomicVol _ _ hv => cases hm'; exact kp rfl (TyKeep.atomicVolStep hv)
   | call _ hc =>
     cases hc with
     | internal _ _ _ _ _ _ _ hdef _ _ _ _ _ _ hb | internalVol _ _ _ _ _ _ _ hdef _ _ _ _ _ _ hb =>
@@ -198,22 +192,22 @@ theorem memGrow_step (hV : ObjsVolOK ps)
     (split at hm' <;> (cases hm'; exact kp rfl (TyKeep.refl _)))
 
 /-- **D1 along every C step.** -/
-theorem volDeclOK_step (hV : ObjsVolOK ps)
-    {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') {fl : Bool} (hinv : InvAt fl vo ps s)
+theorem volDeclOK_step {am : Bool} (hV : ObjsVolOK ps)
+    {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') {fl : Bool} (hinv : InvAt ⟨fl, vo, false, am⟩ ps s)
     (hd : ∀ m, memOf s = some m → VolDeclOK m) : ∀ m, memOf s' = some m → VolDeclOK m := fun _ hm' => by
   obtain ⟨m, hm, -, hk⟩ := memGrow_step hV h hinv _ hm'
   exact (hd m hm).back hk
 
 /-- **The symbols' blocks' types along every C step.** -/
-theorem globalTys_step (hV : ObjsVolOK ps)
-    {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') {fl : Bool} (hinv : InvAt fl vo ps s)
+theorem globalTys_step {am : Bool} (hV : ObjsVolOK ps)
+    {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') {fl : Bool} (hinv : InvAt ⟨fl, vo, false, am⟩ ps s)
     (hg : ∀ m, memOf s = some m → GlobalTys (srcL ps) m) : ∀ m, memOf s' = some m → GlobalTys (srcL ps) m := fun _ hm' => by
   obtain ⟨m, hm, hk, -⟩ := memGrow_step hV h hinv _ hm'
   exact (hg m hm).grow hk
 
 /-- **`VolSyms` along every C step** (c-2a-ii settled item 30). -/
-theorem volSyms_step (hV : ObjsVolOK ps)
-    {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') {fl : Bool} (hinv : InvAt fl vo ps s)
+theorem volSyms_step {am : Bool} (hV : ObjsVolOK ps)
+    {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') {fl : Bool} (hinv : InvAt ⟨fl, vo, false, am⟩ ps s)
     (hg : ∀ m, memOf s = some m → VolSyms (srcL ps) m) : ∀ m, memOf s' = some m → VolSyms (srcL ps) m := fun _ hm' => by
   obtain ⟨m, hm, -, hk⟩ := memGrow_step hV h hinv _ hm'
   exact (hg m hm).back hk
@@ -227,8 +221,8 @@ keep their result objects, units and definitions, and for the one a call
 in starts, `InArgs.mem` supplies a destination block the memory has,
 with no volatile hit on the result's bytes at the potential positions of
 its result pointer (`resDestOK_startIn`). -/
-theorem resDests_step (hV : ObjsVolOK ps)
-    {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') {fl : Bool} (hinv : InvAt fl vo ps s) :
+theorem resDests_step {am : Bool} (hV : ObjsVolOK ps)
+    {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') {fl : Bool} (hinv : InvAt ⟨fl, vo, false, am⟩ ps s) :
     ∀ m', memOf s' = some m' → ResDests (srcL ps) m' s' := by
   intro m' hm'
   obtain ⟨m, hm, hg, hk⟩ := memGrow_step hV h hinv _ hm'
@@ -355,8 +349,8 @@ step**: the memory keeps each block's declared type, size and kind
 (`memGrow_step`, `TyGrow`), and every block a step binds is a fresh one
 of the declared type of the object it binds (`allocLocals_tys`,
 `bindParams_tys`, `enter_tys`). -/
-theorem localTys_step (hV : ObjsVolOK ps)
-    {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') {fl : Bool} (hinv : InvAt fl vo ps s) :
+theorem localTys_step {am : Bool} (hV : ObjsVolOK ps)
+    {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') {fl : Bool} (hinv : InvAt ⟨fl, vo, false, am⟩ ps s) :
     StateLocalTys (srcL ps) s' := by
   set_option linter.unusedSimpArgs false in
   refine stateLocalTys_iff.2 fun m' hm' => ?_
@@ -480,9 +474,9 @@ automatic object of the activation (`GoodCAt`'s `.init` link) with a
 volatile part, so of case (b) of `AutoVolOK` (`AutoVolTy`, never
 `const`), and its block is writable storage of its declared type
 (`InvAt.localTys`), none of whose bits is `const`. -/
-theorem InvAt.initWritable {vo fl : Bool} {ps : List Program} [Profiles ps] (hV : ObjsVolOK ps)
+theorem InvAt.initWritable {am : Bool} {vo fl : Bool} {ps : List Program} [Profiles ps] (hV : ObjsVolOK ps)
     {e : C.RExpr} {b : C.BlockId} {off : Nat} {ty : QualType} {k : C.Cont} {a : C.Act} {stk : List C.Frame} {m : C.Mem}
-    (h : InvAt fl vo ps (.expr e (.init b off ty) k a stk m)) (hvol : ty.quals.volatile = true) :
+    (h : InvAt ⟨fl, vo, false, am⟩ ps (.expr e (.init b off ty) k a stk m)) (hvol : ty.quals.volatile = true) :
     ∀ blk, m.blocks b = some blk → ∀ n, blk.WritableBytes off n := by
   obtain ⟨_, hact, P, _, hP, _, _, _, hgc, _⟩ := h.sinv
   obtain ⟨-, -, x, lv, path, -, hxb, hlv, hsub⟩ := hgc.resolve_right (fun h => nomatch h.1)
