@@ -21,7 +21,10 @@ import TrackerTheorems.Logic.NoCall
   the return (`reach_nestEnter`), the innermost state is the call's run (`CallRun`) or a spine
   source, and the siblings read at `m₀` in every memory of the run. After it
   (`reach_nestPost`), the innermost state is a value, the context's at that node (`NestVal`),
-  and the siblings read in the return memory as at `m₀` (`NestStable`).
+  and the siblings read in the return memory as at `m₀` (`NestStable`). `OpReach.nest` makes
+  it an operand of `&&`/`||`; `reach_callRunG` is the call alone (`OneCall.here`).
+* Over the frame (`FrB`): `reach_vcg_nestG`, `OpReach.vcg_nest`, `OpReach.vcg_pure`, and
+  `reach_vcg_andG`/`reach_vcg_orG` for operands that leave no store pending.
 
 ## Limits
 
@@ -2740,6 +2743,234 @@ theorem reach_nestG {Pre : List Event → List Val → Mem → Prop}
   exact reach_nestPost hIK hw.settleCall hc ⟨hO, v, hv⟩
     (fun v fp hfp hv hI => h M₁ w log' _ v _ fp hrel hpo hok₂ hfp hv hI) r''
     (hnt'.toPost R (hstab M₁ w log' _ hrel hpo) (reads_settleCall hfp)) hI₂
+end
+
+section
+variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {a : Act}
+  {m₀ : Mem} {f : Ast.Expr} {es : Array Ast.Expr} {fty : FunType} {gen : Bool}
+  {tyg : QualType} {catg : ValueCat} {lg : SrcPos} {bg : BlockId} {vs : List Val}
+  {Pre : List Event → List Val → Mem → Prop}
+  {Post : List Event → List Val → Mem → Val → List Event → Mem → Prop}
+  {u : Nat} {sym : String} {d : FunctionDecl} {b : FunctionBody}
+
+theorem NestVal.here_inv {w v : Val} {M M' : Mem} {X : Ctx}
+    (h : NestVal X m₀ M (callGE f es fty gen tyg catg lg) (callGE f es fty gen tyg catg lg) w v M') :
+    v = w ∧ M' = M := by
+  cases h; exact ⟨rfl, rfl⟩
+
+/-- **The call alone** (`OneCall.here`) under a wrapper: PR3a/PR3b's whole-expression rule
+with a `CallRun`. -/
+theorem reach_callRunG {wr : Wrap} {c : ExprCont} {kk : Cont} {stk : List Frame} {log : List Event}
+    (hc : NotAsm c) (hw : wr.PendFree) (R : CallRun L a m₀ f es fty gen tyg catg lg bg vs)
+    (hS : OpenSpec L E I W u d b Pre Post) (hstk : Internal stk)
+    (hk : ∀ M₁, R.Rel M₁ → CallOK L a u sym d b fty bg es vs M₁)
+    (hIK : IKeep I K) (hK : ∀ M₁, R.Rel M₁ → ∀ b, K b → b < M₁.next)
+    (hI : I (.expr (wr.plug (.src (callGE f es fty gen tyg catg lg))) c kk a stk m₀, log))
+    (hpre : ∀ M₁, R.Rel M₁ → Pre log vs M₁)
+    (hsc : ∀ M₁ w log' M, R.Rel M₁ → Post log vs M₁ w log' M → ScalarVal w)
+    (h : ∀ M₁ w log' M fp, R.Rel M₁ → Post log vs M₁ w log' M → MemOK M → Reads fp →
+      I (.expr (wr.settleCall.plug (.val w fp)) c kk a stk M, log') →
+      Reach (openLTS L E) I W Q (.expr (wr.settleCall.plug (.val w fp)) c kk a stk M, log')) :
+    Reach (openLTS L E) I W Q (.expr (wr.plug (.src (callGE f es fty gen tyg catg lg))) c kk a stk m₀, log) :=
+  reach_nestG hc hw .here .here rfl R hS hstk hk hIK hK hI hpre hsc (fun _ _ => .here) (fun _ _ _ _ _ _ => .here)
+    (fun _ w' _ M' _ _ => ⟨w', M', .here⟩)
+    fun M₁ w log' M v M' fp hrel hpo hok hfp hv hI' => by
+      obtain ⟨rfl, rfl⟩ := hv.here_inv
+      exact h M₁ _ log' _ fp hrel hpo hok hfp hI'
+
+/-- **A one-call context is an operand** (`OpReach`), from one memory `m₀` and trace `log₀`:
+its value `z` is the context's at the call's result (`NestVal`), with no store pending. -/
+theorem OpReach.nest (hIK : IKeep I K) {e : Ast.Expr} {log₀ : List Event}
+    (hO : OneCall (callGE f es fty gen tyg catg lg) e)
+    (hsib : NestSibs ⟨L, a⟩ m₀ (callGE f es fty gen tyg catg lg) e) (ha : AsgFree e = true)
+    (R : CallRun L a m₀ f es fty gen tyg catg lg bg vs)
+    (hS : OpenSpec L E I W u d b Pre Post)
+    (hk : ∀ M₁, R.Rel M₁ → CallOK L a u sym d b fty bg es vs M₁)
+    (hK : ∀ M₁, R.Rel M₁ → ∀ b, K b → b < M₁.next)
+    (hpre : ∀ M₁, R.Rel M₁ → Pre log₀ vs M₁)
+    (hsc : ∀ M₁ w log' M, R.Rel M₁ → Post log₀ vs M₁ w log' M → ScalarVal w)
+    (hst₀ : ∀ M₁, R.Rel M₁ → NestStable ⟨L, a⟩ m₀ M₁ (callGE f es fty gen tyg catg lg) e)
+    (hstab : ∀ M₁ w log' M, R.Rel M₁ → Post log₀ vs M₁ w log' M →
+      NestStable ⟨L, a⟩ m₀ M (callGE f es fty gen tyg catg lg) e)
+    (hdef : ∀ M₁ w log' M, R.Rel M₁ → Post log₀ vs M₁ w log' M →
+      ∃ v M', NestVal ⟨L, a⟩ m₀ M (callGE f es fty gen tyg catg lg) e w v M')
+    (hint : ∀ M₁ w log' M v M', R.Rel M₁ → Post log₀ vs M₁ w log' M →
+      NestVal ⟨L, a⟩ m₀ M (callGE f es fty gen tyg catg lg) e w v M' → ∃ z : Int, v = .int z) :
+    OpReach L E I W Q a e (fun M log => M = m₀ ∧ log = log₀) fun z ps M' log' => ps = [] ∧
+      ∃ M₁ w, R.Rel M₁ ∧ Post log₀ vs M₁ w log' M' ∧ MemOK M' ∧
+        NestVal ⟨L, a⟩ m₀ M' (callGE f es fty gen tyg catg lg) e w (.int z) M' := by
+  intro w c k stk M log hc hstk hw ⟨hM, hl⟩ hI hcont
+  subst hM hl
+  refine reach_nestG hc hw hO hsib ha R hS hstk hk hIK hK hI hpre hsc hst₀ hstab hdef
+    fun M₁ w' log' M v M' fp hrel hpo hok hfp hv hI' => ?_
+  obtain ⟨z, rfl⟩ := hint _ _ _ _ _ _ hrel hpo hv
+  cases hv.mem
+  exact hcont _ [] _ (.inr rfl) (.nil _) z fp M log' ⟨rfl, M₁, w', hrel, hpo, hok, hv⟩ hI'
+
+/-- **`reach_nestG` over the frame** (design 5, sign-off (e)): the frame holds in every memory
+of the call's run; the callee's postcondition gives its effect on the caller's memory
+(`hPK`), and the frame holds after the return at the moved entry memory, the slots whose
+block the call wrote forgotten. -/
+theorem reach_vcg_nestG {m₀' : Mem} {S : List Scope} {e : Ast.Expr} {wr : Wrap} {c : ExprCont} {kk : Cont}
+    {stk : List Frame} {log : List Event}
+    (hc : NotAsm c) (hw : wr.PendFree) (hO : OneCall (callGE f es fty gen tyg catg lg) e)
+    (hsib : NestSibs ⟨L, a⟩ m₀ (callGE f es fty gen tyg catg lg) e) (ha : AsgFree e = true)
+    (R : CallRun L a m₀ f es fty gen tyg catg lg bg vs)
+    (hF : ∀ M₁, R.Rel M₁ → FrB true L m₀' a S M₁)
+    (hS : OpenSpec L E I W u d b Pre Post) (hstk : Internal stk)
+    (hk : ∀ M₁, R.Rel M₁ → CallOK L a u sym d b fty bg es vs M₁)
+    (hIK : IKeep I K) (hK : ∀ b, K b → b < m₀'.next)
+    (hI : I (.expr (wr.plug (.src e)) c kk a stk m₀, log))
+    (hpre : ∀ M₁, R.Rel M₁ → Pre log vs M₁)
+    (hsc : ∀ M₁ w log' M, R.Rel M₁ → Post log vs M₁ w log' M → ScalarVal w)
+    (hst₀ : ∀ M₁, R.Rel M₁ → NestStable ⟨L, a⟩ m₀ M₁ (callGE f es fty gen tyg catg lg) e)
+    (hstab : ∀ M₁ w log' M, R.Rel M₁ → Post log vs M₁ w log' M →
+      NestStable ⟨L, a⟩ m₀ M (callGE f es fty gen tyg catg lg) e)
+    (hdef : ∀ M₁ w log' M, R.Rel M₁ → Post log vs M₁ w log' M →
+      ∃ v M', NestVal ⟨L, a⟩ m₀ M (callGE f es fty gen tyg catg lg) e w v M')
+    (bs : List BlockId) (hPK : ∀ M₁ w log' M, R.Rel M₁ → Post log vs M₁ w log' M → ∃ cs, KeepsOn M₁ M bs cs)
+    (h : ∀ M₁ w log' M v fp cs, R.Rel M₁ → Post log vs M₁ w log' M → KeepsOn M₁ M bs cs →
+      FrB true L (overlay m₀' M bs cs) a (forget S bs) M → Reads fp →
+      NestVal ⟨L, a⟩ m₀ M (callGE f es fty gen tyg catg lg) e w v M →
+      I (.expr (wr.settleCall.plug (.val v fp)) c kk a stk M, log') →
+      Reach (openLTS L E) I W Q (.expr (wr.settleCall.plug (.val v fp)) c kk a stk M, log')) :
+    Reach (openLTS L E) I W Q (.expr (wr.plug (.src e)) c kk a stk m₀, log) :=
+  reach_nestG hc hw hO hsib ha R hS hstk hk hIK
+    (fun M₁ hrel b hb => Nat.lt_of_lt_of_le (hK b hb) (hF M₁ hrel).base.chain.next_le) hI hpre hsc hst₀ hstab hdef
+    fun M₁ w log' M v M' fp hrel hpo hok hfp hv hI' => by
+      cases hv.mem
+      obtain ⟨cs, hC⟩ := hPK M₁ w log' M hrel hpo
+      exact h M₁ w log' M v fp cs hrel hpo hC ((hF M₁ hrel).overwrite hC hok) hfp hv hI'
+
+/-- **`OpReach.nest` over the frame**: the frame after the return is in the result. -/
+theorem OpReach.vcg_nest (hIK : IKeep I K) {m₀' : Mem} {S : List Scope} {e : Ast.Expr} {log₀ : List Event}
+    (hO : OneCall (callGE f es fty gen tyg catg lg) e)
+    (hsib : NestSibs ⟨L, a⟩ m₀ (callGE f es fty gen tyg catg lg) e) (ha : AsgFree e = true)
+    (R : CallRun L a m₀ f es fty gen tyg catg lg bg vs)
+    (hF : ∀ M₁, R.Rel M₁ → FrB true L m₀' a S M₁)
+    (hS : OpenSpec L E I W u d b Pre Post)
+    (hk : ∀ M₁, R.Rel M₁ → CallOK L a u sym d b fty bg es vs M₁)
+    (hK : ∀ b, K b → b < m₀'.next)
+    (hpre : ∀ M₁, R.Rel M₁ → Pre log₀ vs M₁)
+    (hsc : ∀ M₁ w log' M, R.Rel M₁ → Post log₀ vs M₁ w log' M → ScalarVal w)
+    (hst₀ : ∀ M₁, R.Rel M₁ → NestStable ⟨L, a⟩ m₀ M₁ (callGE f es fty gen tyg catg lg) e)
+    (hstab : ∀ M₁ w log' M, R.Rel M₁ → Post log₀ vs M₁ w log' M →
+      NestStable ⟨L, a⟩ m₀ M (callGE f es fty gen tyg catg lg) e)
+    (hdef : ∀ M₁ w log' M, R.Rel M₁ → Post log₀ vs M₁ w log' M →
+      ∃ v M', NestVal ⟨L, a⟩ m₀ M (callGE f es fty gen tyg catg lg) e w v M')
+    (hint : ∀ M₁ w log' M v M', R.Rel M₁ → Post log₀ vs M₁ w log' M →
+      NestVal ⟨L, a⟩ m₀ M (callGE f es fty gen tyg catg lg) e w v M' → ∃ z : Int, v = .int z)
+    (bs : List BlockId) (hPK : ∀ M₁ w log' M, R.Rel M₁ → Post log₀ vs M₁ w log' M → ∃ cs, KeepsOn M₁ M bs cs) :
+    OpReach L E I W Q a e (fun M log => M = m₀ ∧ log = log₀) fun z ps M' log' => ps = [] ∧
+      ∃ M₁ w cs, R.Rel M₁ ∧ Post log₀ vs M₁ w log' M' ∧ KeepsOn M₁ M' bs cs ∧
+        FrB true L (overlay m₀' M' bs cs) a (forget S bs) M' ∧
+        NestVal ⟨L, a⟩ m₀ M' (callGE f es fty gen tyg catg lg) e w (.int z) M' := by
+  intro w c k stk M log hc hstk hw ⟨hM, hl⟩ hI hcont
+  subst hM hl
+  refine reach_vcg_nestG hc hw hO hsib ha R hF hS hstk hk hIK hK hI hpre hsc hst₀ hstab hdef bs hPK
+    fun M₁ w' log' M v fp cs hrel hpo hC hF' hfp hv hI' => ?_
+  obtain ⟨z, rfl⟩ := hint _ _ _ _ _ _ hrel hpo hv
+  exact hcont _ [] _ (.inr rfl) (.nil _) z fp M log' ⟨rfl, M₁, w', cs, hrel, hpo, hC, hF', hv⟩ hI'
+end
+
+section
+variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {a : Act}
+
+theorem OpReach.mono {A : Ast.Expr} {Pre : Mem → List Event → Prop}
+    {P P' : Int → List PendStore → Mem → List Event → Prop} (h : OpReach L E I W Q a A Pre P)
+    (hP : ∀ z ps M log, P z ps M log → P' z ps M log) : OpReach L E I W Q a A Pre P' :=
+  fun w c k stk M log hc hstk hw hpre hI hcont => h w c k stk M log hc hstk hw hpre hI
+    fun w₁ ps w' h₁ h₂ z fp M' log' hp hI' => hcont w₁ ps w' h₁ h₂ z fp M' log' (hP _ _ _ _ hp) hI'
+
+theorem PendsFired.nil_eq {M M' : Mem} (h : PendsFired [] M M') : M' = M := by
+  cases h with
+  | nil => rfl
+  | fire i st hi => simp at hi
+
+theorem perm_nil_append {psf ps' : List PendStore} (h : ([] : List PendStore).Perm (psf ++ ps')) :
+    psf = [] ∧ ps' = [] := by
+  have := List.perm_nil.mp h.symm
+  simpa using this
+
+/-- **The pure leaf over the frame**: the frame, in `Pre`, holds at the value (the memory is
+unchanged). -/
+theorem OpReach.vcg_pure (hIK : IKeep I K) {A : Ast.Expr} {Pre : Mem → List Event → Prop}
+    (hv : ∀ M log, Pre M log → (pureVal ⟨L, a⟩ M A).isSome) :
+    OpReach L E I W Q a A (fun M log => (∃ m₀' S', FrB true L m₀' a S' M) ∧ Pre M log)
+      fun z ps M' log' => ps = [] ∧ (∃ m₀' S', FrB true L m₀' a S' M') ∧ Pre M' log' ∧
+        pureVal ⟨L, a⟩ M' A = some z :=
+  (OpReach.pure hIK fun M log h => hv M log h.2).mono fun _ _ _ _ ⟨h₁, ⟨hF, hp⟩, h₃⟩ => ⟨h₁, hF, hp, h₃⟩
+
+/-- **`A && B` over the frame** (`reach_andG`), for operands that leave no store pending and
+give the frame at their values: the frame holds at the result. -/
+theorem reach_vcg_andG {A B : Ast.Expr} {ty : QualType} {cat : ValueCat} {l : SrcPos}
+    {Pre : Mem → List Event → Prop} {PA : Int → List PendStore → Mem → List Event → Prop}
+    {PB : Mem → List Event → Int → List PendStore → Mem → List Event → Prop}
+    (hIK : IKeep I K)
+    (hA : OpReach L E I W Q a A Pre PA)
+    (hAF : ∀ z ps M log, PA z ps M log → ps = [] ∧ ∃ m₀' S', FrB true L m₀' a S' M)
+    (hB : ∀ z M log, PA z [] M log → z ≠ 0 →
+      OpReach L E I W Q a B (fun M' log' => M' = M ∧ log' = log) (PB M log))
+    (hBF : ∀ M₁ log₁ y psB MB log', PB M₁ log₁ y psB MB log' → psB = [] ∧ ∃ m₀' S', FrB true L m₀' a S' MB) :
+    OpReach L E I W Q a (.mk (.logAnd A B) ty cat l) Pre fun r ps' M' log' => ps' = [] ∧
+      (∃ m₀' S', FrB true L m₀' a S' M') ∧
+      ((PA 0 [] M' log' ∧ r = 0) ∨
+        ∃ z M₁ log₁ y, PA z [] M₁ log₁ ∧ z ≠ 0 ∧ PB M₁ log₁ y [] M' log' ∧ r = if y ≠ 0 then 1 else 0) := by
+  refine (reach_andG (PB := PB) hIK hA (fun z ps M log h => ?_) (fun z ps M log M₁ hPA hpf hz => ?_)
+    (fun M₁ log₁ y psB MB log' h => ?_)).mono ?_
+  · obtain ⟨rfl, -⟩ := hAF _ _ _ _ h
+    exact ⟨by simp [PendsLive], by simp [PendsOut]⟩
+  · obtain ⟨rfl, -⟩ := hAF _ _ _ _ hPA
+    cases hpf.nil_eq
+    exact hB z M log hPA hz
+  · obtain ⟨rfl, -⟩ := hBF _ _ _ _ _ _ h
+    exact ⟨by simp [PendsLive], by simp [PendsOut]⟩
+  · rintro r ps' M' log' (⟨ps, M, hPA, hpf, rfl, rfl⟩ |
+      ⟨z, ps, M, M₁, log₁, y, psB, MB, psf, hPA, hpf, hz, hPB, hperm, hpf₃, rfl⟩)
+    · obtain ⟨rfl, hF⟩ := hAF _ _ _ _ hPA
+      cases hpf.nil_eq
+      exact ⟨rfl, hF, .inl ⟨hPA, rfl⟩⟩
+    · obtain ⟨rfl, -⟩ := hAF _ _ _ _ hPA
+      cases hpf.nil_eq
+      obtain ⟨rfl, hF⟩ := hBF _ _ _ _ _ _ hPB
+      obtain ⟨rfl, rfl⟩ := perm_nil_append hperm
+      cases hpf₃.nil_eq
+      exact ⟨rfl, hF, .inr ⟨z, M, log₁, y, hPA, hz, hPB, rfl⟩⟩
+
+/-- **`A || B` over the frame** (`reach_orG`). -/
+theorem reach_vcg_orG {A B : Ast.Expr} {ty : QualType} {cat : ValueCat} {l : SrcPos}
+    {Pre : Mem → List Event → Prop} {PA : Int → List PendStore → Mem → List Event → Prop}
+    {PB : Mem → List Event → Int → List PendStore → Mem → List Event → Prop}
+    (hIK : IKeep I K)
+    (hA : OpReach L E I W Q a A Pre PA)
+    (hAF : ∀ z ps M log, PA z ps M log → ps = [] ∧ ∃ m₀' S', FrB true L m₀' a S' M)
+    (hB : ∀ M log, PA 0 [] M log →
+      OpReach L E I W Q a B (fun M' log' => M' = M ∧ log' = log) (PB M log))
+    (hBF : ∀ M₁ log₁ y psB MB log', PB M₁ log₁ y psB MB log' → psB = [] ∧ ∃ m₀' S', FrB true L m₀' a S' MB) :
+    OpReach L E I W Q a (.mk (.logOr A B) ty cat l) Pre fun r ps' M' log' => ps' = [] ∧
+      (∃ m₀' S', FrB true L m₀' a S' M') ∧
+      ((∃ z, PA z [] M' log' ∧ z ≠ 0 ∧ r = 1) ∨
+        ∃ M₁ log₁ y, PA 0 [] M₁ log₁ ∧ PB M₁ log₁ y [] M' log' ∧ r = if y ≠ 0 then 1 else 0) := by
+  refine (reach_orG (PB := PB) hIK hA (fun z ps M log h => ?_) (fun ps M log M₁ hPA hpf => ?_)
+    (fun M₁ log₁ y psB MB log' h => ?_)).mono ?_
+  · obtain ⟨rfl, -⟩ := hAF _ _ _ _ h
+    exact ⟨by simp [PendsLive], by simp [PendsOut]⟩
+  · obtain ⟨rfl, -⟩ := hAF _ _ _ _ hPA
+    cases hpf.nil_eq
+    exact hB M log hPA
+  · obtain ⟨rfl, -⟩ := hBF _ _ _ _ _ _ h
+    exact ⟨by simp [PendsLive], by simp [PendsOut]⟩
+  · rintro r ps' M' log' (⟨z, ps, M, hPA, hpf, hz, rfl, rfl⟩ |
+      ⟨ps, M, M₁, log₁, y, psB, MB, psf, hPA, hpf, hPB, hperm, hpf₃, rfl⟩)
+    · obtain ⟨rfl, hF⟩ := hAF _ _ _ _ hPA
+      cases hpf.nil_eq
+      exact ⟨rfl, hF, .inl ⟨z, hPA, hz, rfl⟩⟩
+    · obtain ⟨rfl, -⟩ := hAF _ _ _ _ hPA
+      cases hpf.nil_eq
+      obtain ⟨rfl, hF⟩ := hBF _ _ _ _ _ _ hPB
+      obtain ⟨rfl, rfl⟩ := perm_nil_append hperm
+      cases hpf₃.nil_eq
+      exact ⟨rfl, hF, .inr ⟨M, log₁, y, hPA, hPB, rfl⟩⟩
 end
 
 end VerifiedCC.Logic.VCG
