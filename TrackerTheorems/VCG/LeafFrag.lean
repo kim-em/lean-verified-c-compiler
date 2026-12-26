@@ -109,7 +109,9 @@ theorem sfragOK_leaf {P : Program} {s : String} {b : FunctionBody} (hb : defBody
   simp only [LeafOK, hb, Bool.and_eq_true] at h
   exact h.1
 
-/-- The check is not vacuous: `refine`, which calls, is not of the fragment. -/
-example : LeafOK TrackerTheorems.NautyCanon.nautil "refine" = false := by decide
+/-- The check is not vacuous: `refine` (naugraph.c), which is defined
+in the unit and calls, is not of the fragment. -/
+example : (defBody? TrackerTheorems.NautyCanon.naugraph "refine").isSome = true ∧
+    LeafOK TrackerTheorems.NautyCanon.naugraph "refine" = false := by decide
 
 end VerifiedCC.Logic.VCG

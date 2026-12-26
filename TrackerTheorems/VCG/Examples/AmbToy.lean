@@ -68,7 +68,14 @@ def toyB : FunctionBody :=
     body := .block #[] #[sStore, sRet] }
 
 /-- `f`'s declaration. -/
-def toyD : FunctionDecl := { (default : FunctionDecl) with name := "f", symbol := "f", body := some toyB }
+def toyD : FunctionDecl :=
+  { (default : FunctionDecl) with
+    name := "f"
+    symbol := "f"
+    type := FunType.mk tI [tP] false true
+    linkage := Linkage.external
+    definition := FunctionDef.external
+    body := some toyB }
 
 /-- The unit. -/
 def toyP : Program := { (default : Program) with target := "x86_64-linux", functions := #[toyD] }
@@ -77,6 +84,40 @@ theorem toy_defBody : defBody? toyP "f" = some toyB := rfl
 
 /-- **`f` is of the fragment.** -/
 theorem toy_leafOK : LeafOK toyP "f" = true := by decide
+
+/-- **The unit is typed** at every flag combination `UnitsAt` asks
+(`Typed.checkAt`), so `UnitsAt` of a link of `toyP` can hold. -/
+theorem toy_typed (fl va vo am : Bool) : VerifiedCC.Frontend.Typed.checkAt fl toyP va vo am = true := by
+  cases fl <;> cases va <;> cases vo <;> cases am <;> decide +kernel
+
+/-- **`UnitsAt` of a link of the one unit `toyP`**, at every flag
+combination: the unit premise of `fix_real` is satisfiable. -/
+theorem toy_unitsAt {F : Flags} {L : Linked} (hT : L.target = Target.x86_64_linux) (hL : L.units = [toyP]) :
+    UnitsAt F L where
+  target := hT
+  typed P hP := by
+    rw [hL, List.mem_singleton] at hP; subst hP
+    obtain ⟨fl, vo, va, am⟩ := F
+    have hb : (toyP.functions.toList.all fun d => d.body.all fun b => bodyVaOk toyP b) = true := by decide +kernel
+    simp only [hb, toy_typed, Bool.or_true, Bool.and_self]
+  scope P hP := by
+    rw [hL, List.mem_singleton] at hP; subst hP; decide +kernel
+  incoming P hP d hd b hb p hp := by
+    rw [hL, List.mem_singleton] at hP; subst hP
+    simp only [toyP, List.mem_singleton] at hd; subst hd
+    simp only [toyD, Option.some.injEq] at hb; subst hb
+    simp only [toyB, List.mem_singleton] at hp; subst hp
+    exact ⟨by decide +kernel, fun _ => by decide +kernel⟩
+  memRes P hP d hd b _ hr := by
+    rw [hL, List.mem_singleton] at hP; subst hP
+    simp only [toyP, List.mem_singleton] at hd; subst hd
+    rw [hT] at hr; exact absurd hr (by decide +kernel)
+  incomingTy P hP d hd b hb p hp := by
+    rw [hL, List.mem_singleton] at hP; subst hP
+    simp only [toyP, List.mem_singleton] at hd; subst hd
+    simp only [toyD, Option.some.injEq] at hb; subst hb
+    simp only [toyB, List.mem_singleton] at hp; subst hp
+    rfl
 
 /-! ### The view: the store at a literal argument -/
 
@@ -234,7 +275,7 @@ theorem toy_real_cell {fl vo va am : Bool} {L : Linked} {E : EnvSpec} {u : Nat} 
 /-- The lower candidate: 16 exposed bytes at address 4096. -/
 def blkLo : Block :=
   { size := 16, align := 16, contents := fun _ => .undef, alive := true, addr := some 4096, exposed := true,
-    born := 0, died := none, kind := .object true, owner := .envHeap, ty := .untyped }
+    born := 0, died := none, kind := .object true, owner := .envHeap, ty := .untyped, shared := true }
 
 /-- The upper candidate: 16 exposed live bytes of the environment's heap,
 at 4112, the lower's end. -/
@@ -415,5 +456,17 @@ theorem fix_real {fl vo va am : Bool} {L : Linked} {E : EnvSpec} {u : Nat} {stk 
       (fun c => ∃ k a stk' M', c.1 = .stmt .null (.seq [sRet] k) a stk' M' ∧ cellValAt M' 1 0 4 true 4 = some 1)
       (entS L u m₀ qAmb stk, log) :=
   toy_real_cell hU hvv hT hu hS hP (fix_ne L u) (fix_fresh L u) (fix_adj L u) (fix_hcells L u) (fix_inKc L u) (by decide) fix_slot
+
+/-- **`fix_real` in a link of the one unit `toyP`**: `UnitsAt` discharged
+(`toy_unitsAt`); the state invariants at entry (`SInvAt`, `PInv`) are the
+caller's. -/
+theorem fix_real_one {fl vo va am : Bool} {L : Linked} {E : EnvSpec} {stk : List Frame} {log : List Event}
+    (hvv : va = true → vo = false ∧ am = false)
+    (hT : L.target = Target.x86_64_linux) (hL : L.units = [toyP])
+    (hS : SInvAt ⟨fl, vo, va, am⟩ L (entS L 0 m₀ qAmb stk)) (hP : PInv ⟨fl, vo, va, am⟩ (entS L 0 m₀ qAmb stk)) :
+    Reach (openLTS L E) (Lift (SimR ⟨fl, vo, va, am⟩ L) fun _ => True) (Lift (SimR ⟨fl, vo, va, am⟩ L) fun _ => False)
+      (fun c => ∃ k a stk' M', c.1 = .stmt .null (.seq [sRet] k) a stk' M' ∧ cellValAt M' 1 0 4 true 4 = some 1)
+      (entS L 0 m₀ qAmb stk, log) :=
+  fix_real (toy_unitsAt hT hL) hvv hT (by rw [hL]; rfl) hS hP
 
 end VerifiedCC.Logic.VCG.Examples.AmbToy
