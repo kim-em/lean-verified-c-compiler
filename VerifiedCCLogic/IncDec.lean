@@ -145,7 +145,7 @@ theorem Inc.not_redUB (h : Inc X m lhs inc k ct b n s al x r kl) {pre fe : Bool}
   intro hu
   cases hu with
   | placed hrm hs hn =>
-    exact hn (h.red_exists hl (hs.1 _ (by simp)) (by rw [cellVal_revealMore hrm]; exact hcell))
+    exact hn (h.red_exists hl (hs.1 _ (by simp)) (cellVal_revealMore hrm hcell))
   | picked hrm hrc hpk =>
     obtain ⟨t', p, c', al', hrt, ha', -, hsz, hres⟩ := hrc
     rcases hl.var_cases with rfl | ⟨b'', hb'', rfl⟩
@@ -158,7 +158,7 @@ theorem Inc.not_redUB (h : Inc X m lhs inc k ct b n s al x r kl) {pre fe : Bool}
     obtain ⟨hbe, rfl⟩ := resolve_blk_inv (by simpa [Mem.norm] using hres)
     subst hbe
     have hc := hcell
-    rw [← cellVal_revealMore hrm] at hc
+    replace hc := cellVal_revealMore hrm hc
     obtain ⟨blk, ints, hblk, hok, -, -⟩ := cellVal_some hc
     cases hpk with
     | mk hb₀ _ _ hex =>

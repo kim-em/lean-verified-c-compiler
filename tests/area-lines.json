@@ -28,7 +28,7 @@
   ]
  },
  "bench/fetch.sh": {
-  "digest": "cdb447305b4193171adcd192664940341a5ff0cb74bd5920690d1f5dfb770662",
+  "digest": "0ddd79ab37ae9de12f2e5e0d6651da84f08cdffba78f67ae58f55113dd29150e",
   "none": [
    "# bench/fetch.sh: fetch the third-party benchmark inputs recorded in",
    "# tests/MANIFEST into the ignored cache directory, at their pinned",
@@ -492,7 +492,7 @@
   ]
  },
  "tests/bench-smoke.sh": {
-  "digest": "d74de8ba60ea2a5e329b8aa3cdffb76c2df77e66f3c498279e49b905238eb1af",
+  "digest": "2af637cd7a0a6b875851918f998577f14c5233d220075327bf81f91fd4ae0c9f",
   "none": [
    "for f in bench/fetch.sh bench/run.sh tests/run.sh tests/bench-smoke.sh tests/difftest/quick.sh tests/abi/quick.sh \\\nscripts/audit.sh scripts/audit-selftest.sh scripts/check-axioms.sh scripts/codegen-baseline.sh; do",
    "# tests/bench-smoke.sh: offline tests of the benchmark scripts (bench/).",
@@ -871,7 +871,40 @@
    "pass \"fetch.sh ${vo:-(fetch)} refuses a lock path that is a $lkk\"",
    "pass \"fetch.sh --verify-only holds the record's lock through its check: a fetch waits for it\"",
    "pass \"fetch.sh --verify-only refuses a record whose lock file appeared while it was checked, printing no ok line\"",
-   "pass \"fetch.sh unpacks two zip archives of one record, each through the scratch's link\""
+   "pass \"fetch.sh unpacks two zip archives of one record, each through the scratch's link\"",
+   "else fail \"fetch.sh (fetch), a failing field listing (call $ff_n): cache $(ls -A \"$t/ffcache\" 2>&1 | tr '\\n' ' '), curl $(cat \"$t/nonet.log\" 2>&1)\"; fi",
+   "if PATH=\"$t/dupserve:$PATH\" BENCH_CACHE=\"$dd_\" BENCH_MANIFEST=\"$t/DUPMANIFEST\" \\\nbench/fetch.sh $vo okrec dupdemo > \"$t/v.log\" 2>&1; then",
+   "elif [ \"$(tail -1 \"$t/v.log\")\" = \"fetch.sh: error: cannot install https://example.invalid/one at $dd_/mvdemo/$dd_a\" ] \\\n&& ! compgen -G \"$dd_/.tmp.*\" > /dev/null && [ \"$(rm -f -- \"$dd_/.lock.mvdemo\"; dd_state)\" = \"$dd_before\" ]; then",
+   "elif [ \"$(tail -1 \"$t/v.log\")\" = \"fetch.sh: error: cannot make the cache $dd_\" ]; then",
+   "elif [ \"$(tail -1 \"$t/v.log\")\" = \"fetch.sh: error: dupbench: two fetch lines name f.txt (refusing)\" ] && [ ! -e \"$t/dupserve.log\" ] && [ ! -e \"$dd_\" ]; then",
+   "elif [ \"$(tail -1 \"$t/v.log\")\" = \"fetch.sh: error: dupdemo: $dd_m\" ] && ! grep -q \"^  ok: \\|^  fetch \\|^\\[\" \"$t/v.log\" \\\n&& [ ! -e \"$t/dupserve.log\" ] && [ ! -e \"$t/dupflock.log\" ] && [ \"$dd_before\" != \"(setup failed)\" ] \\\n&& { if [ -n \"$vo\" ]; then dd_after=$(dd_state) && [ \"$dd_after\" = \"$dd_before\" ]; else [ ! -e \"$dd_\" ]; fi; }; then",
+   "else fail \"fetch.sh ${vo:-(fetch)}, fetch lines $dd_a and $dd_b ($dd_k): $(tail -1 \"$t/v.log\"), curl: $(cat -- \"$t/dupserve.log\" 2> /dev/null | tr '\\n' ' '), flock: $(cat -- \"$t/dupflock.log\" 2> /dev/null | tr '\\n' ' ')\"; fi",
+   "else fail \"fetch.sh selecting no record: $(tail -1 \"$t/v.log\") / $(tail -1 \"$t/v2.log\" 2>&1)\"; fi",
+   "else fail \"fetch.sh with no record named, a bad bench record: $(tail -1 \"$t/v.log\"), curl: $(cat -- \"$t/dupserve.log\" 2> /dev/null | tr '\\n' ' ')\"; fi",
+   "else fail \"fetch.sh with no record named, a bad tool record: $(tail -1 \"$t/v.log\") / $(tail -1 \"$t/v2.log\" 2>&1)\"; fi",
+   "else fail \"fetch.sh, $dd_a over $dd_o: $(tail -1 \"$t/v.log\"), left: $(ls -A -- \"$dd_\" | tr '\\n' ' ')\"; fi",
+   "else fail \"fetch.sh, a regular file as the cache: $(tail -1 \"$t/v.log\")\"; fi",
+   "else fail \"fetch.sh, the unlocked field-listing fixture: its cache could not be made\"; fi",
+   "expect_listing_refused \"fetch.sh ${vo:-(fetch)} refuses a record whose field listing fails (call $ff_n)\" \\\nawk \"$ff_m\" \"$ff_n\" \"$ff_d\" \"$t/cache\" bench/fetch.sh $vo demo",
+   "expect_listing_refused \"fetch.sh (fetch), into a fresh cache, refuses a record whose field listing fails (call $ff_n)\" \\\nawk \"$ff_m\" \"$ff_n\" \"$ff_d\" \"$t/ffcache\" env BENCH_CACHE=\"$t/ffcache\" bench/fetch.sh demo",
+   "expect_listing_refused \"fetch.sh --verify-only, unlocked, refuses a record whose field listing fails (call 2)\" \\\nawk \"$ff_m\" 2 \"$ff_d\" \"$t/ulcache\" env BENCH_CACHE=\"$t/ulcache\" bench/fetch.sh --verify-only demo",
+   "fail \"fetch.sh ${vo:-(fetch)} accepts fetch lines $dd_a and $dd_b ($dd_k)\"",
+   "fail \"fetch.sh installs $dd_a over $dd_o\"",
+   "fail \"fetch.sh selecting no record accepts a regular file as its cache\"",
+   "fail \"fetch.sh with no record named accepts a bench record whose fetch lines name one file twice\"",
+   "if BENCH_CACHE=\"$dd_\" BENCH_MANIFEST=\"$t/DUPMANIFEST\" bench/fetch.sh > \"$t/v.log\" 2>&1 && [ -d \"$dd_\" ] \\\n&& BENCH_CACHE=\"$dd_\" BENCH_MANIFEST=\"$t/DUPMANIFEST\" bench/fetch.sh --verify-only > \"$t/v2.log\" 2>&1; then",
+   "if BENCH_CACHE=\"$dd_\" BENCH_MANIFEST=\"$t/DUPMANIFEST\" bench/fetch.sh > \"$t/v.log\" 2>&1; then",
+   "if PATH=\"$t/dupserve:$PATH\" BENCH_CACHE=\"$dd_\" BENCH_MANIFEST=\"$t/DUPMANIFEST\" bench/fetch.sh > \"$t/v.log\" 2>&1 \\\n&& BENCH_CACHE=\"$dd_\" BENCH_MANIFEST=\"$t/DUPMANIFEST\" bench/fetch.sh --verify-only > \"$t/v2.log\" 2>&1 \\\n&& [ \"$(tail -1 \"$t/v2.log\")\" = \"fetch.sh: all checksums verified\" ] && [ \"$(cat -- \"$dd_/okrec/o.txt\")\" = one ]; then",
+   "if PATH=\"$t/dupserve:$PATH\" BENCH_CACHE=\"$dd_\" BENCH_MANIFEST=\"$t/DUPMANIFEST\" bench/fetch.sh > \"$t/v.log\" 2>&1; then",
+   "if PATH=\"$t/dupserve:$PATH\" BENCH_CACHE=\"$dd_\" BENCH_MANIFEST=\"$t/DUPMANIFEST\" bench/fetch.sh mvdemo > \"$t/v.log\" 2>&1; then",
+   "if [ ! -x \"$t/dupserve/curl\" ] || [ ! -x \"$t/dupserve/flock\" ]; then fail \"fetch.sh, the fetch-line fixtures: the stand-ins could not be made\"",
+   "pass \"fetch.sh ${vo:-(fetch)} refuses fetch lines $dd_a and $dd_b ($dd_k) before fetching or locking anything\"",
+   "pass \"fetch.sh refuses to install $dd_a over $dd_o, leaving it and no scratch\"",
+   "pass \"fetch.sh selecting no record makes the cache, which --verify-only finds\"",
+   "pass \"fetch.sh selecting no record refuses a regular file as its cache\"",
+   "pass \"fetch.sh with no record named leaves a bad tool record, not selected, unrefused\"",
+   "pass \"fetch.sh with no record named refuses a bad bench record before fetching the others\"",
+   "pass \"fetch.sh (fetch), a failing field listing (call $ff_n): nothing fetched, no lock or record made\""
   ],
   "script:bench/compare.py": [
    "py bench/compare.py \"$t/full.json\" \"$t/full.json\" --json \"$t/cmp-full.json\" > /dev/null \\\n&& json_has \"$t/cmp-full.json\" '\"bg-nbody\" in d[\"excluded\"] and \"bg-nbody\" not in d[\"runtime\"]' \\\n&& pass \"compare.py excludes a workload with wrong output\" || fail \"compare.py: wrong-output workload not excluded\"",
@@ -2420,7 +2453,7 @@
   ]
  },
  "tests/run.sh": {
-  "digest": "4730400a01a866d49ebdec99c7d2d9bdab44fe423f39f44b7b756963d8c5a3ef",
+  "digest": "ddd91b318a19a8018886f54b8cedb4b7394eb0b858794968862837988b1fa129",
   "none": [
    "#     Compare-and-branch (OPT.md B3): a branch whose condition is a",
    "if python3 -I -c 'import sys",
@@ -2839,6 +2872,11 @@
    "for c in \"va-copy-env.c|16:$vc_re|2|operand (slice.expr)\" \"va-copy-env.c|16:$vp_re|2|cast (slice.va-list-ptr)\"; do",
    "for t in \"twin-get twin-call foreign.o:twin-get.c:10:\" \"twin-flex-get twin-flex-call :twin-flex-get.c:10:\" \\\n\"ext-bind-twin-a ext-bind-twin-b foreign.o:ext-bind-twin-a.c:15:\" \\\n\"twin-packed-get twin-packed-call :twin-packed-get.c:10:\"; do",
    "pass \"intake: memcpy-volatile-dst.c is refused for its operand alone\"",
+   "pass \"intake: volatile-param-knr.c has exactly its two slice.function refusals\"",
+   "# (accept/volatile-param-knr.c); a volatile short one, which the",
+   "# slice since #1679, accept/volatile-param-knr.c). From the loop's",
+   "# volatile-param-knr.c has exactly its two refusals, both slice.function",
+   "else fail \"intake: volatile-param-knr.c: expected exactly two slice.function refusals; got: $(head -5 \"$e\" 2>/dev/null)\"; fi",
    "e=\"$out/reject-memcpy-volatile-dst.c.err\"; mvp=\"$root/tests/intake/reject/memcpy-volatile-dst.c\"",
    "#   branch on comparisons, so its counts differ from b.c's, which has",
    "#   unit, each the unit's own compilation's (a.c's main promotes its",

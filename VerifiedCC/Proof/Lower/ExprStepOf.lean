@@ -7,6 +7,7 @@ import VerifiedCC.Proof.Lower.ExprSteps
 import VerifiedCC.Proof.Lower.CallSearch
 import VerifiedCC.Proof.Lower.StepPartsProof
 import VerifiedCC.Proof.Lower.VolHead
+import VerifiedCC.Proof.Lower.AtomStep
 
 /-!
 # The expression-step theorem from its parts
@@ -46,7 +47,9 @@ instruction, `callUB` included, which the calls' proof covers):
   event (`Lc.Step.vol`), and C makes the same access with the same event
   (`C.Step.vol`), or is undefined (`C.Step.volUB`), or goes wrong on the
   way; where the target's access has no step (`Lc.Step.volUB`), neither
-  has C's, from the same memory. Every other head has `HeadOKAt`
+  has C's, from the same memory. At an atomic operation (`AtomHead`)
+  the target's step is matched by C's atomic transition
+  (`exprCode_atomStep`). Every other head has `HeadOKAt`
   (`own_headOK`): the target's step, in the lowered memory, is one in
   C's (`codeStep_memEq`), so C goes wrong, or reaches an expression that
   matches the code after the step, which the decomposition's context
@@ -106,12 +109,18 @@ def VolHead (k : C.RExpr) (c : List St) : Prop :=
 /-- **A head's own code starts with a non-volatile, non-atomic
 instruction or an `ite`** (`HeadOf`), or is
 the `trap` of `__builtin_trap()`, or is a volatile access's
-(`VolHead`); at either flag. -/
+(`VolHead`), or the head is an atomic operation (`AtomHead`) whose own
+code starts with an instruction other than a volatile access; at either
+flag. -/
 theorem OwnAt.headOf {fl : Bool} {k n c r n'} (ho : OwnAt X G ρ m fl k n c r n') :
-    HeadOf c ∨ (∃ ty nm fe, k = .op (.builtin .trap ⟨[]⟩ nm fe) ty [] ∧ c = [.trap]) ∨ VolHead k c := by
+    HeadOf c ∨ (∃ ty nm fe, k = .op (.builtin .trap ⟨[]⟩ nm fe) ty [] ∧ c = [.trap]) ∨ VolHead k c ∨
+      (AtomHead k ∧ ∃ i rest, c = .instr i :: rest ∧ Cfg.isVol i = false) := by
   cases ho with
-  | vload _ hs _ hv => exact .inr (.inr ⟨_, rfl, rfl, .inl ⟨_, _, _, _, _, _, rfl, hv, styOf?_noComp hs, _, _, _, _, _, rfl⟩⟩)
-  | vstore _ _ _ _ hv => exact .inr (.inr ⟨_, rfl, rfl, .inr ⟨_, _, _, _, _, rfl, hv, _, _, _, _, rfl⟩⟩)
+  | aload | astore | axchg | afence | asfence | armwOldArm | armwNewArm =>
+    exact .inr (.inr (.inr ⟨trivial, _, _, rfl, rfl⟩))
+  | valSets hs => left; cases hs <;> exact ⟨rfl, rfl⟩
+  | vload _ hs _ hv => exact .inr (.inr (.inl ⟨_, rfl, rfl, .inl ⟨_, _, _, _, _, _, rfl, hv, styOf?_noComp hs, _, _, _, _, _, rfl⟩⟩))
+  | vstore _ _ _ _ hv => exact .inr (.inr (.inl ⟨_, rfl, rfl, .inr ⟨_, _, _, _, _, rfl, hv, _, _, _, _, rfl⟩⟩))
   | cond h =>
     left
     cases h with
@@ -243,8 +252,8 @@ a base whose object's lifetime has ended (6.2.4p2), a member outside
 the block, or a block too small for the aggregate (a 4-byte block as
 the base of an 8-byte structure); or C's catch-up on the operand goes
 wrong first. -/
-theorem ownL_step {fl : Bool} {vo : Bool} (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums) (hw : C.MInv m) (hcs : L.comps a.unit = X.P.composites)
-    {h n c p n'} (ho : OwnLAt X G ρ m fl h n c p n') (hg : GR L a h) (ht : TRAt Y fl false vo h) :
+theorem ownL_step {am : Bool} {fl : Bool} {vo : Bool} (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums) (hw : C.MInv m) (hcs : L.comps a.unit = X.P.composites)
+    {h n c p n'} (ho : OwnLAt X G ρ m fl h n c p n') (hg : GR L a h) (ht : TRAt Y ⟨fl, vo, false, am⟩ h) :
     ∃ s, c = [s] ∧ WritesIn n n' [s] ∧ CodeHead s ∧ NotCall s ∧
       (∀ ρ' m' s', CodeStep G ρ m s ρ' m' s' →
         Wrongs L a h m ∨ ∃ h', RStar L a h m h' m' ∧ MLAt X G ρ' m' fl h' n (flatS s') p n') ∧
@@ -322,14 +331,14 @@ A scaled displacement outside the modelled block is the later
 `ptrAdd`'s failure, not this seam's.
 `StepOutAt` also admits a handoff, which that proof never takes. -/
 def MidEnterAt (fl : Bool) : Prop :=
-  ∀ {vo : Bool} {ps us} [Profiles ps], SettingAt fl vo ps us → ∀ {E log i S K a' stk' m' e c k a stk m l t' P X n code₀ r n'
+  ∀ {vo am : Bool} {ps us} [Profiles ps], SettingAt ⟨fl, vo, false, am⟩ ps us → ∀ {E log i S K a' stk' m' e c k a stk m l t' P X n code₀ r n'
       tail Kx h n₀ c₀ r₀ n₀' tail₀},
-    ExprAtAt fl ps us i S K a' stk' m' a stk m P X c → InvAt fl vo ps (.expr e c k a stk m) → NotCall S → NoStutter S K →
+    ExprAtAt fl ps us i S K a' stk' m' a stk m P X c → InvAt ⟨fl, vo, false, am⟩ ps (.expr e c k a stk m) → NotCall S → NoStutter S K →
     MRAt X.E (a'.ctx us) a'.temps m fl e n code₀ r n' → (cfg S K).1 = code₀ ++ tail →
     FullRAt fl (a'.ctx us) a'.fn.sig.ret X c k r n' tail (cfg S K).2 →
     IsCtx Kx → RStar (srcL ps) a e m (Kx h) m → code₀ = c₀ ++ tail₀ → n ≤ n₀ →
     OwnAt X.E (a'.ctx us) a'.temps m fl h n₀ c₀ r₀ n₀' → CombinedHead h →
-    GR (srcL ps) a h → TRAt (actY P a) fl false vo h →
+    GR (srcL ps) a h → TRAt (actY P a) ⟨fl, vo, false, am⟩ h →
     MCtxAt X.E (a'.ctx us) a'.temps fl Kx n₀ r₀ n₀' (fun ρ' m' e c => MRAt X.E (a'.ctx us) ρ' m' fl e n (c ++ tail₀) r n') →
     Lc.Step us E log (.stmt S K a' stk' m') l t' → StepOutAt fl ps us E i e c k a stk m log S K a' stk' m' l t'
 
@@ -365,9 +374,11 @@ theorem OwnAt.volCases {fl : Bool} {k n i r n'} (ho : OwnAt X G ρ m fl k n [.in
       styOf? X.P.enums X.T lv.ty.ty fl = some t ∧ MRAt X G ρ m fl kr n₁ [] (some ⟨t, v⟩) n₂ ∧
       C.alignOf X.T X.P.enums lv.ty.ty = some al ∧ lv.ty.quals.volatile = true ∧ volOk t (readKind X.T X.P.enums lv.ty) = true ∧
       i = .vstore a v al ∧ r = some ⟨t, v⟩ ∧ n' = n₂) := by
-  rcases ho.headOf with hh | ⟨_, _, _, -, hct⟩ | ⟨i', hi', -, hk⟩
+  rcases ho.headOf with hh | ⟨_, _, _, -, hct⟩ | ⟨i', hi', -, hk⟩ | ⟨-, i', _, hc', hv'⟩
   · exact absurd hi (by simp only [HeadOf, CodeHead] at hh; simp [hh.1])
   · cases hct
+  rotate_left
+  · simp only [List.cons.injEq, Lc.Stmt.instr.injEq] at hc'; obtain ⟨rfl, -⟩ := hc'; rw [hv'] at hi; cases hi
   simp only [List.cons.injEq, and_true] at hi'; cases hi'
   rcases hk with ⟨e, cf, fe, rp, ty, kid, rfl, -, -, t, x, p, al, rk, rfl⟩ | ⟨lv, rv, ty, kl, kr, rfl, -, t, p, v, al, rfl⟩
   · generalize hc : [Lc.Stmt.instr (.vload x p al rk)] = c at ho
@@ -485,15 +496,15 @@ expression). It takes the evaluation
 context's atoms `hAt` rather than the whole setting, so it does not need
 the units to lower at `vol := false`; `exprCode_step` supplies `hAt` from
 `SettingAt`. -/
-theorem exprCode_volStep {vo : Bool}
+theorem exprCode_volStep {am : Bool} {vo : Bool}
     {i S K a' stk' m' e c k a stk m l t' P X n r n' tail Kx h n₀ iv r₀ n₀' tail₀}
     (hAt : AtomR X.E (a'.ctx us) (srcL ps) a)
-    (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X c) (hinv : InvAt fl vo ps (.expr e c k a stk m))
+    (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X c) (hinv : InvAt ⟨fl, vo, false, am⟩ ps (.expr e c k a stk m))
     (hnc : NotCall S) (hns : NoStutter S K) (hcode : (cfg S K).1 = [.instr iv] ++ tail₀ ++ tail)
     (hf : FullRAt fl (a'.ctx us) a'.fn.sig.ret X c k r n' tail (cfg S K).2)
     (hK : IsCtx Kx) (hrs : RStar (srcL ps) a e m (Kx h) m)
     (ho : OwnAt X.E (a'.ctx us) a'.temps m fl h n₀ [.instr iv] r₀ n₀') (hiv : Cfg.isVol iv = true)
-    (hgh : GR (srcL ps) a h) (hth : TRAt (actY P a) fl false vo h)
+    (hgh : GR (srcL ps) a h) (hth : TRAt (actY P a) ⟨fl, vo, false, am⟩ h)
     (hmc : MCtxAt X.E (a'.ctx us) a'.temps fl Kx n₀ r₀ n₀'
       (fun ρ' m' e c => MRPAt X.E (a'.ctx us) fl n r n' ρ' m' e (c ++ tail₀)))
     (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
@@ -610,11 +621,16 @@ mid-stage or C's silent failure); at a member's
 conflicting accesses, `RStar.trap`); at a volatile access, its labelled
 step (`exprCode_volStep`: C's `Step.vol` with the same event, or C is
 undefined, `Step.volUB`, after the target's success or its failure, or C
-goes wrong silently in the catch-up or the surrounding expression); at every other head, its `HeadOKAt` (`own_headOK`),
+goes wrong silently in the catch-up or the surrounding expression); at an atomic
+operation, its step (`exprCode_atomStep`: C's atomic transition, silent or
+with the event of a volatile hit; a stutter at the conversion before a
+read-modify-write's `armw`; or C's operation undefined, after the
+target's success or its failure; or C goes wrong silently on conflicting
+accesses in the catch-up); at every other head, its `HeadOKAt` (`own_headOK`),
 lifted through the decomposition. -/
-theorem exprCode_step {vo : Bool} (hP : StepPartsAt fl) (hEnter : MidEnterAt fl) (hS : SettingAt fl vo ps us)
+theorem exprCode_step {am : Bool} {vo : Bool} (hP : StepPartsAt fl) (hEnter : MidEnterAt fl) (hS : SettingAt ⟨fl, vo, false, am⟩ ps us)
     {i S K a' stk' m' e c k a stk m l t' P X n code₀ r n' tail}
-    (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X c) (hinv : InvAt fl vo ps (.expr e c k a stk m)) (hnc : NotCall S)
+    (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X c) (hinv : InvAt ⟨fl, vo, false, am⟩ ps (.expr e c k a stk m)) (hnc : NotCall S)
     (hns : NoStutter S K) (hmr : MRAt X.E (a'.ctx us) a'.temps m fl e n code₀ r n') (hne : code₀ ≠ [])
     (hcode : (cfg S K).1 = code₀ ++ tail) (hf : FullRAt fl (a'.ctx us) a'.fn.sig.ret X c k r n' tail (cfg S K).2)
     (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
@@ -651,7 +667,11 @@ theorem exprCode_step {vo : Bool} (hP : StepPartsAt fl) (hEnter : MidEnterAt fl)
     simp [cfg, hK₁]
   by_cases hcomb : CombinedHead h
   · exact hEnter hS hx hinv hnc hns hmr hcode hf hK hrs hc hlo ho hcomb hgh hth hmc hst
-  rcases ho.headOf with hho | ⟨ty, nm, fe, rfl, rfl⟩ | hvh
+  by_cases hatom : AtomHead h
+  · -- An atomic operation (`exprCode_atomStep`).
+    rw [hc] at hcode
+    exact exprCode_atomStep hAt hx hinv hnc hns hcode hf hK hrs ho hatom hgh hth hmc hst
+  rcases ho.headOf with hho | ⟨ty, nm, fe, rfl, rfl⟩ | hvh | ⟨hat, -⟩
   rotate_left
   · -- `__builtin_trap()`: the target traps, and C traps too, or silently
     -- goes wrong on conflicting accesses (`RStar.trap`; C17 6.5p2).
@@ -665,6 +685,7 @@ theorem exprCode_step {vo : Bool} (hP : StepPartsAt fl) (hEnter : MidEnterAt fl)
     obtain ⟨iv, rfl, hiv, -⟩ := hvh
     rw [hc] at hcode
     exact exprCode_volStep hAt hx hinv hnc hns hcode hf hK hrs ho hiv hgh hth hmc hst
+  · exact (hatom hat).elim
   obtain ⟨s, rest, rfl, hsh⟩ := hho.cons
   rw [hc] at hcode
   obtain ⟨rfl, hK₁⟩ := cfg_consD (by simpa using hcode) hns
@@ -672,7 +693,7 @@ theorem exprCode_step {vo : Bool} (hP : StepPartsAt fl) (hEnter : MidEnterAt fl)
     ⟨hAt, rfl, hmi, hinv.pos m rfl, by rw [CStep.comps_of_unit hx.act.prog, hx.ctx]; rfl,
       by rw [CStep.enums_of_unit hx.act.prog, hx.ctx]; rfl, ((hinv.volAcc hS.novol).star hrs).ctx hK, hinv.expAddr m rfl,
       hS.novol.volParam hinv.acts.1⟩
-  have hok := own_headOK hP henv hE hgh hth ho hcomb (by rintro rfl; exact hsh) (fun i hi => by subst hi; exact hsh.1)
+  have hok := own_headOK hP henv hE hgh hth ho hcomb (by rintro rfl; exact hsh) (fun i hi => by subst hi; exact hsh.1) hatom
   obtain ⟨-, hwr, -⟩ := MRAt.bounds ho.toMR
   obtain ⟨rfl, hstep | ⟨hstuck, -⟩⟩ := lcStep_code hsh hnc hst
   rotate_left
@@ -697,9 +718,9 @@ theorem exprCode_step {vo : Bool} (hP : StepPartsAt fl) (hEnter : MidEnterAt fl)
 /-- **The expression-step theorem** for the expression match, from its
 parts (`StepPartsAt`) and the seams of the combined redexes (`MidStepAt`,
 `MidEnterAt`, lane A21), at the flag `fl`. -/
-theorem exprMatch_step_of {vo : Bool} (hP : StepPartsAt fl) (hMid : MidStepAt fl) (hEnter : MidEnterAt fl) {ps us} [Profiles ps] (hS : SettingAt fl vo ps us)
+theorem exprMatch_step_of {am vo : Bool} (hP : StepPartsAt fl) (hMid : MidStepAt fl) (hEnter : MidEnterAt fl) {ps us} [Profiles ps] (hS : SettingAt ⟨fl, vo, false, am⟩ ps us)
     {E log i S K a' stk' m' e c k a stk m l t'}
-    (hms : MSAt (exprMatchAt fl us) ps us fl i (.stmt S K a' stk' m') (.expr e c k a stk m)) (hinv : InvAt fl vo ps (.expr e c k a stk m))
+    (hms : MSAt (exprMatchAt fl us) ps us fl i (.stmt S K a' stk' m') (.expr e c k a stk m)) (hinv : InvAt ⟨fl, vo, false, am⟩ ps (.expr e c k a stk m))
     (hnc : NotCall S) (hlr : LcRes (.stmt S K a' stk' m')) (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt fl (exprMatchAt fl us) ps us E i (.expr e c k a stk m, log) l t' ∨
       HandoffAt fl (exprMatchAt fl us) ps us E i (.expr e c k a stk m, log) (.stmt S K a' stk' m') := by
@@ -734,9 +755,9 @@ redexes, `MidStepAt fl` and `MidEnterAt fl` (lane A21), which
 besides the theorem's own premises (the setting, the matched state, the
 source invariant, the target invariant `LcRes`, and a target step from a
 statement `S` with `NotCall S`). -/
-theorem exprMatch_step {fl : Bool} {vo : Bool} (hMid : MidStepAt fl) (hEnter : MidEnterAt fl) {ps us} [Profiles ps] (hS : SettingAt fl vo ps us)
+theorem exprMatch_step {fl : Bool} {am vo : Bool} (hMid : MidStepAt fl) (hEnter : MidEnterAt fl) {ps us} [Profiles ps] (hS : SettingAt ⟨fl, vo, false, am⟩ ps us)
     {E log i S K a' stk' m' e c k a stk m l t'}
-    (hms : MSAt (exprMatchAt fl us) ps us fl i (.stmt S K a' stk' m') (.expr e c k a stk m)) (hinv : InvAt fl vo ps (.expr e c k a stk m))
+    (hms : MSAt (exprMatchAt fl us) ps us fl i (.stmt S K a' stk' m') (.expr e c k a stk m)) (hinv : InvAt ⟨fl, vo, false, am⟩ ps (.expr e c k a stk m))
     (hnc : NotCall S) (hlr : LcRes (.stmt S K a' stk' m')) (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt fl (exprMatchAt fl us) ps us E i (.expr e c k a stk m, log) l t' ∨
       HandoffAt fl (exprMatchAt fl us) ps us E i (.expr e c k a stk m, log) (.stmt S K a' stk' m') :=

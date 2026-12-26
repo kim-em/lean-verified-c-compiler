@@ -202,7 +202,7 @@ theorem pv_byteE {j : Nat} {w : Nat} (hi : cellVal M (b + 2) 4 true 4 = some (j 
       l[1]!) true false []) tPcUC .rvalue l[2]!) = some (.blk b 0 .whole) := by
     have ha1 : ptrAlign L.target (L.prog u) tcUC = 1 := by rw [hT]; rfl
     rw [ptrVal_pconv hkey]
-    simp [castPtr, hb, hok.2.1, Ast.Expr.ty, QualType.ty, addsQuals, ha1, Act.bind, bindFrom, Act.start]
+    simp [castPtr, hb, hok.2.1, Ast.Expr.ty, QualType.ty, addsQuals, ha1, Act.bind, bindFrom, Act.start, BlkAligned]
   have hri := pv_rdI (M := M) (u := u) (b := b) (.inr (.inr rfl)) fB_i rfl (access_tI hT) hi l[3]! l[4]!
   have hadd := ptrVal_ptrAdd (sz := 1) (pt := tPcUC) (cat := .rvalue) (l := l[5]!) hcast hri hb hok.2.1
     (by simp [Block.isObject, hok.2.2.1]) (Nat.zero_le _) (by omega) (by have := hok.2.2.2.1; omega)

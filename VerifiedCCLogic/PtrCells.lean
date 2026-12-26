@@ -23,7 +23,8 @@ read of a pointer object is `ptrCellAt` (`VerifiedCCLogic/Cells.lean`).
   `sameMeta_setMem`), so a read's checks are as before (`cellAt_setMem`,
   `ReadAt.of_sameMeta`, `SlotAt.of_sameMeta`); a read of another block
   sees what it saw (`shapeOf_setMem_ne`). Revealing addresses keeps the
-  same (`sameMeta_revealMore`).
+  same (`sameMeta_revealMore`; `SameMeta` keeps any address a block has,
+  which `BlkAligned` may read).
 * `SlotAt m b off n al`: block `b` is a live, writable object holding
   `n` bytes at offset `off`, read and written at alignment `al`
   (`ReadOK`), whatever they hold; a variable's cell (`CellAt`) is its
@@ -38,8 +39,8 @@ read of a pointer object is `ptrCellAt` (`VerifiedCCLogic/Cells.lean`).
   integer's wrap (`cellValAt_storeMem`).
 * A pointer object's read (`ptrCellAt`) has one outcome, its pointer,
   leaving the memory as it is (`load_ptrCellAt`, `load_ptrCellAt_inv`),
-  in any memory whose block reads alike (`ptrCellAt_congr`), revealed
-  addresses included (`ptrCellAt_revealMore`).
+  in any memory whose block reads alike (`ptrCellAt_congr`), and in one
+  with addresses revealed (`ptrCellAt_revealMore`).
 -/
 
 namespace VerifiedCC.Logic
@@ -126,7 +127,7 @@ theorem cellAt_setMem {b' : BlockId} {n al : Nat} (h : CellAt m b' n al) : CellA
   obtain ⟨blk, hb, hok⟩ := h
   by_cases e : b' = b
   · subst e
-    exact ⟨_, setMem_blocks_self hb, by simpa [CellOK, Mem.setBytes, blockConstFree, blockVolFree] using hok⟩
+    exact ⟨_, setMem_blocks_self hb, by simpa [CellOK, BlkAligned, Mem.setBytes, blockConstFree, blockVolFree] using hok⟩
   · exact ⟨blk, by rw [setMem_blocks_ne e, hb], hok⟩
 
 /-- The block, its bytes `bs` written back over what a write left
@@ -195,22 +196,25 @@ theorem slotAt_of_cellAt {m : Mem} {b : BlockId} {n al : Nat} (h : CellAt m b n 
 
 /-- **Block `b` keeps what `ReadOK` and writability check** from `m` to
 `m'`: its size, alignment, liveness, kind and declared type (so its
-volatile bits), its contents free to change. -/
+volatile bits) and any address it has (so `BlkAligned`), its contents
+free to change and an address free to be recorded. -/
 def SameMeta (m m' : Mem) (b : BlockId) : Prop :=
   ∀ blk, m.blocks b = some blk → ∃ blk', m'.blocks b = some blk' ∧ blk'.size = blk.size ∧
-    blk'.align = blk.align ∧ blk'.alive = blk.alive ∧ blk'.kind = blk.kind ∧ blk'.ty = blk.ty
+    blk'.align = blk.align ∧ blk'.alive = blk.alive ∧ blk'.kind = blk.kind ∧ blk'.ty = blk.ty ∧
+    ∀ a, blk.addr = some a → blk'.addr = some a
 
 theorem ReadAt.of_sameMeta {m m' : Mem} {b : BlockId} {off n al : Nat} (h : SameMeta m m' b)
     (hr : ReadAt m b off n al) : ReadAt m' b off n al := by
   obtain ⟨blk, hb, hok⟩ := hr
-  obtain ⟨blk', hb', e1, e2, e3, e4, e5⟩ := h blk hb
-  exact ⟨blk', hb', by simpa [ReadOK, Block.isObject, blockVolFree, e1, e2, e3, e4, e5] using hok⟩
+  obtain ⟨blk', hb', e1, e2, e3, e4, e5, e6⟩ := h blk hb
+  exact ⟨blk', hb', readOK_le ⟨e1, e2, e3, e4, rfl, e5, e6⟩ (blk := { blk with contents := blk'.contents })
+    (by simpa [ReadOK, BlkAligned, Block.isObject, blockVolFree] using hok)⟩
 
 /-- `ReadAt.of_sameMeta`, with the writability the kind and declared type give. -/
 theorem SlotAt.of_sameMeta {m m' : Mem} {b : BlockId} {off n al : Nat} (h : SameMeta m m' b)
     (hs : SlotAt m b off n al) : SlotAt m' b off n al := by
   obtain ⟨blk, hb, hok, hw⟩ := hs
-  obtain ⟨blk', hb', e1, -, -, e4, e7⟩ := h blk hb
+  obtain ⟨blk', hb', e1, -, -, e4, e7, -⟩ := h blk hb
   obtain ⟨blk'', hb'', hok'⟩ := ReadAt.of_sameMeta h ⟨blk, hb, hok⟩
   rw [hb'] at hb''; cases hb''
   exact ⟨blk', hb', hok', (writableBytes_congr e4 e7 e1).2 hw⟩
@@ -221,14 +225,14 @@ theorem sameMeta_setMem (m : Mem) (b : BlockId) (off : Nat) (bs : List AByte) (b
   intro blk hb
   by_cases e : b' = b
   · subst e; exact ⟨_, setMem_blocks_self hb, by simp [Mem.setBytes]⟩
-  · exact ⟨blk, by rw [setMem_blocks_ne e, hb], rfl, rfl, rfl, rfl, rfl⟩
+  · exact ⟨blk, by rw [setMem_blocks_ne e, hb], rfl, rfl, rfl, rfl, rfl, fun _ h => h⟩
 
-/-- Revealing addresses changes no block's shape (`shapeOf_revealMore`). -/
+/-- Revealing addresses keeps every block's metadata (`shapeLE_revealMore`). -/
 theorem sameMeta_revealMore {m m' : Mem} (h : Mem.RevealMore m m') (b : BlockId) : SameMeta m m' b := by
   intro blk hb
-  rcases shapeOf_eq (shapeOf_revealMore h b) with ⟨-, h₂⟩ | ⟨blk₁, blk', h₁, h₂, e1, e2, e3, e4, -, e7⟩
+  rcases shapeLE_revealMore h b with ⟨-, h₂⟩ | ⟨blk₁, blk', h₁, h₂, e1, e2, e3, e4, -, e7, e8⟩
   · rw [hb] at h₂; cases h₂
-  · rw [hb] at h₂; cases h₂; exact ⟨blk₁, h₁, e1, e2, e3, e4, e7⟩
+  · rw [hb] at h₂; cases h₂; exact ⟨blk₁, h₁, e1, e2, e3, e4, e7, e8⟩
 
 theorem slotAt_setMem {m : Mem} {b b' : BlockId} {off off' n al : Nat} {bs : List AByte}
     (h : SlotAt m b' off' n al) : SlotAt (setMem m b off bs) b' off' n al :=
@@ -267,10 +271,11 @@ abbrev storePtrMem (m : Mem) (b : BlockId) (off : Nat) (p : Ptr) : Mem := setMem
 
 /-! ### Reading a pointer object -/
 
-/-- **Revealing addresses changes no pointer object.** -/
-theorem ptrCellAt_revealMore {m m' : Mem} (h : Mem.RevealMore m m') (b : BlockId) (off al : Nat) :
-    ptrCellAt m' b off al = ptrCellAt m b off al :=
-  ptrCellAt_congr (shapeOf_revealMore h b) off al
+/-- **Revealing addresses keeps every pointer object** (one may become
+readable, `BlkAligned`). -/
+theorem ptrCellAt_revealMore {m m' : Mem} (h : Mem.RevealMore m m') {b : BlockId} {off al : Nat} {q : Ptr}
+    (hq : ptrCellAt m b off al = some q) : ptrCellAt m' b off al = some q :=
+  ptrCellAt_le (shapeLE_revealMore h b) hq
 
 /-- A pointer object is a slot when its bytes may be modified. -/
 theorem slotAt_of_ptrCellAt {m : Mem} {b : BlockId} {off al : Nat} {p : Ptr} {blk : Block}
@@ -290,7 +295,7 @@ theorem ptrCellAt_storePtrMem (h : ReadAt m b off 8 al) (p : Ptr) :
     ptrCellAt (storePtrMem m b off p) b off al = some p := by
   obtain ⟨blk, hb, hok⟩ := h
   have hok' : ReadOK (Mem.setBytes blk off (ptrFrags p)) off 8 al := by
-    simpa [ReadOK, Block.isObject, Mem.setBytes, blockVolFree] using hok
+    simpa [ReadOK, BlkAligned, Block.isObject, Mem.setBytes, blockVolFree] using hok
   have hg := getBytes_setBytes_at blk off (ptrFrags p)
   rw [ptrFrags_length] at hg
   simp [ptrCellAt, setMem_blocks_self hb, hok', hg, wholePtr_ptrFrags]
@@ -312,21 +317,29 @@ theorem store_ptrCell_inv (h : SlotAt m b off 8 al) {p : Ptr} {b' off' : Nat} {m
     rw [encode_ptr] at he; cases he
     exact ⟨rfl, rfl, by simp [setMem, hb, Mem.commit]⟩
 
-/-- **An initialisation of a pointer object**, as a store. -/
-theorem initialise_ptrCell (h : ReadAt m b off 8 al) (p : Ptr) :
-    m.Initialise .ptr al (.blk b off .whole) (.ptr p) b off (storePtrMem m b off p) := by
+/-- **An initialisation of a pointer object**, as a store: an object
+pointer's (`.ptr`) or a function pointer's (`.fnPtr`), both encoded as
+the pointer's fragments. -/
+theorem initialise_ptrCell {c : Chunk} (hc : c = .ptr ∨ c = .fnPtr) (h : ReadAt m b off 8 al) (p : Ptr) :
+    m.Initialise c al (.blk b off .whole) (.ptr p) b off (storePtrMem m b off p) := by
   obtain ⟨blk, hb, hok⟩ := h
-  have := Mem.Initialise.mk (c := .ptr) (v := .ptr p) (p := .blk b off .whole) (resolve_at hb hok) hb (encode_ptr p)
-  simpa [setMem, hb, Mem.commit] using this
+  rcases hc with rfl | rfl
+  · have := Mem.Initialise.mk (c := .ptr) (v := .ptr p) (p := .blk b off .whole) (resolve_at hb hok) hb (rfl : _ = some (ptrFrags p))
+    simpa [setMem, hb, Mem.commit] using this
+  · have := Mem.Initialise.mk (c := .fnPtr) (v := .ptr p) (p := .blk b off .whole) (resolve_at hb hok) hb (rfl : _ = some (ptrFrags p))
+    simpa [setMem, hb, Mem.commit] using this
 
-theorem initialise_ptrCell_inv (h : ReadAt m b off 8 al) {p : Ptr} {b' off' : Nat} {m' : Mem}
-    (hs : m.Initialise .ptr al (.blk b off .whole) (.ptr p) b' off' m') : m' = storePtrMem m b off p := by
+theorem initialise_ptrCell_inv {c : Chunk} (hc : c = .ptr ∨ c = .fnPtr) (h : ReadAt m b off 8 al) {p : Ptr}
+    {b' off' : Nat} {m' : Mem}
+    (hs : m.Initialise c al (.blk b off .whole) (.ptr p) b' off' m') : m' = storePtrMem m b off p := by
   obtain ⟨blk, hb, hok⟩ := h
+  have he' : Mem.encode c (.ptr p) = some (ptrFrags p) := by rcases hc with rfl | rfl <;> rfl
+  have hsz : c.size = 8 := by rcases hc with rfl | rfl <;> rfl
   cases hs with
   | mk hr hb' he =>
     obtain ⟨rfl, rfl⟩ := resolve_at_inv hr
     rw [hb] at hb'; cases hb'
-    rw [encode_ptr] at he; cases he
+    rw [he'] at he; cases he
     simp [setMem, hb, Mem.commit]
 
 /-- **An initialisation of an integer cell** of a readable block (a
@@ -346,7 +359,7 @@ theorem cellValAt_storeMem {n : Nat} {s : Bool} (h : ReadAt m b 0 n al) (v : Int
   obtain ⟨blk, hb, hok⟩ := h
   have hl : ((bytesOfInt n v).map VerifiedCC.C.AByte.int).length = n := by simp [bytesOfInt]
   have hok' : ReadOK (Mem.setBytes blk 0 ((bytesOfInt n v).map VerifiedCC.C.AByte.int)) 0 n al := by
-    simpa [ReadOK, Block.isObject, Mem.setBytes, blockVolFree] using hok
+    simpa [ReadOK, BlkAligned, Block.isObject, Mem.setBytes, blockVolFree] using hok
   have hg := getBytes_setBytes blk ((bytesOfInt n v).map VerifiedCC.C.AByte.int)
   rw [hl] at hg
   rw [← intOfBytes_bytesOfInt]

@@ -59,6 +59,7 @@ theorem sePost_cu {L : C.Linked} {a : C.Act} {e fl n code r n'} (hp : SEPost e)
     all_goals try simp_all
     rename_i hk
     cases hk
+    case valSets => subst hc; exact absurd ‹SetsTo _ _ [] _ _ _› (by intro h; cases h)
     all_goals try simp_all
     rename_i hv _ _
     obtain ⟨g, hg⟩ := tmpFp_exists (L.comps a.unit) _
