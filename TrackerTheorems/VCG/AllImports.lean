@@ -28,6 +28,7 @@ import TrackerTheorems.VCG.Examples.IncIdx
 import TrackerTheorems.VCG.Examples.NautyBody
 import TrackerTheorems.VCG.Examples.Permset
 import TrackerTheorems.VCG.Examples.PermsetModel
+import TrackerTheorems.VCG.Examples.PermsetOpen
 import TrackerTheorems.VCG.Examples.PtrEq
 import TrackerTheorems.VCG.Examples.PtrCompound
 import TrackerTheorems.VCG.Examples.Next

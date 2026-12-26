@@ -141,7 +141,7 @@ theorem permset_one {L : Linked} {E : EnvSpec} {u : Nat}
     {I W Q : State × List Event → Prop} {K : BlockId → Prop} (hIK : IKeep I K) {log : List Event} {stk : List Frame}
     {m : Mem} {b1 b2 bp bl bb : BlockId} {n mw : Nat} {ws ps : List Nat}
     (hA : PsArgs L u K m n mw ws ps b1 b2 bp bl bb) (h1 : mw = 1)
-    (hk : ∀ (a' : Act) M', a'.fn = psDecl → ChangesOnly m M' [b2] →
+    (hk : ∀ (a' : Act) M', a'.fn = psDecl → a'.unit = u → ChangesOnly m M' [b2] →
       CellsAt M' b2 0 8 false ((permsetModel n mw ws ps).map Int.ofNat) → MemOK M' →
       I (.stmt .null .stop a' stk M', log) → Reach (openLTS L E) I W Q (.stmt .null .stop a' stk M', log))
     (hI : I (.stmt psBody.body (.endBlock (List.range' m.next 4) .stop) (psAct u m.next) stk (pushArgs (L.declTy u) m psBody.params.toList
@@ -243,7 +243,7 @@ theorem permset_one {L : Linked} {E : EnvSpec} {u : Nat}
             rw [himg.2 v hv, ‹x = 0›]; exact imgUpTo_congr (fun i hs => by
               rw [done_end]; have := hA.set1lt i hs; have := hA.n_le; simp; omega) v⟩
           subst hcm
-          exact hk _ _ rfl (hc.keeps hkp) (hC2.of_blocks (hkp.old b2 hb2')) hok' ‹_›
+          exact hk _ _ rfl rfl (hc.keeps hkp) (hC2.of_blocks (hkp.old b2 hb2')) hok' ‹_›
   exact absurd (by simp [h1]) ‹¬(mw : Int) = 1›
 
 theorem wrapS4_nat {x : Nat} (h : x < 2 ^ 31) : wrapInt true 4 (x : Int) = x := by
@@ -264,7 +264,7 @@ theorem permset_many {L : Linked} {E : EnvSpec} {u : Nat}
     {I W Q : State × List Event → Prop} {K : BlockId → Prop} (hIK : IKeep I K) {log : List Event} {stk : List Frame}
     {m : Mem} {b1 b2 bp bl bb : BlockId} {n mw : Nat} {ws ps : List Nat}
     (hA : PsArgs L u K m n mw ws ps b1 b2 bp bl bb) (h1 : mw ≠ 1)
-    (hk : ∀ (a' : Act) M', a'.fn = psDecl → ChangesOnly m M' [b2] →
+    (hk : ∀ (a' : Act) M', a'.fn = psDecl → a'.unit = u → ChangesOnly m M' [b2] →
       CellsAt M' b2 0 8 false ((permsetModel n mw ws ps).map Int.ofNat) → MemOK M' →
       I (.stmt .null .stop a' stk M', log) → Reach (openLTS L E) I W Q (.stmt .null .stop a' stk M', log))
     (hI : I (.stmt psBody.body (.endBlock (List.range' m.next 4) .stop) (psAct u m.next) stk (pushArgs (L.declTy u) m psBody.params.toList
@@ -457,5 +457,23 @@ theorem permset_many {L : Linked} {E : EnvSpec} {u : Nat}
               have hcm : cs = permsetModel n mw ws ps :=
                 img_model hcl (img_congr (fun i hs => done_all hA.set1len i hs) himg)
               subst hcm
-              exact hk _ _ rfl (hc.keeps hkp) (hC.of_blocks (hkp.old b2 hb2')) hok' ‹_›
+              exact hk _ _ rfl rfl (hc.keeps hkp) (hC.of_blocks (hkp.old b2 hb2')) hok' ‹_›
+/-- **`permset`'s body**, for any number `mw ≥ 1` of words: it ends at
+`set2`'s block holding the pure model's words (`permsetModel`), having
+changed only that block. -/
+theorem permset_body {L : Linked} {E : EnvSpec} {u : Nat}
+    {I W Q : State × List Event → Prop} {K : BlockId → Prop} (hIK : IKeep I K) {log : List Event} {stk : List Frame}
+    {m : Mem} {b1 b2 bp bl bb : BlockId} {n mw : Nat} {ws ps : List Nat}
+    (hA : PsArgs L u K m n mw ws ps b1 b2 bp bl bb)
+    (hk : ∀ (a' : Act) M', a'.fn = psDecl → a'.unit = u → ChangesOnly m M' [b2] →
+      CellsAt M' b2 0 8 false ((permsetModel n mw ws ps).map Int.ofNat) → MemOK M' →
+      I (.stmt .null .stop a' stk M', log) → Reach (openLTS L E) I W Q (.stmt .null .stop a' stk M', log))
+    (hI : I (.stmt psBody.body (.endBlock (List.range' m.next 4) .stop) (psAct u m.next) stk (pushArgs (L.declTy u) m psBody.params.toList
+      [.ptr (.blk b1 0 .whole), .ptr (.blk b2 0 .whole), .int mw, .ptr (.blk bp 0 .whole)]), log)) :
+    Reach (openLTS L E) I W Q (.stmt psBody.body (.endBlock (List.range' m.next 4) .stop) (psAct u m.next) stk (pushArgs (L.declTy u) m psBody.params.toList
+      [.ptr (.blk b1 0 .whole), .ptr (.blk b2 0 .whole), .int mw, .ptr (.blk bp 0 .whole)]), log) := by
+  by_cases h1 : mw = 1
+  · exact permset_one hIK hA h1 hk hI
+  · exact permset_many hIK hA h1 hk hI
+
 end VerifiedCC.Logic.VCG.Examples
