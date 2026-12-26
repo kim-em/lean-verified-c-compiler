@@ -118,19 +118,19 @@ variable {L : Linked} {heap : Bool} {E : EnvSpec} {I W Q : State × List Event �
 /-- **`lhs = rhs;` through an lvalue designating a block below the
 caller's `next`** (`p->f = v;` for a `p` the caller passed), the block
 unshared and not protected: the frame holds after the write, made on
-both sides. The continuation knows only the frame; a proof that must keep
-facts about other untracked bytes uses `reach_vcg_assignAt`, whose
-continuation runs at the written memory itself. -/
+both sides. The continuation knows the frame and that every block but
+`b` is as it was, with every field but the blocks (`KeptOut`);
+`reach_vcg_assignAt`'s continuation runs at the written memory itself. -/
 theorem reach_vcg_assignLt (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {lhs rhs : Ast.Expr} {b off : Nat} {c : Chunk}
     {al : Nat} {w : Val} {bs : List AByte} (ha : AsgL ⟨L, A⟩ M lhs rhs b off c al w bs) (hb : b < m₀.next)
     (hsh : ∀ blk, M.blocks b = some blk → blk.shared = false) {ty : QualType} {cat : ValueCat} {loc : SrcPos}
     (hKb : ¬ K b) (hK : ∀ b, K b → b < m₀.next)
     (hI : I (.stmt (.expr (.mk (.assign lhs rhs) ty cat loc)) k A stk M, log))
-    (h : ∀ M', FrB heap L (VerifiedCC.Logic.setMem m₀ b off bs) A S M' →
+    (h : ∀ M', FrB heap L (VerifiedCC.Logic.setMem m₀ b off bs) A S M' → KeptOut [b] M M' →
       (∀ b', K b' → b' < (VerifiedCC.Logic.setMem m₀ b off bs).next) → I (.stmt .null k A stk M', log) →
       Reach (openLTS L E) I W Q (.stmt .null k A stk M', log)) :
     Reach (openLTS L E) I W Q (.stmt (.expr (.mk (.assign lhs rhs) ty cat loc)) k A stk M, log) :=
-  reach_assignLStmt hIK ha hKb hI (h _ (hF.setMem_lt hb hsh off bs) (by simpa using hK))
+  reach_assignLStmt hIK ha hKb hI (h _ (hF.setMem_lt hb hsh off bs) (keptOut_setMem _ _ _ _) (by simpa using hK))
 
 /-- **A structure assignment `lhs = src;` into a block below the frame's
 entry memory's `next`** (`dispatch = *(options->dispatch)`, into a
@@ -143,12 +143,12 @@ theorem reach_vcg_assignAggLt (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {lh
     {rp : List ConvKind} {ty ty' : QualType} {rc cat : ValueCat} {rl loc : SrcPos}
     (hKb : ¬ K b) (hK : ∀ b, K b → b < m₀.next)
     (hI : I (.stmt (.expr (.mk (.assign lhs (.mk (.conv .lvalue src cst fe rp) ty rc rl)) ty' cat loc)) k A stk M, log))
-    (h : ∀ M', FrB heap L (VerifiedCC.Logic.setMem m₀ b off bs) A S M' →
+    (h : ∀ M', FrB heap L (VerifiedCC.Logic.setMem m₀ b off bs) A S M' → KeptOut [b] M M' →
       (∀ b', K b' → b' < (VerifiedCC.Logic.setMem m₀ b off bs).next) → I (.stmt .null k A stk M', log) →
       Reach (openLTS L E) I W Q (.stmt .null k A stk M', log)) :
     Reach (openLTS L E) I W Q
       (.stmt (.expr (.mk (.assign lhs (.mk (.conv .lvalue src cst fe rp) ty rc rl)) ty' cat loc)) k A stk M, log) :=
-  reach_assignAggStmt hIK ha hKb hI (h _ (hF.setMem_lt hb hsh off bs) (by simpa using hK))
+  reach_assignAggStmt hIK ha hKb hI (h _ (hF.setMem_lt hb hsh off bs) (keptOut_setMem _ _ _ _) (by simpa using hK))
 
 end
 

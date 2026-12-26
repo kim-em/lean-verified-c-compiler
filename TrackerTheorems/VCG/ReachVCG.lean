@@ -164,17 +164,19 @@ theorem reach_vcg_end (hIK : IKeep I K) {c n : Nat} {τ : List Slot} (hF : FrB h
 /-- **A function's entry** (`vcg_entry`): its body from the memory with
 the arguments pushed (`pushArgs`), in the activation `A` binding the
 parameters `xs` from `m.next`, runs on the frame of the parameters'
-scope, `I` holding there (the state is the same). -/
+scope, `I` holding there (the state is the same). The continuation knows
+the memory is the one with the arguments pushed (`AtMem`), as
+`reach_vcg_entryH`'s. -/
 theorem reach_vcg_entry {u : Nat} {m : Mem} {ps : List Param} {vs : List Val} {xs : List String} {A₀ : Act}
     {s : Stmt} (hok : MemOK m) (hn : ps.map (·.var.name) = xs) (hA : A = bindFrom A₀ xs m.next) (hnd : xs.Nodup)
     {ls : List Lay} (hp : ParamsOK L A ps vs ls) (hI : I (.stmt s k A stk (pushArgs (L.declTy u) m ps vs), log))
-    (h : ∀ M', Fr L m A [⟨m.next, vs.length, namedSlots xs vs ls m.next⟩] M' → I (.stmt s k A stk M', log) →
-      Reach (openLTS L E) I W Q (.stmt s k A stk M', log)) :
+    (h : ∀ M', AtMem (pushArgs (L.declTy u) m ps vs) M' → Fr L m A [⟨m.next, vs.length, namedSlots xs vs ls m.next⟩] M' →
+      I (.stmt s k A stk M', log) → Reach (openLTS L E) I W Q (.stmt s k A stk M', log)) :
     Reach (openLTS L E) I W Q (.stmt s k A stk (pushArgs (L.declTy u) m ps vs), log) := by
   subst hA hn
   have hF := FrB.entry (heap := false) (u := u) (A₀ := A₀) hok hp hnd
   rw [entrySlots_named] at hF
-  exact h _ hF hI
+  exact h _ rfl hF hI
 
 /-- **A function's entry into a frame that may call the environment's
 heap** (`reach_vcg_entry` at `FrB true`): for a body that calls `malloc`,
@@ -238,12 +240,17 @@ open Lean Meta Elab Tactic in
 /-- `c_rule r`: one step of `c_vcg` by the rule `r` (a rule a proof
 chooses, not tagged `c_stmt`: `reach_vcg_entryH`), its side conditions
 by `c_side` and its continuations entered. `r` is a term: a rule's
-name, or the rule partly applied (`reach_vcg_entryH (n := 2)`). -/
+name, or the rule partly applied (`reach_vcg_entryH (u := u)`). -/
 elab "c_rule " r:term : tactic => do
   let g ← getMainGoal
   let some g ← enter g | replaceMainGoal []; return
   let g ← normParams g
-  let gs ← g.withContext do g.apply (← elabTermForApply r)
+  let gs ← g.withContext do
+    let gs ← g.apply (← elabTermForApply r)
+    -- as `apply`: instances postponed while elaborating `r` are synthesized
+    -- once its application has fixed their types
+    Term.synthesizeSyntheticMVarsNoPostponing
+    gs.filterM fun m => return !(← m.isAssigned)
   let (left, conts) ← premises gs
   let mut out := []
   for c in conts do
