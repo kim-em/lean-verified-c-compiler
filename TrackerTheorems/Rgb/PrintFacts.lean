@@ -149,7 +149,7 @@ theorem HexBlock.decayOK {bh : BlockId} {M : Mem} (h : HexBlock bh M) :
     ∃ blk, M.blocks bh = some blk ∧ DecayOK blk 17 1 ∧ VerifiedCC.Logic.blockVolFree blk = true ∧
       ∀ d, d < 16 → blk.contents d = .int (BitVec.ofNat 8 (hexDigit d).toNat) := by
   obtain ⟨blk, hb, hi, -, hk, ha, -⟩ := h
-  refine ⟨blk, hb, ⟨hi.alive, by simp [Block.isObject, hk], by rw [hi.size]; exact Nat.le_refl _, by simp⟩, hi.vol,
+  refine ⟨blk, hb, ⟨hi.alive, by simp [Block.isObject, hk], by rw [hi.size]; exact Nat.le_refl _, .inl (by simp)⟩, hi.vol,
     fun d hd => ?_⟩
   rw [hi.contents]; exact (hexBytes_digit d hd).1
 

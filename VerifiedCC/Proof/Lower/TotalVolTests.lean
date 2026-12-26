@@ -155,9 +155,9 @@ at `vol := true` and refuses it at `vol := false`; `func_ok` at
 `vol := true` gives its lowering, at either floats flag. The
 initialisation is a `vstore` into the object's slot (`Lower.initI`, as
 `C.Step.initVol` is a volatile write), and every access of the object a
-`vload` or `vstore`. The intake's `Slice.checkLocal` still refuses the
-object (a completeness limit until the third flip of `vol`); `func_ok`
-does not ask it. -/
+`vload` or `vstore`. The intake admits the object since the third
+volatile flip (`Slice.checkLocal`; `tests/lean/VolLocalTests.lean`'s
+instance goes through Theorem 2'); `func_ok` does not ask it. -/
 
 def xLv : Expr := lv (.var (.local "x")) vIntTy
 

@@ -1103,7 +1103,10 @@ Two mutations cover what the move added to the target semantics:
 The linked-program model (`Target/X64/Link.lean`), the linked-image check
 (`Target/LinkCheck.lean`) and read-only data in the target semantics
 (`Image.readOnly`, `Loaded.readOnly`) are checked by
-`Target/LinkTests.lean`, which imports only the two linking modules.
+`Target/LinkTests.lean`. It imports `Target/LinkCheck.lean`,
+`Target/ImageRuns.lean` and the joint link's renaming
+(`Target/X64/DynLink.lean`, for the GOT slots' renaming test, #859)
+directly, and reaches `Target/X64/Link.lean` through them.
 `tgt-write-granted` follows the new text of `Image.perms`' `write`
 (mapped and not read-only) and still makes every write granted.
 Mutations of `dataDirOk`, `bssOk` and `pieceMapped` are not listed: the
@@ -9204,22 +9207,33 @@ cannot give their C meaning (`FnAddr`). Each mutation in the table
 changes one scan so that a construct it refused gets through, except
 `drv-folded-rem-compound`, `drv-fnaddr-direct-callee`,
 `drv-fnaddr-static`, `drv-fnaddr-declared-only` and
-`drv-fnaddr-link-defined`, which refuse what the scan accepted. Each is
-killed by the scan's case in tests/lean/DriverTests.lean. The
+`drv-fnaddr-link-defined`, which refuse what the scan accepted, and the
+two that change the driver's choice of the frontend's diagnostics
+rather than a scan: `drv-provenance-diag-fallback`, which lets a unit
+the text's own lexing refuses through, and `drv-provenance-diag-dropped`,
+which drops the diagnostics' columns in the file (leaving those in the
+preprocessed text) and macro notes and the
+refusal of a system header's escape used in the program. Each is
+killed by the scan's case in tests/lean/DriverTests.lean (those two by
+the diagnostic-selection case). The
 function-address scans were tested through the driver's entry points
 (tests/run.sh, tests/driver/frozen-ast.sh, the differential harness),
 but no Lean declaration tested them directly, so `fn_addr_scans` was
 added for their mutations. The table's mutations were registered
 and run once on the PR that added this section, except
 `drv-fnaddr-inline-only` and `drv-fnaddr-unbound`, added with PR #1336
-and run there, and `drv-delimited-ucn-operand`, added with the
-lean-c-frontend bump to `ec2bbf49` and run there. The scans of `Driver/GnuFold.lean`
+and run there, `drv-delimited-ucn-operand`, added with the
+lean-c-frontend bump to `ec2bbf49` and run there, and
+`drv-provenance-diag-fallback` and `drv-provenance-diag-dropped`, added
+with the bump to `d52be3b9` and run there. The scans of `Driver/GnuFold.lean`
 (`driver.alignof-function`, `driver.alignof-assign`, kept by #1135's
 PR 2) have no registered mutation yet.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
 | `drv-delimited-ucn-operand` | Driver/Frontend | delimitedUcnOperand?: a -D or -U operand with a delimited or named universal character name is not refused (a -U can leave the -D's macro defined) | tests/lean/DriverTests `delimited_ucn_operands` | not measured |
+| `drv-provenance-diag-fallback` | Driver/Frontend | frontendSliceFull: the diagnostics with the text's provenance are taken even when only the text's own reject (a unit the text's own lexing refuses is accepted) | tests/lean/DriverTests `escape_diagnostics_provenance` | not measured |
+| `drv-provenance-diag-dropped` | Driver/Frontend | frontendSliceFull: the diagnostics with the text's provenance are never taken (a macro-produced escape error is at its column in the preprocessed text, and a system header's escape used in the program is accepted) | tests/lean/DriverTests `escape_diagnostics_provenance` | not measured |
 | `drv-case-range-ellipsis` | Driver/CaseRange | CaseRange.isRange: a `...` at depth 0 does not make a case label a GNU range | tests/lean/DriverTests `case_ranges` | not measured |
 | `drv-bool-init-ident` | Driver/BoolInit | BoolInit.boolOk: an identifier is on the `_Bool` initialiser allowlist | tests/lean/DriverTests `bool_init_ptrs` | not measured |
 | `drv-folded-rem-compound` | Driver/FoldedRem | FoldedRem.exprRems: a kept `%=` node is not recorded, so its token is refused as folded | tests/lean/DriverTests `folded_rems` | not measured |
@@ -9476,7 +9490,7 @@ The line rows of a compiled unit (`VerifiedCCSpec/Target/X64/LineRows.lean`)
 and the driver's check that the debug sections carry them
 (`Driver/DebugRead.lean`, docs/TRUST.md, *The line rows read back*).
 Six mutations change the model rows, their section or the lookup.
-Thirty-seven change the
+Thirty-eight change the
 decoder or the verdict: an opcode's arithmetic, the file entries and
 directory 0 GNU `as` writes, a refusal of what the producer never
 writes, a relocation check, or one of the comparisons and ownership
@@ -9529,3 +9543,4 @@ or tests/lean/DriverTests.lean. Registered and run on the PR.
 | `dr-scan-start` | Driver/DebugRead | lineRanges: the address register's initial 0 unknown in a linked file | DriverTests `linerows_copies` | not measured |
 | `dr-placements-distinct` | Driver/DebugRead | verdict: two placements of lean-cc code at one address accepted | DriverTests `linerows_copies` | not measured |
 | `dr-touch` | Driver/DebugRead | verdict: only a table starting at a placement touches the code | DriverTests `linerows_copies` | not measured |
+| `dr-root-reloc` | Driver/DebugRead | fieldAt: a relocatable object's root entry read with an unrelocated offset into another debug section (issue #1662) | DriverTests `root_relocs` | not measured |

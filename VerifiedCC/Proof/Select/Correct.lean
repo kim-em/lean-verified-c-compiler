@@ -99,6 +99,11 @@ theorem itemOK (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF gs) 
       obtain ⟨o, rfl, ho⟩ := hwk
       exact itemOK_lift (stut_fence _ _ _ _ _ _ ho) (Cfg.FStep.instr rfl)
         (itemOK hgs hwf (hB.tail (by cases o <;> first | rfl | exact absurd rfl ho)))
+    by_cases hsf : ∃ o, i = .asfence o
+    · -- A signal fence has no code (`Select.selInstr`): its flat step is
+      -- silent and matches nothing.
+      obtain ⟨o, rfl⟩ := hsf
+      exact itemOK_lift (stut_asfence _ _ _ _ _ _ _) (Cfg.FStep.instr rfl) (itemOK hgs hwf (hB.tail rfl))
     by_cases ha : i.isAtomic = true
     · -- `instExtra` accepts only the atomic operations selection takes.
       obtain ⟨l, blk, hlb, hib⟩ := hB.body.head

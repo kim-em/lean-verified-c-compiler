@@ -84,6 +84,11 @@ def scN (es : Array EnumInfo) (B : List String) : ExprNode → Bool
   | .vlaSizeof _ e => scE es B e
   | .vmPtrAdd a b c _ | .vmPtrDiff a b c | .vmPtrCompoundAssign a b c _ => scE es B a && scE es B b && scE es B c
   | .vmPtrIncDec _ _ a s => scE es B a && scE es B s
+  -- The atomic operations (docs/design/ATOMICS.md, A5-3): the locals of
+  -- their operands are in scope.
+  | .atomicLoad e _ _ => scE es B e
+  | .atomicStore a b _ _ | .atomicExchange a b _ _ | .atomicRMW _ a b _ _ => scE es B a && scE es B b
+  | .atomicCompareExchange a b c _ _ _ _ _ => scE es B a && scE es B b && scE es B c
   | _ => true
 
 def scArgs (es : Array EnumInfo) (B : List String) : Array Expr → Bool
