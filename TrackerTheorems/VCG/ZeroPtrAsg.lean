@@ -28,8 +28,10 @@ not pure.
 * `RV`: the evaluation of an expression from a memory to a value in
   another, as forms with their memories (inert, closed under steps,
   progressing, kept). `ZPtr.rv` is the read; `ZPtr.rvCond` is
-  `lv == q ? t : e` (`ZCP`, `CR`), whose condition is 1, so only `t` is
-  evaluated (C17 6.5.15p4), `t`'s evaluation itself an `RV`.
+  `lv == q ? t : e` (`ZCP`, `CR`) for `q` a pure null pointer (its value
+  `.addr 0` in every memory): under its premises, `lv`'s zero bytes and
+  the null `q`, the condition is 1, so only `t` is evaluated (C17
+  6.5.15p4), `t`'s evaluation itself an `RV`.
 * `AR`, `reach_assignR`, `reach_assignRStmt`: `x = rhs` for a non-volatile
   pointer variable `x` (`AsgVar`) and `rhs` evaluated by an `RV`: the
   value computation of `rhs` is sequenced before the store (C17 6.5.16p3),
@@ -45,8 +47,8 @@ not pure.
   `stdout`, discharged by the `libc-stdio` rules, and the premise is a
   rule premise only.
 
-Limits. Only `==` (`lv == q`, so the arm `t`) is covered in the
-conditional; `e` is never evaluated and nothing is asked of it. The case
+Limits. Only `==` with `q` a pure null pointer (`lv == q`, so the arm
+`t`) is covered in the conditional; `e` is never evaluated and nothing is asked of it. The case
 where `lv`'s bytes are not zero (a non-null `options->outfile`, arm `e`)
 is not covered: under nauty's `DEFAULTOPTIONS_GRAPH` `outfile` is `NULL`,
 so that arm is not reached there. Only the heap-mode frame is covered (no
@@ -353,8 +355,9 @@ end
 
 /-- **`R` is the evaluation of an expression from memory `m₀` to the value
 `v` in memory `mf`**: the forms `R r m` of its partly evaluated trees `r`
-with their memories `m`, each keeping `K` of `m₀`, reading only, with no
-pending store, inert at every position, closed under the steps at a
+with their memories `m`, each keeping `K` of `m₀`, its footprint a read
+(`Reads r.touched`) and not a top-level pending store (`.pend`), inert at
+every position, closed under the steps at a
 position with less work `w`, with a step when not done, and done only as
 `v` in `mf`. -/
 structure RV (L : Linked) (a : Act) (K : BlockId → Prop) (m₀ : Mem) (R : RExpr → Mem → Prop) (w : RExpr → Nat)
@@ -966,8 +969,9 @@ abbrev zcE (lv : Ast.Expr) (cst fe : Bool) (rp : List ConvKind) (zty : QualType)
     (nb : Ast.Expr) (fe₂ : Bool) (cty : QualType) (ccat : ValueCat) (cloc : SrcPos) : Ast.Expr :=
   .mk (.cmp .eq .pointer (.mk (.conv .lvalue lv cst fe rp) zty zcat zloc) nb fe₂) cty ccat cloc
 
-/-- **The forms of the evaluation of `lv == nb ? t : e`** (`lv`'s bytes
-zero bytes, so the condition is 1 and `t` is evaluated, C17 6.5.15p4),
+/-- **The forms of the evaluation of `lv == nb ? t : e`** (under the
+premises of `ZPtr.rvCond`, `lv`'s bytes zero bytes and `nb` a pure null
+pointer, the condition is 1 and `t` is evaluated, C17 6.5.15p4),
 the arm `t` evaluated by `Rt` from the condition's memory to `v` in `mf`:
 the source in `m`, the condition partly evaluated (`ZCP`), the arm
 partly evaluated (`Rt`), and the value in `mf`. -/
@@ -1009,7 +1013,8 @@ theorem RV.not_loc {m₀ : Mem} {R : RExpr → Mem → Prop} {w : RExpr → Nat}
 
 /-- **The conditional is such an evaluation**, to the arm's value `v` in
 `mf`, when the arm's evaluation is one from the memory after the
-condition (`M₁`), and `t` has pointer type. -/
+condition (`M₁`), and the conditional's result type is a pointer type.
+At nauty.c:393 the arm's pointer value comes from `PtrArm`. -/
 theorem ZPtr.rvCond (hz : ZPtr ⟨L, a⟩ m lv b off al) (hnb : ptrVal ⟨L, a⟩ m nb = some (.addr 0))
     {q : QualType} (hty : ty.ty = .pointer q)
     (hT : RV L a K (m.bumpAmb.observe (.addr 0) (.addr 0) true) Rt wt v mf)
@@ -1166,9 +1171,12 @@ end
 `M₁` after the condition to `mf`, over the heap-mode frame** (the named
 premise of `reach_vcg_asgCondZeroPtr`): an evaluation of `t` (`RV`) from
 its source; the frame carried from `M₁` to `mf`, its entry memory's
-`next` not decreasing; every block's metadata as in `M₁` (`SameMeta`:
-addresses only revealed); and every block `v` names shared with an
-address, so `v` may be stored anywhere (`StoreOK.encode_ptr`). For
+`next` not decreasing; every block's size, alignment, liveness, kind,
+declared type and any recorded address as in `M₁` (`SameMeta`; its
+contents may change); and every block `v` names shared with an address,
+so `v`'s fragments pass `StoreOK`'s sharing check even into a shared
+destination (`StoreOK.encode_ptr`; the destination itself is the rule's
+`SlotAt`). For
 nauty.c:393 the arm is the read of glibc's `stdout`; this premise is
 discharged by the `libc-stdio` rules, not here. -/
 structure PtrArm (L : Linked) (A : Act) (K : BlockId → Prop) (S : List Scope) (M₁ : Mem) (t : Ast.Expr) (v : Ptr)
