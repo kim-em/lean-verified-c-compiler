@@ -94,7 +94,7 @@ end
 section
 variable {K : KG} {M V : Mem}
 
-theorem VRel.encode_rev {c : Chunk} {v vv : Val} {bsv : List AByte} (hv : VRel K M v vv) (he : Mem.encode c vv = some bsv) :
+theorem AVRel.encode_rev {c : Chunk} {v vv : Val} {bsv : List AByte} (hv : AVRel K M v vv) (he : Mem.encode c vv = some bsv) :
     ∃ bs, Mem.encode c v = some bs := by
   rcases hv with ⟨rfl, -⟩ | ⟨p, pv, rfl, rfl, -⟩
   · exact ⟨_, he⟩
@@ -102,7 +102,7 @@ theorem VRel.encode_rev {c : Chunk} {v vv : Val} {bsv : List AByte} (hv : VRel K
 
 /-- **An initialisation of a block's bytes, made alike** in the view. -/
 theorem MRel.initialise (hpl : PlIff K) (h : MRel K M V) {c : Chunk} {al b off b' off' : Nat} {v vv : Val} {M' : Mem}
-    (hv : VRel K M v vv) (hi : M.Initialise c al (.blk b off .whole) v b' off' M') :
+    (hv : AVRel K M v vv) (hi : M.Initialise c al (.blk b off .whole) v b' off' M') :
     ∃ V', V.Initialise c al (.blk b off .whole) vv b' off' V' ∧ MRel K M' V' := by
   cases hi with
   | mk hr hb he =>
@@ -112,7 +112,7 @@ theorem MRel.initialise (hpl : PlIff K) (h : MRel K M V) {c : Chunk} {al b off b
 
 /-- The view's initialisation made: the real one is. -/
 theorem MRel.initialise' (hpl : PlIff K) (h : MRel K M V) {c : Chunk} {al b off b' off' : Nat} {v vv : Val} {V' : Mem}
-    (hv : VRel K M v vv) (hi : V.Initialise c al (.blk b off .whole) vv b' off' V') :
+    (hv : AVRel K M v vv) (hi : V.Initialise c al (.blk b off .whole) vv b' off' V') :
     ∃ M', M.Initialise c al (.blk b off .whole) v b' off' M' := by
   cases hi with
   | mk hr hb he =>
@@ -132,13 +132,13 @@ theorem RVRel.void {v vv : Val} (h : RVRel K M v vv) : vv = .void ↔ v = .void 
   rcases h with (⟨rfl, -⟩ | ⟨p, pv, rfl, rfl, -⟩) | ⟨bs, bsv, rfl, rfl, -⟩ <;> simp
 
 theorem RVRel.vrel {v vv : Val} (h : RVRel K M v vv) {c : Chunk} {bs : List AByte} (he : Mem.encode c v = some bs) :
-    VRel K M v vv := by
+    AVRel K M v vv := by
   rcases h with h | ⟨bs, bsv, rfl, rfl, -⟩
   · exact h
   · cases c <;> simp [Mem.encode] at he
 
 theorem RVRel.vrel' {v vv : Val} (h : RVRel K M v vv) {c : Chunk} {bs : List AByte} (he : Mem.encode c vv = some bs) :
-    VRel K M v vv := by
+    AVRel K M v vv := by
   rcases h with h | ⟨bs, bsv, rfl, rfl, -⟩
   · exact h
   · cases c <;> simp [Mem.encode] at he

@@ -320,22 +320,6 @@ theorem redUB_cls {rv V} (hub : RedUB X rv V) (hf : rfragOK rv = true) (hpd : ¬
     | (rw [vaAccessed_not_frag ‹_›] at hf; cases hf)
 end
 
-/-- Close a goal whose step needs a redex outside the fragment. -/
-macro "frag_vac " h:term : tactic =>
-  `(tactic| (exfalso; first
-    | exact plug_builtin ‹_› $h
-    | exact plugRet_builtin ‹_› $h
-    | exact plug_call ‹_› $h
-    | exact callStep_frag ‹_› $h
-    | exact plug_stmtExpr ‹_› $h
-    | exact plug_volStep ‹_› ‹_› $h
-    | exact plug_volRedex ‹_› ‹_› $h
-    | exact plugRet_atomicStep ‹_› ‹_› $h
-    | exact plugRet_atomicVolStep ‹_› ‹_› $h
-    | exact plug_atomicRedex ‹_› ‹_› $h
-    | exact plug_atomicUBSome ‹_› ‹_› $h
-    | exact plug2_volRMW ‹_› ‹_› $h
-    | exact plug_volRMWRedex ‹_› ‹_› $h))
 
 set_option maxHeartbeats 1000000 in
 theorem expr_sim {K : KG} {L : Linked} {E : EnvSpec} {log : List Event} {e ev : RExpr} {c : ExprCont} {k : Cont} {a : Act}

@@ -103,22 +103,6 @@ namespace VerifiedCC.Logic.VCG
 open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Sem VerifiedCC.Logic LeanCFrontend LeanCFrontend.Ast
 open TrackerTheorems.Run VerifiedCC.Logic.VCG.Own
 
-/-- Close a goal whose step needs a redex outside the fragment. -/
-macro "frag_vac " h:term : tactic =>
-  `(tactic| (exfalso; first
-    | exact plug_builtin ‹_› $h
-    | exact plugRet_builtin ‹_› $h
-    | exact plug_call ‹_› $h
-    | exact callStep_frag ‹_› $h
-    | exact plug_stmtExpr ‹_› $h
-    | exact plug_volStep ‹_› ‹_› $h
-    | exact plug_volRedex ‹_› ‹_› $h
-    | exact plugRet_atomicStep ‹_› ‹_› $h
-    | exact plugRet_atomicVolStep ‹_› ‹_› $h
-    | exact plug_atomicRedex ‹_› ‹_› $h
-    | exact plug_atomicUBSome ‹_› ‹_› $h
-    | exact plug2_volRMW ‹_› ‹_› $h
-    | exact plug_volRMWRedex ‹_› ‹_› $h))
 
 set_option maxHeartbeats 1000000 in
 theorem expr_inv {L : Linked} {E : EnvSpec} {log : List Event} {e : RExpr} {c : ExprCont} {k : Cont} {a : Act}

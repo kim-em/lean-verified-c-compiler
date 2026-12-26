@@ -4,14 +4,16 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import TrackerTheorems.VCG.AmbSimInv
 import TrackerTheorems.VCG.AmbSim
+import VerifiedCC.Proof.Progress.Main
 
 /-!
 # The simulation relation for `Reach.sim`, and its side conditions
 
 `SimR F L s sv`: the real configuration `s` against its view `sv`, with a
 ghost `K`: related states and traces (`SRel`), the real state of the
-fragment (`SFragS`), one the simulation steps from (`SimSrc`), with the
-simulation's invariants (`SimInv`), and the view with no frames and not
+fragment (`SFragS`), with the simulation's invariants (`SimInv`) and the
+progress proof's (`PInv`: the jump and result-object invariants, and the
+locals' shape at `va`), and the view with no frames and not
 waiting (`ViewOK`).
 
 For the open semantics (`openLTS`), every predicate `Reach.sim` reads
@@ -33,9 +35,13 @@ def ViewOK : State → Prop
   | .wait .. => False
   | _ => True
 
+/-- The invariants `SInvAt.progress` asks besides `SInvAt`. -/
+def PInv (F : Flags) (s : State) : Prop :=
+  JInv s ∧ RInv s ∧ (F.va = true → VerifiedCC.Proof.CStep.StateShape s)
+
 /-- **The simulation relation** (module documentation). -/
 def SimR (F : Flags) (L : Linked) (s sv : State × List Event) : Prop :=
-  ∃ K, SRel K s sv ∧ SFragS s.1 ∧ SimSrc s.1 ∧ SimInv F L s.1 ∧ ViewOK sv.1
+  ∃ K, SRel K s sv ∧ SFragS s.1 ∧ SimInv F L s.1 ∧ PInv F s.1 ∧ ViewOK sv.1
 
 section
 variable {F : Flags} {L : Linked} {E : EnvSpec} {s sv : State × List Event}

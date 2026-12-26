@@ -11,7 +11,7 @@ import VerifiedCCSpec.Frontend.Slice
 The run of a real state is simulated by its view (`Reach.sim`): the view
 has the same syntax, continuations, activations and frames, its memory is
 related (`MRel`), and its expression's pointers and values are related
-(`ERel`: `PRel`, `VRel`). The run stays in the fragment of the nauty leaf
+(`ERel`: `PRel`, `AVRel`). The run stays in the fragment of the nauty leaf
 functions (`sfragOK`, `rfragOK`, `NodeOK`): no calls, builtins,
 floating values, members, bit-fields, variable length arrays, statement
 expressions, atomics, string initialisers, `switch`, `goto` or `asm`, and
@@ -150,7 +150,7 @@ mutual
 values, locations and pending stores. -/
 inductive ERel (K : KG) (M : Mem) : RExpr → RExpr → Prop
   | src (e : Ast.Expr) : ERel K M (.src e) (.src e)
-  | val {v vv : Val} (fp : Footprint) : VRel K M v vv → ERel K M (.val v fp) (.val vv fp)
+  | val {v vv : Val} (fp : Footprint) : AVRel K M v vv → ERel K M (.val v fp) (.val vv fp)
   | loc {p pv : Ptr} (fp : Footprint) : PRel K M p pv → ERel K M (.loc p fp) (.loc pv fp)
   /-- The bytes a compound assignment holds (`Red.compoundRead`), related
   one by one. -/
@@ -191,7 +191,7 @@ theorem PKeep.trans {M₂ : Mem} (h₁ : PKeep K M M') (h₂ : PKeep K M' M₂) 
 
 theorem PLift.kext (he : K.Ext M K') : PLift K M K' M := fun _ _ h => h.kext he
 
-theorem VRel.pkeep (hk : PLift K M K' M') {v vv : Val} (h : VRel K M v vv) : VRel K' M' v vv := by
+theorem AVRel.pkeep (hk : PLift K M K' M') {v vv : Val} (h : AVRel K M v vv) : AVRel K' M' v vv := by
   rcases h with h | ⟨p, pv, h₁, h₂, hp⟩
   · exact .inl h
   · exact .inr ⟨p, pv, h₁, h₂, hk p pv hp⟩
@@ -249,7 +249,7 @@ end
 /-- A real value a full expression takes against the view's: related, or
 held bytes (`ERel.held`). -/
 def RVRel (K : KG) (M : Mem) (v vv : Val) : Prop :=
-  VRel K M v vv ∨ ∃ bs bsv, v = .agg bs ∧ vv = .agg bsv ∧ HeldRel K M bs bsv
+  AVRel K M v vv ∨ ∃ bs bsv, v = .agg bs ∧ vv = .agg bsv ∧ HeldRel K M bs bsv
 
 /-- A real state against the view's: the same syntax, continuations and
 activation; related memories, expressions and returned values. The

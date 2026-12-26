@@ -172,7 +172,8 @@ theorem MRel.free (h : MRel K M V) {b : BlockId} {blk : Block} (hb : M.blocks b 
   refine ⟨_, h₂, ?_⟩
   have h' := h.update_keep (blk' := { blk with alive := false, died := some M.clock })
     (blkv' := { blk with alive := false, died := some M.clock, contents := cs }) hb rfl rfl rfl
-    (fun _ o => absurd o ho) ⟨cs, rfl, hc, hw⟩
+    (fun _ o => absurd o ho)
+    ⟨cs, rfl, fun j => (hc j).imp_right fun h => ⟨fun hr => (by cases hr.1), h.2⟩, fun off ho => by cases (ho 0 (by omega)).1⟩
   have h'' := h'.setClock (M.clock + 1)
   rw [Mem.free, Mem.free, h.clock]; exact h''
 
@@ -198,14 +199,8 @@ theorem MRel.freeAll : ∀ {M V : Mem} (bs : List BlockId), MRel K M V →
 /-! ### Allocation -/
 
 /-- A block with no pointer fragment is related to itself. -/
-theorem BlkRel.nofrag {blk : Block} (hc : ∀ j p k, blk.contents j ≠ .frag p k) : BlkRel K M blk blk := by
-  refine ⟨blk.contents, rfl, fun j => .inl ⟨rfl, hc j⟩, fun off => .inl ?_⟩
-  have : wholePtr (Mem.getBytes blk off 8) = none := by
-    simp only [Mem.getBytes, wholePtr, List.range, List.range.loop, List.map]
-    split
-    · next p _ e => exact absurd (by simp at e; exact e.1) (hc off p 0)
-    · rfl
-  exact ⟨this, this⟩
+theorem BlkRel.nofrag {blk : Block} (hc : ∀ j p k, blk.contents j ≠ .frag p k) : BlkRel K M blk blk :=
+  BlkRel.refl_of fun j _ => .inl ⟨rfl, hc j⟩
 
 theorem MRel.alloc (h : MRel K M V) (n al : Nat) (ty : DeclTy) (kind : BlockKind) (o : Owner) (rl : Bool) :
     MRel K (M.alloc n al ty kind o rl).1 (V.alloc n al ty kind o rl).1 ∧

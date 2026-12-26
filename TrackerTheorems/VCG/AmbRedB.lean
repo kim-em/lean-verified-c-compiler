@@ -832,18 +832,18 @@ theorem erel_readTarget {r rv : RExpr} (h : ERel K M r rv) (hf : rfragOK r = tru
 
 /-- Held bytes of a view block, against the real ones. -/
 theorem heldBytes_view {c : Chunk} {blk : Block} {cs : Nat → AByte} {off : Nat}
-    (hw : ∀ o, WholeRel K M (getBytes blk o 8) (getBytes { blk with contents := cs } o 8))
-    (h : (heldBytes c (getBytes blk off c.size)).isSome) :
+    (hw : ∀ o, ReadableW blk o → WholeRel K M (getBytes blk o 8) (getBytes { blk with contents := cs } o 8))
+    (hr : ∀ i, i < c.size → Readable blk (off + i)) (h : (heldBytes c (getBytes blk off c.size)).isSome) :
     (heldBytes c (getBytes { blk with contents := cs } off c.size)).isSome := by
   cases c with
   | ptr =>
     simp only [heldBytes, Chunk.size, Option.isSome_map] at h ⊢
-    rcases hw off with ⟨e, -⟩ | ⟨_, _, -, e, -⟩
+    rcases hw off hr with ⟨e, -⟩ | ⟨_, _, -, e, -⟩
     · rw [e] at h; cases h
     · rw [e]; rfl
   | fnPtr =>
     simp only [heldBytes, Chunk.size, Option.isSome_map] at h ⊢
-    rcases hw off with ⟨e, -⟩ | ⟨_, _, -, e, -⟩
+    rcases hw off hr with ⟨e, -⟩ | ⟨_, _, -, e, -⟩
     · rw [e] at h; cases h
     · rw [e]; rfl
   | _ => rfl
@@ -1233,7 +1233,7 @@ theorem held_prog_val {n ty p pv f₁ k₂ yv f₂ M V Ms Vs l c al b off Bs Bvs
       obtain rfl := har.eq_of_right (fun _ e => by cases e)
       obtain ⟨-, hc₁'⟩ := hS.conv htc hc₁
       obtain ⟨rfl, g₈'⟩ := hSv.symm.conv hfc g₈
-      obtain ⟨zr, hc₂, hzr⟩ := hM₁.convR hfc (VRel.int _ _ _) g₈'
+      obtain ⟨zr, hc₂, hzr⟩ := hM₁.convR hfc (AVRel.int _ _ _) g₈'
       obtain ⟨-, hc₂'⟩ := hS.conv hfc hc₂
       obtain ⟨V₄, g₉', -⟩ := hSv.symm.store g₉
       obtain ⟨M₄, hst, -, -⟩ := hM₁.store' (plIff K') (plift_of hx hk₁ _ _ hp) hzr g₉'
@@ -1566,7 +1566,7 @@ theorem RedUBSim.earlyVolObj {n ty p f₁ r m l c al b off blk x}
     simp only [rfragOK, rfragList, Bool.and_eq_true, Bool.and_true] at hf; exact hf.2.2
   obtain ⟨xv, hl⟩ := hM.load_same hp h₇
   exact .earlyVolObj h₁ h₂ h₃ h₄ (by rw [hr.done]; exact h₅) (by rw [ERel.earlyOk_eq false hr hfr]; exact h₆)
-    hl hbv (heldBytes_view hw h₉) h₁₀
+    hl hbv (heldBytes_view hw (h₇.readable h₈) h₉) h₁₀
 
 theorem RedUBSim.earlyRead {n ty p f₁ r m m₁ l c al}
     (h₁ : compoundLhs n = some l)

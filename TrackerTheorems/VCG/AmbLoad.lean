@@ -257,13 +257,24 @@ theorem MRel.intABytes (h : MRel K M V) {bs bsv : List AByte} (hb : BytesRel K M
   | cons ho _ ih => simp only [List.map_cons, Mem.intAByte, h.intByte ho, ih]
 
 /-- The bytes `[off, off + n)` of related blocks, related. -/
-theorem BlkRel.getBytes {blk : Block} {cs : Nat → AByte} (hc : ∀ j, ByteRel K M (blk.contents j) (cs j))
-    (off n : Nat) : BytesRel K M (Mem.getBytes blk off n) (Mem.getBytes { blk with contents := cs } off n) := by
+theorem BlkRel.getBytes {blk : Block} {cs : Nat → AByte} (hc : ∀ j, ByteRelAt K M blk cs j)
+    (off n : Nat) (hr : ∀ i, i < n → Readable blk (off + i)) :
+    BytesRel K M (Mem.getBytes blk off n) (Mem.getBytes { blk with contents := cs } off n) := by
   simp only [Mem.getBytes]
-  generalize List.range n = l
+  have hr' : ∀ i ∈ List.range n, Readable blk (off + i) := fun i hi => hr i (List.mem_range.mp hi)
+  generalize List.range n = l at hr'
   induction l with
   | nil => exact .nil
-  | cons j l ih => exact .cons (hc _) ih
+  | cons j l ih =>
+    exact .cons ((hc _).rel (hr' j (List.mem_cons_self ..))) (ih fun i hi => hr' i (List.mem_cons_of_mem _ hi))
+
+/-- **A resolved access reads readable bytes**: alive, an object, in range. -/
+theorem _root_.VerifiedCC.C.Mem.Resolve.readable {m : Mem} {p : Ptr} {n al b off : Nat} {blk : Block} (hr : m.Resolve p n al b off)
+    (hb : m.blocks b = some blk) : ∀ i, i < n → Readable blk (off + i) := by
+  intro i hi
+  cases hr with
+  | blk hb' ha ho hn _ => rw [hb] at hb'; cases hb'; exact ⟨ha, ho, by omega⟩
+  | amb hb' ha ho hn _ => rw [hb] at hb'; cases hb'; exact ⟨ha, ho, by omega⟩
 
 /-! ### What a reveal or an exposure keeps -/
 
@@ -491,10 +502,10 @@ def NoFragVal (v : Val) : Prop := (∀ p, v ≠ .ptr p) ∧ (∀ bs, v = .mixed 
 
 /-- A real value against the view's: the same, holding no pointer, or
 related pointers. -/
-def VRel (K : KG) (M : Mem) (v vv : Val) : Prop :=
+def AVRel (K : KG) (M : Mem) (v vv : Val) : Prop :=
   (v = vv ∧ NoFragVal v) ∨ ∃ p pv, v = .ptr p ∧ vv = .ptr pv ∧ PRel K M p pv
 
-theorem VRel.mono {M' : Mem} (hk : MemKeep M M') {v vv : Val} (h : VRel K M v vv) : VRel K M' v vv := by
+theorem AVRel.mono {M' : Mem} (hk : MemKeep M M') {v vv : Val} (h : AVRel K M v vv) : AVRel K M' v vv := by
   rcases h with h | ⟨p, pv, h₁, h₂, hp⟩
   · exact .inl h
   · exact .inr ⟨p, pv, h₁, h₂, hp.mono hk⟩
@@ -613,8 +624,8 @@ theorem pairOK_intToPtr {K : KG} {M : Mem} {x : BitVec 64} {p : Ptr} (hi : IntTo
     rw [ha₂, ← he₂, he₁]
 
 theorem decode_ex {c : Chunk} {bsv : List AByte} {M' : Mem} {v : Val}
-    (h : ∃ V' v', Decode V c bsv V' v' ∧ MRel K M' V' ∧ VRel K M' v v' ∧ MemKeep M M') :
-    ∃ K' V' v', K.Ext M K' ∧ Decode V c bsv V' v' ∧ MRel K' M' V' ∧ VRel K' M' v v' ∧ MemKeep M M' := by
+    (h : ∃ V' v', Decode V c bsv V' v' ∧ MRel K M' V' ∧ AVRel K M' v v' ∧ MemKeep M M') :
+    ∃ K' V' v', K.Ext M K' ∧ Decode V c bsv V' v' ∧ MRel K' M' V' ∧ AVRel K' M' v v' ∧ MemKeep M M' := by
   obtain ⟨V', v', h₁, h₂, h₃, h₄⟩ := h
   exact ⟨K, V', v', .refl M K, h₁, h₂, h₃, h₄⟩
 
@@ -622,7 +633,7 @@ theorem decode_ex {c : Chunk} {bsv : List AByte} {M' : Mem} {v : Val}
 from groups read alike (`WholeRel`). -/
 theorem MRel.decode (hpl : PlIff K) (h : MRel K M V) {c : Chunk} {bs bsv : List AByte} {M' : Mem} {v : Val}
     (hb : BytesRel K M bs bsv) (hw : c = .ptr ∨ c = .fnPtr → WholeRel K M bs bsv) (hd : Decode M c bs M' v) :
-    ∃ K' V' v', K.Ext M K' ∧ Decode V c bsv V' v' ∧ MRel K' M' V' ∧ VRel K' M' v v' ∧ MemKeep M M' := by
+    ∃ K' V' v', K.Ext M K' ∧ Decode V c bsv V' v' ∧ MRel K' M' V' ∧ AVRel K' M' v v' ∧ MemKeep M M' := by
   cases hd with
   | ptrWhole hwp =>
     rcases hw (.inl rfl) with ⟨hn, -⟩ | ⟨p, pv, h₁, h₂, hp⟩
@@ -691,18 +702,33 @@ theorem MRel.decode (hpl : PlIff K) (h : MRel K M V) {c : Chunk} {bs bsv : List 
       · exact .intABytes _ _
     · rw [hwp] at h₁; cases h₁
 
+/-- **A load reads readable bytes.** -/
+theorem _root_.VerifiedCC.C.Mem.Load.readable {m m' : Mem} {c : Chunk} {al : Nat} {p : Ptr} {b off : Nat} {v : Val}
+    {blk : Block} (h : Load m c al p b off m' v) (hb : m.blocks b = some blk) :
+    ∀ i, i < c.size → Readable blk (off + i) := by
+  cases h with
+  | mk hr _ _ => exact hr.readable hb
+
+/-- **A scalar read reads readable bytes.** -/
+theorem _root_.VerifiedCC.C.Mem.LoadV.readable {m m' : Mem} {c : Chunk} {al : Nat} {p : Ptr} {b off : Nat} {v : Val}
+    {blk : Block} (h : LoadV m c al p b off m' v) (hb : m.blocks b = some blk) :
+    ∀ i, i < c.size → Readable blk (off + i) := by
+  obtain ⟨_, _, hl⟩ := h.toLoad
+  exact hl.readable hb
+
 /-- **A load through related pointers, made alike in the view**, of a
 positive width: the memories after it related, the values related. -/
 theorem MRel.load (hpl : PlIff K) (h : MRel K M V) {p pv : Ptr} (hp : PRel K M p pv) {c : Chunk} {al : Nat}
     {b off : Nat} {M' : Mem} {v : Val} (hc : 0 < c.size) (hl : Load M c al p b off M' v) :
-    ∃ K' V' v', K.Ext M K' ∧ Load V c al pv b off V' v' ∧ MRel K' M' V' ∧ VRel K' M' v v' ∧ MemKeep M M' := by
+    ∃ K' V' v', K.Ext M K' ∧ Load V c al pv b off V' v' ∧ MRel K' M' V' ∧ AVRel K' M' v v' ∧ MemKeep M M' := by
   cases hl with
   | mk hr hb hd =>
     have hr' := h.resolve (hpl _ _ h) hp hc hr
     obtain ⟨cs, hv, hcs, hw⟩ := h.blocks_some hb
     have hk₁ := memKeep_commit M p true
-    obtain ⟨K', V', v', he, hd', h', hvr, hk⟩ := (h.commit hp).decode hpl ((BlkRel.getBytes hcs off c.size).mono hk₁)
-      (fun hcp => by rcases hcp with rfl | rfl <;> exact (hw off).mono hk₁) hd
+    have hrd := hr.readable hb
+    obtain ⟨K', V', v', he, hd', h', hvr, hk⟩ := (h.commit hp).decode hpl ((BlkRel.getBytes hcs off c.size hrd).mono hk₁)
+      (fun hcp => by rcases hcp with rfl | rfl <;> exact (hw off hrd).mono hk₁) hd
     exact ⟨K', V', v', he.anti hk₁.ambNext, .mk hr' hv hd', h', hvr, hk₁.trans hk⟩
 
 /-! ### Stores -/
@@ -725,6 +751,34 @@ theorem wholePtr_getBytes {B : Block} {o : Nat} {q : Ptr} (h : wholePtr (getByte
     (hk : k < 8) : B.contents (o + k) = .frag q k := by
   have e := congrArg (fun l => l[k]?) (wholePtr_some h)
   simpa [getBytes, List.getElem?_map, List.getElem?_range hk] using e
+
+/-- **A block related to the view's** from its bytes related and its
+readable windows read alike. -/
+theorem BlkRel.of_rel {blk : Block} {cs : Nat → AByte} (hc : ∀ j, ByteRel K M (blk.contents j) (cs j))
+    (hw : ∀ off, ReadableW blk off → WholeRel K M (Mem.getBytes blk off 8) (Mem.getBytes { blk with contents := cs } off 8)) :
+    BlkRel K M blk { blk with contents := cs } :=
+  ⟨cs, rfl, fun j => .inl (hc j), hw⟩
+
+/-- **A block related to itself**: its readable bytes each related to
+themselves. -/
+theorem BlkRel.refl_of {blk : Block} (hc : ∀ j, Readable blk j → ByteRel K M (blk.contents j) (blk.contents j)) :
+    BlkRel K M blk blk := by
+  refine ⟨blk.contents, rfl, fun j => ?_, fun off ho => ?_⟩
+  · by_cases hr : Readable blk j
+    · exact .inl (hc j hr)
+    · exact .inr ⟨hr, rfl⟩
+  · show WholeRel K M (Mem.getBytes blk off 8) (Mem.getBytes blk off 8)
+    cases e : wholePtr (Mem.getBytes blk off 8) with
+    | none => exact .inl ⟨e, e⟩
+    | some q =>
+      have e0 := wholePtr_getBytes e (k := 0) (by omega)
+      rw [Nat.add_zero] at e0
+      have hr0 : Readable blk off := by simpa using ho 0 (by omega)
+      rcases hc off hr0 with ⟨-, hn⟩ | ⟨p, pv, k, e₁, e₂, hp⟩
+      · exact absurd e0 (hn q 0)
+      · rw [e0] at e₁ e₂
+        cases e₁; cases e₂
+        exact .inr ⟨_, _, e, e, hp⟩
 
 theorem getBytes_setBytes_out {B : Block} {off o n : Nat} {bs : List AByte} (hd : o + n ≤ off ∨ off + bs.length ≤ o ∨ bs.length = 0) :
     getBytes (setBytes B off bs) o n = getBytes B o n := by
@@ -772,22 +826,23 @@ theorem StoreBytes.get {bs bsv : List AByte} (h : StoreBytes K M bs bsv) (i : Na
   · exact .inr ⟨p, pv, i, by simp, by simp, hp⟩
 
 /-- **A store keeps blocks related**: the stored bytes related. -/
-theorem BlkRel.setBytes {blk : Block} {cs : Nat → AByte} (hcs : ∀ j, ByteRel K M (blk.contents j) (cs j))
-    (hw : ∀ o, WholeRel K M (Mem.getBytes blk o 8) (Mem.getBytes { blk with contents := cs } o 8))
+theorem BlkRel.setBytes {blk : Block} {cs : Nat → AByte} (hcs : ∀ j, ByteRelAt K M blk cs j)
+    (hw : ∀ o, ReadableW blk o → WholeRel K M (Mem.getBytes blk o 8) (Mem.getBytes { blk with contents := cs } o 8))
     {off : Nat} {bs bsv : List AByte} (hs : StoreBytes K M bs bsv) :
     BlkRel K M (Mem.setBytes blk off bs) (Mem.setBytes { blk with contents := cs } off bsv) := by
   have hl := hs.length
-  refine ⟨(Mem.setBytes { blk with contents := cs } off bsv).contents, rfl, fun j => ?_, fun o => ?_⟩
-  · by_cases hj : off ≤ j ∧ j < off + bs.length
+  refine ⟨(Mem.setBytes { blk with contents := cs } off bsv).contents, rfl, fun j => ?_, fun o ho => ?_⟩
+  · unfold ByteRelAt
+    by_cases hj : off ≤ j ∧ j < off + bs.length
     · rw [setBytes_contents_in hj.1 hj.2, setBytes_contents_in hj.1 (by rw [hl]; exact hj.2)]
-      exact hs.get _ _
+      exact .inl (hs.get _ _)
     · simp only [Mem.setBytes]
       rw [ite_eq_right hj, ite_eq_right (by rw [hl]; exact hj)]
       exact hcs j
   · show WholeRel K M (Mem.getBytes (Mem.setBytes blk off bs) o 8) (Mem.getBytes (Mem.setBytes { blk with contents := cs } off bsv) o 8)
     by_cases hd : o + 8 ≤ off ∨ off + bs.length ≤ o ∨ bs.length = 0
     · rw [getBytes_setBytes_out hd, getBytes_setBytes_out (by rw [hl]; exact hd)]
-      exact hw o
+      exact hw o ho
     · -- an overlapping group: the stored pointer's own, or none whole
       have hov : ∀ (B : Block) (cs' : List AByte) (q : Ptr), cs'.length = bs.length →
           (∀ i (h : i < cs'.length), ∀ p k, cs'[i] = .frag p k → k = i) →
@@ -848,7 +903,7 @@ theorem encode_noFrag {c : Chunk} {v : Val} {bs : List AByte} (hv : NoFragVal v)
   · cases he
 
 /-- **Related values encode to related bytes.** -/
-theorem VRel.encode {c : Chunk} {v vv : Val} {bs : List AByte} (hv : VRel K M v vv) (he : encode c v = some bs) :
+theorem AVRel.encode {c : Chunk} {v vv : Val} {bs : List AByte} (hv : AVRel K M v vv) (he : encode c v = some bs) :
     ∃ bsv, encode c vv = some bsv ∧ StoreBytes K M bs bsv := by
   rcases hv with ⟨rfl, hn⟩ | ⟨p, pv, rfl, rfl, hp⟩
   · exact ⟨bs, he, .inl ⟨rfl, encode_noFrag hn he⟩⟩
@@ -881,7 +936,7 @@ theorem MRel.update_blk (h : MRel K M V) {x : BlockId} {blk blk' blkv' : Block} 
 /-- **A store through related pointers of related values, made alike in
 the view**, of a positive width: the memories after it related. -/
 theorem MRel.store (hpl : PlIff K) (h : MRel K M V) {p pv : Ptr} (hp : PRel K M p pv) {v vv : Val}
-    (hv : VRel K M v vv) {c : Chunk} {al : Nat} {b off : Nat} {M' : Mem} (hc : 0 < c.size)
+    (hv : AVRel K M v vv) {c : Chunk} {al : Nat} {b off : Nat} {M' : Mem} (hc : 0 < c.size)
     (hs : Store M c al p v b off M') : ∃ V', Store V c al pv vv b off V' ∧ MRel K M' V' ∧ MemKeep M M' := by
   cases hs with
   | @mk blk bs hr hb hwr he =>
@@ -891,7 +946,7 @@ theorem MRel.store (hpl : PlIff K) (h : MRel K M V) {p pv : Ptr} (hp : PRel K M 
     have hk₁ := memKeep_commit M p true
     have h₁ := h.commit hp
     have hb₁ : (M.commit p true).blocks b = some blk := by rw [PtrTo.commit_blocks]; exact hb
-    have hrel := BlkRel.setBytes (fun j => (hcs j).mono hk₁) (fun o => (hw o).mono hk₁) (off := off) (hsb.mono hk₁)
+    have hrel := BlkRel.setBytes (fun j => (hcs j).imp (·.mono hk₁)) (fun o ho => (hw o ho).mono hk₁) (off := off) (hsb.mono hk₁)
     refine ⟨_, .mk hr' hvb hwr he', h₁.update_blk hb₁ rfl rfl rfl rfl rfl hrel, hk₁.trans (MemKeep.update hb₁ rfl (fun _ => rfl) id (fun a o => ⟨a, o⟩))⟩
 
 end

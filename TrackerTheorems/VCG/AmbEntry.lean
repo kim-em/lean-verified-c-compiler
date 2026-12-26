@@ -15,9 +15,9 @@ memory holds of it (`entryPair`).
 
 The ambiguities memory holds (`EAmbAt`, `EAmbFresh`, `EAdj`) mirror
 `Mem.AmbAt`, `AmbFresh` and `AmbAdj` of MemOK.lean (`MemOK.ambFresh`,
-`MemOK.ambAdj`), stated here until those land. Every pointer fragment of
-every block is one memory holds (`hall`): a premise until MemOK's
-`Mem.AmbAt` covers every byte.
+`MemOK.ambAdj`), stated here until those land. Only readable bytes
+(`Readable`: of a live object, in range) need their fragments' ambiguities
+held, as `EAmbAt`'s first clause gives; `BlkRel` asks nothing of the rest.
 
 `entry_rel`: the real and view memories are related (`MRel`).
 `entry_simR`: the configurations are related by `SimR`.
@@ -136,7 +136,6 @@ theorem consRel_refl : ∀ cs : List PlaceCon, ConsRel cs cs
 
 /-- **The memories at entry are related.** -/
 theorem entry_rel (hf : EAmbFresh m) (hadj : EAdj m)
-    (hall : ∀ b blk i b₁ b₂ j s k, m.blocks b = some blk → blk.contents i = .frag (.amb b₁ b₂ j s) k → EAmbAt m b₁ b₂ j)
     (hKc : ∀ i ∈ Kc, ∃ b₁ b₂ j, m.ambRep j = m.ambRep i ∧ EAmbAt m b₁ b₂ j)
     (hKch : ∀ i ∈ Kc, m.choiceOf i ≠ some false)
     (hKadj : ∀ i ∈ Kc, Adj m (entryPair m i).1 (entryPair m i).2)
@@ -144,14 +143,8 @@ theorem entry_rel (hf : EAmbFresh m) (hadj : EAdj m)
     MRel (entryK Kc m) m (viewMem Kc m) := by
   have hb : ∀ b blk, m.blocks b = some blk → BlkRel (entryK Kc m) m blk blk := by
     intro b blk h
-    refine ⟨blk.contents, rfl, fun i => byteRel_entry hf hadj hKadj fun b₁ b₂ j s k e => hall b blk i b₁ b₂ j s k h e,
-      fun off => ?_⟩
-    cases hw : wholePtr (getBytes blk off 8) with
-    | none => exact .inl ⟨hw, hw⟩
-    | some q =>
-      refine .inr ⟨q, q, hw, hw, prel_entry hf hadj hKadj fun b₁ b₂ j s e => ?_⟩
-      subst e
-      exact hall b blk off b₁ b₂ j s 0 h (by simpa using wholePtr_getBytes hw (k := 0) (by decide))
+    exact BlkRel.refl_of fun i hr => byteRel_entry hf hadj hKadj fun b₁ b₂ j s k e =>
+      .inl ⟨b, blk, i, s, k, h, hr.1, hr.2.1, hr.2.2, e⟩
   refine ⟨fun x => ?_, fun j hj => ?_, fun j hj => ?_, consRel_refl _, fun j hj hk => ?_, rfl, hbd,
     fun _ _ _ => Iff.rfl, fun i j _ _ e => entryPair_rep e, hf.rep⟩
   · cases h : m.blocks x with
@@ -183,12 +176,12 @@ theorem entry_simR {F : Flags} {L : Linked} {Kc : List Nat} {st : Stmt} {k : Con
     (hsf : sfragOK st = true) (hk : ContOK k = true) (hsc : ScopeOK m k) (hty : ContTy (TyOK L a.unit) k)
     (hact : ActTy L a) (hmem : VerifiedCC.Proof.Progress.MemOK L m k.scopes []) (hne : NoEmptyLive m)
     (hf : EAmbFresh m) (hadj : EAdj m)
-    (hall : ∀ b blk i b₁ b₂ j s k, m.blocks b = some blk → blk.contents i = .frag (.amb b₁ b₂ j s) k → EAmbAt m b₁ b₂ j)
     (hKc : ∀ i ∈ Kc, ∃ b₁ b₂ j, m.ambRep j = m.ambRep i ∧ EAmbAt m b₁ b₂ j)
     (hKch : ∀ i ∈ Kc, m.choiceOf i ≠ some false)
-    (hKadj : ∀ i ∈ Kc, Adj m (entryPair m i).1 (entryPair m i).2) :
+    (hKadj : ∀ i ∈ Kc, Adj m (entryPair m i).1 (entryPair m i).2)
+    (hP : PInv F (.stmt st k a stk m)) :
     SimR F L (.stmt st k a stk m, log) (viewAt Kc (.stmt st k a stk m, log)) :=
-  ⟨entryK Kc m, ⟨rfl, .stmt (entry_rel hf hadj hall hKc hKch hKadj hmem.1.bounded)⟩, ⟨hsf, hk⟩, trivial,
-    ⟨⟨hsc, hty, hact⟩, hmem, hne, trivial, hS⟩, rfl⟩
+  ⟨entryK Kc m, ⟨rfl, .stmt (entry_rel hf hadj hKc hKch hKadj hmem.1.bounded)⟩, ⟨hsf, hk⟩,
+    ⟨⟨hsc, hty, hact⟩, hmem, hne, trivial, hS⟩, hP, rfl⟩
 
 end VerifiedCC.Logic.VCG
