@@ -928,7 +928,8 @@ any designators, arguments and function type. The callee's precondition is an ar
 frame and `D2`'s callee's postcondition (`KeepsOn`), not from a premise about every memory:
 its checks (`hk₂`, `hk₃`, `CallOK.transport`), its designator and its arguments' passability at
 every memory that keeps the blocks below the frame's entry memory (`AgreeBelow`; `hfn₂`, `hfn₃`,
-`hps₂`, `hps₃`), and its arguments' values over the frame at that point (`hv₂`, `hv₃`:
+`hps₂`, `hps₃`), and its arguments' values over the frame at that point (`hv₂`, `hv₃`, the latter at each
+negative return of `D2`'s callee:
 `split1`'s value there is the store's). At `*numcells ≥ n` the condition is `0` and no `Dᵢ`
 runs; otherwise it is the chain's truth (`OrCR`): at `0`, every operand gave `0`
 (`Inv206 .. 3`). Each operand's premises are asked only when it runs: `D1`'s at `*numcells < n`,
@@ -957,8 +958,8 @@ theorem fix206G (hT : L.target = Target.x86_64_linux)
       ∀ M, AgreeBelow m₀' m₀ M → ∀ v ∈ vs₃, Passable M v)
     (hv₂ : fc 0 < zn → z₁ = 0 → ∀ m₁ M, FrB true L m₁ A (upd S "split1" (.int (wrapInt true 4 zh))) M →
       argVals ⟨L, A⟩ M es₂.toList = some vs₂)
-    (hv₃ : fc 0 < zn → z₁ = 0 → Neg206 R log vs₂ (storeMem m₀ s.b 4 zh) →
-      ∀ m₁ M z, FrB true L m₁ A (upd (upd S "split1" (.int (wrapInt true 4 zh))) "split1"
+    (hv₃ : fc 0 < zn → z₁ = 0 → ∀ lg Mr z, KPost R log vs₂ (storeMem m₀ s.b 4 zh) (.int z) lg Mr → MemOK Mr →
+      z < 0 → ∀ m₁ M, FrB true L m₁ A (upd (upd S "split1" (.int (wrapInt true 4 zh))) "split1"
       (.int (wrapInt true 4 z))) M → argVals ⟨L, A⟩ M es₃.toList = some vs₃)
     (hPM : fc 0 < zn → z₁ = 0 → MemBelow PM m₀') (hPM₀ : fc 0 < zn → z₁ = 0 → PM m₀)
     (hPA₂ : fc 0 < zn → z₁ = 0 → PA vs₂)
@@ -1018,7 +1019,7 @@ theorem fix206G (hT : L.target = Target.x86_64_linux)
       have hag : AgreeBelow m₀' m₀ (storeMem Mr s.b 4 z₂) := hag₁.trans fun b hb => by
         rw [storeMem_blocks_ne (by intro he; subst he; bomega)]
         exact hpo.1.old b (by bomega) (by simp)
-      exact ⟨m₂, z₂, hn, ⟨hfn₃ hg hz hN _ hag, hF₂, hv₃ hg hz hN _ _ _ hF₂,
+      exact ⟨m₂, z₂, hn, ⟨hfn₃ hg hz hN _ hag, hF₂, hv₃ hg hz lg Mr z₂ hpo hok hz₂ _ _ hF₂,
         CallOK.transport (hk₃ hg hz hN) hF₂.base.ok (hag bg (hbg hg hz)) (hps₃ hg hz hN _ hag)⟩,
         (hPM hg hz).after (hPM₁ hz) hle₁ hpo.1 hge, hPA₃ hg hz hN⟩
     have hneg : ∀ z : Int, (0 : Int) = (if cmpNum .ge z 0 then 1 else 0) → z < 0 := by
@@ -1198,7 +1199,7 @@ theorem fix206 (hT : L.target = Target.x86_64_linux)
       obtain ⟨-, hl, hlay, hlo⟩ := hsp g
       simp only [argVals,
         argVal_of_pureVal (hF'.pureVal (look_upd_self (v := .int (wrapInt true 4 zh)) hl) hlay rfl hlo)])
-    (fun _ _ _ _ _ _ _ => rfl) hPM hPM₀ hPA₂ hPA₃ hp hA hlen hn hI h
+    (fun _ _ _ _ _ _ _ _ _ _ _ => rfl) hPM hPM₀ hPA₂ hPA₃ hp hA hlen hn hI h
 
 /-! ### naugraph.c:206-208 as the frontend gives it: `nextelement(active, M, ..)` -/
 
@@ -1322,7 +1323,7 @@ theorem fix206Next (hT : L.target = Target.x86_64_linux)
     obtain ⟨-, hl, hlay, hlo⟩ := hsp g
     exact argVals_next hF' ((look_upd_ne hna).trans hla) hlaya hva hloa (hm₁ hm)
       (hF'.pureVal (look_upd_self (v := .int (wrapInt true 4 zh)) hl) hlay rfl hlo)
-  · intro g z₀ _ m₁ M z hF'
+  · intro g z₀ _ _ z _ _ _ m₁ M hF'
     obtain ⟨-, -, hla, hlaya, hva, hloa, -, hm⟩ := hnx g z₀
     exact argVals_next hF' ((look_upd_ne hna).trans ((look_upd_ne hna).trans hla)) hlaya hva hloa (hm₁ (hm₁ hm)) rfl
 end
