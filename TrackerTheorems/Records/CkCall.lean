@@ -22,8 +22,8 @@ What `main`'s proof uses of its call `s = checksum(recs, 6);`.
   (`ckCallee`), returning `sumTo 6`, from every sound memory (`MemOK`)
   satisfying `CkInv`: `checksum`'s
   and `bytes_of`'s blocks live and `recs`'s block meeting the whole of
-  `RecBlock` (a live, writable object with no volatile range, its
-  recorded alignment a multiple of 16, holding the 6 records; a read-only or
+  `RecBlock` (a live, writable object with no volatile range, aligned
+  to 16 by its recorded alignment or its fixed address (`BlkAligned`), holding the 6 records; a read-only or
   4-aligned block with the same values does not meet it, though the
   reads would be defined) (`CalleeSpec` asks `MemOK` beside it); `Keeps` keeps all three, below the caller's `m.next`.
 -/

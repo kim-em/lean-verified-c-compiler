@@ -72,7 +72,7 @@ theorem sumBody_incoming : sumBody.params.toList.map (·.incoming.ty.nonAtomic) 
 
 /-- `sum_chain`'s parameter is a pointer. -/
 theorem sumBody_params : ∃ p₁, sumBody.params.toList = [p₁] ∧ PtrParam Target.x86_64_linux p₁ :=
-  ⟨_, rfl, PtrParam.x86 rfl rfl (by intro _ _ _ h; cases h) rfl⟩
+  ⟨_, rfl, PtrParam.x86 rfl rfl rfl⟩
 
 /-- `sum_chain`'s activation, its parameter `c` in the block `b`. -/
 abbrev sAct (u : Nat) (b : BlockId) : Act := bindFrom (Act.start u sumDecl sumBody) ["c"] b

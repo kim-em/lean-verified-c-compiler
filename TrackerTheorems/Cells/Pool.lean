@@ -93,7 +93,7 @@ assigned qualifies). -/
 theorem PoolBlock.slot (h : PoolBlock bp m) {off n al : Nat} (hn : 0 < n) (hal : al ∣ 16) (hoff : al ∣ off)
     (hal0 : 0 < al) (hle : off + n ≤ 1024) : SlotAt m bp off n al := by
   obtain ⟨blk, hb, hok⟩ := h
-  exact ⟨blk, hb, ⟨hn, hok.alive, hok.isObject, by rw [hok.size]; exact hle, by rw [hok.align]; exact hal, hoff,
+  exact ⟨blk, hb, ⟨hn, hok.alive, hok.isObject, by rw [hok.size]; exact hle, .inl (by rw [hok.align]; exact hal), hoff,
     hal0, hok.vol⟩, writableBytes_of_blockConstFree (by simp [Block.isWritable, hok.kind]) hok.cf _ _⟩
 
 theorem PoolBlock.isAlive (h : PoolBlock bp m) : m.isAlive bp := by

@@ -345,6 +345,9 @@ theorem MRAt.memR_tr {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {fl' 
     cases hm with
     | assign _ hst => rw [hk] at hst; cases fl' <;> simp [styOf?] at hst
     | vassign _ hst => rw [hk] at hst; cases fl' <;> simp [styOf?] at hst
+    | bfassign _ hb _ _ =>
+      simp only [Ast.Expr.ty] at hk
+      cases fl' <;> simp [bfAcc, styOf?, hk] at hb
   | pend => cases hm
 
 end VerifiedCC.Proof.Lower

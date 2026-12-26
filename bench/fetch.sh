@@ -270,8 +270,11 @@ download() { # url dest-abs expected-sha
     rm -rf -- "$tmp"
     die "checksum mismatch for $url: expected $sha, got $got (refusing)"
   fi
-  mkdir -p -- "$(dirname "$dest")"
-  mv -f -- "$tmp/file" "$dest"
+  # (-T: DEST is the target path itself, so a directory there makes the
+  # move fail rather than receive the file. Either failure removes the
+  # scratch first.)
+  mkdir -p -- "$(dirname "$dest")" && mv -f -T -- "$tmp/file" "$dest" \
+    || { rm -rf -- "$tmp"; die "cannot install $url at $dest"; }
   rm -rf -- "$tmp"
 }
 
@@ -341,10 +344,11 @@ verify_scratch_ok() {
   vscratch=$s
 }
 
-process_record() { # name, then fields on stdin as "key<TAB>value"
-  local name=$1 key val
+process_record() { # name; its fields are rec_fields' "key<TAB>value" lines
+  local name=$1 key val line
   local -a fetches=() unpacks=() selects=()
-  while IFS=$'\t' read -r key val; do
+  for line in "${rec_fields[@]}"; do
+    IFS=$'\t' read -r key val < <(printf '%s\n' "$line")
     case "$key" in
       fetch) fetches+=("$val") ;;
       unpack) unpacks+=("$val") ;;
@@ -365,12 +369,12 @@ process_record() { # name, then fields on stdin as "key<TAB>value"
   else
     mkdir -p -- "$dir"
   fi
-  local f sha dest url
+  local f sha dest url e
+  # (Each fetch line's checksum syntax and dest were checked before any
+  # record was processed: check_fetch_lines, below. download checks the
+  # URL's scheme and the file's contents.)
   for f in "${fetches[@]}"; do
     read -r sha dest url < <(printf '%s\n' "$f")
-    [[ "$sha" =~ ^[0-9a-f]{64}$ ]] || die "$name: bad sha256 '$sha'"
-    safe_rel "$dest" || die "$name: unsafe dest '$dest'"
-    [[ "$dest" != unpacked && "$dest" != unpacked/* ]] || die "$name: dest may not be under unpacked/"
     download "$url" "$dir/$dest" "$sha"
   done
   if ((${#unpacks[@]})); then
@@ -393,7 +397,7 @@ process_record() { # name, then fields on stdin as "key<TAB>value"
     else tmp=$(mktemp -d "$cache/.tmp.XXXXXX"); fi
     # Until the scratch is removed, an exit (a refusal, or a failed listing
     # or extraction) attempts its removal after its diagnostic is printed:
-    # process_record runs in a subshell of its own (the two call sites,
+    # process_record runs in a subshell of its own (the three call sites,
     # below), so the trap is the record's alone, and it is cleared once
     # the scratch is gone.
     trap 'scrub "$tmp"' EXIT
@@ -502,10 +506,10 @@ process_record() { # name, then fields on stdin as "key<TAB>value"
 
 [[ -f "$manifest" ]] || die "no manifest at $manifest"
 # --verify-only writes nothing in the cache, so it must already exist.
+# (A fetch makes it after every selected record's fetch lines are
+# checked, below.)
 if ((verify_only)); then
   [[ -d "$cache" ]] || die "no cache at $cache (run without --verify-only to fetch into it)"
-else
-  mkdir -p -- "$cache"
 fi
 
 # make_lock LOCK: the lock file made if absent, readable to all (whatever
@@ -591,23 +595,75 @@ fi
 # line). A lock path holding anything but a regular file (a FIFO, whose
 # opening would wait for a writer; a dangling symlink) is refused, in
 # both modes.
+# A record's fields are read in full first, and the reading's status
+# taken (as the record lists are, above), before process_record runs: a
+# producer that failed after writing them all would otherwise fail the
+# pipeline only after the record's ok line was printed (#1610).
 unlocked_lock=
+rec_fields=()
+read_fields() { # RECORD: its fields into rec_fields, the listing's status checked
+  mapfile -t rec_fields < <(parsed_out | awk -F'\t' -v r="$1" '$1 == r { print $2 "\t" $3 }')
+  wait "$!" || die "$1: cannot list its fields (the listing exited with status $?)"
+}
+# check_fetch_lines RECORD: every fetch line of rec_fields names its own
+# file (#1610): a checksum, and a dest that is a safe relative path
+# (safe_rel: no empty, "." or ".." component, no "//", no leading "/"),
+# with no trailing "/", not under unpacked/, named by no other line, and
+# neither inside another's file nor a directory of another's path. Two
+# lines naming one file with different checksums would each be verified
+# in turn, the second replacing the first, so a fetch would print success
+# for a cache that fails the first pin. Dests are compared as bytes,
+# which name one file each only where the file system distinguishes
+# names by their bytes (case-sensitive, and no Unicode normalisation, as
+# ext4, xfs and btrfs do): the cache must be on such a file system.
+check_fetch_lines() {
+  local name=$1 line key val sha dest url e
+  local -A dests=()
+  for line in "${rec_fields[@]}"; do
+    IFS=$'\t' read -r key val < <(printf '%s\n' "$line")
+    [[ "$key" == fetch ]] || continue
+    read -r sha dest url < <(printf '%s\n' "$val")
+    [[ "$sha" =~ ^[0-9a-f]{64}$ ]] || die "$name: bad sha256 '$sha'"
+    safe_rel "$dest" && [[ "$dest" != */ ]] || die "$name: unsafe dest '$dest'"
+    [[ "$dest" != unpacked && "$dest" != unpacked/* ]] || die "$name: dest may not be under unpacked/"
+    case "${dests[$dest]:-}" in
+      f) die "$name: two fetch lines name $dest (refusing)" ;;
+      d) die "$name: fetch line $dest is a directory of another's path (refusing)" ;;
+    esac
+    dests["$dest"]=f
+    e=$dest
+    while [[ "$e" == */* ]]; do
+      e=${e%/*}
+      [[ "${dests[$e]:-}" != f ]] || die "$name: fetch line $dest is inside $e, another's file (refusing)"
+      dests["$e"]=d
+    done
+  done
+}
+# Every selected record's fetch lines are checked before any is
+# processed, and before the cache is made or a lock taken.
+for r in "${records[@]}"; do
+  read_fields "$r"
+  check_fetch_lines "$r"
+done
+# Then a fetch makes the cache (also where no record is selected, so
+# that --verify-only finds it).
+if ! ((verify_only)); then mkdir -p -- "$cache" || die "cannot make the cache $cache"; fi
 lock_ok() { # LOCK RECORD: die unless LOCK, where anything is there, is a regular file
   if [[ (-e "$1" || -L "$1") && ! -f "$1" ]]; then die "$2: the lock file $1 is not a regular file"; fi
 }
 for r in "${records[@]}"; do
   lk="$cache/.lock.$r"
+  read_fields "$r"
   if ((verify_only)); then
     lock_ok "$lk" "$r"
     if [[ -e "$lk" ]]; then
       unlocked_lock=
-      parsed_out | awk -F'\t' -v r="$r" '$1 == r { print $2 "\t" $3 }' \
-        | (exec 3< "$lk" || die "$r: cannot read the lock file $lk"
-           flock -s 3 || die "$r: cannot take the lock file $lk"
-           process_record "$r")
+      (exec 3< "$lk" || die "$r: cannot read the lock file $lk"
+       flock -s 3 || die "$r: cannot take the lock file $lk"
+       process_record "$r")
     else
       unlocked_lock=$lk
-      parsed_out | awk -F'\t' -v r="$r" '$1 == r { print $2 "\t" $3 }' | (process_record "$r")
+      (process_record "$r")
     fi
   else
     # (Read-only, as scripts/pipefail-lint.sh's subset has it: a local file
@@ -619,8 +675,7 @@ for r in "${records[@]}"; do
     mkdir -p -- "$cache" || die "cannot make the cache $cache"
     lock_ok "$lk" "$r"
     make_lock "$lk"
-    parsed_out | awk -F'\t' -v r="$r" '$1 == r { print $2 "\t" $3 }' \
-      | (flock 3 && process_record "$r") 3< "$cache/.lock.$r"
+    (flock 3 && process_record "$r") 3< "$lk"
   fi
 done
 echo "fetch.sh: all checksums verified"

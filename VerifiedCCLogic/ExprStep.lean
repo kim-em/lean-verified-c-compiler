@@ -111,6 +111,9 @@ theorem plugRet_PE {X : Ctx} {m : Mem} {r r₀ x r' : RExpr} (hp : PlugRet r r�
     | pcast _ hk' =>
       match i, hk with
       | 0, hk => simp at hk; subst hk; exact ih hk'
+    | pnull _ hk' =>
+      match i, hk with
+      | 0, hk => simp at hk; subst hk; exact ih hk'
   | seqd _ _ => intro e he; cases he
   | pend _ _ => intro e he; cases he
 
@@ -268,7 +271,7 @@ theorem step_PE {L : Linked} {E : EnvSpec} {log : List Event} {e : Ast.Expr} {r 
   case allocaUB => obtain ⟨e₀, he₀, -⟩ := plug_PE ‹Plug _ _ _ _› h; cases he₀
   case exprUB =>
     obtain ⟨e₀, he₀, -⟩ := plug_PE ‹Plug _ _ _ _› h
-    exact ‹¬ ∃ _ _, _› (progress_slice (cellsEq_refl m) he₀ ‹RedInSlice _ _ _›)
+    exact ‹¬ ∃ _ _, _› (progress_slice (cellsLE_refl m) he₀ ‹RedInSlice _ _ _›)
   case exprUBSome => obtain ⟨e₀, he₀, -⟩ := plug_PE ‹Plug _ _ _ _› h; exact he₀.not_redUB ‹RedUB _ _ _›
   case exprConflictUB => exact h.not_exprConflict ‹ExprConflict _›
   case call => exact not_callStep h ‹CallStep _ _ _ _ _ _ _ _ _ _ _›
@@ -370,7 +373,7 @@ theorem PE.inert {L : Linked} {a : Act} {m : Mem} {e : Ast.Expr} {r : RExpr} (h 
   notVolRMW := fun _ _ _ _ _ _ _ hv => h.not_volRMW hv
   notVolRMWRedex := h.not_volRMWRedex
   notUB := h.not_redUB
-  slice := progress_slice (cellsEq_refl m) h
+  slice := progress_slice (cellsLE_refl m) h
 
 /-! ### Redexes whose structure nodes have steps -/
 

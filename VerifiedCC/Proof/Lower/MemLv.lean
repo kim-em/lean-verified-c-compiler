@@ -71,14 +71,14 @@ theorem MemMRAt.src_any {X : ECtx} {G : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {m m' : C.
 /-- **The destination of `x = f(args);` in mid-evaluation** is typed
 (`MemRAt.assignOp`; the assignment itself is refused by `TRAt`, its right
 operand being a call returned in memory) and of `GR`, at any `mem`. -/
-theorem InvAt.memLv {fl vo mem : Bool} {ps : List Program} [Profiles ps] {lv : Ast.Expr} {fn args fty gen rty rc rl ty kl c k a stk m}
+theorem InvAt.memLv {fl vo am mem : Bool} {ps : List Program} [Profiles ps] {lv : Ast.Expr} {fn args fty gen rty rc rl ty kl c k a stk m}
     {T cs es} (hrm : C.retInMem T cs es fty.ret.ty = true)
-    (hinv : InvAt ⟨fl, vo, false, false, mem⟩ ps
+    (hinv : InvAt ⟨fl, vo, false, am, mem⟩ ps
       (.expr (.op (.assign lv (.mk (.call fn args fty gen) rty rc rl)) ty [kl, .src (.mk (.call fn args fty gen) rty rc rl)])
         c k a stk m)) :
-    ∃ P, ps[a.unit]? = some P ∧ TRAt (actY P a) ⟨fl, vo, false, false, true⟩ kl ∧ GR (srcL ps) a kl := by
+    ∃ P, ps[a.unit]? = some P ∧ TRAt (actY P a) ⟨fl, vo, false, am, true⟩ kl ∧ GR (srcL ps) a kl := by
   obtain ⟨q, hq⟩ := C.comp_of_retInMem hrm
-  have hnt₀ : ∀ {Y : Typed.Ctx} {mm}, ¬TRAt Y ⟨fl, vo, false, false, mm⟩ (.src (.mk (.call fn args fty gen) rty rc rl)) :=
+  have hnt₀ : ∀ {Y : Typed.Ctx} {mm}, ¬TRAt Y ⟨fl, vo, false, am, mm⟩ (.src (.mk (.call fn args fty gen) rty rc rl)) :=
     fun ht => by
       cases ht with
       | src h => exact srcT_call_notComp h q hq
@@ -87,7 +87,7 @@ theorem InvAt.memLv {fl vo mem : Bool} {ps : List Program} [Profiles ps] {lv : A
       (.op (.assign lv (.mk (.call fn args fty gen) rty rc rl)) ty [kl, .val .undef []]) := by
     simpa using isCtx_mid (.assign lv (.mk (.call fn args fty gen) rty rc rl)) ty [kl] []
       (.src (.mk (.call fn args fty gen) rty rc rl)) (.val .undef [])
-  have hnt : ∀ {Y : Typed.Ctx} {mm}, ¬TRAt Y ⟨fl, vo, false, false, mm⟩
+  have hnt : ∀ {Y : Typed.Ctx} {mm}, ¬TRAt Y ⟨fl, vo, false, am, mm⟩
       (.op (.assign lv (.mk (.call fn args fty gen) rty rc rl)) ty [kl, .src (.mk (.call fn args fty gen) rty rc rl)]) :=
     fun ht => hnt₀ (trAt_redex hp ht)
   obtain ⟨_, _, _, _, _, hg, _⟩ := hinv.sinv
@@ -96,7 +96,7 @@ theorem InvAt.memLv {fl vo mem : Bool} {ps : List Program} [Profiles ps] {lv : A
     rcases hg with hg | ⟨_, E, body, hp, _⟩
     · exact hg
     · cases hp
-  have hse : ¬SETAt ps ⟨fl, vo, false, false, mem⟩
+  have hse : ¬SETAt ps ⟨fl, vo, false, am, mem⟩
       (.op (.assign lv (.mk (.call fn args fty gen) rty rc rl)) ty [kl, .src (.mk (.call fn args fty gen) rty rc rl)]) c k a := by
     rintro ⟨-, _, -, -, ⟨E, body, hp, -⟩ | hp⟩ <;> cases hp
   have hty := hinv.typed.1
@@ -123,7 +123,7 @@ destination's code has run, C catches up to its designator `q`, and the
 step is the call's, matched in the context `MemCtx.assignR`
 (`memExpr_step`), whose `copy` has its destination's address evaluate to
 `q`. C reaches the match after the step, or goes wrong. -/
-theorem memLv_step {vo mem : Bool} (hS : SettingAt ⟨fl, vo, false, false, mem⟩ ps us)
+theorem memLv_step {vo am mem : Bool} (hS : SettingAt ⟨fl, vo, false, am, mem⟩ ps us)
     {E : C.EnvSpec} {log : List C.Event} {i S K a' stk' m' lv r ty kl k a stk m l t' P}
     {X : SCtx} {n cl aa n₁ code p kk sz L B}
     (hA : ActRAt fl ps us P a a')
@@ -136,7 +136,7 @@ theorem memLv_step {vo mem : Bool} (hS : SettingAt ⟨fl, vo, false, false, mem�
       .endFull :: L, B))
     (hme : MemEq m m') (hi : meas S K ≤ i)
     (hstk : StkRAt EM ps us fl stk stk') (hdc : DstChain a'.fn stk')
-    (hinv : InvAt ⟨fl, vo, false, false, mem⟩ ps (.expr (.op (.assign lv r) ty [kl, .src r]) .discard k a stk m))
+    (hinv : InvAt ⟨fl, vo, false, am, mem⟩ ps (.expr (.op (.assign lv r) ty [kl, .src r]) .discard k a stk m))
     (hns : NoStutter S K) (hres : ActRes a'.fn S K)
     (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt fl EM ps us E i (.expr (.op (.assign lv r) ty [kl, .src r]) .discard k a stk m, log) l t' := by
@@ -159,7 +159,7 @@ theorem memLv_step {vo mem : Bool} (hS : SettingAt ⟨fl, vo, false, false, mem�
   by_cases hcl : cl = []
   · -- The destination's code has run: C catches up to its designator.
     subst hcl
-    have hcu := MLAt.catchUp (F := ⟨fl, vo, false, false, true⟩) (m := m) hAt hE hml rfl hgr hty
+    have hcu := MLAt.catchUp (F := ⟨fl, vo, false, am, true⟩) (m := m) hAt hE hml rfl hgr hty
     rcases hcu.run hKA (E := E) (c := .discard) (kk := k) (stk := stk) (log := log) with ⟨q, fp, hq, hstar⟩ | hb
     rotate_left
     · exact .inl hb
@@ -173,7 +173,7 @@ theorem memLv_step {vo mem : Bool} (hS : SettingAt ⟨fl, vo, false, false, mem�
     refine ReachAt.pre hstar ?_
     exact memExpr_step (bs := []) (e := .src (.mk (.call fn args fty gen) rty rc rl)) hS hA' htm hX hV (.src hlow hcf hrm) hW
       (.inr rfl) (.inl ⟨rfl, rfl, fun _ _ h => nomatch h⟩) hk (by rw [hcode]; simp) hme hi hstk hdc hinv' hns hres hst
-  have hdec := MLAt.decomp hAt hE rfl hml hcl hgr hty
+  have hdec := MLAt.decomp hAt hE hml hcl hgr hty
   have hcode₁ : (cfg S K).1 = cl ++ (code ++ .instr (.copy aa (.temp ⟨p⟩) sz
       (Compile.aggPad X.E.T X.E.P.composites X.E.P.enums kk sz)) :: .endFull :: L) := by
     rw [hcode]; simp
@@ -223,10 +223,11 @@ theorem memLv_step {vo mem : Bool} (hS : SettingAt ⟨fl, vo, false, false, mem�
     refine .inr ⟨meas s' K, _, .inr ⟨hstar, by omega⟩, .inl (hfin (c' := tail₀) hst (by simpa using hK₁)
       (by simpa using hme') (by simpa using hcfs) (hkl.rstar hrs₂) hmem')⟩
   have hnh : NoEffR h := ((hkl.rstar hrs).plug (hK h h)).1
-  rcases ho.headOf with hho | ⟨ty', nm, fe, rfl, rfl⟩ | hvh
+  rcases ho.headOf with hho | ⟨ty', nm, fe, rfl, rfl⟩ | hvh | ⟨hat, -⟩
   rotate_left
   · exact hnh.not_trap.elim
   · exact (hnh.not_volHead hvh).elim
+  · exact (hnh.not_atomHead hat).elim
   obtain ⟨s, rest, rfl, hsh⟩ := hho.cons
   rw [hc₀] at hcode₁ hcfl
   obtain ⟨rfl, hK₁⟩ := cfg_consD (by simpa using hcode₁) hns
@@ -237,7 +238,7 @@ theorem memLv_step {vo mem : Bool} (hS : SettingAt ⟨fl, vo, false, false, mem�
       by rw [CStep.enums_of_unit hA.prog, hX]; rfl, (((hinv.volAcc hS.novol).ctx hKA).star hrs).ctx hK, hinv.expAddr m rfl,
       hS.novol.volParam hinv.acts.1⟩
   have hok := own_headOK (stepPartsAt fl) henv hE hgh hth ho hnh.not_comb (by rintro rfl; exact hsh)
-    (fun i hi => by subst hi; exact hsh.1)
+    (fun i hi => by subst hi; exact hsh.1) hnh.not_atomHead
   obtain ⟨-, hwr, -⟩ := MRAt.bounds ho.toMR
   obtain ⟨rfl, hstep | ⟨hstuck, -⟩⟩ := lcStep_code hsh hnc hst
   rotate_left

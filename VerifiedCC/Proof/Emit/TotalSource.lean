@@ -249,14 +249,12 @@ theorem selInstr_syms (opt : List Rules.Rule) (va : VaOffs) (i : IR.Instr) (h : 
       exact ha.2.2 g (by simpa [Mx.Instr.refSyms] using hg)
     | armw op x p v al o kd =>
       rw [selInstr_armw]
-      split
-      · have ha := selAddr_in (S := fun _ => True) opt p k (exprIn_syms h.1)
-        refine ((MxSyms.of_codeIn ha.1).append
-          (MxSyms.of_codeIn (toReg_selExpr_in opt v _ (exprIn_syms h.2)))).append
-          (MxSyms.one (fun g hg => ?_) (by cases op <;> trivial))
-        rw [instrSyms_eq] at hg
-        exact ha.2.2 g (by cases op <;> simpa [Rules.armwInstr, Mx.Instr.refSyms] using hg)
-      · exact MxSyms.nil
+      have ha := selAddr_in (S := fun _ => True) opt p k (exprIn_syms h.1)
+      refine ((MxSyms.of_codeIn ha.1).append
+        (MxSyms.of_codeIn (toReg_selExpr_in opt v _ (exprIn_syms h.2)))).append
+        (MxSyms.one (fun g hg => ?_) (by cases op <;> trivial))
+      rw [instrSyms_eq] at hg
+      exact ha.2.2 g (by cases op <;> simpa [Rules.armwInstr, Mx.Instr.refSyms] using hg)
     | afence o =>
       rw [selInstr_afence]
       cases o <;> first | exact MxSyms.nil | exact MxSyms.one (fun g hg => by

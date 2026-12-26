@@ -102,7 +102,7 @@ theorem TableBlock.cellValAt {bt : BlockId} {m : Mem} (h : TableBlock bt m) {i :
     VerifiedCC.Logic.cellValAt m bt (4 * i) 4 true 4 = some (table.getD i 0) := by
   obtain ⟨blk, hb, hin, hk, hal, -⟩ := h
   have hr : ReadOK blk (4 * i) 4 4 := by
-    refine ⟨by decide, hin.alive, by simp [Block.isObject, hk], by rw [hin.size]; omega, by rw [hal]; decide,
+    refine ⟨by decide, hin.alive, by simp [Block.isObject, hk], by rw [hin.size]; omega, .inl (by rw [hal]; decide),
       Nat.dvd_mul_right 4 i, by decide, hin.vol⟩
   simp only [VerifiedCC.Logic.cellValAt, hb, hr, ↓reduceIte, Mem.getBytes, hin.contents]
   exact table_bytes i hi

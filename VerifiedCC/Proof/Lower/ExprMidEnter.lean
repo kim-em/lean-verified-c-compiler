@@ -388,7 +388,7 @@ theorem tr_nodeAt {am mem : Bool} {vo : Bool} {fl : Bool} {Y : Typed.Ctx} {nd ty
     (ha : ∀ c l, ¬ AggSrcT Y ⟨fl, vo, false, am, mem⟩ (.mk nd ty c l) := by intro _ _; simp [AggSrcT]) :
     Typed.node' Y ty nd fl false vo am = true := by
   obtain ⟨⟨c, l, hst⟩, -⟩ := tr_op h
-  rcases hst with h | h | h | h
+  rcases hst with h | h | h | h | ⟨⟨⟩, -⟩
   · cases fl <;> simpa [Typed.expr, hf] using h
   · rw [hl] at h; cases h
   · rw [hc] at h; cases h
@@ -584,6 +584,8 @@ theorem own_enter {am mem : Bool} {fl : Bool} {vo : Bool} {h : C.RExpr} {n₀ c�
   | ovf hc => cases hc <;> exact hcomb.elim
   | copy hc => cases hc <;> exact hcomb.elim
   | va hc => cases hc <;> exact hcomb.elim
+  -- The bit-field accesses have no typing at `bf := false` (BF-4b-iii's).
+  | bfcompound | bfincDec => exact (not_tr_bfKid ht).elim
   | _ => exact hcomb.elim
 
 end
@@ -592,7 +594,7 @@ end
 mid-stage `MidMAt`, C having caught up on the operands (its steps before
 the redex) but not taken the combined redex, or C silently goes wrong. -/
 theorem midEnter_holds (fl : Bool) : MidEnterAt fl := by
-  intro vo mem ps us _ hS E log i S K a' stk' m' e c k a stk m l t' P X n code₀ r n' tail Kx h n₀ c₀ r₀ n₀' tail₀
+  intro vo am mem ps us _ hS E log i S K a' stk' m' e c k a stk m l t' P X n code₀ r n' tail Kx h n₀ c₀ r₀ n₀' tail₀
     hx hinv hnc hns hmr hcode hf hK hrs hc hlo ho hcomb hgh hth hmc hst
   have hAt := hx.act.atomR hS.lower
   rw [← hx.ctx] at hAt
@@ -625,9 +627,8 @@ theorem midEnter_holds (fl : Bool) : MidEnterAt fl := by
 /-- **The expression-step theorem** for the expression match, with every
 part proved (`stepPartsAt`, `midStep_holds`, `midEnter_holds`), at
 either flag. -/
--- atom: at `am := false` until A5-4b (the atomic decomposition, `MRAt.decomp`)
-theorem exprMatch_step_all {fl : Bool} {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt ⟨fl, vo, false, false, mem⟩ ps us) {E log i S K a' stk' m' e c k a stk m l t'}
-    (hms : MSAt (exprMatchAt fl us) ps us fl i (.stmt S K a' stk' m') (.expr e c k a stk m)) (hinv : InvAt ⟨fl, vo, false, false, mem⟩ ps (.expr e c k a stk m))
+theorem exprMatch_step_all {fl : Bool} {am vo : Bool} {ps us} [Profiles ps] (hS : SettingAt ⟨fl, vo, false, am, mem⟩ ps us) {E log i S K a' stk' m' e c k a stk m l t'}
+    (hms : MSAt (exprMatchAt fl us) ps us fl i (.stmt S K a' stk' m') (.expr e c k a stk m)) (hinv : InvAt ⟨fl, vo, false, am, mem⟩ ps (.expr e c k a stk m))
     (hnc : NotCall S) (hlr : LcRes (.stmt S K a' stk' m')) (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt fl (exprMatchAt fl us) ps us E i (.expr e c k a stk m, log) l t' ∨
       HandoffAt fl (exprMatchAt fl us) ps us E i (.expr e c k a stk m, log) (.stmt S K a' stk' m') :=

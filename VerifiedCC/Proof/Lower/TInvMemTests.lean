@@ -78,7 +78,7 @@ theorem fCall_not_exprT {c : C.ExprCont} {k : C.Cont} : ¬ ExprTAt [unitM] ⟨tr
   cases hP
   cases ht with
   | src h =>
-    rcases h with h | h | h | ⟨_, _, _, _, _, _, _, _, he, -⟩
+    rcases h with h | h | h | ⟨_, _, _, _, _, _, _, _, he, -⟩ | ⟨⟨⟩, -⟩
     · revert h; decide +kernel
     · revert h; decide +kernel
     · revert h; decide +kernel
@@ -103,7 +103,7 @@ theorem fCall_unfold_callOp :
   have hm : Typed.memCallOk (actY unitM aG) fCallee #[] fTy tTy true true false false = true := by decide +kernel
   refine ⟨?_, ?_⟩
   · rintro (_ | _ | _ | _ | ⟨⟨c, l, h⟩, -⟩)
-    rcases h with h | h | h | ⟨_, _, _, _, _, _, _, _, he, -⟩
+    rcases h with h | h | h | ⟨_, _, _, _, _, _, _, _, he, -⟩ | ⟨⟨⟩, -⟩
     · revert h; simp only [Typed.expr]; decide +kernel
     · simp [Typed.lvalue] at h
     · simp [Typed.callee] at h

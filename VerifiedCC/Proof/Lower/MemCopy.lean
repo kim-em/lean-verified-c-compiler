@@ -138,7 +138,7 @@ variable {EM : EMatch} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {fl
 back, `MemValAt`): `Lc` copies the result object into the destination,
 C stores the value (`copy_aggVal`), to the full expression's value,
 matched as a call's at `MemCtx.top` before `endFull`; or C goes wrong. -/
-theorem memExpr_copy {vo mem : Bool} (hS : SettingAt ⟨fl, vo, false, false, mem⟩ ps us)
+theorem memExpr_copy {vo am mem : Bool} (hS : SettingAt ⟨fl, vo, false, am, mem⟩ ps us)
     {E : C.EnvSpec} {log : List C.Event} {i S K a' stk' m' v fp c k bs a stk m l t' P}
     {X : SCtx} {L B} {lv r : Ast.Expr} {ty : QualType} {q : C.Ptr} {f₁ : C.Footprint} {aa : Expr .ptr} {kk sz p : Nat}
     (hA : ActRAt fl ps us P a { a' with tmps := [] }) (htm : a'.tmps = bs)
@@ -151,7 +151,7 @@ theorem memExpr_copy {vo mem : Bool} (hS : SettingAt ⟨fl, vo, false, false, me
     (hcode : cfg S K = ([] ++ [.instr (.copy aa (.temp ⟨p⟩) sz (Compile.aggPad X.E.T X.E.P.composites X.E.P.enums kk sz))] ++
       .endFull :: L, B))
     (hme : MemEq m m') (hi : meas S K ≤ i) (hstk : StkRAt EM ps us fl stk stk') (hdc : DstChain a'.fn stk')
-    (hinv : InvAt ⟨fl, vo, false, false, mem⟩ ps (.expr (.op (.assign lv r) ty [.loc q f₁, .val v fp]) c (k.addBases bs) a stk m))
+    (hinv : InvAt ⟨fl, vo, false, am, mem⟩ ps (.expr (.op (.assign lv r) ty [.loc q f₁, .val v fp]) c (k.addBases bs) a stk m))
     (hns : NoStutter S K) (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt fl EM ps us E i (.expr (.op (.assign lv r) ty [.loc q f₁, .val v fp]) c (k.addBases bs) a stk m, log) l t' := by
   rcases hc with ⟨-, -, hv⟩ | ⟨hbs, rfl⟩

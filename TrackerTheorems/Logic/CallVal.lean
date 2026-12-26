@@ -113,7 +113,8 @@ theorem exec_initPtrCall {Q : State → Prop} {x : String} {k : Cont} {stk : Lis
   refine exec_initEnter hb hlv hpv.not_comp (hpv.no_bf _ _) ((exec_callV notAsm_init hs hI hok₀ hbg hv).bind ?_)
   rintro _ ⟨M, fp, hk', hok, rfl⟩
   obtain ⟨blk, hblk, hcok⟩ := hcb
-  exact exec_initValPtr hpv.not_comp (hpv.access _) hpv.not_vol
+  obtain ⟨c, hch, hacc⟩ := hpv.access
+  exact exec_initValPtr hch hpv.not_comp (hacc _) hpv.not_vol
     ⟨blk, by rw [hk'.old b hbl]; exact hblk, readOK_of_cellOK hcok⟩ (h M hk' hok)
 end
 

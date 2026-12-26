@@ -21,7 +21,7 @@ namespace VerifiedCC.Proof.Progress
 
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C VerifiedCC.Frontend VerifiedCC.Proof.CStep
 
-variable {L : Linked} {fl : Bool} {vo : Bool} {va : Bool} {am : Bool}
+variable {L : Linked} {fl : Bool} {vo : Bool} {va : Bool} {am mem : Bool}
 variable {mem : Bool}
 
 /-- Every block of `m` is a block of `m'` of the same size. -/
@@ -145,6 +145,11 @@ theorem recordEv_frames {m : Mem} : ∀ {stk : List Frame} (ev : Event), (∀ f 
 theorem MemOKAt.recordEv {m : Mem} {cur : List BlockId} {stk : List Frame} (ev : Event) (h : MemOKAt ⟨fl, vo, va, am, mem⟩ L m cur stk) :
     MemOKAt ⟨fl, vo, va, am, mem⟩ L m cur (recordEv stk ev) :=
   ⟨h.1, by rw [recordEv_scopes]; exact h.2.1, recordEv_frames ev h.2.2⟩
+
+theorem MemOKAt.recordEvs {m : Mem} {cur : List BlockId} : ∀ {stk : List Frame} (evs : List Event),
+    MemOKAt ⟨fl, vo, va, am, mem⟩ L m cur stk → MemOKAt ⟨fl, vo, va, am, mem⟩ L m cur (evs.foldl C.recordEv stk)
+  | _, [], h => h
+  | _, ev :: evs, h => by simpa using MemOKAt.recordEvs evs (h.recordEv ev)
 
 theorem ActOK.recordRet {a : Act} {m : Mem} (h : ActOK L a m) : ActOK L a m.recordRet := by
   cases h; constructor <;> assumption

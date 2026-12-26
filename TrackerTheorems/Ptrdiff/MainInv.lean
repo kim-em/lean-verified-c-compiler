@@ -146,7 +146,7 @@ theorem ptrVal_tableE (hr : refBlock (mX L a) (.global "table" none) = some bt) 
   refine ptrVal_decay rfl hr hb ?_
   show DecayOK blk (decayExtent L a M _).1 (decayExtent L a M _).2
   rw [decayExtent_table hT]
-  exact ⟨hin.alive, by simp [Block.isObject, hk], Nat.zero_le _, by rw [hal]; decide⟩
+  exact ⟨hin.alive, by simp [Block.isObject, hk], Nat.zero_le _, .inl (by rw [hal]; decide)⟩
 
 /-- **`table + 12`**: 48 bytes on, one past its last element. -/
 theorem ptrVal_endE (hr : refBlock (mX L a) (.global "table" none) = some bt) (htb : TableBlock bt M)
