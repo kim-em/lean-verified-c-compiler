@@ -54,7 +54,7 @@ arguments bound (`nPA`), with `set1` at the words `ws` (`mN` of them,
 every execution runs silently to the return of `nextC ws mN pos` and
 continues as the given return continuation does from there, given the
 facts of the memory with the return's scopes (`k.scopes`) freed: the
-caller's memory kept (`Keeps`). -/
+caller's memory kept (`Keeps`) and the memory sound (`MemOK`). -/
 def NextSpecV (L : Linked) (E : EnvSpec) (u bl : Nat) : Prop :=
   ∀ (log : List Event) (Q : State → Prop) (ws : List (BitVec 64)) (mN : Nat) (pos : Int) (bs : BlockId) (off : Nat)
     (m : Mem) (stk : List Frame),

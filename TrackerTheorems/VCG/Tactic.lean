@@ -55,7 +55,9 @@ by design.
   (`intTy`; an enumerated type is not covered). An integer conversion node
   (`intConvKind`: promotions, usual arithmetic conversions, assignment
   conversions and casts) is covered, also to `_Bool`; the frontend's
-  `.toBool` node (`(_Bool)x` itself) is not. Anything else (a
+  `.toBool` node is not, and the frontend emits it for every conversion
+  of a non-`_Bool` value to `_Bool` (a cast, an assignment, an
+  initialisation, an argument or a `return`), so those are not covered. Anything else (a
   `sizeof`, a read of a scalar global, a conversion or unary operator
   around a conditional, `&&`, `||`, `&x`, a call) is not covered.
 * `c_val` evaluates both arms of a conditional: every read on either arm
@@ -75,10 +77,10 @@ by design.
   bound a product of two variables or a quotient by a variable, use a
   fact behind `→` or a mixed `∨`/`↔`, or collect bounds (`%`, `/`,
   `c_bound`) from hypotheses rather than the goal.
-* `c_side` tries each `SameFn` hypothesis, each block-alignment
-  hypothesis and each `IntsAt` fact in turn (`c_each_hyp`), but uses
-  one of each for a premise: a chain of `SameFn` facts (`A₀` to `A₁`
-  to `A`) is not covered.
+* `c_side` tries each `SameFn` hypothesis (in either direction), each
+  block-alignment hypothesis and each `IntsAt` fact in turn
+  (`c_each_hyp`), but uses one of each for a premise (see the activation
+  facts below).
 * The frame is one: when a statement introduces a new memory, `c_vcg`,
   `c_enter` and `c_step` clear the older `Fr` facts (those nothing else
   depends on) and keep the newest, and `c_side`'s frame rules (`IntsAt.ofFr`,
@@ -93,10 +95,20 @@ by design.
   a right operand that is a bare read (an lvalue conversion, no integer
   conversion around it) of a local other than `x`; for others (a
   constant, arithmetic, a converted read) they are left as goals.
-* Slots are writable, non-`const`, non-volatile integer or pointer
-  objects aligned to their type on x86-64 (`layOf`, `LocalObj`); a
-  floating local is not covered: a `const` local and an `_Alignas` object are
-  not covered.
+* Slots are writable, non-`const`, non-volatile objects aligned to
+  their type on x86-64 (`layOf`, `LocalObj`), of a pointer type or of
+  `char`, `signed char`, `unsigned char`, `short`, `int`, `long`,
+  `long long` or their unsigned versions (`kindLay`): a floating local,
+  an `__int128` or `_Bool` local, a `const` local and an `_Alignas`
+  object are not covered. Values of other integer types supplied by
+  hypotheses are still computed with.
+* Facts about an activation are followed one step: a goal at an
+  activation `A` uses a fact at an activation related to `A` by one
+  `SameFn` hypothesis (in either direction), each side through any
+  number of block bindings (`bindFrom`), in `c_side`, `c_ret` and
+  `layOf` alike. A fact two `SameFn` steps away (`A₀` to `A₁` to `A`), or
+  one that follows only from several hypotheses together, is not
+  covered.
 -/
 
 namespace VerifiedCC.Logic.VCG
@@ -141,19 +153,21 @@ elab "c_tgt_all" : tactic => withMainContext do
 syntax "c_side_ext" : tactic
 macro_rules | `(tactic| c_side_ext) => `(tactic| fail "c_side_ext: no rule")
 
-/-- A truncated quotient by the floor quotient (`/`), which `omega`
+/-- A truncated remainder by the Euclidean one (`%`), which `omega`
 handles for a literal divisor. -/
 theorem tmod_cases (a b : Int) : (0 ≤ a → a.tmod b = a % b) ∧ (a < 0 → a.tmod b = -((-a) % b)) :=
   ⟨Int.tmod_eq_emod_of_nonneg, fun h => by
     rw [← Int.tmod_eq_emod_of_nonneg (by omega), Int.neg_tmod, Int.neg_neg]⟩
 
+/-- A truncated quotient by the Euclidean one (`/`), which `omega`
+handles for a literal divisor. -/
 theorem tdiv_cases (a b : Int) : (0 ≤ a → a.tdiv b = a / b) ∧ (a < 0 → a.tdiv b = -((-a) / b)) :=
   ⟨Int.tdiv_eq_ediv_of_nonneg, fun h => by
     rw [← Int.tdiv_eq_ediv_of_nonneg (by omega), Int.neg_tdiv, Int.neg_neg]⟩
 
 /-- Add bounds for `omega` on the goal's terms it takes as atoms or
 cannot bound: `a % b ≤ a` and `a / b ≤ a` for naturals, a truncated
-quotient and remainder by the floor ones (`tdiv_cases`, `tmod_cases`), and those of shifts, masks,
+quotient and remainder by the Euclidean ones (`tdiv_cases`, `tmod_cases`), and those of shifts, masks,
 `BitVec.toNat` and the registered `@[c_bound]` facts. -/
 elab "c_mod_facts" : tactic => withMainContext do
   let t ← instantiateMVars (← getMainTarget)
@@ -457,6 +471,9 @@ macro_rules
     -- Before any `simp` (which would reduce the slot's `s.b` the lemmas match).
     | (refine Fr.agreeRd ‹Fr _ _ _ _ _› (by rfl) (by rfl) (by simp))
     | (refine Fr.avoidRd ‹Fr _ _ _ _ _› (by rfl) (by rfl) (by simp))
+    -- The slots' lookups given as hypotheses.
+    | (apply Fr.agreeRd' ‹Fr _ _ _ _ _› <;> first | with_reducible assumption | decide | rfl)
+    | (apply Fr.avoidRd' ‹Fr _ _ _ _ _› <;> first | with_reducible assumption | decide | rfl)
     | (c_is_closed_fits; simp only [Fits, Bool.false_eq_true, ↓reduceIte]; decide)
     | (try simp only [List.toList_toArray] at ⊢) <;> c_first
       | c_side_pre
@@ -481,7 +498,8 @@ macro_rules
       | (simp only [bindFrom_unit, bindFrom_fn, bindFrom_body]; with_reducible assumption)
       | (simp only [bindFrom_unit, VerifiedCC.C.Act.start]; with_reducible assumption)
       -- A declaration's facts through a block's bindings.
-      | (simp only [bindFrom_localVar, declVol_bindFrom, bindFrom_unit] at *; with_reducible assumption)
+      | (simp only [bindFrom_localVar, declVol_bindFrom, bindFrom_unit] at *;
+          first | with_reducible assumption | (apply Eq.symm; with_reducible assumption))
       -- Facts of an activation `SameFn` relates to the goal's, each
       -- `SameFn` hypothesis tried in either direction.
       | (c_each_hyp (SameFn _ _) => first
@@ -521,6 +539,11 @@ partial def listElems (e : Expr) : MetaM (List Expr) := do
   if e.isAppOfArity ``List.nil 1 then return []
   throwError "c_vcg: not a list{indentExpr e}"
 
+/-- An activation with its block bindings (`bindFrom`) removed. -/
+partial def stripBind (A : Expr) : MetaM Expr := do
+  let A' := (← instantiateMVars A).cleanupAnnotations
+  if A'.isAppOfArity ``bindFrom 3 then stripBind A'.appFn!.appFn!.appArg! else return A'
+
 /-- The layout of the local `x` of the activation `A`, from its declared
 type (an x86-64 integer kind or a pointer). -/
 partial def layOf (A x : Expr) (seen : List Expr := []) : MetaM Expr := do
@@ -529,17 +552,20 @@ partial def layOf (A x : Expr) (seen : List Expr := []) : MetaM Expr := do
   if A'.isAppOfArity ``bindFrom 3 then return ← layOf A'.appFn!.appFn!.appArg! x seen
   let o ← whnf (mkApp2 (mkConst ``Act.localVar) A x)
   let mut lv? := if o.isAppOfArity ``Option.some 2 then some o.appArg! else none
-  -- A hypothesis `A.localVar x = some lv`.
+  -- A hypothesis `A.localVar x = some lv` (either side), the activation
+  -- up to block bindings.
   if lv?.isNone then
     for d in ← getLCtx do
       if d.isImplementationDetail then continue
       let t ← instantiateMVars d.type
       unless t.isAppOfArity ``Eq 3 do continue
-      let lhs := t.appFn!.appArg!
-      let rhs ← whnf t.appArg!
-      unless lhs.isAppOfArity ``Act.localVar 2 && rhs.isAppOfArity ``Option.some 2 do continue
-      if ← withNewMCtxDepth (isDefEq lhs.appFn!.appArg! A <&&> isDefEq lhs.appArg! x) then
-        lv? := some rhs.appArg!; break
+      for (lhs, rhs) in [(t.appFn!.appArg!, t.appArg!), (t.appArg!, t.appFn!.appArg!)] do
+        if lv?.isSome then break
+        let rhs ← whnf rhs
+        unless lhs.isAppOfArity ``Act.localVar 2 && rhs.isAppOfArity ``Option.some 2 do continue
+        if ← withNewMCtxDepth (isDefEq (← stripBind lhs.appFn!.appArg!) A <&&> isDefEq lhs.appArg! x) then
+          lv? := some rhs.appArg!
+      if lv?.isSome then break
   let some lv := lv? | do
     -- `A` a loop's activation: its locals are those of an activation
     -- `SameFn` relates it to (either direction), each tried.
@@ -547,12 +573,26 @@ partial def layOf (A x : Expr) (seen : List Expr := []) : MetaM Expr := do
       let t ← instantiateMVars d.type
       unless t.isAppOfArity ``SameFn 2 do continue
       for (this, other) in [(t.appArg!, t.appFn!.appArg!), (t.appFn!.appArg!, t.appArg!)] do
-        unless ← withNewMCtxDepth (isDefEq this A) do continue
+        let other ← stripBind other
+        unless ← withNewMCtxDepth (isDefEq (← stripBind this) A) do continue
         if ← withNewMCtxDepth (isDefEq other A) then continue
         if ← seen.anyM (fun s => withNewMCtxDepth (isDefEq s other)) then continue
         try return ← layOf other x (A :: seen) catch _ => pure ()
     throwError "c_vcg: no local{indentExpr x}"
-  let qt ← whnf (mkApp (mkConst ``LeanCFrontend.Ast.LocalVar.type) lv)
+  let mut qt ← whnf (mkApp (mkConst ``LeanCFrontend.Ast.LocalVar.type) lv)
+  -- A declaration of unknown type: a hypothesis `lv.type = T`.
+  unless qt.isAppOfArity ``LeanCFrontend.Ast.QualType.mk 3 do
+    for d in ← getLCtx do
+      if d.isImplementationDetail then continue
+      let t ← instantiateMVars d.type
+      unless t.isAppOfArity ``Eq 3 do continue
+      let lhs := t.appFn!.appArg!
+      unless lhs.isAppOfArity ``LeanCFrontend.Ast.LocalVar.type 1 do continue
+      if ← withNewMCtxDepth (isDefEq lhs.appArg! lv) then
+        let q ← whnf t.appArg!
+        if q.isAppOfArity ``LeanCFrontend.Ast.QualType.mk 3 then qt := q; break
+  unless qt.isAppOfArity ``LeanCFrontend.Ast.QualType.mk 3 do
+    throwError "c_vcg: the local's type is not known{indentExpr x}"
   let ct ← whnf qt.getAppArgs[0]!
   if ct.isAppOf ``LeanCFrontend.Ast.CType.pointer then return mkConst ``Lay.ptr
   if ct.isAppOf ``LeanCFrontend.Ast.CType.int then
@@ -627,11 +667,13 @@ def valCheck (v v' : Expr) (out : IO.Ref (Option Expr)) : TacticM Bool := do
   let s ← saveState
   tryCatchRuntimeEx (do
       let g₂ ← mkFreshExprMVar (← mkEq (← instantiateMVars v) v')
-      let gs ← Tactic.run g₂.mvarId! (withoutRecover <| evalTactic (← `(tactic| first | rfl | decide | (simp; c_done) | c_side | ((try c_tgt); simp [c_norm, convInt, wrapS, wrapU, cmpNum]; c_done) | ((try c_tgt); simp [c_norm, convInt, wrapS, wrapU, cmpNum] at ⊢; c_side) | ((try c_tgt); simp only [c_norm, convInt, wrapS, wrapU, cmpNum, Bool.false_eq_true, ↓reduceIte, reduceCtorEq]; c_side))))
+      let gs ← Tactic.run g₂.mvarId! (withoutRecover <| evalTactic (← `(tactic| first | rfl | decide | (simp; c_done) | c_side | ((try c_tgt); simp [c_norm, convInt, wrapS, wrapU, cmpNum]; c_done) | ((try c_tgt); simp [c_norm, convInt, wrapS, wrapU, cmpNum] at ⊢; c_side) | ((try c_tgt); simp only [c_norm, convInt, wrapS, wrapU, cmpNum, Bool.false_eq_true, ↓reduceIte, reduceCtorEq]; c_side) | ((try c_tgt); simp only [c_norm, convInt, wrapS, wrapU, wrapInt, cmpNum, Bool.false_eq_true, ↓reduceIte, reduceCtorEq, Option.some.injEq, BitVec.toInt_eq_toNat_cond, BitVec.toNat_ofInt]; split <;> c_side))))
       unless gs.isEmpty do throwError "c_val: the value differs"
       out.set (some g₂)
       pure true)
-    fun _ => do s.restore; pure false
+    fun ex => do
+      trace[c_vcg] "c_val check of {← instantiateMVars v}: {ex.toMessageData}"
+      s.restore; pure false
 
 mutual
 /-- `c_val` on `g`: the side conditions left. A goal `e = v` with `v`

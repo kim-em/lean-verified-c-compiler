@@ -137,6 +137,20 @@ theorem Fr.avoidRd (hF : Fr L m₀ A S M) {y : String} {s t : Slot} (hx : look S
   loadsAvoid_of (allSub_conv (la_rdVar (hF.refBlock hy) (hF.b_ne hx hy hxy))
     (allSub_var (la_other fun _ _ _ _ _ _ _ h => by cases h)))
 
+/-- `Fr.agreeRd` with the slot's lookup by its name. -/
+theorem Fr.agreeRd' (hF : Fr L m₀ A S M) {x y : String} {s t : Slot} (hx : look S x = some s)
+    (hy : look S y = some t) (hxy : x ≠ y) {n : Nat} {v : Int} {ty ty' : QualType} {l l' : SrcPos} {f₁ f₂ : Bool}
+    {cat : ValueCat} :
+    ∀ e₀, Sub e₀ (.mk (.conv .lvalue (.mk (.var (.local y)) ty .lvalue l) f₁ f₂ []) ty' cat l') →
+      ValsAgree ⟨L, A⟩ (storeMem M s.b n v) M e₀ := by
+  obtain ⟨_, rfl⟩ := lookL_mem hx; exact hF.agreeRd hx hy hxy
+
+/-- `Fr.avoidRd` with the slot's lookup by its name. -/
+theorem Fr.avoidRd' (hF : Fr L m₀ A S M) {x y : String} {s t : Slot} (hx : look S x = some s)
+    (hy : look S y = some t) (hxy : x ≠ y) {ty ty' : QualType} {l l' : SrcPos} {f₁ f₂ : Bool} {cat : ValueCat} :
+    LoadsAvoid ⟨L, A⟩ M s.b (.mk (.conv .lvalue (.mk (.var (.local y)) ty .lvalue l) f₁ f₂ []) ty' cat l') := by
+  obtain ⟨_, rfl⟩ := lookL_mem hx; exact hF.avoidRd hx hy hxy
+
 /-- **`if (++x op R) t else e`** for an integer slot `x` and a pure `R`
 whose reads avoid `x`'s block, of the same values once `x` is stored;
 the value compared is the converted result `r'` (`++x`) or the old `z`
@@ -292,6 +306,7 @@ macro "c_ret " hk:term : tactic => `(tactic| (
     | assumption
     | (simp only [bindFrom_fn, VerifiedCC.C.Act.start]; done)
     | (simp only [bindFrom_fn]; assumption)
+    | (simp only [bindFrom_fn] at *; assumption)
     -- Each `SameFn` hypothesis, in either direction.
     | (c_each_hyp (SameFn _ _) => first
         | c_ret_fn

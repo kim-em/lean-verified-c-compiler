@@ -124,7 +124,7 @@ end
 
 /-! ### Side conditions from hypotheses -/
 
--- SameFn facts: concrete (Act.start), hypothesis, shadowed by a later unrelated SameFn
+-- SameFn facts, symbolic: from a hypothesis, through block bindings, past a later unrelated SameFn
 example (A B C D : Act) (_h : SameFn A B) (x : String) (lv : LocalVar) (_hL : A.localVar x = some lv)
     (_bad : SameFn C D) : B.localVar x = some lv := by c_side
 example (L : Linked) (A B C D : Act) (_h : SameFn A B) (x : String) (_hv : declVol ⟨L, A⟩ (.local x) = false)
@@ -196,7 +196,8 @@ example (h0 : -100 ≤ z) (h1 : z < 0) : pureVal ⟨L, A⟩ M (.mk (.conv .usual
 example (h0 : 0 ≤ z) (h1 : z < 100) : pureVal ⟨L, A⟩ M (.mk (.arith .shl (.signed 32) (swRdI "x" l) (swC 2 l) false) rgI .rvalue l) = some (z * 4) := by c_val
 example (h0 : 0 ≤ z) (h1 : z < 100) : pureVal ⟨L, A⟩ M (.mk (.arith .bitAnd (.signed 32) (swRdI "x" l) (swC 7 l) false) rgI .rvalue l) = some ((z.toNat &&& 7 : Nat) : Int) := by c_val
 example (h0 : 0 ≤ z) (h1 : z < 100) : pureVal ⟨L, A⟩ M (.mk (.arith .div (.signed 32) (swRdI "x" l) (swC 2 l) false) rgI .rvalue l) = some (z.tdiv 2) := by c_val
--- integer conversions to `_Bool` (C17 6.3.1.2p1)
+-- integer conversions to `_Bool` (C17 6.3.1.2p1): synthetic `.conv .assign` nodes, checking
+-- `intConvKind`; the frontend emits `.toBool` for these conversions
 example (h : z = 0) : pureVal ⟨L, A⟩ M (.mk (.conv .assign (swRdI "x" l) false false []) (.mk (.int .bool) {} none) .rvalue l) = some 0 := by c_val
 example (h : 0 < z) : pureVal ⟨L, A⟩ M (.mk (.conv .assign (swRdI "x" l) false false []) (.mk (.int .bool) {} none) .rvalue l) = some 1 := by c_val
 -- an unrelated later read fact for another local
@@ -210,9 +211,9 @@ end
 abbrev swRd (x : String) (t : QualType) (l : SrcPos) : Ast.Expr := .mk (.conv .lvalue (.mk (.var (.local x)) t .lvalue l) false false []) t .rvalue l
 abbrev swG (i : Ast.Expr) (l : SrcPos) : Ast.Expr := .mk (.conv .lvalue (.mk (.deref (.mk (.ptrAdd (.mk (.conv .arrayDecay
         (.mk (.var (.global "g" none)) rgA3 .lvalue l) false false []) rgPI .rvalue l)
-        i 4 false) rgPI .rvalue l) false) rgI .lvalue l) false false []) rgI .rvalue l
+        i 4 false) rgPI .rvalue l) true) rgI .lvalue l) false false []) rgI .rvalue l
 abbrev swP (i : Ast.Expr) (l : SrcPos) : Ast.Expr := .mk (.conv .lvalue (.mk (.deref (.mk (.ptrAdd (swRd "p" rgPI l)
-        i 4 false) rgPI .rvalue l) false) rgI .lvalue l) false false []) rgI .rvalue l
+        i 4 false) rgPI .rvalue l) true) rgI .lvalue l) false false []) rgI .rvalue l
 
 section
 variable {L : Linked} {A : Act} {S : List Scope} {m₀ M : Mem} {l : SrcPos} {s t : Slot} {z : Int} {P : Program}

@@ -68,7 +68,8 @@ def rgVid : Int := 29300
 
 example : Fits true 4 rgVid := by c_side
 
-/-- The bitwise operators on a negative operand, `^` and `~`. -/
+/-- Signed `&` with a negative operand, unsigned `^` of 6 and 3, and
+unsigned `~0`. -/
 example : intArith .bitAnd true 32 (-1) 1 = some 1 := by c_val
 
 example : intArith .bitXor false 32 6 3 = some 5 := by c_val
@@ -137,7 +138,7 @@ example (X : Ctx) (m : Mem) (P : Program) (gv : GlobalVar) (b : BlockId) (f : Na
     (hal : ∀ blk, m.blocks b = some blk → 4 ∣ blk.align) :
     pureVal X m (.mk (.conv .lvalue (.mk (.deref (.mk (.ptrAdd (.mk (.conv .arrayDecay
         (.mk (.var (.global "g" none)) rgA3 .lvalue l) false false []) rgPI .rvalue l)
-        (.mk (.intConst 2) rgI .rvalue l) 4 false) rgPI .rvalue l) false) rgI .lvalue l)
+        (.mk (.intConst 2) rgI .rvalue l) 4 false) rgPI .rvalue l) true) rgI .lvalue l)
         false false []) rgI .rvalue l) = some (f 2) := by
   c_val
 
@@ -152,7 +153,7 @@ example (L : Linked) (A : Act) (S : List Scope) (m₀ M : Mem) (P : Program) (gv
     (hal : ∀ blk, m₀.blocks b = some blk → 16 ∣ blk.align) :
     pureVal ⟨L, A⟩ M (.mk (.conv .lvalue (.mk (.deref (.mk (.ptrAdd (.mk (.conv .arrayDecay
         (.mk (.var (.global "g" none)) rgA3 .lvalue l) false false []) rgPI .rvalue l)
-        (.mk (.intConst 2) rgI .rvalue l) 4 false) rgPI .rvalue l) false) rgI .lvalue l)
+        (.mk (.intConst 2) rgI .rvalue l) 4 false) rgPI .rvalue l) true) rgI .lvalue l)
         false false []) rgI .rvalue l) = some (f 2) := by
   c_val
 
@@ -315,6 +316,68 @@ example {L : Linked} {E : EnvSpec} {log : List Event} {Q : State → Prop} {k : 
 example {L : Linked} {E : EnvSpec} {log : List Event} {Q : State → Prop} {k : Cont} {stk : List Frame}
     (d : FunctionDecl) (A : Act) (xs : List String) (b : BlockId) (m₀ M : Mem) (S : List Scope)
     (hfn : A.fn = d) (hF : Fr L m₀ (bindFrom A xs b) S M)
+    (hsc : k.scopes = scopes S)
+    (hk : ∀ (k : Cont) (m₂ : Mem) (a' : Act), a'.fn = d → Keeps m₀ (m₂.freeAll k.scopes) →
+      MemOK (m₂.freeAll k.scopes) → Exec L E log Q (.ret (.int 3) k a' stk m₂)) :
+    Exec L E log Q (.ret (.int 3) k (bindFrom A xs b) stk M) := by
+  c_ret hk
+  rfl
+
+/-! Round 11 -/
+
+/-- The agreement and avoidance premises of `vcg_iteInc` with the slots'
+lookups given as hypotheses (a symbolic frame). -/
+example {L : Linked} {A : Act} {S : List Scope} {m₀ M : Mem} {s t : Slot} {v : Int} {l : SrcPos}
+    (hF : Fr L m₀ A S M) (hx : look S "x" = some s) (hy : look S "y" = some t) :
+    ∀ e₀, Sub e₀ (.mk (.conv .lvalue (.mk (.var (.local "y")) rgI .lvalue l) false false []) rgI .rvalue l) →
+      ValsAgree ⟨L, A⟩ (storeMem M s.b 4 v) M e₀ := by c_side
+
+example {L : Linked} {A : Act} {S : List Scope} {m₀ M : Mem} {s t : Slot} {l : SrcPos}
+    (hF : Fr L m₀ A S M) (hx : look S "x" = some s) (hy : look S "y" = some t) :
+    LoadsAvoid ⟨L, A⟩ M s.b (.mk (.conv .lvalue (.mk (.var (.local "y")) rgI .lvalue l) false false []) rgI .rvalue l) := by
+  c_side
+
+/-- Signed wrapping given in closed form: a narrowing conversion, a
+store's wrap and GCC's `<<`. -/
+example (L : Linked) (hT : L.target = .x86_64_linux) (z : Int) (h0 : 128 ≤ z) (h1 : z < 256) :
+    convInt L.target .schar z = z - 256 := by c_val
+
+example (z : Int) (h0 : 128 ≤ z) (h1 : z < 256) : wrapInt true 1 z = z - 256 := by c_val
+
+example (x : Int) (h0 : 1073741824 ≤ x) (h1 : x < 2147483648) :
+    intArith .shl true 32 x 1 = some (2 * x - 4294967296) := by c_val
+
+/-- A block whose declaration `lv` is abstract, its type and alignment
+given; and one with the declaration's equation reversed, at an
+activation `SameFn` relates to the block's through a binding: `layOf`
+gives the layout `int` (the `DeclsOK` goal left, closed by `hD`). -/
+example {L : Linked} {E : EnvSpec} {log : List Event} {Q : State → Prop} {k : Cont} {stk : List Frame}
+    (A : Act) (m₀ M : Mem) (lv : LocalVar) (_hT : L.target = .x86_64_linux) (hF : Fr L m₀ A [] M)
+    (_hL : A.localVar "x" = some lv) (_ht : lv.type = rgI) (_ha : lv.align = 4)
+    (_hv : declVol ⟨L, A⟩ (.local "x") = false) (hD : True → DeclsOK L A ["x"] [.int 4 true 4])
+    (h : ∀ M', Exec L E log Q (.stmt .null (.seq [] (.endBlock (List.range' M.next 1) k))
+      (bindFrom A ["x"] M.next) stk M')) :
+    Exec L E log Q (.stmt (.block #["x"] #[]) k A stk M) := by
+  c_step
+  all_goals first | exact h _ | exact hD trivial
+
+example {L : Linked} {E : EnvSpec} {log : List Event} {Q : State → Prop} {k : Cont} {stk : List Frame}
+    (A₀ A : Act) (m₀ M : Mem) (_hT : L.target = .x86_64_linux) (hF : Fr L m₀ A [] M)
+    (_h : SameFn A₀ (bindFrom A ["y"] 1)) (_hL : some rgLx = A₀.localVar "x")
+    (_hv : declVol ⟨L, A₀⟩ (.local "x") = false) (hD : True → DeclsOK L A ["x"] [.int 4 true 4])
+    (h : ∀ M', Exec L E log Q (.stmt .null (.seq [] (.endBlock (List.range' M.next 1) k))
+      (bindFrom A ["x"] M.next) stk M')) :
+    Exec L E log Q (.stmt (.block #["x"] #[]) k A stk M) := by
+  c_step
+  all_goals first | exact h _ | exact hD trivial
+
+example (A : Act) (xs : List String) (b : BlockId) (x : String) (lv : LocalVar) (_hL : some lv = A.localVar x) :
+    (bindFrom A xs b).localVar x = some lv := by c_side
+
+/-- `c_ret` with the function given at another binding of `A`. -/
+example {L : Linked} {E : EnvSpec} {log : List Event} {Q : State → Prop} {k : Cont} {stk : List Frame}
+    (d : FunctionDecl) (A : Act) (xs ys : List String) (b c : BlockId) (m₀ M : Mem) (S : List Scope)
+    (hfn : (bindFrom A ys c).fn = d) (hF : Fr L m₀ (bindFrom A xs b) S M)
     (hsc : k.scopes = scopes S)
     (hk : ∀ (k : Cont) (m₂ : Mem) (a' : Act), a'.fn = d → Keeps m₀ (m₂.freeAll k.scopes) →
       MemOK (m₂.freeAll k.scopes) → Exec L E log Q (.ret (.int 3) k a' stk m₂)) :
