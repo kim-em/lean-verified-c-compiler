@@ -16,6 +16,12 @@ import TrackerTheorems.Logic.NoCall
   the wrapper is `w.settleCall` (`Wrap.plugRet_inv`).
 * `OpReach`: an integer operand evaluated under any wrapper; `reach_andG`, `reach_orG`
   (C17 6.5.13p3-4, 6.5.14p3-4).
+* `reach_nestG`: a one-call context `e = C[call]` (`OneCall`) under a wrapper. Its states are
+  `NT H S e k`: the spine unfolded down to an innermost state `H`, the siblings `S`. Before
+  the return (`reach_nestEnter`), the innermost state is the call's run (`CallRun`) or a spine
+  source, and the siblings read at `m₀` in every memory of the run. After it
+  (`reach_nestPost`), the innermost state is a value, the context's at that node (`NestVal`),
+  and the siblings read in the return memory as at `m₀` (`NestStable`).
 
 ## Limits
 
@@ -1938,6 +1944,802 @@ theorem reach_nestEnter {I W : State × List Event → Prop} {K : BlockId → Pr
     · cases he; simp [SpineNode] at hn
     · obtain ⟨e₀, he₀, -⟩ := plug_PE hp₁ hb.1; cases he₀
 
+end
+
+section
+variable {X : Ctx} {m₀ M : Mem} {f : Ast.Expr} {es : Array Ast.Expr} {fty : FunType} {gen : Bool} {tyg : QualType}
+  {catg : ValueCat} {lg : SrcPos}
+
+theorem NestVal.noCall {x : Ast.Expr} {w v : Val} {M' : Mem}
+    (h : NestVal X m₀ M (callGE f es fty gen tyg catg lg) x w v M') : NoCall x = false := by
+  induction h <;> simp_all [NoCall, VerifiedCC.Logic.NoCall.exprNC, VerifiedCC.Logic.NoCall.nodeNC]
+
+theorem OneCall.noCall {x : Ast.Expr} (h : OneCall (callGE f es fty gen tyg catg lg) x) : NoCall x = false := by
+  induction h <;> simp_all [NoCall, VerifiedCC.Logic.NoCall.exprNC, VerifiedCC.Logic.NoCall.nodeNC]
+
+theorem NestVal.mem {x : Ast.Expr} {w v : Val} {M' : Mem}
+    (h : NestVal X m₀ M (callGE f es fty gen tyg catg lg) x w v M') : M' = M := by
+  induction h <;> simp_all
+
+/-- **The context's value is a function of the call's**, in a one-call context. -/
+theorem NestVal.func {x : Ast.Expr} {w v₁ v₂ : Val} {M₁ M₂ : Mem}
+    (hO : OneCall (callGE f es fty gen tyg catg lg) x)
+    (h₁ : NestVal X m₀ M (callGE f es fty gen tyg catg lg) x w v₁ M₁)
+    (h₂ : NestVal X m₀ M (callGE f es fty gen tyg catg lg) x w v₂ M₂) : v₁ = v₂ := by
+  induction h₁ generalizing v₂ M₂ with
+  | here => cases h₂; rfl
+  | unary h hk hu ih =>
+    cases h₂ with
+    | unary h' hk' hu' =>
+      cases hO with
+      | unary hO =>
+        cases ih hO h'; rw [hk] at hk'; cases hk'; rw [hu] at hu'; cases hu'; rfl
+  | logNot h ih =>
+    cases h₂ with
+    | logNot h' => cases hO with | logNot hO => cases ih hO h'; rfl
+  | conv hc h h₁ h₂' ih =>
+    cases h₂ with
+    | conv _ h' _ h₂'' => cases hO with | conv _ hO => cases ih hO h'; rw [h₂'] at h₂''; cases h₂''; rfl
+  | arithL h hb hk hv ih =>
+    cases h₂ with
+    | arithL h' hb' hk' hv' =>
+      cases hO with
+      | arithL hO _ => cases ih hO h'; rw [hb] at hb'; cases hb'; rw [hk] at hk'; cases hk'; rw [hv] at hv'; cases hv'; rfl
+      | arithR hna _ => simp [h.noCall] at hna
+    | arithR _ h' =>
+      cases hO with
+      | arithL _ hnb => simp [h'.noCall] at hnb
+      | arithR hna _ => simp [h.noCall] at hna
+  | arithR ha h hk hv ih =>
+    cases h₂ with
+    | arithR ha' h' hk' hv' =>
+      cases hO with
+      | arithR _ hO => cases ih hO h'; rw [ha] at ha'; cases ha'; rw [hk] at hk'; cases hk'; rw [hv] at hv'; cases hv'; rfl
+      | arithL _ hnb => simp [h.noCall] at hnb
+    | arithL h' _ =>
+      cases hO with
+      | arithL _ hnb => simp [h.noCall] at hnb
+      | arithR hna _ => simp [h'.noCall] at hna
+  | cmpL h hb hk ih =>
+    cases h₂ with
+    | cmpL h' hb' _ =>
+      cases hO with
+      | cmpL hO _ => cases ih hO h'; rw [hb] at hb'; cases hb'; rfl
+      | cmpR hna _ => simp [h.noCall] at hna
+    | cmpR _ h' =>
+      cases hO with
+      | cmpL _ hnb => simp [h'.noCall] at hnb
+      | cmpR hna _ => simp [h.noCall] at hna
+  | cmpR ha h hk ih =>
+    cases h₂ with
+    | cmpR ha' h' _ =>
+      cases hO with
+      | cmpR _ hO => cases ih hO h'; rw [ha] at ha'; cases ha'; rfl
+      | cmpL _ hnb => simp [h.noCall] at hnb
+    | cmpL h' _ =>
+      cases hO with
+      | cmpL _ hnb => simp [h.noCall] at hnb
+      | cmpR hna _ => simp [h'.noCall] at hna
+
+/-- What the steps after the return need of the context: one call, and a value. -/
+def PostOK (X : Ctx) (m₀ M : Mem) (call : Ast.Expr) (w : Val) (x : Ast.Expr) : Prop :=
+  OneCall call x ∧ ∃ v, NestVal X m₀ M call x w v M
+
+variable {w : Val}
+
+theorem PostOK.unary {op kd a ty cat l} (h : PostOK X m₀ M (callGE f es fty gen tyg catg lg) w (.mk (.unary op kd a) ty cat l)) :
+    PostOK X m₀ M (callGE f es fty gen tyg catg lg) w a := by
+  obtain ⟨hO, v, hv⟩ := h
+  cases hO with | unary hO => cases hv with | unary hv _ _ => exact ⟨hO, _, hv⟩
+
+theorem PostOK.logNot {a ty cat l} (h : PostOK X m₀ M (callGE f es fty gen tyg catg lg) w (.mk (.logNot a) ty cat l)) :
+    PostOK X m₀ M (callGE f es fty gen tyg catg lg) w a := by
+  obtain ⟨hO, v, hv⟩ := h
+  cases hO with | logNot hO => cases hv with | logNot hv => exact ⟨hO, _, hv⟩
+
+theorem PostOK.conv {kd a cst fe rp ty cat l}
+    (h : PostOK X m₀ M (callGE f es fty gen tyg catg lg) w (.mk (.conv kd a cst fe rp) ty cat l)) :
+    PostOK X m₀ M (callGE f es fty gen tyg catg lg) w a := by
+  obtain ⟨hO, v, hv⟩ := h
+  cases hO with | conv _ hO => cases hv with | conv _ hv _ _ => exact ⟨hO, _, hv⟩
+
+theorem PostOK.arithL {o kd a b fe ty cat l} (hb : NoCall b = true)
+    (h : PostOK X m₀ M (callGE f es fty gen tyg catg lg) w (.mk (.arith o kd a b fe) ty cat l)) :
+    PostOK X m₀ M (callGE f es fty gen tyg catg lg) w a := by
+  obtain ⟨hO, v, hv⟩ := h
+  cases hO with
+  | arithL hO _ =>
+    cases hv with
+    | arithL hv _ _ _ => exact ⟨hO, _, hv⟩
+    | arithR _ hv _ _ => simp [hv.noCall] at hb
+  | arithR _ hO => simp [hO.noCall] at hb
+
+theorem PostOK.arithR {o kd a b fe ty cat l} (ha : NoCall a = true)
+    (h : PostOK X m₀ M (callGE f es fty gen tyg catg lg) w (.mk (.arith o kd a b fe) ty cat l)) :
+    PostOK X m₀ M (callGE f es fty gen tyg catg lg) w b := by
+  obtain ⟨hO, v, hv⟩ := h
+  cases hO with
+  | arithR _ hO =>
+    cases hv with
+    | arithR _ hv _ _ => exact ⟨hO, _, hv⟩
+    | arithL hv _ _ _ => simp [hv.noCall] at ha
+  | arithL hO _ => simp [hO.noCall] at ha
+
+theorem PostOK.cmpL {o kd a b fe ty cat l} (hb : NoCall b = true)
+    (h : PostOK X m₀ M (callGE f es fty gen tyg catg lg) w (.mk (.cmp o kd a b fe) ty cat l)) :
+    PostOK X m₀ M (callGE f es fty gen tyg catg lg) w a := by
+  obtain ⟨hO, v, hv⟩ := h
+  cases hO with
+  | cmpL hO _ =>
+    cases hv with
+    | cmpL hv _ _ => exact ⟨hO, _, hv⟩
+    | cmpR _ hv _ => simp [hv.noCall] at hb
+  | cmpR _ hO => simp [hO.noCall] at hb
+
+theorem PostOK.cmpR {o kd a b fe ty cat l} (ha : NoCall a = true)
+    (h : PostOK X m₀ M (callGE f es fty gen tyg catg lg) w (.mk (.cmp o kd a b fe) ty cat l)) :
+    PostOK X m₀ M (callGE f es fty gen tyg catg lg) w b := by
+  obtain ⟨hO, v, hv⟩ := h
+  cases hO with
+  | cmpR _ hO =>
+    cases hv with
+    | cmpR _ hv _ => exact ⟨hO, _, hv⟩
+    | cmpL hv _ _ => simp [hv.noCall] at ha
+  | cmpL hO _ => simp [hO.noCall] at ha
+
+end
+section
+variable {X : Ctx} {m m' : Mem} {ty : QualType} {y : RExpr} {fp : Footprint} {x : Int}
+
+theorem red_unary_val {op : UnaryArith} {kd : ArithKind} {a : Ast.Expr} {s : Bool} {wd : Nat}
+    (hk : arithIntOf kd = some (s, wd)) (h : Red X (.op (.unary op kd a) ty [.val (.int x) fp]) m y m') :
+    ∃ r, intUnary op s wd x = some r ∧ y = .val (.int r) fp ∧ m' = m := by
+  cases h with
+  | unary hk' hu => rw [hk] at hk'; cases hk'; exact ⟨_, hu, rfl, rfl⟩
+  | fneg hk' => cases kd <;> simp_all [arithIntOf, arithFltOf]
+  | cneg hk' => cases kd <;> simp_all [arithIntOf, cplxArithOf]
+  | pendLift _ hi => exact absurd (List.mem_singleton.mp (List.mem_of_getElem? hi)) (by simp)
+  | _ => simp_all [vmStride, storeLhs, compoundLhs, liftThrough]
+
+theorem red_logNot_val {a : Ast.Expr} (h : Red X (.op (.logNot a) ty [.val (.int x) fp]) m y m') :
+    y = .val (.int (if x = 0 then 1 else 0)) fp ∧ m' = m := by
+  cases h with
+  | logNot ht =>
+    simp only [truth, Option.some.injEq] at ht; subst ht
+    by_cases h0 : x = 0 <;> simp [h0]
+  | pendLift _ hi => exact absurd (List.mem_singleton.mp (List.mem_of_getElem? hi)) (by simp)
+  | _ => simp_all [vmStride, storeLhs, compoundLhs, liftThrough]
+
+theorem red_conv_val {kd : ConvKind} {a : Ast.Expr} {cst fe : Bool} {rp : List ConvKind} {k₁ k₂ : IntKind}
+    (hc : CastKind kd a) (h₁ : intKindIn (X.L.prog X.act.unit).enums a.ty.ty = some k₁)
+    (h₂ : intKindIn (X.L.prog X.act.unit).enums ty.ty = some k₂)
+    (h : Red X (.op (.conv kd a cst fe rp) ty [.val (.int x) fp]) m y m') :
+    y = .val (.int (convInt X.L.target k₂ x)) fp ∧ m' = m := by
+  unfold CastKind at hc
+  cases h with
+  | conv hcv =>
+    rcases hc with rfl | rfl | rfl | rfl | rfl <;> cases hcv <;> simp_all [intKindIn] <;>
+      (obtain h | h := ‹a.ty.ty = _ ∨ a.ty.ty = _› <;> simp [h] at h₁)
+  | pendLift _ hi => exact absurd (List.mem_singleton.mp (List.mem_of_getElem? hi)) (by simp)
+  | _ => rcases hc with h | h | h | h | h <;> cases h
+
+theorem red_conv_val_ex {kd : ConvKind} {a : Ast.Expr} {cst fe : Bool} {rp : List ConvKind} {k₁ k₂ : IntKind}
+    (hc : CastKind kd a) (h₁ : intKindIn (X.L.prog X.act.unit).enums a.ty.ty = some k₁)
+    (h₂ : intKindIn (X.L.prog X.act.unit).enums ty.ty = some k₂) :
+    Red X (.op (.conv kd a cst fe rp) ty [.val (.int x) fp]) m (.val (.int (convInt X.L.target k₂ x)) fp) m :=
+  .conv (.int hc h₁ h₂)
+
+end
+
+section
+variable {L : Linked} {a : Act} {m₀ : Mem} {f : Ast.Expr} {es : Array Ast.Expr} {fty : FunType} {gen : Bool}
+  {tyg : QualType} {catg : ValueCat} {lg : SrcPos}
+
+/-- **The innermost state after the call returns**: a value, the context's at that node. -/
+def Hpost (L : Linked) (a : Act) (m₀ : Mem) (call : Ast.Expr) (Mr : Mem) (w : Val) (x : Ast.Expr) (k : RExpr) : Prop :=
+  ∃ v fp, k = .val v fp ∧ Reads fp ∧ NestVal ⟨L, a⟩ m₀ Mr call x w v Mr
+
+/-- **A sibling after the call returns**: partly evaluated in the return memory, where it
+has its value at `m₀`. -/
+def Spost (L : Linked) (a : Act) (m₀ Mr : Mem) (b : Ast.Expr) (kb : RExpr) : Prop :=
+  PE ⟨L, a⟩ Mr b kb ∧ NoCall b = true ∧ ∃ y, pureVal ⟨L, a⟩ Mr b = some y ∧ pureVal ⟨L, a⟩ m₀ b = some y
+
+/-- A node whose step exists in every memory and leads to `P`. -/
+def NodeStep (X : Ctx) (P : RExpr → Prop) (k : RExpr) : Prop :=
+  (∀ m₁, ∃ y m', Red X k m₁ y m') ∧ ∀ m₁ y m', Red X k m₁ y m' → m' = m₁ ∧ P y ∧ μ y < μ k
+
+variable {Mr : Mem} {w : Val}
+
+theorem Spost.notPend {b : Ast.Expr} {kb : RExpr} (h : Spost L a m₀ Mr b kb) : NotPend kb :=
+  fun _ _ he => by subst he; exact h.1.not_pend
+
+theorem Spost.val {b : Ast.Expr} {kb : RExpr} (h : Spost L a m₀ Mr b kb) (hd : kb.done.isSome) :
+    ∃ y fb, pureVal ⟨L, a⟩ m₀ b = some y ∧ Reads fb ∧ kb = .val (.int y) fb := by
+  obtain ⟨y, hy, hy₀⟩ := h.2.2
+  obtain ⟨y', fb, hy', hfb, rfl⟩ := h.1.done_val hd (by simp [hy])
+  rw [hy] at hy'; cases hy'
+  exact ⟨y, fb, hy₀, hfb, rfl⟩
+
+theorem Hpost.notPend {call x : Ast.Expr} {k : RExpr} (h : Hpost L a m₀ call Mr w x k) : NotPend k := by
+  obtain ⟨v, fp, rfl, -⟩ := h; simp [NotPend]
+
+/-- **A spine node after the call returns**: an operand not done, or a step to the context's
+value at the node. -/
+theorem NT.post_here {e : Ast.Expr} {k : RExpr}
+    (h : NT (Hpost L a m₀ (callGE f es fty gen tyg catg lg) Mr w) (Spost L a m₀ Mr) e k)
+    (hok : PostOK ⟨L, a⟩ m₀ Mr (callGE f es fty gen tyg catg lg) w e) (hd : k.done = none) :
+    ∃ n ty kids, k = .op n ty kids ∧ SpineNode n ∧ (∀ kd ∈ kids, NotPend kd) ∧
+      ((∃ kd ∈ kids, kd.done = none) ∨ NodeStep ⟨L, a⟩ (Hpost L a m₀ (callGE f es fty gen tyg catg lg) Mr w e) k) := by
+  have hpn := fun {e k} (h : NT (Hpost L a m₀ (callGE f es fty gen tyg catg lg) Mr w) (Spost L a m₀ Mr) e k) =>
+    h.notPend fun _ _ h => Hpost.notPend h
+  obtain ⟨hO, v₀, hv₀⟩ := hok
+  cases h with
+  | inner hH => obtain ⟨v, fp, rfl, -⟩ := hH; simp [RExpr.done] at hd
+  | @unary op kd a' ty cat l k₁ h₁ =>
+    refine ⟨_, _, _, rfl, trivial, by simpa using hpn h₁, ?_⟩
+    cases hk₁ : k₁.done with
+    | none => exact .inl ⟨k₁, by simp, hk₁⟩
+    | some _ =>
+      obtain ⟨v, fp, rfl, hfp, hv⟩ := h₁.done_inner (by simp [hk₁])
+      cases hO with | unary hO =>
+      cases hv₀ with | unary hv' hk hu =>
+      cases hv.func hO hv'
+      refine .inr ⟨fun m₁ => ⟨_, _, .unary hk hu⟩, fun m₁ y m' hr => ?_⟩
+      obtain ⟨r, hr', rfl, rfl⟩ := red_unary_val hk hr
+      rw [hu] at hr'; cases hr'
+      exact ⟨rfl, ⟨_, fp, rfl, hfp, .unary hv' hk hu⟩, by simp [μ, μl]⟩
+  | @logNot a' ty cat l k₁ h₁ =>
+    refine ⟨_, _, _, rfl, trivial, by simpa using hpn h₁, ?_⟩
+    cases hk₁ : k₁.done with
+    | none => exact .inl ⟨k₁, by simp, hk₁⟩
+    | some _ =>
+      obtain ⟨v, fp, rfl, hfp, hv⟩ := h₁.done_inner (by simp [hk₁])
+      cases hO with | logNot hO =>
+      cases hv₀ with | logNot hv' =>
+      cases hv.func hO hv'
+      refine .inr ⟨fun m₁ => ⟨_, _, .logNot rfl⟩, fun m₁ y m' hr => ?_⟩
+      obtain ⟨rfl, rfl⟩ := red_logNot_val hr
+      exact ⟨rfl, ⟨_, fp, rfl, hfp, .logNot hv'⟩, by simp [μ, μl]⟩
+  | @conv kd a' cst fe rp ty cat l k₁ hc h₁ =>
+    refine ⟨_, _, _, rfl, hc, by simpa using hpn h₁, ?_⟩
+    cases hk₁ : k₁.done with
+    | none => exact .inl ⟨k₁, by simp, hk₁⟩
+    | some _ =>
+      obtain ⟨v, fp, rfl, hfp, hv⟩ := h₁.done_inner (by simp [hk₁])
+      cases hO with | conv _ hO =>
+      cases hv₀ with | conv _ hv' hk₁' hk₂' =>
+      cases hv.func hO hv'
+      refine .inr ⟨fun m₁ => ⟨_, _, red_conv_val_ex hc hk₁' hk₂'⟩, fun m₁ y m' hr => ?_⟩
+      obtain ⟨rfl, rfl⟩ := red_conv_val hc hk₁' hk₂' hr
+      exact ⟨rfl, ⟨_, fp, rfl, hfp, .conv hc hv' hk₁' hk₂'⟩, by simp [μ, μl]⟩
+  | @arithL o kd a' b ffe ty cat l k₁ kb h₁ hb =>
+    refine ⟨_, _, _, rfl, trivial, ?_, ?_⟩
+    · simp only [List.mem_cons, List.mem_nil_iff, or_false]
+      rintro kd' (rfl | rfl)
+      · exact hpn h₁
+      · exact hb.notPend
+    cases hk₁ : k₁.done with
+    | none => exact .inl ⟨k₁, by simp, hk₁⟩
+    | some _ =>
+    cases hkb : kb.done with
+    | none => exact .inl ⟨kb, by simp, hkb⟩
+    | some _ =>
+      obtain ⟨v, fp, rfl, hfp, hv⟩ := h₁.done_inner (by simp [hk₁])
+      obtain ⟨y, fb, hy, hfb, rfl⟩ := hb.val (by simp [hkb])
+      have hb₂ := hb.2.1
+      cases hO with
+      | arithR _ hO => simp [hO.noCall] at hb₂
+      | arithL hO _ =>
+      cases hv₀ with
+      | arithR _ hv' _ _ => simp [hv'.noCall] at hb₂
+      | arithL hv' hy' hk hz =>
+      cases hv.func hO hv'
+      rw [hy] at hy'; cases hy'
+      have hnc : NoConflict [fp, fb] := noConflict_reads (by simp [hfp, hfb])
+      refine .inr ⟨fun m₁ => ⟨_, _, .arith hk hnc hz⟩, fun m₁ y' m' hr => ?_⟩
+      obtain ⟨x₁, f₁, y₁, f₂, z, he₁, he₂, hz', rfl, rfl⟩ := red_arith_int hk (by simp) (by simp)
+        (by simp) (by simp) hr
+      cases he₁; cases he₂; rw [hz] at hz'; cases hz'
+      exact ⟨rfl, ⟨_, _, rfl, reads_append hfp hfb, .arithL hv' hy hk hz⟩, by simp [μ, μl]⟩
+  | @arithR o kd a' b ffe ty cat l ka k₁ ha h₁ =>
+    refine ⟨_, _, _, rfl, trivial, ?_, ?_⟩
+    · simp only [List.mem_cons, List.mem_nil_iff, or_false]
+      rintro kd' (rfl | rfl)
+      · exact ha.notPend
+      · exact hpn h₁
+    cases hka : ka.done with
+    | none => exact .inl ⟨ka, by simp, hka⟩
+    | some _ =>
+    cases hk₁ : k₁.done with
+    | none => exact .inl ⟨k₁, by simp, hk₁⟩
+    | some _ =>
+      obtain ⟨v, fp, rfl, hfp, hv⟩ := h₁.done_inner (by simp [hk₁])
+      obtain ⟨y, fa, hy, hfa, rfl⟩ := ha.val (by simp [hka])
+      have ha₂ := ha.2.1
+      cases hO with
+      | arithL hO _ => simp [hO.noCall] at ha₂
+      | arithR _ hO =>
+      cases hv₀ with
+      | arithL hv' _ _ _ => simp [hv'.noCall] at ha₂
+      | arithR hy' hv' hk hz =>
+      cases hv.func hO hv'
+      rw [hy] at hy'; cases hy'
+      have hnc : NoConflict [fa, fp] := noConflict_reads (by simp [hfp, hfa])
+      refine .inr ⟨fun m₁ => ⟨_, _, .arith hk hnc hz⟩, fun m₁ y' m' hr => ?_⟩
+      obtain ⟨x₁, f₁, y₁, f₂, z, he₁, he₂, hz', rfl, rfl⟩ := red_arith_int hk (by simp) (by simp)
+        (by simp) (by simp) hr
+      cases he₁; cases he₂; rw [hz] at hz'; cases hz'
+      exact ⟨rfl, ⟨_, _, rfl, reads_append hfa hfp, .arithR hy hv' hk hz⟩, by simp [μ, μl]⟩
+  | @cmpL o kd a' b ffe ty cat l k₁ kb h₁ hb =>
+    refine ⟨_, _, _, rfl, trivial, ?_, ?_⟩
+    · simp only [List.mem_cons, List.mem_nil_iff, or_false]
+      rintro kd' (rfl | rfl)
+      · exact hpn h₁
+      · exact hb.notPend
+    cases hk₁ : k₁.done with
+    | none => exact .inl ⟨k₁, by simp, hk₁⟩
+    | some _ =>
+    cases hkb : kb.done with
+    | none => exact .inl ⟨kb, by simp, hkb⟩
+    | some _ =>
+      obtain ⟨v, fp, rfl, hfp, hv⟩ := h₁.done_inner (by simp [hk₁])
+      obtain ⟨y, fb, hy, hfb, rfl⟩ := hb.val (by simp [hkb])
+      have hb₂ := hb.2.1
+      cases hO with
+      | cmpR _ hO => simp [hO.noCall] at hb₂
+      | cmpL hO _ =>
+      cases hv₀ with
+      | cmpR _ hv' _ => simp [hv'.noCall] at hb₂
+      | cmpL hv' hy' hk =>
+      cases hv.func hO hv'
+      rw [hy] at hy'; cases hy'
+      have hnc : NoConflict [fp, fb] := noConflict_reads (by simp [hfp, hfb])
+      refine .inr ⟨fun m₁ => ⟨_, _, .cmpInt hk hnc⟩, fun m₁ y' m' hr => ?_⟩
+      obtain ⟨rfl, y₁, f₂, he, rfl⟩ := red_cmpV hk (by simp) hr
+      cases he
+      exact ⟨rfl, ⟨_, _, rfl, reads_append hfp hfb, .cmpL hv' hy hk⟩, by simp [μ, μl]⟩
+  | @cmpR o kd a' b ffe ty cat l ka k₁ ha h₁ =>
+    refine ⟨_, _, _, rfl, trivial, ?_, ?_⟩
+    · simp only [List.mem_cons, List.mem_nil_iff, or_false]
+      rintro kd' (rfl | rfl)
+      · exact ha.notPend
+      · exact hpn h₁
+    cases hka : ka.done with
+    | none => exact .inl ⟨ka, by simp, hka⟩
+    | some _ =>
+    cases hk₁ : k₁.done with
+    | none => exact .inl ⟨k₁, by simp, hk₁⟩
+    | some _ =>
+      obtain ⟨v, fp, rfl, hfp, hv⟩ := h₁.done_inner (by simp [hk₁])
+      obtain ⟨y, fa, hy, hfa, rfl⟩ := ha.val (by simp [hka])
+      have ha₂ := ha.2.1
+      cases hO with
+      | cmpL hO _ => simp [hO.noCall] at ha₂
+      | cmpR _ hO =>
+      cases hv₀ with
+      | cmpL hv' _ _ => simp [hv'.noCall] at ha₂
+      | cmpR hy' hv' hk =>
+      cases hv.func hO hv'
+      rw [hy] at hy'; cases hy'
+      have hnc : NoConflict [fa, fp] := noConflict_reads (by simp [hfp, hfa])
+      refine .inr ⟨fun m₁ => ⟨_, _, .cmpInt hk hnc⟩, fun m₁ y' m' hr => ?_⟩
+      obtain ⟨rfl, y₁, f₂, he, rfl⟩ := red_cmpV hk (by simp) hr
+      cases he
+      exact ⟨rfl, ⟨_, _, rfl, reads_append hfa hfp, .cmpR hy hv' hk⟩, by simp [μ, μl]⟩
+
+theorem Hpost.reads {call x : Ast.Expr} {k : RExpr} (h : Hpost L a m₀ call Mr w x k) : Reads k.touched := by
+  obtain ⟨v, fp, rfl, hfp, -⟩ := h; simpa [RExpr.touched] using hfp
+
+/-- A node of the context after the return, done or not, steps to its value. -/
+theorem NT.post_hereStep {e : Ast.Expr} {k y : RExpr} {M' : Mem}
+    (h : NT (Hpost L a m₀ (callGE f es fty gen tyg catg lg) Mr w) (Spost L a m₀ Mr) e k)
+    (hok : PostOK ⟨L, a⟩ m₀ Mr (callGE f es fty gen tyg catg lg) w e) (hr : Red ⟨L, a⟩ k Mr y M') :
+    M' = Mr ∧ NT (Hpost L a m₀ (callGE f es fty gen tyg catg lg) Mr w) (Spost L a m₀ Mr) e y ∧ μ y < μ k := by
+  cases hd : k.done with
+  | some _ => obtain ⟨v, fp, rfl, -⟩ := h.done_inner (by simp [hd]); cases hr
+  | none =>
+    obtain ⟨n, ty, kids, rfl, hn, hpn, hnd | ⟨-, hst⟩⟩ := h.post_here hok hd
+    · exact (red_spine_notDone hn hpn hnd hr).elim
+    · obtain ⟨rfl, hH, hlt⟩ := hst _ _ _ hr
+      exact ⟨rfl, .inner hH, hlt⟩
+
+theorem NT.post_hereInert {e : Ast.Expr} {k : RExpr} {M : Mem}
+    (h : NT (Hpost L a m₀ (callGE f es fty gen tyg catg lg) Mr w) (Spost L a m₀ Mr) e k)
+    (hok : PostOK ⟨L, a⟩ m₀ Mr (callGE f es fty gen tyg catg lg) w e) : Inert L a M k := by
+  cases hd : k.done with
+  | some _ => obtain ⟨v, fp, rfl, -⟩ := h.done_inner (by simp [hd]); exact inert_val
+  | none =>
+    obtain ⟨n, ty, kids, rfl, hn, hpn, hnd | ⟨hex, -⟩⟩ := h.post_here hok hd
+    · exact inert_spine_notDone hn hnd
+    · exact inert_spine hn fun m₁ _ => hex m₁
+
+theorem NT.post_hereEx {e : Ast.Expr} {n : ExprNode} {ty : QualType} {kids : List RExpr}
+    (h : NT (Hpost L a m₀ (callGE f es fty gen tyg catg lg) Mr w) (Spost L a m₀ Mr) e (.op n ty kids))
+    (hok : PostOK ⟨L, a⟩ m₀ Mr (callGE f es fty gen tyg catg lg) w e) (hall : ∀ kd ∈ kids, kd.done.isSome) :
+    ∃ y m', Red ⟨L, a⟩ (.op n ty kids) Mr y m' := by
+  obtain ⟨n', ty', kids', he, hn, hpn, ⟨kd, hkd, hkdn⟩ | ⟨hex, -⟩⟩ := h.post_here hok rfl
+  · cases he; simpa [hkdn] using hall kd hkd
+  · exact hex Mr
+
+section
+variable {e : Ast.Expr} {k r₀ y k' : RExpr}
+
+theorem NT.post_inert (h : NT (Hpost L a m₀ (callGE f es fty gen tyg catg lg) Mr w) (Spost L a m₀ Mr) e k)
+    (hok : PostOK ⟨L, a⟩ m₀ Mr (callGE f es fty gen tyg catg lg) w e) (hp : Plug k r₀ y k') :
+    Inert L a Mr r₀ := by
+  induction h generalizing r₀ y k' with
+  | inner hH => obtain ⟨v, fp, rfl, -⟩ := hH; obtain ⟨rfl, -⟩ := plug_val hp; exact inert_val
+  | unary h₁ ih =>
+    rcases plug_single hp with ⟨rfl, rfl⟩ | ⟨k₂, hp₁, rfl⟩
+    · exact NT.post_hereInert (.unary h₁) hok
+    · exact ih hok.unary hp₁
+  | logNot h₁ ih =>
+    rcases plug_single hp with ⟨rfl, rfl⟩ | ⟨k₂, hp₁, rfl⟩
+    · exact NT.post_hereInert (.logNot h₁) hok
+    · exact ih hok.logNot hp₁
+  | conv hc h₁ ih =>
+    rcases plug_single hp with ⟨rfl, rfl⟩ | ⟨k₂, hp₁, rfl⟩
+    · exact NT.post_hereInert (.conv hc h₁) hok
+    · exact ih hok.conv hp₁
+  | arithL h₁ hb ih =>
+    rcases plug_pair hp with ⟨rfl, rfl⟩ | ⟨k₂, hp₁, rfl⟩ | ⟨k₂, hp₁, rfl⟩
+    · exact NT.post_hereInert (.arithL h₁ hb) hok
+    · exact ih (hok.arithL hb.2.1) hp₁
+    · exact (plug_PE hp₁ hb.1).choose_spec.1.inert
+  | arithR ha h₁ ih =>
+    rcases plug_pair hp with ⟨rfl, rfl⟩ | ⟨k₂, hp₁, rfl⟩ | ⟨k₂, hp₁, rfl⟩
+    · exact NT.post_hereInert (.arithR ha h₁) hok
+    · exact (plug_PE hp₁ ha.1).choose_spec.1.inert
+    · exact ih (hok.arithR ha.2.1) hp₁
+  | cmpL h₁ hb ih =>
+    rcases plug_pair hp with ⟨rfl, rfl⟩ | ⟨k₂, hp₁, rfl⟩ | ⟨k₂, hp₁, rfl⟩
+    · exact NT.post_hereInert (.cmpL h₁ hb) hok
+    · exact ih (hok.cmpL hb.2.1) hp₁
+    · exact (plug_PE hp₁ hb.1).choose_spec.1.inert
+  | cmpR ha h₁ ih =>
+    rcases plug_pair hp with ⟨rfl, rfl⟩ | ⟨k₂, hp₁, rfl⟩ | ⟨k₂, hp₁, rfl⟩
+    · exact NT.post_hereInert (.cmpR ha h₁) hok
+    · exact (plug_PE hp₁ ha.1).choose_spec.1.inert
+    · exact ih (hok.cmpR ha.2.1) hp₁
+
+theorem NT.post_inertRet (h : NT (Hpost L a m₀ (callGE f es fty gen tyg catg lg) Mr w) (Spost L a m₀ Mr) e k)
+    (hok : PostOK ⟨L, a⟩ m₀ Mr (callGE f es fty gen tyg catg lg) w e) (hp : PlugRet k r₀ y k') :
+    Inert L a Mr r₀ := by
+  induction h generalizing r₀ y k' with
+  | inner hH => obtain ⟨v, fp, rfl, -⟩ := hH; obtain ⟨rfl, -⟩ := plugRet_val hp; exact inert_val
+  | unary h₁ ih =>
+    cases hp with
+    | here => exact NT.post_hereInert (.unary h₁) hok
+    | kid hi hp₁ => obtain ⟨rfl, rfl⟩ := getElem?_one hi; exact ih hok.unary hp₁
+  | logNot h₁ ih =>
+    cases hp with
+    | here => exact NT.post_hereInert (.logNot h₁) hok
+    | kid hi hp₁ => obtain ⟨rfl, rfl⟩ := getElem?_one hi; exact ih hok.logNot hp₁
+  | conv hc h₁ ih =>
+    cases hp with
+    | here => exact NT.post_hereInert (.conv hc h₁) hok
+    | kid hi hp₁ => obtain ⟨rfl, rfl⟩ := getElem?_one hi; exact ih hok.conv hp₁
+  | arithL h₁ hb ih =>
+    cases hp with
+    | here => exact NT.post_hereInert (.arithL h₁ hb) hok
+    | kid hi hp₁ =>
+      rcases getElem?_pair hi with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+      · exact ih (hok.arithL hb.2.1) hp₁
+      · exact (plugRet_PE hp₁ hb.1).choose_spec.inert
+  | arithR ha h₁ ih =>
+    cases hp with
+    | here => exact NT.post_hereInert (.arithR ha h₁) hok
+    | kid hi hp₁ =>
+      rcases getElem?_pair hi with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+      · exact (plugRet_PE hp₁ ha.1).choose_spec.inert
+      · exact ih (hok.arithR ha.2.1) hp₁
+  | cmpL h₁ hb ih =>
+    cases hp with
+    | here => exact NT.post_hereInert (.cmpL h₁ hb) hok
+    | kid hi hp₁ =>
+      rcases getElem?_pair hi with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+      · exact ih (hok.cmpL hb.2.1) hp₁
+      · exact (plugRet_PE hp₁ hb.1).choose_spec.inert
+  | cmpR ha h₁ ih =>
+    cases hp with
+    | here => exact NT.post_hereInert (.cmpR ha h₁) hok
+    | kid hi hp₁ =>
+      rcases getElem?_pair hi with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+      · exact (plugRet_PE hp₁ ha.1).choose_spec.inert
+      · exact ih (hok.cmpR ha.2.1) hp₁
+
+theorem NT.post_step (h : NT (Hpost L a m₀ (callGE f es fty gen tyg catg lg) Mr w) (Spost L a m₀ Mr) e k)
+    (hok : PostOK ⟨L, a⟩ m₀ Mr (callGE f es fty gen tyg catg lg) w e) {M' : Mem} (hp : Plug k r₀ y k')
+    (hr : Red ⟨L, a⟩ r₀ Mr y M') :
+    M' = Mr ∧ NT (Hpost L a m₀ (callGE f es fty gen tyg catg lg) Mr w) (Spost L a m₀ Mr) e k' ∧ μ k' < μ k := by
+  induction h generalizing r₀ y k' with
+  | inner hH => obtain ⟨v, fp, rfl, -⟩ := hH; obtain ⟨rfl, -⟩ := plug_val hp; cases hr
+  | unary h₁ ih =>
+    rcases plug_single hp with ⟨rfl, rfl⟩ | ⟨k₂, hp₁, rfl⟩
+    · exact NT.post_hereStep (.unary h₁) hok hr
+    · obtain ⟨h1, h2, h3⟩ := ih hok.unary hp₁ hr
+      exact ⟨h1, .unary h2, by simp [μ, μl]; omega⟩
+  | logNot h₁ ih =>
+    rcases plug_single hp with ⟨rfl, rfl⟩ | ⟨k₂, hp₁, rfl⟩
+    · exact NT.post_hereStep (.logNot h₁) hok hr
+    · obtain ⟨h1, h2, h3⟩ := ih hok.logNot hp₁ hr
+      exact ⟨h1, .logNot h2, by simp [μ, μl]; omega⟩
+  | conv hc h₁ ih =>
+    rcases plug_single hp with ⟨rfl, rfl⟩ | ⟨k₂, hp₁, rfl⟩
+    · exact NT.post_hereStep (.conv hc h₁) hok hr
+    · obtain ⟨h1, h2, h3⟩ := ih hok.conv hp₁ hr
+      exact ⟨h1, .conv hc h2, by simp [μ, μl]; omega⟩
+  | arithL h₁ hb ih =>
+    rcases plug_pair hp with ⟨rfl, rfl⟩ | ⟨k₂, hp₁, rfl⟩ | ⟨k₂, hp₁, rfl⟩
+    · exact NT.post_hereStep (.arithL h₁ hb) hok hr
+    · obtain ⟨h1, h2, h3⟩ := ih (hok.arithL hb.2.1) hp₁ hr
+      exact ⟨h1, .arithL h2 hb, by simp [μ, μl]; omega⟩
+    · obtain ⟨rfl, hpe', hlt⟩ := pe_plug_red hb.1 hp₁ hr
+      exact ⟨rfl, .arithL h₁ ⟨hpe', hb.2⟩, by simp [μ, μl]; omega⟩
+  | arithR ha h₁ ih =>
+    rcases plug_pair hp with ⟨rfl, rfl⟩ | ⟨k₂, hp₁, rfl⟩ | ⟨k₂, hp₁, rfl⟩
+    · exact NT.post_hereStep (.arithR ha h₁) hok hr
+    · obtain ⟨rfl, hpe', hlt⟩ := pe_plug_red ha.1 hp₁ hr
+      exact ⟨rfl, .arithR ⟨hpe', ha.2⟩ h₁, by simp [μ, μl]; omega⟩
+    · obtain ⟨h1, h2, h3⟩ := ih (hok.arithR ha.2.1) hp₁ hr
+      exact ⟨h1, .arithR ha h2, by simp [μ, μl]; omega⟩
+  | cmpL h₁ hb ih =>
+    rcases plug_pair hp with ⟨rfl, rfl⟩ | ⟨k₂, hp₁, rfl⟩ | ⟨k₂, hp₁, rfl⟩
+    · exact NT.post_hereStep (.cmpL h₁ hb) hok hr
+    · obtain ⟨h1, h2, h3⟩ := ih (hok.cmpL hb.2.1) hp₁ hr
+      exact ⟨h1, .cmpL h2 hb, by simp [μ, μl]; omega⟩
+    · obtain ⟨rfl, hpe', hlt⟩ := pe_plug_red hb.1 hp₁ hr
+      exact ⟨rfl, .cmpL h₁ ⟨hpe', hb.2⟩, by simp [μ, μl]; omega⟩
+  | cmpR ha h₁ ih =>
+    rcases plug_pair hp with ⟨rfl, rfl⟩ | ⟨k₂, hp₁, rfl⟩ | ⟨k₂, hp₁, rfl⟩
+    · exact NT.post_hereStep (.cmpR ha h₁) hok hr
+    · obtain ⟨rfl, hpe', hlt⟩ := pe_plug_red ha.1 hp₁ hr
+      exact ⟨rfl, .cmpR ⟨hpe', ha.2⟩ h₁, by simp [μ, μl]; omega⟩
+    · obtain ⟨h1, h2, h3⟩ := ih (hok.cmpR ha.2.1) hp₁ hr
+      exact ⟨h1, .cmpR ha h2, by simp [μ, μl]; omega⟩
+
+theorem NT.post_progress (h : NT (Hpost L a m₀ (callGE f es fty gen tyg catg lg) Mr w) (Spost L a m₀ Mr) e k)
+    (hok : PostOK ⟨L, a⟩ m₀ Mr (callGE f es fty gen tyg catg lg) w e) (hd : k.done = none) :
+    ∃ r₀ y k' M', Plug k r₀ y k' ∧ r₀.isBuiltin = false ∧ Red ⟨L, a⟩ r₀ Mr y M' := by
+  induction h with
+  | inner hH => obtain ⟨v, fp, rfl, -⟩ := hH; simp [RExpr.done] at hd
+  | @unary op kd a' ty cat l k₁ h₁ ih =>
+    cases hk₁ : k₁.done with
+    | none =>
+      obtain ⟨r₀, y, k', M', hp, hb, hr⟩ := ih hok.unary hk₁
+      exact ⟨r₀, y, _, M', .kid (i := 0) rfl hp, hb, hr⟩
+    | some _ =>
+      obtain ⟨y, m', hr⟩ := NT.post_hereEx (.unary h₁) hok (by simp [hk₁])
+      exact ⟨_, y, y, m', .here, rfl, hr⟩
+  | @logNot a' ty cat l k₁ h₁ ih =>
+    cases hk₁ : k₁.done with
+    | none =>
+      obtain ⟨r₀, y, k', M', hp, hb, hr⟩ := ih hok.logNot hk₁
+      exact ⟨r₀, y, _, M', .kid (i := 0) rfl hp, hb, hr⟩
+    | some _ =>
+      obtain ⟨y, m', hr⟩ := NT.post_hereEx (.logNot h₁) hok (by simp [hk₁])
+      exact ⟨_, y, y, m', .here, rfl, hr⟩
+  | @conv kd a' cst fe rp ty cat l k₁ hc h₁ ih =>
+    cases hk₁ : k₁.done with
+    | none =>
+      obtain ⟨r₀, y, k', M', hp, hb, hr⟩ := ih hok.conv hk₁
+      exact ⟨r₀, y, _, M', .kid (i := 0) rfl hp, hb, hr⟩
+    | some _ =>
+      obtain ⟨y, m', hr⟩ := NT.post_hereEx (.conv hc h₁) hok (by simp [hk₁])
+      exact ⟨_, y, y, m', .here, rfl, hr⟩
+  | @arithL o kd a' b fe ty cat l k₁ kb h₁ hb ih =>
+    cases hk₁ : k₁.done with
+    | none =>
+      obtain ⟨r₀, y, k', M', hp, hb', hr⟩ := ih (hok.arithL hb.2.1) hk₁
+      exact ⟨r₀, y, _, M', .kid (i := 0) rfl hp, hb', hr⟩
+    | some _ =>
+    cases hkb : kb.done with
+    | none =>
+      obtain ⟨r₀, y, kb', hp, ⟨e₀, he₀⟩, hr⟩ := exists_red hb.1 hkb
+      exact ⟨r₀, y, _, Mr, .kid (i := 1) rfl hp, he₀.not_builtin, hr⟩
+    | some _ =>
+      obtain ⟨y, m', hr⟩ := NT.post_hereEx (.arithL h₁ hb) hok (by simp [hk₁, hkb])
+      exact ⟨_, y, y, m', .here, rfl, hr⟩
+  | @arithR o kd a' b fe ty cat l ka k₁ ha h₁ ih =>
+    cases hk₁ : k₁.done with
+    | none =>
+      obtain ⟨r₀, y, k', M', hp, hb', hr⟩ := ih (hok.arithR ha.2.1) hk₁
+      exact ⟨r₀, y, _, M', .kid (i := 1) rfl hp, hb', hr⟩
+    | some _ =>
+    cases hka : ka.done with
+    | none =>
+      obtain ⟨r₀, y, ka', hp, ⟨e₀, he₀⟩, hr⟩ := exists_red ha.1 hka
+      exact ⟨r₀, y, _, Mr, .kid (i := 0) rfl hp, he₀.not_builtin, hr⟩
+    | some _ =>
+      obtain ⟨y, m', hr⟩ := NT.post_hereEx (.arithR ha h₁) hok (by simp [hk₁, hka])
+      exact ⟨_, y, y, m', .here, rfl, hr⟩
+  | @cmpL o kd a' b fe ty cat l k₁ kb h₁ hb ih =>
+    cases hk₁ : k₁.done with
+    | none =>
+      obtain ⟨r₀, y, k', M', hp, hb', hr⟩ := ih (hok.cmpL hb.2.1) hk₁
+      exact ⟨r₀, y, _, M', .kid (i := 0) rfl hp, hb', hr⟩
+    | some _ =>
+    cases hkb : kb.done with
+    | none =>
+      obtain ⟨r₀, y, kb', hp, ⟨e₀, he₀⟩, hr⟩ := exists_red hb.1 hkb
+      exact ⟨r₀, y, _, Mr, .kid (i := 1) rfl hp, he₀.not_builtin, hr⟩
+    | some _ =>
+      obtain ⟨y, m', hr⟩ := NT.post_hereEx (.cmpL h₁ hb) hok (by simp [hk₁, hkb])
+      exact ⟨_, y, y, m', .here, rfl, hr⟩
+  | @cmpR o kd a' b fe ty cat l ka k₁ ha h₁ ih =>
+    cases hk₁ : k₁.done with
+    | none =>
+      obtain ⟨r₀, y, k', M', hp, hb', hr⟩ := ih (hok.cmpR ha.2.1) hk₁
+      exact ⟨r₀, y, _, M', .kid (i := 1) rfl hp, hb', hr⟩
+    | some _ =>
+    cases hka : ka.done with
+    | none =>
+      obtain ⟨r₀, y, ka', hp, ⟨e₀, he₀⟩, hr⟩ := exists_red ha.1 hka
+      exact ⟨r₀, y, _, Mr, .kid (i := 0) rfl hp, he₀.not_builtin, hr⟩
+    | some _ =>
+      obtain ⟨y, m', hr⟩ := NT.post_hereEx (.cmpR ha h₁) hok (by simp [hk₁, hka])
+      exact ⟨_, y, y, m', .here, rfl, hr⟩
+end
+end
+
+section
+variable {L : Linked} {a : Act} {m₀ : Mem} {f : Ast.Expr} {es : Array Ast.Expr} {fty : FunType} {gen : Bool}
+  {tyg : QualType} {catg : ValueCat} {lg : SrcPos} {bg : BlockId} {vs : List Val}
+  {S : Ast.Expr → RExpr → Prop}
+
+/-- **The return into the context**: the hole takes the call's value. -/
+theorem NT.hole_ret {e : Ast.Expr} {k : RExpr} {fp : Footprint} (v : Val)
+    (h : NT (fun x k => x = callGE f es fty gen tyg catg lg ∧ k = .hole fp) S e k) :
+    ∃ k', PlugRet k (.hole fp) (.val v fp.settleCall) k' ∧
+      NT (fun x k => x = callGE f es fty gen tyg catg lg ∧ k = .val v fp.settleCall) S e k' := by
+  induction h with
+  | inner h => obtain ⟨rfl, rfl⟩ := h; exact ⟨_, .here, .inner ⟨rfl, rfl⟩⟩
+  | unary _ ih => obtain ⟨k', hp, h'⟩ := ih; exact ⟨_, .kid (i := 0) rfl hp, .unary h'⟩
+  | logNot _ ih => obtain ⟨k', hp, h'⟩ := ih; exact ⟨_, .kid (i := 0) rfl hp, .logNot h'⟩
+  | conv hc _ ih => obtain ⟨k', hp, h'⟩ := ih; exact ⟨_, .kid (i := 0) rfl hp, .conv hc h'⟩
+  | arithL _ hb ih => obtain ⟨k', hp, h'⟩ := ih; exact ⟨_, .kid (i := 0) rfl hp, .arithL h' hb⟩
+  | arithR ha _ ih => obtain ⟨k', hp, h'⟩ := ih; exact ⟨_, .kid (i := 1) rfl hp, .arithR ha h'⟩
+  | cmpL _ hb ih => obtain ⟨k', hp, h'⟩ := ih; exact ⟨_, .kid (i := 0) rfl hp, .cmpL h' hb⟩
+  | cmpR ha _ ih => obtain ⟨k', hp, h'⟩ := ih; exact ⟨_, .kid (i := 1) rfl hp, .cmpR ha h'⟩
+
+/-- Every return into the context is that one. -/
+theorem NT.hole_ret_inv {e : Ast.Expr} {k k' : RExpr} {fp fp' : Footprint} {v : Val} {X : Ctx}
+    (hS : ∀ b kb, S b kb → ∃ e₀ m₀, PE X m₀ e₀ kb) (h : NT (fun x k => x = callGE f es fty gen tyg catg lg ∧ k = .hole fp) S e k)
+    (hp : PlugRet k (.hole fp') (.val v fp'.settleCall) k') :
+    fp' = fp ∧ NT (fun x k => x = callGE f es fty gen tyg catg lg ∧ k = .val v fp.settleCall) S e k' := by
+  rcases h.plugRet_cases hp with ⟨x₀, k₀, k₀', ⟨rfl, rfl⟩, hp₀, hre⟩ | ⟨n, ty, kids, he, -⟩ | ⟨b, kb, kb', hb, hp₁⟩
+  · obtain ⟨he, rfl⟩ := plugRet_hole hp₀
+    cases he
+    exact ⟨rfl, hre _ ⟨rfl, rfl⟩⟩
+  · cases he
+  · obtain ⟨e₀, m₀, hpe⟩ := hS b kb hb
+    obtain ⟨_, he⟩ := plugRet_PE hp₁ hpe
+    cases he
+
+variable (R : CallRun L a m₀ f es fty gen tyg catg lg bg vs)
+
+/-- **The siblings after the return**: in the return memory, which the call leaves them
+alike in (`NestStable`). -/
+theorem NT.toPost {e : Ast.Expr} {k : RExpr} {w : Val} {fp : Footprint} {Mr : Mem}
+    (h : NT (fun x k => x = callGE f es fty gen tyg catg lg ∧ k = .val w fp) (Spre R) e k)
+    (hst : NestStable ⟨L, a⟩ m₀ Mr (callGE f es fty gen tyg catg lg) e) (hfp : Reads fp) :
+    NT (Hpost L a m₀ (callGE f es fty gen tyg catg lg) Mr w) (Spost L a m₀ Mr) e k := by
+  have hsp : ∀ {b kb}, Spre R b kb → AllSub (ValsAgree ⟨L, a⟩ Mr m₀) b → Spost L a m₀ Mr b kb := by
+    intro b kb hb hag
+    obtain ⟨y, hy⟩ := Option.isSome_iff_exists.mp hb.2.2.2
+    exact ⟨hb.1.agree hag, hb.2.1, y, by rw [(hag b .refl).1, hy], hy⟩
+  induction h with
+  | inner h => obtain ⟨rfl, rfl⟩ := h; exact .inner ⟨_, _, rfl, hfp, .here⟩
+  | unary _ ih => cases hst with | unary hst => exact .unary (ih hst)
+  | logNot _ ih => cases hst with | logNot hst => exact .logNot (ih hst)
+  | conv hc _ ih => cases hst with | conv hst => exact .conv hc (ih hst)
+  | arithL _ hb ih =>
+    cases hst with
+    | arithL hst hag => exact .arithL (ih hst) (hsp hb hag)
+    | arithR _ hst => exact absurd hb.2.1 (by simp [hst.noCall])
+  | arithR ha _ ih =>
+    cases hst with
+    | arithR hag hst => exact .arithR (hsp ha hag) (ih hst)
+    | arithL hst _ => exact absurd ha.2.1 (by simp [hst.noCall])
+  | cmpL _ hb ih =>
+    cases hst with
+    | cmpL hst hag => exact .cmpL (ih hst) (hsp hb hag)
+    | cmpR _ hst => exact absurd hb.2.1 (by simp [hst.noCall])
+  | cmpR ha _ ih =>
+    cases hst with
+    | cmpR hag hst => exact .cmpR (hsp ha hag) (ih hst)
+    | cmpL hst _ => exact absurd ha.2.1 (by simp [hst.noCall])
+end
+
+section
+variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {a : Act}
+  {m₀ : Mem} {f : Ast.Expr} {es : Array Ast.Expr} {fty : FunType} {gen : Bool}
+  {tyg : QualType} {catg : ValueCat} {lg : SrcPos}
+
+/-- **After the call**: the context, its call returned, runs to its value in the return
+memory, the trace unchanged. -/
+theorem reach_nestPost (hIK : IKeep I K) {wr : Wrap} {c : ExprCont} {kk : Cont} {stk : List Frame}
+    {Mr : Mem} {w : Val} {log : List Event} {e : Ast.Expr} (hw : wr.PendFree) (hc : NotAsm c)
+    (hok : PostOK ⟨L, a⟩ m₀ Mr (callGE f es fty gen tyg catg lg) w e)
+    (h : ∀ v fp, Reads fp → NestVal ⟨L, a⟩ m₀ Mr (callGE f es fty gen tyg catg lg) e w v Mr →
+      I (.expr (wr.plug (.val v fp)) c kk a stk Mr, log) →
+      Reach (openLTS L E) I W Q (.expr (wr.plug (.val v fp)) c kk a stk Mr, log)) :
+    ∀ k, NT (Hpost L a m₀ (callGE f es fty gen tyg catg lg) Mr w) (Spost L a m₀ Mr) e k →
+      I (.expr (wr.plug k) c kk a stk Mr, log) → Reach (openLTS L E) I W Q (.expr (wr.plug k) c kk a stk Mr, log) := by
+  intro k
+  induction hμ : μ k using Nat.strongRecOn generalizing k with
+  | _ n ih =>
+    intro hnt hI
+    cases hd : k.done with
+    | some _ =>
+      obtain ⟨v, fp, rfl, hfp, hv⟩ := hnt.done_inner (by simp [hd])
+      exact h v fp hfp hv hI
+    | none =>
+      obtain ⟨r₀, y, k', M', hp, hb, hr⟩ := hnt.post_progress hok hd
+      refine reach_wsteps hw hc hd (hnt.notPend fun _ _ h => Hpost.notPend h)
+        (fun r₀ x r' hp => hnt.post_inert hok hp) (fun r₀ x r' hp => hnt.post_inertRet hok hp)
+        (not_exprConflict_of_reads (hnt.reads (fun _ _ h => Hpost.reads h) (fun _ _ h => h.1.reads)))
+        ⟨r₀, y, k', M', hp, hb, hr⟩ hI fun r₀ x r' m' hp hr => ?_
+      obtain ⟨rfl, hnt', hlt⟩ := hnt.post_step hok hp hr
+      exact ih _ (hμ ▸ hlt) r' rfl hnt' (hIK.same rfl rfl hI)
+end
+
+section
+variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {a : Act}
+  {m₀ : Mem} {f : Ast.Expr} {es : Array Ast.Expr} {fty : FunType} {gen : Bool}
+  {tyg : QualType} {catg : ValueCat} {lg : SrcPos} {bg : BlockId} {vs : List Val}
+
+/-- **reach_nestG: a call inside an otherwise pure integer expression `e`**, under a
+wrapper `wr`. The call is a `CallRun` made at a memory `M₁` the run reaches (`R.Rel M₁`), of a
+callee with an open specification. Once it returns `w` in `M`, `e`'s value is `v`
+(`NestVal`), its siblings read as at `m₀` (`NestStable`), and the run goes on at `v`
+under the wrapper, its calls settled. -/
+theorem reach_nestG {Pre : List Event → List Val → Mem → Prop}
+    {Post : List Event → List Val → Mem → Val → List Event → Mem → Prop}
+    {u : Nat} {sym : String} {d : FunctionDecl} {b : FunctionBody} {e : Ast.Expr} {wr : Wrap} {c : ExprCont}
+    {kk : Cont} {stk : List Frame} {log : List Event}
+    (hc : NotAsm c) (hw : wr.PendFree) (hO : OneCall (callGE f es fty gen tyg catg lg) e)
+    (hsib : NestSibs ⟨L, a⟩ m₀ (callGE f es fty gen tyg catg lg) e) (ha : AsgFree e = true)
+    (R : CallRun L a m₀ f es fty gen tyg catg lg bg vs)
+    (hS : OpenSpec L E I W u d b Pre Post) (hstk : Internal stk)
+    (hk : ∀ M₁, R.Rel M₁ → CallOK L a u sym d b fty bg es vs M₁)
+    (hIK : IKeep I K) (hK : ∀ M₁, R.Rel M₁ → ∀ b, K b → b < M₁.next)
+    (hI : I (.expr (wr.plug (.src e)) c kk a stk m₀, log))
+    (hpre : ∀ M₁, R.Rel M₁ → Pre log vs M₁)
+    (hsc : ∀ M₁ w log' M, R.Rel M₁ → Post log vs M₁ w log' M → ScalarVal w)
+    (hst₀ : ∀ M₁, R.Rel M₁ → NestStable ⟨L, a⟩ m₀ M₁ (callGE f es fty gen tyg catg lg) e)
+    (hstab : ∀ M₁ w log' M, R.Rel M₁ → Post log vs M₁ w log' M →
+      NestStable ⟨L, a⟩ m₀ M (callGE f es fty gen tyg catg lg) e)
+    (hdef : ∀ M₁ w log' M, R.Rel M₁ → Post log vs M₁ w log' M →
+      ∃ v M', NestVal ⟨L, a⟩ m₀ M (callGE f es fty gen tyg catg lg) e w v M')
+    (h : ∀ M₁ w log' M v M' fp, R.Rel M₁ → Post log vs M₁ w log' M → MemOK M → Reads fp →
+      NestVal ⟨L, a⟩ m₀ M (callGE f es fty gen tyg catg lg) e w v M' →
+      I (.expr (wr.settleCall.plug (.val v fp)) c kk a stk M', log') →
+      Reach (openLTS L E) I W Q (.expr (wr.settleCall.plug (.val v fp)) c kk a stk M', log')) :
+    Reach (openLTS L E) I W Q (.expr (wr.plug (.src e)) c kk a stk m₀, log) := by
+  refine (reach_nestEnter R hc hw hk hIK (s₀ := .expr (wr.plug (.src e)) c kk a stk m₀) rfl hI m₀ _
+    ⟨R.rel _ _ R.init, _, rfl, .inner (Hpre.of_src R hO hsib ha hst₀)⟩).bind ?_
+  rintro _ ⟨M₁, k₁, fp, hrel, hfp, hnt, rfl⟩
+  have hkM := hk M₁ hrel
+  have hIe : I (entryState L u d b M₁ vs (.internal (wr.plug k₁) c kk a :: stk), log) :=
+    hIK _ _ log m₀ _ rfl rfl
+      (Kept.trans (Kept.of_blocks (R.rel_blocks M₁ hrel)) (Kept.pushArgs hkM.fit hkM.ok (hK M₁ hrel))) hI
+  refine hS log Q M₁ _ vs hstk hIe hkM.ok (hpre M₁ hrel) fun k' m₂ a' w log' hI' hfn hu hok₂ hpo => ?_
+  have hkd : k₁.done = none := hnt.done fun _ _ h => by rw [h.2]; rfl
+  have hkn : NotPend k₁ := hnt.notPend fun _ _ h => by rw [h.2]; simp [NotPend]
+  obtain ⟨k₂, hp₂, -⟩ := hnt.hole_ret w
+  refine reach_retInternal (by rw [hfn, hu]; exact hkM.callee.retMem) ((hsc _ _ _ _ hrel hpo).passable _)
+    (by rw [hfn]; exact hkM.callee.noreturn) ⟨fp, _, wr.plugRet_lift hp₂⟩ hI' fun fp' e' hpr => ?_
+  rcases wr.plugRet_inv hw hkd hkn hpr with ⟨f', k₀, hf, he, -, -⟩ | ⟨r'', hp', rfl⟩
+  · cases f' <;> first | exact (hf _ rfl).elim | simp [WFrame.fill] at he
+  obtain ⟨rfl, hnt'⟩ := hnt.hole_ret_inv (fun _ _ hb => ⟨_, _, hb.1⟩) hp'
+  have hI₂ := hIK _ (.expr (wr.settleCall.plug r'') c kk a stk (m₂.freeAll k'.scopes)) log' m₂ _ rfl rfl
+    (Kept.freeAll m₂ _) hI'
+  obtain ⟨v, M', hv⟩ := hdef M₁ w log' _ hrel hpo
+  cases hv.mem
+  exact reach_nestPost hIK hw.settleCall hc ⟨hO, v, hv⟩
+    (fun v fp hfp hv hI => h M₁ w log' _ v _ fp hrel hpo hok₂ hfp hv hI) r''
+    (hnt'.toPost R (hstab M₁ w log' _ hrel hpo) (reads_settleCall hfp)) hI₂
 end
 
 end VerifiedCC.Logic.VCG
