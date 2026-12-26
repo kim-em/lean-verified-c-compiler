@@ -92,9 +92,10 @@ theorem FrT.sub {G : Mem} {T T' : List BlockId} (h : FrT heap L m₀ A S M G T) 
 apart from the tracked blocks: the frame after it (the rule's
 continuation) tracks them, with the ghost unchanged. The new entry memory
 has the old `next`, and the new slots are no tracked block's. -/
-theorem FrT.keptOut {G : Mem} {T : List BlockId} (h : FrT heap L m₀ A S M G T) {m₀' : Mem} {S' : List Scope}
-    {M' : Mem} (hF' : FrB heap L m₀' A S' M') {X : List BlockId} (hk : KeptOut X M M') (hX : ∀ b ∈ T, b ∉ X)
-    (hn : m₀'.next = m₀.next) (hS : ∀ b ∈ T, ∀ s ∈ flat S', s.b ≠ b) : FrT heap L m₀' A S' M' G T :=
+theorem FrT.keptOut {G : Mem} {T : List BlockId} (h : FrT heap L m₀ A S M G T) {m₀' : Mem} {A' : Act}
+    {S' : List Scope} {M' : Mem} (hF' : FrB heap L m₀' A' S' M') {X : List BlockId} (hk : KeptOut X M M')
+    (hX : ∀ b ∈ T, b ∉ X) (hn : m₀'.next = m₀.next) (hS : ∀ b ∈ T, ∀ s ∈ flat S', s.b ≠ b) :
+    FrT heap L m₀' A' S' M' G T :=
   ⟨hF', fun b hb => by rw [hk.blocks b (h.lt hb) (hX b hb)]; exact h.trk b hb, fun b hb => hn ▸ h.ge b hb, hS,
     h.some⟩
 
@@ -134,10 +135,10 @@ theorem FrT.setMem {G : Mem} {T : List BlockId} (h : FrT heap L m₀ A S M G T) 
 
 /-- **A statement that may change the tracked block `b` alone** (a
 `free` of it, say, which kills it): the frame tracks the others. -/
-theorem FrT.free {G : Mem} {T : List BlockId} (h : FrT heap L m₀ A S M G T) {m₀' : Mem} {S' : List Scope}
-    {M' : Mem} (hF' : FrB heap L m₀' A S' M') {b : BlockId} (hk : KeptOut [b] M M')
+theorem FrT.free {G : Mem} {T : List BlockId} (h : FrT heap L m₀ A S M G T) {m₀' : Mem} {A' : Act}
+    {S' : List Scope} {M' : Mem} (hF' : FrB heap L m₀' A' S' M') {b : BlockId} (hk : KeptOut [b] M M')
     (hn : m₀'.next = m₀.next) (hS : ∀ t ∈ T, ∀ s ∈ flat S', s.b ≠ t) :
-    FrT heap L m₀' A S' M' G (T.filter (· ≠ b)) :=
+    FrT heap L m₀' A' S' M' G (T.filter (· ≠ b)) :=
   (h.sub fun t ht => (List.mem_filter.mp ht).1).keptOut hF' hk
     (fun t ht => by
       have := (List.mem_filter.mp ht).2
