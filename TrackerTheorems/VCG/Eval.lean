@@ -14,7 +14,9 @@ in a normal form: `x + y` for a signed sum in range (C17 6.5p5),
 for a right shift (6.5.7p5 for a nonnegative operand; for a negative
 signed one, the target's arithmetic shift, an implementation-defined
 choice), the
-bits of the operands as naturals for `&`. Conversions to an integer type
+bits of the operands as naturals for `&` of nonnegative operands in range
+(otherwise the two's-complement reading of the bit vector, which can be
+negative for signed operands). Conversions to an integer type
 other than `_Bool` keep values in its range (6.3.1.3); to `_Bool`, zero
 is 0 and any other value 1 (6.3.1.2p1). A conditional `c ? t : e` has the value
 `if x ≠ 0 then zt else ze` (6.5.15p4), evaluated as an expression of

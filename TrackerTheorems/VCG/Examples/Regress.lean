@@ -110,7 +110,8 @@ error: c_val: no lemma gives the value in
 example : intArith .add false 32 1 1 = some 3 := by
   c_val
 
-/-- The retry does not admit a comparison that differs. -/
+/-- The retry does not admit a given value that differs (`0 ? 1 : 7`
+against 8). -/
 example (_X : Ctx) (_m : Mem) (_l : SrcPos) : True := by
   fail_if_success (have : CS _X _m 8 (.src (.mk (.cond (.mk (.intConst 0) rgI .rvalue _l)
     (.mk (.intConst 1) rgI .rvalue _l) (.mk (.intConst 7) rgI .rvalue _l)) rgI .rvalue _l)) := by c_val; c_done)
@@ -174,5 +175,27 @@ example {L : Linked} {E : EnvSpec} {log : List Event} {Q : State → Prop} {k : 
     Exec L E log Q (.ret (.int 3) k (bindFrom A ["x"] b) stk M) := by
   c_ret hk
   rfl
+
+/-- Signed `/` and `%` by 2 and by -1 of an in-range operand (not
+`INT_MIN` for -1). -/
+example (x : Int) (h0 : -2147483648 ≤ x) (h1 : x < 2147483648) : ∃ z, intArith .div true 32 x 2 = some z :=
+  ⟨_, by c_val⟩
+
+example (x : Int) (h0 : -2147483648 ≤ x) (h1 : x < 2147483648) : ∃ z, intArith .rem true 32 x 2 = some z :=
+  ⟨_, by c_val⟩
+
+example (x : Int) (h0 : -2147483648 < x) (h1 : x < 2147483648) : ∃ z, intArith .div true 32 x (-1) = some z :=
+  ⟨_, by c_val⟩
+
+example (x : Int) (h0 : -2147483648 < x) (h1 : x < 2147483648) : ∃ z, intArith .rem true 32 x (-1) = some z :=
+  ⟨_, by c_val⟩
+
+/-- The target of the goal's link, with another link's hypothesis first. -/
+example (L₁ L₂ : Linked) (h₂ : L₂.target = .x86_64_linux) (h₁ : L₁.target = .x86_64_linux) :
+    convInt L₁.target .uchar 300 = 44 := by c_val
+
+/-- A block alignment `d` known only to be a multiple of 4. -/
+example (m : Mem) (b : BlockId) (d : Nat) (hd : 4 ∣ d) (hal : ∀ blk, m.blocks b = some blk → d ∣ blk.align) :
+    ∀ blk, m.blocks b = some blk → 4 ∣ blk.align := by c_side
 
 end VerifiedCC.Logic.VCG.Examples

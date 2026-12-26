@@ -29,7 +29,7 @@ import Lean
   `r I μ ?pass a₀ _ _ ?start` (`vcg_loop`'s shape).
 * `@[c_bound]`: a bound `f a .. ≤ c` or `< c`, its arguments determined
   by `f a ..`, that `c_arith` adds for each such application in the goal
-  not under a binder.
+  with no variable bound inside the goal.
 * `c_norm`: the simp set that normalises the values `c_val` computes and
   the target's widths.
 -/

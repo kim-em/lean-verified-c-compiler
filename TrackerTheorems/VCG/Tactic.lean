@@ -50,7 +50,8 @@ by design.
   as a `return`'s value (`exec_retCS`), a conditional `c ? t : e` whose
   condition `c` is itself of that pure kind (`CS.cond'`) and binary
   integer arithmetic over conditionals (`CS`). Operands are of integer
-  types other than `_Bool` (`intTy`). An integer conversion node
+  types other than `_Bool` in the frontend's `.int` form, not volatile
+  (`intTy`; an enumerated type is not covered). An integer conversion node
   (`intConvKind`: promotions, usual arithmetic conversions, assignment
   conversions and casts) is covered, also to `_Bool`; the frontend's
   `.toBool` node (`(_Bool)x` itself) is not. Anything else (a
@@ -98,12 +99,44 @@ which swallows `done`'s abort, `done` would report success. -/
 elab "c_done" : tactic => do
   unless (← getUnsolvedGoals).isEmpty do throwError "c_done: goals left"
 
+/-- The hypotheses `L.target = T` of the context, every link's. -/
+def targetHyps : MetaM (Array Expr) := do
+  let mut out := #[]
+  for d in ← getLCtx do
+    if d.isImplementationDetail then continue
+    let t := (← instantiateMVars d.type).cleanupAnnotations
+    if t.isAppOfArity ``Eq 3 && t.appFn!.appArg!.isAppOfArity ``Linked.target 1 then out := out.push d.toExpr
+  return out
+
+/-- `simp only` with every hypothesis `L.target = T` (not the first one
+only: a context with several links), at the goal; `c_tgt_all` at every
+hypothesis too. Fails if there is none or nothing changes. -/
+elab "c_tgt" : tactic => withMainContext do
+  let hs ← targetHyps
+  if hs.isEmpty then throwError "c_tgt: no target hypothesis"
+  let ids ← hs.mapM fun h => do `(Lean.Parser.Tactic.simpLemma| $(← Term.exprToSyntax h):term)
+  evalTactic (← `(tactic| simp only [$ids,*]))
+
+/-- `c_tgt` at every hypothesis too. -/
+elab "c_tgt_all" : tactic => withMainContext do
+  let hs ← targetHyps
+  if hs.isEmpty then throwError "c_tgt_all: no target hypothesis"
+  let ids ← hs.mapM fun h => do `(Lean.Parser.Tactic.simpLemma| $(← Term.exprToSyntax h):term)
+  evalTactic (← `(tactic| simp only [$ids,*] at *))
+
 /-- Extension point of `c_side`: add `macro_rules | `(tactic| c_side_ext) => ..`. -/
 syntax "c_side_ext" : tactic
 macro_rules | `(tactic| c_side_ext) => `(tactic| fail "c_side_ext: no rule")
 
+/-- A truncated quotient by the floor quotient (`/`), which `omega`
+handles for a literal divisor. -/
+theorem tdiv_cases (a b : Int) : (0 ≤ a → a.tdiv b = a / b) ∧ (a < 0 → a.tdiv b = -((-a) / b)) :=
+  ⟨Int.tdiv_eq_ediv_of_nonneg, fun h => by
+    rw [← Int.tdiv_eq_ediv_of_nonneg (by omega), Int.neg_tdiv, Int.neg_neg]⟩
+
 /-- Add bounds for `omega` on the goal's terms it takes as atoms or
-cannot bound: `a % b ≤ a` and `a / b ≤ a` for naturals, and those of shifts, masks,
+cannot bound: `a % b ≤ a` and `a / b ≤ a` for naturals, a truncated
+quotient by the floor one (`tdiv_cases`), and those of shifts, masks,
 `BitVec.toNat` and the registered `@[c_bound]` facts. -/
 elab "c_mod_facts" : tactic => withMainContext do
   let t ← instantiateMVars (← getMainTarget)
@@ -115,7 +148,7 @@ elab "c_mod_facts" : tactic => withMainContext do
     if (e.isAppOfArity ``HMod.hMod 6 || e.isAppOfArity ``HDiv.hDiv 6 || e.isAppOfArity ``HShiftRight.hShiftRight 6
         || e.isAppOfArity ``HAnd.hAnd 6) && e.getAppArgs[0]!.isConstOf ``Nat then
       r.modify (·.push e)
-    if e.isAppOfArity ``BitVec.toNat 2 then r.modify (·.push e)
+    if e.isAppOfArity ``BitVec.toNat 2 || e.isAppOfArity ``Int.tdiv 2 then r.modify (·.push e)
   -- The `@[c_bound]` lemmas of the goal's applications.
   let bounds ← labelled `c_bound
   let r2 ← IO.mkRef (#[] : Array Expr)
@@ -144,6 +177,13 @@ elab "c_mod_facts" : tactic => withMainContext do
       let pf ← mkAppM ``BitVec.isLt #[e.appArg!]
       let g ← getMainGoal
       let g ← g.assert `hbv (← inferType pf) pf
+      let (_, g) ← g.intro1P
+      replaceMainGoal [g]
+      continue
+    if e.isAppOfArity ``Int.tdiv 2 then
+      let pf ← mkAppM ``tdiv_cases #[e.appFn!.appArg!, e.appArg!]
+      let g ← getMainGoal
+      let g ← g.assert `htd (← inferType pf) pf
       let (_, g) ← g.intro1P
       replaceMainGoal [g]
       continue
@@ -239,7 +279,7 @@ macro_rules
   | `(tactic| c_arith) => `(tactic| focus (
       c_arith_split
       c_arith_prep
-      (try simp only [‹Linked.target _ = _›] at *)
+      (try c_tgt_all)
       (try simp only [c_norm, FitsSigned, Fits, Bool.false_eq_true, Bool.true_eq_false, ↓reduceIte, Nat.reduceSub, Nat.reducePow, Nat.reduceMul, Nat.reduceAdd,
         Int.reducePow, Int.reduceNeg, Int.reduceToNat, ne_eq, ← Int.natCast_emod, ← Int.natCast_ediv,
         Int.tdiv_one, Int.tmod_one, cmpNum, decide_eq_true_eq] at *)
@@ -383,23 +423,23 @@ macro_rules
       | c_eval_rfl
       -- A global array's decay, its alignment closed (`decay_intArr`), and
       -- the block-alignment premise over it.
-      | (apply decay_intArr <;> first | (simp only [‹Linked.target _ = _›]; rfl) | rfl)
-      | (intro blk hb; refine Nat.dvd_trans ?_ (‹∀ blk, _ = some blk → _ ∣ _› blk hb); decide)
+      | (apply decay_intArr <;> first | (c_tgt; rfl) | rfl)
+      | (intro blk hb; refine Nat.dvd_trans ?_ (‹∀ blk, _ = some blk → _ ∣ _› blk hb); first | decide | assumption)
       | (refine IntsAt.blockOfFr ‹Fr _ _ _ _ _› ‹IntsAt _ _ _ _ _ _ _›
-          (fun blk hb => Nat.dvd_trans ?_ (‹∀ blk, _ = some blk → _ ∣ _› blk hb)); decide)
+          (fun blk hb => Nat.dvd_trans ?_ (‹∀ blk, _ = some blk → _ ∣ _› blk hb)); first | decide | assumption)
       | rfl
       | with_reducible assumption
       | decide
       | (apply IntsAt.ofFr <;> assumption)
       | (apply IntsAt.blockOfFr <;> assumption)
       | (c_is_exists; exact ⟨_, rfl⟩)
-      | (simp only [‹Linked.target _ = _›]; first | rfl | decide)
-      | (refine ⟨?_, ?_⟩ <;> first | rfl | (simp only [‹Linked.target _ = _›]; rfl))
-      | (simp only [‹Linked.target _ = _›, c_norm]; c_done)
+      | (c_tgt; first | rfl | decide)
+      | (refine ⟨?_, ?_⟩ <;> first | rfl | (c_tgt; rfl))
+      | (c_tgt; (try simp only [c_norm]); c_done)
       | (simp only [volFree, namedObj, ptrObj, pendAcc, subscriptObj]; c_done)
       | ((try simp only [bindFrom_localVar]); rw [‹SameFn _ _›.localVar]; rfl)
       | (simp only [VerifiedCC.Logic.declVol]; (try simp only [bindFrom_localVar]); rw [‹SameFn _ _›.localVar]; rfl)
-      | (simp only [bindFrom_unit, ‹SameFn _ _›.unit, ‹Linked.target _ = _›]; first | rfl | decide)
+      | ((try simp only [bindFrom_unit, ‹SameFn _ _›.unit]); c_tgt; first | rfl | decide)
       | (simp only [bindFrom_unit, bindFrom_fn, bindFrom_body]; with_reducible assumption)
       | (simp only [bindFrom_unit, VerifiedCC.C.Act.start]; with_reducible assumption)
       | (simp only [bindFrom_unit, ‹SameFn _ _›.unit]; with_reducible assumption)
@@ -408,13 +448,13 @@ macro_rules
       | (exact IntParam.x86' rfl rfl rfl rfl)
       | (exact PtrParam.x86 rfl rfl (by intro _ _ _ h; cases h) rfl)
       | (exact PtrParam.x86 rfl rfl rfl)
-      | (rw [‹Linked.target _ = _›]; exact IntParam.x86' rfl rfl rfl rfl)
-      | (rw [‹Linked.target _ = _›]; exact PtrParam.x86 rfl rfl (by intro _ _ _ h; cases h) rfl)
-      | (rw [‹Linked.target _ = _›]; exact PtrParam.x86 rfl rfl rfl)
+      | (c_tgt; exact IntParam.x86' rfl rfl rfl rfl)
+      | (c_tgt; exact PtrParam.x86 rfl rfl (by intro _ _ _ h; cases h) rfl)
+      | (c_tgt; exact PtrParam.x86 rfl rfl rfl)
       | (simp only [Fits, Bool.false_eq_true, ↓reduceIte]; c_arith)
       | (apply IntDecl.mk' <;> c_side)
       | (c_prop_ctor <;> c_side)
-      | (intros; simp only [‹Linked.target _ = _›]; rfl)
+      | (intros; c_tgt; rfl)
       | (intros; rfl)
       | (intro _ _ h; cases h)
       | (simp [flat]; c_done)
@@ -556,7 +596,7 @@ partial def cval (g : MVarId) : TacticM (List MVarId) := g.withContext do
         unless left.isEmpty do throwError "c_val: goals left"
         let z ← instantiateMVars z
         let g₂ ← mkFreshExprMVar (← mkEq z args[2]!)
-        let gs ← Tactic.run g₂.mvarId! (withoutRecover <| evalTactic (← `(tactic| first | rfl | decide | (simp; c_done) | c_side | ((try simp only [‹Linked.target _ = _›] at ⊢); simp [c_norm, convInt, wrapS, wrapU, cmpNum]; c_done) | ((try simp only [‹Linked.target _ = _›] at ⊢); simp [c_norm, convInt, wrapS, wrapU, cmpNum] at ⊢; c_side))))
+        let gs ← Tactic.run g₂.mvarId! (withoutRecover <| evalTactic (← `(tactic| first | rfl | decide | (simp; c_done) | c_side | ((try c_tgt); simp [c_norm, convInt, wrapS, wrapU, cmpNum]; c_done) | ((try c_tgt); simp [c_norm, convInt, wrapS, wrapU, cmpNum] at ⊢; c_side))))
         unless gs.isEmpty do throwError "c_val: the value differs"
         let motive ← withLocalDeclD `z (mkConst ``Int) fun w => mkLambdaFVars #[w] (mkAppN ty.getAppFn (args.set! 2 w))
         g.assign (← mkEqMP (← mkCongrArg motive g₂) g₁)
@@ -580,7 +620,7 @@ partial def cval (g : MVarId) : TacticM (List MVarId) := g.withContext do
       let left ← cvalCore g₁.mvarId!
       unless left.isEmpty do throwError "c_val: goals left"
       let g₂ ← mkFreshExprMVar (← mkEq (← instantiateMVars v) ty.appArg!)
-      let gs ← Tactic.run g₂.mvarId! (withoutRecover <| evalTactic (← `(tactic| first | rfl | decide | (simp; c_done) | c_side | ((try simp only [‹Linked.target _ = _›] at ⊢); simp [c_norm, convInt, wrapS, wrapU, cmpNum]; c_done) | ((try simp only [‹Linked.target _ = _›] at ⊢); simp [c_norm, convInt, wrapS, wrapU, cmpNum] at ⊢; c_side))))
+      let gs ← Tactic.run g₂.mvarId! (withoutRecover <| evalTactic (← `(tactic| first | rfl | decide | (simp; c_done) | c_side | ((try c_tgt); simp [c_norm, convInt, wrapS, wrapU, cmpNum]; c_done) | ((try c_tgt); simp [c_norm, convInt, wrapS, wrapU, cmpNum] at ⊢; c_side))))
       unless gs.isEmpty do throwError "c_val: the value differs"
       g.assign (← mkEqTrans g₁ g₂)
       pure true)
