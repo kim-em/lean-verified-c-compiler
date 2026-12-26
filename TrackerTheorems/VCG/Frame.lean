@@ -745,6 +745,17 @@ it sound): the frame holds in its memory. -/
 theorem FrB.keeps (hF : FrB heap L m₀ A S M) {M' : Mem} (hk : Keeps M M') (hok : MemOK M') : FrB heap L m₀ A S M' :=
   ⟨hF.base.keeps hk hok, hF.within⟩
 
+/-- **A run that kept the memory in the frame's mode** (`KeepsB heap`:
+`KeepsH` at the heap mode, an output-only call's): the frame holds in its
+memory. -/
+theorem FrB.keepsB (hF : FrB heap L m₀ A S M) {M' : Mem} (hk : KeepsB heap M M') (hok : MemOK M') :
+    FrB heap L m₀ A S M' :=
+  ⟨⟨hok, hF.base.chain.keepsEndB hk, fun s hs => by
+    have h := hF.base.slots s hs
+    exact ⟨h.loc, h.vol, h.val.of_blocks (hk.old _ (by
+      obtain ⟨c, k, hck, h1, h2⟩ := hF.base.live s hs
+      have := (hF.base.chain.bounds c k hck).2; bomega))⟩, hF.base.live, hF.base.nodup⟩, hF.within⟩
+
 /-- **The value of an integer slot's variable.** -/
 theorem FrB.readVal (hF : FrB heap L m₀ A S M) {x : String} {s : Slot} (hl : look S x = some s) {n : Nat} {sg : Bool}
     {al : Nat} (hlay : s.lay = .int n sg al) {z : Int} (hv : s.v = .int z) {t : QualType}
@@ -852,5 +863,65 @@ theorem FrB.entry {u : Nat} {A₀ : Act} {m : Mem} {ps : List Param} {vs : List 
     exact entrySlots_b ps vs ls m.next y hy
 
 end
+
+/-! ### Blocks a statement leaves alone -/
+
+/-- **The continuation's memory is `M`**: an equation given a name, so that
+`c_vcg` keeps it as it is (neither substituted nor read as a branch's
+condition) while a proof can still use it (`AtMem.eq`). -/
+def AtMem (M M' : Mem) : Prop := M' = M
+
+theorem AtMem.eq {M M' : Mem} (h : AtMem M M') : M' = M := h
+
+
+/-- **The blocks below `M.next` other than `X` are as they were in `M'`**:
+what a statement rule's continuation knows of the memory beyond the
+frame's slots, so facts about untracked bytes (a heap block's, an object
+slot's) survive the statement. -/
+def KeptOut (X : List BlockId) (M M' : Mem) : Prop := ∀ b, b < M.next → b ∉ X → M'.blocks b = M.blocks b
+
+namespace KeptOut
+
+theorem refl (X : List BlockId) (M : Mem) : KeptOut X M M := fun _ _ _ => rfl
+
+theorem of_ne {X : List BlockId} {M M' : Mem} (h : ∀ b, b ∉ X → M'.blocks b = M.blocks b) : KeptOut X M M' :=
+  fun b _ hb => h b hb
+
+theorem mono {X Y : List BlockId} {M M' : Mem} (h : KeptOut X M M') (hXY : ∀ b ∈ X, b ∈ Y) : KeptOut Y M M' :=
+  fun b hb hY => h b hb fun hX => hY (hXY b hX)
+
+theorem trans {X Y : List BlockId} {M M₁ M₂ : Mem} (h₁ : KeptOut X M M₁) (h₂ : KeptOut Y M₁ M₂)
+    (hle : M.next ≤ M₁.next) : KeptOut (X ++ Y) M M₂ := fun b hb hXY => by
+  rw [h₂ b (Nat.lt_of_lt_of_le hb hle) fun h => hXY (List.mem_append_right _ h),
+    h₁ b hb fun h => hXY (List.mem_append_left _ h)]
+
+/-- An integer read of a block the statement left alone is as it was. -/
+theorem cellValAt {X : List BlockId} {M M' : Mem} (h : KeptOut X M M') {b : BlockId} (hb : b < M.next) (hX : b ∉ X)
+    (off n : Nat) (s : Bool) (al : Nat) : cellValAt M' b off n s al = cellValAt M b off n s al :=
+  cellValAt_eqB (h b hb hX) off n s al
+
+end KeptOut
+
+theorem keptOut_storeMem (M : Mem) (b : BlockId) (n : Nat) (v : Int) : KeptOut [b] M (storeMem M b n v) :=
+  KeptOut.of_ne fun _ hb => storeMem_blocks_ne (by simpa using hb)
+
+theorem keptOut_setMem (M : Mem) (b : BlockId) (off : Nat) (bs : List AByte) :
+    KeptOut [b] M (VerifiedCC.Logic.setMem M b off bs) :=
+  KeptOut.of_ne fun _ hb => setMem_blocks_ne (by simpa using hb)
+
+theorem ResetOf.keptOut {M M' : Mem} {b : BlockId} {n : Nat} (h : ResetOf M b n M') : KeptOut [b] M M' :=
+  KeptOut.of_ne fun _ hb => resetOf_blocks_ne h (by simpa using hb)
+
+theorem keptOut_freeAll (M : Mem) (bs : List BlockId) : KeptOut bs M (M.freeAll bs) :=
+  KeptOut.of_ne fun _ hb => freeAll_blocks_notMem M bs hb
+
+/-- A block's objects allocated leave every older block alone. -/
+theorem _root_.VerifiedCC.C.AllocLocals.keptOut {L : Linked} {a a' : Act} {m m' : Mem} {xs : List String} {bs : List BlockId}
+    (h : AllocLocals L a m xs a' m' bs) : KeptOut [] m m' := by
+  induction h with
+  | nil => exact KeptOut.refl _ _
+  | cons _ _ _ _ ih =>
+    intro b hb _
+    rw [ih b (by rw [alloc_next]; bomega) (List.not_mem_nil), alloc_blocks_ne (by bomega)]
 
 end VerifiedCC.Logic.VCG

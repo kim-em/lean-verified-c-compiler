@@ -118,7 +118,9 @@ variable {L : Linked} {heap : Bool} {E : EnvSpec} {I W Q : State × List Event �
 /-- **`lhs = rhs;` through an lvalue designating a block below the
 caller's `next`** (`p->f = v;` for a `p` the caller passed), the block
 unshared and not protected: the frame holds after the write, made on
-both sides. -/
+both sides. The continuation knows only the frame; a proof that must keep
+facts about other untracked bytes uses `reach_vcg_assignAt`, whose
+continuation runs at the written memory itself. -/
 theorem reach_vcg_assignLt (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {lhs rhs : Ast.Expr} {b off : Nat} {c : Chunk}
     {al : Nat} {w : Val} {bs : List AByte} (ha : AsgL ⟨L, A⟩ M lhs rhs b off c al w bs) (hb : b < m₀.next)
     (hsh : ∀ blk, M.blocks b = some blk → blk.shared = false) {ty : QualType} {cat : ValueCat} {loc : SrcPos}
@@ -133,7 +135,8 @@ theorem reach_vcg_assignLt (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {lhs r
 /-- **A structure assignment `lhs = src;` into a block below the frame's
 entry memory's `next`** (`dispatch = *(options->dispatch)`, into a
 static), the block unshared and not protected (`reach_assignAggStmt`):
-the frame holds after the copy, made on both sides. -/
+the frame holds after the copy, made on both sides. As with
+`reach_vcg_assignLt`, `reach_vcg_assignAggAt` keeps the written memory. -/
 theorem reach_vcg_assignAggLt (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {lhs src : Ast.Expr}
     {b off b' off' n al : Nat} {bs : List AByte} (ha : AsgAgg ⟨L, A⟩ M lhs src b off b' off' n al bs)
     (hb : b < m₀.next) (hsh : ∀ blk, M.blocks b = some blk → blk.shared = false) {cst fe : Bool}

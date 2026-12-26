@@ -126,9 +126,9 @@ theorem reach_vcg_iteInc (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {x : Str
     (hK : ∀ b, K b → b < m₀.next)
     (hI : I (.stmt (.ite (.mk (.cmp o kcm (.mk (.incDec pre inc (.mk (.var (.local x)) t .lvalue l) kd ct fe)
       tyI catI locI) R fe') ty cat loc) tS eS) k A stk M, log))
-    (ht : cmpRes o (if pre then r' else z) y ≠ 0 → ∀ M', FrB heap L m₀ A (upd S x (.int v')) M' →
+    (ht : cmpRes o (if pre then r' else z) y ≠ 0 → ∀ M', FrB heap L m₀ A (upd S x (.int v')) M' → KeptOut [s.b] M M' →
       I (.stmt tS k A stk M', log) → Reach (openLTS L E) I W Q (.stmt tS k A stk M', log))
-    (he : cmpRes o (if pre then r' else z) y = 0 → ∀ M', FrB heap L m₀ A (upd S x (.int v')) M' →
+    (he : cmpRes o (if pre then r' else z) y = 0 → ∀ M', FrB heap L m₀ A (upd S x (.int v')) M' → KeptOut [s.b] M M' →
       I (.stmt eS k A stk M', log) → Reach (openLTS L E) I W Q (.stmt eS k A stk M', log)) :
     Reach (openLTS L E) I W Q (.stmt (.ite (.mk (.cmp o kcm (.mk (.incDec pre inc (.mk (.var (.local x)) t .lvalue l) kd ct fe)
       tyI catI locI) R fe') ty cat loc) tS eS) k A stk M, log) := by
@@ -143,7 +143,7 @@ theorem reach_vcg_iteInc (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {x : Str
     { inc := ⟨⟨.local s.x, t, l, rfl, hok.loc, hlo.1, hok.vol, hlo.2, hkl⟩, hva.2, kc, sg', w, hct, hkd, har⟩
       kc := hkc, rv := hR, agR := hag, avR := hav }
   have hF' := hw ▸ hF.store hl hlay (convInt L.target kl r)
-  exact reach_iteIncV (S := J) hIK hS hnk hI (fun hz => ht hz _ hF') (fun hz => he hz _ hF')
+  exact reach_iteIncV (S := J) hIK hS hnk hI (fun hz => ht hz _ hF' (keptOut_storeMem _ _ _ _)) (fun hz => he hz _ hF' (keptOut_storeMem _ _ _ _))
 end
 
 attribute [c_stmt] reach_vcg_iteInc reach_retCS
