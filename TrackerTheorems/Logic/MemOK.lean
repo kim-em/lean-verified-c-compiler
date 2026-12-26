@@ -17,7 +17,9 @@ blocks that `Main.pin` records), every exposed block shared, and every
 pointer stored whole in a shared block naming a shared block, and the
 ambiguity identifiers fresh (`AmbFresh`: an identifier not yet issued is
 alone in its class, and the ambiguities memory holds, `Mem.AmbAt`, are
-issued and of one pair of candidates per class). It gives
+issued and of one pair of candidates per class), and the candidates of
+every ambiguity it holds adjacent (`AmbAdj`: two distinct blocks with
+addresses, the second starting where the first ends, `Mem.AdjPair`). It gives
 `Mem.EnvClosed` (`MemOK.envClosed`), so a call to the environment with
 integer arguments shares nothing, and it is kept by the units'
 allocations of private blocks, their stores to them and resets of
@@ -74,8 +76,9 @@ def _root_.VerifiedCC.C.Mem.AmbAt (m : Mem) (b₁ b₂ : BlockId) (j : Nat) : Pr
 is alone in its class (`Mem.ambRep`), every ambiguity memory holds
 (`Mem.AmbAt`) has an identifier already issued, and the ambiguities of
 one class that memory holds have the same candidates. So an identifier a
-conversion takes is of no class memory names, and a link
-(`Mem.link`) of two classes it holds joins two of the same candidates. -/
+conversion takes is of no class memory names. A link (`Mem.link`) is made
+by `SameObj.ambLink` only of two ambiguities with the same candidates, so
+`pairs` extends that agreement to every held member of the two classes. -/
 structure AmbFresh (m : Mem) : Prop where
   rep : ∀ k, m.ambNext ≤ k → ∀ j, j ≠ k → m.ambRep j ≠ m.ambRep k
   below : ∀ b₁ b₂ j, m.AmbAt b₁ b₂ j → j < m.ambNext
@@ -155,8 +158,9 @@ namespace AmbFresh
 
 variable {m m' : Mem}
 
-/-- **The memory `m'` holds what `m` holds and `X`**, with the same
-classes and the same next identifier. -/
+/-- **The memory `m'` holds only what `m` holds or `X` has**, with the
+same classes and the same next identifier (an inclusion: `m'` may hold
+less, as after a write over an old ambiguity). -/
 theorem join (h : AmbFresh m) {X : BlockId → BlockId → Nat → Prop} (hX : AmbJoin m X)
     (hr : m'.ambRep = m.ambRep) (hn : m'.ambNext = m.ambNext)
     (hat : ∀ b₁ b₂ j, m'.AmbAt b₁ b₂ j → m.AmbAt b₁ b₂ j ∨ X b₁ b₂ j) : AmbFresh m' where
@@ -324,9 +328,10 @@ theorem recordExt {sym : String} {hh : Nat} {c : VerifiedCC.C.ExtCall} {b₁ b�
 
 end AmbAt
 
-/-- `m'` adds to the ambiguities `X` the ones `Y` that `m` holds, with the
-same classes and next identifier: ambiguities `X ∪ Y` may join `m`, so
-`X` may join `m'`. -/
+/-- **Ambiguities `X` still to join, after `Y` joined**: if `Y ∪ X` may join
+`m`, and `m'` holds only what `m` holds or `Y` has, with the same classes
+and next identifier, keeping the blocks' sizes and addresses
+(`KeepsAddr`), then `X` may join `m'`. -/
 theorem AmbJoin.shift {m m' : Mem} {X Y : BlockId → BlockId → Nat → Prop}
     (h : AmbJoin m fun b₁ b₂ j => Y b₁ b₂ j ∨ X b₁ b₂ j)
     (hr : m'.ambRep = m.ambRep) (hn : m'.ambNext = m.ambNext) (hk : KeepsAddr m m')
@@ -359,8 +364,8 @@ theorem AmbJoin.sub {m m' : Mem} {X : BlockId → BlockId → Nat → Prop} (h :
   AmbJoin.shift (Y := fun _ _ _ => False) (AmbJoin.mono h fun _ _ _ h => h.resolve_left id) hr hn hk
     fun _ _ _ ha => .inl (hat _ _ _ ha)
 
-/-- **Adjacent candidates kept**: `m'` holds what `m` holds and `X`,
-keeping the blocks' sizes and addresses. -/
+/-- **Adjacent candidates kept**: `m'` holds only what `m` holds or `X`
+has (an inclusion), keeping the blocks' sizes and addresses. -/
 theorem AmbAdj.join {m m' : Mem} (h : AmbAdj m) {X : BlockId → BlockId → Nat → Prop} (hX : AmbJoin m X)
     (hk : KeepsAddr m m') (hat : ∀ b₁ b₂ j, m'.AmbAt b₁ b₂ j → m.AmbAt b₁ b₂ j ∨ X b₁ b₂ j) : AmbAdj m' := by
   intro b₁ b₂ j ha
@@ -391,7 +396,8 @@ theorem KeepsAddr.setMem (m : Mem) (b : BlockId) (off : Nat) (bs : List AByte) :
   · next blk₀ hblk => exact KeepsAddr.update (blk' := Mem.setBytes blk₀ off bs) hblk rfl rfl b' blk hb
   · exact ⟨blk, hb, rfl, fun _ h => h⟩
 
-/-- A change of the blocks other than one `m` has not allocated. -/
+/-- A change of the blocks only at an index `x` where `m` has no block:
+every other lookup agrees. -/
 theorem KeepsAddr.of_ne {m m' : Mem} {x : BlockId} (hx : m.blocks x = none)
     (h : ∀ b, b ≠ x → m'.blocks b = m.blocks b) : KeepsAddr m m' := by
   intro b' blk₀ hb'
@@ -415,7 +421,7 @@ theorem KeepsAddr.of_old {m m' : Mem} (hf : Mem.Fresh m) (h : ∀ b, b < m.next 
 theorem KeepsAddr.free {m : Mem} {b : BlockId} {blk : Block} (hb : m.blocks b = some blk) :
     KeepsAddr m (m.free b blk) := KeepsAddr.update hb rfl rfl
 
-/-- A pointer's fragments hold its ambiguity, if it is one. -/
+/-- An ambiguity among a pointer's fragments is the pointer's own. -/
 theorem BytesAmb.ptrFrags {q : Ptr} {b₁ b₂ : BlockId} {j : Nat} (h : BytesAmb (ptrFrags q) b₁ b₂ j) :
     (Val.ptr q).HasAmb b₁ b₂ j := by
   obtain ⟨s, k, hm⟩ := h

@@ -430,12 +430,14 @@ theorem headroom_small : Headroom (mem1 (blk0 .unknown 16 8 (.object true) .unit
 
 /-! ### Fresh ambiguity identifiers are not vacuous
 
-`MemOK`, its `AmbFresh` part included, holds of a real program's startup
-memory: fib's, as `startMem` builds it for every option set fib's facts
-admit, with the one comparison of an ambiguity a `MemOK` memory may
-record unrecorded. And `AmbFresh` is no contradiction with an ambiguity
-held: a memory whose one recorded comparison names `.amb 0 1 0` meets
-it once the identifier 0 is issued, and not before. -/
+`MemOK`, its `AmbFresh` and `AmbAdj` parts included, holds of a real
+program's startup memory: fib's, as `startMem` builds it for every option
+set fib's facts admit (its comparison list is empty, so it holds no
+ambiguity). It holds too of a memory that does hold one (`ambHeld`: a
+live object byte naming `.amb 0 1 0`, of two adjacent blocks). And the
+parts reject what they should: a memory whose one recorded comparison
+names `.amb 0 1 0` meets `AmbFresh` once the identifier 0 is issued, and
+not before, and meets `AmbAdj` only with blocks 0 and 1 adjacent. -/
 
 section AmbFreshNonVacuous
 
@@ -447,7 +449,7 @@ example (os : List Compile.Opts) (ho : UnitOpts os [Fib.program]) :
   exact Fib.facts.memOK_start os ho hm (cs := (Top.startMem (linkOf [Fib.program] os)).constraints)
     (fun c hc => by rw [hm.constraints] at hc; cases hc) (fun c hc => by rw [hm.constraints] at hc; cases hc) hm.placed
 
-/-- The empty memory recording `.amb 0 1 0 == .addr 0`, with `n` identifiers issued. -/
+/-- The empty memory recording `.amb 0 1 0 ≠ .addr 0`, with `n` identifiers issued. -/
 def ambOne (n : Nat) : Mem :=
   { Mem.empty with ambNext := n, constraints := [⟨.amb 0 1 0, .addr 0, false⟩] }
 
@@ -502,6 +504,94 @@ example : AmbAdj ambAdjOne := by
     obtain ⟨rfl, rfl, -⟩ := hp
     exact ⟨by decide, cell4 16, cell4 20, 16, by simp [ambAdjOne], by simp [ambAdjOne], rfl, rfl⟩
   · simp [ambAdjOne, ambOne, Mem.empty] at h
+
+/-- A live private cell of 4 bytes at address `a`, its byte 0 holding `x`. -/
+def heldCell (a : Nat) (x : AByte) : Block :=
+  { size := 4, align := 1, contents := fun i => if i = 0 then x else .undef, alive := true, addr := some a,
+    exposed := false, born := 0, died := none, kind := .object true, owner := .unit, ty := .unknown,
+    eff := fun _ => none, regLike := false }
+
+/-- **A sound memory holding an ambiguity**: block 0 at 16 holds a
+fragment of `.amb 0 1 0`, whose candidates 0 and 1 (at 20) are adjacent;
+the identifier 0 is issued. -/
+def ambHeld : Mem :=
+  { Mem.empty with
+    blocks := fun b => if b = 0 then some (heldCell 16 (.frag (.amb 0 1 0 .whole) 0))
+      else if b = 1 then some (heldCell 20 .undef) else none,
+    next := 2, ambNext := 1 }
+
+example : ambHeld.AmbAt 0 1 0 := .inl ⟨0, _, 0, .whole, 0, rfl, rfl, rfl, by decide, rfl⟩
+
+theorem ambHeld_at {b₁ b₂ j} (h : ambHeld.AmbAt b₁ b₂ j) : b₁ = 0 ∧ b₂ = 1 ∧ j = 0 := by
+  rcases h with ⟨b, blk, i, s, k, hb, -, -, -, hc⟩ | ⟨c, hc, -⟩ | ⟨_, _, _, h, -⟩
+  · simp only [ambHeld] at hb; split at hb
+    · cases hb; simp only [heldCell] at hc; split at hc
+      · cases hc; exact ⟨rfl, rfl, rfl⟩
+      · cases hc
+    · split at hb
+      · cases hb; simp only [heldCell] at hc; split at hc <;> cases hc
+      · cases hb
+  · simp [ambHeld, Mem.empty] at hc
+  · simp [ambHeld, Mem.empty] at h
+
+example : MemOK ambHeld where
+  minv := by
+    refine ⟨fun b hb => ?_, fun b blk hb _ => ?_, ⟨fun b => if b = 0 then 16 else 20, ?_, ?_, ?_⟩⟩
+    · have hb' : 2 ≤ b := hb
+      have h0 : b ≠ 0 := by bomega
+      have h1 : b ≠ 1 := by bomega
+      simp [ambHeld, h0, h1]
+    · simp only [ambHeld] at hb; split at hb
+      · cases hb; rfl
+      · split at hb
+        · cases hb; rfl
+        · cases hb
+    · intro b blk hb
+      simp only [ambHeld] at hb; split at hb
+      · cases hb; subst_vars; decide
+      · split at hb
+        · cases hb; subst_vars; decide
+        · cases hb
+    · intro b b' blk blk' hne hb hb' _ _
+      simp only [ambHeld] at hb hb'
+      split at hb <;> split at hb' <;> (try split at hb) <;> (try split at hb') <;> cases hb <;> cases hb' <;>
+        subst_vars <;> simp_all [heldCell]
+    · intro c hc; simp [ambHeld, Mem.empty] at hc
+  clocked b blk d hb hd := by
+    simp only [ambHeld] at hb; split at hb
+    · cases hb; cases hd
+    · split at hb
+      · cases hb; cases hd
+      · cases hb
+  cons c hc := by simp [ambHeld, Mem.empty] at hc
+  exposed b blk hb he := by
+    simp only [ambHeld] at hb; split at hb
+    · cases hb; cases he
+    · split at hb
+      · cases hb; cases he
+      · cases hb
+  words b blk i p hb hs := by
+    simp only [ambHeld] at hb; split at hb
+    · cases hb; cases hs
+    · split at hb
+      · cases hb; cases hs
+      · cases hb
+  frags b blk i p k hb _ hs := by
+    simp only [ambHeld] at hb; split at hb
+    · cases hb; cases hs
+    · split at hb
+      · cases hb; cases hs
+      · cases hb
+  ambFresh := by
+    refine ⟨fun k hk j hj => ?_, fun b₁ b₂ j ha => ?_, fun b₁ b₂ j b₁' b₂' j' ha ha' _ => ?_⟩
+    · simpa [ambHeld, Mem.empty] using hj
+    · obtain ⟨-, -, rfl⟩ := ambHeld_at ha; decide
+    · obtain ⟨rfl, rfl, -⟩ := ambHeld_at ha
+      obtain ⟨rfl, rfl, -⟩ := ambHeld_at ha'
+      exact ⟨rfl, rfl⟩
+  ambAdj b₁ b₂ j ha := by
+    obtain ⟨rfl, rfl, -⟩ := ambHeld_at ha
+    exact ⟨by decide, _, _, 16, rfl, rfl, rfl, rfl⟩
 
 end AmbFreshNonVacuous
 

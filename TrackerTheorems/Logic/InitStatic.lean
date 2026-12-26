@@ -434,7 +434,7 @@ theorem initMem_ambFresh (hm : InitMem L m) {cs : List PlaceCon}
   rw [hm.ambRepId, hm.ambRepId]; exact hj
 
 /-- **The candidates of a startup memory are adjacent**: it holds no
-ambiguity (`initMem_ambFresh`). -/
+ambiguity (`initMem_noAmbAt`). -/
 theorem initMem_ambAdj (hm : InitMem L m) {cs : List PlaceCon} (hca : ConsNoAmb cs) :
     AmbAdj { m with constraints := cs } := fun b₁ b₂ j ha => (initMem_noAmbAt hm hca b₁ b₂ j ha).elim
 
