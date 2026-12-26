@@ -104,8 +104,8 @@ by design.
   integer promotion or usual arithmetic conversion around it is not
   matched). Its premises are discharged as listed under `c_side` below.
 * Slots are writable, non-`const`, non-volatile objects aligned to
-  their type on x86-64 (`layOf`, `LocalObj`), of an object-pointer type
-  (the `.ptr` chunk; a function pointer is not covered) or of
+  their type on x86-64 (`layOf`, `LocalObj`), of a pointer type to an object
+  or `void *` (the `.ptr` chunk; a function pointer is not covered) or of
   `char`, `signed char`, `unsigned char`, `short`, `int`, `long`,
   `long long` or their unsigned versions (`kindLay`): a floating local,
   an `__int128` or `_Bool` local, a `const` local and an `_Alignas`
@@ -115,6 +115,12 @@ by design.
   listed under "What the side tactics match".
 
 ## What the side tactics match
+
+Goals and hypotheses are matched after `instantiateMVars` and the removal
+of annotations only: any other preprocessing a user does before calling a
+tactic (`show`, `change`, a `refine` whose named holes `?x` become parts
+of the goal, as in a layout list `?tail` of `ParamsOK` or `DeclsOK`) is
+not covered.
 
 Each tactic below reads hypotheses only of the heads listed, as written
 (the head constant of the hypothesis's type, not unfolded: a definition
@@ -151,7 +157,8 @@ the activations compared after removing `bindFrom` on both sides. A
   `p ∧ q`, `p ∨ q`, `p ↔ q` whose two sides are each of these; and,
   from a hypothesis `p ∧ q` not kept whole, each conjunct of these kinds
   (recursively). Every other hypothesis is cleared before `omega` (a
-  fact behind `→`, a `∀`, a `∃`, an `∨`/`↔` with a side of another kind)
+  fact behind `→`, a `∀`, a `∃`, an `∨`/`↔` with a side of another kind;
+  propositions only: data declarations and implementation details stay)
   where the goal and the later hypotheses do not depend on it; one they
   depend on stays. `c_mod_facts` adds facts for terms of the goal only
   with no loose bound variable (a subterm under a binder that mentions
@@ -194,7 +201,8 @@ the activations compared after removing `bindFrom` on both sides. A
   its endpoints up to bindings) the goals `A.localVar x = some lv`,
   `declVol ⟨L, A⟩ (.local x) = false` and those about `A.unit`, from a
   hypothesis of the same form at the other activation (or reversed), or
-  by `rfl`/`decide`/the target after rewriting. Not covered: other facts
+  by `rfl`/`decide`/the target after rewriting (the target also for the
+  declaration and volatility goals). Not covered: other facts
   across `SameFn` (the function or body, a global's volatility, another
   activation's `DeclsOK`), two `SameFn` steps, and a fact that follows
   only from several hypotheses together.
@@ -627,9 +635,12 @@ elab_rules : tactic
 hypothesis (`c_side`): a declaration, its volatility or the unit,
 through any block bindings. -/
 macro "c_samefn_side" : tactic => `(tactic| first
-  | ((try simp only [bindFrom_localVar, declVol_bindFrom]); rw [‹SameFn _ _›.localVar] <;> first | rfl | c_assum)
-  | ((try simp only [bindFrom_localVar, declVol_bindFrom]); rw [‹SameFn _ _›.declVol] <;> first | rfl | c_assum)
-  | (simp only [VerifiedCC.Logic.declVol]; (try simp only [bindFrom_localVar]); rw [‹SameFn _ _›.localVar] <;> first | rfl | c_assum)
+  | ((try simp only [bindFrom_localVar, declVol_bindFrom]); rw [‹SameFn _ _›.localVar] <;>
+      first | rfl | c_assum | (c_tgt <;> first | rfl | c_assum))
+  | ((try simp only [bindFrom_localVar, declVol_bindFrom]); rw [‹SameFn _ _›.declVol] <;>
+      first | rfl | c_assum | (c_tgt <;> first | rfl | c_assum))
+  | (simp only [VerifiedCC.Logic.declVol]; (try simp only [bindFrom_localVar]); rw [‹SameFn _ _›.localVar] <;>
+      first | rfl | c_assum | (c_tgt <;> first | rfl | c_assum))
   -- The rewrite may close the goal: what follows runs on the goals left.
   | (simp only [bindFrom_unit, ‹SameFn _ _›.unit, VerifiedCC.C.Act.start] <;> first | rfl | decide)
   | ((try simp only [bindFrom_unit, ‹SameFn _ _›.unit]) <;> c_tgt <;> first | rfl | decide)
@@ -809,9 +820,9 @@ partial def layOf (A x : Expr) (seen : List Expr := []) : MetaM Expr := do
         if ← withNewMCtxDepth (isDefEq (← stripBind lhs.appFn!.appArg!) A <&&> isDefEq lhs.appArg! x) then
           lv? := some rhs.appArg!
       if lv?.isSome then break
-  let some lv := lv? | do
-    -- `A` a loop's activation: its locals are those of an activation
-    -- `SameFn` relates it to (either direction), each tried.
+  -- `A` a loop's activation: its locals are those of an activation
+  -- `SameFn` relates it to (either direction), each tried.
+  let neighbours : MetaM Expr := do
     for d in ← getLCtx do
       let t ← instantiateMVars d.type
       unless t.isAppOfArity ``SameFn 2 do continue
@@ -822,6 +833,7 @@ partial def layOf (A x : Expr) (seen : List Expr := []) : MetaM Expr := do
         if ← seen.anyM (fun s => withNewMCtxDepth (isDefEq s other)) then continue
         try return ← layOf other x (A :: seen) catch _ => pure ()
     throwError "c_vcg: no local{indentExpr x}"
+  let some lv := lv? | neighbours
   -- The layout of a type, if it determines one.
   let classify (q : Expr) : MetaM (Option Expr) := do
     let q ← whnf q
@@ -845,7 +857,9 @@ partial def layOf (A x : Expr) (seen : List Expr := []) : MetaM Expr := do
       unless lhs.isAppOfArity ``LeanCFrontend.Ast.LocalVar.type 1 do continue
       if ← withNewMCtxDepth (isDefEq lhs.appArg! lv) then
         if let some l ← classify rhs then return l
-  throwError "c_vcg: no scalar layout for the local (its type not known, or not a scalar){indentExpr x}"
+  -- No layout from this activation's declaration: the related ones.
+  try neighbours catch _ =>
+    throwError "c_vcg: no scalar layout for the local (its type not known, or not a scalar){indentExpr x}"
 
 /-- Give a goal `DeclsOK L A xs ?ds` its layouts: those of a hypothesis
 `DeclsOK L A xs ds` if there is one, else computed (`layOf`); if neither,

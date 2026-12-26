@@ -702,4 +702,35 @@ example (L : Linked) (A : Act) (xs ys : List String) (b c : BlockId)
     (h : false = declVol ⟨L, bindFrom A xs b⟩ (.global "g" none)) :
     declVol ⟨L, bindFrom A ys c⟩ (.global "g" none) = false := by c_side
 
+/-! Round 22 -/
+
+/-- A local's name through the target, across `SameFn` (declaration and
+volatility). -/
+abbrev rgB22 (d : FunctionDecl) : Act := Act.start 0 d { params := #[], locals := #[rgLx], body := .null }
+
+example (L : Linked) (A : Act) (d : FunctionDecl) (h : SameFn (rgB22 d) A) (hT : L.target = .x86_64_linux) :
+    A.localVar (if L.target.intWidth .int = 32 then "x" else "y") = some rgLx := by c_side
+example (L : Linked) (A : Act) (d : FunctionDecl) (h : SameFn (rgB22 d) A) (hT : L.target = .x86_64_linux) :
+    declVol ⟨L, A⟩ (.local (if L.target.intWidth .int = 32 then "x" else "y")) = false := by c_side
+
+/-- `layOf` through a `SameFn` chain past an activation whose declaration
+of `x` has no known type. -/
+example {L : Linked} {E : EnvSpec} {log : List Event} {Q : State → Prop} {k : Cont} {stk : List Frame}
+    (A B C : Act) (m₀ M : Mem) (lv : LocalVar) (_hT : L.target = .x86_64_linux) (hF : Fr L m₀ A [] M)
+    (_h₁ : SameFn A B) (_h₂ : SameFn B C) (_hB : B.localVar "x" = some lv) (_hC : C.localVar "x" = some rgLx)
+    (hD : True → DeclsOK L A ["x"] [.int 4 true 4])
+    (h : ∀ M', Exec L E log Q (.stmt .null (.seq [] (.endBlock (List.range' M.next 1) k))
+      (bindFrom A ["x"] M.next) stk M')) :
+    Exec L E log Q (.stmt (.block #["x"] #[]) k A stk M) := by
+  c_step
+  all_goals first | exact h _ | exact hD trivial | skip
+
+/-- An unsigned `<<` that wraps, the count symbolic (`ia_shl_uw`). -/
+example (y : Int) (h0 : 1 ≤ y) (h1 : y < 32) :
+    intArith .shl false 32 2147483648 y = some ((2147483648 * 2 ^ y.toNat) % 2 ^ 32) := by c_val
+
+-- `c_body` with a root-qualified name.
+c_body _root_.rgRootProbe := (LeanCFrontend.Ast.Stmt.null : LeanCFrontend.Ast.Stmt)
+example : ∃ p, (LeanCFrontend.Ast.Stmt.null : LeanCFrontend.Ast.Stmt) = _root_.rgRootProbe.body p := _root_.rgRootProbe.eq
+
 end VerifiedCC.Logic.VCG.Examples
