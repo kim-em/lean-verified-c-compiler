@@ -70,7 +70,9 @@ theorem reach_whileIdx (hIK : IKeep I K) (hS : S.PtrOK L a m) (hD : D.OK L a m S
     exact Only.reachSame hIK ho rfl rfl hI₁ (ht hx)
 
 /-- **An `if`'s test on `*(O + I) op R`**: the branch its value picks,
-with `I`'s store made. -/
+with `I`'s store made. The comparison's left operand is the element's
+lvalue conversion itself (`C.E S D`), with no promotion node around it
+(so not, say, a `signed char` element compared after promotion). -/
 theorem reach_iteIdx (hIK : IKeep I K) (hS : S.PtrOK L a m) (hD : D.OK L a m S n sg al c kC kA)
     (hC : C.OK L a m S) {t e : Stmt} {kk : Cont} {stk : List Frame} (hK : ¬ K S.bx)
     (hI : I (.stmt (.ite (C.E S D) t e) kk a stk m, log))
@@ -170,7 +172,9 @@ theorem reach_vcg_whileIdx (hIK : IKeep I K) (hF : Fr L m₀ A Sc M) {x : String
 
 /-- **`if (O[I] op R) tb else eb`** for `I` a `++`/`--` of an integer slot
 `x` (`reach_vcg_whileIdx`'s premises), under `I`: the branch taken, `x`
-updated. -/
+updated. The comparison's left operand is the element's lvalue
+conversion itself, with no promotion node around it, and the updated
+index is nonnegative and inside the array `IntsAt` gives. -/
 theorem reach_vcg_iteIdx (hIK : IKeep I K) (hF : Fr L m₀ A Sc M) {x : String} {s : Slot} (hl : look Sc x = some s) {n : Nat}
     {sg : Bool} {al : Nat} (hlay : s.lay = .int n sg al) {z : Int} (hv : s.v = .int z) {t : QualType}
     {l : SrcPos} (hlo : LayOK L A t (.int n sg al)) {kl : IntKind} (hkl : t.ty = .int kl) {pre inc : Bool}

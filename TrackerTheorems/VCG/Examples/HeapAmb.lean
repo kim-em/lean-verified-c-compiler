@@ -11,7 +11,11 @@ import TrackerTheorems.VCG.Arrays
 `if (p[1] < q[0])`, `p` and `q` pointer locals: `p` holds a pointer to
 the start of the block `b₁`, and `q` the ambiguous pointer `.amb b₁ b₂ i`
 of two adjacent `malloc`'d blocks (one past the end of `b₁` is the start
-of `b₂`), with both blocks alive and no choice made for its class. The
+of `b₂`), with both blocks alive and no choice made for its class. Such a
+`q` arises from a placement the `malloc` contract admits (the blocks
+adjacent; not a claim about glibc's placement) and the boundary address
+converted back to a pointer (`(int *)(unsigned long)(p + 4)`): a plain
+`p + 4` keeps `b₁`'s provenance. The
 memory reads `q` as ambiguous (`Mem.norm`), so `q` points to `b₂` only
 by `PtrTo`'s second case. The cells are `HCells`; in the view both read
 their literal pointers (`ptrCellAt_hview_lit`) and the arrays read as in
@@ -30,7 +34,8 @@ abbrev tI : QualType := .mk (.int .int) {} none
 /-- `int *`. -/
 abbrev tP : QualType := .mk (.pointer tI) {} none
 
-/-- `x[k]`, `x` an `int *` local, as the frontend writes it. -/
+/-- `x[k]`, `x` an `int *` local and `k` an `int` literal (here `0` or
+`1`), as the frontend writes it, source locations aside. -/
 abbrev idx (x : String) (k : Int) (l : SrcPos) : Ast.Expr :=
   .mk (.conv .lvalue (.mk (.deref (.mk (.ptrAdd
       (.mk (.conv .lvalue (.mk (.var (.local x)) tP .lvalue l) false false []) tP .rvalue l)
@@ -77,9 +82,12 @@ theorem IntsAt.to_hview {m : Mem} {E : List HCell} (hE : ∀ c ∈ E, ptrCellAt 
 
 /-- **`if (p[1] < q[0]) t else f`** over the two adjacent blocks: `p`
 points to the start of `b₁`, an array of `len₁ ≥ 2` `int`s `f₁`, and `q`
-ambiguously to the start of `b₂`, an array of `len₂ ≥ 1` `int`s `f₂`.
-The branch taken is `t` exactly when `f₁ 1 < f₂ 0`, in every real memory
-of the run. -/
+ambiguously to the start of `b₂`, an array of `len₂ ≥ 1` `int`s `f₂`
+(`IntsAt`: initialized prefixes of the blocks). The premises ask the raw
+cells and arrays, not the blocks' `malloc` origin or adjacency; the two
+adjacent `malloc`'d arrays are an instance. The continuation is given
+the branch taken, `t` exactly when `f₁ 1 < f₂ 0`, in each memory the
+condition can exit in. -/
 example {L : Linked} {E' : EnvSpec} {I : State × List Event → Prop} {K : BlockId → Prop} {W Q}
     {log : List Event} (hIK : IKeep I K) {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem} {k : Cont}
     {stk : List Frame} (hF : Fr L m₀ A S M) {l : SrcPos} {t f : Stmt}
