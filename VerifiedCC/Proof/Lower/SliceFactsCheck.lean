@@ -17,7 +17,8 @@ extracts from an empty list of rejections what the facts of the first
 slice (`SliceFacts.lean`) take of each function definition:
 
 * `checkFunction_paramsAt`: each parameter is an object of the slice,
-  passed with a type of the same slice type as its declared one;
+  passed with a type of the same slice type as its declared one (for a
+  K&R definition, as its declared one without its volatile qualifiers);
 * `object_size`: an object type of the slice has a positive size.
 
 Owner: lane A (`Lower.correct`).
@@ -205,19 +206,19 @@ theorem foldl_append_rej {α : Type} (g : α → Result) :
 with a volatile part** (`checkVolMembers`), at the flag `fl`. -/
 theorem check_volMembersAt {fl : Bool} {p : Program} (h : (checkAt fl p).isEmpty = true) {f : FunctionDecl}
     {b : FunctionBody} (hf : f ∈ p.functions.toList) (hb : f.body = some b) {e : Expr}
-    (he : e ∈ stmtMems b.body) : (volMemberRoot p e).rejections.isEmpty = true := by
+    (he : e ∈ stmtMems b.body) : (volMemberRoot p b e).rejections.isEmpty = true := by
   simp only [checkAt, rej_append, isEmpty_append] at h
   have hv := h.1.2
   unfold checkVolMembers at hv
   have hfs := (foldl_empty _ (fun f => match f.body with
-      | some b => ((stmtMems b.body).foldl (fun acc e => acc ++ volMemberRoot p e) ok).rejections
+      | some b => ((stmtMems b.body).foldl (fun acc e => acc ++ volMemberRoot p b e) ok).rejections
       | none => #[])
     (fun acc f => by
       cases f.body with
       | none => simp
       | some b => exact foldl_append_rej _ _ _) _ _ hv).2 f hf
   simp only [hb] at hfs
-  exact (foldl_empty _ (fun e => (volMemberRoot p e).rejections) (fun acc e => rej_append _ _) _ _ hfs).2 e he
+  exact (foldl_empty _ (fun e => (volMemberRoot p b e).rejections) (fun acc e => rej_append _ _) _ _ hfs).2 e he
 
 /-- A type the intake checks (`checkTy`) is no structure or union. -/
 theorem checkTy_notComp {es : Array EnumInfo} {loc : SrcPos} {w : String} {q : QualType} {fl : Bool}
@@ -356,7 +357,7 @@ also the declared type's floating type. -/
 theorem checkFunction_paramsAt {es : Array LeanCFrontend.Ast.EnumInfo} {fl mr : Bool} {f : FunctionDecl} {b : FunctionBody} (hb : f.body = some b)
     (h : (checkFunction es f fl mr).rejections.isEmpty = true) :
     ∀ p ∈ b.params.toList, (checkLocal es f.name p.var fl).rejections.isEmpty = true ∧
-      QualType.slice? es p.incoming = QualType.slice? es p.var.type ∧
+      QualType.slice? es p.incoming = QualType.slice? es (if b.knr && !f.type.prototyped then QualType.unVol p.var.type else p.var.type) ∧
       (fl = true → QualType.flt? p.incoming = QualType.flt? p.var.type) := by
   simp only [checkFunction, hb, rej_append, isEmpty_append] at h
   obtain ⟨-, ⟨⟨⟨⟨-, hps⟩, -⟩, -⟩, -⟩⟩ := h
@@ -369,11 +370,13 @@ theorem checkFunction_paramsAt {es : Array LeanCFrontend.Ast.EnumInfo} {fl mr : 
   cases fl with
   | false =>
     simp only at h2
+    generalize (if b.knr && !f.type.prototyped then QualType.unVol p.var.type else p.var.type) = dt at h2 ⊢
     split at h2
     · rename_i hc; simp only [Bool.and_eq_true] at hc; exact ⟨beq_iff_eq.1 hc.1, fun h => by cases h⟩
     · simp [reject_ne] at h2
   | true =>
     simp only at h2
+    generalize (if b.knr && !f.type.prototyped then QualType.unVol p.var.type else p.var.type) = dt at h2 ⊢
     split at h2
     · rename_i hc
       simp only [Bool.and_eq_true] at hc
@@ -398,14 +401,96 @@ theorem checkFunction_paramsErase {es : Array LeanCFrontend.Ast.EnumInfo} {fl mr
   cases fl with
   | false =>
     simp only at h2
+    generalize (if b.knr && !f.type.prototyped then QualType.unVol p.var.type else p.var.type) = dt at h2
     split at h2
     · rename_i hc; simp only [Bool.and_eq_true, decide_eq_true_eq] at hc; exact hc.2
     · simp [reject_ne] at h2
   | true =>
     simp only at h2
+    generalize (if b.knr && !f.type.prototyped then QualType.unVol p.var.type else p.var.type) = dt at h2
     split at h2
     · rename_i hc; simp only [Bool.and_eq_true, decide_eq_true_eq] at hc; exact hc.2
     · simp [reject_ne] at h2
+
+/-- **The parts of `checkLocal`** (the third volatile flip): its type
+check (`checkObjTyV`), its refusals of an object with a volatile part
+that is `const` at an array level (R2) or whose innermost elements are
+not volatile (N2), and its alignment check. -/
+theorem checkLocal_parts {es : Array EnumInfo} {fn : String} {v : LocalVar} {fl : Bool}
+    (h : (checkLocal es fn v fl).rejections.isEmpty = true) :
+    (checkObjTyV es v.loc (localDesc fn v) v.type fl).rejections.isEmpty = true ∧
+    (VerifiedCC.C.hasVolatile v.type = true →
+      (VerifiedCC.C.arrayQuals v.type).const = false ∧ (leafQuals v.type).volatile = true) ∧
+    (checkAlign es v.loc (localDesc fn v) v.type v.align fl).rejections.isEmpty = true := by
+  simp only [checkLocal, rej_append, isEmpty_append] at h
+  obtain ⟨⟨⟨⟨-, hobj⟩, hr2⟩, hn2⟩, hal⟩ := h
+  refine ⟨hobj, fun hv => ⟨?_, ?_⟩, hal⟩
+  · cases hc : (VerifiedCC.C.arrayQuals v.type).const
+    · rfl
+    · simp [hv, hc, reject_ne] at hr2
+  · cases hc : (leafQuals v.type).volatile
+    · simp [hv, hc, reject_ne] at hn2
+    · rfl
+
+/-- An object `checkLocal` admits with a volatile part is an automatic
+volatile object of the slice (`autoVolTy`). -/
+theorem checkLocal_autoVol {es : Array EnumInfo} {fn : String} {v : LocalVar} {fl : Bool}
+    (h : (checkLocal es fn v fl).rejections.isEmpty = true) (hv : VerifiedCC.C.hasVolatile v.type = true) :
+    autoVolTy v.type = true := by
+  obtain ⟨hobj, hq, -⟩ := checkLocal_parts h
+  obtain ⟨hc, hl⟩ := hq hv
+  unfold checkObjTyV at hobj
+  simp only [hv, ↓reduceIte] at hobj
+  cases hvo : volObjTy v.type
+  · simp only [hvo, Bool.false_eq_true, ↓reduceIte] at hobj
+    simp [reject_append_ne] at hobj
+  · simp [autoVolTy, hvo, hc, hl]
+
+/-- An object `checkLocal` admits with no volatile part has a type of
+`checkObjTy`. -/
+theorem checkLocal_noVol {es : Array EnumInfo} {fn : String} {v : LocalVar} {fl : Bool}
+    (h : (checkLocal es fn v fl).rejections.isEmpty = true) (hv : VerifiedCC.C.hasVolatile v.type = false) :
+    (checkObjTy es v.loc (localDesc fn v) v.type fl).rejections.isEmpty = true := by
+  have hobj := (checkLocal_parts h).1
+  unfold checkObjTyV at hobj
+  simpa [hv] using hobj
+
+/-- A volatile object of the slice with volatile innermost elements is no
+object type of the first slice. -/
+theorem object_none_of_volObj {es : Array EnumInfo} : ∀ {q : QualType}, volObjTy q = true →
+    (leafQuals q).volatile = true → QualType.object? es q = none
+  | .mk (.array e (.fixed n)) qs w, h, hl => by
+    have he : volObjTy e = true := by simp only [volObjTy, Bool.and_eq_true] at h; exact h.2
+    have ih := object_none_of_volObj (es := es) he (by simpa [leafQuals] using hl)
+    rw [QualType.object?.eq_3 es e n qs w (fun _ _ he' => by subst he'; simp [volObjTy] at he)
+      (fun _ _ he' => by subst he'; simp [volObjTy] at he), ih]
+    simp
+  | .mk (.int k) qs w, _, hl => by
+    simp only [leafQuals] at hl
+    simp [QualType.object?, QualType.slice?, sliceQuals, hl]
+  | .mk (.array _ .incomplete) _ _, h, _ | .mk (.array _ (.variable _)) _ _, h, _
+  | .mk (.array _ .unspecified) _ _, h, _ | .mk .void _ _, h, _ | .mk (.enum _) _ _, h, _
+  | .mk (.float _) _ _, h, _ | .mk (.complex _) _ _, h, _ | .mk (.pointer _) _ _, h, _
+  | .mk (.function _) _ _, h, _ | .mk (.composite _) _ _, h, _ | .mk .nullptr _ _, h, _
+  | .mk (.atomic ..) _ _, h, _ => by simp [volObjTy] at h
+
+/-- An automatic volatile object of the slice (`autoVolTy`) is no object
+type of the first slice, no floating type and no type of `sliceP?`. -/
+theorem autoVol_none {es : Array EnumInfo} {q : QualType} (h : autoVolTy q = true) :
+    QualType.object? es q = none ∧ QualType.flt? q = none ∧ QualType.sliceP? es q = none := by
+  simp only [autoVolTy, Bool.and_eq_true, Bool.not_eq_true'] at h
+  obtain ⟨⟨hv, -⟩, hl⟩ := h
+  refine ⟨object_none_of_volObj hv hl, ?_, ?_⟩
+  · obtain ⟨t, qs, w⟩ := q
+    cases t <;> simp_all [volObjTy, QualType.flt?]
+  · obtain ⟨t, qs, w⟩ := q
+    cases t with
+    | int k =>
+      simp only [leafQuals] at hl
+      simp [QualType.sliceP?, volPtrTy, CType.isFnPtr, QualType.ty, QualType.slice?, sliceQuals, hl]
+    | array e len =>
+      simp [QualType.sliceP?, volPtrTy, CType.isFnPtr, QualType.ty, QualType.slice?, CType.slice?]
+    | _ => simp [volObjTy] at hv
 
 /-- The alignment `checkLocal` admits for an object of the slice, at
 either flag. -/
@@ -413,7 +498,7 @@ theorem check_align_object {es : Array EnumInfo} {fl : Bool} {fn : String} {v : 
     (h : (checkLocal es fn v fl).rejections.isEmpty = true) (ho : QualType.object? es v.type = some (t, n)) :
     v.align = t.size ∨ (n > 1 ∧ t.size * n ≥ 16) ∧ v.align = 16 := by
   cases hv : VerifiedCC.C.hasVolatile v.type
-  case true => simp [checkLocal, hv, rej_append, reject] at h
+  case true => rw [(autoVol_none (es := es) (checkLocal_autoVol h hv)).1] at ho; cases ho
   simp only [checkLocal, rej_append, isEmpty_append, checkAlign, hv, Bool.false_eq_true, ↓reduceIte, ho] at h
   have h2 := h.2
   split at h2
@@ -452,7 +537,7 @@ type's alignment (`fltAlign`). -/
 theorem check_align_flt {es : Array EnumInfo} {fn : String} {v : LocalVar} {k : FloatKind} (h : (checkLocal es fn v true).rejections.isEmpty = true)
     (hk : QualType.flt? v.type = some k) : v.align = fltAlign k := by
   cases hv : VerifiedCC.C.hasVolatile v.type
-  case true => simp [checkLocal, hv, rej_append, reject] at h
+  case true => rw [(autoVol_none (es := es) (checkLocal_autoVol h hv)).2.1] at hk; cases hk
   simp only [checkLocal, rej_append, isEmpty_append, checkAlign, hv, Bool.false_eq_true, ↓reduceIte, object_none_of_flt hk, hk,
     sliceP_none_of_flt hk] at h
   have h2 := h.2
@@ -467,7 +552,7 @@ theorem check_align_sliceP {es : Array EnumInfo} {fl : Bool} {fn : String} {v : 
     (h : (checkLocal es fn v fl).rejections.isEmpty = true) (ho : QualType.object? es v.type = none)
     (hp : QualType.sliceP? es v.type = some t) : v.align = t.size := by
   cases hv : VerifiedCC.C.hasVolatile v.type
-  case true => simp [checkLocal, hv, rej_append, reject] at h
+  case true => rw [(autoVol_none (es := es) (checkLocal_autoVol h hv)).2.2] at hp; cases hp
   simp only [checkLocal, rej_append, isEmpty_append, checkAlign, hv, Bool.false_eq_true, ↓reduceIte, ho, hp] at h
   have h2 := h.2
   split at h2
@@ -476,11 +561,15 @@ theorem check_align_sliceP {es : Array EnumInfo} {fl : Bool} {fn : String} {v : 
 
 /-- **A unit of the slice has `Progress.IncomingOK`** (unfolded here):
 its definitions' parameters are received at types that slice as the
-declared ones, as floating types too, and are the declared ones up to
-typedef names and qualifiers (`checkFunction` at `true`). -/
+declared ones (for a K&R definition of a function without a prototype,
+as the declared ones without their volatile qualifiers, `QualType.unVol`),
+as floating types too, and are the declared ones up to typedef spellings
+and top-level qualifiers, nested qualifiers kept (`CType.erase` of `.ty`;
+`checkFunction` at `true`). -/
 theorem incomingOK_of_inSlice {p : Program} (h : InSlice p) :
     ∀ d ∈ p.functions.toList, ∀ b, d.body = some b → ∀ q ∈ b.params.toList,
-      QualType.slice? p.enums q.incoming = QualType.slice? p.enums q.var.type ∧ QualType.flt? q.incoming = QualType.flt? q.var.type ∧
+      QualType.slice? p.enums q.incoming = QualType.slice? p.enums (if b.knr && !d.type.prototyped then QualType.unVol q.var.type else q.var.type) ∧
+        QualType.flt? q.incoming = QualType.flt? q.var.type ∧
         q.incoming.ty.erase = q.var.type.ty.erase := by
   intro f hf b hb q hq
   have hc := check_functionAt (fl := true) h hf (by simp [hb])

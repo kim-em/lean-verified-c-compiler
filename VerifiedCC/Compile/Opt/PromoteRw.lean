@@ -27,7 +27,9 @@ rewrites a function with it, keeping every store, initialisation,
 * a plain or character load of `s` at the candidate's type that the
   state before it makes replaceable (`replaceable`: the slot's `set`
   and `det` bits) becomes `x := T_c`;
-* every other instruction is kept.
+* every other instruction is kept;
+* the entry block's body starts with the prologue (M3-d, `prologue`): a
+  plain load of each parameter candidate's slot into its temporary.
 
 A write whose value fails `detE` sets no temporary and clears the
 slot's `det` bit (`St.write`), and an `alloc` or `free` of the slot
@@ -107,6 +109,22 @@ def rwInstP (C : Std.HashMap SlotId Cand) (D : Claims) (N : Nat) (st : St) (i : 
   | .op (.init (t := t) (.slot s) v _) => rwWrite C D N i t s v
   | _ => [i]
 
+/-- **The prologue** (M3-d): for each parameter candidate (`Cand.par`),
+in order, a plain load of its slot at its type, at the slot's declared
+alignment, into its temporary. The rewrite puts it first in the entry
+block's body (`rwFuncWith`); the selection makes a parameter candidate
+only when no edge targets the entry block (`parOk`, `entryFree`), so it
+runs once, at the activation's start. Empty with no parameter
+candidate. -/
+def prologue (N : Nat) (cs : List Cand) : List Inst :=
+  cs.filterMap fun c =>
+    if c.par then some (.op (.load (promT N c c.ty) (.slot c.slot) c.decl.align .plain)) else none
+
+/-- The prologue of block `l` of `f`: `prologue` at the entry, nothing
+elsewhere. -/
+def prologueAt (f : Func) (cs : List Cand) (l : Label) : List Inst :=
+  if l = f.entry then prologue (Ssa.modulus f) cs else []
+
 /-- A block's body rewritten, from the state at its start. -/
 def rwBodyP (C : Std.HashMap SlotId Cand) (D : Claims) (N : Nat) : St → List Inst → List Inst
   | _, [] => []
@@ -129,9 +147,10 @@ def rwExpand : List (Option LinePos) → List Nat → List (Option LinePos)
 
 /-- **The rewrite's positions** (the rule for passes, `IR/Pos.lean`):
 the entry of a label whose first block the rewrite
-changes has its body positions expanded (`rwExpand`); terminators,
-every other entry and the table's order are kept. An aligned table
-stays aligned. -/
+changes has its body positions expanded (`rwExpand`), after no position
+for each instruction of the prologue (`prologueAt`: code no source
+construct gives); terminators, every other entry and the table's order
+are kept. An aligned table stays aligned. -/
 def rwPosWith (f : Func) (σ : Sel) : PosTable :=
   let C := candTab σ.cands
   let N := Ssa.modulus f
@@ -139,16 +158,20 @@ def rwPosWith (f : Func) (σ : Sel) : PosTable :=
     f.blocks.foldl (fun m lb => if m.contains lb.1 then m else
       m.insert lb.1 (rwCounts C σ.claims N (σ.st lb.1) lb.2.body)) {}
   f.pos.map fun lp => match cnts.get? lp.1 with
-    | some ns => (lp.1, { lp.2 with body := rwExpand lp.2.body ns })
+    | some ns =>
+      let pro := List.replicate (prologueAt f σ.cands lp.1).length none
+      (lp.1, { lp.2 with body := pro ++ rwExpand lp.2.body ns })
     | none => lp
 
 /-- **The rewrite** of `f` with the choice `σ`: every block's body, from
-its start state, and the positions in step (`rwPosWith`); the header,
-labels, parameters and terminators kept. -/
+its start state, the entry block's after the prologue (`prologueAt`),
+and the positions in step (`rwPosWith`); the header, labels, parameters
+and terminators kept. -/
 def rwFuncWith (f : Func) (σ : Sel) : Func :=
   let C := candTab σ.cands
   let N := Ssa.modulus f
-  let bs := f.blocks.map fun lb => (lb.1, { lb.2 with body := rwBodyP C σ.claims N (σ.st lb.1) lb.2.body })
+  let bs := f.blocks.map fun lb =>
+    (lb.1, { lb.2 with body := prologueAt f σ.cands lb.1 ++ rwBodyP C σ.claims N (σ.st lb.1) lb.2.body })
   { f with blocks := bs, pos := rwPosWith f σ }
 
 /-- The rewrite with the checked selection (`selection`). -/

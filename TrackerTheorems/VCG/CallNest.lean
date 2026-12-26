@@ -2759,7 +2759,7 @@ theorem reach_nestG {Pre : List Event → List Val → Mem → Prop}
   have hkM := hk M₁ hrel
   have hIe : I (entryState L u d b M₁ vs (.internal (wr.plug k₁) c kk a :: stk), log) :=
     hIK _ _ log m₀ _ rfl rfl
-      (Kept.trans (Kept.of_blocks (R.rel_blocks M₁ hrel)) (Kept.pushArgs hkM.fit hkM.ok (hK M₁ hrel))) hI
+      (Kept.trans (Kept.of_blocks (R.rel_blocks M₁ hrel)) (Kept.pushArgs hkM.fit hkM.ok.fresh (hK M₁ hrel))) hI
   refine hS log Q M₁ _ vs hstk hIe hkM.ok (hpre M₁ hrel) fun k' m₂ a' w log' hI' hfn hu hok₂ hpo => ?_
   have hkd : k₁.done = none := hnt.done fun _ _ h => by rw [h.2]; rfl
   have hkn : NotPend k₁ := hnt.notPend fun _ _ h => by rw [h.2]; simp [NotPend]

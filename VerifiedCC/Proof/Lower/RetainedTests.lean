@@ -60,21 +60,21 @@ def U0 : Program := { (default : Program) with target := "x86_64-linux", globals
 def U1 : Program := { (default : Program) with target := "x86_64-linux", globals := #[gI "x" .declaration, gI "b" .tentative] }
 
 /-- The lowering of a unit, retaining `k`, or no unit. -/
-def low (k : List String) (p : Program) : Lc.Unit := match lowerKAt true k p with
+def low (k : List String) (p : Program) : Lc.Unit := match lowerKAt ⟨true, false, false, false⟩ k p with
   | .ok U => U
   | .error _ => { target := "", syms := [], strs := [], globals := [], decls := [], funcs := [] }
 
-theorem low_ok (k : List String) (p : Program) (h : (lowerKAt true k p).isOk = true) :
-    lowerKAt true k p = .ok (low k p) := by
-  unfold low; revert h; cases lowerKAt true k p with
+theorem low_ok (k : List String) (p : Program) (h : (lowerKAt ⟨true, false, false, false⟩ k p).isOk = true) :
+    lowerKAt ⟨true, false, false, false⟩ k p = .ok (low k p) := by
+  unfold low; revert h; cases lowerKAt ⟨true, false, false, false⟩ k p with
   | ok U => intro _; rfl
   | error e => intro h; cases h
 
 /-- The units, unit `u` retaining `R u`, and their lowering. -/
 def lows (R : Nat → List String) : List Lc.Unit := [low (R 0) U0, low (R 1) U1]
 
-theorem lowers (R : Nat → List String) (h0 : (lowerKAt true (R 0) U0).isOk = true)
-    (h1 : (lowerKAt true (R 1) U1).isOk = true) : LowersAt true false R [U0, U1] (lows R) :=
+theorem lowers (R : Nat → List String) (h0 : (lowerKAt ⟨true, false, false, false⟩ (R 0) U0).isOk = true)
+    (h1 : (lowerKAt ⟨true, false, false, false⟩ (R 1) U1).isOk = true) : LowersAt ⟨true, false, false, false⟩ R [U0, U1] (lows R) :=
   .cons (low_ok _ _ h0) (.cons (low_ok _ _ h1) .nil)
 
 /-! ### Unit 1 retains `x` -/
@@ -83,7 +83,7 @@ def R1 : Nat → List String := fun u => if u = 1 then ["x"] else []
 
 instance P1 : Profiles [U0, U1] := { profile := fun _ => C.Profile.base, retained := R1 }
 
-theorem one_lowers : LowersAt true false (Profiles.retained [U0, U1]) [U0, U1] (lows R1) :=
+theorem one_lowers : LowersAt ⟨true, false, false, false⟩ (Profiles.retained [U0, U1]) [U0, U1] (lows R1) :=
   lowers R1 (by decide +kernel) (by decide +kernel)
 
 theorem one_statics : (srcL [U0, U1]).statics = [⟨none, "a"⟩, ⟨none, "x"⟩, ⟨none, "b"⟩] := by decide +kernel
@@ -187,7 +187,7 @@ theorem one_objPos {m₀ : C.Mem} (hm : C.InitMem (srcL [U0, U1]) m₀) : CStep.
   objPos_init one_lowers (SF.lowerAt_units one_lowers) hm
 
 /-- **The setting at `true`, retaining** (`settingAt`). -/
-theorem one_setting : SettingAt true false [U0, U1] (lows R1) := settingAt one_lowers one_wf
+theorem one_setting : SettingAt ⟨true, false, false, false⟩ [U0, U1] (lows R1) := settingAt one_lowers one_wf
 
 /-- **The refinement, retaining** (`correctAt`, with `RetainedOK` for the
 retained `x`). -/
@@ -200,13 +200,13 @@ theorem u1_typed : Frontend.Typed U1 := by show Frontend.Typed.check U1 = true; 
 
 /-- The intake accepts a unit at `vol := false` and at `vol := true`
 alike, so the lowering at either retains the same. -/
-theorem lowerKAt_vo {k : List String} {P : Program} (h : (sourceCheckAt true P true).isOk = true)
-    (h' : (sourceCheckAt true P false).isOk = true) : lowerKAt true k P true = lowerKAt true k P := by
+theorem lowerKAt_vo {k : List String} {P : Program} (h : (sourceCheckAt ⟨true, true, false, false⟩ P).isOk = true)
+    (h' : (sourceCheckAt ⟨true, false, false, false⟩ P).isOk = true) : lowerKAt ⟨true, true, false, false⟩ k P = lowerKAt ⟨true, false, false, false⟩ k P := by
   unfold lowerKAt; revert h h'
-  cases sourceCheckAt true P true <;> cases sourceCheckAt true P false <;> simp [Except.isOk, Except.toBool]
+  cases sourceCheckAt ⟨true, true, false, false⟩ P <;> cases sourceCheckAt ⟨true, false, false, false⟩ P <;> simp [Except.isOk, Except.toBool]
 
 /-- The units lower at `vol := true` as at `vol := false` (`one_lowers`). -/
-theorem one_lowersV : LowersAt true true (Profiles.retained [U0, U1]) [U0, U1] (lows R1) := by
+theorem one_lowersV : LowersAt ⟨true, true, false, false⟩ (Profiles.retained [U0, U1]) [U0, U1] (lows R1) := by
   have h := one_lowers
   cases h with
   | cons h0 h =>
@@ -297,15 +297,15 @@ def kind : Except CompileError Lc.Unit → Nat
   | .error (.rejected _) => 1
   | .error _ => 2
 
-theorem keep_refused_false : kind (lowerKAt false ["arr"] cArr) = 1 := by decide +kernel
+theorem keep_refused_false : kind (lowerKAt ⟨false, false, false, false⟩ ["arr"] cArr) = 1 := by decide +kernel
 /-- The pass and message of an internal error, or none. -/
 def internalOf : Except CompileError Lc.Unit → Option (String × String)
   | .error (.internal p m) => some (p, m)
   | _ => none
 
 theorem keep_size_true :
-    internalOf (lowerKAt true ["arr"] cArr) = some ("lower", "the global 'arr' has a type of no size") := by
+    internalOf (lowerKAt ⟨true, false, false, false⟩ ["arr"] cArr) = some ("lower", "the global 'arr' has a type of no size") := by
   decide +kernel
-theorem nokeep_true : kind (lowerKAt true [] cArr) = 0 := by decide +kernel
+theorem nokeep_true : kind (lowerKAt ⟨true, false, false, false⟩ [] cArr) = 0 := by decide +kernel
 
 end VerifiedCC.Proof.Lower.RetainedTests

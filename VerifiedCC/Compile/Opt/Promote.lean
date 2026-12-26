@@ -101,7 +101,7 @@ def instrCount (s : SlotId) : Instr → Nat
   | .aload _ p _ _ _ => slotCount s p
   | .astore p v _ _ => slotCount s p + slotCount s v
   | .armw _ _ p v _ _ _ => slotCount s p + slotCount s v
-  | .afence _ => 0
+  | .afence _ | .asfence _ => 0
   | .vaStart p => slotCount s p
   | .vaEnd p => slotCount s p
   | .vaArg _ p _ => slotCount s p

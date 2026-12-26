@@ -1051,7 +1051,11 @@ flattens these the same way.
   `ToAbiRet.missingFlt`;
 - the flat semantics computes the x86 results (`farithBits`, through
   `X86Float.C.BinOp.eval`, and `fconvBits`), and the memory bridge
-  shows that the C view permits them (`Bridge.instr_sim`).
+  shows that the C view permits them (`Bridge.instr_sim`). Since
+  AARCH64.md's R7-i the flat semantics computes the layout profile's
+  operations (`IR.FltOps`, `FlatProfile.flt`); `farithBits` and
+  `fconvBits` are their x86-64 instance, and the bridge asks only
+  `FltOps.OK`.
 
 Landed since: `lower` of floating expressions (floats PR 3b; see the
 status of floats PR 3b-1 below; since #692's S3b the shipped `lower` is
@@ -1745,7 +1749,9 @@ a comparison the negation rule of section 4 applies: eliminating that
 **As built: selection (#692, S1).** `Mx` has `fbin`, `fneg`, `fcvt`,
 `itof`, `ftoi`, `fsetcc` and `ftest` on 64-bit virtual registers
 (`Mx.lean`). Their semantics (`Mx/Sem.lean`) are the IR's flat bit
-functions, so the C view's: `farithBits`, `fconvBits`, `C.fltNeg`,
+functions, so the C view's: the layout profile's `FL.prof.flt.arith`
+and `FL.prof.flt.conv` (AARCH64.md's R7-i; `farithBits` and
+`fconvBits`, the x86-64 instance emission uses), `C.fltNeg`,
 `C.fltCmp`, `C.fltTruth`, `intToFltS` and `fltToIntS`. `fsetcc` takes
 the IR's `Cmp` directly; reducing it to `oeq`/`une`/`ogt`/`oge` with
 swapped operands is emission's (S2). A floating constant is an
@@ -1981,7 +1987,7 @@ excludes.
 | F→integer is UB exactly where `toInt*?`/`toUInt*?` is `none` or out of range | C semantics tests (SemTests), not a proof | the C view's partial conversions |
 | `lower` refines C for float expressions | `Proof/Lower` | the relational `fbin` steps choose the same `r` as the source; conversions match the C semantics clause for clause |
 | linearisation, block→flat bridge | unchanged in shape; new chunk cases | integer-byte lemmas reused (F11) |
-| `select`: each Mx float rule produces a result the Cfg step permits | `Proof/Select` | `Double/Single.x86_permitted`, `BinOp.eval_permitted`, `convertEval_permitted` (between formats; a same-format cast is the identity), `UnOp.eval_permitted` (`lean-hardware-float`'s `X86Float/C/Permitted.lean` at the current pin) |
+| `select`: each Mx float rule computes the flat result under the same layout (`farith_sound`, `fconv_sound`), and the bridge (`Bridge.instr_sim`, from `IR.FltOps.OK`; at x86-64 `FltOps.x86_64_ok`) shows the Cfg step permits it | `Proof/Select`, `Bridge` | `Double/Single.x86_permitted`, `BinOp.eval_permitted`, `convertEval_permitted` (between formats; a same-format cast is the identity), `UnOp.eval_permitted` (`lean-hardware-float`'s `X86Float/C/Permitted.lean` at the current pin) |
 | comparison flags | `Proof/Select` or `Proof/Emit` | `X86Float/Theory/Compare.lean`: `ucomi_zf`, `ucomi_pf`, `ucomi_cf`, `X86Float.SSE.rflags_zf`, `rflags_pf`, `rflags_cf`, `lt_iff`, `le_iff`, and `IEEEFloat/Theory/Compare.lean`: `cmp_swap`; plus a short bridge from the API's `F64.cmpRflags a b = UInt64.ofNat (X86Float.SSE.rflags (cmp a b))` (a `UInt64` since lean-hardware-float's value-type API) to the `Bits` statements, through `.toBitVec` (`VerifiedCC.Proof.Emit.nc_ofRflags`, in `Proof/Emit/SeqFlt.lean`, is one such step) |
 | truncating conversions agree where defined | `Proof/Emit` | `Theory/ToIntBasic.lean`: `C.Double.cvtt32_of_toInt32?`, `cvtt64_of_toInt64?`, and the `Single` ones (exist) |
 | unsigned conversions | `Proof/Emit` (port) | `X86Float.Consumer.*` (exist); `lean-verified-asm` `Builtin/Convert.lean` (exists) |

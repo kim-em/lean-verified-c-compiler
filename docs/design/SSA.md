@@ -1249,7 +1249,8 @@ Selection keeps the `Cfg` program's SSA form only if two things change.
   environment) picks a different flat state: its temporaries are zero
   where live at the entry and what the registers hold elsewhere
   (`mergeT (entryTemps fn) (FTemps.start fn.resParam vs) ρ`, `entry_seq`), so the
-  register relation on all the function's temporaries (`funcTemps`)
+  register relation on the typed temporaries the function's blocks
+  mention (`funcTemps`) but the write-only ones (`wonlyB`), `selTemps`,
   holds at the entry as before.
 * The proof uses only that `Cfg.liveIn` is a post-fixpoint; leastness
   (`solve_least`) is the SSA property of the output, not a premise of
@@ -2151,7 +2152,8 @@ COMPILER-ARCH.md 6 planned, so `Backend` keeps its fields. Each pass is
 total and has no error branch, so `Main.compile_total` needs only the
 preservation lemmas: `Cfg.Ok`, `ShapeExtra` (the proposition x86-64's
 `ready` decides: `ShapeExtra.check_iff`, and `checkLinearised_ok` for
-the whole check) and `progExtra` through `ssa` and the level's passes
+the whole check; carried in its strict form `ShapeExtraI`, which gives
+it, `ShapeExtraI.toShapeExtra`) and `progExtra` through `ssa` and the level's passes
 (for `checkLinearised x64`, whose rows 8 and 9 in `docs/COMPLETENESS.md`
 stay, now after construction and the passes; `Proof.Opt.middleAt_x64`),
 and `Mx.Ok`, `NamesOk'`, `unitChecks` through

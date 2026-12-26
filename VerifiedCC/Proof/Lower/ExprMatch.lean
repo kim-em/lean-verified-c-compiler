@@ -182,9 +182,9 @@ theorem start_mr {us : List Lc.Unit} {X : SCtx} {e : Ast.Expr} {c k m code B a'}
 /-- **Every way a statement starts a full expression matches**, at the
 flag `fl`. For `return e`, the typing invariant ties the lowered result
 to the function's lowered result type (`retR_start`). -/
-theorem exprMatch_start {vo : Bool} {ps : List Program} {us : List Lc.Unit} {P : Program} {X : SCtx} {e : Ast.Expr}
+theorem exprMatch_start {am : Bool} {vo : Bool} {ps : List Program} {us : List Lc.Unit} {P : Program} {X : SCtx} {e : Ast.Expr}
     {c k a stk m code B a'} (hA : ActRAt fl ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E)
-    (hinv : TInvAt ps fl false vo (.expr (.src e) c k a stk m))
+    (hinv : TInvAt ps ⟨fl, vo, false, am⟩ (.expr (.src e) c k a stk m))
     (h : StartAt fl (a'.ctx us) X e c k code B) : FullMAt fl us X (.src e) c k m code B a' := by
   cases h with
   | discard hl hk => exact start_mr hl (.discard hk) rfl
@@ -208,8 +208,8 @@ theorem exprMatch_start {vo : Bool} {ps : List Program} {us : List Lc.Unit} {P :
       exact start_mr hl (.forCond hl hcr hb hs hk) (by simp [flatS, hf, testIte])
   | forStep hl hs hk => exact start_mr hl (.forStep hs hk) (by simp)
   | ret hnc hl hk => exact start_mr hl (.ret (retR_start hA hX hinv hnc hl).1 (retR_start hA hX hinv hnc hl).2 hk) rfl
-  | init hb _ ht hal hl ho his hk hsl =>
-    exact start_mr hl (.init hb ht hal ho his hk hsl) (by simp)
+  | init hb _ ht hal hl ho his hk hsl hav =>
+    exact start_mr hl (.init hb ht hal ho his hk hsl hav) (by simp)
   | switchCond hl hb hk => exact start_mr hl (.switchCond hb hk) rfl
 
 end VerifiedCC.Proof.Lower

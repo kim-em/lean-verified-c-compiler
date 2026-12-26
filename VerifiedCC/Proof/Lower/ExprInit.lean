@@ -23,9 +23,14 @@ memory (`commitAdd_blk`), and the lowered `init` is C's
 related to the lowered type's chunk (`ChunkR`), its type being a slice
 type (`accessOf_slice`) or, at the flag, a floating type `initTy true`
 admits (`Slice.QualType.flt?`: with the slice's qualifiers, of default
-alignment; a `volatile double` member is not one, `accessOf_initTy`): the same chunk, but for `_Bool`, whose C chunk
-`.bool` initialises as the lowered unsigned byte does
-(`ChunkR.init_iff`); a floating type's is its format's chunk.
+alignment; a `volatile double` member is not one, `accessOf_initTy`), or
+an `_Atomic` one, at its base's chunk and the atomic type's alignment
+(`accessOf_initTyA`; it takes the plain branch because the match requires
+an atomic destination to be non-volatile, `hav`): the same chunk, but
+for `_Bool`, whose C chunk `.bool` initialises as the lowered unsigned
+byte does, and a pointer to a function, whose C chunk `.fnPtr` the
+lowered `.ptr` stores alike (`ChunkR.init_iff`); a floating type's is
+its format's chunk.
 
 For a volatile subobject (the volatile branch, the lowered store a
 `vstore`, `initInstr`), C's initialisation is undefined if `Initialise`
@@ -167,6 +172,54 @@ theorem accessOf_initTy {es : Array LeanCFrontend.Ast.EnumInfo} {fl : Bool} {ty 
     · obtain ⟨k, hk⟩ := Option.isSome_iff_exists.1 hf
       obtain ⟨hq, -, -⟩ := Progress.flt?_inv hk
       exact ⟨_, flt_access hq ht ha, .refl _⟩
+
+/-- An atomic type with an alignment (`atomicScalarOk`) has its base's
+chunk, where the base has one (a bit-precise integer base has none). -/
+theorem chunkOf_atomic_base {es : Array LeanCFrontend.Ast.EnumInfo} {b : CType} {sz al₀ al : Nat} {c : C.Chunk}
+    (ha : C.alignOf Target.x86_64_linux es (.atomic b sz al₀) = some al) (hb : C.chunkOf Target.x86_64_linux es b = some c) :
+    C.chunkOf Target.x86_64_linux es (.atomic b sz al₀) = some c := by
+  simp only [C.alignOf, C.scalarAlign] at ha
+  split at ha
+  · rename_i hok
+    cases b with
+    | int k => cases k <;> simp_all [C.chunkOf]
+    | pointer q =>
+      obtain ⟨qt, qq, qw⟩ := q
+      cases qt <;> simp_all [C.chunkOf, C.atomicScalarOk]
+    | float k => simp_all [C.chunkOf]
+    | _ => simp [C.atomicScalarOk] at hok
+  · cases ha
+
+/-- **The C access of a subobject an initialiser's step matches**, of
+a type `initTy` admits at its non-atomic view (`Frontend.Typed.atomBase`), whose
+non-atomic type lowers (`styOf?`) and which has an alignment (for an
+`_Atomic` type, the atomic type's, which a size other than its base's
+lacks): an `_Atomic` subobject is accessed at its base's chunk
+(`C.chunkOf`), at the atomic type's alignment. -/
+theorem accessOf_initTyA {es : Array LeanCFrontend.Ast.EnumInfo} {fl : Bool} {ty : QualType} {t : Sty} {al : Nat}
+    (hi : initTy es fl (Frontend.Typed.atomBase ty) = true)
+    (ht : styOf? es Target.x86_64_linux ty.ty.nonAtomic fl = some t) (ha : C.alignOf Target.x86_64_linux es ty.ty = some al) :
+    ∃ c, C.accessOf Target.x86_64_linux es ty = some (c, al) ∧ ChunkR c t := by
+  obtain ⟨τ, qs, w⟩ := ty
+  cases τ with
+  | atomic b sz al₀ =>
+    have hab : ∃ al', C.alignOf Target.x86_64_linux es b = some al' := by
+      simp only [QualType.ty, C.alignOf, C.scalarAlign] at ha
+      split at ha
+      · rename_i hok
+        cases b <;> simp_all [C.alignOf, C.scalarAlign, C.atomicScalarOk]
+        exact Option.isSome_iff_exists.mp hok.1
+      · cases ha
+    obtain ⟨al', hab⟩ := hab
+    obtain ⟨c, hc, hcr⟩ := accessOf_initTy (ty := ⟨b, qs, w⟩) hi ht hab
+    refine ⟨c, ?_, hcr⟩
+    have hc' : C.chunkOf Target.x86_64_linux es b = some c := by
+      simp only [C.accessOf, QualType.ty] at hc; split at hc
+      · cases hc; assumption
+      · cases hc
+    simp only [QualType.ty] at ha
+    simp only [C.accessOf, QualType.ty, chunkOf_atomic_base ha hc', ha]
+  | _ => exact accessOf_initTy hi ht ha
 
 /-- **The type of a volatile subobject an initialiser's step matches**
 (`initTy`) is a slice type (`sliceV?`: a volatile floating type is not
@@ -310,8 +363,8 @@ theorem initVol_step {i S K a' stk' m' a stk m P X l t'} {s₀ : C.State × List
 
 /-- **The step of a volatile initialiser between its address and its
 store** (`InitVolMAt`): `initVol_step` from the state itself. -/
-theorem initVolM_step {vo : Bool} (hS : SettingAt fl vo ps us) {i S K a' stk' m' e c k a stk m P X l t'}
-    (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X c) (hinv : InvAt fl vo ps (.expr e c k a stk m))
+theorem initVolM_step {am : Bool} {vo : Bool} (hS : SettingAt ⟨fl, vo, false, am⟩ ps us) {i S K a' stk' m' e c k a stk m P X l t'}
+    (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X c) (hinv : InvAt ⟨fl, vo, false, am⟩ ps (.expr e c k a stk m))
     (hnc : NotCall S) (hns : NoStutter S K) (h : InitVolMAt fl us X e c k m m' (cfg S K).1 (cfg S K).2 a')
     (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt fl (exprMatchAt fl us) ps us E i (.expr e c k a stk m, log) l t' := by
@@ -334,16 +387,17 @@ is undefined (`initUB`); otherwise, at offset `0` the target's step is
 the `vstore` (`initVol_step`), and at a nonzero offset it is the
 address's silent `ptrAdd`, after which C waits for the `vstore`
 (`InitVolMAt`). -/
-theorem done_init {vo : Bool} (hS : SettingAt fl vo ps us) {i S K a' stk' m' e k a stk m P X n t v n' l t'}
+theorem done_init {am : Bool} {vo : Bool} (hS : SettingAt ⟨fl, vo, false, am⟩ ps us) {i S K a' stk' m' e k a stk m P X n t v n' l t'}
     {b : C.BlockId} {off : Nat} {ty : QualType} {s : SlotId} {al : Nat} {co : List St} {addr : Expr .ptr}
     {n₁ : Nat} {ty₀ : QualType} {rest : List InitStep} {n₂ : Nat} {sts : List St} {n₃ : Nat} {k' : C.Cont}
     {L : List St} {B : Lc.Cont}
-    (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X (.init b off ty)) (hinv : InvAt fl vo ps (.expr e (.init b off ty) k a stk m))
+    (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X (.init b off ty)) (hinv : InvAt ⟨fl, vo, false, am⟩ ps (.expr e (.init b off ty) k a stk m))
     (hnc : NotCall S) (hns : NoStutter S K)
     (hmr : MRAt X.E (a'.ctx us) a'.temps m fl e n [] (some ⟨t, v⟩) n')
-    (hb : (a'.ctx us).slot s = some b) (hst : styOf? X.E.P.enums X.E.T ty.ty fl = some t) (hal : C.alignOf X.E.T X.E.P.enums ty.ty = some al)
+    (hb : (a'.ctx us).slot s = some b) (hst : styOf? X.E.P.enums X.E.T ty.ty.nonAtomic fl = some t) (hal : C.alignOf X.E.T X.E.P.enums ty.ty = some al)
     (ho : OffR (.slot s) off n' co addr n₁) (his : LowIsAt fl X s ty₀ rest n₂ sts n₃) (hk : LowKAt fl X k' L B)
-    (hsl : initTy X.E.P.enums fl ty = true) (hkk : k = .initRest b ty₀ rest k')
+    (hsl : initTy X.E.P.enums fl (Frontend.Typed.atomBase ty) = true) (hav : ty.ty.isAtomic = true → ty.quals.volatile = false)
+    (hkk : k = .initRest b ty₀ rest k')
     (hT : (cfg S K).1 = co ++ [.instr (initInstr addr v al ty.quals.volatile)] ++ (sts.flatMap flatS ++ L))
     (hB : (cfg S K).2 = B) (hlst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     StepOutAt fl ps us E i e (.init b off ty) k a stk m log S K a' stk' m' l t' := by
@@ -354,7 +408,7 @@ theorem done_init {vo : Bool} (hS : SettingAt fl vo ps us) {i S K a' stk' m' e k
   have hslX := hsl
   have hstX := hst
   rw [← hA.enums] at hal hsl hst
-  obtain ⟨c, hacc, hcr⟩ := accessOf_initTy hsl (hA.T ▸ hst) (hA.T ▸ hal)
+  obtain ⟨c, hacc, hcr⟩ := accessOf_initTyA hsl (hA.T ▸ hst) (hA.T ▸ hal)
   have hw : C.MInv m := hinv.sinv.1.1
   have hrv : ReadsBelow n' v := (MRAt.bounds hmr).2.2 _ rfl
   rcases CU.run (E := E) (K := fun x => x) IsCtx.id (c := .init b off ty) (kk := .initRest b ty₀ rest k')
@@ -372,6 +426,13 @@ theorem done_init {vo : Bool} (hS : SettingAt fl vo ps us) {i S K a' stk' m' e k
       · simp [CMeas, cMeas]
     · exact .inl (.inl ⟨(.wrong, log), hs.trans (cstep_plusD (.initUB hacc fun ⟨m'', h⟩ => hI ⟨m'', hcr.init_iff.1 h⟩)).star, .inl trivial⟩)
   · simp only [hvol, initInstr, ↓reduceIte] at hT
+    -- A volatile subobject is not `_Atomic` (`hav`): its view is itself.
+    have hna : ty.ty.isAtomic = false := by
+      cases h : ty.ty.isAtomic
+      · rfl
+      · simp [hav h] at hvol
+    simp only [Frontend.Typed.atomBase, qual_nonAtomic hna] at hsl hslX
+    rw [nonAtomic_eq hna] at hst hstX
     have hwr : ∀ blk, m.blocks b = some blk → blk.WritableBytes off c.size :=
       fun blk hblk => InvAt.initWritable hS.novol hinv hvol blk hblk c.size
     have hst₀ : styOf? ((srcL ps).enums a.unit) Target.x86_64_linux ty.ty fl = some t := hA.T ▸ hst

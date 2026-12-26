@@ -16,11 +16,13 @@ state. The backward simulation of `Bridge.correct` carries more:
 * the flat stack is nested (`Geo`): each activation's frame lies, 16-byte
   aligned, above the guard and below the stack pointer of the activation
   it returns to, which lies below the next suspended one's;
-* every live block is outside the stack and the 16 bytes below it, or is
-  a live slot instance of an activation of the source state
-  (`StackOwn`): so the stack below the running activation, a returning
-  activation's frame, and the free stack the environment uses hold no
-  live object;
+* every live block is outside the stack and the exclusion below it, or is
+  a live instance of an activation of the source state (a slot instance,
+  or a variadic activation's register save or overflow area), or is an
+  environment allocation in the stack no call in progress holds
+  (`StackOwn`): so the stack below the running activation and a
+  returning activation's frame hold no live object of the units, and the
+  free stack the environment uses holds only the environment's own;
 * function blocks are the blocks of the units' function symbols, at the
   symbols' addresses, never freed, and say whether the unit defines the
   function (`FunInv`): so the source and the flat machine decide a call
@@ -105,8 +107,11 @@ def fmemOf : FState → FMem
   | .wait _ f _ _ => f
   | _ => fun _ => some 0
 
-/-- `[x, x + n)` lies outside the stack and the 16 bytes below it. -/
-def OutStack (FL : FlatLayout) (x n : Nat) : Prop := x + n + 16 ≤ FL.stackLo ∨ FL.top ≤ x
+/-- `[x, x + n)` ends at or below the start of the profile's exclusion
+below the stack (`x + n + excl ≤ stackLo`; `FlatProfile.excl`, 16 bytes
+on x86-64) or starts at or above the stack's top: for a nonempty range,
+it is outside the stack and the exclusion. -/
+def OutStack (FL : FlatLayout) (x n : Nat) : Prop := x + n + FL.prof.excl ≤ FL.stackLo ∨ FL.top ≤ x
 
 /-! ### The units' calls in progress -/
 
@@ -149,12 +154,12 @@ def CallsOK (FL : FlatLayout) (log : List Event) (t : FState) : Prop :=
   | _ => True
 
 /-- The activation's frame keeps its bottom `argWindow` bytes free of
-slots, below its return address (`FrameLayout.WF.out`, for a function
-that may call out): while its call out is pending they are the
-environment's (`Flat.inWindow`). A variadic function's register save
-area lies above them too (`FrameLayout.WF.va`). -/
+slots, inside the frame (`FrameLayout.WF.out`, for a function that may
+call out, which also keeps them below the return slot): while its call
+out is pending they are the environment's (`Flat.inWindow`). A variadic
+function's register save area lies above them too (`FrameLayout.WF.va`). -/
 def _root_.VerifiedCC.IR.Cfg.FAct.Room (a : FAct) : Prop :=
-  argWindow + 8 ≤ a.fl.size ∧ (∀ d ∈ a.fn.slots, ∀ o, a.fl.slotOff d.id = some o → o + argWindow ≤ a.fl.size) ∧
+  argWindow ≤ a.fl.size ∧ (∀ d ∈ a.fn.slots, ∀ o, a.fl.slotOff d.id = some o → o + argWindow ≤ a.fl.size) ∧
     (a.fn.va.isSome = true → ∀ r, a.fl.vaOff = some r → r + argWindow ≤ a.fl.size)
 
 /-- Every pending call's activation has room for the argument window. -/
@@ -204,10 +209,12 @@ def StackOwn (FL : FlatLayout) (ta : TA) (m : Mem) (L : List BlockId) (C : List 
   ∀ b blk x, m.blocks b = some blk → blk.alive = true → ta b = some x → OutStack FL x blk.size ∨ b ∈ L ∨
     (blk.owner = .envHeap ∧ FL.stackLo ≤ x ∧ 0 < blk.size ∧ ∀ i, i < blk.size → ∀ c ∈ C, ¬ c.Holds (x + i))
 
-/-- The stack is mapped. (Not the 16 bytes below it: in a loaded image
-they are the start of the unmapped guard, `X64.Loaded.guard` with
-`Open.Boundary.guard`; they are kept free of blocks and owned by the units,
-`Clear`, `Owned`, but no step of either semantics reads or writes them.) -/
+/-- The stack `[stackLo, top)` is mapped. This says nothing of the
+exclusion below it: in an x86-64 loaded image its bytes are the upper
+end of the unmapped guard (`X64.Loaded.guard` with `Open.Boundary.guard`),
+a fact of the loader, not of this predicate; they are kept free of blocks
+and owned by the units (`Clear`, `Owned`), but no step of either
+semantics reads or writes them. -/
 def StackMapped (FL : FlatLayout) (f : FMem) : Prop :=
   ∀ x, FL.stackLo ≤ x → x < FL.top → (f x).isSome
 
@@ -228,13 +235,13 @@ def InSym (gs : List Cfg.Unit) (FL : FlatLayout) (x : Nat) : Prop :=
 /-- **No live object is private to the environment** (`FlatLayout.Private`,
 which the environment may change unlisted, `Flat.Scribble`): every live
 allocation of the environment is recorded in the flat state's heap `H`,
-and every other live object lies in the stack (or the 16 bytes below it)
-or in a symbol's extent. -/
+and every byte of every other live object lies in the stack (or the
+exclusion below it) or in some symbol's extent. -/
 structure HeapInv (gs : List Cfg.Unit) (FL : FlatLayout) (ta : TA) (m : Mem) (H : Heap) : Prop where
   recorded : ∀ b blk x, m.blocks b = some blk → blk.alive = true → blk.owner = .envHeap → ta b = some x →
     (x, x + blk.size) ∈ H
   home : ∀ b blk x, m.blocks b = some blk → blk.alive = true → blk.isObject = true → blk.owner ≠ .envHeap →
-    ta b = some x → ∀ i, i < blk.size → (FL.stackLo - 16 ≤ x + i ∧ x + i < FL.top) ∨ InSym gs FL (x + i)
+    ta b = some x → ∀ i, i < blk.size → (FL.stackLo - FL.prof.excl ≤ x + i ∧ x + i < FL.top) ∨ InSym gs FL (x + i)
   /-- A writable live object other than the environment's allocations is
   writable in the flat machine whatever its heap (a slot in the stack, or
   a writable object of the units). -/
@@ -303,8 +310,8 @@ def StaticFn (fn : Func) : Prop :=
   fn.dyns = [] ∧ ∀ l blk, (l, blk) ∈ fn.blocks → (∀ i ∈ blk.body, StaticInst i) ∧ StaticTerm blk.term
 
 /-- A function with no dynamic allocation has the static frame header,
-the return word alone. -/
-theorem StaticFn.headerSize {fn : Func} (h : StaticFn fn) : fn.headerSize = 8 := by
+the return slot alone. -/
+theorem StaticFn.headerSize {fn : Func} (h : StaticFn fn) (P : FlatProfile) : fn.headerSize P = P.retSlot := by
   unfold Func.headerSize
   rw [if_neg]
   simp only [List.any_eq_true, not_exists, not_and, Bool.not_eq_true]
@@ -331,14 +338,6 @@ structure ProgOk (gs : List Cfg.Unit) : Prop where
   calls : ∀ u fn, (u, fn) ∈ funcsOf gs → ∀ l blk, (l, blk) ∈ fn.blocks → ∀ i ∈ blk.body, CallTyped i
   rets : ∀ u fn, (u, fn) ∈ funcsOf gs → ∀ l blk, (l, blk) ∈ fn.blocks → RetTyped fn blk.term
   static : StaticProg gs
-  /-- No slot has a volatile bit (`IR.NoVolTy` of its declared type in
-  its function's tables; `Main.slotNoVol_of_pipeline`). No proof of the
-  bridge uses it: the flat machine places the live frames' volatile
-  slot bytes (`Cfg.volAllB`, `Cfg.FAct.volSlotB`; the third volatile
-  flip, docs/design/VOLATILE.md, `Bridge/FrameVol.lean`). The lowering
-  admits no parameter or automatic object with a volatile part until
-  the flip's admission, which deletes this. -/
-  slotNoVol : ∀ u fn, (u, fn) ∈ funcsOf gs → ∀ d ∈ fn.slots, NoVolTy (fn.tables.declTy u d.type)
   /-- A variadic function's initial offsets are its parameters'
   (`IR.fvaFixed`, as Lower's `vaOf` computes them from the C types):
   the variadic slots' places then do not overlap (`IR.fvaFixed_fp`), and
@@ -377,8 +376,8 @@ def FreshAllocs' (gs : List Cfg.Unit) (E : EnvSpec) (m₀ : Mem) : Prop :=
 
 /-! ### The environment's allocations
 
-The flat environment may not allocate over `Owned` memory (the 16 bytes
-below the stack, the units' defined objects, their functions; the stack
+The flat environment may not allocate over `Owned` memory (the profile's
+exclusion below the stack, the units' defined objects, their functions; the stack
 itself is not owned, so it may announce a stack buffer there):
 that is a contract violation (`Flat.EnvBadOps.allocBad`). It may
 allocate over the extent of another symbol of the units (an object or

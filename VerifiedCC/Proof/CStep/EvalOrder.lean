@@ -32,6 +32,23 @@ theorem Red.noStep_of_imm {X : Ctx} {n ty kids m} (hk : ∀ k ∈ kids, k.done.i
     | _ => obtain ⟨_, _, hp⟩ := hp; cases hp
   · exact h _ _ hr fun st e he => hp ⟨st, e, he⟩
 
+/-- `Red.noStep_of_imm` for any number of operands: a held read's steps
+(`Red.compoundHeld`, `Red.vmCompoundHeld`) end in a value, never in a
+pending store, so the bound on the operands is not needed (VLA PR
+2c-ii-b: the three operands of `vmPtrCompoundAssign` with its element
+size computed). -/
+theorem Red.noStep_of_imm' {X : Ctx} {n ty kids m} (hk : ∀ k ∈ kids, k.done.isSome)
+    (h : ∀ r' m', Red X (.op n ty kids) m r' m' → (∀ st e, r' ≠ .pend st e) → False) :
+    ¬ ∃ r' m', Red X (.op n ty kids) m r' m' := by
+  rintro ⟨r', m', hr⟩
+  by_cases hp : ∃ st e, r' = .pend st e
+  · cases hr with
+    | defer _ _ hi => exact h _ _ hi (fun _ _ h => by cases h)
+    | pendLift _ hi => simpa [RExpr.done] using hk _ (List.mem_of_getElem? hi)
+    | logAndL | logOrL => obtain ⟨_, _, hp⟩ := hp; split at hp <;> cases hp
+    | _ => obtain ⟨_, _, hp⟩ := hp; cases hp
+  · exact h _ _ hr fun st e he => hp ⟨st, e, he⟩
+
 /-! ### Read-modify-writes in progress (`RExpr.rmwOpen`, `Step.call`) -/
 
 mutual

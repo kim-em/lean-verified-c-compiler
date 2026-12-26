@@ -41,6 +41,7 @@ instruction's operands (`docs/C-SEMANTICS.md`):
 | `astore` | `Mem.Store` (`AtomicStep.store`, `Mem.AStore`); on a volatile bit, then `Mem.Reveal` and `VolVal`, with an event (`AtomVolInstrStep`, `hitStore`) |
 | `armw` | `load`'s read (`LoadAt` of its kind), then `Mem.Store` (`AtomicStep.exchange`, `AtomicStep.rmw`, `Mem.ARmw`); on a volatile bit, then `Mem.Reveal` and `VolVal` of both values, with one `volRMW` event (`AtomVolInstrStep`, `hitExchange`, `hitRMW`) |
 | `afence` | nothing (`AtomicStep.fence`) |
+| `asfence` | nothing (`AtomicStep.signalFence`) |
 | `vaStart` | `Mem.Resolve`, `NoVolHit`, `Mem.commit`, `Mem.setAt` of `vaListBytes`, `Mem.setLive` (`Red.vaStart`) |
 | `vaEnd` | `Mem.Resolve`, `Mem.vaLive` or `VaListGet` with `VaStarted`, `Mem.commit`, `Mem.setLive`; no byte changes (`Red.vaEnd`) |
 | `vaCopy` | `Mem.Resolve` of both, `NoVolHit` of both, `Mem.commit` of both, `Mem.setAt` of the source's bytes, `Mem.setLive` (`Red.vaCopy`) |
@@ -458,6 +459,8 @@ inductive InstrStep (X : Cfg.Ctx) (ρ : Cfg.Temps) : Instr → Mem → Cfg.Temps
       InstrStep X ρ (.armw op x p e al o k) m (ρ.set ⟨_, x⟩ v) m₂
   /-- A fence (`C.AtomicStep.fence`): nothing, with one thread. -/
   | afence {o m} : InstrStep X ρ (.afence o) m ρ m
+  /-- A signal fence (`C.AtomicStep.signalFence`): nothing. -/
+  | asfence {o m} : InstrStep X ρ (.asfence o) m ρ m
   /-- `va_start` (`C.Red.vaStart`): in a variadic activation (`X.va`),
   the `va_list` structure at `p`, a live writable object in bounds and
   aligned (`Mem.Resolve`, as for a store), gets the bytes psABI §3.5.7

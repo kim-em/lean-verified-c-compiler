@@ -52,8 +52,8 @@ open C IR Flat IR.Cfg Sem
 
 /-- **The memory bridge.** -/
 theorem correct {gs : List Cfg.Unit} {E : EnvSpec} : Correct gs E :=
-  correct_of_stepSim fun _ _ hwf hA hok hs hfresh =>
-    stepSim_of_cases (waitSim hwf hok hs hA LiveOwner.liveNotEnv) (slotSim hwf hok hfresh) (dynSim hok) (opSim hwf hok)
-      (callSim hwf hok) (TermStep.termSim hwf.stackLo.2 hok (RetTyped.retDstTyped hok))
+  correct_of_stepSim fun _ _ hwf hab hA hok hs hfresh =>
+    stepSim_of_cases (waitSim hwf hab hok hs hA LiveOwner.liveNotEnv) (slotSim hwf hab hok hfresh) (dynSim hok)
+      (opSim hwf hok) (callSim hwf hab hok) (TermStep.termSim hwf.stackLo.2 hok (RetTyped.retDstTyped hok))
 
 end VerifiedCC.Bridge

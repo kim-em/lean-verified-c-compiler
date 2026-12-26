@@ -23,7 +23,7 @@ Regressions for floats PR 3b-2h2's relations with the floats slice
 - `lowerAt true` keeps the intake's bounds (`bounds.params`);
 - what `Typed` at `false` admits and lowers at the flag, and
   `SettingAt true` lowers, each unit retaining its retained list
-  (`LowersAt true (Profiles.retained ps)`);
+  (`LowersAt ⟨true, (Profiles.retained ps), false, false⟩`);
 - `RetsOKAt true` holds (`retsOKAt`), and applies to `int f(double x)`,
   which lowers at the flag only, and to a `double` result;
 - an expression state is matched at the flag through `ExprAtAt.ms` and
@@ -42,7 +42,7 @@ namespace VerifiedCC.Proof.Lower.StepAtTests
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower VerifiedCC.Proof.Lower
 open VerifiedCC.IR.Lc.LowerTests VerifiedCC.Proof.Lower.TInvTests VerifiedCC.Proof.Lower.MatchAtTests
 
-example : (sourceCheckAt true · true) = sourceCheck := sourceCheckAt_true
+example : (sourceCheckAt ⟨true, true, false, false⟩ ·) = sourceCheck := sourceCheckAt_true
 example : (lowerAt true · true) = lower := lowerAt_true
 
 /-- Whether a source lowers at the flag (`lowerAt true`, which is `lower`),
@@ -136,9 +136,9 @@ def many22Src : String :=
   | .error _ => none) = some true
 
 /-- **The setting at the flags lowers at the flags** (`SettingAt.lower`,
-`LowersAt true vo`, retaining the instance's lists). -/
-example {vo : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit} (h : SettingAt true vo ps us) :
-    LowersAt true vo (Profiles.retained ps) ps us :=
+`LowersAt ⟨true, vo, false, false⟩`, retaining the instance's lists). -/
+example {vo : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit} (h : SettingAt ⟨true, vo, false, false⟩ ps us) :
+    LowersAt ⟨true, vo, false, false⟩ (Profiles.retained ps) ps us :=
   h.lower
 
 /-- **The start of `f`'s body is matched at the flag**: the lowered body,

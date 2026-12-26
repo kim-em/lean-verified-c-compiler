@@ -156,7 +156,8 @@ theorem RInv.of_local (h : RInv L E u bl rb bp bc b M) {c : BlockId}
 
 /-- **A write to a local's block** keeps `RInv`. -/
 theorem RInv.setMem (h : RInv L E u bl rb bp bc b M) {c : BlockId} (h1 : b ≤ c) (h2 : c < b + 6) (off : Nat)
-    (bs : List AByte) : RInv L E u bl rb bp bc b (VerifiedCC.Logic.setMem M c off bs) :=
+    (bs : List AByte) (hbs : AmbJoin M (BytesAmb bs) := by amb_none) :
+    RInv L E u bl rb bp bc b (VerifiedCC.Logic.setMem M c off bs) :=
   h.of_local h1 h2 (fun c' e => setMem_blocks_ne e)
     (fun blk' hb' => by
       cases hb : M.blocks c with
@@ -164,7 +165,7 @@ theorem RInv.setMem (h : RInv L E u bl rb bp bc b M) {c : BlockId} (h1 : b ≤ c
       | some blk =>
         obtain ⟨blk'', hb'', -, hs⟩ := setMem_flags hb off bs
         rw [hb'] at hb''; cases hb''; exact ⟨blk, rfl, hs⟩)
-    (fun _ _ hc => cellAt_setMem hc) setMem_next (h.ok.setMem (h.priv c h1 h2) _ _) (h.ext.of_ext setMem_extCalls)
+    (fun _ _ hc => cellAt_setMem hc) setMem_next (h.ok.setMem (h.priv c h1 h2) _ _ hbs) (h.ext.of_ext setMem_extCalls)
 
 /-- **A store to a local's block** keeps `RInv`. -/
 theorem RInv.storeMem (h : RInv L E u bl rb bp bc b M) {c : BlockId} (h1 : b ≤ c) (h2 : c < b + 6) (n : Nat)

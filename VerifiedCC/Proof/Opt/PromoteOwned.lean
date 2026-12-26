@@ -327,6 +327,49 @@ theorem acts_step {log : List Event} {s s' : Cfg.State} {l : Option Event} (hs :
 
 variable {n₀ : Nat}
 
+/-- **A parameter's new instance is exclusively its slot's**: the step
+entering its function binds it to a fresh block, which no other slot of
+the callee (`Priv.bindParams_inj`), no slot of an older activation and
+no older live list has. -/
+theorem bind_owned {log : List Event} {s s' : Cfg.State} {l : Option Event}
+    (hs : Cfg.Step instrSem gs E log s l s') (hP : Priv.Inv n₀ s)
+    (hL : ∀ a ∈ actsOf s, ∀ b ∈ a.live, b < (memOf s).next) (hE : Priv.Enters s s') {a' : Cfg.Act}
+    (ha' : a' ∈ actsOf s') {sl : SlotId} {b : BlockId} (hsl : a'.slots sl = some b) (hc : sl ∈ candSlots a'.fn)
+    (hle : (memOf s).next ≤ b) : ExclL b (actsOf s') := by
+  have old : ∀ x ∈ actsOf s, FreeOf b x :=
+    fun x hx => ⟨fun s h => absurd hle (Nat.not_le.mpr (slot_below hP hx h)),
+      fun hx' => absurd hle (Nat.not_le.mpr (hL x hx b hx'))⟩
+  obtain ⟨body, term, a₁, stk, m', rfl, hE⟩ := hE
+  rcases hE with ⟨dst, g, sig, args, body₀, term₀, a₀, stk₀, m₀, rfl, hstk⟩ | ⟨stk₀, m₀, ev, rfl, hstk⟩
+  · have hrest : ∀ x ∈ stk.map frameAct, FreeOf b x :=
+      fun x hx => old x (by subst hstk; simpa [actsOf, frameAct] using hx)
+    simp only [actsOf, List.mem_cons] at ha'
+    rcases ha' with rfl | ha'
+    · cases hs with
+      | call hcs =>
+        cases hcs with
+        | internal _ _ _ _ _ _ _ _ _ hbp _ _ =>
+          exact .inl ⟨⟨sl, hc, hsl, fun s' h' =>
+            Priv.bindParams_inj hbp b (fun _ h => by cases h) hle s' sl h' hsl⟩, hrest⟩
+      | op hcl => exact absurd hcl (by simp [VerifiedCC.IR.Cfg.isCall])
+      | vol hv => simp [VerifiedCC.IR.Cfg.isVol] at hv
+      | atomVol hv => simp [Instr.isAtomic] at hv
+    · exact absurd hsl ((hrest a' ha').1 sl)
+  · have hrest : ∀ x ∈ (recordEv stk₀ ev).map frameAct, FreeOf b x :=
+      fun x hx => old x (by rw [Priv.frameAct_recordEv] at hx; exact hx)
+    simp only [actsOf, List.mem_cons] at ha'
+    rw [← hstk] at hrest
+    rcases ha' with rfl | ha'
+    · cases hs with
+      | callIn _ _ hops hoa hbp _ _ =>
+        have hle' := (Priv.bindParams_slots hbp).2 sl b hsl |>.elim (fun h => by cases h) (·.2.1)
+        exact .inl ⟨⟨sl, hc, hsl, fun s' h' =>
+          Priv.bindParams_inj hbp b (fun _ h => by cases h) hle' s' sl h' hsl⟩, hrest⟩
+      | extRet =>
+        have := congrArg List.length hstk
+        simp [Priv.length_recordEv'] at this
+    · exact absurd hsl ((hrest a' ha').1 sl)
+
 /-- **A step keeps `slot_owned`.** -/
 theorem slot_owned_step {log : List Event} {s s' : Cfg.State} {l : Option Event}
     (hs : Cfg.Step instrSem gs E log s l s') (hP : Priv.Inv n₀ s)
@@ -338,7 +381,9 @@ theorem slot_owned_step {log : List Event} {s s' : Cfg.State} {l : Option Event}
   rcases Priv.slots_step hs ha' hsl with ⟨a, ha, hfn, hsl₀, -⟩ | ⟨hle, hal⟩
   · exact exclL_actsStep (slot_below hP ha hsl₀) (acts_step hs)
       (excl_iff.mp (hO b hb ⟨a, ha, sl, hsl₀, hfn ▸ hc⟩)) ⟨a', ha', sl, hc, hsl⟩
-  · obtain ⟨ss, body, term, a, stk, m, rfl⟩ := hal hc
+  · rcases hal hc with ⟨ss, body, term, a, stk, m, rfl⟩ | hE
+    rotate_left
+    · exact bind_owned hs hP hL hE ha' hsl hc hle
     have old : ∀ x ∈ actsOf (.run (.alloc ss :: body) term a stk m), ∀ s, x.slots s ≠ some b :=
       fun x hx s h => absurd hle (Nat.not_le.mpr (slot_below hP hx h))
     cases hs with

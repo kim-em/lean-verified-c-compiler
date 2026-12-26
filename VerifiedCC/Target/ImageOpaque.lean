@@ -269,7 +269,7 @@ theorem checkFile_nil_linkWith {b : ByteArray} {listing : String} {units : List 
     obtain ⟨u, hu', hpl⟩ := hours c hc
     rw [(place_ok hpl).2.2] at he
     exact hfc d hd u hu' e he hn
-  obtain ⟨L', hok, hpc, hex, hxp, hsy, hvo, hpr, hen, -, -, hcp, hct, -, -, -, hnames⟩ :=
+  obtain ⟨L', hok, hpc, hex, hxp, hsy, hvo, hpr, hen, hgot, hfix, -, -, hcp, hct, -, -, -, hnames⟩ :=
     linkWith_nil_of_link hl hallreg hlab
   obtain ⟨L'', hok', hrel⟩ := linkWith_nil_of_link_relro hl hallreg hlab (relroApart_of_one_foreign hro hone)
   rw [hok] at hok'
@@ -278,7 +278,7 @@ theorem checkFile_nil_linkWith {b : ByteArray} {listing : String} {units : List 
     simp only [stripLinked, Linked.mk.injEq, and_true]
     have hlt : L.commonTails = [] := by unfold link at hl; obtain ⟨-, rfl⟩ := ite_ok hl; rfl
     exact ⟨hpc.symm, hex.symm, hxp.symm, hen.symm, hsy.symm, hvo.symm, hrel.symm, hpr.symm, trivial, trivial, trivial,
-      hlt.trans hct.symm⟩
+      hlt.trans hct.symm, hgot.symm, hfix.symm⟩
   refine ⟨f, R, L, ours, fc, L', hp, hr, hm, hu, hfcf, hl, hok, hpc, hex, hxp, hsy, hvo, hrel, hpr, hen, hcp, hct,
     fun n => (hnames n).2.1, hF, hF.of_strip hstrip fun n s a hres => ?_⟩
   rw [(hnames n).2.1] at hres

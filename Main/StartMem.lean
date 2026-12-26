@@ -23,7 +23,10 @@ memory with every block unshared, `preMem`, `exportReach_similar`).
 `startMem_spec` proves it a `C.InitMem` of the shape `StartShape` from
 facts of the units (`BlockFacts`: linking's checks, `Bounds.alignPow2`,
 and complete, positive sizes) and of the layout (`AddrFacts`, which
-`addrFacts_of` derives from `FlatLayout.WF` and `LinkFacts`).
+`addrFacts_of` derives from `FlatLayout.WF`, the agreement of the
+layout's address bound with the C memory's, `FL.prof.addrBound ≤
+C.Mem.addrBound`, which x86-64's profile has by definition, and
+`LinkFacts`).
 `startMemPiece_of` assembles `StartMemPiece` from the pipeline, given
 the alignment of each symbol's address for its block and the mapping
 of the environment's objects. `startAlign` and `startMapped` prove both
@@ -406,9 +409,9 @@ theorem blockFor_env (ho : (blockFor S FL f₀ sh s).owner = .env) (hobj : (bloc
 end
 
 /-- The size of the startup block of `s` (as `blockFor`). -/
-noncomputable def symSize (S : Linked) (s : Sym) : Nat := (blockFor S ⟨fun _ => none, fun _ => none, 0, 0, []⟩ (fun _ => none) false s).size
+noncomputable def symSize (S : Linked) (s : Sym) : Nat := (blockFor S ⟨fun _ => none, fun _ => none, 0, 0, [], .x86_64⟩ (fun _ => none) false s).size
 /-- The alignment of the startup block of `s` (as `blockFor`). -/
-noncomputable def symAlign (S : Linked) (s : Sym) : Nat := (blockFor S ⟨fun _ => none, fun _ => none, 0, 0, []⟩ (fun _ => none) false s).align
+noncomputable def symAlign (S : Linked) (s : Sym) : Nat := (blockFor S ⟨fun _ => none, fun _ => none, 0, 0, [], .x86_64⟩ (fun _ => none) false s).align
 
 /-! ### The string literals' blocks -/
 
@@ -474,15 +477,15 @@ theorem blockAt_map {α : Type} {S : Linked} {FL FL' : Bridge.FlatLayout} {f₀ 
 
 /-- The size of the startup block of static object `b`. -/
 noncomputable def stSize (S : Linked) (b : Nat) : Nat :=
-  ((blockAt S ⟨fun _ => none, fun _ => none, 0, 0, []⟩ (fun _ => none) false b).map (·.size)).getD 0
+  ((blockAt S ⟨fun _ => none, fun _ => none, 0, 0, [], .x86_64⟩ (fun _ => none) false b).map (·.size)).getD 0
 /-- The alignment of the startup block of static object `b`. -/
 noncomputable def stAlign (S : Linked) (b : Nat) : Nat :=
-  ((blockAt S ⟨fun _ => none, fun _ => none, 0, 0, []⟩ (fun _ => none) false b).map (·.align)).getD 0
+  ((blockAt S ⟨fun _ => none, fun _ => none, 0, 0, [], .x86_64⟩ (fun _ => none) false b).map (·.align)).getD 0
 
 theorem blockAt_size {S : Linked} {FL : Bridge.FlatLayout} {f₀ : Nat → Option (BitVec 8)} {sh : Bool} {b : Nat}
     {blk : Block} (h : blockAt S FL f₀ sh b = some blk) : blk.size = stSize S b := by
   have := blockAt_map (F := (·.size)) (S := S) (b := b) (FL := FL) (f₀ := f₀) (sh := sh)
-    (FL' := ⟨fun _ => none, fun _ => none, 0, 0, []⟩) (f₀' := fun _ => none) (sh' := false)
+    (FL' := ⟨fun _ => none, fun _ => none, 0, 0, [], .x86_64⟩) (f₀' := fun _ => none) (sh' := false)
     (fun _ => blockFor_size _ _ _) (fun _ _ => rfl)
   rw [h] at this
   unfold stSize; rw [← this]; rfl
@@ -490,7 +493,7 @@ theorem blockAt_size {S : Linked} {FL : Bridge.FlatLayout} {f₀ : Nat → Optio
 theorem blockAt_align {S : Linked} {FL : Bridge.FlatLayout} {f₀ : Nat → Option (BitVec 8)} {sh : Bool} {b : Nat}
     {blk : Block} (h : blockAt S FL f₀ sh b = some blk) : blk.align = stAlign S b := by
   have := blockAt_map (F := (·.align)) (S := S) (b := b) (FL := FL) (f₀ := f₀) (sh := sh)
-    (FL' := ⟨fun _ => none, fun _ => none, 0, 0, []⟩) (f₀' := fun _ => none) (sh' := false)
+    (FL' := ⟨fun _ => none, fun _ => none, 0, 0, [], .x86_64⟩) (f₀' := fun _ => none) (sh' := false)
     (fun _ => blockFor_align _ _ _) (fun _ _ => rfl)
   rw [h] at this
   unfold stAlign; rw [← this]; rfl
@@ -680,12 +683,12 @@ structure LinkFacts (S : Linked) (gs : List IR.Cfg.Unit) (FL : Bridge.FlatLayout
     (blockFor S FL f₀ false s).isObject = true → FL.symAddr s = some a → ∀ i, i < symSize S s → (f₀ (a + i)).isSome
 
 theorem addrFacts_of {S : Linked} {gs : List IR.Cfg.Unit} {FL : Bridge.FlatLayout} {f₀ : Nat → Option (BitVec 8)}
-    (hwf : FL.WF gs) (h : LinkFacts S gs FL f₀) : AddrFacts S FL f₀ where
+    (hwf : FL.WF gs) (hab : FL.prof.addrBound ≤ Mem.addrBound) (h : LinkFacts S gs FL f₀) : AddrFacts S FL f₀ where
   addr b s hs := by
     have hm := List.mem_of_getElem? hs
     obtain ⟨a, ha⟩ := Option.isSome_iff_exists.1 (hwf.symAddr s _ (h.size b s hs) (h.statics ▸ hm))
     obtain ⟨h1, h2, -⟩ := hwf.sym s _ a (h.size b s hs) ha
-    exact ⟨a, ha, h.align b s hs a ha, h1, h2⟩
+    exact ⟨a, ha, h.align b s hs a ha, h1, Nat.le_trans h2 hab⟩
   disjoint b b' s s' a a' hne hs hs' ha ha' := by
     have hss : s ≠ s' := by
       intro e; subst e
@@ -837,7 +840,7 @@ theorem startMemPiece_of
     align := halign prof units lcs objs bases commons foreign envRet L st s₀ hP'
     envMapped b s a hs ho hobj ha i hi :=
       hmapped prof units lcs objs bases commons foreign envRet L st s₀ hP' b s a hs ho hobj ha i hi }
-  exact ⟨_, startMem_spec hB (addrFacts_of hWF hLF)⟩
+  exact ⟨_, startMem_spec hB (addrFacts_of hWF (Nat.le_refl _) hLF)⟩
 
 /-! ### The alignments and the mapping, from the link -/
 

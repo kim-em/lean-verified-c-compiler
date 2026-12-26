@@ -298,6 +298,80 @@ theorem expAddr_volStep {a : Act} {r r' : RExpr} {m m' : Mem} {ev : Event} (h : 
   cases h with
   | load _ _ hl _ hr ha => exact hab ha (expAddr_reveal hr (expAddr_loadV hl hp))
   | store _ _ _ hs _ hr ha => exact hab ha (expAddr_reveal hr (expAddr_store hs hp))
+/-- The comparison of a compare-exchange (`AtomicSame`) keeps `ExpAddr`. -/
+theorem expAddr_atomicSame {m m' : Mem} {v e r} (h : AtomicSame m v e m' r) (hp : ExpAddr m) : ExpAddr m' := by
+  cases h <;> exact hp
+
+theorem expAddr_casWriteBack {m m' : Mem} {b off size eb eoff} (h : m.CasWriteBack b off size eb eoff m') (hp : ExpAddr m) :
+    ExpAddr m' := by
+  obtain ⟨_, _, -, he, -, rfl⟩ := h
+  exact expAddr_setBytes hp he _ _
+
+theorem expAddr_atomicRMWNew {T : Target} {P : LeanCFrontend.Ast.Program} {A op} {m m' : Mem} {x y z}
+    (h : AtomicRMWNew T P A op m x y m' z) (hp : ExpAddr m) : ExpAddr m' := by
+  cases h with
+  | arith h₁ _ _ h₂ => exact expAddr_conv h₂ (expAddr_conv h₁ hp)
+  | nand h₁ _ _ _ h₂ => exact expAddr_conv h₂ (expAddr_conv h₁ hp)
+  | farith _ h₁ _ h₂ => exact expAddr_conv h₂ (expAddr_conv h₁ hp)
+  | ptrAdd => exact expAddr_commitAdd hp _ _
+  | ptrAddr h₁ h₂ => exact expAddr_conv h₂ (expAddr_conv h₁ hp)
+
+/-- An atomic operation (`AtomicStep`) keeps `ExpAddr` (docs/design/ATOMICS.md, A5-4):
+its memory effects are those of the sequential relations: the atomic
+object's read and write (`Mem.LoadV`, `Mem.Store`, the conversions), atomic
+in C (C17 5.1.2.4), and a compare-exchange's ordinary read of `*expected`
+(`Mem.Load`) and its write-back there (`CasWriteBack`, of a failure or of
+GNU's successful form), a byte copy without decoding (C17 7.17.7.4p2-4). -/
+theorem expAddr_atomicStep {X : Ctx} {r r' : RExpr} {m m' : Mem} {acc} (h : AtomicStep X r m acc r' m') (hp : ExpAddr m) :
+    ExpAddr m' := by
+  cases h with
+  | load _ _ hl => exact expAddr_loadV hl hp
+  | store _ _ _ hs => exact expAddr_store hs hp
+  | exchange _ _ hr => exact expAddr_store hr.2 (expAddr_loadV hr.1 hp)
+  | rmw _ _ hn hr => exact expAddr_store hr.2 (expAddr_atomicRMWNew hn (expAddr_loadV hr.1 hp))
+  | casOk _ _ _ _ _ hl hs hr => exact expAddr_store hr.2 (expAddr_atomicSame hs (expAddr_load hl (expAddr_loadV hr.1 hp)))
+  | casOkWB _ _ _ _ _ hl hs hw hr =>
+    exact expAddr_store hr.2 (expAddr_casWriteBack hw (expAddr_atomicSame hs (expAddr_load hl (expAddr_loadV hr.1 hp))))
+  | casFail _ _ _ _ _ hf _ hl hs _ _ hw =>
+    exact expAddr_casWriteBack hw (expAddr_atomicSame hs (expAddr_load hl (expAddr_loadV hf hp)))
+  | fence => exact hp
+  | signalFence => exact hp
+
+theorem expAddr_hitEv {a : Act} {r acc ev} {m m' : Mem} (h : HitEv L a r acc m ev m') (hp : ExpAddr m) : ExpAddr m' := by
+  cases h with
+  | load _ hr ha => exact expAddr_volAbi ha (expAddr_reveal hr hp)
+  | store _ hr ha => exact expAddr_volAbi ha (expAddr_reveal hr hp)
+  | exchange _ hr h₁ h₂ => exact expAddr_volAbi h₂ (expAddr_volAbi h₁ (expAddr_reveal hr hp))
+  | rmw hr h₁ h₂ => exact expAddr_volAbi h₂ (expAddr_volAbi h₁ (expAddr_reveal hr hp))
+  | casOk hr h₁ h₂ => exact expAddr_volAbi h₂ (expAddr_volAbi h₁ (expAddr_reveal hr hp))
+  | casFail hr ha => exact expAddr_volAbi ha (expAddr_reveal hr hp)
+
+/-- So does a volatile atomic access (`AtomicVolStep`). -/
+theorem expAddr_atomicVolStep {a : Act} {r r' : RExpr} {m m' : Mem} {ev} (h : AtomicVolStep L a r m ev r' m')
+    (hp : ExpAddr m) : ExpAddr m' := by
+  cases h with
+  | load _ ha hr hv => exact expAddr_volAbi hv (expAddr_reveal hr (expAddr_atomicStep ha hp))
+  | store _ ha hr hv => exact expAddr_volAbi hv (expAddr_reveal hr (expAddr_atomicStep ha hp))
+  | exchange _ ha hr h₁ h₂ => exact expAddr_volAbi h₂ (expAddr_volAbi h₁ (expAddr_reveal hr (expAddr_atomicStep ha hp)))
+  | hitLoad ha _ he => exact expAddr_hitEv he (expAddr_atomicStep ha hp)
+  | hitStore ha _ he => exact expAddr_hitEv he (expAddr_atomicStep ha hp)
+  | hitExchange ha _ he => exact expAddr_hitEv he (expAddr_atomicStep ha hp)
+  | hitRMW ha _ he => exact expAddr_hitEv he (expAddr_atomicStep ha hp)
+  | hitCas ha _ he => exact expAddr_hitEv he (expAddr_atomicStep ha hp)
+
+
+/-- A volatile read-modify-write (`VolRMW`) keeps `ExpAddr`: its read, the
+address revealed, the computation and the write. -/
+theorem expAddr_volRMW {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {P : LeanCFrontend.Ast.Program} {r r' : RExpr}
+    {m m' : Mem} {evs : List Event} (h : VolRMW T es P r m evs r' m') (hp : ExpAddr m) : ExpAddr m' := by
+  cases h with
+  | compound _ _ _ hl hr ha hc₁ _ _ hc₂ hs _ hb =>
+    exact expAddr_volAbi hb (expAddr_store hs (expAddr_conv hc₂ (expAddr_conv hc₁ (expAddr_volAbi ha (expAddr_reveal hr (expAddr_loadV hl hp))))))
+  | ptrCompound _ _ _ hl hr ha _ hs _ hb | ptrIncDec _ _ hl hr ha _ hs _ hb
+  | vmPtrCompound _ _ _ hl hr ha _ hs _ hb | vmPtrIncDec _ _ hl hr ha _ hs _ hb =>
+    exact expAddr_volAbi hb (expAddr_store hs (expAddr_commitAdd (expAddr_volAbi ha (expAddr_reveal hr (expAddr_loadV hl hp))) _ _))
+  | incDec _ _ _ _ _ hl hr ha _ hs _ hb =>
+    exact expAddr_volAbi hb (expAddr_store hs (expAddr_volAbi ha (expAddr_reveal hr (expAddr_loadV hl hp))))
 
 /-- **The redex steps** keep `FunBlocks`: every function block stays the
 link definition of its symbol or an environment one. -/

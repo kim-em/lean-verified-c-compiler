@@ -972,7 +972,7 @@ theorem OpReach.asgCallCmp (hIK : IKeep I K) {log₀ : List Event} {y : Int} (hk
   subst M log
   refine (reach_acEnter hc hw hkc hk hlv hfs hv (by rw [hBv]; rfl) hav hIK hI).bind ?_
   rintro _ ⟨kl, kb, fp, hpe, hb, hta, hfp, rfl⟩
-  refine hS log₀ Q m₀ _ vs hstk (hIK _ _ log₀ m₀ _ rfl rfl (Kept.pushArgs hk.fit hk.ok hK) hI) hk.ok hpre
+  refine hS log₀ Q m₀ _ vs hstk (hIK _ _ log₀ m₀ _ rfl rfl (Kept.pushArgs hk.fit hk.ok.fresh hK) hI) hk.ok hpre
     fun k' m₂ a' w' log' hI' hfn hu hok₂ hpo => ?_
   obtain ⟨z, rfl⟩ := hint _ _ _ hpo
   have hcore : PlugRet (.op (.cmp o kc (asgGE lhs f es fty gen tyg catg lg ty cat loc) B fe) tyc

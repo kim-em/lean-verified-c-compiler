@@ -69,8 +69,8 @@ def HConv (k : ConvKind) (e : Ast.Expr) : Prop :=
 
 /-- **The expressions of the engine's fragment**: integer constants,
 variables, lvalue conversions, array decay, integer conversions,
-arithmetic, comparisons, unary operators, `!`, pointer arithmetic and
-`*`. (No member, `&`, pointer difference, pointer conversion or string
+arithmetic, comparisons, unary operators, `!`, pointer arithmetic, `*`,
+members and `&`. (No pointer difference, pointer conversion or string
 literal.) -/
 inductive HFrag : Ast.Expr → Prop
   | intConst {v ty cat loc} : HFrag (.mk (.intConst v) ty cat loc)
@@ -82,6 +82,8 @@ inductive HFrag : Ast.Expr → Prop
   | logNot {a ty cat loc} : HFrag a → HFrag (.mk (.logNot a) ty cat loc)
   | ptrAdd {a i sz sub ty cat loc} : HFrag a → HFrag i → HFrag (.mk (.ptrAdd a i sz sub) ty cat loc)
   | deref {p sb ty cat loc} : HFrag p → HFrag (.mk (.deref p sb) ty cat loc)
+  | member {e c i ty cat loc} : HFrag e → HFrag (.mk (.member e c i) ty cat loc)
+  | addrOf {e ty cat loc} : HFrag e → HFrag (.mk (.addrOf e) ty cat loc)
 
 /-- **A node of the fragment**, with its operands. -/
 def HNode (n : ExprNode) : Prop := ∃ ty cat loc, HFrag (.mk n ty cat loc)

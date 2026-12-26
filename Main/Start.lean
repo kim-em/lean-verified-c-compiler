@@ -251,7 +251,7 @@ theorem bridgeInit_of_pieces (h1 : StartMemPiece) (h2 : StartBlocksPiece) (h3 : 
   have hWF := layout_wf hp hb hbs hlo hld
     (Proof.Emit.layoutGaps_of he hlen hb hbs hf hlo hld hI hce (Proof.Emit.globalAlign_of he hlen hb hbs hal hlo hld hI hce)
       (vols_in hp hb hbs hf hl hwf hld hos))
-  exact Bridge.init hWF (startMem_pin hp hWF (h2 prof units lcs objs bases commons foreign envRet L st s₀ m hP hm₀ hsh))
+  exact Bridge.init hWF (Nat.le_refl _) (startMem_pin hp hWF (h2 prof units lcs objs bases commons foreign envRet L st s₀ m hP hm₀ hsh))
     (h3 prof units lcs objs bases commons foreign envRet L st s₀ m hP hm₀ hsh hok.1) (stack_of_loaded hld)
 
 /-- **The link's facts on the commons** (`Chain.links`), proved after

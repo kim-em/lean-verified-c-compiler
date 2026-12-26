@@ -261,6 +261,28 @@ structure Component where
   foreign objects name the loader's data objects, or a section's
   `__start_`/`__stop_` bounds). -/
   extSyms : List Label := []
+  /-- For the linker's `.got` (a foreign component), the candidate GOT
+  slots (docs/design/CODE-MODELS.md, section 11): metadata giving each
+  name a slot is for, with the slot's load address; the slot is the 8
+  bytes from it. That the loader fills a slot with the address of its
+  name is no fact of this field: a later load premise states it, for the
+  kept slots. `linkWith` and `link` keep in `Linked.got` the slots that
+  pass the slot rules (`gotKept`, `Component.gotSlotBad`) and drop the
+  rest, both slots of a clash. A dropped slot adds no link error and no
+  premise about any byte: the 8 bytes at its candidate address (in
+  whatever piece holds them, or none), like the bytes of the name it is
+  for, stay under the ordinary rules of pieces and the loader. Default
+  `[]`. -/
+  gotSlots : List (Label × Nat) := []
+  /-- Metadata for the linker's component: the output is an executable
+  loaded at its link-time address (`ET_EXEC`). There `ld` may relax an
+  eligible GOT load of a name the image defines, whose address fits a
+  sign-extended 32-bit immediate, to a `mov` of the address as an
+  immediate rather than the PC-relative `lea` of a PIE or a shared
+  object (section 11); nothing reads the flag yet. Default `false`. The
+  link sets `Linked.fixedLoad` when any component has it
+  (`cs.any (·.fixedLoad)`). -/
+  fixedLoad : Bool := false
 
 namespace Component
 
@@ -589,6 +611,18 @@ structure Linked where
   common allocation whose nonforeign prefix is nonempty (a wholly
   foreign allocation is not one). -/
   commonTails : List (Nat × Nat) := []
+  /-- The GOT slots of the link that pass the slot rules (`gotKept`, in
+  link order): each name with its slot's address. In the result of a
+  successful `link` or `linkWith` the names are distinct and the slots
+  apart (`LinkWithFacts.gotKept_pairwise`); a `Linked` built directly
+  need not be. -/
+  got : List (Label × Nat) := []
+  /-- The aggregate of the components' supplied output-kind metadata
+  (`cs.any (·.fixedLoad)`, `Component.fixedLoad`): `true` when some
+  component says the output is an `ET_EXEC` loaded at its link-time
+  address. The default `false` claims nothing (an `ET_EXEC` whose reader
+  supplies no flag has it too), and nothing reads it yet. -/
+  fixedLoad : Bool := false
 
 /-! ## Symbol resolution -/
 
@@ -1174,6 +1208,41 @@ theorem labelFrom_freshLabel (ds : List SDir) (a : Int64) : Linked.labelFrom (fr
       | _ => rfl
     rw [hd]; exact ih _ (by omega)
 
+/-- The candidate GOT slots of the components (`Component.gotSlots`), in
+link order, before the slot rules (`gotKept`) drop any. -/
+def gotOf (cs : List Component) : List (Label × Nat) := cs.flatMap (·.gotSlots)
+
+/-- Whether the GOT slot `(n, a)` of component `c` breaks a slot rule
+(`gotKept`), `all` the link's candidate slots (`gotOf`, before any is
+dropped) and `ours` the names of our units (their definition rows and
+their labels): `c` is one of our units, `[a, a + 8)` is not inside one
+of `c`'s own `.data` pieces (a single piece, as given, before erasure),
+another candidate slot of the link is for `n` too or meets `[a, a + 8)`
+(the slot itself is one of `all`, so more than one means another; a
+slot listed twice counts twice), or `n` is one of `ours`. A rule of two
+slots breaks for both. -/
+def Component.gotSlotBad (c : Component) (all : List (Label × Nat)) (ours : List Label) (n : Label) (a : Nat) : Bool :=
+  !c.foreign ||
+    !(c.pieces.any fun p => p.kind == .data && decide (p.base ≤ a) && decide (a + 8 ≤ p.hi)) ||
+    decide ((all.filter fun s => s.1 == n || (decide (a < s.2 + 8) && decide (s.2 < a + 8))).length > 1) ||
+    ours.contains n
+
+/-- **The kept GOT slots** (`Linked.got`; docs/design/CODE-MODELS.md,
+section 11): the candidate slots of the components (`gotOf`) that break
+no slot rule (`Component.gotSlotBad`), in link order. A slot that breaks
+one is dropped, not refused: it adds no link error (the link may still
+fail for another reason) and no premise about any byte, neither the 8
+bytes at its candidate address nor those of the name it is for. A slot of a clash of two (two slots that meet, or two for one
+name) is dropped with the other, so the kept slots are for distinct
+names and pairwise apart (`LinkWithFacts.gotKept_pairwise`). A name of
+our units keeps no slot. A link with no candidate reads none of our
+units' names. -/
+def gotKept (cs : List Component) : List (Label × Nat) :=
+  let all := gotOf cs
+  if all.isEmpty then [] else
+    let ours := (cs.filter (!·.foreign)).flatMap fun c => c.defs.map (·.name) ++ c.labels
+    cs.flatMap fun c => c.gotSlots.filter fun s => !c.gotSlotBad all ours s.1 s.2
+
 /-- **Static linking, as the model sees it.** Resolve the components'
 symbols (`winner`), erase preempted definitions, place the pieces in
 address order, and take as the boundary the foreign functions with an
@@ -1211,7 +1280,9 @@ def link (cs : List Component) (envRet : Label) (prof : Profile := .exe) : Excep
       symbols := wins.map (·.2)
       vols := (cs.filter (!·.foreign)).flatMap Component.ownVols
       relro := []
-      profile := prof }
+      profile := prof
+      got := gotKept cs
+      fixedLoad := cs.any (·.fixedLoad) }
   let env := if prof == .lib || pieces.any fun p => p.foreign && p.kind == .text && envRet ∈ p.labels then []
     else [LinkError.envRet envRet]
   let noArity := ((cs.filter (!·.foreign)).flatMap Component.mentions).eraseDups.filterMap fun l =>
@@ -1428,7 +1499,9 @@ def linkWith (commons : List (Label × Nat)) (cs : List Component) (envRet : Lab
       inputs := linkInputs cs
       owners := placed.map (·.2)
       commonPieces := cps
-      commonTails := allocs.flatMap fun (_, s, o, b) => commonTailFor s o b }
+      commonTails := allocs.flatMap fun (_, s, o, b) => commonTailFor s o b
+      got := gotKept cs
+      fixedLoad := cs.any (·.fixedLoad) }
   let env := if prof == .lib || L.pieces.any fun p => p.foreign && p.kind == .text && envRet ∈ p.labels then []
     else [LinkError.envRet envRet]
   let noArity := ((cs.filter (!·.foreign)).flatMap Component.mentions).eraseDups.filterMap fun l =>

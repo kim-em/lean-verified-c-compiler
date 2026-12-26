@@ -301,7 +301,9 @@ def linkWithL0 (commons : List (Label × Nat)) (cs : List Component) (envRet : L
     inputs := linkInputs cs
     owners := placed.map (·.2)
     commonPieces := cps
-    commonTails := allocs.flatMap fun (_, s, o, b) => commonTailFor s o b }
+    commonTails := allocs.flatMap fun (_, s, o, b) => commonTailFor s o b
+    got := gotKept cs
+    fixedLoad := cs.any (·.fixedLoad) }
 
 def multiErrsW (cs : List Component) : List LinkError :=
   let names := (cs.flatMap (·.defs)).map (·.name) |>.eraseDups
@@ -365,6 +367,82 @@ theorem linkWith_ok {commons : List (Label × Nat)} {cs : List Component} {envRe
       exact ⟨List.isEmpty_iff.mp hb, List.isEmpty_iff.mp he, h.symm⟩
     · simp [he] at h
   · simp [hb] at h
+
+/-- A link of components that carry no GOT slots has no GOT. -/
+theorem gotKept_eq_nil {cs : List Component} (h : ∀ c ∈ cs, c.gotSlots = []) : gotKept cs = [] := by
+  have hg : gotOf cs = [] := by
+    simp only [gotOf, List.flatMap_eq_nil_iff]
+    exact h
+  simp [gotKept, hg]
+
+/-- **A GOT-free `linkWith` has no GOT** (for links with no candidate
+GOT slots and no `fixedLoad` component): its `got` is empty and its
+`fixedLoad` false. That this leaves the link's behaviour as before the
+fields existed is because no check and no model reads them (TRUST.md,
+*A foreign component's GOT slots*), not a conclusion of this lemma. -/
+theorem linkWith_got_free {commons : List (Label × Nat)} {cs : List Component} {envRet : Label} {prof : Profile}
+    {L : Linked} (h : linkWith commons cs envRet prof = .ok L) (hg : ∀ c ∈ cs, c.gotSlots = [])
+    (hf : ∀ c ∈ cs, c.fixedLoad = false) : L.got = [] ∧ L.fixedLoad = false := by
+  rw [(linkWith_ok h).2.2]
+  refine ⟨gotKept_eq_nil hg, ?_⟩
+  show cs.any (·.fixedLoad) = false
+  simpa using hf
+
+/-- Two entries of a sublist `K` of `l` with the reflexive `p` are apart
+when every entry `a` of `K` has at most one entry of `l` with `p a`
+(itself). -/
+theorem pairwise_of_filter_le_one {α : Type} {K l : List α} (p : α → α → Bool) (hrefl : ∀ a, p a a = true)
+    (hsub : K.Sublist l) (h : ∀ a ∈ K, (l.filter (p a)).length ≤ 1) : K.Pairwise fun a b => p a b = false := by
+  rw [List.pairwise_iff_forall_sublist]
+  intro a b hab
+  cases hp : p a b with
+  | false => rfl
+  | true =>
+    have h2 : ([a, b].filter (p a)).Sublist (l.filter (p a)) := (hab.trans hsub).filter (p a)
+    simp only [List.filter_cons, hrefl a, hp, ↓reduceIte, List.filter_nil] at h2
+    have := h a (hab.subset (List.mem_cons_self ..))
+    have := h2.length_le
+    simp at this
+    omega
+
+theorem flatMap_filter_sublist {α β : Type} (g : α → List β) (f : α → β → Bool) :
+    ∀ l : List α, (l.flatMap fun c => (g c).filter (f c)).Sublist (l.flatMap g)
+  | [] => List.Sublist.slnil
+  | c :: l => by
+    simp only [List.flatMap_cons]
+    exact (List.filter_sublist).append (flatMap_filter_sublist g f l)
+
+/-- **The kept GOT slots are for distinct names and pairwise apart**
+(`gotKept`): a slot of a clash of two, for one name or meeting, is
+dropped with the other, so no two kept slots clash. Proved from the
+slot rule (`Component.gotSlotBad`), not assumed. -/
+theorem gotKept_pairwise (cs : List Component) :
+    (gotKept cs).Pairwise fun s t => s.1 ≠ t.1 ∧ (s.2 + 8 ≤ t.2 ∨ t.2 + 8 ≤ s.2) := by
+  let p : Label × Nat → Label × Nat → Bool := fun x y => y.1 == x.1 || (decide (x.2 < y.2 + 8) && decide (y.2 < x.2 + 8))
+  have hrefl : ∀ a, p a a = true := by intro a; simp [p]
+  simp only [gotKept]
+  split
+  · exact List.Pairwise.nil
+  refine (pairwise_of_filter_le_one p hrefl (flatMap_filter_sublist _ _ cs) ?_).imp ?_
+  · intro a ha
+    obtain ⟨c, -, hac⟩ := List.mem_flatMap.mp ha
+    have hbad := (List.mem_filter.mp hac).2
+    simp only [Component.gotSlotBad, Bool.not_or, Bool.and_eq_true, Bool.not_not, decide_eq_false_iff_not,
+      Bool.not_eq_true'] at hbad
+    have := hbad.1.2
+    simp only [Nat.not_lt] at this
+    exact this
+  · intro a b hab
+    simp only [p, Bool.or_eq_false_iff, beq_eq_false_iff_ne, Bool.and_eq_false_iff, decide_eq_false_iff_not] at hab
+    exact ⟨fun h => hab.1 h.symm, by omega⟩
+
+/-- **The GOT of a successful `linkWith`** is for distinct names, its
+slots pairwise apart (`gotKept_pairwise`). -/
+theorem linkWith_got_pairwise {commons : List (Label × Nat)} {cs : List Component} {envRet : Label}
+    {prof : Profile} {L : Linked} (h : linkWith commons cs envRet prof = .ok L) :
+    L.got.Pairwise fun s t => s.1 ≠ t.1 ∧ (s.2 + 8 ≤ t.2 ∨ t.2 + 8 ≤ s.2) := by
+  rw [(linkWith_ok h).2.2]
+  exact gotKept_pairwise cs
 
 /-- **A successful `linkWith` keeps its input definitions.** -/
 theorem linkWith_inputs {commons : List (Label × Nat)} {cs : List Component} {envRet : Label} {prof : Profile}
@@ -625,7 +703,9 @@ def linkL0P (cs : List Component) (envRet : Label) (prof : Profile) : Linked :=
     symbols := wins.map (·.2)
     vols := (cs.filter (!·.foreign)).flatMap Component.ownVols
     relro := []
-    profile := prof }
+    profile := prof
+    got := gotKept cs
+    fixedLoad := cs.any (·.fixedLoad) }
 
 def linkErrsP (cs : List Component) (envRet : Label) (prof : Profile) : List LinkError :=
   let names := (cs.flatMap (·.defs)).map (·.name) |>.eraseDups
@@ -796,6 +876,7 @@ theorem linkWith_nil_of_link {envRet : Label} {prof : Profile} {L : Linked}
     ∃ L', linkWith [] cs envRet prof = .ok L' ∧
       L'.pieces = L.pieces ∧ L'.externs = L.externs ∧ L'.exported = L.exported ∧
       L'.symbols = L.symbols ∧ L'.vols = L.vols ∧ L'.profile = L.profile ∧ L'.envRet = L.envRet ∧
+      L'.got = L.got ∧ L'.fixedLoad = L.fixedLoad ∧
       L'.wfErrors = L.wfErrors ∧ L'.addr = L.addr ∧
       L'.commonPieces = [] ∧ L'.commonTails = [] ∧ L'.inputs = linkInputs cs ∧
       L'.owners.length = L'.pieces.length ∧
@@ -964,7 +1045,7 @@ theorem linkWith_nil_of_link {envRet : Label} {prof : Profile} {L : Linked}
     · rw [readOnlyObjects_congr hpieces]; exact hroE
   have hok : linkWith [] cs envRet prof = .ok (linkWithL [] cs envRet prof) := by
     rw [linkWith_eq, badCommons_nil hreg, hErrs]; rfl
-  refine ⟨_, hok, hpieces, hext, hexp, hsym, rfl, rfl, ?_, ?_, ?_, ?_, ?_, rfl, ?_, ?_, ?_⟩
+  refine ⟨_, hok, hpieces, hext, hexp, hsym, rfl, rfl, ?_, rfl, rfl, ?_, ?_, ?_, ?_, rfl, ?_, ?_, ?_⟩
   · show (if prof == .lib then freshLabel (linkWithL0 [] cs envRet prof).exe.program else envRet) =
       (if prof == .lib then freshLabel (linkL0P cs envRet prof).exe.program else envRet)
     rw [exe_congr hpieces]
@@ -1002,7 +1083,7 @@ theorem linkWith_nil_of_link_relro {envRet : Label} {prof : Profile} {L : Linked
     (h : link cs envRet prof = .ok L) (hreg : AllRegular cs) (hlab : DupLabelsKept cs)
     (hdis : RelroApartFromForeign cs) :
     ∃ L', linkWith [] cs envRet prof = .ok L' ∧ L'.relro = L.relro := by
-  obtain ⟨L', hok, hp, -, -, -, -, -, -, -, -, hcp, -⟩ := linkWith_nil_of_link h hreg hlab
+  obtain ⟨L', hok, hp, -, -, -, -, -, -, -, -, -, -, hcp, -⟩ := linkWith_nil_of_link h hreg hlab
   refine ⟨L', hok, ?_⟩
   have hL' := (linkWith_ok hok).2.2
   subst hL'

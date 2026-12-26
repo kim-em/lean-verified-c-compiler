@@ -373,4 +373,114 @@ theorem run_fltConvFresh {t : Sty} {v : AExpr} {s a s'} (h : (fltConvFresh t v).
       obtain ⟨rfl, rfl⟩ := run_pure h
       exact ⟨_, .fconv, rfl, by rw [hn₂, hn₁], Em.push (by rw [ho₂, ho₁])⟩
 
+/-! ### The bit-field accesses (docs/design/BITFIELDS.md, BF-4a) -/
+
+theorem ArithR.int_res {op : ArithOp} {w s} {e : Expr (.int w s)} {b r} (h : ArithR op ⟨.int w s, e⟩ b r) :
+    ∃ er : Expr (.int w s), r = ⟨.int w s, er⟩ := by
+  cases h <;> exact ⟨_, rfl⟩
+
+
+theorem run_bfLoadI {a : Expr .ptr} {bf sz w sg} {s r s'} (h : (bfLoadI a bf sz w sg).run s = .ok (r, s')) :
+    r = ⟨.int w sg, .temp ⟨s.next⟩⟩ ∧ s'.next = s.next + 1 ∧
+      Em s s' [.instr (.bfload (⟨s.next⟩ : Temp (.int w sg)) a bf sz)] := by
+  unfold bfLoadI at h
+  obtain ⟨x, s₁, h₁, h⟩ := run_bind h
+  obtain ⟨rfl, hn₁, ho₁⟩ := run_fresh h₁
+  obtain ⟨u, s₂, h₂, h⟩ := run_bind h
+  obtain ⟨hn₂, ho₂⟩ := run_emitI h₂
+  obtain ⟨rfl, rfl⟩ := run_pure h
+  exact ⟨rfl, by rw [hn₂, hn₁], Em.push (by rw [ho₂, ho₁])⟩
+
+theorem run_bfStoreI {w sg} {a : Expr .ptr} {v : Expr (.int w sg)} {bf sz} {s r s'}
+    (h : (bfStoreI a v bf sz).run s = .ok (r, s')) :
+    r = ⟨.int w sg, .temp ⟨s.next⟩⟩ ∧ s'.next = s.next + 1 ∧
+      Em s s' [.instr (.bfstore a v bf sz false), .instr (.bfload (⟨s.next⟩ : Temp (.int w sg)) a bf sz)] := by
+  unfold bfStoreI at h
+  obtain ⟨u, s₁, h₁, h⟩ := run_bind h
+  obtain ⟨hn₁, ho₁⟩ := run_emitI h₁
+  obtain ⟨rfl, hn, hem⟩ := run_bfLoadI h
+  rw [hn₁] at hn hem ⊢
+  exact ⟨rfl, hn, (Em.push ho₁).trans hem⟩
+
+theorem run_bfCompoundI {T a bf sz w sg op k tc vr} {s r s'}
+    (h : (bfCompoundI T a bf sz w sg op k tc vr).run s = .ok (r, s')) :
+    ∃ wc sc er, tc = .int wc sc ∧ KindR k (.int wc sc) ∧ ArithR op ⟨.int wc sc, .temp ⟨s.next + 1⟩⟩ vr ⟨.int wc sc, er⟩ ∧
+      r = ⟨.int w sg, .temp ⟨s.next + 4⟩⟩ ∧ s'.next = s.next + 5 ∧
+      Em s s' [.instr (.bfload (⟨s.next⟩ : Temp (.int w sg)) a bf sz),
+          .instr (.set (⟨s.next + 1⟩ : Temp (.int wc sc)) (.conv (.temp (⟨s.next⟩ : Temp (.int w sg))))),
+          .instr (.set (⟨s.next + 2⟩ : Temp (.int wc sc)) er),
+          .instr (.set (⟨s.next + 3⟩ : Temp (.int w sg)) (.conv (.temp (⟨s.next + 2⟩ : Temp (.int wc sc))))),
+          .instr (.bfstore a (.temp (⟨s.next + 3⟩ : Temp (.int w sg))) bf sz false),
+          .instr (.bfload (⟨s.next + 4⟩ : Temp (.int w sg)) a bf sz)] := by
+  unfold bfCompoundI at h
+  split at h
+  · rename_i wc sc
+    obtain ⟨x, s₁, h₁, k1⟩ := run_bind h
+    obtain ⟨rfl, hn₁, hem₁⟩ := run_bfLoadI h₁
+    obtain ⟨y, s₂, h₂, k2⟩ := run_bind k1
+    obtain ⟨w₁, sg₁, e₁, w₂, sg₂, hx, ht, rfl, hn₂, hem₂⟩ := run_convFresh h₂
+    cases hx; cases ht
+    obtain ⟨u, s₃, h₃, k3⟩ := run_bind k2
+    obtain ⟨hk, rfl⟩ := run_checkKind h₃
+    obtain ⟨ar, s₄, h₄, k4⟩ := run_bind k3
+    obtain ⟨har, rfl⟩ := run_arithExpr h₄
+    obtain ⟨er, rfl⟩ := har.int_res
+    obtain ⟨z, s₅, h₅, k5⟩ := run_bind k4
+    obtain ⟨rfl, hn₅, hem₅⟩ := run_setFresh h₅
+    obtain ⟨z', s₆, h₆, k6⟩ := run_bind k5
+    obtain ⟨w₃, sg₃, e₃, w₄, sg₄, hz, ht₄, rfl, hn₆, hem₆⟩ := run_convFresh h₆
+    cases hz; cases ht₄
+    obtain ⟨v, s₇, h₇, k7⟩ := run_bind k6
+    obtain ⟨hv, rfl⟩ := run_asTy h₇
+    cases hv
+    obtain ⟨rfl, hn₈, hem₈⟩ := run_bfStoreI k7
+    rw [hn₁] at har
+    refine ⟨_, _, _, rfl, hk, har, by simp only [hn₆, hn₅, hn₂, hn₁], by simp only [hn₈, hn₆, hn₅, hn₂, hn₁], ?_⟩
+    refine Em.eq ((((hem₁.trans hem₂).trans hem₅).trans hem₆).trans hem₈) ?_
+    simp only [hn₁, hn₂, hn₅, hn₆, List.cons_append, List.nil_append, Nat.add_assoc, Nat.reduceAdd]
+  · exact (run_fail h).elim
+
+theorem run_bfIncDecI {T a bf sz w sg pre inc k tc} {s r s'}
+    (h : (bfIncDecI T a bf sz w sg pre inc k tc).run s = .ok (r, s')) :
+    ∃ wc sc, tc = .int wc sc ∧ KindR k (.int wc sc) ∧
+      r = (if pre then ⟨.int w sg, .temp ⟨s.next + 4⟩⟩ else ⟨.int w sg, .temp ⟨s.next⟩⟩) ∧ s'.next = s.next + 5 ∧
+      Em s s' [.instr (.bfload (⟨s.next⟩ : Temp (.int w sg)) a bf sz),
+          .instr (.set (⟨s.next + 1⟩ : Temp (.int wc sc)) (.conv (.temp (⟨s.next⟩ : Temp (.int w sg))))),
+          .instr (.set (⟨s.next + 2⟩ : Temp (.int wc sc))
+            (.bin (if inc then .add else .sub) (.temp ⟨s.next + 1⟩) (constOf wc sc 1))),
+          .instr (.set (⟨s.next + 3⟩ : Temp (.int w sg)) (.conv (.temp (⟨s.next + 2⟩ : Temp (.int wc sc))))),
+          .instr (.bfstore a (.temp (⟨s.next + 3⟩ : Temp (.int w sg))) bf sz false),
+          .instr (.bfload (⟨s.next + 4⟩ : Temp (.int w sg)) a bf sz)] := by
+  unfold bfIncDecI at h
+  split at h
+  · rename_i wc sc
+    obtain ⟨x, s₁, h₁, k1⟩ := run_bind h
+    obtain ⟨rfl, hn₁, hem₁⟩ := run_bfLoadI h₁
+    obtain ⟨y, s₂, h₂, k2⟩ := run_bind k1
+    obtain ⟨w₁, sg₁, e₁, w₂, sg₂, hx, ht, rfl, hn₂, hem₂⟩ := run_convFresh h₂
+    cases hx; cases ht
+    obtain ⟨u, s₃, h₃, k3⟩ := run_bind k2
+    obtain ⟨hk, rfl⟩ := run_checkKind h₃
+    obtain ⟨ai, s₄, h₄, k4⟩ := run_bind k3
+    obtain ⟨hai, rfl⟩ := run_asInt h₄
+    obtain ⟨w₅, sg₅, e₅⟩ := ai
+    simp only at hai
+    obtain ⟨⟨⟩, ⟨⟩⟩ : w₅ = wc ∧ sg₅ = sc := by cases hai; exact ⟨rfl, rfl⟩
+    cases hai
+    obtain ⟨z, s₅, h₅, k5⟩ := run_bind k4
+    obtain ⟨rfl, hn₅, hem₅⟩ := run_setFresh h₅
+    obtain ⟨z', s₆, h₆, k6⟩ := run_bind k5
+    obtain ⟨w₃, sg₃, e₃, w₄, sg₄, hz, ht₄, rfl, hn₆, hem₆⟩ := run_convFresh h₆
+    cases hz; cases ht₄
+    obtain ⟨v, s₇, h₇, k7⟩ := run_bind k6
+    obtain ⟨hv, rfl⟩ := run_asTy h₇
+    cases hv
+    obtain ⟨nv, s₈, h₈, k8⟩ := run_bind k7
+    obtain ⟨rfl, hn₈, hem₈⟩ := run_bfStoreI h₈
+    obtain ⟨rfl, rfl⟩ := run_pure k8
+    refine ⟨_, _, rfl, hk, by simp only [hn₆, hn₅, hn₂, hn₁], by simp only [hn₈, hn₆, hn₅, hn₂, hn₁], ?_⟩
+    refine Em.eq ((((hem₁.trans hem₂).trans hem₅).trans hem₆).trans hem₈) ?_
+    simp only [hn₁, hn₂, hn₅, hn₆, List.cons_append, List.nil_append, Nat.add_assoc, Nat.reduceAdd]
+  · exact (run_fail h).elim
+
 end VerifiedCC.Proof.Lower
