@@ -158,7 +158,7 @@ lvalue of each, and `NodeOK`'s `VolOK` is a load or an assignment). A
 volatile load or assignment is one (iii-2b); a read-modify-write is
 admitted by iii-3. -/
 theorem ge_not_volRMWNode {L : C.Linked} {a : C.Act} {n : ExprNode} {ty : QualType} {c : ValueCat} {l : SrcPos}
-    (h : Progress.GE L a (.mk n ty c l)) (hv : VolRMWNode n) : False := by
+    {bf : Bool} (h : Progress.GEAt L a bf (.mk n ty c l)) (hv : VolRMWNode n) : False := by
   cases h with
   | node _ hn _ _ =>
     unfold VolRMWNode at hv

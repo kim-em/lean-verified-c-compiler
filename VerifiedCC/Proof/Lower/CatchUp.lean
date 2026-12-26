@@ -29,7 +29,8 @@ through its operands.
 
 The facts this uses: the lowered activation's slots and symbols are the
 C activation's objects (`AtomR`), C's expression has a rule everywhere
-(`Progress.GR`), and its source parts have the typing facts of `Typed`
+(`Progress.GRAt` at the same `bf` as the typing; `Progress.GR` at
+`bf := false`), and its source parts have the typing facts of `Typed`
 at the flags `fl` (floats), `vl` (`vla`) and `vo` (`vol`) (`TRAt`,
 `SrcTAt`; for the range of an integer constant). `TR` and `SrcT` are
 the instances at `fl`, `vl` and `vo` all `false`. The catch-up on an
@@ -680,8 +681,12 @@ theorem cu_castPtr {cf fe : Bool} {rp} {e ty k p} (hn : C.NodeInSlice L.target (
 
 /-! ### Inversions -/
 
-theorem ge_node {nd ty c l es} (hg : GE L a (.mk nd ty c l)) (hk : C.kidsOf nd = some es) :
-    NodeOK L.target (L.comps a.unit) (L.enums a.unit) nd ty ∧ (∀ e ∈ es, GE L a e) ∧ ∀ e ∈ seqRest nd, GE L a e := by
+/-- A node is no bit-field designator, or `bf` is `false`. -/
+macro "bf_nb_tac" : tactic => `(tactic| first | (intro _ _ _ _ h; cases h; done) | (intro h; cases h; done))
+
+theorem ge_node {bf : Bool} {nd ty c l es} (hg : GEAt L a bf (.mk nd ty c l)) (hk : C.kidsOf nd = some es)
+    (hnb : bf = true → ∀ x c i, nd ≠ .bitField x c i := by bf_nb_tac) :
+    NodeOK L.target (L.comps a.unit) (L.enums a.unit) nd ty ∧ (∀ e ∈ es, GEAt L a bf e) ∧ ∀ e ∈ seqRest nd, GEAt L a bf e := by
   cases hg with
   | localVar => simp [C.kidsOf] at hk
   | floatConst => simp [C.kidsOf] at hk
@@ -692,11 +697,11 @@ theorem ge_node {nd ty c l es} (hg : GE L a (.mk nd ty c l)) (hk : C.kidsOf nd =
   | alignofType => simp [C.kidsOf] at hk
   | node hk' hn hes hseq => rw [hk] at hk'; cases hk'; exact ⟨hn, hes, hseq⟩
   | vm hk' => cases nd <;> simp [C.vmKids, C.kidsOf] at hk hk'
-  | bitField h => cases h
+  | bitField hb => exact absurd rfl (hnb hb _ _ _)
 
 /-- The operands of a variably modified node (`C.vmKids`) are `GE`
 (`GEAt.vm`). -/
-theorem ge_vm {nd ty c l es} (hg : GE L a (.mk nd ty c l)) (hk : C.vmKids nd = some es) : ∀ e ∈ es, GE L a e := by
+theorem ge_vm {bf : Bool} {nd ty c l es} (hg : GEAt L a bf (.mk nd ty c l)) (hk : C.vmKids nd = some es) : ∀ e ∈ es, GEAt L a bf e := by
   cases hg with
   | node hk' => cases nd <;> simp [C.vmKids, C.kidsOf] at hk hk'
   | vm hk' _ hes => rw [hk] at hk'; cases hk'; exact hes
@@ -704,12 +709,12 @@ theorem ge_vm {nd ty c l es} (hg : GE L a (.mk nd ty c l)) (hk : C.vmKids nd = s
 
 /-- The operands of a volatile access a source node unfolds to are of
 its shape (`GEAt.node`, `VolKids`). -/
-theorem ge_node_vol {nd ty c l es} (hg : GE L a (.mk nd ty c l)) (hk : C.kidsOf nd = some es) :
+theorem ge_node_vol {bf : Bool} {nd ty c l es} (hg : GEAt L a bf (.mk nd ty c l)) (hk : C.kidsOf nd = some es) :
     VolOK L.target (L.enums a.unit) nd ty → VolKids nd (es.map .src) := by
   cases hg with
   | node hk' _ _ _ hv => rw [hk] at hk'; cases hk'; exact hv
   | vm hk' => cases nd <;> simp [C.vmKids, C.kidsOf] at hk hk'
-  | bitField h => cases h
+  | bitField => intro h; simp [VolOK] at h
   | _ => simp [C.kidsOf] at hk
 
 theorem nodeOK_slice {T : Target} {cs : Array Ast.Composite} {es : Array Ast.EnumInfo} {n ty} (h : NodeOK T cs es n ty)
@@ -739,17 +744,24 @@ theorem not_aggSrcT_conv {am bf : Bool} {Y : Typed.Ctx} {fl vl vo : Bool} {ck e 
   simp only [Ast.Expr.mk.injEq, ExprNode.conv.injEq] at he
   exact h he.1.1
 
-theorem gr_op {n ty kids} (h : GR L a (.op n ty kids)) :
-    NodeOK L.target (L.comps a.unit) (L.enums a.unit) n ty ∧ (∀ e ∈ seqRest n, GE L a e) ∧ ∀ k ∈ kids, GR L a k := by
+theorem gr_op {bf : Bool} {n ty kids} (h : GRAt L a bf (.op n ty kids))
+    (hnb : bf = true → ∀ x c i, n ≠ .bitField x c i := by bf_nb_tac) :
+    NodeOK L.target (L.comps a.unit) (L.enums a.unit) n ty ∧ (∀ e ∈ seqRest n, GEAt L a bf e) ∧ ∀ k ∈ kids, GRAt L a bf k := by
   cases h with
   | op h₁ h₂ h₃ => exact ⟨h₁, h₂, h₃⟩
-  | bfd h => cases h
+  | bfd hb => exact absurd rfl (hnb hb _ _ _)
 
-theorem gr_seqd {n ty fp r} (h : GR L a (.seqd n ty fp r)) : GR L a r := by
+/-- The operands of a node are `GRAt`, a bit-field designator's too. -/
+theorem gr_kid' {bf : Bool} {n ty kids k} (h : GRAt L a bf (.op n ty kids)) (hk : k ∈ kids) : GRAt L a bf k := by
+  cases h with
+  | op _ _ h₃ => exact h₃ k hk
+  | bfd _ _ _ h => simp at hk; subst hk; exact h
+
+theorem gr_seqd {bf : Bool} {n ty fp r} (h : GRAt L a bf (.seqd n ty fp r)) : GRAt L a bf r := by
   cases h with
   | seqd _ h => exact h
 
-theorem gr_src {e} (h : GR L a (.src e)) : GE L a e := by
+theorem gr_src {bf : Bool} {e} (h : GRAt L a bf (.src e)) : GEAt L a bf e := by
   cases h with
   | src h => exact h
 
@@ -930,7 +942,7 @@ variable {X : ECtx} {Y : Typed.Ctx} {va am bf : Bool}
 mutual
 /-- A source operand whose lowering emits no code. -/
 private theorem LowRAt.catchUp₀ (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums) :
-    ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → code = [] → GE L a e → SrcTAt Y ⟨fl, vo, va, am⟩ e bf → CU L a G ρ (.src e) m r
+    ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → code = [] → GEAt L a bf e → SrcTAt Y ⟨fl, vo, va, am⟩ e bf → CU L a G ρ (.src e) m r
   | _, _, _, _, _, _, .intConst hs, _, _, ht =>
     .inl ⟨_, _, .single (RStep.red C.Red.intConst), intConst_valR₀ hA.T (hE ▸ hs) ht⟩
   | _, _, _, _, _, _, .sizeofType hs, _, _, ht =>
@@ -1092,7 +1104,7 @@ private theorem LowRAt.catchUp₀ (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enu
 
 /-- A source designator whose lowering emits no code. -/
 private theorem LowLAt.catchUp₀ (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums) :
-    ∀ {fl e n code p n'}, LowLAt X fl e n code p n' → code = [] → GE L a e → SrcTAt Y ⟨fl, vo, va, am⟩ e bf → CUL L a G ρ (.src e) m p
+    ∀ {fl e n code p n'}, LowLAt X fl e n code p n' → code = [] → GEAt L a bf e → SrcTAt Y ⟨fl, vo, va, am⟩ e bf → CUL L a G ρ (.src e) m p
   | _, _, _, _, _, _, .local hs, _, hg, _ => by
     cases hg with
     | localVar hb =>
@@ -1127,12 +1139,12 @@ end
 
 /-- `LowRAt.catchUp₀` over any flags. -/
 theorem LowRAt.catchUp {F : Progress.Flags} {bf : Bool} (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums) {e n code r n'}
-    (h : LowRAt X F.fl e n code r n') (hc : code = []) (hg : GE L a e) (ht : SrcTAt Y F e bf) : CU L a G ρ (.src e) m r := by
+    (h : LowRAt X F.fl e n code r n') (hc : code = []) (hg : GEAt L a bf e) (ht : SrcTAt Y F e bf) : CU L a G ρ (.src e) m r := by
   obtain ⟨fl, vo, va, am⟩ := F; exact LowRAt.catchUp₀ hA hE h hc hg ht
 
 /-- `LowLAt.catchUp₀` over any flags. -/
 theorem LowLAt.catchUp {F : Progress.Flags} {bf : Bool} (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums) {e n code p n'}
-    (h : LowLAt X F.fl e n code p n') (hc : code = []) (hg : GE L a e) (ht : SrcTAt Y F e bf) : CUL L a G ρ (.src e) m p := by
+    (h : LowLAt X F.fl e n code p n') (hc : code = []) (hg : GEAt L a bf e) (ht : SrcTAt Y F e bf) : CUL L a G ρ (.src e) m p := by
   obtain ⟨fl, vo, va, am⟩ := F; exact LowLAt.catchUp₀ hA hE h hc hg ht
 
 end
@@ -1142,15 +1154,16 @@ end
 section
 variable {X : ECtx} {Y : Typed.Ctx} {m₀ : C.Mem} {va am bf : Bool}
 
-private theorem kid1₀ {am bf : Bool} {vo va : Bool} {fl : Bool} {n ty k} (hg : GR L a (.op n ty [k])) (ht : TRAt Y ⟨fl, vo, va, am⟩ (.op n ty [k]) bf) :
-    NodeOK L.target (L.comps a.unit) (L.enums a.unit) n ty ∧ GR L a k ∧ TRAt Y ⟨fl, vo, va, am⟩ k bf :=
-  ⟨(gr_op hg).1, (gr_op hg).2.2 k (by simp), (tr_op ht).2 k (by simp)⟩
+private theorem kid1₀ {am bf : Bool} {vo va : Bool} {fl : Bool} {n ty k} (hg : GRAt L a bf (.op n ty [k])) (ht : TRAt Y ⟨fl, vo, va, am⟩ (.op n ty [k]) bf)
+    (hnb : bf = true → ∀ x c i, n ≠ .bitField x c i := by bf_nb_tac) :
+    NodeOK L.target (L.comps a.unit) (L.enums a.unit) n ty ∧ GRAt L a bf k ∧ TRAt Y ⟨fl, vo, va, am⟩ k bf :=
+  ⟨(gr_op hg hnb).1, gr_kid' hg (by simp), (tr_op ht).2 k (by simp)⟩
 
 set_option maxHeartbeats 400000 in
 mutual
 /-- An operand whose remaining lowered code is empty: C catches up. -/
 private theorem MRAt.catchUp₀ (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums) :
-    ∀ {fl k n code r n'}, MRAt X G ρ m₀ fl k n code r n' → code = [] → GR L a k → TRAt Y ⟨fl, vo, va, am⟩ k bf → CU L a G ρ k m r
+    ∀ {fl k n code r n'}, MRAt X G ρ m₀ fl k n code r n' → code = [] → GRAt L a bf k → TRAt Y ⟨fl, vo, va, am⟩ k bf → CU L a G ρ k m r
   | _, _, _, _, _, _, .src h, hc, hg, ht => LowRAt.catchUp₀ hA hE h hc (gr_src hg) (tr_src ht)
   | _, _, _, _, _, _, .val hv _ _, _, _, _ => .inl ⟨_, _, .refl, hv⟩
   | _, _, _, _, _, _, .trap, hc, _, _ => by simp at hc
@@ -1244,7 +1257,7 @@ private theorem MRAt.catchUp₀ (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums
 
 /-- A designator whose remaining lowered code is empty: C catches up. -/
 private theorem MLAt.catchUp₀ (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums) :
-    ∀ {fl k n code p n'}, MLAt X G ρ m₀ fl k n code p n' → code = [] → GR L a k → TRAt Y ⟨fl, vo, va, am⟩ k bf → CUL L a G ρ k m p
+    ∀ {fl k n code p n'}, MLAt X G ρ m₀ fl k n code p n' → code = [] → GRAt L a bf k → TRAt Y ⟨fl, vo, va, am⟩ k bf → CUL L a G ρ k m p
   | _, _, _, _, _, _, .src h, hc, hg, ht => LowLAt.catchUp₀ hA hE h hc (gr_src hg) (tr_src ht)
   | _, _, _, _, _, _, .loc hp _ _, _, _, _ => .inl ⟨_, _, .refl, hp⟩
   | _, _, _, _, _, _, .deref h, hc, hg, ht => by
@@ -1255,18 +1268,19 @@ end
 
 
 /-- `kid1₀` over any flags. -/
-theorem kid1 {F : Progress.Flags} {bf : Bool} {n ty k} (hg : GR L a (.op n ty [k])) (ht : TRAt Y F (.op n ty [k]) bf) :
-    NodeOK L.target (L.comps a.unit) (L.enums a.unit) n ty ∧ GR L a k ∧ TRAt Y F k bf := by
-  obtain ⟨fl, vo, va, am⟩ := F; exact kid1₀ hg ht
+theorem kid1 {F : Progress.Flags} {bf : Bool} {n ty k} (hg : GRAt L a bf (.op n ty [k])) (ht : TRAt Y F (.op n ty [k]) bf)
+    (hnb : bf = true → ∀ x c i, n ≠ .bitField x c i := by bf_nb_tac) :
+    NodeOK L.target (L.comps a.unit) (L.enums a.unit) n ty ∧ GRAt L a bf k ∧ TRAt Y F k bf := by
+  obtain ⟨fl, vo, va, am⟩ := F; exact kid1₀ hg ht hnb
 
 /-- `MRAt.catchUp₀` over any flags. -/
 theorem MRAt.catchUp {F : Progress.Flags} {bf : Bool} (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums) {k n code r n'}
-    (h : MRAt X G ρ m₀ F.fl k n code r n') (hc : code = []) (hg : GR L a k) (ht : TRAt Y F k bf) : CU L a G ρ k m r := by
+    (h : MRAt X G ρ m₀ F.fl k n code r n') (hc : code = []) (hg : GRAt L a bf k) (ht : TRAt Y F k bf) : CU L a G ρ k m r := by
   obtain ⟨fl, vo, va, am⟩ := F; exact MRAt.catchUp₀ hA hE h hc hg ht
 
 /-- `MLAt.catchUp₀` over any flags. -/
 theorem MLAt.catchUp {F : Progress.Flags} {bf : Bool} (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums) {k n code p n'}
-    (h : MLAt X G ρ m₀ F.fl k n code p n') (hc : code = []) (hg : GR L a k) (ht : TRAt Y F k bf) : CUL L a G ρ k m p := by
+    (h : MLAt X G ρ m₀ F.fl k n code p n') (hc : code = []) (hg : GRAt L a bf k) (ht : TRAt Y F k bf) : CUL L a G ρ k m p := by
   obtain ⟨fl, vo, va, am⟩ := F; exact MLAt.catchUp₀ hA hE h hc hg ht
 
 end
