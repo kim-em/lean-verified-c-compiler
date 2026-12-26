@@ -81,7 +81,7 @@ theorem done_switch {am : Bool} {vo : Bool} (hS : SettingAt ⟨fl, vo, false, am
         have hA₂ : ActRAt fl ps us P a₂ a₂' := by
           rw [ha₂]
           exact hx.act.alloc (by rw [← hx.ctx]; exact hr₂) hfn hbd hu (enter_va heC) (C.enter_resDest heC)
-        have hd₂ : DstChain a₂'.fn.sig.ret stk' := by rw [ha₂]; exact hx.dst
+        have hd₂ : DstChain a₂'.fn stk' := by rw [ha₂]; exact hx.dst
         have hms : MSAt (exprMatchAt fl us) ps us fl (meas t₀ K₂) (.stmt t₀ K₂ a₂' stk' m₂') (.stmt t k₂ a₂ stk m₂) :=
           .stmt hA₂ (by rw [hp.ctx.1, hbd]; exact hx.ctx) (by rw [hp.ctx.2.1, hbd]; exact hx.vars)
             (.run ht hk₂ rfl hm₂) (Nat.le_refl _) hx.stk hd₂

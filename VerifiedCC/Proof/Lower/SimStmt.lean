@@ -87,7 +87,7 @@ theorem zeroS_next {i N S K a' stk' m' b ty steps k a stk m log l t' P X s n₀ 
         a.ctx us' = a'.ctx us → a.temps = a'.temps → ∀ l S' K' ρ' mL',
           Lc.Step us' E log (.stmt S K a stk m') l (.stmt S' K' { a with temps := ρ' } stk mL') →
           ZeroRunS (a'.ctx us) tgt m N S' K' ρ' mL')
-    (hN : N + 1 ≤ i) (hstk : StkRAt EM ps us fl stk stk') (hd : DstChain a'.fn.sig.ret stk')
+    (hN : N + 1 ≤ i) (hstk : StkRAt EM ps us fl stk stk') (hd : DstChain a'.fn stk')
     (hr : ActRes a'.fn S K) (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     l = none ∧ ReachAt fl EM ps us E i (.stmt .null (.initRest b ty steps k) a stk m, log) l t' := by
   subst htgt

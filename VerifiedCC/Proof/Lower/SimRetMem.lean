@@ -159,7 +159,7 @@ theorem retMemWin_reach {am : Bool} {vo : Bool} (hU : Progress.UnitsAt ⟨fl, vo
     (hn : C.objSize (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) a.fn.type.ret.ty = some n)
     (hal : C.objAlign (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) a.fn.type.ret.ty = some al)
     (hps : C.PadStore (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) a.fn.type.ret.ty bs bs')
-    (hst : m.StoreAgg n al p bs' b off mS) (hs : StkRAt EM ps us fl stk stk') (hdc : DstChain a'.fn.sig.ret stk')
+    (hst : m.StoreAgg n al p bs' b off mS) (hs : StkRAt EM ps us fl stk stk') (hdc : DstChain a'.fn stk')
     (hw : RetWin p n k.scopes bs' mS a' stk' i t) (h : Lc.Step us E log t l t') :
     ReachAt fl EM ps us E i (.ret (.agg bs) k a stk m, log) l t' := by
   have hsig := hA.sigRet_mem hp
@@ -185,7 +185,7 @@ theorem retMemWin_reach {am : Bool} {vo : Bool} (hU : Progress.UnitsAt ⟨fl, vo
     by_cases hti : ∃ dst K₀ a'' stk₀, stk' = .internal dst K₀ a'' :: stk₀
     · obtain ⟨dst, K₀, a'', stk₀, rfl⟩ := hti
       obtain ⟨e, c, k₀, a₀, stk₁, rfl, hf, hs₁⟩ := hs.internal
-      rcases hf with ⟨P₀, X, -, -, -, hsu⟩ | ⟨rfl, k₁, bs₀, P₀, X, L, B, rfl, hA₀, htm₀, hbs, hX, hV', he, hc, hk, hK₀⟩
+      rcases hf with ⟨P₀, X, -, -, -, hsu⟩ | ⟨rfl, k₁, bs₀, P₀, X, L, B, post, rfl, hA₀, htm₀, hbs, hX, hV', he, hc, hk, hK₀⟩
       · obtain ⟨-, _, _, -, -, hh, -⟩ := hinv.sinv.1.2.2 _ List.mem_cons_self
         exact (susp_not_res hN hinv.intRes hp hsu (by omega)).elim
       · have hrm : C.retInMem (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit)
@@ -193,7 +193,11 @@ theorem retMemWin_reach {am : Bool} {vo : Bool} (hU : Progress.UnitsAt ⟨fl, vo
           rcases hinv.sinv.2 with ⟨-, -, hd⟩ | ⟨-, hrm, -⟩
           · rw [hp] at hd; cases hd
           · exact hrm
-        exact retMemRet_internalMem hrm hp hn hal hps hst hA.tmps hsc hm hA₀ htm₀ hbs hX hV' he hc hk hK₀ hs₁ hdc.2 h
+        have hro : ∃ b, p = .blk b 0 .whole ∧ b ∈ bs₀ ∧ Progress.TmpBlk (srcL ps) a m b := by
+          rcases hinv.intRes.1 with hd | ⟨b, hb, hmem, htb⟩
+          · rw [hp] at hd; cases hd
+          · rw [hp] at hb; cases hb; rw [hc] at hmem; exact ⟨b, rfl, hmem, htb⟩
+        exact retMemRet_internalMem hrm hp hn hal hps hst hA.tmps hsc hm hA₀ htm₀ hbs hX hV' he hc hk hK₀ hro hs₁ hdc.2 h
     have hn' : ∀ dst K₀ a'' stk₀, stk' ≠ .internal dst K₀ a'' :: stk₀ := fun _ _ _ _ h => hti ⟨_, _, _, _, h⟩
     have hne := hs.notInternal hn'
     rcases retMemRet_step (E := E) (log := log) hne hn' hp hn hn0 hal hps hst hsig
@@ -273,7 +277,7 @@ theorem retMem_run {am : Bool} {vo : Bool} (hS : SettingAt ⟨fl, vo, false, am,
     (hl : LowLAt X.E fl (.mk (.var (.local v)) xt xc xl) n₀ code ad n₁) (hk : LowKAt fl X k L B)
     (hc : cfg S K = (flatS (.seq (seqList code) (.seq (.instr (.copy (.temp resTemp) ad sz
         (aggPad X.E.T X.E.P.composites X.E.P.enums kk sz))) (.ret (some ⟨.ptr, .temp resTemp⟩)))) ++ L, B))
-    (hm : MemEq m m') (hstk : StkRAt EM ps us fl stk stk') (hd : DstChain a'.fn.sig.ret stk')
+    (hm : MemEq m m') (hstk : StkRAt EM ps us fl stk stk') (hd : DstChain a'.fn stk')
     (hinv : InvAt ⟨fl, vo, false, am, mem⟩ ps (.stmt (.ret (some (.mk (.conv .lvalue (.mk (.var (.local v)) xt xc xl) fc fe rp) ty c l)))
       k a stk m))
     (hn : ¬ Stutter S K) (h : Lc.Step us E log (.stmt S K a' stk' m') l' t') :
@@ -481,12 +485,12 @@ theorem retRes_internal_reach {am : Bool} {vo : Bool} (hN : NoTmpsSusp EM) {E : 
     {i v k a stk m K a' dst K₀ a'' stk₀ m' P p l t'}
     (hinv : InvAt ⟨fl, vo, false, am, mem⟩ ps (.ret v k a stk m)) (hp : a.resDest = some p) (hA : ActRAt fl ps us P a a')
     (hk : k.scopes = K.scopes) (hs : StkRAt EM ps us fl stk (.internal dst K₀ a'' :: stk₀))
-    (hdc : DstChain a'.fn.sig.ret (.internal dst K₀ a'' :: stk₀)) (hm : MemEq m m') (hrn : a.resDest = none ∨ v = .void)
+    (hdc : DstChain a'.fn (.internal dst K₀ a'' :: stk₀)) (hm : MemEq m m') (hrn : a.resDest = none ∨ v = .void)
     (h : Lc.Step us E log (.ret v K a' (.internal dst K₀ a'' :: stk₀) m') l t') :
     ReachAt fl EM ps us E i (.ret v k a stk m, log) l t' := by
   obtain rfl : v = .void := hrn.resolve_left (by rw [hp]; nofun)
   obtain ⟨e, c, k₀, a₀, stk₁, rfl, hf, hs₁⟩ := hs.internal
-  rcases hf with ⟨P₀, X, -, -, -, hsu⟩ | ⟨rfl, k₁, bs₀, P₀, X, L, B, rfl, hA₀, htm₀, hbs, hX, hV', he, hc, hk', hK₀⟩
+  rcases hf with ⟨P₀, X, -, -, -, hsu⟩ | ⟨rfl, k₁, bs₀, P₀, X, L, B, post, rfl, hA₀, htm₀, hbs, hX, hV', he, hc, hk', hK₀⟩
   · obtain ⟨-, _, _, -, -, hh, -⟩ := hinv.sinv.1.2.2 _ List.mem_cons_self
     exact (susp_not_res hN hinv.intRes hp hsu (by omega)).elim
   · have hrm : C.retInMem (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit)

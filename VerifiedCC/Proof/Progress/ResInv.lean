@@ -42,24 +42,48 @@ def TmpBlk (L : Linked) (a : Act) (m : Mem) (b : BlockId) : Prop :=
     objSize L.target (L.comps a.unit) (L.enums a.unit) a.fn.type.ret.ty = some blk.size ∧
     objAlign L.target (L.comps a.unit) (L.enums a.unit) a.fn.type.ret.ty = some blk.align
 
+/-- The block `b` of `m` is the result object an external call returned
+in memory allocated (`CallStep.externalMem`): an object with no declared
+type, of `n` bytes. -/
+def TmpObj (m : Mem) (b : BlockId) (n : Nat) : Prop :=
+  b < m.next ∧ ∃ blk, m.blocks b = some blk ∧ blk.kind = .object true ∧ blk.ty = .untyped ∧ blk.size = n
+
+/-- The result temporary of a pending call out (`Act.outDest`), if any,
+is such an object (`TmpObj`; Quake Q5 PR C2-low-1b-iii-B-2), of the size of
+the call's result type `rt`. -/
+def PendTmpOK (L : Linked) (m : Mem) (rt : QualType) (a : Act) : Prop :=
+  ∀ b, a.outDest = some (.blk b 0 .whole) →
+    ∃ n, objSize L.target (L.comps a.unit) (L.enums a.unit) rt.ty = some n ∧ TmpObj m b n
+
 /-- The activation `a`, on the stack `stk`, and every activation of the
 stack's frames, where it is directly above an internal frame, has no
 result object, or a temporary of the caller's full expression
-(`TmpBlk`). -/
+(`TmpBlk`). The result temporary of each pending call out is an object
+with no declared type (`PendTmpOK`). -/
 def ResOK (L : Linked) (m : Mem) : Act → List Frame → Prop
   | _, [] => True
   | a, .internal _ c _ a' :: stk =>
     (a.resDest = none ∨ ∃ b, a.resDest = some (.blk b 0 .whole) ∧ b ∈ c.tmpsOf ∧ TmpBlk L a m b) ∧ ResOK L m a' stk
-  | _, .pending _ _ _ _ _ _ _ a' :: stk => ResOK L m a' stk
+  | _, .pending _ _ _ rt _ _ _ a' :: stk => PendTmpOK L m rt a' ∧ ResOK L m a' stk
   | _, .asm _ _ _ _ _ _ a' :: stk => ResOK L m a' stk
 
 /-- A waiting stack: no internal frame on top, and `ResOK` below its top
-frame. -/
+frame, whose result temporary, for a pending call out, is of
+`PendTmpOK`. -/
 def WaitOK (L : Linked) (m : Mem) : List Frame → Prop
   | [] => True
   | .internal .. :: _ => False
-  | .pending _ _ _ _ _ _ _ a :: stk => ResOK L m a stk
+  | .pending _ _ _ rt _ _ _ a :: stk => PendTmpOK L m rt a ∧ ResOK L m a stk
   | .asm _ _ _ _ _ _ a :: stk => ResOK L m a stk
+
+theorem TmpObj.mono {m m' : Mem} {b : BlockId} {n : Nat} (h : TmpObj m b n) (hk : ShapeKeep m m') : TmpObj m' b n := by
+  obtain ⟨hlt, blk, hb, hkd, hty, hsz⟩ := h
+  obtain ⟨blk', hb', -, hk', hs, ht⟩ := hk.2 b blk hlt hb
+  exact ⟨Nat.lt_of_lt_of_le hlt hk.1, blk', hb', hk'.trans hkd, ht.trans hty, hs.trans hsz⟩
+
+theorem PendTmpOK.mono {m m' : Mem} {rt : QualType} {a : Act} (h : PendTmpOK L m rt a) (hk : ShapeKeep m m') :
+    PendTmpOK L m' rt a :=
+  fun b hb => (h b hb).imp fun _ h => ⟨h.1, h.2.mono hk⟩
 
 /-- **The result-object invariant.** -/
 def RInv (L : Linked) : State → Prop
@@ -76,13 +100,13 @@ theorem TmpBlk.mono {a : Act} {m m' : Mem} {b : BlockId} (h : TmpBlk L a m b) (h
 theorem ResOK.mono {m m' : Mem} (hk : ShapeKeep m m') : ∀ {a : Act} {stk : List Frame}, ResOK L m a stk → ResOK L m' a stk
   | _, [], h => h
   | _, .internal .. :: _, h => ⟨h.1.imp_right fun ⟨b, h1, h2, h3⟩ => ⟨b, h1, h2, h3.mono hk⟩, ResOK.mono hk h.2⟩
-  | _, .pending _ _ _ _ _ _ _ a' :: stk, h => ResOK.mono hk (a := a') (stk := stk) h
+  | _, .pending _ _ _ _ _ _ _ a' :: stk, h => ⟨h.1.mono hk, ResOK.mono hk (a := a') (stk := stk) h.2⟩
   | _, .asm _ _ _ _ _ _ a' :: stk, h => ResOK.mono hk (a := a') (stk := stk) h
 
 theorem WaitOK.mono {m m' : Mem} (hk : ShapeKeep m m') : ∀ {stk : List Frame}, WaitOK L m stk → WaitOK L m' stk
   | [], h => h
   | .internal .. :: _, h => h.elim
-  | .pending .. :: _, h => ResOK.mono hk h
+  | .pending .. :: _, h => ⟨h.1.mono hk, ResOK.mono hk h.2⟩
   | .asm .. :: _, h => ResOK.mono hk h
 
 theorem ResOK.recordEv {m : Mem} : ∀ {a : Act} {stk : List Frame} (ev : Event), ResOK L m a stk → ResOK L m a (recordEv stk ev)
@@ -166,6 +190,22 @@ theorem tmpBlk_internalMem {u : Nat} {d : FunctionDecl} {body : FunctionBody} {m
     · rw [hu, hf]; exact hal
   exact h.mono hk
 
+/-- The result temporary of an external call returned in memory
+(`CallStep.externalMem`) is a fresh object with no declared type, in the
+memory the call waits in. -/
+theorem tmpObj_externalMem {m₃ m₃' m₄ : Mem} {n al : Nat} {bt : BlockId} {a₀ : Nat} {blkT : Block} {sym h c}
+    (halloc : m₃.alloc n al .untyped (.object true) .unit false = (m₃', bt)) (hrev : m₃'.Reveal bt m₄ a₀)
+    (hbT : m₄.blocks bt = some blkT) :
+    TmpObj ((m₄.update bt { blkT with shared := true }).recordExt sym h c).pushView bt n := by
+  have h₁ := congrArg Prod.fst halloc; have h₂ := congrArg Prod.snd halloc
+  simp only [alloc_snd] at h₁ h₂
+  subst h₁ h₂
+  have h₀ : TmpObj (m₃.alloc n al .untyped (.object true) .unit false).1 m₃.next n :=
+    ⟨by simp, _, alloc_new .., rfl, rfl, rfl⟩
+  have h₄ := h₀.mono (shk_reveal hrev)
+  have hk : ShapeKeep m₄ (m₄.update m₃.next { blkT with shared := true }) := shk_update_of hbT rfl rfl rfl rfl
+  exact ((h₄.mono hk).mono (shk_recordExt _ _ _ _)).mono (shk_pushView _)
+
 /-- Every step from a state of `SInvGR` keeps the result-object invariant. -/
 theorem RInv.step_gr (hU : UnitsAt ⟨fl, vo, va, am, mem⟩ L) {log : List Event} {s s' : State} {l : Option Event}
     (h : Step L E log s l s') (hs : SInvGR fl vo va am mem L s) (hr : RInv L s) : RInv L s' := by
@@ -182,14 +222,18 @@ theorem RInv.step_gr (hU : UnitsAt ⟨fl, vo, va, am, mem⟩ L) {log : List Even
     | internalMemVol _ _ _ _ _ _ _ _ _ _ _ _ _ _ hsz hal halloc _ hb =>
       exact ⟨.inr ⟨_, by rw [bindParams_resDest hb]; rfl, by rw [tmpsOf_addTmp]; simp,
         tmpBlk_internalMem hsz hal halloc hb⟩, ResOK.mono (hsk _ _ rfl rfl) hr⟩
-    | external => exact ResOK.mono (hsk _ _ rfl rfl) hr
-    | externalMem => exact ResOK.of_key (ResOK.mono (hsk _ _ rfl rfl) hr) rfl rfl rfl
+    | external =>
+      exact ⟨(fun b hb => by rw [hs.2.1.outDest] at hb; cases hb), ResOK.mono (hsk _ _ rfl rfl) hr⟩
+    -- The result temporary: a fresh object with no declared type.
+    | externalMem _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hsz _ halloc hrev hbT =>
+      exact ⟨(fun b hb => by cases hb; exact ⟨_, hsz, tmpObj_externalMem halloc hrev hbT⟩),
+        ResOK.of_key (ResOK.mono (hsk _ _ rfl rfl) hr) rfl rfl rfl⟩
     | placeRefused | placeMemRefused => trivial
   case retInternal | retInternalMem | retInternalMemMissing => exact ResOK.mono (hsk _ _ rfl rfl) hr.2
   case retOut hne _ _ _ _ _ | retOutMem hne _ _ _ _ _ _ _ _ _ _ _ | retOutMemMissing hne _ _ _ _ =>
     exact WaitOK.recordEv _ (WaitOK.of_resOK hne (ResOK.mono (hsk _ _ rfl rfl) hr))
   case extRet =>
-    simp only [RInv, WaitOK] at hr ⊢; exact ResOK.of_key (ResOK.mono (hsk _ _ rfl rfl) hr) rfl rfl rfl
+    simp only [RInv, WaitOK] at hr ⊢; exact ResOK.of_key (ResOK.mono (hsk _ _ rfl rfl) hr.2) rfl rfl rfl
   case callIn | callInVol => exact WaitOK.resOK _ (WaitOK.recordEv _ (WaitOK.mono (hsk _ _ rfl rfl) hr))
   case block | stmtExprS =>
     exact ResOK.of_key (ResOK.mono (hsk _ _ rfl rfl) hr) (allocLocals_resDest ‹_›) (allocLocals_key ‹_›).1

@@ -397,13 +397,14 @@ theorem MemMRAt.allOK {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {fl 
 /-- **A state of a call returned in memory at statement position has a
 step** of the target (`MSAt.memExpr`): its code, then `endFull`. -/
 theorem memExpr_progress {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {fl : Bool} {e n code n' S K a' stk' m' L B}
-    (hm : MemMRAt X G ρ m fl e n code n') (hcode : cfg S K = (code ++ .endFull :: L, B)) :
+    {W n₀ post} (hm : MemMRAt X G ρ m fl e n code n') (hW : MemCtxAt X G ρ W n₀ n' post)
+    (hcode : cfg S K = (code ++ post ++ .endFull :: L, B)) :
     ∃ l t, Lc.Step us E log (.stmt S K a' stk' m') l t := by
   refine lc_stmt_step ?_
   rw [hcode]
   intro st rest h
   cases code with
-  | nil => cases h; trivial
+  | nil => cases hW <;> cases h <;> trivial
   | cons s code =>
     simp only [List.cons_append, List.cons.injEq] at h
     obtain ⟨rfl, -⟩ := h
@@ -429,7 +430,7 @@ theorem ms_progress {am : Bool} {vo : Bool} (hR : RetsOKAt fl ps)
     · exact .inr (.inr (.inr (lc_stmt_step h.codeOK)))
     · exact .inr (.inr (.inr (h _ _ _ _ _ rfl rfl)))
   | expr hA hX _ hc => exact .inr (.inr (.inr (lc_stmt_step (hcode hA hX hc))))
-  | memExpr _ _ _ _ hm _ _ hcode => exact .inr (.inr (.inr (memExpr_progress hm hcode)))
+  | memExpr _ _ _ _ hm hW _ _ _ hcode => exact .inr (.inr (.inr (memExpr_progress hm hW hcode)))
   | ret hA hk hrv hs hdc hm hrn =>
     exact (retAny_progress (i := i) hR (.ret hA hk hrv hs hdc hm hrn) hinv).imp_right (Or.imp_right .inr)
   | retMem hp hA hn hal hps hst hs _ hw =>

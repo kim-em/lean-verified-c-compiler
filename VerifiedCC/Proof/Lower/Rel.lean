@@ -490,14 +490,14 @@ variable (EM : EMatch) (ps : List Program) [Profiles ps] (us : List Lc.Unit)
 inductive MSAt (fl : Bool) : Nat → Lc.State → C.State → Prop
   | stmt {i s k a stk m S K a' stk' m' P X} : ActRAt fl ps us P a a' →
       X.E = (funcCtx Target.x86_64_linux P a.body).E → X.vars = funcVars a.body → StRAt fl (a'.ctx us) a'.temps X i s k m S K m' → meas S K ≤ i →
-      StkRAt EM ps us fl stk stk' → DstChain a'.fn.sig.ret stk' → MSAt fl i (.stmt S K a' stk' m') (.stmt s k a stk m)
+      StkRAt EM ps us fl stk stk' → DstChain a'.fn stk' → MSAt fl i (.stmt S K a' stk' m') (.stmt s k a stk m)
   | expr {i e c k a stk m S K a' stk' m' P X} : ActRAt fl ps us P a a' →
       X.E = (funcCtx Target.x86_64_linux P a.body).E → X.vars = funcVars a.body → EM.cur X e c k a m m' (cfg S K).1 (cfg S K).2 a' →
       meas S K ≤ i →
-      StkRAt EM ps us fl stk stk' → DstChain a'.fn.sig.ret stk' → (c = .ret → a.resDest = none) →
+      StkRAt EM ps us fl stk stk' → DstChain a'.fn stk' → (c = .ret → a.resDest = none) →
       MSAt fl i (.stmt S K a' stk' m') (.expr e c k a stk m)
   | ret {i v k a stk m K a' stk' m' P} : ActRAt fl ps us P a a' → k.scopes = K.scopes → RetVal a'.fn.sig.ret v →
-      StkRAt EM ps us fl stk stk' → DstChain a'.fn.sig.ret stk' → MemEq m m' → (a.resDest = none ∨ v = .void) →
+      StkRAt EM ps us fl stk stk' → DstChain a'.fn stk' → MemEq m m' → (a.resDest = none ∨ v = .void) →
       MSAt fl i (.ret v K a' stk' m') (.ret v k a stk m)
   | wait {i stk m stk' m'} : StkRAt EM ps us fl stk stk' → (∀ rt, DstChain rt stk') → MemEq m m' →
       MSAt fl i (.wait stk' m') (.wait stk m)
@@ -510,23 +510,28 @@ object at `p` gives `mS`; `Lc` is past its `copy` into the object
       C.objSize (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) a.fn.type.ret.ty = some n →
       C.objAlign (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) a.fn.type.ret.ty = some al →
       C.PadStore (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) a.fn.type.ret.ty bs bs' →
-      m.StoreAgg n al p bs' b off mS → StkRAt EM ps us fl stk stk' → DstChain a'.fn.sig.ret stk' →
+      m.StoreAgg n al p bs' b off mS → StkRAt EM ps us fl stk stk' → DstChain a'.fn stk' →
       RetWin p n k.scopes bs' mS a' stk' i t → MSAt fl i t (.ret (.agg bs) k a stk m)
   /-- **A call returned in memory at statement position** (`MemMRAt`;
-Quake Q5 PR C2-low-1b-iii): C evaluates the full expression of
-`f(args);` (`LowSAt.callMem`), its value discarded, under the call's
-temporaries `bs` once it has started (`.tmps`, also in the activation's
-base, `Cont.addBases`), which `Lc` lists in its activation
-(`Lc.Act.tmps`); `Lc` runs the rest of the call's code (`code`), then
-`endFull` and the lowered continuation. The activations are related
-without those (`ActRAt` asks none). -/
-  | memExpr {i e c k bs a stk m S K a' stk' m' P X n code n' L B} : ActRAt fl ps us P a { a' with tmps := [] } →
+Quake Q5 PR C2-low-1b-iii): C evaluates the call `e` in its context `W`
+(`MemCtx`: `f(args);`, `LowSAt.callMem`, or the right operand of
+`x = f(args);` once its destination is evaluated, `LowSAt.assignMem`),
+its value discarded, under the call's temporaries `bs` once it has
+started (`.tmps`, also in the activation's base, `Cont.addBases`), which
+`Lc` lists in its activation (`Lc.Act.tmps`). `Lc` runs the rest of the
+call's code (`code`), the code after it (`post`: none, or the
+assignment's `copy`, `MemCtxAt`), then `endFull` and the lowered
+continuation. Once the call has returned, the result object holds the
+value; before, an assignment has no temporaries yet (`MemEAt`). The activations are related without the temporaries
+(`ActRAt` asks none). -/
+  | memExpr {i W e c k bs a stk m S K a' stk' m' P X n code n' post L B} : ActRAt fl ps us P a { a' with tmps := [] } →
       a'.tmps = bs → X.E = (funcCtx Target.x86_64_linux P a.body).E → X.vars = funcVars a.body →
-      MemMRAt X.E (a'.ctx us) a'.temps m fl e n code n' →
+      MemMRAt X.E (a'.ctx us) a'.temps m fl e n code n' → MemCtxAt X.E (a'.ctx us) a'.temps W n n' post →
+      MemEAt a'.temps m bs post e →
       ((c = .discard ∧ bs = [] ∧ ∀ v fp, e ≠ .val v fp) ∨ (bs ≠ [] ∧ c = .tmps bs .discard)) →
-      LowKAt fl X k L B → cfg S K = (code ++ .endFull :: L, B) → MemEq m m' → meas S K ≤ i →
-      StkRAt EM ps us fl stk stk' → DstChain a'.fn.sig.ret stk' →
-      MSAt fl i (.stmt S K a' stk' m') (.expr e c (k.addBases bs) a stk m)
+      LowKAt fl X k L B → cfg S K = (code ++ post ++ .endFull :: L, B) → MemEq m m' → meas S K ≤ i →
+      StkRAt EM ps us fl stk stk' → DstChain a'.fn stk' →
+      MSAt fl i (.stmt S K a' stk' m') (.expr (W.plug e) c (k.addBases bs) a stk m)
   | halted {i} : MSAt fl i .halted .halted
   | trapped {i} : MSAt fl i .trapped .trapped
   /-- A refusal of the target matches every C state: the target has
@@ -771,7 +776,7 @@ which `TypedCAt` refuses). -/
 theorem typedF_not_memSusp {ps : List Program} [Profiles ps] {us : List Lc.Unit} {fl fl' vo am : Bool}
     {e c k a dst K a'} (h : TypedFAt ps ⟨fl', vo, false, am, false⟩ (.internal e c k a)) (hm : MemSuspRAt ps us fl e c k a dst K a') :
     False := by
-  obtain ⟨-, _, _, _, _, _, _, -, -, -, -, -, -, -, rfl, -⟩ := hm
+  obtain ⟨-, _, _, _, _, _, _, _, -, -, -, -, -, -, -, rfl, -⟩ := hm
   obtain ⟨_, -, -, hc, -⟩ := h
   exact hc
 

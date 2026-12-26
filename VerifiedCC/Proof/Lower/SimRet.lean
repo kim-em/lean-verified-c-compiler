@@ -164,16 +164,26 @@ theorem retInternal_step {am : Bool} (hU : Progress.UnitsAt ⟨fl, vo, false, am
     obtain ⟨e, c, k', a₀, stk₀, rfl, hsr, hs₀⟩ := hs.internal
     have hrm := Progress.SInvAt.ret_notMem hinv.1 hd₀
     rcases hsr with ⟨P, X, hA', hX, hXv, hsusp⟩ |
-      ⟨rfl, k₁, bs₀, P₀, X, L, B, rfl, hA₀, htm₀, hbs, hX, hV', ⟨fp, rfl⟩, rfl, hk₁, hK₀⟩
+      ⟨rfl, k₁, bs₀, P₀, X, L, B, post, rfl, hA₀, htm₀, hbs, hX, hV', ⟨W, fp, n₀, n₀', rfl, hW, -⟩, rfl, hk₁, hK₀⟩
     rotate_left
     · -- A caller suspended in a call returned in memory, of a callee with
-      -- no result object: C returns the value into its hole
-      -- (`retInternal`), the full expression's value (`MemMRAt.done`).
+      -- no result object: the callee runs a lowering with no result in
+      -- memory (`ActRAt.resBytes_none`), so `void` (`DstChain`), and C
+      -- returns `.void` into its hole (`retInternal`), the full
+      -- expression's value (`MemMRAt.done`).
+      have hvv : ∀ bs', v ≠ .agg bs' := by
+        rcases hdc.1 with hdt | ⟨-, -, hrb, -⟩
+        · intro bs' hv; subst hv
+          have h₀ : a'.fn.sig.ret = none := hdt.symm
+          rw [h₀] at hrv; cases hrv
+        · rw [hA.resBytes_none hd₀] at hrb; cases hrb
       by_cases hp : C.Passable m v
-      · have hst : C.Step (srcL ps) E log (.ret v k a (.internal (.hole fp) (.tmps bs₀ .discard) (k₁.addBases bs₀) a₀ :: stk₀) m)
-            none (.expr (.val v fp.settleCall) (.tmps bs₀ .discard) (k₁.addBases bs₀) a₀ stk₀ (m.freeAll k.scopes)) :=
-          .retInternal hrm hp .here
-        refine ⟨_, hst, .inr (.inr ⟨meas .skip K', .memExpr hA₀ htm₀ hX hV' (.done (n := 0) (n' := 0) (Nat.le_refl _))
+      · have hst : C.Step (srcL ps) E log (.ret v k a (.internal (W.plug (.hole fp)) (.tmps bs₀ .discard) (k₁.addBases bs₀) a₀ :: stk₀) m)
+            none (.expr (W.plug (.val v fp.settleCall)) (.tmps bs₀ .discard) (k₁.addBases bs₀) a₀ stk₀ (m.freeAll k.scopes)) :=
+          .retInternal hrm hp (W.plugRet _ _)
+        obtain ⟨n₁, hle, hW'⟩ := hW.done
+        refine ⟨_, hst, .inr (.inr ⟨meas .skip K', .memExpr hA₀ htm₀ hX hV' (.done (n := n₁) hle) hW'
+          (memValAt_of_notAgg hvv)
           (.inr ⟨hbs, rfl⟩) hk₁ (by simp [cfg, flatS, hK₀]) ?_ (Nat.le_refl _) hs₀ hdc.2, ?_⟩)⟩
         · rw [hk]; exact (hm.freeAll K.scopes).2
         · exact InvAt.step hU hV hst hinv (fun m₃ h₃ => by
@@ -186,7 +196,7 @@ theorem retInternal_step {am : Bool} (hU : Progress.UnitsAt ⟨fl, vo, false, am
       have hst := C.Step.retInternal (L := srcL ps) (E := E) (log := log) (k := k) (a := a) (c := c) (k' := k') (a' := a₀) (stk := stk₀) hrm hp hpl
       have hfm : MemEq (m.freeAll k.scopes) (m'.freeAll K.scopes) := by rw [hk]; exact (hm.freeAll K.scopes).2
       refine ⟨_, hst, .inr (.inr ⟨meas .skip K', .expr (hA'.setDst dst v (hA'.frameDst hlr.2.1)) hX hXv
-        (hres X e c k' a₀ dst _ _ a'' fp e' v _ _ hsusp hpl (passable_not_indet hp) (dstOK_of (hdc.1.resolve_right fun h => h.2.2 hA'.tmps) hrv) hfm)
+        (hres X e c k' a₀ dst _ _ a'' fp e' v _ _ hsusp hpl (passable_not_indet hp) (dstOK_of (hdc.1.resolve_right fun h => h.2.2.2 hA'.tmps) hrv) hfm)
         (Nat.le_refl _) hs₀ (hdc.2.setDst dst v) (internal_retNone hinv.1.1), ?_⟩)⟩
       exact InvAt.step hU hV hst hinv (fun m₃ h₃ => by
           cases h₃; exact objPos_freeAll _ (ret_objPos hinv))

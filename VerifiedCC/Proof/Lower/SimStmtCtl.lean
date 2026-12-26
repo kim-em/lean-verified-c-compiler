@@ -93,7 +93,7 @@ theorem null_run {am : Bool} {vo : Bool} (hS : SettingAt ⟨fl, vo, false, am, m
     (hA : ActRAt fl ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E)
     (hV : X.vars = funcVars a.body) (hk : LowKAt fl X k L B)
     (hc : cfg S K = (L, B)) (hm : MemEq m m') (hi : meas S K ≤ i) (hstk : StkRAt EM ps us fl stk stk')
-    (hd : DstChain a'.fn.sig.ret stk') (hlt : CMeas (.stmt .null k a stk m) ≤ n) (hinv : InvAt ⟨fl, vo, false, am, mem⟩ ps (.stmt .null k a stk m))
+    (hd : DstChain a'.fn stk') (hlt : CMeas (.stmt .null k a stk m) ≤ n) (hinv : InvAt ⟨fl, vo, false, am, mem⟩ ps (.stmt .null k a stk m))
     (hn : ¬ Stutter S K) (hlr : LcRes (.stmt S K a' stk' m')) (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt fl EM ps us E i (.stmt .null k a stk m, log) l t' := by
   cases hk with

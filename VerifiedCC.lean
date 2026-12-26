@@ -508,6 +508,7 @@ import VerifiedCC.Proof.Lower.ExprStep
 import VerifiedCC.Proof.Lower.ExprInstr
 import VerifiedCC.Proof.Lower.Activation
 import VerifiedCC.Proof.Lower.MemExt
+import VerifiedCC.Proof.Lower.MemCtx
 import VerifiedCC.Proof.Lower.Frame
 import VerifiedCC.Proof.Lower.ScopeObjs
 import VerifiedCC.Proof.Lower.Rel
@@ -576,6 +577,7 @@ import VerifiedCC.Proof.Lower.SimRetMemTests
 import VerifiedCC.Proof.Lower.SimRetMemCopyTests
 import VerifiedCC.Proof.Lower.MemDecomp
 import VerifiedCC.Proof.Lower.MemStep
+import VerifiedCC.Proof.Lower.MemCopy
 import VerifiedCC.Proof.Lower.MemCallSig
 import VerifiedCC.Proof.Lower.MemCall
 import VerifiedCC.Proof.Lower.SimStmtMain

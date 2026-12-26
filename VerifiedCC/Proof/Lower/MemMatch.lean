@@ -79,9 +79,10 @@ theorem MemMRAt.callFree {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {
 run for the call returned in memory, then `endFull`, begins with none. -/
 theorem MemMRAt.not_call {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {fl : Bool} {e n code n'}
     (h : MemMRAt X G ρ m fl e n code n') {L rest : List St} {dst f sig args}
-    (he : code ++ .endFull :: L = .instr (.call dst f sig args) :: rest) : False := by
+    (hL : ∀ r, L ≠ .instr (.call dst f sig args) :: r)
+    (he : code ++ L = .instr (.call dst f sig args) :: rest) : False := by
   cases code with
-  | nil => simp at he
+  | nil => exact hL _ he
   | cons s l =>
     simp only [List.cons_append, List.cons.injEq] at he
     have := h.callFree.head; rw [he.1] at this; cases this

@@ -39,7 +39,7 @@ theorem block_run {am : Bool} {vo : Bool} {EM : EMatch} (hS : SettingAt ⟨fl, v
     (hA : ActRAt fl ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E) (hV : X.vars = funcVars a.body)
     (hxs : xs.toList.map X.E.slotOf = ss.map some) (hb : LowSLAt fl X body.toList n₀ sts n₁) (hk : LowKAt fl X k L B)
     (hc : cfg S K = (.scope ss (seqList sts) :: L, B)) (hm : MemEq m m')
-    (hstk : StkRAt EM ps us fl stk stk') (hd : DstChain a'.fn.sig.ret stk') (hn : ¬ Stutter S K)
+    (hstk : StkRAt EM ps us fl stk stk') (hd : DstChain a'.fn stk') (hn : ¬ Stutter S K)
     (hinv : InvAt ⟨fl, vo, false, am, mem⟩ ps (.stmt (.block xs body) k a stk m)) (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt fl EM ps us E i (.stmt (.block xs body) k a stk m, log) l t' := by
   obtain ⟨rfl, hK⟩ := head_of_cfg hn hc

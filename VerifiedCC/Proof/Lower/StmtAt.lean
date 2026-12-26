@@ -85,10 +85,10 @@ theorem msAt_reach {fl : Bool} {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt
     ReachAt fl (exprMatchAt fl us) ps us E i (s₁, log) l t' := by
   cases hms with
   | stmt hA hX hV hs hi hstk hd => exact stmtAt_reach hS (.stmt hA hX hV hs hi hstk hd) hinv hlr h
-  | @memExpr e c k bs a stk m S K a' stk' m' P X n code n' L B hA htm hX hV hm hc hk hcode hme hi hstk hdc =>
+  | @memExpr W e c k bs a stk m S K a' stk' m' P X n code n' post L B hA htm hX hV hm hW hmea hc hk hcode hme hi hstk hdc =>
     by_cases hstut : (∃ a b, S = .seq a b) ∨ (S = .skip ∧ ∃ s k', K = .seq s k')
-    · exact exprStep_stutter (.memExpr hA htm hX hV hm hc hk hcode hme hi hstk hdc) h hstut
-    · exact memExpr_step hS hA htm hX hV hm hc hk hcode hme hi hstk hdc hinv hstut hlr.1 h
+    · exact exprStep_stutter (.memExpr hA htm hX hV hm hW hmea hc hk hcode hme hi hstk hdc) h hstut
+    · exact memExpr_step hS hA htm hX hV hm hW hmea hc hk hcode hme hi hstk hdc hinv hstut hlr.1 h
   | @expr e c k a stk m S K a' stk' m' P X hA hX hV hc hi hstk hd hrn =>
     have hms := MSAt.expr (EM := exprMatchAt fl us) (ps := ps) (us := us) hA hX hV hc hi hstk hd hrn
     rcases notCall_or (S := S) with hn | ⟨dst, f, sig, args, rfl⟩

@@ -91,7 +91,7 @@ matches the same target state; or C goes wrong. -/
 theorem discard_handoff {am : Bool} {vo : Bool} {i dst f sig args K a' stk' m' e k a stk m P X n r n'} (hS : SettingAt ⟨fl, vo, false, am, mem⟩ ps us)
     (hA : ActRAt fl ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E) (hV : X.vars = funcVars a.body)
     (hi : meas (.instr (.call dst f sig args)) K ≤ i) (hstk : StkRAt (exprMatchAt fl us) ps us fl stk stk')
-    (hd : DstChain a'.fn.sig.ret stk') (hmem : MemEq m m') (hinv : InvAt ⟨fl, vo, false, am, mem⟩ ps (.expr e .discard k a stk m))
+    (hd : DstChain a'.fn stk') (hmem : MemEq m m') (hinv : InvAt ⟨fl, vo, false, am, mem⟩ ps (.expr e .discard k a stk m))
     (hm : MRAt X.E (a'.ctx us) a'.temps m fl e n [] r n')
     (hk : LowKAt fl X k (cfg (.instr (.call dst f sig args)) K).1 (kflat K).2) :
     SilentBad (C.openLTS (srcL ps) E) (.expr e .discard k a stk m, log) ∨
@@ -119,7 +119,8 @@ theorem exprMatch_call_of {am : Bool} {vo : Bool} (hC : CallSearchAt fl am) {ps 
   have hcall : Cfg.isCall (.call dst f sig args) = true := rfl
   have hcode : (cfg (.instr (.call dst f sig args)) K).1 = .instr (.call dst f sig args) :: (kflat K).1 := rfl
   cases hms with
-  | memExpr _ _ _ _ hm _ _ hcode => exact (hm.not_call (congrArg Prod.fst hcode).symm).elim
+  | memExpr _ _ _ _ hm hW _ _ _ hcode =>
+    exact (hm.not_call (hW.not_call _) (by rw [← List.append_assoc]; exact (congrArg Prod.fst hcode).symm)).elim
   | expr hA hX hV hc hi hstk hd =>
     rcases hc with ⟨hf, hmem⟩ | hmid | hiv
     · rcases hf with ⟨n, code₀, r, n', tail, hm, hc₀, hf⟩ | ⟨v, fp, t, rfl, -, hdec⟩ |

@@ -135,7 +135,7 @@ example {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt ⟨true, vo, false, fa
     (hal : C.objAlign (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) a.fn.type.ret.ty = some al)
     (hps : C.PadStore (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) a.fn.type.ret.ty bs bs')
     (hst : m.StoreAgg n al p bs' b off mS) (hs : StkRAt (exprMatchAt true us) ps us true stk stk')
-    (hdc : DstChain a'.fn.sig.ret stk') (hk : K.scopes = k.scopes)
+    (hdc : DstChain a'.fn stk') (hk : K.scopes = k.scopes)
     (hm : C.Mem.MemEq mS mL) (hi : 0 < i) (hlr : LcRes (.ret (.ptr p) K a' stk' mL))
     (h : Lc.Step us E log (.ret (.ptr p) K a' stk' mL) l t') :
     ReachAt true (exprMatchAt true us) ps us E i (.ret (.agg bs) k a stk m, log) l t' :=
@@ -236,7 +236,7 @@ example {vo : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C
     (his : LowIsAt true X s ty rest n₂ sts n₃) (hk : LowKAt true X k L B)
     (hc : cfg S K = ((seqList (code ++ co ++ [.instr (.init addr v al)]) :: sts).flatMap flatS ++ L, B))
     (hm : C.Mem.MemEq m m') (hi : meas S K ≤ i) (hstk : StkRAt (F.EM ps us) ps us true stk stk')
-    (hd : DstChain a'.fn.sig.ret stk')
+    (hd : DstChain a'.fn stk')
     (hlt : CMeas (.stmt .null (.initRest b ty (.store path ex :: rest) k) a stk m) ≤ n)
     (hinv : InvAt ⟨true, vo, false, false, false⟩ ps (.stmt .null (.initRest b ty (.store path ex :: rest) k) a stk m))
     (hlr : LcRes (.stmt S K a' stk' m')) (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :

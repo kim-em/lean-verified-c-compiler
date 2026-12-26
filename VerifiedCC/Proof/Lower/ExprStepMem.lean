@@ -44,8 +44,8 @@ theorem exprMatch_step_of {vo : Bool} (hP : StepPartsAt fl) (hMid : MidStepAt fl
   · exact .inl (exprStep_stutter hms hst hstut)
   have hns : NoStutter S K := hstut
   cases hms with
-  | memExpr hA htm hX hV hm hc hk hcode hme hi hstk hdc =>
-    exact .inl (memExpr_step hS hA htm hX hV hm hc hk hcode hme hi hstk hdc hinv hns hlr.1 hst)
+  | memExpr hA htm hX hV hm hW hmea hc hk hcode hme hi hstk hdc =>
+    exact .inl (memExpr_step hS hA htm hX hV hm hW hmea hc hk hcode hme hi hstk hdc hinv hns hlr.1 hst)
   | expr hA hX hV hcur hi hstk hdc hrn =>
     rcases hcur with ⟨hfm, hmem⟩ | hmid | hiv
     · have hx : ExprAtAt fl ps us i S K a' stk' m' a stk m _ _ _ := ⟨hA, hX, hV, hi, hstk, hdc, hmem, hlr.1, hrn⟩

@@ -174,7 +174,7 @@ theorem init_case {am : Bool} {vo : Bool} (F : ExprFactsAt fl am) (hS : SettingA
     (hA : ActRAt fl ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E) (hV : X.vars = funcVars a.body)
     (hb : (a'.ctx us).slot s = some b) (his : LowIsAt fl X s ty steps n₀ sts n₁) (hk : LowKAt fl X k L B)
     (hc : cfg S K = (sts.flatMap flatS ++ L, B)) (hm : MemEq m m') (hi : meas S K ≤ i)
-    (hstk : StkRAt (F.EM ps us) ps us fl stk stk') (hd : DstChain a'.fn.sig.ret stk')
+    (hstk : StkRAt (F.EM ps us) ps us fl stk stk') (hd : DstChain a'.fn stk')
     (hlt : CMeas (.stmt .null (.initRest b ty steps k) a stk m) ≤ n)
     (hinv : InvAt ⟨fl, vo, false, am, mem⟩ ps (.stmt .null (.initRest b ty steps k) a stk m))
     (hlr : LcRes (.stmt S K a' stk' m')) (h : Lc.Step us E log (.stmt S K a' stk' m') l t')
@@ -216,7 +216,7 @@ theorem init_any_run {am : Bool} {vo : Bool} {EM : EMatch} (hS : SettingAt ⟨fl
     (hsl : X.E.slotOf x = some s) (hlv : X.vars.find? (·.name == x) = some lv)
     (his : LowIsAt fl X s lv.type (C.initPre lv.type steps) n₀ sts n₁) (hk : LowKAt fl X k L B)
     (hc : cfg S K = (flatS (seqList sts) ++ L, B)) (hm : MemEq m m') (hi : meas S K ≤ i)
-    (hstk : StkRAt EM ps us fl stk stk') (hd : DstChain a'.fn.sig.ret stk')
+    (hstk : StkRAt EM ps us fl stk stk') (hd : DstChain a'.fn stk')
     (hlt : CMeas (.stmt (.init x steps) k a stk m) ≤ n) (hinv : InvAt ⟨fl, vo, false, am, mem⟩ ps (.stmt (.init x steps) k a stk m))
     (hlr : LcRes (.stmt S K a' stk' m')) (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt fl EM ps us E i (.stmt (.init x steps) k a stk m, log) l t' := by
@@ -263,7 +263,7 @@ theorem stmtExpr_run {am : Bool} {vo : Bool} {EM : EMatch} (hS : SettingAt ⟨fl
     (hA : ActRAt fl ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E) (hV : X.vars = funcVars a.body)
     (hv : Frontend.Stmt.voidStmtExpr? (.expr e) = some body) (hl : LowSLAt fl X body.toList n₀ sts n₁)
     (hk : LowKAt fl X k L B) (hc : cfg S K = (flatS (seqList sts) ++ L, B)) (hm : MemEq m m') (hi : meas S K ≤ i)
-    (hstk : StkRAt EM ps us fl stk stk') (hd : DstChain a'.fn.sig.ret stk')
+    (hstk : StkRAt EM ps us fl stk stk') (hd : DstChain a'.fn stk')
     (hle : CMeas (.stmt (.expr e) k a stk m) ≤ n) (hinv : InvAt ⟨fl, vo, false, am, mem⟩ ps (.stmt (.expr e) k a stk m))
     (hlr : LcRes (.stmt S K a' stk' m')) (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt fl EM ps us E i (.stmt (.expr e) k a stk m, log) l t' := by
@@ -290,7 +290,7 @@ theorem callMem_start {vo : Bool} {EM : EMatch} (hS : SettingAt ⟨fl, vo, false
     (hA : ActRAt fl ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E) (hV : X.vars = funcVars a.body)
     (hms : memStmt? X.E e = some (.call fn args fty)) (hmc : MemCallAt X.E fl fn args fty n code p n₁)
     (hk : LowKAt fl X k L B) (hc : cfg S K = (flatS (seqList (code ++ [.endFull])) ++ L, B))
-    (hm : MemEq m m') (hi : meas S K ≤ i) (hstk : StkRAt EM ps us fl stk stk') (hd : DstChain a'.fn.sig.ret stk')
+    (hm : MemEq m m') (hi : meas S K ≤ i) (hstk : StkRAt EM ps us fl stk stk') (hd : DstChain a'.fn stk')
     (hinv : InvAt ⟨fl, vo, false, false, mem⟩ ps (.stmt (.expr e) k a stk m)) (hns : NoStutter S K) (hlr : LcRes (.stmt S K a' stk' m'))
     (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt fl EM ps us E i (.stmt (.expr e) k a stk m, log) l t' := by
@@ -311,8 +311,8 @@ theorem callMem_start {vo : Bool} {EM : EMatch} (hS : SettingAt ⟨fl, vo, false
     simp [ht]
   have hA' : ActRAt fl ps us P a { a' with tmps := [] } := by rw [ha']; exact hA
   refine Reach.prepend (cstar1 hst) ?_
-  have h₀ := memExpr_step (bs := []) hS hA' hA.tmps hX hV (.src hmc (memCall_cf hmc) hrm)
-    (.inl ⟨rfl, rfl, fun _ _ h => nomatch h⟩) hk (by rw [hc]; simp) hm hi hstk hd hinv' hns hlr.1 h
+  have h₀ := memExpr_step (bs := []) (W := .top) (post := []) hS hA' hA.tmps hX hV (.src hmc (memCall_cf hmc) hrm)
+    .top (.inl rfl) (.inl ⟨rfl, rfl, fun _ _ h => nomatch h⟩) hk (by rw [hc]; simp) hm hi hstk hd hinv' hns hlr.1 h
   simpa [C.Cont.addBases] using h₀
 
 /-- **The statement step lemmas**, for the C states of every measure. -/

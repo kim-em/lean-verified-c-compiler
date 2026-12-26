@@ -87,24 +87,49 @@ theorem retMemRet_internalMem {E : C.EnvSpec} {log : List C.Event} {i l t' bs k 
     (hst : m.StoreAgg n al p bs' b off mS) (htm : a'.tmps = []) (hsc : K.scopes = k.scopes) (hm : MemEq mS mL)
     (hA₀ : ActRAt fl ps us P₀ a₀ { a'' with tmps := [] }) (htm₀ : a''.tmps = bs₀) (hbs : bs₀ ≠ [])
     (hX : X.E = (funcCtx Target.x86_64_linux P₀ a₀.body).E) (hV : X.vars = funcVars a₀.body)
-    (he : ∃ fp, e = .hole fp) (hc : c = .tmps bs₀ .discard) (hk : LowKAt fl X k₀ L B)
-    (hK₀ : kflat K₀ = (.endFull :: L, B))
-    (hstk : StkRAt EM ps us fl stk₁ stk₁') (hdc : DstChain a''.fn.sig.ret stk₁')
+    {post} (he : MemHoleAt X.E (a''.ctx us) a''.temps bs₀ e post) (hc : c = .tmps bs₀ .discard) (hk : LowKAt fl X k₀ L B)
+    (hK₀ : kflat K₀ = (post ++ .endFull :: L, B))
+    (hro : ∃ b, p = .blk b 0 .whole ∧ b ∈ bs₀ ∧ Progress.TmpBlk (srcL ps) a m b)
+    (hstk : StkRAt EM ps us fl stk₁ stk₁') (hdc : DstChain a''.fn stk₁')
     (h : Lc.Step us E log (.ret (.ptr p) K a' (.internal none K₀ a'' :: stk₁') mL) l t') :
     ReachAt fl EM ps us E i (.ret (.agg bs) k a (.internal e c (k₀.addBases bs₀) a₀ :: stk₁) m, log) l t' := by
-  obtain ⟨fp, rfl⟩ := he
+  obtain ⟨W, fp, n₀, n₀', rfl, hW, hptr⟩ := he
   subst hc
+  -- The result object, for an assignment's `copy`: the callee stored
+  -- the value's bytes into it (`StoreAgg`), which freeing the callee's
+  -- blocks keeps (`freeAll_keep`).
+  have hval : MemValAt a''.temps (mS.freeAll k.scopes) bs₀ post (.agg bs') := by
+    cases hW with
+    | top => simp [MemValAt]
+    | assignR =>
+      obtain ⟨bt, rfl, hpt⟩ := hptr
+      obtain ⟨b, rfl, hb, -, blk, hblk, hkd, hty, hsz, -⟩ := hro
+      simp only [List.mem_singleton] at hb; subst hb
+      cases hst with
+      | @mk blkS hres hbS _ hlen =>
+        cases hres with
+        | blk hb₁ _ _ _ _ =>
+          rw [hblk] at hbS; cases hbS
+          obtain ⟨blk', hb', hc', hk', ht', hs'⟩ := freeAll_keep k.scopes ((m.commit (.blk b 0 .whole) true).update b
+            (C.Mem.setBytes blk 0 bs')) (b := b) (blk := C.Mem.setBytes blk 0 bs') (by simp [update_blocks])
+          intro bs'' h''; cases h''
+          have hnz : n = blk.size := by rw [hn] at hsz; cases hsz; rfl
+          refine ⟨b, blk', rfl, hpt, hb', by rw [hk']; exact hkd, by rw [ht']; exact hty, by rw [hs']; simp [C.Mem.setBytes]; omega, ?_⟩
+          apply List.ext_getElem (by simp [C.Mem.getBytes])
+          intro j h₁ h₂
+          simp [C.Mem.getBytes, hc', C.Mem.setBytes, h₁]
   cases h with
   | retIndetUB hI => exact hI.elim
   | retOut hne => exact absurd rfl (hne _ _ _ _)
   | retOutRefused hne => exact absurd rfl (hne _ _ _ _)
   | retOutUB hne => exact absurd rfl (hne _ _ _ _)
   | retInternal =>
-    have h₁ : C.Step (srcL ps) E log (.ret (.agg bs) k a (.internal (.hole fp) (.tmps bs₀ .discard) (k₀.addBases bs₀) a₀ :: stk₁) m)
-        none (.expr (.val (.agg bs') fp.settleCall) (.tmps bs₀ .discard) (k₀.addBases bs₀) a₀ stk₁ (mS.freeAll k.scopes)) :=
-      .retInternalMem hrm hp rfl hn hal hps hst .here
+    have h₁ : C.Step (srcL ps) E log (.ret (.agg bs) k a (.internal (W.plug (.hole fp)) (.tmps bs₀ .discard) (k₀.addBases bs₀) a₀ :: stk₁) m)
+        none (.expr (W.plug (.val (.agg bs') fp.settleCall)) (.tmps bs₀ .discard) (k₀.addBases bs₀) a₀ stk₁ (mS.freeAll k.scopes)) :=
+      .retInternalMem hrm hp rfl hn hal hps hst (W.plugRet _ _)
+    obtain ⟨n₁, hle, hW'⟩ := hW.done
     refine .inr ⟨meas .skip K₀, _, .inl (cstep_plusD h₁), .inl ?_⟩
-    refine .memExpr hA₀ htm₀ hX hV (.done (n := 0) (n' := 0) (Nat.le_refl _)) (.inr ⟨hbs, rfl⟩) hk ?_ ?_
+    refine .memExpr hA₀ htm₀ hX hV (.done (n := n₁) hle) hW' hval (.inr ⟨hbs, rfl⟩) hk ?_ ?_
       (Nat.le_refl _) hstk hdc
     · simp [cfg, flatS, hK₀]
     · rw [htm, List.append_nil, hsc]; exact (hm.freeAll _).2
@@ -119,12 +144,12 @@ theorem retMissing_internalMem {E : C.EnvSpec} {log : List C.Event} {i l t' k a 
     (hp : a.resDest = some p) (htm : a'.tmps = []) (hsc : k.scopes = K.scopes) (hm : MemEq m mL)
     (hA₀ : ActRAt fl ps us P₀ a₀ { a'' with tmps := [] }) (htm₀ : a''.tmps = bs₀) (hbs : bs₀ ≠ [])
     (hX : X.E = (funcCtx Target.x86_64_linux P₀ a₀.body).E) (hV : X.vars = funcVars a₀.body)
-    (he : ∃ fp, e = .hole fp) (hc : c = .tmps bs₀ .discard) (hk : LowKAt fl X k₀ L B)
-    (hK₀ : kflat K₀ = (.endFull :: L, B))
-    (hstk : StkRAt EM ps us fl stk₁ stk₁') (hdc : DstChain a''.fn.sig.ret stk₁')
+    {post} (he : MemHoleAt X.E (a''.ctx us) a''.temps bs₀ e post) (hc : c = .tmps bs₀ .discard) (hk : LowKAt fl X k₀ L B)
+    (hK₀ : kflat K₀ = (post ++ .endFull :: L, B))
+    (hstk : StkRAt EM ps us fl stk₁ stk₁') (hdc : DstChain a''.fn stk₁')
     (h : Lc.Step us E log (.ret .void K a' (.internal none K₀ a'' :: stk₁') mL) l t') :
     ReachAt fl EM ps us E i (.ret .void k a (.internal e c (k₀.addBases bs₀) a₀ :: stk₁) m, log) l t' := by
-  obtain ⟨fp, rfl⟩ := he
+  obtain ⟨W, fp, n₀, n₀', rfl, hW, -⟩ := he
   subst hc
   cases h with
   | retIndetUB hI => exact hI.elim
@@ -132,11 +157,13 @@ theorem retMissing_internalMem {E : C.EnvSpec} {log : List C.Event} {i l t' k a 
   | retOutRefused hne => exact absurd rfl (hne _ _ _ _)
   | retOutUB hne => exact absurd rfl (hne _ _ _ _)
   | retInternal =>
-    have h₁ : C.Step (srcL ps) E log (.ret .void k a (.internal (.hole fp) (.tmps bs₀ .discard) (k₀.addBases bs₀) a₀ :: stk₁) m)
-        none (.expr (.val .void fp.settleCall) (.tmps bs₀ .discard) (k₀.addBases bs₀) a₀ stk₁ (m.freeAll k.scopes)) :=
-      .retInternalMemMissing hrm hp .here
+    have h₁ : C.Step (srcL ps) E log (.ret .void k a (.internal (W.plug (.hole fp)) (.tmps bs₀ .discard) (k₀.addBases bs₀) a₀ :: stk₁) m)
+        none (.expr (W.plug (.val .void fp.settleCall)) (.tmps bs₀ .discard) (k₀.addBases bs₀) a₀ stk₁ (m.freeAll k.scopes)) :=
+      .retInternalMemMissing hrm hp (W.plugRet _ _)
+    obtain ⟨n₁, hle, hW'⟩ := hW.done
     refine .inr ⟨meas .skip K₀, _, .inl (cstep_plusD h₁), .inl ?_⟩
-    refine .memExpr hA₀ htm₀ hX hV (.done (n := 0) (n' := 0) (Nat.le_refl _)) (.inr ⟨hbs, rfl⟩) hk ?_ ?_
+    refine .memExpr hA₀ htm₀ hX hV (.done (n := n₁) hle) hW'
+      (memValAt_of_notAgg fun _ h => by cases h) (.inr ⟨hbs, rfl⟩) hk ?_ ?_
       (Nat.le_refl _) hstk hdc
     · simp [cfg, flatS, hK₀]
     · rw [htm, List.append_nil, ← hsc]; exact (hm.freeAll _).2

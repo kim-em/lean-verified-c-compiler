@@ -398,7 +398,7 @@ structure ExprAtAt (fl : Bool) (ps : List Program) [Profiles ps] (us : List Lc.U
   vars : X.vars = funcVars a.body
   meas : meas S K ≤ i
   stk : StkRAt (exprMatchAt fl us) ps us fl stk stk'
-  dst : DstChain a'.fn.sig.ret stk'
+  dst : DstChain a'.fn stk'
   mem : MemEq m m'
   /-- When the function is `MemBody`, the code sets no `resTemp`
   (`ActRes`, the statement part of `LcRes`). -/
@@ -540,7 +540,7 @@ the flag `fl`. It holds at either flag (`midStep_holds`). -/
 def MidStepAt (fl : Bool) : Prop :=
   ∀ {vo mem : Bool} {ps us} [Profiles ps], SettingAt ⟨fl, vo, false, false, mem⟩ ps us → ∀ {E log i S K a' stk' m' e c k a stk m l t' P X},
     ActRAt fl ps us P a a' → X.E = (funcCtx Target.x86_64_linux P a.body).E → X.vars = funcVars a.body →
-    meas S K ≤ i → StkRAt (exprMatchAt fl us) ps us fl stk stk' → DstChain a'.fn.sig.ret stk' →
+    meas S K ≤ i → StkRAt (exprMatchAt fl us) ps us fl stk stk' → DstChain a'.fn stk' →
     (c = .ret → a.resDest = none) →
     InvAt ⟨fl, vo, false, false, mem⟩ ps (.expr e c k a stk m) → NotCall S → NoStutter S K → ActRes a'.fn S K →
     MidMAt fl us X e c k m m' (cfg S K).1 (cfg S K).2 a' →
