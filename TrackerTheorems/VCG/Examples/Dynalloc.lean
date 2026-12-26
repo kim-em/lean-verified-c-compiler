@@ -230,6 +230,51 @@ theorem argVals_free (hres : L.resolve A.unit "wp" = some bw)
   have hpu : pureVal ⟨L, A⟩ M freeArg = none := by simp [pureVal, intConvKind]
   simp [argVals, argVal, hpu, hpv]
 
+theorem reveal_addr' {m m' : Mem} {b : BlockId} {a : Nat} (h : Mem.Reveal m b m' a) :
+    ∃ blk : Block, m'.blocks b = some blk ∧ blk.addr = some a ∧ blk.alive = true := by
+  cases h with
+  | known hb hal ha => exact ⟨_, hb, ha, hal⟩
+  | @fresh blk _ hb hal _ _ => exact ⟨{ blk with addr := some a }, by simp [Mem.update], rfl, hal⟩
+
+/-- An exposed block has the exposure's address afterwards. -/
+theorem expose_addr' {m m' : Mem} {b : BlockId} {a : Nat} (h : Mem.Expose m b m' a) :
+    ∃ blk : Block, m'.blocks b = some blk ∧ blk.addr = some a ∧ blk.alive = true := by
+  cases h with
+  | mk hr hb =>
+    rename_i _ blk
+    obtain ⟨blk', hb', ha, hal⟩ := reveal_addr' hr
+    rw [hb] at hb'; cases hb'
+    exact ⟨{ blk with exposed := true }, by simp [Mem.update], ha, hal⟩
+
+/-- **`grow_reach`'s ABI premise for `free` holds, nonvacuously**, for
+`wp` holding the block pointer of a live heap block at address `x`: the
+argument converts (its antecedent is inhabited), and every conversion
+gives `x` and leaves the memory alone. -/
+theorem abi_free_blk {cs : Array Composite} {es : Array EnumInfo} {bq : BlockId} {nq : Nat} {x : BitVec 64}
+    (hl : HeapLive M bq nq x.toNat) :
+    ToAbiList L.target cs es M ((argTys #[freeArg]).zip [.ptr (.blk bq 0 .whole)]) M [.mk 64 x] ∧
+    ∀ abis, ToAbiList L.target cs es M ((argTys #[freeArg]).zip [.ptr (.blk bq 0 .whole)]) M abis →
+      abis = [.mk 64 x] := by
+  obtain ⟨blk, hb, hal, -, -, -, ha, hx, -, -⟩ := hl
+  have hex : M.Expose bq M x.toNat := by
+    have h := Mem.Expose.mk (blk := blk) (Mem.Reveal.known hb hal ha) hb
+    rwa [update_exposed hb hx] at h
+  refine ⟨.cons (.ptr (by simp [Mem.norm, Mem.LivePtr, Mem.isAlive, hb, hal]) ?_) .nil, ?_⟩
+  · have h := Mem.PtrToInt.blk (s := .whole) hb (Nat.zero_le _) hex
+    simpa [Mem.norm] using h
+  · intro abis h
+    rcases h with _ | ⟨ha', hr⟩
+    rcases hr with _ | ⟨_, _⟩
+    cases ha' with
+    | ptr _ hp =>
+    simp only [Mem.norm] at hp
+    cases hp with
+    | blk hb' _ hex' =>
+      obtain ⟨blk', hb'', ha'', -⟩ := expose_addr' hex'
+      rw [hb] at hb''; cases hb''
+      rw [ha] at ha''; cases ha''
+      simp
+
 
 end
 
