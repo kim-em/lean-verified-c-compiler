@@ -208,8 +208,8 @@ theorem exprMatch_start {am : Bool} {vo : Bool} {ps : List Program} {us : List L
       exact start_mr hl (.forCond hl hcr hb hs hk) (by simp [flatS, hf, testIte])
   | forStep hl hs hk => exact start_mr hl (.forStep hs hk) (by simp)
   | ret hnc hl hk => exact start_mr hl (.ret (retR_start hA hX hinv hnc hl).1 (retR_start hA hX hinv hnc hl).2 hk) rfl
-  | init hb _ ht hal hl ho his hk hsl =>
-    exact start_mr hl (.init hb ht hal ho his hk hsl) (by simp)
+  | init hb _ ht hal hl ho his hk hsl hav =>
+    exact start_mr hl (.init hb ht hal ho his hk hsl hav) (by simp)
   | switchCond hl hb hk => exact start_mr hl (.switchCond hb hk) rfl
 
 end VerifiedCC.Proof.Lower

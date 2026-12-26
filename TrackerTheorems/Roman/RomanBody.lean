@@ -85,7 +85,7 @@ theorem rmBody_incoming : rmBody.params.toList.map (·.incoming.ty.nonAtomic) = 
 /-- `roman`'s parameters: an `int` and a pointer. -/
 theorem rmBody_params : ∃ p₁ p₂, rmBody.params.toList = [p₁, p₂] ∧ IntParam Target.x86_64_linux p₁ 4 true ∧
     PtrParam Target.x86_64_linux p₂ :=
-  ⟨_, _, rfl, IntParam.x86 rfl rfl rfl (by simp [x86Ints]), PtrParam.x86 rfl rfl (by intro _ _ _ h; cases h) rfl⟩
+  ⟨_, _, rfl, IntParam.x86 rfl rfl rfl (by simp [x86Ints]), PtrParam.x86 rfl rfl rfl⟩
 
 /-! ### The body -/
 

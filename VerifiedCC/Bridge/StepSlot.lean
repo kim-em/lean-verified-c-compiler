@@ -95,7 +95,7 @@ theorem opSim (hwf : FL.WF gs) (hok : ProgOk gs) : OpSim gs E FL m₀ := by
       · obtain ⟨ρ₁, m₁, hs₁⟩ := hex
         rcases instr_sim_rsv hMI hsym hslot hρ hfi.reserved hfi.vol hVA (show HeapInv gs FL ta m fa.heap from hheap).writable
             (ha.slot_writable hgeo.1 (stkSp_le_top hgeo.2) _)
-            (ha.slot_notVol hwf hgeo.1 (stkSp_le_top hgeo.2)) ha.vaTgts hs₁ with
+            (ha.slot_notVol hwf hgeo.1 (stkSp_le_top hgeo.2)) ha.vaTgts hwf.prof.flt hs₁ with
           ⟨ρ', m', temps₂, f₂, heq, hs', hI', hext, hk, hρ'⟩ | ⟨hva, M, hrm, hno⟩
         rotate_left
         · exact .inl (placed hva hrm hno)
@@ -122,7 +122,7 @@ theorem opSim (hwf : FL.WF gs) (hok : ProgOk gs) : OpSim gs E FL m₀ := by
       · obtain ⟨ρ₁, m₁, hs₁⟩ := hex
         rcases instr_sim_rsv hMI hsym hslot hρ hfi.reserved hfi.vol hVA (show HeapInv gs FL ta m fa.heap from hheap).writable
             (ha.slot_writable hgeo.1 (stkSp_le_top hgeo.2) _)
-            (ha.slot_notVol hwf hgeo.1 (stkSp_le_top hgeo.2)) ha.vaTgts hs₁ with
+            (ha.slot_notVol hwf hgeo.1 (stkSp_le_top hgeo.2)) ha.vaTgts hwf.prof.flt hs₁ with
           ⟨_, _, _, _, heq, _⟩ | ⟨hva, M, hrm, hno⟩
         · rw [hf] at heq; cases heq
         · exact .inl (placed hva hrm hno)

@@ -92,7 +92,7 @@ theorem argVals_ck {bc : BlockId} (hres : L.resolve u "check" = some bc)
     ptrVal_decay rfl hres hb (by rw [decayExtent_chk hT]; exact ⟨hok.1, hok.2.1, Nat.zero_le _, hok.2.2.2⟩)
   have hp : ptrVal ⟨L, mA u b⟩ M (ckArg lk g₁ g₂) = some (.blk bc 0 .whole) := by
     rw [ptrVal_pconv hd]
-    exact castPtr_aligned hb hok.1 (by rw [hT]; exact Nat.dvd_zero _) (by rw [hT]; exact Nat.one_dvd _)
+    exact castPtr_aligned hb hok.1 (by rw [hT]; exact Nat.dvd_zero _) (.inl (by rw [hT]; exact Nat.one_dvd _))
   simp only [argVals, argVal_of_ptrVal hp, argVal_of_pureVal (pv_cAsUL (X := ⟨L, mA u b⟩) (M := M) hT (v := 9) (by decide) (by decide) _ _),
     checkBytes_length]
   rfl
@@ -108,7 +108,7 @@ theorem argVals_buf {bb : BlockId} (hres : L.resolve u "buf" = some bb) (hA : Ar
     ptrVal_decay rfl hres hb (by rw [decayExtent_buf hT]; exact ⟨hok.1, hok.2.1, Nat.zero_le _, hok.2.2.2⟩)
   have hp : ptrVal ⟨L, mA u b⟩ M (bufArg lb h₁ h₂) = some (.blk bb 0 .whole) := by
     rw [ptrVal_pconv hd]
-    exact castPtr_aligned hb hok.1 (by rw [hT]; exact Nat.dvd_zero _) (by rw [hT]; exact Nat.one_dvd _)
+    exact castPtr_aligned hb hok.1 (by rw [hT]; exact Nat.dvd_zero _) (.inl (by rw [hT]; exact Nat.one_dvd _))
   simp only [argVals, argVal_of_ptrVal hp, argVal_of_pureVal pureVal_sizeofType, bufBytes_length]
 
 /-! ### The fill loop -/

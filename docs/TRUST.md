@@ -254,13 +254,24 @@ C source, one trusts:
   not an include). The built-in preprocessor, the default, then answers a
   lookup by the directory's own name from its bundled headers in memory,
   and reads no header or resource in the directory from the disk under
-  any spelling: its own, a symbolic link, `./` or `..` (`Env.frontendPath?`,
+  any spelling whose real path is the directory's: its own, a symbolic
+  link, `./` or `..` (`Env.frontendPath?`,
   `Env.onDiskIO`; the intake's host is `intakeCppHost`, tested by
   `intake_host_disk_guard`; the primary file is read as given, `readMain`). So the
   bytes it reads from the directory are the bundled ones, whatever the
-  directory holds; but a symbolic link to the directory in `C_INCLUDE_PATH`
-  displaces its own spelling, and the host's headers then stand in for
-  the bundled ones (#559). Which cache is selected (`XDG_CACHE_HOME`) can still
+  directory holds. A `CPATH` or `C_INCLUDE_PATH` entry whose real path is
+  the directory's (a symbolic link to it, `./`, `..`) is dropped from the
+  search (`dropOwnDir`, through `CppEnv.forRunWith`, in both modes), so it
+  does not displace the directory's own spelling, and the host's headers
+  do not stand in for the bundled ones (#559, whose repro at
+  lean-c-frontend `d52be3b9` names the cache's `float.h` under its own
+  spelling). An entry of another real path that shows the same directory
+  (a bind mount) is kept, as another directory (`dropOwnDir` and
+  `Env.onDiskIO` compare real paths only): if it comes first, the built-in
+  preprocessor reads the bundled headers' files from the disk through it,
+  as a host directory's; the external one passes it to the host compiler,
+  whose own rules for a directory named twice then decide where it finds
+  them (lean-c-frontend's docs/PREPROCESSING.md). Which cache is selected (`XDG_CACHE_HOME`) can still
   change the include search, as `Driver/CUnit.lean` (`callerDirVars`)
   describes: a path that names one cache is outside the guard of another.
   The external one searches the directory as a system directory and checks
@@ -3937,6 +3948,32 @@ input reader the input's non-local undefined rows, the image reader the
 non-local names of the retained relocations it keeps; the input witness
 itself is the standalone correspondence premise's, as for the rest of
 the common evidence. The legacy merged component's `extSyms` is lossy (the cases above), so the planned joint theorem will read `extSyms` only of per-object foreign components, each tied to one input object as the evidence components are (for `libc.so`, by the MUSL-SH-5 check).
+
+**A foreign component's GOT slots** (`Component.gotSlots`,
+`Component.fixedLoad`; #859, docs/design/CODE-MODELS.md section 11). These
+are candidate metadata. The link keeps in `Linked.got` the candidates
+that pass the slot rules (`gotKept`, `Component.gotSlotBad`) and drops
+the rest. Two candidates that reach `gotKept` and clash are both
+dropped, so the kept ones of a successful link are for distinct names
+and pairwise apart (`LinkWithFacts.gotKept_pairwise`). In the joint
+link every candidate reaches it, a raw `$` spelling listed twice. The
+link reads the component fields only to fill the two output fields:
+`Linked.got` (the kept candidates) and `Linked.fixedLoad`
+(`cs.any (·.fixedLoad)`). Neither `Linked.got` nor `Linked.fixedLoad`
+is read by the link's checks, by the model (`Linked.exe`,
+`Linked.model`), by the loader's checks or by any current correctness
+statement. `Linked.wfErrors` still refuses every `.got` operand
+(`modifier`) when the link reaches it. The slot metadata adds no premise
+about any byte: a dropped candidate's bytes keep only the ordinary
+mapping, initialisation and permission facts of whatever piece holds
+them. The joint link renames slot names with the image's other names
+and lists a candidate whose name as written holds a `$` twice, so that
+the clash rule drops it while its range still counts
+(`Link.renameComp`). No reader fills the fields yet. Our units' fields
+are `[]` and `false` (`Main.Handoff.place_unitOf`). With empty candidate
+lists the GOT is empty, and with no component's `fixedLoad` set the flag
+is `false` (`LinkWithFacts.gotKept_eq_nil`,
+`LinkWithFacts.linkWith_got_free`).
 
 ### The dynamic loader (lane D, dynamically linked executables)
 

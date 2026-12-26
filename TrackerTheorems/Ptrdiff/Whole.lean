@@ -311,8 +311,9 @@ comparisons `cs` that name only the startup blocks of the unit's symbols
 and leave a placement (the image's placement facts, `Main.pin`):
 `Logic.memOK_initMem`, since `table`'s initialiser holds no address. -/
 theorem memOK_start (hm : InitMem (linked o) m) {cs : List PlaceCon} (hcs : ∀ c ∈ cs, PtrBelow 5 c.p ∧ PtrBelow 5 c.q)
+    (hca : ConsNoAmb cs)
     (hpl : ∃ pl, Consistent { m with constraints := cs } pl) : MemOK { m with constraints := cs } :=
-  memOK_initMem hm (noInitAddrs_linked o) (by rw [blocks_eq]; exact hcs) hpl
+  memOK_initMem hm (noInitAddrs_linked o) (by rw [blocks_eq]; exact hcs) hca hpl
 
 end
 

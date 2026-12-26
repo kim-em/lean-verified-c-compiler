@@ -183,9 +183,9 @@ theorem ckLV_s_int (hT : L.target = Target.x86_64_linux) : IntVar L.target (ckLV
 theorem ckLV_i_int (hT : L.target = Target.x86_64_linux) : IntVar L.target (ckLV "i") 4 true := by
   rw [hT]; exact IntVar.x86 rfl rfl (by simp [x86Ints])
 theorem ckLV_b_ptr (hT : L.target = Target.x86_64_linux) : PtrVar L.target (ckLV "b") := by
-  rw [hT]; exact PtrVar.x86 rfl (by intro _ _ _ h; cases h) rfl
+  rw [hT]; exact PtrVar.x86 rfl rfl
 theorem ckLV_w_ptr (hT : L.target = Target.x86_64_linux) : PtrVar L.target (ckLV "w") := by
-  rw [hT]; exact PtrVar.x86 rfl (by intro _ _ _ h; cases h) rfl
+  rw [hT]; exact PtrVar.x86 rfl rfl
 
 theorem access_tI {es : Array LeanCFrontend.Ast.EnumInfo} (hT : L.target = Target.x86_64_linux) : accessOf L.target es tI = some (.int 4 true, 4) := by
   rw [hT]; rfl
@@ -289,9 +289,9 @@ theorem pureVal_stepE {s v : Nat} (hs : cellVal M (b + 2) 4 false 4 = some (s : 
 /-- **`&data[i]`**, the argument of `bytes_of`, is the pointer `4 i`
 bytes into the array's block, for `data`'s cell holding the fragments
 of a pointer to the array's start (`ptrCellAt`), `i`'s holding `i < 8`,
-and the array's block a live, writable object of at least 32 bytes, its
-recorded alignment a multiple of 16 (`CellAt`; a read-only array is not
-covered). -/
+and the array's block a live, writable object of at least 32 bytes,
+aligned to 16 by its recorded alignment or its fixed address (`CellAt`,
+`BlkAligned`; a read-only array is not covered). -/
 theorem argVals_elemP {bd : BlockId} {i : Nat} (hd : ptrCellAt M b 0 8 = some (.blk bd 0 .whole))
     (hi : cellVal M (b + 3) 4 true 4 = some (i : Int)) (hi8 : i < 8) (hD : CellAt M bd 32 16) (l : List SrcPos) :
     argVals ⟨L, ckIAct A c⟩ M [elemP l] = some [.ptr (.blk bd (4 * i) .whole)] := by
@@ -319,7 +319,7 @@ theorem ptrVal_castB {bd : BlockId} {i : Nat} (hb : ptrCellAt M c 0 8 = some (.b
   have ha : ptrAlign L.target (L.prog u) tcU = 4 := by rw [hT]; rfl
   exact ptrVal_castLocal rfl ((hA.inner c).declVol (by simp)) (by simp [refBlock, ckIAct_b]) (access_tPcUC hT) hb rfl rfl hbk hok.2.1
     (by rw [(hA.inner c).unit, ha]; exact Nat.dvd_mul_right 4 i)
-    (by rw [(hA.inner c).unit, ha]; exact Nat.dvd_trans (by decide) hok.2.2.2.2.1)
+    (by rw [(hA.inner c).unit, ha]; exact hok.2.2.2.2.1.mono (by decide))
 end
 
 end TrackerTheorems.Words

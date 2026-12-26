@@ -136,10 +136,17 @@ theorem lowArgs_plain {X : ECtx} {fl : Bool} {es n code vs n'} (h : LowArgsAt X 
 section
 variable {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem}
 
+/-- `set`s are plain code. -/
+theorem SetsTo.plain {t : Sty} {x : Nat} {v : C.Val} {ρ' : Cfg.Temps} {code : List St} (h : SetsTo G ρ' code t x v) :
+    Plain code := by
+  induction h with
+  | last => exact Plain.cons trivial Plain.nil
+  | cons _ _ ih => exact Plain.cons trivial ih
+
 theorem mr_plain {fl : Bool} {e n code r n'} (h : MRAt X G ρ m fl e n code r n') : Plain code := by
   apply MRAt.rec (motive_1 := fun _ _ _ code _ _ _ => Plain code) (motive_2 := fun _ _ _ code _ _ _ => Plain code)
     (motive_3 := fun _ _ _ code _ _ _ => Plain code) (motive_4 := fun _ _ _ code _ _ _ => Plain code) (t := h)
-  all_goals plain_tac
+  all_goals first | (intros; exact SetsTo.plain ‹_›) | plain_tac
 
 end
 

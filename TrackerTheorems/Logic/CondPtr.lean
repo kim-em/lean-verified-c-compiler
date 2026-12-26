@@ -30,7 +30,7 @@ variable {X : Ctx} {m m' : Mem} {c t e : Ast.Expr} {ty : QualType} {cat : ValueC
 memory with `m`'s cells gives (an integer, or a null pointer or a pointer
 into a live block). -/
 theorem inert_cond_opT {L : Linked} {a : Act} {k : RExpr} (hk : ∀ st r, k ≠ .pend st r)
-    (hv : ∀ v fp, k = .val v fp → ∀ m₁, CellsEq m₁ m → ∃ b, truth m₁ v = some b) (hl : ∀ p fp, k ≠ .loc p fp) :
+    (hv : ∀ v fp, k = .val v fp → ∀ m₁, CellsLE m₁ m → ∃ b, truth m₁ v = some b) (hl : ∀ p fp, k ≠ .loc p fp) :
     Inert L a m (.op (.cond c t e) ty [k]) where
   notBuiltin := rfl
   notCall := by intros; simp
@@ -45,7 +45,7 @@ theorem inert_cond_opT {L : Linked} {a : Act} {k : RExpr} (hk : ∀ st r, k ≠ 
   notVolRMW := by intro _ _ _ _ _ _ _ h; cases h
   notVolRMWRedex := by simp [VolRMWRedex]
   notUB := by
-    have hred : ∀ m₁, CellsEq m₁ m → RedInSlice L.target (L.enums a.unit) (.op (.cond c t e) ty [k]) →
+    have hred : ∀ m₁, CellsLE m₁ m → RedInSlice L.target (L.enums a.unit) (.op (.cond c t e) ty [k]) →
         ∃ r' m', Red ⟨L, a⟩ (.op (.cond c t e) ty [k]) m₁ r' m' := by
       intro m₁ hc hs
       simp only [RedInSlice, List.mem_singleton, forall_eq] at hs
@@ -57,14 +57,14 @@ theorem inert_cond_opT {L : Linked} {a : Act} {k : RExpr} (hk : ∀ st r, k ≠ 
     intro h
     cases h
     all_goals first
-      | exact ‹¬ ∃ _ _, _› (hred _ (cellsEq_revealMore ‹_›) ‹_›)
+      | exact ‹¬ ∃ _ _, _› (hred _ (cellsLE_revealMore ‹_›) ‹_›)
       | (cases ‹BFRedex _ _ _›; done)
       | simp_all [RedReadsPick, readTarget, accessed, NullptrRedex, vaAccessed]
   slice hs := by
     simp only [RedInSlice, List.mem_singleton, forall_eq] at hs
     obtain ⟨hd, -⟩ := hs
     cases k with
-    | val v fp => obtain ⟨b, hb⟩ := hv v fp rfl m (cellsEq_refl m); exact ⟨_, _, .condL hb⟩
+    | val v fp => obtain ⟨b, hb⟩ := hv v fp rfl m (cellsLE_refl m); exact ⟨_, _, .condL hb⟩
     | loc p fp => exact (hl p fp rfl).elim
     | _ => simp [RExpr.done] at hd
 
@@ -104,14 +104,14 @@ theorem CondTruth.good (h : CondTruth X m c bc) : Good X m c := by
 /-- A done condition is a value with truth `bc`, in every memory with
 `m`'s cells. -/
 theorem CondTruth.done {k : RExpr} (h : CondTruth X m c bc) (hk : PE X m c k) (hd : k.done.isSome) :
-    ∃ v fp, k = .val v fp ∧ Reads fp ∧ ∀ m₁, CellsEq m₁ m → truth m₁ v = some bc := by
+    ∃ v fp, k = .val v fp ∧ Reads fp ∧ ∀ m₁, CellsLE m₁ m → truth m₁ v = some bc := by
   rcases h with ⟨x, hx, rfl⟩ | ⟨hn, p, x, hp, ht, rfl⟩
   · obtain ⟨y, f, hy, hf, rfl⟩ := hk.done_val hd (by simp [hx])
     rw [hx] at hy; cases hy
     exact ⟨_, _, rfl, hf, fun _ _ => rfl⟩
   · obtain ⟨q', f, hq, hf, rfl⟩ := hk.done_ptr hd (by simp [hp])
     rw [hp] at hq; cases hq
-    exact ⟨_, _, rfl, hf, fun m₁ hc => truth_ptr (by rw [ptrTruthVal_cellsEq hc]; exact ht)⟩
+    exact ⟨_, _, rfl, hf, fun m₁ hc => truth_ptr (by rw [ptrTruthVal_cellsLE hc]; exact ht)⟩
 
 theorem CondTruth.not_loc {k : RExpr} (h : CondTruth X m c bc) (hk : PE X m c k) : ∀ p fp, k ≠ .loc p fp := by
   intro p fp he; subst he
@@ -134,7 +134,7 @@ theorem CondFP.step {r₀ x k k' : RExpr} (h : CondFP X m c t e ty cat loc bc q 
     · obtain ⟨v, fp, bb, rfl, hb, rfl, rfl⟩ := red_cond_op (fun st r he => by subst he; exact hk.not_pend) hr
       obtain ⟨v', f, he, hf, ht⟩ := hok.cv.done hk (by simp [RExpr.done])
       cases he
-      rw [ht _ (cellsEq_refl _)] at hb; cases hb
+      rw [ht _ (cellsLE_refl _)] at hb; cases hb
       refine ⟨rfl, .br (reads_settle hf) (.src (good_of_ptrVal hok.bv)), ?_⟩
       cases bc <;> simp [μ, μl] <;> omega
     · obtain ⟨rfl, hk', hlt⟩ := pe_plug_red hk hp₁ hr
@@ -209,7 +209,7 @@ theorem CondFP.progress {k : RExpr} (h : CondFP X m c t e ty cat loc bc q k) (ho
       exact ⟨r₀, x, _, .kid (i := 0) rfl hp, he₀.not_builtin, hr⟩
     | some _ =>
       obtain ⟨v, fp, rfl, -, ht⟩ := hok.cv.done hk (by simp [hdk])
-      exact ⟨_, _, _, .here, rfl, .condL (ht m (cellsEq_refl m))⟩
+      exact ⟨_, _, _, .here, rfl, .condL (ht m (cellsLE_refl m))⟩
   | @br fp k _ hk =>
     cases hdk : k.done with
     | none =>

@@ -141,11 +141,11 @@ theorem MInv.recordExt (h : MInv L E u bp bc bs bh b x sr sm i n a M) {hh : Nat}
 /-- **A write over the heap's block alone** keeps `MInv`, with the
 records it leaves. -/
 theorem MInv.setHeap (h : MInv L E u bp bc bs bh b x sr sm i n a M) {off : Nat} {bs' : List AByte}
-    (hh : HeapHolds bh (setMem M bh off bs') a') (hf : Fits a') :
+    (hh : HeapHolds bh (setMem M bh off bs') a') (hf : Fits a') (hbs : AmbJoin M (BytesAmb bs') := by amb_none) :
     MInv L E u bp bc bs bh b x sr sm i n a' (setMem M bh off bs') := by
   obtain ⟨blk, hb, hok, -⟩ := h.hh
   exact h.of_low (fun c _ hne => setMem_blocks_ne hne) hh hf (by rw [setMem_next]; exact Nat.le_refl _)
-    (h.ok.setMem (fun blk' hb' => by rw [hb] at hb'; cases hb'; exact hok.shared) _ _) (h.ext.of_ext setMem_extCalls)
+    (h.ok.setMem (fun blk' hb' => by rw [hb] at hb'; cases hb'; exact hok.shared) _ _ hbs) (h.ext.of_ext setMem_extCalls)
 
 /-- **A store into the key of record `c`** (`heap[c].key = v`). -/
 theorem MInv.setKey (h : MInv L E u bp bc bs bh b x sr sm i n a M) {c : Nat} (hc : c < 5000) {v : Nat}

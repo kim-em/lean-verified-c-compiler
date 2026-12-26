@@ -141,7 +141,7 @@ theorem ptrVal_poolE (l₁ l₂ : SrcPos) : ptrVal (mX L u b) M (poolE l₁ l₂
   refine ptrVal_decay rfl hr hb ?_
   show DecayOK blk (decayExtent L (mA u b) M _).1 (decayExtent L (mA u b) M _).2
   rw [decayExtent_pool hT hpr]
-  exact ⟨hok.alive, hok.isObject, by rw [hok.size]; decide, by rw [hok.align]; decide⟩
+  exact ⟨hok.alive, hok.isObject, by rw [hok.size]; decide, .inl (by rw [hok.align]; decide)⟩
 
 variable {e : Expr} {j : Nat} (he : pureVal (mX L u b) M e = some (j : Int))
 include hT hpr hr hp he
