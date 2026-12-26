@@ -626,6 +626,20 @@ theorem MRel.decode (hpl : PlIff K) (h : MRel K M V) {c : Chunk} {bs bsv : List 
       · exact .intABytes _ _
     · rw [hwp] at h₁; cases h₁
 
+/-- **A load through related pointers, made alike in the view**, of a
+positive width: the memories after it related, the values related. -/
+theorem MRel.load (hpl : PlIff K) (h : MRel K M V) {p pv : Ptr} (hp : PRel K M p pv) {c : Chunk} {al : Nat}
+    {b off : Nat} {M' : Mem} {v : Val} (hc : 0 < c.size) (hl : Load M c al p b off M' v) :
+    ∃ V' v', Load V c al pv b off V' v' ∧ MRel K M' V' ∧ VRel K M' v v' ∧ MemKeep M M' := by
+  cases hl with
+  | mk hr hb hd =>
+    have hr' := h.resolve (hpl _ _ h) hp hc hr
+    obtain ⟨cs, hv, hcs, hw⟩ := h.blocks_some hb
+    have hk₁ := memKeep_commit M p true
+    obtain ⟨V', v', hd', h', hvr, hk⟩ := (h.commit hp).decode hpl ((BlkRel.getBytes hcs off c.size).mono hk₁)
+      (fun hcp => by rcases hcp with rfl | rfl <;> exact (hw off).mono hk₁) hd
+    exact ⟨V', v', .mk hr' hv hd', h', hvr, hk₁.trans hk⟩
+
 end
 
 end VerifiedCC.Logic.VCG
