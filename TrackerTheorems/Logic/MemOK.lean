@@ -14,11 +14,16 @@ import VerifiedCCSpec.C.Libc
 did so before the clock, every recorded comparison naming only blocks
 already allocated (`ConsBelow`: the placement facts of the startup
 blocks that `Main.pin` records), every exposed block shared, and every
-pointer stored whole in a shared block naming a shared block. It gives
+pointer stored whole in a shared block naming a shared block, and the
+ambiguity identifiers fresh (`AmbFresh`: an identifier not yet issued is
+alone in its class, and the ambiguities memory holds, `Mem.AmbAt`, are
+issued and of one pair of candidates per class). It gives
 `Mem.EnvClosed` (`MemOK.envClosed`), so a call to the environment with
 integer arguments shares nothing, and it is kept by the units'
 allocations of private blocks, their stores to them and resets of
-them (`MemOK.resetOf`), stores of integer bytes to any block, shared
+them (`MemOK.resetOf`; a store's ambiguities must join the memory,
+`AmbJoin`, which `amb_none` discharges for integers and block pointers),
+stores of integer bytes to any block, shared
 or not (`MemOK.setMem_ints`, `MemOK.storeMem_any`), their frees, a call that keeps its caller's
 memory (`Keeps`), and the environment's operations that read nothing (`MemOK.envOps`). A program's proof shows
 it of its startup memories (for fib, `Fib.memOK_start`).
@@ -99,11 +104,20 @@ theorem AmbJoin.none {m : Mem} {X : BlockId → BlockId → Nat → Prop} (h : �
 theorem BytesAmb.none {bs : List AByte} (h : ∀ x ∈ bs, ∀ p k, x ≠ .frag p k) (b₁ b₂ : BlockId) (j : Nat) :
     ¬ BytesAmb bs b₁ b₂ j := fun ⟨_, _, hm⟩ => h _ hm _ _ rfl
 
-/-- Discharges `AmbJoin m X` for an `X` that is empty by `simp`. -/
+/-- Bytes with no fragment may join any memory. -/
+theorem AmbJoin.noFrag {m : Mem} {bs : List AByte} (h : ∀ x ∈ bs, ∀ p k, x ≠ .frag p k) : AmbJoin m (BytesAmb bs) :=
+  AmbJoin.none (BytesAmb.none h)
+
+/-- Recorded comparisons that name no ambiguity (as the image's placement
+facts, `pins`, are of block pointers and addresses). -/
+def ConsNoAmb (cs : List PlaceCon) : Prop := ∀ c ∈ cs, ∀ b₁ b₂ j, c.p ≠ .amb b₁ b₂ j ∧ c.q ≠ .amb b₁ b₂ j
+
+/-- Discharges `AmbJoin m X` for bytes with no fragment, or an `X` that
+is empty by `simp`. -/
 macro "amb_none" : tactic =>
   `(tactic| first
-    | exact AmbJoin.none (by intro _ _ _ h; simp_all [ValsAmb, BytesAmb, VerifiedCC.C.Val.HasAmb])
-    | exact AmbJoin.none (by intro _ _ _ ⟨_, _, h⟩; simp_all [VerifiedCC.C.Val.HasAmb]))
+    | exact AmbJoin.noFrag (fun _ hx _ _ he => by subst he; simp at hx)
+    | exact AmbJoin.none (by intro _ _ _ h; simp [ValsAmb, BytesAmb, VerifiedCC.C.Val.HasAmb, VerifiedCC.C.ptrFrags] at h))
 
 namespace AmbFresh
 
@@ -166,6 +180,14 @@ theorem MemOK.setBytes_contents_cases (blk : Block) (off : Nat) (bs : List AByte
     rw [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem (by omega : j - off < bs.length), Option.getD_some]
     exact List.getElem_mem _
   · right; rfl
+
+@[simp] theorem setMem_ambRep (m : Mem) (b : BlockId) (off : Nat) (bs : List AByte) :
+    (VerifiedCC.Logic.setMem m b off bs).ambRep = m.ambRep := by
+  unfold VerifiedCC.Logic.setMem; split <;> rfl
+
+@[simp] theorem setMem_ambNext (m : Mem) (b : BlockId) (off : Nat) (bs : List AByte) :
+    (VerifiedCC.Logic.setMem m b off bs).ambNext = m.ambNext := by
+  unfold VerifiedCC.Logic.setMem; split <;> rfl
 
 namespace AmbAt
 
@@ -295,6 +317,23 @@ theorem AmbJoin.mono {m : Mem} {X Y : BlockId → BlockId → Nat → Prop} (h :
   rcases ha with ha | ha
   · exact .inl ha
   · exact .inr (hxy _ _ _ ha)
+
+/-- Ambiguities that may join `m` may join `m'`, which holds only what `m`
+holds, with the same classes and next identifier. -/
+theorem AmbJoin.sub {m m' : Mem} {X : BlockId → BlockId → Nat → Prop} (h : AmbJoin m X)
+    (hr : m'.ambRep = m.ambRep) (hn : m'.ambNext = m.ambNext)
+    (hat : ∀ b₁ b₂ j, m'.AmbAt b₁ b₂ j → m.AmbAt b₁ b₂ j) : AmbJoin m' X :=
+  AmbJoin.shift (Y := fun _ _ _ => False) (AmbJoin.mono h fun _ _ _ h => h.resolve_left id) hr hn
+    fun _ _ _ ha => .inl (hat _ _ _ ha)
+
+/-- A pointer's fragments hold its ambiguity, if it is one. -/
+theorem BytesAmb.ptrFrags {q : Ptr} {b₁ b₂ : BlockId} {j : Nat} (h : BytesAmb (ptrFrags q) b₁ b₂ j) :
+    (Val.ptr q).HasAmb b₁ b₂ j := by
+  obtain ⟨s, k, hm⟩ := h
+  simp only [VerifiedCC.C.ptrFrags, List.mem_map] at hm
+  obtain ⟨_, -, he⟩ := hm
+  injection he with he
+  exact ⟨s, he⟩
 
 /-- **The memory between the calls of a whole program** (module
 documentation). -/

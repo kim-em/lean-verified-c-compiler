@@ -68,6 +68,16 @@ theorem MemOK.observed {m m' : Mem} (h : MemOK m) (ho : Observed m m') : MemOK m
   frags b blk i p k hb hobj hs hi hc b₀ hpb := by
     obtain ⟨blk₀, hb₀, hs₀, ha₀⟩ := h.frags b blk i p k (ho.blocks ▸ hb) hobj hs hi hc b₀ hpb
     exact ⟨blk₀, by rw [ho.blocks]; exact hb₀, hs₀, ha₀⟩
+  ambFresh := by
+    obtain ⟨cs, rfl, hcs⟩ := ho
+    refine h.ambFresh.sub rfl rfl fun b₁ b₂ j ha => ?_
+    rcases ha with hb | ⟨c, hc, hp⟩ | hex
+    · exact .inl hb
+    · rcases List.mem_append.mp hc with hc | hc
+      · obtain ⟨b, o₁, o₂, -, rfl⟩ := hcs c hc
+        rcases hp with hp | hp <;> cases hp
+      · exact .inr (.inl ⟨c, hc, hp⟩)
+    · exact .inr (.inr hex)
 
 /-- **An observation after a `Keeps` transition moves back to its
 origin**: a transition from `m₀` that keeps it (`Keeps`), then an

@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import TrackerTheorems.Hanoi.Spec
 import TrackerTheorems.Hanoi.Model
 import TrackerTheorems.Logic.MemOK
+import TrackerTheorems.Logic.InitStatic
 
 /-!
 # hanoi: its statics in the startup memory
@@ -239,12 +240,13 @@ theorem init_died (hm : InitMem (linked o) m) {b : Nat} {blk : Block} (hb : m.bl
 comparisons `cs` that name only the startup blocks of the units' symbols
 and leave a placement (the image's placement facts, `Main.pin`). -/
 theorem memOK_start (hm : InitMem (linked o) m) {cs : List PlaceCon} (hcs : ∀ c ∈ cs, PtrBelow 6 c.p ∧ PtrBelow 6 c.q)
+    (hca : ConsNoAmb cs)
     (hpl : ∃ pl, Consistent { m with constraints := cs } pl) : MemOK { m with constraints := cs } := by
   have h6 : 6 ≤ m.next := by have := hm.next; rw [linked_syms, linked_strs] at this; simpa using this
   refine ⟨⟨hm.noOther, fun b blk hb _ => init_died hm hb, hpl⟩,
     fun b blk d hb hd => (by rw [init_died hm hb] at hd; cases hd),
     fun c hc => ⟨(hcs c hc).1.mono h6, (hcs c hc).2.mono h6⟩,
-    fun b blk hb he => (by rw [← hm.exposedShared b blk hb]; exact he), ?_, ?_⟩
+    fun b blk hb he => (by rw [← hm.exposedShared b blk hb]; exact he), ?_, ?_, VerifiedCC.Logic.initMem_ambFresh hm hca⟩
   · intro b blk i p hb hsh hi hp b₀ hpb
     rcases init_block hm hb with ⟨h2, -⟩ | ⟨-, -, hsz, -⟩ | ⟨-, hst⟩
     · rw [(static_private hm hb h2).1] at hsh; cases hsh

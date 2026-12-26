@@ -7,6 +7,8 @@ import TrackerTheorems.Fib.Program
 import TrackerTheorems.Hanoi.Program
 import TrackerTheorems.Rgb.Program
 import TrackerTheorems.Ptrdiff.Program
+import TrackerTheorems.Fib.Theorem
+import TrackerTheorems.Top.StartMem
 import VerifiedCC.C.SemTests
 
 /-!
@@ -425,5 +427,53 @@ theorem headroom_small : Headroom (mem1 (blk0 .unknown 16 8 (.object true) .unit
     · subst h; simp only [mem1, ↓reduceIte, Option.some.injEq] at hb; subst hb
       simp [blk0, startStride, Mem.addrBound]
     · simp [mem1, h] at hb
+
+/-! ### Fresh ambiguity identifiers are not vacuous
+
+`MemOK`, its `AmbFresh` part included, holds of a real program's startup
+memory: fib's, as `startMem` builds it for every option set fib's facts
+admit, with the one comparison of an ambiguity a `MemOK` memory may
+record unrecorded. And `AmbFresh` is no contradiction with an ambiguity
+held: a memory whose one recorded comparison names `.amb 0 1 0` meets
+it once the identifier 0 is issued, and not before. -/
+
+section AmbFreshNonVacuous
+
+open VerifiedCC VerifiedCC.C VerifiedCC.Logic
+
+example (os : List Compile.Opts) (ho : UnitOpts os [Fib.program]) :
+    MemOK (Top.startMem (linkOf [Fib.program] os)) := by
+  have hm := Top.startMem_init (Fib.facts.wf os ho) (Fib.facts.worldFits os ho).2.2.1
+  exact Fib.facts.memOK_start os ho hm (cs := (Top.startMem (linkOf [Fib.program] os)).constraints)
+    (fun c hc => by rw [hm.constraints] at hc; cases hc) (fun c hc => by rw [hm.constraints] at hc; cases hc) hm.placed
+
+/-- The empty memory recording `.amb 0 1 0 == .addr 0`, with `n` identifiers issued. -/
+def ambOne (n : Nat) : Mem :=
+  { Mem.empty with ambNext := n, constraints := [⟨.amb 0 1 0, .addr 0, false⟩] }
+
+example : AmbFresh (ambOne 1) where
+  rep k hk j hj := by simpa [ambOne, Mem.empty] using hj
+  below b₁ b₂ j := by
+    rintro (⟨_, _, _, _, _, h, -⟩ | ⟨c, hc, hp⟩ | ⟨_, _, _, h, -⟩)
+    · simp [ambOne, Mem.empty] at h
+    · simp only [ambOne, List.mem_singleton] at hc ⊢; subst hc
+      rcases hp with hp | hp <;> simp at hp; omega
+    · simp [ambOne, Mem.empty] at h
+  pairs b₁ b₂ j b₁' b₂' j' := by
+    have key : ∀ b₁ b₂ j, (ambOne 1).AmbAt b₁ b₂ j → b₁ = 0 ∧ b₂ = 1 := by
+      rintro b₁ b₂ j (⟨_, _, _, _, _, h, -⟩ | ⟨c, hc, hp⟩ | ⟨_, _, _, h, -⟩)
+      · simp [ambOne, Mem.empty] at h
+      · simp only [ambOne, List.mem_singleton] at hc; subst hc
+        rcases hp with hp | hp <;> simp at hp; exact ⟨hp.1.symm, hp.2.1.symm⟩
+      · simp [ambOne, Mem.empty] at h
+    intro ha ha' _
+    obtain ⟨h1, h2⟩ := key _ _ _ ha
+    obtain ⟨h1', h2'⟩ := key _ _ _ ha'
+    exact ⟨h1.trans h1'.symm, h2.trans h2'.symm⟩
+
+example : ¬ AmbFresh (ambOne 0) := fun h =>
+  absurd (h.below 0 1 0 (.inr (.inl ⟨_, List.mem_singleton_self _, .inl rfl⟩))) (by simp [ambOne])
+
+end AmbFreshNonVacuous
 
 end TrackerTheorems.ExposesTests
