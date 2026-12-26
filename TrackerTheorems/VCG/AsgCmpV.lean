@@ -14,10 +14,12 @@ assignment with a pure operand. This file covers `A op R` for `A` an
 integer assignment `lv = e` meeting `AsgOK`, the comparison's left
 operand the bare `.assign` node, and any pure `R` whose reads avoid the
 block `A` writes (`LoadsAvoid`) and whose values agree before and after
-the store (`ValsAgree`), after `IncCmpV.lean`'s method. `R` may step
-before the store, with the store pending (made at once, or deferred,
-`Red.defer`, and lifted past the comparison's node, `Red.pendLift`), and
-after it, resuming where it was once the store fires.
+the store (`ValsAgree`), after `IncCmpV.lean`'s method. The assignment's
+node either makes its store at once (`Red.assign`) or defers it
+(`Red.defer`), the pending store then lifted past the comparison's node
+(`Red.pendLift`). `R` may step before the store, while it is pending (in
+the memory before it), and after it, resuming where it was once the
+store is made.
 
 Not covered: a comparison whose left operand is the assignment under a
 conversion (the usual arithmetic conversions of C17 6.5.8p3, 6.5.9p4,
@@ -85,8 +87,8 @@ end ACmp
 before its store: its operands' sources are `Good`; its node, once both
 operands are evaluated, is inert and steps, and every step makes the
 store (to `mA`) or defers it (`aP`), with a footprint writing only `bx`;
-the pending store over any expression is inert, fires, and firing makes
-the store. `Asg.asgOK` (an integer variable) and `AsgL.asgOK` (an
+the outer `.pend` redex over any expression is inert (`ipend`), has a
+firing step (`xpend`), and every step of it fires the store (`rpend`). `Asg.asgOK` (an integer variable) and `AsgL.asgOK` (an
 lvalue `locVal` locates, as `*p` or `a[i]`) give it. -/
 structure AsgOK (L : Linked) (a : Act) (m : Mem) (S : ACmp) : Prop where
   gl : Good ⟨L, a⟩ m S.lhs
@@ -148,7 +150,7 @@ def afW (lhs rhs R : Ast.Expr) : RExpr → Nat
 /-! ### `A` -/
 
 /-- **The steps of the assignment's node**, with the footprint of its
-value writing only the cell. -/
+value writing only the cell's block. -/
 theorem Asg.red_node_wat {X : Ctx} {m : Mem} {lhs rhs : Ast.Expr} {b n : Nat} {s : Bool} {al : Nat} {v : Int}
     (h : Asg X m lhs rhs b n s al v) {ty : QualType} {kl kr : RExpr} (hl : PE X m lhs kl) (hr : PE X m rhs kr)
     {r' : RExpr} {m' : Mem} (hred : Red X (.op (.assign lhs rhs) ty [kl, kr]) m r' m') :
@@ -174,8 +176,9 @@ theorem Asg.red_node_wat {X : Ctx} {m : Mem} {lhs rhs : Ast.Expr} {b n : Nat} {s
 section
 variable {L : Linked} {a : Act} {m : Mem} {lhs rhs : Ast.Expr} {b n : Nat} {s : Bool} {al : Nat} {v : Int}
 
-/-- The assignment's pending store over any expression is inert
-(`Asg.inert_pend`, for the store lifted over the comparison). -/
+/-- The outer `.pend` redex of the assignment's pending store over any
+expression is inert (`Asg.inert_pend`, for the store lifted over the
+comparison); steps inside the expression are not its concern. -/
 theorem Asg.inert_pendE (h : Asg ⟨L, a⟩ m lhs rhs b n s al v) {e : RExpr} :
     Inert L a m (.pend (asgPend b n v) e) := by
   have hfire : ∀ m₁, CellAt m₁ b n al → ∃ r' m', Red ⟨L, a⟩ (.pend (asgPend b n v) e) m₁ r' m' := by
@@ -250,7 +253,9 @@ section
 variable {L : Linked} {a : Act} {m : Mem} {lhs rhs : Ast.Expr} {b off : Nat} {c : Chunk} {al : Nat} {w : Val}
   {bs : List AByte}
 
-/-- An lvalue assignment's pending store over any expression is inert. -/
+/-- The outer `.pend` redex of an lvalue assignment's pending store over
+any expression is inert; steps inside the expression are not its
+concern. -/
 theorem AsgL.inert_pendE (h : AsgL ⟨L, a⟩ m lhs rhs b off c al w bs) {e : RExpr} :
     Inert L a m (.pend (asgLPend b off bs) e) := by
   have hfire : ∀ m₁, SlotAt m₁ b off c.size al → ∃ r' m', Red ⟨L, a⟩ (.pend (asgLPend b off bs) e) m₁ r' m' := by
