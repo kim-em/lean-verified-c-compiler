@@ -1390,4 +1390,176 @@ theorem TopCall.step {X : Ctx} {f : Ast.Expr} {es : Array Ast.Expr} {fty : FunTy
     | here => cases hr <;> simp_all [liftThrough, vmStride, storeLhs, compoundLhs]
     | kid _ _ => exact .inr ⟨_, rfl⟩
 
+
+section
+variable {X : Ctx} {m₀ M : Mem} {f : Ast.Expr} {es : Array Ast.Expr} {fty : FunType} {gen : Bool} {tyg : QualType}
+  {catg : ValueCat} {lg : SrcPos}
+
+theorem NestSibs.noCall {x : Ast.Expr} (h : NestSibs X m₀ (callGE f es fty gen tyg catg lg) x) : NoCall x = false := by
+  induction h <;> simp_all [NoCall, VerifiedCC.Logic.NoCall.exprNC, VerifiedCC.Logic.NoCall.nodeNC]
+
+theorem NestStable.noCall {x : Ast.Expr} (h : NestStable X m₀ M (callGE f es fty gen tyg catg lg) x) :
+    NoCall x = false := by
+  induction h <;> simp_all [NoCall, VerifiedCC.Logic.NoCall.exprNC, VerifiedCC.Logic.NoCall.nodeNC]
+
+end
+
+theorem ValsAgree.symm {X : Ctx} {m m' : Mem} {e : Ast.Expr} (h : ValsAgree X m' m e) : ValsAgree X m m' e :=
+  ⟨h.1.symm, h.2.1.symm, h.2.2.symm⟩
+
+section
+variable {L : Linked} {a : Act} {m₀ : Mem} {f : Ast.Expr} {es : Array Ast.Expr} {fty : FunType} {gen : Bool}
+  {tyg : QualType} {catg : ValueCat} {lg : SrcPos} {bg : BlockId} {vs : List Val}
+
+/-- **The innermost state before the call returns**: a spine source not unfolded yet (only in
+`m₀`), or the call subtree's run, from its root. -/
+def Hpre (R : CallRun L a m₀ f es fty gen tyg catg lg bg vs) (M : Mem) (x : Ast.Expr) (k : RExpr) : Prop :=
+  (k = .src x ∧ OneCall (callGE f es fty gen tyg catg lg) x ∧ x ≠ callGE f es fty gen tyg catg lg ∧
+    NestSibs ⟨L, a⟩ m₀ (callGE f es fty gen tyg catg lg) x ∧ AsgFree x = true ∧
+    (∀ M', R.Rel M' → NestStable ⟨L, a⟩ m₀ M' (callGE f es fty gen tyg catg lg) x) ∧ M = m₀) ∨
+  (x = callGE f es fty gen tyg catg lg ∧ R.R M k ∧ TopCall f es fty gen tyg catg lg k)
+
+/-- **A sibling before the call returns**: partly evaluated at `m₀`, with no call, and with the
+same values in every memory of the run. -/
+def Spre (R : CallRun L a m₀ f es fty gen tyg catg lg bg vs) (b : Ast.Expr) (kb : RExpr) : Prop :=
+  PE ⟨L, a⟩ m₀ b kb ∧ NoCall b = true ∧ ∀ M', R.Rel M' → AllSub (ValsAgree ⟨L, a⟩ M' m₀) b
+
+variable (R : CallRun L a m₀ f es fty gen tyg catg lg bg vs)
+
+theorem Hpre.done {M : Mem} {x : Ast.Expr} {k : RExpr} (h : Hpre R M x k) : k.done = none := by
+  rcases h with ⟨rfl, -⟩ | ⟨-, hR, -⟩
+  · rfl
+  · exact R.done _ _ hR
+
+theorem Hpre.notPend {M : Mem} {x : Ast.Expr} {k : RExpr} (h : Hpre R M x k) : NotPend k := by
+  rcases h with ⟨rfl, -⟩ | ⟨-, -, ht⟩
+  · simp [NotPend]
+  · exact ht.notPend
+
+theorem Hpre.reads {M : Mem} {x : Ast.Expr} {k : RExpr} (h : Hpre R M x k) : Reads k.touched := by
+  rcases h with ⟨rfl, -⟩ | ⟨-, hR, -⟩
+  · exact reads_nil
+  · exact R.reads _ _ hR
+
+theorem Hpre.rmwOpen {M : Mem} {x : Ast.Expr} {k : RExpr} (h : Hpre R M x k) : k.rmwOpen = false := by
+  rcases h with ⟨rfl, -⟩ | ⟨-, hR, -⟩
+  · rfl
+  · exact R.rmwOpen _ _ hR
+
+theorem Spre.reads {b : Ast.Expr} {kb : RExpr} (h : Spre R b kb) : Reads kb.touched := h.1.reads
+
+/-- The state of an operand just unfolded: the call's source starts the run; another spine
+source waits. -/
+theorem Hpre.of_src {x : Ast.Expr} (hO : OneCall (callGE f es fty gen tyg catg lg) x)
+    (hs : NestSibs ⟨L, a⟩ m₀ (callGE f es fty gen tyg catg lg) x) (ha : AsgFree x = true)
+    (hst : ∀ M', R.Rel M' → NestStable ⟨L, a⟩ m₀ M' (callGE f es fty gen tyg catg lg) x) :
+    Hpre R m₀ x (.src x) := by
+  by_cases hx : x = callGE f es fty gen tyg catg lg
+  · subst hx; exact .inr ⟨rfl, R.init, .inl rfl⟩
+  · exact .inl ⟨rfl, hO, hx, hs, ha, hst, rfl⟩
+
+/-- A sibling just unfolded. -/
+theorem Spre.of_src {b : Ast.Expr} (hb : (pureVal ⟨L, a⟩ m₀ b).isSome) (hnc : NoCall b = true)
+    (hst : ∀ M', R.Rel M' → AllSub (ValsAgree ⟨L, a⟩ M' m₀) b) : Spre R b (.src b) :=
+  ⟨.src (.inl hb), hnc, hst⟩
+
+/-- **The unfolding of a spine source** keeps the context's shape and lowers `μ`. -/
+theorem Hpre.unfold {S : Ast.Expr → RExpr → Prop} (hS : ∀ b kb, Spre R b kb → S b kb) {x : Ast.Expr}
+    (hO : OneCall (callGE f es fty gen tyg catg lg) x) (hx : x ≠ callGE f es fty gen tyg catg lg)
+    (hs : NestSibs ⟨L, a⟩ m₀ (callGE f es fty gen tyg catg lg) x) (ha : AsgFree x = true)
+    (hst : ∀ M', R.Rel M' → NestStable ⟨L, a⟩ m₀ M' (callGE f es fty gen tyg catg lg) x) {r' : RExpr} {M' : Mem}
+    (hr : Red ⟨L, a⟩ (.src x) m₀ r' M') : M' = m₀ ∧ NT (Hpre R m₀) S x r' ∧ μ r' < μ (.src x) := by
+  cases hO with
+  | here => exact (hx rfl).elim
+  | unary hO =>
+    obtain ⟨es', hk, rfl, hm⟩ := red_src_spine (n := .unary _ _ _) trivial hr
+    subst M'
+    simp [kidsOf] at hk; subst hk
+    refine ⟨rfl, .unary (.inner (Hpre.of_src R hO ?_ (by simpa [AsgFree] using ha) ?_)), by simp [μ, μl, esz]⟩
+    · cases hs; assumption
+    · intro M' hM'; cases hst M' hM'; assumption
+  | logNot hO =>
+    obtain ⟨es', hk, rfl, hm⟩ := red_src_spine (n := .logNot _) trivial hr
+    subst M'
+    simp [kidsOf] at hk; subst hk
+    refine ⟨rfl, .logNot (.inner (Hpre.of_src R hO ?_ (by simpa [AsgFree] using ha) ?_)), by simp [μ, μl, esz]⟩
+    · cases hs; assumption
+    · intro M' hM'; cases hst M' hM'; assumption
+  | conv hk₀ hO =>
+    obtain ⟨es', hk, rfl, hm⟩ := red_src_spine (n := .conv _ _ _ _ _) hk₀ hr
+    subst M'
+    simp [kidsOf] at hk; subst hk
+    refine ⟨rfl, .conv hk₀ (.inner (Hpre.of_src R hO ?_ (by simpa [AsgFree] using ha) ?_)), by simp [μ, μl, esz]⟩
+    · cases hs; assumption
+    · intro M' hM'; cases hst M' hM'; assumption
+  | @arithL o kd a₁ b₁ fe ty cat l hO hnc =>
+    obtain ⟨es', hk, rfl, hm⟩ := red_src_spine (n := .arith _ _ _ _ _) trivial hr
+    subst M'
+    simp [kidsOf] at hk; subst hk
+    have hsa : NestSibs ⟨L, a⟩ m₀ (callGE f es fty gen tyg catg lg) a₁ ∧ (pureVal ⟨L, a⟩ m₀ b₁).isSome := by
+      cases hs with
+      | arithL h1 h2 => exact ⟨h1, h2⟩
+      | arithR _ h2 => simp [h2.noCall] at hnc
+    have hsta : ∀ M', R.Rel M' → NestStable ⟨L, a⟩ m₀ M' (callGE f es fty gen tyg catg lg) a₁ ∧
+        AllSub (ValsAgree ⟨L, a⟩ M' m₀) b₁ := by
+      intro M' hM'
+      cases hst M' hM' with
+      | arithL h1 h2 => exact ⟨h1, h2⟩
+      | arithR _ h2 => simp [h2.noCall] at hnc
+    refine ⟨rfl, .arithL (.inner (Hpre.of_src R hO hsa.1 (by simp [AsgFree] at ha; exact ha.1)
+      fun M' h => (hsta M' h).1)) (hS _ _ (Spre.of_src R hsa.2 hnc fun M' h => (hsta M' h).2)), by simp [μ, μl, esz]⟩
+  | @arithR o kd a₁ b₁ fe ty cat l hnc hO =>
+    obtain ⟨es', hk, rfl, hm⟩ := red_src_spine (n := .arith _ _ _ _ _) trivial hr
+    subst M'
+    simp [kidsOf] at hk; subst hk
+    have hsa : (pureVal ⟨L, a⟩ m₀ a₁).isSome ∧ NestSibs ⟨L, a⟩ m₀ (callGE f es fty gen tyg catg lg) b₁ := by
+      cases hs with
+      | arithR h1 h2 => exact ⟨h1, h2⟩
+      | arithL h1 _ => simp [h1.noCall] at hnc
+    have hsta : ∀ M', R.Rel M' → AllSub (ValsAgree ⟨L, a⟩ M' m₀) a₁ ∧
+        NestStable ⟨L, a⟩ m₀ M' (callGE f es fty gen tyg catg lg) b₁ := by
+      intro M' hM'
+      cases hst M' hM' with
+      | arithR h1 h2 => exact ⟨h1, h2⟩
+      | arithL h1 _ => simp [h1.noCall] at hnc
+    refine ⟨rfl, .arithR (hS _ _ (Spre.of_src R hsa.1 hnc fun M' h => (hsta M' h).1))
+      (.inner (Hpre.of_src R hO hsa.2 (by simp [AsgFree] at ha; exact ha.2) fun M' h => (hsta M' h).2)),
+      by simp [μ, μl, esz]⟩
+  | @cmpL o kd a₁ b₁ fe ty cat l hO hnc =>
+    obtain ⟨es', hk, rfl, hm⟩ := red_src_spine (n := .cmp _ _ _ _ _) trivial hr
+    subst M'
+    simp [kidsOf] at hk; subst hk
+    have hsa : NestSibs ⟨L, a⟩ m₀ (callGE f es fty gen tyg catg lg) a₁ ∧ (pureVal ⟨L, a⟩ m₀ b₁).isSome := by
+      cases hs with
+      | cmpL h1 h2 => exact ⟨h1, h2⟩
+      | cmpR _ h2 => simp [h2.noCall] at hnc
+    have hsta : ∀ M', R.Rel M' → NestStable ⟨L, a⟩ m₀ M' (callGE f es fty gen tyg catg lg) a₁ ∧
+        AllSub (ValsAgree ⟨L, a⟩ M' m₀) b₁ := by
+      intro M' hM'
+      cases hst M' hM' with
+      | cmpL h1 h2 => exact ⟨h1, h2⟩
+      | cmpR _ h2 => simp [h2.noCall] at hnc
+    refine ⟨rfl, .cmpL (.inner (Hpre.of_src R hO hsa.1 (by simp [AsgFree] at ha; exact ha.1)
+      fun M' h => (hsta M' h).1)) (hS _ _ (Spre.of_src R hsa.2 hnc fun M' h => (hsta M' h).2)), by simp [μ, μl, esz]⟩
+  | @cmpR o kd a₁ b₁ fe ty cat l hnc hO =>
+    obtain ⟨es', hk, rfl, hm⟩ := red_src_spine (n := .cmp _ _ _ _ _) trivial hr
+    subst M'
+    simp [kidsOf] at hk; subst hk
+    have hsa : (pureVal ⟨L, a⟩ m₀ a₁).isSome ∧ NestSibs ⟨L, a⟩ m₀ (callGE f es fty gen tyg catg lg) b₁ := by
+      cases hs with
+      | cmpR h1 h2 => exact ⟨h1, h2⟩
+      | cmpL h1 _ => simp [h1.noCall] at hnc
+    have hsta : ∀ M', R.Rel M' → AllSub (ValsAgree ⟨L, a⟩ M' m₀) a₁ ∧
+        NestStable ⟨L, a⟩ m₀ M' (callGE f es fty gen tyg catg lg) b₁ := by
+      intro M' hM'
+      cases hst M' hM' with
+      | cmpR h1 h2 => exact ⟨h1, h2⟩
+      | cmpL h1 _ => simp [h1.noCall] at hnc
+    refine ⟨rfl, .cmpR (hS _ _ (Spre.of_src R hsa.1 hnc fun M' h => (hsta M' h).1))
+      (.inner (Hpre.of_src R hO hsa.2 (by simp [AsgFree] at ha; exact ha.2) fun M' h => (hsta M' h).2)),
+      by simp [μ, μl, esz]⟩
+  | asg => simp [AsgFree] at ha
+
+end
+
 end VerifiedCC.Logic.VCG
