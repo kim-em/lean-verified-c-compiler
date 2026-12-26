@@ -7767,3 +7767,34 @@ theorem fn_addr_scans : True := by
       fnAddrRefusalIs (FnAddr.linkNoPieRefusal [statDef, decl]) "fn-addr-nopie" "g" 2,
       fnAddrRefusalIs (FnAddr.sharedRefusal [stat, defn]) "fn-addr-pic" "g" 4) (true, true, true)
   trivial
+
+/-- `CUnit.withRecordedSearchPaths` gives its action the record's `CPATH`
+and `C_INCLUDE_PATH` (an empty one unset), and afterwards restores the
+caller's as they were: unset, set and empty, or set; after an action that
+returns and after one that throws (#1673). -/
+def recordedSearchPathsRestore : IO (List Bool) := do
+  let vars := ["CPATH", "C_INCLUDE_PATH"]
+  let saved ← vars.mapM fun v => return (v, ← IO.getEnv v)
+  let set (v : String) : Option String → IO Unit
+    | some x => Std.Async.System.setEnvVar v x
+    | none => Std.Async.System.unsetEnvVar v
+  let r : UnitRecord.Record := { (default : UnitRecord.Record) with cpath := "/rec/a", cIncludePath := "" }
+  let mut out : List Bool := []
+  try
+    for caller in [none, some "", some "/caller"] do
+      for throws in [false, true] do
+        for v in vars do set v caller
+        let seen ← IO.mkRef ([] : List (Option String))
+        let act : IO Unit := do
+          seen.set [← IO.getEnv "CPATH", ← IO.getEnv "C_INCLUDE_PATH"]
+          if throws then throw (IO.userError "thrown")
+        try CUnit.withRecordedSearchPaths r act catch _ => pure ()
+        let after ← vars.mapM fun v => IO.getEnv v
+        out := out ++ [after == [caller, caller] && (← seen.get) == [some "/rec/a", none]]
+  finally
+    for (v, x) in saved do set v x
+  return out
+
+theorem recorded_search_paths_restore : True := by
+  run_tac do expectEq (← recordedSearchPathsRestore) [true, true, true, true, true, true]
+  trivial

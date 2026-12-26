@@ -1251,9 +1251,9 @@ later call with the same inputs (the units of one `--check-image
 --c-unit=`, or a loop of replays whose shared script makes their compiler
 the same, `CUnit.ReplayScripts`)
 is given the checked environment of the first, without running the host
-compiler again (its runs, nine for a GCC that takes the dialect's first
-`-std=` spelling, five of them with `cc1`, and more for one that refuses
-it, are most of the processes a small unit's compile starts). The probe's
+compiler again (its runs, nine for GCC, five of them with `cc1`, and more
+when GCC refuses the dialect's first `-std=` spelling and the frontend
+tries another, are most of the processes a small unit's compile starts). The probe's
 `Headers.materialise` is the one write of the driver's that is taken to
 change what the host compiler finds (it creates the header cache's
 directories, and rewrites a bundled header that is missing, not a

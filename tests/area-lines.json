@@ -2420,7 +2420,7 @@
   ]
  },
  "tests/run.sh": {
-  "digest": "ddb919d4614d73882259cbeafc6005021e588624fccac2129a976ac12b96bad3",
+  "digest": "629890f212e04caf45fffd35792035bffbce00df2e6bfe5140fc77a233e90e4b",
   "none": [
    "#     Compare-and-branch (OPT.md B3): a branch whose condition is a",
    "if python3 -I -c 'import sys",
@@ -2999,7 +2999,7 @@
    "\"$cc\" -fvcc-require-image-check \"$cm/common-get.c\" \"$cm/main.c\" \"$o/foreign-strong.o\" -o \"$o/override\" 2>\"$o/override.err\"; st=$?",
    "if \"$cc\" -fPIE -pie \"$lu/enum-wide-a.c\" \"$lu/enum-wide-b.c\" -o \"$tx/enum-wide\" 2>\"$tx/enum-wide.err\" \\\n&& got=$(\"$tx/enum-wide\") && [ \"$got\" = \"1099511627777 2199023255552\" ]; then",
    "if \"$cc\" -fPIE -pie \"$lu/enum-return.c\" \"$tx/enum-return-env.o\" -o \"$tx/enum-return\" 2>\"$tx/enum-return.err\"; then",
-   "if lg \"$sl/src\" --check-image=\"$pa/app\" -Iinc --c-unit=a.c --c-unit=b.c --c-unit=third.c 2>\"$out/stage.err\" && n=$(probes \"$pb/n\") && [ \"$n\" = 1 ] && empty \"$pt\"; then"
+   "if lg \"$sl/src\" --check-image=\"$pa/app\" -Iinc --c-unit=a.c --c-unit=b.c --c-unit=third.c 2>\"$out/stage.err\" && n=$(probes \"$pb/n\") && [ \"$n\" = 1 ] && empty \"$pt\" \\\n&& [ \"$(grep -x 'scripts:' \"$pb/n\")\" = 'scripts:' ] && [ \"$(grep -cxF \"$warn3\" \"$out/stage.err\")\" = 1 ]; then"
   ],
   "target:opt-timer": [
    "timer_refuses \"not an option opt-timer takes\" -fno-plt \"$fx/b.c\"",

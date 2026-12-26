@@ -571,8 +571,10 @@ def replayOptions (r : UnitRecord.Record) : Except String LeanCFrontend.Options 
 /-- Run `act` with `CPATH` and `C_INCLUDE_PATH` (`includePathVars`) set as
 the record `r` has them (unset when empty), which the frontend's probe
 reads from the driver's environment (`ExternalCpp.probe`), and restored
-afterwards as they were (unset, or set, an empty value included): the replay searches the directories its compile did (PR 61's
-third review). The host compiler's processes never see them
+afterwards as they were (unset, or set, an empty value included): the
+replay's probe reads the include-path variables its compile had (PR 61's
+third review; which header cache it selects is the caller's,
+`callerDirVars`). The host compiler's processes never see them
 (`ExternalCpp.childEnv`). -/
 def withRecordedSearchPaths {α : Type} (r : UnitRecord.Record) (act : IO α) : IO α := do
   let saved ← includePathVars.mapM fun v => return (v, ← IO.getEnv v)
