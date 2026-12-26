@@ -84,7 +84,7 @@ name the PR that proved it (*proved, PR n*).
    │  selectFor o (rules, section 6; per unit)     Backend/X64/Select*.lean
    ▼
  Mx.Unit: machine SSA (block parameters = Cfg's, one vreg per temporary)
-   │  alloc       (section 5)                      Backend/X64/Alloc*.lean
+   │  alloc       (section 5)                      Backend/X64/Regalloc.lean
    ▼
  Mx.Unit over colours (vreg k = colour k), still with block parameters
    │  destruct    (section 4)                      Backend/X64/Destruct.lean   new
@@ -890,7 +890,9 @@ the proof then selects by occurrence or argues `Mix` directly.
    `a ← b` on a cycle and emit, in one step, `t ← a` and then `a ← b`,
    replacing `a` by `t` as the source of the pending copies that read
    it. The destinations are distinct (`Mx.Func.Ok.blockParams`, which
-   the allocator keeps), which is the algorithm's precondition. It
+   the allocator keeps), and the scratch `t` is none of them (with `a`
+   as scratch, `a ← b, b ← a` would leave `b`'s old value in both):
+   these are the algorithm's preconditions. It
    terminates on the number of pending copies, which every step lowers
    by one: an ordinary step emits a copy, and a cycle-breaking step
    emits `a ← b` with its save (saving alone would not decrease it: in
@@ -1020,7 +1022,9 @@ totality would have to prove unreachable, which is the same proof again.
 
 ### 5.2 The algorithm
 
-`Regalloc.func : Mx.Func → Mx.Func`, then `place`:
+`Regalloc.func : Mx.Func → Mx.Func`, then destruction (section 4), then
+`place` on the destructed code, whose registers include destruction's
+scratch colour (`Backend/X64/Prepare.lean`):
 
 1. **Liveness** of the virtual registers (section 7). An edge from `b` to
    `c` contributes `(liveIn c \ params c) ∪ args`, and the terminator
@@ -1039,7 +1043,8 @@ totality would have to prove unreachable, which is the same proof again.
      (`div`'s quotient and remainder);
    * a block's parameters interfere with each other and with every
      register live at the start of the block that is not a parameter;
-   * the function's parameters likewise, at the entry.
+   * the function's parameters interfere with each other (pairwise;
+     what else is live at the entry is not paired with them).
 
    Every write in `Mx` is a full 64-bit definition (`Regs.setW`
    zero-extends, as x86-64 does for 32- and 64-bit writes, and `movx`
@@ -1076,7 +1081,8 @@ totality would have to prove unreachable, which is the same proof again.
    computed: the walk is linear and already proved to terminate. Blocks
    the walk does not reach and registers with no definition follow, in
    `f.vregs` order and then the adjacency's keys, as before; `respects`
-   is unchanged, since it holds for any order. Tests
+   is unchanged, since it holds for any order that includes both ends of
+   every interference, which the adjacency's keys ensure. Tests
    (`RegallocTests`, *Dominance order*): a diamond stored out of order
    (`3, 1, 2, 0`) lists the parameter, then the entry's definition, then
    the arms', then the join's; and a chain stored out of order
@@ -1164,11 +1170,14 @@ totality would have to prove unreachable, which is the same proof again.
   live ranges to spill less is a milestone-8 improvement; it changes the
   program (new copies) before allocation and keeps this proof.
 * **Coalescing.** By biased colouring: a register takes the colour of the
-  first already-coloured copy-related register (a copy's other side, or
-  an edge's argument or parameter) whose colour none of its coloured
-  neighbours has, so with two legal preferences of different colours
-  the first wins; a copy whose sides end with one colour is then
-  dropped by destruction. The
+  first already-coloured register in its preference list (its
+  copy-related registers: a copy's other side, or an edge's argument or
+  parameter) whose colour none of its coloured neighbours has. The list
+  (`prefOf`) is built by one pass over the blocks, each block's copies
+  and then its edges' argument-parameter pairs, each pair put at the
+  front of both registers' lists, so the pair met last comes first;
+  with two legal preferences of different colours, that one wins. A
+  copy whose sides end with one colour is then dropped by destruction. The
   bias keeps the colouring proper, since it chooses only among colours
   no coloured neighbour has, but it can raise the number of colours:
   on the path `a–b–c–d` visited as `b, a, d, c`, plain greedy uses two
@@ -1264,15 +1273,19 @@ Selection keeps the `Cfg` program's SSA form only if two things change.
   does not reduce. The `Mx` runs are kernel proofs about the `Mx`
   function the `#guard` checks selection produces.
 
-Until both changes land, the interference graph is not chordal and
-greedy colouring is merely a heuristic; correctness does not change.
+Both changes have landed (PR 7a, PR 6b). The graph the allocator
+colours is still not the full interference graph of strict SSA code (a
+copy's two sides do not interfere, and unreachable or non-SSA code is
+included), and the copy preferences can add a colour, so greedy
+colouring remains a heuristic; correctness does not change.
 
 ### 5.5 Proof obligations
 
 * **A1. Liveness is sound**: the solver's result is a post-fixpoint
   (section 7).
 * **A2. The colouring is proper**: for every interfering pair `v ≠ w`,
-  `σ v ≠ σ w` *(proved, PR 2: `Mach.Regalloc.colour_sep`, at `Mx.lang` for x86-64)*. Greedy colouring keeps the invariant
+  `σ v ≠ σ w` *(proved for x86-64 in PR 2, as `Regalloc.colour_sep`; since R5-ii it is
+  `Mach.Regalloc.colour_sep`, at `Mx.lang` for x86-64)*. Greedy colouring keeps the invariant
   "the coloured registers are properly coloured", since each new register
   avoids its coloured neighbours, and the interference relation is
   symmetric; the bias only chooses among the colours that keep it.
@@ -1323,8 +1336,9 @@ greedy colouring is merely a heuristic; correctness does not change.
 * **A5. Placement is valid**: `(place m).Valid f`, injective and inside
   `allocatable`.
 * **Termination**: liveness on its measure (section 7); interference,
-  colouring and renaming are structural; colouring picks the least
-  colour in a finite list of excluded colours.
+  colouring and renaming are structural; colouring scans a register's
+  finite preference list, and otherwise picks the least colour outside
+  a finite list of excluded colours.
 
 ### 5.6 Emission with registers
 

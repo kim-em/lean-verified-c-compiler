@@ -1371,8 +1371,7 @@ integer function.
   the semantic verdict that the decoded pointer designates the original
   live object (the repository's byte-copy rule; C17 6.2.6.1p4,
   7.24.2.1).
-- **Allocation and destruction** use R5's generic passes *(pending
-  Q2)*; **placement**, AArch64's own, maps the colours allocation
+- **Allocation and destruction** use R5's generic passes (Q2a); **placement**, AArch64's own, maps the colours allocation
   assigned to physical registers and spill slots.
   Placement uses the callee-saved `x19`–`x28` and spill
   slots. It never uses `x18`, and never keeps a value in `x16` or `x17`
@@ -1965,7 +1964,7 @@ goldens stay unchanged, apart from moved modules.
   not unfolding: the lowering's `sty` (`Proof/Lower/Expr.lean`) and
   `IntKinds.lean`, which depend on plain `char`'s signedness. This is
   the largest refactor, and phase B's theorems need it.
-- **R5. Generic machine-level passes** *(pending Q2)*. Liveness, the
+- **R5. Generic machine-level passes** (Q2 answered: Q2a). Liveness, the
   allocator, destruction and their proofs become generic over a machine
   language given by a structure. The structure provides:
   - blocks, terminators and edges;
@@ -2002,22 +2001,21 @@ goldens stay unchanged, apart from moved modules.
     (`Backend/Mach/Destruct.lean`) replaces the edge list of a
     terminator other than a jump in place (`Lang.setEdges`): an edge
     that needs moves goes to a split block of its own, and one whose
-    copies are all coalesced keeps its target. Block `l`'s split
-    labels are consecutive, from `base + w * l`, where `w` is the
-    number of edges of the function's widest terminator, at least
-    two. `Backend/X64/DestructLang.lean` proves x86-64's
+    copies are all coalesced keeps its target. Edge `j` of block `l`
+    splits to label `base + w * l + j`, where `w` is the number of
+    edges of the function's widest terminator, at least two, and
+    `base` is above every label; edges left unsplit leave gaps. `Backend/X64/DestructLang.lean` proves x86-64's
     `Destruct.func` equal to it at `Mx.lang` (`func_lang`), so the
     output is unchanged. The sequentialisation lemma
     (`Proof/Mach/Seq.lean`) is over register files of any value type.
     Their tests (`Backend/Mach/{Regalloc,Destruct}Tests.lean`) run over
-    the test-only language, with one- and three-way branches. Proposed,
-    pending the coordinator's ruling: the facts that allocation and
-    destruction keep `Mx.Ok` and emission's checks (x86-64's
+    the test-only language, with one- and three-way branches. Decided (2026-12-26): the facts that allocation
+    and destruction keep `Mx.Ok` and emission's checks (x86-64's
     `Proof/Alloc/Keep.lean`, `Proof/Destruct/Keep.lean`) are stated
-    over the semantics' well-formedness and move to R5-iv and R5-v,
-    with the shape lemmas those proofs use
-    (`Proof/Destruct/Shape.lean`; some, such as the entry's, hold
-    unconditionally).
+    over the semantics' well-formedness, so they move to R5-iv
+    (allocation) and R5-v (destruction), with the shape lemmas those
+    proofs use (`Proof/Destruct/Shape.lean`; some, such as the entry's,
+    hold unconditionally).
   - **R5-iii.** The shared semantics (`Mach.Step`: activations, frames,
     calls and returns, the environment, edges and the dynamic stack),
     over the per-language pieces and their rename lemmas, and
@@ -2214,7 +2212,7 @@ reviewed differences.
 - **B2.** Selection from proved rules, with the coverage check (as
   SSA.md section 10 did for x86-64), and a proved lowering of every IR
   instruction the domain admits (section 5).
-- **B3** *(pending Q2)*. Allocation and destruction, through R5's
+- **B3** (Q2 answered: Q2a). Allocation and destruction, through R5's
   generic passes, and AArch64's placement, which maps their colours to
   registers and spill slots.
 - **B4.** Frames, calls and emission against `Kraken.AArch64`, with

@@ -28,12 +28,14 @@ colours with `place` (`Backend/X64/Place.lean`: the heaviest in the
 callee-saved registers, the rest in spill slots), an injective
 assignment (`place_valid`). Emitting allocated code directly, without
 destruction, would perform those self-moves, through the edge buffer
-for an edge. `Main.Chain.refines` composes `Alloc.correct` between
-emission's and selection's correctness, and the emission-side lemmas are
-stated for the allocated units (`Proof/Alloc/Keep.lean`: allocation
-keeps `Mx.Ok`, emission's checks and the units' symbols).
-`Proof/Alloc/` proves that the renaming by a colouring with `Respects`
-refines the input (`Alloc.correct`).
+for an edge. `Proof/Alloc/` proves that the renaming by a colouring
+with `Respects` refines the input (`Alloc.correct`);
+`Destruct.prepare_correct` composes it with destruction's correctness,
+and `Main.Chain.refines` places that between emission's and selection's
+correctness, emission's lemmas being stated for the prepared units, the
+ones emission consumes (`Proof/Alloc/Keep.lean`: allocation keeps
+`Mx.Ok`, emission's checks and the units' symbols, as
+`Proof/Destruct/Keep.lean` does for destruction).
 -/
 
 namespace VerifiedCC.Backend.X64.Regalloc
@@ -45,8 +47,8 @@ theorem VReg.eq_of_id {a b : VReg} (h : a.id = b.id) : a = b := Mach.Regalloc.re
 /-- An interference graph over `Mx`'s registers (`Mach.Regalloc.IG`). -/
 abbrev IG : Type := Mach.Regalloc.IG lang
 
-/-- The function's interference graph, its blocks looked up by `bk`
-(`Mach.Regalloc.funcIG`). -/
+/-- The function's interference graph, over its blocks, with `bk` the
+lookup of each terminator's successors (`Mach.Regalloc.funcIG`). -/
 abbrev funcIG (f : Func) (bk : Mx.Blocks) (L : IR.Label → List VReg) : IG :=
   Mach.Regalloc.funcIG (L := lang) f bk L
 

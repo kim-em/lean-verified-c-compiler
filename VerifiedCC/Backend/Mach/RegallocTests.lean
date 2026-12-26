@@ -21,7 +21,8 @@ for a language other than `Mx` (x86-64's are `X64/RegallocTests.lean`).
 * a function's parameters, used or not, differ (`twoParams`), as do a
   block's parameters and what is live into the block (`blockParams`);
   an edge's argument shares its parameter's colour, the free colour a
-  different one (`edgePref`);
+  different one (`edgePref`), and of two legal preferences the one met
+  last wins (`twoPrefs`);
 * a register live out of a multiway branch only through its third
   successor differs from a register the branch's block defines after it
   (`third`);
@@ -96,6 +97,19 @@ def edgePref : F where
   entry := 0
 #guard col edgePref 1 == 1
 #guard col edgePref 2 == 1
+
+/-- Parameters `r1`, `r2` (colours 0 and 1); `b0: cond r1 → b1(r1) |
+b1(r2)`, `b1(r3): ret r3`: `r3` may take either colour; its preference
+list puts the pair met last, `r2`'s, first (`prefOf` prepends). -/
+def twoPrefs : F where
+  blocks := [
+    (0, ⟨[], [], .cond (r 1) ⟨1, [r 1]⟩ ⟨1, [r 2]⟩⟩),
+    (1, ⟨[r 3], [], .ret (some (r 3))⟩)]
+  params := [r 1, r 2]
+  entry := 0
+#guard col twoPrefs 1 == 0
+#guard col twoPrefs 2 == 1
+#guard col twoPrefs 3 == 1
 
 /-- `b0: r1 := ; r2 := ; sw r2 → b1 | b1 | b2`, `b1: ret none`,
 `b2: r3 := ; st r1 r3; ret none`: `r1` is live only through the third

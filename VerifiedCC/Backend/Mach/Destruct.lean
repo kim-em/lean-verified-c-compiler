@@ -15,10 +15,12 @@ docs/design/SSA.md, section 4, over any machine language `L`
    copies are not all coalesced.** Such an edge, edge `j` of block `l`,
    gets a new block (label `splitLabel w base l j = base + w * l + j`,
    above every label of the function), with no parameters, the edge's
-   moves as its body and a jump to the edge's target. Block `l`'s split
-   labels are the range from `base + w * l`, of width `w`, the number of
-   edges of the function's widest terminator (at least two), so the
-   ranges of different blocks do not meet. The terminator's edge list is
+   moves as its body and a jump to the edge's target. Block `l` reserves
+   the range of labels from `base + w * l`, of width `w`, the number of
+   edges of the function's widest terminator (at least two), one per
+   edge index, so the ranges of different blocks do not meet; only the
+   edges that need moves use theirs, so the labels made can have
+   gaps. The terminator's edge list is
    replaced in place (`Lang.setEdges`): an edge that needs moves goes to
    its block, and one whose copies are all coalesced keeps its target;
    neither passes arguments.
@@ -38,7 +40,9 @@ docs/design/SSA.md, section 4, over any machine language `L`
 
 The pass assumes a well-formed input, as the proofs will (x86-64's
 `Mx.Ok`): distinct block labels, distinct parameters in each block,
-edges with as many arguments as their targets have parameters. With a
+every edge to an existing block, with as many arguments as that block
+has parameters. (An edge to a missing label could otherwise reach a
+split block given that label.) With a
 repeated parameter, for instance, the copies `p := q, p := p` keep only
 `p := q`, where an edge transfer that assigns in order ends with `p`'s
 own value.
@@ -105,7 +109,8 @@ theorem dropSelfPos_length : ∀ (is : List L.Instr) (ps : List (Option LinePos)
 /-- The scratch colour of `f`: above every register `f` names. -/
 def scratch (f : L.Func) : L.Reg := L.ofId (((L.funcVregs f).map L.regId).foldr max 0 + 1)
 
-/-- The first label above every label of `f`. -/
+/-- One above the greatest label of `f` (1 for no blocks): above every
+label of `f`. -/
 def splitBase (f : L.Func) : Nat := ((L.blocks f).map (·.1)).foldr max 0 + 1
 
 /-- The number of edges of `f`'s widest terminator, at least two: the
@@ -137,9 +142,10 @@ swap `a ← b, b ← a` would leave `b`'s old value in both):
 a copy whose destination no pending copy reads is emitted; when there is
 none, the first pending copy `a ← b` is emitted after `t ← a`, and the
 pending copies that read `a` read `t`. Each step lowers the number of
-pending copies by one and is linear in it (a hash set of the sources,
-expected constant-time membership, and register comparisons in constant
-time), so an edge of `n` copies takes time quadratic in `n`. -/
+pending copies by one and is linear in it, so an edge of `n` copies
+takes expected time quadratic in `n`, when the instance's register
+operations (`Lang.regId`, equality) take constant time, as hash-set
+operations do in expectation. -/
 def seq (t : L.Reg) (ps : List (L.Reg × L.Reg)) : List (L.Reg × L.Reg) :=
   -- The sources are collected once per step, before the search.
   let s := srcs ps

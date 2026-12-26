@@ -308,8 +308,6 @@ theorem seq_eq_nil (t : L.Reg) (ps : List (L.Reg × L.Reg)) : seq t ps = [] ↔ 
     simp at hf
   · split <;> simp
 
-/-! ### Edges -/
-
 /-! ### An edge's copies -/
 
 theorem copies_nodup {ps : List L.Reg} {e : L.Edge} (hn : ps.Nodup) (hl : ps.length = (L.args e).length) :

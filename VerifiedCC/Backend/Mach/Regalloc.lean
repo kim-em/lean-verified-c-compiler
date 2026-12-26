@@ -81,7 +81,8 @@ def against (ps qs : List L.Reg) : List (L.Reg × L.Reg) :=
 def blockPairs (bk : Blocks L) (Lv : IR.Label → List L.Reg) (lb : IR.Label × L.Block) : List (L.Reg × L.Reg) :=
   against (L.bParams lb.2) (Lv lb.1) ++ (bodyScan bk Lv (L.term lb.2) (L.body lb.2)).2
 
-/-- A function's pairs, its blocks looked up by `bk`. -/
+/-- A function's pairs, over its blocks, with `bk` the lookup of each
+terminator's successors (their parameters, for what is live out). -/
 def funcPairs (f : L.Func) (bk : Blocks L) (Lv : IR.Label → List L.Reg) : List (L.Reg × L.Reg) :=
   against ((L.fParams f)) [] ++ (L.blocks f).flatMap (blockPairs bk Lv)
 
@@ -318,7 +319,8 @@ def cstep (adj pref : Std.HashMap Nat (List L.Reg)) (col : Std.HashMap Nat Nat) 
 def colourAll (adj pref : Std.HashMap Nat (List L.Reg)) (order : List L.Reg) : Std.HashMap Nat Nat :=
   order.foldl (cstep adj pref) {}
 
-/-- A partial colouring separates neighbours. -/
+/-- A partial colouring separates neighbours: two distinct registers
+that are neighbours, both coloured, have different colours. -/
 def Proper (adj : Std.HashMap Nat (List L.Reg)) (col : Std.HashMap Nat Nat) : Prop :=
   ∀ a b, b ∈ nbrs adj a → (L.regId a) ≠ (L.regId b) → ∀ ca cb, col[(L.regId a)]? = some ca → col[(L.regId b)]? = some cb → ca ≠ cb
 
@@ -399,10 +401,11 @@ left last first), its parameters and then its instructions' definitions
 in program order. A block's dominators come before it in any reverse
 postorder of a walk from the entry (a dominator is an ancestor in the
 walk's tree), so in strict SSA every register's definition comes after
-the definitions that dominate it. For strict SSA code, the full
-interference graph (every pair live together) is chordal, and plain
-greedy colouring in this order, a reverse perfect elimination order,
-colours it with the fewest colours (docs/design/SSA.md, 5.2; Rastello
+the definitions that dominate it. For the reachable blocks of strict
+SSA code, the full interference graph (every pair live together) is
+chordal, and plain greedy colouring in this order, a reverse perfect
+elimination order, colours it with the fewest colours, registers being
+interchangeable (docs/design/SSA.md, 5.2; Rastello
 and Bouchez Tichadou, *Register allocation*). The graph `funcIG` builds
 is not that one: a copy's two sides do not interfere, which can break
 chordality; `colourAll` prefers copy-related colours, which can add a
