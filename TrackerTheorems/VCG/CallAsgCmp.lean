@@ -235,7 +235,7 @@ theorem Wrap.PendIn.mem_pend {w V : Wrap} {st : PendStore} {ps : List PendStore}
 /-- The syntax and numbers of `(x = f(..)) op B` after the call returned `z`: `lhs` is `x`
 (cell `bx`, `n` bytes), `rhs` the call (a label here), `A` the assignment (a label), `y`
 `B`'s value. -/
-structure ACmp where
+structure ACallCmp where
   lhs : Ast.Expr
   rhs : Ast.Expr
   ty : QualType
@@ -252,8 +252,8 @@ structure ACmp where
   z : Int
   y : Int
 
-namespace ACmp
-variable (S : ACmp)
+namespace ACallCmp
+variable (S : ACallCmp)
 /-- The deferred store of `z`. -/
 abbrev st : PendStore := asgPend S.bx S.n S.z
 /-- The comparison node. -/
@@ -262,10 +262,10 @@ abbrev nd : ExprNode := .cmp S.o S.kc S.A S.B S.fe
 abbrev mS (M : Mem) : Mem := storeMem M S.bx S.n S.z
 /-- The comparison's value. -/
 abbrev r : Int := cmpRes S.o S.z S.y
-end ACmp
+end ACallCmp
 
 /-- **What the steps after the return need**, in the return memory `Mr`. -/
-structure ACmp.OK (L : Linked) (a : Act) (m₀ Mr : Mem) (S : ACmp) : Prop where
+structure ACallCmp.OK (L : Linked) (a : Act) (m₀ Mr : Mem) (S : ACallCmp) : Prop where
   kc : cmpIsInt S.kc
   lv : AsgVar ⟨L, a⟩ Mr S.lhs S.bx S.n S.sg S.al
   yv : pureVal ⟨L, a⟩ m₀ S.B = some S.y
@@ -275,10 +275,10 @@ structure ACmp.OK (L : Linked) (a : Act) (m₀ Mr : Mem) (S : ACmp) : Prop where
 
 /-- **The assignment's right operand, its value `z`**: the call's value, or a pure operand of
 value `z` partly evaluated. -/
-def ARV (L : Linked) (a : Act) (M : Mem) (S : ACmp) (kr : RExpr) : Prop :=
+def ARV (L : Linked) (a : Act) (M : Mem) (S : ACallCmp) (kr : RExpr) : Prop :=
   (∃ fp, kr = .val (.int S.z) fp ∧ Reads fp) ∨ (PE ⟨L, a⟩ M S.rhs kr ∧ pureVal ⟨L, a⟩ M S.rhs = some S.z)
 
-theorem ARV.rhsV {L : Linked} {a : Act} {M : Mem} {S : ACmp} {kr : RExpr} (h : ARV L a M S kr) :
+theorem ARV.rhsV {L : Linked} {a : Act} {M : Mem} {S : ACallCmp} {kr : RExpr} (h : ARV L a M S kr) :
     RhsV S.z kr := by
   rcases h with ⟨fp, rfl, hf⟩ | ⟨hpe, hv⟩
   · exact rhsV_val hf
@@ -287,14 +287,14 @@ theorem ARV.rhsV {L : Linked} {a : Act} {M : Mem} {S : ACmp} {kr : RExpr} (h : A
     rw [hv] at hv'; cases hv'
     simp [RExpr.done] at hd; subst hd; exact ⟨rfl, hf⟩
 
-theorem ARV.reads {L : Linked} {a : Act} {M : Mem} {S : ACmp} {kr : RExpr} (h : ARV L a M S kr) :
+theorem ARV.reads {L : Linked} {a : Act} {M : Mem} {S : ACallCmp} {kr : RExpr} (h : ARV L a M S kr) :
     Reads kr.touched := by
   rcases h with ⟨fp, rfl, hf⟩ | ⟨hpe, -⟩
   · simpa [RExpr.touched] using hf
   · exact hpe.reads
 
 section
-variable (L : Linked) (a : Act) (m₀ Mr : Mem) (S : ACmp) (V : Wrap)
+variable (L : Linked) (a : Act) (m₀ Mr : Mem) (S : ACallCmp) (V : Wrap)
 
 /-- **The assignment after the return**, with the wrapper `V'` it leaves: the node (`x` partly
 evaluated), the pending store over the value, the value with the store lifted out into `V'`,
@@ -327,7 +327,7 @@ def acW (N : Nat) (V' : Wrap) : RExpr → Nat
   | _ => 0
 
 section
-variable {L : Linked} {a : Act} {m₀ Mr : Mem} {S : ACmp} {V : Wrap}
+variable {L : Linked} {a : Act} {m₀ Mr : Mem} {S : ACallCmp} {V : Wrap}
 
 theorem AKF.inM {V' : Wrap} {k : RExpr} {M : Mem} (h : AKF L a Mr S V V' k M) : M = Mr ∨ M = S.mS Mr := by
   cases h <;> simp
@@ -350,13 +350,13 @@ theorem AKF.nc {V' : Wrap} {k : RExpr} {M : Mem} (h : AKF L a Mr S V V' k M) : �
 variable (hS : S.OK L a m₀ Mr)
 include hS
 
-theorem ACmp.OK.ag {M : Mem} (hM : M = Mr ∨ M = S.mS Mr) : ∀ e₀, Sub e₀ S.B → ValsAgree ⟨L, a⟩ M m₀ e₀ := by
+theorem ACallCmp.OK.ag {M : Mem} (hM : M = Mr ∨ M = S.mS Mr) : ∀ e₀, Sub e₀ S.B → ValsAgree ⟨L, a⟩ M m₀ e₀ := by
   rcases hM with rfl | rfl
   · exact hS.agR
   · exact hS.agF
 
 /-- The value of `B`, once done. -/
-theorem ACmp.OK.r_done {kb : RExpr} (hb : PE ⟨L, a⟩ m₀ S.B kb) {fp : Footprint} (hd : kb.done = some fp) :
+theorem ACallCmp.OK.r_done {kb : RExpr} (hb : PE ⟨L, a⟩ m₀ S.B kb) {fp : Footprint} (hd : kb.done = some fp) :
     kb = .val (.int S.y) fp ∧ Reads fp := by
   obtain ⟨v, f, hv, hf, rfl⟩ := hb.done_val (by simp [hd]) (by simp [hS.yv])
   rw [hS.yv] at hv; cases hv
@@ -574,7 +574,7 @@ end
 
 section
 variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {a : Act}
-  {m₀ Mr : Mem} {S : ACmp}
+  {m₀ Mr : Mem} {S : ACallCmp}
 
 /-- **After the return**: every run of the comparison, its call returned `z` in `Mr`, under
 the wrapper `V`, reaches its value `S.r`, with the store still pending in `V'` (in `Mr`) or made
@@ -991,7 +991,7 @@ theorem OpReach.asgCallCmp (hIK : IKeep I K) {log₀ : List Event} {y : Int} (hk
     · cases he
     · rw [plugRet_asgHole hpe hpr₁]
     · obtain ⟨e₀, he₀⟩ := plugRet_PE hpr₂ hb; cases he₀
-  let S : ACmp := ⟨lhs, callGE f es fty gen tyg catg lg, ty, o, kc, asgGE lhs f es fty gen tyg catg lg ty cat loc,
+  let S : ACallCmp := ⟨lhs, callGE f es fty gen tyg catg lg, ty, o, kc, asgGE lhs f es fty gen tyg catg lg ty cat loc,
     B, fe, tyc, bx, n, sg, al, z, y⟩
   have hlvR' := hlvR _ _ _ hpo
   have hSo : S.OK L a m₀ (m₂.freeAll k'.scopes) :=
@@ -1110,7 +1110,7 @@ theorem OpReach.asgPureCmp (hIK : IKeep I K) {lhs R B : Ast.Expr} {ty tyc : Qual
         ((ps = [asgPend bx n z] ∧ M' = m₀) ∨ (ps = [] ∧ PendsFired [asgPend bx n z] m₀ M')) := by
   intro w c kk stk M log hc hstk hw ⟨hM, hl⟩ hI hcont
   subst M log
-  let S : ACmp := ⟨lhs, R, ty, o, kc, .mk (.assign lhs R) ty cat loc, B, fe, tyc, bx, n, sg, al, z, y⟩
+  let S : ACallCmp := ⟨lhs, R, ty, o, kc, .mk (.assign lhs R) ty cat loc, B, fe, tyc, bx, n, sg, al, z, y⟩
   have hSo : S.OK L a m₀ m₀ := ⟨hkc, hlv, hBv, hav, fun _ _ => ⟨rfl, rfl, rfl⟩, hag⟩
   have hst : ∀ xs body v ty' cat' loc', (Ast.Expr.mk (.cmp o kc (.mk (.assign lhs R) ty cat loc) B fe) tyc catc lc) ≠
       .mk (.stmtExpr xs body v) ty' cat' loc' := by intros; simp
