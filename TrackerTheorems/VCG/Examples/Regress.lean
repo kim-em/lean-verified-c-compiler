@@ -640,4 +640,34 @@ example {L : Linked} {E : EnvSpec} {log : List Event} {Q : State → Prop} {k : 
   c_step
   all_goals first | exact h _ | exact hD trivial | skip
 
+/-! Round 20 -/
+
+/-- `vcg_iteInc`'s premises over a frame written out, the stored block
+already reduced, with no lookup hypotheses. -/
+example {L : Linked} {A : Act} {m₀ M : Mem} {bx by' c : BlockId} {v : Int} {l : SrcPos}
+    (hF : Fr L m₀ A [⟨c, 2, [⟨"x", bx, .int 4 true 4, .int 5⟩, ⟨"y", by', .int 4 true 4, .int 6⟩]⟩] M) :
+    ∀ e₀, Sub e₀ (.mk (.conv .lvalue (.mk (.var (.local "y")) rgI .lvalue l) false false []) rgI .rvalue l) →
+      ValsAgree ⟨L, A⟩ (storeMem M bx 4 v) M e₀ := by c_side
+example {L : Linked} {A : Act} {m₀ M : Mem} {bx by' c : BlockId} {l : SrcPos}
+    (hF : Fr L m₀ A [⟨c, 2, [⟨"x", bx, .int 4 true 4, .int 5⟩, ⟨"y", by', .int 4 true 4, .int 6⟩]⟩] M) :
+    LoadsAvoid ⟨L, A⟩ M bx (.mk (.conv .lvalue (.mk (.var (.local "y")) rgI .lvalue l) false false []) rgI .rvalue l) := by
+  c_side
+
+/-- The agreement premise after a `have` (the goal annotated). -/
+example {L : Linked} {A : Act} {S : List Scope} {m₀ M : Mem} {bx by' : BlockId} {z w v : Int} {l : SrcPos}
+    (hF : Fr L m₀ A S M) (hx : look S "x" = some ⟨"x", bx, .int 4 true 4, .int z⟩)
+    (hy : look S "y" = some ⟨"y", by', .int 4 true 4, .int w⟩) :
+    ∀ e₀, Sub e₀ (.mk (.conv .lvalue (.mk (.var (.local "y")) rgI .lvalue l) false false []) rgI .rvalue l) →
+      ValsAgree ⟨L, A⟩ (storeMem M bx 4 v) M e₀ := by
+  have _hh : True := trivial
+  c_side
+
+/-- `c_spine` after a `have` (the goal annotated): no panic (a panic is
+printed to the build's output, not a message). -/
+example (L : Linked) (A : Act) (p : Param) (ps : List Param) (q : Ptr) (vs : List Val) (ls : List Lay)
+    (hp : PtrParam L.target p) (hv : declVol ⟨L, A⟩ (.local p.var.name) = false) (h : ParamsOK L A ps vs ls) :
+    ParamsOK L A (p :: ps) (.ptr q :: vs) (.ptr :: ls) := by
+  have _hh : True := trivial
+  c_side
+
 end VerifiedCC.Logic.VCG.Examples

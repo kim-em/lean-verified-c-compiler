@@ -19,8 +19,9 @@ nauty's `FIRSTBITNZ` (table version) is a tree of conditionals of depth 3
 whose leaves are pure, and `nextelement` returns it, alone or as the right
 operand of `+`. This file adds integer arithmetic over conditional
 expressions: the arm evaluated (C17 6.5.15p4), the conditional's type
-(6.5.15p5), and the arithmetic over it with its usual arithmetic
-conversions (6.5.6p4 for `+`).
+(6.5.15p5), and the arithmetic over it, the outer operator keeping its
+own conversion rules (the usual arithmetic conversions for `+`, 6.5.6p4;
+the integer promotions only for a shift, 6.5.7p3).
 
 `CS X m z r`: `r` is an integer expression partly evaluated in `m` whose
 value is `z`. It is built from pure parts (`PE`), conditionals with a pure

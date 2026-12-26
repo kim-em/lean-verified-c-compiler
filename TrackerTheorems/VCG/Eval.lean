@@ -9,7 +9,8 @@ import TrackerTheorems.VCG.Rules
 # The value lemmas of `c_val`
 
 Each lemma gives the value of one node from the values of its operands,
-in a normal form: `x + y` for a signed sum in range (C17 6.5p5),
+preferably in a simplified form (when none applies, the fallbacks
+`cv_refl` and `wi_refl` keep `convInt` or `wrapInt` in the result): `x + y` for a signed sum in range (C17 6.5p5),
 `(x + y) % 2 ^ w` for an unsigned one out of range (6.2.5p9), for a
 right shift either a natural shift `((n >>> k : Nat) : Int)` (`ia_shr_n`,
 a computed nonnegative operand) or `x / 2 ^ k` (`ia_shr`, which also

@@ -494,12 +494,43 @@ elab "c_is_closed_fits" : tactic => do
   let ty := (← instantiateMVars (← getMainTarget)).cleanupAnnotations
   unless ty.isAppOfArity ``Fits 3 && !ty.hasFVar && !ty.hasMVar do throwError "c_is_closed_fits: no"
 
+/-- The elements of a list literal, up to `whnf`. -/
+partial def listElems (e : Expr) : MetaM (List Expr) := do
+  let e ← whnf e
+  if e.isAppOfArity ``List.cons 3 then return e.appFn!.appArg! :: (← listElems e.appArg!)
+  if e.isAppOfArity ``List.nil 1 then return []
+  throwError "c_vcg: not a list{indentExpr e}"
+
 /-- Fails unless the goal, under its `∀`s and `→`s, is an application of
 `n` (a cheap guard before a search over the hypotheses). -/
 elab "c_target_is " n:ident : tactic => do
-  let ty ← instantiateMVars (← getMainTarget)
-  let hd := Expr.getAppFn (ty.getForallBody.cleanupAnnotations)
-  unless hd.isConstOf (← realizeGlobalConstNoOverload n) do throwError "c_target_is: no"
+  let mut ty := (← instantiateMVars (← getMainTarget)).cleanupAnnotations
+  -- Annotations (`noImplicitLambda`, say) stripped at each binder.
+  while ty.isForall do ty := ty.bindingBody!.cleanupAnnotations
+  unless ty.getAppFn.isConstOf (← realizeGlobalConstNoOverload n) do throwError "c_target_is: no"
+
+/-- For the scopes `S` of the newest `Fr _ _ _ S _` written out (a list of
+`Scope` literals of `Slot` literals), a hypothesis `look S x = some s` for
+each slot's name `x` (by `rfl`), for the lookup-hypothesis route of
+`c_side`. -/
+elab "c_frame_looks" : tactic => withMainContext do
+  let mut fr? : Option Expr := none
+  for d in ← getLCtx do
+    if d.isImplementationDetail then continue
+    let t := (← instantiateMVars d.type).cleanupAnnotations
+    if t.isAppOfArity ``Fr 5 then fr? := some t
+  let some fr := fr? | throwError "c_frame_looks: no frame"
+  let S := fr.getAppArgs[3]!
+  let mut names : Array Expr := #[]
+  for sc in ← listElems S do
+    for sl in ← listElems (← whnf (mkApp (mkConst ``Scope.σ) sc)) do
+      let x ← whnf (mkApp (mkConst ``Slot.x) sl)
+      if x.isStringLit then names := names.push x
+  if names.isEmpty then throwError "c_frame_looks: no slot of a known name"
+  for x in names do
+    let Sx ← Term.exprToSyntax S
+    let xx ← Term.exprToSyntax x
+    try evalTactic (← `(tactic| have _ : look $Sx $xx = some _ := rfl)) catch _ => pure ()
 
 /-- Extension point of `c_side`, tried first after the frame-read rules
 (`Fr.agreeRd`, `Fr.avoidRd`), the closed `Fits` check and the list
@@ -508,7 +539,9 @@ normalisation: add
 syntax "c_side_pre" : tactic
 macro_rules | `(tactic| c_side_pre) => `(tactic| fail "c_side_pre: no rule")
 
-/-- The arithmetic of a side condition, the target's widths evaluated. -/
+/-- The arithmetic of a side condition, the target's widths evaluated by the
+registered `c_norm` width lemmas (shipped for the x86-64 integer kinds
+other than `_Bool`; another target or kind leaves the width an atom). -/
 syntax "c_arith" : tactic
 macro_rules
   | `(tactic| c_arith) => `(tactic| focus (
@@ -621,7 +654,7 @@ elab "c_spine" : tactic => do
   -- A closed list (`b.params.toList` of a large unit, say) in constructor
   -- form first, by the kernel: matching `p :: ps` against it in `whnf`
   -- unfolds the unit.
-  let ty ← instantiateMVars (← g.getType)
+  let ty := (← instantiateMVars (← g.getType)).cleanupAnnotations
   let xs := ty.getAppArgs[2]!
   if !xs.hasFVar && !xs.hasMVar && !xs.isAppOf ``List.cons && !xs.isAppOf ``List.nil then
     try
@@ -681,6 +714,11 @@ macro_rules
         exact Fr.agreeRd' ‹Fr _ _ _ _ _› $(Lean.mkIdent `_hsel):ident (by c_assum) (by first | c_assum | decide))
     | (c_target_is LoadsAvoid; c_each_hyp (look _ _ = some _) =>
         exact Fr.avoidRd' ‹Fr _ _ _ _ _› $(Lean.mkIdent `_hsel):ident (by c_assum) (by first | c_assum | decide))
+    -- A frame written out: its lookups as hypotheses, then the same.
+    | (c_target_is ValsAgree; c_frame_looks; c_each_hyp (look _ _ = some _) =>
+        exact Fr.agreeRd' ‹Fr _ _ _ _ _› $(Lean.mkIdent `_hsel):ident (by c_assum) (by first | c_assum | decide))
+    | (c_target_is LoadsAvoid; c_frame_looks; c_each_hyp (look _ _ = some _) =>
+        exact Fr.avoidRd' ‹Fr _ _ _ _ _› $(Lean.mkIdent `_hsel):ident (by c_assum) (by first | c_assum | decide))
     | (c_is_closed_fits; simp only [Fits, Bool.false_eq_true, ↓reduceIte]; decide)
     | (try simp only [List.toList_toArray] at ⊢) <;> c_first
       | c_side_pre
@@ -737,13 +775,6 @@ def kindLay : Name → Option (Nat × Bool)
   | ``LeanCFrontend.IntKind.char => some (1, true) | ``LeanCFrontend.IntKind.schar => some (1, true)
   | ``LeanCFrontend.IntKind.uchar => some (1, false)
   | _ => none
-
-/-- The elements of a list literal, up to `whnf`. -/
-partial def listElems (e : Expr) : MetaM (List Expr) := do
-  let e ← whnf e
-  if e.isAppOfArity ``List.cons 3 then return e.appFn!.appArg! :: (← listElems e.appArg!)
-  if e.isAppOfArity ``List.nil 1 then return []
-  throwError "c_vcg: not a list{indentExpr e}"
 
 /-- An activation with its block bindings (`bindFrom`) removed. -/
 partial def stripBind (A : Expr) : MetaM Expr := do

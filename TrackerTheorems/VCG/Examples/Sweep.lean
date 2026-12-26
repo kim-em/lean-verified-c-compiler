@@ -108,6 +108,9 @@ example (L : Linked) (hT : L.target = .x86_64_linux) (h0 : -100 ≤ x) (h1 : x <
 example (h0 : -100 ≤ x) (h1 : x < 100) : wrapInt true 4 x = x := by c_val
 example (h0 : 0 ≤ x) (h1 : x < 100) : wrapInt false 4 x = x := by c_val
 example (h : 0 ≤ x ∧ x < 100) : intArith .add true 32 x 1 = some (x + 1) := by c_val
+-- unsigned subtraction and multiplication in range
+example (h0 : 10 ≤ x) (h1 : x < 100) : intArith .sub false 32 x 3 = some (x - 3) := by c_val
+example (h0 : 0 ≤ x) (h1 : x < 100) : intArith .mul false 32 x 3 = some (x * 3) := by c_val
 end
 section
 variable (x y w : Int) (_hw : w < 0)

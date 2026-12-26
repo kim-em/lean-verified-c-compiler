@@ -107,7 +107,8 @@ structure Fr0 (L : Linked) (m₀ : Mem) (sc : List (BlockId × Nat)) (A : Act) (
 /-- The slot named `x`. -/
 def lookL (σ : List Slot) (x : String) : Option Slot := σ.find? (·.x == x)
 
-/-- The slots with the one named `x` given the value `v`. -/
+/-- The slots named `x` given the value `v` (every one; in a valid frame's
+list there is at most one). -/
 def updL (σ : List Slot) (x : String) (v : SV) : List Slot :=
   σ.map fun s => if s.x = x then { s with v := v } else s
 
@@ -654,7 +655,8 @@ structure Fr (L : Linked) (m₀ : Mem) (A : Act) (S : List Scope) (M : Mem) : Pr
 /-- The slot named `x`, the innermost. -/
 def look (S : List Scope) (x : String) : Option Slot := lookL (flat S) x
 
-/-- The slots with the one named `x` given the value `v`. -/
+/-- `updL` in every scope: the slots named `x` given the value `v` (in a
+valid frame, one slot). -/
 def upd (S : List Scope) (x : String) (v : SV) : List Scope := S.map fun s => { s with σ := updL s.σ x v }
 
 @[simp] theorem flat_nil : flat [] = [] := rfl
