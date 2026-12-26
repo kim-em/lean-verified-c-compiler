@@ -7,11 +7,15 @@ import TrackerTheorems.VCG.Arrays
 import TrackerTheorems.VCG.AssignCS
 import TrackerTheorems.VCG.Attr
 import TrackerTheorems.VCG.Body
+import TrackerTheorems.VCG.AllocNull
+import TrackerTheorems.VCG.AsgPtrVar
 import TrackerTheorems.VCG.CallAsg
+import TrackerTheorems.VCG.CallExtCtx
 import TrackerTheorems.VCG.CallG
 import TrackerTheorems.VCG.CallRec
 import TrackerTheorems.VCG.CallSpec
 import TrackerTheorems.VCG.CallStmt
+import TrackerTheorems.VCG.MallocCtx
 import TrackerTheorems.VCG.Chain
 import TrackerTheorems.VCG.Changes
 import TrackerTheorems.VCG.CompoundLt
