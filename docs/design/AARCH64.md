@@ -457,7 +457,7 @@ construct must be refused on AArch64:
 | The VLA alignment | `IR/Cfg/Sem.lean` (`allocDyn_vla`), `IR/Types.lean`, from `C.vlaAlign` | fixed: the trusted source rule `C.vlaAlign al = max al 16` (already at `4a8c98352`) is the System V minimum, and the IR allocates every dynamic slot at exactly 16 (`DynDecl.align`), so the typed-allocation lemma `allocDyn_vla` (added after `4a8c98352`) needs `C.vlaAlign al = 16`, which fails for an element alignment above 16, such as `_Alignas(32)`. The VLA's declared alignment must be kept (C17 6.2.8, 6.7.5). S1 decides `vlaAlign`'s AArch64 value, and the phase that admits VLAs on AArch64 (section 2.4) owns the IR's alignment |
 | Selection-premise preservation through SSA | `Proof/Ssa/Preserve.lean` (it opens `Backend.X64.Select`): `ssa_shapeExtra` and the lemmas it rests on, which name the x86-64 selector's predicates (`scaleOkB_renI`, `instExtra_rwInst`, and `termExtra_rwTerm`) | fixed: they preserve `X64.Select.ShapeExtra`'s parts only; an AArch64 `ready` needs its own preservation (B2) |
 | `Lc`, `Cfg`, linearisation, SSA, liveness | `IR/*`, `Compile/{Linearise,Ssa}.lean`, `Proof/{Linearise,Lc}/*`, and `Proof/Ssa/*` apart from `Preserve.lean` | neutral as passes; the IR's semantics has the variadic and VLA exceptions of the two rows above, and in addition the flat evaluator's floating results (`farithBits`, `fconvBits`: x86-64's, section 2.1) and integer-to-float conversion (flat `itof` calls `IR.intToFltS`, which uses `X86Float.C` for both widths and signednesses; F1 checks agreement with AArch64 under the selected rounding premise), and within what the IR can express: `IR.Bits` stops at 64 and signatures carry scalar types, so `__int128` values and composite arguments are not representable yet, on either target |
-| The flat `Cfg` semantics and the memory bridge | `IR/Cfg/Flat.lean`, `Bridge/*` | fixed, by x86-64 facts besides the 64-bit values and a stack growing down from `Image.top`: `FlatLayout.Private` tests `a < 2 ^ 47`; `FlatLayout.WF` (`Bridge/Layout.lean`) bounds the top and the symbols by `C.Mem.addrBound`; `FrameLayout.WF` reserves 8 bytes below the frame base (x86-64's return slot); `Cfg.EnvSP` (`IR/Cfg/Flat.lean`) admits an environment stack pointer from `stackLo + 8`; and the 16 bytes below `stackLo` are owned by the layout, an ownership the proofs use in `Flat.Owned`, `Bridge/Inv.lean`, `Bridge/Init.lean` and `Bridge/StepWait.lean`. An AArch64 call pushes nothing, so the AArch64 layout has no return slot. R6 makes each of these a parameter. Its tests run the profiled flat semantics on an environment callback that enters with `sp = stackLo` and assert the call-in event followed by the frame-exhaustion outcome, with a neighbour that enters with room for the frame and returns |
+| The flat `Cfg` semantics and the memory bridge | `IR/Cfg/Flat.lean`, `Bridge/*` | parameterised (R6-i) by the layout's profile (`Bridge.FlatProfile`, `FlatLayout.prof`), besides the 64-bit values and a stack growing down from `Image.top`: `FlatLayout.Private` tests `a < privBound`; `FlatLayout.WF` (`Bridge/Layout.lean`) bounds the top and the symbols' extents by the profile's `addrBound`, kept apart from `C.Mem.addrBound` by an agreement premise of `Bridge.Correct`; `FrameLayout.WF` reserves `retSlot` bytes below the frame base (`Cfg.Func.headerSize`); `Cfg.EnvSP` (`IR/Cfg/Flat.lean`) admits an environment stack pointer from `stackLo + envSlot`; and the `excl` bytes below `stackLo` are owned by the layout, an ownership the proofs use in `Cfg.Owned`, `Bridge/Inv.lean`, `Bridge/Init.lean` and `Bridge/StepWait.lean`. The default profile, `FlatProfile.x86_64`, has x86-64's values: `privBound = 2 ^ 47`, `addrBound = C.Mem.addrBound`, `retSlot = 8`, `envSlot = 8` and `excl = 16`. An AArch64 call pushes nothing, so the AArch64 layout has no return slot. The outgoing argument window `Flat.argWindow` and the saved `%rbp` in `headerSize` stay x86-64's, for R7 and B1. R6-ii's tests run the profiled flat semantics on an environment callback that enters with `sp = stackLo` and assert the call-in event followed by the frame-exhaustion outcome, with a neighbour that enters with room for the frame and returns |
 | The pipeline | `Compile/Pipeline.lean` | fixed: `compileWithPasses ps B` (with `compileWith B` running the schedule, #713) lowers, linearises and prunes (`Cfg.prune`, milestone 9), runs SSA and then the optimisation passes of the unit's level, prunes again, checks the back end's premise `B.ready`, then `progExtra`, then the dynamic slots' discipline `DynOk.checkUnit` (`checkLinearised`; R1, #760), selects and emits, and attaches the passes' outcomes with `B.report`; `compileUnit` and `compileObj` are x86-64's, in the same file at `6708021bd` and in `Compile/X64.lean` after R0 (#1629) |
 | The back-end record | `Backend/Target.lean` | neutral (`target`, `Mach`, `Obj`, `ready`, `select`, `emit`) |
 | `Mx`, its semantics and liveness, selection and its rules, the allocator, destruction, placement, frames, emission | `Backend/X64/*`, `Proof/{Select,Alloc,Destruct,Emit}/*` | x86-64. The allocator and destruction are generic algorithms, but run over x86-64's `Mx` and are proved against `Mx.lts` (Q2) |
@@ -1998,6 +1998,35 @@ goldens stay unchanged, apart from moved modules.
   exclusion, and addresses whose verdict changes with it, at the
   boundary on each side, so a residual literal `16` in `Owned`,
   `Private`, `OutStack` or the well-formedness checks is caught. Untrusted.
+
+  *R6-i (landed in the PR that adds `Bridge.FlatProfile`).* The profile
+  is `FlatProfile` (`Bridge/Layout.lean`): `privBound` (`Private`'s
+  bound), `addrBound` (`WF.top`, `WF.sym`), `excl` (the exclusion below
+  `stackLo`: `Owned`, `Private`, `OutStack`, `WF.stackLo`, `WF.sym`),
+  `envSlot` (`Cfg.EnvSP` and `Mx.EnvSP`) and `retSlot` (the return slot
+  in `Cfg.Func.headerSize`, so in `FrameLayout.WF`, which takes the
+  profile). `FlatProfile.x86_64` has `2 ^ 47`, `C.Mem.addrBound`, 16, 8
+  and 8, and is `FlatLayout.prof`'s default. Of the five profiled
+  facts, the bridge's proofs use only `FlatProfile.WF` (the layout bound
+  is strictly below `2 ^ 64`; the exclusion is not empty), which is a
+  field of `FlatLayout.WF`, and the agreement premise below. They do not
+  use the x86-64 values of these five. The bridge's other target rules
+  stay in place: the variadic entry at `x86_64_linux` and System V's
+  register save area (R7), and the floating results (R7). The C bound and the layout bound agree by option
+  (a). The profile carries its own `addrBound`. `MemInv.placed`, the
+  VLA size domain and `Mx`'s dynamic-allocation domain keep
+  `C.Mem.addrBound`, the C rule, which is S1's. Where the bridge
+  places layout addresses as source blocks (startup, the parameter and
+  slot allocations, the environment's call in), it takes the premise
+  `FL.prof.addrBound ≤ C.Mem.addrBound`. That premise is a premise of
+  `Bridge.Correct`, not part of `FlatLayout.WF`, so a high layout can
+  be well formed. S1 makes the C bound per target, and the AArch64
+  profile then states its agreement. Two x86-64 facts stay outside the
+  profile. The first is `Flat.argWindow`, the 128-byte outgoing argument
+  window: it is part of the call ABI, so it belongs to R7 and B1. The
+  second is the saved `%rbp`'s 8 bytes in `headerSize`: B1 decides
+  AArch64's frame record (the `x29`/`x30` pair), which reshapes the
+  header. R6-ii adds the tests listed above.
 - **R7. The IR's `va_list` layout and floating results as parameters**
   (added in the refresh of 2026-12-25). Two parts.
   - **Variadic.** One layout profile, from the unit's target, covers

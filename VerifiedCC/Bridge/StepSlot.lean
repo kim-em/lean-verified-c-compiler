@@ -263,7 +263,7 @@ theorem SlotStep.freeSim {ta : TA} {fa : FAct} {ss : List SlotId} {body : List I
           obtain ⟨h1, h2⟩ := (hmemL b).1 hb
           rw [hsame b h2] at hblk; exact ha.vaTy vf hvf b h1 hb' blk hblk }
     have hs' : StackRel FL ta (m.freeAll (a.instances ss)) stk fstk :=
-      hs.preserve hext (NoRevive.freeAll _ _) fun b hb => hsame b fun hi => live_disjoint ha hs hf hn (hinst b hi) (instances_notVa ha hi) hb
+      hs.preserve hext (NoRevive.freeAll _ _) fun b hb => hsame b fun hi => live_disjoint ha hs hf hn hMI.pos (hinst b hi) (instances_notVa ha hi) hb
     have hown' : StackOwn FL ta (m.freeAll (a.instances ss))
         ((eraseEach a.live (a.instances ss)) ++ stkLive stk) (callsOf FL none fa.base fstk) := by
       intro b blk' y hb hal hy
@@ -308,7 +308,7 @@ theorem SlotStep.freeSim {ta : TA} {fa : FAct} {ss : List SlotId} {body : List I
 
 theorem SlotStep.allocSim {ta : TA} {fa : FAct} {ss : List SlotId} {body : List Inst} {term : Term}
     {fstk : List FFrame} {f : FMem} {s : Cfg.State} {log : List Event} {l : Option Event} {t' : FState}
-    (hwf : FL.WF gs) (hok : ProgOk gs) (hfresh : FreshAllocs' gs E m₀)
+    (hwf : FL.WF gs) (hab : FL.prof.addrBound ≤ Mem.addrBound) (hok : ProgOk gs) (hfresh : FreshAllocs' gs E m₀)
     (hI : Inv gs E FL m₀ ta (.run fa (.alloc ss :: body) term fstk f) s log)
     (hst : FStep gs FL (.run fa (.alloc ss :: body) term fstk f) l t') : StepGoal gs E FL m₀ s log l t' := by
   obtain ⟨hreach, hrel, hgeo, hown, hfn, hcode, hmap, hheap, hcalls, hroom, hva⟩ := hI
@@ -330,22 +330,23 @@ theorem SlotStep.allocSim {ta : TA} {fa : FAct} {ss : List SlotId} {body : List 
         (.run body term { a with slots := σ', live := bs ++ a.live } stk m') := Step.alloc hAS
     obtain ⟨hnd, hfr⟩ := hfresh _ ss body term a stk m log hreach.choose_spec
     have hWF := ha.frame.2
-    have htop := hwf.top; have hlo := hwf.stackLo
+    have htop := hwf.top; have hlo := hwf.stackLo; have := hwf.stackLo16
+    have htopC := Nat.le_trans hwf.top.2.2 hab
     have hsp := stkSp_le_top hn
     have h1 := hf.caller; have h2 := hf.hi; have h3 := hf.lo; have := hf.sp_eq; have h4 := hf.base16
     -- The bounds of a slot of the running function.
     have hbd : ∀ sl d o, a.fn.slotDecl sl = some d → fa.fl.slotOff sl = some o →
-        d ∈ a.fn.slots ∧ d.id = sl ∧ d.size + 8 ≤ o ∧ o ≤ fa.fl.size ∧ 0 < d.align ∧ 16 % d.align = 0 ∧
+        d ∈ a.fn.slots ∧ d.id = sl ∧ d.size + FL.prof.retSlot ≤ o ∧ o ≤ fa.fl.size ∧ 0 < d.align ∧ 16 % d.align = 0 ∧
           o % d.align = 0 := by
       intro sl d o hd ho
       obtain ⟨hdm, hid⟩ := slotDecl_mem hd
-      obtain ⟨o', ho', g1, g2, g3, g4, g5⟩ := hWF.slot8 d hdm
+      obtain ⟨o', ho', g1, g2, g3, g4, g5⟩ := hWF.slotRet d hdm
       rw [hid, ho] at ho'; cases ho'
       exact ⟨hdm, hid, g1, g2, g3, g4, g5⟩
     have hoff : ∀ sl d, a.fn.slotDecl sl = some d → ∃ o, fa.fl.slotOff sl = some o := by
       intro sl d hd
       obtain ⟨hdm, hid⟩ := slotDecl_mem hd
-      obtain ⟨o, ho, -⟩ := hWF.slot8 d hdm
+      obtain ⟨o, ho, -⟩ := hWF.slotRet d hdm
       exact ⟨o, hid ▸ ho⟩
     -- A live instance is not at another slot's place.
     have hpl : ∀ sl ∈ ss, ∃ d o, SlotPlace a.fn fa.fl fa.base f sl d o ∧
@@ -416,7 +417,7 @@ theorem SlotStep.allocSim {ta : TA} {fa : FAct} {ss : List SlotId} {body : List 
       · exact .inr (hnew b h (by rw [hb]; rfl))
     have hbsi : ∀ b ∈ bs, ∃ sl d o blk, sl ∈ ss ∧ σ' sl = some b ∧ a.fn.slotDecl sl = some d ∧
         fa.fl.slotOff sl = some o ∧ ta' b = some (fa.base - o) ∧ m'.blocks b = some blk ∧ SlotBlock a.fn a.unit d blk ∧
-        d.size + 8 ≤ o ∧ o ≤ fa.fl.size := by
+        d.size + FL.prof.retSlot ≤ o ∧ o ≤ fa.fl.size := by
       intro b hb
       obtain ⟨sl, hsl, hσb⟩ := hbs b hb
       obtain ⟨b', d, o, blk, hσb', -, hd, ho, hy, hblk, hsb⟩ := hss sl hsl
@@ -602,10 +603,10 @@ theorem dynSim (hok : ProgOk gs) : DynSim gs E FL m₀ := by
   have := (static_of_code hok.static hc.1).1 i List.mem_cons_self
   cases i <;> simp_all [Inst.isDyn, StaticInst]
 
-theorem slotSim (hwf : FL.WF gs) (hok : ProgOk gs) (hfresh : FreshAllocs' gs E m₀) : SlotSim gs E FL m₀ := by
+theorem slotSim (hwf : FL.WF gs) (hab : FL.prof.addrBound ≤ Mem.addrBound) (hok : ProgOk gs) (hfresh : FreshAllocs' gs E m₀) : SlotSim gs E FL m₀ := by
   intro ta a i body term fstk f s log l t' hi hI hst
   obtain ⟨ss, rfl | rfl⟩ := hi
-  · exact SlotStep.allocSim hwf hok hfresh hI hst
+  · exact SlotStep.allocSim hwf hab hok hfresh hI hst
   · exact SlotStep.freeSim hwf hI hst
 
 end VerifiedCC.Bridge
