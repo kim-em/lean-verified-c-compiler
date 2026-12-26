@@ -227,6 +227,90 @@ variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : 
   {a : Act} {f : Ast.Expr} {es : Array Ast.Expr} {fty : FunType} {gen : Bool} {ty : QualType} {cat : ValueCat}
   {l : SrcPos} {bg : BlockId} {vs : List Val} {c : ExprCont} {kk : Cont} {stk : List Frame}
 
+/-- **A return of `malloc(n)` that its contract allows** (`reach_mallocG`'s
+analysis): its events are `mallocEvs n p sp` for an address `p` the
+contract may return (`MallocAddr`), the value and memory are `MallocRet`'s,
+the placement is `MallocPlaced` for `n ≠ 0`, and the memory after the return is
+sound and keeps the protected blocks `K`. The premises on `m₀` are
+`reach_mallocG`'s. -/
+theorem malloc_ret {m₀ : Mem} {n : BitVec 64} {t : QualType}
+    (hrt : fty.ret.ty.nonAtomic = .pointer t) (hrf : ∀ g, t.ty ≠ .function g)
+    (hab : ∀ abis, ToAbiList L.target (L.comps a.unit) (L.enums a.unit) m₀ ((argTys es).zip vs) m₀ abis →
+      abis = [.mk 64 n])
+    (hok : MemOK m₀) (hfa : m₀.choiceOf m₀.ambNext = none) (hz : NoEmptyExposed m₀)
+    (hK : ∀ b, K b → b < m₀.next) (hKb : ∀ b blk, K b → m₀.blocks b = some blk → blk.alive = true ∧ 0 < blk.size)
+    {hh : Nat} {abis : List AbiVal} {sp : Nat} {r : Option AbiVal} {ops : List EnvOp} {m₁ m₂ : Mem} {v : Val}
+    (hta : ToAbiList L.target (L.comps a.unit) (L.enums a.unit) m₀ ((argTys es).zip vs) m₀ abis)
+    (hal : Libc.malloc.allowed (L.profile a.unit).std (Event.eraseLog ((callMem L a m₀ "malloc" hh fty es vs).histView
+          (log ++ [.extCall "malloc" abis sp]))) abis [] (callMem L a m₀ "malloc" hh fty es vs).lastView
+        (callMem L a m₀ "malloc" hh fty es vs).sharedView (.extRet r ops))
+    (hops : (callMem L a m₀ "malloc" hh fty es vs).EnvOps (E.area (log ++ [.extCall "malloc" abis sp])) ops m₁)
+    (hof : OfAbiRet L (L.comps a.unit) (L.enums a.unit) m₁ fty.ret.ty.nonAtomic r m₂ v) :
+    abis = [.mk 64 n] ∧ ∃ p, log ++ [.extCall "malloc" abis sp, .extRet r ops] = log ++ mallocEvs n p sp ∧
+      MallocAddr n p ∧ MallocRet m₀ hh ⟨a.unit, fty, argTys es, vs⟩ n p v m₂.popView ∧
+      (n ≠ 0 → MallocPlaced (E.area (log ++ [.extCall "malloc" [.mk 64 n] sp])) (callMem L a m₀ "malloc" hh fty es vs)
+        n.toNat p.toNat) ∧
+      MemOK m₂.popView ∧ Kept K m₀ m₂.popView := by
+  obtain rfl := hab abis hta
+  obtain ⟨n', hn', p, ops', he, hcase⟩ := hal
+  simp only [List.cons.injEq, AbiVal.mk.injEq, and_true, true_and] at hn'
+  subst hn'
+  cases he
+  rw [hrt] at hof
+  obtain ⟨rfl, q, rfl, hq⟩ := ofAbiRet_ptr hof hrf
+  have hok₁ := memOK_callMem (L := L) (a := a) (sym := "malloc") (h := hh) (fty := fty) (es := es) (vs := vs) hok
+  have hevs : log ++ [.extCall "malloc" [.mk 64 n] sp, .extRet (some (.mk 64 p)) ops] = log ++ mallocEvs n p sp := by
+    rcases hcase with ⟨rfl, rfl, rfl⟩ | ⟨hn0, -, -, rfl⟩
+    · simp [mallocEvs]
+    · simp only [mallocEvs, ite_eq_right hn0]
+  rcases hcase with ⟨rfl, rfl, rfl⟩ | ⟨hn0, hp0, hp16, rfl⟩
+  · cases hops
+    obtain rfl := intToPtr_zero hok₁.minv hq
+    have hbl : ((callMem L a m₀ "malloc" hh fty es vs).bumpAmb.popView).blocks = m₀.blocks := rfl
+    have hKt : Kept K m₀ (callMem L a m₀ "malloc" hh fty es vs).bumpAmb.popView := Kept.of_blocks hbl
+    exact ⟨rfl, 0, hevs, .inl ⟨rfl, rfl⟩, .inl ⟨rfl, rfl, rfl, hbl, rfl⟩, fun h0 => (h0 rfl).elim,
+      memOK_popView (memOK_bumpAmb hok₁), hKt⟩
+  · have hops' := hops
+    obtain ⟨hpos, harea, hva, hkb, rfl⟩ := envOps_alloc hops
+    have hq' := intToPtr_envAlloc hok₁.minv hz hpos hva rfl hq
+    have hbl : ∀ b, ((envAlloc (callMem L a m₀ "malloc" hh fty es vs) n.toNat p.toNat).bumpAmb.popView).blocks b =
+        if b = m₀.next then some { envBlk (callMem L a m₀ "malloc" hh fty es vs) n.toNat with
+          addr := some p.toNat, exposed := true, shared := true } else m₀.blocks b := fun b => envAlloc_blocks b
+    have hold : ∀ b, b ≠ m₀.next →
+        ((envAlloc (callMem L a m₀ "malloc" hh fty es vs) n.toNat p.toNat).bumpAmb.popView).blocks b = m₀.blocks b := by
+      intro b hb; rw [hbl, ite_eq_right hb]
+    have hfr : m₀.blocks m₀.next = none := hok.minv.bounded _ (Nat.le_refl _)
+    have hKt : Kept K m₀ (envAlloc (callMem L a m₀ "malloc" hh fty es vs) n.toNat p.toNat).bumpAmb.popView := by
+      refine ⟨fun b blk' hb' => ?_, fun b blk hb => ?_⟩
+      · by_cases e : b = m₀.next
+        · subst e
+          rw [hbl, ite_eq_left rfl] at hb'; cases hb'
+          refine .inl ⟨fun hKn => Nat.lt_irrefl _ (hK _ hKn), ?_, .inl hfr⟩
+          intro x hx b₀ blk₀ hK₀ hb₀' hax
+          cases hx
+          have hne : b₀ ≠ m₀.next := fun e => Nat.lt_irrefl _ (e ▸ hK _ hK₀)
+          rw [hold _ hne] at hb₀'
+          obtain ⟨hal₀, hsz₀⟩ := hKb _ _ hK₀ hb₀'
+          obtain ⟨-, -, -, hdis, -⟩ := hva
+          have hd := hdis b₀ blk₀ p.toNat hne (by rw [alloc_blocks_ne (m := callMem L a m₀ "malloc" hh fty es vs) hne]; exact hb₀') hax
+            (by simp [lifetimesOverlap, hok.minv.died _ _ hb₀' hal₀])
+          simp [envBlk] at hd
+          omega
+        · exact .inr ⟨blk', by rw [← hold _ e]; exact hb', rfl, fun _ => rfl⟩
+      · have hne : b ≠ m₀.next := fun e => by rw [e, hfr] at hb; cases hb
+        exact ⟨blk, by rw [hold _ hne]; exact hb⟩
+    have hok₂ : MemOK (envAlloc (callMem L a m₀ "malloc" hh fty es vs) n.toNat p.toNat).bumpAmb.popView :=
+      memOK_popView (memOK_bumpAmb (hok₁.envOps hops' (by intro op hop a v; simp at hop; subst hop; simp)))
+    have hH : HeapPtr (envAlloc (callMem L a m₀ "malloc" hh fty es vs) n.toNat p.toNat).bumpAmb.popView q m₀.next := by
+      rcases hq' with rfl | ⟨b₁, hne, rfl⟩
+      · exact .inl (by simp [Mem.norm]; rfl)
+      · exact .inr ⟨rfl, b₁, _, hne, rfl, hfa⟩
+    have hHB : HeapBlk (envAlloc (callMem L a m₀ "malloc" hh fty es vs) n.toNat p.toNat).bumpAmb.popView m₀.next
+        n.toNat p.toNat := by
+      refine ⟨⟨_, by rw [hbl, ite_eq_left rfl], rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, fun blk hb => ?_⟩
+      rw [hbl, ite_eq_left rfl] at hb; cases hb; exact fun _ => rfl
+    exact ⟨rfl, p, hevs, .inr ⟨hn0, hp0, hp16⟩, .inr ⟨hn0, hp0, hp16, ⟨q, rfl, hH, hq, hq'⟩, hHB, hold, rfl⟩,
+      fun _ => ⟨harea, hva, hkb⟩, hok₂, hKt⟩
 /-- **`malloc(n)`, the call** (C17 7.22.3.4; `Libc.malloc`), in the
 open semantics: every execution makes the call; after a successful
 return it goes on with what it returns (`MallocRet`), the trace
@@ -274,69 +358,11 @@ theorem reach_mallocG {m₀ : Mem} {n : BitVec 64} {t : QualType} (hc : NotAsm c
     obtain rfl := hab abis hta
     exact hIc _ sp (hIK _ _ log m₀ _ rfl rfl (Kept.of_blocks rfl) hI')
   · intro hh abis sp r ops m₁ m₂ v fp hfp hta hx hal hops hof hIw
-    obtain rfl := hab abis hta
-    obtain ⟨n', hn', p, ops', he, hcase⟩ := hal
-    simp only [List.cons.injEq, AbiVal.mk.injEq, and_true, true_and] at hn'
-    subst hn'
-    cases he
-    rw [hrt] at hof
-    obtain ⟨rfl, q, rfl, hq⟩ := ofAbiRet_ptr hof hrf
-    have hok₁ := memOK_callMem (L := L) (a := a) (sym := "malloc") (h := hh) (fty := fty) (es := es) (vs := vs) hok
-    have hevs : log ++ [.extCall "malloc" [.mk 64 n] sp, .extRet (some (.mk 64 p)) ops] = log ++ mallocEvs n p sp := by
-      rcases hcase with ⟨rfl, rfl, rfl⟩ | ⟨hn0, -, -, rfl⟩
-      · simp [mallocEvs]
-      · simp only [mallocEvs, ite_eq_right hn0]
+    obtain ⟨rfl, p, hevs, hma, hret, hpl', hok₂, hKt⟩ :=
+      malloc_ret (K := K) (log := log) hrt hrf hab hok hfa hz hK hKb hta hal hops hof
     rw [hevs]
-    rcases hcase with ⟨rfl, rfl, rfl⟩ | ⟨hn0, hp0, hp16, rfl⟩
-    · cases hops
-      obtain rfl := intToPtr_zero hok₁.minv hq
-      have hbl : ((callMem L a m₀ "malloc" hh fty es vs).bumpAmb.popView).blocks = m₀.blocks := rfl
-      have hKt : Kept K m₀ (callMem L a m₀ "malloc" hh fty es vs).bumpAmb.popView := Kept.of_blocks hbl
-      refine h sp hh 0 _ _ _ (reads_settleCall hfp) hx (.inl ⟨rfl, rfl, rfl, hbl, rfl⟩) (fun h0 => (h0 rfl).elim)
-        (memOK_popView (memOK_bumpAmb hok₁)) hKt
-        (hIr _ sp hh 0 (.inl ⟨rfl, rfl⟩) (fun h0 => (h0 rfl).elim) (hIK _ _ log m₀ _ rfl rfl hKt hI))
-    · have hops' := hops
-      obtain ⟨hpos, harea, hva, hkb, rfl⟩ := envOps_alloc hops
-      have hq' := intToPtr_envAlloc hok₁.minv hz hpos hva rfl hq
-      have hbl : ∀ b, ((envAlloc (callMem L a m₀ "malloc" hh fty es vs) n.toNat p.toNat).bumpAmb.popView).blocks b =
-          if b = m₀.next then some { envBlk (callMem L a m₀ "malloc" hh fty es vs) n.toNat with
-            addr := some p.toNat, exposed := true, shared := true } else m₀.blocks b := fun b => envAlloc_blocks b
-      have hold : ∀ b, b ≠ m₀.next →
-          ((envAlloc (callMem L a m₀ "malloc" hh fty es vs) n.toNat p.toNat).bumpAmb.popView).blocks b = m₀.blocks b := by
-        intro b hb; rw [hbl, ite_eq_right hb]
-      have hfr : m₀.blocks m₀.next = none := hok.minv.bounded _ (Nat.le_refl _)
-      have hKt : Kept K m₀ (envAlloc (callMem L a m₀ "malloc" hh fty es vs) n.toNat p.toNat).bumpAmb.popView := by
-        refine ⟨fun b blk' hb' => ?_, fun b blk hb => ?_⟩
-        · by_cases e : b = m₀.next
-          · subst e
-            rw [hbl, ite_eq_left rfl] at hb'; cases hb'
-            refine .inl ⟨fun hKn => Nat.lt_irrefl _ (hK _ hKn), ?_, .inl hfr⟩
-            intro x hx b₀ blk₀ hK₀ hb₀' hax
-            cases hx
-            have hne : b₀ ≠ m₀.next := fun e => Nat.lt_irrefl _ (e ▸ hK _ hK₀)
-            rw [hold _ hne] at hb₀'
-            obtain ⟨hal₀, hsz₀⟩ := hKb _ _ hK₀ hb₀'
-            obtain ⟨-, -, -, hdis, -⟩ := hva
-            have hd := hdis b₀ blk₀ p.toNat hne (by rw [alloc_blocks_ne (m := callMem L a m₀ "malloc" hh fty es vs) hne]; exact hb₀') hax
-              (by simp [lifetimesOverlap, hok.minv.died _ _ hb₀' hal₀])
-            simp [envBlk] at hd
-            omega
-          · exact .inr ⟨blk', by rw [← hold _ e]; exact hb', rfl, fun _ => rfl⟩
-        · have hne : b ≠ m₀.next := fun e => by rw [e, hfr] at hb; cases hb
-          exact ⟨blk, by rw [hold _ hne]; exact hb⟩
-      have hok₂ : MemOK (envAlloc (callMem L a m₀ "malloc" hh fty es vs) n.toNat p.toNat).bumpAmb.popView :=
-        memOK_popView (memOK_bumpAmb (hok₁.envOps hops' (by intro op hop a v; simp at hop; subst hop; simp)))
-      have hH : HeapPtr (envAlloc (callMem L a m₀ "malloc" hh fty es vs) n.toNat p.toNat).bumpAmb.popView q m₀.next := by
-        rcases hq' with rfl | ⟨b₁, hne, rfl⟩
-        · exact .inl (by simp [Mem.norm]; rfl)
-        · exact .inr ⟨rfl, b₁, _, hne, rfl, hfa⟩
-      have hHB : HeapBlk (envAlloc (callMem L a m₀ "malloc" hh fty es vs) n.toNat p.toNat).bumpAmb.popView m₀.next
-          n.toNat p.toNat := by
-        refine ⟨⟨_, by rw [hbl, ite_eq_left rfl], rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, fun blk hb => ?_⟩
-        rw [hbl, ite_eq_left rfl] at hb; cases hb; exact fun _ => rfl
-      exact h sp hh p _ _ _ (reads_settleCall hfp) hx (.inr ⟨hn0, hp0, hp16, ⟨q, rfl, hH, hq, hq'⟩, hHB, hold, rfl⟩)
-        (fun _ => ⟨harea, hva, hkb⟩) hok₂ hKt
-        (hIr _ sp hh p (.inr ⟨hn0, hp0, hp16⟩) (fun _ => ⟨harea, hva, hkb⟩) (hIK _ _ log m₀ _ rfl rfl hKt hI))
+    exact h sp hh p _ _ _ (reads_settleCall hfp) hx hret hpl' hok₂ hKt
+      (hIr _ sp hh p hma hpl' (hIK _ _ log m₀ _ rfl rfl hKt hI))
 end
 
 end VerifiedCC.Logic.VCG
