@@ -144,11 +144,12 @@ theorem castPtr_addsQuals {q₀ q : QualType} {p : Ptr} (h : addsQuals (.pointer
   simp [castPtr, h]
 
 /-- A conversion to a pointer to `q` keeps a block pointer of a live block
-when its offset and the block's recorded alignment are multiples of the
-alignment `ptrAlign` gives for `q`. These are sufficient conditions, not
-C's: a pointer can be aligned for `q` with a weaker recorded block
-alignment (a placement that was revealed or forced), which this lemma
-does not cover. Where an explicit cast does more than add qualifiers, a
+when its offset is a multiple of the alignment `ptrAlign` gives for `q`
+and the block is aligned to it (`BlkAligned`: by its recorded alignment
+or its fixed address, as a block `malloc` gives is). These are
+sufficient conditions, not C's: a pointer can be aligned for `q` in
+every placement with neither (a placement forced by other constraints),
+which this lemma does not cover. Where an explicit cast does more than add qualifiers, a
 misaligned result is undefined (C17 6.3.2.3p7), at the conversion
 itself; a conversion that only adds qualifiers keeps any pointer,
 misaligned or not (6.3.2.3p2, `castPtr_addsQuals`), and so does the
@@ -159,7 +160,7 @@ hold; a misaligned pointer there, which `Red.convQualImplicit` keeps, is
 not covered. (Sketch; the definition is normative.) -/
 theorem castPtr_aligned {q₀ q : QualType} {b : BlockId} {off : Nat} {blk : Block} (hblk : m.blocks b = some blk)
     (hal : blk.alive = true) (hoff : ptrAlign X.L.target (X.L.prog X.act.unit) q ∣ off)
-    (hba : ptrAlign X.L.target (X.L.prog X.act.unit) q ∣ blk.align) :
+    (hba : BlkAligned blk (ptrAlign X.L.target (X.L.prog X.act.unit) q)) :
     castPtr X m (.pointer q₀) (.pointer q) (.blk b off .whole) = some (.blk b off .whole) := by
   simp only [castPtr]
   split <;> simp [hblk, hal, hoff, hba]

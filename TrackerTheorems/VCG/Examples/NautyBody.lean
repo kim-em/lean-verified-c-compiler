@@ -21,9 +21,9 @@ c_body nyB := nautyBody.body
 
 /-! Regression: an entry's `ParamsOK` by `c_side` over a closed
 `b.params.toList` of a large unit (naugraph.c) with a typedef'd integer
-parameter (`boolean digraph` of `isautom`): `IntParam.x86'` takes any
-written name, and a runtime exception of one alternative (the recursion
-depth reached unfolding the unit) is its failure only (`c_first`). -/
+parameter (`boolean digraph` of `isautom`): the fixture checks that
+`c_side` proves the `ParamsOK` goal (`IntParam.x86'` takes any written
+name); it does not check which alternatives fail on the way, or how. -/
 
 /-- `isautom`'s declaration (naugraph.c). -/
 def iaDecl : FunctionDecl := (naugraph.functions.toList.find? (·.symbol == "isautom")).get!

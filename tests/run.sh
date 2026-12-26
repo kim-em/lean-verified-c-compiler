@@ -6037,9 +6037,10 @@ for t in memcpy ptr; do
 done
 # The refusals of _Bool read a volatile _Bool as _Bool (Slice.notBoolTy,
 # c-2a-iii-0): volatile-bool-param.c carries the _Bool refusal and,
-# beside it, the refusal of the volatile parameter ('b'); its control,
-# volatile-int-param.c, carries the parameter's refusal at 'volatile int'
-# and none of the _Bool refusals. Since c-2c a volatile read-modify-write
+# beside it, the refusal of the volatile parameter ('b', not of the
+# slice's volatile objects, Slice.checkLocal's checkObjTyV); its control,
+# accept/volatile-int-param.c, is in the slice since the third volatile
+# flip. Since c-2c a volatile read-modify-write
 # is refused as a form (Slice.ExprNode.volForbidden?, slice.volatile, a
 # completeness limit), before its operands' checks: volatile-bool-compound.c,
 # -incdec.c and their control volatile-int-rmw.c carry that refusal at
@@ -6047,21 +6048,20 @@ done
 vb_cmp="a compound assignment to a _Bool is outside the slice \\[slice\\.expr\\]$"
 vb_inc="'\\+\\+' or '--' of a _Bool is outside the slice \\[slice\\.expr\\]$"
 vb_par="a _Bool parameter of the function 'f' is outside the slice \\[slice\\.type\\]$"
-vp_tail=", with a volatile part: .*\\[slice\\.volatile\\]$"
+vp_tail=", outside the slice's volatile objects .*\\[slice\\.volatile\\]$"
 vr_msg="a compound assignment, '\\+\\+' or '--' of a volatile object is outside the slice .*\\[slice\\.volatile\\]$"
 e="$out/reject-volatile-bool-param.c.err"
 if [ -f "$e" ] && has -E -- "volatile-bool-param.c:5:[0-9]+: error: $vb_par" < "$e" \
    && has -E -- "volatile-bool-param.c:5:[0-9]+: error: 'b' in 'f' has type 'volatile _Bool'$vp_tail" < "$e"; then
   pass "intake: volatile-bool-param.c carries the _Bool refusal and the volatile parameter's"
 else fail "intake: volatile-bool-param.c: expected the _Bool refusal and the volatile parameter's; $(head -3 "$e" 2>/dev/null)"; fi
-# The columns of each update ('+=' and '++'), and of volatile-int-param.c's 'b'.
-for c in "volatile-bool-compound.c|32|$vr_msg" "volatile-bool-incdec.c|33|$vr_msg" "volatile-int-rmw.c|30 42|$vr_msg" \
-         "volatile-int-param.c|20|'b' in 'f' has type 'volatile int'$vp_tail"; do
+# The columns of each update ('+=' and '++').
+for c in "volatile-bool-compound.c|32|$vr_msg" "volatile-bool-incdec.c|33|$vr_msg" "volatile-int-rmw.c|30 42|$vr_msg"; do
   n=${c%%|*}; rest=${c#*|}; cols=${rest%%|*}; vt=${rest#*|}; e="$out/reject-$n.err"
   ok=1; for col in $cols; do has -E -- "$n:5:$col: error: $vt" 2>/dev/null < "$e" || ok=0; done
   if [ -f "$e" ] && [ "$(cat "$e.st" 2>/dev/null)" = 1 ] && [ "$ok" = 1 ] \
      && ! has -E -- "$vb_cmp|$vb_inc|$vb_par" < "$e"; then
-    pass "intake: $n is refused for its volatile update or parameter, with no _Bool refusal"
+    pass "intake: $n is refused for its volatile update, with no _Bool refusal"
   else fail "intake: $n: expected the volatile refusal and no _Bool refusal; $(head -3 "$e" 2>/dev/null)"; fi
 done
 # extern-incomplete-array.c's three refusals (#1107): the decay of `a`
@@ -6316,8 +6316,7 @@ for t in "retmem-complex:5:10:slice.type:$rr" \
          "retmem-params:6:10:bounds.params:the function 'f' has 23 parameters of class INTEGER (including the address of the memory result) and 0 of class SSE" \
          "retmem-enum-param-params:8:10:bounds.params:the function 'f' has 23 parameters of class INTEGER (including the address of the memory result) and 0 of class SSE" \
          "retmem-return-global:6:27:slice.type:the lvalue conversion has type" \
-         "retmem-call:6:21:slice.type:a call has type" \
-         "retmem-volatile-param:5:26:slice.volatile:'x' in 'f' has type 'volatile long'"; do
+         "retmem-call:6:21:slice.type:a call has type"; do
   n=${t%%:*}; r=${t#*:}; ln=${r%%:*}; r=${r#*:}; col=${r%%:*}; r=${r#*:}; id=${r%%:*}; msg=${r#*:}
   f="$root/tests/intake/reject/$n.c"; e="$out/reject-$n.c.err"
   if [ -f "$e" ] && grep -F -- "$f:$ln:$col: error: $msg" "$e" | has -F -- "[$id]"; then
@@ -6676,24 +6675,26 @@ rm -f "$out/knr-two"
 if "$cc" "$out/knr-two-a.c" "$out/knr-two-b.c" -o "$out/knr-two" 2>"$out/s1.err" && "$out/knr-two"; then
   pass "intake: two units' static K&R definitions of 'f' are separate functions, each unit's call reaching its own"
 else fail "intake: knr-two: $(head -3 "$out/s1.err")"; fi
-# A K&R parameter's refusal names its cause: a volatile int, passed as an
-# int, is a type outside the slice (slice.type, 'volatile int'), not a
-# parameter passed with another type; a float one, passed as a double,
-# is (slice.function), and a double one is admitted (below).
-knr_param() {  # NAME SOURCE WANT-PASSED(yes|no) [DECLARED-TYPE, for no]
+# A K&R parameter's refusal names its cause: a short or float one, which
+# the default argument promotions change (passed as an int or a double),
+# volatile or not, is a parameter passed with another type
+# (slice.function), and a double one is admitted (below).
+knr_param() {  # NAME SOURCE
   printf '%b' "$2" > "$out/knr-param.c"
   "$cc" -fsyntax-only "$out/knr-param.c" 2>"$out/s1.err"; local rc=$?
   if [ "$rc" -eq 0 ]; then fail "intake: $1 must be refused"
   elif [ "$rc" -ne 1 ]; then fail "intake: $1: exit $rc, not a refusal: $(head -3 "$out/s1.err")"
-  elif { has -F -- "is passed with another type [slice.function]" < "$out/s1.err" && [ "$3" = yes ]; } \
-       || { ! has -F -- "is passed with another type" < "$out/s1.err" && [ "$3" = no ] \
-            && has -E -- "knr-param\.c:1:[0-9]+: error: .*'$4'.*\[slice\.type\]$" < "$out/s1.err"; }; then
-    pass "intake: $1 is refused$( [ "$3" = yes ] && echo ' as passed with another type' || echo ' for its type alone')"
+  elif has -F -- "is passed with another type [slice.function]" < "$out/s1.err"; then
+    pass "intake: $1 is refused as passed with another type"
   else fail "intake: $1: $(head -3 "$out/s1.err")"; fi
 }
-knr_param "a K&R volatile int parameter" 'static int f(x) volatile int x; { return 0; }\nint main(void) { return f(1); }\n' no 'volatile int'
-knr_param "a K&R short parameter (promoted to int, C17 6.3.1.1p2)" 'static int f(x) short x; { return x; }\nint main(void) { return f(3) != 3; }\n' yes
-knr_param "a K&R float parameter" 'static int f(x) float x; { return 0; }\nint main(void) { return 0; }\n' yes
+# A K&R volatile int parameter is in the slice since #1679
+# (accept/volatile-param-knr.c); a volatile short one, which the
+# promotions change, is refused as passed with another type, as a short
+# one is.
+knr_param "a K&R volatile short parameter (promoted to int)" 'static int f(x) volatile short x; { return x; }\nint main(void) { return 0; }\n'
+knr_param "a K&R short parameter (promoted to int, C17 6.3.1.1p2)" 'static int f(x) short x; { return x; }\nint main(void) { return f(3) != 3; }\n'
+knr_param "a K&R float parameter" 'static int f(x) float x; { return 0; }\nint main(void) { return 0; }\n'
 # A K&R double parameter is passed as itself (C17 6.5.2.2p6: double is
 # its own promoted type), so the call is defined and runs; the argument
 # 2.5 is not an integer, so an integer-register or truncating pass fails.
@@ -6755,19 +6756,53 @@ for t in "long double:compare-long-double" "__int128:compare-int128" "double _Co
 done
 # The initialiser's refusal is at the declaration (line 8), not at the
 # statement before it (line 7): from the loop's run, rejected (status 1,
-# the driver's summary last), exactly two [slice.volatile], both at line 8
-# (since c-2c the automatic volatile object and its initialiser,
-# Slice.checkLocal and Slice.compInitStep, one each).
+# the driver's summary last), exactly one [slice.volatile], at line 8
+# (since the third volatile flip the automatic volatile array is in the
+# slice, and its string initialisation is refused, Slice.compInitStep's
+# N1).
 e="$out/reject-string-init-volatile.c.err"
 if [ -f "$e" ] && grep -E -- '\[slice\.volatile\]$' "$e" > "$out/s2.err" && [ "$(cat "$e.st")" = 1 ] \
    && PRE="$root/tests/intake/reject/string-init-volatile.c:8:" awk 'BEGIN { pre = ENVIRON["PRE"] }
         { n++ } !(index($0, pre) == 1 && substr($0, length(pre) + 1) ~ /^[0-9]+: error: /) { bad = 1 }
-        END { exit !(n == 2 && !bad) }' "$out/s2.err" \
-   && grep -c -F -- 'automatic volatile objects and volatile parameters' "$out/s2.err" | has -Fx 1 \
-   && grep -c -F -- 'an initialiser of an automatic object of type' "$out/s2.err" | has -Fx 1 \
+        END { exit !(n == 1 && !bad) }' "$out/s2.err" \
+   && grep -c -F -- 'a zero or string initialisation of a subobject of an automatic object of type' "$out/s2.err" | has -Fx 1 \
    && tail -1 "$e" | has -Fx "lean-cc: 1 of 1 C inputs rejected"; then
-  pass "intake: string-init-volatile.c's two slice.volatile, the object's and its initialiser's, are reported at the declaration's line"
+  pass "intake: string-init-volatile.c's one slice.volatile, its initialiser's, is reported at the declaration's line"
 else fail "intake: string-init-volatile.c: slice.volatile not at line 8: $(head -3 "$e" 2>/dev/null)"; fi
+# The third volatile flip's refusals of parameters and automatic objects
+# with a volatile part (completeness limits), each fixture's at its line
+# and column, with its diagnostic: R1 (not of the slice's volatile
+# objects), R2 (const volatile), R3 (an initialiser of another type with
+# a volatile part), N1 (the zero steps of the elements an initialiser
+# leaves out, one per element), R4 (no initialiser), and a K&R
+# definition's volatile parameter of a type the default argument
+# promotions change (slice.function; one they leave unchanged is in the
+# slice since #1679, accept/volatile-param-knr.c). From the loop's
+# run.
+vo="outside the slice's volatile objects"
+for t in "volatile-local-ptr|7:29|slice.volatile|'p' in 'f' has type 'volatile pointer to int', $vo|1" \
+         "volatile-local-const|5:26|slice.volatile|'p' in 'f' has type 'const volatile int', const and volatile: a const volatile automatic object or parameter is outside the slice|1" \
+         "volatile-local-const|5:50|slice.volatile|'c' in 'f' has type 'const volatile int', const and volatile|1" \
+         "volatile-local-const|5:76|slice.volatile|'a' in 'f' has type 'array of const volatile int', const and volatile|1" \
+         "volatile-local-bool-init|6:34|slice.volatile|an initialiser of an automatic object of type 'volatile _Bool' (with a volatile part) is outside the slice|1" \
+         "volatile-local-zero-init|6:28|slice.volatile|a zero or string initialisation of a subobject of an automatic object of type 'array of volatile int' (with a volatile part) is outside the slice|2" \
+         "volatile-local-noinit|5:28|slice.volatile|'x' in 'f' is an automatic object with a volatile part and no initialiser, outside the slice|1" \
+         "volatile-param-knr|11:14|slice.function|a parameter of the function 'f' is passed with another type|1" \
+         "volatile-param-knr|12:14|slice.function|a parameter of the function 'g' is passed with another type|1"; do
+  n=${t%%|*}; r=${t#*|}; lc=${r%%|*}; r=${r#*|}; id=${r%%|*}; r=${r#*|}; msg=${r%|*}; k=${r##*|}
+  f="$root/tests/intake/reject/$n.c"; e="$out/reject-$n.c.err"
+  if [ -f "$e" ] && [ "$(cat "$e.st" 2>/dev/null)" = 1 ] \
+     && [ "$(grep -F -- "$f:$lc: error: $msg" "$e" | grep -c -F -- "[$id]")" = "$k" ]; then
+    pass "intake: $n.c is refused at $lc ($k): $msg ($id)"
+  else fail "intake: $n.c: expected $k at $lc: $msg [$id]; got: $(head -3 "$e" 2>/dev/null)"; fi
+done
+# volatile-param-knr.c has exactly its two refusals, both slice.function
+# (no signature or volatile-object refusal besides).
+e="$out/reject-volatile-param-knr.c.err"
+if [ -f "$e" ] && [ "$(grep -c -E -- '\[slice\.[a-z-]+\]$' "$e")" = 2 ] \
+   && [ "$(grep -c -F -- '[slice.function]' "$e")" = 2 ]; then
+  pass "intake: volatile-param-knr.c has exactly its two slice.function refusals"
+else fail "intake: volatile-param-knr.c: expected exactly two slice.function refusals; got: $(head -5 "$e" 2>/dev/null)"; fi
 # memcpy-volatile-dst.c's one refusal is its operand's (Slice.checkMemcpyPtr),
 # at the call (line 12): the volatile array itself is in the slice. Its
 # one located error, by the fixture's own path (`after`, a literal

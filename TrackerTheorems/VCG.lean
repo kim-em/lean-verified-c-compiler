@@ -10,6 +10,7 @@ import TrackerTheorems.VCG.Examples.IncIdx
 import TrackerTheorems.VCG.FirstBit
 import TrackerTheorems.VCG.Examples.Wrap
 import TrackerTheorems.VCG.Examples.Regress
+import TrackerTheorems.VCG.Examples.Sweep
 import TrackerTheorems.VCG.Examples.NautyBody
 import TrackerTheorems.VCG.Examples.Next
 

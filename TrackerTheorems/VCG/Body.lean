@@ -8,8 +8,9 @@ import VerifiedCCLogic
 /-!
 # `c_body`: a function's body, its source positions abstracted
 
-`c_body N := t`, for a term `t : Stmt` (a function's body in a frozen
-program, `fooBody.body`), reduces `t` by the kernel to its constructors
+`c_body N := t`, for a closed term `t : Stmt` that reduces to constructor
+form (a function's body in a frozen program, `fooBody.body`; not a local
+variable), reduces `t` by the kernel to its constructors
 and defines
 
 * `N.body (p : Nat → SrcPos) : Stmt`, the body with its `i`-th source
@@ -19,10 +20,13 @@ and defines
   in it (each statement of a block, the branches of an `if` and the
   bodies of loops), named by the least positive line among the positions
   in it, nested statements and expressions included (`_2`, `_3`, … on a
-  repeat, or on a name the environment has); `N.body` and each of
+  repeat, or on a name the environment has; `L0` if no position in it has
+  a positive line); `N.body` and each of
   these refer to the definitions of the statements in them, so a goal
   that runs through the body shows the statement it is at by its name;
-* `N.ty<k>`, an abbreviation of each type (`QualType`) in the body;
+* `N.ty<k>`, an abbreviation of each position-free type (`QualType`)
+  the walk reaches (not the types inside one it abbreviates), with the
+  same collision suffix (`N.ty0_2` when `N.ty0` exists);
 * `N.eq : ∃ p, t = N.body p`, checked by the kernel (`rfl`).
 
 The positions are in the program's terms (and a few facts of the
@@ -169,7 +173,13 @@ partial def abstr (N : Name) (p : Expr) (e : Expr) : BodyM Expr := do
 
 /-- **`c_body N := t`** (module documentation). -/
 elab "c_body " id:ident " := " t:term : command => liftTermElabM do
-  let N := (← getCurrNamespace) ++ id.getId
+  -- `_root_.M` names `M` itself.
+  let ns ← getCurrNamespace
+  let N := if id.getId.getRoot == `_root_ then id.getId.replacePrefix `_root_ .anonymous
+    else ns ++ id.getId
+  -- The reserved names checked before anything is added.
+  for n in [N.str "body", N.str "eq"] do
+    if (← getEnv).contains n then throwError "c_body: {n} already exists"
   let te ← Term.elabTermEnsuringType t (mkConst ``LeanCFrontend.Ast.Stmt)
   Term.synthesizeSyntheticMVarsNoPostponing
   let te ← instantiateMVars te

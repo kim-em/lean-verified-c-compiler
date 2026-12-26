@@ -8,9 +8,10 @@ import TrackerTheorems.Logic.CallHeap
 # A call through any function designator
 
 `CallN` (`TrackerTheorems/Logic/CallN.lean`) is a call whose designator is
-a function's name, decayed. Here the designator is any pure expression
-whose value is the pointer `.blk bg 0 .whole` to the callee's block `bg`
-(`FnG`):
+a function's name, decayed. Here the designator is one of the following
+forms whose value is the pointer `.blk bg 0 .whole` to the callee's block
+`bg` (`FnG`). These are not all pure expressions: a conditional that
+selects a function, say, is outside `ptrVal` and so not covered.
 
 * the decay (C17 6.3.2.1p4) of an lvalue of function type that
   designates `bg` (`locVal`): the name `f`, or `*p` for a pointer `p`
@@ -143,8 +144,8 @@ theorem FnG.reads {f : Ast.Expr} {k : RExpr} (h : FnG X m bg f k) : Reads k.touc
 
 theorem FnG.alike {f : Ast.Expr} {k : RExpr} (hm : ReadsAlike X m' m) (h : FnG X m bg f k) : FnG X m' bg f k := by
   cases h with
-  | dsrc hv hl hs => exact .dsrc hv (by rw [(vals_liveAlike_all (X := X) hm).2.1]; exact hl) (hs.alike hm)
-  | dop hv hl hk => exact .dop hv (by rw [(vals_liveAlike_all (X := X) hm).2.1]; exact hl) (hk.alike hm)
+  | dsrc hv hl hs => exact .dsrc hv (by rw [(vals_liveEq_all (X := X) hm).2.1]; exact hl) (hs.alike hm)
+  | dop hv hl hk => exact .dop hv (by rw [(vals_liveEq_all (X := X) hm).2.1]; exact hl) (hk.alike hm)
   | val hf => exact .val hf
   | ptr hp hk => exact .ptr (by rw [ptrVal_alike hm]; exact hp) (hk.alike hm)
 

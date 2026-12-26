@@ -98,7 +98,7 @@ theorem inert_loadQ (hS : S.PtrOK L a m) (hD : D.OK L a m S n sg al c kC kA) {M 
     obtain ⟨fp, rfl, hf⟩ := hk (hd k (by simp))
     exact ⟨_, _, .load hD.vol hD.acc (loadV_cellAt hc₁) (not_writeClash_wat hf hS.ne)⟩
   have hrv : ∀ {M₁}, Mem.RevealMore M M₁ → cellValAt M₁ S.bo S.off n sg al = some c := fun hrm => by
-    rw [cellValAt_congr (shapeOf_revealMore hrm _)]; exact hc
+    exact cellValAt_le (shapeLE_revealMore hrm _) hc
   exact {
     notBuiltin := rfl
     notCall := by intros; simp

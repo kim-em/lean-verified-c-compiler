@@ -120,7 +120,8 @@ theorem MInv.of_local (h : MInv L E u bs bc bh N b M) (hlt : ∀ b', b' ∈ [bs,
       · exact h.priv c' h1' h2' blk (by rw [← hne c' e]; exact hb) }
 
 theorem MInv.setMem (h : MInv L E u bs bc bh N b M) (hlt : ∀ b', b' ∈ [bs, bc, bh] → b' < N) {c : BlockId}
-    (h1 : b ≤ c) (h2 : c < b + 4) (off : Nat) (bs' : List AByte) :
+    (h1 : b ≤ c) (h2 : c < b + 4) (off : Nat) (bs' : List AByte)
+    (hbs : AmbJoin M (BytesAmb bs') := by amb_none) :
     MInv L E u bs bc bh N b (VerifiedCC.Logic.setMem M c off bs') :=
   h.of_local hlt h1 h2 (fun c' e => setMem_blocks_ne e)
     (fun blk' hb' => by
@@ -129,7 +130,7 @@ theorem MInv.setMem (h : MInv L E u bs bc bh N b M) (hlt : ∀ b', b' ∈ [bs, b
       | some blk =>
         obtain ⟨blk'', hb'', -, hs⟩ := setMem_flags hb off bs'
         rw [hb'] at hb''; cases hb''; exact ⟨blk, rfl, hs⟩)
-    (fun _ _ hc => cellAt_setMem hc) setMem_next (h.ok.setMem (h.priv c h1 h2) _ _) (h.ext.of_ext setMem_extCalls)
+    (fun _ _ hc => cellAt_setMem hc) setMem_next (h.ok.setMem (h.priv c h1 h2) _ _ hbs) (h.ext.of_ext setMem_extCalls)
 
 theorem MInv.storeMem (h : MInv L E u bs bc bh N b M) (hlt : ∀ b', b' ∈ [bs, bc, bh] → b' < N) {c : BlockId}
     (h1 : b ≤ c) (h2 : c < b + 4) (n : Nat) (v : Int) :

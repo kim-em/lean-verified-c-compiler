@@ -106,10 +106,12 @@ structure IntVar (T : Target) (lv : LocalVar) (n : Nat) (sg : Bool) : Prop where
   pos : 0 < n
 
 /-- **An integer parameter**: an integer object (`IntVar`), passed as its
-own type. -/
+own type, whatever either's written spelling (a K&R definition's
+parameter `I x;`, `I` a typedef of `int`, comes in as the promoted,
+unspelled `int`). -/
 structure IntParam (T : Target) (p : Param) (n : Nat) (sg : Bool) : Prop where
   var : IntVar T p.var n sg
-  incoming : p.incoming = p.var.type
+  incoming : p.incoming.ty = p.var.type.ty
 
 /-- The integer kinds of x86-64 other than `_Bool`, with their sizes and
 signedness. -/
@@ -206,7 +208,7 @@ end IntVar
 an object type (its chunk `.ptr`) or a function type (`.fnPtr`), of 8
 bytes aligned to 8, with no volatile bytes. -/
 structure PtrVar (T : Target) (lv : LocalVar) : Prop where
-  kind : ∃ t, lv.type = .mk (.pointer t) {} none
+  kind : ∃ t an, lv.type = .mk (.pointer t) {} an
   access : ∃ c, (c = .ptr ∨ c = .fnPtr) ∧ ∀ es, accessOf T es lv.type = some (c, 8)
   obj : ObjVar T lv 8
 
@@ -216,7 +218,7 @@ variable {T : Target} {lv : LocalVar}
 
 /-- **The x86-64 pointer objects**: a pointer to any object or function
 type. -/
-theorem x86 {t : QualType} (ht : lv.type = .mk (.pointer t) {} none) (ha : lv.align = 8) :
+theorem x86 {t : QualType} {an} (ht : lv.type = .mk (.pointer t) {} an) (ha : lv.align = 8) :
     PtrVar Target.x86_64_linux lv := by
   have hc : ∃ c, (c = .ptr ∨ c = .fnPtr) ∧ ∀ es, chunkOf Target.x86_64_linux es (.pointer t) = some c := by
     obtain ⟨ty, q, an⟩ := t
@@ -224,18 +226,18 @@ theorem x86 {t : QualType} (ht : lv.type = .mk (.pointer t) {} none) (ha : lv.al
     case function => exact ⟨_, .inr rfl, fun _ => rfl⟩
     all_goals exact ⟨_, .inl rfl, fun _ => rfl⟩
   obtain ⟨c, hc, hch⟩ := hc
-  refine ⟨⟨t, ht⟩, ⟨c, hc, ?_⟩, ⟨fun _ => by rw [ht]; rfl, fun _ _ => by rw [ht]; rfl, ha, by rw [ht]; rfl,
+  refine ⟨⟨t, an, ht⟩, ⟨c, hc, ?_⟩, ⟨fun _ => by rw [ht]; rfl, fun _ _ => by rw [ht]; rfl, ha, by rw [ht]; rfl,
     by rw [ht]; rfl, by rw [ht]; rfl, fun e l => by rw [ht]; simp [QualType.ty], rfl, by decide⟩⟩
   intro es; rw [ht]; simp only [accessOf, QualType.ty, hch]; rfl
 
 theorem not_comp (h : PtrVar T lv) : holdsComp lv.type.ty = false := by
-  obtain ⟨t, ht⟩ := h.kind; rw [ht]; rfl
+  obtain ⟨t, an, ht⟩ := h.kind; rw [ht]; rfl
 
 theorem no_bf (h : PtrVar T lv) (cs : Array Composite) (es : Array EnumInfo) : bfSubobject T cs es lv.type [] = none := by
-  obtain ⟨t, ht⟩ := h.kind; rw [ht]; rfl
+  obtain ⟨t, an, ht⟩ := h.kind; rw [ht]; rfl
 
 theorem not_vol (h : PtrVar T lv) : lv.type.quals.volatile = false := by
-  obtain ⟨t, ht⟩ := h.kind; rw [ht]; rfl
+  obtain ⟨t, an, ht⟩ := h.kind; rw [ht]; rfl
 
 end PtrVar
 
@@ -244,9 +246,9 @@ namespace IntParam
 variable {T : Target} {p : Param} {n : Nat} {sg : Bool}
 
 /-- **The x86-64 integer parameters.** -/
-theorem x86 {k : IntKind} {an} (ht : p.var.type = .mk (.int k) {} an) (hi : p.incoming = .mk (.int k) {} an)
+theorem x86 {k : IntKind} {an} (ht : p.var.type = .mk (.int k) {} an) (hi : p.incoming.ty = .int k)
     (ha : p.var.align = n) (hk : (k, n, sg) ∈ x86Ints) : IntParam Target.x86_64_linux p n sg :=
-  ⟨IntVar.x86 ht ha hk, by rw [ht, hi]⟩
+  ⟨IntVar.x86 ht ha hk, by rw [ht, hi]; rfl⟩
 
 /-- An argument in range enters as itself. -/
 theorem entry (h : IntParam T p n sg) {es : Array EnumInfo} {x : Int} (hx : Fits sg n x) :
@@ -265,23 +267,23 @@ theorem alloc (h : IntParam T p n sg) (L : Linked) (a : Act) (m : Mem) (hT : L.t
 end IntParam
 
 /-- **A pointer parameter**: a pointer object (`PtrVar`), passed as its
-own type. -/
+own type, whatever either's written spelling. -/
 structure PtrParam (T : Target) (p : Param) : Prop where
   var : PtrVar T p.var
-  incoming : p.incoming = p.var.type
+  incoming : p.incoming.ty = p.var.type.ty
 
 namespace PtrParam
 
 variable {T : Target} {p : Param}
 
 /-- **The x86-64 pointer parameters.** -/
-theorem x86 {t : QualType} (ht : p.var.type = .mk (.pointer t) {} none) (hi : p.incoming = .mk (.pointer t) {} none)
+theorem x86 {t : QualType} {an} (ht : p.var.type = .mk (.pointer t) {} an) (hi : p.incoming.ty = .pointer t)
     (ha : p.var.align = 8) : PtrParam Target.x86_64_linux p :=
-  ⟨PtrVar.x86 ht ha, by rw [ht, hi]⟩
+  ⟨PtrVar.x86 ht ha, by rw [ht, hi]; rfl⟩
 
 /-- A pointer argument enters as itself. -/
 theorem entry (h : PtrParam T p) {es : Array EnumInfo} (q : Ptr) : entryVal T es p.incoming.ty p.var.type.ty (.ptr q) = .ptr q := by
-  obtain ⟨t, ht⟩ := h.var.kind
+  obtain ⟨t, an, ht⟩ := h.var.kind
   rw [h.incoming, ht]; rfl
 
 /-- The block of the parameter, as `BindParams` allocates it. -/
@@ -694,27 +696,51 @@ theorem pushPtr_cellAt (m : Mem) (ty : DeclTy) (q : Ptr)
     CellAt (pushPtr m ty q) m.next 8 8 :=
   cellAt_storePtrMem (cellAt_alloc (by decide) (Nat.le_refl _) (Nat.dvd_refl _) (by decide) hvty hty)
 
-theorem MemOK.pushPtr {m : Mem} (h : MemOK m) (ty : DeclTy) (q : Ptr) : MemOK (VerifiedCC.Logic.pushPtr m ty q) :=
+theorem MemOK.pushPtr {m : Mem} (h : MemOK m) (ty : DeclTy) (q : Ptr)
+    (hq : AmbJoin m (BytesAmb (ptrFrags q)) := by amb_none) : MemOK (VerifiedCC.Logic.pushPtr m ty q) :=
   (h.alloc (by decide) (by decide)).setMem (fun blk hb => by simp [Mem.alloc, Mem.update] at hb; rw [← hb]) _ _
+    (hq.sub rfl rfl (KeepsAddr.alloc (h.fresh _ (Nat.le_refl _))) fun _ _ _ => AmbAt.alloc)
 
 theorem MemOK.pushCell {m : Mem} (h : MemOK m) {n : Nat} (hn : 0 < n) (h8 : n ≤ 8) (ty : DeclTy) (x : Int) :
     MemOK (VerifiedCC.Logic.pushCell m n ty x) :=
   (h.alloc hn (Nat.le_trans (by omega : n + n ≤ 16) (by decide))).storeMem
     (fun blk hb => by simp [Mem.alloc, Mem.update] at hb; rw [← hb]) _ _
 
-/-- **Pushed arguments keep the memory sound.** -/
-theorem MemOK.pushArgs {T : Target} {ps : List Param} {vs : List Val} {dt : QualType → DeclTy}
-    (hargs : ArgsFit T ps vs) : ∀ {m : Mem}, MemOK m → MemOK (VerifiedCC.Logic.pushArgs dt m ps vs) := by
+theorem MemOK.pushArgs_aux {T : Target} {ps : List Param} {vs : List Val} {dt : QualType → DeclTy}
+    (hargs : ArgsFit T ps vs) : ∀ {m : Mem}, MemOK m → AmbJoin m (ValsAmb vs) →
+      MemOK (VerifiedCC.Logic.pushArgs dt m ps vs) := by
   induction hargs with
-  | nil => intro m h; exact h
+  | nil => intro m h _; exact h
   | @int p ps x vs n sg hp _ _ ih =>
-    intro m h
+    intro m h hv
     simp only [VerifiedCC.Logic.pushArgs, pushVal, hp.var.align]
-    exact ih (h.pushCell hp.var.pos hp.var.le_eight _ x)
+    refine ih (h.pushCell hp.var.pos hp.var.le_eight _ x) ?_
+    refine (hv.mono fun _ _ _ ⟨v, hm, ha⟩ => ⟨v, List.mem_cons_of_mem _ hm, ha⟩).sub
+      (by rw [VerifiedCC.Logic.pushCell, storeMem_eq_setMem, setMem_ambRep]; rfl)
+      (by rw [VerifiedCC.Logic.pushCell, storeMem_eq_setMem, setMem_ambNext]; rfl)
+      (by rw [VerifiedCC.Logic.pushCell, storeMem_eq_setMem]
+          exact (KeepsAddr.alloc (h.fresh _ (Nat.le_refl _))).trans (KeepsAddr.setMem _ _ _ _)) fun _ _ _ ha => ?_
+    rw [VerifiedCC.Logic.pushCell, storeMem_eq_setMem] at ha
+    exact AmbAt.alloc ((AmbAt.setMem ha).resolve_right fun ⟨s, k, hm⟩ => by simp at hm)
   | @ptr p ps q vs hp _ ih =>
-    intro m h
+    intro m h hv
     simp only [VerifiedCC.Logic.pushArgs, pushVal]
-    exact ih (h.pushPtr _ q)
+    refine ih (h.pushPtr _ q (hv.mono fun _ _ _ ha => ⟨_, List.mem_cons_self, BytesAmb.ptrFrags ha⟩)) ?_
+    refine AmbJoin.shift (m := (m.alloc 8 8 (dt p.var.type) (.object true) .unit false).1)
+      (Y := BytesAmb (ptrFrags q)) ?_ (by simp) (by simp) (KeepsAddr.setMem _ _ _ _) fun _ _ _ ha => ?_
+    · refine (hv.sub (m' := (m.alloc 8 8 (dt p.var.type) (.object true) .unit false).1) rfl rfl
+        (KeepsAddr.alloc (h.fresh _ (Nat.le_refl _))) fun _ _ _ => AmbAt.alloc).mono fun _ _ _ ha => ?_
+      rcases ha with ha | ⟨v, hm, ha⟩
+      · exact ⟨_, List.mem_cons_self, BytesAmb.ptrFrags ha⟩
+      · exact ⟨v, List.mem_cons_of_mem _ hm, ha⟩
+    · exact AmbAt.setMem ha
+
+/-- **Pushed arguments keep the memory sound**, their ambiguities joining
+it (`AmbJoin`; none for integers and block pointers). -/
+theorem MemOK.pushArgs {T : Target} {ps : List Param} {vs : List Val} {dt : QualType → DeclTy}
+    (hargs : ArgsFit T ps vs) {m : Mem} (h : MemOK m) (hv : AmbJoin m (ValsAmb vs) := by amb_none) :
+    MemOK (VerifiedCC.Logic.pushArgs dt m ps vs) :=
+  MemOK.pushArgs_aux hargs h hv
 
 /-- **The entry memory's slot**, 8 bytes per parameter on, its placement
 agreeing with `pl` below `m.next`. -/

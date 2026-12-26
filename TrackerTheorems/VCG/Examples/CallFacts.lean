@@ -239,7 +239,7 @@ theorem pv_tblF {L : Linked} {A : Act} {M : Mem} {btbl bsq : BlockId} (hT : L.ta
   simp only [ptrVal, hpt, hv, Bool.and_self, ↓reduceIte, locVal, refBlock, hr, Option.map_some, hm, hacc, hoff]
   simpa using hp
 
-/-- The locals and parameters of the four functions: `int` objects. -/
+/-- The locals and parameters of `both` and `sum`: `int` objects. -/
 theorem lv_int {A : Act} {s x : String} (hA : A.body = bodyOf s)
     (h : (s = "both" ∧ (x = "a" ∨ x = "s" ∨ x = "t")) ∨ (s = "sum" ∧ (x = "n" ∨ x = "r"))) :
     ∃ lv, A.localVar x = some lv ∧ IntVar Target.x86_64_linux lv 4 true := by

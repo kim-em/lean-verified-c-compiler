@@ -9,14 +9,21 @@ import TrackerTheorems.VCG.Rules
 # The value lemmas of `c_val`
 
 Each lemma gives the value of one node from the values of its operands,
-in a normal form: `x + y` for a signed sum in range (C17 6.5p5),
-`(x + y) % 2 ^ w` for an unsigned one out of range (6.2.5p9), `x / 2 ^ k`
-for a right shift (6.5.7p5 for a nonnegative operand; for a negative
-signed one, the target's arithmetic shift, an implementation-defined
-choice), the
-bits of the operands as naturals for `&`. Conversions keep values in the
-target type's range (6.3.1.3p1). A conditional `c ? t : e` has the value
-`if x ≠ 0 then zt else ze` (6.5.15p4), evaluated as an expression of
+preferably in a simplified form (when none applies, the fallbacks
+`cv_refl` and `wi_refl` keep `convInt` or `wrapInt` in the result): `x + y` for a signed sum in range (C17 6.5p5),
+`(x + y) % 2 ^ w` for an unsigned one out of range (6.2.5p9), for a
+right shift either a natural shift `((n >>> k : Nat) : Int)` (`ia_shr_n`,
+a computed nonnegative operand) or `x / 2 ^ k` (`ia_shr`, which also
+covers a negative signed operand by the target's arithmetic shift, an
+implementation-defined choice of 6.5.7p5), the
+bits of the operands as naturals for `&` of nonnegative operands in range
+(otherwise the two's-complement reading of the bit vector, which can be
+negative for signed operands). Conversions to an integer type
+other than `_Bool` keep values in its range (6.3.1.3); to `_Bool`, zero
+is 0 and any other value 1 (6.3.1.2p1). A conditional `c ? t : e` has the value
+`if x ≠ 0 then zt else ze` (6.5.15p4), `zt` and `ze` the values of the
+arms as the frontend elaborates them, converted to the result type
+(6.5.15p5), evaluated as an expression of
 `CS` (`CondEval.lean`).
 
 The width facts of the x86-64 target are in the simp set `c_norm`.
@@ -65,7 +72,7 @@ variable {X : Ctx} {m : Mem}
 
 end
 
-attribute [c_val] Fr.pureVal Fr.ptrVal pv_ptrIdx pv_globIdx
+attribute [c_val] FrB.pureVal FrB.ptrVal pv_ptrIdx pv_globIdx
 attribute [c_val_low] pv_ptrIdxI pv_globIdxI
 
 /-! ### Integer arithmetic -/
@@ -121,11 +128,17 @@ attribute [c_val_low] pv_ptrIdxI pv_globIdxI
     intArith .shr s w x y = some (x / 2 ^ y.toNat) := by
   simp only [intArith, show ¬ (y < 0 ∨ (w : Int) ≤ y) from by omega, ↓reduceIte]
 
-@[c_val] theorem ia_shl_s {w : Nat} {x y : Int} (hw : 0 < w) (h0 : 0 ≤ y) (h1 : y < w) (hx : 0 ≤ x)
+/-- `<<`, signed, of a product that fits: a nonnegative operand, or a
+negative one whose product is at least `-2 ^ (w - 1)` (GCC's reading). -/
+@[c_val] theorem ia_shl_s {w : Nat} {x y : Int} (hw : 0 < w) (h0 : 0 ≤ y) (h1 : y < w)
+    (hx : 0 ≤ x ∨ -2 ^ (w - 1) ≤ x * 2 ^ y.toNat)
     (hx' : x * 2 ^ y.toNat < 2 ^ (w - 1)) : intArith .shl true w x y = some (x * 2 ^ y.toNat) := by
   simp only [intArith, show ¬ (y < 0 ∨ (w : Int) ≤ y) from by omega, ↓reduceIte]; simp only [Option.some.injEq]
-  have : (0 : Int) ≤ x * 2 ^ y.toNat := Int.mul_nonneg hx (Int.pow_nonneg (by decide))
-  exact wrapS_of_fits hw (by have : (0 : Int) ≤ 2 ^ (w - 1) := Int.pow_nonneg (by decide); omega) hx'
+  refine wrapS_of_fits hw ?_ hx'
+  rcases hx with hx | hx
+  · have : (0 : Int) ≤ x * 2 ^ y.toNat := Int.mul_nonneg hx (Int.pow_nonneg (by decide))
+    have : (0 : Int) ≤ 2 ^ (w - 1) := Int.pow_nonneg (by decide); omega
+  · exact hx
 
 @[c_val] theorem ia_shl_u {w : Nat} {x y : Int} (h0 : 0 ≤ y) (h1 : y < w) (hx : 0 ≤ x)
     (hx' : x * 2 ^ y.toNat < 2 ^ w) : intArith .shl false w x y = some (x * 2 ^ y.toNat) := by
@@ -185,22 +198,135 @@ theorem bv_ofInt_nat {w a : Nat} (ha : a < 2 ^ w) : BitVec.ofInt w (a : Int) = B
   have h := ia_and_s (w := w) (a := x.toNat) (b := y.toNat) hw (by omega) (by omega)
   rwa [← e1, ← e2] at h
 
+/-- `|` of two naturals below `2 ^ w`, unsigned. -/
+@[c_val] theorem ia_or_u {w a b : Nat} (ha : a < 2 ^ w) (hb : b < 2 ^ w) :
+    intArith .bitOr false w (a : Int) (b : Int) = some ((a ||| b : Nat) : Int) := by
+  simp only [intArith, Bool.false_eq_true, ↓reduceIte, Option.some.injEq]
+  rw [bv_ofInt_nat ha, bv_ofInt_nat hb, BitVec.toNat_or, BitVec.toNat_ofNat, BitVec.toNat_ofNat,
+    Nat.mod_eq_of_lt ha, Nat.mod_eq_of_lt hb]
+
+/-- `|` of two naturals below `2 ^ (w - 1)`, signed. -/
+@[c_val] theorem ia_or_s {w a b : Nat} (hw : 0 < w) (ha : a < 2 ^ (w - 1)) (hb : b < 2 ^ (w - 1)) :
+    intArith .bitOr true w (a : Int) (b : Int) = some ((a ||| b : Nat) : Int) := by
+  have hpow : 2 ^ w = 2 * 2 ^ (w - 1) := by
+    rw [← Nat.pow_succ']; congr 1; omega
+  have ha' : a < 2 ^ w := by omega
+  have hb' : b < 2 ^ w := by omega
+  simp only [intArith, ↓reduceIte, Option.some.injEq]
+  rw [bv_ofInt_nat ha', bv_ofInt_nat hb', BitVec.toInt_eq_toNat_cond, BitVec.toNat_or, BitVec.toNat_ofNat,
+    BitVec.toNat_ofNat, Nat.mod_eq_of_lt ha', Nat.mod_eq_of_lt hb']
+  have hle : a ||| b < 2 ^ (w - 1) := Nat.or_lt_two_pow ha hb
+  split
+  · rfl
+  · omega
+
+/-- `|` of two nonnegative integers in range, as naturals. -/
+@[c_val_low] theorem ia_or_u' {w : Nat} {x y : Int} (h0 : 0 ≤ x) (h1 : x < 2 ^ w) (h0' : 0 ≤ y) (h1' : y < 2 ^ w) :
+    intArith .bitOr false w x y = some ((x.toNat ||| y.toNat : Nat) : Int) := by
+  have e1 : x = ((x.toNat : Nat) : Int) := (Int.toNat_of_nonneg h0).symm
+  have e2 : y = ((y.toNat : Nat) : Int) := (Int.toNat_of_nonneg h0').symm
+  have hc : ((2 : Int) ^ w) = ((2 ^ w : Nat) : Int) := by push_cast; rfl
+  have h := ia_or_u (w := w) (a := x.toNat) (b := y.toNat) (by omega) (by omega)
+  rwa [← e1, ← e2] at h
+
+/-- `|` of two nonnegative integers in range, signed, as naturals. -/
+@[c_val_low] theorem ia_or_s' {w : Nat} {x y : Int} (hw : 0 < w) (h0 : 0 ≤ x) (h1 : x < 2 ^ (w - 1)) (h0' : 0 ≤ y)
+    (h1' : y < 2 ^ (w - 1)) : intArith .bitOr true w x y = some ((x.toNat ||| y.toNat : Nat) : Int) := by
+  have e1 : x = ((x.toNat : Nat) : Int) := (Int.toNat_of_nonneg h0).symm
+  have e2 : y = ((y.toNat : Nat) : Int) := (Int.toNat_of_nonneg h0').symm
+  have hc : ((2 : Int) ^ (w - 1)) = ((2 ^ (w - 1) : Nat) : Int) := by push_cast; rfl
+  have h := ia_or_s (w := w) (a := x.toNat) (b := y.toNat) hw (by omega) (by omega)
+  rwa [← e1, ← e2] at h
+
+/-- `^` of two naturals below `2 ^ w`, unsigned. -/
+@[c_val] theorem ia_xor_u {w a b : Nat} (ha : a < 2 ^ w) (hb : b < 2 ^ w) :
+    intArith .bitXor false w (a : Int) (b : Int) = some ((a ^^^ b : Nat) : Int) := by
+  simp only [intArith, Bool.false_eq_true, ↓reduceIte, Option.some.injEq]
+  rw [bv_ofInt_nat ha, bv_ofInt_nat hb, BitVec.toNat_xor, BitVec.toNat_ofNat, BitVec.toNat_ofNat,
+    Nat.mod_eq_of_lt ha, Nat.mod_eq_of_lt hb]
+
+/-- `^` of two naturals below `2 ^ (w - 1)`, signed. -/
+@[c_val] theorem ia_xor_s {w a b : Nat} (hw : 0 < w) (ha : a < 2 ^ (w - 1)) (hb : b < 2 ^ (w - 1)) :
+    intArith .bitXor true w (a : Int) (b : Int) = some ((a ^^^ b : Nat) : Int) := by
+  have hpow : 2 ^ w = 2 * 2 ^ (w - 1) := by
+    rw [← Nat.pow_succ']; congr 1; omega
+  have ha' : a < 2 ^ w := by omega
+  have hb' : b < 2 ^ w := by omega
+  simp only [intArith, ↓reduceIte, Option.some.injEq]
+  rw [bv_ofInt_nat ha', bv_ofInt_nat hb', BitVec.toInt_eq_toNat_cond, BitVec.toNat_xor, BitVec.toNat_ofNat,
+    BitVec.toNat_ofNat, Nat.mod_eq_of_lt ha', Nat.mod_eq_of_lt hb']
+  have hle : a ^^^ b < 2 ^ (w - 1) := Nat.xor_lt_two_pow ha hb
+  split
+  · rfl
+  · omega
+
+/-- `^` of two nonnegative integers in range, as naturals. -/
+@[c_val_low] theorem ia_xor_u' {w : Nat} {x y : Int} (h0 : 0 ≤ x) (h1 : x < 2 ^ w) (h0' : 0 ≤ y) (h1' : y < 2 ^ w) :
+    intArith .bitXor false w x y = some ((x.toNat ^^^ y.toNat : Nat) : Int) := by
+  have e1 : x = ((x.toNat : Nat) : Int) := (Int.toNat_of_nonneg h0).symm
+  have e2 : y = ((y.toNat : Nat) : Int) := (Int.toNat_of_nonneg h0').symm
+  have hc : ((2 : Int) ^ w) = ((2 ^ w : Nat) : Int) := by push_cast; rfl
+  have h := ia_xor_u (w := w) (a := x.toNat) (b := y.toNat) (by omega) (by omega)
+  rwa [← e1, ← e2] at h
+
+/-- `^` of two nonnegative integers in range, signed, as naturals. -/
+@[c_val_low] theorem ia_xor_s' {w : Nat} {x y : Int} (hw : 0 < w) (h0 : 0 ≤ x) (h1 : x < 2 ^ (w - 1)) (h0' : 0 ≤ y)
+    (h1' : y < 2 ^ (w - 1)) : intArith .bitXor true w x y = some ((x.toNat ^^^ y.toNat : Nat) : Int) := by
+  have e1 : x = ((x.toNat : Nat) : Int) := (Int.toNat_of_nonneg h0).symm
+  have e2 : y = ((y.toNat : Nat) : Int) := (Int.toNat_of_nonneg h0').symm
+  have hc : ((2 : Int) ^ (w - 1)) = ((2 ^ (w - 1) : Nat) : Int) := by push_cast; rfl
+  have h := ia_xor_s (w := w) (a := x.toNat) (b := y.toNat) hw (by omega) (by omega)
+  rwa [← e1, ← e2] at h
+
+theorem bv_not_ofInt {w : Nat} (x : Int) : ~~~(BitVec.ofInt w x) = BitVec.ofInt w (-x - 1) := by
+  apply BitVec.eq_of_toNat_eq
+  simp only [BitVec.toNat_not, BitVec.toNat_ofInt]
+  have hc : ((2 ^ w : Nat) : Int) = 2 ^ w := by push_cast; rfl
+  rw [hc]
+  have hM : (0 : Int) < 2 ^ w := Int.pow_pos (by decide)
+  have h0 := Int.emod_nonneg x (Int.ne_of_gt hM)
+  have h1 := Int.emod_lt_of_pos x hM
+  have e : (-x - 1) % 2 ^ w = 2 ^ w - 1 - x % 2 ^ w := by
+    have hx := Int.emod_add_mul_ediv x (2 ^ w)
+    rw [show -x - 1 = (2 ^ w - 1 - x % 2 ^ w) + 2 ^ w * (-(x / 2 ^ w) - 1) by
+      rw [Int.mul_sub, Int.mul_neg]; omega]
+    rw [Int.add_mul_emod_self_left, Int.emod_eq_of_lt (by omega) (by omega)]
+  rw [e]
+  omega
+
+/-- `~x` of an operand in range, signed: `-x - 1`. -/
+@[c_val] theorem iu_not_s {w : Nat} {x : Int} (hw : 0 < w) (h0 : -2 ^ (w - 1) ≤ -x - 1) (h1 : -x - 1 < 2 ^ (w - 1)) :
+    intUnary .bitNot true w x = some (-x - 1) := by
+  simp only [intUnary, ↓reduceIte, bv_not_ofInt]; exact congrArg some (wrapS_of_fits hw h0 h1)
+
+/-- `~x` of an operand in range, unsigned: `2 ^ w - 1 - x`. -/
+@[c_val] theorem iu_not_u {w : Nat} {x : Int} (h0 : 0 ≤ x) (h1 : x < 2 ^ w) :
+    intUnary .bitNot false w x = some (2 ^ w - 1 - x) := by
+  simp only [intUnary, Bool.false_eq_true, ↓reduceIte, bv_not_ofInt, BitVec.toNat_ofInt, Option.some.injEq]
+  have hc : ((2 ^ w : Nat) : Int) = 2 ^ w := by push_cast; rfl
+  rw [hc, show -x - 1 = (2 ^ w - 1 - x) + 2 ^ w * (-1) by omega, Int.add_mul_emod_self_left,
+    Int.emod_eq_of_lt (by omega) (by omega), Int.toNat_of_nonneg (by omega)]
+
 @[c_val] theorem iu_neg_s {w : Nat} {x : Int} (h0 : -2 ^ (w - 1) ≤ -x) (h1 : -x < 2 ^ (w - 1)) :
     intUnary .neg true w x = some (-x) := by simp [intUnary, checkS, FitsSigned, h0, h1]
 
 /-- The bitwise operators on any operands, by their representation
 (`intArith`): fallbacks of the rules over naturals. -/
-@[c_val_low] theorem ia_and_bv {s : Bool} {w : Nat} {x y : Int} : intArith .bitAnd s w x y =
-    some (let r := BitVec.ofInt w x &&& BitVec.ofInt w y; if s then r.toInt else (r.toNat : Int)) := rfl
+@[c_val_low] theorem ia_and_bv {s : Bool} {w : Nat} {x y z : Int}
+    (hz : (let r := BitVec.ofInt w x &&& BitVec.ofInt w y; if s then r.toInt else (r.toNat : Int)) = z) :
+    intArith .bitAnd s w x y = some z := by subst hz; rfl
 
-@[c_val_low] theorem ia_xor_bv {s : Bool} {w : Nat} {x y : Int} : intArith .bitXor s w x y =
-    some (let r := BitVec.ofInt w x ^^^ BitVec.ofInt w y; if s then r.toInt else (r.toNat : Int)) := rfl
+@[c_val_low] theorem ia_xor_bv {s : Bool} {w : Nat} {x y z : Int}
+    (hz : (let r := BitVec.ofInt w x ^^^ BitVec.ofInt w y; if s then r.toInt else (r.toNat : Int)) = z) :
+    intArith .bitXor s w x y = some z := by subst hz; rfl
 
-@[c_val_low] theorem ia_or_bv {s : Bool} {w : Nat} {x y : Int} : intArith .bitOr s w x y =
-    some (let r := BitVec.ofInt w x ||| BitVec.ofInt w y; if s then r.toInt else (r.toNat : Int)) := rfl
+@[c_val_low] theorem ia_or_bv {s : Bool} {w : Nat} {x y z : Int}
+    (hz : (let r := BitVec.ofInt w x ||| BitVec.ofInt w y; if s then r.toInt else (r.toNat : Int)) = z) :
+    intArith .bitOr s w x y = some z := by subst hz; rfl
 
-@[c_val_low] theorem iu_not_bv {s : Bool} {w : Nat} {x : Int} : intUnary .bitNot s w x =
-    some (let r := ~~~(BitVec.ofInt w x); if s then r.toInt else (r.toNat : Int)) := rfl
+@[c_val_low] theorem iu_not_bv {s : Bool} {w : Nat} {x z : Int}
+    (hz : (let r := ~~~(BitVec.ofInt w x); if s then r.toInt else (r.toNat : Int)) = z) :
+    intUnary .bitNot s w x = some z := by subst hz; rfl
 
 /-- Unary minus, unsigned: reduced modulo `2 ^ w` (C17 6.5.3.3p3, 6.2.5p9). -/
 @[c_val_low] theorem iu_neg_uw {w : Nat} {x : Int} : intUnary .neg false w x = some ((-x) % 2 ^ w) := by

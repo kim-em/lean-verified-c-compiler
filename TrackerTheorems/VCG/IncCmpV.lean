@@ -9,7 +9,8 @@ import VerifiedCCLogic.IncAsg
 
 lvcc's `exec_cmpInc` (`VerifiedCCLogic/IncCmp.lean`) covers `I op c` for a
 constant `c`. nauty's `nextelement` tests `++w == m`, whose right operand
-reads a variable. This file covers `I op R` for any pure `R` whose reads
+reads a variable. This file covers `I op R`, an integer comparison, for any pure `R` of
+integer value (`pureVal`) whose reads
 avoid `I`'s variable (`LoadsAvoid`) and whose values agree before and after
 `I`'s store (`ValsAgree`), after `exec_asgInc`'s method
 (`VerifiedCCLogic/IncAsg.lean`): `R` may be evaluated before or after the
@@ -221,8 +222,9 @@ end
 section
 variable {L : Linked} {a : Act} {M : Mem}
 
-/-- The comparison node is inert when its operands, once both done, are
-integers whose footprints do not conflict. -/
+/-- The comparison node is inert when its comparison is of integers
+(`cmpIsInt kc`) and its operands, once both done, are integers whose
+footprints do not conflict. -/
 theorem inert_cmpV {o : CmpOp} {kc : CmpKind} {A B : Ast.Expr} {fe : Bool} {ty : QualType} {k₀ k₁ : RExpr}
     (hk : cmpIsInt kc) (hv : ∀ f₁ f₂, k₀.done = some f₁ → k₁.done = some f₂ →
       ∃ x y, k₀ = .val (.int x) f₁ ∧ k₁ = .val (.int y) f₂ ∧ NoConflict [f₁, f₂]) :

@@ -10,16 +10,23 @@ import TrackerTheorems.Logic.Frame
 # Silent segments under an invariant of the state
 
 An `OpenSpec` (`TrackerTheorems/VCG/Spec.lean`) has an invariant `I` of
-the state and the trace, which every state of a derivation must meet.
+the state and the trace, which every state of a derivation that steps or
+waits must meet (`Reach.step`, `Reach.wait`). A cut (`Reach.done`) checks
+its postcondition alone. A rule that cuts at a state where `I` is needed
+next establishes `I` there itself: `reach_callG` does so at the callee's
+entry, with `Kept.pushArgs`.
 The call rules' own steps (the evaluation of the designator and the
 arguments, the call step, the return, an initialiser's store) change the
 memory only by reading it, pushing fresh blocks, freeing blocks and
 storing into the caller's objects. So the rules ask one thing of `I`
-(`IKeep I K`): it is kept by a change of memory that keeps the contents
-of the *protected* blocks `K` and every block's address (`Kept`): the
-blocks it adds have no address and are not protected, and the blocks it
-changes keep their address and, if protected, their contents. A store
-into a block the rule is told is not protected (`¬ K b`) is such a change.
+(`IKeep I K`): it is kept by a change of memory that keeps the
+*protected* blocks `K` (`Kept`). Each block of the new memory is either
+one of the old memory's at the same address, with the same contents if
+protected, or an unprotected block that had no address before, now with
+none or with one apart from every protected block's. The second case is
+a new block or an old one whose address is revealed. `Kept.alloc` is
+the case of a new block with no address. A store into a block the rule
+is told is not protected (`¬ K b`) is a change that keeps `K`.
 
 The invariant of the nauty theorem, `P c.2 ∧ Sk c.1` with `Sk` saying that
 `stdout`'s block `bso` holds its startup bytes and is the only block at its
@@ -72,7 +79,7 @@ namespace Kept
 variable {K : BlockId → Prop}
 
 theorem refl (m : Mem) : Kept K m m :=
-  ⟨fun b blk h => .inr ⟨blk, h, rfl, fun _ => rfl⟩, fun b blk h => ⟨blk, h⟩⟩
+  ⟨fun _ blk h => .inr ⟨blk, h, rfl, fun _ => rfl⟩, fun _ blk h => ⟨blk, h⟩⟩
 
 /-- A protected block of `m'` is one of `m`'s, at the same address. -/
 theorem protected_old {m m' : Mem} (h : Kept K m m') {b : BlockId} {blk' : Block} (hk : K b)
@@ -163,25 +170,25 @@ theorem freeAll : ∀ (m : Mem) (bs : List BlockId), Kept K m (m.freeAll bs)
     · next blk hb => exact (free hb).trans (freeAll _ bs)
     · exact freeAll m bs
 
-/-- **The arguments pushed** (`pushArgs`) on a sound memory, above every
-protected block. -/
+/-- **The arguments pushed** (`pushArgs`) on a memory with no block from
+`next` on, above every protected block. -/
 theorem pushArgs {T : Target} {ps : List Param} {vs : List Val} {dt : QualType → DeclTy} (hargs : ArgsFit T ps vs) :
-    ∀ {m : Mem}, MemOK m → (∀ b, K b → b < m.next) → Kept K m (VerifiedCC.Logic.pushArgs dt m ps vs) := by
+    ∀ {m : Mem}, Mem.Fresh m → (∀ b, K b → b < m.next) → Kept K m (VerifiedCC.Logic.pushArgs dt m ps vs) := by
   induction hargs with
   | nil => intro m _ _; exact refl m
   | @int p ps x vs n sg hp _ _ ih =>
     intro m hok hK
     have hk : ¬ K m.next := fun h => Nat.lt_irrefl _ (hK _ h)
     simp only [VerifiedCC.Logic.pushArgs, pushVal, hp.var.align]
-    refine ((alloc hk (hok.fresh _ (Nat.le_refl _)) _ _ _ _ _ _).trans (storeMem (by simpa using hk) _ _)).trans
-      (ih (hok.pushCell hp.var.pos hp.var.le_eight _ x) fun b hb => ?_)
+    refine ((alloc hk (hok _ (Nat.le_refl _)) _ _ _ _ _ _).trans (storeMem (by simpa using hk) _ _)).trans
+      (ih (fresh_storeMem (fresh_alloc hok) _ _ _) fun b hb => ?_)
     rw [pushCell_next]; exact Nat.lt_succ_of_lt (hK b hb)
   | @ptr p ps q vs hp _ ih =>
     intro m hok hK
     have hk : ¬ K m.next := fun h => Nat.lt_irrefl _ (hK _ h)
     simp only [VerifiedCC.Logic.pushArgs, pushVal]
-    refine ((alloc hk (hok.fresh _ (Nat.le_refl _)) _ _ _ _ _ _).trans (setMem (by simpa using hk) _ _)).trans
-      (ih (hok.pushPtr _ q) fun b hb => ?_)
+    refine ((alloc hk (hok _ (Nat.le_refl _)) _ _ _ _ _ _).trans (setMem (by simpa using hk) _ _)).trans
+      (ih (fresh_setMem (fresh_alloc hok) _ _ _) fun b hb => ?_)
     rw [pushPtr_next]; exact Nat.lt_succ_of_lt (hK b hb)
 
 end Kept

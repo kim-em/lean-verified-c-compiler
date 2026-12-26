@@ -6,6 +6,7 @@ import VerifiedCCLogic.ConstFree
 import VerifiedCCLogic.VolFree
 import VerifiedCCLogic.Exec
 import VerifiedCCLogic.Cells
+import VerifiedCCLogic.MonoTac
 import VerifiedCCLogic.PtrCells
 import VerifiedCCLogic.Pure
 import VerifiedCCLogic.Arrays
@@ -29,6 +30,8 @@ import VerifiedCCLogic.SubVals
 import VerifiedCCLogic.AssignC
 import VerifiedCCLogic.AssignAgg
 import VerifiedCCLogic.DoWhile
+import VerifiedCCLogic.CompoundLv
+import VerifiedCCLogic.AssignPreInc
 import VerifiedCCLogic.Forms
 import VerifiedCCLogic.PtrCompound
 import VerifiedCCLogic.Comma
@@ -61,14 +64,17 @@ only.
   designator (not `&s.a[0]`, whose subscript needs the decay of the
   member array `s.a`, which `decayPtr` does not cover); and the frontend's
   `.conv .pointerToPointer` conversions between object pointer types,
-  to and from `void *` included (C17 6.3.2.3p1), in a supported subset (`castPtr`: adding qualifiers, for any pointer,
-  null and foreign ones included, or otherwise a block pointer of a live
-  block, one past its end included, whose offset and block's recorded alignment suit the target;
-  other pointers, null among them, are not covered when the conversion
-  does more than add qualifiers). An identity cast such as
+  to and from `void *` included (C17 6.3.2.3p1), in a supported subset (`castPtr`: adding qualifiers or converting from
+  `void *`, for any pointer, null, foreign and ambiguous ones included;
+  an ambiguous pointer to a type of alignment 1; or otherwise a block
+  pointer of a live block, one past its end included, whose offset suits
+  the target and whose block is aligned to it by its recorded alignment
+  or its fixed address, `BlkAligned`; other pointers, null among them,
+  are not covered). An identity cast such as
   `(unsigned *)p` for `unsigned *p` is elaborated as `.conv .cast`, not
-  `.pointerToPointer`, and is not covered (`ptrVal` is `none` for it),
-  nor is a null pointer constant's conversion (`.nullToPointer`). The
+  `.pointerToPointer`, and keeps its pointer (`castSameB`,
+  `ptrVal_cast`); a null pointer constant's conversion
+  (`.nullToPointer`) is not covered. The
   implicit removal of a qualifier from an operand of a comparison, a
   `.pointerToPointer` node too, gets `castPtr`'s ordinary checks: it is
   covered where they pass (an aligned block pointer), not where only
@@ -119,4 +125,13 @@ only.
   objects overlapping exactly or not at all (C17 6.5.16.1p2, p3), and
   `step_inertA`, `step_inert` for redexes on structure values
   (`AggNodeIn`) that have a step (`AssignAgg`).
+* `exec_compoundL`, `exec_compoundLStmt`: compound assignment
+  `lhs op= e` (`s[i] |= bit[j]`, `*s |= w`) through an lvalue `locVal`
+  locates, of a non-volatile integer type other than `_Bool`, of a pure
+  value, its read made at once or early and held, its store made at once
+  or deferred (`CompoundLv`).
+* `exec_asgPInc`, `exec_asgPIncStmt`: `*I = R` (`*--p = 0`) for `I` a
+  `++`/`--` on a pointer variable and `R` pure and reading nothing of
+  `I`'s variable, the object `I`'s value points to not that variable,
+  each store made at once or deferred (`AssignPreInc`).
 -/
