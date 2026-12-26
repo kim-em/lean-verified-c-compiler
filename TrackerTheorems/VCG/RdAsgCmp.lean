@@ -1467,10 +1467,10 @@ theorem look_upd_ne {S : List Scope} {x y : String} {v : SV} {s : Slot} (hxy : y
 
 section
 variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {log : List Event}
-  {m₀ : Mem} {A : Act} {Sc : List Scope} {M : Mem} {k : Cont} {stk : List Frame}
+  {heap : Bool} {m₀ : Mem} {A : Act} {Sc : List Scope} {M : Mem} {k : Cont} {stk : List Frame}
 
 /-- **The variable of a read `*p++`, `p` a pointer slot.** -/
-theorem Fr.prdVar (hF : Fr L m₀ A Sc M) {x : String} {s : Slot} (hl : look Sc x = some s) {t : QualType}
+theorem FrB.prdVar (hF : FrB heap L m₀ A Sc M) {x : String} {s : Slot} (hl : look Sc x = some s) {t : QualType}
     (hlo : LayOK L A t .ptr) (hvt : t.quals.volatile = false) (l : SrcPos) :
     ∃ rr t' l', Ast.Expr.mk (.var (.local x)) t .lvalue l = .mk (.var rr) t' .lvalue l' ∧
       VerifiedCC.Logic.refBlock ⟨L, A⟩ rr = some s.b ∧ declVol ⟨L, A⟩ rr = false ∧ t'.quals.volatile = false ∧
@@ -1480,7 +1480,7 @@ theorem Fr.prdVar (hF : Fr L m₀ A Sc M) {x : String} {s : Slot} (hl : look Sc 
   exact ⟨.local s.x, t, l, rfl, hok.loc, hok.vol, hvt, hlo.2⟩
 
 /-- A pointer slot's facts before `*p++`: its cell holds `q`, a slot. -/
-theorem Fr.prdMf (hF : Fr L m₀ A Sc M) {x : String} {s : Slot} (hl : look Sc x = some s) (hlay : s.lay = .ptr)
+theorem FrB.prdMf (hF : FrB heap L m₀ A Sc M) {x : String} {s : Slot} (hl : look Sc x = some s) (hlay : s.lay = .ptr)
     {R₀ : PRd} (hb : R₀.bx = s.b) (hal : R₀.al = 8) (hv : s.v = .ptr R₀.q)
     (hc : cellValAt M R₀.bo R₀.off R₀.n R₀.sg R₀.alR = some R₀.c) (hadd : addPtr M R₀.q (incBy R₀.inc R₀.sz) = some R₀.q') :
     R₀.Mf M .pre := by
@@ -1518,14 +1518,16 @@ the value `x`'s store keeps (no narrowing). Trees needing an integer
 promotion of the reads, an assignment conversion or a conversion of the
 comparison's left operand are not covered.
 
-`Fr` describes memory below the entry memory's `next` and the open scopes'
-slots only. Stores the function made before the test into such memory
-(`refine` clearing `workset` and setting bits in it, lines 255-257) are in
-the frame's baseline `m₀` (`Fr.setMem_lt`), which keeps the entry
-allocation boundary. An object allocated in the function (naugraph's `refine`
-allocating `workset`, line 198) is outside it; the heap frame's twin
-`reach_vcg_iteRdAsgCmpB` (branch `pr3d-engB`) covers that path. -/
-theorem reach_vcg_iteRdAsgCmp (hIK : IKeep I K) (hF : Fr L m₀ A Sc M) {S : RAC}
+The rule holds under either frame mode (`FrB heap`). Under `Fr`
+(`heap = false`) the objects read are below the entry memory's `next`, and
+the function's earlier stores into them (`refine` clearing `workset` and
+setting bits in it, lines 255-257) are in the frame's baseline `m₀`
+(`FrB.setMem_lt`). Under the heap frame (`heap = true`) the objects read
+may also be blocks of the environment's heap, among them one the function
+allocated (naugraph's `refine` allocating `workset` by DYNALLOC1, line 198),
+whose earlier stores are kept by `FrB.setMem_heap`. The rule asks only for
+the cells read (`hc₁`, `hc₂`), so both paths are its instances. -/
+theorem reach_vcg_iteRdAsgCmp (hIK : IKeep I K) (hF : FrB heap L m₀ A Sc M) {S : RAC}
     {x₁ x₂ x : String} {s₁ s₂ sx : Slot} (hl₁ : look Sc x₁ = some s₁) (hl₂ : look Sc x₂ = some s₂)
     (hlx : look Sc x = some sx) (h₁₂ : x₁ ≠ x₂) (h₁x : x₁ ≠ x) (h₂x : x₂ ≠ x)
     (hlay₁ : s₁.lay = .ptr) (hlay₂ : s₂.lay = .ptr) {n : Nat} {sg : Bool} {al : Nat}
@@ -1546,7 +1548,7 @@ theorem reach_vcg_iteRdAsgCmp (hIK : IKeep I K) (hF : Fr L m₀ A Sc M) {S : RAC
     (hav₁ : LoadsAvoid ⟨L, A⟩ M S.S₁.bx S.R) (hav₂ : LoadsAvoid ⟨L, A⟩ M S.S₂.bx S.R)
     (havx : LoadsAvoid ⟨L, A⟩ M S.bx S.R) (hK : ∀ b, K b → b < m₀.next) {tS eS : Stmt}
     (hI : I (.stmt (.ite S.E tS eS) k A stk M, log))
-    (h : ∀ M', Fr L m₀ A (upd (upd (upd Sc x₁ (.ptr S.S₁.q')) x₂ (.ptr S.S₂.q')) x (.int S.v)) M' →
+    (h : ∀ M', FrB heap L m₀ A (upd (upd (upd Sc x₁ (.ptr S.S₁.q')) x₂ (.ptr S.S₂.q')) x (.int S.v)) M' →
       I (.stmt (if S.z ≠ 0 then tS else eS) k A stk M', log) →
       Reach (openLTS L E) I W Q (.stmt (if S.z ≠ 0 then tS else eS) k A stk M', log)) :
     Reach (openLTS L E) I W Q (.stmt (.ite S.E tS eS) k A stk M, log) := by
