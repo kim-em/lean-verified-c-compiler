@@ -423,7 +423,7 @@ theorem not_staticExprUB {L : Linked} {u : Nat} {m : Mem} {e : Ast.Expr} (hg : G
   obtain ⟨rfl, he₁⟩ := redStar_PE hs (.src hg)
   obtain ⟨e₀, he₀, -⟩ := plug_PE hp he₁
   rcases hw with ⟨hsl, hn⟩ | hu
-  · exact hn (progress_slice (cellsEq_refl _) he₀ hsl)
+  · exact hn (progress_slice (cellsLE_refl _) he₀ hsl)
   · exact he₀.not_redUB hu
 
 /-- An integer constant, the scalar form of an `int` table's

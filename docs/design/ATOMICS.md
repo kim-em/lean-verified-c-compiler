@@ -37,7 +37,7 @@ of C7b). This note does not restate them.
 
 ## 2. The intermediate forms
 
-`IR.Instr` has four atomic instructions, shared by `Lc` and `Cfg`:
+`IR.Instr` has five atomic instructions, shared by `Lc` and `Cfg`:
 
 | instruction | C rule | x86-64 (7.1) |
 |---|---|---|
@@ -45,9 +45,17 @@ of C7b). This note does not restate them.
 | `astore p v al o` | `AtomicStep.store` | `mov`, or `xchg` for `seq_cst` |
 | `armw op x p v al o k` | `AtomicStep.exchange` (`op = xchg`; the old value read as `aload` reads it), `AtomicStep.rmw` (`add`, `sub`, `and`, `or`, `xor`) | `xchg`; `lock xadd` (negated operand for `sub`); `lock and`/`or`/`xor` with the result unused, else the `cmpxchg` loop |
 | `afence o` | `AtomicStep.fence` (`atomic_thread_fence`) | nothing, or `mfence` for `seq_cst` |
+| `asfence o` | `AtomicStep.signalFence` (`atomic_signal_fence`) | nothing: selection drops it |
 
-`AtomicStep.signalFence` (`atomic_signal_fence`) has no form: A5 lowers
-it to nothing, at every order (7.1).
+`atomic_signal_fence` is lowered to an `Lc` no-op fence, `asfence`, at
+every order, which selection drops: no machine instruction (7.1), and
+its flat step is matched by no `Mx` step, as a weak `afence`'s
+(`Proof.Select.stut_asfence`). It is an atomic operation
+(`Instr.isAtomic`), which selection's premise accepts since A4. It has code so that the simulation can
+take C's `Step.atomic` of it at a decomposition head, as for the other
+atomic operations, rather than inside a catch-up: A5-4a gives the
+instruction and its step (`AtomSim.asfence_sim`), A5-4b the head's case
+of the decomposition.
 
 Each keeps its order: the sequential rules ignore it, and selection
 uses it to choose the machine code. `armw` yields the old
@@ -100,13 +108,13 @@ covers the used and the dead cases alike, and a dead-destination
 | A5-1 | lowering, C to `Lc`, of the value-form nodes on scalar `_Atomic` integers and pointers (load, store, exchange, fetch and compound add, sub, and, or, xor, fences), and of `_Atomic` objects (globals, locals, arrays, scalar members, static initialisers); `LowRAt`'s atomic constructors and their inversion; the instruction-level simulation (`AtomSim.lean`) | no | `AtomSim`: each lowered atomic instruction (`aload`, `astore`, `armw`, `afence`) is C's `AtomicStep`, or C's step is undefined (`AtomNoStep`, the memory part of `Step.atomicUB`'s premises); the pure `set`s around an `armw` are the operand's conversion and, for a new-value result, its recomputation (`armwNew_sets`); the typing consumers dismiss the atomic cases (section 5) |
 | A5-1c-i | C: an atomic access through a non-volatile lvalue whose bytes hit a volatile bit (`AtomicAcc.VolHit`, the raw `Block.VolBits`) is a volatile atomic access with one event (`AtomicVolStep`'s `hit` rules, with `HitEv`'s event: a load `vol false`, a store `vol true`, an exchange, read-modify-write and successful compare-exchange `volRMW old new`, a failed one `volRMW old old`); `Step.atomic` excludes a hit; a hit outcome with no event is undefined, judged per outcome (`Step.atomicHitUB`); the target matches `volRMW` to one instruction's read and write of one span (`Abi.AccsMatch.rmw`; a `cmpxchg` loop is A7's); a more-defined row (docs/C-SEMANTICS.md, *Atomics*, *Hits*) | `Step.lean`, `Atomic.lean`, `Abi.lean`, C-SEMANTICS, TARGET-SEMANTICS, TRUST | the cases of the existing proofs; `SemTestsAtomicHit`, `AbiTests`' `rmw` cases |
 | A5-1c-ii | `Lc` and `Cfg`: `aload`, `astore` and `armw` on a volatile bit (`¬ NoVolHit`) are judged by a separate `AtomVolInstrStep` (`Reveal` and `VolVal` as `vload`/`vstore`; `Cfg.Step.atomVol`, `Lc.Step.atomVol`), which makes the event when the access, reveal and values succeed: a hit alone is no longer undefined (`opUB` and `instrUB` ask that neither the ordinary nor the event rule steps); interim, the bridge's `StaticInst` refuses `aload`, `astore` and `armw` (as it refuses `dynAlloc` and `alloca`), since the flat machine does not yet make the event: a completeness limit only, while selection refuses every atomic operation (`scaleOkB`, until A4) | no | the `atomVol` cases of the IR invariants and of each pass's simulation (Linearise, Opt, Ssa, Prune, Lower; Lower's own-code facts ask `isAtomic = false`, which its non-atomic heads meet); the C-to-`Lc` hit correspondence is A5-4's |
-| A5-1c-iii-a | (As landed, with the static volatile bytes only; historical since the third volatile flip's F3, see the end of this cell.) `Flat` and the bridge: an `aload`, `astore` or `armw` whose access touches a byte of `FlatLayout.volB` (`FAct.atomHit`; the static objects' volatile ranges only) makes the event (`FStep.atomVol`, `FAct.avinstr`, under `accReserved`, as `vexec`), or goes wrong (`atomVolWrong`); the bridge matches `Cfg`'s hit both ways under `MemInv`, for an access resolved to a live object and in bounds of it: an ordinary `Cfg` step of it has no flat hit, by `VolAt` (`instr_atomHit`), and a `Cfg` hit step has one, by the new `VolCover` (`FrameInv.cover`: every volatile bit of a live object is at a byte of `volB`; `atomVol_atomHit`), kept by every step: a static object's by `StartBlock.cover` (`Main.vols_cover`), the environment's new blocks have no declared type, and no slot has a volatile bit (`ProgOk.slotNoVol`, a proof about the pipeline, `Main.slotNoVol_of_pipeline`, not a check the compiler runs); **exit criterion**: lifts A5-1c-ii's interim `StaticInst` refusal of `aload`, `astore` and `armw`, with `Proof/Select/OkTests`' atomic pins (`aloadOnly`, `astoreOnly`, `armwOnly`) back to accepted, so A4 does not meet it; the frames' volatile slot bytes were left to the third volatile flip (docs/design/VOLATILE.md). Since its F3, `FlatLayout.volB` stays static and the live frames' exact volatile slot bytes (`Bridge.slotVolB`, `Cfg.frameVolB`) join it in `Cfg.volAllB`, which `FAct.atomHit` and `Cfg.ordReserved` use; the `.entry` read is checked against `Cfg.entryReserved` (`accReserved` and `volB`); `FrameInv.cover` is `VolCoverStk`, from which `Bridge/FrameVol.lean` derives `VolCover` and `VolAt` at `volAllB`, so the bridge no longer uses `ProgOk.slotNoVol`; `Mx`'s hit on the frames' bytes is A5-1c-iii-b's | no | the bridge's atomic cases, both directions (`avol_instr_sim`; a flat hit is `touches volB`, `NoVolHit` its negation); `slotNoVol_of_pipeline`, `vols_cover`; `FlatTests`' atomic hit, no-hit and wrong pins; `OkTests.volSlot_not_progOk` |
+| A5-1c-iii-a | (As landed, with the static volatile bytes only; historical since the third volatile flip's F3, see the end of this cell.) `Flat` and the bridge: an `aload`, `astore` or `armw` whose access touches a byte of `FlatLayout.volB` (`FAct.atomHit`; the static objects' volatile ranges only) makes the event (`FStep.atomVol`, `FAct.avinstr`, under `accReserved`, as `vexec`), or goes wrong (`atomVolWrong`); the bridge matches `Cfg`'s hit both ways under `MemInv`, for an access resolved to a live object and in bounds of it: an ordinary `Cfg` step of it has no flat hit, by `VolAt` (`instr_atomHit`), and a `Cfg` hit step has one, by the new `VolCover` (`FrameInv.cover`: every volatile bit of a live object is at a byte of `volB`; `atomVol_atomHit`), kept by every step: a static object's by `StartBlock.cover` (`Main.vols_cover`), the environment's new blocks have no declared type, and no slot has a volatile bit (`ProgOk.slotNoVol`, a proof about the pipeline, `Main.slotNoVol_of_pipeline`, not a check the compiler runs); **exit criterion**: lifts A5-1c-ii's interim `StaticInst` refusal of `aload`, `astore` and `armw`, with `Proof/Select/OkTests`' atomic pins (`aloadOnly`, `astoreOnly`, `armwOnly`) back to accepted, so A4 does not meet it; the frames' volatile slot bytes were left to the third volatile flip (docs/design/VOLATILE.md). Since its F3, `FlatLayout.volB` stays static and the live frames' exact volatile slot bytes (`Bridge.slotVolB`, `Cfg.frameVolB`) join it in `Cfg.volAllB`, which `FAct.atomHit` and `Cfg.ordReserved` use; the `.entry` read is checked against `Cfg.entryReserved` (`accReserved` and `volB`); `FrameInv.cover` is `VolCoverStk`, from which `Bridge/FrameVol.lean` derives `VolCover` and `VolAt` at `volAllB`, so the bridge no longer uses `ProgOk.slotNoVol`, which F4 deletes with its proof (`Main.slotNoVol_of_pipeline`) and `OkTests.volSlot_not_progOk`, as it admits volatile automatic objects; A5-1c-iii-b gave `Mx` the static hit, and A4 the frames' bytes (`Mx.volByte`) | no | the bridge's atomic cases, both directions (`avol_instr_sim`; as landed a flat hit was `touches volB`, `NoVolHit` its negation; since F3 it is at `Cfg.volAllB`); `vols_cover`; `FlatTests`' atomic hit, no-hit and wrong pins; `FrameVolTests` |
 | A5-1c-iii-b | `Mx` and emission: an atomic `Mx` form (all but `afence`) whose access touches a byte of `Mx.volByte` (`Mx.atomHit`; at iii-b `FlatLayout.volB`, the static objects' ranges, as `Flat` then had it; A4 adds the frames' slot bytes) makes the event (`Mx.Step.atomVol`, `Mx.aexec`, under `accReserved`, as `vexec`), or goes wrong (`atomVolWrong`); `Step.execWrong` excludes a hit, whose ordinary `exec` went wrong at iii-b (`exec_wrong_of_atomHit`; since A4 a frame-only hit's `exec` may succeed, `Step.exec` asks no hit, and that lemma is gone); so the atomic accesses are no longer `Mx.Instr.straight` (no rule's code, run by `exec`, may contain one); emission matches the access instruction's step, `loadAt`'s `movzx` or `mov` (a load), `mov` (a relaxed or release store), `xchg` (a store of any other order, of C's store orders `seq_cst`; an exchange), `lock xadd` or `lock op`, to the event through `AccsMatch.vol`, `xchg` and `rmw`, and an access with a result continues immediately after its access, as a volatile load (`ContAcc`); the third volatile flip's frame bytes reach `Mx.volByte` at A4 (only it: `Mx.ordReserved` stays static-only, and `volByte_ord` is gone) | no | the hit cases of allocation, destruction and selection's generic proofs; the emission simulation (Proof/Emit/SimAtomHit.lean, `simAt_instr_bodyM`); `SemTestsAtomics`' hit, miss, last-byte and wrong pins |
 | A5-2 | `Typed`'s `atom` flag: the typing of A5-1's nodes, `Typed.check` kept at `atom := false` | `Typed.lean` | the `atom := false` instances unchanged |
-| A5-3 | `NodeOK` and `GR` admit A5-1's nodes (an lvalue object, a value operand); progress through `Step.atomic`, `Step.atomicVol` (a hit) and `Step.atomicUB`, and `Step.atomicHitUB` for a hit outcome with no event (`PlugRet`, sequenced like a call), and preservation | no | progress and preservation at `atom := true` |
+| A5-3 | `NodeOK` and `GR` admit A5-1's nodes (`AtomKids`: a load's lvalue object; a store's, exchange's and read-modify-write's lvalue object and value operand; a fence's none); progress through `Step.atomic` and `Step.atomicVol` (an access through a volatile lvalue or one that hits a volatile bit; `PlugRet`, sequenced like a call), `Step.atomicUB`, `Step.atomicVolUB`, and `Step.atomicHitUB` for a hit outcome with no event, and preservation | `Scoped.lean` (`scN` checks the atomic operations' operands; the slice refuses them, so no accepted program changes) | progress and preservation at `atom := true` (the invariant's flag `Flags.am`; at `vla := true` `Typed.func` types a body at `atom := false`, `UnitsAt.vlaVo`) |
 | A5-4 | the runtime match, heads, decomposition and catch-up of the atomic nodes, from `AtomSim`; totality at `atom := true`; section 5's pins made real; the lowered-code checks (`IOkAt`) once A4 lands, at `atom := true` for every lowered node, under A6's intake premise that no bitwise read-modify-write reaches lowering (`scaleOkB` refuses `armw and`/`or`/`xor`); possibly two PRs | no | `Lower.correct` at `atom := true`, with section 5's obligations |
 | A6 | the intake's admission of A5's subset, with 1.4's refusals (conversions between `T *` and `_Atomic T *` stay refused: 6.2.5p27 lets the representations differ); the driver profile (`frontendProfile` without `.atomics`); the exit tests, as subsets of the frontend's `atomic_ops.c` within A5's forms (its compare-exchange, buffer-form, aggregate and `atomic_flag` cases wait for A7, A8 and C17-PROFILE.md's PRs; `threads_tls.c` for milestone 10); the tracker's `refcount` demo rewritten to A5's value forms (GCC's `atomic_load` and `atomic_init` macros expand to buffer forms, A8); the intake refuses the atomic bitwise read-modify-writes, dead or used (`&=`, `\|=`, `^=` on an `_Atomic` object and the `atomic_fetch_and`/`or`/`xor` calls, and any other frontend spelling of the normalized bitwise read-modify-write, e.g. GNU `__atomic_and_fetch`), so they are outside A6's admitted subset and its exit tests (the frontend's `atomic_ops.c` has all three fetches), which is A5-4's premise for `lowR_ok`; a docs/COMPLETENESS.md row for that refusal, until A7 lifts it | `Slice.lean`, `Typed.check` at `atom := true` (`Typed.lean`), the driver | the intake tests |
-| A7 | compare-exchange, and the `cmpxchg`-loop read-modify-writes, which include the bitwise ones A4 refuses (used or dead) | `Slice.lean` | the loop's simulation (one source step, at the successful `cmpxchg`) |
+| A7 | compare-exchange, and the `cmpxchg`-loop read-modify-writes, which include the bitwise ones A4 refuses (used or dead) | `Slice.lean` | the loop's simulation (one source step, at the successful `cmpxchg`); the loop's code also reads the object first (its load), and how a volatile hit of that first read matches the source is open (ledger 233), so until then emission refuses `Mx.Instr.aloop` (`Emit.NoDynForms`) and only the access that touches no volatile byte is simulated (`Proof.Emit.simAt_aloop`) |
 | A8 | GCC's buffer forms: their source rules, lowering and admission | `Atomic.lean`, `Expr.lean` (`kidsOf`: a buffer node's operands), `Slice.lean` | the new rules' tests, then the lowering |
 
 A5-1c-i and A5-1c-ii land before A5-4, whose simulation then takes a hit
@@ -234,13 +242,38 @@ and fences' cases of `lowR_void`, the signal fence's of `lowR_good` and
 |---|---|---|
 | `LowRTy.lean` | `lowR_valOkAt`, `lowR_valOkTAt` | the lowered result's type and range |
 | `SimVoid.lean` | `lowR_void` | a load's, exchange's and read-modify-write's result is a value (a store's and the fences' are handled) |
-| `CatchUp.lean` | `LowRAt.catchUp` | `atomic_signal_fence` (below) |
+| `CatchUp.lean` | `LowRAt.catchUp` | none left: every atomic node the slice lowers has code (`atomic_signal_fence` its `asfence`, below; compare-exchange is not lowered), and a catch-up covers only operands whose remaining lowered code is empty |
 | `ExprDecomp.lean` | `LowRAt.decomp` | the decomposition of the atomic nodes |
 | `EmitFacts.lean` | `lowR_good` | the emitted instructions' facts |
 | `LinChecks.lean` | `lowR_ok` | the lowered-code checks (`scaleOkB` accepts the atomic operations since A4, but for a bitwise `armw`, which an atomic `x &= 3` lowers to): they hold at `atom := true` for every lowered node under A6's intake refusal of the bitwise read-modify-writes, a premise of the proof; A7 lifts both |
 | `SimStmtInit.lean` | `initStore_init` | the initialisation of an `_Atomic` subobject, at its non-atomic type (`Lower.initStep`) |
 | `Stmt.lean` | `succ_initStoreT`, `succ_initStep` | the same initialisation's lowering succeeds (no volatile atomic subobject) |
 | `RvalueAt.lean` | `rvalue_ok` (its `node_ok` cases) | the atomic value nodes' lowering succeeds |
+
+A5-4 is two PRs. A5-4a threads the flags `F` (with `am`) through the
+decomposition (`DecompAt`, `DRAt`, `DLAt`, `DCAt`), the catch-up and the
+source invariants (`TInvAt`, `ObjPos`, `FunBlocks`, `ExpAddr`, the
+designations), and lowers `atomic_signal_fence` to `asfence` (below).
+Until A5-4b, `am = false` is a premise where A5-4b's cases are still
+missing, each labelled `-- atom: generalised by A5-4b` (or `-- atom: at
+am := false until A5-4b`): the decomposition (`ExprDecomp`'s `ham`, and
+`InvAt.decomp`, `exprCode_step` above it), the concrete expression facts
+built on it (`exprMatch_step_of`, `exprMatch_step`,
+`exprMatch_step_all`, `callSearch`, `exprMatch_call`, the record
+`exprFactsAt`), `initStore_init` and the statement assembly above it
+(`init_case`, `stmt_reach`, `stmtFacts_stmt`, `stmtFacts_stmt_of_call`),
+and `stmtAt_reach`, `msAt_reach`, `refinesAt`, `correctAt` over
+`bsimAt`. The abstract interfaces (`ExprFactsAt fl am`,
+`CallSearchAt fl am`, `exprMatch_call_of`) and the postlude's
+decomposition (`sePost_decomp`) hold at any `am`. The intake still
+refuses atomics, so the top-level `am` stays `false` and the tracked
+top-level statements are unchanged. A5-4b takes:
+
+1. the atomic decomposition heads (`LowRAt.decomp`'s atomic cases,
+   from `AtomSim`);
+2. `initStore_init` at `am`: an `_Atomic` subobject initialised at
+   `atomBase`/`atomView`;
+3. totality at `am`, and `bsimAt`/`correctAt` over `am`.
 
 The obligations beyond them:
 
@@ -266,9 +299,16 @@ The obligations beyond them:
   mark the destination of a direct atomic assignment, so an `_Atomic`
   local can stay register-like and its reads not pick; fixed before
   A5-4 lifts the intake refusal.
-- **`atomic_signal_fence`** emits no code (`LowRAt.asfence`), so C's
-  `Step.atomic` of it is a step with no lowered counterpart: A5-4's
-  catch-up takes it, as a silent C-only step.
+- **`atomic_signal_fence`** is lowered to an `Lc` no-op fence,
+  `asfence` (`LowRAt.asfence`), which selection drops: no machine
+  instruction. So C's `Step.atomic` of it is to be matched by
+  `asfence`'s step (`AtomSim.asfence_sim`, A5-4a) at a decomposition
+  head as for the other atomic operations (A5-4b), and no catch-up takes
+  an atomic step. (A silent C-only catch-up step was the earlier plan;
+  but the catch-up's `RStar` is made of `RStep`s, through `Plug` and
+  `Red`, each lifted to C's `Step.exprStep` where the surrounding
+  expression allows it, or else to a conflict failure; `Step.atomic` is a
+  separate transition, through `PlugRet`, with no `Red` rule.)
 - **The typing facts of a read-modify-write** (A5-2's rule, for A5-3 and
   A5-4): `AtomSim.armw_rmw_sim` takes as premises that the conversions
   into and out of the computation type are integer conversions

@@ -66,6 +66,14 @@ theorem seqEq_op2 {n ty ka kb e'} (h : SeqEq (.op n ty [ka, kb]) e') :
   | cons h₁ hs => cases hs with
     | cons h₂ hs => cases hs; exact ⟨_, _, rfl, h₁, h₂⟩
 
+theorem seqEq_op3 {n ty ka kb kc e'} (h : SeqEq (.op n ty [ka, kb, kc]) e') :
+    ∃ ka' kb' kc', e' = .op n ty [ka', kb', kc'] ∧ SeqEq ka ka' ∧ SeqEq kb kb' ∧ SeqEq kc kc' := by
+  obtain ⟨_, rfl, hs⟩ := seqEq_opL h
+  cases hs with
+  | cons h₁ hs => cases hs with
+    | cons h₂ hs => cases hs with
+      | cons h₃ hs => cases hs; exact ⟨_, _, _, rfl, h₁, h₂, h₃⟩
+
 theorem seqEq_opCons {n ty k ks e'} (h : SeqEq (.op n ty (k :: ks)) e') :
     ∃ k' ks', e' = .op n ty (k' :: ks') ∧ SeqEq k k' ∧ SeqEqL ks ks' := by
   obtain ⟨_, rfl, hs⟩ := seqEq_opL h
@@ -164,6 +172,22 @@ theorem MRAt.seqEq {fl : Bool} : ∀ {e e' n code r n'}, MRAt X G ρ m fl e n co
   | _, _, _, _, _, _, .ptrDiff ha hb h2 ht, hs => by
     obtain ⟨_, _, rfl, h₁, h₂⟩ := seqEq_op2 hs
     exact .ptrDiff (MRAt.seqEq ha h₁) (MRAt.seqEq hb h₂) (h2.seqEq h₂) ht
+  | _, _, _, _, _, _, .vlaSizeof h, hs => by
+    obtain ⟨_, rfl, h₁⟩ := seqEq_op1 hs; exact .vlaSizeof (MRAt.seqEq h h₁)
+  | _, _, _, _, _, _, .vmPtrAdd ha hb h2 hl, hs => by
+    obtain ⟨_, _, rfl, h₁, h₂⟩ := seqEq_op2 hs
+    exact .vmPtrAdd (MRAt.seqEq ha h₁) (MRAt.seqEq hb h₂) (h2.seqEq h₂) hl
+  | _, _, _, _, _, _, .vmPtrDiff ha hb h2 hl ht, hs => by
+    obtain ⟨_, _, rfl, h₁, h₂⟩ := seqEq_op2 hs
+    exact .vmPtrDiff (MRAt.seqEq ha h₁) (MRAt.seqEq hb h₂) (h2.seqEq h₂) hl ht
+  | _, _, _, _, _, _, .vmPtrAddSz ha hb hk, hs => by
+    obtain ⟨_, _, _, rfl, h₁, h₂, h₃⟩ := seqEq_op3 hs
+    cases h₁; cases h₂
+    exact .vmPtrAddSz ha hb (MRAt.seqEq hk h₃)
+  | _, _, _, _, _, _, .vmPtrDiffSz ha hb hk ht, hs => by
+    obtain ⟨_, _, _, rfl, h₁, h₂, h₃⟩ := seqEq_op3 hs
+    cases h₁; cases h₂
+    exact .vmPtrDiffSz ha hb (MRAt.seqEq hk h₃) ht
   | _, _, _, _, _, _, .logAnd h hc hl ht, hs => by
     obtain ⟨_, rfl, h₁⟩ := seqEq_op1 hs; exact .logAnd (MRAt.seqEq h h₁) hc hl ht
   | _, _, _, _, _, _, .logOr h hc hl ht, hs => by
