@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import TrackerTheorems.VCG.CallAsgL
+import TrackerTheorems.Logic.NoCall
 
 /-!
 # A call inside an otherwise pure expression, and `&&`/`||` over such operands
@@ -608,5 +609,143 @@ theorem OpReach.pure (hIK : IKeep I K) {A : Ast.Expr} {Pre : Mem → List Event 
   exact reach_wPE hIK hc hz (fun fp hI' => hcont w (.inl rfl) z fp M log ⟨hpre, hz⟩ hI') _
     (.src (good_of_pureVal hz)) hI
 end
+
+/-! ### One-call contexts -/
+
+/-- **No call node** in `e` (a pure sibling or lvalue target). -/
+def NoCall (e : Ast.Expr) : Bool := VerifiedCC.Logic.NoCall.exprNC e
+
+/-- The conversions a one-call context applies to the call's integer value: the integer
+conversions (C17 6.3.1.1, 6.3.1.3, 6.3.1.8), `Conv.int`'s kinds. -/
+def CastKind (k : ConvKind) (_a : Ast.Expr) : Prop :=
+  k = .intPromotion ∨ k = .usualArith ∨ k = .defaultArgPromotion ∨ k = .assign ∨ k = .cast
+
+/-- **One-call contexts** (design 1): `e` is `C[call]`, `call` the one call node. Sequencing
+operators (&&, ||, comma, ?:) are not contexts (design 6); they compose at the condition level. -/
+inductive OneCall (call : Ast.Expr) : Ast.Expr → Prop
+  | here : OneCall call call
+  | unary {op k a ty cat l} : OneCall call a → OneCall call (.mk (.unary op k a) ty cat l)
+  | logNot {a ty cat l} : OneCall call a → OneCall call (.mk (.logNot a) ty cat l)
+  /-- an integer conversion -/
+  | conv {k a cst fe rp ty cat l} : CastKind k a → OneCall call a → OneCall call (.mk (.conv k a cst fe rp) ty cat l)
+  | arithL {o k a b fe ty cat l} : OneCall call a → NoCall b = true → OneCall call (.mk (.arith o k a b fe) ty cat l)
+  | arithR {o k a b fe ty cat l} : NoCall a = true → OneCall call b → OneCall call (.mk (.arith o k a b fe) ty cat l)
+  | cmpL {o k a b fe ty cat l} : OneCall call a → NoCall b = true → OneCall call (.mk (.cmp o k a b fe) ty cat l)
+  | cmpR {o k a b fe ty cat l} : NoCall a = true → OneCall call b → OneCall call (.mk (.cmp o k a b fe) ty cat l)
+  /-- `x = C` (int or pointer variable) and `lv = C` (a place, row B's AsgPlace); chains are this twice -/
+  | asg {lv e ty cat l} : NoCall lv = true → OneCall call e → OneCall call (.mk (.assign lv e) ty cat l)
+
+/-- No assignment node on the context's spine. -/
+def AsgFree : Ast.Expr → Bool
+  | .mk (.assign ..) _ _ _ => false
+  | .mk (.unary _ _ a) _ _ _ | .mk (.logNot a) _ _ _ | .mk (.conv _ a _ _ _) _ _ _ => AsgFree a
+  | .mk (.arith _ _ a b _) _ _ _ | .mk (.cmp _ _ a b _) _ _ _ => AsgFree a && AsgFree b
+  | _ => true
+
+/-- **The context's value once the call returns `w` in `M`** (design 2, C⟦w⟧):
+`NestVal X m₀ M call e w v M'`. Siblings are read in `m₀` (their stability is `NestStable`).
+Each operator node computes its value as its step does (`Red.unary`, `Red.logNot`,
+`Red.conv` with `Conv.int`, `Red.arith`, `Red.cmpInt`), from its operand's value and its
+sibling's `pureVal` at `m₀`. -/
+inductive NestVal (X : Ctx) (m₀ M : Mem) (call : Ast.Expr) : Ast.Expr → Val → Val → Mem → Prop
+  | here {w} : NestVal X m₀ M call call w w M
+  | unary {op k a ty cat l w x M' s wd v} : NestVal X m₀ M call a w (.int x) M' → arithIntOf k = some (s, wd) →
+      intUnary op s wd x = some v → NestVal X m₀ M call (.mk (.unary op k a) ty cat l) w (.int v) M'
+  | logNot {a ty cat l w x M'} : NestVal X m₀ M call a w (.int x) M' →
+      NestVal X m₀ M call (.mk (.logNot a) ty cat l) w (.int (if x = 0 then 1 else 0)) M'
+  | conv {k a cst fe rp ty cat l w x M' k₁ k₂} : CastKind k a → NestVal X m₀ M call a w (.int x) M' →
+      intKindIn (X.L.prog X.act.unit).enums a.ty.ty = some k₁ → intKindIn (X.L.prog X.act.unit).enums ty.ty = some k₂ →
+      NestVal X m₀ M call (.mk (.conv k a cst fe rp) ty cat l) w (.int (convInt X.L.target k₂ x)) M'
+  | arithL {o k a b fe ty cat l w x y M' s wd v} : NestVal X m₀ M call a w (.int x) M' → pureVal X m₀ b = some y →
+      arithIntOf k = some (s, wd) → intArith o s wd x y = some v →
+      NestVal X m₀ M call (.mk (.arith o k a b fe) ty cat l) w (.int v) M'
+  | arithR {o k a b fe ty cat l w x y M' s wd v} : pureVal X m₀ a = some x → NestVal X m₀ M call b w (.int y) M' →
+      arithIntOf k = some (s, wd) → intArith o s wd x y = some v →
+      NestVal X m₀ M call (.mk (.arith o k a b fe) ty cat l) w (.int v) M'
+  | cmpL {o k a b fe ty cat l w x y M'} : NestVal X m₀ M call a w (.int x) M' → pureVal X m₀ b = some y →
+      cmpIsInt k = true → NestVal X m₀ M call (.mk (.cmp o k a b fe) ty cat l) w (.int (if cmpNum o x y then 1 else 0)) M'
+  | cmpR {o k a b fe ty cat l w x y M'} : pureVal X m₀ a = some x → NestVal X m₀ M call b w (.int y) M' →
+      cmpIsInt k = true → NestVal X m₀ M call (.mk (.cmp o k a b fe) ty cat l) w (.int (if cmpNum o x y then 1 else 0)) M'
+
+/-- **What the call may not disturb** (design 4, sign-off (a)): in the return memory `M`,
+every sibling on the context's spine reads as in `m₀` (`AllSub (ValsAgree X M m₀)`). -/
+inductive NestStable (X : Ctx) (m₀ M : Mem) (call : Ast.Expr) : Ast.Expr → Prop
+  | here : NestStable X m₀ M call call
+  | unary {op k a ty cat l} : NestStable X m₀ M call a → NestStable X m₀ M call (.mk (.unary op k a) ty cat l)
+  | logNot {a ty cat l} : NestStable X m₀ M call a → NestStable X m₀ M call (.mk (.logNot a) ty cat l)
+  | conv {k a cst fe rp ty cat l} : NestStable X m₀ M call a → NestStable X m₀ M call (.mk (.conv k a cst fe rp) ty cat l)
+  | arithL {o k a b fe ty cat l} : NestStable X m₀ M call a → AllSub (ValsAgree X M m₀) b →
+      NestStable X m₀ M call (.mk (.arith o k a b fe) ty cat l)
+  | arithR {o k a b fe ty cat l} : AllSub (ValsAgree X M m₀) a → NestStable X m₀ M call b →
+      NestStable X m₀ M call (.mk (.arith o k a b fe) ty cat l)
+  | cmpL {o k a b fe ty cat l} : NestStable X m₀ M call a → AllSub (ValsAgree X M m₀) b →
+      NestStable X m₀ M call (.mk (.cmp o k a b fe) ty cat l)
+  | cmpR {o k a b fe ty cat l} : AllSub (ValsAgree X M m₀) a → NestStable X m₀ M call b →
+      NestStable X m₀ M call (.mk (.cmp o k a b fe) ty cat l)
+
+/-- The blocks the context's assignments write (for `Kept`): none in an assignment-free
+context. -/
+def NestTargets (_X : Ctx) (_m₀ : Mem) (_e : Ast.Expr) : List BlockId := []
+
+/-! ### The call subtree's run -/
+
+/-- A run of the call subtree `f(e₁, …, eₙ)` up to the point where the call is ready,
+from the memory `m₀`. It plays the part of CallG's API (VCG/CallG.lean). The engine
+(reach_nestG, PR3c) builds reach_calls' `P` from `R`, placed in the one-call context. -/
+structure CallRun (L : Linked) (a : Act) (m₀ : Mem) (f : Ast.Expr) (es : Array Ast.Expr) (fty : FunType)
+    (gen : Bool) (ty : QualType) (cat : ValueCat) (l : SrcPos) (bg : BlockId) (vs : List Val) where
+  /-- The subtree `k` partly evaluated, in memory `M`. -/
+  R : Mem → RExpr → Prop
+  /-- What the run keeps of `m₀`. For a47d's HInv: the same blocks, and only `ambChoice` changes. -/
+  Rel : Mem → Prop
+  init : R m₀ (.src (callGE f es fty gen ty cat l))
+  rel : ∀ M k, R M k → Rel M
+  rel_blocks : ∀ M, Rel M → M.blocks = m₀.blocks
+  rel_memOK : ∀ M, MemOK m₀ → Rel M → MemOK M
+  done : ∀ M k, R M k → k.done = none
+  redexes : ∀ M k, R M k → Redexes L a M k
+  reads : ∀ M k, R M k → Reads k.touched
+  rmwOpen : ∀ M k, R M k → k.rmwOpen = false
+  not_plugRet_hole : ∀ M k y k' fp, R M k → PlugRet k (.hole fp) y k' → False
+  /-- Each step inside the subtree keeps `R` and lowers `μ` (as in CallG.step, but the memory may change). -/
+  step : ∀ M k r₀ x k' M', R M k → Plug k r₀ x k' → Inert L a M r₀ → Red ⟨L, a⟩ r₀ M x M' →
+    R M' k' ∧ μ k' < μ k
+  /-- Not yet ready: there is a builtin-free step. Otherwise the call is ready (CallG.progress). -/
+  progress : ∀ M k, R M k →
+    (∃ r₀ x k' M', Plug k r₀ x k' ∧ r₀.isBuiltin = false ∧ Red ⟨L, a⟩ r₀ M x M') ∨
+      ∃ fpf kas, Reads fpf ∧ ArgVals kas vs ∧ k = readyG f es fty gen ty bg fpf kas
+  /-- The only call node with its operands done is the ready call (CallG.call_pos). -/
+  call_pos : ∀ M k x k' fn args fty' gen' ty' kids, R M k →
+    Plug k (.op (.call fn args fty' gen') ty' kids) x k' → (∀ kd ∈ kids, kd.done.isSome) →
+    k' = x ∧ ∃ fpf kas, Reads fpf ∧ ArgVals kas vs ∧ k = readyG f es fty gen ty bg fpf kas
+
+/-- CallG with `argVals` (PR3a). Its `Rel M` is `M = m₀`. -/
+def CallRun.pure {L : Linked} {a : Act} {m₀ : Mem} {f : Ast.Expr} {es : Array Ast.Expr} {fty : FunType}
+    {gen : Bool} {ty : QualType} {cat : ValueCat} {l : SrcPos} {bg : BlockId} {vs : List Val}
+    (hfs : FnG ⟨L, a⟩ m₀ bg f (.src f)) (hv : argVals ⟨L, a⟩ m₀ es.toList = some vs) :
+    CallRun L a m₀ f es fty gen ty cat l bg vs where
+  R M k := M = m₀ ∧ CallG ⟨L, a⟩ M f es fty gen ty cat l bg k
+  Rel M := M = m₀
+  init := ⟨rfl, .src⟩
+  rel _ _ h := h.1
+  rel_blocks _ h := by rw [h]
+  rel_memOK _ h hr := by rw [hr]; exact h
+  done _ _ h := h.2.done
+  redexes _ _ h := h.2.redexes
+  reads _ _ h := h.2.reads
+  rmwOpen _ _ h := h.2.rmwOpen
+  not_plugRet_hole _ _ _ _ _ h hp := h.2.not_plugRet_hole hp
+  step M k r₀ x k' M' h hp hi hr := by
+    obtain ⟨rfl, h⟩ := h
+    obtain ⟨rfl, h', hlt⟩ := h.step hfs hv hp hi hr
+    exact ⟨⟨rfl, h'⟩, hlt⟩
+  progress M k h := by
+    obtain ⟨rfl, h⟩ := h
+    rcases h.progress hv with ⟨r₀, x, k', hp, hb, hr⟩ | h
+    · exact .inl ⟨r₀, x, k', _, hp, hb, hr⟩
+    · exact .inr h
+  call_pos M k x k' fn args fty' gen' ty' kids h hp hd := by
+    obtain ⟨rfl, h⟩ := h
+    exact h.call_pos hv hp hd
 
 end VerifiedCC.Logic.VCG
