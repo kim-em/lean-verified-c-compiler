@@ -386,7 +386,7 @@ theorem tr_nodeAt {am : Bool} {vo : Bool} {fl : Bool} {Y : Typed.Ctx} {nd ty ks}
     (ha : ∀ c l, ¬ AggSrcT Y ⟨fl, vo, false, am⟩ (.mk nd ty c l) := by intro _ _; simp [AggSrcT]) :
     Typed.node' Y ty nd fl false vo am = true := by
   obtain ⟨⟨c, l, hst⟩, -⟩ := tr_op h
-  rcases hst with h | h | h | h
+  rcases hst with h | h | h | h | ⟨⟨⟩, -⟩
   · cases fl <;> simpa [Typed.expr, hf] using h
   · rw [hl] at h; cases h
   · rw [hc] at h; cases h
@@ -582,6 +582,8 @@ theorem own_enter {am : Bool} {fl : Bool} {vo : Bool} {h : C.RExpr} {n₀ c₀ r
   | ovf hc => cases hc <;> exact hcomb.elim
   | copy hc => cases hc <;> exact hcomb.elim
   | va hc => cases hc <;> exact hcomb.elim
+  -- The bit-field accesses have no typing at `bf := false` (BF-4b-iii's).
+  | bfcompound | bfincDec => exact (not_tr_bfKid ht).elim
   | _ => exact hcomb.elim
 
 end
