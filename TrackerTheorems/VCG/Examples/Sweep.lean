@@ -185,6 +185,8 @@ include hT hF hl hlay hv hlo
 example : pureVal ⟨L, A⟩ M (swRdI "x" l) = some z := by c_val
 -- arithmetic over it, range given
 example (h0 : 0 ≤ z) (h1 : z < 100) : pureVal ⟨L, A⟩ M (.mk (.arith .add (.signed 32) (swRdI "x" l) (swC 1 l) false) rgI .rvalue l) = some (z + 1) := by c_val
+-- the bounds spelled `≥` and `>`
+example (h0 : z ≥ 0) (h1 : 100 > z) : pureVal ⟨L, A⟩ M (.mk (.arith .add (.signed 32) (swRdI "x" l) (swC 1 l) false) rgI .rvalue l) = some (z + 1) := by c_val
 example (h0 : 0 ≤ z) (h1 : z < 100) : ∃ r, pureVal ⟨L, A⟩ M (.mk (.arith .mul (.signed 32) (swRdI "x" l) (swC 3 l) false) rgI .rvalue l) = some r := ⟨_, by c_val⟩
 example : pureVal ⟨L, A⟩ M (.mk (.cmp .lt (.signed 32) (swRdI "x" l) (swC 5 l) false) rgI .rvalue l) = some (if cmpNum .lt z 5 then 1 else 0) := by c_val
 example (h : z < 5) : pureVal ⟨L, A⟩ M (.mk (.cmp .lt (.signed 32) (swRdI "x" l) (swC 5 l) false) rgI .rvalue l) = some 1 := by c_val
@@ -245,6 +247,13 @@ example : CS ⟨L, A⟩ M (if z ≠ 0 then 5 else 7) (.src (.mk (.cond (swRd "i"
     (.mk (.intConst 7) rgI .rvalue l)) rgI .rvalue l)) := by c_val
 example (h : z = 0) : CS ⟨L, A⟩ M 7 (.src (.mk (.cond (swRd "i" rgI l) (.mk (.intConst 5) rgI .rvalue l)
     (.mk (.intConst 7) rgI .rvalue l)) rgI .rvalue l)) := by c_val
+-- arithmetic over a conditional (`CS.asrc`), the result computed and given
+example : ∃ r, CS ⟨L, A⟩ M r (.src (.mk (.arith .add (.signed 32) (swC 2 l) (.mk (.cond (swRd "i" rgI l)
+    (.mk (.intConst 5) rgI .rvalue l) (.mk (.intConst 7) rgI .rvalue l)) rgI .rvalue l) false) rgI .rvalue l)) :=
+  ⟨_, by c_val⟩
+example (h : z = 0) : CS ⟨L, A⟩ M 9 (.src (.mk (.arith .add (.signed 32) (swC 2 l) (.mk (.cond (swRd "i" rgI l)
+    (.mk (.intConst 5) rgI .rvalue l) (.mk (.intConst 7) rgI .rvalue l)) rgI .rvalue l) false) rgI .rvalue l)) := by
+  c_val
 end
 
 end VerifiedCC.Logic.VCG.Examples

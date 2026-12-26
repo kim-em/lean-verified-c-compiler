@@ -483,4 +483,38 @@ example {L : Linked} {E : EnvSpec} {log : List Event} {Q : State → Prop} {k : 
   c_ret hk
   rfl
 
+/-! Round 14 -/
+
+/-- `≥` and `>` hypotheses, alone and inside `∧` (through `c_val`: `Sweep`). -/
+example (n : Nat) (h : n ≥ 4) : n + 1 ≥ 5 := by c_side
+example (n : Nat) (h : n > 4) : n + 1 > 5 := by c_side
+example (n : Nat) (h : n > 4 ∧ n ≥ 3) : n + 1 > 5 := by c_side
+
+/-- Block-number equalities kept for the arithmetic. -/
+example (a b : BlockId) (he : a = b) : (a : Nat) + 1 ≤ (b : Nat) + 1 := by c_side
+example (a b : BlockId) (he : a = b ∨ a = 0) (hb : b ≤ 10) : (a : Nat) + 1 ≤ 11 := by c_side
+
+/-- `vcg_iteInc`'s agreement and avoidance premises with the slots'
+lookups giving constructors. -/
+example {L : Linked} {A : Act} {S : List Scope} {m₀ M : Mem} {bx by' : BlockId} {z w v : Int} {l : SrcPos}
+    (hF : Fr L m₀ A S M) (hx : look S "x" = some ⟨"x", bx, .int 4 true 4, .int z⟩)
+    (hy : look S "y" = some ⟨"y", by', .int 4 true 4, .int w⟩) :
+    ∀ e₀, Sub e₀ (.mk (.conv .lvalue (.mk (.var (.local "y")) rgI .lvalue l) false false []) rgI .rvalue l) →
+      ValsAgree ⟨L, A⟩ (storeMem M bx 4 v) M e₀ := by c_side
+example {L : Linked} {A : Act} {S : List Scope} {m₀ M : Mem} {bx by' : BlockId} {z w : Int} {l : SrcPos}
+    (hF : Fr L m₀ A S M) (hx : look S "x" = some ⟨"x", bx, .int 4 true 4, .int z⟩)
+    (hy : look S "y" = some ⟨"y", by', .int 4 true 4, .int w⟩) :
+    LoadsAvoid ⟨L, A⟩ M bx (.mk (.conv .lvalue (.mk (.var (.local "y")) rgI .lvalue l) false false []) rgI .rvalue l) := by
+  c_side
+
+-- An unproved linear goal reports the arithmetic failure.
+/-- error: omega could not prove the goal:
+a possible counterexample may satisfy the constraints
+  a ≥ 0
+where
+ a := ↑n
+-/
+#guard_msgs (error, drop info) in
+example (n : Nat) : n + 1 ≤ n := by c_arith
+
 end VerifiedCC.Logic.VCG.Examples

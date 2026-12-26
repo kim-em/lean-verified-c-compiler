@@ -32,7 +32,8 @@ def leftbitTab : List Nat :=
   [8, 7, 6, 6] ++ List.replicate 4 5 ++ List.replicate 8 4 ++ List.replicate 16 3 ++ List.replicate 32 2 ++
     List.replicate 64 1 ++ List.replicate 128 0
 
-/-- `leftbit[j]`. -/
+/-- `leftbit[j]` for `j < 256`; `0` elsewhere (a totalisation of the
+proof model, not a C value: `leftbit[256]` is out of bounds). -/
 def lbN (j : Nat) : Nat := leftbitTab.getD j 0
 
 /-- `FIRSTBITNZ(x)` (nauty.h:608-615). -/

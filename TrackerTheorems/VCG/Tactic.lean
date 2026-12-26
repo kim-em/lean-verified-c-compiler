@@ -15,7 +15,9 @@ import TrackerTheorems.VCG.Body
 * `c_val` proves a goal `f .. = v` or `CS X m v r` whose `v` it computes,
   `f` one of `pureVal`, `ptrVal`, `locVal`, `intArith`, `intUnary`,
   `convInt`, `wrapInt`, by the lemmas tagged `@[c_expr]`, then `@[c_val]`,
-  then `@[c_val_low]`. An `@[c_expr]` rule (a whole expression, such as
+  then `@[c_val_low]`, in that order within each transparency pass
+  (instance, then default), so an instance-transparency `@[c_val_low]`
+  rule can be taken before a default-transparency `@[c_val]` one. An `@[c_expr]` rule (a whole expression, such as
   `FIRSTBITNZ`) that matches is taken, its side conditions left as goals.
   Otherwise it prefers a lemma whose side conditions `c_side` discharges;
   failing that, the first that applies, the side conditions left as goals.
@@ -101,7 +103,8 @@ by design.
   conversion around it) of a local other than `x`; for others (a
   constant, arithmetic, a converted read) they are left as goals.
 * Slots are writable, non-`const`, non-volatile objects aligned to
-  their type on x86-64 (`layOf`, `LocalObj`), of a pointer type or of
+  their type on x86-64 (`layOf`, `LocalObj`), of an object-pointer type
+  (the `.ptr` chunk; a function pointer is not covered) or of
   `char`, `signed char`, `unsigned char`, `short`, `int`, `long`,
   `long long` or their unsigned versions (`kindLay`): a floating local,
   an `__int128` or `_Bool` local, a `const` local and an `_Alignas`
@@ -122,6 +125,13 @@ by design.
   `DeclsOK`), a fact two `SameFn` steps away in `c_side` or `c_ret`, and
   one that follows only from several hypotheses together are not
   covered.
+* Hypotheses are found by their head as written: one stated through a
+  definition or `abbrev` of its own (`abbrev FnSame := SameFn`, an
+  abbreviated `bindFrom`, `L.target = T` or block-alignment or `IntsAt`
+  predicate behind a name) is not seen by `c_side`, `c_ret`, `layOf` or
+  the target's facts, and a block-alignment hypothesis is used only with
+  its lookup written `m.blocks b = some blk`. The order relations are
+  read in both spellings (`≤`, `<`, `≥`, `>`).
 -/
 
 namespace VerifiedCC.Logic.VCG
@@ -258,9 +268,11 @@ elab "c_mod_facts" : tactic => withMainContext do
 partial def arithKeep (t : Expr) : MetaM Bool := do
   let t := (← instantiateMVars t).cleanupAnnotations
   if t.isAppOfArity ``Eq 3 then
-    let ty := (← instantiateMVars t.appFn!.appFn!.appArg!)
+    -- Up to reducible unfolding (`BlockId` is `Nat`).
+    let ty ← whnfR (← instantiateMVars t.appFn!.appFn!.appArg!)
     return ty.isConstOf ``Nat || ty.isConstOf ``Int || ty.isConstOf ``Target || ty.isConstOf ``Bool
-  if t.isAppOfArity ``LT.lt 4 || t.isAppOfArity ``LE.le 4 || t.isAppOfArity ``Ne 3 then return true
+  if t.isAppOfArity ``LT.lt 4 || t.isAppOfArity ``LE.le 4 || t.isAppOfArity ``GT.gt 4 ||
+    t.isAppOfArity ``GE.ge 4 || t.isAppOfArity ``Ne 3 then return true
   if t.isAppOfArity ``Not 1 then return true
   if t.isAppOfArity ``Fits 3 || t.isAppOfArity ``FitsSigned 2 then return true
   if t.isAppOfArity ``And 2 || t.isAppOfArity ``Or 2 || t.isAppOfArity ``Iff 2 then
@@ -297,7 +309,7 @@ elab "c_arith_split" : tactic => withMainContext do
   replaceMainGoal [g]
 
 /-- Clear the hypotheses `c_arith` does not use (`arithKeep`: any but
-equalities of naturals, integers, Booleans and targets, relations,
+equalities of naturals (block numbers too), integers, Booleans and targets, relations,
 negations, `Fits` and `FitsSigned`, and their `∧`, `∨`, `↔`), where
 the goal's dependencies allow, so that its `simp at *` sees few
 statements or frames. A negation is kept whatever it negates. -/
@@ -317,6 +329,13 @@ elab "c_is_closed_fits" : tactic => do
   let ty := (← instantiateMVars (← getMainTarget)).cleanupAnnotations
   unless ty.isAppOfArity ``Fits 3 && !ty.hasFVar && !ty.hasMVar do throwError "c_is_closed_fits: no"
 
+/-- Fails unless the goal, under its `∀`s and `→`s, is an application of
+`n` (a cheap guard before a search over the hypotheses). -/
+elab "c_target_is " n:ident : tactic => do
+  let ty ← instantiateMVars (← getMainTarget)
+  let hd := Expr.getAppFn (ty.getForallBody.cleanupAnnotations)
+  unless hd.isConstOf (← realizeGlobalConstNoOverload n) do throwError "c_target_is: no"
+
 /-- Extension point of `c_side`, tried first after the frame-read rules
 (`Fr.agreeRd`, `Fr.avoidRd`), the closed `Fits` check and the list
 normalisation: add
@@ -335,7 +354,8 @@ macro_rules
         Int.reducePow, Int.reduceNeg, Int.reduceToNat, ne_eq, ← Int.natCast_emod, ← Int.natCast_ediv,
         Int.tdiv_one, Int.tmod_one, cmpNum, decide_eq_true_eq] at *)
       all_goals (try c_mod_facts)
-      all_goals first | omega | bomega | (split <;> omega)))
+      -- The last `omega` only reports the arithmetic failure.
+      all_goals first | omega | bomega | (split <;> omega) | omega))
 
 /-- `constructor` on a goal of a structure of propositions (not `∃`, no
 data fields). -/
@@ -488,8 +508,12 @@ macro_rules
     | (refine Fr.agreeRd ‹Fr _ _ _ _ _› (by rfl) (by rfl) (by simp))
     | (refine Fr.avoidRd ‹Fr _ _ _ _ _› (by rfl) (by rfl) (by simp))
     -- The slots' lookups given as hypotheses.
-    | (apply Fr.agreeRd' ‹Fr _ _ _ _ _› <;> first | c_assum | decide | rfl)
-    | (apply Fr.avoidRd' ‹Fr _ _ _ _ _› <;> first | c_assum | decide | rfl)
+    -- The stored slot's lookup chosen first, so that a slot given as a
+    -- constructor is matched through it.
+    | (c_target_is ValsAgree; c_each_hyp (look _ _ = some _) =>
+        exact Fr.agreeRd' ‹Fr _ _ _ _ _› $(Lean.mkIdent `_hsel):ident (by c_assum) (by first | c_assum | decide))
+    | (c_target_is LoadsAvoid; c_each_hyp (look _ _ = some _) =>
+        exact Fr.avoidRd' ‹Fr _ _ _ _ _› $(Lean.mkIdent `_hsel):ident (by c_assum) (by first | c_assum | decide))
     | (c_is_closed_fits; simp only [Fits, Bool.false_eq_true, ↓reduceIte]; decide)
     | (try simp only [List.toList_toArray] at ⊢) <;> c_first
       | c_side_pre

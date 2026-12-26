@@ -35,7 +35,10 @@ def scanC (ws : List (BitVec 64)) (m : Nat) : Nat → Nat → Nat → Int
     else if w + 1 = m then -1 else scanC ws m fuel (w + 1) (wordN ws (w + 1))
 
 /-- What `nextelement(set1, m, pos)` computes: the scan from `pos`'s
-word, its bits up to `pos` masked off (`BITMASK`). -/
+word, its bits up to `pos` masked off (`BITMASK`), or from word zero
+unmasked for a negative `pos`. It is the C result only on `NextSpecV`'s
+domain (`ws` of `m ≥ 1` words, `-1 ≤ pos < 64 * m`); elsewhere it is a
+totalisation (`nextC [] 0 (-1) = -1`). -/
 def nextC (ws : List (BitVec 64)) (mN : Nat) (pos : Int) : Int :=
   if pos < 0 then scanC ws mN mN 0 (wordN ws 0)
   else scanC ws mN (mN - pos.toNat / 64) (pos.toNat / 64)
@@ -50,7 +53,10 @@ abbrev nPA (u : Nat) (b : BlockId) : Act := bindFrom (Act.start u nextDecl nextB
 
 /-- **`nextelement` returns `nextC`**: from its body's start, the
 arguments bound (`nPA`), with `set1` at the words `ws` (`mN` of them,
-`1 ≤ mN`, `64 * mN < 2 ^ 31`), `-1 ≤ pos < 64 * mN` and `leftbit` at block `bl`,
+`1 ≤ mN`, `64 * mN < 2 ^ 31`), `-1 ≤ pos < 64 * mN` and the table
+`leftbit`'s contents and alignment at block `bl` (that `bl` is
+`leftbit`'s block, `L.resolve u "leftbit" = some bl`, and the unit are
+premises of `nextSpecV`),
 every execution runs silently to the return of `nextC ws mN pos` and
 continues as the given return continuation does from there, given the
 facts of the memory with the return's scopes (`k.scopes`) freed: the

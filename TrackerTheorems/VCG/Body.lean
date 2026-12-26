@@ -8,8 +8,9 @@ import VerifiedCCLogic
 /-!
 # `c_body`: a function's body, its source positions abstracted
 
-`c_body N := t`, for a term `t : Stmt` (a function's body in a frozen
-program, `fooBody.body`), reduces `t` by the kernel to its constructors
+`c_body N := t`, for a closed term `t : Stmt` that reduces to constructor
+form (a function's body in a frozen program, `fooBody.body`; not a local
+variable), reduces `t` by the kernel to its constructors
 and defines
 
 * `N.body (p : Nat → SrcPos) : Stmt`, the body with its `i`-th source

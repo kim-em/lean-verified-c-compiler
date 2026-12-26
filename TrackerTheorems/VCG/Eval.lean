@@ -10,10 +10,11 @@ import TrackerTheorems.VCG.Rules
 
 Each lemma gives the value of one node from the values of its operands,
 in a normal form: `x + y` for a signed sum in range (C17 6.5p5),
-`(x + y) % 2 ^ w` for an unsigned one out of range (6.2.5p9), `x / 2 ^ k`
-for a right shift (6.5.7p5 for a nonnegative operand; for a negative
-signed one, the target's arithmetic shift, an implementation-defined
-choice), the
+`(x + y) % 2 ^ w` for an unsigned one out of range (6.2.5p9), for a
+right shift either a natural shift `((n >>> k : Nat) : Int)` (`ia_shr_n`,
+a computed nonnegative operand) or `x / 2 ^ k` (`ia_shr`, which also
+covers a negative signed operand by the target's arithmetic shift, an
+implementation-defined choice of 6.5.7p5), the
 bits of the operands as naturals for `&` of nonnegative operands in range
 (otherwise the two's-complement reading of the bit vector, which can be
 negative for signed operands). Conversions to an integer type

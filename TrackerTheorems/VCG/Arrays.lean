@@ -16,7 +16,9 @@ predicate of the caller's memory holds in the call's (`IntsAt.ofFr`).
 * `pv_ptrIdx`: `p[i]` for a pointer `p` to the start of such a region and
   an index of value `k < len` reads `f k` (`pv_ptrIdxI` for an index
   `0 ≤ k < len`
-  given as an `Int`).
+  given as an `Int`), the element read of an integer type (`intTy`),
+  through no volatile lvalue (`volFree`), with the region's access layout
+  (`accessOf` giving `.int n sg`).
 * `pv_globIdx`: `a[i]` for a global array `a` whose block holds such
   integers from its start reads `f k` (`pv_globIdxI`).
 
