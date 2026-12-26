@@ -186,9 +186,10 @@ theorem entry_simR {F : Flags} {L : Linked} {Kc : List Nat} {st : Stmt} {k : Con
     (hall : ∀ b blk i b₁ b₂ j s k, m.blocks b = some blk → blk.contents i = .frag (.amb b₁ b₂ j s) k → EAmbAt m b₁ b₂ j)
     (hKc : ∀ i ∈ Kc, ∃ b₁ b₂ j, m.ambRep j = m.ambRep i ∧ EAmbAt m b₁ b₂ j)
     (hKch : ∀ i ∈ Kc, m.choiceOf i ≠ some false)
-    (hKadj : ∀ i ∈ Kc, Adj m (entryPair m i).1 (entryPair m i).2) :
+    (hKadj : ∀ i ∈ Kc, Adj m (entryPair m i).1 (entryPair m i).2)
+    (hP : PInv F (.stmt st k a stk m)) :
     SimR F L (.stmt st k a stk m, log) (viewAt Kc (.stmt st k a stk m, log)) :=
-  ⟨entryK Kc m, ⟨rfl, .stmt (entry_rel hf hadj hall hKc hKch hKadj hmem.1.bounded)⟩, ⟨hsf, hk⟩, trivial,
-    ⟨⟨hsc, hty, hact⟩, hmem, hne, trivial, hS⟩, rfl⟩
+  ⟨entryK Kc m, ⟨rfl, .stmt (entry_rel hf hadj hall hKc hKch hKadj hmem.1.bounded)⟩, ⟨hsf, hk⟩,
+    ⟨⟨hsc, hty, hact⟩, hmem, hne, trivial, hS⟩, hP, rfl⟩
 
 end VerifiedCC.Logic.VCG
