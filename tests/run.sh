@@ -3387,6 +3387,58 @@ if (cd "$cp" && PATH="tools:$PATH" "$cc" -fvcc-require-image-check "$sl/a.o" "$s
 else fail "separate link: a caller's directory with ':': $(head -3 "$out/stage.err"); decoy: $(cat "$cp/decoy" 2>/dev/null)"; fi
 ;; esac
 rm -rf "$cp" "$sl/src/x"
+#     One probe for a loop of replays: the frontend's probe of the host
+#     compiler (nine gcc runs) runs once for the three replayed units of a
+#     checked link and once for those of --check-image, each through one
+#     replay script shared by its units, whose directory is removed
+#     afterwards (`CUnit.ReplayScripts`, `probeCheckedMemo`). A gcc first
+#     on PATH logs each run's arguments; each of the nine probe commands
+#     must have run as many times as the others. From a caller's directory
+#     with a ':' and no relative PATH entry, which shares the script too.
+#     With a ready header cache (an absolute XDG_CACHE_HOME, primed by a
+#     compile), once; with a fresh one, which the first probe makes, the
+#     second repeats it: twice, for the link and for --check-image; and so
+#     with a ready cache whose bundled headers were changed, which the
+#     first probe repairs.
+printf 'int third(void) { return 3; }\n' > "$sl/src/third.c"
+(cd "$sl/src" && "$cc" -c third.c -o ../third.o) 2>"$out/stage.err" || fail "separate link: the third unit's compile: $(head -3 "$out/stage.err")"
+#     PATH's absolute entries only, so that the shared script is used.
+abs_path=; IFS=: read -r -d '' -a pdirs < <(printf '%s' "$PATH")
+for d in "${pdirs[@]}"; do case $d in /*) abs_path=${abs_path:+$abs_path:}$d ;; esac; done
+# probes FILE: the number of probe sets logged, or "x" when the nine probe
+# commands did not all run that many times.
+probes() { local n v a; n=$(grep -cxF -- '--version' "$1")
+  for a in '-dM -E -x c /dev/null' -dumpmachine -print-sysroot -print-file-name=include \
+      '-E -v -x c /dev/null -o /dev/null' '-std=gnu17 -E -x c /dev/null -o /dev/null' \
+      '-E -P -x c -std=gnu17 -undef -nostdinc -' '-dM -E -x c -std=gnu17 -undef -nostdinc /dev/null'; do
+    v=$(grep -cxF -- "$a" "$1"); [ "$v" = "$n" ] || { echo x; return; }; done; echo "$n"; }
+# empty DIR: DIR exists and is empty.
+empty() { local l; [ -d "$1" ] && l=$(ls -A -- "$1") && [ -z "$l" ]; }
+px="$sl/pcxdg"; rm -rf "$px"
+if mkdir -p "$px" && (cd "$sl/src" && XDG_CACHE_HOME="$px" "$cc" -fsyntax-only third.c) 2>"$out/stage.err"; then
+# damage: append a comment to each bundled stddef.h of the primed cache.
+damage() { local d; for d in "$px"/cfrontend/*; do case $d in *.tmp) ;; *) [ -f "$d/stddef.h" ] && printf '/* changed */\n' >> "$d/stddef.h" ;; esac; done; }
+for pc in "$sl/pc" "$sl/pc:z" "$sl/pc-cold" "$sl/pc-repair"; do
+  # The logging gcc, the scratch and the caches outside it (a ':' would split PATH).
+  pt="$sl/pctmp"; pb="$sl/pcbin"; rm -rf "$pc" "$pt" "$pb" "$sl/pcx1" "$sl/pcx2"; links=; checks=; want=1; x1=$px; x2=$px
+  mkdir -p "$pc" "$pt" "$pb" || { fail "separate link: one probe for a loop of replays: fixture directories"; continue; }
+  printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> %s\nexec %s "$@"\n' "$(sq "$pb/n")" "$(sq "$(abs_cmd gcc)")" > "$pb/gcc" && chmod +x "$pb/gcc" \
+    || { fail "separate link: one probe for a loop of replays: the logging gcc"; continue; }
+  case $pc in *:*) what=" from a caller's directory with ':'" ;; *-cold) what=" with a fresh header cache"; want=2; x1="$sl/pcx1"; x2="$sl/pcx2" ;; *-repair) what=" with changed bundled headers"; want=2 ;; *) what="" ;; esac
+  case $pc in *-repair) damage ;; esac
+  : > "$pb/n"
+  if (cd "$pc" && XDG_CACHE_HOME="$x1" TMPDIR="$pt" PATH="$pb${abs_path:+:$abs_path}" "$cc" -fvcc-require-image-check "$sl/a.o" "$sl/b.o" "$sl/third.o" -o app 2>"$out/stage.err") \
+     && links=$(probes "$pb/n") && empty "$pt" && : > "$pb/n" \
+     && { case $pc in *-repair) damage ;; esac; } \
+     && (cd "$pc" && XDG_CACHE_HOME="$x2" TMPDIR="$pt" PATH="$pb${abs_path:+:$abs_path}" "$cc" --check-image=app 2>>"$out/stage.err") \
+     && checks=$(probes "$pb/n") && empty "$pt" && [ "$links" = "$want" ] && [ "$checks" = "$want" ] \
+     && ! grep -rqF '/* changed */' "$px/cfrontend"; then
+    check_run "separate link: $want probe set(s) for the three replayed units of a checked link and of --check-image$what, no replay directory left" "$pc/app"
+  else fail "separate link: one probe for a loop of replays$what: link ${links:-?}, --check-image ${checks:-?} probe sets (want $want); $(head -3 "$out/stage.err"); left: $(ls -A "$pt" 2>&1)"; fi
+  rm -rf "$pc" "$pt" "$pb" "$sl/pcx1" "$sl/pcx2"
+done
+else fail "separate link: one probe for a loop of replays: priming the header cache: $(head -3 "$out/stage.err")"; fi
+rm -rf "$px"
 #     A PATH entry beginning with '~' is kept as it is: a bash wrapper
 #     reads '~/bin' as the home directory's from any directory (#442's
 #     eighth review). HOME is a fixture; a decoy helper under the caller's
@@ -5985,9 +6037,10 @@ for t in memcpy ptr; do
 done
 # The refusals of _Bool read a volatile _Bool as _Bool (Slice.notBoolTy,
 # c-2a-iii-0): volatile-bool-param.c carries the _Bool refusal and,
-# beside it, the refusal of the volatile parameter ('b'); its control,
-# volatile-int-param.c, carries the parameter's refusal at 'volatile int'
-# and none of the _Bool refusals. Since c-2c a volatile read-modify-write
+# beside it, the refusal of the volatile parameter ('b', not of the
+# slice's volatile objects, Slice.checkLocal's checkObjTyV); its control,
+# accept/volatile-int-param.c, is in the slice since the third volatile
+# flip. Since c-2c a volatile read-modify-write
 # is refused as a form (Slice.ExprNode.volForbidden?, slice.volatile, a
 # completeness limit), before its operands' checks: volatile-bool-compound.c,
 # -incdec.c and their control volatile-int-rmw.c carry that refusal at
@@ -5995,21 +6048,20 @@ done
 vb_cmp="a compound assignment to a _Bool is outside the slice \\[slice\\.expr\\]$"
 vb_inc="'\\+\\+' or '--' of a _Bool is outside the slice \\[slice\\.expr\\]$"
 vb_par="a _Bool parameter of the function 'f' is outside the slice \\[slice\\.type\\]$"
-vp_tail=", with a volatile part: .*\\[slice\\.volatile\\]$"
+vp_tail=", outside the slice's volatile objects .*\\[slice\\.volatile\\]$"
 vr_msg="a compound assignment, '\\+\\+' or '--' of a volatile object is outside the slice .*\\[slice\\.volatile\\]$"
 e="$out/reject-volatile-bool-param.c.err"
 if [ -f "$e" ] && has -E -- "volatile-bool-param.c:5:[0-9]+: error: $vb_par" < "$e" \
    && has -E -- "volatile-bool-param.c:5:[0-9]+: error: 'b' in 'f' has type 'volatile _Bool'$vp_tail" < "$e"; then
   pass "intake: volatile-bool-param.c carries the _Bool refusal and the volatile parameter's"
 else fail "intake: volatile-bool-param.c: expected the _Bool refusal and the volatile parameter's; $(head -3 "$e" 2>/dev/null)"; fi
-# The columns of each update ('+=' and '++'), and of volatile-int-param.c's 'b'.
-for c in "volatile-bool-compound.c|32|$vr_msg" "volatile-bool-incdec.c|33|$vr_msg" "volatile-int-rmw.c|30 42|$vr_msg" \
-         "volatile-int-param.c|20|'b' in 'f' has type 'volatile int'$vp_tail"; do
+# The columns of each update ('+=' and '++').
+for c in "volatile-bool-compound.c|32|$vr_msg" "volatile-bool-incdec.c|33|$vr_msg" "volatile-int-rmw.c|30 42|$vr_msg"; do
   n=${c%%|*}; rest=${c#*|}; cols=${rest%%|*}; vt=${rest#*|}; e="$out/reject-$n.err"
   ok=1; for col in $cols; do has -E -- "$n:5:$col: error: $vt" 2>/dev/null < "$e" || ok=0; done
   if [ -f "$e" ] && [ "$(cat "$e.st" 2>/dev/null)" = 1 ] && [ "$ok" = 1 ] \
      && ! has -E -- "$vb_cmp|$vb_inc|$vb_par" < "$e"; then
-    pass "intake: $n is refused for its volatile update or parameter, with no _Bool refusal"
+    pass "intake: $n is refused for its volatile update, with no _Bool refusal"
   else fail "intake: $n: expected the volatile refusal and no _Bool refusal; $(head -3 "$e" 2>/dev/null)"; fi
 done
 # extern-incomplete-array.c's three refusals (#1107): the decay of `a`
@@ -6039,6 +6091,18 @@ elif [ "$rc" -ne 1 ]; then fail "intake: knr-merged.c: exit $rc, not a refusal: 
 elif has -E -- "knr-merged\.c:2:[0-9]+: error: a call without a prototype of 'f', whose merged type has one .*, and write the K&R definition in prototype form too.*\[slice\.call\]$" < "$out/s1.err"; then
   pass "intake: a call without a prototype of a K&R definition with a later prototype asks for both fixes"
 else fail "intake: knr-merged.c: $(head -3 "$out/s1.err")"; fi
+# A lexer diagnostic for an escape in a string from a macro's replacement
+# is at the token after the string where the macro is used (2:26, the '['
+# after 'S'), as GCC 14 has it, not at its column in the preprocessed
+# text (2:31): the driver takes the frontend's diagnostics with the text's
+# provenance (lean-c-frontend#625).
+printf '#define S "ab\\q"\nint main(void) { return S[0]; }\n' > "$out/esc-macro.c"
+"$cc" -fsyntax-only "$out/esc-macro.c" 2>"$out/s1.err"; rc=$?
+if [ "$rc" -ne 1 ]; then fail "intake: esc-macro.c: exit $rc, not a refusal: $(head -3 "$out/s1.err")"
+elif has -E -- "esc-macro\.c:2:26: error: unknown escape sequence '\\\\q' \[lex\.bad-escape\]$" < "$out/s1.err" \
+     && ! has -F -- "esc-macro.c:2:31:" < "$out/s1.err"; then
+  pass "intake: an escape diagnostic in a string from a macro is at the token after the string"
+else fail "intake: esc-macro.c: expected lex.bad-escape at 2:26; $(head -3 "$out/s1.err")"; fi
 # A call C17 defines only by 6.5.2.2p6's exception (a 'char *' for an
 # 'unsigned char *'): the advice says a prototype needs a cast there.
 printf 'static int f();\nint main(void) { char c = 0; return f(&c); }\nstatic int f(p) unsigned char *p; { return *p; }\nstatic int f(unsigned char *);\n' > "$out/knr-merged-cp.c"
@@ -6252,8 +6316,7 @@ for t in "retmem-complex:5:10:slice.type:$rr" \
          "retmem-params:6:10:bounds.params:the function 'f' has 23 parameters of class INTEGER (including the address of the memory result) and 0 of class SSE" \
          "retmem-enum-param-params:8:10:bounds.params:the function 'f' has 23 parameters of class INTEGER (including the address of the memory result) and 0 of class SSE" \
          "retmem-return-global:6:27:slice.type:the lvalue conversion has type" \
-         "retmem-call:6:21:slice.type:a call has type" \
-         "retmem-volatile-param:5:26:slice.volatile:'x' in 'f' has type 'volatile long'"; do
+         "retmem-call:6:21:slice.type:a call has type"; do
   n=${t%%:*}; r=${t#*:}; ln=${r%%:*}; r=${r#*:}; col=${r%%:*}; r=${r#*:}; id=${r%%:*}; msg=${r#*:}
   f="$root/tests/intake/reject/$n.c"; e="$out/reject-$n.c.err"
   if [ -f "$e" ] && grep -F -- "$f:$ln:$col: error: $msg" "$e" | has -F -- "[$id]"; then
@@ -6691,19 +6754,42 @@ for t in "long double:compare-long-double" "__int128:compare-int128" "double _Co
 done
 # The initialiser's refusal is at the declaration (line 8), not at the
 # statement before it (line 7): from the loop's run, rejected (status 1,
-# the driver's summary last), exactly two [slice.volatile], both at line 8
-# (since c-2c the automatic volatile object and its initialiser,
-# Slice.checkLocal and Slice.compInitStep, one each).
+# the driver's summary last), exactly one [slice.volatile], at line 8
+# (since the third volatile flip the automatic volatile array is in the
+# slice, and its string initialisation is refused, Slice.compInitStep's
+# N1).
 e="$out/reject-string-init-volatile.c.err"
 if [ -f "$e" ] && grep -E -- '\[slice\.volatile\]$' "$e" > "$out/s2.err" && [ "$(cat "$e.st")" = 1 ] \
    && PRE="$root/tests/intake/reject/string-init-volatile.c:8:" awk 'BEGIN { pre = ENVIRON["PRE"] }
         { n++ } !(index($0, pre) == 1 && substr($0, length(pre) + 1) ~ /^[0-9]+: error: /) { bad = 1 }
-        END { exit !(n == 2 && !bad) }' "$out/s2.err" \
-   && grep -c -F -- 'automatic volatile objects and volatile parameters' "$out/s2.err" | has -Fx 1 \
-   && grep -c -F -- 'an initialiser of an automatic object of type' "$out/s2.err" | has -Fx 1 \
+        END { exit !(n == 1 && !bad) }' "$out/s2.err" \
+   && grep -c -F -- 'a zero or string initialisation of a subobject of an automatic object of type' "$out/s2.err" | has -Fx 1 \
    && tail -1 "$e" | has -Fx "lean-cc: 1 of 1 C inputs rejected"; then
-  pass "intake: string-init-volatile.c's two slice.volatile, the object's and its initialiser's, are reported at the declaration's line"
+  pass "intake: string-init-volatile.c's one slice.volatile, its initialiser's, is reported at the declaration's line"
 else fail "intake: string-init-volatile.c: slice.volatile not at line 8: $(head -3 "$e" 2>/dev/null)"; fi
+# The third volatile flip's refusals of parameters and automatic objects
+# with a volatile part (completeness limits), each fixture's at its line
+# and column, with its diagnostic: R1 (not of the slice's volatile
+# objects), R2 (const volatile), R3 (an initialiser of another type with
+# a volatile part), N1 (the zero steps of the elements an initialiser
+# leaves out, one per element), R4 (no initialiser), and a K&R
+# definition's volatile parameter (slice.type). From the loop's run.
+vo="outside the slice's volatile objects"
+for t in "volatile-local-ptr|7:29|slice.volatile|'p' in 'f' has type 'volatile pointer to int', $vo|1" \
+         "volatile-local-const|5:26|slice.volatile|'p' in 'f' has type 'const volatile int', const and volatile: a const volatile automatic object or parameter is outside the slice|1" \
+         "volatile-local-const|5:50|slice.volatile|'c' in 'f' has type 'const volatile int', const and volatile|1" \
+         "volatile-local-const|5:76|slice.volatile|'a' in 'f' has type 'array of const volatile int', const and volatile|1" \
+         "volatile-local-bool-init|6:34|slice.volatile|an initialiser of an automatic object of type 'volatile _Bool' (with a volatile part) is outside the slice|1" \
+         "volatile-local-zero-init|6:28|slice.volatile|a zero or string initialisation of a subobject of an automatic object of type 'array of volatile int' (with a volatile part) is outside the slice|2" \
+         "volatile-local-noinit|5:28|slice.volatile|'x' in 'f' is an automatic object with a volatile part and no initialiser, outside the slice|1" \
+         "volatile-param-knr|6:7|slice.type|a parameter of the function 'f' has type 'volatile int', outside the slice|1"; do
+  n=${t%%|*}; r=${t#*|}; lc=${r%%|*}; r=${r#*|}; id=${r%%|*}; r=${r#*|}; msg=${r%|*}; k=${r##*|}
+  f="$root/tests/intake/reject/$n.c"; e="$out/reject-$n.c.err"
+  if [ -f "$e" ] && [ "$(cat "$e.st" 2>/dev/null)" = 1 ] \
+     && [ "$(grep -F -- "$f:$lc: error: $msg" "$e" | grep -c -F -- "[$id]")" = "$k" ]; then
+    pass "intake: $n.c is refused at $lc ($k): $msg ($id)"
+  else fail "intake: $n.c: expected $k at $lc: $msg [$id]; got: $(head -3 "$e" 2>/dev/null)"; fi
+done
 # memcpy-volatile-dst.c's one refusal is its operand's (Slice.checkMemcpyPtr),
 # at the call (line 12): the volatile array itself is in the slice. Its
 # one located error, by the fixture's own path (`after`, a literal

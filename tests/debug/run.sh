@@ -773,6 +773,39 @@ rbref "an ld -r object with two .text sections (ld -r --unique=.text)" rb.err "s
   "$cc" -fvcc-require-image-check rUt.o -o rb-app
 rbref "a -g0 object given a .debug_line section" rb.err "has a .debug_info or .debug_line section, but its one unit calls.c records no debug information" \
   "$cc" -fvcc-require-image-check c0l.o m4.o -o rb-app
+# An offset a relocatable object's root entry gives into another debug
+# section without its relocation (issue #1662): read as the input has it,
+# it names the object's own line program, abbreviations or name, but the
+# link would leave it as it is while moving those sections behind main.c's
+# (calls.c's unit would then name main.c's line program): each is refused
+# at the checked link. dropreloc OBJ OUT SECTION writes OBJ without the
+# first .rela.debug_info entry against SECTION's symbol.
+dropreloc() {
+  python3 -I -c 'import struct, sys
+src, dst, want = sys.argv[1:4]
+b = bytearray(open(src, "rb").read())
+shoff, = struct.unpack_from("<Q", b, 0x28); esz, num, sx = struct.unpack_from("<HHH", b, 0x3a)
+def hdr(i): return struct.unpack_from("<IIQQQQIIQQ", b, shoff + i * esz)
+so = hdr(sx)[4]
+def nm(i): n = hdr(i)[0]; return b[so + n:b.index(0, so + n)].decode()
+for i in range(num):
+    if nm(i) != ".rela.debug_info": continue
+    h = hdr(i); o, size, sym = h[4], h[5], hdr(h[6])
+    for k in range(0, size, 24):
+        info, = struct.unpack_from("<Q", b, o + k + 8)
+        st = sym[4] + (info >> 32) * 24
+        if nm(struct.unpack_from("<H", b, st + 6)[0]) == want:
+            b[o + k:o + size] = b[o + k + 24:o + size] + bytes(24)
+            struct.pack_into("<Q", b, shoff + i * esz + 0x20, size - 24)
+            open(dst, "wb").write(b); sys.exit(0)
+sys.exit("no relocation against " + want)' "$@"
+}
+for t in .debug_line .debug_abbrev .debug_str; do
+  if dropreloc c4.o "c4nr$t.o" "$t" 2> rb.err; then
+    rbref "an unrelocated offset into $t in an object's root entry, linked after main.c's" rb.err \
+      "an unrelocated offset into $t in a relocatable object's .debug_info" "$cc" -fvcc-require-image-check m4.o "c4nr$t.o" -o rb-app
+  else fail "readback: an unrelocated offset into $t: $(head -2 rb.err)"; fi
+done
 # An ld -r object of one lean-cc unit and a foreign unit: its one record
 # makes its debug sections the unit's, so the foreign compilation unit is
 # refused (docs/DRIVER.md, *The debug-section read-back*).

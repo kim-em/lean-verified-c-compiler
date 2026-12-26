@@ -79,6 +79,7 @@ import TrackerTheorems.Logic.IncCall1
 import TrackerTheorems.Top.Outcome
 import TrackerTheorems.Top.Startup
 import TrackerTheorems.Top.Transfer
+import TrackerTheorems.Top.Plan
 import TrackerTheorems.Top.Program
 import TrackerTheorems.Top.StartMem
 import TrackerTheorems.Top.Headroom
@@ -91,7 +92,10 @@ import TrackerTheorems.SaysTest
 import TrackerTheorems.Graphs
 import TrackerTheorems.GraphsTests
 import TrackerTheorems.Top.Realize
+import TrackerTheorems.Top.World
 import TrackerTheorems.Top.Full
+import TrackerTheorems.Top.Heap
+import TrackerTheorems.Top.CanonIO
 import TrackerTheorems.Fib.Program
 import TrackerTheorems.Fib.Model
 import TrackerTheorems.Fib.Math
