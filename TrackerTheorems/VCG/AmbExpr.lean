@@ -74,6 +74,23 @@ theorem nodeOK'_of_op {n : ExprNode} {ty : QualType} {ks : List RExpr} (h : rfra
     NodeOK' n = true := by
   simp only [rfragOK, Bool.and_eq_true] at h; exact h.1
 
+mutual
+/-- Related expressions are of the fragment alike. -/
+theorem ERel.frag {K : List Nat} {M : Mem} : ∀ {e ev : RExpr}, ERel K M e ev → rfragOK ev = rfragOK e
+  | _, _, .src _ => rfl
+  | _, _, .val _ _ => rfl
+  | _, _, .loc _ _ => rfl
+  | _, _, .held _ _ => rfl
+  | _, _, .hole _ => rfl
+  | _, _, .op _ _ hs => by simp only [rfragOK, ERels.frag hs]
+  | _, _, .seqd _ _ _ h => by simp only [rfragOK, ERel.frag h]
+  | _, _, .pend _ h => by simp only [rfragOK, ERel.frag h]
+
+theorem ERels.frag {K : List Nat} {M : Mem} : ∀ {es esv : List RExpr}, ERels K M es esv → rfragList esv = rfragList es
+  | _, _, .nil => rfl
+  | _, _, .cons h hs => by simp only [rfragList, ERel.frag h, ERels.frag hs]
+end
+
 section
 variable {K : List Nat} {M V : Mem}
 
