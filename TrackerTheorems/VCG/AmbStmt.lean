@@ -23,7 +23,7 @@ macro "sim_same " c:ident : tactic =>
     · first
         | exact StRel.stmt ‹_›
         | exact StRel.expr ‹_› (ERel.src _)
-        | exact StRel.ret ‹_› (.inl ⟨rfl, .of_ne (fun _ e => by cases e) (fun _ e => by cases e) (fun _ e => by cases e)⟩)
+        | exact StRel.ret ‹_› (.inl (.inl ⟨rfl, .of_ne (fun _ e => by cases e) (fun _ e => by cases e) (fun _ e => by cases e)⟩))
     · simp_all [SFragS, sfragOK, ContOK, ECOK, sfragArr, sfragList, OptOK, rfragOK, InitOK])
 
 theorem ScopeOK.ofSub {m : Mem} {k : Cont} (hsc : ScopeOK m k) {bs : List BlockId} (hs : ∀ b ∈ bs, b ∈ k.scopes) :

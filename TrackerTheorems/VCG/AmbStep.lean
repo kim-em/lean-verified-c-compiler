@@ -301,7 +301,6 @@ def ECOK : ExprCont → Bool
   | .whileCond c body => ExprOK c && sfragOK body
   | .doCond body c => sfragOK body && ExprOK c
   | .forCond c st body _ | .forStep c st body _ => OptOK c && OptOK st && sfragOK body
-  | .tmps _ c => ECOK c
   | _ => false
 
 /-- A state of the fragment. -/
@@ -321,12 +320,22 @@ subobject. -/
 def TyOK (L : Linked) (u : Nat) (ty : QualType) : Prop :=
   (∀ path, bfSubobject L.target (L.comps u) (L.enums u) ty path = none) ∧
   ∀ path off sty, subobject L.target (L.comps u) (L.enums u) ty path = some (off, sty) →
-    hasVolatile sty = false ∧ sty.quals.volatile = false ∧ volAbove (L.comps u) ty path = false
+    hasVolatile sty = false ∧ sty.quals.volatile = false ∧ volAbove (L.comps u) ty path = false ∧
+      (∀ c, sty.ty ≠ .composite c) ∧ sty.ty ≠ .nullptr
 
 /-- Every initialisation of a continuation at a type of the fragment. -/
 def ContTy (P : QualType → Prop) : Cont → Prop
   | .seq _ k | .endBlock _ k | .loopWhile _ _ k | .loopDo _ _ k | .loopFor _ _ _ _ k => ContTy P k
   | .initRest _ ty _ k => P ty ∧ ContTy P k
+  | _ => True
+
+/-- The type an initialisation stores at, of the fragment: a non-volatile
+scalar other than `nullptr_t`. -/
+def InitTy (ty : QualType) : Prop := ty.quals.volatile = false ∧ (∀ c, ty.ty ≠ .composite c) ∧ ty.ty ≠ .nullptr
+
+/-- An expression continuation's initialisation at a type of the fragment. -/
+def ECTy : ExprCont → Prop
+  | .init _ _ ty => InitTy ty
   | _ => True
 
 /-- Every local of an activation at a type of the fragment. -/
