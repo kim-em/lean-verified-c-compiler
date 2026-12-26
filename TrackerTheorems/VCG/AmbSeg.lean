@@ -7,27 +7,31 @@ import TrackerTheorems.VCG.AmbRun
 /-!
 # A segment of a body, cut from its continuation
 
-The view (`SimR`, `reach_of_view`) runs a statement of the fragment to
-its end with the continuation of a whole function body. A segment of a
-body is a statement run with the rest of the body after it: a real
-state `.stmt st k a stk m` whose `k` goes on past the segment, perhaps
-outside the fragment (calls, `libc`). `ContCut kv k` cuts `k` to a
-continuation `kv` of the segment alone: `.stop` (the segment is all
-that is left to run, `cut`), or the first statements `pre` of the
-remaining list of a compound statement, then `.stop` (`seqCut`), below
-frames the two have alike (the congruences). `TruncSt` relates a real
-state to its cut state: the same but for the cut continuation.
+The view (`SimR`, `reach_of_view`) runs a statement of the fragment with
+a continuation of the fragment. A segment of a body is a statement run
+with the rest of the body after it: a real state `.stmt st k a stk m`
+whose `k` goes on, past the segment, with a real continuation `kR`
+perhaps outside the fragment (calls, `libc`). `ContCut kR kv k` cuts `k`
+to `kv`, which goes on past the segment with `kR`'s blocks alone
+(`eraseK kR`: its `endBlock` frames, without the statements it would
+run): at `kR` itself (`cut`), or, for `kR = .seq post k₀`, after the
+first statements `pre` of the list `pre ++ post` of a compound
+statement (`seqCut`), below frames the two have alike (the
+congruences). The cut continuation frees the same blocks and is typed
+as the real one is (AmbSegEntry.lean), so the cut state has the real
+state's invariants. `TruncSt` relates a real state to its cut state:
+the same but for the cut continuation.
 
 A derivation of the cut state, stopped when the segment is done
-(`CutEnd`: `.stmt .null` with `.stop` or `.seq [] .stop` left), is one
-of the real state (`reach_of_cut`), provided the segment leaves only
-the way it ends:
-* no `return` (`stmtNE`), whose return would leave the cut function body
-  in the cut state but not in the real one;
+(`CutNull`: `.stmt .null` with `eraseK kR` or `.seq [] (eraseK kR)`
+left, `CutEnd`), is one of the real state (`reach_of_cut`), provided the
+segment leaves only the way it ends (`NE`):
+* no `return` (`stmtNE`), which would leave the function in the real
+  state but not past the segment;
 * `break` and `continue` only where the cut continuation has their loop
-  (`NE`, read through `Cont.breakOut` and `Cont.continueAt`), not one
-  past the cut;
-* no `goto` and no `switch`: the fragment has none (`sfragOK`).
+  (read through `Cont.breakOut` and `Cont.continueAt`), not one in `kR`,
+  which `eraseK` drops;
+* no `goto`, `switch` or label: the fragment has none.
 The cut state's steps are the fragment's (`SFragS`), which make no call,
 so the frames stay as they are and the cut is in the activation's own
 continuation.
@@ -143,7 +147,7 @@ mutual
 /-- A statement with no `return`, whose `break` (`br`) and `continue`
 (`co`) have their loop. -/
 def stmtNE (br co : Bool) : Stmt → Bool
-  | .ret _ => false
+  | .ret _ | .goto _ | .switch .. | .case .. | .default _ | .label .. => false
   | .break => br
   | .continue => co
   | .block _ body => stmtNEArr br co body
