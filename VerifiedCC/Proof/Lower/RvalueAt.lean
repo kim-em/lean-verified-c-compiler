@@ -701,8 +701,8 @@ theorem Succ.triv {α : Type} {x : LM α} {P : α → Prop} (h : Succ x P) : Suc
 
 /-- The typing facts of a node with the flag: those of `Typed.node'`
 at the flag, or (with the flag) of `Typed.nodeF`. -/
-theorem expr_node {vo am : Bool} {n : ExprNode} {ty : QualType} {c l} (h : Typed.expr Y (.mk n ty c l) fl false vo am = true) :
-    Typed.node' Y ty n fl false vo am = true ∨ (fl = true ∧ Typed.nodeF Y ty n false vo am = true) := by
+theorem expr_node {vo am bf : Bool} {n : ExprNode} {ty : QualType} {c l} (h : Typed.expr Y (.mk n ty c l) fl false vo am bf = true) :
+    Typed.node' Y ty n fl false vo am bf = true ∨ (fl = true ∧ Typed.nodeF Y ty n false vo am bf = true) := by
   cases fl
   · exact .inl (by simpa [Typed.expr] using h)
   · simp only [Typed.expr] at h
@@ -712,23 +712,24 @@ theorem expr_node {vo am : Bool} {n : ExprNode} {ty : QualType} {c l} (h : Typed
 
 /-- A scalar assignment's operands' typing facts, at either flag (a
 structure assignment is excluded by the lvalue's type). -/
-theorem expr_assignScalar {am : Bool} {vo : Bool} {lv rv : Ast.Expr} {ty : QualType} {c l}
-    (h : Typed.expr Y (.mk (.assign lv rv) ty c l) fl false vo am = true) (hk : ∀ k, lv.ty.ty ≠ .composite k) :
-    Typed.lvalue Y lv fl false vo am = true ∧ Typed.expr Y rv fl false vo am = true := by
+theorem expr_assignScalar {am bf : Bool} {vo : Bool} {lv rv : Ast.Expr} {ty : QualType} {c l}
+    (h : Typed.expr Y (.mk (.assign lv rv) ty c l) fl false vo am bf = true) (hk : ∀ k, lv.ty.ty ≠ .composite k)
+    (hnb : bf = true → isBfDesig lv = false) :
+    Typed.lvalue Y lv fl false vo am bf = true ∧ Typed.expr Y rv fl false vo am bf = true := by
   rcases expr_node h with h' | ⟨rfl, h'⟩
-  · obtain ⟨g₁, -, g₂, -⟩ := node'_assignScalarAt h' hk
+  · obtain ⟨g₁, -, g₂, -⟩ := node'_assignScalarAt h' hk hnb
     exact ⟨g₁, g₂⟩
   · simp only [Typed.nodeF, Bool.and_eq_true] at h'
     exact ⟨h'.1.1.1.1, h'.1.1.2⟩
 
 /-- A structure assignment's typing facts, at either flag (the floats
 slice's assignment is of a floating lvalue). -/
-theorem expr_assignAgg {am : Bool} {vo : Bool} {lv e : Ast.Expr} {cf fe : Bool} {rp} {rty : QualType} {c' l'} {ty : QualType}
+theorem expr_assignAgg {am bf : Bool} {vo : Bool} {lv e : Ast.Expr} {cf fe : Bool} {rp} {rty : QualType} {c' l'} {ty : QualType}
     {c l} {k : Nat}
-    (h : Typed.expr Y (.mk (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty c l) fl false vo am = true)
+    (h : Typed.expr Y (.mk (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty c l) fl false vo am bf = true)
     (hk : lv.ty.ty = .composite k) :
-    Typed.lvalue Y lv fl false vo am = true ∧ Typed.lvalue Y e fl false vo am = true ∧
-      Typed.aggAssignOk Y lv (.mk (.conv .lvalue e cf fe rp) rty c' l') ty fl false vo am = true := by
+    Typed.lvalue Y lv fl false vo am bf = true ∧ Typed.lvalue Y e fl false vo am bf = true ∧
+      Typed.aggAssignOk Y lv (.mk (.conv .lvalue e cf fe rp) rty c' l') ty fl false vo am bf = true := by
   rcases expr_node h with h' | ⟨rfl, h'⟩
   · exact node'_assignAgg h' hk
   · exfalso

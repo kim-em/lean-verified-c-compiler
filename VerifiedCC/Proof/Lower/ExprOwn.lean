@@ -567,7 +567,7 @@ theorem head_assign {am : Bool} (hE : X.P.enums = Y.P.enums) {fl : Bool} {fl₀ 
       simp only [Typed.nodeF, Bool.and_eq_true] at hty
       obtain ⟨fk, hfk⟩ := Option.isSome_iff_exists.mp hty.1.1.1.2
       exact ⟨_, flt_access (flt?_ty hfk) (by rw [hA.enums]; exact hs) hal, .refl _⟩
-    · obtain ⟨-, hsc, -⟩ := node'_assignScalarAt hty hnc
+    · obtain ⟨-, hsc, -⟩ := node'_assignScalarAt hty hnc (by simp)
       simp only [Typed.isScalar, Typed.tyOf] at hsc
       obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp hsc
       rw [hE, styOf?_sliceAt_fl (vo := vo) (q := lv.ty) fl hτ, ← hE, ← hA.enums] at hs

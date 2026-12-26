@@ -6,6 +6,7 @@ import VerifiedCC.Proof.Lower.Expr
 import VerifiedCC.Proof.Lower.SliceV
 import VerifiedCC.Proof.Lower.CodeRun
 import VerifiedCC.Frontend.IdentityCastFacts
+import VerifiedCC.Proof.Lower.BfPins
 
 /-!
 # The lowering of `Typed` expressions succeeds
@@ -810,33 +811,40 @@ theorem slice_comp {es : Array EnumInfo} {q : QualType} {c : Nat} (h : q.ty = .c
 
 /-- **A typed structure assignment** `lv = e` (`Typed.aggAssignOk`): both
 designators are typed. -/
-theorem node'_assignAgg {Y : Typed.Ctx} {fl vo : Bool} {ty : QualType} {lv e : Ast.Expr} {cf fe : Bool} {rp}
+theorem node'_assignAgg {Y : Typed.Ctx} {fl vo bf : Bool} {ty : QualType} {lv e : Ast.Expr} {cf fe : Bool} {rp}
     {rty : QualType} {c : ValueCat} {l : SrcPos} {k : Nat}
-    (h : Typed.node' Y ty (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c l)) fl false vo am = true)
+    (h : Typed.node' Y ty (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c l)) fl false vo am bf = true)
     (hk : lv.ty.ty = .composite k) :
-    Typed.lvalue Y lv fl false vo am = true ∧ Typed.lvalue Y e fl false vo am = true ∧
-      Typed.aggAssignOk Y lv (.mk (.conv .lvalue e cf fe rp) rty c l) ty fl false vo am = true := by
-  simp only [Typed.node', Bool.and_eq_true, Bool.or_eq_true] at h
-  rcases h.2 with h' | h'
-  · exfalso
-    obtain ⟨τ, hτ⟩ := scalarAt_of h'.1.1.1
-    rw [sliceAt_comp hk] at hτ; cases hτ
-  · obtain ⟨_, _, _, _, _, _, _, _, hr, -, -, -, -, -, -, hel, -⟩ := aggAssignOk_spec h'
-    cases hr
-    exact ⟨h.1, hel, h'⟩
+    Typed.lvalue Y lv fl false vo am bf = true ∧ Typed.lvalue Y e fl false vo am bf = true ∧
+      Typed.aggAssignOk Y lv (.mk (.conv .lvalue e cf fe rp) rty c l) ty fl false vo am bf = true := by
+  cases bf <;> simp only [Typed.node', bfLvalue_comp hk, Bool.or_false] at h <;>
+    simp only [Bool.and_eq_true, Bool.or_eq_true] at h
+  all_goals
+    rcases h.2 with h' | h'
+    · exfalso
+      obtain ⟨τ, hτ⟩ := scalarAt_of h'.1.1.1
+      rw [sliceAt_comp hk] at hτ; cases hτ
+    · obtain ⟨_, _, _, _, _, _, _, _, hr, -, -, -, -, -, -, hel, -⟩ := aggAssignOk_spec h'
+      cases hr
+      exact ⟨h.1, hel, h'⟩
 
 /-- **A typed assignment of no structure or union** `lv = rv`, at the
 flag `vol`: `Typed`'s scalar facts (`Typed.aggAssignOk` asks a
 structure). -/
-theorem node'_assignScalarAt {Y : Typed.Ctx} {fl vo : Bool} {ty : QualType} {lv rv : Ast.Expr}
-    (h : Typed.node' Y ty (.assign lv rv) fl false vo am = true) (hk : ∀ k, lv.ty.ty ≠ .composite k) :
-    Typed.lvalue Y lv fl false vo am = true ∧ Typed.isScalar Y.P.enums lv vo = true ∧ Typed.expr Y rv fl false vo am = true ∧
+theorem node'_assignScalarAt {Y : Typed.Ctx} {fl vo bf : Bool} {ty : QualType} {lv rv : Ast.Expr}
+    (h : Typed.node' Y ty (.assign lv rv) fl false vo am bf = true) (hk : ∀ k, lv.ty.ty ≠ .composite k)
+    (hnb : bf = true → isBfDesig lv = false) :
+    Typed.lvalue Y lv fl false vo am bf = true ∧ Typed.isScalar Y.P.enums lv vo = true ∧ Typed.expr Y rv fl false vo am bf = true ∧
       Typed.tyOf Y.P.enums rv vo = Typed.tyOf Y.P.enums lv vo ∧ Slice.QualType.sliceAt? Y.P.enums vo ty = Typed.tyOf Y.P.enums lv vo := by
-  simp only [Typed.node', Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at h
-  rcases h.2 with h' | h'
-  · exact ⟨h.1, h'.1.1.1, h'.1.1.2, h'.1.2, h'.2⟩
-  · obtain ⟨k, -, -, -, -, -, -, -, -, hl, -⟩ := aggAssignOk_spec h'
-    exact absurd hl (hk k)
+  cases bf
+  rotate_left
+  rw [node'_assign_nb (hnb rfl)] at h
+  all_goals
+    simp only [Typed.node', Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at h
+    rcases h.2 with h' | h'
+    · exact ⟨h.1, h'.1.1.1, h'.1.1.2, h'.1.2, h'.2⟩
+    · obtain ⟨k, -, -, -, -, -, -, -, -, hl, -⟩ := aggAssignOk_spec h'
+      exact absurd hl (hk k)
 
 /-- A lowered type is no structure or union. -/
 theorem styOf?_noComp {es : Array EnumInfo} {T : Target} {t : CType} {fl : Bool} {s : Sty} (h : styOf? es T t fl = some s) :
