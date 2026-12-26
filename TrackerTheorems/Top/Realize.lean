@@ -435,7 +435,7 @@ theorem GBase.exec_of_respond (os : List Compile.Opts) (ho : UnitOpts os units) 
   have hsy : SymsAt (linkOf units os) W (.wait [] (startMem (linkOf units os)), []) (gridSyms (linkOf units os)) :=
     symsAt_startMem (F.worldFits os ho)
   have hok := F.memOK_start os ho hm (cs := (startMem (linkOf units os)).constraints)
-    (fun c hc => by rw [hm.constraints] at hc; cases hc) hm.placed
+    (fun c hc => by rw [hm.constraints] at hc; cases hc) (fun c hc => by rw [hm.constraints] at hc; cases hc) hm.placed
   have hnr : Libc.NoReads ([] : List EnvOp) := by simp [Libc.NoReads]
   have hpre := F.start os ho (gridSyms (linkOf units os)) (fun _ => False) hm hsy
     (fun _ => ⟨startMem_headroom hwf hcl, fun _ h => by cases h⟩)

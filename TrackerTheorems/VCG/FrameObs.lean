@@ -90,20 +90,26 @@ theorem Pushed.addCons {m M : Mem} {k : Nat} (h : Pushed m M k) (cs : List Place
     conv => rhs; rw [← e]
   ext := h.ext
 
+theorem KeepsB.addCons : ∀ {heap : Bool} {m M : Mem}, KeepsB heap m M → ∀ (cs : List PlaceCon),
+    KeepsB heap (VCG.addCons m cs) (VCG.addCons M cs)
+  | false, _, _, h, cs => Keeps.addCons h cs
+  | true, _, _, h, cs => KeepsH.addConsWith h cs
+
 /-- **The same constraints at both ends keep a chain of scopes.** -/
-theorem Chain.addCons {m M : Mem} {sc : List (BlockId × Nat)} (h : Chain m sc M) (cs : List PlaceCon) :
-    Chain (VCG.addCons m cs) sc (VCG.addCons M cs) := by
+theorem ChainB.addCons {heap : Bool} {m M : Mem} {sc : List (BlockId × Nat)} (h : ChainB heap m sc M)
+    (cs : List PlaceCon) : ChainB heap (VCG.addCons m cs) sc (VCG.addCons M cs) := by
   induction h with
-  | top hk => exact .top (Keeps.addCons hk cs)
+  | top hk => exact .top (KeepsB.addCons hk cs)
   | @push _ P _ _ _ _ hk hp ha _ ih =>
-    exact Chain.push (P := VCG.addCons P cs) (Keeps.addCons hk cs) (Pushed.addCons hp cs) ha ih
+    exact ChainB.push (P := VCG.addCons P cs) (KeepsB.addCons hk cs) (Pushed.addCons hp cs) ha ih
 
 section
-variable {L : Linked} {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem}
+variable {heap : Bool} {L : Linked} {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem}
 
 /-- **The frame after observations** (module documentation): the entry
 memory with the same constraints added, same blocks and `next`. -/
-theorem Fr.observed (hF : Fr L m₀ A S M) {M' : Mem} (ho : Observed M M') : ∃ cs, Fr L (addCons m₀ cs) A S M' := by
+theorem FrB.observed (hF : FrB heap L m₀ A S M) {M' : Mem} (ho : Observed M M') :
+    ∃ cs, FrB heap L (addCons m₀ cs) A S M' := by
   obtain ⟨cs, rfl, hcs⟩ := ho
   refine ⟨cs, ⟨⟨hF.base.ok.observed ⟨cs, rfl, hcs⟩, hF.base.chain.addCons cs, fun s hs => ?_, hF.base.live,
     hF.base.nodup⟩, hF.within⟩⟩
