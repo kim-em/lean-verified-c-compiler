@@ -12,7 +12,10 @@ import Lean
   pass; the first that matches is taken, its side conditions left as
   goals. In the given-value retry a complete match whose value does not
   check gives way to the next candidate; a match that leaves side
-  conditions is returned with them, its value not checked.
+  conditions ends the retry, which `c_val` then rejects (the retry must
+  leave no goal): the goals that reach the caller are those of the
+  direct match (the instance pass, or the full pass after the retry),
+  or `c_val` fails.
 * `@[c_val]`: a lemma `c_val` tries on a goal `f .. = v` whose `v` it
   computes (`f` one of `pureVal`, `ptrVal`, `locVal` (no rule built in),
   `intArith`, `intUnary`, `convInt`, `wrapInt`), or on a predicate

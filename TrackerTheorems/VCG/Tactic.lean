@@ -16,8 +16,11 @@ import TrackerTheorems.VCG.Body
   `f` one of `pureVal`, `ptrVal`, `locVal`, `intArith`, `intUnary`,
   `convInt`, `wrapInt`, by the lemmas tagged `@[c_expr]`, then `@[c_val]`,
   then `@[c_val_low]`, in that order within each transparency pass
-  (instance, then default), so an instance-transparency `@[c_val_low]`
-  rule can be taken before a default-transparency `@[c_val]` one. An `@[c_expr]` rule (a whole expression, such as
+  (instance transparency; then, for the arithmetic goals `intArith`,
+  `intUnary`, `convInt` and `wrapInt` only, default transparency; a
+  `pureVal`, `ptrVal`, `locVal` or `CS` goal has the instance pass only),
+  so an instance-transparency `@[c_val_low]` rule can be taken before a
+  default-transparency `@[c_val]` one. An `@[c_expr]` rule (a whole expression, such as
   `FIRSTBITNZ`) that matches is taken, its side conditions left as goals.
   Otherwise it prefers a lemma whose side conditions `c_side` discharges;
   failing that, the first that applies, the side conditions left as goals.
@@ -68,7 +71,9 @@ by design.
   needs a value proof from the frame or another hypothesis, also on the
   arm not taken, so an arm that reads through a null pointer, or a local
   whose slot is undefined, is not covered even when it is dead.
-* A global subscript's array is a fixed-length array of integers, so
+* A global subscript's array is named by the reference form
+  `.global s none` (a reference `.global s (some name)` through a shared
+  symbol is not covered) and is a fixed-length array of integers, so
   typed at the subscript (an `extern int g[];` seen before the
   definition is not covered), its element type at the subscript exactly
   the declaration's (a redeclaration through a typedef, `I g[3]`, is not
@@ -130,9 +135,11 @@ the activations compared after removing `bindFrom` on both sides. A
   `p ∧ q`, `p ∨ q`, `p ↔ q` whose two sides are each of these; and,
   from a hypothesis `p ∧ q` not kept whole, each conjunct of these kinds
   (recursively). Every other hypothesis is cleared before `omega` (a
-  fact behind `→`, a `∀`, a `∃`, an `∨`/`↔` with a side of another kind).
-  `c_mod_facts` adds facts for terms of the goal only, not under
-  binders: natural `%`, `/`, `>>>` and `&&&` bounded by their left
+  fact behind `→`, a `∀`, a `∃`, an `∨`/`↔` with a side of another kind)
+  where the goal and the later hypotheses do not depend on it; one they
+  depend on stays. `c_mod_facts` adds facts for terms of the goal only
+  with no loose bound variable (a subterm under a binder that mentions
+  none of its bound variables is collected): natural `%`, `/`, `>>>` and `&&&` bounded by their left
   operand, `Int.tdiv`/`Int.tmod` by the Euclidean ones (`tdiv_cases`,
   `tmod_cases`), `BitVec.toNat` bounds, and the `@[c_bound]` lemmas.
 * `c_side`, for `vcg_iteInc`'s agreement premise
@@ -482,14 +489,16 @@ elab_rules : tactic
 hypothesis (`c_side`): a declaration, its volatility or the unit,
 through any block bindings. -/
 macro "c_samefn_side" : tactic => `(tactic| first
-  | ((try simp only [bindFrom_localVar, declVol_bindFrom]); rw [‹SameFn _ _›.localVar] <;> first | rfl | with_reducible assumption)
-  | ((try simp only [bindFrom_localVar, declVol_bindFrom]); rw [‹SameFn _ _›.declVol] <;> first | rfl | with_reducible assumption)
-  | (simp only [VerifiedCC.Logic.declVol]; (try simp only [bindFrom_localVar]); rw [‹SameFn _ _›.localVar] <;> first | rfl | with_reducible assumption)
-  | ((try simp only [bindFrom_unit, ‹SameFn _ _›.unit]); c_tgt; first | rfl | decide)
-  | (simp only [bindFrom_unit, ‹SameFn _ _›.unit]; with_reducible assumption)
-  | (simp only [‹SameFn _ _›.unit, bindFrom_unit, VerifiedCC.C.Act.start]; with_reducible assumption)
+  | ((try simp only [bindFrom_localVar, declVol_bindFrom]); rw [‹SameFn _ _›.localVar] <;> first | rfl | c_assum)
+  | ((try simp only [bindFrom_localVar, declVol_bindFrom]); rw [‹SameFn _ _›.declVol] <;> first | rfl | c_assum)
+  | (simp only [VerifiedCC.Logic.declVol]; (try simp only [bindFrom_localVar]); rw [‹SameFn _ _›.localVar] <;> first | rfl | c_assum)
+  -- The rewrite may close the goal: what follows runs on the goals left.
+  | (simp only [bindFrom_unit, ‹SameFn _ _›.unit, VerifiedCC.C.Act.start] <;> first | rfl | decide)
+  | ((try simp only [bindFrom_unit, ‹SameFn _ _›.unit]) <;> c_tgt <;> first | rfl | decide)
+  | (simp only [bindFrom_unit, ‹SameFn _ _›.unit] <;> c_assum)
+  | (simp only [‹SameFn _ _›.unit, bindFrom_unit, VerifiedCC.C.Act.start] <;> c_assum)
   | (simp only [bindFrom_localVar, declVol_bindFrom, bindFrom_unit, ‹SameFn _ _›.localVar, ‹SameFn _ _›.declVol,
-      ‹SameFn _ _›.unit] at *; first | with_reducible assumption | (apply Eq.symm; with_reducible assumption)))
+      ‹SameFn _ _›.unit] at * <;> c_assum))
 
 /-- A side condition (module documentation). -/
 syntax "c_side" : tactic
@@ -591,11 +600,11 @@ macro_rules
       | (refine ⟨?_, ?_⟩ <;> first | rfl | (c_tgt; rfl))
       | (c_tgt; (try simp only [c_norm]); c_done)
       | (simp only [volFree, namedObj, ptrObj, pendAcc, subscriptObj]; c_done)
-      | (simp only [bindFrom_unit, bindFrom_fn, bindFrom_body]; with_reducible assumption)
-      | (simp only [bindFrom_unit, VerifiedCC.C.Act.start]; with_reducible assumption)
-      -- A declaration's facts through a block's bindings.
-      | (simp only [bindFrom_localVar, declVol_bindFrom, bindFrom_unit] at *;
-          first | with_reducible assumption | (apply Eq.symm; with_reducible assumption))
+      | (simp only [bindFrom_unit, bindFrom_fn, bindFrom_body] <;> c_assum)
+      | (simp only [bindFrom_unit, VerifiedCC.C.Act.start] <;> c_assum)
+      -- A declaration's facts through a block's bindings, in the goal and
+      -- the hypotheses.
+      | (simp only [bindFrom_localVar, declVol_bindFrom, bindFrom_unit, bindFrom_fn, bindFrom_body] at * <;> c_assum)
       -- Facts of an activation `SameFn` relates to the goal's, each
       -- `SameFn` hypothesis tried in either direction.
       | (c_each_hyp (SameFn _ _) =>

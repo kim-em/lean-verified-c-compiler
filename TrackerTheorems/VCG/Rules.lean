@@ -317,7 +317,7 @@ macro "c_ret " hk:term : tactic => `(tactic| (
     | c_assum
     | (simp only [bindFrom_fn, VerifiedCC.C.Act.start]; done)
     | (simp only [bindFrom_fn]; c_assum)
-    | (simp only [bindFrom_fn] at *; c_assum)
+    | (simp only [bindFrom_fn, VerifiedCC.C.Act.start] at *; c_assum)
     -- Each `SameFn` hypothesis, in either direction.
     | (c_each_hyp (SameFn _ _) =>
         (try simp only [sameFn_bindFrom_left, sameFn_bindFrom_right] at $(Lean.mkIdent `_hsel):ident); first

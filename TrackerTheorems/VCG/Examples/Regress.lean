@@ -517,4 +517,47 @@ where
 #guard_msgs (error, drop info) in
 example (n : Nat) : n + 1 ≤ n := by c_arith
 
+/-! Round 15 -/
+
+/-- The function and body of a bound activation from a fact at another
+binding of it. -/
+example (A : Act) (xs ys : List String) (b c : BlockId) (d : FunctionDecl) (h : (bindFrom A xs b).fn = d) :
+    (bindFrom A ys c).fn = d := by c_side
+example (A : Act) (xs ys : List String) (b c : BlockId) (fb : FunctionBody) (h : (bindFrom A xs b).body = fb) :
+    (bindFrom A ys c).body = fb := by c_side
+
+/-- A reversed `≠` about a bound activation's unit. -/
+example (L : Linked) (A : Act) (xs ys : List String) (b c n : Nat)
+    (h : some n ≠ L.resolve (bindFrom A xs b).unit "g") : L.resolve (bindFrom A ys c).unit "g" ≠ some n := by
+  c_side
+
+/-- A unit goal the `SameFn` rewrite closes. -/
+example (A B : Act) (h : SameFn A B) : B.unit = A.unit := by c_side
+example (A B : Act) (xs : List String) (b : BlockId) (h : SameFn A B) : (bindFrom B xs b).unit = A.unit := by c_side
+
+/-- A concrete unit across `SameFn`, with no target hypothesis. -/
+example (A : Act) (d : FunctionDecl) (fb : FunctionBody) (h : SameFn (Act.start 0 d fb) A) : A.unit = 0 := by c_side
+example (A : Act) (d : FunctionDecl) (fb : FunctionBody) (h : SameFn (Act.start 0 d fb) A) : A.unit < 1 := by c_side
+
+/-- A reversed `≠` across `SameFn`. -/
+example (L : Linked) (A B : Act) (n : Nat) (h : SameFn A B) (hn : some n ≠ L.resolve A.unit "g") :
+    L.resolve B.unit "g" ≠ some n := by c_side
+
+/-- `c_ret` with the function given at another `Act.start`. -/
+example {L : Linked} {E : EnvSpec} {log : List Event} {Q : State → Prop} {k : Cont} {stk : List Frame}
+    (d d' : FunctionDecl) (fb : FunctionBody) (m₀ M : Mem) (S : List Scope)
+    (hfn : (Act.start 0 d fb).fn = d') (hF : Fr L m₀ (Act.start 1 d fb) S M) (hsc : k.scopes = scopes S)
+    (hk : ∀ (k : Cont) (m₂ : Mem) (a' : Act), a'.fn = d' → Keeps m₀ (m₂.freeAll k.scopes) →
+      MemOK (m₂.freeAll k.scopes) → Exec L E log Q (.ret (.int 3) k a' stk m₂)) :
+    Exec L E log Q (.ret (.int 3) k (Act.start 1 d fb) stk M) := by
+  c_ret hk
+  rfl
+
+/-- An `↔` hypothesis kept by `c_arith`. -/
+example (n m : Nat) (h : n < 4 ↔ m = 0) (hm : m = 0) : n ≤ 3 := by c_arith
+
+/-- Two links' targets, both needed. -/
+example (L₁ L₂ : Linked) (h₂ : L₂.target = .x86_64_linux) (h₁ : L₁.target = .x86_64_linux) :
+    convInt L₁.target .uchar 300 + convInt L₂.target .uchar 300 = 88 := by c_side
+
 end VerifiedCC.Logic.VCG.Examples

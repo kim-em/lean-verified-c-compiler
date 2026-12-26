@@ -15,8 +15,12 @@ gives it, its 15 reads of `x` (the nodes `n0` to `n14`, at positions
 `cs_fbnz`, an expression rule of `c_val` (`@[c_expr]`), says it evaluates, with
 no undefined behaviour, to `fbN x` (the model's first-set-bit index,
 counted from the most significant bit: the leading-zero count, 63 at
-`x = 1` and 64 at `x = 0`) for any `x < 2 ^ 64` the reads give, with `leftbit` holding `lbN`, given
-the unit's lookup, `leftbit`'s resolution to its block, the target
+`x = 1` and 64 at `x = 0`) for any `x < 2 ^ 64` the reads give (as a
+`CS` fact; `exec_CS` turns it into the operational evaluation of a
+`NotAsm` context), with `leftbit` holding `lbN` (`IntsAt`), given the
+unit's lookup (`L.units[u]? = some P`), the global's declaration in it
+(`P.globals.toList.find? (·.symbol == "leftbit") = some g`) and its exact
+type (`g.type = tLB`), `leftbit`'s resolution to its block, the target
 (x86-64) and the block's alignment.
 -/
 
