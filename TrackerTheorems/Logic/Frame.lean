@@ -692,7 +692,7 @@ theorem pushPtr_cellAt (m : Mem) (ty : DeclTy) (q : Ptr)
 theorem MemOK.pushPtr {m : Mem} (h : MemOK m) (ty : DeclTy) (q : Ptr)
     (hq : AmbJoin m (BytesAmb (ptrFrags q)) := by amb_none) : MemOK (VerifiedCC.Logic.pushPtr m ty q) :=
   (h.alloc (by decide) (by decide)).setMem (fun blk hb => by simp [Mem.alloc, Mem.update] at hb; rw [← hb]) _ _
-    (hq.sub rfl rfl fun _ _ _ => AmbAt.alloc)
+    (hq.sub rfl rfl (KeepsAddr.alloc (h.fresh _ (Nat.le_refl _))) fun _ _ _ => AmbAt.alloc)
 
 theorem MemOK.pushCell {m : Mem} (h : MemOK m) {n : Nat} (hn : 0 < n) (h8 : n ≤ 8) (ty : DeclTy) (x : Int) :
     MemOK (VerifiedCC.Logic.pushCell m n ty x) :=
@@ -710,7 +710,9 @@ theorem MemOK.pushArgs_aux {T : Target} {ps : List Param} {vs : List Val} {dt : 
     refine ih (h.pushCell hp.var.pos hp.var.le_eight _ x) ?_
     refine (hv.mono fun _ _ _ ⟨v, hm, ha⟩ => ⟨v, List.mem_cons_of_mem _ hm, ha⟩).sub
       (by rw [VerifiedCC.Logic.pushCell, storeMem_eq_setMem, setMem_ambRep]; rfl)
-      (by rw [VerifiedCC.Logic.pushCell, storeMem_eq_setMem, setMem_ambNext]; rfl) fun _ _ _ ha => ?_
+      (by rw [VerifiedCC.Logic.pushCell, storeMem_eq_setMem, setMem_ambNext]; rfl)
+      (by rw [VerifiedCC.Logic.pushCell, storeMem_eq_setMem]
+          exact (KeepsAddr.alloc (h.fresh _ (Nat.le_refl _))).trans (KeepsAddr.setMem _ _ _ _)) fun _ _ _ ha => ?_
     rw [VerifiedCC.Logic.pushCell, storeMem_eq_setMem] at ha
     exact AmbAt.alloc ((AmbAt.setMem ha).resolve_right fun ⟨s, k, hm⟩ => by simp at hm)
   | @ptr p ps q vs hp _ ih =>
@@ -718,9 +720,9 @@ theorem MemOK.pushArgs_aux {T : Target} {ps : List Param} {vs : List Val} {dt : 
     simp only [VerifiedCC.Logic.pushArgs, pushVal]
     refine ih (h.pushPtr _ q (hv.mono fun _ _ _ ha => ⟨_, List.mem_cons_self, BytesAmb.ptrFrags ha⟩)) ?_
     refine AmbJoin.shift (m := (m.alloc 8 8 (dt p.var.type) (.object true) .unit false).1)
-      (Y := BytesAmb (ptrFrags q)) ?_ (by simp) (by simp) fun _ _ _ ha => ?_
+      (Y := BytesAmb (ptrFrags q)) ?_ (by simp) (by simp) (KeepsAddr.setMem _ _ _ _) fun _ _ _ ha => ?_
     · refine (hv.sub (m' := (m.alloc 8 8 (dt p.var.type) (.object true) .unit false).1) rfl rfl
-        fun _ _ _ => AmbAt.alloc).mono fun _ _ _ ha => ?_
+        (KeepsAddr.alloc (h.fresh _ (Nat.le_refl _))) fun _ _ _ => AmbAt.alloc).mono fun _ _ _ ha => ?_
       rcases ha with ha | ⟨v, hm, ha⟩
       · exact ⟨_, List.mem_cons_self, BytesAmb.ptrFrags ha⟩
       · exact ⟨v, List.mem_cons_of_mem _ hm, ha⟩

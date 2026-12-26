@@ -56,6 +56,18 @@ theorem clocked (ho : Observed m m') (h : Clocked m) : Clocked m' := by
 
 end Observed
 
+/-- An observation adds no ambiguity: its comparisons are of blocks. -/
+theorem Observed.ambAt_aux {m m' : Mem} (ho : Observed m m') : ∀ b₁ b₂ j, m'.AmbAt b₁ b₂ j → m.AmbAt b₁ b₂ j := by
+  obtain ⟨cs, rfl, hcs⟩ := ho
+  intro b₁ b₂ j ha
+  rcases ha with hb | ⟨c, hc, hp⟩ | hex
+  · exact .inl hb
+  · rcases List.mem_append.mp hc with hc | hc
+    · obtain ⟨b, o₁, o₂, -, rfl⟩ := hcs c hc
+      rcases hp with hp | hp <;> cases hp
+    · exact .inr (.inl ⟨c, hc, hp⟩)
+  · exact .inr (.inr hex)
+
 /-- **An observed memory keeps the invariants of a whole program.** -/
 theorem MemOK.observed {m m' : Mem} (h : MemOK m) (ho : Observed m m') : MemOK m' where
   minv := ho.minv h.minv
@@ -68,16 +80,8 @@ theorem MemOK.observed {m m' : Mem} (h : MemOK m) (ho : Observed m m') : MemOK m
   frags b blk i p k hb hobj hs hi hc b₀ hpb := by
     obtain ⟨blk₀, hb₀, hs₀, ha₀⟩ := h.frags b blk i p k (ho.blocks ▸ hb) hobj hs hi hc b₀ hpb
     exact ⟨blk₀, by rw [ho.blocks]; exact hb₀, hs₀, ha₀⟩
-  ambFresh := by
-    obtain ⟨cs, rfl, hcs⟩ := ho
-    refine h.ambFresh.sub rfl rfl fun b₁ b₂ j ha => ?_
-    rcases ha with hb | ⟨c, hc, hp⟩ | hex
-    · exact .inl hb
-    · rcases List.mem_append.mp hc with hc | hc
-      · obtain ⟨b, o₁, o₂, -, rfl⟩ := hcs c hc
-        rcases hp with hp | hp <;> cases hp
-      · exact .inr (.inl ⟨c, hc, hp⟩)
-    · exact .inr (.inr hex)
+  ambFresh := by have ha := ho.ambAt_aux; obtain ⟨cs, rfl, -⟩ := ho; exact h.ambFresh.sub rfl rfl ha
+  ambAdj := by have ha := ho.ambAt_aux; obtain ⟨cs, rfl, -⟩ := ho; exact h.ambAdj.sub (KeepsAddr.refl m) ha
 
 /-- **An observation after a `Keeps` transition moves back to its
 origin**: a transition from `m₀` that keeps it (`Keeps`), then an

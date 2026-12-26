@@ -246,7 +246,8 @@ theorem memOK_start (hm : InitMem (linked o) m) {cs : List PlaceCon} (hcs : ∀ 
   refine ⟨⟨hm.noOther, fun b blk hb _ => init_died hm hb, hpl⟩,
     fun b blk d hb hd => (by rw [init_died hm hb] at hd; cases hd),
     fun c hc => ⟨(hcs c hc).1.mono h6, (hcs c hc).2.mono h6⟩,
-    fun b blk hb he => (by rw [← hm.exposedShared b blk hb]; exact he), ?_, ?_, VerifiedCC.Logic.initMem_ambFresh hm hca⟩
+    fun b blk hb he => (by rw [← hm.exposedShared b blk hb]; exact he), ?_, ?_, VerifiedCC.Logic.initMem_ambFresh hm hca,
+    VerifiedCC.Logic.initMem_ambAdj hm hca⟩
   · intro b blk i p hb hsh hi hp b₀ hpb
     rcases init_block hm hb with ⟨h2, -⟩ | ⟨-, -, hsz, -⟩ | ⟨-, hst⟩
     · rw [(static_private hm hb h2).1] at hsh; cases hsh

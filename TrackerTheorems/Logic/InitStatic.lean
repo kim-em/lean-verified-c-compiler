@@ -409,6 +409,18 @@ theorem initMem_frag_blk (hm : InitMem L m) {b : Nat} {blk : Block} {i : Nat} {p
   rw [hb] at hb₀; cases hb₀
   exact envCase hst.2.1
 
+/-- **A startup memory holds no ambiguity**, with recorded comparisons
+that name none (`initMem_frag_blk`, `InitMem.extCalls`). -/
+theorem initMem_noAmbAt (hm : InitMem L m) {cs : List PlaceCon} (hca : ConsNoAmb cs) (b₁ b₂ : BlockId) (j : Nat) :
+    ¬ ({ m with constraints := cs } : Mem).AmbAt b₁ b₂ j := by
+  rintro (⟨b, blk, i, s, k, hb, -, hobj, hi, hc⟩ | ⟨c, hc, hp⟩ | ⟨f, h, cs', hf, -⟩)
+  · obtain ⟨_, _, he⟩ := initMem_frag_blk hm hb hobj hi hc; cases he
+  · rcases hp with hp | hp
+    · exact (hca c hc b₁ b₂ j).1 hp
+    · exact (hca c hc b₁ b₂ j).2 hp
+  · have : m.extCalls f = some (h, cs') := hf
+    rw [hm.extCalls f] at this; cases this
+
 /-- **The identifiers of a startup memory are fresh**, with recorded
 comparisons that name no ambiguity: no ambiguity is linked
 (`InitMem.ambRepId`), and none is held (`initMem_frag_blk`,
@@ -416,17 +428,15 @@ comparisons that name no ambiguity: no ambiguity is linked
 theorem initMem_ambFresh (hm : InitMem L m) {cs : List PlaceCon}
     (hca : ConsNoAmb cs) :
     AmbFresh { m with constraints := cs } := by
-  have hno : ∀ b₁ b₂ j, ¬ ({ m with constraints := cs } : Mem).AmbAt b₁ b₂ j := by
-    rintro b₁ b₂ j (⟨b, blk, i, s, k, hb, -, hobj, hi, hc⟩ | ⟨c, hc, hp⟩ | ⟨f, h, cs', hf, -⟩)
-    · obtain ⟨_, _, he⟩ := initMem_frag_blk hm hb hobj hi hc; cases he
-    · rcases hp with hp | hp
-      · exact (hca c hc b₁ b₂ j).1 hp
-      · exact (hca c hc b₁ b₂ j).2 hp
-    · have : m.extCalls f = some (h, cs') := hf
-      rw [hm.extCalls f] at this; cases this
+  have hno := initMem_noAmbAt hm hca
   refine ⟨fun k _ j hj => ?_, fun b₁ b₂ j ha => (hno _ _ _ ha).elim, fun b₁ b₂ j _ _ _ ha => (hno _ _ _ ha).elim⟩
   show m.ambRep j ≠ m.ambRep k
   rw [hm.ambRepId, hm.ambRepId]; exact hj
+
+/-- **The candidates of a startup memory are adjacent**: it holds no
+ambiguity (`initMem_ambFresh`). -/
+theorem initMem_ambAdj (hm : InitMem L m) {cs : List PlaceCon} (hca : ConsNoAmb cs) :
+    AmbAdj { m with constraints := cs } := fun b₁ b₂ j ha => (initMem_noAmbAt hm hca b₁ b₂ j ha).elim
 
 /-- **A fragment byte of a startup object names a shared block with an
 address** (`initMem_frag`, `InitMem.revealed`). -/
@@ -508,7 +518,7 @@ theorem memOK_initMem (hm : InitMem L m) (hna : noInitAddrs L = true) {cs : List
   refine ⟨⟨hm.noOther, fun b blk hb _ => initMem_died hm hb, hpl⟩,
     fun b blk d hb hd => (by rw [initMem_died hm hb] at hd; cases hd),
     fun c hc => ⟨(hcs c hc).1.mono hm.next, (hcs c hc).2.mono hm.next⟩,
-    fun b blk hb he => (by rw [← hm.exposedShared b blk hb]; exact he), ?_, ?_, initMem_ambFresh hm hca⟩
+    fun b blk hb he => (by rw [← hm.exposedShared b blk hb]; exact he), ?_, ?_, initMem_ambFresh hm hca, initMem_ambAdj hm hca⟩
   · intro b blk i p hb hsh hi hp b₀ hpb
     obtain ⟨tb, htb, -, o, s, rfl⟩ := initMem_word hm hna hb hi hp hpb
     exact ⟨tb, htb, (hm.sharedIff _ tb htb).2

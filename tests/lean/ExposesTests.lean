@@ -474,6 +474,35 @@ example : AmbFresh (ambOne 1) where
 example : ¬ AmbFresh (ambOne 0) := fun h =>
   absurd (h.below 0 1 0 (.inr (.inl ⟨_, List.mem_singleton_self _, .inl rfl⟩))) (by simp [ambOne])
 
+/-- `ambOne 1` holds the ambiguity of blocks `0` and `1`, which it lacks:
+its candidates are not adjacent. -/
+example : ¬ AmbAdj (ambOne 1) := fun h => by
+  obtain ⟨-, _, _, _, hb, -⟩ := h 0 1 0 (.inr (.inl ⟨_, List.mem_singleton_self _, .inl rfl⟩))
+  simp [ambOne, Mem.empty] at hb
+
+/-- A live cell of 4 bytes at address `a`. -/
+def cell4 (a : Nat) : Block :=
+  { size := 4, align := 1, contents := fun _ => .undef, alive := true, addr := some a, exposed := false,
+    born := 0, died := none, kind := .object true, owner := .envHeap, ty := .unknown, eff := fun _ => none,
+    regLike := false }
+
+/-- `ambOne 1` with blocks `0` and `1` adjacent, at 16 and 20. -/
+def ambAdjOne : Mem :=
+  { ambOne 1 with blocks := fun b => if b = 0 then some (cell4 16) else if b = 1 then some (cell4 20) else none }
+
+example : AmbAdj ambAdjOne := by
+  rintro b₁ b₂ j (⟨b, _, _, _, _, h, -, -, -, hc⟩ | ⟨c, hc, hp⟩ | ⟨_, _, _, h, -⟩)
+  · simp only [ambAdjOne] at h; split at h
+    · cases h; simp [cell4] at hc
+    · split at h
+      · cases h; simp [cell4] at hc
+      · cases h
+  · simp only [ambAdjOne, ambOne, List.mem_singleton] at hc; subst hc
+    rcases hp with hp | hp <;> simp at hp
+    obtain ⟨rfl, rfl, -⟩ := hp
+    exact ⟨by decide, cell4 16, cell4 20, 16, by simp [ambAdjOne], by simp [ambAdjOne], rfl, rfl⟩
+  · simp [ambAdjOne, ambOne, Mem.empty] at h
+
 end AmbFreshNonVacuous
 
 end TrackerTheorems.ExposesTests
