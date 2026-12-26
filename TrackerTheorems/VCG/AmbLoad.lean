@@ -213,6 +213,260 @@ theorem MRel.intByte (h : MRel K M V) {o ov : AByte} (ho : ByteRel K M o ov) : V
     · rw [hn, h.fragAddr, hadj.fragAddr]
       rfl
 
+/-! ### Byte lists -/
+
+/-- Real bytes against the view's, one by one. -/
+inductive BytesRel (K : List Nat) (M : Mem) : List AByte → List AByte → Prop
+  | nil : BytesRel K M [] []
+  | cons {o ov bs bsv} : ByteRel K M o ov → BytesRel K M bs bsv → BytesRel K M (o :: bs) (ov :: bsv)
+
+theorem BytesRel.mono {M' : Mem} (hk : MemKeep M M') {bs bsv : List AByte} (h : BytesRel K M bs bsv) :
+    BytesRel K M' bs bsv := by
+  induction h with
+  | nil => exact .nil
+  | cons ho _ ih => exact .cons (ho.mono hk) ih
+
+theorem MRel.intBytes (h : MRel K M V) {bs bsv : List AByte} (hb : BytesRel K M bs bsv) :
+    V.intBytes bsv = M.intBytes bs := by
+  induction hb with
+  | nil => rfl
+  | cons ho _ ih =>
+    simp only [Mem.intBytes, List.mapM_cons] at ih ⊢
+    rw [h.intByte ho, ih]
+
+theorem MRel.intABytes (h : MRel K M V) {bs bsv : List AByte} (hb : BytesRel K M bs bsv) :
+    bsv.map V.intAByte = bs.map M.intAByte := by
+  induction hb with
+  | nil => rfl
+  | cons ho _ ih => simp only [List.map_cons, Mem.intAByte, h.intByte ho, ih]
+
+/-- The bytes `[off, off + n)` of related blocks, related. -/
+theorem BlkRel.getBytes {blk : Block} {cs : Nat → AByte} (hc : ∀ j, ByteRel K M (blk.contents j) (cs j))
+    (off n : Nat) : BytesRel K M (Mem.getBytes blk off n) (Mem.getBytes { blk with contents := cs } off n) := by
+  simp only [Mem.getBytes]
+  generalize List.range n = l
+  induction l with
+  | nil => exact .nil
+  | cons j l ih => exact .cons (hc _) ih
+
+/-! ### What a reveal or an exposure keeps -/
+
+theorem memKeep_reveal {m m' : Mem} {b : BlockId} {a : Nat} (h : Reveal m b m' a) : MemKeep m m' := by
+  cases h with
+  | known => exact MemKeep.refl _
+  | fresh hb _ hadr => exact MemKeep.update hb rfl (fun h => absurd hadr h) id
+
+theorem Reveal.blocks_some {m m' : Mem} {b : BlockId} {a : Nat} (h : Reveal m b m' a) :
+    ∃ blk, m'.blocks b = some blk ∧ blk.addr = some a := by
+  cases h with
+  | @known blk _ hb _ hadr => exact ⟨blk, hb, hadr⟩
+  | @fresh blk _ hb _ _ _ => exact ⟨{ blk with addr := some a }, by simp [Mem.update], rfl⟩
+
+theorem memKeep_expose {m m' : Mem} {b : BlockId} {a : Nat} (h : Expose m b m' a) : MemKeep m m' := by
+  cases h with
+  | mk hr hb => exact (memKeep_reveal hr).trans (MemKeep.update hb rfl (fun _ => rfl) (fun _ => rfl))
+
+theorem memKeep_ptrToInt {m m' : Mem} {q : Ptr} {v : BitVec 64} (h : PtrToInt m q m' v) : MemKeep m m' := by
+  cases h with
+  | blk _ _ he => exact memKeep_expose he
+  | addr => exact MemKeep.refl _
+  | amb he => exact memKeep_expose he
+
+theorem memKeep_revealPtr {m m' : Mem} {q : Ptr} (h : RevealPtr m q m') : MemKeep m m' := by
+  cases h with
+  | blk hr => exact memKeep_reveal hr
+  | addr => exact MemKeep.refl _
+  | amb hr => exact memKeep_reveal hr
+
+theorem memKeep_revealDead {m m' : Mem} {q : Ptr} (h : RevealDead m q m') : MemKeep m m' := by
+  cases h with
+  | known => exact MemKeep.refl _
+  | fresh hb _ hadr => exact MemKeep.update hb rfl (fun h => absurd hadr h) id
+  | none => exact MemKeep.refl _
+  | other => exact MemKeep.refl _
+
+/-- A reveal of a block revealed already changes nothing. -/
+theorem reveal_revealed {m m' : Mem} {b : BlockId} {blk : Block} {a a' : Nat} (hb : m.blocks b = some blk)
+    (ha : blk.addr = some a') (h : Reveal m b m' a) : m' = m := by
+  cases h with
+  | known => rfl
+  | fresh hb' _ hadr => rw [hb] at hb'; cases hb'; simp [ha] at hadr
+
+/-- An exposure of a block exposed already changes nothing. -/
+theorem expose_exposed {m m' : Mem} {b : BlockId} {blk : Block} {a a' : Nat} (hb : m.blocks b = some blk)
+    (ha : blk.addr = some a') (he : blk.exposed = true) (h : Expose m b m' a) : m' = m := by
+  cases h with
+  | mk hr hb₁ =>
+    obtain rfl := reveal_revealed hb ha hr
+    rw [hb] at hb₁; cases hb₁
+    have : { blk with exposed := true } = blk := by cases blk; simp_all
+    rw [this, update_self hb]
+
+/-- The dead block's address, revealed already: no change. -/
+theorem revealDead_revealed {m m' : Mem} {b off : Nat} {s : PtrSub} {blk : Block} {a' : Nat}
+    (hb : m.blocks b = some blk) (ha : blk.addr = some a') (h : RevealDead m (.blk b off s) m') : m' = m := by
+  cases h with
+  | known => rfl
+  | fresh hb' _ hadr => rw [hb] at hb'; cases hb'; simp [ha] at hadr
+  | none hb' => simp [hb] at hb'
+  | other ho => exact absurd rfl (ho b off s)
+
+/-- **An ambiguity with its upper candidate dead, read as integer
+bytes**: in `M` its lower candidate's end, exposed and revealed already;
+in the view its dead upper candidate, revealed already. Neither changes
+memory. -/
+theorem MRel.dead_up (h : MRel K M V) {b₁ b₂ : BlockId} {s : PtrSub} (hadj : Adj M b₁ b₂)
+    (hd : M.aliveB b₂ = false) :
+    ¬ V.LivePtr (.blk b₂ 0 s) ∧ RevealDead V (.blk b₂ 0 s) V ∧
+      (∀ M' v, PtrToInt M (.blk b₁ (M.blockSize b₁) .whole) M' v → M' = M) ∧
+      (∀ M', RevealPtr M (.blk b₁ (M.blockSize b₁) .whole) M' → M' = M) ∧
+      (∀ M', RevealDead M (.blk b₁ (M.blockSize b₁) .whole) M' → M' = M) := by
+  obtain ⟨-, blk₁, blk₂, a₁, h₁, h₂, ha₁, he₁, ha₂, -⟩ := hadj
+  obtain ⟨cs, hv₂, -⟩ := h.blocks_some h₂
+  have hd' : blk₂.alive = false := by simpa [Mem.aliveB, h₂] using hd
+  refine ⟨?_, .known hv₂ hd' ha₂, ?_, ?_, ?_⟩
+  · rintro ⟨blk, hb, ha⟩
+    rw [hv₂] at hb; cases hb; simp [hd'] at ha
+  · intro M' v hr
+    cases hr with
+    | blk _ _ he => exact expose_exposed h₁ ha₁ he₁ he
+  · intro M' hr
+    cases hr with
+    | blk hr => exact reveal_revealed h₁ ha₁ hr
+  · intro M' hr
+    exact revealDead_revealed h₁ ha₁ hr
+
+theorem isAlive_of_aliveB {m : Mem} {b : BlockId} (h : m.aliveB b = true) : m.isAlive b := by
+  simp only [Mem.aliveB] at h
+  split at h
+  · exact ⟨_, ‹_›, h⟩
+  · cases h
+
+/-- Related memories have the same placements (`AmbOps.lean`). -/
+def PlIff (K : List Nat) : Prop := ∀ M V, MRel K M V → ∀ pl, Placement M pl ↔ Placement V pl
+
+/-- **Fragments read as integer bytes are exposed alike** in `M` and its
+view (`ExposeFrags`). -/
+theorem MRel.exposeFrags (hpl : PlIff K) {bs : List AByte} {M' : Mem} (he : ExposeFrags M bs M') :
+    ∀ {V bsv}, MRel K M V → BytesRel K M bs bsv → ∃ V', ExposeFrags V bsv V' ∧ MRel K M' V' ∧ MemKeep M M' := by
+  induction he with
+  | nil => intro V bsv h hb; cases hb; exact ⟨V, .nil, h, MemKeep.refl _⟩
+  | @fragLive m m₁ m₂ p i bs v hl hpi _ ih =>
+    intro V bsv h hb
+    cases hb with
+    | @cons _ ov _ bsv' ho hb' =>
+    rcases ho with ⟨-, hnf⟩ | ⟨p', pv, k, he₁, rfl, hp⟩
+    · exact absurd rfl (hnf p i)
+    cases he₁
+    have hk₁ := memKeep_ptrToInt hpi
+    rcases h.norm_cases hp with hn | ⟨b₁, b₂, j, s, rfl, hadj, rfl, -, ⟨ha₂, -, hn⟩ | ⟨hd, hn⟩⟩
+    · rw [hn] at hl hpi
+      obtain ⟨V₁, hpi', h₁⟩ := h.ptrToInt (hpl _ _ h) hpi
+      obtain ⟨V₂, he', h₂, hk₂⟩ := ih h₁ (hb'.mono hk₁)
+      exact ⟨V₂, .fragLive ((h.livePtr _).mpr hl) hpi' he', h₂, hk₁.trans hk₂⟩
+    · rw [hn] at hpi
+      cases hpi with
+      | @amb _ _ _ _ _ a hx =>
+        obtain ⟨V₁, hx', h₁⟩ := h.expose (hpl _ _ h) hx
+        obtain ⟨V₂, he', h₂, hk₂⟩ := ih h₁ (hb'.mono hk₁)
+        obtain ⟨blk₂, hb₂, -⟩ := isAlive_of_aliveB ha₂
+        obtain ⟨cs, hv₂, -⟩ := h.blocks_some hb₂
+        have hpv : PtrToInt V (.blk b₂ 0 s) V₁ (BitVec.ofNat 64 a) := by
+          simpa using PtrToInt.blk (s := s) hv₂ (Nat.zero_le _) hx'
+        exact ⟨V₂, .fragLive ((h.isAlive b₂).mpr (isAlive_of_aliveB ha₂)) hpv he', h₂, hk₁.trans hk₂⟩
+    · rw [hn] at hpi
+      obtain ⟨hnl, hrd, hpz, -, -⟩ := h.dead_up (s := s) hadj hd
+      obtain rfl := hpz _ _ hpi
+      obtain ⟨V₂, he', h₂, hk₂⟩ := ih h hb'
+      exact ⟨V₂, .fragDead hnl hrd he', h₂, hk₂⟩
+  | @fragDead m m₁ m₂ p i bs hl hrd _ ih =>
+    intro V bsv h hb
+    cases hb with
+    | @cons _ ov _ bsv' ho hb' =>
+    rcases ho with ⟨-, hnf⟩ | ⟨p', pv, k, he₁, rfl, hp⟩
+    · exact absurd rfl (hnf p i)
+    cases he₁
+    have hk₁ := memKeep_revealDead hrd
+    rcases h.norm_cases hp with hn | ⟨b₁, b₂, j, s, rfl, hadj, rfl, -, ⟨ha₂, -, hn⟩ | ⟨hd, hn⟩⟩
+    · rw [hn] at hl hrd
+      obtain ⟨V₁, hrd', h₁⟩ := h.revealDead (hpl _ _ h) hrd
+      obtain ⟨V₂, he', h₂, hk₂⟩ := ih h₁ (hb'.mono hk₁)
+      exact ⟨V₂, .fragDead (fun h' => hl ((h.livePtr _).mp h')) hrd' he', h₂, hk₁.trans hk₂⟩
+    · rw [hn] at hl
+      exact absurd (isAlive_of_aliveB ha₂) hl
+    · rw [hn] at hrd
+      obtain ⟨hnl, hrd', -, -, hdz⟩ := h.dead_up (s := s) hadj hd
+      obtain rfl := hdz _ hrd
+      obtain ⟨V₂, he', h₂, hk₂⟩ := ih h hb'
+      exact ⟨V₂, .fragDead hnl hrd' he', h₂, hk₂⟩
+  | @other m m' o bs hnf _ ih =>
+    intro V bsv h hb
+    cases hb with
+    | @cons _ ov _ bsv' ho hb' =>
+    rcases ho with ⟨rfl, -⟩ | ⟨p', pv, k, he₁, -, -⟩
+    · obtain ⟨V₂, he', h₂, hk₂⟩ := ih h hb'
+      exact ⟨V₂, .other hnf he', h₂, hk₂⟩
+    · exact absurd he₁ (hnf p' k)
+
+/-- **Fragments read as a pointer's bytes are revealed alike** in `M` and
+its view (`RevealFrags`). -/
+theorem MRel.revealFrags (hpl : PlIff K) {bs : List AByte} {M' : Mem} (he : RevealFrags M bs M') :
+    ∀ {V bsv}, MRel K M V → BytesRel K M bs bsv → ∃ V', RevealFrags V bsv V' ∧ MRel K M' V' ∧ MemKeep M M' := by
+  induction he with
+  | nil => intro V bsv h hb; cases hb; exact ⟨V, .nil, h, MemKeep.refl _⟩
+  | @fragLive m m₁ m₂ p i bs hl hpi _ ih =>
+    intro V bsv h hb
+    cases hb with
+    | @cons _ ov _ bsv' ho hb' =>
+    rcases ho with ⟨-, hnf⟩ | ⟨p', pv, k, he₁, rfl, hp⟩
+    · exact absurd rfl (hnf p i)
+    cases he₁
+    have hk₁ := memKeep_revealPtr hpi
+    rcases h.norm_cases hp with hn | ⟨b₁, b₂, j, s, rfl, hadj, rfl, -, ⟨ha₂, -, hn⟩ | ⟨hd, hn⟩⟩
+    · rw [hn] at hl hpi
+      obtain ⟨V₁, hpi', h₁⟩ := h.revealPtr (hpl _ _ h) hpi
+      obtain ⟨V₂, he', h₂, hk₂⟩ := ih h₁ (hb'.mono hk₁)
+      exact ⟨V₂, .fragLive ((h.livePtr _).mpr hl) hpi' he', h₂, hk₁.trans hk₂⟩
+    · rw [hn] at hpi
+      cases hpi with
+      | amb hx =>
+        obtain ⟨V₁, hx', h₁⟩ := h.reveal (hpl _ _ h) hx
+        obtain ⟨V₂, he', h₂, hk₂⟩ := ih h₁ (hb'.mono hk₁)
+        exact ⟨V₂, .fragLive ((h.isAlive b₂).mpr (isAlive_of_aliveB ha₂)) (.blk hx') he', h₂, hk₁.trans hk₂⟩
+    · rw [hn] at hpi
+      obtain ⟨hnl, hrd, -, hpz, -⟩ := h.dead_up (s := s) hadj hd
+      obtain rfl := hpz _ hpi
+      obtain ⟨V₂, he', h₂, hk₂⟩ := ih h hb'
+      exact ⟨V₂, .fragDead hnl hrd he', h₂, hk₂⟩
+  | @fragDead m m₁ m₂ p i bs hl hrd _ ih =>
+    intro V bsv h hb
+    cases hb with
+    | @cons _ ov _ bsv' ho hb' =>
+    rcases ho with ⟨-, hnf⟩ | ⟨p', pv, k, he₁, rfl, hp⟩
+    · exact absurd rfl (hnf p i)
+    cases he₁
+    have hk₁ := memKeep_revealDead hrd
+    rcases h.norm_cases hp with hn | ⟨b₁, b₂, j, s, rfl, hadj, rfl, -, ⟨ha₂, -, hn⟩ | ⟨hd, hn⟩⟩
+    · rw [hn] at hl hrd
+      obtain ⟨V₁, hrd', h₁⟩ := h.revealDead (hpl _ _ h) hrd
+      obtain ⟨V₂, he', h₂, hk₂⟩ := ih h₁ (hb'.mono hk₁)
+      exact ⟨V₂, .fragDead (fun h' => hl ((h.livePtr _).mp h')) hrd' he', h₂, hk₁.trans hk₂⟩
+    · rw [hn] at hl
+      exact absurd (isAlive_of_aliveB ha₂) hl
+    · rw [hn] at hrd
+      obtain ⟨hnl, hrd', -, -, hdz⟩ := h.dead_up (s := s) hadj hd
+      obtain rfl := hdz _ hrd
+      obtain ⟨V₂, he', h₂, hk₂⟩ := ih h hb'
+      exact ⟨V₂, .fragDead hnl hrd' he', h₂, hk₂⟩
+  | @other m m' o bs hnf _ ih =>
+    intro V bsv h hb
+    cases hb with
+    | @cons _ ov _ bsv' ho hb' =>
+    rcases ho with ⟨rfl, -⟩ | ⟨p', pv, k, he₁, -, -⟩
+    · obtain ⟨V₂, he', h₂, hk₂⟩ := ih h hb'
+      exact ⟨V₂, .other hnf he', h₂, hk₂⟩
+    · exact absurd he₁ (hnf p' k)
+
 end
 
 end VerifiedCC.Logic.VCG
