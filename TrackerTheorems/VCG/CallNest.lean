@@ -470,6 +470,222 @@ theorem Wrap.mem_trans {w w' w'' : Wrap} (h₁ : w' = w ∨ w' = w.settleCall) (
   · exact .inr rfl
   · exact .inr w.settleCall_idem
 
+/-! ### Pending stores under a wrapper -/
+
+/-- No pending store targets a protected block. -/
+def PendsOut (K : BlockId → Prop) (ps : List PendStore) : Prop := ∀ st ∈ ps, ¬ K st.blk
+
+theorem Wrap.plug_append : ∀ (w₁ w₂ : Wrap) (r : RExpr), Wrap.plug (w₁ ++ w₂) r = w₂.plug (w₁.plug r)
+  | [], _, _ => rfl
+  | f :: w₁, w₂, r => Wrap.plug_append w₁ w₂ (f.fill r)
+
+/-- A position of a plugged wrapper is a frame node or inside the plugged term. -/
+theorem Wrap.plug_split : ∀ (V : Wrap) {r r₀ x r' : RExpr}, Plug (V.plug r) r₀ x r' →
+    (∃ (V₁ : Wrap) (f : WFrame) (V₂ : Wrap), V = V₁ ++ f :: V₂ ∧ r₀ = f.fill (V₁.plug r) ∧ r' = V₂.plug x) ∨
+    ∃ r'', Plug r r₀ x r'' ∧ r' = V.plug r''
+  | [], _, _, _, _, h => .inr ⟨_, h, rfl⟩
+  | f :: V, r, r₀, x, r', h => by
+    rcases Wrap.plug_split V h with ⟨V₁, g, V₂, rfl, rfl, rfl⟩ | ⟨r'', hp, rfl⟩
+    · exact .inl ⟨f :: V₁, g, V₂, rfl, rfl, rfl⟩
+    · rcases f.plug_inv hp with ⟨rfl, rfl⟩ | ⟨r₁, hp₁, rfl⟩
+      · exact .inl ⟨[], f, V, rfl, rfl, rfl⟩
+      · exact .inr ⟨r₁, hp₁, rfl⟩
+
+theorem Wrap.plugRet_split : ∀ (V : Wrap) {r r₀ x r' : RExpr}, PlugRet (V.plug r) r₀ x r' →
+    (∃ (V₁ : Wrap) (f : WFrame) (V₂ : Wrap), V = V₁ ++ f :: V₂ ∧ r₀ = f.fill (V₁.plug r)) ∨ ∃ r'', PlugRet r r₀ x r''
+  | [], _, _, _, _, h => .inr ⟨_, h⟩
+  | f :: V, r, r₀, x, r', h => by
+    rcases Wrap.plugRet_split V h with ⟨V₁, g, V₂, rfl, rfl⟩ | ⟨r'', hp⟩
+    · exact .inl ⟨f :: V₁, g, V₂, rfl, rfl⟩
+    · rcases f.plugRet_inv hp with ⟨rfl, -⟩ | ⟨r₁, hp₁, -⟩
+      · exact .inl ⟨[], f, V, rfl, rfl⟩
+      · exact .inr ⟨r₁, hp₁⟩
+
+/-- No conflict in a wrapper over a value: its operator nodes have one kid. -/
+theorem Wrap.not_conflict_val (V : Wrap) {v : Val} {fp : Footprint} : ¬ ExprConflict (V.plug (.val v fp)) := by
+  rintro ⟨n, ty, kids, r', e', hp, hc⟩
+  rcases V.plug_split hp with ⟨V₁, g, V₂, -, he, -⟩ | ⟨r'', hp', -⟩
+  · cases g <;> simp only [WFrame.fill] at he <;> cases he <;>
+      (obtain ⟨i, j, ki, kj, hij, hi, hj, -⟩ := hc.of_unseq
+       rw [List.getElem?_eq_some_iff] at hi hj
+       obtain ⟨hi, -⟩ := hi; obtain ⟨hj, -⟩ := hj
+       simp at hi hj; omega)
+  · cases (plug_val hp').1
+
+/-- A frame over a pending store steps only by lifting it out, and only if the frame lets it. -/
+theorem WFrame.red_fill_pend {X : Ctx} {f : WFrame} {st : PendStore} {e x : RExpr} {m m' : Mem} (hf : f.NoPend)
+    (h : Red X (f.fill (.pend st e)) m x m') : f.Lifts ∧ x = .pend st (f.fill e) ∧ m' = m := by
+  cases f <;> (first | exact (hf _ rfl).elim | skip) <;> simp only [WFrame.fill] at h <;> cases h <;>
+    first
+    | exact ⟨trivial, rfl, rfl⟩
+    | (simp_all [liftThrough, RExpr.done]; done)
+    | skip
+
+/-- A measure of the pending frames: each counts the frames outside it. -/
+def Wrap.pm : Wrap → Nat
+  | [] => 0
+  | .pend _ :: w => w.length + 1 + Wrap.pm w
+  | _ :: w => Wrap.pm w
+
+theorem Wrap.pm_fire : ∀ (V₁ : Wrap) (st : PendStore) (V₂ : Wrap), Wrap.pm (V₁ ++ V₂) < Wrap.pm (V₁ ++ .pend st :: V₂)
+  | [], st, V₂ => by simp [Wrap.pm]
+  | f :: V₁, st, V₂ => by
+    have := Wrap.pm_fire V₁ st V₂
+    cases f <;> simp [Wrap.pm] at this ⊢ <;> omega
+
+theorem Wrap.pm_lift {g : WFrame} (hg : g.NoPend) (st : PendStore) (V₂ : Wrap) : ∀ V₁ : Wrap,
+    Wrap.pm (V₁ ++ g :: .pend st :: V₂) < Wrap.pm (V₁ ++ .pend st :: g :: V₂)
+  | [] => by cases g <;> first | exact absurd rfl (hg _) | (simp [Wrap.pm]; try omega)
+  | f :: V₁ => by
+    have := Wrap.pm_lift hg st V₂ V₁
+    cases f <;> simp [Wrap.pm] at this ⊢ <;> omega
+
+/-- Firing a pending frame of `w'` removes its store from the list. -/
+theorem Wrap.PendIn.fire : ∀ (V₁ : Wrap) {w : Wrap} {ps : List PendStore} {st : PendStore} {V₂ : Wrap},
+    w.PendFree → Wrap.PendIn w ps (V₁ ++ .pend st :: V₂) →
+    ∃ i, ps[i]? = some st ∧ Wrap.PendIn w (ps.eraseIdx i) (V₁ ++ V₂)
+  | [], w, ps, st, V₂, hw, h => by
+    simp only [List.nil_append] at h ⊢
+    cases h with
+    | nil => exact (hw st (by simp)).elim
+    | pend _ h => exact ⟨0, rfl, h⟩
+    | lift _ _ _ => exact (hw st (by simp)).elim
+  | g :: V₁, w, ps, st, V₂, hw, h => by
+    simp only [List.cons_append] at h ⊢
+    cases h with
+    | nil => exact (hw st (by simp)).elim
+    | pend st' h =>
+      obtain ⟨i, hi, h'⟩ := Wrap.PendIn.fire V₁ hw h
+      exact ⟨i + 1, by simpa using hi, by simpa using Wrap.PendIn.pend st' h'⟩
+    | lift _ hf h =>
+      obtain ⟨i, hi, h'⟩ := Wrap.PendIn.fire V₁ hw.tail h
+      exact ⟨i, hi, .lift _ hf h'⟩
+
+/-- Lifting a pending frame out of a frame that lets it keeps the list. -/
+theorem Wrap.PendIn.liftOver {g : WFrame} (hg : g.Lifts) (hgp : g.NoPend) {st : PendStore} {V₂ : Wrap} :
+    ∀ (V₁ : Wrap) {w : Wrap} {ps : List PendStore}, w.PendFree → Wrap.PendIn w ps (V₁ ++ .pend st :: g :: V₂) →
+    Wrap.PendIn w ps (V₁ ++ g :: .pend st :: V₂)
+  | [], w, ps, hw, h => by
+    simp only [List.nil_append] at h ⊢
+    cases h with
+    | nil => exact (hw st (by simp)).elim
+    | pend _ h =>
+      cases h with
+      | nil => exact .lift g hg (.pend st (.nil _))
+      | pend st' _ => exact (hgp st' rfl).elim
+      | lift _ _ h => exact .lift g hg (.pend st h)
+    | lift _ _ _ => exact (hw st (by simp)).elim
+  | f :: V₁, w, ps, hw, h => by
+    simp only [List.cons_append] at h ⊢
+    cases h with
+    | nil => exact (hw st (by simp)).elim
+    | pend st' h => exact .pend st' (Wrap.PendIn.liftOver hg hgp V₁ hw (by simpa using h))
+    | lift _ hf h => exact .lift _ hf (Wrap.PendIn.liftOver hg hgp V₁ hw.tail (by simpa using h))
+
+/-- The innermost frame that is not a pending store is the wrapper's first. -/
+theorem Wrap.PendIn.head {f g : WFrame} {wr V : Wrap} {ps : List PendStore} (hg : g.NoPend)
+    (h : Wrap.PendIn (f :: wr) ps (g :: V)) : g = f ∧ Wrap.PendIn wr ps V ∧ (¬ f.Lifts → ps = [] ∧ V = wr) := by
+  cases h with
+  | nil => exact ⟨rfl, .nil _, fun _ => ⟨rfl, rfl⟩⟩
+  | pend st _ => exact (hg st rfl).elim
+  | lift _ hl h => exact ⟨rfl, h, fun hn => (hn hl).elim⟩
+
+theorem Wrap.PendIn.nil_eq {w ps V} (h : Wrap.PendIn w ps V) : w = [] → V = ps.map .pend := by
+  induction h with
+  | nil w => intro h; subst h; rfl
+  | pend st _ ih => intro h; simp [ih h]
+  | lift f _ _ _ => intro h; cases h
+
+theorem perm_eraseIdx {ps : List PendStore} {i : Nat} {st : PendStore} (h : ps[i]? = some st) :
+    ps.Perm (st :: ps.eraseIdx i) := by
+  induction ps generalizing i with
+  | nil => simp at h
+  | cons p ps ih =>
+    cases i with
+    | zero => simp at h; subst h; simp
+    | succ i =>
+      simp at h
+      simpa using ((ih h).cons p).trans (List.Perm.swap st p _)
+
+/-- Firing in any order: the list may be permuted. -/
+theorem PendsFired.perm {ps : List PendStore} {M M' : Mem} (h : PendsFired ps M M') :
+    ∀ {qs : List PendStore}, qs.Perm ps → PendsFired qs M M' := by
+  induction h with
+  | nil => intro qs hq; rw [List.Perm.eq_nil hq]; exact .nil _
+  | fire i st hi hb ha _ ih =>
+    intro qs hq
+    obtain ⟨j, hj⟩ := List.mem_iff_getElem?.mp (hq.mem_iff.mpr (List.mem_of_getElem? hi))
+    exact .fire j st hj hb ha (ih (((perm_eraseIdx hj).symm.trans (hq.trans (perm_eraseIdx hi))).cons_inv))
+
+theorem PendsLive.fire {ps : List PendStore} {M : Mem} {i : Nat} {st : PendStore} {blk : Block}
+    (h : PendsLive ps M) (hb : M.blocks st.blk = some blk) :
+    PendsLive (ps.eraseIdx i) (M.update st.blk (Mem.setBytes blk st.off st.bytes)) := by
+  intro st' hm
+  obtain ⟨blk', hb', ha'⟩ := h st' (List.mem_of_mem_eraseIdx hm)
+  by_cases he : st'.blk = st.blk
+  · rw [he, hb] at hb'; cases hb'
+    exact ⟨Mem.setBytes blk st.off st.bytes, by simp [Mem.update, he], by simpa [Mem.setBytes] using ha'⟩
+  · exact ⟨blk', by simp [Mem.update, he, hb'], ha'⟩
+
+theorem PendsOut.fire {K : BlockId → Prop} {ps : List PendStore} {i : Nat} (h : PendsOut K ps) :
+    PendsOut K (ps.eraseIdx i) := fun st hm => h st (List.mem_of_mem_eraseIdx hm)
+
+theorem kept_fire {K : BlockId → Prop} {M : Mem} {st : PendStore} {blk : Block} (hb : M.blocks st.blk = some blk)
+    (hk : ¬ K st.blk) : Kept K M (M.update st.blk (Mem.setBytes blk st.off st.bytes)) :=
+  Kept.update hb rfl fun h => absurd h hk
+
+/-- A pending store to a live block is inert (its step, `pendFire`, is made in every memory
+the reveals leave). -/
+theorem inert_pend {L : Linked} {a : Act} {m : Mem} {st : PendStore} {e : RExpr} {blk : Block}
+    (hb : m.blocks st.blk = some blk) (ha : blk.alive) : Inert L a m (.pend st e) := by
+  have hfire : ∀ m₁, Mem.RevealMore m m₁ → ∃ r' m', Red ⟨L, a⟩ (.pend st e) m₁ r' m' := by
+    intro m₁ hr
+    rcases (shapeLE_revealMore hr st.blk).core with ⟨-, h₂⟩ | ⟨blk₁, blk', h₁, h₂, -, -, e3, -, -, -⟩
+    · rw [hb] at h₂; cases h₂
+    · rw [hb] at h₂; cases h₂
+      exact ⟨_, _, .pendFire h₁ (by rw [e3]; exact ha)⟩
+  exact {
+    notBuiltin := rfl
+    notCall := by intros; simp
+    notVol := by intro _ _ _ _ h; cases h
+    notVolRedex := by simp [VolRedex]
+    notAtomic := by intro _ _ _ _ _ h; cases h
+    notAtomicVol := by intro _ _ _ _ _ h; cases h
+    notAtomicRedex := by simp [AtomicRedex]
+    notAtomicUBSome := by intro _ _ h; cases h
+    notAgg := by intros; simp_all
+    notStmtExpr := by intros; simp
+    notVolRMW := by intro _ _ _ _ _ _ _ h; cases h
+    notVolRMWRedex := by simp [VolRMWRedex]
+    notUB := by
+      intro hu
+      cases hu with
+      | placed hrm _ hn => exact hn (hfire _ hrm)
+      | picked _ hrc => obtain ⟨_, _, _, _, hrt, -⟩ := hrc; simp [readTarget] at hrt
+      | volObj hacc => simp [accessed] at hacc
+      | nullptrAccess hn => simp [NullptrRedex] at hn
+      | bitField _ hbf => cases hbf
+      | volBitField hba => simp [bfAccessed] at hba
+      | volAgg hacc => simp [accessed] at hacc
+      | volVa hva => simp [vaAccessed] at hva
+    slice := fun _ => hfire _ .refl }
+
+/-- Every position of a wrapper with pending stores over a value is inert. -/
+theorem pendsVal_inert {L : Linked} {a : Act} {f : WFrame} {wr : Wrap} (hwf : Wrap.PendFree (f :: wr))
+    {v : Val} {fp : Footprint} {M : Mem} (hin₀ : Inert L a M (f.fill (.val v fp))) {V : Wrap}
+    {ps : List PendStore} (hP : Wrap.PendIn (f :: wr) ps V) (hlv : PendsLive ps M) {V₁ : Wrap} {h : WFrame}
+    {V₂ : Wrap} (he : V = V₁ ++ h :: V₂) : Inert L a M (h.fill (V₁.plug (.val v fp))) := by
+  subst he
+  by_cases hh : h.NoPend
+  · rcases List.eq_nil_or_concat V₁ with rfl | ⟨V₀, h₀, rfl⟩
+    · obtain ⟨rfl, -⟩ := Wrap.PendIn.head hh hP
+      exact hin₀
+    · exact WFrame.inert_fill hh (by rw [List.concat_eq_append, Wrap.plug_append]; exact WFrame.fill_done _ _)
+  · obtain ⟨st, rfl⟩ : ∃ st, h = .pend st := by simpa [WFrame.NoPend] using hh
+    obtain ⟨i, hi, -⟩ := Wrap.PendIn.fire V₁ hwf hP
+    obtain ⟨blk, hb, ha⟩ := hlv st (List.mem_of_getElem? hi)
+    exact inert_pend hb ha
+
 /-- **`A` evaluates to an integer under any wrapper**: from `w.plug (.src A)` with `Pre`, every
 run reaches `w'.plug (.val (.int z) fp)`, where `w'` is `w` or `w.settleCall` with the stores
 `ps` still pending inserted (`Wrap.PendIn`), with `P z ps` of the memory (before those stores)
@@ -503,6 +719,305 @@ theorem reach_wsrc {w : Wrap} {e : Ast.Expr} {ty : QualType} {cat : ValueCat} {l
   · obtain ⟨rfl, rfl⟩ := plug_src hp
     obtain ⟨rfl, rfl⟩ := hu _ _ hr
     exact h (hIK.same rfl rfl hI)
+
+/-- **A value under a wrapper with pending stores** (`Wrap.PendIn` over `f :: wr`): every run
+fires the stores or lifts them out through the frames that let them, in any order, until the
+redex `f.fill (.val v fp)` steps; `hk` takes it from there, with the stores fired (`psf`) and
+those still pending (`ps₁`). -/
+theorem reach_pendsVal (hIK : IKeep I K) {f : WFrame} {wr : Wrap} (hf : f.NoPend) (hwr : wr.PendFree)
+    {v : Val} {fp : Footprint} {c : ExprCont} {k : Cont} {stk : List Frame} (hc : NotAsm c)
+    (hin₀ : ∀ m, Inert L a m (f.fill (.val v fp)))
+    (hex₀ : ∀ m, ∃ r' m', Red ⟨L, a⟩ (f.fill (.val v fp)) m r' m') :
+    ∀ (V : Wrap) (ps : List PendStore) (M : Mem) (log : List Event),
+    Wrap.PendIn (f :: wr) ps V → PendsLive ps M → PendsOut K ps →
+    (∀ (ps₁ : List PendStore) (V₂ : Wrap) (M₁ : Mem) (psf : List PendStore) (r' : RExpr) (m' : Mem),
+      Wrap.PendIn (f :: wr) ps₁ (f :: V₂) → ps.Perm (psf ++ ps₁) → PendsFired psf M M₁ →
+      Red ⟨L, a⟩ (f.fill (.val v fp)) M₁ r' m' → I (.expr (V₂.plug (f.fill (.val v fp))) c k a stk M₁, log) →
+      Reach (openLTS L E) I W Q (.expr (V₂.plug r') c k a stk m', log)) →
+    I (.expr (V.plug (.val v fp)) c k a stk M, log) →
+    Reach (openLTS L E) I W Q (.expr (V.plug (.val v fp)) c k a stk M, log) := by
+  have hwf : Wrap.PendFree (f :: wr) := hwr.cons hf
+  intro V
+  induction hμ : V.pm using Nat.strongRecOn generalizing V with
+  | _ n ih =>
+  intro ps M log hP hlv hko hk hI
+  obtain ⟨g, V', rfl⟩ : ∃ g V', V = g :: V' := by
+    cases V with
+    | nil => cases hP
+    | cons g V' => exact ⟨g, V', rfl⟩
+  have hd : (Wrap.plug (g :: V') (.val v fp)).done = none := Wrap.plug_done V' (WFrame.fill_done g _)
+  have hnc := Wrap.not_conflict_val (g :: V') (v := v) (fp := fp)
+  have hin : ∀ r₀ x r', Plug (Wrap.plug (g :: V') (.val v fp)) r₀ x r' → Inert L a M r₀ := by
+    intro r₀ x r' hp
+    rcases Wrap.plug_split _ hp with ⟨V₁, h, V₂, he, rfl, -⟩ | ⟨r'', hp', -⟩
+    · exact pendsVal_inert hwf (hin₀ M) hP hlv he
+    · obtain ⟨rfl, -⟩ := plug_val hp'; exact inert_val
+  have hinR : ∀ r₀ x r', PlugRet (Wrap.plug (g :: V') (.val v fp)) r₀ x r' → Inert L a M r₀ := by
+    intro r₀ x r' hp
+    rcases Wrap.plugRet_split _ hp with ⟨V₁, h, V₂, he, rfl⟩ | ⟨r'', hp'⟩
+    · exact pendsVal_inert hwf (hin₀ M) hP hlv he
+    · obtain ⟨rfl, -⟩ := plugRet_val hp'; exact inert_val
+  have hex : ∃ s', Step L E log (.expr (Wrap.plug (g :: V') (.val v fp)) c k a stk M) none s' := by
+    by_cases hg : g.NoPend
+    · obtain ⟨rfl, -⟩ := Wrap.PendIn.head hg hP
+      obtain ⟨r', m', hr⟩ := hex₀ M
+      exact step_of_red hnc (hin₀ M).notBuiltin (Wrap.plug_lift V' .here) hr
+    · obtain ⟨st, rfl⟩ : ∃ st, g = .pend st := by simpa [WFrame.NoPend] using hg
+      obtain ⟨i, hi, -⟩ := Wrap.PendIn.fire [] hwf hP
+      obtain ⟨blk, hb, ha⟩ := hlv st (List.mem_of_getElem? hi)
+      exact step_of_red hnc rfl (Wrap.plug_lift V' .here) (.pendFire hb ha)
+  refine reach_silent hI hex (fun l s hs => (step_inert hin hinR hnc hd hc hs).1) fun s hs => ?_
+  obtain ⟨-, r₀, x, r', m', hp, hr, rfl⟩ := step_inert hin hinR hnc hd hc hs
+  rcases Wrap.plug_split _ hp with ⟨V₁, h, V₂, he, rfl, rfl⟩ | ⟨r'', hp', -⟩
+  rotate_left
+  · obtain ⟨rfl, -⟩ := plug_val hp'; cases hr
+  rw [he] at hP hμ
+  by_cases hh : h.NoPend
+  · rcases List.eq_nil_or_concat V₁ with rfl | ⟨V₀, h₀, rfl⟩
+    · obtain ⟨rfl, -⟩ := Wrap.PendIn.head hh hP
+      exact hk ps V₂ M [] x m' hP (by simp) (.nil M) hr (by rw [he] at hI; exact hI)
+    · rw [List.concat_eq_append] at hP hμ hr
+      rw [Wrap.plug_append] at hr
+      by_cases hh₀ : h₀.NoPend
+      · exact (WFrame.red_fill hh (WFrame.fill_done _ _) (WFrame.fill_notPend hh₀ _) hr).elim
+      · obtain ⟨st, rfl⟩ : ∃ st, h₀ = .pend st := by simpa [WFrame.NoPend] using hh₀
+        obtain ⟨hl, rfl, hm⟩ := WFrame.red_fill_pend hh hr
+        subst m'
+        have hP' := Wrap.PendIn.liftOver hl hh V₀ hwf (by simpa using hP)
+        have hlt := Wrap.pm_lift hh st V₂ V₀
+        have heq : V₂.plug (.pend st (h.fill (Wrap.plug V₀ (.val v fp)))) =
+            Wrap.plug (V₀ ++ h :: .pend st :: V₂) (.val v fp) := by
+          rw [Wrap.plug_append]; rfl
+        rw [heq]
+        rw [he] at hI
+        refine ih _ (by simp only [List.append_assoc, List.cons_append, List.nil_append] at hμ; omega) _ rfl ps M log
+          hP' hlv hko hk (hIK.same (s := .expr (Wrap.plug (V₀.concat (WFrame.pend st) ++ h :: V₂) (.val v fp)) c k a stk M)
+            rfl rfl hI)
+  · obtain ⟨st, rfl⟩ : ∃ st, h = .pend st := by simpa [WFrame.NoPend] using hh
+    simp only [WFrame.fill] at hr
+    cases hr with
+    | pendFire hb ha =>
+      obtain ⟨i, hi, hP'⟩ := Wrap.PendIn.fire V₁ hwf hP
+      have hlt := Wrap.pm_fire V₁ st V₂
+      have heq : V₂.plug (V₁.plug (.val v fp)) = Wrap.plug (V₁ ++ V₂) (.val v fp) := (Wrap.plug_append _ _ _).symm
+      rw [heq]
+      have hst : st ∈ ps := List.mem_of_getElem? hi
+      refine ih _ (by omega) _ rfl (ps.eraseIdx i) _ log hP' (hlv.fire hb) hko.fire ?_
+        (hIK _ _ log M _ rfl rfl (kept_fire hb (hko st hst)) (by rw [he] at hI; exact hI))
+      intro ps₁ V₃ M₁ psf r'' m'' h1 hperm hpf hr' hI''
+      exact hk ps₁ V₃ M₁ (st :: psf) r'' m'' h1 ((perm_eraseIdx hi).trans (hperm.cons st))
+        (.fire 0 st rfl hb ha hpf) hr' hI''
+
+/-- **The stores still pending at the root** are made, in any order, before the value is used. -/
+theorem reach_firePends_aux (hIK : IKeep I K) {v : Val} {fp : Footprint} {c : ExprCont} {k : Cont}
+    {stk : List Frame} (hc : NotAsm c) : ∀ (V : Wrap) (ps : List PendStore) (M : Mem) (log : List Event),
+    PendsLive ps M → PendsOut K ps →
+    (∀ M₁, PendsFired ps M M₁ → I (.expr (.val v fp) c k a stk M₁, log) →
+      Reach (openLTS L E) I W Q (.expr (.val v fp) c k a stk M₁, log)) →
+    Wrap.PendIn [] ps V → I (.expr (V.plug (.val v fp)) c k a stk M, log) →
+    Reach (openLTS L E) I W Q (.expr (V.plug (.val v fp)) c k a stk M, log) := by
+  intro V
+  induction hμ : V.length using Nat.strongRecOn generalizing V with
+  | _ n ih =>
+  intro ps M log hlv hko h hP hI
+  have hV := hP.nil_eq rfl
+  have hall : ∀ g ∈ V, ∃ st, g = .pend st ∧ st ∈ ps := by
+    intro g hg; rw [hV] at hg; simp at hg; obtain ⟨st, hst, rfl⟩ := hg; exact ⟨st, rfl, hst⟩
+  have hwf : Wrap.PendFree [] := Wrap.PendFree.nil
+  cases V with
+  | nil =>
+    obtain rfl : ps = [] := by simpa using hV.symm
+    exact h M (.nil M) hI
+  | cons g V' =>
+  have hd : (Wrap.plug (g :: V') (.val v fp)).done = none := Wrap.plug_done V' (WFrame.fill_done g _)
+  have hnc := Wrap.not_conflict_val (g :: V') (v := v) (fp := fp)
+  have hpos : ∀ (V₁ : Wrap) (h : WFrame) (V₂ : Wrap), g :: V' = V₁ ++ h :: V₂ →
+      Inert L a M (h.fill (V₁.plug (.val v fp))) := by
+    intro V₁ h V₂ he
+    obtain ⟨st, rfl, hst⟩ := hall h (by rw [he]; simp)
+    obtain ⟨blk, hb, ha⟩ := hlv st hst
+    exact inert_pend hb ha
+  have hin : ∀ r₀ x r', Plug (Wrap.plug (g :: V') (.val v fp)) r₀ x r' → Inert L a M r₀ := by
+    intro r₀ x r' hp
+    rcases Wrap.plug_split _ hp with ⟨V₁, h, V₂, he, rfl, -⟩ | ⟨r'', hp', -⟩
+    · exact hpos V₁ h V₂ he
+    · obtain ⟨rfl, -⟩ := plug_val hp'; exact inert_val
+  have hinR : ∀ r₀ x r', PlugRet (Wrap.plug (g :: V') (.val v fp)) r₀ x r' → Inert L a M r₀ := by
+    intro r₀ x r' hp
+    rcases Wrap.plugRet_split _ hp with ⟨V₁, h, V₂, he, rfl⟩ | ⟨r'', hp'⟩
+    · exact hpos V₁ h V₂ he
+    · obtain ⟨rfl, -⟩ := plugRet_val hp'; exact inert_val
+  have hex : ∃ s', Step L E log (.expr (Wrap.plug (g :: V') (.val v fp)) c k a stk M) none s' := by
+    obtain ⟨st, rfl, hst⟩ := hall g (by simp)
+    obtain ⟨blk, hb, ha⟩ := hlv st hst
+    exact step_of_red hnc rfl (Wrap.plug_lift V' .here) (.pendFire hb ha)
+  refine reach_silent hI hex (fun l s hs => (step_inert hin hinR hnc hd hc hs).1) fun s hs => ?_
+  obtain ⟨-, r₀, x, r', m', hp, hr, rfl⟩ := step_inert hin hinR hnc hd hc hs
+  rcases Wrap.plug_split _ hp with ⟨V₁, h, V₂, he, rfl, rfl⟩ | ⟨r'', hp', -⟩
+  rotate_left
+  · obtain ⟨rfl, -⟩ := plug_val hp'; cases hr
+  obtain ⟨st, rfl, hst⟩ := hall h (by rw [he]; simp)
+  simp only [WFrame.fill] at hr
+  cases hr with
+  | pendFire hb ha =>
+    rw [he] at hP hμ
+    obtain ⟨i, hi, hP'⟩ := Wrap.PendIn.fire V₁ hwf hP
+    have heq : V₂.plug (V₁.plug (.val v fp)) = Wrap.plug (V₁ ++ V₂) (.val v fp) := (Wrap.plug_append _ _ _).symm
+    rw [heq]
+    refine ih _ (by simp at hμ ⊢; omega) _ rfl (ps.eraseIdx i) _ log (hlv.fire hb) hko.fire ?_ hP'
+      (hIK _ _ log M _ rfl rfl (kept_fire hb (hko st hst)) (by rw [he] at hI; exact hI))
+    intro M₁ hpf hI'
+    exact h M₁ (.fire i st hi hb ha hpf) hI'
+
+/-- **Top level**: the stores still pending at the root are made before the value is used. -/
+theorem reach_firePends {ps : List PendStore} {M : Mem} {v : Val} {fp : Footprint} {c : ExprCont} {k : Cont}
+    {stk : List Frame} {log : List Event} {w' : Wrap} (hIK : IKeep I K) (hlive : PendsLive ps M)
+    (hK : PendsOut K ps) (hc : NotAsm c)
+    (h : ∀ M₁, PendsFired ps M M₁ → I (.expr (.val v fp) c k a stk M₁, log) →
+      Reach (openLTS L E) I W Q (.expr (.val v fp) c k a stk M₁, log))
+    (hw : Wrap.PendIn [] ps w') (hI : I (.expr (w'.plug (.val v fp)) c k a stk M, log)) :
+    Reach (openLTS L E) I W Q (.expr (w'.plug (.val v fp)) c k a stk M, log) :=
+  reach_firePends_aux hIK hc w' ps M log hlive hK h hw hI
+
+/-- **The right operand of `&&` or `||`** in its sequenced frame: `B` runs, then its stores are
+fired or lifted out of the frame, in any order, and the frame takes `B`'s truth value. -/
+theorem reach_logB (hIK : IKeep I K) {n : ExprNode} (hn : (∃ a b, n = .logAnd a b) ∨ ∃ a b, n = .logOr a b)
+    {ty : QualType} {fp₀ : Footprint} {B : Ast.Expr} {w' : Wrap} (hw'f : w'.PendFree) {c : ExprCont} {k : Cont}
+    {stk : List Frame} (hc : NotAsm c) (hstk : Internal stk) {M₂ : Mem} {log₁ : List Event}
+    {PB' : Int → List PendStore → Mem → List Event → Prop}
+    (hB : OpReach L E I W Q a B (fun M' log' => M' = M₂ ∧ log' = log₁) PB')
+    (hliveB : ∀ y psB MB log', PB' y psB MB log' → PendsLive psB MB ∧ PendsOut K psB)
+    (hI : I (.expr (w'.plug (.seqd n ty fp₀ (.src B))) c k a stk M₂, log₁))
+    (hfin : ∀ (w'' : Wrap) (ps₁ : List PendStore) (V₂ : Wrap) (y : Int) (psB : List PendStore) (MB : Mem)
+      (psf : List PendStore) (M₃ : Mem) (log' : List Event) (fp' : Footprint),
+      (w'' = w' ∨ w'' = w'.settleCall) → Wrap.PendIn w'' ps₁ V₂ →
+      PB' y psB MB log' → psB.Perm (psf ++ ps₁) → PendsFired psf MB M₃ →
+      I (.expr (V₂.plug (.val (.int (if y ≠ 0 then 1 else 0)) fp')) c k a stk M₃, log') →
+      Reach (openLTS L E) I W Q (.expr (V₂.plug (.val (.int (if y ≠ 0 then 1 else 0)) fp')) c k a stk M₃, log')) :
+    Reach (openLTS L E) I W Q (.expr (w'.plug (.seqd n ty fp₀ (.src B))) c k a stk M₂, log₁) := by
+  have hsn : SeqNode n := by rcases hn with ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ <;> trivial
+  have hfS : WFrame.NoPend (.seqd n ty fp₀ hsn) := fun _ h => by cases h
+  refine hB (.seqd n ty fp₀ hsn :: w') c k stk M₂ log₁ hc hstk (hw'f.cons hfS) ⟨rfl, rfl⟩ hI ?_
+  intro w₂ psB V hw₂ hPB' y fp' MB logB hPB hIB
+  obtain ⟨fp₂, w'', hw'', rfl⟩ : ∃ fp₂ w'', (w'' = w' ∨ w'' = w'.settleCall) ∧
+      w₂ = .seqd n ty fp₂ hsn :: w'' := by
+    rcases hw₂ with rfl | rfl
+    · exact ⟨_, w', .inl rfl, rfl⟩
+    · exact ⟨_, w'.settleCall, .inr rfl, rfl⟩
+  have hw''f : w''.PendFree := by rcases hw'' with h | h <;> rw [h] <;> first | exact hw'f | exact hw'f.settleCall
+  have hex₂ : ∀ m₁, ∃ r' m', Red ⟨L, a⟩ (.seqd n ty fp₂ (.val (.int y) fp')) m₁ r' m' :=
+    fun _ => ⟨_, _, .logR hn (t := y != 0) (by simp [truth])⟩
+  obtain ⟨hlvB, hkoB⟩ := hliveB _ _ _ _ hPB
+  refine reach_pendsVal hIK (fun _ h => by cases h) hw''f hc (fun _ => inert_logSeqd hn hex₂) hex₂ V psB MB logB hPB'
+    hlvB hkoB ?_ hIB
+  intro ps₁ V₂ M₃ psf r' m' hP₁ hperm hpf₃ hr hI₃
+  obtain ⟨-, hP₂, -⟩ := Wrap.PendIn.head (fun _ h => by cases h) hP₁
+  obtain ⟨rfl, hm⟩ := red_logR hn hr
+  subst m'
+  have hy : (if (y != 0) = true then (1 : Int) else 0) = if y ≠ 0 then 1 else 0 := by
+    by_cases hy : y = 0 <;> simp [hy]
+  rw [hy]
+  exact hfin w'' ps₁ V₂ y psB MB psf M₃ logB _ hw'' hP₂ hPB hperm hpf₃ (hIK.same rfl rfl hI₃)
+
+/-- **`A && B`** (C17 6.5.13p3-4). `A`'s pending stores are made before the sequence point
+(they cannot lift past `andL`), so they must be live; `B` starts in any memory they leave. -/
+theorem reach_andG {A B : Ast.Expr} {ty : QualType} {cat : ValueCat} {l : SrcPos}
+    {Pre : Mem → List Event → Prop} {PA : Int → List PendStore → Mem → List Event → Prop}
+    {PB : Mem → List Event → Int → List PendStore → Mem → List Event → Prop}
+    (hIK : IKeep I K)
+    (hA : OpReach L E I W Q a A Pre PA)
+    (hlive : ∀ z ps M log, PA z ps M log → PendsLive ps M ∧ PendsOut K ps)
+    (hB : ∀ z ps M log M₁, PA z ps M log → PendsFired ps M M₁ → z ≠ 0 →
+      OpReach L E I W Q a B (fun M' log' => M' = M₁ ∧ log' = log) (PB M₁ log))
+    (hliveB : ∀ M₁ log₁ y psB MB log', PB M₁ log₁ y psB MB log' → PendsLive psB MB ∧ PendsOut K psB) :
+    OpReach L E I W Q a (.mk (.logAnd A B) ty cat l) Pre fun r ps' M' log' =>
+      (∃ ps M, PA 0 ps M log' ∧ PendsFired ps M M' ∧ ps' = [] ∧ r = 0) ∨
+      ∃ z ps M M₁ log₁ y psB MB psf, PA z ps M log₁ ∧ PendsFired ps M M₁ ∧ z ≠ 0 ∧
+        PB M₁ log₁ y psB MB log' ∧ psB.Perm (psf ++ ps') ∧ PendsFired psf MB M' ∧
+        r = if y ≠ 0 then 1 else 0 := by
+  intro w c k stk M log hc hstk hw hpre hI hcont
+  refine reach_wsrc (n := .logAnd A B) (A := A) rfl rfl (by intros; simp) (fun _ _ h => red_logAnd_src h) hw hc hIK hI
+    fun hI₀ => ?_
+  have hfA : WFrame.NoPend (.andL A B ty) := fun _ h => by cases h
+  refine hA (.andL A B ty :: w) c k stk M log hc hstk (hw.cons hfA) hpre hI₀ ?_
+  intro w₁ ps V hw₁ hPV z fp M₁ log₁ hPA hI₁
+  obtain ⟨w', hw', rfl⟩ : ∃ w', (w' = w ∨ w' = w.settleCall) ∧ w₁ = .andL A B ty :: w' := by
+    rcases hw₁ with rfl | rfl
+    · exact ⟨w, .inl rfl, rfl⟩
+    · exact ⟨w.settleCall, .inr rfl, rfl⟩
+  have hw'f : w'.PendFree := by rcases hw' with h | h <;> rw [h] <;> first | exact hw | exact hw.settleCall
+  have hex : ∀ m₁, ∃ r' m', Red ⟨L, a⟩ (.op (.logAnd A B) ty [.val (.int z) fp]) m₁ r' m' :=
+    fun _ => ⟨_, _, .logAndL (t := z != 0) (by simp [truth])⟩
+  obtain ⟨hlv, hko⟩ := hlive z ps M₁ log₁ hPA
+  refine reach_pendsVal hIK hfA hw'f hc (fun _ => inert_logOp (.inl ⟨_, _, rfl⟩) hex (by simp)) hex V ps M₁ log₁
+    hPV hlv hko ?_ hI₁
+  intro ps₁ V₂ M₂ psf r' m' hP₁ hperm hpf hr hI₂
+  obtain ⟨-, -, hnl⟩ := Wrap.PendIn.head hfA hP₁
+  obtain ⟨rfl, hV⟩ := hnl (by simp [WFrame.Lifts])
+  subst V₂
+  have hpf' : PendsFired ps M₁ M₂ := hpf.perm (by simpa using hperm)
+  obtain ⟨rfl, hm⟩ := red_logAnd_val hr
+  subst m'
+  by_cases hz : z = 0
+  · subst hz
+    simp only [bne_self_eq_false, Bool.false_eq_true, ↓reduceIte]
+    exact hcont w' [] w' hw' (.nil w') 0 _ M₂ log₁ (.inl ⟨ps, M₁, hPA, hpf', rfl, rfl⟩) (hIK.same rfl rfl hI₂)
+  · have hz' : (z != 0) = true := by simpa using hz
+    simp only [hz', ↓reduceIte]
+    refine reach_logB hIK (.inl ⟨_, _, rfl⟩) hw'f hc hstk (hB z ps M₁ log₁ M₂ hPA hpf' hz)
+      (fun y psB MB log' h => hliveB _ _ _ _ _ _ h) (hIK.same rfl rfl hI₂) ?_
+    intro w'' ps₁ V₂ y psB MB psf M₃ log' fp' hw'' hP₂ hPB hperm hpf₃ hI₃
+    exact hcont w'' ps₁ V₂ (Wrap.mem_trans hw' hw'') hP₂ _ _ M₃ log'
+      (.inr ⟨z, ps, M₁, M₂, log₁, y, psB, MB, psf, hPA, hpf', hz, hPB, hperm, hpf₃, rfl⟩) hI₃
+
+/-- **`A || B`** (C17 6.5.14p3-4): the same with the branches exchanged. -/
+theorem reach_orG {A B : Ast.Expr} {ty : QualType} {cat : ValueCat} {l : SrcPos}
+    {Pre : Mem → List Event → Prop} {PA : Int → List PendStore → Mem → List Event → Prop}
+    {PB : Mem → List Event → Int → List PendStore → Mem → List Event → Prop}
+    (hIK : IKeep I K)
+    (hA : OpReach L E I W Q a A Pre PA)
+    (hlive : ∀ z ps M log, PA z ps M log → PendsLive ps M ∧ PendsOut K ps)
+    (hB : ∀ ps M log M₁, PA 0 ps M log → PendsFired ps M M₁ →
+      OpReach L E I W Q a B (fun M' log' => M' = M₁ ∧ log' = log) (PB M₁ log))
+    (hliveB : ∀ M₁ log₁ y psB MB log', PB M₁ log₁ y psB MB log' → PendsLive psB MB ∧ PendsOut K psB) :
+    OpReach L E I W Q a (.mk (.logOr A B) ty cat l) Pre fun r ps' M' log' =>
+      (∃ z ps M, PA z ps M log' ∧ PendsFired ps M M' ∧ z ≠ 0 ∧ ps' = [] ∧ r = 1) ∨
+      ∃ ps M M₁ log₁ y psB MB psf, PA 0 ps M log₁ ∧ PendsFired ps M M₁ ∧ PB M₁ log₁ y psB MB log' ∧
+        psB.Perm (psf ++ ps') ∧ PendsFired psf MB M' ∧ r = if y ≠ 0 then 1 else 0 := by
+  intro w c k stk M log hc hstk hw hpre hI hcont
+  refine reach_wsrc (n := .logOr A B) (A := A) rfl rfl (by intros; simp) (fun _ _ h => red_logOr_src h) hw hc hIK hI
+    fun hI₀ => ?_
+  have hfA : WFrame.NoPend (.orL A B ty) := fun _ h => by cases h
+  refine hA (.orL A B ty :: w) c k stk M log hc hstk (hw.cons hfA) hpre hI₀ ?_
+  intro w₁ ps V hw₁ hPV z fp M₁ log₁ hPA hI₁
+  obtain ⟨w', hw', rfl⟩ : ∃ w', (w' = w ∨ w' = w.settleCall) ∧ w₁ = .orL A B ty :: w' := by
+    rcases hw₁ with rfl | rfl
+    · exact ⟨w, .inl rfl, rfl⟩
+    · exact ⟨w.settleCall, .inr rfl, rfl⟩
+  have hw'f : w'.PendFree := by rcases hw' with h | h <;> rw [h] <;> first | exact hw | exact hw.settleCall
+  have hex : ∀ m₁, ∃ r' m', Red ⟨L, a⟩ (.op (.logOr A B) ty [.val (.int z) fp]) m₁ r' m' :=
+    fun _ => ⟨_, _, .logOrL (t := z != 0) (by simp [truth])⟩
+  obtain ⟨hlv, hko⟩ := hlive z ps M₁ log₁ hPA
+  refine reach_pendsVal hIK hfA hw'f hc (fun _ => inert_logOp (.inr ⟨_, _, rfl⟩) hex (by simp)) hex V ps M₁ log₁
+    hPV hlv hko ?_ hI₁
+  intro ps₁ V₂ M₂ psf r' m' hP₁ hperm hpf hr hI₂
+  obtain ⟨-, -, hnl⟩ := Wrap.PendIn.head hfA hP₁
+  obtain ⟨rfl, hV⟩ := hnl (by simp [WFrame.Lifts])
+  subst V₂
+  have hpf' : PendsFired ps M₁ M₂ := hpf.perm (by simpa using hperm)
+  obtain ⟨rfl, hm⟩ := red_logOr_val hr
+  subst m'
+  by_cases hz : z = 0
+  · subst hz
+    simp only [bne_self_eq_false, Bool.false_eq_true, ↓reduceIte]
+    refine reach_logB hIK (.inr ⟨_, _, rfl⟩) hw'f hc hstk (hB ps M₁ log₁ M₂ hPA hpf')
+      (fun y psB MB log' h => hliveB _ _ _ _ _ _ h) (hIK.same rfl rfl hI₂) ?_
+    intro w'' ps₁ V₂ y psB MB psf M₃ log' fp' hw'' hP₂ hPB hperm hpf₃ hI₃
+    exact hcont w'' ps₁ V₂ (Wrap.mem_trans hw' hw'') hP₂ _ _ M₃ log'
+      (.inr ⟨ps, M₁, M₂, log₁, y, psB, MB, psf, hPA, hpf', hPB, hperm, hpf₃, rfl⟩) hI₃
+  · have hz' : (z != 0) = true := by simpa using hz
+    simp only [hz', ↓reduceIte]
+    exact hcont w' [] w' hw' (.nil w') 1 _ M₂ log₁ (.inl ⟨z, ps, M₁, hPA, hpf', hz, rfl, rfl⟩) (hIK.same rfl rfl hI₂)
 
 end
 
