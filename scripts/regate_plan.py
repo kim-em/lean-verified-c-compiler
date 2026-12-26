@@ -23,6 +23,8 @@ The inputs of each check and of each tests/run.sh area are listed in
 tests/area-inputs.toml; its header gives the format. Without --manifest,
 the manifest is read at each revision the command names that has one,
 and the versions are joined: a file is an input if any version says so.
+The one exception is `lakefile_parsed`, which `plan` reads from the
+merge's version alone (below).
 
 `changed CHECK BASE HEAD` prints the files changed between BASE and HEAD
 that are inputs of CHECK (a check's or an area's name), one per line, or
@@ -40,17 +42,25 @@ MAIN in that order. Without --merge it is git's own merge of the two
 (`git merge-tree --write-tree`), and a merge git cannot make by itself is
 an error. The command prints one line per step, then its evidence:
 
-  full=need|skip (...)    R0: a pin differs from BASE at HEAD, MAIN or the
-                          merge: lake-manifest.json's, lean-toolchain's or
-                          lakefile.lean's (the configuration Lake prefers,
-                          which this does not read) tree entry, or
-                          lakefile.toml's [[require]]
-                          entries, compared parsed (a lakefile.toml that
-                          changed and cannot be parsed counts), or a pin
-                          file is a symbolic link at BASE, HEAD, MAIN or
-                          the merge (its target cannot be compared; the
-                          evidence says so apart from changed pins):
-                          the full gate. Every check line then says need,
+  full=need|skip (...)    R0, the full gate, when any of these holds at
+                          HEAD, MAIN or the merge against BASE: a pin
+                          differs (lake-manifest.json's, lean-toolchain's
+                          or lakefile.lean's tree entry, lakefile.lean
+                          being the configuration Lake prefers, which this
+                          does not read; or lakefile.toml's [[require]]
+                          entries, compared parsed and typed); or
+                          lakefile.toml changed and its [[require]]
+                          cannot be compared (no TOML reader, not TOML,
+                          not UTF-8, not a regular file, or past what
+                          the parser or the comparison takes), which the
+                          evidence says as such, not as a changed pin; or
+                          a pin file is a symbolic link at BASE, HEAD,
+                          MAIN or the merge (its target cannot be
+                          compared; the evidence says so apart from the
+                          other reasons). For lakefile.toml's
+                          [[require]], a comparison with a link at either
+                          end gives only the link reason; the other
+                          revisions are still compared. Every check line then says need,
                           and areas= names every area.
   build=need|skip (...)   R2: lake build.
   ax=need|skip (...)      R2: scripts/check-axioms.sh.
@@ -64,11 +74,11 @@ an error. The command prints one line per step, then its evidence:
 
 Each check line says need when both dH and dM changed one of its inputs.
 R1: when git merges HEAD and MAIN itself cleanly, every path in which
-MERGE differs from that merge counts as changed on both sides. When
-git's merge has a conflict (some conflicts name no file), every path
-either side changed since BASE, or in which the merge differs from
-either tip, counts on both sides instead (a line "conflicted merge: ..."
-says so). A path in which
+MERGE differs from that merge is a candidate (a changed path, before
+each entry's rules) on both sides. When git's merge has a conflict
+(some conflicts name no file), every path either side changed since
+BASE, or in which the merge differs from either tip, is a candidate on
+both sides instead (a line "conflicted merge: ..." says so). A path in which
 the merge
 differs from MAIN and that dH lacks (a file git moved into a directory
 HEAD renamed, say) counts as changed on HEAD's side, and the same the
@@ -80,7 +90,9 @@ Why skipping is sound. A check's result is a function of its inputs:
 their contents, modes and paths (the check's script among them). The
 manifest entry is this planner's model of them, not the check's. Suppose MAIN's side,
 counted as above, changes none of them. Then the check's inputs in the
-merge equal HEAD's, which the gate at BASE checked. If HEAD's side
+merge equal HEAD's as the check observes them (byte for byte, but for an
+opted-in lakefile.toml, which is equal as lake_canon reads it: see
+`lakefile_parsed` below), which the gate at BASE checked. If HEAD's side
 changes none of them, they equal MAIN's, and main is green. So only a
 check whose inputs both sides changed can change its verdict. This holds
 as far as tests/area-inputs.toml over-approximates what each check
@@ -224,6 +236,23 @@ What counts as a changed input of an entry:
     can observe comments (custom tokens containing `--`, source
     positions, `Syntax.reprint`, reading the file), so that cannot be
     decided soundly here;
+  - lakefile.toml, for an entry with `lakefile_parsed` (one whose result
+    depends on the file only through its parse, and not on the order of
+    a library's roots), in `plan` only: not on a side whose file reads
+    as BASE's (lake_canon: in order and typed, but each library's roots
+    sorted) when the merge's file reads as the other tip's and is, mode
+    and bytes, one tip's (so Lake has already read those bytes in a gate
+    or on main); the four revisions all have it as a regular file, with
+    the same mode, and its UTF-8 text parses at each (a TOML reader is
+    needed); none has a lakefile.lean; and no .gitattributes changed. Then the merge's configuration is the other tip's, which is
+    what skipping on this side needs. The flag is the merge's manifest's
+    (or the --manifest override's), not joined with the other versions:
+    it is a claim about the scripts the merge runs, which are the
+    relied-on tip's whenever the other side changed none of the entry's
+    inputs. In `changed`, and otherwise, its bytes and mode count when the
+    entry's globs take it. (The paths R1
+    names are candidates on the sides R1 gives them to, subject to this
+    rule.);
   - a .gitattributes file, anywhere, for every entry (it decides the
     bytes a checkout holds: working-tree-encoding, eol, filters);
   - when the tree has a symbolic link at any revision: every path, for
@@ -262,6 +291,7 @@ gone (exit 1 if any). The change it makes is part of the pull request's
 diff. No gate runs it.
 """
 
+import functools
 import hashlib
 import json
 import os
@@ -270,6 +300,7 @@ import re
 import shutil
 import signal
 import stat
+import struct
 import subprocess
 import sys
 import tempfile
@@ -468,7 +499,7 @@ def toml_loads(s, label):
 
 
 KEYS = {"name": str, "paths": list, "exclude": list, "include": list, "closure": list, "closure_lists": list,
-        "closure_files": list, "closure_auto": bool, "lean_paths": list}
+        "closure_files": list, "closure_auto": bool, "lean_paths": list, "lakefile_parsed": bool}
 GLOB_KEYS = ("paths", "exclude", "include", "lean_paths", "closure_files")
 CLOSURE_KEYS = ("closure", "closure_lists", "closure_files", "closure_auto")
 
@@ -778,8 +809,10 @@ def imports_of(s):
 
 
 def lakefile(s):
-    """lakefile.toml parsed, or None (absent, or not readable here)."""
-    if s is None:
+    """lakefile.toml parsed, or None (absent, or not readable here: no
+    TOML reader, not UTF-8, which tomllib.load refuses, or not TOML,
+    nested or sized past what the parser takes included)."""
+    if s is None or has_bad_utf8(s):
         return None
     try:
         import tomllib
@@ -787,7 +820,7 @@ def lakefile(s):
         return None
     try:
         t = tomllib.loads(s)
-    except tomllib.TOMLDecodeError:
+    except (tomllib.TOMLDecodeError, RecursionError, ValueError):
         return None
     return t if isinstance(t, dict) else None
 
@@ -1228,6 +1261,8 @@ class Side:
         self.extra = set(extra)
         self.files = sorted(set(repo.changed(base, tip)) | self.extra)
         self._links = None
+        self.lake_drop = False  # lake_null: lakefile.toml not counted for lakefile_parsed entries (plan only)
+        self.parsed = set()  # (kind, name) of the entries the merge's manifest marks lakefile_parsed
 
     def inputs(self, mans, kind, name):
         """The files of this side that are inputs of NAME under any manifest version of MANS."""
@@ -1238,6 +1273,8 @@ class Side:
         rx = e["rx"]
         if self.symlinked(f) or posixpath.basename(f) == ".gitattributes":
             return True  # a link can lead anywhere; attributes change the bytes a checkout holds
+        if f == "lakefile.toml" and self.lake_drop and (kind, name) in self.parsed:
+            return False  # this side's change reads as BASE's, the merge's as the other tip's (lake_null)
         if kind == "area" and f == RUNSH:
             return True
         ok = any(r.match(f) for r in rx["include"]) or (
@@ -1249,6 +1286,15 @@ class Side:
                     and f not in self.closure(e, name):
                 return False
         return True
+
+    def counts_bytes(self, mans, kind, name, f):
+        """Whether F would be an input of NAME were lakefile.toml compared by
+        its bytes (the exemption aside)."""
+        saved, self.lake_drop = self.lake_drop, False
+        try:
+            return any(self.counts(m[kind][name], kind, name, f) for m in mans if name in m[kind])
+        finally:
+            self.lake_drop = saved
 
     def symlinked(self, f):
         """Every path, if the tree has a symbolic link at any
@@ -1286,38 +1332,144 @@ class Side:
         return self.graph.closures[key]
 
 
+def lake_entry(repo, r):
+    """lakefile.toml's tree entry at R: (mode, object); ("dir", its files'
+    paths and entries) when a directory has that name (Repo.tree lists
+    only files), so that a changed directory compares unequal; or None."""
+    t = repo.tree(r)
+    if "lakefile.toml" in t:
+        return t["lakefile.toml"]
+    under = tuple(sorted((p, e) for p, e in t.items() if p.startswith("lakefile.toml/")))
+    return ("dir", under) if under else None
+
+
 def requires(repo, r):
-    """lakefile.toml's [[require]] entries at R, normalised, or a marker
-    that they cannot be compared (no TOML reader, or not TOML)."""
+    """(status, value): ("absent", None); ("ok", the [[require]] entries at
+    R, lake_canon'd with keys in any order and typed: "2026-12-22" is not
+    a date); or ("unreadable", None) when they cannot be compared (no TOML
+    reader, not TOML, not UTF-8, a directory, gitlink or link, past the
+    parser's or lake_canon's limits)."""
+    ent = lake_entry(repo, r)
+    if ent is None:
+        return ("absent", None)
+    if ent[0] not in ("100644", "100755"):
+        return ("unreadable", None)  # a directory, gitlink or link: no configuration text
     s = repo.show(r, "lakefile.toml")
-    if s is None:
-        return "absent"
     lf = lakefile(s)
-    if lf is None:
-        return ("unreadable", s)
-    return json.dumps(lf.get("require", []), sort_keys=True, default=str)
+    c = None if lf is None else lake_canon(lf.get("require", []), ordered=False)
+    return ("unreadable", None) if c is None else ("ok", c)
+
+
+def requires_differ(rb, rr):
+    """Whether two requires() results differ; None when they cannot be
+    compared (either unreadable, or comparing nests past the limit)."""
+    if "unreadable" in (rb[0], rr[0]):
+        return None
+    try:
+        return rb != rr
+    except RecursionError:
+        return None
 
 
 def pins(repo, base, revs):
-    """(the pins that differ from BASE at some revision of REVS, the pin
-    files that are a symbolic link at BASE or one of REVS): either takes
-    the full gate (R0; a link's target cannot be compared)."""
-    out = set()
+    """(the pins that differ from BASE at some revision of REVS, whether
+    lakefile.toml differs at one and its [[require]] entries cannot be
+    compared there, the pin files that are a symbolic link at BASE or one
+    of REVS): each takes the full gate (R0; a link's target cannot be
+    compared)."""
+    out, uncompared = set(), False
     tb = repo.tree(base)
     links = sorted({f for r in [base] + list(revs) for f in PIN_FILES + ("lakefile.toml",)
                     if repo.tree(r).get(f, ("",))[0] == "120000"})
     for r in revs:
         t = repo.tree(r)
         out.update(f for f in PIN_FILES if t.get(f) != tb.get(f))
-        if t.get("lakefile.toml") != tb.get("lakefile.toml"):
-            rb, rr = requires(repo, base), requires(repo, r)
-            if isinstance(rb, tuple) or isinstance(rr, tuple):
-                # No TOML reader, or not TOML: changed, its requirements not
-                # comparable (settled 6: a full gate all the same).
-                out.add("lakefile.toml (changed; its [[require]] could not be compared)")
-            elif rb != rr:
+        le, lb = lake_entry(repo, r), lake_entry(repo, base)
+        if le != lb and "120000" not in ((le or ("",))[0], (lb or ("",))[0]):
+            # (a link at BASE or R: its pathname is no configuration, and the
+            # link reason says so; other revisions are still compared. A
+            # requirement past the parser's or the comparison's limits is
+            # not comparable: requires_differ)
+            d = requires_differ(requires(repo, base), requires(repo, r))
+            if d is None:
+                # Changed, its requirements not comparable (settled 6: a full
+                # gate all the same, said as such, not as a changed pin).
+                uncompared = True
+            elif d:
                 out.add("lakefile.toml ([[require]])")
-    return sorted(out), links
+    return sorted(out), uncompared, links
+
+
+def lake_canon(lf, ordered=True):
+    """lakefile.toml's parse LF in a form whose equality is sufficient for
+    "the audited readers see the same configuration" (not necessary: keys
+    reordered within a table compare unequal): tables' keys and arrays'
+    items in their order, each scalar with its type (TOML's true is not 1,
+    nor 1 1.0), and a library's `roots`, when they are all strings, sorted
+    (duplicates kept). That is the one order this normalises (readers
+    may ignore others, which still compare in order), and the audited
+    readers ignore it: Lake's build (LeanLibConfig.isLocalModule is an
+    `any` over them, and the build collects the modules through
+    getModuleArray, which sorts them by name; one root is the same
+    sorted; Lake's builtin `lint` and `shake`, deriving their modules from
+    the default targets, do take the order, and no check or area runs
+    them),
+    scripts/mutation_check.py's lib_roots (prefixes) and the closures here
+    (which take target_roots' lists as sets). A float is compared by its
+    bits (-0.0 is not 0.0, nor -nan nan, and a nan is itself) and a date
+    or time by its ISO text (an offset kept). ORDERED false: a table's
+    keys in any order (for the [[require]] entries, as R0 has compared
+    them). None when the parse nests past Python's recursion limit."""
+    def c(x, path):
+        if isinstance(x, dict):
+            items = []
+            for k, v in x.items():
+                if path == ("lean_lib", "[]") and k == "roots" and isinstance(v, list) \
+                        and all(isinstance(r, str) for r in v):
+                    v = sorted(v)
+                items.append((k, c(v, path + (k,))))
+            return ("table", items if ordered else sorted(items, key=lambda kv: kv[0]))
+        if isinstance(x, list):
+            return ("array", [c(v, path + ("[]",)) for v in x])
+        if isinstance(x, float):
+            return ("float", struct.pack(">d", x).hex())  # the bits: -0.0 is not 0.0, -nan not nan
+        if hasattr(x, "isoformat"):
+            return (type(x).__name__, x.isoformat())  # an offset is kept, not converted away
+        return (type(x).__name__, x)
+    try:
+        return c(lf, ())
+    except RecursionError:  # nested past Python's limit: not comparable here
+        return None
+
+
+def lake_null(repo, lake, b, s, o, e, attrs):
+    """Whether side S's change to lakefile.toml (BASE B, the other tip O,
+    the merge E; LAKE their parses) is not an input of an entry that reads
+    the file only parsed (lakefile_parsed): S's file reads as B's
+    (lake_canon), the merge's as O's, and the merge's tree entry (mode and
+    bytes) is S's or O's, so a gate or main has run Lake on those very
+    bytes. Never when no TOML reader can read the file at one of the four
+    (or it is absent there, or not UTF-8), when its mode differs between
+    them or is not a regular file's, when one has a lakefile.lean (which
+    Lake reads instead), when lake_canon cannot compare it, or
+    when a .gitattributes changed anywhere (ATTRS: it decides the bytes a
+    checkout holds). This is eligibility only: Side.counts' own rules (a
+    symbolic link anywhere: every path counts) come first."""
+    if attrs or any(lake.get(r) is None for r in (b, s, o, e)):
+        return False
+    ents = [repo.tree(r).get("lakefile.toml") for r in (b, s, o, e)]
+    if None in ents or len({mode for mode, _ in ents}) != 1 or ents[0][0] not in ("100644", "100755") \
+            or ents[3] not in ents[1:3]:
+        return False  # absent somewhere, not one regular file's mode, or merge bytes neither tip has
+    if any(has_bad_utf8(repo.show(r, "lakefile.toml") or "") for r in (b, s, o, e)):
+        return False  # not UTF-8: tomllib.load (the repository's readers) refuses it
+    if any(p == "lakefile.lean" or p.startswith("lakefile.lean/") for r in (b, s, o, e) for p in repo.tree(r)):
+        return False  # at any of the four, Lake may read that one instead: the TOML is not known to be what it read
+    cs, cb, ce, co = (lake_canon(lake[r]) for r in (s, b, e, o))
+    try:
+        return None not in (cs, cb, ce, co) and cs == cb and ce == co
+    except RecursionError:  # comparing nests past the limit too: not comparable
+        return False
 
 
 # --- The commands ------------------------------------------------------------
@@ -1407,14 +1559,24 @@ def cmd_plan(repo, man_path, base, head, main, merge=None, out=sys.stdout, gate_
     sm = Side(repo, b, m, g, [], both | (set(repo.changed(h, e)) - dm))
     runner = area_list(repo.show(e, RUNSH))
     known = set(a for man in mans for a in man["area"])
+    es = None if man_path else repo.show(e, MANIFEST)
+    pm = mans[0] if man_path else (load_manifest(es, f"{MANIFEST} at {e[:12]}") if es is not None else None)
     if not man_path:  # an area counts as listed only if the merge's own manifest has its entry
-        es = repo.show(e, MANIFEST)
-        known &= set(load_manifest(es, f"{MANIFEST} at {e[:12]}")["area"]) if es is not None else set()
+        known &= set(pm["area"]) if pm is not None else set()
     sh.areas = sm.areas = list(dict.fromkeys(runner + sorted(known)))
-    pin, links = pins(repo, b, revs[1:])
-    full = bool(pin or links)
+    pin, uncompared, links = pins(repo, b, revs[1:])
+    full = bool(pin or uncompared or links)
     why = ["pins changed: " + ", ".join(pin)] if pin else []
+    why += ["lakefile.toml changed and its [[require]] could not be compared"] if uncompared else []
     why += ["a pin file is a symbolic link: " + ", ".join(links)] if links else []
+    lake = dict(zip(revs, g.lake))
+    attrs = any(posixpath.basename(f) == ".gitattributes" for f in sh.files + sm.files)
+    sh.lake_drop, sm.lake_drop = lake_null(repo, lake, b, h, m, e, attrs), lake_null(repo, lake, b, m, h, e, attrs)
+    # lakefile_parsed as the merge's manifest (or the override) says: it is
+    # a claim about the scripts the merge runs, which are the relied-on
+    # tip's whenever the other side changed none of the entry's inputs.
+    sh.parsed = sm.parsed = {(k, n) for k in ("check", "area") for n, ent in (pm or {}).get(k, {}).items()
+                             if ent.get("lakefile_parsed")}
     lines = [f"full={'need' if full else 'skip'} ({'; '.join(why) if full else 'no pin changed'})"]
     for c in CHECKS:
         x, z = sh.inputs(mans, "check", c), sm.inputs(mans, "check", c)
@@ -1437,11 +1599,23 @@ def cmd_plan(repo, man_path, base, head, main, merge=None, out=sys.stdout, gate_
         lines.append(f"areas without a manifest entry (run): {short(unlisted)}")
     if conflicted is None:
         lines.append("conflicted merge: git's own merge of HEAD and MAIN conflicts, so every path either side "
-                     "or the merge changed counts on both sides")
+                     "or the merge changed is a candidate on both sides")
     made = sorted((set() if conflicted is None else conflicted) | (set(repo.changed(m, e)) - dh)
                   | (set(repo.changed(h, e)) - dm))
     if made:
-        lines.append(f"made by the merge (counted on both sides or on the other): {short(made)}")
+        lines.append(f"made by the merge (candidates on both sides or on the other): {short(made)}")
+    for side, other, sd, tip in (("head", "main", sh, h), ("main", "head", sm, m)):
+        # Only the comparisons this plan made: the gate's checks and, with
+        # --gate-env, the merge's areas; none under R0's full gate.
+        applied = [] if full else sorted(
+            n for k, n in sd.parsed if (n in CHECKS if k == "check" else gate_env and n in runner)
+            and sd.counts_bytes(mans, k, n, "lakefile.toml"))
+        if sd.lake_drop and applied and "lakefile.toml" in sd.files and not sd.symlinked("lakefile.toml"):
+            what = (f"{side}'s change reads as BASE's" if "lakefile.toml" in repo.changed(b, tip) else
+                    f"made a candidate on {side}'s side by R1, {side}'s file is BASE's")
+            lines.append(f"lakefile.toml: {what} (a library's roots in any order) and the merge's reads as {other}'s, "
+                         f"with bytes a tip has: not counted on {side}'s side for {short(applied)} "
+                         "(lakefile_parsed)")
     print("\n".join(lines), file=out)
     return 0
 
@@ -1777,6 +1951,15 @@ def selftest():
         check_reviewed(rp, hd, check, "this repository's HEAD")
         man_now = load_manifest(rp.show(hd, MANIFEST) or "", MANIFEST)
         bench_lp = man_now["area"].get("bench", {}).get("lean_paths", [])
+        check("manifest: the scripts area reads the tree raw (its planner self-test), so it has no lakefile_parsed; "
+              "every check and every other area has it",
+              "scripts" in man_now["area"] and not man_now["area"]["scripts"].get("lakefile_parsed")
+              and all(e.get("lakefile_parsed") for k in ("check", "area") for n, e in man_now[k].items() if n != "scripts")
+              and set(man_now["check"]) == set(CHECKS))
+        srx = man_now["area"].get("scripts", {}).get("rx")
+        check("manifest: the scripts area's globs take lakefile.toml (its bytes count there)",
+              srx is not None and (any(r.match("lakefile.toml") for r in srx["include"])
+              or (any(r.match("lakefile.toml") for r in srx["paths"]) and not any(r.match("lakefile.toml") for r in srx["exclude"]))))
         check("manifest: bench's lean_paths take bench/embench's Lean entries (bench/run.py checks them)",
               any(glob_re(g).match("bench/embench/Probe.lean") for g in bench_lp))
     except (PlanError, OSError) as e:
@@ -2677,8 +2860,289 @@ def selftest_repo(scratch, check):
     # A lakefile.toml that is not TOML (or no TOML reader): the full gate,
     # its reason not a [[require]] change.
     p = plan(branch("h-nt", {"lakefile.toml": PLANT_LAKE + "\n[[[ not toml\n"}), m_code)
-    check("plan: an unreadable lakefile.toml change: the full gate, its requirements reported not compared",
-          step(p, "full") == "need" and "its [[require]] could not be compared" in p["full"] and "([[require]])" not in p["full"])
+    check("plan: an unreadable lakefile.toml change: the full gate, its requirements reported not compared, "
+          "not as a changed pin", step(p, "full") == "need" and "its [[require]] could not be compared" in p["full"]
+          and "([[require]])" not in p["full"] and "pins changed" not in p["full"])
+    # lakefile.toml read parsed (lakefile_parsed, lake_null): a change that
+    # reads as BASE's is no input of such an entry when the merge holds a
+    # tip's bytes reading as the other tip's.
+    check("lake_canon: a library's roots in any order (duplicates kept), other arrays and keys in order, scalars "
+          "with their type",
+          lake_canon({"lean_lib": [{"name": "L", "roots": ["B", "A"]}]}) == lake_canon({"lean_lib": [{"name": "L", "roots": ["A", "B"]}]})
+          and lake_canon({"defaultTargets": ["B", "A"]}) != lake_canon({"defaultTargets": ["A", "B"]})
+          and lake_canon({"lean_exe": [{"name": "e", "roots": ["B", "A"]}]}) != lake_canon({"lean_exe": [{"name": "e", "roots": ["A", "B"]}]})
+          and lake_canon({"a": 1, "b": 2}) != lake_canon({"b": 2, "a": 1})
+          and lake_canon({"x": True}) != lake_canon({"x": 1}) and lake_canon({"x": 1}) != lake_canon({"x": 1.0})
+          and lake_canon({"lean_lib": [{"name": "L", "roots": ["A", "A", "B"]}]})
+          != lake_canon({"lean_lib": [{"name": "L", "roots": ["A", "B"]}]}))
+    import datetime
+    tz = datetime.timezone
+    check("lake_canon: -0.0 is not 0.0, -nan not nan, a nan is itself, a time's offset is kept, a nesting past "
+          "the limit is None; unordered, a table's keys in any order",
+          lake_canon({"x": -0.0}) != lake_canon({"x": 0.0}) and lake_canon({"x": float("nan")}) == lake_canon({"x": float("nan")})
+          and lake_canon({"x": float("nan")}) != lake_canon({"x": -float("nan")})
+          and lake_canon({"a": 1, "b": 2}, ordered=False) == lake_canon({"b": 2, "a": 1}, ordered=False)
+          and lake_canon({"t": datetime.datetime(2000, 1, 1, tzinfo=tz.utc)})
+          != lake_canon({"t": datetime.datetime(1999, 12, 31, 19, tzinfo=tz(datetime.timedelta(hours=-5)))})
+          and lake_canon({"t": datetime.datetime(2000, 1, 1, tzinfo=tz.utc)})
+          != lake_canon({"t": datetime.datetime(2000, 1, 1, tzinfo=tz(datetime.timedelta(hours=-5)))})
+          and lake_canon(functools.reduce(lambda a, _: {"k": a}, range(5000), {})) is None)
+
+    class StubRepo:  # lake_null's view of four revisions: tree entries and texts
+        def __init__(self, ents, texts, lean=()):
+            self.ents, self.texts, self.lean = ents, texts, lean
+
+        def tree(self, r):
+            return dict({"lakefile.toml": self.ents[r]} if self.ents[r] else {},
+                        **({"lakefile.lean": ("100644", "l")} if r in self.lean else {}))
+
+        def show(self, r, p):
+            return self.texts[r]
+    lk = {r: {"a": 1} for r in "bsoe"}
+    reg = {r: ("100644", "o1") for r in "bsoe"}
+    txt = {r: "a = 1\n" for r in "bsoe"}
+    check("lake_null: the control (one regular file throughout) is eligible; a gitlink, a non-UTF-8 text, or no "
+          "parse at one revision is not",
+          lake_null(StubRepo(reg, txt), lk, "b", "s", "o", "e", False)
+          and not lake_null(StubRepo({r: ("160000", "o1") for r in "bsoe"}, txt), lk, "b", "s", "o", "e", False)
+          and not lake_null(StubRepo(reg, dict(txt, e="a = 1 # \udcff\n")), lk, "b", "s", "o", "e", False)
+          and not any(lake_null(StubRepo(reg, txt), dict(lk, **{r: None}), "b", "s", "o", "e", False) for r in "bsoe")
+          and not any(lake_null(StubRepo(reg, txt, lean=r), lk, "b", "s", "o", "e", False) for r in "bsoe")
+          and not lake_null(StubRepo(reg, txt), lk, "b", "s", "o", "e", True)
+          and not lake_null(type("DirLean", (StubRepo,), {"tree": lambda self, r: dict(StubRepo.tree(self, r), **{
+              "lakefile.lean/README.md": ("100644", "x")})})(reg, txt), lk, "b", "s", "o", "e", False)
+          and lake_null(StubRepo({r: ("100755", "o1") for r in "bsoe"}, txt), lk, "b", "s", "o", "e", False))
+    def rq(t, ent=None):
+        return requires(StubRepo({"r": ent or reg["b"]}, {"r": t}), "r")
+    check("requires: a gitlink is not compared (unreadable)", rq("", ("160000", "x"))[0] == "unreadable")
+
+    class Deep:  # an operand whose comparison nests past the limit
+        def __eq__(self, other):
+            raise RecursionError
+        __ne__ = __eq__
+    check("requires_differ: a comparison past the recursion limit is not comparable (None), not an error",
+          requires_differ(("ok", Deep()), ("ok", Deep())) is None)
+    check("lake_null: a comparison of the canonical forms past the recursion limit: not eligible, not an error",
+          not lake_null(StubRepo(reg, txt), {r: {"a": Deep()} for r in "bsoe"}, "b", "s", "o", "e", False))
+    deep4 = functools.reduce(lambda a, _: {"k": a}, range(5000), {})
+    check("lake_null: four parses too deep for lake_canon: not eligible",
+          not lake_null(StubRepo(reg, txt), {r: deep4 for r in "bsoe"}, "b", "s", "o", "e", False))
+    try:
+        import tomllib  # noqa: F401
+        have_tl = True
+    except ImportError:
+        have_tl = False
+    if have_tl:  # the parsed comparisons need a TOML reader
+        d_str, d_date = rq('[[require]]\nname = "D"\nrev = "2026-12-22"\n'), rq('[[require]]\nname = "D"\nrev = 2026-12-22\n')
+        check("requires: a date where the string was is a change (both comparable); the keys of an entry in any "
+              "order are not", d_str[0] == d_date[0] == "ok" and requires_differ(d_str, d_date) is True
+              and requires_differ(rq('[[require]]\nname = "D"\nrev = "a"\n'), rq('[[require]]\nrev = "a"\nname = "D"\n')) is False)
+        deep = "[[require]]\nname = \"D\"\n" + ".".join(["k"] * 997) + " = 1\n"
+        big = '[[require]]\nname = "D"\nrev = 0x' + "f" * 5000 + "\n"
+        check("requires: a valid requirement too deep to compare, or an integer too long to print, is not comparable "
+              "or the same, never an error", requires_differ(rq(deep), rq(deep.replace("= 1", "= 2"))) in (None, True)
+              and requires_differ(rq(big), rq(big)) is False)
+        saved_digits = sys.get_int_max_str_digits() if hasattr(sys, "get_int_max_str_digits") else None
+        if saved_digits is not None:
+            sys.set_int_max_str_digits(4300)  # the default, whatever -X int_max_str_digits said
+        try:
+            check("lakefile: not UTF-8, nested or sized past the parser's limits: unreadable (None), not an error",
+                  lakefile("a = 1 # \udcff\n") is None and lakefile("x = " + "[" * 5000 + "]" * 5000) is None
+                  and lakefile("x = " + "9" * 5000) is None)
+        finally:
+            if saved_digits is not None:
+                sys.set_int_max_str_digits(saved_digits)
+    if have_toml:
+        lp = os.path.join(scratch, "m-lp.toml")
+        with open(lp, "w", encoding="utf-8") as f:
+            f.write(PLANT_MANIFEST.replace('name = "build"\n', 'name = "build"\nlakefile_parsed = true\n')
+                    .replace('name = "intake"\n', 'name = "intake"\nlakefile_parsed = true\n'))
+        # An earlier library first, as in the repository (Tests is not the first [[lean_lib]] there).
+        two = PLANT_LAKE.replace('[[lean_lib]]\nname = "Tests"', '[[lean_lib]]\nname = "Early"\nroots = ["Tool.E"]\n\n'
+                                 '[[lean_lib]]\nname = "Tests"').replace('roots = ["T1"]', 'roots = ["T1", "T2"]')
+        c_two = branch("c-two", {"lakefile.toml": two})
+        h_tl = branch("h-tl", {"Drv/Core.lean": "def core := 3\n"}, c_two)
+        spread = two.replace('roots = ["T1", "T2"]', 'roots = [\n  "T1",\n  "T2",\n]')
+        m_sp = branch("m-sp", {"lakefile.toml": spread}, c_two)
+        m_so = branch("m-so", {"lakefile.toml": two.replace('roots = ["T1", "T2"]', 'roots = [\n  "T2",\n  "T1",\n]')}, c_two)
+
+        def lplan(h, m, merge=None, manifest=lp):
+            buf = Buf()
+            cmd_plan(repo, manifest, c_two, h, m, merge=merge, out=buf, gate_env=True)
+            return buf.text
+        pl = lplan(h_tl, m_sp)
+        check("plan: main spreads a library's roots one per line, head changes Lean: build and the area skip where "
+              "the entry reads lakefile.toml parsed, and the evidence says why",
+              "build=skip" in pl and "areas=driver\n" in pl and "lakefile.toml: main's change reads as BASE's" in pl)
+        check("plan: the same without lakefile_parsed: build and the area need (the bytes changed)",
+              "build=need (both sides" in lplan(h_tl, m_sp, manifest=man) and "areas=intake,driver\n" in lplan(h_tl, m_sp, manifest=man))
+        check("plan: main reorders a library's roots: no input of a lakefile_parsed entry", "build=skip" in lplan(h_tl, m_so))
+        check("plan: head spreads the roots, main changes Lean: the same the other way round",
+              "build=skip" in lplan(m_sp, h_tl) and "lakefile.toml: head's change reads as BASE's" in lplan(m_sp, h_tl))
+        for label, txt in (("adds a root", two.replace('["T1", "T2"]', '["T1", "T2", "T3"]')),
+                           ("reorders defaultTargets", two.replace('["drv", "Alias"]', '["Alias", "drv"]')),
+                           ("adds a key", two.replace('name = "Xtra"\n', 'name = "Xtra"\nx = 1\n')),
+                           ("reorders a table's keys", two.replace('name = "drv"\nroot = "Drv.Main"', 'root = "Drv.Main"\nname = "drv"'))):
+            check(f"plan: main {label} (not as BASE's reads): build needs, lakefile_parsed and all",
+                  "build=need (both sides" in lplan(h_tl, branch("m-lx", {"lakefile.toml": txt}, c_two)))
+        c_tb = branch("c-tb", {"lakefile.toml": two.replace('name = "Xtra"\n', 'name = "Xtra"\nx = true\n')}, c_two)
+        m_tb = branch("m-tb", {"lakefile.toml": two.replace('name = "Xtra"\n', 'name = "Xtra"\nx = 1\n')}, c_tb)
+        h_tb = branch("h-tb", {"Spec/Def.lean": "def d := 3\n"}, c_tb)
+        buf = Buf()
+        cmd_plan(repo, lp, c_tb, h_tb, m_tb, out=buf, gate_env=True)
+        check("plan: main writes a key's true as 1: build needs", "build=need" in buf.text)
+        rc, mg = merged(h_tl, m_sp, {"lakefile.toml": spread.replace("  ", "    ")})
+        check("plan: a merge whose lakefile.toml reads as both tips' but holds bytes neither has: build needs",
+              rc == 0 and "build=need (both sides" in lplan(h_tl, m_sp, merge=mg))
+        rc, mg = merged(h_tl, m_sp, {})
+        check("plan: the same merge with main's bytes (the control): build skips", rc == 0 and "build=skip" in lplan(h_tl, m_sp, merge=mg))
+        h_sp = branch("h-sp", {"lakefile.toml": spread}, c_two)
+        m_t3 = branch("m-t3", {"lakefile.toml": two.replace('["T1", "T2"]', '["T1", "T2", "T3"]')}, c_two)
+        rc, mg = merged(h_sp, m_t3, {"lakefile.toml": spread})
+        check("plan: head spreads the roots, main adds one, the merge keeps head's bytes (main's root lost): "
+              "head's side still counts lakefile.toml, so build needs", "build=need (both sides" in lplan(h_sp, m_t3, merge=mg))
+        # The flag is the merge's manifest's: the base's without it does not stop it, nor make it.
+        # The planted build here does not read the manifest, so that the flag alone decides.
+        nm = PLANT_MANIFEST.replace('name = "build"\npaths = ["**"]\nexclude = ["**/*.md", "golden/**"]',
+                                    'name = "build"\npaths = ["**"]\nexclude = ["**/*.md", "golden/**", "' + MANIFEST + '"]')
+        flag = nm.replace('name = "build"\n', 'name = "build"\nlakefile_parsed = true\n')
+        c_tm, c_tf = branch("c-tm", {MANIFEST: nm}, c_two), branch("c-tf", {MANIFEST: flag}, c_two)
+        core = {"Drv/Core.lean": "def core := 3\n"}
+        fm = [step(plan(branch("h-fm", dict(core, **{MANIFEST: mf}), c), branch("m-fm", {"lakefile.toml": spread}, c),
+                        manifest=None, b=c), "build")
+              for c, mf in ((c_tm, flag), (c_tm, nm + "# x\n"), (c_tf, nm), (c_tf, flag + "# x\n"),
+                            (c_tm, flag.replace("lakefile_parsed = true", "lakefile_parsed = false")))]
+        check("plan: lakefile_parsed is read from the merge's manifest, not joined with the base's or a tip's",
+              fm == ["skip", "need", "need", "skip", "need"])
+        check("manifest: a lakefile_parsed that is not a boolean (a string, an integer) is refused",
+              raises(lambda: load_manifest(flag.replace("lakefile_parsed = true", 'lakefile_parsed = "true"'), "t"))
+              and raises(lambda: load_manifest(flag.replace("lakefile_parsed = true", "lakefile_parsed = 1"), "t")))
+        h_fl = branch("h-fl", dict(core, **{MANIFEST: flag}), c_tm)
+        m_fl = branch("m-fl", {"lakefile.toml": spread}, c_tm)
+        rc, mg = merged(h_fl, m_fl, {MANIFEST: nm})
+        po = Buf()
+        cmd_plan(repo, lp, c_tm, branch("h-ov", core, c_tm), m_fl, out=po, gate_env=True)
+        pn = Buf()
+        cmd_plan(repo, man, c_tf, branch("h-ov2", core, c_tf), branch("m-ov2", {"lakefile.toml": spread}, c_tf), out=pn, gate_env=True)
+        check("plan: a --manifest override decides over the merge's tracked manifest, both ways",
+              "build=skip" in po.text and "build=need" in pn.text)
+        check("plan: a merge whose manifest drops head's flag: build needs (the merge's flag, not head's)",
+              step(plan(h_fl, m_fl, merge=mg, manifest=None, b=c_tm), "build") == "need")
+        h_ln = branch("h-ln", dict(core, **{"zz-real": "x\n", "zz-link": ("link", "zz-real")}), c_two)
+        pl = lplan(h_ln, m_sp)
+        ov = os.path.join(scratch, "m-ov.toml")
+        with open(lp, encoding="utf-8") as f:
+            lp_text = f.read()
+        with open(ov, "w", encoding="utf-8") as f:
+            f.write(lp_text.replace('name = "docs"\n', 'name = "docs"\nlakefile_parsed = true\n'))
+        buf = Buf()
+        cmd_plan(repo, ov, c_two, h_tl, m_sp, out=buf, gate_env=True)
+        names = re.search(r"not counted on main's side for (.*) \(lakefile_parsed\)", buf.text)
+        check("plan: the exemption evidence names only the entries it applied to (build and intake, not docs, "
+              "flagged but whose globs never take lakefile.toml)", names is not None and names.group(1) == "build, intake")
+        with open(ov, "w", encoding="utf-8") as f:
+            f.write(lp_text + '[[check]]\nname = "extra-check"\nlakefile_parsed = true\npaths = ["**"]\n')
+        b1, b2, b3 = Buf(), Buf(), Buf()
+        cmd_plan(repo, ov, c_two, h_tl, m_sp, out=b1, gate_env=True)
+        cmd_plan(repo, lp, c_two, h_tl, m_sp, out=b2, gate_env=False)
+        cmd_plan(repo, lp, c_two, branch("h-tlp", dict(core, **{"lean-toolchain": "v7\n"}), c_two), m_sp, out=b3, gate_env=True)
+        n1 = re.search(r"not counted on main's side for (.*) \(lakefile_parsed\)", b1.text)
+        n2 = re.search(r"not counted on main's side for (.*) \(lakefile_parsed\)", b2.text)
+        check("plan: the evidence names no check the plan does not evaluate, no area without --gate-env, and "
+              "nothing under R0's full gate", n1 is not None and n1.group(1) == "build, intake"
+              and n2 is not None and n2.group(1) == "build" and "full=need" in b3.text and "lakefile.toml:" not in b3.text)
+        check("plan: with a symbolic link in the tree lakefile.toml counts, and no evidence line says otherwise",
+              "build=need" in pl and "lakefile.toml:" not in pl)
+        check("plan: a .gitattributes change on the other side: lakefile.toml counts again",
+              "build=need (both sides" in lplan(branch("h-tga", {"Spec/Def.lean": "def d := 3\n", ".gitattributes": "*.toml text\n"}, c_two), m_sp))
+        branch("m-lmode", {}, c_two)
+        os.chmod(os.path.join(repo_dir, "lakefile.toml"), 0o755)
+        m_lmode = commit({}, "lakefile mode")
+        check("plan: a mode change of lakefile.toml counts", "build=need (both sides" in lplan(h_tl, m_lmode))
+        g("checkout", "-q", "--detach", h_tl)
+        g("merge", "-q", "--no-edit", "--no-ff", "--no-commit", m_sp, ok=(0, 1))
+        os.chmod(os.path.join(repo_dir, "lakefile.toml"), 0o755)
+        g("add", "-A")
+        g("commit", "-q", "-m", "merge, mode")
+        check("plan: a merge that keeps main's bytes but changes lakefile.toml's mode: not exempt, build needs",
+              "build=need (both sides" in lplan(h_tl, m_sp, merge=head()))
+        pl = lplan(h_tl, branch("m-lnt", {"lakefile.toml": spread + "\n[[[ not toml\n"}, c_two))
+        check("plan: an unreadable lakefile.toml on a side: the full gate, said as not compared, and no exemption",
+              "full=need" in pl and "its [[require]] could not be compared" in pl and "lakefile.toml:" not in pl)
+        comment = two.replace('name = "Tests"\n', '# the tests\nname = "Tests"\n')
+        m_cm = branch("m-cm", {"lakefile.toml": comment}, c_two)
+        check("plan: main only edits a comment in lakefile.toml: build skips (lakefile_parsed)", "build=skip" in lplan(h_tl, m_cm))
+        rc, mg = merged(h_tl, m_cm, {"lakefile.toml": two})
+        pl = lplan(h_tl, m_cm, merge=mg)
+        check("plan: the merge keeps head's (BASE's) bytes after main's comment edit: build skips, and the evidence "
+              "says head's file is BASE's, counted by the merge (R1), not that head changed it",
+              rc == 0 and "build=skip" in pl and "made a candidate on head's side by R1" in pl
+              and "head's change reads" not in pl)
+        rc, mg = merged(h_tl, m_cm, {"tests/.gitattributes": "*.toml text\n"})
+        pl = lplan(h_tl, m_cm, merge=mg)
+        check("plan: a .gitattributes the merge alone adds, in a subdirectory: lakefile.toml counts again on main's side",
+              re.search(r"^build=need \(both sides: head .*; main .*lakefile\.toml", pl, re.M) is not None
+              and "lakefile.toml:" not in pl)
+        check("plan: main alone adds a .gitattributes (and changes Lean), head only spreads the roots: head's side "
+              "still counts lakefile.toml", "build=need (both sides: head lakefile.toml" in lplan(
+                  h_sp, branch("m-mga", dict(core, **{".gitattributes": "*.toml text\n"}), c_two)))
+        check("plan: a .gitattributes in a subdirectory, on the other side only: lakefile.toml counts again",
+              "build=need (both sides" in lplan(branch("h-nga", dict(core, **{"tests/.gitattributes": "*.toml text\n"}), c_two), m_sp))
+        p = plan(h_doc, branch("m-llk", {"x = 1": PLANT_LAKE, "lakefile.toml": ("link", "x = 1")}))
+        check("plan: lakefile.toml made a symbolic link (its target's name valid TOML): the full gate, said as a link "
+              "alone, its pathname not parsed as TOML",
+              p["full"] == "need (a pin file is a symbolic link: lakefile.toml)")
+        h_lo = branch("h-lo", {"lakefile.toml": spread}, c_two)
+        m_lo = branch("m-lo", dict(core, **{"lakefile.toml": "# top\n" + two}), c_two)
+        rc, mg = merged(h_lo, m_lo, {"lakefile.toml": spread})
+        check("plan: head only spreads the roots, main adds a comment and changes Lean, the merge keeps head's "
+              "lakefile: build skips, which needs head's side exempt", rc == 0 and "build=skip (only main changed inputs)"
+              in lplan(h_lo, m_lo, merge=mg))
+        rc, mg = merged(h_sp, m_t3, {"lakefile.toml": two.replace('["T1", "T2"]', '["T1", "T2", "T3"]')})
+        pl = lplan(h_sp, m_t3, merge=mg)
+        check("plan: head spreads the roots, main adds one, the merge keeps main's bytes: head's side is exempt, "
+              "main's counts", rc != 0 and "lakefile.toml: head's change reads as BASE's" in pl
+              and "lakefile.toml: main's" not in pl and "build=skip (only main changed inputs)" in pl)
+        branch("c-x", {}, c_two)
+        os.chmod(os.path.join(repo_dir, "lakefile.toml"), 0o755)
+        c_x = commit({}, "executable lakefile")
+        buf = Buf()
+        cmd_plan(repo, lp, c_x, branch("h-x", core, c_x), branch("m-x", {"lakefile.toml": spread}, c_x), out=buf, gate_env=True)
+        check("plan: an executable lakefile.toml throughout (one mode): exempt all the same", "build=skip" in buf.text)
+        h_rq = branch("h-rq", {"lakefile.toml": PLANT_LAKE.replace('"aaa" # pin', '"bbb"')})
+        m_llk2 = branch("m-llk2", {"lake-real.toml": PLANT_LAKE, "lakefile.toml": ("link", "lake-real.toml")})
+        rc, mg = merged(h_rq, m_llk2, {"lakefile.toml": ("link", "lake-real.toml")})
+        p = plan(h_rq, m_llk2, merge=mg)
+        check("plan: one side's [[require]] change is reported even when the other makes lakefile.toml a link",
+              "lakefile.toml ([[require]])" in p["full"] and "a pin file is a symbolic link: lakefile.toml" in p["full"])
+        saved_toml = sys.modules.get("tomllib")
+        sys.modules["tomllib"] = None  # as on Python before 3.11
+        try:
+            pl = lplan(h_tl, m_sp)
+        finally:
+            sys.modules["tomllib"] = saved_toml
+        check("plan: no TOML reader, a valid layout edit: the full gate, said as not compared, and no exemption",
+              "full=need" in pl and "its [[require]] could not be compared" in pl and "lakefile.toml:" not in pl)
+        rc, mg = merged(h_doc, m_doc, {"lakefile.toml": None, "lakefile.toml/README.md": "x\n"})
+        p = plan(h_doc, m_doc, merge=mg)
+        check("plan: the merge makes lakefile.toml a directory: the full gate, as not compared, not as a [[require]] change",
+              step(p, "full") == "need" and "could not be compared" in p["full"] and "([[require]])" not in p["full"])
+        c_lean = branch("c-lean", {"lakefile.lean": "import Lake\n", "lakefile.toml": None})
+        c_ldir = branch("c-ldir", {"lakefile.toml/README.md": "x\n"}, c_lean)
+        p = plan(branch("h-ldd", {"README.md": "d\n"}, c_ldir), branch("m-ldd", {"lakefile.toml/README.md": "y\n"}, c_ldir), b=c_ldir)
+        check("plan: a directory named lakefile.toml whose files change: the full gate, as not compared",
+              step(p, "full") == "need" and "could not be compared" in p["full"])
+        p = plan(branch("h-ld", {"README.md": "d\n"}, c_lean), branch("m-ld", {"lakefile.toml/README.md": "x\n"}, c_lean), b=c_lean)
+        check("plan: a directory named lakefile.toml appears beside a lakefile.lean: the full gate, as not compared",
+              step(p, "full") == "need" and "could not be compared" in p["full"])
+        p0 = Buf()
+        cmd_plan(repo, man, base, branch("h-pin2", {"lean-toolchain": "v9\n"}), branch("m-nt2", {"lakefile.toml": PLANT_LAKE + "\n[[[ x\n"}),
+                 out=p0, gate_env=True)
+        check("plan: a pin change and an unreadable lakefile.toml: both reasons",
+              "pins changed: lean-toolchain" in p0.text and "its [[require]] could not be compared" in p0.text)
+        rc_c, out_c = cli("changed", "build", c_two, m_sp, "--manifest", lp)
+        check("changed: lakefile_parsed does not apply (no merge's bytes to check): the spread roots are an input",
+              rc_c == 0 and out_c == ["lakefile.toml"])
     # run.sh blocks
     rs = PLANT_RUNSH.split("\n")
 

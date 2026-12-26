@@ -18,8 +18,9 @@
 # ("**").
 #
 # regate_plan.py reads this file at each revision it is given and joins
-# the versions. Entries ([[check]] and [[area]] tables; the subset of TOML
-# that scripts/tracker/tomlsubset.py reads, so Python 3.7 to 3.10 work too):
+# the versions (but for `lakefile_parsed`, which `plan` reads from the
+# merge's version alone: see that key). Entries ([[check]] and [[area]] tables; the subset of TOML
+# that scripts/tracker/tomlsubset.py reads, so Python 3.8 to 3.10 work too):
 #   name      the check's name, or the area's name in run.sh's area_list
 #             (at each revision named that has this file, every area there
 #             has exactly one entry here and there is no other, and no area
@@ -56,6 +57,54 @@
 #             FILE`, by hand and in the pull request (never in a gate);
 #   lean_paths
 #             globs of .lean files that are inputs even outside the closure;
+#   lakefile_parsed
+#             true: the entry's result depends on lakefile.toml only
+#             through its parse, and not on the order of a library's
+#             `roots` (Lake's build tests membership by prefix over them
+#             and collects the modules sorted by name). "Reads so as"
+#             below is that comparison: parsed, with tables' keys and
+#             arrays in their order and scalars typed, but each library's
+#             roots in any order. Then, in `plan`,
+#             a side's change to the file that reads so as the base's is
+#             not an input of the entry, provided the merge's file reads
+#             so as the other tip's and is one tip's very bytes, the
+#             four revisions have it as a regular file with one mode,
+#             UTF-8 and readable by tomllib, none has a lakefile.lean,
+#             and no .gitattributes changed (scripts/regate_plan.py, lake_canon and lake_null;
+#             a symbolic link anywhere still makes every path count).
+#             `changed` compares the bytes. Unlike the other keys, it is
+#             read from the merge's version of this file alone (or a
+#             --manifest override), not joined: it is a claim about the
+#             scripts the merge runs. An entry whose scripts read the
+#             file's text, or the order of a library's roots (a check
+#             that they stay sorted, say), or run Lake's builtin `lint`
+#             or `shake` on the default targets (which take that order),
+#             must not have it.
+#             Audit, 22 Dec 2026. The checks and areas this plans for
+#             read the repository's lakefile.toml through Lake loading
+#             the configuration (lake build; lake env in check-axioms.sh;
+#             statement-deps.sh's lake; lake query in intake-lean-h.py,
+#             in the intake area; run.sh's lean-cc preflight, asking
+#             Lake, when it is on PATH, whether lean-cc is current, in
+#             every area), through
+#             the pinned frontend's probes for a lakefile.toml marking a
+#             package root (IncludeC.lean, Pinned.lean: presence only,
+#             which the exemption keeps), and through tomllib
+#             (check-axioms.sh,
+#             intake-lean-h.py, mutation_check.py and its test:
+#             executables' roots, requirements, libraries' roots as
+#             prefixes, defaultTargets and libraries' `needs`), none of
+#             which depends on the order of a
+#             library's roots (other arrays and keys still compare in
+#             order). Its text is read by the
+#             planner's own self-test in the scripts area (its inventory
+#             of trigger words; that area so has no flag), and by
+#             run.sh's --gate environment check (both --gate --check-env
+#             and --gate --only), which compares the checkout with its
+#             own commit (not one revision with another). Outside
+#             every entry: audit.sh and its exe-imports.sh (standalone
+#             checks, not re-run on a merge; tomllib and lake env), the
+#             workflows' cache keys and daily-main.sh;
 # An area's skip is sound only in the gate's fixed environment
 # (scripts/regate_plan.py's docstring, "The environment contract"):
 # `env -i` with PATH, HOME, TMPDIR, LANG, LEAN_NUM_THREADS,
@@ -111,6 +160,7 @@
 # a full gate.)
 [[check]]
 name = "build"
+lakefile_parsed = true
 paths = ["**"]
 exclude = ["*.md", "docs/**/*.md", "tests/statement-deps/**", ".github/**"]
 
@@ -120,6 +170,7 @@ exclude = ["*.md", "docs/**/*.md", "tests/statement-deps/**", ".github/**"]
 # statement that elides).
 [[check]]
 name = "ax"
+lakefile_parsed = true
 paths = ["**"]
 exclude = ["*.md", "docs/**/*.md", "tests/statement-deps/**", ".github/**"]
 include = ["tests/statement-deps/elided.txt"]
@@ -131,6 +182,7 @@ include = ["tests/statement-deps/elided.txt"]
 # elaborates).
 [[check]]
 name = "deps"
+lakefile_parsed = true
 paths = ["**"]
 exclude = ["*.md", "docs/**/*.md", ".github/**"]
 closure_lists = ["scripts/main-theorems.txt", "scripts/main-statements.txt"]
@@ -147,6 +199,7 @@ closure_files = ["scripts/StatementDeps.lean"]
 # a tracked .lean link to any file (the link rule above).
 [[check]]
 name = "mct"
+lakefile_parsed = true
 paths = ["**"]
 exclude = ["*.md", "docs/**/*.md", "tests/statement-deps/**"]
 include = ["docs/design/MUTATIONS.md", "**/*.lean"]
@@ -157,6 +210,7 @@ include = ["docs/design/MUTATIONS.md", "**/*.lean"]
 # listed) and checks that it exists.
 [[check]]
 name = "docs"
+lakefile_parsed = true
 paths = ["**/*.md", "docs/**", "*", "scripts/doc_anchors.py"]
 
 # --- tests/run.sh's areas, matched to area_list by name ----------------------
@@ -173,10 +227,12 @@ paths = ["**/*.md", "docs/**", "*", "scripts/doc_anchors.py"]
 # and under docs/ (`*.md`, `docs/**/*.md`): a Markdown file anywhere else
 # stays an input, as a directory inventory (a fixture directory, the
 # frozen kernel's, bench/embench's, the tracker's package samples) sees it. Every other non-Lean file stays an input (and
-# tests/run.sh always); a .lean file counts if it is in the closure.
+# tests/run.sh always; lakefile.toml as lakefile_parsed allows); a .lean
+# file counts if it is in the closure.
 
 [[area]]
 name = "fixtures"
+lakefile_parsed = true
 paths = ["**"]
 exclude = ["*.md", "docs/**/*.md", "tests/statement-deps/**", "scripts/mutation_check.py", "scripts/mutation_trim.py", "scripts/mutations/**", "tests/mutation_check_test.py"]
 closure_auto = true
@@ -184,6 +240,7 @@ lean_paths = ["tests/**/*.lean", "scripts/*.lean"]
 
 [[area]]
 name = "separate-link"
+lakefile_parsed = true
 paths = ["**"]
 exclude = ["*.md", "docs/**/*.md", "tests/statement-deps/**", "scripts/mutation_check.py", "scripts/mutation_trim.py", "scripts/mutations/**", "tests/mutation_check_test.py"]
 closure_auto = true
@@ -191,6 +248,7 @@ lean_paths = ["tests/**/*.lean", "scripts/*.lean"]
 
 [[area]]
 name = "intake"
+lakefile_parsed = true
 paths = ["**"]
 exclude = ["*.md", "docs/**/*.md", "tests/statement-deps/**", "scripts/mutation_check.py", "scripts/mutation_trim.py", "scripts/mutations/**", "tests/mutation_check_test.py"]
 closure_auto = true
@@ -198,6 +256,7 @@ lean_paths = ["tests/**/*.lean", "scripts/*.lean"]
 
 [[area]]
 name = "driver"
+lakefile_parsed = true
 paths = ["**"]
 exclude = ["*.md", "docs/**/*.md", "tests/statement-deps/**", "scripts/mutation_check.py", "scripts/mutation_trim.py", "scripts/mutations/**", "tests/mutation_check_test.py"]
 closure_auto = true
@@ -205,6 +264,7 @@ lean_paths = ["tests/**/*.lean", "scripts/*.lean"]
 
 [[area]]
 name = "build-systems"
+lakefile_parsed = true
 paths = ["**"]
 exclude = ["*.md", "docs/**/*.md", "tests/statement-deps/**", "scripts/mutation_check.py", "scripts/mutation_trim.py", "scripts/mutations/**", "tests/mutation_check_test.py"]
 closure_auto = true
@@ -217,6 +277,7 @@ lean_paths = ["tests/**/*.lean", "scripts/*.lean"]
 # (closure_auto: lean-cc's root at each revision, among others).
 [[area]]
 name = "pipefail"
+lakefile_parsed = true
 paths = ["**"]
 exclude = ["*.md", "docs/**/*.md", "tests/statement-deps/**"]
 include = ["**/*.sh"]
@@ -225,7 +286,9 @@ closure_auto = true
 # The scripts area runs the mutation harness's unit tests (which read
 # every .lean file raw), the census of docs/COMPLETENESS.md, the
 # documents' anchor check on the real tree, run.sh's own checks of its
-# text, and more: every file.
+# text, and more: every file. Not lakefile_parsed: the planner's own
+# self-test reads the real tree's files raw (its inventory of trigger
+# words takes lakefile.toml's text).
 [[area]]
 name = "scripts"
 paths = ["**"]
@@ -235,6 +298,7 @@ paths = ["**"]
 # the other documents.
 [[area]]
 name = "tracker"
+lakefile_parsed = true
 paths = ["**"]
 exclude = ["*.md", "docs/**/*.md"]
 include = ["docs/TRACKER.md", "docs/BENCHMARKS.md"]
@@ -244,6 +308,7 @@ include = ["docs/TRACKER.md", "docs/BENCHMARKS.md"]
 # but the documents.
 [[area]]
 name = "theorems"
+lakefile_parsed = true
 paths = ["**"]
 exclude = ["*.md", "docs/**/*.md"]
 
@@ -253,11 +318,13 @@ exclude = ["*.md", "docs/**/*.md"]
 # whole input; every file but the documents, like the sample theorems.
 [[area]]
 name = "libc"
+lakefile_parsed = true
 paths = ["**"]
 exclude = ["*.md", "docs/**/*.md"]
 
 [[area]]
 name = "link-image"
+lakefile_parsed = true
 paths = ["**"]
 exclude = ["*.md", "docs/**/*.md", "tests/statement-deps/**", "scripts/mutation_check.py", "scripts/mutation_trim.py", "scripts/mutations/**", "tests/mutation_check_test.py"]
 closure_auto = true
@@ -265,6 +332,7 @@ lean_paths = ["tests/**/*.lean", "scripts/*.lean"]
 
 [[area]]
 name = "unwind"
+lakefile_parsed = true
 paths = ["**"]
 exclude = ["*.md", "docs/**/*.md", "tests/statement-deps/**", "scripts/mutation_check.py", "scripts/mutation_trim.py", "scripts/mutations/**", "tests/mutation_check_test.py"]
 closure_auto = true
@@ -272,6 +340,7 @@ lean_paths = ["tests/**/*.lean", "scripts/*.lean"]
 
 [[area]]
 name = "visibility"
+lakefile_parsed = true
 paths = ["**"]
 exclude = ["*.md", "docs/**/*.md", "tests/statement-deps/**", "scripts/mutation_check.py", "scripts/mutation_trim.py", "scripts/mutations/**", "tests/mutation_check_test.py"]
 closure_auto = true
@@ -279,6 +348,7 @@ lean_paths = ["tests/**/*.lean", "scripts/*.lean"]
 
 [[area]]
 name = "emit"
+lakefile_parsed = true
 paths = ["**"]
 exclude = ["*.md", "docs/**/*.md", "tests/statement-deps/**", "scripts/mutation_check.py", "scripts/mutation_trim.py", "scripts/mutations/**", "tests/mutation_check_test.py"]
 closure_auto = true
@@ -286,6 +356,7 @@ lean_paths = ["tests/**/*.lean", "scripts/*.lean"]
 
 [[area]]
 name = "lines"
+lakefile_parsed = true
 paths = ["**"]
 exclude = ["*.md", "docs/**/*.md", "tests/statement-deps/**", "scripts/mutation_check.py", "scripts/mutation_trim.py", "scripts/mutations/**", "tests/mutation_check_test.py"]
 closure_auto = true
@@ -293,6 +364,7 @@ lean_paths = ["tests/**/*.lean", "scripts/*.lean"]
 
 [[area]]
 name = "debug"
+lakefile_parsed = true
 paths = ["**"]
 exclude = ["*.md", "docs/**/*.md", "tests/statement-deps/**", "scripts/mutation_check.py", "scripts/mutation_trim.py", "scripts/mutations/**", "tests/mutation_check_test.py"]
 closure_auto = true
@@ -300,6 +372,7 @@ lean_paths = ["tests/**/*.lean", "scripts/*.lean"]
 
 [[area]]
 name = "regalloc"
+lakefile_parsed = true
 paths = ["**"]
 exclude = ["*.md", "docs/**/*.md", "tests/statement-deps/**", "scripts/mutation_check.py", "scripts/mutation_trim.py", "scripts/mutations/**", "tests/mutation_check_test.py"]
 closure_auto = true
@@ -307,6 +380,7 @@ lean_paths = ["tests/**/*.lean", "scripts/*.lean"]
 
 [[area]]
 name = "bench"
+lakefile_parsed = true
 paths = ["**"]
 exclude = ["*.md", "docs/**/*.md", "tests/statement-deps/**", "scripts/mutation_check.py", "scripts/mutation_trim.py", "scripts/mutations/**", "tests/mutation_check_test.py"]
 closure_auto = true
@@ -318,12 +392,14 @@ lean_paths = ["tests/**/*.lean", "scripts/*.lean", "bench/**/*.lean"]  # bench/r
 # preflight check.
 [[area]]
 name = "workflows"
+lakefile_parsed = true
 paths = ["**"]
 exclude = ["*.md", "docs/**/*.md", "tests/statement-deps/**"]
 closure_auto = true
 
 [[area]]
 name = "lake"
+lakefile_parsed = true
 paths = ["**"]
 exclude = ["*.md", "docs/**/*.md", "tests/statement-deps/**", "scripts/mutation_check.py", "scripts/mutation_trim.py", "scripts/mutations/**", "tests/mutation_check_test.py"]
 closure_auto = true
@@ -331,6 +407,7 @@ lean_paths = ["tests/**/*.lean", "scripts/*.lean"]
 
 [[area]]
 name = "difftest"
+lakefile_parsed = true
 paths = ["**"]
 exclude = ["*.md", "docs/**/*.md", "tests/statement-deps/**", "scripts/mutation_check.py", "scripts/mutation_trim.py", "scripts/mutations/**", "tests/mutation_check_test.py"]
 closure_auto = true
@@ -338,6 +415,7 @@ lean_paths = ["tests/**/*.lean", "scripts/*.lean"]
 
 [[area]]
 name = "abi"
+lakefile_parsed = true
 paths = ["**"]
 exclude = ["*.md", "docs/**/*.md", "tests/statement-deps/**", "scripts/mutation_check.py", "scripts/mutation_trim.py", "scripts/mutations/**", "tests/mutation_check_test.py"]
 closure_auto = true
