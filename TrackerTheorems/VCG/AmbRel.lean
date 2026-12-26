@@ -80,6 +80,8 @@ structure MRel (K : List Nat) (M V : Mem) : Prop where
   choiceK : ∀ j, InK M K j → V.choiceOf j = some true ∧ M.choiceOf j ≠ some false
   choice : ∀ j, ¬ InK M K j → V.choiceOf j = M.choiceOf j
   cons : ConsRel M.constraints V.constraints
+  /-- No identifier a later conversion may take is of a class of `K`. -/
+  fresh : ∀ j, M.ambNext ≤ j → ¬ InK M K j
   rest : { V with blocks := M.blocks, ambChoice := M.ambChoice, constraints := M.constraints } = M
 
 section
