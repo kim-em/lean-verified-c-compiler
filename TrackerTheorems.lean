@@ -459,6 +459,10 @@ import TrackerTheorems.VCG.FrameStore
 import TrackerTheorems.VCG.ZeroPtr
 import TrackerTheorems.VCG.Examples.ZeroPtr
 import TrackerTheorems.VCG.ReachMember
+import TrackerTheorems.VCG.Changes
+import TrackerTheorems.VCG.CompoundLt
+import TrackerTheorems.VCG.AssignChainLt
+import TrackerTheorems.VCG.ReachStore
 import TrackerTheorems.VCG.ReachPtrCompound
 import TrackerTheorems.VCG.Examples.PtrCompound
 import TrackerTheorems.VCG.AllImports
