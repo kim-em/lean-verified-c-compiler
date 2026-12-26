@@ -29,6 +29,8 @@ import TrackerTheorems.VCG.Examples.AssignCS
 import TrackerTheorems.VCG.Examples.Call
 import TrackerTheorems.VCG.Examples.CallFacts
 import TrackerTheorems.VCG.Examples.CallProgram
+import TrackerTheorems.VCG.Examples.Dynalloc
+import TrackerTheorems.VCG.Examples.DynallocProgram
 import TrackerTheorems.VCG.Examples.Gcd
 import TrackerTheorems.VCG.Examples.IncIdx
 import TrackerTheorems.VCG.Examples.NautyBody
