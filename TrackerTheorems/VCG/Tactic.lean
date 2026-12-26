@@ -136,8 +136,10 @@ the activations compared after removing `bindFrom` on both sides. A
   `L.target = T` from `K.target = T` (and the other way), rewritten with.
   Covered: a closed `T` (a `Target` constructor), and an open `T` (a
   variable or other term) only as the sole fact of its link (directly or
-  through one link equation). A link with several facts of which one is
-  open, and two steps of link equations, are not covered. `c_tgt` only
+  through one link equation), each fact's left-hand side `L.target`
+  mentioning no other link's target (`(K L.target).target = T` is not
+  covered). A link with several facts of which one is open, and two
+  steps of link equations, are not covered. `c_tgt` only
   rewrites; its callers then normalise (`c_norm` and the width lemmas in
   `c_side` and `c_arith`, the value check in `c_val`).
 * `c_arith`, a goal decided by `omega` (or `bomega`, or `split` then
