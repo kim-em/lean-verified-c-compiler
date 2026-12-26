@@ -22,6 +22,7 @@ import TrackerTheorems.VCG.Examples.Gcd
 import TrackerTheorems.VCG.Examples.IncIdx
 import TrackerTheorems.VCG.Examples.NautyBody
 import TrackerTheorems.VCG.Examples.PtrEq
+import TrackerTheorems.VCG.Examples.ZeroPtr
 import TrackerTheorems.VCG.Examples.PtrCompound
 import TrackerTheorems.VCG.Examples.Next
 import TrackerTheorems.VCG.Examples.ReachGcd
@@ -33,6 +34,7 @@ import TrackerTheorems.VCG.FirstBit
 import TrackerTheorems.VCG.Frame
 import TrackerTheorems.VCG.FrameObs
 import TrackerTheorems.VCG.PtrEq
+import TrackerTheorems.VCG.ZeroPtr
 import TrackerTheorems.VCG.HeapStep
 import TrackerTheorems.VCG.HeapIte
 import TrackerTheorems.VCG.IncCmpV
