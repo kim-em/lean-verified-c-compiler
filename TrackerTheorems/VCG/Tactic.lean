@@ -9,8 +9,8 @@ import TrackerTheorems.VCG.Body
 # `c_val` and `c_vcg`
 
 * `c_side` discharges a side condition: by `rfl`, `decide`, an
-  assumption (as written, or an equation or `≠` reversed), the target's facts (a hypothesis `L.target = T` and the
-  simp set `c_norm`), `omega` or `bomega`. It is extended by adding
+  assumption, the target's facts, `omega` or `bomega`, exactly as listed
+  under "What the side tactics match" below. It is extended by adding
   rules for `c_side_ext`.
 * `c_val` proves a goal `f .. = v` or `CS X m v r` whose `v` it computes,
   `f` one of `pureVal`, `ptrVal`, `locVal`, `intArith`, `intUnary`,
@@ -78,16 +78,9 @@ by design.
 * An array read takes the first `IntsAt` fact for its block (pointer or
   global): a context with several regions at one block is not covered.
 * Side conditions are left as goals when `c_side` cannot prove them,
-  by design. Its arithmetic (`c_arith`) is `omega` over linear facts
-  of the goal and of the hypotheses it keeps (relations, `Fits`, and
-  their `∧`, `∨`, `↔`, conjuncts of mixed conjunctions); it does not
-  bound a product of two variables or a quotient by a variable, use a
-  fact behind `→` or a mixed `∨`/`↔`, or collect bounds (`%`, `/`,
+  by design. Its arithmetic (`c_arith`) does not bound a product of two
+  variables or a quotient by a variable, or collect bounds (`%`, `/`,
   `c_bound`) from hypotheses rather than the goal.
-* `c_side` tries each `SameFn` hypothesis (in either direction), each
-  block-alignment hypothesis and each `IntsAt` fact in turn
-  (`c_each_hyp`), but uses one of each for a premise (see the activation
-  facts below).
 * The frame is one: when a statement introduces a new memory, `c_vcg`,
   `c_enter` and `c_step` clear the older `Fr` facts (those nothing else
   depends on) and keep the newest, and `c_side`'s frame rules (`IntsAt.ofFr`,
@@ -98,10 +91,7 @@ by design.
 * `vcg_iteInc` covers `if (++x == y)` (and the other increments and
   comparisons) only with the increment's value compared unconverted (an
   integer promotion or usual arithmetic conversion around it is not
-  matched), and discharges its agreement and avoidance premises only for
-  a right operand that is a bare read (an lvalue conversion, no integer
-  conversion around it) of a local other than `x`; for others (a
-  constant, arithmetic, a converted read) they are left as goals.
+  matched). Its premises are discharged as listed under `c_side` below.
 * Slots are writable, non-`const`, non-volatile objects aligned to
   their type on x86-64 (`layOf`, `LocalObj`), of an object-pointer type
   (the `.ptr` chunk; a function pointer is not covered) or of
@@ -110,28 +100,94 @@ by design.
   an `__int128` or `_Bool` local, a `const` local and an `_Alignas`
   object are not covered. Values of other integer types supplied by
   hypotheses are still computed with.
-* Facts about another activation are used for these facts only. In
-  `c_side`: a local's declaration (`A.localVar x = some lv`), a local's
-  non-volatility (`declVol ⟨L, A⟩ (.local x) = false`) and facts of the
-  unit (`A.unit`, as in `L.resolve A.unit s`), at an activation related
-  to the goal's by one `SameFn` hypothesis (either direction), block
-  bindings (`bindFrom`) removed on both sides. In `c_ret`: the function
-  (`A.fn = d`), in the same way. In `layOf`: the local's declared type,
-  from the activation itself, a hypothesis `A.localVar x = some lv`
-  (`lv.type` reducing or given by a hypothesis), or through `SameFn`
-  hypotheses, several steps, taking the first declaration it finds, even
-  one whose type is not known. Other facts across `SameFn` (the function
-  or body in `c_side`, a global's volatility, another activation's
-  `DeclsOK`), a fact two `SameFn` steps away in `c_side` or `c_ret`, and
-  one that follows only from several hypotheses together are not
-  covered.
-* Hypotheses are found by their head as written: one stated through a
-  definition or `abbrev` of its own (`abbrev FnSame := SameFn`, an
-  abbreviated `bindFrom`, `L.target = T` or block-alignment or `IntsAt`
-  predicate behind a name) is not seen by `c_side`, `c_ret`, `layOf` or
-  the target's facts, and a block-alignment hypothesis is used only with
-  its lookup written `m.blocks b = some blk`. The order relations are
-  read in both spellings (`≤`, `<`, `≥`, `>`).
+* Facts of a function's frame and its activations are found only as
+  listed under "What the side tactics match".
+
+## What the side tactics match
+
+Each tactic below reads hypotheses only of the heads listed, as written
+(the head constant of the hypothesis's type, not unfolded: a definition
+or `abbrev` of its own, `abbrev FnSame := SameFn` say, is not seen), and
+proves goals only of the forms listed. A hypothesis or goal outside these
+lists is a stated limit, not a defect. "Reversed" means an equation
+`a = b` used as `b = a`, or `a ≠ b` as `b ≠ a`. "Up to bindings" means
+the activations compared after removing `bindFrom` on both sides. A
+"bare read of `y`" is the expression
+`.mk (.conv .lvalue (.mk (.var (.local y)) ty .lvalue l) f₁ f₂ []) ty' cat l'`.
+
+* Assumption (`c_assum`, in `c_side` and `c_ret`): a hypothesis
+  equal to the goal at reducible transparency, or, for a goal `a = b` or
+  `a ≠ b`, its reverse.
+* The target (`c_tgt`, in `c_side`, `c_val` and `c_arith`): the
+  hypotheses `L.target = T` and `T = L.target` (head `Eq`, one side
+  `Linked.target L`), every one, rewritten with, then `c_norm`.
+* `c_arith`, a goal decided by `omega` (or `bomega`, or `split` then
+  `omega`) after `simp only` over the target, `Fits`, `FitsSigned`,
+  `cmpNum` and numeral reduction. It keeps the hypotheses whose type is,
+  as written: `a = b` with `a b` of type `Nat`, `Int`, `Bool` or `Target`
+  after reducible unfolding (so `BlockId`); `a < b`, `a ≤ b`, `a > b`,
+  `a ≥ b`, `a ≠ b`; `¬ p` for any `p`; `Fits ..`, `FitsSigned ..`; and
+  `p ∧ q`, `p ∨ q`, `p ↔ q` whose two sides are each of these; and,
+  from a hypothesis `p ∧ q` not kept whole, each conjunct of these kinds
+  (recursively). Every other hypothesis is cleared before `omega` (a
+  fact behind `→`, a `∀`, a `∃`, an `∨`/`↔` with a side of another kind).
+  `c_mod_facts` adds facts for terms of the goal only, not under
+  binders: natural `%`, `/`, `>>>` and `&&&` bounded by their left
+  operand, `Int.tdiv`/`Int.tmod` by the Euclidean ones (`tdiv_cases`,
+  `tmod_cases`), `BitVec.toNat` bounds, and the `@[c_bound]` lemmas.
+* `c_side`, for `vcg_iteInc`'s agreement premise
+  `∀ e₀, Sub e₀ R → ValsAgree X (storeMem M s.b n v) M e₀` and avoidance
+  premise `LoadsAvoid X M s.b R`, only when `R` is a bare read of a local
+  `y`: from a hypothesis `Fr L m₀ A S M` (the one `‹Fr _ _ _ _ _›`
+  finds) and either the slots' lookups reducing by `rfl` (a frame written
+  out), or hypotheses `look S x = some s` (the stored slot, `s` a
+  variable or a `Slot` constructor; each such hypothesis tried, newest
+  first) and `look S y = some t` (found by `c_assum`), with `x ≠ y` by
+  `decide` or `c_assum`. A constant, arithmetic or a converted read as
+  `R` is not covered.
+* `c_side`, block alignment: a goal `∀ blk, m.blocks b = some blk → d ∣
+  blk.align` from a hypothesis of that form (lookup written
+  `m.blocks b = some blk`, each such hypothesis tried) with `d ∣ d'` by
+  `decide` or an assumption, or through the frame from a hypothesis
+  `IntsAt ..` (each tried) and one of that form (`IntsAt.blockOfFr`);
+  the decay alignment by `decay_intArr`.
+* `c_side`, regions: `IntsAt ..` by `IntsAt.ofFr` or
+  `IntsAt.blockOfFr` with every premise an assumption.
+* `c_side`, activation facts: at the goal's activation up to bindings
+  (`bindFrom_localVar`, `declVol_bindFrom`, `bindFrom_unit`,
+  `bindFrom_fn`, `bindFrom_body`), an assumption or a reversed one; and
+  across one hypothesis `SameFn A B` (each tried, in either direction,
+  its endpoints up to bindings) the goals `A.localVar x = some lv`,
+  `declVol ⟨L, A⟩ (.local x) = false` and those about `A.unit`, from a
+  hypothesis of the same form at the other activation (or reversed), or
+  by `rfl`/`decide`/the target after rewriting. Not covered: other facts
+  across `SameFn` (the function or body, a global's volatility, another
+  activation's `DeclsOK`), two `SameFn` steps, and a fact that follows
+  only from several hypotheses together.
+* `c_side`, the rest, as listed in its rules: `rfl`; `decide`; `∃ x, _ =
+  _` by `⟨_, rfl⟩`; `ParamsOK`/`DeclsOK` over a list one element at a
+  time (`c_spine`), the rest of the list possibly an assumption;
+  `IntParam`/`PtrParam` on x86-64 by `rfl` premises; `volFree` and the
+  object predicates by `simp`; a structure of propositions by
+  `constructor`; `Fits` with no free variable by `decide`; then
+  `c_arith`.
+* `c_ret hk`: a goal `Exec L E log Q (.ret (.int v) k A stk M)` with a
+  hypothesis `Fr L m₀ A S M`; the scopes `k.scopes = scopes S` by
+  `c_assum` or by `simp` over `Cont.scopes` and `scopes` (a continuation
+  written out); the function `A.fn = d` by `c_assum`, by `bindFrom_fn`
+  and `Act.start` then `c_assum` (also in the hypotheses), or across one
+  hypothesis `SameFn A B` (each tried, in either direction, endpoints up
+  to bindings) from `B.fn = d` (or reversed) or `Act.start` reducing. The
+  value's equation `v = R` is left.
+* `layOf` (a block's local layouts in `c_vcg`, `c_enter`, `c_step`): the
+  declaration of `x` at `A` up to bindings, from `A.localVar x` reducing
+  by `whnf` to `some lv`, or a hypothesis `A'.localVar x = some lv` (or
+  reversed) with `A'` equal to `A` up to bindings; failing both, through
+  hypotheses `SameFn A B` (either direction, up to bindings, several
+  steps, the first declaration found taken). The type is `lv.type`
+  reducing by `whnf` to `QualType.mk ..`, or given by a hypothesis
+  `lv.type = T` (or reversed); its `CType` reduces to `.pointer _` (the
+  `.ptr` layout) or `.int k` with `k` one of the `kindLay` kinds.
 -/
 
 namespace VerifiedCC.Logic.VCG
