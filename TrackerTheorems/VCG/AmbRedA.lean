@@ -1668,20 +1668,20 @@ theorem ERels.rfragList_eq {M : Mem} {es esv : List RExpr} : ERels K M es esv �
   | .cons h hs => by simp only [rfragList, ERel.rfragOK_eq h, ERels.rfragList_eq hs]
 end
 
-theorem rfragList_get : ∀ {ks : List RExpr} {i : Nat} {k : RExpr}, rfragList ks = true → ks[i]? = some k →
+theorem rfragList_getA : ∀ {ks : List RExpr} {i : Nat} {k : RExpr}, rfragList ks = true → ks[i]? = some k →
     rfragOK k = true
   | [], _, _, _, e => by simp at e
   | _ :: _, 0, _, h, e => by
     simp only [rfragList, Bool.and_eq_true] at h; simp at e; subst e; exact h.1
   | _ :: _, _ + 1, _, h, e => by
-    simp only [rfragList, Bool.and_eq_true] at h; exact rfragList_get h.2 (by simpa using e)
+    simp only [rfragList, Bool.and_eq_true] at h; exact rfragList_getA h.2 (by simpa using e)
 
 /-- An evaluation position of an expression of the fragment is of the fragment. -/
 theorem rfragOK_plug {e r r' e' : RExpr} (hp : Plug e r r' e') (h : rfragOK e = true) : rfragOK r = true := by
   induction hp with
   | here => exact h
   | kid hi _ ih =>
-    simp only [rfragOK, Bool.and_eq_true] at h; exact ih (rfragList_get h.2 hi)
+    simp only [rfragOK, Bool.and_eq_true] at h; exact ih (rfragList_getA h.2 hi)
   | seqd _ ih => simp only [rfragOK, Bool.and_eq_true] at h; exact ih h.2
   | pend _ ih => simp only [rfragOK] at h; exact ih h
 
@@ -2316,6 +2316,65 @@ theorem RedProg.compoundHeld {n ty p f₁ y f₂ bs m l c al b off blk v fp m'} 
     (h₅ : Red X (.op n ty [.loc p f₁, .val y f₂]) (m.update b (Mem.setBytes blk off bs)) (.val v fp) m') :
     RedProg K X (.op n ty [.loc p f₁, .val y f₂, .val (.agg bs) []]) m :=
   (RedProgV.compoundHeld h₁ h₂ h₃ h₄ h₅).prog
+
+end
+
+/-! ### Array decay -/
+
+section
+variable {K : List Nat} {X : Ctx}
+
+theorem mapM_map_congr {α β : Type} (f : α → Option β) (g g' : Nat → α) (h : ∀ i, f (g i) = f (g' i)) :
+    ∀ l : List Nat, (l.map g).mapM f = (l.map g').mapM f
+  | [] => rfl
+  | i :: l => by simp only [List.map_cons, List.mapM_cons, h i, mapM_map_congr f g g' h l]
+
+/-- The saved bounds a decay reads are alike in the view. -/
+theorem MRel.boundVal_eq {M V : Mem} (h : MRel K M V) (b : BlockId) : boundVal V b = boundVal M b := by
+  rcases h.blocks b with ⟨h₁, h₂⟩ | ⟨blk, blkv, h₁, h₂, cs, rfl, hcs, -⟩
+  · simp [boundVal, h₁, h₂]
+  · unfold boundVal
+    rw [h₁, h₂]
+    simp only [getBytes]
+    change ((List.mapM _ (List.map (fun i => cs (0 + i)) (List.range 8)) : Option (List (BitVec 8))) >>= _) =
+      ((List.mapM _ (List.map (fun i => blk.contents (0 + i)) (List.range 8)) : Option (List (BitVec 8))) >>= _)
+    rw [mapM_map_congr _ (fun i => cs (0 + i)) (fun i => blk.contents (0 + i)) (fun i => ?_)]
+    rcases hcs (0 + i) with ⟨e, -⟩ | ⟨q, qv, k, e₁, e₂, -⟩
+    · rw [e]
+    · rw [e₁, e₂]
+
+theorem vlaExact_eq {T : Target} {P : Program} {a : Act} {M V : Mem} (h : ∀ b, boundVal V b = boundVal M b)
+    (t : CType) : vlaExact T P a V t = vlaExact T P a M t := by
+  induction t using vlaExact.induct with
+  | case1 e _ _ bnd ih => simp only [vlaExact, h, ih]
+  | case2 e _ _ n ih => simp only [vlaExact, ih]
+  | case3 t h₁ h₂ =>
+    rw [vlaExact.eq_def, vlaExact.eq_def]
+    split
+    · exact (h₁ _ _ _ _ rfl).elim
+    · exact (h₂ _ _ _ _ rfl).elim
+    · rfl
+
+theorem MRel.decayExtent_eq {M V : Mem} (h : MRel K M V) (L : Linked) (a : Act) (e : Ast.Expr) :
+    decayExtent L a V e = decayExtent L a M e := by
+  simp only [decayExtent, vlaExact_eq h.boundVal_eq]
+
+theorem RedSim.arrayDecay {e cst fe ty p fp m n al b off rp} (h₁ : decayExtent X.L X.act m e = (n, al))
+    (h₂ : m.Resolve (m.norm p) n al b off) :
+    RedSim K X (.op (.conv .arrayDecay e cst fe rp) ty [.loc p fp]) m (.val (.ptr p) fp) m := by
+  intro V rv hM hE _ _ _
+  obtain ⟨kv, rfl, hk⟩ := hE.op1_l
+  obtain ⟨pv, rfl, hp⟩ := hk.loc_l
+  exact ⟨_, _, .arrayDecay (by rw [hM.decayExtent_eq]; exact h₁) (hM.resolve0 (plIff K _ _ hM) hp h₂), hM,
+    .val fp (.inr ⟨p, pv, rfl, rfl, hp⟩), PKeep.refl K m⟩
+
+theorem RedProg.arrayDecay {e cst fe ty p fp m n al b off rp} (h₁ : decayExtent X.L X.act m e = (n, al))
+    (h₂ : m.Resolve (m.norm p) n al b off) :
+    RedProg K X (.op (.conv .arrayDecay e cst fe rp) ty [.loc p fp]) m := by
+  intro M r hM hE _
+  obtain ⟨k, rfl, hk⟩ := hE.op1_r
+  obtain ⟨q, rfl, hq⟩ := hk.loc_r
+  exact ⟨_, _, .arrayDecay (by rw [← hM.decayExtent_eq]; exact h₁) (hM.resolve' (plIff K _ _ hM) hq h₂)⟩
 
 end
 
