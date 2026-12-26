@@ -684,7 +684,7 @@ theorem ge_node {nd ty c l es} (hg : GE L a (.mk nd ty c l)) (hk : C.kidsOf nd =
   | bitField h => cases h
 
 /-- The operands of a variably modified node (`C.vmKids`) are `GE`
-(`GE.vm`). -/
+(`GEAt.vm`). -/
 theorem ge_vm {nd ty c l es} (hg : GE L a (.mk nd ty c l)) (hk : C.vmKids nd = some es) : ∀ e ∈ es, GE L a e := by
   cases hg with
   | node hk' => cases nd <;> simp [C.vmKids, C.kidsOf] at hk hk'
@@ -692,7 +692,7 @@ theorem ge_vm {nd ty c l es} (hg : GE L a (.mk nd ty c l)) (hk : C.vmKids nd = s
   | _ => simp [C.vmKids] at hk
 
 /-- The operands of a volatile access a source node unfolds to are of
-its shape (`GE.node`, `VolKids`). -/
+its shape (`GEAt.node`, `VolKids`). -/
 theorem ge_node_vol {nd ty c l es} (hg : GE L a (.mk nd ty c l)) (hk : C.kidsOf nd = some es) :
     VolOK L.target (L.enums a.unit) nd ty → VolKids nd (es.map .src) := by
   cases hg with

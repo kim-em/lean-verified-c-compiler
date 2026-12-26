@@ -523,7 +523,7 @@ theorem funBlocks_step {am : Bool}
   | exprStep _ _ hr => cases hm'; exact funBlocks_red hr (hp _ rfl)
   | vol _ _ hv => cases hm'; exact funBlocks_volStep hv (hp _ rfl)
   | volRMW _ hpl hv =>
-    -- Nor a volatile read-modify-write (`GR.not_volRMW`).
+    -- Nor a volatile read-modify-write (`GRAt.not_volRMW`).
     obtain ⟨-, -, -, -, -, he | ⟨-, _, _, hse, -⟩, -⟩ := hinv.sinv
     · exact ((Progress.plug_GR hpl.plug he).1.not_volRMW hv).elim
     · have := (Progress.SEPre.ok hse).plug hpl.plug; cases hv <;> cases this
@@ -638,7 +638,7 @@ theorem expAddr_step {am : Bool}
   | exprStep _ _ hr => cases hm'; exact expAddr_red hr (hp _ rfl)
   | vol _ _ hv => cases hm'; exact expAddr_volStep hv (hp _ rfl)
   | volRMW _ hpl hv =>
-    -- Nor a volatile read-modify-write (`GR.not_volRMW`).
+    -- Nor a volatile read-modify-write (`GRAt.not_volRMW`).
     obtain ⟨-, -, -, -, -, he | ⟨-, _, _, hse, -⟩, -⟩ := hinv.sinv
     · exact ((Progress.plug_GR hpl.plug he).1.not_volRMW hv).elim
     · have := (Progress.SEPre.ok hse).plug hpl.plug; cases hv <;> cases this

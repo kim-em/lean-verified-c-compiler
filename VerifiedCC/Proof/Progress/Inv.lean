@@ -51,9 +51,9 @@ typing (`SInvAt F`, `GoodSAt F`, `GoodKAt F`, `GoodCAt F`, `GoodStepAt F`,
 returns and initialisation stores. The expression facts (`GE`, `GR`,
 `NodeOK`) and the returning state's clause take none of these flags
 (`GE` and `GR` are `GEAt` and `GRAt` at `bf := false`, which admit no
-bit-field designator; at `bf := true` they admit one as the operand of
-its access, *Bit-field designators* below, BF-4b-ii-b): `GE` has the
-floating constants (`GE.floatConst`), `NodeOK` the calls whose
+bit-field designator; at `bf := true` they admit one, as an operand only
+as that of its access, *Bit-field designators* below, BF-4b-ii-b): `GE` has the
+floating constants (`GEAt.floatConst`), `NodeOK` the calls whose
 arguments and result are not excluded from the ABI boundary (`noAbiTy`
 is `false`), and a returning state's result type is not excluded
 either, at both flags. So `SInv` alone does not say a state has no
@@ -341,19 +341,23 @@ def HeldOK (n : ExprNode) (kids : List RExpr) : Prop :=
 /-! ### Bit-field designators (BF-4b-ii-b)
 
 A bit-field designator (`.bitField x c i`, docs/design/BITFIELDS.md) has
-no rule of its own: the four accesses that take one consume it
-(`Red.bfLoad`, `bfAssign`, `bfCompound`, `bfFCompound`, `bfIncDec`; with
-no step, `RedUB.bitField`). Once its operand is a designator,
-`.op (.bitField x c i) bty [.loc p fp]` steps only as the operand of
-such an access. The expression invariant at `bf := true` (`GEAt`,
-`GRAt`) admits one only there: as the first operand of a load, an
-assignment, a compound assignment or a `++`/`--` with the facts
-`BFRedex` asks of it (`BfAcc`), its other operands never designators
-(`BfKids`); nowhere else, and not as a sequenced operand (`BfSeq`,
-`GRAt.seqd`). A pending store lifted out of the designator's operand
-(`Red.pendLift`: `liftThrough` passes `.bitField`) leaves it under the
-`.pend` for one step, so `IsBfD` looks through `.pend`. At `bf := false`
-(`GE`, `GR`) no designator is admitted at all. -/
+no access rule of its own. Unevaluated, it unfolds (`Red.unfold`); once
+its operand is a designator, `.op (.bitField x c i) bty [.loc p fp]` is
+consumed only by the access that takes it (`Red.bfLoad`, `bfAssign`,
+`bfAssignIndet`, `bfCompound`, `bfFCompound`, `bfIncDec`; with no step,
+`RedUB.bitField`). An invalid settled designator is also undefined by
+`RedUB.bitFieldAt` while its access's right operand runs, which progress
+does not need. As an operand of a node, the expression invariant at
+`bf := true` (`GEAt`, `GRAt`) admits a designator only there: as the
+first operand of a load, an assignment, a compound assignment or a
+`++`/`--` with the facts `BFRedex` asks of it (`BfAcc`), its other
+operands never designators (`BfKids`); as no other operand, and not as a
+sequenced operand (`BfSeq`, `GRAt.seqd`). The whole expression may itself
+be one; `expr_step` excludes that by its own premise. A pending store
+lifted out of the designator's operand (`Red.pendLift`: `liftThrough`
+passes `.bitField`) leaves it under the `.pend` until the store fires or
+lifts past the access, so `IsBfD` looks through `.pend`. At
+`bf := false` (`GE`, `GR`) no designator is admitted at all. -/
 
 /-- A bit-field designator, unevaluated or unfolded, possibly under
 pending stores. -/
@@ -363,8 +367,8 @@ def IsBfD : RExpr → Prop
   | .pend _ r => IsBfD r
   | _ => False
 
-/-- A bit-field designator whose operand is evaluated: it steps only as
-the operand of its access. -/
+/-- A bit-field designator whose operand is evaluated: no redex of its
+own, it is consumed only by its access, of which it is the operand. -/
 def BfSettled (r : RExpr) : Prop := ∃ x c i bty p fp, r = .op (.bitField x c i) bty [.loc p fp]
 
 theorem BfSettled.isBfD {r : RExpr} (h : BfSettled r) : IsBfD r := by
@@ -386,16 +390,18 @@ def BfAcc (T : Target) (es : Array EnumInfo) : ExprNode → Prop
   | .incDec _ _ l k ct _ => (arithIntOf k).isSome ∧ (∃ kl, l.ty.ty = .int kl) ∧ ∃ kc, ct.ty = .int kc
   | _ => False
 
-/-- The operands of an access of a bit-field: the designator, and for an
-assignment or compound assignment a right operand that never evaluates
-to a designator (`NotLv`). -/
+/-- The operand list of a node is of the shape of an access of a
+bit-field: one operand for a load or a `++`/`--`; two for an assignment
+or a compound assignment, the second never evaluating to a designator
+(`NotLv`); for any other node, never. -/
 def BfShape : ExprNode → List RExpr → Prop
   | .conv .lvalue .., [_] | .incDec .., [_] => True
   | .assign .., [_, r] | .compoundAssign .., [_, r] => NotLv r
   | _, _ => False
 
-/-- Where a node's operands may be bit-field designators: only its
-first, of an access of `BfAcc`'s with the operands of `BfShape`. -/
+/-- If the first of a node's operands is a bit-field designator, the node
+is an access of `BfAcc`'s with operands of `BfShape`'s; no later operand
+is a bit-field designator. -/
 def BfKids (T : Target) (es : Array EnumInfo) (n : ExprNode) : List RExpr → Prop
   | [] => True
   | k :: ks => (IsBfD k → BfAcc T es n ∧ BfShape n (k :: ks)) ∧ ∀ k' ∈ ks, ¬ IsBfD k'
@@ -422,8 +428,8 @@ theorem BfKids.mem {T : Target} {es : Array EnumInfo} {n : ExprNode} {kids : Lis
   | k₀ :: ks, 0, hi => simp at hi; subst hi; exact ⟨rfl, h.1 hk⟩
   | k₀ :: ks, i + 1, hi => simp at hi; exact (h.2 k (List.mem_of_getElem? hi) hk).elim
 
-/-- `BfShape` keeps when an operand steps, its right operand not becoming
-a designator. -/
+/-- `BfShape` keeps when an operand is replaced by one that is `NotLv`
+if the old one was. -/
 theorem BfShape.set {n : ExprNode} {kids : List RExpr} {i : Nat} {k k' : RExpr} (h : BfShape n kids)
     (hi : kids[i]? = some k) (hn : NotLv k → NotLv k') : BfShape n (kids.set i k') := by
   unfold BfShape at h
@@ -438,9 +444,9 @@ theorem BfShape.set {n : ExprNode} {kids : List RExpr} {i : Nat} {k k' : RExpr} 
        | 1, hi => simp at hi; subst hi; simpa [BfShape] using hn h
        | _ + 2, hi => simp at hi)
 
-/-- `BfKids` keeps when an operand steps to one that is a bit-field
-designator only if it was (and, for the right operand of an access,
-never a designator if it was not). -/
+/-- `BfKids` keeps when an operand is replaced by one that is a bit-field
+designator only if the old one was, and is `NotLv` if the old one
+was. -/
 theorem BfKids.set {T : Target} {es : Array EnumInfo} {n : ExprNode} {kids : List RExpr} {i : Nat} {k k' : RExpr}
     (h : BfKids T es n kids) (hi : kids[i]? = some k) (hb : IsBfD k' → IsBfD k) (hn : NotLv k → NotLv k') :
     BfKids T es n (kids.set i k') := by
@@ -470,8 +476,8 @@ theorem BfKids.all_of_long {T : Target} {es : Array EnumInfo} {n : ExprNode} {ks
     · exact h.2 k' hk' hb
   | [], _ => simp
 
-/-- No operand of a node that is no access of a bit-field is a
-designator. -/
+/-- Under `BfKids`, no operand of a node that is not of `BfAcc` is a
+bit-field designator. -/
 theorem BfKids.all_of_notAcc {T : Target} {es : Array EnumInfo} {n : ExprNode} {ks : List RExpr}
     (h : BfKids T es n ks) (hn : ¬ BfAcc T es n) : ∀ k ∈ ks, ¬ IsBfD k := by
   match ks, h with
@@ -496,7 +502,7 @@ theorem nob_cons {k : RExpr} {ks : List RExpr} (h : ¬ IsBfD k) (hs : ∀ k ∈ 
 theorem nob_map_src {xs : List Ast.Expr} (h : ∀ e ∈ xs, ¬ IsBfD (.src e)) : ∀ k ∈ xs.map RExpr.src, ¬ IsBfD k := by
   intro k hk; obtain ⟨e, he, rfl⟩ := List.mem_map.1 hk; exact h e he
 
-/-- The default proofs of `GE.node'`'s and `GR.op`'s premises on atomic
+/-- The default proofs of `GE.node'`'s and `GRAt.op`'s premises on atomic
 operands, element sizes and held reads: by the node's shape, or from the
 context (a premise of the same node, kept); and of the premises on
 bit-field designators at `bf := false` (`bf_kids_tac`). -/
@@ -508,8 +514,8 @@ macro "bf_kids_tac" : tactic => `(tactic| first | exact fun h => nomatch h | ass
 
 /-- A source expression every part of which has a rule: locals bound in
 `a`, globals resolved in `a`'s unit, nodes `NodeOK`; at `bf := true`,
-bit-field designators as the operands of their accesses (`bitField`,
-`BfKids`, `BfSeq`). -/
+bit-field designators, as an operand only that of their accesses
+(`bitField`, `BfKids`, `BfSeq`), or the whole expression. -/
 inductive GEAt (L : Linked) (a : Act) (bf : Bool) : Ast.Expr → Prop
   | localVar {x ty cat loc} : (a.locals x).isSome → GEAt L a bf (.mk (.var (.local x)) ty cat loc)
   | globalVar {s ty cat loc} : (L.resolve a.unit s).isSome → GEAt L a bf (.mk (.var (.global s)) ty cat loc)
@@ -539,16 +545,17 @@ inductive GEAt (L : Linked) (a : Act) (bf : Bool) : Ast.Expr → Prop
       (∀ e ∈ es, GEAt L a bf e) → (∀ e ∈ seqRest n, GEAt L a bf e) → VmSzOK n →
       (hbk : bf = true → (∀ e ∈ es, ¬ IsBfD (.src e)) ∧ BfSeq n := by bf_kids_tac) → GEAt L a bf (.mk n ty cat loc)
   /-- A bit-field designator `x.f` at `bf := true` (BF-4b-ii-b): a
-  non-volatile integer field (`BfDOK`) of a structure or union `x` that
-  evaluates only to a designator (`LvSrc`). Its parent places it
-  (`BfKids`). -/
+  non-volatile integer field (`BfDOK`) of an `x` that evaluates only to
+  a designator (`LvSrc`); that `x` is a structure or union with such a
+  member is checked by `Typed.bfLvalue` and `BFAt`, not here. As an
+  operand, its parent places it (`BfKids`). -/
   | bitField {x c i bty cat loc} : bf = true → BfDOK bty → LvSrc x → GEAt L a bf x →
       GEAt L a bf (.mk (.bitField x c i) bty cat loc)
 
 /-- `GEAt` at `bf := false`: no bit-field designator. -/
 abbrev GE (L : Linked) (a : Act) := GEAt L a false
 
-/-- `GE.node` at a node that is not a volatile access (`VolOK` is
+/-- `GEAt.node` at a node that is not a volatile access (`VolOK` is
 `False` there, by its definition), or with the operand shape `hv` of
 one, which the static facts (`Static.lean`) take from the typing; the
 same for an atomic operation's operand shape (`hat`, `AtomKids`) and a
@@ -563,8 +570,8 @@ theorem GE.node' {L : Linked} {a : Act} {n ty cat loc es} (hk : kidsOf n = some 
   .node hk hn hes hseq hv hat hvm
 
 /-- A runtime expression every part of which has a rule; at
-`bf := true`, with bit-field designators as the operands of their
-accesses (`bfd`, `BfKids`, `BfSeq`). -/
+`bf := true`, with bit-field designators, as an operand only that of
+their accesses (`bfd`, `BfKids`, `BfSeq`), or the whole expression. -/
 inductive GRAt (L : Linked) (a : Act) (bf : Bool) : RExpr → Prop
   | src {e} : GEAt L a bf e → GRAt L a bf (.src e)
   | val {v fp} : GRAt L a bf (.val v fp)

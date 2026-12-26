@@ -22,9 +22,12 @@ import VerifiedCC.Proof.CStep.SimPlug
   with its operands evaluated (`decomp`), so its state has a step
   (`expr_step`);
 * at `bf := true` (`GRAt`, BF-4b-ii-b), the same with bit-field
-  designators: an access of a bit-field with its designator settled and
-  its other operands evaluated is a `BFRedex` (`bfRedex_of`), which steps
-  or is undefined (`bf_step`).
+  designators, which as operands are only those of their accesses: an
+  unevaluated designator unfolds, and an access of a bit-field with its
+  designator settled and its other operands evaluated is a `BFRedex`
+  (`bfRedex_of`), which steps or is undefined (`bf_step`); a full
+  expression that is itself a designator is excluded by `expr_step`'s
+  premise.
 
 Owner: lane A.
 -/
@@ -765,7 +768,7 @@ theorem atomicRMWNew_pres {T : Target} {P : LeanCFrontend.Ast.Program} {A : CTyp
   | ptrAdd _ => exact commitAdd_pres _ _ _
   | ptrAddr h₁ h₂ => exact (conv_pres h₁).trans (conv_pres h₂)
 
-/-- An atomic step of `GR` (no compare-exchange, `GR.not_cas`) keeps the
+/-- An atomic step of `GR` (no compare-exchange, `GRAt.not_cas`) keeps the
 memory invariants, as the ordinary accesses it is made of do. -/
 theorem atomicStep_pres {r r' : RExpr} {m m' : Mem} {acc : AtomicAcc} (h : AtomicStep ⟨L, a⟩ r m acc r' m')
     (hg : GRAt L a bf r) : Pres m m' := by
@@ -1353,8 +1356,8 @@ def Next (L : Linked) (a : Act) (m : Mem) (r : RExpr) : Prop :=
 theorem val_of_done_notLv {k : RExpr} (hd : k.done.isSome) (hn : NotLv k) : ∃ v fp, k = .val v fp := by
   cases k <;> simp_all [RExpr.done, NotLv]
 
-/-- An expression that evaluates only to a designator is no bit-field
-designator. -/
+/-- An expression that evaluates only to a designator cannot be a settled
+bit-field designator. -/
 theorem IsLv.not_settled {k : RExpr} (h : IsLv k) : ¬ BfSettled k := by
   rintro ⟨x, c, i, bty, p, fp, rfl⟩; cases h
 
@@ -1428,9 +1431,9 @@ theorem ge_red {m : Mem} {e : Ast.Expr} (h : GEAt L a bf e) : ∃ r'' m', Red �
 /-- **Decomposition**: a full expression that is not a value has a
 position (`Plug`) with a redex that can step, is of the slice, or is a
 call with its operands evaluated. At `bf := true`, a settled bit-field
-designator (`BfSettled`) has none of its own: it is the redex of its
-access once that access's other operands are evaluated (`BFRedex`), so
-`e` is not one. -/
+designator (`BfSettled`) has none of its own: its access is the redex
+once that access's other operands are evaluated (`BFRedex`), so `e` is
+not one. -/
 theorem decomp (m : Mem) {e : RExpr} (he : GRAt L a bf e) (hh : e.holes = 0) (hd : e.done = none)
     (hs : ¬ BfSettled e) :
     ∃ r, (∀ r', ∃ e', Plug e r r' e') ∧ Next L a m r := by
@@ -1725,7 +1728,8 @@ theorem rmw_step {E : EnvSpec} {log : List Event} {e : RExpr} {c : ExprCont} {k 
   · exact vol_step hx hr₀ hv
   · exact bf_step hx hr₀ hbf
 
-/-- **Progress of a full expression**: one that is not a value steps. -/
+/-- **Progress of a full expression**: one that is not a value steps; at
+`bf := true`, one that is not a bit-field designator (`hb`). -/
 theorem expr_step (E : EnvSpec) {log : List Event} {e : RExpr} {c : ExprCont} {k : Cont} {stk : List Frame}
     {m : Mem} (hR : ∀ {u sym d body}, L.funDefIn u sym = some (d, body) → d.type.variadic = true →
       ∀ c, d.type.ret.ty.nonAtomic ≠ .composite c)

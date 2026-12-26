@@ -10,8 +10,8 @@ import VerifiedCC.C.SemTestsVolatile
 
 Concrete volatile accesses (`VolOK`), independent of `NodeOK`: the
 lvalue conversion of `volatile int x` and the assignment `x = 5`. Their
-operands start as source expressions of the shape `GE.node` and
-`GR.op` ask (`VolKids`); each operand's `Red` step keeps the shape
+operands start as source expressions of the shape `GEAt.node` and
+`GRAt.op` ask (`VolKids`); each operand's `Red` step keeps the shape
 (`red_isLv`, `red_notLv`, `VolKids.set`); once both are evaluated the
 access is a `VolRedex`, the redex `VolStep` and `Step.volUB` apply to
 (`VolOK.volRedex`). An indirection `*p` as the lvalue keeps the shape

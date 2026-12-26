@@ -1348,7 +1348,7 @@ landed; the pin flip is open:
   `GoodKAt`, `GoodCAt`, `GoodStepAt`), which `SettingAt` and `InvAt`
   take. At `true` its statements and initialisation steps are typed by
   `TypedAt true`; `GE` has the floating constants of a format of the
-  target (`GE.floatConst`); `NodeOK` has the calls whose arguments and
+  target (`GEAt.floatConst`); `NodeOK` has the calls whose arguments and
   result are not excluded from the ABI boundary (`noAbiTy` is `false`:
   no complex type, and no floating one without an ABI format); and a
   returning state's result type is not excluded either. The steps keep

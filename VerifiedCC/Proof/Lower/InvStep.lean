@@ -349,7 +349,7 @@ theorem objPos_step {am : Bool} (hO : ObjsPos ps)
   | exprStep _ _ hr => cases hm'; exact objPos_red hr (hp _ rfl)
   | vol _ _ hv => cases hm'; exact objPos_volStep hv (hp _ rfl)
   | volRMW _ hpl hv =>
-    -- Nor a volatile read-modify-write (`GR.not_volRMW`).
+    -- Nor a volatile read-modify-write (`GRAt.not_volRMW`).
     obtain ⟨-, -, P, B, -, he | ⟨-, E₀, body, hp, -⟩, -⟩ := hinv.sinv
     · exact ((Progress.plug_GR hpl.plug he).1.not_volRMW hv).elim
     · exact ((sePre_pos hp hpl.plug).no_volRMW hv).elim
