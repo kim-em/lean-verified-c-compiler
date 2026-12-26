@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import TrackerTheorems.VCG.CallNest
 import TrackerTheorems.VCG.CallAsgCmp
+import TrackerTheorems.VCG.CallComma
 import TrackerTheorems.VCG.Examples.ConvProgram
 import TrackerTheorems.VCG.Examples.CallFacts
 
@@ -30,7 +31,9 @@ caller's memory (`KeepsOn m M [] []`) and returns an integer:
 * `fix206`: naugraph.c:206-208 in full, `*numcells < n && (D1 || D2 || D3)`, `D2`
   `(split1 = (*tbl.f)(split1)) >= 0` and `D3` `(split1 = (*tbl.f)(-1)) >= 0`, two calls
   (`OpReach.orChain`): `D3`'s call facts in the memory after `D2`'s call and store
-  (`DispE.after`), from `D2`'s callee's postcondition and the frame; `D1` pure;
+  (`DispE.after`), from `D2`'s callee's postcondition and the frame; `D1` nauty's
+  `(split1 = hint, B1)` (`OpReach.asgComma`), `B1` pure after the store, `D2`'s facts after
+  that store from the frame (`DispE.store`);
 * `fixAsgConst`: `(x = 1) >= y` (`OpReach.asgPureCmp`), the store free to lift out before `y`
   is read;
 * `ConvEx.conv_inserted`, `ConvEx.conv_excluded`: in `char c; (c = f()) >= 0`, `f` returning
@@ -734,27 +737,46 @@ theorem DispE.after {ea : Ast.Expr} {za : Int} (hD : DispE L A m₀' m₀ S btbl
   exact ⟨m₁, hn, hD.target, hD.unit, hD.comps, hD.resolve, hD.tbl.of_blocks (hkeep _ htb), hF₂, hv',
     CallOK.transport hk' hF₂.base.ok (hkeep _ hbg) (by
       intro v hv; simp at hv; subst hv; exact (ScalarVal.int _).passable _)⟩
+
+/-- **A call's facts after a store into `split1`** (no call between): the frame with `split1`
+updated, at the same entry memory, `tbl` as it was, and the call's checks (`CallOK.transport` of
+those at `m₀`). -/
+theorem DispE.store {ea : Ast.Expr} {za : Int} (hD : DispE L A m₀' m₀ S btbl bg ea za u sym d b)
+    (htb : btbl < m₀'.next) (hbg : bg < m₀'.next) {s : Slot} (hl : look S "split1" = some s)
+    (hlay : s.lay = .int 4 true 4) (z : Int) {ea' : Ast.Expr} {za' : Int}
+    (hk' : CallOK L A u sym d b iFty bg #[ea'] [.int za'] m₀)
+    (hv' : pureVal ⟨L, A⟩ (storeMem m₀ s.b 4 z) ea' = some za') :
+    DispE L A m₀' (storeMem m₀ s.b 4 z) (upd S "split1" (.int (wrapInt true 4 z))) btbl bg ea' za' u sym d b := by
+  have hF₂ := hD.frame.store hl hlay z
+  have hge : m₀'.next ≤ s.b := hD.frame.slot_ge (lookL_mem hl).1
+  have hkeep : ∀ b, b < m₀'.next → (storeMem m₀ s.b 4 z).blocks b = m₀.blocks b := fun b hb =>
+    storeMem_blocks_ne (by intro he; subst he; bomega)
+  exact ⟨hD.target, hD.unit, hD.comps, hD.resolve, hD.tbl.of_blocks (hkeep _ htb), hF₂, hv',
+    CallOK.transport hk' hF₂.base.ok (hkeep _ hbg) (by
+      intro v hv; simp at hv; subst hv; exact (ScalarVal.int _).passable _)⟩
 end
 
 /-- **The invariants of naugraph.c:206's `D1 || D2 || D3`**, from `m₀` and `log`: `D1` runs at
-`m₀` (`0`); `D2` at `m₀` once `D1` is `0` (`1`); `D3` once `D2`'s call returned `z₂ < 0` from
-`m₀` (its argument `split1`'s value `zs`) in `Mr` and its store into `split1` (block `bx`) is
-made (`2`); after `D3`'s call (argument `-1`) returned `z₃ < 0` likewise (`3`). -/
-def Inv206 (R : List Event → List Val → Mem → Val → List Event → Mem → Prop) (m₀ : Mem) (log : List Event)
+`m₀` (`0`); `D2` at `m₁`, the memory after `D1`'s store, once `D1` is `0` (`1`); `D3` once
+`D2`'s call returned `z₂ < 0` from `m₁` (its argument `split1`'s value `zs`) in `Mr` and its
+store into `split1` (block `bx`) is made (`2`); after `D3`'s call (argument `-1`) returned
+`z₃ < 0` likewise (`3`). -/
+def Inv206 (R : List Event → List Val → Mem → Val → List Event → Mem → Prop) (m₀ m₁ : Mem) (log : List Event)
     (z₁ zs : Int) (bx : Nat) : Nat → Mem → List Event → Prop
   | 0, M, lg => M = m₀ ∧ lg = log
-  | 1, M, lg => M = m₀ ∧ lg = log ∧ z₁ = 0
-  | 2, M, lg => z₁ = 0 ∧ ∃ Mr z₂, KPost R log [.int zs] m₀ (.int z₂) lg Mr ∧ MemOK Mr ∧ z₂ < 0 ∧
+  | 1, M, lg => M = m₁ ∧ lg = log ∧ z₁ = 0
+  | 2, M, lg => z₁ = 0 ∧ ∃ Mr z₂, KPost R log [.int zs] m₁ (.int z₂) lg Mr ∧ MemOK Mr ∧ z₂ < 0 ∧
       M = storeMem Mr bx 4 z₂
-  | 3, M, lg => z₁ = 0 ∧ ∃ M₂ lg₂ Mr z₂ Mr₃ z₃, KPost R log [.int zs] m₀ (.int z₂) lg₂ Mr ∧ MemOK Mr ∧ z₂ < 0 ∧
+  | 3, M, lg => z₁ = 0 ∧ ∃ M₂ lg₂ Mr z₂ Mr₃ z₃, KPost R log [.int zs] m₁ (.int z₂) lg₂ Mr ∧ MemOK Mr ∧ z₂ < 0 ∧
       M₂ = storeMem Mr bx 4 z₂ ∧ KPost R lg₂ [.int (-1)] M₂ (.int z₃) lg Mr₃ ∧ MemOK Mr₃ ∧ z₃ < 0 ∧
       M = storeMem Mr₃ bx 4 z₃
   | _, _, _ => False
 
-/-- The operands' results: `D1`'s value at the memory it ran in, `D2`'s and `D3`'s `AsgP`. -/
-def P206 (L : Linked) (A : Act) (R : List Event → List Val → Mem → Val → List Event → Mem → Prop) (D1 : Ast.Expr)
+/-- The operands' results: `D1`'s value `z₁` at `m₁` with no store pending, `D2`'s and `D3`'s
+`AsgP`. -/
+def P206 (R : List Event → List Val → Mem → Val → List Event → Mem → Prop) (m₁ : Mem) (z₁ : Int)
     (zs : Int) (bx : Nat) : Nat → Mem → List Event → Int → List PendStore → Mem → List Event → Prop
-  | 0, M, lg => fun r ps M' lg' => ps = [] ∧ (M' = M ∧ lg' = lg) ∧ pureVal ⟨L, A⟩ M' D1 = some r
+  | 0, _, lg => fun r ps M' lg' => ps = [] ∧ M' = m₁ ∧ lg' = lg ∧ r = z₁
   | 1, M, lg => AsgP R lg zs M bx
   | 2, M, lg => AsgP R lg (-1) M bx
   | _, _, _ => fun _ _ _ _ => False
@@ -766,109 +788,125 @@ variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : 
   {R : List Event → List Val → Mem → Val → List Event → Mem → Prop} {PA : List Val → Prop} {PM : Mem → Prop}
   {c : ExprCont} {k : Cont} {stk : List Frame} {log : List Event}
 
-/-- **naugraph.c:206-208 in full**: `*numcells < n && (D1 || D2 || D3)`, `D1` a pure operand of
-value `z₁`, `D2` `(split1 = (*tbl.f)(split1)) >= 0` (nauty's `nextelement(active,M,split1)`),
-`D3` `(split1 = (*tbl.f)(-1)) >= 0`. The callee's precondition is an argument part `PA` and a
-memory part `PM` that depends only on the blocks below the frame's entry memory (`MemBelow`):
-`D3`'s call has its facts in the memory `D2`'s call and store leave, from `D2`'s callee's
-postcondition and the frame (`DispE.after`, `MemBelow.after`), not from a premise about every
-memory. At `*numcells ≥ n` the condition is `0` and no `Dᵢ` runs; otherwise it is the chain's
-truth (`OrCR`): at `0`, every operand gave `0` (`Inv206 .. 3`). -/
+/-- **naugraph.c:206-208 in full**: `*numcells < n && (D1 || D2 || D3)`, `D1`
+`(split1 = H, B1)` (nauty's `(split1 = hint, ISELEMENT(active,split1))`), `H` pure of value `zh`
+and `B1` pure of value `z₁` after the store, `D2` `(split1 = (*tbl.f)(split1)) >= 0` (nauty's
+`nextelement(active,M,split1)`), `D3` `(split1 = (*tbl.f)(-1)) >= 0`. The callee's precondition
+is an argument part `PA` and a memory part `PM` that depends only on the blocks below the
+frame's entry memory (`MemBelow`). The calls' facts are taken at `m₀` (`hD` for `D3`'s, `hk2` for
+`D2`'s checks) and moved: `D2`'s past `D1`'s store (`DispE.store`), `D3`'s past that store and
+`D2`'s call and store (`DispE.after`, `MemBelow.after`), from the frame and `D2`'s callee's
+postcondition, not from a premise about every memory. At `*numcells ≥ n` the condition is `0`
+and no `Dᵢ` runs; otherwise it is the chain's truth (`OrCR`): at `0`, every operand gave `0`
+(`Inv206 .. 3`). -/
 theorem fix206 (hS : OpenSpec L E I W u d b (fun _ vs M => PA vs ∧ PM M) (KPost R))
     (hstk : Internal stk) (hc : NotAsm c) (hIK : IKeep I K) (hK : ∀ b, K b → b < m₀'.next)
-    {zs : Int} {lb lb' lm : SrcPos}
-    (hD : DispE L A m₀' m₀ S btbl bg (rdI "split1" lb lb') zs u sym d b)
-    (hk3 : CallOK L A u sym d b iFty bg #[cI (-1) lm] [.int (-1)] m₀)
-    (htb : btbl < m₀'.next) (hbg : bg < m₀'.next)
-    (hPM : MemBelow PM m₀') (hPM₀ : PM m₀) (hPA₂ : PA [.int zs]) (hPA₃ : PA [.int (-1)])
+    {lb lb' lm : SrcPos}
+    (hD : DispE L A m₀' m₀ S btbl bg (cI (-1) lm) (-1) u sym d b)
     {s : Slot} (hl : look S "split1" = some s) (hlay : s.lay = .int 4 true 4) (hlo : LayOK L A tI (.int 4 true 4))
+    {H : Ast.Expr} {zh : Int} (hH : pureVal ⟨L, A⟩ m₀ H = some zh)
+    (hk2 : CallOK L A u sym d b iFty bg #[rdI "split1" lb lb'] [.int (wrapInt true 4 zh)] m₀)
+    (htb : btbl < m₀'.next) (hbg : bg < m₀'.next)
+    (hPM : MemBelow PM m₀') (hPM₀ : PM m₀) (hPA₂ : PA [.int (wrapInt true 4 zh)]) (hPA₃ : PA [.int (-1)])
     {bc : BlockId} {off len : Nat} {fc : Nat → Int} {zn : Int}
     (hp : ∃ s, look S "numcells" = some s ∧ s.lay = .ptr ∧ s.v = .ptr (.blk bc off .whole) ∧ LayOK L A tPI .ptr)
     (hA : IntsAt m₀ bc off 4 true len fc) (hlen : 0 < len) (hn : IntSlot L A S "n" zn)
-    {D1 : Ast.Expr} {z₁ : Int} (hD1 : pureVal ⟨L, A⟩ m₀ D1 = some z₁)
-    {l₁ l₂ l₃ l₄ l₅ l₆ lt lo lo' l lv las l0 lg lv' las' l0' lg' : SrcPos} {sbn : Bool}
+    {B1 : Ast.Expr} {z₁ : Int} (hB1 : pureVal ⟨L, A⟩ (storeMem m₀ s.b 4 zh) B1 = some z₁)
+    {l₁ l₂ l₃ l₄ l₅ l₆ lt lo lo' l lv las l0 lg lv' las' l0' lg' lv₁ las₁ lcm : SrcPos} {sbn : Bool}
     (hI : I (.expr (.src (andI (cmpI .lt (starI (rdP "numcells" l₁ l₂) sbn l₃ l₄) (rdI "n" l₅ l₆) lt)
-      (orI (orI D1 (cmpI .ge (asgI "split1" (callI (decTbl sb ls) (rdI "split1" lb lb') lc) lv las) (cI 0 l0) lg) lo)
+      (orI (orI (.mk (.comma (asgI "split1" H lv₁ las₁) B1) tI .rvalue lcm) (cmpI .ge (asgI "split1" (callI (decTbl sb ls) (rdI "split1" lb lb') lc) lv las) (cI 0 l0) lg) lo)
         (cmpI .ge (asgI "split1" (callI (decTbl sb ls') (cI (-1) lm) lc') lv' las') (cI 0 l0') lg') lo') l))
       c k A stk m₀, log))
     (h : ∀ r ps w' fp M' log', Wrap.PendIn [] ps w' →
       ((¬ fc 0 < zn ∧ r = 0 ∧ ps = [] ∧ M' = m₀ ∧ log' = log) ∨
-        (fc 0 < zn ∧ ∃ y psB MB psf, OrCR K (Inv206 R m₀ log z₁ zs s.b) (P206 L A R D1 zs s.b) 3 y psB MB log' ∧
+        (fc 0 < zn ∧ ∃ y psB MB psf, OrCR K (Inv206 R m₀ (storeMem m₀ s.b 4 zh) log z₁ (wrapInt true 4 zh) s.b)
+          (P206 R (storeMem m₀ s.b 4 zh) z₁ (wrapInt true 4 zh) s.b) 3 y psB MB log' ∧
           psB.Perm (psf ++ ps) ∧ PendsFired psf MB M' ∧ r = if y ≠ 0 then 1 else 0)) →
       I (.expr (w'.plug (.val (.int r) fp)) c k A stk M', log') →
       Reach (openLTS L E) I W Q (.expr (w'.plug (.val (.int r) fp)) c k A stk M', log')) :
     Reach (openLTS L E) I W Q (.expr (.src (andI (cmpI .lt (starI (rdP "numcells" l₁ l₂) sbn l₃ l₄) (rdI "n" l₅ l₆) lt)
-      (orI (orI D1 (cmpI .ge (asgI "split1" (callI (decTbl sb ls) (rdI "split1" lb lb') lc) lv las) (cI 0 l0) lg) lo)
+      (orI (orI (.mk (.comma (asgI "split1" H lv₁ las₁) B1) tI .rvalue lcm) (cmpI .ge (asgI "split1" (callI (decTbl sb ls) (rdI "split1" lb lb') lc) lv las) (cI 0 l0) lg) lo)
         (cmpI .ge (asgI "split1" (callI (decTbl sb ls') (cI (-1) lm) lc') lv' las') (cI 0 l0') lg') lo') l))
       c k A stk m₀, log) := by
   have hF := hD.frame
   have hT := hD.target
   have hge : m₀'.next ≤ s.b := hF.slot_ge (lookL_mem hl).1
-  have hle : m₀'.next ≤ m₀.next := hF.base.chain.next_le
+  -- After `D1`'s store: the frame, `D2`'s call facts and `D3`'s, and `PM`.
+  have hF₁ := hF.store hl hlay zh
+  have hl₁ := look_upd_self (v := .int (wrapInt true 4 zh)) hl
+  have hle₁ : m₀'.next ≤ (storeMem m₀ s.b 4 zh).next := hF₁.base.chain.next_le
+  have hD₂ := hD.store htb hbg hl hlay zh hk2 (hF₁.pureVal hl₁ hlay rfl hlo)
+  have hD₃ := hD.store htb hbg hl hlay zh hD.call rfl
+  have hPM₁ : PM (storeMem m₀ s.b 4 zh) := hPM m₀ _ hPM₀ fun b hb =>
+    storeMem_blocks_ne (by intro he; subst he; bomega)
   -- At `Inv206 .. 2`, the call `(*tbl.f)(-1)`'s facts, from `D2`'s callee's postcondition.
-  have h2 : ∀ M lg, Inv206 R m₀ log z₁ zs s.b 2 M lg → ∃ (m₁ : Mem) (z₂ : Int), m₁.next = m₀'.next ∧
-      DispE L A m₁ M (upd S "split1" (.int (wrapInt true 4 z₂))) btbl bg (cI (-1) lm) (-1) u sym d b ∧ PM M := by
+  have h2 : ∀ M lg, Inv206 R m₀ (storeMem m₀ s.b 4 zh) log z₁ (wrapInt true 4 zh) s.b 2 M lg →
+      ∃ (m₂ : Mem) (z₂ : Int), m₂.next = m₀'.next ∧
+      DispE L A m₂ M (upd (upd S "split1" (.int (wrapInt true 4 zh))) "split1" (.int (wrapInt true 4 z₂)))
+        btbl bg (cI (-1) lm) (-1) u sym d b ∧ PM M := by
     rintro M lg ⟨-, Mr, z₂, hpo, hok, -, rfl⟩
-    obtain ⟨m₁, hn, hDE⟩ := hD.after htb hbg hl hlay hpo hok z₂ hk3 rfl
-    exact ⟨m₁, z₂, hn, hDE, hPM.after hPM₀ hle hpo.1 hge⟩
+    obtain ⟨m₂, hn, hDE⟩ := hD₂.after htb hbg hl₁ hlay hpo hok z₂ hD₃.call rfl
+    exact ⟨m₂, z₂, hn, hDE, hPM.after hPM₁ hle₁ hpo.1 hge⟩
   have hneg : ∀ z : Int, (0 : Int) = (if cmpNum .ge z 0 then 1 else 0) → z < 0 := by
     intro z hr
     rcases Int.lt_or_le z 0 with hz | hz
     · exact hz
     · simp [cmpNum, hz] at hr
-  have hDs : ∀ i D, (D1 :: [(cmpI .ge (asgI "split1" (callI (decTbl sb ls) (rdI "split1" lb lb') lc) lv las)
+  have hDs : ∀ i D, ((.mk (.comma (asgI "split1" H lv₁ las₁) B1) tI .rvalue lcm) :: [(cmpI .ge (asgI "split1" (callI (decTbl sb ls) (rdI "split1" lb lb') lc) lv las)
       (cI 0 l0) lg, tI, ValueCat.rvalue, lo), (cmpI .ge (asgI "split1" (callI (decTbl sb ls') (cI (-1) lm) lc') lv'
       las') (cI 0 l0') lg', tI, ValueCat.rvalue, lo')].map (·.1))[i]? = some D → ∀ M lg,
-      Inv206 R m₀ log z₁ zs s.b i M lg →
-      OpReach L E I W Q A D (fun M' lg' => M' = M ∧ lg' = lg) (P206 L A R D1 zs s.b i M lg) := by
+      Inv206 R m₀ (storeMem m₀ s.b 4 zh) log z₁ (wrapInt true 4 zh) s.b i M lg →
+      OpReach L E I W Q A D (fun M' lg' => M' = M ∧ lg' = lg)
+        (P206 R (storeMem m₀ s.b 4 zh) z₁ (wrapInt true 4 zh) s.b i M lg) := by
     intro i D hi M lg hM
     match i, hi, hM with
     | 0, hi, hM =>
       simp at hi; subst hi
-      exact OpReach.pure (L := L) (E := E) (I := I) (W := W) (Q := Q) (a := A) hIK
-        (Pre := fun M' lg' => M' = M ∧ lg' = lg) fun M' _ h => by rw [h.1, hM.1, hD1]; rfl
+      obtain ⟨hM', hlg⟩ := hM
+      subst M lg
+      exact OpReach.asgComma hIK (hF.asgLInt hl hlay hlo hH) (hF.notK hK hl) hB1
     | 1, hi, hM =>
       simp at hi; subst hi
       obtain ⟨hM', hlg, -⟩ := hM
       subst M lg
-      exact hD.asgCmpOp hS hIK hK ⟨hPA₂, hPM₀⟩ hl hlay hlo
+      exact hD₂.asgCmpOp hS hIK hK ⟨hPA₂, hPM₁⟩ hl₁ hlay hlo
     | 2, hi, hM =>
       simp at hi; subst hi
-      obtain ⟨m₁, z₂, hn, hDE, hPMM⟩ := h2 M lg hM
-      exact hDE.asgCmpOp hS hIK (by rw [hn]; exact hK) ⟨hPA₃, hPMM⟩ (look_upd_self hl) hlay hlo
+      obtain ⟨m₂, z₂, hn, hDE, hPMM⟩ := h2 M lg hM
+      exact hDE.asgCmpOp hS hIK (by rw [hn]; exact hK) ⟨hPA₃, hPMM⟩ (look_upd_self hl₁) hlay hlo
     | _ + 3, hi, _ => simp at hi
-  have hFr : ∀ i M lg r ps M' lg', i < 2 + 1 → Inv206 R m₀ log z₁ zs s.b i M lg →
-      P206 L A R D1 zs s.b i M lg r ps M' lg' → PendsFr L A K ps M' := by
+  have hFr : ∀ i M lg r ps M' lg', i < 2 + 1 → Inv206 R m₀ (storeMem m₀ s.b 4 zh) log z₁ (wrapInt true 4 zh) s.b i M lg →
+      P206 R (storeMem m₀ s.b 4 zh) z₁ (wrapInt true 4 zh) s.b i M lg r ps M' lg' → PendsFr L A K ps M' := by
     intro i M lg r ps M' lg' hi hM hP
     match i, hi, hM, hP with
-    | 0, _, hM, hP =>
-      obtain ⟨hps, ⟨hM', -⟩, -⟩ := hP
-      rw [hps, hM', hM.1]; exact PendsFr.nil hF hK
+    | 0, _, _, hP =>
+      obtain ⟨hps, hM', -⟩ := hP
+      rw [hps, hM']; exact PendsFr.nil hF₁ hK
     | 1, _, hM, hP =>
-      rw [hM.1] at hP; exact AsgP.fr hF hK hl hlay hlo _ _ _ _ hP
+      rw [hM.1] at hP; exact AsgP.fr hF₁ hK hl₁ hlay hlo _ _ _ _ hP
     | 2, _, hM, hP =>
-      obtain ⟨m₁, z₂, hn, hDE, -⟩ := h2 M lg hM
-      exact AsgP.fr hDE.frame (by rw [hn]; exact hK) (look_upd_self hl) hlay hlo _ _ _ _ hP
-  have hInv : ∀ i M lg ps M' lg' M₁, i < 2 + 1 → Inv206 R m₀ log z₁ zs s.b i M lg →
-      P206 L A R D1 zs s.b i M lg 0 ps M' lg' → PendsFired ps M' M₁ → Inv206 R m₀ log z₁ zs s.b (i + 1) M₁ lg' := by
+      obtain ⟨m₂, z₂, hn, hDE, -⟩ := h2 M lg hM
+      exact AsgP.fr hDE.frame (by rw [hn]; exact hK) (look_upd_self hl₁) hlay hlo _ _ _ _ hP
+  have hInv : ∀ i M lg ps M' lg' M₁, i < 2 + 1 →
+      Inv206 R m₀ (storeMem m₀ s.b 4 zh) log z₁ (wrapInt true 4 zh) s.b i M lg →
+      P206 R (storeMem m₀ s.b 4 zh) z₁ (wrapInt true 4 zh) s.b i M lg 0 ps M' lg' → PendsFired ps M' M₁ →
+      Inv206 R m₀ (storeMem m₀ s.b 4 zh) log z₁ (wrapInt true 4 zh) s.b (i + 1) M₁ lg' := by
     intro i M lg ps M' lg' M₁ hi hM hP hpf
     match i, hi, hM, hP with
     | 0, _, hM, hP =>
-      obtain ⟨hps, ⟨hM', hlg'⟩, hz⟩ := hP
+      obtain ⟨hps, hM', hlg', hz⟩ := hP
       subst hps
-      have hM₁ := hpf.nil_eq
-      rw [hM', hM.1, hD1] at hz
-      exact ⟨hM₁.trans (hM'.trans hM.1), hlg'.trans hM.2, Option.some.inj hz⟩
+      exact ⟨hpf.nil_eq.trans hM', hlg'.trans hM.2, hz.symm⟩
     | 1, _, hM, hP =>
       obtain ⟨hM', hlg, hz₁⟩ := hM
       rw [hM'] at hP
-      obtain ⟨Mr, z, hpo, hok, hr, hM₁⟩ := AsgP.fired hF hl hlay hlo hP hpf
+      obtain ⟨Mr, z, hpo, hok, hr, hM₁⟩ := AsgP.fired hF₁ hl₁ hlay hlo hP hpf
       rw [hlg] at hpo
       exact ⟨hz₁, Mr, z, hpo, hok, hneg z hr, hM₁⟩
     | 2, _, hM, hP =>
-      obtain ⟨m₁, z₂, hn, hDE, -⟩ := h2 M lg hM
+      obtain ⟨m₂, z₂, hn, hDE, -⟩ := h2 M lg hM
       obtain ⟨hz₁, Mr, z₂', hpo, hok, hz₂, hMe⟩ := hM
-      obtain ⟨Mr₃, z₃, hpo₃, hok₃, hr, hM₁⟩ := AsgP.fired hDE.frame (look_upd_self hl) hlay hlo hP hpf
+      obtain ⟨Mr₃, z₃, hpo₃, hok₃, hr, hM₁⟩ := AsgP.fired hDE.frame (look_upd_self hl₁) hlay hlo hP hpf
       exact ⟨hz₁, M, lg, Mr, z₂', Mr₃, z₃, hpo, hok, hz₂, hMe, hpo₃, hok₃, hneg z₃ hr, hM₁⟩
   have hOR := OpReach.orChain (L := L) (E := E) (I := I) (W := W) (Q := Q) (a := A) (K := K) hIK hDs hFr hInv
     m₀ log ⟨rfl, rfl⟩
@@ -883,7 +921,8 @@ theorem fix206 (hS : OpenSpec L E I W u d b (fun _ vs M => PA vs ∧ PM M) (KPos
     (Pre := fun M log' => M = m₀ ∧ log' = log) hIK
     (A := cmpI .lt (starI (rdP "numcells" l₁ l₂) sbn l₃ l₄) (rdI "n" l₅ l₆) lt) fun M _ h => by rw [h.1, hv]; rfl
   have hAND := reach_andG (ty := tI) (cat := .rvalue) (l := l)
-    (PB := fun _ _ => OrCR K (Inv206 R m₀ log z₁ zs s.b) (P206 L A R D1 zs s.b) 3)
+    (PB := fun _ _ => OrCR K (Inv206 R m₀ (storeMem m₀ s.b 4 zh) log z₁ (wrapInt true 4 zh) s.b)
+      (P206 R (storeMem m₀ s.b 4 zh) z₁ (wrapInt true 4 zh) s.b) 3)
     hIK hPA (fun _ _ _ _ h => by rw [h.1]; exact ⟨by simp [PendsLive], by simp [PendsOut]⟩)
     (fun _ _ _ lg M₁ hP hpf _ => by
       obtain ⟨hps, ⟨hM, hlg⟩, -⟩ := hP

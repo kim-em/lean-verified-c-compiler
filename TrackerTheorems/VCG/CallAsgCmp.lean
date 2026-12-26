@@ -65,10 +65,9 @@ call's facts after an earlier call: `CallOK.transport` moves them from the first
 a memory part depending only on the blocks below the frame's entry memory (`MemBelow`,
 `MemBelow.after`).
 
-naugraph.c:206-208 (`fix206` in `Examples/CallNest.lean`): `D1`, nauty's
-`(split1 = hint, ISELEMENT(active,split1))`, a comma with an assignment, is not covered: `fix206`
-takes `D1` pure. (`commaForms`, `VerifiedCCLogic/Comma.lean`, is a root-level `Forms` rule, not an
-operand under a wrapper.)
+naugraph.c:206-208 is `fix206` in `Examples/CallNest.lean`; its `D1`, nauty's
+`(split1 = hint, ISELEMENT(active,split1))`, a comma with an assignment, is an operand by
+`OpReach.asgComma` (`CallComma.lean`).
 -/
 
 namespace VerifiedCC.Logic.VCG
