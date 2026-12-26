@@ -78,6 +78,21 @@ theorem HFwd.blk (h : HFwd m₀ E m₁) {b : BlockId} {blkV : Block} (hb : (hvie
   · rw [hb₀] at h₂; cases h₂
     exact ⟨blk, hb₁, e1, e2, e3, e4⟩
 
+/-- An address a view block has, its block of `m₁` has. -/
+theorem HFwd.blk_addr (h : HFwd m₀ E m₁) {b : BlockId} {blkV blk : Block} (hb : (hview m₀ E).blocks b = some blkV)
+    (hb₁ : m₁.blocks b = some blk) : ∀ x, blkV.addr = some x → blk.addr = some x := by
+  rw [hview_blocks] at hb
+  obtain ⟨blk₀, hb₀, rfl⟩ := Option.map_eq_some_iff.mp hb
+  intro x hx; exact (h.shape b).addr hb₁ hb₀ x hx
+
+/-- A view block aligned to `al` is so in `m₁`. -/
+theorem HFwd.blkAligned (h : HFwd m₀ E m₁) {b : BlockId} {blkV blk : Block} (hb : (hview m₀ E).blocks b = some blkV)
+    (hb₁ : m₁.blocks b = some blk) (he : blk.align = blkV.align) {al : Nat} (ha : BlkAligned blkV al) :
+    BlkAligned blk al := by
+  rcases ha with ha | ⟨x, hx, ha⟩
+  · exact .inl (by rw [he]; exact ha)
+  · exact .inr ⟨x, h.blk_addr hb hb₁ x hx, ha⟩
+
 /-- **Pointer arithmetic the view makes on a related leaf** has a real step. -/
 theorem HFwd.leaf_ptrAdd (h : HFwd m₀ E m₁) {p : Ptr} {b off : Nat} {ps : PtrSub}
     (hl : LeafRel E p (.blk b off ps)) {k : Int} {pv : Ptr}
@@ -100,7 +115,7 @@ theorem HFwd.leaf_decay (h : HFwd m₀ E m₁) {p : Ptr} {b : BlockId} (hl : Lea
   obtain ⟨blk, hb, e1, e2, e3, e4⟩ := h.blk hbV
   have hal' : blk.alive = true := by rw [e3]; exact hok.1
   have hob' : blk.isObject = true := by simpa [Block.isObject, e4] using hok.2.1
-  have hA : Mem.Aligned m₁ (.blk b 0 .whole) al := aligned_at hb (by rw [e2]; exact hok.2.2.2) (Nat.dvd_zero _)
+  have hA : Mem.Aligned m₁ (.blk b 0 .whole) al := BlkAligned.aligned hb (h.blkAligned hbV hb e2 hok.2.2.2) (Nat.dvd_zero _)
   rcases hl with rfl | ⟨c, hcE, rfl, he⟩
   · exact .blk hb hal' hob' (by rw [e1]; simpa using hok.2.2.1) hA
   · simp only [HCell.lit, Ptr.blk.injEq] at he
@@ -265,7 +280,7 @@ theorem hfwd (hE : HCells m₀ E) (hF : HFwd m₀ E m₁) {e₀ : Ast.Expr} {x x
     obtain ⟨p, hp⟩ := isSome_iff'.mp hv
     have hd : decayPtr ⟨L, a⟩ (hview m₀ E) a₁ = some p := by simpa [ptrVal] using hp
     rcases decayPtr_some hd with ⟨r, t, l, b, blk, rfl, hrt, hb, hbk, hok, rfl⟩ |
-      ⟨r, tv, lv, c, i, t, l, b, blk, rfl, -⟩ | ⟨s, t, l, b, blk, rfl, -⟩
+      ⟨r, tv, lv, c, i, t, l, b, blk, rfl, hrt, hb, hmp, hbk, hok, rfl⟩ | ⟨s, t, l, b, blk, rfl, -⟩
     · rcases hk.var_cases with rfl | ⟨b', hb', rfl⟩
       · cases h₁; exact absurd (hs.1 _ (.head _)) (by simp [RExpr.done])
       · rw [hb] at hb'; cases hb'
@@ -273,13 +288,69 @@ theorem hfwd (hE : HCells m₀ E) (hF : HFwd m₀ E m₁) {e₀ : Ast.Expr} {x x
         have hres := hF.leaf_decay hl hbk hok
         rw [decayExtent_var L a (hview m₀ E) m₁ hrt] at hres
         exact ⟨_, _, .arrayDecay rfl hres⟩
-    · cases hf
+    · rcases hk.member_cases with rfl | ⟨ka', rfl, -⟩ | ⟨q, fp, hq, -, rfl⟩
+      · cases h₁; exact absurd (hs.1 _ (.head _)) (by simp [RExpr.done])
+      · cases h₁; exact absurd (hs.1 _ (.head _)) (by simp [RExpr.done])
+      · rw [locVal_member, locVal_var hb] at hq
+        simp only [Option.bind_some, hmp, Option.some.injEq] at hq
+        subst hq
+        cases h₁ with | loc hl =>
+        have hres := hF.leaf_decay hl hbk hok
+        rw [decayExtent_member L a (hview m₀ E) m₁ hrt] at hres
+        exact ⟨_, _, .arrayDecay rfl hres⟩
     · cases hf
   | ptrDiff => cases hrel with | op hn _ => obtain ⟨_, _, _, hf⟩ := hn; cases hf
-  | member => cases hrel with | op hn _ => obtain ⟨_, _, _, hf⟩ := hn; cases hf
-  | mload => cases hrel with | op hn _ => obtain ⟨_, _, _, hf⟩ := hn; cases hf with | conv _ hf => cases hf
-  | mpload => cases hrel with | op hn _ => obtain ⟨_, _, _, hf⟩ := hn; cases hf with | conv _ hf => cases hf
-  | addrOf => cases hrel with | op hn _ => obtain ⟨_, _, _, hf⟩ := hn; cases hf
+  | member hv hk =>
+    cases hrel with | op _ hks =>
+    cases hks with | cons h₁ hks =>
+    cases hks
+    obtain ⟨q, hq⟩ := isSome_iff'.mp hv
+    obtain ⟨q₀, hq₀, hm⟩ := locVal_member_inv hq
+    obtain ⟨b, off, ps, mb, sz, blk, rfl, hmb, hsz, hle, hb, hal, hob, hin, rfl⟩ := memberPtr_some hm
+    obtain ⟨q', f₁, hq', -, rfl⟩ := hk.done_loc (h₁.done_of (hs.1 _ (.head _))) (by simp [hq₀])
+    rw [hq₀] at hq'; cases hq'
+    cases h₁ with | loc hl =>
+    obtain ⟨pS, hpS⟩ := hF.leaf_ptrAdd hl (k := (sz : Int)) (addPtr_of_le hb hal hob hin)
+    obtain ⟨pO, hpO⟩ := hF.leaf_ptrAdd hl (k := (mb.offset : Int)) (addPtr_of_le hb hal hob (by omega))
+    exact ⟨_, _, .member hmb hsz hpS hle hpO⟩
+  | mload hv hk =>
+    cases hrel with | op _ hks =>
+    cases hks with | cons h hks =>
+    cases hks
+    have hd := hs.1 _ (.head _)
+    obtain ⟨hit, -, b, off, ps, n, s, al, x, hp, ha, hc⟩ := mload_facts hv
+    obtain ⟨ik, htk, -, htv⟩ := intTy_ty hit
+    rcases hk.member_cases with rfl | ⟨ka, rfl, -⟩ | ⟨q, fp, hq, hf, rfl⟩
+    · cases h; simp [RExpr.done] at hd
+    · cases h; simp [RExpr.done] at hd
+    · rw [hp] at hq; cases hq
+      cases h with | loc hl =>
+      obtain ⟨m', hld⟩ := hF.leaf_loadV_cellAt hl (hF.cellValAt_view hc)
+      exact ⟨_, _, .load htv ha hld (not_writeClash_reads hf _)⟩
+  | mpload hv hk =>
+    cases hrel with | op _ hks =>
+    cases hks with | cons h hks =>
+    cases hks
+    have hd := hs.1 _ (.head _)
+    obtain ⟨hpt, -, b, off, ps, al, ch, pv, hp, hch, ha, hc⟩ := mpload_facts hv
+    obtain ⟨q', htq, htv⟩ := ptrTy_ty hpt
+    rcases hk.member_cases with rfl | ⟨ka, rfl, -⟩ | ⟨q, fp, hq, hf, rfl⟩
+    · cases h; simp [RExpr.done] at hd
+    · cases h; simp [RExpr.done] at hd
+    · rw [hp] at hq; cases hq
+      cases h with | loc hl =>
+      obtain ⟨p', hc', -⟩ := hF.ptrCellAt_view hE hc
+      obtain ⟨m', hld⟩ := hF.leaf_loadV_ptrCellAt hl hch hc'
+      exact ⟨_, _, .load htv ha hld (not_writeClash_reads hf _)⟩
+  | @addrOf a₁ ty cat loc ka hv hk =>
+    cases hrel with | op _ hks =>
+    cases hks with | cons h₁ hks =>
+    cases hks
+    obtain ⟨p, hp⟩ := isSome_iff'.mp hv
+    have hl : locVal ⟨L, a⟩ (hview m₀ E) a₁ = some p := by simpa [ptrVal] using hp
+    obtain ⟨q', f₁, -, -, rfl⟩ := hk.done_loc (h₁.done_of (hs.1 _ (.head _))) (by simp [hl])
+    cases h₁ with
+    | loc _ => exact ⟨_, _, .addrOf⟩
   | pconv => cases hrel with | op hn _ => obtain ⟨_, _, _, hf⟩ := hn; cases hf with | conv hc _ => simp [HConv, intConvKind] at hc
   | pnull => cases hrel with | op hn _ => obtain ⟨_, _, _, hf⟩ := hn; cases hf with | conv hc _ => simp [HConv, intConvKind] at hc
   | pcast hv _ =>
