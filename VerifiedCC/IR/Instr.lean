@@ -227,8 +227,9 @@ def Instr.isBf : Instr → Bool
 rules (docs/design/ATOMICS.md, PR A4; `Select.item_atom`; a bitwise
 `armw` whose destination is write-only, `Select.item_alock`), but for a
 bitwise `armw` whose typed destination fails `Select.wonlyB`, which the
-checker refuses (`Select.scaleOkB`); selecting such a one needs the
-`cmpxchg` loop. It drops `asfence` directly (`Select.selInstr_asfence`;
+checker refuses (`Select.scaleOkB`): selection gives it the `cmpxchg`
+loop `aloop`, whose volatile hit has no simulation yet (ledger 233). It
+drops `asfence` directly (`Select.selInstr_asfence`;
 `Proof.Select.stut_asfence`). -/
 def Instr.isAtomic : Instr → Bool
   | .aload .. | .astore .. | .armw .. | .afence _ | .asfence _ => true

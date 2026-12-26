@@ -599,4 +599,126 @@ theorem no_caller_miss : atomHit FLV actCallee [] ldReg = false := by
     funext x; simp only [volByte, stkVolB, show actCallee.volSlotB x = false from rfl, Bool.or_false]
   simp only [atomHit, ldReg, e]; decide
 
+/-! ### The `cmpxchg` loop (`aloop`, PR A7)
+
+`aloop op w dst a src` stores `old op src` at width `w`, wrapping, and
+gives the old word to `dst`, zero-extended and read before `dst` is
+written. Selection gives it to a bitwise read-modify-write whose
+destination is not write-only (`Select.armwInstr`), and
+`Select.scaleOkB` still refuses that case: an `aloop` that hits a
+volatile byte has no step (`aexec` has no `aloop` case; how the loop's
+hit matches the source is ledger 233's), while a miss is the ordinary
+step. -/
+
+/-- An 8-bit subtraction wraps (`0x12 - 0x13`), takes only the source's
+low byte (`0x113`), gives the old byte zero-extended over a dirty
+destination, and leaves the next byte alone. -/
+theorem aloop_sub8 :
+    memV' (regs2 0x113 0xFFFFFFFFFFFFFFFF) (.aloop .sub .b8 (r 1) slot0 (r 0)) 0x3F0 = some (some 0xFF) ∧
+      regV (regs2 0x113 0xFFFFFFFFFFFFFFFF) (.aloop .sub .b8 (r 1) slot0 (r 0)) (r 1) = some 0x12 ∧
+      memV' (regs2 0x113 0xFFFFFFFFFFFFFFFF) (.aloop .sub .b8 (r 1) slot0 (r 0)) 0x3F1 = some (some 0x93) := by
+  decide
+
+/-- Each operation's new byte, on `0x12` with `0x0F`. -/
+theorem aloop_ops8 :
+    memV' (regs2 0x0F 0) (.aloop .add .b8 (r 1) slot0 (r 0)) 0x3F0 = some (some 0x21) ∧
+      memV' (regs2 0x0F 0) (.aloop .and .b8 (r 1) slot0 (r 0)) 0x3F0 = some (some 0x02) ∧
+      memV' (regs2 0x0F 0) (.aloop .or .b8 (r 1) slot0 (r 0)) 0x3F0 = some (some 0x1F) ∧
+      memV' (regs2 0x0F 0) (.aloop .xor .b8 (r 1) slot0 (r 0)) 0x3F0 = some (some 0x1D) := by
+  decide
+
+/-- Every width, on slot 0's bytes `0x10, ..., 0x17`: the old word is the
+whole access's, and the new word's top byte is written. -/
+theorem aloop_widths :
+    regW (regs2 0xFFFF 0) (.aloop .xor .b16 (r 1) slot0 (r 0)) (r 1) = some 0x1110 ∧
+      memW' (regs2 0xFFFF 0) (.aloop .xor .b16 (r 1) slot0 (r 0)) 0x3F1 = some (some 0xEE) ∧
+      regW (regs2 0x0F0F0F0F 0) (.aloop .and .b32 (r 1) slot0 (r 0)) (r 1) = some 0x13121110 ∧
+      memW' (regs2 0x0F0F0F0F 0) (.aloop .and .b32 (r 1) slot0 (r 0)) 0x3F3 = some (some 0x03) ∧
+      regW (regs2 0x8000000000000000 0) (.aloop .or .b64 (r 1) slot0 (r 0)) (r 1) = some 0x1716151413121110 ∧
+      memW' (regs2 0x8000000000000000 0) (.aloop .or .b64 (r 1) slot0 (r 0)) 0x3F7 = some (some 0x97) := by
+  decide
+
+/-- The destination is the source: the new byte is computed from the
+source before the destination gets the old one. -/
+theorem aloop_alias_reg :
+    memV' (regs2 0x0F 0) (.aloop .or .b8 (r 0) slot0 (r 0)) 0x3F0 = some (some 0x1F) ∧
+      regV (regs2 0x0F 0) (.aloop .or .b8 (r 0) slot0 (r 0)) (r 0) = some 0x12 := by
+  decide
+
+/-- The destination is the address's base: the access is at the address
+before the destination is written. -/
+theorem aloop_alias_addr :
+    memV' (regs2 0x3F0 0x0F) (.aloop .xor .b8 (r 0) { base := .reg (r 0) } (r 1)) 0x3F0 = some (some 0x1D) ∧
+      regV (regs2 0x3F0 0x0F) (.aloop .xor .b8 (r 0) { base := .reg (r 0) } (r 1)) (r 0) = some 0x12 := by
+  decide
+
+/-- On a read-only object it is undefined (its write), though a load of
+it is defined (`aload_readonly_ok`). -/
+theorem aloop_readonly_wrong :
+    isWrong (runV (regs2 1 0) (.aloop .and .b8 (r 1) { base := .sym { name := "k" } } (r 0))) = true := by decide
+
+/-- Over `SemTests.memHole` (slot 0's second byte unmapped): a two-byte loop is
+undefined, the one-byte loop of the first byte is defined. -/
+theorem aloop_partly_unmapped_wrong :
+    isWrong (exec [U] FL (act0 (regs2 1 0)).reserved (act0 (regs2 1 0)) SemTests.memHole
+      (.aloop .or .b16 (r 1) slot0 (r 0))) = true := by decide
+theorem aloop_first_byte_ok :
+    isOk (exec [U] FL (act0 (regs2 1 0)).reserved (act0 (regs2 1 0)) SemTests.memHole
+      (.aloop .or .b8 (r 1) slot0 (r 0))) = true := by decide
+
+theorem uses_aloop : (Instr.aloop .xor .b32 (r 1) ad (r 2)).uses = [r 5, r 6, r 2] := rfl
+theorem defs_aloop : (Instr.aloop .xor .b32 (r 1) ad (r 2)).defs = [r 1] := rfl
+theorem slots_aloop : (Instr.aloop .and .b8 (r 1) slot0 (r 0)).slots = [0] := rfl
+theorem aloop_not_straight : (Instr.aloop .and .b8 (r 1) slot0 (r 0)).straight = false := rfl
+
+/-! #### Hits and misses of `aloop`
+
+A two-byte loop whose second byte alone is volatile is a hit, and has
+no step: as a static range (`FLV`'s `[0x2004, 0x2008)`, at `0x2003`) and
+as a live frame's volatile slot (`actVS`'s `[0x3F0, 0x3F4)`, at `0x3EF`).
+The two bytes below each are no hit: the ordinary step, its only one. -/
+
+theorem aloop_static_hit_no_step :
+    atomHit FLV (act0 (regs2 0x0F 5)) [] (.aloop .or .b16 (r 1) (vAt 3) (r 0)) = true ∧
+      ∀ l s, ¬ LV.step (stA (regs2 0x0F 5) (.aloop .or .b16 (r 1) (vAt 3) (r 0))) l s := by
+  have hh : atomHit FLV (act0 (regs2 0x0F 5)) [] (.aloop .or .b16 (r 1) (vAt 3) (r 0)) = true := by decide
+  refine ⟨hh, fun l s h => ?_⟩
+  cases h with
+  | exec _ hn => rw [hh] at hn; cases hn
+  | execWrong hh' _ => rw [hh] at hh'; cases hh'
+  | atomVol _ h => cases h
+  | atomVolWrong _ h => cases h
+  | vol h | volWrong h => cases h
+  | dynFault h0 _ _ | dynWrong h0 _ => cases h0
+
+theorem aloop_static_miss_only_step :
+    OnlyStep LV (stA (regs2 0x0F 5) (.aloop .or .b16 (r 1) (vAt 1) (r 0))) none
+      (fun s => regOf s (r 1) = some 0x1211 ∧ memOf s 0x2001 = some 0x1F ∧ memOf s 0x2002 = some 0x12) :=
+  ⟨_, Step.exec rfl, nofun, ⟨rfl, rfl, rfl⟩, by only_step⟩
+
+def loopVS : Instr := .aloop .add .b16 (r 1) { slot0 with disp := 2 } (r 0)
+
+theorem loopVS_hit : atomHit FLV actVS [] loopVS = true := by
+  have e : volByte FLV actVS [] = fun x => FLV.volB x || decide (0x3F0 ≤ x ∧ x < 0x3F4) := funext actVS_volByte
+  simp only [atomHit, loopVS, e]
+  decide
+
+/-- A loop of bytes 2 and 3 of `actVS`'s `volatile int` slot hits and
+has no step. -/
+theorem aloop_frame_slot_hit_no_step : ∀ l s, ¬ LV.step (.run actVS [loopVS] (.ret none) [] memVol) l s := by
+  intro l s h
+  cases h with
+  | exec _ hn => rw [loopVS_hit] at hn; cases hn
+  | execWrong hh _ => rw [loopVS_hit] at hh; cases hh
+  | atomVol _ h => cases h
+  | atomVolWrong _ h => cases h
+  | vol h | volWrong h => cases h
+  | dynFault h0 _ _ | dynWrong h0 _ => cases h0
+
+/-- The same loop in `inc`'s frame, whose slot 0 is not volatile, is no
+hit: the ordinary step, its only one. -/
+theorem aloop_frame_slot_miss_only_step :
+    OnlyStep LV (stA (regs2 0x0F 5) loopVS) none (fun s => regOf s (r 1) = some 0 ∧ memOf s 0x3F2 = some 0x0F) :=
+  ⟨_, Step.exec rfl, nofun, ⟨rfl, rfl⟩, by only_step⟩
+
 end VerifiedCC.Backend.X64.Mx.SemTestsAtomics

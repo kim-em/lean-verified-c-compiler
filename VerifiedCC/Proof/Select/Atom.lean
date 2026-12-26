@@ -357,7 +357,7 @@ destination. -/
 theorem selAlock_on {R' : Nat → Bool} {S : List (Nat × Sty)} {fa : Cfg.FAct} {a : Act} (h : ActOn S fa a)
     {t : Sty} {op : ARmwOp} (hs : armwSel op = false) (x : Temp t) (p : Expr .ptr) (v : Expr t) (al : Nat)
     (o : LeanCFrontend.Ast.MemOrder) (kd : LoadKind) (hS : ∀ q ∈ p.temps ++ v.temps, q ∈ S) (hx : (x.idx, t) ∉ S)
-    {temps : FTemps} {m' : FMem}
+    (hw : wonlyB fa.fn (x.idx, t) = true) {temps : FTemps} {m' : FMem}
     (hi : fa.instr FL R (fun x => !writable P FL a.heap x) m (.armw op x p v al o kd) = some (temps, m'))
     (k : Nat) :
     ∃ pre ai ρs ρ', (selInstr opt fa.fn (.armw op x p v al o kd) k).1 = pre ++ [ai] ∧
@@ -375,10 +375,10 @@ theorem selAlock_on {R' : Nat → Bool} {S : List (Nat × Sty)} {fa : Cfg.FAct} 
   rw [← width_bytes] at hb
   refine ⟨_, _, ρs, ρs, by rw [selInstr_armw], he, fun stk fstk hv => ?_, ?_, ?_⟩
   · cases op <;> simp only [armwSel, Bool.true_eq_false] at hs <;>
-      simp only [armwInstr, atomHit, hAd, Cfg.FAct.atomHit, hev, width_bytes, ← hv] <;> rfl
+      simp only [armwInstr, bitInstr, hw, ↓reduceIte, atomHit, hAd, Cfg.FAct.atomHit, hev, width_bytes, ← hv] <;> rfl
   · cases op <;> simp only [armwSel, Bool.true_eq_false] at hs <;>
       simp only [IR.ARmwOp.bits] at hm <;>
-      simp only [armwInstr, exec, hAd, Res.ofOption_some, Res.ok_bind, loadBytes_ok hb, LockOp.eval,
+      simp only [armwInstr, bitInstr, hw, ↓reduceIte, exec, hAd, Res.ofOption_some, Res.ok_bind, loadBytes_ok hb, LockOp.eval,
         low_ofBytes, hV, ← toW_and, ← toW_or, ← toW_xor, bytesOf_toW, storeBytes_ok hm, Res.pure_eq]
   · refine hρ.regsOn_of_agree fun j t' hj => ?_
     have hne : ¬ (t' = t ∧ j = x.idx) := fun ⟨h1, h2⟩ => hx (by subst h1; subst h2; exact hj)
@@ -391,7 +391,7 @@ theorem selAlock_on {R' : Nat → Bool} {S : List (Nat × Sty)} {fa : Cfg.FAct} 
 theorem selAlockHit_on {R' : Nat → Bool} {S : List (Nat × Sty)} {fa : Cfg.FAct} {a : Act} (h : ActOn S fa a)
     {t : Sty} {op : ARmwOp} (hs : armwSel op = false) (x : Temp t) (p : Expr .ptr) (v : Expr t) (al : Nat)
     (o : LeanCFrontend.Ast.MemOrder) (kd : LoadKind) (hS : ∀ q ∈ p.temps ++ v.temps, q ∈ S) (hx : (x.idx, t) ∉ S)
-    {ev : C.Event} {temps : FTemps} {m' : FMem}
+    (hw : wonlyB fa.fn (x.idx, t) = true) {ev : C.Event} {temps : FTemps} {m' : FMem}
     (hi : fa.avinstr FL R (fun x => !writable P FL a.heap x) m (.armw op x p v al o kd) = some (ev, temps, m'))
     (k : Nat) :
     ∃ pre ai ρs ρ', (selInstr opt fa.fn (.armw op x p v al o kd) k).1 = pre ++ [ai] ∧
@@ -409,15 +409,75 @@ theorem selAlockHit_on {R' : Nat → Bool} {S : List (Nat × Sty)} {fa : Cfg.FAc
   rw [← width_bytes] at hb
   refine ⟨_, _, ρs, ρs, by rw [selInstr_armw], he, fun stk fstk hv => ?_, ?_, ?_⟩
   · cases op <;> simp only [armwSel, Bool.true_eq_false] at hs <;>
-      simp only [armwInstr, atomHit, hAd, Cfg.FAct.atomHit, hev, width_bytes, ← hv] <;> rfl
+      simp only [armwInstr, bitInstr, hw, ↓reduceIte, atomHit, hAd, Cfg.FAct.atomHit, hev, width_bytes, ← hv] <;> rfl
   · cases op <;> simp only [armwSel, Bool.true_eq_false] at hs <;>
       simp only [IR.ARmwOp.bits] at hm ⊢ <;>
-      simp only [armwInstr, aexec, hAd, Res.ofOption_some, Res.ok_bind, loadBytes_ok hb, LockOp.eval,
+      simp only [armwInstr, bitInstr, hw, ↓reduceIte, aexec, hAd, Res.ofOption_some, Res.ok_bind, loadBytes_ok hb, LockOp.eval,
         low_ofBytes, hV, ← toW_and, ← toW_or, ← toW_xor, bytesOf_toW, storeBytes_ok hm, Res.pure_eq, abiMk_toW]
   · refine hρ.regsOn_of_agree fun j t' hj => ?_
     have hne : ¬ (t' = t ∧ j = x.idx) := fun ⟨h1, h2⟩ => hx (by subst h1; subst h2; exact hj)
     simp only [FTemps.set, hne, ↓reduceDIte]
     exact hA j t' hj
+
+/-! ### A bitwise read-modify-write whose destination is not write-only: `aloop`
+
+A bitwise read-modify-write whose destination is not write-only is
+selected as the `cmpxchg` loop `aloop` (PR A7), which stores the flat
+word and writes the old one to the destination, as `axadd` does. Only an
+access that hits no volatile byte is simulated here: `Mx.aexec` has no
+`aloop` case, so where the flat access hits, `Mx` has no step, and how
+such a hit of the loop (whose emitted code also loads the object first)
+matches the source is ledger 233's (docs/design/ATOMICS.md, A7). So
+`scaleOkB` still refuses this case, and `item_aloop` is not in
+`Correct`'s dispatch. -/
+
+/-- **A bitwise read-modify-write's `aloop` code**, where the flat
+machine runs it as an ordinary access: `selAtom_flat`'s conclusion. -/
+theorem selAloop_flat {R' : Nat → Bool} {fa : Cfg.FAct} {a : Act} (h : ActRel fa a) {t : Sty} {op : ARmwOp}
+    (hs : armwSel op = false) (x : Temp t) (p : Expr .ptr) (v : Expr t) (al : Nat) (o : LeanCFrontend.Ast.MemOrder)
+    (kd : LoadKind) (hw : wonlyB fa.fn (x.idx, t) = false) {temps : FTemps} {m' : FMem}
+    (hi : fa.instr FL R (fun x => !writable P FL a.heap x) m (.armw op x p v al o kd) = some (temps, m'))
+    (k : Nat) :
+    ∃ pre ai ρs ρ', (selInstr opt fa.fn (.armw op x p v al o kd) k).1 = pre ++ [ai] ∧
+      execs P FL R' a m pre = .ok (ρs, m) ∧
+      (∀ stk fstk, volByte FL a stk = Cfg.volAllB FL fa fstk →
+        atomHit FL { a with regs := ρs } stk ai = fa.atomHit FL fstk (.armw op x p v al o kd)) ∧
+      exec P FL R { a with regs := ρs } m ai = .ok (ρ', m') ∧ RegsHold (ofFTemps temps) ρ' := by
+  simp only [Cfg.FAct.instr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+    Option.some.injEq, Prod.mk.injEq] at hi
+  obtain ⟨addr, hev, y, hy, bs, hb, m₁, hm, rfl, rfl⟩ := hi
+  obtain ⟨ρs, he, hρ, hA, hV⟩ := selAop_pre (P := P) (R' := R') (m := m) (opt := opt) h p v hev hy k
+  rw [← width_bytes] at hb
+  refine ⟨_, _, ρs, ρs.setW (width t) (tempReg x) (toW (Flat.ofBytes t.width bs)),
+    by rw [selInstr_armw], he, fun stk fstk hv => ?_, ?_, hρ.setFlat x _⟩
+  · cases op <;> simp only [armwSel, Bool.true_eq_false] at hs <;>
+      simp only [armwInstr, bitInstr, hw, Bool.false_eq_true, ↓reduceIte, atomHit, hA, Cfg.FAct.atomHit, hev,
+        width_bytes, ← hv] <;> rfl
+  · cases op <;> simp only [armwSel, Bool.true_eq_false] at hs <;>
+      simp only [IR.ARmwOp.bits] at hm <;>
+      simp only [armwInstr, bitInstr, hw, Bool.false_eq_true, ↓reduceIte, exec, hA, Res.ofOption_some,
+        Res.ok_bind, loadBytes_ok hb, LockOp.eval, low_ofBytes, hV, ← toW_and, ← toW_or, ← toW_xor, bytesOf_toW,
+        storeBytes_ok hm, Res.pure_eq]
+
+/-- `selAloop_flat`, for registers related on a set `S` of temporaries
+holding every one the operation mentions, its destination included. -/
+theorem selAloop_on {R' : Nat → Bool} {S : List (Nat × Sty)} {fa : Cfg.FAct} {a : Act} (h : ActOn S fa a)
+    {t : Sty} {op : ARmwOp} (hs : armwSel op = false) (x : Temp t) (p : Expr .ptr) (v : Expr t) (al : Nat)
+    (o : LeanCFrontend.Ast.MemOrder) (kd : LoadKind) (hS : ∀ q ∈ (IR.Instr.armw op x p v al o kd).temps, q ∈ S)
+    (hw : wonlyB fa.fn (x.idx, t) = false) {temps : FTemps} {m' : FMem}
+    (hi : fa.instr FL R (fun x => !writable P FL a.heap x) m (.armw op x p v al o kd) = some (temps, m'))
+    (k : Nat) :
+    ∃ pre ai ρs ρ', (selInstr opt fa.fn (.armw op x p v al o kd) k).1 = pre ++ [ai] ∧
+      execs P FL R' a m pre = .ok (ρs, m) ∧
+      (∀ stk fstk, volByte FL a stk = Cfg.volAllB FL fa fstk →
+        atomHit FL { a with regs := ρs } stk ai = fa.atomHit FL fstk (.armw op x p v al o kd)) ∧
+      exec P FL R { a with regs := ρs } m ai = .ok (ρ', m') ∧ RegsOn S (ofFTemps temps) ρ' := by
+  obtain ⟨temps', hi', hA⟩ := instr_congr (mergeT_agree S fa.temps a.regs) hS hi
+  obtain ⟨pre, ai, ρs, ρ', hc, he, hh, hx, hρ⟩ :=
+    selAloop_flat (R' := R') (opt := opt) h.merged hs x p v al o kd hw hi' k
+  refine ⟨pre, ai, ρs, ρ', hc, he, fun stk fstk hv => ?_, hx, hρ.regsOn_of_agree hA⟩
+  rw [hh stk fstk hv]
+  exact atomHit_congr (mergeT_agree S fa.temps a.regs) hS fstk
 
 end Flat
 
@@ -549,7 +609,7 @@ theorem item_alock {a : Act} {code : List Mx.Instr} {term : Mx.Term}
         some (temps, m') := by
       rw [writable_selUnits, hB.act.heap]; exact Cfg.FAct.instr_mono (rsv_le hB.act hB.srel (IR.Instr.armw op x p v al o kd)) hfi
     obtain ⟨pre, ai, ρs, ρ', hc, he, hhit, hx, hρ⟩ :=
-      selAlock_on (R' := rsv FL a stk) (opt := opt) hB.act.on hs x p v al o kd hS hxS hfi' k
+      selAlock_on (R' := rsv FL a stk) (opt := opt) hB.act.on hs x p v al o kd hS hxS hw hfi' k
     have hhm : atomHit FL { a with regs := ρs } stk ai = false := (hhit stk fstk hvb).trans hh
     have hstut : stut opt cb fa.fn k (.op (IR.Instr.armw op x p v al o kd) :: b) fterm = pre := by
       rw [stut_op _ _ _ _ _ _ hve hf, hc, List.dropLast_concat]
@@ -573,7 +633,7 @@ theorem item_alock {a : Act} {code : List Mx.Instr} {term : Mx.Term}
         some (ev, temps, m') := by
       rw [vrsv_eq hB.act hB.srel, writable_selUnits, hB.act.heap]; exact hfi
     obtain ⟨pre, ai, ρs, ρ', hc, he, hhit, hx, hρ⟩ :=
-      selAlockHit_on (R' := rsv FL a stk) (opt := opt) hB.act.on hs x p v al o kd hS hxS hfi' k
+      selAlockHit_on (R' := rsv FL a stk) (opt := opt) hB.act.on hs x p v al o kd hS hxS hw hfi' k
     have hhm : atomHit FL { a with regs := ρs } stk ai = true := (hhit stk fstk hvb).trans hh
     have hstut : stut opt cb fa.fn k (.op (IR.Instr.armw op x p v al o kd) :: b) fterm = pre := by
       rw [stut_op _ _ _ _ _ _ hve hf, hc, List.dropLast_concat]
@@ -588,6 +648,62 @@ theorem item_alock {a : Act} {code : List Mx.Instr} {term : Mx.Term}
         (k := (selInstr opt fa.fn (IR.Instr.armw op x p v al o kd) k).2)
         { code := rfl, term := by rw [hB.term]; rfl, act := hB.act.update hρ, body := hB.body.tail, srel := hB.srel,
           sinv := hB.sinv, ainv := hB.ainv, out := hB.out, mem := hB.mem.dom (avinstr_dom hfi) } |>.rs⟩
+
+/-- **A selected bitwise read-modify-write whose destination is not
+write-only** (`aloop`, PR A7) at a tile boundary, where its access hits
+no volatile byte (`hnh`): as `item_atom`'s ordinary case, by
+`selAloop_on`; its destination is a related register (`selTemps`), which
+`aloop` writes with the old word. A hit is not simulated: `Mx.aexec` has
+no `aloop` case, and how the loop's hit matches the source is ledger
+233's (docs/design/ATOMICS.md, A7). So this lemma is not in `Correct`'s
+dispatch, and `scaleOkB` refuses the case. -/
+theorem item_aloop {a : Act} {code : List Mx.Instr} {term : Mx.Term}
+    {stk : List Mx.Frame} {m : Mx.FMem} {fa : Cfg.FAct} {i : IR.Instr} {b : List Cfg.Inst} {fterm : Cfg.Term}
+    {fstk : List Cfg.FFrame} {k : Nat} {t : Sty} {op : ARmwOp} {x : Temp t} {p : Expr .ptr} {v : Expr t} {al : Nat}
+    {o : LeanCFrontend.Ast.MemOrder} {kd : LoadKind} (hi : i = .armw op x p v al o kd)
+    (hB : Bnd gs opt cb FL k a code term stk m fa (.op i :: b) fterm fstk)
+    (hs : armwSel op = false) (hw : wonlyB fa.fn (x.idx, t) = false) (hnh : fa.atomHit FL fstk i = false) :
+    ItemOK gs O opt cb FL k a code term stk m fa (.op i :: b) fterm fstk := by
+  subst hi
+  obtain ⟨l, blk, hlb, hib⟩ := hB.body.head
+  have hS : ∀ q ∈ (IR.Instr.armw op x p v al o kd).temps, q ∈ selTemps fa.fn := fun q hq => by
+    by_cases hqx : q = (x.idx, t)
+    · subst hqx
+      exact mem_selTemps hlb (by
+        simp only [blockTemps, List.mem_append, List.mem_flatMap]
+        exact .inl (.inr ⟨_, hib, by simpa [instTemps] using hq⟩)) hw
+    · exact mem_selTemps_inst hlb hib (by simpa [instTemps] using hq)
+        (by simp only [wonlyAt, beq_iff_eq]; simp [Ne.symm hqx])
+  have hve : ∀ q, IR.Instr.armw op x p v al o kd ≠ .vaEnd q := by intro q h; cases h
+  have hf : ∀ o', IR.Instr.armw op x p v al o kd = .afence o' → o' = .seqCst := by intro o' h; cases h
+  have hsf : ∀ o', IR.Instr.armw op x p v al o kd ≠ .asfence o' := by intro o' h; cases h
+  have hnc : ∀ dst f sig args, IR.Instr.armw op x p v al o kd ≠ .call dst f sig args := by
+    intro _ _ _ _ h; cases h
+  have hnv : Cfg.isVol (IR.Instr.armw op x p v al o kd) = false := rfl
+  have hvb := volByte_eq hB.act hB.srel
+  cases hfi : fa.instr FL (Cfg.instrReserved FL fa fstk (IR.Instr.armw op x p v al o kd)) (fun x => !Cfg.writableB gs FL fa.heap x) m (IR.Instr.armw op x p v al o kd) with
+  | none => exact .inl (silentBad_wrong (Cfg.FStep.instrWrong hnc hnv hnh hfi))
+  | some r =>
+  obtain ⟨temps, m'⟩ := r
+  have hfi' : fa.instr FL (rsv FL a stk) (fun x => !writable (selUnits O gs) FL a.heap x) m (IR.Instr.armw op x p v al o kd) =
+      some (temps, m') := by
+    rw [writable_selUnits, hB.act.heap]; exact Cfg.FAct.instr_mono (rsv_le hB.act hB.srel (IR.Instr.armw op x p v al o kd)) hfi
+  obtain ⟨pre, ai, ρs, ρ', hc, he, hhit, hx, hρ⟩ :=
+    selAloop_on (R' := rsv FL a stk) (opt := opt) hB.act.on hs x p v al o kd hS hw hfi' k
+  have hhm : atomHit FL { a with regs := ρs } stk ai = false := (hhit stk fstk hvb).trans hnh
+  have hstut : stut opt cb fa.fn k (.op (IR.Instr.armw op x p v al o kd) :: b) fterm = pre := by
+    rw [stut_op _ _ _ _ _ _ hve hf hsf, hc, List.dropLast_concat]
+  refine .inr ⟨ρs, m, ai :: selRest opt cb fa.fn (selInstr opt fa.fn (IR.Instr.armw op x p v al o kd) k).2 b fterm, ?_, hstut ▸ he, ?_, ?_⟩
+  · rw [hB.code, hstut]
+    simp only [selRest, selBody_cons, selInst, hc]
+    simp
+  · exact ⟨none, _, Step.exec hx hhm⟩
+  · intro l' t' hs'
+    obtain ⟨rfl, rfl⟩ := step_exec_det hx hhm hs'
+    exact ⟨_, _, Plus.single' (Cfg.FStep.instr hfi), R.bnd (a := { a with regs := ρ' })
+      (k := (selInstr opt fa.fn (IR.Instr.armw op x p v al o kd) k).2)
+      { code := rfl, term := by rw [hB.term]; rfl, act := hB.act.update hρ, body := hB.body.tail, srel := hB.srel,
+        sinv := hB.sinv, ainv := hB.ainv, out := hB.out, mem := hB.mem.dom (instr_dom hfi) } |>.rs⟩
 
 end Item
 

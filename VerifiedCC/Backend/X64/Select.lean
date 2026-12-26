@@ -254,6 +254,47 @@ def tileInstr (opt : List Rule) (i : IR.Instr) (k : Nat) : List Mx.Instr × Nat 
     (ih ++ c.1.map (·.val), c.2.2)
   | .fixed _ => ([], k)
 
+/-- The temporaries a terminator mentions, with their types. -/
+def termTemps : Cfg.Term → List (Nat × Sty)
+  | .jump e => e.args.flatMap (·.2.temps)
+  | .branch c t f => c.temps ++ t.args.flatMap (·.2.temps) ++ f.args.flatMap (·.2.temps)
+  | .ret none _ => []
+  | .ret (some e) _ => e.2.temps
+  | .trap => []
+
+def instTemps : Cfg.Inst → List (Nat × Sty)
+  | .op i => i.temps
+  | .alloc _ | .free _ => []
+  | .dynAlloc _ n dims => n.temps ++ dims.flatMap (·.temps)
+  | .alloca x n => (x.idx, .ptr) :: n.temps
+
+/-- The temporaries a block mentions: its parameters, its instructions'
+and its terminator's. -/
+def blockTemps (b : Cfg.Block) : List (Nat × Sty) :=
+  b.params.map (fun p => (p.2.idx, p.1)) ++ b.body.flatMap instTemps ++ termTemps b.term
+
+/-- The temporaries a function mentions, each once. -/
+def funcTemps (f : Cfg.Func) : List (Nat × Sty) := (f.blocks.flatMap (blockTemps ·.2)).eraseDups
+
+/-- An instruction that may mention a write-only temporary `p`
+(`wonlyB`): a bitwise read-modify-write (`!armwSel op`) whose destination
+is `p` and whose address and operand do not read it. -/
+def wonlyAt (p : Nat × Sty) : Cfg.Inst → Bool
+  | .op (.armw (t := t) op x a v ..) => !armwSel op && (x.idx, t) == p && !(a.temps ++ v.temps).contains p
+  | _ => false
+
+/-- `p` is write-only in `f`: no block lists it as a parameter, no
+terminator mentions it, and every instruction that mentions it is a
+bitwise read-modify-write whose destination it is and that does not read
+it (`wonlyAt`). It holds vacuously of a pair no block mentions;
+`selTemps` filters only the pairs in `funcTemps`, so it drops exactly
+the mentioned pairs whose every mention is such a write. Their registers
+need not hold their values. -/
+def wonlyB (f : Cfg.Func) (p : Nat × Sty) : Bool :=
+  f.blocks.all fun lb =>
+    !(lb.2.params.map fun q => (q.2.idx, q.1)).contains p && !(termTemps lb.2.term).contains p &&
+    lb.2.body.all fun i => !(instTemps i).contains p || wonlyAt p i
+
 /-- The tile of an instruction from scratch index `k`, and the next free
 index, in function `vf` (its variadic offsets `vf.va`): a call, a volatile
 access, an atomic operation (`aload`, `astore`, `armw`, `afence`), a
@@ -272,7 +313,7 @@ def selInstr (opt : List Rule) (vf : Cfg.Func) : IR.Instr → Nat → List Mx.In
   | .bfstore (w := w) (s := s) p v bf _ _, k => (fixedFor (.bfstore w s)).lower (ET opt) (p, v, bf) k
   | .aload (t := t) x p _ _ _, k => (fixedFor (.aload t)).lower (ET opt) (x, p) k
   | .astore (t := t) p v _ o, k => (fixedFor (.astore t)).lower (ET opt) (p, v, o) k
-  | .armw (t := t) op x p v _ _ _, k => (fixedFor (.armw t)).lower (ET opt) (op, x, p, v) k
+  | .armw (t := t) op x p v _ _ _, k => (fixedFor (.armw t)).lower (ET opt) (op, x, p, v, wonlyB vf (x.idx, t)) k
   | .afence o, k => (fixedFor .afence).lower (ET opt) o k
   | .asfence _, k => ([], k)
   | .ptrAddDyn .., k | .ptrDiffDyn .., k => (fixedFor .dyn).lower (ET opt) () k
@@ -488,7 +529,7 @@ theorem selInstr_armw (opt : List Rule) (vf : Cfg.Func) {t : Sty} (op : ARmwOp) 
     selInstr opt vf (.armw op x p v al o kd) k =
       ((selAddr (ET opt) p k).1 ++ (toReg (ET opt t v (selAddr (ET opt) p k).2.2)).1 ++
           [armwInstr (Mx.width t) (tempReg x) (selAddr (ET opt) p k).2.1
-            (toReg (ET opt t v (selAddr (ET opt) p k).2.2)).2.1 op],
+            (toReg (ET opt t v (selAddr (ET opt) p k).2.2)).2.1 (wonlyB vf (x.idx, t)) op],
         (toReg (ET opt t v (selAddr (ET opt) p k).2.2)).2.2) := rfl
 
 theorem selInstr_afence (opt : List Rule) (vf : Cfg.Func) (o : LeanCFrontend.Ast.MemOrder) (k : Nat) :
@@ -619,47 +660,6 @@ def selBlocksImpl (opt : List Rule) (cb : Bool) (vf : Cfg.Func) (bs : List (IR.L
 
 /-- The label of the new entry block: above every label of the function. -/
 def entryLabel (f : Cfg.Func) : IR.Label := (f.blocks.map (·.1)).foldl max 0 + 1
-
-/-- The temporaries a terminator mentions, with their types. -/
-def termTemps : Cfg.Term → List (Nat × Sty)
-  | .jump e => e.args.flatMap (·.2.temps)
-  | .branch c t f => c.temps ++ t.args.flatMap (·.2.temps) ++ f.args.flatMap (·.2.temps)
-  | .ret none _ => []
-  | .ret (some e) _ => e.2.temps
-  | .trap => []
-
-def instTemps : Cfg.Inst → List (Nat × Sty)
-  | .op i => i.temps
-  | .alloc _ | .free _ => []
-  | .dynAlloc _ n dims => n.temps ++ dims.flatMap (·.temps)
-  | .alloca x n => (x.idx, .ptr) :: n.temps
-
-/-- The temporaries a block mentions: its parameters, its instructions'
-and its terminator's. -/
-def blockTemps (b : Cfg.Block) : List (Nat × Sty) :=
-  b.params.map (fun p => (p.2.idx, p.1)) ++ b.body.flatMap instTemps ++ termTemps b.term
-
-/-- The temporaries a function mentions, each once. -/
-def funcTemps (f : Cfg.Func) : List (Nat × Sty) := (f.blocks.flatMap (blockTemps ·.2)).eraseDups
-
-/-- An instruction that may mention a write-only temporary `p`
-(`wonlyB`): a bitwise read-modify-write (`!armwSel op`) whose destination
-is `p` and whose address and operand do not read it. -/
-def wonlyAt (p : Nat × Sty) : Cfg.Inst → Bool
-  | .op (.armw (t := t) op x a v ..) => !armwSel op && (x.idx, t) == p && !(a.temps ++ v.temps).contains p
-  | _ => false
-
-/-- `p` is write-only in `f`: no block lists it as a parameter, no
-terminator mentions it, and every instruction that mentions it is a
-bitwise read-modify-write whose destination it is and that does not read
-it (`wonlyAt`). It holds vacuously of a pair no block mentions;
-`selTemps` filters only the pairs in `funcTemps`, so it drops exactly
-the mentioned pairs whose every mention is such a write. Their registers
-need not hold their values. -/
-def wonlyB (f : Cfg.Func) (p : Nat × Sty) : Bool :=
-  f.blocks.all fun lb =>
-    !(lb.2.params.map fun q => (q.2.idx, q.1)).contains p && !(termTemps lb.2.term).contains p &&
-    lb.2.body.all fun i => !(instTemps i).contains p || wonlyAt p i
 
 /-- The typed temporaries whose registers selection keeps holding their
 flat values: those the function's blocks mention (`funcTemps`) but the

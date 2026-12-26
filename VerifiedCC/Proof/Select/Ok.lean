@@ -272,7 +272,8 @@ theorem selInstr_slots (i : IR.Instr) (k : Nat) : SlotsIn (selInstr opt vf i k).
     refine (((CodeIn.slotsIn h.1).mono sub_l).append ((toReg_selExpr_slots v _).mono sub_r)).append (.single ?_)
     intro s hs
     have hs' : s ∈ (selAddr (ET opt) p k).2.1.slots := by
-      cases op <;> simpa [Rules.armwInstr, Mx.Instr.slots] using hs
+      generalize wonlyB _ _ = wo at hs
+      cases op <;> cases wo <;> simpa [Rules.armwInstr, Rules.bitInstr, Mx.Instr.slots] using hs
     exact sub_l s (h.2.1 s hs')
   | afence o =>
     rw [selInstr_afence]
@@ -555,8 +556,11 @@ fence (`asfence`) dropped; a bitwise read-modify-write (not
 where its destination is write-only in `f` (`wonlyB`, PR A4d: such as a
 discarded fetch's fresh destination), and refused where its typed
 destination is not write-only (read, bound as a block parameter, or
-written by another instruction) until the `cmpxchg` loop is selected: a
-completeness limit. A bit-field access's layout is one selection lowers
+written by another instruction): a completeness limit. Selection gives
+such a one the `cmpxchg` loop `aloop` (PR A7; `Rules.armwInstr`), whose
+simulation `item_aloop` covers only an access that hits no volatile
+byte: `Mx.aexec` has no `aloop` case, and how the loop's hit matches the
+source is ledger 233's (docs/design/ATOMICS.md, A7). A bit-field access's layout is one selection lowers
 (`Rules.BfSel`: a guard that BF-3's typing check for an accessed field,
 `Typed.bfMemberOk` at `bf := true`, implies; docs/design/BITFIELDS.md,
 section 2). -/

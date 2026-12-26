@@ -1181,7 +1181,7 @@ def FSig.Node : FSig → Type
   | .bfstore w s => Expr .ptr × Expr (.int w s) × LeanCFrontend.Ast.BitFieldLayout
   | .aload t => Temp t × Expr .ptr
   | .astore t => Expr .ptr × Expr t × LeanCFrontend.Ast.MemOrder
-  | .armw t => ARmwOp × Temp t × Expr .ptr × Expr t
+  | .armw t => ARmwOp × Temp t × Expr .ptr × Expr t × Bool
   | .afence => LeanCFrontend.Ast.MemOrder
   | .dyn => Unit
 

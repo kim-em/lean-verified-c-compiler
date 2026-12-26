@@ -44,8 +44,10 @@ open VerifiedCC.Backend.X64 VerifiedCC.Backend.X64.Select VerifiedCC.IR Verified
 section
 variable {G : SymRef → Prop}
 
-/-- Not a call, and not a dynamic-stack instruction (selection makes
-none yet; docs/design/VLA.md section 10, row 5). -/
+/-- Not a call, not a dynamic-stack instruction (selection makes none
+yet; docs/design/VLA.md section 10, row 5) and not a `cmpxchg` loop
+(`aloop`, which emission refuses; selection makes one only for a bitwise
+read-modify-write that `scaleOkB` refuses). -/
 def NotCall : Mx.Instr → Prop
   | .call .. | .callInd .. => False
   | .dynAlloc .. | .alloca .. | .release .. => False
@@ -163,7 +165,7 @@ theorem isyms_irSyms {i : IR.Instr} (h : Proof.Lower.ISyms G i) (hc : IRNotCall 
     | exact hc.elim
 
 theorem selInstr_syms (opt : List Rules.Rule) (vf : Cfg.Func) (i : IR.Instr) (h : Proof.Lower.ISyms G i)
-    (hc : IRNotCall i) (k : Nat) : MxSyms G (selInstr opt vf i k).1 := by
+    (hc : IRNotCall i) (hx : scaleOkB vf i = true) (k : Nat) : MxSyms G (selInstr opt vf i k).1 := by
   have hnc : ∀ dst f sig args, i ≠ .call dst f sig args := by
     rintro _ _ _ _ rfl; exact hc
   by_cases hva : i.isVa = true
@@ -253,9 +255,11 @@ theorem selInstr_syms (opt : List Rules.Rule) (vf : Cfg.Func) (i : IR.Instr) (h 
       have ha := selAddr_in (S := fun _ => True) opt p k (exprIn_syms h.1)
       refine ((MxSyms.of_codeIn ha.1).append
         (MxSyms.of_codeIn (toReg_selExpr_in opt v _ (exprIn_syms h.2)))).append
-        (MxSyms.one (fun g hg => ?_) (by cases op <;> trivial))
+        (MxSyms.one (fun g hg => ?_) (by
+          cases op <;> simp_all [scaleOkB, Rules.armwSel, Rules.armwInstr, Rules.bitInstr, NotCall]))
       rw [instrSyms_eq] at hg
-      exact ha.2.2 g (by cases op <;> simpa [Rules.armwInstr, Mx.Instr.refSyms] using hg)
+      generalize wonlyB _ _ = wo at hg
+      exact ha.2.2 g (by cases op <;> cases wo <;> simpa [Rules.armwInstr, Rules.bitInstr, Mx.Instr.refSyms] using hg)
     | afence o =>
       rw [selInstr_afence]
       cases o <;> first | exact MxSyms.nil | exact MxSyms.one (fun g hg => by
@@ -859,7 +863,8 @@ section
 open LeanCFrontend LeanCFrontend.Ast Proof.Lower Compile.Lower
 variable {p : Ast.Program} {opt : List Rules.Rule} {cb : Bool} {vf : Cfg.Func}
 
-theorem selInstr_good {i : IR.Instr} (h : BI p i) (k : Nat) : ∀ x ∈ (selInstr opt vf i k).1, MGood p (C.usedSyms p) x := by
+theorem selInstr_good {i : IR.Instr} (h : BI p i) (hx : scaleOkB vf i = true) (k : Nat) :
+    ∀ x ∈ (selInstr opt vf i k).1, MGood p (C.usedSyms p) x := by
   cases i with
   | call dst f sig args =>
     cases f with
@@ -901,12 +906,12 @@ theorem selInstr_good {i : IR.Instr} (h : BI p i) (k : Nat) : ∀ x ∈ (selInst
       · cases sig.ret <;> rfl
       · exact hft
   | _ =>
-    exact mGood_of_syms (selInstr_syms opt vf _ h.1.1 trivial k)
+    exact mGood_of_syms (selInstr_syms opt vf _ h.1.1 trivial hx k)
 
-theorem selInst_good {i : Cfg.Inst} (h : InstGood p i) (k : Nat) :
+theorem selInst_good {i : Cfg.Inst} (h : InstGood p i) (hx : instExtra vf i = true) (k : Nat) :
     ∀ x ∈ (selInst opt vf i k).1, MGood p (C.usedSyms p) x := by
   cases i with
-  | op i => exact selInstr_good h k
+  | op i => exact selInstr_good h (by simp only [instExtra, Bool.and_eq_true] at hx; exact hx.1) k
   | alloc _ | free _ | dynAlloc _ _ _ | alloca _ _ => intro x hx; exact nomatch hx
 
 /-- An edge without arguments: no code. -/
@@ -976,17 +981,18 @@ theorem entryBlock_good (f : Cfg.Func) : ∀ x ∈ (entryBlock f).body, MGood p 
   · exact ⟨by simp [instrSyms, opndSyms], trivial⟩
   · exact ⟨by simp [instrSyms, opndSyms, addrSyms], trivial⟩
 
-theorem selBody_good : ∀ {is : List Cfg.Inst}, (∀ i ∈ is, InstGood p i) → ∀ k,
+theorem selBody_good : ∀ {is : List Cfg.Inst}, (∀ i ∈ is, InstGood p i) → (∀ i ∈ is, instExtra vf i = true) → ∀ k,
     ∀ x ∈ (selBody opt vf is k).1, MGood p (C.usedSyms p) x
-  | [], _, k => by simp [selBody_nil]
-  | i :: is, h, k => by
+  | [], _, _, k => by simp [selBody_nil]
+  | i :: is, h, he, k => by
     rw [selBody_cons]
     intro x hx
     rcases List.mem_append.1 hx with hx | hx
-    · exact selInst_good (h i List.mem_cons_self) k x hx
-    · exact selBody_good (fun j hj => h j (List.mem_cons_of_mem _ hj)) _ x hx
+    · exact selInst_good (h i List.mem_cons_self) (he i List.mem_cons_self) k x hx
+    · exact selBody_good (fun j hj => h j (List.mem_cons_of_mem _ hj)) (fun j hj => he j (List.mem_cons_of_mem _ hj)) _ x hx
 
-theorem selBlock_good {ret : Option Sty} {b : Cfg.Block} (h : BlockGood p ret b) (k : Nat) :
+theorem selBlock_good {ret : Option Sty} {b : Cfg.Block} (h : BlockGood p ret b) (he : ∀ i ∈ b.body, instExtra vf i = true)
+    (k : Nat) :
     (∀ x ∈ (selBlock opt cb vf b k).1.body, MGood p (C.usedSyms p) x) ∧
       (∀ g ∈ termSyms (selBlock opt cb vf b k).1.term, SymGood p (C.usedSyms p) g) ∧
       (∀ w r, (selBlock opt cb vf b k).1.term = .ret (some (w, r)) → ret.map (fun t => (Mx.width t).n) = some w.n) := by
@@ -996,16 +1002,19 @@ theorem selBlock_good {ret : Option Sty} {b : Cfg.Block} (h : BlockGood p ret b)
   rw [selBlock_body]
   intro x hx
   rcases List.mem_append.1 hx with hx | hx
-  · exact selBody_good hi k x hx
+  · exact selBody_good hi he k x hx
   · exact this.1 x hx
 
 /-- **The blocks of the selected unit of a unit whose blocks are
 `BlockGood`** (such as the middle end's output of a lowered unit, after
 the passes: `Proof.Emit.post_good`, `Proof/Emit/TotalUnit.lean`): their instructions are `MGood`, their
 terminators name the unit's symbols, and return values of their
-function's result width, for any optional rules `opt`. -/
+function's result width, for any optional rules `opt`. `ShapeExtra`
+(`scaleOkB`) admits a bitwise read-modify-write only with a write-only
+destination, so selection gives it `alock`, never the `cmpxchg` loop
+`aloop`, which emission refuses (`NotCall`). -/
 theorem select_good {g : Cfg.Unit} (hg : ∀ fn ∈ g.funcs, ∀ lb ∈ fn.blocks, BlockGood p fn.sig.ret lb.2)
-    {f : Mx.Func} (hf : f ∈ (Backend.X64.selectWith opt cb g).funcs) :
+    (hx : ShapeExtra g) {f : Mx.Func} (hf : f ∈ (Backend.X64.selectWith opt cb g).funcs) :
     ∀ lb ∈ f.blocks, (∀ x ∈ lb.2.body, MGood p (C.usedSyms p) x) ∧
       (∀ g ∈ termSyms lb.2.term, SymGood p (C.usedSyms p) g) ∧ Backend.X64.retWidthOk f lb.2.term = true := by
   simp only [Backend.X64.selectWith, List.mem_map] at hf
@@ -1017,7 +1026,7 @@ theorem select_good {g : Cfg.Unit} (hg : ∀ fn ∈ g.funcs, ∀ lb ∈ fn.block
   · exact ⟨entryBlock_good _, by simp [entryBlock, termSyms], by simp [entryBlock, Backend.X64.retWidthOk]⟩
   · obtain ⟨l, mb⟩ := lb
     obtain ⟨b, k, hlb', rfl⟩ := mem_selBlocks opt cb fn hlb
-    have := selBlock_good (opt := opt) (cb := cb) (vf := fn) (hb _ hlb') k
+    have := selBlock_good (opt := opt) (cb := cb) (vf := fn) (hb _ hlb') ((hx.funcs fn hfn).insts _ hlb') k
     refine ⟨this.1, this.2.1, ?_⟩
     cases hterm : (selBlock opt cb fn b k).1.term with
     | ret v =>

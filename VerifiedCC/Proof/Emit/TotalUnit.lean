@@ -1442,6 +1442,15 @@ theorem post_good (hq : lower p = .ok q) :
   blocksGood_of_refs (fun k hk => refs_middle hq (Proof.Lower.lower_lcOk hq) k (Proof.Opt.refs_middleAt oa hk))
     (Proof.Opt.pre_middleAt oa (pre_of_lower hq)).prog
 
+/-- **`ShapeExtra` of a lowered unit's middle-end output after the
+passes of any level**: its strict form from the lowering
+(`Proof.Lower.lin_checks_of_lower`), kept by SSA construction and the
+passes (`Opt.middleAt_x64`), as `Main.lin_checks_of_slice`. -/
+theorem shapeExtra_post {oa : Opts} (hq : lower p = .ok q) : Backend.X64.Select.ShapeExtra (middleAt oa q) :=
+  let h := Proof.Lower.lin_checks_of_lower (src_of_lower hq).1 hq
+  (Proof.Opt.middleAt_x64 oa (Proof.Ssa.ssa_shapeExtra (Proof.Opt.shapeExtra_prune h.1))
+    (Proof.Ssa.ssa_progExtra (Proof.Opt.progExtra_prune h.1 h.2))).1.toShapeExtra
+
 /-- **`NamesOk'` of the selected unit of a lowered unit**, after the
 passes of any level, under a unit tag `TagOk` takes. -/
 theorem namesOk'_of (hq : lower p = .ok q) (ht : TagOk o.unitTag) : NamesOk' o (selectWith opt cb (middleAt oa q)) := by
@@ -1452,7 +1461,7 @@ theorem namesOk'_of (hq : lower p = .ok q) (ht : TagOk o.unitTag) : NamesOk' o (
     distinct := distinct_of hn hs.strings hu
     align := align_of hs hb hty hu
     refs := fun f hf lb hlb =>
-      have h := select_good (post_good hq) hf lb hlb
+      have h := select_good (post_good hq) (shapeExtra_post hq) hf lb hlb
       ⟨fun i hi g hg => refs_of hty hu g ((h.1 i hi).1 g hg), fun g hg => refs_of hty hu g (h.2.1 g hg)⟩
     dataRefs := dataRefs_of hn hs.strings hu
     dataNames := dataNames_of hn hs.strings hu }
@@ -1481,11 +1490,14 @@ theorem vaFixed_of (hq : lower p = .ok q) (hvf : ∀ fn ∈ q.funcs, ∀ v, fn.v
     rfl
 
 /-- **The selected unit of a lowered unit has no dynamic-stack
-instruction** (`Emit.NoDynForms`, the interim condition of `emit`):
-selection makes none (`MCall.not_dyn`). -/
+instruction and no `aloop`** (`Emit.NoDynForms`, the interim condition
+of `emit`): selection makes no dynamic-stack instruction (`MCall.not_dyn`),
+and an `aloop` only for a bitwise read-modify-write whose destination
+is not write-only, which `ShapeExtra` refuses (`shapeExtra_post`,
+`MCall.not_loop`). -/
 theorem noDynForms_of_lower (hq : lower p = .ok q) : Emit.NoDynForms (selectWith opt cb (middleAt oa q)) :=
-  fun _ hf lb hlb i hi => ⟨MCall.not_dyn ((select_good (post_good hq) hf lb hlb).1 i hi).2,
-    MCall.not_loop ((select_good (post_good hq) hf lb hlb).1 i hi).2⟩
+  fun _ hf lb hlb i hi => ⟨MCall.not_dyn ((select_good (post_good hq) (shapeExtra_post hq) hf lb hlb).1 i hi).2,
+    MCall.not_loop ((select_good (post_good hq) (shapeExtra_post hq) hf lb hlb).1 i hi).2⟩
 
 /-- A function with no dynamic-stack instruction passes `releaseOk`. -/
 theorem releaseOk_of_noDyn {f : Mx.Func} (h : ∀ lb ∈ f.blocks, ∀ i ∈ lb.2.body, i.isDyn = false) :
@@ -1507,13 +1519,13 @@ theorem unitChecks_of_lower (hq : lower p = .ok q) (hvf : ∀ fn ∈ q.funcs, �
     (hd : secs.all (fun s => s.dirs.all dirPlaceable) = true) : unitChecks (selectWith opt cb (middleAt oa q)) secs = true :=
   unitChecks_intro
     (funcsFit_of hq) (vaFixed_of hq hvf)
-    (fun f hf lb hlb => ⟨fun i hi => callResolved_of hq ((select_good (post_good hq) hf lb hlb).1 i hi).2,
-      (select_good (post_good hq) hf lb hlb).2.2⟩)
+    (fun f hf lb hlb => ⟨fun i hi => callResolved_of hq ((select_good (post_good hq) (shapeExtra_post hq) hf lb hlb).1 i hi).2,
+      (select_good (post_good hq) (shapeExtra_post hq) hf lb hlb).2.2⟩)
     hd
-    (fun f hf lb hlb i hi => callArgsOk_of hq ((select_good (post_good hq) hf lb hlb).1 i hi).2)
+    (fun f hf lb hlb i hi => callArgsOk_of hq ((select_good (post_good hq) (shapeExtra_post hq) hf lb hlb).1 i hi).2)
     (declsFit_of hq)
     (globalAlignOk_of hq)
-    (fun f hf lb hlb i hi => callDeclared_of hq ((select_good (post_good hq) hf lb hlb).1 i hi).2)
+    (fun f hf lb hlb i hi => callDeclared_of hq ((select_good (post_good hq) (shapeExtra_post hq) hf lb hlb).1 i hi).2)
     (fun f hf => releaseOk_of_noDyn fun lb hlb i hi => (noDynForms_of_lower hq f hf lb hlb i hi).1)
 
 end assemble

@@ -748,37 +748,46 @@ def astoreRule (t : Sty) : FixedRule (.astore t) where
 producing the old value (docs/design/ATOMICS.md, section 4): an exchange
 (`axchg`), and an add or sub (`axadd`), whose old value goes to the
 destination whether or not it is used. A bitwise one (`and`, `or`,
-`xor`) is selected as `alock`, which writes no destination, so only where
-its destination is write-only (`Select.wonlyB`, checked by
-`Select.scaleOkB`): a discarded fetch (PR A4d). -/
+`xor`) has no such locked instruction: it is selected as `alock`, which
+writes no destination, where its destination is write-only
+(`Select.wonlyB`: a discarded fetch, PR A4d), and otherwise as the
+`cmpxchg` loop `aloop` (PR A7), which `Select.scaleOkB` still refuses
+(a volatile hit of the loop is ledger 233's). -/
 def armwSel : IR.ARmwOp → Bool
   | .xchg | .add | .sub => true
   | .and | .or | .xor => false
 
+/-- The `Mx` instruction of a bitwise read-modify-write `op`: `alock`,
+which writes no register, where the destination is write-only (`wo`),
+else the `cmpxchg` loop `aloop`, whose old value goes to `dst`. -/
+def bitInstr (wo : Bool) (op : Mx.LockOp) (w : Bits) (dst : Mx.VReg) (a : Mx.Addr) (src : Mx.VReg) : Mx.Instr :=
+  if wo then .alock op w a src else .aloop op w dst a src
+
 /-- The `Mx` instruction of a read-modify-write: `axchg` for an
 exchange, `axadd` for an add or a sub, into `dst`; for a bitwise
-operation `alock`, which writes no register (`dst` unused). It builds
-the instruction unconditionally; on the checked path `ShapeExtra.check`
-(`Select.scaleOkB`) admits a bitwise one only where its destination is
-write-only (`Select.wonlyB`). -/
-def armwInstr (w : Bits) (dst : Mx.VReg) (a : Mx.Addr) (src : Mx.VReg) : IR.ARmwOp → Mx.Instr
+operation `bitInstr`, by whether its destination is write-only (`wo`).
+It builds the instruction unconditionally; on the checked path
+`ShapeExtra.check` (`Select.scaleOkB`) admits a bitwise one only where
+its destination is write-only, so only `alock` is selected from a
+checked unit. -/
+def armwInstr (w : Bits) (dst : Mx.VReg) (a : Mx.Addr) (src : Mx.VReg) (wo : Bool) : IR.ARmwOp → Mx.Instr
   | .xchg => .axchg w dst a src
   | .sub => .axadd true w dst a src
   | .add => .axadd false w dst a src
-  | .and => .alock .and w a src
-  | .or => .alock .or w a src
-  | .xor => .alock .xor w a src
+  | .and => bitInstr wo .and w dst a src
+  | .or => bitInstr wo .or w dst a src
+  | .xor => bitInstr wo .xor w dst a src
 
 /-- An atomic read-modify-write: its address and its operand in a
-register (as `astoreRule`'s), then its `armwInstr` of the type's width
-(into the destination's register, but for a bitwise operation's
-`alock`). -/
+register (as `astoreRule`'s), then its `armwInstr` of the type's width,
+into the destination's register, with the write-only bit `wo` that
+selection gives (`Select.wonlyB`). -/
 def armwRule (t : Sty) : FixedRule (.armw t) where
   name := "armw"
-  lower := fun T (op, x, p, v) k =>
+  lower := fun T (op, x, p, v, wo) k =>
     let (ia, a, k₁) := selAddr T p k
     let (iv, r, k₂) := toReg (T t v k₁)
-    (ia ++ iv ++ [armwInstr (Mx.width t) (tempReg x) a r op], k₂)
+    (ia ++ iv ++ [armwInstr (Mx.width t) (tempReg x) a r wo op], k₂)
 
 /-- A fence's code: `afence` (`mfence`) at `seq_cst`; none at a weaker
 order, which x86-TSO's plain loads and stores already give

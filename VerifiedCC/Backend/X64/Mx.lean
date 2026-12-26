@@ -247,7 +247,7 @@ inductive Instr where
   | axadd (sub : Bool) (w : Bits) (dst : VReg) (a : Addr) (src : VReg)
   /-- A locked read-modify-write whose result is not used: `*a := *a op
   src` at width `w`, wrapping, in one access (`lock op`). A bitwise
-  operation whose old value is used has no form (the `cmpxchg` loop,
+  operation whose old value is used is `aloop` (the `cmpxchg` loop,
   ATOMICS.md's PR A7). -/
   | alock (op : LockOp) (w : Bits) (a : Addr) (src : VReg)
   /-- An atomic fetch-and-op by a `cmpxchg` loop (PR A7; for the bitwise

@@ -342,13 +342,30 @@ theorem atomic_accepted :
 
 /-- The bitwise read-modify-writes whose destination is write-only (the
 `*Only` functions) are accepted; those returning the old value
-(`rmwUsed`) are refused (until the `cmpxchg` loop is selected); an add
-returning it is accepted. -/
+(`rmwUsed`) are refused (selected as `aloop`, `bitwise_rmw_code`, whose
+volatile hit is ledger 233's); an add returning it is accepted. -/
 theorem bitwise_rmw_discarded :
     ShapeExtra.check (unitOf andOnly) = true ∧ ShapeExtra.check (unitOf orOnly) = true ∧
       ShapeExtra.check (unitOf xorOnly) = true ∧ ShapeExtra.check (unitOf (rmwUsed .and)) = false ∧
       ShapeExtra.check (unitOf (rmwUsed .or)) = false ∧ ShapeExtra.check (unitOf (rmwUsed .xor)) = false ∧
       ShapeExtra.check (unitOf (rmwUsed .add)) = true := by decide
+
+/-- In a function, selection gives a bitwise read-modify-write `alock`
+where its destination is write-only (the discarded `orOnly`), and the
+`cmpxchg` loop `aloop`, into the destination's register, where it is not
+(`rmwUsed`, whose old value is returned), at each bitwise operation;
+`ShapeExtra` still refuses the latter (`bitwise_rmw_discarded`): a
+volatile hit of the loop is ledger 233's (docs/design/ATOMICS.md, A7). -/
+theorem bitwise_rmw_code :
+    (selInstr [] orOnly (.armw .or (t := .cint) ⟨1⟩ (.slot 0) (.const (s := true) (w := .b32) 1) 4 .seqCst .plain) 0).1 =
+        [.mov .b64 (tmpReg 0) (.imm 1), .alock .or .b32 { base := .slot 0 } (tmpReg 0)] ∧
+      (selInstr [] (rmwUsed .or) (.armw .or (t := .cint) ⟨1⟩ (.slot 0) (.const (s := true) (w := .b32) 1) 4 .seqCst .plain) 0).1 =
+        [.mov .b64 (tmpReg 0) (.imm 1), .aloop .or .b32 (tempReg (t := .cint) ⟨1⟩) { base := .slot 0 } (tmpReg 0)] ∧
+      (selInstr [] (rmwUsed .and) (.armw .and (t := .cint) ⟨1⟩ (.slot 0) (.const (s := true) (w := .b32) 1) 4 .seqCst .plain) 0).1 =
+        [.mov .b64 (tmpReg 0) (.imm 1), .aloop .and .b32 (tempReg (t := .cint) ⟨1⟩) { base := .slot 0 } (tmpReg 0)] ∧
+      (selInstr [] (rmwUsed .xor) (.armw .xor (t := .cint) ⟨1⟩ (.slot 0) (.const (s := true) (w := .b32) 1) 4 .seqCst .plain) 0).1 =
+        [.mov .b64 (tmpReg 0) (.imm 1), .aloop .xor .b32 (tempReg (t := .cint) ⟨1⟩) { base := .slot 0 } (tmpReg 0)] := by
+  decide +kernel
 
 /-- Every fence order is accepted; only `seq_cst` has code. -/
 theorem fences_accepted (o : LeanCFrontend.Ast.MemOrder) :
@@ -371,7 +388,8 @@ theorem atomic_sigs :
 `afence`; a load into the destination's register; a read-modify-write's
 operand in a register (a scratch register where it must be
 materialised), then `axchg` or `axadd` (`sub` set for a sub), or for a
-bitwise one `alock`, with no destination; a store
+bitwise one `alock`, with no destination (`vaFn none` has no blocks, so
+every destination is write-only there: `bitwise_rmw_code`); a store
 keeps its order; the access is at the type's width. -/
 theorem atomic_code :
     (selInstr [] (vaFn none) (.afence .acquire) 0).1 = [] ∧ (selInstr [] (vaFn none) (.afence .release) 0).1 = [] ∧
