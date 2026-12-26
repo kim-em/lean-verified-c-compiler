@@ -13,16 +13,19 @@ import TrackerTheorems.Logic.Open
 from its continuation (`ContCut`), has its cut state simulated by the
 view of a class list `Kc` (`viewAt`), as `entry_simR_of_memOK` has it at
 a leaf's entry: the cut state's invariants are the real state's
-(`sInvAt_cut`, `jInv_cut`; the cut continuation frees the same blocks,
-`ContCut.scopes`, and is typed alike, `ContCut.goodK`), and the classes
+(`sInvAt_cut`: the cut continuation frees the same blocks,
+`ContCut.scopes`, and is typed alike, `ContCut.goodK`; `jInv_cut`, which
+also needs `NE` of the cut state), and the classes
 of `Kc` are held whole by cells, of candidates a `HeapPair`.
 
 `reach_seg`: so a derivation of that view, of the fragment, with no
 waiting state and ending at live states, is one of the real state, ending
 where it does or where the segment is done (`CutNull`) at a state of the
 view's invariant: there the real state is at `.null` with the real
-continuation `kR` past the segment (`cutNull_real`), and goes on in real
-mode (`Reach.bind`). A view derivation whose invariant excludes the
+continuation `kR` past the segment, or with `.seq [] kR` when the segment
+ended a compound statement's list (`cutNull_real`). From the second shape
+the silent step `nullSeqEnd` drops the empty list. The real state goes on
+in real mode (`Reach.bind`). A view derivation whose invariant excludes the
 segment's end (`Exec.reach_avoid`) ends at its `Q` only.
 -/
 

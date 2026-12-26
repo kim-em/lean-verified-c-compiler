@@ -18,20 +18,25 @@ run): at `kR` itself (`cut`), or, for `kR = .seq post k₀`, after the
 first statements `pre` of the list `pre ++ post` of a compound
 statement (`seqCut`), below frames the two have alike (the
 congruences). The cut continuation frees the same blocks and is typed
-as the real one is (AmbSegEntry.lean), so the cut state has the real
-state's invariants. `TruncSt` relates a real state to its cut state:
-the same but for the cut continuation.
+as the real one is (AmbSegEntry.lean). That gives the cut state the real
+state's `SInvAt`. Its jump invariant also needs `NE` of the cut state: a
+real `break` or `continue` may have its loop in `kR`, which `eraseK`
+drops (`jInv_cut`, `pInv_cut`). `TruncSt` relates a real state to its
+cut state: the same but for the cut continuation.
 
 A derivation of the cut state, stopped when the segment is done
 (`CutNull`: `.stmt .null` with `eraseK kR` or `.seq [] (eraseK kR)`
 left, `CutEnd`), is one of the real state (`reach_of_cut`), provided the
-segment leaves only the way it ends (`NE`):
+segment leaves only the way it ends. Two premises together give this:
+`NE` of the cut state and the fragment's steps (`SFragS`):
 * no `return` (`stmtNE`), which would leave the function in the real
   state but not past the segment;
 * `break` and `continue` only where the cut continuation has their loop
   (read through `Cont.breakOut` and `Cont.continueAt`), not one in `kR`,
   which `eraseK` drops;
-* no `goto`, `switch` or label: the fragment has none.
+* no `goto`, `switch` or label: `stmtNE` rejects these. A computed
+  `goto` (a GNU extension) passes `stmtNE`'s default arm, and `SFragS`
+  (`sfragOK`) rejects it.
 The cut state's steps are the fragment's (`SFragS`), which make no call,
 so the frames stay as they are and the cut is in the activation's own
 continuation.
@@ -550,9 +555,11 @@ end
 section
 variable {σ ε : Type} {S : LTS σ ε}
 
-/-- A derivation stopped at its first state of `Q` or of `P`; where it
-stops at one of `P` only, the state has the invariant (it was a step of
-the derivation). -/
+/-- A derivation pruned at its first node of `P` or of `Q`. At a
+`.wait` or `.step` node `P` is checked first, so a node of both `P` and
+`Q` can end in the right disjunct. Such a node carries the invariant
+`I`, so a `P` endpoint has `I`. This includes an initial `.wait` node
+that has no outgoing step. A `.done` node ends in the left disjunct. -/
 theorem _root_.TrackerTheorems.Run.Reach.cutAt {I W Q P : σ → Prop} {s : σ} (h : Reach S I W Q s) :
     Reach S (fun c => I c ∧ ¬ Q c ∧ ¬ P c) W (fun c => Q c ∨ (P c ∧ I c)) s := by
   induction h with
