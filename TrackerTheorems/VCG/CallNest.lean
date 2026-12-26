@@ -1775,4 +1775,72 @@ theorem NT.plugRet_cases {e : Ast.Expr} {k r₀ x k' : RExpr} (h : NT H S e k) (
 
 end
 
+
+section
+variable {L : Linked} {a : Act} {m₀ : Mem} {f : Ast.Expr} {es : Array Ast.Expr} {fty : FunType} {gen : Bool}
+  {tyg : QualType} {catg : ValueCat} {lg : SrcPos} {bg : BlockId} {vs : List Val}
+  (R : CallRun L a m₀ f es fty gen tyg catg lg bg vs)
+
+/-- The only call node with its operands done is the ready call, in the call subtree. -/
+theorem NT.pre_pos {M : Mem} {e : Ast.Expr} {k : RExpr} (h : NT (Hpre R M) (Spre R) e k) :
+    ∀ fn args fty' gen' ty' kids x e', Plug k (.op (.call fn args fty' gen') ty' kids) x e' →
+      (∀ kd ∈ kids, kd.done.isSome) → ∃ fn'' gen'' ty'' fpf kas, Reads fpf ∧ ArgVals kas vs ∧
+        RExpr.op (.call fn args fty' gen') ty' kids = .op (.call fn'' es fty gen'') ty'' (.val (.ptr (.blk bg 0 .whole)) fpf :: kas) := by
+  intro fn args fty' gen' ty' kids y e' hp hkd
+  rcases h.plug_cases hp with ⟨x₀, k₀, k₀', hH, hp₀, -⟩ | ⟨n, ty, kids', he, hn, -⟩ | ⟨b, kb, kb', hb, hp₁⟩
+  · rcases hH with ⟨rfl, -⟩ | ⟨-, hR, -⟩
+    · cases (plug_src hp₀).1
+    · obtain ⟨-, fpf, kas, hrf, hav, rfl⟩ := R.call_pos _ _ _ _ _ _ _ _ _ _ hR hp₀ hkd
+      rcases readyG_plug hav hp₀ with ⟨he, -⟩ | ⟨_, _, he⟩
+      · exact ⟨_, _, _, fpf, kas, hrf, hav, he⟩
+      · cases he
+  · cases he; simp [SpineNode] at hn
+  · obtain ⟨e₀, he₀, -⟩ := plug_PE hp₁ hb.1; cases he₀
+
+/-- Every position before the call returns is inert or the call. -/
+theorem NT.pre_inert {M : Mem} (hrel : R.Rel M) {e : Ast.Expr} {k : RExpr} (h : NT (Hpre R M) (Spre R) e k)
+    {r₀ x k' : RExpr} (hp : Plug k r₀ x k') : InertOrCall L a M r₀ := by
+  rcases h.plug_cases hp with ⟨x₀, k₀, k₀', hH, hp₀, -⟩ | ⟨n, ty, kids, rfl, hn, kd, hkd, e₁, hkd'⟩ | ⟨b, kb, kb', hb, hp₁⟩
+  · rcases hH with ⟨rfl, hO, -⟩ | ⟨-, hR, -⟩
+    · obtain ⟨rfl, -⟩ := plug_src hp₀
+      exact .inl (inert_src fun xs body v ty cat loc he => by subst he; cases hO)
+    · exact (R.redexes _ _ hR).plug _ _ _ hp₀
+  · exact .inl (inert_spine_notDone hn ⟨kd, hkd, hkd'.done fun _ _ h => Hpre.done R h⟩)
+  · exact .inl (PE.inert_agree (hb.2.2.1 M hrel) hb.1 hp₁)
+
+theorem NT.pre_inertRet {M : Mem} (hrel : R.Rel M) {e : Ast.Expr} {k : RExpr} (h : NT (Hpre R M) (Spre R) e k)
+    {r₀ x k' : RExpr} (hp : PlugRet k r₀ x k') : InertOrCall L a M r₀ := by
+  rcases h.plugRet_cases hp with ⟨x₀, k₀, k₀', hH, hp₀, -⟩ | ⟨n, ty, kids, rfl, hn, kd, hkd, e₁, hkd'⟩ |
+    ⟨b, kb, kb', hb, hp₁⟩
+  · rcases hH with ⟨rfl, hO, -⟩ | ⟨-, hR, -⟩
+    · obtain ⟨rfl, -⟩ := plugRet_src hp₀
+      exact .inl (inert_src fun xs body v ty cat loc he => by subst he; cases hO)
+    · exact (R.redexes _ _ hR).plugRet _ _ _ hp₀
+  · exact .inl (inert_spine_notDone hn ⟨kd, hkd, hkd'.done fun _ _ h => Hpre.done R h⟩)
+  · exact .inl (PE.inertRet_agree (hb.2.2.1 M hrel) hb.1 hp₁)
+
+/-- Before the call returns, there is a step inside, or the call is ready. -/
+theorem NT.pre_progress {M : Mem} {e : Ast.Expr} {k : RExpr} (h : NT (Hpre R M) (Spre R) e k) :
+    (∃ r₀ x k' M', Plug k r₀ x k' ∧ r₀.isBuiltin = false ∧ Red ⟨L, a⟩ r₀ M x M') ∨
+      ∃ fpf kas x k', Reads fpf ∧ ArgVals kas vs ∧ Plug k (readyG f es fty gen tyg bg fpf kas) x k' := by
+  induction h with
+  | inner h =>
+    rcases h with ⟨rfl, hO, hx, -⟩ | ⟨rfl, hR, -⟩
+    · cases hO with
+      | here => exact (hx rfl).elim
+      | _ => exact .inl ⟨_, _, _, M, .here, rfl, .unfold rfl⟩
+    · rcases R.progress _ _ hR with h | ⟨fpf, kas, hrf, hav, rfl⟩
+      · exact .inl h
+      · exact .inr ⟨fpf, kas, .hole [], _, hrf, hav, .here⟩
+  | unary _ ih | logNot _ ih | conv _ _ ih | arithL _ _ ih | cmpL _ _ ih =>
+    rcases ih with ⟨r₀, x, k', M', hp, hb, hr⟩ | ⟨fpf, kas, x, k', hrf, hav, hp⟩
+    · exact .inl ⟨r₀, x, _, M', .kid (i := 0) rfl hp, hb, hr⟩
+    · exact .inr ⟨fpf, kas, x, _, hrf, hav, .kid (i := 0) rfl hp⟩
+  | arithR _ _ ih | cmpR _ _ ih =>
+    rcases ih with ⟨r₀, x, k', M', hp, hb, hr⟩ | ⟨fpf, kas, x, k', hrf, hav, hp⟩
+    · exact .inl ⟨r₀, x, _, M', .kid (i := 1) rfl hp, hb, hr⟩
+    · exact .inr ⟨fpf, kas, x, _, hrf, hav, .kid (i := 1) rfl hp⟩
+
+end
+
 end VerifiedCC.Logic.VCG
