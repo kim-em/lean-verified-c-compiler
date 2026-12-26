@@ -46,17 +46,19 @@ def CmpOK : CmpKind → Bool
   | .signed _ | .unsigned _ | .pointer => true
   | _ => false
 
-/-- The node kinds of the fragment (its top node only). -/
+/-- The node kinds of the fragment (its top node only); no access through
+a volatile lvalue. -/
 def NodeOK : ExprNode → Bool
   | .var _ | .intConst _ | .sizeofType .. | .alignofType .. | .logNot _ => true
+  | .conv .lvalue e _ fe _ => !fe && !e.ty.quals.volatile
   | .conv k _ _ fe _ => !fe && ConvOK k
   | .unary _ k _ => IntArith k
   | .arith _ k _ _ fe => !fe && IntArith k
   | .cmp _ k _ _ fe => !fe && CmpOK k
-  | .ptrAdd .. | .ptrDiff .. | .logAnd .. | .logOr .. | .cond .. | .comma .. | .deref .. | .addrOf _
-  | .assign .. | .ptrCompoundAssign .. | .ptrIncDec .. => true
-  | .compoundAssign _ k .. => IntArith k
-  | .incDec _ _ _ k .. => IntArith k
+  | .ptrAdd .. | .ptrDiff .. | .logAnd .. | .logOr .. | .cond .. | .comma .. | .deref .. | .addrOf _ => true
+  | .assign l _ | .ptrCompoundAssign l .. | .ptrIncDec _ _ l _ => !l.ty.quals.volatile
+  | .compoundAssign _ k l .. => IntArith k && !l.ty.quals.volatile
+  | .incDec _ _ l k .. => IntArith k && !l.ty.quals.volatile
   | _ => false
 
 /-- Every node of the expression is of the fragment. -/
