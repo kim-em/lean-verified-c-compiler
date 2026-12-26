@@ -88,11 +88,36 @@ def WholeRel (K : KG) (M : Mem) (bs bsv : List AByte) : Prop :=
   (wholePtr bs = none ∧ wholePtr bsv = none) ∨
     ∃ p pv, wholePtr bs = some p ∧ wholePtr bsv = some pv ∧ PRel K M p pv
 
-/-- A real block against the view's: the same but for related bytes,
-read alike as whole pointers. -/
+/-- Byte `j` of `blk` is one a read can reach: of a live object, in range
+(`Resolve`). -/
+def Readable (blk : Block) (j : Nat) : Prop := blk.alive = true ∧ blk.isObject = true ∧ j < blk.size
+
+/-- The eight bytes from `off` are readable. -/
+def ReadableW (blk : Block) (off : Nat) : Prop := ∀ i, i < 8 → Readable blk (off + i)
+
+/-- Byte `j` of a real block against the view's contents `cs`: related, or
+unreadable and the same. -/
+def ByteRelAt (K : KG) (M : Mem) (blk : Block) (cs : Nat → AByte) (j : Nat) : Prop :=
+  ByteRel K M (blk.contents j) (cs j) ∨ (¬ Readable blk j ∧ blk.contents j = cs j)
+
+/-- A real block against the view's: the same but for related bytes where
+a read can reach them, read alike as whole pointers there. -/
 def BlkRel (K : KG) (M : Mem) (blk blkv : Block) : Prop :=
-  ∃ cs, blkv = { blk with contents := cs } ∧ (∀ j, ByteRel K M (blk.contents j) (cs j)) ∧
-    ∀ off, WholeRel K M (getBytes blk off 8) (getBytes { blk with contents := cs } off 8)
+  ∃ cs, blkv = { blk with contents := cs } ∧ (∀ j, ByteRelAt K M blk cs j) ∧
+    ∀ off, ReadableW blk off → WholeRel K M (getBytes blk off 8) (getBytes { blk with contents := cs } off 8)
+
+theorem ByteRelAt.imp {K K' : KG} {M : Mem} {M' : Mem} {blk : Block} {cs : Nat → AByte} {j : Nat}
+    (f : ByteRel K M (blk.contents j) (cs j) → ByteRel K' M' (blk.contents j) (cs j)) (h : ByteRelAt K M blk cs j) :
+    ByteRelAt K' M' blk cs j :=
+  h.imp_left f
+
+/-- A readable byte is related. -/
+theorem ByteRelAt.rel {K : KG} {M : Mem} {blk : Block} {cs : Nat → AByte} {j : Nat} (h : ByteRelAt K M blk cs j) (hr : Readable blk j) :
+    ByteRel K M (blk.contents j) (cs j) :=
+  h.resolve_right fun h' => h'.1 hr
+
+theorem Readable.contents {blk : Block} {cs : Nat → AByte} {j : Nat} :
+    Readable { blk with contents := cs } j ↔ Readable blk j := Iff.rfl
 
 /-- A real location against the view's. -/
 def LocRel (l lv : Loc) : Prop := l = lv ∨ ∃ b₁ b₂ i, l = .amb b₁ b₂ i ∧ lv = .blk b₂ 0
@@ -240,7 +265,7 @@ theorem WholeRel.kext {K' : KG} (he : K.Ext M K') {bs bsv : List AByte} (h : Who
 theorem BlkRel.kext {K' : KG} (he : K.Ext M K') {blk blkv : Block} (h : BlkRel K M blk blkv) :
     BlkRel K' M blk blkv := by
   obtain ⟨cs, h₁, h₂, h₃⟩ := h
-  exact ⟨cs, h₁, fun j => (h₂ j).kext he, fun off => (h₃ off).kext he⟩
+  exact ⟨cs, h₁, fun j => (h₂ j).imp (·.kext he), fun off ho => (h₃ off ho).kext he⟩
 
 theorem ByteRel.mono {M' : Mem} (hk : MemKeep M M') {o ov : AByte} (h : ByteRel K M o ov) :
     ByteRel K M' o ov := by
@@ -257,7 +282,7 @@ theorem WholeRel.mono {M' : Mem} (hk : MemKeep M M') {bs bsv : List AByte} (h : 
 theorem BlkRel.mono {M' : Mem} (hk : MemKeep M M') {blk blkv : Block} (h : BlkRel K M blk blkv) :
     BlkRel K M' blk blkv := by
   obtain ⟨cs, h₁, h₂, h₃⟩ := h
-  exact ⟨cs, h₁, fun j => (h₂ j).mono hk, fun off => (h₃ off).mono hk⟩
+  exact ⟨cs, h₁, fun j => (h₂ j).imp (·.mono hk), fun off ho => (h₃ off ho).mono hk⟩
 
 /-- The view reads an ambiguity of a class of `K` as its upper block. -/
 theorem MRel.normv_K (h : MRel K M V) {b₁ b₂ i : Nat} {s : PtrSub} {pv : Ptr} (hk : InK M K i)

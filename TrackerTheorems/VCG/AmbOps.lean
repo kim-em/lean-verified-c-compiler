@@ -627,11 +627,11 @@ theorem PRel.congrK {M' : Mem} (hK : ∀ i, InK M K i ↔ InK M' K i) (hb : M'.b
 theorem BlkRel.congrK {M' : Mem} (hK : ∀ i, InK M K i ↔ InK M' K i) (hb : M'.blocks = M.blocks)
     (hn : M'.ambNext = M.ambNext) {blk blkv : Block} (h : BlkRel K M blk blkv) : BlkRel K M' blk blkv := by
   obtain ⟨cs, h₁, h₂, h₃⟩ := h
-  refine ⟨cs, h₁, fun j => ?_, fun off => ?_⟩
-  · rcases h₂ j with h | ⟨p, pv, k, e₁, e₂, hp⟩
+  refine ⟨cs, h₁, fun j => (h₂ j).imp fun h => ?_, fun off ho => ?_⟩
+  · rcases h with h | ⟨p, pv, k, e₁, e₂, hp⟩
     · exact .inl h
     · exact .inr ⟨p, pv, k, e₁, e₂, hp.congrK hK hb hn⟩
-  · rcases h₃ off with h | ⟨p, pv, e₁, e₂, hp⟩
+  · rcases h₃ off ho with h | ⟨p, pv, e₁, e₂, hp⟩
     · exact .inl h
     · exact .inr ⟨p, pv, e₁, e₂, hp.congrK hK hb hn⟩
 
@@ -850,11 +850,11 @@ theorem BlkRel.link_K (h : MRel K M V) {i j n : Nat} {b₁ b₂ : BlockId} (hij 
     (hS : ∀ x, LinkS M i j x → InK M K x ∨ M.ambRep x = M.ambRep n) {blk blkv : Block}
     (hb : BlkRel K M blk blkv) : BlkRel K (M.link i j) blk blkv := by
   obtain ⟨cs, h₁, h₂, h₃⟩ := hb
-  refine ⟨cs, h₁, fun j' => ?_, fun off => ?_⟩
-  · rcases h₂ j' with h' | ⟨p, pv, k, e₁, e₂, hp⟩
+  refine ⟨cs, h₁, fun j' => (h₂ j').imp fun h' => ?_, fun off ho => ?_⟩
+  · rcases h' with h' | ⟨p, pv, k, e₁, e₂, hp⟩
     · exact .inl h'
     · exact .inr ⟨p, pv, k, e₁, e₂, hp.link_K h hij hn hnp hadj hS⟩
-  · rcases h₃ off with h' | ⟨p, pv, e₁, e₂, hp⟩
+  · rcases h₃ off ho with h' | ⟨p, pv, e₁, e₂, hp⟩
     · exact .inl h'
     · exact .inr ⟨p, pv, e₁, e₂, hp.link_K h hij hn hnp hadj hS⟩
 
