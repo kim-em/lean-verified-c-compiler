@@ -10,15 +10,19 @@ import TrackerTheorems.VCG.ZeroPtrAsg
 `g = options->f;` for a static function pointer `g` and a member `f` of
 function pointer type whose 8 bytes are integer zero bytes
 (`usernodeproc = options->usernodeproc;` and its four neighbours,
-nauty.c:394-397 and 399): the read gives the null pointer `.addr 0`
-(`load_zeroFn`; a function pointer read issues no ambiguity, so the memory
-is unchanged), and `g` takes its fragments.
+nauty.c:394-397 and 399): all-zero bytes are the null pointer's
+representation on the target (C17 6.2.6.1p4, 6.3.2.3p3), and the read gives
+`.addr 0` (`load_zeroFn`) with the memory unchanged: the location is a
+resolved `.blk`, so nothing is committed; the bytes are integer bytes, so no
+fragment's block is revealed; and `NoZeroAddr` rules out a function
+candidate at address 0. `g` takes the null pointer's fragments.
 
 * `ZFn.rv`: the read, as an evaluation (`RV`) to `.ptr (.addr 0)`, the
   memory unchanged.
 * `reach_vcg_asgZeroFn`: the statement, over a frame of either mode, the
-  destination a variable no slot of the frame tracks but as an object
-  (`AsgVar` with the chunk `.fnPtr`).
+  destination a variable every frame entry of whose block (if any) has
+  layout `.obj` (`hobj`; its writable storage is `SlotAt`, a separate
+  premise), with `AsgVar` at the chunk `.fnPtr`.
 -/
 
 namespace VerifiedCC.Logic.VCG
@@ -48,9 +52,9 @@ section
 variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {log : List Event}
   {heap : Bool} {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem} {k : Cont} {stk : List Frame}
 
-/-- **`g = lv;` for a function pointer variable `g` of a block no slot of
-the frame tracks but as an object** (a static, `usernodeproc` at
-nauty.c:394), `lv` a function pointer lvalue whose bytes are zero bytes
+/-- **`g = lv;` for a function pointer variable `g` of a block every
+frame entry of which (if any) has layout `.obj`** (`hobj`; a static,
+`usernodeproc` at nauty.c:394; the writable storage is `SlotAt`), `lv` a function pointer lvalue whose bytes are zero bytes
 (`options->usernodeproc`, NULL): the read gives `.addr 0` and leaves the
 memory as it is, and `g` takes `.addr 0`. -/
 theorem reach_vcg_asgZeroFn (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {gr : VarRef} {gt : QualType}

@@ -34,9 +34,10 @@ not pure.
   6.5.15p4), `t`'s evaluation itself an `RV`.
 * `ZAR`, `reach_assignR`, `reach_assignRStmt`: `x = rhs` for a non-volatile
   pointer variable `x` (`AsgVar`, an object or a function pointer) and
-  `rhs` evaluated by an `RV`: the value computation of `rhs` is sequenced
-  before the store (C17 6.5.16p3), so `rhs`'s memory changes come first
-  and the store is made in its final memory.
+  `rhs` evaluated by an `RV`: C17 sequences the store after the value
+  computations of both operands (6.5.16p3), not after `rhs`'s side
+  effects; the rule's `RV` premise is what has `rhs` run to its final
+  memory `mf` first, and the store is made in `mf`.
 * `reach_vcg_asgZeroPtr` (nauty.c:366): `p = lv;` for a pointer slot `p`,
   over the heap-mode frame (`FrB true`, `FrB.bumpAmb`); the slot takes
   `.addr 0`.

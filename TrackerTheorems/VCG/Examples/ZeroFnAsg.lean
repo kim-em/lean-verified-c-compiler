@@ -14,8 +14,9 @@ nauty.c:394 expression of the frozen AST (`NautyCanon/Program.lean`):
 assigned member 11 (offset 64) of `*options` (composite `optionblk`), both
 of the same function pointer type, with no cast. The function type is a
 parameter and the source positions are default; the correspondence to the
-frozen record is not checked. nauty.c:395-397 and 399 differ only in the
-member and the global.
+frozen record is not checked. nauty.c:395-397 and 399 have the same shape,
+each with its own member, global and function pointer type (frozen type
+entries 82, 86, 90 and 92; this one's is 88).
 
 * the statement over a frame of either mode: `usernodeproc` takes
   `.addr 0`, which its cell then holds.
