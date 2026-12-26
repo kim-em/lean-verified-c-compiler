@@ -269,8 +269,9 @@ C source, one trusts:
   (a bind mount) is kept, as another directory (`dropOwnDir` and
   `Env.onDiskIO` compare real paths only): if it comes first, the built-in
   preprocessor reads the bundled headers' files from the disk through it,
-  as a host directory's, and the external one finds them there under its
-  name (lean-c-frontend's docs/PREPROCESSING.md). Which cache is selected (`XDG_CACHE_HOME`) can still
+  as a host directory's; the external one passes it to the host compiler,
+  whose own rules for a directory named twice then decide where it finds
+  them (lean-c-frontend's docs/PREPROCESSING.md). Which cache is selected (`XDG_CACHE_HOME`) can still
   change the include search, as `Driver/CUnit.lean` (`callerDirVars`)
   describes: a path that names one cache is outside the guard of another.
   The external one searches the directory as a system directory and checks

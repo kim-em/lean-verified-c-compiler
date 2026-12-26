@@ -3388,7 +3388,7 @@ else fail "separate link: a caller's directory with ':': $(head -3 "$out/stage.e
 ;; esac
 rm -rf "$cp" "$sl/src/x"
 #     One probe for a loop of replays: the frontend's probe of the host
-#     compiler (nine gcc runs) runs once for the three replayed units of a
+#     compiler (nine gcc runs) runs once for the four replayed units of a
 #     checked link and once for those of --check-image, each through one
 #     replay script shared by its units, whose directory is removed
 #     afterwards (`CUnit.ReplayScripts`, `probeCheckedMemo`). A gcc first
@@ -3568,7 +3568,7 @@ rm -rf "$sl/pcal"; mkdir -p "$sl/pcal"; printf '#include <float.h>\nint main(voi
 own=; for d in "$px"/cfrontend/*; do case $d in *.tmp) ;; *) own=$d ;; esac; done
 case $sl in *$'\t'*|*\\*) echo "SKIP separate link: a C_INCLUDE_PATH link to the header cache (a tab or backslash in the path)" ;; *)
 if [ -n "$own" ] && [ -f "$own/float.h" ] && ln -s "$own" "$sl/pcal/alias" && [ -L "$sl/pcal/alias" ] && [ "$(readlink -f "$sl/pcal/alias")" = "$(readlink -f "$own")" ] \
-   && (cd "$sl/pcal" && XDG_CACHE_HOME="$px" C_INCLUDE_PATH="$sl/pcal/alias" "$cc" -MD -MF fl.d -c fl.c -o fl.o 2>"$out/stage.err") \
+   && (cd "$sl/pcal" && XDG_CACHE_HOME="$px" C_INCLUDE_PATH="$sl/pcal/alias" env -u CPATH "$cc" -MD -MF fl.d -c fl.c -o fl.o 2>"$out/stage.err") \
    && grep -qF " $(mk "$own/float.h")" "$sl/pcal/fl.d" && ! grep -qF "$(mk "$sl/pcal/alias")" "$sl/pcal/fl.d"; then
   pass "separate link: a C_INCLUDE_PATH link to the header cache does not displace it (#559)"
 else fail "separate link: a C_INCLUDE_PATH link to the header cache: $(head -3 "$out/stage.err"); $(cat "$sl/pcal/fl.d" 2>&1 | head -3)"; fi ;; esac

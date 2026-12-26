@@ -7770,10 +7770,10 @@ theorem fn_addr_scans : True := by
 
 /-- `CUnit.withRecordedSearchPaths` gives its action the record's `CPATH`
 and `C_INCLUDE_PATH` (an empty one unset), and afterwards restores the
-caller's as they were, each its own (unset, set and empty, or set; the two
-in each pairing of those, and two different set values), after an action
-that returns (its value returned) and after one that throws (its error
-rethrown), for records with either variable empty (#1673). -/
+caller's as they were, each its own (every pairing of unset, set and
+empty, and two different set values), after an action that returns (its
+value returned) and after one that throws (its error rethrown), for
+records with neither, either or both variables empty (#1673). -/
 def recordedSearchPathsRestore : IO (List Bool) := do
   let vars := ["CPATH", "C_INCLUDE_PATH"]
   let saved ← vars.mapM fun v => return (v, ← IO.getEnv v)
@@ -7781,8 +7781,8 @@ def recordedSearchPathsRestore : IO (List Bool) := do
     | some x => Std.Async.System.setEnvVar v x
     | none => Std.Async.System.unsetEnvVar v
   let vals : List (Option String) := [none, some "", some "/caller/a", some "/caller/b"]
-  let callers := (vals.flatMap fun a => vals.map fun b => (a, b)).filter fun (a, b) => a != b || a.isNone
-  let recs : List (String × String) := [("/rec/a", ""), ("", "/rec/b")]
+  let callers := vals.flatMap fun a => vals.map fun b => (a, b)
+  let recs : List (String × String) := [("/rec/a", ""), ("", "/rec/b"), ("", ""), ("/rec/a", "/rec/b")]
   let mut out : List Bool := []
   try
     for (ca, cb) in callers do
@@ -7809,5 +7809,5 @@ def recordedSearchPathsRestore : IO (List Bool) := do
 theorem recorded_search_paths_restore : True := by
   run_tac do
     let r ← recordedSearchPathsRestore
-    expectEq (r.length, r.all id) (52, true)
+    expectEq (r.length, r.all id) (128, true)
   trivial
