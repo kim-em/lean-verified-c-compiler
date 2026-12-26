@@ -3407,10 +3407,13 @@ rm -rf "$cp" "$sl/src/x"
 #     after it, and the second the shared one (`Driver.headerCacheReady`):
 #     each probe sees one script directory, the two other ones. After each
 #     command the cache it used is the primed one, file for file and byte
-#     for byte. The third unit's `#warning`, given by a replay whose probe
-#     is reused, is printed once by each command.
+#     for byte. A unit before the others, first.c, and the last, third.c,
+#     each have a `#warning`: each is printed once by each command, the
+#     first's before the third's, whose replay comes after a probe and
+#     reuses it.
+printf '#warning stable-first\nint first(void) { return 1; }\n' > "$sl/src/first.c"
 printf '#warning stable-third\nint third(void) { return 3; }\n' > "$sl/src/third.c"
-(cd "$sl/src" && "$cc" -c third.c -o ../third.o) 2>"$out/stage.err" || fail "separate link: the third unit's compile: $(head -3 "$out/stage.err")"
+(cd "$sl/src" && "$cc" -c first.c -o ../first.o && "$cc" -c third.c -o ../third.o) 2>"$out/stage.err" || fail "separate link: the first and third units' compiles: $(head -3 "$out/stage.err")"
 #     PATH's absolute entries only, so that the shared script is used.
 abs_path=; IFS=: read -r -d '' -a pdirs < <(printf '%s' "$PATH")
 for d in "${pdirs[@]}"; do case $d in /*) abs_path=${abs_path:+$abs_path:}$d ;; esac; done
@@ -3424,15 +3427,17 @@ probes() { local n v a; n=$(grep -cxF -- '--version' "$1")
 # empty DIR: DIR exists and is empty.
 empty() { local l; [ -d "$1" ] && l=$(ls -A -- "$1") && [ -z "$l" ]; }
 # manifest DIR: every path under the header cache of the XDG_CACHE_HOME
-# DIR, then each file's SHA-256; fails when one cannot be listed or read.
-manifest() { (cd "$1/cfrontend" && find . -print | LC_ALL=C sort && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum); }
+# DIR with its type (a directory, a regular file, a symbolic link...),
+# then each regular file's SHA-256; fails when one cannot be listed or read.
+manifest() { (cd "$1/cfrontend" && find . -printf '%y %p\n' | LC_ALL=C sort && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum); }
 # intact DIR: the header cache under DIR is the primed one ($pman), path
 # for path and byte for byte, its sibling for temporary files included.
 intact() { local m; m=$(manifest "$1") && [ "$m" = "$pman" ]; }
 # logging_gcc BIN: a gcc in BIN that logs its arguments to BIN/n, and at a
 # lone --version the directories in TMPDIR (pt) holding a script named
-# gcc ("scripts: D..."), before running gcc.
-logging_gcc() { printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> %s\nif [ "$*" = --version ]; then s=; for d in %s/*; do [ -f "$d/gcc" ] && s="$s $d"; done; printf "scripts:%%s\\n" "$s" >> %s; fi\nexec %s "$@"\n' \
+# gcc, their number and names ("scripts: N NAME...": the driver's scratch
+# names, lean-cc.XXXXXX, hold no space), before running gcc.
+logging_gcc() { printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> %s\nif [ "$*" = --version ]; then s=; k=0; for d in %s/*; do [ -f "$d/gcc" ] && k=$((k+1)) && s="$s ${d##*/}"; done; printf "scripts: %%s%%s\\n" "$k" "$s" >> %s; fi\nexec %s "$@"\n' \
   "$(sq "$1/n")" "$(sq "$pt")" "$(sq "$1/n")" "$(sq "$(abs_cmd gcc)")" > "$1/gcc" && chmod +x "$1/gcc"; }
 px="$sl/pcxdg"; rm -rf "$px"
 pman=
@@ -3442,7 +3447,10 @@ if mkdir -p "$px" && (cd "$sl/src" && XDG_CACHE_HOME="$px" "$cc" -fsyntax-only t
 # untmp: remove its sibling for temporary files.
 damage() { local d; for d in "$px"/cfrontend/*; do case $d in *.tmp) ;; *) [ -f "$d/stddef.h" ] && printf '/* changed */\n' >> "$d/stddef.h" ;; esac; done; }
 untmp() { local d; for d in "$px"/cfrontend/*.tmp; do [ -d "$d" ] && rmdir -- "$d"; done; }
-pt="$sl/pctmp"; pb="$sl/pcbin"; warn3='third.c:1:2: warning: #warning stable-third [cpp.warning]'
+pt="$sl/pctmp"; pb="$sl/pcbin"; warn1='first.c:1:2: warning: #warning stable-first [cpp.warning]'; warn3='third.c:1:2: warning: #warning stable-third [cpp.warning]'
+# ordered FILE: FILE has the first unit's warning once and the third's once, in that order.
+ordered() { local i j; [ "$(grep -cxF "$warn1" "$1")" = 1 ] && [ "$(grep -cxF "$warn3" "$1")" = 1 ] \
+  && i=$(grep -nxF "$warn1" "$1" | cut -d: -f1) && j=$(grep -nxF "$warn3" "$1" | cut -d: -f1) && [ "$i" -lt "$j" ]; }
 for pc in "$sl/pc" "$sl/pc:z" "$sl/pc-cold" "$sl/pc-repair" "$sl/pc-tmp"; do
   # The logging gcc, the scratch and the caches outside it (a ':' would split PATH).
   rm -rf "$pc" "$pt" "$pb" "$sl/pcx1" "$sl/pcx2"; links=; checks=; want=1; x1=$px; x2=$px; prep=:
@@ -3452,40 +3460,51 @@ for pc in "$sl/pc" "$sl/pc:z" "$sl/pc-cold" "$sl/pc-repair" "$sl/pc-tmp"; do
     *-repair) what=" with changed bundled headers"; want=2; prep=damage ;; *-tmp) what=" with no sibling for temporary files"; want=2; prep=untmp ;; *) what="" ;; esac
   # own: each probe saw one script directory; with two probes, other ones.
   own() { local l; l=$(grep '^scripts:' "$pb/n") || return 1
-    [ "$(printf '%s\n' "$l" | wc -l)" = "$want" ] && ! grep -qv '^scripts: [^ ]*$' <<< "$l" \
+    [ "$(printf '%s\n' "$l" | wc -l)" = "$want" ] && ! grep -qv '^scripts: 1 [^ ]*$' <<< "$l" \
       && [ "$(printf '%s\n' "$l" | sort -u | wc -l)" = "$want" ]; }
-  w1=0; w2=0
+  w1=no; w2=no
   : > "$pb/n"; $prep
-  if (cd "$pc" && XDG_CACHE_HOME="$x1" TMPDIR="$pt" PATH="$pb${abs_path:+:$abs_path}" "$cc" -fvcc-require-image-check "$sl/a.o" "$sl/b.o" "$sl/third.o" -o app 2>"$out/stage.err") \
-     && links=$(probes "$pb/n") && empty "$pt" && own && intact "$x1" && w1=$(grep -cxF "$warn3" "$out/stage.err") && : > "$pb/n" && $prep \
+  if (cd "$pc" && XDG_CACHE_HOME="$x1" TMPDIR="$pt" PATH="$pb${abs_path:+:$abs_path}" "$cc" -fvcc-require-image-check "$sl/first.o" "$sl/a.o" "$sl/b.o" "$sl/third.o" -o app 2>"$out/stage.err") \
+     && links=$(probes "$pb/n") && empty "$pt" && own && intact "$x1" && ordered "$out/stage.err" && w1=ok && : > "$pb/n" && $prep \
      && (cd "$pc" && XDG_CACHE_HOME="$x2" TMPDIR="$pt" PATH="$pb${abs_path:+:$abs_path}" "$cc" --check-image=app 2>"$out/stage.err") \
      && checks=$(probes "$pb/n") && empty "$pt" && own && intact "$x2" && [ "$links" = "$want" ] && [ "$checks" = "$want" ] \
-     && w2=$(grep -cxF "$warn3" "$out/stage.err") && [ "$w1" = 1 ] && [ "$w2" = 1 ]; then
-    check_run "separate link: $want probe set(s) for the three replayed units of a checked link and of --check-image$what, no replay directory left" "$pc/app"
+     && ordered "$out/stage.err" && w2=ok; then
+    check_run "separate link: $want probe set(s) for the four replayed units of a checked link and of --check-image$what, no replay directory left" "$pc/app"
   else fail "separate link: one probe for a loop of replays$what: link ${links:-?}, --check-image ${checks:-?} probe sets (want $want); warnings $w1, $w2; $(grep '^scripts:' "$pb/n" 2>&1 | head -3); $(head -3 "$out/stage.err"); left: $(ls -A "$pt" 2>&1)"; fi
   rm -rf "$pc" "$pt" "$pb" "$sl/pcx1" "$sl/pcx2"
 done
-#     The fixtures below share a checked image of the three units, the
+#     The fixtures below share a checked image of the four units, the
 #     primed cache and a logging gcc first on PATH.
 pa="$sl/pcapp"; rm -rf "$pa" "$pt" "$pb"; mkdir -p "$pa" "$pt" "$pb" && logging_gcc "$pb" \
-  && (cd "$pa" && XDG_CACHE_HOME="$px" "$cc" -fvcc-require-image-check "$sl/a.o" "$sl/b.o" "$sl/third.o" -o app 2>"$out/stage.err") \
+  && (cd "$pa" && XDG_CACHE_HOME="$px" "$cc" -fvcc-require-image-check "$sl/first.o" "$sl/a.o" "$sl/b.o" "$sl/third.o" -o app 2>"$out/stage.err") \
   || fail "separate link: the probe fixtures' image: $(head -3 "$out/stage.err")"
 lg() { (cd "$1" && shift && XDG_CACHE_HOME="$px" TMPDIR="$pt" PATH="$pb${abs_path:+:$abs_path}" "$cc" "$@"); }
-#     --check-image's --c-unit compiles: one probe for the three.
-: > "$pb/n"
-#     The units compiled from source, not replayed: the probe saw no
-#     replay script, and the third source's warning is printed once.
-if lg "$sl/src" --check-image="$pa/app" -Iinc --c-unit=a.c --c-unit=b.c --c-unit=third.c 2>"$out/stage.err" && n=$(probes "$pb/n") && [ "$n" = 1 ] && empty "$pt" \
-   && [ "$(grep -x 'scripts:' "$pb/n")" = 'scripts:' ] && [ "$(grep -cxF "$warn3" "$out/stage.err")" = 1 ]; then
-  pass "separate link: one probe set for three --c-unit compiles of --check-image, compiled from their sources"
-else fail "separate link: --c-unit probes: ${n:-?} probe sets (want 1); $(head -3 "$out/stage.err")"; fi
+#     --check-image's --c-unit compiles: one probe for the four with the
+#     primed cache, two with a fresh one (made by the first, which is not
+#     kept), which is then the primed one. The units compiled from
+#     source, not replayed: the probe saw no replay script; the first and
+#     third sources' warnings once each, in order.
+for cx in "$px" "$sl/pcx3"; do
+  rm -rf "$sl/pcx3"; : > "$pb/n"; n=; want=1; [ "$cx" = "$px" ] || want=2
+  if (cd "$sl/src" && XDG_CACHE_HOME="$cx" TMPDIR="$pt" PATH="$pb${abs_path:+:$abs_path}" "$cc" --check-image="$pa/app" -Iinc --c-unit=first.c --c-unit=a.c --c-unit=b.c --c-unit=third.c 2>"$out/stage.err") \
+     && n=$(probes "$pb/n") && [ "$n" = "$want" ] && empty "$pt" && intact "$cx" \
+     && [ "$(grep -cx 'scripts: 0' "$pb/n")" = "$want" ] && ordered "$out/stage.err"; then
+    pass "separate link: $want probe set(s) for four --c-unit compiles of --check-image$([ "$want" = 1 ] || echo " with a fresh header cache"), compiled from their sources"
+  else fail "separate link: --c-unit probes: ${n:-?} probe sets (want $want); $(head -3 "$out/stage.err")"; fi
+done
+rm -rf "$sl/pcx3"
 #     A stale third unit (its source changed): both entry points name it,
-#     so it was replayed, publish nothing, and leave no replay directory.
+#     so it was replayed, after the first unit (whose warning comes
+#     before the refusal) and with its probe reused, publish nothing, and
+#     leave no replay directory.
+# first_then_stale FILE: the first unit's warning once, then the third's refusal.
+first_then_stale() { local i j; [ "$(grep -cxF "$warn1" "$1")" = 1 ] && i=$(grep -nxF "$warn1" "$1" | cut -d: -f1) \
+  && j=$(grep -n "the unit third.c .*recompiles to other assembly" "$1" | head -1 | cut -d: -f1) && [ -n "$j" ] && [ "$i" -lt "$j" ]; }
 cp "$sl/src/third.c" "$sl/third.c.orig"; sed -i 's/return 3;/return 4;/' "$sl/src/third.c"; : > "$pb/n"
 if cmp -s "$sl/src/third.c" "$sl/third.c.orig"; then fail "separate link: the third unit's edit changed nothing"
-elif lg "$pa" -fvcc-require-image-check "$sl/a.o" "$sl/b.o" "$sl/third.o" -o stale 2>"$out/stage.err"; then fail "separate link: a stale third unit must fail the checked link"
-elif grep -q "the unit third.c .*recompiles to other assembly" "$out/stage.err" && [ ! -e "$pa/stale" ] && empty "$pt" && [ "$(probes "$pb/n")" = 1 ] && : > "$pb/n" \
-     && ! lg "$pa" --check-image=app 2>"$out/stage.err" && grep -q "the unit third.c .*recompiles to other assembly" "$out/stage.err" && empty "$pt" && [ "$(probes "$pb/n")" = 1 ]; then
+elif lg "$pa" -fvcc-require-image-check "$sl/first.o" "$sl/a.o" "$sl/b.o" "$sl/third.o" -o stale 2>"$out/stage.err"; then fail "separate link: a stale third unit must fail the checked link"
+elif first_then_stale "$out/stage.err" && [ ! -e "$pa/stale" ] && empty "$pt" && [ "$(probes "$pb/n")" = 1 ] && : > "$pb/n" \
+     && ! lg "$pa" --check-image=app 2>"$out/stage.err" && first_then_stale "$out/stage.err" && empty "$pt" && [ "$(probes "$pb/n")" = 1 ]; then
   pass "separate link: a stale third unit, its probe reused, is named by the checked link (nothing published) and by --check-image, no replay directory left"
 else fail "separate link: a stale third unit: $(head -3 "$out/stage.err"); left: $(ls -A "$pt" 2>&1)"; fi
 cp "$sl/third.c.orig" "$sl/src/third.c"; rm -f "$sl/third.c.orig"
@@ -3500,7 +3519,7 @@ printf '#!/bin/sh\nif [ "$*" = --version ]; then for d in %s/*; do [ -f "$d/gcc"
 # kept_named: the obstruction was put in one directory, and the error names it.
 kept_named() { local k; [ "$(grep -c . "$pb/keep.log" 2>/dev/null)" = 1 ] && k=$(cat "$pb/keep.log") && grep -qF "$k" "$out/stage.err"; }
 if [ "$(id -u)" = 0 ]; then echo "SKIP separate link: a replay directory that cannot be removed (root removes it)"
-elif lg "$pa" -fvcc-require-image-check "$sl/a.o" "$sl/b.o" "$sl/third.o" -o kept 2>"$out/stage.err"; then fail "separate link: a replay directory that cannot be removed must fail the checked link"
+elif lg "$pa" -fvcc-require-image-check "$sl/first.o" "$sl/a.o" "$sl/b.o" "$sl/third.o" -o kept 2>"$out/stage.err"; then fail "separate link: a replay directory that cannot be removed must fail the checked link"
 elif kept_named && [ ! -e "$pa/kept" ] && chmod -R u+w "$pt" && rm -rf "$pt" "$pb/keep.log" && mkdir -p "$pt" \
      && ! lg "$pa" --check-image=app 2>"$out/stage.err" && kept_named; then
   pass "separate link: the replays' scripts are removed before the link publishes: a directory that cannot be removed fails it, named, nothing published, and fails --check-image"
@@ -3546,9 +3565,10 @@ rm -rf "$pk" "$pe" "$pa" "$pt" "$pb"
 # mk PATH: PATH quoted for Make ($ doubled; a backslash before a space or #).
 mk() { printf '%s' "$1" | sed -e 's/\$/$$/g' -e 's/[ #]/\\&/g'; }
 rm -rf "$sl/pcal"; mkdir -p "$sl/pcal"; printf '#include <float.h>\nint main(void) { return 0; }\n' > "$sl/pcal/fl.c"
-for d in "$px"/cfrontend/*; do case $d in *.tmp) ;; *) ln -s "$d" "$sl/pcal/alias"; own=$d ;; esac; done
+own=; for d in "$px"/cfrontend/*; do case $d in *.tmp) ;; *) own=$d ;; esac; done
 case $sl in *$'\t'*|*\\*) echo "SKIP separate link: a C_INCLUDE_PATH link to the header cache (a tab or backslash in the path)" ;; *)
-if (cd "$sl/pcal" && XDG_CACHE_HOME="$px" C_INCLUDE_PATH="$sl/pcal/alias" "$cc" -MD -MF fl.d -c fl.c -o fl.o 2>"$out/stage.err") \
+if [ -n "$own" ] && [ -f "$own/float.h" ] && ln -s "$own" "$sl/pcal/alias" && [ -L "$sl/pcal/alias" ] && [ "$(readlink -f "$sl/pcal/alias")" = "$(readlink -f "$own")" ] \
+   && (cd "$sl/pcal" && XDG_CACHE_HOME="$px" C_INCLUDE_PATH="$sl/pcal/alias" "$cc" -MD -MF fl.d -c fl.c -o fl.o 2>"$out/stage.err") \
    && grep -qF " $(mk "$own/float.h")" "$sl/pcal/fl.d" && ! grep -qF "$(mk "$sl/pcal/alias")" "$sl/pcal/fl.d"; then
   pass "separate link: a C_INCLUDE_PATH link to the header cache does not displace it (#559)"
 else fail "separate link: a C_INCLUDE_PATH link to the header cache: $(head -3 "$out/stage.err"); $(cat "$sl/pcal/fl.d" 2>&1 | head -3)"; fi ;; esac

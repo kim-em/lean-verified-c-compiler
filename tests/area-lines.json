@@ -2420,7 +2420,7 @@
   ]
  },
  "tests/run.sh": {
-  "digest": "629890f212e04caf45fffd35792035bffbce00df2e6bfe5140fc77a233e90e4b",
+  "digest": "1757c89c625ec82b7b345a87a6097d9151ed78e9b62fef8852b4c64c01776b76",
   "none": [
    "#     Compare-and-branch (OPT.md B3): a branch whose condition is a",
    "if python3 -I -c 'import sys",
@@ -2999,7 +2999,7 @@
    "\"$cc\" -fvcc-require-image-check \"$cm/common-get.c\" \"$cm/main.c\" \"$o/foreign-strong.o\" -o \"$o/override\" 2>\"$o/override.err\"; st=$?",
    "if \"$cc\" -fPIE -pie \"$lu/enum-wide-a.c\" \"$lu/enum-wide-b.c\" -o \"$tx/enum-wide\" 2>\"$tx/enum-wide.err\" \\\n&& got=$(\"$tx/enum-wide\") && [ \"$got\" = \"1099511627777 2199023255552\" ]; then",
    "if \"$cc\" -fPIE -pie \"$lu/enum-return.c\" \"$tx/enum-return-env.o\" -o \"$tx/enum-return\" 2>\"$tx/enum-return.err\"; then",
-   "if lg \"$sl/src\" --check-image=\"$pa/app\" -Iinc --c-unit=a.c --c-unit=b.c --c-unit=third.c 2>\"$out/stage.err\" && n=$(probes \"$pb/n\") && [ \"$n\" = 1 ] && empty \"$pt\" \\\n&& [ \"$(grep -x 'scripts:' \"$pb/n\")\" = 'scripts:' ] && [ \"$(grep -cxF \"$warn3\" \"$out/stage.err\")\" = 1 ]; then"
+   "if (cd \"$sl/src\" && XDG_CACHE_HOME=\"$cx\" TMPDIR=\"$pt\" PATH=\"$pb${abs_path:+:$abs_path}\" \"$cc\" --check-image=\"$pa/app\" -Iinc --c-unit=first.c --c-unit=a.c --c-unit=b.c --c-unit=third.c 2>\"$out/stage.err\") \\\n&& n=$(probes \"$pb/n\") && [ \"$n\" = \"$want\" ] && empty \"$pt\" && intact \"$cx\" \\\n&& [ \"$(grep -cx 'scripts: 0' \"$pb/n\")\" = \"$want\" ] && ordered \"$out/stage.err\"; then"
   ],
   "target:opt-timer": [
    "timer_refuses \"not an option opt-timer takes\" -fno-plt \"$fx/b.c\"",

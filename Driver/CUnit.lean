@@ -572,9 +572,9 @@ def replayOptions (r : UnitRecord.Record) : Except String LeanCFrontend.Options 
 the record `r` has them (unset when empty), which the frontend's probe
 reads from the driver's environment (`ExternalCpp.probe`), and restored
 afterwards as they were (unset, or set, an empty value included): the
-replay's probe reads the include-path variables its compile had (PR 61's
-third review; which header cache it selects is the caller's,
-`callerDirVars`). The host compiler's processes never see them
+replay's probe reads the search-path lists its compile had (an empty
+value unset, which gives the same, empty, list; PR 61's third review;
+which header cache it selects is the caller's, `callerDirVars`). The host compiler's processes never see them
 (`ExternalCpp.childEnv`). -/
 def withRecordedSearchPaths {α : Type} (r : UnitRecord.Record) (act : IO α) : IO α := do
   let saved ← includePathVars.mapM fun v => return (v, ← IO.getEnv v)
@@ -605,7 +605,8 @@ is there (`Headers.materialiseIn`; with neither variable set the probe
 fails, `cpp.probe`). The built-in preprocessor then answers a lookup by
 the directory's own name from its bundled headers in memory, and reads
 no header or resource in the directory from the disk under any spelling
-(`Env.frontendPath?`, `Env.onDiskIO`,
+whose real path is the directory's (a bind mount of it is another
+directory, read from the disk; docs/TRUST.md) (`Env.frontendPath?`, `Env.onDiskIO`,
 `intakeCppHost`; the primary file is read as given, `readMain`). The external one also checks the
 directory again before the host compiler runs and, when the run returns
 a captured result, again before that result is used (`Headers.validate`;
