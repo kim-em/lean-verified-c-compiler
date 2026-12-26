@@ -192,7 +192,9 @@ theorem trOK_plain {tr : List Event} (hg : TrOK tr) {ev : Event} (hp : Plain ev)
 /-- **At a wait in `putchar`, its successful response goes on**, and
 keeps `Good`, for `putchar`'s contract, or the one that admits reads of
 `stdout` (`Libc.putcharS`): with the witness `0` the return leaves no
-announcement in the range below it (`Mem.not_envMeets_zero`). -/
+announcement in the range below it (`Mem.not_envMeets_zero`). Whole-expression calls only (the call's hole is the
+expression); see `LibWait` (`TrackerTheorems/Top/Heap.lean`) for calls at
+any return position. -/
 theorem putW_good {L : Linked} {E : EnvSpec} {c : State × List Event}
     (hE : E.contract "putchar" = Libc.putchar ∨ ∃ so, E.contract "putchar" = Libc.putcharS so)
     (hsz : ∀ es, scalarSize L.target es (.int .int) = some 4) (hw : PutW c) (hg : Good c) :
@@ -224,8 +226,10 @@ theorem putW_good {L : Linked} {E : EnvSpec} {c : State × List Event}
       (fun _ _ _ he => by cases he), trivial⟩
 
 /-- **A state waiting in a call of `getchar`**, the call the last event
-of the trace, its result an `int` and the call the whole of its operand
-(the hole). -/
+of the trace and its result type `int` as `rt.ty.nonAtomic`.
+Whole-expression calls only: the suspended expression is exactly the
+call's hole `.hole fp`; see `LibWait` (`TrackerTheorems/Top/Heap.lean`)
+for calls at any return position. -/
 def GetW (c : State × List Event) : Prop :=
   (∃ hist rt fp c' k a stk m, c.1 = .wait (.pending "getchar" [] hist rt (.hole fp) c' k a :: stk) m ∧
     rt.ty.nonAtomic = .int .int) ∧ ∃ p sp, c.2 = p ++ [.extCall "getchar" [] sp]
@@ -246,7 +250,9 @@ theorem stk_append (pend : List String) (p t : List Event) : stk pend (p ++ t) =
 (the next byte of the input, or `EOF` at its end), and keeps `Good`:
 `getchar` is no output function, so its response fails no output call,
 and with the witness `0` the return leaves no announcement in the range
-below it (`Mem.not_envMeets_zero`). -/
+below it (`Mem.not_envMeets_zero`). Whole-expression calls only (the call's hole is the
+expression); see `LibWait` (`TrackerTheorems/Top/Heap.lean`) for calls at
+any return position. -/
 theorem getW_good {L : Linked} {E : EnvSpec} {c : State × List Event} {inp : List (BitVec 8)}
     (hE : E.contract "getchar" = Libc.getcharFrom inp)
     (hsz : ∀ es, scalarSize L.target es (.int .int) = some 4) (hw : GetW c) (hg : Good c) :
