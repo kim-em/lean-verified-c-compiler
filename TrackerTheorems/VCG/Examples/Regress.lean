@@ -191,11 +191,21 @@ example (x : Int) (h0 : -2147483648 < x) (h1 : x < 2147483648) : ∃ z, intArith
   ⟨_, by c_val⟩
 
 /-- The target of the goal's link, with another link's hypothesis first. -/
-example (L₁ L₂ : Linked) (h₂ : L₂.target = .x86_64_linux) (h₁ : L₁.target = .x86_64_linux) :
+example (L₁ L₂ : Linked) (_h₂ : L₂.target = .x86_64_linux) (h₁ : L₁.target = .x86_64_linux) :
     convInt L₁.target .uchar 300 = 44 := by c_val
 
 /-- A block alignment `d` known only to be a multiple of 4. -/
 example (m : Mem) (b : BlockId) (d : Nat) (hd : 4 ∣ d) (hal : ∀ blk, m.blocks b = some blk → d ∣ blk.align) :
     ∀ blk, m.blocks b = some blk → 4 ∣ blk.align := by c_side
+
+/-- A block over an abstract activation, its layouts by a hypothesis
+(`layOf` cannot compute them). -/
+example {L : Linked} {E : EnvSpec} {log : List Event} {Q : State → Prop} {k : Cont} {stk : List Frame}
+    (A : Act) (m₀ M : Mem) (hF : Fr L m₀ A [] M) (hD : DeclsOK L A ["x"] [.int 4 true 4])
+    (h : ∀ M', Exec L E log Q (.stmt .null (.seq [] (.endBlock (List.range' M.next 1) k))
+      (bindFrom A ["x"] M.next) stk M')) :
+    Exec L E log Q (.stmt (.block #["x"] #[]) k A stk M) := by
+  c_step
+  all_goals first | exact h _ | skip
 
 end VerifiedCC.Logic.VCG.Examples
