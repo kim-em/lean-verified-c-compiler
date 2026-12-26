@@ -245,7 +245,7 @@ theorem exec_frame {a : Act} {m : FMem} {i : Mx.Instr} {ρ : Regs} {m' : FMem}
     simp only [exec, Res.bind_eq_ok, Res.pure_eq, Res.ok.injEq, Prod.mk.injEq] at h
     obtain ⟨_, -, _, -, _, -, rfl, -⟩ := h
     rfl
-  | axchg w d x s | axadd _ w d x s =>
+  | axchg w d x s | axadd _ w d x s | aloop _ w d x s =>
     simp only [exec, Res.bind_eq_ok, Res.pure_eq, Res.ok.injEq, Prod.mk.injEq] at h
     obtain ⟨_, -, _, -, _, -, rfl, -⟩ := h
     exact Regs.setW_other _ _ _ (by simpa [Instr.defs] using hr)

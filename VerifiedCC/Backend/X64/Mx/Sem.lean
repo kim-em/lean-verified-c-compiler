@@ -739,6 +739,13 @@ def exec (R : Nat → Bool) (a : Act) (m : FMem) : Instr → Res (Regs × FMem)
       let new := op.eval (low w (ofBytes bs)) (low w (a.regs src))
       let m' ← storeBytes R (fun x => !writable P FL a.heap x) m p (bytesOf w (new.setWidth 64))
       pure (a.regs, m')
+  | .aloop op w dst x src => do
+      let p ← Res.ofOption (addrOf FL a x)
+      let bs ← loadBytes R m p w.bytes
+      let old := low w (ofBytes bs)
+      let new := op.eval old (low w (a.regs src))
+      let m' ← storeBytes R (fun x => !writable P FL a.heap x) m p (bytesOf w (new.setWidth 64))
+      pure (a.regs.setW w dst old, m')
   | .afence => pure (a.regs, m)
   | .call .. | .callInd .. | .vload .. | .vstore .. | .dynAlloc .. | .alloca .. | .release .. => .stuck
 
@@ -771,7 +778,7 @@ flat machine's `FAct.atomHit`, docs/design/ATOMICS.md, A5-1c-iii-b).
 `false` for every other instruction, and where the address does not
 evaluate. -/
 noncomputable def atomHit (a : Act) (stk : List Frame) : Instr → Bool
-  | .aload w _ x | .astore w _ x _ | .axchg w _ x _ | .axadd _ w _ x _ | .alock _ w x _ =>
+  | .aload w _ x | .astore w _ x _ | .axchg w _ x _ | .axadd _ w _ x _ | .alock _ w x _ | .aloop _ w _ x _ =>
       match addrOf FL a x with
       | some p => touches (volByte FL a stk) p w.bytes
       | none => false
