@@ -67,8 +67,20 @@ by design.
   blk.align` with `d` a multiple of it.
 * An array read takes the first `IntsAt` fact for its block (pointer or
   global): a context with several regions at one block is not covered.
-* The frame is one: `c_vcg`, `c_enter` and `c_step` keep only the newest
-  `Fr` fact, and `c_side`'s frame rules (`IntsAt.ofFr`,
+* Side conditions are left as goals when `c_side` cannot prove them,
+  by design. Its arithmetic (`c_arith`) is `omega` over linear facts
+  of the goal and of the hypotheses it keeps (relations, `Fits`, and
+  their `∧`, `∨`, `↔`, conjuncts of mixed conjunctions); it does not
+  bound a product of two variables or a quotient by a variable, use a
+  fact behind `→` or a mixed `∨`/`↔`, or collect bounds (`%`, `/`,
+  `c_bound`) from hypotheses rather than the goal.
+* `c_side` takes the first hypothesis that matches a premise (`SameFn`
+  for an activation, a block's alignment, `IntsAt` for a block): a
+  context with several candidates for one premise,
+  or a chain of `SameFn` facts, is not covered.
+* The frame is one: when a statement introduces a new memory, `c_vcg`,
+  `c_enter` and `c_step` clear the older `Fr` facts (those nothing else
+  depends on) and keep the newest, and `c_side`'s frame rules (`IntsAt.ofFr`,
   `IntsAt.blockOfFr`, ..) take the first `Fr` they find; a context with
   several frames is not covered.
 * `locVal` goals are dispatched, but no `locVal` rule is built in; `&x`
@@ -381,6 +393,12 @@ elab "c_spine" : tactic => do
   while fuel > 0 do
     fuel := fuel - 1
     if ← g.isAssigned then break
+    -- The rest of the list given by a hypothesis.
+    let s₀ ← saveState
+    try
+      if ← withReducible g.assumptionCore then break
+      s₀.restore
+    catch _ => s₀.restore
     let s ← saveState
     let mut closed := false
     for nm in nils do
@@ -503,16 +521,27 @@ partial def layOf (A x : Expr) : MetaM Expr := do
       return mkApp3 (mkConst ``Lay.int) (mkNatLit n) (toExpr sg) (mkNatLit n)
   throwError "c_vcg: no scalar layout for the local{indentExpr x}"
 
-/-- Give a goal `DeclsOK L A xs ?ds` its layouts. -/
+/-- Give a goal `DeclsOK L A xs ?ds` its layouts: those of a hypothesis
+`DeclsOK L A xs ds` if there is one, else computed (`layOf`); if neither,
+left to `c_side`. -/
 def assignDecls (ty : Expr) : MetaM Unit := do
   let ty ← instantiateMVars ty
   unless ty.isAppOfArity ``DeclsOK 4 do return
   let args := ty.getAppArgs
   let ds := args[3]!
   unless ds.isMVar do return
-  let xs ← listElems args[2]!
-  let ls ← xs.mapM (layOf args[1]!)
-  let _ ← isDefEq ds (← mkListLit (mkConst ``Lay) ls)
+  for d in ← getLCtx do
+    if d.isImplementationDetail then continue
+    let t ← instantiateMVars d.type
+    if t.isAppOfArity ``DeclsOK 4 then
+      let s ← saveState
+      if ← isDefEq t ty then return
+      s.restore
+  try
+    let xs ← listElems args[2]!
+    let ls ← xs.mapM (layOf args[1]!)
+    let _ ← isDefEq ds (← mkListLit (mkConst ``Lay) ls)
+  catch _ => pure ()
 
 /-- The heads of the goals `c_val` computes. -/
 def valHeads : List Name :=
@@ -626,7 +655,8 @@ partial def cval (g : MVarId) : TacticM (List MVarId) := g.withContext do
       pure true)
     fun _ => pure false
   if ok then return []
-  -- A bitwise result in closed form (`x & 0`): by the operators' definitions.
+  -- A final definitional simplification of a given arithmetic or unary
+  -- result (a bitwise one in closed form, `x & 0`, say).
   if lhsHead == some ``VerifiedCC.C.intArith || lhsHead == some ``VerifiedCC.C.intUnary then
     s₀.restore
     let ok' ← tryCatchRuntimeEx (do

@@ -43,7 +43,8 @@ register_label_attr c_expr
 register_label_attr c_val
 
 /-- Value lemmas of `c_val`, tried after every `@[c_val]` one within each
-matching pass (instance transparency, then default). -/
+matching pass (instance transparency, then, for arithmetic goals only,
+default). -/
 register_label_attr c_val_low
 
 /-- Statement rules of `c_vcg`. -/

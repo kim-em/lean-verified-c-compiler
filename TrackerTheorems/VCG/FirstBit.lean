@@ -10,8 +10,8 @@ import TrackerTheorems.VCG.Tactic
 nauty's `FIRSTBITNZ(x)` (nauty.h:608-615, `WORDSIZE` 64, `HAVE_HWLZCNT`
 0) is a tree of seven mask tests and eight lookups in the global table
 `leftbit` (nautil.c:57-74). `fbnzE` is its expansion as lvcc's frontend
-gives it, its 15 reads of `x` (`r0` to `r14`) and its source positions
-(`l0` to `l92`) left open, `tS` the type of `x` (an `unsigned long`).
+gives it, its 15 reads of `x` (the nodes `n0` to `n14`, at positions
+`q0` to `q14`) and its other source positions (`l0` to `l92`) left open, `tS` the type of `x` (an `unsigned long`).
 `cs_fbnz`, an expression rule of `c_val` (`@[c_expr]`), says it evaluates, with
 no undefined behaviour, to `fbN x` (the model's first-set-bit index, 64 at
 `x = 0`) for any `x < 2 ^ 64` the reads give, with `leftbit` holding `lbN`, given
