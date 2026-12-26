@@ -57,7 +57,7 @@ def NodeOK : ExprNode → Bool
   | .cmp _ k _ _ fe => !fe && CmpOK k
   | .ptrAdd .. | .ptrDiff .. | .logAnd .. | .logOr .. | .cond .. | .comma .. | .deref .. | .addrOf _ => true
   | .assign l _ | .ptrCompoundAssign l .. | .ptrIncDec _ _ l _ => !l.ty.quals.volatile
-  | .compoundAssign _ k l .. => IntArith k && !l.ty.quals.volatile
+  | .compoundAssign _ k l _ _ tc fc _ => IntArith k && !l.ty.quals.volatile && ConvOK tc && ConvOK fc
   | .incDec _ _ l k .. => IntArith k && !l.ty.quals.volatile
   | _ => false
 

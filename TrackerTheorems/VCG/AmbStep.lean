@@ -126,4 +126,34 @@ theorem ret_nil_no_step {L : Linked} {E : EnvSpec} {I Q : State × List Event �
     {l : Option Event} {c' : State × List Event} (hs : (openLTS L E).step (.ret v k a [] m, log) l c') : False :=
   not_reach_retEnd hQ (retEnd_of_step hs.1) (hall l c' hs)
 
+/-! ### States of the fragment -/
+
+/-- A statement continuation of the fragment. -/
+def ContOK : Cont → Bool
+  | .stop => true
+  | .seq rest k => sfragList rest && ContOK k
+  | .endBlock _ k => ContOK k
+  | .loopWhile c body k => ExprOK c && sfragOK body && ContOK k
+  | .loopDo body c k => sfragOK body && ExprOK c && ContOK k
+  | .loopFor c st body _ k => OptOK c && OptOK st && sfragOK body && ContOK k
+  | .initRest _ _ steps k => steps.all InitOK && ContOK k
+  | _ => false
+
+/-- An expression continuation of the fragment. -/
+def ECOK : ExprCont → Bool
+  | .discard | .ret | .init .. => true
+  | .ite t e => sfragOK t && sfragOK e
+  | .whileCond c body => ExprOK c && sfragOK body
+  | .doCond body c => sfragOK body && ExprOK c
+  | .forCond c st body _ | .forStep c st body _ => OptOK c && OptOK st && sfragOK body
+  | .tmps _ c => ECOK c
+  | _ => false
+
+/-- A state of the fragment. -/
+def SFragS : State → Prop
+  | .stmt s k _ _ _ => sfragOK s = true ∧ ContOK k = true
+  | .expr e c k _ _ _ => rfragOK e = true ∧ ECOK c = true ∧ ContOK k = true
+  | .ret _ k _ _ _ => ContOK k = true
+  | _ => True
+
 end VerifiedCC.Logic.VCG
