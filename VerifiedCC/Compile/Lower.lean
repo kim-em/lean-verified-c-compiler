@@ -271,13 +271,16 @@ def vaCallOf (fty : FunType) : Bool := fty.prototyped && fty.variadic
 /-- A definition's variadic record (`Lc.Func.va`): for a variadic one,
 the initial `gp_offset`, `fp_offset` and overflow offset past its named
 parameters, as `C.CallStep.internalVa` computes them (`C.vaFixed` at the
-types they are passed at, `Param.incoming`, an enumerated one of the unit's
-enum table `es` at its compatible integer type, `C.vaTy`); `none` for any other. -/
-def vaOf (es : Array EnumInfo) (f : FunctionDecl) (body : FunctionBody) : Except CompileError (Option (Nat × Nat × Nat)) :=
+lowering's target `T` and the types they are passed at, `Param.incoming`,
+an enumerated one of the unit's enum table `es` at its compatible integer
+type, `C.vaTy`); `none` for any other; an internal error for a variadic
+one with a named parameter of no class at `T` (`C.vaClass`). -/
+def vaOf (T : Target) (es : Array EnumInfo) (f : FunctionDecl) (body : FunctionBody) :
+    Except CompileError (Option (Nat × Nat × Nat)) :=
   if f.type.variadic then
-    match C.vaFixed LeanCFrontend.Target.x86_64_linux 0 C.vaGpEnd 0 (body.params.toList.map (C.vaTy es ·.incoming.ty.nonAtomic)) with
+    match C.vaFixed T 0 C.vaGpEnd 0 (body.params.toList.map (C.vaTy es ·.incoming.ty.nonAtomic)) with
     | some r => pure (some r)
-    | none => .error (.internal "lower" s!"the variadic function '{f.name}' has a named parameter with no psABI class")
+    | none => .error (.internal "lower" s!"the variadic function '{f.name}' has a named parameter the variadic classifier does not support")
   else pure none
 
 def sigOf (es : Array EnumInfo) (T : Target) (f : FunType) (floats : Bool := false) : LM Sig :=
@@ -2166,7 +2169,7 @@ def funcScalar (T : Target) (P : UnitView) (f : FunctionDecl) (body : FunctionBo
     (sigOf? P.enums T (Frontend.Slice.defType f body) floats)
   -- A variadic definition records its named parameters' initial offsets
   -- (`C.vaFixed`, as `C.CallStep.internalVa` computes them; `IR.VaEntry`).
-  let va ← vaOf P.enums f body
+  let va ← vaOf T P.enums f body
   let L := labs body.body
   let X : SCtx := { E := { T, P, slotOf := fun x => vars.findIdx? (·.name == x),
                            lab := fun x => L.idxOf? (some x), entryAt := entryAtOf body }, vars }

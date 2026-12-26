@@ -268,6 +268,7 @@ import VerifiedCC.IR.Lc.LowerTestsAtomic
 import VerifiedCC.IR.Lc.LowerTestsVla
 import VerifiedCC.IR.Lc.LowerTestsRetMem
 import VerifiedCC.IR.Lc.LowerTestsRetMemEntry
+import VerifiedCC.IR.Lc.LowerTestsVaTarget
 import VerifiedCC.Frontend.TypedFacts
 import VerifiedCC.Frontend.ElemFacts
 import VerifiedCC.Frontend.CopyFacts
@@ -470,7 +471,9 @@ import VerifiedCC.Proof.Lower.ResDest
 import VerifiedCC.Proof.Lower.Statement
 import VerifiedCC.Proof.Lower.Code
 import VerifiedCC.Proof.Lower.AtomPins
+import VerifiedCC.Proof.Lower.BfNbAttr
 import VerifiedCC.Proof.Lower.BfPins
+import VerifiedCC.Proof.Lower.BfReadBack
 import VerifiedCC.Proof.Lower.BfSim
 import VerifiedCC.Proof.Lower.CodeRun
 import VerifiedCC.Proof.Lower.CodeInv
@@ -539,12 +542,15 @@ import VerifiedCC.Proof.Lower.VolTyped
 import VerifiedCC.Proof.Lower.VlaTyped
 import VerifiedCC.Proof.Lower.VlaViews
 import VerifiedCC.Proof.Lower.VlaTypedTests
+import VerifiedCC.Proof.Lower.BfLeafTests
 import VerifiedCC.Proof.Lower.VolUncovered
 import VerifiedCC.Proof.Lower.VolSim
 import VerifiedCC.Proof.Lower.AtomSim
 import VerifiedCC.Proof.Lower.AtomHitSim
 import VerifiedCC.Proof.Lower.AtomStep
+import VerifiedCC.Proof.Lower.AtomStepTests
 import VerifiedCC.Proof.Lower.AtomTyped
+import VerifiedCC.Proof.Lower.VolRMWSim
 import VerifiedCC.Proof.Lower.RetTy
 import VerifiedCC.Proof.Lower.Assemble
 import VerifiedCC.Proof.Lower.StepParts
