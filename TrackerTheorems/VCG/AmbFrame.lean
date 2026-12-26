@@ -581,7 +581,7 @@ theorem PRel.amb_pairOK {b₁ b₂ : BlockId} {j : Nat} {s : PtrSub} {pv : Ptr} 
 
 /-- **V2: the real memory is sound** at the segment's end, from the
 view's (`MemOK V`) and the two related (`MRel`). -/
-theorem memOK_of_view (h : MRel K M V) (hV : MemOK V) (hAdj : AmbAdj M) : MemOK M := by
+theorem memOK_of_view (h : MRel K M V) (hV : MemOK V) : MemOK M := by
   -- the attributes of blocks are the view's
   have hto : ∀ {b blk}, M.blocks b = some blk → ∃ cs, V.blocks b = some { blk with contents := cs } :=
     fun hb => h.blocks_to_view hb
@@ -612,7 +612,7 @@ theorem memOK_of_view (h : MRel K M V) (hV : MemOK V) (hAdj : AmbAdj M) : MemOK 
     · cases e; exact hb
   refine ⟨⟨h.bounded, fun b blk hb ha => ?_, ?_⟩, fun b blk d hb hd => ?_, fun c hc => ?_, hexp,
     fun b blk i p hb hs hi hw b₀ hp => ?_, fun b blk i p k hb ho hs hi hc b₀ hp => ?_,
-    ⟨h.repFresh, fun b₁ b₂ j ha => ?_, fun b₁ b₂ j b₁' b₂' j' ha ha' e => ?_, fun k hk => ?_⟩, hAdj,
+    ⟨h.repFresh, fun b₁ b₂ j ha => ?_, fun b₁ b₂ j b₁' b₂' j' ha ha' e => ?_, fun k hk => ?_⟩, fun b₁ b₂ j ha => ?_,
     fun b blk hb ha ho hx => ?_⟩
   · obtain ⟨cs, hv⟩ := hto hb
     exact hV.minv.died b { blk with contents := cs } hv ha
@@ -666,6 +666,8 @@ theorem memOK_of_view (h : MRel K M V) (hV : MemOK V) (hAdj : AmbAdj M) : MemOK 
   · -- an identifier not yet issued is of no class of `K`: its choice is the view's
     rw [← h.choice k (h.fresh k hk)]
     exact hV.ambFresh.choice k (by rw [h.ambNext]; exact hk)
+  · obtain ⟨s, pv, hp⟩ := h.ambAt_prel ha
+    exact hp.amb_pairOK.2.2
   · obtain ⟨cs, hv⟩ := hto hb
     exact hV.noEmptyExposed b { blk with contents := cs } hv ha ho hx
 
@@ -701,8 +703,8 @@ theorem FrB.of_view {heap : Bool} {L : Linked} {m₀ : Mem} {A : Act} {S : List 
 view's frame at the segment's end gives the real one, its slots' values
 as the real memory holds them, its entry memory the real memory's `rMem`. -/
 theorem FrB.back {heap : Bool} {L : Linked} {m₀ : Mem} {A : Act} {S : List Scope}
-    (hF : FrB heap L m₀ A S V) (h : MRel K M V) (hadj : AmbAdj M) : FrB heap L (rMem M m₀) A (realS M S) M :=
-  hF.of_view h (memOK_of_view h hF.base.ok hadj)
+    (hF : FrB heap L m₀ A S V) (h : MRel K M V) : FrB heap L (rMem M m₀) A (realS M S) M :=
+  hF.of_view h (memOK_of_view h hF.base.ok)
 
 /-- **V2 at a segment's end** (`reach_seg`): a real state whose cut state
 is simulated by a view statement state with a frame has the frame back
@@ -711,8 +713,7 @@ theorem frB_of_seg {F : VerifiedCC.Proof.Progress.Flags} {L : Linked} {kR : Cont
     {c : State × List Event}
     (h : Lift (TruncR kR) (Lift (SimR F L) fun cv =>
       ∃ st kv stk V m₀ S, cv.1 = .stmt st kv A stk V ∧ FrB heap L m₀ A S V) c) :
-    ∃ st k stk M K V m₀ S, c.1 = .stmt st k A stk M ∧ MRel K M V ∧
-      (AmbAdj M → FrB heap L (rMem M m₀) A (realS M S) M) := by
+    ∃ st k stk M K V m₀ S, c.1 = .stmt st k A stk M ∧ MRel K M V ∧ FrB heap L (rMem M m₀) A (realS M S) M := by
   obtain ⟨c₁, t⟩ := c
   obtain ⟨⟨x, t'⟩, ⟨-, htr⟩, cv, ⟨K, ⟨-, hst⟩, -⟩, st, kv, stk, V, m₀, S, e, hF⟩ := h
   rw [e] at hst

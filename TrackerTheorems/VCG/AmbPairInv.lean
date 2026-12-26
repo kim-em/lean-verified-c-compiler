@@ -34,9 +34,6 @@ namespace VerifiedCC.Logic.VCG
 open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Sem VerifiedCC.Logic LeanCFrontend LeanCFrontend.Ast
 open VerifiedCC.Proof.CStep
 
-/-- **No live block is empty.** -/
-def NoEmptyLive (M : Mem) : Prop := ∀ b blk, M.blocks b = some blk → blk.alive = true → 0 < blk.size
-
 /-- **Live blocks with addresses do not overlap.** -/
 def LiveDisjoint (M : Mem) : Prop :=
   ∀ b b' blk blk' x x', b ≠ b' → M.blocks b = some blk → M.blocks b' = some blk' → blk.alive = true →
@@ -56,16 +53,6 @@ theorem _root_.VerifiedCC.C.MInv.liveDisjoint {M : Mem} (h : MInv M) : LiveDisjo
 
 section
 variable {K : KG} {M V : Mem}
-
-theorem NoEmptyLive.of_view (hM : MRel K M V) (h : NoEmptyLive V) : NoEmptyLive M := by
-  intro b blk hb ha
-  obtain ⟨cs, hv, -⟩ := hM.blocks_some hb
-  have := h b _ hv; exact this ha
-
-theorem NoEmptyLive.to_view (hM : MRel K M V) (h : NoEmptyLive M) : NoEmptyLive V := by
-  intro b blkv hb ha
-  obtain ⟨blk, cs, hb', rfl, -⟩ := hM.blocks_some' hb
-  exact h b blk hb' ha
 
 theorem LiveDisjoint.of_view (hM : MRel K M V) (h : LiveDisjoint V) : LiveDisjoint M := by
   intro b b' blk blk' x x' hne hb hb' ha ha' hx hx'
@@ -115,8 +102,8 @@ upper block has the same lower block, and no pair is the other swapped. -/
 theorem adjP_pair {M : Mem} (hne : NoEmptyLive M) (hd : LiveDisjoint M) {a b c d : BlockId}
     (h₁ : AdjP M a b) (h₂ : AdjP M c d) (ha : M.aliveB a = true) (hc : M.aliveB c = true) :
     (b = d → a = c) ∧ ¬ (b = c ∧ a = d) := by
-  obtain ⟨-, blka, blkb, x, hba, hbb, hxa, hxb⟩ := h₁
-  obtain ⟨-, blkc, blkd, y, hbc, hbd, hyc, hyd⟩ := h₂
+  obtain ⟨-, blka, blkb, x, hba, hbb, hxa, hxb, -⟩ := h₁
+  obtain ⟨-, blkc, blkd, y, hbc, hbd, hyc, hyd, -⟩ := h₂
   obtain ⟨blka', hba', haa⟩ := aliveB_some ha
   obtain rfl := Option.some.inj (hba'.symm.trans hba)
   obtain ⟨blkc', hbc', hac⟩ := aliveB_some hc
@@ -160,32 +147,8 @@ theorem ambPair_of_real {K : KG} {M₀ V : Mem} (hM : MRel K M₀ V) (hw : MInv 
 
 /-! ### No live block of a step is new: `LBack` -/
 
-/-- Every live block of `m'` is a live block of `m`, of the same size. -/
-def LBack (m m' : Mem) : Prop :=
-  ∀ b blk', m'.blocks b = some blk' → blk'.alive = true →
-    ∃ blk, m.blocks b = some blk ∧ blk.alive = true ∧ blk.size = blk'.size
-
-theorem LBack.refl (m : Mem) : LBack m m := fun _ blk h ha => ⟨blk, h, ha, rfl⟩
-
-theorem LBack.trans {m₁ m₂ m₃ : Mem} (h₁ : LBack m₁ m₂) (h₂ : LBack m₂ m₃) : LBack m₁ m₃ := by
-  intro b blk₃ hb ha
-  obtain ⟨blk₂, hb₂, ha₂, hs₂⟩ := h₂ b blk₃ hb ha
-  obtain ⟨blk₁, hb₁, ha₁, hs₁⟩ := h₁ b blk₂ hb₂ ha₂
-  exact ⟨blk₁, hb₁, ha₁, hs₁.trans hs₂⟩
-
-theorem NoEmptyLive.back {m m' : Mem} (h : NoEmptyLive m) (hk : LBack m m') : NoEmptyLive m' := by
-  intro b blk' hb ha
-  obtain ⟨blk, hb₀, ha₀, hs⟩ := hk b blk' hb ha
-  rw [← hs]; exact h b blk hb₀ ha₀
-
-theorem _root_.VerifiedCC.Proof.CStep.Shape.lback {m m' : Mem} (h : VerifiedCC.Proof.CStep.Shape m m') : LBack m m' := by
-  intro b blk' hb ha
-  obtain ⟨blk, hb₀, hs, -, hal, -⟩ := h.back b blk' hb
-  exact ⟨blk, hb₀, by rw [← hal]; exact ha, hs.symm⟩
-
-theorem lb_update {m : Mem} {b : BlockId} {blk blk' : Block} (hb : m.blocks b = some blk) (h : SameSkel blk blk') :
-    LBack m (m.update b blk') :=
-  (VerifiedCC.Proof.CStep.Shape.update hb h).lback
+/-! `NoEmptyLive`, `LBack` and its lemmas for reveals are in AmbLoad.lean,
+where a load's conversion uses them. -/
 
 theorem lb_of_blocks {m m' : Mem} (hb : m'.blocks = m.blocks) : LBack m m' :=
   fun _ blk' h ha => ⟨blk', by rw [← hb]; exact h, ha, rfl⟩
@@ -203,11 +166,6 @@ theorem lb_bumpAmb (m : Mem) : LBack m m.bumpAmb := lb_of_blocks rfl
 theorem lb_zeroPick {m m' : Mem} {ok p b} (h : Mem.ZeroPick m ok p b m') : LBack m m' := by
   cases h <;> first | exact LBack.refl _ | exact lb_commit _ _ _
 
-theorem lb_reveal {m m' : Mem} {b : BlockId} {a : Nat} (h : Reveal m b m' a) : LBack m m' := by
-  cases h with
-  | known => exact LBack.refl m
-  | fresh hb => exact lb_update hb ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
-
 theorem lb_vaOvfNext {m m' : Mem} {b : BlockId} {o : Nat} {np : Ptr} (h : VaOvfNext m b o m' np) : LBack m m' := by
   cases h with
   | inBlock => exact LBack.refl _
@@ -223,30 +181,10 @@ theorem lb_ptrToInt {m m' : Mem} {p : Ptr} {v : BitVec 64} (h : PtrToInt m p m' 
   | addr => exact LBack.refl m
   | amb he => exact lb_expose he
 
-theorem lb_revealDead {m m' : Mem} {p : Ptr} (h : RevealDead m p m') : LBack m m' := by
-  cases h with
-  | known => exact LBack.refl m
-  | none => exact LBack.refl m
-  | other => exact LBack.refl m
-  | fresh hb => exact lb_update hb ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
-
 theorem lb_exposeFrags {m m' : Mem} {bs : List AByte} (h : ExposeFrags m bs m') : LBack m m' := by
   induction h with
   | nil => exact LBack.refl _
   | fragLive _ hp _ ih => exact (lb_ptrToInt hp).trans ih
-  | fragDead _ hd _ ih => exact (lb_revealDead hd).trans ih
-  | other _ _ ih => exact ih
-
-theorem lb_revealPtr {m m' : Mem} {p : Ptr} (h : RevealPtr m p m') : LBack m m' := by
-  cases h with
-  | blk hr => exact lb_reveal hr
-  | addr => exact LBack.refl m
-  | amb hr => exact lb_reveal hr
-
-theorem lb_revealFrags {m m' : Mem} {bs : List AByte} (h : RevealFrags m bs m') : LBack m m' := by
-  induction h with
-  | nil => exact LBack.refl _
-  | fragLive _ hp _ ih => exact (lb_revealPtr hp).trans ih
   | fragDead _ hd _ ih => exact (lb_revealDead hd).trans ih
   | other _ _ ih => exact ih
 
