@@ -304,7 +304,8 @@ example {L : Linked} {E : EnvSpec} {log : List Event} {Q : State → Prop} {k : 
   c_step
   all_goals first | exact h _ | skip
 
-/-- `c_ret` with `SameFn A A₀`, and with symbolic bindings and `A.fn = d`. -/
+/-- `c_ret` with `SameFn A A₀` and the function given at `A₀` (`A₀.fn = d`);
+and with symbolic bindings and `A.fn = d`. -/
 example {L : Linked} {E : EnvSpec} {log : List Event} {Q : State → Prop} {k : Cont} {stk : List Frame}
     (d : FunctionDecl) (A₀ A : Act) (b : BlockId) (m₀ M : Mem) (S : List Scope)
     (hA : SameFn A A₀) (hfn : A₀.fn = d) (hF : Fr L m₀ (bindFrom A ["x"] b) S M)
@@ -352,7 +353,8 @@ example (x : Int) (h0 : 1073741824 ≤ x) (h1 : x < 2147483648) :
 /-- A block whose declaration `lv` is abstract, its type and alignment
 given; and one with the declaration's equation reversed, at an
 activation `SameFn` relates to the block's through a binding: `layOf`
-gives the layout `int` (the `DeclsOK` goal left, closed by `hD`). -/
+gives the layout `int` (in the first, the `DeclsOK` goal is left and
+closed by `hD`; the second discharges it). -/
 example {L : Linked} {E : EnvSpec} {log : List Event} {Q : State → Prop} {k : Cont} {stk : List Frame}
     (A : Act) (m₀ M : Mem) (lv : LocalVar) (_hT : L.target = .x86_64_linux) (hF : Fr L m₀ A [] M)
     (_hL : A.localVar "x" = some lv) (_ht : lv.type = rgI) (_ha : lv.align = 4)
@@ -579,5 +581,22 @@ example (K L : Linked) (h : K.target = L.target) (hk : K.target = .x86_64_linux)
     convInt L.target .uchar 300 = 44 := by c_val
 example (K L : Linked) (hk : L.target = .x86_64_linux) (h : K.target = L.target) :
     convInt K.target .uchar 300 = 44 := by c_val
+
+/-! Round 17 -/
+
+/-- A closed target through a link equation, against an open one. -/
+example (K L : Linked) (T : Target) (h : K.target = L.target) (hk : K.target = T)
+    (hl : L.target = .x86_64_linux) : K.target.intWidth .uint = 32 := by c_side
+example (K L : Linked) (T : Target) (h : K.target = L.target) (hk : K.target = T)
+    (hl : L.target = .x86_64_linux) : convInt K.target .uchar 300 = 44 := by c_val
+example (K L : Linked) (T : Target) (h : K.target = L.target) (hk : K.target = T)
+    (hl : L.target = .x86_64_linux) (n : Nat) (hn : n < 32) : n < K.target.intWidth .uint := by c_arith
+
+/-- `c_mod_facts` on block numbers. -/
+example (a b : BlockId) : a % b ≤ a := by c_arith
+example (a b : BlockId) : a / b ≤ a := by c_arith
+example (a b : BlockId) : a >>> b ≤ a := by c_arith
+example (a b : BlockId) : a &&& b ≤ a := by c_arith
+example (a b : BlockId) : a &&& b ≤ b := by c_arith
 
 end VerifiedCC.Logic.VCG.Examples

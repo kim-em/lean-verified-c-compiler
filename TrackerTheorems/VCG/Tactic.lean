@@ -84,7 +84,9 @@ by design.
   global): a context with several regions at one block is not covered.
 * Side conditions are left as goals when `c_side` cannot prove them,
   by design. Its arithmetic (`c_arith`) does not bound a product of two
-  variables or a quotient by a variable, or collect bounds (`%`, `/`,
+  variables, reason about a quotient or remainder by a variable beyond
+  the bounds `c_mod_facts` adds (`a / b ≤ a`, `a % b ≤ a` for naturals),
+  or collect bounds (`%`, `/`,
   `c_bound`) from hypotheses rather than the goal.
 * The frame is one: when a statement introduces a new memory, `c_vcg`,
   `c_enter` and `c_step` clear the older `Fr` facts (those nothing else
@@ -132,7 +134,8 @@ the activations compared after removing `bindFrom` on both sides. A
   `Linked.target L`, the other not a `Linked.target`), every one, and
   through one hypothesis `K.target = L.target` (either orientation) the
   fact `L.target = T` from `K.target = T` (and the other way), rewritten
-  with. `c_tgt` only rewrites; its callers then normalise (`c_norm` and
+  with; where a link has both a closed target (no free variable) and an
+  open one (`K.target = T`, `T` a variable), only the closed one. `c_tgt` only rewrites; its callers then normalise (`c_norm` and
   the width lemmas in `c_side` and `c_arith`, the value check in
   `c_val`). Two steps of link equations are not covered.
 * `c_arith`, a goal decided by `omega` (or `bomega`, or `split` then
@@ -148,8 +151,9 @@ the activations compared after removing `bindFrom` on both sides. A
   where the goal and the later hypotheses do not depend on it; one they
   depend on stays. `c_mod_facts` adds facts for terms of the goal only
   with no loose bound variable (a subterm under a binder that mentions
-  none of its bound variables is collected): natural `%`, `/`, `>>>` and `&&&` bounded by their left
-  operand, `Int.tdiv`/`Int.tmod` by the Euclidean ones (`tdiv_cases`,
+  none of its bound variables is collected): natural `%`, `/`, `>>>` and
+  `&&&` (of type `Nat` after reducible unfolding, so `BlockId`) bounded by
+  their left operand (`&&&` by both), `Int.tdiv`/`Int.tmod` by the Euclidean ones (`tdiv_cases`,
   `tmod_cases`), `BitVec.toNat` bounds, and the `@[c_bound]` lemmas.
 * `c_side`, for `vcg_iteInc`'s agreement premise
   `∀ e₀, Sub e₀ R → ValsAgree X (storeMem M s.b n v) M e₀` and avoidance
@@ -225,7 +229,8 @@ elab "c_done" : tactic => do
 /-- The hypotheses `L.target = T` of the context, every link's, `T` not
 another link's target (`T = L.target` reversed); and, through one
 equation `K.target = L.target` (either orientation), `L.target = T` from
-`K.target = T` (and the other way). An equation between two links'
+`K.target = T` (and the other way); a fact with an open `T` dropped where
+another gives the link a closed target. An equation between two links'
 targets is not itself a rewrite: oriented one way, it would compete with
 `K.target = T`. -/
 def targetHyps : MetaM (Array Expr) := do
@@ -250,7 +255,23 @@ def targetHyps : MetaM (Array Expr) := do
         let some (_, k', _) := (← inferType q).eq? | continue
         if ← withNewMCtxDepth (withReducible (isDefEq k k')) then
           out := out.push (← mkEqTrans (← mkEqSymm h') q)
-  return out
+  -- One rewrite per link where a closed target is known: a fact
+  -- `K.target = T` with `T` open is dropped when another gives `K.target`
+  -- a closed value (it would rewrite first and leave `T` opaque).
+  let mut res := #[]
+  for q in out do
+    let some (_, k, v) := (← inferType q).eq? | continue
+    let v ← instantiateMVars v
+    if v.hasFVar || v.hasMVar then
+      let mut shadowed := false
+      for q' in out do
+        let some (_, k', v') := (← inferType q').eq? | continue
+        let v' ← instantiateMVars v'
+        if v'.hasFVar || v'.hasMVar then continue
+        if ← withNewMCtxDepth (withReducible (isDefEq k k')) then shadowed := true; break
+      if shadowed then continue
+    res := res.push q
+  return res
 
 /-- `simp only` with every hypothesis `L.target = T` (not the first one
 only: a context with several links), at the goal; `c_tgt_all` at every
@@ -296,8 +317,9 @@ elab "c_mod_facts" : tactic => withMainContext do
   t.forEach fun e => do
     if e.hasLooseBVars then return
     if (e.isAppOfArity ``HMod.hMod 6 || e.isAppOfArity ``HDiv.hDiv 6 || e.isAppOfArity ``HShiftRight.hShiftRight 6
-        || e.isAppOfArity ``HAnd.hAnd 6) && e.getAppArgs[0]!.isConstOf ``Nat then
-      r.modify (·.push e)
+        || e.isAppOfArity ``HAnd.hAnd 6) then
+      -- Up to reducible unfolding (`BlockId` is `Nat`).
+      if (← whnfR e.getAppArgs[0]!).isConstOf ``Nat then r.modify (·.push e)
     if e.isAppOfArity ``BitVec.toNat 2 || e.isAppOfArity ``Int.tdiv 2 || e.isAppOfArity ``Int.tmod 2 then
       r.modify (·.push e)
   -- The `@[c_bound]` lemmas of the goal's applications.

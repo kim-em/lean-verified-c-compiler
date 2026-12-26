@@ -11,13 +11,16 @@ import TrackerTheorems.Logic.Nodes
 lvcc's rules evaluate pure expressions (`pureVal`, `exec_PE`), and a
 conditional `c ? t : e` as a whole condition or returned value
 (`condVal`: `exec_whileC`, `exec_iteC`, `exec_forC`, `exec_retC`), as a
-call's argument with pure integer branches (`exec_call1Cond`), with
-pointer branches, or as the whole right side of an assignment
-(`exec_asgCondStmt`).
+call's argument with pure integer branches (`exec_call1Cond`, which
+reaches the call ready to be made), as a pointer-valued conditional
+(`exec_condP`, its evaluation), or as the whole right side of an
+assignment (`exec_asgCondStmt`).
 nauty's `FIRSTBITNZ` (table version) is a tree of conditionals of depth 3
 whose leaves are pure, and `nextelement` returns it, alone or as the right
 operand of `+`. This file adds integer arithmetic over conditional
-expressions (C17 6.5.15p4).
+expressions: the arm evaluated (C17 6.5.15p4), the conditional's type
+(6.5.15p5), and the arithmetic over it with its usual arithmetic
+conversions (6.5.6p4 for `+`).
 
 `CS X m z r`: `r` is an integer expression partly evaluated in `m` whose
 value is `z`. It is built from pure parts (`PE`), conditionals with a pure
