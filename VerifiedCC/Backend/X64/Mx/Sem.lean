@@ -554,13 +554,14 @@ theorem argsShape_of_argsFit : ∀ {ps : List (Bits × VReg)} {fl : List Bool} {
     simp [argsFit] at h
 
 /-- The stack pointers the environment may call in with: 16-byte
-aligned, above the guard with room for a return address, and where the
+aligned, above the guard with room for the profile's `envSlot` (the return
+address, on x86-64), and where the
 environment's share of the stack `O` puts a call in's stack top (at a
 wait state with call stack `stk` and bound `sp`, with `h` the live
 allocations after the call in's operations; under `EnvStack.windows` at or below `envTop`,
 as `Cfg.EnvSP`). -/
 def EnvSP (FL : FlatLayout) (O : EnvStack) (stk : List Frame) (sp : Nat) (h : Heap) (sp' : Nat) : Prop :=
-  sp' % 16 = 0 ∧ FL.stackLo + 8 ≤ sp' ∧ O.top stk sp h sp'
+  sp' % 16 = 0 ∧ FL.stackLo + FL.prof.envSlot ≤ sp' ∧ O.top stk sp h sp'
 
 /-! ### Instructions -/
 
@@ -687,11 +688,11 @@ def exec (R : Nat → Bool) (a : Act) (m : FMem) : Instr → Res (Regs × FMem)
       let v ← readOp FL R a m w y
       pure (a.regs.setW .b32 dst (if c.eval (low w (a.regs x)) (low w v) then 1 else 0), m)
   | .fbin f op dst x y =>
-      pure (a.regs.set dst (fput (farithBits op f (fget f (a.regs x)) (fget f (a.regs y)))), m)
+      pure (a.regs.set dst (fput (FL.prof.flt.arith op f (fget f (a.regs x)) (fget f (a.regs y)))), m)
   | .fneg f dst x => do
       let v ← Res.ofOption ((C.fltNeg f (fltVal f (fget f (a.regs x)))).bind (fltBits f))
       pure (a.regs.set dst (fput v), m)
-  | .fcvt f f' dst x => pure (a.regs.set dst (fput (fconvBits f f' (fget f (a.regs x)))), m)
+  | .fcvt f f' dst x => pure (a.regs.set dst (fput (FL.prof.flt.conv f f' (fget f (a.regs x)))), m)
   | .itof w s f dst x => do
       let v ← Res.ofOption (fltBits f (intToFltS s f (ival s (low w (a.regs x)))))
       pure (a.regs.set dst (fput v), m)
@@ -738,6 +739,13 @@ def exec (R : Nat → Bool) (a : Act) (m : FMem) : Instr → Res (Regs × FMem)
       let new := op.eval (low w (ofBytes bs)) (low w (a.regs src))
       let m' ← storeBytes R (fun x => !writable P FL a.heap x) m p (bytesOf w (new.setWidth 64))
       pure (a.regs, m')
+  | .aloop op w dst x src => do
+      let p ← Res.ofOption (addrOf FL a x)
+      let bs ← loadBytes R m p w.bytes
+      let old := low w (ofBytes bs)
+      let new := op.eval old (low w (a.regs src))
+      let m' ← storeBytes R (fun x => !writable P FL a.heap x) m p (bytesOf w (new.setWidth 64))
+      pure (a.regs.setW w dst old, m')
   | .afence => pure (a.regs, m)
   | .call .. | .callInd .. | .vload .. | .vstore .. | .dynAlloc .. | .alloca .. | .release .. => .stuck
 
@@ -770,7 +778,7 @@ flat machine's `FAct.atomHit`, docs/design/ATOMICS.md, A5-1c-iii-b).
 `false` for every other instruction, and where the address does not
 evaluate. -/
 noncomputable def atomHit (a : Act) (stk : List Frame) : Instr → Bool
-  | .aload w _ x | .astore w _ x _ | .axchg w _ x _ | .axadd _ w _ x _ | .alock _ w x _ =>
+  | .aload w _ x | .astore w _ x _ | .axchg w _ x _ | .axadd _ w _ x _ | .alock _ w x _ | .aloop _ w _ x _ =>
       match addrOf FL a x with
       | some p => touches (volByte FL a stk) p w.bytes
       | none => false
@@ -1129,7 +1137,8 @@ inductive Step : State → Option C.Event → State → Prop
         (.run { a with regs := ρ, heap := heapDrop FL.stackLo (chainBase a stk) (heapAfter h ops) } is t stk m')
   /-- The environment calls a function of the units, with a 16-byte
   aligned stack pointer `sp'` of its choice, above the guard with room for
-  a return address, where `O` lets it call in (`EnvSP`), forgetting the
+  the profile's `envSlot` (a return address, on x86-64), where `O` lets
+  it call in (`EnvSP`), forgetting the
   environment's stack buffers below `sp'` (as `Cfg.FStep.callIn`). -/
   | callIn {stk m sp h f args ops m' u fn fr sp' b ρ} :
       EnvResp P FL O stk sp m h ops m' →

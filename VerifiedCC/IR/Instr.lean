@@ -164,6 +164,12 @@ inductive Instr where
       (order : LeanCFrontend.Ast.MemOrder) (kind : LoadKind)
   /-- `atomic_thread_fence(order)` (C17 7.17.4.1; `C.AtomicStep.fence`). -/
   | afence (order : LeanCFrontend.Ast.MemOrder)
+  /-- `atomic_signal_fence(order)` (C17 7.17.4.2; `C.AtomicStep.signalFence`):
+  a fence against a signal handler in the same thread only, which with no
+  signal handlers is nothing. Selection drops it: no machine instruction
+  (docs/design/ATOMICS.md section 2): selection's simulation skips it
+  as it skips a weak `afence` (`Proof.Select.stut_asfence`). -/
+  | asfence (order : LeanCFrontend.Ast.MemOrder)
   -- Varargs-defs PR 1b: the `va_list` operations `va_start` and `va_end`.
   /-- `va_start(ap, parmN)` (C17 7.16.1.4; `C.Red.vaStart`), with `p` the
   pointer to the `va_list` structure that the operand `ap` elaborates to:
@@ -210,17 +216,19 @@ inductive Instr where
   deriving Repr
 
 /-- The instruction is a bit-field access (`bfload`, `bfstore`), which
-selection refuses until BF-2 (docs/design/BITFIELDS.md, section 3). -/
+selection lowers by its own fixed rules, not by the tiler
+(`Rules.bfLoadRule`, `bfStoreRule`; docs/design/BITFIELDS.md, BF-2). -/
 def Instr.isBf : Instr → Bool
   | .bfload .. | .bfstore .. => true
   | _ => false
 
 /-- The instruction is an atomic operation (`aload`, `astore`, `armw`,
-`afence`). Selection lowers these by their own fixed rules
-(docs/design/ATOMICS.md, PR A4; `Select.item_atom`), but for a bitwise
-`armw`, which it refuses until PR A7. -/
+`afence`, `asfence`). Selection lowers the first four by their own fixed
+rules (docs/design/ATOMICS.md, PR A4; `Select.item_atom`), but for a
+bitwise `armw`, which it refuses until PR A7; it drops `asfence`
+directly (`Select.selInstr_asfence`; `Proof.Select.stut_asfence`). -/
 def Instr.isAtomic : Instr → Bool
-  | .aload .. | .astore .. | .armw .. | .afence _ => true
+  | .aload .. | .astore .. | .armw .. | .afence _ | .asfence _ => true
   | _ => false
 
 /-- The instruction is a varargs builtin (`vaStart`, `vaEnd`, `vaArg`,

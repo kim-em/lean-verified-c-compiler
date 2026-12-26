@@ -89,7 +89,7 @@ theorem room_of_ext {ta : TA} {m : Mem} {ca : Cfg.Act} {fa : FAct} (ha : ActRel 
     (h : ca.fn.callsOut = true) : fa.Room := by
   have hwf := ha.frame.2
   rw [← ha.fn] at h hwf
-  refine ⟨(hwf.out h).1, (hwf.out h).2, fun hv r hr => ?_⟩
+  refine ⟨by have := (hwf.out h).1; omega, (hwf.out h).2, fun hv r hr => ?_⟩
   obtain ⟨r', hr', -, -, h2, -⟩ := hwf.va hv
   rw [hr] at hr'; cases hr'
   rw [← hwf.outCalls h]; exact h2
@@ -98,7 +98,7 @@ theorem room_of_ext {ta : TA} {m : Mem} {ca : Cfg.Act} {fa : FAct} (ha : ActRel 
 temp entry parameter's (`Func.slotArgs`) in the callee's frame, and
 starts the temp entry parameter with the first (`FTemps.start`), and the
 source's step to the callee is related. -/
-theorem enter_sim (hwf : FL.WF gs) (hok : ProgOk gs) {ta : TA} {fa : FAct} {dst : Option ATemp}
+theorem enter_sim (hwf : FL.WF gs) (hab : FL.prof.addrBound ≤ Mem.addrBound) (hok : ProgOk gs) {ta : TA} {fa : FAct} {dst : Option ATemp}
     {g : Callee} {sig : Sig} {args : List AExpr} {body : List Inst} {term : Term} {fstk : List FFrame}
     {f : FMem} {ca : Cfg.Act} {stk : List Cfg.Frame} {m : Mem} {log : List Event}
     (hI : Inv gs E FL m₀ ta (.run fa (.op (.call dst g sig args) :: body) term fstk f)
@@ -121,8 +121,8 @@ theorem enter_sim (hwf : FL.WF gs) (hok : ProgOk gs) {ta : TA} {fa : FAct} {dst 
   have hfok := funcOk_of_mem hok hmem
   obtain ⟨fl', hfr', hflwf⟩ := hwf.frame u fn hmem
   rw [hfr] at hfr'; cases hfr'
-  have h16 := hwf.stackLo
-  have htop := hwf.top
+  have h16 := hwf.stackLo; have := hwf.stackLo16
+  have htop := hwf.top; have htopC := Nat.le_trans hwf.top.2.2 hab
   have hsp := fits_sp_le hfits
   have hstop := stkSp_le_top hnest
   have hBle := frameBase_le fa.sp
@@ -352,7 +352,7 @@ register save area at its frame offset and the overflow area at the
 caller's aligned stack pointer, in the caller's outgoing area
 (`FVaEntry`); such an entry exists (`fvaEntry_exists`), and each is
 related to the source's (`va_mem`): its two new blocks are placed there. -/
-theorem enter_va_sim (hwf : FL.WF gs) (hok : ProgOk gs) {ta : TA} {fa : FAct} {dst : Option ATemp}
+theorem enter_va_sim (hwf : FL.WF gs) (hab : FL.prof.addrBound ≤ Mem.addrBound) (hok : ProgOk gs) {ta : TA} {fa : FAct} {dst : Option ATemp}
     {g : Callee} {sig : Sig} {args : List AExpr} {body : List Inst} {term : Term} {fstk : List FFrame}
     {f : FMem} {ca : Cfg.Act} {stk : List Cfg.Frame} {m : Mem} {log : List Event}
     (hI : Inv gs E FL m₀ ta (.run fa (.op (.call dst g sig args) :: body) term fstk f)
@@ -388,8 +388,8 @@ theorem enter_va_sim (hwf : FL.WF gs) (hok : ProgOk gs) {ta : TA} {fa : FAct} {d
   have hfok := funcOk_of_mem hok hmem
   obtain ⟨fl', hfr', hflwf⟩ := hwf.frame u fn hmem
   rw [hfr] at hfr'; cases hfr'
-  have h16 := hwf.stackLo
-  have htop := hwf.top
+  have h16 := hwf.stackLo; have := hwf.stackLo16
+  have htop := hwf.top; have htopC := Nat.le_trans hwf.top.2.2 hab
   have hsp := fits_sp_le hfits
   have hstop := stkSp_le_top hnest
   have hBle := frameBase_le fa.sp
@@ -403,7 +403,7 @@ theorem enter_va_sim (hwf : FL.WF gs) (hok : ProgOk gs) {ta : TA} {fa : FAct} {d
   have hvb : sig.va = true := hsig.va (by rw [hvo]; rfl)
   have hco : ca.fn.callsOut = true := callsOut_of_va hcode hvb
   have hroomc : fa.Room := room_of_ext ha hco
-  have hcwf : fa.fl.WF fa.fn := by rw [ha.fn]; exact ha.frame.2
+  have hcwf : fa.fl.WF FL.prof fa.fn := by rw [ha.fn]; exact ha.frame.2
   have hout : fa.fl.outArea = argWindow := hcwf.outCalls (by rw [ha.fn]; exact hco)
   have hrm := hroomc.1
   -- The arguments: the named ones, then the trailing ones.
@@ -812,7 +812,7 @@ open C IR Flat IR.Cfg Sem CallStep
 variable {gs : List Cfg.Unit} {E : EnvSpec} {FL : FlatLayout} {m₀ : Mem}
 
 /-- **Calls**: every flat step of a call instruction is matched. -/
-theorem callSim (hwf : FL.WF gs) (hok : ProgOk gs) : CallSim gs E FL m₀ := by
+theorem callSim (hwf : FL.WF gs) (hab : FL.prof.addrBound ≤ Mem.addrBound) (hok : ProgOk gs) : CallSim gs E FL m₀ := by
   intro ta fa dst g sig args body term fstk f s log l t' hI hst
   cases s with
   | run body' term' ca stk m =>
@@ -851,7 +851,7 @@ theorem callSim (hwf : FL.WF gs) (hok : ProgOk gs) : CallSim gs E FL m₀ := by
               rw [hent'] at h10; cases h10
               rw [hsl] at h7 h8 h9
               simp only [hsl, hrn, FTemps.start_none]
-              obtain ⟨-, hsim⟩ := enter_va_sim hwf hok hI hev hpl hrn hsig hbp hva hent hstep hfd hfr h6 hfev'
+              obtain ⟨-, hsim⟩ := enter_va_sim hwf hab hok hI hev hpl hrn hsig hbp hva hent hstep hfd hfr h6 hfev'
               obtain ⟨ta', hinv⟩ := hsim _ _ h8 h9 h7
               exact .inr ⟨_, .inr (.inr ⟨ta', hinv⟩), plus1 hstep⟩
             | fault h1 h2 h3 h4 h5 h6 =>
@@ -862,7 +862,7 @@ theorem callSim (hwf : FL.WF gs) (hok : ProgOk gs) : CallSim gs E FL m₀ := by
           | callWrong hno =>
             exfalso
             by_cases hfit : FL.stackLo + fl.size ≤ frameBase fa.sp
-            · obtain ⟨hex, -⟩ := enter_va_sim hwf hok hI hev hpl hrn hsig hbp hva hent hstep hfd hfr hfit hfev'
+            · obtain ⟨hex, -⟩ := enter_va_sim hwf hab hok hI hev hpl hrn hsig hbp hva hent hstep hfd hfr hfit hfev'
               by_cases hw : fvaSize fn.va (fvs.drop fn.params.length) ≤ argWindow
               · obtain ⟨f₁, f₂, hfe, hbind⟩ := hex hw
                 exact hno ⟨_, _, .internal hres hfd hsig hfev' hfr hfit (by rw [hsl]; exact hw) (by rw [hsl]; exact hfe)
@@ -901,7 +901,7 @@ theorem callSim (hwf : FL.WF gs) (hok : ProgOk gs) : CallSim gs E FL m₀ := by
             rw [hent'] at h10; cases h10
             rw [hpl] at h8; cases h8
             rw [hpl, namedArgs_none] at h9
-            obtain ⟨f', hbind, ta', hinv⟩ := enter_sim hwf hok hI hev hsig hbp hent hstep hfd hfr h6 hfev'
+            obtain ⟨f', hbind, ta', hinv⟩ := enter_sim hwf hab hok hI hev hsig hbp hent hstep hfd hfr h6 hfev'
             rw [hbind] at h9; cases h9
             rw [show fvaSize fn.va ((fn.slotArgs fvs).drop fn.params.length) = 0 by rw [hpl]; rfl]
             exact .inr ⟨_, .inr (.inr ⟨ta', hinv⟩), plus1 hstep⟩
@@ -913,7 +913,7 @@ theorem callSim (hwf : FL.WF gs) (hok : ProgOk gs) : CallSim gs E FL m₀ := by
         | callWrong hno =>
           exfalso
           by_cases hfit : FL.stackLo + fl.size ≤ frameBase fa.sp
-          · obtain ⟨f', hbind, -⟩ := enter_sim hwf hok hI hev hsig hbp hent hstep hfd hfr hfit hfev'
+          · obtain ⟨f', hbind, -⟩ := enter_sim hwf hab hok hI hev hsig hbp hent hstep hfd hfr hfit hfev'
             exact hno ⟨_, _, .internal hres hfd (by rw [hpl, sigFits_none]; exact hsig) hfev' hfr hfit
               (by rw [hpl]; exact Nat.zero_le _) (by rw [hpl]; exact .plain) (by rw [hpl, namedArgs_none]; exact hbind)
               hent'⟩
