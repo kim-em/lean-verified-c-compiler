@@ -504,7 +504,7 @@ theorem MRel.withChoice (h : MRel K M V) (f g : Nat → Option Bool)
   blocks x := by
     rcases h.blocks x with ⟨h₁, h₂⟩ | ⟨blk, blkv, h₁, h₂, hb⟩
     · exact .inl ⟨h₁, h₂⟩
-    · exact .inr ⟨blk, blkv, h₁, h₂, hb.mono ⟨rfl, fun x blk h => ⟨blk, h, rfl, fun _ => rfl, id⟩⟩⟩
+    · exact .inr ⟨blk, blkv, h₁, h₂, hb.mono ⟨rfl, fun x blk h => ⟨blk, h, rfl, fun _ => rfl, id, fun a o => ⟨a, o⟩⟩⟩⟩
   choiceK j hj := hK j ((InK.congr rfl).mp hj)
   choice j hj := hn j fun h' => hj ((InK.congr rfl).mpr h')
   cons := h.cons

@@ -192,7 +192,7 @@ theorem MRel.update_meta (h : MRel K M V) {x : BlockId} {blk : Block} {cs : Nat 
     MRel K (M.update x { blk with addr := a, exposed := e, shared := sh })
       (V.update x { blk with contents := cs, addr := a, exposed := e, shared := sh }) := by
   have hk : MemKeep M (M.update x { blk with addr := a, exposed := e, shared := sh }) :=
-    MemKeep.update hx rfl ha he
+    MemKeep.update hx rfl ha he (fun a o => ⟨a, o⟩)
   refine ⟨fun y => ?_, fun j hj => ?_, fun j hj => ?_, h.cons, fun j hj => ?_, ?_⟩
   · by_cases e' : y = x
     · subst e'
