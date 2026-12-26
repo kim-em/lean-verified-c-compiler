@@ -156,11 +156,11 @@ variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : 
 /-- **nauty.c:643**: `nl >= lev && !(*tbl.f)(a)` is `0` when `nl < lev`, without the call, at
 `m₀` and its frame; otherwise the call is made, the condition is `1` exactly when it returns
 `0`, and the memory is the callee's, kept from `m₀` (`KeepsOn`), with the frame over it. The
-call's facts (`hD`) and the callee's precondition (`hpre`) are asked only when the call is made
-(`lev ≤ nl`). -/
+call's facts (`hD`), its specification (`hS`), the protected-block bound (`hK`) and the
+callee's precondition (`hpre`) are asked only when the call is made (`lev ≤ nl`). -/
 theorem fix643 (hF : FrB true L m₀' A S m₀) (hD : z₂ ≤ z₁ → Disp L A m₀' m₀ S btbl bg za u sym d b la la')
-    (hS : OpenSpec L E I W u d b Pre (KPost R))
-    (hstk : Internal stk) (hc : NotAsm c) (hIK : IKeep I K) (hK : ∀ b, K b → b < m₀'.next)
+    (hS : z₂ ≤ z₁ → OpenSpec L E I W u d b Pre (KPost R))
+    (hstk : Internal stk) (hc : NotAsm c) (hIK : IKeep I K) (hK : z₂ ≤ z₁ → ∀ b, K b → b < m₀'.next)
     (hpre : z₂ ≤ z₁ → Pre log [.int za] m₀) (h₁ : IntSlot L A S "nl" z₁) (h₂ : IntSlot L A S "lev" z₂)
     {l₁ l₂ l₃ l₄ lg ln l : SrcPos}
     (hI : I (.expr (.src (andI (cmpI .ge (rdI "nl" l₁ l₂) (rdI "lev" l₃ l₄) lg)
@@ -190,7 +190,7 @@ theorem fix643 (hF : FrB true L m₀' A S m₀) (hD : z₂ ≤ z₁ → Disp L A
         · exact hle
         · simp [cmpNum, hle] at hz; exact (hz0 hz.symm).elim
       rw [hM, hl]
-      exact ((hD hle).notOp hS hIK hK (hpre hle)).mono fun y ps M' log' ⟨hps, hw⟩ => ⟨hps, rfl, hw⟩)
+      exact ((hD hle).notOp (hS hle) hIK (hK hle) (hpre hle)).mono fun y ps M' log' ⟨hps, hw⟩ => ⟨hps, rfl, hw⟩)
     (fun _ _ _ _ _ _ h => by
       obtain ⟨hps, -, w, cs, -, -, hF', -⟩ := h
       exact ⟨hps, _, _, hF'⟩)
@@ -219,9 +219,10 @@ theorem fix643 (hF : FrB true L m₀' A S m₀) (hD : z₂ ≤ z₁ → Disp L A
       · split <;> simp_all
 
 /-- **nauty.c:643's skip with no call facts**: at `nl < lev` the condition is `0` at `m₀`, with
-no dispatch, `CallOK` or callee precondition (the call's argument may violate it). -/
-theorem fix643_skip (hF : FrB true L m₀' A S m₀) (hS : OpenSpec L E I W u d b Pre (KPost R))
-    (hstk : Internal stk) (hc : NotAsm c) (hIK : IKeep I K) (hK : ∀ b, K b → b < m₀'.next)
+no dispatch, `CallOK`, callee specification, protected-block bound or callee precondition (the
+call's argument may violate it). -/
+theorem fix643_skip (hF : FrB true L m₀' A S m₀)
+    (hstk : Internal stk) (hc : NotAsm c) (hIK : IKeep I K)
     (h₁ : IntSlot L A S "nl" z₁) (h₂ : IntSlot L A S "lev" z₂) (hlt : z₁ < z₂)
     {l₁ l₂ l₃ l₄ lg ln l : SrcPos}
     (hI : I (.expr (.src (andI (cmpI .ge (rdI "nl" l₁ l₂) (rdI "lev" l₃ l₄) lg)
@@ -230,7 +231,9 @@ theorem fix643_skip (hF : FrB true L m₀' A S m₀) (hS : OpenSpec L E I W u d 
       Reach (openLTS L E) I W Q (.expr (.val (.int 0) fp) c k A stk m₀, log)) :
     Reach (openLTS L E) I W Q (.expr (.src (andI (cmpI .ge (rdI "nl" l₁ l₂) (rdI "lev" l₃ l₄) lg)
       (notI (dispCall sb ls la la' lc) ln) l)) c k A stk m₀, log) :=
-  fix643 (btbl := 0) (bg := 0) (za := 0) (sym := "") hF (fun hle => absurd hlt (by omega)) hS hstk hc hIK hK
+  fix643 (btbl := 0) (bg := 0) (za := 0) (sym := "") (u := 0) (d := default) (b := default)
+    (Pre := fun _ _ _ => True) (R := fun _ _ _ _ _ _ => True) hF (fun hle => absurd hlt (by omega))
+    (fun hle => absurd hlt (by omega)) hstk hc hIK (fun hle => absurd hlt (by omega))
     (fun hle => absurd hlt (by omega)) h₁ h₂ hI fun r fp M' log' hr hI' => by
       rcases hr with ⟨-, rfl, rfl, rfl, -⟩ | ⟨hle, -⟩
       · exact h fp hI'
@@ -270,10 +273,11 @@ theorem fix823 (hD : Disp L A m₀' m₀ S btbl bg za u sym d b la la') (hS : Op
 /-- **nauty.c:938**: `gf >= nl || (*tbl.f)(a)` is `1` when `nl ≤ gf`, without the call, at
 `m₀` and its frame; otherwise the call is made, the condition is its result's truth, and the
 memory is the callee's, kept from `m₀` (`KeepsOn`), with the frame over it. The call's facts
-(`hD`) and the callee's precondition (`hpre`) are asked only when the call is made (`gf < nl`). -/
+(`hD`), its specification (`hS`), the protected-block bound (`hK`) and the callee's precondition
+(`hpre`) are asked only when the call is made (`gf < nl`). -/
 theorem fix938 (hF : FrB true L m₀' A S m₀) (hD : z₁ < z₂ → Disp L A m₀' m₀ S btbl bg za u sym d b la la')
-    (hS : OpenSpec L E I W u d b Pre (KPost R))
-    (hstk : Internal stk) (hc : NotAsm c) (hIK : IKeep I K) (hK : ∀ b, K b → b < m₀'.next)
+    (hS : z₁ < z₂ → OpenSpec L E I W u d b Pre (KPost R))
+    (hstk : Internal stk) (hc : NotAsm c) (hIK : IKeep I K) (hK : z₁ < z₂ → ∀ b, K b → b < m₀'.next)
     (hpre : z₁ < z₂ → Pre log [.int za] m₀) (h₁ : IntSlot L A S "gf" z₁) (h₂ : IntSlot L A S "nl" z₂)
     {l₁ l₂ l₃ l₄ lg l : SrcPos}
     (hI : I (.expr (.src (orI (cmpI .ge (rdI "gf" l₁ l₂) (rdI "nl" l₃ l₄) lg) (dispCall sb ls la la' lc) l))
@@ -302,7 +306,7 @@ theorem fix938 (hF : FrB true L m₀' A S m₀) (hD : z₁ < z₂ → Disp L A m
         · simp [cmpNum, hle] at hz
         · omega
       rw [hM, hl]
-      exact ((hD hlt).callOp (sb := sb) (ls := ls) (lc := lc) (Q := Q) hS hIK hK (hpre hlt)).mono
+      exact ((hD hlt).callOp (sb := sb) (ls := ls) (lc := lc) (Q := Q) (hS hlt) hIK (hK hlt) (hpre hlt)).mono
         fun y ps M' log' ⟨hps, hw⟩ => ⟨hps, rfl, hw⟩)
     (fun _ _ _ _ _ _ h => by
       obtain ⟨hps, -, cs, -, -, hF'⟩ := h
@@ -327,9 +331,10 @@ theorem fix938 (hF : FrB true L m₀' A S m₀) (hD : z₁ < z₂ → Disp L A m
     · omega
 
 /-- **nauty.c:938's skip with no call facts**: at `nl ≤ gf` the condition is `1` at `m₀`, with
-no dispatch (the `tbl` field may be null), `CallOK` or callee precondition. -/
-theorem fix938_skip (hF : FrB true L m₀' A S m₀) (hS : OpenSpec L E I W u d b Pre (KPost R))
-    (hstk : Internal stk) (hc : NotAsm c) (hIK : IKeep I K) (hK : ∀ b, K b → b < m₀'.next)
+no dispatch (the `tbl` field may be null), `CallOK`, callee specification, protected-block bound
+or callee precondition. -/
+theorem fix938_skip (hF : FrB true L m₀' A S m₀)
+    (hstk : Internal stk) (hc : NotAsm c) (hIK : IKeep I K)
     (h₁ : IntSlot L A S "gf" z₁) (h₂ : IntSlot L A S "nl" z₂) (hle : z₂ ≤ z₁)
     {l₁ l₂ l₃ l₄ lg l : SrcPos}
     (hI : I (.expr (.src (orI (cmpI .ge (rdI "gf" l₁ l₂) (rdI "nl" l₃ l₄) lg) (dispCall sb ls la la' lc) l))
@@ -338,7 +343,9 @@ theorem fix938_skip (hF : FrB true L m₀' A S m₀) (hS : OpenSpec L E I W u d 
       Reach (openLTS L E) I W Q (.expr (.val (.int 1) fp) c k A stk m₀, log)) :
     Reach (openLTS L E) I W Q (.expr (.src (orI (cmpI .ge (rdI "gf" l₁ l₂) (rdI "nl" l₃ l₄) lg)
       (dispCall sb ls la la' lc) l)) c k A stk m₀, log) :=
-  fix938 (btbl := 0) (bg := 0) (za := 0) (sym := "") hF (fun hlt => absurd hle (by omega)) hS hstk hc hIK hK
+  fix938 (btbl := 0) (bg := 0) (za := 0) (sym := "") (u := 0) (d := default) (b := default)
+    (Pre := fun _ _ _ => True) (R := fun _ _ _ _ _ _ => True) hF (fun hlt => absurd hle (by omega))
+    (fun hlt => absurd hle (by omega)) hstk hc hIK (fun hlt => absurd hle (by omega))
     (fun hlt => absurd hle (by omega)) h₁ h₂ hI fun r fp M' log' hr hI' => by
       rcases hr with ⟨-, rfl, rfl, rfl, -⟩ | ⟨hlt, -⟩
       · exact h fp hI'
