@@ -244,6 +244,236 @@ theorem NRel.ptrAdd' (h : MRel E K M V) {p pv rv : Ptr} {k : Int} (hn : NRel K M
         exact ⟨_, .ambZero (isAlive_iff_aliveB.mpr ha₂), .inr ⟨b₁, b₂, i, s, rfl, hk, by simp⟩⟩
       · refine ⟨_, .ambUp hb (hal ▸ hav) (by omega) (by rw [← hsz]; omega), .inl (.inl (by simp))⟩
 
+/-! ### (vi) Pointer equality -/
+
+/-- Related normalised pointers have related locations: the same, or an
+ambiguity's against its upper block's start. -/
+theorem NRel.loc {p pv : Ptr} (hn : NRel K M p pv) :
+    p.loc = pv.loc ∨ ∃ b₁ b₂ i, p.loc = .amb b₁ b₂ i ∧ pv.loc = .blk b₂ 0 := by
+  rcases hn with rfl | ⟨b₁, b₂, i, s, rfl, rfl, -⟩
+  · exact .inl rfl
+  · exact .inr ⟨b₁, b₂, i, rfl, rfl⟩
+
+/-- Placements read related normalised pointers alike. -/
+theorem NRel.locOf {p pv : Ptr} (hn : NRel K M p pv) (pl : BlockId → Nat) :
+    locOf pl p.loc = locOf pl pv.loc := by
+  rcases hn.loc with e | ⟨b₁, b₂, i, e, ev⟩
+  · rw [e]
+  · rw [e, ev]; simp [Mem.locOf]
+
+theorem NRel.placeWith (hpl : ∀ pl, Placement M pl ↔ Placement V pl) {p pv q qv : Ptr} (hp : NRel K M p pv)
+    (hq : NRel K M q qv) {r : Bool} : M.PlaceWith p q r ↔ V.PlaceWith pv qv r := by
+  unfold Mem.PlaceWith
+  simp only [hp.locOf, hq.locOf]
+  exact ⟨fun ⟨pl, h₁, h₂⟩ => ⟨pl, (hpl pl).mp h₁, h₂⟩, fun ⟨pl, h₁, h₂⟩ => ⟨pl, (hpl pl).mpr h₁, h₂⟩⟩
+
+/-- Two block pointers into one block. -/
+def SameBlk (p q : Ptr) : Prop := ∃ b o₁ o₂ s₁ s₂, p = .blk b o₁ s₁ ∧ q = .blk b o₂ s₂
+
+/-- Related pointers into one block in `M` are into one block in the view. -/
+theorem NRel.sameBlk {p pv q qv : Ptr} (hp : NRel K M p pv) (hq : NRel K M q qv) (h : SameBlk p q) :
+    SameBlk pv qv := by
+  obtain ⟨b, o₁, o₂, s₁, s₂, rfl, rfl⟩ := h
+  rcases hp with rfl | ⟨_, _, _, _, hc, -⟩
+  · rcases hq with rfl | ⟨_, _, _, _, hc, -⟩
+    · exact ⟨b, o₁, o₂, s₁, s₂, rfl, rfl⟩
+    · cases hc
+  · cases hc
+
+theorem not_sameBlk {p q : Ptr} : (¬ SameBlk p q) ↔ ∀ b o₁ o₂ s₁ s₂, ¬ (p = .blk b o₁ s₁ ∧ q = .blk b o₂ s₂) := by
+  unfold SameBlk
+  constructor
+  · intro h b o₁ o₂ s₁ s₂ e; exact h ⟨b, o₁, o₂, s₁, s₂, e.1, e.2⟩
+  · rintro h ⟨b, o₁, o₂, s₁, s₂, e₁, e₂⟩; exact h b o₁ o₂ s₁ s₂ ⟨e₁, e₂⟩
+
+/-- The address of a block pointer. -/
+theorem ptrAddr_blk {m : Mem} {b : BlockId} {o : Nat} {s : PtrSub} {a : Nat} (h : m.ptrAddr (.blk b o s) = some a) :
+    ∃ ab, ∀ o' s', m.ptrAddr (.blk b o' s') = some (ab + o') := by
+  simp only [Mem.ptrAddr] at h ⊢
+  split at h
+  · rename_i blk _
+    split at h
+    · obtain ⟨ab, hab, -⟩ := Option.map_eq_some_iff.mp h
+      exact ⟨ab, fun _ _ => by simp [*]⟩
+    · cases h
+  · cases h
+
+/-- A placement reads two pointers into one block apart by their offsets. -/
+theorem locOf_blk (pl : BlockId → Nat) (b : BlockId) (o₁ o₂ : Nat) (s₁ s₂ : PtrSub) :
+    decide (locOf pl (Ptr.blk b o₁ s₁).loc = locOf pl (Ptr.blk b o₂ s₂).loc) = (o₁ == o₂) := by
+  simp only [Ptr.loc, Mem.locOf]; by_cases h : o₁ = o₂ <;> simp [h]
+
+/-- **(vi), real to view**: related normalised pointers compare equal
+alike. -/
+theorem NRel.ptrEq (h : MRel E K M V) (hpl : ∀ pl, Placement M pl ↔ Placement V pl)
+    (hex : ∃ pl, Placement M pl) {p pv q qv : Ptr} (hp : NRel K M p pv) (hq : NRel K M q qv) {r : Bool}
+    (he : M.PtrEq p q r) : V.PtrEq pv qv r := by
+  have hlp := hp.livePtr h; have hlq := hq.livePtr h
+  have hap := hp.ptrAddr h; have haq := hq.ptrAddr h
+  -- the view's pointers into one block: equality is by offsets
+  have hsb : ∀ b o₁ o₂ s₁ s₂, pv = .blk b o₁ s₁ → qv = .blk b o₂ s₂ → V.isAlive b → r = (o₁ == o₂) → V.PtrEq pv qv r :=
+    by rintro b o₁ o₂ s₁ s₂ rfl rfl ha rfl; exact .sameBlock ha
+  cases he with
+  | sameBlock ha =>
+    obtain ⟨b, o₁, o₂, s₁, s₂, e₁, e₂⟩ := hp.sameBlk hq ⟨_, _, _, _, _, rfl, rfl⟩
+    rcases hp with hp | ⟨_, _, _, _, hc, -⟩
+    · rcases hq with hq | ⟨_, _, _, _, hc, -⟩
+      · rw [← hp, ← hq]; exact .sameBlock ((h.isAlive _).mpr ha)
+      · cases hc
+    · cases hc
+  | known hl₁ hl₂ hnb ha₁ ha₂ =>
+    by_cases hs : SameBlk pv qv
+    · obtain ⟨b, o₁, o₂, s₁, s₂, e₁, e₂⟩ := hs
+      subst e₁; subst e₂
+      rw [hap] at ha₁; rw [haq] at ha₂
+      obtain ⟨ab, hab⟩ := ptrAddr_blk ha₁
+      rw [hab] at ha₁ ha₂; cases ha₁; cases ha₂
+      refine hsb b o₁ o₂ s₁ s₂ rfl rfl ((hlp.mp hl₁)) ?_
+      rw [Bool.eq_iff_iff]; simp
+    · exact .known (hlp.mp hl₁) (hlq.mp hl₂) (not_sameBlk.mp hs) (hap ▸ ha₁) (haq ▸ ha₂)
+  | unknownNe hl₁ hl₂ hnb hna hnm =>
+    by_cases hs : SameBlk pv qv
+    · obtain ⟨b, o₁, o₂, s₁, s₂, e₁, e₂⟩ := hs
+      subst e₁; subst e₂
+      refine hsb b o₁ o₂ s₁ s₂ rfl rfl (hlp.mp hl₁) ?_
+      obtain ⟨pl, hpl₀⟩ := hex
+      cases ho : o₁ == o₂
+      · rfl
+      · exact absurd ((hp.placeWith hpl hq).mpr ⟨pl, (hpl pl).mp hpl₀, by rw [locOf_blk, ho]⟩) hnm
+    · exact .unknownNe (hlp.mp hl₁) (hlq.mp hl₂) (not_sameBlk.mp hs) (by rwa [← hap, ← haq])
+        (fun hm => hnm ((hp.placeWith hpl hq).mpr hm))
+  | unknownMay hl₁ hl₂ hnb hna hm hw =>
+    by_cases hs : SameBlk pv qv
+    · obtain ⟨b, o₁, o₂, s₁, s₂, e₁, e₂⟩ := hs
+      subst e₁; subst e₂
+      refine hsb b o₁ o₂ s₁ s₂ rfl rfl (hlp.mp hl₁) ?_
+      obtain ⟨pl, -, hr⟩ := (hp.placeWith hpl hq).mp hw
+      rw [locOf_blk] at hr; exact hr.symm
+    · exact .unknownMay (hlp.mp hl₁) (hlq.mp hl₂) (not_sameBlk.mp hs) (by rwa [← hap, ← haq])
+        ((hp.placeWith hpl hq).mp hm) ((hp.placeWith hpl hq).mp hw)
+
+/-- Related normalised pointers into one block in `M` are the view's. -/
+theorem NRel.eq_of_blk {p pv : Ptr} (hp : NRel K M p pv) {b : BlockId} {o : Nat} {s : PtrSub}
+    (e : p = .blk b o s) : p = pv := by
+  rcases hp with hp | ⟨_, _, _, _, hc, -⟩
+  · exact hp
+  · rw [e] at hc; cases hc
+
+/-- **(vi), view to real**: the view's outcome of comparing related
+normalised pointers is a real one. -/
+theorem NRel.ptrEq' (h : MRel E K M V) (hpl : ∀ pl, Placement M pl ↔ Placement V pl)
+    (hex : ∃ pl, Placement M pl) {p pv q qv : Ptr} (hp : NRel K M p pv) (hq : NRel K M q qv) {r : Bool}
+    (he : V.PtrEq pv qv r) : M.PtrEq p q r := by
+  have hlp := hp.livePtr h; have hlq := hq.livePtr h
+  have hap := hp.ptrAddr h; have haq := hq.ptrAddr h
+  have hns : ¬ SameBlk pv qv → ∀ b o₁ o₂ s₁ s₂, ¬ (p = .blk b o₁ s₁ ∧ q = .blk b o₂ s₂) :=
+    fun hs => not_sameBlk.mp fun hb => hs (hp.sameBlk hq hb)
+  cases he with
+  | @sameBlock b o₁ o₂ s₁ s₂ ha =>
+    have hl₁ : M.LivePtr p := hlp.mpr ha
+    have hl₂ : M.LivePtr q := hlq.mpr ha
+    by_cases hs : SameBlk p q
+    · obtain ⟨b', o₁', o₂', s₁', s₂', e₁, e₂⟩ := hs
+      rw [hp.eq_of_blk e₁, hq.eq_of_blk e₂]; exact .sameBlock ((h.isAlive _).mp ha)
+    · have hnb := not_sameBlk.mp hs
+      by_cases hna : M.ptrAddr p = none ∨ M.ptrAddr q = none
+      · obtain ⟨pl, hpl₀⟩ := hex
+        by_cases ho : o₁ = o₂
+        · have hw : M.PlaceWith p q (o₁ == o₂) :=
+            (hp.placeWith hpl hq).mpr ⟨pl, (hpl pl).mp hpl₀, by rw [locOf_blk]⟩
+          have hm : M.MayAlias p q := by
+            have e : (o₁ == o₂) = true := by simp [ho]
+            unfold Mem.MayAlias; rwa [e] at hw
+          exact .unknownMay hl₁ hl₂ hnb hna hm hw
+        · have hnm : ¬ M.MayAlias p q := by
+            intro hm
+            obtain ⟨pl', -, hr⟩ := (hp.placeWith hpl hq).mp hm
+            rw [locOf_blk] at hr; simp [ho] at hr
+          have e : (o₁ == o₂) = false := by simp [ho]
+          rw [e]; exact .unknownNe hl₁ hl₂ hnb hna hnm
+      · obtain ⟨a₁, h₁⟩ : ∃ a₁, M.ptrAddr p = some a₁ := by
+          cases e : M.ptrAddr p with
+          | none => exact absurd (.inl e) hna
+          | some a => exact ⟨a, rfl⟩
+        obtain ⟨a₂, h₂⟩ : ∃ a₂, M.ptrAddr q = some a₂ := by
+          cases e : M.ptrAddr q with
+          | none => exact absurd (.inr e) hna
+          | some a => exact ⟨a, rfl⟩
+        rw [hap] at h₁; rw [haq] at h₂
+        obtain ⟨ab, hab⟩ := ptrAddr_blk h₁
+        have e₁ := (hab o₁ s₁).symm.trans h₁; have e₂ := (hab o₂ s₂).symm.trans h₂
+        cases e₁; cases e₂
+        have := Mem.PtrEq.known hl₁ hl₂ hnb (hap.trans (hab o₁ s₁)) (haq.trans (hab o₂ s₂))
+        have e : (ab + o₁ == ab + o₂) = (o₁ == o₂) := by rw [Bool.eq_iff_iff]; simp
+        rwa [e] at this
+  | known hl₁ hl₂ hnb ha₁ ha₂ =>
+    exact .known (hlp.mpr hl₁) (hlq.mpr hl₂) (hns (not_sameBlk.mpr hnb)) (hap ▸ ha₁) (haq ▸ ha₂)
+  | unknownNe hl₁ hl₂ hnb hna hnm =>
+    exact .unknownNe (hlp.mpr hl₁) (hlq.mpr hl₂) (hns (not_sameBlk.mpr hnb)) (by rwa [hap, haq])
+      (fun hm => hnm ((hp.placeWith hpl hq).mp hm))
+  | unknownMay hl₁ hl₂ hnb hna hm hw =>
+    exact .unknownMay (hlp.mpr hl₁) (hlq.mpr hl₂) (hns (not_sameBlk.mpr hnb)) (by rwa [hap, haq])
+      ((hp.placeWith hpl hq).mpr hm) ((hp.placeWith hpl hq).mpr hw)
+
+/-! ### The operations on related pointers, as `Red` applies them -/
+
+theorem ptrEq_live {m : Mem} {p q : Ptr} {r : Bool} (h : m.PtrEq p q r) : m.LivePtr p ∧ m.LivePtr q := by
+  cases h with
+  | sameBlock ha => exact ⟨ha, ha⟩
+  | known h₁ h₂ => exact ⟨h₁, h₂⟩
+  | unknownNe h₁ h₂ => exact ⟨h₁, h₂⟩
+  | unknownMay h₁ h₂ => exact ⟨h₁, h₂⟩
+
+/-- An ambiguity memory still reads as one has both candidates live. -/
+theorem norm_amb_alive {m : Mem} {x : Ptr} {b₁ b₂ i : Nat} {s : PtrSub} (h : m.norm x = .amb b₁ b₂ i s) :
+    m.aliveB b₂ = true := by
+  cases x with
+  | blk => cases h
+  | addr => cases h
+  | amb c₁ c₂ j t =>
+    simp only [Mem.norm] at h
+    split at h
+    · cases h
+    · cases h
+    · split at h
+      · split at h
+        · cases h; assumption
+        · cases h
+      · cases h
+
+/-- A pointer as memory reads it, with a sum, is live. -/
+theorem ptrAdd_live {m : Mem} {x r : Ptr} {k : Int} (h : m.PtrAdd (m.norm x) k r) : m.LivePtr (m.norm x) := by
+  generalize e : m.norm x = p at h
+  cases h with
+  | blk hb ha => exact ⟨_, hb, ha⟩
+  | ambZero ha => exact ha
+  | ambUp hb ha => exact ⟨_, hb, ha⟩
+  | ambDown => exact isAlive_iff_aliveB.mpr (norm_amb_alive e)
+
+/-- **(iv), real to view, as `Red.ptrAdd` applies it**. -/
+theorem MRel.ptrAdd_norm (h : MRel E K M V) {p pv r rv : Ptr} {k : Int} (hp : PRel E K M p pv)
+    (hr : M.PtrAdd (M.norm p) k r) (hrv : V.PtrAdd (V.norm pv) k rv) : PRel E K M r rv :=
+  (h.norm_rel hp (ptrAdd_live hrv)).ptrAdd h hr hrv
+
+/-- **(iv), view to real, as `Red.ptrAdd` applies it**. -/
+theorem MRel.ptrAdd_norm' (h : MRel E K M V) {p pv rv : Ptr} {k : Int} (hp : PRel E K M p pv)
+    (hrv : V.PtrAdd (V.norm pv) k rv) : ∃ r, M.PtrAdd (M.norm p) k r ∧ PRel E K M r rv :=
+  (h.norm_rel hp (ptrAdd_live hrv)).ptrAdd' h hrv
+
+/-- **(vi), real to view, as `Red.ptrEq` applies it**: given the view's
+comparison, the same outcome. -/
+theorem MRel.ptrEq_norm (h : MRel E K M V) (hpl : ∀ pl, Placement M pl ↔ Placement V pl)
+    (hex : ∃ pl, Placement M pl) {p pv q qv : Ptr} (hp : PRel E K M p pv) (hq : PRel E K M q qv) {r r' : Bool}
+    (hv : V.PtrEq (V.norm pv) (V.norm qv) r') (he : M.PtrEq (M.norm p) (M.norm q) r) :
+    V.PtrEq (V.norm pv) (V.norm qv) r :=
+  (h.norm_rel hp (ptrEq_live hv).1).ptrEq h hpl hex (h.norm_rel hq (ptrEq_live hv).2) he
+
+/-- **(vi), view to real, as `Red.ptrEq` applies it**. -/
+theorem MRel.ptrEq_norm' (h : MRel E K M V) (hpl : ∀ pl, Placement M pl ↔ Placement V pl)
+    (hex : ∃ pl, Placement M pl) {p pv q qv : Ptr} (hp : PRel E K M p pv) (hq : PRel E K M q qv) {r : Bool}
+    (hv : V.PtrEq (V.norm pv) (V.norm qv) r) : M.PtrEq (M.norm p) (M.norm q) r :=
+  (h.norm_rel hp (ptrEq_live hv).1).ptrEq' h hpl hex (h.norm_rel hq (ptrEq_live hv).2) hv
+
 end
 
 end VerifiedCC.Logic.VCG
