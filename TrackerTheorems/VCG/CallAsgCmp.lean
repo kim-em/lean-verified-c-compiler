@@ -65,7 +65,7 @@ call's facts after an earlier call: `CallOK.transport` moves them from the first
 a memory part depending only on the blocks below the frame's entry memory (`MemBelow`,
 `MemBelow.after`).
 
-naugraph.c:206-208 is `fix206` in `Examples/CallNest.lean`; its `D1`, nauty's
+naugraph.c:206-208 is `fix206G` in `Examples/CallNest.lean` (`fix206Next` its frontend shape); its `D1`, nauty's
 `(split1 = hint, ISELEMENT(active,split1))`, a comma with an assignment, is an operand by
 `OpReach.asgComma` (`CallComma.lean`).
 -/
