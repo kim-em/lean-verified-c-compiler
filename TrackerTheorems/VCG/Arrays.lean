@@ -127,7 +127,7 @@ theorem pv_globIdx {P : Program} {g : GlobalVar} {s : String} {el : QualType} {l
     (hgt : g.type = .mk (.array el len) q an) (hq : q.volatile = false) (hel : el.quals.volatile = false)
     (hrt : runtimeArray t.ty = false)
     (hd : decayExtent X.L X.act m (.mk (.var (.global s none)) t .lvalue l) = (0, al))
-    (hal : ∀ blk, m.blocks b = some blk → al ∣ blk.align)
+    (hal : ∀ blk, m.blocks b = some blk → BlkAligned blk al)
     (hi : pureVal X m i = some (k : Int)) (hk : k < N)
     (hint : intTy el = true) (hacc : accessOf X.L.target (X.L.enums X.act.unit) el = some (.int n sg, n)) :
     pureVal X m (.mk (.conv .lvalue (.mk (.deref (.mk (.ptrAdd (.mk (.conv .arrayDecay
@@ -150,7 +150,7 @@ theorem pv_globIdxI {P : Program} {g : GlobalVar} {s : String} {el : QualType} {
     (hgt : g.type = .mk (.array el len) q an) (hq : q.volatile = false) (hel : el.quals.volatile = false)
     (hrt : runtimeArray t.ty = false)
     (hd : decayExtent X.L X.act m (.mk (.var (.global s none)) t .lvalue l) = (0, al))
-    (hal : ∀ blk, m.blocks b = some blk → al ∣ blk.align)
+    (hal : ∀ blk, m.blocks b = some blk → BlkAligned blk al)
     (hi : pureVal X m i = some k) (h0 : 0 ≤ k) (hk : k < N)
     (hint : intTy el = true) (hacc : accessOf X.L.target (X.L.enums X.act.unit) el = some (.int n sg, n)) :
     pureVal X m (.mk (.conv .lvalue (.mk (.deref (.mk (.ptrAdd (.mk (.conv .arrayDecay

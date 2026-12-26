@@ -217,6 +217,27 @@ theorem addConsWith {m M : Mem} (h : KeepsH m M) (cs : List PlaceCon) :
       _ = { m with constraints := cs ++ M.constraints } := by rw [e]
       _ = _ := by rw [h.constraints]
 
+/-- **The same choices at both ends** (`Keeps.setChoice`). -/
+theorem setChoice {m M : Mem} (h : KeepsH m M) (f : Nat → Option Bool) :
+    KeepsH { m with ambChoice := f } { M with ambChoice := f } where
+  next_le := h.next_le
+  old := h.old
+  dead := h.dead
+  priv := h.priv
+  fresh := h.fresh
+  clock_le := h.clock_le
+  ambNext_le := h.ambNext_le
+  rest := by
+    have e := h.rest
+    calc keepRest { m with ambChoice := f } { M with ambChoice := f }
+        = { keepRest m M with ambChoice := f } := rfl
+      _ = _ := by rw [e]
+
+/-- The choices and their classes are kept. -/
+theorem choice {m M : Mem} (h : KeepsH m M) : M.ambChoice = m.ambChoice ∧ M.ambRep = m.ambRep :=
+  ⟨by have e := congrArg Mem.ambChoice h.rest; simpa [keepRest] using e,
+   by have e := congrArg Mem.ambRep h.rest; simpa [keepRest] using e⟩
+
 end KeepsH
 
 /-- **The link of a frame** (module documentation): `Keeps` with no heap
