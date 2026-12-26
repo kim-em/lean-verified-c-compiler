@@ -1,0 +1,62 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import TrackerTheorems.VCG.CallFrame
+import TrackerTheorems.VCG.Examples.ReachGcdH
+
+/-!
+# The frame across a call: its premise met by a real callee
+
+The call rules over the frame (`reach_vcg_callGStmt` and its twins) ask
+for the callee's postcondition to give `KeepsOn M M' bs cs`. `gcd`'s body,
+proved on the heap mode's frame (`gcdReachH`), returns with its caller's
+memory kept (`KeepsH`, `FrB.ret`), and `KeepsOn.of_keepsH` turns that into
+a `KeepsOn` with nothing written. So a `gcd` specification whose
+postcondition states it is proved by the body, and it meets `hPK`.
+
+The second example applies `reach_vcg_callGStmt` to such a callee: the
+continuation gets the frame back over the call's return memory.
+-/
+
+namespace VerifiedCC.Logic.VCG.Examples
+
+open VerifiedCC VerifiedCC.C VerifiedCC.Sem VerifiedCC.Logic LeanCFrontend LeanCFrontend.Ast TrackerTheorems.Gcdkr
+  TrackerTheorems.Run
+
+/-- `gcd`'s body proves a postcondition giving `KeepsOn` of its caller's
+memory, with nothing written. -/
+theorem gcdReachKeepsOn {L : Linked} {E : EnvSpec} {u : Nat} (hT : L.target = Target.x86_64_linux)
+    {I W Q : State × List Event → Prop} {K : BlockId → Prop} (hIK : IKeep I K) (x y : Nat) (hx : x < 2 ^ 64)
+    (hy : y < 2 ^ 64) (m : Mem) (log : List Event) (stk : List Frame) (hok : MemOK m) (hK : ∀ b, K b → b < m.next)
+    (hk : ∀ (k : Cont) m₂ (a' : Act), a'.fn = gDecl → KeepsOn m (m₂.freeAll k.scopes) [] [] →
+      MemOK (m₂.freeAll k.scopes) → I (.ret (.int (Nat.gcd x y : Nat)) k a' stk m₂, log) →
+      Reach (openLTS L E) I W Q (.ret (.int (Nat.gcd x y : Nat)) k a' stk m₂, log))
+    (hI : I (.stmt gBody.body (.endBlock (List.range' m.next 2) .stop) (gAct u m.next) stk (gEntry L u m x y), log)) :
+    Reach (openLTS L E) I W Q
+      (.stmt gBody.body (.endBlock (List.range' m.next 2) .stop) (gAct u m.next) stk (gEntry L u m x y), log) :=
+  gcdReachH hT hIK x y hx hy m log stk hok hK
+    (fun k m₂ a' ha hkp hok' hI' => hk k m₂ a' ha (KeepsOn.of_keepsH hkp) hok' hI') hI
+
+/-- `f(…);` of a callee whose postcondition gives `KeepsOn` (as `gcd`'s
+does): `hPK` holds by that conjunct, and the continuation has the frame
+over the return memory. -/
+example {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {log : List Event}
+    {u : Nat} {sym : String} {d : FunctionDecl} {b : FunctionBody} {fty : FunType} {bg : BlockId}
+    {es : Array Ast.Expr} {vs : List Val} {f : Ast.Expr} {gen : Bool} {ty : QualType} {cat : ValueCat} {l : SrcPos}
+    {k : Cont} {stk : List Frame} {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem}
+    {Pre : List Event → List Val → Mem → Prop} {R : List Event → List Val → Mem → Val → List Event → Mem → Prop}
+    (hF : FrB true L m₀ A S M)
+    (hS : OpenSpec L E I W u d b Pre fun log vs m w log' M' => KeepsOn m M' [] [] ∧ R log vs m w log' M')
+    (hstk : Internal stk) (hk : CallOK L A u sym d b fty bg es vs M) (hIK : IKeep I K) (hK : ∀ b, K b → b < m₀.next)
+    (hI : I (.stmt (.expr (callGE f es fty gen ty cat l)) k A stk M, log)) (hpre : Pre log vs M)
+    (hsc : ∀ w log' M', R log vs M w log' M' → ScalarVal w)
+    (hfs : FnG ⟨L, A⟩ M bg f (.src f)) (hv : argVals ⟨L, A⟩ M es.toList = some vs)
+    (h : ∀ w log' M', R log vs M w log' M' → ∀ cs, FrB true L (overlay m₀ M' [] cs) A (forget S []) M' →
+      I (.stmt .null k A stk M', log') → Reach (openLTS L E) I W Q (.stmt .null k A stk M', log')) :
+    Reach (openLTS L E) I W Q (.stmt (.expr (callGE f es fty gen ty cat l)) k A stk M, log) :=
+  reach_vcg_callGStmt hF hS hstk hk hIK hK hI hpre (fun w log' M' hpo => hsc w log' M' hpo.2) hfs hv
+    (bs := []) (fun _ _ _ hpo => ⟨[], hpo.1⟩)
+    fun w log' M' _ hpo _ hF' hI' => h w log' M' hpo.2 _ hF' hI'
+
+end VerifiedCC.Logic.VCG.Examples

@@ -1,0 +1,281 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import TrackerTheorems.Logic.KeepsOn
+import TrackerTheorems.VCG.FrameStore
+import TrackerTheorems.VCG.CallStmt
+
+/-!
+# The frame across an internal call
+
+A call's effect on the caller's memory is `KeepsOn M M' bs cs`
+(`Logic/KeepsOn.lean`, v16's `CallFrame`): only the blocks `bs` are
+written, and those stay the same objects; the new blocks are the
+environment's heap or dead and private. After such a call the caller's
+frame holds again (`FrB.overwrite`): its ghost memories are overlaid with
+the written blocks (`overlay`), and the slots whose block was written
+forget their values (`forget`). This is stated only at `FrB true`, the
+heap mode, since a `Keeps` link (`FrB false`) cannot take a callee's live
+heap blocks. Every caller of a callee that may call `malloc` is at the
+heap mode.
+
+The statement rules over the frame (`reach_vcg_callGStmt`,
+`reach_vcg_retCallG`, `reach_vcg_initCallG`) are `CallStmt.lean`'s rules
+with the frame carried. Their premise `hPK` asks for the callee's
+postcondition to give a `KeepsOn` for the blocks `bs` the call may write,
+for some constraints (v16's `ChangesOnly m M bs` is `∃ cs, CallFrame m M bs cs`).
+Each continuation gets the postcondition, the `KeepsOn` and the frame
+again, the slots of the blocks `bs` forgotten. A callee proves its `KeepsOn` from its own frame's return
+(`FrB.ret` at the heap mode gives `KeepsH`; `KeepsOn.of_keepsH`).
+-/
+
+namespace VerifiedCC.Logic
+
+open VerifiedCC.C
+
+/-- **A call that writes no block of its caller**: its frame's return
+(`KeepsH`) is a `KeepsOn` with nothing written. -/
+theorem KeepsOn.of_keepsH {m M : Mem} (h : KeepsH m M) : KeepsOn m M [] [] where
+  next_le := h.next_le
+  old b hb _ := h.old b hb
+  shape _ hb := by cases hb
+  dead := h.dead
+  priv := h.priv
+  fresh := h.fresh
+  clock_le := h.clock_le
+  ambNext_le := h.ambNext_le
+  choice i v hv := by rw [h.choice.1]; exact hv
+  cons := by
+    have e := congrArg Mem.constraints h.rest; simp only [keepRest] at e; simp [e]
+  rest := by
+    have e := h.rest
+    have hc := congrArg Mem.constraints e
+    have ha := congrArg Mem.ambChoice e
+    cases m; cases M
+    simp only [keepRest, callRest, Mem.mk.injEq] at e hc ha ⊢
+    simp_all
+
+/-- A call that keeps every block (`Keeps`) writes none. -/
+theorem KeepsOn.of_keeps {m M : Mem} (h : Keeps m M) : KeepsOn m M [] [] :=
+  KeepsOn.of_keepsH (KeepsH.of_keeps h)
+
+end VerifiedCC.Logic
+
+namespace VerifiedCC.Logic.VCG
+
+open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Sem VerifiedCC.Logic LeanCFrontend LeanCFrontend.Ast
+  TrackerTheorems.Run
+
+variable {L : Linked} {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem}
+
+/-! ### Slots that forget -/
+
+/-- The slot `s`, its value forgotten if its block is in `bs`. -/
+def forgetSlot (bs : List BlockId) (s : Slot) : Slot := if s.b ∈ bs then { s with v := .undef } else s
+
+/-- **The slots whose block is in `bs`, their values forgotten.** -/
+def forget (S : List Scope) (bs : List BlockId) : List Scope :=
+  S.map fun sc => { sc with σ := sc.σ.map (forgetSlot bs) }
+
+@[simp] theorem forgetSlot_b (bs : List BlockId) (s : Slot) : (forgetSlot bs s).b = s.b := by
+  unfold forgetSlot; split <;> rfl
+@[simp] theorem forgetSlot_x (bs : List BlockId) (s : Slot) : (forgetSlot bs s).x = s.x := by
+  unfold forgetSlot; split <;> rfl
+@[simp] theorem forgetSlot_lay (bs : List BlockId) (s : Slot) : (forgetSlot bs s).lay = s.lay := by
+  unfold forgetSlot; split <;> rfl
+
+theorem flat_forget (S : List Scope) (bs : List BlockId) : flat (forget S bs) = (flat S).map (forgetSlot bs) := by
+  induction S with
+  | nil => rfl
+  | cons sc S ih => simp only [forget, flat, List.map_cons, List.flatMap_cons, List.map_append] at ih ⊢; rw [ih]
+
+theorem bounds_forget (S : List Scope) (bs : List BlockId) : bounds (forget S bs) = bounds S := by
+  simp [bounds, forget, Function.comp_def]
+
+theorem look_forget (S : List Scope) (bs : List BlockId) (x : String) :
+    look (forget S bs) x = (look S x).map (forgetSlot bs) := by
+  simp only [look, lookL, flat_forget, List.find?_map]
+  congr 2
+  funext s; simp
+
+/-! ### Slots after a call -/
+
+/-- A slot's cell facts with its value forgotten. -/
+theorem SVOK.toUndef {M : Mem} {b : BlockId} {l : Lay} {v : SV} (h : SVOK M b l v) : SVOK M b l .undef := by
+  cases l with
+  | int n sg al => exact h.cellAt
+  | ptr => exact h.slotAt
+  | obj n al => exact h.objCell
+
+theorem SVOK.block {M : Mem} {b : BlockId} {l : Lay} {v : SV} (h : SVOK M b l v) : ∃ blk, M.blocks b = some blk := by
+  have h := h.toUndef
+  cases l with
+  | int n sg al => obtain ⟨blk, hb, -⟩ := (show CellAt M b n al from h); exact ⟨blk, hb⟩
+  | ptr => obtain ⟨blk, hb, -⟩ := (show SlotAt M b 0 8 8 from h); exact ⟨blk, hb⟩
+  | obj n al => obtain ⟨blk, hb, -⟩ := (show CellAt M b n al from h); exact ⟨blk, hb⟩
+
+/-- **A slot's cell after a call that wrote its block**: the block, not
+the environment's heap, stays the same object, alive as it was, so the
+slot's cell holds with its value forgotten. -/
+theorem SVOK.shapeUndef {M M' : Mem} {b : BlockId} {l : Lay} {v : SV} (h : SVOK M b l v)
+    (hsh : ∀ blk, M.blocks b = some blk → blk.shared = false) (hs : BlkShape (M.blocks b) (M'.blocks b)) :
+    SVOK M' b l .undef := by
+  obtain ⟨o, ho⟩ := h.block
+  rw [ho] at hs
+  obtain ⟨blk, hb, hsz, hal, hshr, -, had, hk, -, -, hty, hl⟩ := hs
+  have hli : blk.alive = o.alive := by
+    rcases hl with ⟨ha, -⟩ | ⟨⟨-, hh, -⟩, -⟩
+    · exact ha
+    · rw [hsh o ho] at hh; cases hh
+  have h := h.toUndef
+  cases l with
+  | int n sg al =>
+    obtain ⟨o', ho', hc⟩ := (show CellAt M b n al from h); rw [ho] at ho'; cases ho'
+    refine ⟨blk, hb, ?_⟩
+    simpa only [CellOK, BlkAligned, blockVolFree, blockConstFree, hsz, hal, had, hk, hty, hli] using hc
+  | obj n al =>
+    obtain ⟨o', ho', hc⟩ := (show CellAt M b n al from h); rw [ho] at ho'; cases ho'
+    refine ⟨blk, hb, ?_⟩
+    simpa only [CellOK, BlkAligned, blockVolFree, blockConstFree, hsz, hal, had, hk, hty, hli] using hc
+  | ptr =>
+    obtain ⟨o', ho', hr, hw⟩ := (show SlotAt M b 0 8 8 from h); rw [ho] at ho'; cases ho'
+    refine ⟨blk, hb, ?_, ?_⟩
+    · simpa only [ReadOK, Block.isObject, BlkAligned, blockVolFree, hsz, hal, had, hk, hty, hli] using hr
+    · simpa only [Block.WritableBytes, Block.WritableAt, Block.isWritable, Block.ConstAt, hsz, hk, hty] using hw
+
+/-! ### The frame after a call -/
+
+/-- **A call's chain**: each ghost memory overlaid, the last memory the
+call's return memory. -/
+theorem ChainB.overwrite {m M M' : Mem} {sc : List (BlockId × Nat)} {bs : List BlockId} {cs : List PlaceCon}
+    (h : ChainB true m sc M) (hC : KeepsOn M M' bs cs) : ChainB true (overlay m M' bs cs) sc M' := by
+  induction h with
+  | top hk => exact .top (KeepsB.true_iff.mpr (KeepsH.overwriteTop (KeepsB.true_iff.mp hk) hC))
+  | @push m P E M k sc hk hp hal hc ih =>
+    have hle := hc.next_le
+    have hPM : ∀ b, b < P.next → M.blocks b = P.blocks b := fun b hb => by
+      rw [hc.blocks_lt (by have := hp.next; bomega), hp.old b hb]
+    have hpo := Pushed.overwrite hp hC hle (fun b hb => hc.blocks_lt hb)
+    exact ChainB.push (P := overlay P M' bs cs) (KeepsB.true_iff.mpr (KeepsH.overwrite (KeepsB.true_iff.mp hk) hC
+        (by have := hp.next; bomega) hPM)) hpo.1
+      (fun b h1 h2 => hpo.2 b h1 h2 (hal b h1 h2)) (ih hC)
+
+/-- **A slot after a call**: its cell holds, its value forgotten if the
+call wrote its block. -/
+theorem FrB.slot_overwrite (hF : FrB true L m₀ A S M) {M' : Mem} {bs : List BlockId} {cs : List PlaceCon}
+    (hC : KeepsOn M M' bs cs) {s : Slot} (hs : s ∈ flat S) : SVOK M' s.b s.lay (forgetSlot bs s).v := by
+  have hOK := hF.base.slots s hs
+  obtain ⟨o, ho⟩ := hOK.val.block
+  have hlt : s.b < M.next := Nat.lt_of_not_le fun hge => by
+    rw [hF.base.chain.fresh s.b hge] at ho; cases ho
+  by_cases hm : s.b ∈ bs
+  · simp only [forgetSlot, hm, ↓reduceIte]
+    obtain ⟨c, k, hck, h1, h2⟩ := hF.base.live s hs
+    exact hOK.val.shapeUndef (hF.base.chain.live hck h1 h2).2 (hC.shape s.b hm hlt)
+  · simp only [forgetSlot, hm, ↓reduceIte]
+    exact hOK.val.of_blocks (hC.old s.b hlt hm)
+
+/-- **The frame after a call** (module documentation), at the heap mode
+only. -/
+theorem FrB.overwrite (hF : FrB true L m₀ A S M) {M' : Mem} {bs : List BlockId} {cs : List PlaceCon}
+    (hC : KeepsOn M M' bs cs) (hok : MemOK M') : FrB true L (overlay m₀ M' bs cs) A (forget S bs) M' := by
+  refine ⟨⟨hok, ?_, ?_, ?_, ?_⟩, ?_⟩
+  · rw [bounds_forget]; exact hF.base.chain.overwrite hC
+  · intro s' hs'
+    rw [flat_forget] at hs'
+    obtain ⟨s, hs, rfl⟩ := List.mem_map.mp hs'
+    have hOK := hF.base.slots s hs
+    refine ⟨by simpa using hOK.loc, by simpa using hOK.vol, ?_⟩
+    simpa using hF.slot_overwrite hC hs
+  · intro s' hs'
+    rw [flat_forget] at hs'
+    obtain ⟨s, hs, rfl⟩ := List.mem_map.mp hs'
+    simpa [bounds_forget] using hF.base.live s hs
+  · rw [flat_forget, List.map_map]
+    have : Slot.b ∘ forgetSlot bs = Slot.b := funext fun s => forgetSlot_b bs s
+    rw [this]; exact hF.base.nodup
+  · intro sc hsc x hx
+    obtain ⟨sc₀, hsc₀, rfl⟩ := List.mem_map.mp hsc
+    obtain ⟨y, hy, rfl⟩ := List.mem_map.mp hx
+    simpa using hF.within sc₀ hsc₀ y hy
+
+/-! ### The statements of a call over the frame -/
+
+section
+variable {E : EnvSpec} {log : List Event} {u : Nat} {sym : String}
+  {d : FunctionDecl} {b : FunctionBody} {fty : FunType} {bg : BlockId} {es : Array Ast.Expr} {vs : List Val}
+  {f : Ast.Expr} {gen : Bool} {ty : QualType} {cat : ValueCat} {l : SrcPos} {k : Cont} {stk : List Frame}
+  {I W Q : State × List Event → Prop} {K : BlockId → Prop} {Pre : List Event → List Val → Mem → Prop}
+  {Post : List Event → List Val → Mem → Val → List Event → Mem → Prop}
+
+/-- **`f(…);` over the frame** (`reach_callGStmt`), `f`'s postcondition
+giving its effect on the caller's memory (`hPK`). -/
+theorem reach_vcg_callGStmt (hF : FrB true L m₀ A S M) (hS : OpenSpec L E I W u d b Pre Post) (hstk : Internal stk)
+    (hk : CallOK L A u sym d b fty bg es vs M) (hIK : IKeep I K) (hK : ∀ b, K b → b < m₀.next)
+    (hI : I (.stmt (.expr (callGE f es fty gen ty cat l)) k A stk M, log))
+    (hpre : Pre log vs M) (hsc : ∀ w log' M', Post log vs M w log' M' → ScalarVal w)
+    (hfs : FnG ⟨L, A⟩ M bg f (.src f)) (hv : argVals ⟨L, A⟩ M es.toList = some vs)
+    {bs : List BlockId} (hPK : ∀ w log' M', Post log vs M w log' M' → ∃ cs, KeepsOn M M' bs cs)
+    (h : ∀ w log' M' cs, Post log vs M w log' M' → KeepsOn M M' bs cs →
+      FrB true L (overlay m₀ M' bs cs) A (forget S bs) M' → I (.stmt .null k A stk M', log') →
+      Reach (openLTS L E) I W Q (.stmt .null k A stk M', log')) :
+    Reach (openLTS L E) I W Q (.stmt (.expr (callGE f es fty gen ty cat l)) k A stk M, log) :=
+  reach_callGStmt hS hstk hk hIK (fun b hb => Nat.lt_of_lt_of_le (hK b hb) hF.base.chain.next_le) hI hpre hsc hfs hv
+    fun w log' M' hpo hok hI' => by
+      obtain ⟨cs, hC⟩ := hPK w log' M' hpo
+      exact h w log' M' cs hpo hC (hF.overwrite hC hok) hI'
+
+/-- **`return f(…);` over the frame** (`reach_retCallG`). -/
+theorem reach_vcg_retCallG (hF : FrB true L m₀ A S M) (hS : OpenSpec L E I W u d b Pre Post) (hstk : Internal stk)
+    (hk : CallOK L A u sym d b fty bg es vs M) (hIK : IKeep I K) (hK : ∀ b, K b → b < m₀.next)
+    (hI : I (.stmt (.ret (some (callGE f es fty gen ty cat l))) k A stk M, log))
+    (hpre : Pre log vs M) (hint : ∀ w log' M', Post log vs M w log' M' → ∃ z : Int, w = .int z)
+    (hfs : FnG ⟨L, A⟩ M bg f (.src f)) (hv : argVals ⟨L, A⟩ M es.toList = some vs)
+    {bs : List BlockId} (hPK : ∀ w log' M', Post log vs M w log' M' → ∃ cs, KeepsOn M M' bs cs)
+    (h : ∀ (z : Int) log' M' cs, Post log vs M (.int z) log' M' → KeepsOn M M' bs cs →
+      FrB true L (overlay m₀ M' bs cs) A (forget S bs) M' → I (.ret (.int z) k A stk M', log') →
+      Reach (openLTS L E) I W Q (.ret (.int z) k A stk M', log')) :
+    Reach (openLTS L E) I W Q (.stmt (.ret (some (callGE f es fty gen ty cat l))) k A stk M, log) :=
+  reach_retCallG hS hstk hk hIK (fun b hb => Nat.lt_of_lt_of_le (hK b hb) hF.base.chain.next_le) hI hpre hint hfs hv
+    fun z log' M' hpo hok hI' => by
+      obtain ⟨cs, hC⟩ := hPK _ log' M' hpo
+      exact h z log' M' cs hpo hC (hF.overwrite hC hok) hI'
+
+/-- **`T x = f(…);` over the frame** (`reach_initCallG`), `x` an integer
+slot: after the call the slot holds the value returned, wrapped to its
+type, the other slots whose block the call wrote forgotten. -/
+theorem reach_vcg_initCallG (hF : FrB true L m₀ A S M) {x : String} {s : Slot} (hl : look S x = some s)
+    {n : Nat} {sg : Bool} {al : Nat} (hlay : s.lay = .int n sg al) (hd : IntDecl L A x n sg al)
+    (hS : OpenSpec L E I W u d b Pre Post) (hstk : Internal stk)
+    (hk : CallOK L A u sym d b fty bg es vs M) (hIK : IKeep I K) (hK : ∀ b, K b → b < m₀.next)
+    (hI : I (.stmt (.init x #[.store #[] (callGE f es fty gen ty cat l)]) k A stk M, log))
+    (hpre : Pre log vs M) (hint : ∀ w log' M', Post log vs M w log' M' → ∃ z : Int, w = .int z)
+    (hfs : FnG ⟨L, A⟩ M bg f (.src f)) (hv : argVals ⟨L, A⟩ M es.toList = some vs)
+    {bs : List BlockId} (hPK : ∀ w log' M', Post log vs M w log' M' → ∃ cs, KeepsOn M M' bs cs)
+    (h : ∀ (z : Int) log' M' cs, Post log vs M (.int z) log' M' → KeepsOn M M' bs cs →
+      FrB true L (overlay m₀ M' bs cs) A (upd (forget S bs) x (.int (wrapInt sg n z))) (storeMem M' s.b n z) →
+      I (.stmt .null k A stk (storeMem M' s.b n z), log') →
+      Reach (openLTS L E) I W Q (.stmt .null k A stk (storeMem M' s.b n z), log')) :
+    Reach (openLTS L E) I W Q (.stmt (.init x #[.store #[] (callGE f es fty gen ty cat l)]) k A stk M, log) := by
+  have hnk := hF.notK hK hl
+  obtain ⟨hs, hx⟩ := lookL_mem hl
+  have hOK := hF.base.slots s hs
+  obtain ⟨lv, hlv, hc, hbf, hacc, hvol, -⟩ := hd.lv
+  refine reach_initCallG hS hstk hk hIK (fun b hb => Nat.lt_of_lt_of_le (hK b hb) hF.base.chain.next_le) hnk hI
+    hpre hint hfs hv (hx ▸ hOK.loc) hlv hc hbf hacc hvol ?_ ?_
+  · intro w log' M' hpo
+    obtain ⟨cs, hC⟩ := hPK w log' M' hpo
+    have := hF.slot_overwrite hC hs
+    rw [hlay] at this
+    exact this.cellAt.readAt
+  · intro z log' M' hpo hok hI'
+    obtain ⟨cs, hC⟩ := hPK _ log' M' hpo
+    have hl' : look (forget S bs) x = some (forgetSlot bs s) := by rw [look_forget, hl]; rfl
+    have := (hF.overwrite hC hok).store hl' (show (forgetSlot bs s).lay = .int n sg al by simpa using hlay) z
+    simp only [forgetSlot_b] at this
+    exact h z log' M' cs hpo hC this hI'
+
+end
+
+end VerifiedCC.Logic.VCG

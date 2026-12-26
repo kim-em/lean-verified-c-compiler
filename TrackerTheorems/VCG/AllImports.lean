@@ -32,6 +32,7 @@ import TrackerTheorems.VCG.Examples.ReachGcd
 import TrackerTheorems.VCG.Examples.ReachGcdH
 import TrackerTheorems.VCG.Examples.ReachMember
 import TrackerTheorems.VCG.Examples.ReachStore
+import TrackerTheorems.VCG.Examples.CallFrame
 import TrackerTheorems.VCG.Examples.ReachTypedef
 import TrackerTheorems.VCG.Examples.Wrap
 import TrackerTheorems.VCG.FirstBit
@@ -54,6 +55,7 @@ import TrackerTheorems.VCG.ReachIncIdx
 import TrackerTheorems.VCG.ReachIncStmt
 import TrackerTheorems.VCG.ReachMember
 import TrackerTheorems.VCG.ReachStore
+import TrackerTheorems.VCG.CallFrame
 import TrackerTheorems.VCG.ReachInitAgg
 import TrackerTheorems.VCG.ReachPtrStmt
 import TrackerTheorems.VCG.ReachPtrCompound

@@ -462,6 +462,8 @@ import TrackerTheorems.VCG.ReachPtrStmt
 import TrackerTheorems.VCG.FrameStore
 import TrackerTheorems.VCG.ReachMember
 import TrackerTheorems.VCG.ReachStore
+import TrackerTheorems.Logic.KeepsOn
+import TrackerTheorems.VCG.CallFrame
 import TrackerTheorems.VCG.ReachPtrCompound
 import TrackerTheorems.VCG.Examples.PtrCompound
 import TrackerTheorems.VCG.AllImports

@@ -79,7 +79,9 @@ theorem overlay_blocks_of_mem {b : BlockId} (hb : b ∈ bs) (hlt : b < m.next) :
 
 theorem overlay_blocks_of_not {b : BlockId} (h : ¬ (b ∈ bs ∧ b < m.next)) :
     (overlay m M' bs cs).blocks b = m.blocks b := by
-  simp only [overlay]; rw [if_neg h]
+  simp only [overlay]; split
+  · exact absurd ‹_› h
+  · rfl
 
 end overlay
 
