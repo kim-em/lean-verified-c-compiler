@@ -131,15 +131,15 @@ the activations compared after removing `bindFrom` on both sides. A
   `a ≠ b`, its reverse.
 * The target (`c_tgt`, in `c_side`, `c_val` and `c_arith`): the
   hypotheses `L.target = T` and `T = L.target` (head `Eq`, one side
-  `Linked.target L`, the other not a `Linked.target`), every one, and
-  through one hypothesis `K.target = L.target` (either orientation) the
-  fact `L.target = T` from `K.target = T` (and the other way). Of a
-  link's facts, one is its representative `L.target = R` (the first with
-  a closed `R`, no free variable, if any; else the first), rewritten
-  with; each other fact `L.target = U` with `U` open gives the rewrite
-  `U = R`, and its other closed ones are not used. `c_tgt` only rewrites; its callers then normalise (`c_norm` and
-  the width lemmas in `c_side` and `c_arith`, the value check in
-  `c_val`). Two steps of link equations are not covered.
+  `Linked.target L`, the other not a `Linked.target`), and through one
+  hypothesis `K.target = L.target` (either orientation) the fact
+  `L.target = T` from `K.target = T` (and the other way), rewritten with.
+  Covered: a closed `T` (a `Target` constructor), and an open `T` (a
+  variable or other term) only as the sole fact of its link (directly or
+  through one link equation). A link with several facts of which one is
+  open, and two steps of link equations, are not covered. `c_tgt` only
+  rewrites; its callers then normalise (`c_norm` and the width lemmas in
+  `c_side` and `c_arith`, the value check in `c_val`).
 * `c_arith`, a goal decided by `omega` (or `bomega`, or `split` then
   `omega`) after `simp only` over the target, `Fits`, `FitsSigned`,
   `cmpNum` and numeral reduction. It keeps the hypotheses whose type is,
