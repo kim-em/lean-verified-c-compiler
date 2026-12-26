@@ -854,4 +854,274 @@ theorem reach_allocPost {E : EnvSpec} {I W Q : State × List Event → Prop} {K 
     obtain ⟨fn, args, fty', gen', ty', kids, y, e', hp, -⟩ := callStep_call hcs
     exact (hP'.allInert hlv hnl hvd htC hnf hnf' hd).noCall hp
 
+/-! ### Before the call: the steps -/
+
+section
+variable {L : Linked} {a : Act} {m : Mem} {S : ANS} {bg bx : BlockId} {vs : List Val}
+
+theorem CallG.plug_call {k y k' : RExpr} {fn args fty' gen' ty' kids}
+    (h : CallG ⟨L, a⟩ m S.f S.es S.fty S.gen S.tyg S.catg S.lg bg k)
+    (hp : Plug k (.op (.call fn args fty' gen') ty' kids) y k') : k' = y := by
+  cases h with
+  | src => cases (plug_src hp).1
+  | @op kf kas hf ha =>
+    rcases plug_op hp with ⟨-, rfl⟩ | ⟨i, k₁, k₁', hk, hp₁, -⟩
+    · rfl
+    · cases i with
+      | zero => simp at hk; subst hk; exact (hf.not_plug_call hp₁).elim
+      | succ i =>
+        simp at hk
+        obtain ⟨e, -, hpe⟩ := ha.get hk
+        obtain ⟨e₀, he₀, -⟩ := plug_PE hp₁ hpe; cases he₀
+
+theorem CPre.not_done {k : RExpr} (h : CPre ⟨L, a⟩ m S bg k) : k.done = none := by cases h <;> rfl
+
+theorem CPre.not_pend {k : RExpr} (h : CPre ⟨L, a⟩ m S bg k) : ∀ st e, k ≠ .pend st e := by
+  intro st e he; cases h <;> cases he
+
+theorem CPre.reads {k : RExpr} (h : CPre ⟨L, a⟩ m S bg k) : Reads k.touched := by
+  cases h with
+  | src => exact reads_nil
+  | node hG => simpa [RExpr.touched, touchedList] using hG.reads
+
+theorem CPre.rmwOpen {k : RExpr} (h : CPre ⟨L, a⟩ m S bg k) : k.rmwOpen = false := by
+  cases h with
+  | src => rfl
+  | node hG => simp [RExpr.rmwOpen, heldRead, rmwOpenList, hG.rmwOpen]
+
+theorem CPre.redexes {k : RExpr} (h : CPre ⟨L, a⟩ m S bg k) (hvd : fromVoidPtr S.tyg.ty = true)
+    (htC : ∃ t, S.tC.ty = .pointer t) : Redexes L a m k := by
+  cases h with
+  | src => exact .src (by intros; simp)
+  | node hG =>
+    refine .op (.inl (inert_pconv hvd htC (fun st e he => by cases hG <;> cases he)
+      (fun v fp he => by cases hG <;> cases he) (fun p fp he => by cases hG <;> cases he))) fun k hk => ?_
+    simp at hk; subst hk; exact hG.redexes
+
+theorem CPre.plug_call {k y k' : RExpr} {fn args fty' gen' ty' kids} (h : CPre ⟨L, a⟩ m S bg k)
+    (hp : Plug k (.op (.call fn args fty' gen') ty' kids) y k') : k' = .op S.nC S.tC [y] := by
+  cases h with
+  | src => cases (plug_src hp).1
+  | node hG =>
+    rcases plug_single hp with ⟨he, -⟩ | ⟨k₁, hp₁, rfl⟩
+    · cases he
+    · rw [CallG.plug_call hG hp₁]
+
+theorem CPre.pos {k : RExpr} (h : CPre ⟨L, a⟩ m S bg k) (hv : argVals ⟨L, a⟩ m S.es.toList = some vs) :
+    ReadyAt S.f S.es S.fty S.gen S.tyg bg vs k := by
+  intro fn args fty' gen' ty' kids y e' hp hkd
+  cases h with
+  | src => cases (plug_src hp).1
+  | node hG =>
+    rcases plug_single hp with ⟨he, -⟩ | ⟨k₁, hp₁, -⟩
+    · cases he
+    · obtain ⟨-, fpf, kas, hrf, hav, rfl⟩ := hG.call_pos hv hp₁ hkd
+      rcases readyG_plug hav hp₁ with ⟨he, -⟩ | ⟨_, _, he⟩
+      · exact ⟨fpf, kas, hrf, hav, he⟩
+      · cases he
+
+theorem CPre.progress {k : RExpr} (h : CPre ⟨L, a⟩ m S bg k) (hv : argVals ⟨L, a⟩ m S.es.toList = some vs) :
+    (∃ r₀ x k', Plug k r₀ x k' ∧ r₀.isBuiltin = false ∧ Red ⟨L, a⟩ r₀ m x m) ∨
+      ∃ fpf kas y k', Reads fpf ∧ ArgVals kas vs ∧ Plug k (readyG S.f S.es S.fty S.gen S.tyg bg fpf kas) y k' := by
+  cases h with
+  | src => exact .inl ⟨_, _, _, .here, rfl, .unfold rfl⟩
+  | node hG =>
+    rcases hG.progress hv with ⟨r₀, y, k', hp, hb, hr⟩ | ⟨fpf, kas, hrf, hav, rfl⟩
+    · exact .inl ⟨_, _, _, .kid (i := 0) rfl hp, hb, hr⟩
+    · exact .inr ⟨fpf, kas, .hole [], _, hrf, hav, .kid (i := 0) rfl .here⟩
+
+theorem CPre.step {k r₀ x k' : RExpr} {m' : Mem} (h : CPre ⟨L, a⟩ m S bg k) (hfs : FnG ⟨L, a⟩ m bg S.f (.src S.f))
+    (hv : argVals ⟨L, a⟩ m S.es.toList = some vs) (hp : Plug k r₀ x k') (hin : Inert L a m r₀)
+    (hred : Red ⟨L, a⟩ r₀ m x m') : m' = m ∧ CPre ⟨L, a⟩ m S bg k' ∧ μ k' < μ k := by
+  cases h with
+  | src =>
+    obtain ⟨rfl, rfl⟩ := plug_src hp
+    cases hred with
+    | unfold hk' =>
+      simp [kidsOf] at hk'; subst hk'
+      exact ⟨rfl, .node .src, by simp [μ, μl, esz]⟩
+    | vmUnfold hk' => simp [vmKids] at hk'
+  | node hG =>
+    rcases plug_single hp with ⟨rfl, rfl⟩ | ⟨k₁, hp₁, rfl⟩
+    · exact (not_red_pconv hG.done (fun st e he => by cases hG <;> cases he) hred).elim
+    · obtain ⟨rfl, hG', hlt⟩ := hG.step hfs hv hp₁ hin hred
+      exact ⟨rfl, .node hG', by simp only [μ, μl] at hlt ⊢; omega⟩
+
+end
+
+section
+variable {L : Linked} {a : Act} {m : Mem} {S : ANS} {bg bx : BlockId} {vs : List Val} {al : Nat}
+
+theorem APre.not_done {k : RExpr} (h : APre ⟨L, a⟩ m S bg k) : k.done = none := by cases h <;> rfl
+
+theorem APre.not_pend {k : RExpr} (h : APre ⟨L, a⟩ m S bg k) : ∀ st e, k ≠ .pend st e := by
+  intro st e he; cases h <;> cases he
+
+theorem APre.reads {k : RExpr} (h : APre ⟨L, a⟩ m S bg k) : Reads k.touched := by
+  cases h with
+  | src => exact reads_nil
+  | node hpe hC => simpa [RExpr.touched, touchedList] using reads_append hpe.reads hC.reads
+
+theorem APre.rmwOpen {k : RExpr} (h : APre ⟨L, a⟩ m S bg k) : k.rmwOpen = false := by
+  cases h with
+  | src => rfl
+  | node hpe hC => simp [RExpr.rmwOpen, heldRead, rmwOpenList, hpe.rmwOpen, hC.rmwOpen]
+
+theorem CPre.rhsP {k : RExpr} (h : CPre ⟨L, a⟩ m S bg k) (q : Ptr) : RhsP q k := by
+  unfold RhsP
+  exact ⟨h.not_pend, fun f hf => by rw [h.not_done] at hf; cases hf⟩
+
+theorem APre.redexes {k : RExpr} (h : APre ⟨L, a⟩ m S bg k) (hlv : AsgPVar ⟨L, a⟩ m S.lhs bx al)
+    (hvd : fromVoidPtr S.tyg.ty = true) (htC : ∃ t, S.tC.ty = .pointer t) : Redexes L a m k := by
+  cases h with
+  | src => exact .src (by intros; simp)
+  | node hpe hC =>
+    refine .op (.inl (hlv.inert_node hpe (hC.rhsP (.addr 0)))) fun k hk => ?_
+    simp at hk; rcases hk with rfl | rfl
+    · exact .pe hpe
+    · exact hC.redexes hvd htC
+
+theorem APre.plug_call {k y k' : RExpr} {fn args fty' gen' ty' kids} (h : APre ⟨L, a⟩ m S bg k)
+    (hp : Plug k (.op (.call fn args fty' gen') ty' kids) y k') :
+    ∃ kx, PE ⟨L, a⟩ m S.lhs kx ∧ k' = .op S.nA S.tA [kx, .op S.nC S.tC [y]] := by
+  cases h with
+  | src => cases (plug_src hp).1
+  | @node kx kC hpe hC =>
+    rcases plug_pair hp with ⟨he, -⟩ | ⟨k₁, hp₁, -⟩ | ⟨k₁, hp₁, rfl⟩
+    · cases he
+    · obtain ⟨e₀, he₀, -⟩ := plug_PE hp₁ hpe; cases he₀
+    · exact ⟨kx, hpe, by rw [hC.plug_call hp₁]⟩
+
+theorem APre.pos {k : RExpr} (h : APre ⟨L, a⟩ m S bg k) (hv : argVals ⟨L, a⟩ m S.es.toList = some vs) :
+    ReadyAt S.f S.es S.fty S.gen S.tyg bg vs k := by
+  intro fn args fty' gen' ty' kids y e' hp hkd
+  cases h with
+  | src => cases (plug_src hp).1
+  | node hpe hC =>
+    rcases plug_pair hp with ⟨he, -⟩ | ⟨k₁, hp₁, -⟩ | ⟨k₁, hp₁, -⟩
+    · cases he
+    · obtain ⟨e₀, he₀, -⟩ := plug_PE hp₁ hpe; cases he₀
+    · exact hC.pos hv _ _ _ _ _ _ _ _ hp₁ hkd
+
+theorem APre.progress {k : RExpr} (h : APre ⟨L, a⟩ m S bg k) (hv : argVals ⟨L, a⟩ m S.es.toList = some vs) :
+    (∃ r₀ x k', Plug k r₀ x k' ∧ r₀.isBuiltin = false ∧ Red ⟨L, a⟩ r₀ m x m) ∨
+      ∃ fpf kas y k', Reads fpf ∧ ArgVals kas vs ∧ Plug k (readyG S.f S.es S.fty S.gen S.tyg bg fpf kas) y k' := by
+  cases h with
+  | src => exact .inl ⟨_, _, _, .here, rfl, .unfold rfl⟩
+  | @node kx kC hpe hC =>
+    cases hdl : kx.done with
+    | none =>
+      obtain ⟨r₀, y, r', hp, ⟨e₀, he₀⟩, hred⟩ := exists_red hpe hdl
+      exact .inl ⟨_, _, _, .kid (i := 0) rfl hp, he₀.not_builtin, hred⟩
+    | some _ =>
+      rcases hC.progress hv with ⟨r₀, y, k', hp, hb, hr⟩ | ⟨fpf, kas, y, k', hrf, hav, hp⟩
+      · exact .inl ⟨_, _, _, .kid (i := 1) rfl hp, hb, hr⟩
+      · exact .inr ⟨fpf, kas, y, _, hrf, hav, .kid (i := 1) rfl hp⟩
+
+theorem APre.step {k r₀ x k' : RExpr} {m' : Mem} (h : APre ⟨L, a⟩ m S bg k) (hlv : AsgPVar ⟨L, a⟩ m S.lhs bx al)
+    (hfs : FnG ⟨L, a⟩ m bg S.f (.src S.f)) (hv : argVals ⟨L, a⟩ m S.es.toList = some vs) (hp : Plug k r₀ x k')
+    (hin : Inert L a m r₀) (hred : Red ⟨L, a⟩ r₀ m x m') : m' = m ∧ APre ⟨L, a⟩ m S bg k' ∧ μa k' < μa k := by
+  cases h with
+  | src =>
+    have hgood : Good ⟨L, a⟩ m S.lhs := by
+      obtain ⟨r, t, l, he, hb, -⟩ := hlv.var
+      rw [he]; exact .inr (.inl ⟨r, t, l, rfl, by simp [hb]⟩)
+    obtain ⟨rfl, rfl⟩ := plug_src hp
+    cases hred with
+    | unfold hk' =>
+      simp [kidsOf] at hk'; subst hk'
+      exact ⟨rfl, .node (.src hgood) .src, by simp [μa, μ, μl, esz]⟩
+    | vmUnfold hk' => simp [vmKids] at hk'
+  | node hpe hC =>
+    rcases plug_pair hp with ⟨rfl, rfl⟩ | ⟨kx', hp', rfl⟩ | ⟨kC', hp', rfl⟩
+    · have := red_assign_rdone (fun _ _ h => PE.not_pend (h ▸ hpe)) hC.not_pend hred
+      simp [hC.not_done] at this
+    · obtain ⟨rfl, hpe', hlt⟩ := pe_plug_red hpe hp' hred
+      exact ⟨rfl, .node hpe' hC, by simp only [μa, μl]; omega⟩
+    · obtain ⟨rfl, hC', hlt⟩ := hC.step hfs hv hp' hin hred
+      exact ⟨rfl, .node hpe hC', by simp only [μa, μl]; omega⟩
+
+end
+
+section
+variable {L : Linked} {a : Act} {m : Mem} {S : ANS} {bg bx : BlockId} {vs : List Val} {al : Nat}
+
+theorem EPre.not_done {k : RExpr} (h : EPre ⟨L, a⟩ m S bg bx k) : k.done = none := by cases h <;> rfl
+
+theorem EPre.reads {k : RExpr} (h : EPre ⟨L, a⟩ m S bg bx k) : Reads k.touched := by
+  cases h with
+  | src => exact reads_nil
+  | node hA hN _ => simpa [RExpr.touched, touchedList] using reads_append hA.reads hN.reads
+
+theorem EPre.rmwOpen {k : RExpr} (h : EPre ⟨L, a⟩ m S bg bx k) : k.rmwOpen = false := by
+  cases h with
+  | src => rfl
+  | node hA hN _ => simp [RExpr.rmwOpen, heldRead, rmwOpenList, hA.rmwOpen, hN.rmwOpen]
+
+theorem EPre.redexes {k : RExpr} (h : EPre ⟨L, a⟩ m S bg bx k) (hlv : AsgPVar ⟨L, a⟩ m S.lhs bx al)
+    (hvd : fromVoidPtr S.tyg.ty = true) (htC : ∃ t, S.tC.ty = .pointer t) : Redexes L a m k := by
+  cases h with
+  | src => exact .src (by intros; simp)
+  | node hA hN _ =>
+    refine .op (.inl (inert_cmp_pre hA.not_done)) fun k hk => ?_
+    simp at hk; rcases hk with rfl | rfl
+    · exact hA.redexes hlv hvd htC
+    · exact .pe hN
+
+theorem EPre.plug_call {k y k' : RExpr} {fn args fty' gen' ty' kids} (h : EPre ⟨L, a⟩ m S bg bx k)
+    (hp : Plug k (.op (.call fn args fty' gen') ty' kids) y k') :
+    ∃ kx kN, PE ⟨L, a⟩ m S.lhs kx ∧ PE ⟨L, a⟩ m S.N kN ∧ TAvoid bx kN ∧
+      k' = .op S.nE S.ty [.op S.nA S.tA [kx, .op S.nC S.tC [y]], kN] := by
+  cases h with
+  | src => cases (plug_src hp).1
+  | @node kA kN hA hN ha =>
+    rcases plug_pair hp with ⟨he, -⟩ | ⟨k₁, hp₁, rfl⟩ | ⟨k₁, hp₁, -⟩
+    · cases he
+    · obtain ⟨kx, hpe, rfl⟩ := hA.plug_call hp₁
+      exact ⟨kx, kN, hpe, hN, ha, rfl⟩
+    · obtain ⟨e₀, he₀, -⟩ := plug_PE hp₁ hN; cases he₀
+
+theorem EPre.pos {k : RExpr} (h : EPre ⟨L, a⟩ m S bg bx k) (hv : argVals ⟨L, a⟩ m S.es.toList = some vs) :
+    ReadyAt S.f S.es S.fty S.gen S.tyg bg vs k := by
+  intro fn args fty' gen' ty' kids y e' hp hkd
+  cases h with
+  | src => cases (plug_src hp).1
+  | node hA hN _ =>
+    rcases plug_pair hp with ⟨he, -⟩ | ⟨k₁, hp₁, -⟩ | ⟨k₁, hp₁, -⟩
+    · cases he
+    · exact hA.pos hv _ _ _ _ _ _ _ _ hp₁ hkd
+    · obtain ⟨e₀, he₀, -⟩ := plug_PE hp₁ hN; cases he₀
+
+theorem EPre.progress {k : RExpr} (h : EPre ⟨L, a⟩ m S bg bx k) (hv : argVals ⟨L, a⟩ m S.es.toList = some vs) :
+    (∃ r₀ x k', Plug k r₀ x k' ∧ r₀.isBuiltin = false ∧ Red ⟨L, a⟩ r₀ m x m) ∨
+      ∃ fpf kas y k', Reads fpf ∧ ArgVals kas vs ∧ Plug k (readyG S.f S.es S.fty S.gen S.tyg bg fpf kas) y k' := by
+  cases h with
+  | src => exact .inl ⟨_, _, _, .here, rfl, .unfold rfl⟩
+  | node hA hN _ =>
+    rcases hA.progress hv with ⟨r₀, y, k', hp, hb, hr⟩ | ⟨fpf, kas, y, k', hrf, hav, hp⟩
+    · exact .inl ⟨_, _, _, .kid (i := 0) rfl hp, hb, hr⟩
+    · exact .inr ⟨fpf, kas, y, _, hrf, hav, .kid (i := 0) rfl hp⟩
+
+theorem EPre.step {k r₀ x k' : RExpr} {m' : Mem} (h : EPre ⟨L, a⟩ m S bg bx k) (hlv : AsgPVar ⟨L, a⟩ m S.lhs bx al)
+    (hnl : NullE S.N) (hfs : FnG ⟨L, a⟩ m bg S.f (.src S.f)) (hv : argVals ⟨L, a⟩ m S.es.toList = some vs)
+    (hp : Plug k r₀ x k') (hin : Inert L a m r₀) (hred : Red ⟨L, a⟩ r₀ m x m') :
+    m' = m ∧ EPre ⟨L, a⟩ m S bg bx k' ∧ μpre k' < μpre k := by
+  cases h with
+  | src =>
+    obtain ⟨rfl, rfl⟩ := plug_src hp
+    cases hred with
+    | unfold hk' =>
+      simp [kidsOf] at hk'; subst hk'
+      exact ⟨rfl, .node .src (hnl.src m) (fun t ht => by simp [RExpr.touched] at ht), by simp [μpre, μa, μ]⟩
+    | vmUnfold hk' => simp [vmKids] at hk'
+  | node hA hN ha =>
+    rcases plug_pair hp with ⟨rfl, rfl⟩ | ⟨kA', hp', rfl⟩ | ⟨kN', hp', rfl⟩
+    · exact (not_red_cmp (.inl hA.not_done) hA.not_pend (fun _ _ h => PE.not_pend (h ▸ hN)) hred).elim
+    · obtain ⟨rfl, hA', hlt⟩ := hA.step hlv hfs hv hp' hin hred
+      exact ⟨rfl, .node hA' hN ha, by simp only [μpre]; omega⟩
+    · obtain ⟨rfl, hN', hlt⟩ := pe_plug_red hN hp' hred
+      exact ⟨rfl, .node hA hN' (red_PE_avoid hN ha (hnl.loadsAvoid _ _) hp' hred), by simp only [μpre]; omega⟩
+
+end
+
 end VerifiedCC.Logic.VCG
