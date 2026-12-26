@@ -96,22 +96,23 @@ theorem EAmbFresh.of_memOK {m : Mem} (h : VerifiedCC.Logic.MemOK m) : EAmbFresh 
 theorem EAdj.of_memOK {m : Mem} (h : VerifiedCC.Logic.MemOK m) : EAdj m :=
   fun b₁ b₂ j ha => h.ambAdj b₁ b₂ j (eAmbAt_iff.1 ha)
 
-/-- The candidates of an ambiguity are both live blocks of the
-environment's heap, shared and exposed. -/
+/-- The candidates of an ambiguity: an exposed lower block, live or of
+some bytes, and a live block of the environment's heap, shared and
+exposed. -/
 def HeapPair (m : Mem) (b₁ b₂ : BlockId) : Prop :=
   ∀ blk₁ blk₂, m.blocks b₁ = some blk₁ → m.blocks b₂ = some blk₂ →
-    (blk₁.owner = .envHeap ∧ blk₁.shared = true ∧ blk₁.exposed = true) ∧ blk₁.alive = true ∧
+    (blk₁.exposed = true ∧ (blk₁.alive = true ∨ 0 < blk₁.size)) ∧
     (blk₂.owner = .envHeap ∧ blk₂.shared = true ∧ blk₂.exposed = true) ∧ blk₂.alive = true
 
 theorem UpperOK.of_heapPair {m : Mem} {b₁ b₂ : BlockId} (hne : NoEmptyLive m) (h : HeapPair m b₁ b₂) :
     UpperOK m b₁ b₂ := fun blk₁ blk₂ h₁ h₂ => by
-  obtain ⟨⟨-, -, e₁⟩, a₁, ⟨o₂, -, e₂⟩, a₂⟩ := h blk₁ blk₂ h₁ h₂
-  exact ⟨e₁, e₂, a₂, o₂, hne _ _ h₁ a₁⟩
+  obtain ⟨⟨e₁, a₁⟩, ⟨o₂, -, e₂⟩, a₂⟩ := h blk₁ blk₂ h₁ h₂
+  exact ⟨e₁, e₂, a₂, o₂, a₁.elim (hne _ _ h₁) id⟩
 
 /-- **`SimR` at a leaf's entry, from `MemOK`** (`entry_simR_of_call`):
 each class the view commits held whole by a cell, not committed to its
-lower block, of candidates both live blocks of the environment's heap
-(`HeapPair`). -/
+lower block, of candidates an exposed lower block and a live block of
+the environment's heap (`HeapPair`). -/
 theorem entry_simR_of_memOK {F : Flags} {L : Linked} {P : Program} {s : String} {body : FunctionBody}
     {Kc : List Nat} {bs : List BlockId} {a : Act} {stk : List Frame} {m : Mem} {log : List Event}
     (hT : L.target = Target.x86_64_linux) (hu : L.units[a.unit]? = some P) (hb : defBody? P s = some body)
