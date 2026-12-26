@@ -439,6 +439,10 @@ import TrackerTheorems.VCG.Examples.AssignLCS
 import TrackerTheorems.VCG.FrameObs
 import TrackerTheorems.VCG.PtrEq
 import TrackerTheorems.VCG.Examples.PtrEq
+import TrackerTheorems.VCG.Examples.ReachEntryBig
+import TrackerTheorems.VCG.Examples.ReachEntryChk
+import TrackerTheorems.VCG.Examples.ReachDo
+import TrackerTheorems.VCG.Examples.ReachRet
 import TrackerTheorems.VCG.Examples.ReachGcd
 import TrackerTheorems.VCG.Examples.ReachGcdH
 import TrackerTheorems.VCG.Examples.ReachTypedef

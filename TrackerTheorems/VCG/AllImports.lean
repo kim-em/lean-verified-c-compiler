@@ -72,6 +72,11 @@ import TrackerTheorems.VCG.Rules
 import TrackerTheorems.VCG.RulesInc
 import TrackerTheorems.VCG.Spec
 import TrackerTheorems.VCG.Tactic
+import TrackerTheorems.VCG.Examples.ReachDo
+import TrackerTheorems.VCG.Examples.ReachEntryBig
+import TrackerTheorems.VCG.Examples.ReachEntryChk
+import TrackerTheorems.VCG.Examples.ReachRet
+import TrackerTheorems.VCG.Examples.Regress
 
 /-!
 # Every VCG module, imported together
