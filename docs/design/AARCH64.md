@@ -468,7 +468,8 @@ construct must be refused on AArch64:
 | The flat `Cfg` semantics and the memory bridge | `IR/Cfg/Flat.lean`, `Bridge/*` | parameterised (R6-i) by the layout's profile (`Bridge.FlatProfile`, `FlatLayout.prof`), besides the 64-bit values and a stack growing down from `Image.top`: `FlatLayout.Private` tests `a < privBound`; `FlatLayout.WF` (`Bridge/Layout.lean`) bounds the top and the symbols' extents by the profile's `addrBound`, kept apart from `C.Mem.addrBound` by an agreement premise of `Bridge.Correct`; `FrameLayout.WF` reserves `retSlot` bytes below the frame base (`Cfg.Func.headerSize`); `Cfg.EnvSP` (`IR/Cfg/Flat.lean`) admits an environment stack pointer from `stackLo + envSlot`; and the `excl` bytes below `stackLo` are owned by the layout, an ownership the proofs use in `Cfg.Owned`, `Bridge/Inv.lean`, `Bridge/Init.lean` and `Bridge/StepWait.lean`. The default profile, `FlatProfile.x86_64`, has x86-64's values: `privBound = 2 ^ 47`, `addrBound = C.Mem.addrBound`, `retSlot = 8`, `envSlot = 8` and `excl = 16`. An AArch64 call pushes nothing, so the AArch64 layout has no return slot. The outgoing argument window `Flat.argWindow` and the saved `%rbp` in `headerSize` stay x86-64's, for B1 (the call ABI; R7 no longer covers it since R7-ii's narrowing). R6-ii's tests run the profiled flat semantics on an environment callback that enters with `sp = stackLo` and assert the call-in event followed by the frame-exhaustion outcome, with a neighbour that enters with room for the frame and returns |
 | The pipeline | `Compile/Pipeline.lean` | fixed: `compileWithPasses ps B` (with `compileWith B` running the schedule, #713) lowers, linearises and prunes (`Cfg.prune`, milestone 9), runs SSA and then the optimisation passes of the unit's level, prunes again, checks the back end's premise `B.ready`, then `progExtra`, then the dynamic slots' discipline `DynOk.checkUnit` (`checkLinearised`; R1, #760), selects and emits, and attaches the passes' outcomes with `B.report`; `compileUnit` and `compileObj` are x86-64's, in the same file at `6708021bd` and in `Compile/X64.lean` after R0 (#1629) |
 | The back-end record | `Backend/Target.lean` | neutral (`target`, `Mach`, `Obj`, `ready`, `select`, `emit`) |
-| `Mx`, its semantics and liveness, selection and its rules, the allocator, destruction, placement, frames, emission | `Backend/X64/*`, `Proof/{Select,Alloc,Destruct,Emit}/*` | x86-64. The allocator and destruction are generic algorithms, but run over x86-64's `Mx` and are proved against `Mx.lts` (Q2) |
+| `Mx`, its semantics and liveness, selection and its rules, the allocator, destruction, placement, frames, emission | `Backend/X64/*`, `Proof/{Select,Alloc,Destruct,Emit}/*` | x86-64. The allocator and destruction are generic algorithms, but run over x86-64's `Mx` and are proved against `Mx.lts` (Q2). Since R5-i, `Mx`'s liveness is the machine-language one (next row) at `Mx.lang` |
+| the machine language and its liveness (since R5-i) | `Backend/Mach/*`, with `Backend/X64/Mx/Lang.lean` the `Mx` instance | neutral: written over any `Mach.Lang` |
 | The shared ABI classifier | defined in the asm pin (`X86Asm/Call/Classify.lean`, `X86Asm.Call.classify`), used directly by the trusted `Target/X64/Abi.lean`; `VerifiedCC/Target/AbiClassify.lean` holds the compiler's classifier lemmas, connecting it to the ABI relation for scalar calls | x86-64 |
 | ELF reader, linked-image model and check, disassembly, PIE transfer | `Target/{Elf,ImageCheck,ImageFast,LinkCheck,Loaded,Disasm,PieTransfer}*` | x86-64: `EM_X86_64`, the `R_X86_64_*` relocations, the x86-64 decoder and `objdump` cross-check, 4 KiB pages for `PT_LOAD` congruence |
 
@@ -1173,8 +1174,10 @@ integer function.
   end takes effect, since `Mem.vaLive` is by the structure's location),
   and a helper-owned `va_copy` that the helper ends itself. An initialised, empty foreign
   list (a variadic call with no unnamed arguments) that a helper copies
-  and ends without fetching is a positive control, separate from the
-  exhausted-`va_arg` negative (C17 7.16.1p1, 7.16.1.2p2).
+  without fetching, ending its own copy with `va_end` while the foreign
+  variadic function ends the source, is a positive control (C17
+  7.16.1p1, 7.16.1.2p2), separate from the exhausted-`va_arg` negative (C17
+  7.16.1.1p2).
 - **Foreign-created lists.** GCC may `va_start` a list and pass `&ap` to
   our non-variadic function. Its areas are GCC's save areas or its
   outgoing stack. A fixture crosses from a register save area to stacked
@@ -1235,8 +1238,11 @@ integer function.
   the repository's choice (docs/C-SEMANTICS.md: cursor updates are
   outside the expression footprint, so they are not an unsequenced
   write): `va_arg(ap, int) - va_arg(ap, int)` with unnamed arguments
-  `11, 22` has the permitted outcomes `-11` and `11` (C17 6.5p2,
-  7.16.1.1p2), and the compiled result must be one of them. The machine payload has no C type
+  `11, 22` has the outcomes `-11` and `11` in the repository's model,
+  which is more defined than C17 there (docs/C-SEMANTICS.md, c17-48:
+  under 7.16.1.1p2 and 6.5p2 an implementation's unsequenced cursor
+  updates may make it undefined), and the compiled result must be one
+  of them. The machine payload has no C type
   tag, so the steps are: access and validate the list record (for a
   helper's `va_arg(*p, int)` with `p == 0`, the null/live pair is the
   rejection control; the pin elaborates the operand `*p` as `&*p`,
@@ -1365,8 +1371,10 @@ integer function.
   the semantic verdict that the decoded pointer designates the original
   live object (the repository's byte-copy rule; C17 6.2.6.1p4,
   7.24.2.1).
-- **Allocation, destruction and placement** use R5's generic passes
-  *(pending Q2)*. Placement uses the callee-saved `x19`–`x28` and spill
+- **Allocation and destruction** use R5's generic passes *(pending
+  Q2)*; **placement**, AArch64's own, maps the colours allocation
+  assigned to physical registers and spill slots.
+  Placement uses the callee-saved `x19`–`x28` and spill
   slots. It never uses `x18`, and never keeps a value in `x16` or `x17`
   across a branch that may leave the unit. Scratch registers for
   sequences come from `x9`–`x15`.
@@ -1966,7 +1974,44 @@ goldens stay unchanged, apart from moved modules.
     their laws;
   - a semantics with the rename lemma the allocator's proof uses.
 
-  x86-64's `Mx` is the first instance. Two or three PRs.
+  As built, the syntax is one structure (`Mach.Lang`, R5-i) and the
+  semantics and its rename lemmas another (R5-iii). x86-64's `Mx` is
+  the first instance. Two or three PRs were planned;
+  the interface reviewed on 2026-12-26 splits R5 into five stacked
+  PRs, each untrusted:
+  - **R5-i.** The language (`Backend/Mach/Lang.lean`, `Mach.Lang`):
+    registers, edges, instructions, terminators, blocks and functions,
+    with what an instruction reads, writes and names, renaming, the
+    coalescing hint and destruction's move, and their laws. The
+    liveness of `Backend/Mach/Live.lean` is written over it; x86-64's
+    `Mx.lang` (`Backend/X64/Mx/Lang.lean`) is the first instance, and
+    `Mx/Live.lean`'s definitions are the generic ones at it, its
+    theorems with their statements unchanged (`Mx.Visit` is now
+    `Mach.Visit` itself). Its test (`Backend/Mach/LiveTests.lean`)
+    computes live-in sets over a test-only second language, and
+    `Backend/X64/Mx/LangTests.lean` checks `Mx`'s edge replacement,
+    jumps and copies.
+  - **R5-ii.** The colouring, `Respects`, destruction's algorithm and
+    its sequentialisation lemma, and what renaming and destruction keep,
+    over `Mach.Lang`.
+  - **R5-iii.** The shared semantics (`Mach.Step`: activations, frames,
+    calls and returns, the environment, edges and the dynamic stack),
+    over the per-language pieces and their rename lemmas, and
+    `Mx.lts_eq`, which equates `Mx.lts` with it at x86-64. A move
+    (`body_mv`) steps the same way in every activation and stack, and
+    the related outcomes of a call relate the frames pushed, the
+    caller's continuation renamed. It adds the edge-replacement law
+    (a branch of `setEdges t es` takes `es[j]` where `t` takes its
+    edge `j`), which R5-v needs for a branch whose chosen edge goes to
+    a split block.
+  - **R5-iv.** The allocator's proof over the shared semantics, with
+    x86-64's `Alloc.correct` from it.
+  - **R5-v.** Destruction's proof likewise, with `Destruct.correct`
+    and `prepare_correct`.
+
+  `Mx.Step`, `Alloc.correct`, `Destruct.correct` and `prepare_correct`
+  keep their statements throughout. B1 defines AArch64's semantics as
+  the shared one.
 - **R6. Bridge parameters.** A high stack top also reaches
   `MemInv.placed` (`Bridge/Rel.lean`), the parameter-binding lemmas
   (`Bridge/CallLemmas.lean`, which assume `B ≤ Mem.addrBound`) and
@@ -2173,12 +2218,14 @@ F2's whatever x86-64 does (section 2.4's matrix); each parity gate
 compares against the x86-64 intake at a named commit, with section 1's
 reviewed differences.
 - **B1.** `Backend/AArch64/Mx.lean` and its semantics, over R6's profile
-  with AArch64's values, with `#guard` tests.
+  with AArch64's values, with `#guard` tests. The semantics is R5-iii's
+  shared one, at AArch64's instructions.
 - **B2.** Selection from proved rules, with the coverage check (as
   SSA.md section 10 did for x86-64), and a proved lowering of every IR
   instruction the domain admits (section 5).
-- **B3** *(pending Q2)*. Allocation, destruction and placement, through
-  R5's generic passes.
+- **B3** *(pending Q2)*. Allocation and destruction, through R5's
+  generic passes, and AArch64's placement, which maps their colours to
+  registers and spill slots.
 - **B4.** Frames, calls and emission against `Kraken.AArch64`, with
   `Emit.correct` for AArch64. This needs the asm library's frames and
   classifier (its milestone 17, at the pin since the refresh of
@@ -2374,7 +2421,7 @@ larger domain.
   that a concrete accepted AArch64 unit satisfies each source-premise
   variant of its statements; B6 also uses the hosted non-PIE hello
   image to exhibit the checked link and loader premises.
-- B1 follows R6, S1 and S3. B2 follows B1. B3 follows R5 and B1.
+- B1 follows R5-iii, R6, S1 and S3. B2 follows B1. B3 follows R5 and B1.
 - B4 follows B2, B3, S3–S5b and asm 17. The asm library proves its
   frame and call blocks in milestone 19, which is also at the pin, so
   B4 uses those proofs; the `CallRule` composition gap of section 3.1 is
