@@ -1512,7 +1512,7 @@
   ]
  },
  "tests/difftest/harness.py": {
-  "digest": "81b052e17aac777fe3dbf4e09af839d36f11cd9304e3497f83bc44f9bec29a54",
+  "digest": "763dd32367232a1c8c9bdc1d4fce5385b5d71faa3270eb319e54ca9b91a547e1",
   "none": [
    "# Released under the Apache License 2.0; see LICENSE and NOTICE.",
    "\"\"\"Shared helpers of the differential (tests/difftest) and ABI (tests/abi)\nharnesses: finding the compiler under test and the slice checker, running\ncommands with a timeout, seed ranges, and detecting the sanitizer builds\nused to validate generated programs. See docs/TESTING.md.\"\"\"",
@@ -1552,14 +1552,14 @@
    "# The non-PIE guard's refusal of a link (Driver/FnAddr.lean,",
    "# code model (Driver/FnAddr.lean, picRefusal), located at FILE:L or",
    "# starting `lean-cc: `; scripts/tracker/collect.py has its own LINK_NOPIE",
-   "\"\"\"Set this process's RLIMIT_CORE to 1 byte, soft and hard, so that every\ncommand it runs inherits it: a program that dies by a signal that\ndumps core (many of the self-tests' programs do, by design) still dies\nby it, with the same status, but starts no core-dump helper and writes\nno core (docs/TESTING.md, *Deliberate crashes and the core-dump\nhelper*). Set once, at import, so that no command needs a preexec_fn\nfor it. Where the hard limit is already 0 it cannot be raised to 1; the\nlimit is then left as it is.\"\"\""
+   "\"\"\"Set this process's RLIMIT_CORE to 1 byte, soft and hard, so that every\ncommand it starts afterwards (through run or not) inherits it: a program\nthat dies by a signal that dumps core (many of the self-tests' programs\ndo, by design) still dies by that signal, but starts no core-dump helper\nand writes no core (docs/TESTING.md, *Deliberate crashes and the\ncore-dump helper*). Set once, at import, so that no command needs a\npreexec_fn for it. Where the hard limit is already 0 it cannot be\nraised to 1; the limit is then left as it is, and such crashes start\nthe helper again.\"\"\""
   ],
   "target:lean-cc": [
    "LEAN_CC = os.path.join(REPO, \".lake\", \"build\", \"bin\", \"lean-cc\")"
   ]
  },
  "tests/difftest/harness_test.py": {
-  "digest": "bc5dca2198bd525c82eab14a1e22fbca7751756faaf6cf4f4dc5e7d528324ad5",
+  "digest": "490e73d848e4156ea574fb5823b4ca26388284b407e82690b821eed47b077026",
   "lean:Driver/CUnit.lean": [
    "cunit_src = open(os.path.join(drv, \"CUnit.lean\")).read()"
   ],
@@ -1606,10 +1606,11 @@
    "t(\"slice check: the refusal texts are Driver/Frontend.lean's\",\n'lean-cc: {loc}: {before}outside the verified subset{after} [driver.{code.name}]' in refusal_src\nand all(renders(m) for m in (harness.OVERFLOW_MSG, harness.FOLDED_REM_MSG, harness.BOOL_INIT_MSG,\n*harness.GNU_FOLD_MSGS,\n\"; the frontend folded it, so it is outside the verified subset (checked in system \"\n\"headers too) [driver.overflow]\",\n\"); outside the verified subset [driver.overflow-check]\"))\nand \"the check for overflowing constant expressions (C11 6.6p4) could not be completed: \"\n\"the program depends on the leniency the frontend gives system headers, and elaborated \"\n\"without it, it is rejected (\" in fe)",
    "# (Driver/FnAddr.lean), and the frontend's of a hidden library",
    "# Without $DIFFTEST_SANITIZERS (nightly.yml's long job sets it), which would drop",
-   "# helper runs (docs/TESTING.md, *Deliberate crashes and the core-dump",
    "#     the 1-byte core limit (no core-dump helper; docs/TESTING.md,",
-   "die = script(d, \"die-by\", 'exec python3 -I -c \"import os, resource, signal, sys\\n'\n'print(*resource.getrlimit(resource.RLIMIT_CORE)); sys.stdout.flush()\\n'\n'os.kill(os.getpid(), getattr(signal, sys.argv[1]))\" \"$1\"\\n')",
-   "import signal"
+   "import signal",
+   "# so that no core-dump helper runs (docs/TESTING.md, *Deliberate",
+   "die = script(d, \"die-by\", 'exec python3 -I -c \"import os, resource, signal, sys\\n'\n's = getattr(signal, sys.argv[1]); signal.signal(s, signal.SIG_DFL)\\n'\n'signal.pthread_sigmask(signal.SIG_UNBLOCK, [s])\\n'\n'print(*resource.getrlimit(resource.RLIMIT_CORE)); sys.stdout.flush()\\n'\n'os.kill(os.getpid(), s)\" \"$1\"\\n')",
+   "import subprocess"
   ],
   "script:tests/abi/gen_abi.py": [
    "import gen_abi  # noqa: E402"
@@ -1627,7 +1628,8 @@
    "import gen_slice  # noqa: E402"
   ],
   "script:tests/difftest/harness.py": [
-   "import harness  # noqa: E402"
+   "import harness  # noqa: E402",
+   "imp = subprocess.run([sys.executable, \"-I\", \"-c\",\n\"import resource, sys\\nresource.setrlimit(resource.RLIMIT_CORE, (0, 1))\\n\"\n\"sys.path.insert(0, sys.argv[1])\\nimport harness\\n\"\n\"print(*resource.getrlimit(resource.RLIMIT_CORE))\",\nos.path.dirname(os.path.abspath(harness.__file__))],\nstdout=subprocess.PIPE, timeout=120)"
   ],
   "script:tests/difftest/reduce.py": [
    "import reduce as reducer  # noqa: E402"

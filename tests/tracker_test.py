@@ -9907,11 +9907,13 @@ if rng_has_dir_ and shutil.which("gcc"):
             # not dumpable (PR_SET_DUMPABLE 0), so the abort leaves no core
             # file and starts no core-dump helper, which took seconds a call
             # and passed the 120 s limit under load (docs/TESTING.md,
-            # *Deliberate crashes and the core-dump helper*).
+            # *Deliberate crashes and the core-dump helper*). If prctl fails
+            # it writes a byte, so the check fails rather than passing slowly.
             with open(os.path.join(rng_dir_, "callrng.c"), "w") as f:
-                f.write("#include <sys/prctl.h>\n#include <sys/resource.h>\nunsigned long long ran_nextran(void);\n"
+                f.write("#include <sys/prctl.h>\n#include <sys/resource.h>\n#include <unistd.h>\n"
+                        "unsigned long long ran_nextran(void);\n"
                         "int main(void) {\n  struct rlimit r = {0, 0};\n  setrlimit(RLIMIT_CORE, &r);\n"
-                        "  prctl(PR_SET_DUMPABLE, 0, 0, 0, 0);\n"
+                        "  if (prctl(PR_SET_DUMPABLE, 0UL, 0UL, 0UL, 0UL) != 0) (void)write(1, \"P\", 1);\n"
                         "  return (int)ran_nextran();\n}\n")
             try:
                 # (naurng.h, which rngstub.c includes, needs nauty.h's

@@ -83,13 +83,14 @@ def stack_limit():
 
 def core_limit():
     """Set this process's RLIMIT_CORE to 1 byte, soft and hard, so that every
-    command it runs inherits it: a program that dies by a signal that
-    dumps core (many of the self-tests' programs do, by design) still dies
-    by it, with the same status, but starts no core-dump helper and writes
-    no core (docs/TESTING.md, *Deliberate crashes and the core-dump
-    helper*). Set once, at import, so that no command needs a preexec_fn
-    for it. Where the hard limit is already 0 it cannot be raised to 1; the
-    limit is then left as it is."""
+    command it starts afterwards (through run or not) inherits it: a program
+    that dies by a signal that dumps core (many of the self-tests' programs
+    do, by design) still dies by that signal, but starts no core-dump helper
+    and writes no core (docs/TESTING.md, *Deliberate crashes and the
+    core-dump helper*). Set once, at import, so that no command needs a
+    preexec_fn for it. Where the hard limit is already 0 it cannot be
+    raised to 1; the limit is then left as it is, and such crashes start
+    the helper again."""
     try:
         resource.setrlimit(resource.RLIMIT_CORE, (1, 1))
     except (OSError, ValueError):

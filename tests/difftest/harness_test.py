@@ -22,6 +22,7 @@ import shlex
 import shutil
 import signal
 import stat
+import subprocess
 import sys
 import tempfile
 import time
@@ -61,10 +62,11 @@ def write(p, text):
     return p
 
 
-# The stand-ins that crash set a 1-byte core limit first, and the
-# crashing C program makes itself not dumpable, so that no core-dump
-# helper runs (docs/TESTING.md, *Deliberate crashes and the core-dump
-# helper*).
+# The shell stand-ins that kill themselves set a 1-byte core limit
+# first, v-del.c makes itself not dumpable, and die-by (below) checks
+# the 1-byte limit it inherits from this process (harness.core_limit),
+# so that no core-dump helper runs (docs/TESTING.md, *Deliberate
+# crashes and the core-dump helper*).
 def script(d, name, body):
     p = os.path.join(d, name)
     with open(p, "w") as f:
@@ -229,13 +231,26 @@ def run(d):
     #     the 1-byte core limit (no core-dump helper; docs/TESTING.md,
     #     *Deliberate crashes and the core-dump helper*).
     die = script(d, "die-by", 'exec python3 -I -c "import os, resource, signal, sys\n'
+                 's = getattr(signal, sys.argv[1]); signal.signal(s, signal.SIG_DFL)\n'
+                 'signal.pthread_sigmask(signal.SIG_UNBLOCK, [s])\n'
                  'print(*resource.getrlimit(resource.RLIMIT_CORE)); sys.stdout.flush()\n'
-                 'os.kill(os.getpid(), getattr(signal, sys.argv[1]))" "$1"\n')
+                 'os.kill(os.getpid(), s)" "$1"\n')
     for sig_ in ("SIGSEGV", "SIGABRT", "SIGILL"):
         for stack_ in (False, True):
             st, out, _ = harness.run([die, sig_], timeout=120, stack=stack_)
             t(f"a harness-run program killed by {sig_}{' (stack)' if stack_ else ''} reports it,"
               f" and ran with a 1-byte core limit", st == -getattr(signal, sig_) and out == b"1 1\n")
+    # The limit is set by importing harness: a fresh process, started with
+    # core limit (0, 1) whatever this one's is, has (1, 1) once harness is
+    # imported, before it runs anything.
+    imp = subprocess.run([sys.executable, "-I", "-c",
+                          "import resource, sys\nresource.setrlimit(resource.RLIMIT_CORE, (0, 1))\n"
+                          "sys.path.insert(0, sys.argv[1])\nimport harness\n"
+                          "print(*resource.getrlimit(resource.RLIMIT_CORE))",
+                          os.path.dirname(os.path.abspath(harness.__file__))],
+                         stdout=subprocess.PIPE, timeout=120)
+    t("importing harness sets the process's core limit to 1 byte, soft and hard",
+      imp.returncode == 0 and imp.stdout == b"1 1\n")
 
     # --- The compiler-under-test probe: the two known refusals, and anything else.
     ms = script(d, "m1-cc", f'echo "lean-cc: x.c: {harness.NOT_YET_C}; milestone 1" >&2\nexit 1\n')
@@ -1202,8 +1217,11 @@ def run(d):
     # a program that crashes (it compiles other sources than it is given).
     two = wfile("two.c", "int main(void) { return 0; }\n")
     wfile("v-obj.c", "int main(void) { return 7; }\n")
+    # (If prctl fails, v-del exits 0, as the reference does, so the check
+    # below fails rather than passing slowly.)
     wfile("v-del.c", "#include <sys/prctl.h>\n"
-          "int main(void) { prctl(PR_SET_DUMPABLE, 0, 0, 0, 0); *(volatile int *)0 = 1; return 0; }\n")
+          "int main(void) { if (prctl(PR_SET_DUMPABLE, 0UL, 0UL, 0UL, 0UL) != 0) return 0;"
+          " *(volatile int *)0 = 1; return 0; }\n")
     pick_o = 'o=; p=; for a in "$@"; do [ "$p" = -o ] && o=$a; p=$a; done\n'
     twocc = script(d, "twocc", pick_o + f'case " $* " in *" -c "*) exec gcc -O0 -c {d}/v-obj.c -o "$o";; '
                    f'*) exec gcc -O0 {d}/v-del.c -o "$o";; esac\n')
