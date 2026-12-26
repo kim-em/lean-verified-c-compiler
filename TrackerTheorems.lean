@@ -435,6 +435,8 @@ import TrackerTheorems.VCG.ReachEngines
 import TrackerTheorems.VCG.FrameObs
 import TrackerTheorems.VCG.PtrEq
 import TrackerTheorems.VCG.Examples.PtrEq
+import TrackerTheorems.VCG.VolRead
+import TrackerTheorems.VCG.Examples.VolRead
 import TrackerTheorems.VCG.Examples.ReachGcd
 import TrackerTheorems.VCG.Examples.ReachTypedef
 import TrackerTheorems.VCG
