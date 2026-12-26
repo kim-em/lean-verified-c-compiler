@@ -23,6 +23,13 @@ of the environment's heap that `DYNALLOC1` allocates): `exec_incLStmt` (`IncLv.l
   into a block of the environment's heap (`HeapBlock`, `FrB.heap_notSlot`), such as one
   `malloc` returned after the frame's entry.
 
+The location is a literal block pointer (`.blk b off`), as for the heap store rules
+(`ReachStore.lean`): an increment through an ambiguous malloc result (`.amb`) is proved in the
+literal view and lifted by the simulation (`reach_ofView`), where its location is literal and
+these rules apply. At nauty's site the pointer is the static `bucket`; its read is DYNALLOC
+PR A's `ptrv_static` (`TrackerTheorems/VCG/FreeFrame.lean`, branch vcg-dynalloc), which this
+file does not import: the site combines the two.
+
 The stored bytes are an integer's, so any block takes them (`StoreOK.ints`). Each continuation
 runs at the written memory itself, so a proof reads the stored value back from it
 (`cellValAt_setMem_self`).

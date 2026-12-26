@@ -26,8 +26,9 @@ import TrackerTheorems.VCG.IncLt
   allocated after the frame's entry (`reach_vcg_incLHeap`; such a block is not protected, as
   `K` holds only of blocks below the entry memory's `next`).
 
-`bucket` is a global, and the regressions read a local pointer: a global pointer's read has
-no frame rule yet. The rule itself takes any `locVal`.
+`bucket` is a global, and the regressions read a local pointer: a global pointer's read is
+DYNALLOC PR A's `ptrv_static` (`TrackerTheorems/VCG/FreeFrame.lean`, branch vcg-dynalloc), not
+imported here; nauty's site combines it with these rules. The rule itself takes any `locVal`.
 -/
 
 namespace VerifiedCC.Logic.VCG.Examples.IncLvEx
