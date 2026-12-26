@@ -545,6 +545,7 @@ import VerifiedCC.Proof.Lower.VlaTypedTests
 import VerifiedCC.Proof.Lower.BfLeafTests
 import VerifiedCC.Proof.Lower.BfDecompTests
 import VerifiedCC.Proof.Lower.BfHead
+import VerifiedCC.Proof.Lower.CombinedBf
 import VerifiedCC.Proof.Lower.VolUncovered
 import VerifiedCC.Proof.Lower.VolSim
 import VerifiedCC.Proof.Lower.AtomSim
@@ -575,6 +576,7 @@ import VerifiedCC.Proof.Lower.ExprOwnMore
 import VerifiedCC.Proof.Lower.ExprFlt
 import VerifiedCC.Proof.Lower.ExprStepOf
 import VerifiedCC.Proof.Lower.ExprMidEnter
+import VerifiedCC.Proof.Lower.ExprMidEnterBf
 import VerifiedCC.Proof.Lower.SimStmt
 import VerifiedCC.Proof.Lower.SimStmtCtl
 import VerifiedCC.Proof.Lower.SimStmtExpr

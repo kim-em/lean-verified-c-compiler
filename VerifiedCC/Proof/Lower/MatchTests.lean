@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.Proof.Lower.ExprOwnMore
 import VerifiedCC.Proof.Lower.ExprFlt
 import VerifiedCC.Proof.Lower.ExprMidEnter
+import VerifiedCC.Proof.Lower.ExprMidEnterBf
 import VerifiedCC.Proof.Lower.ExprStepOf
 import VerifiedCC.C.OpaqueFacts
 
@@ -952,6 +953,35 @@ example {vo am fl bf : Bool} (hP : StepParts) {L : C.Linked} {a : C.Act} {X : EC
   own_headOK hP henv hE hg ht (.valBfRead hst hex hty hx hx') id (by simp)
     (hbfv := by intros; rename_i hk _; cases hk) (hbfa := by intros; rename_i hk _; cases hk)
    
+
+/-- The code after a bit-field compound assignment's `bfload` is the
+stages' (`compSetsW` with `bfFin`, BF-4b-iii-c-1): `OwnAt.bfcompound`'s
+six statements are the `bfload` `enter_bfcompound` steps, then the code
+`BfMidH.compound` holds. -/
+example {n₂ : Nat} {a : Expr .ptr} {bf : BitFieldLayout} {sz : Nat} {w wc : Bits} {s sc : Bool}
+    {er : Expr (.int wc sc)} :
+    ([.instr (.bfload (⟨n₂⟩ : Temp (.int w s)) a bf sz),
+        .instr (.set (⟨n₂ + 1⟩ : Temp (.int wc sc)) (.conv (.temp (⟨n₂⟩ : Temp (.int w s))))),
+        .instr (.set (⟨n₂ + 2⟩ : Temp (.int wc sc)) er),
+        .instr (.set (⟨n₂ + 3⟩ : Temp (.int w s)) (.conv (.temp (⟨n₂ + 2⟩ : Temp (.int wc sc))))),
+        .instr (.bfstore a (.temp (⟨n₂ + 3⟩ : Temp (.int w s))) bf sz false),
+        .instr (.bfload (⟨n₂ + 4⟩ : Temp (.int w s)) a bf sz)] : List St) =
+      .instr (.bfload (⟨n₂⟩ : Temp (.int w s)) a bf sz) :: compSetsW n₂ (wl := w) (sl := s) er (bfFin n₂ a bf sz w s) :=
+  rfl
+
+/-- The same for `++`/`--` (`OwnAt.bfincDec`, `enter_bfincDec`), with
+`incEr`'s arithmetic. -/
+example {n₁ : Nat} {a : Expr .ptr} {bf : BitFieldLayout} {sz : Nat} {w wc : Bits} {s sc inc : Bool} :
+    ([.instr (.bfload (⟨n₁⟩ : Temp (.int w s)) a bf sz),
+        .instr (.set (⟨n₁ + 1⟩ : Temp (.int wc sc)) (.conv (.temp (⟨n₁⟩ : Temp (.int w s))))),
+        .instr (.set (⟨n₁ + 2⟩ : Temp (.int wc sc))
+          (.bin (if inc then .add else .sub) (.temp ⟨n₁ + 1⟩) (constOf wc sc 1))),
+        .instr (.set (⟨n₁ + 3⟩ : Temp (.int w s)) (.conv (.temp (⟨n₁ + 2⟩ : Temp (.int wc sc))))),
+        .instr (.bfstore a (.temp (⟨n₁ + 3⟩ : Temp (.int w s))) bf sz false),
+        .instr (.bfload (⟨n₁ + 4⟩ : Temp (.int w s)) a bf sz)] : List St) =
+      .instr (.bfload (⟨n₁⟩ : Temp (.int w s)) a bf sz) ::
+        compSetsW n₁ (wl := w) (sl := s) (incEr inc n₁ wc sc) (bfFin n₁ a bf sz w s) :=
+  rfl
 
 /-- A head part of `StepParts` at `bf := true`: the `&&`/`||`/`?:` heads
 (`cond_headsAt`) with the invariant and the typing at `bf := true`. -/
