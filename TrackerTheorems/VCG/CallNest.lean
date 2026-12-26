@@ -36,6 +36,13 @@ the store to `x` lifts past `+` and wraps the evaluation of `c && d`.
 
 `reach_nestG` covers one-call contexts with no assignment on the spine (`AsgFree e = true`):
 `x = f(..)` and `(x = f(..)) >= 0` are not covered yet.
+
+The context's values are integers (`NestVal` has no pointer clauses; `OpReach.nest` asks the
+value to be one, `hint`). In nauty 2.9.3's nauty.c, naugraph.c, nautil.c, schreier.c and
+nautinv.c no internal call returning a pointer sits under `&&`, `||` or a comparison; the
+pointer results compared there are the allocators' (`(p = (T*)ALLOCS(..)) == NULL` in
+`DYNALLOC1`/`DYNALLOC2`/`DYNREALLOC`, 89 uses, and nauty.c:576 and :736), which are external
+calls with an assignment on the spine, outside `reach_nestG` on both counts.
 -/
 
 namespace VerifiedCC.Logic.VCG
@@ -641,6 +648,27 @@ theorem PendsLive.fire {ps : List PendStore} {M : Mem} {i : Nat} {st : PendStore
 
 theorem PendsOut.fire {K : BlockId → Prop} {ps : List PendStore} {i : Nat} (h : PendsOut K ps) :
     PendsOut K (ps.eraseIdx i) := fun st hm => h st (List.mem_of_mem_eraseIdx hm)
+
+/-- **The stores left after some fire are live**: firing keeps every object alive. -/
+theorem PendsLive.after {qs : List PendStore} {M M' : Mem} (h : PendsFired qs M M') :
+    ∀ {ps' : List PendStore}, PendsLive (qs ++ ps') M → PendsLive ps' M' := by
+  induction h with
+  | nil => intro ps' h; simpa using h
+  | @fire qs M M' blk i st hi hb ha _ ih =>
+    intro ps' hl
+    have hlt : i < qs.length := (List.getElem?_eq_some_iff.mp hi).1
+    have := hl.fire (i := i) hb
+    rw [List.eraseIdx_append_of_lt_length hlt] at this
+    exact ih this
+
+/-- The same through a permutation: the stores `ps'` that remain of `psB` once `psf` fire. -/
+theorem PendsLive.perm_after {psB psf ps' : List PendStore} {M M' : Mem} (hl : PendsLive psB M)
+    (hp : psB.Perm (psf ++ ps')) (hf : PendsFired psf M M') : PendsLive ps' M' :=
+  PendsLive.after hf fun st hm => hl st (hp.mem_iff.mpr hm)
+
+theorem PendsOut.perm_after {K : BlockId → Prop} {psB psf ps' : List PendStore} (h : PendsOut K psB)
+    (hp : psB.Perm (psf ++ ps')) : PendsOut K ps' :=
+  fun st hm => h st (hp.mem_iff.mpr (List.mem_append_right _ hm))
 
 theorem kept_fire {K : BlockId → Prop} {M : Mem} {st : PendStore} {blk : Block} (hb : M.blocks st.blk = some blk)
     (hk : ¬ K st.blk) : Kept K M (M.update st.blk (Mem.setBytes blk st.off st.bytes)) :=
