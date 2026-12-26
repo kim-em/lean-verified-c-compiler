@@ -6,6 +6,7 @@ import TrackerTheorems.Logic.KeepsOn
 import TrackerTheorems.VCG.FrameStore
 import TrackerTheorems.VCG.CallStmt
 import TrackerTheorems.VCG.CallAsg
+import TrackerTheorems.VCG.HeapIte
 
 /-!
 # The frame across an internal call
@@ -274,6 +275,57 @@ theorem FrB.overwrite_keep (hF : FrB true L m₀ A S M) {M' : Mem} {bs : List Bl
   refine ⟨overlay m₀ M' bs cs, rfl, fun b hb => overlay_blocks_of_not fun h => hb h.1, ?_⟩
   have h := hF.overwrite hC hok
   rwa [forget_of_disjoint hd] at h
+
+
+/-- The overlay of a memory with no block above its `next` has none. -/
+theorem _root_.VerifiedCC.Logic.Mem.Fresh.overlay {m M' : Mem} (h : Mem.Fresh m) (bs : List BlockId)
+    (cs : List PlaceCon) : Mem.Fresh (overlay m M' bs cs) := fun b hb => by
+  rw [overlay_blocks_of_not (m := m) (M' := M') (bs := bs) (cs := cs) fun h' => absurd h'.2 (Nat.not_lt.mpr hb)]
+  exact h b hb
+
+theorem _root_.VerifiedCC.Logic.Mem.Fresh.setChoice {m : Mem} (h : Mem.Fresh m) (f : Nat → Option Bool) :
+    Mem.Fresh { m with ambChoice := f } := h
+
+theorem _root_.VerifiedCC.Logic.Mem.Fresh.commit {m : Mem} (h : Mem.Fresh m) (q : Ptr) (s : Bool) :
+    Mem.Fresh (m.commit q s) := by
+  rw [commit_eq]; exact h.setChoice _
+
+/-- **`FrB.overwrite_keep` with the moved entry memory's relation**: the
+new entry memory `m₁` (the overlay) is `KeepsOn` of the old one for the
+same footprint, so a postcondition stating `KeepsOn` of a whole body (v16's
+`ChangesOnly`) composes through each entry memory. The old entry memory
+has no block above its `next` (`Mem.Fresh m₀`: a caller's memory at the
+entry is `MemOK`, `MemOK.fresh`, and the moves of the entry memory keep it,
+`fresh_setMem`, `Mem.Fresh.overlay`, `Mem.Fresh.setChoice`,
+`Mem.Fresh.commit`). -/
+theorem FrB.overwrite_keepOn (hF : FrB true L m₀ A S M) {M' : Mem} {bs : List BlockId} {cs : List PlaceCon}
+    (hC : KeepsOn M M' bs cs) (hd : ∀ s ∈ flat S, s.b ∉ bs) (hok : MemOK M') (hf₀ : Mem.Fresh m₀) :
+    ∃ m₁ : Mem, m₁.next = m₀.next ∧ (∀ b, b ∉ bs → m₁.blocks b = m₀.blocks b) ∧ KeepsOn m₀ m₁ bs cs ∧
+      FrB true L m₁ A S M' := by
+  obtain ⟨m₁, hn, hb, hF'⟩ := hF.overwrite_keep hC hd hok
+  have hch := hF.base.chain.choice
+  have hlt : ∀ b, b < m₀.next → M.blocks b = m₀.blocks b := fun b h => hF.base.chain.blocks_lt h
+  refine ⟨overlay m₀ M' bs cs, rfl, fun b hb => overlay_blocks_of_not fun h => hb h.1, ?_, ?_⟩
+  · have hab : ∀ b, m₀.next ≤ b → (overlay m₀ M' bs cs).blocks b = none := fun b h => by
+      rw [overlay_blocks_of_not fun h' => absurd h'.2 (Nat.not_lt.mpr h)]; exact hf₀ b h
+    exact {
+      next_le := Nat.le_refl _
+      old := fun b _ hn => overlay_blocks_of_not fun h => hn h.1
+      shape := fun b hm hb' => by
+        rw [overlay_blocks_of_mem hm hb', ← hlt b hb']
+        exact hC.shape b hm (Nat.lt_of_lt_of_le hb' hF.base.chain.next_le)
+      dead := fun b blk h e => by rw [hab b h] at e; cases e
+      priv := fun b blk h e => by rw [hab b h] at e; cases e
+      fresh := fun b h => hab b h
+      clock_le := Nat.le_refl _
+      ambNext_le := Nat.le_refl _
+      choice := fun i v e => by
+        show M'.ambChoice i = some v
+        exact hC.choice i v (by rw [hch.1]; exact e)
+      cons := rfl
+      rest := by cases m₀; rfl }
+  · have h := hF.overwrite hC hok
+    rwa [forget_of_disjoint hd] at h
 
 section
 variable {E : EnvSpec} {log : List Event} {u : Nat} {sym : String}
