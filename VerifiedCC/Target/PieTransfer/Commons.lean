@@ -214,7 +214,7 @@ theorem linkWithL0_rebase (commons : List (Label × Nat)) (cs : List Component) 
   unfold linkWithL0
   simp only [placedW_rebase, cpsW_rebase, tails_rebase, winningDef_rebase, linkContributions_rebase,
     linkInputs_rebase, List.getElem?_map, Option.map_map, Function.comp_def, comp_foreign, List.filter_map,
-    List.flatMap_map, ownVols_rebase]
+    List.flatMap_map, ownVols_rebase, gotKept_rebase, List.any_map, comp_fixedLoad]
   simp only [Linked.rebase, List.map_map, Function.comp_def]
   rfl
 

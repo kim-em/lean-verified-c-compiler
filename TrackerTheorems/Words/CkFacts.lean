@@ -289,9 +289,9 @@ theorem pureVal_stepE {s v : Nat} (hs : cellVal M (b + 2) 4 false 4 = some (s : 
 /-- **`&data[i]`**, the argument of `bytes_of`, is the pointer `4 i`
 bytes into the array's block, for `data`'s cell holding the fragments
 of a pointer to the array's start (`ptrCellAt`), `i`'s holding `i < 8`,
-and the array's block a live, writable object of at least 32 bytes, its
-recorded alignment a multiple of 16 (`CellAt`; a read-only array is not
-covered). -/
+and the array's block a live, writable object of at least 32 bytes,
+aligned to 16 by its recorded alignment or its fixed address (`CellAt`,
+`BlkAligned`; a read-only array is not covered). -/
 theorem argVals_elemP {bd : BlockId} {i : Nat} (hd : ptrCellAt M b 0 8 = some (.blk bd 0 .whole))
     (hi : cellVal M (b + 3) 4 true 4 = some (i : Int)) (hi8 : i < 8) (hD : CellAt M bd 32 16) (l : List SrcPos) :
     argVals ⟨L, ckIAct A c⟩ M [elemP l] = some [.ptr (.blk bd (4 * i) .whole)] := by
