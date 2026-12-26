@@ -238,7 +238,99 @@ theorem choice {m M : Mem} (h : KeepsH m M) : M.ambChoice = m.ambChoice ∧ M.am
   ⟨by have e := congrArg Mem.ambChoice h.rest; simpa [keepRest] using e,
    by have e := congrArg Mem.ambRep h.rest; simpa [keepRest] using e⟩
 
+/-- **A load that drew an ambiguity id** (`Mem.bumpAmb`, the end of
+`Decode.ptrInts`): only `ambNext` moves, which `KeepsH` allows. -/
+theorem bumpAmb {m M : Mem} (h : KeepsH m M) : KeepsH m M.bumpAmb where
+  next_le := h.next_le
+  old := h.old
+  dead := h.dead
+  priv := h.priv
+  fresh := h.fresh
+  clock_le := h.clock_le
+  ambNext_le := Nat.le_trans h.ambNext_le (Nat.le_succ _)
+  rest := h.rest
+
 end KeepsH
+
+
+/-! ### Writes into any block -/
+
+/-- **A write made on both sides, into any block** (`Keeps.setMem`, for
+a block below `m₁.next`): a block past it keeps its flags. -/
+theorem Keeps.setMemAny {m₁ m₂ : Mem} (h : Keeps m₁ m₂) (b : BlockId) (off : Nat) (bs : List AByte) :
+    Keeps (VerifiedCC.Logic.setMem m₁ b off bs) (VerifiedCC.Logic.setMem m₂ b off bs) where
+  next_le := by rw [setMem_next, setMem_next]; exact h.next_le
+  old b' hb' := by
+    rw [setMem_next] at hb'
+    rw [setMem_blocks, setMem_blocks, h.old b' hb']
+    by_cases e : b' = b
+    · subst e; rw [h.old b' hb']
+    · simp [e]
+  dead b' blk hb' h' := by
+    rw [setMem_next] at hb'
+    rw [setMem_clock]
+    rw [setMem_blocks] at h'
+    split at h'
+    · next e =>
+      subst e
+      cases hb : m₂.blocks b' with
+      | none => rw [hb] at h'; cases h'
+      | some blk₀ =>
+        rw [hb] at h'; simp only [Option.map_some, Option.some.injEq] at h'; subst h'
+        obtain ⟨ha, d, hd, hlt⟩ := h.dead b' blk₀ hb' hb
+        exact ⟨by simpa [Mem.setBytes] using ha, d, by simpa [Mem.setBytes] using hd, hlt⟩
+    · exact h.dead b' blk hb' h'
+  priv b' blk hb' h' := by
+    rw [setMem_next] at hb'
+    rw [setMem_blocks] at h'
+    split at h'
+    · next e =>
+      subst e
+      cases hb : m₂.blocks b' with
+      | none => rw [hb] at h'; cases h'
+      | some blk₀ =>
+        rw [hb] at h'; simp only [Option.map_some, Option.some.injEq] at h'; subst h'
+        obtain ⟨hs, he⟩ := h.priv b' blk₀ hb' hb
+        exact ⟨by simpa [Mem.setBytes] using hs, by simpa [Mem.setBytes] using he⟩
+    · exact h.priv b' blk hb' h'
+  fresh := fresh_setMem h.fresh b off bs
+  clock_le := by rw [setMem_clock, setMem_clock]; exact h.clock_le
+  rest := by
+    have e := h.rest
+    rw [setMem_eq (m := m₂), setMem_eq (m := m₁)]
+    cases m₁; cases m₂
+    simp only [Mem.mk.injEq] at e ⊢
+    obtain ⟨-, -, -, h1, h2, h3, h4, -, h6, h7⟩ := e
+    exact ⟨trivial, trivial, trivial, h1, h2, h3, h4, trivial, h6, h7⟩
+  ext := by rw [setMem_extCalls, setMem_extCalls]; exact h.ext
+
+/-- **A write made on both sides of a push, into any block**
+(`Pushed.setMem`): a pushed block keeps its flags. -/
+theorem Pushed.setMemAny {m E : Mem} {k : Nat} (h : Pushed m E k) (b : BlockId) (off : Nat) (bs : List AByte) :
+    Pushed (VerifiedCC.Logic.setMem m b off bs) (VerifiedCC.Logic.setMem E b off bs) k where
+  next := by rw [setMem_next, setMem_next, h.next]
+  clock := by rw [setMem_clock, setMem_clock, h.clock]
+  old b' hb' := by
+    rw [setMem_next] at hb'
+    rw [setMem_blocks, setMem_blocks, h.old b' hb']
+    by_cases e : b' = b
+    · subst e; rw [h.old b' hb']
+    · simp [e]
+  new b' h1 h2 := by
+    rw [setMem_next] at h1 h2
+    obtain ⟨blk, hb, hs, he, hd⟩ := h.new b' h1 h2
+    rw [setMem_blocks]
+    by_cases e : b' = b
+    · subst e; rw [if_pos rfl, hb]; exact ⟨_, rfl, hs, he, hd⟩
+    · rw [if_neg e]; exact ⟨blk, hb, hs, he, hd⟩
+  rest := by
+    have e := h.rest
+    rw [setMem_eq (m := E), setMem_eq (m := m)]
+    cases m; cases E
+    simp only [Mem.mk.injEq] at e ⊢
+    obtain ⟨-, -, -, h1, h2, h3, h4, -, h6, h7⟩ := e
+    exact ⟨trivial, trivial, trivial, h1, h2, h3, h4, trivial, h6, h7⟩
+  ext := by rw [setMem_extCalls, setMem_extCalls, h.ext]
 
 /-- **The link of a frame** (module documentation): `Keeps` with no heap
 or external call, `KeepsH` with them. -/
@@ -276,6 +368,12 @@ theorem setMem_lt : ∀ {hp : Bool} {m₁ m₂ : Mem}, KeepsB hp m₁ m₂ → �
     KeepsB hp (VerifiedCC.Logic.setMem m₁ b off bs) (VerifiedCC.Logic.setMem m₂ b off bs)
   | false, _, _, h, _, hb, off, bs => Keeps.setMem h hb off bs
   | true, _, _, h, b, _, off, bs => KeepsH.setMem h b off bs
+
+/-- A write made on both sides, into any block. -/
+theorem setMem : ∀ {hp : Bool} {m₁ m₂ : Mem}, KeepsB hp m₁ m₂ → ∀ (b : BlockId) (off : Nat) (bs : List AByte),
+    KeepsB hp (VerifiedCC.Logic.setMem m₁ b off bs) (VerifiedCC.Logic.setMem m₂ b off bs)
+  | false, _, _, h, b, off, bs => Keeps.setMemAny h b off bs
+  | true, _, _, h, b, off, bs => KeepsH.setMem h b off bs
 
 theorem callN : ∀ {hp : Bool} {m m' m₂ : Mem} {k : Nat}, Mem.Fresh m → Pushed m m' k → KeepsB hp m' m₂ →
     KeepsB hp m (m₂.freeAll (List.range' m.next k))
