@@ -19,7 +19,9 @@ bits of the operands as naturals for `&` of nonnegative operands in range
 negative for signed operands). Conversions to an integer type
 other than `_Bool` keep values in its range (6.3.1.3); to `_Bool`, zero
 is 0 and any other value 1 (6.3.1.2p1). A conditional `c ? t : e` has the value
-`if x ≠ 0 then zt else ze` (6.5.15p4), evaluated as an expression of
+`if x ≠ 0 then zt else ze` (6.5.15p4), `zt` and `ze` the values of the
+arms as the frontend elaborates them, converted to the result type
+(6.5.15p5), evaluated as an expression of
 `CS` (`CondEval.lean`).
 
 The width facts of the x86-64 target are in the simp set `c_norm`.

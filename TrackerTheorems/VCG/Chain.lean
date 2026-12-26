@@ -15,8 +15,8 @@ import TrackerTheorems.Logic.Stack
 `Chain m sc M`: the memory `M` of a call made from the caller's memory
 `m`, its open scopes `sc` (outermost first: the parameters, the body's
 block, the blocks inside it), each the start block and the number of
-blocks it pushed. Between two scopes (and after the last) the memory
-may have dead blocks of scopes already closed (`Keeps`); the blocks of
+blocks it pushed. Before the first scope, between two scopes and after
+the last, the memory may have dead blocks of scopes already closed (`Keeps`); the blocks of
 an open scope are alive and private (`Pushed`).
 
 * A write into a block of an open scope keeps the chain

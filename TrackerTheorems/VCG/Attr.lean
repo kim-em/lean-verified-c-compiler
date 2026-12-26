@@ -10,8 +10,9 @@ import Lean
 * `@[c_expr]`: an expression rule, the value of a whole expression shape
   in one step, tried before the other lemmas within each transparency
   pass; the first that matches is taken, its side conditions left as
-  goals, unless the given-value retry rejects its value (then the next
-  candidate is tried).
+  goals. In the given-value retry a complete match whose value does not
+  check gives way to the next candidate; a match that leaves side
+  conditions is returned with them, its value not checked.
 * `@[c_val]`: a lemma `c_val` tries on a goal `f .. = v` whose `v` it
   computes (`f` one of `pureVal`, `ptrVal`, `locVal` (no rule built in),
   `intArith`, `intUnary`, `convInt`, `wrapInt`), or on a predicate
@@ -107,5 +108,12 @@ syntax (name := cEachHyp) "c_each_hyp " "(" term ")" " => " tacticSeq : tactic
       return
     catch _ => s.restore
   throwError "c_each_hyp: no hypothesis applies"
+
+/-- A hypothesis as written or reversed (`Eq.symm`, `Ne.symm`), at
+reducible transparency. -/
+macro "c_assum" : tactic => `(tactic| first
+  | with_reducible assumption
+  | (apply Eq.symm; with_reducible assumption)
+  | (apply Ne.symm; with_reducible assumption))
 
 end VerifiedCC.Logic.VCG

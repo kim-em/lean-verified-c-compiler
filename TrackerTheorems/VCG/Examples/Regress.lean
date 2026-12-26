@@ -447,4 +447,40 @@ example {L : Linked} {E : EnvSpec} {log : List Event} {Q : State → Prop} {k : 
 example (X : Ctx) (m : Mem) (e : Ast.Expr) (x y : Int) (_hx : pureVal X m e = some x)
     (_hy : pureVal X m e = some y) : pureVal X m e = some (x + 0) := by c_val
 
+/-! Round 13 -/
+
+/-- `vcg_iteInc`'s premises with the names' distinctness given as
+`y ≠ x`. -/
+example {L : Linked} {A : Act} {S : List Scope} {m₀ M : Mem} {s t : Slot} {v : Int} {l : SrcPos} {x y : String}
+    (hF : Fr L m₀ A S M) (hx : look S x = some s) (hy : look S y = some t) (hn : y ≠ x) :
+    ∀ e₀, Sub e₀ (.mk (.conv .lvalue (.mk (.var (.local y)) rgI .lvalue l) false false []) rgI .rvalue l) →
+      ValsAgree ⟨L, A⟩ (storeMem M s.b 4 v) M e₀ := by c_side
+
+example {L : Linked} {A : Act} {S : List Scope} {m₀ M : Mem} {s t : Slot} {l : SrcPos} {x y : String}
+    (hF : Fr L m₀ A S M) (hx : look S x = some s) (hy : look S y = some t) (hn : y ≠ x) :
+    LoadsAvoid ⟨L, A⟩ M s.b (.mk (.conv .lvalue (.mk (.var (.local y)) rgI .lvalue l) false false []) rgI .rvalue l) := by
+  c_side
+
+/-- Hypotheses reversed: the target, a read's lookup, layout and value,
+a value hypothesis, and `c_ret`'s scopes and function. -/
+example (L : Linked) (hT : .x86_64_linux = L.target) : convInt L.target .uchar 300 = 44 := by c_val
+
+example {L : Linked} {A : Act} {S : List Scope} {m₀ M : Mem} {s : Slot} {z : Int} {l : SrcPos}
+    (hF : Fr L m₀ A S M) (hl : some s = look S "x") (hlay : .int 4 true 4 = s.lay) (hv : .int z = s.v)
+    (hlo : LayOK L A rgI (.int 4 true 4)) :
+    pureVal ⟨L, A⟩ M (.mk (.conv .lvalue (.mk (.var (.local "x")) rgI .lvalue l) false false []) rgI .rvalue l) =
+      some z := by c_val
+
+example (X : Ctx) (m : Mem) (e : Ast.Expr) (z : Int) (_h : some z = pureVal X m e) : pureVal X m e = some z := by
+  c_val
+
+example {L : Linked} {E : EnvSpec} {log : List Event} {Q : State → Prop} {k : Cont} {stk : List Frame}
+    (d : FunctionDecl) (A B : Act) (m₀ M : Mem) (S : List Scope)
+    (hA : SameFn A B) (hfn : d = A.fn) (hF : Fr L m₀ B S M) (hsc : scopes S = k.scopes)
+    (hk : ∀ (k : Cont) (m₂ : Mem) (a' : Act), a'.fn = d → Keeps m₀ (m₂.freeAll k.scopes) →
+      MemOK (m₂.freeAll k.scopes) → Exec L E log Q (.ret (.int 3) k a' stk m₂)) :
+    Exec L E log Q (.ret (.int 3) k B stk M) := by
+  c_ret hk
+  rfl
+
 end VerifiedCC.Logic.VCG.Examples

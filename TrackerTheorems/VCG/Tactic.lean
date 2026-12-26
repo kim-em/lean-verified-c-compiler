@@ -9,7 +9,7 @@ import TrackerTheorems.VCG.Body
 # `c_val` and `c_vcg`
 
 * `c_side` discharges a side condition: by `rfl`, `decide`, an
-  assumption, the target's facts (a hypothesis `L.target = T` and the
+  assumption (as written, or an equation or `≠` reversed), the target's facts (a hypothesis `L.target = T` and the
   simp set `c_norm`), `omega` or `bomega`. It is extended by adding
   rules for `c_side_ext`.
 * `c_val` proves a goal `f .. = v` or `CS X m v r` whose `v` it computes,
@@ -21,8 +21,9 @@ import TrackerTheorems.VCG.Body
   failing that, the first that applies, the side conditions left as goals.
   A goal under hypotheses (`x ≠ 0 → CS ..`) is introduced first; a goal
   whose `v` is given and that no lemma closes at instance transparency
-  is tried again as `e = ?r`, taking the first lemma whose `?r` is shown
-  equal to `v` (a goal `CS X m v r` as `CS X m ?z r`, then `?z = v`).
+  is tried again as `e = ?r`, taking the first complete candidate (a
+  hypothesis, as written or reversed, then the lemmas) whose `?r` is
+  shown equal to `v` (a goal `CS X m v r` as `CS X m ?z r`, then `?z = v`).
 * `c_first | t₁ | t₂ ..` tries each alternative on the main goal alone,
   taking the first that closes it; the other goals are kept.
 * `c_vcg` runs a statement goal `Exec L E log Q (.stmt s k A stk M)` over
@@ -65,8 +66,11 @@ by design.
   needs a value proof from the frame or another hypothesis, also on the
   arm not taken, so an arm that reads through a null pointer, or a local
   whose slot is undefined, is not covered even when it is dead.
-* A global subscript's array is a fixed-length array of integers: its
-  decay's alignment is computed (`decay_intArr`) and the block-alignment
+* A global subscript's array is a fixed-length array of integers, so
+  typed at the subscript (an `extern int g[];` seen before the
+  definition is not covered), its element type at the subscript exactly
+  the declaration's (a redeclaration through a typedef, `I g[3]`, is not
+  covered): its decay's alignment is computed (`decay_intArr`) and the block-alignment
   premise follows from a hypothesis `∀ blk, m.blocks b = some blk → d ∣
   blk.align` with `d` a multiple of it.
 * An array read takes the first `IntsAt` fact for its block (pointer or
@@ -103,12 +107,20 @@ by design.
   an `__int128` or `_Bool` local, a `const` local and an `_Alignas`
   object are not covered. Values of other integer types supplied by
   hypotheses are still computed with.
-* Facts about an activation are followed one step: a goal at an
-  activation `A` uses a fact at an activation related to `A` by one
-  `SameFn` hypothesis (in either direction), each side through any
-  number of block bindings (`bindFrom`), in `c_side`, `c_ret` and
-  `layOf` alike. A fact two `SameFn` steps away (`A₀` to `A₁` to `A`), or
-  one that follows only from several hypotheses together, is not
+* Facts about another activation are used for these facts only. In
+  `c_side`: a local's declaration (`A.localVar x = some lv`), a local's
+  non-volatility (`declVol ⟨L, A⟩ (.local x) = false`) and facts of the
+  unit (`A.unit`, as in `L.resolve A.unit s`), at an activation related
+  to the goal's by one `SameFn` hypothesis (either direction), block
+  bindings (`bindFrom`) removed on both sides. In `c_ret`: the function
+  (`A.fn = d`), in the same way. In `layOf`: the local's declared type,
+  from the activation itself, a hypothesis `A.localVar x = some lv`
+  (`lv.type` reducing or given by a hypothesis), or through `SameFn`
+  hypotheses, several steps, taking the first declaration it finds, even
+  one whose type is not known. Other facts across `SameFn` (the function
+  or body in `c_side`, a global's volatility, another activation's
+  `DeclsOK`), a fact two `SameFn` steps away in `c_side` or `c_ret`, and
+  one that follows only from several hypotheses together are not
   covered.
 -/
 
@@ -132,6 +144,9 @@ def targetHyps : MetaM (Array Expr) := do
     if d.isImplementationDetail then continue
     let t := (← instantiateMVars d.type).cleanupAnnotations
     if t.isAppOfArity ``Eq 3 && t.appFn!.appArg!.isAppOfArity ``Linked.target 1 then out := out.push d.toExpr
+    -- Reversed, `T = L.target`.
+    else if t.isAppOfArity ``Eq 3 && t.appArg!.isAppOfArity ``Linked.target 1 then
+      out := out.push (← mkEqSymm d.toExpr)
   return out
 
 /-- `simp only` with every hypothesis `L.target = T` (not the first one
@@ -473,8 +488,8 @@ macro_rules
     | (refine Fr.agreeRd ‹Fr _ _ _ _ _› (by rfl) (by rfl) (by simp))
     | (refine Fr.avoidRd ‹Fr _ _ _ _ _› (by rfl) (by rfl) (by simp))
     -- The slots' lookups given as hypotheses.
-    | (apply Fr.agreeRd' ‹Fr _ _ _ _ _› <;> first | with_reducible assumption | decide | rfl)
-    | (apply Fr.avoidRd' ‹Fr _ _ _ _ _› <;> first | with_reducible assumption | decide | rfl)
+    | (apply Fr.agreeRd' ‹Fr _ _ _ _ _› <;> first | c_assum | decide | rfl)
+    | (apply Fr.avoidRd' ‹Fr _ _ _ _ _› <;> first | c_assum | decide | rfl)
     | (c_is_closed_fits; simp only [Fits, Bool.false_eq_true, ↓reduceIte]; decide)
     | (try simp only [List.toList_toArray] at ⊢) <;> c_first
       | c_side_pre
@@ -487,7 +502,7 @@ macro_rules
           refine IntsAt.blockOfFr ‹Fr _ _ _ _ _› ‹IntsAt _ _ _ _ _ _ _›
             (fun blk hb => Nat.dvd_trans ?_ (‹∀ blk, _ = some blk → _ ∣ _› blk hb)); first | decide | assumption)
       | rfl
-      | with_reducible assumption
+      | c_assum
       | decide
       | (apply IntsAt.ofFr <;> assumption)
       | (apply IntsAt.blockOfFr <;> assumption)
@@ -783,12 +798,16 @@ partial def cvalCore (g : MVarId) (accept : Option (TacticM Bool) := none) (only
   for d in (← getLCtx).decls.toList.reverse do
     let some d := d | continue
     if d.isImplementationDetail then continue
-    try
-      if ← withReducible (isDefEq ty d.type) then
-        g.assign d.toExpr
-        if ← ok then return []
-      s₀.restore
-    catch _ => s₀.restore
+    -- As written, and an equation reversed.
+    let dty ← instantiateMVars d.type
+    let pfs ← if dty.isAppOfArity ``Eq 3 then pure [d.toExpr, ← mkEqSymm d.toExpr] else pure [d.toExpr]
+    for pf in pfs do
+      try
+        if ← withReducible (isDefEq ty (← inferType pf)) then
+          g.assign pf
+          if ← ok then return []
+        s₀.restore
+      catch _ => s₀.restore
   let mut fallback : Option (Tactic.SavedState × List MVarId) := none
   -- Each lemma's conclusion matched first at instance transparency (a
   -- lemma for another operator fails at once), then at default.
@@ -900,7 +919,9 @@ def isBranchHyp (t : Expr) : Bool :=
   t.isAppOfArity ``Eq 3 || t.isAppOfArity ``Ne 3 || t.isAppOfArity ``Not 1
 
 /-- Introduce a continuation's binders and normalise its frame and branch
-hypotheses. `none` when a hypothesis is contradictory. -/
+hypotheses. `none` when simplifying one of those hypotheses (the frame,
+or one headed `Eq`, `Ne` or `Not`) closes the goal; another contradictory
+hypothesis is kept. -/
 def enter (g : MVarId) : TacticM (Option MVarId) := do
   let ty := (← instantiateMVars (← g.getType)).cleanupAnnotations
   if !ty.isForall then return some g

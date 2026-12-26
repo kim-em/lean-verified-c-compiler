@@ -307,17 +307,17 @@ macro "c_ret_fn" : tactic => `(tactic| first
   | (simp only [bindFrom_fn]; rw [‹SameFn _ _›.fn]; simp only [VerifiedCC.C.Act.start]; done)
   | (simp only [bindFrom_fn]; rw [‹SameFn _ _›.fn]; done)
   | ((try simp only [bindFrom_fn]); rw [‹SameFn _ _›.fn] <;>
-      first | assumption | (simp only [bindFrom_fn, VerifiedCC.C.Act.start] at *; assumption)))
+      first | c_assum | (simp only [bindFrom_fn, VerifiedCC.C.Act.start] at *; c_assum)))
 
 /-- `c_ret hk`: a `return` goal by `vcg_retSpec` with the specification's
 continuation `hk`; the goal left is the value's equation. -/
 macro "c_ret " hk:term : tactic => `(tactic| (
-  refine vcg_retSpec ‹Fr _ _ _ _ _› (by first | assumption | simp [Cont.scopes, scopes]) $hk ?_ ?_
+  refine vcg_retSpec ‹Fr _ _ _ _ _› (by first | c_assum | simp [Cont.scopes, scopes]) $hk ?_ ?_
   · first
-    | assumption
+    | c_assum
     | (simp only [bindFrom_fn, VerifiedCC.C.Act.start]; done)
-    | (simp only [bindFrom_fn]; assumption)
-    | (simp only [bindFrom_fn] at *; assumption)
+    | (simp only [bindFrom_fn]; c_assum)
+    | (simp only [bindFrom_fn] at *; c_assum)
     -- Each `SameFn` hypothesis, in either direction.
     | (c_each_hyp (SameFn _ _) =>
         (try simp only [sameFn_bindFrom_left, sameFn_bindFrom_right] at $(Lean.mkIdent `_hsel):ident); first
