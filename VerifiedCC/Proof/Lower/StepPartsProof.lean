@@ -70,7 +70,7 @@ theorem done_step {am : Bool} {vo : Bool} (hS : SettingAt ⟨fl, vo, false, am�
   | forCond => exact done_cond hS hx hinv hns trivial hmr hf₀ hst
   | forStep hl hk => exact .inl (done_forStep hS hx hinv hns hmr hl hk hT hB hst)
   | ret => exact .inl (fullRet_step hS hx hinv hns hmr hf₀ hst)
-  | init hb hst' hal ho his hk hsl => exact done_init hS hx hinv _hnc hns hmr hb hst' hal ho his hk hsl rfl hT hB hst
+  | init hb hst' hal ho his hk hsl hav => exact done_init hS hx hinv _hnc hns hmr hb hst' hal ho his hk hsl hav rfl hT hB hst
   | switchCond => exact .inl (done_switch hS hx hinv hns hmr hf₀ hst)
 
 /-- **The parts of the expression-step theorem.** -/
