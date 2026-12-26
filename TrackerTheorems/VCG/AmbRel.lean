@@ -31,10 +31,14 @@ def InK (M : Mem) (K : List Nat) (j : Nat) : Prop := ∃ i ∈ K, M.ambRep j = M
 
 /-- The two candidates of an ambiguity, as an integer-to-pointer
 conversion (`IntToPtr.two`) or a `malloc` makes it: distinct blocks,
-both revealed and exposed, the lower ending where the upper starts. -/
+both revealed and exposed, the lower ending where the upper starts; the
+upper one a live allocation of the environment's heap (`Owner.envHeap`),
+which the fragment never frees, the lower one not empty (`malloc`'s
+`NoEmptyExposed`). -/
 def Adj (M : Mem) (b₁ b₂ : BlockId) : Prop :=
   b₁ ≠ b₂ ∧ ∃ blk₁ blk₂ a₁, M.blocks b₁ = some blk₁ ∧ M.blocks b₂ = some blk₂ ∧ blk₁.addr = some a₁ ∧
-    blk₁.exposed = true ∧ blk₂.addr = some (a₁ + blk₁.size) ∧ blk₂.exposed = true
+    blk₁.exposed = true ∧ blk₂.addr = some (a₁ + blk₁.size) ∧
+    (blk₂.exposed = true ∧ blk₂.alive = true ∧ blk₂.owner = .envHeap ∧ 0 < blk₁.size)
 
 /-- `p` is no ambiguity of a class of `K`. -/
 def NotK (K : List Nat) (M : Mem) (p : Ptr) : Prop := ∀ b₁ b₂ i s, p = .amb b₁ b₂ i s → ¬ InK M K i
@@ -96,38 +100,42 @@ theorem PRel.loc {p pv : Ptr} (h : PRel K M p pv) : LocRel p.loc pv.loc := by
 theorem InK.congr {M' : Mem} (he : M'.ambRep = M.ambRep) {j : Nat} : InK M' K j ↔ InK M K j := by
   simp only [InK, he]
 
-/-- `M'` keeps the classes of `M` and what `Adj` reads of its blocks. -/
+/-- `M'` keeps the classes of `M` and what `Adj` reads of its blocks:
+sizes, addresses once revealed, exposure, and the live heap blocks
+live, with their owner. -/
 structure MemKeep (M M' : Mem) : Prop where
   rep : M'.ambRep = M.ambRep
   blk : ∀ x blk, M.blocks x = some blk → ∃ blk', M'.blocks x = some blk' ∧ blk'.size = blk.size ∧
-    (blk.addr ≠ none → blk'.addr = blk.addr) ∧ (blk.exposed = true → blk'.exposed = true)
+    (blk.addr ≠ none → blk'.addr = blk.addr) ∧ (blk.exposed = true → blk'.exposed = true) ∧
+    (blk.alive = true → blk.owner = .envHeap → blk'.alive = true ∧ blk'.owner = .envHeap)
 
-theorem MemKeep.refl (M : Mem) : MemKeep M M := ⟨rfl, fun _ blk h => ⟨blk, h, rfl, fun _ => rfl, id⟩⟩
+theorem MemKeep.refl (M : Mem) : MemKeep M M := ⟨rfl, fun _ blk h => ⟨blk, h, rfl, fun _ => rfl, id, fun a o => ⟨a, o⟩⟩⟩
 
 theorem MemKeep.trans {M₁ M₂ M₃ : Mem} (h₁ : MemKeep M₁ M₂) (h₂ : MemKeep M₂ M₃) : MemKeep M₁ M₃ := by
   refine ⟨h₂.rep.trans h₁.rep, fun x blk hb => ?_⟩
-  obtain ⟨blk', hb', hs, ha, he⟩ := h₁.blk x blk hb
-  obtain ⟨blk'', hb'', hs', ha', he'⟩ := h₂.blk x blk' hb'
-  refine ⟨blk'', hb'', hs'.trans hs, fun h => ?_, fun h => he' (he h)⟩
+  obtain ⟨blk', hb', hs, ha, he, hl⟩ := h₁.blk x blk hb
+  obtain ⟨blk'', hb'', hs', ha', he', hl'⟩ := h₂.blk x blk' hb'
+  refine ⟨blk'', hb'', hs'.trans hs, fun h => ?_, fun h => he' (he h), fun a o => hl' (hl a o).1 (hl a o).2⟩
   rw [ha' (by rw [ha h]; exact h), ha h]
 
 /-- A change of a block that keeps its size, its address once revealed
 and its exposure. -/
 theorem MemKeep.update {M : Mem} {x : BlockId} {blk blk' : Block} (hx : M.blocks x = some blk)
     (hs : blk'.size = blk.size) (ha : blk.addr ≠ none → blk'.addr = blk.addr)
-    (he : blk.exposed = true → blk'.exposed = true) :
+    (he : blk.exposed = true → blk'.exposed = true)
+    (hl : blk.alive = true → blk.owner = .envHeap → blk'.alive = true ∧ blk'.owner = .envHeap) :
     MemKeep M (M.update x blk') := by
   refine ⟨rfl, fun y b hb => ?_⟩
   by_cases e : y = x
   · subst e; rw [hx] at hb; cases hb
-    exact ⟨blk', by simp [Mem.update], hs, ha, he⟩
-  · exact ⟨b, by simp [Mem.update, e, hb], rfl, fun _ => rfl, id⟩
+    exact ⟨blk', by simp [Mem.update], hs, ha, he, hl⟩
+  · exact ⟨b, by simp [Mem.update, e, hb], rfl, fun _ => rfl, id, fun a o => ⟨a, o⟩⟩
 
 theorem Adj.mono {M' : Mem} (hk : MemKeep M M') {b₁ b₂ : BlockId} (h : Adj M b₁ b₂) : Adj M' b₁ b₂ := by
-  obtain ⟨hne, blk₁, blk₂, a₁, h₁, h₂, ha₁, he₁, ha₂, he₂⟩ := h
-  obtain ⟨blk₁', h₁', hs₁, ha₁', he₁'⟩ := hk.blk _ _ h₁
-  obtain ⟨blk₂', h₂', -, ha₂', he₂'⟩ := hk.blk _ _ h₂
-  refine ⟨hne, blk₁', blk₂', a₁, h₁', h₂', ?_, he₁' he₁, ?_, he₂' he₂⟩
+  obtain ⟨hne, blk₁, blk₂, a₁, h₁, h₂, ha₁, he₁, ha₂, he₂, hl₂, ho₂, hz⟩ := h
+  obtain ⟨blk₁', h₁', hs₁, ha₁', he₁', -⟩ := hk.blk _ _ h₁
+  obtain ⟨blk₂', h₂', -, ha₂', he₂', hl₂'⟩ := hk.blk _ _ h₂
+  refine ⟨hne, blk₁', blk₂', a₁, h₁', h₂', ?_, he₁' he₁, ?_, he₂' he₂, (hl₂' hl₂ ho₂).1, (hl₂' hl₂ ho₂).2, hs₁ ▸ hz⟩
   · rw [ha₁' (by simp [ha₁]), ha₁]
   · rw [ha₂' (by simp [ha₂]), ha₂, hs₁]
 

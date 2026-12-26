@@ -125,6 +125,9 @@ inductive ERel (K : List Nat) (M : Mem) : RExpr → RExpr → Prop
   | src (e : Ast.Expr) : ERel K M (.src e) (.src e)
   | val {v vv : Val} (fp : Footprint) : VRel K M v vv → ERel K M (.val v fp) (.val vv fp)
   | loc {p pv : Ptr} (fp : Footprint) : PRel K M p pv → ERel K M (.loc p fp) (.loc pv fp)
+  /-- The bytes a compound assignment holds (`Red.compoundRead`): none a
+  fragment, or a related pointer copied whole. -/
+  | held {bs bsv : List AByte} (fp : Footprint) : StoreBytes K M bs bsv → ERel K M (.val (.agg bs) fp) (.val (.agg bsv) fp)
   | op (n : ExprNode) (ty : QualType) {ks ksv : List RExpr} : ERels K M ks ksv → ERel K M (.op n ty ks) (.op n ty ksv)
   | seqd (n : ExprNode) (ty : QualType) (fp : Footprint) {e ev : RExpr} : ERel K M e ev →
       ERel K M (.seqd n ty fp e) (.seqd n ty fp ev)
@@ -170,6 +173,7 @@ theorem ERel.pkeep (hk : PKeep K M M') {e ev : RExpr} : ERel K M e ev → ERel K
   | .src e => .src e
   | .val fp hv => .val fp (hv.pkeep hk)
   | .loc fp hp => .loc fp (hk _ _ hp)
+  | .held fp hs => .held fp (hs.pkeep hk)
   | .op n ty hs => .op n ty (ERels.pkeep hk hs)
   | .seqd n ty fp h => .seqd n ty fp (ERel.pkeep hk h)
   | .hole fp => .hole fp

@@ -29,7 +29,7 @@ theorem commit_ambNext (m : Mem) (p : Ptr) (c : Bool) : (m.commit p c).ambNext =
   cases p <;> simp only [Mem.commit] <;> (try split) <;> rfl
 
 theorem memKeep_commit (m : Mem) (p : Ptr) (c : Bool) : MemKeep m (m.commit p c) :=
-  ⟨commit_ambRep m p c, fun x blk hb => ⟨blk, by rw [PtrTo.commit_blocks]; exact hb, rfl, fun _ => rfl, id⟩⟩
+  ⟨commit_ambRep m p c, fun x blk hb => ⟨blk, by rw [PtrTo.commit_blocks]; exact hb, rfl, fun _ => rfl, id, fun a o => ⟨a, o⟩⟩⟩
 
 /-- A commit of `i`'s class, read at `j`. -/
 theorem choiceOf_commit_amb (m : Mem) {b₁ b₂ i : Nat} {s : PtrSub} (c : Bool) (j : Nat) :
@@ -254,7 +254,7 @@ theorem BlkRel.getBytes {blk : Block} {cs : Nat → AByte} (hc : ∀ j, ByteRel 
 theorem memKeep_reveal {m m' : Mem} {b : BlockId} {a : Nat} (h : Reveal m b m' a) : MemKeep m m' := by
   cases h with
   | known => exact MemKeep.refl _
-  | fresh hb _ hadr => exact MemKeep.update hb rfl (fun h => absurd hadr h) id
+  | fresh hb _ hadr => exact MemKeep.update hb rfl (fun h => absurd hadr h) id (fun a o => ⟨a, o⟩)
 
 theorem Reveal.blocks_some {m m' : Mem} {b : BlockId} {a : Nat} (h : Reveal m b m' a) :
     ∃ blk, m'.blocks b = some blk ∧ blk.addr = some a := by
@@ -264,7 +264,7 @@ theorem Reveal.blocks_some {m m' : Mem} {b : BlockId} {a : Nat} (h : Reveal m b 
 
 theorem memKeep_expose {m m' : Mem} {b : BlockId} {a : Nat} (h : Expose m b m' a) : MemKeep m m' := by
   cases h with
-  | mk hr hb => exact (memKeep_reveal hr).trans (MemKeep.update hb rfl (fun _ => rfl) (fun _ => rfl))
+  | mk hr hb => exact (memKeep_reveal hr).trans (MemKeep.update hb rfl (fun _ => rfl) (fun _ => rfl) (fun a o => ⟨a, o⟩))
 
 theorem memKeep_ptrToInt {m m' : Mem} {q : Ptr} {v : BitVec 64} (h : PtrToInt m q m' v) : MemKeep m m' := by
   cases h with
@@ -281,7 +281,7 @@ theorem memKeep_revealPtr {m m' : Mem} {q : Ptr} (h : RevealPtr m q m') : MemKee
 theorem memKeep_revealDead {m m' : Mem} {q : Ptr} (h : RevealDead m q m') : MemKeep m m' := by
   cases h with
   | known => exact MemKeep.refl _
-  | fresh hb _ hadr => exact MemKeep.update hb rfl (fun h => absurd hadr h) id
+  | fresh hb _ hadr => exact MemKeep.update hb rfl (fun h => absurd hadr h) id (fun a o => ⟨a, o⟩)
   | none => exact MemKeep.refl _
   | other => exact MemKeep.refl _
 
@@ -501,7 +501,7 @@ theorem NoFragVal.intABytes (m : Mem) (bs : List AByte) : NoFragVal (.mixed (bs.
   · intro bs' e; cases e
 
 theorem MRel.bumpAmb (h : MRel K M V) : MRel K M.bumpAmb V.bumpAmb := by
-  have hk : MemKeep M M.bumpAmb := ⟨rfl, fun x blk hb => ⟨blk, hb, rfl, fun _ => rfl, id⟩⟩
+  have hk : MemKeep M M.bumpAmb := ⟨rfl, fun x blk hb => ⟨blk, hb, rfl, fun _ => rfl, id, fun a o => ⟨a, o⟩⟩⟩
   refine ⟨fun x => ?_, fun j hj => h.choiceK j hj, fun j hj => h.choice j hj, h.cons,
     fun j hj => h.fresh j (by simp [Mem.bumpAmb] at hj; omega), ?_⟩
   · rcases h.blocks x with hn | ⟨b, bv, h₁, h₂, hr⟩
@@ -577,7 +577,7 @@ theorem MRel.decode (hpl : PlIff K) (h : MRel K M V) {c : Chunk} {bs bsv : List 
     · obtain ⟨V₂, hr', h₂, hk⟩ := h.revealFrags hpl hr hb
       refine ⟨V₂.bumpAmb, _, .ptrInts hn hr' (by rw [h₂.intBytes (hb.mono hk)]; exact hi) (h₂.intToPtr hp),
         h₂.bumpAmb, .inr ⟨_, _, rfl, rfl, .inl ⟨rfl, h₂.notK_intToPtr hp⟩⟩,
-        hk.trans ⟨rfl, fun x blk hb => ⟨blk, hb, rfl, fun _ => rfl, id⟩⟩⟩
+        hk.trans ⟨rfl, fun x blk hb => ⟨blk, hb, rfl, fun _ => rfl, id, fun a o => ⟨a, o⟩⟩⟩⟩
     · rw [hwp] at h₁; cases h₁
   | int he hi =>
     obtain ⟨V₂, he', h₂, hk⟩ := h.exposeFrags hpl he hb
@@ -800,8 +800,10 @@ theorem VRel.encode {c : Chunk} {v vv : Val} {bs : List AByte} (hv : VRel K M v 
 exposure kept, the blocks after it related. -/
 theorem MRel.update_blk (h : MRel K M V) {x : BlockId} {blk blk' blkv' : Block} (hx : M.blocks x = some blk)
     (hs : blk'.size = blk.size) (ha : blk'.addr = blk.addr) (he : blk'.exposed = blk.exposed)
+    (hal : blk'.alive = blk.alive) (ho : blk'.owner = blk.owner)
     (hr : BlkRel K M blk' blkv') : MRel K (M.update x blk') (V.update x blkv') := by
-  have hk : MemKeep M (M.update x blk') := MemKeep.update hx hs (fun _ => ha) (fun h => he.trans h)
+  have hk : MemKeep M (M.update x blk') :=
+    MemKeep.update hx hs (fun _ => ha) (fun h => he.trans h) (fun a o => ⟨by rw [hal]; exact a, by rw [ho]; exact o⟩)
   refine ⟨fun y => ?_, fun j hj => ?_, fun j hj => ?_, h.cons, fun j hj h' => ?_, ?_⟩
   · by_cases e' : y = x
     · subst e'; exact .inr ⟨blk', blkv', by simp [Mem.update], by simp [Mem.update], hr.mono hk⟩
@@ -830,7 +832,7 @@ theorem MRel.store (hpl : PlIff K) (h : MRel K M V) {p pv : Ptr} (hp : PRel K M 
     have h₁ := h.commit hp
     have hb₁ : (M.commit p true).blocks b = some blk := by rw [PtrTo.commit_blocks]; exact hb
     have hrel := BlkRel.setBytes (fun j => (hcs j).mono hk₁) (fun o => (hw o).mono hk₁) (off := off) (hsb.mono hk₁)
-    refine ⟨_, .mk hr' hvb hwr he', h₁.update_blk hb₁ rfl rfl rfl hrel, hk₁.trans (MemKeep.update hb₁ rfl (fun _ => rfl) id)⟩
+    refine ⟨_, .mk hr' hvb hwr he', h₁.update_blk hb₁ rfl rfl rfl rfl rfl hrel, hk₁.trans (MemKeep.update hb₁ rfl (fun _ => rfl) id (fun a o => ⟨a, o⟩))⟩
 
 end
 
