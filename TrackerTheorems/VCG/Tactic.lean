@@ -74,7 +74,7 @@ by design.
 * A global subscript's array is named by the reference form
   `.global s none` (a reference `.global s (some name)` through a shared
   symbol is not covered) and is a fixed-length array of integers, so
-  typed at the subscript (an `extern int g[];` seen before the
+  typed at the subscript (an `int g[];` declared external and seen before the
   definition is not covered), its element type at the subscript exactly
   the declaration's (a redeclaration through a typedef, `I g[3]`, is not
   covered): its decay's alignment is computed (`decay_intArr`) and the block-alignment
