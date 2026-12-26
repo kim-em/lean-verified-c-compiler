@@ -69,13 +69,60 @@ theorem seg_ne {a : Act} {stk : List Frame} {m : Mem} (bs : List BlockId) :
   · simp [kR_cut, brOf, coOf, Cont.breakOut, Cont.continueAt, stmtNE, sStore]
   · simp [kR_cut, ContNE]
 
-/-- The store, in the view of the cut state, to the segment's end. -/
-theorem view_seg {L : Linked} {E : EnvSpec} {log : List Event} {u pb b : Nat} {k : Cont}
-    {stk : List Frame} {V : Mem} (hT : L.target = Target.x86_64_linux)
+/-- The cut continuation. -/
+abbrev kE (bs : List BlockId) : Cont := .endBlock [] (.endBlock bs .stop)
+
+/-- The view's postcondition: at the segment's end (`CutEnd`), `1` at `*p`. -/
+def AtEnd (bs : List BlockId) (u pb b : Nat) (t : State) : Prop :=
+  ∃ V', (t = .stmt .null (kE bs) (actT u pb) [] V' ∨ t = .stmt .null (.seq [] (kE bs)) (actT u pb) [] V') ∧
+    cellValAt V' b 0 4 true 4 = some 1
+
+/-- The view's states at the segment's end. -/
+def EndSt (bs : List BlockId) (t : State) : Prop :=
+  ∃ a V', t = .stmt .null (kE bs) a [] V' ∨ t = .stmt .null (.seq [] (kE bs)) a [] V'
+
+theorem atEnd_stmt {bs : List BlockId} {u pb b : Nat} :
+    ∀ x, AtEnd bs u pb b x → ∃ st k a stk m, x = .stmt st k a stk m := by
+  rintro x ⟨V', (rfl | rfl), -⟩ <;> exact ⟨_, _, _, _, _, rfl⟩
+
+/-- From the segment's end at `kE`, the view's execution has nothing more
+to reach: the body's end returns to no caller frame. -/
+theorem end_stays {L : Linked} {E : EnvSpec} {log : List Event} {bs : List BlockId} {u pb b : Nat} {a : Act}
+    {V : Mem} (h : Exec L E log (AtEnd bs u pb b) (.stmt .null (kE bs) a [] V)) :
+    AtEnd bs u pb b (.stmt .null (kE bs) a [] V) := by
+  cases h with
+  | done h => exact h
+  | step _ _ hn =>
+    exfalso
+    have h₁ := hn _ .nullEnd
+    cases h₁ with
+    | done h =>
+      obtain ⟨_, (e | e), -⟩ := h <;> cases e
+    | step _ _ hn₁ =>
+      have h₂ := hn₁ _ .nullEnd
+      cases h₂ with
+      | done h => obtain ⟨_, (e | e), -⟩ := h <;> cases e
+      | step _ _ hn₂ => exact Exec.ret_top (hn₂ _ .nullStop) atEnd_stmt
+
+/-- An execution to `AtEnd` from a state of `EndSt` is at `AtEnd`. -/
+theorem endSt_done {L : Linked} {E : EnvSpec} {log : List Event} {bs : List BlockId} {u pb b : Nat} :
+    ∀ t, EndSt bs t → Exec L E log (AtEnd bs u pb b) t → AtEnd bs u pb b t := by
+  rintro t ⟨a, V, rfl | rfl⟩ h
+  · exact end_stays h
+  · cases h with
+    | done h => exact h
+    | step _ _ hn =>
+      obtain ⟨V', (e | e), hc⟩ := end_stays (hn _ .nullSeqEnd)
+      · cases e; exact ⟨_, .inr rfl, hc⟩
+      · cases e
+
+/-- The store, in the view of the cut state, to the segment's end, with
+no step from a state at the segment's end. -/
+theorem view_seg {L : Linked} {E : EnvSpec} {log : List Event} {u pb b : Nat} {bs : List BlockId} {V : Mem}
+    (hT : L.target = Target.x86_64_linux)
     (hp : ptrCellAt V pb 0 8 = some (.blk b 0 .whole)) (hs : SlotAt V b 0 4 4) :
-    Reach (openLTS L E) (fun _ => True) (fun _ => False)
-      (fun c => ∃ V', c.1 = .stmt .null k (actT u pb) stk V' ∧ cellValAt V' b 0 4 true 4 = some 1)
-      (.stmt sStore k (actT u pb) stk V, log) := by
+    Reach (openLTS L E) (fun c => True ∧ ¬ EndSt bs c.1) (fun _ => False) (fun c => AtEnd bs u pb b c.1)
+      (.stmt sStore (kE bs) (actT u pb) [] V, log) := by
   have ha : AsgL ⟨L, actT u pb⟩ V lhs one b 0 (.int 4 true) 4 (.int 1) ((bytesOfInt 4 1).map AByte.int) := by
     refine ⟨?_, ?_, ?_, hs, rfl, .inl ⟨4, true, 1, rfl, rfl, rfl, ?_⟩⟩
     · simp only [lhs, pRd, locVal, ptrVal, readPtr, hT, acc_tP, ref_p, decl_p, ptr_tP, hp]; rfl
@@ -83,33 +130,18 @@ theorem view_seg {L : Linked} {E : EnvSpec} {log : List Event} {u pb b : Nat} {k
     · show accessOf _ _ tI = _
       rw [hT, acc_tI]
     · simp [pureVal, one]
-  exact Exec.reach (P := fun _ => True)
-    (R := fun t => ∃ V', t = .stmt .null k (actT u pb) stk V' ∧ cellValAt V' b 0 4 true 4 = some 1)
-    (exec_assignLStmt ha (.done ⟨_, rfl, cellValAt_setMem_self hs.readAt 1⟩))
-    trivial fun _ ⟨V', e, hc⟩ => .done ⟨V', e, hc⟩
-
-/-- The view's postcondition, read in a real state through the cut and the
-view: `1` at `*p` in its memory. -/
-theorem lift_cell {F : Flags} {L : Linked} {kR k : Cont} {a : Act} {b : BlockId} {c : State × List Event}
-    (h : Lift (TruncR kR) (Lift (SimR F L)
-      fun c => ∃ V', c.1 = .stmt .null k a [] V' ∧ cellValAt V' b 0 4 true 4 = some 1) c) :
-    ∃ k' a' stk' M', c.1 = .stmt .null k' a' stk' M' ∧ cellValAt M' b 0 4 true 4 = some 1 := by
-  obtain ⟨cv, ⟨-, hr⟩, cw, ⟨K, ⟨-, hst⟩, -⟩, V', e, hval⟩ := h
-  obtain ⟨c₁, t⟩ := c; obtain ⟨cv₁, tv⟩ := cv; obtain ⟨cw₁, tw⟩ := cw
-  simp only at e hst hr ⊢
-  subst e
-  cases hst with
-  | stmt hm =>
-    cases hr with
-    | stmt _ => exact ⟨_, _, _, _, rfl, hm.cellValAt_of_view hval⟩
-    | same h₁ _ => exact (h₁ _ _ _ _ _ rfl).elim
+  exact Exec.reach_avoid (P := fun _ => True) (N := EndSt bs)
+    (exec_assignLStmt ha (.done ⟨_, .inl rfl, cellValAt_setMem_self hs.readAt 1⟩)) endSt_done trivial
+    fun _ ht => .done ht
 
 /-- **The store, lifted past the calls** (module documentation): from the
 real state at the store with the calls next, a derivation ending at
-`.null` with the calls still next, in real mode; where the view's
-postcondition holds there, `1` is at `*p` in the real memory. `p`'s cell
-holds an ambiguity of a class of `Kc`, so the view reads it as the
-literal pointer to its upper candidate `b₂`. -/
+`.null` with the calls still next, in real mode, and `1` at `*p` in the
+real memory. `p`'s cell holds an ambiguity of a class of `Kc`, so the
+view reads it as the literal pointer to its upper candidate `b₂`.
+
+No concrete state of `AmbToy` discharges `SInvAt` and `PInv` here (`AmbToy`
+names them as premises too), so the premises stay named. -/
 theorem seg_real {fl vo va am : Bool} {L : Linked} {E : EnvSpec} {u pb b₁ b₂ j : Nat} {bs : List BlockId}
     {stk : List Frame} {M : Mem} {log : List Event} {Kc : List Nat}
     (hU : UnitsAt ⟨fl, vo, va, am⟩ L) (hvv : va = true → vo = false ∧ am = false)
@@ -122,37 +154,47 @@ theorem seg_real {fl vo va am : Bool} {L : Linked} {E : EnvSpec} {u pb b₁ b₂
     (hp : ptrCellAt M pb 0 8 = some (.amb b₁ b₂ j .whole)) (hin : inKc Kc M j = true) (hs : SlotAt M b₂ 0 4 4) :
     Reach (openLTS L E) (fun _ => True) (fun _ => False)
       (fun c => ∃ a stk' M', (c.1 = .stmt .null (kR bs) a stk' M' ∨ c.1 = .stmt .null (.seq [] (kR bs)) a stk' M') ∧
-        (Lift (TruncR (kR bs)) (Lift (SimR ⟨fl, vo, va, am⟩ L) fun c =>
-          ∃ V', c.1 = .stmt .null (eraseK (kR bs)) (actT u pb) [] V' ∧ cellValAt V' b₂ 0 4 true 4 = some 1) c →
-          cellValAt M' b₂ 0 4 true 4 = some 1))
+        cellValAt M' b₂ 0 4 true 4 = some 1)
       (.stmt sStore (kR bs) (actT u pb) stk M, log) := by
   have hsim := seg_simR (log := log) (Kc := Kc) (ContCut.cut (kR := kR bs)) hS hP (seg_ne bs) frag_store (cut_ok bs)
     (cut_ty bs) (actTy_leaf hT hu toy_defBody rfl toy_leafOK) hel hok hcells
   have hpv : ptrCellAt (viewMem Kc M) pb 0 8 = some (.blk b₂ 0 .whole) := by
     rw [ptrCellAt_viewMem, hp]; simp [litPtr, hin]
-  have hv := view_seg (E := E) (log := log) (u := u) (k := eraseK (kR bs)) (stk := []) hT hpv (slot_view hs)
+  have hv := view_seg (E := E) (log := log) (u := u) (bs := bs) hT hpv (slot_view hs)
   have h := reach_seg hU hvv (fun _ h => h)
-    (fun c ⟨V', e, _⟩ => by rw [e]; trivial) ContCut.cut hsim (seg_ne bs) hv
-  have hcell : ∀ c a stk' M', c.1 = .stmt .null (kR bs) a stk' M' ∨ c.1 = .stmt .null (.seq [] (kR bs)) a stk' M' →
-      Lift (TruncR (kR bs)) (Lift (SimR ⟨fl, vo, va, am⟩ L) fun c =>
-        ∃ V', c.1 = .stmt .null (eraseK (kR bs)) (actT u pb) [] V' ∧ cellValAt V' b₂ 0 4 true 4 = some 1) c →
-      cellValAt M' b₂ 0 4 true 4 = some 1 := by
-    intro c a stk' M' hc hl
-    obtain ⟨k', a', stk'', M'', e, hval⟩ := lift_cell hl
-    rcases hc with hc | hc <;> rw [hc] at e <;> cases e <;> exact hval
+    (fun c ⟨V', e, _⟩ => by rcases e with e | e <;> rw [e] <;> trivial) ContCut.cut hsim (seg_ne bs) hv
   refine (h.weaken (fun _ _ => trivial) fun _ ⟨_, _, ⟨_, _, hw⟩⟩ => hw).bind fun c hq => .done ?_
-  have hend : Lift (TruncR (kR bs)) (CutNull (kR bs)) c := by
-    rcases hq with ⟨cv, hr, hq | hn⟩
-    · refine ⟨cv, hr, ?_⟩
-      obtain ⟨cw, ⟨K, ⟨-, hst⟩, -⟩, V', e, -⟩ := hq
-      obtain ⟨cw₁, tw⟩ := cw; obtain ⟨cv₁, tv⟩ := cv
-      simp only at e hst
-      subst e
-      cases hst with
-      | stmt _ => exact ⟨_, _, _, _, rfl, .inl rfl⟩
-    · exact ⟨cv, hr, hn⟩
-  obtain ⟨a', stk', M', hc⟩ := cutNull_real hend
-  exact ⟨a', stk', M', hc, hcell c a' stk' M' hc⟩
+  rcases hq with ⟨cv, hr, ⟨cw, hsw, V', e, hval⟩ | ⟨⟨kv, a, stk', m, e, hk⟩, cw, hsw, -, hn⟩⟩
+  · obtain ⟨K, ⟨-, hst⟩, -⟩ := hsw
+    obtain ⟨ht, hr'⟩ := hr
+    obtain ⟨c₁, t⟩ := c; obtain ⟨cv₁, tv⟩ := cv; obtain ⟨cw₁, tw⟩ := cw
+    simp only at e hst hr' ⊢
+    rcases e with rfl | rfl
+    · cases hst with
+      | stmt hm =>
+        cases hr' with
+        | stmt hc => exact ⟨_, _, _, .inl (by rw [hc.real_of_erase]), hm.cellValAt_of_view hval⟩
+        | same h₁ _ => exact (h₁ _ _ _ _ _ rfl).elim
+    · cases hst with
+      | stmt hm =>
+        obtain ⟨a', stk'', M'', hc⟩ := cutNull_real (kR := kR bs) (c := (c₁, t))
+          ⟨(_, tv), ⟨ht, hr'⟩, _, _, _, _, rfl, .inr rfl⟩
+        refine ⟨a', stk'', M'', hc, ?_⟩
+        cases hr' with
+        | stmt _ => rcases hc with hc | hc <;> cases hc <;> exact hm.cellValAt_of_view hval
+        | same h₁ _ => exact (h₁ _ _ _ _ _ rfl).elim
+  · -- a state at the segment's end that the derivation stepped from: none
+    exfalso
+    obtain ⟨K, ⟨-, hst⟩, -, -, -, hvw⟩ := hsw
+    obtain ⟨cv₁, tv⟩ := cv; obtain ⟨cw₁, tw⟩ := cw
+    simp only at e hst hvw hn
+    subst e
+    cases hst with
+    | stmt _ =>
+      simp only [ViewOK] at hvw; subst hvw
+      rcases hk with rfl | rfl
+      · exact hn ⟨_, _, .inl rfl⟩
+      · exact hn ⟨_, _, .inr rfl⟩
 
 /-! ### Re-entry after real mode -/
 

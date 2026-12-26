@@ -550,27 +550,25 @@ end
 section
 variable {σ ε : Type} {S : LTS σ ε}
 
-/-- A derivation stopped at its first state of `Q`: no step from one. -/
-theorem _root_.TrackerTheorems.Run.Reach.prune {I W Q : σ → Prop} {s : σ} (h : Reach S I W Q s) : Reach S (fun c => I c ∧ ¬ Q c) W Q s := by
+/-- A derivation stopped at its first state of `Q` or of `P`; where it
+stops at one of `P` only, the state has the invariant (it was a step of
+the derivation). -/
+theorem _root_.TrackerTheorems.Run.Reach.cutAt {I W Q P : σ → Prop} {s : σ} (h : Reach S I W Q s) :
+    Reach S (fun c => I c ∧ ¬ Q c ∧ ¬ P c) W (fun c => Q c ∨ (P c ∧ I c)) s := by
   induction h with
-  | done hq => exact .done hq
+  | done hq => exact .done (.inl hq)
   | @wait s hw hi hu _ ih =>
-    by_cases hq : Q s
-    · exact .done hq
-    · exact .wait hw ⟨hi, hq⟩ hu fun l s' hs hn he => ih l s' hs hn he
+    by_cases hp : P s
+    · exact .done (.inr ⟨hp, hi⟩)
+    · by_cases hq : Q s
+      · exact .done (.inl hq)
+      · exact .wait hw ⟨hi, hq, hp⟩ hu fun l s' hs hn he => ih l s' hs hn he
   | @step s hi hu hf he ht hfl hex _ ih =>
-    by_cases hq : Q s
-    · exact .done hq
-    · exact .step ⟨hi, hq⟩ hu hf he ht hfl hex fun l s' hs => ih l s' hs
-
-/-- A derivation keeps an invariant every step of it keeps. -/
-theorem _root_.TrackerTheorems.Run.Reach.keep {I W Q P : σ → Prop} {s : σ} (h : Reach S I W Q s) (hp : P s)
-    (hk : ∀ s l s', I s → P s → S.step s l s' → P s') : Reach S (fun c => I c ∧ P c) W Q s := by
-  induction h with
-  | done hq => exact .done hq
-  | wait hw hi hu _ ih => exact .wait hw ⟨hi, hp⟩ hu fun l s' hs hn he => ih l s' hs hn he (hk _ _ _ hi hp hs)
-  | step hi hu hf he ht hfl hex _ ih =>
-    exact .step ⟨hi, hp⟩ hu hf he ht hfl hex fun l s' hs => ih l s' hs (hk _ _ _ hi hp hs)
+    by_cases hp : P s
+    · exact .done (.inr ⟨hp, hi⟩)
+    · by_cases hq : Q s
+      · exact .done (.inl hq)
+      · exact .step ⟨hi, hq, hp⟩ hu hf he ht hfl hex fun l s' hs => ih l s' hs
 
 end
 
@@ -619,13 +617,14 @@ documentation): from a derivation of the cut state with no waiting
 state, through states of the fragment (`hI`), of a cut state that
 leaves only the way it ends (`NE`), one of every real state it cuts,
 ending where the cut one does or where it is done with the segment
-(`CutNull`). -/
+(`CutNull`), there at a state of the derivation's invariant `I`: a
+derivation whose `I` excludes the segment's end ends at `Q` only. -/
 theorem reach_of_cut {I W Q : State × List Event → Prop} (hW : ∀ c, ¬ W c) (hI : ∀ c, I c → SFragS c.1)
     (hQub : ∀ c, Q c → ¬ (openLTS L E).ub c)
     {sv : State × List Event} (h : Reach (openLTS L E) I W Q sv) :
     ∀ s, TruncR kR s sv → NE sv.1 → Reach (openLTS L E) (Lift (TruncR kR) I) (Lift (TruncR kR) W)
-      (Lift (TruncR kR) fun c => Q c ∨ CutNull kR c) s := by
-  have h₁ := (h.mono (R := fun c => Q c ∨ CutNull kR c) fun _ hq => .inl hq).prune
+      (Lift (TruncR kR) fun c => Q c ∨ (CutNull kR c ∧ I c)) s := by
+  have h₁ := h.cutAt (P := CutNull kR)
   intro s hr hne
   let R : State × List Event → State × List Event → Prop := fun s sv => TruncR kR s sv ∧ NE sv.1
   have := Reach.sim (S := openLTS L E) R (fun _ _ _ hw => hW _ hw)
@@ -644,11 +643,11 @@ theorem reach_of_cut {I W Q : State × List Event → Prop} (hW : ∀ c, ¬ W c)
     (fun _ _ hr hf => by
       have := truncR_class hr.1 (fun x => match x with | .refused => True | _ => False)
         (fun _ _ _ _ _ h => h) (fun _ _ _ _ _ _ h => h); simp only [openLTS] at hf ⊢; exact this hf)
-    (fun c hq hu => by
-      rcases hq with hq | ⟨kv, a, stk, m, e, -⟩
+    (fun c (hq : Q c ∨ (CutNull kR c ∧ I c)) hu => by
+      rcases hq with hq | ⟨⟨kv, a, stk, m, e, -⟩, -⟩
       · exact hQub c hq hu
       · obtain ⟨c₁, t⟩ := c; simp only [openLTS] at hu e; subst e; exact hu)
-    (fun s sv ⟨hr, hp⟩ ⟨hi, hq⟩ _ _ ⟨l, sv', hs⟩ => by
+    (fun s sv ⟨hr, hp⟩ ⟨hi, _, hq⟩ _ _ ⟨l, sv', hs⟩ => by
       have hf := hI _ hi
       obtain ⟨hs, -⟩ := hs
       rcases truncR_kind hr with ⟨st, k, kv, a, stk, m, e, ev, hc⟩ | ⟨e₀, c, k, kv, a, stk, m, e, ev, hc⟩ |
@@ -656,7 +655,7 @@ theorem reach_of_cut {I W Q : State × List Event → Prop} (hW : ∀ c, ¬ W c)
       · rw [ev] at hs hf
         by_cases hst : st = .null
         · subst hst
-          obtain ⟨l', s'', h'⟩ := stmt_cut_null_prog hc (fun hk => hq (.inr ⟨kv, a, stk, m, ev, hk⟩)) hs
+          obtain ⟨l', s'', h'⟩ := stmt_cut_null_prog hc (fun hk => hq ⟨kv, a, stk, m, ev, hk⟩) hs
           exact ⟨l', (s'', s.2 ++ l'.toList), by rw [e, hr.1]; exact h', rfl⟩
         · obtain ⟨l', s'', h'⟩ := stmt_cut_prog hc hf.1 hst hs
           exact ⟨l', (s'', s.2 ++ l'.toList), by rw [e, hr.1]; exact h', rfl⟩
@@ -664,7 +663,7 @@ theorem reach_of_cut {I W Q : State × List Event → Prop} (hW : ∀ c, ¬ W c)
         obtain ⟨l', s'', h'⟩ := expr_cut_prog (k := k) hf.1 hf.2.1 hs
         exact ⟨l', (s'', s.2 ++ l'.toList), by rw [e, hr.1]; exact h', rfl⟩
       · exact (hp.noStep h₁ h₂ hs).elim)
-    (fun s sv l s' ⟨hr, hp⟩ ⟨hi, hq⟩ _ _ _ ⟨hs, ht⟩ => by
+    (fun s sv l s' ⟨hr, hp⟩ ⟨hi, _, hq⟩ _ _ _ ⟨hs, ht⟩ => by
       have hf := hI _ hi
       rcases truncR_kind hr with ⟨st, k, kv, a, stk, m, e, ev, hc⟩ | ⟨e₀, c, k, kv, a, stk, m, e, ev, hc⟩ |
           ⟨e, h₁, h₂⟩
@@ -672,10 +671,10 @@ theorem reach_of_cut {I W Q : State × List Event → Prop} (hW : ∀ c, ¬ W c)
         have hn : ∀ a' stk' m', State.stmt st kv a stk m ≠ .stmt .null .stop a' stk' m' := by
           intro a' stk' m' he
           cases he
-          exact hq (.inr ⟨_, _, _, _, ev, hc.stop⟩)
+          exact hq ⟨_, _, _, _, ev, hc.stop⟩
         by_cases hst : st = .null
         · subst hst
-          obtain ⟨sv'', h', hr'⟩ := stmt_cut_null hc (fun hk => hq (.inr ⟨kv, a, stk, m, ev, hk⟩)) hs
+          obtain ⟨sv'', h', hr'⟩ := stmt_cut_null hc (fun hk => hq ⟨kv, a, stk, m, ev, hk⟩) hs
           exact ⟨(sv'', sv.2 ++ l.toList), ⟨by rw [ev, ← hr.1]; exact h', rfl⟩, ⟨by rw [ht, hr.1], hr'⟩,
             NE.step hf hp hn h'⟩
         · obtain ⟨sv'', h', hr'⟩ := stmt_cut hc hf.1 hp.1 hst hs

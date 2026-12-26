@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import TrackerTheorems.VCG.AmbSeg
 import TrackerTheorems.VCG.AmbCall
+import TrackerTheorems.Logic.Open
 
 /-!
 # Entering the view at a segment
@@ -18,9 +19,11 @@ of `Kc` are held whole by cells, of candidates a `HeapPair`.
 
 `reach_seg`: so a derivation of that view, of the fragment, with no
 waiting state and ending at live states, is one of the real state, ending
-where it does or where the segment is done (`CutNull`): there the real
-state is at `.null` with the real continuation `kR` past the segment
-(`cutNull_real`), and goes on in real mode (`reach_seg_bind`).
+where it does or where the segment is done (`CutNull`) at a state of the
+view's invariant: there the real state is at `.null` with the real
+continuation `kR` past the segment (`cutNull_real`), and goes on in real
+mode (`Reach.bind`). A view derivation whose invariant excludes the
+segment's end (`Exec.reach_avoid`) ends at its `Q` only.
 -/
 
 namespace VerifiedCC.Logic.VCG
@@ -219,7 +222,8 @@ theorem reach_seg (hU : UnitsAt ⟨fl, vo, va, am⟩ L) (hvv : va = true → vo 
     (h : Reach (openLTS L E) I W Q (viewAt Kc (.stmt st kv a stk m, log))) :
     Reach (openLTS L E) (Lift (TruncR kR) (Lift (SimR ⟨fl, vo, va, am⟩ L) I))
       (Lift (TruncR kR) (Lift (SimR ⟨fl, vo, va, am⟩ L) W))
-      (Lift (TruncR kR) fun c => Lift (SimR ⟨fl, vo, va, am⟩ L) Q c ∨ CutNull kR c) (.stmt st k a stk m, log) := by
+      (Lift (TruncR kR) fun c => Lift (SimR ⟨fl, vo, va, am⟩ L) Q c ∨
+        (CutNull kR c ∧ Lift (SimR ⟨fl, vo, va, am⟩ L) I c)) (.stmt st k a stk m, log) := by
   have hv := reach_of_view hU hvv hW hQ h _ hsim
   refine reach_of_cut (fun c ⟨_, _, hw⟩ => hW _ hw) (fun c ⟨_, ⟨_, _, hf, _⟩, _⟩ => hf) ?_ hv _ ⟨rfl, .stmt hc⟩ hne
   intro c ⟨cv, hr, hq⟩ hu
@@ -276,5 +280,56 @@ theorem cutNull_real {c : State × List Event} (h : Lift (TruncR kR) (CutNull kR
         have := congrArg SizeOf.sizeOf e; simp at this <;> omega
       | _ => cases e
   | same h₁ _ => exact (h₁ _ _ _ _ _ rfl).elim
+
+/-! ### A view derivation that stops at the segment's end -/
+
+/-- **`Exec.reach`, avoiding `N`**: a derivation from an execution to `R`
+whose invariant also excludes the states of `N`, given that an execution
+to `R` from a state of `N` is already at `R` (`hN`). With `N` the view's
+states at the segment's end, `reach_seg` then ends at the view's `Q`
+only. -/
+theorem Exec.reach_avoid {L : Linked} {E : EnvSpec} {P : List Event → Prop} {W Q : State × List Event → Prop}
+    {R N : State → Prop} {log : List Event} {s : State} (h : Exec L E log R s)
+    (hN : ∀ t, N t → Exec L E log R t → R t) (hP : P log)
+    (hk : ∀ t, R t → Reach (openLTS L E) (fun c => P c.2 ∧ ¬ N c.1) W Q (t, log)) :
+    Reach (openLTS L E) (fun c => P c.2 ∧ ¬ N c.1) W Q (s, log) := by
+  induction h with
+  | done hr => exact hk _ hr
+  | @step s hp hl hn ih =>
+    by_cases hs : N s
+    · exact hk _ (hN s hs (.step hp hl hn))
+    obtain ⟨s', hs'⟩ := hp
+    obtain ⟨h1, h2, h3, h4, h5⟩ := silent_node hs' log
+    refine .step ⟨hP, hs⟩ h1 h2 h3 h4 h5 ⟨none, (s', log), hs', by simp⟩ fun l c hs => ?_
+    obtain ⟨hs, hc⟩ := hs
+    have := hl _ _ hs; subst this
+    rcases c with ⟨t, lg⟩
+    simp only [Option.toList_none, List.append_nil] at hc; subst hc
+    exact ih t hs
+
+/-- A state with no step has no execution to a postcondition it fails. -/
+theorem Exec.stuck {L : Linked} {E : EnvSpec} {log : List Event} {R : State → Prop} {s : State}
+    (h : Exec L E log R s) (hr : ¬ R s) (hs : ∀ l s', ¬ Step L E log s l s') : False := by
+  cases h with
+  | done h => exact hr h
+  | step hp _ _ => obtain ⟨s', h⟩ := hp; exact hs _ _ h
+
+/-- **A return to no caller frame has no execution to a statement
+state**: its silent steps are to undefined behaviour, a refusal, or the
+environment's violation, which have none. -/
+theorem Exec.ret_top {L : Linked} {E : EnvSpec} {log : List Event} {R : State → Prop} {v : Val} {k : Cont}
+    {a : Act} {m : Mem} (h : Exec L E log R (.ret v k a [] m))
+    (hR : ∀ x, R x → ∃ st k a stk m, x = .stmt st k a stk m) : False := by
+  have hnr : ∀ x, (∀ st k a stk m, x ≠ .stmt st k a stk m) → ¬ R x := fun x hx hr => by
+    obtain ⟨_, _, _, _, _, e⟩ := hR x hr; exact hx _ _ _ _ _ e
+  cases h with
+  | done hr => exact hnr _ (fun _ _ _ _ _ e => by cases e) hr
+  | step hp hl hn =>
+    obtain ⟨s', hs⟩ := hp
+    have he := hn s' hs
+    cases hs <;> first
+      | exact Exec.stuck he (hnr _ fun _ _ _ _ _ e => by cases e) fun _ _ h => by cases h
+      | exact absurd (hl _ _ ‹_›) (by simp)
+      | simp_all
 
 end VerifiedCC.Logic.VCG
