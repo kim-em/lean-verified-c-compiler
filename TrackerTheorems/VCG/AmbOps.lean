@@ -460,6 +460,153 @@ theorem MRel.ptrEq_norm' (h : MRel K M V) (hpl : ∀ pl, Placement M pl ↔ Plac
     (hv : V.PtrEq (V.norm pv) (V.norm qv) r) : M.PtrEq (M.norm p) (M.norm q) r :=
   (h.norm_rel hp (ptrEq_live hv).1).ptrEq' h hpl hex (h.norm_rel hq (ptrEq_live hv).2) hv
 
+/-! ### Choices: commits and links -/
+
+/-- A related memory with other choices: related when the classes of
+`K` are chosen true in the view and not false in `M`, and the others
+alike. -/
+theorem MRel.withChoice (h : MRel K M V) (f g : Nat → Option Bool)
+    (hK : ∀ j, InK M K j → ({ V with ambChoice := g } : Mem).choiceOf j = some true ∧
+      ({ M with ambChoice := f } : Mem).choiceOf j ≠ some false)
+    (hn : ∀ j, ¬ InK M K j → ({ V with ambChoice := g } : Mem).choiceOf j = ({ M with ambChoice := f } : Mem).choiceOf j) :
+    MRel K { M with ambChoice := f } { V with ambChoice := g } where
+  blocks x := by
+    rcases h.blocks x with ⟨h₁, h₂⟩ | ⟨blk, blkv, h₁, h₂, hb⟩
+    · exact .inl ⟨h₁, h₂⟩
+    · exact .inr ⟨blk, blkv, h₁, h₂, hb.congr rfl⟩
+  choiceK j hj := hK j ((InK.congr rfl).mp hj)
+  choice j hj := hn j fun h' => hj ((InK.congr rfl).mpr h')
+  cons := h.cons
+  rest := by
+    have e := congrArg (fun X : Mem => ({ X with ambChoice := f } : Mem)) h.rest
+    simpa using e
+
+/-- A commit sets the choices of a class. -/
+theorem commit_eta (m : Mem) (p : Ptr) (c : Bool) : ∃ f, m.commit p c = { m with ambChoice := f } := by
+  unfold Mem.commit
+  split
+  · split
+    · exact ⟨_, rfl⟩
+    · exact ⟨m.ambChoice, rfl⟩
+  · exact ⟨m.ambChoice, rfl⟩
+
+theorem commit_choiceOf (m : Mem) {b₁ b₂ i : Nat} {s : PtrSub} (c : Bool) (j : Nat) :
+    (m.commit (.amb b₁ b₂ i s) c).choiceOf j =
+      if m.choiceOf i = none ∧ m.ambRep j = m.ambRep i then some c else m.choiceOf j := by
+  unfold Mem.commit
+  by_cases h : m.choiceOf i = none
+  · simp only [h, true_and]
+    by_cases hj : m.ambRep j = m.ambRep i <;> simp [Mem.choiceOf, hj]
+  · simp [h]
+
+theorem commit_ambRep (m : Mem) (p : Ptr) (c : Bool) : (m.commit p c).ambRep = m.ambRep := by
+  obtain ⟨f, e⟩ := commit_eta m p c; rw [e]
+
+/-- A class of `K` shares its representative only with classes of `K`. -/
+theorem inK_of_rep {j i : Nat} (hi : InK M K i) (e : M.ambRep j = M.ambRep i) : InK M K j := by
+  obtain ⟨k, hk, hk'⟩ := hi; exact ⟨k, hk, e.trans hk'⟩
+
+/-- **A real commit of a `K` class to its upper block** keeps the
+relation: the view has that choice already. -/
+theorem MRel.commit_K (h : MRel K M V) {b₁ b₂ i : Nat} {s : PtrSub} (hk : InK M K i) :
+    MRel K (M.commit (.amb b₁ b₂ i s) true) V := by
+  obtain ⟨f, e⟩ := commit_eta M (.amb b₁ b₂ i s) true
+  have hV : V = { V with ambChoice := V.ambChoice } := rfl
+  rw [e, hV]
+  refine h.withChoice f V.ambChoice (fun j hj => ⟨(h.choiceK j hj).1, ?_⟩) (fun j hj => ?_)
+  · have := commit_choiceOf M (b₁ := b₁) (b₂ := b₂) (i := i) (s := s) true j
+    rw [e] at this; rw [this]
+    split
+    · simp
+    · exact (h.choiceK j hj).2
+  · have := commit_choiceOf M (b₁ := b₁) (b₂ := b₂) (i := i) (s := s) true j
+    rw [e] at this; rw [this]
+    have hne : ¬ (M.choiceOf i = none ∧ M.ambRep j = M.ambRep i) := fun h' => hj (inK_of_rep hk h'.2)
+    simp only [hne, ↓reduceIte]; exact h.choice j hj
+
+/-- **A commit of a class outside `K`, in both**, keeps the relation. -/
+theorem MRel.commit_out (h : MRel K M V) {b₁ b₂ i : Nat} {s : PtrSub} (hk : ¬ InK M K i) (c : Bool) :
+    MRel K (M.commit (.amb b₁ b₂ i s) c) (V.commit (.amb b₁ b₂ i s) c) := by
+  obtain ⟨f, e⟩ := commit_eta M (.amb b₁ b₂ i s) c
+  obtain ⟨g, ev⟩ := commit_eta V (.amb b₁ b₂ i s) c
+  have hM := commit_choiceOf M (b₁ := b₁) (b₂ := b₂) (i := i) (s := s) c
+  have hV := commit_choiceOf V (b₁ := b₁) (b₂ := b₂) (i := i) (s := s) c
+  rw [e] at hM; rw [ev] at hV
+  rw [e, ev]
+  have hi := h.choice i hk
+  have hr := h.ambRep
+  refine h.withChoice f g (fun j hj => ?_) (fun j hj => ?_)
+  · have hne : ¬ (M.ambRep j = M.ambRep i) := fun e' => by
+      obtain ⟨k, hk', hk''⟩ := hj; exact hk ⟨k, hk', e'.symm.trans hk''⟩
+    have hne' : ¬ (M.choiceOf i = none ∧ M.ambRep j = M.ambRep i) := fun h' => hne h'.2
+    have hne'' : ¬ (V.choiceOf i = none ∧ M.ambRep j = M.ambRep i) := fun h' => hne h'.2
+    rw [hM, hV, hr]; simp only [hne', hne'', ↓reduceIte]
+    exact h.choiceK j hj
+  · rw [hM, hV, hr, hi, h.choice j hj]
+
+theorem PRel.congrK {M' : Mem} (hK : ∀ i, InK M K i → InK M' K i) {p pv : Ptr} (h : PRel K M p pv) :
+    PRel K M' p pv := by
+  rcases h with h | ⟨b₁, b₂, i, s, h₁, hk, h₂⟩
+  · exact .inl h
+  · exact .inr ⟨b₁, b₂, i, s, h₁, hK i hk, h₂⟩
+
+theorem BlkRel.congrK {M' : Mem} (hK : ∀ i, InK M K i → InK M' K i) {blk blkv : Block} (h : BlkRel K M blk blkv) :
+    BlkRel K M' blk blkv := by
+  obtain ⟨cs, h₁, h₂⟩ := h
+  refine ⟨cs, h₁, fun j => ?_⟩
+  rcases h₂ j with h | ⟨p, pv, k, e₁, e₂, hp⟩
+  · exact .inl h
+  · exact .inr ⟨p, pv, k, e₁, e₂, hp.congrK hK⟩
+
+/-- Linking two classes outside `K` leaves `K`'s classes as they were. -/
+theorem inK_link {i j : Nat} (hi : ¬ InK M K i) (hj : ¬ InK M K j) (x : Nat) :
+    InK (M.link i j) K x ↔ InK M K x := by
+  have hk : ∀ k ∈ K, M.ambRep k ≠ M.ambRep j := fun k hk e => hj ⟨k, hk, e.symm⟩
+  simp only [InK, Mem.link]
+  constructor
+  · rintro ⟨k, hkK, e⟩
+    simp only [hk k hkK, ↓reduceIte] at e
+    split at e
+    · exact absurd ⟨k, hkK, e⟩ hi
+    · exact ⟨k, hkK, e⟩
+  · rintro ⟨k, hkK, e⟩
+    refine ⟨k, hkK, ?_⟩
+    have h₂ : M.ambRep x ≠ M.ambRep j := by rw [e]; exact hk k hkK
+    simp only [hk k hkK, h₂, ↓reduceIte]; exact e
+
+/-- **Linking two classes outside `K`, in both**, keeps the relation. -/
+theorem MRel.link_out (h : MRel K M V) {i j : Nat} (hi : ¬ InK M K i) (hj : ¬ InK M K j) :
+    MRel K (M.link i j) (V.link i j) := by
+  have hr := h.ambRep
+  have hlk := inK_link (K := K) hi hj
+  have hV : V.link i j = { V with ambRep := (M.link i j).ambRep } := by
+    simp only [Mem.link, hr]
+  have hk : ∀ k ∈ K, M.ambRep k ≠ M.ambRep j := fun k hk e => hj ⟨k, hk, e.symm⟩
+  -- the choice, in both, of a class outside `K`
+  have hout : ∀ y, ¬ InK M K y → V.ambChoice (M.ambRep y) = M.ambChoice (M.ambRep y) := by
+    intro y hy; have := h.choice y hy; simpa [Mem.choiceOf, hr] using this
+  rw [hV]
+  refine {
+    blocks := fun x => ?_
+    choiceK := fun x hx => ?_
+    choice := fun x hx => ?_
+    cons := h.cons
+    rest := ?_ }
+  · rcases h.blocks x with ⟨h₁, h₂⟩ | ⟨blk, blkv, h₁, h₂, hb⟩
+    · exact .inl ⟨h₁, h₂⟩
+    · exact .inr ⟨blk, blkv, h₁, h₂, hb.congrK fun y hy => (hlk y).mpr hy⟩
+  · have hx' := (hlk x).mp hx
+    have hne : M.ambRep x ≠ M.ambRep j := fun e => hj (inK_of_rep hx' e.symm)
+    have := h.choiceK x hx'
+    simpa [Mem.choiceOf, Mem.link, hne, hr] using this
+  · have hx' : ¬ InK M K x := fun h' => hx ((hlk x).mpr h')
+    simp only [Mem.choiceOf, Mem.link]
+    split
+    · exact hout i hi
+    · exact hout x hx'
+  · have e := congrArg (fun X : Mem => ({ X with ambRep := (M.link i j).ambRep } : Mem)) h.rest
+    simpa [Mem.link] using e
+
 end
 
 end VerifiedCC.Logic.VCG
