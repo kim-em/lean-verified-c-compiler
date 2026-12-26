@@ -263,6 +263,7 @@ import VerifiedCC.IR.Lc.LowerTestsAtomic
 import VerifiedCC.IR.Lc.LowerTestsVla
 import VerifiedCC.IR.Lc.LowerTestsRetMem
 import VerifiedCC.IR.Lc.LowerTestsRetMemEntry
+import VerifiedCC.IR.Lc.LowerTestsVaTarget
 import VerifiedCC.Frontend.TypedFacts
 import VerifiedCC.Frontend.ElemFacts
 import VerifiedCC.Frontend.CopyFacts

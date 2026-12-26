@@ -2051,7 +2051,8 @@ goldens stay unchanged, apart from moved modules.
   - the call in at `stackLo` and its neighbour.
 - **R7. The IR's `va_list` layout and floating results as parameters**
   (added in the refresh of 2026-12-25). Two parts.
-  - **Variadic.** One layout profile, from the unit's target, covers
+  - **Variadic** (narrowed to `vaOf`'s target by R7-ii below; the
+    profile moved to F3). One layout profile, from the unit's target, covers
     every producer and consumer of section 2.2's varargs row: the named
     arguments' cursors (`vaOf`, `C.vaFixed`), the variadic entry
     (`VaEntry`, `fvaFixed`, `FVaEntry`, `AVaEntry`), and `va_start`,
@@ -2096,6 +2097,31 @@ goldens stay unchanged, apart from moved modules.
   `C.intToFlt` per target, `intToFltS` follows it. The tests
   (`Bridge/FltProfileTests.lean`) use a default-NaN profile, which is a
   test fixture and not F1's instance.
+
+  *R7-ii (landed in the PR that adds `IR/Lc/LowerTestsVaTarget.lean`).*
+  The variadic part, narrowed by a coordinator ruling. `Lower.vaOf`
+  now computes a variadic definition's named-parameter offsets by
+  `C.vaFixed` at the lowering's target, as `C.CallStep.internalVa`
+  does at the program's. Before, it used x86-64's whatever the target.
+  Its test uses a fixture target with a 16-byte `int`, at which the
+  offsets differ. The variadic layout profile and its test (eight
+  general registers, seven consumed) move to F3, after the trusted
+  per-target `va_list` model, for three reasons:
+  - The block IR's `va_start`, `va_arg`, `va_copy` and `va_end` and its
+    variadic entry step through the trusted C rules (`C.VaListGet`,
+    `C.VaListGetFp`, `C.vaListSize`, `C.vaGpEnd`, `C.vaFpEnd`,
+    `C.vaRegSaveSize`, `C.vaNext`), which the lowering's proofs equate
+    with C's steps.
+  - The flat side lays out the same bytes, and the bridge relates the
+    two memories byte for byte.
+  - The `va_list` bytes are ABI-visible (C17 7.16p3).
+
+  So an IR profile would be pinned to System V by its own agreement
+  premise, as `itof` would have been (R7-i), and its System V shape
+  (offsets into one save area) cannot express AAPCS64's `va_list`
+  (`__stack`, `__gr_top`, `__vr_top`, `__gr_offs`, `__vr_offs`). F3
+  gives the trusted C semantics a per-target `va_list`, and the IR and
+  the bridge follow it there.
 
 **Phase S: the AArch64 trusted instance.** All TRUSTED. The coordinator
 reviews it, and each new TRUST premise goes to Kim's ledger.
@@ -2264,6 +2290,11 @@ larger domain.
   6.5.5 and the floating-point profile.
 - **F3. AAPCS64 varargs**: section 2.1's rules, a variadic definition
   called in both directions, and the `va_list` case of `AbiMatch`.
+  Since R7-ii it also covers the per-target `va_list` model in the
+  trusted C semantics (TRUSTED), and the IR's and the bridge's varargs
+  over it. R7's variadic layout profile and its test (eight general
+  registers, seven consumed, asserting the entry cursor, the last
+  register fetch, the first stack fetch and the end check) are F3's.
 
 **Phase X: what upstream unlocks later.**
 - PIE and PIC: the compiler-side code models (the GOT relocation kinds
