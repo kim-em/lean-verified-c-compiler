@@ -37,7 +37,8 @@ def scanC (ws : List (BitVec 64)) (m : Nat) : Nat → Nat → Nat → Int
 /-- What `nextelement(set1, m, pos)` computes: the scan from `pos`'s
 word, its bits up to `pos` masked off (`BITMASK`), or from word zero
 unmasked for a negative `pos`. It is the C result only on `NextSpecV`'s
-domain (`ws` of `m ≥ 1` words, `-1 ≤ pos < 64 * m`); elsewhere it is a
+domain (`ws` of `m ≥ 1` words, `64 * m < 2 ^ 31`, `-1 ≤ pos < 64 * m`,
+and the memory premises listed there); elsewhere it is a
 totalisation (`nextC [] 0 (-1) = -1`). -/
 def nextC (ws : List (BitVec 64)) (mN : Nat) (pos : Int) : Int :=
   if pos < 0 then scanC ws mN mN 0 (wordN ws 0)

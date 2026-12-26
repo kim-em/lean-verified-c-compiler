@@ -560,4 +560,24 @@ example (n m : Nat) (h : n < 4 ↔ m = 0) (hm : m = 0) : n ≤ 3 := by c_arith
 example (L₁ L₂ : Linked) (h₂ : L₂.target = .x86_64_linux) (h₁ : L₁.target = .x86_64_linux) :
     convInt L₁.target .uchar 300 + convInt L₂.target .uchar 300 = 88 := by c_side
 
+/-! Round 16 -/
+
+/-- A link's target through an equation with another link's, both
+orientations and both hypothesis orders, in `c_side`, `c_arith` and
+`c_val`. -/
+example (K L : Linked) (h : K.target = L.target) (hk : K.target = .x86_64_linux) :
+    L.target.intWidth .int = 32 := by c_side
+example (K L : Linked) (hk : K.target = .x86_64_linux) (h : K.target = L.target) :
+    L.target.intWidth .int = 32 := by c_side
+example (K L : Linked) (h : L.target = K.target) (hk : K.target = .x86_64_linux) :
+    L.target.intWidth .int = 32 := by c_side
+example (K L : Linked) (hk : .x86_64_linux = K.target) (h : L.target = K.target) :
+    L.target.intWidth .int = 32 := by c_side
+example (K L : Linked) (h : K.target = L.target) (hk : K.target = .x86_64_linux) (n : Nat) (hn : n < 4) :
+    n < L.target.intWidth .int := by c_arith
+example (K L : Linked) (h : K.target = L.target) (hk : K.target = .x86_64_linux) :
+    convInt L.target .uchar 300 = 44 := by c_val
+example (K L : Linked) (hk : L.target = .x86_64_linux) (h : K.target = L.target) :
+    convInt K.target .uchar 300 = 44 := by c_val
+
 end VerifiedCC.Logic.VCG.Examples

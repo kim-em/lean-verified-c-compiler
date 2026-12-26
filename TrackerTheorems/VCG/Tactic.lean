@@ -91,6 +91,10 @@ by design.
   depends on) and keep the newest, and `c_side`'s frame rules (`IntsAt.ofFr`,
   `IntsAt.blockOfFr`, ..) take the first `Fr` they find; a context with
   several frames is not covered.
+* An empty block exits by `vcg_endNil`, which keeps the frame's scopes:
+  when the frame tracks that block's scope as an empty innermost scope,
+  the enclosing block's exit after it (`vcg_end`, which pops the
+  innermost scope) is not covered.
 * `locVal` goals are dispatched, but no `locVal` rule is built in; `&x`
   is not covered.
 * `vcg_iteInc` covers `if (++x == y)` (and the other increments and
@@ -125,7 +129,12 @@ the activations compared after removing `bindFrom` on both sides. A
   `a ≠ b`, its reverse.
 * The target (`c_tgt`, in `c_side`, `c_val` and `c_arith`): the
   hypotheses `L.target = T` and `T = L.target` (head `Eq`, one side
-  `Linked.target L`), every one, rewritten with, then `c_norm`.
+  `Linked.target L`, the other not a `Linked.target`), every one, and
+  through one hypothesis `K.target = L.target` (either orientation) the
+  fact `L.target = T` from `K.target = T` (and the other way), rewritten
+  with. `c_tgt` only rewrites; its callers then normalise (`c_norm` and
+  the width lemmas in `c_side` and `c_arith`, the value check in
+  `c_val`). Two steps of link equations are not covered.
 * `c_arith`, a goal decided by `omega` (or `bomega`, or `split` then
   `omega`) after `simp only` over the target, `Fits`, `FitsSigned`,
   `cmpNum` and numeral reduction. It keeps the hypotheses whose type is,
@@ -158,8 +167,11 @@ the activations compared after removing `bindFrom` on both sides. A
   `decide` or an assumption, or through the frame from a hypothesis
   `IntsAt ..` (each tried) and one of that form (`IntsAt.blockOfFr`);
   the decay alignment by `decay_intArr`.
-* `c_side`, regions: `IntsAt ..` by `IntsAt.ofFr` or
-  `IntsAt.blockOfFr` with every premise an assumption.
+* `c_side`, regions: a goal `IntsAt M b ..` by `IntsAt.ofFr` from an
+  `IntsAt` of the frame's base memory, every premise an assumption; a
+  goal `∀ blk, M.blocks b = some blk → P blk` by `IntsAt.blockOfFr` from
+  such an `IntsAt` and the same property at the base memory, every
+  premise an assumption.
 * `c_side`, activation facts: at the goal's activation up to bindings
   (`bindFrom_localVar`, `declVol_bindFrom`, `bindFrom_unit`,
   `bindFrom_fn`, `bindFrom_body`), an assumption or a reversed one; and
@@ -210,16 +222,34 @@ which swallows `done`'s abort, `done` would report success. -/
 elab "c_done" : tactic => do
   unless (← getUnsolvedGoals).isEmpty do throwError "c_done: goals left"
 
-/-- The hypotheses `L.target = T` of the context, every link's. -/
+/-- The hypotheses `L.target = T` of the context, every link's, `T` not
+another link's target (`T = L.target` reversed); and, through one
+equation `K.target = L.target` (either orientation), `L.target = T` from
+`K.target = T` (and the other way). An equation between two links'
+targets is not itself a rewrite: oriented one way, it would compete with
+`K.target = T`. -/
 def targetHyps : MetaM (Array Expr) := do
   let mut out := #[]
+  let mut links := #[]
   for d in ← getLCtx do
     if d.isImplementationDetail then continue
     let t := (← instantiateMVars d.type).cleanupAnnotations
-    if t.isAppOfArity ``Eq 3 && t.appFn!.appArg!.isAppOfArity ``Linked.target 1 then out := out.push d.toExpr
+    unless t.isAppOfArity ``Eq 3 do continue
+    let lhs := t.appFn!.appArg!; let rhs := t.appArg!
+    let pl := lhs.isAppOfArity ``Linked.target 1; let pr := rhs.isAppOfArity ``Linked.target 1
+    if pl && pr then links := links.push d.toExpr
+    else if pl then out := out.push d.toExpr
     -- Reversed, `T = L.target`.
-    else if t.isAppOfArity ``Eq 3 && t.appArg!.isAppOfArity ``Linked.target 1 then
-      out := out.push (← mkEqSymm d.toExpr)
+    else if pr then out := out.push (← mkEqSymm d.toExpr)
+  let direct := out
+  for h in links do
+    for h' in [h, ← mkEqSymm h] do
+      -- `h' : K.target = L.target`: `L.target = T` from `K.target = T`.
+      let some (_, k, _) := (← inferType h').eq? | continue
+      for q in direct do
+        let some (_, k', _) := (← inferType q).eq? | continue
+        if ← withNewMCtxDepth (withReducible (isDefEq k k')) then
+          out := out.push (← mkEqTrans (← mkEqSymm h') q)
   return out
 
 /-- `simp only` with every hypothesis `L.target = T` (not the first one
