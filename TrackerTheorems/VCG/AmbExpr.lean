@@ -76,7 +76,7 @@ theorem nodeOK'_of_op {n : ExprNode} {ty : QualType} {ks : List RExpr} (h : rfra
 
 mutual
 /-- Related expressions are of the fragment alike. -/
-theorem ERel.frag {K : List Nat} {M : Mem} : ∀ {e ev : RExpr}, ERel K M e ev → rfragOK ev = rfragOK e
+theorem ERel.frag {K : KG} {M : Mem} : ∀ {e ev : RExpr}, ERel K M e ev → rfragOK ev = rfragOK e
   | _, _, .src _ => rfl
   | _, _, .val _ _ => rfl
   | _, _, .loc _ _ => rfl
@@ -86,13 +86,13 @@ theorem ERel.frag {K : List Nat} {M : Mem} : ∀ {e ev : RExpr}, ERel K M e ev �
   | _, _, .seqd _ _ _ h => by simp only [rfragOK, ERel.frag h]
   | _, _, .pend _ h => by simp only [rfragOK, ERel.frag h]
 
-theorem ERels.frag {K : List Nat} {M : Mem} : ∀ {es esv : List RExpr}, ERels K M es esv → rfragList esv = rfragList es
+theorem ERels.frag {K : KG} {M : Mem} : ∀ {es esv : List RExpr}, ERels K M es esv → rfragList esv = rfragList es
   | _, _, .nil => rfl
   | _, _, .cons h hs => by simp only [rfragList, ERel.frag h, ERels.frag hs]
 end
 
 section
-variable {K : List Nat} {M V : Mem}
+variable {K : KG} {M V : Mem}
 
 theorem VRel.encode_rev {c : Chunk} {v vv : Val} {bsv : List AByte} (hv : VRel K M v vv) (he : Mem.encode c vv = some bsv) :
     ∃ bs, Mem.encode c v = some bs := by

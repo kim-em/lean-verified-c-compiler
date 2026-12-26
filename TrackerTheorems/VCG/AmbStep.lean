@@ -17,7 +17,7 @@ open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Sem VerifiedCC.Logic Le
 open TrackerTheorems.Run
 
 section
-variable {K : List Nat} {M M' : Mem}
+variable {K : KG} {M M' : Mem}
 
 theorem ERels.get {ks ksv : List RExpr} (h : ERels K M ks ksv) :
     ∀ {i : Nat} {k : RExpr}, ks[i]? = some k → ∃ kv, ksv[i]? = some kv ∧ ERel K M k kv := by
@@ -129,7 +129,7 @@ theorem ret_nil_no_step {L : Linked} {E : EnvSpec} {I Q : State × List Event �
 /-! ### Ending the lifetime of blocks the environment's heap does not own -/
 
 section
-variable {K : List Nat} {M V : Mem}
+variable {K : KG} {M V : Mem}
 
 /-- A change of a block kept by `MemKeep`, made alike in the view. -/
 theorem MRel.update_keep (h : MRel K M V) {x : BlockId} {blk blk' blkv' : Block} (hx : M.blocks x = some blk)
@@ -138,7 +138,7 @@ theorem MRel.update_keep (h : MRel K M V) {x : BlockId} {blk blk' blkv' : Block}
     (hr : BlkRel K M blk' blkv') : MRel K (M.update x blk') (V.update x blkv') := by
   have hk : MemKeep M (M.update x blk') :=
     MemKeep.update hx hs (fun _ => ha) (fun h => he.trans h) hl
-  refine ⟨fun y => ?_, fun j hj => ?_, fun j hj => ?_, h.cons, fun j hj h' => ?_, ?_, h.bounded_update hx⟩
+  refine ⟨fun y => ?_, fun j hj => ?_, fun j hj => ?_, h.cons, fun j hj h' => ?_, ?_, h.bounded_update hx, h.repOff, h.classPair, h.repFresh⟩
   · by_cases e' : y = x
     · subst e'; exact .inr ⟨blk', blkv', by simp [Mem.update], by simp [Mem.update], hr.mono hk⟩
     · simp only [Mem.update, e', ↓reduceIte]
@@ -154,10 +154,10 @@ theorem MRel.update_keep (h : MRel K M V) {x : BlockId} {blk blk' blkv' : Block}
 
 /-- The same clock in both memories. -/
 theorem MRel.setClock (h : MRel K M V) (c : Nat) : MRel K { M with clock := c } { V with clock := c } := by
-  have hk : MemKeep M { M with clock := c } := ⟨rfl, fun _ blk hb => ⟨blk, hb, rfl, fun _ => rfl, id, fun a o => ⟨a, o⟩⟩⟩
+  have hk : MemKeep M { M with clock := c } := ⟨rfl, Nat.le_refl _, fun _ blk hb => ⟨blk, hb, rfl, fun _ => rfl, id, fun a o => ⟨a, o⟩⟩⟩
   refine ⟨fun y => ?_, fun j hj => h.choiceK j ((InK.congr hk.rep).mp hj),
     fun j hj => h.choice j (fun h' => hj ((InK.congr hk.rep).mpr h')), h.cons,
-    fun j hj h' => h.fresh j hj ((InK.congr hk.rep).mp h'), ?_, h.bounded⟩
+    fun j hj h' => h.fresh j hj ((InK.congr hk.rep).mp h'), ?_, h.bounded, h.repOff, h.classPair, h.repFresh⟩
   · rcases h.blocks y with hn | ⟨b₁, b₂, h₁, h₂, hr'⟩
     · exact .inl hn
     · exact .inr ⟨b₁, b₂, h₁, h₂, hr'.mono hk⟩
@@ -212,10 +212,10 @@ theorem MRel.alloc (h : MRel K M V) (n al : Nat) (ty : DeclTy) (kind : BlockKind
       (V.alloc n al ty kind o rl).2 = (M.alloc n al ty kind o rl).2 ∧ MemKeep M (M.alloc n al ty kind o rl).1 := by
   have hn := h.next
   have hk : MemKeep M (M.alloc n al ty kind o rl).1 := by
-    refine ⟨rfl, fun x blk hb => ⟨blk, ?_, rfl, fun _ => rfl, id, fun a o => ⟨a, o⟩⟩⟩
+    refine ⟨rfl, Nat.le_refl _, fun x blk hb => ⟨blk, ?_, rfl, fun _ => rfl, id, fun a o => ⟨a, o⟩⟩⟩
     have hne : x ≠ M.next := by rintro rfl; rw [h.bounded _ (Nat.le_refl _)] at hb; cases hb
     simp [Mem.alloc, Mem.update, hne, hb]
-  refine ⟨⟨fun y => ?_, fun j hj => ?_, fun j hj => ?_, ?_, fun j hj h' => ?_, ?_, fun y hy => ?_⟩, by simp [Mem.alloc, hn], hk⟩
+  refine ⟨⟨fun y => ?_, fun j hj => ?_, fun j hj => ?_, ?_, fun j hj h' => ?_, ?_, fun y hy => ?_, h.repOff, h.classPair, h.repFresh⟩, by simp [Mem.alloc, hn], hk⟩
   · by_cases e : y = M.next
     · subst e
       simp only [Mem.alloc, Mem.update, hn, h.clock, ↓reduceIte]
