@@ -102,11 +102,12 @@ theorem FrT.keptOut {G : Mem} {T : List BlockId} (h : FrT heap L m₀ A S M G T)
 /-- `upd` keeps the slots' blocks. -/
 theorem flat_upd_b {S : List Scope} {x : String} {v : SV} {b : BlockId}
     (h : ∀ s ∈ flat S, s.b ≠ b) : ∀ s ∈ flat (upd S x v), s.b ≠ b := by
-  intro s hs
+  intro s hs e
   rw [flat_upd] at hs
-  obtain ⟨s₀, hs₀, rfl⟩ := List.mem_map.mp hs
-  have := h s₀ hs₀
-  split <;> simpa
+  have : b ∈ (flat S).map Slot.b := by
+    rw [← updL_map_b (flat S) x v]; exact List.mem_map.mpr ⟨s, hs, e⟩
+  obtain ⟨s₀, hs₀, e₀⟩ := List.mem_map.mp this
+  exact h s₀ hs₀ e₀
 
 /-- **A write of the same bytes on both sides of the frame** (into a heap
 block, `FrB.setMem_heap`, `reach_vcg_assignHeap`): the ghost is written
@@ -117,34 +118,27 @@ theorem FrT.setMem {G : Mem} {T : List BlockId} (h : FrT heap L m₀ A S M G T) 
     FrT heap L (VerifiedCC.Logic.setMem m₀ b off bs) A S (VerifiedCC.Logic.setMem M b off bs)
       (VerifiedCC.Logic.setMem G b off bs) T := by
   refine ⟨hF', fun t ht => ?_, fun t ht => by simpa using h.ge t ht, h.noSlot, fun t ht => ?_⟩
-  · by_cases e : t = b
-    · subst e
-      have := h.trk t ht
-      unfold VerifiedCC.Logic.setMem
-      rw [this]
-      split <;> simp_all [Mem.update]
-    · rw [setMem_blocks_ne e, setMem_blocks_ne e]; exact h.trk t ht
-  · by_cases e : t = b
-    · subst e
-      have := h.some t ht
-      unfold VerifiedCC.Logic.setMem
-      split
-      · simp [Mem.update]
-      · exact this
-    · rw [setMem_blocks_ne e]; exact h.some t ht
+  · rw [setMem_blocks, setMem_blocks]
+    split
+    · next e => subst e; rw [h.trk t ht]
+    · exact h.trk t ht
+  · rw [setMem_blocks]
+    split
+    · next e => subst e; simpa using h.some t ht
+    · exact h.some t ht
 
 /-- **A statement that may change the tracked block `b` alone** (a
 `free` of it, say, which kills it): the frame tracks the others. -/
 theorem FrT.free {G : Mem} {T : List BlockId} (h : FrT heap L m₀ A S M G T) {m₀' : Mem} {A' : Act}
     {S' : List Scope} {M' : Mem} (hF' : FrB heap L m₀' A' S' M') {b : BlockId} (hk : KeptOut [b] M M')
-    (hn : m₀'.next = m₀.next) (hS : ∀ t ∈ T, ∀ s ∈ flat S', s.b ≠ t) :
+    (hn : m₀'.next = m₀.next) (hS : ∀ t ∈ T, t ≠ b → ∀ s ∈ flat S', s.b ≠ t) :
     FrT heap L m₀' A' S' M' G (T.filter (· ≠ b)) :=
   (h.sub fun t ht => (List.mem_filter.mp ht).1).keptOut hF' hk
     (fun t ht => by
       have := (List.mem_filter.mp ht).2
       simp only [decide_eq_true_eq] at this
       simpa using this)
-    hn fun t ht => hS t (List.mem_filter.mp ht).1
+    hn fun t ht => hS t (List.mem_filter.mp ht).1 (by simpa using (List.mem_filter.mp ht).2)
 
 /-- **The blocks a call created**: those of the return memory `Mc` from
 the caller's `next` on. -/
@@ -157,11 +151,6 @@ theorem mem_newBlocks {M Mc : Mem} {b : BlockId} :
   constructor
   · rintro ⟨⟨h1, h2⟩, h3⟩; exact ⟨h1, by bomega, h3⟩
   · rintro ⟨h1, h2, h3⟩; exact ⟨⟨h1, by bomega⟩, h3⟩
-
-/-- A slot's block is below the memory's `next`. -/
-theorem FrB.slot_lt (hF : FrB heap L m₀ A S M) {s : Slot} (hs : s ∈ flat S) : s.b < M.next := by
-  obtain ⟨o, ho⟩ := (hF.base.slots s hs).val.block
-  exact Nat.lt_of_not_le fun hge => by rw [hF.base.chain.fresh s.b hge] at ho; cases ho
 
 /-- **The tracked frame after a call** (module documentation): the
 ghost is the return memory `Mc`, the tracked blocks gain those the call
@@ -177,7 +166,7 @@ theorem FrT.overwrite {G : Mem} {T : List BlockId} (h : FrT true L m₀ A S M G 
     rw [forgetSlot_b]
     rcases List.mem_append.mp hb with hb | hb
     · exact h.noSlot b hb s hs
-    · have := h.fr.slot_lt hs; have := (mem_newBlocks.mp hb).1; bomega
+    · have := h.fr.base.slot_lt hs; have := (mem_newBlocks.mp hb).1; bomega
   refine ⟨⟨h.fr.overwrite hC hok, fun b _ => rfl, fun b hb => ?_, hS, fun b hb => ?_⟩, fun b hb hn => ?_⟩
   · rcases List.mem_append.mp hb with hb | hb
     · exact h.ge b hb
@@ -276,10 +265,7 @@ theorem reach_vcgT_asgCallGStmt (hF : FrT true L m₀ A S M G T) {x : String} {s
       have := hT.noSlot b hb (forgetSlot bs s) (by
         rw [flat_forget]; exact List.mem_map.mpr ⟨s, hs, rfl⟩)
       simpa [forgetSlot_b] using this
-    refine h z log' M' cs hpo hC (hT.keptOut hF' (X := [s.b])
-      (KeptOut.of_ne (fun b hb => by
-        rw [storeMem_eq_setMem, setMem_blocks_ne (by simpa using hb)]) (by
-          rw [storeMem_eq_setMem]; exact stepRest_setMem _ _ _ _))
+    refine h z log' M' cs hpo hC (hT.keptOut hF' (keptOut_storeMem M' s.b n z)
       (fun b hb e => hsT b hb (List.mem_singleton.mp e).symm) rfl
       (fun b hb => flat_upd_b (hT.noSlot b hb))) hold hI'
 

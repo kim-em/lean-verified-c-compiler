@@ -267,7 +267,7 @@ caller's `free(p)`): the frame keeps tracking the others. -/
 example {heap : Bool} {G : Mem} {T : List BlockId} (hT : FrT heap L m₀ A S M G T) {M' : Mem}
     (hF' : FrB heap L m₀ A S M') {p : BlockId} (hk : KeptOut [p] M M') {q : BlockId} (hq : q ∈ T) (hqp : q ≠ p) :
     FrT heap L m₀ A S M' G (T.filter (· ≠ p)) ∧ M'.blocks q = G.blocks q := by
-  have h := hT.free hF' hk rfl hT.noSlot
+  have h := hT.free hF' hk rfl fun t ht _ => hT.noSlot t ht
   exact ⟨h, h.blocks (List.mem_filter.mpr ⟨hq, by simpa using hqp⟩)⟩
 
 end
