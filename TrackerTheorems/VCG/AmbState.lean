@@ -13,9 +13,14 @@ has the same syntax, continuations, activations and frames, its memory is
 related (`MRel`), and its expression's pointers and values are related
 (`ERel`: `PRel`, `AVRel`). The run stays in the fragment of the nauty leaf
 functions (`sfragOK`, `rfragOK`, `NodeOK`): no calls, builtins,
-floating values, members, bit-fields, variable length arrays, statement
-expressions, atomics, string initialisers, `switch`, `goto` or `asm`, and
-no conversion between pointers and integers.
+floating arithmetic or comparisons, members, bit-fields, variable length
+arrays, statement expressions, atomics, string initialisers, `switch`,
+`goto` or `asm`, and no conversion between pointers and integers.
+Conversions (`ConvOK`) may still pass through floating types, as
+`(int)(double)x`; `MRel.conv` relates them (`conv_nonptr`). The fragment
+is a check of shape only: which floating formats a target has, and the
+rest of the slice, are `UnitsAt`'s (`Typed.checkAt`), a premise of every
+theorem that runs the simulation.
 
 The redex-level obligations (`RedSim`, `RedProg`, `RedUBSim`) are what the
 statement-level simulation asks of each `Red` and `RedUB` rule of the

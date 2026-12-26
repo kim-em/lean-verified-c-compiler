@@ -22,10 +22,13 @@ What fits that:
   the real return is related to it with the real frames whatever they
   are;
 * a run of the fragment stopped at a statement boundary (`Q` of
-  statement states), before a call: a body that calls the environment,
-  as a `malloc` wrapper does, is simulated only up to the call, and its
-  waiting states are of the real run after it, not of a derivation this
-  module reads.
+  statement states): `SimR` asks the fragment of the continuation too
+  (`SFragS`, `ContOK`), so a prefix such as `*p = 1;` of `*p = 1; g();`
+  is simulated as an isolated fragment, in a continuation of the
+  fragment, not in the body's own continuation holding the call; using
+  it in the calling body is a separate composition (the mode switch, a
+  follow-up), and the waiting states after the call are of the real run,
+  not of a derivation this module reads.
 
 The steps: each real step is made alike by the view (`simR_step`, from
 `stmt_sim` and `expr_sim`, whose `hamb` is `hamb_of`); the view's frames

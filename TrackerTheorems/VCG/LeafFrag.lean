@@ -72,7 +72,9 @@ theorem actTy_of {L : Linked} {a : Act}
 theorem contOK_entry (bs : List BlockId) : ContOK (.endBlock bs .stop) = true := rfl
 
 /-- **The fragment checks of a leaf**: `s` is defined in `P`, its body is
-of the fragment, and its locals are `LocalsOK` on x86-64. -/
+of the fragment, and its locals are `LocalsOK` on x86-64. A check of shape
+only: the slice (floating formats of the target included) is `UnitsAt`'s,
+which every consumer also takes. -/
 def LeafOK (P : Program) (s : String) : Bool :=
   match defBody? P s with
   | some b => sfragOK b.body && LocalsOK Target.x86_64_linux P.composites P.enums b
