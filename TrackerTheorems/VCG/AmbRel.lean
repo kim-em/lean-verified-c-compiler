@@ -87,6 +87,8 @@ structure MRel (K : List Nat) (M V : Mem) : Prop where
   /-- No identifier a later conversion may take is of a class of `K`. -/
   fresh : ∀ j, M.ambNext ≤ j → ¬ InK M K j
   rest : { V with blocks := M.blocks, ambChoice := M.ambChoice, constraints := M.constraints } = M
+  /-- No block at or above `next` (`Mem.Fresh`): an allocation takes a new identifier. -/
+  bounded : ∀ x, M.next ≤ x → M.blocks x = none
 
 section
 variable {K : List Nat} {M V : Mem}
@@ -169,6 +171,14 @@ theorem MRel.ambRep (h : MRel K M V) : V.ambRep = M.ambRep := by
 
 theorem MRel.next (h : MRel K M V) : V.next = M.next := by
   have e := congrArg Mem.next h.rest; simpa using e
+
+/-- The memory of an update of an existing block has no block at or
+above `next`. -/
+theorem MRel.bounded_update (h : MRel K M V) {x : BlockId} {blk blk' : Block} (hx : M.blocks x = some blk) :
+    ∀ y, (M.update x blk').next ≤ y → (M.update x blk').blocks y = none := by
+  intro y hy
+  have hne : y ≠ x := by rintro rfl; rw [h.bounded y hy] at hx; cases hx
+  simp only [Mem.update, hne, ↓reduceIte] at hy ⊢; exact h.bounded y hy
 
 theorem MRel.clock (h : MRel K M V) : V.clock = M.clock := by
   have e := congrArg Mem.clock h.rest; simpa using e

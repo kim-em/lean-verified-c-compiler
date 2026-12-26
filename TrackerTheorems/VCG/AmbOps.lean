@@ -512,6 +512,7 @@ theorem MRel.withChoice (h : MRel K M V) (f g : Nat → Option Bool)
   rest := by
     have e := congrArg (fun X : Mem => ({ X with ambChoice := f } : Mem)) h.rest
     simpa using e
+  bounded := h.bounded
 
 /-- A commit sets the choices of a class. -/
 theorem commit_eta (m : Mem) (p : Ptr) (c : Bool) : ∃ f, m.commit p c = { m with ambChoice := f } := by
@@ -627,7 +628,8 @@ theorem MRel.link_out (h : MRel K M V) {i j : Nat} (hi : ¬ InK M K i) (hj : ¬ 
     choice := fun x hx => ?_
     cons := h.cons
     fresh := fun x hx h' => h.fresh x hx ((hlk x).mp h')
-    rest := ?_ }
+    rest := ?_
+    bounded := h.bounded }
   · rcases h.blocks x with ⟨h₁, h₂⟩ | ⟨blk, blkv, h₁, h₂, hb⟩
     · exact .inl ⟨h₁, h₂⟩
     · exact .inr ⟨blk, blkv, h₁, h₂, hb.congrK (fun y => (hlk y).symm) rfl⟩
@@ -950,6 +952,7 @@ theorem MRel.observe (h : MRel K M V) {p pv q qv : Ptr} (hp : NRel K M p pv) (hq
   rest := by
     have e := congrArg (fun X : Mem => ({ X with constraints := ⟨p.loc, q.loc, r⟩ :: M.constraints } : Mem)) h.rest
     simpa [Mem.observe] using e
+  bounded := h.bounded
 
 /-- **(vi), as `Red.ptrEq` records it**. -/
 theorem MRel.observe_norm (h : MRel K M V) {p pv q qv : Ptr} (hp : PRel K M p pv) (hq : PRel K M q qv)

@@ -126,6 +126,136 @@ theorem ret_nil_no_step {L : Linked} {E : EnvSpec} {I Q : State × List Event �
     {l : Option Event} {c' : State × List Event} (hs : (openLTS L E).step (.ret v k a [] m, log) l c') : False :=
   not_reach_retEnd hQ (retEnd_of_step hs.1) (hall l c' hs)
 
+/-! ### Ending the lifetime of blocks the environment's heap does not own -/
+
+section
+variable {K : List Nat} {M V : Mem}
+
+/-- A change of a block kept by `MemKeep`, made alike in the view. -/
+theorem MRel.update_keep (h : MRel K M V) {x : BlockId} {blk blk' blkv' : Block} (hx : M.blocks x = some blk)
+    (hs : blk'.size = blk.size) (ha : blk'.addr = blk.addr) (he : blk'.exposed = blk.exposed)
+    (hl : blk.alive = true → blk.owner = .envHeap → blk'.alive = true ∧ blk'.owner = .envHeap)
+    (hr : BlkRel K M blk' blkv') : MRel K (M.update x blk') (V.update x blkv') := by
+  have hk : MemKeep M (M.update x blk') :=
+    MemKeep.update hx hs (fun _ => ha) (fun h => he.trans h) hl
+  refine ⟨fun y => ?_, fun j hj => ?_, fun j hj => ?_, h.cons, fun j hj h' => ?_, ?_, h.bounded_update hx⟩
+  · by_cases e' : y = x
+    · subst e'; exact .inr ⟨blk', blkv', by simp [Mem.update], by simp [Mem.update], hr.mono hk⟩
+    · simp only [Mem.update, e', ↓reduceIte]
+      rcases h.blocks y with hn | ⟨b₁, b₂, h₁, h₂, hr'⟩
+      · exact .inl hn
+      · exact .inr ⟨b₁, b₂, h₁, h₂, hr'.mono hk⟩
+  · exact h.choiceK j ((InK.congr hk.rep).mp hj)
+  · exact h.choice j (fun h' => hj ((InK.congr hk.rep).mpr h'))
+  · exact h.fresh j hj ((InK.congr hk.rep).mp h')
+  · have e₁ := h.rest
+    simp only [Mem.update]
+    rw [← e₁]
+
+/-- The same clock in both memories. -/
+theorem MRel.setClock (h : MRel K M V) (c : Nat) : MRel K { M with clock := c } { V with clock := c } := by
+  have hk : MemKeep M { M with clock := c } := ⟨rfl, fun _ blk hb => ⟨blk, hb, rfl, fun _ => rfl, id, fun a o => ⟨a, o⟩⟩⟩
+  refine ⟨fun y => ?_, fun j hj => h.choiceK j ((InK.congr hk.rep).mp hj),
+    fun j hj => h.choice j (fun h' => hj ((InK.congr hk.rep).mpr h')), h.cons,
+    fun j hj h' => h.fresh j hj ((InK.congr hk.rep).mp h'), ?_, h.bounded⟩
+  · rcases h.blocks y with hn | ⟨b₁, b₂, h₁, h₂, hr'⟩
+    · exact .inl hn
+    · exact .inr ⟨b₁, b₂, h₁, h₂, hr'.mono hk⟩
+  · have e₁ := h.rest
+    rw [← e₁]
+
+theorem MRel.free (h : MRel K M V) {b : BlockId} {blk : Block} (hb : M.blocks b = some blk)
+    (ho : blk.owner ≠ .envHeap) : ∃ blkv, V.blocks b = some blkv ∧ MRel K (M.free b blk) (V.free b blkv) := by
+  rcases h.blocks b with ⟨hn, -⟩ | ⟨blk₁, blkv, h₁, h₂, ⟨cs, rfl, hc, hw⟩⟩
+  · rw [hb] at hn; cases hn
+  rw [hb] at h₁; cases h₁
+  refine ⟨_, h₂, ?_⟩
+  have h' := h.update_keep (blk' := { blk with alive := false, died := some M.clock })
+    (blkv' := { blk with alive := false, died := some M.clock, contents := cs }) hb rfl rfl rfl
+    (fun _ o => absurd o ho) ⟨cs, rfl, hc, hw⟩
+  have h'' := h'.setClock (M.clock + 1)
+  rw [Mem.free, Mem.free, h.clock]; exact h''
+
+theorem MRel.freeAll : ∀ {M V : Mem} (bs : List BlockId), MRel K M V →
+    (∀ b ∈ bs, ∀ blk, M.blocks b = some blk → blk.owner ≠ .envHeap) → MRel K (M.freeAll bs) (V.freeAll bs)
+  | _, _, [], h, _ => h
+  | M, V, b :: bs, h, ho => by
+    rcases hm : M.blocks b with _ | blk
+    · have hv : V.blocks b = none := by
+        rcases h.blocks b with ⟨_, hv⟩ | ⟨_, _, h₁, _⟩
+        · exact hv
+        · rw [hm] at h₁; cases h₁
+      simp only [Mem.freeAll, hm]
+      simp only [hv]
+      exact MRel.freeAll bs h (fun b' hb' => ho b' (List.mem_cons_of_mem _ hb'))
+    · obtain ⟨blkv, hv, h'⟩ := h.free hm (ho b (List.mem_cons_self ..) blk hm)
+      simp only [Mem.freeAll, hm, hv]
+      refine MRel.freeAll bs h' (fun b' hb' blk' hb'' => ?_)
+      by_cases e : b' = b
+      · rw [e] at hb''; simp [Mem.free, Mem.update] at hb''; subst hb''; exact ho b (List.mem_cons_self ..) blk hm
+      · simp [Mem.free, Mem.update, e] at hb''; exact ho b' (List.mem_cons_of_mem _ hb') blk' hb''
+
+/-! ### Allocation -/
+
+/-- A block with no pointer fragment is related to itself. -/
+theorem BlkRel.nofrag {blk : Block} (hc : ∀ j p k, blk.contents j ≠ .frag p k) : BlkRel K M blk blk := by
+  refine ⟨blk.contents, rfl, fun j => .inl ⟨rfl, hc j⟩, fun off => .inl ?_⟩
+  have : wholePtr (Mem.getBytes blk off 8) = none := by
+    simp only [Mem.getBytes, wholePtr, List.range, List.range.loop, List.map]
+    split
+    · next p _ e => exact absurd (by simp at e; exact e.1) (hc off p 0)
+    · rfl
+  exact ⟨this, this⟩
+
+theorem MRel.alloc (h : MRel K M V) (n al : Nat) (ty : DeclTy) (kind : BlockKind) (o : Owner) (rl : Bool) :
+    MRel K (M.alloc n al ty kind o rl).1 (V.alloc n al ty kind o rl).1 ∧
+      (V.alloc n al ty kind o rl).2 = (M.alloc n al ty kind o rl).2 ∧ MemKeep M (M.alloc n al ty kind o rl).1 := by
+  have hn := h.next
+  have hk : MemKeep M (M.alloc n al ty kind o rl).1 := by
+    refine ⟨rfl, fun x blk hb => ⟨blk, ?_, rfl, fun _ => rfl, id, fun a o => ⟨a, o⟩⟩⟩
+    have hne : x ≠ M.next := by rintro rfl; rw [h.bounded _ (Nat.le_refl _)] at hb; cases hb
+    simp [Mem.alloc, Mem.update, hne, hb]
+  refine ⟨⟨fun y => ?_, fun j hj => ?_, fun j hj => ?_, ?_, fun j hj h' => ?_, ?_, fun y hy => ?_⟩, by simp [Mem.alloc, hn], hk⟩
+  · by_cases e : y = M.next
+    · subst e
+      simp only [Mem.alloc, Mem.update, hn, h.clock, ↓reduceIte]
+      exact .inr ⟨_, _, rfl, rfl, BlkRel.nofrag (fun _ _ _ e => by cases e)⟩
+    · have e' : y ≠ V.next := hn ▸ e
+      simp only [Mem.alloc, Mem.update, e, e', ↓reduceIte]
+      rcases h.blocks y with hn' | ⟨b₁, b₂, h₁, h₂, hr'⟩
+      · exact .inl hn'
+      · exact .inr ⟨b₁, b₂, h₁, h₂, hr'.mono hk⟩
+  · exact h.choiceK j ((InK.congr hk.rep).mp hj)
+  · exact h.choice j (fun h' => hj ((InK.congr hk.rep).mpr h'))
+  · exact h.cons
+  · exact h.fresh j hj ((InK.congr hk.rep).mp h')
+  · have e₁ := h.rest
+    simp only [Mem.alloc, Mem.update, hn]
+    rw [← e₁]
+  · have hy' : M.next + 1 ≤ y := hy
+    have hne : y ≠ M.next := fun e => Nat.not_succ_le_self _ (e ▸ hy')
+    simp only [Mem.alloc, Mem.update, hne, ↓reduceIte]
+    exact h.bounded y (Nat.le_of_succ_le hy')
+
+/-- **The automatic objects of a block, allocated alike** in `M` and its
+view. -/
+theorem MRel.allocLocals {L : Linked} {a : Act} {xs : List String} {a' : Act} {M' : Mem} {bs : List BlockId}
+    (ha : AllocLocals L a M xs a' M' bs) : ∀ {V}, MRel K M V →
+      ∃ V', AllocLocals L a V xs a' V' bs ∧ MRel K M' V' ∧ MemKeep M M' := by
+  induction ha with
+  | nil => intro V h; exact ⟨V, .nil, h, MemKeep.refl _⟩
+  | @cons a m x xs lv n a' m' bs hlv hn hpl _ ih =>
+    intro V h
+    obtain ⟨h₁, e₂, hk₁⟩ := h.alloc n (localAlign L.target (L.comps a.unit) (L.enums a.unit) lv)
+      (L.declTy a.unit lv.type) (.object true) .unit (regLikeIn a.body lv)
+    obtain ⟨V', hV', h', hk₂⟩ := ih h₁
+    obtain ⟨pl, hpl⟩ := hpl
+    refine ⟨V', ?_, h', hk₁.trans hk₂⟩
+    rw [← e₂] at hV' ⊢
+    exact .cons hlv hn ⟨pl, (h₁.consistent_iff pl).mp hpl⟩ hV'
+
+end
+
 /-! ### States of the fragment -/
 
 /-- A statement continuation of the fragment. -/
