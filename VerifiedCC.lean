@@ -549,6 +549,7 @@ import VerifiedCC.Proof.Lower.AtomHitSim
 import VerifiedCC.Proof.Lower.AtomStep
 import VerifiedCC.Proof.Lower.AtomStepTests
 import VerifiedCC.Proof.Lower.AtomTyped
+import VerifiedCC.Proof.Lower.VolRMWSim
 import VerifiedCC.Proof.Lower.RetTy
 import VerifiedCC.Proof.Lower.Assemble
 import VerifiedCC.Proof.Lower.StepParts
