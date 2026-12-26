@@ -6,6 +6,34 @@ import TrackerTheorems.VCG.AmbTop
 import TrackerTheorems.VCG.AmbExprS
 import TrackerTheorems.VCG.AmbStmt
 
+/-!
+# The simulation of a statement of the `.amb` fragment
+
+`reach_of_view`: a derivation of `Reach` (`openLTS`) from the view of a
+real state (`SimR`, AmbTop.lean; at entry `entry_simR`, AmbEntry.lean)
+is one from the real state, its predicates read through `SimR` (`Lift`).
+The derivation must have no waiting state (`W` empty) and end (`Q`) only
+at statement, expression or return states (`LiveSt`).
+
+What fits that:
+* a body of the fragment, which makes no call (`callStep_frag`), so its
+  run never waits, ended at its returns: the view's return has no
+  caller frame, so its steps leave the derivation (`view_ret_dead`), and
+  the real return is related to it with the real frames whatever they
+  are;
+* a run of the fragment stopped at a statement boundary (`Q` of
+  statement states), before a call: a body that calls the environment,
+  as a `malloc` wrapper does, is simulated only up to the call, and its
+  waiting states are of the real run after it, not of a derivation this
+  module reads.
+
+The steps: each real step is made alike by the view (`simR_step`, from
+`stmt_sim` and `expr_sim`, whose `hamb` is `hamb_of`); the view's frames
+stay none (`frames_stmt`, `frames_expr`); and a real statement or
+expression state steps by the progress theorem (`SInvAt.progress`, with
+`PInv`).
+-/
+
 namespace VerifiedCC.Logic.VCG
 
 open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Sem VerifiedCC.Proof.Progress TrackerTheorems.Run
@@ -40,19 +68,26 @@ theorem ret_succ_dead {v k a m l s'} (hs : Step L E log (.ret v k a [] m) l s') 
 
 end
 
+/-- A statement, expression or return state: one a derivation of the
+view may end at (`Q`). -/
+def LiveSt : State → Prop
+  | .stmt .. | .expr .. | .ret .. => True
+  | _ => False
+
 section
 variable {L : Linked} {E : EnvSpec}
 
 /-- No derivation with no waiting state, of returns to no caller frame,
-goes on from a final, faulting, undefined or environment-violating state. -/
+ending at statement, expression or return states, goes on from a final,
+faulting, undefined or environment-violating state. -/
 theorem reach_dead {I W Q : State × List Event → Prop} (hW : ∀ c, ¬ W c)
-    (hQ : ∀ c, Q c → ∃ v k a m, c.1 = .ret v k a [] m) {c : State × List Event}
+    (hQ : ∀ c, Q c → LiveSt c.1) {c : State × List Event}
     (hc : (∃ m', c.1 = .wait [] m') ∨ c.1 = .refused ∨ c.1 = .wrong ∨ c.1 = .envWrong)
     (h : Reach (openLTS L E) I W Q c) : False := by
   cases h with
   | done hq =>
-    obtain ⟨v, k, a, m, e⟩ := hQ _ hq
-    rcases hc with ⟨m', e'⟩ | e' | e' | e' <;> rw [e'] at e <;> cases e
+    have e := hQ _ hq
+    rcases hc with ⟨m', e'⟩ | e' | e' | e' <;> rw [e'] at e <;> exact e
   | wait hw _ _ _ => exact hW _ hw
   | step _ hu hf he _ hfl =>
     obtain ⟨c₁, t⟩ := c
@@ -61,7 +96,7 @@ theorem reach_dead {I W Q : State × List Event → Prop} (hW : ∀ c, ¬ W c)
 
 /-- **A view returning to no caller frame has no derivation that goes on.** -/
 theorem view_ret_dead {I W Q : State × List Event → Prop} (hW : ∀ c, ¬ W c)
-    (hQ : ∀ c, Q c → ∃ v k a m, c.1 = .ret v k a [] m) {v k a m t}
+    (hQ : ∀ c, Q c → LiveSt c.1) {v k a m t}
     (hall : ∀ l sv', (openLTS L E).step (.ret v k a [] m, t) l sv' → Reach (openLTS L E) I W Q sv')
     (hex : ∃ l sv', (openLTS L E).step (.ret v k a [] m, t) l sv') : False := by
   obtain ⟨l, sv', hs⟩ := hex
@@ -179,7 +214,7 @@ theorem pInv_step (hU : UnitsAt ⟨fl, vo, va, am⟩ L) (hvv : va = true → vo 
 
 /-- **Each real step is made alike by the view** (`Reach.sim`'s `hstep`). -/
 theorem simR_step (hU : UnitsAt ⟨fl, vo, va, am⟩ L) (hvv : va = true → vo = false ∧ am = false)
-    {I W Q : State × List Event → Prop} (hW : ∀ c, ¬ W c) (hQ : ∀ c, Q c → ∃ v k a m, c.1 = .ret v k a [] m)
+    {I W Q : State × List Event → Prop} (hW : ∀ c, ¬ W c) (hQ : ∀ c, Q c → LiveSt c.1)
     {s sv s' : State × List Event} {l : Option Event} (hr : SimR ⟨fl, vo, va, am⟩ L s sv)
     (hall : ∀ l sv', (openLTS L E).step sv l sv' → Reach (openLTS L E) I W Q sv')
     (hsafe : ∀ l sv', (openLTS L E).step sv l sv' → ¬ (openLTS L E).ub sv')
@@ -212,7 +247,7 @@ theorem simR_step (hU : UnitsAt ⟨fl, vo, va, am⟩ L) (hvv : va = true → vo 
 
 /-- **A real state steps when its view does** (`Reach.sim`'s `hprog`). -/
 theorem simR_prog (hU : UnitsAt ⟨fl, vo, va, am⟩ L)
-    {I W Q : State × List Event → Prop} (hW : ∀ c, ¬ W c) (hQ : ∀ c, Q c → ∃ v k a m, c.1 = .ret v k a [] m)
+    {I W Q : State × List Event → Prop} (hW : ∀ c, ¬ W c) (hQ : ∀ c, Q c → LiveSt c.1)
     {s sv : State × List Event} (hr : SimR ⟨fl, vo, va, am⟩ L s sv)
     (hall : ∀ l sv', (openLTS L E).step sv l sv' → Reach (openLTS L E) I W Q sv')
     (hex : ∃ l sv', (openLTS L E).step sv l sv') : ∃ l s', (openLTS L E).step s l s' := by
@@ -231,17 +266,18 @@ theorem simR_prog (hU : UnitsAt ⟨fl, vo, va, am⟩ L)
   | _ => exact hex
 
 /-- **A view's derivation is the real state's**, through `SimR`: from a
-derivation of the view with no waiting state, of returns to no caller
-frame, one of every real state it simulates. -/
+derivation of the view with no waiting state, ending at statement,
+expression or return states, one of every real state it simulates. -/
 theorem reach_of_view (hU : UnitsAt ⟨fl, vo, va, am⟩ L) (hvv : va = true → vo = false ∧ am = false)
-    {I W Q : State × List Event → Prop} (hW : ∀ c, ¬ W c) (hQ : ∀ c, Q c → ∃ v k a m, c.1 = .ret v k a [] m)
+    {I W Q : State × List Event → Prop} (hW : ∀ c, ¬ W c) (hQ : ∀ c, Q c → LiveSt c.1)
     {sv : State × List Event} (h : Reach (openLTS L E) I W Q sv) :
     ∀ s, SimR ⟨fl, vo, va, am⟩ L s sv →
       Reach (openLTS L E) (Lift (SimR ⟨fl, vo, va, am⟩ L) I) (Lift (SimR ⟨fl, vo, va, am⟩ L) W)
         (Lift (SimR ⟨fl, vo, va, am⟩ L) Q) s :=
   Reach.sim (SimR ⟨fl, vo, va, am⟩ L) (fun _ _ _ hw => hW _ hw) (fun _ _ h hu => simR_ub h hu)
     (fun _ _ h hf => simR_final h hf) (fun _ _ h hb => simR_envBad h hb) (fun _ _ h ht => simR_trap h ht)
-    (fun _ _ h hf => simR_fault h hf) (ret_not_ub hQ)
+    (fun _ _ h hf => simR_fault h hf) (fun c hq hu => by
+      have e := hQ c hq; obtain ⟨c₁, t⟩ := c; simp only [openLTS] at hu e; split at hu <;> simp_all [LiveSt])
     (fun _ _ hr _ hall _ hex => simR_prog hU hW hQ hr hall hex)
     (fun _ _ _ _ hr _ hall hsafe hex hs => simR_step hU hvv hW hQ hr hall hsafe hex hs) h
 
