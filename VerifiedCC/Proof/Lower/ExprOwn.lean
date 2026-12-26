@@ -20,8 +20,8 @@ load's and a scalar assignment's typing at any `bf`, discarding their
 designator's typing check; they do not make `head_load` and
 `head_assign` cover bit-field accesses: these heads' other premises
 (`MLAt`) exclude an unfolded runtime `.bitField` child. The bit-field load's head is
-`BfHead.head_bfload`. `head_steps` (`HeadStepsAt`) is at `bf := false`
-until BF-4b-iii-a-2.
+`BfHead.head_bfload`. `head_steps` (`HeadStepsAt`) is at any `bf`
+(BF-4b-iii-a-2).
 
 Owner: lane A (`Lower.correct`).
 -/
@@ -704,7 +704,7 @@ end
 
 theorem head_steps {am : Bool} {fl : Bool}
     {H : ECtx → Cfg.Ctx → Cfg.Temps → C.Mem → C.RExpr → Nat → List St → Option AExpr → Nat → Prop}
-    (hH : HeadStepsAt fl H) {k n s rest r n'} (hN : NodeEnv X G L a k m) (hE : X.P.enums = Y.P.enums) (hg : GR L a k) (ht : TRAt Y ⟨fl, vo, false, am⟩ k)
+    (hH : HeadStepsAt fl H) {k n s rest r n'} (hN : NodeEnv X G L a k m) (hE : X.P.enums = Y.P.enums) (hg : GRAt L a bf k) (ht : TRAt Y ⟨fl, vo, false, am⟩ k bf)
     (h : H X G ρ m k n (s :: rest) r n') : HeadOKAt L a X G ρ m fl k n s rest r n' :=
   hH hN hE hg ht h
 

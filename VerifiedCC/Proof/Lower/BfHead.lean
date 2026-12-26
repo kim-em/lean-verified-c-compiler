@@ -23,19 +23,20 @@ designator, and then:
 * where C has no successful `C.Red` reduction at the settled access (a
   null or dead pointer, say), the access is undefined (`RedUB.bitField`,
   a `BFRedex` with no reduction), whether or not the `bfload` steps;
-* where the `bfload` has no step, C has no successful `C.Red` reduction
-  at the settled access either: one would give a step of the `bfload`
-  (`bfload_sim`), given that the units' structure tables agree (`hcs`)
-  and that the bytes that hold the field at the pointer the operand
-  evaluates to have no volatile bit (`hnv`). The lowered access is
-  checked by whole bytes (`NoVolHit`), while C's (`C.BFTouch`) is checked
-  by the accessed object's designation where it names one and otherwise
-  by the field's own bits. `hnv` is a fact about the block the pointer
-  resolves to at run time, which the intake's refusal of declarations
-  does not give alone (a pointer from foreign code may resolve into a
-  `volatile int` block, where C has `RedUB.volBitField`); BF-4b-iii-a-2
-  weakens it to "`NoVolHit`, or C has `RedUB.volBitField`", the stuck
-  case then going wrong by that undefined access.
+* where the `bfload` has no step, C goes wrong at the settled access:
+  either it has no successful `C.Red` reduction there, since one would
+  give a step of the `bfload` (`bfload_sim`), given that the units'
+  structure tables agree (`hcs`) and that the bytes that hold the field
+  at the pointer the operand evaluates to have no volatile bit
+  (`NoVolHit`); or the access touches a volatile object (`C.BFTouch`),
+  and C has it undefined (`RedUB.volBitField`). The premise is the
+  disjunction (`hnv`, `BfLoadVolOK`, BF-4b-iii-a-2). The lowered access
+  is checked by whole bytes (`NoVolHit`), while C's (`C.BFTouch`) is
+  checked by the accessed object's designation where it names one and
+  otherwise by the field's own bits; `BfLoadVolOK` is a fact about the
+  block the pointer resolves to at run time, which BF-5 discharges (a
+  pointer from foreign code may resolve into a `volatile int` block,
+  where only the second disjunct holds).
 
 The typing and the invariant are at any `bf`; at `bf := false` the head
 has neither: no typing, by `not_tr_bfKid`, and no invariant, since an
@@ -127,14 +128,25 @@ theorem gr_bfInt {bf : Bool} {nd ty x c i bty k}
   | op hn => exact (not_nodeOK_bitField hn).elim
   | bfd _ hd => exact hd.2
 
+/-- **The volatile condition of a bit-field access's stuck case**: at the
+pointer the lowered operand `p` evaluates to, wherever C resolves the
+field `i` of structure `c` with layout `bo`, the bytes that hold the
+field have no volatile bit (`NoVolHit`), or the access touches a volatile
+object (`C.BFTouch`), so that C has it undefined (`RedUB.volBitField`). -/
+def BfLoadVolOK (L : C.Linked) (a : C.Act) (G : Cfg.Ctx) (ρ : Cfg.Temps) (m : C.Mem) (x : Ast.Expr) (c i : Nat)
+    (p : Expr .ptr) (bo : BitFieldLayout) : Prop :=
+  ∀ q b o, p.eval G ρ = some (.ptr q) → C.BFAt (L.comps a.unit) m c i q bo b o →
+    NoVolHit m b (o + C.bfCoverOff bo) (C.bfCoverLen bo) ∨ ∃ blk, m.blocks b = some blk ∧ C.BFTouch ⟨L, a⟩ x c i blk bo o
+
 /-- **The head of a bit-field load** (`OwnAt.bfload`): its one own
 statement, the lowered `bfload`, at any `bf`. A step is C's
 `Red.bfLoad`, or C goes wrong (`step_bfload`). With no step, C goes
 wrong: in the operand, or at the settled access, which has no successful
 `C.Red` reduction either, given that the units' structure tables agree
 (`hcs`) and that the bytes that hold the field at the evaluated pointer
-have no volatile bit (`hnv`); so the access is undefined
-(`RedUB.bitField`). -/
+have no volatile bit, so the access is undefined (`RedUB.bitField`); or
+the access touches a volatile object, and is undefined so
+(`RedUB.volBitField`; `hnv`, `BfLoadVolOK`). -/
 theorem head_bfload (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums) (hcs : L.comps a.unit = X.P.composites)
     {bf fl vo am cf fe : Bool} {rp ty x c' i bty c₀ l₀ k n p n₁ bo sz w s}
     (hg : GRAt L a bf (.op (.conv .lvalue (.mk (.bitField x c' i) bty c₀ l₀) cf fe rp) ty [.op (.bitField x c' i) bty [k]]))
@@ -142,8 +154,7 @@ theorem head_bfload (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums) (hcs : L.c
       [.op (.bitField x c' i) bty [k]]) bf)
     (hl : MLAt X G ρ m fl k n [] p n₁)
     (hb : bfAcc X.T X.P.enums X.P.composites c' i bty x.ty.quals.volatile fl = some (bo, sz, w, s))
-    (hnv : ∀ q b o, p.eval G ρ = some (.ptr q) → C.BFAt (L.comps a.unit) m c' i q bo b o →
-      NoVolHit m b (o + C.bfCoverOff bo) (C.bfCoverLen bo)) :
+    (hnv : BfLoadVolOK L a G ρ m x c' i p bo) :
     HeadOKAt L a X G ρ m fl (.op (.conv .lvalue (.mk (.bitField x c' i) bty c₀ l₀) cf fe rp) ty [.op (.bitField x c' i) bty [k]])
       n (.instr (.bfload (⟨n₁⟩ : Temp (.int w s)) p bo sz)) [] (some ⟨.int w s, .temp ⟨n₁⟩⟩) (n₁ + 1) := by
   have hgd := gr_kid' hg (List.Mem.head _)
@@ -158,11 +169,16 @@ theorem head_bfload (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums) (hcs : L.c
   obtain ⟨hbv, -⟩ := bfAcc_spec hb
   obtain ⟨kb, hkb⟩ := hbk
   rcases hcu with ⟨q, fp, hs, hq⟩ | hw
-  · refine Wrongs.pre (hs.ctx hK) (Wrongs.of_ub (.bitField .refl (.load hbv hkb) ?_))
-    rintro ⟨r', m'', hr'⟩
-    obtain ⟨bf', b', o', v, hat, -, hrd⟩ := red_bfLoad_inv hr'
-    have hbf := bfAt_layout hb (hcs ▸ hat); subst hbf
-    exact hno ⟨_, _, bfload_sim hb (hcs ▸ hat) (hnv _ _ _ hq hat) hrd hq _⟩
+  · refine Wrongs.pre (hs.ctx hK) ?_
+    by_cases hC : ∃ r' m'', C.Red ⟨L, a⟩ (.op (.conv .lvalue (.mk (.bitField x c' i) bty c₀ l₀) cf fe rp) ty
+        [.op (.bitField x c' i) bty [.loc q fp]]) m r' m''
+    · obtain ⟨r', m'', hr'⟩ := hC
+      obtain ⟨bf', b', o', v, hat, -, hrd⟩ := red_bfLoad_inv hr'
+      have hbf := bfAt_layout hb (hcs ▸ hat); subst hbf
+      rcases hnv _ _ _ hq hat with hnv' | ⟨blk, hblk, htch⟩
+      · exact (hno ⟨_, _, bfload_sim hb (hcs ▸ hat) hnv' hrd hq _⟩).elim
+      · exact Wrongs.of_ub (.volBitField rfl hbv hat hblk htch (.load hbv hkb))
+    · exact Wrongs.of_ub (.bitField .refl (.load hbv hkb) hC)
   · exact hw.ctx hK
 
 end
