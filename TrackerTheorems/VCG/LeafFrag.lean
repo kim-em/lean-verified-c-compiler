@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import TrackerTheorems.NautyCanon.Program
+import TrackerTheorems.NautyCanonIO.Program
 import TrackerTheorems.VCG.AmbStep
 
 /-!
@@ -82,6 +83,15 @@ theorem leaves_ok :
     LeafOK nautil "nextelement" = true ∧ LeafOK nautil "permset" = true ∧ LeafOK nautil "orbjoin" = true ∧
     LeafOK nautil "fmptn" = true ∧ LeafOK nautil "breakout" = true ∧ LeafOK nautil "shortprune" = true ∧
     LeafOK nautil "longprune" = true ∧ LeafOK naugraph "cheapautom" = true := by
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;> decide
+
+/-- The same of the units of nauty-canon16's I/O build (`NautyCanonIO`),
+whose `nautil` the permset wrapper (`Examples/PermsetOpen.lean`) runs. -/
+theorem leaves_ok_io :
+    LeafOK TrackerTheorems.NautyCanonIO.nautil "nextelement" = true ∧ LeafOK TrackerTheorems.NautyCanonIO.nautil "permset" = true ∧
+    LeafOK TrackerTheorems.NautyCanonIO.nautil "orbjoin" = true ∧ LeafOK TrackerTheorems.NautyCanonIO.nautil "fmptn" = true ∧
+    LeafOK TrackerTheorems.NautyCanonIO.nautil "breakout" = true ∧ LeafOK TrackerTheorems.NautyCanonIO.nautil "shortprune" = true ∧
+    LeafOK TrackerTheorems.NautyCanonIO.nautil "longprune" = true ∧ LeafOK TrackerTheorems.NautyCanonIO.naugraph "cheapautom" = true := by
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;> decide
 
 /-- **`ActTy` of an activation of a leaf**, from `LeafOK`: in a link on
