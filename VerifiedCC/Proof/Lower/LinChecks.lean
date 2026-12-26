@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.AtomPins
 import VerifiedCC.Proof.Lower.BfPins
+import VerifiedCC.Proof.Lower.BfSim
 import VerifiedCC.Compile.X64
 import VerifiedCC.Proof.Lower.SliceFacts
 import VerifiedCC.Proof.Iface.Lower
@@ -569,6 +570,13 @@ theorem every_seqList' {l : List St} (h : CodeOkAt vo N l) : (seqList l).Every (
 @[simp] theorem iOk_fconv {f f'} (x : Temp (.flt f')) (a : Expr (.flt f)) : IOkAt vo N (.fconv x a) ↔ SlotsLt N a := by
   simp [IOkAt, Cfg.isVol, scaleOkB, instrSlots, SlotsLt]
 
+@[simp] theorem iOk_bfload {w s} (x : Temp (.int w s)) (p : Expr .ptr) (bf : BitFieldLayout) (sz : Nat) :
+    IOkAt vo N (.bfload x p bf sz) ↔ Backend.X64.Rules.BfSel bf ∧ SlotsLt N p := by
+  simp [IOkAt, Cfg.isVol, scaleOkB, instrSlots, SlotsLt]
+@[simp] theorem iOk_bfstore {w s} (p : Expr .ptr) (v : Expr (.int w s)) (bf : BitFieldLayout) (sz : Nat) :
+    IOkAt vo N (.bfstore p v bf sz false) ↔ Backend.X64.Rules.BfSel bf ∧ SlotsLt N p ∧ SlotsLt N v := by
+  simp [IOkAt, Cfg.isVol, scaleOkB, instrSlots, SlotsLt, or_imp, forall_and]
+
 @[simp] theorem iOkAt_vload {t} (x : Temp t) (p : Expr .ptr) (al : Nat) (ch : LoadKind) :
     IOkAt vo N (.vload x p al ch) ↔ vo = true ∧ SlotsLt N p := by
   cases vo <;> simp [IOkAt, Cfg.isVol, scaleOkB, instrSlots, SlotsLt]
@@ -638,9 +646,9 @@ theorem calleeR_direct {X : ECtx} {Y : Typed.Ctx} {fl fn n code callee n'} (h : 
 
 /-- An indirect callee (`directOf fn = none`) of a typed call is a typed
 expression: `Typed.callee` admits only named functions. -/
-theorem callee_expr_of_indirect {Y : Typed.Ctx} {fn : Ast.Expr} {fl : Bool} (hd : directOf fn = none)
-    (h : (Typed.callee Y fn || Typed.expr Y fn fl false vo && Typed.isFnPtrE Y.P.enums fn vo) = true) :
-    Typed.expr Y fn fl false vo = true := by
+theorem callee_expr_of_indirect {Y : Typed.Ctx} {fn : Ast.Expr} {fl am bf : Bool} (hd : directOf fn = none)
+    (h : (Typed.callee Y fn || Typed.expr Y fn fl false vo am bf && Typed.isFnPtrE Y.P.enums fn vo) = true) :
+    Typed.expr Y fn fl false vo am bf = true := by
   rcases Bool.or_eq_true_iff.1 h with h | h
   · exfalso
     unfold Typed.callee at h
@@ -653,30 +661,32 @@ end rels
 
 /-! ## Lowered expressions -/
 
-theorem node_cmp {am : Bool} {fl fe vo : Bool} {Y : Typed.Ctx} {op k a b ty} (h : Typed.node' Y ty (.cmp op k a b fe) fl false vo am = true) :
-    Typed.expr Y a fl false vo am = true ∧ Typed.expr Y b fl false vo am = true := by
+theorem node_cmp {am bf : Bool} {fl fe vo : Bool} {Y : Typed.Ctx} {op k a b ty} (h : Typed.node' Y ty (.cmp op k a b fe) fl false vo am bf = true) :
+    Typed.expr Y a fl false vo am bf = true ∧ Typed.expr Y b fl false vo am bf = true := by
   cases k <;> simp_all [Typed.node']
   all_goals (rename_i n; split at h <;> simp_all)
 
-theorem node_conv {am : Bool} {fl cf fe : Bool} {rp} {Y : Typed.Ctx} {k e ty}
+theorem node_conv {am bf : Bool} {fl cf fe : Bool} {rp} {Y : Typed.Ctx} {k e ty}
     (hk : k = .intPromotion ∨ k = .usualArith ∨ k = .defaultArgPromotion ∨ k = .assign ∨ k = .cast)
-    {vo : Bool} (h : Typed.node' Y ty (.conv k e cf fe rp) fl false vo am = true) : Typed.expr Y e fl false vo am = true := by
+    {vo : Bool} (h : Typed.node' Y ty (.conv k e cf fe rp) fl false vo am bf = true) : Typed.expr Y e fl false vo am bf = true := by
   rcases hk with rfl | rfl | rfl | rfl | rfl <;> simp_all [Typed.node']
 
 /-- The operands' typing facts, from either rule of the node
 (`expr_node`). -/
 macro "typed_op" ht:ident : tactic => `(tactic|
   (rcases expr_node $ht:ident with h' | ⟨rfl, h'⟩ <;>
+    (try (have hnb := LowLAt.not_bf ‹LowLAt _ _ _ _ _ _ _›; simp only [bf_nb, hnb] at h')) <;>
     simp +decide [Typed.node', Typed.nodeF, Typed.lvalue, Slice.fltConvOk, Bool.and_eq_true] at h' <;>
     simp_all))
 
 section exprs
-variable {N : Nat} {X : ECtx} (hN : ∀ x s, X.slotOf x = some s → s < N) {Y : Typed.Ctx} {vo : Bool}
-include hN
+variable {N : Nat} {X : ECtx} (hN : ∀ x s, X.slotOf x = some s → s < N) {Y : Typed.Ctx} {vo bf : Bool}
+  (hC : bf = true → X.P.composites = Y.P.composites)
+include hN hC
 
 set_option maxHeartbeats 400000 in
 mutual
-theorem lowR_ok : ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → Typed.expr Y e fl false vo = true →
+theorem lowR_ok : ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → Typed.expr Y e fl false vo false bf = true →
     CodeOkAt vo N code ∧ ROk N r
   | _, _, _, _, _, _, .intConst _, _ => by simp [constOf]
   | _, _, _, _, _, _, .sizeofType _, _ => by simp [constOf]
@@ -698,7 +708,7 @@ theorem lowR_ok : ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → Typed.ex
       cases h : vo
       · exact (typed_not_volNode (h ▸ ht) (by simp only [VolNode]; assumption)).elim
       · rfl
-    obtain ⟨h₁, h₂⟩ := expr_assignScalar ht (styOf?_noComp hs)
+    obtain ⟨h₁, h₂⟩ := expr_assignScalar ht (styOf?_noComp hs) (fun _ => hl.not_bf)
     have h1 := lowL_ok hl h₁
     have h2 := lowR_ok hr h₂
     simp_all
@@ -734,10 +744,74 @@ theorem lowR_ok : ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → Typed.ex
   | _, _, _, _, _, _, .armwOld .., ht | _, _, _, _, _, _, .armwNew .., ht | _, _, _, _, _, _, .afence, ht
   | _, _, _, _, _, _, .asfence, ht => by
     atom_untyped ht
-  -- bf: generalised by BF-4b (the bit-field accesses' checks)
-  | _, _, _, _, _, _, .bfload .., ht | _, _, _, _, _, _, .bfassign .., ht
-  | _, _, _, _, _, _, .bfcompound .., ht | _, _, _, _, _, _, .bfincDec .., ht => by
-    bf_untyped ht
+  -- The bit-field accesses (BF-4b): the structure's address, and a layout
+  -- selection lowers (`Rules.BfSel`: `Typed.bfMemberOk`'s eight bytes).
+  | fl, _, _, _, _, _, .bfload (x := x) (c' := c') (i := i) (bty := bty) (c₀ := c₀) (l₀ := l₀) hl hacc, ht => by
+    rcases Bool.eq_false_or_eq_true bf with hbf | hbf
+    rotate_left
+    · rw [hbf] at ht; bf_untyped ht
+    rw [hbf] at ht
+    · obtain ⟨-, -, ⟨mb, hm, hb⟩, -, -, h0, -⟩ := bfAcc_spec hacc
+      have hbl : Typed.bfLvalue Y (.mk (.bitField x c' i) bty c₀ l₀) fl false vo false = true := by
+        rcases expr_node ht with h' | ⟨rfl, h'⟩
+        · simp only [Typed.node', Bool.and_eq_true, Bool.or_eq_true, typed_lvalue_bf (by rfl : isBfDesig (.mk (.bitField x c' i) bty c₀ l₀) = true),
+            Bool.false_eq_true, false_or] at h'
+          exact h'.1.1
+        · rw [typed_nodeF_bf (by simp [BfNode, isBfDesig])] at h'; cases h'
+      obtain ⟨hx, h8⟩ := bfLvalue_spec hbl (hC hbf ▸ hm) hb
+      have := lowL_ok hl (hbf ▸ hx)
+      simp_all [Backend.X64.Rules.BfSel]
+  | fl, _, _, _, _, _, .bfassign (rv := rv) (x := x) (c' := c') (i := i) (bty := bty) (c₀ := c₀) (l₀ := l₀) hl hacc hr, ht => by
+    rcases Bool.eq_false_or_eq_true bf with hbf | hbf
+    rotate_left
+    · rw [hbf] at ht; bf_untyped ht
+    rw [hbf] at ht
+    · obtain ⟨-, -, ⟨mb, hm, hb⟩, -, hsty, h0, -⟩ := bfAcc_spec hacc
+      have hbl : Typed.bfLvalue Y (.mk (.bitField x c' i) bty c₀ l₀) fl false vo false = true ∧ Typed.expr Y rv fl false vo false true = true := by
+        rcases expr_node ht with h' | ⟨rfl, h'⟩
+        · simp only [Typed.node', Bool.and_eq_true, Bool.or_eq_true, typed_lvalue_bf (by rfl : isBfDesig (.mk (.bitField x c' i) bty c₀ l₀) = true),
+            Bool.false_eq_true, false_or] at h'
+          rcases h'.2 with h | h
+          · exact ⟨h'.1, h.1.1.2⟩
+          · obtain ⟨_, _, _, _, _, _, _, _, -, hk, -⟩ := aggAssignOk_spec h
+            simp only [Ast.Expr.ty] at hk; rw [hk, styOf?_comp] at hsty; cases hsty
+        · rw [typed_nodeF_bf (by simp [BfNode, isBfDesig])] at h'; cases h'
+      obtain ⟨hx, h8⟩ := bfLvalue_spec hbl.1 (hC hbf ▸ hm) hb
+      have h1 := lowL_ok hl (hbf ▸ hx)
+      have h2 := lowR_ok hr (hbf ▸ hbl.2)
+      simp_all [Backend.X64.Rules.BfSel, ROk]
+  | fl, _, _, _, _, _, .bfcompound (rv := rv) (x := x) (c' := c') (i := i) (bty := bty) (c₀ := c₀) (l₀ := l₀) hl hacc hr _ _ ha, ht => by
+    rcases Bool.eq_false_or_eq_true bf with hbf | hbf
+    rotate_left
+    · rw [hbf] at ht; bf_untyped ht
+    rw [hbf] at ht
+    · obtain ⟨-, -, ⟨mb, hm, hb⟩, -, -, h0, -⟩ := bfAcc_spec hacc
+      have hbl : Typed.bfLvalue Y (.mk (.bitField x c' i) bty c₀ l₀) fl false vo false = true ∧ Typed.expr Y rv fl false vo false true = true := by
+        rcases expr_node ht with h' | ⟨rfl, h'⟩
+        · simp only [Typed.node', Bool.and_eq_true, Bool.or_eq_true, typed_lvalue_bf (by rfl : isBfDesig (.mk (.bitField x c' i) bty c₀ l₀) = true),
+            Bool.false_eq_true, false_or] at h'
+          exact ⟨h'.1.1.1.1.1.1.1.1.2, h'.1.1.1.1.1.2⟩
+        · rw [typed_nodeF_bf (by simp [BfNode, isBfDesig])] at h'; cases h'
+      obtain ⟨hx, h8⟩ := bfLvalue_spec hbl.1 (hC hbf ▸ hm) hb
+      have h1 := lowL_ok hl (hbf ▸ hx)
+      have h2 := lowR_ok hr (hbf ▸ hbl.2)
+      have := arithR_ok (N := N) ha (by simp) (by simp_all [ROk])
+      simp_all [Backend.X64.Rules.BfSel, ROk]
+  | fl, _, _, _, _, _, .bfincDec (pre := pre) (x := x) (c' := c') (i := i) (bty := bty) (c₀ := c₀) (l₀ := l₀) hl hacc _ _, ht => by
+    rcases Bool.eq_false_or_eq_true bf with hbf | hbf
+    rotate_left
+    · rw [hbf] at ht; bf_untyped ht
+    rw [hbf] at ht
+    · obtain ⟨-, -, ⟨mb, hm, hb⟩, -, -, h0, -⟩ := bfAcc_spec hacc
+      have hbl : Typed.bfLvalue Y (.mk (.bitField x c' i) bty c₀ l₀) fl false vo false = true := by
+        rcases expr_node ht with h' | ⟨rfl, h'⟩
+        · simp only [Typed.node', Bool.and_eq_true, Bool.or_eq_true, typed_lvalue_bf (by rfl : isBfDesig (.mk (.bitField x c' i) bty c₀ l₀) = true),
+            Bool.false_eq_true, false_or] at h'
+          exact h'.1.1.1.1.1.2
+        · rw [typed_nodeF_bf (by simp [BfNode, isBfDesig])] at h'; cases h'
+      obtain ⟨hx, h8⟩ := bfLvalue_spec hbl (hC hbf ▸ hm) hb
+      have := lowL_ok hl (hbf ▸ hx)
+      cases pre <;> simp_all [Backend.X64.Rules.BfSel, ROk, constOf]
   | _, _, _, _, _, _, .vptrIncDec hl _ _ _, ht => by
     have hvo : vo = true := by
       cases h : vo
@@ -840,7 +914,7 @@ theorem lowR_ok : ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → Typed.ex
     have h2 := lowR_ok hb (by typed_op ht)
     simp_all
   | fl, _, _, _, _, _, .cmpInt (a := a) (b := b) _ ha hb, ht => by
-    have hh : Typed.expr Y a fl false vo = true ∧ Typed.expr Y b fl false vo = true := by
+    have hh : Typed.expr Y a fl false vo false bf = true ∧ Typed.expr Y b fl false vo false bf = true := by
       rcases expr_node ht with h' | ⟨rfl, h'⟩
       · exact node_cmp h'
       · simp_all [Typed.nodeF]
@@ -890,7 +964,7 @@ theorem lowR_ok : ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → Typed.ex
     have := lowL_ok hl (by typed_op ht)
     simp_all
   | _, _, _, _, _, _, .assign hl hs hr _ _, ht => by
-    obtain ⟨h₁, h₂⟩ := expr_assignScalar ht (styOf?_noComp hs)
+    obtain ⟨h₁, h₂⟩ := expr_assignScalar ht (styOf?_noComp hs) (fun _ => hl.not_bf)
     have h1 := lowL_ok hl h₁
     have h2 := lowR_ok hr h₂
     simp_all
@@ -925,7 +999,7 @@ theorem lowR_ok : ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → Typed.ex
     have := lowL_ok hl (by typed_op ht)
     simp_all [constOf]
   | fl, _, _, _, _, _, .overflow (a := a) (b := b) (p := pp) _ (.cons h₁ (.cons h₂ (.cons h₃ .nil))) _ _ hs, ht => by
-    have ht' : Typed.expr Y a fl false vo = true ∧ Typed.expr Y b fl false vo = true ∧ Typed.expr Y pp fl false vo = true := by
+    have ht' : Typed.expr Y a fl false vo false bf = true ∧ Typed.expr Y b fl false vo false bf = true ∧ Typed.expr Y pp fl false vo false bf = true := by
       rcases expr_node ht with h' | ⟨rfl, h'⟩
       · simp only [Typed.node', Bool.and_eq_true, and_assoc] at h'
         exact ⟨h'.1, h'.2.1, h'.2.2.1⟩
@@ -946,7 +1020,7 @@ theorem lowR_ok : ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → Typed.ex
   | _, _, _, _, _, _, .memcpyLen _, _ => by simp [constOf]
   | fl, _, _, _, _, _, .memcpy (d := d) (s := sx) (k := k) (pd := pd) (ps := ps) _
       (.cons h₁ (.cons h₂ (.cons h₃ .nil))), ht => by
-    have ht' : Typed.expr Y d fl false vo = true ∧ Typed.expr Y sx fl false vo = true ∧ Typed.expr Y k fl false vo = true := by
+    have ht' : Typed.expr Y d fl false vo false bf = true ∧ Typed.expr Y sx fl false vo false bf = true ∧ Typed.expr Y k fl false vo false bf = true := by
       rcases expr_node ht with h' | ⟨rfl, h'⟩
       · simp only [Typed.node', Bool.and_eq_true, and_assoc] at h'
         exact ⟨h'.1, h'.2.1, h'.2.2.1⟩
@@ -966,7 +1040,7 @@ theorem lowR_ok : ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → Typed.ex
     simp only [codeOk_append, codeOk_cons, codeOk_nil, every_instr, List.append_nil]
     exact ⟨⟨k₁.1, k₂.1, k₃.1⟩, hi _, trivial⟩
   | fl, _, _, _, _, _, .vaCopy (d := d) (s := sx) (pd := pd) (ps := ps) (.cons h₁ (.cons h₂ .nil)), ht => by
-    have ht' : Typed.expr Y d fl false vo = true ∧ Typed.expr Y sx fl false vo = true := by
+    have ht' : Typed.expr Y d fl false vo false bf = true ∧ Typed.expr Y sx fl false vo false bf = true := by
       rcases expr_node ht with h' | ⟨rfl, h'⟩
       · simp only [Typed.node', Bool.and_eq_true] at h'
         exact ⟨h'.1.1.1.1, h'.1.1.2⟩
@@ -1012,8 +1086,8 @@ theorem lowR_ok : ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → Typed.ex
     have h1 : SlotsLt N (fltOneE f) := by cases f <;> simp [fltOneE]
     cases pre <;> simp_all
   | fl, _, _, _, _, _, .callVoid (fn := fn) (args := args) (fty := fty) hc ha _ _, ht => by
-    have ht' : (Typed.callee Y fn || Typed.expr Y fn fl false vo && Typed.isFnPtrE Y.P.enums fn vo) = true ∧
-        Typed.argList Y args.toList (Frontend.Slice.callType fty args).params fl false vo = true := by
+    have ht' : (Typed.callee Y fn || Typed.expr Y fn fl false vo false bf && Typed.isFnPtrE Y.P.enums fn vo) = true ∧
+        Typed.argList Y args.toList (Frontend.Slice.callType fty args).params fl false vo false bf = true := by
       rcases expr_node ht with h' | ⟨rfl, h'⟩
       · simp only [Typed.node', Bool.and_eq_true] at h'
         exact ⟨h'.1.1.1.1.1, h'.1.2⟩
@@ -1024,8 +1098,8 @@ theorem lowR_ok : ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → Typed.ex
     | direct => simp_all
     | indirect hd hr => simp_all
   | fl, _, _, _, _, _, .callVal (fn := fn) (args := args) (fty := fty) hc ha _ _, ht => by
-    have ht' : (Typed.callee Y fn || Typed.expr Y fn fl false vo && Typed.isFnPtrE Y.P.enums fn vo) = true ∧
-        Typed.argList Y args.toList (Frontend.Slice.callType fty args).params fl false vo = true := by
+    have ht' : (Typed.callee Y fn || Typed.expr Y fn fl false vo false bf && Typed.isFnPtrE Y.P.enums fn vo) = true ∧
+        Typed.argList Y args.toList (Frontend.Slice.callType fty args).params fl false vo false bf = true := by
       rcases expr_node ht with h' | ⟨rfl, h'⟩
       · simp only [Typed.node', Bool.and_eq_true] at h'
         exact ⟨h'.1.1.1.1.1, h'.1.2⟩
@@ -1038,13 +1112,13 @@ theorem lowR_ok : ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → Typed.ex
 
 /-- A callee's code, and an indirect one's pointer, use declared slots. -/
 theorem calleeR_ok : ∀ {fl fn n code callee n'}, CalleeRAt X fl fn n code callee n' →
-    (directOf fn = none → Typed.expr Y fn fl false vo = true) → CodeOkAt vo N code ∧ ∀ p, callee = .indirect p → SlotsLt N p
+    (directOf fn = none → Typed.expr Y fn fl false vo false bf = true) → CodeOkAt vo N code ∧ ∀ p, callee = .indirect p → SlotsLt N p
   | _, _, _, _, _, _, .direct _ _, _ => by simp
   | _, _, _, _, _, _, .indirect hd hr, ht => by
     have := lowR_ok hr (ht hd)
     simp_all [ROk]
 
-theorem lowL_ok : ∀ {fl e n code p n'}, LowLAt X fl e n code p n' → Typed.lvalue Y e fl false vo = true →
+theorem lowL_ok : ∀ {fl e n code p n'}, LowLAt X fl e n code p n' → Typed.lvalue Y e fl false vo false bf = true →
     CodeOkAt vo N code ∧ SlotsLt N p
   | _, _, _, _, _, _, .local hs, _ => by simpa using hN _ _ hs
   | _, _, _, _, _, _, .global _, _ => by simp
@@ -1056,12 +1130,12 @@ theorem lowL_ok : ∀ {fl e n code p n'}, LowLAt X fl e n code p n' → Typed.lv
     have := lowL_ok h (by simp_all [Typed.lvalue])
     simp_all [constOf]
 
-theorem lowArgs_ok : ∀ {fl es n code vs n'}, LowArgsAt X fl es n code vs n' → ∀ qs, Typed.argList Y es qs fl false vo = true →
+theorem lowArgs_ok : ∀ {fl es n code vs n'}, LowArgsAt X fl es n code vs n' → ∀ qs, Typed.argList Y es qs fl false vo false bf = true →
     CodeOkAt vo N code ∧ ∀ v ∈ vs, SlotsLt N v.2
   | _, _, _, _, _, _, .nil, _, _ => by simp
   | _, _, _, _, _, _, .cons h hs, [], ht => by cases ‹Bool› <;> simp [Typed.argList] at ht
   | fl, _, _, _, _, _, .cons (e := e) (es := es) h hs, _ :: qs, ht => by
-    have ht' : Typed.expr Y e fl false vo = true ∧ Typed.argList Y es qs fl false vo = true := by
+    have ht' : Typed.expr Y e fl false vo false bf = true ∧ Typed.argList Y es qs fl false vo false bf = true := by
       cases fl <;> simp only [Typed.argList, Bool.and_eq_true] at ht
       · exact ⟨ht.1.1.1, ht.2⟩
       · exact ⟨ht.1.1.1, ht.2⟩
@@ -1082,7 +1156,7 @@ theorem condS_ok {vo : Bool} {fl : Bool} {X : SCtx} (hN : ∀ x s, X.E.slotOf x 
     sc.Every (IOkAt vo N) (COk N) (ROk N) ∧ SlotsLt N cv.2.2 := by
   cases h with
   | mk hl hc =>
-    have h1 := lowR_ok hN hl ht
+    have h1 := lowR_ok hN (bf := false) (fun h => nomatch h) hl ht
     have h2 := condR_ok (N := N) (vo := vo) hc (by simp_all)
     exact ⟨every_seqList' (by simp_all), h2.2⟩
 
@@ -1136,7 +1210,7 @@ theorem lowIs_ok {vo : Bool} {fl : Bool} {X : SCtx} (hN : ∀ x s, X.E.slotOf x 
     refine codeOk_cons.2 ⟨?_, h2⟩
     cases hi with
     | store hsub _ _ hl ho =>
-      have h1 := lowR_ok hN hl (ht _ (List.mem_cons_self ..) _ _ rfl)
+      have h1 := lowR_ok hN (bf := false) (fun h => nomatch h) hl (ht _ (List.mem_cons_self ..) _ _ rfl)
       have h3 := offR_ok (N := N) (vo := vo) ho (by simpa using hs)
       refine every_seqList' (codeOk_append.2 ⟨codeOk_append.2 ⟨h1.1, h3.1⟩, ?_⟩)
       refine codeOk_cons.2 ⟨⟨?_, ?_, fun h => ?_⟩, by simp [CodeOkAt]⟩
@@ -1161,7 +1235,7 @@ theorem lowStep_ok {vo : Bool} {fl : Bool} {X : SCtx} (hN : ∀ x s, X.E.slotOf 
     (h : LowStepAt fl X step n st n') (ht : ∀ e, step = some e → Typed.expr Y e fl false vo = true) :
     st.Every (IOkAt vo N) (COk N) (ROk N) := by
   cases h with
-  | some hl => exact every_seqList' (lowR_ok hN hl (ht _ rfl)).1
+  | some hl => exact every_seqList' (lowR_ok hN (bf := false) (fun h => nomatch h) hl (ht _ rfl)).1
   | none => trivial
 
 theorem stmts_toList {X : Typed.Ctx} {ret : QualType} {fl vo : Bool} (b : Array Ast.Stmt) :
@@ -1182,7 +1256,7 @@ theorem lowS_ok {vo : Bool} {fl : Bool} {ret : QualType} :
     rw [Typed.stmt] at ht
     split at ht
     · next hv => rw [lowR_view_none hl] at hv; cases hv
-    · exact every_seqList' (lowR_ok hN hl ht).1
+    · exact every_seqList' (lowR_ok hN (bf := false) (fun h => nomatch h) hl ht).1
   | _, _, _, _, _, .callMem hm _, _, _, ht => by rw [typed_stmt_memStmt? ht] at hm; cases hm
   | _, _, _, _, _, .assignMem hm _ _ _ _ _, _, _, ht => by rw [typed_stmt_memStmt? ht] at hm; cases hm
   | _, _, _, _, _, .stmtExpr hv _ hl, hN, hV, ht => by
@@ -1231,7 +1305,7 @@ theorem lowS_ok {vo : Bool} {fl : Bool} {ret : QualType} :
     have := hN _ _ hs
     simp [Lc.Stmt.Every, seqList, IOkAt, scaleOkB, instrSlots, exprSlots, ROk, SlotsLt, Cfg.isVol, this]
   | _, _, _, _, _, .retSome hne hl, hN, hV, ht => by
-    have := lowR_ok hN hl (stmt_ret ht hne)
+    have := lowR_ok hN (bf := false) (fun h => nomatch h) hl (stmt_ret ht hne)
     exact ⟨every_seqList' this.1, this.2⟩
   | _, _, _, _, _, .retNone, _, _, _ => by simp
   | _, _, _, _, _, .null, _, _, _ => trivial
@@ -1239,7 +1313,7 @@ theorem lowS_ok {vo : Bool} {fl : Bool} {ret : QualType} :
     simp only [Typed.stmt, Bool.and_eq_true] at ht
     cases hv with
     | mk hl =>
-      have h1 := lowR_ok hN hl ht.1.1.1
+      have h1 := lowR_ok hN (bf := false) (fun h => nomatch h) hl ht.1.1.1
       have hx := h1.2 _ rfl
       exact ⟨every_seqList' h1.1, ⟨by simpa [COk, SlotsLt, exprSlots] using hx,
         fun lo hi => by simpa [COk, SlotsLt, exprSlots, Compile.Linearise.caseTest] using hx⟩,
