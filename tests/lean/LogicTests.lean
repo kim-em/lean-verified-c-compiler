@@ -1195,7 +1195,7 @@ example {E : EnvSpec} {L : Linked} {a : Act} {m : Mem} {k : Cont} {stk : List Fr
     (hc : SlotAt m b 0 8 8) (hv : ptrVal ⟨L, a⟩ m e = some q) :
     Exec L E log (fun st => ∃ m', st = .stmt .null k a stk m' ∧ ptrCellAt m' b 0 8 = some q)
       (.stmt (.init "e" #[.store #[] e]) k a stk m) :=
-  exec_initPtr hb hlv hcomp hbf hacc hvol hc.readAt hv (.done ⟨_, rfl, ptrCellAt_storePtrMem hc.readAt q⟩)
+  exec_initPtr (.inl rfl) hb hlv hcomp hbf hacc hvol hc.readAt hv (.done ⟨_, rfl, ptrCellAt_storePtrMem hc.readAt q⟩)
 
 /-- `int *const e = <pure pointer>;` initialises a read-only block too
 (`ReadAt`: no writability, C17 6.7.3p6 and 6.7.9p11). -/
@@ -1208,7 +1208,7 @@ example {E : EnvSpec} {L : Linked} {a : Act} {m : Mem} {k : Cont} {stk : List Fr
     (hv : ptrVal ⟨L, a⟩ m e = some q) :
     Exec L E log (fun st => ∃ m', st = .stmt .null k a stk m' ∧ ptrCellAt m' b 0 8 = some q ∧ ¬ SlotAt m b 0 8 8)
       (.stmt (.init "e" #[.store #[] e]) k a stk m) :=
-  exec_initPtr hb hlv hcomp hbf hacc hvol ⟨blk, hblk, hok⟩ hv
+  exec_initPtr (.inl rfl) hb hlv hcomp hbf hacc hvol ⟨blk, hblk, hok⟩ hv
     (.done ⟨_, rfl, ptrCellAt_storePtrMem ⟨blk, hblk, hok⟩ q,
       fun ⟨blk', hb', _, hw⟩ => by rw [hblk] at hb'; cases hb'; exact absurd hw.1 (by simp [hro])⟩)
 
@@ -2977,5 +2977,61 @@ example {X : Ctx} {m : Mem} {n a : Nat} {blk : Block} {q₀ q : QualType}
   exact castPtr_aligned (blk := { blk with addr := some a, exposed := true, shared := true }) (by simp [Mem.update]) hal (Nat.dvd_zero _) (.of_addr rfl (Nat.dvd_trans hq ha))
 
 end EnvAlloc
+
+/-! ### Typedef'd parameters
+
+`typedef int myint; int f(myint n);`: the parameter's declared and
+incoming types carry the typedef's spelling (`written`), and it is still
+an integer parameter (`IntParam.x86`) and a function-pointer parameter a
+pointer parameter (`PtrParam.x86`), so both enter as themselves
+(`bindParams_args`). -/
+
+namespace TypedefParams
+
+def myintTy : QualType := .mk (.int .int) {} (some "myint")
+
+def myintParam : Param := { var := { name := "n", type := myintTy, align := 4, loc := default }, incoming := myintTy }
+
+def fnPtrTy : QualType := .mk (.pointer (.mk (.function (.mk myintTy [myintTy] false true)) {} none)) {} none
+
+def fnPtrParam : Param := { var := { name := "f", type := fnPtrTy, align := 8, loc := default }, incoming := fnPtrTy }
+
+theorem myint_param : IntParam Target.x86_64_linux myintParam 4 true :=
+  IntParam.x86 rfl rfl rfl (by simp [x86Ints])
+
+theorem fnPtr_param : PtrParam Target.x86_64_linux fnPtrParam := PtrParam.x86 rfl rfl rfl
+
+/-- The chunk of the function-pointer parameter is `.fnPtr`. -/
+example : accessOf Target.x86_64_linux #[] fnPtrParam.var.type = some (.fnPtr, 8) := rfl
+
+/-- `typedef int (*callback)(int); int apply(callback p, int x);`: the
+alias spells the pointer type itself. -/
+def tIntQ : QualType := .mk (.int .int) {} none
+
+def callbackTy : QualType := .mk (.pointer (.mk (.function (.mk tIntQ [tIntQ] false true)) {} none)) {} (some "callback")
+
+def callbackParam : Param := { var := { name := "p", type := callbackTy, align := 8, loc := default }, incoming := callbackTy }
+
+theorem callback_param : PtrParam Target.x86_64_linux callbackParam := PtrParam.x86 rfl rfl rfl
+
+/-- `typedef int I; int f(x) I x;`: a K&R parameter declared `I`, passed
+as the promoted, unspelled `int`. -/
+def knrParam : Param := { var := { name := "x", type := myintTy, align := 4, loc := default }, incoming := tIntQ }
+
+theorem knr_param : IntParam Target.x86_64_linux knrParam 4 true := IntParam.x86 rfl rfl rfl (by simp [x86Ints])
+
+theorem alias_entry {L : Linked} (hT : L.target = .x86_64_linux) {a : Act} {m : Mem} {pl : BlockId → Nat}
+    {X : Nat} (hs : CallSlot m pl X) {x : Int} (hx : Fits true 4 x) (q : Ptr) :
+    BindParams L a m [knrParam, callbackParam] [.int x, .ptr q] (bindFrom a ["x", "p"] m.next)
+      (pushArgs (L.declTy a.unit) m [knrParam, callbackParam] [.int x, .ptr q]) (List.range' m.next 2) :=
+  bindParams_args (.int (hT ▸ knr_param) hx (.ptr (hT ▸ callback_param) .nil)) hs
+
+theorem typedef_entry {L : Linked} (hT : L.target = .x86_64_linux) {a : Act} {m : Mem} {pl : BlockId → Nat}
+    {X : Nat} (hs : CallSlot m pl X) {x : Int} (hx : Fits true 4 x) (q : Ptr) :
+    BindParams L a m [myintParam, fnPtrParam] [.int x, .ptr q] (bindFrom a ["n", "f"] m.next)
+      (pushArgs (L.declTy a.unit) m [myintParam, fnPtrParam] [.int x, .ptr q]) (List.range' m.next 2) :=
+  bindParams_args (.int (hT ▸ myint_param) hx (.ptr (hT ▸ fnPtr_param) .nil)) hs
+
+end TypedefParams
 
 end VerifiedCC.LogicTests
