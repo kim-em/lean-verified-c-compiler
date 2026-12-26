@@ -3230,6 +3230,18 @@ def bigSrc : String := "struct big { long a, b, c; }; struct big g(int); "
   ["scope []", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true char", "set VerifiedCC.IR.IntBin.add",
     "callMem", "endFull", "store VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "end"]
 
+-- A function of the environment whose result is returned in memory
+-- (`g`, used and not defined) is declared to no unit (`Lower.unit`'s
+-- `decls`: `sigOf?` gives none for a structure result), so its call
+-- agrees with the units' declarations vacuously (`Lc.ExtSigOK`,
+-- `Proof.Lower.extSigOK_mem`, Quake Q5 PR C2-low-1b-iii-B); a scalar
+-- one (`h`) is declared.
+#guard (match parse (bigSrc ++ "int h(int); void f(int x) { g(x); h(x); }") with
+  | .ok p => match Lower.unit Target.x86_64_linux p with
+    | .ok u => u.decls.map (·.name.name) == ["h"]
+    | .error _ => false
+  | .error _ => false)
+
 -- The call passes the result object's address first (`memCallType`): a
 -- pointer result and first parameter, then `int`; 24 bytes at 8.
 #guard (match bodyMem (bigSrc ++ "void f(int x) { g(x); }") "f" with
