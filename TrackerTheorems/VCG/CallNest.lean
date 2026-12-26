@@ -566,4 +566,47 @@ theorem reach_orG {A B : Ast.Expr} {ty : QualType} {cat : ValueCat} {l : SrcPos}
     exact hcont w' hw' 1 _ M₁ log₁ (.inl ⟨z, hPA, hz, rfl⟩) (hIK.same rfl rfl hI₁)
 end
 
+/-! ### The pure leaf -/
+
+section
+variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {a : Act}
+
+/-- **A pure integer expression partly evaluated under a wrapper** runs to its value, the
+memory and trace unchanged, the wrapper too (no call returns through it). -/
+theorem reach_wPE (hIK : IKeep I K) {A : Ast.Expr} {z : Int} {w : Wrap} {c : ExprCont} {k : Cont}
+    {stk : List Frame} {M : Mem} {log : List Event} (hc : NotAsm c) (hz : pureVal ⟨L, a⟩ M A = some z)
+    (h : ∀ fp, I (.expr (w.plug (.val (.int z) fp)) c k a stk M, log) →
+      Reach (openLTS L E) I W Q (.expr (w.plug (.val (.int z) fp)) c k a stk M, log)) :
+    ∀ r, PE ⟨L, a⟩ M A r → I (.expr (w.plug r) c k a stk M, log) →
+      Reach (openLTS L E) I W Q (.expr (w.plug r) c k a stk M, log) := by
+  intro r
+  induction hμ : μ r using Nat.strongRecOn generalizing r with
+  | _ n ih =>
+    intro hpe hI
+    cases hd : r.done with
+    | some fp =>
+      obtain ⟨v, fp', hv, -, rfl⟩ := hpe.done_val (by simp [hd]) (by simp [hz])
+      rw [hz] at hv; cases hv
+      exact h _ hI
+    | none =>
+      obtain ⟨r₀, x, r', hp, ⟨e₀, he₀⟩, hr⟩ := exists_red hpe hd
+      refine reach_wsteps hc hd (fun st e he => by subst he; exact hpe.not_pend)
+        (fun r₀ x r' hp => (plug_PE hp hpe).choose_spec.1.inert)
+        (fun r₀ x r' hp => (plugRet_PE hp hpe).choose_spec.inert)
+        (not_exprConflict_of_reads hpe.reads) ⟨r₀, x, r', M, hp, he₀.not_builtin, hr⟩ hI
+        fun r₀ x r' m' hp hr => ?_
+      obtain ⟨rfl, hpe', hlt⟩ := pe_plug_red hpe hp hr
+      exact ih _ (hμ ▸ hlt) r' rfl hpe' (hIK.same rfl rfl hI)
+
+/-- **The pure leaf**: an integer expression with a value in every memory of `Pre`
+evaluates to it, the memory and the trace unchanged. -/
+theorem OpReach.pure (hIK : IKeep I K) {A : Ast.Expr} {Pre : Mem → List Event → Prop}
+    (hv : ∀ M log, Pre M log → (pureVal ⟨L, a⟩ M A).isSome) :
+    OpReach L E I W Q a A Pre fun z M' log' => Pre M' log' ∧ pureVal ⟨L, a⟩ M' A = some z := by
+  intro w c k stk M log hc _ hpre hI hcont
+  obtain ⟨z, hz⟩ := Option.isSome_iff_exists.mp (hv M log hpre)
+  exact reach_wPE hIK hc hz (fun fp hI' => hcont w (.inl rfl) z fp M log ⟨hpre, hz⟩ hI') _
+    (.src (good_of_pureVal hz)) hI
+end
+
 end VerifiedCC.Logic.VCG
