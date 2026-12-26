@@ -18,7 +18,7 @@ shared with the environment (`MemOK.setMem`).
 
 namespace VerifiedCC.Logic.VCG
 
-open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Logic
+open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Sem VerifiedCC.Logic LeanCFrontend
 
 section
 variable {L : Linked} {heap : Bool} {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem}
@@ -26,9 +26,10 @@ variable {L : Linked} {heap : Bool} {m₀ : Mem} {A : Act} {S : List Scope} {M :
 /-- **A write into a block below the entry memory's `next`**: the frame
 holds, its entry memory written too. -/
 theorem FrB.setMem_lt (hF : FrB heap L m₀ A S M) {b : BlockId} (hb : b < m₀.next)
-    (hsh : ∀ blk, M.blocks b = some blk → blk.shared = false) (off : Nat) (bs : List AByte) :
+    (hsh : ∀ blk, M.blocks b = some blk → blk.shared = false) (off : Nat) (bs : List AByte)
+    (hbs : AmbJoin M (BytesAmb bs) := by amb_none) :
     FrB heap L (VerifiedCC.Logic.setMem m₀ b off bs) A S (VerifiedCC.Logic.setMem M b off bs) := by
-  refine ⟨⟨hF.base.ok.setMem hsh off bs, ?_, ?_, ?_, hF.base.nodup⟩, hF.within⟩
+  refine ⟨⟨hF.base.ok.setMem hsh off bs hbs, ?_, ?_, ?_, hF.base.nodup⟩, hF.within⟩
   · have h := hF.base.chain.setMem_lt hb off bs
     simpa using h
   · intro s hs
@@ -57,9 +58,10 @@ slot's** (a static, a caller's object, the environment's heap, an object
 slot), keeping the memory sound (`StoreOK`): the frame holds, its entry
 memory written too. -/
 theorem FrB.setMemAt (hF : FrB heap L m₀ A S M) {b : BlockId} {bs : List AByte} (hst : StoreOK M b bs)
-    (hs : ∀ s ∈ flat S, s.b = b → ∃ n al, s.lay = .obj n al) (off : Nat) :
+    (hs : ∀ s ∈ flat S, s.b = b → ∃ n al, s.lay = .obj n al) (off : Nat)
+    (hbs : AmbJoin M (BytesAmb bs) := by amb_none) :
     FrB heap L (VerifiedCC.Logic.setMem m₀ b off bs) A S (VerifiedCC.Logic.setMem M b off bs) := by
-  refine ⟨⟨hF.base.ok.setMem_store hst off, ?_, ?_, ?_, hF.base.nodup⟩, hF.within⟩
+  refine ⟨⟨hF.base.ok.setMem_store hst off hbs, ?_, ?_, ?_, hF.base.nodup⟩, hF.within⟩
   · have h := hF.base.chain.setMemAll b off bs
     simpa using h
   · intro s hs'
@@ -80,9 +82,9 @@ theorem FrB.setMemAt (hF : FrB heap L m₀ A S M) {b : BlockId} {bs : List AByte
 /-- **A write into a block below the entry memory's `next`**, keeping
 the memory sound (`FrB.setMem_lt`, widened to `StoreOK`). -/
 theorem FrB.setMemS_lt (hF : FrB heap L m₀ A S M) {b : BlockId} (hb : b < m₀.next) {bs : List AByte}
-    (hst : StoreOK M b bs) (off : Nat) :
+    (hst : StoreOK M b bs) (off : Nat) (hbs : AmbJoin M (BytesAmb bs) := by amb_none) :
     FrB heap L (VerifiedCC.Logic.setMem m₀ b off bs) A S (VerifiedCC.Logic.setMem M b off bs) :=
-  hF.setMemAt hst (fun s hs e => absurd e (by have := hF.slot_ge hs; bomega)) off
+  hF.setMemAt hst (fun s hs e => absurd e (by have := hF.slot_ge hs; bomega)) off hbs
 
 /-- **A block of the environment's heap** in `M`. -/
 def HeapBlock (M : Mem) (b : BlockId) : Prop := ∃ blk, M.blocks b = some blk ∧ EnvHeap blk
@@ -91,9 +93,9 @@ def HeapBlock (M : Mem) (b : BlockId) : Prop := ∃ blk, M.blocks b = some blk �
 memory sound: no slot's block is one (slots are the units' private
 blocks). -/
 theorem FrB.setMem_heap (hF : FrB heap L m₀ A S M) {b : BlockId} (hh : HeapBlock M b) {bs : List AByte}
-    (hst : StoreOK M b bs) (off : Nat) :
+    (hst : StoreOK M b bs) (off : Nat) (hbs : AmbJoin M (BytesAmb bs) := by amb_none) :
     FrB heap L (VerifiedCC.Logic.setMem m₀ b off bs) A S (VerifiedCC.Logic.setMem M b off bs) := by
-  refine hF.setMemAt hst (fun s hs e => ?_) off
+  refine hF.setMemAt hst (fun s hs e => ?_) off hbs
   obtain ⟨c, k, hck, h1, h2⟩ := hF.base.live s hs
   obtain ⟨-, hsh⟩ := hF.base.chain.live hck h1 h2
   obtain ⟨blk, hb, -, hs', -⟩ := hh
@@ -102,11 +104,11 @@ theorem FrB.setMem_heap (hF : FrB heap L m₀ A S M) {b : BlockId} (hh : HeapBlo
 
 /-- **A write into an object slot's block**: it is not shared. -/
 theorem FrB.setMem_obj (hF : FrB heap L m₀ A S M) {x : String} {s : Slot} (hl : look S x = some s) {n al : Nat}
-    (hlay : s.lay = .obj n al) (off : Nat) (bs : List AByte) :
+    (hlay : s.lay = .obj n al) (off : Nat) (bs : List AByte) (hbs : AmbJoin M (BytesAmb bs) := by amb_none) :
     FrB heap L (VerifiedCC.Logic.setMem m₀ s.b off bs) A S (VerifiedCC.Logic.setMem M s.b off bs) := by
   obtain ⟨hs, -⟩ := lookL_mem hl
   obtain ⟨c, k, hck, h1, h2⟩ := hF.base.live s hs
-  refine hF.setMemAt (.inl (hF.base.chain.live hck h1 h2).2) (fun t ht e => ?_) off
+  refine hF.setMemAt (.inl (hF.base.chain.live hck h1 h2).2) (fun t ht e => ?_) off hbs
   have := slot_eq_of_b hF.base.nodup ht hs e
   subst this; exact ⟨n, al, hlay⟩
 

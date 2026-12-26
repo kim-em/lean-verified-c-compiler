@@ -129,9 +129,6 @@ theorem reach_vcg_iteAllocNullStatic {t e : Stmt} (hF : FrB true L m₀ A S M) {
     (hW : ∀ c', MallocW c' → W c')
     (hfs : FnG ⟨L, A⟩ M bg f (.src f)) (hv : argVals ⟨L, A⟩ M es.toList = some vs)
     (hnl : NullE N)
-    (hamb : ∀ hh p b₁ Mr, MallocRet M hh ⟨A.unit, fty, argTys es, vs⟩ n p (.ptr (.amb b₁ M.next M.ambNext .whole)) Mr →
-      NullFacts Mr (.amb b₁ M.next M.ambNext .whole) ∧
-        NullFacts (storePtrMem Mr b 0 (.amb b₁ M.next M.ambNext .whole)) (.amb b₁ M.next M.ambNext .whole))
     (h : ∀ sp hh p q Mr M' cs, MallocRet M hh ⟨A.unit, fty, argTys es, vs⟩ n p (.ptr q) Mr →
       MallocPlaced (E.area (log ++ [.extCall "malloc" [.mk 64 n] sp])) (callMem L A M "malloc" hh fty es vs)
         n.toNat p.toNat →
@@ -148,7 +145,7 @@ theorem reach_vcg_iteAllocNullStatic {t e : Stmt} (hF : FrB true L m₀ A S M) {
   have hbM : b < M.next := Nat.lt_of_lt_of_le hb hle
   refine reach_iteAllocNull hE hk hrt hvd hvg htC hab hn hF.base.ok hfa hz
     (fun b' hb' => Nat.lt_of_lt_of_le (hK b' hb') hle) hKl hIK hI hIc hIr hW hfs hv
-    ⟨⟨.global sym none, tx, lx, rfl, hres, hpt, hdv, hacc⟩, hs⟩ hKb hsh hnl hamb ?_
+    ⟨⟨.global sym none, tx, lx, rfl, hres, hpt, hdv, hacc⟩, hs⟩ hKb hsh hnl ?_
   intro sp hh p q Mr M' hret hpl hhp hhb ho hokM _ hI'
   obtain ⟨cs, rfl, -⟩ := Observed.eq_addCons ho
   have hk₁ : KeepsH M Mr := KeepsH.mallocRet hF.base.ok.fresh hret

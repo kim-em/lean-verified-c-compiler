@@ -31,13 +31,12 @@ theorem gcdReachH {L : Linked} {E : EnvSpec} {u : Nat} (hT : L.target = Target.x
       (.stmt gBody.body (.endBlock (List.range' m.next 2) .stop) (gAct u m.next) stk (gEntry L u m x y), log) := by
   obtain ⟨p, hp⟩ := gcdB.eq
   rw [hp] at hI ⊢
-  c_rule reach_vcg_entryH
+  c_rule reach_vcg_entryH (u := u) (hok := hok)
   c_vcg
   c_loop (fun (a : Nat × Nat) A M => SameFn (gAct u m.next) A ∧ FrB true L m A (gS m.next a.1 a.2) M ∧
     a.1 < 2 ^ 64 ∧ a.2 < 2 ^ 64 ∧ Nat.gcd a.1 a.2 = Nat.gcd x y) (fun a => a.2) (x, y)
-  case start => exact ⟨SameFn.refl _, hF, hx, hy, rfl⟩
+  case start => exact ⟨SameFn.refl _, ‹_›, hx, hy, rfl⟩
   case pass =>
-    clear hF
     rintro ⟨x', y'⟩ A M ⟨hA, hF, hx', hy', hg⟩ hI ih
     c_enter
     · exact ih (y', x' % y') _ _ ⟨hA.bindFrom _ _, ‹_›, hy', Nat.lt_of_le_of_lt (Nat.mod_le _ _) hx',

@@ -40,7 +40,8 @@ theorem reach_mallocCtx {m₀ : Mem} {n : BitVec 64} {t : QualType} (P : RExpr �
     (hrt : fty.ret.ty.nonAtomic = .pointer t) (hrf : ∀ g, t.ty ≠ .function g)
     (hab : ∀ abis, ToAbiList L.target (L.comps a.unit) (L.enums a.unit) m₀ ((argTys es).zip vs) m₀ abis →
       abis = [.mk 64 n])
-    (hok : MemOK m₀) (hfa : m₀.choiceOf m₀.ambNext = none) (hz : NoEmptyExposed m₀)
+    (hok : MemOK m₀) (hv : argVals ⟨L, a⟩ m₀ es.toList = some vs) (hfa : m₀.choiceOf m₀.ambNext = none)
+    (hz : NoEmptyExposed m₀)
     (hK : ∀ b, K b → b < m₀.next) (hKb : ∀ b blk, K b → m₀.blocks b = some blk → blk.alive = true ∧ 0 < blk.size)
     (hnd : ∀ r, P r → r.done = none)
     (hsh : ∀ r, P r → PreOK L E log r a m₀ ∧ (∀ r₀ x r', Plug r r₀ x r' → InertOrCall L a m₀ r₀) ∧
@@ -66,7 +67,7 @@ theorem reach_mallocCtx {m₀ : Mem} {n : BitVec 64} {t : QualType} (P : RExpr �
       MallocRet m₀ hh ⟨a.unit, fty, argTys es, vs⟩ n p v M →
       (n ≠ 0 → MallocPlaced (E.area (log ++ [.extCall "malloc" [.mk 64 n] sp])) (callMem L a m₀ "malloc" hh fty es vs)
         n.toNat p.toNat) →
-      MemOK M → Kept K m₀ M →
+      MemOK M → (∀ q, v = .ptr q → AmbJoin M (BytesAmb (ptrFrags q))) → Kept K m₀ M →
       I (.expr e'' c kk a stk M, log ++ mallocEvs n p sp) →
       Reach (openLTS L E) I W Q (.expr e'' c kk a stk M, log ++ mallocEvs n p sp)) :
     Reach (openLTS L E) I W Q (.expr r₀ c kk a stk m₀, log) := by
@@ -76,10 +77,10 @@ theorem reach_mallocCtx {m₀ : Mem} {n : BitVec 64} {t : QualType} (P : RExpr �
     obtain rfl := hab abis hta
     exact hIc _ sp (hIK _ _ log m₀ _ rfl rfl (Kept.of_blocks rfl) hI')
   · intro r e' e'' hh abis sp rr ops m₁ m₂ v fp hr hpl hta hx hal hops hof hpr hIw
-    obtain ⟨rfl, p, hevs, hma, hmr, hpl', hok₂, hKt⟩ :=
-      malloc_ret (K := K) (log := log) hrt hrf hab hok hfa hz hK hKb hta hal hops hof
+    obtain ⟨rfl, p, hevs, hma, hmr, hpl', hok₂, hjn, hKt⟩ :=
+      malloc_ret (K := K) (log := log) hrt hrf hab hok hv hfa hz hK hKb hta hal hops hof
     rw [hevs]
-    exact h r e' e'' sp hh p v _ fp hr hpl hpr hx hmr hpl' hok₂ hKt
+    exact h r e' e'' sp hh p v _ fp hr hpl hpr hx hmr hpl' hok₂ hjn hKt
       (hIr _ sp hh p hma hpl' (hIK _ _ log m₀ _ rfl rfl hKt hI))
 end
 

@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import TrackerTheorems.VCG.MallocCtx
+import TrackerTheorems.VCG.AmbNull
 import TrackerTheorems.VCG.AsgPtrVar
 import TrackerTheorems.VCG.ReachCond
 import TrackerTheorems.Logic.Observed
@@ -26,8 +27,9 @@ a pointer variable `x`, and whose right operand `N` is `NULL`
   comparison or lifted above it, the comparison of `q` with `N`, and
   its value. The store may be made before or after the comparison.
   The comparison of a successful `malloc`'s pointer with null is false
-  (`NullFacts`: proved for the block pointer, `NullFacts.blk`; a premise
-  for the ambiguous pointer `Mem.IntToPtr.two` may give).
+  (`NullFacts`: for the block pointer, `NullFacts.blk`; for the
+  ambiguous pointer `Mem.IntToPtr.two` may give, of two live blocks,
+  `NullFacts.amb`, the observation `ObsCon.nullAmbR`'s).
 * `reach_allocNullG`: every execution stores `q` into `x` and ends with
   the comparison's value 0, the memory the store's with the comparison's
   observation added (`Observed`). `reach_iteAllocNull`: the `if`
@@ -399,6 +401,17 @@ theorem NullFacts.blk {M : Mem} {b : BlockId} {blk : Block} {s : PtrSub} (hb : M
       (q := .addr 0) trivial
   · simp only [Mem.norm] at hr ⊢
     exact ⟨ptrEqVal_det hv hr, ptrEqVal_obsCon hv⟩
+
+/-- **An ambiguous pointer of two live blocks is not null**, in a sound
+memory (`MemOK`, for `nonNullB`): every normal form is unequal to null
+(`pe_ambNullR_ok`), and the observation is `ObsCon.nullAmbR`'s. -/
+theorem NullFacts.amb {M : Mem} {b₁ b₂ : BlockId} {i : Nat} {s : PtrSub} (hok : MemOK M) (h₁ : M.isAlive b₁)
+    (h₂ : M.isAlive b₂) : NullFacts M (.amb b₁ b₂ i s) := by
+  have hv : ptrEqVal M (.amb b₁ b₂ i s) (.addr 0) = some false := pe_ambNullR_ok hok h₁ h₂
+  have hv' := ptrEqVal_norm (m₁ := M) rfl hv
+  refine ⟨fun m₁ hrm => ?_, fun r hr => ⟨ptrEqVal_det hv' hr, ptrEqVal_obsCon hv'⟩⟩
+  obtain ⟨hl₁, hl₂⟩ := ptrEqVal_norm_live (cellsLE_revealMore hrm) hv
+  exact ptrEq_exists hl₁ hl₂
 
 /-! ### The syntax, bundled -/
 
@@ -1167,9 +1180,6 @@ theorem reach_allocNullS {S : ANS} {m₀ : Mem} {n : BitVec 64} {bx al : Nat} {t
     (hfs : FnG ⟨L, a⟩ m₀ bg S.f (.src S.f)) (hv : argVals ⟨L, a⟩ m₀ S.es.toList = some vs)
     (hlv : AsgPVar ⟨L, a⟩ m₀ S.lhs bx al) (hkx : ¬ K bx) (hxs : ∀ blk, m₀.blocks bx = some blk → blk.shared = false)
     (hnl : NullE S.N)
-    (hamb : ∀ hh p b₁ M, MallocRet m₀ hh ⟨a.unit, S.fty, argTys S.es, vs⟩ n p (.ptr (.amb b₁ m₀.next m₀.ambNext .whole)) M →
-      NullFacts M (.amb b₁ m₀.next m₀.ambNext .whole) ∧
-        NullFacts (storePtrMem M bx 0 (.amb b₁ m₀.next m₀.ambNext .whole)) (.amb b₁ m₀.next m₀.ambNext .whole))
     (h : ∀ sp hh p q M M' fp, MallocRet m₀ hh ⟨a.unit, S.fty, argTys S.es, vs⟩ n p (.ptr q) M →
       MallocPlaced (E.area (log ++ [.extCall "malloc" [.mk 64 n] sp])) (callMem L a m₀ "malloc" hh S.fty S.es vs)
         n.toNat p.toNat →
@@ -1190,7 +1200,7 @@ theorem reach_allocNullS {S : ANS} {m₀ : Mem} {n : BitVec 64} {bx al : Nat} {t
   have hbx : bx ≠ m₀.next := by
     obtain ⟨blk, hb, -⟩ := hlv.slot
     intro he; rw [he, hok.fresh _ (Nat.le_refl _)] at hb; cases hb
-  refine reach_mallocCtx (P := EPre ⟨L, a⟩ m₀ S bg bx) μpre hc hE hk hrt hrf hab hok hfa hz hK hKb
+  refine reach_mallocCtx (P := EPre ⟨L, a⟩ m₀ S bg bx) μpre hc hE hk hrt hrf hab hok hv hfa hz hK hKb
     (fun r h' => h'.not_done)
     (fun r h' => ⟨hpre r h', (h'.redexes hlv hvg htC).plug, (h'.redexes hlv hvg htC).plugRet,
       not_exprConflict_of_reads h'.reads, h'.rmwOpen⟩)
@@ -1200,28 +1210,34 @@ theorem reach_allocNullS {S : ANS} {m₀ : Mem} {n : BitVec 64} {bx al : Nat} {t
   · intro r fpf kas fp e' h' hp v
     obtain ⟨kx, kN, -, -, -, rfl⟩ := h'.plug_call hp
     exact ⟨_, .kid (i := 0) rfl (.kid (i := 1) rfl (.kid (i := 0) rfl .here))⟩
-  · rintro r e' e'' sp hh p v M fp h' ⟨fpf, kas, fp₀, hp, hfp₀⟩ hpr - hret hpl hokM hKt hI'
+  · rintro r e' e'' sp hh p v M fp h' ⟨fpf, kas, fp₀, hp, hfp₀⟩ hpr - hret hpl hokM hjn hKt hI'
     obtain ⟨kx, kN, hpe, hN, ha, rfl⟩ := h'.plug_call hp
     obtain rfl := plugRet_allocHole hpe hN hpr
     have hret' := hret
-    rcases hret with ⟨rfl, -⟩ | ⟨-, hp0, -, ⟨q, rfl, hhp, -, hq⟩, hhb, hbo, -⟩
+    rcases hret with ⟨rfl, -⟩ | ⟨-, hp0, -, ⟨q, rfl, hhp, hit, hq⟩, hhb, hbo, hM⟩
     · exact absurd rfl hn
     have hMbx : M.blocks bx = m₀.blocks bx := hbo bx hbx
     have hlvM := hlv.of_blocks hMbx
     have hpeM : PE ⟨L, a⟩ M S.lhs kx := by
       obtain ⟨r, t, l, he, -⟩ := hlv.var
       rw [he] at hpe ⊢; exact hpe.var_mem
+    have hokS : MemOK (storePtrMem M bx 0 q) := hokM.setMem (fun blk hb => hxs blk (hMbx ▸ hb)) 0 _ (hjn q rfl)
     have hnf : NullFacts M q ∧ NullFacts (storePtrMem M bx 0 q) q := by
-      rcases hq with rfl | ⟨b₁, -, rfl⟩
+      rcases hq with rfl | ⟨b₁, hne₁, rfl⟩
       · obtain ⟨⟨blk, hb, hal, -, -, -, ha', -⟩, -⟩ := hhb
         have hna : ∀ x, blk.addr = some x → x ≠ 0 := by
           intro x hx h0; rw [ha'] at hx; cases hx
           exact hp0 (BitVec.eq_of_toNat_eq (by simpa using h0))
         exact ⟨NullFacts.blk hb hal hna, NullFacts.blk ((setMem_blocks_ne hbx.symm).trans hb) hal hna⟩
-      · exact hamb hh p b₁ M hret'
+      · obtain ⟨⟨blk₂, hb₂, hal₂, -⟩, -⟩ := hhb
+        have h₂ : M.isAlive m₀.next := ⟨blk₂, hb₂, hal₂⟩
+        have h₁ : M.isAlive b₁ := by
+          subst hM
+          cases hit with
+          | two _ hc₁ _ _ _ => obtain ⟨hb₁, hal₁, -⟩ := hc₁; exact ⟨_, hb₁, hal₁⟩
+        exact ⟨NullFacts.amb hokM h₁ h₂, NullFacts.amb hokS (isAlive_setMem h₁) (isAlive_setMem h₂)⟩
     refine reach_allocPost (S := S) hc hlvM hnl hvg htC hnf.1 hnf.2 hIK hkx
       (.node (.conv hpeM (reads_settleCall hfp₀)) (hnl.pe hN) ha) hI' fun M' fp' ho hI'' => ?_
-    have hokS : MemOK (storePtrMem M bx 0 q) := hokM.setMem (fun blk hb => hxs blk (hMbx ▸ hb)) 0 _
     exact h sp hh p q M M' fp' hret' (hpl hn) hhp hhb ho (hokS.observed ho)
       (hKt.trans ((Kept.setMem hkx _ _).trans (Observed.kept ho))) hI''
 
@@ -1241,8 +1257,8 @@ nor shared, `n ≠ 0`, `NULL` as the frontend gives it (`NullE`), the call
 of `malloc` as `reach_mallocCtx` asks, its result converted from `void *`
 (`fromVoidPtr`). Every execution makes the call, stores the pointer `q`
 returned into `x`'s slot and compares `q` with `NULL`, in either order;
-the comparison is false (`NullFacts`: proved for the block pointer
-`malloc` may return, a premise, `hamb`, for the ambiguous pointer). It
+the comparison is false (`NullFacts`, for the block pointer `malloc`
+may return and for the ambiguous one, `NullFacts.amb`). It
 ends with the value 0, in a memory `M'` that is the store's with the
 comparison's observation added (`Observed`). -/
 theorem reach_allocNullG
@@ -1265,9 +1281,6 @@ theorem reach_allocNullG
     (hfs : FnG ⟨L, a⟩ m₀ bg f (.src f)) (hv : argVals ⟨L, a⟩ m₀ es.toList = some vs)
     (hlv : AsgPVar ⟨L, a⟩ m₀ lhs bx al) (hkx : ¬ K bx) (hxs : ∀ blk, m₀.blocks bx = some blk → blk.shared = false)
     (hnl : NullE N)
-    (hamb : ∀ hh p b₁ M, MallocRet m₀ hh ⟨a.unit, fty, argTys es, vs⟩ n p (.ptr (.amb b₁ m₀.next m₀.ambNext .whole)) M →
-      NullFacts M (.amb b₁ m₀.next m₀.ambNext .whole) ∧
-        NullFacts (storePtrMem M bx 0 (.amb b₁ m₀.next m₀.ambNext .whole)) (.amb b₁ m₀.next m₀.ambNext .whole))
     (h : ∀ sp hh p q M M' fp, MallocRet m₀ hh ⟨a.unit, fty, argTys es, vs⟩ n p (.ptr q) M →
       MallocPlaced (E.area (log ++ [.extCall "malloc" [.mk 64 n] sp])) (callMem L a m₀ "malloc" hh fty es vs)
         n.toNat p.toNat →
@@ -1279,7 +1292,7 @@ theorem reach_allocNullG
       (.expr (.src (allocNullE lhs f es fty gen tyg catg lg cst fe' rp tC catC lC tA catA lA N fe ty cat loc))
         c kk a stk m₀, log) :=
   reach_allocNullS (S := ⟨lhs, f, es, fty, gen, tyg, catg, lg, cst, fe', rp, tC, catC, lC, tA, catA, lA, N, fe, ty,
-    cat, loc⟩) hc hE hk hrt hvd hvg htC hab hn hok hfa hz hK hKb hIK hI hIc hIr hW hfs hv hlv hkx hxs hnl hamb h
+    cat, loc⟩) hc hE hk hrt hvd hvg htC hab hn hok hfa hz hK hKb hIK hI hIc hIr hW hfs hv hlv hkx hxs hnl h
 
 /-- **`if ((x = (T *)malloc(n)) == NULL) t else e`** (`reach_allocNullG`):
 the `else` branch, from the memory after the store and the comparison's
@@ -1304,9 +1317,6 @@ theorem reach_iteAllocNull {t e : Stmt}
     (hfs : FnG ⟨L, a⟩ m₀ bg f (.src f)) (hv : argVals ⟨L, a⟩ m₀ es.toList = some vs)
     (hlv : AsgPVar ⟨L, a⟩ m₀ lhs bx al) (hkx : ¬ K bx) (hxs : ∀ blk, m₀.blocks bx = some blk → blk.shared = false)
     (hnl : NullE N)
-    (hamb : ∀ hh p b₁ M, MallocRet m₀ hh ⟨a.unit, fty, argTys es, vs⟩ n p (.ptr (.amb b₁ m₀.next m₀.ambNext .whole)) M →
-      NullFacts M (.amb b₁ m₀.next m₀.ambNext .whole) ∧
-        NullFacts (storePtrMem M bx 0 (.amb b₁ m₀.next m₀.ambNext .whole)) (.amb b₁ m₀.next m₀.ambNext .whole))
     (h : ∀ sp hh p q M M', MallocRet m₀ hh ⟨a.unit, fty, argTys es, vs⟩ n p (.ptr q) M →
       MallocPlaced (E.area (log ++ [.extCall "malloc" [.mk 64 n] sp])) (callMem L a m₀ "malloc" hh fty es vs)
         n.toNat p.toNat →
@@ -1319,7 +1329,7 @@ theorem reach_iteAllocNull {t e : Stmt}
         kk a stk m₀, log) :=
   Only.reachK ⟨.iteS, by intro l s hs; cases hs <;> simp_all⟩ hI <|
     reach_allocNullG notAsm_ite hE hk hrt hvd hvg htC hab hn hok hfa hz hK hKb hIK (hIK.same rfl rfl hI) hIc hIr hW
-      hfs hv hlv hkx hxs hnl hamb fun sp hh p q M M' fp hr hpl hhp hhb ho hokM hKt hI' => by
+      hfs hv hlv hkx hxs hnl fun sp hh p q M M' fp hr hpl hhp hhb ho hokM hKt hI' => by
         refine Only.reachK only_iteV hI' ?_
         simp only [ne_eq, not_true_eq_false, ↓reduceIte]
         exact h sp hh p q M M' hr hpl hhp hhb ho hokM hKt (hIK.same rfl rfl hI')

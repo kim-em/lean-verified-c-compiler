@@ -27,8 +27,7 @@ if ((size_t)(n) > wp_sz)
   `4 * n` bytes, live in the trace (`Grown`); otherwise the memory and
   the trace are as they were (`GrowPost`). `alloc_error` is not called:
   `malloc`'s pointer is not null (`reach_vcg_iteAllocNullStatic`). The
-  calls' environment premises (`ExtOK`, `free`'s ABI value, `malloc`'s
-  `NullFacts`) are taken at the memories the calls happen in:
+  calls' environment premises (`ExtOK`, `free`'s ABI value) are taken at the memories the calls happen in:
   `malloc`'s at each `MallocSite`, the memory after no call (`z = 0`)
   or after a return of the body's own `free(wp)`.
 * `grow_tail`: the body's last two statements, from the frame after the
@@ -445,11 +444,6 @@ theorem grow_tail {m₀₁ M₁ : Mem} {log₁ : List Event} (hT : L.target = Ta
     (hfa : M₁.choiceOf M₁.ambNext = none) (hz : NoEmptyExposed M₁)
     (hE : E.contract "malloc" = Libc.malloc)
     (hx : ExtOK L E A "malloc" mallocFty bgm #[mallocArg] [.int (n * 4)] (szMem M₁ bs n))
-    (hamb : ∀ hh p b₁ Mr, MallocRet (szMem M₁ bs n) hh ⟨A.unit, mallocFty, argTys #[mallocArg], [.int (n * 4)]⟩
-      (BitVec.ofInt 64 (n * 4)) p (.ptr (.amb b₁ (szMem M₁ bs n).next (szMem M₁ bs n).ambNext .whole)) Mr →
-      NullFacts Mr (.amb b₁ (szMem M₁ bs n).next (szMem M₁ bs n).ambNext .whole) ∧
-        NullFacts (storePtrMem Mr bw 0 (.amb b₁ (szMem M₁ bs n).next (szMem M₁ bs n).ambNext .whole))
-          (.amb b₁ (szMem M₁ bs n).next (szMem M₁ bs n).ambNext .whole))
     (hIa : ∀ s lg evs, I (s, lg) → I (s, lg ++ evs)) (hW : ∀ c', MallocW c' → W c')
     (hI : I (.stmt .null (.seq [.expr asgSz, allocIte] (.endBlock [] (.seq [] (.endBlock [] k)))) A stk M₁, log₁))
     (hk : ∀ m₀' M' lg, FrB true L m₀' A S M' → (∀ b, K b → b < m₀'.next) → Grown M' lg bs bw n →
@@ -479,7 +473,7 @@ theorem grow_tail {m₀₁ M₁ : Mem} {log₁ : List Event} (hT : L.target = Ta
     hE hx rfl rfl rfl ⟨_, rfl⟩ (fun _ h => abi_malloc hT h) hnz
     (by rw [setMem_choiceOf, setMem_ambNext]; exact hfa) (NoEmptyExposed.setMem hz _ _ _) hIK hI
     (fun _ _ h => hIa _ _ _ h) (fun _ _ _ _ _ _ h => hIa _ _ _ h) hW (fnG_lib hrm)
-    (argVals_malloc hT hn₂ h0 h1) nullE_null hamb ?_
+    (argVals_malloc hT hn₂ h0 h1) nullE_null ?_
   intro sp hh p q Mr M' cs hret _ hhp hhb hM' hF' hpc hK' hI
   refine reach_nullSeqEnd hIK hI fun hI => ?_
   refine reach_vcg_endNil hIK hI fun hI => ?_
@@ -535,11 +529,7 @@ theorem grow_reach {m₀ M : Mem} {log : List Event} (hT : L.target = Target.x86
       ExtOK L E A "free" freeFty bgf #[freeArg] [.ptr q] M ∧
       ∀ abis, ToAbiList L.target (L.comps A.unit) (L.enums A.unit) M ((argTys #[freeArg]).zip [.ptr q]) M abis →
         abis = [.mk 64 x])
-    (hmx : ∀ M₂, MallocSite A.unit M bs bw z n M₂ → ExtOK L E A "malloc" mallocFty bgm #[mallocArg] [.int (n * 4)] M₂ ∧
-      ∀ hh p b₁ Mr, MallocRet M₂ hh ⟨A.unit, mallocFty, argTys #[mallocArg], [.int (n * 4)]⟩
-        (BitVec.ofInt 64 (n * 4)) p (.ptr (.amb b₁ M₂.next M₂.ambNext .whole)) Mr →
-        NullFacts Mr (.amb b₁ M₂.next M₂.ambNext .whole) ∧
-          NullFacts (storePtrMem Mr bw 0 (.amb b₁ M₂.next M₂.ambNext .whole)) (.amb b₁ M₂.next M₂.ambNext .whole))
+    (hmx : ∀ M₂, MallocSite A.unit M bs bw z n M₂ → ExtOK L E A "malloc" mallocFty bgm #[mallocArg] [.int (n * 4)] M₂)
     (hIa : ∀ s lg evs, I (s, lg) → I (s, lg ++ evs)) (hWf : ∀ c', FreeW c' → W c') (hWm : ∀ c', MallocW c' → W c')
     (hI : I (.stmt growBody k A stk M, log))
     (hk : ∀ m₀' M' lg, FrB true L m₀' A S M' → (∀ b, K b → b < m₀'.next) → GrowPost M log bs bw n z M' lg →
@@ -573,12 +563,12 @@ theorem grow_reach {m₀ M : Mem} {log : List Event} (hT : L.target = Target.x86
       refine grow_tail hT hu hIK hF₁ hl hlay hv h0 h1 hrs hrw hrm (by simpa using hbs) (by simpa using hbw) hsw
         (cellAt_eqB hbs' hcs) (cellAt_eqB hbw' hcw) (by rw [hbw']; exact hshw) (by rw [hbs']; exact hshs) hKs hKw
         (by simpa using hK) (fun b blk hb hbb => hKl b blk hb ?_) (by rw [FreeRet.choiceOf hret, FreeRet.ambNext hret]; exact hfa)
-        (NoEmptyExposed.freeRet hz hret) hEm hms.1 hms.2 hIa hWm hI hpost
+        (NoEmptyExposed.freeRet hz hret) hEm hms hIa hWm hI hpost
       have hne : b ≠ bq := fun e => hKq (e ▸ hb)
       rwa [FreeRet.blocks_ne hret hne] at hbb
     · have hms := hmx _ ⟨M, .inl ⟨by simpa using hz0, rfl⟩, rfl⟩
       exact grow_tail hT hu hIK hF hl hlay hv h0 h1 hrs hrw hrm hbs hbw hsw hcs hcw hshw hshs hKs hKw hK hKl hfa hz
-        hEm hms.1 hms.2 hIa hWm hI hpost
+        hEm hms hIa hWm hI hpost
   · have hc : n ≤ z := by by_cases e : z < n <;> simp_all <;> omega
     refine reach_nullSeqEnd hIK hI fun hI => ?_
     exact reach_vcg_endNil hIK hI fun hI => hk m₀ M log hF hK (.inl ⟨hc, rfl, rfl⟩) hI
@@ -608,6 +598,17 @@ theorem allocMemOK_empty : AllocMemOK Mem.empty := by
     · intro b blk h; simp [hb] at h
     · intro b blk _ _ h; simp [hb] at h
     · intro b blk _ _ _ h; simp [hb] at h
+    · have hn : ∀ b₁ b₂ j, ¬ Mem.empty.AmbAt b₁ b₂ j := by
+        rintro b₁ b₂ j (⟨b, blk, i, s, k, h, -⟩ | ⟨c, hc, -⟩ | ⟨f, h, cs, hf, -⟩)
+        · simp [hb] at h
+        · cases hc
+        · simp [Mem.empty] at hf
+      exact ⟨fun k _ j hj => hj, fun b₁ b₂ j h => (hn _ _ _ h).elim, fun b₁ b₂ j _ _ _ h => (hn _ _ _ h).elim⟩
+    · intro b₁ b₂ j h
+      rcases h with ⟨b, blk, i, s, k, h, -⟩ | ⟨c, hc, -⟩ | ⟨f, h, cs, hf, -⟩
+      · simp [hb] at h
+      · cases hc
+      · simp [Mem.empty] at hf
   exact ⟨hok, rfl, fun b blk h => by simp [hb] at h⟩
 
 /-- An allocation of a unit block keeps the allocator rules' memory premises. -/

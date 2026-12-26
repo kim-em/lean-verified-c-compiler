@@ -13,8 +13,7 @@ The frame forms of `exec_incDecStmt` and `exec_nullForIncDec`
 body whose step is such an operation on `x`, back to the loop head
 (`vcg_nullForInc`). The continuation sees the frame with `x`'s new value
 (`Fr.store`). The conversions of the operand (`hzc`) and of the result
-(`hrc`) are premises of their own, so `c_val` computes each in turn. Their `Reach` twins are `reach_vcg_incStmt` and
-`reach_vcg_nullForInc` (`ReachIncStmt.lean`).
+(`hrc`) are premises of their own, so `c_val` computes each in turn.
 -/
 
 namespace VerifiedCC.Logic.VCG

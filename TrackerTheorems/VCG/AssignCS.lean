@@ -30,7 +30,7 @@ conditional (`unsigned char x; x = c ? 256 : 1;`) is not a form of `CS`,
 so such an assignment is not taken. The store writes `bytesOfInt n v`,
 and the cell reads back `wrapInt s n v`.
 
-`reach_vcg_assignCS` is the statement over the frame (`Fr`), for an
+`reach_vcg_assignCS` is the statement over the frame (`FrB`), for an
 integer slot, `@[c_stmt]`: `c_vcg` builds its `CS` premise with the
 `@[c_val]` rules `CS.cond'`, `CS.condT`, `CS.condF` and `CS.asrc`, and the
 `@[c_val_low]` fallback `CS.pure`; `c_vcg` tries these rules, and closes
@@ -445,7 +445,7 @@ theorem reach_assignCSStmt (hIK : IKeep I K) {lhs rhs : Ast.Expr} {ty cat loc} {
 
 /-- **An assignment of an expression of `CS` to an integer slot's
 variable**: the premises of `reach_assignCSStmt` from the slot. -/
-theorem Fr.asgCS {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem} (hF : Fr L m₀ A S M) {x : String} {s : Slot}
+theorem FrB.asgCS {heap : Bool} {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem} (hF : FrB heap L m₀ A S M) {x : String} {s : Slot}
     (hl : look S x = some s) {n : Nat} {sg : Bool} {al : Nat} (hlay : s.lay = .int n sg al) {t : QualType}
     (hlo : LayOK L A t (.int n sg al)) {l : SrcPos} {rhs : Ast.Expr} {v : Int} (hv : CS ⟨L, A⟩ M v (.src rhs)) :
     AsgCS ⟨L, A⟩ M (.mk (.var (.local x)) t .lvalue l) rhs s.b n sg al v := by
@@ -457,18 +457,19 @@ theorem Fr.asgCS {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem} (hF : Fr L m�
 
 /-- **`x = e;`** for an integer slot `x` and an `e` of `CS`
 (`reach_vcg_assign` for a right operand with conditionals). -/
-theorem reach_vcg_assignCS {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem} {k : Cont} {stk : List Frame}
-    (hIK : IKeep I K) (hF : Fr L m₀ A S M) {x : String}
+theorem reach_vcg_assignCS {heap : Bool} {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem} {k : Cont}
+    {stk : List Frame} (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {x : String}
     {s : Slot} (hl : look S x = some s) {n : Nat} {sg : Bool} {al : Nat} (hlay : s.lay = .int n sg al) {t : QualType}
     {l : SrcPos} (hlo : LayOK L A t (.int n sg al)) {rhs : Ast.Expr} {v : Int} (hv : CS ⟨L, A⟩ M v (.src rhs))
     {v' : Int} (hw : wrapInt sg n v = v') {ty : QualType} {cat : ValueCat} {loc : SrcPos}
     (hK : ∀ b, K b → b < m₀.next)
     (hI : I (.stmt (.expr (.mk (.assign (.mk (.var (.local x)) t .lvalue l) rhs) ty cat loc)) k A stk M, log))
-    (h : ∀ M', Fr L m₀ A (upd S x (.int v')) M' → I (.stmt .null k A stk M', log) →
+    (h : ∀ M', FrB heap L m₀ A (upd S x (.int v')) M' → KeptOut [s.b] M M' → I (.stmt .null k A stk M', log) →
       Reach (openLTS L E) I W Q (.stmt .null k A stk M', log)) :
     Reach (openLTS L E) I W Q
       (.stmt (.expr (.mk (.assign (.mk (.var (.local x)) t .lvalue l) rhs) ty cat loc)) k A stk M, log) :=
-  reach_assignCSStmt hIK (hF.asgCS hl hlay hlo hv) (hF.notK hK hl) hI (h _ (hw ▸ hF.store hl hlay v))
+  reach_assignCSStmt hIK (hF.asgCS hl hlay hlo hv) (hF.notK hK hl) hI
+    (h _ (hw ▸ hF.store hl hlay v) (keptOut_storeMem _ _ _ _))
 
 end
 
