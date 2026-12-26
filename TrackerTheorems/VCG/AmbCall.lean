@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import TrackerTheorems.VCG.AmbKc
 import TrackerTheorems.VCG.LeafFrag
+import TrackerTheorems.Logic.MemOK
 
 /-!
 # The simulation at the entry of a leaf, from a caller's facts
@@ -77,5 +78,53 @@ theorem entry_simR_of_call {F : Flags} {L : Linked} {P : Program} {s : String} {
     obtain ⟨hne₁₂, blk₁, blk₂, x, h₁, h₂, hx₁, hx₂⟩ := hadj b₁ b₂ j he
     obtain ⟨e₁, e₂, e₃, e₄, e₅⟩ := hup blk₁ blk₂ h₁ h₂
     exact ⟨hne₁₂, blk₁, blk₂, x, h₁, h₂, hx₁, e₁, hx₂, e₂, e₃, e₄, e₅⟩
+
+/-! ### From `MemOK` and blocks of the environment's heap -/
+
+/-- `EAmbAt` is `Mem.AmbAt`. -/
+theorem eAmbAt_iff {m : Mem} {b₁ b₂ : BlockId} {j : Nat} : EAmbAt m b₁ b₂ j ↔ m.AmbAt b₁ b₂ j := by
+  have hv : ∀ v : Val, EHasAmb v b₁ b₂ j ↔ v.HasAmb b₁ b₂ j := fun v => by
+    cases v <;> rfl
+  simp only [EAmbAt, Mem.AmbAt, hv]
+
+/-- `MemOK.ambFresh` as `EAmbFresh`. -/
+theorem EAmbFresh.of_memOK {m : Mem} (h : VerifiedCC.Logic.MemOK m) : EAmbFresh m :=
+  ⟨h.ambFresh.rep, fun b₁ b₂ j ha => h.ambFresh.below b₁ b₂ j (eAmbAt_iff.1 ha),
+    fun b₁ b₂ j b₁' b₂' j' ha ha' => h.ambFresh.pairs b₁ b₂ j b₁' b₂' j' (eAmbAt_iff.1 ha) (eAmbAt_iff.1 ha')⟩
+
+/-- `MemOK.ambAdj` as `EAdj`. -/
+theorem EAdj.of_memOK {m : Mem} (h : VerifiedCC.Logic.MemOK m) : EAdj m :=
+  fun b₁ b₂ j ha => h.ambAdj b₁ b₂ j (eAmbAt_iff.1 ha)
+
+/-- The candidates of an ambiguity are both live blocks of the
+environment's heap, shared and exposed. -/
+def HeapPair (m : Mem) (b₁ b₂ : BlockId) : Prop :=
+  ∀ blk₁ blk₂, m.blocks b₁ = some blk₁ → m.blocks b₂ = some blk₂ →
+    (blk₁.owner = .envHeap ∧ blk₁.shared = true ∧ blk₁.exposed = true) ∧ blk₁.alive = true ∧
+    (blk₂.owner = .envHeap ∧ blk₂.shared = true ∧ blk₂.exposed = true) ∧ blk₂.alive = true
+
+theorem UpperOK.of_heapPair {m : Mem} {b₁ b₂ : BlockId} (hne : NoEmptyLive m) (h : HeapPair m b₁ b₂) :
+    UpperOK m b₁ b₂ := fun blk₁ blk₂ h₁ h₂ => by
+  obtain ⟨⟨-, -, e₁⟩, a₁, ⟨o₂, -, e₂⟩, a₂⟩ := h blk₁ blk₂ h₁ h₂
+  exact ⟨e₁, e₂, a₂, o₂, hne _ _ h₁ a₁⟩
+
+/-- **`SimR` at a leaf's entry, from `MemOK`** (`entry_simR_of_call`):
+each class the view commits held whole by a cell, not committed to its
+lower block, of candidates both live blocks of the environment's heap
+(`HeapPair`). -/
+theorem entry_simR_of_memOK {F : Flags} {L : Linked} {P : Program} {s : String} {body : FunctionBody}
+    {Kc : List Nat} {bs : List BlockId} {a : Act} {stk : List Frame} {m : Mem} {log : List Event}
+    (hT : L.target = Target.x86_64_linux) (hu : L.units[a.unit]? = some P) (hb : defBody? P s = some body)
+    (ha : a.body = body) (hleaf : LeafOK P s = true)
+    (hS : SInvAt F L (.stmt body.body (.endBlock bs .stop) a stk m))
+    (hP : PInv F (.stmt body.body (.endBlock bs .stop) a stk m))
+    (hne : NoEmptyLive m) (hok : VerifiedCC.Logic.MemOK m)
+    (hcells : ∀ i ∈ Kc, ∃ b off al b₁ b₂ j sb, ptrCellAt m b off al = some (.amb b₁ b₂ j sb) ∧
+      m.ambRep j = m.ambRep i ∧ m.choiceOf j ≠ some false ∧ HeapPair m b₁ b₂) :
+    SimR F L (.stmt body.body (.endBlock bs .stop) a stk m, log)
+      (viewAt Kc (.stmt body.body (.endBlock bs .stop) a stk m, log)) :=
+  entry_simR_of_call hT hu hb ha hleaf hS hP hne (.of_memOK hok) (.of_memOK hok) fun i hi => by
+    obtain ⟨b, off, al, b₁, b₂, j, sb, hc, hr, hch, hh⟩ := hcells i hi
+    exact ⟨b, off, al, b₁, b₂, j, sb, hc, hr, hch, .of_heapPair hne hh⟩
 
 end VerifiedCC.Logic.VCG
