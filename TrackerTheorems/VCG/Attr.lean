@@ -8,8 +8,10 @@ import Lean
 # The attributes of the verification-condition generator
 
 * `@[c_expr]`: an expression rule, the value of a whole expression shape
-  in one step, tried before every other lemma of the same pass; the first that matches is
-  taken, its side conditions left as goals.
+  in one step, tried before the other lemmas within each transparency
+  pass; the first that matches is taken, its side conditions left as
+  goals, unless the given-value retry rejects its value (then the next
+  candidate is tried).
 * `@[c_val]`: a lemma `c_val` tries on a goal `f .. = v` whose `v` it
   computes (`f` one of `pureVal`, `ptrVal`, `locVal` (no rule built in),
   `intArith`, `intUnary`, `convInt`, `wrapInt`), or on a predicate
@@ -35,8 +37,8 @@ import Lean
 -/
 
 /-- Expression rules of `c_val`: the value of a whole expression shape
-(a macro's expansion, say) in one step, tried before every `@[c_val]`
-lemma (which would take the expression apart). -/
+(a macro's expansion, say) in one step, tried before the `@[c_val]`
+lemmas of each transparency pass (which would take the expression apart). -/
 register_label_attr c_expr
 
 /-- Value lemmas of `c_val`, tried after the `@[c_expr]` rules. -/

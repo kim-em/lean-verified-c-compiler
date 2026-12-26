@@ -82,8 +82,9 @@ example (n : Int) (p : Prop) (hp : p) (h : n < 4 ∧ p) : n ≤ 3 ∧ p := by
   c_arith
   exact hp
 
-/-- Bounds under a binder are not collected (the collector run on the
-binder itself), then found once it is introduced. -/
+/-- Bounds of an application that depends on a variable bound inside the
+goal are not collected (the collector run on the binder itself), then
+found once it is introduced. -/
 example : ∃ j : Nat, j % 7 ≤ j := by
   c_mod_facts
   exact ⟨0, by decide⟩
@@ -243,7 +244,8 @@ example {L : Linked} {E : EnvSpec} {log : List Event} {Q : State → Prop} {k : 
 
 /-! Round 10 -/
 
-/-- Signed `%` given as a floor remainder, both signs of the dividend. -/
+/-- Signed `%` (C17's truncating remainder) given through the Euclidean
+remainder of the dividend's magnitude, both signs of the dividend. -/
 example (x : Int) (h0 : 0 ≤ x) (h1 : x < 100) : intArith .rem true 32 x 3 = some (x % 3) := by c_val
 
 example (x : Int) (h0 : -100 ≤ x) (h1 : x ≤ 0) : intArith .rem true 32 x 3 = some (-((-x) % 3)) := by c_val
@@ -384,5 +386,65 @@ example {L : Linked} {E : EnvSpec} {log : List Event} {Q : State → Prop} {k : 
     Exec L E log Q (.ret (.int 3) k (bindFrom A xs b) stk M) := by
   c_ret hk
   rfl
+
+/-! Round 12 -/
+
+/-- `SameFn` with block bindings at both ends: a declaration, its
+volatility, the unit, and a reversed fact of each. -/
+example (A B : Act) (xs ys : List String) (b c : BlockId) (_h : SameFn (bindFrom A xs b) (bindFrom B ys c))
+    (x : String) (lv : LocalVar) (_hL : A.localVar x = some lv) : B.localVar x = some lv := by c_side
+
+example (L : Linked) (A B : Act) (xs ys : List String) (b c : BlockId)
+    (_h : SameFn (bindFrom A xs b) (bindFrom B ys c)) (x : String)
+    (_hv : declVol ⟨L, A⟩ (.local x) = false) : declVol ⟨L, B⟩ (.local x) = false := by c_side
+
+example (L : Linked) (A B : Act) (xs ys : List String) (b c : BlockId) (bb : BlockId)
+    (_h : SameFn (bindFrom A xs b) (bindFrom B ys c)) (_hres : L.resolve A.unit "g" = some bb) :
+    L.resolve B.unit "g" = some bb := by c_side
+
+example (A B : Act) (_h : SameFn A B) (x : String) (lv : LocalVar) (_hL : some lv = A.localVar x) :
+    B.localVar x = some lv := by c_side
+
+example (L : Linked) (A B : Act) (_h : SameFn A B) (x : String) (_hv : false = declVol ⟨L, A⟩ (.local x)) :
+    declVol ⟨L, B⟩ (.local x) = false := by c_side
+
+example (L : Linked) (A B : Act) (bb : BlockId) (_h : SameFn A B) (_hres : some bb = L.resolve A.unit "g") :
+    L.resolve B.unit "g" = some bb := by c_side
+
+/-- `c_ret` with `SameFn` bound at both ends, and with the function
+given at a bound source activation. -/
+example {L : Linked} {E : EnvSpec} {log : List Event} {Q : State → Prop} {k : Cont} {stk : List Frame}
+    (d : FunctionDecl) (A B : Act) (xs ys : List String) (b c : BlockId) (m₀ M : Mem) (S : List Scope)
+    (hA : SameFn (bindFrom A xs b) (bindFrom B ys c)) (hfn : A.fn = d) (hF : Fr L m₀ B S M)
+    (hsc : k.scopes = scopes S)
+    (hk : ∀ (k : Cont) (m₂ : Mem) (a' : Act), a'.fn = d → Keeps m₀ (m₂.freeAll k.scopes) →
+      MemOK (m₂.freeAll k.scopes) → Exec L E log Q (.ret (.int 3) k a' stk m₂)) :
+    Exec L E log Q (.ret (.int 3) k B stk M) := by
+  c_ret hk
+  rfl
+
+example {L : Linked} {E : EnvSpec} {log : List Event} {Q : State → Prop} {k : Cont} {stk : List Frame}
+    (d : FunctionDecl) (A B : Act) (xs : List String) (b : BlockId) (m₀ M : Mem) (S : List Scope)
+    (hA : SameFn A B) (hfn : (bindFrom A xs b).fn = d) (hF : Fr L m₀ B S M)
+    (hsc : k.scopes = scopes S)
+    (hk : ∀ (k : Cont) (m₂ : Mem) (a' : Act), a'.fn = d → Keeps m₀ (m₂.freeAll k.scopes) →
+      MemOK (m₂.freeAll k.scopes) → Exec L E log Q (.ret (.int 3) k a' stk m₂)) :
+    Exec L E log Q (.ret (.int 3) k B stk M) := by
+  c_ret hk
+  rfl
+
+/-- A declaration's type given reversed. -/
+example {L : Linked} {E : EnvSpec} {log : List Event} {Q : State → Prop} {k : Cont} {stk : List Frame}
+    (A : Act) (m₀ M : Mem) (lv : LocalVar) (hF : Fr L m₀ A [] M)
+    (_hL : A.localVar "x" = some lv) (_ht : rgI = lv.type) (hD : True → DeclsOK L A ["x"] [.int 4 true 4])
+    (h : ∀ M', Exec L E log Q (.stmt .null (.seq [] (.endBlock (List.range' M.next 1) k))
+      (bindFrom A ["x"] M.next) stk M')) :
+    Exec L E log Q (.stmt (.block #["x"] #[]) k A stk M) := by
+  c_step
+  all_goals first | exact h _ | exact hD trivial
+
+/-- A given value past a later value hypothesis that does not fit it. -/
+example (X : Ctx) (m : Mem) (e : Ast.Expr) (x y : Int) (_hx : pureVal X m e = some x)
+    (_hy : pureVal X m e = some y) : pureVal X m e = some (x + 0) := by c_val
 
 end VerifiedCC.Logic.VCG.Examples

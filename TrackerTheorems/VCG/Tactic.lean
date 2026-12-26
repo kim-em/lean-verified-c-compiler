@@ -47,10 +47,11 @@ by design.
   `.blk b off .whole` (no subobject designation), an `IntsAt` region
   starting at `off`, and a nonnegative index, and
   `a[i]` for a global array; integer arithmetic, comparisons, `!`, unary
-  `-` and `~`, and integer conversions over these (`pureVal`); and, only
-  as a `return`'s value (`exec_retCS`), a conditional `c ? t : e` whose
-  condition `c` is itself of that pure kind (`CS.cond'`) and binary
-  integer arithmetic over conditionals (`CS`). Operands are of integer
+  `-` and `~`, and integer conversions over these (`pureVal`); and, as a
+  `CS` goal, a conditional `c ? t : e` whose condition `c` is itself of
+  that pure kind (`CS.cond'`) and binary integer arithmetic over
+  conditionals, which `c_vcg` uses only for a `return`'s value
+  (`exec_retCS`). Operands are of integer
   types other than `_Bool` in the frontend's `.int` form, not volatile
   (`intTy`; an enumerated type is not covered). An integer conversion node
   (`intConvKind`: promotions, usual arithmetic conversions, assignment
@@ -397,7 +398,7 @@ macro "c_samefn_side" : tactic => `(tactic| first
   | (simp only [bindFrom_unit, ‹SameFn _ _›.unit]; with_reducible assumption)
   | (simp only [‹SameFn _ _›.unit, bindFrom_unit, VerifiedCC.C.Act.start]; with_reducible assumption)
   | (simp only [bindFrom_localVar, declVol_bindFrom, bindFrom_unit, ‹SameFn _ _›.localVar, ‹SameFn _ _›.declVol,
-      ‹SameFn _ _›.unit] at *; with_reducible assumption))
+      ‹SameFn _ _›.unit] at *; first | with_reducible assumption | (apply Eq.symm; with_reducible assumption)))
 
 /-- A side condition (module documentation). -/
 syntax "c_side" : tactic
@@ -502,7 +503,8 @@ macro_rules
           first | with_reducible assumption | (apply Eq.symm; with_reducible assumption))
       -- Facts of an activation `SameFn` relates to the goal's, each
       -- `SameFn` hypothesis tried in either direction.
-      | (c_each_hyp (SameFn _ _) => first
+      | (c_each_hyp (SameFn _ _) =>
+          (try simp only [sameFn_bindFrom_left, sameFn_bindFrom_right] at $(Lean.mkIdent `_hsel):ident); first
           | c_samefn_side
           | (have _hsym := (‹SameFn _ _›).symm; c_samefn_side))
       | c_spine
@@ -586,11 +588,12 @@ partial def layOf (A x : Expr) (seen : List Expr := []) : MetaM Expr := do
       if d.isImplementationDetail then continue
       let t ← instantiateMVars d.type
       unless t.isAppOfArity ``Eq 3 do continue
-      let lhs := t.appFn!.appArg!
-      unless lhs.isAppOfArity ``LeanCFrontend.Ast.LocalVar.type 1 do continue
-      if ← withNewMCtxDepth (isDefEq lhs.appArg! lv) then
-        let q ← whnf t.appArg!
-        if q.isAppOfArity ``LeanCFrontend.Ast.QualType.mk 3 then qt := q; break
+      for (lhs, rhs) in [(t.appFn!.appArg!, t.appArg!), (t.appArg!, t.appFn!.appArg!)] do
+        unless lhs.isAppOfArity ``LeanCFrontend.Ast.LocalVar.type 1 do continue
+        if ← withNewMCtxDepth (isDefEq lhs.appArg! lv) then
+          let q ← whnf rhs
+          if q.isAppOfArity ``LeanCFrontend.Ast.QualType.mk 3 then qt := q
+      if qt.isAppOfArity ``LeanCFrontend.Ast.QualType.mk 3 then break
   unless qt.isAppOfArity ``LeanCFrontend.Ast.QualType.mk 3 do
     throwError "c_vcg: the local's type is not known{indentExpr x}"
   let ct ← whnf qt.getAppArgs[0]!
@@ -775,10 +778,17 @@ partial def cvalCore (g : MVarId) (accept : Option (TacticM Bool) := none) (only
   let ok : TacticM Bool := match accept with | some c => c | none => pure true
   -- A hypothesis that gives the value.
   let s₀ ← saveState
-  try
-    if ← withReducible g.assumptionCore then
-      if ← ok then return [] else s₀.restore
-  catch _ => s₀.restore
+  -- Each hypothesis that matches, in turn (newest first), until one is
+  -- accepted.
+  for d in (← getLCtx).decls.toList.reverse do
+    let some d := d | continue
+    if d.isImplementationDetail then continue
+    try
+      if ← withReducible (isDefEq ty d.type) then
+        g.assign d.toExpr
+        if ← ok then return []
+      s₀.restore
+    catch _ => s₀.restore
   let mut fallback : Option (Tactic.SavedState × List MVarId) := none
   -- Each lemma's conclusion matched first at instance transparency (a
   -- lemma for another operator fails at once), then at default.

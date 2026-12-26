@@ -244,6 +244,17 @@ theorem SameFn.refl (A : Act) : SameFn A A := ⟨rfl, rfl, rfl⟩
 
 theorem SameFn.symm {A₀ A : Act} (h : SameFn A₀ A) : SameFn A A₀ := ⟨h.unit.symm, h.fn.symm, h.body.symm⟩
 
+/-- `SameFn` up to block bindings at either end. -/
+theorem sameFn_bindFrom_left {A₀ A : Act} {xs : List String} {b : BlockId} :
+    SameFn (VerifiedCC.Logic.bindFrom A₀ xs b) A ↔ SameFn A₀ A :=
+  ⟨fun h => ⟨by simp [h.unit], by simp [h.fn], by simp [h.body]⟩,
+   fun h => ⟨by simp [h.unit], by simp [h.fn], by simp [h.body]⟩⟩
+
+theorem sameFn_bindFrom_right {A₀ A : Act} {xs : List String} {b : BlockId} :
+    SameFn A₀ (VerifiedCC.Logic.bindFrom A xs b) ↔ SameFn A₀ A :=
+  ⟨fun h => ⟨by simpa using h.unit, by simpa using h.fn, by simpa using h.body⟩,
+   fun h => ⟨by simp [h.unit], by simp [h.fn], by simp [h.body]⟩⟩
+
 theorem SameFn.bindFrom {A₀ A : Act} (h : SameFn A₀ A) (xs : List String) (b : BlockId) :
     SameFn A₀ (VerifiedCC.Logic.bindFrom A xs b) := ⟨by simp [h.unit], by simp [h.fn], by simp [h.body]⟩
 
@@ -296,7 +307,7 @@ macro "c_ret_fn" : tactic => `(tactic| first
   | (simp only [bindFrom_fn]; rw [‹SameFn _ _›.fn]; simp only [VerifiedCC.C.Act.start]; done)
   | (simp only [bindFrom_fn]; rw [‹SameFn _ _›.fn]; done)
   | ((try simp only [bindFrom_fn]); rw [‹SameFn _ _›.fn] <;>
-      first | assumption | (simp only [VerifiedCC.C.Act.start] at *; assumption)))
+      first | assumption | (simp only [bindFrom_fn, VerifiedCC.C.Act.start] at *; assumption)))
 
 /-- `c_ret hk`: a `return` goal by `vcg_retSpec` with the specification's
 continuation `hk`; the goal left is the value's equation. -/
@@ -308,7 +319,8 @@ macro "c_ret " hk:term : tactic => `(tactic| (
     | (simp only [bindFrom_fn]; assumption)
     | (simp only [bindFrom_fn] at *; assumption)
     -- Each `SameFn` hypothesis, in either direction.
-    | (c_each_hyp (SameFn _ _) => first
+    | (c_each_hyp (SameFn _ _) =>
+        (try simp only [sameFn_bindFrom_left, sameFn_bindFrom_right] at $(Lean.mkIdent `_hsel):ident); first
         | c_ret_fn
         | (have _hsym := (‹SameFn _ _›).symm; c_ret_fn))))
 
