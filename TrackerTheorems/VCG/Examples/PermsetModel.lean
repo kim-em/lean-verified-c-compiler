@@ -147,6 +147,11 @@ theorem imgUpTo_congr {n : Nat} {ws ps : List Nat} {D D' : Nat → Bool} (h : �
   · rw [h i hs]
   · simp at hs; simp [hs]
 
+/-- `Img` with the marks changed off `set1`'s elements. -/
+theorem img_congr {n : Nat} {ws ps cs : List Nat} {D D' : Nat → Bool} (h : ∀ i, sMem ws i = true → D i = D' i)
+    (hi : Img n ws ps D cs) : Img n ws ps D' cs :=
+  ⟨hi.1, fun v hv => (hi.2 v hv).trans (imgUpTo_congr h v)⟩
+
 /-- One more element marked. -/
 theorem imgUpTo_mark {n : Nat} {ws ps : List Nat} {D : Nat → Bool} {i₀ : Nat} (hi : i₀ < n) (hs : sMem ws i₀ = true)
     (v : Nat) : imgUpTo n ws ps (fun i => D i || i == i₀) v = (imgUpTo n ws ps D v || ps.getD i₀ 0 == v) := by

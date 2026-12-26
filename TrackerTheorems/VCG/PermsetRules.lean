@@ -44,6 +44,39 @@ open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Sem VerifiedCC.Logic Le
     condVal X m (.mk (.cmp o .pointer a b fe) ty cat loc) = some (if cmpNum o (o₁ : Int) (o₂ : Int) then 1 else 0) :=
   condVal_ptrRel ho ha hb hl
 
+/-- **A cast between compatible pointer types** keeps the pointer. -/
+@[c_val] theorem ptv_cast {X : Ctx} {m : Mem} {e : Ast.Expr} {f₁ f₂ : Bool} {rp} {ty : QualType} {cat : ValueCat}
+    {loc : SrcPos} {p : Ptr} (hp : ptrVal X m e = some p) (hc : castSameB e.ty.ty ty.ty = true) :
+    ptrVal X m (.mk (.conv .cast e f₁ f₂ rp) ty cat loc) = some p := by
+  simp [ptrVal, hp, hc]
+
+section
+variable {L : Linked} {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem}
+
+/-- **`++p`, `--p` on a pointer slot's variable**: `PInc` from the slot. -/
+theorem Fr.pinc (hF : Fr L m₀ A S M) {x : String} {s : Slot} (hl : look S x = some s) (hlay : s.lay = .ptr)
+    {q : Ptr} (hv : s.v = .ptr q) {t : QualType} (hlo : LayOK L A t .ptr) (hvt : t.quals.volatile = false)
+    {l : SrcPos} {inc : Bool} {sz : Nat} {q' : Ptr} (hadd : addPtr M q (incBy inc sz) = some q') :
+    PInc ⟨L, A⟩ M (.mk (.var (.local x)) t .lvalue l) inc sz s.b 8 q q' := by
+  obtain ⟨hs, rfl⟩ := lookL_mem hl
+  have hok := hF.base.slots s (by simpa [flat] using hs)
+  have hva := hok.val; rw [hlay, hv] at hva
+  exact ⟨⟨.local s.x, t, l, rfl, hok.loc, hok.vol, hvt, hlo.2⟩, hva.1, hva.2, hadd⟩
+
+end
+
+/-- A condition's observations keep the changed blocks. -/
+theorem _root_.VerifiedCC.Logic.VCG.ChangesOnly.addCons {m M : Mem} {bs : List BlockId} (h : ChangesOnly m M bs)
+    (cs : List PlaceCon) : ChangesOnly m (addCons M cs) bs := h
+
+/-- One element back from offset `o + sz` of a live object. -/
+theorem addPtr_dec {M : Mem} {b : BlockId} {blk : Block} (hb : M.blocks b = some blk) (hal : blk.alive = true)
+    (hobj : blk.isObject = true) {o sz : Nat} (hs : o + sz ≤ blk.size) :
+    addPtr M (.blk b (o + sz) .whole) (incBy false sz) = some (.blk b o .whole) := by
+  simp only [addPtr, hb, incBy, Bool.false_eq_true, ↓reduceIte]
+  rw [if_pos (by simp [hal, hobj]; omega)]
+  congr; omega
+
 /-- `^` of two naturals below `2 ^ w`, unsigned. -/
 @[c_val] theorem ia_xor_u {w a b : Nat} (ha : a < 2 ^ w) (hb : b < 2 ^ w) :
     intArith .bitXor false w (a : Int) (b : Int) = some ((a ^^^ b : Nat) : Int) := by
@@ -149,6 +182,24 @@ theorem reach_asgPIncStmt (hIK : IKeep I K) {a : Act} {m : Mem} {S : PAS} (hS : 
     (fun r M (h : PAF L a m S r M) hd => by cases h <;> simp_all [RExpr.done])
     (fun _ _ h => h.kept hx ho) hI (fun r M (h : PAF L a m S r M) hd hI' => by
       cases h <;> simp_all [RExpr.done])
+
+/-- **`*--p = R;` into a block below the frame's entry memory's `next`**
+for a pointer slot `p` (`reach_asgPIncStmt`): the frame after `p`'s store
+(`Fr.storePtr`) and the object's (`Fr.setMem_lt`), the entry memory
+written too. -/
+theorem reach_vcg_asgPIncLt {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem} (hIK : IKeep I K)
+    (hF : Fr L m₀ A S M) {x : String} {s : Slot} (hl : look S x = some s) (hlay : s.lay = .ptr) {P : PAS}
+    (hS : P.OK L A M) (hbx : P.bx = s.b) (hlt : P.bo < m₀.next)
+    (hsh : ∀ blk, M.blocks P.bo = some blk → blk.shared = false) (hK : ∀ b, K b → b < m₀.next) (ho : ¬ K P.bo)
+    (hI : I (.stmt (.expr P.A) k A stk M, log))
+    (h : ∀ M', Fr L (setMem m₀ P.bo P.off P.bs) A (upd S x (.ptr P.q')) M' → I (.stmt .null k A stk M', log) →
+      Reach (openLTS L E) I W Q (.stmt .null k A stk M', log)) :
+    Reach (openLTS L E) I W Q (.stmt (.expr P.A) k A stk M, log) := by
+  refine reach_asgPIncStmt hIK hS (hbx ▸ hF.notK hK hl) ho hI (h _ ?_)
+  have hne : P.bo ≠ s.b := hbx ▸ hS.ne
+  have h1 := (hF.storePtr hl hlay P.q').setMem_lt hlt
+    (fun blk hb => hsh blk (by rw [← hb]; exact (setMem_blocks_ne hne).symm)) P.off P.bs
+  simpa only [PAS.mS, hbx] using h1
 
 end
 
