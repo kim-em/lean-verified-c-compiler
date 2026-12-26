@@ -38,7 +38,7 @@ theorem nofrag_replicate {o : AByte} (ho : ∀ p k, o ≠ .frag p k) (n : Nat) :
 
 set_option maxHeartbeats 1000000 in
 /-- **A statement step, made alike in the view**. -/
-theorem stmt_sim {K : List Nat} {L : Linked} {E : EnvSpec} {log : List Event} {st : Stmt} {k : Cont} {a : Act}
+theorem stmt_sim {K : KG} {L : Linked} {E : EnvSpec} {log : List Event} {st : Stmt} {k : Cont} {a : Act}
     {stk stkv : List Frame} {m mv : Mem} (h : MRel K m mv) (hf : sfragOK st = true ∧ ContOK k = true)
     (hsc : ScopeOK m k) (hty : ContTy (TyOK L a.unit) k)
     {l : Option Event} {s' : State} (hs : Step L E log (.stmt st k a stk m) l s')
@@ -116,7 +116,7 @@ theorem stmt_sim {K : List Nat} {L : Linked} {E : EnvSpec} {log : List Event} {s
     exfalso; simp only [ContOK, Bool.and_eq_true, decide_eq_true_eq, List.length_cons] at hf; omega
 
 /-- **A statement state of the fragment steps if its view does.** -/
-theorem stmt_prog {K : List Nat} {L : Linked} {E : EnvSpec} {log : List Event} {st : Stmt} {k : Cont} {a : Act}
+theorem stmt_prog {K : KG} {L : Linked} {E : EnvSpec} {log : List Event} {st : Stmt} {k : Cont} {a : Act}
     {stk stkv : List Frame} {m mv : Mem} (h : MRel K m mv) (hf : sfragOK st = true ∧ ContOK k = true)
     (hty : ContTy (TyOK L a.unit) k)
     {l : Option Event} {sv' : State} (hs : Step L E log (.stmt st k a stkv mv) l sv') :

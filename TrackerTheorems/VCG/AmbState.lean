@@ -122,8 +122,24 @@ end
 /-! ### Related expressions -/
 
 /-- The bytes a compound assignment holds (`Red.compoundRead`), real
-against the view's: one by one. -/
-abbrev HeldRel (K : KG) (M : Mem) (bs bsv : List AByte) : Prop := BytesRel K M bs bsv
+against the view's: one by one, and read alike as a whole pointer. -/
+structure HeldRel (K : KG) (M : Mem) (bs bsv : List AByte) : Prop where
+  bytes : BytesRel K M bs bsv
+  whole : WholeRel K M bs bsv
+
+theorem HeldRel.mono {K : KG} {M M' : Mem} (hk : MemKeep M M') {bs bsv : List AByte} (h : HeldRel K M bs bsv) :
+    HeldRel K M' bs bsv :=
+  ⟨h.bytes.mono hk, h.whole.mono hk⟩
+
+theorem BytesRel.kext {K K' : KG} {M : Mem} (he : K.Ext M K') {bs bsv : List AByte} (h : BytesRel K M bs bsv) :
+    BytesRel K' M bs bsv := by
+  induction h with
+  | nil => exact .nil
+  | cons ho _ ih => exact .cons (ho.kext he) ih
+
+theorem HeldRel.kext {K K' : KG} {M : Mem} (he : K.Ext M K') {bs bsv : List AByte} (h : HeldRel K M bs bsv) :
+    HeldRel K' M bs bsv :=
+  ⟨h.bytes.kext he, h.whole.kext he⟩
 
 /-- A real pending store against the view's. -/
 def PendRel (K : KG) (M : Mem) (st stv : PendStore) : Prop :=
@@ -197,6 +213,16 @@ theorem BytesRel.pkeep (hk : PLift K M K' M') {bs bsv : List AByte} (h : BytesRe
   | nil => exact .nil
   | cons ho _ ih => exact .cons (ho.pkeep hk) ih
 
+theorem WholeRel.plift (hk : PLift K M K' M') {bs bsv : List AByte} (h : WholeRel K M bs bsv) :
+    WholeRel K' M' bs bsv := by
+  rcases h with h | ⟨p, pv, h₁, h₂, hp⟩
+  · exact .inl h
+  · exact .inr ⟨p, pv, h₁, h₂, hk _ _ hp⟩
+
+theorem HeldRel.pkeep (hk : PLift K M K' M') {bs bsv : List AByte} (h : HeldRel K M bs bsv) :
+    HeldRel K' M' bs bsv :=
+  ⟨h.bytes.pkeep hk, h.whole.plift hk⟩
+
 theorem PendRel.pkeep (hk : PLift K M K' M') {st stv : PendStore} (h : PendRel K M st stv) : PendRel K' M' st stv :=
   ⟨h.1, h.2.1, h.2.2.1, h.2.2.2.pkeep hk⟩
 
@@ -223,7 +249,7 @@ end
 /-- A real value a full expression takes against the view's: related, or
 held bytes (`ERel.held`). -/
 def RVRel (K : KG) (M : Mem) (v vv : Val) : Prop :=
-  VRel K M v vv ∨ ∃ bs bsv, v = .agg bs ∧ vv = .agg bsv ∧ StoreBytes K M bs bsv
+  VRel K M v vv ∨ ∃ bs bsv, v = .agg bs ∧ vv = .agg bsv ∧ HeldRel K M bs bsv
 
 /-- A real state against the view's: the same syntax, continuations and
 activation; related memories, expressions and returned values. The
