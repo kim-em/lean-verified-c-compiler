@@ -41,7 +41,7 @@ false` (`vm_refused_at_false`). The decay of the designator `f` (of
 (`functionDecay_refused`). The VLA nodes (`vlaSizeof`, `sizeof` of a variable length array type,
 and pointer arithmetic on `p`: `p + 1`, `p - p`, `p += 1`, `p++`), here
 with constant operands standing in for the size and the stride, have a
-rule (`GE.vm`; 2b-p-3: `ge_vlaSz`, `ge_vmAdd`, `ge_vmDiff`, `ge_vmCAdd`,
+rule (`GEAt.vm`; 2b-p-3: `ge_vlaSz`, `ge_vmAdd`, `ge_vmDiff`, `ge_vmCAdd`,
 `ge_vmInc`), also as a call's argument and as the sequenced operand of
 `&&` (`ge_callAdd`, `ge_andAdd`); they are not typed at `vla := false`
 (`vmNodes_refused_at_false`).
@@ -241,7 +241,7 @@ def vmCAdd : Ast.Expr :=
 def vmInc : Ast.Expr :=
   .mk (.vmPtrIncDec false true pL (.mk (.intConst 4) ulQ .rvalue pos)) vptrQ .rvalue pos
 
-/-- The VLA nodes have a rule (`GE.vm`, `Red.vmUnfold`; 2b-p-3). -/
+/-- The VLA nodes have a rule (`GEAt.vm`, `Red.vmUnfold`; 2b-p-3). -/
 theorem ge_vlaSz : GE LW aW vlaSz :=
   ge_exprAt hcW false true false false vlaSz (by decide +kernel) (fun _ => rfl) (by decide +kernel) (by decide +kernel)
 
