@@ -128,7 +128,7 @@ theorem reach_vcg_assignLt (hIK : IKeep I K) (hF : Fr L m₀ A S M) {lhs rhs : A
       (∀ b', K b' → b' < (VerifiedCC.Logic.setMem m₀ b off bs).next) → I (.stmt .null k A stk M', log) →
       Reach (openLTS L E) I W Q (.stmt .null k A stk M', log)) :
     Reach (openLTS L E) I W Q (.stmt (.expr (.mk (.assign lhs rhs) ty cat loc)) k A stk M, log) :=
-  reach_assignLStmt hIK ha hKb hI (h _ (hF.setMem_lt hb hsh off bs) (by simpa using hK))
+  reach_assignLStmt hIK ha hKb hI (h _ (hF.setMem_lt hb hsh off bs (ha.ambJoin hF.base.ok)) (by simpa using hK))
 
 /-- **A structure assignment `lhs = src;` into a block below the frame's
 entry memory's `next`** (`dispatch = *(options->dispatch)`, into a
@@ -145,7 +145,8 @@ theorem reach_vcg_assignAggLt (hIK : IKeep I K) (hF : Fr L m₀ A S M) {lhs src 
       Reach (openLTS L E) I W Q (.stmt .null k A stk M', log)) :
     Reach (openLTS L E) I W Q
       (.stmt (.expr (.mk (.assign lhs (.mk (.conv .lvalue src cst fe rp) ty rc rl)) ty' cat loc)) k A stk M, log) :=
-  reach_assignAggStmt hIK ha hKb hI (h _ (hF.setMem_lt hb hsh off bs) (by simpa using hK))
+  reach_assignAggStmt hIK ha hKb hI
+    (h _ (hF.setMem_lt hb hsh off bs (hF.base.ok.ambJoin_read ha.read ha.bytes)) (by simpa using hK))
 
 end
 

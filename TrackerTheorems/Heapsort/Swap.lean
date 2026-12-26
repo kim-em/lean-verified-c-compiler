@@ -267,7 +267,8 @@ theorem swapMem_slotAt_t (hts : SlotAt M bt 0 8 4) : SlotAt (swapMem M bt bh a i
 theorem MemOK.swapMem (hok : MemOK M) (hst : ∀ blk, M.blocks bt = some blk → blk.shared = false)
     (hsh : ∀ blk, M.blocks bh = some blk → blk.shared = false) (hbt : bt ≠ bh) :
     MemOK (swapMem M bt bh a i c) :=
-  (hok.setMem hst _ _).setMem (fun blk hb => hsh blk (by rwa [setMem_blocks_ne (Ne.symm hbt)] at hb)) _ _
+  (hok.setMem hst _ _ (AmbJoin.noFrag recBytes_noFrag)).setMem
+    (fun blk hb => hsh blk (by rwa [setMem_blocks_ne (Ne.symm hbt)] at hb)) _ _ (AmbJoin.noFrag heapBytes_noFrag)
 end
 
 section

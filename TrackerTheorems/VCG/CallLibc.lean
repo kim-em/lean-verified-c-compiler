@@ -218,9 +218,40 @@ theorem intToPtr_zero {m : Mem} {q : Ptr} (hm : MInv m) (h : m.IntToPtr 0 q) : q
   | one hc => exact (hno _ _ _ hc).elim
   | two _ hc => exact (hno _ _ _ hc).elim
 
+/-- Pure arguments' values name only ambiguities memory holds: integers,
+and pointers a pure expression evaluates to (`ptrVal_held`). -/
+theorem argVals_held {X : Ctx} {m : Mem} :
+    ∀ {es : List Ast.Expr} {vs : List Val}, argVals X m es = some vs →
+      ∀ b₁ b₂ j, ValsAmb vs b₁ b₂ j → m.AmbAt b₁ b₂ j
+  | [], vs, h => by
+    simp only [argVals, Option.some.injEq] at h; subst h
+    rintro _ _ _ ⟨_, hw, -⟩; cases hw
+  | e :: es, vs, h => by
+    simp only [argVals] at h
+    split at h
+    · rename_i v vs' hv hvs
+      cases h
+      rintro b₁ b₂ j ⟨w, hw, ha⟩
+      rcases List.mem_cons.mp hw with rfl | hw
+      · unfold argVal at hv
+        split at hv
+        · cases hv; simp [VerifiedCC.C.Val.HasAmb] at ha
+        · simp only [Option.map_eq_some_iff] at hv
+          obtain ⟨q, hq, rfl⟩ := hv
+          obtain ⟨s, rfl⟩ := ha
+          exact ptrVal_held _ hq _ _ _ _ rfl
+      · exact argVals_held hvs b₁ b₂ j ⟨w, hw, ha⟩
+    · cases h
+
+/-- **Pure arguments' values may join the memory** (`argVals_held`). -/
+theorem argVals_ambJoin {X : Ctx} {m : Mem} (hm : MemOK m) {es : List Ast.Expr} {vs : List Val}
+    (h : argVals X m es = some vs) : AmbJoin m (ValsAmb vs) :=
+  hm.ambJoin_held (argVals_held h)
+
 theorem memOK_callMem {L : Linked} {a : Act} {m : Mem} {sym : String} {h : Nat} {fty : FunType} {es : Array Ast.Expr}
-    {vs : List Val} (hm : MemOK m) : MemOK (callMem L a m sym h fty es vs) :=
-  memOK_pushView (hm.recordExt _ _ _)
+    {vs : List Val} (hm : MemOK m) (hv : AmbJoin m (ValsAmb vs) := by amb_none) :
+    MemOK (callMem L a m sym h fty es vs) :=
+  memOK_pushView (hm.recordExt _ _ _ hv)
 
 section
 variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {log : List Event}
@@ -281,7 +312,7 @@ theorem reach_mallocG {m₀ : Mem} {n : BitVec 64} {t : QualType} (hc : NotAsm c
     cases he
     rw [hrt] at hof
     obtain ⟨rfl, q, rfl, hq⟩ := ofAbiRet_ptr hof hrf
-    have hok₁ := memOK_callMem (L := L) (a := a) (sym := "malloc") (h := hh) (fty := fty) (es := es) (vs := vs) hok
+    have hok₁ := memOK_callMem (L := L) (a := a) (sym := "malloc") (h := hh) (fty := fty) (es := es) (vs := vs) hok (argVals_ambJoin hok hv)
     have hevs : log ++ [.extCall "malloc" [.mk 64 n] sp, .extRet (some (.mk 64 p)) ops] = log ++ mallocEvs n p sp := by
       rcases hcase with ⟨rfl, rfl, rfl⟩ | ⟨hn0, -, -, rfl⟩
       · simp [mallocEvs]
@@ -520,7 +551,7 @@ theorem reach_putcharG {m₀ : Mem} {cv : BitVec 32} (hc : NotAsm c)
     rw [hrt] at hof
     obtain ⟨rfl, rfl⟩ := ofAbiRet_int hsg hof
     have hKt : Kept K m₀ (callMem L a m₀ "putchar" hh fty es vs).popView := Kept.of_blocks rfl
-    exact h sp hh r' ops _ _ (reads_settleCall hfp) hx hops hres rfl rfl (memOK_popView (memOK_callMem hok)) hKt
+    exact h sp hh r' ops _ _ (reads_settleCall hfp) hx hops hres rfl rfl (memOK_popView (memOK_callMem hok (argVals_ambJoin hok hv))) hKt
       (hIr _ sp hh r' ops hops hres (hIK _ _ log m₀ _ rfl rfl hKt hI))
 
 /-- **`putchar(cv)`, the call, where the units read `stdout`** (C17
@@ -575,7 +606,7 @@ theorem reach_putcharSG {m₀ : Mem} {so : Nat} {cv : BitVec 32} (hc : NotAsm c)
     rw [hrt] at hof
     obtain ⟨rfl, rfl⟩ := ofAbiRet_int hsg hof
     have hKt : Kept K m₀ (callMem L a m₀ "putchar" hh fty es vs).popView := Kept.of_blocks rfl
-    exact h sp hh r' ops _ _ (reads_settleCall hfp) hx hops ⟨hoo, hres⟩ rfl rfl (memOK_popView (memOK_callMem hok)) hKt
+    exact h sp hh r' ops _ _ (reads_settleCall hfp) hx hops ⟨hoo, hres⟩ rfl rfl (memOK_popView (memOK_callMem hok (argVals_ambJoin hok hv))) hKt
       (hIr _ sp hh r' ops hops ⟨hoo, hres⟩ (hIK _ _ log m₀ _ rfl rfl hKt hI))
 
 /-- **`getchar()`, the call** (C17 7.21.7.6; `Libc.getcharFrom inp`),
@@ -630,7 +661,7 @@ theorem reach_getcharG {m₀ : Mem} {inp : List (BitVec 8)} (hc : NotAsm c)
     rw [hrt] at hof
     obtain ⟨rfl, rfl⟩ := ofAbiRet_int hsg hof
     have hKt : Kept K m₀ (callMem L a m₀ "getchar" hh fty es vs).popView := Kept.of_blocks rfl
-    exact h sp hh r' ops _ _ (reads_settleCall hfp) hx hops hres rfl rfl (memOK_popView (memOK_callMem hok)) hKt
+    exact h sp hh r' ops _ _ (reads_settleCall hfp) hx hops hres rfl rfl (memOK_popView (memOK_callMem hok (argVals_ambJoin hok hv))) hKt
       (hIr _ sp hh r' ops hops hres (hIK _ _ log m₀ _ rfl rfl hKt hI))
 end
 
@@ -908,7 +939,7 @@ theorem reach_freeG {m₀ : Mem} {x : BitVec 64} {q : Ptr} {b : BlockId} (hc : N
     cases he
     rw [hrt] at hof
     cases hof
-    have hok₁ := memOK_callMem (L := L) (a := a) (sym := "free") (h := hh) (fty := fty) (es := es) (vs := [.ptr q]) hok
+    have hok₁ := memOK_callMem (L := L) (a := a) (sym := "free") (h := hh) (fty := fty) (es := es) (vs := [.ptr q]) hok (argVals_ambJoin hok hv)
     rcases hcase with ⟨rfl, rfl⟩ | ⟨hx0, rfl⟩
     · cases hops
       have hbl : ((callMem L a m₀ "free" hh fty es [.ptr q]).popView).blocks = m₀.blocks := rfl

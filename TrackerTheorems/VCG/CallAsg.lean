@@ -566,7 +566,7 @@ theorem reach_asgCallG {I W Q : State × List Event → Prop} {K : BlockId → P
   refine (reach_asgEnter (log := log) (ty := ty) (cat := cat) (loc := loc) (tyg := tyg) (catg := catg)
     (lg := lg) (gen := gen) hc hk hlv hfs hv hIK hI).bind ?_
   rintro _ ⟨kl, fp, hpe, hfp, rfl⟩
-  refine hS log Q m₀ _ vs hstk (hIK _ _ log m₀ _ rfl rfl (Kept.pushArgs hk.fit hk.ok hK) hI) hk.ok hpre
+  refine hS log Q m₀ _ vs hstk (hIK _ _ log m₀ _ rfl rfl (Kept.pushArgs hk.fit hk.ok.fresh hK) hI) hk.ok hpre
     fun k' m₂ a' w log' hI' hfn hu hok₂ hpo => ?_
   obtain ⟨z, rfl⟩ := hint _ _ _ hpo
   refine reach_retInternal (by rw [hfn, hu]; exact hk.callee.retMem) ((ScalarVal.int z).passable _)

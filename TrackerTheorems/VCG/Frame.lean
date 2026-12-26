@@ -167,10 +167,10 @@ variable {L : Linked} {m₀ : Mem} {sc : List (BlockId × Nat)} {A : Act} {σ : 
 /-- A write into the block of slot `s` alone, the slot's new contents
 `v`: the frame with the slot updated. -/
 theorem Fr0.setMem (hF : Fr0 L m₀ sc A σ M) {s : Slot} (hs : s ∈ σ) (off : Nat) (bs : List AByte) {v : SV}
-    (hv : SVOK (VerifiedCC.Logic.setMem M s.b off bs) s.b s.lay v) :
+    (hv : SVOK (VerifiedCC.Logic.setMem M s.b off bs) s.b s.lay v) (hbs : AmbJoin M (BytesAmb bs) := by amb_none) :
     Fr0 L m₀ sc A (updL σ s.x v) (VerifiedCC.Logic.setMem M s.b off bs) := by
   obtain ⟨c, k, hck, h1, h2⟩ := hF.live s hs
-  refine ⟨hF.ok.setMem (hF.chain.live hck h1 h2).2 off bs, hF.chain.setMem hck h1 h2 off bs, ?_, ?_, ?_⟩
+  refine ⟨hF.ok.setMem (hF.chain.live hck h1 h2).2 off bs hbs, hF.chain.setMem hck h1 h2 off bs, ?_, ?_, ?_⟩
   · intro s' hs'
     obtain ⟨t, ht, eb, ex, el, ev⟩ := mem_updL hs'
     have hOK := hF.slots t ht
@@ -589,11 +589,12 @@ theorem entrySlots_ok {A : Act} {u : Nat} : ∀ {ps : List Param} {vs : List Val
 sound memory `m` hold the arguments (`ParamsOK`), named in turn in the
 activation; the frame is one scope, the parameters'. -/
 theorem Fr0.entry {u : Nat} {A₀ : Act} {m : Mem} {ps : List Param} {vs : List Val} {ls : List Lay} (hok : MemOK m)
-    (hp : ParamsOK L (bindFrom A₀ (ps.map (·.var.name)) m.next) ps vs ls) (hnd : (ps.map (·.var.name)).Nodup) :
+    (hp : ParamsOK L (bindFrom A₀ (ps.map (·.var.name)) m.next) ps vs ls) (hnd : (ps.map (·.var.name)).Nodup)
+    (hv : AmbJoin m (ValsAmb vs) := by amb_none) :
     Fr0 L m [(m.next, vs.length)] (bindFrom A₀ (ps.map (·.var.name)) m.next) (entrySlots ps vs ls m.next)
       (pushArgs (L.declTy u) m ps vs) := by
   have hf := hp.argsFit
-  have hok' := MemOK.pushArgs (dt := L.declTy u) hf hok
+  have hok' := MemOK.pushArgs (dt := L.declTy u) hf hok hv
   have hpu := pushArgs_pushed (dt := L.declTy u) hf m
   refine ⟨hok', .push (Keeps.refl hok.fresh) hpu (fun b h1 h2 => ?_) (.top (Keeps.refl hok'.fresh)),
     fun s hs => ?_, fun s hs => ?_, entrySlots_nodup ps vs ls m.next⟩
@@ -701,9 +702,9 @@ theorem Fr.within_upd (hF : Fr L m₀ A S M) (x : String) (v : SV) :
 /-- A write into the block of slot `s` alone, the slot's new contents
 `v`: the frame with the slot updated. -/
 theorem Fr.setMem (hF : Fr L m₀ A S M) {s : Slot} (hs : look S s.x = some s) (off : Nat) (bs : List AByte) {v : SV}
-    (hv : SVOK (VerifiedCC.Logic.setMem M s.b off bs) s.b s.lay v) :
+    (hv : SVOK (VerifiedCC.Logic.setMem M s.b off bs) s.b s.lay v) (hbs : AmbJoin M (BytesAmb bs) := by amb_none) :
     Fr L m₀ A (upd S s.x v) (VerifiedCC.Logic.setMem M s.b off bs) := by
-  have h := hF.base.setMem (lookL_mem hs).1 off bs hv
+  have h := hF.base.setMem (lookL_mem hs).1 off bs hv hbs
   rw [← flat_upd, ← bounds_upd S s.x v] at h
   exact ⟨h, hF.within_upd _ _⟩
 
@@ -808,11 +809,12 @@ theorem Fr.ret (hF : Fr L m₀ A S M) {k : Cont} (hk : k.scopes = scopes S) :
 /-- **A function's entry** (`Fr0.entry`): the frame is one scope, the
 parameters'. -/
 theorem Fr.entry {u : Nat} {A₀ : Act} {m : Mem} {ps : List Param} {vs : List Val} {ls : List Lay} (hok : MemOK m)
-    (hp : ParamsOK L (bindFrom A₀ (ps.map (·.var.name)) m.next) ps vs ls) (hnd : (ps.map (·.var.name)).Nodup) :
+    (hp : ParamsOK L (bindFrom A₀ (ps.map (·.var.name)) m.next) ps vs ls) (hnd : (ps.map (·.var.name)).Nodup)
+    (hv : AmbJoin m (ValsAmb vs) := by amb_none) :
     Fr L m (bindFrom A₀ (ps.map (·.var.name)) m.next) [⟨m.next, vs.length, entrySlots ps vs ls m.next⟩]
       (pushArgs (L.declTy u) m ps vs) := by
   refine ⟨?_, ?_⟩
-  · have h := Fr0.entry (u := u) hok hp hnd
+  · have h := Fr0.entry (u := u) hok hp hnd hv
     simpa [bounds, flat] using h
   · intro s hs y hy
     simp only [List.mem_singleton] at hs; subst hs
