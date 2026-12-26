@@ -8,20 +8,28 @@ import TrackerTheorems.VCG.AmbLoad
 # The pointer operations of a real memory against its view
 
 Under `MRel K M V`, a real pointer `p` and the view's `pv` are related
-by `PRel`: the same, or an ambiguity of a class the view has
-committed (`InK`) against its upper block's start, as the view reads
-it. When the view's pointer is live, memory reads them alike
-(`MRel.norm_rel`): after `norm` they are the same pointer, or an
-unresolved ambiguity of a `K` class with both candidates live against
-offset 0 of its upper block (`NRel`). The operations then agree:
-* (iii) `ptrAddr` and `LivePtr`;
-* (iv) `PtrAdd`;
-* (v) `SameObj`;
-* (vi) `PtrEq`, and `observe`;
-* (vii) `ptrTruth`.
-Real to view, an operation is carried given the view's (which the
-simulation has: the view's step is not undefined); view to real, it
+by `PRel`. When the view's pointer is live, memory reads them alike
+(`MRel.norm_rel`): after `norm` they are the same pointer (of no class
+of `K`), or an unresolved ambiguity of a `K` class with both candidates
+live against offset 0 of its upper block (`NRel`). The operations then
+agree. Real to view, an operation is carried given the view's (the
+simulation has it: the view's step is not undefined); view to real, it
 exists.
+* (iii) `ptrAddr` and `LivePtr`: `MRel.ptrAddr_norm`, `MRel.livePtr_norm`.
+* (iv) `PtrAdd`: `MRel.ptrAdd_norm`, `MRel.ptrAdd_norm'`.
+* (v) `SameObj`, with the memories after it related: `MRel.sameObj_norm`,
+  `MRel.sameObj_norm'`. Premises: a real link is of classes outside `K`;
+  view to real, the real comparison is defined and its ambiguities have
+  distinct candidates.
+* (vi) `PtrEq`: `MRel.ptrEq_norm`, `MRel.ptrEq_norm'` (a placement
+  exists); `observe`: `MRel.observe_norm`.
+* (vii) `ptrTruth`: `MRel.ptrTruth_norm`.
+* Choices: `MRel.commit_K` (a real commit of a `K` class to its upper
+  block), `MRel.commit_out` and `MRel.link_out` (classes outside `K`, in
+  both).
+* Placements: `LocRel.locOf_eq`, `MRel.consistent_iff`,
+  `MRel.placement_iff`; `consistent_commit` (no constraint reads a
+  choice, so none stands in the way of committing a `K` class).
 -/
 
 namespace VerifiedCC.Logic.VCG
@@ -296,7 +304,7 @@ theorem not_sameBlk {p q : Ptr} : (¬ SameBlk p q) ↔ ∀ b o₁ o₂ s₁ s₂
   · rintro h ⟨b, o₁, o₂, s₁, s₂, e₁, e₂⟩; exact h b o₁ o₂ s₁ s₂ ⟨e₁, e₂⟩
 
 /-- The address of a block pointer. -/
-theorem ptrAddr_blk {m : Mem} {b : BlockId} {o : Nat} {s : PtrSub} {a : Nat} (h : m.ptrAddr (.blk b o s) = some a) :
+theorem ptrAddr_blk_off {m : Mem} {b : BlockId} {o : Nat} {s : PtrSub} {a : Nat} (h : m.ptrAddr (.blk b o s) = some a) :
     ∃ ab, ∀ o' s', m.ptrAddr (.blk b o' s') = some (ab + o') := by
   simp only [Mem.ptrAddr] at h ⊢
   split at h
@@ -335,7 +343,7 @@ theorem NRel.ptrEq (h : MRel K M V) (hpl : ∀ pl, Placement M pl ↔ Placement 
     · obtain ⟨b, o₁, o₂, s₁, s₂, e₁, e₂⟩ := hs
       subst e₁; subst e₂
       rw [hap] at ha₁; rw [haq] at ha₂
-      obtain ⟨ab, hab⟩ := ptrAddr_blk ha₁
+      obtain ⟨ab, hab⟩ := ptrAddr_blk_off ha₁
       rw [hab] at ha₁ ha₂; cases ha₁; cases ha₂
       refine hsb b o₁ o₂ s₁ s₂ rfl rfl ((hlp.mp hl₁)) ?_
       rw [Bool.eq_iff_iff]; simp
@@ -409,7 +417,7 @@ theorem NRel.ptrEq' (h : MRel K M V) (hpl : ∀ pl, Placement M pl ↔ Placement
           | none => exact absurd (.inr e) hna
           | some a => exact ⟨a, rfl⟩
         rw [hap] at h₁; rw [haq] at h₂
-        obtain ⟨ab, hab⟩ := ptrAddr_blk h₁
+        obtain ⟨ab, hab⟩ := ptrAddr_blk_off h₁
         have e₁ := (hab o₁ s₁).symm.trans h₁; have e₂ := (hab o₂ s₂).symm.trans h₂
         cases e₁; cases e₂
         have := Mem.PtrEq.known hl₁ hl₂ hnb (hap.trans (hab o₁ s₁)) (haq.trans (hab o₂ s₂))
@@ -927,6 +935,79 @@ theorem MRel.sameObj_norm' (h : MRel K M V) {p pv q qv : Ptr} (hp : PRel K M p p
           ((h.isLiveObject _).mp hl)
       · cases hc
     · cases hc
+
+/-! ### (vi) `observe`, and placements -/
+
+/-- **(vi), the observation**: recording related outcomes keeps the
+relation. -/
+theorem MRel.observe (h : MRel K M V) {p pv q qv : Ptr} (hp : NRel K M p pv) (hq : NRel K M q qv) (r : Bool) :
+    MRel K (M.observe p q r) (V.observe pv qv r) where
+  blocks := h.blocks
+  choiceK := h.choiceK
+  choice := h.choice
+  cons := .cons ⟨hp.loc, hq.loc, rfl⟩ h.cons
+  fresh := h.fresh
+  rest := by
+    have e := congrArg (fun X : Mem => ({ X with constraints := ⟨p.loc, q.loc, r⟩ :: M.constraints } : Mem)) h.rest
+    simpa [Mem.observe] using e
+
+/-- **(vi), as `Red.ptrEq` records it**. -/
+theorem MRel.observe_norm (h : MRel K M V) {p pv q qv : Ptr} (hp : PRel K M p pv) (hq : PRel K M q qv)
+    {r' : Bool} (hv : V.PtrEq (V.norm pv) (V.norm qv) r') (r : Bool) :
+    MRel K (M.observe (M.norm p) (M.norm q) r) (V.observe (V.norm pv) (V.norm qv) r) :=
+  h.observe (h.norm_rel hp (ptrEq_live hv).1) (h.norm_rel hq (ptrEq_live hv).2) r
+
+/-- **Related locations are placed alike**: `locOf` reads an ambiguity
+as its upper block's start. -/
+theorem LocRel.locOf_eq {l lv : Loc} (h : LocRel l lv) (pl : BlockId → Nat) : locOf pl l = locOf pl lv := by
+  rcases h with rfl | ⟨b₁, b₂, i, rfl, rfl⟩
+  · rfl
+  · simp [Mem.locOf]
+
+theorem ConsRel.forall_iff {cs csv : List PlaceCon} (h : ConsRel cs csv) (pl : BlockId → Nat) :
+    (∀ c ∈ cs, decide (locOf pl c.p = locOf pl c.q) = c.eq) ↔
+      (∀ c ∈ csv, decide (locOf pl c.p = locOf pl c.q) = c.eq) := by
+  induction h with
+  | nil => simp
+  | cons hc _ ih =>
+    obtain ⟨h₁, h₂, h₃⟩ := hc
+    simp only [List.mem_cons, forall_eq_or_imp, h₁.locOf_eq, h₂.locOf_eq, h₃]
+    exact and_congr Iff.rfl ih
+
+theorem MRel.consistent_iff (h : MRel K M V) (pl : BlockId → Nat) : Consistent M pl ↔ Consistent V pl := by
+  constructor
+  · rintro ⟨h1, h2, h3⟩
+    refine ⟨fun b blkv hb => ?_, fun b b' blkv blkv' hne hb hb' ho ho' => ?_, (h.cons.forall_iff pl).mp h3⟩
+    · obtain ⟨blk, cs, hb₁, rfl, -⟩ := h.blocks_some' hb; exact h1 b blk hb₁
+    · obtain ⟨blk, cs, hb₁, rfl, -⟩ := h.blocks_some' hb
+      obtain ⟨blk', cs', hb₂, rfl, -⟩ := h.blocks_some' hb'
+      exact h2 b b' blk blk' hne hb₁ hb₂ ho ho'
+  · rintro ⟨h1, h2, h3⟩
+    refine ⟨fun b blk hb => ?_, fun b b' blk blk' hne hb hb' ho ho' => ?_, (h.cons.forall_iff pl).mpr h3⟩
+    · obtain ⟨cs, hv, -⟩ := h.blocks_some hb; have := h1 b _ hv; exact this
+    · obtain ⟨cs, hv, -⟩ := h.blocks_some hb
+      obtain ⟨cs', hv', -⟩ := h.blocks_some hb'
+      have := h2 b b' _ _ hne hv hv' ho ho'; exact this
+
+theorem MRel.bounded_iff (h : MRel K M V) (pl : BlockId → Nat) : Bounded M pl ↔ Bounded V pl := by
+  constructor
+  · intro hb b blkv hv
+    obtain ⟨blk, cs, hb₁, rfl, -⟩ := h.blocks_some' hv; exact hb b blk hb₁
+  · intro hb b blk hm
+    obtain ⟨cs, hv, -⟩ := h.blocks_some hm; have := hb b _ hv; exact this
+
+/-- **Placements of a real memory are its view's** (the premise `hpl` of
+the access and comparison lemmas). -/
+theorem MRel.placement_iff (h : MRel K M V) (pl : BlockId → Nat) : Placement M pl ↔ Placement V pl := by
+  unfold Mem.Placement
+  simp only [h.consistent_iff, h.bounded_iff]
+
+/-- A commit leaves placements as they were: no constraint reads a
+choice, so none stands in the way of committing a class of `K`. -/
+theorem consistent_commit (m : Mem) (p : Ptr) (c : Bool) (pl : BlockId → Nat) :
+    Consistent (m.commit p c) pl ↔ Consistent m pl := by
+  obtain ⟨f, e⟩ := commit_eta m p c
+  rw [e]; rfl
 
 end
 
