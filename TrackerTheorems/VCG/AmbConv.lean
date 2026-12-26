@@ -18,7 +18,7 @@ namespace VerifiedCC.Logic.VCG
 open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Sem VerifiedCC.Logic LeanCFrontend LeanCFrontend.Ast
 
 section
-variable {K : List Nat} {M V : Mem}
+variable {K : KG} {M V : Mem}
 
 /-! ### Values -/
 
@@ -48,7 +48,7 @@ theorem vrel_ptr' {pv : Ptr} {v : Val} (h : VRel K M v (.ptr pv)) : ∃ p, v = .
   · cases e; exact ⟨_, rfl, hq⟩
 
 theorem vrel_addr_self (a : BitVec 64) : VRel K M (.ptr (.addr a)) (.ptr (.addr a)) :=
-  .inr ⟨_, _, rfl, rfl, .inl ⟨rfl, notK_addr a⟩⟩
+  .inr ⟨_, _, rfl, rfl, .inl ⟨rfl, notK_addr a, pairOK_addr a⟩⟩
 
 theorem prel_addr {a : BitVec 64} {pv : Ptr} (h : PRel K M (.addr a) pv) : pv = .addr a := by
   rcases h with ⟨rfl, -⟩ | ⟨_, _, _, _, e, -⟩
@@ -56,8 +56,9 @@ theorem prel_addr {a : BitVec 64} {pv : Ptr} (h : PRel K M (.addr a) pv) : pv = 
   · cases e
 
 theorem prel_addr' {a : BitVec 64} {p : Ptr} (h : PRel K M p (.addr a)) : p = .addr a := by
-  rcases h with ⟨rfl, -⟩ | ⟨_, _, _, _, -, -, -, e⟩
+  rcases h with ⟨rfl, -⟩ | ⟨_, _, _, _, rfl, -, -, -, e | e⟩
   · rfl
+  · cases e
   · cases e
 
 /-- A `nullptr_t` value is the view's. -/
@@ -109,7 +110,7 @@ theorem ERel.done {e ev : RExpr} (h : ERel K M e ev) : ev.done = e.done := by
 /-- A value against the view's, as `ERel` relates them: related, or
 held bytes (`ERel.held`). -/
 theorem erel_val {v vv : Val} {fp fp' : Footprint} (h : ERel K M (.val v fp) (.val vv fp')) :
-    fp' = fp ∧ (VRel K M v vv ∨ ∃ bs bsv, v = .agg bs ∧ vv = .agg bsv ∧ StoreBytes K M bs bsv) := by
+    fp' = fp ∧ (VRel K M v vv ∨ ∃ bs bsv, v = .agg bs ∧ vv = .agg bsv ∧ HeldRel K M bs bsv) := by
   cases h with
   | val _ hv => exact ⟨rfl, .inl hv⟩
   | held _ hs => exact ⟨rfl, .inr ⟨_, _, rfl, rfl, hs⟩⟩
@@ -233,7 +234,7 @@ end
 /-! ### Value conversions -/
 
 section
-variable {K : List Nat} {M V : Mem}
+variable {K : KG} {M V : Mem}
 
 theorem Adj.aliveB₂ {b₁ b₂ : BlockId} (h : Adj M b₁ b₂) : M.aliveB b₂ = true := by
   obtain ⟨-, blk₁, blk₂, a₁, -, h₂, -, -, -, -, hl, -⟩ := h
@@ -250,9 +251,9 @@ theorem Adj.pl {b₁ b₂ : BlockId} (h : Adj M b₁ b₂) {pl : BlockId → Nat
 /-- **Related pointers have the same truth value.** -/
 theorem MRel.ptrTruth_eq (h : MRel K M V) {p pv : Ptr} (hp : PRel K M p pv) :
     V.ptrTruth (V.norm pv) = M.ptrTruth (M.norm p) := by
-  rcases h.norm_cases hp with e | ⟨b₁, b₂, i, s, rfl, hadj, rfl, -, ⟨-, -, e⟩ | ⟨e₂, -⟩⟩
+  rcases h.norm_cases hp with e | ⟨b₁, b₂, i, s, rfl, hadj, -, hvn, -, ⟨-, -, e⟩ | ⟨e₂, -⟩⟩
   · rw [e]; cases V.norm pv <;> simp [Mem.ptrTruth, h.aliveB]
-  · rw [e]; simp [Mem.norm, Mem.ptrTruth, h.aliveB]
+  · rw [e, hvn]; simp [Mem.ptrTruth, h.aliveB]
   · rw [hadj.aliveB₂] at e₂; cases e₂
 
 theorem truth_eq (h : MRel K M V) {v vv : Val} (hv : VRel K M v vv) : truth V vv = truth M v := by
@@ -264,14 +265,12 @@ theorem truth_eq (h : MRel K M V) {v vv : Val} (hv : VRel K M v vv) : truth V vv
 theorem MRel.aligned_norm (h : MRel K M V) {p pv : Ptr} (hp : PRel K M p pv) (al : Nat) :
     Aligned M (M.norm p) al ↔ Aligned V (V.norm pv) al := by
   have hpl := h.placement_iff
-  rcases h.norm_cases hp with e | ⟨b₁, b₂, i, s, rfl, hadj, rfl, -, ⟨-, -, e⟩ | ⟨-, e⟩⟩
+  rcases h.norm_cases hp with e | ⟨b₁, b₂, i, s, rfl, hadj, -, ev, -, ⟨-, -, e⟩ | ⟨-, e⟩⟩
   · rw [e]; exact aligned_iff hpl
-  · have ev : V.norm (.blk b₂ 0 s) = .blk b₂ 0 s := rfl
-    rw [e, ev]
+  · rw [e, ev]
     exact ⟨fun H pl hP => by simpa [locOf] using H pl ((hpl pl).mpr hP),
       fun H pl hP => by simpa [locOf] using H pl ((hpl pl).mp hP)⟩
-  · have ev : V.norm (.blk b₂ 0 s) = .blk b₂ 0 s := rfl
-    rw [e, ev]
+  · rw [e, ev]
     refine ⟨fun H pl hP => ?_, fun H pl hP => ?_⟩
     · have := H pl ((hpl pl).mpr hP)
       simp only [Ptr.loc, locOf] at this ⊢
