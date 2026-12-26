@@ -16,14 +16,19 @@ SSA value lemma, no code change; section 2.3), and B3, compare-and-branch
 folding; section 3.3, *B3*), and M3-b and M3-c-1 (slot promotion's
 checker and its selection; section 3.3,
 *M3*), and M3-c-2's first part (the rewrite and the pass `promote`,
-which runs M3-c-1's selection and which no schedule enables yet, with the privacy of promoted slots proved and the invariant
+which runs M3-c-1's selection, with the privacy of promoted slots proved and the invariant
 of its simulation defined), and M3-c-2b-i (the invariant preserved
 along every valid tracking of the execution from a state meeting its
 premises, and every such execution tracked), and M3-c-2b-ii-1 (the
 raw rewrite's actual records move as a tracking at each matched,
 flow-sound step), and M3-c-2b-ii-2 (the raw program refines the input
 with no escape), and M3-c-2b-ii-3 (`promote` meets the pass contract,
-`Pass.Correct`, still unscheduled); the rest
+`Pass.Correct`), and M3-c-3a (`promote` keeps x86-64's checks after the
+middle end, `X64Keeps`), and M3-c-3b (`promote` the schedule's first
+pass, at every level but `-O0`, with its searches by well-founded
+recursion; its measurement goes in docs/OPTIMISATIONS.md's M3 row), and
+M3-d-1 (the selection of parameter slots, which the pass does not use
+yet); the rest
 has not (section 8). It fixes
 where an optimisation can live in the pipeline, the contract every
 optional pass meets and how it joins the chain of refinements that
@@ -649,7 +654,7 @@ emitted unit; a later PR that adds an emitted form re-proves it for
 that form.
 *As implemented (PR 1b-ii-c, 2026-12-20):* `Opt.run_refs`
 (`Proof/Opt/Schedule.lean`, from each pass's `refs` through
-`foldl_refs` and `runOn_refs`, `Proof/Opt/Pass.lean`) and `Opt.refs_middleAt` (`Proof/Opt/Post.lean`) carry the
+`foldl_refs` and `runOn_refs`, `Proof/Opt/Pass.lean`) and `Opt.refs_middleAt` (`Proof/Opt/Post.lean` then; since M3-c-3b `Proof/Opt/Schedule.lean`) carry the
 references through the passes of a level: every reference of the output
 is one of the input's (a pass may drop references, not add them). Emission's facts on the bodies
 are `Proof.Emit.BlockGood` (`Proof/Emit/TotalSource.lean`), and
@@ -1232,7 +1237,9 @@ facts (`namesOk'_of`, `unitChecks_of_lower`, over `middleAt`, from
 re-proved for the objects emitted with each unit's actual options
 (`Links.mOf o U`, over `middleAt o U`). The bridging lemma
 `Main.middleAt_totality` and `Compile.middleAt_eq` are removed: no proof
-reads the schedule beyond `schedule_correct` and `schedule_x64Keeps`.
+reads the schedule beyond `schedule_correct` and `schedule_x64Keeps`
+(and, since M3-c-3b, `schedule_header`, whose header facts the chain
+after the middle end reads apart from the passes' proofs).
 
 ### 2.5 An `Mx` pass
 
@@ -1539,9 +1546,11 @@ M2's SSA premise and `keepsSsa` obligation (section 2.3).
   defined or not. The schedule's instances (`schedule_correct`,
   `run_pre`, `run_refs`, `run_refines`) moved to `Proof/Opt/Schedule.lean`,
   which imports each pass's proof. **Its place in the global order:**
-  first, at `O1`, `O2`, `O3`, `Os` and `Og` (`Pass.levels`), so that
-  later passes see folded operands; it was the only pass when it
-  landed (compare-and-branch follows it since PR 2b-ii), and its
+  first when it landed, at `O1`, `O2`, `O3`, `Os` and `Og`
+  (`Pass.levels`), so that later passes see folded operands; it was the
+  only pass then (compare-and-branch follows it since PR 2b-ii, and
+  slot promotion precedes it since M3-c-3b, so that it folds the
+  conversions promotion adds), and its
   estimate assumes the `-O1` pipeline of that day (`Rules.opt`, no other
   pass). It folds within one expression only: the lowering puts the
   result of each arithmetic operator in its own temporary, so
@@ -1655,9 +1664,12 @@ M2's SSA premise and `keepsSsa` obligation (section 2.3).
   zero-fill and loops take both outcomes, run at `-O1` too).
   *As implemented, the pass (PR 2b-ii, 2026-12-24):* `Opt.cmpbr`
   (`Compile/Opt/CmpBranch.lean`), scheduled after constant folding
-  (`schedule = [fold, cmpbr]`: folding rewrites expressions in place and
-  never makes an assignment and a branch on it, so no later pass of the
-  schedule makes a new candidate), at every level but `-O0`. A block
+  (then `schedule = [fold, cmpbr]`: folding rewrites expressions in place
+  and never makes an assignment and a branch on it, so no earlier pass of
+  the schedule makes a new candidate; since M3-c-3b
+  `schedule = [promote, fold, cmpbr]`, promotion's added assignments
+  being temporary reads, integer conversions and pointer expressions,
+  none a comparison), at every level but `-O0`. A block
   whose last instruction is `x := cmp op a b` (`x` of type `int`) and
   whose terminator is a branch on the temporary `x` becomes the block
   without the assignment and a `branch (cmp op a b)`, when `x` is read
@@ -1702,8 +1714,9 @@ M2's SSA premise and `keepsSsa` obligation (section 2.3).
   lowered `if`,
   `while`, `&&`, unsigned `>=`, a comparison stored in a variable and a
   branch on a variable, and the levels), `Proof/Opt/PassTests.lean`
-  (fold then cmpbr reach a fixpoint: the first run's counts, and a
-  second run changes nothing), and tests/run.sh's level block
+  (at PR 2b-ii, fold then cmpbr reach a fixpoint: the first run's
+  counts, and a second run changes nothing; since M3-c-3b the same of
+  the three passes), and tests/run.sh's level block
   (`if (a < b)`: a `setl` at `-O0`; at `-O1` a `cmpl` and a `cmov` on
   its condition, with no `setcc`; both run, over signed operands across
   the sign bit, an equality and unsigned operands with the high bit
@@ -1772,7 +1785,7 @@ M2's SSA premise and `keepsSsa` obligation (section 2.3).
   M3-c's privacy and round-trip lemmas; dead private stores (M8) are
   another route to the same gain. M3-c-1 (`Compile/Opt/PromoteSel.lean`,
   with `Proof/Opt/PromoteSel.lean`'s `flow_spec` and `claims_spec`) is
-  the analysis, which M3-c-2's unscheduled rewrite runs: each traversal handles every candidate at
+  the analysis, which M3-c-2's rewrite runs (scheduled since M3-c-3b): each traversal handles every candidate at
   once (a bit per slot in `live`, `set` and `det` masks, the candidates
   from one walk of the occurrences; the flow transfer is one visit per
   block per round for all candidates, the search iterating rounds and
@@ -1937,9 +1950,149 @@ M2's SSA premise and `keepsSsa` obligation (section 2.3).
   references are among the input's (the pass adds none; a slot whose
   only reference was a replaced load may lose it), and the foreign
   references are kept; SSA construction gives `SsaInt` of a changed
-  function. The rewrite keeps the position
+  function. M3-c-3a (`Proof/Opt/PromoteX64.lean`) proves
+  `promote_x64Keeps : X64Keeps promote`, the schedule's other per-pass
+  obligation: the raw rewrite adds only `set`s, which the back end's
+  instruction checks accept, keeps the block parameters, terminators and
+  header, and names only slots the input's blocks name; SSA construction
+  of one function keeps the per-function facts of `ShapeExtra` and
+  `progExtra` (`Ssa.ssa_shapeExtra` and `ssa_progExtra` on a unit of
+  that function alone), though it may add block parameters and an entry
+  block. M3-c-3b registers `promote` in the schedule, first
+  (`Compile/Opt/Schedule.lean`: `schedule = [promote, fold, cmpbr]`, so
+  that constant folding folds the conversion of a constant a write adds,
+  `roundExpr`, and compare-and-branch, whose candidates promotion's
+  added assignments, temporary reads, integer conversions and pointer
+  expressions, never are, still runs last), at every level
+  but `-O0`. Its proofs are the schedule's (`schedule_correct`,
+  `Proof/Opt/Schedule.lean`; `schedule_x64Keeps`,
+  `Proof/Opt/X64Schedule.lean`), which import promotion's, which in
+  turn use the chain after the middle end; so the executable schedule
+  is its own module apart from the framework (`Compile/Opt/Pass.lean`),
+  the header facts of the passes' output that chain uses
+  (`Proof/Opt/Post.lean`: `header_runFunc_middle` and the `postFunc`
+  lemmas from it) come from `schedule_header`, proved from the passes'
+  definitions (`Proof/Opt/Pass.lean`), and the schedule's instances of
+  `Pre`, references and x86-64's checks (`pre_middleAt`,
+  `refs_middleAt`, `middleAt_x64`), which emission's totality and the
+  composition use, live with the schedule's proofs. The selection's two searches (the flow states and
+  the claims) terminate by well-founded recursion with no fuel (PLAN.md,
+  *No fuel and no iteration caps*): each flow round is met with the
+  states before it, so the states only fall and the sum of their
+  masks' values is the measure, and the claims only shrink, their
+  number the measure. Each claims iteration starts the flow from the
+  states before it (fewer claims give lower states) and runs claims
+  rounds in those states to stability (`claimFix`) before solving
+  again, and a function with no candidate skips the search (for the
+  compile-time cap, section 5); `selOk` checks the result whatever it
+  is, in a bounded number of non-iterative walks (the block index and
+  definition keys, the occurrences, then each block body's claim and
+  flow transfer). M3-b's standalone checker (`promotable`, which the pass does
+  not run) solves its own flow analysis, `Opt.flowSolve`, the same way,
+  its measure the number of set facts, and `flowOk` checks that. Tests: the pass tests'
+  rosters (`Proof/Opt/PassTests.lean`, a loop whose locals promote and
+  reach a fixpoint in one run), the driver's outcome rows and
+  `opt-timer`'s stages (tests/run.sh), a write of a constant whose
+  added conversion folding folds (`Proof/Opt/PassTests.lean`), and
+  tests/run.sh's middle-end outcome section (`prom_loads`: by the
+  current emitter's slot-access sequence, with every other memory
+  operand of the function either a callee-saved register's save or
+  matching reload, the stack probe, or a `(%rip)` address, a loop
+  function writes the first slot it writes, which the emitter's
+  parameter stores make its parameter's, once and two others twice
+  each at every level, and reads exactly those three slots at `-O0`
+  and at every other level only the parameter's, with the same zero-, one- and many-trip results). That
+  test reads the emitter's output shape, so any change to the
+  emitter's slot-access shape must update it. The rewrite keeps the position
   table in step (`rwPosWith`: an added `set` takes its write's
   position).
+  M3-d (parameter slots; the ruling of 2026-12-25, option (a)): a
+  parameter's slot is promoted as M3-c promotes a local, with one
+  added load, in a new entry block with no predecessor (the prologue),
+  that reads the slot into a fresh temporary and jumps to the old
+  entry; the flow takes the binding as a write of the slot made before
+  the entry, and every write is kept, as in M3-c. The prologue's load
+  is one the source does not make, so it must be effect-free and must
+  not fail wherever the source runs, and its value must be what every
+  later source load of the slot reads until a write. Pointer parameters
+  are left out of M3-d-1 and M3-d-2. Every candidate's accesses are at
+  its access type, and a parameter candidate's is its binding's IR
+  type, an integer type, so every access is at the binding's chunk; a C
+  `_Bool` lowers to the IR type `.int .b8 false`, which decodes as any
+  integer of that width, and the C intake refuses definitions with
+  `_Bool` parameters. For an integer or enumeration parameter the proof
+  sketch is:
+  1. The slot's bytes at entry are `encode (chunkOf t) v` for the
+     argument `v` (`BindParams`, through `Mem.Initialise`; with the
+     parameters' slots distinct, `Cfg.FuncOk`'s `paramsNodup`, the
+     first binding of the slot is its only one), and `v` is `.int`.
+     Every entry into a function of a `Cfg` program is one of two
+     steps: an internal call (`CallStep.internal`), which refuses an
+     indeterminate argument (`¬ v.Indet`), and a call from the
+     environment (`Step.callIn`: a callback, and the open program's
+     first call, into `main`), which converts each argument by
+     `OfAbi`, whose cases give no indeterminate value (the closed C
+     semantics' own start, `CStep.boot`, gives `main` an integer
+     `argc` and a pointer `argv`; there is no thread start in `Cfg`).
+     The named arguments bound are those after the hidden result
+     pointer (`slotArgs`); for a variadic function `VaEntry` puts the
+     rest in two fresh blocks after the binding, leaving the
+     parameters' slots as they are. At an integer chunk `encode`
+     accepts an integer, `.undef` and a `.mixed` value of the chunk's
+     size (whose bytes may be pointer fragments); the arguments'
+     determinacy rules out the last two, so the bytes are an integer's,
+     with no fragment and no `.undef`.
+  2. On such bytes the load is effect-free: `Mem.commit` changes only
+     an ambiguous pointer (the slot's address is `.blk`), and
+     `Decode`'s `int` case runs `ExposeFrags`, which on bytes with no
+     fragment is the identity (`ExposeFrags.other` throughout), with
+     `intBytes` defined, so the memory after the load is the memory
+     before and the value is `.int (intOfBytes s ints)`, a function of
+     the bytes. A `char` load (`Mem.LoadV`) has no pick on them, as no
+     byte is `.undef` (`param_load`, `param_loadV`).
+  3. The load has a step: the slot's expression evaluates to its
+     instance in the activation's slot map that `BindParams` built, live
+     from the binding until the activation returns (no `alloc` or
+     `free` of the body names a parameter candidate's slot; the
+     selection refuses one that does); the access is of the slot's
+     full size at a positive alignment dividing the declaration's
+     (M3-b's access rule, at the binding's chunk), and its `LoadOk`
+     (`NoVolHit` for a `plain` or `char` load) holds, the slot's type
+     not being volatile.
+  4. Until a write of the slot, its bytes are unchanged, so every
+     source load of it reads the prologue's value by 2; after a write,
+     M3-c's claims and flow apply unchanged. That the bytes stay
+     unchanged is M3-c's startup, ownership and privacy invariant,
+     applied to the parameter's slot, and its occurrence rule, which
+     the selection states for parameters explicitly: a parameter whose
+     slot has a surviving IR occurrence other than a candidate's load,
+     store or initialisation (its address passed out, stored or
+     compared, say) is not a candidate (tested: the selection makes no
+     candidate of an `int` parameter whose address is passed to a
+     call).
+  The added load needs no new `Opt.Start` field and no premise: its
+  facts come from `BindParams` and the two entry steps, and the later
+  loads' from M3-c's invariant. If a later entry path admits an
+  indeterminate integer argument, the parameter falls back to option
+  (b): before the prologue's load is admitted, a fact derived from
+  `BindParams` and the value classes must establish the binding's
+  determinacy, or the candidate is excluded (a `char` load of `.undef`
+  bytes picks, changing the memory); option (c), an escape in the raw
+  program's link, is not taken.
+  The parts: M3-d-1 (`Compile/Opt/PromoteSel.lean`'s `parOk`, `entrySt`
+  and the flag `pm` of `selOk`, `select` and `selection`, off in the
+  pass; `Proof/Opt/PromoteSel.lean`'s `cand_specP`, `proj_entrySt` and
+  `flow_specP`, with `cand_spec` and `flow_spec` their forms without
+  parameters, `cand_par_false`; `Proof/Opt/PromoteParam.lean`'s value
+  facts of points 1 and 2) is the selection: a parameter candidate
+  (`Cand.par`) has its bits set at the entry, so each of its loads where
+  the checked state still has `set` and `det` is replaceable; M3-d-2 is
+  the prologue's rewrite and the proof of points 1 to 4 with the
+  simulation, and also seeds the selection's entry from a
+  predecessor-free entry (now an edge back to the entry that writes one
+  parameter makes the entry check fail, and the whole choice with it);
+  M3-d-3 keeps x86-64's checks, turns `pm` on in the pass, and is
+  measured.
 * **M4**: operand stability for substitution; no slot address or
   floating temporary substituted.
 * **M5**: the executable-edge closure and per-edge values; witnesses

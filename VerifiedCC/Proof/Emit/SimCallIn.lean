@@ -36,6 +36,8 @@ set_option linter.unusedVariables false
 
 namespace VerifiedCC.Proof.Emit
 
+open scoped VerifiedCC.Backend.X64.Mx.FuncEq
+
 open VerifiedCC.Sem VerifiedCC.IR VerifiedCC.Target VerifiedCC.Target.X64 VerifiedCC.Backend.X64
   VerifiedCC.Compile
 
@@ -833,7 +835,7 @@ theorem emitSim_callIn {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hEA : Env
       rw [hsh'.2.2] at this; cases this
   obtain ⟨m', hresp, hkeep, hMA', -⟩ := hgood
   have henvsp : Mx.EnvSP E.FL E.O stk (Open.bound E.I ctl) (Bridge.Flat.heapAfter hp ops) (r + 8) :=
-    ⟨by omega, by omega, pend_callTop hpend _ hbnd⟩
+    ⟨by omega, by rw [hEA.envSlot]; omega, pend_callTop hpend _ hbnd⟩
   have hsz : (frameOf fn (E.al fn)).size = (Frame.ofFunc fn (E.al fn)).size := rfl
   have hlbl' : LblBy E.EM (some (.callIn pc.toBitVec.toNat d' E.I.base.stackLo (Open.bound E.I ctl) ops))
       [.callIn pc.toBitVec.toNat (entryArgs fn.params fn.pflt (inXs fn.params fn.pflt d' (Open.bound E.I ctl))) ops

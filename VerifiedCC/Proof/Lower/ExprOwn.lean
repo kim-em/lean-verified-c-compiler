@@ -56,15 +56,16 @@ theorem HeadOKAt.instr {fl : Bool} {k : C.RExpr} {n n' : Nat} {i : Instr} {r : O
 theorem nis_of_gr {nd ty ks} (hg : GR L a (.op nd ty ks)) (hnc : ∀ f args fty gen, nd ≠ .call f args fty gen)
     (htr : ∀ nm fe, nd ≠ .builtin .trap ⟨[]⟩ nm fe)
     (hag : ¬ AggOK L.target (L.comps a.unit) (L.enums a.unit) nd ty := by simp [AggOK])
-    (hvo : ¬ VolOK L.target (L.enums a.unit) nd ty := by simp [VolOK]) : C.NodeInSlice L.target (L.enums a.unit) nd ty :=
-  nodeOK_slice (gr_op hg).1 hnc htr hag hvo
+    (hvo : ¬ VolOK L.target (L.enums a.unit) nd ty := by simp [VolOK])
+    (hat : ¬ AtomOK L.target (L.enums a.unit) nd := by simp [AtomOK]) : C.NodeInSlice L.target (L.enums a.unit) nd ty :=
+  nodeOK_slice (gr_op hg).1 hnc htr hag hvo hat
 
 theorem rb_temp {t : Sty} {x n' : Nat} (h : x < n') : RB n' (some ⟨t, .temp ⟨x⟩⟩) :=
   fun _ hv => by cases hv; exact ReadsBelow.temp h
 
 /-- The typing of a node other than a designator or a callee. -/
-theorem srcT_expr {Y : Typed.Ctx} {nd ty c l} (h : SrcTAt Y false vo (.mk nd ty c l)) (hl : Typed.lvalue Y (.mk nd ty c l) false false vo = false)
-    (hc : Typed.callee Y (.mk nd ty c l) = false) (ha : ¬ AggSrcT Y false vo (.mk nd ty c l)) :
+theorem srcT_expr {Y : Typed.Ctx} {nd ty c l} (h : SrcTAt Y ⟨false, vo, false, false⟩ (.mk nd ty c l)) (hl : Typed.lvalue Y (.mk nd ty c l) false false vo = false)
+    (hc : Typed.callee Y (.mk nd ty c l) = false) (ha : ¬ AggSrcT Y ⟨false, vo, false, false⟩ (.mk nd ty c l)) :
     Typed.node' Y ty nd false false vo = true := by
   rcases h with h | h | h | h
   · simpa [Typed.expr] using h
@@ -72,19 +73,19 @@ theorem srcT_expr {Y : Typed.Ctx} {nd ty c l} (h : SrcTAt Y false vo (.mk nd ty 
   · rw [hc] at h; cases h
   · exact (ha h).elim
 
-theorem tr_node {Y : Typed.Ctx} {nd ty ks} (h : TRAt Y false vo (.op nd ty ks))
+theorem tr_node {Y : Typed.Ctx} {nd ty ks} (h : TRAt Y ⟨false, vo, false, false⟩ (.op nd ty ks))
     (hl : ∀ c l, Typed.lvalue Y (.mk nd ty c l) false false vo = false) (hc : ∀ c l, Typed.callee Y (.mk nd ty c l) = false)
-    (ha : ∀ c l, ¬ AggSrcT Y false vo (.mk nd ty c l) := by intro _ _; simp [AggSrcT]) :
+    (ha : ∀ c l, ¬ AggSrcT Y ⟨false, vo, false, false⟩ (.mk nd ty c l) := by intro _ _; simp [AggSrcT]) :
     Typed.node' Y ty nd false false vo = true := by
   obtain ⟨⟨c, l, hst⟩, -⟩ := tr_op h
   exact srcT_expr hst (hl c l) (hc c l) (ha c l)
 
 /-- The typing of a node with the flag: of the floats slice (`nodeF`) for
 its nodes (`fltNode`), the other typing (`node'`) otherwise. -/
-theorem tr_nodeFl {fl : Bool} {Y : Typed.Ctx} {nd ty ks} (h : TRAt Y fl vo (.op nd ty ks))
-    (hl : ∀ c l, Typed.lvalue Y (.mk nd ty c l) fl false vo = false) (hc : ∀ c l, Typed.callee Y (.mk nd ty c l) = false)
-    (ha : ∀ c l, ¬ AggSrcT Y fl vo (.mk nd ty c l) := by intro _ _; simp [AggSrcT]) :
-    (fl = true ∧ Typed.fltNode ty nd = true ∧ Typed.nodeF Y ty nd false vo = true) ∨ Typed.node' Y ty nd fl false vo = true := by
+theorem tr_nodeFl {am : Bool} {fl : Bool} {Y : Typed.Ctx} {nd ty ks} (h : TRAt Y ⟨fl, vo, false, am⟩ (.op nd ty ks))
+    (hl : ∀ c l, Typed.lvalue Y (.mk nd ty c l) fl false vo am = false) (hc : ∀ c l, Typed.callee Y (.mk nd ty c l) = false)
+    (ha : ∀ c l, ¬ AggSrcT Y ⟨fl, vo, false, am⟩ (.mk nd ty c l) := by intro _ _; simp [AggSrcT]) :
+    (fl = true ∧ Typed.fltNode ty nd = true ∧ Typed.nodeF Y ty nd false vo am = true) ∨ Typed.node' Y ty nd fl false vo am = true := by
   obtain ⟨⟨c, l, hst⟩, -⟩ := tr_op h
   rcases hst with h | h | h | h
   · cases fl
@@ -117,6 +118,28 @@ theorem head_valSet {fl : Bool} {v fp n t x n'} {e : Expr t} (he : e.eval G ρ =
       | set he' => rw [he] at he'; cases he'; exact .inl ⟨v, fp, RStar.toB .refl, valR_set hty⟩)
     (rb_temp hx') (by omega) fun h => (h ⟨_, _, .set he⟩).elim
 
+/-- A value whose `set`s are still to run (`OwnAt.valSets`): each `set`
+runs, C does not step, and the value matches the rest, or with no code
+left. -/
+theorem head_valSets {fl : Bool} {v fp n code t x n' s rest} (hs : SetsTo G ρ code t x v) (hty : TyOK t v)
+    (hw : WritesIn n n' code) (hx : x < n') (hn : n ≤ n') (hc : code = s :: rest) :
+    HeadOKAt L a X G ρ m fl (.val v fp) n s rest (some ⟨t, .temp ⟨x⟩⟩) n' := by
+  subst hc
+  cases hs with
+  | last he =>
+    have hx₀ := (hw _ List.mem_cons_self x (by simp [stWrites, Instr.dst])).1
+    exact head_valSet he hty hx₀ hx
+  | @cons _ t₁ y u _ _ _ _ e he hr =>
+    refine ⟨fun ρ' m' s' h => ?_, fun h => ((h.2.of_not_va rfl) ⟨_, _, .set he⟩).elim⟩
+    cases h with
+    | instr hi =>
+      cases hi with
+      | set he' =>
+        rw [he] at he'; cases he'
+        exact .inr ⟨_, RStar.toB .refl, by
+          simpa [flatS] using MRAt.valSets (X := X) (m := m) (fl := fl) (fp := fp) hr hty
+            (fun c hc => hw c (List.mem_cons_of_mem _ hc)) hx hn⟩
+
 /-- A conversion of an operand of a floating type, whose value is an
 integer one, has no C step. -/
 theorem conv_flt_wrongs {cf fe : Bool} {rp} {ck : ConvKind} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {w s}
@@ -147,8 +170,8 @@ section
 variable (hA : AtomR X G L a)
 include hA
 
-theorem head_unary (hE : X.P.enums = Y.P.enums) {fl : Bool} {fl₀ : Bool} (hP : StepPartsAt fl₀) {op ak e ty k n w s v n₁} (hg : GR L a (.op (.unary op ak e) ty [k]))
-    (ht : TRAt Y fl vo (.op (.unary op ak e) ty [k])) (h : MRAt X G ρ m fl k n [] (some ⟨.int w s, v⟩) n₁)
+theorem head_unary {am : Bool} (hE : X.P.enums = Y.P.enums) {fl : Bool} {fl₀ : Bool} (hP : StepPartsAt fl₀) {op ak e ty k n w s v n₁} (hg : GR L a (.op (.unary op ak e) ty [k]))
+    (ht : TRAt Y ⟨fl, vo, false, am⟩ (.op (.unary op ak e) ty [k])) (h : MRAt X G ρ m fl k n [] (some ⟨.int w s, v⟩) n₁)
     (hk : KindR ak (.int w s)) :
     HeadOKAt L a X G ρ m fl (.op (.unary op ak e) ty [k]) n
       (.instr (.set (⟨n₁⟩ : Temp (.int w s)) (.un (match (generalizing := false) op with | .neg => .neg | .bitNot => .not) v)))
@@ -159,8 +182,8 @@ theorem head_unary (hE : X.P.enums = Y.P.enums) {fl : Bool} {fl₀ : Bool} (hP :
       have h2 := step_unary (e := e) (ty := ty) hk hcu (hb.2.2 _ rfl) hi; rw [h2.1]; exact h2.2)
     (rb_temp (by omega)) (by omega) (hP.unaryStuck (nis_of_gr hg (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h)) hk hcu)
 
-theorem head_builtin (hE : X.P.enums = Y.P.enums) {fl : Bool} {b e ty k n w s v n₁ r nm fe} (hg : GR L a (.op (.builtin b ⟨[e]⟩ nm fe) ty [k]))
-    (ht : TRAt Y fl vo (.op (.builtin b ⟨[e]⟩ nm fe) ty [k])) (h : MRAt X G ρ m fl k n [] (some ⟨.int w s, v⟩) n₁)
+theorem head_builtin {am : Bool} (hE : X.P.enums = Y.P.enums) {fl : Bool} {b e ty k n w s v n₁ r nm fe} (hg : GR L a (.op (.builtin b ⟨[e]⟩ nm fe) ty [k]))
+    (ht : TRAt Y ⟨fl, vo, false, am⟩ (.op (.builtin b ⟨[e]⟩ nm fe) ty [k])) (h : MRAt X G ρ m fl k n [] (some ⟨.int w s, v⟩) n₁)
     (hb : BitOps.bitExpr? b v = some r) :
     HeadOKAt L a X G ρ m fl (.op (.builtin b ⟨[e]⟩ nm fe) ty [k]) n (.instr (.set (⟨n₁⟩ : Temp r.1) r.2)) []
       (some ⟨r.1, .temp ⟨n₁⟩⟩) (n₁ + 1) := by
@@ -170,8 +193,8 @@ theorem head_builtin (hE : X.P.enums = Y.P.enums) {fl : Bool} {b e ty k n w s v 
       have h2 := step_builtin (e := e) (ty := ty) (nm := nm) (fe := fe) hb hcu (hbd.2.2 _ rfl) hi; rw [h2.1]; exact h2.2)
     (rb_temp (by omega)) (by omega) (stuck_builtin hb hcu)
 
-theorem head_arith (hE : X.P.enums = Y.P.enums) {fl fe : Bool} {op ak x y ty ka kb n va n₁ vb n₂ r} (hg : GR L a (.op (.arith op ak x y fe) ty [ka, kb]))
-    (ht : TRAt Y fl vo (.op (.arith op ak x y fe) ty [ka, kb])) (ha : MRAt X G ρ m fl ka n [] (some va) n₁)
+theorem head_arith {am : Bool} (hE : X.P.enums = Y.P.enums) {fl fe : Bool} {op ak x y ty ka kb n va n₁ vb n₂ r} (hg : GR L a (.op (.arith op ak x y fe) ty [ka, kb]))
+    (ht : TRAt Y ⟨fl, vo, false, am⟩ (.op (.arith op ak x y fe) ty [ka, kb])) (ha : MRAt X G ρ m fl ka n [] (some va) n₁)
     (hb : MRAt X G ρ m fl kb n₁ [] (some vb) n₂) (hk : KindR ak va.1) (har : ArithR op va vb r) :
     HeadOKAt L a X G ρ m fl (.op (.arith op ak x y fe) ty [ka, kb]) n (.instr (.set (⟨n₂⟩ : Temp r.1) r.2)) []
       (some ⟨r.1, .temp ⟨n₂⟩⟩) (n₂ + 1) := by
@@ -183,9 +206,9 @@ theorem head_arith (hE : X.P.enums = Y.P.enums) {fl fe : Bool} {op ak x y ty ka 
       obtain ⟨rfl, h'⟩ := step_arith hn hk har hca hcb ((ba.2.2 _ rfl).mono bb.1) (bb.2.2 _ rfl) hi; exact CUm.of_cu h')
     (rb_temp (by omega)) (by omega) (step_arith_stuck hn hk har hca hcb)
 
-theorem head_convInt (hE : X.P.enums = Y.P.enums) {fl cf fe : Bool} {rp} {ck e ty k n w s v n₁ w' s'} (hT : X.T = L.target)
+theorem head_convInt {am : Bool} (hE : X.P.enums = Y.P.enums) {fl cf fe : Bool} {rp} {ck e ty k n w s v n₁ w' s'} (hT : X.T = L.target)
     (hck : ck = .intPromotion ∨ ck = .usualArith ∨ ck = .defaultArgPromotion ∨ ck = .assign ∨ ck = .cast)
-    (hg : GR L a (.op (.conv ck e cf fe rp) ty [k])) (ht : TRAt Y fl vo (.op (.conv ck e cf fe rp) ty [k]))
+    (hg : GR L a (.op (.conv ck e cf fe rp) ty [k])) (ht : TRAt Y ⟨fl, vo, false, am⟩ (.op (.conv ck e cf fe rp) ty [k]))
     (h : MRAt X G ρ m fl k n [] (some ⟨.int w s, v⟩) n₁) (hs : styOf? X.P.enums X.T ty.ty fl = some (.int w' s')) :
     HeadOKAt L a X G ρ m fl (.op (.conv ck e cf fe rp) ty [k]) n (.instr (.set (⟨n₁⟩ : Temp (.int w' s')) (.conv v))) []
       (some ⟨.int w' s', .temp ⟨n₁⟩⟩) (n₁ + 1) := by
@@ -236,9 +259,9 @@ theorem head_convInt (hE : X.P.enums = Y.P.enums) {fl cf fe : Bool} {rp} {ck e t
       obtain ⟨rfl, h'⟩ := step_convIntK hT.symm hck hn he hkL hs₂ hnb hcu (hb.2.2 _ rfl) hi; exact CUm.of_cu h')
     (rb_temp (by omega)) (by omega) (step_convIntK_stuck hck hn he hkL hcu)
 
-theorem head_ptrToInt (hE : X.P.enums = Y.P.enums) {fl cf fe : Bool} {rp} {e ty k n p n₁ w s} (hT : X.T = L.target)
+theorem head_ptrToInt {am : Bool} (hE : X.P.enums = Y.P.enums) {fl cf fe : Bool} {rp} {e ty k n p n₁ w s} (hT : X.T = L.target)
     (hg : GR L a (.op (.conv .pointerToInt e cf fe rp) ty [k]))
-    (ht : TRAt Y fl vo (.op (.conv .pointerToInt e cf fe rp) ty [k])) (h : MRAt X G ρ m fl k n [] (some ⟨.ptr, p⟩) n₁)
+    (ht : TRAt Y ⟨fl, vo, false, am⟩ (.op (.conv .pointerToInt e cf fe rp) ty [k])) (h : MRAt X G ρ m fl k n [] (some ⟨.ptr, p⟩) n₁)
     (hs : styOf? X.P.enums X.T ty.ty fl = some (.int w s)) :
     HeadOKAt L a X G ρ m fl (.op (.conv .pointerToInt e cf fe rp) ty [k]) n (.instr (.ptrToInt (⟨n₁⟩ : Temp (.int w s)) p)) []
       (some ⟨.int w s, .temp ⟨n₁⟩⟩) (n₁ + 1) := by
@@ -257,8 +280,8 @@ theorem head_ptrToInt (hE : X.P.enums = Y.P.enums) {fl cf fe : Bool} {rp} {e ty 
   exact HeadOKAt.instr rfl (fun ρ' m' hi => step_ptrToInt hkL hs₂ hnb hcu (hb.2.2 _ rfl) hi)
     (rb_temp (by omega)) (by omega) (step_ptrToInt_stuck hn hkL hs₂ hnb hcu)
 
-theorem head_ptrDiff (hE : X.P.enums = Y.P.enums) {fl : Bool} {x y sz ty ka kb n pa n₁ pb n₂} (hT : X.T = L.target)
-    (hg : GR L a (.op (.ptrDiff x y sz) ty [ka, kb])) (ht : TRAt Y fl vo (.op (.ptrDiff x y sz) ty [ka, kb]))
+theorem head_ptrDiff {am : Bool} (hE : X.P.enums = Y.P.enums) {fl : Bool} {x y sz ty ka kb n pa n₁ pb n₂} (hT : X.T = L.target)
+    (hg : GR L a (.op (.ptrDiff x y sz) ty [ka, kb])) (ht : TRAt Y ⟨fl, vo, false, am⟩ (.op (.ptrDiff x y sz) ty [ka, kb]))
     (ha : MRAt X G ρ m fl ka n [] (some ⟨.ptr, pa⟩) n₁) (hb : MRAt X G ρ m fl kb n₁ [] (some ⟨.ptr, pb⟩) n₂)
     (hs : styOf? X.P.enums X.T ty.ty fl = some .offset) :
     HeadOKAt L a X G ρ m fl (.op (.ptrDiff x y sz) ty [ka, kb]) n (.instr (.ptrDiff ⟨n₂⟩ pa pb sz)) []
@@ -275,9 +298,9 @@ theorem head_ptrDiff (hE : X.P.enums = Y.P.enums) {fl : Bool} {x y sz ty ka kb n
       step_ptrDiff hn hkL hs₂ hca hcb ((ba.2.2 _ rfl).mono bb.1) (bb.2.2 _ rfl) hi)
     (rb_temp (by omega)) (by omega) (step_ptrDiff_stuck hn hkL hs₂ hca hcb)
 
-theorem head_cmpPtr (hE : X.P.enums = Y.P.enums) {fl fe : Bool} {fl₀ : Bool} (hP : StepPartsAt fl₀) {op x y ty ka kb n pa n₁ pb n₂}
+theorem head_cmpPtr {am : Bool} (hE : X.P.enums = Y.P.enums) {fl fe : Bool} {fl₀ : Bool} (hP : StepPartsAt fl₀) {op x y ty ka kb n pa n₁ pb n₂}
     (hg : GR L a (.op (.cmp op .pointer x y fe) ty [ka, kb]))
-    (ht : TRAt Y fl vo (.op (.cmp op .pointer x y fe) ty [ka, kb])) (ha : MRAt X G ρ m fl ka n [] (some ⟨.ptr, pa⟩) n₁)
+    (ht : TRAt Y ⟨fl, vo, false, am⟩ (.op (.cmp op .pointer x y fe) ty [ka, kb])) (ha : MRAt X G ρ m fl ka n [] (some ⟨.ptr, pa⟩) n₁)
     (hb : MRAt X G ρ m fl kb n₁ [] (some ⟨.ptr, pb⟩) n₂) :
     HeadOKAt L a X G ρ m fl (.op (.cmp op .pointer x y fe) ty [ka, kb]) n (.instr (.ptrCmp ⟨n₂⟩ (cmpOf op) pa pb)) []
       (some ⟨.cint, .temp ⟨n₂⟩⟩) (n₂ + 1) := by
@@ -313,8 +336,8 @@ theorem cmp_nonInt_wrongs {fe : Bool} {op ck x y ty ka kb w s} {ea eb : Expr (.i
     (rename_i hi; exact absurd (List.mem_of_getElem? hi) (by simp)) |
     (cases xv <;> cases yv <;> (try cases ‹C.FFmt›) <;> simp_all [TyOK, C.fltCmp])
 
-theorem head_cmpInt (hE : X.P.enums = Y.P.enums) {fl fe : Bool} {fl₀ : Bool} (hP : StepPartsAt fl₀) {op ck x y ty ka kb n w s ea n₁ eb n₂} (hck : ck ≠ .pointer)
-    (hg : GR L a (.op (.cmp op ck x y fe) ty [ka, kb])) (ht : TRAt Y fl vo (.op (.cmp op ck x y fe) ty [ka, kb]))
+theorem head_cmpInt {am : Bool} (hE : X.P.enums = Y.P.enums) {fl fe : Bool} {fl₀ : Bool} (hP : StepPartsAt fl₀) {op ck x y ty ka kb n w s ea n₁ eb n₂} (hck : ck ≠ .pointer)
+    (hg : GR L a (.op (.cmp op ck x y fe) ty [ka, kb])) (ht : TRAt Y ⟨fl, vo, false, am⟩ (.op (.cmp op ck x y fe) ty [ka, kb]))
     (ha : MRAt X G ρ m fl ka n [] (some ⟨.int w s, ea⟩) n₁) (hb : MRAt X G ρ m fl kb n₁ [] (some ⟨.int w s, eb⟩) n₂) :
     HeadOKAt L a X G ρ m fl (.op (.cmp op ck x y fe) ty [ka, kb]) n
       (.instr (.set (⟨n₂⟩ : Temp .cint) (.cmp (cmpOf op) ea eb))) [] (some ⟨.cint, .temp ⟨n₂⟩⟩) (n₂ + 1) := by
@@ -438,10 +461,10 @@ section
 variable (hA : AtomR X G L a)
 include hA
 
-theorem head_load (hE : X.P.enums = Y.P.enums) {fl cf fe : Bool} {rp} {fl₀ : Bool} (hP : StepPartsAt fl₀) {e ty k n p n₁ t al} (hT : X.T = L.target)
+theorem head_load {am : Bool} (hE : X.P.enums = Y.P.enums) {fl cf fe : Bool} {rp} {fl₀ : Bool} (hP : StepPartsAt fl₀) {e ty k n p n₁ t al} (hT : X.T = L.target)
     (hT' : L.target = Target.x86_64_linux) (hw : C.MInv m) (hpos : ObjPos m)
     (hnv : VolAccAt L a (.op (.conv .lvalue e cf fe rp) ty [k]) m) (hg : GR L a (.op (.conv .lvalue e cf fe rp) ty [k]))
-    (ht : TRAt Y fl vo (.op (.conv .lvalue e cf fe rp) ty [k]))
+    (ht : TRAt Y ⟨fl, vo, false, am⟩ (.op (.conv .lvalue e cf fe rp) ty [k]))
     (hl : MLAt X G ρ m fl k n [] p n₁) (hs : styOf? X.P.enums X.T ty.ty fl = some t) (hal : C.alignOf X.T X.P.enums e.ty.ty = some al)
     (hnv' : e.ty.quals.volatile = false) (hen : convKind X e cf = .entry → ∃ s, p = .slot s)
     (hvp : ∀ p ∈ a.body.params.toList, p.var.type.quals.volatile = true →
@@ -451,7 +474,7 @@ theorem head_load (hE : X.P.enums = Y.P.enums) {fl cf fe : Bool} {rp} {fl₀ : B
   rw [← hA.enums] at hal
   have hcu := MLAt.catchUp (m := m) hA hE hl rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
   have hb := MLAt.bounds hl
-  have hna : ∀ c l, ¬ AggSrcT Y fl vo (.mk (.conv .lvalue e cf fe rp) ty c l) := by
+  have hna : ∀ c l, ¬ AggSrcT Y ⟨fl, vo, false, am⟩ (.mk (.conv .lvalue e cf fe rp) ty c l) := by
     rintro _ _ ⟨_, _, _, _, _, _, _, k', he, hk', -⟩
     simp only [Ast.Expr.mk.injEq] at he
     rw [← he.2.1] at hk'; exact styOf?_noComp hs k' hk'
@@ -521,9 +544,9 @@ theorem head_load (hE : X.P.enums = Y.P.enums) {fl cf fe : Bool} {rp} {fl₀ : B
   · exact HeadOKAt.instr rfl (fun ρ' m' hi => step_loadFn hv hacc' hcu hb.2.2 hi) (rb_temp (by omega)) (by omega)
       (fun h => hP.loadStuck hv hacc' (.inr (.inr ⟨rfl, rfl⟩)) hcu h hner hnv)
 
-theorem head_assign (hE : X.P.enums = Y.P.enums) {fl : Bool} {fl₀ : Bool} (hP : StepPartsAt fl₀) {lv rv ty kl kr n p n₁ t v n₂ al} (hT : X.T = L.target)
+theorem head_assign {am : Bool} (hE : X.P.enums = Y.P.enums) {fl : Bool} {fl₀ : Bool} (hP : StepPartsAt fl₀) {lv rv ty kl kr n p n₁ t v n₂ al} (hT : X.T = L.target)
     (hT' : L.target = Target.x86_64_linux) (hnv : VolAccAt L a (.op (.assign lv rv) ty [kl, kr]) m)
-    (hg : GR L a (.op (.assign lv rv) ty [kl, kr])) (ht : TRAt Y fl vo (.op (.assign lv rv) ty [kl, kr]))
+    (hg : GR L a (.op (.assign lv rv) ty [kl, kr])) (ht : TRAt Y ⟨fl, vo, false, am⟩ (.op (.assign lv rv) ty [kl, kr]))
     (hl : MLAt X G ρ m fl kl n [] p n₁) (hs : styOf? X.P.enums X.T lv.ty.ty fl = some t)
     (hr : MRAt X G ρ m fl kr n₁ [] (some ⟨t, v⟩) n₂) (hal : C.alignOf X.T X.P.enums lv.ty.ty = some al)
     (hnv' : lv.ty.quals.volatile = false) :
@@ -600,9 +623,9 @@ theorem qIsPtr_objAt {es : Array EnumInfo} {ty : QualType} (h : Typed.qIsPtr es 
 
 /-- **An integer to pointer conversion** (admitted since #440 PR 3b): the
 lowered `intToPtr` is C's `Conv.intToPtr`, to a pointer to an object type. -/
-theorem head_intToPtr (hE : X.P.enums = Y.P.enums) {fl cf fe : Bool} {rp} {fl₀ : Bool} (hP : StepPartsAt fl₀) {e ty k n w s v n₁}
+theorem head_intToPtr {am : Bool} (hE : X.P.enums = Y.P.enums) {fl cf fe : Bool} {rp} {fl₀ : Bool} (hP : StepPartsAt fl₀) {e ty k n w s v n₁}
     (hg : GR L a (.op (.conv .intToPointer e cf fe rp) ty [k]))
-    (ht : TRAt Y fl vo (.op (.conv .intToPointer e cf fe rp) ty [k])) (h : MRAt X G ρ m fl k n [] (some ⟨.int w s, v⟩) n₁) :
+    (ht : TRAt Y ⟨fl, vo, false, am⟩ (.op (.conv .intToPointer e cf fe rp) ty [k])) (h : MRAt X G ρ m fl k n [] (some ⟨.int w s, v⟩) n₁) :
     HeadOKAt L a X G ρ m fl (.op (.conv .intToPointer e cf fe rp) ty [k]) n (.instr (.intToPtr ⟨n₁⟩ v)) []
       (some ⟨.ptr, .temp ⟨n₁⟩⟩) (n₁ + 1) := by
   have hcu := MRAt.catchUp (m := m) hA hE h rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
@@ -619,9 +642,9 @@ end
 
 /-! ### Heads proved apart, and calls -/
 
-theorem head_steps {fl : Bool}
+theorem head_steps {am : Bool} {fl : Bool}
     {H : ECtx → Cfg.Ctx → Cfg.Temps → C.Mem → C.RExpr → Nat → List St → Option AExpr → Nat → Prop}
-    (hH : HeadStepsAt fl H) {k n s rest r n'} (hN : NodeEnv X G L a k m) (hE : X.P.enums = Y.P.enums) (hg : GR L a k) (ht : TRAt Y fl vo k)
+    (hH : HeadStepsAt fl H) {k n s rest r n'} (hN : NodeEnv X G L a k m) (hE : X.P.enums = Y.P.enums) (hg : GR L a k) (ht : TRAt Y ⟨fl, vo, false, am⟩ k)
     (h : H X G ρ m k n (s :: rest) r n') : HeadOKAt L a X G ρ m fl k n s rest r n' :=
   hH hN hE hg ht h
 

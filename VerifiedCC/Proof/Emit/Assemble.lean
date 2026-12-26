@@ -71,6 +71,8 @@ set_option linter.unusedVariables false
 
 namespace VerifiedCC.Proof.Emit
 
+open scoped VerifiedCC.Backend.X64.Mx.FuncEq
+
 variable {prof : VerifiedCC.Target.Link.Profile}
 
 open VerifiedCC.Sem VerifiedCC.IR VerifiedCC.Target VerifiedCC.Target.X64 VerifiedCC.Backend.X64
@@ -116,7 +118,8 @@ def CallBodySim (E : ECtx) : Prop :=
 /-- **Every body position simulates** (`BodySim`): the instructions
 (`simAt_instr_bodyM`), the calls, and the terminators. -/
 theorem bodySim_of {E : ECtx} (hP : Placed E) (hI : TermInv E) (hT : TrampPlaced E) (hN : SlotsNodup E)
-    (hSW : StoreWritable E) (hlo : E.FL.stackLo = E.I.base.stackLo) (hC : CallBodySim E) : BodySim E := by
+    (hSW : StoreWritable E) (hlo : E.FL.stackLo = E.I.base.stackLo) (hflt : E.FL.prof.flt = .x86_64)
+    (hC : CallBodySim E) : BodySim E := by
   intro s ctl h a code term stk m l b k hb hcode hterm hk hhp hdf hMA hi hbody
   subst hcode hterm
   cases hd : b.body.drop k with
@@ -131,7 +134,7 @@ theorem bodySim_of {E : ECtx} (hP : Placed E) (hI : TermInv E) (hT : TrampPlaced
   | cons i is =>
     by_cases hcall : (∃ f args ret, i = .call f args ret) ∨ ∃ g args ret, i = .callInd g args ret
     · exact hC s ctl h a i is _ stk m l b k hcall hb hd rfl hhp hdf hMA hi hbody
-    · refine (simAt_instr_bodyM hP hN hSW (fun f args ret he => hcall (.inl ⟨f, args, ret, he⟩))
+    · refine (simAt_instr_bodyM hP hN hSW hflt (fun f args ret he => hcall (.inl ⟨f, args, ret, he⟩))
         (fun g args ret he => hcall (.inr ⟨g, args, ret, he⟩)) hhp hdf hMA hb hd rfl hbody hi.2).toI
 
 /-- **`CallBodySim` from the calls' lemmas** (`simAt_call_body`,
@@ -158,7 +161,7 @@ structure EmitHyps (E : ECtx) : Prop where
 
 theorem EmitHyps.entryCont {E : ECtx} (hP : Placed E) (H : EmitHyps E) : EntryCont E :=
   entryCont_of_body hP H.term H.paramsFit H.shape
-    (bodySim_of hP H.term H.tramp H.slots H.store H.envAgree.stackLo H.callBody)
+    (bodySim_of hP H.term H.tramp H.slots H.store H.envAgree.stackLo H.envAgree.flt H.callBody)
 
 /-- **Any position** of a body: `BodySim` there, `EntryCont` at an entry,
 after a call or after a volatile load's access. -/
@@ -168,7 +171,7 @@ theorem simAt_match {E : ECtx} (hP : Placed E) (H : EmitHyps E) :
   intro s ctl h a code term stk m hi hm
   obtain ⟨hhp, hdf, hMA, l, b, k, hb, hcode, hterm, hk, hpos⟩ := hm
   rcases hpos with hbody | hec
-  · exact bodySim_of hP H.term H.tramp H.slots H.store H.envAgree.stackLo H.callBody
+  · exact bodySim_of hP H.term H.tramp H.slots H.store H.envAgree.stackLo H.envAgree.flt H.callBody
       s ctl h a code term stk m l b k hb hcode hterm hk hhp hdf hMA hi hbody
   · exact H.entryCont hP s ctl h a code term stk m l b k hb hterm hcode hk hhp hdf hMA hi hec
 

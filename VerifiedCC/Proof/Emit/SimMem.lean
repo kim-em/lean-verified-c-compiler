@@ -1416,7 +1416,7 @@ theorem simAt_atomMem {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hSW : Stor
     rw [hpA, kw_bytes]; exact readBytes_agree hmem hRl hrl
   have hv : i.isVol = false := isVol_of_exec hex
   obtain ⟨post, hpl, hrun⟩ := placed_from hP hu hf hb henv k
-  rw [hdrop, bodyFrom_cons_of _ hv, List.append_assoc, List.append_assoc, sized_append] at hpl hrun
+  rw [hdrop, bodyFrom_cons_of _ (atPos_false hv (isLoop_of_instr_ne hne)), List.append_assoc, List.append_assoc, sized_append] at hpl hrun
   have hS := spans_of_instrs hP.good hpl.append.1 hrun.append.1 (sized_allI hall)
   have hne' : ∃ c i', (sized ((ectxOf E a.unit (fidx E a) a.fn).instr i))[0]? = some c ∧
       c.directive = .instr i' := by
@@ -1436,7 +1436,7 @@ theorem simAt_atomMem {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hSW : Stor
       m1.dmem = Mem.storeInt s.data.dmem (BitVec.ofNat 64 p) (kw w).bytes (((V bs).truncate (kw w).bits).toInt) ∧
       Post bs m1 e)
     (hw _ _ bs hlen hS hA hrd hW (by rw [hpA, kw_bytes]; exact natAv_ord fun i hi => (hRo i hi).1) fun _ h => h)
-    fun e ⟨m1, hke, hdfe, hme, hpost⟩ => ⟨_, Plus.step (l := none) (Mx.Step.exec (by rw [heq]; exact hex))
+    fun e ⟨m1, hke, hdfe, hme, hpost⟩ => ⟨_, Plus.step (l := none) (Mx.Step.exec (by rw [heq]; exact hex) hna)
       (Star.refl _), hfin bs m1 e _ hlen hpost (store_inv hP hN hhp hdf hmem hbody (fun i hi => (hRro i hi).1)
         hend hke hdfe hme).2⟩
 

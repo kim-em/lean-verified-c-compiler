@@ -224,7 +224,10 @@ inductive Instr where
   semantics they are ordinary, silent accesses (`exec`). Emission
   (`SCtx.instr`) gives `aload` `mov`'s sequence and each other form
   `X86Asm.Atomic`'s directives (docs/design/CONCURRENCY.md 7.1), and
-  selection (PR A4) chooses how rules produce them. An atomic load, `dst := *a` at
+  selection's fixed rules (PR A4; `Rules.aloadRule`, `astoreRule`,
+  `armwRule`, `afenceRule`) produce `aload`, `astore`, `axchg`, `axadd`
+  and, at `seq_cst`, `afence`; no rule produces `alock` yet. An atomic
+  load, `dst := *a` at
   width `w`, zero-extended: `mov`'s meaning (one load of exactly
   `w.bytes` bytes, at every order). -/
   | aload (w : Bits) (dst : VReg) (a : Addr)
@@ -246,6 +249,15 @@ inductive Instr where
   operation whose old value is used has no form (the `cmpxchg` loop,
   ATOMICS.md's PR A7). -/
   | alock (op : LockOp) (w : Bits) (a : Addr) (src : VReg)
+  /-- An atomic fetch-and-op by a `cmpxchg` loop (PR A7; for the bitwise
+  operations, which have no fetching locked instruction): with the
+  address, `src`'s value `y` and the old word `old` read first, `*a :=
+  old op y` at width `w`, wrapping, in one access (under the sequential
+  semantics the loop's first `lock cmpxchg` succeeds), then `dst := old`.
+  The emitted code also loads the object first (its `mov`); a hit of
+  that load is ledger 233's (docs/design/ATOMICS.md, A7), and `aexec`
+  has no case for this form yet. -/
+  | aloop (op : LockOp) (w : Bits) (dst : VReg) (a : Addr) (src : VReg)
   /-- A sequentially consistent fence (`mfence`): nothing, under the
   sequential semantics. Weaker fences need no instruction on x86-64
   (x86-TSO) and have no `Mx` code. -/
@@ -274,15 +286,26 @@ def Instr.retReg (ret : Option (Bits × Bool × Option VReg)) : Option (Bits × 
 def Instr.retFlt (ret : Option (Bits × Bool × Option VReg)) : Bool := ret.any (·.2.1)
 
 /-- Is the instruction an atomic operation (`aload`, `astore`, `axchg`,
-`axadd`, `alock`, `afence`; docs/design/ATOMICS.md)? -/
+`axadd`, `alock`, `aloop`, `afence`; docs/design/ATOMICS.md)? -/
 def Instr.isAtomic : Instr → Bool
-  | .aload .. | .astore .. | .axchg .. | .axadd .. | .alock .. | .afence => true
+  | .aload .. | .astore .. | .axchg .. | .axadd .. | .alock .. | .aloop .. | .afence => true
+  | _ => false
+
+/-- Is the instruction a `cmpxchg`-loop read-modify-write (`aloop`,
+PR A7), which emission refuses for now (`Emit.NoDynForms`)? -/
+def Instr.isLoop : Instr → Bool
+  | .aloop .. => true
   | _ => false
 
 /-- Is the instruction a volatile access (`vload`, `vstore`)? -/
 def Instr.isVol : Instr → Bool
   | .vload .. | .vstore .. => true
   | _ => false
+
+/-- Has the instruction its code at its position only (`SCtx.instrAt`:
+a volatile access, with its access's label; an `aloop`, with its
+loop's retry and exit labels)? -/
+def Instr.atPos (i : Instr) : Bool := i.isVol || i.isLoop
 
 /-- Is the instruction one of the dynamic stack's (`dynAlloc`, `alloca`,
 `release`; docs/design/VLA.md section 4.5)? -/
@@ -321,6 +344,12 @@ structure Func where
   sig : Sig
   /-- The function's slots, as in `Cfg` (selection keeps them). -/
   slots : List SlotDecl
+  /-- The tables interpreting the slots' types, as `Cfg.Func.tables`
+  (selection keeps them): with the slots, they give the frame's volatile
+  bytes (`Bridge.slotVolB`), at which an atomic access hits
+  (`Mx.volByte`, docs/design/ATOMICS.md, A4). No other part of
+  the semantics reads them. -/
+  tables : ObjTables := {}
   /-- The virtual registers receiving the arguments, with their widths. -/
   params : List (Bits × VReg)
   entry : Label
@@ -345,7 +374,7 @@ structure Func where
   area (`Frame.callsOut`), where a variadic callee of the units has its
   overflow area. -/
   callsVa : Bool := false
-  deriving DecidableEq, Repr
+  deriving Repr
 
 /-- **`f` makes a dynamic allocation** (`dynAlloc` or `alloca`;
 docs/design/VLA.md section 4.5): the classifier the dynamic frame's
@@ -369,6 +398,38 @@ def Func.posMisaligned (f : Func) : Option Label :=
 
 /-- The function without its positions. -/
 def Func.erasePos (f : Func) : Func := { f with pos := [], declPos := none }
+
+/-- Two functions are the same but for their slots' type tables
+(`tables`, whose target holds functions, so that equality of functions
+is not computably decidable): then they are equal but for their tables
+(`Func.sameCode_eq`). The compiler compares functions by it (`placeFrom`,
+whose placement does not read the tables). -/
+def Func.sameCode (f g : Func) : Bool :=
+  decide (f.name = g.name) && decide (f.sig = g.sig) && decide (f.slots = g.slots) &&
+    decide (f.params = g.params) && decide (f.entry = g.entry) &&
+    withPtrEq f.blocks g.blocks (fun _ => decide (f.blocks = g.blocks)) (fun h => by simp [h]) &&
+    withPtrEq f.pos g.pos (fun _ => decide (f.pos = g.pos)) (fun h => by simp [h]) && decide (f.declPos = g.declPos) && decide (f.va = g.va) &&
+    decide (f.callsVa = g.callsVa)
+
+theorem Func.sameCode_refl (f : Func) : f.sameCode f = true := by simp [Func.sameCode, withPtrEq]
+
+theorem Func.sameCode_eq {f g : Func} (h : f.sameCode g = true) : g = { f with tables := g.tables } := by
+  cases f; cases g
+  simp only [Func.sameCode, withPtrEq, Bool.and_eq_true, decide_eq_true_eq] at h
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩, h8⟩, h9⟩, h10⟩ := h
+  subst h1 h2 h3 h4 h5 h6 h7 h8 h9 h10
+  rfl
+
+namespace FuncEq
+
+/-- Equality of functions, classically: proofs index a unit's functions
+by it (`List.idxOf`). It is not computable (`tables`) and is scoped
+(`open scoped Mx.FuncEq`, used only by proofs), so no compiled definition
+picks it up; the compiler compares functions with `Func.sameCode`. -/
+noncomputable scoped instance classicalDecEq : DecidableEq Func :=
+  fun _ _ => Classical.propDecidable _
+
+end FuncEq
 
 /-- `pos` has the shape of the blocks (`IR/Pos.lean`): what emission's
 line rows check before reading it. -/
@@ -447,7 +508,7 @@ def Instr.slots : Instr → List SlotId
   | .lea _ a => a.slots
   | .vload _ _ a => a.slots
   | .vstore _ a src => a.slots ++ src.slots
-  | .aload _ _ a | .astore _ _ a _ | .axchg _ _ a _ | .axadd _ _ _ a _ | .alock _ _ a _ => a.slots
+  | .aload _ _ a | .astore _ _ a _ | .axchg _ _ a _ | .axadd _ _ _ a _ | .alock _ _ a _ | .aloop _ _ _ a _ => a.slots
   | .alu _ _ _ _ b | .shift _ _ _ _ b | .setcc _ _ _ _ b => b.slots
   | _ => []
 

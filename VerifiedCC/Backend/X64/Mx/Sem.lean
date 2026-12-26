@@ -314,25 +314,32 @@ ordinary read, against `ordReserved`. -/
 def ordReserved (FL : FlatLayout) (a : Act) (stk : List Frame) (x : Nat) : Bool :=
   accReserved FL a stk x || FL.volB x
 
-/-- The volatile bytes an access may hit while activation `a` runs on
-call stack `stk`: the units' static objects' (`FlatLayout.volB`) only,
-as `ordReserved`'s. For ordinary accesses `Mx` refuses fewer bytes than
-the flat machine, which adds the live frames' volatile slot bytes
-(`Bridge.slotVolB`, in `Cfg.volAllB`): selection's reservation is
-`Cfg.entryReserved` (`Proof/Select/Rel.lean`, `rsv_eq`), below every
-flat instruction's (`Cfg.instrReserved_ge`). `Mx` erases the `.entry`
-kind of a volatile parameter's entry read, which those bytes in
-`ordReserved` would make go wrong, and `Mx.Func` has no tables to type
-the slots. An atomic access to a slot's volatile byte, by contrast,
-would make no event here where the flat machine makes one; atomics are
-not selected yet, and giving the hit those bytes is the entry condition
-of selecting them (docs/design/ATOMICS.md, A4), not the third volatile
-flip's. Each is ordinary-reserved (`volByte_ord`). -/
-def volByte (FL : FlatLayout) (_a : Act) (_stk : List Frame) (x : Nat) : Bool := FL.volB x
+/-- The volatile bytes of the activation's static slots (as
+`Cfg.FAct.volSlotB`, one definition, `Bridge.slotVolB`: byte `j` of a
+slot whose declared type has a volatile bit at `j`, at the slot's place
+in the frame). -/
+noncomputable def Act.volSlotB (a : Act) (x : Nat) : Bool :=
+  Bridge.slotVolB a.fn.tables a.unit a.fn.slots a.frame a.base x
 
-theorem volByte_ord {FL : FlatLayout} {a : Act} {stk : List Frame} {x : Nat} (h : volByte FL a stk x = true) :
-    ordReserved FL a stk x = true := by
-  simp [ordReserved, show FL.volB x = true from h]
+/-- The volatile slot bytes of the suspended activations of a call stack
+(as `Cfg.stackVolB`). -/
+noncomputable def stkVolB : List Frame → Nat → Bool
+  | [], _ => false
+  | .internal a .. :: stk, x => a.volSlotB x || stkVolB stk x
+  | .pending a .. :: stk, x => a.volSlotB x || stkVolB stk x
+
+/-- **The volatile bytes an atomic access may hit** while activation `a`
+runs on call stack `stk` (as `Cfg.volAllB`, which the flat machine's
+`FAct.atomHit` reads): the units' static objects' (`FlatLayout.volB`)
+and the live frames' slots' (`Act.volSlotB`, `stkVolB`; the third
+volatile flip, docs/design/VOLATILE.md). Unlike `Cfg.ordReserved`,
+`ordReserved` holds only the static ones: a frame's volatile byte alone
+does not make an ordinary access fail in `Mx` (its other checks still
+apply; the entry read of a volatile parameter stays defined; `Mx` may be
+more defined than the flat machine); an atomic access that touches one
+is a hit, which `Step.exec` and `Step.execWrong` exclude. -/
+noncomputable def volByte (FL : FlatLayout) (a : Act) (stk : List Frame) (x : Nat) : Bool :=
+  FL.volB x || a.volSlotB x || stkVolB stk x
 
 /-- **The stack nobody owns**, a parameter of the semantics: the part of
 the stack that the environment may use while it has control, at a wait
@@ -547,13 +554,14 @@ theorem argsShape_of_argsFit : ∀ {ps : List (Bits × VReg)} {fl : List Bool} {
     simp [argsFit] at h
 
 /-- The stack pointers the environment may call in with: 16-byte
-aligned, above the guard with room for a return address, and where the
+aligned, above the guard with room for the profile's `envSlot` (the return
+address, on x86-64), and where the
 environment's share of the stack `O` puts a call in's stack top (at a
 wait state with call stack `stk` and bound `sp`, with `h` the live
 allocations after the call in's operations; under `EnvStack.windows` at or below `envTop`,
 as `Cfg.EnvSP`). -/
 def EnvSP (FL : FlatLayout) (O : EnvStack) (stk : List Frame) (sp : Nat) (h : Heap) (sp' : Nat) : Prop :=
-  sp' % 16 = 0 ∧ FL.stackLo + 8 ≤ sp' ∧ O.top stk sp h sp'
+  sp' % 16 = 0 ∧ FL.stackLo + FL.prof.envSlot ≤ sp' ∧ O.top stk sp h sp'
 
 /-! ### Instructions -/
 
@@ -680,11 +688,11 @@ def exec (R : Nat → Bool) (a : Act) (m : FMem) : Instr → Res (Regs × FMem)
       let v ← readOp FL R a m w y
       pure (a.regs.setW .b32 dst (if c.eval (low w (a.regs x)) (low w v) then 1 else 0), m)
   | .fbin f op dst x y =>
-      pure (a.regs.set dst (fput (farithBits op f (fget f (a.regs x)) (fget f (a.regs y)))), m)
+      pure (a.regs.set dst (fput (FL.prof.flt.arith op f (fget f (a.regs x)) (fget f (a.regs y)))), m)
   | .fneg f dst x => do
       let v ← Res.ofOption ((C.fltNeg f (fltVal f (fget f (a.regs x)))).bind (fltBits f))
       pure (a.regs.set dst (fput v), m)
-  | .fcvt f f' dst x => pure (a.regs.set dst (fput (fconvBits f f' (fget f (a.regs x)))), m)
+  | .fcvt f f' dst x => pure (a.regs.set dst (fput (FL.prof.flt.conv f f' (fget f (a.regs x)))), m)
   | .itof w s f dst x => do
       let v ← Res.ofOption (fltBits f (intToFltS s f (ival s (low w (a.regs x)))))
       pure (a.regs.set dst (fput v), m)
@@ -731,6 +739,13 @@ def exec (R : Nat → Bool) (a : Act) (m : FMem) : Instr → Res (Regs × FMem)
       let new := op.eval (low w (ofBytes bs)) (low w (a.regs src))
       let m' ← storeBytes R (fun x => !writable P FL a.heap x) m p (bytesOf w (new.setWidth 64))
       pure (a.regs, m')
+  | .aloop op w dst x src => do
+      let p ← Res.ofOption (addrOf FL a x)
+      let bs ← loadBytes R m p w.bytes
+      let old := low w (ofBytes bs)
+      let new := op.eval old (low w (a.regs src))
+      let m' ← storeBytes R (fun x => !writable P FL a.heap x) m p (bytesOf w (new.setWidth 64))
+      pure (a.regs.setW w dst old, m')
   | .afence => pure (a.regs, m)
   | .call .. | .callInd .. | .vload .. | .vstore .. | .dynAlloc .. | .alloca .. | .release .. => .stuck
 
@@ -762,8 +777,8 @@ def vexec (R Ro : Nat → Bool) (a : Act) (m : FMem) : Instr → Res (C.Event ×
 flat machine's `FAct.atomHit`, docs/design/ATOMICS.md, A5-1c-iii-b).
 `false` for every other instruction, and where the address does not
 evaluate. -/
-def atomHit (a : Act) (stk : List Frame) : Instr → Bool
-  | .aload w _ x | .astore w _ x _ | .axchg w _ x _ | .axadd _ w _ x _ | .alock _ w x _ =>
+noncomputable def atomHit (a : Act) (stk : List Frame) : Instr → Bool
+  | .aload w _ x | .astore w _ x _ | .axchg w _ x _ | .axadd _ w _ x _ | .alock _ w x _ | .aloop _ w _ x _ =>
       match addrOf FL a x with
       | some p => touches (volByte FL a stk) p w.bytes
       | none => false
@@ -815,29 +830,6 @@ def aexec (R : Nat → Bool) (a : Act) (m : FMem) : Instr → Res (C.Event × Re
 theorem atomHit_of_not_atomic {a : Act} {stk : List Frame} {i : Instr} (h : i.isAtomic = false) :
     atomHit FL a stk i = false := by
   cases i <;> simp_all [Instr.isAtomic, atomHit]
-
-/-- A superset of touched bytes is touched. -/
-theorem touches_mono' {R V : Nat → Bool} (h : ∀ x, V x = true → R x = true) {a n : Nat}
-    (hv : touches V a n = true) : touches R a n = true := by
-  simp only [touches, List.any_eq_true] at hv ⊢
-  obtain ⟨i, hi, hx⟩ := hv
-  exact ⟨i, hi, h _ hx⟩
-
-/-- An atomic access that hits a volatile byte has no ordinary step:
-`ordReserved` holds the bytes it touches. -/
-theorem exec_wrong_of_atomHit {a : Act} {stk : List Frame} {m : FMem} {i : Instr}
-    (h : atomHit FL a stk i = true) : exec P FL (ordReserved FL a stk) a m i = .wrong := by
-  have hR : ∀ {x n : Nat}, touches (volByte FL a stk) x n = true → touches (ordReserved FL a stk) x n = true :=
-    touches_mono' fun _ hx => volByte_ord hx
-  cases i with
-  | aload w d x | astore w o x s | axchg w d x s | axadd sub w d x s | alock op w x s =>
-    simp only [atomHit] at h
-    cases hp : addrOf FL a x with
-    | none => simp [hp] at h
-    | some p =>
-      simp only [hp] at h
-      simp [exec, readOp, hp, loadBytes, storeBytes, bytesOf, hR h, bind, Res.ofOption]
-  | _ => simp [atomHit] at h
 
 /-- An instruction is run by at most one of `exec` and `vexec`. -/
 theorem exec_or_vexec_stuck (R R' Ro : Nat → Bool) (a : Act) (m : FMem) (i : Instr) :
@@ -947,19 +939,22 @@ def EnvWrong (stk : List Frame) (m : FMem) (sp : Nat) (h : Heap) : C.Event → P
 /-- The step relation. -/
 inductive Step : State → Option C.Event → State → Prop
   /-- An instruction other than a call, a volatile access or a
-  dynamic-stack instruction (each has its own rules below). On an atomic
-  access that hits a volatile byte, `exec` evaluates to `.wrong`
-  (`exec_wrong_of_atomHit`), so this rule does not apply, nor does
-  `execWrong`, which asks no hit: such an access has only its own rules
-  (`atomVol`, `atomVolWrong`). -/
+  dynamic-stack instruction (each has its own rules below), and other
+  than an atomic access that hits a volatile byte (`atomHit`; for a
+  concrete instruction constructor without an atomic memory access,
+  `afence` among them, the premise holds by `rfl`; otherwise it needs a
+  proof): neither this rule nor
+  `execWrong` applies to a hit, which has only its own rules (`atomVol`,
+  `atomVolWrong`), whether or not its `exec` succeeds (it may, at a
+  frame's volatile byte, which `ordReserved` does not hold). -/
   | exec {a i is t stk m ρ m'} : exec P FL (ordReserved FL a stk) a m i = .ok (ρ, m') →
+      (hn : atomHit FL a stk i = false := by first | rfl | decide) →
       Step (.run a (i :: is) t stk m) none (.run { a with regs := ρ } is t stk m')
   | execWrong {a i is t stk m} : atomHit FL a stk i = false → exec P FL (ordReserved FL a stk) a m i = .wrong →
       Step (.run a (i :: is) t stk m) none .wrong
   /-- An atomic access that hits a volatile byte (`atomHit`), with its
   event (`aexec`), checked against `accReserved` as a volatile access
-  is, when its access succeeds. Its `exec` evaluates to `.wrong`
-  (`exec_wrong_of_atomHit`), but neither `exec` nor `execWrong` steps
+  is, when its access succeeds. Neither `exec` nor `execWrong` steps
   it, so this is its only step. -/
   | atomVol {a i is t stk m ev ρ m'} : atomHit FL a stk i = true →
       aexec P FL (accReserved FL a stk) a m i = .ok (ev, ρ, m') →
@@ -1142,7 +1137,8 @@ inductive Step : State → Option C.Event → State → Prop
         (.run { a with regs := ρ, heap := heapDrop FL.stackLo (chainBase a stk) (heapAfter h ops) } is t stk m')
   /-- The environment calls a function of the units, with a 16-byte
   aligned stack pointer `sp'` of its choice, above the guard with room for
-  a return address, where `O` lets it call in (`EnvSP`), forgetting the
+  the profile's `envSlot` (a return address, on x86-64), where `O` lets
+  it call in (`EnvSP`), forgetting the
   environment's stack buffers below `sp'` (as `Cfg.FStep.callIn`). -/
   | callIn {stk m sp h f args ops m' u fn fr sp' b ρ} :
       EnvResp P FL O stk sp m h ops m' →

@@ -88,6 +88,7 @@ import VerifiedCC.Spike.WitnessCheck
 import VerifiedCC.Target.LinkCheck
 import VerifiedCC.Target.StackProbed
 import VerifiedCC.Target.LinkTests
+import VerifiedCC.Target.VarLocTests
 import VerifiedCC.Target.LinkLowTests
 import VerifiedCC.Target.LinkWithFacts
 import VerifiedCC.Target.CommonEvidence
@@ -98,6 +99,7 @@ import VerifiedCC.Target.AbiTests
 import VerifiedCC.Target.AccessBytes
 import VerifiedCC.Target.AbiClassify
 import VerifiedCC.Target.ObjModelsTests
+import VerifiedCC.Target.LineRowsTests
 import VerifiedCC.Target.Elf
 import VerifiedCC.Target.Disasm
 import VerifiedCC.Target.ImageCheck
@@ -139,6 +141,7 @@ import VerifiedCC.Proof.Prune.Pipeline
 import VerifiedCC.Compile.Opt.Fold
 import VerifiedCC.Compile.Opt.CmpBranch
 import VerifiedCC.Compile.Opt.Pass
+import VerifiedCC.Compile.Opt.Schedule
 import VerifiedCC.Compile.Opt.Plan
 import VerifiedCC.Compile.Opt.Refs
 import VerifiedCC.Compile.Opt.Slots
@@ -169,6 +172,7 @@ import VerifiedCC.Proof.Opt.SlotsSsa
 import VerifiedCC.Proof.Opt.PromoteCheck
 import VerifiedCC.Proof.Opt.PromoteSel
 import VerifiedCC.Proof.Opt.PromoteRound
+import VerifiedCC.Proof.Opt.PromoteParam
 import VerifiedCC.Proof.Opt.PromoteRw
 import VerifiedCC.Proof.Opt.PromotePriv
 import VerifiedCC.Proof.Opt.PromotePrivState
@@ -182,6 +186,8 @@ import VerifiedCC.Proof.Opt.PromoteFlowStep
 import VerifiedCC.Proof.Opt.PromoteMatch
 import VerifiedCC.Proof.Opt.PromoteSim
 import VerifiedCC.Proof.Opt.PromotePass
+import VerifiedCC.Proof.Opt.PromoteX64
+import VerifiedCC.Proof.Opt.X64Schedule
 import VerifiedCC.Proof.Opt.SsaSel
 import VerifiedCC.Proof.Opt.SlotsLinearise
 import VerifiedCC.Proof.Opt.Middle
@@ -207,6 +213,7 @@ import VerifiedCC.Backend.X64.Mx.Live
 import VerifiedCC.Backend.X64.Regalloc
 import VerifiedCC.Backend.X64.Place
 import VerifiedCC.Backend.X64.RegallocTests
+import VerifiedCC.Backend.X64.SignalFenceTests
 import VerifiedCC.Backend.X64.Destruct
 import VerifiedCC.Backend.X64.Prepare
 import VerifiedCC.Backend.X64.DestructTests
@@ -220,6 +227,7 @@ import VerifiedCC.Compile.Pipeline
 import VerifiedCC.Compile.X64
 import VerifiedCC.Compile.NeutralTests
 import VerifiedCC.Compile.PosTests
+import VerifiedCC.Compile.DbgTests
 import VerifiedCC.Compile.LinesTests
 import VerifiedCC.Compile.CodeModelTests
 import VerifiedCC.Compile.OpenLoadedTests
@@ -254,6 +262,7 @@ import VerifiedCC.IR.Lc.SemTestsAtomVol
 import VerifiedCC.IR.Lc.SemTestsRetExpose
 import VerifiedCC.IR.Lc.LowerTests
 import VerifiedCC.IR.Lc.LowerTestsVolatile
+import VerifiedCC.IR.Lc.LowerTestsBitfield
 import VerifiedCC.IR.Lc.LowerTestsAtomic
 import VerifiedCC.IR.Lc.LowerTestsVla
 import VerifiedCC.IR.Lc.LowerTestsRetMem
@@ -308,6 +317,8 @@ import VerifiedCC.Bridge.FlatMem
 import VerifiedCC.IR.Expr.Flat
 import VerifiedCC.IR.Cfg.Flat
 import VerifiedCC.Bridge.FlatTests
+import VerifiedCC.Bridge.ProfileTests
+import VerifiedCC.Bridge.FltProfileTests
 import VerifiedCC.Bridge.FrameVolTests
 import VerifiedCC.Bridge.InitTests
 import VerifiedCC.Bridge.Basic
@@ -357,6 +368,8 @@ import VerifiedCC.Proof.Select.Sound
 import VerifiedCC.Proof.Select.Scratch
 import VerifiedCC.Proof.Select.OptSound
 import VerifiedCC.Proof.Select.Tiler
+import VerifiedCC.Proof.Select.BitField
+import VerifiedCC.Proof.Select.BitFieldTests
 import VerifiedCC.Proof.Select.Refs
 import VerifiedCC.Proof.Emit.OpenRun
 import VerifiedCC.Proof.Emit.Placement
@@ -366,6 +379,8 @@ import VerifiedCC.Proof.Emit.SimFlt
 import VerifiedCC.Proof.Emit.SeqDiv
 import VerifiedCC.Proof.Emit.SimTerm
 import VerifiedCC.Proof.Emit.SimMem
+import VerifiedCC.Proof.Emit.SeqLoop
+import VerifiedCC.Proof.Emit.SimLoop
 import VerifiedCC.Proof.Emit.SimAtomHit
 import VerifiedCC.Proof.Emit.SimBr
 import VerifiedCC.Proof.Emit.SimRet
@@ -409,6 +424,7 @@ import VerifiedCC.Proof.Select.Sim
 import VerifiedCC.Proof.Select.Calls
 import VerifiedCC.Proof.Select.Terms
 import VerifiedCC.Proof.Select.Vol
+import VerifiedCC.Proof.Select.Atom
 import VerifiedCC.Proof.Select.Correct
 import VerifiedCC.Bridge.Instr
 import VerifiedCC.Bridge.VaArg
@@ -453,6 +469,8 @@ import VerifiedCC.Proof.Lower.ResDest
 import VerifiedCC.Proof.Lower.Statement
 import VerifiedCC.Proof.Lower.Code
 import VerifiedCC.Proof.Lower.AtomPins
+import VerifiedCC.Proof.Lower.BfPins
+import VerifiedCC.Proof.Lower.BfSim
 import VerifiedCC.Proof.Lower.CodeRun
 import VerifiedCC.Proof.Lower.CodeInv
 import VerifiedCC.Proof.Lower.CodeStmt
@@ -466,6 +484,8 @@ import VerifiedCC.Proof.Lower.VolAccessTests
 import VerifiedCC.Proof.Lower.EntryReadTests
 import VerifiedCC.Proof.Lower.LocalFlipTests
 import VerifiedCC.Proof.Lower.TInvTests
+import VerifiedCC.Proof.Lower.TInvVlaTests
+import VerifiedCC.Proof.Lower.ExprVlaTests
 import VerifiedCC.Proof.Lower.SInvAtTests
 import VerifiedCC.Proof.Progress.RetMemTests
 import VerifiedCC.Proof.Lower.MatchAtTests
@@ -507,6 +527,9 @@ import VerifiedCC.Proof.Lower.SimCallVa
 import VerifiedCC.Proof.Lower.SimCall
 import VerifiedCC.Proof.Lower.ExprSteps
 import VerifiedCC.Proof.Lower.ExprPtr
+import VerifiedCC.Proof.Lower.ExprVla
+import VerifiedCC.Proof.Lower.ExprVlaMod
+import VerifiedCC.Proof.Lower.CombinedVla
 import VerifiedCC.Proof.Lower.Acts
 import VerifiedCC.Proof.Lower.InvStep
 import VerifiedCC.Proof.Lower.TInvStep
@@ -518,6 +541,9 @@ import VerifiedCC.Proof.Lower.VlaTypedTests
 import VerifiedCC.Proof.Lower.VolUncovered
 import VerifiedCC.Proof.Lower.VolSim
 import VerifiedCC.Proof.Lower.AtomSim
+import VerifiedCC.Proof.Lower.AtomHitSim
+import VerifiedCC.Proof.Lower.AtomStep
+import VerifiedCC.Proof.Lower.AtomTyped
 import VerifiedCC.Proof.Lower.RetTy
 import VerifiedCC.Proof.Lower.Assemble
 import VerifiedCC.Proof.Lower.StepParts
@@ -590,6 +616,8 @@ import VerifiedCC.Proof.Progress.Inv
 import VerifiedCC.Proof.Progress.Expr
 import VerifiedCC.Proof.Progress.MemRes
 import VerifiedCC.Proof.Progress.VolKidsTests
+import VerifiedCC.Proof.Progress.AtomKidsTests
+import VerifiedCC.Proof.Progress.VolRMWStepTests
 import VerifiedCC.Proof.Progress.Static
 import VerifiedCC.Proof.Progress.Unit
 import VerifiedCC.Proof.Progress.VolEntry

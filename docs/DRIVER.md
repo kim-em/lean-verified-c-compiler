@@ -621,8 +621,9 @@ The setting that no backend has to act on is `tuning`. The verified
 backend receives `optLevel` in each unit's `Compile.Opts`
 (`Opts.optLevel`): at `-O0` it runs no optional pass (no middle-end
 pass, `Opt.run`, and no optional selection rule, `X64.rulesFor`); at
-every other level it runs the middle end's schedule (`Opt.run`: constant
-folding, docs/design/OPT.md section 3.3, *M1*) and applies the optional
+every other level it runs the middle end's schedule (`Opt.run`: slot
+promotion, constant folding and compare-and-branch, docs/design/OPT.md
+section 3.3, *M3*, *M1* and *B3*) and applies the optional
 selection rules (`Rules.opt`). The correctness
 theorems hold at every level, and for links of units compiled at
 different levels.
@@ -1570,16 +1571,22 @@ Where the comparison runs:
   `--loader-only`) do not run it, and frozen units have no debug
   information to compare.
 
-What is read: only each compilation unit's root entry in `.debug_info`,
+What is read: each compilation unit's root entry in `.debug_info`,
 that is, its `DW_AT_name` and `DW_AT_comp_dir`, and, in two separate
 headers, the unit's DWARF version and the version of the line program
-that `DW_AT_stmt_list` names. The root entry must be a
+that `DW_AT_stmt_list` names; and, for the units of a group expecting
+one, their line programs (*The line rows*, below). The root entry must be a
 `DW_TAG_compile_unit` with the forms GNU `as` 2.41 writes. A compilation
 unit with another form in its root (some other compiler's) makes the
 read fail, even where such a unit would be allowed. String and section
 offsets are relocated in a relocatable object, with `R_X86_64_32` and
 `R_X86_64_64` against the section they name, read where a field needs
-them. A file with two sections of one name that the reader reads (from
+them. In a relocatable object every such offset the reader reads (the
+abbreviation offset, `DW_AT_stmt_list`, a `strp` or `line_strp` name or
+directory) must be relocated, as GNU `as` writes it: a link leaves an
+unrelocated one as it is while it moves the section the offset points
+into, so the input's bytes would say nothing of the output's (issue
+#1662). A file with two sections of one name that the reader reads (from
 `ld -r --unique`) is refused, and so is one with a debug contribution
 it does not read in their place: a GNU link-once section
 (`.gnu.linkonce.wi.*` and the rest of `.gnu.linkonce.w*`, which `ld -r`
@@ -1651,6 +1658,73 @@ per occurrence):
   uncompressed. `--check-image` of its output is refused when the
   linker actually compressed a debug section; GNU ld leaves a section
   uncompressed when compressing would not make it smaller.
+- **The line rows** (D2e0). Where a group expects a compilation unit,
+  each of its units' code must have exactly one line table holding
+  exactly the unit's line rows (`VerifiedCCSpec/Target/X64/LineRows.lean`;
+  docs/TRUST.md, *The line rows read back*). The code is placed by its
+  `.text` start label's symbols, one per occurrence of the unit (a
+  `.text` offset in an object, an address in an image), all distinct;
+  a relocatable object with two sections named `.text` (`ld -r
+  --unique`) is refused. Each line program of a compilation unit of the
+  pair is first scanned for its sequences' address ranges, whatever its
+  producer: the opcodes that set or advance the address are
+  interpreted, the others stepped over by their operand counts and
+  lengths, and a header or opcode that cannot be stepped over is
+  refused. A sequence's range runs from the lowest of its addresses to
+  past the highest at which it emits a row or is set by
+  `DW_LNE_set_address`, or up to its end (exclusive); it meets the code
+  when that range overlaps the code, conservatively, across any gap
+  between its addresses too; a sequence of only its end has an empty
+  range and meets nothing. In an
+  object an address is the `.text` offset that an `R_X86_64_64`
+  against a symbol defined in `.text` gives, the symbol's value plus the
+  signed addend; any other operand is unresolved. In an image, by
+  convention, an explicit address 0 is unresolved (GNU ld writes 0 for
+  discarded code; the check does not establish that it was), unless our
+  code is at 0; the line machine's initial address 0 is resolved. A
+  table that meets none of the group's code is taken for another
+  producer's (a misplaced table of ours would be too, leaving its code
+  without one), refused in an input of one record and otherwise not
+  compared. One that meets it is read in full, and only what GNU `as`
+  2.41 writes for our units is read: any other opcode (`set_column`,
+  as lean-cc writes column 0; `negate_stmt`, `set_discriminator`,
+  `DW_LNE_define_file`, a vendor one), header value, file-table form or
+  relocation is refused.
+  It must have one sequence, from a placement no other table claims,
+  whose rows are the `.loc` items' at their instructions' offsets with
+  their files, lines and columns, ending at the code's end. Each file a
+  row uses must be exactly the entry GNU `as` 2.41 writes for the
+  model's `.file` name (`DebugRead.asFileEnt`: the name split after its
+  last `/`, the directory part without that `/`, in directory 0 when it
+  has no `/` or an empty directory part, and under DWARF 5 also when the
+  directory part is the compilation directory without one trailing
+  `/`), compared as strings, with nothing normalised; under DWARF 5 the
+  table's directory 0 must be exactly what `as` writes for the
+  compilation directory (`DebugRead.asDir0`: without one trailing `/`,
+  `/` kept). tests/debug/run.sh checks both against `as` over a table of
+  path shapes. A mismatch names, for example, the first row that
+  differs (or, when only the count differs, the two counts), the end,
+  the file, directory 0, the number of sequences, a sequence that meets
+  the code away from its placement, a second table for one placement, a
+  placement with no table, or a code label with the wrong number of
+  symbols. The file entries no row uses, and the compilation units'
+  address attributes, are not compared. As for the rest of the checked
+  link, the verdict is on the input bytes read after the link: that they
+  are the bytes the link read is the correspondence premise
+  (docs/TRUST.md, *The correspondence premise*).
+
+  Completeness limits: these are refused rather than read, whoever wrote
+  them. A relocatable object with two sections named `.text`. A line
+  program, of any compilation unit of a checked pair, whose header does
+  not give exactly one operation per instruction, or a `DW_LNE_set_address`
+  whose operand is not 8 bytes. A sequence with both resolved and
+  unresolved addresses. A table of the pair, of any producer, that meets
+  our code and is not in GNU `as` 2.41's encoding for our units, does
+  not equal the model, or is a second claim on the code. In a
+  relocatable object, for a table decoded in full, a relocation of a
+  type not listed in `DebugRead.relWidth` in the 7 bytes before it: the
+  check falls back to taking it to write 8 bytes, this reader's fallback
+  width, not that type's.
 
 **Prefix maps and the compilation directory** (D1b3b). At a debug
 level above 0 the compiler maps every name it writes under the

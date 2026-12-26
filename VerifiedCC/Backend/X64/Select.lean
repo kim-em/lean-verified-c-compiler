@@ -250,8 +250,9 @@ def tileInstr (opt : List Rule) (i : IR.Instr) (k : Nat) : List Mx.Instr × Nat 
 
 /-- The tile of an instruction from scratch index `k`, and the next free
 index, in a function with variadic offsets `va`: a call, a volatile
-access or a varargs builtin by its fixed rule (`va_start`'s given `va`),
-any other instruction by its rule. -/
+access, an atomic operation (`aload`, `astore`, `armw`, `afence`), a
+varargs builtin or a bit-field access by its fixed rule (`va_start`'s
+given `va`), any other instruction by its rule. -/
 def selInstr (opt : List Rule) (va : VaOffs) : IR.Instr → Nat → List Mx.Instr × Nat
   | .call dst (.direct f) sig args, k => (fixedFor (.callDirect sig.ret)).lower (ET opt) (dst, f, args) k
   | .call dst (.indirect p) sig args, k => (fixedFor (.callInd sig.ret)).lower (ET opt) (dst, p, args) k
@@ -261,7 +262,14 @@ def selInstr (opt : List Rule) (va : VaOffs) : IR.Instr → Nat → List Mx.Inst
   | .vaEnd _, k => (fixedFor .vaEnd).lower (ET opt) () k
   | .vaCopy d s, k => (fixedFor .vaCopy).lower (ET opt) (d, s) k
   | .vaArg (t := t) x p _, k => (fixedFor (.vaArg t)).lower (ET opt) (x, p) k
-  | .ptrAddDyn .., k | .ptrDiffDyn .., k | .aload .., k | .astore .., k | .armw .., k | .afence _, k => (fixedFor .dyn).lower (ET opt) () k
+  | .bfload (w := w) (s := s) x p bf _, k => (fixedFor (.bfload w s)).lower (ET opt) (x, p, bf) k
+  | .bfstore (w := w) (s := s) p v bf _ _, k => (fixedFor (.bfstore w s)).lower (ET opt) (p, v, bf) k
+  | .aload (t := t) x p _ _ _, k => (fixedFor (.aload t)).lower (ET opt) (x, p) k
+  | .astore (t := t) p v _ o, k => (fixedFor (.astore t)).lower (ET opt) (p, v, o) k
+  | .armw (t := t) op x p v _ _ _, k => (fixedFor (.armw t)).lower (ET opt) (op, x, p, v) k
+  | .afence o, k => (fixedFor .afence).lower (ET opt) o k
+  | .asfence _, k => ([], k)
+  | .ptrAddDyn .., k | .ptrDiffDyn .., k => (fixedFor .dyn).lower (ET opt) () k
   | i, k => tileInstr opt i k
 
 /-- The tile of a block instruction: slot lifetimes by their fixed rules
@@ -439,14 +447,64 @@ theorem selInstr_vaArg (opt : List Rule) (va : VaOffs) {t : Sty} (x : Temp t) (p
       ((selAddr (ET opt) p k).1 ++ vaArgCode t (tempReg x) (selAddr (ET opt) p k).2.1 (selAddr (ET opt) p k).2.2,
         (selAddr (ET opt) p k).2.2 + 15) := rfl
 
-/-- Any instruction other than a call, a volatile access or a varargs
-builtin is tiled by its rule. -/
+theorem selInstr_bfload (opt : List Rule) (va : VaOffs) {w : Bits} {s : Bool} (x : Temp (.int w s))
+    (p : Expr .ptr) (bf : LeanCFrontend.Ast.BitFieldLayout) (sz : Nat) (k : Nat) :
+    selInstr opt va (.bfload x p bf sz) k =
+      ((selAddr (ET opt) p k).1 ++ bfLoadCode bf (tempReg x)
+          { (selAddr (ET opt) p k).2.1 with disp := (selAddr (ET opt) p k).2.1.disp + (C.bfCoverOff bf : Int) }
+          (selAddr (ET opt) p k).2.2,
+        (selAddr (ET opt) p k).2.2 + bfLoadScratch (C.bfCoverLen bf)) := rfl
+
+theorem selInstr_bfstore (opt : List Rule) (va : VaOffs) {w : Bits} {s : Bool} (p : Expr .ptr)
+    (v : Expr (.int w s)) (bf : LeanCFrontend.Ast.BitFieldLayout) (sz : Nat) (ini : Bool) (k : Nat) :
+    selInstr opt va (.bfstore p v bf sz ini) k =
+      ((selAddr (ET opt) p k).1 ++ (ET opt (.int w s) v (selAddr (ET opt) p k).2.2).1 ++
+          bfStoreCode bf w s (ET opt (.int w s) v (selAddr (ET opt) p k).2.2).2.1
+            { (selAddr (ET opt) p k).2.1 with disp := (selAddr (ET opt) p k).2.1.disp + (C.bfCoverOff bf : Int) }
+            (ET opt (.int w s) v (selAddr (ET opt) p k).2.2).2.2,
+        (ET opt (.int w s) v (selAddr (ET opt) p k).2.2).2.2 + bfStoreScratch (C.bfCoverLen bf)) := rfl
+
+theorem selInstr_aload (opt : List Rule) (va : VaOffs) {t : Sty} (x : Temp t) (p : Expr .ptr) (al : Nat)
+    (o : LeanCFrontend.Ast.MemOrder) (kd : LoadKind) (k : Nat) :
+    selInstr opt va (.aload x p al o kd) k =
+      ((selAddr (ET opt) p k).1 ++ [.aload (Mx.width t) (tempReg x) (selAddr (ET opt) p k).2.1],
+        (selAddr (ET opt) p k).2.2) := rfl
+
+theorem selInstr_astore (opt : List Rule) (va : VaOffs) {t : Sty} (p : Expr .ptr) (v : Expr t) (al : Nat)
+    (o : LeanCFrontend.Ast.MemOrder) (k : Nat) :
+    selInstr opt va (.astore p v al o) k =
+      ((selAddr (ET opt) p k).1 ++ (toReg (ET opt t v (selAddr (ET opt) p k).2.2)).1 ++
+          [.astore (Mx.width t) o (selAddr (ET opt) p k).2.1 (toReg (ET opt t v (selAddr (ET opt) p k).2.2)).2.1],
+        (toReg (ET opt t v (selAddr (ET opt) p k).2.2)).2.2) := rfl
+
+theorem selInstr_armw (opt : List Rule) (va : VaOffs) {t : Sty} (op : ARmwOp) (x : Temp t) (p : Expr .ptr) (v : Expr t)
+    (al : Nat) (o : LeanCFrontend.Ast.MemOrder) (kd : LoadKind) (k : Nat) :
+    selInstr opt va (.armw op x p v al o kd) k =
+      if armwSel op then
+        ((selAddr (ET opt) p k).1 ++ (toReg (ET opt t v (selAddr (ET opt) p k).2.2)).1 ++
+            [armwInstr (Mx.width t) (tempReg x) (selAddr (ET opt) p k).2.1
+              (toReg (ET opt t v (selAddr (ET opt) p k).2.2)).2.1 op],
+          (toReg (ET opt t v (selAddr (ET opt) p k).2.2)).2.2)
+      else ([], k) := rfl
+
+theorem selInstr_afence (opt : List Rule) (va : VaOffs) (o : LeanCFrontend.Ast.MemOrder) (k : Nat) :
+    selInstr opt va (.afence o) k = (fenceCode o, k) := rfl
+
+/-- A signal fence has no code (docs/design/ATOMICS.md, section 2). -/
+theorem selInstr_asfence (opt : List Rule) (va : VaOffs) (o : LeanCFrontend.Ast.MemOrder) (k : Nat) :
+    selInstr opt va (.asfence o) k = ([], k) := rfl
+
+/-- Any instruction other than a call, a volatile access, a varargs
+builtin, an atomic operation or a bit-field access is tiled by its rule. -/
 theorem selInstr_tile (opt : List Rule) (va : VaOffs) {i : IR.Instr} (hi : ∀ dst f sig args, i ≠ .call dst f sig args)
-    (hv : Cfg.isVol i = false) (hva : i.isVa = false) (k : Nat) : selInstr opt va i k = tileInstr opt i k := by
+    (hv : Cfg.isVol i = false) (hva : i.isVa = false) (ha : i.isAtomic = false) (hbf : i.isBf = false)
+    (k : Nat) : selInstr opt va i k = tileInstr opt i k := by
   cases i with
   | call => exact absurd rfl (hi _ _ _ _)
   | vload | vstore => cases hv
   | vaStart | vaEnd | vaCopy | vaArg => cases hva
+  | bfload | bfstore => cases hbf
+  | aload | astore | armw | afence => cases ha
   | _ => rfl
 
 theorem selBody_nil (opt : List Rule) (va : VaOffs) (k : Nat) : selBody opt va [] k = ([], k) := rfl
@@ -740,7 +798,7 @@ def selPosBlocksImpl (opt : List Rule) (cb : Bool) (va : VaOffs) (t : PosIndex) 
   simp [selPosBlocksImpl, selPosBlocksTR_eq]
 
 def selFunc (opt : List Rule) (cb : Bool) (f : Cfg.Func) : Mx.Func :=
-  { name := f.name, sig := f.sig, slots := f.slots,
+  { name := f.name, sig := f.sig, slots := f.slots, tables := f.tables,
     params := pparams f.paramTys 0,
     entry := entryLabel f,
     blocks := (entryLabel f, entryBlock f) :: selBlocks opt cb f.va f.blocks 0,

@@ -5,7 +5,9 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.Backend.X64.Mx.SemTests
 import VerifiedCC.Backend.X64.Emit
 import VerifiedCC.Backend.X64.Rules
+import VerifiedCC.Backend.X64.Select
 import VerifiedCC.Backend.X64.Mx.Rename
+import VerifiedCC.Bridge.FrameVolTests
 
 /-!
 # Tests: `Mx`'s atomic operations (docs/design/ATOMICS.md, PRs A3-i, A3-ii and A5-1c-iii-b)
@@ -340,6 +342,101 @@ theorem aload_ro_hit_only_step :
       (fun s => regOf s (r 1) = some 0x66666666) :=
   ⟨_, Step.atomVol (by decide) rfl, nofun, rfl, by only_step⟩
 
+/-! #### The reserved bytes, an unmapped byte, and a destination that is the base -/
+
+/-- `aexec` under `FLV` with reserved bytes `R`, from `act0` with `r 0`
+holding `0x0102`. -/
+def aexecR (R : Nat → Bool) (i : Instr) : Res (C.Event × Regs × FMem) :=
+  aexec [UV] FLV R (act0 (regs2 0x0102 0)) memVol i
+
+/-- `R` reserving only `0x2005`, the second byte of a 2-byte access at
+`0x2004` to writable, mapped volatile storage. -/
+def rsv2005 (x : Nat) : Bool := x == 0x2005
+
+/-- **`aexec` checks its reserved bytes** on every byte of the span, not
+only the first: the load, the store and each read-modify-write go wrong
+under `rsv2005`, and succeed with nothing reserved. -/
+theorem aexec_reserved_second_byte :
+    isWrong (aexecR rsv2005 (.aload .b16 (r 1) (vAt 4))) = true ∧
+      isWrong (aexecR rsv2005 (.astore .b16 .relaxed (vAt 4) (r 0))) = true ∧
+      isWrong (aexecR rsv2005 (.axchg .b16 (r 1) (vAt 4) (r 0))) = true ∧
+      isWrong (aexecR rsv2005 (.axadd false .b16 (r 1) (vAt 4) (r 0))) = true ∧
+      isWrong (aexecR rsv2005 (.alock .or .b16 (vAt 4) (r 0))) = true ∧
+      isOk (aexecR (fun _ => false) (.aload .b16 (r 1) (vAt 4))) = true ∧
+      isOk (aexecR (fun _ => false) (.astore .b16 .relaxed (vAt 4) (r 0))) = true ∧
+      isOk (aexecR (fun _ => false) (.axchg .b16 (r 1) (vAt 4) (r 0))) = true ∧
+      isOk (aexecR (fun _ => false) (.axadd false .b16 (r 1) (vAt 4) (r 0))) = true ∧
+      isOk (aexecR (fun _ => false) (.alock .or .b16 (vAt 4) (r 0))) = true := by
+  decide
+
+/-- `memVol` with the volatile byte `0x2005` unmapped. -/
+def memHole : FMem := fun x => if x = 0x2005 then none else memVol x
+
+/-- `stA` over `memHole`. -/
+def stH (ρ : Regs) (i : Instr) : State := .run (act0 ρ) [i] (.ret none) [] memHole
+
+/-- **A hit whose span also touches an unmapped byte** (`[0x2004,
+0x2006)` with `0x2005` unmapped) is a hit (`atomHit`), and it goes wrong
+silently, with no other step, whether it reads, writes, or both. -/
+theorem hit_unmapped_only_wrong :
+    atomHit FLV (act0 (regs2 0x0102 0)) [] (.aload .b16 (r 1) (vAt 4)) = true ∧
+      OnlyWrong LV (stH (regs2 0x0102 0) (.aload .b16 (r 1) (vAt 4))) ∧
+      OnlyWrong LV (stH (regs2 0x0102 0) (.astore .b16 .seqCst (vAt 4) (r 0))) ∧
+      OnlyWrong LV (stH (regs2 0x0102 0) (.axchg .b16 (r 1) (vAt 4) (r 0))) ∧
+      OnlyWrong LV (stH (regs2 0x0102 0) (.axadd true .b16 (r 1) (vAt 4) (r 0))) ∧
+      OnlyWrong LV (stH (regs2 0x0102 0) (.alock .xor .b16 (vAt 4) (r 0))) :=
+  ⟨by decide,
+    ⟨Step.atomVolWrong (by decide) (eq_wrong_of_isWrong (by decide)), by only_step⟩,
+    ⟨Step.atomVolWrong (by decide) (eq_wrong_of_isWrong (by decide)), by only_step⟩,
+    ⟨Step.atomVolWrong (by decide) (eq_wrong_of_isWrong (by decide)), by only_step⟩,
+    ⟨Step.atomVolWrong (by decide) (eq_wrong_of_isWrong (by decide)), by only_step⟩,
+    ⟨Step.atomVolWrong (by decide) (eq_wrong_of_isWrong (by decide)), by only_step⟩⟩
+
+/-- The address `[r 1]`. -/
+def atR1 : Addr := { base := .reg (r 1) }
+
+/-- **The destination is the address's base register**: the access is
+at the address the register held before the step (`0x2004`), and the
+register then holds the old word. -/
+theorem axchg_hit_dst_base_only_step :
+    OnlyStep LV (stA (regs2 0x0102 0x2004) (.axchg .b16 (r 1) atR1 (r 0)))
+      (some (.volRMW 0x2004 (.mk 16 0x1514) (.mk 16 0x0102)))
+      (fun s => regOf s (r 1) = some 0x1514 ∧ memOf s 0x2004 = some 0x02 ∧ memOf s 0x2005 = some 0x01) :=
+  ⟨_, Step.atomVol (by decide) rfl, nofun, ⟨rfl, rfl, rfl⟩, by only_step⟩
+theorem aload_hit_dst_base_only_step :
+    OnlyStep LV (stA (regs2 0 0x2004) (.aload .b16 (r 1) atR1)) (some (.vol false 0x2004 (.mk 16 0x1514)))
+      (fun s => regOf s (r 1) = some 0x1514) :=
+  ⟨_, Step.atomVol (by decide) rfl, nofun, rfl, by only_step⟩
+theorem axadd_hit_dst_base_only_step :
+    OnlyStep LV (stA (regs2 0x0102 0x2004) (.axadd false .b16 (r 1) atR1 (r 0)))
+      (some (.volRMW 0x2004 (.mk 16 0x1514) (.mk 16 0x1616)))
+      (fun s => regOf s (r 1) = some 0x1514 ∧ memOf s 0x2004 = some 0x16 ∧ memOf s 0x2005 = some 0x16) :=
+  ⟨_, Step.atomVol (by decide) rfl, nofun, ⟨rfl, rfl, rfl⟩, by only_step⟩
+
+/-! #### Selected code, stepped (PR A4)
+
+The code selection gives an atomic load of `v` (`Select.selInstr`), then
+its step: at 64 bits the access's last four bytes are volatile, one
+event of the whole access; at 32 bits it touches none, the ordinary
+silent step. -/
+
+def vSym : IR.Expr .ptr := .sym { name := "v" }
+def xq : IR.Temp (.int .b64 false) := ⟨1⟩
+def xd : IR.Temp .cint := ⟨1⟩
+
+theorem selected_aload_steps :
+    (Select.selInstr [] none (.aload xq vSym 8 .seqCst .plain) 0).1 =
+        [.aload .b64 (Select.tempReg xq) { base := .sym { name := "v" } }] ∧
+      OnlyStep LV (stA (regs2 0 0) (.aload .b64 (Select.tempReg xq) { base := .sym { name := "v" } }))
+        (some (.vol false 0x2000 (.mk 64 0x1716151413121110)))
+        (fun s => regOf s (Select.tempReg xq) = some 0x1716151413121110) ∧
+      (Select.selInstr [] none (.aload xd vSym 4 .seqCst .plain) 0).1 =
+        [.aload .b32 (Select.tempReg xd) { base := .sym { name := "v" } }] ∧
+      OnlyStep LV (stA (regs2 0 0) (.aload .b32 (Select.tempReg xd) { base := .sym { name := "v" } })) none
+        (fun s => regOf s (Select.tempReg xd) = some 0x13121110) :=
+  ⟨by decide +kernel, ⟨_, Step.atomVol (by decide) rfl, nofun, rfl, by only_step⟩, by decide +kernel,
+    ⟨_, Step.exec rfl, nofun, rfl, by only_step⟩⟩
+
 /-! ### The code (`SCtx.instr`, `X86Asm.Atomic`'s directives) -/
 
 section Code
@@ -408,5 +505,98 @@ one that hits a volatile byte has an event, which a rule's code, run by
 it. -/
 theorem atomics_straight (i : Instr) (h : i.isAtomic = true) : i.straight = (i == .afence) := by
   cases i <;> simp_all [Instr.isAtomic, Instr.straight]
+
+
+/-! ### An access that hits a frame's volatile slot byte (A4)
+
+The frames' volatile slot bytes are hit bytes too (`Mx.volByte`, as the
+flat machine's `Cfg.volAllB`): `actVS` runs `inc` with its slot 0 a
+`volatile int` (`Bridge.FrameVolTests.volIntQT`), at `[0x3F0, 0x3F4)`.
+An atomic load of it makes the volatile event, and that is its only
+step, though its ordinary `exec` succeeds (`ordReserved` holds the
+static volatile bytes only, so that the entry read of a volatile
+parameter stays defined): `Step.exec` asks no hit. -/
+
+/-- `inc` with its slot 0 a 4-byte `volatile int`. -/
+def slotVS : IR.SlotDecl := { id := 0, size := 4, align := 4, type := FrameVolTests.volIntQT }
+
+def fnVS : Func := { incF with slots := [slotVS], tables := FrameVolTests.vFun.tables }
+
+def actVS : Act := { act0 (regs2 0 0) with fn := fnVS }
+
+def ldVS : Instr := .aload .b32 (r 1) slot0
+
+theorem actVS_volByte (x : Nat) : volByte FLV actVS [] x = (FLV.volB x || decide (0x3F0 ≤ x ∧ x < 0x3F4)) := by
+  have hs : actVS.volSlotB x = decide (0x3F0 ≤ x ∧ x < 0x3F4) := by
+    unfold Act.volSlotB
+    rw [show actVS.fn.slots = [slotVS] from rfl,
+      FrameVolTests.slotVolB_single (o := 16) rfl]
+    show (decide (0x400 - 16 ≤ x ∧ x < 0x400 - 16 + 4) &&
+      volByteB (slotObjTy FrameVolTests.vFun.tables 0 FrameVolTests.volIntQT) 4 (x - (0x400 - 16))) = _
+    by_cases h : 0x3F0 ≤ x ∧ x < 0x3F4
+    · have h1 : 0x400 - 16 ≤ x ∧ x < 0x400 - 16 + 4 := by omega
+      simp only [h1]
+      exact volByteB_iff.2 ⟨0, FrameVolTests.vint_volatileAt _ (by omega)⟩
+    · have h1 : ¬(0x400 - 16 ≤ x ∧ x < 0x400 - 16 + 4) := by omega
+      simp only [h1, decide_false, Bool.false_and]
+  simp only [volByte, hs, stkVolB, Bool.or_false]
+
+theorem actVS_hit : atomHit FLV actVS [] ldVS = true := by
+  have e : volByte FLV actVS [] = fun x => FLV.volB x || decide (0x3F0 ≤ x ∧ x < 0x3F4) := funext actVS_volByte
+  simp only [atomHit, ldVS, e]
+  decide
+
+/-- **A hit of a frame's volatile slot byte** is the volatile event, its
+only step; the ordinary `exec` of the access would succeed. -/
+theorem frame_slot_hit_only_step :
+    isOk (exec [UV] FLV (ordReserved FLV actVS []) actVS memVol ldVS) = true ∧
+      OnlyStep LV (.run actVS [ldVS] (.ret none) [] memVol) (some (.vol false 0x3F0 (.mk 32 0)))
+        (fun s => regOf s (r 1) = some 0) := by
+  refine ⟨by decide, _, Step.atomVol actVS_hit rfl, nofun, rfl, ?_⟩
+  intro l s h
+  cases h with
+  | exec _ hn => rw [actVS_hit] at hn; cases hn
+  | execWrong hh _ => rw [actVS_hit] at hh; cases hh
+  | atomVol _ h => cases h; exact ⟨rfl, rfl⟩
+  | atomVolWrong _ h => cases h
+  | vol h | volWrong h => cases h
+  | dynFault h0 _ _ | dynWrong h0 _ => cases h0
+
+/-! ### A hit of a suspended frame's volatile slot byte (A4)
+
+A callee with no slots of its own, holding the address `0x3F0` of its
+caller `actVS`'s `volatile int` slot in a register, loads it atomically:
+a hit only because the caller's frame is on the stack (`stkVolB`), past a
+plain frame, as an internal and as a pending caller; with no caller it
+is a miss. -/
+
+/-- A slotless callee, `r 0` = `0x3F0`. -/
+def actCallee : Act := { act0 (regs2 0x3F0 0) with fn := { incF with slots := [] } }
+
+/-- A plain suspended activation (no slots). -/
+def actPlain : Act := { act0 (regs2 0 0) with fn := { incF with slots := [] } }
+
+def ldReg : Instr := .aload .b32 (r 1) { base := .reg (r 0) }
+
+theorem suspended_frame_hit :
+    atomHit FLV actCallee [.internal actPlain none [] (.ret none), .internal actVS none [] (.ret none)] ldReg = true ∧
+      atomHit FLV actCallee [.pending actPlain none [] (.ret none), .pending actVS none [] (.ret none)] ldReg = true := by
+  have hc : ∀ x, actCallee.volSlotB x = false := fun _ => rfl
+  have hp : ∀ x, actPlain.volSlotB x = false := fun _ => rfl
+  have e : ∀ stk, (stk = [.internal actPlain none [] (.ret none), .internal actVS none [] (.ret none)] ∨
+      stk = [.pending actPlain none [] (.ret none), .pending actVS none [] (.ret none)]) →
+      volByte FLV actCallee stk = fun x => FLV.volB x || decide (0x3F0 ≤ x ∧ x < 0x3F4) := by
+    rintro _ (rfl | rfl) <;> funext x <;>
+      simp only [volByte, stkVolB, hc, hp, Bool.or_false, Bool.false_or] <;>
+      rw [(actVS_volByte x).symm] <;> simp only [volByte, stkVolB, Bool.or_false]
+  constructor
+  · simp only [atomHit, ldReg, e _ (.inl rfl)]; decide
+  · simp only [atomHit, ldReg, e _ (.inr rfl)]; decide
+
+/-- With no caller on the stack the same load is a miss. -/
+theorem no_caller_miss : atomHit FLV actCallee [] ldReg = false := by
+  have e : volByte FLV actCallee [] = FLV.volB := by
+    funext x; simp only [volByte, stkVolB, show actCallee.volSlotB x = false from rfl, Bool.or_false]
+  simp only [atomHit, ldReg, e]; decide
 
 end VerifiedCC.Backend.X64.Mx.SemTestsAtomics

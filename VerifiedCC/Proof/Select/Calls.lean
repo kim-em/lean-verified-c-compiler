@@ -28,7 +28,7 @@ open VerifiedCC.Bridge.Flat (frameBase)
 /-! ### Facts of the layout and the flat semantics -/
 
 theorem frame_wf {gs : List Cfg.Unit} {FL : FlatLayout} (hwf : FL.WF gs) {u : Nat} {fn : Cfg.Func}
-    {fl : FrameLayout} (hm : (u, fn) ∈ funcsOf gs) (hf : FL.frame (Cfg.symOfRef u fn.name) = some fl) : fl.WF fn := by
+    {fl : FrameLayout} (hm : (u, fn) ∈ funcsOf gs) (hf : FL.frame (Cfg.symOfRef u fn.name) = some fl) : fl.WF FL.prof fn := by
   obtain ⟨fl', h1, h2⟩ := hwf.frame u fn hm
   rw [hf] at h1; cases h1; exact h2
 
@@ -109,7 +109,7 @@ theorem entry_R (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF gs)
     intro x h1 h2
     simp only [writable, Bool.or_eq_true, decide_eq_true_eq]
     exact .inl (.inl ⟨by omega, by omega⟩)
-  have hB : B < 2 ^ 64 := by have := hwf.top.2.2; unfold C.Mem.addrBound at this; omega
+  have hB : B < 2 ^ 64 := by have := hwf.top64; omega
   obtain ⟨ρ', he, hon⟩ := entry_ok (P := selUnits O gs) (FL := FL) (a := enter u (selFunc opt cb fn) fr B outSP ρ hp)
     (R := rsv FL (enter u (selFunc opt cb fn) fr B outSP ρ hp) stk) rfl rfl hfl hB (show fr.size ≤ B by omega)
     (fun x h h1 h2 => by
@@ -125,7 +125,7 @@ theorem entry_R (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF gs)
     (mergeT_hold hon).regsOn_of_agree (fun _ _ _ => rfl)
   refine ⟨_, entry_seq hblk _ ρ' fstk m', ?_⟩
   refine R.entry (fa := ⟨u, fn, fr, B, csp, mergeT (entryTemps fn) (FTemps.start fn.resParam vs) ρ', hp', B - fr.size, [], 0⟩) he rfl hblk hpar
-    (selFunc_block_of_lookup (by rw [lookup_eq_block]; exact hblk)) ?_
+    (selFunc_block_of_lookup (by rw [lookup_eq_block]; exact hblk)) ?_ (entry_noAtom fn)
   exact {
     code := rfl
     term := rfl
@@ -563,7 +563,7 @@ theorem item_call (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF g
       rw [selInstr_indirect, ht]; dsimp only; rw [hsa]
     refine .inr ⟨ρs, m, .callInd rp rs (selDst sig.ret dst) :: selRest opt cb fa.fn.va (selInstr opt fa.fn.va (.call dst (.indirect p) sig args) k).2 b fterm, ?_, ?_, ?_, ?_⟩
     · rw [hB.code]; simp [stut_op, selRest, selBody_cons, selInst_op, hsel]
-    · simp only [stut_op, ne_eq, reduceCtorEq, not_false_eq_true, implies_true, hsel, List.dropLast_concat]
+    · rw [stut_op _ _ _ _ _ _ (fun _ h => by cases h) (fun _ h => by cases h), hsel, List.dropLast_concat]
       rw [execs_append he₁]; exact he₂
     · cases hfd : Mx.findDef (selUnits O gs) s' with
       | none =>

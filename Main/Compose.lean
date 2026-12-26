@@ -30,7 +30,8 @@ import VerifiedCC.Proof.Opt.Middle
 import VerifiedCC.Proof.Opt.Post
 import VerifiedCC.Proof.Opt.Slots
 import VerifiedCC.Proof.Opt.StartMem
-import VerifiedCC.Proof.Opt.X64
+import VerifiedCC.Proof.Opt.X64Schedule
+import VerifiedCC.Proof.Opt.Schedule
 import VerifiedCC.C.RetainedFacts
 import VerifiedCC.Proof.Lower.VolFree
 import VerifiedCC.Proof.Prune.Sim
@@ -58,6 +59,8 @@ Mx.lts as FL             ⊑  Mx.lts ms FL         Destruct.prepare_correct
                                                  (Destruct.correct, then Alloc.correct)
 Mx.lts ms FL             ⊑  Cfg.flatLTS gs₁ FL   Select.correct_units (lane D)
 Cfg.flatLTS gs₁ FL       ⊑  Cfg.lts gs₁ E        Bridge.correct    (lane C), FL.WF from layout_wf,
+                                                 FL.prof.addrBound ≤ C.Mem.addrBound by
+                                                 x86-64's profile (Nat.le_refl),
                                                  m₀ = pin units S L m, m from piece 1
                                                  (StartMemPiece); InitRel of m₀ from Bridge.init
                                                  (bridgeInit_of_pieces)
@@ -521,7 +524,7 @@ theorem layout_wf {units : List (Opts × Ast.Program)} {lcs objs} {bases : List 
     (X64.Emit.layout L objs st F).WF (middles (units.map (·.1)) lcs) :=
   Proof.Emit.layout_wf_of_gaps (emit_of_pipeline hp).1 (emit_of_pipeline hp).2 hb hbs hL hld
     (fun g hg => (pre_middles hp g hg).ok) (fun g hg => (hp.2.2.2.2.2 g hg).2)
-    (fun u f hf => (staticProg_of_shapeExtra (shapeExtra_of_pipeline hp) u f hf).headerSize) G
+    (fun u f hf => (staticProg_of_shapeExtra (shapeExtra_of_pipeline hp) u f hf).headerSize .x86_64) G
 
 /-- The bytes `Bridge.ImageAreaOK` asks the image's area to cover lie in
 the loaded image's footprint, for either profile: the bytes the flat
@@ -843,7 +846,7 @@ theorem volsOf_mem_at {units : List (Opts × Ast.Program)} {foreign : List Link.
   obtain ⟨g, hg, rfl⟩ := hg'
   obtain ⟨U, hU, hlow⟩ := Proof.Iface.lower_get_left hl hP
   have hn : (P.globals.toList.map (·.symbol)).Nodup := by
-    have h' : Proof.Lower.lowerKAt true [] P true = .ok U := hlow
+    have h' : Proof.Lower.lowerKAt ⟨true, true, false, false⟩ [] P = .ok U := hlow
     exact Proof.Lower.globals_nodup_of_lowerKAt h'
   split at he
   · next hc =>
@@ -963,7 +966,7 @@ theorem volEntry_at {units : List (Opts × Ast.Program)} {lcs objs}
   obtain ⟨g, hg, rfl⟩ := hg'₀
   obtain ⟨U, hU, hlow⟩ := Proof.Iface.lower_get_left hl hP
   have hn : (P.globals.toList.map (·.symbol)).Nodup := by
-    have h' : Proof.Lower.lowerKAt true [] P true = .ok U := hlow
+    have h' : Proof.Lower.lowerKAt ⟨true, true, false, false⟩ [] P = .ok U := hlow
     exact Proof.Lower.globals_nodup_of_lowerKAt h'
   have hk : Proof.Iface.kept P g = true := kept_at hP hn hg hc
   obtain ⟨y, hy, hgy⟩ := Proof.Iface.mem_of_global (Proof.Lower.lower_ok hlow).2.2 hg hk
@@ -1118,7 +1121,7 @@ theorem Chain.refines' (c : Chain) : ∀ (prof : Link.Profile) (E : C.EnvSpec) (
     refine ⟨_, hinit, .inr ⟨_, hup, rfl⟩, ?_⟩
     exact hE.trans_refines <| (Proof.Destruct.prepare_correct hms _ _).trans <|
       (X64.Select.correct_units _ hsel hWF (Bridge.InitRel.stackMapped hrel)).trans <|
-      (Bridge.correct _ _ _ hWF hrel
+      (Bridge.correct _ _ _ hWF (Nat.le_refl _) hrel
         (imageAreaOK_of_footprint hA (Proof.Emit.symsInFootprint_of he hlen hb hbs hf hlo hld hI hce)) (progOk_of_pipeline hp) (funcSymsUnique_at hp hwf)
         hfresh).trans <| hpr₂.trans <| hrun.trans <| hssa.trans <| hpr₁.trans <|
       (Linearise.correct lcs E (fun U hU => (hp.2.2.2.2.1 U hU).1)

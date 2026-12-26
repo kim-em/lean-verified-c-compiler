@@ -2916,10 +2916,11 @@ theorem lc_armw_frag :
   · rfl
 
 /-- The atomic operations are told apart from the ordinary ones
-(`Instr.isAtomic`); selection's `scaleOkB` matches the constructors
-itself, and an instruction it accepts is not atomic
-(`isAtomic_of_scaleOkB`), until docs/design/ATOMICS.md's PR A4. The
-flat machine runs them since PR A2 (`Bridge.FlatTests`). -/
+(`Instr.isAtomic`). Since docs/design/ATOMICS.md's PR A4 selection's
+proof sends the ones it accepts to `Select.item_atom`, but for a fence
+weaker than `seq_cst` (such as the `relaxed` one here), which
+`Select.itemOK` erases; it refuses a bitwise read-modify-write. The flat
+machine runs them since PR A2 (`Bridge.FlatTests`). -/
 theorem lc_atomic_isAtomic :
     (Instr.aload (t := .cint) ⟨2⟩ (.temp ⟨1⟩) 4 .seqCst .char).isAtomic = true ∧
     (Instr.afence .relaxed).isAtomic = true ∧
@@ -3385,8 +3386,8 @@ theorem lc_bf_frag_expose :
       cases hr with
       | blk => exact (C.SemTestsBitfields.bf_write_full_no_expose _ hB).2.1
 
-/-- `Instr.isBf`: the bit-field accesses, which selection refuses until
-BF-2 (docs/design/BITFIELDS.md, section 3). -/
+/-- `Instr.isBf`: the bit-field accesses, which selection lowers by their
+own fixed rules (docs/design/BITFIELDS.md, BF-2). -/
 theorem lc_bf_isBf :
     (Instr.bfload (w := .b32) (s := true) ⟨2⟩ (.temp ⟨1⟩) bfU 4).isBf = true ∧
       (Instr.bfstore (.temp (t := .ptr) ⟨1⟩) (ci 5) bfU 4 false).isBf = true ∧

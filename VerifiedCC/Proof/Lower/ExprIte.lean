@@ -151,8 +151,8 @@ theorem logOr_ready (hr : Ready G ρ m w cv) (hn : n ≤ n₂) (hy : LowRAt X fl
     refine .inr ⟨_, RStarB.red hred, ?_⟩
     cases b <;> simpa [flatS, Atoms.seqList hat] using hm
 
-theorem condVoid_ready {vo : Bool} {Y : Typed.Ctx} {c : Ast.Expr} {cc : ValueCat} {l : SrcPos} {ca cb' : List St}
-    {ra rb : Option AExpr} {n₄ : Nat} (hsrc : SrcTAt Y fl vo (.mk (.cond c x y) ty cc l)) (hvt : ty.ty = .void)
+theorem condVoid_ready {am : Bool} {vo : Bool} {Y : Typed.Ctx} {c : Ast.Expr} {cc : ValueCat} {l : SrcPos} {ca cb' : List St}
+    {ra rb : Option AExpr} {n₄ : Nat} (hsrc : SrcTAt Y ⟨fl, vo, false, am⟩ (.mk (.cond c x y) ty cc l)) (hvt : ty.ty = .void)
     (hr : Ready G ρ m w cv) (hn : n ≤ n₂) (hx : LowRAt X fl x n₂ ca ra n₃) (hy : LowRAt X fl y n₃ cb' rb n₄) :
     (∀ ρ' m' s', CodeStep G ρ m (.ite cv.2.2 (seqList ca) (seqList cb')) ρ' m' s' →
       AdvAt X L a G fl ρ' (.op (.cond c x y) ty [.val w fp]) m m' n (flatS s' ++ []) none n₄) ∧
@@ -190,7 +190,7 @@ end
 
 /-- **The own code of `&&`, `||` and `?:`**, at either flag. -/
 theorem cond_headsAt (fl : Bool) : HeadStepsAt fl (fun X G ρ m => CondHeadAt X G ρ m fl) := by
-  intro vo L a X G Y ρ m k n s rest r n' henv hE hg ht hh
+  intro vo am L a X G Y ρ m k n s rest r n' henv hE hg ht hh
   generalize hc : s :: rest = code at hh
   cases hh with
   | logAnd hmr hcr hy hsb =>

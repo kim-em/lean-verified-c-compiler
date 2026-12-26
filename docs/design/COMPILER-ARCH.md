@@ -148,13 +148,17 @@ Obj.toObject` (`Compile/X64.lean`, and `scripts/main-compiler.txt`).
   its selection takes of the middle end's output (`ready`, decided;
   x86-64's is `ShapeExtra.check`, and the pipeline's
   `Compile.checkLinearised B` checks it), a total selection, an
-  emission, an artifact. Above `Cfg` the passes are not
-  parameterised by the target, but they are not target-independent
+  emission, an artifact, and since milestone 13's R3 the C-level target
+  the lowering is at (`cTarget`). Above `Cfg` only the lowering is
+  parameterised by the target, and the passes are not target-independent
   either: the intake checks the unit's target name (`Slice.targetName`,
   `x86_64-linux`), the slice hard-codes x86-64 Linux for its
   target-dependent calculations and takes the layouts recorded in the
-  AST as they are (docs/TRUST.md: a unit's recorded `sizeof` and layouts are not checked against the profile), `lower`
-  lowers at `Target.x86_64_linux` (`Lower.unit Target.x86_64_linux`), and
+  AST as they are (docs/TRUST.md: the target-parametric refinement and safety statements have no general premise that the recorded `sizeof` and layouts agree with the profile; `WellTyped`, a premise of `TotalWTStatement`, recomputes retained `sizeof` values, and the intake compares some layouts, such as a member's alignment), the
+  lowering takes the back end's C-level target (`Backend.cTarget`,
+  `lowerFor B.cTarget`, milestone 13's R3; x86-64's is
+  `Target.x86_64_linux`), while `checkLowered`'s typing facts are
+  x86-64's, and
   the target enters through the frontend's data layout
   (`LeanCFrontend.Target`) and the flat layout's stack convention. The
   checks between the passes are fixed too: `progExtra`'s slot alignment
@@ -435,7 +439,8 @@ the target of its simulation).
   change its share of the stack (`Flat.EnvFree`: the free stack below
   its stack pointer and every pending call's argument window, outside
   its live allocations) and the bytes private to it (`Flat.Scribble`, `FlatLayout.Private`: as `Target.Open.Private`,
-  canonical bytes outside the stack and the 16 bytes below it, outside
+  bytes below the profile's `privBound` outside the stack and the
+  profile's `excl` bytes below it (on x86-64 the canonical bytes and 16), outside
   every symbol's extent and outside the environment's live allocations,
   which every state records, `FAct.heap` and the heap of a wait state,
   `Flat.heapAfter`); its output and input do not touch memory. It calls
@@ -497,12 +502,15 @@ the target of its simulation).
   globals; `exit`, `abort` and the environment's silent step; ABI-width
   event values.
 * **Statement.** `Bridge.Correct gs E` (`Bridge/Correct.lean`): for
-  every `FL` with `FL.WF gs` and initial memories with
+  every `FL` with `FL.WF gs` whose profile's address bound is within the
+  C memory's (`FL.prof.addrBound ≤ C.Mem.addrBound`; the profile,
+  `Bridge.FlatProfile`, is docs/design/AARCH64.md's R6, and x86-64's has
+  the C bound itself) and initial memories with
   `Bridge.InitRel (genvOf gs) gs FL m₀ f₀`, in an environment whose image area
   covers the layout's memory of the units and every symbol's extent
   (`ImageAreaOK gs E FL`: `E.imageArea`, the addresses at which the
-  environment never allocates, contains `Owned` (the 16 bytes below the
-  stack, the units' initialized objects and their functions) and the
+  environment never allocates, contains `Owned` (the profile's `excl` bytes
+  below the stack, 16 on x86-64, the units' initialized objects and their functions) and the
   extents of the symbols they declare; an executable's linked footprint
   also reserves the whole stack, a shared object's, of the stack, only
   the 16 bytes below it, `Open.footprint`),
@@ -545,7 +553,7 @@ the target of its simulation).
   relation, and a store the source makes is one the flat machine allows
   (`Cfg.writableB`, `HeapInv.writable`).
   `Bridge.init` (`Bridge/Start.lean`) proves
-  `InitRel` from a start memory (`StartMem`: its blocks are of their
+  `InitRel`, under the same agreement of the bounds, from a start memory (`StartMem`: its blocks are of their
   symbols' sizes, an object block is an object of the units (C11
   6.2.7p2), and none is the environment's allocation) and a data image
   (`DataImage`: the loaded bytes are C's initial bytes), parametric in

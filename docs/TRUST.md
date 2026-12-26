@@ -274,6 +274,25 @@ C source, one trusts:
   a compile and at the linked-image check's replay
   (`CUnit.replayOptions`) alike, so for `lean-cc` the probe and the
   built-in guard apply;
+- that the host compiler, the files and directories it reads and the
+  files on `PATH` do not change within one `lean-cc` run, and that its
+  answers to the frontend's probe do not depend on the driver's outputs,
+  intermediates and scratch files: a successful probe of the host compiler
+  is reused for a later probe with the same inputs in a `--check-image`
+  run or a checked link's replays (`Driver.probeCheckedMemo`, keyed on the compiler's name, the target,
+  the dialect, the working directory and the variables of
+  `probeMemoEnvVars`). The probe's own write of the header cache
+  (`Headers.materialise`, which creates its directories and rewrites a
+  bundled header that is missing, not a regular file or of other bytes;
+  an extra entry it refuses) is not trusted to leave the answers alone: a
+  probe is reused only if the cache was already as that write leaves it,
+  and only while it still is. A checked link's or `--check-image`'s loop
+  of replays, for its replays that start with the cache so, resolves the
+  host compiler once per name, `PATH` and caller's directory and shares a
+  replay script per name and text (`CUnit.ReplayScripts`; a replay that
+  starts with the cache not so, or from a caller's directory with a `:`
+  and a relative `PATH` entry, has its own resolution and script), so
+  that their probes have one compiler;
 - the specification: the C semantics, the target lifting and Kraken
   (above), and its known weaknesses (below);
 - the asm library's printer (`VerifiedAsm.Program.print`: that the text
@@ -448,12 +467,21 @@ the replay regenerates. Two things are read back from the debug
 sections and compared with the record (`Driver.DebugRead`, D1b3b-ii):
 the DWARF version, and whether the sections are present, which follows
 from the recorded level and whether the unit has code. The checked link
-reads them in its C inputs that carry source records. `--check-image`
+reads them in its C inputs that carry source records, not in its
+output, so in a relocatable input every offset a root entry gives into
+another debug section (the abbreviation offset, `DW_AT_stmt_list`, a
+`strp` or `line_strp` string) must be relocated, as GNU `as` writes it:
+the link would leave an unrelocated one as it is while moving its target
+section (issue #1662). `--check-image`
 reads them in the image, in its record-based mode, for the source units
 the link kept. Each compilation unit is matched to a C unit by its name
 and directory, which are read from its root entry. The two versions are
 read from separate headers: the unit's header and its line program's
-header. The rest of the sections is unread. When a unit being checked
+header. Beyond those, the line programs of the compilation units with a
+checked unit's name and directory are read in two ways (*The line rows
+read back*, below): each, of any producer, is scanned for the address
+ranges of its sequences, and those that meet our code are decoded in
+full. When a unit being checked
 expects a compilation unit, an image without debug sections gets a note,
 not a verdict, and an input of the checked link without them is refused.
 The reader must be able to step over every root entry's attributes
@@ -464,7 +492,159 @@ records, or in an image, others are not compared. Compressed sections are refuse
 read-back*).
 The sections GNU `as` writes from the rows (`.debug_line`,
 `.debug_info` and their companions) are not loaded and not in the
-model: the rows are unverified metadata.
+model; the line table must hold exactly the unit's model rows (*The
+line rows read back*, next).
+
+**The line rows read back (milestone 11, D2e0).** The source position
+a unit's line table gives an address of its code is trusted
+(`VerifiedCCSpec/Target/X64/LineRows.lean`): the unit's line rows are
+its one `.text` section's `.loc` items, each at the offset of the
+instruction directly after it, under the object model's sizes
+(`rowsOf`, `textRows`); an offset at or after the first row's and
+below the code's size has the row whose range holds it, up to the next
+row's offset or the code's end, and an offset before the first row's
+has none (`rowAt`, the DWARF row lookup); a row gives its file's name in the
+program's file table, its line and its column (`Row.pos`). Which address
+a debugger looks up for a frame, and how a tool names a file when the
+table's entries 0 and 1 differ, are the tool's own. None of the
+correctness or guarantee statements uses it yet (only its tests and the
+driver's check do): the claim that will (D2a2) waits for ledger 230.
+The driver checks that the debug sections carry these rows
+(`Driver.DebugRead`: `lineRanges`, `lineProg` and `linesProblem`, in
+`verdict`), and is trusted for that check. At the checked link the check
+reads the inputs after the link, so its verdict is about them under the
+correspondence premise (*The correspondence premise*, below), as for the
+unit records:
+- **Which compilation units are ours.** Of the compilation units with a
+  checked group's pair (as above), each line program is first scanned,
+  whatever its producer, for its sequences' address ranges
+  (`lineRanges`: for each sequence the half-open range from the lowest
+  of its addresses to past the highest at which it emits a row or is set
+  by an explicit `DW_LNE_set_address`, or up to its end, which is
+  exclusive; a sequence whose range overlaps our code's, across a gap
+  between its addresses too, meets it (one of only its end, whose range
+  is empty, meets nothing), so a table that sets an address
+  in our code is ours even if it emits no row there; the opcodes that set or advance the address are interpreted,
+  the other standard opcodes stepped over by the header's operand counts
+  and the other extended ones by their length, and a header whose
+  fields overrun its `header_length`, a header that does not give
+  exactly one operation per instruction, or an opcode that overruns the program, is
+  refused; the address register starts at 0, the address 0
+  in a linked file and no section's in an object). The scan assumes of
+  addresses only what any producer's relocations give (`scanAddr`): in
+  an object, the `.text` offset of an `R_X86_64_64` against any symbol
+  defined in `.text` plus its signed addend, any other operand
+  addressing no code of ours; in a linked file, the operand, except
+  that, by convention, an explicit 0 is unresolved unless a placement of
+  ours is at 0 (GNU ld writes 0 for discarded code; the check does not
+  establish provenance). A sequence with both resolved and unresolved
+  addresses is refused. A relocatable object with two sections
+  named `.text` is refused, as which one an offset names is not known.
+  One whose sequences meet no placement of the group's units' code is
+  taken for another producer's (a frozen unit's, say): refused in an
+  input of one record, not decoded elsewhere. Disjointness is the
+  ownership decision, not evidence of the producer: a misplaced table of
+  ours is taken for another's too, and its placement is then refused
+  for having no table. One that meets a placement is decoded in full
+  and must hold that unit's rows exactly.
+- **What is decoded.** GNU `as` 2.41's line program, and nothing else
+  (`lineProg`): its header, DWARF 2 to 5, in the 32- and 64-bit formats,
+  with minimum instruction length 1, one operation per instruction, an
+  8-byte address and no segment selector, `default_is_stmt` 1, line
+  base -5 and line range 14, opcode base 10 under DWARF 2 and 13 under 3
+  to 5, and the standard operand counts; its file table (under DWARF 5
+  the directory format `DW_LNCT_path` alone, with a directory 0, and the
+  file format `DW_LNCT_path` then `DW_LNCT_directory_index`, a path as
+  `string`, `strp` or `line_strp` and an index as `udata`, `data1` or
+  `data2`; under DWARF 2 to 4 each file's time and size 0); and its rows,
+  by the DWARF state machine, each sequence beginning with its one
+  `DW_LNE_set_address` (after at most one `DW_LNS_set_file`, which `as`
+  writes first when the first row's file is not 1, and nothing else) and ending
+  with `DW_LNE_end_sequence`, the last one ending the unit. Only the opcodes `as` writes for lean-cc's
+  `.loc` lines are read; the others (`set_column`, since every row is at
+  column 0, `negate_stmt`, `set_basic_block`, `set_prologue_end`,
+  `set_epilogue_begin`, `set_isa`, `DW_LNE_define_file`,
+  `set_discriminator`, vendor ones) are refused, so a decoded row is
+  exactly an address, a file, a line and a column. In a relocatable
+  object every `DW_LNE_set_address` must be relocated against `.text`'s
+  section symbol, every string offset against its string section, and
+  every relocation that writes any of the program's bytes (one
+  starting before the program and reaching into it among them) must be
+  one of these, at the field it relocates. A relocation type of unknown
+  width is taken to write 8 bytes (`relWidth`), so one in the 7 bytes
+  before the program refuses it, a completeness limit.
+- **What is compared.** For each unit expecting a compilation unit: its
+  code's start label (`ObjSection.start`) has as many symbols in the
+  file as the unit has occurrences, at `.text` offsets in an object and
+  at addresses in an image, no two placements of a group (a unit name
+  and directory) at one address; each
+  placement is claimed by exactly one of
+  our compilation units, whose line program has exactly one sequence,
+  from the placement, whose rows are the model rows moved there, which
+  ends at the code's end; whose file table holds, for each file a row
+  uses, exactly the entry GNU `as` 2.41 writes for the model's `.file`
+  name (`asFileEnt`: split after its last `/`, the directory part
+  without that `/`; in directory 0 when there is no `/` or the directory
+  part is empty, and under DWARF 5 also when it is the compilation
+  directory without one trailing `/`), compared as strings with nothing
+  normalised; and, under DWARF 5, whose directory 0 is exactly what `as`
+  writes for the compilation directory (`asDir0`: without one trailing
+  `/`, `/` kept), a check of its own. tests/debug/run.sh checks both
+  functions against `as` over a table of path shapes (an empty
+  compilation directory, `.`, `/w//`, `sub//a.c`, `./a.c`,
+  `sub/../x.h`, absolute names inside and outside the directory, among
+  others). A sequence of ours that meets the code but starts at no
+  placement, a second claim on a placement, and a second sequence are
+  refused.
+- **Not compared.** The compilation units' address attributes
+  (`DW_AT_low_pc`, `DW_AT_high_pc`, `DW_AT_ranges`), by which a consumer
+  may choose a compilation unit for an address: the check is of the
+  line table that the matched compilation unit's `DW_AT_stmt_list`
+  names.
+
+Tests: tests/lean/DriverTests.lean (*DebugVerdict*: `lineprog_versions`,
+`lineprog_refusals`, `lineprog_relocs`, `lineprog_header`,
+`lineprog_relocs_span`, `as_file_ent`, `linerows_verdict`,
+`linerows_first_file`, `linerows_paths`, `linerows_copies`,
+`linerows_ownership`),
+VerifiedCC/Target/LineRowsTests.lean (the section selection among them:
+`text_one`, `text_none`, `text_two`), and tests/debug/run.sh's line
+rows cases, which change one byte of an object's and an image's line
+program each, refuse a real `ld -r --unique=.text` object, pass a unit
+whose first row is in file 2 (`DW_LNS_set_file` before
+`DW_LNE_set_address`), count each
+object's rows against its `.loc` lines at `-O0` and `-O2`, DWARF 5 to
+2 (the objects' checked link and the image's
+`--check-image` passing with no missing-debug note), and compare the
+file entries with `as`'s.
+
+**The interpreter of variable locations (milestone 11, D2a1).** What a
+DWARF variable location denotes is trusted
+(`VerifiedCCSpec/Target/X64/VarLoc.lean`), in the subset
+docs/design/DEBUG-LOCATIONS.md section 1 claims (HARDENING.md Q11, ruled
+(a)). None of the correctness or guarantee statements uses it yet
+(only its tests do): the claim that will (D2a2) waits for ledger 230,
+and until then this is a definition only.
+- **The subset.** `Dwarf.VarLoc` has three forms:
+  - `DW_OP_reg0`…`15` and `DW_OP_regx 17`…`32`, under the System V
+    AMD64 psABI's DWARF register numbers (`gprOfDwarf`: 0 to 15 are
+    `rax`, `rdx`, `rcx`, `rbx`, `rsi`, `rdi`, `rbp`, `rsp`, `r8` to
+    `r15`; `xmmOfDwarf`: 17 to 32 are `xmm0` to `xmm15`). 16, the
+    return-address column, and every other number denote nothing.
+  - `DW_OP_breg7 k`, the memory at `%rsp + k`.
+  - `DW_OP_piece` composites, from the object's lowest byte.
+- **The interpreter.** `VarLoc.read d n` gives the `n` bytes a debugger
+  reads for an object of `n` bytes at the machine data `d`, or none.
+  - A general-purpose register gives its low `n` bytes when `n ≤ 8`.
+    An `xmm` register gives the low `n` bytes of its 128 bits when
+    `n ≤ 16`.
+  - A slot's base is `%rsp + k` modulo `2 ^ 64`. Its `n` bytes must each
+    be mapped, at addresses below `2 ^ 64`: a span past the end of the
+    address space does not wrap, and is undefined.
+  - A composite is defined only when its pieces' sizes add up to
+    exactly `n` and every piece reads.
+- **Tests.** `VerifiedCC/Target/VarLocTests.lean` kills the registered
+  mutants (`scripts/mutation_check.py`, D2a1).
 
 **The middle end's outcome counts.** `X64.Obj.passes` holds, for each
 middle-end pass a unit's level ran, how many of its functions the pass
@@ -1368,7 +1548,11 @@ facts the proofs take see `Typed.initStep` and `Typed.strStep_facts`. `Scoped` f
 (`Proof.WellTyped.scoped_of_typed`, so `scoped_of_wt` from `WellTyped`):
 its scoping is `Typed.func`'s `stmtScoped`, and the slice admits an
 integer conversion kind only between integer types (`Slice.checkConv`),
-so none converts a pointer (`convOk_of`). On the notion of "used" (part 2 of
+so none converts a pointer (`convOk_of`). `scN` also checks the operands
+of the atomic operations (A5-3), which the slice refuses
+(`slice.atomic`, `Slice.ExprNode.forbidden?`), so `scoped_of_typed` does
+not reach them; `Typed` at `atom := true` types them, and its proofs
+take their operands' scoping from `scN`. On the notion of "used" (part 2 of
 the issue), the coverage is one way: `Slice` checks the declarations its
 own references reach, and those references include `C.usedSyms`, the
 notion `Typed` and the lowering use (`SliceRefs.used_refs`, an
@@ -3753,6 +3937,32 @@ input reader the input's non-local undefined rows, the image reader the
 non-local names of the retained relocations it keeps; the input witness
 itself is the standalone correspondence premise's, as for the rest of
 the common evidence. The legacy merged component's `extSyms` is lossy (the cases above), so the planned joint theorem will read `extSyms` only of per-object foreign components, each tied to one input object as the evidence components are (for `libc.so`, by the MUSL-SH-5 check).
+
+**A foreign component's GOT slots** (`Component.gotSlots`,
+`Component.fixedLoad`; #859, docs/design/CODE-MODELS.md section 11). These
+are candidate metadata. The link keeps in `Linked.got` the candidates
+that pass the slot rules (`gotKept`, `Component.gotSlotBad`) and drops
+the rest. Two candidates that reach `gotKept` and clash are both
+dropped, so the kept ones of a successful link are for distinct names
+and pairwise apart (`LinkWithFacts.gotKept_pairwise`). In the joint
+link every candidate reaches it, a raw `$` spelling listed twice. The
+link reads the component fields only to fill the two output fields:
+`Linked.got` (the kept candidates) and `Linked.fixedLoad`
+(`cs.any (·.fixedLoad)`). Neither `Linked.got` nor `Linked.fixedLoad`
+is read by the link's checks, by the model (`Linked.exe`,
+`Linked.model`), by the loader's checks or by any current correctness
+statement. `Linked.wfErrors` still refuses every `.got` operand
+(`modifier`) when the link reaches it. The slot metadata adds no premise
+about any byte: a dropped candidate's bytes keep only the ordinary
+mapping, initialisation and permission facts of whatever piece holds
+them. The joint link renames slot names with the image's other names
+and lists a candidate whose name as written holds a `$` twice, so that
+the clash rule drops it while its range still counts
+(`Link.renameComp`). No reader fills the fields yet. Our units' fields
+are `[]` and `false` (`Main.Handoff.place_unitOf`). With empty candidate
+lists the GOT is empty, and with no component's `fixedLoad` set the flag
+is `false` (`LinkWithFacts.gotKept_eq_nil`,
+`LinkWithFacts.linkWith_got_free`).
 
 ### The dynamic loader (lane D, dynamically linked executables)
 

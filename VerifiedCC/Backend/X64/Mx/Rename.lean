@@ -64,6 +64,7 @@ def Instr.rename : Instr → Instr
   | .axchg w d a s => .axchg w (σ d) (a.rename σ) (σ s)
   | .axadd sb w d a s => .axadd sb w (σ d) (a.rename σ) (σ s)
   | .alock op w a s => .alock op w (a.rename σ) (σ s)
+  | .aloop op w d a s => .aloop op w (σ d) (a.rename σ) (σ s)
   | .afence => .afence
   | .dynAlloc d mk n => .dynAlloc (σ d) (σ mk) (σ n)
   | .alloca d n => .alloca (σ d) (σ n)
@@ -81,7 +82,7 @@ def Block.rename (b : Block) : Block :=
   { params := b.params.map σ, body := b.body.map (Instr.rename σ), term := b.term.rename σ }
 
 def Func.rename (f : Func) : Func :=
-  { name := f.name, sig := f.sig, slots := f.slots, params := f.params.map (fun p => (p.1, σ p.2)),
+  { name := f.name, sig := f.sig, slots := f.slots, tables := f.tables, params := f.params.map (fun p => (p.1, σ p.2)),
     entry := f.entry, blocks := f.blocks.map fun lb => (lb.1, lb.2.rename σ),
     pos := f.pos, declPos := f.declPos, va := f.va, callsVa := f.callsVa }
 

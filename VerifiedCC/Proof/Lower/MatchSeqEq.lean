@@ -66,11 +66,25 @@ theorem seqEq_op2 {n ty ka kb e'} (h : SeqEq (.op n ty [ka, kb]) e') :
   | cons h₁ hs => cases hs with
     | cons h₂ hs => cases hs; exact ⟨_, _, rfl, h₁, h₂⟩
 
+theorem seqEq_op3 {n ty ka kb kc e'} (h : SeqEq (.op n ty [ka, kb, kc]) e') :
+    ∃ ka' kb' kc', e' = .op n ty [ka', kb', kc'] ∧ SeqEq ka ka' ∧ SeqEq kb kb' ∧ SeqEq kc kc' := by
+  obtain ⟨_, rfl, hs⟩ := seqEq_opL h
+  cases hs with
+  | cons h₁ hs => cases hs with
+    | cons h₂ hs => cases hs with
+      | cons h₃ hs => cases hs; exact ⟨_, _, _, rfl, h₁, h₂, h₃⟩
+
 theorem seqEq_opCons {n ty k ks e'} (h : SeqEq (.op n ty (k :: ks)) e') :
     ∃ k' ks', e' = .op n ty (k' :: ks') ∧ SeqEq k k' ∧ SeqEqL ks ks' := by
   obtain ⟨_, rfl, hs⟩ := seqEq_opL h
   cases hs with
   | cons h₁ hs => exact ⟨_, _, rfl, h₁, hs⟩
+
+/-- `SeqEq` keeps a node's held read (`C.heldRead`) absent: only an
+evaluated operand can be the held bytes, and `SeqEq` keeps it. -/
+theorem heldRead_seqEq {n p f y g k k'} (hh : C.heldRead n [.loc p f, .val y g, k] = false) (h : SeqEq k k') :
+    C.heldRead n [.loc p f, .val y g, k'] = false := by
+  cases h <;> simp_all [C.heldRead]
 
 theorem seqEq_seqd {n ty fp k e'} (h : SeqEq (.seqd n ty fp k) e') :
     ∃ fp' k', e' = .seqd n ty fp' k' ∧ SeqEq k k' := by
@@ -109,7 +123,9 @@ theorem MRAt.seqEq {fl : Bool} : ∀ {e e' n code r n'}, MRAt X G ρ m fl e n co
   | _, _, _, _, _, _, h@(.logNotReady ..), hs | _, _, _, _, _, _, h@(.toBoolReady ..), hs
   | _, _, _, _, _, _, h@(.ptrAddTail ..), hs | _, _, _, _, _, _, h@(.logAndReady ..), hs
   | _, _, _, _, _, _, h@(.logOrReady ..), hs | _, _, _, _, _, _, h@(.condVoidReady ..), hs
-  | _, _, _, _, _, _, h@(.condValReady ..), hs | _, _, _, _, _, _, h@(.ovfTail ..), hs => by
+  | _, _, _, _, _, _, h@(.condValReady ..), hs | _, _, _, _, _, _, h@(.ovfTail ..), hs
+  | _, _, _, _, _, _, h@(.armwOldArm ..), hs | _, _, _, _, _, _, h@(.armwNewArm ..), hs
+  | _, _, _, _, _, _, h@(.valSets ..), hs => by
     rw [seqEq_flat hs (by simp [Flat, Leafy])]; exact h
   | _, _, _, _, _, _, .load h ht ha hv hen, hs => by
     obtain ⟨_, rfl, h₁⟩ := seqEq_op1 hs; exact .load (MLAt.seqEq h h₁) ht ha hv hen
@@ -164,6 +180,39 @@ theorem MRAt.seqEq {fl : Bool} : ∀ {e e' n code r n'}, MRAt X G ρ m fl e n co
   | _, _, _, _, _, _, .ptrDiff ha hb h2 ht, hs => by
     obtain ⟨_, _, rfl, h₁, h₂⟩ := seqEq_op2 hs
     exact .ptrDiff (MRAt.seqEq ha h₁) (MRAt.seqEq hb h₂) (h2.seqEq h₂) ht
+  | _, _, _, _, _, _, .vlaSizeof h, hs => by
+    obtain ⟨_, rfl, h₁⟩ := seqEq_op1 hs; exact .vlaSizeof (MRAt.seqEq h h₁)
+  | _, _, _, _, _, _, .vmPtrAdd ha hb h2 hl, hs => by
+    obtain ⟨_, _, rfl, h₁, h₂⟩ := seqEq_op2 hs
+    exact .vmPtrAdd (MRAt.seqEq ha h₁) (MRAt.seqEq hb h₂) (h2.seqEq h₂) hl
+  | _, _, _, _, _, _, .vmPtrDiff ha hb h2 hl ht, hs => by
+    obtain ⟨_, _, rfl, h₁, h₂⟩ := seqEq_op2 hs
+    exact .vmPtrDiff (MRAt.seqEq ha h₁) (MRAt.seqEq hb h₂) (h2.seqEq h₂) hl ht
+  | _, _, _, _, _, _, .vmPtrAddSz ha hb hk, hs => by
+    obtain ⟨_, _, _, rfl, h₁, h₂, h₃⟩ := seqEq_op3 hs
+    cases h₁; cases h₂
+    exact .vmPtrAddSz ha hb (MRAt.seqEq hk h₃)
+  | _, _, _, _, _, _, .vmPtrDiffSz ha hb hk ht, hs => by
+    obtain ⟨_, _, _, rfl, h₁, h₂, h₃⟩ := seqEq_op3 hs
+    cases h₁; cases h₂
+    exact .vmPtrDiffSz ha hb (MRAt.seqEq hk h₃) ht
+  | _, _, _, _, _, _, .vmPtrCompound hv hl hr h2 hs ha, hs' => by
+    obtain ⟨_, _, rfl, h₁, h₂⟩ := seqEq_op2 hs'
+    exact .vmPtrCompound hv (MLAt.seqEq hl h₁) (MRAt.seqEq hr h₂) (h2.seqEq h₂) hs ha
+  | _, _, _, _, _, _, .vmPtrCompoundSz hv hl hr hk ha hh, hs' => by
+    obtain ⟨_, _, _, rfl, h₁, h₂, h₃⟩ := seqEq_op3 hs'
+    cases h₁; cases h₂
+    exact .vmPtrCompoundSz hv hl hr (MRAt.seqEq hk h₃) ha (heldRead_seqEq hh h₃)
+  | _, _, _, _, _, _, .vmPtrIncDec hv hl hs ha, hs' => by
+    obtain ⟨_, rfl, h₁⟩ := seqEq_op1 hs'; exact .vmPtrIncDec hv (MLAt.seqEq hl h₁) hs ha
+  | _, _, _, _, _, _, .vmPtrIncDecSz hv hl hk ha, hs' => by
+    obtain ⟨_, _, rfl, h₁, h₂⟩ := seqEq_op2 hs'
+    cases h₁
+    exact .vmPtrIncDecSz hv hl (MRAt.seqEq hk h₂) ha
+  | _, _, _, _, _, _, .vlaBound h hx ha hl, hs => by
+    obtain ⟨_, rfl, h₁⟩ := seqEq_op1 hs; exact .vlaBound (MRAt.seqEq h h₁) hx ha hl
+  | _, _, _, _, _, _, .vlaBoundRight hn h, hs => by
+    obtain ⟨_, _, rfl, h₁⟩ := seqEq_seqd hs; exact .vlaBoundRight hn (MRAt.seqEq h h₁)
   | _, _, _, _, _, _, .logAnd h hc hl ht, hs => by
     obtain ⟨_, rfl, h₁⟩ := seqEq_op1 hs; exact .logAnd (MRAt.seqEq h h₁) hc hl ht
   | _, _, _, _, _, _, .logOr h hc hl ht, hs => by
@@ -190,6 +239,24 @@ theorem MRAt.seqEq {fl : Bool} : ∀ {e e' n code r n'}, MRAt X G ρ m fl e n co
   | _, _, _, _, _, _, .vassign hl ht hr h2 ha hv hk, hs => by
     obtain ⟨_, _, rfl, h₁, h₂⟩ := seqEq_op2 hs
     exact .vassign (MLAt.seqEq hl h₁) ht (MRAt.seqEq hr h₂) (h2.seqEq h₂) ha hv hk
+  | _, _, _, _, _, _, .aload h ha ho, hs => by
+    obtain ⟨_, rfl, h₁⟩ := seqEq_op1 hs; exact .aload (MLAt.seqEq h h₁) ha ho
+  | _, _, _, _, _, _, .astore hl ha ho hr h2, hs => by
+    obtain ⟨_, _, rfl, h₁, h₂⟩ := seqEq_op2 hs
+    exact .astore (MLAt.seqEq hl h₁) ha ho (MRAt.seqEq hr h₂) (h2.seqEq h₂)
+  | _, _, _, _, _, _, .axchg hl ha hr h2, hs => by
+    obtain ⟨_, _, rfl, h₁, h₂⟩ := seqEq_op2 hs
+    exact .axchg (MLAt.seqEq hl h₁) ha (MRAt.seqEq hr h₂) (h2.seqEq h₂)
+  | _, _, _, _, _, _, .armwOld h₁ h₂ h₃ h₄ h₅ h₆ hl hr h2, hs => by
+    obtain ⟨_, _, rfl, e₁, e₂⟩ := seqEq_op2 hs
+    exact .armwOld h₁ h₂ h₃ h₄ h₅ h₆ (MLAt.seqEq hl e₁) (MRAt.seqEq hr e₂) (h2.seqEq e₂)
+  | _, _, _, _, _, _, .armwNew h₁ h₂ h₃ h₄ h₅ h₆ hl hr h2 h₇, hs => by
+    obtain ⟨_, _, rfl, e₁, e₂⟩ := seqEq_op2 hs
+    exact .armwNew h₁ h₂ h₃ h₄ h₅ h₆ (MLAt.seqEq hl e₁) (MRAt.seqEq hr e₂) (h2.seqEq e₂) h₇
+  | _, _, _, _, _, _, .afence, hs => by
+    obtain ⟨_, rfl, h₁⟩ := seqEq_opL hs; cases h₁; exact .afence
+  | _, _, _, _, _, _, .asfence, hs => by
+    obtain ⟨_, rfl, h₁⟩ := seqEq_opL hs; cases h₁; exact .asfence
   | _, _, _, _, _, _, .compound hl hr h2 h₃ h₄ h₅ h₆ h₇, hs => by
     obtain ⟨_, _, rfl, h₁, h₂⟩ := seqEq_op2 hs
     exact .compound (MLAt.seqEq hl h₁) (MRAt.seqEq hr h₂) (h2.seqEq h₂) h₃ h₄ h₅ h₆ h₇

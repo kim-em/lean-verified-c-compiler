@@ -90,7 +90,7 @@ theorem sourceCheck_ok_iff (p : LeanCFrontend.Ast.Program) :
     rw [Proof.Lower.SliceCheck.isEmpty_append, Proof.Lower.SliceCheck.isEmpty_append] at hr
     exact ⟨⟨hr.1.1, ht, hs⟩, hr.1.2, hr.2⟩
   · rintro ⟨⟨h1, ht, hs⟩, h2, hn⟩
-    refine Proof.Lower.sourceCheckAt_of (fl := true) ?_ ht hs
+    refine Proof.Lower.sourceCheckAt_of (F := ⟨true, true, false, false⟩) ?_ ht hs
     unfold Proof.Lower.sourceRejectionsAt
     rw [Proof.Lower.SliceCheck.isEmpty_append, Proof.Lower.SliceCheck.isEmpty_append]
     exact ⟨⟨h1, h2⟩, hn⟩
@@ -106,7 +106,7 @@ docs/LVCC-COMPILE.md cites it:
 the unit a `lean-cc -c` object was compiled from passed the intake. -/
 theorem sourceCheck_of_compileObj {o : Opts} {p : LeanCFrontend.Ast.Program} {obj : Backend.X64.Object}
     (h : compileObj o p = .ok obj) : sourceCheck p = .ok () := by
-  unfold compileObj compileUnit compileWith compileWithPasses lower at h
+  unfold compileObj compileUnit compileWith compileWithPasses lowerFor at h
   cases hs : sourceCheck p with
   | ok u => cases u; rfl
   | error e => simp [hs] at h; cases h

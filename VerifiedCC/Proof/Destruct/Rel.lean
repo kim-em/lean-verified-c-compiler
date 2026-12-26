@@ -108,10 +108,10 @@ inductive SR : Nat → State → State → Prop
 /-! ### Activations -/
 
 theorem same_with {a' a : Act} (h : Same a' a) (ρ' ρ : Regs) : Same { a' with regs := ρ' } { a with regs := ρ } :=
-  ⟨h.unit, h.base, h.frame, h.outSP, h.heap, h.slots, h.sig, h.va, h.vaOut, h.sp, h.dyn⟩
+  ⟨h.unit, h.base, h.frame, h.outSP, h.heap, h.slots, h.sig, h.va, h.vaOut, h.sp, h.dyn, h.tables⟩
 
 theorem same_withVa {a' a : Act} (h : Same a' a) (n : Nat) : Same { a' with vaOut := n } { a with vaOut := n } :=
-  ⟨h.unit, h.base, h.frame, h.outSP, h.heap, h.slots, h.sig, h.va, rfl, h.sp, h.dyn⟩
+  ⟨h.unit, h.base, h.frame, h.outSP, h.heap, h.slots, h.sig, h.va, rfl, h.sp, h.dyn, h.tables⟩
 
 theorem SuspRel.withVa {a' a : Act} {ret' ret : Option (Bits × Bool × Option VReg)} {rest' rest : List Mx.Instr}
     {term' term : Term} (h : SuspRel a' ret' rest' term' a ret rest term) (n : Nat) :
@@ -121,7 +121,7 @@ theorem SuspRel.withVa {a' a : Act} {ret' ret : Option (Bits × Bool × Option V
 theorem same_ofFn {a' a : Act} (hfn : a'.fn = func a.fn) (hu : a'.unit = a.unit) (hb : a'.base = a.base)
     (hf : a'.frame = a.frame) (ho : a'.outSP = a.outSP) (hh : a'.heap = a.heap) (hv : a'.vaOut = a.vaOut)
     (hsp : a'.sp = a.sp) (hd : a'.dyn = a.dyn) : Same a' a :=
-  ⟨hu, hb, hf, ho, hh, by rw [hfn]; rfl, by rw [hfn]; rfl, by rw [hfn]; rfl, hv, hsp, hd⟩
+  ⟨hu, hb, hf, ho, hh, by rw [hfn]; rfl, by rw [hfn]; rfl, by rw [hfn]; rfl, hv, hsp, hd, by rw [hfn]; rfl⟩
 
 theorem agree_refl (f : Func) (ρ : Regs) : Agree f ρ ρ := fun _ _ => rfl
 
@@ -203,6 +203,18 @@ theorem envReserved_rel {FL : Bridge.FlatLayout} {stk' stk : List Frame} (h : St
 theorem accReserved_rel {FL : Bridge.FlatLayout} {a' a : Act} {stk' stk : List Frame} (hs : Same a' a)
     (h : StkRel stk' stk) : accReserved FL a' stk' = accReserved FL a stk := by
   funext x; simp only [accReserved, hs.reserved, stkReserved_rel h, pendSps_rel h, hs.heap]
+
+theorem stkVolB_rel {stk' stk : List Frame} (h : StkRel stk' stk) : stkVolB stk' = stkVolB stk := by
+  induction h with
+  | nil => rfl
+  | cons hf _ ih =>
+    cases hf with
+    | internal h => funext x; simp only [stkVolB]; rw [h.same.volSlotB, ih]
+    | pending h => funext x; simp only [stkVolB]; rw [h.same.volSlotB, ih]
+
+theorem volByte_rel {FL : Bridge.FlatLayout} {a' a : Act} {stk' stk : List Frame} (hs : Same a' a)
+    (h : StkRel stk' stk) : volByte FL a' stk' = volByte FL a stk := by
+  funext x; simp only [volByte, hs.volSlotB, stkVolB_rel h]
 
 theorem ordReserved_rel {FL : Bridge.FlatLayout} {a' a : Act} {stk' stk : List Frame} (hs : Same a' a)
     (h : StkRel stk' stk) : ordReserved FL a' stk' = ordReserved FL a stk := by

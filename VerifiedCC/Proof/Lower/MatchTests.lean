@@ -226,8 +226,8 @@ example {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Frontend.Typed.
     (hal : C.alignOf X.T X.P.enums x.ty.ty = some al) (hv : x.ty.quals.volatile = false) (hk : C.arithFltOf X.T ak = some f)
     (hen : convKind X x cf = .entry → ∃ s, p = .slot s)
     (hg : Progress.GR L a (.op (.unary .neg ak e) ty [.op (.conv .lvalue x cf fe []) xty [kl]]))
-    (ht : TRAt Y true vo (.op (.unary .neg ak e) ty [.op (.conv .lvalue x cf fe []) xty [kl]])) :
-    DecompAt L a X G Y ρ m true vo (.op (.unary .neg ak e) ty [.op (.conv .lvalue x cf fe []) xty [kl]]) n
+    (ht : TRAt Y ⟨true, vo, false, false⟩ (.op (.unary .neg ak e) ty [.op (.conv .lvalue x cf fe []) xty [kl]])) :
+    DecompAt L a X G Y ρ m ⟨true, vo, false, false⟩ (.op (.unary .neg ak e) ty [.op (.conv .lvalue x cf fe []) xty [kl]]) n
       ([] ++ [.instr (.load (⟨n₁⟩ : Temp (.flt f)) p al (convKind X x cf))] ++
         [.instr (.set (⟨n₁ + 1⟩ : Temp (.flt f)) (.fneg (.temp ⟨n₁⟩)))])
       (MRPAt X G true n (some ⟨.flt f, .temp ⟨n₁ + 1⟩⟩) (n₁ + 2)) :=
@@ -854,7 +854,7 @@ example {vo : Bool} (hP : StepParts) {L : C.Linked} {a : C.Act} {X : ECtx} {G : 
     {ρ : Cfg.Temps} {m : C.Mem} {e ty k n p n₁ al cf fe}
     (henv : NodeEnv X G L a (.op (.conv .lvalue e cf fe []) ty [k]) m) (hE : X.P.enums = Y.P.enums)
     (hg : GR L a (.op (.conv .lvalue e cf fe []) ty [k]))
-    (ht : TRAt Y true vo (.op (.conv .lvalue e cf fe []) ty [k])) (hl : MLAt X G ρ m true k n [] p n₁)
+    (ht : TRAt Y ⟨true, vo, false, false⟩ (.op (.conv .lvalue e cf fe []) ty [k])) (hl : MLAt X G ρ m true k n [] p n₁)
     (hs : styOf? X.P.enums X.T ty.ty true = some (.flt .f64)) (hal : C.alignOf X.T X.P.enums e.ty.ty = some al)
     (hv : e.ty.quals.volatile = false) (hen : convKind X e cf = .entry → ∃ s, p = .slot s) :
     HeadOKAt L a X G ρ m true (.op (.conv .lvalue e cf fe []) ty [k]) n
@@ -866,7 +866,7 @@ through `own_headOK` (`head_fneg`). -/
 example {vo : Bool} (hP : StepParts) {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Frontend.Typed.Ctx}
     {ρ : Cfg.Temps} {m : C.Mem} {ak e ty k n f x n₁}
     (henv : NodeEnv X G L a (.op (.unary .neg ak e) ty [k]) m) (hE : X.P.enums = Y.P.enums)
-    (hg : GR L a (.op (.unary .neg ak e) ty [k])) (ht : TRAt Y true vo (.op (.unary .neg ak e) ty [k]))
+    (hg : GR L a (.op (.unary .neg ak e) ty [k])) (ht : TRAt Y ⟨true, vo, false, false⟩ (.op (.unary .neg ak e) ty [k]))
     (h : MRAt X G ρ m true k n [] (some ⟨.flt f, x⟩) n₁) (hk : C.arithFltOf X.T ak = some f) :
     HeadOKAt L a X G ρ m true (.op (.unary .neg ak e) ty [k]) n
       (.instr (.set (⟨n₁⟩ : Temp (.flt f)) (.fneg x))) [] (some ⟨.flt f, .temp ⟨n₁⟩⟩) (n₁ + 1) :=
@@ -907,10 +907,11 @@ example {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {e : Ast.Expr} {ty
     (hnb : ty.ty ≠ .int .bool) (hv : ValOkAt X.P.enums true e.ty (some ⟨.flt .f64, x⟩) ∧ FltOk X.P.enums e.ty (some ⟨.flt .f64, x⟩)) :
     HeadOf [.instr (.set (⟨n₁⟩ : Temp (.int .b32 true)) (.ftoi x))] := by
   rcases OwnAt.headOf (.fltConv (cf := cf) (fe := fe) (rp := []) (.inr (.inr (.inr (.inr rfl)))) h hs hnb .ftoi hv) with
-    h | ⟨_, _, _, hk, _⟩ | ⟨_, hc, hv, -⟩
+    h | ⟨_, _, _, hk, _⟩ | ⟨_, hc, hv, -⟩ | ⟨hat, _⟩
   · exact h
   · cases hk
   · cases hc; cases hv
+  · cases hat
 
 /-- A volatile `int` read, its lvalue's code run (`OwnAt.vload`): its
 own code is the one `vload` into the node's temporary, classified as a
@@ -927,10 +928,11 @@ example {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {e : Ast.Expr} {ty
         (some ⟨.int .b32 true, .temp ⟨n₁⟩⟩) (n₁ + 1) := by
   have ho : OwnAt X G ρ m true _ _ _ _ _ := .vload (cf := cf) (fe := fe) (rp := rp) hl hs hal hv hk
   refine ⟨?_, ho.toMR⟩
-  rcases ho.headOf with h | ⟨_, _, _, hk', _⟩ | h
+  rcases ho.headOf with h | ⟨_, _, _, hk', _⟩ | h | ⟨hat, _⟩
   · simp [HeadOf, CodeHead, Cfg.isVol] at h
   · cases hk'
   · exact h
+  · cases hat
 
 /-- A volatile `int` assignment, both operands' code run
 (`OwnAt.vstore`): its own code is the one `vstore` of the right
@@ -946,10 +948,11 @@ example {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {lv rv : Ast.Expr}
         (some ⟨.int .b32 true, v⟩) n₂ := by
   have ho : OwnAt X G ρ m true (.op (.assign lv rv) ty [kl, kr]) _ _ _ _ := .vstore hl hs hr hal hv hk
   refine ⟨?_, ho.toMR⟩
-  rcases ho.headOf with h | ⟨_, _, _, hk', _⟩ | h
+  rcases ho.headOf with h | ⟨_, _, _, hk', _⟩ | h | ⟨hat, _⟩
   · simp [HeadOf, CodeHead, Cfg.isVol] at h
   · cases hk'
   · exact h
+  · cases hat
 
 /-- `d = v` of a `double` `d`, its operands evaluated with no access
 between them: the lowered `store` is C's `Red.assign` to the same
@@ -980,7 +983,7 @@ wrong. -/
 example {vo : Bool} (hP : StepParts) {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Frontend.Typed.Ctx}
     {ρ ρ' : Cfg.Temps} {m m' : C.Mem} {lv rv ty kl kr n p n₁ v n₂ al}
     (henv : NodeEnv X G L a (.op (.assign lv rv) ty [kl, kr]) m) (hE : X.P.enums = Y.P.enums)
-    (hg : GR L a (.op (.assign lv rv) ty [kl, kr])) (ht : TRAt Y true vo (.op (.assign lv rv) ty [kl, kr]))
+    (hg : GR L a (.op (.assign lv rv) ty [kl, kr])) (ht : TRAt Y ⟨true, vo, false, false⟩ (.op (.assign lv rv) ty [kl, kr]))
     (hl : MLAt X G ρ m true kl n [] p n₁) (hs : styOf? X.P.enums X.T lv.ty.ty true = some (.flt .f64))
     (hr : MRAt X G ρ m true kr n₁ [] (some ⟨.flt .f64, v⟩) n₂) (hal : C.alignOf X.T X.P.enums lv.ty.ty = some al)
     (hv : lv.ty.quals.volatile = false) (hst : InstrStep G ρ (.store p v al) m ρ' m') :
@@ -994,7 +997,7 @@ match whose result is that temporary, holding C's chosen value (C17
 example {vo : Bool} (hP : StepParts) {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Frontend.Typed.Ctx}
     {ρ ρ' : Cfg.Temps} {m m' : C.Mem} {cnd x y ty fp kb n n₂ n₅ eb n₃ n₄}
     (henv : NodeEnv X G L a (.seqd (.cond cnd x y) ty fp kb) m) (hE : X.P.enums = Y.P.enums)
-    (hg : GR L a (.seqd (.cond cnd x y) ty fp kb)) (ht : TRAt Y true vo (.seqd (.cond cnd x y) ty fp kb))
+    (hg : GR L a (.seqd (.cond cnd x y) ty fp kb)) (ht : TRAt Y ⟨true, vo, false, false⟩ (.seqd (.cond cnd x y) ty fp kb))
     (hvd : ty.ty ≠ .void) (hn : n ≤ n₂) (h₂₅ : n₂ < n₅) (h₃₄ : n₃ ≤ n₄)
     (hb : MRAt X G ρ m true kb n₅ [] (some ⟨.flt .f64, eb⟩) n₃)
     (hst : InstrStep G ρ (.set (⟨n₂⟩ : Temp (.flt .f64)) eb) m ρ' m') :

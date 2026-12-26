@@ -11,8 +11,9 @@ import VerifiedCC.Proof.Select.Ok
 
 The instance of the pipeline that is parametric in the back end
 (`Compile/Pipeline.lean`, `compileWith`) at `Backend.x64`
-(`Backend/X64.lean`; the lowering is at `Target.x86_64_linux` whatever
-the back end, `Compile.lower`), split out of `Compile/Pipeline.lean` so
+(`Backend/X64.lean`; the pipeline lowers at the back end's C-level
+target, `lowerFor x64.cTarget`, which is `Compile.lower`, the lowering
+at `Target.x86_64_linux`: `Proof.Lower.lowerFor_x86_64`), split out of `Compile/Pipeline.lean` so
 that `Compile/Pipeline.lean` and `Proof/Iface/Lower.lean` import no back
 end (milestone 13, R0; docs/design/AARCH64.md). Other middle-end proofs
 still reach one through the x86-64 premise's proofs (`Proof/Lower/LinChecks.lean`,

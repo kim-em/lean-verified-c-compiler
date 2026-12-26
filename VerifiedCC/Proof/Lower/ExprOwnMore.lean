@@ -28,7 +28,10 @@ matched by `OwnAt` (a member designator's address is `OwnLAt`'s,
 `ownL_step`) other than a combined redex (`CombinedHead`, whose load enters the mid-stage,
 `MidHAt`) and `__builtin_trap()` (whose `trap` statement
 `exprCode_step` takes apart, `RStar.trap`) and a volatile access (`hvl`, whose
-`vload`/`vstore` takes a labelled step, `Lc.Step.vol`, or fails, `Lc.Step.volUB`) has `HeadOKAt`; the floating
+`vload`/`vstore` takes a labelled step, `Lc.Step.vol`, or fails, `Lc.Step.volUB`) and an atomic
+operation (`AtomHead`, whose step is `exprCode_atomStep`'s) has `HeadOKAt`,
+the `set`s after an operate-then-fetch read-modify-write's `armw`
+(`MRAt.valSets`) included; the floating
 heads are `ExprFlt.lean`'s.
 
 Owner: lane A (`Lower.correct`).
@@ -135,8 +138,8 @@ theorem head_of_ready' {fl : Bool} {nd ty ka n va n₁ cc cv n₂ ite rr n'} {s 
       | some b => exact absurd ⟨_, _, .ptrTruth hv.1 ht⟩ (hno.of_not_va rfl)
 
 /-- **`!e` at its operand's truth value.** -/
-theorem head_logNot {fl : Bool} {vo : Bool} (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums) {e ty k n v n₁ cc cv n₂} {s : St} {rest : List St}
-    (hg : GR L a (.op (.logNot e) ty [k])) (ht : TRAt Y fl vo (.op (.logNot e) ty [k]))
+theorem head_logNot {am : Bool} {fl : Bool} {vo : Bool} (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums) {e ty k n v n₁ cc cv n₂} {s : St} {rest : List St}
+    (hg : GR L a (.op (.logNot e) ty [k])) (ht : TRAt Y ⟨fl, vo, false, am⟩ (.op (.logNot e) ty [k]))
     (hmr : MRAt X G ρ m fl k n [] (some v) n₁) (hcr : CondRAt fl v n₁ cc cv n₂)
     (hc : s :: rest = cc ++ [.instr (.set (⟨n₂⟩ : Temp .cint) (.lnot cv.2.2))]) :
     HeadOKAt L a X G ρ m fl (.op (.logNot e) ty [k]) n s rest (some ⟨.cint, .temp ⟨n₂⟩⟩) (n₂ + 1) := by
@@ -187,8 +190,8 @@ theorem head_toBoolReady {fl cf fe : Bool} {rp} {e ty w fp n cv n₂} (hr : Read
     exact valR_set (TyOK.int (by by_cases h0 : z = 0 <;> simp [h0, Sty.IntFits, Bits.n]))
 
 /-- **A conversion to `_Bool` at its operand's truth value.** -/
-theorem head_toBool {vo : Bool} {fl cf fe : Bool} {rp} (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums) {e ty k n v n₁ cc cv n₂} {s : St} {rest : List St}
-    (hg : GR L a (.op (.conv .toBool e cf fe rp) ty [k])) (ht : TRAt Y fl vo (.op (.conv .toBool e cf fe rp) ty [k]))
+theorem head_toBool {am : Bool} {vo : Bool} {fl cf fe : Bool} {rp} (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums) {e ty k n v n₁ cc cv n₂} {s : St} {rest : List St}
+    (hg : GR L a (.op (.conv .toBool e cf fe rp) ty [k])) (ht : TRAt Y ⟨fl, vo, false, am⟩ (.op (.conv .toBool e cf fe rp) ty [k]))
     (hmr : MRAt X G ρ m fl k n [] (some v) n₁) (hcr : CondRAt fl v n₁ cc cv n₂)
     (hc : s :: rest = cc ++ [.instr (.set (⟨n₂⟩ : Temp (.int .b8 false)) (.conv (.cmp .ne cv.2.2 (constOf _ _ 0))))]) :
     HeadOKAt L a X G ρ m fl (.op (.conv .toBool e cf fe rp) ty [k]) n s rest (some ⟨.int .b8 false, .temp ⟨n₂⟩⟩) (n₂ + 1) := by
@@ -224,9 +227,9 @@ include hA
 
 /-- **The copy of a `?:`'s chosen operand's value** into the node's
 temporary: C's `Red.valR`. -/
-theorem head_condValRight (hE : X.P.enums = Y.P.enums) {fl : Bool} {vo : Bool} {cnd x y ty fp kb n n₂ t n₅ eb n₃ n₄}
+theorem head_condValRight {am : Bool} (hE : X.P.enums = Y.P.enums) {fl : Bool} {vo : Bool} {cnd x y ty fp kb n n₂ t n₅ eb n₃ n₄}
     (hg : GR L a (.seqd (.cond cnd x y) ty fp kb))
-    (ht : TRAt Y fl vo (.seqd (.cond cnd x y) ty fp kb)) (hn : n ≤ n₂) (h₂₅ : n₂ < n₅) (h₃₄ : n₃ ≤ n₄)
+    (ht : TRAt Y ⟨fl, vo, false, am⟩ (.seqd (.cond cnd x y) ty fp kb)) (hn : n ≤ n₂) (h₂₅ : n₂ < n₅) (h₃₄ : n₃ ≤ n₄)
     (hmr : MRAt X G ρ m fl kb n₅ [] (some ⟨t, eb⟩) n₃) :
     HeadOKAt L a X G ρ m fl (.seqd (.cond cnd x y) ty fp kb) n (.instr (.set (⟨n₂⟩ : Temp t) eb)) []
       (some ⟨t, .temp ⟨n₂⟩⟩) n₄ := by
@@ -246,8 +249,8 @@ theorem head_condValRight (hE : X.P.enums = Y.P.enums) {fl : Bool} {vo : Bool} {
 
 /-- **The truth value of the second operand of `&&` or `||`**: C's
 `Red.logR`. -/
-theorem head_logRight (hE : X.P.enums = Y.P.enums) {fl : Bool} {vo : Bool} {nd ty fp kb n n₂ vb n₃ sb} (hg : GR L a (.seqd nd ty fp kb))
-    (ht : TRAt Y fl vo (.seqd nd ty fp kb))
+theorem head_logRight {am : Bool} (hE : X.P.enums = Y.P.enums) {fl : Bool} {vo : Bool} {nd ty fp kb n n₂ vb n₃ sb} (hg : GR L a (.seqd nd ty fp kb))
+    (ht : TRAt Y ⟨fl, vo, false, am⟩ (.seqd nd ty fp kb))
     (hnd : (∃ x y, nd = .logAnd x y) ∨ ∃ x y, nd = .logOr x y) (hn : n ≤ n₂)
     (hmr : MRAt X G ρ m fl kb (n₂ + 1) [] (some vb) n₃) (hsb : TruthRAt ⟨n₂⟩ fl vb sb) :
     HeadOKAt L a X G ρ m fl (.seqd nd ty fp kb) n sb [] (some ⟨.cint, .temp ⟨n₂⟩⟩) n₃ := by
@@ -424,8 +427,19 @@ theorem OwnAt.toMR {fl : Bool} {k n c r n'} (h : OwnAt X G ρ m fl k n c r n') :
   | fcmp hck ha hb hk => simpa using MRAt.fcmp hck ha hb (.inl rfl) hk
   | fcompound hl hr h₁ h₂ hb hal hk ho hy hz => simpa using MRAt.fcompound hl hr (.inl rfl) h₁ h₂ hb hal hk ho hy hz
   | fincDec hl h₁ h₂ hal hk => simpa using MRAt.fincDec hl h₁ h₂ hal hk
+  | aload hl hA ho => simpa using MRAt.aload hl hA ho
+  | astore hl hA ho hr => simpa using MRAt.astore hl hA ho hr (.inl rfl)
+  | axchg hl hA hr => simpa using MRAt.axchg hl hA hr (.inl rfl)
+  | armwOld hA hop hct hb hwc hk hl hr => simpa using MRAt.armwOld hA hop hct hb hwc hk hl hr (.inl rfl)
+  | armwNew hA hop hct hb hwc hk hl hr har => simpa using MRAt.armwNew hA hop hct hb hwc hk hl hr (.inl rfl) har
+  | afence => exact .afence
+  | asfence => exact .asfence
+  | armwOldArm hA hop hct hb hwc hk hp hrp hn h₂ => exact .armwOldArm hA hop hct hb hwc hk hp hrp hn h₂
+  | armwNewArm hA hop hct hb hwc hk hp hrp hn h₂ hev hre har =>
+    exact .armwNewArm hA hop hct hb hwc hk hp hrp hn h₂ hev hre har
+  | valSets hs hty hw hx hn => exact .valSets hs hty hw hx hn
 
-/-! ### Every `OwnAt` head but a combined redex, `__builtin_trap()` and a volatile access -/
+/-! ### Every `OwnAt` head but a combined redex, `__builtin_trap()`, a volatile access and an atomic operation -/
 
 /-- The combined redexes (`compoundAssign`, `incDec` and their pointer
 forms, floating ones included): their load enters the mid-stage
@@ -435,16 +449,28 @@ def CombinedHead : C.RExpr → Prop
   | .op (.ptrIncDec ..) _ _ => True
   | _ => False
 
+/-- The atomic operations (docs/design/ATOMICS.md, A5-4b): their own code
+is matched by C's atomic steps (`exprCode_atomStep`), not by redex steps.
+That includes the conversion (`set`) of a read-modify-write's operand
+before its `armw`: where it steps, it is a stutter (`armwOldArm`,
+`armwNewArm`); where it has no step, C's operation has no rule either and
+C goes wrong (`Step.atomicUB`). -/
+def AtomHead : C.RExpr → Prop
+  | .op (.atomicLoad ..) _ _ | .op (.atomicStore ..) _ _ | .op (.atomicExchange ..) _ _
+  | .op (.atomicRMW ..) _ _ | .op (.atomicFence ..) _ _ | .op (.atomicSignalFence ..) _ _ => True
+  | _ => False
+
 /-- **Every head matched by `OwnAt` other than a combined redex,
 `__builtin_trap()` (`s ≠ .trap`) and a volatile access (`hvl`: its step is
 a labelled `Lc.Step.vol` when the access succeeds, else `Lc.Step.volUB`,
 which `exprCode_volStep` matches, including C's undefined or silent
-failure when its own checks fail) has
-`HeadOKAt`**, at either flag (a member designator's
+failure when its own checks fail) and an atomic operation (`hna`,
+`AtomHead`: `exprCode_atomStep`) has `HeadOKAt`**, at either flag (a member designator's
 address is `OwnLAt`'s, `ownL_step`). -/
-theorem own_headOK {fl : Bool} {vo : Bool} {fl₀ : Bool} (hP : StepPartsAt fl₀) {k n s rest r n'} (henv : NodeEnv X G L a k m) (hE : X.P.enums = Y.P.enums) (hg : GR L a k)
-    (ht : TRAt Y fl vo k) (ho : OwnAt X G ρ m fl k n (s :: rest) r n') (hnc : ¬ CombinedHead k) (hh : s ≠ .trap)
-    (hvl : ∀ i, s = .instr i → Cfg.isVol i = false := by intro _ h; cases h; rfl) :
+theorem own_headOK {am : Bool} {fl : Bool} {vo : Bool} {fl₀ : Bool} (hP : StepPartsAt fl₀) {k n s rest r n'} (henv : NodeEnv X G L a k m) (hE : X.P.enums = Y.P.enums) (hg : GR L a k)
+    (ht : TRAt Y ⟨fl, vo, false, am⟩ k) (ho : OwnAt X G ρ m fl k n (s :: rest) r n') (hnc : ¬ CombinedHead k) (hh : s ≠ .trap)
+    (hvl : ∀ i, s = .instr i → Cfg.isVol i = false := by intro _ h; cases h; rfl)
+    (hna : ¬ AtomHead k := by simp [AtomHead]) :
     HeadOKAt L a X G ρ m fl k n s rest r n' := by
   have hA := henv.atom
   have hT : X.T = L.target := hA.T.trans henv.T.symm
@@ -506,6 +532,9 @@ theorem own_headOK {fl : Bool} {vo : Bool} {fl₀ : Bool} (hP : StepPartsAt fl�
     simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_farith hA hE hg ht ha hb hk ho
   | fcmp _ ha hb hk =>
     simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_fcmp hA hE hg ht ha hb hk
+  | aload | astore | axchg | armwOld | armwNew | afence | asfence | armwOldArm | armwNewArm =>
+    exact (hna trivial).elim
+  | valSets hs hty hw hx hn => exact head_valSets hs hty hw hx hn hc.symm
 
 end
 
