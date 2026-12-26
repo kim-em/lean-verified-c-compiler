@@ -22,6 +22,7 @@ import TrackerTheorems.VCG.AssignChainLt
 import TrackerTheorems.VCG.CondEval
 import TrackerTheorems.VCG.Eval
 import TrackerTheorems.VCG.FrameStore
+import TrackerTheorems.VCG.FrameTrack
 import TrackerTheorems.VCG.Examples.AmbNull
 import TrackerTheorems.VCG.Examples.AssignCS
 import TrackerTheorems.VCG.Examples.AssignLCS
@@ -33,6 +34,9 @@ import TrackerTheorems.VCG.Examples.Gcd
 import TrackerTheorems.VCG.Examples.IncIdx
 import TrackerTheorems.VCG.Examples.IncLv
 import TrackerTheorems.VCG.Examples.NautyBody
+import TrackerTheorems.VCG.Examples.Permset
+import TrackerTheorems.VCG.Examples.PermsetModel
+import TrackerTheorems.VCG.Examples.PermsetOpen
 import TrackerTheorems.VCG.Examples.PtrEq
 import TrackerTheorems.VCG.Examples.VolRead
 import TrackerTheorems.VCG.Examples.PtrCompound
@@ -43,14 +47,18 @@ import TrackerTheorems.VCG.Examples.ReachMember
 import TrackerTheorems.VCG.Examples.ReachStore
 import TrackerTheorems.VCG.Examples.CallFrame
 import TrackerTheorems.VCG.Examples.CallFrameObj
+import TrackerTheorems.VCG.Examples.FrameTrack
 import TrackerTheorems.VCG.Examples.StoreFold
 import TrackerTheorems.VCG.Examples.CallHeapArg
 import TrackerTheorems.VCG.Examples.HeapMode
 import TrackerTheorems.VCG.Examples.ReachTypedef
 import TrackerTheorems.VCG.Examples.Wrap
 import TrackerTheorems.VCG.FirstBit
+import TrackerTheorems.VCG.FirstBitFacts
 import TrackerTheorems.VCG.Frame
 import TrackerTheorems.VCG.FrameObs
+import TrackerTheorems.VCG.PermsetFacts
+import TrackerTheorems.VCG.PermsetRules
 import TrackerTheorems.VCG.PtrEq
 import TrackerTheorems.VCG.VolRead
 import TrackerTheorems.VCG.HeapStep
@@ -73,6 +81,7 @@ import TrackerTheorems.VCG.ReachIncStmt
 import TrackerTheorems.VCG.ReachMember
 import TrackerTheorems.VCG.ReachStore
 import TrackerTheorems.VCG.CallFrame
+import TrackerTheorems.VCG.GhostW
 import TrackerTheorems.VCG.ReachInitAgg
 import TrackerTheorems.VCG.ReachPtrStmt
 import TrackerTheorems.VCG.ReachPtrCompound
