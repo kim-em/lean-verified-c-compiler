@@ -187,10 +187,12 @@ theorem memCall_jf {fl : Bool} {X : ECtx} {fn args fty n code p n'} (h : MemCall
   cases h with
   | mk _ _ hc ha _ _ _ _ => exact ((calleeR_jf hc).append (lowArgs_jf ha)).append rfl
 
-/-- The code of a `MemStmt` (`LowSAt.callMem`, `LowSAt.assignMem`). -/
+/-- The code of `f(args);` (`LowSAt.callMem`). -/
 theorem callMemS_jf {fl : Bool} {X : ECtx} {fn args fty n code p n'} (h : MemCallAt X fl fn args fty n code p n') :
     JFree (code ++ [.endFull]) := (memCall_jf h).append .endFull
 
+/-- The code of `x = f(args);` (`LowSAt.assignMem`): the destination's,
+the call's, the `copy`, then `endFull`. -/
 theorem assignMemS_jf {fl : Bool} {X : ECtx} {lv n cl a n₁ fn args fty code p n' i} (hl : LowLAt X fl lv n cl a n₁)
     (h : MemCallAt X fl fn args fty n₁ code p n') : JFree (cl ++ code ++ [.instr i, .endFull]) :=
   ((lowL_jf hl).append (memCall_jf h)).append rfl

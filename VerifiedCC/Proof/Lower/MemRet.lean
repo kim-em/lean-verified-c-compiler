@@ -15,7 +15,8 @@ the address (`Lc.Step.retInternal`, no destination); C stores the result
 and plugs it into the caller's hole (`C.Step.retInternalMem`), and the
 two are matched again by `MSAt.memExpr` with the call's value back
 (`MemMRAt.done`), its temporaries still alive (`.tmps`), the target at
-`endFull` (`retMemRet_internalMem`; with no value, a fall through the
+the code after the call: the assignment's `copy`, if any, then `endFull`
+(`retMemRet_internalMem`; with no value, a fall through the
 callee's closing `}`, `retMissing_internalMem`). Its `endFull` is
 `memExpr_end`'s. At any `mem`.
 

@@ -53,7 +53,10 @@ target's stuttering steps decrease), but for a refusal of the target:
   fuel bounds the index: the steps of its loop do not decrease `meas`);
 * full expressions: the expression match (`EMatch.cur`, a parameter: see
   `Frame.lean`) of the code still to run for the expression, its use and
-  the C continuation;
+  the C continuation; for the memory statements `f(args);` and
+  `x = f(args);` with a result returned in memory, the memory match
+  instead (`MSAt.memExpr`, the call in its context, `MemCtx`; and
+  `MSAt.memLv`, the assignment's destination before the call);
 * returns: the same value, of the function's lowered result type
   (`RetVal`), the same blocks to free; with a result object, the
   relation asks the value be `.void`. In supported typed source that
@@ -201,7 +204,9 @@ def memOf : C.State → Option C.Mem
 (`Progress.SInvAt`) and the typing invariant (`TInvAt`) at the flags
 `F` (at `F.mem`, calls returned in memory at statement position, Quake
 Q5 PR C2-low-1b), kept by every step (`InvAt.step`). The relation
-`RelAt` uses it at `mem := false`. -/
+`RelAt` uses it at its flags `F`, at any `mem`; the shipped entry point
+(`Lower.total`) stays at `mem := false`, where the intake refuses the
+memory statements. -/
 structure InvAt (F : Progress.Flags) (ps : List Program) [Profiles ps] (s : C.State) : Prop where
   sinv : Progress.SInvAt F (srcL ps) s
   pos : ∀ m, memOf s = some m → CStep.ObjPos m
@@ -515,14 +520,19 @@ object at `p` gives `mS`; `Lc` is past its `copy` into the object
   /-- **A call returned in memory at statement position** (`MemMRAt`;
 Quake Q5 PR C2-low-1b-iii): C evaluates the call `e` in its context `W`
 (`MemCtx`: `f(args);`, `LowSAt.callMem`, or the right operand of
-`x = f(args);` once its destination is evaluated, `LowSAt.assignMem`),
-its value discarded, under the call's temporaries `bs` once it has
-started (`.tmps`, also in the activation's base, `Cont.addBases`), which
-`Lc` lists in its activation (`Lc.Act.tmps`). `Lc` runs the rest of the
-call's code (`code`), the code after it (`post`: none, or the
-assignment's `copy`, `MemCtxAt`), then `endFull` and the lowered
-continuation. Once the call has returned, the result object holds the
-value; before, an assignment has no temporaries yet (`MemEAt`). The activations are related without the temporaries
+`x = f(args);` once its destination is evaluated, `LowSAt.assignMem`).
+The full expression's value is discarded: for `f(args);` the call's, for
+`x = f(args);` the assignment's, the call's value feeding its store. Its
+temporaries `bs` are none while the call's operands are evaluated, and
+the call's result object once the call has returned (`.tmps`, also in
+the activation's base, `Cont.addBases`); `Lc` lists them in its
+activation (`Lc.Act.tmps`). (While the caller is suspended in the call,
+the frame relations hold instead: `FrameRAt.internalMem`, `pendingMem`.)
+`Lc` runs the rest of the call's code (`code`), the code after it
+(`post`: none, or the assignment's `copy`, `MemCtxAt`), then `endFull`
+and the lowered continuation. Once an assignment's call has returned a
+structure value, the result object holds its bytes (`MemEAt`,
+`MemValAt`). The activations are related without the temporaries
 (`ActRAt` asks none). -/
   | memExpr {i W e c k bs a stk m S K a' stk' m' P X n code n' post L B} : ActRAt fl ps us P a { a' with tmps := [] } →
       a'.tmps = bs → X.E = (funcCtx Target.x86_64_linux P a.body).E → X.vars = funcVars a.body →

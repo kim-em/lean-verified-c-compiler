@@ -10,15 +10,17 @@ import VerifiedCC.Proof.Lower.MemNoEff
 /-!
 # The match of a call returned in memory at statement position
 
-`MemMRAt`: the full expression of `f(args);` whose result is returned in
-memory (`Typed.memStmt`, `Lower.memStmt`; Quake Q5 PR C2-low-1b-iii),
-against the lowered code still to run for it (`MemCallAt`: the callee,
+`MemMRAt`: the call node whose result is returned in memory, in a
+memory statement (`Typed.memStmt`, `Lower.memStmt`; Quake Q5 PR
+C2-low-1b-iii), against the lowered code still to run for it (`MemCallAt`: the callee,
 the arguments, then `Lc.Stmt.callMem`). Before C unfolds the call, its
 lowering (`src`); while its callee and arguments evaluate, their matches
 (`MCalleeAt`, `MArgsAt`, as for a scalar call, `MRAt.callVal`) and the
 `callMem` last (`op`); once the call has returned, its value, with no
-code left (`done`). The full expression's use, `endFull` and the
-statement continuation, is the match's (`MSAt.memExpr`). The code has
+code left (`done`). Its enclosing use (the root of `f(args);`, or the
+right operand of `x = f(args);` with the `copy` after the call,
+`MemCtxAt`), `endFull` and the statement continuation are the match's
+(`MSAt.memExpr`). The code has
 no `Instr.call` (`CallFree`, from `memCall_cf` at the start): a state
 of the match is at no ordinary call of the target (`MemMRAt.not_call`).
 Once unfolded, the callee and the arguments are of no effect
@@ -76,7 +78,8 @@ theorem MemMRAt.callFree {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {
   | done _ => exact .nil
 
 /-- **A state of the match is at no `Instr.call`**: the code still to
-run for the call returned in memory, then `endFull`, begins with none. -/
+run for the call returned in memory, then any code `L` that does not
+begin with one (`hL`), begins with none. -/
 theorem MemMRAt.not_call {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {fl : Bool} {e n code n'}
     (h : MemMRAt X G ρ m fl e n code n') {L rest : List St} {dst f sig args}
     (hL : ∀ r, L ≠ .instr (.call dst f sig args) :: r)

@@ -25,6 +25,12 @@ shape (`shapeKeep_step`). `SInvAt.progress` uses it, with
 `SInvAt.ret_notMem`, for the premise of `Step.retInternal` (a result not
 returned in memory), and for the store of `Step.retInternalMem`, which
 cannot fail.
+
+A pending call out returned in memory (`CallStep.externalMem`) has its
+result object, its activation's `Act.outDest`, an object with no
+declared type of the size of the call's result type (`PendTmpOK`,
+`TmpObj`), from its allocation (`tmpObj_externalMem`) and kept by the
+environment's steps until the call returns.
 -/
 
 namespace VerifiedCC.Proof.Progress
@@ -42,9 +48,10 @@ def TmpBlk (L : Linked) (a : Act) (m : Mem) (b : BlockId) : Prop :=
     objSize L.target (L.comps a.unit) (L.enums a.unit) a.fn.type.ret.ty = some blk.size ∧
     objAlign L.target (L.comps a.unit) (L.enums a.unit) a.fn.type.ret.ty = some blk.align
 
-/-- The block `b` of `m` is the result object an external call returned
-in memory allocated (`CallStep.externalMem`): an object with no declared
-type, of `n` bytes. -/
+/-- The block `b` of `m` is an object with no declared type, of `n`
+bytes, below `m.next`. The result object of an external call returned in
+memory is one when the call allocates it (`tmpObj_externalMem`), and the
+pending frame names it (`PendOutAt`, `PendTmpOK`). -/
 def TmpObj (m : Mem) (b : BlockId) (n : Nat) : Prop :=
   b < m.next ∧ ∃ blk, m.blocks b = some blk ∧ blk.kind = .object true ∧ blk.ty = .untyped ∧ blk.size = n
 

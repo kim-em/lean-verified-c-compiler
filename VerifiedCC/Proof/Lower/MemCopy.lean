@@ -9,11 +9,15 @@ import VerifiedCC.Proof.Lower.ExprAggCopy
 # The copy of a structure assignment from a call returned in memory
 
 `x = f(args);` (`LowSAt.assignMem`): once the call has returned, C holds
-the assignment `.op (.assign lv r) ty [.loc q f₁, .val (.agg bs') fp]`
-and stores the value's bytes into `q` (`Red.assignAgg`), while `Lc`
-copies the result object into `q` (`Instr.copy`, from the call's result
-temporary). The value is the result object's bytes (`MemValAt`), so the
-two stores agree: `copy_aggVal`. The result object is a temporary of the
+the assignment `.op (.assign lv r) ty [.loc q f₁, .val v fp]`. When `v`
+is a structure value `.agg bs'`, C stores its bytes into `q`
+(`Red.assignAgg`), while `Lc` copies the result object into `q`
+(`Instr.copy`, from the call's result temporary). The value is the
+result object's bytes (`MemValAt`), so the two stores agree:
+`copy_aggVal`. A callee that reaches the end of its body without a
+return fills the operand with `.void` instead (C17 6.9.1p12: the use of
+its value is undefined); C's assignment of it has no step, and C goes
+wrong. The result object is a temporary of the
 full expression, alive (`ScopesOK`), with no declared type, so the copy's
 read hits no volatile byte, and of the structure's size, so a
 destination inside it is the object itself. `memExpr_copy` is the step
@@ -37,8 +41,9 @@ variable {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m
 
 /-- **The `copy` of a structure assignment from a returned value**: C
 stores the value's bytes (`Red.assignAgg`) into the memory the `copy`
-from the result object `bt` makes; or C is stuck, and goes wrong
-(`AggStuck`). -/
+from the result object `bt` makes; or C goes wrong, stuck at the
+assignment (`AggStuck`, as for a value that is not a structure's), or at
+a reduction that is undefined (`RedUB`). -/
 theorem copy_aggVal {lv r : Ast.Expr} {ty : QualType} {pa : Expr .ptr} {p : Nat} {ql : C.Ptr} {f₁ f₂ : C.Footprint}
     {k sz : Nat} {v : C.Val}
     (hpa : pa.eval G ρ = some (.ptr ql))

@@ -10,10 +10,12 @@ import VerifiedCC.Proof.Lower.MemCallSig
 /-!
 # The call of a call returned in memory
 
-When the lowered code of `f(args);` whose result is returned in memory
+When the lowered code of a call whose result is returned in memory
 (`MemMRAt.op`) has only its `callMem` left, C has evaluated, or catches
-up on, the callee and the arguments, and the call node is the root of
-the full expression. This file relates C's call steps there to `Lc`'s
+up on, the callee and the arguments. The call node is in its context
+(`MemCtx`): the root of the full expression (`f(args);`), or the right
+operand of an assignment whose destination is evaluated
+(`x = f(args);`). This file relates C's call steps there to `Lc`'s
 `CallMemStep`:
 
 * `cstep_mem_at`: a call step C makes at such a node is into a
@@ -186,7 +188,9 @@ theorem cstep_mem_at {fl vo va mem : Bool} {L : C.Linked} (hU : Progress.UnitsAt
 the `callMem`): C goes wrong silently, or catches up on the callee and
 the arguments, with no step changing the memory, to a call node whose
 operands are values, the lowered callee's and arguments' values, with no
-conflict. As `CallReadyAt`, at the root of the full expression. -/
+conflict across the whole expression plugged in the context `W`
+(`MemCtx`: the root, or the right operand of an assignment with an
+evaluated destination). As `CallReadyAt`. -/
 def CallMemReady (ps : List Program) [Profiles ps] (us : List Lc.Unit) (E : C.EnvSpec) (log : List C.Event)
     (callee : Callee) (vs : List AExpr) (a' : Lc.Act) (fn : Ast.Expr) (cargs : Array Ast.Expr) (fty : FunType) (gen : Bool)
     (ty : QualType) (kids : List C.RExpr) (W : MemCtx) (c : C.ExprCont) (k : C.Cont) (a : C.Act) (stk : List C.Frame) (m : C.Mem) :
@@ -599,10 +603,11 @@ or `placeMemRefused`): C's `CallStep.externalMem` with the same
 arguments, result object and address, the caller waiting as
 `FrameRAt.pendingMem`; C's `placeRefused` or `placeMemRefused`; or,
 where the call's contract's precondition fails, C goes wrong
-(`Step.callPreUB`, which judges the concrete prepared view before the
-result object is allocated, or `callPreCompUB`, which asks the
-precondition to fail at every completion), as for a scalar call
-(`call_reach`). -/
+(`Step.callPreUB`, where the arguments' preparation completes, which
+judges the concrete prepared view before the result object is allocated;
+or `callPreCompUB`, where the preparation has a shape but no completed
+view, which asks the precondition to fail at every completion), as for a
+scalar call (`call_reach`). -/
 theorem callMemExt_reach {vo mem : Bool} (hS : SettingAt ⟨fl, vo, false, false, mem⟩ ps us)
     {E : C.EnvSpec} {log : List C.Event} {i : Nat} {K : Lc.Cont} {a' : Lc.Act} {stk' m' fn cargs fty gen ty kids c k bs}
     {a : C.Act} {stk m P} {X : SCtx} {L B n₂ callee sig sz al vs l t'} {Y : Typed.Ctx} {W : MemCtx} {n₀ : Nat} {post : List St}
@@ -857,8 +862,9 @@ theorem memExpr_opStep {vo mem : Bool} (hS : SettingAt ⟨fl, vo, false, false, 
 
 /-- **A step of the target from the match of a call returned in memory**
 (`MSAt.memExpr`, the target's statement no stutter): before the
-unfolding, C unfolds (`memExpr_unfold`) and then steps as at the unfolded
-node (`memExpr_opStep`); after the call, at `endFull` (`memExpr_end`), or,
+unfolding, C unfolds (`C.Red.unfold`, `MemMRAt.unfold`, as
+`memExpr_unfold` does) and then steps as at the unfolded node
+(`memExpr_opStep`); after the call, at `endFull` (`memExpr_end`), or,
 in an assignment, at its `copy` (`memExpr_copy`). -/
 theorem memExpr_step {vo mem : Bool} (hS : SettingAt ⟨fl, vo, false, false, mem⟩ ps us)
     {E : C.EnvSpec} {log : List C.Event} {i S K a' stk' m' e c k bs a stk m l t' P}

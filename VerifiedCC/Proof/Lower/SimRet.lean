@@ -169,8 +169,8 @@ theorem retInternal_step {am : Bool} (hU : Progress.UnitsAt ⟨fl, vo, false, am
     · -- A caller suspended in a call returned in memory, of a callee with
       -- no result object: the callee runs a lowering with no result in
       -- memory (`ActRAt.resBytes_none`), so `void` (`DstChain`), and C
-      -- returns `.void` into its hole (`retInternal`), the full
-      -- expression's value (`MemMRAt.done`).
+      -- returns `.void` into its hole (`retInternal`), the value plugged
+      -- into the call's context (`MemMRAt.done`).
       have hvv : ∀ bs', v ≠ .agg bs' := by
         rcases hdc.1 with hdt | ⟨-, -, hrb, -⟩
         · intro bs' hv; subst hv

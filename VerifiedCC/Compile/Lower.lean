@@ -1699,7 +1699,8 @@ def memCall (X : ECtx) (fn : Ast.Expr) (args : Array Ast.Expr) (fty : FunType) (
 destination's address, the call, then a `copy` of the result object's
 bytes, zero at the structure's padding bytes (`aggPad`), as from an
 lvalue (`rvalueNode`'s structure assignment), the destination of no
-effect and not volatile. The destination is evaluated before the call:
+effect and not volatile, and the type one the slice's structure copy
+takes (`Slice.copyOk`, with its layout and size limits). The destination is evaluated before the call:
 C leaves the order of an assignment's operands unsequenced, and this is
 one of its orders. Each ends with `Lc.Stmt.endFull`, which frees the
 result object at the end of the full expression (C's `Step.tmpsEnd`). -/

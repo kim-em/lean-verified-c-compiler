@@ -24,8 +24,10 @@ operand first (a valid order). The call is then made in the context
 the result object, in temporary `p`, to the destination's address `aa`,
 which evaluates to `q`. Temporaries from the call's first one `n` up may
 change on the way, and `aa`'s value is unaffected. `MemValAt`: once the
-call has returned, `p` holds the address of the result object, which
-holds the value's bytes.
+call of an assignment has returned a structure value, `p` holds the
+address of the result object, which holds the value's bytes. At `top`,
+or for a value of another shape (a missing result's `.void`), it asks
+nothing.
 
 Owner: Quake Q5 PR C2-low-1b-iii-B-2.
 -/
@@ -134,8 +136,10 @@ def MemValAt (ρ : Cfg.Temps) (m : C.Mem) (bs : List C.BlockId) : List St → C.
 
 /-- **The full expression of a call returned in memory, against the code
 after the call** (`MSAt.memExpr`): a returned value is of `MemValAt`;
-before the call returns, an assignment's full expression has no
-temporaries yet (its call is its only one, `C.ExprCont.addTmp`). -/
+while the call's operands are evaluated, an assignment's full expression
+has no temporaries yet (its call's result object, allocated at the call,
+is its only one, `C.ExprCont.addTmp`). While the caller is suspended in
+the call, the frame relation's `MemHoleAt` holds instead. -/
 def MemEAt (ρ : Cfg.Temps) (m : C.Mem) (bs : List C.BlockId) (post : List St) : C.RExpr → Prop
   | .val v _ => MemValAt ρ m bs post v
   | _ => post = [] ∨ bs = []

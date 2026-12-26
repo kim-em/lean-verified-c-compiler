@@ -395,7 +395,8 @@ theorem MemMRAt.allOK {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {fl 
   | done => exact AllOK.nil
 
 /-- **A state of a call returned in memory at statement position has a
-step** of the target (`MSAt.memExpr`): its code, then `endFull`. -/
+step** of the target (`MSAt.memExpr`): its code, then the code after the
+call (the assignment's `copy`, if any), then `endFull`. -/
 theorem memExpr_progress {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {fl : Bool} {e n code n' S K a' stk' m' L B}
     {W n₀ post} (hm : MemMRAt X G ρ m fl e n code n') (hW : MemCtxAt X G ρ W n₀ n' post)
     (hcode : cfg S K = (code ++ post ++ .endFull :: L, B)) :

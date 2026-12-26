@@ -3178,8 +3178,11 @@ theorem va_arg_volptr :
 `f(args);`, with a 24-byte structure result (`C.retInMem`), a direct
 callee and arguments of no effect, lowers to `callMem` and `endFull`
 (`Lower.memStmt`), without the source predicates: the intake refuses
-these calls (`slice.type`), and so does `Lc.Ok`. `x = f(args);` and a
-call through a pointer are refused for now (Quake Q5 PR C2-low-1b-iii). -/
+these calls (`slice.type`), and so does `Lc.Ok`. `x = f(args);`, with a
+destination of no effect, lowers too (`Lower.unit` emits the destination's
+address, the call, a `copy`, then `endFull`), while the intake still
+refuses it; a call through a pointer is refused for now (Quake Q5 PR
+C2-low-1b-iii). -/
 
 /-- A pointer temporary's number. -/
 def tempIdx? : Expr .ptr → Option Nat
@@ -3216,6 +3219,38 @@ def bodyMem (src : String) (f : String) :
       | some fn => .ok (memCalls fn.body, copies fn.body)
       | none => .error "no function"
     | .error e => .error (reprStr e)
+
+/-- An address operand: a temporary `tN`, a slot `sN`, or another
+expression `e`. -/
+def pNum : Expr .ptr → String
+  | .temp x => s!"t{x.idx}"
+  | .slot s => s!"s{s}"
+  | _ => "e"
+
+/-- The order of a statement's loads, address computations, `callMem`s,
+`copy`s (destination, source, size, padding offsets) and `endFull`s. -/
+def memFlow : Lc.Stmt → List String
+  | .seq a b => memFlow a ++ memFlow b
+  | .scope _ b | .block b | .loop b => memFlow b
+  | .instr (.load x p _ _) => [s!"t{x.idx} := load {pNum p}"]
+  | .instr (.ptrAdd x p _ _ _) => [s!"t{x.idx} := ptrAdd {pNum p}"]
+  | .instr (.ptrAddDyn x p ..) => [s!"t{x.idx} := ptrAddDyn {pNum p}"]
+  | .callMem p _ _ _ _ _ => [s!"t{p.idx} := callMem"]
+  | .instr (.copy d s n pad) => [s!"copy {pNum d} {pNum s} {n} {pad}"]
+  | .endFull => ["endFull"]
+  | _ => []
+
+/-- The `memFlow` of function `f`, lowered without the source predicates,
+and its slots' numbers and sizes (an error's message and no slots, if
+any step fails). -/
+def bodyMemFlow (src : String) (f : String) : List String × List (Nat × Nat) :=
+  match parse src with
+  | .error e => ([e], [])
+  | .ok p => match Lower.unit Target.x86_64_linux p with
+    | .ok u => match u.funcs.find? (·.name.name == f) with
+      | some fn => (memFlow fn.body, fn.slots.map fun s => (s.id, s.size))
+      | none => (["no function"], [])
+    | .error e => ([reprStr e], [])
 
 /-- A 24-byte structure, returned in memory, and a function returning it. -/
 def bigSrc : String := "struct big { long a, b, c; }; struct big g(int); "
@@ -3261,6 +3296,38 @@ def bigSrc : String := "struct big { long a, b, c; }; struct big g(int); "
 -- is computed before the call.
 #guard (bodyTagsAny (bigSrc ++ "void f(int x, int i, struct big *q) { q[i] = g(x); }") "f").contains "copy 24"
 
+-- The copy's destination is `y`'s slot (`s2`, the 24-byte one; `x` is
+-- `s0`, `z` is `s1`), and its source the call's result temporary.
+#guard bodyMemFlow (bigSrc ++ "void f(int x) { int z; struct big y; y = g(x); }") "f" =
+  (["t1 := ptrAdd s2", "t2 := load s0", "t3 := callMem", "copy s2 t3 24 []", "endFull"],
+    [(0, 4), (1, 4), (2, 24)])
+
+-- `q[i] = g(x);`: `q` and `i` are read and the element's address `t3`
+-- computed before the call; the copy writes to `t3`.
+#guard bodyMemFlow (bigSrc ++ "void f(int x, int i, struct big *q) { q[i] = g(x); }") "f" =
+  (["t0 := load s2", "t1 := load s1", "t3 := ptrAdd t0", "t4 := load s0", "t5 := callMem", "copy t3 t5 24 []",
+    "endFull"], [(0, 4), (1, 4), (2, 8)])
+
+-- A structure with padding (`char tag` then three `long`s, 32 bytes):
+-- the copy zeroes padding bytes 1 to 7 (`aggPad`).
+#guard bodyMemFlow ("struct pd { char tag; long a, b, c; }; struct pd g(int); void f(int x) { struct pd y; y = g(x); }") "f" =
+  (["t1 := ptrAdd s1", "t2 := load s0", "t3 := callMem", "copy s1 t3 32 [1, 2, 3, 4, 5, 6, 7]", "endFull"],
+    [(0, 4), (1, 32)])
+
+-- The structure copy's size limit (`Slice.copyOk`): 4096 bytes are
+-- copied, 4097 are refused.
+#guard (bodyTagsAny ("struct s4 { char b[4096]; }; struct s4 g(int); void f(int x) { struct s4 y; y = g(x); }") "f").contains
+  "copy 4096"
+#guard bodyTagsAny ("struct s5 { char b[4097]; }; struct s5 g(int); void f(int x) { struct s5 y; y = g(x); }") "f" =
+  ["VerifiedCC.Compile.CompileError.internal \"lower\" \"a structure or union assignment of a type the slice does not copy\""]
+
+-- A union result is not returned in memory by the model (no `MemStmt`):
+-- its call and its assignment are refused as before.
+#guard bodyTagsAny ("union u { long a[3]; char c; }; union u g(int); void f(int x) { union u y; y = g(x); }") "f" =
+  ["VerifiedCC.Compile.CompileError.internal \"lower\" \"a structure or union assignment from a value that is not an lvalue\""]
+#guard bodyTagsAny ("union u { long a[3]; char c; }; union u g(int); void f(int x) { g(x); }") "f" =
+  ["VerifiedCC.Compile.CompileError.internal \"lower\" \"a function type outside the lowering's scalar types\""]
+
 -- A destination with a call or a store in it is refused: nothing before
 -- the call may suspend or store.
 #guard (bodyTagsAny (bigSrc ++ "struct big *h(void); void f(int x) { *h() = g(x); }") "f") =
@@ -3298,10 +3365,20 @@ def bigSrc : String := "struct big { long a, b, c; }; struct big g(int); "
   ["VerifiedCC.Compile.CompileError.internal \"lower\" \"a call returned in memory through a callee that has an effect\""]
 #guard (bodyTagsAny (bigSrc ++ "struct big (*tb[2])(int); void f(int x, int i) { g(x); tb[i++](x); }") "f") =
   ["VerifiedCC.Compile.CompileError.internal \"lower\" \"a call returned in memory through a callee that has an effect\""]
-#guard !(bodyTagsAny (bigSrc ++ "void f(int x) { (void)g(x); }") "f").contains "callMem"
-#guard !(bodyTagsAny (bigSrc ++ "void f(int x) { for (;; g(x)) ; }") "f").contains "callMem"
-#guard !(bodyTagsAny "struct big { long a, b, c; }; struct big g(int, ...); void f(int x) { g(x); }" "f").contains "callMem"
-#guard !(bodyTagsAny (bigSrc ++ "void f(int x) { struct big y; int z; z = (y = g(x), 1); }") "f").contains "callMem"
+-- These four parse and reach `Lower.unit`, which refuses them: the cast
+-- and the `for` step find no signature for the structure result, the
+-- variadic prototype is refused by `memCall`, and the assignment inside
+-- a comma has an operand that is not an lvalue.
+#guard bodyTagsAny (bigSrc ++ "void f(int x) { (void)g(x); }") "f" =
+  [reprStr (VerifiedCC.Compile.CompileError.internal "lower" "a function type outside the lowering's scalar types")]
+#guard bodyTagsAny (bigSrc ++ "void f(int x) { for (;; g(x)) ; }") "f" =
+  [reprStr (VerifiedCC.Compile.CompileError.internal "lower" "a function type outside the lowering's scalar types")]
+#guard bodyTagsAny "struct big { long a, b, c; }; struct big g(int, ...); void f(int x) { g(x); }" "f" =
+  [reprStr (VerifiedCC.Compile.CompileError.internal "lower"
+    "a call through a variadic prototype whose result is returned in memory")]
+#guard bodyTagsAny (bigSrc ++ "void f(int x) { struct big y; int z; z = (y = g(x), 1); }") "f" =
+  [reprStr (VerifiedCC.Compile.CompileError.internal "lower"
+    "a structure or union assignment from a value that is not an lvalue")]
 
 -- The fixture's 16-byte structure, two naturally aligned `long`s, is returned
 -- in registers (the model's `C.retInMem` is false for it):
