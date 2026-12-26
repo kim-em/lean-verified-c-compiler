@@ -35,7 +35,7 @@ these rules apply, and lifted by the simulation.
   element in a heap block.
 * `reach_vcg_compoundHeap`: `lhs op= rhs;` into a heap block (nauty's
   `ADDELEMENT`, `s[SETWD(p)] |= BITT[SETBT(p)]`).
-* `reach_asgPInc`, `reach_asgPIncStmt`: the `Reach` twins of
+* `reach_asgPInc`, `reach_asgPIncStmtH`: the `Reach` twins of
   `exec_asgPInc` and `exec_asgPIncStmt` (`*--es_ = 0;`, nauty's
   `EMPTYSET0`). `reach_vcg_asgPIncHeap`: the statement with `es_` a
   pointer slot of the frame, the element in a heap block.
@@ -156,7 +156,7 @@ theorem reach_asgPInc (hIK : IKeep I K) (hS : S.OK L a m) {ec : ExprCont} {k : C
     | _ => simp [RExpr.done] at hd
 
 /-- **The statement `*I = R;`** (`exec_asgPIncStmt`; `*--es_ = 0;`). -/
-theorem reach_asgPIncStmt (hIK : IKeep I K) (hS : S.OK L a m) {k : Cont} {stk : List Frame} (hx : ¬ K S.bx)
+theorem reach_asgPIncStmtH (hIK : IKeep I K) (hS : S.OK L a m) {k : Cont} {stk : List Frame} (hx : ¬ K S.bx)
     (ho : ¬ K S.bo) (hI : I (.stmt (.expr S.A) k a stk m, log))
     (h : I (.stmt .null k a stk (setMem (S.mS m) S.bo S.off S.bs), log) →
       Reach (openLTS L E) I W Q (.stmt .null k a stk (setMem (S.mS m) S.bo S.off S.bs), log)) :
@@ -190,7 +190,7 @@ theorem reach_vcg_asgPIncHeap (hIK : IKeep I K) (hF : FrB heap L m₀ A Sc M) {S
   have hF₁ : FrB heap L m₀ A (upd Sc x (.ptr S.q')) (S.mS M) := by
     simpa [PAS.mS, hbx] using hF.storePtr hl hlay S.q' hq
   have hh₁ : HeapBlock (S.mS M) S.bo := hh.setMem_ne hS.ne 0 _
-  exact reach_asgPIncStmt hIK hS (hbx ▸ hF.notK hK hl) hKo hI
+  exact reach_asgPIncStmtH hIK hS (hbx ▸ hF.notK hK hl) hKo hI
     (h (hF₁.setMemAt hst (hF₁.heap_notSlot hh₁) S.off hbs) (by simpa using hK))
 
 end
