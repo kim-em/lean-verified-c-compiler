@@ -132,7 +132,7 @@ end
 /-! ### What the rules read, the same in related expressions -/
 
 section
-variable {K : List Nat} {M : Mem}
+variable {K : KG} {M : Mem}
 
 theorem ERels.get' {ks ksv : List RExpr} (h : ERels K M ks ksv) :
     ∀ {i : Nat} {kv : RExpr}, ksv[i]? = some kv → ∃ k, ks[i]? = some k ∧ ERel K M k kv := by

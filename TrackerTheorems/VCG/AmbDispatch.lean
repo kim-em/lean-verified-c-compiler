@@ -30,11 +30,6 @@ def PtrRelRedex (r : RExpr) (p q : Ptr) : Prop :=
   ∃ n ty f₁ f₂, r = .op n ty [.val (.ptr p) f₁, .val (.ptr q) f₂] ∧
     ((∃ o a b fe, n = .cmp o .pointer a b fe ∧ (o = .lt ∨ o = .gt ∨ o = .le ∨ o = .ge)) ∨ ∃ a b sz, n = .ptrDiff a b sz)
 
-/-- Two ambiguities of `p` and `q` with the same blocks and different
-classes are both outside `K` (`RedSim.ptrRel`'s `hlink`). -/
-def LinkOK (K : List Nat) (m : Mem) (p q : Ptr) : Prop :=
-  ∀ b₁ b₂ i j s₁ s₂, m.norm p = .amb b₁ b₂ i s₁ → m.norm q = .amb b₁ b₂ j s₂ → i ≠ j → ¬ InK m K i ∧ ¬ InK m K j
-
 /-- PENDING: the redex of `Red.compoundRead`. Its real-to-view lemma
 still carries `hnofrag` (sim-red-a), and its view-to-real case is made at
 the `Step` level. The hypotheses about it go when the lemma changes. -/
@@ -74,25 +69,31 @@ macro "kind_vac" : tactic =>
        simp_all [rfragOK, ExprOK, VerifiedCC.Frontend.Slice.Expr.anyNode])))
 
 section
-variable {K : List Nat} {X : Ctx}
+variable {K : KG} {X : Ctx}
 
 macro "red_vac" : tactic =>
   `(tactic| (exfalso; simp_all [rfragOK, rfragList, NodeOK', NodeOK, NotComposite, ExprOK, ConvOK, IntArith, CmpOK,
       VerifiedCC.Frontend.Slice.Expr.anyNode, VerifiedCC.Frontend.Slice.ExprNode.anyKid]; done))
 
+/-- The bytes a compound assignment holds (`Red.compoundRead`) are as many
+as its access chunk's. -/
+def HeldSize (X : Ctx) (r : RExpr) : Prop :=
+  ∀ n ty p f₁ y f₂ bs l c al, r = .op n ty [.loc p f₁, .val y f₂, .val (.agg bs) []] → compoundLhs n = some l →
+    accessOf X.L.target (X.L.enums X.act.unit) l.ty = some (c, al) → bs.length = c.size
+
 set_option maxHeartbeats 4000000 in
 /-- **Every real redex step of the fragment is one of the view's.** -/
 theorem red_sim {r M r' M'} (hs : Red X r M r' M')
     (hplex : PtrCmpRedex r → ∃ pl, Placement M pl)
-    (hlink : ∀ p q, PtrRelRedex r p q → LinkOK K M p q)
     (hheld : ∀ n ty p f ks v fp m₂ t, r = .op n ty (.loc p f :: ks) → Red X r M (.val v fp) m₂ →
-      fp.getLast? = some t → ∀ y f₂ bs, ks = [.val y f₂, .val (.agg bs) []] → bs.length ≤ t.size)
+      fp.getLast? = some t → ∀ y f₂ bs, ks = [.val y f₂, .val (.agg bs) []] → bs.length = t.size)
+    (hheldC : HeldSize X r)
     (hpend : PendRedex r → RedSim K X r M r' M') :
     RedSim K X r M r' M' := by
   cases hs
   case defer => apply RedSim.defer <;> first | assumption | exact hheld _ _ _ _ _ _ _ _ _ rfl ‹_› ‹_›
   case compoundRead => exact hpend ⟨_, _, _, _, _, _, rfl, ‹_›⟩
-  case compoundHeld => apply RedSim.compoundHeld <;> assumption
+  case compoundHeld => apply RedSim.compoundHeld <;> first | assumption | exact hheldC _ _ _ _ _ _ _ _ _ _ rfl ‹_› ‹_›
   case arrayDecay => apply RedSim.arrayDecay <;> assumption
   case localVar => apply RedSim.localVar <;> assumption
   case globalVar => apply RedSim.globalVar <;> assumption
@@ -108,9 +109,9 @@ theorem red_sim {r M r' M'} (hs : Red X r M r' M')
   case arith => apply RedSim.arith <;> assumption
   case cmpInt => apply RedSim.cmpInt <;> assumption
   case ptrEq => apply RedSim.ptrEq <;> first | assumption | exact hplex ⟨_, _, _, _, _, _, _, _, _, rfl⟩
-  case ptrRel => apply RedSim.ptrRel <;> first | assumption | exact hlink _ _ ⟨_, _, _, _, rfl, .inl ⟨_, _, _, _, rfl, ‹_›⟩⟩
+  case ptrRel => apply RedSim.ptrRel <;> assumption
   case ptrAdd => apply RedSim.ptrAdd <;> assumption
-  case ptrDiff => apply RedSim.ptrDiff <;> first | assumption | exact hlink _ _ ⟨_, _, _, _, rfl, .inr ⟨_, _, _, rfl⟩⟩
+  case ptrDiff => apply RedSim.ptrDiff <;> assumption
   case logAndL => apply RedSim.logAndL <;> assumption
   case logOrL => apply RedSim.logOrL <;> assumption
   case condL => apply RedSim.condL <;> assumption
@@ -138,12 +139,15 @@ set_option maxHeartbeats 4000000 in
 theorem red_prog {rv V rv' V'} (hs : Red X rv V rv' V')
     (hplex : PtrCmpRedex rv → ∃ pl, Placement V pl)
     (hamb : ∀ p q, PtrRelRedex rv p q → AmbPair K V p q)
+    (hheld : ∀ n ty p f ks v fp m₂ t, rv = .op n ty (.loc p f :: ks) → Red X rv V (.val v fp) m₂ →
+      fp.getLast? = some t → ∀ y f₂ bs, ks = [.val y f₂, .val (.agg bs) []] → bs.length = t.size)
+    (hheldC : HeldSize X rv)
     (hpend : PendRedex rv → RedProg K X rv V) :
     RedProg K X rv V := by
   cases hs
-  case defer => apply RedProg.defer <;> assumption
+  case defer => apply RedProg.defer <;> first | assumption | exact hheld _ _ _ _ _ _ _ _ _ rfl ‹_› ‹_›
   case compoundRead => exact hpend ⟨_, _, _, _, _, _, rfl, ‹_›⟩
-  case compoundHeld => apply RedProg.compoundHeld <;> assumption
+  case compoundHeld => apply RedProg.compoundHeld <;> first | assumption | exact hheldC _ _ _ _ _ _ _ _ _ _ rfl ‹_› ‹_›
   case arrayDecay => apply RedProg.arrayDecay <;> assumption
   case localVar => apply RedProg.localVar <;> assumption
   case globalVar => apply RedProg.globalVar <;> assumption
@@ -187,9 +191,12 @@ theorem red_prog {rv V rv' V'} (hs : Red X rv V rv' V')
 set_option maxHeartbeats 4000000 in
 /-- **A real redex of the fragment undefined is undefined in the view.** -/
 theorem redUB_sim {r M} (hub : RedUB X r M)
-    (hprog : ∀ rv V rv' V', Red X rv V rv' V' → RedProg K X rv V) :
+    (hprog : ∀ rv V rv' V', Red X rv V rv' V' → RedProg K X rv V)
+    (hheld : HeldSize X r) :
     RedUBSim K X r M := by
-  induction hub
+  revert hheld
+  cases hub
+  all_goals intro hheld
   case ptrToIntRange => apply RedUBSim.ptrToIntRange <;> assumption
   case placed => apply RedUBSim.placed <;> assumption
   case picked => apply RedUBSim.picked <;> assumption
@@ -200,7 +207,7 @@ theorem redUB_sim {r M} (hub : RedUB X r M)
   case bfFcompoundBack => apply RedUBSim.bfFcompoundBack <;> assumption
   case bitField => apply RedUBSim.bitField <;> assumption
   case bitFieldAt => apply RedUBSim.bitFieldAt <;> assumption
-  case held => apply RedUBSim.held <;> assumption
+  case held => apply RedUBSim.held <;> first | assumption | exact hheld _ _ _ _ _ _ _ _ _ _ rfl ‹_› ‹_›
   case earlyRead => apply RedUBSim.earlyRead <;> assumption
   case litStoreUB => apply RedUBSim.litStoreUB <;> assumption
   case litStoreBFUB => apply RedUBSim.litStoreBFUB <;> assumption
