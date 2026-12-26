@@ -28,6 +28,9 @@ theorem commit_constraints (m : Mem) (p : Ptr) (c : Bool) : (m.commit p c).const
 theorem commit_ambNext (m : Mem) (p : Ptr) (c : Bool) : (m.commit p c).ambNext = m.ambNext := by
   cases p <;> simp only [Mem.commit] <;> (try split) <;> rfl
 
+theorem commit_next (m : Mem) (p : Ptr) (c : Bool) : (m.commit p c).next = m.next := by
+  cases p <;> simp only [Mem.commit] <;> (try split) <;> rfl
+
 theorem memKeep_commit (m : Mem) (p : Ptr) (c : Bool) : MemKeep m (m.commit p c) :=
   ⟨commit_ambRep m p c, fun x blk hb => ⟨blk, by rw [PtrTo.commit_blocks]; exact hb, rfl, fun _ => rfl, id, fun a o => ⟨a, o⟩⟩⟩
 
@@ -53,7 +56,8 @@ theorem MRel.commit (h : MRel K M V) {p pv : Ptr} (hp : PRel K M p pv) :
     | amb b₁ b₂ i s =>
       have hi := hnk _ _ _ _ rfl
       have hci := h.choice i hi
-      refine ⟨fun x => ?_, fun j hj => ?_, fun j hj => ?_, ?_, fun j hj h' => h.fresh j (by simpa [commit_ambNext] using hj) ((InK.congr hk.rep).mp h'), ?_⟩
+      refine ⟨fun x => ?_, fun j hj => ?_, fun j hj => ?_, ?_, fun j hj h' => h.fresh j (by simpa [commit_ambNext] using hj) ((InK.congr hk.rep).mp h'), ?_,
+        fun y hy => by rw [hblk]; exact h.bounded y (by rwa [commit_next] at hy)⟩
       · rw [hblk, PtrTo.commit_blocks]
         rcases h.blocks x with hn | ⟨b, bv, h₁, h₂, hr⟩
         · exact .inl hn
@@ -73,7 +77,8 @@ theorem MRel.commit (h : MRel K M V) {p pv : Ptr} (hp : PRel K M p pv) :
         · exact e₁
     | blk => exact h
     | addr => exact h
-  · refine ⟨fun x => ?_, fun j hj => ?_, fun j hj => ?_, ?_, fun j hj h' => h.fresh j (by simpa [commit_ambNext] using hj) ((InK.congr hk.rep).mp h'), ?_⟩
+  · refine ⟨fun x => ?_, fun j hj => ?_, fun j hj => ?_, ?_, fun j hj h' => h.fresh j (by simpa [commit_ambNext] using hj) ((InK.congr hk.rep).mp h'), ?_,
+        fun y hy => by rw [hblk]; exact h.bounded y (by rwa [commit_next] at hy)⟩
     · rw [hblk]
       rcases h.blocks x with hn | ⟨b, bv, h₁, h₂, hr⟩
       · exact .inl hn
@@ -503,7 +508,7 @@ theorem NoFragVal.intABytes (m : Mem) (bs : List AByte) : NoFragVal (.mixed (bs.
 theorem MRel.bumpAmb (h : MRel K M V) : MRel K M.bumpAmb V.bumpAmb := by
   have hk : MemKeep M M.bumpAmb := ⟨rfl, fun x blk hb => ⟨blk, hb, rfl, fun _ => rfl, id, fun a o => ⟨a, o⟩⟩⟩
   refine ⟨fun x => ?_, fun j hj => h.choiceK j hj, fun j hj => h.choice j hj, h.cons,
-    fun j hj => h.fresh j (by simp [Mem.bumpAmb] at hj; omega), ?_⟩
+    fun j hj => h.fresh j (by simp [Mem.bumpAmb] at hj; omega), ?_, fun y hy => h.bounded y hy⟩
   · rcases h.blocks x with hn | ⟨b, bv, h₁, h₂, hr⟩
     · exact .inl hn
     · exact .inr ⟨b, bv, h₁, h₂, hr.mono hk⟩
@@ -804,7 +809,7 @@ theorem MRel.update_blk (h : MRel K M V) {x : BlockId} {blk blk' blkv' : Block} 
     (hr : BlkRel K M blk' blkv') : MRel K (M.update x blk') (V.update x blkv') := by
   have hk : MemKeep M (M.update x blk') :=
     MemKeep.update hx hs (fun _ => ha) (fun h => he.trans h) (fun a o => ⟨by rw [hal]; exact a, by rw [ho]; exact o⟩)
-  refine ⟨fun y => ?_, fun j hj => ?_, fun j hj => ?_, h.cons, fun j hj h' => ?_, ?_⟩
+  refine ⟨fun y => ?_, fun j hj => ?_, fun j hj => ?_, h.cons, fun j hj h' => ?_, ?_, h.bounded_update hx⟩
   · by_cases e' : y = x
     · subst e'; exact .inr ⟨blk', blkv', by simp [Mem.update], by simp [Mem.update], hr.mono hk⟩
     · simp only [Mem.update, e', ↓reduceIte]
