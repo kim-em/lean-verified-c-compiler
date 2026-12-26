@@ -22,7 +22,7 @@ applies to code-free operands at that index; the four accesses always
 have code, so its bit-field cases are still dismissed. The
 decomposition's bit-field cases are reached at `bf := true`: the
 examples below apply `LowRAt.decomp` (from source) and `MRAt.decomp`
-(operands' code pending) to each access, concluding `DecompAt` with the
+(generic over the operands' code, which may be empty) to each access, concluding `DecompAt` with the
 access's code, result and next temporary, over generic premises; the
 `OwnAt` fixtures pin the heads themselves. The invariant these cases
 ask holds of the fixtures of `VerifiedCC.Proof.Progress.BfProgressTests`
@@ -278,7 +278,7 @@ example {pre inc k ct fe ty c l x c' i bty c₀ l₀ n cl p n₁ bo sz w s wc sc
       (MRPAt X G fl n (some (if pre then ⟨.int w s, .temp ⟨n₁ + 4⟩⟩ else ⟨.int w s, .temp ⟨n₁⟩⟩)) (n₁ + 5)) true :=
   LowRAt.decomp hA hE (.bfincDec hl hb h₂ hk) (by simp) hg ht
 
-/-- A store to a bit-field with its operands' code pending (the
+/-- A store to a bit-field after its operands' code (generic, possibly empty; the
 designator's, then the right operand's): that code, then the store and
 the read-back. -/
 example {rv ty x c' i bty c₀ l₀ kl kr n cl p n₁ cr n₂ bo sz w s} {v : Expr (.int w s)}
@@ -291,7 +291,7 @@ example {rv ty x c' i bty c₀ l₀ kl kr n cl p n₁ cr n₂ bo sz w s} {v : Ex
       (MRPAt X G fl n (some ⟨.int w s, .temp ⟨n₂⟩⟩) (n₂ + 1)) true :=
   MRAt.decomp hA hE (.bfassign hl hb hr hq) (by simp) hg ht
 
-/-- A bit-field load with its designator's code pending: the code, then
+/-- A bit-field load after its designator's code (generic, possibly empty): the code, then
 the `bfload` head. -/
 example {cf fe rp ty x c' i bty c₀ l₀ k n cl p n₁ bo sz w s}
     (hl : MLAt X G ρ m fl k n cl p n₁) (hb : bfAcc X.T X.P.enums X.P.composites c' i bty x.ty.quals.volatile fl = some (bo, sz, w, s))
@@ -301,8 +301,8 @@ example {cf fe rp ty x c' i bty c₀ l₀ k n cl p n₁ bo sz w s}
       (cl ++ [.instr (.bfload (⟨n₁⟩ : Temp (.int w s)) p bo sz)]) (MRPAt X G fl n (some ⟨.int w s, .temp ⟨n₁⟩⟩) (n₁ + 1)) true :=
   MRAt.decomp hA hE (.bfload hl hb) (by simp) hg ht
 
-/-- A compound assignment to a bit-field with its operands' code
-pending. -/
+/-- A compound assignment to a bit-field after its operands' code
+(generic, possibly empty). -/
 example {op k rv ct tc fc fe ty x c' i bty c₀ l₀ kl kr n cl p n₁ cr vr n₂ bo sz w s wc sc er}
     (hl : MLAt X G ρ m fl kl n cl p n₁) (hb : bfAcc X.T X.P.enums X.P.composites c' i bty x.ty.quals.volatile fl = some (bo, sz, w, s))
     (hr : MRAt X G ρ m fl kr n₁ cr (some vr) n₂) (hq : Seq2 cl kr) (h₂ : styOf? X.P.enums X.T ct.ty fl = some (.int wc sc))
@@ -319,7 +319,7 @@ example {op k rv ct tc fc fe ty x c' i bty c₀ l₀ kl kr n cl p n₁ cr vr n�
       (MRPAt X G fl n (some ⟨.int w s, .temp ⟨n₂ + 4⟩⟩) (n₂ + 5)) true :=
   MRAt.decomp hA hE (.bfcompound hl hb hr hq h₂ hk har) (by simp) hg ht
 
-/-- `++`/`--` of a bit-field with its designator's code pending. -/
+/-- `++`/`--` of a bit-field after its designator's code (generic, possibly empty). -/
 example {pre inc k ct fe ty x c' i bty c₀ l₀ kl n cl p n₁ bo sz w s wc sc}
     (hl : MLAt X G ρ m fl kl n cl p n₁) (hb : bfAcc X.T X.P.enums X.P.composites c' i bty x.ty.quals.volatile fl = some (bo, sz, w, s))
     (h₂ : styOf? X.P.enums X.T ct.ty fl = some (.int wc sc)) (hk : KindR k (.int wc sc))

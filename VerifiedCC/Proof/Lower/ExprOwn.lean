@@ -14,11 +14,14 @@ the code after `s`), and an `s` with no step makes C go wrong
 (`HeadOKAt`). The heads here hold at either flag; at `true` an integer
 head may meet the floating typing (`tr_nodeFl`), and then C goes wrong
 on its integer operands (`conv_flt_wrongs`, `cmp_nonInt_wrongs`). They
-hold at any `bf` of the invariant and the typing (BF-4b-iii-a): a load's
-and a scalar assignment's typing is read but for their designator's
-(`node'_load_any`, `node'_assignScalarAny`), which at `bf := true` may be
-a bit-field's; `head_steps` (`HeadStepsAt`) is at `bf := false` until
-BF-4b-iii-a-2.
+hold at any `bf` of the invariant and the typing (BF-4b-iii-a). The
+typing inversions `node'_load_any` and `node'_assignScalarAny` read a
+load's and a scalar assignment's typing at any `bf`, discarding their
+designator's typing check; they do not make `head_load` and
+`head_assign` cover bit-field accesses, whose designators these heads'
+other premises exclude. The bit-field load's head is
+`BfHead.head_bfload`. `head_steps` (`HeadStepsAt`) is at `bf := false`
+until BF-4b-iii-a-2.
 
 Owner: lane A (`Lower.correct`).
 -/
@@ -66,6 +69,15 @@ theorem nis_of_gr {nd ty ks} (hg : GRAt L a bf (.op nd ty ks)) (hnc : ∀ f args
     (hnb : bf = true → ∀ x c i, nd ≠ .bitField x c i := by bf_nb_tac) : C.NodeInSlice L.target (L.enums a.unit) nd ty :=
   nodeOK_slice (gr_op hg hnb).1 hnc htr hag hvo hat
 
+/-- Discharges a premise `bf = true → isBfDesig _ = false` (possibly
+`∀ c l` inside): trivially at `bf := false`, by computation for a
+concrete node. -/
+macro "bf_desig_tac" : tactic =>
+  `(tactic| first
+    | (intro h; cases h; done)
+    | (intro _ _ _; first | rfl | simp [isBfDesig])
+    | (intro _; first | rfl | simp [isBfDesig]))
+
 theorem rb_temp {t : Sty} {x n' : Nat} (h : x < n') : RB n' (some ⟨t, .temp ⟨x⟩⟩) :=
   fun _ hv => by cases hv; exact ReadsBelow.temp h
 
@@ -73,34 +85,34 @@ theorem rb_temp {t : Sty} {x n' : Nat} (h : x < n') : RB n' (some ⟨t, .temp �
 theorem srcT_expr {Y : Typed.Ctx} {nd ty c l} (h : SrcTAt Y ⟨false, vo, false, false⟩ (.mk nd ty c l) bf)
     (hl : Typed.lvalue Y (.mk nd ty c l) false false vo false bf = false)
     (hc : Typed.callee Y (.mk nd ty c l) = false) (ha : ¬ AggSrcT Y ⟨false, vo, false, false⟩ (.mk nd ty c l) bf)
-    (hnb : isBfDesig (.mk nd ty c l) = false := by first | rfl | simp [isBfDesig]) :
+    (hnb : bf = true → isBfDesig (.mk nd ty c l) = false := by bf_desig_tac) :
     Typed.node' Y ty nd false false vo false bf = true := by
-  rcases h with h | h | h | h | ⟨-, hb⟩
+  rcases h with h | h | h | h | ⟨hbt, hb⟩
   · simpa [Typed.expr] using h
   · rw [hl] at h; cases h
   · rw [hc] at h; cases h
   · exact (ha h).elim
-  · rw [bfLvalue_nb hnb] at hb; cases hb
+  · rw [bfLvalue_nb (hnb hbt)] at hb; cases hb
 
 theorem tr_node {Y : Typed.Ctx} {nd ty ks} (h : TRAt Y ⟨false, vo, false, false⟩ (.op nd ty ks) bf)
     (hl : ∀ c l, Typed.lvalue Y (.mk nd ty c l) false false vo false bf = false) (hc : ∀ c l, Typed.callee Y (.mk nd ty c l) = false)
     (ha : ∀ c l, ¬ AggSrcT Y ⟨false, vo, false, false⟩ (.mk nd ty c l) bf := by intro _ _; simp [AggSrcT])
-    (hnb : ∀ c l, isBfDesig (.mk nd ty c l) = false := by intro _ _; first | rfl | simp [isBfDesig]) :
+    (hnb : bf = true → ∀ c l, isBfDesig (.mk nd ty c l) = false := by bf_desig_tac) :
     Typed.node' Y ty nd false false vo false bf = true := by
   obtain ⟨⟨c, l, hst⟩, -⟩ := tr_op h
-  exact srcT_expr hst (hl c l) (hc c l) (ha c l) (hnb c l)
+  exact srcT_expr hst (hl c l) (hc c l) (ha c l) (fun hbt => hnb hbt c l)
 
 /-- The typing of a node with the flag: of the floats slice (`nodeF`) for
 its nodes (`fltNode`), the other typing (`node'`) otherwise. -/
 theorem tr_nodeFl {am : Bool} {fl : Bool} {Y : Typed.Ctx} {nd ty ks} (h : TRAt Y ⟨fl, vo, false, am⟩ (.op nd ty ks) bf)
     (hl : ∀ c l, Typed.lvalue Y (.mk nd ty c l) fl false vo am bf = false) (hc : ∀ c l, Typed.callee Y (.mk nd ty c l) = false)
     (ha : ∀ c l, ¬ AggSrcT Y ⟨fl, vo, false, am⟩ (.mk nd ty c l) bf := by intro _ _; simp [AggSrcT])
-    (hnb : ∀ c l, isBfDesig (.mk nd ty c l) = false := by intro _ _; first | rfl | simp [isBfDesig]) :
+    (hnb : bf = true → ∀ c l, isBfDesig (.mk nd ty c l) = false := by bf_desig_tac) :
     (fl = true ∧ Typed.fltNode ty nd = true ∧ Typed.nodeF Y ty nd false vo am bf = true) ∨ Typed.node' Y ty nd fl false vo am bf = true := by
   obtain ⟨⟨c, l, hst⟩, -⟩ := tr_op h
-  rcases hst with h | h | h | h | ⟨-, hb⟩
+  rcases hst with h | h | h | h | ⟨hbt, hb⟩
   rotate_right
-  · rw [bfLvalue_nb (hnb c l)] at hb; cases hb
+  · rw [bfLvalue_nb (hnb hbt c l)] at hb; cases hb
   · cases fl
     · exact .inr (by simpa [Typed.expr] using h)
     · by_cases hf : Typed.fltNode ty nd = true
@@ -110,26 +122,32 @@ theorem tr_nodeFl {am : Bool} {fl : Bool} {Y : Typed.Ctx} {nd ty ks} (h : TRAt Y
   · rw [hc] at h; cases h
   · exact (ha c l h).elim
 
+/-! Pins: at `bf := false` the designator premises are discharged for an
+abstract node (BF-4b-iii-a review). -/
+example {Y : Typed.Ctx} {nd ty c l} (h : SrcTAt Y ⟨false, vo, false, false⟩ (.mk nd ty c l) false)
+    (hl : Typed.lvalue Y (.mk nd ty c l) false false vo false false = false)
+    (hc : Typed.callee Y (.mk nd ty c l) = false) (ha : ¬ AggSrcT Y ⟨false, vo, false, false⟩ (.mk nd ty c l) false) :
+    Typed.node' Y ty nd false false vo false false = true := srcT_expr h hl hc ha
+
+example {Y : Typed.Ctx} {nd ty ks} (h : TRAt Y ⟨false, vo, false, false⟩ (.op nd ty ks) false)
+    (hl : ∀ c l, Typed.lvalue Y (.mk nd ty c l) false false vo false false = false)
+    (hc : ∀ c l, Typed.callee Y (.mk nd ty c l) = false)
+    (ha : ∀ c l, ¬ AggSrcT Y ⟨false, vo, false, false⟩ (.mk nd ty c l) false) :
+    Typed.node' Y ty nd false false vo false false = true := tr_node h hl hc ha
+
+example {am fl : Bool} {Y : Typed.Ctx} {nd ty ks} (h : TRAt Y ⟨fl, vo, false, am⟩ (.op nd ty ks) false)
+    (hl : ∀ c l, Typed.lvalue Y (.mk nd ty c l) fl false vo am false = false)
+    (hc : ∀ c l, Typed.callee Y (.mk nd ty c l) = false)
+    (ha : ∀ c l, ¬ AggSrcT Y ⟨fl, vo, false, am⟩ (.mk nd ty c l) false) :
+    (fl = true ∧ Typed.fltNode ty nd = true ∧ Typed.nodeF Y ty nd false vo am false = true) ∨
+      Typed.node' Y ty nd fl false vo am false = true := tr_nodeFl h hl hc ha
+
 /-- The typing of a load at any `bf`, but for its designator's (an
 lvalue, or at `bf := true` also a bit-field designator). -/
 theorem node'_load_any {Y : Typed.Ctx} {fl am : Bool} {ty : QualType} {e : Ast.Expr} {cf fe rp}
     (h : Typed.node' Y ty (.conv .lvalue e cf fe rp) fl false vo am bf = true) :
     ∃ b : Bool, (b && Typed.isScalar Y.P.enums e vo && Slice.QualType.sliceAt? Y.P.enums vo ty == Typed.tyOf Y.P.enums e vo) = true := by
   cases bf <;> cases vo <;> simp only [Typed.node'] at h <;> exact ⟨_, h⟩
-
-/-- The typing of a scalar assignment at any `bf`, but for its left
-operand's (`node'_assignScalarAt`). -/
-theorem node'_assignScalarAny {Y : Typed.Ctx} {fl am : Bool} {ty : QualType} {lv rv : Ast.Expr}
-    (h : Typed.node' Y ty (.assign lv rv) fl false vo am bf = true) (hk : ∀ k, lv.ty.ty ≠ .composite k) :
-    Typed.isScalar Y.P.enums lv vo = true ∧ Typed.expr Y rv fl false vo am bf = true ∧
-      Typed.tyOf Y.P.enums rv vo = Typed.tyOf Y.P.enums lv vo ∧ Slice.QualType.sliceAt? Y.P.enums vo ty = Typed.tyOf Y.P.enums lv vo := by
-  cases bf
-  · exact (node'_assignScalarAt h hk (fun h => by cases h)).2
-  · simp only [Typed.node', Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at h
-    rcases h.2 with h' | h'
-    · exact ⟨h'.1.1.1, h'.1.1.2, h'.1.2, h'.2⟩
-    · obtain ⟨k, -, -, -, -, -, -, -, -, hl, -⟩ := aggAssignOk_spec h'
-      exact absurd hl (hk k)
 
 /-- A slice type has the same lowered type with the flag (it is no
 floating type). -/

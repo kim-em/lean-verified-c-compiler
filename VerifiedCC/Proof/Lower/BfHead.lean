@@ -11,21 +11,26 @@ import VerifiedCC.Proof.Lower.BfSim
 Bit-fields, PR BF-4b-iii-a (docs/design/BITFIELDS.md). The head of a
 bit-field load (`OwnAt.bfload`), its designator's code run, has one own
 statement, the lowered `bfload` (`HeadOKAt`, `head_bfload`). C catches up
-on the designator's operand (`MLAt.catchUp`) to a settled designator, and
-then:
+on the designator's operand (`MLAt.catchUp`): the operand goes wrong
+(`Wrongs`, carried through the access's context), or it reaches a settled
+designator, and then:
 
 * where the lowered `bfload` steps and C has a step, C's step is
   `Red.bfLoad` (`red_bfLoad_inv`) with the object the `bfload` resolves
-  (`resolve_unique`), and C takes it with the `bfload`'s read
+  (`CStep.resolve_det`), and C takes it with the `bfload`'s read
   (`Mem.BFRead` after `Mem.commit`, as the `bfload` reads): the same value
-  in the same memory (`step_bfload`);
-* where C has no step, the access is undefined (`RedUB.bitField`, a
-  `BFRedex` with no step), whether or not the `bfload` steps;
-* where the `bfload` has no step, neither has C: a step of C's would give
-  one of the `bfload` (`bfload_sim`), given that the bytes that hold the
-  field have no volatile bit (`hnv`; the intake keeps out a field sharing
-  a byte with a volatile bit, BF-5's obligation, since the lowered access
-  is checked by whole bytes, `NoVolHit`, and C's by the field's bits).
+  and the same resulting memory (`step_bfload`);
+* where C has no step at the settled access, the access is undefined
+  (`RedUB.bitField`, a `BFRedex` with no step), whether or not the
+  `bfload` steps;
+* where the `bfload` has no step, neither has C at the settled access: a
+  step of C's would give one of the `bfload` (`bfload_sim`), given that
+  the bytes that hold the field at the pointer the operand evaluates to
+  have no volatile bit (`hnv`). That is BF-5's obligation: the lowered
+  access is checked by whole bytes (`NoVolHit`), while C's (`C.BFTouch`)
+  is checked by the accessed object's designation where it names one and
+  otherwise by the field's own bits, so the intake must keep out a field
+  sharing a byte with a volatile bit.
 
 The typing and the invariant are at any `bf`; at `bf := false` the head
 has neither (`not_tr_bfKid`).
@@ -38,12 +43,6 @@ namespace VerifiedCC.Proof.Lower
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Proof.CStep VerifiedCC.Proof.Progress VerifiedCC.Frontend
 
-/-- A pointer resolves to one object and offset, whatever the size and
-alignment asked. -/
-theorem resolve_unique {m : C.Mem} {p : C.Ptr} {n n' al al' : Nat} {b b' : C.BlockId} {o o' : Nat}
-    (h : m.Resolve p n al b o) (h' : m.Resolve p n' al' b' o') : b = b' ∧ o = o' := by
-  cases h <;> cases h' <;> exact ⟨rfl, rfl⟩
-
 /-- The layout a field's `C.BFAt` gives is the one `bfAcc` reads. -/
 theorem bfAt_layout {T : Target} {es : Array EnumInfo} {cs : Array Composite} {c i : Nat} {bty : QualType}
     {xv fl : Bool} {bf sz w s} (hacc : bfAcc T es cs c i bty xv fl = some (bf, sz, w, s))
@@ -52,7 +51,9 @@ theorem bfAt_layout {T : Target} {es : Array EnumInfo} {cs : Array Composite} {c
   obtain ⟨mb', -, -, hm', hb', -⟩ := hat
   rw [hm] at hm'; cases hm'; rw [hb] at hb'; cases hb'; rfl
 
-/-- The value a field read gives fits the field's declared type. -/
+/-- A field read's value has the IR integer type `.int w s`: a read
+integer fits by the caller's range fact (`h`), and an indeterminate read
+(`.undef`) has every type. -/
 theorem tyOK_bfVal {bf : BitFieldLayout} {w : Bits} {s : Bool} (h : ∀ ints, Sty.IntFits w s (C.bfValue bf ints))
     (o : Option (List (BitVec 8))) : TyOK (.int w s) (C.bfVal bf o) := by
   cases o with
@@ -63,17 +64,20 @@ section
 variable {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Typed.Ctx} {ρ : Cfg.Temps} {m : C.Mem}
 
 /-- **C's step at a bit-field load whose designator is settled** is
-`Red.bfLoad`'s: its object, layout and conflict check. -/
+`Red.bfLoad`'s: its object, layout and conflict check, and its read
+(`Mem.BFRead` after `Mem.commit`). -/
 theorem red_bfLoad_inv {e : Ast.Expr} {cf fe : Bool} {rp ty x c i bty q fp r' m'}
     (h : C.Red ⟨L, a⟩ (.op (.conv .lvalue e cf fe rp) ty [.op (.bitField x c i) bty [.loc q fp]]) m r' m') :
-    ∃ bf b o, C.BFAt (L.comps a.unit) m c i q bf b o ∧ ¬ C.BFClash fp bf b o := by
+    ∃ bf b o v, C.BFAt (L.comps a.unit) m c i q bf b o ∧ ¬ C.BFClash fp bf b o ∧
+      (m.commit q true).BFRead bf b o m' v := by
   cases h with
-  | bfLoad _ hat hcl _ => exact ⟨_, _, _, hat, hcl⟩
+  | bfLoad _ hat hcl hrd => exact ⟨_, _, _, _, hat, hcl, hrd⟩
   | pendLift _ hi => simp at hi
 
 /-- **The lowered `bfload` of a bit-field load** (`OwnAt.bfload`), the
-designator's operand caught up (`hk`): C reads the same value into the
-same memory (`Red.bfLoad`), or the access is undefined
+designator's operand caught up (`hk`): the operand goes wrong, or C
+reads the same value, held in the IR temporary, with the same resulting
+memory (`Red.bfLoad`), or the settled access is undefined
 (`RedUB.bitField`). -/
 theorem step_bfload (hcs : L.comps a.unit = X.P.composites) {fl cf fe : Bool} {rp ty x c' i bty c₀ l₀ k n₁ p bo sz w s}
     {ρ' m'} (hbk : ∃ kb, bty.ty = .int kb)
@@ -95,12 +99,12 @@ theorem step_bfload (hcs : L.comps a.unit = X.P.composites) {fl cf fe : Bool} {r
       by_cases hC : ∃ r' m'', C.Red ⟨L, a⟩ (.op (.conv .lvalue (.mk (.bitField x c' i) bty c₀ l₀) cf fe rp) ty
           [.op (.bitField x c' i) bty [.loc q fp]]) m r' m''
       · obtain ⟨r', m'', hr'⟩ := hC
-        obtain ⟨bf', b', o', hat, hcl⟩ := red_bfLoad_inv hr'
+        obtain ⟨bf', b', o', -, hat, hcl, -⟩ := red_bfLoad_inv hr'
         have hbf := bfAt_layout hb (hcs ▸ hat); subst hbf
         obtain ⟨mb, sz', kk, hm, hmb, hty, hsz, hres'⟩ := hat
         obtain ⟨-, -, -, hsz₀, -⟩ := bfAcc_spec hb
         rw [hcs, hsz₀] at hsz; cases hsz
-        obtain ⟨rfl, rfl⟩ := resolve_unique hres' hres
+        obtain ⟨rfl, rfl⟩ := resolve_det hres hres'
         refine CUm.red (.bfLoad hbv ⟨mb, sz, kk, hm, hmb, hty, hcs ▸ hsz₀, hres⟩ hcl hrd) ?_
         cases hrd with
         | mk _ _ => exact valR_set (tyOK_bfVal hfit _)
@@ -118,9 +122,10 @@ theorem gr_bfInt {bf : Bool} {nd ty x c i bty k}
 
 /-- **The head of a bit-field load** (`OwnAt.bfload`): its one own
 statement, the lowered `bfload`, at any `bf`. A step is C's
-`Red.bfLoad`, or C is undefined (`step_bfload`); with no step, C has
-none either, given that the bytes that hold the field have no volatile
-bit (`hnv`). -/
+`Red.bfLoad`, or C goes wrong (`step_bfload`). With no step, C goes
+wrong: in the operand, or at the settled access, which has no step of
+C's either, given that the bytes that hold the field at the evaluated
+pointer have no volatile bit (`hnv`). -/
 theorem head_bfload (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums) (hcs : L.comps a.unit = X.P.composites)
     {bf fl vo am cf fe : Bool} {rp ty x c' i bty c₀ l₀ k n p n₁ bo sz w s}
     (hg : GRAt L a bf (.op (.conv .lvalue (.mk (.bitField x c' i) bty c₀ l₀) cf fe rp) ty [.op (.bitField x c' i) bty [k]]))
@@ -128,7 +133,8 @@ theorem head_bfload (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums) (hcs : L.c
       [.op (.bitField x c' i) bty [k]]) bf)
     (hl : MLAt X G ρ m fl k n [] p n₁)
     (hb : bfAcc X.T X.P.enums X.P.composites c' i bty x.ty.quals.volatile fl = some (bo, sz, w, s))
-    (hnv : ∀ q b o, C.BFAt (L.comps a.unit) m c' i q bo b o → NoVolHit m b (o + C.bfCoverOff bo) (C.bfCoverLen bo)) :
+    (hnv : ∀ q b o, p.eval G ρ = some (.ptr q) → C.BFAt (L.comps a.unit) m c' i q bo b o →
+      NoVolHit m b (o + C.bfCoverOff bo) (C.bfCoverLen bo)) :
     HeadOKAt L a X G ρ m fl (.op (.conv .lvalue (.mk (.bitField x c' i) bty c₀ l₀) cf fe rp) ty [.op (.bitField x c' i) bty [k]])
       n (.instr (.bfload (⟨n₁⟩ : Temp (.int w s)) p bo sz)) [] (some ⟨.int w s, .temp ⟨n₁⟩⟩) (n₁ + 1) := by
   have hgd := gr_kid' hg (List.Mem.head _)
@@ -145,12 +151,9 @@ theorem head_bfload (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums) (hcs : L.c
   rcases hcu with ⟨q, fp, hs, hq⟩ | hw
   · refine Wrongs.pre (hs.ctx hK) (Wrongs.of_ub (.bitField .refl (.load hbv hkb) ?_))
     rintro ⟨r', m'', hr'⟩
-    have hr'' := hr'
-    cases hr'' with
-    | bfLoad _ hat _ hrd =>
-      have hbf := bfAt_layout hb (hcs ▸ hat); subst hbf
-      exact hno ⟨_, _, bfload_sim hb (hcs ▸ hat) (hnv _ _ _ hat) hrd hq _⟩
-    | pendLift _ hi => simp at hi
+    obtain ⟨bf', b', o', v, hat, -, hrd⟩ := red_bfLoad_inv hr'
+    have hbf := bfAt_layout hb (hcs ▸ hat); subst hbf
+    exact hno ⟨_, _, bfload_sim hb (hcs ▸ hat) (hnv _ _ _ hq hat) hrd hq _⟩
   · exact hw.ctx hK
 
 end
