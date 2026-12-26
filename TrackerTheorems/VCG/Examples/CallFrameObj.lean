@@ -164,6 +164,74 @@ example (hIK : IKeep I K) (hF : FrB true L m₀ A S M) {s : Slot} (hl : look S "
       subst hcs
       exact hfin z log' M' fp hpo.2.2 hF' hI'
 
+theorem scopes_forget (S : List Scope) (bs : List BlockId) : scopes (forget S bs) = scopes S := by
+  simp [scopes, forget, Function.comp_def]
+
+/-- **`return f(&x);`**, the callee writing `x` and returning an integer:
+the return closes the caller's scopes from the frame rebuilt over the
+return memory (`FrB.ret`), keeping its entry memory as overlaid. -/
+example (hF : FrB true L m₀ A S M) {s : Slot} (hl : look S "x" = some s) (hIK : IKeep I K)
+    (hK : ∀ b, K b → b < m₀.next) {t pt : QualType} {lt : SrcPos} {Pre : List Event → List Val → Mem → Prop}
+    {R : List Event → List Val → Mem → Val → List Event → Mem → Prop}
+    (hS : OpenSpec L E I W u d b Pre fun log vs m w log' M' =>
+      KeepsOn m M' [s.b] [] ∧ (∃ z : Int, w = .int z) ∧ R log vs m w log' M')
+    (hstk : Internal stk)
+    (hk : CallOK L A u sym d b fty bg #[.mk (.addrOf (.mk (.var (.local "x")) t .lvalue lt)) pt .rvalue lt]
+      [.ptr (.blk s.b 0 .whole)] M)
+    (hpre : Pre log [.ptr (.blk s.b 0 .whole)] M) (hfs : FnG ⟨L, A⟩ M bg f (.src f)) (hks : k.scopes = scopes S)
+    (hI : I (.stmt (.ret (some (callGE f #[.mk (.addrOf (.mk (.var (.local "x")) t .lvalue lt)) pt .rvalue lt]
+      fty gen ty cat l))) k A stk M, log))
+    (hfin : ∀ (z : Int) log' M', R log [.ptr (.blk s.b 0 .whole)] M (.int z) log' M' →
+      KeepsH (overlay m₀ M' [s.b] []) (M'.freeAll k.scopes) → MemOK (M'.freeAll k.scopes) →
+      I (.ret (.int z) k A stk M', log') → Reach (openLTS L E) I W Q (.ret (.int z) k A stk M', log')) :
+    Reach (openLTS L E) I W Q
+      (.stmt (.ret (some (callGE f #[.mk (.addrOf (.mk (.var (.local "x")) t .lvalue lt)) pt .rvalue lt]
+        fty gen ty cat l))) k A stk M, log) := by
+  obtain ⟨hs, hx⟩ := lookL_mem hl
+  have hloc : A.locals "x" = some s.b := hx ▸ (hF.base.slots s hs).loc
+  have hv : argVals ⟨L, A⟩ M
+      (#[Ast.Expr.mk (.addrOf (.mk (.var (.local "x")) t .lvalue lt)) pt .rvalue lt] : Array Ast.Expr).toList =
+        some [.ptr (.blk s.b 0 .whole)] := by
+    simp only [argVals, argVal_addrLocal (X := ⟨L, A⟩) hloc]
+  refine reach_vcg_retCallG hF hS hstk hk hIK hK hI hpre (fun _ _ _ hpo => hpo.2.1) hfs hv [s.b]
+    (fun _ _ _ hpo => ⟨[], hpo.1⟩) fun z log' M' cs hpo hC hF' hI' => ?_
+  have hcs : cs = [] := List.append_cancel_right (hC.cons.symm.trans hpo.1.cons)
+  subst hcs
+  obtain ⟨hkp, hok⟩ := hF'.ret (by rw [hks, scopes_forget])
+  exact hfin z log' M' hpo.2.2 (KeepsB.true_iff.mp hkp) hok hI'
+
+/-- **A call in an inner scope writing an outer slot**: `{ int y = …; f(&x); … y … }`
+with `x` an outer scope's slot and `y` the inner scope's. After the call
+`x` is forgotten (its block in `bs`), `y` keeps its value and reads it in
+the return memory, and the inner scope closes from the rebuilt frame. -/
+example (hIK : IKeep I K) {c nk : Nat} {τ : List Slot} (hF : FrB true L m₀ A (⟨c, nk, τ⟩ :: S) M)
+    {sx sy : Slot} (hlx : look (⟨c, nk, τ⟩ :: S) "x" = some sx) (hly : look (⟨c, nk, τ⟩ :: S) "y" = some sy)
+    {n : Nat} {sg : Bool} {al : Nat} (hlay : sy.lay = .int n sg al) {v : Int} (hvy : sy.v = .int v)
+    {ty' : QualType} (hlo : LayOK L A ty' (.int n sg al)) (hK : ∀ b, K b → b < m₀.next)
+    {es : Array Ast.Expr} {vs : List Val} {Pre : List Event → List Val → Mem → Prop}
+    {R : List Event → List Val → Mem → Val → List Event → Mem → Prop}
+    (hS : OpenSpec L E I W u d b Pre fun log vs m w log' M' => KeepsOn m M' [sx.b] [] ∧ ScalarVal w ∧
+      R log vs m w log' M')
+    (hstk : Internal stk) (hk : CallOK L A u sym d b fty bg es vs M) (hpre : Pre log vs M)
+    (hfs : FnG ⟨L, A⟩ M bg f (.src f)) (hv : argVals ⟨L, A⟩ M es.toList = some vs)
+    (hI : I (.stmt (.expr (callGE f es fty gen ty cat l)) k A stk M, log))
+    (hfin : ∀ w log' M', R log vs M w log' M' →
+      pureVal ⟨L, A⟩ M' (.mk (.conv .lvalue (.mk (.var (.local "y")) ty' .lvalue l) false false []) ty' .rvalue l)
+        = some v →
+      FrB true L (overlay m₀ M' [sx.b] []) A (forget S [sx.b]) (M'.freeAll (List.range' c nk)) →
+      I (.stmt .null k A stk M', log') → Reach (openLTS L E) I W Q (.stmt .null k A stk M', log')) :
+    Reach (openLTS L E) I W Q (.stmt (.expr (callGE f es fty gen ty cat l)) k A stk M, log) := by
+  have hne : sy.b ≠ sx.b := fun e => by
+    have := hF.b_ne hly hlx; simp_all
+  refine reach_vcg_callGStmt hF hS hstk hk hIK hK hI hpre (fun _ _ _ hpo => hpo.2.1) hfs hv [sx.b]
+    (fun _ _ _ hpo => ⟨[], hpo.1⟩) fun w log' M' cs hpo hC hF' hI' => ?_
+  have hcs : cs = [] := List.append_cancel_right (hC.cons.symm.trans hpo.1.cons)
+  subst hcs
+  have hly' : look (forget (⟨c, nk, τ⟩ :: S) [sx.b]) "y" = some sy := by
+    rw [look_forget, hly]; simp [forgetSlot, hne]
+  refine hfin w log' M' hpo.2.2 (hF'.pureVal hly' hlay hvy hlo) ?_ hI'
+  exact hF'.pop
+
 end
 
 end VerifiedCC.Logic.VCG.Examples
