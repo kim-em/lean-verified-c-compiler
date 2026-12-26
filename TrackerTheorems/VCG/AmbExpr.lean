@@ -94,7 +94,7 @@ end
 section
 variable {K : List Nat} {M V : Mem}
 
-theorem VRel.encode' {c : Chunk} {v vv : Val} {bsv : List AByte} (hv : VRel K M v vv) (he : Mem.encode c vv = some bsv) :
+theorem VRel.encode_rev {c : Chunk} {v vv : Val} {bsv : List AByte} (hv : VRel K M v vv) (he : Mem.encode c vv = some bsv) :
     ∃ bs, Mem.encode c v = some bs := by
   rcases hv with ⟨rfl, -⟩ | ⟨p, pv, rfl, rfl, -⟩
   · exact ⟨_, he⟩
@@ -116,7 +116,7 @@ theorem MRel.initialise' (hpl : PlIff K) (h : MRel K M V) {c : Chunk} {al b off 
     ∃ M', M.Initialise c al (.blk b off .whole) v b' off' M' := by
   cases hi with
   | mk hr hb he =>
-    obtain ⟨bs, he'⟩ := hv.encode' he
+    obtain ⟨bs, he'⟩ := hv.encode_rev he
     obtain ⟨blk, cs, hb', rfl, -⟩ := h.blocks_some' hb
     exact ⟨_, .mk (h.resolve_blk' (hpl _ _ h) hr) hb' he'⟩
 

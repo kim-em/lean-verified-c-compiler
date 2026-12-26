@@ -841,68 +841,68 @@ end
 
 /-- `m'` is `m` but for blocks' addresses and exposure: the same choices,
 constraints and contents. -/
-structure Frame (m m' : Mem) : Prop where
+structure ContentsKeep (m m' : Mem) : Prop where
   choice : m'.ambChoice = m.ambChoice
   cons : m'.constraints = m.constraints
   blocks : ∀ x, (m'.blocks x).map Block.contents = (m.blocks x).map Block.contents
 
-theorem Frame.refl (m : Mem) : Frame m m := ⟨rfl, rfl, fun _ => rfl⟩
+theorem ContentsKeep.refl (m : Mem) : ContentsKeep m m := ⟨rfl, rfl, fun _ => rfl⟩
 
-theorem Frame.trans {m₁ m₂ m₃ : Mem} (h₁ : Frame m₁ m₂) (h₂ : Frame m₂ m₃) : Frame m₁ m₃ :=
+theorem ContentsKeep.trans {m₁ m₂ m₃ : Mem} (h₁ : ContentsKeep m₁ m₂) (h₂ : ContentsKeep m₂ m₃) : ContentsKeep m₁ m₃ :=
   ⟨h₂.choice.trans h₁.choice, h₂.cons.trans h₁.cons, fun x => (h₂.blocks x).trans (h₁.blocks x)⟩
 
-theorem Frame.update {m : Mem} {x : BlockId} {blk blk' : Block} (hx : m.blocks x = some blk)
-    (hc : blk'.contents = blk.contents) : Frame m (m.update x blk') := by
+theorem ContentsKeep.update {m : Mem} {x : BlockId} {blk blk' : Block} (hx : m.blocks x = some blk)
+    (hc : blk'.contents = blk.contents) : ContentsKeep m (m.update x blk') := by
   refine ⟨rfl, rfl, fun y => ?_⟩
   by_cases e : y = x
   · subst e; simp [Mem.update, hx, hc]
   · simp [Mem.update, e]
 
-theorem frame_reveal {m m' : Mem} {b : BlockId} {a : Nat} (h : Reveal m b m' a) : Frame m m' := by
+theorem frame_reveal {m m' : Mem} {b : BlockId} {a : Nat} (h : Reveal m b m' a) : ContentsKeep m m' := by
   cases h with
-  | known => exact Frame.refl _
-  | fresh hb => exact Frame.update hb rfl
+  | known => exact ContentsKeep.refl _
+  | fresh hb => exact ContentsKeep.update hb rfl
 
-theorem frame_expose {m m' : Mem} {b : BlockId} {a : Nat} (h : Expose m b m' a) : Frame m m' := by
+theorem frame_expose {m m' : Mem} {b : BlockId} {a : Nat} (h : Expose m b m' a) : ContentsKeep m m' := by
   cases h with
-  | mk hr hb => exact (frame_reveal hr).trans (Frame.update hb rfl)
+  | mk hr hb => exact (frame_reveal hr).trans (ContentsKeep.update hb rfl)
 
-theorem frame_ptrToInt {m m' : Mem} {q : Ptr} {v : BitVec 64} (h : PtrToInt m q m' v) : Frame m m' := by
+theorem frame_ptrToInt {m m' : Mem} {q : Ptr} {v : BitVec 64} (h : PtrToInt m q m' v) : ContentsKeep m m' := by
   cases h with
   | blk _ _ he => exact frame_expose he
-  | addr => exact Frame.refl _
+  | addr => exact ContentsKeep.refl _
   | amb he => exact frame_expose he
 
-theorem frame_revealDead {m m' : Mem} {q : Ptr} (h : RevealDead m q m') : Frame m m' := by
+theorem frame_revealDead {m m' : Mem} {q : Ptr} (h : RevealDead m q m') : ContentsKeep m m' := by
   cases h with
-  | fresh hb => exact Frame.update hb rfl
-  | _ => exact Frame.refl _
+  | fresh hb => exact ContentsKeep.update hb rfl
+  | _ => exact ContentsKeep.refl _
 
-theorem frame_revealPtr {m m' : Mem} {q : Ptr} (h : RevealPtr m q m') : Frame m m' := by
+theorem frame_revealPtr {m m' : Mem} {q : Ptr} (h : RevealPtr m q m') : ContentsKeep m m' := by
   cases h with
   | blk hr => exact frame_reveal hr
-  | addr => exact Frame.refl _
+  | addr => exact ContentsKeep.refl _
   | amb hr => exact frame_reveal hr
 
-theorem frame_exposeFrags {m m' : Mem} {bs : List AByte} (h : ExposeFrags m bs m') : Frame m m' := by
+theorem frame_exposeFrags {m m' : Mem} {bs : List AByte} (h : ExposeFrags m bs m') : ContentsKeep m m' := by
   induction h with
-  | nil => exact Frame.refl _
+  | nil => exact ContentsKeep.refl _
   | fragLive _ h₁ _ ih => exact (frame_ptrToInt h₁).trans ih
   | fragDead _ h₁ _ ih => exact (frame_revealDead h₁).trans ih
   | other _ _ ih => exact ih
 
-theorem frame_revealFrags {m m' : Mem} {bs : List AByte} (h : RevealFrags m bs m') : Frame m m' := by
+theorem frame_revealFrags {m m' : Mem} {bs : List AByte} (h : RevealFrags m bs m') : ContentsKeep m m' := by
   induction h with
-  | nil => exact Frame.refl _
+  | nil => exact ContentsKeep.refl _
   | fragLive _ h₁ _ ih => exact (frame_revealPtr h₁).trans ih
   | fragDead _ h₁ _ ih => exact (frame_revealDead h₁).trans ih
   | other _ _ ih => exact ih
 
-theorem frame_bumpAmb (m : Mem) : Frame m m.bumpAmb := ⟨rfl, rfl, fun _ => rfl⟩
+theorem frame_bumpAmb (m : Mem) : ContentsKeep m m.bumpAmb := ⟨rfl, rfl, fun _ => rfl⟩
 
-theorem frame_decode {m m' : Mem} {c : Chunk} {bs : List AByte} {v : Val} (h : Decode m c bs m' v) : Frame m m' := by
+theorem frame_decode {m m' : Mem} {c : Chunk} {bs : List AByte} {v : Val} (h : Decode m c bs m' v) : ContentsKeep m m' := by
   cases h with
-  | ptrWhole => exact Frame.refl _
+  | ptrWhole => exact ContentsKeep.refl _
   | ptrInts _ hr => exact (frame_revealFrags hr).trans (frame_bumpAmb _)
   | int he => exact frame_exposeFrags he
   | bool he => exact frame_exposeFrags he
@@ -910,7 +910,7 @@ theorem frame_decode {m m' : Mem} {c : Chunk} {bs : List AByte} {v : Val} (h : D
   | cplx he => exact frame_exposeFrags he
   | indet _ _ he => exact frame_exposeFrags he
   | ptrIndet _ hr => exact frame_revealFrags hr
-  | fnWhole => exact Frame.refl _
+  | fnWhole => exact ContentsKeep.refl _
   | fnInts _ hr => exact frame_revealFrags hr
   | fnIndet _ hr => exact frame_revealFrags hr
 
@@ -956,7 +956,7 @@ theorem MRel.load_same (h : MRel K M V) {p pv : Ptr} (hp : PRel K M p pv) {c : C
         have hv : V.choiceOf i ≠ none := by rw [h.choice i (hn _ _ _ _ rfl)]; exact hi
         simp [Mem.commit, hv]
     · rfl
-  have hfv : Frame V V' := by
+  have hfv : ContentsKeep V V' := by
     cases hl' with
     | mk _ _ hd =>
       have := frame_decode hd

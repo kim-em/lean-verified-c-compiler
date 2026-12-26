@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import TrackerTheorems.VCG.AmbExpr
 import TrackerTheorems.VCG.OwnKeep
+import TrackerTheorems.VCG.AmbExprInv
 
 /-!
 # The state facts of the fragment, kept by its steps
@@ -94,5 +95,44 @@ theorem stmt_inv {L : Linked} {E : EnvSpec} {log : List Event} {st : Stmt} {k : 
       exact ⟨h₁, blk, h₂, by rw [h₃]; decide⟩
     · exact (hsc.keep ho (fun _ h => h)) b hb'
 
+
+end VerifiedCC.Logic.VCG
+
+namespace VerifiedCC.Logic.VCG
+open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Sem VerifiedCC.Logic LeanCFrontend LeanCFrontend.Ast
+open TrackerTheorems.Run VerifiedCC.Logic.VCG.Own
+
+/-- Close a goal whose step needs a redex outside the fragment. -/
+macro "frag_vac " h:term : tactic =>
+  `(tactic| (exfalso; first
+    | exact plug_builtin ‹_› $h
+    | exact plugRet_builtin ‹_› $h
+    | exact plug_call ‹_› $h
+    | exact callStep_frag ‹_› $h
+    | exact plug_stmtExpr ‹_› $h
+    | exact plug_volStep ‹_› ‹_› $h
+    | exact plug_volRedex ‹_› ‹_› $h
+    | exact plugRet_atomicStep ‹_› ‹_› $h
+    | exact plugRet_atomicVolStep ‹_› ‹_› $h
+    | exact plug_atomicRedex ‹_› ‹_› $h
+    | exact plug_atomicUBSome ‹_› ‹_› $h
+    | exact plug2_volRMW ‹_› ‹_› $h
+    | exact plug_volRMWRedex ‹_› ‹_› $h))
+
+set_option maxHeartbeats 1000000 in
+theorem expr_inv {L : Linked} {E : EnvSpec} {log : List Event} {e : RExpr} {c : ExprCont} {k : Cont} {a : Act}
+    {stk : List Frame} {m : Mem} (hf : rfragOK e = true ∧ ECOK c = true ∧ ContOK k = true)
+    (hi : StInv L (.expr e c k a stk m))
+    {l : Option Event} {s' : State} (hs : Step L E log (.expr e c k a stk m) l s') : StInv L s' := by
+  have hown := ownKeep_step hs m
+  obtain ⟨hsc, hty, hact, hc⟩ := hi
+  cases hs
+  all_goals (try (exfalso; simp_all [ECOK]; done))
+  all_goals (try (frag_vac hf.1; done))
+  all_goals (try (exact trivial))
+  all_goals (try (exact ⟨hsc.keep (hown _ rfl rfl) (fun _ h => h), hty, hact, hc⟩; done))
+  all_goals (try (exact ⟨hsc.keep (hown _ rfl rfl) (fun _ h => h), hty, hact⟩; done))
+  all_goals (try (exact ⟨hsc, hty, hact⟩; done))
+  all_goals (try (split <;> exact ⟨hsc, by simpa [ContTy] using hty, hact⟩; done))
 
 end VerifiedCC.Logic.VCG
