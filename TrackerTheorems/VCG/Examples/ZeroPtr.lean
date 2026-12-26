@@ -8,17 +8,22 @@ import TrackerTheorems.VCG.ZeroPtr
 # A null function pointer member held as zero bytes
 
 Regressions for `VCG/ZeroPtr.lean`, the expressions as the frontend gives
-them (`NULL` is `(T *)(void *)0`, two `nullToPointer` conversions):
+them. `NULL` is `((void *)0)`, the explicit cast a `nullToPointer`
+conversion with `fromCast` set; the comparison converts it implicitly to
+the function pointer type (C17 6.5.9p5), a second `nullToPointer` without
+`fromCast`.
 
-* nauty's `OPTCALL(dispatch.init)` (nauty.c:455, 530), that is
+* nauty's `OPTCALL(dispatch.init)` (nauty.c:455), that is
   `if (dispatch.init != NULL)`, `dispatch` a static struct whose `init`
   member's bytes are integer zero bytes: the `else` branch, on the frame
-  after the observation; `==` takes the `then` branch.
+  (either mode, `FrB heap`) after the observation; `==` takes the `then`
+  branch. `OPTCALL(dispatch.cleanup)` (nauty.c:530) is the same rule on
+  the `cleanup` member.
 * the read leaves the memory as it is: every outcome of the function
-  pointer read of zero bytes is `.addr 0` in the same memory, the read's
-  step in the expression too, and the memory after the comparison differs
-  from the frame's only by the observation (the same blocks, the same
-  `ambNext`). An object pointer read of the same bytes (`Decode.ptrInts`)
+  pointer read of zero bytes is `.addr 0` in the same memory, and so is
+  the read's step in the expression. The comparison's step ends in exactly
+  `M.observe (.addr 0) (.addr 0) true`, which has `M`'s blocks and
+  `ambNext`. An object pointer read of the same bytes (`Decode.ptrInts`)
   bumps `ambNext`.
 -/
 
@@ -32,9 +37,10 @@ abbrev vpT : QualType := .mk (.pointer (.mk .void {} none)) {} none
 /-- A pointer to a function of type `f`. -/
 abbrev fpT (f : FunType) : QualType := .mk (.pointer (.mk (.function f) {} none)) {} none
 
-/-- `NULL` at type `t`, as the frontend gives it. -/
+/-- `NULL`, `((void *)0)` (the inner, explicit conversion), converted
+implicitly to the pointer type `t` (the outer). -/
 abbrev nullE (t : QualType) : Ast.Expr :=
-  .mk (.conv .nullToPointer (.mk (.conv .nullToPointer (.mk (.intConst 0) intT .rvalue default) false false [])
+  .mk (.conv .nullToPointer (.mk (.conv .nullToPointer (.mk (.intConst 0) intT .rvalue default) false true [])
     vpT .rvalue default) false false []) t .rvalue default
 
 /-- `dispatch.init`: member `i` of the static struct `dispatch` (of type
@@ -60,30 +66,30 @@ theorem good_init {X : Ctx} {m : Mem} {sT : QualType} {c : CompositeId} {i : Nat
 
 section
 variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {log : List Event}
-  {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem} {k : Cont} {stk : List Frame} {t e : Stmt}
+  {heap : Bool} {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem} {k : Cont} {stk : List Frame} {t e : Stmt}
   {sT : QualType} {c : CompositeId} {i : Nat} {f : FunType} {b off : Nat} {ps : PtrSub}
 
 /-- **`if (dispatch.init != NULL) t else e`** (nauty's `OPTCALL`), the
 member's bytes zero bytes: the `else` branch, on the frame after the
 observation. -/
-example (hT : L.target = .x86_64_linux) (hIK : IKeep I K) (hF : Fr L m₀ A S M)
+example (hT : L.target = .x86_64_linux) (hIK : IKeep I K) (hF : FrB heap L m₀ A S M)
     (hvf : volFree ⟨L, A⟩ (initLv sT c i f) = true)
     (hloc : locVal ⟨L, A⟩ M (initLv sT c i f) = some (.blk b off ps)) (hcell : ZeroCell M b off 8)
     (hK : ∀ b, K b → b < m₀.next)
     (hI : I (.stmt (.ite (cmpE .ne (rdInit sT c i f) (nullE (fpT f))) t e) k A stk M, log))
-    (hf : ∀ cs M', Fr L (addCons m₀ cs) A S M' → I (.stmt e k A stk M', log) →
+    (hf : ∀ cs M', FrB heap L (addCons m₀ cs) A S M' → I (.stmt e k A stk M', log) →
       Reach (openLTS L E) I W Q (.stmt e k A stk M', log)) :
     Reach (openLTS L E) I W Q (.stmt (.ite (cmpE .ne (rdInit sT c i f) (nullE (fpT f))) t e) k A stk M, log) :=
   reach_vcg_iteZero hIK hF rfl (access_fp hT _ f) hvf (good_init hloc) hloc hcell (.inr rfl) (null_fp f) hK hI
     (fun _ _ _ _ hx => absurd (by decide) hx) (fun cs M' hF' _ _ hI' => hf cs M' hF' hI')
 
 /-- `if (dispatch.init == NULL) t else e`: the `then` branch. -/
-example (hT : L.target = .x86_64_linux) (hIK : IKeep I K) (hF : Fr L m₀ A S M)
+example (hT : L.target = .x86_64_linux) (hIK : IKeep I K) (hF : FrB heap L m₀ A S M)
     (hvf : volFree ⟨L, A⟩ (initLv sT c i f) = true)
     (hloc : locVal ⟨L, A⟩ M (initLv sT c i f) = some (.blk b off ps)) (hcell : ZeroCell M b off 8)
     (hK : ∀ b, K b → b < m₀.next)
     (hI : I (.stmt (.ite (cmpE .eq (rdInit sT c i f) (nullE (fpT f))) t e) k A stk M, log))
-    (ht : ∀ cs M', Fr L (addCons m₀ cs) A S M' → I (.stmt t k A stk M', log) →
+    (ht : ∀ cs M', FrB heap L (addCons m₀ cs) A S M' → I (.stmt t k A stk M', log) →
       Reach (openLTS L E) I W Q (.stmt t k A stk M', log)) :
     Reach (openLTS L E) I W Q (.stmt (.ite (cmpE .eq (rdInit sT c i f) (nullE (fpT f))) t e) k A stk M, log) :=
   reach_vcg_iteZero hIK hF rfl (access_fp hT _ f) hvf (good_init hloc) hloc hcell (.inl rfl) (null_fp f) hK hI
@@ -109,10 +115,15 @@ example {L : Linked} {A : Act} {sT : QualType} {c : CompositeId} {i : Nat} {f : 
     (hr : Red ⟨L, A⟩ (.op (.conv .lvalue (initLv sT c i f) false false []) (fpT f) [k]) M r' M') : M' = M :=
   (hz.red_node hk hr).1
 
-/-- The memory after the comparison has the frame's blocks and `ambNext`:
-only the observation is added. -/
-example : (M.observe (.addr 0) (.addr 0) true).blocks = M.blocks ∧
-    (M.observe (.addr 0) (.addr 0) true).ambNext = M.ambNext := ⟨rfl, rfl⟩
+/-- The comparison's step, its operands done, ends in exactly the memory
+with the observation recorded, which has `M`'s blocks and `ambNext`. -/
+example {L : Linked} {A : Act} {sT : QualType} {c : CompositeId} {i : Nat} {f : FunType} {f₁ f₂ : Footprint}
+    (h₁ : Reads f₁) (h₂ : Reads f₂) {r' : RExpr}
+    (hr : Red ⟨L, A⟩ (.op (.cmp .ne .pointer (rdInit sT c i f) (nullE (fpT f)) false) intT
+      [.val (.ptr (.addr 0)) f₁, .val (.ptr (.addr 0)) f₂]) M r' M') :
+    M' = M.observe (.addr 0) (.addr 0) true ∧ M'.blocks = M.blocks ∧ M'.ambNext = M.ambNext := by
+  obtain ⟨_, -, -, rfl⟩ := red_zcmp (.inr rfl) (.val h₁) (.ptr (null_fp f) h₂) (null_fp f) hr
+  exact ⟨rfl, rfl, rfl⟩
 
 /-- An object pointer read of the same bytes bumps `ambNext`
 (`Decode.ptrInts`): the reason the object pointer case is not this one. -/
