@@ -1120,8 +1120,8 @@ An access's designator operand is under its bit-field node
 the designator's code runs first (then, for an assignment, the right
 operand's), and the whole access is the head. -/
 
-/-- One designator operand under a bit-field node, then the node's own
-code. -/
+/-- One designator operand under a bit-field node, then the enclosing
+access's own code. -/
 theorem dec_oneBf {am : Bool} {nd ty x c' i bty k n cl p n₁ own r n'}
     (d : DLAt L a X G Y ρ m ⟨fl, vo, false, am⟩ k n cl p n₁ bf)
     (hf : ∀ ρ' m' e c, MLAt X G ρ' m' fl e n c p n₁ → MRAt X G ρ' m' fl (.op nd ty [.op (.bitField x c' i) bty [e]]) n (c ++ own) r n')
@@ -1135,7 +1135,7 @@ theorem dec_oneBf {am : Bool} {nd ty x c' i bty k n cl p n₁ own r n'}
     (fun ρ' m' e c h _ => hf ρ' m' e c h) (fun h0 => DecompAt.own (hb h0) hg ht)
 
 /-- A designator operand under a bit-field node and a value operand,
-left to right, then the node's own code. -/
+left to right, then the enclosing access's own code. -/
 theorem dec_twoBf {am : Bool} {nd ty x c' i bty kl kr n cl p n₁ cr r₁ n₂ own r n'}
     (hs : Seq2 cl kr) (hb₁ : n ≤ n₁)
     (dl : DLAt L a X G Y ρ m ⟨fl, vo, false, am⟩ kl n cl p n₁ bf) (dr : DRAt L a X G Y ρ m ⟨fl, vo, false, am⟩ kr n₁ cr r₁ n₂ bf)
