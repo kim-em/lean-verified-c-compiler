@@ -62,7 +62,7 @@ theorem volFree_local {X : Ctx} {x : String} {t : QualType} {l : SrcPos} (h : de
   cases e : X.act.localVar x <;> simp_all [volFree, namedObj]
 
 section
-variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {log : List Event}
+variable {L : Linked} {heap : Bool} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {log : List Event}
 
 /-! ### Forms -/
 
@@ -270,19 +270,20 @@ end
 /-! ### Over the frame -/
 
 section
-variable {L : Linked} {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem}
+variable {L : Linked} {heap : Bool} {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem}
 
 /-- **A store into a pointer slot**: the slot holds the pointer stored. -/
-theorem Fr.storePtr (hF : Fr L m₀ A S M) {x : String} {s : Slot} (hl : look S x = some s) (hlay : s.lay = .ptr)
-    (q : Ptr) : Fr L m₀ A (upd S x (.ptr q)) (storePtrMem M s.b 0 q) := by
+theorem FrB.storePtr (hF : FrB heap L m₀ A S M) {x : String} {s : Slot} (hl : look S x = some s) (hlay : s.lay = .ptr)
+    (q : Ptr) (hq : AmbJoin M (BytesAmb (ptrFrags q)) := by amb_none) :
+    FrB heap L m₀ A (upd S x (.ptr q)) (storePtrMem M s.b 0 q) := by
   obtain ⟨hs, rfl⟩ := lookL_mem hl
   have hsl : SlotAt M s.b 0 8 8 := by
     have := (hF.base.slots s (by simpa [flat] using hs)).val; rw [hlay] at this; exact this.slotAt
-  exact hF.setMem hl 0 _ (by rw [hlay]; exact ⟨ptrCellAt_storePtrMem hsl.readAt q, slotAt_storePtrMem hsl⟩)
+  exact hF.setMem hl 0 _ (by rw [hlay]; exact ⟨ptrCellAt_storePtrMem hsl.readAt q, slotAt_storePtrMem hsl⟩) hq
 
 /-- **`p += n`, `p -= n` on a pointer slot's variable**: the premises of
 `exec_ptrCompound` from the slot. -/
-theorem Fr.pcpd (hF : Fr L m₀ A S M) {x : String} {s : Slot} (hl : look S x = some s) (hlay : s.lay = .ptr)
+theorem FrB.pcpd (hF : FrB heap L m₀ A S M) {x : String} {s : Slot} (hl : look S x = some s) (hlay : s.lay = .ptr)
     {q : Ptr} (hv : s.v = .ptr q) {t : QualType} (hlo : LayOK L A t .ptr) (hvt : t.quals.volatile = false)
     {l : SrcPos} {rhs : Ast.Expr} {y : Int} (hy : VerifiedCC.Logic.pureVal ⟨L, A⟩ M rhs = some y) {sub : Bool} {sz : Nat} {q' : Ptr}
     (hadd : addPtr M q (cpdBy sub y sz) = some q') :
@@ -294,7 +295,7 @@ theorem Fr.pcpd (hF : Fr L m₀ A S M) {x : String} {s : Slot} (hl : look S x = 
 
 /-- **An assignment to an integer slot's variable**, through its lvalue
 (`AsgL`). -/
-theorem Fr.asgLInt (hF : Fr L m₀ A S M) {x : String} {s : Slot} (hl : look S x = some s) {n : Nat} {sg : Bool}
+theorem FrB.asgLInt (hF : FrB heap L m₀ A S M) {x : String} {s : Slot} (hl : look S x = some s) {n : Nat} {sg : Bool}
     {al : Nat} (hlay : s.lay = .int n sg al) {t : QualType} (hlo : LayOK L A t (.int n sg al)) {l : SrcPos}
     {rhs : Ast.Expr} {v : Int} (hv : VerifiedCC.Logic.pureVal ⟨L, A⟩ M rhs = some v) :
     AsgL ⟨L, A⟩ M (.mk (.var (.local x)) t .lvalue l) rhs s.b 0 (.int n sg) al (.int v)
@@ -306,7 +307,7 @@ theorem Fr.asgLInt (hF : Fr L m₀ A S M) {x : String} {s : Slot} (hl : look S x
 
 /-- **An assignment to a pointer slot's variable**, through its lvalue
 (`AsgL`). -/
-theorem Fr.asgLPtr (hF : Fr L m₀ A S M) {x : String} {s : Slot} (hl : look S x = some s) (hlay : s.lay = .ptr)
+theorem FrB.asgLPtr (hF : FrB heap L m₀ A S M) {x : String} {s : Slot} (hl : look S x = some s) (hlay : s.lay = .ptr)
     {t : QualType} (hlo : LayOK L A t .ptr) {l : SrcPos} {rhs : Ast.Expr} {q : Ptr}
     (hv : VerifiedCC.Logic.ptrVal ⟨L, A⟩ M rhs = some q) :
     AsgL ⟨L, A⟩ M (.mk (.var (.local x)) t .lvalue l) rhs s.b 0 .ptr 8 (.ptr q) (ptrFrags q) := by
@@ -318,12 +319,12 @@ theorem Fr.asgLPtr (hF : Fr L m₀ A S M) {x : String} {s : Slot} (hl : look S x
 end
 
 section
-variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {log : List Event}
+variable {L : Linked} {heap : Bool} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {log : List Event}
   {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem} {k : Cont} {stk : List Frame}
 
 /-- **`p += n;`, `p -= n;`** for a pointer slot `p` holding a pointer into
 a block: its move (`addPtr`, C17 6.5.6p8) a premise. -/
-theorem reach_vcg_ptrCompoundStmt (hIK : IKeep I K) (hF : Fr L m₀ A S M) {x : String} {s : Slot}
+theorem reach_vcg_ptrCompoundStmt (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {x : String} {s : Slot}
     (hl : look S x = some s) (hlay : s.lay = .ptr) {bq : BlockId} {off : Nat} {ps : PtrSub}
     (hv : s.v = .ptr (.blk bq off ps)) {t : QualType} {l : SrcPos} (hlo : LayOK L A t .ptr)
     (hvt : t.quals.volatile = false) {rhs : Ast.Expr} {y : Int} (hy : pureVal ⟨L, A⟩ M rhs = some y) {sub : Bool}
@@ -332,7 +333,7 @@ theorem reach_vcg_ptrCompoundStmt (hIK : IKeep I K) (hF : Fr L m₀ A S M) {x : 
     {ty : QualType} {cat : ValueCat} {loc : SrcPos} (hK : ∀ b, K b → b < m₀.next)
     (hI : I (.stmt (.expr (.mk (.ptrCompoundAssign (.mk (.var (.local x)) t .lvalue l) rhs sz sub) ty cat loc)) k A
       stk M, log))
-    (h : ∀ M', Fr L m₀ A (upd S x (.ptr (.blk bq (((off : Int) + cpdBy sub y sz).toNat) ps))) M' →
+    (h : ∀ M', FrB heap L m₀ A (upd S x (.ptr (.blk bq (((off : Int) + cpdBy sub y sz).toNat) ps))) M' →
       I (.stmt .null k A stk M', log) → Reach (openLTS L E) I W Q (.stmt .null k A stk M', log)) :
     Reach (openLTS L E) I W Q
       (.stmt (.expr (.mk (.ptrCompoundAssign (.mk (.var (.local x)) t .lvalue l) rhs sz sub) ty cat loc)) k A stk M,
@@ -341,7 +342,7 @@ theorem reach_vcg_ptrCompoundStmt (hIK : IKeep I K) (hF : Fr L m₀ A S M) {x : 
 
 /-- **The end of a pass through a `for` body whose step is `p += n`** for
 a pointer slot `p`: the step, back to the loop head. -/
-theorem reach_vcg_nullForPtrCompound (hIK : IKeep I K) (hF : Fr L m₀ A S M) {x : String} {s : Slot}
+theorem reach_vcg_nullForPtrCompound (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {x : String} {s : Slot}
     (hl : look S x = some s) (hlay : s.lay = .ptr) {bq : BlockId} {off : Nat} {ps : PtrSub}
     (hv : s.v = .ptr (.blk bq off ps)) {t : QualType} {l : SrcPos} (hlo : LayOK L A t .ptr)
     (hvt : t.quals.volatile = false) {rhs : Ast.Expr} {y : Int} (hy : pureVal ⟨L, A⟩ M rhs = some y) {sub : Bool}
@@ -351,7 +352,7 @@ theorem reach_vcg_nullForPtrCompound (hIK : IKeep I K) (hF : Fr L m₀ A S M) {x
     (hK : ∀ b, K b → b < m₀.next)
     (hI : I (.stmt .null (.loopFor c (some (.mk (.ptrCompoundAssign (.mk (.var (.local x)) t .lvalue l) rhs sz sub)
       ty cat loc)) body i k) A stk M, log))
-    (h : ∀ M', Fr L m₀ A (upd S x (.ptr (.blk bq (((off : Int) + cpdBy sub y sz).toNat) ps))) M' →
+    (h : ∀ M', FrB heap L m₀ A (upd S x (.ptr (.blk bq (((off : Int) + cpdBy sub y sz).toNat) ps))) M' →
       I (.stmt (.for c (some (.mk (.ptrCompoundAssign (.mk (.var (.local x)) t .lvalue l) rhs sz sub) ty cat loc))
         body i) k A stk M', log) →
       Reach (openLTS L E) I W Q (.stmt (.for c (some (.mk (.ptrCompoundAssign (.mk (.var (.local x)) t .lvalue l) rhs
@@ -366,7 +367,7 @@ unit (`.global sym none`), its block `b` below the entry memory's `next`
 (processnode's `fmptr -= 2*M`): its cell and slot are premises, as is
 that `b` is not protected and not shared; the frame's entry memory has
 the store too (`Fr.setMem_lt`). -/
-theorem reach_vcg_ptrCompoundStatic (hIK : IKeep I K) (hF : Fr L m₀ A S M) {sym : String} {b : BlockId}
+theorem reach_vcg_ptrCompoundStatic (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {sym : String} {b : BlockId}
     (hres : L.resolve A.unit sym = some b) (hdv : declVol ⟨L, A⟩ (.global sym none) = false) {t : QualType}
     {l : SrcPos} (hvt : t.quals.volatile = false)
     (hacc : accessOf L.target (L.enums A.unit) t = some (.ptr, 8)) {bq : BlockId} {off : Nat} {ps : PtrSub}
@@ -377,7 +378,7 @@ theorem reach_vcg_ptrCompoundStatic (hIK : IKeep I K) (hF : Fr L m₀ A S M) {sy
     {ty : QualType} {cat : ValueCat} {loc : SrcPos} (hKb : ¬ K b) (hK : ∀ b, K b → b < m₀.next)
     (hI : I (.stmt (.expr (.mk (.ptrCompoundAssign (.mk (.var (.global sym none)) t .lvalue l) rhs sz sub) ty cat
       loc)) k A stk M, log))
-    (h : Fr L (storePtrMem m₀ b 0 (.blk bq (((off : Int) + cpdBy sub y sz).toNat) ps)) A S
+    (h : FrB heap L (storePtrMem m₀ b 0 (.blk bq (((off : Int) + cpdBy sub y sz).toNat) ps)) A S
         (storePtrMem M b 0 (.blk bq (((off : Int) + cpdBy sub y sz).toNat) ps)) →
       (∀ b', K b' → b' < (storePtrMem m₀ b 0 (.blk bq (((off : Int) + cpdBy sub y sz).toNat) ps)).next) →
       I (.stmt .null k A stk (storePtrMem M b 0 (.blk bq (((off : Int) + cpdBy sub y sz).toNat) ps)), log) →
@@ -394,7 +395,7 @@ theorem reach_vcg_ptrCompoundStatic (hIK : IKeep I K) (hF : Fr L m₀ A S M) {sy
 `p`: the increment's premises as `reach_vcg_nullForInc`'s, then `p`'s
 over the frame the increment's store leaves (`n`'s value `hy` there,
 which `c_val` computes from that frame). -/
-theorem reach_vcg_nullForIncPtrCompound (hIK : IKeep I K) (hF : Fr L m₀ A S M) {x : String}
+theorem reach_vcg_nullForIncPtrCompound (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {x : String}
     {s : Slot} (hl : look S x = some s) {n : Nat} {sg : Bool}
     {al : Nat} (hlay : s.lay = .int n sg al) {z : Int} (hv : s.v = .int z) {t : QualType} {l : SrcPos}
     (hlo : LayOK L A t (.int n sg al)) {kl : IntKind} (hkl : t.ty = .int kl) {pre inc : Bool} {kd : ArithKind}
@@ -405,7 +406,7 @@ theorem reach_vcg_nullForIncPtrCompound (hIK : IKeep I K) (hF : Fr L m₀ A S M)
     {xp : String} {sp : Slot} (hlp : look (upd S x (.int v')) xp = some sp) (hlayp : sp.lay = .ptr) {bq : BlockId}
     {off : Nat} {ps : PtrSub} (hvp : sp.v = .ptr (.blk bq off ps)) {tp : QualType} {lp : SrcPos}
     (hlop : LayOK L A tp .ptr) (hvtp : tp.quals.volatile = false) {rhs : Ast.Expr} {y : Int}
-    (hy : ∀ M₁, Fr L m₀ A (upd S x (.int v')) M₁ → pureVal ⟨L, A⟩ M₁ rhs = some y) {sub : Bool} {sz : Nat}
+    (hy : ∀ M₁, FrB heap L m₀ A (upd S x (.int v')) M₁ → pureVal ⟨L, A⟩ M₁ rhs = some y) {sub : Bool} {sz : Nat}
     (hadd : addPtr M (.blk bq off ps) (cpdBy sub y sz) = some (.blk bq (((off : Int) + cpdBy sub y sz).toNat) ps))
     {ty₂ : QualType} {cat₂ : ValueCat} {loc₂ : SrcPos} {ty : QualType} {cat : ValueCat} {loc : SrcPos}
     {c : Option Ast.Expr} {body : Stmt} {i : ForInit}
@@ -414,7 +415,7 @@ theorem reach_vcg_nullForIncPtrCompound (hIK : IKeep I K) (hF : Fr L m₀ A S M)
       (.mk (.incDec pre inc (.mk (.var (.local x)) t .lvalue l) kd ct fe) ty₁ cat₁ loc₁)
       (.mk (.ptrCompoundAssign (.mk (.var (.local xp)) tp .lvalue lp) rhs sz sub) ty₂ cat₂ loc₂)) ty cat loc)) body i k)
       A stk M, log))
-    (h : ∀ M', Fr L m₀ A (upd (upd S x (.int v')) xp (.ptr (.blk bq (((off : Int) + cpdBy sub y sz).toNat) ps))) M' →
+    (h : ∀ M', FrB heap L m₀ A (upd (upd S x (.int v')) xp (.ptr (.blk bq (((off : Int) + cpdBy sub y sz).toNat) ps))) M' →
       I (.stmt (.for c (some (.mk (.comma
         (.mk (.incDec pre inc (.mk (.var (.local x)) t .lvalue l) kd ct fe) ty₁ cat₁ loc₁)
         (.mk (.ptrCompoundAssign (.mk (.var (.local xp)) tp .lvalue lp) rhs sz sub) ty₂ cat₂ loc₂)) ty cat loc)) body i)
@@ -432,50 +433,51 @@ theorem reach_vcg_nullForIncPtrCompound (hIK : IKeep I K) (hF : Fr L m₀ A S M)
   obtain ⟨hs, rfl⟩ := lookL_mem hl
   have hok := hF.base.slots s (by simpa [flat] using hs)
   have hva := hok.val; rw [hlay, hv] at hva
-  have hF₁ := hw ▸ hF.store hl hlay (convInt L.target kl r)
+  have hF₁ : FrB _ _ _ _ _ _ := hw ▸ hF.store hl hlay (convInt L.target kl r)
   have ha := hF₁.pcpd (l := lp) hlp hlayp hvp hlop hvtp (hy _ hF₁) (by rw [storeMem_eq_setMem, addPtr_setMem]; exact hadd)
   exact reach_nullForIncPtrCompound hIK
     ⟨⟨.local s.x, t, l, rfl, hok.loc, hlo.1, hok.vol, hlo.2, hkl⟩, hva.2, kc, sg', w, hct, hkd, har⟩ ha hnk
     (hF₁.notK hK hlp) hI (h _ (hF₁.storePtr hlp hlayp _))
 
 /-- **`p = e;`** for a pointer slot `p` and a pure pointer expression `e`. -/
-theorem reach_vcg_assignPtr (hIK : IKeep I K) (hF : Fr L m₀ A S M) {x : String} {s : Slot}
+theorem reach_vcg_assignPtr (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {x : String} {s : Slot}
     (hl : look S x = some s) (hlay : s.lay = .ptr) {t : QualType} {l : SrcPos} (hlo : LayOK L A t .ptr)
     {rhs : Ast.Expr} {q : Ptr} (hv : VerifiedCC.Logic.ptrVal ⟨L, A⟩ M rhs = some q) {ty : QualType} {cat : ValueCat}
     {loc : SrcPos} (hK : ∀ b, K b → b < m₀.next)
     (hI : I (.stmt (.expr (.mk (.assign (.mk (.var (.local x)) t .lvalue l) rhs) ty cat loc)) k A stk M, log))
-    (h : ∀ M', Fr L m₀ A (upd S x (.ptr q)) M' → I (.stmt .null k A stk M', log) →
+    (h : ∀ M', FrB heap L m₀ A (upd S x (.ptr q)) M' → I (.stmt .null k A stk M', log) →
       Reach (openLTS L E) I W Q (.stmt .null k A stk M', log)) :
     Reach (openLTS L E) I W Q
       (.stmt (.expr (.mk (.assign (.mk (.var (.local x)) t .lvalue l) rhs) ty cat loc)) k A stk M, log) :=
-  reach_assignLStmt hIK (hF.asgLPtr hl hlay hlo hv) (hF.notK hK hl) hI (h _ (hF.storePtr hl hlay q))
+  reach_assignLStmt hIK (hF.asgLPtr hl hlay hlo hv) (hF.notK hK hl) hI
+    (h _ (hF.storePtr hl hlay q (hF.base.ok.ambJoin_ptr (ptrVal_held _ hv))))
 
 /-- **`i = e₁, p = e₂;`** (densenauty's for-init `i = 0, gi = g`) for an
 integer slot `i`, a pure integer `e₁`, a pointer slot `p` and a pure
 pointer expression `e₂`, whose value (`hq`) is over the frame `i`'s
 store leaves. -/
-theorem reach_vcg_asgIntPtr (hIK : IKeep I K) (hF : Fr L m₀ A S M) {x : String} {s : Slot}
+theorem reach_vcg_asgIntPtr (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {x : String} {s : Slot}
     (hl : look S x = some s) {n : Nat} {sg : Bool} {al : Nat} (hlay : s.lay = .int n sg al) {t : QualType}
     {l : SrcPos} (hlo : LayOK L A t (.int n sg al)) {rhs₁ : Ast.Expr} {v : Int}
     (hv : pureVal ⟨L, A⟩ M rhs₁ = some v) {v' : Int} (hw : wrapInt sg n v = v') {ty₁ : QualType} {cat₁ : ValueCat}
     {loc₁ : SrcPos} {xp : String} {sp : Slot} (hlp : look (upd S x (.int v')) xp = some sp) (hlayp : sp.lay = .ptr)
     {tp : QualType} {lp : SrcPos} (hlop : LayOK L A tp .ptr) {rhs₂ : Ast.Expr} {q : Ptr}
-    (hq : ∀ M₁, Fr L m₀ A (upd S x (.int v')) M₁ → VerifiedCC.Logic.ptrVal ⟨L, A⟩ M₁ rhs₂ = some q)
+    (hq : ∀ M₁, FrB heap L m₀ A (upd S x (.int v')) M₁ → VerifiedCC.Logic.ptrVal ⟨L, A⟩ M₁ rhs₂ = some q)
     {ty₂ : QualType} {cat₂ : ValueCat} {loc₂ : SrcPos} {ty : QualType} {cat : ValueCat} {loc : SrcPos}
     (hK : ∀ b, K b → b < m₀.next)
     (hI : I (.stmt (.expr (.mk (.comma (.mk (.assign (.mk (.var (.local x)) t .lvalue l) rhs₁) ty₁ cat₁ loc₁)
       (.mk (.assign (.mk (.var (.local xp)) tp .lvalue lp) rhs₂) ty₂ cat₂ loc₂)) ty cat loc)) k A stk M, log))
-    (h : ∀ M', Fr L m₀ A (upd (upd S x (.int v')) xp (.ptr q)) M' → I (.stmt .null k A stk M', log) →
+    (h : ∀ M', FrB heap L m₀ A (upd (upd S x (.int v')) xp (.ptr q)) M' → I (.stmt .null k A stk M', log) →
       Reach (openLTS L E) I W Q (.stmt .null k A stk M', log)) :
     Reach (openLTS L E) I W Q
       (.stmt (.expr (.mk (.comma (.mk (.assign (.mk (.var (.local x)) t .lvalue l) rhs₁) ty₁ cat₁ loc₁)
         (.mk (.assign (.mk (.var (.local xp)) tp .lvalue lp) rhs₂) ty₂ cat₂ loc₂)) ty cat loc)) k A stk M, log) := by
   have hnk := hF.notK hK hl
-  have hF₁ := hw ▸ hF.store hl hlay v
+  have hF₁ : FrB _ _ _ _ _ _ := hw ▸ hF.store hl hlay v
   have ha₂ := hF₁.asgLPtr (l := lp) hlp hlayp hlop (hq _ hF₁)
   rw [storeMem_eq_setMem] at ha₂
   exact reach_asgAsgStmt hIK (hF.asgLInt hl hlay hlo hv) ha₂ hnk (hF₁.notK hK hlp) hI
-    (h _ (by rw [← storeMem_eq_setMem]; exact hF₁.storePtr hlp hlayp q))
+    (h _ (by rw [← storeMem_eq_setMem]; exact hF₁.storePtr hlp hlayp q (hF₁.base.ok.ambJoin_ptr (ptrVal_held _ (hq _ hF₁)))))
 
 end
 

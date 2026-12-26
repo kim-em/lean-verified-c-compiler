@@ -254,13 +254,24 @@ C source, one trusts:
   not an include). The built-in preprocessor, the default, then answers a
   lookup by the directory's own name from its bundled headers in memory,
   and reads no header or resource in the directory from the disk under
-  any spelling: its own, a symbolic link, `./` or `..` (`Env.frontendPath?`,
+  any spelling whose real path is the directory's: its own, a symbolic
+  link, `./` or `..` (`Env.frontendPath?`,
   `Env.onDiskIO`; the intake's host is `intakeCppHost`, tested by
   `intake_host_disk_guard`; the primary file is read as given, `readMain`). So the
   bytes it reads from the directory are the bundled ones, whatever the
-  directory holds; but a symbolic link to the directory in `C_INCLUDE_PATH`
-  displaces its own spelling, and the host's headers then stand in for
-  the bundled ones (#559). Which cache is selected (`XDG_CACHE_HOME`) can still
+  directory holds. A `CPATH` or `C_INCLUDE_PATH` entry whose real path is
+  the directory's (a symbolic link to it, `./`, `..`) is dropped from the
+  search (`dropOwnDir`, through `CppEnv.forRunWith`, in both modes), so it
+  does not displace the directory's own spelling, and the host's headers
+  do not stand in for the bundled ones (#559, whose repro at
+  lean-c-frontend `d52be3b9` names the cache's `float.h` under its own
+  spelling). An entry of another real path that shows the same directory
+  (a bind mount) is kept, as another directory (`dropOwnDir` and
+  `Env.onDiskIO` compare real paths only): if it comes first, the built-in
+  preprocessor reads the bundled headers' files from the disk through it,
+  as a host directory's; the external one passes it to the host compiler,
+  whose own rules for a directory named twice then decide where it finds
+  them (lean-c-frontend's docs/PREPROCESSING.md). Which cache is selected (`XDG_CACHE_HOME`) can still
   change the include search, as `Driver/CUnit.lean` (`callerDirVars`)
   describes: a path that names one cache is outside the guard of another.
   The external one searches the directory as a system directory and checks

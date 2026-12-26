@@ -2461,7 +2461,7 @@
   ]
  },
  "tests/run.sh": {
-  "digest": "ddd91b318a19a8018886f54b8cedb4b7394eb0b858794968862837988b1fa129",
+  "digest": "c92d46e9aaec44d915d15082dfabfdfb35d0231494e9e7ef947ec6273b218981",
   "none": [
    "#     Compare-and-branch (OPT.md B3): a branch whose condition is a",
    "if python3 -I -c 'import sys",
@@ -3044,7 +3044,8 @@
    "lake_run lake --no-build build > \"$lk/b2.log\" 2>&1; r=$?",
    "\"$cc\" -fvcc-require-image-check \"$cm/common-get.c\" \"$cm/main.c\" \"$o/foreign-strong.o\" -o \"$o/override\" 2>\"$o/override.err\"; st=$?",
    "if \"$cc\" -fPIE -pie \"$lu/enum-wide-a.c\" \"$lu/enum-wide-b.c\" -o \"$tx/enum-wide\" 2>\"$tx/enum-wide.err\" \\\n&& got=$(\"$tx/enum-wide\") && [ \"$got\" = \"1099511627777 2199023255552\" ]; then",
-   "if \"$cc\" -fPIE -pie \"$lu/enum-return.c\" \"$tx/enum-return-env.o\" -o \"$tx/enum-return\" 2>\"$tx/enum-return.err\"; then"
+   "if \"$cc\" -fPIE -pie \"$lu/enum-return.c\" \"$tx/enum-return-env.o\" -o \"$tx/enum-return\" 2>\"$tx/enum-return.err\"; then",
+   "if (cd \"$sl/src\" && XDG_CACHE_HOME=\"$cx\" TMPDIR=\"$pt\" PATH=\"$pb${abs_path:+:$abs_path}\" \"$cc\" --check-image=\"$pa/app\" -Iinc --c-unit=first.c --c-unit=a.c --c-unit=b.c --c-unit=third.c 2>\"$out/stage.err\") \\\n&& n=$(probes \"$pb/n\") && [ \"$n\" = \"$want\" ] && empty \"$pt\" && intact \"$cx\" \\\n&& [ \"$(grep -cx 'scripts: 0' \"$pb/n\")\" = \"$want\" ] && ordered \"$out/stage.err\"; then"
   ],
   "target:opt-timer": [
    "timer_refuses \"not an option opt-timer takes\" -fno-plt \"$fx/b.c\"",

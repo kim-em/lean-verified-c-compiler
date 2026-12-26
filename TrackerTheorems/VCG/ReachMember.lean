@@ -112,40 +112,41 @@ attribute [c_val] pv_memberInt pv_memberPtr locVal_var locVal_derefV locVal_memb
 
 
 section
-variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {log : List Event}
+variable {L : Linked} {heap : Bool} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {log : List Event}
   {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem} {k : Cont} {stk : List Frame}
 
 /-- **`lhs = rhs;` through an lvalue designating a block below the
 caller's `next`** (`p->f = v;` for a `p` the caller passed), the block
 unshared and not protected: the frame holds after the write, made on
 both sides. -/
-theorem reach_vcg_assignLt (hIK : IKeep I K) (hF : Fr L m₀ A S M) {lhs rhs : Ast.Expr} {b off : Nat} {c : Chunk}
+theorem reach_vcg_assignLt (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {lhs rhs : Ast.Expr} {b off : Nat} {c : Chunk}
     {al : Nat} {w : Val} {bs : List AByte} (ha : AsgL ⟨L, A⟩ M lhs rhs b off c al w bs) (hb : b < m₀.next)
     (hsh : ∀ blk, M.blocks b = some blk → blk.shared = false) {ty : QualType} {cat : ValueCat} {loc : SrcPos}
     (hKb : ¬ K b) (hK : ∀ b, K b → b < m₀.next)
     (hI : I (.stmt (.expr (.mk (.assign lhs rhs) ty cat loc)) k A stk M, log))
-    (h : ∀ M', Fr L (VerifiedCC.Logic.setMem m₀ b off bs) A S M' →
+    (h : ∀ M', FrB heap L (VerifiedCC.Logic.setMem m₀ b off bs) A S M' →
       (∀ b', K b' → b' < (VerifiedCC.Logic.setMem m₀ b off bs).next) → I (.stmt .null k A stk M', log) →
       Reach (openLTS L E) I W Q (.stmt .null k A stk M', log)) :
     Reach (openLTS L E) I W Q (.stmt (.expr (.mk (.assign lhs rhs) ty cat loc)) k A stk M, log) :=
-  reach_assignLStmt hIK ha hKb hI (h _ (hF.setMem_lt hb hsh off bs) (by simpa using hK))
+  reach_assignLStmt hIK ha hKb hI (h _ (hF.setMem_lt hb hsh off bs (ha.ambJoin hF.base.ok)) (by simpa using hK))
 
 /-- **A structure assignment `lhs = src;` into a block below the frame's
 entry memory's `next`** (`dispatch = *(options->dispatch)`, into a
 static), the block unshared and not protected (`reach_assignAggStmt`):
 the frame holds after the copy, made on both sides. -/
-theorem reach_vcg_assignAggLt (hIK : IKeep I K) (hF : Fr L m₀ A S M) {lhs src : Ast.Expr}
+theorem reach_vcg_assignAggLt (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {lhs src : Ast.Expr}
     {b off b' off' n al : Nat} {bs : List AByte} (ha : AsgAgg ⟨L, A⟩ M lhs src b off b' off' n al bs)
     (hb : b < m₀.next) (hsh : ∀ blk, M.blocks b = some blk → blk.shared = false) {cst fe : Bool}
     {rp : List ConvKind} {ty ty' : QualType} {rc cat : ValueCat} {rl loc : SrcPos}
     (hKb : ¬ K b) (hK : ∀ b, K b → b < m₀.next)
     (hI : I (.stmt (.expr (.mk (.assign lhs (.mk (.conv .lvalue src cst fe rp) ty rc rl)) ty' cat loc)) k A stk M, log))
-    (h : ∀ M', Fr L (VerifiedCC.Logic.setMem m₀ b off bs) A S M' →
+    (h : ∀ M', FrB heap L (VerifiedCC.Logic.setMem m₀ b off bs) A S M' →
       (∀ b', K b' → b' < (VerifiedCC.Logic.setMem m₀ b off bs).next) → I (.stmt .null k A stk M', log) →
       Reach (openLTS L E) I W Q (.stmt .null k A stk M', log)) :
     Reach (openLTS L E) I W Q
       (.stmt (.expr (.mk (.assign lhs (.mk (.conv .lvalue src cst fe rp) ty rc rl)) ty' cat loc)) k A stk M, log) :=
-  reach_assignAggStmt hIK ha hKb hI (h _ (hF.setMem_lt hb hsh off bs) (by simpa using hK))
+  reach_assignAggStmt hIK ha hKb hI
+    (h _ (hF.setMem_lt hb hsh off bs (hF.base.ok.ambJoin_read ha.read ha.bytes)) (by simpa using hK))
 
 end
 

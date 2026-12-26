@@ -491,7 +491,7 @@ theorem merge_relink {b₁ b₂ b₃ : BlockId} {pa pb : Ptr} (hI : MergePre lis
   have hm₂ := LSeg.cons_setNext hw (hn₁.setMem _ _)
     (by rw [keyAt_of_blocks (setMem_blocks_ne h12)]; exact hk₁) (by simp [h12, h13]) hm₁
   have hwr : WrAt (cellsOf (nsA b₁ b₃ ++ nsB b₂)) m (storePtrMem (storePtrMem m b₂ 8 (.blk b₃ 0 .whole)) b₁ 8 (.blk b₂ 0 .whole)) :=
-    .set (.set .refl (by simp)) (by simp)
+    .set (.set .refl (by simp) (by amb_none)) (by simp) (by amb_none)
   refine ⟨⟨_, hwr, KeepsP.refl (hwr.fresh hok.fresh)⟩, _, _, rfl, hm₂, ?_, by simp [SortedKeys]⟩
   exact .cons _ (.swap _ _ _)
 

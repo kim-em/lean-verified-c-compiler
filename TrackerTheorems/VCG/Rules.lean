@@ -27,7 +27,7 @@ namespace VerifiedCC.Logic.VCG
 open VerifiedCC.C VerifiedCC.Logic LeanCFrontend LeanCFrontend.Ast
 
 section
-variable {L : Linked} {E : EnvSpec} {log : List Event} {Q : State → Prop} {m₀ : Mem} {A : Act}
+variable {L : Linked} {heap : Bool} {E : EnvSpec} {log : List Event} {Q : State → Prop} {m₀ : Mem} {A : Act}
   {S : List Scope} {M : Mem} {k : Cont} {stk : List Frame}
 
 /-- **`x = e;`** for an integer slot `x`. -/
@@ -106,13 +106,13 @@ theorem vcg_endNil (h : Exec L E log Q (.stmt .null k A stk M)) :
     Exec L E log Q (.stmt .null (.endBlock [] k) A stk M) := exec_nullEnd h
 
 /-- A slot's variable's block. -/
-theorem Fr.refBlock (hF : Fr L m₀ A S M) {x : String} {s : Slot} (hl : look S x = some s) :
+theorem FrB.refBlock (hF : FrB heap L m₀ A S M) {x : String} {s : Slot} (hl : look S x = some s) :
     VerifiedCC.Logic.refBlock ⟨L, A⟩ (.local x) = some s.b := by
   obtain ⟨hs, rfl⟩ := lookL_mem hl
   exact (hF.base.slots s (by simpa [flat] using hs)).loc
 
 /-- Two variables' slots are at two blocks. -/
-theorem Fr.b_ne (hF : Fr L m₀ A S M) {x y : String} {s t : Slot} (hx : look S x = some s)
+theorem FrB.b_ne (hF : FrB heap L m₀ A S M) {x y : String} {s t : Slot} (hx : look S x = some s)
     (hy : look S y = some t) (hxy : x ≠ y) : t.b ≠ s.b := by
   obtain ⟨hs, rfl⟩ := lookL_mem hx
   obtain ⟨ht, rfl⟩ := lookL_mem hy
@@ -121,7 +121,7 @@ theorem Fr.b_ne (hF : Fr L m₀ A S M) {x y : String} {s t : Slot} (hx : look S 
     (by simpa [flat] using hs) hb)).symm
 
 /-- **A read of `y` keeps its values** once another slot `s` is stored. -/
-theorem Fr.agreeRd (hF : Fr L m₀ A S M) {y : String} {s t : Slot} (hx : look S s.x = some s)
+theorem FrB.agreeRd (hF : FrB heap L m₀ A S M) {y : String} {s t : Slot} (hx : look S s.x = some s)
     (hy : look S y = some t) (hxy : s.x ≠ y) {n : Nat} {v : Int} {ty ty' : QualType} {l l' : SrcPos} {f₁ f₂ : Bool}
     {cat : ValueCat} :
     ∀ e₀, Sub e₀ (.mk (.conv .lvalue (.mk (.var (.local y)) ty .lvalue l) f₁ f₂ []) ty' cat l') →
@@ -129,7 +129,7 @@ theorem Fr.agreeRd (hF : Fr L m₀ A S M) {y : String} {s t : Slot} (hx : look S
   allSub_conv (va_rdVar (hF.refBlock hy) (storeMem_blocks_ne (hF.b_ne hx hy hxy))) (allSub_var va_var)
 
 /-- **A read of `y` avoids another slot `s`'s block.** -/
-theorem Fr.avoidRd (hF : Fr L m₀ A S M) {y : String} {s t : Slot} (hx : look S s.x = some s)
+theorem FrB.avoidRd (hF : FrB heap L m₀ A S M) {y : String} {s t : Slot} (hx : look S s.x = some s)
     (hy : look S y = some t) (hxy : s.x ≠ y) {ty ty' : QualType} {l l' : SrcPos} {f₁ f₂ : Bool} {cat : ValueCat} :
     LoadsAvoid ⟨L, A⟩ M s.b (.mk (.conv .lvalue (.mk (.var (.local y)) ty .lvalue l) f₁ f₂ []) ty' cat l') :=
   loadsAvoid_of (allSub_conv (la_rdVar (hF.refBlock hy) (hF.b_ne hx hy hxy))
@@ -206,10 +206,11 @@ from `m.next`, runs on the frame of the parameters' scope. -/
 theorem vcg_entry {u : Nat} {m : Mem} {ps : List Param} {vs : List Val} {xs : List String} {A₀ : Act} {s : Stmt}
     (hok : MemOK m) (hn : ps.map (·.var.name) = xs) (hA : A = bindFrom A₀ xs m.next) (hnd : xs.Nodup)
     {ls : List Lay} (hp : ParamsOK L A ps vs ls)
-    (h : ∀ M', Fr L m A [⟨m.next, vs.length, namedSlots xs vs ls m.next⟩] M' → Exec L E log Q (.stmt s k A stk M')) :
+    (h : ∀ M', Fr L m A [⟨m.next, vs.length, namedSlots xs vs ls m.next⟩] M' → Exec L E log Q (.stmt s k A stk M'))
+    (hv : AmbJoin m (ValsAmb vs) := by amb_none) :
     Exec L E log Q (.stmt s k A stk (pushArgs (L.declTy u) m ps vs)) := by
   subst hA hn
-  have hF := Fr.entry (u := u) (A₀ := A₀) hok hp hnd
+  have hF := FrB.entry (heap := false) (u := u) (A₀ := A₀) hok hp hnd hv
   rw [entrySlots_named] at hF
   exact h _ hF
 
@@ -236,7 +237,7 @@ theorem SameFn.declVol {A₀ A : Act} (h : SameFn A₀ A) (L : Linked) (x : Stri
   simp [VerifiedCC.Logic.declVol, h.localVar]
 
 section
-variable {L : Linked} {E : EnvSpec} {log : List Event} {Q : State → Prop} {s : Stmt} {k : Cont} {stk : List Frame}
+variable {L : Linked} {heap : Bool} {E : EnvSpec} {log : List Event} {Q : State → Prop} {s : Stmt} {k : Cont} {stk : List Frame}
 
 /-- **A loop cut at the statement `s`**: an invariant `I` of ghost values
 `a`, the activation and the memory, and a measure `μ` of the ghost
