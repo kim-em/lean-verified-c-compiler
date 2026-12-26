@@ -449,6 +449,8 @@ import TrackerTheorems.VCG.CallG
 import TrackerTheorems.VCG.CallSpec
 import TrackerTheorems.VCG.CallStmt
 import TrackerTheorems.VCG.CallAsg
+import TrackerTheorems.VCG.CallAsgL
+import TrackerTheorems.VCG.Examples.CallAsgL
 import TrackerTheorems.VCG.CallRec
 import TrackerTheorems.VCG.HeapPtr
 import TrackerTheorems.VCG.HeapStep

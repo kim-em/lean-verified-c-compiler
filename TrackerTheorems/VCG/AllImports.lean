@@ -9,6 +9,7 @@ import TrackerTheorems.VCG.AssignLCS
 import TrackerTheorems.VCG.Attr
 import TrackerTheorems.VCG.Body
 import TrackerTheorems.VCG.CallAsg
+import TrackerTheorems.VCG.CallAsgL
 import TrackerTheorems.VCG.CallG
 import TrackerTheorems.VCG.CallRec
 import TrackerTheorems.VCG.CallSpec
@@ -19,6 +20,7 @@ import TrackerTheorems.VCG.Eval
 import TrackerTheorems.VCG.FrameStore
 import TrackerTheorems.VCG.Examples.AssignCS
 import TrackerTheorems.VCG.Examples.AssignLCS
+import TrackerTheorems.VCG.Examples.CallAsgL
 import TrackerTheorems.VCG.Examples.Call
 import TrackerTheorems.VCG.Examples.CallFacts
 import TrackerTheorems.VCG.Examples.CallProgram
