@@ -2,7 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import VerifiedCC.Proof.Opt.PromoteFlow
+import VerifiedCC.Proof.Opt.PromoteEntry
 
 /-!
 # Slot promotion's invariant: the claims through a step (M3-c-2b)
@@ -38,7 +38,7 @@ open VerifiedCC.Compile.Opt (selection Sel Cand candTab stepC claimed promT detE
 open VerifiedCC.Proof.Opt (proj SState Determ step1)
 
 theorem selection_claimed {f : Func} {x : ATemp} (h : claimed (selection f).claims x = true) :
-    selOk f (selection f) = true := by
+    selOk f (selection f) Compile.Opt.parPm = true := by
   unfold selection at h ⊢
   simp only at h ⊢
   split at h
@@ -200,7 +200,7 @@ theorem claims_new_op {a : Cfg.Act} (hs : SsaIntF a.fn) {l : IR.Label} (hr : Rea
           · next hk =>
             simp only [Option.some.injEq, Prod.mk.injEq] at hacc
             obtain ⟨rfl, rfl⟩ := hacc
-            have hnf := accessTy_nf (Proof.Opt.cand_spec hsel hCs).2.2.2.2.2
+            have hnf := accessTy_nf (Proof.Opt.cand_specP hsel hCs).2.2.2.2.2.2
             have hq : ∀ b₁ b₂ i s, (Ptr.blk b₀ 0 .whole) ≠ .amb b₁ b₂ i s := fun _ _ _ _ e => by cases e
             refine determ_roundVal (t := c.ty) (v := v₀) hdv |> fun hd => ?_
             rcases hk with rfl | rfl
