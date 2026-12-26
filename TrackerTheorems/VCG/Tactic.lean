@@ -26,7 +26,9 @@ import TrackerTheorems.VCG.Body
   failing that, the first that applies, the side conditions left as goals;
   a match that would leave a closed goal (no variable) that `decide`
   refutes does not apply. `&&` and `||` compute the left operand once and
-  then the rest (`andRest`, `orRest`), the short-circuit case first.
+  then the rest (`andRest`, `orRest`): the short-circuit case first, taken
+  only when its side condition is discharged (`completeOnly`), otherwise
+  the right operand's evaluation, with its obligations.
   A goal under hypotheses (`x ≠ 0 → CS ..`) is introduced first; a goal
   whose `v` is given and that no lemma closes at instance transparency
   is tried again as `e = ?r`, taking the first complete candidate (a
@@ -963,6 +965,11 @@ def valCheck (v v' : Expr) (out : IO.Ref (Option Expr)) : TacticM Bool := do
       trace[c_vcg] "c_val check of {← instantiateMVars v}: {ex.toMessageData}"
       s.restore; pure false
 
+/-- The rules `c_val` takes only as complete matches: the short-circuit
+cases of `&&` and `||` (`VCG.PtrEq`, imported later), whose side condition
+(`x = 0`, `x ≠ 0`) left as a goal would hide the full evaluation's. -/
+def completeOnly : List Name := [`VerifiedCC.Logic.VCG.ar_zero, `VerifiedCC.Logic.VCG.or_nz]
+
 /-- Whether the goal `g` is closed (no free variable or metavariable) and
 false by `decide`: a rule that leaves it does not apply (a short-circuit
 rule's `x = 0` with `x` the numeral 1, say). -/
@@ -1104,7 +1111,9 @@ partial def cvalCore (g : MVarId) (accept : Option (TacticM Bool) := none) (only
   -- match: a lemma that matches only at default can still give a
   -- complete match where an earlier one left a false side goal.
   let lhsHead := if ty.isAppOfArity ``Eq 3 then ty.appFn!.appArg!.getAppFn.constName? else none
-  let exprGoal := [``VerifiedCC.Logic.pureVal, ``VerifiedCC.Logic.ptrVal, ``VerifiedCC.Logic.locVal].any
+  let exprGoal := [``VerifiedCC.Logic.pureVal, ``VerifiedCC.Logic.ptrVal, ``VerifiedCC.Logic.locVal,
+      ``VerifiedCC.Logic.condVal, ``VerifiedCC.Logic.opVal,
+      `VerifiedCC.Logic.VCG.andRest, `VerifiedCC.Logic.VCG.orRest].any
     (lhsHead == some ·) || ty.isAppOf ``VerifiedCC.Logic.VCG.CS
   let arithGoal := [``VerifiedCC.C.intArith, ``VerifiedCC.C.intUnary, ``VerifiedCC.C.convInt,
     ``VerifiedCC.Logic.wrapInt].any (lhsHead == some ·)
@@ -1124,9 +1133,13 @@ partial def cvalCore (g : MVarId) (accept : Option (TacticM Bool) := none) (only
         s.restore
         g.withContext do trace[c_vcg] "c_val {nm} ({red}): {ex.toMessageData}"
         pure none
-    -- A match leaving a closed goal `decide` refutes is no match.
+    -- A match leaving a closed goal `decide` refutes is no match; nor is a
+    -- partial match of a short-circuit rule (`completeOnly`): its side
+    -- condition not shown, the full evaluation's obligations are the ones
+    -- left.
     let r ← match r with
-      | some left@(_ :: _) => if ← left.anyM closedFalse then s.restore; pure none else pure (some left)
+      | some left@(_ :: _) =>
+        if completeOnly.contains nm || (← left.anyM closedFalse) then s.restore; pure none else pure (some left)
       | r => pure r
     match r with
     | some [] => if ← ok then return [] else s.restore

@@ -200,6 +200,25 @@ example {L : Linked} {A : Act} {m : Mem} {a p i : Ast.Expr} {ty : QualType} {cat
     ∃ r, condVal ⟨L, A⟩ m (.mk (.logOr a (idxE p i)) ty cat loc) = some r := by
   exact ⟨_, by c_val <;> first | exact (hPk k hk).1 | exact (hPk k hk).2⟩
 
+/-- The same with `a`'s value symbolic and its truth known only from a
+hypothesis (`x ≠ 0` for `&&`, `x = 0` for `||`): the short-circuit rule's
+side condition is not shown, so the full evaluation's obligations are left. -/
+example {L : Linked} {A : Act} {m : Mem} {a p i : Ast.Expr} {ty : QualType} {cat : ValueCat} {loc : SrcPos}
+    {b : BlockId} {f : Nat → Int} {k x : Int} {Pk : Int → Prop} (hPk : ∀ k, Pk k → 0 ≤ k ∧ k < 3) (hk : Pk k)
+    (hT : L.target = .x86_64_linux) (ha : opVal ⟨L, A⟩ m a = some x) (hx : x ≠ 0)
+    (hp : ptrVal ⟨L, A⟩ m p = some (.blk b 0 .whole)) (hA : IntsAt m b 0 4 true 3 f)
+    (hi : pureVal ⟨L, A⟩ m i = some k) (hv : volFree ⟨L, A⟩ (.mk (.deref (.mk (.ptrAdd p i 4 false) ipT .rvalue default) false) intT .lvalue default) = true) :
+    ∃ r, condVal ⟨L, A⟩ m (.mk (.logAnd a (idxE p i)) ty cat loc) = some r := by
+  exact ⟨_, by c_val <;> first | exact (hPk k hk).1 | exact (hPk k hk).2⟩
+
+example {L : Linked} {A : Act} {m : Mem} {a p i : Ast.Expr} {ty : QualType} {cat : ValueCat} {loc : SrcPos}
+    {b : BlockId} {f : Nat → Int} {k x : Int} {Pk : Int → Prop} (hPk : ∀ k, Pk k → 0 ≤ k ∧ k < 3) (hk : Pk k)
+    (hT : L.target = .x86_64_linux) (ha : opVal ⟨L, A⟩ m a = some x) (hx : x = 0)
+    (hp : ptrVal ⟨L, A⟩ m p = some (.blk b 0 .whole)) (hA : IntsAt m b 0 4 true 3 f)
+    (hi : pureVal ⟨L, A⟩ m i = some k) (hv : volFree ⟨L, A⟩ (.mk (.deref (.mk (.ptrAdd p i 4 false) ipT .rvalue default) false) intT .lvalue default) = true) :
+    ∃ r, condVal ⟨L, A⟩ m (.mk (.logOr a (idxE p i)) ty cat loc) = some r := by
+  exact ⟨_, by c_val <;> first | exact (hPk k hk).1 | exact (hPk k hk).2⟩
+
 /-- A 12-deep left-nested `&&` of operands of value 1, and the same `||`
 of operands of value 0, at the default heartbeats. -/
 abbrev andN (ty : QualType) (a : Ast.Expr) : Nat → Ast.Expr
@@ -221,6 +240,24 @@ example {X : Ctx} {m : Mem} {a : Ast.Expr} {ty : QualType} (ha : opVal X m a = s
   rw [show condVal X m _ = some _ by c_val]
   rfl
 
+
+/-- A 12-deep chain whose right operands have no value: `c_val` fails
+(no lemma gives the value) within the default heartbeats, the left
+subtree not recomputed at each level. -/
+abbrev andB (ty : QualType) (a b : Ast.Expr) : Nat → Ast.Expr
+  | 0 => a
+  | n + 1 => .mk (.logAnd (andB ty a b n) b) ty .rvalue default
+abbrev orB (ty : QualType) (a b : Ast.Expr) : Nat → Ast.Expr
+  | 0 => a
+  | n + 1 => .mk (.logOr (orB ty a b n) b) ty .rvalue default
+
+example {X : Ctx} {m : Mem} {a b : Ast.Expr} {ty : QualType} (ha : opVal X m a = some 1) : True := by
+  fail_if_success (have : condVal X m (andB ty a b 12) = some 1 := by simp only [andB]; c_val)
+  trivial
+
+example {X : Ctx} {m : Mem} {a b : Ast.Expr} {ty : QualType} (ha : opVal X m a = some 0) : True := by
+  fail_if_success (have : condVal X m (orB ty a b 12) = some 0 := by simp only [orB]; c_val)
+  trivial
 end
 
 end VerifiedCC.Logic.VCG.Examples.PtrEqEx
