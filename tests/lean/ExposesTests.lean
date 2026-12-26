@@ -450,9 +450,9 @@ example (os : List Compile.Opts) (ho : UnitOpts os [Fib.program]) :
   exact Fib.facts.memOK_start os ho hm (cs := (Top.startMem (linkOf [Fib.program] os)).constraints)
     (fun c hc => by rw [hm.constraints] at hc; cases hc) (fun c hc => by rw [hm.constraints] at hc; cases hc) hm.placed
 
-/-- The empty memory recording `.amb 0 1 0 ≠ .addr 0`, with `n` identifiers issued. -/
+/-- The empty memory recording `.amb 0 1 0 = .addr 16`, with `n` identifiers issued. -/
 def ambOne (n : Nat) : Mem :=
-  { Mem.empty with ambNext := n, constraints := [⟨.amb 0 1 0, .addr 0, false⟩] }
+  { Mem.empty with ambNext := n, constraints := [⟨.amb 0 1 0, .addr 16, true⟩] }
 
 example : AmbFresh (ambOne 1) where
   rep k hk j hj := by simpa [ambOne, Mem.empty] using hj
@@ -460,14 +460,14 @@ example : AmbFresh (ambOne 1) where
     rintro (⟨_, _, _, _, _, h, -⟩ | ⟨c, hc, hp⟩ | ⟨_, _, _, h, -⟩)
     · simp [ambOne, Mem.empty] at h
     · simp only [ambOne, List.mem_singleton] at hc ⊢; subst hc
-      rcases hp with hp | hp <;> simp at hp; omega
+      rcases hp with ⟨-, hp | hp⟩ <;> simp at hp; omega
     · simp [ambOne, Mem.empty] at h
   pairs b₁ b₂ j b₁' b₂' j' := by
     have key : ∀ b₁ b₂ j, (ambOne 1).AmbAt b₁ b₂ j → b₁ = 0 ∧ b₂ = 1 := by
       rintro b₁ b₂ j (⟨_, _, _, _, _, h, -⟩ | ⟨c, hc, hp⟩ | ⟨_, _, _, h, -⟩)
       · simp [ambOne, Mem.empty] at h
       · simp only [ambOne, List.mem_singleton] at hc; subst hc
-        rcases hp with hp | hp <;> simp at hp; exact ⟨hp.1.symm, hp.2.1.symm⟩
+        rcases hp with ⟨-, hp | hp⟩ <;> simp at hp; exact ⟨hp.1.symm, hp.2.1.symm⟩
       · simp [ambOne, Mem.empty] at h
     intro ha ha' _
     obtain ⟨h1, h2⟩ := key _ _ _ ha
@@ -475,13 +475,38 @@ example : AmbFresh (ambOne 1) where
     exact ⟨h1.trans h1'.symm, h2.trans h2'.symm⟩
 
 example : ¬ AmbFresh (ambOne 0) := fun h =>
-  absurd (h.below 0 1 0 (.inr (.inl ⟨_, List.mem_singleton_self _, .inl rfl⟩))) (by simp [ambOne])
+  absurd (h.below 0 1 0 (.inr (.inl ⟨_, List.mem_singleton_self _, by simp [PlaceCon.AmbNull], .inl rfl⟩))) (by simp [ambOne])
 
 /-- `ambOne 1` holds the ambiguity of blocks `0` and `1`, which it lacks:
 its candidates are not adjacent. -/
 example : ¬ AmbAdj (ambOne 1) := fun h => by
-  obtain ⟨-, _, _, _, hb, -⟩ := h 0 1 0 (.inr (.inl ⟨_, List.mem_singleton_self _, .inl rfl⟩))
+  obtain ⟨-, _, _, _, hb, -⟩ := h 0 1 0 (.inr (.inl ⟨_, List.mem_singleton_self _, by simp [PlaceCon.AmbNull], .inl rfl⟩))
   simp [ambOne, Mem.empty] at hb
+
+/-- The empty memory recording `.amb 0 1 0 ≠ .addr 0` and its mirror,
+with no identifier issued. It tests the syntactic exclusion: neither
+record is where memory holds the ambiguity (`PlaceCon.AmbNull`), so the
+memory is fresh and adjacent (`AmbFresh`, `AmbAdj`). -/
+def ambNullOne : Mem :=
+  { Mem.empty with constraints := [⟨.amb 0 1 0, .addr 0, false⟩, ⟨.addr 0, .amb 0 1 0, false⟩] }
+
+theorem ambNullOne_none (b₁ b₂ j) : ¬ ambNullOne.AmbAt b₁ b₂ j := by
+  rintro (⟨_, _, _, _, _, h, -⟩ | ⟨c, hc, hn, -⟩ | ⟨_, _, _, h, -⟩)
+  · simp [ambNullOne, Mem.empty] at h
+  · simp only [ambNullOne, List.mem_cons, List.not_mem_nil, or_false] at hc
+    rcases hc with rfl | rfl
+    · exact hn ⟨rfl, .inl ⟨⟨_, _, _, rfl⟩, rfl⟩⟩
+    · exact hn ⟨rfl, .inr ⟨rfl, _, _, _, rfl⟩⟩
+  · simp [ambNullOne, Mem.empty] at h
+
+example : AmbFresh ambNullOne ∧ AmbAdj ambNullOne :=
+  ⟨⟨fun k hk j hj => by simpa [ambNullOne, Mem.empty] using hj,
+    fun _ _ _ h => (ambNullOne_none _ _ _ h).elim, fun _ _ _ _ _ _ h => (ambNullOne_none _ _ _ h).elim⟩,
+   fun _ _ _ h => (ambNullOne_none _ _ _ h).elim⟩
+
+/-- The same comparisons found equal do bind a placement, and are held. -/
+example : ({ Mem.empty with constraints := [⟨.amb 0 1 0, .addr 0, true⟩] } : Mem).AmbAt 0 1 0 :=
+  .inr (.inl ⟨_, List.mem_singleton_self _, by simp [PlaceCon.AmbNull], .inl rfl⟩)
 
 /-- A live cell of 4 bytes at address `a`. -/
 def cell4 (a : Nat) : Block :=
@@ -501,7 +526,7 @@ example : AmbAdj ambAdjOne := by
       · cases h; simp [cell4] at hc
       · cases h
   · simp only [ambAdjOne, ambOne, List.mem_singleton] at hc; subst hc
-    rcases hp with hp | hp <;> simp at hp
+    rcases hp with ⟨-, hp | hp⟩ <;> simp at hp
     obtain ⟨rfl, rfl, -⟩ := hp
     exact ⟨by decide, cell4 16, cell4 20, 16, by simp [ambAdjOne], by simp [ambAdjOne], rfl, rfl⟩
   · simp [ambAdjOne, ambOne, Mem.empty] at h
