@@ -1218,4 +1218,353 @@ theorem RedProg.compound {o k l r ct tc fc fe ty p y f₁ f₂ m c al b off m₁
 
 end
 
+/-! ### Pointer read-modify-writes (`+=`, `-=`, `++`, `--` on a pointer) -/
+
+section
+variable {K : List Nat} {X : Ctx} {M V : Mem}
+
+theorem resolve_det {m : Mem} {p : Ptr} {n al b off b' off' : Nat} (h₁ : m.Resolve p n al b off)
+    (h₂ : m.Resolve p n al b' off') : b = b' ∧ off = off' := by
+  cases h₁ <;> cases h₂ <;> exact ⟨rfl, rfl⟩
+
+theorem reveal_ambNext {m m' : Mem} {b : BlockId} {a : Nat} (h : Reveal m b m' a) : m'.ambNext = m.ambNext := by
+  cases h <;> rfl
+
+theorem revealPtr_ambNext {m m' : Mem} {q : Ptr} (h : RevealPtr m q m') : m'.ambNext = m.ambNext := by
+  cases h with
+  | blk h => exact reveal_ambNext h
+  | addr => rfl
+  | amb h => exact reveal_ambNext h
+
+theorem revealDead_ambNext {m m' : Mem} {q : Ptr} (h : RevealDead m q m') : m'.ambNext = m.ambNext := by
+  cases h <;> rfl
+
+theorem revealFrags_ambNext {m m' : Mem} {bs : List AByte} (h : RevealFrags m bs m') : m'.ambNext = m.ambNext := by
+  induction h with
+  | nil => rfl
+  | fragLive _ h₁ _ ih => rw [ih, revealPtr_ambNext h₁]
+  | fragDead _ h₁ _ ih => rw [ih, revealDead_ambNext h₁]
+  | other _ _ ih => exact ih
+
+/-- **A real pointer read as a `K` ambiguity** was copied whole: the read
+changes memory only by its commit (no pick, no conversion, whose
+ambiguities are fresh). -/
+theorem MRel.loadV_ptrK (h : MRel K M V) {al : Nat} {p : Ptr} {b off : Nat} {M₁ : Mem} {b₁ b₂ i : Nat} {s : PtrSub}
+    (hl : M.LoadV .ptr al p b off M₁ (.ptr (.amb b₁ b₂ i s))) (hk : InK M K i) :
+    M₁ = M.commit p true ∧ ∃ blk, M.blocks b = some blk ∧ wholePtr (getBytes blk off 8) = some (.amb b₁ b₂ i s) := by
+  have fresh : ∀ (m' : Mem), m'.ambNext = M.ambNext → ∀ x, IntToPtr m' x (.amb b₁ b₂ i s) → False := by
+    intro m' e x hx
+    cases hx with
+    | two => exact h.fresh _ (by rw [e]; exact Nat.le_refl _) hk
+  cases hl with
+  | wide _ _ hlen hpk hl₂ =>
+    exfalso
+    cases hpk with
+    | @mk blk hb _ _ hu =>
+      cases hl₂ with
+      | mk _ hb₀ hd =>
+        simp only [Mem.update, ↓reduceIte, Option.some.injEq] at hb₀
+        subst hb₀
+        cases hd with
+        | ptrWhole hwp =>
+          rw [setBytes_fill] at hwp
+          obtain ⟨j, hj, hju⟩ := hu
+          have hq := wholePtr_some hwp
+          simp only [getBytes] at hq
+          have e := frags_get hq (show j < 8 by simp [Chunk.size] at hlen; omega)
+          simp only [fillAt] at e
+          rw [ite_eq_left ⟨by omega, by omega, hju⟩] at e
+          cases e
+        | ptrInts _ hrf _ hp =>
+          exact fresh _ (by rw [revealFrags_ambNext hrf, commit_ambNext]; rfl) _ hp
+  | other _ hl _ =>
+    cases hl with
+    | mk _ hb hd =>
+      cases hd with
+      | ptrWhole hwp => exact ⟨rfl, _, hb, hwp⟩
+      | ptrInts _ hrf _ hp =>
+        exact (fresh _ (by rw [revealFrags_ambNext hrf, commit_ambNext]) _ hp).elim
+
+/-- A pointer read of a pointer copied whole is that pointer, and changes
+memory only by its commit. -/
+theorem loadV_ptr_whole {m m₁ : Mem} {al : Nat} {p : Ptr} {b off : Nat} {q q₀ : Ptr} {blk : Block}
+    (hl : m.LoadV .ptr al p b off m₁ (.ptr q)) (hb : m.blocks b = some blk)
+    (hw : wholePtr (getBytes blk off 8) = some q₀) : m₁ = m.commit p true ∧ q = q₀ := by
+  have hq := wholePtr_some hw
+  simp only [getBytes] at hq
+  cases hl with
+  | wide _ _ hlen hpk _ =>
+    exfalso
+    cases hpk with
+    | mk hb' _ _ hu =>
+      rw [hb] at hb'; cases hb'
+      obtain ⟨j, hj, hju⟩ := hu
+      have e := frags_get hq (show j < 8 by simp [Chunk.size] at hlen; omega)
+      rw [e] at hju; cases hju
+  | other _ hl _ =>
+    cases hl with
+    | mk _ hb' hd =>
+      rw [hb] at hb'; cases hb'
+      cases hd with
+      | ptrWhole hwp =>
+        have hw' : wholePtr (getBytes blk off Chunk.ptr.size) = some q₀ := hw
+        rw [hw'] at hwp; cases hwp; exact ⟨rfl, rfl⟩
+      | ptrInts hwp =>
+        have hw' : wholePtr (getBytes blk off Chunk.ptr.size) = some q₀ := hw
+        rw [hw'] at hwp; cases hwp
+
+theorem MRel.ptrAdd_same (h : MRel K M V) {x r : Ptr} {k : Int} (hr : M.PtrAdd x k r) : V.PtrAdd x k r := by
+  cases hr with
+  | blk hb ha ho hle h0 h1 =>
+    obtain ⟨blkv, hbv, hsz, hal, hob⟩ := h.blk_fwd hb
+    exact .blk hbv (by rw [hal]; exact ha) (by rw [hob]; exact ho) (by rw [hsz]; exact hle) h0 (by rw [hsz]; exact h1)
+  | ambZero ha => exact .ambZero ((h.isAlive _).mpr ha)
+  | ambUp hb ha hk hle =>
+    obtain ⟨blkv, hbv, hsz, hal, -⟩ := h.blk_fwd hb
+    exact .ambUp hbv (by rw [hal]; exact ha) hk (by rw [hsz]; exact hle)
+  | @ambDown b₁ b₂ i s _ blk hb ha hk hle =>
+    obtain ⟨blkv, hbv, hsz, hal, -⟩ := h.blk_fwd hb
+    have := PtrAdd.ambDown (m := V) (b₂ := b₂) (i := i) (s := s) hbv (by rw [hal]; exact ha) hk (by rw [hsz]; exact hle)
+    rwa [hsz] at this
+
+theorem MRel.norm_notK_eq (h : MRel K M V) {q : Ptr} (hn : NotK K M q) : V.norm q = M.norm q := by
+  cases q with
+  | amb b₁ b₂ i s => exact h.norm_amb_eq (h.choice i (hn _ _ _ _ rfl))
+  | _ => rfl
+
+/-- No view step from a `K` ambiguity's upper block start goes down. -/
+theorem ptrAdd_blk0 {m : Mem} {b : BlockId} {s : PtrSub} {k : Int} {r : Ptr} (h : m.PtrAdd (m.norm (.blk b 0 s)) k r) :
+    0 ≤ k := by
+  cases h with
+  | blk _ _ _ _ h0 _ => simpa using h0
+
+theorem PRel.notK_of_neg {M V : Mem} {q qv r : Ptr} {k : Int} (hq : PRel K M q qv) (hr : V.PtrAdd (V.norm qv) k r)
+    (hk : k < 0) : NotK K M q := by
+  rcases hq with ⟨-, hn⟩ | ⟨b₁, b₂, i, s, -, -, -, rfl⟩
+  · exact hn
+  · have := ptrAdd_blk0 hr; omega
+
+theorem memKeep_commitAdd (m : Mem) (q : Ptr) (k : Int) : MemKeep m (m.commitAdd q k) := by
+  unfold Mem.commitAdd; split
+  · exact MemKeep.refl _
+  · exact memKeep_commit _ _ _
+
+/-- **The commits of pointer arithmetic, made alike**: a `K` ambiguity
+goes up (or stays), as the view's upper block start can only. -/
+theorem MRel.commitAdd_rel (h : MRel K M V) {q qv : Ptr} (hq : PRel K M q qv) {k : Int}
+    (hk : k < 0 → NotK K M q) : MRel K (M.commitAdd q k) (V.commitAdd qv k) := by
+  unfold Mem.commitAdd
+  split
+  · exact h
+  · rename_i hk0
+    rcases hq with ⟨rfl, hn⟩ | ⟨b₁, b₂, i, s, rfl, hi, -, rfl⟩
+    · cases q with
+      | amb b₁ b₂ i s => exact h.commit_out (hn _ _ _ _ rfl) _
+      | _ => exact h
+    · have hpos : 0 < k := by
+        rcases Int.lt_or_gt_of_ne hk0 with h' | h'
+        · exact absurd hi (hk h' _ _ _ _ rfl)
+        · exact h'
+      rw [decide_eq_true hpos]
+      exact h.commit_K hi
+
+/-- **A pointer read-modify-write, real to view**, given the view's own
+step (`hv`), which rules out a real ambiguity of `K` going down. -/
+theorem MRel.ptrRMW (hpl : PlIff K) (hM : MRel K M V) {p pv : Ptr} (hp : PRel K M p pv) {k : Int}
+    {al b off : Nat} {M₁ M₂ : Mem} {q q' : Ptr}
+    (h₄ : M.LoadV .ptr al p b off M₁ (.ptr q)) (h₅ : M₁.PtrAdd (M₁.norm q) k q')
+    (h₆ : (M₁.commitAdd q k).Store .ptr al p (.ptr q') b off M₂)
+    (hv : ∃ b' off' V₁ qv q'v, V.LoadV .ptr al pv b' off' V₁ (.ptr qv) ∧ V₁.PtrAdd (V₁.norm qv) k q'v) :
+    ∃ V₁ qv q'v V₂, V.LoadV .ptr al pv b off V₁ (.ptr qv) ∧ V₁.PtrAdd (V₁.norm qv) k q'v ∧
+      (V₁.commitAdd qv k).Store .ptr al pv (.ptr q'v) b off V₂ ∧ MRel K M₂ V₂ ∧ PRel K M₂ q qv ∧
+      PRel K M₂ q' q'v ∧ MemKeep M M₂ := by
+  by_cases hK : ∃ b₁ b₂ i s, q = .amb b₁ b₂ i s ∧ InK M K i
+  · obtain ⟨b₁, b₂, i, s, rfl, hi⟩ := hK
+    obtain ⟨rfl, blk, hb, hw⟩ := hM.loadV_ptrK h₄ hi
+    obtain ⟨b', off', V₁, qv, q'v, hlv, hav⟩ := hv
+    -- the view reads the same object
+    obtain ⟨_, _, hlr⟩ := LoadV.toLoad h₄
+    obtain ⟨_, _, hlvr⟩ := LoadV.toLoad hlv
+    have hrb : M.Resolve (M.norm p) Chunk.ptr.size al b off := by cases hlr; assumption
+    have hrb' : V.Resolve (V.norm pv) Chunk.ptr.size al b' off' := by cases hlvr; assumption
+    obtain ⟨rfl, rfl⟩ := resolve_det (hM.resolve0 (hpl _ _ hM) hp hrb) hrb'
+    obtain ⟨cs, hbv, -, hwr⟩ := hM.blocks_some hb
+    have hw8 := hwr off
+    rcases hw8 with ⟨hn, -⟩ | ⟨q₀, qv₀, e₁, e₂, hq₀⟩
+    · rw [hw] at hn; cases hn
+    rw [hw] at e₁; cases e₁
+    have hqv₀ : qv₀ = .blk b₂ 0 s := by
+      rcases hq₀ with ⟨-, hn⟩ | ⟨_, _, _, _, e, -, -, rfl⟩
+      · exact absurd hi (hn _ _ _ _ rfl)
+      · cases e; rfl
+    subst hqv₀
+    obtain ⟨rfl, rfl⟩ := loadV_ptr_whole hlv hbv e₂
+    have hM₁ := hM.commit hp
+    have hk₁ := memKeep_commit M p true
+    have hq : PRel K (M.commit p true) (.amb b₁ b₂ i s) (.blk b₂ 0 s) := hq₀.mono hk₁
+    have hn := hM₁.norm_rel hq (ptrAdd_live hav)
+    have hq' := hn.ptrAdd hM₁ h₅ hav
+    have hM₂ := hM₁.commitAdd_rel hq (fun hneg => hq.notK_of_neg hav hneg)
+    have hk₂ := memKeep_commitAdd (M.commit p true) (.amb b₁ b₂ i s) k
+    obtain ⟨V₂, hs', h₂', hk₃⟩ := hM₂.store0 hpl ((hp.mono hk₁).mono hk₂) (.inr ⟨_, _, rfl, rfl, hq'.mono hk₂⟩) h₆
+    exact ⟨_, _, _, V₂, hlv, hav, hs', h₂', (hq.mono hk₂).mono hk₃, (hq'.mono hk₂).mono hk₃, hk₁.trans (hk₂.trans hk₃)⟩
+  · obtain ⟨V₁, v', hl', hM₁, hvr, hk₁⟩ := hM.loadV hpl hp h₄
+    obtain ⟨qv, rfl, hq⟩ := hvr.ptr_left
+    have hn : NotK K M₁ q := fun b₁ b₂ i s e hi => hK ⟨b₁, b₂, i, s, e, (InK.congr hk₁.rep).mp hi⟩
+    obtain rfl : q = qv := by
+      rcases hq with ⟨rfl, -⟩ | ⟨_, _, _, _, e, hi, -, -⟩
+      · rfl
+      · exact absurd hi (hn _ _ _ _ e)
+    have hav : V₁.PtrAdd (V₁.norm q) k q' := by rw [hM₁.norm_notK_eq hn]; exact hM₁.ptrAdd_same h₅
+    have hq' : PRel K M₁ q' q' := .inl ⟨rfl, ptrAdd_notK (norm_notK hn) h₅⟩
+    have hM₂ := hM₁.commitAdd_rel hq (k := k) (fun _ => hn)
+    have hk₂ := memKeep_commitAdd M₁ q k
+    obtain ⟨V₂, hs', h₂', hk₃⟩ := hM₂.store0 hpl ((hp.mono hk₁).mono hk₂) (.inr ⟨_, _, rfl, rfl, hq'.mono hk₂⟩) h₆
+    exact ⟨_, _, _, V₂, hl', hav, hs', h₂', (hq.mono hk₂).mono hk₃, (hq'.mono hk₂).mono hk₃, hk₁.trans (hk₂.trans hk₃)⟩
+
+/-- **A pointer read-modify-write in the view has a real one.** -/
+theorem MRel.ptrRMW' (hpl : PlIff K) (hM : MRel K M V) {p pv : Ptr} (hp : PRel K M p pv) {k : Int}
+    {al b off : Nat} {V₁ V₂ : Mem} {qv q'v : Ptr}
+    (h₄ : V.LoadV .ptr al pv b off V₁ (.ptr qv)) (h₅ : V₁.PtrAdd (V₁.norm qv) k q'v)
+    (h₆ : (V₁.commitAdd qv k).Store .ptr al pv (.ptr q'v) b off V₂) :
+    ∃ M₁ q q' M₂, M.LoadV .ptr al p b off M₁ (.ptr q) ∧ M₁.PtrAdd (M₁.norm q) k q' ∧
+      (M₁.commitAdd q k).Store .ptr al p (.ptr q') b off M₂ := by
+  obtain ⟨M₁, v, hl, hM₁, hvr, hk₁⟩ := hM.loadV' hpl hp h₄
+  obtain ⟨q, rfl, hq⟩ := hvr.ptr_right
+  obtain ⟨q', ha, hq'⟩ := hM₁.ptrAdd_norm' hq h₅
+  have hM₂ := hM₁.commitAdd_rel hq (fun hneg => hq.notK_of_neg h₅ hneg)
+  have hk₂ := memKeep_commitAdd M₁ q k
+  obtain ⟨M₂, hs, -, -⟩ := hM₂.store' hpl ((hp.mono hk₁).mono hk₂) (.inr ⟨_, _, rfl, rfl, hq'.mono hk₂⟩) h₆
+  exact ⟨M₁, q, q', M₂, hl, ha, hs⟩
+
+end
+
+/-! ### `+=`, `-=`, `++`, `--` on a pointer -/
+
+section
+variable {K : List Nat} {X : Ctx}
+
+theorem no_pend_loc1 {p : Ptr} {f : Footprint} {i : Nat} {st : PendStore} {k : RExpr} :
+    ([.loc p f] : List RExpr)[i]? ≠ some (.pend st k) := by
+  cases i <;> simp
+
+theorem no_pend_loc2 {p : Ptr} {v : Val} {f₁ f₂ : Footprint} {i : Nat} {st : PendStore} {k : RExpr} :
+    ([.loc p f₁, .val v f₂] : List RExpr)[i]? ≠ some (.pend st k) := by
+  rcases i with _ | _ | i <;> simp
+
+/-- What any step of a pointer `+=` or `-=` with its operands evaluated
+reads and adds (`Red.ptrCompound`, or its store deferred). -/
+theorem view_ptrCompound {l i : Ast.Expr} {sz : Nat} {sub : Bool} {ty : QualType} {pv : Ptr} {n : Int}
+    {f₁ f₂ : Footprint} {V V' : Mem} {r' : RExpr}
+    (hr : Red X (.op (.ptrCompoundAssign l i sz sub) ty [.loc pv f₁, .val (.int n) f₂]) V r' V') :
+    ∃ al b off V₁ qv q'v, accessOf X.L.target (X.L.enums X.act.unit) l.ty = some (.ptr, al) ∧
+      V.LoadV .ptr al pv b off V₁ (.ptr qv) ∧ V₁.PtrAdd (V₁.norm qv) ((if sub then -n else n) * sz) q'v := by
+  cases hr with
+  | ptrCompound _ h₂ _ h₄ h₅ => exact ⟨_, _, _, _, _, _, h₂, h₄, h₅⟩
+  | defer _ _ hr' =>
+    cases hr' with
+    | ptrCompound _ h₂ _ h₄ h₅ => exact ⟨_, _, _, _, _, _, h₂, h₄, h₅⟩
+  | pendLift _ hk => exact (no_pend_loc2 hk).elim
+  | compoundRead _ _ _ hd => simp [RExpr.done] at hd
+
+theorem view_ptrIncDec {pre inc : Bool} {l : Ast.Expr} {sz : Nat} {ty : QualType} {pv : Ptr}
+    {fp : Footprint} {V V' : Mem} {r' : RExpr}
+    (hr : Red X (.op (.ptrIncDec pre inc l sz) ty [.loc pv fp]) V r' V') :
+    ∃ al b off V₁ qv q'v, accessOf X.L.target (X.L.enums X.act.unit) l.ty = some (.ptr, al) ∧
+      V.LoadV .ptr al pv b off V₁ (.ptr qv) ∧ V₁.PtrAdd (V₁.norm qv) ((if inc then 1 else -1) * sz) q'v := by
+  cases hr with
+  | ptrIncDec _ h₂ h₃ h₄ => exact ⟨_, _, _, _, _, _, h₂, h₃, h₄⟩
+  | defer _ _ hr' =>
+    cases hr' with
+    | ptrIncDec _ h₂ h₃ h₄ => exact ⟨_, _, _, _, _, _, h₂, h₃, h₄⟩
+  | pendLift _ hk => exact (no_pend_loc1 hk).elim
+
+theorem RedSim.ptrCompound {l i} {sz : Nat} {sub ty p n f₁ f₂ m al b off m₁ q q' m₂}
+    (h₁ : l.ty.quals.volatile = false) (h₂ : accessOf X.L.target (X.L.enums X.act.unit) l.ty = some (.ptr, al))
+    (h₃ : CompoundNoConflict f₁ ⟨false, b, off, 8, false, false, MemberRepr m b off l, touchKindAt m b off .ptr l⟩ f₂)
+    (h₄ : m.LoadV .ptr al p b off m₁ (.ptr q)) (h₅ : m₁.PtrAdd (m₁.norm q) ((if sub then -n else n) * sz) q')
+    (h₆ : (m₁.commitAdd q ((if sub then -n else n) * sz)).Store .ptr al p (.ptr q') b off m₂)
+    (h₇ : ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, 8, false, false, MemberRepr m b off l, touchKindAt m b off .ptr l⟩) :
+    RedSim K X (.op (.ptrCompoundAssign l i sz sub) ty [.loc p f₁, .val (.int n) f₂]) m
+      (.val (.ptr q') (f₁ ++ f₂ ++ [⟨false, b, off, 8, false, false, MemberRepr m b off l, touchKindAt m b off .ptr l⟩, ⟨true, b, off, 8, false, false, MemberRepr m b off l, touchKindAt m b off .ptr l⟩])) m₂ := by
+  intro V rv hM hE _ _ hsl
+  obtain ⟨kv₁, kv₂, rfl, hk₁, hk₂⟩ := hE.op2_l
+  obtain ⟨pv, rfl, hp⟩ := hk₁.loc_l
+  obtain ⟨vv, rfl, hv⟩ := hk₂.val_l' (fun _ e => by cases e)
+  obtain rfl := hv.eq_of_left (fun _ e => by cases e)
+  obtain ⟨rv₀, V₀, hr₀⟩ := hsl (by
+    refine ⟨fun k hk => ?_, h₁, by simp [h₂]⟩
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hk
+    rcases hk with rfl | rfl <;> rfl)
+  obtain ⟨al', b', off', V₁', qv', q'v', ha', hlv, hav⟩ := view_ptrCompound hr₀
+  rw [h₂] at ha'; cases ha'
+  obtain ⟨V₁, qv, q'v, V₂, hl', hpa', hs', hM₂, -, hq', hk⟩ :=
+    hM.ptrRMW (plIff K) hp h₄ h₅ h₆ ⟨_, _, _, _, _, hlv, hav⟩
+  have e₁ := hM.memberRepr_eq b off l
+  have e₂ := hM.touchKindAt_eq b off .ptr l
+  refine ⟨_, _, .ptrCompound h₁ h₂ ?_ hl' hpa' hs' ?_, hM₂, ?_, hk.pkeep⟩
+  · rw [e₁, e₂]; exact h₃
+  · rw [e₁, e₂]; exact h₇
+  · rw [e₁, e₂]; exact .val _ (.inr ⟨_, _, rfl, rfl, hq'⟩)
+
+theorem RedProg.ptrCompound {l i} {sz : Nat} {sub ty p n f₁ f₂ m al b off m₁ q q' m₂}
+    (h₁ : l.ty.quals.volatile = false) (h₂ : accessOf X.L.target (X.L.enums X.act.unit) l.ty = some (.ptr, al))
+    (h₃ : CompoundNoConflict f₁ ⟨false, b, off, 8, false, false, MemberRepr m b off l, touchKindAt m b off .ptr l⟩ f₂)
+    (h₄ : m.LoadV .ptr al p b off m₁ (.ptr q)) (h₅ : m₁.PtrAdd (m₁.norm q) ((if sub then -n else n) * sz) q')
+    (h₆ : (m₁.commitAdd q ((if sub then -n else n) * sz)).Store .ptr al p (.ptr q') b off m₂)
+    (h₇ : ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, 8, false, false, MemberRepr m b off l, touchKindAt m b off .ptr l⟩) :
+    RedProg K X (.op (.ptrCompoundAssign l i sz sub) ty [.loc p f₁, .val (.int n) f₂]) m := by
+  intro M r₀ hM hE _
+  obtain ⟨k₁, k₂, rfl, hk₁, hk₂⟩ := hE.op2_r
+  obtain ⟨u, rfl, hu⟩ := hk₁.loc_r
+  obtain ⟨w, rfl, hw⟩ := hk₂.val_r' (fun _ e => by cases e)
+  obtain rfl := hw.eq_of_right (fun _ e => by cases e)
+  obtain ⟨M₁, qr, q'r, M₂, hl, ha, hs⟩ := hM.ptrRMW' (plIff K) hu h₄ h₅ h₆
+  have e₁ := hM.memberRepr_eq b off l
+  have e₂ := hM.touchKindAt_eq b off .ptr l
+  exact ⟨_, _, .ptrCompound h₁ h₂ (by rw [← e₁, ← e₂]; exact h₃) hl ha hs (by rw [← e₁, ← e₂]; exact h₇)⟩
+
+theorem RedSim.ptrIncDec {pre inc l sz ty p fp m al b off m₁ q q' m₂}
+    (h₁ : l.ty.quals.volatile = false) (h₂ : accessOf X.L.target (X.L.enums X.act.unit) l.ty = some (.ptr, al))
+    (h₃ : m.LoadV .ptr al p b off m₁ (.ptr q)) (h₄ : m₁.PtrAdd (m₁.norm q) ((if inc then 1 else -1) * sz) q')
+    (h₅ : (m₁.commitAdd q ((if inc then 1 else -1) * sz)).Store .ptr al p (.ptr q') b off m₂)
+    (h₆ : ¬ WriteClash fp ⟨true, b, off, 8, false, false, MemberRepr m b off l, touchKindAt m b off .ptr l⟩) :
+    RedSim K X (.op (.ptrIncDec pre inc l sz) ty [.loc p fp]) m
+      (.val (.ptr (if pre then q' else q)) (fp ++ [⟨false, b, off, 8, false, false, MemberRepr m b off l, touchKindAt m b off .ptr l⟩, ⟨true, b, off, 8, false, false, MemberRepr m b off l, touchKindAt m b off .ptr l⟩])) m₂ := by
+  intro V rv hM hE _ _ hsl
+  obtain ⟨kv, rfl, hk⟩ := hE.op1_l
+  obtain ⟨pv, rfl, hp⟩ := hk.loc_l
+  obtain ⟨rv₀, V₀, hr₀⟩ := hsl (by
+    refine ⟨fun k hk => ?_, h₁, by simp [h₂]⟩
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hk
+    rcases hk with rfl | rfl <;> rfl)
+  obtain ⟨al', b', off', V₁', qv', q'v', ha', hlv, hav⟩ := view_ptrIncDec hr₀
+  rw [h₂] at ha'; cases ha'
+  obtain ⟨V₁, qv, q'v, V₂, hl', hpa', hs', hM₂, hq, hq', hk⟩ :=
+    hM.ptrRMW (plIff K) hp h₃ h₄ h₅ ⟨_, _, _, _, _, hlv, hav⟩
+  have e₁ := hM.memberRepr_eq b off l
+  have e₂ := hM.touchKindAt_eq b off .ptr l
+  refine ⟨_, _, .ptrIncDec h₁ h₂ hl' hpa' hs' ?_, hM₂, ?_, hk.pkeep⟩
+  · rw [e₁, e₂]; exact h₆
+  · rw [e₁, e₂]
+    cases pre <;> simp only [Bool.false_eq_true, ↓reduceIte]
+    · exact .val _ (.inr ⟨_, _, rfl, rfl, hq⟩)
+    · exact .val _ (.inr ⟨_, _, rfl, rfl, hq'⟩)
+
+theorem RedProg.ptrIncDec {pre inc l sz ty p fp m al b off m₁ q q' m₂}
+    (h₁ : l.ty.quals.volatile = false) (h₂ : accessOf X.L.target (X.L.enums X.act.unit) l.ty = some (.ptr, al))
+    (h₃ : m.LoadV .ptr al p b off m₁ (.ptr q)) (h₄ : m₁.PtrAdd (m₁.norm q) ((if inc then 1 else -1) * sz) q')
+    (h₅ : (m₁.commitAdd q ((if inc then 1 else -1) * sz)).Store .ptr al p (.ptr q') b off m₂)
+    (h₆ : ¬ WriteClash fp ⟨true, b, off, 8, false, false, MemberRepr m b off l, touchKindAt m b off .ptr l⟩) :
+    RedProg K X (.op (.ptrIncDec pre inc l sz) ty [.loc p fp]) m := by
+  intro M r₀ hM hE _
+  obtain ⟨k₀, rfl, hk⟩ := hE.op1_r
+  obtain ⟨u, rfl, hu⟩ := hk.loc_r
+  obtain ⟨M₁, qr, q'r, M₂, hl, ha, hs⟩ := hM.ptrRMW' (plIff K) hu h₃ h₄ h₅
+  have e₁ := hM.memberRepr_eq b off l
+  have e₂ := hM.touchKindAt_eq b off .ptr l
+  exact ⟨_, _, .ptrIncDec h₁ h₂ hl ha hs (by rw [← e₁, ← e₂]; exact h₆)⟩
+
+end
+
 end VerifiedCC.Logic.VCG
