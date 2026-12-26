@@ -13,6 +13,11 @@ arithmetic conversions. The right operand `e` and the side facts are
 hypotheses; the point is that the rule's conclusion matches the frontend's
 tree, and that the branch taken is the `then` branch exactly when the
 value stored is nonzero.
+
+`reach_vcg_iteAsgLt` at the shape of nautil.c:284's
+`if ((orbits[i] = orbits[orbits[i]]) == i)`, `orbits` an `int *` local
+pointing into the caller's array, `i` an `int` local (lean-cc's AST
+record): the store through `orbits[i]` (`asgL_int`), compared with `i`.
 -/
 
 namespace VerifiedCC.Logic.VCG.Examples.AsgCmpEx
@@ -49,6 +54,46 @@ example {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : B
   refine reach_vcg_iteAsg hIK hF hl hlay hlo hv (by decide) hR hag hav rfl hK hI fun M' hF' hI' => ?_
   have e₁ : (cmpRes .ne v 0 ≠ 0) = (v ≠ 0) := by
     by_cases hz : v = 0 <;> simp [cmpRes, cmpNum, hz]
+  simp only [e₁] at hI' ⊢
+  exact h M' hF' hI'
+
+/-- The value of the `int` local `x`. -/
+abbrev rv (x : String) (t : QualType) (p : SrcPos) : Ast.Expr :=
+  .mk (.conv .lvalue (.mk (.var (.local x)) t .lvalue p) false false []) t .rvalue p
+
+/-- `o[e]`, `o` an `int *` local, as an lvalue. -/
+abbrev elt (tP : QualType) (e : Ast.Expr) (p : SrcPos) : Ast.Expr :=
+  .mk (.deref (.mk (.ptrAdd (rv "orbits" tP p) e 4 false) tP .rvalue p) true) tI .lvalue p
+
+/-- `(orbits[i] = orbits[orbits[i]]) == i`. -/
+abbrev orbCond (tP : QualType) (p : SrcPos) : Ast.Expr :=
+  .mk (.cmp .eq (.signed 32) (.mk (.assign (elt tP (rv "i" tI p) p)
+      (.mk (.conv .lvalue (elt tP (.mk (.conv .lvalue (elt tP (rv "i" tI p) p) false false []) tI .rvalue p) p)
+        false false []) tI .rvalue p)) tI .rvalue p)
+    (rv "i" tI p) false) tI .rvalue p
+
+example {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {log : List Event}
+    (hIK : IKeep I K) {m₀ : Mem} {A : Act} {Sc : List Scope} {M : Mem} {k : Cont} {stk : List Frame}
+    {p : SrcPos} {tP : QualType} (hF : Fr L m₀ A Sc M) {b off : Nat}
+    (hl : locVal ⟨L, A⟩ M (elt tP (rv "i" tI p) p) = some (.blk b off .whole))
+    (hvf : volFree ⟨L, A⟩ (elt tP (rv "i" tI p) p) = true)
+    (hacc : accessOf L.target (L.enums A.unit) tI = some (.int 4 true, 4)) (hs : SlotAt M b off 4 4)
+    {v : Int} (hv : pureVal ⟨L, A⟩ M (.mk (.conv .lvalue (elt tP (.mk (.conv .lvalue (elt tP (rv "i" tI p) p)
+      false false []) tI .rvalue p) p) false false []) tI .rvalue p) = some v)
+    (hb : b < m₀.next) (hsh : ∀ blk, M.blocks b = some blk → blk.shared = false)
+    {y : Int} (hR : pureVal ⟨L, A⟩ M (rv "i" tI p) = some y)
+    (hag : ∀ e₀, Sub e₀ (rv "i" tI p) →
+      ValsAgree ⟨L, A⟩ (VerifiedCC.Logic.setMem M b off ((bytesOfInt 4 v).map VerifiedCC.C.AByte.int)) M e₀)
+    (hav : LoadsAvoid ⟨L, A⟩ M b (rv "i" tI p)) (hKb : ¬ K b) (hK : ∀ b, K b → b < m₀.next) {tS eS : Stmt}
+    (hI : I (.stmt (.ite (orbCond tP p) tS eS) k A stk M, log))
+    (h : ∀ M', Fr L (VerifiedCC.Logic.setMem m₀ b off ((bytesOfInt 4 v).map VerifiedCC.C.AByte.int)) A Sc M' →
+      I (.stmt (if v = y then tS else eS) k A stk M', log) →
+      Reach (openLTS L E) I W Q (.stmt (if v = y then tS else eS) k A stk M', log)) :
+    Reach (openLTS L E) I W Q (.stmt (.ite (orbCond tP p) tS eS) k A stk M, log) := by
+  refine reach_vcg_iteAsgLt hIK hF (asgL_int hl hvf rfl hacc hs hv) hb hsh (by decide) hR hag hav hKb hK hI
+    fun M' hF' _ hI' => ?_
+  have e₁ : (cmpRes .eq v y ≠ 0) = (v = y) := by
+    by_cases hz : v = y <;> simp [cmpRes, cmpNum, hz]
   simp only [e₁] at hI' ⊢
   exact h M' hF' hI'
 
