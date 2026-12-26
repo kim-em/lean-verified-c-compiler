@@ -76,6 +76,9 @@ import TrackerTheorems.VCG.HeapAssign
 import TrackerTheorems.VCG.AsgCmpV
 import TrackerTheorems.VCG.AsgCmpS
 import TrackerTheorems.VCG.Examples.AsgCmp
+import TrackerTheorems.VCG.PIncRd
+import TrackerTheorems.VCG.RdAsgCmp
+import TrackerTheorems.VCG.Examples.RdAsgCmp
 import TrackerTheorems.VCG.IncCmpV
 import TrackerTheorems.VCG.IncIdx
 import TrackerTheorems.VCG.IncLt
