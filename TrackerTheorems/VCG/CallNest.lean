@@ -362,4 +362,208 @@ theorem inert_logSeqd {n : ExprNode} {fp : Footprint} {k : RExpr}
     slice := fun _ => hex _ }
 end
 
+/-! ### Operands under a wrapper -/
+
+theorem not_exprConflict_opVal {n : ExprNode} {ty : QualType} {v : Val} {fp : Footprint} :
+    ¬ ExprConflict (.op n ty [.val v fp]) := by
+  rintro ⟨n', ty', kids, r', e', hp, hc⟩
+  rcases plug_single hp with ⟨he, -⟩ | ⟨k', hp', -⟩
+  · cases he
+    obtain ⟨i, j, ki, kj, hij, hi, hj, -⟩ := hc.of_unseq
+    rw [List.getElem?_eq_some_iff] at hi hj
+    obtain ⟨hi, -⟩ := hi; obtain ⟨hj, -⟩ := hj
+    simp at hi hj; omega
+  · cases (plug_val hp').1
+
+theorem not_exprConflict_seqdVal {n : ExprNode} {ty : QualType} {fp fp' : Footprint} {v : Val} :
+    ¬ ExprConflict (.seqd n ty fp (.val v fp')) := by
+  rintro ⟨n', ty', kids, r', e', hp, -⟩
+  rcases plug_seqd_inv hp with ⟨he, -⟩ | ⟨k', hp', -⟩
+  · cases he
+  · cases (plug_val hp').1
+
+theorem Wrap.mem_trans {w w' w'' : Wrap} (h₁ : w' = w ∨ w' = w.settleCall) (h₂ : w'' = w' ∨ w'' = w'.settleCall) :
+    w'' = w ∨ w'' = w.settleCall := by
+  rcases h₁ with rfl | rfl <;> rcases h₂ with rfl | rfl
+  · exact .inl rfl
+  · exact .inr rfl
+  · exact .inr rfl
+  · exact .inr w.settleCall_idem
+
+/-- **`A` evaluates to an integer under any wrapper**: from `w.plug (.src A)` in a state with
+`Pre`, every run reaches `w'.plug (.val (.int z) fp)`, `w'` the wrapper or the wrapper after a
+call returned through it (`Wrap.settleCall`), with `P z` of the memory and trace there (or
+stays in `W`, as Reach allows). -/
+def OpReach (L : Linked) (E : EnvSpec) (I W Q : State × List Event → Prop) (a : Act) (A : Ast.Expr)
+    (Pre : Mem → List Event → Prop) (P : Int → Mem → List Event → Prop) : Prop :=
+  ∀ (w : Wrap) (c : ExprCont) (k : Cont) (stk : List Frame) (M : Mem) (log : List Event),
+    NotAsm c → Internal stk → Pre M log → I (.expr (w.plug (.src A)) c k a stk M, log) →
+    (∀ w', (w' = w ∨ w' = w.settleCall) → ∀ z fp M' log', P z M' log' →
+      I (.expr (w'.plug (.val (.int z) fp)) c k a stk M', log') →
+      Reach (openLTS L E) I W Q (.expr (w'.plug (.val (.int z) fp)) c k a stk M', log')) →
+    Reach (openLTS L E) I W Q (.expr (w.plug (.src A)) c k a stk M, log)
+
+section
+variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {a : Act}
+
+/-- The source of a node with one operand evaluated first (`&&`, `||`) unfolds. -/
+theorem reach_wsrc {w : Wrap} {e : Ast.Expr} {ty : QualType} {cat : ValueCat} {l : SrcPos} {n : ExprNode}
+    {A : Ast.Expr} (hkd : kidsOf n = some [A]) {c : ExprCont} {k : Cont} {stk : List Frame} {M : Mem}
+    {log : List Event} (he : e = .mk n ty cat l) (hst : ∀ xs body v ty cat loc, e ≠ .mk (.stmtExpr xs body v) ty cat loc)
+    (hu : ∀ x m', Red ⟨L, a⟩ (.src e) M x m' → x = .op n ty [.src A] ∧ m' = M) (hc : NotAsm c) (hIK : IKeep I K)
+    (hI : I (.expr (w.plug (.src e)) c k a stk M, log))
+    (h : I (.expr (w.plug (.op n ty [.src A])) c k a stk M, log) →
+      Reach (openLTS L E) I W Q (.expr (w.plug (.op n ty [.src A])) c k a stk M, log)) :
+    Reach (openLTS L E) I W Q (.expr (w.plug (.src e)) c k a stk M, log) := by
+  refine reach_wsteps hc rfl (by simp [NotPend, WFrame.fill]) (fun r₀ x r' hp => ?_) (fun r₀ x r' hp => ?_)
+    not_exprConflict_src ⟨_, _, _, _, .here, rfl, by subst he; exact Red.unfold hkd⟩ hI fun r₀ x r' m' hp hr => ?_
+  · obtain ⟨rfl, -⟩ := plug_src hp; exact inert_src hst
+  · obtain ⟨rfl, -⟩ := plugRet_src hp; exact inert_src hst
+  · obtain ⟨rfl, rfl⟩ := plug_src hp
+    obtain ⟨rfl, rfl⟩ := hu _ _ hr
+    exact h (hIK.same rfl rfl hI)
+
+/-- **`A && B`** (C17 6.5.13p3-4): `B` starts in `A`'s final memory and trace, only if `A`'s
+value is nonzero; the result is 0 or 1. -/
+theorem reach_andG {A B : Ast.Expr} {ty : QualType} {cat : ValueCat} {l : SrcPos}
+    {Pre : Mem → List Event → Prop} {PA : Int → Mem → List Event → Prop}
+    {PB : Mem → List Event → Int → Mem → List Event → Prop} (hIK : IKeep I K)
+    (hA : OpReach L E I W Q a A Pre PA)
+    (hB : ∀ z M log, PA z M log → z ≠ 0 → OpReach L E I W Q a B (fun M' log' => M' = M ∧ log' = log) (PB M log)) :
+    OpReach L E I W Q a (.mk (.logAnd A B) ty cat l) Pre fun r M' log' =>
+      (PA 0 M' log' ∧ r = 0) ∨
+      ∃ z M₁ log₁ y, PA z M₁ log₁ ∧ z ≠ 0 ∧ PB M₁ log₁ y M' log' ∧ r = if y ≠ 0 then 1 else 0 := by
+  intro w c k stk M log hc hstk hpre hI hcont
+  refine reach_wsrc (n := .logAnd A B) (A := A) rfl rfl (by intros; simp) (fun _ _ h => red_logAnd_src h) hc hIK hI
+    fun hI₀ => ?_
+  refine hA (.andL A B ty :: w) c k stk M log hc hstk hpre hI₀ ?_
+  intro w₁ hw₁ z fp M₁ log₁ hPA hI₁
+  obtain ⟨w', hw', rfl⟩ : ∃ w', (w' = w ∨ w' = w.settleCall) ∧ w₁ = .andL A B ty :: w' := by
+    rcases hw₁ with rfl | rfl
+    · exact ⟨w, .inl rfl, rfl⟩
+    · exact ⟨w.settleCall, .inr rfl, rfl⟩
+  have hex : ∀ m₁, ∃ r' m', Red ⟨L, a⟩ (.op (.logAnd A B) ty [.val (.int z) fp]) m₁ r' m' :=
+    fun _ => ⟨_, _, .logAndL (t := z != 0) (by simp [truth])⟩
+  refine reach_wsteps (w := w') hc rfl (by simp [NotPend, WFrame.fill]) (fun r₀ x r' hp => ?_) (fun r₀ x r' hp => ?_)
+    not_exprConflict_opVal ⟨_, _, _, _, .here, rfl, (hex M₁).choose_spec.choose_spec⟩ hI₁ fun r₀ x r' m' hp hr => ?_
+  · rcases plug_single hp with ⟨rfl, -⟩ | ⟨k', hp', -⟩
+    · exact inert_logOp (.inl ⟨_, _, rfl⟩) hex (by simp)
+    · obtain ⟨rfl, -⟩ := plug_val hp'; exact inert_val
+  · rcases plugRet_single hp with rfl | ⟨k', hp'⟩
+    · exact inert_logOp (.inl ⟨_, _, rfl⟩) hex (by simp)
+    · obtain ⟨rfl, -⟩ := plugRet_val hp'; exact inert_val
+  obtain ⟨rfl, rfl⟩ : r₀ = .op (.logAnd A B) ty [.val (.int z) fp] ∧ r' = x := by
+    rcases plug_single hp with h | ⟨k', hp', -⟩
+    · exact h
+    · obtain ⟨rfl, -⟩ := plug_val hp'; cases hr
+  obtain ⟨rfl, hm⟩ := red_logAnd_val hr
+  subst m'
+  by_cases hz : z = 0
+  · subst hz
+    simp only [bne_self_eq_false, Bool.false_eq_true, ↓reduceIte]
+    exact hcont w' hw' 0 _ M₁ log₁ (.inl ⟨hPA, rfl⟩) (hIK.same rfl rfl hI₁)
+  · have hz' : (z != 0) = true := by simpa using hz
+    simp only [hz', ↓reduceIte]
+    refine hB z M₁ log₁ hPA hz (.seqd (.logAnd A B) ty fp.settle trivial :: w') c k stk M₁ log₁ hc hstk ⟨rfl, rfl⟩
+      (hIK.same rfl rfl hI₁) ?_
+    intro w₂ hw₂ y fp' M₂ log₂ hPB hI₂
+    obtain ⟨fp₂, w'', hw'', rfl⟩ : ∃ fp₂ w'', (w'' = w' ∨ w'' = w'.settleCall) ∧
+        w₂ = .seqd (.logAnd A B) ty fp₂ trivial :: w'' := by
+      rcases hw₂ with rfl | rfl
+      · exact ⟨_, w', .inl rfl, rfl⟩
+      · exact ⟨_, w'.settleCall, .inr rfl, rfl⟩
+    have hn : (∃ a b, ExprNode.logAnd A B = .logAnd a b) ∨ ∃ a b, ExprNode.logAnd A B = .logOr a b :=
+      .inl ⟨_, _, rfl⟩
+    have hex₂ : ∀ m₁, ∃ r' m', Red ⟨L, a⟩ (.seqd (.logAnd A B) ty fp₂ (.val (.int y) fp')) m₁ r' m' :=
+      fun _ => ⟨_, _, .logR hn (t := y != 0) (by simp [truth])⟩
+    refine reach_wsteps (w := w'') hc rfl (by simp [NotPend, WFrame.fill]) (fun r₀ x r' hp => ?_) (fun r₀ x r' hp => ?_)
+      not_exprConflict_seqdVal ⟨_, _, _, _, .here, rfl, (hex₂ M₂).choose_spec.choose_spec⟩ hI₂
+      fun r₀ x r' m' hp hr => ?_
+    · rcases plug_seqd_inv hp with ⟨rfl, -⟩ | ⟨k', hp', -⟩
+      · exact inert_logSeqd hn hex₂
+      · obtain ⟨rfl, -⟩ := plug_val hp'; exact inert_val
+    · rcases plugRet_seqd_inv hp with ⟨rfl, -⟩ | ⟨k', hp', -⟩
+      · exact inert_logSeqd hn hex₂
+      · obtain ⟨rfl, -⟩ := plugRet_val hp'; exact inert_val
+    obtain ⟨rfl, rfl⟩ : r₀ = .seqd (.logAnd A B) ty fp₂ (.val (.int y) fp') ∧ r' = x := by
+      rcases plug_seqd_inv hp with h | ⟨k', hp', -⟩
+      · exact h
+      · obtain ⟨rfl, -⟩ := plug_val hp'; cases hr
+    obtain ⟨rfl, hm⟩ := red_logR hn hr
+    subst m'
+    exact hcont w'' (Wrap.mem_trans hw' hw'') _ _ M₂ log₂
+      (.inr ⟨z, M₁, log₁, y, hPA, hz, hPB, by by_cases hy : y = 0 <;> simp [hy]⟩) (hIK.same rfl rfl hI₂)
+
+/-- **`A || B`** (C17 6.5.14p3-4): `B` starts in `A`'s final memory and trace, only if `A`'s
+value is zero; the result is 0 or 1. -/
+theorem reach_orG {A B : Ast.Expr} {ty : QualType} {cat : ValueCat} {l : SrcPos}
+    {Pre : Mem → List Event → Prop} {PA : Int → Mem → List Event → Prop}
+    {PB : Mem → List Event → Int → Mem → List Event → Prop} (hIK : IKeep I K)
+    (hA : OpReach L E I W Q a A Pre PA)
+    (hB : ∀ z M log, PA z M log → z = 0 → OpReach L E I W Q a B (fun M' log' => M' = M ∧ log' = log) (PB M log)) :
+    OpReach L E I W Q a (.mk (.logOr A B) ty cat l) Pre fun r M' log' =>
+      (∃ z, PA z M' log' ∧ z ≠ 0 ∧ r = 1) ∨
+      ∃ M₁ log₁ y, PA 0 M₁ log₁ ∧ PB M₁ log₁ y M' log' ∧ r = if y ≠ 0 then 1 else 0 := by
+  intro w c k stk M log hc hstk hpre hI hcont
+  refine reach_wsrc (n := .logOr A B) (A := A) rfl rfl (by intros; simp) (fun _ _ h => red_logOr_src h) hc hIK hI
+    fun hI₀ => ?_
+  refine hA (.orL A B ty :: w) c k stk M log hc hstk hpre hI₀ ?_
+  intro w₁ hw₁ z fp M₁ log₁ hPA hI₁
+  obtain ⟨w', hw', rfl⟩ : ∃ w', (w' = w ∨ w' = w.settleCall) ∧ w₁ = .orL A B ty :: w' := by
+    rcases hw₁ with rfl | rfl
+    · exact ⟨w, .inl rfl, rfl⟩
+    · exact ⟨w.settleCall, .inr rfl, rfl⟩
+  have hex : ∀ m₁, ∃ r' m', Red ⟨L, a⟩ (.op (.logOr A B) ty [.val (.int z) fp]) m₁ r' m' :=
+    fun _ => ⟨_, _, .logOrL (t := z != 0) (by simp [truth])⟩
+  refine reach_wsteps (w := w') hc rfl (by simp [NotPend, WFrame.fill]) (fun r₀ x r' hp => ?_) (fun r₀ x r' hp => ?_)
+    not_exprConflict_opVal ⟨_, _, _, _, .here, rfl, (hex M₁).choose_spec.choose_spec⟩ hI₁ fun r₀ x r' m' hp hr => ?_
+  · rcases plug_single hp with ⟨rfl, -⟩ | ⟨k', hp', -⟩
+    · exact inert_logOp (.inr ⟨_, _, rfl⟩) hex (by simp)
+    · obtain ⟨rfl, -⟩ := plug_val hp'; exact inert_val
+  · rcases plugRet_single hp with rfl | ⟨k', hp'⟩
+    · exact inert_logOp (.inr ⟨_, _, rfl⟩) hex (by simp)
+    · obtain ⟨rfl, -⟩ := plugRet_val hp'; exact inert_val
+  obtain ⟨rfl, rfl⟩ : r₀ = .op (.logOr A B) ty [.val (.int z) fp] ∧ r' = x := by
+    rcases plug_single hp with h | ⟨k', hp', -⟩
+    · exact h
+    · obtain ⟨rfl, -⟩ := plug_val hp'; cases hr
+  obtain ⟨rfl, hm⟩ := red_logOr_val hr
+  subst m'
+  by_cases hz : z = 0
+  · subst hz
+    simp only [bne_self_eq_false, Bool.false_eq_true, ↓reduceIte]
+    refine hB 0 M₁ log₁ hPA rfl (.seqd (.logOr A B) ty fp.settle trivial :: w') c k stk M₁ log₁ hc hstk ⟨rfl, rfl⟩
+      (hIK.same rfl rfl hI₁) ?_
+    intro w₂ hw₂ y fp' M₂ log₂ hPB hI₂
+    obtain ⟨fp₂, w'', hw'', rfl⟩ : ∃ fp₂ w'', (w'' = w' ∨ w'' = w'.settleCall) ∧
+        w₂ = .seqd (.logOr A B) ty fp₂ trivial :: w'' := by
+      rcases hw₂ with rfl | rfl
+      · exact ⟨_, w', .inl rfl, rfl⟩
+      · exact ⟨_, w'.settleCall, .inr rfl, rfl⟩
+    have hn : (∃ a b, ExprNode.logOr A B = .logAnd a b) ∨ ∃ a b, ExprNode.logOr A B = .logOr a b :=
+      .inr ⟨_, _, rfl⟩
+    have hex₂ : ∀ m₁, ∃ r' m', Red ⟨L, a⟩ (.seqd (.logOr A B) ty fp₂ (.val (.int y) fp')) m₁ r' m' :=
+      fun _ => ⟨_, _, .logR hn (t := y != 0) (by simp [truth])⟩
+    refine reach_wsteps (w := w'') hc rfl (by simp [NotPend, WFrame.fill]) (fun r₀ x r' hp => ?_) (fun r₀ x r' hp => ?_)
+      not_exprConflict_seqdVal ⟨_, _, _, _, .here, rfl, (hex₂ M₂).choose_spec.choose_spec⟩ hI₂
+      fun r₀ x r' m' hp hr => ?_
+    · rcases plug_seqd_inv hp with ⟨rfl, -⟩ | ⟨k', hp', -⟩
+      · exact inert_logSeqd hn hex₂
+      · obtain ⟨rfl, -⟩ := plug_val hp'; exact inert_val
+    · rcases plugRet_seqd_inv hp with ⟨rfl, -⟩ | ⟨k', hp', -⟩
+      · exact inert_logSeqd hn hex₂
+      · obtain ⟨rfl, -⟩ := plugRet_val hp'; exact inert_val
+    obtain ⟨rfl, rfl⟩ : r₀ = .seqd (.logOr A B) ty fp₂ (.val (.int y) fp') ∧ r' = x := by
+      rcases plug_seqd_inv hp with h | ⟨k', hp', -⟩
+      · exact h
+      · obtain ⟨rfl, -⟩ := plug_val hp'; cases hr
+    obtain ⟨rfl, hm⟩ := red_logR hn hr
+    subst m'
+    exact hcont w'' (Wrap.mem_trans hw' hw'') _ _ M₂ log₂
+      (.inr ⟨M₁, log₁, y, hPA, hPB, by by_cases hy : y = 0 <;> simp [hy]⟩) (hIK.same rfl rfl hI₂)
+  · have hz' : (z != 0) = true := by simpa using hz
+    simp only [hz', ↓reduceIte]
+    exact hcont w' hw' 1 _ M₁ log₁ (.inl ⟨z, hPA, hz, rfl⟩) (hIK.same rfl rfl hI₁)
+end
+
 end VerifiedCC.Logic.VCG
