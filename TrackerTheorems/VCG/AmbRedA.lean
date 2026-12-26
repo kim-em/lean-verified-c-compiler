@@ -908,6 +908,29 @@ theorem MRel.touchKindAt_eq (h : MRel K M V) (b off : Nat) (c : Chunk) (e : Ast.
 
 end
 
+
+/-! ### The obligation without its undefined-behaviour premise -/
+
+/-- `RedSim` without the premise that the view has no undefined
+behaviour: what the rules below prove, so that a rule stepping by
+another (`Red.defer`, `Red.compoundHeld`) can use them. -/
+def RedSimC (K : List Nat) (X : Ctx) (r : RExpr) (M : Mem) (r' : RExpr) (M' : Mem) : Prop :=
+  ∀ V rv, MRel K M V → ERel K M r rv → rfragOK r = true →
+    (RedInSlice X.L.target (X.L.enums X.act.unit) rv → ∃ rv₀ V₀, Red X rv V rv₀ V₀) →
+    ∃ rv' V', Red X rv V rv' V' ∧ MRel K M' V' ∧ ERel K M' r' rv' ∧ PKeep K M M'
+
+theorem RedSimC.sim {K : List Nat} {X : Ctx} {r : RExpr} {M : Mem} {r' : RExpr} {M' : Mem}
+    (h : RedSimC K X r M r' M') : RedSim K X r M r' M' :=
+  fun V rv hM hE hf _ hs => h V rv hM hE hf hs
+
+/-- `RedProg`, with a real step to a value: what a step under a held
+read (`Red.compoundHeld`) needs of the step it makes. -/
+def RedProgV (K : List Nat) (X : Ctx) (rv : RExpr) (V : Mem) : Prop :=
+  ∀ M r, MRel K M V → ERel K M r rv → rfragOK r = true → ∃ v fp M', Red X r M (.val v fp) M'
+
+theorem RedProgV.prog {K : List Nat} {X : Ctx} {rv : RExpr} {V : Mem} (h : RedProgV K X rv V) : RedProg K X rv V :=
+  fun M r hM hE hf => let ⟨_, _, _, hs⟩ := h M r hM hE hf; ⟨_, _, hs⟩
+
 /-! ### Loads, assignments and `++`/`--` of integers -/
 
 section
@@ -1006,13 +1029,13 @@ theorem RedProg.loadNullptr {e cst fe ty p fp m b off m' rp} (h₁ : e.ty.quals.
   have e₂ := hM.touchKindAt_eq b off (.int X.L.target.pointer.size false) e
   exact ⟨_, _, .loadNullptr h₁ h₂ hl (by rw [← e₁, ← e₂]; exact h₄)⟩
 
-theorem RedSim.assign {l r ty p v f₁ f₂ m c al b off m'} (h₁ : l.ty.quals.volatile = false)
+theorem RedSimC.assign {l r ty p v f₁ f₂ m c al b off m'} (h₁ : l.ty.quals.volatile = false)
     (h₂ : accessOf X.L.target (X.L.enums X.act.unit) l.ty = some (c, al)) (h₃ : NoConflict [f₁, f₂])
     (h₄ : m.Store c al p v b off m')
     (h₅ : ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false, MemberRepr m b off l, touchKindAt m b off c l⟩) :
-    RedSim K X (.op (.assign l r) ty [.loc p f₁, .val v f₂]) m
+    RedSimC K X (.op (.assign l r) ty [.loc p f₁, .val v f₂]) m
       (.val v (f₁ ++ f₂ ++ [⟨true, b, off, c.size, false, false, MemberRepr m b off l, touchKindAt m b off c l⟩])) m' := by
-  intro V rv hM hE _ _ _
+  intro V rv hM hE _ _
   obtain ⟨kv₁, kv₂, rfl, hk₁, hk₂⟩ := hE.op2_l
   obtain ⟨pv, rfl, hp⟩ := hk₁.loc_l
   rcases hk₂.val_l with ⟨vv, rfl, hv⟩ | ⟨bs, -, rfl, -, -⟩
@@ -1039,13 +1062,13 @@ theorem RedProg.assign {l r ty p v f₁ f₂ m c al b off m'} (h₁ : l.ty.quals
     exact ⟨_, _, .assign h₁ h₂ h₃ hs (by rw [← e₁, ← e₂]; exact h₅)⟩
   · exact (store_agg h₄).elim
 
-theorem RedSim.assignNullptr {l r ty p v f₁ f₂ m b off m'} (h₁ : l.ty.quals.volatile = false)
+theorem RedSimC.assignNullptr {l r ty p v f₁ f₂ m b off m'} (h₁ : l.ty.quals.volatile = false)
     (h₂ : l.ty.ty = .nullptr) (h₃ : NullVal v) (h₄ : NoConflict [f₁, f₂])
     (h₅ : m.Store .ptr X.L.target.pointer.align p (.ptr (.addr 0)) b off m')
     (h₆ : ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, Chunk.ptr.size, false, false, MemberRepr m b off l, touchKindAt m b off .ptr l⟩) :
-    RedSim K X (.op (.assign l r) ty [.loc p f₁, .val v f₂]) m
+    RedSimC K X (.op (.assign l r) ty [.loc p f₁, .val v f₂]) m
       (.val (.int 0) (f₁ ++ f₂ ++ [⟨true, b, off, Chunk.ptr.size, false, false, MemberRepr m b off l, touchKindAt m b off .ptr l⟩])) m' := by
-  intro V rv hM hE _ _ _
+  intro V rv hM hE _ _
   obtain ⟨kv₁, kv₂, rfl, hk₁, hk₂⟩ := hE.op2_l
   obtain ⟨pv, rfl, hp⟩ := hk₁.loc_l
   rcases hk₂.val_l with ⟨vv, rfl, hv⟩ | ⟨bs, -, rfl, -, -⟩
@@ -1074,16 +1097,16 @@ theorem RedProg.assignNullptr {l r ty p v f₁ f₂ m b off m'} (h₁ : l.ty.qua
     exact ⟨_, _, .assignNullptr h₁ h₂ h₃ h₄ hs (by rw [← e₁, ← e₂]; exact h₆)⟩
   · exact (show False from h₃).elim
 
-theorem RedSim.incDec {pre inc l k ct fe ty p fp m c al b off m₁ x kl kc s w r m₂}
+theorem RedSimC.incDec {pre inc l k ct fe ty p fp m c al b off m₁ x kl kc s w r m₂}
     (h₁ : l.ty.quals.volatile = false) (h₂ : accessOf X.L.target (X.L.enums X.act.unit) l.ty = some (c, al))
     (h₃ : intKindIn (X.L.enums X.act.unit) l.ty.ty = some kl) (h₄ : ct.ty = .int kc) (h₅ : arithIntOf k = some (s, w))
     (h₆ : m.LoadV c al p b off m₁ (.int x))
     (h₇ : intArith (if inc then .add else .sub) s w (convInt X.L.target kc x) 1 = some r)
     (h₈ : m₁.Store c al p (.int (convInt X.L.target kl r)) b off m₂)
     (h₉ : ¬ WriteClash fp ⟨true, b, off, c.size, false, false, MemberRepr m b off l, touchKindAt m b off c l⟩) :
-    RedSim K X (.op (.incDec pre inc l k ct fe) ty [.loc p fp]) m
+    RedSimC K X (.op (.incDec pre inc l k ct fe) ty [.loc p fp]) m
       (.val (.int (if pre then convInt X.L.target kl r else x)) (fp ++ [⟨false, b, off, c.size, false, false, MemberRepr m b off l, touchKindAt m b off c l⟩, ⟨true, b, off, c.size, false, false, MemberRepr m b off l, touchKindAt m b off c l⟩])) m₂ := by
-  intro V rv hM hE _ _ _
+  intro V rv hM hE _ _
   obtain ⟨kv, rfl, hk⟩ := hE.op1_l
   obtain ⟨pv, rfl, hp⟩ := hk.loc_l
   obtain ⟨V₁, v', hl', h₁', hvr, hk₁⟩ := hM.loadV (plIff K) hp h₆
@@ -1158,7 +1181,7 @@ theorem compound_convOK {o k l r ct tc fc fe ty ks} (hf : rfragOK (.op (.compoun
   simp only [NodeOK, Bool.and_eq_true] at this
   exact ⟨this.1.2, this.2⟩
 
-theorem RedSim.compound {o k l r ct tc fc fe ty p y f₁ f₂ m c al b off m₁ x m₂ a s w z m₃ m₄ z'}
+theorem RedSimC.compound {o k l r ct tc fc fe ty p y f₁ f₂ m c al b off m₁ x m₂ a s w z m₃ m₄ z'}
     (h₁ : l.ty.quals.volatile = false) (h₂ : accessOf X.L.target (X.L.enums X.act.unit) l.ty = some (c, al))
     (h₃ : CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, MemberRepr m b off l, touchKindAt m b off c l⟩ f₂)
     (h₄ : m.LoadV c al p b off m₁ x)
@@ -1167,9 +1190,9 @@ theorem RedSim.compound {o k l r ct tc fc fe ty p y f₁ f₂ m c al b off m₁ 
     (h₈ : Conv X.L.target (X.L.prog X.act.unit) m₂ fc ct.ty l.ty.ty (.int z) m₃ z')
     (h₉ : m₃.Store c al p z' b off m₄)
     (h₁₀ : ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false, MemberRepr m b off l, touchKindAt m b off c l⟩) :
-    RedSim K X (.op (.compoundAssign o k l r ct tc fc fe) ty [.loc p f₁, .val (.int y) f₂]) m
+    RedSimC K X (.op (.compoundAssign o k l r ct tc fc fe) ty [.loc p f₁, .val (.int y) f₂]) m
       (.val z' (f₁ ++ f₂ ++ [⟨false, b, off, c.size, false, false, MemberRepr m b off l, touchKindAt m b off c l⟩, ⟨true, b, off, c.size, false, false, MemberRepr m b off l, touchKindAt m b off c l⟩])) m₄ := by
-  intro V rv hM hE hf _ _
+  intro V rv hM hE hf _
   obtain ⟨htc, hfc⟩ := compound_convOK hf
   obtain ⟨kv₁, kv₂, rfl, hk₁, hk₂⟩ := hE.op2_l
   obtain ⟨pv, rfl, hp⟩ := hk₁.loc_l
@@ -1187,7 +1210,7 @@ theorem RedSim.compound {o k l r ct tc fc fe ty p y f₁ f₂ m c al b off m₁ 
   · rw [e₁, e₂]; exact h₁₀
   · rw [e₁, e₂]; exact .val _ (hzv.mono hk₄)
 
-theorem RedProg.compound {o k l r ct tc fc fe ty p y f₁ f₂ m c al b off m₁ x m₂ a s w z m₃ m₄ z'}
+theorem RedProgV.compound {o k l r ct tc fc fe ty p y f₁ f₂ m c al b off m₁ x m₂ a s w z m₃ m₄ z'}
     (h₁ : l.ty.quals.volatile = false) (h₂ : accessOf X.L.target (X.L.enums X.act.unit) l.ty = some (c, al))
     (h₃ : CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, MemberRepr m b off l, touchKindAt m b off c l⟩ f₂)
     (h₄ : m.LoadV c al p b off m₁ x)
@@ -1196,7 +1219,7 @@ theorem RedProg.compound {o k l r ct tc fc fe ty p y f₁ f₂ m c al b off m₁
     (h₈ : Conv X.L.target (X.L.prog X.act.unit) m₂ fc ct.ty l.ty.ty (.int z) m₃ z')
     (h₉ : m₃.Store c al p z' b off m₄)
     (h₁₀ : ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false, MemberRepr m b off l, touchKindAt m b off c l⟩) :
-    RedProg K X (.op (.compoundAssign o k l r ct tc fc fe) ty [.loc p f₁, .val (.int y) f₂]) m := by
+    RedProgV K X (.op (.compoundAssign o k l r ct tc fc fe) ty [.loc p f₁, .val (.int y) f₂]) m := by
   intro M r₀ hM hE hf
   obtain ⟨k₁, k₂, rfl, hk₁, hk₂⟩ := hE.op2_r
   obtain ⟨htc, hfc⟩ := compound_convOK hf
@@ -1214,7 +1237,19 @@ theorem RedProg.compound {o k l r ct tc fc fe ty p y f₁ f₂ m c al b off m₁
   obtain ⟨M₄, hs, -, -⟩ := h₁'.store' (plIff K) (hq.mono hk₁) hzr h₉
   have e₁ := hM.memberRepr_eq b off l
   have e₂ := hM.touchKindAt_eq b off c l
-  exact ⟨_, _, .compound h₁ h₂ (by rw [← e₁, ← e₂]; exact h₃) hl hc₁ h₆ h₇ hc₂ hs (by rw [← e₁, ← e₂]; exact h₁₀)⟩
+  exact ⟨_, _, _, .compound h₁ h₂ (by rw [← e₁, ← e₂]; exact h₃) hl hc₁ h₆ h₇ hc₂ hs (by rw [← e₁, ← e₂]; exact h₁₀)⟩
+
+theorem RedProg.compound {o k l r ct tc fc fe ty p y f₁ f₂ m c al b off m₁ x m₂ a s w z m₃ m₄ z'}
+    (h₁ : l.ty.quals.volatile = false) (h₂ : accessOf X.L.target (X.L.enums X.act.unit) l.ty = some (c, al))
+    (h₃ : CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, MemberRepr m b off l, touchKindAt m b off c l⟩ f₂)
+    (h₄ : m.LoadV c al p b off m₁ x)
+    (h₅ : Conv X.L.target (X.L.prog X.act.unit) m₁ tc l.ty.ty ct.ty x m₂ (.int a)) (h₆ : arithIntOf k = some (s, w))
+    (h₇ : intArith o s w a y = some z)
+    (h₈ : Conv X.L.target (X.L.prog X.act.unit) m₂ fc ct.ty l.ty.ty (.int z) m₃ z')
+    (h₉ : m₃.Store c al p z' b off m₄)
+    (h₁₀ : ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false, MemberRepr m b off l, touchKindAt m b off c l⟩) :
+    RedProg K X (.op (.compoundAssign o k l r ct tc fc fe) ty [.loc p f₁, .val (.int y) f₂]) m :=
+  (RedProgV.compound h₁ h₂ h₃ h₄ h₅ h₆ h₇ h₈ h₉ h₁₀).prog
 
 end
 
@@ -1479,15 +1514,15 @@ theorem view_ptrIncDec {pre inc : Bool} {l : Ast.Expr} {sz : Nat} {ty : QualType
     | ptrIncDec _ h₂ h₃ h₄ => exact ⟨_, _, _, _, _, _, h₂, h₃, h₄⟩
   | pendLift _ hk => exact (no_pend_loc1 hk).elim
 
-theorem RedSim.ptrCompound {l i} {sz : Nat} {sub ty p n f₁ f₂ m al b off m₁ q q' m₂}
+theorem RedSimC.ptrCompound {l i} {sz : Nat} {sub ty p n f₁ f₂ m al b off m₁ q q' m₂}
     (h₁ : l.ty.quals.volatile = false) (h₂ : accessOf X.L.target (X.L.enums X.act.unit) l.ty = some (.ptr, al))
     (h₃ : CompoundNoConflict f₁ ⟨false, b, off, 8, false, false, MemberRepr m b off l, touchKindAt m b off .ptr l⟩ f₂)
     (h₄ : m.LoadV .ptr al p b off m₁ (.ptr q)) (h₅ : m₁.PtrAdd (m₁.norm q) ((if sub then -n else n) * sz) q')
     (h₆ : (m₁.commitAdd q ((if sub then -n else n) * sz)).Store .ptr al p (.ptr q') b off m₂)
     (h₇ : ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, 8, false, false, MemberRepr m b off l, touchKindAt m b off .ptr l⟩) :
-    RedSim K X (.op (.ptrCompoundAssign l i sz sub) ty [.loc p f₁, .val (.int n) f₂]) m
+    RedSimC K X (.op (.ptrCompoundAssign l i sz sub) ty [.loc p f₁, .val (.int n) f₂]) m
       (.val (.ptr q') (f₁ ++ f₂ ++ [⟨false, b, off, 8, false, false, MemberRepr m b off l, touchKindAt m b off .ptr l⟩, ⟨true, b, off, 8, false, false, MemberRepr m b off l, touchKindAt m b off .ptr l⟩])) m₂ := by
-  intro V rv hM hE _ _ hsl
+  intro V rv hM hE _ hsl
   obtain ⟨kv₁, kv₂, rfl, hk₁, hk₂⟩ := hE.op2_l
   obtain ⟨pv, rfl, hp⟩ := hk₁.loc_l
   obtain ⟨vv, rfl, hv⟩ := hk₂.val_l' (fun _ e => by cases e)
@@ -1507,13 +1542,13 @@ theorem RedSim.ptrCompound {l i} {sz : Nat} {sub ty p n f₁ f₂ m al b off m�
   · rw [e₁, e₂]; exact h₇
   · rw [e₁, e₂]; exact .val _ (.inr ⟨_, _, rfl, rfl, hq'⟩)
 
-theorem RedProg.ptrCompound {l i} {sz : Nat} {sub ty p n f₁ f₂ m al b off m₁ q q' m₂}
+theorem RedProgV.ptrCompound {l i} {sz : Nat} {sub ty p n f₁ f₂ m al b off m₁ q q' m₂}
     (h₁ : l.ty.quals.volatile = false) (h₂ : accessOf X.L.target (X.L.enums X.act.unit) l.ty = some (.ptr, al))
     (h₃ : CompoundNoConflict f₁ ⟨false, b, off, 8, false, false, MemberRepr m b off l, touchKindAt m b off .ptr l⟩ f₂)
     (h₄ : m.LoadV .ptr al p b off m₁ (.ptr q)) (h₅ : m₁.PtrAdd (m₁.norm q) ((if sub then -n else n) * sz) q')
     (h₆ : (m₁.commitAdd q ((if sub then -n else n) * sz)).Store .ptr al p (.ptr q') b off m₂)
     (h₇ : ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, 8, false, false, MemberRepr m b off l, touchKindAt m b off .ptr l⟩) :
-    RedProg K X (.op (.ptrCompoundAssign l i sz sub) ty [.loc p f₁, .val (.int n) f₂]) m := by
+    RedProgV K X (.op (.ptrCompoundAssign l i sz sub) ty [.loc p f₁, .val (.int n) f₂]) m := by
   intro M r₀ hM hE _
   obtain ⟨k₁, k₂, rfl, hk₁, hk₂⟩ := hE.op2_r
   obtain ⟨u, rfl, hu⟩ := hk₁.loc_r
@@ -1522,16 +1557,25 @@ theorem RedProg.ptrCompound {l i} {sz : Nat} {sub ty p n f₁ f₂ m al b off m�
   obtain ⟨M₁, qr, q'r, M₂, hl, ha, hs⟩ := hM.ptrRMW' (plIff K) hu h₄ h₅ h₆
   have e₁ := hM.memberRepr_eq b off l
   have e₂ := hM.touchKindAt_eq b off .ptr l
-  exact ⟨_, _, .ptrCompound h₁ h₂ (by rw [← e₁, ← e₂]; exact h₃) hl ha hs (by rw [← e₁, ← e₂]; exact h₇)⟩
+  exact ⟨_, _, _, .ptrCompound h₁ h₂ (by rw [← e₁, ← e₂]; exact h₃) hl ha hs (by rw [← e₁, ← e₂]; exact h₇)⟩
 
-theorem RedSim.ptrIncDec {pre inc l sz ty p fp m al b off m₁ q q' m₂}
+theorem RedProg.ptrCompound {l i} {sz : Nat} {sub ty p n f₁ f₂ m al b off m₁ q q' m₂}
+    (h₁ : l.ty.quals.volatile = false) (h₂ : accessOf X.L.target (X.L.enums X.act.unit) l.ty = some (.ptr, al))
+    (h₃ : CompoundNoConflict f₁ ⟨false, b, off, 8, false, false, MemberRepr m b off l, touchKindAt m b off .ptr l⟩ f₂)
+    (h₄ : m.LoadV .ptr al p b off m₁ (.ptr q)) (h₅ : m₁.PtrAdd (m₁.norm q) ((if sub then -n else n) * sz) q')
+    (h₆ : (m₁.commitAdd q ((if sub then -n else n) * sz)).Store .ptr al p (.ptr q') b off m₂)
+    (h₇ : ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, 8, false, false, MemberRepr m b off l, touchKindAt m b off .ptr l⟩) :
+    RedProg K X (.op (.ptrCompoundAssign l i sz sub) ty [.loc p f₁, .val (.int n) f₂]) m :=
+  (RedProgV.ptrCompound h₁ h₂ h₃ h₄ h₅ h₆ h₇).prog
+
+theorem RedSimC.ptrIncDec {pre inc l sz ty p fp m al b off m₁ q q' m₂}
     (h₁ : l.ty.quals.volatile = false) (h₂ : accessOf X.L.target (X.L.enums X.act.unit) l.ty = some (.ptr, al))
     (h₃ : m.LoadV .ptr al p b off m₁ (.ptr q)) (h₄ : m₁.PtrAdd (m₁.norm q) ((if inc then 1 else -1) * sz) q')
     (h₅ : (m₁.commitAdd q ((if inc then 1 else -1) * sz)).Store .ptr al p (.ptr q') b off m₂)
     (h₆ : ¬ WriteClash fp ⟨true, b, off, 8, false, false, MemberRepr m b off l, touchKindAt m b off .ptr l⟩) :
-    RedSim K X (.op (.ptrIncDec pre inc l sz) ty [.loc p fp]) m
+    RedSimC K X (.op (.ptrIncDec pre inc l sz) ty [.loc p fp]) m
       (.val (.ptr (if pre then q' else q)) (fp ++ [⟨false, b, off, 8, false, false, MemberRepr m b off l, touchKindAt m b off .ptr l⟩, ⟨true, b, off, 8, false, false, MemberRepr m b off l, touchKindAt m b off .ptr l⟩])) m₂ := by
-  intro V rv hM hE _ _ hsl
+  intro V rv hM hE _ hsl
   obtain ⟨kv, rfl, hk⟩ := hE.op1_l
   obtain ⟨pv, rfl, hp⟩ := hk.loc_l
   obtain ⟨rv₀, V₀, hr₀⟩ := hsl (by
@@ -1564,6 +1608,1232 @@ theorem RedProg.ptrIncDec {pre inc l sz ty p fp m al b off m₁ q q' m₂}
   have e₁ := hM.memberRepr_eq b off l
   have e₂ := hM.touchKindAt_eq b off .ptr l
   exact ⟨_, _, .ptrIncDec h₁ h₂ hl ha hs (by rw [← e₁, ← e₂]; exact h₆)⟩
+
+end
+
+/-! ### Shapes kept by related expressions -/
+
+section
+variable {K : List Nat} {X : Ctx}
+
+theorem ERels.nth_l {M : Mem} {ks ksv : List RExpr} (h : ERels K M ks ksv) :
+    ∀ {i : Nat} {k : RExpr}, ks[i]? = some k → ∃ kv, ksv[i]? = some kv ∧ ERel K M k kv := by
+  intro i k hk
+  induction ks generalizing ksv i with
+  | nil => simp at hk
+  | cons e es ih =>
+    cases h with
+    | cons he hs =>
+      cases i with
+      | zero => simp at hk; subst hk; exact ⟨_, rfl, he⟩
+      | succ i => exact ih hs (by simpa using hk)
+
+theorem ERels.nth_r {M : Mem} {ks ksv : List RExpr} (h : ERels K M ks ksv) :
+    ∀ {i : Nat} {kv : RExpr}, ksv[i]? = some kv → ∃ k, ks[i]? = some k ∧ ERel K M k kv := by
+  intro i kv hk
+  induction ks generalizing ksv i with
+  | nil => cases h; simp at hk
+  | cons e es ih =>
+    cases h with
+    | cons he hs =>
+      cases i with
+      | zero => simp at hk; subst hk; exact ⟨_, rfl, he⟩
+      | succ i => exact ih hs (by simpa using hk)
+
+theorem ERels.set_at {M M' : Mem} (hk : PKeep K M M') {ks ksv : List RExpr} (h : ERels K M ks ksv) {k kv : RExpr}
+    (he : ERel K M' k kv) : ∀ i, ERels K M' (ks.set i k) (ksv.set i kv) := by
+  induction ks generalizing ksv with
+  | nil => intro i; cases h; exact .nil
+  | cons e es ih =>
+    cases h with
+    | cons he' hs =>
+      intro i
+      cases i with
+      | zero => exact .cons he (hs.pkeep hk)
+      | succ i => exact .cons (he'.pkeep hk) (ih hs i)
+
+mutual
+theorem ERel.rfragOK_eq {M : Mem} {e ev : RExpr} : ERel K M e ev → rfragOK ev = rfragOK e
+  | .src _ => rfl
+  | .val _ _ => by simp [rfragOK]
+  | .loc _ _ => by simp [rfragOK]
+  | .held _ _ => by simp [rfragOK]
+  | .op _ _ hs => by simp only [rfragOK, ERels.rfragList_eq hs]
+  | .seqd _ _ _ h => by simp only [rfragOK, ERel.rfragOK_eq h]
+  | .hole _ => by simp [rfragOK]
+  | .pend _ h => by simp only [rfragOK, ERel.rfragOK_eq h]
+
+theorem ERels.rfragList_eq {M : Mem} {es esv : List RExpr} : ERels K M es esv → rfragList esv = rfragList es
+  | .nil => rfl
+  | .cons h hs => by simp only [rfragList, ERel.rfragOK_eq h, ERels.rfragList_eq hs]
+end
+
+theorem rfragList_getA : ∀ {ks : List RExpr} {i : Nat} {k : RExpr}, rfragList ks = true → ks[i]? = some k →
+    rfragOK k = true
+  | [], _, _, _, e => by simp at e
+  | _ :: _, 0, _, h, e => by
+    simp only [rfragList, Bool.and_eq_true] at h; simp at e; subst e; exact h.1
+  | _ :: _, _ + 1, _, h, e => by
+    simp only [rfragList, Bool.and_eq_true] at h; exact rfragList_getA h.2 (by simpa using e)
+
+/-- An evaluation position of an expression of the fragment is of the fragment. -/
+theorem rfragOK_plug {e r r' e' : RExpr} (hp : Plug e r r' e') (h : rfragOK e = true) : rfragOK r = true := by
+  induction hp with
+  | here => exact h
+  | kid hi _ ih =>
+    simp only [rfragOK, Bool.and_eq_true] at h; exact ih (rfragList_getA h.2 hi)
+  | seqd _ ih => simp only [rfragOK, Bool.and_eq_true] at h; exact ih h.2
+  | pend _ ih => simp only [rfragOK] at h; exact ih h
+
+/-- **No call is ready in the fragment**: it has no call nor builtin. -/
+theorem not_callReadyIn {r : RExpr} (h : rfragOK r = true) : ¬ CallReadyIn r := by
+  rintro (⟨f, args, fty, gen, ty, kids, x, e', hp, -⟩ | ⟨b, args, nm, fe, ty, kids, x, e', -, hp, -⟩)
+  · have := rfragOK_plug hp h; simp [rfragOK, NodeOK', NodeOK] at this
+  · have := rfragOK_plug hp h; simp [rfragOK, NodeOK', NodeOK] at this
+
+end
+
+/-! ### Pending stores -/
+
+section
+variable {K : List Nat} {X : Ctx}
+
+theorem RedSim.pendFire {st e m blk} (h₁ : m.blocks st.blk = some blk) (h₂ : blk.alive) :
+    RedSim K X (.pend st e) m e (m.update st.blk (Mem.setBytes blk st.off st.bytes)) := by
+  intro V rv hM hE _ _ _
+  cases hE with
+  | pend hs he =>
+    obtain ⟨e₁, e₂, -, hsb⟩ := hs
+    obtain ⟨cs, hvb, hcs, hw⟩ := hM.blocks_some h₁
+    have hk : MemKeep m (m.update st.blk (Mem.setBytes blk st.off st.bytes)) :=
+      MemKeep.update h₁ rfl (fun _ => rfl) id (fun a o => ⟨a, o⟩)
+    refine ⟨_, _, .pendFire (blk := { blk with contents := cs }) (by rw [e₁]; exact hvb) h₂, ?_, he.pkeep hk.pkeep, hk.pkeep⟩
+    rw [e₁, e₂]
+    exact hM.update_blk h₁ rfl rfl rfl rfl rfl (BlkRel.setBytes hcs hw hsb)
+
+theorem RedProg.pendFire {st e m blk} (h₁ : m.blocks st.blk = some blk) (h₂ : blk.alive) :
+    RedProg K X (.pend st e) m := by
+  intro M r hM hE _
+  cases hE with
+  | pend hs _ =>
+    obtain ⟨e₁, -, -, -⟩ := hs
+    rw [e₁] at h₁
+    obtain ⟨blk', cs, hb', rfl, -, -⟩ := hM.blocks_some' h₁
+    exact ⟨_, _, .pendFire hb' h₂⟩
+
+theorem RedSim.pendLift {n ty} {kids : List RExpr} {i : Nat} {st k m} (h₁ : liftThrough n = true) (h₂ : kids[i]? = some (.pend st k)) :
+    RedSim K X (.op n ty kids) m (.pend st (.op n ty (kids.set i k))) m := by
+  intro V rv hM hE _ _ _
+  obtain ⟨ksv, rfl, hs⟩ := hE.op_l
+  obtain ⟨kv, hkv, hk⟩ := hs.nth_l h₂
+  cases hk with
+  | pend hp hk' =>
+    exact ⟨_, _, .pendLift h₁ hkv, hM, ERel.pend hp (.op n ty (hs.set_at (PKeep.refl K m) hk' i)), PKeep.refl K m⟩
+
+theorem RedProg.pendLift {n ty} {kids : List RExpr} {i : Nat} {st k m} (h₁ : liftThrough n = true) (h₂ : kids[i]? = some (.pend st k)) :
+    RedProg K X (.op n ty kids) m := by
+  intro M r hM hE _
+  obtain ⟨ks, rfl, hs⟩ := hE.op_r
+  obtain ⟨k', hk', hk⟩ := hs.nth_r h₂
+  cases hk with
+  | pend _ _ => exact ⟨_, _, .pendLift h₁ hk'⟩
+
+theorem RedSim.pendLiftSeqd {n ty fp st e m} (h₁ : liftSeqd n = true) :
+    RedSim K X (.seqd n ty fp (.pend st e)) m (.pend st (.seqd n ty fp e)) m := by
+  intro V rv hM hE _ _ _
+  cases hE with
+  | seqd _ _ _ hk =>
+    cases hk with
+    | pend hp hk' => exact ⟨_, _, .pendLiftSeqd h₁, hM, ERel.pend hp (.seqd n ty fp hk'), PKeep.refl K m⟩
+
+theorem RedProg.pendLiftSeqd {n ty fp st e m} (h₁ : liftSeqd n = true) :
+    RedProg K X (.seqd n ty fp (.pend st e)) m := by
+  intro M r hM hE _
+  cases hE with
+  | seqd _ _ _ hk =>
+    cases hk with
+    | pend _ _ => exact ⟨_, _, .pendLiftSeqd h₁⟩
+
+/-! ### A held read given up: never in the fragment, which has no call -/
+
+theorem RedSim.compoundDrop {n ty k₀ r bs m l} (_h₁ : compoundLhs n = some l) (h₂ : CallReadyIn r) :
+    RedSim K X (.op n ty [k₀, r, .val (.agg bs) []]) m (.op n ty [k₀, r]) m := by
+  intro V rv _ _ hf _ _
+  simp only [rfragOK, rfragList, Bool.and_eq_true] at hf
+  exact absurd h₂ (not_callReadyIn hf.2.2.1)
+
+theorem RedProg.compoundDrop {n ty k₀ r bs m l} (_h₁ : compoundLhs n = some l) (h₂ : CallReadyIn r) :
+    RedProg K X (.op n ty [k₀, r, .val (.agg bs) []]) m := by
+  intro M r₀ _ hE hf
+  have hf' := (ERel.rfragOK_eq hE).trans hf
+  simp only [rfragOK, rfragList, Bool.and_eq_true] at hf'
+  exact absurd h₂ (not_callReadyIn hf'.2.2.1)
+
+end
+
+/-! ### Reads that leave the memory as it is (`Red.compoundRead`) -/
+
+section
+variable {K : List Nat} {X : Ctx}
+
+/-- `m'` has every block of `m`, with the same contents. -/
+def CKeep (m m' : Mem) : Prop :=
+  ∀ x blk, m.blocks x = some blk → ∃ blk', m'.blocks x = some blk' ∧ blk'.contents = blk.contents
+
+theorem CKeep.refl (m : Mem) : CKeep m m := fun _ blk h => ⟨blk, h, rfl⟩
+
+theorem CKeep.trans {m₁ m₂ m₃ : Mem} (h₁ : CKeep m₁ m₂) (h₂ : CKeep m₂ m₃) : CKeep m₁ m₃ := by
+  intro x blk h
+  obtain ⟨b₂, h₂', e₂⟩ := h₁ x blk h
+  obtain ⟨b₃, h₃', e₃⟩ := h₂ x b₂ h₂'
+  exact ⟨b₃, h₃', e₃.trans e₂⟩
+
+theorem ckeep_update {m : Mem} {x : BlockId} {blk blk' : Block} (hx : m.blocks x = some blk)
+    (hc : blk'.contents = blk.contents) : CKeep m (m.update x blk') := by
+  intro y B hy
+  by_cases e : y = x
+  · subst e; rw [hx] at hy; cases hy; exact ⟨blk', by simp [Mem.update], hc⟩
+  · exact ⟨B, by simp [Mem.update, e, hy], rfl⟩
+
+theorem ckeep_of_blocks {m m' : Mem} (h : m'.blocks = m.blocks) : CKeep m m' :=
+  fun _ blk hb => ⟨blk, by rw [h]; exact hb, rfl⟩
+
+theorem ckeep_reveal {m m' : Mem} {b : BlockId} {a : Nat} (h : Reveal m b m' a) : CKeep m m' := by
+  cases h with
+  | known => exact CKeep.refl m
+  | fresh hb _ _ _ => exact ckeep_update hb rfl
+
+theorem ckeep_revealDead {m m' : Mem} {q : Ptr} (h : RevealDead m q m') : CKeep m m' := by
+  cases h with
+  | known => exact CKeep.refl m
+  | fresh hb _ _ _ => exact ckeep_update hb rfl
+  | none => exact CKeep.refl m
+  | other => exact CKeep.refl m
+
+theorem ckeep_expose {m m' : Mem} {b : BlockId} {a : Nat} (h : Expose m b m' a) : CKeep m m' := by
+  cases h with
+  | mk hr hb => exact (ckeep_reveal hr).trans (ckeep_update hb rfl)
+
+theorem ckeep_ptrToInt {m m' : Mem} {q : Ptr} {v : BitVec 64} (h : PtrToInt m q m' v) : CKeep m m' := by
+  cases h with
+  | blk _ _ he => exact ckeep_expose he
+  | addr => exact CKeep.refl m
+  | amb he => exact ckeep_expose he
+
+theorem ckeep_revealPtr {m m' : Mem} {q : Ptr} (h : RevealPtr m q m') : CKeep m m' := by
+  cases h with
+  | blk hr => exact ckeep_reveal hr
+  | addr => exact CKeep.refl m
+  | amb hr => exact ckeep_reveal hr
+
+theorem ckeep_exposeFrags {m m' : Mem} {bs : List AByte} (h : ExposeFrags m bs m') : CKeep m m' := by
+  induction h with
+  | nil => exact CKeep.refl _
+  | fragLive _ hp _ ih => exact (ckeep_ptrToInt hp).trans ih
+  | fragDead _ hd _ ih => exact (ckeep_revealDead hd).trans ih
+  | other _ _ ih => exact ih
+
+theorem ckeep_revealFrags {m m' : Mem} {bs : List AByte} (h : RevealFrags m bs m') : CKeep m m' := by
+  induction h with
+  | nil => exact CKeep.refl _
+  | fragLive _ hp _ ih => exact (ckeep_revealPtr hp).trans ih
+  | fragDead _ hd _ ih => exact (ckeep_revealDead hd).trans ih
+  | other _ _ ih => exact ih
+
+theorem ckeep_decode {m m' : Mem} {c : Chunk} {bs : List AByte} {v : Val} (h : Decode m c bs m' v) : CKeep m m' := by
+  cases h with
+  | ptrWhole => exact CKeep.refl m
+  | ptrInts _ hr => exact (ckeep_revealFrags hr).trans (ckeep_of_blocks rfl)
+  | int he => exact ckeep_exposeFrags he
+  | bool he => exact ckeep_exposeFrags he
+  | flt he => exact ckeep_exposeFrags he
+  | cplx he => exact ckeep_exposeFrags he
+  | indet _ _ he => exact ckeep_exposeFrags he
+  | ptrIndet _ hr => exact ckeep_revealFrags hr
+  | fnWhole => exact CKeep.refl m
+  | fnInts _ hr => exact ckeep_revealFrags hr
+  | fnIndet _ hr => exact ckeep_revealFrags hr
+
+theorem ckeep_load {m m' : Mem} {c : Chunk} {al : Nat} {p : Ptr} {b off : Nat} {v : Val}
+    (h : Load m c al p b off m' v) : CKeep m m' := by
+  cases h with
+  | mk _ _ hd => exact (ckeep_of_blocks (PtrTo.commit_blocks m p true)).trans (ckeep_decode hd)
+
+/-- Fragment-free bytes read as anything but a pointer: no change of memory, and the same value in any memory. -/
+theorem exposeFrags_nofrag {m m' : Mem} {bs : List AByte} (h : ExposeFrags m bs m')
+    (hn : ∀ o ∈ bs, ∀ p k, o ≠ .frag p k) : m' = m := by
+  induction h with
+  | nil => rfl
+  | fragLive _ _ _ _ => exact absurd rfl (hn _ List.mem_cons_self _ _)
+  | fragDead _ _ _ _ => exact absurd rfl (hn _ List.mem_cons_self _ _)
+  | other _ _ ih => exact ih (fun o ho => hn o (List.mem_cons_of_mem _ ho))
+
+theorem exposeFrags_self (m : Mem) : ∀ (bs : List AByte), (∀ o ∈ bs, ∀ p k, o ≠ .frag p k) → ExposeFrags m bs m
+  | [], _ => .nil
+  | o :: bs, hn => .other (fun p i e => hn o List.mem_cons_self p i e)
+      (exposeFrags_self m bs (fun o' ho => hn o' (List.mem_cons_of_mem _ ho)))
+
+theorem intByte_nofrag {o : AByte} (hn : ∀ p k, o ≠ .frag p k) (m m' : Mem) : intByte m o = intByte m' o := by
+  cases o with
+  | frag p k => exact absurd rfl (hn p k)
+  | _ => rfl
+
+theorem intBytes_nofrag (m m' : Mem) : ∀ {bs : List AByte}, (∀ o ∈ bs, ∀ p k, o ≠ .frag p k) →
+    intBytes m bs = intBytes m' bs
+  | [], _ => rfl
+  | o :: bs, hn => by
+    have ih := intBytes_nofrag m m' (bs := bs) (fun o' ho => hn o' (List.mem_cons_of_mem _ ho))
+    simp only [intBytes, List.mapM_cons] at ih ⊢
+    rw [intByte_nofrag (hn o List.mem_cons_self) m m', ih]
+
+theorem intAByte_nofrag (m m' : Mem) {bs : List AByte} (hn : ∀ o ∈ bs, ∀ p k, o ≠ .frag p k) :
+    bs.map m.intAByte = bs.map m'.intAByte := by
+  apply List.map_congr_left
+  intro o ho
+  simp only [intAByte, intByte_nofrag (hn o ho) m m']
+
+theorem decode_nofrag {m m₁ : Mem} {c : Chunk} {bs : List AByte} {v : Val} (hd : Decode m c bs m₁ v)
+    (h₁ : c ≠ .ptr) (h₂ : c ≠ .fnPtr) (hn : ∀ o ∈ bs, ∀ p k, o ≠ .frag p k) :
+    m₁ = m ∧ ∀ n : Mem, Decode n c bs n v := by
+  cases hd with
+  | ptrWhole => exact absurd rfl h₁
+  | ptrInts => exact absurd rfl h₁
+  | int he hi =>
+    obtain rfl := exposeFrags_nofrag he hn
+    exact ⟨rfl, fun n => .int (exposeFrags_self n _ hn) (by rw [intBytes_nofrag n m₁ hn]; exact hi)⟩
+  | bool he hi hv =>
+    obtain rfl := exposeFrags_nofrag he hn
+    exact ⟨rfl, fun n => .bool (exposeFrags_self n _ hn) (by rw [intBytes_nofrag n m₁ hn]; exact hi) hv⟩
+  | flt he hi =>
+    obtain rfl := exposeFrags_nofrag he hn
+    exact ⟨rfl, fun n => .flt (exposeFrags_self n _ hn) (by rw [intBytes_nofrag n m₁ hn]; exact hi)⟩
+  | cplx he hi =>
+    obtain rfl := exposeFrags_nofrag he hn
+    exact ⟨rfl, fun n => .cplx (exposeFrags_self n _ hn) (by rw [intBytes_nofrag n m₁ hn]; exact hi)⟩
+  | indet hc hc' he hi =>
+    obtain rfl := exposeFrags_nofrag he hn
+    refine ⟨rfl, fun n => ?_⟩
+    rw [← intAByte_nofrag n m₁ hn]
+    exact .indet hc hc' (exposeFrags_self n _ hn) (by rw [intBytes_nofrag n m₁ hn]; exact hi)
+  | ptrIndet => exact absurd rfl h₁
+  | fnWhole => exact absurd rfl h₂
+  | fnInts => exact absurd rfl h₂
+  | fnIndet => exact absurd rfl h₂
+
+theorem decode_whole {m m₁ : Mem} {c : Chunk} {bs : List AByte} {v : Val} {q : Ptr} (hd : Decode m c bs m₁ v)
+    (hc : c = .ptr ∨ c = .fnPtr) (hw : wholePtr bs = some q) : m₁ = m ∧ v = .ptr q := by
+  cases hd with
+  | ptrWhole h => rw [hw] at h; cases h; exact ⟨rfl, rfl⟩
+  | fnWhole h => rw [hw] at h; cases h; exact ⟨rfl, rfl⟩
+  | ptrInts h => rw [hw] at h; cases h
+  | ptrIndet h => rw [hw] at h; cases h
+  | fnInts h => rw [hw] at h; cases h
+  | fnIndet h => rw [hw] at h; cases h
+  | int => simp at hc
+  | bool => simp at hc
+  | flt => simp at hc
+  | cplx => simp at hc
+  | indet h₁ h₂ => rcases hc with rfl | rfl <;> contradiction
+
+/-- **A commitment that changes nothing changes nothing in the view.** -/
+theorem MRel.commit_fix {M V : Mem} (h : MRel K M V) {p pv : Ptr} (hp : PRel K M p pv) (e : M.commit p true = M) :
+    V.commit pv true = V := by
+  rcases hp with ⟨rfl, hnk⟩ | ⟨b₁, b₂, i, s, rfl, -, -, rfl⟩
+  · cases p with
+    | amb b₁ b₂ i s =>
+      have hk : ¬ InK M K i := hnk _ _ _ _ rfl
+      have hc : M.choiceOf i ≠ none := by
+        intro hn
+        simp only [Mem.commit, hn, ite_true] at e
+        have e' := congrArg (fun m : Mem => m.ambChoice (M.ambRep i)) e
+        simp only [ite_true] at e'
+        rw [show M.ambChoice (M.ambRep i) = M.choiceOf i from rfl, hn] at e'
+        cases e'
+      show (if V.choiceOf i = none then _ else V) = V
+      rw [h.choice i hk, ite_eq_right hc]
+    | _ => rfl
+  · rfl
+
+theorem bytes_nofrag_eq {M : Mem} {blk : Block} {cs : Nat → AByte} (hcs : ∀ j, ByteRel K M (blk.contents j) (cs j))
+    {off n : Nat} (hn : ∀ o ∈ getBytes blk off n, ∀ p k, o ≠ .frag p k) :
+    getBytes { blk with contents := cs } off n = getBytes blk off n := by
+  simp only [getBytes]
+  apply List.map_congr_left
+  intro i hi
+  have hm : blk.contents (off + i) ∈ getBytes blk off n := List.mem_map.2 ⟨i, hi, rfl⟩
+  rcases hcs (off + i) with ⟨e, -⟩ | ⟨p, pv, k, e₁, -, -⟩
+  · exact e.symm
+  · exact absurd e₁ (hn _ hm p k)
+
+/-- A `Load` that leaves the memory as it is, of bytes held as they are
+(`heldBytes`: a pointer copied whole, or none a fragment), is one in the
+view that leaves it as it is. -/
+theorem MRel.load_fix (hpl : PlIff K) {M V : Mem} (h : MRel K M V) {p pv : Ptr} (hp : PRel K M p pv)
+    {c : Chunk} {al b off : Nat} {M₁ : Mem} {x : Val} {blk : Block}
+    (hL : Load M c al p b off M₁ x) (e : M₁ = M) (hb : M.blocks b = some blk)
+    (hd : c = .ptr ∨ c = .fnPtr → ∃ q, wholePtr (getBytes blk off c.size) = some q)
+    (hn : c ≠ .ptr → c ≠ .fnPtr → ∀ o ∈ getBytes blk off c.size, ∀ p k, o ≠ .frag p k) :
+    ∃ xv, Load V c al pv b off V xv ∧ (xv = x ∨ ∃ q qv, x = .ptr q ∧ xv = .ptr qv) := by
+  cases hL with
+  | mk hr hb' hdec =>
+    rw [hb] at hb'; cases hb'
+    have hr' := h.resolve0 (hpl _ _ h) hp hr
+    obtain ⟨cs, hvb, hcs, hw⟩ := h.blocks_some hb
+    by_cases hc : c = .ptr ∨ c = .fnPtr
+    · obtain ⟨q, hq⟩ := hd hc
+      obtain ⟨e₁, rfl⟩ := decode_whole hdec hc hq
+      have hfix := h.commit_fix hp (e₁.symm.trans e)
+      have hq8 : wholePtr (getBytes blk off 8) = some q := by
+        rcases hc with rfl | rfl <;> exact hq
+      obtain ⟨qv, hqv⟩ : ∃ qv, wholePtr (getBytes { blk with contents := cs } off 8) = some qv := by
+        rcases hw off with ⟨h₁, -⟩ | ⟨q', qv, -, h₂, -⟩
+        · rw [hq8] at h₁; cases h₁
+        · exact ⟨qv, h₂⟩
+      rcases hc with rfl | rfl
+      · exact ⟨_, .mk (m' := V) hr' hvb (by rw [hfix]; exact .ptrWhole hqv), .inr ⟨_, _, rfl, rfl⟩⟩
+      · exact ⟨_, .mk (m' := V) hr' hvb (by rw [hfix]; exact .fnWhole hqv), .inr ⟨_, _, rfl, rfl⟩⟩
+    · have h₁ : c ≠ .ptr := fun e' => hc (.inl e')
+      have h₂ : c ≠ .fnPtr := fun e' => hc (.inr e')
+      obtain ⟨e₁, hall⟩ := decode_nofrag hdec h₁ h₂ (hn h₁ h₂)
+      have hfix := h.commit_fix hp (e₁.symm.trans e)
+      refine ⟨x, .mk (m' := V) hr' hvb ?_, .inl rfl⟩
+      rw [hfix, bytes_nofrag_eq hcs (hn h₁ h₂)]
+      exact hall V
+
+theorem LoadV.not_pick_fix {M M₁ : Mem} {c : Chunk} {al : Nat} {p : Ptr} {b off : Nat} {x : Val}
+    {xs : List (BitVec 8)} {m₀ : Mem} (hpk : PickAt M b off xs m₀) (hL : Load m₀ c al p b off M₁ x)
+    (e : M₁ = M) : False := by
+  cases hpk with
+  | @mk blk hb _ _ hu =>
+    obtain ⟨i, hi, hu⟩ := hu
+    obtain ⟨B, hB, hBc⟩ := ckeep_load hL b (setBytes blk off (fillUndef (getBytes blk off xs.length) xs)) (by simp [Mem.update])
+    subst e
+    rw [hb] at hB; cases hB
+    rw [setBytes_fill] at hBc
+    have e' := congrFun hBc (off + i)
+    simp only [fillAt] at e'
+    rw [ite_eq_left ⟨by omega, by omega, hu⟩] at e'
+    rw [hu] at e'
+    cases e'
+
+/-- **A scalar read that leaves the memory as it is, in the view**
+(`Red.compoundRead`'s `m₁ = m`). -/
+theorem MRel.loadV_fix (hpl : PlIff K) {M V : Mem} (h : MRel K M V) {p pv : Ptr} (hp : PRel K M p pv)
+    {c : Chunk} {al b off : Nat} {M₁ : Mem} {x : Val} {blk : Block}
+    (hl : M.LoadV c al p b off M₁ x) (e : M₁ = M) (hb : M.blocks b = some blk)
+    (hd : c = .ptr ∨ c = .fnPtr → ∃ q, wholePtr (getBytes blk off c.size) = some q)
+    (hn : c ≠ .ptr → c ≠ .fnPtr → ∀ o ∈ getBytes blk off c.size, ∀ p k, o ≠ .frag p k) :
+    ∃ xv, V.LoadV c al pv b off V xv := by
+  obtain ⟨cs, hvb, hcs, -⟩ := h.blocks_some hb
+  cases hl with
+  | char hc =>
+    cases hc with
+    | load hL hv =>
+      obtain ⟨xv, hL', hx⟩ := h.load_fix hpl hp hL e hb hd hn
+      refine ⟨xv, .char (.load hL' ?_)⟩
+      rcases hx with rfl | ⟨q, qv, -, rfl⟩
+      · exact hv
+      · simp
+    | regLike hL hb' hrl =>
+      rw [hb] at hb'; cases hb'
+      obtain ⟨xv, hL', hx⟩ := h.load_fix hpl hp hL e hb hd hn
+      rcases hx with rfl | ⟨q, qv, h₁, -⟩
+      · exact ⟨_, .char (.regLike hL' hvb hrl)⟩
+      · cases h₁
+    | undef hL hb' hu =>
+      rw [hb] at hb'; cases hb'
+      obtain ⟨xv, hL', hx⟩ := h.load_fix hpl hp hL e hb hd hn
+      rcases hx with rfl | ⟨q, qv, h₁, -⟩
+      · exact ⟨_, .char (.undef hL' hvb (fun h' => hu ((ByteRel.undef_iff (hcs off)).2 h')))⟩
+      · cases h₁
+    | pick _ hb' _ hu =>
+      rename_i blk₀ m' x₀
+      exfalso
+      have e' := congrArg (fun m : Mem => m.blocks b) e
+      simp only [Mem.update, ite_true, hb'] at e'
+      have := congrArg (fun B : Block => B.contents off) (Option.some.inj e')
+      rw [setBytes_contents_in (Nat.le_refl _) (by simp), hu] at this
+      simp at this
+  | wide _ _ _ hpk hL => exact (LoadV.not_pick_fix hpk hL e).elim
+  | other hc hL hw =>
+    obtain ⟨xv, hL', hx⟩ := h.load_fix hpl hp hL e hb hd hn
+    refine ⟨xv, .other hc hL' fun hwd hind => ?_⟩
+    rcases hx with rfl | ⟨q, qv, -, rfl⟩
+    · obtain ⟨blk', hb', hr⟩ := hw hwd hind
+      rw [hb] at hb'; cases hb'
+      refine ⟨_, hvb, ?_⟩
+      rcases hr with hr | hr
+      · exact .inl hr
+      · exact .inr fun i hi h' => hr i hi ((ByteRel.undef_iff (hcs _)).2 h')
+    · simp [Val.Indet] at hind
+
+/-- **Related operands of the fragment are both evaluated or neither.** -/
+theorem ERel.done_none {M : Mem} {e ev : RExpr} (h : ERel K M e ev) (hd : e.done = none) : ev.done = none := by
+  cases h <;> simp_all [RExpr.done]
+
+theorem earlyOk_op_frag {n : ExprNode} (hn : NodeOK n = true) (c : Bool) (ty : QualType) (ks : List RExpr) :
+    RExpr.earlyOk c (.op n ty ks) = ((liftThrough n || liftSeqd n && seqRestEarlyOk c n) && earlyOkList c ks) := by
+  cases n <;> (try simp [NodeOK] at hn) <;> simp [RExpr.earlyOk, vmKids, vmStride, liftThrough, liftSeqd]
+
+mutual
+/-- **Related expressions of the fragment are alike for `RExpr.earlyOk`.** -/
+theorem ERel.earlyOk_eq {M : Mem} (c : Bool) {e ev : RExpr} : ERel K M e ev → rfragOK e = true →
+    ev.earlyOk c = e.earlyOk c
+  | .src _, _ => rfl
+  | .val _ _, _ => by simp [RExpr.earlyOk]
+  | .loc _ _, _ => by simp [RExpr.earlyOk]
+  | .held _ _, _ => by simp [RExpr.earlyOk]
+  | .op n ty hs, hf => by
+    simp only [rfragOK, Bool.and_eq_true, NodeOK'] at hf
+    rw [earlyOk_op_frag hf.1.1, earlyOk_op_frag hf.1.1, ERels.earlyOkList_eq c hs hf.2]
+  | .seqd _ _ _ h, hf => by
+    simp only [rfragOK, Bool.and_eq_true] at hf
+    simp only [RExpr.earlyOk]; exact ERel.earlyOk_eq c h hf.2
+  | .hole _, _ => rfl
+  | .pend _ h, hf => by
+    simp only [rfragOK] at hf
+    simp only [RExpr.earlyOk]; exact ERel.earlyOk_eq c h hf
+
+theorem ERels.earlyOkList_eq {M : Mem} (c : Bool) {es esv : List RExpr} : ERels K M es esv → rfragList es = true →
+    earlyOkList c esv = earlyOkList c es
+  | .nil, _ => rfl
+  | .cons h hs, hf => by
+    simp only [rfragList, Bool.and_eq_true] at hf
+    simp only [earlyOkList, ERel.earlyOk_eq c h hf.1, ERels.earlyOkList_eq c hs hf.2]
+end
+
+/-- The bytes a compound assignment holds, real against the view's. -/
+theorem heldBytes_rel {M : Mem} {blk : Block} {cs : Nat → AByte} (hcs : ∀ j, ByteRel K M (blk.contents j) (cs j))
+    (hw : ∀ o, WholeRel K M (getBytes blk o 8) (getBytes { blk with contents := cs } o 8))
+    {c : Chunk} {off : Nat} {bs : List AByte} (hh : heldBytes c (getBytes blk off c.size) = some bs)
+    (hn : c ≠ .ptr → c ≠ .fnPtr → ∀ o ∈ getBytes blk off c.size, ∀ p k, o ≠ .frag p k) :
+    ∃ bsv, heldBytes c (getBytes { blk with contents := cs } off c.size) = some bsv ∧ StoreBytes K M bs bsv := by
+  by_cases hc : c = .ptr ∨ c = .fnPtr
+  · have hq : ∃ q, wholePtr (getBytes blk off 8) = some q ∧ bs = getBytes blk off 8 := by
+      rcases hc with rfl | rfl <;>
+      · simp only [heldBytes, Option.map_eq_some_iff] at hh
+        obtain ⟨q, hq, rfl⟩ := hh
+        exact ⟨q, hq, rfl⟩
+    obtain ⟨q, hq, rfl⟩ := hq
+    rcases hw off with ⟨h₁, -⟩ | ⟨q', qv, h₁, h₂, hpq⟩
+    · rw [hq] at h₁; cases h₁
+    rw [hq] at h₁; cases h₁
+    refine ⟨getBytes { blk with contents := cs } off 8, ?_, .inr ⟨q, qv, hpq, wholePtr_some hq, wholePtr_some h₂⟩⟩
+    rcases hc with rfl | rfl <;> simp [heldBytes, Chunk.size, h₂]
+  · have h₁ : c ≠ .ptr := fun e' => hc (.inl e')
+    have h₂ : c ≠ .fnPtr := fun e' => hc (.inr e')
+    rw [bytes_nofrag_eq hcs (hn h₁ h₂)]
+    refine ⟨bs, hh, .inl ⟨rfl, ?_⟩⟩
+    have : heldBytes c (getBytes blk off c.size) = some (getBytes blk off c.size) := by
+      cases c <;> first | rfl | exact absurd rfl h₁ | exact absurd rfl h₂
+    rw [this] at hh; cases hh
+    exact hn h₁ h₂
+
+/-- `Red.compoundRead`, real to view. `hnofrag`: the bytes read as
+anything but a pointer are none a pointer's fragment (a pointer chunk
+holds only a pointer copied whole, `heldBytes`). -/
+theorem RedSim.compoundRead {n ty p f₁ r m l c al b off m₁ x blk bs} (h₁ : compoundLhs n = some l)
+    (h₂ : l.ty.quals.volatile = false) (h₃ : accessOf X.L.target (X.L.enums X.act.unit) l.ty = some (c, al))
+    (h₄ : r.done = none) (h₅ : r.earlyOk true = true) (_h₆ : ¬ CallReadyIn r) (h₇ : m.LoadV c al p b off m₁ x)
+    (h₈ : m₁ = m) (h₉ : m.blocks b = some blk) (h₁₀ : heldBytes c (Mem.getBytes blk off c.size) = some bs)
+    (hnofrag : c ≠ .ptr → c ≠ .fnPtr → ∀ o ∈ Mem.getBytes blk off c.size, ∀ p k, o ≠ .frag p k) :
+    RedSim K X (.op n ty [.loc p f₁, r]) m (.op n ty [.loc p f₁, r, .val (.agg bs) []]) m := by
+  intro V rv hM hE hf _ _
+  obtain ⟨kv₁, kv₂, rfl, hk₁, hk₂⟩ := hE.op2_l
+  obtain ⟨pv, rfl, hp⟩ := hk₁.loc_l
+  have hfr : rfragOK r = true := by
+    simp only [rfragOK, rfragList, Bool.and_eq_true] at hf; exact hf.2.2.1
+  obtain ⟨cs, hvb, hcs, hw⟩ := hM.blocks_some h₉
+  have hd : c = .ptr ∨ c = .fnPtr → ∃ q, wholePtr (getBytes blk off c.size) = some q := by
+    intro hc
+    rcases hc with rfl | rfl <;>
+    · simp only [heldBytes, Option.map_eq_some_iff] at h₁₀
+      obtain ⟨q, hq, -⟩ := h₁₀
+      exact ⟨q, hq⟩
+  obtain ⟨xv, hl'⟩ := hM.loadV_fix (plIff K) hp h₇ h₈ h₉ hd hnofrag
+  obtain ⟨bsv, hbv, hsb⟩ := heldBytes_rel hcs hw h₁₀ hnofrag
+  refine ⟨_, _, .compoundRead h₁ h₂ h₃ (hk₂.done_none h₄) (by rw [hk₂.earlyOk_eq true hfr]; exact h₅)
+    (not_callReadyIn (by rw [hk₂.rfragOK_eq]; exact hfr)) hl' rfl hvb hbv, hM,
+    .op n ty (.cons (.loc f₁ hp) (.cons hk₂ (.cons (.held [] hsb) .nil))), PKeep.refl K m⟩
+
+end
+
+/-! ### A compound assignment with its read held -/
+
+section
+variable {K : List Nat} {X : Ctx}
+
+theorem arithFltOf_int {T : Target} {k : ArithKind} (hk : IntArith k = true) : arithFltOf T k = none := by
+  cases k <;> simp_all [IntArith, arithFltOf]
+
+/-- The step of a compound assignment of the fragment with its operands evaluated, real to view. -/
+theorem simC_compound2 {n ty p f₁ y f₂ m v fp m' l} (hl : compoundLhs n = some l) (hn : NodeOK n = true)
+    (h : Red X (.op n ty [.loc p f₁, .val y f₂]) m (.val v fp) m') :
+    RedSimC K X (.op n ty [.loc p f₁, .val y f₂]) m (.val v fp) m' := by
+  cases n <;> simp [compoundLhs] at hl <;> simp [NodeOK] at hn
+  · cases h with
+    | compound h₁ h₂ h₃ h₄ h₅ h₆ h₇ h₈ h₉ h₁₀ => exact RedSimC.compound h₁ h₂ h₃ h₄ h₅ h₆ h₇ h₈ h₉ h₁₀
+    | fcompound _ _ _ _ _ h₆ => rw [arithFltOf_int (by simp_all)] at h₆; cases h₆
+  · cases h with
+    | ptrCompound h₁ h₂ h₃ h₄ h₅ h₆ h₇ => exact RedSimC.ptrCompound h₁ h₂ h₃ h₄ h₅ h₆ h₇
+
+end
+
+
+section
+variable {K : List Nat} {X : Ctx}
+
+theorem progV_compound2 {n ty p f₁ y f₂ m v fp m' l} (hl : compoundLhs n = some l) (hn : NodeOK n = true)
+    (h : Red X (.op n ty [.loc p f₁, .val y f₂]) m (.val v fp) m') :
+    RedProgV K X (.op n ty [.loc p f₁, .val y f₂]) m := by
+  cases n <;> simp [compoundLhs] at hl <;> simp [NodeOK] at hn
+  · cases h with
+    | compound h₁ h₂ h₃ h₄ h₅ h₆ h₇ h₈ h₉ h₁₀ => exact RedProgV.compound h₁ h₂ h₃ h₄ h₅ h₆ h₇ h₈ h₉ h₁₀
+    | fcompound _ _ _ _ _ h₆ => rw [arithFltOf_int (by simp_all)] at h₆; cases h₆
+  · cases h with
+    | ptrCompound h₁ h₂ h₃ h₄ h₅ h₆ h₇ => exact RedProgV.ptrCompound h₁ h₂ h₃ h₄ h₅ h₆ h₇
+
+/-- What any step of a compound assignment with its read held makes first: the step
+under the held read (`Red.compoundHeld`, or its store deferred). -/
+theorem no_pend_held {p : Ptr} {y : Val} {bs : List AByte} {f₁ f₂ : Footprint} {i : Nat} {st : PendStore} {k : RExpr} :
+    ([.loc p f₁, .val y f₂, .val (.agg bs) []] : List RExpr)[i]? ≠ some (.pend st k) := by
+  rcases i with _ | _ | _ | i <;> simp
+
+theorem view_held {n ty pv f₁ yv f₂ bsv V r₀ V₀} (hn : NodeOK n = true)
+    (hr : Red X (.op n ty [.loc pv f₁, .val yv f₂, .val (.agg bsv) []]) V r₀ V₀) :
+    ∃ l c al b off blkv r₁ V₁, compoundLhs n = some l ∧ accessOf X.L.target (X.L.enums X.act.unit) l.ty = some (c, al) ∧
+      V.Resolve (V.norm pv) c.size al b off ∧ V.blocks b = some blkv ∧
+      Red X (.op n ty [.loc pv f₁, .val yv f₂]) (V.update b (Mem.setBytes blkv off bsv)) r₁ V₁ := by
+  cases hr with
+  | compoundHeld h₁ h₂ h₃ h₄ h₅ => exact ⟨_, _, _, _, _, _, _, _, h₁, h₂, h₃, h₄, h₅⟩
+  | defer _ _ hr' =>
+    cases hr' with
+    | compoundHeld h₁ h₂ h₃ h₄ h₅ => exact ⟨_, _, _, _, _, _, _, _, h₁, h₂, h₃, h₄, h₅⟩
+  | pendLift _ hk => exact (no_pend_held hk).elim
+  | compoundDrop _ hc => exact absurd hc (not_callReadyIn (by simp [rfragOK]))
+  | vmCompoundStrideHeld => simp [NodeOK] at hn
+
+end
+
+
+section
+variable {K : List Nat} {X : Ctx}
+
+theorem RedSimC.compoundHeld {n ty p f₁ y f₂ bs m l c al b off blk v fp m'} (h₁ : compoundLhs n = some l)
+    (h₂ : accessOf X.L.target (X.L.enums X.act.unit) l.ty = some (c, al)) (h₃ : m.Resolve (m.norm p) c.size al b off)
+    (h₄ : m.blocks b = some blk)
+    (h₅ : Red X (.op n ty [.loc p f₁, .val y f₂]) (m.update b (Mem.setBytes blk off bs)) (.val v fp) m') :
+    RedSimC K X (.op n ty [.loc p f₁, .val y f₂, .val (.agg bs) []]) m (.val v fp) m' := by
+  intro V rv hM hE hf hsl
+  obtain ⟨ksv, rfl, hs⟩ := hE.op_l
+  obtain ⟨k₁, ksv, rfl, hk₁, hs⟩ := hs.cons_l
+  obtain ⟨k₂, ksv, rfl, hk₂, hs⟩ := hs.cons_l
+  obtain ⟨k₃, ksv, rfl, hk₃, hs⟩ := hs.cons_l
+  obtain rfl := hs.nil_l
+  obtain ⟨pv, rfl, hp⟩ := hk₁.loc_l
+  obtain ⟨bsv, rfl, hsb⟩ : ∃ bsv, k₃ = .val (.agg bsv) [] ∧ StoreBytes K m bs bsv := by
+    rcases hk₃.val_l with ⟨vv, rfl, hv⟩ | ⟨bs', bsv, e, rfl, hsb⟩
+    · rcases hv with ⟨rfl, hn⟩ | ⟨q, qv, e, -, -⟩
+      · exact ⟨bs, rfl, .inl ⟨rfl, hn.2.2 bs rfl⟩⟩
+      · cases e
+    · cases e; exact ⟨bsv, rfl, hsb⟩
+  obtain ⟨yv, rfl⟩ : ∃ yv, k₂ = .val yv f₂ := by
+    rcases hk₂.val_l with ⟨vv, rfl, -⟩ | ⟨bs', bsv', -, rfl, -⟩ <;> exact ⟨_, rfl⟩
+  have hnode : NodeOK n = true := by
+    simp only [rfragOK, NodeOK', Bool.and_eq_true] at hf; exact hf.1.1
+  have hfs : rfragOK (.op n ty [.loc p f₁, .val y f₂]) = true := by simpa [rfragOK, rfragList] using hf
+  obtain ⟨cs, hvb, hcs, hw⟩ := hM.blocks_some h₄
+  have hr' := hM.resolve0 (plIff K _ _ hM) hp h₃
+  have hkm : MemKeep m (m.update b (Mem.setBytes blk off bs)) :=
+    MemKeep.update h₄ rfl (fun _ => rfl) id (fun a o => ⟨a, o⟩)
+  have hMs := hM.update_blk (blk' := Mem.setBytes blk off bs) h₄ rfl rfl rfl rfl rfl (BlkRel.setBytes hcs hw (off := off) hsb)
+  have hEs : ERel K (m.update b (Mem.setBytes blk off bs)) (.op n ty [.loc p f₁, .val y f₂])
+      (.op n ty [.loc pv f₁, .val yv f₂]) :=
+    ERel.pkeep hkm.pkeep (.op n ty (.cons (.loc f₁ hp) (.cons hk₂ .nil)))
+  have hsl' : RedInSlice X.L.target (X.L.enums X.act.unit) (.op n ty [.loc pv f₁, .val yv f₂]) → ∃ rv₀ V₀,
+      Red X (.op n ty [.loc pv f₁, .val yv f₂]) (V.update b (Mem.setBytes { blk with contents := cs } off bsv)) rv₀ V₀ := by
+    intro hin
+    simp only [RedInSlice] at hin
+    obtain ⟨_, _, hst⟩ := hsl (by
+      refine ⟨fun k hk => ?_, hin.2⟩
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hk
+      rcases hk with rfl | rfl | rfl <;> rfl)
+    obtain ⟨l', c', al', b', off', blkv', r₁, V₁, hl', ha', hr'', hb', hst'⟩ := view_held hnode hst
+    rw [h₁] at hl'; cases hl'
+    rw [h₂] at ha'; cases ha'
+    obtain ⟨rfl, rfl⟩ := resolve_det hr' hr''
+    rw [hvb] at hb'; cases hb'
+    exact ⟨_, _, hst'⟩
+  obtain ⟨rv', V', hst, hM', hE', hk'⟩ := simC_compound2 h₁ hnode h₅ _ _ hMs hEs hfs hsl'
+  obtain ⟨vv, rfl⟩ : ∃ vv, rv' = .val vv fp := by
+    rcases hE'.val_l with ⟨vv, rfl, -⟩ | ⟨_, _, -, rfl, -⟩ <;> exact ⟨_, rfl⟩
+  exact ⟨_, V', .compoundHeld h₁ h₂ hr' hvb hst, hM', hE', hkm.pkeep.trans hk'⟩
+
+theorem RedSim.compoundHeld {n ty p f₁ y f₂ bs m l c al b off blk v fp m'} (h₁ : compoundLhs n = some l)
+    (h₂ : accessOf X.L.target (X.L.enums X.act.unit) l.ty = some (c, al)) (h₃ : m.Resolve (m.norm p) c.size al b off)
+    (h₄ : m.blocks b = some blk)
+    (h₅ : Red X (.op n ty [.loc p f₁, .val y f₂]) (m.update b (Mem.setBytes blk off bs)) (.val v fp) m') :
+    RedSim K X (.op n ty [.loc p f₁, .val y f₂, .val (.agg bs) []]) m (.val v fp) m' :=
+  (RedSimC.compoundHeld h₁ h₂ h₃ h₄ h₅).sim
+
+theorem RedProgV.compoundHeld {n ty p f₁ y f₂ bs m l c al b off blk v fp m'} (h₁ : compoundLhs n = some l)
+    (h₂ : accessOf X.L.target (X.L.enums X.act.unit) l.ty = some (c, al)) (h₃ : m.Resolve (m.norm p) c.size al b off)
+    (h₄ : m.blocks b = some blk)
+    (h₅ : Red X (.op n ty [.loc p f₁, .val y f₂]) (m.update b (Mem.setBytes blk off bs)) (.val v fp) m') :
+    RedProgV K X (.op n ty [.loc p f₁, .val y f₂, .val (.agg bs) []]) m := by
+  intro M r hM hE hf
+  obtain ⟨ks, rfl, hs⟩ := hE.op_r
+  obtain ⟨k₁, ks, rfl, hk₁, hs⟩ := hs.cons_r
+  obtain ⟨k₂, ks, rfl, hk₂, hs⟩ := hs.cons_r
+  obtain ⟨k₃, ks, rfl, hk₃, hs⟩ := hs.cons_r
+  obtain rfl := hs.nil_r
+  obtain ⟨q, rfl, hq⟩ := hk₁.loc_r
+  obtain ⟨bsr, rfl, hsb⟩ : ∃ bsr, k₃ = .val (.agg bsr) [] ∧ StoreBytes K M bsr bs := by
+    rcases hk₃.val_r with ⟨u, rfl, hv⟩ | ⟨bs', bsv', rfl, e, hsb⟩
+    · rcases hv with ⟨rfl, hn⟩ | ⟨q, qv, -, e, -⟩
+      · exact ⟨bs, rfl, .inl ⟨rfl, hn.2.2 bs rfl⟩⟩
+      · cases e
+    · cases e; exact ⟨bs', rfl, hsb⟩
+  obtain ⟨yr, rfl⟩ : ∃ yr, k₂ = .val yr f₂ := by
+    rcases hk₂.val_r with ⟨u, rfl, -⟩ | ⟨bs', bsv', rfl, -, -⟩ <;> exact ⟨_, rfl⟩
+  have hnode : NodeOK n = true := by
+    simp only [rfragOK, NodeOK', Bool.and_eq_true] at hf; exact hf.1.1
+  have hfs : rfragOK (.op n ty [.loc q f₁, .val yr f₂]) = true := by simpa [rfragOK, rfragList] using hf
+  obtain ⟨blkr, cs, hbr, rfl, hcs, hw⟩ := hM.blocks_some' h₄
+  have hrr := hM.resolve' (plIff K _ _ hM) hq h₃
+  have hkm : MemKeep M (M.update b (Mem.setBytes blkr off bsr)) :=
+    MemKeep.update hbr rfl (fun _ => rfl) id (fun a o => ⟨a, o⟩)
+  have hMs := hM.update_blk (blk' := Mem.setBytes blkr off bsr) hbr rfl rfl rfl rfl rfl (BlkRel.setBytes hcs hw (off := off) hsb)
+  have hEs : ERel K (M.update b (Mem.setBytes blkr off bsr)) (.op n ty [.loc q f₁, .val yr f₂])
+      (.op n ty [.loc p f₁, .val y f₂]) :=
+    ERel.pkeep hkm.pkeep (.op n ty (.cons (.loc f₁ hq) (.cons hk₂ .nil)))
+  obtain ⟨v', fp', M', hst⟩ := progV_compound2 h₁ hnode h₅ _ _ hMs hEs hfs
+  exact ⟨_, _, _, .compoundHeld h₁ h₂ hrr hbr hst⟩
+
+theorem RedProg.compoundHeld {n ty p f₁ y f₂ bs m l c al b off blk v fp m'} (h₁ : compoundLhs n = some l)
+    (h₂ : accessOf X.L.target (X.L.enums X.act.unit) l.ty = some (c, al)) (h₃ : m.Resolve (m.norm p) c.size al b off)
+    (h₄ : m.blocks b = some blk)
+    (h₅ : Red X (.op n ty [.loc p f₁, .val y f₂]) (m.update b (Mem.setBytes blk off bs)) (.val v fp) m') :
+    RedProg K X (.op n ty [.loc p f₁, .val y f₂, .val (.agg bs) []]) m :=
+  (RedProgV.compoundHeld h₁ h₂ h₃ h₄ h₅).prog
+
+end
+
+/-! ### Array decay -/
+
+section
+variable {K : List Nat} {X : Ctx}
+
+theorem mapM_map_congr {α β : Type} (f : α → Option β) (g g' : Nat → α) (h : ∀ i, f (g i) = f (g' i)) :
+    ∀ l : List Nat, (l.map g).mapM f = (l.map g').mapM f
+  | [] => rfl
+  | i :: l => by simp only [List.map_cons, List.mapM_cons, h i, mapM_map_congr f g g' h l]
+
+/-- The saved bounds a decay reads are alike in the view. -/
+theorem MRel.boundVal_eq {M V : Mem} (h : MRel K M V) (b : BlockId) : boundVal V b = boundVal M b := by
+  rcases h.blocks b with ⟨h₁, h₂⟩ | ⟨blk, blkv, h₁, h₂, cs, rfl, hcs, -⟩
+  · simp [boundVal, h₁, h₂]
+  · unfold boundVal
+    rw [h₁, h₂]
+    simp only [getBytes]
+    change ((List.mapM _ (List.map (fun i => cs (0 + i)) (List.range 8)) : Option (List (BitVec 8))) >>= _) =
+      ((List.mapM _ (List.map (fun i => blk.contents (0 + i)) (List.range 8)) : Option (List (BitVec 8))) >>= _)
+    rw [mapM_map_congr _ (fun i => cs (0 + i)) (fun i => blk.contents (0 + i)) (fun i => ?_)]
+    rcases hcs (0 + i) with ⟨e, -⟩ | ⟨q, qv, k, e₁, e₂, -⟩
+    · rw [e]
+    · rw [e₁, e₂]
+
+theorem vlaExact_eq {T : Target} {P : Program} {a : Act} {M V : Mem} (h : ∀ b, boundVal V b = boundVal M b)
+    (t : CType) : vlaExact T P a V t = vlaExact T P a M t := by
+  induction t using vlaExact.induct with
+  | case1 e _ _ bnd ih => simp only [vlaExact, h, ih]
+  | case2 e _ _ n ih => simp only [vlaExact, ih]
+  | case3 t h₁ h₂ =>
+    rw [vlaExact.eq_def, vlaExact.eq_def]
+    split
+    · exact (h₁ _ _ _ _ rfl).elim
+    · exact (h₂ _ _ _ _ rfl).elim
+    · rfl
+
+theorem MRel.decayExtent_eq {M V : Mem} (h : MRel K M V) (L : Linked) (a : Act) (e : Ast.Expr) :
+    decayExtent L a V e = decayExtent L a M e := by
+  simp only [decayExtent, vlaExact_eq h.boundVal_eq]
+
+theorem RedSim.arrayDecay {e cst fe ty p fp m n al b off rp} (h₁ : decayExtent X.L X.act m e = (n, al))
+    (h₂ : m.Resolve (m.norm p) n al b off) :
+    RedSim K X (.op (.conv .arrayDecay e cst fe rp) ty [.loc p fp]) m (.val (.ptr p) fp) m := by
+  intro V rv hM hE _ _ _
+  obtain ⟨kv, rfl, hk⟩ := hE.op1_l
+  obtain ⟨pv, rfl, hp⟩ := hk.loc_l
+  exact ⟨_, _, .arrayDecay (by rw [hM.decayExtent_eq]; exact h₁) (hM.resolve0 (plIff K _ _ hM) hp h₂), hM,
+    .val fp (.inr ⟨p, pv, rfl, rfl, hp⟩), PKeep.refl K m⟩
+
+theorem RedProg.arrayDecay {e cst fe ty p fp m n al b off rp} (h₁ : decayExtent X.L X.act m e = (n, al))
+    (h₂ : m.Resolve (m.norm p) n al b off) :
+    RedProg K X (.op (.conv .arrayDecay e cst fe rp) ty [.loc p fp]) m := by
+  intro M r hM hE _
+  obtain ⟨k, rfl, hk⟩ := hE.op1_r
+  obtain ⟨q, rfl, hq⟩ := hk.loc_r
+  exact ⟨_, _, .arrayDecay (by rw [← hM.decayExtent_eq]; exact h₁) (hM.resolve' (plIff K _ _ hM) hq h₂)⟩
+
+end
+
+/-! ### Deferred stores (`Red.defer`) -/
+
+section
+variable {K : List Nat} {X : Ctx}
+
+theorem PRel.func {M : Mem} {p pv₁ pv₂ : Ptr} (h₁ : PRel K M p pv₁) (h₂ : PRel K M p pv₂) : pv₁ = pv₂ := by
+  rcases h₁ with ⟨rfl, hn₁⟩ | ⟨b₁, b₂, i, s, rfl, hk₁, -, rfl⟩ <;>
+    rcases h₂ with ⟨rfl, hn₂⟩ | ⟨b₁', b₂', i', s', e, hk₂, -, rfl⟩
+  · rfl
+  · cases e; exact absurd hk₂ (hn₁ _ _ _ _ rfl)
+  · exact absurd hk₁ (hn₂ _ _ _ _ rfl)
+  · cases e; rfl
+
+theorem ByteRel.func {M : Mem} {o ov₁ ov₂ : AByte} (h₁ : ByteRel K M o ov₁) (h₂ : ByteRel K M o ov₂) : ov₁ = ov₂ := by
+  rcases h₁ with ⟨rfl, hn⟩ | ⟨p, pv, k, rfl, rfl, hp⟩
+  · rcases h₂ with ⟨rfl, -⟩ | ⟨p, pv, k, rfl, -, -⟩
+    · rfl
+    · exact absurd rfl (hn p k)
+  · rcases h₂ with ⟨rfl, hn'⟩ | ⟨p', pv', k', e, rfl, hp'⟩
+    · exact absurd rfl (hn' p k)
+    · cases e; rw [hp.func hp']
+
+theorem ByteRel.pkeep {M M' : Mem} (hk : PKeep K M M') {o ov : AByte} (h : ByteRel K M o ov) : ByteRel K M' o ov := by
+  rcases h with h | ⟨p, pv, k, h₁, h₂, hp⟩
+  · exact .inl h
+  · exact .inr ⟨p, pv, k, h₁, h₂, hk _ _ hp⟩
+
+theorem WholeRel.pkeep {M M' : Mem} (hk : PKeep K M M') {bs bsv : List AByte} (h : WholeRel K M bs bsv) :
+    WholeRel K M' bs bsv := by
+  rcases h with h | ⟨p, pv, h₁, h₂, hp⟩
+  · exact .inl h
+  · exact .inr ⟨p, pv, h₁, h₂, hk _ _ hp⟩
+
+theorem encode_length {c : Chunk} {v : Val} {bs : List AByte} (h : encode c v = some bs) : bs.length = c.size := by
+  unfold encode at h
+  split at h <;> (try split at h) <;> (try cases h) <;>
+    simp_all [bytesOfInt, Chunk.size, FFmt.bytes] <;> omega
+
+/-- The bytes a store writes: none a fragment, or a pointer whole. -/
+def StoreShape (bs : List AByte) : Prop :=
+  (∀ o ∈ bs, ∀ p k, o ≠ .frag p k) ∨ ∃ q, bs = (List.range 8).map (fun i => .frag q i)
+
+theorem encode_shape {c : Chunk} {v : Val} {bs : List AByte} (h : encode c v = some bs)
+    (hm : ∀ bs', v = .mixed bs' → ∀ o ∈ bs', ∀ p k, o ≠ .frag p k) : StoreShape bs := by
+  unfold encode at h
+  split at h
+  all_goals first
+    | (cases h; exact .inr ⟨_, rfl⟩)
+    | (cases h; exact .inl (by intro o ho p k e; subst e; simp at ho))
+    | (split at h
+       · cases h; exact .inl (hm _ rfl)
+       · cases h)
+    | cases h
+
+/-- The contents of block `b` outside `[off, off + n)` kept. -/
+def OutKeep (m m' : Mem) (b off n : Nat) : Prop :=
+  ∀ B, m.blocks b = some B → ∃ B', m'.blocks b = some B' ∧ ∀ j, (j < off ∨ off + n ≤ j) → B'.contents j = B.contents j
+
+theorem CKeep.out {m m' : Mem} (h : CKeep m m') (b off n : Nat) : OutKeep m m' b off n := by
+  intro B hB
+  obtain ⟨B', h', e⟩ := h b B hB
+  exact ⟨B', h', fun j _ => by rw [e]⟩
+
+theorem OutKeep.trans {m₁ m₂ m₃ : Mem} {b off n : Nat} (h₁ : OutKeep m₁ m₂ b off n) (h₂ : OutKeep m₂ m₃ b off n) :
+    OutKeep m₁ m₃ b off n := by
+  intro B hB
+  obtain ⟨B₂, h₂', e₂⟩ := h₁ B hB
+  obtain ⟨B₃, h₃', e₃⟩ := h₂ B₂ h₂'
+  exact ⟨B₃, h₃', fun j hj => (e₃ j hj).trans (e₂ j hj)⟩
+
+theorem OutKeep.of_eq {m m' : Mem} (e : m' = m) (b off n : Nat) : OutKeep m m' b off n := by
+  subst e; exact (CKeep.refl _).out b off n
+
+theorem setBytes_out {B : Block} {off : Nat} {bs : List AByte} {j : Nat} (h : j < off ∨ off + bs.length ≤ j) :
+    (setBytes B off bs).contents j = B.contents j := by
+  simp only [setBytes]
+  rw [ite_eq_right (by omega)]
+
+theorem outKeep_update {m : Mem} {b off n : Nat} {B : Block} (hb : m.blocks b = some B) {bs : List AByte}
+    (hl : bs.length ≤ n) : OutKeep m (m.update b (setBytes B off bs)) b off n := by
+  intro B' hB'
+  rw [hb] at hB'; cases hB'
+  exact ⟨_, by simp [Mem.update], fun j hj => setBytes_out (B := B) (off := off) (bs := bs) (by omega)⟩
+
+/-- A scalar read keeps the bytes outside those it reads. -/
+theorem loadV_out {m m₁ : Mem} {c : Chunk} {al : Nat} {p : Ptr} {b off : Nat} {x : Val}
+    (h : m.LoadV c al p b off m₁ x) : OutKeep m m₁ b off c.size := by
+  cases h with
+  | char hc =>
+    cases hc with
+    | load hL => exact (ckeep_load hL).out _ _ _
+    | regLike hL => exact (ckeep_load hL).out _ _ _
+    | undef hL => exact (ckeep_load hL).out _ _ _
+    | pick hL hb =>
+      intro B hB
+      rw [hb] at hB; cases hB
+      refine ⟨_, by unfold Mem.update; exact ite_eq_left rfl, fun j hj => ?_⟩
+      simp only [setBytes]
+      split
+      · exfalso; simp [Chunk.size] at *; omega
+      · rfl
+  | wide _ _ hlen hpk hL =>
+    cases hpk with
+    | @mk blk hb _ _ _ =>
+      have hl : ∀ ys : List (BitVec 8), ys.length = c.size →
+          (fillUndef (getBytes blk off ys.length) ys).length ≤ c.size := fun ys h => by
+        rw [fillUndef_length _ _ (by simp [getBytes]), getBytes, List.length_map, List.length_range, h]; exact Nat.le_refl _
+      exact (outKeep_update hb (hl _ hlen)).trans ((ckeep_load hL).out _ _ _)
+  | other _ hL => exact (ckeep_load hL).out _ _ _
+
+/-- What a store of the fragment, the step of a `Red.defer`, leaves in its
+object: the bytes outside its range as they were, and stored bytes none a
+fragment or a pointer whole (when the step's value is not a `mixed` value
+with fragments). -/
+def DeferOK (m m₂ : Mem) (v : Val) (t : Touch) : Prop :=
+  ∀ B B₂, m.blocks t.blk = some B → m₂.blocks t.blk = some B₂ →
+    (∀ j, (j < t.off ∨ t.off + t.size ≤ j) → B₂.contents j = B.contents j) ∧
+    ((∀ bs, v = .mixed bs → ∀ o ∈ bs, ∀ p k, o ≠ .frag p k) → StoreShape (getBytes B₂ t.off t.size))
+
+theorem deferOK_of {m m₃ m₄ : Mem} {c : Chunk} {al : Nat} {p : Ptr} {z v : Val} {b off : Nat} {t : Touch}
+    (hb : t.blk = b) (ho : t.off = off) (hn : t.size = c.size)
+    (hout : OutKeep m m₃ b off c.size) (hs : m₃.Store c al p z b off m₄)
+    (hz : (∀ bs, v = .mixed bs → ∀ o ∈ bs, ∀ p k, o ≠ .frag p k) → ∀ bs, z = .mixed bs → ∀ o ∈ bs, ∀ p k, o ≠ .frag p k) :
+    DeferOK m m₄ v t := by
+  intro B B₂ hB hB₂
+  subst hb ho
+  cases hs with
+  | @mk B₃ bs _ hb₃ _ he =>
+    obtain ⟨B₃', hB₃', e₃⟩ := hout B hB
+    rw [hb₃] at hB₃'; cases hB₃'
+    simp only [Mem.update, ite_true] at hB₂; cases hB₂
+    have hl := encode_length he
+    refine ⟨fun j hj => ?_, fun hm => ?_⟩
+    · rw [setBytes_out (by omega)]; exact e₃ j (by omega)
+    · rw [hn, ← hl, getBytes_setBytes_self]; exact encode_shape he (hz hm)
+
+end
+
+
+section
+variable {K : List Nat} {X : Ctx}
+
+theorem aliveB_update {m : Mem} {x : BlockId} {B B' : Block} (hx : m.blocks x = some B) (ha : B'.alive = B.alive)
+    (y : BlockId) : (m.update x B').aliveB y = m.aliveB y := by
+  by_cases e : y = x
+  · subst e; simp [Mem.aliveB, Mem.update, hx, ha]
+  · simp [Mem.aliveB, Mem.update, e]
+
+theorem blockSize_update {m : Mem} {x : BlockId} {B B' : Block} (hx : m.blocks x = some B) (hs : B'.size = B.size)
+    (y : BlockId) : (m.update x B').blockSize y = m.blockSize y := by
+  by_cases e : y = x
+  · subst e; simp [Mem.blockSize, Mem.update, hx, hs]
+  · simp [Mem.blockSize, Mem.update, e]
+
+theorem norm_update {m : Mem} {x : BlockId} {B B' : Block} (hx : m.blocks x = some B) (ha : B'.alive = B.alive)
+    (hs : B'.size = B.size) (q : Ptr) : (m.update x B').norm q = m.norm q := by
+  cases q with
+  | amb b₁ b₂ i s =>
+    simp only [Mem.norm, aliveB_update hx ha, blockSize_update hx hs]
+    rfl
+  | _ => rfl
+
+theorem resolve_out_det {m m' : Mem} {q : Ptr} {n n' al al' b b' off off' : Nat} (h₁ : m.Resolve q n al b off)
+    (h₂ : m'.Resolve q n' al' b' off') : b = b' ∧ off = off' := by
+  cases h₁ <;> cases h₂ <;> exact ⟨rfl, rfl⟩
+
+theorem loadV_resolve {m m₁ : Mem} {c : Chunk} {al : Nat} {p : Ptr} {b off : Nat} {x : Val}
+    (h : m.LoadV c al p b off m₁ x) : m.Resolve (m.norm p) c.size al b off := by
+  obtain ⟨_, _, hL⟩ := h.toLoad
+  cases hL with
+  | mk hr _ _ => exact hr
+
+theorem store_resolve {m m₁ : Mem} {c : Chunk} {al : Nat} {p : Ptr} {b off : Nat} {x : Val}
+    (h : m.Store c al p x b off m₁) : m.Resolve (m.norm p) c.size al b off := by
+  cases h with
+  | mk hr _ _ _ => exact hr
+
+theorem commitAdd_blocks (m : Mem) (q : Ptr) (k : Int) : (m.commitAdd q k).blocks = m.blocks := by
+  unfold Mem.commitAdd; split
+  · rfl
+  · exact PtrTo.commit_blocks m q _
+
+theorem DeferOK.trans_out {m m₁ m₂ : Mem} {v : Val} {t : Touch} (h₁ : OutKeep m m₁ t.blk t.off t.size)
+    (h₂ : DeferOK m₁ m₂ v t) : DeferOK m m₂ v t := by
+  intro B B₂ hB hB₂
+  obtain ⟨B₁, hB₁, e₁⟩ := h₁ B hB
+  obtain ⟨h₃, h₄⟩ := h₂ B₁ B₂ hB₁ hB₂
+  exact ⟨fun j hj => (h₃ j hj).trans (e₁ j hj), h₄⟩
+
+theorem getLast_two {α : Type} {l : List α} {a b t : α} (h : (l ++ [a, b]).getLast? = some t) : t = b := by
+  simp at h; exact h.symm
+
+theorem getLast_one {α : Type} {l : List α} {a t : α} (h : (l ++ [a]).getLast? = some t) : t = a := by
+  simp at h; exact h.symm
+
+/-- The store of a compound assignment with its operands evaluated, for `Red.defer`. -/
+theorem defer_compound2 {n ty p f₁ y f₂ m v fp m' l t} (hl : compoundLhs n = some l)
+    (hf : rfragOK (.op n ty [.loc p f₁, .val y f₂]) = true)
+    (h : Red X (.op n ty [.loc p f₁, .val y f₂]) m (.val v fp) m') (ht : fp.getLast? = some t) :
+    DeferOK m m' v t ∧ ∃ n al, m.Resolve (m.norm p) n al t.blk t.off := by
+  have hn := nodeOK_of_frag hf
+  cases n <;> simp [compoundLhs] at hl <;> simp [NodeOK] at hn
+  · obtain ⟨htc, hfc⟩ := compound_convOK hf
+    cases h with
+    | compound _ _ _ h₄ h₅ _ _ h₈ h₉ =>
+      obtain rfl := getLast_two ht
+      obtain rfl := conv_mem htc h₅
+      obtain rfl := conv_mem hfc h₈
+      exact ⟨deferOK_of rfl rfl rfl (loadV_out h₄) h₉ id, _, _, loadV_resolve h₄⟩
+    | fcompound _ _ _ _ _ h₆ => rw [arithFltOf_int (by simp_all)] at h₆; cases h₆
+  · cases h with
+    | ptrCompound _ _ _ h₄ _ h₆ =>
+      obtain rfl := getLast_two ht
+      exact ⟨deferOK_of rfl rfl rfl ((loadV_out h₄).trans ((ckeep_of_blocks (commitAdd_blocks _ _ _)).out _ _ _)) h₆
+        (fun _ bs e => by cases e), _, _, loadV_resolve h₄⟩
+
+/-- **The step a `Red.defer` defers, real to view**, and what it leaves in its object. -/
+theorem store_step {n ty p f ks m v fp m₂ l t} (hs : storeLhs n = some l) (hc : ∀ c, l.ty.ty ≠ .composite c)
+    (hf : rfragOK (.op n ty (.loc p f :: ks)) = true)
+    (h : Red X (.op n ty (.loc p f :: ks)) m (.val v fp) m₂) (ht : fp.getLast? = some t)
+    (hheld : ∀ y f₂ bs, ks = [.val y f₂, .val (.agg bs) []] → bs.length ≤ t.size) :
+    RedSimC K X (.op n ty (.loc p f :: ks)) m (.val v fp) m₂ ∧ DeferOK m m₂ v t := by
+  have hn := nodeOK_of_frag hf
+  have held : ∀ {n' l'} {y f₂ bs c al b off blk}, compoundLhs n' = some l' →
+      accessOf X.L.target (X.L.enums X.act.unit) l'.ty = some (c, al) → m.Resolve (m.norm p) c.size al b off →
+      m.blocks b = some blk →
+      rfragOK (.op n' ty [.loc p f, .val y f₂, .val (.agg bs) []]) = true →
+      Red X (.op n' ty [.loc p f, .val y f₂]) (m.update b (Mem.setBytes blk off bs)) (.val v fp) m₂ →
+      bs.length ≤ t.size → DeferOK m m₂ v t := by
+    intro n' l' y f₂ bs c al b off blk h₁ _ h₃ h₄ hf' h₅ hlen
+    have hf₂ : rfragOK (.op n' ty [.loc p f, .val y f₂]) = true := by simpa [rfragOK, rfragList] using hf'
+    obtain ⟨hd, n₀, al₀, hr⟩ := defer_compound2 h₁ hf₂ h₅ ht
+    rw [norm_update (B' := Mem.setBytes blk off bs) h₄ rfl rfl] at hr
+    obtain ⟨rfl, rfl⟩ := resolve_out_det h₃ hr
+    exact DeferOK.trans_out (outKeep_update h₄ hlen) hd
+  cases n <;> simp [storeLhs] at hs <;> simp [NodeOK] at hn
+  · -- `=`
+    cases h with
+    | assign h₁ h₂ h₃ h₄ h₅ =>
+      obtain rfl := getLast_one ht
+      exact ⟨RedSimC.assign h₁ h₂ h₃ h₄ h₅, deferOK_of rfl rfl rfl (OutKeep.of_eq rfl _ _ _) h₄ id⟩
+    | assignNullptr h₁ h₂ h₃ h₄ h₅ h₆ =>
+      obtain rfl := getLast_one ht
+      exact ⟨RedSimC.assignNullptr h₁ h₂ h₃ h₄ h₅ h₆,
+        deferOK_of rfl rfl rfl (OutKeep.of_eq rfl _ _ _) h₅ (fun _ bs e => by cases e)⟩
+    | assignAgg _ _ h₃ => subst hs; exact absurd h₃ (hc _)
+    | compoundHeld h₁ => simp [compoundLhs] at h₁
+  · -- `op=`
+    cases h with
+    | compound h₁ h₂ h₃ h₄ h₅ h₆ h₇ h₈ h₉ h₁₀ =>
+      obtain ⟨htc, hfc⟩ := compound_convOK hf
+      obtain rfl := getLast_two ht
+      refine ⟨RedSimC.compound h₁ h₂ h₃ h₄ h₅ h₆ h₇ h₈ h₉ h₁₀, ?_⟩
+      obtain rfl := conv_mem htc h₅
+      obtain rfl := conv_mem hfc h₈
+      exact deferOK_of rfl rfl rfl (loadV_out h₄) h₉ id
+    | fcompound _ _ _ _ _ h₆ => rw [arithFltOf_int (by simp_all)] at h₆; cases h₆
+    | compoundHeld h₁ h₂ h₃ h₄ h₅ =>
+      exact ⟨RedSimC.compoundHeld h₁ h₂ h₃ h₄ h₅, held h₁ h₂ h₃ h₄ hf h₅ (hheld _ _ _ rfl)⟩
+  · -- `+=`, `-=` on a pointer
+    cases h with
+    | ptrCompound h₁ h₂ h₃ h₄ h₅ h₆ h₇ =>
+      obtain rfl := getLast_two ht
+      exact ⟨RedSimC.ptrCompound h₁ h₂ h₃ h₄ h₅ h₆ h₇,
+        deferOK_of rfl rfl rfl ((loadV_out h₄).trans ((ckeep_of_blocks (commitAdd_blocks _ _ _)).out _ _ _)) h₆
+          (fun _ bs e => by cases e)⟩
+    | compoundHeld h₁ h₂ h₃ h₄ h₅ =>
+      exact ⟨RedSimC.compoundHeld h₁ h₂ h₃ h₄ h₅, held h₁ h₂ h₃ h₄ hf h₅ (hheld _ _ _ rfl)⟩
+  · -- `++`, `--`
+    cases h with
+    | incDec h₁ h₂ h₃ h₄ h₅ h₆ h₇ h₈ h₉ =>
+      obtain rfl := getLast_two ht
+      exact ⟨RedSimC.incDec h₁ h₂ h₃ h₄ h₅ h₆ h₇ h₈ h₉,
+        deferOK_of rfl rfl rfl (loadV_out h₆) h₈ (fun _ bs e => by cases e)⟩
+    | fincDec _ _ h₃ => rw [arithFltOf_int (by simp_all)] at h₃; cases h₃
+    | compoundHeld h₁ => simp [compoundLhs] at h₁
+  · -- `++`, `--` on a pointer
+    cases h with
+    | ptrIncDec h₁ h₂ h₃ h₄ h₅ h₆ =>
+      obtain rfl := getLast_two ht
+      exact ⟨RedSimC.ptrIncDec h₁ h₂ h₃ h₄ h₅ h₆,
+        deferOK_of rfl rfl rfl ((loadV_out h₃).trans ((ckeep_of_blocks (commitAdd_blocks _ _ _)).out _ _ _)) h₅
+          (fun _ bs e => by cases e)⟩
+    | compoundHeld h₁ => simp [compoundLhs] at h₁
+
+end
+
+
+section
+variable {K : List Nat} {X : Ctx}
+
+theorem restore_eq {B₂ B : Block} {off n : Nat} (h : ∀ j, (j < off ∨ off + n ≤ j) → B₂.contents j = B.contents j) :
+    setBytes B₂ off (getBytes B off n) = { B₂ with contents := B.contents } := by
+  have hl : (getBytes B off n).length = n := by simp [getBytes]
+  simp only [setBytes, hl]
+  congr 1
+  funext j
+  split
+  · rename_i hj
+    simp only [getBytes, List.getD_eq_getElem?_getD]
+    rw [List.getElem?_map, List.getElem?_range (by omega)]
+    simp only [Option.map_some, Option.getD_some]
+    congr 1; omega
+  · exact h j (by omega)
+
+/-- **`Red.defer`, real to view.** `hheld`: held bytes no longer than the
+store (`Red.compoundHeld` writes them all before the step; only
+`Red.compoundRead` makes them, of the store's size). -/
+theorem RedSim.defer {n ty p f ks m v fp m₂ l t blk blk₂} (h₁ : storeLhs n = some l)
+    (h₂ : ∀ c, l.ty.ty ≠ .composite c) (h₃ : Red X (.op n ty (.loc p f :: ks)) m (.val v fp) m₂)
+    (h₄ : fp.getLast? = some t) (h₅ : t.write = true) (h₆ : m.blocks t.blk = some blk)
+    (h₇ : m₂.blocks t.blk = some blk₂) (h₈ : m.commit p true = m)
+    (hheld : ∀ y f₂ bs, ks = [.val y f₂, .val (.agg bs) []] → bs.length ≤ t.size) :
+    RedSim K X (.op n ty (.loc p f :: ks)) m
+      (.pend ⟨t.blk, t.off, Mem.getBytes blk₂ t.off t.size, rmwNode n⟩ (.val v fp))
+      (m₂.update t.blk (Mem.setBytes blk₂ t.off (Mem.getBytes blk t.off t.size))) := by
+  intro V rv hM hE hf _ hsl
+  obtain ⟨hsim, hd⟩ := store_step h₁ h₂ hf h₃ h₄ hheld
+  obtain ⟨rv', V₂, hst, hM₂, hE₂, hk₂⟩ := hsim V rv hM hE hf hsl
+  obtain ⟨ksv, rfl, hs⟩ := hE.op_l
+  obtain ⟨k₁, ksv, rfl, hk₁, -⟩ := hs.cons_l
+  obtain ⟨pv, rfl, hp⟩ := hk₁.loc_l
+  obtain ⟨vv, rfl, hmix⟩ : ∃ vv, rv' = .val vv fp ∧ ∀ bs, v = .mixed bs → ∀ o ∈ bs, ∀ p k, o ≠ .frag p k := by
+    rcases hE₂.val_l with ⟨vv, rfl, hv⟩ | ⟨bs', bsv', e, rfl, -⟩
+    · refine ⟨vv, rfl, ?_⟩
+      rcases hv with ⟨-, hn⟩ | ⟨q, qv, e, -, -⟩
+      · exact hn.2.1
+      · intro bs e'; rw [e] at e'; cases e'
+    · exact ⟨_, rfl, fun bs e' => by rw [e] at e'; cases e'⟩
+  obtain ⟨hout, hsh⟩ := hd blk blk₂ h₆ h₇
+  obtain ⟨cs, hvb, hcs, hw⟩ := hM.blocks_some h₆
+  obtain ⟨cs₂, hvb₂, hcs₂, hw₂⟩ := hM₂.blocks_some h₇
+  have hout' : ∀ j, (j < t.off ∨ t.off + t.size ≤ j) → cs₂ j = cs j := fun j hj =>
+    (hcs₂ j).func (by rw [hout j hj]; exact (hcs j).pkeep hk₂)
+  have hres := restore_eq (B₂ := blk₂) (B := blk) hout
+  have hresv := restore_eq (B₂ := { blk₂ with contents := cs₂ }) (B := { blk with contents := cs }) hout'
+  have hkf : MemKeep m₂ (m₂.update t.blk (Mem.setBytes blk₂ t.off (Mem.getBytes blk t.off t.size))) :=
+    MemKeep.update h₇ rfl (fun _ => rfl) id (fun a o => ⟨a, o⟩)
+  have hsb : StoreBytes K m₂ (getBytes blk₂ t.off t.size) (getBytes { blk₂ with contents := cs₂ } t.off t.size) := by
+    rcases hsh hmix with hn | ⟨q, hq⟩
+    · rw [bytes_nofrag_eq hcs₂ hn]; exact .inl ⟨rfl, hn⟩
+    · have hlen : t.size = 8 := by
+        have := congrArg List.length hq; simpa [getBytes] using this
+      rw [hlen] at hq ⊢
+      rcases hw₂ t.off with ⟨h₁', -⟩ | ⟨q', qv, h₁', h₂', hpq⟩
+      · rw [hq, wholePtr_frags] at h₁'; cases h₁'
+      · rw [hq, wholePtr_frags] at h₁'; cases h₁'
+        exact .inr ⟨q, qv, hpq, hq, wholePtr_some h₂'⟩
+  have hMf := hM₂.update_blk (blk' := Mem.setBytes blk₂ t.off (Mem.getBytes blk t.off t.size))
+    (blkv' := Mem.setBytes { blk₂ with contents := cs₂ } t.off (Mem.getBytes { blk with contents := cs } t.off t.size))
+    h₇ rfl rfl rfl rfl rfl (by
+      rw [hres, hresv]
+      exact ⟨cs, rfl, fun j => (hcs j).pkeep hk₂, fun o => (hw o).pkeep hk₂⟩)
+  exact ⟨_, _, .defer h₁ h₂ hst h₄ h₅ hvb hvb₂ (hM.commit_fix hp h₈), hMf,
+    .pend ⟨rfl, rfl, rfl, hsb.pkeep hkf.pkeep⟩ (hE₂.pkeep hkf.pkeep), hk₂.trans hkf.pkeep⟩
+
+/-- The step a view's `Red.defer` defers has a real step. -/
+theorem prog_store {n ty p f ks m v fp m₂ l} (hs : storeLhs n = some l) (hc : ∀ c, l.ty.ty ≠ .composite c)
+    (hf : rfragOK (.op n ty (.loc p f :: ks)) = true)
+    (h : Red X (.op n ty (.loc p f :: ks)) m (.val v fp) m₂) : RedProg K X (.op n ty (.loc p f :: ks)) m := by
+  have hn := nodeOK_of_frag hf
+  cases n <;> simp [storeLhs] at hs <;> simp [NodeOK] at hn
+  · cases h with
+    | assign h₁ h₂ h₃ h₄ h₅ => exact RedProg.assign h₁ h₂ h₃ h₄ h₅
+    | assignNullptr h₁ h₂ h₃ h₄ h₅ h₆ => exact RedProg.assignNullptr h₁ h₂ h₃ h₄ h₅ h₆
+    | assignAgg _ _ h₃ => subst hs; exact absurd h₃ (hc _)
+    | compoundHeld h₁ => simp [compoundLhs] at h₁
+  · cases h with
+    | compound h₁ h₂ h₃ h₄ h₅ h₆ h₇ h₈ h₉ h₁₀ => exact RedProg.compound h₁ h₂ h₃ h₄ h₅ h₆ h₇ h₈ h₉ h₁₀
+    | fcompound _ _ _ _ _ h₆ => rw [arithFltOf_int (by simp_all)] at h₆; cases h₆
+    | compoundHeld h₁ h₂ h₃ h₄ h₅ => exact RedProg.compoundHeld h₁ h₂ h₃ h₄ h₅
+  · cases h with
+    | ptrCompound h₁ h₂ h₃ h₄ h₅ h₆ h₇ => exact RedProg.ptrCompound h₁ h₂ h₃ h₄ h₅ h₆ h₇
+    | compoundHeld h₁ h₂ h₃ h₄ h₅ => exact RedProg.compoundHeld h₁ h₂ h₃ h₄ h₅
+  · cases h with
+    | incDec h₁ h₂ h₃ h₄ h₅ h₆ h₇ h₈ h₉ => exact RedProg.incDec h₁ h₂ h₃ h₄ h₅ h₆ h₇ h₈ h₉
+    | fincDec _ _ h₃ => rw [arithFltOf_int (by simp_all)] at h₃; cases h₃
+    | compoundHeld h₁ => simp [compoundLhs] at h₁
+  · cases h with
+    | ptrIncDec h₁ h₂ h₃ h₄ h₅ h₆ => exact RedProg.ptrIncDec h₁ h₂ h₃ h₄ h₅ h₆
+    | compoundHeld h₁ => simp [compoundLhs] at h₁
+
+/-- **`Red.defer`, view to real**: the real step makes the store at once. -/
+theorem RedProg.defer {n ty p f ks m v fp m₂ l t blk blk₂} (h₁ : storeLhs n = some l)
+    (h₂ : ∀ c, l.ty.ty ≠ .composite c) (h₃ : Red X (.op n ty (.loc p f :: ks)) m (.val v fp) m₂)
+    (_h₄ : fp.getLast? = some t) (_h₅ : t.write = true) (_h₆ : m.blocks t.blk = some blk)
+    (_h₇ : m₂.blocks t.blk = some blk₂) (_h₈ : m.commit p true = m) :
+    RedProg K X (.op n ty (.loc p f :: ks)) m := by
+  intro M r hM hE hf
+  exact prog_store h₁ h₂ ((ERel.rfragOK_eq hE).trans hf) h₃ M r hM hE hf
+
+end
+
+/-! ### The rules that store, as `RedSim` -/
+
+section
+variable {K : List Nat} {X : Ctx}
+
+theorem RedSim.assign {l r ty p v f₁ f₂ m c al b off m'} (h₁ : l.ty.quals.volatile = false)
+    (h₂ : accessOf X.L.target (X.L.enums X.act.unit) l.ty = some (c, al)) (h₃ : NoConflict [f₁, f₂])
+    (h₄ : m.Store c al p v b off m')
+    (h₅ : ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false, MemberRepr m b off l, touchKindAt m b off c l⟩) :
+    RedSim K X (.op (.assign l r) ty [.loc p f₁, .val v f₂]) m
+      (.val v (f₁ ++ f₂ ++ [⟨true, b, off, c.size, false, false, MemberRepr m b off l, touchKindAt m b off c l⟩])) m' :=
+  (RedSimC.assign h₁ h₂ h₃ h₄ h₅).sim
+
+theorem RedSim.assignNullptr {l r ty p v f₁ f₂ m b off m'} (h₁ : l.ty.quals.volatile = false)
+    (h₂ : l.ty.ty = .nullptr) (h₃ : NullVal v) (h₄ : NoConflict [f₁, f₂])
+    (h₅ : m.Store .ptr X.L.target.pointer.align p (.ptr (.addr 0)) b off m')
+    (h₆ : ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, Chunk.ptr.size, false, false, MemberRepr m b off l, touchKindAt m b off .ptr l⟩) :
+    RedSim K X (.op (.assign l r) ty [.loc p f₁, .val v f₂]) m
+      (.val (.int 0) (f₁ ++ f₂ ++ [⟨true, b, off, Chunk.ptr.size, false, false, MemberRepr m b off l, touchKindAt m b off .ptr l⟩])) m' :=
+  (RedSimC.assignNullptr h₁ h₂ h₃ h₄ h₅ h₆).sim
+
+theorem RedSim.incDec {pre inc l k ct fe ty p fp m c al b off m₁ x kl kc s w r m₂}
+    (h₁ : l.ty.quals.volatile = false) (h₂ : accessOf X.L.target (X.L.enums X.act.unit) l.ty = some (c, al))
+    (h₃ : intKindIn (X.L.enums X.act.unit) l.ty.ty = some kl) (h₄ : ct.ty = .int kc) (h₅ : arithIntOf k = some (s, w))
+    (h₆ : m.LoadV c al p b off m₁ (.int x))
+    (h₇ : intArith (if inc then .add else .sub) s w (convInt X.L.target kc x) 1 = some r)
+    (h₈ : m₁.Store c al p (.int (convInt X.L.target kl r)) b off m₂)
+    (h₉ : ¬ WriteClash fp ⟨true, b, off, c.size, false, false, MemberRepr m b off l, touchKindAt m b off c l⟩) :
+    RedSim K X (.op (.incDec pre inc l k ct fe) ty [.loc p fp]) m
+      (.val (.int (if pre then convInt X.L.target kl r else x)) (fp ++ [⟨false, b, off, c.size, false, false, MemberRepr m b off l, touchKindAt m b off c l⟩, ⟨true, b, off, c.size, false, false, MemberRepr m b off l, touchKindAt m b off c l⟩])) m₂ :=
+  (RedSimC.incDec h₁ h₂ h₃ h₄ h₅ h₆ h₇ h₈ h₉).sim
+
+theorem RedSim.compound {o k l r ct tc fc fe ty p y f₁ f₂ m c al b off m₁ x m₂ a s w z m₃ m₄ z'}
+    (h₁ : l.ty.quals.volatile = false) (h₂ : accessOf X.L.target (X.L.enums X.act.unit) l.ty = some (c, al))
+    (h₃ : CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, MemberRepr m b off l, touchKindAt m b off c l⟩ f₂)
+    (h₄ : m.LoadV c al p b off m₁ x)
+    (h₅ : Conv X.L.target (X.L.prog X.act.unit) m₁ tc l.ty.ty ct.ty x m₂ (.int a)) (h₆ : arithIntOf k = some (s, w))
+    (h₇ : intArith o s w a y = some z)
+    (h₈ : Conv X.L.target (X.L.prog X.act.unit) m₂ fc ct.ty l.ty.ty (.int z) m₃ z')
+    (h₉ : m₃.Store c al p z' b off m₄)
+    (h₁₀ : ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false, MemberRepr m b off l, touchKindAt m b off c l⟩) :
+    RedSim K X (.op (.compoundAssign o k l r ct tc fc fe) ty [.loc p f₁, .val (.int y) f₂]) m
+      (.val z' (f₁ ++ f₂ ++ [⟨false, b, off, c.size, false, false, MemberRepr m b off l, touchKindAt m b off c l⟩, ⟨true, b, off, c.size, false, false, MemberRepr m b off l, touchKindAt m b off c l⟩])) m₄ :=
+  (RedSimC.compound h₁ h₂ h₃ h₄ h₅ h₆ h₇ h₈ h₉ h₁₀).sim
+
+theorem RedSim.ptrCompound {l i} {sz : Nat} {sub ty p n f₁ f₂ m al b off m₁ q q' m₂}
+    (h₁ : l.ty.quals.volatile = false) (h₂ : accessOf X.L.target (X.L.enums X.act.unit) l.ty = some (.ptr, al))
+    (h₃ : CompoundNoConflict f₁ ⟨false, b, off, 8, false, false, MemberRepr m b off l, touchKindAt m b off .ptr l⟩ f₂)
+    (h₄ : m.LoadV .ptr al p b off m₁ (.ptr q)) (h₅ : m₁.PtrAdd (m₁.norm q) ((if sub then -n else n) * sz) q')
+    (h₆ : (m₁.commitAdd q ((if sub then -n else n) * sz)).Store .ptr al p (.ptr q') b off m₂)
+    (h₇ : ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, 8, false, false, MemberRepr m b off l, touchKindAt m b off .ptr l⟩) :
+    RedSim K X (.op (.ptrCompoundAssign l i sz sub) ty [.loc p f₁, .val (.int n) f₂]) m
+      (.val (.ptr q') (f₁ ++ f₂ ++ [⟨false, b, off, 8, false, false, MemberRepr m b off l, touchKindAt m b off .ptr l⟩, ⟨true, b, off, 8, false, false, MemberRepr m b off l, touchKindAt m b off .ptr l⟩])) m₂ :=
+  (RedSimC.ptrCompound h₁ h₂ h₃ h₄ h₅ h₆ h₇).sim
+
+theorem RedSim.ptrIncDec {pre inc l sz ty p fp m al b off m₁ q q' m₂}
+    (h₁ : l.ty.quals.volatile = false) (h₂ : accessOf X.L.target (X.L.enums X.act.unit) l.ty = some (.ptr, al))
+    (h₃ : m.LoadV .ptr al p b off m₁ (.ptr q)) (h₄ : m₁.PtrAdd (m₁.norm q) ((if inc then 1 else -1) * sz) q')
+    (h₅ : (m₁.commitAdd q ((if inc then 1 else -1) * sz)).Store .ptr al p (.ptr q') b off m₂)
+    (h₆ : ¬ WriteClash fp ⟨true, b, off, 8, false, false, MemberRepr m b off l, touchKindAt m b off .ptr l⟩) :
+    RedSim K X (.op (.ptrIncDec pre inc l sz) ty [.loc p fp]) m
+      (.val (.ptr (if pre then q' else q)) (fp ++ [⟨false, b, off, 8, false, false, MemberRepr m b off l, touchKindAt m b off .ptr l⟩, ⟨true, b, off, 8, false, false, MemberRepr m b off l, touchKindAt m b off .ptr l⟩])) m₂ :=
+  (RedSimC.ptrIncDec h₁ h₂ h₃ h₄ h₅ h₆).sim
 
 end
 
