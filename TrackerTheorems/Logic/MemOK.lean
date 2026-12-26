@@ -158,10 +158,11 @@ theorem AmbJoin.noFrag {m : Mem} {bs : List AByte} (h : ∀ x ∈ bs, ∀ p k, x
 facts, `pins`, are of block pointers and addresses). -/
 def ConsNoAmb (cs : List PlaceCon) : Prop := ∀ c ∈ cs, ∀ b₁ b₂ j, c.p ≠ .amb b₁ b₂ j ∧ c.q ≠ .amb b₁ b₂ j
 
-/-- Discharges `AmbJoin m X` for bytes with no fragment, or an `X` that
-is empty by `simp`. -/
+/-- Discharges `AmbJoin m X` by a hypothesis, for bytes with no
+fragment, or for an `X` that is empty by `simp`. -/
 macro "amb_none" : tactic =>
   `(tactic| first
+    | assumption
     | exact AmbJoin.noFrag (fun _ hx _ _ he => by subst he; simp at hx)
     | exact AmbJoin.none (by intro _ _ _ h; simp [ValsAmb, BytesAmb, VerifiedCC.C.Val.HasAmb, VerifiedCC.C.ptrFrags] at h))
 

@@ -17,7 +17,8 @@ fragments of one pointer, each written or old. `StoreOK M b bs`: the
 block is not shared, or the bytes are shareable.
 
 * `ShareableBytes`, `StoreOK`, `StoreOK.ints`.
-* `MemOK.setMem_store`, `MemOK.bumpAmb`, `MemOK.noWholePtrTo`.
+* `MemOK.setMem_store` (the ambiguities written joining the memory,
+  `AmbJoin`), `MemOK.bumpAmb`, `MemOK.noWholePtrTo`.
 -/
 
 namespace VerifiedCC.Logic
@@ -66,8 +67,7 @@ variable {m : Mem}
 
 /-- **A write of bytes that keeps the memory sound** (`StoreOK`). -/
 theorem setMem_store (h : MemOK m) {b : BlockId} {bs : List AByte} (hst : StoreOK m b bs) (off : Nat)
-    (hbs : AmbJoin m (BytesAmb bs) := by amb_none) :
-    MemOK (VerifiedCC.Logic.setMem m b off bs) := by
+    (hbs : AmbJoin m (BytesAmb bs) := by amb_none) : MemOK (VerifiedCC.Logic.setMem m b off bs) := by
   rcases hst with hns | hsb
   · exact h.setMem hns off bs hbs
   cases hblk : m.blocks b with
@@ -149,7 +149,8 @@ theorem bumpAmb (h : MemOK m) : MemOK m.bumpAmb :=
   ⟨(VerifiedCC.Proof.CStep.bumpAmb_pres m h.minv).1, h.clocked, h.cons, h.exposed, h.words, h.frags,
     ⟨fun k hk j hj => h.ambFresh.rep k (by simp [Mem.bumpAmb] at hk; omega) j hj,
       fun b₁ b₂ j ha => by have := h.ambFresh.below b₁ b₂ j ha; simp [Mem.bumpAmb]; omega,
-      h.ambFresh.pairs⟩, h.ambAdj⟩
+      h.ambFresh.pairs⟩,
+    h.ambAdj⟩
 
 /-- **No pointer stored whole in a shared block names an unshared
 block**: a block the unit keeps to itself is out of reach of the
