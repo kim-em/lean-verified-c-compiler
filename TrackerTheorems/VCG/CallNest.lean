@@ -24,6 +24,9 @@ Operands are integer-valued only: a pointer left operand (`p && ..`) is not cove
 `OpReach` takes a wrapper with no pending store (`Wrap.PendFree`), so an operand evaluated
 while a sibling's store is pending above it is not covered. Example: in `(x = 1) + (c && d)`
 the store to `x` lifts past `+` and wraps the evaluation of `c && d`.
+
+`reach_nestG` covers one-call contexts with no assignment on the spine (`AsgFree e = true`):
+`x = f(..)` and `(x = f(..)) >= 0` are not covered yet.
 -/
 
 namespace VerifiedCC.Logic.VCG
@@ -1201,5 +1204,163 @@ def CallRun.pure {L : Linked} {a : Act} {m₀ : Mem} {f : Ast.Expr} {es : Array 
   call_pos M k x k' fn args fty' gen' ty' kids h hp hd := by
     obtain ⟨rfl, h⟩ := h
     exact h.call_pos hv hp hd
+
+/-! ### The one-call engine: the context partly evaluated -/
+
+/-- **Every sibling on the spine has an integer value at `m₀`**: a sibling may be evaluated
+before the call, so it must be defined there. -/
+inductive NestSibs (X : Ctx) (m₀ : Mem) (call : Ast.Expr) : Ast.Expr → Prop
+  | here : NestSibs X m₀ call call
+  | unary {op k a ty cat l} : NestSibs X m₀ call a → NestSibs X m₀ call (.mk (.unary op k a) ty cat l)
+  | logNot {a ty cat l} : NestSibs X m₀ call a → NestSibs X m₀ call (.mk (.logNot a) ty cat l)
+  | conv {k a cst fe rp ty cat l} : NestSibs X m₀ call a → NestSibs X m₀ call (.mk (.conv k a cst fe rp) ty cat l)
+  | arithL {o k a b fe ty cat l} : NestSibs X m₀ call a → (pureVal X m₀ b).isSome →
+      NestSibs X m₀ call (.mk (.arith o k a b fe) ty cat l)
+  | arithR {o k a b fe ty cat l} : (pureVal X m₀ a).isSome → NestSibs X m₀ call b →
+      NestSibs X m₀ call (.mk (.arith o k a b fe) ty cat l)
+  | cmpL {o k a b fe ty cat l} : NestSibs X m₀ call a → (pureVal X m₀ b).isSome →
+      NestSibs X m₀ call (.mk (.cmp o k a b fe) ty cat l)
+  | cmpR {o k a b fe ty cat l} : (pureVal X m₀ a).isSome → NestSibs X m₀ call b →
+      NestSibs X m₀ call (.mk (.cmp o k a b fe) ty cat l)
+
+/-- The operator nodes of a one-call context's spine. -/
+def SpineNode : ExprNode → Prop
+  | .unary .. | .logNot _ | .arith .. | .cmp .. => True
+  | .conv k a .. => CastKind k a
+  | _ => False
+
+/-- **A one-call context partly evaluated**: `NT X m₀ H e k`, the spine of `e` unfolded down to
+an innermost subexpression `x` in a state `H x k`, each sibling partly evaluated at `m₀`. -/
+inductive NT (X : Ctx) (m₀ : Mem) (H : Ast.Expr → RExpr → Prop) : Ast.Expr → RExpr → Prop
+  | inner {e k} : H e k → NT X m₀ H e k
+  | unary {op kd a ty cat l k} : NT X m₀ H a k →
+      NT X m₀ H (.mk (.unary op kd a) ty cat l) (.op (.unary op kd a) ty [k])
+  | logNot {a ty cat l k} : NT X m₀ H a k → NT X m₀ H (.mk (.logNot a) ty cat l) (.op (.logNot a) ty [k])
+  | conv {kd a cst fe rp ty cat l k} : CastKind kd a → NT X m₀ H a k →
+      NT X m₀ H (.mk (.conv kd a cst fe rp) ty cat l) (.op (.conv kd a cst fe rp) ty [k])
+  | arithL {o kd a b fe ty cat l k kb} : NT X m₀ H a k → PE X m₀ b kb →
+      NT X m₀ H (.mk (.arith o kd a b fe) ty cat l) (.op (.arith o kd a b fe) ty [k, kb])
+  | arithR {o kd a b fe ty cat l ka k} : PE X m₀ a ka → NT X m₀ H b k →
+      NT X m₀ H (.mk (.arith o kd a b fe) ty cat l) (.op (.arith o kd a b fe) ty [ka, k])
+  | cmpL {o kd a b fe ty cat l k kb} : NT X m₀ H a k → PE X m₀ b kb →
+      NT X m₀ H (.mk (.cmp o kd a b fe) ty cat l) (.op (.cmp o kd a b fe) ty [k, kb])
+  | cmpR {o kd a b fe ty cat l ka k} : PE X m₀ a ka → NT X m₀ H b k →
+      NT X m₀ H (.mk (.cmp o kd a b fe) ty cat l) (.op (.cmp o kd a b fe) ty [ka, k])
+
+section
+variable {X : Ctx} {m₀ : Mem} {H : Ast.Expr → RExpr → Prop}
+
+theorem NT.mono {H' : Ast.Expr → RExpr → Prop} (hH : ∀ e k, H e k → H' e k) {e : Ast.Expr} {k : RExpr}
+    (h : NT X m₀ H e k) : NT X m₀ H' e k := by
+  induction h with
+  | inner h => exact .inner (hH _ _ h)
+  | unary _ ih => exact .unary ih
+  | logNot _ ih => exact .logNot ih
+  | conv hc _ ih => exact .conv hc ih
+  | arithL _ hb ih => exact .arithL ih hb
+  | arithR ha _ ih => exact .arithR ha ih
+  | cmpL _ hb ih => exact .cmpL ih hb
+  | cmpR ha _ ih => exact .cmpR ha ih
+
+theorem NT.reads (hH : ∀ e k, H e k → Reads k.touched) {e : Ast.Expr} {k : RExpr} (h : NT X m₀ H e k) :
+    Reads k.touched := by
+  induction h with
+  | inner h => exact hH _ _ h
+  | unary _ ih | logNot _ ih | conv _ _ ih => simpa [RExpr.touched, touchedList] using ih
+  | arithL _ hb ih | cmpL _ hb ih => simpa [RExpr.touched, touchedList] using reads_append ih hb.reads
+  | arithR ha _ ih | cmpR ha _ ih => simpa [RExpr.touched, touchedList] using reads_append ha.reads ih
+
+theorem NT.rmwOpen (hH : ∀ e k, H e k → k.rmwOpen = false) {e : Ast.Expr} {k : RExpr} (h : NT X m₀ H e k) :
+    k.rmwOpen = false := by
+  induction h with
+  | inner h => exact hH _ _ h
+  | arithL _ hb ih | cmpL _ hb ih => simp_all [RExpr.rmwOpen, heldRead, rmwOpenList, hb.rmwOpen]
+  | arithR ha _ ih | cmpR ha _ ih => simp_all [RExpr.rmwOpen, heldRead, rmwOpenList, ha.rmwOpen]
+  | _ => simp_all [RExpr.rmwOpen, heldRead, rmwOpenList]
+
+theorem NT.notPend (hH : ∀ e k, H e k → NotPend k) {e : Ast.Expr} {k : RExpr} (h : NT X m₀ H e k) : NotPend k := by
+  cases h with
+  | inner h => exact hH _ _ h
+  | _ => simp [NotPend]
+
+/-- A node that is not the innermost one is not done. -/
+theorem NT.done_inner {e : Ast.Expr} {k : RExpr} (h : NT X m₀ H e k) (hd : k.done.isSome) : H e k := by
+  cases h with
+  | inner h => exact h
+  | _ => simp [RExpr.done] at hd
+
+end
+
+/-- The spine nodes, one by one. -/
+theorem SpineNode.cases {n : ExprNode} (hn : SpineNode n) :
+    (∃ op kd a, n = .unary op kd a) ∨ (∃ a, n = .logNot a) ∨
+    (∃ kd a cst fe rp, n = .conv kd a cst fe rp ∧ (kd = .intPromotion ∨ kd = .usualArith ∨
+      kd = .defaultArgPromotion ∨ kd = .assign ∨ kd = .cast)) ∨
+    (∃ o kd a b fe, n = .arith o kd a b fe) ∨ (∃ o kd a b fe, n = .cmp o kd a b fe) := by
+  cases n <;> simp_all [SpineNode, CastKind]
+
+/-- A spine node with an operand not done has no step. -/
+theorem red_spine_notDone {X : Ctx} {n : ExprNode} {ty : QualType} {kids : List RExpr} {m m' : Mem} {x : RExpr}
+    (hn : SpineNode n) (hp : ∀ kd ∈ kids, NotPend kd) (hd : ∃ kd ∈ kids, kd.done = none)
+    (h : Red X (.op n ty kids) m x m') : False := by
+  obtain ⟨kd, hkd, hkdd⟩ := hd
+  rcases hn.cases with ⟨_, _, _, rfl⟩ | ⟨_, rfl⟩ | ⟨_, _, _, _, _, rfl, hk⟩ | ⟨_, _, _, _, _, rfl⟩ |
+    ⟨_, _, _, _, _, rfl⟩ <;>
+    (try rcases hk with rfl | rfl | rfl | rfl | rfl) <;>
+    cases h <;> simp_all [RExpr.done, vmStride, storeLhs, compoundLhs] <;>
+    first
+    | (rename_i hi; exact hp _ (List.mem_of_getElem? hi) _ _ rfl)
+    | (rcases hkd with rfl | rfl <;> simp [RExpr.done] at hkdd)
+    | (subst hkd; simp [RExpr.done] at hkdd)
+    | skip
+
+/-- A spine node is inert if it steps in every memory where it is in the slice. -/
+theorem inert_spine {L : Linked} {a : Act} {m : Mem} {n : ExprNode} {ty : QualType} {kids : List RExpr}
+    (hn : SpineNode n)
+    (hsl : ∀ m₁, RedInSlice L.target (L.enums a.unit) (.op n ty kids) → ∃ r' m', Red ⟨L, a⟩ (.op n ty kids) m₁ r' m') :
+    Inert L a m (.op n ty kids) := by
+  rcases hn.cases with ⟨_, _, _, rfl⟩ | ⟨_, rfl⟩ | ⟨_, _, _, _, _, rfl, hk⟩ | ⟨_, _, _, _, _, rfl⟩ |
+    ⟨_, _, _, _, _, rfl⟩ <;>
+    (try rcases hk with rfl | rfl | rfl | rfl | rfl) <;>
+  exact {
+    notBuiltin := rfl
+    notCall := by intro _ _ _ _ _ _ he; cases he
+    notVol := by intro _ _ _ _ hv; cases hv
+    notVolRedex := by simp [VolRedex]
+    notAtomic := by intro _ _ _ _ _ h; cases h
+    notAtomicVol := by intro _ _ _ _ _ h; cases h
+    notAtomicRedex := by simp [AtomicRedex, AtomicNodeIn]
+    notAtomicUBSome := by intro _ _ h; cases h
+    notAgg := by intro _ _ _ he; cases he; simp [AggNodeIn]
+    notStmtExpr := by intros; simp
+    notVolRMW := by intro _ _ _ _ _ _ _ h; cases h
+    notVolRMWRedex := by simp [VolRMWRedex]
+    notUB := by
+      intro hu
+      cases hu with
+      | placed _ hs hno => exact hno (hsl _ hs)
+      | picked _ _ _ hs hno => exact hno (hsl _ hs)
+      | bitField _ hbf => cases hbf
+      | _ => simp_all [NullptrRedex, accessed, bfAccessed, vaAccessed, compoundLhs]
+    slice := fun hs => hsl _ hs }
+
+/-- A spine node with an operand not done is inert. -/
+theorem inert_spine_notDone {L : Linked} {a : Act} {m : Mem} {n : ExprNode} {ty : QualType} {kids : List RExpr}
+    (hn : SpineNode n) (hd : ∃ kd ∈ kids, kd.done = none) : Inert L a m (.op n ty kids) := by
+  refine inert_spine hn fun m₁ hs => ?_
+  obtain ⟨kd, hkd, hkdd⟩ := hd
+  simp only [RedInSlice] at hs
+  have := hs.1 kd hkd
+  simp [hkdd] at this
+
+/-- The unfolding of a spine node's source. -/
+theorem red_src_spine {X : Ctx} {n : ExprNode} {ty : QualType} {cat : ValueCat} {l : SrcPos} {m m' : Mem} {x : RExpr}
+    (hn : SpineNode n) (h : Red X (.src (.mk n ty cat l)) m x m') :
+    ∃ es, kidsOf n = some es ∧ x = .op n ty (es.map .src) ∧ m' = m := by
+  rcases hn.cases with ⟨_, _, _, rfl⟩ | ⟨_, rfl⟩ | ⟨_, _, _, _, _, rfl, hk⟩ | ⟨_, _, _, _, _, rfl⟩ |
+    ⟨_, _, _, _, _, rfl⟩ <;>
+    (try rcases hk with rfl | rfl | rfl | rfl | rfl) <;>
+  cases h <;> first | exact ⟨_, ‹_›, rfl, rfl⟩ | simp_all [vmKids]
+
 
 end VerifiedCC.Logic.VCG
