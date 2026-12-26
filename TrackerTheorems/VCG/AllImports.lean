@@ -9,6 +9,7 @@ import TrackerTheorems.VCG.Attr
 import TrackerTheorems.VCG.Body
 import TrackerTheorems.VCG.AllocNull
 import TrackerTheorems.VCG.AllocStatic
+import TrackerTheorems.VCG.FreeFrame
 import TrackerTheorems.VCG.AsgPtrVar
 import TrackerTheorems.VCG.CallAsg
 import TrackerTheorems.VCG.CallExtCtx
