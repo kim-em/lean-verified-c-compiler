@@ -38,8 +38,11 @@ def InK (M : Mem) (K : KG) (j : Nat) : Prop := ∃ i ∈ K.cls, M.ambRep j = M.a
 
 /-- The candidates of an ambiguity as an integer-to-pointer conversion
 (`IntToPtr.two`) makes them: distinct blocks, both revealed, the lower
-ending where the upper starts, exposed and of some bytes. The same as
-`Mem.AdjPair`, the pairs `MemOK.ambAdj` holds of. -/
+ending where the upper starts, and the lower exposed (`Mem.Cand`) and of
+some bytes. The size is not the conversion's: `Cand` admits an empty
+lower candidate, and the proof has it from no live block being empty
+(`NoEmptyLive`) when the ambiguity is issued (`pairOK_intToPtr`). The
+same as `Mem.AdjPair`, the pairs `MemOK.ambAdj` holds of. -/
 def AdjP (M : Mem) (b₁ b₂ : BlockId) : Prop :=
   b₁ ≠ b₂ ∧ ∃ blk₁ blk₂ x, M.blocks b₁ = some blk₁ ∧ M.blocks b₂ = some blk₂ ∧ blk₁.addr = some x ∧
     blk₂.addr = some (x + blk₁.size) ∧ blk₁.exposed = true ∧ 0 < blk₁.size
