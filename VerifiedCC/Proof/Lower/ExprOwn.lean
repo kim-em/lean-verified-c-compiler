@@ -18,8 +18,8 @@ hold at any `bf` of the invariant and the typing (BF-4b-iii-a). The
 typing inversions `node'_load_any` and `node'_assignScalarAny` read a
 load's and a scalar assignment's typing at any `bf`, discarding their
 designator's typing check; they do not make `head_load` and
-`head_assign` cover bit-field accesses, whose designators these heads'
-other premises exclude. The bit-field load's head is
+`head_assign` cover bit-field accesses: these heads' other premises
+(`MLAt`) exclude an unfolded runtime `.bitField` child. The bit-field load's head is
 `BfHead.head_bfload`. `head_steps` (`HeadStepsAt`) is at `bf := false`
 until BF-4b-iii-a-2.
 
@@ -71,7 +71,7 @@ theorem nis_of_gr {nd ty ks} (hg : GRAt L a bf (.op nd ty ks)) (hnc : ∀ f args
 
 /-- Discharges a premise `bf = true → isBfDesig _ = false` (possibly
 `∀ c l` inside): trivially at `bf := false`, by computation for a
-concrete node. -/
+concrete non-bit-field node. -/
 macro "bf_desig_tac" : tactic =>
   `(tactic| first
     | (intro h; cases h; done)
@@ -124,6 +124,12 @@ theorem tr_nodeFl {am : Bool} {fl : Bool} {Y : Typed.Ctx} {nd ty ks} (h : TRAt Y
 
 /-! Pins: at `bf := false` the designator premises are discharged for an
 abstract node (BF-4b-iii-a review). -/
+example {nd ty ks} (hg : GRAt L a false (.op nd ty ks)) (hnc : ∀ f args fty gen, nd ≠ .call f args fty gen)
+    (htr : ∀ nm fe, nd ≠ .builtin .trap ⟨[]⟩ nm fe)
+    (hag : ¬ AggOK L.target (L.comps a.unit) (L.enums a.unit) nd ty)
+    (hvo : ¬ VolOK L.target (L.enums a.unit) nd ty) (hat : ¬ AtomOK L.target (L.enums a.unit) nd) :
+    C.NodeInSlice L.target (L.enums a.unit) nd ty := nis_of_gr hg hnc htr hag hvo hat
+
 example {Y : Typed.Ctx} {nd ty c l} (h : SrcTAt Y ⟨false, vo, false, false⟩ (.mk nd ty c l) false)
     (hl : Typed.lvalue Y (.mk nd ty c l) false false vo false false = false)
     (hc : Typed.callee Y (.mk nd ty c l) = false) (ha : ¬ AggSrcT Y ⟨false, vo, false, false⟩ (.mk nd ty c l) false) :

@@ -15,25 +15,32 @@ on the designator's operand (`MLAt.catchUp`): the operand goes wrong
 (`Wrongs`, carried through the access's context), or it reaches a settled
 designator, and then:
 
-* where the lowered `bfload` steps and C has a step, C's step is
-  `Red.bfLoad` (`red_bfLoad_inv`) with the object the `bfload` resolves
+* where the lowered `bfload` steps and C has a successful `C.Red`
+  reduction, that reduction is `Red.bfLoad` (`red_bfLoad_inv`) with the object the `bfload` resolves
   (`CStep.resolve_det`), and C takes it with the `bfload`'s read
   (`Mem.BFRead` after `Mem.commit`, as the `bfload` reads): the same value
   and the same resulting memory (`step_bfload`);
-* where C has no step at the settled access, the access is undefined
-  (`RedUB.bitField`, a `BFRedex` with no step), whether or not the
-  `bfload` steps;
-* where the `bfload` has no step, neither has C at the settled access: a
-  step of C's would give one of the `bfload` (`bfload_sim`), given that
-  the bytes that hold the field at the pointer the operand evaluates to
-  have no volatile bit (`hnv`). That is BF-5's obligation: the lowered
-  access is checked by whole bytes (`NoVolHit`), while C's (`C.BFTouch`)
-  is checked by the accessed object's designation where it names one and
-  otherwise by the field's own bits, so the intake must keep out a field
-  sharing a byte with a volatile bit.
+* where C has no successful `C.Red` reduction at the settled access (a
+  null or dead pointer, say), the access is undefined (`RedUB.bitField`,
+  a `BFRedex` with no reduction), whether or not the `bfload` steps;
+* where the `bfload` has no step, C has no successful `C.Red` reduction
+  at the settled access either: one would give a step of the `bfload`
+  (`bfload_sim`), given that the units' structure tables agree (`hcs`)
+  and that the bytes that hold the field at the pointer the operand
+  evaluates to have no volatile bit (`hnv`). The lowered access is
+  checked by whole bytes (`NoVolHit`), while C's (`C.BFTouch`) is checked
+  by the accessed object's designation where it names one and otherwise
+  by the field's own bits. `hnv` is a fact about the block the pointer
+  resolves to at run time, which the intake's refusal of declarations
+  does not give alone (a pointer from foreign code may resolve into a
+  `volatile int` block, where C has `RedUB.volBitField`); BF-4b-iii-a-2
+  weakens it to "`NoVolHit`, or C has `RedUB.volBitField`", the stuck
+  case then going wrong by that undefined access.
 
 The typing and the invariant are at any `bf`; at `bf := false` the head
-has neither (`not_tr_bfKid`).
+has neither: no typing, by `not_tr_bfKid`, and no invariant, since an
+unfolded bit-field child is no `NodeOK` node (`not_nodeOK_bitField`) and
+`GRAt.bfd` asks `bf = true`.
 
 Owner: lane A (`Lower.correct`).
 -/
@@ -63,8 +70,8 @@ theorem tyOK_bfVal {bf : BitFieldLayout} {w : Bits} {s : Bool} (h : ∀ ints, St
 section
 variable {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Typed.Ctx} {ρ : Cfg.Temps} {m : C.Mem}
 
-/-- **C's step at a bit-field load whose designator is settled** is
-`Red.bfLoad`'s: its object, layout and conflict check, and its read
+/-- **A successful `C.Red` reduction of a bit-field load whose designator
+is settled** is `Red.bfLoad`'s: its object, layout and conflict check, and its read
 (`Mem.BFRead` after `Mem.commit`). -/
 theorem red_bfLoad_inv {e : Ast.Expr} {cf fe : Bool} {rp ty x c i bty q fp r' m'}
     (h : C.Red ⟨L, a⟩ (.op (.conv .lvalue e cf fe rp) ty [.op (.bitField x c i) bty [.loc q fp]]) m r' m') :
@@ -123,9 +130,11 @@ theorem gr_bfInt {bf : Bool} {nd ty x c i bty k}
 /-- **The head of a bit-field load** (`OwnAt.bfload`): its one own
 statement, the lowered `bfload`, at any `bf`. A step is C's
 `Red.bfLoad`, or C goes wrong (`step_bfload`). With no step, C goes
-wrong: in the operand, or at the settled access, which has no step of
-C's either, given that the bytes that hold the field at the evaluated
-pointer have no volatile bit (`hnv`). -/
+wrong: in the operand, or at the settled access, which has no successful
+`C.Red` reduction either, given that the units' structure tables agree
+(`hcs`) and that the bytes that hold the field at the evaluated pointer
+have no volatile bit (`hnv`); so the access is undefined
+(`RedUB.bitField`). -/
 theorem head_bfload (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums) (hcs : L.comps a.unit = X.P.composites)
     {bf fl vo am cf fe : Bool} {rp ty x c' i bty c₀ l₀ k n p n₁ bo sz w s}
     (hg : GRAt L a bf (.op (.conv .lvalue (.mk (.bitField x c' i) bty c₀ l₀) cf fe rp) ty [.op (.bitField x c' i) bty [k]]))
