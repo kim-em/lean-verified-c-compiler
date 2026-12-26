@@ -185,6 +185,64 @@ theorem MRel.resolve' (h : MRel E K M V) (hpl : ∀ pl, Placement M pl ↔ Place
       simp only [HCell.lit, hoff] at hr
       exact h.resolve_up_amb hpl hr
 
+/-- `blk'` is `blk` with its address revealed (if it had none), and
+exposed or shared: what `Reveal`, `Expose` and `Share` change. -/
+def MetaUp (blk blk' : Block) : Prop :=
+  ∃ a e sh, blk' = { blk with addr := a, exposed := e, shared := sh } ∧ (blk.addr = none ∨ a = blk.addr)
+
+theorem MetaUp.blkAligned {blk blk' : Block} (h : MetaUp blk blk') {al : Nat} (ha : BlkAligned blk al) :
+    BlkAligned blk' al := by
+  obtain ⟨a, e, sh, rfl, hn | rfl⟩ := h
+  · rcases ha with ha | ⟨x, hx, _⟩
+    · exact .inl ha
+    · simp [hn] at hx
+  · exact ha
+
+theorem MetaUp.readOK' {blk blk' : Block} (h : MetaUp blk blk') {o n al : Nat} (hr : ReadOK blk o n al) :
+    ReadOK blk' o n al := by
+  obtain ⟨h0, ha, ho, hs, hb, hd, hal, hv⟩ := hr
+  obtain ⟨a, e, sh, rfl, -⟩ := id h
+  exact ⟨h0, ha, ho, hs, h.blkAligned hb, hd, hal, hv⟩
+
+theorem MetaUp.ptrCellAt_upd {M : Mem} {x : BlockId} {blk blk' : Block} (hx : M.blocks x = some blk)
+    (h : MetaUp blk blk') {y : BlockId} {o : Nat} {q : Ptr} (hc : ptrCellAt M y o 8 = some q) :
+    ptrCellAt (M.update x blk') y o 8 = some q := by
+  by_cases e : y = x
+  · subst e
+    simp only [Logic.ptrCellAt, hx] at hc
+    split at hc
+    · obtain ⟨a, e', sh, rfl, -⟩ := id h
+      simp only [Logic.ptrCellAt, Mem.update, ↓reduceIte]
+      rw [if_pos (h.readOK' ‹_›)]
+      exact hc
+    · cases hc
+  · simpa [Logic.ptrCellAt, Mem.update, e] using hc
+
+/-- **A change of a block's address, exposure or sharing**, made alike
+in `M` and its view, keeps them related. -/
+theorem MRel.update_meta (h : MRel E K M V) {x : BlockId} {blk blk' : Block} (hx : M.blocks x = some blk)
+    (hm : MetaUp blk blk') : MRel E K (M.update x blk') (V.update x (wblk E x blk')) := by
+  obtain ⟨a, e, sh, rfl, -⟩ := id hm
+  refine ⟨fun c hc => ?_, fun c hc b₁ b₂ i s hq => ?_, fun y => ?_, fun j hj => ?_, fun j hj => ?_, ?_, ?_⟩
+  · obtain ⟨h₁, h₂, h₃, h₄⟩ := h.cells c hc
+    refine ⟨hm.ptrCellAt_upd hx h₁, h₂.update hx rfl rfl, ?_, ?_⟩
+    · by_cases e' : c.b = x
+      · subst e'; simpa [Mem.aliveB, Mem.update, hx] using h₃
+      · simpa [Mem.aliveB, Mem.update, e'] using h₃
+    · by_cases e' : c.b = x
+      · subst e'; simpa [Mem.blockSize, Mem.update, hx] using h₄
+      · simpa [Mem.blockSize, Mem.update, e'] using h₄
+  · exact h.cellsK c hc b₁ b₂ i s hq
+  · by_cases e' : y = x
+    · subst e'; simp [Mem.update]
+    · simp only [Mem.update, e', ↓reduceIte]; exact h.blocks y
+  · exact h.choiceK j hj
+  · exact h.choice j hj
+  · exact h.cons
+  · have e₁ := h.rest
+    simp only [Mem.update]
+    rw [← e₁]
+
 end
 
 end VerifiedCC.Logic.VCG
