@@ -360,7 +360,7 @@ theorem reach_load {m₀ : C.Mem} (hm : C.InitMem S m₀) :
 
 open VerifiedCC.Compile.Lower in
 /-- The lowering's invariant at the initial state, as `refinesAt` builds it. -/
-theorem invAt_init {m₀ : C.Mem} (hm₀ : C.InitMem S m₀) : InvAt true true [rUnit] (.wait [] m₀) := by
+theorem invAt_init {m₀ : C.Mem} (hm₀ : C.InitMem S m₀) : InvAt ⟨true, true, false, false⟩ [rUnit] (.wait [] m₀) := by
   have hS := rUnit_setting
   have hl := lowersAt_iff_mapM.2 rUnit_lowers
   have hk : RetainedOK (srcL [rUnit]) := RetainedOK.of_nil rfl

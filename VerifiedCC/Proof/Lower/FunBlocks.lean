@@ -326,6 +326,67 @@ theorem funBlocks_volStep {a : Act} {r r' : RExpr} {m m' : Mem} {ev : Event} (h 
   cases h with
   | load _ _ hl _ hr ha => exact hab ha (funBlocks_reveal hr (funBlocks_loadV hl hp))
   | store _ _ _ hs _ hr ha => exact hab ha (funBlocks_reveal hr (funBlocks_store hs hp))
+/-- The comparison of a compare-exchange (`AtomicSame`) keeps `FunBlocks`. -/
+theorem funBlocks_atomicSame {m m' : Mem} {v e r} (h : AtomicSame m v e m' r) (hp : FunBlocks L m) : FunBlocks L m' := by
+  cases h <;> exact hp
+
+theorem funBlocks_casWriteBack {m m' : Mem} {b off size eb eoff} (h : m.CasWriteBack b off size eb eoff m') (hp : FunBlocks L m) :
+    FunBlocks L m' := by
+  obtain ⟨_, _, -, he, -, rfl⟩ := h
+  exact funBlocks_setBytes hp he _ _
+
+theorem funBlocks_atomicRMWNew {T : Target} {P : LeanCFrontend.Ast.Program} {A op} {m m' : Mem} {x y z}
+    (h : AtomicRMWNew T P A op m x y m' z) (hp : FunBlocks L m) : FunBlocks L m' := by
+  cases h with
+  | arith h₁ _ _ h₂ => exact funBlocks_conv h₂ (funBlocks_conv h₁ hp)
+  | nand h₁ _ _ _ h₂ => exact funBlocks_conv h₂ (funBlocks_conv h₁ hp)
+  | farith _ h₁ _ h₂ => exact funBlocks_conv h₂ (funBlocks_conv h₁ hp)
+  | ptrAdd => exact funBlocks_commitAdd hp _ _
+  | ptrAddr h₁ h₂ => exact funBlocks_conv h₂ (funBlocks_conv h₁ hp)
+
+/-- An atomic operation (`AtomicStep`) keeps `FunBlocks` (docs/design/ATOMICS.md, A5-4):
+its memory effects are those of the sequential relations: the atomic
+object's read and write (`Mem.LoadV`, `Mem.Store`, the conversions), atomic
+in C (C17 5.1.2.4), and a compare-exchange's ordinary read of `*expected`
+(`Mem.Load`) and its write-back there (`CasWriteBack`, of a failure or of
+GNU's successful form), a byte copy without decoding (C17 7.17.7.4p2-4). -/
+theorem funBlocks_atomicStep {X : Ctx} {r r' : RExpr} {m m' : Mem} {acc} (h : AtomicStep X r m acc r' m') (hp : FunBlocks L m) :
+    FunBlocks L m' := by
+  cases h with
+  | load _ _ hl => exact funBlocks_loadV hl hp
+  | store _ _ _ hs => exact funBlocks_store hs hp
+  | exchange _ _ hr => exact funBlocks_store hr.2 (funBlocks_loadV hr.1 hp)
+  | rmw _ _ hn hr => exact funBlocks_store hr.2 (funBlocks_atomicRMWNew hn (funBlocks_loadV hr.1 hp))
+  | casOk _ _ _ _ _ hl hs hr => exact funBlocks_store hr.2 (funBlocks_atomicSame hs (funBlocks_load hl (funBlocks_loadV hr.1 hp)))
+  | casOkWB _ _ _ _ _ hl hs hw hr =>
+    exact funBlocks_store hr.2 (funBlocks_casWriteBack hw (funBlocks_atomicSame hs (funBlocks_load hl (funBlocks_loadV hr.1 hp))))
+  | casFail _ _ _ _ _ hf _ hl hs _ _ hw =>
+    exact funBlocks_casWriteBack hw (funBlocks_atomicSame hs (funBlocks_load hl (funBlocks_loadV hf hp)))
+  | fence => exact hp
+  | signalFence => exact hp
+
+theorem funBlocks_hitEv {a : Act} {r acc ev} {m m' : Mem} (h : HitEv L a r acc m ev m') (hp : FunBlocks L m) : FunBlocks L m' := by
+  cases h with
+  | load _ hr ha => exact funBlocks_volAbi ha (funBlocks_reveal hr hp)
+  | store _ hr ha => exact funBlocks_volAbi ha (funBlocks_reveal hr hp)
+  | exchange _ hr h₁ h₂ => exact funBlocks_volAbi h₂ (funBlocks_volAbi h₁ (funBlocks_reveal hr hp))
+  | rmw hr h₁ h₂ => exact funBlocks_volAbi h₂ (funBlocks_volAbi h₁ (funBlocks_reveal hr hp))
+  | casOk hr h₁ h₂ => exact funBlocks_volAbi h₂ (funBlocks_volAbi h₁ (funBlocks_reveal hr hp))
+  | casFail hr ha => exact funBlocks_volAbi ha (funBlocks_reveal hr hp)
+
+/-- So does a volatile atomic access (`AtomicVolStep`). -/
+theorem funBlocks_atomicVolStep {a : Act} {r r' : RExpr} {m m' : Mem} {ev} (h : AtomicVolStep L a r m ev r' m')
+    (hp : FunBlocks L m) : FunBlocks L m' := by
+  cases h with
+  | load _ ha hr hv => exact funBlocks_volAbi hv (funBlocks_reveal hr (funBlocks_atomicStep ha hp))
+  | store _ ha hr hv => exact funBlocks_volAbi hv (funBlocks_reveal hr (funBlocks_atomicStep ha hp))
+  | exchange _ ha hr h₁ h₂ => exact funBlocks_volAbi h₂ (funBlocks_volAbi h₁ (funBlocks_reveal hr (funBlocks_atomicStep ha hp)))
+  | hitLoad ha _ he => exact funBlocks_hitEv he (funBlocks_atomicStep ha hp)
+  | hitStore ha _ he => exact funBlocks_hitEv he (funBlocks_atomicStep ha hp)
+  | hitExchange ha _ he => exact funBlocks_hitEv he (funBlocks_atomicStep ha hp)
+  | hitRMW ha _ he => exact funBlocks_hitEv he (funBlocks_atomicStep ha hp)
+  | hitCas ha _ he => exact funBlocks_hitEv he (funBlocks_atomicStep ha hp)
+
 
 /-- **The redex steps** keep `FunBlocks`: every function block stays the
 link definition of its symbol or an environment one. -/

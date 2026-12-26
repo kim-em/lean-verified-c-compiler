@@ -750,7 +750,7 @@ def FAct.instr (FL : FlatLayout) (a : FAct) (R W : Nat → Bool) (m : FMem) : In
       let old : BitVec t.width := ofBytes t.width bs
       let m' ← storeBytes R W m addr.toNat (bytesOf (op.bits old y) (t.width / 8))
       pure (a.temps.set x old, m')
-  | .afence _ => pure (a.temps, m)
+  | .afence _ | .asfence _ => pure (a.temps, m)
   /- `va_arg` (varargs-defs PR 2-ii): the `va_list` object's 24 bytes at
   `p` are read (`fvaArgStep`); the argument is read at the register save
   area's address plus the class's offset (`gp_offset`, or `fp_offset`

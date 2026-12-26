@@ -44,8 +44,8 @@ are that list's items (`eraseLocs_textItems`, `eraseCfi_text`), which
 the model passes over (`itemsModel`). The asm library's checker (`Program.check`) is then run, then
 emission's checks (`unitChecks`), the absence of a section label of a
 common symbol (`commLabelFree`), the distinctness of the symbol
-definitions and the absence of dynamic-stack instructions (the interim
-`Emit.NoDynForms`), in that order; each failure is an internal error (see `emit`). None
+definitions and the absence of dynamic-stack instructions and of
+`cmpxchg` loops (the interim `Emit.NoDynForms`), in that order; each failure is an internal error (see `emit`). None
 happens under the premises of `Proof.Emit.Emit.total'` (see it),
 among them the checker's specification `CheckSpec` (proved by
 `Proof.Emit.checkSpec`).
@@ -529,7 +529,7 @@ def instrExtRefs : Mx.Instr → List String :=
   | .call f _ _ => if f.internal then [] else [f.name]
   | .vload _ _ a => addr a
   | .vstore _ a src => addr a ++ opnd src
-  | .aload _ _ a | .astore _ _ a _ | .axchg _ _ a _ | .axadd _ _ _ a _ | .alock _ _ a _ => addr a
+  | .aload _ _ a | .astore _ _ a _ | .axchg _ _ a _ | .axadd _ _ _ a _ | .alock _ _ a _ | .aloop _ _ _ a _ => addr a
   | _ => []
 
 /-- The external names the unit's code refers to, after optimisation
@@ -1405,25 +1405,38 @@ end Models
 (`dynAlloc`, `alloca`, `release`): the interim condition of the public
 `emit` (docs/design/VLA.md section 10, rows 4a and 5), which refuses
 dynamic functions until it is composed with the dynamic frame's
-emission (7b removes the condition). It is not in `unitChecks`, the
-common object checks. -/
+emission (7b removes the dynamic-stack part), and no `cmpxchg`-loop
+read-modify-write (`aloop`, docs/design/ATOMICS.md, PR A7): the loop is
+emitted (`SCtx.instrAt`) and an access that touches no volatile byte is
+simulated (`Proof.Emit.simAt_aloop`), but one that does has no `Mx`
+step (`Mx.aexec` has no `aloop` case) and so no simulation yet. It is
+not in `unitChecks`, the common object checks. -/
 def Emit.NoDynForms (u : Mx.Unit) : Prop :=
-  ∀ f ∈ u.funcs, ∀ lb ∈ f.blocks, ∀ i ∈ lb.2.body, i.isDyn = false
+  ∀ f ∈ u.funcs, ∀ lb ∈ f.blocks, ∀ i ∈ lb.2.body, i.isDyn = false ∧ i.isLoop = false
 
 /-- Decide `Emit.NoDynForms`. -/
 def Emit.noDynForms (u : Mx.Unit) : Bool :=
-  u.funcs.all fun f => f.blocks.all fun lb => lb.2.body.all fun i => !i.isDyn
+  u.funcs.all fun f => f.blocks.all fun lb => lb.2.body.all fun i => !i.isDyn && !i.isLoop
 
 theorem Emit.noDynForms_iff (u : Mx.Unit) : Emit.noDynForms u = true ↔ Emit.NoDynForms u := by
   simp [Emit.noDynForms, Emit.NoDynForms, List.all_eq_true]
 
 instance (u : Mx.Unit) : Decidable (Emit.NoDynForms u) := decidable_of_iff _ (Emit.noDynForms_iff u)
 
+/-- The error of a unit that fails `Emit.NoDynForms`: a dynamic-stack
+instruction's, or else an `aloop`'s. -/
+def Emit.noDynFormsError (u : Mx.Unit) : CompileError :=
+  if u.funcs.any fun f => f.blocks.any fun lb => lb.2.body.any (·.isDyn) then
+    .internal "emit" "a function has a dynAlloc, an alloca or a release (Emit.NoDynForms: dynamic functions are not emitted yet)"
+  else
+    .internal "emit" "a function has a cmpxchg-loop read-modify-write, an aloop (Emit.NoDynForms: its volatile-hit step is not simulated yet)"
+
 /-- Emit one unit. The error branches: the asm library's checker
 rejects the program, the unit fails `unitChecks`, a section labels a
 common symbol (`commLabelFree`), a symbol definition is named twice (see `emitUnit_defNames`; `Object.Models`
-needs distinct names), or a function has a dynamic-stack instruction
-(`Emit.NoDynForms`, the interim refusal of dynamic functions). None is
+needs distinct names), or a function has a dynamic-stack instruction or an `aloop`
+(`Emit.NoDynForms`, the interim refusal of dynamic functions and of
+`cmpxchg` loops; each has its own message). None is
 taken under the premises of `Proof.Emit.Emit.total'` (see it). -/
 def emit (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) : Except CompileError Obj :=
   let e := emitUnit o u alloc
@@ -1436,7 +1449,7 @@ def emit (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) : Except Comp
                   models := emitUnit_models o u alloc hu hl (nodupB_nodup hd), frames := e.frames,
                   tag := o.unitTag, writable := e.writable, vols := e.vols }
           else
-            .error (.internal "emit" "a function has a dynAlloc, an alloca or a release (Emit.NoDynForms: dynamic functions are not emitted yet)")
+            .error (Emit.noDynFormsError u)
         else
           .error (.internal "emit" "a symbol is defined twice (the asm library's checker rejects that, emitUnit_defNames)")
       else
