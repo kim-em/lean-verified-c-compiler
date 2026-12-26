@@ -897,6 +897,17 @@ theorem stepRest_setMem (M : Mem) (b : BlockId) (off : Nat) (bs : List AByte) :
     stepRest (VerifiedCC.Logic.setMem M b off bs) = stepRest M := by
   unfold VerifiedCC.Logic.setMem; split <;> rfl
 
+/-- A call's entry memory (`pushArgs`) has every field but the blocks,
+`next` and `clock` of the caller's: so `AtMem (pushArgs ..) M'` gives the
+continuation the caller's counter and call record. -/
+theorem stepRest_pushArgs (dt : QualType → DeclTy) : ∀ (m : Mem) (ps : List Param) (vs : List Val),
+    stepRest (pushArgs dt m ps vs) = stepRest m
+  | m, p :: ps, v :: vs => by
+    rw [pushArgs, stepRest_pushArgs dt _ ps vs]
+    cases v <;> simp only [pushVal, pushCell, pushPtr, storePtrMem, stepRest_storeMem, stepRest_setMem] <;> rfl
+  | _, [], _ => rfl
+  | _, _ :: _, [] => rfl
+
 /-- **The blocks below `M.next` other than `X` are as they were in `M'`**:
 what a statement rule's continuation knows of the memory beyond the
 frame's slots, so facts about untracked bytes (a heap block's, an object

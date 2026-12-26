@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import TrackerTheorems.VCG.ReachStore
 import TrackerTheorems.VCG.PtrEq
+import TrackerTheorems.VCG.Examples.PtrEq
 
 /-!
 # A store through a pointer into the environment's heap, read back
@@ -102,16 +103,23 @@ example (hIK : IKeep I K) {c n : Nat} {τ : List Slot} (hF : FrB true L m₀ A (
   reach_vcg_end hIK hF hI fun M' hF' hko hI' => hk M' hF'
     (by rw [hko.cellValAt (hF.heap_lt hh) (hF.heap_notScope hh (by simp [bounds_cons]))]; exact h7) hI'
 
-/-- A pointer test keeps `*p == 7`: both branches know it. -/
-example (hIK : IKeep I K) (hF : FrB true L m₀ A S M) (h7 : cellValAt M b 0 4 true 4 = some 7) {c : Ast.Expr}
-    {t e : Stmt} {x : Int} (hv : condVal ⟨L, A⟩ M c = some x) (hK : ∀ b, K b → b < m₀.next)
-    (hI : I (.stmt (.ite c t e) k A stk M, log))
+/-- The pointer test `if (p != NULL) ..`, `p` a live block's pointer,
+keeps `*p == 7`: both branches know it. -/
+example (hIK : IKeep I K) (hF : FrB true L m₀ A S M) (h7 : cellValAt M b 0 4 true 4 = some 7)
+    {s : Slot} (hl : look S "p" = some s) (hlay : s.lay = .ptr) {o : Nat} {sb : PtrSub}
+    (hv : s.v = .ptr (.blk b o sb)) (hlo : LayOK L A PtrEqEx.ipT .ptr) (hb : M.isAlive b)
+    {t e : Stmt} (hK : ∀ b, K b → b < m₀.next)
+    (hI : I (.stmt (.ite (PtrEqEx.cmpE .ne (PtrEqEx.rd "p") (PtrEqEx.nullE PtrEqEx.ipT)) t e) k A stk M, log))
     (ht : ∀ M', cellValAt M' b 0 4 true 4 = some 7 → I (.stmt t k A stk M', log) →
       Reach (openLTS L E) I W Q (.stmt t k A stk M', log))
     (he : ∀ M', cellValAt M' b 0 4 true 4 = some 7 → I (.stmt e k A stk M', log) →
       Reach (openLTS L E) I W Q (.stmt e k A stk M', log)) :
-    Reach (openLTS L E) I W Q (.stmt (.ite c t e) k A stk M, log) :=
-  reach_vcg_iteC hIK hF hv hK hI
+    Reach (openLTS L E) I W Q
+      (.stmt (.ite (PtrEqEx.cmpE .ne (PtrEqEx.rd "p") (PtrEqEx.nullE PtrEqEx.ipT)) t e) k A stk M, log) := by
+  have hc : condVal ⟨L, A⟩ M (PtrEqEx.cmpE .ne (PtrEqEx.rd "p") (PtrEqEx.nullE PtrEqEx.ipT)) = some 1 := by
+    rw [show condVal ⟨L, A⟩ M (PtrEqEx.cmpE .ne (PtrEqEx.rd "p") (PtrEqEx.nullE PtrEqEx.ipT)) = some _ by c_val]
+    rfl
+  exact reach_vcg_iteC hIK hF hc hK hI
     (fun _ M' _ ho _ _ hI' => by obtain ⟨cs, rfl, -⟩ := ho; exact ht _ (by rw [cellValAt_eqB rfl]; exact h7) hI')
     (fun _ M' _ ho _ _ hI' => by obtain ⟨cs, rfl, -⟩ := ho; exact he _ (by rw [cellValAt_eqB rfl]; exact h7) hI')
 

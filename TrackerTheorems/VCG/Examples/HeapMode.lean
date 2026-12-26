@@ -27,14 +27,17 @@ namespace VerifiedCC.Logic.VCG.Examples
 
 /-- A live heap block past the entry memory's `next` and a bumped
 ambiguity counter survive a scope's close and the return, at the heap
-mode. -/
+mode: the block alive, the counter exactly one past the memory's. -/
 example {L : Linked} {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem} {c n : Nat} {τ : List Slot}
     (hF : FrB true L m₀ A (⟨c, n, τ⟩ :: S) M) {b : BlockId} (hh : HeapBlock M b) (hal : M.isAlive b)
     {k : Cont} (hk : k.scopes = scopes S) :
     KeepsH m₀ ((M.bumpAmb.freeAll (List.range' c n)).freeAll k.scopes) ∧
-      ((M.bumpAmb.freeAll (List.range' c n)).freeAll k.scopes).isAlive b := by
+      ((M.bumpAmb.freeAll (List.range' c n)).freeAll k.scopes).isAlive b ∧
+      ((M.bumpAmb.freeAll (List.range' c n)).freeAll k.scopes).ambNext = M.ambNext + 1 := by
   obtain ⟨hkp, -⟩ := hF.bumpAmb.pop.ret hk
-  refine ⟨KeepsB.true_iff.mp hkp, ?_⟩
+  refine ⟨KeepsB.true_iff.mp hkp, ?_, ?_⟩
+  rotate_left
+  · rw [(keptOut_freeAll _ _).ambNext, (keptOut_freeAll _ _).ambNext]; rfl
   have hS : b ∉ k.scopes := by
     rw [hk]; intro hm
     simp only [scopes, List.mem_flatten, List.mem_map] at hm
@@ -128,5 +131,33 @@ example (hIK : IKeep I K) (hF : FrB true L m₀ A S M) {n al : Nat}
     rw [cellValAt_eqB (setMem_blocks_ne hne), cellValAt_eqB (setMem_blocks_ne hne)]; exact h5₁
 
 end objBlock
+
+/-! ### A function's entry knows its memory
+
+`reach_vcg_entryH`'s `AtMem` gives the continuation the entry memory
+itself, so the caller's ambiguity counter and external-call record
+(`stepRest_pushArgs`), which the frame does not track. -/
+
+/-- At the entry, the counter is the caller's, here `8`. -/
+example {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {log : List Event} {u : Nat} {m : Mem}
+    {ps : List Param} {vs : List Val} {xs : List String} {A₀ A : Act} {s : Stmt} {k : Cont} {stk : List Frame}
+    (hok : MemOK m) (hn : ps.map (·.var.name) = xs) (hA : A = bindFrom A₀ xs m.next) (hnd : xs.Nodup)
+    {ls : List Lay} (hp : ParamsOK L A ps vs ls) (h8 : m.ambNext = 8)
+    (hI : I (.stmt s k A stk (pushArgs (L.declTy u) m ps vs), log))
+    (hk : ∀ M', M'.ambNext = 8 → M'.extCalls = m.extCalls →
+      FrB true L m A [⟨m.next, vs.length, namedSlots xs vs ls m.next⟩] M' →
+      I (.stmt s k A stk M', log) → Reach (openLTS L E) I W Q (.stmt s k A stk M', log)) :
+    Reach (openLTS L E) I W Q (.stmt s k A stk (pushArgs (L.declTy u) m ps vs), log) :=
+  reach_vcg_entryH hok hn hA hnd hp hI fun M' hat hF hI' => by
+    have hr := stepRest_pushArgs (L.declTy u) m ps vs
+    rw [← hat.eq] at hr
+    exact hk M' ((congrArg Mem.ambNext hr : (stepRest M').ambNext = (stepRest m).ambNext).trans h8)
+      (congrArg Mem.extCalls hr : (stepRest M').extCalls = (stepRest m).extCalls) hF hI'
+
+/-- `c_rule` with a rule whose instance argument is fixed only once the
+rule is applied (`Inhabited α`, `α` from the goal). -/
+theorem cRuleInst {α : Type} [Inhabited α] (_ : True) : Nonempty α := ⟨default⟩
+
+example : Nonempty Nat := by c_rule cRuleInst True.intro
 
 end VerifiedCC.Logic.VCG.Examples
