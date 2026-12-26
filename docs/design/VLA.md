@@ -1517,7 +1517,7 @@ coincide with such a base (`alloca_zero_unique`'s docstring).
   `mark` to `%rsp` and runs the flat step above, then `dst` to the
   block's address. Its semantics reads `size` before writing either
   destination, so a register shared by `size` and a destination (which
-  `Regalloc.instrPairs` allows when `size` dies there) is correct by
+  `Mach.Regalloc.instrPairs` (at `Mx.lang`) allows when `size` dies there) is correct by
   the semantics, and emission must preserve that (section 5.3).
 * `Instr.alloca (dst size : VReg)`: the same with no mark.
 * `Instr.release (mark : VReg)`: `Mx`'s activation keeps the dynamic
