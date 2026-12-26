@@ -67,7 +67,7 @@ theorem Observed.ambAt_aux {m m' : Mem} (ho : Observed m m') : ∀ b₁ b₂ j, 
   rcases ha with hb | ⟨c, hc, hp⟩ | hex
   · exact .inl hb
   · rcases List.mem_append.mp hc with hc | hc
-    · cases hcs c hc <;> rcases hp with hp | hp <;> cases hp
+    · cases hcs c hc <;> rcases hp with ⟨-, hp | hp⟩ <;> cases hp
     · exact .inr (.inl ⟨c, hc, hp⟩)
   · exact .inr (.inr hex)
 
