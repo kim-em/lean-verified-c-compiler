@@ -116,7 +116,7 @@ theorem cstep_mem_at {fl vo va mem : Bool} {L : C.Linked} (hU : Progress.UnitsAt
     (hv : C.valsOf kids = some (vp :: vs, fps))
     (hrm : C.retInMem L.target (L.comps a.unit) (L.enums a.unit) fty.ret.ty = true)
     (h : C.CallStep L E log (.op (.call fn cargs fty gen) ty kids) c k a stk m l s) :
-    CIntMem L a m cargs fty vp vs fps ∨ CExtB m vp := by
+    CIntMem L a m cargs fty vp vs fps ∨ CExt L E log a m cargs fty vp vs fps := by
   obtain ⟨cc, hcc⟩ := retInMem_comp hrm
   have hnc : ¬ ∀ c, fty.ret.ty ≠ .composite c := fun h => h cc hcc
   have hN : ∀ {fn' cargs' fty' gen' ty' kids'} v fp,
@@ -139,14 +139,24 @@ theorem cstep_mem_at {fl vo va mem : Bool} {L : C.Linked} (hU : Progress.UnitsAt
     obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hv'
     exact .inl ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, rfl, hnf, hn, hb, hal, hk, hdef, hvar, hcomp, hargs, hpass,
       hr, hsz, hal', halloc, hcons, hbind⟩
-  | external hp hv' _ hn hb ha hk | placeRefused hp hv' _ hn hb ha hk | externalMem hp hv' _ hn hb ha hk
-  | placeMemRefused hp hv' _ hn hb ha hk =>
+  | external hp hv' hnc hn hb ha hk hext _ _ _ hta hlen hx hrs
+  | externalMem hp hv' hnc hn hb ha hk hext _ _ _ hta hlen hx hrs
+  | placeMemRefused hp hv' hnc hn hb ha hk hext _ _ _ hta hlen hx hrs =>
     obtain ⟨h1, -⟩ := plug_vals_root hv hN hp
     cases h1
     rw [hv] at hv'
     simp only [Option.some.injEq, Prod.mk.injEq, List.cons.injEq] at hv'
     obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hv'
-    exact .inr ⟨_, _, _, _, _, rfl, hn, hb, ha, hk⟩
+    exact .inr ⟨_, _, _, _, _, _, _, _, fun _ => none, _, _, _, rfl, hnc, hn, hb, ha, hk, hext,
+      by rwa [C.Mem.withAddrs_none], hlen, hx, .inr ⟨rfl, _, hrs⟩⟩
+  | placeRefused hp hv' hnc hn hb ha hk hext _ _ hsh _ =>
+    obtain ⟨h1, -⟩ := plug_vals_root hv hN hp
+    cases h1
+    rw [hv] at hv'
+    simp only [Option.some.injEq, Prod.mk.injEq, List.cons.injEq] at hv'
+    obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hv'
+    obtain ⟨f, m₁, abis, m₂, -, -, hsa, hta, hlen, hx, -⟩ := hsh
+    exact .inr ⟨_, _, _, _, _, _, _, _, _, _, _, _, rfl, hnc, hn, hb, ha, hk, hext, hta, hlen, hx, .inl hsa⟩
 
 /-- **A call returned in memory ready to be made**, against `Lc`'s
 `callMem` of `callee` and `vs` (`MemMRAt.op` with no code left before
@@ -553,13 +563,211 @@ theorem not_lcEnvCallee {fl vo mem : Bool} (hD : MemDefsIn ps) (hl : LowersAt �
   have hds : d₀.symbol = g := by have := _root_.List.find?_some hfd; simpa using this
   exact hD a.unit P d₀ hP (List.mem_of_find?_eq_some hfd) ⟨c', hc'⟩ (hds ▸ hnd)
 
+/-- A call returned in memory to a function of the environment agrees
+with every declaration of it in the units (`Lc.ExtSigOK`), vacuously:
+the declarations are compatible with the environment's definition and it
+with the call (`C.ExtCallOK`), so their results are structures or unions
+too (`compat_ret_notComp_l`), which `Lower.unit` declares nothing for
+(`sigOf?_comp`). -/
+theorem extSigOK_mem {L : C.Linked} {E : C.EnvSpec} {m : C.Mem} {u : Nat} {sym : String} {fty : FunType}
+    {argTys : List CType} {vs : List C.Val} {h : Nat} {t : FunType} {knr : Bool} {T : Target} {fl : Bool}
+    (hx : C.ExtCallOK L E m u sym fty argTys vs h t knr) {c : Nat} (hc : fty.ret.ty = .composite c)
+    (decls : List (List Lc.FuncDecl))
+    (hd : ∀ ds ∈ decls, ∀ d ∈ ds, d.name = { name := sym, internal := false } →
+      ∃ x ∈ L.funDecls ⟨none, sym⟩, (x.2.type.prototyped = true ∨ x.2.type.params = []) ∧
+        sigOf? (L.enums x.1) T x.2.type fl = some d.sig ∧ d.variadic = declVariadic x.2.type) (sig : Sig) :
+    Lc.ExtSigOK decls sym sig := by
+  intro ds hds d hdm hname
+  obtain ⟨x, hxm, -, hxs, -⟩ := hd ds hds d hdm hname
+  obtain ⟨⟨-, -, -, -, hdecl⟩, -, ⟨hcall, -⟩⟩ := hx
+  obtain ⟨c', hc'⟩ : ∃ c', t.ret.ty = .composite c' := Classical.byContradiction fun hne =>
+    compat_ret_notComp_l hcall (fun c' hc' => hne ⟨c', hc'⟩) c hc
+  obtain ⟨c'', hc''⟩ : ∃ c'', x.2.type.ret.ty = .composite c'' := Classical.byContradiction fun hne =>
+    compat_ret_notComp_l (hdecl x hxm) (fun c'' h => hne ⟨c'', h⟩) c' hc'
+  rw [sigOf?_comp hc''] at hxs; cases hxs
+
+/-- A revealed block is a block of the memory after. -/
+theorem reveal_blocks {m m' : C.Mem} {b : C.BlockId} {a₀ : Nat} (h : C.Mem.Reveal m b m' a₀) :
+    ∃ blk, m'.blocks b = some blk := by
+  cases h with
+  | known h1 => exact ⟨_, h1⟩
+  | fresh => exact ⟨_, by simp [C.Mem.update]; rfl⟩
+
+/-- **`Lc` makes a call returned in memory to the environment** where C
+can (`CExt`, as `lc_of_c`'s environment case): it prepares the arguments
+as C does, then places the result object (`Lc.CallMemStep.external`) or
+cannot (`placeMemRefused`); where the arguments cannot be prepared,
+`placeRefused`. -/
+theorem lcMemExt_of_c {fl vo mem : Bool} (hS : SettingAt ⟨fl, vo, false, false, mem⟩ ps us) {E : C.EnvSpec}
+    {log : List C.Event} {a : C.Act} {a' : Lc.Act}
+    {K stk' m₁ m' dst f sig sz al args cargs fty vp vs fps} (hm₁ : MemEq m₁ m')
+    (hcv : Cfg.calleeVal instrSem (a'.ctx us) a'.temps f = some vp)
+    (hpw : Pw (fun (v : AExpr) w => ValR (a'.ctx us) a'.temps w (some v)) args vs)
+    (habi : Pw (AbiTyRAt ((srcL ps).enums a.unit) fl Target.x86_64_linux) (cargs.toList.map (·.ty.ty)) (args.map (·.1)))
+    {c : Nat} (hc : fty.ret.ty = .composite c)
+    (h : CExt (srcL ps) E log a m₁ cargs fty vp vs fps) :
+    ∃ l s, Lc.CallMemStep us log a' K stk' m' dst f sig sz al args l s := by
+  obtain ⟨p, b, sb, blk, sym, hu, t, knr, f₀, m₂, abis, m₃, rfl, -, hn, hb, hal', hk, hext, hta, hlen, hx, hsa⟩ := h
+  have hev := evalList_of hpw
+  have hta' := (toAbiList_c habi hta).ext m'.extCalls
+  rw [C.Mem.withAddrs_withExt, hm₁] at hta'
+  have hes : Lc.ExtSigOK (us.map (·.decls)) sym sig :=
+    extSigOK_mem hext hc (us.map (·.decls)) (decls_protoAt hS.lower sym) sig
+  have hcb : CalleeBlock m' (.ptr p) b (.function none sym) :=
+    ⟨p, blk, rfl, ⟨_, by rw [← hm₁]; exact hn⟩, by rw [← hm₁.blocks]; exact hb, hal', hk⟩
+  by_cases hfull : ∃ m₁ abis m₂ m₃, Cfg.ToAbiList m' ((args.map (·.1)).zip vs) m₁ abis ∧ abis.length = vs.length ∧
+      m₁.ExposeClosure vs m₂ ∧ m₂.RevealShared m₃
+  · obtain ⟨m₁', abis', m₂', m₃', g₁, g₂, g₃, g₄⟩ := hfull
+    generalize hal₃ : m₃'.alloc sz al .untyped (.object true) .unit false = r
+    obtain ⟨m₃a, bt⟩ := r
+    by_cases hrv : ∃ m₄ a₀, m₃a.Reveal bt m₄ a₀
+    · obtain ⟨m₄, a₀, hrv⟩ := hrv
+      obtain ⟨blkT, hbT⟩ := reveal_blocks hrv
+      exact ⟨_, _, .external (w := 0) hcv hev hcb hes g₁ g₂ g₃ g₄ hal₃ hrv hbT⟩
+    · exact ⟨_, _, .placeMemRefused hcv hev hcb hes g₁ g₂ g₃ g₄ hal₃ hrv⟩
+  · rcases hsa with hsa | ⟨rfl, m₄, hrs⟩
+    · exact ⟨_, _, .placeRefused hcv hev hcb hes ((hm₁.shapeAddrs _).1 hsa) hta' hlen (hx.ext _) hfull⟩
+    · rw [C.Mem.withAddrs_none] at hta'
+      exact absurd ⟨_, _, _, _, hta', hlen, hx.ext _, hrs.ext _⟩ hfull
+
+/-- **C calls the environment where `Lc` does, for a call returned in
+memory** (`CExt`, against `Lc`'s `CallMemStep.external`, `placeRefused`
+or `placeMemRefused`): C's `CallStep.externalMem` with the same
+arguments, result object and address, the caller waiting as
+`FrameRAt.pendingMem`; C's `placeRefused` or `placeMemRefused`; or,
+where the call's contract's precondition fails, C goes wrong
+(`Step.callPreUB`, `callPreCompUB`), as for a scalar call
+(`call_reach`). -/
+theorem callMemExt_reach {vo mem : Bool} (hS : SettingAt ⟨fl, vo, false, false, mem⟩ ps us)
+    {E : C.EnvSpec} {log : List C.Event} {i : Nat} {K : Lc.Cont} {a' : Lc.Act} {stk' m' fn cargs fty gen ty kids c k bs}
+    {a : C.Act} {stk m P} {X : SCtx} {L B n₂ callee sig sz al vs l t'} {Y : Typed.Ctx}
+    (hA : ActRAt fl ps us P a { a' with tmps := [] }) (htm : a'.tmps = bs)
+    (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E) (hV : X.vars = funcVars a.body)
+    (hc : (c = .discard ∧ bs = []) ∨ (bs ≠ [] ∧ c = .tmps bs .discard))
+    (hk : LowKAt fl X k L B) (hK : kflat K = (.endFull :: L, B)) (hme : MemEq m m')
+    (hstk : StkRAt EM ps us fl stk stk') (hdc : DstChain a'.fn.sig.ret stk')
+    (hn₂ : ∀ q, a.resDest = some q → n₂ ≠ resTemp.idx)
+    (halT : Typed.argList Y cargs.toList (Frontend.Slice.callType fty cargs).params fl false vo = true)
+    (hrm : C.retInMem (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) fty.ret.ty = true)
+    (hsz : C.objSize (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) fty.ret.ty = some sz)
+    (hal : C.objAlign (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) fty.ret.ty = some al)
+    (habi : Pw (AbiTyRAt ((srcL ps).enums a.unit) fl Target.x86_64_linux) (cargs.toList.map (·.ty.ty)) (vs.map (·.1)))
+    {kids' vp ws fps}
+    (hstar : Star (C.openLTS (srcL ps) E) (.expr (.op (.call fn cargs fty gen) ty kids) c (k.addBases bs) a stk m, log) []
+      (.expr (.op (.call fn cargs fty gen) ty kids') c (k.addBases bs) a stk m, log))
+    (hcf : ¬ C.ExprConflict (.op (.call fn cargs fty gen) ty kids'))
+    (hvals : C.valsOf kids' = some (vp :: ws, fps))
+    (hcv : Cfg.calleeVal instrSem (a'.ctx us) a'.temps callee = some vp)
+    (hpw : Pw (fun (v : AExpr) w => ValR (a'.ctx us) a'.temps w (some v)) vs ws)
+    (hext : CExt (srcL ps) E log a m cargs fty vp ws fps)
+    (h : Lc.Step us E log (.stmt (.callMem ⟨n₂⟩ callee sig sz al vs) K a' stk' m') l t') :
+    ReachAt fl EM ps us E i (.expr (.op (.call fn cargs fty gen) ty kids) c (k.addBases bs) a stk m, log) l t' := by
+  obtain ⟨cc, hcc⟩ := retInMem_comp hrm
+  have hT : (srcL ps).target = Target.x86_64_linux := hS.units.target
+  have hpe : C.Plug (.op (.call fn cargs fty gen) ty kids') (.op (.call fn cargs fty gen) ty kids')
+      (.hole fps.flatten) (.hole fps.flatten) := .here
+  have hrmw := rmwOpen_callVals (fn := fn) (cargs := cargs) (fty := fty) (gen := gen) (ty := ty) hvals
+  have hnr : noAbiTy (srcL ps).target fty.ret.ty = false := by rw [hcc]; rfl
+  have hna : ∀ x ∈ cargs.toList, noAbiTy (srcL ps).target x.ty.ty = false := fun x hx => by
+    rw [hT]; exact (Progress.argList_noAbiAt halT x hx).1
+  have hva : ∀ n, ¬ C.VarAggs n (cargs.toList.map (·.ty.ty)) := fun n =>
+    Progress.varAggs_args (fun x hx => (Progress.argList_noAbiAt halT x hx).2)
+  have hext₀ := hext
+  obtain ⟨p, b, sb, blk, sym, hu, t, knr, f₀, m₂, abis, m₃, rfl, hncf, hn, hb, halv, hkd, hextok, -, -, -, -⟩ := hext
+  cases h with
+  | callMemUB hno => exact absurd (lcMemExt_of_c hS hme hcv hpw habi hcc hext₀) hno
+  | callMem hcm =>
+  cases hcm with
+  | internal hcv' _ hcb =>
+    rw [hcv] at hcv'; cases hcv'
+    obtain ⟨-, hk'⟩ := calleeBlock_c hme hn hb hcb
+    rw [hkd] at hk'; cases hk'
+  | @external _ _ _ symL m₁L abisL m₂L m₃L m₃'L bt m₄L a₀ blkT w hcv' hev' hcb _ hta hlen hx hrs halloc hrv hbT =>
+    rw [hcv] at hcv'; cases hcv'
+    rw [evalList_of hpw] at hev'; cases hev'
+    obtain ⟨rfl, hk'⟩ := calleeBlock_c hme hn hb hcb
+    rw [hkd] at hk'; cases hk'
+    have hta' := (toAbiList_lc (tb := (srcL ps).comps a.unit) (te := (srcL ps).enums a.unit) habi hta).ext m.extCalls
+    rw [← hme.eq_withExt] at hta'
+    have hrs' := hrs.ext m.extCalls
+    by_cases hpre : (E.contract sym).pre ((srcL ps).profile a.unit).std (C.Event.eraseLog ((m₃L.withExt m.extCalls).histView log))
+        ((m₃L.withExt m.extCalls).argViewsAt (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit)
+          (cargs.toList.map (·.ty.ty)) ws) (m₃L.withExt m.extCalls).sharedView
+    case neg =>
+      exact .inl ⟨(.wrong, log), hstar.trans (Star.single (l := none) ⟨C.Step.callPreUB (L := srcL ps) (E := E) (log := log)
+        (c := c) (k := k.addBases bs) (stk := stk) hpe hvals hncf hn hb halv hkd hextok hnr hna (hva _) hpre hta'
+        hlen (hx.ext m.extCalls) hrs' hrmw, by simp⟩), .inl trivial⟩
+    have hallocC : (m₃L.withExt m.extCalls).alloc sz al .untyped (.object true) .unit false = (m₃'L.withExt m.extCalls, bt) := by
+      rw [← alloc_ext, halloc]
+    have hstC := C.Step.call hcf (C.CallStep.externalMem (L := srcL ps) (E := E) (log := log) (c := c)
+      (k := k.addBases bs) (stk := stk) (sp := w) hpe hvals hncf hn hb halv hkd hextok hnr (hva _) hpre hta'
+      hlen (hx.ext m.extCalls) hrs' hrm hsz hal hallocC (hrv.ext m.extCalls) (by simpa using hbT)) hrmw
+    have hfr : FrameRAt EM ps us fl
+        (.pending sym (.mk 64 (BitVec.ofNat 64 a₀) :: abisL) [] fty.ret (.hole fps.flatten) (c.addTmp bt)
+          ((k.addBases bs).addBase bt) { a with outDest := some (.blk bt 0 .whole) })
+        (.pending sym (.mk 64 (BitVec.ofNat 64 a₀) :: abisL) [] (some Lc.memRetTy) none K (a'.withRes ⟨n₂⟩ bt)) := by
+      rw [addBases_snoc]
+      have hA₁ : ActRAt fl ps us P a { a'.withRes ⟨n₂⟩ bt with tmps := [] } := hA.temps _ fun q hq => by
+        simp only [Lc.Act.withRes, Cfg.Temps.set]
+        split
+        · next h => exact absurd (congrArg (fun x : ATemp => x.2.idx) h).symm (hn₂ q hq)
+        · rfl
+      refine .pendingMem (P := P) (X := X) ⟨hA₁.prog, hA₁.unit, hA₁.fn, hA₁.slots, hA₁.ok, hA₁.va, hA₁.res, hA₁.resVal,
+        hA₁.tmps⟩ (by simp [Lc.Act.withRes, htm]) (by simp) hX hV ⟨_, rfl⟩ ?_ hk hK hrm ⟨bt, rfl⟩
+      rcases hc with ⟨rfl, rfl⟩ | ⟨-, rfl⟩ <;> rfl
+    exact .inr ⟨i, (_, log ++ [.extCall _ _ _]), .inl (plus_of_star_step hstar ⟨hstC, rfl⟩), .inl <| .wait
+      (.cons hfr hstk) (fun _ => ⟨.inr ⟨rfl, rfl, by simp [Lc.Act.withRes]⟩, by simpa [Lc.Act.withRes] using hdc⟩)
+      (by exact ((memEq_withExt (m₄L.update bt { blkT with shared := true }) m.extCalls).recordExt _ _ _).pushView)⟩
+  | @placeRefused _ _ _ symL f' m₁L abisL m₂L hcv' hev' hcb _ hsa hta hlen hx hnoL =>
+    rw [hcv] at hcv'; cases hcv'
+    rw [evalList_of hpw] at hev'; cases hev'
+    obtain ⟨rfl, hk'⟩ := calleeBlock_c hme hn hb hcb
+    rw [hkd] at hk'; cases hk'
+    have hta' := (toAbiList_lc (tb := (srcL ps).comps a.unit) (te := (srcL ps).enums a.unit) habi hta).ext m.extCalls
+    rw [C.Mem.withAddrs_withExt, ← hme.eq_withExt] at hta'
+    have hno : ¬ C.ExtPrep (srcL ps) a.unit m (cargs.toList.map (·.ty.ty)) ws := by
+      rintro ⟨m₁c, abisc, m₂c, m₃c, g₁, g₂, g₃, g₄⟩
+      have g₁' := (toAbiList_c habi g₁).ext m'.extCalls
+      rw [hme] at g₁'
+      exact hnoL ⟨_, _, _, _, g₁', g₂, g₃.ext _, g₄.ext _⟩
+    by_cases hsome : C.ExtPreSome (srcL ps) E log a.unit sym m (cargs.toList.map (·.ty.ty)) ws
+    case neg =>
+      exact .inl ⟨(.wrong, log), hstar.trans (Star.single (l := none) ⟨C.Step.callPreCompUB (L := srcL ps) (E := E)
+        (log := log) (c := c) (k := k.addBases bs) (stk := stk) hpe hvals hncf hn hb halv hkd hextok hnr hna (hva _)
+        ⟨_, _, _, _, (hme.shapeAddrs _).2 hsa, hta', hlen, hx.ext m.extCalls⟩ hno hsome hrmw, by simp⟩), .inl trivial⟩
+    have hstC := C.Step.call hcf (C.CallStep.placeRefused (L := srcL ps) (E := E) (log := log) (c := c)
+      (k := k.addBases bs) (stk := stk) hpe hvals hncf hn hb halv hkd hextok hnr (hva _) hsome hno) hrmw
+    exact .inr ⟨i, (.refused, log), .inl (plus_of_star_step hstar ⟨hstC, by simp⟩), .inl .refused⟩
+  | @placeMemRefused _ _ _ symL m₁L abisL m₂L m₃L m₃'L bt hcv' hev' hcb _ hta hlen hx hrs halloc hnrv =>
+    rw [hcv] at hcv'; cases hcv'
+    rw [evalList_of hpw] at hev'; cases hev'
+    obtain ⟨rfl, hk'⟩ := calleeBlock_c hme hn hb hcb
+    rw [hkd] at hk'; cases hk'
+    have hta' := (toAbiList_lc (tb := (srcL ps).comps a.unit) (te := (srcL ps).enums a.unit) habi hta).ext m.extCalls
+    rw [← hme.eq_withExt] at hta'
+    have hrs' := hrs.ext m.extCalls
+    by_cases hpre : (E.contract sym).pre ((srcL ps).profile a.unit).std (C.Event.eraseLog ((m₃L.withExt m.extCalls).histView log))
+        ((m₃L.withExt m.extCalls).argViewsAt (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit)
+          (cargs.toList.map (·.ty.ty)) ws) (m₃L.withExt m.extCalls).sharedView
+    case neg =>
+      exact .inl ⟨(.wrong, log), hstar.trans (Star.single (l := none) ⟨C.Step.callPreUB (L := srcL ps) (E := E) (log := log)
+        (c := c) (k := k.addBases bs) (stk := stk) hpe hvals hncf hn hb halv hkd hextok hnr hna (hva _) hpre hta'
+        hlen (hx.ext m.extCalls) hrs' hrmw, by simp⟩), .inl trivial⟩
+    have hallocC : (m₃L.withExt m.extCalls).alloc sz al .untyped (.object true) .unit false = (m₃'L.withExt m.extCalls, bt) := by
+      rw [← alloc_ext, halloc]
+    have hnrv' : ¬ ∃ m₄ a₀, (m₃'L.withExt m.extCalls).Reveal bt m₄ a₀ := fun ⟨m₄, a₀, hr⟩ =>
+      hnrv ⟨_, _, by simpa using hr.ext m₃'L.extCalls⟩
+    have hstC := C.Step.call hcf (C.CallStep.placeMemRefused (L := srcL ps) (E := E) (log := log) (c := c)
+      (k := k.addBases bs) (stk := stk) hpe hvals hncf hn hb halv hkd hextok hnr (hva _) hpre hta'
+      hlen (hx.ext m.extCalls) hrs' hrm hsz hal hallocC hnrv') hrmw
+    exact .inr ⟨i, (.refused, log), .inl (plus_of_star_step hstar ⟨hstC, by simp⟩), .inl .refused⟩
+
 /-- **The call of a call returned in memory** (`MSAt.memExpr` with only
 the `callMem` left, against `Lc` at it): C catches up on the operands
 (`memCallReady_of`) and makes the call `Lc` makes (`callMem_enter`), or
 goes wrong (`callUB_mem`); `Lc` making no call while C does is refuted
-(`lcMem_of_c`), and an environment callee (`LcEnvCallee`, 1b-iii-B's) by
-the direct callee (`MemMRAt.op`) and the setting's transitional
-`MemDefsIn` (`not_lcEnvCallee`). -/
+(`lcMem_of_c`, `lcMemExt_of_c`). To an environment function, C makes
+the call `Lc` makes, or refuses it, or goes wrong (`callMemExt_reach`). -/
 theorem callMem_reach {vo mem : Bool} (hS : SettingAt ⟨fl, vo, false, false, mem⟩ ps us)
     {E : C.EnvSpec} {log : List C.Event} {i : Nat} {K : Lc.Cont} {a' : Lc.Act} {stk' m' fn cargs fty gen ty kids c k bs}
     {a : C.Act} {stk m P} {X : SCtx} {L B n code n' n₂ callee sig sz al vs l t'}
@@ -574,9 +782,8 @@ theorem callMem_reach {vo mem : Bool} (hS : SettingAt ⟨fl, vo, false, false, m
     (hn₂ : ∀ q, a.resDest = some q → n₂ ≠ resTemp.idx)
     (h : Lc.Step us E log (.stmt (.callMem ⟨n₂⟩ callee sig sz al vs) K a' stk' m') l t') :
     ReachAt fl EM ps us E i (.expr (.op (.call fn cargs fty gen) ty kids) c (k.addBases bs) a stk m, log) l t' := by
-  have hm₀ := hm
   cases hm with
-  | @op _ _ _ _ _ kf ks _ cc _ n₁ ca _ _ _ _ _ hcal hargs _ hrm _ _ _ hsig hsz hal hat hco _ _ hdir =>
+  | @op _ _ _ _ _ kf ks _ cc _ n₁ ca _ _ _ _ _ hcal hargs _ hrm _ _ _ hsig hsz hal hat hco _ _ _ =>
   obtain ⟨rfl, rfl⟩ : cc = [] ∧ ca = [] := by
     have := congrArg List.length hcode
     simp only [List.length_append, List.length_cons, List.length_nil] at this
@@ -608,21 +815,13 @@ theorem callMem_reach {vo mem : Bool} (hS : SettingAt ⟨fl, vo, false, false, m
   have habi : Pw (AbiTyRAt ((srcL ps).enums a.unit) fl Target.x86_64_linux) (cargs.toList.map (·.ty.ty)) (vs.map (·.1)) := by
     rw [hes]; exact argList_abi halT hat
   obtain ⟨hcd, -⟩ := callee_cases hS.lower hA.prog hAt hcc hup hco hcv (hinv.funs m rfl)
-  have hNoEnv : ¬ LcEnvCallee us a' m' callee := by
-    cases mem with
-    | false =>
-      exact (hinv.not_memMR hm₀ (hc.elim (fun h => .inl ⟨h.1, h.2, fun _ _ h => nomatch h⟩) .inr)).elim
-    | true =>
-      obtain ⟨g, hg⟩ := hdir
-      obtain ⟨_, hcp⟩ := retInMem_comp hrm
-      exact not_lcEnvCallee (hS.memDefs rfl) hS.lower hA.prog hAt hg hcc hco hcv hme (hinv.funs m rfl) hcp
   by_cases hC : ∃ l s, C.CallStep (srcL ps) E log (.op (.call fn cargs fty gen) ty kids') c (k.addBases bs) a stk m l s
   case neg =>
     exact .inl ⟨(.wrong, log), hstar.trans (Star.single (l := none) ⟨callUB_mem hS hok hvals hC, by simp⟩), .inl trivial⟩
   obtain ⟨_, _, hcs'⟩ := hC
   rcases cstep_mem_at hS.units hvals hrm' hcs' with hCI | hext
   rotate_left
-  · exact absurd (lcEnvCallee_of_c hme hcv hext) hNoEnv
+  · exact callMemExt_reach hS hA htm hX hV hc hk hK hme hstk hdc hn₂ halT hrm' hsz' hal' habi hstar hcf hvals hcv hpw hext h
   cases h with
   | callMemUB hno =>
     exact absurd (lcMem_of_c hS hme hcv hpw habi hsig' hfv (Y := actY P a) (by rw [hes]; rfl) halT hcd hrm' hsz' hal' hCI) hno
@@ -636,9 +835,11 @@ theorem callMem_reach {vo mem : Bool} (hS : SettingAt ⟨fl, vo, false, false, m
         exact ⟨p, hvp⟩
       exact callMem_enter hS hA htm hX hV hc hk hK hme hstk hdc hn₂ hrm' hsz' hal' habi hstar hcf hvals hpw hCI hcb hfi
         halloc hbind
-    | external hcv' _ hcb => exact absurd ⟨_, _, _, hcv', hcb⟩ hNoEnv
-    | placeRefused hcv' _ hcb => exact absurd ⟨_, _, _, hcv', hcb⟩ hNoEnv
-    | placeMemRefused hcv' _ hcb => exact absurd ⟨_, _, _, hcv', hcb⟩ hNoEnv
+    | external hcv' _ hcb | placeRefused hcv' _ hcb | placeMemRefused hcv' _ hcb =>
+      rw [hcv] at hcv'; cases hcv'
+      obtain ⟨p, b, s, blk, u, sym, d, body, n, al₀, m₀C, btC, -, -, -, rfl, -, hn, hb, -, hkd, -⟩ := hCI
+      obtain ⟨-, hk'⟩ := calleeBlock_c hme hn hb hcb
+      rw [hkd] at hk'; cases hk'
 
 /-- **A step of the target from the match of a call returned in memory
 unfolded** (`MSAt.memExpr` at `MemMRAt.op`, the target's statement no
