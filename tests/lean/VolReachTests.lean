@@ -89,7 +89,7 @@ theorem blockFacts : BlockFacts S where
 
 /-- The layout: `v` at 16, `f` at 32. -/
 def FL : Bridge.FlatLayout :=
-  ⟨fun s => if s = sv then some 16 else if s = sf then some 32 else none, fun _ => none, 0, 0, []⟩
+  ⟨fun s => if s = sv then some 16 else if s = sf then some 32 else none, fun _ => none, 0, 0, [], .x86_64⟩
 
 def f₀ : Nat → Option (BitVec 8) := fun _ => some 0
 

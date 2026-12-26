@@ -274,6 +274,25 @@ C source, one trusts:
   a compile and at the linked-image check's replay
   (`CUnit.replayOptions`) alike, so for `lean-cc` the probe and the
   built-in guard apply;
+- that the host compiler, the files and directories it reads and the
+  files on `PATH` do not change within one `lean-cc` run, and that its
+  answers to the frontend's probe do not depend on the driver's outputs,
+  intermediates and scratch files: a successful probe of the host compiler
+  is reused for a later probe with the same inputs in a `--check-image`
+  run or a checked link's replays (`Driver.probeCheckedMemo`, keyed on the compiler's name, the target,
+  the dialect, the working directory and the variables of
+  `probeMemoEnvVars`). The probe's own write of the header cache
+  (`Headers.materialise`, which creates its directories and rewrites a
+  bundled header that is missing, not a regular file or of other bytes;
+  an extra entry it refuses) is not trusted to leave the answers alone: a
+  probe is reused only if the cache was already as that write leaves it,
+  and only while it still is. A checked link's or `--check-image`'s loop
+  of replays, for its replays that start with the cache so, resolves the
+  host compiler once per name, `PATH` and caller's directory and shares a
+  replay script per name and text (`CUnit.ReplayScripts`; a replay that
+  starts with the cache not so, or from a caller's directory with a `:`
+  and a relative `PATH` entry, has its own resolution and script), so
+  that their probes have one compiler;
 - the specification: the C semantics, the target lifting and Kraken
   (above), and its known weaknesses (below);
 - the asm library's printer (`VerifiedAsm.Program.print`: that the text
@@ -448,7 +467,12 @@ the replay regenerates. Two things are read back from the debug
 sections and compared with the record (`Driver.DebugRead`, D1b3b-ii):
 the DWARF version, and whether the sections are present, which follows
 from the recorded level and whether the unit has code. The checked link
-reads them in its C inputs that carry source records. `--check-image`
+reads them in its C inputs that carry source records, not in its
+output, so in a relocatable input every offset a root entry gives into
+another debug section (the abbreviation offset, `DW_AT_stmt_list`, a
+`strp` or `line_strp` string) must be relocated, as GNU `as` writes it:
+the link would leave an unrelocated one as it is while moving its target
+section (issue #1662). `--check-image`
 reads them in the image, in its record-based mode, for the source units
 the link kept. Each compilation unit is matched to a C unit by its name
 and directory, which are read from its root entry. The two versions are
@@ -3913,6 +3937,32 @@ input reader the input's non-local undefined rows, the image reader the
 non-local names of the retained relocations it keeps; the input witness
 itself is the standalone correspondence premise's, as for the rest of
 the common evidence. The legacy merged component's `extSyms` is lossy (the cases above), so the planned joint theorem will read `extSyms` only of per-object foreign components, each tied to one input object as the evidence components are (for `libc.so`, by the MUSL-SH-5 check).
+
+**A foreign component's GOT slots** (`Component.gotSlots`,
+`Component.fixedLoad`; #859, docs/design/CODE-MODELS.md section 11). These
+are candidate metadata. The link keeps in `Linked.got` the candidates
+that pass the slot rules (`gotKept`, `Component.gotSlotBad`) and drops
+the rest. Two candidates that reach `gotKept` and clash are both
+dropped, so the kept ones of a successful link are for distinct names
+and pairwise apart (`LinkWithFacts.gotKept_pairwise`). In the joint
+link every candidate reaches it, a raw `$` spelling listed twice. The
+link reads the component fields only to fill the two output fields:
+`Linked.got` (the kept candidates) and `Linked.fixedLoad`
+(`cs.any (·.fixedLoad)`). Neither `Linked.got` nor `Linked.fixedLoad`
+is read by the link's checks, by the model (`Linked.exe`,
+`Linked.model`), by the loader's checks or by any current correctness
+statement. `Linked.wfErrors` still refuses every `.got` operand
+(`modifier`) when the link reaches it. The slot metadata adds no premise
+about any byte: a dropped candidate's bytes keep only the ordinary
+mapping, initialisation and permission facts of whatever piece holds
+them. The joint link renames slot names with the image's other names
+and lists a candidate whose name as written holds a `$` twice, so that
+the clash rule drops it while its range still counts
+(`Link.renameComp`). No reader fills the fields yet. Our units' fields
+are `[]` and `false` (`Main.Handoff.place_unitOf`). With empty candidate
+lists the GOT is empty, and with no component's `fixedLoad` set the flag
+is `false` (`LinkWithFacts.gotKept_eq_nil`,
+`LinkWithFacts.linkWith_got_free`).
 
 ### The dynamic loader (lane D, dynamically linked executables)
 

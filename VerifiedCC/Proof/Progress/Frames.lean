@@ -145,6 +145,11 @@ theorem MemOKAt.recordEv {m : Mem} {cur : List BlockId} {stk : List Frame} (ev :
     MemOKAt ⟨fl, vo, va, am⟩ L m cur (recordEv stk ev) :=
   ⟨h.1, by rw [recordEv_scopes]; exact h.2.1, recordEv_frames ev h.2.2⟩
 
+theorem MemOKAt.recordEvs {m : Mem} {cur : List BlockId} : ∀ {stk : List Frame} (evs : List Event),
+    MemOKAt ⟨fl, vo, va, am⟩ L m cur stk → MemOKAt ⟨fl, vo, va, am⟩ L m cur (evs.foldl C.recordEv stk)
+  | _, [], h => h
+  | _, ev :: evs, h => by simpa using MemOKAt.recordEvs evs (h.recordEv ev)
+
 theorem ActOK.recordRet {a : Act} {m : Mem} (h : ActOK L a m) : ActOK L a m.recordRet := by
   cases h; constructor <;> assumption
 

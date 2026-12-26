@@ -33,11 +33,19 @@ C activation's objects (`AtomR`), C's expression has a rule everywhere
 at the flags `fl` (floats), `vl` (`vla`) and `vo` (`vol`) (`TRAt`,
 `SrcTAt`; for the range of an integer constant). `TR` and `SrcT` are
 the instances at `fl`, `vl` and `vo` all `false`. The catch-up on an
-operand with no code left (`LowRAt.catchUp₀`, `MRAt.catchUp₀`) holds at
-either flag `va` (VLA PR 2c-i): `sizeof` of a variable length array
-type has no code of its own, and C unfolds it (`Red.vmUnfold`) and
-catches up on its size operand (`cu_vlaSizeof`); the other variably
-modified nodes always have code.
+operand with no code left (`LowRAt.catchUp`, `LowLAt.catchUp`,
+`MRAt.catchUp`, `MLAt.catchUp`) holds at any flags `F` whose atomic flag
+is off (`F.am = false`, an autoParam; the atomic cases are still
+dismissed by typing), in particular at either flag `va` (VLA PR 2c-i).
+`sizeof` of a variable length array type has no code of its own, and
+is typed only at `va = true`. As a source node, C unfolds it
+(`Red.vmUnfold`) and catches up on its size operand; as a runtime node
+in mid-evaluation it already has its operand, which catches up, and
+`Red.vlaSizeof` gives the value (`cu_vlaSizeof`). Once a VLA type
+name's bound is stored, its `rest` catches up as a comma's second
+operand does, and `Red.vlaBoundR` gives its value (`CU.vlaBoundR`, VLA
+PR 2c-ii-a). The other variably modified nodes always have code. The public theorems wrap the private
+`*₀` proofs at `⟨fl, vo, va, false⟩`.
 
 Owner: lane A (`Lower.correct`).
 -/
@@ -496,6 +504,15 @@ theorem CU.seqd {nd ty fp k r₁ r} (hnd : (∃ c t e, nd = .cond c t e) ∨ ∃
       hv v hv'⟩
   · exact .inr (hw.ctx (IsCtx.seqd nd ty fp))
 
+/-- The value of a VLA type name's bound expression, once the bound is
+stored, is that of its `rest` (`Red.vlaBoundR`), as for a comma. -/
+theorem CU.vlaBoundR {x sz rest ty fp k r} (hk : CU L a G ρ k m r) :
+    CU L a G ρ (.seqd (.vlaBoundExpr x sz rest) ty fp k) m r := by
+  rcases hk with ⟨v, fp', hs, hv'⟩ | hw
+  · obtain ⟨g, hg⟩ := tmpFp_exists (L.comps a.unit) ty.ty
+    exact .inl ⟨v, fp ++ fp' ++ g, (hs.ctx (IsCtx.seqd _ ty fp)).trans (.single (RStep.red (C.Red.vlaBoundR hg))), hv'⟩
+  · exact .inr (hw.ctx (IsCtx.seqd _ ty fp))
+
 /-! ### The nodes -/
 
 theorem valR_ptr {p : Expr .ptr} {q : C.Ptr} (h : p.eval G ρ = some (.ptr q)) : ValR G ρ (.ptr q) (some ⟨.ptr, p⟩) :=
@@ -769,7 +786,8 @@ private theorem intConst_valR₀ {am : Bool} {fl va : Bool} {Y : Typed.Ctx} {T :
   simp only [constOf, Expr.eval, Option.some.injEq, C.Val.int.injEq]
   exact constVal_ofInt hf
 
-/-- `sizeof` of a type: an integer constant (`intConst_valR₀`). -/
+/-- The frontend's `sizeofType` node, whose operand type has a constant
+size (C17 6.5.3.4p2): an integer constant (`intConst_valR₀`). -/
 private theorem sizeofType_valR₀ {am : Bool} {fl va : Bool} {Y : Typed.Ctx} {T : Target} (hT : T = Target.x86_64_linux) {t v e ty c l w s}
     (hs : styOf? Y.P.enums T ty.ty fl = some (.int w s)) (ht : SrcTAt Y ⟨fl, vo, va, am⟩ (.mk (.sizeofType t v e) ty c l)) :
     ValR G ρ (.int v) (some ⟨.int w s, constOf w s v⟩) :=
@@ -934,6 +952,8 @@ private theorem LowRAt.catchUp₀ (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enu
   | _, _, _, _, _, _, .axchg .., hc, _, _ | _, _, _, _, _, _, .armwOld .., hc, _, _
   | _, _, _, _, _, _, .armwNew .., hc, _, _ | _, _, _, _, _, _, .afence, hc, _, _
   | _, _, _, _, _, _, .asfence, hc, _, _ => by simp at hc
+  | _, _, _, _, _, _, .bfload .., hc, _, _ | _, _, _, _, _, _, .bfassign .., hc, _, _
+  | _, _, _, _, _, _, .bfcompound .., hc, _, _ | _, _, _, _, _, _, .bfincDec .., hc, _, _ => by simp at hc
   | _, _, _, _, _, _, .ptrAdd _ _ hx, hc, _, _ => by cases hx <;> simp at hc
   -- `sizeof` of a variable length array type: no code of its own; C
   -- unfolds it (`Red.vmUnfold`) and catches up on its size operand.
@@ -1143,7 +1163,12 @@ private theorem MRAt.catchUp₀ (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums
   | _, _, _, _, _, _, .ptrAdd _ _ _ hx _, hc, _, _ => by cases hx <;> simp at hc
   | _, _, _, _, _, _, .ptrAddTail _ _ _ hx _ _ _, hc, _, _ => by cases hx <;> simp at hc
   | _, _, _, _, _, _, .vmPtrAdd .., hc, _, _ | _, _, _, _, _, _, .vmPtrAddSz .., hc, _, _
-  | _, _, _, _, _, _, .vmPtrDiff .., hc, _, _ | _, _, _, _, _, _, .vmPtrDiffSz .., hc, _, _ => by simp at hc
+  | _, _, _, _, _, _, .vmPtrDiff .., hc, _, _ | _, _, _, _, _, _, .vmPtrDiffSz .., hc, _, _
+  | _, _, _, _, _, _, .vmPtrCompound .., hc, _, _ | _, _, _, _, _, _, .vmPtrCompoundSz .., hc, _, _
+  | _, _, _, _, _, _, .vmPtrIncDec .., hc, _, _ | _, _, _, _, _, _, .vmPtrIncDecSz .., hc, _, _
+  | _, _, _, _, _, _, .vlaBound .., hc, _, _ => by simp at hc
+  | _, _, _, _, _, _, .vlaBoundRight _ hb, hc, hg, ht =>
+    CU.vlaBoundR (MRAt.catchUp₀ hA hE hb hc (gr_seqd hg) (tr_seqd ht))
   | _, _, _, _, _, _, .vlaSizeof h, hc, hg, ht => by
     obtain ⟨-, hg', ht'⟩ := kid1₀ hg ht
     exact cu_vlaSizeof (MRAt.catchUp₀ hA hE h hc hg' ht')

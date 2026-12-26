@@ -380,6 +380,10 @@ theorem lowR_atoms {fl : Bool} {X : ECtx} {e n code r n'} : LowRAt X fl e n code
   | .armwOld _ _ _ _ _ _ hl hr | .armwNew _ _ _ _ _ _ hl hr _ => ((lowL_atoms hl).append (lowR_atoms hr)).append (by rfl)
   | .afence => .instr _
   | .asfence => .instr _
+  | .bfload h _ => (lowL_atoms h).append (.instr _)
+  | .bfassign hl _ hr => ((lowL_atoms hl).append (lowR_atoms hr)).append (by rfl)
+  | .bfcompound hl _ hr _ _ _ => ((lowL_atoms hl).append (lowR_atoms hr)).append (by rfl)
+  | .bfincDec hl _ _ _ => (lowL_atoms hl).append (by rfl)
   | .vlaSizeof h => lowR_atoms h
   | .vlaBoundExpr hs _ _ hr => ((lowR_atoms hs).append (.instr _)).append (lowR_atoms hr)
   | .vmPtrAdd hp hi hs => (((lowR_atoms hp).append (lowR_atoms hi)).append (lowR_atoms hs)).append (.instr _)

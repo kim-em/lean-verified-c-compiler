@@ -14,13 +14,11 @@ such as listsort.c's `struct node { unsigned long key; struct node
 *next; }` (TRACKER-THEOREMS.md, sections 1.1 and 7), each node a block of
 its own. Nothing here names an allocator: a node is any live, writable
 object block, with no volatile and no `const` bit in its declared type,
-of the node's size whose recorded alignment is
-a multiple of the node's (`NodeBlk`), shared with the environment or
-not. That last condition is the logic's: its reads (`ReadOK`) take an
-access's alignment from the block's recorded one. A block `malloc` makes
-(`EnvOps.alloc`) records alignment 1, so its nodes meet `NodeBlk` only
-once the logic reads by address alignment, as the semantics does
-(TRACKER-THEOREMS.md, section 4.7; an open issue).
+of the node's size aligned to the node's alignment by its recorded
+alignment or its fixed address (`NodeBlk`, `BlkAligned`, as the logic's
+reads ask, `ReadOK`), shared with the environment or not. A block
+`malloc` makes (`EnvOps.alloc`) records alignment 1 and has a 16-aligned
+address, so it may be a node.
 
 * `NodeShape`: a node's layout (its size and alignment, its key's offset
   and access, its `next` pointer's offset), with the facts the lemmas
@@ -79,11 +77,11 @@ theorem listNode_wf : listNode.WF := by
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;> decide
 
 /-- **A node's block**: live, a writable object, with no volatile and no
-`const` bit in its declared type, of at least the node's size, its
-recorded alignment a multiple of the node's (module documentation). -/
+`const` bit in its declared type, of at least the node's size, aligned
+to the node's alignment (`BlkAligned`; module documentation). -/
 def NodeBlk (N : NodeShape) (m : Mem) (b : BlockId) : Prop :=
   ∃ blk, m.blocks b = some blk ∧ blk.alive = true ∧ blk.kind = .object true ∧ N.size ≤ blk.size ∧
-    N.align ∣ blk.align ∧ blockVolFree blk = true ∧ blockConstFree blk = true
+    BlkAligned blk N.align ∧ blockVolFree blk = true ∧ blockConstFree blk = true
 
 /-- A node's key. -/
 def keyAt (N : NodeShape) (m : Mem) (b : BlockId) : Option Int :=
@@ -297,7 +295,7 @@ variable {b : BlockId}
 theorem NodeBlk.readAt_next (hw : N.WF) (h : NodeBlk N m b) : ReadAt m b N.nextOff 8 8 := by
   obtain ⟨blk, hb, ha, hk, hs, hal, hv, -⟩ := h
   exact ⟨blk, hb, by decide, ha, by simp [Block.isObject, hk], by have := hw.next_le; omega,
-    Nat.dvd_trans hw.nextAl hal, hw.nextAl_off, by decide, hv⟩
+    hal.mono hw.nextAl, hw.nextAl_off, by decide, hv⟩
 
 theorem NodeBlk.slotAt_next (hw : N.WF) (h : NodeBlk N m b) : SlotAt m b N.nextOff 8 8 := by
   obtain ⟨blk, hb, hok⟩ := h.readAt_next hw
@@ -308,7 +306,7 @@ theorem NodeBlk.slotAt_next (hw : N.WF) (h : NodeBlk N m b) : SlotAt m b N.nextO
 theorem NodeBlk.slotAt_key (hw : N.WF) (h : NodeBlk N m b) : SlotAt m b N.keyOff N.keyBytes N.keyAlign := by
   obtain ⟨blk, hb, ha, hk, hs, hal, hv, hc⟩ := h
   exact ⟨blk, hb, ⟨hw.key_pos, ha, by simp [Block.isObject, hk], by have := hw.key_le; omega,
-    Nat.dvd_trans hw.keyAl hal, hw.keyAl_off, hw.keyAl_pos, hv⟩,
+    hal.mono hw.keyAl, hw.keyAl_off, hw.keyAl_pos, hv⟩,
     writableBytes_of_blockConstFree (by simp [Block.isWritable, hk]) hc _ _⟩
 
 /-- **Storing a node's `next`** sets that link. -/
@@ -326,7 +324,7 @@ theorem NodeBlk.setMem {b' : BlockId} (h : NodeBlk N m b) (off : Nat) (bs : List
   by_cases e : b = b'
   · subst e
     obtain ⟨blk, hb, hr⟩ := h
-    exact ⟨_, setMem_blocks_self hb, by simpa [Mem.setBytes, blockVolFree, blockConstFree] using hr⟩
+    exact ⟨_, setMem_blocks_self hb, by simpa [Mem.setBytes, BlkAligned, blockVolFree, blockConstFree] using hr⟩
   · exact h.of_blocks (setMem_blocks_ne e)
 
 /-- **Linking a node in front of a segment** by storing its `next`: the

@@ -49,13 +49,11 @@ integer one only in its floating part:
   return with a nonempty `first`), is refused by selection's premise
   (milestone 9, until PR 5), and all but the pointer operations are not
   `Bridge.ProgOk` (until PR 4b);
-* `volSlot_not_progOk`: a function with a `volatile int` slot is not
-  `Bridge.ProgOk` (`ProgOk.slotNoVol`, which no proof of the bridge uses
-  since the flat machine places the frames' volatile slot bytes, and
-  which the admission of volatile locals deletes, docs/design/VOLATILE.md);
-* `bf_refused`, `bf_static`: a bit-field load, store or initialisation
-  alone is refused by selection's premise (`scaleOkB`, until
-  BF-2, docs/design/BITFIELDS.md), and accepted by the bridge's (`StaticInst`);
+* `bf_accepted`, `bf_static`: a bit-field load, store or initialisation
+  alone is accepted by selection's premise (`scaleOkB`, since BF-2,
+  docs/design/BITFIELDS.md) and by the bridge's (`StaticInst`); one
+  whose layout is outside selection's guard (`Rules.BfSel`: a zero
+  width, or more than 8 bytes) is refused;
 * `ptrDiff_select_floor`: the inexact negative distance, the selected
   static `ptrDiff` code run on `Mx` and the flat `ptrDiffDyn` both
   rounding down (`-1`), against x86's truncating signed division (`0`);
@@ -255,25 +253,6 @@ theorem dyn_forms_not_progOk :
     simp [Bridge.StaticFn, Bridge.StaticInst, Bridge.StaticTerm, IR.Instr.isAtomic, IR.Instr.isVaArg, IR.Instr.isVa, dynAllocOnly, allocaOnly,
       ptrAddDynOnly, ptrDiffDynOnly, retFirstOnly, fn1, ret7]
 
-/-- `volatile int`. -/
-def volIntQT : LeanCFrontend.Ast.QualType := .mk (.int .int) { volatile := true } none
-
-/-- `int f(void) { volatile int s; return 7; }`, with `s` in slot 0. -/
-def volSlotFn : Cfg.Func := fn1 [] ret7 volIntQT
-
-/-- A unit whose function has a slot with a volatile bit is not
-`Bridge.ProgOk` (`ProgOk.slotNoVol`): a block of the slot's declared
-type has one (`C.Block.volatileAt_of_volAtB`). The lowering admits no
-such slot (`Main.slotNoVol_of_pipeline`). -/
-theorem volSlot_not_progOk : ¬ Bridge.ProgOk [unitOf volSlotFn] := by
-  intro hok
-  have h := hok.slotNoVol 0 volSlotFn (by simp [Bridge.funcsOf, unitOf]) _ (List.mem_singleton_self _)
-  let blk : C.Block :=
-    { size := 4, align := 4, contents := fun _ => .undef, alive := true, addr := none,
-      exposed := false, born := 0, died := none, kind := .object true, owner := .unit,
-      ty := volSlotFn.tables.declTy 0 volIntQT }
-  exact IR.NoVolTy.block (blk := blk) h 0 0 (C.Block.volatileAt_of_volAtB (by decide +kernel))
-
 /-! ### The selection boundary's inexact negative distance
 
 docs/design/VLA.md section 10, PR 4a: `p = 0x1000`, `q = 0x1001`, stride
@@ -443,11 +422,12 @@ theorem atomic_static :
     simp [Bridge.StaticFn, Bridge.StaticInst, Bridge.StaticTerm, aloadOnly, astoreOnly, armwOnly, afenceOnly,
       plainLoadOnly, fn1, ret7]
 
-/-! ### Bit-field accesses (interim, docs/design/BITFIELDS.md, BF-1)
+/-! ### Bit-field accesses (docs/design/BITFIELDS.md, BF-2)
 
-Until BF-2 (docs/design/BITFIELDS.md, section 3) selection refuses each bit-field access
-(`scaleOkB`); the bridge's premise accepts both (`StaticInst`), whose
-flat rules read and write the bytes that hold the field. -/
+Selection accepts each bit-field access whose layout it lowers
+(`scaleOkB`, `Rules.BfSel`); the bridge's premise accepts both
+(`StaticInst`), whose flat rules read and write the bytes that hold the
+field. -/
 
 /-- `unsigned f : 3` at bits 4 to 6 of the first byte of the slot. -/
 def bfU3 : LeanCFrontend.Ast.BitFieldLayout := ⟨0, 4, 4, 3, false⟩
@@ -456,9 +436,26 @@ def bfloadOnly : Cfg.Func := fn1 [.op (.bfload (w := .b32) (s := true) ⟨1⟩ (
 def bfstoreOnly : Cfg.Func := fn1 [.op (.bfstore (.slot 0) (.const (s := true) (w := .b32) 1) bfU3 4 false)] ret7
 def bfinitOnly : Cfg.Func := fn1 [.op (.bfstore (.slot 0) (.const (s := true) (w := .b32) 1) bfU3 4 true)] ret7
 
-theorem bf_refused :
-    ShapeExtra.check (unitOf bfloadOnly) = false ∧ ShapeExtra.check (unitOf bfstoreOnly) = false ∧
-      ShapeExtra.check (unitOf bfinitOnly) = false ∧ ShapeExtra.check (unitOf plainLoadOnly) = true := by decide
+/-- A zero width, and a 64-bit field from bit 4 (9 bytes): outside the
+guard; and a 64-bit field from bit 0, its 8 bytes the guard's bound. -/
+def bfZero : LeanCFrontend.Ast.BitFieldLayout := ⟨0, 4, 4, 0, false⟩
+def bfNine : LeanCFrontend.Ast.BitFieldLayout := ⟨0, 8, 4, 64, false⟩
+def bfEight : LeanCFrontend.Ast.BitFieldLayout := ⟨0, 8, 0, 64, false⟩
+
+/-- The load, store and initialisation of `bf`, each alone. -/
+def bfLoadOf (bf : LeanCFrontend.Ast.BitFieldLayout) : Cfg.Func :=
+  fn1 [.op (.bfload (w := .b64) (s := true) ⟨1⟩ (.slot 0) bf 8)] ret7
+def bfStoreOf (bf : LeanCFrontend.Ast.BitFieldLayout) (ini : Bool) : Cfg.Func :=
+  fn1 [.op (.bfstore (.slot 0) (.const (s := true) (w := .b64) 1) bf 8 ini)] ret7
+
+/-- The three forms of `bf` pass the check, or each fails it. -/
+def bfAll (bf : LeanCFrontend.Ast.BitFieldLayout) (b : Bool) : Bool :=
+  [bfLoadOf bf, bfStoreOf bf false, bfStoreOf bf true].all fun f => ShapeExtra.check (unitOf f) == b
+
+theorem bf_accepted :
+    ShapeExtra.check (unitOf bfloadOnly) = true ∧ ShapeExtra.check (unitOf bfstoreOnly) = true ∧
+      ShapeExtra.check (unitOf bfinitOnly) = true ∧ bfAll bfEight true = true ∧
+      bfAll bfZero false = true ∧ bfAll bfNine false = true := by decide
 
 theorem bf_static : Bridge.StaticFn bfloadOnly ∧ Bridge.StaticFn bfstoreOnly ∧ Bridge.StaticFn bfinitOnly := by
   refine ⟨?_, ?_, ?_⟩ <;>

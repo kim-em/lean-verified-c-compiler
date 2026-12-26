@@ -27,9 +27,12 @@ search needs no proof (`Proof/Opt/PromoteSel.lean` states what a choice
 that passes guarantees). M3-c-2's rewrite (`Compile/Opt/PromoteRw.lean`,
 the pass `promote`, the schedule's first) uses it.
 
-**Candidates** (`candOk`, `instOkC`, `termOkC`): a static, non-dynamic,
-non-parameter slot of a writable, non-volatile, non-atomic integer or
-pointer type (`promotableType`), every `Expr.slot` occurrence of which
+**Candidates** (`candOk`, `instOkC`, `termOkC`): a static, non-dynamic
+slot of a writable, non-volatile, non-atomic integer or
+pointer type (`promotableType`), not a parameter's unless parameters are
+admitted (`pm`, M3-d: an integer parameter at its binding's type,
+`parOk`, whose binding the analysis takes as a write of a determinate
+value made before the entry, `entrySt`), every `Expr.slot` occurrence of which
 is the address of a `plain` or `char` load, a store or an
 initialisation at one scalar type `ty` of its full size (`accessTy`), at
 a positive alignment dividing the slot's, whose stored value does not
@@ -166,13 +169,14 @@ def accessOf : Instr → Option (SlotId × Sty × Nat × List SlotId)
 
 /-! ### Candidates -/
 
-/-- A candidate: its slot, its bit's index, its access type, and its
-declaration. -/
+/-- A candidate: its slot, its bit's index, its access type, its
+declaration, and whether it is a parameter's slot (M3-d, `parOk`). -/
 structure Cand where
   slot : SlotId
   idx : Nat
   ty : Sty
   decl : SlotDecl
+  par : Bool := false
   deriving Repr
 
 /-- The candidates' table, by slot (the first entry winning for a slot
@@ -184,10 +188,44 @@ def candTab (cs : List Cand) : Std.HashMap SlotId Cand :=
 def declTab (f : Func) : Std.HashMap SlotId SlotDecl :=
   f.slots.foldr (fun d m => m.insert d.id d) {}
 
+/-- The slots an `alloc` or a `free` of `f`'s blocks names. -/
+def allocFreeSlots (f : Func) : List SlotId :=
+  f.blocks.flatMap fun lb => lb.2.body.flatMap fun
+    | .alloc ss | .free ss => ss
+    | _ => []
+
+/-- The same as a set, built once per search or check (`parOk`). -/
+def allocFreeSet (f : Func) : Std.HashSet SlotId := Std.HashSet.ofList (allocFreeSlots f)
+
+/-- **A parameter's slot as a candidate** (M3-d; docs/design/OPT.md,
+section 3.3, *M3*, the ruling of 2026-12-25): the first entry of `f`'s
+parameters (`Func.params`) that names the slot binds it at the
+candidate's access type, which is an IR integer type (no pointer, no
+floating type), so that the binding's chunk (`chunkOf`) is every access's
+(every candidate's accesses are at its access type), and no `alloc` or
+`free` of `f` names it (`af`, `allocFreeSet`). The first entry is the
+binding only with no slot bound twice (`Cfg.FuncOk`'s `paramsNodup`,
+which the pass's premises give). A C `_Bool` lowers to the IR type
+`.int .b8 false`, decoded as any integer; the C intake refuses
+definitions with `_Bool` parameters. The slot's privacy is `candOk`'s
+and the occurrence rule's, as for a local: a parameter whose slot has a
+surviving IR occurrence other than a candidate's load, store or
+initialisation (its address passed out, stored or compared) is no
+candidate (`instOkC`, `termOkC`); that later loads see the bytes the
+binding left also uses M3-c's startup, ownership and privacy
+invariant. -/
+def parOk (f : Func) (af : Std.HashSet SlotId) (c : Cand) : Bool :=
+  (f.params.lookup c.slot == some c.ty) && (match c.ty with | .int _ _ => true | _ => false) &&
+    !af.contains c.slot
+
 /-- A candidate's own facts: its declaration is `f`'s, and its slot and
-type are of the kinds promotion keeps. -/
-def candOk (dt : Std.HashMap SlotId SlotDecl) (dyn par : Std.HashSet SlotId) (c : Cand) : Bool :=
-  dt[c.slot]?.isEqSome c.decl && !dyn.contains c.slot && !par.contains c.slot &&
+type are of the kinds promotion keeps; a parameter's slot only with
+parameters admitted (`pm`) and `parOk`, any other slot not a
+parameter's. -/
+def candOk (pm : Bool) (f : Func) (dt : Std.HashMap SlotId SlotDecl) (dyn par af : Std.HashSet SlotId) (c : Cand) :
+    Bool :=
+  dt[c.slot]?.isEqSome c.decl && !dyn.contains c.slot &&
+    (if c.par then pm && parOk f af c else !par.contains c.slot) &&
     promotableType c.decl.type && accessTy c.decl c.ty
 
 /-- The candidates' indices are their positions, from `n`. -/
@@ -228,6 +266,13 @@ def St.meet (a b : St) : St := ⟨a.live &&& b.live, a.set &&& b.set, a.det &&& 
 /-- `a` says at least what `b` does. -/
 def St.imp (a b : St) : Bool := (b.live &&& a.live) == b.live && (b.set &&& a.set) == b.set && (b.det &&& a.det) == b.det
 def St.zero : St := ⟨0, 0, 0⟩
+
+/-- The certificate's state at the entry: a parameter candidate's bits
+all set (live, set and determinate: the binding's value, which the
+prologue reads, M3-d), every other candidate's clear. -/
+def entrySt (cs : List Cand) : St :=
+  cs.foldl (fun st c => if c.par then ⟨bitOn st.live c.idx, bitOn st.set c.idx, bitOn st.det c.idx⟩ else st)
+    St.zero
 
 /-! ### Determinacy -/
 
@@ -337,17 +382,20 @@ def Sel.st (σ : Sel) (l : Label) : St := σ.ins.getD l .zero
 
 /-- **The check.** Every candidate's facts, no slot twice; the claims'
 temporaries (`claimsOk`); every instruction's and
-terminator's slot occurrences against them; at the entry no candidate
-has an instance; every block's body justifies its claims from its start
-state and ends in a state giving each successor's; every edge justifies
-its target's parameter claims. -/
-def selOk (f : Func) (σ : Sel) : Bool :=
+terminator's slot occurrences against them; at the entry the state
+`entrySt` (a parameter candidate's bits set, for its binding's value,
+any other candidate's clear); every block's body justifies its claims
+from its start state and ends in a state giving each successor's; every
+edge justifies its target's parameter claims. Parameter candidates are
+admitted only with `pm` (M3-d; off in the pass until M3-d-3). -/
+def selOk (f : Func) (σ : Sel) (pm : Bool := false) : Bool :=
   let C := candTab σ.cands
   let dyn : Std.HashSet SlotId := Std.HashSet.ofList f.dynIds
   let par : Std.HashSet SlotId := Std.HashSet.ofList (f.params.map (·.1))
+  let af := allocFreeSet f
   let ix := f.index
-  idxOk 0 σ.cands && σ.cands.all (candOk (declTab f) dyn par) && candsTabOk σ.cands && claimsOk f σ.claims &&
-    σ.st f.entry == .zero &&
+  idxOk 0 σ.cands && σ.cands.all (candOk pm f (declTab f) dyn par af) && candsTabOk σ.cands && claimsOk f σ.claims &&
+    σ.st f.entry == entrySt σ.cands &&
     f.blocks.all fun lb =>
       lb.2.body.all (instOkC C) && termOkC C lb.2.term &&
         (lb.2.term.edges.all (edgeDetOk ix σ.claims)) &&
@@ -386,34 +434,38 @@ def scan (f : Func) (dt : Std.HashMap SlotId SlotDecl) : Std.HashMap SlotId (Opt
     bad m (termSlots lb.2.term)) {}
 
 /-- The candidates the walk leaves: an accessed slot of the right kind,
-with one access type of its size, in declaration order. -/
-def findCands (f : Func) : List Cand :=
+with one access type of its size, in declaration order; a parameter's
+slot only with `pm` and `parOk`. -/
+def findCands (f : Func) (pm : Bool := false) : List Cand :=
   let dt := declTab f
   let sc := scan f dt
   let dyn : Std.HashSet SlotId := Std.HashSet.ofList f.dynIds
   let par : Std.HashSet SlotId := Std.HashSet.ofList (f.params.map (·.1))
+  let af := allocFreeSet f
   let ok := f.slots.filterMap fun d =>
     match sc[d.id]? with
     | some (some t) =>
-      if dt[d.id]?.isEqSome d && !dyn.contains d.id && !par.contains d.id &&
-          promotableType d.type && accessTy d t then some (d, t) else none
+      let isPar := par.contains d.id
+      if dt[d.id]?.isEqSome d && !dyn.contains d.id &&
+          (!isPar || pm && parOk f af { slot := d.id, idx := 0, ty := t, decl := d, par := true }) &&
+          promotableType d.type && accessTy d t then some (d, t, isPar) else none
     | _ => none
   -- One candidate per slot: the first declaration.
-  let ok := ok.foldl (fun (acc : List (SlotDecl × Sty) × Std.HashSet SlotId) dt =>
+  let ok := ok.foldl (fun (acc : List (SlotDecl × Sty × Bool) × Std.HashSet SlotId) dt =>
     if acc.2.contains dt.1.id then acc else (dt :: acc.1, acc.2.insert dt.1.id)) ([], {})
-  ok.1.reverse.zipIdx.map fun (dt, i) => { slot := dt.1.id, idx := i, ty := dt.2, decl := dt.1 }
+  ok.1.reverse.zipIdx.map fun (dt, i) => { slot := dt.1.id, idx := i, ty := dt.2.1, decl := dt.1, par := dt.2.2 }
 
 /-- All bits of the first `k` candidates. -/
 def allBits (k : Nat) : Nat := (1 <<< k) - 1
 
 /-- One round of the flow analysis, given the claims (the states only:
 the claims' justification is `claimRound`'s). -/
-def flowRoundC (f : Func) (C : Std.HashMap SlotId Cand) (D : Claims) (top : St) (ins : Std.HashMap Label St) :
+def flowRoundC (f : Func) (C : Std.HashMap SlotId Cand) (D : Claims) (en top : St) (ins : Std.HashMap Label St) :
     Std.HashMap Label St :=
   f.blocks.foldl (fun acc lb =>
     let o := lb.2.body.foldl (stepC C D) (ins.getD lb.1 top)
     (lb.2.term.edges.map (·.target)).foldl (fun acc l' => acc.insert l' ((acc.getD l' top).meet o)) acc)
-    (({} : Std.HashMap Label St).insert f.entry .zero)
+    (({} : Std.HashMap Label St).insert f.entry en)
 
 /-- The labels the flow analysis solves for: the entry, every block's,
 and every successor's (a successor no block has keeps the state its
@@ -431,9 +483,9 @@ def flowMeasure (f : Func) (top : St) (ins : Std.HashMap Label St) : Nat :=
 
 /-- One round of the flow analysis, met with the states before it, at
 its labels: the states only fall. -/
-def flowStepC (f : Func) (C : Std.HashMap SlotId Cand) (D : Claims) (top : St) (ins : Std.HashMap Label St) :
+def flowStepC (f : Func) (C : Std.HashMap SlotId Cand) (D : Claims) (en top : St) (ins : Std.HashMap Label St) :
     Std.HashMap Label St :=
-  let r := flowRoundC f C D top ins
+  let r := flowRoundC f C D en top ins
   (flowLabels f).foldl (fun m l => m.insert l ((ins.getD l top).meet (r.getD l top))) {}
 
 /-- The flow analysis's states, iterated until the measure stops
@@ -442,10 +494,10 @@ no iteration caps*). Each state is at most the one before it, so when
 the measure does not fall every state is unchanged, and each label's
 state says at most what one more round gives it (`selOk` checks the
 result whatever it is). -/
-def flowSolveC (f : Func) (C : Std.HashMap SlotId Cand) (D : Claims) (top : St)
+def flowSolveC (f : Func) (C : Std.HashMap SlotId Cand) (D : Claims) (en top : St)
     (ins : Std.HashMap Label St) : Std.HashMap Label St :=
-  let ins' := flowStepC f C D top ins
-  if flowMeasure f top ins' < flowMeasure f top ins then flowSolveC f C D top ins' else ins'
+  let ins' := flowStepC f C D en top ins
+  if flowMeasure f top ins' < flowMeasure f top ins then flowSolveC f C D en top ins' else ins'
 termination_by flowMeasure f top ins
 
 /-- The claims an instruction's definition keeps, given the state. -/
@@ -490,23 +542,26 @@ only drops claims). With candidates, every block's state is in the
 result (`flowStepC` records each of `flowLabels`), as `Sel.st` reads it;
 with none the map is empty and `Sel.st` reads `.zero` at every label,
 which every transfer keeps. -/
-def select (f : Func) : Sel :=
-  let cs := findCands f
+def select (f : Func) (pm : Bool := false) : Sel :=
+  let cs := findCands f pm
   let C := candTab cs
   let k := cs.length
   let top : St := ⟨allBits k, allBits k, allBits k⟩
+  let en := entrySt cs
   let ix := f.index
   let rec go (D : Claims) (ins₀ : Std.HashMap Label St) : Sel :=
-    let ins := flowSolveC f C D top ins₀
+    let ins := flowSolveC f C D en top ins₀
     let D' := claimFix f ix C (fun l => ins.getD l top) D
     if D'.size < D.size then go D' ins else { cands := cs, claims := D, ins }
   termination_by D.size
   if cs.isEmpty then { cands := [], claims := {}, ins := {} } else go (allTemps f) {}
 
-/-- The selection if it passes its check, else no candidate. -/
-def selection (f : Func) : Sel :=
-  let σ := select f
-  if selOk f σ then σ else { cands := [], claims := {}, ins := {} }
+/-- The selection if it passes its check, else no candidate; parameter
+candidates only with `pm` (M3-d; the pass `promote` runs it without
+until M3-d-3). -/
+def selection (f : Func) (pm : Bool := false) : Sel :=
+  let σ := select f pm
+  if selOk f σ pm then σ else { cands := [], claims := {}, ins := {} }
 
 end VerifiedCC.Compile.Opt
 
