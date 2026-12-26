@@ -31,8 +31,8 @@ the reserved bytes, where the flat snapshot holds the flat memory,
 which is related to the object's byte. -/
 theorem snapOK_of_snapAt {FL : FlatLayout} {gs : List Cfg.Unit} {ta : TA} {m : Mem} {f : FMem}
     {stk : List Cfg.Frame} {fstk : List FFrame} {sp : Nat} {H : Heap} {s : Snapshot}
-    (hI : MemInv ta m f) (hst : StackRel FL ta m stk fstk) (hg : sp ≤ stkSp FL fstk ∧ Nested FL fstk)
-    (hr : PendRoom fstk) (hni : NotInternal fstk) (hown : StackOwn FL ta m (stkLive stk) (waitCalls FL fstk))
+    (h16 : FL.stackLo % 16 = 0) (hI : MemInv ta m f) (hst : StackRel FL ta m stk fstk)
+    (hg : sp ≤ stkSp FL fstk ∧ Nested FL fstk) (hr : PendRoom fstk) (hni : NotInternal fstk) (hown : StackOwn FL ta m (stkLive stk) (waitCalls FL fstk))
     (hH : HeapInv gs FL ta m H) (hv : VaOutStk m stk fstk) (hs : Cfg.SnapAt FL fstk sp H f s) : m.SnapOK s := by
   rintro x b blk base ⟨hb, hal, hobj, -, had, hge, hlt⟩
   have hta := hI.revealed b blk base hb had
@@ -50,7 +50,7 @@ theorem snapOK_of_snapAt {FL : FlatLayout} {gs : List Cfg.Unit} {ta : TA} {m : M
         obtain ⟨s', hs', hw⟩ := List.any_eq_true.1 h1
         have := WaitStep.pendSps_ge hg.2 s' hs'
         simp only [inWindow, Bool.and_eq_true, decide_eq_true_eq] at hw
-        unfold frameBase at hw; omega
+        unfold frameBase at hw; have := h16; omega
     · have := WaitStep.stk_live hst hg.2 hv h hb hta
       rcases hfree with h1 | h1
       · simp only [below] at h1; omega
@@ -71,7 +71,7 @@ theorem snapOK_of_snapAt {FL : FlatLayout} {gs : List Cfg.Unit} {ta : TA} {m : M
           | nil => simp [stackReserved] at hr'
           | cons fr rest =>
             have hf := hg.2.1
-            have := hf.lo; have := hf.sp_eq
+            have := hf.lo; have := hf.sp_eq; have := h16
             unfold OutStack at h
             simp only [stkSp, frameBase] at hrg
             omega

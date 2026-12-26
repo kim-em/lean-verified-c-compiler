@@ -127,7 +127,7 @@ records in docs/SOURCES.md the further editions and sections it uses
   their entry points fix x86-64 (`lower`), the lowering's alignment of
   locals is x86-64's (`C.localAlign`), and their proofs and checks are
   x86-64's** (and the flat evaluator's floating results
-  are x86-64's, section 2.1).
+  are the layout profile's, x86-64's by default, section 2.1).
   - `Lower.unit` takes the frontend's `Target`, but `lower` fixes
     `Target.x86_64_linux`; and even at another target, `Lower.func`
     sizes locals with `C.localAlign`, whose 16-byte minimum for arrays
@@ -151,10 +151,12 @@ records in docs/SOURCES.md the further editions and sections it uses
   - `Compile/Pipeline.lean` holds the x86-64 instance (`compileUnit`,
     `compileObj`) beside the shared pipeline, so every proof that
     imports the pipeline imports the x86-64 back end (R0).
-  - The trusted C semantics and the memory bridge have x86-64 facts
-    built in (section 2.1, section 2.2): the `2 ^ 47` address bound,
-    the 8-byte return slot below the frame base, `C.localAlign`, and
-    System V `va_list` steps.
+  - The trusted C semantics has x86-64 facts built in (section 2.1):
+    the `2 ^ 47` placement bound `C.Mem.addrBound`, `C.localAlign`, and
+    System V `va_list` steps. The memory bridge's (section 2.2) are
+    the x86-64 defaults of its flat-layout profile since R6-i: the
+    `2 ^ 47` layout bound and the 8-byte return slot below the frame
+    base.
 - **Below `Cfg` everything is x86-64's**:
   - the machine language `Mx`, selection, the allocator, destruction,
     placement, emission and their proofs;
@@ -167,7 +169,7 @@ records in docs/SOURCES.md the further editions and sections it uses
   back end's own selection premise `B.ready`, and x86-64's is
   `X64.Select.ShapeExtra.check`. Its preservation through SSA
   (`Proof.Ssa.ssa_shapeExtra`, `Proof/Ssa/Preserve.lean`) is proved for
-  x86-64's predicate only, and so is the optimisation schedule's
+  x86-64's predicate only (in its strict form `ShapeExtraI`), and so is the optimisation schedule's
   (`X64Keeps`, `Proof/Opt/X64.lean`), so an AArch64 premise needs its
   own preservation proofs.
 - **The plan has five phases** (section 7):
@@ -321,8 +323,10 @@ construct must be refused on AArch64:
   models (five-level paging admits user addresses above it). With a 48-bit user address space, AArch64 Linux places
   the initial stack just below `2 ^ 48`. Two obligations follow, and
   they are separate. First, the bridge's `FlatLayout.WF.top` bounds the
-  stack top by `C.Mem.addrBound`, so the loader assumption and the
-  layout must admit a top above `2 ^ 47` (S3 and R6); a small image's
+  stack top by the layout profile's `FL.prof.addrBound` (R6-i; before
+  it, `C.Mem.addrBound`), and `Bridge.Correct` separately requires that
+  bound to be at most `C.Mem.addrBound`, so the loader assumption and
+  the layout must admit a top above `2 ^ 47` (S3 and R6); a small image's
   static blocks still fit below `2 ^ 47`. Second, once a stack address
   above `2 ^ 47` has to represent a source block, the C placement bound
   must admit it (S1). S1 settles how the bound
@@ -413,13 +417,17 @@ construct must be refused on AArch64:
   follows `AArch64Float`'s hardware policy, is in the C relation's
   permitted set. `AArch64Float.C.Permitted` is the place for those
   lemmas. The C relation is not replaced by the hardware result
-  (decision 72). Below the C level the IR is not neutral here: the flat
-  evaluator's `farithBits` and `fconvBits` (`IR/Expr/Flat.lean`) return
-  x86-64's exact results, and the bridge writes those bits into the
-  related state (`Bridge/Instr.lean`). Runtime `0.0 / 0.0` gives
+  (decision 72). Below the C level the flat evaluator's binary arithmetic
+  and conversions between formats are the layout profile's
+  (`Bridge.FlatProfile.flt`, an `IR.FltOps`, since R7-i), whose x86-64
+  instance is `farithBits` and `fconvBits` (`IR/Expr/Flat.lean`),
+  x86-64's exact results. Those operations produce the bits; the bridge
+  writes them into the related state, and `FltOps.OK` shows that the C
+  relation permits them, so the bridge can choose a source step with
+  those bits (`Bridge/Instr.lean`). Runtime `0.0 / 0.0` gives
   `0xfff8000000000000` on x86-64 and `0x7ff8000000000000` on AArch64,
   both permitted by the C relation and observable by a foreign caller.
-  R7 makes the evaluator target-parametric (or relational) and keeps
+  R7-i made the evaluator target-parametric and kept
   the x86-64 instance exact; F1 gives the AArch64 instance and its
   admission lemmas, and adds a control that observes the NaN bits for
   arithmetic. For a conversion between different formats,
@@ -453,14 +461,15 @@ construct must be refused on AArch64:
 | Lowering | `Compile/Lower.lean` | fixed: `Lower.unit T` is generic in its entry point, but `Lower.func` aligns locals by `C.localAlign`, x86-64's rule whatever `T` is (S1); `lower` applies it at `Target.x86_64_linux`, after `sourceCheck`, which is x86-64's |
 | The pipeline's checks after lowering | `Compile/Pipeline.lean` (`checkLowered`) | fixed: `Typed.check` at `x86_64_linux` |
 | Lowering, progress, well-typedness and interface proofs | `Proof/Lower/*`, `Proof/Progress/*`, `Proof/WellTyped/*`, `Proof/Iface/*` | fixed: many theorems are stated at `x86_64_linux` (the literal occurs 767 times in these four places at `6708021bd`, excluding `*Tests*` files: a textual count, which includes proofs and comments; 443 at `4a8c98352` over `Proof/Lower`, `Proof/Progress`, `Proof/WellTyped` and `Proof/Iface/Lower.lean`); a few are generic in `T` |
-| The variadic entry and `va_list` operations in the IR (since the varargs definitions, after `4a8c98352`) | `IR/VaEntry.lean`, `IR/Lc/Sem.lean`, `IR/Cfg/Sem.lean`, `IR/Instr/Sem.lean`, `IR/Cfg/Flat.lean`, `Compile/Lower.lean`, `Bridge/{VaEntry,VaArgSim,StepCall}.lean` | fixed, at System V's layout, in the IR's semantics, its flat semantics and the bridge (`Bridge/Instr.lean` for `va_start`, `va_copy` and `va_end`, `Bridge/VaArgSim.lean` for `va_arg`): the lowering computes the named arguments' cursors with `C.vaFixed` at `x86_64_linux` (`vaOf`); the variadic entry (`VaEntry` at `x86_64_linux` in the Lc and Cfg semantics, `fvaFixed`, `FVaEntry` and `AVaEntry` in the flat one) fills the register save area (`vaRegSaveSize`); `va_start` writes the 24-byte record; `va_arg` reads the register save area while `gp_offset` or `fp_offset` is below `vaGpEnd` or `vaFpEnd`, and the overflow area otherwise; `va_copy` copies the 24 bytes without following their pointers; and `va_end` resolves a writable 24-byte object (a no-op in the flat semantics). R7 makes the layout a parameter; AAPCS64's rules are F3's |
+| The variadic entry and `va_list` operations in the IR (since the varargs definitions, after `4a8c98352`) | `IR/VaEntry.lean`, `IR/Lc/Sem.lean`, `IR/Cfg/Sem.lean`, `IR/Instr/Sem.lean`, `IR/Cfg/Flat.lean`, `Compile/Lower.lean`, `Bridge/{VaEntry,VaArgSim,StepCall}.lean` | fixed, at System V's layout, in the IR's semantics, its flat semantics and the bridge (`Bridge/Instr.lean` for `va_start`, `va_copy` and `va_end`, `Bridge/VaArgSim.lean` for `va_arg`): the lowering computes the named arguments' cursors with `C.vaFixed` at `x86_64_linux` (`vaOf`); the variadic entry (`VaEntry` at `x86_64_linux` in the Lc and Cfg semantics, `fvaFixed`, `FVaEntry` and `AVaEntry` in the flat one) fills the register save area (`vaRegSaveSize`); `va_start` writes the 24-byte record; `va_arg` reads the register save area while `gp_offset` or `fp_offset` is below `vaGpEnd` or `vaFpEnd`, and the overflow area otherwise; `va_copy` copies the 24 bytes without following their pointers; and `va_end` resolves a writable 24-byte object (a no-op in the flat semantics). This was the state at the survey (2026-12-25). Since R7-ii, `vaOf` computes the cursors at the lowering's target; the layout and AAPCS64's rules are F3's |
 | The VLA alignment | `IR/Cfg/Sem.lean` (`allocDyn_vla`), `IR/Types.lean`, from `C.vlaAlign` | fixed: the trusted source rule `C.vlaAlign al = max al 16` (already at `4a8c98352`) is the System V minimum, and the IR allocates every dynamic slot at exactly 16 (`DynDecl.align`), so the typed-allocation lemma `allocDyn_vla` (added after `4a8c98352`) needs `C.vlaAlign al = 16`, which fails for an element alignment above 16, such as `_Alignas(32)`. The VLA's declared alignment must be kept (C17 6.2.8, 6.7.5). S1 decides `vlaAlign`'s AArch64 value, and the phase that admits VLAs on AArch64 (section 2.4) owns the IR's alignment |
-| Selection-premise preservation through SSA | `Proof/Ssa/Preserve.lean` (it opens `Backend.X64.Select`): `ssa_shapeExtra` and the lemmas it rests on, which name the x86-64 selector's predicates (`scaleOkB_renI`, `instExtra_rwInst`, and `termExtra_rwTerm`) | fixed: they preserve `X64.Select.ShapeExtra`'s parts only; an AArch64 `ready` needs its own preservation (B2) |
-| `Lc`, `Cfg`, linearisation, SSA, liveness | `IR/*`, `Compile/{Linearise,Ssa}.lean`, `Proof/{Linearise,Lc}/*`, and `Proof/Ssa/*` apart from `Preserve.lean` | neutral as passes; the IR's semantics has the variadic and VLA exceptions of the two rows above, and in addition the flat evaluator's floating results (`farithBits`, `fconvBits`: x86-64's, section 2.1) and integer-to-float conversion (flat `itof` calls `IR.intToFltS`, which uses `X86Float.C` for both widths and signednesses; F1 checks agreement with AArch64 under the selected rounding premise), and within what the IR can express: `IR.Bits` stops at 64 and signatures carry scalar types, so `__int128` values and composite arguments are not representable yet, on either target |
-| The flat `Cfg` semantics and the memory bridge | `IR/Cfg/Flat.lean`, `Bridge/*` | fixed, by x86-64 facts besides the 64-bit values and a stack growing down from `Image.top`: `FlatLayout.Private` tests `a < 2 ^ 47`; `FlatLayout.WF` (`Bridge/Layout.lean`) bounds the top and the symbols by `C.Mem.addrBound`; `FrameLayout.WF` reserves 8 bytes below the frame base (x86-64's return slot); `Cfg.EnvSP` (`IR/Cfg/Flat.lean`) admits an environment stack pointer from `stackLo + 8`; and the 16 bytes below `stackLo` are owned by the layout, an ownership the proofs use in `Flat.Owned`, `Bridge/Inv.lean`, `Bridge/Init.lean` and `Bridge/StepWait.lean`. An AArch64 call pushes nothing, so the AArch64 layout has no return slot. R6 makes each of these a parameter. Its tests run the profiled flat semantics on an environment callback that enters with `sp = stackLo` and assert the call-in event followed by the frame-exhaustion outcome, with a neighbour that enters with room for the frame and returns |
+| Selection-premise preservation through SSA | `Proof/Ssa/Preserve.lean` (it opens `Backend.X64.Select`): `ssa_shapeExtra` and the lemmas it rests on, which name the x86-64 selector's predicates (`scaleOkI_renI`, `instExtraI_rwInst`, and `termExtra_rwTerm`) | fixed: they preserve `X64.Select.ShapeExtraI`'s parts only; an AArch64 `ready` needs its own preservation (B2) |
+| `Lc`, `Cfg`, linearisation, SSA, liveness | `IR/*`, `Compile/{Linearise,Ssa}.lean`, `Proof/{Linearise,Lc}/*`, and `Proof/Ssa/*` apart from `Preserve.lean` | neutral as passes; the flat evaluator's binary floating arithmetic and conversions between formats are parameters of the layout profile (`FlatProfile.flt`, R7-i; x86-64's `farithBits` and `fconvBits` by default, section 2.1); the IR's semantics has the variadic and VLA exceptions of the two rows above, and in addition one fixed rule, integer-to-float conversion (flat `itof` calls `IR.intToFltS`, which uses `X86Float.C` for both widths and signednesses; F1 checks agreement with AArch64 under the selected rounding premise), and within what the IR can express: `IR.Bits` stops at 64 and signatures carry scalar types, so `__int128` values and composite arguments are not representable yet, on either target |
+| The flat `Cfg` semantics and the memory bridge | `IR/Cfg/Flat.lean`, `Bridge/*` | parameterised (R6-i) by the layout's profile (`Bridge.FlatProfile`, `FlatLayout.prof`), besides the 64-bit values and a stack growing down from `Image.top`: `FlatLayout.Private` tests `a < privBound`; `FlatLayout.WF` (`Bridge/Layout.lean`) bounds the top and the symbols' extents by the profile's `addrBound`, kept apart from `C.Mem.addrBound` by an agreement premise of `Bridge.Correct`; `FrameLayout.WF` reserves `retSlot` bytes below the frame base (`Cfg.Func.headerSize`); `Cfg.EnvSP` (`IR/Cfg/Flat.lean`) admits an environment stack pointer from `stackLo + envSlot`; and the `excl` bytes below `stackLo` are owned by the layout, an ownership the proofs use in `Cfg.Owned`, `Bridge/Inv.lean`, `Bridge/Init.lean` and `Bridge/StepWait.lean`. The default profile, `FlatProfile.x86_64`, has x86-64's values: `privBound = 2 ^ 47`, `addrBound = C.Mem.addrBound`, `retSlot = 8`, `envSlot = 8` and `excl = 16`. An AArch64 call pushes nothing, so the AArch64 layout has no return slot. The outgoing argument window `Flat.argWindow` and the saved `%rbp` in `headerSize` stay x86-64's, for B1 (the call ABI; R7 no longer covers it since R7-ii's narrowing). R6-ii's tests run the profiled flat semantics on an environment callback that enters with `sp = stackLo` and assert the call-in event followed by the frame-exhaustion outcome, with a neighbour that enters with room for the frame and returns |
 | The pipeline | `Compile/Pipeline.lean` | fixed: `compileWithPasses ps B` (with `compileWith B` running the schedule, #713) lowers, linearises and prunes (`Cfg.prune`, milestone 9), runs SSA and then the optimisation passes of the unit's level, prunes again, checks the back end's premise `B.ready`, then `progExtra`, then the dynamic slots' discipline `DynOk.checkUnit` (`checkLinearised`; R1, #760), selects and emits, and attaches the passes' outcomes with `B.report`; `compileUnit` and `compileObj` are x86-64's, in the same file at `6708021bd` and in `Compile/X64.lean` after R0 (#1629) |
 | The back-end record | `Backend/Target.lean` | neutral (`target`, `Mach`, `Obj`, `ready`, `select`, `emit`) |
-| `Mx`, its semantics and liveness, selection and its rules, the allocator, destruction, placement, frames, emission | `Backend/X64/*`, `Proof/{Select,Alloc,Destruct,Emit}/*` | x86-64. The allocator and destruction are generic algorithms, but run over x86-64's `Mx` and are proved against `Mx.lts` (Q2) |
+| `Mx`, its semantics and liveness, selection and its rules, the allocator, destruction, placement, frames, emission | `Backend/X64/*`, `Proof/{Select,Alloc,Destruct,Emit}/*` | x86-64. The allocator and destruction are generic algorithms, but run over x86-64's `Mx` and are proved against `Mx.lts` (Q2). Since R5-i, `Mx`'s liveness is the machine-language one (next row) at `Mx.lang`, and since R5-ii its allocator too; its destruction is proved equal to the machine-language one (`Destruct.func_lang`) |
+| the machine language, its liveness (since R5-i), the allocator and destruction (since R5-ii) | `Backend/Mach/*`, `Proof/Mach/Seq.lean`, with `Backend/X64/Mx/Lang.lean` the `Mx` instance | neutral: written over any `Mach.Lang` |
 | The shared ABI classifier | defined in the asm pin (`X86Asm/Call/Classify.lean`, `X86Asm.Call.classify`), used directly by the trusted `Target/X64/Abi.lean`; `VerifiedCC/Target/AbiClassify.lean` holds the compiler's classifier lemmas, connecting it to the ABI relation for scalar calls | x86-64 |
 | ELF reader, linked-image model and check, disassembly, PIE transfer | `Target/{Elf,ImageCheck,ImageFast,LinkCheck,Loaded,Disasm,PieTransfer}*` | x86-64: `EM_X86_64`, the `R_X86_64_*` relocations, the x86-64 decoder and `objdump` cross-check, 4 KiB pages for `PT_LOAD` congruence |
 
@@ -1165,8 +1174,10 @@ integer function.
   end takes effect, since `Mem.vaLive` is by the structure's location),
   and a helper-owned `va_copy` that the helper ends itself. An initialised, empty foreign
   list (a variadic call with no unnamed arguments) that a helper copies
-  and ends without fetching is a positive control, separate from the
-  exhausted-`va_arg` negative (C17 7.16.1p1, 7.16.1.2p2).
+  without fetching, ending its own copy with `va_end` while the foreign
+  variadic function ends the source, is a positive control (C17
+  7.16.1p1, 7.16.1.2p2), separate from the exhausted-`va_arg` negative (C17
+  7.16.1.1p2).
 - **Foreign-created lists.** GCC may `va_start` a list and pass `&ap` to
   our non-variadic function. Its areas are GCC's save areas or its
   outgoing stack. A fixture crosses from a register save area to stacked
@@ -1227,8 +1238,11 @@ integer function.
   the repository's choice (docs/C-SEMANTICS.md: cursor updates are
   outside the expression footprint, so they are not an unsequenced
   write): `va_arg(ap, int) - va_arg(ap, int)` with unnamed arguments
-  `11, 22` has the permitted outcomes `-11` and `11` (C17 6.5p2,
-  7.16.1.1p2), and the compiled result must be one of them. The machine payload has no C type
+  `11, 22` has the outcomes `-11` and `11` in the repository's model,
+  which is more defined than C17 there (docs/C-SEMANTICS.md, c17-48:
+  under 7.16.1.1p2 and 6.5p2 an implementation's unsequenced cursor
+  updates may make it undefined), and the compiled result must be one
+  of them. The machine payload has no C type
   tag, so the steps are: access and validate the list record (for a
   helper's `va_arg(*p, int)` with `p == 0`, the null/live pair is the
   rejection control; the pin elaborates the operand `*p` as `&*p`,
@@ -1357,8 +1371,9 @@ integer function.
   the semantic verdict that the decoded pointer designates the original
   live object (the repository's byte-copy rule; C17 6.2.6.1p4,
   7.24.2.1).
-- **Allocation, destruction and placement** use R5's generic passes
-  *(pending Q2)*. Placement uses the callee-saved `x19`–`x28` and spill
+- **Allocation and destruction** use R5's generic passes (Q2a); **placement**, AArch64's own, maps the colours allocation
+  assigned to physical registers and spill slots.
+  Placement uses the callee-saved `x19`–`x28` and spill
   slots. It never uses `x18`, and never keeps a value in `x16` or `x17`
   across a branch that may leave the unit. Scratch registers for
   sequences come from `x9`–`x15`.
@@ -1949,7 +1964,7 @@ goldens stay unchanged, apart from moved modules.
   not unfolding: the lowering's `sty` (`Proof/Lower/Expr.lean`) and
   `IntKinds.lean`, which depend on plain `char`'s signedness. This is
   the largest refactor, and phase B's theorems need it.
-- **R5. Generic machine-level passes** *(pending Q2)*. Liveness, the
+- **R5. Generic machine-level passes** (Q2 answered: Q2a). Liveness, the
   allocator, destruction and their proofs become generic over a machine
   language given by a structure. The structure provides:
   - blocks, terminators and edges;
@@ -1958,7 +1973,67 @@ goldens stay unchanged, apart from moved modules.
     their laws;
   - a semantics with the rename lemma the allocator's proof uses.
 
-  x86-64's `Mx` is the first instance. Two or three PRs.
+  As built, the syntax is one structure (`Mach.Lang`, R5-i) and the
+  semantics and its rename lemmas another (R5-iii). x86-64's `Mx` is
+  the first instance. Two or three PRs were planned;
+  the interface reviewed on 2026-12-26 splits R5 into five stacked
+  PRs, each untrusted:
+  - **R5-i.** The language (`Backend/Mach/Lang.lean`, `Mach.Lang`):
+    registers, edges, instructions, terminators, blocks and functions,
+    with what an instruction reads, writes and names, renaming, the
+    coalescing hint and destruction's move, and their laws. The
+    liveness of `Backend/Mach/Live.lean` is written over it; x86-64's
+    `Mx.lang` (`Backend/X64/Mx/Lang.lean`) is the first instance, and
+    `Mx/Live.lean`'s definitions are the generic ones at it, its
+    theorems with their statements unchanged (`Mx.Visit` is now
+    `Mach.Visit` itself). Its test (`Backend/Mach/LiveTests.lean`)
+    computes live-in sets over a test-only second language, and
+    `Backend/X64/Mx/LangTests.lean` checks `Mx`'s edge replacement,
+    jumps and copies.
+  - **R5-ii.** The colouring, `Respects`, destruction's algorithm and
+    its sequentialisation lemma, over `Mach.Lang`. As built: the
+    allocator (`Backend/Mach/Regalloc.lean`), of which x86-64's
+    `Backend/X64/Regalloc.lean` is the instance at `Mx.lang`; the
+    names other modules use keep their statements (`Respects` is
+    restated over `Mx`'s syntax, `unit` is x86-64's own), and the
+    helpers they are built from, such as `instrPairs` and
+    `colour_sep`, are `Mach.Regalloc`'s only. Destruction
+    (`Backend/Mach/Destruct.lean`) replaces the edge list of a
+    terminator other than a jump in place (`Lang.setEdges`): an edge
+    that needs moves goes to a split block of its own, and one whose
+    copies are all coalesced keeps its target. Edge `j` of block `l`
+    splits to label `base + w * l + j`, where `w` is the number of
+    edges of the function's widest terminator, at least two, and
+    `base` is above every label; edges left unsplit leave gaps. `Backend/X64/DestructLang.lean` proves x86-64's
+    `Destruct.func` equal to it at `Mx.lang` (`func_lang`), so the
+    output is unchanged. The sequentialisation lemma
+    (`Proof/Mach/Seq.lean`) is over register files of any value type.
+    Their tests (`Backend/Mach/{Regalloc,Destruct}Tests.lean`) run over
+    the test-only language, with one- and three-way branches. Decided (2026-12-26): the facts that allocation
+    and destruction keep `Mx.Ok` and emission's checks (x86-64's
+    `Proof/Alloc/Keep.lean`, `Proof/Destruct/Keep.lean`) are stated
+    over the semantics' well-formedness, so they move to R5-iv
+    (allocation) and R5-v (destruction), with the shape lemmas those
+    proofs use (`Proof/Destruct/Shape.lean`; some, such as the entry's,
+    hold unconditionally).
+  - **R5-iii.** The shared semantics (`Mach.Step`: activations, frames,
+    calls and returns, the environment, edges and the dynamic stack),
+    over the per-language pieces and their rename lemmas, and
+    `Mx.lts_eq`, which equates `Mx.lts` with it at x86-64. A move
+    (`body_mv`) steps the same way in every activation and stack, and
+    the related outcomes of a call relate the frames pushed, the
+    caller's continuation renamed. It adds the edge-replacement law
+    (a branch of `setEdges t es` takes `es[j]` where `t` takes its
+    edge `j`), which R5-v needs for a branch whose chosen edge goes to
+    a split block.
+  - **R5-iv.** The allocator's proof over the shared semantics, with
+    x86-64's `Alloc.correct` from it.
+  - **R5-v.** Destruction's proof likewise, with `Destruct.correct`
+    and `prepare_correct`.
+
+  `Mx.Step`, `Alloc.correct`, `Destruct.correct` and `prepare_correct`
+  keep their statements throughout. B1 defines AArch64's semantics as
+  the shared one.
 - **R6. Bridge parameters.** A high stack top also reaches
   `MemInv.placed` (`Bridge/Rel.lean`), the parameter-binding lemmas
   (`Bridge/CallLemmas.lean`, which assume `B ≤ Mem.addrBound`) and
@@ -1998,30 +2073,129 @@ goldens stay unchanged, apart from moved modules.
   exclusion, and addresses whose verdict changes with it, at the
   boundary on each side, so a residual literal `16` in `Owned`,
   `Private`, `OutStack` or the well-formedness checks is caught. Untrusted.
-- **R7. The IR's `va_list` layout and floating results as parameters**
-  (added in the refresh of 2026-12-25). Two parts.
-  - **Variadic.** One layout profile, from the unit's target, covers
-    every producer and consumer of section 2.2's varargs row: the named
-    arguments' cursors (`vaOf`, `C.vaFixed`), the variadic entry
-    (`VaEntry`, `fvaFixed`, `FVaEntry`, `AVaEntry`), and `va_start`,
-    `va_arg`, `va_copy` and `va_end` in the Lc, Cfg and flat semantics
-    and the bridge, with x86-64's instance System V's. Its test uses a
-    profile that differs from x86-64's (for example eight general
-    registers for unnamed arguments where seven are consumed and one
-    remains) and asserts the entry cursor, the last register fetch, the
-    first stack fetch and the end check. The source relation keeps
-    C17 6.5.2.2p7's promotions and 7.16.1.1p2's checks.
-  - **Floating.** The evaluator's floating results (`farithBits`,
-    `fconvBits`) and integer-to-floating conversion (`intToFltS`, which
-    both the block evaluation and the flat `itof` call, and which the
-    lowering's proofs relate by equality, `Proof/Lower/CombinedFlt.lean`)
-    become target-parametric, consistently in both semantics and the
-    bridge, with x86-64's instance exact; or they become relational over
-    the C-level permitted sets (`C.FltArith`, `C.FltConv`), keeping
-    C17 6.3.1.4p2's rounding rule for the conversion.
+
+  *R6-i (landed in the PR that adds `Bridge.FlatProfile`).* The profile
+  is `FlatProfile` (`Bridge/Layout.lean`): `privBound` (`Private`'s
+  bound), `addrBound` (`WF.top`, `WF.sym`), `excl` (the exclusion below
+  `stackLo`: `Owned`, `Private`, `OutStack`, `WF.stackLo`, `WF.sym`),
+  `envSlot` (`Cfg.EnvSP` and `Mx.EnvSP`) and `retSlot` (the return slot
+  in `Cfg.Func.headerSize`, so in `FrameLayout.WF`, which takes the
+  profile). `FlatProfile.x86_64` has `2 ^ 47`, `C.Mem.addrBound`, 16, 8
+  and 8, and is `FlatLayout.prof`'s default. Of the five profiled
+  facts, the bridge's proofs use only `FlatProfile.WF` (the layout bound
+  is strictly below `2 ^ 64`; the exclusion is not empty), which is a
+  field of `FlatLayout.WF`, and the agreement premise below. They do not
+  use the x86-64 values of these five. The bridge's other target rules
+  stay in place: the variadic entry at `x86_64_linux` and System V's
+  register save area (F3, since R7-ii), and the floating results
+  (R7-i). The C bound and the layout bound agree by option
+  (a). The profile carries its own `addrBound`. `MemInv.placed`, the
+  VLA size domain and `Mx`'s dynamic-allocation domain keep
+  `C.Mem.addrBound`, the C rule, which is S1's. Where the bridge
+  places layout addresses as source blocks (startup, the parameter and
+  slot allocations, the environment's call in), it takes the premise
+  `FL.prof.addrBound ≤ C.Mem.addrBound`. That premise is a premise of
+  `Bridge.Correct`, not part of `FlatLayout.WF`, so a high layout can
+  be well formed. S1 makes the C bound per target, and the AArch64
+  profile then states its agreement. Two x86-64 facts stay outside the
+  profile. The first is `Flat.argWindow`, the 128-byte outgoing argument
+  window: it is part of the call ABI, so it belongs to B1 (R7 since
+  R7-ii no longer covers the call ABI). The
+  second is the saved `%rbp`'s 8 bytes in `headerSize`: B1 decides
+  AArch64's frame record (the `x29`/`x30` pair), which reshapes the
+  header.
+
+  *R6-ii (landed in the PR that adds `Bridge/ProfileTests.lean`).* The
+  tests listed above, flat-only, in `Bridge/ProfileTests.lean`. They use
+  two fixture profiles: a 48-bit one with no return slot and an
+  `envSlot` of 0, and one with x86-64's values and a 64-byte exclusion.
+  Each test has `FlatProfile.x86_64` as its negative control. The cases:
+  - a parameter bound and loaded back from a slot at `[2 ^ 48 - 4,
+    2 ^ 48)`, directly against the frame base, in a layout whose
+    `FlatLayout.WF` is asserted;
+  - `FlatLayout.Private` asserted at an address above `2 ^ 47`;
+  - a referenced symbol above `2 ^ 47`, checked through `WF.sym`;
+  - the verdicts of `Owned`, `Private`, `OutStack`, `WF.stackLo` and
+    `WF.sym`, on each side of each profile's exclusion boundary;
+  - the call in at `stackLo` and its neighbour.
+- **R7. The named parameters' `va_list` cursors at the target, and
+  floating results as parameters** (added in the refresh of
+  2026-12-25; narrowed by R7-ii's ruling). Two parts.
+  - **Variadic.** The lowering computes a variadic definition's
+    named-parameter cursors (`vaOf`, `C.vaFixed`) at its target, with
+    test-only fixture targets at which they differ (R7-ii below). The
+    variadic layout profile first planned here, over every producer
+    and consumer of section 2.2's varargs row, is F3's (R7-ii gives the
+    reasons).
+  - **Floating.** The flat evaluator's floating results (`farithBits`,
+    `fconvBits`) become target-parametric, consistently in the flat
+    semantics, `Mx` and the bridge, with x86-64's instance exact (R7-i,
+    below: the parametric form, ruled over the relational one).
+    Integer-to-floating conversion (`intToFltS`, which both the block
+    evaluation and the flat `itof` call, and which the lowering's proofs
+    relate by equality, `Proof/Lower/CombinedFlt.lean`) stays the C
+    rule's function, C17 6.3.1.4p2's choice fixed by `C.intToFlt` (the
+    R7-i ruling below).
   AAPCS64's variadic rules stay F3's and AArch64's floating instance
-  F1's: R7 only removes the fixed instance. Untrusted. It follows R3,
+  F1's: R7 removes the fixed floating instance (R7-i) and the fixed
+  target of the cursors (R7-ii), and F3 the System V `va_list`
+  representation. Untrusted. It follows R3,
   which threads the target.
+
+  *R7-i (landed in the PR that adds `IR.FltOps`).* The floating part,
+  in the parametric form. `IR.FltOps` (`IR/Expr/Flat.lean`) holds the
+  flat semantics' `arith` and `conv`, and `FltOps.OK` says each result
+  is in `C.FltArith` or `C.FltConv`. `FltOps.x86_64` is `farithBits`
+  and `fconvBits`, and `FltOps.x86_64_ok` restates the bridge's earlier
+  permittedness lemmas. The layout's profile (`FlatProfile`, R6-i)
+  carries the operations in a field R7-i adds (`FlatProfile.flt`), and `FlatProfile.WF` requires `flt.OK`, so
+  the back end supplies them with the layout. The flat step
+  (`IR/Cfg/Flat.lean`) and `Mx`'s `fbin` and `fcvt` (whose semantics
+  are the flat machine's) read them. The bridge (`Bridge.instr_sim`)
+  uses only `FltOps.OK`. Emission, which writes x86-64's instructions,
+  takes `E.FL.prof.flt = .x86_64` from `EnvAgree.flt`, as R6-i's
+  `envSlot`. The block semantics needed no change: its arithmetic and
+  conversions step through `C.FltArith` and `C.FltConv`. Integer-to-
+  floating conversion stays out of `FltOps` (coordinator ruling): its C
+  rule `C.intToFlt` is a function, so a profile operation would be
+  pinned to it by its own premise. `intToFltS` restates that rule at a
+  signedness (`Proof.Lower.intToFlt_S`). If S1 or F1 makes
+  `C.intToFlt` per target, `intToFltS` follows it. The tests
+  (`Bridge/FltProfileTests.lean`) use a default-NaN profile, which is a
+  test fixture and not F1's instance.
+
+  *R7-ii (landed in the PR that adds `IR/Lc/LowerTestsVaTarget.lean`).*
+  The variadic part, narrowed by a coordinator ruling. `Lower.vaOf`
+  now computes a variadic definition's named-parameter offsets by
+  `C.vaFixed` at the lowering's target, as `C.CallStep.internalVa`
+  does at the program's. Before, it used x86-64's whatever the target.
+  Its test uses a fixture target with a 16-byte `int`, at which the
+  offsets differ. The variadic layout profile and its test (eight
+  general registers, seven consumed) move to F3, after the trusted
+  per-target `va_list` model, for three reasons:
+  - The block IR's `va_start`, `va_arg`, `va_copy` and `va_end` and its
+    variadic entry step through the trusted C rules (`C.VaListGet`,
+    `C.VaListGetFp`, `C.vaListSize`, `C.vaGpEnd`, `C.vaFpEnd`,
+    `C.vaRegSaveSize`, `C.vaNext`): the IR shares C's representation
+    and memory operations, and the lowering relates its steps to C's
+    under its simulation hypotheses (C's `va_arg` adds the type check of
+    C17 7.16.1.1p2, `VaArgOK`).
+  - The flat side lays out the corresponding bytes, and the bridge
+    relates the two memories bytewise (`ByteRel`: a pointer field's
+    fragments on the block side are its placed address's bytes on the
+    flat side).
+  - The layout is visible outside the program: C17 7.16p3 makes
+    `va_list` a complete object type that may be passed to another
+    function, 6.2.6.1p4 lets its object representation be copied into a
+    character array, and the applicable ABI (System V's psABI) fixes the
+    record a foreign consumer reads.
+
+  So an IR profile would be pinned to System V by its own agreement
+  premise, as `itof` would have been (R7-i), and its System V shape
+  (offsets into one save area) cannot express AAPCS64's `va_list`
+  (`__stack`, `__gr_top`, `__vr_top`, `__gr_offs`, `__vr_offs`). F3
+  gives the trusted C semantics a per-target `va_list`, and the IR and
+  the bridge follow it there.
 
 **Phase S: the AArch64 trusted instance.** All TRUSTED. The coordinator
 reviews it, and each new TRUST premise goes to Kim's ledger.
@@ -2066,12 +2240,14 @@ F2's whatever x86-64 does (section 2.4's matrix); each parity gate
 compares against the x86-64 intake at a named commit, with section 1's
 reviewed differences.
 - **B1.** `Backend/AArch64/Mx.lean` and its semantics, over R6's profile
-  with AArch64's values, with `#guard` tests.
+  with AArch64's values, with `#guard` tests. The semantics is R5-iii's
+  shared one, at AArch64's instructions.
 - **B2.** Selection from proved rules, with the coverage check (as
   SSA.md section 10 did for x86-64), and a proved lowering of every IR
   instruction the domain admits (section 5).
-- **B3** *(pending Q2)*. Allocation, destruction and placement, through
-  R5's generic passes.
+- **B3** (Q2 answered: Q2a). Allocation and destruction, through R5's
+  generic passes, and AArch64's placement, which maps their colours to
+  registers and spill slots.
 - **B4.** Frames, calls and emission against `Kraken.AArch64`, with
   `Emit.correct` for AArch64. This needs the asm library's frames and
   classifier (its milestone 17, at the pin since the refresh of
@@ -2190,6 +2366,18 @@ larger domain.
   6.5.5 and the floating-point profile.
 - **F3. AAPCS64 varargs**: section 2.1's rules, a variadic definition
   called in both directions, and the `va_list` case of `AbiMatch`.
+  Since R7-ii it also covers the per-target `va_list` model in the
+  trusted C semantics (TRUSTED), and the IR's and the bridge's varargs
+  over it. R7's variadic layout profile and its test (eight general
+  registers, seven consumed, asserting the entry cursor, the last
+  register fetch, the first stack fetch and the end check) are F3's.
+  That test names its operations: a variadic definition with seven
+  named `long` parameters, called with two more `long` arguments, so
+  the first `va_arg` reads the eighth register and the second the first
+  stack argument; then a third `va_arg` past the last argument, which
+  is undefined (C17 7.16.1.1p2), as the expected verdict, and, in a
+  separate run, `va_end` after the second (7.16.1.3p2), which is
+  defined.
 
 **Phase X: what upstream unlocks later.**
 - PIE and PIC: the compiler-side code models (the GOT relocation kinds
@@ -2255,7 +2443,7 @@ larger domain.
   that a concrete accepted AArch64 unit satisfies each source-premise
   variant of its statements; B6 also uses the hosted non-PIE hello
   image to exhibit the checked link and loader premises.
-- B1 follows R6, S1 and S3. B2 follows B1. B3 follows R5 and B1.
+- B1 follows R5-iii, R6, S1 and S3. B2 follows B1. B3 follows R5 and B1.
 - B4 follows B2, B3, S3–S5b and asm 17. The asm library proves its
   frame and call blocks in milestone 19, which is also at the pin, so
   B4 uses those proofs; the `CallRule` composition gap of section 3.1 is

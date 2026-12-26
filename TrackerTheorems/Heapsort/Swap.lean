@@ -79,7 +79,7 @@ variable {bh : BlockId} {M : Mem} {a : Arr} {j : Nat}
 
 theorem HeapHolds.readAt (h : HeapHolds bh M a) (hj : j < 5000) : ReadAt M bh (8 * j) 8 4 := by
   obtain ⟨blk, hb, hok, -⟩ := h
-  exact ⟨blk, hb, by decide, hok.alive, hok.isObject, by rw [hok.size]; omega, by rw [hok.align]; decide,
+  exact ⟨blk, hb, by decide, hok.alive, hok.isObject, by rw [hok.size]; omega, .inl (by rw [hok.align]; decide),
     ⟨2 * j, by omega⟩, by decide, hok.vol⟩
 
 theorem HeapHolds.slotAt (h : HeapHolds bh M a) (hj : j < 5000) : SlotAt M bh (8 * j) 8 4 := by
@@ -267,7 +267,8 @@ theorem swapMem_slotAt_t (hts : SlotAt M bt 0 8 4) : SlotAt (swapMem M bt bh a i
 theorem MemOK.swapMem (hok : MemOK M) (hst : ∀ blk, M.blocks bt = some blk → blk.shared = false)
     (hsh : ∀ blk, M.blocks bh = some blk → blk.shared = false) (hbt : bt ≠ bh) :
     MemOK (swapMem M bt bh a i c) :=
-  (hok.setMem hst _ _).setMem (fun blk hb => hsh blk (by rwa [setMem_blocks_ne (Ne.symm hbt)] at hb)) _ _
+  (hok.setMem hst _ _ (AmbJoin.noFrag recBytes_noFrag)).setMem
+    (fun blk hb => hsh blk (by rwa [setMem_blocks_ne (Ne.symm hbt)] at hb)) _ _ (AmbJoin.noFrag heapBytes_noFrag)
 end
 
 section

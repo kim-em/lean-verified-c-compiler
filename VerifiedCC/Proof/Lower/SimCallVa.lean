@@ -204,8 +204,8 @@ theorem snapLens_fltQ (a : C.Act) (m : C.Mem) {q : QualType} (h : (Slice.QualTyp
 either flag: C's snapshot of their types is the identity. This is the
 current slice, which has no variably modified type (`slice?` refuses
 them); a slice with them would need the snapshot in `Sig.vaTys`. -/
-theorem argList_snap (a : C.Act) (m : C.Mem) {X : Typed.Ctx} {vo : Bool} : ∀ {fl : Bool} {es : List Ast.Expr} {qs : List QualType},
-    Typed.argList X es qs fl false vo = true → ∀ x ∈ es, C.snapLens a m x.ty.ty = x.ty.ty
+theorem argList_snap {am : Bool} (a : C.Act) (m : C.Mem) {X : Typed.Ctx} {vo : Bool} : ∀ {fl : Bool} {es : List Ast.Expr} {qs : List QualType},
+    Typed.argList X es qs fl false vo am = true → ∀ x ∈ es, C.snapLens a m x.ty.ty = x.ty.ty
   | _, [], [], _, x, hx => by cases hx
   | false, e :: es, q :: qs, h, x, hx => by
     simp only [Typed.argList, Bool.and_eq_true, beq_iff_eq] at h
@@ -468,8 +468,8 @@ theorem call_sigFits_va {fl : Bool} {P : Program} {d : FunctionDecl} {body : Fun
 /-- **A variadic definition has a prototype**: a variadic definition
 `Typed.func` accepts has one (`Typed.func_variadicProto`), whatever call
 reaches it. -/
-theorem callTarget_va {fl vo : Bool} {T : Target} {P : Program} {d : FunctionDecl} {body : FunctionBody}
-    (htf : Typed.func T P d body fl false vo = true) (hv : d.type.variadic = true) : d.type.prototyped = true :=
+theorem callTarget_va {am : Bool} {fl vo : Bool} {T : Target} {P : Program} {d : FunctionDecl} {body : FunctionBody}
+    (htf : Typed.func T P d body fl false vo am = true) (hv : d.type.variadic = true) : d.type.prototyped = true :=
   Typed.func_variadicProto htf hv
 
 /-- **The signature of a call with no argument through a type without a
@@ -480,10 +480,10 @@ definition no parameter: the definition is entered at a type with no
 parameter (`typed_params_length`), whose result is compatible with the
 call's (`Common.funCompatIn_retOnly`), so both are their results alone
 (`Common.retOnly`), which lower alike. -/
-theorem call_sig_noArg {fl vo : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody} {fn : Lc.Func}
+theorem call_sig_noArg {am : Bool} {fl vo : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody} {fn : Lc.Func}
     {fty : FunType} {cargs : Array Expr} {sig : Sig} {L : C.Linked} {u₁ u₂ : Nat} (hP : L.enums u₁ = P.enums)
     (hf : Lower.func Target.x86_64_linux P.view d body fl = .ok fn) (hm : C.retInMem Target.x86_64_linux P.composites P.enums d.type.ret.ty = false)
-    (htf : Typed.func Target.x86_64_linux P d body fl false vo = true) (hfp : fty.prototyped = false) (hfn : fty.params = []) (hca : cargs = #[])
+    (htf : Typed.func Target.x86_64_linux P d body fl false vo am = true) (hfp : fty.prototyped = false) (hfn : fty.params = []) (hca : cargs = #[])
     (hsig : sigOf? (L.enums u₂) Target.x86_64_linux (Frontend.Slice.callType fty cargs) fl = some sig)
     (hc : L.CompatTy u₁ u₂ (.function d.type) (.function fty)) (hb : body.params.toList = []) :
     fn.sig = sig := by
@@ -515,10 +515,10 @@ theorem argsOK_nil_params {T : Target} {compat : CType → CType → Prop} {exc 
 records (`Sig.vaTys`, `vaTysOf`) are the ones C lays out: past the
 definition's parameters, as many as the call's prototype has, and kept by
 C's snapshot (`argList_snap`). -/
-theorem vaTys_eq {fl vo : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody} {fty : FunType}
+theorem vaTys_eq {am : Bool} {fl vo : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody} {fty : FunType}
     {cargs : Array Expr} {L : C.Linked} {u₁ u₂ : Nat} {a : C.Act} {m : C.Mem}
     (hdp : d.type.prototyped = true) (hdv : d.type.variadic = true)
-    (htf : Typed.func Target.x86_64_linux P d body fl false vo = true)
+    (htf : Typed.func Target.x86_64_linux P d body fl false vo am = true)
     (hc : L.CompatTy u₁ u₂ (.function d.type) (.function fty))
     (hsnap : ∀ x ∈ cargs.toList, C.snapLens a m x.ty.ty = x.ty.ty) :
     vaTysOf fty cargs = (cargs.toList.map (C.snapLens a m ·.ty.ty)).drop body.params.size := by

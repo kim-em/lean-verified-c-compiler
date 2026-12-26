@@ -158,7 +158,7 @@ def storageOrderColours (f : Mx.Func) : Nat :=
   let sol := liveSol f
   let ix := f.index
   let bk : Mx.Blocks := fun l => ix[l]?
-  let g := Regalloc.funcIG f bk fun l => sol.get l
+  let g : Regalloc.IG := Regalloc.funcIG f bk fun l => sol.get l
   let c := Regalloc.colourAll g.adj (Regalloc.prefOf f bk) (f.vregs ++ Regalloc.adjKeys g.adj)
   (f.vregs.map fun v => c.getD v.id 0).eraseDups.length
 
@@ -333,9 +333,9 @@ def divBoth : Mx.Func :=
 #guard σ divBoth (r 3) != σ divBoth (r 4)
 
 /-- A loop: `b0: r1 := 1; jmp b1`, `b1: if r1 = 0 then b2 else b3`,
-`b2: r5 := 9; jmp b1` (`r5` dead), `b3: ret r1`. `r1` is read only in the
-header, so it is live in the body only around the back edge, and the
-dead write in the body must not take its colour. -/
+`b2: r5 := 9; jmp b1` (`r5` dead), `b3: ret r1`. The body `b2` does not
+read `r1`: it needs it only through the back edge into the header, so
+the dead write in the body must not take its colour. -/
 def loop : Mx.Func :=
   { name := { name := "l" }, sig := { params := [], ret := some .cint }, slots := [], params := [], entry := 0,
     blocks := [

@@ -3949,6 +3949,32 @@ non-local names of the retained relocations it keeps; the input witness
 itself is the standalone correspondence premise's, as for the rest of
 the common evidence. The legacy merged component's `extSyms` is lossy (the cases above), so the planned joint theorem will read `extSyms` only of per-object foreign components, each tied to one input object as the evidence components are (for `libc.so`, by the MUSL-SH-5 check).
 
+**A foreign component's GOT slots** (`Component.gotSlots`,
+`Component.fixedLoad`; #859, docs/design/CODE-MODELS.md section 11). These
+are candidate metadata. The link keeps in `Linked.got` the candidates
+that pass the slot rules (`gotKept`, `Component.gotSlotBad`) and drops
+the rest. Two candidates that reach `gotKept` and clash are both
+dropped, so the kept ones of a successful link are for distinct names
+and pairwise apart (`LinkWithFacts.gotKept_pairwise`). In the joint
+link every candidate reaches it, a raw `$` spelling listed twice. The
+link reads the component fields only to fill the two output fields:
+`Linked.got` (the kept candidates) and `Linked.fixedLoad`
+(`cs.any (·.fixedLoad)`). Neither `Linked.got` nor `Linked.fixedLoad`
+is read by the link's checks, by the model (`Linked.exe`,
+`Linked.model`), by the loader's checks or by any current correctness
+statement. `Linked.wfErrors` still refuses every `.got` operand
+(`modifier`) when the link reaches it. The slot metadata adds no premise
+about any byte: a dropped candidate's bytes keep only the ordinary
+mapping, initialisation and permission facts of whatever piece holds
+them. The joint link renames slot names with the image's other names
+and lists a candidate whose name as written holds a `$` twice, so that
+the clash rule drops it while its range still counts
+(`Link.renameComp`). No reader fills the fields yet. Our units' fields
+are `[]` and `false` (`Main.Handoff.place_unitOf`). With empty candidate
+lists the GOT is empty, and with no component's `fixedLoad` set the flag
+is `false` (`LinkWithFacts.gotKept_eq_nil`,
+`LinkWithFacts.linkWith_got_free`).
+
 ### The dynamic loader (lane D, dynamically linked executables)
 
 A non-PIE executable linked against shared libraries with eager binding

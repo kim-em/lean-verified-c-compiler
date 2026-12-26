@@ -72,7 +72,7 @@ end
 theorem isLiveObject_revealMore {m m' : Mem} (h : Mem.RevealMore m m') {b : BlockId} (hl : m.isLiveObject b) :
     m'.isLiveObject b := by
   obtain ⟨blk, hb, hal, hob⟩ := hl
-  rcases shapeOf_eq (shapeOf_revealMore h b) with ⟨-, h₂⟩ | ⟨blk₁, blk', h₁, h₂, -, -, e3, e4, -, -⟩
+  rcases (shapeLE_revealMore h b).core with ⟨-, h₂⟩ | ⟨blk₁, blk', h₁, h₂, -, -, e3, e4, -, -⟩
   · rw [hb] at h₂; cases h₂
   · rw [hb] at h₂; cases h₂
     exact ⟨blk₁, h₁, by rw [e3]; exact hal, by simpa [Block.isObject, e4] using hob⟩
@@ -327,7 +327,7 @@ theorem exec_diffCall {L : Linked} {E : EnvSpec} [E.PreTrue] {log : List Event} 
     Exec L E log (fun s => ∃ M fp, KeepsP m₀ M ∧ MemOK M ∧
         s = .expr (.val (.int (((o₁ : Int) - o₂) / sz)) fp) c kk a stk M)
       (.expr (.src (diffCE rg tg lvg pTg lfg es ftyg geng tyg catg lg q sz ty cat loc)) c kk a stk m₀) := by
-  have hRA : ∀ {M}, KeepsP m₀ M → ReadsAlike ⟨L, a⟩ M m₀ := fun hk => KeepsP.liveAlike hok₀.fresh hk
+  have hRA : ∀ {M}, KeepsP m₀ M → ReadsAlike ⟨L, a⟩ M m₀ := fun hk => KeepsP.liveEq hok₀.fresh hk
   have hpv : ∀ {M}, KeepsP m₀ M → argVals ⟨L, a⟩ M es.toList = some vs := fun hk => by
     rw [argVals_alike (hRA hk)]; exact hv
   have hpq : ∀ {M}, KeepsP m₀ M → ptrVal ⟨L, a⟩ M q = some (.blk bk o₂ .whole) := fun hk => by
@@ -384,7 +384,7 @@ theorem exec_diffCall {L : Linked} {E : EnvSpec} [E.PreTrue] {log : List Event} 
         · cases he
         · obtain ⟨he, rfl⟩ := plugRet_hole hpr₁
           cases he
-          have hra : ReadsAlike ⟨L, a⟩ M₂ M := KeepsP.liveAlike hok.fresh hk₂
+          have hra : ReadsAlike ⟨L, a⟩ M₂ M := KeepsP.liveEq hok.fresh hk₂
           refine .done (.inr ⟨M₂, _, rfl, ⟨⟨KeepsP.trans hk' hk₂, hok₂⟩,
             .op (.val (reads_settleCall hfr)) (hpe.alike hra)⟩, ?_⟩)
           simp [μ, μl]
