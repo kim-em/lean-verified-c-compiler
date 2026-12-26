@@ -11,11 +11,18 @@ import TrackerTheorems.VCG.FrameStore
 nauty's `if ((x = workset0 & g[lab[i]]) != 0)` (naugraph.c:422) and
 `if ((orbits[i] = orbits[orbits[i]]) == i)` (nautil.c:284) compare an
 assignment with a pure operand. This file covers `A op R` for `A` an
-integer assignment `lv = e` meeting `AsgOK`, and any pure `R` whose reads
-avoid the block `A` writes (`LoadsAvoid`) and whose values agree before
-and after the store (`ValsAgree`), after `IncCmpV.lean`'s method: `R` may
-be evaluated before or after the store, which may be made at once or
-deferred past the comparison (`Red.defer`, `Red.pendLift`).
+integer assignment `lv = e` meeting `AsgOK`, the comparison's left
+operand the bare `.assign` node, and any pure `R` whose reads avoid the
+block `A` writes (`LoadsAvoid`) and whose values agree before and after
+the store (`ValsAgree`), after `IncCmpV.lean`'s method. `R` may step
+before the store, with the store pending (made at once, or deferred,
+`Red.defer`, and lifted past the comparison's node, `Red.pendLift`), and
+after it, resuming where it was once the store fires.
+
+Not covered: a comparison whose left operand is the assignment under a
+conversion (the usual arithmetic conversions of C17 6.5.8p3, 6.5.9p4,
+as in `int x; (x = -1) < 1u`, where the value compared is not the value
+stored). Both nauty sites compare the bare assignment.
 
 `AsgOK` is what the engine asks of `A`; `Asg.asgOK` gives it for `Asg`
 (`VerifiedCCLogic/Assign.lean`: `lv` a non-volatile integer variable whose
@@ -201,8 +208,9 @@ theorem Asg.inert_pendE (h : Asg ⟨L, a⟩ m lhs rhs b n s al v) {e : RExpr} :
       | volVa hva => simp [vaAccessed] at hva
     slice := fun _ => hfire _ h.cell }
 
-/-- The assignment's pending store over any expression fires: the store
-made (`Asg.red_pend`, for the store lifted over the comparison). -/
+/-- A step of the assignment's pending store over any expression is its
+firing: the expression, the store made (`Asg.red_pend`, for the store
+lifted over the comparison; `xpend` gives the step). -/
 theorem Asg.red_pendE (h : Asg ⟨L, a⟩ m lhs rhs b n s al v) {e r' : RExpr} {m' : Mem}
     (hred : Red ⟨L, a⟩ (.pend (asgPend b n v) e) m r' m') : r' = e ∧ m' = storeMem m b n v := by
   cases hred with
@@ -275,8 +283,8 @@ theorem AsgL.inert_pendE (h : AsgL ⟨L, a⟩ m lhs rhs b off c al w bs) {e : RE
       | volVa hva => simp [vaAccessed] at hva
     slice := fun _ => hfire _ h.slot }
 
-/-- An lvalue assignment's pending store over any expression fires: the
-store made. -/
+/-- A step of an lvalue assignment's pending store over any expression is
+its firing: the expression, the store made (`xpend` gives the step). -/
 theorem AsgL.red_pendE (h : AsgL ⟨L, a⟩ m lhs rhs b off c al w bs) {e r' : RExpr} {m' : Mem}
     (hred : Red ⟨L, a⟩ (.pend (asgLPend b off bs) e) m r' m') : r' = e ∧ m' = setMem m b off bs := by
   cases hred with
@@ -672,7 +680,8 @@ section
 variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {log : List Event}
   {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem} {k : Cont} {stk : List Frame}
 
-/-- **`if ((x = e) op R) tb else eb`** for an integer slot `x`, `e` pure
+/-- **`if ((x = e) op R) tb else eb`**, the comparison's left operand the
+bare assignment (no conversion around it), for an integer slot `x`, `e` pure
 of value `v` and `R` pure of value `y`, its reads avoiding `x`: the
 branch the comparison of `v` with `y` picks, in a memory with `x`
 updated (to `v` wrapped to its cell; `v` itself for the frontend's
@@ -697,7 +706,8 @@ theorem reach_vcg_iteAsg (hIK : IKeep I K) (hF : Fr L m₀ A S M) {x : String}
   have hS : J.OK L A M := { asg := Asg.asgOK (hF.asg hl hlay hlo hv), kc := hkc, rv := hR, agR := hag, avR := hav }
   exact reach_iteAsgV (S := J) hIK hS (hF.notK hK hl) hI (h _ (hw ▸ hF.store hl hlay v))
 
-/-- **`if ((lv = e) op R) tb else eb`** for an integer lvalue `lv`
+/-- **`if ((lv = e) op R) tb else eb`**, the comparison's left operand the
+bare assignment (no conversion around it), for an integer lvalue `lv`
 designating a slot of a block below the caller's `next` (nautil.c:284's
 `if ((orbits[i] = orbits[orbits[i]]) == i)`, `orbits` the caller's
 array; `AsgL`), the block unshared and not protected, and `R` pure, its

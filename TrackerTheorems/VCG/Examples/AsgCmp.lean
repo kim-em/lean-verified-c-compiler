@@ -12,7 +12,9 @@ AST record): the assignment's node, then `0` converted by the usual
 arithmetic conversions. The right operand `e` and the side facts are
 hypotheses; the point is that the rule's conclusion matches the frontend's
 tree, and that the branch taken is the `then` branch exactly when the
-value stored is nonzero.
+value stored is nonzero: `v` fits the `unsigned long` cell
+(`wrapInt false 8 v = v`, as the frontend's right operand converted to
+`unsigned long` does), so the value compared is the value stored.
 
 `reach_vcg_iteAsgLt` at the shape of nautil.c:284's
 `if ((orbits[i] = orbits[orbits[i]]) == i)`, `orbits` an `int *` local
@@ -38,7 +40,7 @@ example {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : B
     (hIK : IKeep I K) {m₀ : Mem} {A : Act} {Sc : List Scope} {M : Mem} {k : Cont} {stk : List Frame}
     {p : SrcPos} {tX : QualType} (hF : Fr L m₀ A Sc M) {s : Slot} (hl : look Sc "x" = some s)
     (hlay : s.lay = .int 8 false 8) (hlo : LayOK L A tX (.int 8 false 8))
-    {e : Ast.Expr} {v : Int} (hv : pureVal ⟨L, A⟩ M e = some v)
+    {e : Ast.Expr} {v : Int} (hv : pureVal ⟨L, A⟩ M e = some v) (hwv : wrapInt false 8 v = v)
     (hR : pureVal ⟨L, A⟩ M (.mk (.conv .usualArith (.mk (.intConst 0) tI .rvalue p) false false []) tUL .rvalue p) =
       some 0)
     (hag : ∀ e₀, Sub e₀ (.mk (.conv .usualArith (.mk (.intConst 0) tI .rvalue p) false false []) tUL .rvalue p) →
@@ -47,11 +49,11 @@ example {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : B
       .rvalue p))
     (hK : ∀ b, K b → b < m₀.next) {tS eS : Stmt}
     (hI : I (.stmt (.ite (cond e tX p) tS eS) k A stk M, log))
-    (h : ∀ M', Fr L m₀ A (upd Sc "x" (.int (wrapInt false 8 v))) M' →
+    (h : ∀ M', Fr L m₀ A (upd Sc "x" (.int v)) M' →
       I (.stmt (if v ≠ 0 then tS else eS) k A stk M', log) →
       Reach (openLTS L E) I W Q (.stmt (if v ≠ 0 then tS else eS) k A stk M', log)) :
     Reach (openLTS L E) I W Q (.stmt (.ite (cond e tX p) tS eS) k A stk M, log) := by
-  refine reach_vcg_iteAsg hIK hF hl hlay hlo hv (by decide) hR hag hav rfl hK hI fun M' hF' hI' => ?_
+  refine reach_vcg_iteAsg hIK hF hl hlay hlo hv (by decide) hR hag hav hwv hK hI fun M' hF' hI' => ?_
   have e₁ : (cmpRes .ne v 0 ≠ 0) = (v ≠ 0) := by
     by_cases hz : v = 0 <;> simp [cmpRes, cmpNum, hz]
   simp only [e₁] at hI' ⊢
