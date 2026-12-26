@@ -17,9 +17,12 @@ frame is carried across in two steps.
   gives the view's frame over `viewMem Kc M`. Its slots are `S` with
   every pointer value made literal (`litS`), and its entry memory is
   `rMem (viewMem Kc M) m₀`.
-* **Back from the view**: the real frame at the segment's end is built
-  from the view's frame there, through `rMem`, not from the real frame
-  at re-entry.
+* **Back from the view** (`FrB.back`, and `frB_of_seg` at `reach_seg`'s
+  end): the real frame at the segment's end is built from the view's
+  frame there, through `rMem`, not from the real frame at re-entry. Its
+  slots hold what the real memory holds (`realS`: a pointer slot the real
+  cell's pointer, related to the view's), and its memory is sound
+  (`memOK_of_view`).
 
 `rMem N X` is `X`'s blocks with `N`'s contents, and `N`'s choices,
 classes and constraints. A chain of frames (`ChainB`) between memories
@@ -41,11 +44,27 @@ the states where the segment is done (`CutNull`), must give
 rules all take and give `FrB`, and `FrB.view` gives it at the start.
 The view memory's frame is not mapped back from the real one, because
 `MRel` relates only the bytes of the two memories.
+
+**The real memory sound at the end** (`memOK_of_view`) comes from the
+view's (`MemOK V`) and `MRel`, with no invariant of the real run of its
+own. The blocks' attributes are the view's. A real pointer fragment is
+the view's or of an ambiguity whose candidates are exposed (`Adj`). An
+ambiguity the real memory holds in its bytes is related as a pointer
+(`PRel`, so issued, of the ghost's candidates, adjacent). The spike
+assumed `MRel` as it was would give the rest. It does not: `MRel.cons`
+relates a real constraint to the view's only up to its locations
+(`LocRel`), and says nothing of an ambiguity a real constraint or
+external call holds, which a comparison of a real pointer with null or
+another pointer records. So `MRel` carries that too (`MRel.held`: such
+an ambiguity is related as a pointer would be, `Adj` included for a
+class of `K`; `MRel.consBelow`: a constraint's candidates are
+allocated), kept by every step of the fragment and given at entry from
+`MemOK`'s `ConsBelow`.
 -/
 
 namespace VerifiedCC.Logic.VCG
 
-open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Logic
+open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Logic VerifiedCC.Sem TrackerTheorems.Run
 
 /-! ### Another memory's contents, choices, classes and constraints -/
 
@@ -499,6 +518,133 @@ theorem slotOK_of_view {L : Linked} {A : Act} (h : MRel K M V) {s : Slot} (hs : 
     SlotOK L A M (realSlot M s) :=
   ⟨hs.loc, hs.vol, svOK_of_view h hs.val⟩
 
+/-! ### The real memory sound, from the view's -/
+
+theorem ConsRel.mem : ∀ {cs csv : List PlaceCon}, ConsRel cs csv → ∀ {c}, c ∈ cs → ∃ cv ∈ csv, ConRel c cv
+  | _, _, .nil, _, hc => by cases hc
+  | _, _, .cons hr hs, _, hc => by
+    rcases List.mem_cons.mp hc with rfl | hc
+    · exact ⟨_, List.mem_cons_self .., hr⟩
+    · obtain ⟨cv, hcv, h⟩ := hs.mem hc
+      exact ⟨cv, List.mem_cons_of_mem _ hcv, h⟩
+
+/-- A real pointer fragment: the view's byte, or a fragment of an
+ambiguity whose candidates are `Adj`. -/
+theorem ByteRelAt.frag_view {blk : Block} {cs : Nat → AByte} {j : Nat} {p : Ptr} {k : Nat}
+    (h : ByteRelAt K M blk cs j) (hc : blk.contents j = .frag p k) :
+    cs j = .frag p k ∨ ∃ b₁ b₂ i s, p = .amb b₁ b₂ i s ∧ Adj M b₁ b₂ := by
+  rcases h with (⟨e, hn⟩ | ⟨p', pv, k', e₁, e₂, hp⟩) | ⟨-, e⟩
+  · exact absurd hc (hn p k)
+  · rw [hc] at e₁; obtain ⟨rfl, rfl⟩ := AByte.frag.inj e₁
+    rcases hp with ⟨rfl, -⟩ | ⟨b₁, b₂, i, s, rfl, -, -, ha, -⟩
+    · exact .inl e₂
+    · exact .inr ⟨b₁, b₂, i, s, rfl, ha⟩
+  · exact .inl (e.symm.trans hc)
+
+/-- **An ambiguity the real memory holds is related as a pointer.** -/
+theorem MRel.ambAt_prel (h : MRel K M V) {b₁ b₂ : BlockId} {j : Nat} (ha : M.AmbAt b₁ b₂ j) :
+    ∃ s pv, PRel K M (.amb b₁ b₂ j s) pv := by
+  rcases ha with ⟨b, blk, i, s, k, hb, hal, ho, hi, hc⟩ | hc | he
+  · obtain ⟨cs, -, hcs, -⟩ := h.blocks_some hb
+    rcases hcs i with (⟨e, hn⟩ | ⟨p', pv, k', e₁, -, hp⟩) | ⟨hr, -⟩
+    · exact absurd hc (hn _ _)
+    · rw [hc] at e₁; obtain ⟨rfl, rfl⟩ := AByte.frag.inj e₁
+      exact ⟨s, pv, hp⟩
+    · exact absurd ⟨hal, ho, hi⟩ hr
+  · exact ⟨.whole, h.held b₁ b₂ j .whole (.inl hc)⟩
+  · exact ⟨.whole, h.held b₁ b₂ j .whole (.inr he)⟩
+
+theorem PRel.amb_pairOK {b₁ b₂ : BlockId} {j : Nat} {s : PtrSub} {pv : Ptr} (h : PRel K M (.amb b₁ b₂ j s) pv) :
+    j < M.ambNext ∧ K.pair j = (b₁, b₂) ∧ AdjP M b₁ b₂ :=
+  h.pairOK _ _ _ _ rfl
+
+/-- **V2: the real memory is sound** at the segment's end: the view's is
+(`MemOK V`), the real memory well formed (`MInv`, from the progress
+invariant), and the two related (`MRel`). -/
+theorem memOK_of_view (h : MRel K M V) (hV : MemOK V) : MemOK M := by
+  -- the attributes of blocks are the view's
+  have hto : ∀ {b blk}, M.blocks b = some blk → ∃ cs, V.blocks b = some { blk with contents := cs } :=
+    fun hb => h.blocks_to_view hb
+  have hof : ∀ {b blkv}, V.blocks b = some blkv → ∃ blk, M.blocks b = some blk ∧ blkv = { blk with contents := blkv.contents } :=
+    fun hb => h.blocks_of_view hb
+  have hexp : ExposedShared M := fun b blk hb hx => by
+    obtain ⟨cs, hv⟩ := hto hb
+    exact hV.exposed b { blk with contents := cs } hv hx
+  -- a block the view's memory has shared (with an address) the real one has too
+  have hsh : ∀ {b₀} (P : Block → Prop), (∀ blk cs, P { blk with contents := cs } → P blk) →
+      (∃ blk₀, V.blocks b₀ = some blk₀ ∧ P blk₀) → ∃ blk₀, M.blocks b₀ = some blk₀ ∧ P blk₀ := by
+    intro b₀ P hP ⟨blkv, hv, hp⟩
+    obtain ⟨blk, hb, e⟩ := hof hv
+    rw [e] at hp
+    exact ⟨blk, hb, hP _ _ hp⟩
+  -- the candidates of an `Adj` pair are shared, with addresses
+  have hadj : ∀ {b₁ b₂ b₀}, Adj M b₁ b₂ → (b₀ = b₁ ∨ b₀ = b₂) →
+      ∃ blk₀, M.blocks b₀ = some blk₀ ∧ blk₀.shared = true ∧ blk₀.addr.isSome = true := by
+    rintro b₁ b₂ b₀ ⟨-, blk₁, blk₂, a₁, h₁, h₂, ha₁, hx₁, ha₂, hx₂, -⟩ e
+    rcases e with rfl | rfl
+    · exact ⟨blk₁, h₁, hexp _ _ h₁ hx₁, by simp [ha₁]⟩
+    · exact ⟨blk₂, h₂, hexp _ _ h₂ hx₂, by simp [ha₂]⟩
+  have hamb : ∀ {p b₀}, PtrBlock p b₀ → ∀ {b₁ b₂ i s}, p = .amb b₁ b₂ i s → b₀ = b₁ ∨ b₀ = b₂ := by
+    intro p b₀ hp b₁ b₂ i s e
+    subst e
+    rcases hp with ⟨_, _, e⟩ | ⟨_, _, _, _, e, hb⟩
+    · cases e
+    · cases e; exact hb
+  refine ⟨⟨h.bounded, fun b blk hb ha => ?_, ?_⟩, fun b blk d hb hd => ?_, fun c hc => ?_, hexp,
+    fun b blk i p hb hs hi hw b₀ hp => ?_, fun b blk i p k hb ho hs hi hc b₀ hp => ?_,
+    ⟨h.repFresh, fun b₁ b₂ j ha => ?_, fun b₁ b₂ j b₁' b₂' j' ha ha' e => ?_⟩, fun b₁ b₂ j ha => ?_⟩
+  · obtain ⟨cs, hv⟩ := hto hb
+    exact hV.minv.died b { blk with contents := cs } hv ha
+  · obtain ⟨pl, hc⟩ := hV.minv.consistent
+    exact ⟨pl, (h.consistent_iff pl).mpr hc⟩
+  · obtain ⟨cs, hv⟩ := hto hb
+    have := hV.clocked b { blk with contents := cs } d hv hd
+    rwa [h.clock] at this
+  · -- a constraint's locations: the view's, or ambiguities whose candidates are allocated
+    obtain ⟨cv, hcv, hp, hq, -⟩ := h.cons.mem hc
+    have hcb := hV.cons cv hcv
+    rw [h.next] at hcb
+    have hloc : ∀ l lv, LocRel l lv → PtrBelow M.next lv →
+        (∀ b₁ b₂ i, l = .amb b₁ b₂ i → b₁ < M.next ∧ b₂ < M.next) → PtrBelow M.next l := by
+      intro l lv hr hb ha
+      rcases hr with rfl | ⟨b₁, b₂, i, rfl, -⟩
+      · exact hb
+      · exact ha b₁ b₂ i rfl
+    exact ⟨hloc _ _ hp hcb.1 fun b₁ b₂ i e => h.consBelow c hc b₁ b₂ i (.inl e),
+      hloc _ _ hq hcb.2 fun b₁ b₂ i e => h.consBelow c hc b₁ b₂ i (.inr e)⟩
+  · -- a whole pointer of a shared block: the view's, or of an `Adj` pair
+    obtain ⟨cs, hv, hcs, -⟩ := h.blocks_some hb
+    by_cases hall : ∀ k, k < 8 → cs (i + k) = .frag p k
+    · have hg : getBytes { blk with contents := cs } i 8 = getBytes blk i 8 := by
+        simp only [getBytes]
+        apply List.map_congr_left
+        intro k hk
+        rw [hall k (List.mem_range.mp hk), wholePtr_getBytes hw (List.mem_range.mp hk)]
+      have hw' : wholePtr (getBytes { blk with contents := cs } i 8) = some p := by rw [hg]; exact hw
+      exact hsh (fun blk => blk.shared = true) (fun _ _ h => h) (hV.words b { blk with contents := cs } i p hv hs hi hw' b₀ hp)
+    · obtain ⟨k, hk'⟩ := Classical.not_forall.mp hall
+      have hk : k < 8 := Classical.byContradiction fun h8 => hk' fun h => absurd h h8
+      have hne : cs (i + k) ≠ .frag p k := fun e => hk' fun _ => e
+      rcases (hcs (i + k)).frag_view (wholePtr_getBytes hw hk) with e | ⟨b₁, b₂, x, s, rfl, ha⟩
+      · exact absurd e hne
+      · obtain ⟨blk₀, h₀, hs₀, -⟩ := hadj ha (hamb hp rfl)
+        exact ⟨blk₀, h₀, hs₀⟩
+  · -- a pointer fragment of a shared object: the view's, or of an `Adj` pair
+    obtain ⟨cs, hv, hcs, -⟩ := h.blocks_some hb
+    rcases (hcs i).frag_view hc with e | ⟨b₁, b₂, x, s, rfl, ha⟩
+    · exact hsh (fun blk => blk.shared = true ∧ blk.addr.isSome = true) (fun _ _ h => h)
+        (hV.frags b { blk with contents := cs } i p k hv ho hs hi e b₀ hp)
+    · exact hadj ha (hamb hp rfl)
+  · obtain ⟨s, pv, hp⟩ := h.ambAt_prel ha
+    exact hp.amb_pairOK.1
+  · obtain ⟨s, pv, hp⟩ := h.ambAt_prel ha
+    obtain ⟨s', pv', hp'⟩ := h.ambAt_prel ha'
+    have e' := h.classPair j j' hp.amb_pairOK.1 hp'.amb_pairOK.1 e
+    rw [hp.amb_pairOK.2.1, hp'.amb_pairOK.2.1] at e'
+    exact ⟨(Prod.mk.inj e').1, (Prod.mk.inj e').2⟩
+  · obtain ⟨s, pv, hp⟩ := h.ambAt_prel ha
+    exact hp.amb_pairOK.2.2
+
 /-- **V2, given the real memory sound: the frame back from the view**
 (module documentation). The view's frame at the segment's end gives the
 real one, its slots' values as the real memory holds them, its entry
@@ -526,6 +672,31 @@ theorem FrB.of_view {heap : Bool} {L : Linked} {m₀ : Mem} {A : Act} {S : List 
     simp only [List.mem_map] at hx
     obtain ⟨x₀, hx₀, rfl⟩ := hx
     exact hF.within sc₀ hsc₀ x₀ hx₀
+
+/-- **V2: the frame back from the view** (module documentation): the
+view's frame at the segment's end gives the real one, its slots' values
+as the real memory holds them, its entry memory the real memory's `rMem`. -/
+theorem FrB.back {heap : Bool} {L : Linked} {m₀ : Mem} {A : Act} {S : List Scope}
+    (hF : FrB heap L m₀ A S V) (h : MRel K M V) : FrB heap L (rMem M m₀) A (realS M S) M :=
+  hF.of_view h (memOK_of_view h hF.base.ok)
+
+/-- **V2 at a segment's end** (`reach_seg`): a real state whose cut state
+is simulated by a view statement state with a frame has the frame back
+(`FrB.back`), its memory related to the view's. -/
+theorem frB_of_seg {F : VerifiedCC.Proof.Progress.Flags} {L : Linked} {kR : Cont} {heap : Bool} {A : Act}
+    {c : State × List Event}
+    (h : Lift (TruncR kR) (Lift (SimR F L) fun cv =>
+      ∃ st kv stk V m₀ S, cv.1 = .stmt st kv A stk V ∧ FrB heap L m₀ A S V) c) :
+    ∃ st k stk M K V m₀ S, c.1 = .stmt st k A stk M ∧ MRel K M V ∧ FrB heap L (rMem M m₀) A (realS M S) M := by
+  obtain ⟨c₁, t⟩ := c
+  obtain ⟨⟨x, t'⟩, ⟨-, htr⟩, cv, ⟨K, ⟨-, hst⟩, -⟩, st, kv, stk, V, m₀, S, e, hF⟩ := h
+  rw [e] at hst
+  simp only at htr hst ⊢
+  cases hst with
+  | stmt hM =>
+    cases htr with
+    | stmt hc => exact ⟨_, _, _, _, K, V, m₀, S, rfl, hM, FrB.back hF hM⟩
+    | same h₁ _ => exact absurd rfl (h₁ _ _ _ _ _)
 
 end
 
