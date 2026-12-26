@@ -197,22 +197,6 @@ theorem readVal_to_hview {m : Mem} {E : List HCell} (hE : ∀ c ∈ E, ptrCellAt
     · exact absurd h (by simp)
   · exact absurd h (by simp)
 
-/-- **A pointer to `b` whose ambiguity is resolved is fixed** (`PtrFixed`):
-the literal pointer, or a `malloc` pointer whose choice an earlier
-access made (`Mem.commit`), for the block it points to. -/
-theorem PtrTo.fixed {m : Mem} {q : Ptr} {b : BlockId} {off : Nat} (h : PtrTo m q b off)
-    (hc : ∀ b₁ b₂ i s, q = .amb b₁ b₂ i s → m.choiceOf i = some true) : PtrFixed m q b off := by
-  rcases h with h | ⟨-, b₁, i, -, rfl, hn⟩
-  · cases q with
-    | amb b₁ b₂ i s =>
-      have hi := hc b₁ b₂ i s rfl
-      simp only [Mem.norm, hi, Ptr.blk.injEq] at h
-      obtain ⟨rfl, rfl, rfl⟩ := h
-      exact .inr ⟨b₁, i, rfl, rfl, hi⟩
-    | blk => simp only [Mem.norm, Ptr.blk.injEq] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .inl rfl
-    | _ => simp [Mem.norm] at h
-  · rw [hc _ _ _ _ rfl] at hn; cases hn
-
 /-- **A cell reads its literal in the view.** -/
 theorem ptrCellAt_hview_lit {m : Mem} {E : List HCell} (hD : HDisj E) {c : HCell} (hc : c ∈ E) {al : Nat}
     (h : ptrCellAt m c.sb c.so al = some c.q) : ptrCellAt (hview m E) c.sb c.so al = some c.lit := by
