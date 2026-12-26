@@ -22,7 +22,12 @@ choice passes its check (`selOk`) on each.
   of a parameter (`fromParam`: a memory load's result is not claimed
   determinate), of a call's result (`fromCall`), a store on one arm of a
   value that is not determinate (`mixArms`);
-* not a candidate: a slot whose address is passed (`addrCall`).
+* not a candidate: a slot whose address is passed (`addrCall`);
+* parameters (M3-d-1, with `pm`): promoted integer and enumeration
+  parameters, and not an `int` parameter whose address is passed
+  (`paddr`) or a pointer parameter; an entry block with no predecessor
+  for loops and labels at a function's top, and a parameter refused
+  when the entry has one or its slot is not referenced (M3-d-2).
 
 Hand-built choices that the check refuses (`selOk`), each beside one it
 accepts where the refusal is not otherwise forced: a claim on a call's
@@ -246,8 +251,213 @@ def danglingF : Func :=
 #guard flowIns danglingF 0 99 == ⟨true, false⟩
 def danglingC : Cand := { slot := 0, idx := 0, ty := .cint, decl := decl (qt intTy) }
 #guard
-  let ins := flowSolveC danglingF (candTab [danglingC]) (∅ : Claims) ⟨1, 1, 1⟩ ∅
+  let ins := flowSolveC danglingF (candTab [danglingC]) (∅ : Claims) .zero ⟨1, 1, 1⟩ ∅
   let σ : Sel := { cands := [danglingC], claims := ∅, ins := ins }
   σ.st 99 == ⟨1, 0, 0⟩ && σ.st 0 == .zero
+
+
+/-! ### Parameters (M3-d-1; admitted with `pm`, off in the pass)
+
+The selection's choice for C programs through the middle end, with
+parameters admitted (what the rewrite then emits, PromoteRwTests'
+prologue section tests):
+an integer parameter read twice (`pinc`) is a parameter candidate both
+of whose loads the choice marks replaceable (the entry's bits,
+`entrySt`), and without parameters admitted it is no candidate; a
+parameter copied into a local (`fromParam`) makes the local's load
+replaceable too; a parameter written then read (`pw`); an enumeration
+parameter (`pe`); parameters of two widths (`pl`); two parameters and a
+local (`pa`); a write of a call's result ending the binding's value
+(`pk`), a join with such a write (`pj`), a read in a successor (`ps`).
+Not a candidate: an `int` parameter whose address is passed to a call
+(`paddr`; the slot's privacy, M3-c's occurrence rule), and a pointer
+parameter (`pp`; left out of M3-d-1 and M3-d-2). -/
+
+/-- The candidates (slot and whether a parameter's) and replaced loads of
+the named function's selection with or without parameters (`pm`), and
+whether the search's choice passes its check. -/
+def summP (src fname : String) (pm : Bool) : Option (List (SlotId × Bool) × Nat × Bool) :=
+  match middleOf src with
+  | .ok g => (g.funcs.find? (·.name.name == fname)).map fun f =>
+      let σ := selection f pm
+      (σ.cands.map (fun c => (c.slot, c.par)), ((σ.replaced f).map (·.2.length)).sum, selOk f (select f pm) pm)
+  | .error _ => none
+
+def pinc := "int pinc(int p) { return p + p; }"
+#guard summP pinc "pinc" true == some ([(0, true)], 2, true)
+#guard summP pinc "pinc" false == some ([], 0, true)
+#guard summP fromParam "fromParam" true == some ([(0, true), (1, false)], 2, true)
+#guard summP fromParam "fromParam" false == some ([(1, false)], 0, true)
+#guard summP "int pw(int p) { p = p + 1; return p; }" "pw" true == some ([(0, true)], 2, true)
+#guard summP "enum E { A, B }; int pe(enum E e) { return e + e; }" "pe" true == some ([(0, true)], 2, true)
+#guard summP "long pl(char c, long l) { return c + l + c; }" "pl" true == some ([(0, true), (1, true)], 3, true)
+#guard summP "int pa(int a, int b) { int s = a; s += b; return s * a; }" "pa" true ==
+  some ([(0, true), (1, true), (2, false)], 5, true)
+/- A write of a value not claimed determinate ends the binding's: the
+read of `p` before it and the local's read are replaced, the read after
+it kept. -/
+#guard summP "int g(void); int pk(int p) { int a = p; p = g(); return a + p; }" "pk" true ==
+  some ([(0, true), (1, false)], 2, true)
+/- A join of a path that kept the binding's value and one that wrote a
+call's result: the read after it kept, only `c`'s replaced. -/
+#guard summP "int g(void); int pj(int c, int p) { if (c) p = g(); return p; }" "pj" true ==
+  some ([(0, true), (1, true)], 1, true)
+/- A parameter first read in a successor block: replaced. -/
+#guard summP "int ps(int c, int p) { if (c) return p; return 0; }" "ps" true ==
+  some ([(0, true), (1, true)], 2, true)
+/-- Whether the named function of `src` has an instruction `pick` accepts. -/
+def hasInst (src fname : String) (pick : Inst → Bool) : Bool :=
+  match middleOf src with
+  | .ok g => g.funcs.any fun f => f.name.name == fname && f.blocks.any fun lb => lb.2.body.any pick
+  | .error _ => false
+def loadsSlot0 : Inst → Bool
+  | .op (.load _ (.slot 0) _ _) => true
+  | _ => false
+/- The address of `p` passed out: no candidate, with parameters admitted;
+the lowered function both loads `p`'s slot and passes its address. -/
+def paddr := "void h(int *); int paddr(int p) { h(&p); return p; }"
+#guard summP paddr "paddr" true == some ([], 0, true)
+#guard hasInst paddr "paddr" loadsSlot0 && hasInst paddr "paddr" fun
+  | .op (.call _ _ _ args) => args.any fun a => slotsOf a.2 == [0]
+  | _ => false
+/- A pointer parameter: no candidate, though its slot is loaded. -/
+def ppar := "int *pp(int *q) { return q; }"
+#guard summP ppar "pp" true == some ([], 0, true)
+#guard hasInst ppar "pp" loadsSlot0
+
+/-! #### Hand-built parameter choices -/
+
+/-- `x := *p; return 1`, `p` the parameter bound at `pt` (by default
+`int`) to slot `0` (`ps` the parameters, `d` the slot's declaration). -/
+def parF (body : List Inst := [.op plainLoad]) (pt : Sty := .cint) (ps : List (SlotId × Sty) := [(0, pt)])
+    (d : SlotDecl := decl (qt intTy)) : Func :=
+  let f := fn [d] [(0, { params := [], body, term := ret1 })]
+  { f with params := ps, sig := { f.sig with params := ps.map (·.2) } }
+def parC : Cand := { cand0 with par := true }
+def parIns : Std.HashMap IR.Label St := ({} : Std.HashMap IR.Label St).insert 0 ⟨1, 1, 1⟩
+def parSel : Sel := { cands := [parC], claims := cl [⟨.cint, xi⟩], ins := parIns }
+/- The honest choice, with parameters admitted: the load replaced. -/
+#guard selOk parF parSel true && nRep parF parSel == 1
+/- Without parameters admitted. -/
+#guard !selOk parF parSel
+/- The entry state not the binding's (no instance). -/
+#guard !selOk parF { parSel with ins := ins0, claims := {} } true
+/- The parameter's slot as a local's candidate. -/
+#guard !selOk parF { parSel with cands := [cand0], ins := ins0, claims := {} } true
+/- Bound at another type than the candidate's access type. -/
+#guard !selOk (parF (pt := .int .b32 false)) parSel true
+/- A `free` of the parameter's slot in the body, or an `alloc`. -/
+#guard !selOk (parF [.op plainLoad, .free [0]]) parSel true
+#guard !selOk (parF [.op plainLoad, .alloc [0]]) parSel true
+/- A slot no parameter binds, marked as a parameter's. -/
+#guard !selOk (parF (ps := [])) parSel true
+/- The address of the parameter's slot passed to a call. -/
+def gSigP : Sig := { params := [.ptr], ret := none }
+#guard !selOk (parF [.op plainLoad, .op (.call none (.direct ⟨"g", false⟩) gSigP [⟨.ptr, .slot 0⟩])]) parSel true
+/- A pointer parameter, loaded at its own type and otherwise as the
+honest choice: only the integer restriction refuses it. -/
+def ptrParF : Func :=
+  parF [.op (.load xp (.slot 0) 8 .plain)] .ptr (d := decl (qt (.pointer (qt intTy))) 8)
+def ptrParC : Cand := { slot := 0, idx := 0, ty := .ptr, decl := decl (qt (.pointer (qt intTy))) 8, par := true }
+#guard !selOk ptrParF { cands := [ptrParC], claims := cl [⟨.ptr, xp⟩], ins := parIns } true
+/- The same at `int`, accepted: the control. -/
+#guard selOk parF { cands := [parC], claims := cl [⟨.cint, xi⟩], ins := parIns } true
+/- Each of the binding's three entry bits cleared in turn. -/
+#guard !selOk parF { parSel with ins := ({} : Std.HashMap IR.Label St).insert 0 ⟨0, 1, 1⟩, claims := {} } true
+#guard !selOk parF { parSel with ins := ({} : Std.HashMap IR.Label St).insert 0 ⟨1, 0, 1⟩, claims := {} } true
+#guard !selOk parF { parSel with ins := ({} : Std.HashMap IR.Label St).insert 0 ⟨1, 1, 0⟩, claims := {} } true
+
+/-! #### A parameter and a local -/
+
+/-- `x := *p; alloc s; *s := 1; y := *s; return 1`, `p` the parameter at
+slot `0`, `s` the local at slot `1`. -/
+def parLocF : Func :=
+  let f := fn [decl (qt intTy), decl1]
+    [(0, { params := [], body := [.op plainLoad, .alloc [1], .op (.store (.slot 1) one 4),
+             .op (.load yi (.slot 1) 4 .char)], term := ret1 })]
+  { f with params := [(0, .cint)], sig := { f.sig with params := [.cint] } }
+def parLocSel (en : St) : Sel :=
+  { cands := [parC, cand1], claims := cl [⟨.cint, xi⟩, ⟨.cint, yi⟩],
+    ins := ({} : Std.HashMap IR.Label St).insert 0 en }
+/- The parameter's bits only: accepted, both loads replaced. -/
+#guard selOk parLocF (parLocSel ⟨1, 1, 1⟩) true && nRep parLocF (parLocSel ⟨1, 1, 1⟩) == 2
+/- An extra bit for the local, in each mask. -/
+#guard !selOk parLocF (parLocSel ⟨3, 1, 1⟩) true
+#guard !selOk parLocF (parLocSel ⟨1, 3, 1⟩) true
+#guard !selOk parLocF (parLocSel ⟨1, 1, 3⟩) true
+/- The search finds the honest choice. -/
+#guard selOk parF (select parF true) true && nRep parF (select parF true) == 1
+
+/-! #### The entry block with no predecessor (M3-d-2)
+
+A parameter candidate needs an entry block no edge targets (`entryFree`):
+the rewrite's prologue in the entry block then runs once, at the
+activation's start. Lowering gives the entry no predecessor even for a
+loop or label at the top of the function: for each shape below, the
+linearised function's entry (before pruning and SSA construction, whose
+`Ssa.pre` would add a fresh entry) and the middle end's have none, and
+in the four with a parameter it is still a candidate. A hand-built entry
+with a predecessor (a jump, or either arm of a branch) refuses the
+parameter, beside the same function whose second block returns or
+branches to itself; the search then proposes the local alone. And a
+parameter whose slot nothing references (no load: the prologue's load
+would be a new reference) is refused. -/
+
+/-- The named function of the linearised unit, before pruning and SSA
+construction. -/
+def linOf (src fname : String) : Option Func :=
+  match Lc.LowerTests.parse src with
+  | .ok p => match lower p with
+    | .ok lc => (linearise lc).funcs.find? (·.name.name == fname)
+    | .error _ => none
+  | .error _ => none
+
+/-- Whether the named function's entry has no predecessor, linearised and
+after the middle end, and whether its parameter `0` is a parameter
+candidate with parameters admitted. -/
+def entrySumm (src fname : String) : Option (Bool × Bool × Bool) :=
+  match middleOf src, linOf src fname with
+  | .ok g, some lf => (g.funcs.find? (·.name.name == fname)).map fun f =>
+      (entryFree lf, entryFree f, (selection f true).cands.any fun c => c.slot == 0 && c.par)
+  | _, _ => none
+
+#guard entrySumm "int gt(int p) { top: if (p > 0) { p--; goto top; } return p; }" "gt" == some (true, true, true)
+#guard entrySumm "int wh(int p) { while (p > 0) p--; return p; }" "wh" == some (true, true, true)
+#guard entrySumm "int fe(int p) { for (;;) { if (p > 3) return p; p++; } }" "fe" == some (true, true, true)
+#guard entrySumm "int dw(int p) { do p--; while (p > 0); return p; }" "dw" == some (true, true, true)
+#guard (entrySumm "void k(void) { L: goto L; }" "k").map (fun r => (r.1, r.2.1)) == some (true, true)
+
+/-- `parF` with a second block, ending in `t`. -/
+def parF2 (t : Term) : Func :=
+  { parF with blocks := parF.blocks ++ [(1, { params := [], body := [], term := t })] }
+def parSel2 : Sel := { parSel with ins := parIns.insert 1 ⟨1, 1, 1⟩ }
+def toL (l : IR.Label) : Edge := { target := l, args := [] }
+/- The control: the second block returns. -/
+#guard selOk (parF2 ret1) parSel2 true
+/- The second block jumps to the entry: refused. -/
+#guard !entryFree (parF2 (.jump (toL 0)))
+#guard !selOk (parF2 (.jump (toL 0))) parSel2 true
+/- A branch: the control branches to itself on both arms; with the entry
+as either arm, refused. -/
+#guard selOk (parF2 (.branch (.temp xi) (toL 1) (toL 1))) parSel2 true
+#guard !entryFree (parF2 (.branch (.temp xi) (toL 0) (toL 1)))
+#guard !entryFree (parF2 (.branch (.temp xi) (toL 1) (toL 0)))
+#guard !selOk (parF2 (.branch (.temp xi) (toL 0) (toL 1))) parSel2 true
+#guard !selOk (parF2 (.branch (.temp xi) (toL 1) (toL 0))) parSel2 true
+/- No reference of the parameter's slot. -/
+#guard !selOk (parF []) { parSel with claims := {} } true
+/- `parLocF` with a second block jumping to the entry: the search
+proposes the local alone, which the check accepts. -/
+def parLocF2 : Func :=
+  { parLocF with blocks := parLocF.blocks ++ [(1, { params := [], body := [], term := .jump (toL 0) })] }
+#guard (select parLocF true).cands.map (fun c => (c.slot, c.par)) == [(0, true), (1, false)]
+#guard (select parLocF2 true).cands.map (fun c => (c.slot, c.par)) == [(1, false)] &&
+  selOk parLocF2 (select parLocF2 true) true
+/- The entry jumping to itself (one block): refused, beside the control
+returning. -/
+def parSelf : Func := { parF with blocks := [(0, { params := [], body := [.op plainLoad], term := .jump (toL 0) })] }
+#guard !entryFree parSelf && !selOk parSelf parSel true
+/- A parameter only stored to (its slot referenced by the store): accepted. -/
+#guard selOk (parF [.op (.store (.slot 0) one 4)]) { parSel with claims := {} } true
 
 end VerifiedCC.Compile.Opt.PromoteSelTests

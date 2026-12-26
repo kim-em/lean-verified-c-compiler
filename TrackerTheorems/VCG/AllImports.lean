@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import TrackerTheorems.VCG
 import TrackerTheorems.VCG.Arrays
+import TrackerTheorems.VCG.AssignCS
 import TrackerTheorems.VCG.Attr
 import TrackerTheorems.VCG.Body
 import TrackerTheorems.VCG.CallAsg
@@ -18,6 +19,7 @@ import TrackerTheorems.VCG.AssignChainLt
 import TrackerTheorems.VCG.CondEval
 import TrackerTheorems.VCG.Eval
 import TrackerTheorems.VCG.FrameStore
+import TrackerTheorems.VCG.Examples.AssignCS
 import TrackerTheorems.VCG.Examples.Call
 import TrackerTheorems.VCG.Examples.CallFacts
 import TrackerTheorems.VCG.Examples.CallProgram
@@ -25,6 +27,7 @@ import TrackerTheorems.VCG.Examples.Gcd
 import TrackerTheorems.VCG.Examples.IncIdx
 import TrackerTheorems.VCG.Examples.NautyBody
 import TrackerTheorems.VCG.Examples.PtrEq
+import TrackerTheorems.VCG.Examples.VolRead
 import TrackerTheorems.VCG.Examples.PtrCompound
 import TrackerTheorems.VCG.Examples.Next
 import TrackerTheorems.VCG.Examples.ReachGcd
@@ -37,8 +40,9 @@ import TrackerTheorems.VCG.FirstBit
 import TrackerTheorems.VCG.Frame
 import TrackerTheorems.VCG.FrameObs
 import TrackerTheorems.VCG.PtrEq
-import TrackerTheorems.VCG.HeapStep
+import TrackerTheorems.VCG.VolRead
 import TrackerTheorems.VCG.HeapIte
+import TrackerTheorems.VCG.HeapAssign
 import TrackerTheorems.VCG.IncCmpV
 import TrackerTheorems.VCG.IncIdx
 import TrackerTheorems.VCG.Reach
