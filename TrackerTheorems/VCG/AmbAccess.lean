@@ -243,6 +243,33 @@ theorem MRel.update_meta (h : MRel E K M V) {x : BlockId} {blk blk' : Block} (hx
     simp only [Mem.update]
     rw [← e₁]
 
+theorem MRel.validAddr (h : MRel E K M V) (hpl : ∀ pl, Placement M pl ↔ Placement V pl) {b : BlockId}
+    {blk : Block} {a : Nat} (hv : ValidAddr M b blk a) : ValidAddr V b (wblk E b blk) a := by
+  obtain ⟨h₁, h₂, h₃, h₄, pl, hp, hpb⟩ := hv
+  refine ⟨h₁, h₂, h₃, fun b' blk' a' hne hb' ha' hlt => ?_, pl, (hpl pl).mp hp, hpb⟩
+  obtain ⟨blk₀, hb₀, rfl⟩ := h.blocks_some' hb'
+  exact h₄ b' blk₀ a' hne hb₀ ha' hlt
+
+/-- **A reveal in `M` is a reveal in its view**, the memories after it
+related. -/
+theorem MRel.reveal (h : MRel E K M V) (hpl : ∀ pl, Placement M pl ↔ Placement V pl) {b : BlockId}
+    {M' : Mem} {a : Nat} (hr : Reveal M b M' a) : ∃ V', Reveal V b V' a ∧ MRel E K M' V' := by
+  cases hr with
+  | known hb ha hadr => exact ⟨V, .known (h.blocks_some hb) ha hadr, h⟩
+  | @fresh blk _ hb ha hadr hv =>
+    refine ⟨_, .fresh (h.blocks_some hb) ha hadr (h.validAddr hpl hv), ?_⟩
+    exact h.update_meta hb ⟨some a, blk.exposed, blk.shared, rfl, .inl hadr⟩
+
+/-- **An exposure in `M` is an exposure in its view**, the memories
+after it related. -/
+theorem MRel.expose (h : MRel E K M V) (hpl : ∀ pl, Placement M pl ↔ Placement V pl) {b : BlockId}
+    {M' : Mem} {a : Nat} (hr : Expose M b M' a) : ∃ V', Expose V b V' a ∧ MRel E K M' V' := by
+  cases hr with
+  | @mk M₁ blk₁ _ hrv hb₁ =>
+    obtain ⟨V₁, hrv', h₁⟩ := h.reveal hpl hrv
+    refine ⟨_, .mk hrv' (h₁.blocks_some hb₁), ?_⟩
+    exact h₁.update_meta hb₁ ⟨blk₁.addr, true, blk₁.shared, rfl, .inr rfl⟩
+
 end
 
 end VerifiedCC.Logic.VCG
