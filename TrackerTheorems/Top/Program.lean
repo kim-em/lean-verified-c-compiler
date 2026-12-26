@@ -314,8 +314,8 @@ structure GBase (units : List Ast.Program) (W : World) (R : Plan W) where
   startup blocks of the symbols and string literals and leave a
   placement, is one the proofs start from. -/
   memOK_start : ∀ os, UnitOpts os units → ∀ {m : Mem} {cs : List PlaceCon}, InitMem (linkOf units os) m →
-    (∀ c ∈ cs, PtrBelow blocks c.p ∧ PtrBelow blocks c.q) → (∃ pl, Consistent { m with constraints := cs } pl) →
-      MemOK { m with constraints := cs }
+    (∀ c ∈ cs, PtrBelow blocks c.p ∧ PtrBelow blocks c.q) → ConsNoAmb cs →
+      (∃ pl, Consistent { m with constraints := cs } pl) → MemOK { m with constraints := cs }
   /-- The environment of the derivations, with the symbol addresses `syms`
   and the image area `A`. -/
   E : List Compile.Opts → (String → Nat) → (Nat → Prop) → EnvSpec
@@ -811,13 +811,13 @@ only the startup blocks of the symbols and string literals (`hcs`) and
 leave a placement (`hpl`); the world's symbols are at `syms` (`hsy`); for
 a program that may expose a block, the memory has `Headroom` (`hhr`). -/
 theorem reach_init {m : Mem} (hm : InitMem (linkOf units os) m) {cs : List PlaceCon}
-    (hcs : ∀ c ∈ cs, PtrBelow F.blocks c.p ∧ PtrBelow F.blocks c.q)
+    (hcs : ∀ c ∈ cs, PtrBelow F.blocks c.p ∧ PtrBelow F.blocks c.q) (hca : ConsNoAmb cs)
     (hpl : ∃ pl, Consistent { m with constraints := cs } pl)
     (hsy : SymsAt (linkOf units os) W (.wait [] { m with constraints := cs }, []) syms)
     (hhr : Exposes (linkOf units os) = true → Headroom { m with constraints := cs }) :
     Reach (openLTS (linkOf units os) (envOf W (linkOf units os) syms A)) (TopI (R := R) syms { m with constraints := cs })
       (WaitG R) (DoneG R) (.wait [] { m with constraints := cs }, []) := by
-  have hok := F.memOK_start os ho hm hcs hpl
+  have hok := F.memOK_start os ho hm hcs hca hpl
   obtain ⟨b, blk, hb, hblk, hadr⟩ := hsy _ rfl "main" (by simp [World.names])
   replace hblk : m.blocks b = some blk := hblk
   refine .wait (.inr ⟨⟨_, rfl⟩, .inl rfl⟩)

@@ -8,16 +8,26 @@ import TrackerTheorems.Logic.Nodes
 /-!
 # Integer expressions with conditionals, evaluated
 
-lvcc's rules evaluate pure expressions (`pureVal`, `exec_PE`) and a
-conditional `c ? t : e` only as a call's argument or with pointer branches.
+lvcc's rules evaluate pure expressions (`pureVal`, `exec_PE`), and a
+conditional `c ? t : e` as a whole condition or returned value
+(`condVal`: `exec_whileC`, `exec_iteC`, `exec_forC`, `exec_retC`), as a
+call's argument with pure integer branches (`exec_call1Cond`, which
+reaches the call ready to be made), as a pointer-valued conditional
+(`exec_condP`, its evaluation), or as the whole right side of an
+assignment (`exec_asgCondStmt`).
 nauty's `FIRSTBITNZ` (table version) is a tree of conditionals of depth 3
 whose leaves are pure, and `nextelement` returns it, alone or as the right
-operand of `+`. This file adds the general case.
+operand of `+`. This file adds integer arithmetic over conditional
+expressions: the arm evaluated (C17 6.5.15p4), the conditional's type
+(6.5.15p5), and the arithmetic over it, the outer operator keeping its
+own conversion rules (the usual arithmetic conversions for `+`, 6.5.6p4;
+the integer promotions only for a shift, 6.5.7p3).
 
 `CS X m z r`: `r` is an integer expression partly evaluated in `m` whose
 value is `z`. It is built from pure parts (`PE`), conditionals with a pure
 condition whose picked branch is again such an expression, and integer
-arithmetic over such expressions. Every execution from it reaches the
+arithmetic over such expressions. Every execution from it, under a
+continuation that is not an `asm` operand's (`NotAsm`), reaches the
 value `z` silently, the memory unchanged (`exec_CS`). Only the picked branch
 of a conditional is ever evaluated (C17 6.5.15p4), so nothing is asked of
 the other. `exec_retCS` is `return e` for such an `e`.
@@ -276,7 +286,7 @@ variable {L : Linked} {E : EnvSpec} {log : List Event} {a : Act} {m : Mem} {c : 
   {stk : List Frame}
 
 /-- **An expression of `CS` evaluates silently to its value**, the memory
-unchanged. -/
+unchanged, under a continuation `c` that is not an `asm` operand's. -/
 theorem exec_CS (hc : NotAsm c) {z : Int} :
     ∀ r, CS ⟨L, a⟩ m z r → Exec L E log (fun s => ∃ fp, s = .expr (.val (.int z) fp) c k a stk m)
       (.expr r c k a stk m) := by
