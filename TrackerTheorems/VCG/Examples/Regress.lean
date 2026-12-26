@@ -163,4 +163,16 @@ example (x : Int) (h0 : -2147483648 ≤ x) (h1 : x < 2147483648) : ∃ z, intAri
 /-- A comparison's value in a side condition. -/
 example (x : Int) (h : 5 ≤ x) : (if cmpNum .lt 2 x = true then (1 : Int) else 0) ≠ 0 := by c_arith
 
+/-- `c_ret` from a nested block (`bindFrom A ["x"] b`) of a loop whose
+activation `A` is the function's by `SameFn`. -/
+example {L : Linked} {E : EnvSpec} {log : List Event} {Q : State → Prop} {k : Cont} {stk : List Frame}
+    (u : Nat) (d : FunctionDecl) (body : FunctionBody) (A : Act) (b : BlockId) (m₀ M : Mem) (S : List Scope)
+    (hA : SameFn (Act.start u d body) A) (hF : Fr L m₀ (bindFrom A ["x"] b) S M)
+    (hsc : k.scopes = scopes S)
+    (hk : ∀ (k : Cont) (m₂ : Mem) (a' : Act), a'.fn = d → Keeps m₀ (m₂.freeAll k.scopes) →
+      MemOK (m₂.freeAll k.scopes) → Exec L E log Q (.ret (.int 3) k a' stk m₂)) :
+    Exec L E log Q (.ret (.int 3) k (bindFrom A ["x"] b) stk M) := by
+  c_ret hk
+  rfl
+
 end VerifiedCC.Logic.VCG.Examples
