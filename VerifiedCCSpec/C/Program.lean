@@ -943,6 +943,14 @@ structure InitMem (L : Linked) (m : Mem) : Prop where
   (`Mem.envView`, `AsmContract.pre`). -/
   fragsWhole : ∀ b blk, m.blocks b = some blk → (blk.owner = .env ∨ blk.isObject = false) →
     ∀ i, (blk.contents i).Whole
+  /-- No startup block is marked as a returned call out's result buffer
+  (`Block.envNoWrite`; Quake Q5 PR C2, F2): no call has returned yet, and
+  only `Step.extRet` sets the mark. This holds of every startup block,
+  read-only and function blocks included; for a writable object, such
+  as a global `int g;` of static storage duration (C17 6.2.4p3), it
+  leaves the environment's store to it defined as the units' would be
+  (6.5.16p3), its other permissions (`Block.EnvWritable`) unchanged. -/
+  noEnvMark : ∀ b blk, m.blocks b = some blk → blk.envNoWrite = false
 
 /-- Every address in the units' flattened static initialisers is within
 its object, one past the end included (C11 6.5.6p8: an address constant

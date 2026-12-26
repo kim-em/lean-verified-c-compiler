@@ -400,7 +400,7 @@ theorem entry_step {log : List Event} {stk : List Frame} {m : Mem} {fa : Nat} {a
     (hdefs : L.funDefs sym = [(u, d, body)]) (hsa : SymAddr L E m ops sym fa) (hvol : hasVolParam body = false)
     (hr : retInMem L.target (L.comps u) (L.enums u) d.type.ret.ty = false)
     (had : CallAdmits L E m fa args ops) (h : Step L E log (.wait stk m) (some (.callIn fa args ops lo top)) s') :
-    s' = .envWrong ∨ (s' = .wrong ∧ m.EnvPlaceFail (E.area log) ops ∧ ¬ ∃ m₁, m.EnvOps (E.area log) ops m₁) ∨
+    s' = .envWrong ∨ (s' = .wrong ∧ m.EnvPlaceFail (E.area log) ops ∧ ¬ ∃ m₁, m.eraseEnvMarks.EnvOps (E.area log) ops m₁) ∨
       ∃ m₁ m₂ vs a' m₃ bs, m.EnvOps (E.area log) ops m₁ ∧ ContractOK L E log m₁ stk (.callIn fa args ops lo top) ∧
         CallInTarget L m₁ fa u d body ∧
         OfAbiList L.target (L.comps u) (L.enums u) m₁ (body.params.toList.map (·.incoming.ty.nonAtomic)) args m₂ vs ∧

@@ -3349,9 +3349,36 @@ destination's padding through a character type is defined. Indeterminate member 
   address none fits (`Step.volUB`, `Step.initVolUB` for a fresh
   `volatile` object), or the bounded-placement imprecision of
   [c17-129](#c17-129). The environment can read and write the buffer
-  through its shared storage (`Mem.SharedAt`, `Mem.EnvOps`) until it is
-  freed, and a later call's contract sees it in its views, so its
-  precondition's verdict can depend on it (docs/TRUST.md).
+  through its shared storage (`Mem.SharedAt`, `Mem.EnvOps`) until the
+  call returns. After the return it may still read the buffer while the
+  buffer is live (until the end of the full expression frees it, or,
+  where a jump abandons the full expression, until the caller's
+  activation returns), but its operations may not write it: `Step.extRet`
+  marks the buffer (`Mem.endEnvWrite`, `Block.envNoWrite`; no startup
+  block is marked, `InitMem.noEnvMark`), and a later
+  write operation of the environment's that reaches it fails
+  `Block.EnvWritable` (Quake Q5 PR C2, F2). Its operations are then not
+  permitted (`Mem.EnvBadOps.writeBad`, after the permitted ones before
+  it), and the response is classified as any other with such operations,
+  by `EnvViolation`'s arm for them, which checks no contract and only its
+  event's own conditions: none for an `envStep`, `exit` or `abort`, a
+  result of the call's shape for an `extRet` (`RetShape`), the argument
+  shapes before the operations for a `callIn` (`CallInShape`), and for a
+  `callInUncovered` a target outside the ABI relation's domain after a
+  permitted prefix of the operations (the prefix with no operations
+  included), so that a read in the response, before its first operation
+  that is not permitted, that makes the callee callable counts (a read
+  after that operation is in no permitted prefix, and does not). The buffer stays
+  shared: a later call's contract sees it in the current shared view as
+  before, so its precondition's verdict can still depend on it
+  (docs/TRUST.md). This takes nothing from a program: no store of the
+  units' reads the mark, an `asm` block's own access (`Mem.AsmAccess`)
+  does not either, the memories contracts are given do not carry it
+  (`Mem.envView` erases it, `Mem.sharedView` has no such field), the
+  placement fallback asks whether the operations could complete with the
+  marks erased (`Mem.eraseEnvMarks`, `Step.envPlaceUB`), so a write of
+  the buffer is never the reason a response is the program's undefined
+  behaviour, and the units have no pointer to the buffer anyway.
 * A whole read or assignment through a non-volatile structure lvalue
   designating a volatile object (`*(struct s *)&v` for `volatile struct
   s v`, 6.7.3p6) is undefined (`RedUB.volAgg`, *Volatile accesses*).

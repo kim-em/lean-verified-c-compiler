@@ -130,6 +130,37 @@ structure Block where
   handoff (`Mem.EnvOps.loaderWrite`, `Mem.handedOff`). `none` for every
   other block, every allocation's included. -/
   loaderData : Option String := none
+  /-- **The environment may no longer write the block**: the result
+  buffer of a call out returned in memory (psABI §3.2.3: the hidden
+  argument), after that call's return. C17 6.2.4p8 gives a non-lvalue
+  expression of structure or union type with an array member (including,
+  recursively, members of all contained structures and unions) an object
+  with temporary lifetime, which ends at the end of the containing full
+  expression (6.8p4) or full declarator (6.7.6p3); the model gives every
+  such buffer a lifetime, a model choice (docs/C-SEMANTICS.md, row
+  c17-1568-1), that ends where the model's full expression ends
+  (`Step.tmpsEnd` frees the buffer) or, where a jump out of a statement
+  expression abandons the full expression, when the caller's activation
+  is left (the buffer is among its scopes' blocks, which `Mem.freeAll`
+  frees, `Cont.addBase`). That the environment's write access to it
+  ends at the return is the premise of Quake Q5 PR C2, F2 (docs/TRUST.md).
+  Set only by `Step.extRet`, on the block `Act.outDest` keeps. During
+  an execution, of the step rules only the environment's write rules read
+  it (`Block.EnvWritable`: the `write` rules of `Mem.EnvOps`,
+  `Mem.EnvBadOps` and `Mem.EnvPlaceFail`, and `Mem.EnvBadOps.writeBad`);
+  a startup memory must have it clear on every block, read-only ones and
+  functions' included (`InitMem.noEnvMark`). It is erased from the views
+  contracts get
+  (`Mem.envView`; `Mem.sharedView` has no such field), and erased where
+  the placement fallback asks whether the operations could complete
+  (`Mem.eraseEnvMarks`, `Step.envPlaceUB`). The block stays
+  shared: the environment still reads it and contracts still see it
+  (`Mem.SharedAt`, `Mem.sharedView`), and neither a store of the units'
+  nor an `asm` block's own access (`AsmAccess`) reads the mark. `false`
+  for every other block: every startup block's (`InitMem.noEnvMark`),
+  and every allocation's when it is made (`Mem.alloc`), the call out's
+  result buffer's included, until that call's return marks it. -/
+  envNoWrite : Bool := false
 
 /-- The block is an object (not a function designator). -/
 def Block.isObject (blk : Block) : Bool :=
@@ -196,6 +227,14 @@ def Block.WritableAt (blk : Block) (off n : Nat) (mask : Nat → BitVec 8) : Pro
 /-- All bits of the bytes `[off, off + n)` of the block may be modified. -/
 def Block.WritableBytes (blk : Block) (off n : Nat) : Prop :=
   blk.WritableAt off n (fun _ => 255)
+
+/-- The byte-writability premise of the environment's write rules,
+used with `Mem.SharedAt` (which gives the block's liveness, sharing and
+range): byte `off` of the block may be modified (`WritableBytes`), and
+the block is not a returned call out's result buffer
+(`Block.envNoWrite`). -/
+def Block.EnvWritable (blk : Block) (off : Nat) : Prop :=
+  blk.WritableBytes off 1 ∧ blk.envNoWrite = false
 
 /-! ### Bytes, chunks and values -/
 

@@ -340,7 +340,8 @@ classifier of a step to undefined behaviour already taken, as
 from the waiting configuration `c₀`, `.wait stk m`, labelled with an
 environment response `ev` whose operations `ops` (`envRespOps`) fail for
 want of a placement (`Mem.EnvPlaceFail`) and have no outcome
-(`Mem.EnvOps`); `Step.envPlaceUB` takes such a step only where the
+(`Mem.EnvOps`, judged with the marks of returned call outs' result
+buffers erased, `Mem.eraseEnvMarks`, as `Step.envPlaceUB` judges it); `Step.envPlaceUB` takes such a step only where the
 contract also permits the response (`ContractOK`) and the response
 passes its validation (`EnvRespOK`: for a call in, its target,
 coverage, shape and decoding in `m`, `InArgsDecode`, which does not
@@ -359,7 +360,7 @@ the callback fixtures (#519) take it at the entry of a callback
 attempted with a nonempty waiting stack (`ep_nested`). -/
 def EnvPlaceStep (E : EnvSpec) (c₀ : State × List Event) (l : Option Event) : Prop :=
   ∃ stk m ev ops, c₀.1 = .wait stk m ∧ l = some ev ∧ envRespOps ev = some ops ∧
-    m.EnvPlaceFail (E.area c₀.2) ops ∧ ¬ ∃ m₁, m.EnvOps (E.area c₀.2) ops m₁
+    m.EnvPlaceFail (E.area c₀.2) ops ∧ ¬ ∃ m₁, m.eraseEnvMarks.EnvOps (E.area c₀.2) ops m₁
 
 /-- **Total correctness of one call in**, at `fa` with `args` and `ops`
 and the layout witness `lo` and `top` (the stack's low end and the

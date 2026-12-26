@@ -439,7 +439,7 @@ data objects (`hlo`; `InitMem.loaderData`, `InitMem.loaderOn`). -/
 theorem startMem_init (hlo : L.loaderObjs = [] := by rfl) : InitMem L (startMem L) := by
   have hlen := hc.2.2.2.2
   refine ⟨Nat.le_refl _, rfl, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, fun _ => rfl, fun _ => rfl, rfl, rfl, fun _ => rfl, rfl, rfl,
-    ⟨_, consistent_stride _ ?_ rfl⟩, fun _ _ => rfl, fun _ _ => rfl, ?_, ?_, ?_, rfl, by rw [hlo]; rfl, ?_⟩
+    ⟨_, consistent_stride _ ?_ rfl⟩, fun _ _ => rfl, fun _ _ => rfl, ?_, ?_, ?_, rfl, by rw [hlo]; rfl, ?_, ?_⟩
   · intro b s hs
     obtain ⟨h1, h2, h3, -, -⟩ := symBlock_alive L b s
     exact ⟨_, startMem_sym hs, symBlock_init hwf hc (List.mem_of_getElem? hs), h1, h2, h3⟩
@@ -497,6 +497,14 @@ theorem startMem_init (hlo : L.loaderObjs = [] := by rfl) : InitMem L (startMem 
     · simp only [symBlock] at ho ⊢
       split at ho <;> (try split at ho) <;> simp_all [objBlock, envBlock, fnBlock, Block.isObject, AByte.Whole]
     · simp [strBlk, Block.isObject] at ho
+  · intro b blk hb
+    first
+      | rfl
+      | rcases startMem_cases hb with ⟨s, -, rfl⟩ | ⟨x, -, -, rfl⟩
+        · unfold symBlock; split
+          · rfl
+          · split <;> rfl
+        · rfl
 
 /-- **A link of the startup class, with no loader data objects
 (`Linked.loaderObjs`), has a startup memory.** -/

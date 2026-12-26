@@ -1678,7 +1678,8 @@ theorem SInvGR.step (hU : UnitsAt ⟨fl, vo, va, am⟩ L) (hvv : va = true → v
       fun f hf => hfr f (List.mem_cons_of_mem _ hf)⟩
     obtain ⟨hact, P, B, hP, rest⟩ := resume hp hframe
     have hof := hof'.ofAbiRet_of_outDest hact.outDest
-    rw [Act.outDest_none_eq hact.outDest]
+    try rw [hact.outDest, Mem.endEnvWrite_none]
+    try rw [Act.outDest_none_eq hact.outDest]
     obtain ⟨hm', hkp⟩ := hm₁.pres (((envOps_pres hops).trans (ofAbiRet_pres hof)).trans (popView_pres _))
     exact ⟨hm', hact.sk (Keep.sizeKeep (by
       obtain ⟨-, hk⟩ := (((envOps_pres hops).trans (ofAbiRet_pres hof)).trans (popView_pres _)) hw; exact hk)), P, B, hP, .inl rest.1, rest.2.1, rest.2.2.1, .inl rest.2.2.2.1, rest.2.2.2.2⟩

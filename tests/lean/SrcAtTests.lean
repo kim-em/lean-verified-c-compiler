@@ -305,7 +305,8 @@ theorem mR_init : C.InitMem SR mR := by
     fun b blk hb => by
       rcases mR_cases b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
         exact (C.Linked.loaderDataOf_nil (by decide) _).symm,
-    rfl, by decide, fun b blk hb _ i => ?_⟩
+    rfl, by decide, fun b blk hb _ i => ?_,
+    fun b blk hb => by rcases mR_cases b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl⟩
   · rw [sr_syms] at h
     match b, h with
     | 0, h =>
@@ -556,7 +557,8 @@ theorem mI_init : C.InitMem SR mI := by
     fun b blk hb => by
       rcases mI_cases b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
         exact (C.Linked.loaderDataOf_nil (by decide) _).symm,
-    rfl, by decide, fun b blk hb _ i => ?_⟩
+    rfl, by decide, fun b blk hb _ i => ?_,
+    fun b blk hb => by rcases mI_cases b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl⟩
   · rw [sr_syms] at h
     match b, h with
     | 0, h =>

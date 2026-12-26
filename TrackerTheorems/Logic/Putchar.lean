@@ -76,7 +76,7 @@ theorem step_putcharWait {L : Linked} {E : EnvSpec} {log : List Event} {cv : Bit
     split at hof
     · obtain ⟨-, _, _, _, _, _, _, hp', -⟩ := hof
       rw [hod] at hp'; cases hp'
-    · exact .inr (.inr ⟨_, _, _, _, _, _, rfl, hr, hof, hp, by rw [ha]⟩)
+    · exact .inr (.inr ⟨_, _, _, _, _, _, rfl, hr, hof, hp, by rw [ha, hod]; rfl⟩)
   | callIn hok => simp [ContractOK, hE, Libc.putchar] at hok
   | callInVol hok => simp [ContractOK, hE, Libc.putchar] at hok
   | callInUB hok => simp [ContractOK, hE, Libc.putchar] at hok

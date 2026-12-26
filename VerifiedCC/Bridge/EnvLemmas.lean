@@ -122,7 +122,7 @@ theorem wEnvOps {A R O W Q : Nat → Prop} (hI : MemInv ta m f)
         exact NewIn.trans (NewIn.none_of fun b h => (hg₁.none_iff b).2 h) hp hle hn
     · exact Or.inl (.readBad fun b blk base h => hex ⟨b, blk, base, h⟩)
   | @write f₀ f₁ f₂ a v ops _ _ hwb _ ih =>
-    by_cases hex : ∃ b blk base, Mem.SharedAt m a b blk base ∧ blk.WritableBytes (a - base) 1
+    by_cases hex : ∃ b blk base, Mem.SharedAt m a b blk base ∧ blk.EnvWritable (a - base)
     · obtain ⟨b, blk, base, he, hwr⟩ := hex
       have hc₁ : Covered ta (m.update b (Mem.setBytes blk (a - base) [.int v])) Q :=
         hc.update he.1 rfl id id

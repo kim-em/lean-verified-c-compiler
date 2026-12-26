@@ -146,7 +146,9 @@ theorem memGrow_step {am : Bool} (hV : ObjsVolOK ps)
   | extRet _ hops hv _ =>
     cases hm'
     obtain ⟨h₁, h₂⟩ := envOps_grow hops (hw _ rfl)
-    have hv := hv.ofAbiRet_of_outDest (hinv.sinv.2.2 _ (List.mem_cons_self ..)).1.outDest
+    have hod := (hinv.sinv.2.2 _ (List.mem_cons_self ..)).1.outDest
+    have hv := hv.ofAbiRet_of_outDest hod
+    rw [hod]
     exact ⟨_, rfl, TyGrow.trans_nv ⟨h₁, h₂⟩ (TyKeep.ofAbiRet hv).growNV⟩
   | callIn _ ht _ hops hv _ hb | callInVol _ ht _ hops hv _ hb =>
     obtain ⟨_, _, _, _, _, _, _, _, hdef, _⟩ := ht
