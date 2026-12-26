@@ -21,8 +21,9 @@ typing at any `bf` and prove the four cases at `bf := true`
 typing off a bit-field designator as at `bf := false` (the simp set
 `bf_nb`, `LowLAt.not_bf`). Since BF-4b-ii the decomposition
 (`ExprDecomp.LowRAt.decomp`, `MRAt.decomp`) holds at any `bf` too, the
-four accesses its heads (`OwnAt.bfload` ..); those cases are reached once
-`GR` admits bit-field nodes (BF-4b-ii-b).
+four accesses its heads (`OwnAt.bfload` ..); since BF-4b-ii-b-2 it takes
+the expression invariant at the same `bf` (`GRAt`), so those cases are
+reached at `bf := true`.
 
 Owner: lane A (`Lower.correct`).
 -/
