@@ -681,6 +681,7 @@ theorem ge_node {nd ty c l es} (hg : GE L a (.mk nd ty c l)) (hk : C.kidsOf nd =
   | alignofType => simp [C.kidsOf] at hk
   | node hk' hn hes hseq => rw [hk] at hk'; cases hk'; exact ⟨hn, hes, hseq⟩
   | vm hk' => cases nd <;> simp [C.vmKids, C.kidsOf] at hk hk'
+  | bitField h => cases h
 
 /-- The operands of a variably modified node (`C.vmKids`) are `GE`
 (`GE.vm`). -/
@@ -697,6 +698,7 @@ theorem ge_node_vol {nd ty c l es} (hg : GE L a (.mk nd ty c l)) (hk : C.kidsOf 
   cases hg with
   | node hk' _ _ _ hv => rw [hk] at hk'; cases hk'; exact hv
   | vm hk' => cases nd <;> simp [C.vmKids, C.kidsOf] at hk hk'
+  | bitField h => cases h
   | _ => simp [C.kidsOf] at hk
 
 theorem nodeOK_slice {T : Target} {cs : Array Ast.Composite} {es : Array Ast.EnumInfo} {n ty} (h : NodeOK T cs es n ty)
@@ -730,6 +732,7 @@ theorem gr_op {n ty kids} (h : GR L a (.op n ty kids)) :
     NodeOK L.target (L.comps a.unit) (L.enums a.unit) n ty ∧ (∀ e ∈ seqRest n, GE L a e) ∧ ∀ k ∈ kids, GR L a k := by
   cases h with
   | op h₁ h₂ h₃ => exact ⟨h₁, h₂, h₃⟩
+  | bfd h => cases h
 
 theorem gr_seqd {n ty fp r} (h : GR L a (.seqd n ty fp r)) : GR L a r := by
   cases h with
