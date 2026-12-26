@@ -11,11 +11,13 @@ import VerifiedCCLogic.AssignPreInc
 /-!
 # Stores into the environment's heap through an index or a pointer step
 
-nauty's `DYNALLOC1` sets a static to a block of the environment's heap
-(`HeapBlock`). Its first call, and every call that grows the block,
-allocates a block at or past the frame's entry memory's `next`; a later
-call keeps the old block, which is below the `next` of the entry memory
-of any frame entered after its allocation. The rules here take
+nauty's `DYNALLOC1` keeps a static pointing to a block of the
+environment's heap (`HeapBlock`). A call whose request exceeds the saved
+capacity frees the old block, if any, and on a successful `malloc`
+points the static to a new block, at or past the entry memory's `next`
+of the frame it runs in; a call whose request fits keeps the old block,
+which is below the `next` of the entry memory of any frame entered after
+its allocation. The rules here start from an established frame. The rules here take
 `HeapBlock` and ask nothing of how the destination block compares with
 the entry memory's `next` (`next` bounds only the protected blocks,
 `hK`), so they cover both cases. The `Lt` rules (`reach_vcg_compoundLt`)
@@ -26,8 +28,9 @@ ambiguous `malloc` result (`.amb`) is proved in the literal view, where
 these rules apply, and lifted by the simulation.
 
 * `reach_vcg_asgIncHeap`: `*(O ± I) = R;` for `I` a prefix or postfix
-  `++`/`--` on an integer variable, the element at the value `I`
-  produces (`workperm[nnt++] = i;` is the postfix case). This is
+  `++`/`--` on an integer variable, the element `O` plus or minus the
+  value of `I`, scaled by the element size (`workperm[nnt++] = i;` is
+  the postfix case). This is
   `reach_asgIncStmt` with the variable an integer slot of the frame, the
   element in a heap block.
 * `reach_vcg_compoundHeap`: `lhs op= rhs;` into a heap block (nauty's

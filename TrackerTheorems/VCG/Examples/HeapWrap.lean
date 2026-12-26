@@ -7,11 +7,13 @@ import TrackerTheorems.VCG.HeapWrap
 /-!
 # Heap stores through an index or a pointer step: regressions
 
-For `VCG/HeapWrap.lean`. nauty's `DYNALLOC1` leaves its static pointing
-to a block of the environment's heap. The first call, and every call
-that grows the block, allocates a block at or past the frame's entry
-memory's `next`. A later call keeps the old block, which is below the
-`next` of the entry memory of any frame entered after its allocation.
+For `VCG/HeapWrap.lean`. After a successful `DYNALLOC1`, nauty's static
+points to a block of the environment's heap. A call that grows the
+block allocates it at or past the frame's entry memory's `next`; a call
+whose request fits keeps the old block, which is below the `next` of
+the entry memory of any frame entered after its allocation. The fixture
+`hM` is the memory at that point, the block allocated and its first
+word initialised.
 
 * **Both cases are real.** `hM` is a concrete memory holding one live
   block of the environment's heap (block 0). `grow_witness` gives the
@@ -22,9 +24,10 @@ memory's `next`. A later call keeps the old block, which is below the
   together in each case. On both concrete frames,
   `reach_vcg_compoundHeap` stores into block 0's first word, which reads
   0 before the store (`hM_cell`) and the stored value after it.
-* **Each rule fires in each case.** `reach_vcg_asgIncHeap`,
-  `reach_vcg_compoundHeap` and `reach_vcg_asgPIncHeap` apply on the heap
-  mode's frame with the block on either side of the entry memory's
+* **Each rule applies in each case.** Given its evaluation premises
+  (`IAS.OK`, `CpdL`, `PAS.OK`), each of `reach_vcg_asgIncHeap`,
+  `reach_vcg_compoundHeap` and `reach_vcg_asgPIncHeap` applies on the
+  heap mode's frame with the block on either side of the entry memory's
   `next`. The continuation gets the frame after the stores, at the
   written memory itself.
 -/
@@ -144,8 +147,9 @@ variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : 
   {lhs rhs : Ast.Expr} {o : ArithOp} {kd : ArithKind} {ct : QualType} {tc fc : ConvKind}
   {y z : Int} {kl : IntKind} {fe : Bool} {ty : QualType} {cat : ValueCat} {loc : SrcPos}
 
-/-- **`ADDELEMENT` on the growth witness's frame**: `lhs |= rhs` (any
-`op=`) on block 0's first word, which reads 0. The lvalue's syntax and
+/-- **`ADDELEMENT` on the growth witness's frame**: an integer compound
+assignment `lhs op= rhs` meeting `CpdL`'s premises (`|=` is
+`ADDELEMENT`'s) on block 0's first word, which reads 0. The lvalue's syntax and
 the arithmetic are premises; the word read is `hM`'s. The continuation
 gets the written memory itself, the word reading back the stored value,
 and the frame from the empty entry memory (on which the write is a
@@ -167,8 +171,9 @@ example (hIK : IKeep I K) (hloc : locVal ⟨L, A⟩ hM lhs = some (.blk 0 0 .who
     ⟨hloc, hvol, hity, hkind, hacc, hM_slot, hM_cell, hval, hconv, harith⟩ hM_heap hKb hK hI
     fun hF' _ hI' => hk _ rfl (cellValAt_setMem_self hM_slot.readAt _) hF' hI'
 
-/-- **`ADDELEMENT` on the reuse witness's frame**: as above, the entry
-memory `hM` written too. -/
+/-- **`ADDELEMENT` on the reuse witness's frame**: the same integer
+compound assignment, meeting `CpdL`'s premises, with the entry memory
+`hM` written too. -/
 example (hIK : IKeep I K) (hloc : locVal ⟨L, A⟩ hM lhs = some (.blk 0 0 .whole))
     (hvol : volFree ⟨L, A⟩ lhs = true) (hity : intTy lhs.ty = true) (hkind : lhs.ty.ty = .int kl)
     (hacc : accessOf L.target (L.enums A.unit) lhs.ty = some (.int 8 false, 8))
