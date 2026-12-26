@@ -24,6 +24,13 @@ reads the stored value back from it.
   heap), `reach_vcg_assignObj`, `reach_vcg_assignAggObj` (an object slot);
   `reach_vcg_assignSlotL`, through a general lvalue into an integer or
   pointer slot's block, the slot taking the value written.
+* `reach_vcg_initNoneObj`: `T x;` with no initialiser, `x` an object
+  slot holding a composite.
+
+The heap rules take a store into a heap block named by a literal block
+pointer (`.blk b off`). A store through an ambiguous malloc result
+(`.amb`) is proved in the literal view and lifted by the simulation
+(`reach_ofView`), where its location is literal and this rule applies.
 
 None is `@[c_stmt]`: `StoreOK`, the block's kind and `¬ K b` are the
 caller's facts.

@@ -7,12 +7,16 @@ import TrackerTheorems.VCG.ReachStore
 /-!
 # A store through a pointer into the environment's heap, read back
 
-`*p = rhs;` with `p` a pointer to the start of a block of the
-environment's heap (what `malloc` returns, `HeapBlock`), on the heap
-mode's frame (`reach_vcg_assignHeap`): an integer's bytes may go into a
+`*p = rhs;` with `p` a literal block pointer (`.blk b 0`) to the start
+of a block of the environment's heap (`HeapBlock`), on the heap mode's
+frame (`reach_vcg_assignHeap`): an integer's bytes may go into a
 shared block (`StoreOK.ints`), the frame holds after the store with its
 entry memory written too, and the continuation, at the written memory,
-reads the value back (`cellValAt_setMem_self`).
+reads the value back (`cellValAt_setMem_self`). This is a store into a
+heap block named by a literal block pointer (`.blk b off`). A store
+through an ambiguous malloc result (`.amb`) is proved in the literal view
+and lifted by the simulation (`reach_ofView`), where its location is
+literal and this rule applies.
 -/
 
 open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Sem VerifiedCC.Logic LeanCFrontend LeanCFrontend.Ast
