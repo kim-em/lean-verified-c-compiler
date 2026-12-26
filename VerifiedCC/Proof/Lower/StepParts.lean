@@ -390,7 +390,7 @@ def NoStutter (S : St) (K : Lc.Cont) : Prop :=
 `exprMatchAt`) other than the expression match itself, with the memories
 equal but for `extCalls`, at the flag `fl` (`ActRAt`, `StkRAt`,
 `exprMatchAt`). -/
-structure ExprAtAt (fl : Bool) (ps : List Program) (us : List Lc.Unit) (i : Nat) (S : St) (K : Lc.Cont) (a' : Lc.Act)
+structure ExprAtAt (fl : Bool) (ps : List Program) [Profiles ps] (us : List Lc.Unit) (i : Nat) (S : St) (K : Lc.Cont) (a' : Lc.Act)
     (stk' : List Lc.Frame) (m' : C.Mem) (a : C.Act) (stk : List C.Frame) (m : C.Mem) (P : Program) (X : SCtx)
     (c : C.ExprCont) : Prop where
   act : ActRAt fl ps us P a a'
