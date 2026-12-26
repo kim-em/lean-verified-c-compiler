@@ -29,7 +29,7 @@ namespace VerifiedCC.Bridge.CallStep
 open C IR Flat IR.Cfg Sem
 open VerifiedCC.Bridge
 
-variable {gs : List Cfg.Unit} {FL : FlatLayout} {ta : TA} {m : Mem}
+variable {gs : List Cfg.Unit} {FL : FlatLayout} {ta : TA} {m : Mem} {P : FlatProfile}
 
 /-! ### Frame bases -/
 
@@ -53,12 +53,12 @@ theorem slotDecl_mem {fn : Func} {s : SlotId} {d : SlotDecl} (h : fn.slotDecl s 
   exact ⟨List.mem_of_find?_eq_some h, by simpa using List.find?_some h⟩
 
 /-- Where a slot instance of a running or suspended activation lies. -/
-theorem slot_loc {fa : FAct} {s : SlotId} {d : SlotDecl} {x : Nat} (hwf : fa.fl.WF fa.fn)
+theorem slot_loc {fa : FAct} {s : SlotId} {d : SlotDecl} {x : Nat} (hwf : fa.fl.WF P fa.fn)
     (hd : fa.fn.slotDecl s = some d) (hx : fa.slotAddr s = some x) :
-    ∃ o, fa.fl.slotOff s = some o ∧ x = fa.base - o ∧ d.size + 8 ≤ o ∧ o ≤ fa.fl.size ∧
+    ∃ o, fa.fl.slotOff s = some o ∧ x = fa.base - o ∧ d.size + P.retSlot ≤ o ∧ o ≤ fa.fl.size ∧
       ∀ i, i < d.size → fa.inSlot (x + i) = true := by
   obtain ⟨hdm, hid⟩ := slotDecl_mem hd
-  obtain ⟨o, ho, h1, h2, -⟩ := hwf.slot8 d hdm
+  obtain ⟨o, ho, h1, h2, -⟩ := hwf.slotRet d hdm
   rw [hid] at ho
   rw [FAct.slotAddr_decl hd] at hx
   simp only [slotAddrAt, ho, Option.map_some, Option.some.injEq] at hx
@@ -71,7 +71,7 @@ theorem slot_loc {fa : FAct} {s : SlotId} {d : SlotDecl} {x : Nat} (hwf : fa.fl.
 slot: they are at one address, and distinct slots of positive size are
 disjoint (`FrameLayout.WF.disjoint`). -/
 theorem slot_unique {fn : Func} {fl : FrameLayout} {B : Nat} {ta : TA} {σ : SlotId → Option BlockId}
-    (hwf : fl.WF fn) (hpos : ∀ d ∈ fn.slots, 0 < d.size) (hB : fl.size ≤ B) (haddr : AddrRel ta m σ (slotAddrAt fl B))
+    (hwf : fl.WF P fn) (hpos : ∀ d ∈ fn.slots, 0 < d.size) (hB : fl.size ≤ B) (haddr : AddrRel ta m σ (slotAddrAt fl B))
     {s s' : SlotId} {b : BlockId} {d d' : SlotDecl} (hs : σ s = some b) (hs' : σ s' = some b)
     (hd : fn.slotDecl s = some d) (hd' : fn.slotDecl s' = some d') : s = s' := by
   obtain ⟨-, x, -, hx, ha⟩ := haddr s b hs
@@ -79,8 +79,8 @@ theorem slot_unique {fn : Func} {fl : FrameLayout} {B : Nat} {ta : TA} {σ : Slo
   rw [hx] at hx'; cases hx'
   obtain ⟨hdm, hid⟩ := slotDecl_mem hd
   obtain ⟨hdm', hid'⟩ := slotDecl_mem hd'
-  obtain ⟨o, ho, h1, h2, -⟩ := hwf.slot8 d hdm
-  obtain ⟨o', ho', h1', h2', -⟩ := hwf.slot8 d' hdm'
+  obtain ⟨o, ho, h1, h2, -⟩ := hwf.slotRet d hdm
+  obtain ⟨o', ho', h1', h2', -⟩ := hwf.slotRet d' hdm'
   rw [hid] at ho; rw [hid'] at ho'
   simp only [slotAddrAt, ho, Option.map_some, Option.some.injEq] at ha
   simp only [slotAddrAt, ho', Option.map_some, Option.some.injEq] at ha'
@@ -97,10 +97,10 @@ theorem live_loc {ca : Cfg.Act} {fa : FAct} (h : ActRel FL ta m ca fa) (hfs : fa
     (hsp : fa.sp = fa.base - fa.fl.size)
     {b : BlockId} (hb : b ∈ ca.live)
     {blk : C.Block} (hblk : m.blocks b = some blk) {x : Nat} (hx : ta b = some x) :
-    (fa.sp ≤ x ∧ x + blk.size + 8 ≤ fa.base ∧ fa.sp + fa.fl.outArea ≤ x ∧
+    (fa.sp ≤ x ∧ x + blk.size + FL.prof.retSlot ≤ fa.base ∧ fa.sp + fa.fl.outArea ≤ x ∧
         ∀ i, i < blk.size → fa.reserved (x + i) = false) ∨
       (∃ vf, ca.va = some vf ∧ b = vf.ovf ∧ x = fa.base ∧ blk.size ≤ argWindow) := by
-  have hwf : fa.fl.WF fa.fn := by rw [h.fn]; exact h.frame.2
+  have hwf : fa.fl.WF FL.prof fa.fn := by rw [h.fn]; exact h.frame.2
   rcases h.live b hb with ⟨s, d, blk', hs, hd, hb', -, -, hsz⟩ | ⟨vf, hvf, hR | hO⟩
   · rw [hblk] at hb'; cases hb'
     obtain ⟨blk₂, a, hb₂, hta, ha⟩ := h.slots s b hs
@@ -120,7 +120,7 @@ theorem live_loc {ca : Cfg.Act} {fa : FAct} (h : ActRel FL ta m ca fa) (hfs : fa
     rw [hx] at hRt; cases hRt
     obtain ⟨r', hr', -, h1, h2, -⟩ := hwf.va hfv
     rw [hr] at hr'; cases hr'
-    have := fa.fn.eight_le_headerSize
+    have := fa.fn.retSlot_le_headerSize FL.prof
     refine .inl ⟨by omega, by rw [hRs]; omega, by omega, fun i hi => ?_⟩
     have hin : fa.inVa (fa.base - r + i) = true := by
       simp only [FAct.inVa, hfv, hr, Bool.true_and, decide_eq_true_eq]; rw [hRs] at hi; omega
@@ -627,12 +627,12 @@ theorem init_blk {c : Chunk} {al : Nat} {b : BlockId} {v : Val} {b' : BlockId} {
     cases hR
     exact ⟨rfl, blk, bs, hb, fun b'' => rfl⟩
 
-theorem slot_off {fn : Func} {fl : FrameLayout} (hfl : fl.WF fn) {s : SlotId} {d : SlotDecl}
+theorem slot_off {fn : Func} {fl : FrameLayout} (hfl : fl.WF P fn) {s : SlotId} {d : SlotDecl}
     (hd : fn.slotDecl s = some d) :
-    ∃ o, fl.slotOff s = some o ∧ d.size + 8 ≤ o ∧ o ≤ fl.size ∧ 0 < d.align ∧ 16 % d.align = 0 ∧
+    ∃ o, fl.slotOff s = some o ∧ d.size + P.retSlot ≤ o ∧ o ≤ fl.size ∧ 0 < d.align ∧ 16 % d.align = 0 ∧
       o % d.align = 0 := by
   obtain ⟨hm, hid⟩ := slotDecl_mem hd
-  obtain ⟨o, ho, h⟩ := hfl.slot8 d hm
+  obtain ⟨o, ho, h⟩ := hfl.slotRet d hm
   rw [hid] at ho
   exact ⟨o, ho, h⟩
 
@@ -644,7 +644,7 @@ def Occ (fn : Func) (fl : FrameLayout) (B : Nat) (ta : TA) (m : Mem) (done : Lis
     x + blk.size ≤ B - fl.size ∨ B ≤ x ∨
       ∃ s ∈ done, ∃ d o, fn.slotDecl s = some d ∧ fl.slotOff s = some o ∧ x = B - o ∧ blk.size = d.size
 
-theorem occ_clear {fn : Func} {fl : FrameLayout} {B : Nat} {done : List SlotId} (hfl : fl.WF fn)
+theorem occ_clear {fn : Func} {fl : FrameLayout} {B : Nat} {done : List SlotId} (hfl : fl.WF P fn)
     (hle : fl.size ≤ B) (hocc : Occ fn fl B ta m done) {s : SlotId} {d : SlotDecl} {o : Nat}
     (hd : fn.slotDecl s = some d) (ho : fl.slotOff s = some o) (hs : s ∉ done) :
     Clear ta m (B - o) (B - o + d.size) := by
@@ -675,7 +675,7 @@ theorem mod_sub {B o a : Nat} (hB : B % 16 = 0) (h16 : 16 % a = 0) (ho : o % a =
 the parameter slots, and the flat stores of the arguments into the
 frame with base `B`, keep the memory invariant, at target addresses
 extended by the slots' addresses. -/
-theorem bind_sim {fn : Func} {u : Nat} {fl : FrameLayout} {B : Nat} (hfl : fl.WF fn) (hB : B % 16 = 0)
+theorem bind_sim {fn : Func} {u : Nat} {fl : FrameLayout} {B : Nat} (hfl : fl.WF P fn) (hB : B % 16 = 0)
     (hlo : 16 + fl.size ≤ B) (h64 : B ≤ Mem.addrBound) (hpos : ∀ d ∈ fn.slots, 0 < d.size)
     {σ : SlotId → Option BlockId} {m : Mem} {ps : List (SlotId × Sty)} {vs : List Val}
     {σ' : SlotId → Option BlockId} {m' : Mem} {bs : List BlockId}
@@ -971,7 +971,7 @@ theorem ActRel.slot_notVa {FL : FlatLayout} {ta : TA} {m : Mem} {a : Cfg.Act} {f
 area of a variadic activation, at its base. -/
 theorem ActRel.live_bounds {FL : FlatLayout} {ta : TA} {m : Mem} {a : Cfg.Act} {fa : FAct} {hi : Nat}
     (h : ActRel FL ta m a fa) (hf : Fits FL fa hi) {b : BlockId} (hb : b ∈ a.live) :
-    ∃ y blk, ta b = some y ∧ m.blocks b = some blk ∧ fa.sp ≤ y ∧ (y + blk.size + 8 ≤ fa.base ∨ y = fa.base) := by
+    ∃ y blk, ta b = some y ∧ m.blocks b = some blk ∧ fa.sp ≤ y ∧ (y + blk.size + FL.prof.retSlot ≤ fa.base ∨ y = fa.base) := by
   have := hf.lo; have := hf.sp_eq
   have hex : ∃ y blk, ta b = some y ∧ m.blocks b = some blk := by
     rcases h.live b hb with ⟨s, d, blk, hs, -, hblk, -⟩ | ⟨vf, hvf, hR | hO⟩

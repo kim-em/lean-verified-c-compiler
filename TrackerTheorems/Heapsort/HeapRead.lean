@@ -79,7 +79,7 @@ theorem ptrVal_heapD (l₀ l₁ : SrcPos) :
   refine ptrVal_decay rfl hX.resolve hb ?_
   show DecayOK blk (decayExtent X.L X.act M _).1 (decayExtent X.L X.act M _).2
   rw [decayExtent_heap hX]
-  exact ⟨hok.alive, hok.isObject, by rw [hok.size]; decide, by rw [hok.align]; decide⟩
+  exact ⟨hok.alive, hok.isObject, by rw [hok.size]; decide, .inl (by rw [hok.align]; decide)⟩
 
 variable {k : Ast.Expr} {j : Nat} (hk : pureVal X M k = some (j : Int))
 include hk

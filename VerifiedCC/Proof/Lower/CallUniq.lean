@@ -204,6 +204,13 @@ theorem good_two {n ty ka kb} (ha : Good ka) (hb : Good kb) (hq : Quiet ka ∨ Q
   ⟨hf_op (heldRead_len (by simp)) (by simp [ha.1, hb.1]),
     uc_op (ucl_cons ha.2 (ucl_cons hb.2 ucl_nil (.inr (by simp))) (hq.imp (·.2) fun h => by simpa using h.2))⟩
 
+/-- Three operands, the first two quiet values (no held read). -/
+theorem good_three {n ty v₁ f₁ v₂ f₂ kc} (hc : Good kc) : Good (.op n ty [.val v₁ f₁, .val v₂ f₂, kc]) :=
+  have ha : Quiet (.val v₁ f₁) := quiet_val
+  have hb : Quiet (.val v₂ f₂) := quiet_val
+  ⟨hf_op (by simp [C.heldRead]) (by simp [ha.good.1, hb.good.1, hc.1]),
+    uc_op (ucl_cons ha.good.2 (ucl_cons hb.good.2 (ucl_cons hc.2 ucl_nil (.inr (by simp))) (.inl hb.2)) (.inl ha.2))⟩
+
 theorem good_seqd {n ty fp r} (h : Good r) : Good (.seqd n ty fp r) := ⟨hf_seqd h.1, uc_seqd h.2⟩
 theorem quiet_seqd {n ty fp r} (h : Quiet r) : Quiet (.seqd n ty fp r) := ⟨hf_seqd h.1, nc_seqd h.2⟩
 
@@ -249,6 +256,11 @@ theorem MRAt.good {fl : Bool} : ∀ {k n code r n'}, MRAt X G ρ m fl k n code r
       cases hx <;> cases h⟩
   | _, _, _, _, _, .ptrAddTail _ _ _ ht _ _ _ =>
     ⟨good_two quiet_val.good quiet_val.good (.inl quiet_val), fun hc => by subst hc; cases ht⟩
+  | _, _, _, _, _, .vlaSizeof h => ⟨good_one (MRAt.good h).1, fun hc => quiet_one (fun _ _ _ _ h => by cases h) ((MRAt.good h).2 hc)⟩
+  | _, _, _, _, _, .vmPtrAdd ha hb hs _ | _, _, _, _, _, .vmPtrDiff ha hb hs _ _ =>
+    ⟨good_two (MRAt.good ha).1 (MRAt.good hb).1 (seq2_quiet hs (MRAt.good ha).2), fun hc => by simp at hc⟩
+  | _, _, _, _, _, .vmPtrAddSz _ _ hs | _, _, _, _, _, .vmPtrDiffSz _ _ hs _ =>
+    ⟨good_three (MRAt.good hs).1, fun hc => by simp at hc⟩
   | _, _, _, _, _, .logAnd h .. | _, _, _, _, _, .logOr h .. =>
     ⟨good_one (MRAt.good h).1, fun hc => (nil_ne hc).elim⟩
   | _, _, _, _, _, .logAndReady .. | _, _, _, _, _, .logOrReady .. =>
