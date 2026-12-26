@@ -31,8 +31,10 @@ docs/design/SSA.md, section 5, over any machine language `L`
    made from its colour by `Lang.ofId`.
 
 Correctness needs only that the colouring separates every pair
-(`respects`): greedy colouring does, in any order, because each register
-avoids its already-coloured neighbours and the adjacency is symmetric.
+(`respects`): greedy colouring does, in any order that includes both
+ends of every interference (this one ends with the adjacency's keys,
+`adjKeys`), because each register avoids its already-coloured neighbours
+and the adjacency is symmetric.
 The order and the preferences only decide how many colours are used and
 which copies become self-moves. x86-64's allocator
 (`Backend/X64/Regalloc.lean`) is this one at `Mx.lang`.
@@ -270,8 +272,8 @@ theorem funcIG_spec (f : L.Func) (bk : Blocks L) (Lv : IR.Label → List L.Reg) 
 /-! ### Colouring -/
 
 /-- The least colour from `c` not in `ex`, the colours of `ex` also in
-the set `s` (membership tests in constant time; the list bounds the
-search). -/
+the set `s` (membership tests in expected constant time, a hash set's;
+the list bounds the search). -/
 def firstFree (ex : List Nat) (s : Std.HashSet Nat) (hs : ∀ c, s.contains c = ex.contains c) (c : Nat) : Nat :=
   if h : s.contains c then firstFree ex s hs (c + 1) else c
 termination_by (ex.filter (c ≤ ·)).length
@@ -368,8 +370,8 @@ theorem colourAll_proper {adj pref : Std.HashMap Nat (List L.Reg)} (hs : Symm ad
 
 /-! ### The allocator -/
 
-/-- Copy-related registers: the two sides of a 64-bit copy, an edge's
-argument and the parameter it is passed to. -/
+/-- Copy-related registers: the two sides of a copy (`Lang.copy`), an
+edge's argument and the parameter it is passed to. -/
 def prefOf (f : L.Func) (bk : Blocks L) : Std.HashMap Nat (List L.Reg) :=
   let rel : List (L.Reg × L.Reg) := (L.blocks f).flatMap fun lb =>
     (L.body lb.2).filterMap L.copy ++ (L.edges (L.term lb.2)).flatMap fun e => (paramsIn L bk (L.target e)).zip (L.args e)
@@ -392,20 +394,25 @@ theorem mem_adjKeys {adj : Std.HashMap Nat (List L.Reg)} {a b : L.Reg} (h : b �
 
 /-- The registers in **dominance order**: the function's parameters, then
 each block reachable from the entry in reverse postorder of a
-depth-first walk from the entry (`Mx.postGo`, which lists the blocks
+depth-first walk from the entry (`Mach.postGo`, which lists the blocks
 left last first), its parameters and then its instructions' definitions
 in program order. A block's dominators come before it in any reverse
 postorder of a walk from the entry (a dominator is an ancestor in the
 walk's tree), so in strict SSA every register's definition comes after
-the definitions that dominate it. For strict SSA code whose blocks are
-all reachable, the interference graph is then chordal and this order
+the definitions that dominate it. For strict SSA code, the full
+interference graph (every pair live together) is chordal, and plain
+greedy colouring in this order, a reverse perfect elimination order,
 colours it with the fewest colours (docs/design/SSA.md, 5.2; Rastello
-and Bouchez Tichadou, *Register allocation*). `funcIG` builds the graph
-from every block, so code in unreachable blocks, or code not in strict
-SSA, carries no such guarantee: there the order is only a heuristic. The order is not
-part of correctness (`respects` holds for any order); the registers it
-misses (unreachable blocks, registers without a definition) are
-coloured after it. -/
+and Bouchez Tichadou, *Register allocation*). The graph `funcIG` builds
+is not that one: a copy's two sides do not interfere, which can break
+chordality; `colourAll` prefers copy-related colours, which can add a
+colour; and code in unreachable blocks or not in strict SSA is included.
+So the order is a heuristic here. It is not part of correctness:
+`respects` holds for any order that covers both ends of every
+interference, and the order `colouring` uses does, as it ends with every
+register of the function and every key of the adjacency (`adjKeys`),
+which colours what this order misses (unreachable blocks, registers
+without a definition). -/
 def domOrder (f : L.Func) (ix : Std.HashMap IR.Label L.Block)
     (hall : ∀ {l b}, ix[l]? = some b → l ∈ (L.blocks f).map (·.1)) : List L.Reg :=
   let rpo := postGo L ix ((L.blocks f).map (·.1)) hall {} [.enter (L.entry f)] []
@@ -418,7 +425,7 @@ def domOrder (f : L.Func) (ix : Std.HashMap IR.Label L.Block)
 def colouring (f : L.Func) : Std.HashMap Nat Nat :=
   -- Solve once: `liveIn L f` would solve again at every lookup.
   let sol := liveSol L f
-  -- Look blocks up in an index: `L.Func.block` scans the block list.
+  -- Look blocks up in an index: `Lang.block` scans the block list.
   let ix := (index L f)
   let bk : Blocks L := fun l => ix[l]?
   let g := funcIG f bk fun l => sol.get l
@@ -441,7 +448,7 @@ theorem func_eq (f : L.Func) : func f = L.fRename (colour f) f := rfl
 
 /-- What the renaming's proof needs of `σ` (docs/design/SSA.md, 5.5): a
 definition differs from what is live after it and from what the same
-instruction defines (except a 64-bit copy's source), a block parameter
+instruction defines (except a copy's source, `Lang.copy`), a block parameter
 from the other parameters and from what is live at the start of the
 block's body, a function parameter from the other parameters. -/
 structure Respects (f : L.Func) (Lv : IR.Label → List L.Reg) (σ : L.Reg → L.Reg) : Prop where

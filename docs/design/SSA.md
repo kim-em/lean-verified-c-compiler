@@ -862,7 +862,7 @@ the proof then selects by occurrence or argues `Mix` directly.
 
 `Destruct.func : Mx.Func → Mx.Func`, after allocation (S4), on colours.
 
-1. **Edges with arguments leave `jmp` blocks.** A conditional branch
+1. **A conditional edge that needs moves leaves the branch.** A conditional branch
    (`Mx.Term.br`) whose edge needs a move gets a new block on that
    edge (a fresh label, no parameters, the edge's moves, `jmp` to the
    target). This splits every conditional edge that needs a move,
@@ -879,7 +879,8 @@ the proof then selects by occurrence or argues `Mix` directly.
    with `base` one above every label of the function (`splitBase`), so
    the new labels are distinct from each other and from the old ones;
    the new blocks follow the original ones.
-2. **Each `jmp` edge's parallel copy is sequentialised.** The copy is
+2. **Each edge's parallel copy is sequentialised**, a `jmp` edge's and a
+   split conditional edge's alike. The copy is
    `pᵢ := aᵢ` for the target's parameters, simultaneously. Pairs with
    `pᵢ = aᵢ` (the colouring coalesced them) are dropped. The rest are
    emitted as 64-bit `mov`s by the standard algorithm (Rastello and
@@ -1019,7 +1020,7 @@ totality would have to prove unreachable, which is the same proof again.
 
 ### 5.2 The algorithm
 
-`Alloc.func : Mx.Func → Mx.Func`, then `place`:
+`Regalloc.func : Mx.Func → Mx.Func`, then `place`:
 
 1. **Liveness** of the virtual registers (section 7). An edge from `b` to
    `c` contributes `(liveIn c \ params c) ∪ args`, and the terminator
@@ -1162,9 +1163,12 @@ totality would have to prove unreachable, which is the same proof again.
   already moves memory operands through its scratch registers. Splitting
   live ranges to spill less is a milestone-8 improvement; it changes the
   program (new copies) before allocation and keeps this proof.
-* **Coalescing.** By biased colouring: a copy's two sides, or an edge's
-  argument and parameter, get the same colour whenever neither has a
-  neighbour of that colour, and then destruction drops the copy. The
+* **Coalescing.** By biased colouring: a register takes the colour of the
+  first already-coloured copy-related register (a copy's other side, or
+  an edge's argument or parameter) whose colour none of its coloured
+  neighbours has, so with two legal preferences of different colours
+  the first wins; a copy whose sides end with one colour is then
+  dropped by destruction. The
   bias keeps the colouring proper, since it chooses only among colours
   no coloured neighbour has, but it can raise the number of colours:
   on the path `a–b–c–d` visited as `b, a, d, c`, plain greedy uses two
@@ -1268,7 +1272,7 @@ greedy colouring is merely a heuristic; correctness does not change.
 * **A1. Liveness is sound**: the solver's result is a post-fixpoint
   (section 7).
 * **A2. The colouring is proper**: for every interfering pair `v ≠ w`,
-  `σ v ≠ σ w` *(proved, PR 2: `Regalloc.colour_sep`)*. Greedy colouring keeps the invariant
+  `σ v ≠ σ w` *(proved, PR 2: `Mach.Regalloc.colour_sep`, at `Mx.lang` for x86-64)*. Greedy colouring keeps the invariant
   "the coloured registers are properly coloured", since each new register
   avoids its coloured neighbours, and the interference relation is
   symmetric; the bias only chooses among the colours that keep it.

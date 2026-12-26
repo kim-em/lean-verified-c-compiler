@@ -1994,20 +1994,30 @@ goldens stay unchanged, apart from moved modules.
   - **R5-ii.** The colouring, `Respects`, destruction's algorithm and
     its sequentialisation lemma, over `Mach.Lang`. As built: the
     allocator (`Backend/Mach/Regalloc.lean`), of which x86-64's
-    `Backend/X64/Regalloc.lean` is the instance at `Mx.lang`, its names
-    and statements unchanged (`Respects` restated over `Mx`'s syntax);
-    destruction (`Backend/Mach/Destruct.lean`), with an edge of any
-    terminator other than a jump split in place (`Lang.setEdges`) and
-    the split labels as far apart as the function's widest terminator
-    has edges, at least two; `Backend/X64/DestructLang.lean` proves
-    x86-64's `Destruct.func` equal to it at `Mx.lang` (`func_lang`),
-    so the output is unchanged; and the sequentialisation lemma over
-    register files of any value type (`Proof/Mach/Seq.lean`). Their
-    tests (`Backend/Mach/{Regalloc,Destruct}Tests.lean`) run over the
-    test-only language, with a three-way branch. What renaming and
-    destruction keep (x86-64's `Proof/Alloc/Keep.lean`,
-    `Proof/Destruct/{Shape,Keep}.lean`) is stated over `Mx.Ok`, the
-    semantics' well-formedness, and moves to R5-iv and R5-v.
+    `Backend/X64/Regalloc.lean` is the instance at `Mx.lang`; the
+    names other modules use keep their statements (`Respects` is
+    restated over `Mx`'s syntax, `unit` is x86-64's own), and the
+    helpers they are built from, such as `instrPairs` and
+    `colour_sep`, are `Mach.Regalloc`'s only. Destruction
+    (`Backend/Mach/Destruct.lean`) replaces the edge list of a
+    terminator other than a jump in place (`Lang.setEdges`): an edge
+    that needs moves goes to a split block of its own, and one whose
+    copies are all coalesced keeps its target. Block `l`'s split
+    labels are consecutive, from `base + w * l`, where `w` is the
+    number of edges of the function's widest terminator, at least
+    two. `Backend/X64/DestructLang.lean` proves x86-64's
+    `Destruct.func` equal to it at `Mx.lang` (`func_lang`), so the
+    output is unchanged. The sequentialisation lemma
+    (`Proof/Mach/Seq.lean`) is over register files of any value type.
+    Their tests (`Backend/Mach/{Regalloc,Destruct}Tests.lean`) run over
+    the test-only language, with one- and three-way branches. Proposed,
+    pending the coordinator's ruling: the facts that allocation and
+    destruction keep `Mx.Ok` and emission's checks (x86-64's
+    `Proof/Alloc/Keep.lean`, `Proof/Destruct/Keep.lean`) are stated
+    over the semantics' well-formedness and move to R5-iv and R5-v,
+    with the shape lemmas those proofs use
+    (`Proof/Destruct/Shape.lean`; some, such as the entry's, hold
+    unconditionally).
   - **R5-iii.** The shared semantics (`Mach.Step`: activations, frames,
     calls and returns, the environment, edges and the dynamic stack),
     over the per-language pieces and their rename lemmas, and

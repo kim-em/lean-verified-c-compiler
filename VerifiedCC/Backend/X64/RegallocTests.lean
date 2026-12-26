@@ -158,7 +158,7 @@ def storageOrderColours (f : Mx.Func) : Nat :=
   let sol := liveSol f
   let ix := f.index
   let bk : Mx.Blocks := fun l => ix[l]?
-  let g := Regalloc.funcIG f bk fun l => sol.get l
+  let g : Regalloc.IG := Regalloc.funcIG f bk fun l => sol.get l
   let c := Regalloc.colourAll g.adj (Regalloc.prefOf f bk) (f.vregs ++ Regalloc.adjKeys g.adj)
   (f.vregs.map fun v => c.getD v.id 0).eraseDups.length
 

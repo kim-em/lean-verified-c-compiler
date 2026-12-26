@@ -13,11 +13,15 @@ docs/design/SSA.md, section 4, over any machine language `L`
 
 1. **An edge of a terminator other than a jump leaves it when its
    copies are not all coalesced.** Such an edge, edge `j` of block `l`,
-   gets a new block (label `splitLabel w base l j`, above every label of
-   the function, `w` the function's widest terminator, at least two),
-   with no parameters, the edge's moves as its body and a jump to the
-   edge's target; the terminator's edges are replaced in place
-   (`Lang.setEdges`).
+   gets a new block (label `splitLabel w base l j = base + w * l + j`,
+   above every label of the function), with no parameters, the edge's
+   moves as its body and a jump to the edge's target. Block `l`'s split
+   labels are the range from `base + w * l`, of width `w`, the number of
+   edges of the function's widest terminator (at least two), so the
+   ranges of different blocks do not meet. The terminator's edge list is
+   replaced in place (`Lang.setEdges`): an edge that needs moves goes to
+   its block, and one whose copies are all coalesced keeps its target;
+   neither passes arguments.
 2. **Each edge's parallel copy is sequentialised** (`seq`, the standard
    algorithm of Rastello and Bouchez Tichadou, *Standard construction
    and destruction algorithms*): the copy `pᵢ := aᵢ` of the target's
@@ -32,9 +36,19 @@ docs/design/SSA.md, section 4, over any machine language `L`
    self-copies the coalescing left in the bodies (`Lang.copy` with equal
    sides) are dropped (`dropSelf`).
 
+The pass assumes a well-formed input, as the proofs will (x86-64's
+`Mx.Ok`): distinct block labels, distinct parameters in each block,
+edges with as many arguments as their targets have parameters. With a
+repeated parameter, for instance, the copies `p := q, p := p` keep only
+`p := q`, where an edge transfer that assigns in order ends with `p`'s
+own value.
+
 The block lookups and the scratch colour are computed once per function
 (`func`, over `Mach.index`); `funcAt` is the same pass over any lookup,
-which the proofs use with `Lang.block` (`func_eq`). x86-64's destruction
+which the proofs use with `Lang.block` (`func_eq`). Its caller supplies
+the lookup (the function's blocks), the scratch register (above every
+register), the width (at least every terminator's edge count) and the
+base (above every label). x86-64's destruction
 (`Backend/X64/Destruct.lean`) is this one at `Mx.lang`
 (`Destruct.func_lang`).
 -/
@@ -95,10 +109,12 @@ def scratch (f : L.Func) : L.Reg := L.ofId (((L.funcVregs f).map L.regId).foldr 
 def splitBase (f : L.Func) : Nat := ((L.blocks f).map (·.1)).foldr max 0 + 1
 
 /-- The number of edges of `f`'s widest terminator, at least two: the
-labels of the blocks on the edges of block `l` are `w` apart. -/
+width of each block's range of split labels, so the ranges of blocks
+`l` and `l + 1` start `w` apart. -/
 def splitWidth (f : L.Func) : Nat := ((L.blocks f).map fun lb => (L.edges (L.term lb.2)).length).foldr max 2
 
-/-- The label of the block on edge `j` (below `w`) of block `l`'s terminator. -/
+/-- The label of the block on edge `j` (below `w`) of block `l`'s
+terminator: consecutive edges of a block get consecutive labels. -/
 def splitLabel (w base l j : Nat) : Nat := base + w * l + j
 
 /-- The copies an edge into a block with parameters `ps` performs, without
@@ -115,14 +131,15 @@ def free (s : Std.HashSet Nat) (p : L.Reg × L.Reg) : Bool := !s.contains (L.reg
 
 /-- **Sequentialisation of a parallel copy** (pairs `(destination,
 source)`, the destinations distinct), with the scratch register `t`,
-which must be no destination (`Mach.Destruct.seq_spec`; `Destruct.func`
+which must be no destination (`VerifiedCC.Proof.Mach.seq_spec`; `Destruct.func`
 takes `scratch f`, above every register of `f`; with `a` as scratch, the
 swap `a ← b, b ← a` would leave `b`'s old value in both):
 a copy whose destination no pending copy reads is emitted; when there is
 none, the first pending copy `a ← b` is emitted after `t ← a`, and the
 pending copies that read `a` read `t`. Each step lowers the number of
-pending copies by one and is linear in it, so an edge of `n` copies
-takes time quadratic in `n`. -/
+pending copies by one and is linear in it (a hash set of the sources,
+expected constant-time membership, and register comparisons in constant
+time), so an edge of `n` copies takes time quadratic in `n`. -/
 def seq (t : L.Reg) (ps : List (L.Reg × L.Reg)) : List (L.Reg × L.Reg) :=
   -- The sources are collected once per step, before the search.
   let s := srcs ps

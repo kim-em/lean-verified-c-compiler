@@ -12,8 +12,9 @@ import VerifiedCC.Backend.Mach.Destruct
 `Mach.Destruct.func` at `Mx.lang` (`Backend/Mach/Destruct.lean`) give the
 same function (`func_lang`): the same blocks, labels, moves and
 positions. A self-move is a 64-bit copy with equal sides (`isSelf_lang`),
-and every terminator of `Mx` has at most two edges, so the labels of the
-blocks on the edges are two apart (`splitWidth_lang`).
+and every terminator of `Mx` has at most two edges, so each block's
+range of split labels is two wide, as x86-64's `splitLabel base l j =
+base + 2 * l + j` (`splitWidth_lang`).
 -/
 
 namespace VerifiedCC.Backend.X64.Destruct

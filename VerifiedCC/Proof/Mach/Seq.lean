@@ -33,7 +33,9 @@ namespace VerifiedCC.Proof.Mach
 
 open VerifiedCC.Backend.Mach VerifiedCC.Backend.Mach.Destruct
 
-variable {L : Lang} {V : Type}
+universe u
+
+variable {L : Lang} {V : Sort u}
 
 /-- Register `d` of `ρ` set to `x`. -/
 def upd (ρ : L.Reg → V) (d : L.Reg) (x : V) : L.Reg → V := fun r => if r = d then x else ρ r

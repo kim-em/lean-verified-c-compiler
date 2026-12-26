@@ -12,16 +12,19 @@ Over the test language `Toy` of `LiveTests`, whose copies are the
 one-source operations `d := op(s)`: these check what the colouring is
 for a language other than `Mx` (x86-64's are `X64/RegallocTests.lean`).
 
-* a copy's two sides share a colour (`copy1`), unless the copy's target
-  is written again while the source is live (`copyRedef`); a
+* a copy's two sides share a colour, the source live after the copy
+  and the free colour a different one (`copy1`), unless the copy's
+  target is written again while the source is live (`copyRedef`); a
   two-source operation is no copy (`twoSrc`);
-* registers live together differ (`both`), and registers whose lives do
-  not overlap share one (`chain`);
+* two independently defined registers live together differ (`both`), and
+  registers whose lives do not overlap share one (`chain`);
 * a function's parameters, used or not, differ (`twoParams`), as do a
-  block's parameters and what is live into the block (`blockParams`),
-  and an edge's argument shares its parameter's colour (`blockParams`);
-* a register live across a multiway branch to a third successor differs
-  from one defined in each successor (`third`);
+  block's parameters and what is live into the block (`blockParams`);
+  an edge's argument shares its parameter's colour, the free colour a
+  different one (`edgePref`);
+* a register live out of a multiway branch only through its third
+  successor differs from a register the branch's block defines after it
+  (`third`);
 * the allocator is the renaming by the colouring (`func_eq`), which
   separates every pair `respects` needs.
 -/
@@ -38,9 +41,14 @@ def one (body : List I) (t : T) (ps : List R := []) : F where
   params := ps
   entry := 0
 
-/-- `r1 := ; r2 := op(r1); ret r2`. -/
-def copy1 : F := one [.op (r 1) [], .op (r 2) [r 1]] (.ret (some (r 2)))
-#guard col copy1 1 == col copy1 2
+/-- `r10 := ; r1 := ; st r10; r2 := op(r1); st r1 r2`: `r10` takes
+colour 0, so `r1` takes 1; `r2`, whose only neighbour would be `r1`,
+could take 0, but prefers `r1`'s colour, and `r1`, live after the copy,
+is its source, which does not interfere. -/
+def copy1 : F := one [.op (r 10) [], .op (r 1) [], .st [r 10], .op (r 2) [r 1], .st [r 1, r 2]] (.ret none)
+#guard col copy1 10 == 0
+#guard col copy1 1 == 1
+#guard col copy1 2 == 1
 
 /-- `r1 := ; r2 := op(r1); r2 := ; st r1 r2`: `r2` is written again while
 `r1` is live. -/
@@ -76,7 +84,18 @@ def blockParams : F where
 #guard col blockParams 2 != col blockParams 3
 #guard col blockParams 2 != col blockParams 4
 #guard col blockParams 3 != col blockParams 4
-#guard col blockParams 1 == col blockParams 2
+
+/-- `b0: r10 := ; r1 := ; st r10; goto b1(r1)`, `b1(r2): ret r2`: `r1`
+takes colour 1 (`r10` is live at its definition), and `r2`, for which
+colour 0 is free, prefers its argument's. -/
+def edgePref : F where
+  blocks := [
+    (0, ⟨[], [.op (r 10) [], .op (r 1) [], .st [r 10]], .goto ⟨1, [r 1]⟩⟩),
+    (1, ⟨[r 2], [], .ret (some (r 2))⟩)]
+  params := []
+  entry := 0
+#guard col edgePref 1 == 1
+#guard col edgePref 2 == 1
 
 /-- `b0: r1 := ; r2 := ; sw r2 → b1 | b1 | b2`, `b1: ret none`,
 `b2: r3 := ; st r1 r3; ret none`: `r1` is live only through the third
@@ -88,14 +107,16 @@ def third : F where
     (2, ⟨[], [.op (r 3) [], .st [r 1, r 3]], .ret none⟩)]
   params := []
   entry := 0
-#guard col third 1 != col third 3
+-- Predecessor liveness: `r1`, live out of block 0 only through the
+-- third successor, is live at `r2`'s definition.
 #guard col third 1 != col third 2
+-- Local: block 2 reads `r1` after defining `r3`.
+#guard col third 1 != col third 3
 
 -- The allocator renames by the colouring: `copy1`'s copy becomes a
 -- self-copy.
-#guard match (Regalloc.func (L := Toy) copy1).blocks with
-  | [(_, ⟨[], [.op a [], .op b [c]], .ret (some d)⟩)] => a == c && b == c && d == b
-  | _ => false
+#guard (Regalloc.func (L := Toy) copy1).blocks.map (·.2.body) ==
+  [[.op (r 0) [], .op (r 1) [], .st [r 0], .op (r 1) [r 1], .st [r 1, r 1]]]
 
 example (f : F) : Regalloc.func (L := Toy) f = Toy.fRename (Regalloc.colour (L := Toy) f) f :=
   Regalloc.func_eq (L := Toy) f

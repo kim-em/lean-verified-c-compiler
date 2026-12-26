@@ -10,24 +10,30 @@ import VerifiedCC.Backend.Mach.Regalloc
 
 docs/design/SSA.md, section 5: the machine-language allocator
 (`Backend/Mach/Regalloc.lean`, docs/design/AARCH64.md, R5-ii) at `Mx`
-(`Mx.lang`), whose copies are the 64-bit register moves
-`mov .b64 d (.reg s)`. Each name here is the machine-language one at
-`Mx.lang`, with the statement it had over `Mx`'s own syntax.
+(`Mx.lang`), whose copies (`Lang.copy`) are the 64-bit register moves
+`mov .b64 d (.reg s)`.
 
-Coalescing makes a copy a move of a register to itself, eligible for
-removal; this pass removes none (emission still performs it, through the
-edge buffer for an edge), and destruction drops them.
+The names other modules use keep their statements: `IG`, `funcIG`,
+`colourAll`, `prefOf`, `adjKeys`, `domOrder`, `colouring`, `colour`,
+`func`, `func_eq`, `unit`, `Respects` and `respects`. `Respects` is
+restated over `Mx`'s own syntax (`b.term`, `i.copy`) and `respects`
+proved from the machine-language one; `unit` is x86-64's own. The
+helpers and lemmas the allocator is built from (`instrPairs`, `nbrs`,
+`colour_sep` and the rest) are `Mach.Regalloc`'s only.
 
-The pass runs in `compileUnit`, between selection and emission
-(`Backend.x64.emit`), which then places the colours with `place`
-(`Backend/X64/Place.lean`: the heaviest in the callee-saved registers,
-the rest in spill slots), an injective assignment (`place_valid`).
-`Main.Chain.refines` composes `Alloc.correct` between emission's and
-selection's correctness, and the emission-side lemmas are stated for the
-allocated units (`Proof/Alloc/Keep.lean`: allocation keeps `Mx.Ok`,
-emission's checks and the units' symbols). `Proof/Alloc/` proves that
-the renaming by a colouring with `Respects` refines the input
-(`Alloc.correct`).
+The pass runs in `prepare` (`Backend/X64/Prepare.lean`), inside the
+back end's emission (`Backend.x64.emit`), followed by destruction, which
+removes the self-moves coalescing leaves; emission then places the
+colours with `place` (`Backend/X64/Place.lean`: the heaviest in the
+callee-saved registers, the rest in spill slots), an injective
+assignment (`place_valid`). Emitting allocated code directly, without
+destruction, would perform those self-moves, through the edge buffer
+for an edge. `Main.Chain.refines` composes `Alloc.correct` between
+emission's and selection's correctness, and the emission-side lemmas are
+stated for the allocated units (`Proof/Alloc/Keep.lean`: allocation
+keeps `Mx.Ok`, emission's checks and the units' symbols).
+`Proof/Alloc/` proves that the renaming by a colouring with `Respects`
+refines the input (`Alloc.correct`).
 -/
 
 namespace VerifiedCC.Backend.X64.Regalloc
@@ -36,9 +42,12 @@ open VerifiedCC.IR VerifiedCC.Backend.X64.Mx
 
 theorem VReg.eq_of_id {a b : VReg} (h : a.id = b.id) : a = b := Mach.Regalloc.regEq (L := lang) h
 
+/-- An interference graph over `Mx`'s registers (`Mach.Regalloc.IG`). -/
+abbrev IG : Type := Mach.Regalloc.IG lang
+
 /-- The function's interference graph, its blocks looked up by `bk`
 (`Mach.Regalloc.funcIG`). -/
-abbrev funcIG (f : Func) (bk : Mx.Blocks) (L : IR.Label → List VReg) : Mach.Regalloc.IG lang :=
+abbrev funcIG (f : Func) (bk : Mx.Blocks) (L : IR.Label → List VReg) : IG :=
   Mach.Regalloc.funcIG (L := lang) f bk L
 
 /-- Greedy colouring in `order` (`Mach.Regalloc.colourAll`). -/
