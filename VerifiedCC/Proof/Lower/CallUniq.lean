@@ -259,6 +259,11 @@ theorem MRAt.good {fl : Bool} : ∀ {k n code r n'}, MRAt X G ρ m fl k n code r
   | _, _, _, _, _, .armwOldArm .. | _, _, _, _, _, .armwNewArm .. =>
     ⟨good_two quiet_loc.good quiet_val.good (.inl quiet_loc), fun hc => by simp at hc⟩
   | _, _, _, _, _, .valSets .. => ⟨quiet_val.good, fun _ => quiet_val⟩
+  | _, _, _, _, _, .bfload h _ | _, _, _, _, _, .bfincDec h .. =>
+    ⟨good_one (good_one (MLAt.good h).1), fun hc => by simp at hc⟩
+  | _, _, _, _, _, .bfassign hl _ hr hs | _, _, _, _, _, .bfcompound hl _ hr hs .. =>
+    ⟨good_two (good_one (MLAt.good hl).1) (MRAt.good hr).1
+      ((seq2_quiet hs (MLAt.good hl).2).imp (quiet_one (fun _ _ _ _ h => by cases h)) id), fun hc => by simp at hc⟩
   | _, _, _, _, _, .vlaSizeof h => ⟨good_one (MRAt.good h).1, fun hc => quiet_one (fun _ _ _ _ h => by cases h) ((MRAt.good h).2 hc)⟩
   | _, _, _, _, _, .vmPtrAdd ha hb hs _ | _, _, _, _, _, .vmPtrDiff ha hb hs _ _ =>
     ⟨good_two (MRAt.good ha).1 (MRAt.good hb).1 (seq2_quiet hs (MRAt.good ha).2), fun hc => by simp at hc⟩

@@ -737,6 +737,25 @@ theorem tr_op {am bf : Bool} {fl vl vo : Bool} {Y : Typed.Ctx} {n ty kids} (h : 
   cases h with
   | op h₁ h₂ => exact ⟨h₁, h₂⟩
 
+/-- A bit-field designator has no typing at `bf := false`
+(docs/design/BITFIELDS.md, BF-4b-ii): not a value, no `Typed.lvalue`
+(`typed_lvalue_bf`), no callee. -/
+theorem not_srcT_bitField {am : Bool} {fl vl vo : Bool} {Y : Typed.Ctx} {x c i bty c₀ l₀} :
+    ¬ SrcTAt Y ⟨fl, vo, vl, am⟩ (.mk (.bitField x c i) bty c₀ l₀) := by
+  rintro (h | h | h | h | ⟨⟨⟩, -⟩)
+  · cases fl <;> cases vl <;> simp [Typed.expr, Typed.node', Typed.fltNode, Typed.nodeF] at h
+  · simp [typed_lvalue_bf (by simp [isBfDesig] : isBfDesig (.mk (.bitField x c i) bty c₀ l₀) = true)] at h
+  · simp [Typed.callee] at h
+  · obtain ⟨_, _, _, _, _, _, _, _, he, -⟩ := h; cases he
+
+/-- So the match of a bit-field access, whose first operand is its
+bit-field designator unfolded (`MRAt.bfload` ..), has no typing at
+`bf := false`. -/
+theorem not_tr_bfKid {am : Bool} {fl vl vo : Bool} {Y : Typed.Ctx} {nd ty x c i bty ks rest}
+    (h : TRAt Y ⟨fl, vo, vl, am⟩ (.op nd ty (.op (.bitField x c i) bty ks :: rest))) : False := by
+  obtain ⟨⟨_, _, h⟩, -⟩ := tr_op ((tr_op h).2 _ (List.Mem.head _))
+  exact not_srcT_bitField h
+
 theorem tr_seqd {am bf : Bool} {fl vl vo : Bool} {Y : Typed.Ctx} {n ty fp r} (h : TRAt Y ⟨fl, vo, vl, am⟩ (.seqd n ty fp r) bf) : TRAt Y ⟨fl, vo, vl, am⟩ r bf := by
   cases h with
   | seqd _ h => exact h
@@ -1176,6 +1195,8 @@ private theorem MRAt.catchUp₀ (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums
   | _, _, _, _, _, _, .callVal .., hc, _, _ | _, _, _, _, _, _, .ovfTail .., hc, _, _
   | _, _, _, _, _, _, .armwOldArm .., hc, _, _ | _, _, _, _, _, _, .armwNewArm .., hc, _, _ => by simp at hc
   | _, _, _, _, _, _, .valSets hs .., hc, _, _ => by subst hc; cases hs
+  | _, _, _, _, _, _, .bfload .., hc, _, _ | _, _, _, _, _, _, .bfassign .., hc, _, _
+  | _, _, _, _, _, _, .bfcompound .., hc, _, _ | _, _, _, _, _, _, .bfincDec .., hc, _, _ => by simp at hc
   | _, _, _, _, _, _, .memcpy .., hc, _, _ => by simp at hc
   | _, _, _, _, _, _, .vaStart .., hc, _, _ | _, _, _, _, _, _, .vaEnd .., hc, _, _
   | _, _, _, _, _, _, .vaCopy .., hc, _, _

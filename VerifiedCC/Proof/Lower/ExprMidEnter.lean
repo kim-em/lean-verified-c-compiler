@@ -582,6 +582,8 @@ theorem own_enter {am : Bool} {fl : Bool} {vo : Bool} {h : C.RExpr} {n₀ c₀ r
   | ovf hc => cases hc <;> exact hcomb.elim
   | copy hc => cases hc <;> exact hcomb.elim
   | va hc => cases hc <;> exact hcomb.elim
+  -- The bit-field accesses have no typing at `bf := false` (BF-4b-iii's).
+  | bfcompound | bfincDec => exact (not_tr_bfKid ht).elim
   | _ => exact hcomb.elim
 
 end

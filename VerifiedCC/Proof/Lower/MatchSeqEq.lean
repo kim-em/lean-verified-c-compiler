@@ -218,6 +218,18 @@ theorem MRAt.seqEq {fl : Bool} : ∀ {e e' n code r n'}, MRAt X G ρ m fl e n co
     exact .vassign (MLAt.seqEq hl h₁) ht (MRAt.seqEq hr h₂) (h2.seqEq h₂) ha hv hk
   | _, _, _, _, _, _, .aload h ha ho, hs => by
     obtain ⟨_, rfl, h₁⟩ := seqEq_op1 hs; exact .aload (MLAt.seqEq h h₁) ha ho
+  | _, _, _, _, _, _, .bfload h ha, hs => by
+    obtain ⟨_, rfl, h₀⟩ := seqEq_op1 hs; obtain ⟨_, rfl, h₁⟩ := seqEq_op1 h₀; exact .bfload (MLAt.seqEq h h₁) ha
+  | _, _, _, _, _, _, .bfincDec h ha hs' hk, hs => by
+    obtain ⟨_, rfl, h₀⟩ := seqEq_op1 hs; obtain ⟨_, rfl, h₁⟩ := seqEq_op1 h₀; exact .bfincDec (MLAt.seqEq h h₁) ha hs' hk
+  | _, _, _, _, _, _, .bfassign hl ha hr h2, hs => by
+    obtain ⟨_, _, rfl, h₀, h₂⟩ := seqEq_op2 hs
+    obtain ⟨_, rfl, h₁⟩ := seqEq_op1 h₀
+    exact .bfassign (MLAt.seqEq hl h₁) ha (MRAt.seqEq hr h₂) (h2.seqEq h₂)
+  | _, _, _, _, _, _, .bfcompound hl ha hr h2 hc hk har, hs => by
+    obtain ⟨_, _, rfl, h₀, h₂⟩ := seqEq_op2 hs
+    obtain ⟨_, rfl, h₁⟩ := seqEq_op1 h₀
+    exact .bfcompound (MLAt.seqEq hl h₁) ha (MRAt.seqEq hr h₂) (h2.seqEq h₂) hc hk har
   | _, _, _, _, _, _, .astore hl ha ho hr h2, hs => by
     obtain ⟨_, _, rfl, h₁, h₂⟩ := seqEq_op2 hs
     exact .astore (MLAt.seqEq hl h₁) ha ho (MRAt.seqEq hr h₂) (h2.seqEq h₂)

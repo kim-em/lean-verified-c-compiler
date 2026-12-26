@@ -438,6 +438,10 @@ theorem OwnAt.toMR {fl : Bool} {k n c r n'} (h : OwnAt X G ρ m fl k n c r n') :
   | armwNewArm hA hop hct hb hwc hk hp hrp hn h₂ hev hre har =>
     exact .armwNewArm hA hop hct hb hwc hk hp hrp hn h₂ hev hre har
   | valSets hs hty hw hx hn => exact .valSets hs hty hw hx hn
+  | bfload hl hb => simpa using MRAt.bfload hl hb
+  | bfassign hl hb hr => simpa using MRAt.bfassign hl hb hr (.inl rfl)
+  | bfcompound hl hb hr h₂ hk har => simpa using MRAt.bfcompound hl hb hr (.inl rfl) h₂ hk har
+  | bfincDec hl hb h₂ hk => simpa using MRAt.bfincDec hl hb h₂ hk
 
 /-! ### Every `OwnAt` head but a combined redex, `__builtin_trap()`, a volatile access and an atomic operation -/
 
@@ -535,6 +539,8 @@ theorem own_headOK {am : Bool} {fl : Bool} {vo : Bool} {fl₀ : Bool} (hP : Step
   | aload | astore | axchg | armwOld | armwNew | afence | asfence | armwOldArm | armwNewArm =>
     exact (hna trivial).elim
   | valSets hs hty hw hx hn => exact head_valSets hs hty hw hx hn hc.symm
+  -- The bit-field accesses have no typing at `bf := false` (BF-4b-iii's).
+  | bfload | bfassign | bfcompound | bfincDec => exact (not_tr_bfKid ht).elim
 
 end
 
