@@ -26,7 +26,11 @@ with no escape), and M3-c-2b-ii-3 (`promote` meets the pass contract,
 `Pass.Correct`), and M3-c-3a (`promote` keeps x86-64's checks after the
 middle end, `X64Keeps`), and M3-c-3b (`promote` the schedule's first
 pass, at every level but `-O0`, with its searches by well-founded
-recursion; its measurement goes in docs/OPTIMISATIONS.md's M3 row); the rest
+recursion; its measurement goes in docs/OPTIMISATIONS.md's M3 row), and
+M3-d-1 (the selection of parameter slots, which the pass does not use
+yet), and M3-d-2a (the prologue's rewrite and the selection's refusals,
+with the invariant and the pass's facts over them; the pass does not
+admit parameters yet); the rest
 has not (section 8). It fixes
 where an optimisation can live in the pipeline, the contract every
 optional pass meets and how it joins the chain of refinements that
@@ -539,8 +543,9 @@ always allowed (an identity pass's case).
 
 The x86-64 obligation is `Opt.X64Keeps P` over `P.unit`
 (`Proof/Opt/X64.lean`; `P.x64` is section 2.3's, with the first
-validated pass), with `middleAt_x64` carrying `checkLinearised`'s checks
-from `middle lc` to `middleAt o lc`.
+validated pass), with `middleAt_x64` carrying `checkLinearised`'s checks,
+in their strict form (`ShapeExtraI`, which gives `ShapeExtra`, and
+`progExtra`), from `middle lc` to `middleAt o lc`.
 
 *As implemented (PR 1b-ii-a, 2026-12-19).* The chain of Theorem 2
 (`Main.Chain.refines'`) is stated over the units after the passes,
@@ -745,7 +750,7 @@ witness, those of `f'` once.
 `Opt.Pre`, and `correct` does not assume it: the refinement on `Cfg.lts`
 is target-independent. Each back end adds its own preservation
 obligation for its pass list, for x86-64 `Opt.X64Keeps P : ∀ g,
-ShapeExtra g → progExtra g → ShapeExtra (P.unit g) ∧ progExtra (P.unit g)`
+ShapeExtraI g → progExtra g → ShapeExtraI (P.unit g) ∧ progExtra (P.unit g)`
 as implemented (`Proof/Opt/X64.lean`), over the application `P.unit g`
 that the pipeline and `Pass.Some` use. The proposed interface of the
 first validated pass, an x86-64 application `P.x64 g` that the pipeline,
@@ -1021,8 +1026,10 @@ its outcomes: for a pass that proves
 the obligation of `P.unit g` itself (`X64Keeps`'s statement over
 `P.unit g`) its unit is `P.unit g`, with no runtime check, and `X64Keeps`
 follows; for a pass
-that needs one its unit is `P.unit g` if that keeps `ShapeExtra` and
-`progExtra`, and `g` (with its changed functions counted as fallbacks)
+that needs one its unit is `P.unit g` if that keeps `ShapeExtraI` (the
+strict form `X64Keeps` carries; a check of `ShapeExtra` alone would not
+establish it, since a discarded bitwise read-modify-write passes
+`ShapeExtra` but not `ShapeExtraI`) and `progExtra`, and `g` (with its changed functions counted as fallbacks)
 otherwise. `checkLinearised` still runs once after
 the last pass (F1). A residual shape check, where a
 certificate's type leaves one (F6), comes first and yields the
@@ -1210,15 +1217,20 @@ the only error a pass can propagate is F6's internal error for a residual
 certificate shape check, proved unreachable. `Main.compile_total`
 needs `Opt.run_pre`, `Opt.run_refs` and the x86-64 pass list's
 `Opt.X64Keeps`. `Pre` contains `Cfg.Ok` and `Opt.ProgCommon`, and
-`X64Keeps` carries `ShapeExtra` and `progExtra`: the facts the checks after the middle
-end and selection take, `refs` carries emission's reference-dependent
+`X64Keeps` carries `ShapeExtraI` (`ShapeExtra`'s strict per-instruction
+form, refusing every bitwise read-modify-write, which gives `ShapeExtra`:
+`ShapeExtraI.toShapeExtra`; replaced by proofs that the passes keep
+`Select.wonlyB` when totality admits atomic programs) and `progExtra`,
+for totality, which derives from them the `ShapeExtra` and `progExtra`
+that the checks after the middle end decide and selection takes; `refs` carries emission's reference-dependent
 facts, `Pre.prog` (`Opt.ProgCommon`: the calls' and returns' typing,
 `Bridge.CallTyped` and `Bridge.RetTyped`, and the slots' positive
 sizes) its typing facts, and placeability is re-derived for the output (section 2.1). PR 1 also
 re-proves `TotalStatement`'s linked part (`Main.Links`, today through
 `mOf`, which selected with `Rules.opt` before PR 1a and since selects
 with `selectFor o`) for the objects emitted with each unit's actual options, and every later stage change carries it. A pass that cannot keep `Pre` for some
-input falls back to that input, and `ShapeExtra` is kept by proof or by
+input falls back to that input, and `ShapeExtraI` (which gives
+`ShapeExtra`) is kept by proof or by
 the x86-64 application's check (section 2.3), so both are always provable. `docs/COMPLETENESS.md` gains no
 row, unless a pass's PR adds the internal-error result of F6, with its
 row and its unreachability proof.
@@ -1868,7 +1880,7 @@ M2's SSA premise and `keepsSsa` obligation (section 2.3).
   The only premise on the pass's choice is `hEn`: every selected input
   function found by `Cfg.funcIn` is in SSA form of its non-floating
   temporaries (`SsaIntF`), which `Pass.Some`'s `needsSsa` premise gives.
-  Every step has a tracking given only the records' number
+  Every step has a tracking given the records' number and `hEn`
   (`trk_total`), and every execution from a state with `Promote.Inv`,
   `Prune.Inv` and `LO`, under `SymBelow` (`hS`) and `hEn`, has a
   `TrkStar` (`trkStar_of_star`), so the invariant is not vacuous; but
@@ -1953,7 +1965,7 @@ M2's SSA premise and `keepsSsa` obligation (section 2.3).
   obligation: the raw rewrite adds only `set`s, which the back end's
   instruction checks accept, keeps the block parameters, terminators and
   header, and names only slots the input's blocks name; SSA construction
-  of one function keeps the per-function facts of `ShapeExtra` and
+  of one function keeps the per-function facts of `ShapeExtraI` and
   `progExtra` (`Ssa.ssa_shapeExtra` and `ssa_progExtra` on a unit of
   that function alone), though it may add block parameters and an entry
   block. M3-c-3b registers `promote` in the schedule, first
@@ -2004,6 +2016,124 @@ M2's SSA premise and `keepsSsa` obligation (section 2.3).
   emitter's slot-access shape must update it. The rewrite keeps the position
   table in step (`rwPosWith`: an added `set` takes its write's
   position).
+  M3-d (parameter slots; the ruling of 2026-12-25, option (a)): a
+  parameter's slot is promoted as M3-c promotes a local, with one
+  added load (the prologue): the rewrite puts it first in the entry
+  block's body, a plain load of the slot at the candidate's type, at the
+  slot's declared alignment, into the candidate's temporary (`promT`),
+  with no position (code no source construct gives, `IR/Pos.lean`), and
+  the selection makes no parameter candidate when the entry block has a
+  predecessor (lowering gives it none), so the prologue runs once, at
+  the activation's start, and the entry's state is the selection's
+  seed (`entrySt`), nor of a slot no instruction or terminator of the
+  function references (`funcRefs`), so the prologue's load adds no
+  reference to the function's (the pass's contract); the flow takes the binding as a write of the slot
+  made before the entry, and every write is kept, as in M3-c. The prologue's load
+  is one the source does not make, so it must be effect-free and must
+  not fail wherever the source runs, and its value must be what every
+  later source load of the slot reads until a write. Pointer parameters
+  are left out of M3-d-1 and M3-d-2. Every candidate's accesses are at
+  its access type, and a parameter candidate's is its binding's IR
+  type, an integer type, so every access is at the binding's chunk; a C
+  `_Bool` lowers to the IR type `.int .b8 false`, which decodes as any
+  integer of that width, and the C intake refuses definitions with
+  `_Bool` parameters. For an integer or enumeration parameter the proof
+  sketch is:
+  1. The slot's bytes at entry are `encode (chunkOf t) v` for the
+     argument `v` (`BindParams`, through `Mem.Initialise`; with the
+     parameters' slots distinct, `Cfg.FuncOk`'s `paramsNodup`, the
+     first binding of the slot is its only one), and `v` is `.int`.
+     Every entry into a function of a `Cfg` program is one of two
+     steps: an internal call (`CallStep.internal`), which refuses an
+     indeterminate argument (`¬ v.Indet`), and a call from the
+     environment (`Step.callIn`: a callback, and the open program's
+     first call, into `main`), which converts each argument by
+     `OfAbi`, whose cases give no indeterminate value (the closed C
+     semantics' own start, `CStep.boot`, gives `main` an integer
+     `argc` and a pointer `argv`; there is no thread start in `Cfg`).
+     The named arguments bound are those after the hidden result
+     pointer (`slotArgs`); for a variadic function `VaEntry` puts the
+     rest in two fresh blocks after the binding, leaving the
+     parameters' slots as they are. At an integer chunk `encode`
+     accepts an integer, `.undef` and a `.mixed` value of the chunk's
+     size (whose bytes may be pointer fragments); the arguments'
+     determinacy rules out the last two, so the bytes are an integer's,
+     with no fragment and no `.undef`.
+  2. On such bytes the load is effect-free: `Mem.commit` changes only
+     an ambiguous pointer (the slot's address is `.blk`), and
+     `Decode`'s `int` case runs `ExposeFrags`, which on bytes with no
+     fragment is the identity (`ExposeFrags.other` throughout), with
+     `intBytes` defined, so the memory after the load is the memory
+     before and the value is `.int (intOfBytes s ints)`, a function of
+     the bytes. A `char` load (`Mem.LoadV`) has no pick on them, as no
+     byte is `.undef` (`param_load`, `param_loadV`).
+  3. The load has a step: the slot's expression evaluates to its
+     instance in the activation's slot map that `BindParams` built, live
+     from the binding until the activation returns (no `alloc` or
+     `free` of the body names a parameter candidate's slot; the
+     selection refuses one that does); the access is of the slot's
+     full size at a positive alignment dividing the declaration's
+     (M3-b's access rule, at the binding's chunk), and its `LoadOk`
+     (`NoVolHit` for a `plain` or `char` load) holds, the slot's type
+     not being volatile.
+  4. Until a write of the slot, its bytes are unchanged, so every
+     source load of it reads the prologue's value by 2; after a write,
+     M3-c's claims and flow apply unchanged. That the bytes stay
+     unchanged is M3-c's startup, ownership and privacy invariant,
+     applied to the parameter's slot, and its occurrence rule, which
+     the selection states for parameters explicitly: a parameter whose
+     slot has a surviving IR occurrence other than a candidate's load,
+     store or initialisation (its address passed out, stored or
+     compared, say) is not a candidate (tested: the selection makes no
+     candidate of an `int` parameter whose address is passed to a
+     call).
+  The added load needs no new `Opt.Start` field and no premise: its
+  facts come from `BindParams` and the two entry steps, and the later
+  loads' from M3-c's invariant. If a later entry path admits an
+  indeterminate integer argument, the parameter falls back to option
+  (b): before the prologue's load is admitted, a fact derived from
+  `BindParams` and the value classes must establish the binding's
+  determinacy, or the candidate is excluded (a `char` load of `.undef`
+  bytes picks, changing the memory); option (c), an escape in the raw
+  program's link, is not taken.
+  The parts: M3-d-1 (`Compile/Opt/PromoteSel.lean`'s `parOk`, `entrySt`
+  and the flag `pm` of `selOk`, `select` and `selection`, off in the
+  pass; `Proof/Opt/PromoteSel.lean`'s `cand_specP`, `proj_entrySt` and
+  `flow_specP`, with `cand_spec` and `flow_spec` their forms without
+  parameters, `cand_par_false`; `Proof/Opt/PromoteParam.lean`'s value
+  facts of points 1 and 2) is the selection: a parameter candidate
+  (`Cand.par`) has its bits set at the entry, so each of its loads where
+  the checked state still has `set` and `det` is replaceable; M3-d-2 is
+  the prologue's rewrite, the selection's refusal of parameter
+  candidates when the entry block has a predecessor, and the proof of
+  points 1 to 4 with the simulation. The pass's selection takes `pm`
+  from a constant, `parPm`, false until M3-d-3. The invariant, the
+  structural fields of `Pass.Correct` and x86-64's checks
+  (`Proof/Opt/PromoteX64.lean`) are proved without unfolding it, so
+  they hold for both values, and after M3-d-2b the simulation and the
+  refinement field too. M3-d-2 is in two parts:
+  M3-d-2a is the rewrite, the selection's refusals, the invariant and
+  the pass's contract, with the simulation still taking `parPm`'s value
+  from one transitional lemma (`Proof/Opt/PromoteMatch.lean`'s
+  `parPm_eq`), so no prologue is emitted; M3-d-2b is the chain
+  simulation below, which removes that lemma. A kernel check
+  (`tests/lean/ParPmTests.lean`) replays the constants depending on
+  `parPm` (a syntactic dependency closure; unsafe and partial ones are
+  not replayed) with `parPm` an axiom and `parPm_eq` the only fact about
+  it, and checks that named facts of the invariant, of the contract's
+  structural fields and of x86-64's checks do not depend on `parPm_eq`. In
+  the simulation, the raw steps of an internal call or of a call-in from
+  the environment (a callback, or the top-level entry from an empty
+  stack, whose event is the call-in's step) into a function running the
+  rewrite are the call's step and then the callee's prologue, silent steps each with one outcome (the one-step
+  lookahead of a certified write generalised to a chain of them), and
+  the tracking gives the callee's candidate temporaries the prologue's
+  values; the invariant's privacy, instance and ownership facts gain
+  the binding's case (a fresh block, initialised with a value that
+  cannot refer to it). M3-d-3 sets `parPm`, deletes the kernel check
+  (whose purpose ends there), adds the end-to-end test, and is
+  measured; the pass's test of a change (fewer ordinary loads)
+  counts the prologue's, so M3-d-3 also revisits it.
 * **M4**: operand stability for substitution; no slot address or
   floating temporary substituted.
 * **M5**: the executable-edge closure and per-edge values; witnesses

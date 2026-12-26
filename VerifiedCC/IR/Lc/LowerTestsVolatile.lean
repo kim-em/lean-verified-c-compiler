@@ -328,9 +328,11 @@ def volAgg : List String := ["internal: a volatile structure or union assignment
 -- Structure-or-union wording of the other aggregate refusals.
 #guard accBoth "union U { int a; unsigned b; }; void f(int c, volatile union U *p, union U *q, union U *r) { *p = c ? *q : *r; }" =
   ["internal: a structure or union assignment from a value that is not an lvalue"]
--- Bit-fields are outside the lowering, volatile or not.
+-- A volatile bit-field is outside the lowering (`Lower.bfAcc`: the C
+-- rules ask a non-volatile field; BF-4a lowers the supported accesses
+-- through non-volatile designators of non-volatile objects).
 #guard accBoth "struct b { volatile unsigned x : 3; }; int f(struct b *p) { return p->x; }" =
-  ["internal: an lvalue outside the lowering's scope"]
+  ["internal: a bit-field access outside the lowering's scope"]
 
 /-! ### Through the source predicates (`lower`): a volatile read through a
 pointer to volatile lowers (#1190 (a)), as its plain twin does; a volatile
@@ -874,9 +876,11 @@ as the fixtures below show. A non-volatile scalar subobject's
 initialiser is `init` as before. The
 object's slot keeps its declared type, `volatile` included
 (`SlotDecl.type`), which is what makes a plain access to it undefined in
-Lc (`NoVolHit`). The intake still refuses these objects
-(`Slice.checkLocal`, until the third flip of `vol`), so they are lowered
-here without the source predicates (`Lower.unit`). -/
+Lc (`NoVolHit`). They are lowered here without the source predicates
+(`Lower.unit`): the intake admits some of them since the third volatile
+flip (`Slice.checkLocal`, `Slice.compInitStep`: integer scalars other
+than `_Bool` and fixed arrays of them, initialised by stores), not the
+others. -/
 
 /-- Of a type: `volatile` on no array type at any depth (`noArrVol`), and
 the innermost element's own qualifier (`leafVol`). -/
@@ -1218,6 +1222,28 @@ def slotAccsOf (fl : Bool) (src : String) : Option (List String) :=
      "vload.char@0"],
    some ["load.entry@0", "vstore@0", "vload.char@0", "vstore@0", "vload.char@0", "vstore@0", "vload.char@0", "vstore@0",
      "vload.char@0"]]
+-- #1679: a K&R definition's volatile parameter, received as the
+-- unqualified `int` and unused in the body, is initialised at entry as a
+-- prototyped one is: the prologue's `entry` load and its `vstore`, the
+-- only memory instructions, and the same lowered body, which passes the
+-- Lc check (`accOf` gives the body only then).
+#guard [false, true].map (slotAccsOf · "void f(x) volatile int x; { }") =
+  [some ["load.entry@0", "vstore@0"], some ["load.entry@0", "vstore@0"]]
+#guard [false, true].map (accOf "void f(x) volatile int x; { }" ·) = [false, true].map (accOf "void f(volatile int x) { }" ·)
+#guard [false, true].map (fun fl => (accOf "void f(x) volatile int x; { }" fl).take 3) = List.replicate 2
+  ["scope []", "t0 := load i32 @&slot0 al4 entry", "vstore i32 @&slot0 t0 al4"]
+#guard [false, true].map (entryReadsOf · "int f(a, x) int a; volatile long x; { return a; }") = [some (true, 1), some (true, 1)]
+-- Its whole body: the 64-bit entry load and `vstore` are of `x`'s slot
+-- (1), and the body's `return a` an ordinary load of `a`'s (0).
+#guard [false, true].map (accOf "int f(a, x) int a; volatile long x; { return a; }" ·) = List.replicate 2
+  ["scope []", "t0 := load i64 @&slot1 al8 entry", "vstore i64 @&slot1 t0 al8", "scope []",
+   "t1 := load i32 @&slot0 al4 char", "ret t1", "end", "end"]
+-- These K&R definitions are in the slice (since #1679) at both flags, so
+-- the guards above are of admitted programs.
+#guard ["void f(x) volatile int x; { }", "int f(a, x) int a; volatile long x; { return a; }"].all fun src =>
+  [false, true].all fun fl => match parse src with
+    | .ok p => (Frontend.Slice.checkAt fl p).isEmpty
+    | .error _ => false
 -- The scan rejects an ordinary `entry` load whose operand is not a
 -- literal slot address (here a temporary) ...
 #guard entryReads (.instr (.load (t := .int .b32 true) ⟨2⟩ (.temp ⟨1⟩) 4 .entry)) = (false, 1)

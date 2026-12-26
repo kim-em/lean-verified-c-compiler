@@ -280,7 +280,9 @@ def linkL0 (cs : List Component) (envRet : Label) : Linked :=
     symbols := wins.map (·.2)
     vols := (cs.filter (!·.foreign)).flatMap Component.ownVols
     relro := []
-    profile := .exe }
+    profile := .exe
+    got := gotKept cs
+    fixedLoad := cs.any (·.fixedLoad) }
 
 /-- The linked program a successful `link` returns: its `let`-bound `L`
 (`linkL0`, with no ranges) with the kept RELRO ranges filled in. -/
@@ -333,13 +335,41 @@ theorem ownVols_rebase (c : Component) : (c.rebase β).ownVols = c.ownVols := by
   simp only [Component.ownVols, Component.instrLabels, comp_pieces, comp_defs, List.flatMap_map, piece_dirs]
   rfl
 
+theorem gotOf_rebase (cs : List Component) : gotOf (cs.map (·.rebase β)) = (gotOf cs).map (rebaseSlot β) := by
+  simp [gotOf, List.flatMap_map, List.map_flatMap]
+
+theorem rebaseSlot_fst (s : Label × Nat) : (rebaseSlot β s).1 = s.1 := rfl
+
+theorem rebaseSlot_snd (s : Label × Nat) : (rebaseSlot β s).2 = s.2 + β := rfl
+
+theorem shift_lt_shift (a b k : Nat) : (a + β < b + β + k) = (a < b + k) := propext (by omega)
+
+theorem shift_le_shift (a b k : Nat) : (a + β + k ≤ b + β) = (a + k ≤ b) := propext (by omega)
+
+theorem gotSlotBad_rebase (c : Component) (all : List (Label × Nat)) (ours : List Label) (n : Label) (a : Nat) :
+    (c.rebase β).gotSlotBad (all.map (rebaseSlot β)) ours n (a + β) = c.gotSlotBad all ours n a := by
+  simp only [Component.gotSlotBad, comp_foreign, comp_pieces, List.any_map, Function.comp_def, piece_kind,
+    piece_base, piece_hi, Nat.add_le_add_iff_right, shift_le_shift, List.filter_map, List.length_map, rebaseSlot,
+    shift_lt_shift]
+
+/-- **The kept GOT slots move with the bias**: the slots and the pieces
+they must lie in all move by `β`, so the same slots are kept, moved. -/
+theorem gotKept_rebase (cs : List Component) :
+    gotKept (cs.map (·.rebase β)) = (gotKept cs).map (rebaseSlot β) := by
+  simp only [gotKept, gotOf_rebase, List.isEmpty_map]
+  split
+  · rfl
+  simp only [List.flatMap_map, List.filter_map, comp_foreign, comp_defs, comp_labels,
+    comp_gotSlots, Function.comp_def, rebaseSlot_fst, rebaseSlot_snd, gotSlotBad_rebase, List.map_flatMap]
+
 theorem linkL0_rebase (cs : List Component) (envRet : Label) :
     linkL0 (cs.map (·.rebase β)) envRet = (linkL0 cs envRet).rebase β := by
   unfold linkL0
   simp only [winner_rebase, zipIdx_map, List.flatMap_map, comp_defs, comp_foreign,
     comp_pieces, List.map_map, Function.comp_def, erase_rebase, List.getElem?_map, Option.map_map,
     List.filter_map, ownVols_rebase]
-  simp only [map_rebase_comp, flatMap_map_out, sortBy_rebase]
+  simp only [map_rebase_comp, flatMap_map_out, sortBy_rebase, gotKept_rebase, List.any_map, Function.comp_def,
+    comp_fixedLoad]
   rfl
 
 theorem multiErrs_rebase (cs : List Component) : multiErrs (cs.map (·.rebase β)) = multiErrs cs := by
