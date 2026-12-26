@@ -7,7 +7,7 @@ import TrackerTheorems.VCG.AmbState
 /-!
 # Values and value conversions, real against view
 
-Related values (`VRel`) and redexes (`ERel`) taken apart; truth values
+Related values (`AVRel`) and redexes (`ERel`) taken apart; truth values
 (`truth_eq`) and alignment (`MRel.aligned_norm`) of related pointers;
 the value conversions of the fragment (`ConvOK`), real to view
 (`MRel.conv`) and view to real (`MRel.conv'`).
@@ -25,29 +25,29 @@ variable {K : KG} {M V : Mem}
 theorem nf_int (z : Int) : NoFragVal (.int z) :=
   NoFragVal.of_ne (by simp) (by simp) (by simp)
 
-theorem vrel_int_self (z : Int) : VRel K M (.int z) (.int z) := .inl ⟨rfl, nf_int z⟩
+theorem vrel_int_self (z : Int) : AVRel K M (.int z) (.int z) := .inl ⟨rfl, nf_int z⟩
 
-theorem vrel_int {a : Int} {vv : Val} (h : VRel K M (.int a) vv) : vv = .int a := by
+theorem vrel_int {a : Int} {vv : Val} (h : AVRel K M (.int a) vv) : vv = .int a := by
   rcases h with ⟨rfl, -⟩ | ⟨p, pv, e, -⟩
   · rfl
   · cases e
 
-theorem vrel_int' {a : Int} {v : Val} (h : VRel K M v (.int a)) : v = .int a := by
+theorem vrel_int' {a : Int} {v : Val} (h : AVRel K M v (.int a)) : v = .int a := by
   rcases h with ⟨rfl, -⟩ | ⟨p, pv, -, e, -⟩
   · rfl
   · cases e
 
-theorem vrel_ptr {p : Ptr} {vv : Val} (h : VRel K M (.ptr p) vv) : ∃ pv, vv = .ptr pv ∧ PRel K M p pv := by
+theorem vrel_ptr {p : Ptr} {vv : Val} (h : AVRel K M (.ptr p) vv) : ∃ pv, vv = .ptr pv ∧ PRel K M p pv := by
   rcases h with ⟨rfl, hn⟩ | ⟨q, qv, e, rfl, hq⟩
   · exact absurd rfl (hn.1 p)
   · cases e; exact ⟨_, rfl, hq⟩
 
-theorem vrel_ptr' {pv : Ptr} {v : Val} (h : VRel K M v (.ptr pv)) : ∃ p, v = .ptr p ∧ PRel K M p pv := by
+theorem vrel_ptr' {pv : Ptr} {v : Val} (h : AVRel K M v (.ptr pv)) : ∃ p, v = .ptr p ∧ PRel K M p pv := by
   rcases h with ⟨rfl, hn⟩ | ⟨q, qv, rfl, e, hq⟩
   · exact absurd rfl (hn.1 pv)
   · cases e; exact ⟨_, rfl, hq⟩
 
-theorem vrel_addr_self (a : BitVec 64) : VRel K M (.ptr (.addr a)) (.ptr (.addr a)) :=
+theorem vrel_addr_self (a : BitVec 64) : AVRel K M (.ptr (.addr a)) (.ptr (.addr a)) :=
   .inr ⟨_, _, rfl, rfl, .inl ⟨rfl, notK_addr a, pairOK_addr a⟩⟩
 
 theorem prel_addr {a : BitVec 64} {pv : Ptr} (h : PRel K M (.addr a) pv) : pv = .addr a := by
@@ -62,14 +62,14 @@ theorem prel_addr' {a : BitVec 64} {p : Ptr} (h : PRel K M p (.addr a)) : p = .a
   · cases e
 
 /-- A `nullptr_t` value is the view's. -/
-theorem vrel_null {x xv : Val} (hn : NullVal x) (h : VRel K M x xv) : xv = x := by
+theorem vrel_null {x xv : Val} (hn : NullVal x) (h : AVRel K M x xv) : xv = x := by
   unfold NullVal at hn
   split at hn
   · exact vrel_int h
   · obtain ⟨pv, rfl, hp⟩ := vrel_ptr h; rw [prel_addr hp]
   · exact hn.elim
 
-theorem vrel_null' {x xv : Val} (hn : NullVal xv) (h : VRel K M x xv) : x = xv := by
+theorem vrel_null' {x xv : Val} (hn : NullVal xv) (h : AVRel K M x xv) : x = xv := by
   unfold NullVal at hn
   split at hn
   · exact vrel_int' h
@@ -86,7 +86,7 @@ theorem truth_nonptr {v : Val} (hp : ∀ p, v ≠ .ptr p) (m m' : Mem) : truth m
   | _ => rfl
 
 /-- **The truth value, real to view**, given that the view's has one. -/
-theorem truth_sim (h : MRel K M V) {v vv : Val} (hv : VRel K M v vv) {t : Bool} (ht : truth M v = some t)
+theorem truth_sim (h : MRel K M V) {v vv : Val} (hv : AVRel K M v vv) {t : Bool} (ht : truth M v = some t)
     (hex : ∃ t', truth V vv = some t') : truth V vv = some t := by
   rcases hv with ⟨rfl, hn⟩ | ⟨p, pv, rfl, rfl, hp⟩
   · rw [truth_nonptr hn.1 V M]; exact ht
@@ -95,7 +95,7 @@ theorem truth_sim (h : MRel K M V) {v vv : Val} (hv : VRel K M v vv) {t : Bool} 
     rw [← h.ptrTruth_norm hp (by rw [ht']; simp)]; exact ht
 
 /-- **The truth value, view to real**. -/
-theorem truth_prog (h : MRel K M V) {v vv : Val} (hv : VRel K M v vv) {t : Bool} (ht : truth V vv = some t) :
+theorem truth_prog (h : MRel K M V) {v vv : Val} (hv : AVRel K M v vv) {t : Bool} (ht : truth V vv = some t) :
     truth M v = some t := by
   rcases hv with ⟨rfl, hn⟩ | ⟨p, pv, rfl, rfl, hp⟩
   · rw [truth_nonptr hn.1 M V]; exact ht
@@ -110,19 +110,19 @@ theorem ERel.done {e ev : RExpr} (h : ERel K M e ev) : ev.done = e.done := by
 /-- A value against the view's, as `ERel` relates them: related, or
 held bytes (`ERel.held`). -/
 theorem erel_val {v vv : Val} {fp fp' : Footprint} (h : ERel K M (.val v fp) (.val vv fp')) :
-    fp' = fp ∧ (VRel K M v vv ∨ ∃ bs bsv, v = .agg bs ∧ vv = .agg bsv ∧ HeldRel K M bs bsv) := by
+    fp' = fp ∧ (AVRel K M v vv ∨ ∃ bs bsv, v = .agg bs ∧ vv = .agg bsv ∧ HeldRel K M bs bsv) := by
   cases h with
   | val _ hv => exact ⟨rfl, .inl hv⟩
   | held _ hs => exact ⟨rfl, .inr ⟨_, _, rfl, rfl, hs⟩⟩
 
 theorem erel_val_vrel {v vv : Val} {fp fp' : Footprint} (h : ERel K M (.val v fp) (.val vv fp'))
-    (hna : ∀ bs, v ≠ .agg bs) : VRel K M v vv := by
+    (hna : ∀ bs, v ≠ .agg bs) : AVRel K M v vv := by
   rcases (erel_val h).2 with h | ⟨bs, -, rfl, -, -⟩
   · exact h
   · exact absurd rfl (hna bs)
 
 theorem erel_val_vrel' {v vv : Val} {fp fp' : Footprint} (h : ERel K M (.val v fp) (.val vv fp'))
-    (hna : ∀ bs, vv ≠ .agg bs) : VRel K M v vv := by
+    (hna : ∀ bs, vv ≠ .agg bs) : AVRel K M v vv := by
   rcases (erel_val h).2 with h | ⟨-, bsv, -, rfl, -⟩
   · exact h
   · exact absurd rfl (hna bsv)
@@ -256,7 +256,7 @@ theorem MRel.ptrTruth_eq (h : MRel K M V) {p pv : Ptr} (hp : PRel K M p pv) :
   · rw [e, hvn]; simp [Mem.ptrTruth, h.aliveB]
   · rw [hadj.aliveB₂] at e₂; cases e₂
 
-theorem truth_eq (h : MRel K M V) {v vv : Val} (hv : VRel K M v vv) : truth V vv = truth M v := by
+theorem truth_eq (h : MRel K M V) {v vv : Val} (hv : AVRel K M v vv) : truth V vv = truth M v := by
   rcases hv with ⟨rfl, hn⟩ | ⟨p, pv, rfl, rfl, hp⟩
   · exact truth_nonptr hn.1 V M
   · simp only [truth]; exact h.ptrTruth_eq hp
@@ -343,7 +343,7 @@ theorem conv_nonptr {T : Target} {P : Program} {m m' : Mem} {k : ConvKind} {s d 
 /-- The result of a conversion of the fragment of a value holding no
 pointer is related to itself. -/
 theorem conv_vself {T : Target} {P : Program} {m m' : Mem} {k : ConvKind} {s d : CType} {v v' : Val}
-    (hk : ConvOK k = true) (hv : NoFragVal v) (h : Conv T P m k s d v m' v') : VRel K M v' v' := by
+    (hk : ConvOK k = true) (hv : NoFragVal v) (h : Conv T P m k s d v m' v') : AVRel K M v' v' := by
   cases h with
   | int => exact vrel_int_self _
   | toBool => exact vrel_int_self _
@@ -372,8 +372,8 @@ theorem conv_vself {T : Target} {P : Program} {m m' : Mem} {k : ConvKind} {s d :
 
 /-- **A conversion of the fragment, real to view.** -/
 theorem MRel.conv (h : MRel K M V) {T : Target} {P : Program} {M' : Mem} {k : ConvKind} {s d : CType}
-    {v vv v' : Val} (hk : ConvOK k = true) (hv : VRel K M v vv) (hc : Conv T P M k s d v M' v') :
-    M' = M ∧ ∃ vv', Conv T P V k s d vv V vv' ∧ VRel K M v' vv' := by
+    {v vv v' : Val} (hk : ConvOK k = true) (hv : AVRel K M v vv) (hc : Conv T P M k s d v M' v') :
+    M' = M ∧ ∃ vv', Conv T P V k s d vv V vv' ∧ AVRel K M v' vv' := by
   rcases hv with ⟨rfl, hn⟩ | ⟨p, pv, rfl, rfl, hp⟩
   · obtain ⟨rfl, hc'⟩ := conv_nonptr hk hn.1 hc
     exact ⟨rfl, _, hc' V, conv_vself hk hn hc⟩
@@ -401,7 +401,7 @@ theorem MRel.conv (h : MRel K M V) {T : Target} {P : Program} {M' : Mem} {k : Co
 
 /-- **A conversion of the fragment, view to real.** -/
 theorem MRel.conv' (h : MRel K M V) {T : Target} {P : Program} {V' : Mem} {k : ConvKind} {s d : CType}
-    {v vv vv' : Val} (hk : ConvOK k = true) (hv : VRel K M v vv) (hc : Conv T P V k s d vv V' vv') :
+    {v vv vv' : Val} (hk : ConvOK k = true) (hv : AVRel K M v vv) (hc : Conv T P V k s d vv V' vv') :
     ∃ v', Conv T P M k s d v M v' := by
   rcases hv with ⟨rfl, hn⟩ | ⟨p, pv, rfl, rfl, hp⟩
   · exact ⟨_, (conv_nonptr hk hn.1 hc).2 M⟩

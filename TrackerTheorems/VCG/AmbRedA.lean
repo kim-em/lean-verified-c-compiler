@@ -30,31 +30,31 @@ theorem PRel.blk (K : KG) (M : Mem) (b o : Nat) (s : PtrSub) : PRel K M (.blk b 
   .inl ⟨rfl, notK_blk b o s, fun _ _ _ _ e => by cases e⟩
 
 /-- A related value that is a real pointer is a related pointer. -/
-theorem VRel.ptr_left {M : Mem} {p : Ptr} {vv : Val} (h : VRel K M (.ptr p) vv) :
+theorem AVRel.ptr_left {M : Mem} {p : Ptr} {vv : Val} (h : AVRel K M (.ptr p) vv) :
     ∃ pv, vv = .ptr pv ∧ PRel K M p pv := by
   rcases h with ⟨-, hn⟩ | ⟨p', pv, e, rfl, hp⟩
   · exact absurd rfl (hn.1 p)
   · cases e; exact ⟨pv, rfl, hp⟩
 
 /-- A related value that is a view pointer is a related pointer. -/
-theorem VRel.ptr_right {M : Mem} {v : Val} {pv : Ptr} (h : VRel K M v (.ptr pv)) :
+theorem AVRel.ptr_right {M : Mem} {v : Val} {pv : Ptr} (h : AVRel K M v (.ptr pv)) :
     ∃ p, v = .ptr p ∧ PRel K M p pv := by
   rcases h with ⟨rfl, hn⟩ | ⟨p, pv', rfl, e, hp⟩
   · exact absurd rfl (hn.1 pv)
   · cases e; exact ⟨p, rfl, hp⟩
 
 /-- A related value that is no pointer is the same. -/
-theorem VRel.eq_of_left {M : Mem} {v vv : Val} (h : VRel K M v vv) (hv : ∀ p, v ≠ .ptr p) : vv = v := by
+theorem AVRel.eq_of_left {M : Mem} {v vv : Val} (h : AVRel K M v vv) (hv : ∀ p, v ≠ .ptr p) : vv = v := by
   rcases h with ⟨rfl, -⟩ | ⟨p, pv, rfl, -, -⟩
   · rfl
   · exact absurd rfl (hv p)
 
-theorem VRel.eq_of_right {M : Mem} {v vv : Val} (h : VRel K M v vv) (hv : ∀ p, vv ≠ .ptr p) : v = vv := by
+theorem AVRel.eq_of_right {M : Mem} {v vv : Val} (h : AVRel K M v vv) (hv : ∀ p, vv ≠ .ptr p) : v = vv := by
   rcases h with ⟨rfl, -⟩ | ⟨p, pv, -, rfl, -⟩
   · rfl
   · exact absurd rfl (hv pv)
 
-theorem VRel.int (K : KG) (M : Mem) (z : Int) : VRel K M (.int z) (.int z) :=
+theorem AVRel.int (K : KG) (M : Mem) (z : Int) : AVRel K M (.int z) (.int z) :=
   .inl ⟨rfl, .of_ne (fun _ e => by cases e) (fun _ e => by cases e) (fun _ e => by cases e)⟩
 
 /-! ### Inversions of `ERel` -/
@@ -78,14 +78,14 @@ theorem ERel.loc_r {M : Mem} {pv fp r} (h : ERel K M r (.loc pv fp)) : ∃ p, r 
   | loc _ hp => exact ⟨_, rfl, hp⟩
 
 theorem ERel.val_l {M : Mem} {v fp rv} (h : ERel K M (.val v fp) rv) :
-    (∃ vv, rv = .val vv fp ∧ VRel K M v vv) ∨
+    (∃ vv, rv = .val vv fp ∧ AVRel K M v vv) ∨
       ∃ bs bsv, v = .agg bs ∧ rv = .val (.agg bsv) fp ∧ HeldRel K M bs bsv := by
   cases h with
   | val _ hv => exact .inl ⟨_, rfl, hv⟩
   | held _ hs => exact .inr ⟨_, _, rfl, rfl, hs⟩
 
 theorem ERel.val_r {M : Mem} {vv fp r} (h : ERel K M r (.val vv fp)) :
-    (∃ v, r = .val v fp ∧ VRel K M v vv) ∨
+    (∃ v, r = .val v fp ∧ AVRel K M v vv) ∨
       ∃ bs bsv, r = .val (.agg bs) fp ∧ vv = .agg bsv ∧ HeldRel K M bs bsv := by
   cases h with
   | val _ hv => exact .inl ⟨_, rfl, hv⟩
@@ -93,13 +93,13 @@ theorem ERel.val_r {M : Mem} {vv fp r} (h : ERel K M r (.val vv fp)) :
 
 /-- A related value that is no aggregate. -/
 theorem ERel.val_l' {M : Mem} {v fp rv} (h : ERel K M (.val v fp) rv) (hv : ∀ bs, v ≠ .agg bs) :
-    ∃ vv, rv = .val vv fp ∧ VRel K M v vv := by
+    ∃ vv, rv = .val vv fp ∧ AVRel K M v vv := by
   rcases h.val_l with h | ⟨bs, -, rfl, -, -⟩
   · exact h
   · exact absurd rfl (hv bs)
 
 theorem ERel.val_r' {M : Mem} {vv fp r} (h : ERel K M r (.val vv fp)) (hv : ∀ bs, vv ≠ .agg bs) :
-    ∃ v, r = .val v fp ∧ VRel K M v vv := by
+    ∃ v, r = .val v fp ∧ AVRel K M v vv := by
   rcases h.val_r with h | ⟨-, bsv, -, rfl, -⟩
   · exact h
   · exact absurd rfl (hv bsv)
@@ -481,7 +481,7 @@ theorem MRel.resolve0 (h : MRel K M V) (hpl : ∀ pl, Placement M pl ↔ Placeme
 
 theorem MRel.load0 (hpl : PlIff K) (h : MRel K M V) {p pv : Ptr} (hp : PRel K M p pv) {c : Chunk} {al : Nat}
     {b off : Nat} {M' : Mem} {v : Val} (hl : Load M c al p b off M' v) :
-    ∃ K' V' v', K.Ext M K' ∧ Load V c al pv b off V' v' ∧ MRel K' M' V' ∧ VRel K' M' v v' ∧ MemKeep M M' := by
+    ∃ K' V' v', K.Ext M K' ∧ Load V c al pv b off V' v' ∧ MRel K' M' V' ∧ AVRel K' M' v v' ∧ MemKeep M M' := by
   cases hl with
   | mk hr hb hd =>
     have hr' := h.resolve0 (hpl _ _ h) hp hr
@@ -492,7 +492,7 @@ theorem MRel.load0 (hpl : PlIff K) (h : MRel K M V) {p pv : Ptr} (hp : PRel K M 
     exact ⟨K', V', v', he.anti hk₁.ambNext, .mk hr' hv hd', h', hvr, hk₁.trans hk⟩
 
 theorem MRel.store0 (hpl : PlIff K) (h : MRel K M V) {p pv : Ptr} (hp : PRel K M p pv) {v vv : Val}
-    (hv : VRel K M v vv) {c : Chunk} {al : Nat} {b off : Nat} {M' : Mem}
+    (hv : AVRel K M v vv) {c : Chunk} {al : Nat} {b off : Nat} {M' : Mem}
     (hs : Store M c al p v b off M') : ∃ V', Store V c al pv vv b off V' ∧ MRel K M' V' ∧ MemKeep M M' := by
   cases hs with
   | @mk blk bs hr hb hwr he =>
@@ -509,14 +509,14 @@ theorem MRel.store0 (hpl : PlIff K) (h : MRel K M V) {p pv : Ptr} (hp : PRel K M
 /-! ### Accesses, view to real -/
 
 theorem decode_ex'' {c : Chunk} {bs : List AByte} {V' : Mem} {v' : Val}
-    (h : ∃ M' v, Decode M c bs M' v ∧ MRel K M' V' ∧ VRel K M' v v' ∧ MemKeep M M') :
-    ∃ K' M' v, K.Ext M K' ∧ Decode M c bs M' v ∧ MRel K' M' V' ∧ VRel K' M' v v' ∧ MemKeep M M' := by
+    (h : ∃ M' v, Decode M c bs M' v ∧ MRel K M' V' ∧ AVRel K M' v v' ∧ MemKeep M M') :
+    ∃ K' M' v, K.Ext M K' ∧ Decode M c bs M' v ∧ MRel K' M' V' ∧ AVRel K' M' v v' ∧ MemKeep M M' := by
   obtain ⟨M', v, h₁, h₂, h₃, h₄⟩ := h
   exact ⟨K, M', v, .refl M K, h₁, h₂, h₃, h₄⟩
 
 theorem MRel.decode' (hpl : PlIff K) (h : MRel K M V) {c : Chunk} {bs bsv : List AByte} {V' : Mem} {v' : Val}
     (hb : BytesRel K M bs bsv) (hw : c = .ptr ∨ c = .fnPtr → WholeRel K M bs bsv) (hd : Decode V c bsv V' v') :
-    ∃ K' M' v, K.Ext M K' ∧ Decode M c bs M' v ∧ MRel K' M' V' ∧ VRel K' M' v v' ∧ MemKeep M M' := by
+    ∃ K' M' v, K.Ext M K' ∧ Decode M c bs M' v ∧ MRel K' M' V' ∧ AVRel K' M' v v' ∧ MemKeep M M' := by
   have nf : ∀ {x : Val}, (∀ p, x ≠ .ptr p) → (∀ bs, x ≠ .mixed bs) → (∀ bs, x ≠ .agg bs) → NoFragVal x :=
     fun a b c => .of_ne a b c
   cases hd with
@@ -588,7 +588,7 @@ theorem MRel.decode' (hpl : PlIff K) (h : MRel K M V) {c : Chunk} {bs bsv : List
 
 theorem MRel.load' (hpl : PlIff K) (h : MRel K M V) {p pv : Ptr} (hp : PRel K M p pv) {c : Chunk} {al : Nat}
     {b off : Nat} {V' : Mem} {v' : Val} (hl : Load V c al pv b off V' v') :
-    ∃ K' M' v, K.Ext M K' ∧ Load M c al p b off M' v ∧ MRel K' M' V' ∧ VRel K' M' v v' ∧ MemKeep M M' := by
+    ∃ K' M' v, K.Ext M K' ∧ Load M c al p b off M' v ∧ MRel K' M' V' ∧ AVRel K' M' v v' ∧ MemKeep M M' := by
   cases hl with
   | mk hr hb hd =>
     have hr' := h.resolve' (hpl _ _ h) hp hr
@@ -599,7 +599,7 @@ theorem MRel.load' (hpl : PlIff K) (h : MRel K M V) {p pv : Ptr} (hp : PRel K M 
       (fun hcp => by rcases hcp with rfl | rfl <;> exact (hw off hrd).mono hk₁) hd
     exact ⟨K', M', v, he.anti hk₁.ambNext, .mk hr' hb' hd', h', hvr, hk₁.trans hk⟩
 
-theorem VRel.encode' {c : Chunk} {v vv : Val} {bsv : List AByte} (hv : VRel K M v vv) (he : Mem.encode c vv = some bsv) :
+theorem AVRel.encode' {c : Chunk} {v vv : Val} {bsv : List AByte} (hv : AVRel K M v vv) (he : Mem.encode c vv = some bsv) :
     ∃ bs, Mem.encode c v = some bs ∧ StoreBytes K M bs bsv := by
   rcases hv with ⟨rfl, hn⟩ | ⟨p, pv, rfl, rfl, hp⟩
   · exact ⟨bsv, he, .inl ⟨rfl, encode_noFrag hn he⟩⟩
@@ -608,7 +608,7 @@ theorem VRel.encode' {c : Chunk} {v vv : Val} {bsv : List AByte} (hv : VRel K M 
     obtain ⟨hc | hc, rfl⟩ := hc <;> subst hc <;> exact ⟨_, rfl, .inr ⟨p, pv, hp, rfl, rfl⟩⟩
 
 theorem MRel.store' (hpl : PlIff K) (h : MRel K M V) {p pv : Ptr} (hp : PRel K M p pv) {v vv : Val}
-    (hv : VRel K M v vv) {c : Chunk} {al : Nat} {b off : Nat} {V' : Mem}
+    (hv : AVRel K M v vv) {c : Chunk} {al : Nat} {b off : Nat} {V' : Mem}
     (hs : Store V c al pv vv b off V') : ∃ M', Store M c al p v b off M' ∧ MRel K M' V' ∧ MemKeep M M' := by
   cases hs with
   | @mk blkv bsv hr hb hwr he =>
@@ -800,7 +800,7 @@ theorem load_undef1 {m m' : Mem} {s : Bool} {al : Nat} {p : Ptr} {b off : Nat} {
 
 theorem MRel.loadChar (hpl : PlIff K) (h : MRel K M V) {p pv : Ptr} (hp : PRel K M p pv) {s : Bool} {al : Nat}
     {b off : Nat} {M' : Mem} {v : Val} (hl : LoadChar M s al p b off M' v) :
-    ∃ K' V' v', K.Ext M K' ∧ LoadChar V s al pv b off V' v' ∧ MRel K' M' V' ∧ VRel K' M' v v' ∧ MemKeep M M' := by
+    ∃ K' V' v', K.Ext M K' ∧ LoadChar V s al pv b off V' v' ∧ MRel K' M' V' ∧ AVRel K' M' v v' ∧ MemKeep M M' := by
   cases hl with
   | load hl hv =>
     obtain ⟨K', V', v', hx, hl', h', hvr, hk⟩ := h.load0 hpl hp hl
@@ -826,14 +826,14 @@ theorem MRel.loadChar (hpl : PlIff K) (h : MRel K M V) {p pv : Ptr} (hp : PRel K
     subst e₁ e₂
     have hk₁ := memKeep_commit M p true
     have hb₁ : (M.commit p true).blocks b = some blk := by rw [PtrTo.commit_blocks]; exact hb
-    refine ⟨K, _, _, .refl _ _, .pick (x := x) hl' hv hrl hu', ?_, VRel.int _ _ _, ?_⟩
+    refine ⟨K, _, _, .refl _ _, .pick (x := x) hl' hv hrl hu', ?_, AVRel.int _ _ _, ?_⟩
     · exact (h.commit hp).update_blk hb₁ rfl rfl rfl rfl rfl
         (BlkRel.setBytes (fun j => (hcs j).imp (·.mono hk₁)) (fun o ho => (hw o ho).mono hk₁) (.inl ⟨rfl, by simp⟩))
     · exact hk₁.trans (MemKeep.update hb₁ rfl (fun _ => rfl) id (fun a o => ⟨a, o⟩))
 
 theorem MRel.loadChar' (hpl : PlIff K) (h : MRel K M V) {p pv : Ptr} (hp : PRel K M p pv) {s : Bool} {al : Nat}
     {b off : Nat} {V' : Mem} {v' : Val} (hl : LoadChar V s al pv b off V' v') :
-    ∃ K' M' v, K.Ext M K' ∧ LoadChar M s al p b off M' v ∧ MRel K' M' V' ∧ VRel K' M' v v' ∧ MemKeep M M' := by
+    ∃ K' M' v, K.Ext M K' ∧ LoadChar M s al p b off M' v ∧ MRel K' M' V' ∧ AVRel K' M' v v' ∧ MemKeep M M' := by
   cases hl with
   | load hl hv =>
     obtain ⟨K', M', v, hx, hl', h', hvr, hk⟩ := h.load' hpl hp hl
@@ -859,12 +859,12 @@ theorem MRel.loadChar' (hpl : PlIff K) (h : MRel K M V) {p pv : Ptr} (hp : PRel 
     subst e₁ e₂
     have hk₁ := memKeep_commit M p true
     have hb₁ : (M.commit p true).blocks b = some blk := by rw [PtrTo.commit_blocks]; exact hb'
-    refine ⟨K, _, _, .refl _ _, .pick (x := x) hl' hb' hrl hu', ?_, VRel.int _ _ _, ?_⟩
+    refine ⟨K, _, _, .refl _ _, .pick (x := x) hl' hb' hrl hu', ?_, AVRel.int _ _ _, ?_⟩
     · exact (h.commit hp).update_blk hb₁ rfl rfl rfl rfl rfl
         (BlkRel.setBytes (fun j => (hcs j).imp (·.mono hk₁)) (fun o ho => (hw o ho).mono hk₁) (.inl ⟨rfl, by simp⟩))
     · exact hk₁.trans (MemKeep.update hb₁ rfl (fun _ => rfl) id (fun a o => ⟨a, o⟩))
 
-theorem VRel.indet_iff {v vv : Val} (h : VRel K M v vv) : v.Indet ↔ vv.Indet := by
+theorem AVRel.indet_iff {v vv : Val} (h : AVRel K M v vv) : v.Indet ↔ vv.Indet := by
   rcases h with ⟨rfl, -⟩ | ⟨p, pv, rfl, rfl, -⟩
   · exact Iff.rfl
   · exact ⟨fun h => h.elim, fun h => h.elim⟩
@@ -872,7 +872,7 @@ theorem VRel.indet_iff {v vv : Val} (h : VRel K M v vv) : v.Indet ↔ vv.Indet :
 /-- **A scalar read through related pointers, made alike in the view.** -/
 theorem MRel.loadV (hpl : PlIff K) (h : MRel K M V) {p pv : Ptr} (hp : PRel K M p pv) {c : Chunk} {al : Nat}
     {b off : Nat} {M' : Mem} {v : Val} (hl : LoadV M c al p b off M' v) :
-    ∃ K' V' v', K.Ext M K' ∧ LoadV V c al pv b off V' v' ∧ MRel K' M' V' ∧ VRel K' M' v v' ∧ MemKeep M M' := by
+    ∃ K' V' v', K.Ext M K' ∧ LoadV V c al pv b off V' v' ∧ MRel K' M' V' ∧ AVRel K' M' v v' ∧ MemKeep M M' := by
   cases hl with
   | char hl =>
     obtain ⟨K', V', v', hx, hl', h', hvr, hk⟩ := h.loadChar hpl hp hl
@@ -895,7 +895,7 @@ theorem MRel.loadV (hpl : PlIff K) (h : MRel K M V) {p pv : Ptr} (hp : PRel K M 
 /-- **A scalar read in the view has a real one**, related. -/
 theorem MRel.loadV' (hpl : PlIff K) (h : MRel K M V) {p pv : Ptr} (hp : PRel K M p pv) {c : Chunk} {al : Nat}
     {b off : Nat} {V' : Mem} {v' : Val} (hl : LoadV V c al pv b off V' v') :
-    ∃ K' M' v, K.Ext M K' ∧ LoadV M c al p b off M' v ∧ MRel K' M' V' ∧ VRel K' M' v v' ∧ MemKeep M M' := by
+    ∃ K' M' v, K.Ext M K' ∧ LoadV M c al p b off M' v ∧ MRel K' M' V' ∧ AVRel K' M' v v' ∧ MemKeep M M' := by
   cases hl with
   | char hl =>
     obtain ⟨K', M', v, hx, hl', h', hvr, hk⟩ := h.loadChar' hpl hp hl
@@ -970,7 +970,7 @@ theorem nullVal_ptr {p : Ptr} (h : NullVal (.ptr p)) : p = .addr 0 := by
   · rename_i heq; cases heq; rfl
   · exact h.elim
 
-theorem VRel.null_l {M : Mem} {v vv : Val} (h : VRel K M v vv) (hn : NullVal v) : vv = v := by
+theorem AVRel.null_l {M : Mem} {v vv : Val} (h : AVRel K M v vv) (hn : NullVal v) : vv = v := by
   rcases h with ⟨rfl, -⟩ | ⟨p, pv, rfl, rfl, hp⟩
   · rfl
   · have : p = .addr 0 := nullVal_ptr hn
@@ -979,7 +979,7 @@ theorem VRel.null_l {M : Mem} {v vv : Val} (h : VRel K M v vv) (hn : NullVal v) 
     · rfl
     · cases e
 
-theorem VRel.null_r {M : Mem} {v vv : Val} (h : VRel K M v vv) (hn : NullVal vv) : v = vv := by
+theorem AVRel.null_r {M : Mem} {v vv : Val} (h : AVRel K M v vv) (hn : NullVal vv) : v = vv := by
   rcases h with ⟨rfl, -⟩ | ⟨p, pv, rfl, rfl, hp⟩
   · rfl
   · have : pv = .addr 0 := nullVal_ptr hn
@@ -1100,7 +1100,7 @@ theorem RedSimC.assignNullptr {l r ty p v f₁ f₂ m b off m'} (h₁ : l.ty.qua
     have e₂ := hM.touchKindAt_eq b off .ptr l
     refine ⟨K, _, _, .refl _ _, .assignNullptr h₁ h₂ h₃ h₄ hs' ?_, h', ?_, hk.pkeep⟩
     · rw [e₁, e₂]; exact h₆
-    · rw [e₁, e₂]; exact .val _ (VRel.int _ _ _)
+    · rw [e₁, e₂]; exact .val _ (AVRel.int _ _ _)
   · exact (show False from h₃).elim
 
 theorem RedProg.assignNullptr {l r ty p v f₁ f₂ m b off m'} (h₁ : l.ty.quals.volatile = false)
@@ -1133,12 +1133,12 @@ theorem RedSimC.incDec {pre inc l k ct fe ty p fp m c al b off m₁ x kl kc s w 
   obtain ⟨pv, rfl, hp⟩ := hk.loc_l
   obtain ⟨K', V₁, v', hx, hl', h₁', hvr, hk₁⟩ := hM.loadV (plIff K) hp h₆
   obtain rfl := hvr.eq_of_left (fun _ e => by cases e)
-  obtain ⟨V₂, hs', h₂', hk₂⟩ := h₁'.store0 (plIff K') (plift_of hx hk₁ _ _ hp) (VRel.int _ _ _) h₈
+  obtain ⟨V₂, hs', h₂', hk₂⟩ := h₁'.store0 (plIff K') (plift_of hx hk₁ _ _ hp) (AVRel.int _ _ _) h₈
   have e₁ := hM.memberRepr_eq b off l
   have e₂ := hM.touchKindAt_eq b off c l
   refine ⟨K', _, _, hx, .incDec h₁ h₂ h₃ h₄ h₅ hl' h₇ hs' ?_, h₂', ?_, plift_of hx (hk₁.trans hk₂)⟩
   · rw [e₁, e₂]; exact h₉
-  · rw [e₁, e₂]; exact .val _ (VRel.int _ _ _)
+  · rw [e₁, e₂]; exact .val _ (AVRel.int _ _ _)
 
 theorem RedProg.incDec {pre inc l k ct fe ty p fp m c al b off m₁ x kl kc s w r m₂}
     (h₁ : l.ty.quals.volatile = false) (h₂ : accessOf X.L.target (X.L.enums X.act.unit) l.ty = some (c, al))
@@ -1153,7 +1153,7 @@ theorem RedProg.incDec {pre inc l k ct fe ty p fp m c al b off m₁ x kl kc s w 
   obtain ⟨q, rfl, hq⟩ := hk.loc_r
   obtain ⟨K', M₁, u, hx, hl, h₁', hvr, hk₁⟩ := hM.loadV' (plIff K) hq h₆
   obtain rfl := hvr.eq_of_right (fun _ e => by cases e)
-  obtain ⟨M₂, hs, -, -⟩ := h₁'.store' (plIff K') (plift_of hx hk₁ _ _ hq) (VRel.int _ _ _) h₈
+  obtain ⟨M₂, hs, -, -⟩ := h₁'.store' (plIff K') (plift_of hx hk₁ _ _ hq) (AVRel.int _ _ _) h₈
   have e₁ := hM.memberRepr_eq b off l
   have e₂ := hM.touchKindAt_eq b off c l
   exact ⟨_, _, .incDec h₁ h₂ h₃ h₄ h₅ hl h₇ hs (by rw [← e₁, ← e₂]; exact h₉)⟩
@@ -1167,8 +1167,8 @@ variable {K : KG} {X : Ctx}
 
 /-- **A conversion of the fragment, view to real**, its result related. -/
 theorem MRel.convR {M V : Mem} (h : MRel K M V) {T : Target} {P : Program} {V' : Mem} {k : ConvKind} {s d : CType}
-    {v vv vv' : Val} (hk : ConvOK k = true) (hv : VRel K M v vv) (hc : Conv T P V k s d vv V' vv') :
-    ∃ v', Conv T P M k s d v M v' ∧ VRel K M v' vv' := by
+    {v vv vv' : Val} (hk : ConvOK k = true) (hv : AVRel K M v vv) (hc : Conv T P V k s d vv V' vv') :
+    ∃ v', Conv T P M k s d v M v' ∧ AVRel K M v' vv' := by
   rcases hv with ⟨rfl, hn⟩ | ⟨p, pv, rfl, rfl, hp⟩
   · exact ⟨_, (conv_nonptr hk hn.1 hc).2 M, conv_vself hk hn hc⟩
   · cases hc with
@@ -1223,7 +1223,7 @@ theorem RedSimC.compound {o k l r ct tc fc fe ty p y f₁ f₂ m c al b off m₁
   obtain ⟨K', V₁, x', hx, hl', h₁', hvr, hk₁⟩ := hM.loadV (plIff K) hp h₄
   obtain ⟨rfl, av, hc₁, hav⟩ := h₁'.conv htc hvr h₅
   obtain rfl := hav.eq_of_left (fun _ e => by cases e)
-  obtain ⟨rfl, zv, hc₂, hzv⟩ := h₁'.conv hfc (VRel.int _ _ _) h₈
+  obtain ⟨rfl, zv, hc₂, hzv⟩ := h₁'.conv hfc (AVRel.int _ _ _) h₈
   obtain ⟨V₄, hs', h₄', hk₄⟩ := h₁'.store0 (plIff K') (plift_of hx hk₁ _ _ hp) hzv h₉
   have e₁ := hM.memberRepr_eq b off l
   have e₂ := hM.touchKindAt_eq b off c l
@@ -1253,7 +1253,7 @@ theorem RedProgV.compound {o k l r ct tc fc fe ty p y f₁ f₂ m c al b off m�
   obtain rfl := har.eq_of_right (fun _ e => by cases e)
   have hm₂ := conv_mem htc h₅
   subst hm₂
-  obtain ⟨zr, hc₂, hzr⟩ := h₁'.convR hfc (VRel.int _ _ _) h₈
+  obtain ⟨zr, hc₂, hzr⟩ := h₁'.convR hfc (AVRel.int _ _ _) h₈
   have hm₃ := conv_mem hfc h₈
   subst hm₃
   obtain ⟨M₄, hs, -, -⟩ := h₁'.store' (plIff K') (plift_of hx hk₁ _ _ hq) hzr h₉
@@ -2865,7 +2865,7 @@ theorem MRel.held_load (hpl : PlIff K) (h : MRel K M V) {p pv : Ptr} (hp : PRel 
     (hh : HeldRel K M (getBytes Bs off n) (getBytes Bvs off n)) {M₁ : Mem} {x : Val}
     (hL : Load Ms c al p b off M₁ x) :
     ∃ K' M₁' V₁' V₁ xv, K.Ext M K' ∧ Load Vs c al pv b off V₁ xv ∧ MRel K' M₁' V₁' ∧ SDiff b off n M₁' M₁ ∧
-      SDiff b off n V₁' V₁ ∧ VRel K' M₁' x xv ∧ MemKeep M M₁' := by
+      SDiff b off n V₁' V₁ ∧ AVRel K' M₁' x xv ∧ MemKeep M M₁' := by
   subst hc
   cases hL with
   | mk hr hb hd =>
@@ -2887,7 +2887,7 @@ theorem MRel.held_load' (hpl : PlIff K) (h : MRel K M V) {p pv : Ptr} (hp : PRel
     (hh : HeldRel K M (getBytes Bs off n) (getBytes Bvs off n)) {V₁ : Mem} {xv : Val}
     (hL : Load Vs c al pv b off V₁ xv) :
     ∃ K' M₁' V₁' M₁ x, K.Ext M K' ∧ Load Ms c al p b off M₁ x ∧ MRel K' M₁' V₁' ∧ SDiff b off n M₁' M₁ ∧
-      SDiff b off n V₁' V₁ ∧ VRel K' M₁' x xv ∧ MemKeep M M₁' := by
+      SDiff b off n V₁' V₁ ∧ AVRel K' M₁' x xv ∧ MemKeep M M₁' := by
   subst hc
   cases hL with
   | mk hr hb hd =>
@@ -2942,7 +2942,7 @@ theorem MRel.held_loadV (hpl : PlIff K) (h : MRel K M V) {p pv : Ptr} (hp : PRel
     (hh : HeldRel K M (getBytes Bs off n) (getBytes Bvs off n)) {M₁ : Mem} {x : Val}
     (hL : Ms.LoadV c al p b off M₁ x) :
     ∃ K' M₁' V₁' V₁ xv, K.Ext M K' ∧ Vs.LoadV c al pv b off V₁ xv ∧ MRel K' M₁' V₁' ∧ SDiff b off n M₁' M₁ ∧
-      SDiff b off n V₁' V₁ ∧ VRel K' M₁' x xv ∧ MemKeep M M₁' := by
+      SDiff b off n V₁' V₁ ∧ AVRel K' M₁' x xv ∧ MemKeep M M₁' := by
   have hmeta := h.held_meta hs hsv hBs hBvs
   cases hL with
   | char hch =>
@@ -2977,7 +2977,7 @@ theorem MRel.held_loadV (hpl : PlIff K) (h : MRel K M V) {p pv : Ptr} (hp : PRel
       have e₂ := load_undef1 hl' hBvs hu'
       subst e₁ e₂
       refine ⟨K', M₁', V₁', _, _, he, .char (.pick (x := x₀) hl' hBvs (by rw [hmeta]; exact hrl) hu'), h', ?_, ?_,
-        VRel.int _ _ _, hk⟩
+        AVRel.int _ _ _, hk⟩
       · exact hS.update_right (by rw [PtrTo.commit_blocks]; exact hBs) _
           (fun j hj => setBytes_out_range (k := 1) rfl (by omega))
       · exact hSv.update_right (by rw [PtrTo.commit_blocks]; exact hBvs) _
@@ -3012,7 +3012,7 @@ theorem MRel.held_loadV' (hpl : PlIff K) (h : MRel K M V) {p pv : Ptr} (hp : PRe
     (hh : HeldRel K M (getBytes Bs off n) (getBytes Bvs off n)) {V₁ : Mem} {xv : Val}
     (hL : Vs.LoadV c al pv b off V₁ xv) :
     ∃ K' M₁' V₁' M₁ x, K.Ext M K' ∧ Ms.LoadV c al p b off M₁ x ∧ MRel K' M₁' V₁' ∧ SDiff b off n M₁' M₁ ∧
-      SDiff b off n V₁' V₁ ∧ VRel K' M₁' x xv ∧ MemKeep M M₁' := by
+      SDiff b off n V₁' V₁ ∧ AVRel K' M₁' x xv ∧ MemKeep M M₁' := by
   have hmeta := h.held_meta hs hsv hBs hBvs
   cases hL with
   | char hch =>
@@ -3047,7 +3047,7 @@ theorem MRel.held_loadV' (hpl : PlIff K) (h : MRel K M V) {p pv : Ptr} (hp : PRe
       have e₁ := load_undef1 hl' hBs hu'
       subst e₁ e₂
       refine ⟨K', M₁', V₁', _, _, he, .char (.pick (x := x₀) hl' hBs (by rw [hmeta] at hrl; exact hrl) hu'), h', ?_, ?_,
-        VRel.int _ _ _, hk⟩
+        AVRel.int _ _ _, hk⟩
       · exact hS.update_right (by rw [PtrTo.commit_blocks]; exact hBs) _
           (fun j hj => setBytes_out_range (k := 1) rfl (by omega))
       · exact hSv.update_right (by rw [PtrTo.commit_blocks]; exact hBvs) _
@@ -3282,7 +3282,7 @@ theorem RedSimC.compoundHeld {n ty p f₁ y f₂ bs m l c al b off blk v fp m'} 
       obtain rfl := hav.eq_of_left (fun _ e => by cases e)
       obtain ⟨-, hc₁'⟩ := hSv.conv htc hc₁
       obtain ⟨rfl, g₈'⟩ := hS.symm.conv hfc g₈
-      obtain ⟨-, zv, hc₂, hzv⟩ := hM₁.conv hfc (VRel.int _ _ _) g₈'
+      obtain ⟨-, zv, hc₂, hzv⟩ := hM₁.conv hfc (AVRel.int _ _ _) g₈'
       obtain ⟨-, hc₂'⟩ := hSv.conv hfc hc₂
       obtain ⟨M₄, g₉', -⟩ := hS.symm.store g₉
       obtain rfl := hS.symm.store_eq rfl g₉ g₉'
@@ -3437,7 +3437,7 @@ theorem RedProgV.compoundHeld {n ty p f₁ y f₂ bs m l c al b off blk v fp m'}
       obtain rfl := har.eq_of_right (fun _ e => by cases e)
       obtain ⟨-, hc₁'⟩ := hS.conv htc hc₁
       obtain ⟨rfl, g₈'⟩ := hSv.symm.conv hfc g₈
-      obtain ⟨zr, hc₂, hzr⟩ := hM₁.convR hfc (VRel.int _ _ _) g₈'
+      obtain ⟨zr, hc₂, hzr⟩ := hM₁.convR hfc (AVRel.int _ _ _) g₈'
       obtain ⟨-, hc₂'⟩ := hS.conv hfc hc₂
       obtain ⟨V₄, g₉', -⟩ := hSv.symm.store g₉
       obtain ⟨M₄, hst, -, -⟩ := hM₁.store' (plIff K') (plift_of hx hk₁ _ _ hq) hzr g₉'

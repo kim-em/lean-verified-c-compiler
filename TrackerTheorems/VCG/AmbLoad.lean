@@ -502,10 +502,10 @@ def NoFragVal (v : Val) : Prop := (∀ p, v ≠ .ptr p) ∧ (∀ bs, v = .mixed 
 
 /-- A real value against the view's: the same, holding no pointer, or
 related pointers. -/
-def VRel (K : KG) (M : Mem) (v vv : Val) : Prop :=
+def AVRel (K : KG) (M : Mem) (v vv : Val) : Prop :=
   (v = vv ∧ NoFragVal v) ∨ ∃ p pv, v = .ptr p ∧ vv = .ptr pv ∧ PRel K M p pv
 
-theorem VRel.mono {M' : Mem} (hk : MemKeep M M') {v vv : Val} (h : VRel K M v vv) : VRel K M' v vv := by
+theorem AVRel.mono {M' : Mem} (hk : MemKeep M M') {v vv : Val} (h : AVRel K M v vv) : AVRel K M' v vv := by
   rcases h with h | ⟨p, pv, h₁, h₂, hp⟩
   · exact .inl h
   · exact .inr ⟨p, pv, h₁, h₂, hp.mono hk⟩
@@ -624,8 +624,8 @@ theorem pairOK_intToPtr {K : KG} {M : Mem} {x : BitVec 64} {p : Ptr} (hi : IntTo
     rw [ha₂, ← he₂, he₁]
 
 theorem decode_ex {c : Chunk} {bsv : List AByte} {M' : Mem} {v : Val}
-    (h : ∃ V' v', Decode V c bsv V' v' ∧ MRel K M' V' ∧ VRel K M' v v' ∧ MemKeep M M') :
-    ∃ K' V' v', K.Ext M K' ∧ Decode V c bsv V' v' ∧ MRel K' M' V' ∧ VRel K' M' v v' ∧ MemKeep M M' := by
+    (h : ∃ V' v', Decode V c bsv V' v' ∧ MRel K M' V' ∧ AVRel K M' v v' ∧ MemKeep M M') :
+    ∃ K' V' v', K.Ext M K' ∧ Decode V c bsv V' v' ∧ MRel K' M' V' ∧ AVRel K' M' v v' ∧ MemKeep M M' := by
   obtain ⟨V', v', h₁, h₂, h₃, h₄⟩ := h
   exact ⟨K, V', v', .refl M K, h₁, h₂, h₃, h₄⟩
 
@@ -633,7 +633,7 @@ theorem decode_ex {c : Chunk} {bsv : List AByte} {M' : Mem} {v : Val}
 from groups read alike (`WholeRel`). -/
 theorem MRel.decode (hpl : PlIff K) (h : MRel K M V) {c : Chunk} {bs bsv : List AByte} {M' : Mem} {v : Val}
     (hb : BytesRel K M bs bsv) (hw : c = .ptr ∨ c = .fnPtr → WholeRel K M bs bsv) (hd : Decode M c bs M' v) :
-    ∃ K' V' v', K.Ext M K' ∧ Decode V c bsv V' v' ∧ MRel K' M' V' ∧ VRel K' M' v v' ∧ MemKeep M M' := by
+    ∃ K' V' v', K.Ext M K' ∧ Decode V c bsv V' v' ∧ MRel K' M' V' ∧ AVRel K' M' v v' ∧ MemKeep M M' := by
   cases hd with
   | ptrWhole hwp =>
     rcases hw (.inl rfl) with ⟨hn, -⟩ | ⟨p, pv, h₁, h₂, hp⟩
@@ -720,7 +720,7 @@ theorem _root_.VerifiedCC.C.Mem.LoadV.readable {m m' : Mem} {c : Chunk} {al : Na
 positive width: the memories after it related, the values related. -/
 theorem MRel.load (hpl : PlIff K) (h : MRel K M V) {p pv : Ptr} (hp : PRel K M p pv) {c : Chunk} {al : Nat}
     {b off : Nat} {M' : Mem} {v : Val} (hc : 0 < c.size) (hl : Load M c al p b off M' v) :
-    ∃ K' V' v', K.Ext M K' ∧ Load V c al pv b off V' v' ∧ MRel K' M' V' ∧ VRel K' M' v v' ∧ MemKeep M M' := by
+    ∃ K' V' v', K.Ext M K' ∧ Load V c al pv b off V' v' ∧ MRel K' M' V' ∧ AVRel K' M' v v' ∧ MemKeep M M' := by
   cases hl with
   | mk hr hb hd =>
     have hr' := h.resolve (hpl _ _ h) hp hc hr
@@ -903,7 +903,7 @@ theorem encode_noFrag {c : Chunk} {v : Val} {bs : List AByte} (hv : NoFragVal v)
   · cases he
 
 /-- **Related values encode to related bytes.** -/
-theorem VRel.encode {c : Chunk} {v vv : Val} {bs : List AByte} (hv : VRel K M v vv) (he : encode c v = some bs) :
+theorem AVRel.encode {c : Chunk} {v vv : Val} {bs : List AByte} (hv : AVRel K M v vv) (he : encode c v = some bs) :
     ∃ bsv, encode c vv = some bsv ∧ StoreBytes K M bs bsv := by
   rcases hv with ⟨rfl, hn⟩ | ⟨p, pv, rfl, rfl, hp⟩
   · exact ⟨bs, he, .inl ⟨rfl, encode_noFrag hn he⟩⟩
@@ -936,7 +936,7 @@ theorem MRel.update_blk (h : MRel K M V) {x : BlockId} {blk blk' blkv' : Block} 
 /-- **A store through related pointers of related values, made alike in
 the view**, of a positive width: the memories after it related. -/
 theorem MRel.store (hpl : PlIff K) (h : MRel K M V) {p pv : Ptr} (hp : PRel K M p pv) {v vv : Val}
-    (hv : VRel K M v vv) {c : Chunk} {al : Nat} {b off : Nat} {M' : Mem} (hc : 0 < c.size)
+    (hv : AVRel K M v vv) {c : Chunk} {al : Nat} {b off : Nat} {M' : Mem} (hc : 0 < c.size)
     (hs : Store M c al p v b off M') : ∃ V', Store V c al pv vv b off V' ∧ MRel K M' V' ∧ MemKeep M M' := by
   cases hs with
   | @mk blk bs hr hb hwr he =>

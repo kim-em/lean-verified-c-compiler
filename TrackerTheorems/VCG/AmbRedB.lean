@@ -1233,7 +1233,7 @@ theorem held_prog_val {n ty p pv f₁ k₂ yv f₂ M V Ms Vs l c al b off Bs Bvs
       obtain rfl := har.eq_of_right (fun _ e => by cases e)
       obtain ⟨-, hc₁'⟩ := hS.conv htc hc₁
       obtain ⟨rfl, g₈'⟩ := hSv.symm.conv hfc g₈
-      obtain ⟨zr, hc₂, hzr⟩ := hM₁.convR hfc (VRel.int _ _ _) g₈'
+      obtain ⟨zr, hc₂, hzr⟩ := hM₁.convR hfc (AVRel.int _ _ _) g₈'
       obtain ⟨-, hc₂'⟩ := hS.conv hfc hc₂
       obtain ⟨V₄, g₉', -⟩ := hSv.symm.store g₉
       obtain ⟨M₄, hst, -, -⟩ := hM₁.store' (plIff K') (plift_of hx hk₁ _ _ hp) hzr g₉'
