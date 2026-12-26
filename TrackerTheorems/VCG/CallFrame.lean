@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import TrackerTheorems.Logic.KeepsOn
 import TrackerTheorems.VCG.FrameStore
 import TrackerTheorems.VCG.CallStmt
+import TrackerTheorems.VCG.CallAsg
 
 /-!
 # The frame across an internal call
@@ -22,7 +23,8 @@ heap mode.
 
 The statement rules over the frame (`reach_vcg_callGStmt`,
 `reach_vcg_retCallG`, `reach_vcg_initCallG`) are `CallStmt.lean`'s rules
-with the frame carried. Their premise `hPK` asks for the callee's
+with the frame carried, and `reach_vcg_asgCallG` (in any context `c`) and
+`reach_vcg_asgCallGStmt` are `CallAsg.lean`'s `x = f(…)` rules so. Their premise `hPK` asks for the callee's
 postcondition to give a `KeepsOn` for the blocks `bs` the call may write,
 for some constraints (v16's `ChangesOnly m M bs` is `∃ cs, CallFrame m M bs cs`).
 Each continuation gets the postcondition, the `KeepsOn` and the frame
@@ -236,7 +238,7 @@ theorem reach_vcg_callGStmt (hF : FrB true L m₀ A S M) (hS : OpenSpec L E I W 
     (hI : I (.stmt (.expr (callGE f es fty gen ty cat l)) k A stk M, log))
     (hpre : Pre log vs M) (hsc : ∀ w log' M', Post log vs M w log' M' → ScalarVal w)
     (hfs : FnG ⟨L, A⟩ M bg f (.src f)) (hv : argVals ⟨L, A⟩ M es.toList = some vs)
-    {bs : List BlockId} (hPK : ∀ w log' M', Post log vs M w log' M' → ∃ cs, KeepsOn M M' bs cs)
+    (bs : List BlockId) (hPK : ∀ w log' M', Post log vs M w log' M' → ∃ cs, KeepsOn M M' bs cs)
     (h : ∀ w log' M' cs, Post log vs M w log' M' → KeepsOn M M' bs cs →
       FrB true L (overlay m₀ M' bs cs) A (forget S bs) M' → I (.stmt .null k A stk M', log') →
       Reach (openLTS L E) I W Q (.stmt .null k A stk M', log')) :
@@ -252,7 +254,7 @@ theorem reach_vcg_retCallG (hF : FrB true L m₀ A S M) (hS : OpenSpec L E I W u
     (hI : I (.stmt (.ret (some (callGE f es fty gen ty cat l))) k A stk M, log))
     (hpre : Pre log vs M) (hint : ∀ w log' M', Post log vs M w log' M' → ∃ z : Int, w = .int z)
     (hfs : FnG ⟨L, A⟩ M bg f (.src f)) (hv : argVals ⟨L, A⟩ M es.toList = some vs)
-    {bs : List BlockId} (hPK : ∀ w log' M', Post log vs M w log' M' → ∃ cs, KeepsOn M M' bs cs)
+    (bs : List BlockId) (hPK : ∀ w log' M', Post log vs M w log' M' → ∃ cs, KeepsOn M M' bs cs)
     (h : ∀ (z : Int) log' M' cs, Post log vs M (.int z) log' M' → KeepsOn M M' bs cs →
       FrB true L (overlay m₀ M' bs cs) A (forget S bs) M' → I (.ret (.int z) k A stk M', log') →
       Reach (openLTS L E) I W Q (.ret (.int z) k A stk M', log')) :
@@ -272,7 +274,7 @@ theorem reach_vcg_initCallG (hF : FrB true L m₀ A S M) {x : String} {s : Slot}
     (hI : I (.stmt (.init x #[.store #[] (callGE f es fty gen ty cat l)]) k A stk M, log))
     (hpre : Pre log vs M) (hint : ∀ w log' M', Post log vs M w log' M' → ∃ z : Int, w = .int z)
     (hfs : FnG ⟨L, A⟩ M bg f (.src f)) (hv : argVals ⟨L, A⟩ M es.toList = some vs)
-    {bs : List BlockId} (hPK : ∀ w log' M', Post log vs M w log' M' → ∃ cs, KeepsOn M M' bs cs)
+    (bs : List BlockId) (hPK : ∀ w log' M', Post log vs M w log' M' → ∃ cs, KeepsOn M M' bs cs)
     (h : ∀ (z : Int) log' M' cs, Post log vs M (.int z) log' M' → KeepsOn M M' bs cs →
       FrB true L (overlay m₀ M' bs cs) A (upd (forget S bs) x (.int (wrapInt sg n z))) (storeMem M' s.b n z) →
       I (.stmt .null k A stk (storeMem M' s.b n z), log') →
@@ -289,6 +291,92 @@ theorem reach_vcg_initCallG (hF : FrB true L m₀ A S M) {x : String} {s : Slot}
     have := hF.slot_overwrite hC hs
     rw [hlay] at this
     exact this.cellAt.readAt
+  · intro z log' M' hpo hok hI'
+    obtain ⟨cs, hC⟩ := hPK _ log' M' hpo
+    have hl' : look (forget S bs) x = some (forgetSlot bs s) := by rw [look_forget, hl]; rfl
+    have := (hF.overwrite hC hok).store hl' (show (forgetSlot bs s).lay = .int n sg al by simpa using hlay) z
+    simp only [forgetSlot_b] at this
+    exact h z log' M' cs hpo hC this hI'
+
+/-- **`x = f(…)` over the frame, in any non-assignment context `c`**, for an
+integer slot `x`: the twin of `reach_asgCallG`. The callee's postcondition gives `KeepsOn M M' bs cs`
+(`hPK`), so the slot's cell survives the call (`FrB.slot_overwrite`), and
+the continuation gets the frame over the overlay, the written blocks
+forgotten and `x` holding the result, wrapped to its cell. -/
+theorem reach_vcg_asgCallG (hF : FrB true L m₀ A S M) {x : String} {s : Slot} (hl : look S x = some s)
+    {n : Nat} {sg : Bool} {al : Nat} (hlay : s.lay = .int n sg al) {t : QualType} (hlo : LayOK L A t (.int n sg al))
+    {lx : SrcPos} {tyg : QualType} {catg : ValueCat} {lg loc : SrcPos} {c : ExprCont} (hc : NotAsm c) (hS : OpenSpec L E I W u d b Pre Post) (hstk : Internal stk)
+    (hk : CallOK L A u sym d b fty bg es vs M) (hIK : IKeep I K) (hK : ∀ b, K b → b < m₀.next)
+    (hI : I (.expr (.src (asgGE (.mk (.var (.local x)) t .lvalue lx) f es fty gen tyg catg lg ty cat loc)) c k A stk M,
+      log))
+    (hpre : Pre log vs M) (hint : ∀ w log' M', Post log vs M w log' M' → ∃ z : Int, w = .int z)
+    (hfs : FnG ⟨L, A⟩ M bg f (.src f)) (hv : argVals ⟨L, A⟩ M es.toList = some vs)
+    (bs : List BlockId) (hPK : ∀ w log' M', Post log vs M w log' M' → ∃ cs, KeepsOn M M' bs cs)
+    (h : ∀ (z : Int) log' M' cs fp, Post log vs M (.int z) log' M' → KeepsOn M M' bs cs →
+      FrB true L (overlay m₀ M' bs cs) A (upd (forget S bs) x (.int (wrapInt sg n z))) (storeMem M' s.b n z) →
+      I (.expr (.val (.int z) fp) c k A stk (storeMem M' s.b n z), log') →
+      Reach (openLTS L E) I W Q (.expr (.val (.int z) fp) c k A stk (storeMem M' s.b n z), log')) :
+    Reach (openLTS L E) I W Q
+      (.expr (.src (asgGE (.mk (.var (.local x)) t .lvalue lx) f es fty gen tyg catg lg ty cat loc)) c k A stk M,
+        log) := by
+  have hnk := hF.notK hK hl
+  obtain ⟨hs, hx⟩ := lookL_mem hl
+  have hOK := hF.base.slots s hs
+  have hvar : ∃ r t' l', (Ast.Expr.mk (.var (.local x)) t .lvalue lx) = .mk (.var r) t' .lvalue l' ∧
+      refBlock ⟨L, A⟩ r = some s.b ∧ intTy t' = true ∧ declVol ⟨L, A⟩ r = false ∧
+      accessOf L.target (L.enums A.unit) t' = some (.int n sg, al) :=
+    ⟨_, _, _, rfl, hx ▸ hOK.loc, hlo.1, hx ▸ hOK.vol, hlo.2⟩
+  have hcl : CellAt M s.b n al := by have := hOK.val; rw [hlay] at this; exact this.cellAt
+  refine reach_asgCallG hc hS hstk hk hIK (fun b hb => Nat.lt_of_lt_of_le (hK b hb) hF.base.chain.next_le) hnk hI
+    hpre hint hfs hv ⟨hvar, hcl⟩ ?_ ?_
+  · intro w log' M' hpo
+    obtain ⟨cs, hC⟩ := hPK w log' M' hpo
+    have := hF.slot_overwrite hC hs
+    rw [hlay] at this
+    exact ⟨hvar, this.cellAt⟩
+  · intro z log' M' fp hpo hok hI'
+    obtain ⟨cs, hC⟩ := hPK _ log' M' hpo
+    have hl' : look (forget S bs) x = some (forgetSlot bs s) := by rw [look_forget, hl]; rfl
+    have := (hF.overwrite hC hok).store hl' (show (forgetSlot bs s).lay = .int n sg al by simpa using hlay) z
+    simp only [forgetSlot_b] at this
+    exact h z log' M' cs fp hpo hC this hI'
+
+/-- **`x = f(…);` over the frame**, for an integer slot `x`: the twin of
+`reach_asgCallGStmt`. The callee's postcondition gives `KeepsOn M M' bs cs`
+(`hPK`), so the slot's cell survives the call (`FrB.slot_overwrite`), and
+the continuation gets the frame over the overlay, the written blocks
+forgotten and `x` holding the result, wrapped to its cell. -/
+theorem reach_vcg_asgCallGStmt (hF : FrB true L m₀ A S M) {x : String} {s : Slot} (hl : look S x = some s)
+    {n : Nat} {sg : Bool} {al : Nat} (hlay : s.lay = .int n sg al) {t : QualType} (hlo : LayOK L A t (.int n sg al))
+    {lx : SrcPos} {tyg : QualType} {catg : ValueCat} {lg loc : SrcPos} (hS : OpenSpec L E I W u d b Pre Post) (hstk : Internal stk)
+    (hk : CallOK L A u sym d b fty bg es vs M) (hIK : IKeep I K) (hK : ∀ b, K b → b < m₀.next)
+    (hI : I (.stmt (.expr (asgGE (.mk (.var (.local x)) t .lvalue lx) f es fty gen tyg catg lg ty cat loc)) k A stk M,
+      log))
+    (hpre : Pre log vs M) (hint : ∀ w log' M', Post log vs M w log' M' → ∃ z : Int, w = .int z)
+    (hfs : FnG ⟨L, A⟩ M bg f (.src f)) (hv : argVals ⟨L, A⟩ M es.toList = some vs)
+    (bs : List BlockId) (hPK : ∀ w log' M', Post log vs M w log' M' → ∃ cs, KeepsOn M M' bs cs)
+    (h : ∀ (z : Int) log' M' cs, Post log vs M (.int z) log' M' → KeepsOn M M' bs cs →
+      FrB true L (overlay m₀ M' bs cs) A (upd (forget S bs) x (.int (wrapInt sg n z))) (storeMem M' s.b n z) →
+      I (.stmt .null k A stk (storeMem M' s.b n z), log') →
+      Reach (openLTS L E) I W Q (.stmt .null k A stk (storeMem M' s.b n z), log')) :
+    Reach (openLTS L E) I W Q
+      (.stmt (.expr (asgGE (.mk (.var (.local x)) t .lvalue lx) f es fty gen tyg catg lg ty cat loc)) k A stk M,
+        log) := by
+  have hnk := hF.notK hK hl
+  obtain ⟨hs, hx⟩ := lookL_mem hl
+  have hOK := hF.base.slots s hs
+  have hvar : ∃ r t' l', (Ast.Expr.mk (.var (.local x)) t .lvalue lx) = .mk (.var r) t' .lvalue l' ∧
+      refBlock ⟨L, A⟩ r = some s.b ∧ intTy t' = true ∧ declVol ⟨L, A⟩ r = false ∧
+      accessOf L.target (L.enums A.unit) t' = some (.int n sg, al) :=
+    ⟨_, _, _, rfl, hx ▸ hOK.loc, hlo.1, hx ▸ hOK.vol, hlo.2⟩
+  have hcl : CellAt M s.b n al := by have := hOK.val; rw [hlay] at this; exact this.cellAt
+  refine reach_asgCallGStmt hS hstk hk hIK (fun b hb => Nat.lt_of_lt_of_le (hK b hb) hF.base.chain.next_le) hnk hI
+    hpre hint hfs hv ⟨hvar, hcl⟩ ?_ ?_
+  · intro w log' M' hpo
+    obtain ⟨cs, hC⟩ := hPK w log' M' hpo
+    have := hF.slot_overwrite hC hs
+    rw [hlay] at this
+    exact ⟨hvar, this.cellAt⟩
   · intro z log' M' hpo hok hI'
     obtain ⟨cs, hC⟩ := hPK _ log' M' hpo
     have hl' : look (forget S bs) x = some (forgetSlot bs s) := by rw [look_forget, hl]; rfl

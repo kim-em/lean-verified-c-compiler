@@ -56,7 +56,36 @@ example {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : B
       I (.stmt .null k A stk M', log') → Reach (openLTS L E) I W Q (.stmt .null k A stk M', log')) :
     Reach (openLTS L E) I W Q (.stmt (.expr (callGE f es fty gen ty cat l)) k A stk M, log) :=
   reach_vcg_callGStmt hF hS hstk hk hIK hK hI hpre (fun w log' M' hpo => hsc w log' M' hpo.2) hfs hv
-    (bs := []) (fun _ _ _ hpo => ⟨[], hpo.1⟩)
+    [] (fun _ _ _ hpo => ⟨[], hpo.1⟩)
     fun w log' M' _ hpo _ hF' hI' => h w log' M' hpo.2 _ hF' hI'
+
+/-- `x = f(…);` for an integer slot `x`, of a callee whose postcondition
+gives `KeepsOn` with nothing written and an integer result (as `gcd`'s
+does): `hPK` and `hint` hold by those conjuncts, and the continuation has
+the frame over the return memory with `x` holding the result. -/
+example {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {log : List Event}
+    {u : Nat} {sym : String} {d : FunctionDecl} {b : FunctionBody} {fty : FunType} {bg : BlockId}
+    {es : Array Ast.Expr} {vs : List Val} {f : Ast.Expr} {gen : Bool} {tyg ty t : QualType} {catg cat : ValueCat}
+    {lg loc lx : SrcPos} {k : Cont} {stk : List Frame} {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem}
+    {x : String} {s : Slot} {n : Nat} {sg : Bool} {al : Nat}
+    {Pre : List Event → List Val → Mem → Prop} {R : List Event → List Val → Mem → Val → List Event → Mem → Prop}
+    (hF : FrB true L m₀ A S M) (hl : look S x = some s) (hlay : s.lay = .int n sg al)
+    (hlo : LayOK L A t (.int n sg al))
+    (hS : OpenSpec L E I W u d b Pre fun log vs m w log' M' =>
+      KeepsOn m M' [] [] ∧ (∃ z : Int, w = .int z) ∧ R log vs m w log' M')
+    (hstk : Internal stk) (hk : CallOK L A u sym d b fty bg es vs M) (hIK : IKeep I K) (hK : ∀ b, K b → b < m₀.next)
+    (hI : I (.stmt (.expr (asgGE (.mk (.var (.local x)) t .lvalue lx) f es fty gen tyg catg lg ty cat loc)) k A stk M,
+      log)) (hpre : Pre log vs M)
+    (hfs : FnG ⟨L, A⟩ M bg f (.src f)) (hv : argVals ⟨L, A⟩ M es.toList = some vs)
+    (h : ∀ (z : Int) log' M', R log vs M (.int z) log' M' → ∀ cs,
+      FrB true L (overlay m₀ M' [] cs) A (upd (forget S []) x (.int (wrapInt sg n z))) (storeMem M' s.b n z) →
+      I (.stmt .null k A stk (storeMem M' s.b n z), log') →
+      Reach (openLTS L E) I W Q (.stmt .null k A stk (storeMem M' s.b n z), log')) :
+    Reach (openLTS L E) I W Q
+      (.stmt (.expr (asgGE (.mk (.var (.local x)) t .lvalue lx) f es fty gen tyg catg lg ty cat loc)) k A stk M,
+        log) :=
+  reach_vcg_asgCallGStmt hF hl hlay hlo hS hstk hk hIK hK hI hpre (fun _ _ _ hpo => hpo.2.1) hfs hv
+    [] (fun _ _ _ hpo => ⟨[], hpo.1⟩)
+    fun z log' M' _ hpo _ hF' hI' => h z log' M' hpo.2.2 _ hF' hI'
 
 end VerifiedCC.Logic.VCG.Examples
