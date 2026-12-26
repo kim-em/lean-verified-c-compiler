@@ -20,6 +20,10 @@ import TrackerTheorems.Logic.NoCall
 ## Limits
 
 Operands are integer-valued only: a pointer left operand (`p && ..`) is not covered.
+
+`OpReach` takes a wrapper with no pending store (`Wrap.PendFree`), so an operand evaluated
+while a sibling's store is pending above it is not covered. Example: in `(x = 1) + (c && d)`
+the store to `x` lifts past `+` and wraps the evaluation of `c && d`.
 -/
 
 namespace VerifiedCC.Logic.VCG
@@ -42,6 +46,7 @@ inductive WFrame
   | commaL (a b : Ast.Expr) (ty : QualType)        -- .op (.comma a b) ty [·]
   | condL (c t e : Ast.Expr) (ty : QualType)       -- .op (.cond c t e) ty [·]
   | seqd (n : ExprNode) (ty : QualType) (fp : Footprint) (hn : SeqNode n)   -- .seqd n ty fp (·), n one of the four
+  | pend (st : PendStore)                          -- .pend st (·)
 
 /-- The frame with `r` in its hole. -/
 def WFrame.fill : WFrame → RExpr → RExpr
@@ -50,6 +55,7 @@ def WFrame.fill : WFrame → RExpr → RExpr
   | .commaL a b ty, r => .op (.comma a b) ty [r]
   | .condL c t e ty, r => .op (.cond c t e) ty [r]
   | .seqd n ty fp _, r => .seqd n ty fp r
+  | .pend st, r => .pend st r
 
 /-- The frame after a call returned through it (`PlugRet.seqd`). -/
 def WFrame.settleCall : WFrame → WFrame
@@ -86,23 +92,86 @@ theorem Wrap.settleCall_idem (w : Wrap) : w.settleCall.settleCall = w.settleCall
 /-- Not a pending store. -/
 def NotPend (r : RExpr) : Prop := ∀ st e, r ≠ .pend st e
 
+/-- A frame that is not a pending store. -/
+def WFrame.NoPend (f : WFrame) : Prop := ∀ st, f ≠ .pend st
+
+/-- **A wrapper with no pending store.** -/
+def Wrap.PendFree (w : Wrap) : Prop := ∀ st, WFrame.pend st ∉ w
+
+theorem Wrap.PendFree.head {f : WFrame} {w : Wrap} (h : Wrap.PendFree (f :: w)) : f.NoPend :=
+  fun st he => h st (by simp [he])
+
+theorem Wrap.PendFree.tail {f : WFrame} {w : Wrap} (h : Wrap.PendFree (f :: w)) : w.PendFree :=
+  fun st hm => h st (List.mem_cons_of_mem _ hm)
+
+theorem Wrap.PendFree.cons {f : WFrame} {w : Wrap} (hf : f.NoPend) (h : w.PendFree) : Wrap.PendFree (f :: w) := by
+  intro st hm
+  rcases List.mem_cons.mp hm with he | hm
+  · exact hf st he.symm
+  · exact h st hm
+
+theorem Wrap.PendFree.nil : Wrap.PendFree [] := fun _ h => by cases h
+
+theorem Wrap.PendFree.settleCall {w : Wrap} (h : w.PendFree) : w.settleCall.PendFree := by
+  intro st hm
+  simp only [Wrap.settleCall, List.mem_map] at hm
+  obtain ⟨f, hf, he⟩ := hm
+  cases f <;> simp [WFrame.settleCall] at he
+  subst he; exact h _ hf
+
+/-- A frame a pending store can lift out of (`Red.pendLiftSeqd`) or sit beside: `seqd` and `pend`. -/
+def WFrame.Lifts : WFrame → Prop
+  | .seqd .. | .pend _ => True
+  | _ => False
+
+/-- **`w'` is `w` with pending stores `ps` inserted**: frames `.pend st`, `st ∈ ps` (innermost
+first), placed only before `w`'s first frame that is not `Lifts` (andL/orL/commaL/condL:
+a store cannot cross them, `liftThrough = false`; it must fire first). -/
+inductive Wrap.PendIn : Wrap → List PendStore → Wrap → Prop
+  | nil (w) : Wrap.PendIn w [] w
+  | pend {w ps w'} (st) : Wrap.PendIn w ps w' → Wrap.PendIn w (st :: ps) (.pend st :: w')
+  | lift {w ps w'} (f) : f.Lifts → Wrap.PendIn w ps w' → Wrap.PendIn (f :: w) ps (f :: w')
+
+/-- **Firing pending stores**, in any order (`Red.pendFire` may take any of them). The memory
+step is `Red.pendFire`'s own term, `m.update st.blk (Mem.setBytes blk st.off st.bytes)`, under its
+own premises (`m.blocks st.blk = some blk`, `blk.alive`; it has no other check); the lemma
+`PendsFired.red` below states it as that step. -/
+inductive PendsFired : List PendStore → Mem → Mem → Prop
+  | nil (M) : PendsFired [] M M
+  | fire {ps M M' blk} (i : Nat) (st) : ps[i]? = some st → M.blocks st.blk = some blk → blk.alive →
+      PendsFired (ps.eraseIdx i) (M.update st.blk (Mem.setBytes blk st.off st.bytes)) M' →
+      PendsFired ps M M'
+
+theorem PendsFired.red {X : Ctx} {st : PendStore} {e : RExpr} {M : Mem} {blk} (hb : M.blocks st.blk = some blk)
+    (ha : blk.alive) : Red X (.pend st e) M e (M.update st.blk (Mem.setBytes blk st.off st.bytes)) :=
+  .pendFire hb ha
+
+/-- Every pending store's object is alive (firing keeps this: `Mem.update` keeps `alive`). -/
+def PendsLive (ps : List PendStore) (M : Mem) : Prop :=
+  ∀ st ∈ ps, ∃ blk, M.blocks st.blk = some blk ∧ blk.alive
+
 theorem WFrame.fill_done (f : WFrame) (r : RExpr) : (f.fill r).done = none := by
   cases f <;> rfl
 
-theorem WFrame.fill_notPend (f : WFrame) (r : RExpr) : NotPend (f.fill r) := by
-  cases f <;> simp [WFrame.fill, NotPend]
+theorem WFrame.fill_notPend {f : WFrame} (hf : f.NoPend) (r : RExpr) : NotPend (f.fill r) := by
+  cases f with
+  | pend st => exact absurd rfl (hf st)
+  | _ => simp [WFrame.fill, NotPend]
 
 theorem Wrap.plug_done : ∀ (w : Wrap) {r : RExpr}, r.done = none → (w.plug r).done = none
   | [], _, h => h
   | f :: w, _, _ => Wrap.plug_done w (f.fill_done _)
 
-theorem Wrap.plug_notPend : ∀ (w : Wrap) {r : RExpr}, NotPend r → NotPend (w.plug r)
-  | [], _, h => h
-  | f :: w, _, _ => Wrap.plug_notPend w (f.fill_notPend _)
+theorem Wrap.plug_notPend : ∀ (w : Wrap) {r : RExpr}, w.PendFree → NotPend r → NotPend (w.plug r)
+  | [], _, _, h => h
+  | _ :: w, _, hw, _ => Wrap.plug_notPend w hw.tail (WFrame.fill_notPend hw.head _)
 
-theorem Wrap.plug_rmwOpen : ∀ (w : Wrap) {r : RExpr}, r.rmwOpen = false → (w.plug r).rmwOpen = false
-  | [], _, h => h
-  | f :: w, r, h => Wrap.plug_rmwOpen w (by cases f <;> simp [WFrame.fill, RExpr.rmwOpen, heldRead, rmwOpenList, h])
+theorem Wrap.plug_rmwOpen : ∀ (w : Wrap) {r : RExpr}, w.PendFree → r.rmwOpen = false → (w.plug r).rmwOpen = false
+  | [], _, _, h => h
+  | f :: w, r, hw, h => Wrap.plug_rmwOpen w hw.tail (by
+      cases f with
+      | pend st => exact absurd rfl (hw.head st)
+      | _ => simp [WFrame.fill, RExpr.rmwOpen, heldRead, rmwOpenList, h])
 
 /-! ### Positions through a wrapper -/
 
@@ -110,24 +179,34 @@ theorem WFrame.plug_inv {f : WFrame} {r r₀ x r' : RExpr} (h : Plug (f.fill r) 
     (r₀ = f.fill r ∧ r' = x) ∨ ∃ r'', Plug r r₀ x r'' ∧ r' = f.fill r'' := by
   cases f with
   | seqd => exact plug_seqd_inv h
+  | pend =>
+    cases h with
+    | here => exact .inl ⟨rfl, rfl⟩
+    | pend hp => exact .inr ⟨_, hp, rfl⟩
   | _ => exact plug_single h
 
 theorem WFrame.plugRet_inv {f : WFrame} {r r₀ x r' : RExpr} (h : PlugRet (f.fill r) r₀ x r') :
     (r₀ = f.fill r ∧ r' = x) ∨ ∃ r'', PlugRet r r₀ x r'' ∧ r' = f.settleCall.fill r'' := by
   cases f with
   | seqd => exact plugRet_seqd_inv h
+  | pend =>
+    cases h with
+    | here => exact .inl ⟨rfl, rfl⟩
+    | pend hp => exact .inr ⟨_, hp, rfl⟩
   | _ => exact plugRet_single_eq h
 
 theorem WFrame.plug_lift (f : WFrame) {r r₀ x r'' : RExpr} (h : Plug r r₀ x r'') :
     Plug (f.fill r) r₀ x (f.fill r'') := by
   cases f with
   | seqd => exact .seqd h
+  | pend => exact .pend h
   | _ => exact .kid (i := 0) rfl h
 
 theorem WFrame.plugRet_lift (f : WFrame) {r r₀ x r'' : RExpr} (h : PlugRet r r₀ x r'') :
     PlugRet (f.fill r) r₀ x (f.settleCall.fill r'') := by
   cases f with
   | seqd => exact .seqd h
+  | pend => exact .pend h
   | _ => exact .kid (i := 0) rfl h
 
 theorem Wrap.plug_lift : ∀ (w : Wrap) {r r₀ x r'' : RExpr}, Plug r r₀ x r'' → Plug (w.plug r) r₀ x (w.plug r'')
@@ -141,32 +220,32 @@ theorem Wrap.plugRet_lift : ∀ (w : Wrap) {r r₀ x r'' : RExpr}, PlugRet r r�
 
 /-- **The positions of `w.plug r`**: a frame node over a kid that is not done, or a
 position of `r`. -/
-theorem Wrap.plug_inv : ∀ (w : Wrap) {r r₀ x r' : RExpr}, r.done = none → NotPend r →
+theorem Wrap.plug_inv : ∀ (w : Wrap) {r r₀ x r' : RExpr}, w.PendFree → r.done = none → NotPend r →
     Plug (w.plug r) r₀ x r' →
-    (∃ (f : WFrame) (k : RExpr), r₀ = f.fill k ∧ k.done = none ∧ NotPend k) ∨ ∃ r'', Plug r r₀ x r'' ∧ r' = w.plug r''
-  | [], _, _, _, _, _, _, h => .inr ⟨_, h, rfl⟩
-  | f :: w, r, r₀, x, r', hd, hn, h => by
-    rcases Wrap.plug_inv w (f.fill_done r) (f.fill_notPend r) h with hfr | ⟨r'', hp, rfl⟩
+    (∃ (f : WFrame) (k : RExpr), f.NoPend ∧ r₀ = f.fill k ∧ k.done = none ∧ NotPend k) ∨ ∃ r'', Plug r r₀ x r'' ∧ r' = w.plug r''
+  | [], _, _, _, _, _, _, _, h => .inr ⟨_, h, rfl⟩
+  | f :: w, r, r₀, x, r', hw, hd, hn, h => by
+    rcases Wrap.plug_inv w hw.tail (f.fill_done r) (WFrame.fill_notPend hw.head r) h with hfr | ⟨r'', hp, rfl⟩
     · exact .inl hfr
     · rcases f.plug_inv hp with ⟨rfl, rfl⟩ | ⟨r₁, hp₁, rfl⟩
-      · exact .inl ⟨f, r, rfl, hd, hn⟩
+      · exact .inl ⟨f, r, hw.head, rfl, hd, hn⟩
       · exact .inr ⟨r₁, hp₁, rfl⟩
 
-theorem Wrap.plugRet_inv : ∀ (w : Wrap) {r r₀ x r' : RExpr}, r.done = none → NotPend r →
+theorem Wrap.plugRet_inv : ∀ (w : Wrap) {r r₀ x r' : RExpr}, w.PendFree → r.done = none → NotPend r →
     PlugRet (w.plug r) r₀ x r' →
-    (∃ (f : WFrame) (k : RExpr), r₀ = f.fill k ∧ k.done = none ∧ NotPend k) ∨ ∃ r'', PlugRet r r₀ x r'' ∧ r' = w.settleCall.plug r''
-  | [], _, _, _, _, _, _, h => .inr ⟨_, h, rfl⟩
-  | f :: w, r, r₀, x, r', hd, hn, h => by
-    rcases Wrap.plugRet_inv w (f.fill_done r) (f.fill_notPend r) h with hfr | ⟨r'', hp, rfl⟩
+    (∃ (f : WFrame) (k : RExpr), f.NoPend ∧ r₀ = f.fill k ∧ k.done = none ∧ NotPend k) ∨ ∃ r'', PlugRet r r₀ x r'' ∧ r' = w.settleCall.plug r''
+  | [], _, _, _, _, _, _, _, h => .inr ⟨_, h, rfl⟩
+  | f :: w, r, r₀, x, r', hw, hd, hn, h => by
+    rcases Wrap.plugRet_inv w hw.tail (f.fill_done r) (WFrame.fill_notPend hw.head r) h with hfr | ⟨r'', hp, rfl⟩
     · exact .inl hfr
     · rcases f.plugRet_inv hp with ⟨rfl, rfl⟩ | ⟨r₁, hp₁, rfl⟩
-      · exact .inl ⟨f, r, rfl, hd, hn⟩
+      · exact .inl ⟨f, r, hw.head, rfl, hd, hn⟩
       · exact .inr ⟨r₁, hp₁, rfl⟩
 
 /-- A frame node over a kid that is not done has no step. -/
-theorem WFrame.red_fill {X : Ctx} {f : WFrame} {k x : RExpr} {m m' : Mem} (hd : k.done = none) (hn : NotPend k)
-    (h : Red X (f.fill k) m x m') : False := by
-  cases f <;> simp only [WFrame.fill] at h <;> cases h <;>
+theorem WFrame.red_fill {X : Ctx} {f : WFrame} {k x : RExpr} {m m' : Mem} (hf : f.NoPend) (hd : k.done = none)
+    (hn : NotPend k) (h : Red X (f.fill k) m x m') : False := by
+  cases f <;> (first | exact (hf _ rfl).elim | skip) <;> simp only [WFrame.fill] at h <;> cases h <;>
     first
     | (simp_all [RExpr.done]; done)
     | (rename_i hi; exact hn _ _ (List.mem_singleton.mp (List.mem_of_getElem? hi)).symm)
@@ -174,26 +253,26 @@ theorem WFrame.red_fill {X : Ctx} {f : WFrame} {k x : RExpr} {m m' : Mem} (hd : 
     | skip
 
 /-- A frame node over a kid that is not done is inert. -/
-theorem WFrame.inert_fill {L : Linked} {a : Act} {m : Mem} {f : WFrame} {k : RExpr} (hd : k.done = none) :
-    Inert L a m (f.fill k) := by
+theorem WFrame.inert_fill {L : Linked} {a : Act} {m : Mem} {f : WFrame} {k : RExpr} (hf : f.NoPend)
+    (hd : k.done = none) : Inert L a m (f.fill k) := by
   have hsl : ¬ RedInSlice L.target (L.enums a.unit) (f.fill k) := by
-    cases f <;> simp [RedInSlice, WFrame.fill, hd]
+    cases f <;> (first | exact (hf _ rfl).elim | skip) <;> simp [RedInSlice, WFrame.fill, hd]
   exact {
-    notBuiltin := by cases f <;> rfl
-    notCall := by intros; cases f <;> simp [WFrame.fill]
-    notVol := by intro _ _ _ _ hv; cases f <;> cases hv
-    notVolRedex := by cases f <;> simp [VolRedex, WFrame.fill]
-    notAtomic := by intro _ _ _ _ _ h; cases f <;> cases h
-    notAtomicVol := by intro _ _ _ _ _ h; cases f <;> cases h
-    notAtomicRedex := by cases f <;> simp [AtomicRedex, AtomicNodeIn, WFrame.fill]
-    notAtomicUBSome := by intro _ _ h; cases f <;> cases h
-    notAgg := by intro _ _ _ he; cases f <;> simp [WFrame.fill] at he <;> obtain ⟨rfl, rfl, rfl⟩ := he <;> simp [AggNodeIn]
-    notStmtExpr := by intros; cases f <;> simp [WFrame.fill]
-    notVolRMW := by intro _ _ _ _ _ _ _ h; cases f <;> cases h
-    notVolRMWRedex := by cases f <;> simp [VolRMWRedex, WFrame.fill]
+    notBuiltin := by cases f <;> (first | exact (hf _ rfl).elim | skip) <;> rfl
+    notCall := by intros; cases f <;> (first | exact (hf _ rfl).elim | skip) <;> simp [WFrame.fill]
+    notVol := by intro _ _ _ _ hv; cases f <;> (first | exact (hf _ rfl).elim | skip) <;> cases hv
+    notVolRedex := by cases f <;> (first | exact (hf _ rfl).elim | skip) <;> simp [VolRedex, WFrame.fill]
+    notAtomic := by intro _ _ _ _ _ h; cases f <;> (first | exact (hf _ rfl).elim | skip) <;> cases h
+    notAtomicVol := by intro _ _ _ _ _ h; cases f <;> (first | exact (hf _ rfl).elim | skip) <;> cases h
+    notAtomicRedex := by cases f <;> (first | exact (hf _ rfl).elim | skip) <;> simp [AtomicRedex, AtomicNodeIn, WFrame.fill]
+    notAtomicUBSome := by intro _ _ h; cases f <;> (first | exact (hf _ rfl).elim | skip) <;> cases h
+    notAgg := by intro _ _ _ he; cases f <;> (first | exact (hf _ rfl).elim | skip) <;> simp [WFrame.fill] at he <;> obtain ⟨rfl, rfl, rfl⟩ := he <;> simp [AggNodeIn]
+    notStmtExpr := by intros; cases f <;> (first | exact (hf _ rfl).elim | skip) <;> simp [WFrame.fill]
+    notVolRMW := by intro _ _ _ _ _ _ _ h; cases f <;> (first | exact (hf _ rfl).elim | skip) <;> cases h
+    notVolRMWRedex := by cases f <;> (first | exact (hf _ rfl).elim | skip) <;> simp [VolRMWRedex, WFrame.fill]
     notUB := by
       intro hu
-      cases f <;> simp only [WFrame.fill] at hu hsl <;> cases hu <;>
+      cases f <;> (first | exact (hf _ rfl).elim | skip) <;> simp only [WFrame.fill] at hu hsl <;> cases hu <;>
         first
         | exact hsl ‹_›
         | (cases ‹BFRedex _ _ _›; done)
@@ -201,10 +280,10 @@ theorem WFrame.inert_fill {L : Linked} {a : Act} {m : Mem} {f : WFrame} {k : REx
     slice := fun hs => (hsl hs).elim }
 
 /-- No conflict is added by a wrapper: its frame nodes have one kid. -/
-theorem Wrap.not_conflict (w : Wrap) {r : RExpr} (hd : r.done = none) (hn : NotPend r) (h : ¬ ExprConflict r) :
+theorem Wrap.not_conflict (w : Wrap) {r : RExpr} (hw : w.PendFree) (hd : r.done = none) (hn : NotPend r) (h : ¬ ExprConflict r) :
     ¬ ExprConflict (w.plug r) := by
   rintro ⟨n, ty, kids, r', e', hp, hc⟩
-  rcases w.plug_inv hd hn hp with ⟨f, k, he, -, -⟩ | ⟨r'', hp', -⟩
+  rcases w.plug_inv hw hd hn hp with ⟨f, k, -, he, -, -⟩ | ⟨r'', hp', -⟩
   · obtain ⟨i, j, ki, kj, hij, hi, hj, -⟩ := hc.of_unseq
     have hk : kids = [k] := by cases f <;> simp [WFrame.fill] at he <;> exact he.2.2
     subst hk
@@ -214,38 +293,38 @@ theorem Wrap.not_conflict (w : Wrap) {r : RExpr} (hd : r.done = none) (hn : NotP
   · exact h ⟨n, ty, kids, _, _, hp', hc⟩
 
 /-- The redexes of `w.plug r`: the frame nodes are inert. -/
-theorem Wrap.redexes {L : Linked} {a : Act} {m : Mem} (w : Wrap) {r : RExpr} (hd : r.done = none) (hn : NotPend r)
+theorem Wrap.redexes {L : Linked} {a : Act} {m : Mem} (w : Wrap) {r : RExpr} (hw : w.PendFree) (hd : r.done = none) (hn : NotPend r)
     (h : Redexes L a m r) : Redexes L a m (w.plug r) where
   plug r₀ x r' hp := by
-    rcases w.plug_inv hd hn hp with ⟨f, k, rfl, hk, -⟩ | ⟨r'', hp', -⟩
-    · exact .inl (WFrame.inert_fill hk)
+    rcases w.plug_inv hw hd hn hp with ⟨f, k, hf, rfl, hk, -⟩ | ⟨r'', hp', -⟩
+    · exact .inl (WFrame.inert_fill hf hk)
     · exact h.plug _ _ _ hp'
   plugRet r₀ x r' hp := by
-    rcases w.plugRet_inv hd hn hp with ⟨f, k, rfl, hk, -⟩ | ⟨r'', hp', -⟩
-    · exact .inl (WFrame.inert_fill hk)
+    rcases w.plugRet_inv hw hd hn hp with ⟨f, k, hf, rfl, hk, -⟩ | ⟨r'', hp', -⟩
+    · exact .inl (WFrame.inert_fill hf hk)
     · exact h.plugRet _ _ _ hp'
 
 /-- The inert positions of `w.plug r`. -/
-theorem Wrap.inert {L : Linked} {a : Act} {m : Mem} (w : Wrap) {r : RExpr} (hd : r.done = none) (hn : NotPend r)
+theorem Wrap.inert {L : Linked} {a : Act} {m : Mem} (w : Wrap) {r : RExpr} (hw : w.PendFree) (hd : r.done = none) (hn : NotPend r)
     (h : ∀ r₀ x r', Plug r r₀ x r' → Inert L a m r₀) : ∀ r₀ x r', Plug (w.plug r) r₀ x r' → Inert L a m r₀ := by
   intro r₀ x r' hp
-  rcases w.plug_inv hd hn hp with ⟨f, k, rfl, hk, -⟩ | ⟨r'', hp', -⟩
-  · exact WFrame.inert_fill hk
+  rcases w.plug_inv hw hd hn hp with ⟨f, k, hf, rfl, hk, -⟩ | ⟨r'', hp', -⟩
+  · exact WFrame.inert_fill hf hk
   · exact h _ _ _ hp'
 
-theorem Wrap.inertRet {L : Linked} {a : Act} {m : Mem} (w : Wrap) {r : RExpr} (hd : r.done = none) (hn : NotPend r)
+theorem Wrap.inertRet {L : Linked} {a : Act} {m : Mem} (w : Wrap) {r : RExpr} (hw : w.PendFree) (hd : r.done = none) (hn : NotPend r)
     (h : ∀ r₀ x r', PlugRet r r₀ x r' → Inert L a m r₀) :
     ∀ r₀ x r', PlugRet (w.plug r) r₀ x r' → Inert L a m r₀ := by
   intro r₀ x r' hp
-  rcases w.plugRet_inv hd hn hp with ⟨f, k, rfl, hk, -⟩ | ⟨r'', hp', -⟩
-  · exact WFrame.inert_fill hk
+  rcases w.plugRet_inv hw hd hn hp with ⟨f, k, hf, rfl, hk, -⟩ | ⟨r'', hp', -⟩
+  · exact WFrame.inert_fill hf hk
   · exact h _ _ _ hp'
 
 /-- A step of `w.plug r` is a step of `r`. -/
-theorem Wrap.red_inv {X : Ctx} {m m' : Mem} (w : Wrap) {r r₀ x r' : RExpr} (hd : r.done = none) (hn : NotPend r)
+theorem Wrap.red_inv {X : Ctx} {m m' : Mem} (w : Wrap) {r r₀ x r' : RExpr} (hw : w.PendFree) (hd : r.done = none) (hn : NotPend r)
     (hp : Plug (w.plug r) r₀ x r') (hr : Red X r₀ m x m') : ∃ r'', Plug r r₀ x r'' ∧ r' = w.plug r'' := by
-  rcases w.plug_inv hd hn hp with ⟨f, k, rfl, hk, hkn⟩ | h
-  · exact (WFrame.red_fill hk hkn hr).elim
+  rcases w.plug_inv hw hd hn hp with ⟨f, k, hf, rfl, hk, hkn⟩ | h
+  · exact (WFrame.red_fill hf hk hkn hr).elim
   · exact h
 
 section
@@ -254,7 +333,7 @@ variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {log 
 /-- **The ordinary steps of `w.plug r`**, every redex of `r` inert: those of `r`, under
 the wrapper. -/
 theorem reach_wsteps {w : Wrap} {r : RExpr} {c : ExprCont} {k : Cont} {a : Act} {stk : List Frame} {m : Mem}
-    (hc : NotAsm c) (hd : r.done = none) (hn : NotPend r)
+    (hw : w.PendFree) (hc : NotAsm c) (hd : r.done = none) (hn : NotPend r)
     (hin : ∀ r₀ x r', Plug r r₀ x r' → Inert L a m r₀) (hinR : ∀ r₀ x r', PlugRet r r₀ x r' → Inert L a m r₀)
     (hnc : ¬ ExprConflict r) (hex : ∃ r₀ x r' m', Plug r r₀ x r' ∧ r₀.isBuiltin = false ∧ Red ⟨L, a⟩ r₀ m x m')
     (hI : I (.expr (w.plug r) c k a stk m, log))
@@ -262,12 +341,12 @@ theorem reach_wsteps {w : Wrap} {r : RExpr} {c : ExprCont} {k : Cont} {a : Act} 
       Reach (openLTS L E) I W Q (.expr (w.plug r') c k a stk m', log)) :
     Reach (openLTS L E) I W Q (.expr (w.plug r) c k a stk m, log) := by
   have hd' := w.plug_done hd
-  have hnc' := w.not_conflict hd hn hnc
+  have hnc' := w.not_conflict hw hd hn hnc
   obtain ⟨r₀, x, r', m', hp, hb, hr⟩ := hex
   refine reach_silent hI (step_of_red hnc' hb (w.plug_lift hp) hr)
-    (fun l s hs => (step_inert (w.inert hd hn hin) (w.inertRet hd hn hinR) hnc' hd' hc hs).1) fun s hs => ?_
-  obtain ⟨-, r₀, x, r', m', hp, hr, rfl⟩ := step_inert (w.inert hd hn hin) (w.inertRet hd hn hinR) hnc' hd' hc hs
-  obtain ⟨r'', hp', rfl⟩ := w.red_inv hd hn hp hr
+    (fun l s hs => (step_inert (w.inert hw hd hn hin) (w.inertRet hw hd hn hinR) hnc' hd' hc hs).1) fun s hs => ?_
+  obtain ⟨-, r₀, x, r', m', hp, hr, rfl⟩ := step_inert (w.inert hw hd hn hin) (w.inertRet hw hd hn hinR) hnc' hd' hc hs
+  obtain ⟨r'', hp', rfl⟩ := w.red_inv hw hd hn hp hr
   exact hk _ _ _ _ hp' hr
 end
 
@@ -391,17 +470,17 @@ theorem Wrap.mem_trans {w w' w'' : Wrap} (h₁ : w' = w ∨ w' = w.settleCall) (
   · exact .inr rfl
   · exact .inr w.settleCall_idem
 
-/-- **`A` evaluates to an integer under any wrapper**: from `w.plug (.src A)` in a state with
-`Pre`, every run reaches `w'.plug (.val (.int z) fp)`, `w'` the wrapper or the wrapper after a
-call returned through it (`Wrap.settleCall`), with `P z` of the memory and trace there (or
-stays in `W`, as Reach allows). -/
+/-- **`A` evaluates to an integer under any wrapper**: from `w.plug (.src A)` with `Pre`, every
+run reaches `w'.plug (.val (.int z) fp)`, where `w'` is `w` or `w.settleCall` with the stores
+`ps` still pending inserted (`Wrap.PendIn`), with `P z ps` of the memory (before those stores)
+and trace there, or stays in `W`, as Reach allows. -/
 def OpReach (L : Linked) (E : EnvSpec) (I W Q : State × List Event → Prop) (a : Act) (A : Ast.Expr)
-    (Pre : Mem → List Event → Prop) (P : Int → Mem → List Event → Prop) : Prop :=
+    (Pre : Mem → List Event → Prop) (P : Int → List PendStore → Mem → List Event → Prop) : Prop :=
   ∀ (w : Wrap) (c : ExprCont) (k : Cont) (stk : List Frame) (M : Mem) (log : List Event),
-    NotAsm c → Internal stk → Pre M log → I (.expr (w.plug (.src A)) c k a stk M, log) →
-    (∀ w', (w' = w ∨ w' = w.settleCall) → ∀ z fp M' log', P z M' log' →
-      I (.expr (w'.plug (.val (.int z) fp)) c k a stk M', log') →
-      Reach (openLTS L E) I W Q (.expr (w'.plug (.val (.int z) fp)) c k a stk M', log')) →
+    NotAsm c → Internal stk → w.PendFree → Pre M log → I (.expr (w.plug (.src A)) c k a stk M, log) →
+    (∀ w₁ ps w', (w₁ = w ∨ w₁ = w.settleCall) → Wrap.PendIn w₁ ps w' →
+      ∀ z fp M' log', P z ps M' log' → I (.expr (w'.plug (.val (.int z) fp)) c k a stk M', log') →
+        Reach (openLTS L E) I W Q (.expr (w'.plug (.val (.int z) fp)) c k a stk M', log')) →
     Reach (openLTS L E) I W Q (.expr (w.plug (.src A)) c k a stk M, log)
 
 section
@@ -411,12 +490,13 @@ variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : 
 theorem reach_wsrc {w : Wrap} {e : Ast.Expr} {ty : QualType} {cat : ValueCat} {l : SrcPos} {n : ExprNode}
     {A : Ast.Expr} (hkd : kidsOf n = some [A]) {c : ExprCont} {k : Cont} {stk : List Frame} {M : Mem}
     {log : List Event} (he : e = .mk n ty cat l) (hst : ∀ xs body v ty cat loc, e ≠ .mk (.stmtExpr xs body v) ty cat loc)
-    (hu : ∀ x m', Red ⟨L, a⟩ (.src e) M x m' → x = .op n ty [.src A] ∧ m' = M) (hc : NotAsm c) (hIK : IKeep I K)
+    (hu : ∀ x m', Red ⟨L, a⟩ (.src e) M x m' → x = .op n ty [.src A] ∧ m' = M) (hw : w.PendFree) (hc : NotAsm c)
+    (hIK : IKeep I K)
     (hI : I (.expr (w.plug (.src e)) c k a stk M, log))
     (h : I (.expr (w.plug (.op n ty [.src A])) c k a stk M, log) →
       Reach (openLTS L E) I W Q (.expr (w.plug (.op n ty [.src A])) c k a stk M, log)) :
     Reach (openLTS L E) I W Q (.expr (w.plug (.src e)) c k a stk M, log) := by
-  refine reach_wsteps hc rfl (by simp [NotPend, WFrame.fill]) (fun r₀ x r' hp => ?_) (fun r₀ x r' hp => ?_)
+  refine reach_wsteps hw hc rfl (by simp [NotPend, WFrame.fill]) (fun r₀ x r' hp => ?_) (fun r₀ x r' hp => ?_)
     not_exprConflict_src ⟨_, _, _, _, .here, rfl, by subst he; exact Red.unfold hkd⟩ hI fun r₀ x r' m' hp hr => ?_
   · obtain ⟨rfl, -⟩ := plug_src hp; exact inert_src hst
   · obtain ⟨rfl, -⟩ := plugRet_src hp; exact inert_src hst
@@ -424,147 +504,6 @@ theorem reach_wsrc {w : Wrap} {e : Ast.Expr} {ty : QualType} {cat : ValueCat} {l
     obtain ⟨rfl, rfl⟩ := hu _ _ hr
     exact h (hIK.same rfl rfl hI)
 
-/-- **`A && B`** (C17 6.5.13p3-4): `B` starts in `A`'s final memory and trace, only if `A`'s
-value is nonzero; the result is 0 or 1. -/
-theorem reach_andG {A B : Ast.Expr} {ty : QualType} {cat : ValueCat} {l : SrcPos}
-    {Pre : Mem → List Event → Prop} {PA : Int → Mem → List Event → Prop}
-    {PB : Mem → List Event → Int → Mem → List Event → Prop} (hIK : IKeep I K)
-    (hA : OpReach L E I W Q a A Pre PA)
-    (hB : ∀ z M log, PA z M log → z ≠ 0 → OpReach L E I W Q a B (fun M' log' => M' = M ∧ log' = log) (PB M log)) :
-    OpReach L E I W Q a (.mk (.logAnd A B) ty cat l) Pre fun r M' log' =>
-      (PA 0 M' log' ∧ r = 0) ∨
-      ∃ z M₁ log₁ y, PA z M₁ log₁ ∧ z ≠ 0 ∧ PB M₁ log₁ y M' log' ∧ r = if y ≠ 0 then 1 else 0 := by
-  intro w c k stk M log hc hstk hpre hI hcont
-  refine reach_wsrc (n := .logAnd A B) (A := A) rfl rfl (by intros; simp) (fun _ _ h => red_logAnd_src h) hc hIK hI
-    fun hI₀ => ?_
-  refine hA (.andL A B ty :: w) c k stk M log hc hstk hpre hI₀ ?_
-  intro w₁ hw₁ z fp M₁ log₁ hPA hI₁
-  obtain ⟨w', hw', rfl⟩ : ∃ w', (w' = w ∨ w' = w.settleCall) ∧ w₁ = .andL A B ty :: w' := by
-    rcases hw₁ with rfl | rfl
-    · exact ⟨w, .inl rfl, rfl⟩
-    · exact ⟨w.settleCall, .inr rfl, rfl⟩
-  have hex : ∀ m₁, ∃ r' m', Red ⟨L, a⟩ (.op (.logAnd A B) ty [.val (.int z) fp]) m₁ r' m' :=
-    fun _ => ⟨_, _, .logAndL (t := z != 0) (by simp [truth])⟩
-  refine reach_wsteps (w := w') hc rfl (by simp [NotPend, WFrame.fill]) (fun r₀ x r' hp => ?_) (fun r₀ x r' hp => ?_)
-    not_exprConflict_opVal ⟨_, _, _, _, .here, rfl, (hex M₁).choose_spec.choose_spec⟩ hI₁ fun r₀ x r' m' hp hr => ?_
-  · rcases plug_single hp with ⟨rfl, -⟩ | ⟨k', hp', -⟩
-    · exact inert_logOp (.inl ⟨_, _, rfl⟩) hex (by simp)
-    · obtain ⟨rfl, -⟩ := plug_val hp'; exact inert_val
-  · rcases plugRet_single hp with rfl | ⟨k', hp'⟩
-    · exact inert_logOp (.inl ⟨_, _, rfl⟩) hex (by simp)
-    · obtain ⟨rfl, -⟩ := plugRet_val hp'; exact inert_val
-  obtain ⟨rfl, rfl⟩ : r₀ = .op (.logAnd A B) ty [.val (.int z) fp] ∧ r' = x := by
-    rcases plug_single hp with h | ⟨k', hp', -⟩
-    · exact h
-    · obtain ⟨rfl, -⟩ := plug_val hp'; cases hr
-  obtain ⟨rfl, hm⟩ := red_logAnd_val hr
-  subst m'
-  by_cases hz : z = 0
-  · subst hz
-    simp only [bne_self_eq_false, Bool.false_eq_true, ↓reduceIte]
-    exact hcont w' hw' 0 _ M₁ log₁ (.inl ⟨hPA, rfl⟩) (hIK.same rfl rfl hI₁)
-  · have hz' : (z != 0) = true := by simpa using hz
-    simp only [hz', ↓reduceIte]
-    refine hB z M₁ log₁ hPA hz (.seqd (.logAnd A B) ty fp.settle trivial :: w') c k stk M₁ log₁ hc hstk ⟨rfl, rfl⟩
-      (hIK.same rfl rfl hI₁) ?_
-    intro w₂ hw₂ y fp' M₂ log₂ hPB hI₂
-    obtain ⟨fp₂, w'', hw'', rfl⟩ : ∃ fp₂ w'', (w'' = w' ∨ w'' = w'.settleCall) ∧
-        w₂ = .seqd (.logAnd A B) ty fp₂ trivial :: w'' := by
-      rcases hw₂ with rfl | rfl
-      · exact ⟨_, w', .inl rfl, rfl⟩
-      · exact ⟨_, w'.settleCall, .inr rfl, rfl⟩
-    have hn : (∃ a b, ExprNode.logAnd A B = .logAnd a b) ∨ ∃ a b, ExprNode.logAnd A B = .logOr a b :=
-      .inl ⟨_, _, rfl⟩
-    have hex₂ : ∀ m₁, ∃ r' m', Red ⟨L, a⟩ (.seqd (.logAnd A B) ty fp₂ (.val (.int y) fp')) m₁ r' m' :=
-      fun _ => ⟨_, _, .logR hn (t := y != 0) (by simp [truth])⟩
-    refine reach_wsteps (w := w'') hc rfl (by simp [NotPend, WFrame.fill]) (fun r₀ x r' hp => ?_) (fun r₀ x r' hp => ?_)
-      not_exprConflict_seqdVal ⟨_, _, _, _, .here, rfl, (hex₂ M₂).choose_spec.choose_spec⟩ hI₂
-      fun r₀ x r' m' hp hr => ?_
-    · rcases plug_seqd_inv hp with ⟨rfl, -⟩ | ⟨k', hp', -⟩
-      · exact inert_logSeqd hn hex₂
-      · obtain ⟨rfl, -⟩ := plug_val hp'; exact inert_val
-    · rcases plugRet_seqd_inv hp with ⟨rfl, -⟩ | ⟨k', hp', -⟩
-      · exact inert_logSeqd hn hex₂
-      · obtain ⟨rfl, -⟩ := plugRet_val hp'; exact inert_val
-    obtain ⟨rfl, rfl⟩ : r₀ = .seqd (.logAnd A B) ty fp₂ (.val (.int y) fp') ∧ r' = x := by
-      rcases plug_seqd_inv hp with h | ⟨k', hp', -⟩
-      · exact h
-      · obtain ⟨rfl, -⟩ := plug_val hp'; cases hr
-    obtain ⟨rfl, hm⟩ := red_logR hn hr
-    subst m'
-    exact hcont w'' (Wrap.mem_trans hw' hw'') _ _ M₂ log₂
-      (.inr ⟨z, M₁, log₁, y, hPA, hz, hPB, by by_cases hy : y = 0 <;> simp [hy]⟩) (hIK.same rfl rfl hI₂)
-
-/-- **`A || B`** (C17 6.5.14p3-4): `B` starts in `A`'s final memory and trace, only if `A`'s
-value is zero; the result is 0 or 1. -/
-theorem reach_orG {A B : Ast.Expr} {ty : QualType} {cat : ValueCat} {l : SrcPos}
-    {Pre : Mem → List Event → Prop} {PA : Int → Mem → List Event → Prop}
-    {PB : Mem → List Event → Int → Mem → List Event → Prop} (hIK : IKeep I K)
-    (hA : OpReach L E I W Q a A Pre PA)
-    (hB : ∀ z M log, PA z M log → z = 0 → OpReach L E I W Q a B (fun M' log' => M' = M ∧ log' = log) (PB M log)) :
-    OpReach L E I W Q a (.mk (.logOr A B) ty cat l) Pre fun r M' log' =>
-      (∃ z, PA z M' log' ∧ z ≠ 0 ∧ r = 1) ∨
-      ∃ M₁ log₁ y, PA 0 M₁ log₁ ∧ PB M₁ log₁ y M' log' ∧ r = if y ≠ 0 then 1 else 0 := by
-  intro w c k stk M log hc hstk hpre hI hcont
-  refine reach_wsrc (n := .logOr A B) (A := A) rfl rfl (by intros; simp) (fun _ _ h => red_logOr_src h) hc hIK hI
-    fun hI₀ => ?_
-  refine hA (.orL A B ty :: w) c k stk M log hc hstk hpre hI₀ ?_
-  intro w₁ hw₁ z fp M₁ log₁ hPA hI₁
-  obtain ⟨w', hw', rfl⟩ : ∃ w', (w' = w ∨ w' = w.settleCall) ∧ w₁ = .orL A B ty :: w' := by
-    rcases hw₁ with rfl | rfl
-    · exact ⟨w, .inl rfl, rfl⟩
-    · exact ⟨w.settleCall, .inr rfl, rfl⟩
-  have hex : ∀ m₁, ∃ r' m', Red ⟨L, a⟩ (.op (.logOr A B) ty [.val (.int z) fp]) m₁ r' m' :=
-    fun _ => ⟨_, _, .logOrL (t := z != 0) (by simp [truth])⟩
-  refine reach_wsteps (w := w') hc rfl (by simp [NotPend, WFrame.fill]) (fun r₀ x r' hp => ?_) (fun r₀ x r' hp => ?_)
-    not_exprConflict_opVal ⟨_, _, _, _, .here, rfl, (hex M₁).choose_spec.choose_spec⟩ hI₁ fun r₀ x r' m' hp hr => ?_
-  · rcases plug_single hp with ⟨rfl, -⟩ | ⟨k', hp', -⟩
-    · exact inert_logOp (.inr ⟨_, _, rfl⟩) hex (by simp)
-    · obtain ⟨rfl, -⟩ := plug_val hp'; exact inert_val
-  · rcases plugRet_single hp with rfl | ⟨k', hp'⟩
-    · exact inert_logOp (.inr ⟨_, _, rfl⟩) hex (by simp)
-    · obtain ⟨rfl, -⟩ := plugRet_val hp'; exact inert_val
-  obtain ⟨rfl, rfl⟩ : r₀ = .op (.logOr A B) ty [.val (.int z) fp] ∧ r' = x := by
-    rcases plug_single hp with h | ⟨k', hp', -⟩
-    · exact h
-    · obtain ⟨rfl, -⟩ := plug_val hp'; cases hr
-  obtain ⟨rfl, hm⟩ := red_logOr_val hr
-  subst m'
-  by_cases hz : z = 0
-  · subst hz
-    simp only [bne_self_eq_false, Bool.false_eq_true, ↓reduceIte]
-    refine hB 0 M₁ log₁ hPA rfl (.seqd (.logOr A B) ty fp.settle trivial :: w') c k stk M₁ log₁ hc hstk ⟨rfl, rfl⟩
-      (hIK.same rfl rfl hI₁) ?_
-    intro w₂ hw₂ y fp' M₂ log₂ hPB hI₂
-    obtain ⟨fp₂, w'', hw'', rfl⟩ : ∃ fp₂ w'', (w'' = w' ∨ w'' = w'.settleCall) ∧
-        w₂ = .seqd (.logOr A B) ty fp₂ trivial :: w'' := by
-      rcases hw₂ with rfl | rfl
-      · exact ⟨_, w', .inl rfl, rfl⟩
-      · exact ⟨_, w'.settleCall, .inr rfl, rfl⟩
-    have hn : (∃ a b, ExprNode.logOr A B = .logAnd a b) ∨ ∃ a b, ExprNode.logOr A B = .logOr a b :=
-      .inr ⟨_, _, rfl⟩
-    have hex₂ : ∀ m₁, ∃ r' m', Red ⟨L, a⟩ (.seqd (.logOr A B) ty fp₂ (.val (.int y) fp')) m₁ r' m' :=
-      fun _ => ⟨_, _, .logR hn (t := y != 0) (by simp [truth])⟩
-    refine reach_wsteps (w := w'') hc rfl (by simp [NotPend, WFrame.fill]) (fun r₀ x r' hp => ?_) (fun r₀ x r' hp => ?_)
-      not_exprConflict_seqdVal ⟨_, _, _, _, .here, rfl, (hex₂ M₂).choose_spec.choose_spec⟩ hI₂
-      fun r₀ x r' m' hp hr => ?_
-    · rcases plug_seqd_inv hp with ⟨rfl, -⟩ | ⟨k', hp', -⟩
-      · exact inert_logSeqd hn hex₂
-      · obtain ⟨rfl, -⟩ := plug_val hp'; exact inert_val
-    · rcases plugRet_seqd_inv hp with ⟨rfl, -⟩ | ⟨k', hp', -⟩
-      · exact inert_logSeqd hn hex₂
-      · obtain ⟨rfl, -⟩ := plugRet_val hp'; exact inert_val
-    obtain ⟨rfl, rfl⟩ : r₀ = .seqd (.logOr A B) ty fp₂ (.val (.int y) fp') ∧ r' = x := by
-      rcases plug_seqd_inv hp with h | ⟨k', hp', -⟩
-      · exact h
-      · obtain ⟨rfl, -⟩ := plug_val hp'; cases hr
-    obtain ⟨rfl, hm⟩ := red_logR hn hr
-    subst m'
-    exact hcont w'' (Wrap.mem_trans hw' hw'') _ _ M₂ log₂
-      (.inr ⟨M₁, log₁, y, hPA, hPB, by by_cases hy : y = 0 <;> simp [hy]⟩) (hIK.same rfl rfl hI₂)
-  · have hz' : (z != 0) = true := by simpa using hz
-    simp only [hz', ↓reduceIte]
-    exact hcont w' hw' 1 _ M₁ log₁ (.inl ⟨z, hPA, hz, rfl⟩) (hIK.same rfl rfl hI₁)
 end
 
 /-! ### The pure leaf -/
@@ -575,7 +514,7 @@ variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : 
 /-- **A pure integer expression partly evaluated under a wrapper** runs to its value, the
 memory and trace unchanged, the wrapper too (no call returns through it). -/
 theorem reach_wPE (hIK : IKeep I K) {A : Ast.Expr} {z : Int} {w : Wrap} {c : ExprCont} {k : Cont}
-    {stk : List Frame} {M : Mem} {log : List Event} (hc : NotAsm c) (hz : pureVal ⟨L, a⟩ M A = some z)
+    {stk : List Frame} {M : Mem} {log : List Event} (hw : w.PendFree) (hc : NotAsm c) (hz : pureVal ⟨L, a⟩ M A = some z)
     (h : ∀ fp, I (.expr (w.plug (.val (.int z) fp)) c k a stk M, log) →
       Reach (openLTS L E) I W Q (.expr (w.plug (.val (.int z) fp)) c k a stk M, log)) :
     ∀ r, PE ⟨L, a⟩ M A r → I (.expr (w.plug r) c k a stk M, log) →
@@ -591,7 +530,7 @@ theorem reach_wPE (hIK : IKeep I K) {A : Ast.Expr} {z : Int} {w : Wrap} {c : Exp
       exact h _ hI
     | none =>
       obtain ⟨r₀, x, r', hp, ⟨e₀, he₀⟩, hr⟩ := exists_red hpe hd
-      refine reach_wsteps hc hd (fun st e he => by subst he; exact hpe.not_pend)
+      refine reach_wsteps hw hc hd (fun st e he => by subst he; exact hpe.not_pend)
         (fun r₀ x r' hp => (plug_PE hp hpe).choose_spec.1.inert)
         (fun r₀ x r' hp => (plugRet_PE hp hpe).choose_spec.inert)
         (not_exprConflict_of_reads hpe.reads) ⟨r₀, x, r', M, hp, he₀.not_builtin, hr⟩ hI
@@ -603,10 +542,10 @@ theorem reach_wPE (hIK : IKeep I K) {A : Ast.Expr} {z : Int} {w : Wrap} {c : Exp
 evaluates to it, the memory and the trace unchanged. -/
 theorem OpReach.pure (hIK : IKeep I K) {A : Ast.Expr} {Pre : Mem → List Event → Prop}
     (hv : ∀ M log, Pre M log → (pureVal ⟨L, a⟩ M A).isSome) :
-    OpReach L E I W Q a A Pre fun z M' log' => Pre M' log' ∧ pureVal ⟨L, a⟩ M' A = some z := by
-  intro w c k stk M log hc _ hpre hI hcont
+    OpReach L E I W Q a A Pre fun z ps M' log' => ps = [] ∧ Pre M' log' ∧ pureVal ⟨L, a⟩ M' A = some z := by
+  intro w c k stk M log hc _ hw hpre hI hcont
   obtain ⟨z, hz⟩ := Option.isSome_iff_exists.mp (hv M log hpre)
-  exact reach_wPE hIK hc hz (fun fp hI' => hcont w (.inl rfl) z fp M log ⟨hpre, hz⟩ hI') _
+  exact reach_wPE hIK hw hc hz (fun fp hI' => hcont w [] w (.inl rfl) (.nil w) z fp M log ⟨rfl, hpre, hz⟩ hI') _
     (.src (good_of_pureVal hz)) hI
 end
 
