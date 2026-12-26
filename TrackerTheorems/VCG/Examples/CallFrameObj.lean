@@ -22,13 +22,6 @@ namespace VerifiedCC.Logic.VCG.Examples
 open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Sem VerifiedCC.Logic LeanCFrontend LeanCFrontend.Ast
   TrackerTheorems.Run
 
-/-- The address `&x` of a local whose block is `b` is the pointer to `b`
-(an argument `argVals` takes). -/
-theorem argVal_addrLocal {X : Ctx} {m : Mem} {x : String} {b : BlockId} (hb : X.act.locals x = some b)
-    {t pt : QualType} {cat : ValueCat} {l l' : SrcPos} :
-    argVal X m (.mk (.addrOf (.mk (.var (.local x)) t .lvalue l)) pt cat l') = some (.ptr (.blk b 0 .whole)) := by
-  simp [argVal, pureVal, ptrVal, locVal, refBlock, hb]
-
 /-- A member offset within a live object cell is a valid pointer move. -/
 theorem addPtr_of_cellAt {m : Mem} {b : BlockId} {n al : Nat} (h : CellAt m b n al) {k : Nat} (hk : k ≤ n) (s : PtrSub) :
     (addPtr m (.blk b 0 s) k).isSome := by
@@ -231,6 +224,22 @@ example (hIK : IKeep I K) {c nk : Nat} {τ : List Slot} (hF : FrB true L m₀ A 
     rw [look_forget, hly]; simp [forgetSlot, hne]
   refine hfin w log' M' hpo.2.2 (hF'.pureVal hly' hlay hvy hlo) ?_ hI'
   exact hF'.pop
+
+/-- **The callee's `*b = c;`** (canonio.c:43, `getbyte`), `b` pointing
+into its caller's unshared object below the entry memory's `next`
+(`reach_vcg_assignLt`): its return gives the caller `KeepsOn` with that
+block in the footprint (`KeepsOn.setMem_left`), what the caller's call
+twin asks of the callee's postcondition (`hPK`). -/
+example (hIK : IKeep I K) (hF : FrB true L m₀ A S M) {lhs rhs : Ast.Expr} {bx off : Nat} {ch : Chunk} {al : Nat}
+    {w : Val} {bs : List AByte} (ha : AsgL ⟨L, A⟩ M lhs rhs bx off ch al w bs) (hb : bx < m₀.next)
+    (hsh : ∀ blk, M.blocks bx = some blk → blk.shared = false) {ty : QualType} {cat : ValueCat} {loc : SrcPos}
+    (hKb : ¬ K bx) (hK : ∀ b, K b → b < m₀.next) (hks : k.scopes = scopes S)
+    (hI : I (.stmt (.expr (.mk (.assign lhs rhs) ty cat loc)) k A stk M, log))
+    (hfin : ∀ M', KeepsOn m₀ (M'.freeAll k.scopes) [bx] [] → I (.stmt .null k A stk M', log) →
+      Reach (openLTS L E) I W Q (.stmt .null k A stk M', log)) :
+    Reach (openLTS L E) I W Q (.stmt (.expr (.mk (.assign lhs rhs) ty cat loc)) k A stk M, log) :=
+  reach_vcg_assignLt hIK hF ha hb hsh hKb hK hI fun M' hF' _ _ hI' =>
+    hfin M' (KeepsOn.setMem_left (KeepsOn.of_keepsH (KeepsB.true_iff.mp (hF'.ret hks).1))) hI'
 
 end
 

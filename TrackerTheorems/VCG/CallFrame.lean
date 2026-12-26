@@ -62,6 +62,57 @@ theorem KeepsOn.of_keepsH {m M : Mem} (h : KeepsH m M) : KeepsOn m M [] [] where
 theorem KeepsOn.of_keeps {m M : Mem} (h : Keeps m M) : KeepsOn m M [] [] :=
   KeepsOn.of_keepsH (KeepsH.of_keeps h)
 
+theorem BlkShape.setBytes_left {blk : Block} {off : Nat} {bs : List AByte} {n : Option Block}
+    (h : BlkShape (some (Mem.setBytes blk off bs)) n) : BlkShape (some blk) n := by
+  obtain ⟨b', rfl, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10⟩ := h
+  refine ⟨b', rfl, h1, h2, h3, h4, h5, h6, h7, h8, h9, ?_⟩
+  simpa [Mem.setBytes, EnvHeap] using h10
+
+theorem BlkShape.setBytes (blk : Block) (off : Nat) (bs : List AByte) :
+    BlkShape (some blk) (some (Mem.setBytes blk off bs)) :=
+  ⟨_, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, .inl ⟨rfl, rfl⟩⟩
+
+/-- **A write before a call joins the call's footprint**: a call's effect
+on the memory with block `b` written is, on the memory before the write,
+an effect writing `b` too. -/
+theorem KeepsOn.setMem_left {m M : Mem} {b : BlockId} {off : Nat} {bs : List AByte} {xs : List BlockId}
+    {cs : List PlaceCon} (h : KeepsOn (VerifiedCC.Logic.setMem m b off bs) M xs cs) : KeepsOn m M (b :: xs) cs := by
+  unfold VerifiedCC.Logic.setMem at h
+  split at h
+  · rename_i blk hb
+    exact {
+      next_le := h.next_le
+      old := fun b' hb' hn => by
+        simp only [List.mem_cons, not_or] at hn
+        rw [h.old b' hb' hn.2]; simp [Mem.update, hn.1]
+      shape := fun b' hm hb' => by
+        by_cases hx : b' ∈ xs
+        · have := h.shape b' hx hb'
+          by_cases e : b' = b
+          · subst e; simp only [Mem.update] at this; rw [hb]; exact this.setBytes_left
+          · simpa [Mem.update, e] using this
+        · have e : b' = b := by simpa [hx] using hm
+          subst e
+          rw [h.old b' hb' hx, hb]; simp only [Mem.update]; exact BlkShape.setBytes _ _ _
+      dead := h.dead
+      priv := h.priv
+      fresh := h.fresh
+      clock_le := h.clock_le
+      ambNext_le := h.ambNext_le
+      choice := h.choice
+      cons := h.cons
+      rest := by have e := h.rest; cases m; cases M; simp_all [callRest, Mem.update] }
+  · exact {
+      next_le := h.next_le
+      old := fun b' hb' hn => h.old b' hb' fun hx => hn (List.mem_cons_of_mem _ hx)
+      shape := fun b' hm hb' => by
+        by_cases hx : b' ∈ xs
+        · exact h.shape b' hx hb'
+        · have e : b' = b := by simpa [hx] using hm
+          subst e; rw [h.old b' hb' hx]; rename_i hn; rw [hn]; rfl
+      dead := h.dead, priv := h.priv, fresh := h.fresh, clock_le := h.clock_le, ambNext_le := h.ambNext_le
+      choice := h.choice, cons := h.cons, rest := h.rest }
+
 end VerifiedCC.Logic
 
 namespace VerifiedCC.Logic.VCG
@@ -385,5 +436,12 @@ theorem reach_vcg_asgCallGStmt (hF : FrB true L m₀ A S M) {x : String} {s : Sl
     exact h z log' M' cs hpo hC this hI'
 
 end
+
+/-- The address `&x` of a local whose block is `b` is the pointer to `b`
+(an argument `argVals` takes). -/
+theorem argVal_addrLocal {X : Ctx} {m : Mem} {x : String} {b : BlockId} (hb : X.act.locals x = some b)
+    {t pt : QualType} {cat : ValueCat} {l l' : SrcPos} :
+    argVal X m (.mk (.addrOf (.mk (.var (.local x)) t .lvalue l)) pt cat l') = some (.ptr (.blk b 0 .whole)) := by
+  simp [argVal, pureVal, ptrVal, locVal, refBlock, hb]
 
 end VerifiedCC.Logic.VCG
