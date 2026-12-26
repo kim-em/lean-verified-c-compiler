@@ -14,7 +14,7 @@ volatile-qualified lvalue a volatile access (`LowRAt.vload`, `vassign`,
 every value through `Slice.QualType.slice?` or `Slice.QualType.flt?`,
 whose qualifiers (`Slice.sliceQuals`) are never `volatile`, so a typed
 expression has none of those nodes at `vol := false`
-(`typed_not_volNode`). `GE` has no volatile read-modify-write
+(`typed_not_volNode`). `GEAt`, at either `bf`, has no volatile read-modify-write
 (`ge_not_volRMWNode`) until iii-3 (refused at `vol := true` before
 then).
 -/
@@ -153,12 +153,12 @@ def VolRMWNode : ExprNode → Prop
   | _ => False
 
 /-- **Nor is a volatile read-modify-write a node of an expression every
-part of which has a rule** (`GE`: `C.NodeInSlice` asks a non-volatile
+part of which has a rule** (`GEAt`, at either `bf`: `C.NodeInSlice` asks a non-volatile
 lvalue of each, and `NodeOK`'s `VolOK` is a load or an assignment). A
 volatile load or assignment is one (iii-2b); a read-modify-write is
 admitted by iii-3. -/
 theorem ge_not_volRMWNode {L : C.Linked} {a : C.Act} {n : ExprNode} {ty : QualType} {c : ValueCat} {l : SrcPos}
-    (h : Progress.GE L a (.mk n ty c l)) (hv : VolRMWNode n) : False := by
+    {bf : Bool} (h : Progress.GEAt L a bf (.mk n ty c l)) (hv : VolRMWNode n) : False := by
   cases h with
   | node _ hn _ _ =>
     unfold VolRMWNode at hv
