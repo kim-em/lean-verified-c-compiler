@@ -218,6 +218,19 @@ theorem objPos_atomicVolStep {L : Linked} {a : Act} {r r' : RExpr} {m m' : Mem} 
   | hitRMW ha _ he => exact objPos_hitEv he (objPos_atomicStep ha hp)
   | hitCas ha _ he => exact objPos_hitEv he (objPos_atomicStep ha hp)
 
+/-- A volatile read-modify-write (`VolRMW`) keeps live objects of positive size: its read, the
+address revealed, the computation and the write. -/
+theorem objPos_volRMW {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {P : LeanCFrontend.Ast.Program} {r r' : RExpr}
+    {m m' : Mem} {evs : List Event} (h : VolRMW T es P r m evs r' m') (hp : ObjPos m) : ObjPos m' := by
+  cases h with
+  | compound _ _ _ hl hr ha hc₁ _ _ hc₂ hs _ hb =>
+    exact objPos_volAbi hb (objPos_store hs (objPos_conv hc₂ (objPos_conv hc₁ (objPos_volAbi ha (objPos_reveal hr (objPos_loadV hl hp))))))
+  | ptrCompound _ _ _ hl hr ha _ hs _ hb | ptrIncDec _ _ hl hr ha _ hs _ hb
+  | vmPtrCompound _ _ _ hl hr ha _ hs _ hb | vmPtrIncDec _ _ hl hr ha _ hs _ hb =>
+    exact objPos_volAbi hb (objPos_store hs (objPos_commitAdd (objPos_volAbi ha (objPos_reveal hr (objPos_loadV hl hp))) _ _))
+  | incDec _ _ _ _ _ hl hr ha _ hs _ hb =>
+    exact objPos_volAbi hb (objPos_store hs (objPos_volAbi ha (objPos_reveal hr (objPos_loadV hl hp))))
+
 /-- **The redex steps** keep live objects of positive size. -/
 theorem objPos_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') (hp : ObjPos m) : ObjPos m' := by
   induction h with
@@ -348,11 +361,7 @@ theorem objPos_step {am : Bool} (hO : ObjsPos ps)
   | continueS => cases hm'; exact objPos_freeAll _ (hp _ rfl)
   | exprStep _ _ hr => cases hm'; exact objPos_red hr (hp _ rfl)
   | vol _ _ hv => cases hm'; exact objPos_volStep hv (hp _ rfl)
-  | volRMW _ hpl hv =>
-    -- Nor a volatile read-modify-write (`GRAt.not_volRMW`).
-    obtain ⟨-, -, P, B, -, he | ⟨-, E₀, body, hp, -⟩, -⟩ := hinv.sinv
-    · exact ((Progress.plug_GR hpl.plug he).1.not_volRMW hv).elim
-    · exact ((sePre_pos hp hpl.plug).no_volRMW hv).elim
+  | volRMW _ _ hv => cases hm'; exact objPos_volRMW hv (hp _ rfl)
   | atomic _ _ _ ha => cases hm'; exact objPos_atomicStep ha (hp _ rfl)
   | atomicVol _ _ hv => cases hm'; exact objPos_atomicVolStep hv (hp _ rfl)
   | call _ hc =>

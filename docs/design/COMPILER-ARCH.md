@@ -439,7 +439,8 @@ the target of its simulation).
   change its share of the stack (`Flat.EnvFree`: the free stack below
   its stack pointer and every pending call's argument window, outside
   its live allocations) and the bytes private to it (`Flat.Scribble`, `FlatLayout.Private`: as `Target.Open.Private`,
-  canonical bytes outside the stack and the 16 bytes below it, outside
+  bytes below the profile's `privBound` outside the stack and the
+  profile's `excl` bytes below it (on x86-64 the canonical bytes and 16), outside
   every symbol's extent and outside the environment's live allocations,
   which every state records, `FAct.heap` and the heap of a wait state,
   `Flat.heapAfter`); its output and input do not touch memory. It calls
@@ -508,8 +509,8 @@ the target of its simulation).
   `Bridge.InitRel (genvOf gs) gs FL m₀ f₀`, in an environment whose image area
   covers the layout's memory of the units and every symbol's extent
   (`ImageAreaOK gs E FL`: `E.imageArea`, the addresses at which the
-  environment never allocates, contains `Owned` (the 16 bytes below the
-  stack, the units' initialized objects and their functions) and the
+  environment never allocates, contains `Owned` (the profile's `excl` bytes
+  below the stack, 16 on x86-64, the units' initialized objects and their functions) and the
   extents of the symbols they declare; an executable's linked footprint
   also reserves the whole stack, a shared object's, of the stack, only
   the 16 bytes below it, `Open.footprint`),

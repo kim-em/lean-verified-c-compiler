@@ -181,6 +181,7 @@ import VerifiedCC.Proof.Opt.PromoteInvStep
 import VerifiedCC.Proof.Opt.PromoteOwned
 import VerifiedCC.Proof.Opt.PromoteKeep
 import VerifiedCC.Proof.Opt.PromoteFlow
+import VerifiedCC.Proof.Opt.PromoteEntry
 import VerifiedCC.Proof.Opt.PromoteClaims
 import VerifiedCC.Proof.Opt.PromoteFlowStep
 import VerifiedCC.Proof.Opt.PromoteMatch
@@ -227,6 +228,7 @@ import VerifiedCC.Compile.Pipeline
 import VerifiedCC.Compile.X64
 import VerifiedCC.Compile.NeutralTests
 import VerifiedCC.Compile.PosTests
+import VerifiedCC.Compile.DbgTests
 import VerifiedCC.Compile.LinesTests
 import VerifiedCC.Compile.CodeModelTests
 import VerifiedCC.Compile.OpenLoadedTests
@@ -266,6 +268,7 @@ import VerifiedCC.IR.Lc.LowerTestsAtomic
 import VerifiedCC.IR.Lc.LowerTestsVla
 import VerifiedCC.IR.Lc.LowerTestsRetMem
 import VerifiedCC.IR.Lc.LowerTestsRetMemEntry
+import VerifiedCC.IR.Lc.LowerTestsVaTarget
 import VerifiedCC.Frontend.TypedFacts
 import VerifiedCC.Frontend.ElemFacts
 import VerifiedCC.Frontend.CopyFacts
@@ -316,6 +319,8 @@ import VerifiedCC.Bridge.FlatMem
 import VerifiedCC.IR.Expr.Flat
 import VerifiedCC.IR.Cfg.Flat
 import VerifiedCC.Bridge.FlatTests
+import VerifiedCC.Bridge.ProfileTests
+import VerifiedCC.Bridge.FltProfileTests
 import VerifiedCC.Bridge.FrameVolTests
 import VerifiedCC.Bridge.InitTests
 import VerifiedCC.Bridge.Basic
@@ -527,6 +532,8 @@ import VerifiedCC.Proof.Lower.SimCall
 import VerifiedCC.Proof.Lower.ExprSteps
 import VerifiedCC.Proof.Lower.ExprPtr
 import VerifiedCC.Proof.Lower.ExprVla
+import VerifiedCC.Proof.Lower.ExprVlaMod
+import VerifiedCC.Proof.Lower.CombinedVla
 import VerifiedCC.Proof.Lower.Acts
 import VerifiedCC.Proof.Lower.InvStep
 import VerifiedCC.Proof.Lower.TInvStep
@@ -542,7 +549,9 @@ import VerifiedCC.Proof.Lower.VolSim
 import VerifiedCC.Proof.Lower.AtomSim
 import VerifiedCC.Proof.Lower.AtomHitSim
 import VerifiedCC.Proof.Lower.AtomStep
+import VerifiedCC.Proof.Lower.AtomStepTests
 import VerifiedCC.Proof.Lower.AtomTyped
+import VerifiedCC.Proof.Lower.VolRMWSim
 import VerifiedCC.Proof.Lower.RetTy
 import VerifiedCC.Proof.Lower.Assemble
 import VerifiedCC.Proof.Lower.StepParts
@@ -617,6 +626,7 @@ import VerifiedCC.Proof.Progress.MemRes
 import VerifiedCC.Proof.Progress.VolKidsTests
 import VerifiedCC.Proof.Progress.AtomKidsTests
 import VerifiedCC.Proof.Progress.BfProgressTests
+import VerifiedCC.Proof.Progress.VolRMWStepTests
 import VerifiedCC.Proof.Progress.Static
 import VerifiedCC.Proof.Progress.Unit
 import VerifiedCC.Proof.Progress.VolEntry

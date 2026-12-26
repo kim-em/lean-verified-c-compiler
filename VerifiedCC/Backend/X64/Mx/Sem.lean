@@ -688,11 +688,11 @@ def exec (R : Nat → Bool) (a : Act) (m : FMem) : Instr → Res (Regs × FMem)
       let v ← readOp FL R a m w y
       pure (a.regs.setW .b32 dst (if c.eval (low w (a.regs x)) (low w v) then 1 else 0), m)
   | .fbin f op dst x y =>
-      pure (a.regs.set dst (fput (farithBits op f (fget f (a.regs x)) (fget f (a.regs y)))), m)
+      pure (a.regs.set dst (fput (FL.prof.flt.arith op f (fget f (a.regs x)) (fget f (a.regs y)))), m)
   | .fneg f dst x => do
       let v ← Res.ofOption ((C.fltNeg f (fltVal f (fget f (a.regs x)))).bind (fltBits f))
       pure (a.regs.set dst (fput v), m)
-  | .fcvt f f' dst x => pure (a.regs.set dst (fput (fconvBits f f' (fget f (a.regs x)))), m)
+  | .fcvt f f' dst x => pure (a.regs.set dst (fput (FL.prof.flt.conv f f' (fget f (a.regs x)))), m)
   | .itof w s f dst x => do
       let v ← Res.ofOption (fltBits f (intToFltS s f (ival s (low w (a.regs x)))))
       pure (a.regs.set dst (fput v), m)

@@ -116,7 +116,7 @@ theorem slotAt_mem {M : Mem} {b : BlockId} (h : CellAt M b 48 16) {off : Nat} (h
     (hoff : off + 4 ≤ 48) : SlotAt M b off 4 4 := by
   obtain ⟨blk, hb, h0, hal, hkd, hsz, hdv, -, hvol, hcf⟩ := h
   exact ⟨blk, hb, ⟨by decide, hal, by simp [Block.isObject, hkd], by omega,
-    Nat.dvd_trans (by decide) hdv, h4, by decide, hvol⟩,
+    hdv.mono (by decide), h4, by decide, hvol⟩,
     writableBytes_of_blockConstFree (by simp [Block.isWritable, hkd]) hcf _ _⟩
 
 section
@@ -153,7 +153,7 @@ theorem exec_initRecs {k : Cont} {stk : List Frame} {M : Mem} (hc : CellAt M b 4
   exact exec_initZeroAgg (lv := mLV "recs") (off := 0) (sty := tU) (kk := 4) (sg := false) (al := 4) (mA_recs u b)
     (mA_localVar u b (.inl rfl)) rfl rfl rfl (by rw [hcs, hT]; rfl) hb hal hsz (by rw [hcs, hT]; rfl)
     (by rw [hcs, hT]; rfl) rfl (access_mU hT)
-    ⟨by decide, hal, by simp [Block.isObject, hkd], by omega, Nat.dvd_trans (by decide) hdv, Nat.dvd_zero _,
+    ⟨by decide, hal, by simp [Block.isObject, hkd], by omega, hdv.mono (by decide), Nat.dvd_zero _,
       by decide, hvol⟩ (by decide) (by rw [hcs]; rfl) hv hz h
 end
 
@@ -199,7 +199,7 @@ theorem ptrVal_recsD (hP : L.prog u = program) (hD : CellAt M b 48 16) {f₁ f�
   refine ptrVal_decay rfl (mA_recs u b) hb ?_
   show DecayOK blk (decayExtent L (mA u b) M _).1 (decayExtent L (mA u b) M _).2
   rw [decayExtent_recs hT hP]
-  exact ⟨hal, by simp [Block.isObject, hkd], Nat.zero_le _, Nat.dvd_trans (by decide) hdv⟩
+  exact ⟨hal, by simp [Block.isObject, hkd], Nat.zero_le _, hdv.mono (by decide)⟩
 
 /-- **`recs[i]`**, `i = j < 6`: `8 j` bytes into `recs`'s block. -/
 theorem locVal_elemR (hP : L.prog u = program) (hD : CellAt M b 48 16) {j : Nat} (hj : j < 6)
@@ -266,8 +266,8 @@ theorem ptrVal_recsArg (hP : L.prog u = program) (hD : CellAt M b 48 16) (l : Li
   obtain ⟨blk, hb, h0, hal, hkd, hsz, hdv, -, -⟩ := hD'
   rw [recsArg, ptrVal_pconv (ptrVal_recsD hT hP hD l[0]! l[1]!)]
   simp only [Ast.Expr.ty]
-  exact castPtr_aligned hb hal (Nat.dvd_zero _) (show ptrAlign L.target (L.prog u) tcR ∣ blk.align by
-    rw [ptrAlign_tcR hT hP]; exact Nat.dvd_trans (by decide) hdv)
+  exact castPtr_aligned hb hal (Nat.dvd_zero _) (show BlkAligned blk (ptrAlign L.target (L.prog u) tcR) by
+    rw [ptrAlign_tcR hT hP]; exact hdv.mono (by decide))
 
 /-- **The arguments of `checksum(recs, 6)`**: the start of `recs`'s block
 and `6`. -/

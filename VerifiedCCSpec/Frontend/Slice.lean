@@ -4474,32 +4474,46 @@ def checkFunction (es : Array EnumInfo) (f : FunctionDecl) (floats : Bool := fal
      else ok) ++
     -- Without a prototype, the parameters' declared types are the type
     -- the definition is entered at (`defType`), which `checkFunType` did
-    -- not see.
+    -- not see. In a K&R definition (`b.knr`) they are checked without
+    -- their volatile qualifiers (`QualType.unVol`): a parameter with a
+    -- volatile part is checked by `checkLocal` below, as a prototyped one
+    -- is. Any other body is checked at the declared type, and a refusal
+    -- is reported at the declared type itself.
     (if f.type.prototyped then ok else
-      b.params.foldl (fun acc p => acc ++ checkSigTy es p.var.loc s!"a parameter of '{f.name}'" p.var.type floats) ok) ++
+      b.params.foldl (fun acc p => acc ++
+        let c := fun q => checkSigTy es p.var.loc s!"a parameter of '{f.name}'" q floats
+        if b.knr && (c (QualType.unVol p.var.type)).rejections.isEmpty then ok else c p.var.type) ok) ++
     b.params.foldl (fun acc p => acc ++ checkLocal es f.name p.var floats ++
       -- C converts an argument to a `_Bool` parameter at entry (`C.entryVal`),
       -- which the proof does not yet follow (`Typed.func`).
       (if notBoolTy es p.var.type then ok else
         reject "slice.type" p.var.loc s!"a _Bool parameter of {what} is outside the slice") ++
-      -- They differ only in a K&R definition, for a parameter the default
-      -- argument promotions change (`char`, `short`, `float`): its types
-      -- differ up to typedef names (`CType.erase`, qualifiers apart), at
-      -- either flag. When they agree there and only their slice types
-      -- differ (a K&R definition's `volatile int` parameter, passed as an
-      -- `int`), the refusal names the type, not the passing: a K&R
-      -- definition's volatile parameter is outside the slice (a
-      -- completeness limit), though `checkLocal` admits its declared type.
-      -- A prototyped definition's parameter is received at its declared
-      -- type, a volatile one included (neither has a `slice?` type).
+      -- The received type (`Param.incoming`) and the declared type. Their
+      -- underlying types (`CType.erase` of `.ty`: top-level qualifiers and
+      -- typedef spellings apart, nested qualifiers kept) differ only in a
+      -- K&R definition, for a parameter the
+      -- default argument promotions change (`char`, `short`, `float`),
+      -- which is refused at either flag (a completeness limit), a volatile
+      -- one included. Their qualifiers differ in a K&R definition's
+      -- volatile parameter, which the frontend records as received at the
+      -- unqualified type (`int f(b) volatile int b;`, received as an
+      -- `int`): there the declared type is compared without its volatile
+      -- qualifiers (`QualType.unVol`), so one of a type the promotions
+      -- leave unchanged is admitted as a prototyped one, which is received
+      -- at its declared type: C converts the argument on entry (6.9.1p10),
+      -- and the semantics stores it by a volatile write (`C.volEntry`,
+      -- the volatile-access profile, 6.7.3p8). A K&R body of a function
+      -- with a prototype, refused above, is compared exactly. When the
+      -- underlying types agree, a refusal is of the received annotation.
       (let sameTy := decide (p.incoming.ty.erase = p.var.type.ty.erase)
        let why : String × String := if sameTy then
-           ("slice.type", s!"a parameter of {what} has type '{QualType.show es p.var.type}', outside the slice")
+           ("slice.type", s!"a parameter of {what} is received with type '{QualType.show es p.incoming}', which does not match its declared type '{QualType.show es p.var.type}', outside the slice")
          else ("slice.function", s!"a parameter of {what} is passed with another type")
+       let dt := if b.knr && !f.type.prototyped then QualType.unVol p.var.type else p.var.type
        match floats with
-        | false => if QualType.slice? es p.incoming == QualType.slice? es p.var.type && sameTy then ok else
+        | false => if QualType.slice? es p.incoming == QualType.slice? es dt && sameTy then ok else
           reject why.1 p.var.loc why.2
-        | true => if QualType.slice? es p.incoming == QualType.slice? es p.var.type &&
+        | true => if QualType.slice? es p.incoming == QualType.slice? es dt &&
             QualType.flt? p.incoming == QualType.flt? p.var.type && sameTy then ok else
           reject why.1 p.var.loc why.2) ++
       -- Its conversion at entry in the scope of `FENV_ACCESS`; also a
