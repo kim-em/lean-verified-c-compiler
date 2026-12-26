@@ -7,15 +7,25 @@ import TrackerTheorems.VCG.RdAsgCmp
 /-!
 `reach_vcg_iteRdAsgCmp` at naugraph.c:269 (and :280),
 `if ((x = ((*set1++) & (*set2++))) != 0)`: `set1`, `set2` `set *`
-locals pointing into the caller's arrays (`workset` and a row of `g`),
-`x` a `setword` local. The tree is the frontend's for that test (lean-cc's
-AST record of naugraph.c: the post-increments of element size 8, the
-reads converted from lvalues, the `unsigned long` `&`, the comparison
-with `0` converted by the usual arithmetic conversions); the cells read,
-the increments and the side facts are hypotheses. The point is that the
-rule's conclusion matches the frontend's tree, both pointers move one
-word on, and the branch taken is the `then` branch exactly when the word
-stored in `x` is nonzero.
+locals, `x` a `setword` local. `set2` points into a row of the graph `g`,
+the caller's; `set1` into `refine`'s scratch `workset`, here one in memory
+below the entry memory's `next` (a call reusing it), as `Fr` requires:
+the call that allocates it is the heap frame's (`reach_vcg_iteRdAsgCmpB`,
+branch `pr3d-engB`).
+
+The tree reconstructs the operator and conversion structure of lean-cc's
+AST record of naugraph.c for that test (the post-increments of element
+size 8, the reads converted from lvalues, the `unsigned long` `&`, the
+comparison with `0` converted by the usual arithmetic conversions), each
+node with its own position (`Pos`), so the records of lines 269 and 280
+are instances. The cells read, the increments and the side facts are
+hypotheses; `R`'s agreement in the memories the stores make is proved.
+The point is that the rule's conclusion matches the recorded trees, both
+pointers move one word on, and the branch taken is the `then` branch
+exactly when the word stored in `x` is nonzero.
+
+The second check is the agreement premise for an `R` that reads a
+variable, of a block none of the stores writes.
 -/
 
 namespace VerifiedCC.Logic.VCG.Examples.RdAsgCmpEx
@@ -29,38 +39,61 @@ abbrev tUL : QualType := .mk (.int .ulong) {} none
 /-- `set` (`unsigned long`, as written). -/
 abbrev tSet : QualType := .mk (.int .ulong) {} (some "set")
 
+/-- The positions of a read `*p++`: the variable's, the increment's,
+the indirection's, the conversion's. -/
+structure RPos where
+  v : SrcPos
+  i : SrcPos
+  d : SrcPos
+  c : SrcPos
+
+/-- The positions of the test's nodes (line 269: the comparison at
+column 55, the assignment at 28, `x` at 26, the `&` at 41, the reads'
+increments at 37 and 49, ...). -/
+structure Pos where
+  e : SrcPos
+  a : SrcPos
+  x : SrcPos
+  b : SrcPos
+  r₁ : RPos
+  r₂ : RPos
+  z : SrcPos
+  k : SrcPos
+
 /-- `*p++`, read, `p` a `set *` local. -/
-abbrev rdInc (p : String) (tP : QualType) (l : SrcPos) : Ast.Expr :=
-  .mk (.conv .lvalue (.mk (.deref (.mk (.ptrIncDec false true (.mk (.var (.local p)) tP .lvalue l) 8) tP .rvalue l)
-    false) tSet .lvalue l) false false []) tSet .rvalue l
+abbrev rdInc (p : String) (tP : QualType) (l : RPos) : Ast.Expr :=
+  .mk (.conv .lvalue (.mk (.deref (.mk (.ptrIncDec false true (.mk (.var (.local p)) tP .lvalue l.v) 8) tP .rvalue l.i)
+    false) tSet .lvalue l.d) false false []) tSet .rvalue l.c
 
 /-- `0`, converted to `unsigned long`. -/
-abbrev zero (l : SrcPos) : Ast.Expr := .mk (.conv .usualArith (.mk (.intConst 0) tI .rvalue l) false false []) tUL .rvalue l
+abbrev zero (lz lk : SrcPos) : Ast.Expr :=
+  .mk (.conv .usualArith (.mk (.intConst 0) tI .rvalue lk) false false []) tUL .rvalue lz
 
 /-- `(x = ((*set1++) & (*set2++))) != 0`. -/
-abbrev cond (tP tX : QualType) (l : SrcPos) : Ast.Expr :=
-  .mk (.cmp .ne (.unsigned 64) (.mk (.assign (.mk (.var (.local "x")) tX .lvalue l)
-      (.mk (.arith .bitAnd (.unsigned 64) (rdInc "set1" tP l) (rdInc "set2" tP l) false) tUL .rvalue l)) tUL .rvalue l)
-    (zero l) false) tI .rvalue l
+abbrev cond (tP tX : QualType) (l : Pos) : Ast.Expr :=
+  .mk (.cmp .ne (.unsigned 64) (.mk (.assign (.mk (.var (.local "x")) tX .lvalue l.x)
+      (.mk (.arith .bitAnd (.unsigned 64) (rdInc "set1" tP l.r₁) (rdInc "set2" tP l.r₂) false) tUL .rvalue l.b))
+      tUL .rvalue l.a)
+    (zero l.z l.k) false) tI .rvalue l.e
 
 /-- The read `*p++` of the word at `off` of block `bo`, `p` at slot `s`. -/
-abbrev rd (p : String) (tP : QualType) (l : SrcPos) (s : Slot) (bo off : Nat) (c : Int) : PRd where
-  lv := .mk (.var (.local p)) tP .lvalue l
+abbrev rd (p : String) (tP : QualType) (l : RPos) (s : Slot) (bo off : Nat) (c : Int) : PRd where
+  lv := .mk (.var (.local p)) tP .lvalue l.v
   pre := false
   inc := true
   sz := 8
   tyI := tP
   catI := .rvalue
-  locI := l
+  locI := l.i
   sb := false
   tL := tSet
-  lL := l
+  lL := l.d
   cst := false
   fe := false
   rp := []
   tC := tSet
   catC := .rvalue
-  lC := l
+  lC := l.c
   bx := s.b
   al := 8
   q := .blk bo off .whole
@@ -74,7 +107,7 @@ abbrev rd (p : String) (tP : QualType) (l : SrcPos) (s : Slot) (bo off : Nat) (c
 
 example {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {log : List Event}
     (hIK : IKeep I K) {m₀ : Mem} {A : Act} {Sc : List Scope} {M : Mem} {k : Cont} {stk : List Frame}
-    {l : SrcPos} {tP tX : QualType} (hF : Fr L m₀ A Sc M) {s₁ s₂ sx : Slot}
+    {l : Pos} {tP tX : QualType} (hF : Fr L m₀ A Sc M) {s₁ s₂ sx : Slot}
     (hl₁ : look Sc "set1" = some s₁) (hl₂ : look Sc "set2" = some s₂) (hlx : look Sc "x" = some sx)
     (hlay₁ : s₁.lay = .ptr) (hlay₂ : s₂.lay = .ptr) (hlayx : sx.lay = .int 8 false 8)
     (hlo₁ : LayOK L A tP .ptr) (hvt : tP.quals.volatile = false) (hlox : LayOK L A tX (.int 8 false 8))
@@ -83,29 +116,30 @@ example {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : B
     (hc₁ : cellValAt M b₁ o₁ 8 false 8 = some c₁) (hc₂ : cellValAt M b₂ o₂ 8 false 8 = some c₂)
     (hadd₁ : addPtr M (.blk b₁ o₁ .whole) (incBy true 8) = some (.blk b₁ (o₁ + 8) .whole))
     (hadd₂ : addPtr M (.blk b₂ o₂ .whole) (incBy true 8) = some (.blk b₂ (o₂ + 8) .whole))
-    (hvf₁ : volFree ⟨L, A⟩ (rd "set1" tP l s₁ b₁ o₁ c₁).Lx = true)
-    (hvf₂ : volFree ⟨L, A⟩ (rd "set2" tP l s₂ b₂ o₂ c₂).Lx = true)
+    (hvf₁ : volFree ⟨L, A⟩ (rd "set1" tP l.r₁ s₁ b₁ o₁ c₁).Lx = true)
+    (hvf₂ : volFree ⟨L, A⟩ (rd "set2" tP l.r₂ s₂ b₂ o₂ c₂).Lx = true)
     (hacc : accessOf L.target (L.enums A.unit) tSet = some (.int 8 false, 8))
     {v : Int} (har : intArith .bitAnd false 64 c₁ c₂ = some v) (hwv : wrapInt false 8 v = v)
-    (hR : pureVal ⟨L, A⟩ M (zero l) = some 0) (hag : ∀ M' e₀, Sub e₀ (zero l) → ValsAgree ⟨L, A⟩ M' M e₀)
-    (hav₁ : LoadsAvoid ⟨L, A⟩ M s₁.b (zero l)) (hav₂ : LoadsAvoid ⟨L, A⟩ M s₂.b (zero l))
-    (havx : LoadsAvoid ⟨L, A⟩ M sx.b (zero l)) (hK : ∀ b, K b → b < m₀.next) {tS eS : Stmt}
+    (hR : pureVal ⟨L, A⟩ M (zero l.z l.k) = some 0)
+    (hav₁ : LoadsAvoid ⟨L, A⟩ M s₁.b (zero l.z l.k)) (hav₂ : LoadsAvoid ⟨L, A⟩ M s₂.b (zero l.z l.k))
+    (havx : LoadsAvoid ⟨L, A⟩ M sx.b (zero l.z l.k)) (hK : ∀ b, K b → b < m₀.next) {tS eS : Stmt}
     (hI : I (.stmt (.ite (cond tP tX l) tS eS) k A stk M, log))
     (h : ∀ M', Fr L m₀ A (upd (upd (upd Sc "set1" (.ptr (.blk b₁ (o₁ + 8) .whole))) "set2"
         (.ptr (.blk b₂ (o₂ + 8) .whole))) "x" (.int v)) M' →
       I (.stmt (if v ≠ 0 then tS else eS) k A stk M', log) →
       Reach (openLTS L E) I W Q (.stmt (if v ≠ 0 then tS else eS) k A stk M', log)) :
     Reach (openLTS L E) I W Q (.stmt (.ite (cond tP tX l) tS eS) k A stk M, log) := by
-  let R₁ := rd "set1" tP l s₁ b₁ o₁ c₁
-  let R₂ := rd "set2" tP l s₂ b₂ o₂ c₂
+  let R₁ := rd "set1" tP l.r₁ s₁ b₁ o₁ c₁
+  let R₂ := rd "set2" tP l.r₂ s₂ b₂ o₂ c₂
+  have gx := hF.slot_ge (lookL_mem hlx).1
   have g₁ := hF.slot_ge (lookL_mem hl₁).1
   have g₂ := hF.slot_ge (lookL_mem hl₂).1
-  have hok : ∀ {x : String} {s : Slot} {b o : Nat} {c : Int}, look Sc x = some s → b < m₀.next →
-      volFree ⟨L, A⟩ (rd x tP l s b o c).Lx = true → (rd x tP l s b o c).OK L A := by
-    intro x s b o c hl hb hvf
+  have hok : ∀ {x : String} {s : Slot} {b o : Nat} {c : Int} {lr : RPos}, look Sc x = some s → b < m₀.next →
+      volFree ⟨L, A⟩ (rd x tP lr s b o c).Lx = true → (rd x tP lr s b o c).OK L A := by
+    intro x s b o c lr hl hb hvf
     have g := hF.slot_ge (lookL_mem hl).1
     exact {
-      var := hF.prdVar hl hlo₁ hvt l
+      var := hF.prdVar hl hlo₁ hvt lr.v
       tgt := rfl
       ne := show b ≠ s.b by bomega
       vol := hvf
@@ -114,16 +148,32 @@ example {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : B
       acc := hacc }
   let J : RAC := {
     S₁ := R₁, S₂ := R₂, ob := .bitAnd, kb := .unsigned 64, feB := false, tyB := tUL
-    catB := .rvalue, locB := l, lhs := .mk (.var (.local "x")) tX .lvalue l, tyA := tUL, catA := .rvalue
-    locA := l, o := .ne, kc := .unsigned 64, R := zero l, ty := tI, cat := .rvalue, loc := l
+    catB := .rvalue, locB := l.b, lhs := .mk (.var (.local "x")) tX .lvalue l.x, tyA := tUL, catA := .rvalue
+    locA := l.a, o := .ne, kc := .unsigned 64, R := zero l.z l.k, ty := tI, cat := .rvalue, loc := l.e
     bx := sx.b, nx := 8, sx := false, alx := 8, v := v, y := 0
     fe' := false }
   have e₁ : (cmpRes .ne v 0 ≠ 0) = (v ≠ 0) := by
     by_cases hz : v = 0 <;> simp [cmpRes, cmpNum, hz]
   refine reach_vcg_iteRdAsgCmp (S := J) hIK hF hl₁ hl₂ hlx (by decide) (by decide) (by decide) hlay₁ hlay₂ hlayx
     hlox rfl rfl rfl rfl rfl (hok hl₁ hb₁ hvf₁) (hok hl₂ hb₂ hvf₂) rfl rfl rfl rfl hv₁ hv₂ hc₁ hc₂ hadd₁ hadd₂
-    hb₁ hb₂ ⟨false, 64, rfl, har⟩ rfl hR hag hav₁ hav₂ havx hK hI fun M' hF' hI' => ?_
-  simp only [J, e₁, hwv] at hI' hF' ⊢
+    (show b₁ ≠ s₂.b by bomega) (show b₂ ≠ s₁.b by bomega) (show b₁ ≠ sx.b by bomega)
+    (show b₂ ≠ sx.b by bomega) ⟨false, 64, rfl, har⟩ hwv rfl hR
+    (fun _ _ _ => allSub_conv (by simp [ValsAgree, pureVal, ptrVal, locVal]) (allSub_const va_const))
+    hav₁ hav₂ havx hK hI fun M' hF' hI' => ?_
+  simp only [J, e₁] at hI' hF' ⊢
   exact h M' hF' hI'
+
+/-- `limit`, read, a local of type `tL` at block `bl`. -/
+abbrev lim (tL : QualType) (l l' : SrcPos) : Ast.Expr :=
+  .mk (.conv .lvalue (.mk (.var (.local "limit")) tL .lvalue l) false false []) tL .rvalue l'
+
+/-- **The agreement premise for an `R` that reads**: `(x = (*set1++ &
+*set2++)) != limit`, `limit` a local of a block none of the three stores
+writes, has its values in every memory some of the stores make. -/
+example {L : Linked} {A : Act} {M : Mem} {S : RAC} {tL : QualType} {l l' : SrcPos} {bl : BlockId}
+    (hbl : VerifiedCC.Logic.refBlock ⟨L, A⟩ (.local "limit") = some bl)
+    (h₁ : bl ≠ S.S₁.bx) (h₂ : bl ≠ S.S₂.bx) (hx : bl ≠ S.bx) :
+    ∀ t₁ t₂ ta e₀, Sub e₀ (lim tL l l') → ValsAgree ⟨L, A⟩ (S.ap M t₁ t₂ ta) M e₀ :=
+  fun _ _ _ => allSub_conv (va_rdVar hbl (RAC.ap_blocks_ne h₁ h₂ hx)) (allSub_var va_var)
 
 end VerifiedCC.Logic.VCG.Examples.RdAsgCmpEx

@@ -22,7 +22,9 @@ with the status of `I`'s store inside the form (`PSt`): before it is made
 or deferred (`pre`), pending inside the form (`inn`), or not inside it
 (`out`: made, or lifted out). They do not depend on the memory. The
 lemmas take the facts of the memory a step is made in (`PRd.Mf`: the
-read's cell always, `I`'s cell while its store is not made), and say how
+read's cell always; `I`'s cell a slot while the store is inside the form
+(`pre`, `inn`); `I`'s cell holding the old pointer, and its increment,
+while the store is not yet made or deferred (`pre`)), and say how
 a step moves the status (`Adv`). The work left (`irW`, `drW`, `rrW`) has
 a parameter `h`, the cost of a pending store the nodes over the read may
 still lift; a store lifted out of the read costs at most `h` there.
@@ -129,8 +131,9 @@ abbrev touch (M : Mem) : Touch :=
 abbrev VK (k : RExpr) : Prop := k = .src S.lv ∨ k = .loc (.blk S.bx 0 .whole) []
 
 /-- **The facts of a memory `M` the read is evaluated in**, `I`'s store
-of status `s`: the read's object holds `c`; until the store is made,
-`I`'s cell is a slot; before it is made or deferred, the cell holds `q`,
+of status `s`: the read's object holds `c`; while the store is inside
+the form (`pre`, `inn`; `out` is made, or lifted out of the form), `I`'s
+cell is a slot; before it is made or deferred (`pre`), the cell holds `q`,
 which moves to `q'`. -/
 structure Mf (M : Mem) (s : PSt) : Prop where
   cell : cellValAt M S.bo S.off S.n S.sg S.alR = some S.c
@@ -570,8 +573,10 @@ theorem tIn_touch {fp : Footprint} (hf : BlkIn S.bx fp) (M : Mem) : TIn S.bx S.b
 variable (hS : S.OK L a)
 include hS
 
-/-- **The read is inert** when its operand, once evaluated, is the
-object holding `c` in every memory revealing more of `M`'s. -/
+/-- **The read is inert** in `M`, the object at `bo`, `off` holding `c`
+in `M` (`hc`, kept by every `Mem.RevealMore` of `M`): its operand, once
+done, is the object's location with a footprint whose writes are all to
+`I`'s cell's block (`hk`), and is not a bit-field node (`hkb`). -/
 theorem inert_readRd {M : Mem} (hc : cellValAt M S.bo S.off S.n S.sg S.alR = some S.c) {k : RExpr}
     (hk : k.done.isSome → ∃ fp, k = .loc S.t fp ∧ WAt S.bx fp)
     (hkb : ∀ x c i t ks, k ≠ .op (.bitField x c i) t ks) :

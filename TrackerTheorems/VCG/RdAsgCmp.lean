@@ -13,13 +13,20 @@ naugraph.c:269 and 280, `if ((x = ((*set1++) & (*set2++))) != 0)`:
 the comparison with a pure `R` of the assignment to an integer variable
 `x` of the integer arithmetic of two reads `*I₁`, `*I₂` (`PIncRd.lean`),
 each `Iᵢ` a `++`/`--` on its own pointer variable. Three stores: `I₁`'s,
-`I₂`'s and the assignment's. Each is made at once or deferred, and a
-deferred one may be lifted through every node above it (`Red.pendLift`)
-and made at any point after (`Red.pendFire`), in any order with the
-others. They are to distinct blocks (`b₁`, `b₂`, `x`'s `bx`), which no
-read of the expression reads, so every order makes the same memory, and
-every execution reaches the comparison of `x`'s new value with `R`'s, the
-three stores made (`reach_rdAsgCmp`).
+`I₂`'s and the assignment's. Each is made at once or deferred once it is
+produced (an increment's when its operand is read, the assignment's when
+both operands are done), and a deferred one may be lifted through every
+node above it (`Red.pendLift`) and made at any point after
+(`Red.pendFire`), in any order with the others; the whole is done only
+once all three are made. They are to distinct blocks (`b₁`, `b₂`, `x`'s
+`bx`). The two integer objects the reads `*I₁`, `*I₂` load are in blocks
+none of the three, and `R`'s loads avoid all three (the increments read
+their own pointer slots only before their stores), so every order makes
+the same memory, and every execution reaches the comparison of the
+arithmetic's value `v` with `R`'s, the three stores made
+(`reach_rdAsgCmp`). The tree is raw: no conversion above the reads, the
+arithmetic or the assignment, so `v` is also the assignment's value, and
+`x`'s new value when its store does not narrow `v`.
 
 The forms are by level, each with the status of the three stores inside
 it (`PSt`): the arithmetic (`AR`, over the reads' `RRd`), the assignment
@@ -207,7 +214,8 @@ theorem AsgX.red_kpend (h : AsgX X lhs b n s al) {rhs : Ast.Expr} {ty : QualType
     | (simp_all [compoundLhs]; done)
 
 /-- The node has no step when its right operand is neither done nor
-pending, or its left one is not done. -/
+pending (`hkr`), unless its left operand is the cell's location and its
+right one a value. -/
 theorem AsgX.red_np (h : AsgX X lhs b n s al) {rhs : Ast.Expr} {ty : QualType} {kl kr r' : RExpr} {M M' : Mem}
     (hl : XK lhs b kl) (hkr : ∀ st e, kr ≠ .pend st e)
     (hred : Red X (.op (.assign lhs rhs) ty [kl, kr]) M r' M') :
@@ -461,7 +469,7 @@ theorem cnd_comm {s : PSt} {f g : Mem → Mem} (h : ∀ M, f (g M) = g (f M)) (M
 
 /-- The syntax and numbers of `(x = (*I₁ op *I₂)) cmp R`: the reads
 `S₁`, `S₂` (`PRd`); the arithmetic `ob` of kind `kb`, of value `v`; the
-assignment to `lhs`, the cell at block `bx` read with chunk
+assignment to `lhs`, the cell at block `bx` written with chunk
 `.int nx sx` at alignment `alx`; the comparison with `R`, of value `y`. -/
 structure RAC where
   S₁ : PRd
@@ -516,7 +524,8 @@ abbrev z : Int := cmpRes S.o S.v S.y
 abbrev W₂ (b : BlockId) : Prop := b = S.S₁.bx ∨ b = S.S₂.bx
 /-- The blocks written. -/
 abbrev W₃ (b : BlockId) : Prop := S.W₂ b ∨ b = S.bx
-/-- The blocks read. -/
+/-- The blocks of the two integer objects `*I₁`, `*I₂` load (not the
+increments' reads of their own pointer slots). -/
 abbrev Rd (b : BlockId) : Prop := b = S.S₁.bo ∨ b = S.S₂.bo
 
 /-- The memory after the stores of status `out`. -/
@@ -543,7 +552,7 @@ structure RAC.OK (L : Linked) (a : Act) (m : Mem) (S : RAC) : Prop where
   o₂x : S.S₂.bo ≠ S.bx
   kc : cmpIsInt S.kc
   rv : pureVal ⟨L, a⟩ m S.R = some S.y
-  agR : ∀ M e₀, Sub e₀ S.R → ValsAgree ⟨L, a⟩ M m e₀
+  agR : ∀ s₁ s₂ sa e₀, Sub e₀ S.R → ValsAgree ⟨L, a⟩ (S.ap m s₁ s₂ sa) m e₀
   av₁ : LoadsAvoid ⟨L, a⟩ m S.S₁.bx S.R
   av₂ : LoadsAvoid ⟨L, a⟩ m S.S₂.bx S.R
   avx : LoadsAvoid ⟨L, a⟩ m S.bx S.R
@@ -646,7 +655,8 @@ theorem RAC.OK.nc₂₁ {f g : Footprint} (hf : TIn S.S₂.bx S.S₂.bo f) (hg :
   · rintro b rfl; exact ⟨fun h => hS.b₁₂ h.symm, fun h => hS.o₁₂ h.symm⟩
   · rintro b rfl h; exact hS.o₂₁ h.symm
 
-/-- The written blocks are not `x`'s, the read ones none written. -/
+/-- The reads' written slots are not `x`'s, and the blocks of the two
+loaded integer objects are none of the three written. -/
 theorem RAC.OK.w₂x {b : BlockId} (h : S.W₂ b) : b ≠ S.bx := by
   rcases h with rfl | rfl
   · exact hS.b₁x
@@ -1123,7 +1133,7 @@ theorem CM.nc {k : RExpr} {s₁ s₂ sa : PSt} (h : CM L a m S k s₁ s₂ sa) :
   | pA _ ih => exact not_exprConflict_pend' ih
 
 theorem CM.inert {k r₀ x k' : RExpr} {s₁ s₂ sa : PSt} {M : Mem} (h : CM L a m S k s₁ s₂ sa) (hM : S.Mf M s₁ s₂)
-    (hp : Plug k r₀ x k') : Inert L a M r₀ := by
+    (hag : ∀ e₀, Sub e₀ S.R → ValsAgree ⟨L, a⟩ M m e₀) (hp : Plug k r₀ x k') : Inert L a M r₀ := by
   induction h generalizing r₀ x k' with
   | src => obtain ⟨rfl, -⟩ := plug_src hp; exact inert_src (by intros; simp)
   | @node kA kR s₁ s₂ sa hA hR hav =>
@@ -1135,7 +1145,7 @@ theorem CM.inert {k r₀ x k' : RExpr} {s₁ s₂ sa : PSt} {M : Mem} (h : CM L 
       obtain ⟨h₁, h₂⟩ := not_conflict_w₃ hf hf₂ (fun t ht => hav.not_w₃ (by simpa [RExpr.touched] using ht))
       exact ⟨_, _, rfl, rfl, noConflict_pair h₁ h₂⟩
     · exact hA.inert hS hM hp'
-    · obtain ⟨_, he₀, -⟩ := plug_PE hp' (hR.agree (hS.agR M)); exact he₀.inert
+    · obtain ⟨_, he₀, -⟩ := plug_PE hp' (hR.agree hag); exact he₀.inert
   | val => obtain ⟨rfl, -⟩ := plug_val hp; exact inert_val
   | p₁ _ ih =>
     cases hp with
@@ -1151,7 +1161,8 @@ theorem CM.inert {k r₀ x k' : RExpr} {s₁ s₂ sa : PSt} {M : Mem} (h : CM L 
     | pend hp' => exact ih hM hp'
 
 theorem CM.inertRet {k r₀ x k' : RExpr} {s₁ s₂ sa : PSt} {M : Mem} (h : CM L a m S k s₁ s₂ sa)
-    (hM : S.Mf M s₁ s₂) (hp : PlugRet k r₀ x k') : Inert L a M r₀ := by
+    (hM : S.Mf M s₁ s₂) (hag : ∀ e₀, Sub e₀ S.R → ValsAgree ⟨L, a⟩ M m e₀) (hp : PlugRet k r₀ x k') :
+    Inert L a M r₀ := by
   induction h generalizing r₀ x k' with
   | src => obtain ⟨rfl, -⟩ := plugRet_src hp; exact inert_src (by intros; simp)
   | @node kA kR s₁ s₂ sa hA hR hav =>
@@ -1163,7 +1174,7 @@ theorem CM.inertRet {k r₀ x k' : RExpr} {s₁ s₂ sa : PSt} {M : Mem} (h : CM
       obtain ⟨h₁, h₂⟩ := not_conflict_w₃ hf hf₂ (fun t ht => hav.not_w₃ (by simpa [RExpr.touched] using ht))
       exact ⟨_, _, rfl, rfl, noConflict_pair h₁ h₂⟩
     · exact hA.inertRet hS hM hp'
-    · obtain ⟨_, he₀⟩ := plugRet_PE hp' (hR.agree (hS.agR M)); exact he₀.inert
+    · obtain ⟨_, he₀⟩ := plugRet_PE hp' (hR.agree hag); exact he₀.inert
   | val => obtain ⟨rfl, -⟩ := plugRet_val hp; exact inert_val
   | p₁ _ ih =>
     cases hp with
@@ -1180,7 +1191,8 @@ theorem CM.inertRet {k r₀ x k' : RExpr} {s₁ s₂ sa : PSt} {M : Mem} (h : CM
 
 /-- **The steps of `(x = (*I₁ op *I₂)) cmp R`.** -/
 theorem CM.step {k r₀ x k' : RExpr} {s₁ s₂ sa : PSt} {M M' : Mem} (h : CM L a m S k s₁ s₂ sa)
-    (hM : S.Mf M s₁ s₂) (hp : Plug k r₀ x k') (hred : Red ⟨L, a⟩ r₀ M x M') :
+    (hM : S.Mf M s₁ s₂) (hag : ∀ e₀, Sub e₀ S.R → ValsAgree ⟨L, a⟩ M m e₀) (hp : Plug k r₀ x k')
+    (hred : Red ⟨L, a⟩ r₀ M x M') :
     ∃ s₁' s₂' sa', CM L a m S k' s₁' s₂' sa' ∧ S.Adv3 s₁ s₂ sa s₁' s₂' sa' M M' ∧ cmW S k' < cmW S k := by
   induction h generalizing r₀ x k' M' with
   | src =>
@@ -1208,9 +1220,9 @@ theorem CM.step {k r₀ x k' : RExpr} {s₁ s₂ sa : PSt} {M M' : Mem} (h : CM 
         exact ⟨_, _, _, .val, .inl ⟨.same, rfl, rfl⟩, by simp [cmW, asW]⟩
     · obtain ⟨s₁', s₂', sa', hA', hadv, hw⟩ := hA.step hS hM hp' hred
       exact ⟨_, _, _, .node hA' hR hav, hadv, by simp [cmW]; omega⟩
-    · obtain ⟨rfl, hR', h₁, hw⟩ := hR.step_agree (hS.agR _) hS.av₁ hav.1 hp' hred
-      obtain ⟨-, -, h₂, -⟩ := hR.step_agree (hS.agR _) hS.av₂ hav.2.1 hp' hred
-      obtain ⟨-, -, h₃, -⟩ := hR.step_agree (hS.agR _) hS.avx hav.2.2 hp' hred
+    · obtain ⟨rfl, hR', h₁, hw⟩ := hR.step_agree hag hS.av₁ hav.1 hp' hred
+      obtain ⟨-, -, h₂, -⟩ := hR.step_agree hag hS.av₂ hav.2.1 hp' hred
+      obtain ⟨-, -, h₃, -⟩ := hR.step_agree hag hS.avx hav.2.2 hp' hred
       exact ⟨_, _, _, .node hA hR' ⟨h₁, h₂, h₃⟩, .inl ⟨.same, rfl, rfl⟩, by simp [cmW]; omega⟩
   | val => obtain ⟨rfl, -⟩ := plug_val hp; cases hred
   | @p₁ k s₂ sa hk ih =>
@@ -1243,7 +1255,7 @@ theorem CM.step {k r₀ x k' : RExpr} {s₁ s₂ sa : PSt} {M M' : Mem} (h : CM 
 
 /-- `(x = (*I₁ op *I₂)) cmp R` not done has a step. -/
 theorem CM.exists {k : RExpr} {s₁ s₂ sa : PSt} {M : Mem} (h : CM L a m S k s₁ s₂ sa) (hM : S.Mf M s₁ s₂)
-    (hd : k.done = none) : ∃ r₀ x k' M', Plug k r₀ x k' ∧ Red ⟨L, a⟩ r₀ M x M' ∧ r₀.isBuiltin = false := by
+    (hag : ∀ e₀, Sub e₀ S.R → ValsAgree ⟨L, a⟩ M m e₀) (hd : k.done = none) : ∃ r₀ x k' M', Plug k r₀ x k' ∧ Red ⟨L, a⟩ r₀ M x M' ∧ r₀.isBuiltin = false := by
   cases h with
   | src => exact ⟨_, _, _, _, .here, .unfold rfl, rfl⟩
   | @node kA kR s₁ s₂ sa hA hR hav =>
@@ -1255,7 +1267,7 @@ theorem CM.exists {k : RExpr} {s₁ s₂ sa : PSt} {M : Mem} (h : CM L a m S k s
       obtain ⟨-, -, -, fp, rfl, hf⟩ := hA.done (by simp [hdA])
       cases hdR : kR.done with
       | none =>
-        obtain ⟨r₀, x', r', hp, ⟨e₀, he₀⟩, hred⟩ := exists_red (hR.agree (hS.agR M)) hdR
+        obtain ⟨r₀, x', r', hp, ⟨e₀, he₀⟩, hred⟩ := exists_red (hR.agree hag) hdR
         exact ⟨_, _, _, _, .kid (i := 1) rfl hp, hred, he₀.not_builtin⟩
       | some f =>
         obtain ⟨rfl, hf₂⟩ := hS.r_done hR hdR
@@ -1291,9 +1303,18 @@ theorem RAC.mA_eq (M : Mem) : S.mA M = setMem M S.bx 0 ((bytesOfInt S.nx S.v).ma
 
 theorem RAC.ap_pre : S.ap m .pre .pre .pre = m := by simp [RAC.ap, cnd]
 
+/-- A block none of the three stores writes is the same in every memory
+some of them make: `RAC.OK.agR` for a read of an object there. -/
+theorem RAC.ap_blocks_ne {b : BlockId} (h₁ : b ≠ S.S₁.bx) (h₂ : b ≠ S.S₂.bx) (hx : b ≠ S.bx) {s₁ s₂ sa : PSt} :
+    (S.ap m s₁ s₂ sa).blocks b = m.blocks b :=
+  RAC.ap_ind (P := fun M => M.blocks b = m.blocks b) rfl
+    (fun _ M h => (setMem_blocks_ne h₁).trans h) (fun _ M h => (setMem_blocks_ne h₂).trans h)
+    (fun _ M h => by rw [RAC.mA_eq]; exact (setMem_blocks_ne hx).trans h)
+
 variable (hS : S.OK L a m)
-/-- A read's facts survive a store to another block, or to its own once
-its status is `out`. -/
+/-- A read's facts survive a store to a block other than its loaded
+object's, and other than its pointer slot's while its status is not
+`out`. -/
 theorem PRd.Mf.setMem {R₀ : PRd} {s : PSt} {M : Mem} (h : R₀.Mf M s) {b off : Nat} {bs : List AByte}
     (hbo : R₀.bo ≠ b) (hbx : s ≠ .out → R₀.bx ≠ b) : R₀.Mf (setMem M b off bs) s where
   cell := by rw [cellValAt_setMem_ne hbo]; exact h.cell
@@ -1364,17 +1385,17 @@ theorem RAC.OK.forms : Forms L a (RAC.F L a m S) (cmW S) where
   nc := fun ⟨_, _, _, h, _⟩ _ => h.nc hS
   inert := by
     rintro r M ⟨s₁, s₂, sa, h, rfl⟩ - r₀ x r' hp
-    exact h.inert hS hS.mf hp
+    exact h.inert hS hS.mf (hS.agR s₁ s₂ sa) hp
   inertRet := by
     rintro r M ⟨s₁, s₂, sa, h, rfl⟩ - r₀ x r' hp
-    exact h.inertRet hS hS.mf hp
+    exact h.inertRet hS hS.mf (hS.agR s₁ s₂ sa) hp
   step := by
     rintro r M ⟨s₁, s₂, sa, h, rfl⟩ - r₀ x r' M' hp hred
-    obtain ⟨s₁', s₂', sa', h', hadv, hw⟩ := h.step hS hS.mf hp hred
+    obtain ⟨s₁', s₂', sa', h', hadv, hw⟩ := h.step hS hS.mf (hS.agR s₁ s₂ sa) hp hred
     exact ⟨⟨_, _, _, h', hS.ap_adv hadv⟩, hw⟩
   ex := by
     rintro r M ⟨s₁, s₂, sa, h, rfl⟩ hd
-    exact h.exists hS hS.mf hd
+    exact h.exists hS hS.mf (hS.agR s₁ s₂ sa) hd
 
 omit hS in
 theorem RAC.OK.kept {K : BlockId → Prop} (hK₁ : ¬ K S.S₁.bx) (hK₂ : ¬ K S.S₂.bx) (hKx : ¬ K S.bx)
@@ -1390,9 +1411,11 @@ section
 variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {log : List Event}
   {a : Act} {m : Mem} {S : RAC}
 
-/-- **`(x = (*I₁ op *I₂)) cmp R` evaluates silently** to the comparison
-of `x`'s new value with `R`'s, the three stores made, into blocks not
-protected. -/
+/-- **`(x = (*I₁ op *I₂)) cmp R` evaluates silently** to `cmpRes o v y`,
+the comparison of the arithmetic's value `v` with `R`'s, the three stores
+made, into blocks not protected. `v` is the assignment's value as the tree
+has no conversion above the arithmetic; it is `x`'s new value when the
+store does not narrow it (`wrapInt sx nx v = v`). -/
 theorem reach_rdAsgCmp (hIK : IKeep I K) (hS : S.OK L a m) {ec : ExprCont} {k : Cont} {stk : List Frame}
     (hc : NotAsm ec) (hK₁ : ¬ K S.S₁.bx) (hK₂ : ¬ K S.S₂.bx) (hKx : ¬ K S.bx)
     (hI : I (.expr (.src S.E) ec k a stk m, log))
@@ -1463,11 +1486,24 @@ theorem Fr.prdMf (hF : Fr L m₀ A Sc M) {x : String} {s : Slot} (hl : look Sc x
   exact ⟨hc, fun _ => by rw [hb, hal]; exact hva.2, fun _ => by rw [hb, hal]; exact hva.1, fun _ => hadd⟩
 
 /-- **`if ((x = (*p₁++ op *p₂++)) cmp R) tS else eS`**, `p₁`, `p₂` pointer
-slots, `x` an integer slot, the objects read in blocks below the entry
-memory's `next` (naugraph.c:269/280's `if ((x = ((*set1++) & (*set2++)))
-!= 0)`): the branch the comparison picks, the frame holding after the
-three stores. The reads' facts are the caller's (`PRd.OK`, the cells read
-`hc₁`, `hc₂`, the increments `hadd₁`, `hadd₂`); `R`'s, `RAC.OK`'s. -/
+slots, `x` an integer slot (naugraph.c:269/280's `if ((x = ((*set1++) &
+(*set2++))) != 0)`): the branch the comparison picks, the frame holding
+after the three stores. The two objects read are in blocks other than the
+three slots' (`ho₁₂`, `ho₂₁`, `ho₁x`, `ho₂x`). The reads' facts are the
+caller's (`PRd.OK`, the cells read `hc₁`, `hc₂`, the increments `hadd₁`,
+`hadd₂`); `R`'s, `RAC.OK`'s, its values agreeing in each memory some of
+the three stores make (`hag`).
+
+The tree has no conversion above the reads, the arithmetic or the
+assignment, so the value compared is the arithmetic's `v`; `hwx` makes it
+the value `x`'s store keeps (no narrowing). Trees needing an integer
+promotion of the reads, an assignment conversion or a conversion of the
+comparison's left operand are not covered.
+
+`Fr` describes memory below the entry memory's `next` and the open scopes'
+slots only, so an object allocated in the function (naugraph's `refine`
+allocating `workset`, line 198) is outside it; the heap frame's twin
+`reach_vcg_iteRdAsgCmpB` (branch `pr3d-engB`) covers that path. -/
 theorem reach_vcg_iteRdAsgCmp (hIK : IKeep I K) (hF : Fr L m₀ A Sc M) {S : RAC}
     {x₁ x₂ x : String} {s₁ s₂ sx : Slot} (hl₁ : look Sc x₁ = some s₁) (hl₂ : look Sc x₂ = some s₂)
     (hlx : look Sc x = some sx) (h₁₂ : x₁ ≠ x₂) (h₁x : x₁ ≠ x) (h₂x : x₂ ≠ x)
@@ -1481,19 +1517,18 @@ theorem reach_vcg_iteRdAsgCmp (hIK : IKeep I K) (hF : Fr L m₀ A Sc M) {S : RAC
     (hc₂ : cellValAt M S.S₂.bo S.S₂.off S.S₂.n S.S₂.sg S.S₂.alR = some S.S₂.c)
     (hadd₁ : addPtr M S.S₁.q (incBy S.S₁.inc S.S₁.sz) = some S.S₁.q')
     (hadd₂ : addPtr M S.S₂.q (incBy S.S₂.inc S.S₂.sz) = some S.S₂.q')
-    (ho₁ : S.S₁.bo < m₀.next) (ho₂ : S.S₂.bo < m₀.next)
+    (ho₁₂ : S.S₁.bo ≠ s₂.b) (ho₂₁ : S.S₂.bo ≠ s₁.b) (ho₁x : S.S₁.bo ≠ sx.b) (ho₂x : S.S₂.bo ≠ sx.b)
     (har : ∃ s w, arithIntOf S.kb = some (s, w) ∧ intArith S.ob s w S.S₁.c S.S₂.c = some S.v)
-    (hkc : cmpIsInt S.kc) (hR : pureVal ⟨L, A⟩ M S.R = some S.y) (hag : ∀ M' e₀, Sub e₀ S.R → ValsAgree ⟨L, A⟩ M' M e₀)
+    (hwx : wrapInt sg n S.v = S.v)
+    (hkc : cmpIsInt S.kc) (hR : pureVal ⟨L, A⟩ M S.R = some S.y)
+    (hag : ∀ t₁ t₂ ta e₀, Sub e₀ S.R → ValsAgree ⟨L, A⟩ (S.ap M t₁ t₂ ta) M e₀)
     (hav₁ : LoadsAvoid ⟨L, A⟩ M S.S₁.bx S.R) (hav₂ : LoadsAvoid ⟨L, A⟩ M S.S₂.bx S.R)
     (havx : LoadsAvoid ⟨L, A⟩ M S.bx S.R) (hK : ∀ b, K b → b < m₀.next) {tS eS : Stmt}
     (hI : I (.stmt (.ite S.E tS eS) k A stk M, log))
-    (h : ∀ M', Fr L m₀ A (upd (upd (upd Sc x₁ (.ptr S.S₁.q')) x₂ (.ptr S.S₂.q')) x (.int (wrapInt sg n S.v))) M' →
+    (h : ∀ M', Fr L m₀ A (upd (upd (upd Sc x₁ (.ptr S.S₁.q')) x₂ (.ptr S.S₂.q')) x (.int S.v)) M' →
       I (.stmt (if S.z ≠ 0 then tS else eS) k A stk M', log) →
       Reach (openLTS L E) I W Q (.stmt (if S.z ≠ 0 then tS else eS) k A stk M', log)) :
     Reach (openLTS L E) I W Q (.stmt (.ite S.E tS eS) k A stk M, log) := by
-  have g₁ := hF.slot_ge (lookL_mem hl₁).1
-  have g₂ := hF.slot_ge (lookL_mem hl₂).1
-  have gx := hF.slot_ge (lookL_mem hlx).1
   have hS : S.OK L A M := {
     r₁ := hr₁, r₂ := hr₂
     m₁ := hF.prdMf hl₁ hlay₁ hb₁ hal₁ hv₁ hc₁ hadd₁
@@ -1512,10 +1547,10 @@ theorem reach_vcg_iteRdAsgCmp (hIK : IKeep I K) (hF : Fr L m₀ A Sc M) {S : RAC
     b₁₂ := by rw [hb₁, hb₂]; exact (hF.b_ne hl₁ hl₂ h₁₂).symm
     b₁x := by rw [hb₁, hbx]; exact (hF.b_ne hl₁ hlx h₁x).symm
     b₂x := by rw [hb₂, hbx]; exact (hF.b_ne hl₂ hlx h₂x).symm
-    o₁₂ := by rw [hb₂]; bomega
-    o₂₁ := by rw [hb₁]; bomega
-    o₁x := by rw [hbx]; bomega
-    o₂x := by rw [hbx]; bomega
+    o₁₂ := by rw [hb₂]; exact ho₁₂
+    o₂₁ := by rw [hb₁]; exact ho₂₁
+    o₁x := by rw [hbx]; exact ho₁x
+    o₂x := by rw [hbx]; exact ho₂x
     kc := hkc, rv := hR, agR := hag, av₁ := hav₁, av₂ := hav₂, avx := havx }
   refine reach_iteRdAsgCmp hIK hS (hb₁ ▸ hF.notK hK hl₁) (hb₂ ▸ hF.notK hK hl₂) (hbx ▸ hF.notK hK hlx) hI
     (h _ ?_)
@@ -1525,7 +1560,7 @@ theorem reach_vcg_iteRdAsgCmp (hIK : IKeep I K) (hF : Fr L m₀ A Sc M) {S : RAC
   have e : S.ap M .out .out .out = VerifiedCC.Logic.storeMem (storePtrMem (storePtrMem M s₁.b 0 S.S₁.q') s₂.b 0 S.S₂.q')
       sx.b n S.v := by
     simp only [RAC.ap, cnd_out, RAC.mA, PRd.mS, hb₁, hb₂, hbx, hnx]
-  rw [e]; exact f₃
+  rw [e]; rw [hwx] at f₃; exact f₃
 
 end
 
