@@ -1422,7 +1422,8 @@ def Hpre (R : CallRun L a m₀ f es fty gen tyg catg lg bg vs) (M : Mem) (x : As
 /-- **A sibling before the call returns**: partly evaluated at `m₀`, with no call, and with the
 same values in every memory of the run. -/
 def Spre (R : CallRun L a m₀ f es fty gen tyg catg lg bg vs) (b : Ast.Expr) (kb : RExpr) : Prop :=
-  PE ⟨L, a⟩ m₀ b kb ∧ NoCall b = true ∧ ∀ M', R.Rel M' → AllSub (ValsAgree ⟨L, a⟩ M' m₀) b
+  PE ⟨L, a⟩ m₀ b kb ∧ NoCall b = true ∧ (∀ M', R.Rel M' → AllSub (ValsAgree ⟨L, a⟩ M' m₀) b) ∧
+    (pureVal ⟨L, a⟩ m₀ b).isSome
 
 variable (R : CallRun L a m₀ f es fty gen tyg catg lg bg vs)
 
@@ -1461,7 +1462,7 @@ theorem Hpre.of_src {x : Ast.Expr} (hO : OneCall (callGE f es fty gen tyg catg l
 /-- A sibling just unfolded. -/
 theorem Spre.of_src {b : Ast.Expr} (hb : (pureVal ⟨L, a⟩ m₀ b).isSome) (hnc : NoCall b = true)
     (hst : ∀ M', R.Rel M' → AllSub (ValsAgree ⟨L, a⟩ M' m₀) b) : Spre R b (.src b) :=
-  ⟨.src (.inl hb), hnc, hst⟩
+  ⟨.src (.inl hb), hnc, hst, hb⟩
 
 /-- **The unfolding of a spine source** keeps the context's shape and lowers `μ`. -/
 theorem Hpre.unfold {S : Ast.Expr → RExpr → Prop} (hS : ∀ b kb, Spre R b kb → S b kb) {x : Ast.Expr}
@@ -1574,9 +1575,9 @@ theorem Spre.notPend {b : Ast.Expr} {kb : RExpr} (h : Spre R b kb) : NotPend kb 
 /-- A sibling's step: in the memory of the run, which leaves it unchanged. -/
 theorem Spre.step {M : Mem} (hrel : R.Rel M) {b : Ast.Expr} {kb r₀ x kb' : RExpr} {M' : Mem} (h : Spre R b kb)
     (hp : Plug kb r₀ x kb') (hr : Red ⟨L, a⟩ r₀ M x M') : M' = M ∧ Spre R b kb' ∧ μ kb' < μ kb := by
-  have hag := h.2.2 M hrel
+  have hag := h.2.2.1 M hrel
   obtain ⟨rfl, hpe', hlt⟩ := pe_plug_red (h.1.agree hag) hp hr
-  exact ⟨rfl, ⟨hpe'.agree fun e₀ he₀ => (hag e₀ he₀).symm, h.2.1, h.2.2⟩, hlt⟩
+  exact ⟨rfl, ⟨hpe'.agree fun e₀ he₀ => (hag e₀ he₀).symm, h.2.1, h.2.2.1, h.2.2.2⟩, hlt⟩
 
 /-- **A step of the context before the call returns** keeps its shape and lowers `μ`. -/
 theorem NT.pre_step {M : Mem} (hrel : R.Rel M) {e : Ast.Expr} {k : RExpr} (h : NT (Hpre R M) (Spre R) e k)
