@@ -1582,6 +1582,166 @@ theorem RedProg.ptrIncDec {pre inc l sz ty p fp m al b off m₁ q q' m₂}
 
 end
 
+/-! ### Shapes kept by related expressions -/
+
+section
+variable {K : List Nat} {X : Ctx}
+
+theorem ERels.nth_l {M : Mem} {ks ksv : List RExpr} (h : ERels K M ks ksv) :
+    ∀ {i : Nat} {k : RExpr}, ks[i]? = some k → ∃ kv, ksv[i]? = some kv ∧ ERel K M k kv := by
+  intro i k hk
+  induction ks generalizing ksv i with
+  | nil => simp at hk
+  | cons e es ih =>
+    cases h with
+    | cons he hs =>
+      cases i with
+      | zero => simp at hk; subst hk; exact ⟨_, rfl, he⟩
+      | succ i => exact ih hs (by simpa using hk)
+
+theorem ERels.nth_r {M : Mem} {ks ksv : List RExpr} (h : ERels K M ks ksv) :
+    ∀ {i : Nat} {kv : RExpr}, ksv[i]? = some kv → ∃ k, ks[i]? = some k ∧ ERel K M k kv := by
+  intro i kv hk
+  induction ks generalizing ksv i with
+  | nil => cases h; simp at hk
+  | cons e es ih =>
+    cases h with
+    | cons he hs =>
+      cases i with
+      | zero => simp at hk; subst hk; exact ⟨_, rfl, he⟩
+      | succ i => exact ih hs (by simpa using hk)
+
+theorem ERels.set_at {M M' : Mem} (hk : PKeep K M M') {ks ksv : List RExpr} (h : ERels K M ks ksv) {k kv : RExpr}
+    (he : ERel K M' k kv) : ∀ i, ERels K M' (ks.set i k) (ksv.set i kv) := by
+  induction ks generalizing ksv with
+  | nil => intro i; cases h; exact .nil
+  | cons e es ih =>
+    cases h with
+    | cons he' hs =>
+      intro i
+      cases i with
+      | zero => exact .cons he (hs.pkeep hk)
+      | succ i => exact .cons (he'.pkeep hk) (ih hs i)
+
+mutual
+theorem ERel.rfragOK_eq {M : Mem} {e ev : RExpr} : ERel K M e ev → rfragOK ev = rfragOK e
+  | .src _ => rfl
+  | .val _ _ => by simp [rfragOK]
+  | .loc _ _ => by simp [rfragOK]
+  | .held _ _ => by simp [rfragOK]
+  | .op _ _ hs => by simp only [rfragOK, ERels.rfragList_eq hs]
+  | .seqd _ _ _ h => by simp only [rfragOK, ERel.rfragOK_eq h]
+  | .hole _ => by simp [rfragOK]
+  | .pend _ h => by simp only [rfragOK, ERel.rfragOK_eq h]
+
+theorem ERels.rfragList_eq {M : Mem} {es esv : List RExpr} : ERels K M es esv → rfragList esv = rfragList es
+  | .nil => rfl
+  | .cons h hs => by simp only [rfragList, ERel.rfragOK_eq h, ERels.rfragList_eq hs]
+end
+
+theorem rfragList_get : ∀ {ks : List RExpr} {i : Nat} {k : RExpr}, rfragList ks = true → ks[i]? = some k →
+    rfragOK k = true
+  | [], _, _, _, e => by simp at e
+  | _ :: _, 0, _, h, e => by
+    simp only [rfragList, Bool.and_eq_true] at h; simp at e; subst e; exact h.1
+  | _ :: _, _ + 1, _, h, e => by
+    simp only [rfragList, Bool.and_eq_true] at h; exact rfragList_get h.2 (by simpa using e)
+
+/-- An evaluation position of an expression of the fragment is of the fragment. -/
+theorem rfragOK_plug {e r r' e' : RExpr} (hp : Plug e r r' e') (h : rfragOK e = true) : rfragOK r = true := by
+  induction hp with
+  | here => exact h
+  | kid hi _ ih =>
+    simp only [rfragOK, Bool.and_eq_true] at h; exact ih (rfragList_get h.2 hi)
+  | seqd _ ih => simp only [rfragOK, Bool.and_eq_true] at h; exact ih h.2
+  | pend _ ih => simp only [rfragOK] at h; exact ih h
+
+/-- **No call is ready in the fragment**: it has no call nor builtin. -/
+theorem not_callReadyIn {r : RExpr} (h : rfragOK r = true) : ¬ CallReadyIn r := by
+  rintro (⟨f, args, fty, gen, ty, kids, x, e', hp, -⟩ | ⟨b, args, nm, fe, ty, kids, x, e', -, hp, -⟩)
+  · have := rfragOK_plug hp h; simp [rfragOK, NodeOK', NodeOK] at this
+  · have := rfragOK_plug hp h; simp [rfragOK, NodeOK', NodeOK] at this
+
+end
+
+/-! ### Pending stores -/
+
+section
+variable {K : List Nat} {X : Ctx}
+
+theorem RedSim.pendFire {st e m blk} (h₁ : m.blocks st.blk = some blk) (h₂ : blk.alive) :
+    RedSim K X (.pend st e) m e (m.update st.blk (Mem.setBytes blk st.off st.bytes)) := by
+  intro V rv hM hE _ _ _
+  cases hE with
+  | pend hs he =>
+    obtain ⟨e₁, e₂, -, hsb⟩ := hs
+    obtain ⟨cs, hvb, hcs, hw⟩ := hM.blocks_some h₁
+    have hk : MemKeep m (m.update st.blk (Mem.setBytes blk st.off st.bytes)) :=
+      MemKeep.update h₁ rfl (fun _ => rfl) id (fun a o => ⟨a, o⟩)
+    refine ⟨_, _, .pendFire (blk := { blk with contents := cs }) (by rw [e₁]; exact hvb) h₂, ?_, he.pkeep hk.pkeep, hk.pkeep⟩
+    rw [e₁, e₂]
+    exact hM.update_blk h₁ rfl rfl rfl rfl rfl (BlkRel.setBytes hcs hw hsb)
+
+theorem RedProg.pendFire {st e m blk} (h₁ : m.blocks st.blk = some blk) (h₂ : blk.alive) :
+    RedProg K X (.pend st e) m := by
+  intro M r hM hE _
+  cases hE with
+  | pend hs _ =>
+    obtain ⟨e₁, -, -, -⟩ := hs
+    rw [e₁] at h₁
+    obtain ⟨blk', cs, hb', rfl, -, -⟩ := hM.blocks_some' h₁
+    exact ⟨_, _, .pendFire hb' h₂⟩
+
+theorem RedSim.pendLift {n ty} {kids : List RExpr} {i : Nat} {st k m} (h₁ : liftThrough n = true) (h₂ : kids[i]? = some (.pend st k)) :
+    RedSim K X (.op n ty kids) m (.pend st (.op n ty (kids.set i k))) m := by
+  intro V rv hM hE _ _ _
+  obtain ⟨ksv, rfl, hs⟩ := hE.op_l
+  obtain ⟨kv, hkv, hk⟩ := hs.nth_l h₂
+  cases hk with
+  | pend hp hk' =>
+    exact ⟨_, _, .pendLift h₁ hkv, hM, ERel.pend hp (.op n ty (hs.set_at (PKeep.refl K m) hk' i)), PKeep.refl K m⟩
+
+theorem RedProg.pendLift {n ty} {kids : List RExpr} {i : Nat} {st k m} (h₁ : liftThrough n = true) (h₂ : kids[i]? = some (.pend st k)) :
+    RedProg K X (.op n ty kids) m := by
+  intro M r hM hE _
+  obtain ⟨ks, rfl, hs⟩ := hE.op_r
+  obtain ⟨k', hk', hk⟩ := hs.nth_r h₂
+  cases hk with
+  | pend _ _ => exact ⟨_, _, .pendLift h₁ hk'⟩
+
+theorem RedSim.pendLiftSeqd {n ty fp st e m} (h₁ : liftSeqd n = true) :
+    RedSim K X (.seqd n ty fp (.pend st e)) m (.pend st (.seqd n ty fp e)) m := by
+  intro V rv hM hE _ _ _
+  cases hE with
+  | seqd _ _ _ hk =>
+    cases hk with
+    | pend hp hk' => exact ⟨_, _, .pendLiftSeqd h₁, hM, ERel.pend hp (.seqd n ty fp hk'), PKeep.refl K m⟩
+
+theorem RedProg.pendLiftSeqd {n ty fp st e m} (h₁ : liftSeqd n = true) :
+    RedProg K X (.seqd n ty fp (.pend st e)) m := by
+  intro M r hM hE _
+  cases hE with
+  | seqd _ _ _ hk =>
+    cases hk with
+    | pend _ _ => exact ⟨_, _, .pendLiftSeqd h₁⟩
+
+/-! ### A held read given up: never in the fragment, which has no call -/
+
+theorem RedSim.compoundDrop {n ty k₀ r bs m l} (_h₁ : compoundLhs n = some l) (h₂ : CallReadyIn r) :
+    RedSim K X (.op n ty [k₀, r, .val (.agg bs) []]) m (.op n ty [k₀, r]) m := by
+  intro V rv _ _ hf _ _
+  simp only [rfragOK, rfragList, Bool.and_eq_true] at hf
+  exact absurd h₂ (not_callReadyIn hf.2.2.1)
+
+theorem RedProg.compoundDrop {n ty k₀ r bs m l} (_h₁ : compoundLhs n = some l) (h₂ : CallReadyIn r) :
+    RedProg K X (.op n ty [k₀, r, .val (.agg bs) []]) m := by
+  intro M r₀ _ hE hf
+  have hf' := (ERel.rfragOK_eq hE).trans hf
+  simp only [rfragOK, rfragList, Bool.and_eq_true] at hf'
+  exact absurd h₂ (not_callReadyIn hf'.2.2.1)
+
+end
+
 /-! ### The rules that store, as `RedSim` -/
 
 section
