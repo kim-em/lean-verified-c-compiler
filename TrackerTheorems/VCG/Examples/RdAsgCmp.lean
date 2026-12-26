@@ -109,7 +109,9 @@ abbrev rd (p : String) (tP : QualType) (l : RPos) (s : Slot) (bo off : Nat) (c :
   alR := 8
   c := c
 
-example {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {log : List Event}
+/-- The rule at the test's tree, every position and both pointer types
+given (`NautyConds.reach_refine` instantiates it at the recorded trees). -/
+theorem reach_setCond {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {log : List Event}
     (hIK : IKeep I K) {m₀ : Mem} {A : Act} {Sc : List Scope} {M : Mem} {k : Cont} {stk : List Frame}
     {l : Pos} {tP tX : QualType} (hF : Fr L m₀ A Sc M) {s₁ s₂ sx : Slot}
     (hl₁ : look Sc "set1" = some s₁) (hl₂ : look Sc "set2" = some s₂) (hlx : look Sc "x" = some sx)

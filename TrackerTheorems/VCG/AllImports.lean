@@ -79,6 +79,7 @@ import TrackerTheorems.VCG.Examples.AsgCmp
 import TrackerTheorems.VCG.PIncRd
 import TrackerTheorems.VCG.RdAsgCmp
 import TrackerTheorems.VCG.Examples.RdAsgCmp
+import TrackerTheorems.VCG.Examples.NautyConds
 import TrackerTheorems.VCG.IncCmpV
 import TrackerTheorems.VCG.IncIdx
 import TrackerTheorems.VCG.IncLt

@@ -478,6 +478,7 @@ import TrackerTheorems.VCG.Examples.AsgCmp
 import TrackerTheorems.VCG.PIncRd
 import TrackerTheorems.VCG.RdAsgCmp
 import TrackerTheorems.VCG.Examples.RdAsgCmp
+import TrackerTheorems.VCG.Examples.NautyConds
 import TrackerTheorems.VCG.HeapStep
 import TrackerTheorems.VCG.HeapIte
 import TrackerTheorems.VCG.AmbSim
