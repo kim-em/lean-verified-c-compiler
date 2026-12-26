@@ -1642,4 +1642,136 @@ theorem NT.pre_step {M : Mem} (hrel : R.Rel M) {e : Ast.Expr} {k : RExpr} (h : N
 
 end
 
+
+section
+variable {H S : Ast.Expr → RExpr → Prop}
+
+theorem getElem?_pair {k kb y : RExpr} {i : Nat} (h : [k, kb][i]? = some y) : (i = 0 ∧ y = k) ∨ (i = 1 ∧ y = kb) := by
+  match i, h with
+  | 0, h => simp at h; exact .inl ⟨rfl, h.symm⟩
+  | 1, h => simp at h; exact .inr ⟨rfl, h.symm⟩
+  | n + 2, h => simp at h
+
+theorem getElem?_one {k y : RExpr} {i : Nat} (h : [k][i]? = some y) : i = 0 ∧ y = k := by
+  match i, h with
+  | 0, h => simp at h; exact ⟨rfl, h.symm⟩
+  | n + 1, h => simp at h
+
+/-- **The positions of a context partly evaluated**: in the innermost state (the context is
+rebuilt around any new innermost state), a spine node over an operand of the context, or in a
+sibling. -/
+theorem NT.plug_cases {e : Ast.Expr} {k r₀ x k' : RExpr} (h : NT H S e k) (hp : Plug k r₀ x k') :
+    (∃ x₀ k₀ k₀', H x₀ k₀ ∧ Plug k₀ r₀ x k₀' ∧ ∀ H' : Ast.Expr → RExpr → Prop, H' x₀ k₀' → NT H' S e k') ∨
+    (∃ n ty kids, r₀ = .op n ty kids ∧ SpineNode n ∧ ∃ kd ∈ kids, ∃ e₁, NT H S e₁ kd) ∨
+    (∃ b kb kb', S b kb ∧ Plug kb r₀ x kb') := by
+  induction h generalizing r₀ x k' with
+  | inner h => exact .inl ⟨_, _, _, h, hp, fun _ h' => .inner h'⟩
+  | unary h ih =>
+    rcases plug_single hp with ⟨rfl, rfl⟩ | ⟨k₁, hp₁, rfl⟩
+    · exact .inr (.inl ⟨_, _, _, rfl, trivial, _, by simp, _, h⟩)
+    · rcases ih hp₁ with ⟨x₀, k₀, k₀', h1, h2, h3⟩ | h | h
+      · exact .inl ⟨x₀, k₀, k₀', h1, h2, fun H' h' => .unary (h3 H' h')⟩
+      · exact .inr (.inl h)
+      · exact .inr (.inr h)
+  | logNot h ih =>
+    rcases plug_single hp with ⟨rfl, rfl⟩ | ⟨k₁, hp₁, rfl⟩
+    · exact .inr (.inl ⟨_, _, _, rfl, trivial, _, by simp, _, h⟩)
+    · rcases ih hp₁ with ⟨x₀, k₀, k₀', h1, h2, h3⟩ | h | h
+      · exact .inl ⟨x₀, k₀, k₀', h1, h2, fun H' h' => .logNot (h3 H' h')⟩
+      · exact .inr (.inl h)
+      · exact .inr (.inr h)
+  | conv hc h ih =>
+    rcases plug_single hp with ⟨rfl, rfl⟩ | ⟨k₁, hp₁, rfl⟩
+    · exact .inr (.inl ⟨_, _, _, rfl, hc, _, by simp, _, h⟩)
+    · rcases ih hp₁ with ⟨x₀, k₀, k₀', h1, h2, h3⟩ | h | h
+      · exact .inl ⟨x₀, k₀, k₀', h1, h2, fun H' h' => .conv hc (h3 H' h')⟩
+      · exact .inr (.inl h)
+      · exact .inr (.inr h)
+  | arithL h hb ih =>
+    rcases plug_pair hp with ⟨rfl, rfl⟩ | ⟨k₁, hp₁, rfl⟩ | ⟨k₁, hp₁, rfl⟩
+    · exact .inr (.inl ⟨_, _, _, rfl, trivial, _, by simp, _, h⟩)
+    · rcases ih hp₁ with ⟨x₀, k₀, k₀', h1, h2, h3⟩ | h | h
+      · exact .inl ⟨x₀, k₀, k₀', h1, h2, fun H' h' => .arithL (h3 H' h') hb⟩
+      · exact .inr (.inl h)
+      · exact .inr (.inr h)
+    · exact .inr (.inr ⟨_, _, _, hb, hp₁⟩)
+  | arithR ha h ih =>
+    rcases plug_pair hp with ⟨rfl, rfl⟩ | ⟨k₁, hp₁, rfl⟩ | ⟨k₁, hp₁, rfl⟩
+    · exact .inr (.inl ⟨_, _, _, rfl, trivial, _, by simp, _, h⟩)
+    · exact .inr (.inr ⟨_, _, _, ha, hp₁⟩)
+    · rcases ih hp₁ with ⟨x₀, k₀, k₀', h1, h2, h3⟩ | h | h
+      · exact .inl ⟨x₀, k₀, k₀', h1, h2, fun H' h' => .arithR ha (h3 H' h')⟩
+      · exact .inr (.inl h)
+      · exact .inr (.inr h)
+  | cmpL h hb ih =>
+    rcases plug_pair hp with ⟨rfl, rfl⟩ | ⟨k₁, hp₁, rfl⟩ | ⟨k₁, hp₁, rfl⟩
+    · exact .inr (.inl ⟨_, _, _, rfl, trivial, _, by simp, _, h⟩)
+    · rcases ih hp₁ with ⟨x₀, k₀, k₀', h1, h2, h3⟩ | h | h
+      · exact .inl ⟨x₀, k₀, k₀', h1, h2, fun H' h' => .cmpL (h3 H' h') hb⟩
+      · exact .inr (.inl h)
+      · exact .inr (.inr h)
+    · exact .inr (.inr ⟨_, _, _, hb, hp₁⟩)
+  | cmpR ha h ih =>
+    rcases plug_pair hp with ⟨rfl, rfl⟩ | ⟨k₁, hp₁, rfl⟩ | ⟨k₁, hp₁, rfl⟩
+    · exact .inr (.inl ⟨_, _, _, rfl, trivial, _, by simp, _, h⟩)
+    · exact .inr (.inr ⟨_, _, _, ha, hp₁⟩)
+    · rcases ih hp₁ with ⟨x₀, k₀, k₀', h1, h2, h3⟩ | h | h
+      · exact .inl ⟨x₀, k₀, k₀', h1, h2, fun H' h' => .cmpR ha (h3 H' h')⟩
+      · exact .inr (.inl h)
+      · exact .inr (.inr h)
+
+/-- The same for the positions a call returns to. -/
+theorem NT.plugRet_cases {e : Ast.Expr} {k r₀ x k' : RExpr} (h : NT H S e k) (hp : PlugRet k r₀ x k') :
+    (∃ x₀ k₀ k₀', H x₀ k₀ ∧ PlugRet k₀ r₀ x k₀' ∧ ∀ H' : Ast.Expr → RExpr → Prop, H' x₀ k₀' → NT H' S e k') ∨
+    (∃ n ty kids, r₀ = .op n ty kids ∧ SpineNode n ∧ ∃ kd ∈ kids, ∃ e₁, NT H S e₁ kd) ∨
+    (∃ b kb kb', S b kb ∧ PlugRet kb r₀ x kb') := by
+  induction h generalizing r₀ x k' with
+  | inner h => exact .inl ⟨_, _, _, h, hp, fun _ h' => .inner h'⟩
+  | unary h ih | logNot h ih =>
+    cases hp with
+    | here => exact .inr (.inl ⟨_, _, _, rfl, trivial, _, by simp, _, h⟩)
+    | kid hi hp₁ =>
+      obtain ⟨rfl, rfl⟩ := getElem?_one hi
+      rcases ih hp₁ with ⟨x₀, k₀, k₀', h1, h2, h3⟩ | h | h
+      · first
+        | exact .inl ⟨x₀, k₀, k₀', h1, h2, fun H' h' => .unary (h3 H' h')⟩
+        | exact .inl ⟨x₀, k₀, k₀', h1, h2, fun H' h' => .logNot (h3 H' h')⟩
+      · exact .inr (.inl h)
+      · exact .inr (.inr h)
+  | conv hc h ih =>
+    cases hp with
+    | here => exact .inr (.inl ⟨_, _, _, rfl, hc, _, by simp, _, h⟩)
+    | kid hi hp₁ =>
+      obtain ⟨rfl, rfl⟩ := getElem?_one hi
+      rcases ih hp₁ with ⟨x₀, k₀, k₀', h1, h2, h3⟩ | h | h
+      · exact .inl ⟨x₀, k₀, k₀', h1, h2, fun H' h' => .conv hc (h3 H' h')⟩
+      · exact .inr (.inl h)
+      · exact .inr (.inr h)
+  | arithL h hb ih | cmpL h hb ih =>
+    cases hp with
+    | here => exact .inr (.inl ⟨_, _, _, rfl, trivial, _, by simp, _, h⟩)
+    | kid hi hp₁ =>
+      rcases getElem?_pair hi with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+      · rcases ih hp₁ with ⟨x₀, k₀, k₀', h1, h2, h3⟩ | h | h
+        · first
+          | exact .inl ⟨x₀, k₀, k₀', h1, h2, fun H' h' => .arithL (h3 H' h') hb⟩
+          | exact .inl ⟨x₀, k₀, k₀', h1, h2, fun H' h' => .cmpL (h3 H' h') hb⟩
+        · exact .inr (.inl h)
+        · exact .inr (.inr h)
+      · exact .inr (.inr ⟨_, _, _, hb, hp₁⟩)
+  | arithR ha h ih | cmpR ha h ih =>
+    cases hp with
+    | here => exact .inr (.inl ⟨_, _, _, rfl, trivial, _, by simp, _, h⟩)
+    | kid hi hp₁ =>
+      rcases getElem?_pair hi with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+      · exact .inr (.inr ⟨_, _, _, ha, hp₁⟩)
+      · rcases ih hp₁ with ⟨x₀, k₀, k₀', h1, h2, h3⟩ | h | h
+        · first
+          | exact .inl ⟨x₀, k₀, k₀', h1, h2, fun H' h' => .arithR ha (h3 H' h')⟩
+          | exact .inl ⟨x₀, k₀, k₀', h1, h2, fun H' h' => .cmpR ha (h3 H' h')⟩
+        · exact .inr (.inl h)
+        · exact .inr (.inr h)
+
+end
+
 end VerifiedCC.Logic.VCG
