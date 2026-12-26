@@ -40,6 +40,7 @@ import TrackerTheorems.VCG.Examples.ReachGcd
 import TrackerTheorems.VCG.Examples.ReachGcdH
 import TrackerTheorems.VCG.Examples.ReachMember
 import TrackerTheorems.VCG.Examples.ReachStore
+import TrackerTheorems.VCG.Examples.HeapWrap
 import TrackerTheorems.VCG.Examples.CallFrame
 import TrackerTheorems.VCG.Examples.CallFrameObj
 import TrackerTheorems.VCG.Examples.StoreFold
@@ -73,6 +74,7 @@ import TrackerTheorems.VCG.ReachIncIdx
 import TrackerTheorems.VCG.ReachIncStmt
 import TrackerTheorems.VCG.ReachMember
 import TrackerTheorems.VCG.ReachStore
+import TrackerTheorems.VCG.HeapWrap
 import TrackerTheorems.VCG.CallFrame
 import TrackerTheorems.VCG.ReachInitAgg
 import TrackerTheorems.VCG.ReachPtrStmt

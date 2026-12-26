@@ -1,0 +1,184 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import TrackerTheorems.VCG.ReachStore
+import TrackerTheorems.VCG.CompoundLt
+import TrackerTheorems.VCG.ReachIncAsg
+import TrackerTheorems.VCG.ReachPtrCompound
+import VerifiedCCLogic.AssignPreInc
+
+/-!
+# Stores into the environment's heap through an index or a pointer step
+
+nauty's `DYNALLOC1` sets a static to a block of the environment's heap
+(`HeapBlock`). Its first call, and every call that grows the block,
+allocates past the frame's entry memory's `next`; later calls keep the
+old block, which is then below it. The rules here take `HeapBlock` and
+nothing about `next`, so they cover both cases. The `Lt` rules
+(`reach_vcg_compoundLt`) need the block below `next`.
+
+The pointer is a literal block pointer (`.blk`). A store through an
+ambiguous `malloc` result (`.amb`) is proved in the literal view, where
+these rules apply, and lifted by the simulation.
+
+* `reach_vcg_asgIncHeap`: `O[x++] = R;` (`workperm[nnt++] = i;`). This is
+  `reach_asgIncStmt` with `x` an integer slot of the frame, the element
+  in a heap block.
+* `reach_vcg_compoundHeap`: `lhs op= rhs;` into a heap block (nauty's
+  `ADDELEMENT`, `s[SETWD(p)] |= BITT[SETBT(p)]`).
+* `reach_asgPInc`, `reach_asgPIncStmt`: the `Reach` twins of
+  `exec_asgPInc` and `exec_asgPIncStmt` (`*--es_ = 0;`, nauty's
+  `EMPTYSET0`). `reach_vcg_asgPIncHeap`: the statement with `es_` a
+  pointer slot of the frame, the element in a heap block.
+-/
+
+namespace VerifiedCC.Logic.VCG
+
+open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Sem VerifiedCC.Logic LeanCFrontend LeanCFrontend.Ast
+  TrackerTheorems.Run
+
+/-- A heap block stays one when another block is written. -/
+theorem HeapBlock.setMem_ne {M : Mem} {b b' : BlockId} (hh : HeapBlock M b) (hne : b ≠ b') (off : Nat)
+    (bs : List AByte) : HeapBlock (VerifiedCC.Logic.setMem M b' off bs) b := by
+  rwa [HeapBlock, setMem_blocks_ne hne]
+
+/-- A heap block stays one when another block's integer cell is stored. -/
+theorem HeapBlock.storeMem_ne {M : Mem} {b b' : BlockId} (hh : HeapBlock M b) (hne : b ≠ b') (n : Nat) (v : Int) :
+    HeapBlock (VerifiedCC.Logic.storeMem M b' n v) b := by
+  rwa [HeapBlock, storeMem_blocks_ne hne]
+
+section
+variable {L : Linked} {heap : Bool} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop}
+  {log : List Event} {m₀ : Mem} {A : Act} {Sc : List Scope} {M : Mem} {k : Cont} {stk : List Frame}
+
+/-! ### `O[x++] = R;` -/
+
+/-- **`O[x++] = R;` into a block of the environment's heap**
+(`workperm[nnt++] = i;`). `x` is an integer slot of the frame (`S.bx`
+its block, `S.n` its width), and `O + x` points into the heap block
+`S.bo`. The frame holds after both stores: `x`'s slot takes the stored
+value wrapped to its cell, and the entry memory gets the element's
+bytes too. -/
+theorem reach_vcg_asgIncHeap (hIK : IKeep I K) (hF : FrB heap L m₀ A Sc M) {S : IAS} (hS : S.OK L A M)
+    {x : String} {s : Slot} (hl : look Sc x = some s) (hlay : s.lay = .int S.n S.s S.al) (hbx : S.bx = s.b)
+    (hh : HeapBlock M S.bo) (hst : StoreOK (S.mS L.target M) S.bo S.bs)
+    (hbs : AmbJoin (S.mS L.target M) (BytesAmb S.bs)) (hKo : ¬ K S.bo) (hK : ∀ b, K b → b < m₀.next)
+    (hI : I (.stmt (.expr S.A) k A stk M, log))
+    (h : FrB heap L (VerifiedCC.Logic.setMem m₀ S.bo S.off S.bs) A (upd Sc x (.int (wrapInt S.s S.n (S.wI L.target))))
+        (VerifiedCC.Logic.setMem (S.mS L.target M) S.bo S.off S.bs) →
+      (∀ b', K b' → b' < (VerifiedCC.Logic.setMem m₀ S.bo S.off S.bs).next) →
+      I (.stmt .null k A stk (VerifiedCC.Logic.setMem (S.mS L.target M) S.bo S.off S.bs), log) →
+      Reach (openLTS L E) I W Q (.stmt .null k A stk (VerifiedCC.Logic.setMem (S.mS L.target M) S.bo S.off S.bs), log)) :
+    Reach (openLTS L E) I W Q (.stmt (.expr S.A) k A stk M, log) := by
+  have hF₁ : FrB heap L m₀ A (upd Sc x (.int (wrapInt S.s S.n (S.wI L.target)))) (S.mS L.target M) := by
+    simpa [IAS.mS, hbx] using hF.store hl hlay (S.wI L.target)
+  have hh₁ : HeapBlock (S.mS L.target M) S.bo := by
+    simpa [IAS.mS] using hh.storeMem_ne hS.ne S.n (S.wI L.target)
+  exact reach_asgIncStmt hIK hS (hbx ▸ hF.notK hK hl) hKo hI
+    (h (hF₁.setMemAt hst (hF₁.heap_notSlot hh₁) S.off hbs) (by simpa using hK))
+
+/-! ### `lhs op= rhs;` -/
+
+variable {lhs rhs : Ast.Expr} {o : ArithOp} {kd : ArithKind} {ct : QualType} {tc fc : ConvKind} {b off n : Nat}
+  {s : Bool} {al : Nat} {x y z : Int} {kl : IntKind} {fe : Bool} {ty : QualType} {cat : ValueCat} {loc : SrcPos}
+
+/-- **`lhs op= rhs;` into a block of the environment's heap** (nauty's
+`ADDELEMENT`). Its bytes are integers (`StoreOK.ints`). The frame holds
+after the store, made on both sides (`FrB.setMemAt`), whether the block
+is below the entry memory's `next` or past it. -/
+theorem reach_vcg_compoundHeap (hIK : IKeep I K) (hF : FrB heap L m₀ A Sc M)
+    (ha : CpdL ⟨L, A⟩ M lhs rhs o kd ct tc fc b off n s al x y z kl) (hh : HeapBlock M b)
+    (hKb : ¬ K b) (hK : ∀ b, K b → b < m₀.next)
+    (hI : I (.stmt (.expr (.mk (.compoundAssign o kd lhs rhs ct tc fc fe) ty cat loc)) k A stk M, log))
+    (h : FrB heap L (VerifiedCC.Logic.setMem m₀ b off (cpdLBytes n (convInt L.target kl z))) A Sc
+        (VerifiedCC.Logic.setMem M b off (cpdLBytes n (convInt L.target kl z))) →
+      (∀ b', K b' → b' < (VerifiedCC.Logic.setMem m₀ b off (cpdLBytes n (convInt L.target kl z))).next) →
+      I (.stmt .null k A stk (VerifiedCC.Logic.setMem M b off (cpdLBytes n (convInt L.target kl z))), log) →
+      Reach (openLTS L E) I W Q
+        (.stmt .null k A stk (VerifiedCC.Logic.setMem M b off (cpdLBytes n (convInt L.target kl z))), log)) :
+    Reach (openLTS L E) I W Q (.stmt (.expr (.mk (.compoundAssign o kd lhs rhs ct tc fc fe) ty cat loc)) k A stk M, log) :=
+  reach_compoundLStmt hIK ha hKb hI (h (hF.setMemAt StoreOK.ints (hF.heap_notSlot hh) off) (by simpa using hK))
+
+end
+
+/-! ### `*I = R`, `I` a pointer increment -/
+
+section
+variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {log : List Event}
+  {a : Act} {m : Mem} {S : PAS}
+
+/-- Every memory of the evaluation keeps `K` of the start's. -/
+theorem PAF.kept (hx : ¬ K S.bx) (ho : ¬ K S.bo) {r : RExpr} {M : Mem} (h : PAF L a m S r M) : Kept K m M := by
+  cases h with
+  | node h =>
+    cases h with
+    | vd => exact Kept.setMem hx _ _
+    | _ => exact Kept.refl _
+  | done => exact (Kept.setMem hx _ _).trans (Kept.setMem ho _ _)
+  | pA => exact Kept.setMem hx _ _
+  | pI => exact Kept.setMem ho _ _
+  | _ => exact Kept.refl _
+
+/-- **`*I = R` evaluates silently** to `R`'s value, `I`'s store made and
+the bytes written, neither block protected (`exec_asgPInc`). -/
+theorem reach_asgPInc (hIK : IKeep I K) (hS : S.OK L a m) {ec : ExprCont} {k : Cont} {stk : List Frame}
+    (hc : NotAsm ec) (hx : ¬ K S.bx) (ho : ¬ K S.bo) (hI : I (.expr (.src S.A) ec k a stk m, log))
+    (hk : ∀ fp, I (.expr (.val S.w fp) ec k a stk (setMem (S.mS m) S.bo S.off S.bs), log) →
+      Reach (openLTS L E) I W Q (.expr (.val S.w fp) ec k a stk (setMem (S.mS m) S.bo S.off S.bs), log)) :
+    Reach (openLTS L E) I W Q (.expr (.src S.A) ec k a stk m, log) := by
+  refine reach_exprInv hIK (s₀ := .expr (.src S.A) ec k a stk m) rfl (PAF L a m S) (paW S.lv S.R) ?_ ?_ ?_ hI ?_
+    _ _ .src
+  · intro r M h; exact PAF.kept hx ho h
+  · intro r M h hd
+    obtain ⟨r₀, x, k', M', hp, hred, hb⟩ := h.exists hS hd
+    exact step_of_red h.nc hb hp hred
+  · intro r M h hd l st hs
+    obtain ⟨rfl, r₀, x, r', M', hp, hred, rfl⟩ := step_inert (fun _ _ _ hp => h.inert hS hp)
+      (fun _ _ _ hp => h.inertRet hS hp) h.nc hd hc hs
+    obtain ⟨h', hw'⟩ := h.step hS hp hred
+    exact ⟨rfl, r', M', rfl, h', hw'⟩
+  · intro r M h hd hI'
+    cases h with
+    | done => exact hk _ hI'
+    | _ => simp [RExpr.done] at hd
+
+/-- **The statement `*I = R;`** (`exec_asgPIncStmt`; `*--es_ = 0;`). -/
+theorem reach_asgPIncStmt (hIK : IKeep I K) (hS : S.OK L a m) {k : Cont} {stk : List Frame} (hx : ¬ K S.bx)
+    (ho : ¬ K S.bo) (hI : I (.stmt (.expr S.A) k a stk m, log))
+    (h : I (.stmt .null k a stk (setMem (S.mS m) S.bo S.off S.bs), log) →
+      Reach (openLTS L E) I W Q (.stmt .null k a stk (setMem (S.mS m) S.bo S.off S.bs), log)) :
+    Reach (openLTS L E) I W Q (.stmt (.expr S.A) k a stk m, log) :=
+  Only.reachSame hIK only_exprS rfl rfl hI fun hI₀ =>
+    reach_asgPInc hIK hS notAsm_discard hx ho hI₀ fun _ hI₁ => Only.reachSame hIK only_discardV rfl rfl hI₁ h
+
+end
+
+section
+variable {L : Linked} {heap : Bool} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop}
+  {log : List Event} {m₀ : Mem} {A : Act} {Sc : List Scope} {M : Mem} {k : Cont} {stk : List Frame}
+
+/-- **`*I = R;` into a block of the environment's heap**, `I` a `++`/`--`
+on a pointer slot `p` of the frame (`*--es_ = 0;`, nauty's
+`EMPTYSET0`). The frame holds after both stores: `p`'s slot takes the
+moved pointer, and the entry memory gets the element's bytes too. -/
+theorem reach_vcg_asgPIncHeap (hIK : IKeep I K) (hF : FrB heap L m₀ A Sc M) {S : PAS} (hS : S.OK L A M)
+    {x : String} {s : Slot} (hl : look Sc x = some s) (hlay : s.lay = .ptr) (hbx : S.bx = s.b)
+    (hq : AmbJoin M (BytesAmb (ptrFrags S.q'))) (hh : HeapBlock M S.bo) (hst : StoreOK (S.mS M) S.bo S.bs)
+    (hbs : AmbJoin (S.mS M) (BytesAmb S.bs)) (hKo : ¬ K S.bo) (hK : ∀ b, K b → b < m₀.next)
+    (hI : I (.stmt (.expr S.A) k A stk M, log))
+    (h : FrB heap L (VerifiedCC.Logic.setMem m₀ S.bo S.off S.bs) A (upd Sc x (.ptr S.q'))
+        (VerifiedCC.Logic.setMem (S.mS M) S.bo S.off S.bs) →
+      (∀ b', K b' → b' < (VerifiedCC.Logic.setMem m₀ S.bo S.off S.bs).next) →
+      I (.stmt .null k A stk (VerifiedCC.Logic.setMem (S.mS M) S.bo S.off S.bs), log) →
+      Reach (openLTS L E) I W Q (.stmt .null k A stk (VerifiedCC.Logic.setMem (S.mS M) S.bo S.off S.bs), log)) :
+    Reach (openLTS L E) I W Q (.stmt (.expr S.A) k A stk M, log) := by
+  have hF₁ : FrB heap L m₀ A (upd Sc x (.ptr S.q')) (S.mS M) := by
+    simpa [PAS.mS, hbx] using hF.storePtr hl hlay S.q' hq
+  have hh₁ : HeapBlock (S.mS M) S.bo := hh.setMem_ne hS.ne 0 _
+  exact reach_asgPIncStmt hIK hS (hbx ▸ hF.notK hK hl) hKo hI
+    (h (hF₁.setMemAt hst (hF₁.heap_notSlot hh₁) S.off hbs) (by simpa using hK))
+
+end
+
+end VerifiedCC.Logic.VCG

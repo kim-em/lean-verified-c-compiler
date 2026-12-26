@@ -490,6 +490,7 @@ import TrackerTheorems.VCG.Changes
 import TrackerTheorems.VCG.CompoundLt
 import TrackerTheorems.VCG.AssignChainLt
 import TrackerTheorems.VCG.ReachStore
+import TrackerTheorems.VCG.HeapWrap
 import TrackerTheorems.Logic.KeepsOn
 import TrackerTheorems.VCG.CallFrame
 import TrackerTheorems.VCG.ReachPtrCompound
