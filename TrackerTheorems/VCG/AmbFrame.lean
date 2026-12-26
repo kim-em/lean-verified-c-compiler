@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import TrackerTheorems.VCG.Frame
 import TrackerTheorems.VCG.AmbSegEntry
+import TrackerTheorems.VCG.AmbPost
 
 /-!
 # The frame across a segment's view
@@ -171,7 +172,7 @@ end
 section
 variable {Kc : List Nat}
 
-@[simp] theorem viewMem_blocks (M : Mem) (b : BlockId) : (viewMem Kc M).blocks b = (M.blocks b).map (litBlk Kc M) := rfl
+attribute [local simp] viewMem_blocks
 
 /-- The view at re-entry is its memory's `rMem`. -/
 theorem rMem_viewMem (M : Mem) : rMem (viewMem Kc M) M = viewMem Kc M := by
@@ -329,58 +330,20 @@ theorem flat_litS (M : Mem) (S : List Scope) : flat (litS Kc M S) = (flat S).map
 theorem bounds_litS (M : Mem) (S : List Scope) : bounds (litS Kc M S) = bounds S := by
   simp [bounds, litS, Function.comp_def]
 
-theorem intsOf_map_congr {f g : Nat → AByte}
-    (h : ∀ i, f i = g i ∨ ((∃ p k, f i = .frag p k) ∧ ∃ p k, g i = .frag p k)) :
-    ∀ l : List Nat, intsOf (l.map f) = intsOf (l.map g)
-  | [] => rfl
-  | i :: l => by
-    rcases h i with e | ⟨⟨p, k, hf⟩, ⟨q, k', hg⟩⟩
-    · simp only [List.map_cons, e]
-      generalize g i = a
-      cases a <;> simp only [intsOf, intsOf_map_congr h l]
-    · simp only [List.map_cons, hf, hg, intsOf]
-
 /-- A literal block holds the block's integer bytes. -/
 theorem intsOf_litBlk {M : Mem} (blk : Block) (off n : Nat) :
-    intsOf (getBytes (litBlk Kc M blk) off n) = intsOf (getBytes blk off n) := by
-  refine intsOf_map_congr (fun i => ?_) _
-  rcases litAt_cases (Kc := Kc) (m := M) blk (off + i) with e | ⟨p, k, e₁, e₂, -⟩
-  · exact .inl e
-  · exact .inr ⟨⟨_, _, e₂⟩, ⟨_, _, e₁⟩⟩
+    intsOf (getBytes (litBlk Kc M blk) off n) = intsOf (getBytes blk off n) :=
+  intsOf_map_congr _ fun _ _ _ => litAt_int
 
 /-- **A pointer cell in the view**: the pointer made literal. -/
-theorem ptrCellAt_viewMem {M : Mem} {b : BlockId} {off al : Nat} {q : Ptr} (h : ptrCellAt M b off al = some q) :
+theorem ptrCellAt_viewMem_some {M : Mem} {b : BlockId} {off al : Nat} {q : Ptr} (h : ptrCellAt M b off al = some q) :
     ptrCellAt (viewMem Kc M) b off al = some (litPtr Kc M q) := by
-  unfold ptrCellAt at h ⊢
-  simp only [viewMem_blocks]
-  cases hb : M.blocks b with
-  | none => rw [hb] at h; cases h
-  | some blk =>
-    rw [hb] at h
-    dsimp only at h ⊢
-    split at h
-    · rename_i hr
-      have hw : ReadableW blk off := fun i hi => ⟨hr.2.1, hr.2.2.1, by have := hr.2.2.2.1; omega⟩
-      simp only [Option.map_some, show ReadOK (litBlk Kc M blk) off 8 al from hr, ↓reduceIte]
-      rw [getBytes_litBlk_whole hw h, wholePtr_frags]
-    · cases h
+  rw [ptrCellAt_viewMem, h]; rfl
 
 /-- **An integer cell in the view** holds the same integer. -/
 theorem cellVal_viewMem (M : Mem) (b : BlockId) (n : Nat) (sg : Bool) (al : Nat) :
     cellVal (viewMem Kc M) b n sg al = cellVal M b n sg al := by
   unfold cellVal
-  simp only [viewMem_blocks]
-  cases M.blocks b with
-  | none => rfl
-  | some blk =>
-    simp only [Option.map_some]
-    rw [intsOf_litBlk]
-    rfl
-
-/-- **An integer read in the view** reads the same integer. -/
-theorem cellValAt_viewMem (M : Mem) (b : BlockId) (off n : Nat) (sg : Bool) (al : Nat) :
-    cellValAt (viewMem Kc M) b off n sg al = cellValAt M b off n sg al := by
-  unfold cellValAt
   simp only [viewMem_blocks]
   cases M.blocks b with
   | none => rfl
@@ -404,7 +367,7 @@ theorem svOK_viewMem {M : Mem} {b : BlockId} {l : Lay} {v : SV} (h : SVOK M b l 
   cases l <;> cases v <;> simp only [SVOK, litSV] at h ⊢
   · exact ⟨cellAt_viewMem h.1, by rw [cellVal_viewMem]; exact h.2⟩
   · exact cellAt_viewMem h
-  · exact ⟨ptrCellAt_viewMem h.1, slotAt_viewMem h.2⟩
+  · exact ⟨ptrCellAt_viewMem_some h.1, slotAt_viewMem h.2⟩
   · exact slotAt_viewMem h
   · exact cellAt_viewMem h
 
