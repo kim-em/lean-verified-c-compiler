@@ -24,8 +24,10 @@ one live block (`sameBlock`: the comparison of the offsets); a pointer
 into a live block and null (unequal, if the block's revealed address, if
 any, plus the offset is not 0, `nonNullB`); two pointers strictly inside
 two distinct live blocks with overlapping lifetimes and, if both are
-revealed, distinct addresses (unequal, `apartB`); two integer addresses
-(`known`). So are `<`, `>`, `<=` and `>=` (`Red.ptrRel`, C17 6.5.8p5)
+revealed, distinct addresses (unequal, `apartB`); an ambiguous pointer
+`amb b₁ b₂ i` and null, either order, with both blocks alive and neither
+block's address 0 at its end or start (unequal, `ambNonNullB`); two
+integer addresses (`known`). So are `<`, `>`, `<=` and `>=` (`Red.ptrRel`, C17 6.5.8p5)
 for two pointers into one live object (`Mem.SameObj.blk`), which record
 nothing. `Red.ptrEq` records its outcome as a placement constraint
 (`Mem.observe`), so evaluating a condition may change the memory, but
@@ -65,9 +67,12 @@ def SameBlockCon (m : Mem) (c : PlaceCon) : Prop :=
 consistent placement of `m`** (`ObsCon.holds`): two pointers into one live
 block (`SameBlockCon`); a pointer into a live block and the null pointer,
 unequal (`Consistent` places every block at a positive address); two
-integer addresses; or two pointers strictly inside two distinct live
+integer addresses; two pointers strictly inside two distinct live
 blocks whose lifetimes overlap, unequal (`Consistent` keeps such blocks
-apart). -/
+apart); or an unresolved ambiguous pointer and null, either order,
+unequal (`nullAmbR`, `nullAmbL`: its location is `b₂`'s, which
+`Consistent` places at a positive address; both blocks are alive, as
+`ConsBelow` needs of the location). -/
 inductive ObsCon (m : Mem) : PlaceCon → Prop
   | sameBlock {b o₁ o₂} : m.isAlive b → ObsCon m ⟨.blk b o₁, .blk b o₂, o₁ == o₂⟩
   | nullR {b o} : m.isAlive b → ObsCon m ⟨.blk b o, .addr 0, false⟩
@@ -319,12 +324,14 @@ alive and not at address 0 at its start. `Red.ptrEq` compares `m.norm` of
 the pointer (Mem.lean, `norm`), which is the ambiguous pointer itself,
 `.blk b₁ (blockSize b₁)` or `.blk b₂ 0`, by the recorded choice and the
 blocks' liveness (the ambiguous pointer itself when no choice is recorded
-and both blocks are alive); under this test each of them is unequal to
-null, so the
-outcome does not depend on the choice. An ambiguous pointer with `b₁`
-dead (freed after the conversion that made it) has none: its outcome
-depends on the choice (a stated limit; `IntToPtr.two` makes one only of
-two live candidates, `Cand`). -/
+and both blocks are alive, its address `b₂`'s). The test checks both
+blocks' addresses, so it covers all three forms: each is unequal to
+null, and the outcome does not depend on the choice. With either block
+dead `ptrEqVal` gives none (a stated limit): with `b₁` dead, say freed
+after the conversion that made the pointer, the choice decides whether
+`Red.ptrEq` has a step at all (a dead one-past-end pointer has none, C17
+6.2.4p2) or gives false. `IntToPtr.two` makes an ambiguous pointer only of
+two live candidates (`Cand`). -/
 def ambNonNullB (m : Mem) (b₁ b₂ : BlockId) : Bool :=
   m.aliveB b₁ && m.aliveB b₂ && nonNullB m b₁ (m.blockSize b₁) && nonNullB m b₂ 0
 
@@ -357,9 +364,11 @@ determines it** (`ptrEqVal_ptrEq`, `ptrEqVal_det`): `sameBlock`, the
 comparison of the offsets; two distinct blocks kept apart (`apartB`),
 unequal; a pointer into a live block and null, unequal if the block is not
 at address 0 (`nonNullB`, C17 6.3.2.3p3); two integer addresses, their
-comparison (`known`). Any other pair (an ambiguous pointer, a block not
-alive, a nonzero integer address against a block, a premise failing) is
-none: there the model may leave the outcome open. -/
+comparison (`known`); an ambiguous pointer and null, unequal if both
+blocks are alive and not at address 0 (`ambNonNullB`). Any other pair (an
+ambiguous pointer otherwise, a block not alive, a nonzero integer address
+against a block, a premise failing) is none: there the model may leave
+the outcome open. -/
 def ptrEqVal (m : Mem) : Ptr → Ptr → Option Bool
   | .blk b₁ o₁ _, .blk b₂ o₂ _ =>
     if b₁ = b₂ then (if m.aliveB b₁ then some (o₁ == o₂) else none)
@@ -620,11 +629,13 @@ theorem ptrEqVal_ptrEq {m : Mem} {p q : Ptr} {r : Bool} (h : ptrEqVal m p q = so
   obtain ⟨r', h'⟩ := ptrEq_exists hp hq
   rwa [ptrEqVal_det h h'] at h'
 
-/-- **`ptrEqVal`'s outcome is that of the pointers' `Mem.norm`**, which
-`Red.ptrEq` compares, in any memory `m₁` with the same blocks, whatever
-its choices of ambiguous pointers: an ambiguous pointer compared with null
-has an outcome only if every normal form is unequal to null
-(`ambNonNullB`); any other pointer is its own normal form. -/
+/-- **An outcome `ptrEqVal` gives the pointers, it gives their `Mem.norm`
+too**, which `Red.ptrEq` compares, in any memory `m₁` with the same
+blocks, whatever its choices of ambiguous pointers (one direction: with
+`b₁` dead the raw ambiguous pointer has none, while a normal form may
+have one): an ambiguous pointer compared with null has an outcome only if
+every normal form is unequal to null (`ambNonNullB`); any other pointer is
+its own normal form. -/
 theorem ptrEqVal_norm {m m₁ : Mem} {p q : Ptr} {r : Bool} (hb : m₁.blocks = m.blocks)
     (h : ptrEqVal m p q = some r) : ptrEqVal m (m₁.norm p) (m₁.norm q) = some r := by
   have hal : ∀ b, m₁.aliveB b = m.aliveB b := fun b => by simp [Mem.aliveB, hb]

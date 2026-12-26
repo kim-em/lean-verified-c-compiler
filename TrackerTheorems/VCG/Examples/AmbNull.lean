@@ -9,12 +9,13 @@ import TrackerTheorems.VCG.AmbNull
 
 For `VCG/AmbNull.lean`:
 
-* `b₂` placed (an address, `Mem.PtrEq.known`): the outcome false, the
+* `b₂`'s address revealed (`Mem.PtrEq.known`): the outcome false, the
   comparison of the normal form by `Red.ptrEq` false too, under every
   recorded choice.
-* `b₂` not placed (no address, `Mem.PtrEq.unknownNe`): the same.
-* `b₁` dead: no outcome (the stated limit), while with `b₁` alive it has
-  one: the liveness premise is needed.
+* both addresses unrevealed (`Mem.PtrEq.unknownNe`: every consistent
+  placement puts a block at a positive address): the same.
+* `b₁` dead: no outcome (the stated limit); with `b₁` alive, `b₂` alive
+  and both address checks passing it is false.
 * `p == NULL` by `c_val`, `p` read as the ambiguous pointer.
 -/
 
@@ -22,9 +23,9 @@ namespace VerifiedCC.Logic.VCG.Examples.AmbNullEx
 
 open VerifiedCC VerifiedCC.C VerifiedCC.Logic VerifiedCC.Logic.VCG LeanCFrontend LeanCFrontend.Ast
 
-/-- `b₂` placed at 4096: `ptrEqVal` false, and `Mem.PtrEq` of the normal
-form false under each choice (`Mem.PtrEq.known` when the normal form is
-the ambiguous pointer or `.blk b₂ 0`). -/
+/-- `b₂`'s address revealed, 4096: `ptrEqVal` false, and `Mem.PtrEq` of
+the normal form false under each choice (`Mem.PtrEq.known` when the
+normal form is the ambiguous pointer or `.blk b₂ 0`). -/
 example {m : Mem} {b₁ b₂ : BlockId} {k₁ k₂ : Block} {i : Nat} (hb₁ : m.blocks b₁ = some k₁) (hb₂ : m.blocks b₂ = some k₂)
     (ha₁ : k₁.alive = true) (ha₂ : k₂.alive = true) (hx₁ : k₁.addr = some 4000) (hz₁ : k₁.size = 96)
     (hx₂ : k₂.addr = some 4096) :
@@ -36,8 +37,9 @@ example {m : Mem} {b₁ b₂ : BlockId} {k₁ k₂ : Block} {i : Nat} (hb₁ : m
   have hn₂ : nonNullB m b₂ 0 = true := by simp [nonNullB, hb₂, hx₂]
   exact ⟨pe_ambNullR h₁ h₂ hn₁ hn₂, fun c => ptrEq_ambNull (m₁ := { m with ambChoice := fun _ => c }) rfl h₁ h₂ hn₁ hn₂⟩
 
-/-- `b₂` not placed (no address): `nonNullB` holds by itself, the outcome
-false (`Mem.PtrEq.unknownNe`: no consistent placement puts a block at 0). -/
+/-- Both addresses unrevealed: `nonNullB` holds by itself, the outcome
+false (`Mem.PtrEq.unknownNe`: no consistent placement puts a block's base
+at 0). -/
 example {m : Mem} {b₁ b₂ : BlockId} {k₁ k₂ : Block} {i : Nat} (hb₁ : m.blocks b₁ = some k₁) (hb₂ : m.blocks b₂ = some k₂)
     (ha₁ : k₁.alive = true) (ha₂ : k₂.alive = true) (hx₁ : k₁.addr = none) (hx₂ : k₂.addr = none) :
     m.PtrEq (m.norm (.amb b₁ b₂ i .whole)) (.addr 0) false := by
