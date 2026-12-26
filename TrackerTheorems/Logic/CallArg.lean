@@ -217,9 +217,9 @@ end
 /-! ### Memories that keep the caller's -/
 
 /-- The pure expressions of `X` read alike in a memory that keeps a
-fresh `m` (`Keeps.liveAlike`). -/
+fresh `m` (`Keeps.liveEq`). -/
 theorem readsAlike_of_keeps {X : Ctx} {m M : Mem} (hf : Mem.Fresh m) (hk : Keeps m M) : ReadsAlike X M m :=
-  hk.liveAlike hf
+  hk.liveEq hf
 
 /-! ### What a caller assumes of the callee -/
 
