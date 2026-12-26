@@ -353,9 +353,9 @@ omit hC in
 /-- **`&recs[i]`**, the argument of `bytes_of`, is the pointer `8 i`
 bytes into the array's block, for `recs`'s cell holding the fragments
 of a pointer to the array's start (`ptrCellAt`), `i`'s holding `i < 6`,
-and the array's block a live, writable object of at least 48 bytes, its
-recorded alignment a multiple of 16 (`CellAt`; a read-only array is not
-covered). -/
+and the array's block a live, writable object of at least 48 bytes,
+aligned to 16 by its recorded alignment or its fixed address (`CellAt`,
+`BlkAligned`; a read-only array is not covered). -/
 theorem argVals_elemP {bd : BlockId} {i : Nat} (hd : ptrCellAt M b 0 8 = some (.blk bd 0 .whole))
     (hi : cellVal M (b + 3) 4 true 4 = some (i : Int)) (hi6 : i < 6) (hD : CellAt M bd 48 16) (l : List SrcPos) :
     argVals ⟨L, ckIAct A c⟩ M [elemP l] = some [.ptr (.blk bd (8 * i) .whole)] := by
@@ -384,7 +384,7 @@ theorem ptrVal_castB (hP : L.prog u = program) {bd : BlockId} {i : Nat}
   exact ptrVal_castLocal rfl ((hA.inner c).declVol (by simp)) (by simp [refBlock, ckIAct_b]) (access_tPcUC hT) hb rfl
     rfl hbk hok.2.1
     (by rw [(hA.inner c).unit, ptrAlign_tcR hT hP]; exact Nat.dvd_trans (by decide) (Nat.dvd_mul_right 8 i))
-    (by rw [(hA.inner c).unit, ptrAlign_tcR hT hP]; exact Nat.dvd_trans (by decide) hok.2.2.2.2.1)
+    (by rw [(hA.inner c).unit, ptrAlign_tcR hT hP]; exact hok.2.2.2.2.1.mono (by decide))
 end
 
 end TrackerTheorems.Records

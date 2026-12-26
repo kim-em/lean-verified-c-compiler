@@ -328,9 +328,11 @@ def volAgg : List String := ["internal: a volatile structure or union assignment
 -- Structure-or-union wording of the other aggregate refusals.
 #guard accBoth "union U { int a; unsigned b; }; void f(int c, volatile union U *p, union U *q, union U *r) { *p = c ? *q : *r; }" =
   ["internal: a structure or union assignment from a value that is not an lvalue"]
--- Bit-fields are outside the lowering, volatile or not.
+-- A volatile bit-field is outside the lowering (`Lower.bfAcc`: the C
+-- rules ask a non-volatile field; BF-4a lowers the supported accesses
+-- through non-volatile designators of non-volatile objects).
 #guard accBoth "struct b { volatile unsigned x : 3; }; int f(struct b *p) { return p->x; }" =
-  ["internal: an lvalue outside the lowering's scope"]
+  ["internal: a bit-field access outside the lowering's scope"]
 
 /-! ### Through the source predicates (`lower`): a volatile read through a
 pointer to volatile lowers (#1190 (a)), as its plain twin does; a volatile
@@ -874,9 +876,11 @@ as the fixtures below show. A non-volatile scalar subobject's
 initialiser is `init` as before. The
 object's slot keeps its declared type, `volatile` included
 (`SlotDecl.type`), which is what makes a plain access to it undefined in
-Lc (`NoVolHit`). The intake still refuses these objects
-(`Slice.checkLocal`, until the third flip of `vol`), so they are lowered
-here without the source predicates (`Lower.unit`). -/
+Lc (`NoVolHit`). They are lowered here without the source predicates
+(`Lower.unit`): the intake admits some of them since the third volatile
+flip (`Slice.checkLocal`, `Slice.compInitStep`: integer scalars other
+than `_Bool` and fixed arrays of them, initialised by stores), not the
+others. -/
 
 /-- Of a type: `volatile` on no array type at any depth (`noArrVol`), and
 the innermost element's own qualifier (`leafVol`). -/

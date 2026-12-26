@@ -216,15 +216,17 @@ inductive Instr where
   deriving Repr
 
 /-- The instruction is a bit-field access (`bfload`, `bfstore`), which
-selection refuses until BF-2 (docs/design/BITFIELDS.md, section 3). -/
+selection lowers by its own fixed rules, not by the tiler
+(`Rules.bfLoadRule`, `bfStoreRule`; docs/design/BITFIELDS.md, BF-2). -/
 def Instr.isBf : Instr → Bool
   | .bfload .. | .bfstore .. => true
   | _ => false
 
 /-- The instruction is an atomic operation (`aload`, `astore`, `armw`,
-`afence`). Selection lowers these by their own fixed rules
-(docs/design/ATOMICS.md, PR A4; `Select.item_atom`), but for a bitwise
-`armw`, which it refuses until PR A7. -/
+`afence`, `asfence`). Selection lowers the first four by their own fixed
+rules (docs/design/ATOMICS.md, PR A4; `Select.item_atom`), but for a
+bitwise `armw`, which it refuses until PR A7; it drops `asfence`
+directly (`Select.selInstr_asfence`; `Proof.Select.stut_asfence`). -/
 def Instr.isAtomic : Instr → Bool
   | .aload .. | .astore .. | .armw .. | .afence _ | .asfence _ => true
   | _ => false

@@ -249,7 +249,7 @@ theorem PInc.red_exists (h : PInc X m lhs inc sz b al q q') {pre : Bool} {ty : Q
   obtain ⟨bq, oq, _, rfl, rfl⟩ := h.blk
   obtain ⟨b', hb', rfl⟩ := hl.var_done hd
   rw [hb] at hb'; cases hb'
-  have hpa := ptrAdd_of_addPtr (m₁ := m₁) rfl hadd
+  have hpa := ptrAdd_of_addPtr (m₁ := m₁) (.refl _ _) hadd
   exact ⟨_, _, .ptrIncDec (by simpa [Ast.Expr.ty] using htv) (by simpa [Ast.Expr.ty] using ha)
     (loadV_ptrCellAt hc) hpa (by rw [commitAdd_blk]; exact store_ptrCell hs _)
     (not_writeClash_reads reads_nil _)⟩
@@ -263,9 +263,9 @@ theorem PInc.not_redUB (h : PInc X m lhs inc sz b al q q') {pre : Bool} {ty : Qu
   cases hu with
   | placed hrm hs hn =>
     obtain ⟨bq, oq, _, rfl, -⟩ := h.blk
-    refine hn (h.red_exists hl (hs.1 _ (by simp)) (by rw [ptrCellAt_revealMore hrm]; exact hcell)
+    refine hn (h.red_exists hl (hs.1 _ (by simp)) (ptrCellAt_revealMore hrm hcell)
       (slotAt_revealMore hrm h.slot) ?_)
-    rw [addPtr_congr (shapeOf_revealMore hrm bq)]; exact h.add
+    rw [addPtr_congr (shapeLE_revealMore hrm bq)]; exact h.add
   | picked hrm hrc hpk =>
     obtain ⟨t', p, c', al', hrt, ha', -, hsz, hres⟩ := hrc
     rcases hl.var_cases with rfl | ⟨b'', hb'', rfl⟩
@@ -278,7 +278,7 @@ theorem PInc.not_redUB (h : PInc X m lhs inc sz b al q q') {pre : Bool} {ty : Qu
     obtain ⟨hbe, rfl⟩ := resolve_blk_inv (by simpa [Mem.norm] using hres)
     subst hbe
     have hc := hcell
-    rw [← ptrCellAt_revealMore hrm] at hc
+    replace hc := ptrCellAt_revealMore hrm hc
     obtain ⟨blk, hblk, -, hw⟩ := ptrCellAt_some hc
     cases hpk with
     | mk hb₀ _ _ hex =>

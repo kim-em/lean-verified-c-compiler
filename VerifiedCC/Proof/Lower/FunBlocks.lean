@@ -345,11 +345,11 @@ theorem funBlocks_atomicRMWNew {T : Target} {P : LeanCFrontend.Ast.Program} {A o
   | ptrAddr h₁ h₂ => exact funBlocks_conv h₂ (funBlocks_conv h₁ hp)
 
 /-- An atomic operation (`AtomicStep`) keeps `FunBlocks` (docs/design/ATOMICS.md, A5-4):
-its memory effects are those of the sequential relations (`Mem.LoadV`,
-`Mem.Load`, `Mem.Store`, the conversions), and of a compare-exchange's
-write-back (`CasWriteBack`, of a failure or of GNU's successful form), which
-copies bytes without decoding them; the accesses stay atomic in C (C17
-5.1.2.4, 7.17.7.4). -/
+its memory effects are those of the sequential relations: the atomic
+object's read and write (`Mem.LoadV`, `Mem.Store`, the conversions), atomic
+in C (C17 5.1.2.4), and a compare-exchange's ordinary read of `*expected`
+(`Mem.Load`) and its write-back there (`CasWriteBack`, of a failure or of
+GNU's successful form), a byte copy without decoding (C17 7.17.7.4p2-4). -/
 theorem funBlocks_atomicStep {X : Ctx} {r r' : RExpr} {m m' : Mem} {acc} (h : AtomicStep X r m acc r' m') (hp : FunBlocks L m) :
     FunBlocks L m' := by
   cases h with
@@ -387,6 +387,19 @@ theorem funBlocks_atomicVolStep {a : Act} {r r' : RExpr} {m m' : Mem} {ev} (h : 
   | hitRMW ha _ he => exact funBlocks_hitEv he (funBlocks_atomicStep ha hp)
   | hitCas ha _ he => exact funBlocks_hitEv he (funBlocks_atomicStep ha hp)
 
+
+/-- A volatile read-modify-write (`VolRMW`) keeps the function blocks: its read, the
+address revealed, the computation and the write. -/
+theorem funBlocks_volRMW {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {P : LeanCFrontend.Ast.Program} {r r' : RExpr}
+    {m m' : Mem} {evs : List Event} (h : VolRMW T es P r m evs r' m') (hp : FunBlocks L m) : FunBlocks L m' := by
+  cases h with
+  | compound _ _ _ hl hr ha hc₁ _ _ hc₂ hs _ hb =>
+    exact funBlocks_volAbi hb (funBlocks_store hs (funBlocks_conv hc₂ (funBlocks_conv hc₁ (funBlocks_volAbi ha (funBlocks_reveal hr (funBlocks_loadV hl hp))))))
+  | ptrCompound _ _ _ hl hr ha _ hs _ hb | ptrIncDec _ _ hl hr ha _ hs _ hb
+  | vmPtrCompound _ _ _ hl hr ha _ hs _ hb | vmPtrIncDec _ _ hl hr ha _ hs _ hb =>
+    exact funBlocks_volAbi hb (funBlocks_store hs (funBlocks_commitAdd (funBlocks_volAbi ha (funBlocks_reveal hr (funBlocks_loadV hl hp))) _ _))
+  | incDec _ _ _ _ _ hl hr ha _ hs _ hb =>
+    exact funBlocks_volAbi hb (funBlocks_store hs (funBlocks_volAbi ha (funBlocks_reveal hr (funBlocks_loadV hl hp))))
 
 /-- **The redex steps** keep `FunBlocks`: every function block stays the
 link definition of its symbol or an environment one. -/

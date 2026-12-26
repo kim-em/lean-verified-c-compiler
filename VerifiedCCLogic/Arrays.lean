@@ -103,7 +103,7 @@ theorem cellValAt_oneByte {b : BlockId} {blk : Block} {k : Nat} {s : Bool} {x : 
     (hblk : m.blocks b = some blk) (hal : blk.alive = true) (hobj : blk.isObject = true) (hk : k + 1 ≤ blk.size)
     (hvol : blockVolFree blk = true) (hx : blk.contents k = .int x) :
     cellValAt m b k 1 s 1 = some (intOfBytes s [x]) := by
-  simp [cellValAt, hblk, ReadOK, hal, hobj, hk, hvol, Mem.getBytes, hx, intsOf]
+  simp [cellValAt, hblk, ReadOK, BlkAligned, hal, hobj, hk, hvol, Mem.getBytes, hx, intsOf]
 end
 
 /-- **The read of `a[k]` for a global array `a`** of integers of `sz`

@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.AtomPins
+import VerifiedCC.Proof.Lower.BfPins
 import VerifiedCC.Compile.X64
 import VerifiedCC.Proof.Lower.SliceFacts
 import VerifiedCC.Proof.Iface.Lower
@@ -733,6 +734,10 @@ theorem lowR_ok : ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → Typed.ex
   | _, _, _, _, _, _, .armwOld .., ht | _, _, _, _, _, _, .armwNew .., ht | _, _, _, _, _, _, .afence, ht
   | _, _, _, _, _, _, .asfence, ht => by
     atom_untyped ht
+  -- bf: generalised by BF-4b (the bit-field accesses' checks)
+  | _, _, _, _, _, _, .bfload .., ht | _, _, _, _, _, _, .bfassign .., ht
+  | _, _, _, _, _, _, .bfcompound .., ht | _, _, _, _, _, _, .bfincDec .., ht => by
+    bf_untyped ht
   | _, _, _, _, _, _, .vptrIncDec hl _ _ _, ht => by
     have hvo : vo = true := by
       cases h : vo

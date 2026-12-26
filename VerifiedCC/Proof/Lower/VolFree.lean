@@ -22,7 +22,9 @@ pointer to a structure or union its pointee, `checkPtrComp`), so the
 objects the units allocate have no volatile bit (`C.TyNoVol`, of
 `C.VolatileAt`), which `NoVol.lean` keeps along the C operations:
 
-* `objsNoVol_of_lower`: the parameters and locals of every definition;
+* `objsNoVol_of_lower`: the parameters and locals of every definition
+  with no volatile part (since the third volatile flip the others are
+  automatic volatile objects, `objsVolOK_objs_of_lower`);
 * `global_good`: a kept global has a `Good` type or, since c-2c admits
   volatile objects of static storage duration, a volatile part
   (`Admit.globals`; the startup memory's blocks are `DesigMem.volDeclOK_init`'s).
@@ -399,11 +401,16 @@ theorem global_good {fl : Bool} {p : Program} (h : InSliceAt fl p) {g : GlobalVa
     exact .inl (good_of_checks hv h1 h2.1)
   · exact .inr rfl
 
-/-- **The parameters and locals of a definition of a unit in the slice
-have `Good` types** (`checkLocal`, and `compFunction`'s `checkCompObj`). -/
-theorem def_vars_good {fl : Bool} {P : Program} (hc : InSliceAt fl P) {d : FunctionDecl} {b : FunctionBody}
+/-- The checks of a definition's objects in the slice: each parameter's
+and local's `checkLocal`, `compFunction`'s `checkCompObj` of each, and
+its refusal of an automatic object with a volatile part and no
+initialiser (R4, the third volatile flip). -/
+theorem def_vars_checks {fl : Bool} {P : Program} (hc : InSliceAt fl P) {d : FunctionDecl} {b : FunctionBody}
     (hd : d ∈ P.functions.toList) (hb : d.body = some b) :
-    ∀ v ∈ b.params.toList.map (·.var) ++ b.locals.toList, Good P.composites P.enums v.type := by
+    (∀ v ∈ b.params.toList.map (·.var) ++ b.locals.toList,
+      (checkLocal P.enums d.name v fl).rejections.isEmpty = true ∧
+      (checkCompObj P.composites P.enums v.loc s!"'{v.name}' in '{d.name}'" v.type v.align).rejections.isEmpty = true) ∧
+    ∀ v ∈ b.locals.toList, hasVolatile v.type = true → v.name ∈ stmtInits b.body := by
   have hcf := check_functionAt hc hd (by simp [hb])
   have hps := checkFunction_paramsAt hb hcf
   have hls : ∀ v ∈ b.locals.toList, (checkLocal P.enums d.name v fl).rejections.isEmpty = true := by
@@ -419,22 +426,39 @@ theorem def_vars_good {fl : Bool} {P : Program} (hc : InSliceAt fl P) {d : Funct
     (fun acc f => rej_append _ _) _ _ hfs).2 d hd
   unfold compFunction at hcomp
   simp only [hb, rej_append, isEmpty_append] at hcomp
-  obtain ⟨⟨hvo, -⟩, -⟩ := hcomp
+  obtain ⟨⟨⟨hvo, -⟩, hr4⟩, -⟩ := hcomp
   have hvo := (foldl_empty _ (fun v : LocalVar => (checkCompObj P.composites P.enums v.loc
       s!"'{v.name}' in '{d.name}'" v.type v.align).rejections) (fun acc v => rej_append _ _) _ _ hvo).2
-  intro v hv
-  have hloc : (checkLocal P.enums d.name v fl).rejections.isEmpty = true := by
-    rcases List.mem_append.1 hv with h | h
+  rw [← Array.foldl_toList] at hr4
+  have hr4 := (foldl_empty _ (fun v : LocalVar =>
+      (if hasVolatile v.type && !(stmtInits b.body).contains v.name then
+        reject "slice.volatile" v.loc
+          s!"'{if v.source.isEmpty then v.name else v.source}' in '{d.name}' is an automatic object with a volatile part and no initialiser, outside the slice"
+       else ok).rejections)
+    (fun acc v => by split <;> simp [rej_append, ok]) _ _ hr4).2
+  refine ⟨fun v hv => ⟨?_, hvo v hv⟩, fun v hv hvv => ?_⟩
+  · rcases List.mem_append.1 hv with h | h
     · obtain ⟨pa, hpa, rfl⟩ := List.mem_map.1 h
       exact (hps pa hpa).1
     · exact hls v h
-  unfold checkLocal at hloc
-  simp only [rej_append, isEmpty_append] at hloc
-  have h1 := hloc.1.2
-  split at h1
-  · simp [reject_append_ne] at h1
-  · rename_i hnv
-    exact good_of_checks (by simpa using hnv) h1 (hvo v hv)
+  · have := hr4 v hv
+    by_cases hn : v.name ∈ stmtInits b.body
+    · exact hn
+    · simp [hvv, hn, reject] at this
+
+/-- **The parameters and locals of a definition of a unit in the slice**
+have `Good` types, or are automatic volatile objects of the slice
+(`Slice.autoVolTy`, the third volatile flip) (`checkLocal`, and
+`compFunction`'s `checkCompObj`). -/
+theorem def_vars_good {fl : Bool} {P : Program} (hc : InSliceAt fl P) {d : FunctionDecl} {b : FunctionBody}
+    (hd : d ∈ P.functions.toList) (hb : d.body = some b) :
+    ∀ v ∈ b.params.toList.map (·.var) ++ b.locals.toList,
+      (hasVolatile v.type = false → Good P.composites P.enums v.type) ∧
+        (hasVolatile v.type = true → autoVolTy v.type = true) := by
+  intro v hv
+  obtain ⟨hloc, hvo⟩ := (def_vars_checks hc hd hb).1 v hv
+  exact ⟨fun hnv => good_of_checks hnv (SliceCheck.checkLocal_noVol hloc hnv) hvo,
+    SliceCheck.checkLocal_autoVol hloc⟩
 
 /-! ### Declarations of a symbol -/
 
@@ -551,55 +575,67 @@ theorem RetainedGood.ok {L : C.Linked} (h : RetainedGood L) : RetainedOK L := by
 theorem RetainedOK.of_nil {L : C.Linked} (hr : L.retained = fun _ => []) : RetainedOK L :=
   (RetainedGood.of_nil hr).ok
 
+/-- **The check's automatic volatile objects are `AutoVolTy`**: a
+volatile object of the slice (`Slice.volObjTy`) with no `const` at any
+array level (`C.arrayQuals`) and volatile innermost elements
+(`Slice.leafQuals`). -/
+theorem autoVolTy_of_check : ∀ {q : QualType}, Frontend.Slice.volObjTy q = true → (C.arrayQuals q).const = false →
+    (Frontend.Slice.leafQuals q).volatile = true → AutoVolTy q
+  | .mk (.array e (.fixed n)) qs w, h, hc, hl => by
+    simp only [Frontend.Slice.volObjTy, Bool.and_eq_true, decide_eq_true_eq] at h
+    simp only [C.arrayQuals, Quals.union, Bool.or_eq_false_iff] at hc
+    exact ⟨hc.2, h.1.1, h.1.2, autoVolTy_of_check h.2 hc.1 (by simpa [Frontend.Slice.leafQuals] using hl)⟩
+  | .mk (.int k) qs w, h, hc, hl => by
+    simp only [Frontend.Slice.volObjTy, Bool.and_eq_true] at h
+    simp only [C.arrayQuals] at hc
+    simp only [Frontend.Slice.leafQuals] at hl
+    exact ⟨hl, hc, h.1.1, h.1.2, fun hk => by subst hk; exact absurd h.2 (by decide)⟩
+  | .mk (.array _ .incomplete) _ _, h, _, _ | .mk (.array _ (.variable _)) _ _, h, _, _
+  | .mk (.array _ .unspecified) _ _, h, _, _
+  | .mk .void _ _, h, _, _ | .mk (.enum _) _ _, h, _, _ | .mk (.float _) _ _, h, _, _
+  | .mk (.complex _) _ _, h, _, _
+  | .mk (.function _) _ _, h, _, _ | .mk (.composite _) _ _, h, _, _ | .mk .nullptr _ _, h, _, _
+  | .mk (.pointer _) _ _, h, _, _ | .mk (.atomic ..) _ _, h, _, _ => by simp [Frontend.Slice.volObjTy] at h
+
+theorem autoVolTy_of_bool {q : QualType} (h : Frontend.Slice.autoVolTy q = true) : AutoVolTy q := by
+  simp only [Frontend.Slice.autoVolTy, Bool.and_eq_true, Bool.not_eq_true'] at h
+  exact autoVolTy_of_check h.1.1 h.1.2 h.2
+
 open VolFree in
-/-- **The objects of the definitions of units that lower have no
-volatile bit**: their types are `Good` (`def_vars_good`, from
-`Slice.checkLocal` and `Slice.compFunction`), so `noVolTy_good`. -/
+/-- **The objects of the definitions of units that lower with no volatile
+part have no volatile bit**: their types are `Good` (`def_vars_good`,
+from `Slice.checkLocal` and `Slice.compFunction`), so `noVolTy_good`. -/
 theorem objsNoVol_of_lower {am : Bool} {fl vo : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit}
     (hl : LowersAt ⟨fl, vo, false, am⟩ (Profiles.retained ps) ps us) :
     ∀ u sym d body, (srcL ps).funDefIn u sym = some (d, body) →
-      ∀ v ∈ body.params.toList.map (·.var) ++ body.locals.toList,
+      ∀ v ∈ body.params.toList.map (·.var) ++ body.locals.toList, C.hasVolatile v.type = false →
         C.TyNoVol ((srcL ps).comps u) v.type := by
-  intro u sym d body hd v hv
+  intro u sym d body hd v hv hnv
   obtain ⟨P, hP⟩ := Progress.funDefIn_unit hd
   obtain ⟨hmem, hb⟩ := Progress.funDefIn_mem (L := srcL ps) hP hd
   rw [CStep.comps_of_unit hP]
-  exact noVolTy_good (def_vars_good (inSlice_of_lowers hl hP) hmem hb v hv)
+  exact noVolTy_good ((def_vars_good (inSlice_of_lowers hl hP) hmem hb v hv).1 hnv)
 
-open VolFree in
-/-- **The parameters and automatic objects of a unit that lowers have
-`AutoVolOK`**, always by its case (a): no subobject of them is volatile
-(their types are `Good`, `def_vars_good`, and so is each subobject,
-`WellTyped.subobject_good`, whose qualifiers have no `volatile`), and none is an automatic volatile object,
-their types having no volatile part (`def_vars_good`). Until the third
-flip, which admits case (b). -/
-theorem autoVolOK_of_inSliceAt {fl : Bool} {P : Program} (h : Frontend.Slice.InSliceAt fl P) :
-    AutoVolOK Target.x86_64_linux P := by
-  intro d hd b hb
-  have hg : ∀ v ∈ b.params.toList.map (·.var) ++ b.locals.toList, ¬ AutoVolTy v.type := fun v hv hA => by
-    have := (def_vars_good h hd hb v hv).1
-    rw [hA.hasVolatile] at this; cases this
-  exact ⟨fun v hv => .inl fun path _ _ hsub =>
-      C.VolFree.hasVolatile_quals (WellTyped.subobject_good path v.type (def_vars_good h hd hb v hv) hsub).1,
-    fun p hp hA => (hg p.var (List.mem_append_left _ (List.mem_map_of_mem hp)) hA).elim,
-    fun v hv hA => (hg v (List.mem_append_right _ hv) hA).elim⟩
-
-open VolFree in
-/-- So for every unit that lowers (`ObjsVolOK.auto`). -/
-theorem autoVolOK_of_lower {am : Bool} {fl vo : Bool} {ps : List Program} {R : Nat → List String} {us : List Lc.Unit}
-    (hl : LowersAt ⟨fl, vo, false, am⟩ R ps us) : ∀ P ∈ ps, AutoVolOK Target.x86_64_linux P := by
-  intro P hP
-  obtain ⟨u, hu, rfl⟩ := List.getElem_of_mem hP
-  exact autoVolOK_of_inSliceAt (inSlice_of_lowers hl (List.getElem?_eq_getElem hu))
+/-- A type with an array view is no `sliceAt?` type at either flag. -/
+theorem sliceAt_array {es : Array EnumInfo} {vo : Bool} {e : QualType} {n : ArrayLen} {q : Quals} {w : Option String} :
+    Frontend.Slice.QualType.sliceAt? es vo (.mk (.array e n) q w) = none := by
+  cases vo <;> simp [Frontend.Slice.QualType.sliceAt?, Frontend.Slice.QualType.sliceV?, Frontend.Slice.QualType.slice?,
+    Frontend.Slice.CType.sliceV?, Frontend.Slice.CType.slice?]
 
 /-- **The objects of the definitions of units that lower** have no
-volatile bit or are automatic volatile objects (`ObjsVolOK.objs`):
-always the first, `objsNoVol_of_lower`, until the third flip. -/
+volatile bit or are automatic volatile objects (`ObjsVolOK.objs`): the
+first with no volatile part (`objsNoVol_of_lower`), the second with one
+(`def_vars_good`, `autoVolTy_of_bool`). -/
 theorem objsVolOK_objs_of_lower {am : Bool} {fl vo : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit}
     (hl : LowersAt ⟨fl, vo, false, am⟩ (Profiles.retained ps) ps us) :
     ∀ u sym d body, (srcL ps).funDefIn u sym = some (d, body) →
       ∀ v ∈ body.params.toList.map (·.var) ++ body.locals.toList,
-        C.TyNoVol ((srcL ps).comps u) v.type ∨ AutoVolTy v.type :=
-  fun u sym d body hd v hv => .inl (objsNoVol_of_lower hl u sym d body hd v hv)
+        C.TyNoVol ((srcL ps).comps u) v.type ∨ AutoVolTy v.type := by
+  intro u sym d body hd v hv
+  cases hnv : C.hasVolatile v.type
+  · exact .inl (objsNoVol_of_lower hl u sym d body hd v hv hnv)
+  · obtain ⟨P, hP⟩ := Progress.funDefIn_unit hd
+    obtain ⟨hmem, hb⟩ := Progress.funDefIn_mem (L := srcL ps) hP hd
+    exact .inr (autoVolTy_of_bool ((VolFree.def_vars_good (VolFree.inSlice_of_lowers hl hP) hmem hb v hv).2 hnv))
 
 end VerifiedCC.Proof.Lower
