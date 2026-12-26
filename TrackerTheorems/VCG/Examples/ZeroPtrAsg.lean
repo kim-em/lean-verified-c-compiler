@@ -25,6 +25,12 @@ gives them for nauty.c (the frozen AST of `NautyCanon/Program.lean`).
   `DEFAULTOPTIONS_GRAPH(options)` initialiser (nauty.h:1224), whose
   `outfile` is `NULL`. The block's declared type is `unknown` here; the
   bytes and the layout are those of `optionblk` (128 bytes, alignment 8).
+* `PtrArm` is satisfiable: `ptrArm_witness`, in a concrete link, activation
+  and memory, for the read of a pointer variable `sp` whose bytes hold the
+  fragments of a pointer to a block shared with an address, through
+  `PtrArm.ofPtrVal` (an actual `RV`, the frame and metadata carried, the
+  value's block shared). The link has no unit, so the arm is a local's
+  read, not `stdout`'s.
 -/
 
 namespace VerifiedCC.Logic.VCG.Examples.ZeroPtrAsgEx
@@ -203,5 +209,76 @@ example {f₁ f₂ : Footprint} (h₁ : Reads f₁) (h₂ : Reads f₂) {r' : RE
   exact ⟨⟨fp, rfl⟩, rfl, rfl⟩
 
 end
+
+/-! ### `PtrArm` is satisfiable: a concrete witness -/
+
+/-- A link with no unit. -/
+def L0 : Linked := { target := .x86_64_linux, units := [], profile := fun _ => default }
+
+/-- An activation whose local `sp` is block 0. -/
+def A0 : Act where
+  unit := 0
+  fn := default
+  body := default
+  locals x := if x = "sp" then some 0 else none
+  va := none
+
+/-- Block 0: the local `sp`, 8 bytes holding the fragments of a pointer to
+block 1. -/
+def spBlk : Block where
+  size := 8
+  align := 8
+  contents := fun i => .frag (.blk 1 0 .whole) i
+  alive := true
+  addr := none
+  exposed := false
+  born := 0
+  died := none
+  kind := .object true
+  owner := .unit
+  ty := .unknown
+
+/-- Block 1: an object shared with the environment, with an address (as
+glibc's `_IO_2_1_stdout_` is to a unit that names it). -/
+def fileBlk : Block where
+  size := 216
+  align := 8
+  contents := fun _ => .int 0
+  alive := true
+  addr := some 4096
+  exposed := true
+  born := 0
+  died := none
+  shared := true
+  kind := .object true
+  owner := .env
+  ty := .unknown
+
+/-- The memory with those two blocks. -/
+def M0 : Mem where
+  blocks := fun b => if b = 0 then some spBlk else if b = 1 then some fileBlk else none
+  next := 2
+  clock := 0
+  ambRep := id
+  vaSlots := fun _ _ => none
+  vaLive := fun _ _ => false
+  retMasks := []
+  handoffViews := []
+
+/-- `sp`'s value, a `FILE *` read from a pointer variable. -/
+abbrev spE (f : CompositeId) : Ast.Expr :=
+  .mk (.conv .lvalue (.mk (.var (.local "sp")) (fileT f) .lvalue default) false false []) (fileT f) .rvalue default
+
+theorem ptrVal_spE (f : CompositeId) : ptrVal ⟨L0, A0⟩ M0 (spE f) = some (.blk 1 0 .whole) := by
+  rfl
+
+/-- **`PtrArm` holds of a concrete arm**: the read of the pointer variable
+`sp`, whose bytes hold a pointer to the shared block 1, in `M0`, its value
+that pointer, the memory unchanged. -/
+theorem ptrArm_witness (f : CompositeId) :
+    PtrArm L0 A0 (fun _ => False) [] M0 (spE f) (.blk 1 0 .whole) M0 :=
+  PtrArm.ofPtrVal (ptrVal_spE f) fun b₀ hb => by
+    rcases hb with ⟨o, s, he⟩ | ⟨_, _, _, _, he, -⟩ <;> cases he
+    exact ⟨fileBlk, rfl, rfl, rfl⟩
 
 end VerifiedCC.Logic.VCG.Examples.ZeroPtrAsgEx

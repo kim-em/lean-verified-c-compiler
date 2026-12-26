@@ -1178,6 +1178,41 @@ structure PtrArm (L : Linked) (A : Act) (K : BlockId → Prop) (S : List Scope) 
   sameMeta : ∀ b, SameMeta M₁ mf b
   shared : ∀ b₀, PtrBlock v b₀ → ∃ blk₀, mf.blocks b₀ = some blk₀ ∧ blk₀.shared = true ∧ blk₀.addr.isSome = true
 
+/-- **A pure pointer arm is a `PtrArm`**: an arm `t` whose value the pure
+layer gives (`ptrVal`) evaluates in place (`PE`), the memory unchanged, so
+the frame and the metadata are carried as they are. -/
+theorem PtrArm.ofPtrVal {L : Linked} {A : Act} {K : BlockId → Prop} {S : List Scope} {M₁ : Mem} {t : Ast.Expr}
+    {v : Ptr} (hv : ptrVal ⟨L, A⟩ M₁ t = some v)
+    (hsh : ∀ b₀, PtrBlock v b₀ → ∃ blk₀, M₁.blocks b₀ = some blk₀ ∧ blk₀.shared = true ∧ blk₀.addr.isSome = true) :
+    PtrArm L A K S M₁ t v M₁ where
+  eval := ⟨fun r m => m = M₁ ∧ PE ⟨L, A⟩ M₁ t r, μ, {
+    kept := by rintro r m ⟨rfl, -⟩; exact Kept.refl _
+    reads := by rintro r m ⟨-, h⟩; exact h.reads
+    not_pend := by rintro st r m ⟨-, h⟩; exact h.not_pend
+    inert := by
+      rintro r m ⟨rfl, h⟩ r₀ x r' hp
+      obtain ⟨_, he₀, -⟩ := plug_PE hp h; exact he₀.inert
+    inertRet := by
+      rintro r m ⟨rfl, h⟩ r₀ x r' hp
+      obtain ⟨_, he₀⟩ := plugRet_PE hp h; exact he₀.inert
+    step := by
+      rintro r m r₀ x r' m' ⟨rfl, h⟩ hp hr
+      obtain ⟨rfl, h', hlt⟩ := pe_plug_red h hp hr
+      exact ⟨⟨rfl, h'⟩, hlt⟩
+    progress := by
+      rintro r m ⟨rfl, h⟩ hd
+      obtain ⟨r₀, x, r', hp, ⟨e₀, he₀⟩, hr⟩ := exists_red h hd
+      exact ⟨r₀, x, r', _, hp, he₀.not_builtin, hr⟩
+    done := by
+      rintro r m ⟨rfl, h⟩ hd
+      obtain ⟨q, fp, hq, hf, rfl⟩ := h.done_ptr hd (by simp [hv])
+      rw [hv] at hq; cases hq
+      exact ⟨rfl, fp, rfl, hf⟩
+    kept_f := Kept.refl _ }, rfl, .src (good_of_ptrVal hv)⟩
+  frame m₀' hF := ⟨m₀', hF, Nat.le_refl _⟩
+  sameMeta b blk hb := ⟨blk, hb, rfl, rfl, rfl, rfl, rfl, fun _ h => h⟩
+  shared := hsh
+
 section
 variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {log : List Event}
   {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem} {k : Cont} {stk : List Frame}
