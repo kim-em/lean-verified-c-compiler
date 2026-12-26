@@ -13,17 +13,19 @@ import TrackerTheorems.VCG.FrameStore
 eqlev_first = level;`, 880, and 334 `g = canong = NULL;`), with `e` pure
 of value `w` and every `xᵢ` a variable of a block below the frame's entry
 memory's `next` (`AsgChain`, `AssignChain.lean`): `AsgChain.exec` with the
-frame moved by `Fr.setMem_lt` once per link, its entry memory written too.
+frame moved by `FrB.setMemS_lt` once per link, its entry memory written too.
 
 `w` is the chain's value as `e` gives it, not converted: every link
 stores `bs`, the encoding of `w` at the one chunk `c` all the links share
 (*Scope* in `AssignChain.lean`: mixed-type chains are a follow-up). The
 block premise `hb` (`b < m₀.next`) admits, for a variable, only a static:
-the frame's own locals are at or above `m₀.next`. `hsh` (the blocks
-unshared) stays until the store premise is widened.
+the frame's own locals are at or above `m₀.next`. `hst`: each store is
+sound (`StoreOK`), the block unshared or the bytes shareable
+(`StoreOK.encode_int` for an integer chain, any block).
 
-* `StoresIn.kept`, `Fr.setMems_lt`: the stores keep the protected blocks
-  and the frame.
+* `StoresIn.kept`, `storeOK_setMems`, `FrB.setMems_lt`: the stores keep
+  the protected blocks, each other's soundness, and the frame, in either
+  mode.
 * `vcg_assignChain`: the `Exec` rule.
 * `reach_vcg_assignChain`: its `Reach` twin, in `reach_vcg_assignLt`'s
   premise order.
@@ -45,57 +47,80 @@ theorem setMems_next (m : Mem) (B : List BlockId) (bs : List AByte) : (setMems m
   | nil => rfl
   | cons b B ih => simp [ih]
 
-theorem setMems_shared {M : Mem} {B : List BlockId} {bs : List AByte} {b : BlockId}
-    (h : ∀ blk, M.blocks b = some blk → blk.shared = false) :
-    ∀ blk, (setMems M B bs).blocks b = some blk → blk.shared = false := by
+theorem setMem_blocks_map (M : Mem) (b : BlockId) (off : Nat) (bs : List AByte) (b₀ : BlockId) :
+    (VerifiedCC.Logic.setMem M b off bs).blocks b₀ =
+      (M.blocks b₀).map fun blk => if b₀ = b then Mem.setBytes blk off bs else blk := by
+  by_cases he : b₀ = b
+  · subst he
+    cases h : M.blocks b₀ with
+    | none => simp [VerifiedCC.Logic.setMem, h]
+    | some blk => simp [setMem_blocks_self h]
+  · rw [setMem_blocks_ne he]; cases M.blocks b₀ <;> simp [he]
+
+/-- A store changes no block's `shared` or `addr`. -/
+theorem setMems_blocks_fields (M : Mem) (B : List BlockId) (bs : List AByte) (b₀ : BlockId) :
+    ((setMems M B bs).blocks b₀).map (fun blk => (blk.shared, blk.addr)) =
+      (M.blocks b₀).map (fun blk => (blk.shared, blk.addr)) := by
   induction B with
-  | nil => exact h
-  | cons b' B ih =>
-    intro blk hb
-    simp only [setMems_cons] at hb
-    by_cases he : b = b'
-    · subst he
-      revert hb; unfold VerifiedCC.Logic.setMem; split
-      · next blk₀ h₀ => simp [Mem.update]; rintro rfl; have := ih _ h₀; simpa [Mem.setBytes] using this
-      · exact ih _
-    · rw [setMem_blocks_ne he] at hb; exact ih _ hb
+  | nil => rfl
+  | cons b B ih =>
+    rw [setMems_cons, setMem_blocks_map, Option.map_map, ← ih]
+    cases (setMems M B bs).blocks b₀ <;> simp; split <;> simp [Mem.setBytes]
+
+/-- **A store stays sound after stores into other blocks** (it reads only
+the blocks' `shared` and `addr`). -/
+theorem storeOK_setMems {M : Mem} {b : BlockId} {bs : List AByte} (h : StoreOK M b bs) (B : List BlockId)
+    (bs' : List AByte) : StoreOK (setMems M B bs') b bs := by
+  have hf := setMems_blocks_fields M B bs'
+  rcases h with h | h
+  · refine .inl fun blk hb => ?_
+    have := hf b; rw [hb] at this
+    cases hM : M.blocks b with
+    | none => rw [hM] at this; cases this
+    | some blk₀ => rw [hM] at this; simp at this; rw [this.1]; exact h _ hM
+  · refine .inr fun x hx p k hxp b₀ hpb => ?_
+    obtain ⟨blk₀, hb₀, hs, ha⟩ := h x hx p k hxp b₀ hpb
+    have := hf b₀; rw [hb₀] at this
+    cases hM : (setMems M B bs').blocks b₀ with
+    | none => rw [hM] at this; cases this
+    | some blk => rw [hM] at this; simp at this; exact ⟨blk, rfl, this.1 ▸ hs, this.2 ▸ ha⟩
 
 section
-variable {L : Linked} {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem}
+variable {heap : Bool} {L : Linked} {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem}
 
 /-- **The frame after stores into blocks below its entry memory's
-`next`**, unshared, made on both sides. -/
-theorem Fr.setMems_lt (hF : Fr L m₀ A S M) {B : List BlockId} (hb : ∀ b ∈ B, b < m₀.next)
-    (hsh : ∀ b ∈ B, ∀ blk, M.blocks b = some blk → blk.shared = false) (bs : List AByte) :
-    Fr L (setMems m₀ B bs) A S (setMems M B bs) := by
+`next`**, each sound (`StoreOK`), made on both sides. -/
+theorem FrB.setMems_lt (hF : FrB heap L m₀ A S M) {B : List BlockId} {bs : List AByte}
+    (hb : ∀ b ∈ B, b < m₀.next) (hst : ∀ b ∈ B, StoreOK M b bs) :
+    FrB heap L (setMems m₀ B bs) A S (setMems M B bs) := by
   induction B with
   | nil => exact hF
   | cons b B ih =>
-    have ih' := ih (fun b' h => hb b' (List.mem_cons_of_mem _ h)) (fun b' h => hsh b' (List.mem_cons_of_mem _ h))
-    exact ih'.setMem_lt (by rw [setMems_next]; exact hb b (List.mem_cons_self ..))
-      (setMems_shared (hsh b (List.mem_cons_self ..))) 0 bs
+    have ih' := ih (fun b' h => hb b' (List.mem_cons_of_mem _ h)) (fun b' h => hst b' (List.mem_cons_of_mem _ h))
+    exact ih'.setMemS_lt (by rw [setMems_next]; exact hb b (List.mem_cons_self ..))
+      (storeOK_setMems (hst b (List.mem_cons_self ..)) B bs) 0
 
 end
 
 section
-variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {log : List Event}
+variable {heap : Bool} {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {log : List Event}
   {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem} {k : Cont} {stk : List Frame} {c : Chunk} {w : Val}
   {bs : List AByte} {e : Ast.Expr} {B : List BlockId}
 
 /-- **`x₁ = … = xₖ = e;` into statics** (module documentation): the frame
 holds after the stores, made on both sides. -/
-theorem vcg_assignChain (hF : Fr L m₀ A S M) (ha : AsgChain ⟨L, A⟩ M c w bs e B) (hb : ∀ b ∈ B, b < m₀.next)
-    (hsh : ∀ b ∈ B, ∀ blk, M.blocks b = some blk → blk.shared = false) {Q' : State → Prop}
-    (h : ∀ M', Fr L (setMems m₀ B bs) A S M' → Exec L E log Q' (.stmt .null k A stk M')) :
+theorem vcg_assignChain (hF : FrB heap L m₀ A S M) (ha : AsgChain ⟨L, A⟩ M c w bs e B) (hb : ∀ b ∈ B, b < m₀.next)
+    (hst : ∀ b ∈ B, StoreOK M b bs) {Q' : State → Prop}
+    (h : ∀ M', FrB heap L (setMems m₀ B bs) A S M' → Exec L E log Q' (.stmt .null k A stk M')) :
     Exec L E log Q' (.stmt (.expr e) k A stk M) :=
-  ha.exec (h _ (hF.setMems_lt hb hsh bs))
+  ha.exec (h _ (hF.setMems_lt hb hst))
 
 /-- **The `Reach` twin of `vcg_assignChain`**, the blocks not protected
 (`¬ K b`), in `reach_vcg_assignLt`'s premise order. -/
-theorem reach_vcg_assignChain (hIK : IKeep I K) (hF : Fr L m₀ A S M) (ha : AsgChain ⟨L, A⟩ M c w bs e B)
-    (hb : ∀ b ∈ B, b < m₀.next) (hsh : ∀ b ∈ B, ∀ blk, M.blocks b = some blk → blk.shared = false)
+theorem reach_vcg_assignChain (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) (ha : AsgChain ⟨L, A⟩ M c w bs e B)
+    (hb : ∀ b ∈ B, b < m₀.next) (hst : ∀ b ∈ B, StoreOK M b bs)
     (hKb : ∀ b ∈ B, ¬ K b) (hK : ∀ b, K b → b < m₀.next) (hI : I (.stmt (.expr e) k A stk M, log))
-    (h : ∀ M', Fr L (setMems m₀ B bs) A S M' → (∀ b', K b' → b' < (setMems m₀ B bs).next) →
+    (h : ∀ M', FrB heap L (setMems m₀ B bs) A S M' → (∀ b', K b' → b' < (setMems m₀ B bs).next) →
       I (.stmt .null k A stk M', log) → Reach (openLTS L E) I W Q (.stmt .null k A stk M', log)) :
     Reach (openLTS L E) I W Q (.stmt (.expr e) k A stk M, log) := by
   obtain ⟨F, μ, hC, h0⟩ := ha.forms
@@ -103,7 +128,7 @@ theorem reach_vcg_assignChain (hIK : IKeep I K) (hF : Fr L m₀ A S M) (ha : Asg
   · obtain ⟨f, rfl⟩ := hC.done_val hr hd; exact ⟨w, f, rfl⟩
   · intro r M' hr hd hI'
     obtain rfl := hC.fin hr hd
-    exact h _ (hF.setMems_lt hb hsh bs) (by rw [setMems_next]; exact hK) hI'
+    exact h _ (hF.setMems_lt hb hst) (by rw [setMems_next]; exact hK) hI'
 
 end
 
