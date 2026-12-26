@@ -7,18 +7,22 @@ import TrackerTheorems.VCG.PtrEq
 /-!
 # A null function pointer held as integer zero bytes
 
-nauty's `OPTCALL(dispatch.init)` (nauty.c:455, 530) is
-`if (dispatch.init != NULL) (*dispatch.init)(...)`: a test of a member of
-the static `dispatchvec dispatch` (nauty.c:126), whose bytes were copied
-from `dispatch_graph` (nauty.c:272), whose `init` member is an explicit
-`NULL`. lvcc lays such an initialiser down as integer zero bytes (`.int 0`),
-not as the fragments of a pointer, and a structure copy keeps bytes as they
-are, so `ptrVal` (which reads a whole pointer, `ptrCellAt`) has no value
-for the member, and `condVal` none for the test.
+nauty's `OPTCALL(dispatch.init)` (nauty.c:455) is
+`if (dispatch.init != NULL) (*dispatch.init)(...)`, and
+`OPTCALL(dispatch.cleanup)` (nauty.c:530) the same test of the `cleanup`
+member: tests of members of the static `dispatchvec dispatch`
+(nauty.c:126), which nauty.c:272 assigns from `*options->dispatch`, on the
+dense default path `dispatch_graph`, whose `init` and `cleanup` members
+are explicit `NULL`s. lvcc lays such an initialiser down as integer zero
+bytes (`.int 0`), not as the fragments of a pointer, and the structure
+assignment keeps the bytes of these members as they are (only padding
+bytes may change, `PadStore`), so `ptrVal` (which reads a whole pointer,
+`ptrCellAt`) has no value for the member, and `condVal` none for the test.
 
 A read of 8 integer bytes as a function pointer (`Mem.Decode.fnInts`)
-gives the function block exposed at the address they spell, or, with none
-there, that address with empty provenance; at address 0 there is no block
+gives the unique live exposed function block at the address they spell
+(`IntToFunPtr.one`), or, with no such block there, that address with empty
+provenance (`IntToFunPtr.none`); at address 0 there is no block
 in a memory with a consistent placement (`MemOK.nonNullB`), so the read
 gives the null pointer `.addr 0`, and leaves the memory as it is: the
 bytes hold no pointer fragment, so nothing is revealed (`RevealFrags`),
@@ -201,8 +205,9 @@ theorem loadV_zeroFn_inv {m : Mem} {ps : PtrSub} {b : BlockId} {off al : Nat} (h
 /-! ### The operand: the value of an lvalue holding zero bytes -/
 
 /-- **`lv` is a non-volatile lvalue of function pointer type** designating
-zero bytes at offset `off` of block `b` (`ZeroCell`), in a memory with no
-block at address 0. -/
+zero bytes at offset `off` of block `b` (`ZeroCell`, whose `ReadOK` asks
+the whole block to have no volatile bit, `blockVolFree`), in a memory with
+no block at address 0. -/
 structure ZFn (X : Ctx) (m : Mem) (lv : Ast.Expr) (b off al : Nat) : Prop where
   ty : ptrTy lv.ty = true
   acc : accessOf X.L.target (X.L.enums X.act.unit) lv.ty = some (.fnPtr, al)
@@ -222,8 +227,9 @@ theorem ZFn.done_loc (hz : ZFn X m lv b off al) {k : RExpr} (hk : PE X m lv k) (
   rw [hloc] at hq; cases hq
   exact ⟨ps, fp, rfl, hf⟩
 
-/-- The read has a step in any memory where the bytes are zero bytes and
-no block is at address 0. -/
+/-- The read of the designated cell has a step in any memory where that
+cell is a readable cell of zero bytes (`ZeroCell`, `ReadOK`: alive,
+aligned, in bounds) and no block is at address 0. -/
 theorem ZFn.red_exists (hz : ZFn X m lv b off al) {ps : PtrSub} {fp : Footprint} (hf : Reads fp) {m₁ : Mem}
     (hc : ZeroCell m₁ b off al) (hn : NoZeroAddr m₁) :
     ∃ r' m', Red X (.op (.conv .lvalue lv cst fe rp) zty [.loc (.blk b off ps) fp]) m₁ r' m' := by
@@ -713,8 +719,9 @@ variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : 
   {cat : ValueCat} {loc : SrcPos}
 
 /-- **`if (lv == nb)` or `if (lv != nb)` over the frame**, `lv` a
-non-volatile function pointer lvalue whose bytes are zero bytes, `nb` a
-null pointer: the frame's memory has a consistent placement, so no block
+non-volatile function pointer lvalue whose bytes are zero bytes in a block
+with no volatile bit (`ZeroCell`), `nb` a pure pointer expression whose
+`ptrVal` is the null pointer `.addr 0`: the frame's memory has a consistent placement, so no block
 is at address 0, and the continuation takes the frame after the
 comparison's observation (`FrB.observed`). -/
 theorem reach_vcg_iteZero (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) (hty : ptrTy lv.ty = true)
