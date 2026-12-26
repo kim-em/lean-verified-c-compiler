@@ -218,6 +218,9 @@ theorem step_ren {i : Instr} {m ρ' m'} (hu : ∀ x ∈ instrUses i, ρ (rmap u 
   | afence o =>
     cases h with
     | afence => exact ⟨_, .afence, rfl, rfl⟩
+  | asfence o =>
+    cases h with
+    | asfence => exact ⟨_, .asfence, rfl, rfl⟩
   | vaStart p =>
     cases h with
     | vaStart hva hp hr hb hw hnv => exact ⟨_, .vaStart hva (by rw [← eval_ren hu]; exact hp) hr hb hw hnv, rfl, rfl⟩
@@ -315,6 +318,7 @@ theorem step_ren' {i : Instr} {m ρs' m'} (hu : ∀ x ∈ instrUses i, ρ (rmap 
     exact ⟨_, .armw (by rw [eval_ren fun x hx => hu x (.inl hx)]; exact hp)
       (by rw [eval_ren fun x hx => hu x (.inr hx)]; exact hv) hl ha hs hnv, _, rfl, rfl⟩
   | afence => exact ⟨_, .afence, rfl, rfl⟩
+  | asfence => exact ⟨_, .asfence, rfl, rfl⟩
   | vaStart hva hp hr hb hw hnv => exact ⟨_, .vaStart hva (by rw [eval_ren hu]; exact hp) hr hb hw hnv, rfl, rfl⟩
   | vaEnd hp hr hb hw hl => exact ⟨_, .vaEnd (by rw [eval_ren hu]; exact hp) hr hb hw hl, rfl, rfl⟩
   | vaCopy hd hs h1 h2 h3 h4 h5 h6 h7 =>
