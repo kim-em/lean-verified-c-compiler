@@ -21,7 +21,9 @@ reads the stored value back from it.
 * `StoreOK.encode_int`, `StoreOK.encode_ptr`: an assignment's bytes.
 * `reach_vcg_assignAt`, `reach_vcg_assignAggAt` (any such block),
   `reach_vcg_assignHeap`, `reach_vcg_assignAggHeap` (the environment's
-  heap), `reach_vcg_assignObj`, `reach_vcg_assignAggObj` (an object slot).
+  heap), `reach_vcg_assignObj`, `reach_vcg_assignAggObj` (an object slot);
+  `reach_vcg_assignSlotL`, through a general lvalue into an integer or
+  pointer slot's block, the slot taking the value written.
 
 None is `@[c_stmt]`: `StoreOK`, the block's kind and `¬ K b` are the
 caller's facts.
@@ -165,6 +167,24 @@ theorem reach_vcg_assignAggObj (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {x
     Reach (openLTS L E) I W Q
       (.stmt (.expr (.mk (.assign lhs (.mk (.conv .lvalue src cst fe rp) ty rc rl)) ty' cat loc)) k A stk M, log) :=
   reach_vcg_assignAggAt hIK hF ha (hF.obj_storeOK hl bs) (hF.obj_slot hl hlay) (hF.notK hK hl) hK hI h
+
+/-- **`lhs = rhs;` through a general lvalue into a slot's block**
+(`*q = v` with `q = &x`, naugraph.c:414): the slot takes the value `v`
+the written block holds (`FrB.setMem`); the slot is not protected
+(`Fr.notK`). -/
+theorem reach_vcg_assignSlotL (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {x : String} {s : Slot}
+    (hl : look S x = some s) {lhs rhs : Ast.Expr} {off : Nat} {c : Chunk} {al : Nat} {w : Val} {bs : List AByte}
+    (ha : AsgL ⟨L, A⟩ M lhs rhs s.b off c al w bs) {v : SV}
+    (hv : SVOK (VerifiedCC.Logic.setMem M s.b off bs) s.b s.lay v)
+    {ty : QualType} {cat : ValueCat} {loc : SrcPos} (hK : ∀ b, K b → b < m₀.next)
+    (hI : I (.stmt (.expr (.mk (.assign lhs rhs) ty cat loc)) k A stk M, log))
+    (h : FrB heap L m₀ A (upd S x v) (VerifiedCC.Logic.setMem M s.b off bs) →
+      I (.stmt .null k A stk (VerifiedCC.Logic.setMem M s.b off bs), log) →
+      Reach (openLTS L E) I W Q (.stmt .null k A stk (VerifiedCC.Logic.setMem M s.b off bs), log)) :
+    Reach (openLTS L E) I W Q (.stmt (.expr (.mk (.assign lhs rhs) ty cat loc)) k A stk M, log) := by
+  have hx : s.x = x := (lookL_mem hl).2
+  have hl' : look S s.x = some s := hx ▸ hl
+  exact reach_assignLStmt hIK ha (hF.notK hK hl) hI (h (hx ▸ hF.setMem hl' off bs hv))
 
 end
 
