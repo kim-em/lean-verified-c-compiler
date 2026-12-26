@@ -203,27 +203,4 @@ theorem reach_vcg_asgPIncLt {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem} (h
 
 end
 
-/-! ### The rule not yet proved: `x = c;` of a conditional expression -/
-
-/-- **The statement of the frame rule `x = c;`** for an integer slot `x`
-and a right operand `c` evaluated by `CS` (`CondEval.lean`: a tree of
-conditional operators over pure expressions, `FIRSTBITNZ`'s expansion,
-nauty's `b = FIRSTBITNZ(setw)` in `TAKEBIT`). `reach_vcg_assign` takes a
-pure right operand (`pureVal`), which a conditional is not, and
-`reach_retCS` gives `return c;` only: its proof needs the forms of the
-assignment node with a `CS` kid (`Assign.lean`'s `AS`, the right operand's
-`PE` replaced by `CS`). Until then a proof takes this statement as a
-premise. -/
-def AsgCSRule (L : Linked) (E : EnvSpec) : Prop :=
-  ∀ {I W Q : State × List Event → Prop} {K : BlockId → Prop} {log : List Event} {m₀ : Mem} {A : Act}
-    {S : List Scope} {M : Mem} {k : Cont} {stk : List Frame} {x : String} {s : Slot} {n : Nat} {sg : Bool}
-    {al : Nat} {t : QualType} {l : SrcPos} {rhs : Ast.Expr} {v v' : Int} {ty : QualType} {cat : ValueCat}
-    {loc : SrcPos}, IKeep I K → Fr L m₀ A S M → look S x = some s → s.lay = .int n sg al →
-    LayOK L A t (.int n sg al) → CS ⟨L, A⟩ M v (.src rhs) → wrapInt sg n v = v' → (∀ b, K b → b < m₀.next) →
-    I (.stmt (.expr (.mk (.assign (.mk (.var (.local x)) t .lvalue l) rhs) ty cat loc)) k A stk M, log) →
-    (∀ M', Fr L m₀ A (upd S x (.int v')) M' → I (.stmt .null k A stk M', log) →
-      Reach (openLTS L E) I W Q (.stmt .null k A stk M', log)) →
-    Reach (openLTS L E) I W Q
-      (.stmt (.expr (.mk (.assign (.mk (.var (.local x)) t .lvalue l) rhs) ty cat loc)) k A stk M, log)
-
 end VerifiedCC.Logic.VCG

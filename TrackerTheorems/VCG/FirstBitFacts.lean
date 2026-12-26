@@ -25,15 +25,7 @@ theorem lbN_spec {j : Nat} (h1 : 1 ≤ j) (h2 : j < 256) : lbN j ≤ 7 ∧ j.tes
   have hj : (j == 0) = false := by simp; omega
   simpa [hj] using this
 
-/-- `FIRSTBITNZ`'s value is at most 64 (`c_bound`). -/
-theorem fbN_le (x : Nat) : fbN x ≤ 64 := by
-  unfold fbN
-  have := lbN_le ((x >>> 56) &&& 255); have := lbN_le (x >>> 48); have := lbN_le (x >>> 40)
-  have := lbN_le (x >>> 32); have := lbN_le (x >>> 24); have := lbN_le (x >>> 16); have := lbN_le (x >>> 8)
-  have := lbN_le x
-  split <;> (try split) <;> (try split) <;> omega
 
-attribute [c_bound] fbN_le
 
 /-- One branch of `FIRSTBITNZ`: `x`'s top set bit is among bits `s ..< s + 8`. -/
 theorem fb_branch {x s c : Nat} (hc : c + s = 56) (h1 : 2 ^ s ≤ x) (h2 : x < 2 ^ (s + 8)) :

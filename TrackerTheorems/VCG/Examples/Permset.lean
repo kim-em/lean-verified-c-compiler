@@ -1,4 +1,5 @@
 import TrackerTheorems.VCG.PermsetRules
+import TrackerTheorems.VCG.AssignCS
 import TrackerTheorems.VCG.PermsetFacts
 import TrackerTheorems.VCG.FirstBitFacts
 import TrackerTheorems.VCG.ReachMember
@@ -18,9 +19,9 @@ structure PsArgs (L : Linked) (u : Nat) (K : BlockId → Prop) (m : Mem) (n mw :
   lb : L.resolve u "leftbit" = some bl
   bt : L.resolve u "bit" = some bb
   lbA : IntsAt m bl 0 4 true 256 (fun j => (lbN j : Int))
-  lbAl : ∀ blk, m.blocks bl = some blk → 4 ∣ blk.align
+  lbAl : ∀ blk, m.blocks bl = some blk → BlkAligned blk 4
   btA : IntsAt m bb 0 8 false 64 (fun j => (bitN j : Int))
-  btAl : ∀ blk, m.blocks bb = some blk → 8 ∣ blk.align
+  btAl : ∀ blk, m.blocks bb = some blk → BlkAligned blk 8
   lb2 : bl ≠ b2
   bt2 : bb ≠ b2
   mw1 : 1 ≤ mw
@@ -58,8 +59,8 @@ theorem ints_in {L : Linked} {m m₀ M : Mem} {A : Act} {S : List Scope} {b b2 :
     (hc.blocks h.lt (by simpa using hn)))
 
 theorem al_in {L : Linked} {m m₀ M : Mem} {A : Act} {S : List Scope} {b b2 : BlockId} {a : Nat} {len : Nat} {f : Nat → Int}
-    {sg : Bool} (hF : Fr L m₀ A S M) (hc : ChangesOnly m m₀ [b2]) (h : IntsAt m b 0 a sg len f) (hal : ∀ blk, m.blocks b = some blk → a ∣ blk.align)
-    (hn : b ≠ b2) : ∀ blk, M.blocks b = some blk → a ∣ blk.align := by
+    {sg : Bool} (hF : Fr L m₀ A S M) (hc : ChangesOnly m m₀ [b2]) (h : IntsAt m b 0 a sg len f) (hal : ∀ blk, m.blocks b = some blk → BlkAligned blk a)
+    (hn : b ≠ b2) : ∀ blk, M.blocks b = some blk → BlkAligned blk a := by
   have h1 := hc.next_le
   intro blk hb
   rw [(hF.base.chain.blocks_lt (Nat.lt_of_lt_of_le h.lt h1)).trans (hc.blocks h.lt (by simpa using hn))] at hb
@@ -75,11 +76,11 @@ variable {L : Linked} {u : Nat} {K : BlockId → Prop} {m m₀ M : Mem} {A : Act
 theorem ps_lb (hF : Fr L m₀ A S M) (hc : ChangesOnly m m₀ [b2]) (hA : PsArgs L u K m n mw ws ps b1 b2 bp bl bb) :
     IntsAt M bl 0 4 true 256 (fun j => (lbN j : Int)) := ints_in hF hc hA.lbA hA.lb2
 theorem ps_lbA (hF : Fr L m₀ A S M) (hc : ChangesOnly m m₀ [b2]) (hA : PsArgs L u K m n mw ws ps b1 b2 bp bl bb) :
-    ∀ blk, M.blocks bl = some blk → 4 ∣ blk.align := al_in hF hc hA.lbA hA.lbAl hA.lb2
+    ∀ blk, M.blocks bl = some blk → BlkAligned blk 4 := al_in hF hc hA.lbA hA.lbAl hA.lb2
 theorem ps_bt (hF : Fr L m₀ A S M) (hc : ChangesOnly m m₀ [b2]) (hA : PsArgs L u K m n mw ws ps b1 b2 bp bl bb) :
     IntsAt M bb 0 8 false 64 (fun j => (bitN j : Int)) := ints_in hF hc hA.btA hA.bt2
 theorem ps_btA (hF : Fr L m₀ A S M) (hc : ChangesOnly m m₀ [b2]) (hA : PsArgs L u K m n mw ws ps b1 b2 bp bl bb) :
-    ∀ blk, M.blocks bb = some blk → 8 ∣ blk.align := al_in hF hc hA.btA hA.btAl hA.bt2
+    ∀ blk, M.blocks bb = some blk → BlkAligned blk 8 := al_in hF hc hA.btA hA.btAl hA.bt2
 theorem ps_perm (hF : Fr L m₀ A S M) (hc : ChangesOnly m m₀ [b2]) (hA : PsArgs L u K m n mw ws ps b1 b2 bp bl bb) :
     IntsAt M bp 0 4 true n (fun i => ((ps.getD i 0 : Nat) : Int)) := by
   have h := cells_in hF hc hA.perm hA.ok.minv hA.nep.symm
@@ -107,6 +108,9 @@ theorem decay_bit {L : Linked} {a : Act} {m : Mem} (hT : L.target = .x86_64_linu
     (an := some "setword") (n := 64) (sz := 8) (al := 8) (by rw [hT]; rfl) (by rw [hT]; rfl)
   simp only [QualType.ty, QualType.quals] at e ⊢
   rw [e]; rfl
+
+/-- `FIRSTBITNZ` of a nonzero word is below 64. -/
+macro_rules | `(tactic| c_side_ext) => `(tactic| exact (fbN_spec (by assumption) (by assumption)).1)
 
 macro_rules | `(tactic| c_side_pre) => `(tactic| rw [decay_bit ‹_›])
 
@@ -136,7 +140,7 @@ entry, the body writes into `set2`'s word the model's image of `set1` under
 theorem permset_one {L : Linked} {E : EnvSpec} {u : Nat}
     {I W Q : State × List Event → Prop} {K : BlockId → Prop} (hIK : IKeep I K) {log : List Event} {stk : List Frame}
     {m : Mem} {b1 b2 bp bl bb : BlockId} {n mw : Nat} {ws ps : List Nat}
-    (hA : PsArgs L u K m n mw ws ps b1 b2 bp bl bb) (h1 : mw = 1) (hR : AsgCSRule L E)
+    (hA : PsArgs L u K m n mw ws ps b1 b2 bp bl bb) (h1 : mw = 1)
     (hk : ∀ (a' : Act) M', a'.fn = psDecl → ChangesOnly m M' [b2] →
       CellsAt M' b2 0 8 false ((permsetModel n mw ws ps).map Int.ofNat) → MemOK M' →
       I (.stmt .null .stop a' stk M', log) → Reach (openLTS L E) I W Q (.stmt .null .stop a' stk M', log))
@@ -188,60 +192,52 @@ theorem permset_one {L : Linked} {E : EnvSpec} {u : Nat}
         have hlb := hA.lb
         have hbt := hA.bt
         c_enter
-        · unfold psB.L166
-          refine hR hIK ‹Fr _ _ _ _ _› (s := ⟨"b", M.next + 2, .int 4 true 4, vb⟩) (v := (fbN x : Int)) (v' := (fbN x : Int)) rfl rfl
-            (by c_side) ?hv ?hw ‹∀ b, K b → b < _› (by assumption) ?cont
-          case hv =>
-            c_val
-          case hw => c_val
-          case cont =>
-            intro M₂ hF₂ hI₂
-            have hfb : fbN x < 64 := (fbN_spec ‹¬x = 0› hx).1
-            have hfn : fbN x < n := hA.set1lt _ (by
-              unfold sMem; rw [show fbN x / 64 = 0 by omega, show fbN x % 64 = fbN x by omega]
-              exact hsub _ (fbN_spec ‹¬x = 0› hx).2)
-            have hpk : ps.getD (fbN x) 0 < 64 := by
-              have := hA.permlt (fbN x) (by rw [hA.permlen]; exact hfn)
+        · have hfb : fbN x < 64 := (fbN_spec ‹¬x = 0› hx).1
+          have hfn : fbN x < n := hA.set1lt _ (by
+            unfold sMem; rw [show fbN x / 64 = 0 by omega, show fbN x % 64 = fbN x by omega]
+            exact hsub _ (fbN_spec ‹¬x = 0› hx).2)
+          have hpk : ps.getD (fbN x) 0 < 64 := by
+            have := hA.permlt (fbN x) (by rw [hA.permlen]; exact hfn)
+            have := hA.n_le
+            rw [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem (by rw [hA.permlen]; exact hfn)]; simp; omega
+          have hx' : x ^^^ bitN (fbN x) < 2 ^ 64 := (xor_fb ‹¬x = 0› hx).2.2
+          simp only [convU64_nat hT hx', wrapU8_nat hx'] at *
+          obtain ⟨c0, rfl⟩ : ∃ c0, cs = [c0] := by
+            match cs, hcl with | [c0], _ => exact ⟨c0, rfl⟩
+          have hc0 : c0 < 2 ^ 64 := himg.1 c0 (by simp)
+          unfold psB.L167
+          have hF₃ := ‹Fr _ _ _ _ _›
+          have hb2' : b2 < m₀.next := Nat.lt_of_lt_of_le hb2 hc.next_le
+          have he := hF₃.base.chain.blocks_lt hb2'
+          have hC3 := hC2.of_blocks he
+          refine reach_vcg_compoundLt (b := b2) (off := 0) (n := 8) (s := false) (al := 8) (x := (c0 : Int))
+            (kl := .ulong) hIK hF₃
+            ⟨locVal_derefV (q := .blk b2 0 .whole) (by c_val), by c_side, by c_side, rfl, by c_side,
+              by simpa using hC3.slotAt (hW2.of_blocks he) (by simp) (by decide) (by decide) (i := 0) (by simp),
+              by simpa using hC3.2 0 (by simp), by c_val, ⟨rfl, rfl⟩, .ulong, false, 64, rfl, rfl,
+              by rw [convU64_nat hT hc0]; exact ia_or_u hc0 (bitN_lt _)⟩
+            hb2' hA.notK ‹∀ b, K b → b < _› (by assumption) ?cont3
+          intro M₄ hF₄ hK₄ hI₄
+          c_vcg
+          have hor : c0 ||| bitN (ps.getD (fbN x) 0) < 2 ^ 64 := Nat.or_lt_two_pow hc0 (bitN_lt _)
+          have e : convInt L.target IntKind.ulong ((c0 ||| bitN ((ps.getD (fbN x) 0 : Nat) : Int).toNat : Nat) : Int)
+              = ((c0 ||| bitN (ps.getD (fbN x) 0) : Nat) : Int) := by
+            simp only [Int.toNat_natCast]; exact convU64_nat hT hor
+          rw [e] at hF₄ hK₄
+          refine ih (x ^^^ bitN (fbN x), [c0 ||| bitN (ps.getD (fbN x) 0)]) _ _
+            ⟨rfl, _, _, hF₄, hK₄, hc.setMem (by simp) 0 _, ?_, hW2.setMem 0 _, rfl, hx', sub_step ‹¬x = 0› hx hsub, ?_⟩
+            (xor_fb ‹¬x = 0› hx).2.1 (by assumption)
+          · have h1 := hC2.set (i := 0) (by simp) (((c0 ||| bitN (ps.getD (fbN x) 0) : Nat) : Int))
+            rw [wrapU8_nat hor] at h1
+            simpa [cpdLBytes] using h1
+          · have h2 := img_step (mw := 1) himg hcl ‹¬x = 0› hx hsub (fun v hv => hA.set1lt v hv) (fun i hi => by
+              have := hA.permlt i (by rw [hA.permlen]; exact hi)
               have := hA.n_le
-              rw [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem (by rw [hA.permlen]; exact hfn)]; simp; omega
-            have hx' : x ^^^ bitN (fbN x) < 2 ^ 64 := (xor_fb ‹¬x = 0› hx).2.2
-            c_vcg
-            simp only [convU64_nat hT hx', wrapU8_nat hx'] at *
-            obtain ⟨c0, rfl⟩ : ∃ c0, cs = [c0] := by
-              match cs, hcl with | [c0], _ => exact ⟨c0, rfl⟩
-            have hc0 : c0 < 2 ^ 64 := himg.1 c0 (by simp)
-            unfold psB.L167
-            have hF₃ := ‹Fr _ _ _ _ _›
-            have hb2' : b2 < m₀.next := Nat.lt_of_lt_of_le hb2 hc.next_le
-            have he := hF₃.base.chain.blocks_lt hb2'
-            have hC3 := hC2.of_blocks he
-            refine reach_vcg_compoundLt (b := b2) (off := 0) (n := 8) (s := false) (al := 8) (x := (c0 : Int))
-              (kl := .ulong) hIK hF₃
-              ⟨locVal_derefV (q := .blk b2 0 .whole) (by c_val), by c_side, by c_side, rfl, by c_side,
-                by simpa using hC3.slotAt (hW2.of_blocks he) (by simp) (by decide) (by decide) (i := 0) (by simp),
-                by simpa using hC3.2 0 (by simp), by c_val, ⟨rfl, rfl⟩, .ulong, false, 64, rfl, rfl,
-                by rw [convU64_nat hT hc0]; exact ia_or_u hc0 (bitN_lt _)⟩
-              hb2' ((hW2.of_blocks he).shared) hA.notK ‹∀ b, K b → b < _› (by assumption) ?cont3
-            intro M₄ hF₄ hK₄ hI₄
-            c_vcg
-            have hor : c0 ||| bitN (ps.getD (fbN x) 0) < 2 ^ 64 := Nat.or_lt_two_pow hc0 (bitN_lt _)
-            have e : convInt L.target IntKind.ulong ((c0 ||| bitN ((ps.getD (fbN x) 0 : Nat) : Int).toNat : Nat) : Int)
-                = ((c0 ||| bitN (ps.getD (fbN x) 0) : Nat) : Int) := by
-              simp only [Int.toNat_natCast]; exact convU64_nat hT hor
-            rw [e] at hF₄ hK₄
-            refine ih (x ^^^ bitN (fbN x), [c0 ||| bitN (ps.getD (fbN x) 0)]) _ _
-              ⟨rfl, _, _, hF₄, hK₄, hc.setMem (by simp) 0 _, ?_, hW2.setMem 0 _, rfl, hx', sub_step ‹¬x = 0› hx hsub, ?_⟩
-              (xor_fb ‹¬x = 0› hx).2.1 (by assumption)
-            · have h1 := hC2.set (i := 0) (by simp) (((c0 ||| bitN (ps.getD (fbN x) 0) : Nat) : Int))
-              rw [wrapU8_nat hor] at h1
-              simpa [cpdLBytes] using h1
-            · have h2 := img_step (mw := 1) himg hcl ‹¬x = 0› hx hsub (fun v hv => hA.set1lt v hv) (fun i hi => by
-                have := hA.permlt i (by rw [hA.permlen]; exact hi)
-                have := hA.n_le
-                rw [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem (by rw [hA.permlen]; exact hi)]; simp; omega)
-              rw [Nat.mul_zero, Nat.zero_add, Nat.div_eq_of_lt hpk, Nat.mod_eq_of_lt hpk] at h2
-              exact h2
-        · obtain ⟨hkp, hok'⟩ := hF.ret (k := .stop) rfl
+              rw [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem (by rw [hA.permlen]; exact hi)]; simp; omega)
+            rw [Nat.mul_zero, Nat.zero_add, Nat.div_eq_of_lt hpk, Nat.mod_eq_of_lt hpk] at h2
+            exact h2
+        · obtain ⟨hkp, hok'⟩ := FrB.ret hF (k := .stop) rfl
+          replace hkp := hkp.keepsH
           have hb2' : b2 < m₀.next := Nat.lt_of_lt_of_le hb2 hc.next_le
           have hcm : cs = permsetModel n 1 ws ps := img_model hcl ⟨himg.1, fun v hv => by
             rw [himg.2 v hv, ‹x = 0›]; exact imgUpTo_congr (fun i hs => by
