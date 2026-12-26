@@ -544,6 +544,7 @@ import VerifiedCC.Proof.Lower.VlaViews
 import VerifiedCC.Proof.Lower.VlaTypedTests
 import VerifiedCC.Proof.Lower.BfLeafTests
 import VerifiedCC.Proof.Lower.BfDecompTests
+import VerifiedCC.Proof.Lower.BfHead
 import VerifiedCC.Proof.Lower.VolUncovered
 import VerifiedCC.Proof.Lower.VolSim
 import VerifiedCC.Proof.Lower.AtomSim
