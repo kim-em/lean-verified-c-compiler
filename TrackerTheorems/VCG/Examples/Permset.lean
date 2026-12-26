@@ -91,7 +91,39 @@ theorem ps_set1 (hF : Fr L m₀ A S M) (hc : GhostW m b2 o2 (8 * mw) m₀) (hA :
     IntsAt M b1 o1 8 false mw (fun i => ((ws.getD i 0 : Nat) : Int)) := by
   have h := cells_in hF hc.changes hA.set1 hA.ok.minv hA.ne1.symm
   simp only [List.length_map, hA.set1len, getD_map_ofNat] at h; exact h
+
+/-! The tables, `perm` and `set1` at a ghost memory `m₀` of the frame
+(`GhostW`): `c_val` reads an array through the first `IntsAt` fact of its
+block at the frame's base memory (`IntsAt.ofFr`). `ps_ghost hc` states
+them for the ghost memory of `hc`. -/
+
+theorem gs_lb (hc : GhostW m b2 o2 (8 * mw) m₀) (hA : PsArgs L u K m n mw ws ps b1 b2 bp bl bb o1 o2) :
+    IntsAt m₀ bl 0 4 true 256 (fun j => (lbN j : Int)) :=
+  hA.lbA.of_blocks hc.next_le (hc.changes.blocks hA.lbA.lt (by simpa using hA.lb2))
+theorem gs_bt (hc : GhostW m b2 o2 (8 * mw) m₀) (hA : PsArgs L u K m n mw ws ps b1 b2 bp bl bb o1 o2) :
+    IntsAt m₀ bb 0 8 false 64 (fun j => (bitN j : Int)) :=
+  hA.btA.of_blocks hc.next_le (hc.changes.blocks hA.btA.lt (by simpa using hA.bt2))
+theorem gs_perm (hc : GhostW m b2 o2 (8 * mw) m₀) (hA : PsArgs L u K m n mw ws ps b1 b2 bp bl bb o1 o2) :
+    IntsAt m₀ bp 0 4 true n (fun i => ((ps.getD i 0 : Nat) : Int)) := by
+  have hb := hA.perm.1.lt_next hA.ok.minv
+  have h := (hA.perm.changesOnly hc.changes hb (by simpa using hA.nep.symm)).intsAt (Nat.lt_of_lt_of_le hb hc.next_le)
+  simp only [List.length_map, hA.permlen, getD_map_ofNat] at h; exact h
+theorem gs_set1 (hc : GhostW m b2 o2 (8 * mw) m₀) (hA : PsArgs L u K m n mw ws ps b1 b2 bp bl bb o1 o2) :
+    IntsAt m₀ b1 o1 8 false mw (fun i => ((ws.getD i 0 : Nat) : Int)) := by
+  have hb := hA.set1.1.lt_next hA.ok.minv
+  have h := (hA.set1.changesOnly hc.changes hb (by simpa using hA.ne1.symm)).intsAt (Nat.lt_of_lt_of_le hb hc.next_le)
+  simp only [List.length_map, hA.set1len, getD_map_ofNat] at h; exact h
 end
+
+set_option hygiene false in
+/-- `ps_ghost hc`: the facts `gs_*` at `hc`'s ghost memory, those of an
+earlier ghost memory cleared (`c_val` takes a block's first `IntsAt`). -/
+macro "ps_ghost " hc:term : tactic => `(tactic| (
+  try clear hgLb hgBt hgPm hgS1
+  have hgLb := gs_lb $hc ‹PsArgs _ _ _ _ _ _ _ _ _ _ _ _ _ _ _›
+  have hgBt := gs_bt $hc ‹PsArgs _ _ _ _ _ _ _ _ _ _ _ _ _ _ _›
+  have hgPm := gs_perm $hc ‹PsArgs _ _ _ _ _ _ _ _ _ _ _ _ _ _ _›
+  have hgS1 := gs_set1 $hc ‹PsArgs _ _ _ _ _ _ _ _ _ _ _ _ _ _ _›))
 
 /-- `c_side` finds the tables, `perm` and `set1` in the frame's memory. -/
 macro_rules | `(tactic| c_side_ext) => `(tactic| first
@@ -150,13 +182,14 @@ theorem permset_one {L : Linked} {E : EnvSpec} {u : Nat}
       [.ptr (.blk b1 o1 .whole), .ptr (.blk b2 o2 .whole), .int mw, .ptr (.blk bp 0 .whole)]), log)) :
     Reach (openLTS L E) I W Q (.stmt psBody.body (.endBlock (List.range' m.next 4) .stop) (psAct u m.next) stk (pushArgs (L.declTy u) m psBody.params.toList
       [.ptr (.blk b1 o1 .whole), .ptr (.blk b2 o2 .whole), .int mw, .ptr (.blk bp 0 .whole)]), log) := by
-  have hT := hA.target
+  have hT : L.target = .x86_64_linux := hA.target
   have hok := hA.ok
   have hK := hA.protect
   have hmw : mw < 2 ^ 31 := by have := hA.mwlt; omega
   have hb2 : b2 < m.next := hA.live2.lt_next hok.minv
   obtain ⟨p, hp⟩ := psB.eq
   rw [hp] at hI ⊢
+  ps_ghost (GhostW.refl (m := m) (b := b2) (o := o2) (len := 8 * mw))
   c_vcg
   · unfold psB.L162
     have hF₀ := ‹Fr _ _ _ _ _›
@@ -190,6 +223,7 @@ theorem permset_one {L : Linked} {E : EnvSpec} {u : Nat}
       case pass =>
         clear hF hK' hc hS0
         rintro ⟨x, cs⟩ A M₁ ⟨rfl, m₀, vb, hF, hK', hc, hC2, hW2, hcl, hx, hsub, himg⟩ hI ih
+        ps_ghost hc
         have hu := hA.unit
         have hlb := hA.lb
         have hbt := hA.bt
@@ -273,13 +307,14 @@ theorem permset_many {L : Linked} {E : EnvSpec} {u : Nat}
       [.ptr (.blk b1 o1 .whole), .ptr (.blk b2 o2 .whole), .int mw, .ptr (.blk bp 0 .whole)]), log)) :
     Reach (openLTS L E) I W Q (.stmt psBody.body (.endBlock (List.range' m.next 4) .stop) (psAct u m.next) stk (pushArgs (L.declTy u) m psBody.params.toList
       [.ptr (.blk b1 o1 .whole), .ptr (.blk b2 o2 .whole), .int mw, .ptr (.blk bp 0 .whole)]), log) := by
-  have hT := hA.target
+  have hT : L.target = .x86_64_linux := hA.target
   have hok := hA.ok
   have hK := hA.protect
   have hmw : mw < 2 ^ 31 := by have := hA.mwlt; omega
   have hb2 : b2 < m.next := hA.live2.lt_next hok.minv
   obtain ⟨p, hp⟩ := psB.eq
   rw [hp] at hI ⊢
+  ps_ghost (GhostW.refl (m := m) (b := b2) (o := o2) (len := 8 * mw))
   c_vcg
   · exact absurd (by exact_mod_cast ‹(mw : Int) = 1›) h1
   · c_vcg
@@ -365,6 +400,7 @@ theorem permset_many {L : Linked} {E : EnvSpec} {u : Nat}
               img_empty (fun i _ => by simp) mw⟩
           case pass =>
             rintro w A₁ M₁ ⟨rfl, hwle, m₀, vs, vpos, vb, cs, hF, hK', hc, hC, hcl, hW, himg⟩ hI ih
+            ps_ghost hc
             have hu := hA.unit
             have hlb := hA.lb
             have hbt := hA.bt
@@ -385,6 +421,7 @@ theorem permset_many {L : Linked} {E : EnvSpec} {u : Nat}
                 exact ⟨rfl, _, _, _, hF₅, hK', hc, hC, hW, hcl, getD_lt hA.set1w (by decide) w, fun _ h => h, himg0⟩
               case pass =>
                 rintro ⟨x, cs₁⟩ A₂ M₂ ⟨rfl, m₁, vpos₁, vb₁, hF₆, hK₆, hc₆, hC₆, hW₆, hcl₆, hx, hsub, himg₆⟩ hI₆ ih₆
+                ps_ghost hc₆
                 have hmwl := hA.mwlt
                 have hfle := fbN_le x
                 have hfnC : ¬x = 0 → 64 * w + fbN x < n := fun h0 => hA.set1lt _ (by
