@@ -41,7 +41,7 @@ theorem reach_vcg_incStmt (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {x : St
     {v' : Int} (hw : wrapInt sg n r' = v') {ty : QualType} {cat : ValueCat} {loc : SrcPos}
     (hK : ∀ b, K b → b < m₀.next)
     (hI : I (.stmt (.expr (.mk (.incDec pre inc (.mk (.var (.local x)) t .lvalue l) kd ct fe) ty cat loc)) k A stk M, log))
-    (h : ∀ M', FrB heap L m₀ A (upd S x (.int v')) M' → I (.stmt .null k A stk M', log) →
+    (h : ∀ M', FrB heap L m₀ A (upd S x (.int v')) M' → KeptOut [s.b] M M' → I (.stmt .null k A stk M', log) →
       Reach (openLTS L E) I W Q (.stmt .null k A stk M', log)) :
     Reach (openLTS L E) I W Q
       (.stmt (.expr (.mk (.incDec pre inc (.mk (.var (.local x)) t .lvalue l) kd ct fe) ty cat loc)) k A stk M, log) := by
@@ -52,7 +52,7 @@ theorem reach_vcg_incStmt (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {x : St
   have hva := hok.val; rw [hlay, hv] at hva
   have hF' := hw ▸ hF.store hl hlay (convInt L.target kl r)
   exact reach_incDecStmt hIK ⟨⟨.local s.x, t, l, rfl, hok.loc, hlo.1, hok.vol, hlo.2, hkl⟩, hva.2, kc, sg', w, hct, hkd, har⟩
-    hnk hI (h _ hF')
+    hnk hI (h _ hF' (keptOut_storeMem _ _ _ _))
 
 /-- **The end of a pass through a `for` body whose step is `++x`, `x--`,
 …** for an integer slot `x`: the step, back to the loop head. -/
@@ -68,7 +68,7 @@ theorem reach_vcg_nullForInc (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {x :
     (hK : ∀ b, K b → b < m₀.next)
     (hI : I (.stmt .null (.loopFor c (some (.mk (.incDec pre inc (.mk (.var (.local x)) t .lvalue l) kd ct fe) ty cat loc))
       body i k) A stk M, log))
-    (h : ∀ M', FrB heap L m₀ A (upd S x (.int v')) M' →
+    (h : ∀ M', FrB heap L m₀ A (upd S x (.int v')) M' → KeptOut [s.b] M M' →
       I (.stmt (.for c (some (.mk (.incDec pre inc (.mk (.var (.local x)) t .lvalue l) kd ct fe) ty cat loc)) body i) k A
         stk M', log) →
       Reach (openLTS L E) I W Q (.stmt (.for c (some (.mk (.incDec pre inc (.mk (.var (.local x)) t .lvalue l) kd ct fe)
@@ -83,7 +83,7 @@ theorem reach_vcg_nullForInc (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {x :
   have hva := hok.val; rw [hlay, hv] at hva
   have hF' := hw ▸ hF.store hl hlay (convInt L.target kl r)
   exact reach_nullForIncDec hIK
-    ⟨⟨.local s.x, t, l, rfl, hok.loc, hlo.1, hok.vol, hlo.2, hkl⟩, hva.2, kc, sg', w, hct, hkd, har⟩ hnk hI (h _ hF')
+    ⟨⟨.local s.x, t, l, rfl, hok.loc, hlo.1, hok.vol, hlo.2, hkl⟩, hva.2, kc, sg', w, hct, hkd, har⟩ hnk hI (h _ hF' (keptOut_storeMem _ _ _ _))
 end
 
 attribute [c_stmt] reach_vcg_incStmt reach_vcg_nullForInc
