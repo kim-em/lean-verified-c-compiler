@@ -121,7 +121,7 @@ end of each translation unit, after C17 6.9.2.
   does. Its read-only-ness is the source's, not the image's: assigning
   to `x` directly violates the modifiable-lvalue constraint (C17
   6.5.16p2), and writing it through an unqualified lvalue after a cast
-  is undefined (6.7.3p6). When common storage wins, it is writable
+  is undefined (6.7.3p7, N1570's p6). When common storage wins, it is writable
   `.bss` at run time; a strong `const int x = 7;` winner supplies
   its own storage instead, ordinarily `.rodata` (a read-only need also
   admits `.data` or `.bss`, section 3). The object's writability metadata
@@ -654,8 +654,9 @@ domain is unchanged. PR 3 moves the statements to `linkWith`.
 
 The `linkWith []` transfer starts from a successful `Link.link … = .ok
 L` and has two input-shape premises: no input has a common-form
-definition, and every foreign component has at most
-one label of each name (section 6; `Link.link` accepts two `x` labels in
+definition, and every foreign component keeps each name it labels
+more than once by a regular row (`DupLabelsKept`, PR 2: #1115; at most
+one label of each name per foreign component implies it) (section 6; `Link.link` accepts two `x` labels in
 a losing component, which erasure removes, and `linkWith` refuses them).
 It preserves the listed projections, not the whole `Linked`: the
 resolution, the addresses (`L.addr`), the placed pieces and their
@@ -664,7 +665,15 @@ owners, the exported names, `wfErrors`' verdict and the layout.
 RELRO filter (settled items 13, 14), which changes the image's read-only
 set (`Linked.toImage.readOnly`); so the loader and refinement premises
 are established for the resulting `linkWith` image, not carried over
-from `Link.link`'s. Its consumers (PR 2's evidence
+from `Link.link`'s. The two read-only sets are equal exactly when no
+component's RELRO range meets a nonempty piece of another foreign
+component (`RelroApartFromForeign`, PR 2: #1115); one foreign component and
+none of our units carrying a range imply it. Without it they differ:
+a range in one of our units (`LinkTests.relro_transfer_needs_nonforeign_empty`),
+or a second foreign component whose piece sits inside the first's
+range (`LinkTests.relro_transfer_needs_one_foreign`). The image check
+always links our units with one foreign component, and our units carry
+no range, so its verdicts meet the premise. Its consumers (PR 2's evidence
 handoff, PR 3's statements) carry the label premise, which `ForeignFor`
 states. The transfer's proof obligations and the compatibility tests:
 #1075.
@@ -1031,8 +1040,12 @@ is nonempty and the check cannot establish this evidence, it refuses
 the image. It never falls back to the single opaque foreign component
 for such a link. In particular, it refuses:
 
-* when it cannot identify the selected inputs and their order uniquely,
-  or, for a name, a unique winning input row (a regular resolution) or
+* when it cannot identify the selected inputs uniquely, together with
+  the relative order of the occurrences the evidence associates (the
+  inputs it does not associate stay opaque, and the checked result
+  must not depend on where they sit: PR 2 proves this by a
+  permutation and interleaving lemma, #1068), or, for a name, a unique
+  winning input row (a regular resolution) or
   one witnessed allocation with its contributing requests (common
   storage);
 * when an input carrying one of our unit notes cannot be shown to be
