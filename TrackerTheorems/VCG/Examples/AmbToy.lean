@@ -302,14 +302,107 @@ theorem fix_inKc (L : Linked) (u : Nat) : inKc [0] (fixM L u) 0 = true := by
 theorem fix_slot : SlotAt m₀ 1 0 4 4 :=
   ⟨blkHi, rfl, by decide, rfl, fun _ _ _ _ _ h => h⟩
 
+/-! #### The fixture's memory facts -/
+
+/-- `p`'s cell as `Mem.alloc` gives it, before the store. -/
+def freshB (L : Linked) (u : Nat) : Block :=
+  { size := 8, align := 8, contents := fun _ => .undef, alive := true, addr := none, exposed := false,
+    born := 2, died := none, kind := .object true, owner := .unit, ty := L.declTy u tP, eff := fun _ => none,
+    regLike := false }
+
+/-- The memory `fixM` is the store of `qAmb` into the fresh cell. -/
+theorem fixM_eq (L : Linked) (u : Nat) :
+    fixM L u = setMem (m₀.alloc 8 8 (L.declTy u tP) (.object true) .unit false).1 m₀.next 0 (ptrFrags qAmb) := rfl
+
+theorem fixM_blocks (L : Linked) (u : Nat) (b : BlockId) :
+    (fixM L u).blocks b = if b = 2 then some (Mem.setBytes (freshB L u) 0 (ptrFrags qAmb)) else m₀.blocks b := by
+  rw [fixM_eq]
+  unfold setMem
+  by_cases hb : b = 2
+  · subst hb; rfl
+  · simp only [hb, ↓reduceIte]
+    show (if b = 2 then _ else (if b = 2 then _ else m₀.blocks b)) = _
+    simp [hb]
+
+theorem fixM_constraints (L : Linked) (u : Nat) : (fixM L u).constraints = [] := by
+  rw [fixM_eq]; unfold setMem; split <;> rfl
+
+theorem fixM_extCalls (L : Linked) (u : Nat) : (fixM L u).extCalls = fun _ => none := by
+  rw [fixM_eq]; unfold setMem; split <;> rfl
+
+theorem fixM_ambNext (L : Linked) (u : Nat) : (fixM L u).ambNext = 1 := by
+  rw [fixM_eq]; unfold setMem; split <;> rfl
+
+theorem ptrFrags_getD {q p : Ptr} {i k : Nat} (h : (ptrFrags q).getD i .undef = .frag p k) : p = q := by
+  unfold ptrFrags at h
+  by_cases hi : i < 8
+  · simp [List.getD_eq_getElem?_getD, hi] at h; exact h.1.symm
+  · simp [List.getD_eq_getElem?_getD, hi] at h
+
+/-- Every fragment `fixM` holds is of `qAmb`. -/
+theorem fixM_frag {L : Linked} {u : Nat} {b : BlockId} {blk : Block} (hb : (fixM L u).blocks b = some blk)
+    {i : Nat} {p : Ptr} {k : Nat} (h : blk.contents i = .frag p k) : p = qAmb := by
+  rw [fixM_blocks] at hb
+  by_cases e : b = 2
+  · simp only [e, ↓reduceIte, Option.some.injEq] at hb
+    subst hb
+    simp only [Mem.setBytes, freshB] at h
+    split at h
+    · exact ptrFrags_getD h
+    · cases h
+  · simp only [e, ↓reduceIte, m₀] at hb
+    split at hb
+    · cases hb; cases h
+    · split at hb
+      · cases hb; cases h
+      · cases hb
+
+/-- The only ambiguity `fixM` holds is `qAmb`'s. -/
+theorem fixM_eAmbAt {L : Linked} {u : Nat} {b₁ b₂ j : Nat} (h : EAmbAt (fixM L u) b₁ b₂ j) :
+    b₁ = 0 ∧ b₂ = 1 ∧ j = 0 := by
+  rcases h with ⟨b, blk, i, s, k, hb, -, -, -, hc⟩ | ⟨c, hc, -⟩ | ⟨f, h, cs, hf, -⟩
+  · have e := fixM_frag hb hc
+    simp only [qAmb, Ptr.amb.injEq] at e
+    exact ⟨e.1, e.2.1, e.2.2.1⟩
+  · rw [fixM_constraints] at hc; cases hc
+  · rw [fixM_extCalls] at hf; cases hf
+
+theorem fix_ne (L : Linked) (u : Nat) : NoEmptyLive (fixM L u) := by
+  intro b blk hb _
+  rw [fixM_blocks] at hb
+  by_cases e : b = 2
+  · simp only [e, ↓reduceIte, Option.some.injEq] at hb
+    subst hb; show 0 < 8; decide
+  · simp only [e, ↓reduceIte, m₀] at hb
+    split at hb
+    · cases hb; decide
+    · split at hb
+      · cases hb; decide
+      · cases hb
+
+theorem fix_fresh (L : Linked) (u : Nat) : EAmbFresh (fixM L u) where
+  rep k hk j hj := by rw [fixM_ambRep]; exact hj
+  below b₁ b₂ j h := by rw [fixM_ambNext, (fixM_eAmbAt h).2.2]; decide
+  pairs b₁ b₂ j b₁' b₂' j' h h' _ := by
+    obtain ⟨e₁, e₂, -⟩ := fixM_eAmbAt h
+    obtain ⟨e₁', e₂', -⟩ := fixM_eAmbAt h'
+    exact ⟨e₁.trans e₁'.symm, e₂.trans e₂'.symm⟩
+
+theorem fix_adj (L : Linked) (u : Nat) : EAdj (fixM L u) := by
+  intro b₁ b₂ j h
+  obtain ⟨rfl, rfl, -⟩ := fixM_eAmbAt h
+  refine ⟨by decide, blkLo, blkHi, 4096, ?_, ?_, rfl, rfl⟩
+  · rw [fixM_blocks]; rfl
+  · rw [fixM_blocks]; rfl
+
 /-- **`entry_simR_of_call` at the explicit memory**, `Kc = [0]`, the cells
-premise discharged (`fix_hcells`). -/
+premise (`fix_hcells`) and the memory facts (`fix_ne`, `fix_fresh`,
+`fix_adj`) discharged. -/
 theorem fix_simR {F : Flags} {L : Linked} {u : Nat} {stk : List Frame} {log : List Event}
     (hT : L.target = Target.x86_64_linux) (hu : L.units[u]? = some toyP)
-    (hS : SInvAt F L (entS L u m₀ qAmb stk)) (hP : PInv F (entS L u m₀ qAmb stk))
-    (hne : NoEmptyLive (fixM L u)) (hf : EAmbFresh (fixM L u)) (hadj : EAdj (fixM L u)) :
+    (hS : SInvAt F L (entS L u m₀ qAmb stk)) (hP : PInv F (entS L u m₀ qAmb stk)) :
     SimR F L (entS L u m₀ qAmb stk, log) (viewAt [0] (entS L u m₀ qAmb stk, log)) :=
-  toy_simR hT hu hS hP hne hf hadj (fix_hcells L u)
+  toy_simR hT hu hS hP (fix_ne L u) (fix_fresh L u) (fix_adj L u) (fix_hcells L u)
 
 /-- **`toy_real_cell` at the explicit memory**: from the real entry with
 `p` holding `.amb 0 1 0 .whole`, the derivation to `*p`'s cell, block
@@ -317,12 +410,10 @@ theorem fix_simR {F : Flags} {L : Linked} {u : Nat} {stk : List Frame} {log : Li
 theorem fix_real {fl vo va am : Bool} {L : Linked} {E : EnvSpec} {u : Nat} {stk : List Frame} {log : List Event}
     (hU : UnitsAt ⟨fl, vo, va, am⟩ L) (hvv : va = true → vo = false ∧ am = false)
     (hT : L.target = Target.x86_64_linux) (hu : L.units[u]? = some toyP)
-    (hS : SInvAt ⟨fl, vo, va, am⟩ L (entS L u m₀ qAmb stk)) (hP : PInv ⟨fl, vo, va, am⟩ (entS L u m₀ qAmb stk))
-    (hne : NoEmptyLive (fixM L u)) (hf : EAmbFresh (fixM L u)) (hadj : EAdj (fixM L u))
- :
+    (hS : SInvAt ⟨fl, vo, va, am⟩ L (entS L u m₀ qAmb stk)) (hP : PInv ⟨fl, vo, va, am⟩ (entS L u m₀ qAmb stk)) :
     Reach (openLTS L E) (Lift (SimR ⟨fl, vo, va, am⟩ L) fun _ => True) (Lift (SimR ⟨fl, vo, va, am⟩ L) fun _ => False)
       (fun c => ∃ k a stk' M', c.1 = .stmt .null (.seq [sRet] k) a stk' M' ∧ cellValAt M' 1 0 4 true 4 = some 1)
       (entS L u m₀ qAmb stk, log) :=
-  toy_real_cell hU hvv hT hu hS hP hne hf hadj (fix_hcells L u) (fix_inKc L u) (by decide) fix_slot
+  toy_real_cell hU hvv hT hu hS hP (fix_ne L u) (fix_fresh L u) (fix_adj L u) (fix_hcells L u) (fix_inKc L u) (by decide) fix_slot
 
 end VerifiedCC.Logic.VCG.Examples.AmbToy
