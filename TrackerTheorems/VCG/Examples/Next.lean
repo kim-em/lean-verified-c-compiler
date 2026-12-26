@@ -56,7 +56,7 @@ def NextSpecV (L : Linked) (E : EnvSpec) (u bl : Nat) : Prop :=
     (m : Mem) (stk : List Frame),
     ws.length = mN → 1 ≤ mN → 64 * mN < 2 ^ 31 → -1 ≤ pos → pos < 64 * mN → MemOK m →
     IntsAt m bs off 8 false mN (fun i => (wordN ws i : Int)) →
-    IntsAt m bl 0 4 true 256 (fun j => (lbN j : Int)) → (∀ blk, m.blocks bl = some blk → 4 ∣ blk.align) →
+    IntsAt m bl 0 4 true 256 (fun j => (lbN j : Int)) → (∀ blk, m.blocks bl = some blk → BlkAligned blk 4) →
     (∀ (k : Cont) m₂ (a' : Act), a'.fn = nextDecl → Keeps m (m₂.freeAll k.scopes) → MemOK (m₂.freeAll k.scopes) →
       Exec L E log Q (.ret (.int (nextC ws mN pos)) k a' stk m₂)) →
     Exec L E log Q (.stmt nextBody.body (.endBlock (List.range' m.next 3) .stop) (nPA u m.next) stk
