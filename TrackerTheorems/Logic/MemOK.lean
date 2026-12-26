@@ -1060,4 +1060,154 @@ theorem resetOf_flags {m m' : Mem} {b : BlockId} {n : Nat} {blk : Block} (hr : R
   · exact ⟨blk, hb, rfl, rfl⟩
   · rw [hb] at hb₀; cases hb₀; simp [Mem.update, Mem.setBytes]
 
+section
+open LeanCFrontend LeanCFrontend.Ast
+
+/-! ### Values that name only ambiguities memory holds
+
+A store's ambiguities must join the memory (`AmbJoin`, `MemOK.setMem`).
+A pointer a pure expression evaluates to (`ptrVal`, `locVal`) is a block
+pointer, null, or one read whole from a live object's bytes in range,
+so an ambiguity it names memory already holds (`ptrVal_held`), and joins
+it (`MemOK.ambJoin_ptr`). -/
+
+/-- An ambiguous `q` names an ambiguity memory holds. -/
+def PtrHeld (m : Mem) (q : Ptr) : Prop := ∀ b₁ b₂ j s, q = .amb b₁ b₂ j s → m.AmbAt b₁ b₂ j
+
+theorem PtrHeld.blk {m : Mem} {b o s} : PtrHeld m (.blk b o s) := fun _ _ _ _ h => by cases h
+
+theorem ptrCellAt_held {m : Mem} {b : BlockId} {off al : Nat} {q : Ptr} (h : ptrCellAt m b off al = some q) :
+    PtrHeld m q := by
+  rintro b₁ b₂ j s rfl
+  unfold ptrCellAt at h
+  split at h
+  · next blk hb =>
+    split at h
+    · next hok =>
+      obtain ⟨-, hal, hobj, hsz, -⟩ := hok
+      unfold Mem.wholePtr at h
+      split at h
+      · next p tl hbs =>
+        split at h
+        · cases h
+          have h0 : blk.contents off = .frag (.amb b₁ b₂ j s) 0 := by
+            have := congrArg List.head? hbs
+            simpa [Mem.getBytes, List.range_succ_eq_map] using this
+          exact .inl ⟨b, blk, off, s, 0, hb, hal, hobj, by omega, h0⟩
+        · cases h
+      · cases h
+    · cases h
+  · cases h
+
+theorem addPtr_blk {m : Mem} {p : Ptr} {k : Int} {q : Ptr} (h : addPtr m p k = some q) : ∃ b o s, q = .blk b o s := by
+  unfold addPtr at h; split at h
+  · split at h
+    · split at h
+      · cases h; exact ⟨_, _, _, rfl⟩
+      · cases h
+    · cases h
+  · cases h
+
+/-- A conversion of a pointer keeps it, if it is defined (`castPtr`). -/
+theorem castPtr_eq {X : Ctx} {m : Mem} {src dst : CType} {p q : Ptr} (h : castPtr X m src dst p = some q) : q = p := by
+  unfold castPtr at h
+  split at h
+  · split at h
+    · exact (Option.some.inj h).symm
+    · split at h
+      · split at h
+        · split at h
+          · exact (Option.some.inj h).symm
+          · cases h
+        · cases h
+      · split at h
+        · exact (Option.some.inj h).symm
+        · cases h
+      · cases h
+  · cases h
+
+mutual
+theorem ptrVal_held {X : Ctx} {m : Mem} (e : Ast.Expr) {q : Ptr} (h : ptrVal X m e = some q) : PtrHeld m q := by
+  unfold ptrVal at h
+  split at h
+  · unfold readPtr at h
+    split at h
+    · split at h
+      · exact ptrCellAt_held h
+      · exact ptrCellAt_held h
+      · cases h
+    · cases h
+  · split at h
+    · split at h
+      · exact ptrCellAt_held h
+      · exact ptrCellAt_held h
+      · cases h
+    · cases h
+  · rename_i a _ _ _ _ _ _
+    unfold decayPtr at h
+    split at h <;> (try split at h) <;> (try split at h) <;> (try split at h) <;> (try split at h) <;>
+      first | (cases h; exact PtrHeld.blk) | cases h
+  · split at h
+    · rename_i p hp
+      rw [castPtr_eq h]; exact ptrVal_held _ hp
+    · cases h
+  · split at h
+    · obtain ⟨_, _, _, rfl⟩ := addPtr_blk h; exact PtrHeld.blk
+    · cases h
+  · exact locVal_held _ h
+  · split at h
+    · rename_i p hp
+      split at h
+      · cases h; exact ptrVal_held _ hp
+      · cases h
+    · cases h
+  · split at h
+    · rename_i p hp
+      split at h
+      · cases h; exact ptrVal_held _ hp
+      · cases h
+    · split at h
+      · cases h; intro _ _ _ _ h; cases h
+      · cases h
+  · cases h
+
+theorem locVal_held {X : Ctx} {m : Mem} (e : Ast.Expr) {q : Ptr} (h : locVal X m e = some q) : PtrHeld m q := by
+  unfold locVal at h
+  split at h
+  · simp only [Option.map_eq_some_iff] at h
+    obtain ⟨_, -, rfl⟩ := h; exact PtrHeld.blk
+  · exact ptrVal_held _ h
+  · split at h
+    · unfold memberPtr at h
+      split at h
+      · split at h
+        · split at h
+          · cases h; exact PtrHeld.blk
+          · cases h
+        · cases h
+      · cases h
+    · cases h
+  · cases h
+end
+
+/-- **A held pointer's bytes may join the memory.** -/
+theorem MemOK.ambJoin_ptr {m : Mem} (h : MemOK m) {q : Ptr} (hq : PtrHeld m q) :
+    AmbJoin m (BytesAmb (ptrFrags q)) :=
+  h.ambJoin_held fun b₁ b₂ j hb => by
+    obtain ⟨s, rfl⟩ := BytesAmb.ptrFrags hb
+    exact hq _ _ _ _ rfl
+
+/-- **An assignment's bytes may join the memory**: integers, or a pointer
+a pure expression evaluates to (`ptrVal_held`). -/
+theorem AsgL.ambJoin {X : Ctx} {m : Mem} {lhs rhs : Ast.Expr} {b off : Nat} {c : Chunk} {al : Nat} {w : Val}
+    {bs : List AByte} (hok : MemOK m) (ha : AsgL X m lhs rhs b off c al w bs) : AmbJoin m (BytesAmb bs) := by
+  have he := ha.enc
+  rcases ha.val with ⟨n, s, v, rfl, rfl, -, -⟩ | ⟨q, rfl, rfl, -, hq⟩
+  · simp only [Mem.encode, Option.some.injEq] at he; subst he
+    exact AmbJoin.noFrag (by simp)
+  · simp only [Mem.encode, Option.some.injEq] at he; subst he
+    exact hok.ambJoin_ptr (ptrVal_held _ hq)
+
+end
+
 end VerifiedCC.Logic

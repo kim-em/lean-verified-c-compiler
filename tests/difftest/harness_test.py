@@ -20,7 +20,9 @@ import os
 import re
 import shlex
 import shutil
+import signal
 import stat
+import subprocess
 import sys
 import tempfile
 import time
@@ -60,6 +62,11 @@ def write(p, text):
     return p
 
 
+# The shell stand-ins that kill themselves set a 1-byte core limit
+# first, v-del.c makes itself not dumpable, and die-by (below) checks
+# the 1-byte limit it inherits from this process (harness.core_limit),
+# so that no core-dump helper runs (docs/TESTING.md, *Deliberate
+# crashes and the core-dump helper*).
 def script(d, name, body):
     p = os.path.join(d, name)
     with open(p, "w") as f:
@@ -218,6 +225,32 @@ def run(d):
     st, _, err = harness.run([os.path.join(d, "no-such-program")])
     t("a program that cannot be started has status launch-error, not an exit status",
       st == harness.LAUNCH_ERROR and err)
+
+    # --- A program run by the harness that dies by a signal that dumps core
+    #     still reports that signal, with and without stack, and ran with
+    #     the 1-byte core limit (no core-dump helper; docs/TESTING.md,
+    #     *Deliberate crashes and the core-dump helper*).
+    die = script(d, "die-by", 'exec python3 -I -c "import os, resource, signal, sys\n'
+                 's = getattr(signal, sys.argv[1]); signal.signal(s, signal.SIG_DFL)\n'
+                 'signal.pthread_sigmask(signal.SIG_UNBLOCK, [s])\n'
+                 'print(*resource.getrlimit(resource.RLIMIT_CORE)); sys.stdout.flush()\n'
+                 'os.kill(os.getpid(), s)" "$1"\n')
+    for sig_ in ("SIGSEGV", "SIGABRT", "SIGILL"):
+        for stack_ in (False, True):
+            st, out, _ = harness.run([die, sig_], timeout=120, stack=stack_)
+            t(f"a harness-run program killed by {sig_}{' (stack)' if stack_ else ''} reports it,"
+              f" and ran with a 1-byte core limit", st == -getattr(signal, sig_) and out == b"1 1\n")
+    # The limit is set by importing harness: a fresh process, started with
+    # core limit (0, 1) whatever this one's is, has (1, 1) once harness is
+    # imported, before it runs anything.
+    imp = subprocess.run([sys.executable, "-I", "-c",
+                          "import resource, sys\nresource.setrlimit(resource.RLIMIT_CORE, (0, 1))\n"
+                          "sys.path.insert(0, sys.argv[1])\nimport harness\n"
+                          "print(*resource.getrlimit(resource.RLIMIT_CORE))",
+                          os.path.dirname(os.path.abspath(harness.__file__))],
+                         stdout=subprocess.PIPE, timeout=120)
+    t("importing harness sets the process's core limit to 1 byte, soft and hard",
+      imp.returncode == 0 and imp.stdout == b"1 1\n")
 
     # --- The compiler-under-test probe: the two known refusals, and anything else.
     ms = script(d, "m1-cc", f'echo "lean-cc: x.c: {harness.NOT_YET_C}; milestone 1" >&2\nexit 1\n')
@@ -389,7 +422,7 @@ def run(d):
             ("exit 0\n", "in", "exit 0 is in the slice"),
             ('echo "$2:1:1: error: outside the slice [slice.type]" >&2\nexit 1\n', "out",
              "exit 1 with a diagnostic is a rejection"),
-            ("kill -SEGV $$\n", "error", "a death by signal is a checker error"),
+            ("prlimit --pid $$ --core=1:1\nkill -SEGV $$\n", "error", "a death by signal is a checker error"),
             ("exit 1\n", "error", "exit 1 without a diagnostic is a checker error"),
             *driver_cases(),
             ('echo "$2:1:1: error: x" >&2\nexit 2\n', "error", "another exit status is a checker error"),
@@ -1184,7 +1217,11 @@ def run(d):
     # a program that crashes (it compiles other sources than it is given).
     two = wfile("two.c", "int main(void) { return 0; }\n")
     wfile("v-obj.c", "int main(void) { return 7; }\n")
-    wfile("v-del.c", "int main(void) { *(volatile int *)0 = 1; return 0; }\n")
+    # (If prctl fails, v-del exits 0, as the reference does, so the check
+    # below fails rather than passing slowly.)
+    wfile("v-del.c", "#include <sys/prctl.h>\n"
+          "int main(void) { if (prctl(PR_SET_DUMPABLE, 0UL, 0UL, 0UL, 0UL) != 0) return 0;"
+          " *(volatile int *)0 = 1; return 0; }\n")
     pick_o = 'o=; p=; for a in "$@"; do [ "$p" = -o ] && o=$a; p=$a; done\n'
     twocc = script(d, "twocc", pick_o + f'case " $* " in *" -c "*) exec gcc -O0 -c {d}/v-obj.c -o "$o";; '
                    f'*) exec gcc -O0 {d}/v-del.c -o "$o";; esac\n')
@@ -1196,7 +1233,7 @@ def run(d):
     # --- The reference compiler: a rejection is reference-rejects, a crash is a failure.
     saved = harness.REFERENCE
     try:
-        harness.REFERENCE = [script(d, "refcrash", "kill -SEGV $$\n")]
+        harness.REFERENCE = [script(d, "refcrash", "prlimit --pid $$ --core=1:1\nkill -SEGV $$\n")]
         r1 = difftest.classify(wfile("rr.c", "int main(void) { return 0; }\n"), cfgc, os.path.join(d, "w-rc"))
     finally:
         harness.REFERENCE = saved
@@ -1283,7 +1320,7 @@ def run(d):
     # --- The compiler-under-test probe: a refusal is exit 1 with the message.
     for body, want, what in (
             (f'echo "lean-cc: p.c: {harness.NOT_YET_C}" >&2\nexit 1\n', "not-yet", "the milestone-1 refusal is not-yet"),
-            (f'echo "lean-cc: p.c: {harness.NOT_YET_C}" >&2\nkill -SEGV $$\n', "broken",
+            (f'echo "lean-cc: p.c: {harness.NOT_YET_C}" >&2\nprlimit --pid $$ --core=1:1\nkill -SEGV $$\n', "broken",
              "a crash after the milestone-1 message is broken"),
             (f'echo "lean-cc: p.c: {harness.INTAKE_ONLY}" >&2\nexit 1\n', "intake-only", "the milestone-3 refusal is intake-only"),
             (f'echo "lean-cc: p.c: {harness.INTAKE_ONLY}" >&2\nsleep 200\n', "broken",
@@ -1300,7 +1337,7 @@ def run(d):
         t(f"compiler probe: {what}", got == want)
 
     # --- A compiler-under-test crash is kept when gcc rejects the file.
-    crashcc = script(d, "crashcc", "kill -SEGV $$\n")
+    crashcc = script(d, "crashcc", "prlimit --pid $$ --core=1:1\nkill -SEGV $$\n")
     cfgk = difftest.Config([crashcc], frozenset(), "small", 10, [], None, d, runtime="none", deliver=False)
     t("corpus: a crash of the compiler under test on a file gcc rejects is a failure, not reference-rejects",
       difftest.classify(os.path.join(d, "rej.c"), cfgk, os.path.join(d, "w-rejk"))["class"] == "cut-compile-fail")
@@ -1380,7 +1417,7 @@ def run(d):
       harness.is_driver_refusal(1, "Target: x86_64-pc-linux-gnu\n lean-cc -cc1 x\nlean-cc: " + good + ":1:9: "
                                 + pic_msg + "\nlean-cc: 1 of 1 C inputs rejected\n", good) is False)
     chk = script(d, "chk-crash-after-diag", 'case "$2" in */slice-good.c) exit 0;; esac\n'
-                 'echo "$2:1:1: error: outside the slice [slice.type]" >&2\nkill -SEGV $$\n')
+                 'echo "$2:1:1: error: outside the slice [slice.type]" >&2\nprlimit --pid $$ --core=1:1\nkill -SEGV $$\n')
     t("slice probe: a checker that crashes after a slice diagnostic is broken",
       harness.probe_slice([chk], d)[0] == "broken")
     cfgf = difftest.Config(["gcc"], gen_slice.parse_features("+fnptr"), "small", 10, [], None, d)

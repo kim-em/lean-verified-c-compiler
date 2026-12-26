@@ -268,7 +268,7 @@ theorem Bnd.tail {gs : List Cfg.Unit} {opt : List Rules.Rule} {cb : Bool} {FL : 
   { h with code := by rw [h.code]; simp [selRest, selBody_cons, hx],
            term := by rw [h.term]; simp [selEnd, selBody_cons, hx], body := h.body.tail }
 
-theorem legal_of {i : IR.Instr} (h : scaleOkB i = true) (ha : i.isAtomic = false) : Rules.Legal i := by
+theorem legal_of {f : Cfg.Func} {i : IR.Instr} (h : scaleOkB f i = true) (ha : i.isAtomic = false) : Rules.Legal i := by
   cases i <;> simp_all [scaleOkB, Rules.Legal, Rules.ScaleLegal, IR.Instr.isAtomic]
 
 section Item
@@ -294,7 +294,8 @@ theorem itemOK_lift {a : Act} {code : List Mx.Instr} {term : Mx.Term} {stk : Lis
 
 /-- An instruction other than a call, a volatile access (`hv`; a
 volatile access is `item_vol`'s, in `Proof/Select/Vol.lean`), an atomic
-operation (`ha`; `item_atom`'s, in `Proof/Select/Atom.lean`) or a
+operation (`ha`; `item_atom`'s or `item_alock`'s, in
+`Proof/Select/Atom.lean`) or a
 `va_end` (`hve`; it has no code, and `itemOK` steps over it). -/
 theorem item_instr (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) {a : Act} {code : List Mx.Instr} {term : Mx.Term}
     {stk : List Mx.Frame} {m : Mx.FMem} {fa : Cfg.FAct} {i : IR.Instr} {b : List Cfg.Inst} {fterm : Cfg.Term}
