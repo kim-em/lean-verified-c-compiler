@@ -159,6 +159,44 @@ theorem cellValAt_to_hview {m : Mem} {E : List HCell} (hE : ∀ c ∈ E, ptrCell
       rw [hbyte] at hy; cases hy
   simp only [cellValAt, hview_blocks, hb, Option.map_some, readOK_wblk.mpr hok, ↓reduceIte, heq, hints]
 
+theorem hview_next (m : Mem) (E : List HCell) : (hview m E).next = m.next := by
+  unfold hview; rw [writeAll_eq]; obtain ⟨f, hf⟩ := commitAll_eq m E; rw [hf]
+
+theorem cellOK_wblk {E : List HCell} {x : BlockId} {blk : Block} {n al : Nat} :
+    CellOK (wblk E x blk) n al ↔ CellOK blk n al := by
+  simp [CellOK, VerifiedCC.Logic.BlkAligned, wblk, blockVolFree, blockConstFree]
+
+/-- **An offset-0 integer read is the same in the view.** -/
+theorem cellVal_to_hview {m : Mem} {E : List HCell} (hE : ∀ c ∈ E, ptrCellAt m c.sb c.so 8 = some c.q)
+    {x : BlockId} {n : Nat} {s : Bool} {al : Nat} {v : Int}
+    (h : cellVal m x n s al = some v) : cellVal (hview m E) x n s al = some v := by
+  have h' := cellValAt_to_hview hE (cellValAt_of_cellVal h)
+  obtain ⟨blk, -, hb, hok, -⟩ := cellVal_some h
+  unfold cellValAt at h'
+  unfold cellVal
+  rw [hview_blocks, hb] at h' ⊢
+  dsimp only [Option.map] at h' ⊢
+  have hr : ReadOK (wblk E x blk) 0 n al := by
+    by_cases hr : ReadOK (wblk E x blk) 0 n al
+    · exact hr
+    · simp [hr] at h'
+  have hok' : CellOK (wblk E x blk) n al := cellOK_wblk.mpr hok
+  simp only [hr, hok', ↓reduceIte] at h' ⊢
+  exact h'
+
+/-- **A variable's integer read is the same in the view.** -/
+theorem readVal_to_hview {m : Mem} {E : List HCell} (hE : ∀ c ∈ E, ptrCellAt m c.sb c.so 8 = some c.q)
+    {X : Ctx} {r : VarRef} {t : QualType} {v : Int} (h : readVal X m r t = some v) :
+    readVal X (hview m E) r t = some v := by
+  unfold readVal at h ⊢
+  split at h
+  · rename_i hc
+    simp only [hc, ↓reduceIte]
+    split at h
+    · exact cellVal_to_hview hE h
+    · exact absurd h (by simp)
+  · exact absurd h (by simp)
+
 /-- **A cell reads its literal in the view.** -/
 theorem ptrCellAt_hview_lit {m : Mem} {E : List HCell} (hD : HDisj E) {c : HCell} (hc : c ∈ E) {al : Nat}
     (h : ptrCellAt m c.sb c.so al = some c.q) : ptrCellAt (hview m E) c.sb c.so al = some c.lit := by

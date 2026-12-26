@@ -36,7 +36,9 @@ import TrackerTheorems.VCG.Frame
 import TrackerTheorems.VCG.FrameObs
 import TrackerTheorems.VCG.PtrEq
 import TrackerTheorems.VCG.VolRead
+import TrackerTheorems.VCG.HeapStep
 import TrackerTheorems.VCG.HeapIte
+import TrackerTheorems.VCG.Examples.HeapAmb
 import TrackerTheorems.VCG.HeapAssign
 import TrackerTheorems.VCG.IncCmpV
 import TrackerTheorems.VCG.IncIdx

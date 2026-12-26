@@ -212,7 +212,7 @@ set_option maxHeartbeats 4000000 in
     (hx : x < 2 ^ 64) (hT : X.L.target = .x86_64_linux) (hu : X.L.units[X.act.unit]? = some P)
     (hres : X.L.resolve X.act.unit "leftbit" = some b) (hA : IntsAt m b 0 4 true 256 (fun j => (lbN j : Int)))
     (hg : P.globals.toList.find? (·.symbol == "leftbit") = some g) (hgt : g.type = tLB)
-    (hal : ∀ blk, m.blocks b = some blk → 4 ∣ blk.align) :
+    (hal : ∀ blk, m.blocks b = some blk → BlkAligned blk 4) :
     CS X m (fbN x : Int) (.src (fbnzE (.mk (.int .ulong) {} an) n0 n1 n2 n3 n4 n5 n6 n7 n8 n9 n10 n11 n12 n13
     n14 q0 q1 q2 q3 q4 q5 q6 q7 q8 q9 q10 q11 q12 q13 q14 l0 l1 l2 l3 l4 l5 l6 l7 l8 l9 l10 l11 l12 l13 l14 l15
     l16 l17 l18 l19 l20 l21 l22 l23 l24 l25 l26 l27 l28 l29 l30 l31 l32 l33 l34 l35 l36 l37 l38 l39 l40 l41 l42
