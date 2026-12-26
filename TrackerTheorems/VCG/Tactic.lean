@@ -20,8 +20,9 @@ import TrackerTheorems.VCG.Body
   Otherwise it prefers a lemma whose side conditions `c_side` discharges;
   failing that, the first that applies, the side conditions left as goals.
   A goal under hypotheses (`x ≠ 0 → CS ..`) is introduced first; a goal
-  whose `v` is given and that no lemma closes is tried again as `e = ?r`,
-  then `?r = v` (a goal `CS X m v r` as `CS X m ?z r`, then `?z = v`).
+  whose `v` is given and that no lemma closes at instance transparency
+  is tried again as `e = ?r`, taking the first lemma whose `?r` is shown
+  equal to `v` (a goal `CS X m v r` as `CS X m ?z r`, then `?z = v`).
 * `c_first | t₁ | t₂ ..` tries each alternative on the main goal alone,
   taking the first that closes it; the other goals are kept.
 * `c_vcg` runs a statement goal `Exec L E log Q (.stmt s k A stk M)` over
@@ -74,10 +75,10 @@ by design.
   bound a product of two variables or a quotient by a variable, use a
   fact behind `→` or a mixed `∨`/`↔`, or collect bounds (`%`, `/`,
   `c_bound`) from hypotheses rather than the goal.
-* `c_side` takes the first hypothesis that matches a premise (`SameFn`
-  for an activation, a block's alignment, `IntsAt` for a block): a
-  context with several candidates for one premise,
-  or a chain of `SameFn` facts, is not covered.
+* `c_side` tries each `SameFn` hypothesis, each block-alignment
+  hypothesis and each `IntsAt` fact in turn (`c_each_hyp`), but uses
+  one of each for a premise: a chain of `SameFn` facts (`A₀` to `A₁`
+  to `A`) is not covered.
 * The frame is one: when a statement introduces a new memory, `c_vcg`,
   `c_enter` and `c_step` clear the older `Fr` facts (those nothing else
   depends on) and keep the newest, and `c_side`'s frame rules (`IntsAt.ofFr`,
@@ -445,9 +446,10 @@ macro_rules
       -- A global array's decay, its alignment closed (`decay_intArr`), and
       -- the block-alignment premise over it.
       | (apply decay_intArr <;> first | (c_tgt; rfl) | rfl)
-      | (intro blk hb; refine Nat.dvd_trans ?_ (‹∀ blk, _ = some blk → _ ∣ _› blk hb); first | decide | assumption)
-      | (refine IntsAt.blockOfFr ‹Fr _ _ _ _ _› ‹IntsAt _ _ _ _ _ _ _›
-          (fun blk hb => Nat.dvd_trans ?_ (‹∀ blk, _ = some blk → _ ∣ _› blk hb)); first | decide | assumption)
+      | (c_each_hyp (∀ blk, _ = some blk → _ ∣ _) => intro blk hb; refine Nat.dvd_trans ?_ (‹∀ blk, _ = some blk → _ ∣ _› blk hb); first | decide | assumption)
+      | (c_each_hyp (IntsAt _ _ _ _ _ _ _) => c_each_hyp (∀ blk, _ = some blk → _ ∣ _) =>
+          refine IntsAt.blockOfFr ‹Fr _ _ _ _ _› ‹IntsAt _ _ _ _ _ _ _›
+            (fun blk hb => Nat.dvd_trans ?_ (‹∀ blk, _ = some blk → _ ∣ _› blk hb)); first | decide | assumption)
       | rfl
       | with_reducible assumption
       | decide
@@ -458,15 +460,18 @@ macro_rules
       | (refine ⟨?_, ?_⟩ <;> first | rfl | (c_tgt; rfl))
       | (c_tgt; (try simp only [c_norm]); c_done)
       | (simp only [volFree, namedObj, ptrObj, pendAcc, subscriptObj]; c_done)
-      | ((try simp only [bindFrom_localVar]); rw [‹SameFn _ _›.localVar] <;> first | rfl | with_reducible assumption)
-      | (rw [‹SameFn _ _›.declVol] <;> first | rfl | with_reducible assumption)
-      | (rw [(‹SameFn _ _›.bindFrom _ _).declVol] <;> first | rfl | with_reducible assumption)
-      | (simp only [VerifiedCC.Logic.declVol]; (try simp only [bindFrom_localVar]); rw [‹SameFn _ _›.localVar] <;> first | rfl | with_reducible assumption)
-      | ((try simp only [bindFrom_unit, ‹SameFn _ _›.unit]); c_tgt; first | rfl | decide)
       | (simp only [bindFrom_unit, bindFrom_fn, bindFrom_body]; with_reducible assumption)
       | (simp only [bindFrom_unit, VerifiedCC.C.Act.start]; with_reducible assumption)
-      | (simp only [bindFrom_unit, ‹SameFn _ _›.unit]; with_reducible assumption)
-      | (simp only [‹SameFn _ _›.unit, bindFrom_unit, VerifiedCC.C.Act.start]; with_reducible assumption)
+      -- Facts of an activation `SameFn` relates to the goal's, each
+      -- `SameFn` hypothesis tried.
+      | (c_each_hyp (SameFn _ _) => first
+          | ((try simp only [bindFrom_localVar]); rw [‹SameFn _ _›.localVar] <;> first | rfl | with_reducible assumption)
+          | (rw [‹SameFn _ _›.declVol] <;> first | rfl | with_reducible assumption)
+          | (rw [(‹SameFn _ _›.bindFrom _ _).declVol] <;> first | rfl | with_reducible assumption)
+          | (simp only [VerifiedCC.Logic.declVol]; (try simp only [bindFrom_localVar]); rw [‹SameFn _ _›.localVar] <;> first | rfl | with_reducible assumption)
+          | ((try simp only [bindFrom_unit, ‹SameFn _ _›.unit]); c_tgt; first | rfl | decide)
+          | (simp only [bindFrom_unit, ‹SameFn _ _›.unit]; with_reducible assumption)
+          | (simp only [‹SameFn _ _›.unit, bindFrom_unit, VerifiedCC.C.Act.start]; with_reducible assumption))
       | c_spine
       | (exact IntParam.x86' rfl rfl rfl rfl)
       | (exact PtrParam.x86 rfl rfl (by intro _ _ _ h; cases h) rfl)
@@ -586,6 +591,18 @@ def side (g : MVarId) : TacticM (List MVarId) := do
 /-- The lemma names, in order. -/
 def valLemmas : CoreM (Array Name) := return (← labelled `c_expr) ++ (← labelled `c_val) ++ (← labelled `c_val_low)
 
+/-- The check of a computed value `v` against the given `v'` (`c_val`'s
+retry): a proof of `v = v'` stored in `out`, or `false`. -/
+def valCheck (v v' : Expr) (out : IO.Ref (Option Expr)) : TacticM Bool := do
+  let s ← saveState
+  tryCatchRuntimeEx (do
+      let g₂ ← mkFreshExprMVar (← mkEq (← instantiateMVars v) v')
+      let gs ← Tactic.run g₂.mvarId! (withoutRecover <| evalTactic (← `(tactic| first | rfl | decide | (simp; c_done) | c_side | ((try c_tgt); simp [c_norm, convInt, wrapS, wrapU, cmpNum]; c_done) | ((try c_tgt); simp [c_norm, convInt, wrapS, wrapU, cmpNum] at ⊢; c_side) | ((try c_tgt); simp only [c_norm, convInt, wrapS, wrapU, cmpNum, Bool.false_eq_true, ↓reduceIte, reduceCtorEq]; c_side))))
+      unless gs.isEmpty do throwError "c_val: the value differs"
+      out.set (some g₂)
+      pure true)
+    fun _ => do s.restore; pure false
+
 mutual
 /-- `c_val` on `g`: the side conditions left. A goal `e = v` with `v`
 given that no lemma closes (a lemma's result form, such as
@@ -626,12 +643,10 @@ partial def cval (g : MVarId) : TacticM (List MVarId) := g.withContext do
         let args := ty.getAppArgs
         let z ← mkFreshExprMVar (mkConst ``Int)
         let g₁ ← mkFreshExprMVar (mkAppN ty.getAppFn (args.set! 2 z))
-        let left ← cvalCore g₁.mvarId!
+        let g₂ref ← IO.mkRef (none : Option Expr)
+        let left ← cvalCore g₁.mvarId! (accept := some (valCheck z args[2]! g₂ref))
         unless left.isEmpty do throwError "c_val: goals left"
-        let z ← instantiateMVars z
-        let g₂ ← mkFreshExprMVar (← mkEq z args[2]!)
-        let gs ← Tactic.run g₂.mvarId! (withoutRecover <| evalTactic (← `(tactic| first | rfl | decide | (simp; c_done) | c_side | ((try c_tgt); simp [c_norm, convInt, wrapS, wrapU, cmpNum]; c_done) | ((try c_tgt); simp [c_norm, convInt, wrapS, wrapU, cmpNum] at ⊢; c_side))))
-        unless gs.isEmpty do throwError "c_val: the value differs"
+        let some g₂ ← g₂ref.get | throwError "c_val: the value differs"
         let motive ← withLocalDeclD `z (mkConst ``Int) fun w => mkLambdaFVars #[w] (mkAppN ty.getAppFn (args.set! 2 w))
         g.assign (← mkEqMP (← mkCongrArg motive g₂) g₁)
         pure true)
@@ -642,24 +657,29 @@ partial def cval (g : MVarId) : TacticM (List MVarId) := g.withContext do
     | some left => return left
     | none => throwError "c_val: no lemma gives the value in{indentExpr ty}"
   unless given do return ← cvalCore g
+  -- The lemmas at instance transparency, then the retry, then all of
+  -- them for the goals left: matching a given value at default
+  -- transparency can unfold it at length.
   let s₀ ← saveState
-  let r ← try some <$> cvalCore g catch _ => pure none
-  if r == some [] then return []
-  let s₁ ← saveState
+  let r₀ ← try some <$> cvalCore g (onlyFirst := true) catch _ => pure none
+  if r₀ == some [] then return []
   s₀.restore
   let ok ← tryCatchRuntimeEx (do
       let lhs := ty.appFn!.appArg!
       let v ← mkFreshExprMVar (← inferType lhs)
       let g₁ ← mkFreshExprMVar (← mkEq lhs v)
-      let left ← cvalCore g₁.mvarId!
+      let g₂ref ← IO.mkRef (none : Option Expr)
+      let left ← cvalCore g₁.mvarId! (accept := some (valCheck v ty.appArg! g₂ref))
       unless left.isEmpty do throwError "c_val: goals left"
-      let g₂ ← mkFreshExprMVar (← mkEq (← instantiateMVars v) ty.appArg!)
-      let gs ← Tactic.run g₂.mvarId! (withoutRecover <| evalTactic (← `(tactic| first | rfl | decide | (simp; c_done) | c_side | ((try c_tgt); simp [c_norm, convInt, wrapS, wrapU, cmpNum]; c_done) | ((try c_tgt); simp [c_norm, convInt, wrapS, wrapU, cmpNum] at ⊢; c_side))))
-      unless gs.isEmpty do throwError "c_val: the value differs"
+      let some g₂ ← g₂ref.get | throwError "c_val: the value differs"
       g.assign (← mkEqTrans g₁ g₂)
       pure true)
     fun _ => pure false
   if ok then return []
+  s₀.restore
+  let r ← try some <$> cvalCore g catch _ => pure none
+  if r == some [] then return []
+  let s₁ ← saveState
   -- A final definitional simplification of a given arithmetic or unary
   -- result (a bitwise one in closed form, `x & 0`, say).
   if lhsHead == some ``VerifiedCC.C.intArith || lhsHead == some ``VerifiedCC.C.intUnary then
@@ -675,12 +695,17 @@ partial def cval (g : MVarId) : TacticM (List MVarId) := g.withContext do
   | none => throwError "c_val: no lemma gives the value in{indentExpr ty}"
 
 /-- `cval`'s matching (`cval`). -/
-partial def cvalCore (g : MVarId) : TacticM (List MVarId) := g.withContext do
+partial def cvalCore (g : MVarId) (accept : Option (TacticM Bool) := none) (onlyFirst := false) :
+    TacticM (List MVarId) := g.withContext do
   let ty := (← instantiateMVars (← g.getType)).cleanupAnnotations
+  -- Whether a complete match is taken: with `accept` (the retry's check
+  -- of the computed value), a match it rejects gives way to the next.
+  let ok : TacticM Bool := match accept with | some c => c | none => pure true
   -- A hypothesis that gives the value.
   let s₀ ← saveState
   try
-    if ← withReducible g.assumptionCore then return []
+    if ← withReducible g.assumptionCore then
+      if ← ok then return [] else s₀.restore
   catch _ => s₀.restore
   let mut fallback : Option (Tactic.SavedState × List MVarId) := none
   -- Each lemma's conclusion matched first at instance transparency (a
@@ -700,7 +725,7 @@ partial def cvalCore (g : MVarId) : TacticM (List MVarId) := g.withContext do
     ``VerifiedCC.Logic.wrapInt].any (lhsHead == some ·)
   let exprRules := (← labelled `c_expr).toList
   let lemmas := (← valLemmas).toList
-  let second := if exprGoal then [] else lemmas.map (false, ·)
+  let second := if exprGoal || onlyFirst then [] else lemmas.map (false, ·)
   for (red, nm) in lemmas.map (true, ·) ++ second do
     if fallback.isSome && !red && !arithGoal then break
     let s ← saveState
@@ -715,7 +740,7 @@ partial def cvalCore (g : MVarId) : TacticM (List MVarId) := g.withContext do
         g.withContext do trace[c_vcg] "c_val {nm} ({red}): {ex.toMessageData}"
         pure none
     match r with
-    | some [] => return []
+    | some [] => if ← ok then return [] else s.restore
     | some left =>
       -- An expression rule's match is taken, its side goals left: the
       -- other lemmas would take the expression apart.

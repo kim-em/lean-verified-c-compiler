@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import TrackerTheorems.VCG.Arrays
 import TrackerTheorems.VCG.CondEval
 import TrackerTheorems.VCG.IncCmpV
+import TrackerTheorems.VCG.Attr
 
 /-!
 # Statements over the symbolic frame
@@ -274,11 +275,12 @@ macro "c_ret " hk:term : tactic => `(tactic| (
   · first
     | assumption
     | (simp only [bindFrom_fn, VerifiedCC.C.Act.start]; done)
-    | (simp only [bindFrom_fn, ‹SameFn _ _›.fn]; done)
-    | (rw [‹SameFn _ _›.fn]; simp only [bindFrom_fn, VerifiedCC.C.Act.start]; done)
-    | (simp only [bindFrom_fn]; rw [‹SameFn _ _›.fn]; simp only [VerifiedCC.C.Act.start]; done)
-    | (simp only [bindFrom_fn]; rw [‹SameFn _ _›.fn]; done)
-    | ((try simp only [bindFrom_fn]); rw [‹SameFn _ _›.fn] <;>
-        first | assumption | (simp only [VerifiedCC.C.Act.start] at *; assumption))))
+    | (c_each_hyp (SameFn _ _) => first
+        | (simp only [bindFrom_fn, ‹SameFn _ _›.fn]; done)
+        | (rw [‹SameFn _ _›.fn]; simp only [bindFrom_fn, VerifiedCC.C.Act.start]; done)
+        | (simp only [bindFrom_fn]; rw [‹SameFn _ _›.fn]; simp only [VerifiedCC.C.Act.start]; done)
+        | (simp only [bindFrom_fn]; rw [‹SameFn _ _›.fn]; done)
+        | ((try simp only [bindFrom_fn]); rw [‹SameFn _ _›.fn] <;>
+            first | assumption | (simp only [VerifiedCC.C.Act.start] at *; assumption)))))
 
 end VerifiedCC.Logic.VCG

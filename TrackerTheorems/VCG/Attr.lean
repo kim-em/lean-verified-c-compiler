@@ -65,3 +65,45 @@ register_label_attr c_bound
 
 /-- The simp set that normalises values and target facts. -/
 register_simp_attr c_norm
+
+namespace VerifiedCC.Logic.VCG
+open Lean Meta Elab Tactic
+
+/-- `c_each_hyp (T) => tac`: `tac` with each hypothesis of a type
+matching `T` in turn, the newest first, copied to be the newest (so that
+`‹T›` in `tac` names it), until `tac` succeeds. -/
+syntax (name := cEachHyp) "c_each_hyp " "(" term ")" " => " tacticSeq : tactic
+
+@[tactic cEachHyp] def evalCEachHyp : Tactic := fun stx => withMainContext do
+  let pat := stx[2]
+  let tac := stx[5]
+  let mut cands := #[]
+  let s₀ ← saveState
+  let p ← try some <$> Tactic.elabTerm pat none (mayPostpone := true) catch _ => pure none
+  if let some p := p then
+    let p ← instantiateMVars p
+    -- Only hypotheses of the pattern's head (or, for a `∀`, any `∀`) are
+    -- unified with it.
+    let hd := p.getAppFn.constName?
+    for d in ← getLCtx do
+      if d.isImplementationDetail then continue
+      let t ← instantiateMVars d.type
+      if hd.isSome && t.getAppFn.constName? != hd then continue
+      if hd.isNone && p.isForall != t.isForall then continue
+      let s ← saveState
+      let fits ← try isDefEq p t catch _ => pure false
+      s.restore
+      if fits then cands := cands.push d.fvarId
+  s₀.restore
+  for h in cands.reverse do
+    let s ← saveState
+    try
+      let g ← getMainGoal
+      let (_, g') ← (← g.assert `_hsel (← h.getType) (mkFVar h)).intro1P
+      replaceMainGoal [g']
+      withMainContext (withoutRecover (evalTactic tac))
+      return
+    catch _ => s.restore
+  throwError "c_each_hyp: no hypothesis applies"
+
+end VerifiedCC.Logic.VCG
