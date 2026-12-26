@@ -532,6 +532,24 @@ value; before, an assignment has no temporaries yet (`MemEAt`). The activations 
       LowKAt fl X k L B → cfg S K = (code ++ post ++ .endFull :: L, B) → MemEq m m' → meas S K ≤ i →
       StkRAt EM ps us fl stk stk' → DstChain a'.fn stk' →
       MSAt fl i (.stmt S K a' stk' m') (.expr (W.plug e) c (k.addBases bs) a stk m)
+  /-- **The destination of `x = f(args);`** (`LowSAt.assignMem`; Quake Q5
+PR C2-low-1b-iii-B-2) while C evaluates it, before the call: the left
+operand `kl` against the rest of its lowered code `cl` for its address
+`aa` (`MLAt`), of no effect, then the call's lowering (`MemMRAt.src`,
+whose result temporary is `p`), the `copy` from the result object, then
+`endFull` and the lowered continuation. C's assignment operands are
+unsequenced, and the simulation takes the order that evaluates the left
+one first, as the lowering does (`MemCtx`). -/
+  | memLv {i lv r ty kl k a stk m S K a' stk' m' P X n cl aa n₁ code p kk sz L B} : ActRAt fl ps us P a a' →
+      X.E = (funcCtx Target.x86_64_linux P a.body).E → X.vars = funcVars a.body →
+      MLAt X.E (a'.ctx us) a'.temps m fl kl n cl aa n₁ → CallFree cl → NoEffR kl →
+      MemMRAt X.E (a'.ctx us) a'.temps m fl (.src r) n₁ code (p + 1) →
+      lv.ty.ty = .composite kk → lv.ty.quals.volatile = false → AggCopy X.E kk sz →
+      LowKAt fl X k L B →
+      cfg S K = (cl ++ code ++ .instr (.copy aa (.temp ⟨p⟩) sz (Compile.aggPad X.E.T X.E.P.composites X.E.P.enums kk sz)) ::
+        .endFull :: L, B) →
+      MemEq m m' → meas S K ≤ i → StkRAt EM ps us fl stk stk' → DstChain a'.fn stk' →
+      MSAt fl i (.stmt S K a' stk' m') (.expr (.op (.assign lv r) ty [kl, .src r]) .discard k a stk m)
   | halted {i} : MSAt fl i .halted .halted
   | trapped {i} : MSAt fl i .trapped .trapped
   /-- A refusal of the target matches every C state: the target has

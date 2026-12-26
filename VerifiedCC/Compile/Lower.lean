@@ -1643,9 +1643,8 @@ def need (b : Bool) (msg : String) : LM Unit := if b then pure () else fail msg
 
 /-- The two expression statements with a call whose result is returned in
 memory (`C.retInMem`; Quake Q5 PR C2-low): the call, its result
-discarded, and a structure assignment from it. The lowering takes the
-first, with a direct callee (`memCall`), and refuses the second for now
-(`memStmt`; Quake Q5 PR C2-low-1b-iii). -/
+discarded, and a structure assignment from it. The lowering takes both,
+with a direct callee (`memCall`, `memStmt`). -/
 inductive MemStmt where
   | call (fn : Ast.Expr) (args : Array Ast.Expr) (fty : FunType)
   | assign (lv : Ast.Expr) (k : CompositeId) (fn : Ast.Expr) (args : Array Ast.Expr) (fty : FunType)
@@ -1696,17 +1695,27 @@ def memCall (X : ECtx) (fn : Ast.Expr) (args : Array Ast.Expr) (fty : FunType) (
   emit (.callMem p callee sig n al vs)
   pure p
 
-/-- A `MemStmt`: `f(args);` is the call, then `Lc.Stmt.endFull`, which
-frees the result object at the end of the full expression (C's
-`Step.tmpsEnd`). `x = f(args);` is refused for now (Quake Q5 PR
-C2-low-1b-iii; 1b-iii-B lowers it: the destination's address, the call,
-then a `copy` of the result object's bytes, zero at the structure's
-padding bytes, then `endFull`). -/
+/-- A `MemStmt`: `f(args);` is the call; `x = f(args);` is the
+destination's address, the call, then a `copy` of the result object's
+bytes, zero at the structure's padding bytes (`aggPad`), as from an
+lvalue (`rvalueNode`'s structure assignment), the destination of no
+effect and not volatile. The destination is evaluated before the call:
+C leaves the order of an assignment's operands unsequenced, and this is
+one of its orders. Each ends with `Lc.Stmt.endFull`, which frees the
+result object at the end of the full expression (C's `Step.tmpsEnd`). -/
 def memStmt (X : ECtx) (fl : Bool) : MemStmt → LM Unit
   | .call fn args fty => do
     let _ ← memCall X fn args fty fl
     emit .endFull
-  | .assign .. => fail "a structure or union assignment from a call returned in memory"
+  | .assign lv k fn args fty => do
+    need (!lv.ty.quals.volatile) "a volatile structure or union assignment"
+    need (noEffect lv) "a structure or union assignment to a destination that has an effect"
+    need (Frontend.Slice.copyOk X.P.composites X.P.enums k) "a structure or union assignment of a type the slice does not copy"
+    let some n := C.objSize X.T X.P.composites X.P.enums lv.ty.ty | fail "a structure or union assignment of unknown size"
+    let a ← lvalue X lv fl
+    let p ← memCall X fn args fty fl
+    emitI (.copy a (.temp p) n (aggPad X.T X.P.composites X.P.enums k n))
+    emit .endFull
 
 /-- The step of a `for` (its value discarded). A call returned in memory
 is refused there (`rvalue` finds no signature for its result), unlike in

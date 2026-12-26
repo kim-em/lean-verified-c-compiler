@@ -121,6 +121,7 @@ theorem exprMatch_call_of {am : Bool} {vo : Bool} (hC : CallSearchAt fl am) {ps 
   cases hms with
   | memExpr _ _ _ _ hm hW _ _ _ hcode =>
     exact (hm.not_call (hW.not_call _) (by rw [← List.append_assoc]; exact (congrArg Prod.fst hcode).symm)).elim
+  | memLv _ _ _ _ hcf _ hm _ _ _ _ hcode => exact (memLv_not_call hcf hm hcode).elim
   | expr hA hX hV hc hi hstk hd =>
     rcases hc with ⟨hf, hmem⟩ | hmid | hiv
     · rcases hf with ⟨n, code₀, r, n', tail, hm, hc₀, hf⟩ | ⟨v, fp, t, rfl, -, hdec⟩ |

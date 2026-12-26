@@ -26,11 +26,14 @@ contract violation (`MatchedAt fl`, at the flag `fl` of the lowering).
   `envBad`;
 * `envBad_step`: every contract violation of the environment in `Lc` is
   one in C (`envViolation_lc`);
-* `extRet_step`: the innermost external call returns; C reads the ABI
-  value at the call's C result type as `Lc` reads it at the lowered one
-  (`ofAbiRetAt_lc`), and fills the suspended expression's hole with it.
-  How the suspended expression then matches is the expression match's
-  (`ResumesExt`, a hypothesis on `EMatch`);
+* `extRet_step`: the innermost external call returns. On the ordinary
+  path (`FrameRAt.pending`), C reads the ABI value at the call's C result
+  type as `Lc` reads it at the lowered one (`ofAbiRetAt_lc`), and fills
+  the suspended expression's hole with it; how the suspended expression
+  then matches is the expression match's (`ResumesExt`, a hypothesis on
+  `EMatch`). For a call returned in memory (`FrameRAt.pendingMem`,
+  `extRetMem_step`), C reads the result object's bytes, while `Lc` reads
+  INTEGER64 bits and discards them;
 * `callIn_step`, `callInUB_step`: the environment calls a function by
   its address; the function block is the C definition's, whose lowering
   `Lc` runs (`funDefIn_of_funcInAt`); C reads the arguments as `Lc` does,
@@ -1086,7 +1089,7 @@ theorem extRetMem_step {am : Bool} (hU : Progress.UnitsAt ⟨fl, vo, false, am, 
   obtain ⟨m₃, w, hx⟩ := hx
   have hst := C.Step.extRet (L := srcL ps) (E := E) (log := log) (c := .tmps bs .discard) (k := k₀.addBases bs) (a := a)
     (stk := stk₀) (fp := fp) ha hops' hx (W.plugRet _ _) (fun h => hbr ((retBreach_withExt _ _ _).1 h))
-  -- Both reads leave the memory as it was; C's reads the result object's bytes.
+  -- Both reads preserve the memory after the environment operations; C's reads the result object's bytes.
   have hm₃ : m₃ = m₁.withExt m.extCalls ∧ ∃ blk, (m₁.withExt m.extCalls).blocks b₀ = some blk ∧
       ∀ bs', w = .agg bs' → (C.objSize (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) rt.ty =
         some bs'.length) ∧ bs' = C.Mem.getBytes blk 0 bs'.length := by
@@ -1137,10 +1140,12 @@ theorem extRetMem_step {am : Bool} (hU : Progress.UnitsAt ⟨fl, vo, false, am, 
   · exact InvAt.step hU hV hst hinv (fun m₄ h₄ => by
       cases h₄; have h₅ := objPos_envOps hops' (wait_objPos hinv); exact h₅)
 
-/-- **The innermost external call returns.** C reads the result at the
-call's C type as `Lc` reads it at the lowered one, and fills the
-suspended expression's hole; the expression match resumes
-(`ResumesExt`). Where the call's contract, at the calling unit's edition,
+/-- **The innermost external call returns.** On the ordinary path
+(`FrameRAt.pending`), C reads the result at the call's C type as `Lc`
+reads it at the lowered one, and fills the suspended expression's hole;
+the expression match resumes (`ResumesExt`). For a call returned in
+memory (`FrameRAt.pendingMem`), C reads the result object's bytes while
+`Lc` reads INTEGER64 bits and discards them (`extRetMem_step`). Where the call's contract, at the calling unit's edition,
 does not allow the response (`C.ContractOK`, which `Lc` does not check),
 C's environment breaks its contract instead (`C.Step.envBad`). -/
 theorem extRet_step {am : Bool} (hU : Progress.UnitsAt ⟨fl, vo, false, am, mem⟩ (srcL ps)) (hV : ObjsVolOK ps) (hres : ResumesExt EM)

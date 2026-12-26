@@ -3,7 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.ExprStepOf
-import VerifiedCC.Proof.Lower.MemCall
+import VerifiedCC.Proof.Lower.MemLv
 
 /-!
 # The expression-step theorem
@@ -46,6 +46,8 @@ theorem exprMatch_step_of {vo : Bool} (hP : StepPartsAt fl) (hMid : MidStepAt fl
   cases hms with
   | memExpr hA htm hX hV hm hW hmea hc hk hcode hme hi hstk hdc =>
     exact .inl (memExpr_step hS hA htm hX hV hm hW hmea hc hk hcode hme hi hstk hdc hinv hns hlr.1 hst)
+  | memLv hA hX hV hml hcf hne hm hkk hvol hcp hk hcode hme hi hstk hdc =>
+    exact .inl (memLv_step hS hA hX hV hml hcf hne hm hkk hvol hcp hk hcode hme hi hstk hdc hinv hns hlr.1 hst)
   | expr hA hX hV hcur hi hstk hdc hrn =>
     rcases hcur with ⟨hfm, hmem⟩ | hmid | hiv
     · have hx : ExprAtAt fl ps us i S K a' stk' m' a stk m _ _ _ := ⟨hA, hX, hV, hi, hstk, hdc, hmem, hlr.1, hrn⟩

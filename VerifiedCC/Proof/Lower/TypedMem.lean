@@ -9,7 +9,7 @@ import VerifiedCCSpec.Frontend.Typed
 
 `Typed.checkAt` at `mem := true` types every program it types at
 `mem := false`: the flag only adds the memory statements (`Typed.memStmt`)
-at expression-statement position.
+at expression-statement position, as an alternative when `vla := false`.
 
 Owner: Quake Q5 PR C2-low-1b-iii-B.
 -/

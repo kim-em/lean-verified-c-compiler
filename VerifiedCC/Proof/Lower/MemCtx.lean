@@ -13,7 +13,7 @@ position (`Typed.memStmt`, `Lower.memStmt`; Quake Q5 PR C2-low-1b-iii-B):
 `x = f(args);`, where it is the right operand of a structure assignment
 whose left designator C has evaluated, to `q` (`MemCtx.assignR`).
 
-C's assignment operands are unsequenced (C11 6.5.16p3). The lowering
+C's assignment operands are unsequenced (C17 6.5.16p3). The lowering
 evaluates the destination's address first, then makes the call, and the
 simulation is backward, so it takes the C order that evaluates the left
 operand first (a valid order). The call is then made in the context

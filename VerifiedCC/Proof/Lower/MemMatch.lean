@@ -87,4 +87,19 @@ theorem MemMRAt.not_call {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {
     simp only [List.cons_append, List.cons.injEq] at he
     have := h.callFree.head; rw [he.1] at this; cases this
 
+/-- **A state of the destination of `x = f(args);` is at no
+`Instr.call`** (`MSAt.memLv`): the destination's code, then the call's,
+then its `copy`, begins with none. -/
+theorem memLv_not_call {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {fl : Bool} {r : Ast.Expr} {cl n₁ code n'}
+    {K : Lc.Cont} {aa src sz pad L B dst f sig args} (hcf : CallFree cl) (hm : MemMRAt X G ρ m fl (.src r) n₁ code n')
+    (hcode : cfg (.instr (.call dst f sig args)) K = (cl ++ code ++ .instr (.copy aa src sz pad) :: L, B)) : False := by
+  have he : cl ++ (code ++ .instr (.copy aa src sz pad) :: L) = .instr (.call dst f sig args) :: (kflat K).1 := by
+    have := (congrArg Prod.fst hcode).symm
+    simpa [cfg, flatS] using this
+  cases cl with
+  | cons s cl =>
+    simp only [List.cons_append, List.cons.injEq] at he
+    have := hcf.head; rw [he.1] at this; cases this
+  | nil => exact hm.not_call (L := .instr (.copy aa src sz pad) :: L) (fun _ h => by cases h) (by simpa using he)
+
 end VerifiedCC.Proof.Lower

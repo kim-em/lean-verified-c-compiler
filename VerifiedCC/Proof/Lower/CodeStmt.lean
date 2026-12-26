@@ -192,6 +192,14 @@ inductive LowSAt (fl : Bool) : SCtx → Ast.Stmt → Nat → St → Nat → Prop
   PR C2-low): the call, then `endFull`. -/
   | callMem {X e fn args fty n code p n₁} : memStmt? X.E e = some (.call fn args fty) →
       MemCallAt X.E fl fn args fty n code p n₁ → LowSAt fl X (.expr e) n (seqList (code ++ [.endFull])) n₁
+  /-- `x = f(args);` with a result returned in memory (`memStmt`): the
+  destination's address, the call, the `copy` from its result object,
+  then `endFull`. -/
+  | assignMem {X e lv k fn args fty n cl a n₁ code p n₂ sz} : memStmt? X.E e = some (.assign lv k fn args fty) →
+      lv.ty.quals.volatile = false → noEffect lv = true → AggCopy X.E k sz → LowLAt X.E fl lv n cl a n₁ →
+      MemCallAt X.E fl fn args fty n₁ code p n₂ →
+      LowSAt fl X (.expr e) n
+        (seqList (cl ++ code ++ [.instr (.copy a (.temp p) sz (aggPad X.E.T X.E.P.composites X.E.P.enums k sz)), .endFull])) n₂
   /-- A statement expression at statement position
   (`Frontend.Stmt.voidStmtExpr?`): its statements, in sequence. -/
   | stmtExpr {X e body n sts n₁} : Frontend.Stmt.voidStmtExpr? (.expr e) = some body →
@@ -325,6 +333,21 @@ theorem memStmt?_assign {X : ECtx} {e lv k fn args fty} (h : memStmt? X e = some
     · cases h
   · cases h
 
+/-- The expression of a `MemStmt.assign`: a structure assignment from a
+call returned in memory. -/
+theorem memStmt?_assignE {X : ECtx} {e lv k fn args fty} (h : memStmt? X e = some (.assign lv k fn args fty)) :
+    ∃ gen rty rc rl ty c l, e = .mk (.assign lv (.mk (.call fn args fty gen) rty rc rl)) ty c l ∧
+      C.retInMem X.T X.P.composites X.P.enums fty.ret.ty = true := by
+  unfold memStmt? at h
+  split at h
+  · split at h <;> cases h
+  · split at h
+    · split at h
+      · rename_i hr; cases h; exact ⟨_, _, _, _, _, _, _, rfl, hr⟩
+      · cases h
+    · cases h
+  · cases h
+
 theorem run_need {b : Bool} {msg s u s'} (h : (need b msg).run s = .ok (u, s')) : b = true ∧ s' = s := by
   unfold need at h
   split at h
@@ -399,7 +422,26 @@ theorem run_exprStmt {X : SCtx} {e s st s'} (h : (exprStmt X e fl).run s = .ok (
       exact .callMem hms hl
     | assign lv k fn args fty =>
       simp only [memStmt] at h₂
-      exact (run_fail h₂).elim
+      obtain ⟨u, s₃, h₃, k₃⟩ := run_bind h₂
+      obtain ⟨hvol, rfl⟩ := run_need h₃
+      obtain ⟨u, s₄, h₄, k₄⟩ := run_bind k₃
+      obtain ⟨hne, rfl⟩ := run_need h₄
+      obtain ⟨u, s₅, h₅, k₅⟩ := run_bind k₄
+      obtain ⟨hok, rfl⟩ := run_need h₅
+      split at k₅
+      · rename_i sz hsz
+        obtain ⟨cl, a, s₆, heml, hll, k₆⟩ := bindL (lvalue_inv lv) k₅
+        obtain ⟨p, s₇, h₇, k₇⟩ := run_bind k₆
+        obtain ⟨code, hem, hl⟩ := run_memCall h₇
+        obtain ⟨u, s₈, h₈, k₈⟩ := run_bind k₇
+        obtain ⟨hn₈, ho₈⟩ := run_emitI h₈
+        obtain ⟨hn₉, ho₉⟩ := run_emit k₈
+        have hk : lv.ty.ty = .composite k := memStmt?_assign hms
+        rw [em_nil (((heml.trans hem).trans (Em.push ho₈)).trans (Em.push ho₉)), hn₉, hn₈]
+        simp only [List.append_assoc, List.cons_append, List.nil_append]
+        rw [← List.append_assoc]
+        exact .assignMem hms (by simpa using hvol) hne ⟨hok, hk ▸ hsz⟩ hll hl
+      · exact (run_fail k₅).elim
   · rename_i hms
     obtain ⟨⟨st₁, r⟩, s₁, h₁, k₁⟩ := run_bind h
     obtain ⟨s₂, h₂, rfl, hn, ho⟩ := run_sub h₁

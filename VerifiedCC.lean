@@ -580,6 +580,7 @@ import VerifiedCC.Proof.Lower.MemStep
 import VerifiedCC.Proof.Lower.MemCopy
 import VerifiedCC.Proof.Lower.MemCallSig
 import VerifiedCC.Proof.Lower.MemCall
+import VerifiedCC.Proof.Lower.MemLv
 import VerifiedCC.Proof.Lower.SimStmtMain
 import VerifiedCC.Proof.Lower.InitZero
 import VerifiedCC.Proof.CStep.SimPlug

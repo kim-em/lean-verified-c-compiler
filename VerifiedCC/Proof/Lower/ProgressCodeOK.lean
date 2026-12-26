@@ -141,6 +141,11 @@ theorem mr_plain {fl : Bool} {e n code r n'} (h : MRAt X G ρ m fl e n code r n'
     (motive_3 := fun _ _ _ code _ _ _ => Plain code) (motive_4 := fun _ _ _ code _ _ _ => Plain code) (t := h)
   all_goals plain_tac
 
+theorem ml_plain {fl : Bool} {e n code p n'} (h : MLAt X G ρ m fl e n code p n') : Plain code := by
+  apply MLAt.rec (motive_1 := fun _ _ _ code _ _ _ => Plain code) (motive_2 := fun _ _ _ code _ _ _ => Plain code)
+    (motive_3 := fun _ _ _ code _ _ _ => Plain code) (motive_4 := fun _ _ _ code _ _ _ => Plain code) (t := h)
+  all_goals plain_tac
+
 end
 
 variable {fl : Bool}
@@ -263,6 +268,12 @@ theorem lowS_allOK {fn X s n S₀ n' B} (h : LowSAt fl X s n S₀ n') (hc : CtxO
       simpa only [List.append_assoc, List.cons_append, List.nil_append] using
         allOK_plain_tail (fn := fn) (B := B) ((calleeR_plain hc).append (lowArgs_plain ha)) [_, .endFull]
           (by simp [flatS, StOK])
+  | .assignMem _ _ _ _ hll hl => by
+    cases hl with
+    | mk _ _ hc ha _ _ _ _ =>
+      simpa only [List.append_assoc, List.cons_append, List.nil_append] using
+        allOK_plain_tail (fn := fn) (B := B) (((lowL_plain hll).append (calleeR_plain hc)).append (lowArgs_plain ha))
+          [_, .instr _, .endFull] (by simp [flatS, StOK])
   | .stmtExpr _ _ hl => by rw [flatS_seqList]; exact lowSL_allOK hc hl
   | .init _ _ hi => by rw [flatS_seqList]; exact lowIs_allOK hi
   | .block (xs := xs) (ss := ss) hx _ => by

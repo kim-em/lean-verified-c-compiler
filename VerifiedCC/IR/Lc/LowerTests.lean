@@ -3230,12 +3230,12 @@ def bigSrc : String := "struct big { long a, b, c; }; struct big g(int); "
   ["scope []", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true char", "set VerifiedCC.IR.IntBin.add",
     "callMem", "endFull", "store VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "end"]
 
--- A function of the environment whose result is returned in memory
--- (`g`, used and not defined) is declared to no unit (`Lower.unit`'s
--- `decls`: `sigOf?` gives none for a structure result), so its call
--- agrees with the units' declarations vacuously (`Lc.ExtSigOK`,
--- `Proof.Lower.extSigOK_mem`, Quake Q5 PR C2-low-1b-iii-B); a scalar
--- one (`h`) is declared.
+-- `Lower.unit` emits no Lc declaration for `g`, a function of the
+-- environment (used and not defined in C) whose result is returned in
+-- memory (its `decls`: `sigOf?` gives none for a structure result), so
+-- its call agrees with the units' declarations vacuously (`Lc.ExtSigOK`,
+-- `Proof.Lower.extSigOK_mem`, Quake Q5 PR C2-low-1b-iii-B); it emits an
+-- external scalar declaration for `h`.
 #guard (match parse (bigSrc ++ "int h(int); void f(int x) { g(x); h(x); }") with
   | .ok p => match Lower.unit Target.x86_64_linux p with
     | .ok u => u.decls.map (·.name.name) == ["h"]
@@ -3248,14 +3248,30 @@ def bigSrc : String := "struct big { long a, b, c; }; struct big g(int); "
   | .ok ([(_, some "g", [.ptr, .int .b32 true], some .ptr, 24, 8, 1)], []) => true
   | _ => false)
 
--- `y = g(x);` is refused for now (Quake Q5 PR C2-low-1b-iii; 1b-iii-B
--- lowers it), whatever its destination.
-#guard (bodyTagsAny (bigSrc ++ "void f(int x) { struct big y; y = g(x); }") "f") =
-  ["VerifiedCC.Compile.CompileError.internal \"lower\" \"a structure or union assignment from a call returned in memory\""]
+-- `y = g(x);`: the destination's address, the call, the `copy` of 24
+-- bytes from the call's result temporary, then `endFull`.
+#guard (bodyTagsAny (bigSrc ++ "void f(int x) { struct big y; y = g(x); }") "f").drop 11 =
+  ["load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true char", "callMem", "copy 24", "endFull", "end"]
+
+#guard (match bodyMem (bigSrc ++ "void f(int x) { struct big y; y = g(x); }") "f" with
+  | .ok ([(p, some "g", _, _, 24, 8, 1)], [(some q, 24)]) => p == q
+  | _ => false)
+
+-- A destination of no effect through a pointer and an index: its address
+-- is computed before the call.
+#guard (bodyTagsAny (bigSrc ++ "void f(int x, int i, struct big *q) { q[i] = g(x); }") "f").contains "copy 24"
+
+-- A destination with a call or a store in it is refused: nothing before
+-- the call may suspend or store.
 #guard (bodyTagsAny (bigSrc ++ "struct big *h(void); void f(int x) { *h() = g(x); }") "f") =
-  ["VerifiedCC.Compile.CompileError.internal \"lower\" \"a structure or union assignment from a call returned in memory\""]
+  ["VerifiedCC.Compile.CompileError.internal \"lower\" \"a structure or union assignment to a destination that has an effect\""]
+#guard (bodyTagsAny (bigSrc ++ "int h(void); void f(int x) { struct big a[2]; a[h()] = g(x); }") "f") =
+  ["VerifiedCC.Compile.CompileError.internal \"lower\" \"a structure or union assignment to a destination that has an effect\""]
 #guard (bodyTagsAny (bigSrc ++ "void f(int x, int i) { struct big a[2]; a[i++] = g(x); }") "f") =
-  ["VerifiedCC.Compile.CompileError.internal \"lower\" \"a structure or union assignment from a call returned in memory\""]
+  ["VerifiedCC.Compile.CompileError.internal \"lower\" \"a structure or union assignment to a destination that has an effect\""]
+-- A volatile destination is refused.
+#guard (bodyTagsAny (bigSrc ++ "void f(int x) { volatile struct big y; y = g(x); }") "f") =
+  ["VerifiedCC.Compile.CompileError.internal \"lower\" \"a volatile structure or union assignment\""]
 
 -- Refused for now: a call through a pointer to the function (the
 -- widenings PR admits it).
@@ -3263,11 +3279,14 @@ def bigSrc : String := "struct big { long a, b, c; }; struct big g(int); "
   [reprStr (VerifiedCC.Compile.CompileError.internal "lower"
     "a call through a pointer to a function whose structure or union result is returned in memory")]
 -- The diagnostics' order: an argument's effect before the pointer callee,
--- and the assignment before either.
+-- in an assignment too.
 #guard (bodyTagsAny (bigSrc ++ "struct big (*gp)(int); void f(int x) { gp(x++); }") "f") =
   ["VerifiedCC.Compile.CompileError.internal \"lower\" \"a call returned in memory with an argument that has an effect\""]
 #guard (bodyTagsAny (bigSrc ++ "struct big (*gp)(int); void f(int x) { struct big y; y = gp(x++); }") "f") =
-  ["VerifiedCC.Compile.CompileError.internal \"lower\" \"a structure or union assignment from a call returned in memory\""]
+  ["VerifiedCC.Compile.CompileError.internal \"lower\" \"a call returned in memory with an argument that has an effect\""]
+#guard (bodyTagsAny (bigSrc ++ "struct big (*gp)(int); void f(int x) { struct big y; y = gp(x); }") "f") =
+  [reprStr (VerifiedCC.Compile.CompileError.internal "lower"
+    "a call through a pointer to a function whose structure or union result is returned in memory")]
 
 -- Refused: an argument with an effect, a cast to `void`, a `for` step, a
 -- variadic prototype, and a call inside a larger expression.

@@ -7,7 +7,7 @@ import VerifiedCC.Proof.Lower.SimStmtGoto
 import VerifiedCC.Proof.Lower.SimRetMem
 
 import VerifiedCC.Proof.Lower.VlaTyped
-import VerifiedCC.Proof.Lower.MemCall
+import VerifiedCC.Proof.Lower.MemLv
 /-!
 # The statement step lemmas
 
@@ -315,6 +315,49 @@ theorem callMem_start {vo : Bool} {EM : EMatch} (hS : SettingAt ⟨fl, vo, false
     .top (.inl rfl) (.inl ⟨rfl, rfl, fun _ _ h => nomatch h⟩) hk (by rw [hc]; simp) hm hi hstk hd hinv' hns hlr.1 h
   simpa [C.Cont.addBases] using h₀
 
+/-- **The start of `x = f(args);`** with a result returned in memory
+(`LowSAt.assignMem`): C enters the full expression (`Step.exprS`) and
+unfolds the assignment (`C.Red.unfold`) while the target does not step,
+to the match of its destination (`MSAt.memLv`), whose step is the
+target's (`memLv_step`). C's assignment operands are unsequenced; the
+simulation evaluates the left one first, as the lowering does. -/
+theorem assignMem_start {vo : Bool} {EM : EMatch} (hS : SettingAt ⟨fl, vo, false, false, mem⟩ ps us)
+    {log i S K a' stk' m' e k a stk m l t' P X lv kk fn args fty n cl aa n₁ code p n₂ sz L B}
+    (hA : ActRAt fl ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E) (hV : X.vars = funcVars a.body)
+    (hms : memStmt? X.E e = some (.assign lv kk fn args fty)) (hvol : lv.ty.quals.volatile = false) (hne : noEffect lv = true)
+    (hcp : AggCopy X.E kk sz) (hll : LowLAt X.E fl lv n cl aa n₁) (hmc : MemCallAt X.E fl fn args fty n₁ code p n₂)
+    (hk : LowKAt fl X k L B)
+    (hc : cfg S K = (flatS (seqList (cl ++ code ++
+      [.instr (.copy aa (.temp p) sz (aggPad X.E.T X.E.P.composites X.E.P.enums kk sz)), .endFull])) ++ L, B))
+    (hm : MemEq m m') (hi : meas S K ≤ i) (hstk : StkRAt EM ps us fl stk stk') (hd : DstChain a'.fn stk')
+    (hinv : InvAt ⟨fl, vo, false, false, mem⟩ ps (.stmt (.expr e) k a stk m)) (hns : NoStutter S K) (hlr : LcRes (.stmt S K a' stk' m'))
+    (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
+    ReachAt fl EM ps us E i (.stmt (.expr e) k a stk m, log) l t' := by
+  obtain ⟨gen, rty, rc, rl, ty, c₀, l₀, rfl, hrm⟩ := memStmt?_assignE hms
+  have hkk : lv.ty.ty = .composite kk := memStmt?_assign hms
+  have hat : Atoms (cl ++ code ++
+      [.instr (.copy aa (.temp p) sz (aggPad X.E.T X.E.P.composites X.E.P.enums kk sz)), .endFull]) := by
+    cases hmc with
+    | mk _ _ hcal hargs =>
+      exact ((lowL_atoms hll).append (((calleeR_atoms hcal).append (lowArgs_atoms hargs)).append
+        (by simp [Atoms, flatS]))).append (by simp [Atoms, flatS])
+  rw [hat.seqList] at hc
+  have hst : C.Step (srcL ps) E log (.stmt (.expr (.mk (.assign lv (.mk (.call fn args fty gen) rty rc rl)) ty c₀ l₀)) k a stk m)
+      none (.expr (.src (.mk (.assign lv (.mk (.call fn args fty gen) rty rc rl)) ty c₀ l₀)) .discard k a stk m) := .exprS
+  have hinv₁ := InvAt.cstep hS.units hS.objs (SettingAt.novol hS) hst hinv
+  refine Reach.prepend (cstar1 hst) ?_
+  rcases (RStep.red (L := srcL ps) (a := a) (m := m) (C.Red.unfold (n := .assign lv (.mk (.call fn args fty gen) rty rc rl))
+      (ty := ty) (cat := c₀) (loc := l₀) rfl)).plus (E := E) (c := .discard) (k := k) (stk := stk) (log := log) with hp | hb
+  rotate_left
+  · exact .inl hb
+  have hinv₂ := InvAt.star hS.units hS.objs (SettingAt.novol hS) hp.star hinv₁
+  obtain ⟨p'⟩ := p
+  have hp₂ : n₂ = p' + 1 := by cases hmc; rfl
+  subst hp₂
+  refine ReachAt.pre hp.star ?_
+  exact memLv_step hS hA hX hV (.src hll) (lowL_cf hll hne) (.src hne) (.src hmc (memCall_cf hmc) hrm) hkk hvol hcp hk
+    (by rw [hc]; simp) hm hi hstk hd hinv₂ hns hlr.1 h
+
 /-- **The statement step lemmas**, for the C states of every measure. -/
 theorem stmt_reach {am : Bool} {vo : Bool} (F : ExprFactsAt fl am)
     -- atom: generalised by A5-4b (`initStore_init`)
@@ -335,6 +378,8 @@ theorem stmt_reach {am : Bool} {vo : Bool} (F : ExprFactsAt fl am)
         cases hl with
         | expr _ hl => exact expr_run F hS hcall ih hA hX hV hl hk hc hm hi hstk hd hle hinv hlr h
         | callMem hms hmc => subst ham; exact callMem_start hS hA hX hV hms hmc hk hc hm hi hstk hd hinv hst hlr h
+        | assignMem hms hvol hne hcp hll hmc =>
+          subst ham; exact assignMem_start hS hA hX hV hms hvol hne hcp hll hmc hk hc hm hi hstk hd hinv hst hlr h
         | stmtExpr hv _ hl => exact stmtExpr_run hS ih hA hX hV hv hl hk hc hm hi hstk hd hle hinv hlr h
         | init hsl hlv his => exact init_any_run hS hZ ih hA hX hV hsl hlv his hk hc hm hi hstk hd hle hinv hlr h
         | block hxs hb => exact block_run hS hA hX hV hxs hb hk (by simpa [flatS] using hc) hm hstk hd hst hinv h

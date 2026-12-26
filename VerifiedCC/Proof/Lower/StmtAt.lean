@@ -89,6 +89,11 @@ theorem msAt_reach {fl : Bool} {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt
     by_cases hstut : (∃ a b, S = .seq a b) ∨ (S = .skip ∧ ∃ s k', K = .seq s k')
     · exact exprStep_stutter (.memExpr hA htm hX hV hm hW hmea hc hk hcode hme hi hstk hdc) h hstut
     · exact memExpr_step hS hA htm hX hV hm hW hmea hc hk hcode hme hi hstk hdc hinv hstut hlr.1 h
+  | @memLv lv r ty kl k a stk m S K a' stk' m' P X n cl aa n₁ code p kk sz L B hA hX hV hml hcf hne hm hkk hvol hcp hk hcode
+      hme hi hstk hdc =>
+    by_cases hstut : (∃ a b, S = .seq a b) ∨ (S = .skip ∧ ∃ s k', K = .seq s k')
+    · exact exprStep_stutter (.memLv hA hX hV hml hcf hne hm hkk hvol hcp hk hcode hme hi hstk hdc) h hstut
+    · exact memLv_step hS hA hX hV hml hcf hne hm hkk hvol hcp hk hcode hme hi hstk hdc hinv hstut hlr.1 h
   | @expr e c k a stk m S K a' stk' m' P X hA hX hV hc hi hstk hd hrn =>
     have hms := MSAt.expr (EM := exprMatchAt fl us) (ps := ps) (us := us) hA hX hV hc hi hstk hd hrn
     rcases notCall_or (S := S) with hn | ⟨dst, f, sig, args, rfl⟩
@@ -179,7 +184,7 @@ theorem refinesAt {fl vo : Bool} {ps us} [Profiles ps] (hS : SettingAt ⟨fl, vo
 
 /-- **The setting at the flag `fl`, from the lowering**: units that
 lower at `fl`, each retaining its retained list
-(`LowersAt ⟨fl, vo, false, am, mem⟩ (Profiles.retained ps)`), and link are `SettingAt fl`, with the
+(`LowersAt ⟨fl, vo, false, am, mem⟩ (Profiles.retained ps)`), and link are `SettingAt ⟨fl, vo, false, am, mem⟩`, with the
 facts of their definitions, results and objects (`sliceFacts_setting`), at
 any `mem`: the lowering types its units at `mem := false`, and the typing at
 `mem := true` admits them too (`checkAt_mem`). -/

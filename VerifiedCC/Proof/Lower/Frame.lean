@@ -25,8 +25,11 @@ relates them:
   environment's step lemmas do not depend on how expressions in
   mid-evaluation are matched (`MatchExpr.lean`, `MatchFull.lean`);
 * a pending external call has the same function, arguments and history
-  in both, and C's result type lowers to `Lc`'s (`RetTyRAt fl`), with the
-  ABI values read the same way (`ofAbi_lc`, `ofAbi_c`).
+  in both; on the ordinary path (`FrameRAt.pending`), C's result type
+  lowers to `Lc`'s (`RetTyRAt fl`), with the ABI values read the same
+  way (`ofAbi_lc`, `ofAbi_c`); for a call returned in memory
+  (`FrameRAt.pendingMem`), C reads the result from the object the call
+  passed, while `Lc` reads INTEGER64 bits and discards them.
 
 The stack relation `StkR` is pointwise. On related stacks a response C's
 contracts allow `Lc`'s allow too (`StkRAt.contractOK`; `Lc` checks only
@@ -708,10 +711,13 @@ def MemPendRAt (fl : Bool) (rt : QualType) (e : C.RExpr) (c : C.ExprCont) (k : C
     kflat K = (post ++ .endFull :: L, B) ∧
     C.retInMem (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) rt.ty = true ∧ (∃ b, a.outDest = some (.blk b 0 .whole))
 
-/-- Call-stack frames, at the flag `fl`. A pending call's result type is
-related by `RetTyRAt fl` (at `true`, a floating result type with a
-format lowers to its floating IR type), and `Lc` reads the result at it,
-marked as C's type asks (`abiOf`). -/
+/-- Call-stack frames, at the flag `fl`. On the ordinary path
+(`pending`), a pending call's result type is related by `RetTyRAt fl` (at
+`true`, a floating result type with a format lowers to its floating IR
+type), and `Lc` reads the result at it, marked as C's type asks
+(`abiOf`); for a call returned in memory (`pendingMem`), C reads the
+result object's bytes, while `Lc` reads INTEGER64 bits and discards
+them. -/
 inductive FrameRAt (fl : Bool) : C.Frame → Lc.Frame → Prop
   | internal {e c k a dst K a'} : SuspRAt EM ps us fl e c k a dst K a' → FrameRAt fl (.internal e c k a) (.internal dst K a')
   | pending {f args hist rt e c k a rt' dst K a'} : SuspRAt EM ps us fl e c k a dst K a' →
@@ -735,7 +741,10 @@ inductive FrameRAt (fl : Bool) : C.Frame → Lc.Frame → Prop
   /-- **A caller waiting on an external call returned in memory at
   statement position** (`CallStep.externalMem`,
   `Lc.CallMemStep.external`; Quake Q5 PR C2-low-1b-iii-B): as
-  `internalMem`, with the result object among the temporaries `bs`, C's
+  `internalMem`, with the result object among the temporaries `bs` (the
+  call step that makes the frame installs it there, and
+  `Progress.PendOutAt` gives its membership; this relation alone does
+  not), C's
   call result in memory (`C.retInMem`, so read from `C.Act.outDest`,
   `C.ExtRetVal`) and `Lc`'s read as INTEGER bits (`Lc.memRetTy`) with no
   destination. -/

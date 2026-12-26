@@ -25,9 +25,11 @@ the full expression. This file relates C's call steps there to `Lc`'s
   `Progress.def_retNotComp`).
 * `callMem_enter`: into a definition, the caller suspended as
   `FrameRAt.internalMem`.
-* `callMemExt_reach`: to the environment (`CallStep.externalMem`,
-  `placeRefused`, `placeMemRefused`, or C goes wrong at a failed
-  precondition), the caller waiting as `FrameRAt.pendingMem`;
+* `callMemExt_reach`: to the environment. C calls it
+  (`CallStep.externalMem`), the caller waiting as
+  `FrameRAt.pendingMem`; or C refuses the call as `Lc` does, at an
+  argument's placement (`placeRefused`) or at the result object's
+  (`placeMemRefused`); or C goes wrong at a failed precondition.
   `lcMemExt_of_c` refutes `Lc` making no call there.
 
 Owner: Quake Q5 PR C2-low-1b-iii-A, 1b-iii-B.
@@ -597,7 +599,9 @@ or `placeMemRefused`): C's `CallStep.externalMem` with the same
 arguments, result object and address, the caller waiting as
 `FrameRAt.pendingMem`; C's `placeRefused` or `placeMemRefused`; or,
 where the call's contract's precondition fails, C goes wrong
-(`Step.callPreUB`, `callPreCompUB`), as for a scalar call
+(`Step.callPreUB`, which judges the concrete prepared view before the
+result object is allocated, or `callPreCompUB`, which asks the
+precondition to fail at every completion), as for a scalar call
 (`call_reach`). -/
 theorem callMemExt_reach {vo mem : Bool} (hS : SettingAt ⟨fl, vo, false, false, mem⟩ ps us)
     {E : C.EnvSpec} {log : List C.Event} {i : Nat} {K : Lc.Cont} {a' : Lc.Act} {stk' m' fn cargs fty gen ty kids c k bs}

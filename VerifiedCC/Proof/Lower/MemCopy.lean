@@ -19,9 +19,9 @@ read hits no volatile byte, and of the structure's size, so a
 destination inside it is the object itself. `memExpr_copy` is the step
 of `MSAt.memExpr` at the copy.
 
-C evaluates the assignment's left designator before the call (settled
-ruling 19: an unsequenced order C may take, the one the lowering
-follows).
+C evaluates the assignment's left designator before the call: the
+operands are unsequenced (C17 6.5.16p3), and the simulation takes this
+order, the lowering's (`MemCtx`).
 
 Owner: Quake Q5 PR C2-low-1b-iii-B-2.
 -/

@@ -410,6 +410,31 @@ theorem memExpr_progress {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {
     obtain ⟨rfl, -⟩ := h
     exact (hm.allOK (fn := a'.fn) (B := B)) _ (List.mem_cons_self ..)
 
+/-- **A state of the destination of `x = f(args);` has a step** of the
+target (`MSAt.memLv`): the destination's code, then the call's. -/
+theorem memLv_progress {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {fl : Bool} {kl n cl aa n₁ r code p S K a' stk' m' rest B}
+    (hml : MLAt X G ρ m fl kl n cl aa n₁) (hm : MemMRAt X G ρ m fl (.src r) n₁ code (p + 1))
+    (hcode : cfg S K = (cl ++ code ++ rest, B)) :
+    ∃ l t, Lc.Step us E log (.stmt S K a' stk' m') l t := by
+  refine lc_stmt_step ?_
+  rw [hcode]
+  intro st rest' h
+  cases cl with
+  | cons s cl =>
+    simp only [List.cons_append, List.cons.injEq] at h
+    obtain ⟨rfl, -⟩ := h
+    exact ((ml_plain hml).allOK (fn := a'.fn) (B := B)) _ (List.mem_cons_self ..)
+  | nil =>
+    have hne : code ≠ [] := by
+      cases hm with
+      | src hmc => cases hmc; simp
+    cases code with
+    | nil => exact absurd rfl hne
+    | cons s code =>
+      simp only [List.nil_append, List.cons_append, List.cons.injEq] at h
+      obtain ⟨rfl, -⟩ := h
+      exact (hm.allOK (fn := a'.fn) (B := B)) _ (List.mem_cons_self ..)
+
 /-- The environment in control, with a frame on the stack, has a step. -/
 theorem wait_progress {stk' : List Lc.Frame} {m' : C.Mem} (hne : stk' ≠ []) :
     ∃ l t, Lc.Step us E log (.wait stk' m') l t := by
@@ -431,6 +456,7 @@ theorem ms_progress {am : Bool} {vo : Bool} (hR : RetsOKAt fl ps)
     · exact .inr (.inr (.inr (h _ _ _ _ _ rfl rfl)))
   | expr hA hX _ hc => exact .inr (.inr (.inr (lc_stmt_step (hcode hA hX hc))))
   | memExpr _ _ _ _ hm hW _ _ _ hcode => exact .inr (.inr (.inr (memExpr_progress hm hW hcode)))
+  | memLv _ _ _ hml _ _ hm _ _ _ _ hcode => exact .inr (.inr (.inr (memLv_progress hml hm hcode)))
   | ret hA hk hrv hs hdc hm hrn =>
     exact (retAny_progress (i := i) hR (.ret hA hk hrv hs hdc hm hrn) hinv).imp_right (Or.imp_right .inr)
   | retMem hp hA hn hal hps hst hs _ hw =>
