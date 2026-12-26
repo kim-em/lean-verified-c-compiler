@@ -243,6 +243,12 @@ condition `x ≠ 0`, when `x` is the numeral 0, rejects it. -/
 @[c_val] theorem ptv_blk {b : BlockId} {o : Nat} {s : PtrSub} (hb : m.isAlive b) : ptrTruthVal m (.blk b o s) = some 1 := by
   simp [ptrTruthVal, aliveB_iff.mpr hb]
 
+/-- An ambiguous pointer with both candidates live is true (a fresh
+`malloc` result, as at canonio.c:70). -/
+@[c_val] theorem ptv_amb {b₁ b₂ : BlockId} {i : Nat} {s : PtrSub} (h₁ : m.isAlive b₁) (h₂ : m.isAlive b₂) :
+    ptrTruthVal m (.amb b₁ b₂ i s) = some 1 := by
+  simp [ptrTruthVal, aliveB_iff.mpr h₁, aliveB_iff.mpr h₂]
+
 /-- Two pointers into one live block. -/
 @[c_val] theorem pe_same {b : BlockId} {o₁ o₂ : Nat} {s₁ s₂ : PtrSub} (hb : m.isAlive b) :
     ptrEqVal m (.blk b o₁ s₁) (.blk b o₂ s₂) = some (o₁ == o₂) := by

@@ -13,10 +13,10 @@ pointer comparisons with `!`, `&&` and `||`. Its value is `condVal`.
 An operand of `!`, `&&` or `||` may also be a pure pointer (`ptrVal`),
 as in `!p || !p->next` or `p && p->next`: its truth is its comparison
 with null (C17 6.5.3.3p5, 6.5.13p3, 6.5.14p3), 0 for a null pointer and
-1 for a pointer into a live block or a nonzero address (`ptrTruthVal`,
-`opTruth`); a pointer
-into a dead block, or a bare pointer as the whole condition (#1154), is
-outside `condVal`.
+1 for a pointer into a live block, a nonzero address or an ambiguous
+pointer with both candidates live (`ptrTruthVal`, `opTruth`); a pointer
+into a dead block, an ambiguous pointer with a dead candidate, or a bare
+pointer as the whole condition (#1154), is outside `condVal`.
 
 `p == q` and `p != q` (`Red.ptrEq`) are covered where `Mem.PtrEq`
 determines the outcome (`ptrEqVal`, `ptrEqVal_det`): two pointers into
@@ -268,13 +268,19 @@ theorem ptrRelVal_cellsLE {m₁ m : Mem} (h : CellsLE m₁ m) (o : CmpOp) (p q :
 /-- **The truth of a pointer** (`Mem.ptrTruth`, as `truth` takes it: C17
 6.5.3.3p5, 6.5.13p3, 6.5.14p3 and 6.5.15p4 compare the operand with 0):
 0 for the null pointer (`.addr 0`), 1 for a pointer into a live block or
-another integer address; none for an ambiguous pointer (`.amb`, whose
-truth depends on the provenance chosen) or one into a block that is not
-live (`ptrTruth` gives that none, the model's undefined use). -/
+another integer address, and 1 for an ambiguous pointer (`.amb b₁ b₂`)
+with both candidates live; none for a pointer into a block that is not
+live (`ptrTruth` gives that none, the model's undefined use) and for an
+ambiguous pointer with a candidate that is not. `truth` takes
+`Mem.ptrTruth` of `Mem.norm`, which for an ambiguous pointer is the
+pointer itself, `.blk b₁ (blockSize b₁)` or `.blk b₂ 0` by the recorded
+choice and the candidates' liveness: with both live each of the three is
+true, whatever the choice (`truth_ptr`); with one dead the choice decides
+between true and none, so it is not covered (a stated limit). -/
 def ptrTruthVal (m : Mem) : Ptr → Option Int
   | .addr a => some (if a = 0 then 0 else 1)
   | .blk b _ _ => if m.aliveB b then some 1 else none
-  | .amb .. => none
+  | .amb b₁ b₂ _ _ => if m.aliveB b₁ && m.aliveB b₂ then some 1 else none
 
 /-- **The truth of an operand of `!`, `&&` or `||`** of type `t`, given its
 value as a condition `c` (`condVal`) and as a pointer `p` (`ptrVal`): `c`
@@ -1149,7 +1155,15 @@ theorem truth_ptr {m : Mem} {p : Ptr} {x : Int} (h : ptrTruthVal m p = some x) :
     split at h
     · cases h; simp_all [truth, Mem.norm, Mem.ptrTruth]
     · cases h
-  | amb => simp [ptrTruthVal] at h
+  | amb b₁ b₂ i s =>
+    simp only [ptrTruthVal] at h
+    split at h
+    · rename_i hl; cases h
+      simp only [Bool.and_eq_true] at hl
+      obtain ⟨h₁, h₂⟩ := hl
+      simp only [truth, Mem.norm]
+      split <;> (try split) <;> (try split) <;> simp_all [Mem.ptrTruth]
+    · cases h
 
 /-- **A done operand of `!`, `&&` or `||`** is a value whose truth is
 the operand's (`opVal`): an integer, or a pointer. -/
