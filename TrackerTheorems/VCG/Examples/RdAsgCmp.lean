@@ -9,13 +9,15 @@ import TrackerTheorems.VCG.ReachStore
 `reach_vcg_iteRdAsgCmp` at naugraph.c:269 (and :280),
 `if ((x = ((*set1++) & (*set2++))) != 0)`: `set1`, `set2` `set *`
 locals, `x` a `setword` local. `set2` points into a row of the graph `g`,
-the caller's; `set1` into `refine`'s scratch `workset`, either memory
-below the entry memory's `next` (a call reusing it; its clearing and the
-bits set in it before the test, lines 255-257, in the frame's baseline
-`m₀`, `FrB.setMem_lt`) or a block of the environment's heap (`HeapBlock`;
-the call that allocates it at line 198, under the heap frame `FrB true`,
-its earlier stores by `FrB.setMem_heap`). Both are one premise (`hb₁`),
-and the frame is either mode's (`FrB heap`).
+the caller's; `set1` into `refine`'s scratch `workset` (`hb₁`). A
+`workset` reused from an earlier call (DYNALLOC1's reuse case) is a heap
+block below the entry memory's `next`, so it meets both disjuncts of `hb₁`;
+one allocated in this call (line 198, the growth case) is a heap block at
+or past it, meeting only `HeapBlock M b₁`, under the heap frame `FrB true`.
+Either way its clearing and the bits set in it before the test (lines
+255-257) are kept by `FrB.setMem_heap` (or, when reused, `FrB.setMemS_lt`
+with `StoreOK.ints`). The frame is either mode's (`FrB heap`), and the
+continuation keeps every block but the three slots' (`KeptOut`).
 
 The tree reconstructs the operator and conversion structure of lean-cc's
 AST record of naugraph.c for that test (the post-increments of element
@@ -132,6 +134,7 @@ example {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : B
     (hI : I (.stmt (.ite (cond tP tX l) tS eS) k A stk M, log))
     (h : ∀ M', FrB heap L m₀ A (upd (upd (upd Sc "set1" (.ptr (.blk b₁ (o₁ + 8) .whole))) "set2"
         (.ptr (.blk b₂ (o₂ + 8) .whole))) "x" (.int v)) M' →
+      KeptOut [s₁.b, s₂.b, sx.b] M M' →
       I (.stmt (if v ≠ 0 then tS else eS) k A stk M', log) →
       Reach (openLTS L E) I W Q (.stmt (if v ≠ 0 then tS else eS) k A stk M', log)) :
     Reach (openLTS L E) I W Q (.stmt (.ite (cond tP tX l) tS eS) k A stk M, log) := by
@@ -166,9 +169,9 @@ example {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : B
     hlox rfl rfl rfl rfl rfl (hok hl₁ hb₁ hvf₁) (hok hl₂ (.inl hb₂) hvf₂) rfl rfl rfl rfl hv₁ hv₂ hc₁ hc₂ hadd₁ hadd₂
     (hne hl₂ hb₁) (hne hl₁ (.inl hb₂)) (hne hlx hb₁) (hne hlx (.inl hb₂)) ⟨false, 64, rfl, har⟩ hwv rfl hR
     (fun _ _ _ => allSub_conv (by simp [ValsAgree, pureVal, ptrVal, locVal]) (allSub_const va_const))
-    hav₁ hav₂ havx hK hI fun M' hF' hI' => ?_
+    hav₁ hav₂ havx hK hI fun M' hF' hko hI' => ?_
   simp only [J, e₁] at hI' hF' ⊢
-  exact h M' hF' hI'
+  exact h M' hF' hko hI'
 
 /-- `limit`, read, a local of type `tL` at block `bl`. -/
 abbrev lim (tL : QualType) (l l' : SrcPos) : Ast.Expr :=
