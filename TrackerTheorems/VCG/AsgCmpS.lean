@@ -27,13 +27,17 @@ variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : 
   {heap : Bool} {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem} {k : Cont} {stk : List Frame}
 
 /-- **`if ((lv = e) op R) tb else eb`**, the comparison's left operand the
-bare assignment (no conversion around it), for an integer lvalue `lv`
-designating a slot of a block below the caller's `next` (`AsgL`), the
+bare assignment (no conversion around it), an integer comparison
+(`cmpIsInt`): a `Reach` rule for an integer lvalue `lv` designating a
+slot (`AsgL`) of a block `b` below the entry memory's `next` (`hb`), the
 store keeping the memory sound (`StoreOK`: the block unshared, or the
-bytes shareable, as an integer's always are, `StoreOK.ints`) and the
-block not protected, and `R` pure, its reads avoiding the block: the
-branch the comparison of `v` with `R`'s value `y` picks, the frame (of
-either mode) holding after the write, made on both sides. -/
+bytes shareable, as an integer's always are, `StoreOK.ints`), the block
+not protected, and `R` pure of value `y`, its reads avoiding the block
+(`LoadsAvoid`) and every subexpression's values agreeing across the store
+(`ValsAgree`). The continuation of the branch the comparison of `v` with
+`y` picks gets the frame (of either mode) after the write, made in both
+the entry and the current memory, and the protected blocks' bound for
+the new entry memory. -/
 theorem reach_vcg_iteAsgLtS (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {lhs rhs : Ast.Expr} {b off : Nat}
     {c : Chunk} {al : Nat} {v : Int} {bs : List AByte} (ha : AsgL ⟨L, A⟩ M lhs rhs b off c al (.int v) bs)
     (hb : b < m₀.next) (hst : StoreOK M b bs)
