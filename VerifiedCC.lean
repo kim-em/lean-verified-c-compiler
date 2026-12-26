@@ -172,6 +172,7 @@ import VerifiedCC.Proof.Opt.SlotsSsa
 import VerifiedCC.Proof.Opt.PromoteCheck
 import VerifiedCC.Proof.Opt.PromoteSel
 import VerifiedCC.Proof.Opt.PromoteRound
+import VerifiedCC.Proof.Opt.PromoteParam
 import VerifiedCC.Proof.Opt.PromoteRw
 import VerifiedCC.Proof.Opt.PromotePriv
 import VerifiedCC.Proof.Opt.PromotePrivState
@@ -375,6 +376,8 @@ import VerifiedCC.Proof.Emit.SimFlt
 import VerifiedCC.Proof.Emit.SeqDiv
 import VerifiedCC.Proof.Emit.SimTerm
 import VerifiedCC.Proof.Emit.SimMem
+import VerifiedCC.Proof.Emit.SeqLoop
+import VerifiedCC.Proof.Emit.SimLoop
 import VerifiedCC.Proof.Emit.SimAtomHit
 import VerifiedCC.Proof.Emit.SimBr
 import VerifiedCC.Proof.Emit.SimRet
