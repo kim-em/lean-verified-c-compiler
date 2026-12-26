@@ -1021,17 +1021,6 @@ theorem RedUBSim.ptrToIntRange {e cst fe ty p fp m k m' a rp}
   intro _ _ _ _ hf
   simp [rfragOK, rfragList, NodeOK', NodeOK, ConvOK] at hf
 
-theorem RedUBSim.placed {r m m₁}
-    (h₁ : Mem.RevealMore m m₁)
-    (h₂ : RedInSlice X.L.target (X.L.enums X.act.unit) r)
-    (h₃ : (¬ ∃ r' m', Red X r m₁ r' m'))
-    (hprog : ∀ rv V rv' V', Red X rv V rv' V' → RedProg K X rv V) :
-    RedUBSim K X r m := by
-  intro V rv hM hE hf
-  obtain ⟨V₁, hR, hM₁, hk⟩ := hM.revealMore h₁
-  exact .placed hR (hE.redInSlice h₂)
-    (fun ⟨_, _, hst⟩ => h₃ (hprog _ _ _ _ hst m₁ r hM₁ (hE.pkeep hk.pkeep) hf))
-
 theorem RedUBSim.volCplxLoad {e cst fe ty p fp m m₁ c al rp}
     (h₁ : e.ty.quals.volatile = true)
     (h₂ : IsCplx X.L.target e.ty.ty)
@@ -1066,17 +1055,6 @@ theorem RedUBSim.fcompoundBack {o k l r ct tc fc fe ty p y f₁ f₂ m c al b of
   have := nodeOK_of_frag hf
   simp only [NodeOK, Bool.and_eq_true] at this
   cases k <;> simp [IntArith] at this <;> simp [arithFltOf] at h₆
-
-theorem RedUBSim.nullptrAccess {r m m₁}
-    (h₁ : NullptrRedex r)
-    (h₂ : Mem.RevealMore m m₁)
-    (h₃ : (¬ ∃ r' m', Red X r m₁ r' m'))
-    (hprog : ∀ rv V rv' V', Red X rv V rv' V' → RedProg K X rv V) :
-    RedUBSim K X r m := by
-  intro V rv hM hE hf
-  obtain ⟨V₁, hR, hM₁, hk⟩ := hM.revealMore h₂
-  exact .nullptrAccess (hE.nullptrRedex h₁) hR
-    (fun ⟨_, _, hst⟩ => h₃ (hprog _ _ _ _ hst m₁ r hM₁ (hE.pkeep hk.pkeep) hf))
 
 theorem RedUBSim.bfFcompoundBack {op k l r ct tc fc fe ty x c i bty p y f₁ f₂ m bf b o m₁ v m₂ a f z}
     (h₁ : FltCompoundInSlice X.L.target (X.L.enums X.act.unit) op k l.ty.ty ct.ty tc fc)
@@ -1609,23 +1587,6 @@ theorem RedUBSim.earlyRead {n ty p f₁ r m m₁ l c al}
   rintro ⟨b, off, V₂, xv, hl⟩
   obtain ⟨-, M₂, x, -, hl', -⟩ := hM₁.load' (plIff K) (hp.mono hk) hl
   exact h₈ ⟨b, off, M₂, x, hl'⟩
-
-theorem RedUBSim.picked {r m m₀ b off xs m₁}
-    (h₁ : Mem.RevealMore m m₀)
-    (h₂ : RedReadsPick X.L.target (X.L.enums X.act.unit) m₀ r b off xs.length)
-    (h₃ : Mem.PickAt m₀ b off xs m₁)
-    (h₄ : RedInSlice X.L.target (X.L.enums X.act.unit) r)
-    (h₅ : (¬ ∃ r' m', Red X r m₁ r' m'))
-    (hprog : ∀ rv V rv' V', Red X rv V rv' V' → RedProg K X rv V) :
-    RedUBSim K X r m := by
-  intro V rv hM hE hf
-  obtain ⟨V₀, hR, hM₀, hk₀⟩ := hM.revealMore h₁
-  have hE₀ := hE.pkeep hk₀.pkeep
-  obtain ⟨t, p, c, al, ht, hacc, hpk, hsz, hres⟩ := h₂
-  obtain ⟨pv, ht', hp⟩ := erel_readTarget hE₀ hf ht
-  obtain ⟨V₁, hpv, hM₁, hk₁⟩ := hM₀.pickAt h₃
-  exact .picked hR ⟨t, pv, c, al, ht', hacc, hpk, hsz, hM₀.resolve₀ hp hres⟩ hpv (hE.redInSlice h₄)
-    (fun ⟨_, _, hst⟩ => h₅ (hprog _ _ _ _ hst m₁ r hM₁ (hE₀.pkeep hk₁.pkeep) hf))
 
 end
 

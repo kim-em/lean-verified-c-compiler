@@ -30,11 +30,18 @@ def PtrRelRedex (r : RExpr) (p q : Ptr) : Prop :=
   ∃ n ty f₁ f₂, r = .op n ty [.val (.ptr p) f₁, .val (.ptr q) f₂] ∧
     ((∃ o a b fe, n = .cmp o .pointer a b fe ∧ (o = .lt ∨ o = .gt ∨ o = .le ∨ o = .ge)) ∨ ∃ a b sz, n = .ptrDiff a b sz)
 
-/-- PENDING: the redex of `Red.compoundRead`. Its real-to-view lemma
-still carries `hnofrag` (sim-red-a), and its view-to-real case is made at
-the `Step` level. The hypotheses about it go when the lemma changes. -/
+/-- The redex of `Red.compoundRead`, its right operand not evaluated. Its
+view-to-real case is made at the `Step` level: the real read may commit
+an ambiguity the view's has fixed, and then the real expression steps
+inside the operand instead. -/
 def PendRedex (r : RExpr) : Prop :=
-  ∃ n ty p f₁ r₀ l, r = .op n ty [.loc p f₁, r₀] ∧ compoundLhs n = some l
+  ∃ n ty p f₁ r₀ l, r = .op n ty [.loc p f₁, r₀] ∧ compoundLhs n = some l ∧ r₀.done = none
+
+/-- A view memory a redex's undefined behaviour is judged over
+(`RedUB.placed`, `RedUB.nullptrAccess`, `RedUB.picked`): more addresses
+revealed, and perhaps then some bytes picked. -/
+def ViewPick (V V₁ : Mem) : Prop :=
+  RevealMore V V₁ ∨ ∃ V₀ b off xs, RevealMore V V₀ ∧ PickAt V₀ b off xs V₁
 
 /-! ### Kinds outside the fragment -/
 
@@ -87,12 +94,11 @@ theorem red_sim {r M r' M'} (hs : Red X r M r' M')
     (hplex : PtrCmpRedex r → ∃ pl, Placement M pl)
     (hheld : ∀ n ty p f ks v fp m₂ t, r = .op n ty (.loc p f :: ks) → Red X r M (.val v fp) m₂ →
       fp.getLast? = some t → ∀ y f₂ bs, ks = [.val y f₂, .val (.agg bs) []] → bs.length = t.size)
-    (hheldC : HeldSize X r)
-    (hpend : PendRedex r → RedSim K X r M r' M') :
+    (hheldC : HeldSize X r) :
     RedSim K X r M r' M' := by
   cases hs
   case defer => apply RedSim.defer <;> first | assumption | exact hheld _ _ _ _ _ _ _ _ _ rfl ‹_› ‹_›
-  case compoundRead => exact hpend ⟨_, _, _, _, _, _, rfl, ‹_›⟩
+  case compoundRead => apply RedSim.compoundRead <;> assumption
   case compoundHeld => apply RedSim.compoundHeld <;> first | assumption | exact hheldC _ _ _ _ _ _ _ _ _ _ rfl ‹_› ‹_›
   case arrayDecay => apply RedSim.arrayDecay <;> assumption
   case localVar => apply RedSim.localVar <;> assumption
@@ -146,7 +152,7 @@ theorem red_prog {rv V rv' V'} (hs : Red X rv V rv' V')
     RedProg K X rv V := by
   cases hs
   case defer => apply RedProg.defer <;> first | assumption | exact hheld _ _ _ _ _ _ _ _ _ rfl ‹_› ‹_›
-  case compoundRead => exact hpend ⟨_, _, _, _, _, _, rfl, ‹_›⟩
+  case compoundRead => exact hpend ⟨_, _, _, _, _, _, rfl, ‹_›, ‹_›⟩
   case compoundHeld => apply RedProg.compoundHeld <;> first | assumption | exact hheldC _ _ _ _ _ _ _ _ _ _ rfl ‹_› ‹_›
   case arrayDecay => apply RedProg.arrayDecay <;> assumption
   case localVar => apply RedProg.localVar <;> assumption
@@ -190,38 +196,55 @@ theorem red_prog {rv V rv' V'} (hs : Red X rv V rv' V')
 
 set_option maxHeartbeats 4000000 in
 /-- **A real redex of the fragment undefined is undefined in the view.** -/
-theorem redUB_sim {r M} (hub : RedUB X r M)
-    (hprog : ∀ rv V rv' V', Red X rv V rv' V' → RedProg K X rv V)
+theorem redUB_sim {r M V rv} (hub : RedUB X r M) (hM : MRel K M V) (hE : ERel K M r rv) (hf : rfragOK r = true)
+    (hprog : ∀ V₁ rv' V', ViewPick V V₁ → (RedInSlice X.L.target (X.L.enums X.act.unit) rv ∨ NullptrRedex rv) →
+      Red X rv V₁ rv' V' → RedProg K X rv V₁)
     (hheld : HeldSize X r) :
-    RedUBSim K X r M := by
-  revert hheld
-  cases hub
-  all_goals intro hheld
-  case ptrToIntRange => apply RedUBSim.ptrToIntRange <;> assumption
-  case placed => apply RedUBSim.placed <;> assumption
-  case picked => apply RedUBSim.picked <;> assumption
-  case volCplxLoad => apply RedUBSim.volCplxLoad <;> assumption
-  case volCplxStore => apply RedUBSim.volCplxStore <;> assumption
-  case fcompoundBack => apply RedUBSim.fcompoundBack <;> assumption
-  case nullptrAccess => apply RedUBSim.nullptrAccess <;> assumption
-  case bfFcompoundBack => apply RedUBSim.bfFcompoundBack <;> assumption
-  case bitField => apply RedUBSim.bitField <;> assumption
-  case bitFieldAt => apply RedUBSim.bitFieldAt <;> assumption
-  case held => apply RedUBSim.held <;> first | assumption | exact hheld _ _ _ _ _ _ _ _ _ _ rfl ‹_› ‹_›
-  case earlyRead => apply RedUBSim.earlyRead <;> assumption
-  case litStoreUB => apply RedUBSim.litStoreUB <;> assumption
-  case litStoreBFUB => apply RedUBSim.litStoreBFUB <;> assumption
-  case litZeroBFUB => apply RedUBSim.litZeroBFUB <;> assumption
-  case sqrtOperand => apply RedUBSim.sqrtOperand <;> assumption
-  case volObj => apply RedUBSim.volObj <;> assumption
-  case earlyVolObj => apply RedUBSim.earlyVolObj <;> assumption
-  case volCopy => apply RedUBSim.volCopy <;> assumption
-  case volBitField => apply RedUBSim.volBitField <;> assumption
-  case volVa => apply RedUBSim.volVa <;> assumption
-  case volVaArg => apply RedUBSim.volVaArg <;> assumption
-  case vaArgBad => apply RedUBSim.vaArgBad <;> assumption
-  case volAgg => apply RedUBSim.volAgg <;> assumption
-  all_goals (intro V rv _ _ hf; first | red_vac | kind_vac)
+    RedUB X rv V := by
+  cases hub with
+  | placed h₁ h₂ h₃ =>
+    obtain ⟨V₁, hR, hM₁, hk⟩ := hM.revealMore h₁
+    have hsl := hE.redInSlice h₂
+    exact .placed hR hsl (fun ⟨_, _, hst⟩ => h₃ (hprog _ _ _ (.inl hR) (.inl hsl) hst _ _ hM₁ (hE.pkeep hk.pkeep) hf))
+  | nullptrAccess h₁ h₂ h₃ =>
+    obtain ⟨V₁, hR, hM₁, hk⟩ := hM.revealMore h₂
+    have hn := hE.nullptrRedex h₁
+    exact .nullptrAccess hn hR (fun ⟨_, _, hst⟩ => h₃ (hprog _ _ _ (.inl hR) (.inr hn) hst _ _ hM₁ (hE.pkeep hk.pkeep) hf))
+  | picked h₁ h₂ h₃ h₄ h₅ =>
+    obtain ⟨V₀, hR, hM₀, hk₀⟩ := hM.revealMore h₁
+    have hE₀ := hE.pkeep hk₀.pkeep
+    obtain ⟨t, p, c, al, ht, hacc, hpk, hsz, hres⟩ := h₂
+    obtain ⟨pv, ht', hp⟩ := erel_readTarget hE₀ hf ht
+    obtain ⟨V₁, hpv, hM₁, hk₁⟩ := hM₀.pickAt h₃
+    have hsl := hE.redInSlice h₄
+    exact .picked hR ⟨t, pv, c, al, ht', hacc, hpk, hsz, hM₀.resolve₀ hp hres⟩ hpv hsl
+      (fun ⟨_, _, hst⟩ => h₅ (hprog _ _ _ (.inr ⟨_, _, _, _, hR, hpv⟩) (.inl hsl) hst _ _ hM₁ (hE₀.pkeep hk₁.pkeep) hf))
+  | held h₁ h₂ h₃ h₄ h₅ =>
+    exact RedUBSim.held h₁ h₂ h₃ h₄ h₅ (hheld _ _ _ _ _ _ _ _ _ _ rfl h₁ h₂) V rv hM hE hf
+  | _ =>
+    refine (?_ : RedUBSim K X _ M) V rv hM hE hf
+    first
+      | (apply RedUBSim.ptrToIntRange <;> assumption)
+      | (apply RedUBSim.volCplxLoad <;> assumption)
+      | (apply RedUBSim.volCplxStore <;> assumption)
+      | (apply RedUBSim.fcompoundBack <;> assumption)
+      | (apply RedUBSim.bfFcompoundBack <;> assumption)
+      | (apply RedUBSim.bitField <;> assumption)
+      | (apply RedUBSim.bitFieldAt <;> assumption)
+      | (apply RedUBSim.earlyRead <;> assumption)
+      | (apply RedUBSim.litStoreUB <;> assumption)
+      | (apply RedUBSim.litStoreBFUB <;> assumption)
+      | (apply RedUBSim.litZeroBFUB <;> assumption)
+      | (apply RedUBSim.sqrtOperand <;> assumption)
+      | (apply RedUBSim.volObj <;> assumption)
+      | (apply RedUBSim.earlyVolObj <;> assumption)
+      | (apply RedUBSim.volCopy <;> assumption)
+      | (apply RedUBSim.volBitField <;> assumption)
+      | (apply RedUBSim.volVa <;> assumption)
+      | (apply RedUBSim.volVaArg <;> assumption)
+      | (apply RedUBSim.vaArgBad <;> assumption)
+      | (apply RedUBSim.volAgg <;> assumption)
+      | (intro V rv _ _ hf; first | red_vac | kind_vac)
 
 end
 
