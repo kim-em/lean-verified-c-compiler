@@ -124,9 +124,9 @@ theorem trans {m₁ m₂ m₃ : Mem} (h₁ : Keeps m₁ m₂) (h₂ : Keeps m₂
 
 /-- **A call reads alike**: a memory that keeps a fresh `m` has `m`'s
 blocks as they were and the call's own dead, so every block live in
-either is alike (`LiveAlike`), and pure expressions have the same values
-in both (`vals_liveAlike`). -/
-theorem liveAlike {m m₂ : Mem} (hf : Mem.Fresh m) (h : Keeps m m₂) : LiveAlike m₂ m := by
+either is alike (`LiveEq`), and pure expressions have the same values
+in both (`vals_liveEq`). -/
+theorem liveEq {m m₂ : Mem} (hf : Mem.Fresh m) (h : Keeps m m₂) : LiveEq m₂ m := by
   intro b hb
   by_cases hlt : b < m.next
   · exact shapeOf_of_blocks (h.old b hlt)
@@ -327,9 +327,9 @@ theorem ext (h : KeepsP m m₂) : m₂.extCalls = m.extCalls := (show Keeps _ _ 
 theorem cellVal (h : KeepsP m m₂) {b : BlockId} (hb : b < m.next) (n : Nat) (s : Bool) (al : Nat) :
     VerifiedCC.Logic.cellVal m₂ b n s al = VerifiedCC.Logic.cellVal m b n s al := Keeps.cellVal h hb n s al
 
-/-- A memory kept but for its constraints reads alike (`Keeps.liveAlike`). -/
-theorem liveAlike (hf : Mem.Fresh m) (h : KeepsP m m₂) : LiveAlike m₂ m :=
-  fun b hb => (show Keeps _ _ from h).liveAlike hf b hb
+/-- A memory kept but for its constraints reads alike (`Keeps.liveEq`). -/
+theorem liveEq (hf : Mem.Fresh m) (h : KeepsP m m₂) : LiveEq m₂ m :=
+  fun b hb => (show Keeps _ _ from h).liveEq hf b hb
 
 end KeepsP
 

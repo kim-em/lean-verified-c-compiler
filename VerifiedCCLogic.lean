@@ -6,6 +6,7 @@ import VerifiedCCLogic.ConstFree
 import VerifiedCCLogic.VolFree
 import VerifiedCCLogic.Exec
 import VerifiedCCLogic.Cells
+import VerifiedCCLogic.MonoTac
 import VerifiedCCLogic.PtrCells
 import VerifiedCCLogic.Pure
 import VerifiedCCLogic.Arrays

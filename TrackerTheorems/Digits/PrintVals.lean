@@ -133,7 +133,7 @@ theorem bufS_ok {pre inc : Bool} {l : List SrcPos} {loc : SrcPos} {x r : Int} {o
   slot := by
     show SlotAt M bB off 1 1
     obtain ⟨blk, hb, ⟨-, ha, hk, hs, -, -, hv, hc⟩, hw⟩ := hg.buf
-    exact ⟨blk, hb, ⟨by decide, ha, by simp [Block.isObject, hk], by omega, Nat.one_dvd _, Nat.one_dvd _, by decide,
+    exact ⟨blk, hb, ⟨by decide, ha, by simp [Block.isObject, hk], by omega, .inl (Nat.one_dvd _), Nat.one_dvd _, by decide,
       hv⟩, writableBytes_of_blockConstFree hw hc off 1⟩
   enc := encode_int _ _ _
   val := .inl ⟨1, true, d, rfl, rfl, rfl, rfl⟩
