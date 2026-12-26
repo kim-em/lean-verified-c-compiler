@@ -512,9 +512,9 @@ theorem slice_void {es : Array EnumInfo} {q : QualType} (h : Slice.isVoidTy q = 
 /-- `Typed`'s arm for a one-operand builtin other than `va_start` and
 `va_end` (varargs-defs PR 1b): a byte swap or bit count
 (`Typed.bitBuiltinOk`). -/
-theorem node'_bit {X : Typed.Ctx} {ty : QualType} {b : Builtin} {e : Ast.Expr} {nm : String} {fe fl vla vo : Bool}
+theorem node'_bit {X : Typed.Ctx} {ty : QualType} {b : Builtin} {e : Ast.Expr} {nm : String} {fe fl vla vo am : Bool}
     (hb : b ≠ .vaStart ∧ b ≠ .vaEnd) :
-    Typed.node' X ty (.builtin b ⟨[e]⟩ nm fe) fl vla vo = (Typed.expr X e fl vla vo &&
+    Typed.node' X ty (.builtin b ⟨[e]⟩ nm fe) fl vla vo am = (Typed.expr X e fl vla vo am &&
       Typed.bitBuiltinOk b (Typed.tyOf X.P.enums e vo) (match vo with | false => Slice.QualType.slice? X.P.enums ty | true => Slice.QualType.sliceV? X.P.enums ty)) := by
   cases b <;> first | exact absurd rfl hb.1 | exact absurd rfl hb.2 | (simp only [Typed.node']; done) | rfl
 
@@ -526,9 +526,24 @@ def ValOk (es : Array EnumInfo) (ty : QualType) (r : Option AExpr) : Prop :=
 theorem valOk_some {es : Array EnumInfo} {ty : QualType} {v : AExpr} (h : ∀ τ, Slice.QualType.slice? es ty = some τ → v.1 = sty τ) :
     ValOk es ty (some v) := fun τ hτ => ⟨v, rfl, h τ hτ⟩
 
+/-- A designator `Typed.lvalue` takes is no bit-field designator (a
+bit-field has no address; `Typed.bfLvalue` types it, BF-3), so the
+lowering takes it by its ordinary branches (`isBfDesig`). -/
+theorem isBfDesig_of_lvalue {Y : Typed.Ctx} {l : Ast.Expr} {fl vl vo atom bf : Bool}
+    (h : Typed.lvalue Y l fl vl vo atom bf = true) : isBfDesig l = false := by
+  obtain ⟨n, ty, c, lc⟩ := l
+  cases n <;> first | rfl | simp [Typed.lvalue] at h
+
+/-- The side condition of `rvalueNode`'s equations for an ordinary
+designator: it is no bit-field designator. -/
+theorem not_bfDesig {l : Ast.Expr} (h : isBfDesig l = false) :
+    ∀ x c i ty cat loc, l = .mk (.bitField x c i) ty cat loc → False := by
+  rintro _ _ _ _ _ _ rfl; simp [isBfDesig] at h
+
 /-- The lowering of a scalar assignment: the address, the value, the
 store. -/
-theorem rvalueNode_assign {X : ECtx} {ty : QualType} {l r : Ast.Expr} {fl : Bool} (h : ∀ c, l.ty.ty ≠ .composite c) :
+theorem rvalueNode_assign {X : ECtx} {ty : QualType} {l r : Ast.Expr} {fl : Bool} (h : ∀ c, l.ty.ty ≠ .composite c)
+    (hb : isBfDesig l = false) :
     rvalueNode X ty (.assign l r) fl = (do
       let a ← lvalue X l fl
       let t ← styOf X.P.enums X.T l.ty fl
@@ -537,7 +552,9 @@ theorem rvalueNode_assign {X : ECtx} {ty : QualType} {l r : Ast.Expr} {fl : Bool
       pure (some ⟨t, v⟩)) := by
   rw [rvalueNode.eq_def]; dsimp only; split
   · rename_i hc; exact absurd hc (h _)
-  · rfl
+  · split
+    · simp [isBfDesig] at hb
+    · rfl
 
 /-- The lowering of a structure assignment `l = e` (`e` under its lvalue
 conversion): the two addresses, then the `copy` of the structure's size. -/
@@ -553,7 +570,7 @@ theorem rvalueNode_assignAgg {X : ECtx} {ty : QualType} {l e : Ast.Expr} {cf fe 
         emitI (.copy a b n (Compile.aggPad X.T X.P.composites X.P.enums k n))
         pure none
       | none => fail "a structure or union assignment of unknown size") := by
-  rw [rvalueNode]; split
+  rw [rvalueNode.eq_def]; dsimp only; split
   · rename_i hk'; rw [h] at hk'; cases hk'; simp only [hlv, hev, Bool.or_false, Bool.false_eq_true, hok, if_true, if_false]; rfl
   · rename_i hc; exact absurd h (hc k)
 
@@ -578,11 +595,18 @@ theorem sty_scalar (τ : Ty) : IsIntSty (sty τ) ∨ sty τ = .ptr := by
 /-- The expression context of the lowering and the typing context
 `Typed.Ctx` describe the same function, of units that agree on the
 lowering's view (`Lower.UnitView`: the typing context's unit's view is
-the lowering's), every variable it types having a slot. -/
+the lowering's), every variable it types having a slot, for the same
+target (the typing's facts of an atomic object's access are at its
+target, `Typed.atomTyOf`). -/
 structure Compat (X : ECtx) (Y : Typed.Ctx) : Prop where
   T : X.T = Target.x86_64_linux
   P : X.P = Y.P.view
   slot : ∀ x, (Y.varTy x).isSome → (X.slotOf x).isSome
+  YT : Y.T = X.T
+
+/-- The typing context's target is x86-64 (`Compat.YT`, `Compat.T`). -/
+theorem Compat.typedT {X : ECtx} {Y : Typed.Ctx} (hc : Compat X Y) : Y.T = Target.x86_64_linux :=
+  hc.YT.trans hc.T
 
 theorem succ_styOf' {es : Array EnumInfo} {T : Target} (hT : T = Target.x86_64_linux) {q : QualType} {τ : Ty} {fl : Bool}
     (h : Slice.QualType.slice? es q = some τ) : Succ (styOf es T q fl) (· = sty τ) := by

@@ -9,16 +9,17 @@ import VerifiedCCLogic.VolFree
 
 `cellVal m b n s al`: the integer an object of block `b` holds when it
 is read at offset 0 with the chunk `.int n s` and alignment `al`, if
-the block is a live, writable object of at least `n` bytes whose
-recorded alignment `al` divides, with no volatile bit (`blockVolFree`) and no
+the block is a live, writable object of at least `n` bytes aligned to
+`al` by its recorded alignment or by its fixed address (`BlkAligned`,
+below), with no volatile bit (`blockVolFree`) and no
 `const` bit (`blockConstFree`, so that a store may write its bytes,
 `Block.WritableBytes`), and its first `n` bytes
 are integer bytes (no pointer fragment, none indeterminate). Then the
 read has exactly one outcome, which leaves the memory as it is
 (`load_cell`, `load_cell_inv`), and a store of an integer has exactly
 one outcome, which changes only that block (`store_cell`,
-`store_cell_inv`). Revealing addresses changes no `cellVal`
-(`cellVal_revealMore`).
+`store_cell_inv`). Revealing addresses keeps every `cellVal` that
+succeeds (`cellVal_revealMore`).
 
 `cellValAt m b off n s al`: the same for a read at offset `off`, of a
 block that may be read-only (`ReadOK`), aligned to `al` by its recorded
@@ -30,8 +31,7 @@ implies the semantics' `Mem.Aligned` in every placement,
 shape (`shapeOf`: size, alignment, liveness, kind, contents, declared
 type and address). Revealing an address may only make more reads
 succeed, each with its old value (`ShapeLE`, `shapeLE_revealMore`,
-`cellValAt_le`, `ptrCellAt_le`); `cellVal`, which asks the recorded
-alignment, it keeps (`cellVal_le`).
+`cellValAt_le`, `ptrCellAt_le`, `cellVal_le`).
 -/
 
 namespace VerifiedCC.Logic
@@ -45,14 +45,53 @@ def intsOf : List AByte → Option (List (BitVec 8))
   | .int v :: bs => (intsOf bs).map (v :: ·)
   | _ => none
 
+/-- **Block `blk` is aligned to `al`** in every placement: its recorded
+alignment is a multiple of `al`, or its address is fixed (`Block.addr`,
+which every consistent placement keeps, `Mem.Consistent`) and a
+multiple of `al`. The second case is the environment's heap: a block
+`malloc` gives records alignment 1 and a 16-aligned address
+(`Libc.malloc`, `Mem.EnvOps.alloc`; `BlkAligned.of_addr`). Stores keep
+it; revealing an address can only make it hold (`BlkAligned.reveal`). -/
+def BlkAligned (blk : Block) (al : Nat) : Prop :=
+  al ∣ blk.align ∨ ∃ a, blk.addr = some a ∧ al ∣ a
+
+instance (blk : Block) (al : Nat) : Decidable (BlkAligned blk al) := by
+  unfold BlkAligned
+  cases h : blk.addr with
+  | none => exact if hd : al ∣ blk.align then isTrue (.inl hd) else isFalse (by simp [hd])
+  | some a => exact if hd : al ∣ blk.align ∨ al ∣ a then isTrue (by simpa using hd) else isFalse (by simpa using hd)
+
+theorem BlkAligned.of_addr {blk : Block} {a al : Nat} (h : blk.addr = some a) (ha : al ∣ a) :
+    BlkAligned blk al := .inr ⟨a, h, ha⟩
+
+theorem BlkAligned.mono {blk : Block} {al al' : Nat} (h : BlkAligned blk al') (hd : al ∣ al') :
+    BlkAligned blk al := by
+  rcases h with h | ⟨a, ha, h⟩
+  · exact .inl (Nat.dvd_trans hd h)
+  · exact .inr ⟨a, ha, Nat.dvd_trans hd h⟩
+
+/-- An aligned block is aligned at an offset `al` divides, in every
+placement. -/
+theorem BlkAligned.aligned {m : Mem} {b : BlockId} {blk : Block} {off al : Nat} {ps : PtrSub}
+    (hb : m.blocks b = some blk) (ha : BlkAligned blk al) (ho : al ∣ off) :
+    Mem.Aligned m (.blk b off ps) al := by
+  intro pl hpl
+  obtain ⟨h1, -, -, h4⟩ := hpl.1.1 b blk hb
+  simp only [Mem.locOf, Ptr.loc]
+  rcases ha with ha | ⟨a, hadr, ha⟩
+  · exact Nat.mod_eq_zero_of_dvd (Nat.dvd_add (Nat.dvd_trans ha (Nat.dvd_of_mod_eq_zero h1)) ho)
+  · rw [h4 a hadr]; exact Nat.mod_eq_zero_of_dvd (Nat.dvd_add ha ho)
+
 /-- A block that a scalar integer access of `n` bytes at offset 0, with
 alignment `al`, reads and writes as an integer object: its declared
 type has no `const` bit and no volatile bit (`blockConstFree`,
 `blockVolFree`: neither the type, at any array depth, nor a member of a
 structure or union an object of it contains; other composites of the
-unit are not read). -/
+unit are not read). The block is aligned to `al` by its recorded
+alignment or by its fixed address (`BlkAligned`), as for `ReadOK`, so a
+block `malloc` gives may be a cell. -/
 def CellOK (blk : Block) (n al : Nat) : Prop :=
-  0 < n ∧ blk.alive = true ∧ blk.kind = .object true ∧ n ≤ blk.size ∧ al ∣ blk.align ∧ 0 < al ∧
+  0 < n ∧ blk.alive = true ∧ blk.kind = .object true ∧ n ≤ blk.size ∧ BlkAligned blk al ∧ 0 < al ∧
     blockVolFree blk = true ∧ blockConstFree blk = true
 
 instance (blk : Block) (n al : Nat) : Decidable (CellOK blk n al) := by unfold CellOK; infer_instance
@@ -147,11 +186,8 @@ theorem cellVal_some {m : Mem} {b : BlockId} {n : Nat} {s : Bool} {al : Nat} {v 
 
 /-- The block of a cell is aligned for its access, in every placement. -/
 theorem aligned_cell {m : Mem} {b : BlockId} {blk : Block} {n al : Nat} (hb : m.blocks b = some blk)
-    (hok : CellOK blk n al) : Mem.Aligned m (.blk b 0 .whole) al := by
-  intro pl hpl
-  obtain ⟨h1, -, -, -⟩ := hpl.1.1 b blk hb
-  simp only [Ptr.loc, Mem.locOf, Nat.add_zero]
-  exact Nat.mod_eq_zero_of_dvd (Nat.dvd_trans hok.2.2.2.2.1 (Nat.dvd_of_mod_eq_zero h1))
+    (hok : CellOK blk n al) : Mem.Aligned m (.blk b 0 .whole) al :=
+  BlkAligned.aligned hb hok.2.2.2.2.1 (Nat.dvd_zero al)
 
 theorem resolve_cell {m : Mem} {b : BlockId} {blk : Block} {n al : Nat} (hb : m.blocks b = some blk)
     (hok : CellOK blk n al) : m.Resolve (.blk b 0 .whole) n al b 0 :=
@@ -277,7 +313,7 @@ theorem cellVal_storeMem {m : Mem} {b : BlockId} {n : Nat} {s : Bool} {al : Nat}
   obtain ⟨blk, hb, hok⟩ := h
   have hl : ((bytesOfInt n v).map VerifiedCC.C.AByte.int).length = n := by simp [bytesOfInt]
   have hok' : CellOK (Mem.setBytes blk 0 ((bytesOfInt n v).map VerifiedCC.C.AByte.int)) n al := by
-    simpa [CellOK, Mem.setBytes, blockConstFree, blockVolFree] using hok
+    simpa [CellOK, BlkAligned, Mem.setBytes, blockConstFree, blockVolFree] using hok
   have hg := getBytes_setBytes blk ((bytesOfInt n v).map VerifiedCC.C.AByte.int)
   rw [hl] at hg
   simp [cellVal, storeMem, hb, Mem.update, hok', hg, intsOf_map]
@@ -288,31 +324,6 @@ theorem cellVal_storeMem_ne {m : Mem} {b b' : BlockId} {n n' : Nat} {s : Bool} {
 
 /-! ### Revealed addresses -/
 
-theorem cellVal_reveal {m m' : Mem} {b a : Nat} (h : m.Reveal b m' a) (b' : BlockId) (n : Nat) (s : Bool)
-    (al : Nat) : cellVal m' b' n s al = cellVal m b' n s al := by
-  cases h with
-  | known => rfl
-  | fresh hb _ _ _ =>
-    by_cases hbb : b' = b
-    · subst hbb; simp [cellVal, Mem.update, hb, CellOK, blockConstFree, blockVolFree, Mem.getBytes]
-    · simp [cellVal, Mem.update, hbb]
-
-theorem cellVal_revealDead {m m' : Mem} {p : Ptr} (h : m.RevealDead p m') (b' : BlockId) (n : Nat) (s : Bool)
-    (al : Nat) : cellVal m' b' n s al = cellVal m b' n s al := by
-  cases h with
-  | @fresh b _ _ _ _ hb _ _ _ =>
-    by_cases hbb : b' = b
-    · subst hbb; simp [cellVal, Mem.update, hb, CellOK, blockConstFree, blockVolFree, Mem.getBytes]
-    · simp [cellVal, Mem.update, hbb]
-  | _ => rfl
-
-/-- **Revealing addresses changes no cell.** -/
-theorem cellVal_revealMore {m m' : Mem} (h : Mem.RevealMore m m') (b : BlockId) (n : Nat) (s : Bool) (al : Nat) :
-    cellVal m' b n s al = cellVal m b n s al := by
-  induction h with
-  | refl => rfl
-  | step hr _ ih => rw [ih, cellVal_reveal hr]
-  | dead hr _ ih => rw [ih, cellVal_revealDead hr]
 
 /-- The block of a cell has no volatile bit. -/
 theorem cellVal_nonvol {m : Mem} {b : BlockId} {n : Nat} {s : Bool} {al : Nat} {v : Int} {blk : Block}
@@ -321,43 +332,6 @@ theorem cellVal_nonvol {m : Mem} {b : BlockId} {n : Nat} {s : Bool} {al : Nat} {
   rw [hb] at hb'; cases hb'; exact hok.2.2.2.2.2.2.1
 
 /-! ### Reading at an offset -/
-
-/-- **Block `blk` is aligned to `al`** in every placement: its recorded
-alignment is a multiple of `al`, or its address is fixed (`Block.addr`,
-which every consistent placement keeps, `Mem.Consistent`) and a
-multiple of `al`. The second case is the environment's heap: a block
-`malloc` gives records alignment 1 and a 16-aligned address
-(`Libc.malloc`, `Mem.EnvOps.alloc`; `BlkAligned.of_addr`). Stores keep
-it; revealing an address can only make it hold (`BlkAligned.reveal`). -/
-def BlkAligned (blk : Block) (al : Nat) : Prop :=
-  al ∣ blk.align ∨ ∃ a, blk.addr = some a ∧ al ∣ a
-
-instance (blk : Block) (al : Nat) : Decidable (BlkAligned blk al) := by
-  unfold BlkAligned
-  cases h : blk.addr with
-  | none => exact if hd : al ∣ blk.align then isTrue (.inl hd) else isFalse (by simp [hd])
-  | some a => exact if hd : al ∣ blk.align ∨ al ∣ a then isTrue (by simpa using hd) else isFalse (by simpa using hd)
-
-theorem BlkAligned.of_addr {blk : Block} {a al : Nat} (h : blk.addr = some a) (ha : al ∣ a) :
-    BlkAligned blk al := .inr ⟨a, h, ha⟩
-
-theorem BlkAligned.mono {blk : Block} {al al' : Nat} (h : BlkAligned blk al') (hd : al ∣ al') :
-    BlkAligned blk al := by
-  rcases h with h | ⟨a, ha, h⟩
-  · exact .inl (Nat.dvd_trans hd h)
-  · exact .inr ⟨a, ha, Nat.dvd_trans hd h⟩
-
-/-- An aligned block is aligned at an offset `al` divides, in every
-placement. -/
-theorem BlkAligned.aligned {m : Mem} {b : BlockId} {blk : Block} {off al : Nat} {ps : PtrSub}
-    (hb : m.blocks b = some blk) (ha : BlkAligned blk al) (ho : al ∣ off) :
-    Mem.Aligned m (.blk b off ps) al := by
-  intro pl hpl
-  obtain ⟨h1, -, -, h4⟩ := hpl.1.1 b blk hb
-  simp only [Mem.locOf, Ptr.loc]
-  rcases ha with ha | ⟨a, hadr, ha⟩
-  · exact Nat.mod_eq_zero_of_dvd (Nat.dvd_add (Nat.dvd_trans ha (Nat.dvd_of_mod_eq_zero h1)) ho)
-  · rw [h4 a hadr]; exact Nat.mod_eq_zero_of_dvd (Nat.dvd_add ha ho)
 
 /-- A block that a scalar integer read of `n` bytes at offset `off`,
 with alignment `al`, reads as an integer object: a live object,
@@ -412,18 +386,9 @@ theorem cellValAt_of_cellVal {m : Mem} {b : BlockId} {n : Nat} {s : Bool} {al : 
     (h : cellVal m b n s al = some v) : cellValAt m b 0 n s al = some v := by
   obtain ⟨blk, ints, hb, hok, hi, rfl⟩ := cellVal_some h
   have hok' : ReadOK blk 0 n al :=
-    ⟨hok.1, hok.2.1, by simp [Block.isObject, hok.2.2.1], by simpa using hok.2.2.2.1, .inl hok.2.2.2.2.1,
+    ⟨hok.1, hok.2.1, by simp [Block.isObject, hok.2.2.1], by simpa using hok.2.2.2.1, hok.2.2.2.2.1,
       Nat.dvd_zero _, hok.2.2.2.2.2.1, hok.2.2.2.2.2.2.1⟩
   simp [cellValAt, hb, hok', hi]
-
-/-- A block read at an offset is aligned for its access, in every
-placement. -/
-theorem aligned_at {m : Mem} {b : BlockId} {blk : Block} {off al : Nat} (hb : m.blocks b = some blk)
-    (ha : al ∣ blk.align) (ho : al ∣ off) : Mem.Aligned m (.blk b off .whole) al := by
-  intro pl hpl
-  obtain ⟨h1, -, -, -⟩ := hpl.1.1 b blk hb
-  simp only [Mem.locOf]
-  exact Nat.mod_eq_zero_of_dvd (Nat.dvd_add (Nat.dvd_trans ha (Nat.dvd_of_mod_eq_zero h1)) ho)
 
 theorem resolve_at {m : Mem} {ps : PtrSub} {b : BlockId} {blk : Block} {off n al : Nat} (hb : m.blocks b = some blk)
     (hok : ReadOK blk off n al) : m.Resolve (.blk b off ps) n al b off :=
@@ -626,7 +591,8 @@ theorem cellVal_congr {m₁ m : Mem} {b : BlockId} (h : shapeOf m₁ b = shapeOf
     (al : Nat) : cellVal m₁ b n s al = cellVal m b n s al := by
   rcases shapeOf_eq h with ⟨h₁, h₂⟩ | ⟨blk₁, blk, h₁, h₂, e1, e2, e3, e4, e6, e7⟩
   · simp [cellVal, h₁, h₂]
-  · have hr : CellOK blk₁ n al = CellOK blk n al := by simp [CellOK, blockConstFree, blockVolFree, e1, e2, e3, e4, e7]
+  · have hr : CellOK blk₁ n al = CellOK blk n al := by
+      simp [CellOK, BlkAligned, blockConstFree, blockVolFree, e1, e2, e3, e4, e7, shapeOf_addr h h₁ h₂]
     have hg : Mem.getBytes blk₁ 0 n = Mem.getBytes blk 0 n := by simp [Mem.getBytes, e6]
     simp only [cellVal, h₁, h₂, hr, hg]
 
@@ -656,6 +622,12 @@ def ShapeLE (m₁ m : Mem) (b : BlockId) : Prop :=
     ∃ blk₁ blk, m₁.blocks b = some blk₁ ∧ m.blocks b = some blk ∧ BlockLE blk blk₁
 
 theorem BlockLE.refl (blk : Block) : BlockLE blk blk := ⟨rfl, rfl, rfl, rfl, rfl, rfl, fun _ h => h⟩
+
+theorem BlkAligned.le {blk blk₁ : Block} {al : Nat} (ha : BlkAligned blk al) (h : BlockLE blk blk₁) :
+    BlkAligned blk₁ al := by
+  rcases ha with ha | ⟨a, hadr, ha⟩
+  · exact .inl (by rw [h.2.1]; exact ha)
+  · exact .inr ⟨a, h.2.2.2.2.2.2 a hadr, ha⟩
 
 theorem BlockLE.trans {a b c : Block} (h₁ : BlockLE a b) (h₂ : BlockLE b c) : BlockLE a c := by
   obtain ⟨e1, e2, e3, e4, e5, e6, e7⟩ := h₁
@@ -727,13 +699,22 @@ theorem ptrCellAt_le {m₁ m : Mem} {b : BlockId} (h : ShapeLE m₁ m b) {off al
       simp only [readOK_le hle hok, ↓reduceIte, hg]; exact hv
     · cases hv
 
-theorem cellVal_le {m₁ m : Mem} {b : BlockId} (h : ShapeLE m₁ m b) (n : Nat) (s : Bool) (al : Nat) :
-    cellVal m₁ b n s al = cellVal m b n s al := by
-  rcases h with ⟨h₁, h₂⟩ | ⟨blk₁, blk, h₁, h₂, e1, e2, e3, e4, e6, e7, -⟩
-  · simp [cellVal, h₁, h₂]
-  · have hr : CellOK blk₁ n al = CellOK blk n al := by simp [CellOK, blockConstFree, blockVolFree, e1, e2, e3, e4, e7]
-    have hg : Mem.getBytes blk₁ 0 n = Mem.getBytes blk 0 n := by simp [Mem.getBytes, e6]
-    simp only [cellVal, h₁, h₂, hr, hg]
+theorem cellOK_le {blk blk₁ : Block} (h : BlockLE blk blk₁) {n al : Nat} (hr : CellOK blk n al) :
+    CellOK blk₁ n al := by
+  obtain ⟨r1, r2, r3, r4, r5, r6, r7, r8⟩ := hr
+  have r5' := r5.le h
+  obtain ⟨e1, -, e3, e4, -, e6, -⟩ := h
+  exact ⟨r1, by rw [e3]; exact r2, by rw [e4]; exact r3, by rw [e1]; exact r4, r5', r6,
+    by simpa [blockVolFree, e6] using r7, by simpa [blockConstFree, e6] using r8⟩
+
+theorem cellVal_le {m₁ m : Mem} {b : BlockId} (h : ShapeLE m₁ m b) {n : Nat} {s : Bool} {al : Nat} {v : Int}
+    (hv : cellVal m b n s al = some v) : cellVal m₁ b n s al = some v := by
+  obtain ⟨blk, ints, hb, hok, hi, rfl⟩ := cellVal_some hv
+  rcases h with ⟨-, h₂⟩ | ⟨blk₁, blk', h₁, h₂, hle⟩
+  · rw [hb] at h₂; cases h₂
+  · rw [hb] at h₂; cases h₂
+    have hg : Mem.getBytes blk₁ 0 n = Mem.getBytes blk 0 n := by simp [Mem.getBytes, hle.2.2.2.2.1]
+    simp [cellVal, h₁, cellOK_le hle hok, hg, hi]
 
 theorem shapeLE_reveal {m m' : Mem} {b a : Nat} (h : m.Reveal b m' a) (b' : BlockId) : ShapeLE m' m b' := by
   cases h with
@@ -762,6 +743,11 @@ theorem shapeLE_revealMore {m m' : Mem} (h : Mem.RevealMore m m') (b : BlockId) 
   | refl => exact .refl _ _
   | step hr _ ih => exact ih.trans (shapeLE_reveal hr b)
   | dead hr _ ih => exact ih.trans (shapeLE_revealDead hr b)
+
+/-- **Revealing addresses keeps every cell** that reads, with its value. -/
+theorem cellVal_revealMore {m m' : Mem} (h : Mem.RevealMore m m') {b : BlockId} {n : Nat} {s : Bool} {al : Nat}
+    {v : Int} (hv : cellVal m b n s al = some v) : cellVal m' b n s al = some v :=
+  cellVal_le (shapeLE_revealMore h b) hv
 
 theorem shapeOf_of_blocks {m₁ m : Mem} {b : BlockId} (h : m₁.blocks b = m.blocks b) : shapeOf m₁ b = shapeOf m b := by
   simp [shapeOf, h]
@@ -843,7 +829,7 @@ theorem cellAt_storeMem {m : Mem} {b : BlockId} {n al' : Nat} {v : Int} (h : Cel
     CellAt (storeMem m b n v) b n al' := by
   obtain ⟨blk, hb, hok⟩ := h
   exact ⟨Mem.setBytes blk 0 ((bytesOfInt n v).map VerifiedCC.C.AByte.int), by simp [storeMem, hb, Mem.update],
-    by simpa [CellOK, Mem.setBytes, blockConstFree, blockVolFree] using hok⟩
+    by simpa [CellOK, BlkAligned, Mem.setBytes, blockConstFree, blockVolFree] using hok⟩
 
 theorem cellAt_storeMem_ne {m : Mem} {b b' : BlockId} {n n' al' : Nat} {v : Int} (hne : b' ≠ b)
     (h : CellAt m b' n' al') : CellAt (storeMem m b n v) b' n' al' := by
@@ -855,20 +841,20 @@ theorem cellAt_reveal {m m' : Mem} {b₀ a : Nat} (h : m.Reveal b₀ m' a) {b : 
   obtain ⟨blk, hb, hok⟩ := hc
   cases h with
   | known => exact ⟨blk, hb, hok⟩
-  | fresh hb' _ _ _ =>
+  | fresh hb' _ hn _ =>
     by_cases hbb : b = b₀
     · subst hbb; rw [hb] at hb'; cases hb'
-      exact ⟨{ blk with addr := some a }, by simp [Mem.update], by simpa [CellOK, blockConstFree, blockVolFree] using hok⟩
+      exact ⟨{ blk with addr := some a }, by simp [Mem.update], cellOK_le (blk := blk) (blk₁ := { blk with addr := some a }) ⟨rfl, rfl, rfl, rfl, rfl, rfl, by simp [hn]⟩ hok⟩
     · exact ⟨blk, by simp [Mem.update, hbb, hb], hok⟩
 
 theorem cellAt_revealDead {m m' : Mem} {p : Ptr} (h : m.RevealDead p m') {b : BlockId} {n al : Nat}
     (hc : CellAt m b n al) : CellAt m' b n al := by
   obtain ⟨blk, hb, hok⟩ := hc
   cases h with
-  | @fresh b₀ _ _ _ a hb' _ _ _ =>
+  | @fresh b₀ _ _ _ a hb' _ hn _ =>
     by_cases hbb : b = b₀
     · subst hbb; rw [hb] at hb'; cases hb'
-      exact ⟨{ blk with addr := some a }, by simp [Mem.update], by simpa [CellOK, blockConstFree, blockVolFree] using hok⟩
+      exact ⟨{ blk with addr := some a }, by simp [Mem.update], cellOK_le (blk := blk) (blk₁ := { blk with addr := some a }) ⟨rfl, rfl, rfl, rfl, rfl, rfl, by simp [hn]⟩ hok⟩
     · exact ⟨blk, by simp [Mem.update, hbb, hb], hok⟩
   | _ => exact ⟨blk, hb, hok⟩
 
@@ -930,7 +916,7 @@ theorem cellAt_alloc {m : Mem} {size align : Nat} {ty : DeclTy} {owner : Owner} 
     CellAt (m.alloc size align ty (.object true) owner rl).1 m.next n al :=
   ⟨{ size, align, contents := fun _ => .undef, alive := true, addr := none, exposed := false, born := m.clock,
       died := none, kind := .object true, owner, regLike := rl, ty },
-    by simp [Mem.alloc, Mem.update], hn, rfl, rfl, hsz, hal, hal0, hvty, hty⟩
+    by simp [Mem.alloc, Mem.update], hn, rfl, rfl, hsz, .inl hal, hal0, hvty, hty⟩
 
 theorem alloc_blocks_ne {m : Mem} {size align : Nat} {ty : DeclTy} {kind : BlockKind} {owner : Owner}
     {rl : Bool} {b : BlockId} (hb : b ≠ m.next) : (m.alloc size align ty kind owner rl).1.blocks b = m.blocks b := by
@@ -1031,7 +1017,7 @@ theorem resetOf_cellAt {m m' : Mem} {b b' : BlockId} {n' n al : Nat} (h : ResetO
     · exact hc
     · obtain ⟨blk', hb', hok⟩ := hc
       rw [hb] at hb'; cases hb'
-      exact ⟨Mem.setBytes blk 0 (List.replicate n' .undef), by simp [Mem.update], by simpa [CellOK, Mem.setBytes, blockConstFree, blockVolFree] using hok⟩
+      exact ⟨Mem.setBytes blk 0 (List.replicate n' .undef), by simp [Mem.update], by simpa [CellOK, BlkAligned, Mem.setBytes, blockConstFree, blockVolFree] using hok⟩
   · obtain ⟨blk', hb', hok⟩ := hc
     exact ⟨blk', by rw [resetOf_blocks_ne h hne, hb'], hok⟩
 

@@ -191,7 +191,7 @@ dead block may still hold them). -/
 theorem hxTable_of {bh : BlockId} {m : Mem} {blk : Block} (hb : m.blocks bh = some blk) (ha : blk.alive = true)
     (hk : blk.isObject = true) (hs : blk.size = 17) (hv : VerifiedCC.Logic.blockVolFree blk = true)
     (hc : ∀ d, d < 17 → blk.contents d = hxBytes.getD d .undef) : hxTable bh m :=
-  ⟨blk, hb, ⟨ha, hk, by rw [hs]; exact Nat.le_refl _, by simp⟩, hv, fun d hd => by
+  ⟨blk, hb, ⟨ha, hk, by rw [hs]; exact Nat.le_refl _, .inl (by simp)⟩, hv, fun d hd => by
     rw [hc d (by omega)]; exact (hxBytes_digit d hd).1⟩
 
 theorem decayExtent_hxHex {L : Linked} (hT : L.target = Target.x86_64_linux) (a : Act) (M : Mem) (l : SrcPos) :
