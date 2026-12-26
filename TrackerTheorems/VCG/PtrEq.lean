@@ -143,7 +143,7 @@ attribute [c_val_low] condVal_of_pureVal
   simp only [opVal] at h; simp only [condVal, h]; rfl
 
 /-- `a && b` with `a` 0: `b` is not looked at (C17 6.5.13p4). -/
-@[c_val] theorem cv_logAnd0 {a b : Ast.Expr} {ty : QualType} {cat : ValueCat} {loc : SrcPos}
+@[c_val_low] theorem cv_logAnd0 {a b : Ast.Expr} {ty : QualType} {cat : ValueCat} {loc : SrcPos}
     (h : opVal X m a = some 0) : condVal X m (.mk (.logAnd a b) ty cat loc) = some 0 := by
   simp only [opVal] at h; simp only [condVal, h]; rfl
 
@@ -157,7 +157,7 @@ attribute [c_val_low] condVal_of_pureVal
   · simp only [hx, ↓reduceIte, hb]; rfl
 
 /-- `a || b` with `a` nonzero: `b` is not looked at (C17 6.5.14p4). -/
-@[c_val] theorem cv_logOr1 {a b : Ast.Expr} {ty : QualType} {cat : ValueCat} {loc : SrcPos} {x : Int}
+@[c_val_low] theorem cv_logOr1 {a b : Ast.Expr} {ty : QualType} {cat : ValueCat} {loc : SrcPos} {x : Int}
     (h : opVal X m a = some x) (hx : x ≠ 0) : condVal X m (.mk (.logOr a b) ty cat loc) = some 1 := by
   simp only [opVal] at h; simp [condVal, h, hx]
 

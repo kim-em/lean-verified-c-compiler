@@ -17,15 +17,16 @@ import TrackerTheorems.Logic.Stack
 memory `M` of a call made from the caller's memory
 `m`, its open scopes `sc` (outermost first: the parameters, the body's
 block, the blocks inside it), each the start block and the number of
-blocks it pushed. Between two scopes (and after the last) the memory
-may have dead blocks of scopes already closed (`Keeps`); the blocks of
-an open scope are alive and private (`Pushed`).
+blocks it pushed. Before the first scope, between two scopes and after
+the last, the memory may have dead blocks of scopes already closed (`Keeps`); the blocks of
+an open scope exist, are private and have not died (`Pushed`), and are
+alive (a separate premise of `Chain.push`).
 
 * A write into a block of an open scope keeps the chain
   (`Chain.setMem`); so does a write into a block of the caller, made on
-  both sides (`Chain.setMem_lt`), which is how a write through a pointer
-  to the caller's objects is carried.
-* A scope opened (`Chain.push`) and closed (`Chain.pop`: its blocks
+  both sides (`Chain.setMem_lt`), for a proof that writes through a
+  pointer to the caller's objects (no statement rule does).
+* A scope opened (`Chain.push'`) and closed (`Chain.pop`: its blocks
   freed) keep it; with no scope open the chain is `Keeps m M`, the frame
   of a call that has returned (`Chain.keeps`).
 

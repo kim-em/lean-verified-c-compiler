@@ -16,10 +16,10 @@ does not give it (`Typed.lvalue`'s member case checks only `memberOk`,
 declaration in the unit has a volatile part are constrained: with a
 root of no volatile part `NInv` needs no member typing. A member operand
 rooted at a local of the body is constrained separately: the local's
-declared type passes `C.hasVolatile = false` (`LocalMembersOK`, vacuous
-today: no parameter or automatic object has a volatile part,
-`Admit.objs`; the third flip needs `checkVolMembers` for locals, per
-function).
+declared type passes `C.hasVolatile = false` (`LocalMembersOK`; since
+the third volatile flip admits parameters and automatic objects with a
+volatile part, `checkVolMembers` refuses a member access rooted at one,
+per function, `Admit.localPaths`).
 
 `exprMems` and its companions list the operands of the member accesses
 of an expression or statement, with the traversal of `exprRefs`

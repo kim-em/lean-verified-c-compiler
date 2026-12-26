@@ -18,14 +18,21 @@ and its value (`SV`: an integer, a pointer, or none known). The memory
 is sound (`MemOK`). A read or write at a type checks the type has the
 slot's layout (`LayOK`).
 
-* The value of a read of a slot's variable is the slot's (`Fr0.pureVal`,
-  `Fr0.ptrVal`, through `Fr0.readVal`).
-* An assignment to an integer slot (`Fr0.asg`, `Fr0.store`) and a
-  declaration with no initialiser (`Fr0.reset`) update the slot.
+* The value of a read of a slot's variable is the slot's (`Fr0.pureVal`
+  through `Fr0.readVal` for an integer, `Fr0.ptrVal` through `readPtr`
+  and `ptrCellAt` for a pointer).
+* An assignment to an integer slot: `Fr0.asg` gives the assignment's
+  premises (`Asg`) in the memory before it, and `Fr0.store` the frame
+  after it with the slot updated; a declaration with no initialiser
+  (`Fr0.reset`) updates the slot.
+* Writes to the caller's objects have no statement rule: a proof that
+  updates the caller's memory and the current one alike gets the
+  frame's chain by `Chain.setMem_lt`, and must itself show `MemOK` of the
+  new memory and that the tracked slots are kept.
 * Entering a block (`Fr0.alloc`) opens a scope with a slot per object;
   its end (`Fr0.pop`) closes it and drops them. With no scope left the
-  caller's memory is kept (`Fr0.done`); the scopes a `return` frees are
-  `Fr0.scopes`, so `Fr0.ret` gives `Keeps` and `MemOK` of the returned
+  caller's memory is kept (`Fr0.close`); the scopes a `return` frees are
+  `scopesOf`, so `Fr0.ret` gives `Keeps` and `MemOK` of the returned
   memory.
 * The entry of a function (`Fr0.entry`) opens the parameters' scope.
 
@@ -120,7 +127,8 @@ abbrev Fr0 (L : Linked) (m₀ : Mem) (sc : List (BlockId × Nat)) (A : Act) (σ 
 /-- The slot named `x`. -/
 def lookL (σ : List Slot) (x : String) : Option Slot := σ.find? (·.x == x)
 
-/-- The slots with the one named `x` given the value `v`. -/
+/-- The slots named `x` given the value `v` (every one; in a valid frame's
+list there is at most one). -/
 def updL (σ : List Slot) (x : String) (v : SV) : List Slot :=
   σ.map fun s => if s.x = x then { s with v := v } else s
 
@@ -675,7 +683,8 @@ def bounds (S : List Scope) : List (BlockId × Nat) := (S.map fun s => (s.c, s.k
 def scopes (S : List Scope) : List BlockId := (S.map fun s => List.range' s.c s.k).flatten
 
 /-- **The symbolic frame** (module documentation): the scopes `S`,
-innermost first, each with the slots of its objects. -/
+innermost first, each with the slots it tracks (`Fr0B.entry` and
+`Fr0B.alloc` give each object of the scope its slot). -/
 structure FrB (heap : Bool) (L : Linked) (m₀ : Mem) (A : Act) (S : List Scope) (M : Mem) : Prop where
   base : Fr0B heap L m₀ (bounds S) A (flat S) M
   within : ∀ s ∈ S, ∀ x ∈ s.σ, s.c ≤ x.b ∧ x.b < s.c + s.k
@@ -690,7 +699,8 @@ abbrev Fr (L : Linked) (m₀ : Mem) (A : Act) (S : List Scope) (M : Mem) : Prop 
 /-- The slot named `x`, the innermost. -/
 def look (S : List Scope) (x : String) : Option Slot := lookL (flat S) x
 
-/-- The slots with the one named `x` given the value `v`. -/
+/-- `updL` in every scope: the slots named `x` given the value `v` (in a
+valid frame, one slot). -/
 def upd (S : List Scope) (x : String) (v : SV) : List Scope := S.map fun s => { s with σ := updL s.σ x v }
 
 @[simp] theorem flat_nil : flat [] = [] := rfl
