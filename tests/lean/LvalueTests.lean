@@ -151,7 +151,7 @@ theorem h_exec {E : EnvSpec} {log : List Event} {k : Cont} {stk : List Frame} {b
   have hcast : ptrVal ⟨L, a⟩ m hCast = some (.blk b off .whole) := by
     rw [hCast, ptrVal_pconv hr]
     have h1 : ptrAlign L.target (L.prog a.unit) tUChar = 1 := by rw [hu]; rfl
-    exact castPtr_aligned hblk hal (by rw [h1]; exact Nat.one_dvd _) (by rw [h1]; exact Nat.one_dvd _)
+    exact castPtr_aligned hblk hal (by rw [h1]; exact Nat.one_dvd _) (.inl (by rw [h1]; exact Nat.one_dvd _))
   have hv : volFree ⟨L, a⟩ (.mk (.deref hCast false) tUChar .lvalue (ps 144)) = true := by
     simp [volFree, namedObj, ptrObj, hCast, rdPtr]
   refine exec_ret ?_ (.done rfl)
@@ -359,12 +359,13 @@ example : alignUp 8 16 = 16 ∧ alignUp 16 16 = 16 ∧ slotSize 32 = 32 ∧ slot
 pointer on (C17 6.5.2.3p4 designates a member of an object of the
 structure's type), even when the selected member alone would fit, and a
 block that is dead or not an object, and `castPtr`, outside the
-qualifier-only case (6.3.2.3p2, tried first), refuses a pointer whose
-offset or whose block's recorded alignment is not a multiple of the new
-pointee's alignment, or whose block is dead. These are the helpers'
-checks, not C's: a block whose recorded alignment is 1 may still be
-placed at an address aligned for the pointee, where 6.3.2.3p7 permits
-the conversion; outside the qualifier-only case, `castPtr` covers only
+qualifier-only and from-`void *` cases (6.3.2.3p2, p1, tried first), refuses a pointer whose
+offset is not a multiple of the new pointee's alignment, or whose block
+is aligned to it neither by its recorded alignment nor by its fixed
+address (`BlkAligned`), or whose block is dead. These are the helpers'
+checks, not C's: a block whose recorded alignment is 1 and that has no
+fixed address may still be placed at an address aligned for the
+pointee, where 6.3.2.3p7 permits the conversion; outside the qualifier-only case, `castPtr` covers only
 the conversions that are aligned in every placement (6.3.2.3p7). Dropping any of these checks makes one of them
 fail. -/
 
@@ -387,16 +388,18 @@ example {a : Act} {m : Mem} {b : BlockId} {blk : Block} (hu : a.unit = 0) (hblk 
     (hs : blk.size = 24) : memberPtr ⟨L, a⟩ m 1 0 (.blk b 16 .whole) = none := by
   simp [memberPtr, hu, L, P, Linked.comps, memberOf, compSize, cS, addPtr, hblk, hs]
 
-/-- Offset 0 of a live block whose recorded alignment is 1: `castPtr`
-gives no conversion of `unsigned char *` to `unsigned *` (its check that
-4 divides the recorded alignment; the block may still be placed at an
-address that is a multiple of 4). -/
+/-- Offset 0 of a live block whose recorded alignment is 1 and that has
+no fixed address: `castPtr` gives no conversion of `unsigned char *` to
+`unsigned *` (its check that the block is aligned to 4, `BlkAligned`;
+the block may still be placed at an address that is a multiple of 4). -/
 example {a : Act} {m : Mem} {b : BlockId} {blk : Block} (hu : a.unit = 0) (hblk : m.blocks b = some blk)
-    (hal : blk.align = 1) : castPtr ⟨L, a⟩ m tPUChar.ty tPUInt.ty (.blk b 0 .whole) = none := by
+    (hal : blk.align = 1) (hna : blk.addr = none) :
+    castPtr ⟨L, a⟩ m tPUChar.ty tPUInt.ty (.blk b 0 .whole) = none := by
   have h4 : ptrAlign L.target (L.prog a.unit) tUInt = 4 := by rw [hu]; rfl
   have hq : addsQuals (.pointer tUChar) tUInt = false := rfl
-  simp only [castPtr, tPUChar, tPUInt, QualType.ty, hq, hblk]
-  simp (config := { decide := true }) [h4, hal]
+  have hv : fromVoidPtr (.pointer tUChar) = false := rfl
+  simp only [castPtr, tPUChar, tPUInt, QualType.ty, hq, hv, hblk]
+  simp (config := { decide := true }) [h4, hal, BlkAligned, hna]
 
 /-- Adding `const` keeps even a misaligned pointer, of any block: the
 qualifier-only case is tried before the alignment check. -/
@@ -423,7 +426,7 @@ example {a : Act} {m : Mem} {b : BlockId} {blk : Block} (hu : a.unit = 0) (hblk 
       some (.blk b 0 .whole) := by
   have h4 : ptrAlign L.target (L.prog a.unit) tUInt = 4 := by rw [hu]; rfl
   exact castPtr_aligned (q := tUInt) hblk hal (by rw [h4]; exact Nat.dvd_zero _)
-    (by rw [h4, hba]; exact Nat.dvd_refl 4)
+    (.inl (by rw [h4, hba]; exact Nat.dvd_refl 4))
 
 /-- Offset 2 is not a multiple of `unsigned`'s alignment (4): `castPtr`
 gives no conversion of `unsigned char *` to `unsigned *` there (its
@@ -436,7 +439,8 @@ example {a : Act} {m : Mem} {b : BlockId} {blk : Block} (hu : a.unit = 0) (hblk 
     castPtr ⟨L, a⟩ m tPUChar.ty tPUInt.ty (.blk b 2 .whole) = none := by
   have h4 : ptrAlign L.target (L.prog a.unit) tUInt = 4 := by rw [hu]; rfl
   have hq : addsQuals (.pointer tUChar) tUInt = false := rfl
-  simp only [castPtr, tPUChar, tPUInt, QualType.ty, hq, hblk]
+  have hv : fromVoidPtr (.pointer tUChar) = false := rfl
+  simp only [castPtr, tPUChar, tPUInt, QualType.ty, hq, hv, hblk]
   simp (config := { decide := true }) [h4]
 
 /-- A dead block of 16 bytes holds no `struct s`, though it is big
@@ -460,7 +464,8 @@ example {a : Act} {m : Mem} {b : BlockId} {blk : Block} (hu : a.unit = 0) (hblk 
     castPtr ⟨L, a⟩ m tPUChar.ty tPUInt.ty (.blk b 0 .whole) = none := by
   have h4 : ptrAlign L.target (L.prog a.unit) tUInt = 4 := by rw [hu]; rfl
   have hq : addsQuals (.pointer tUChar) tUInt = false := rfl
-  simp only [castPtr, tPUChar, tPUInt, QualType.ty, hq, hblk]
+  have hv : fromVoidPtr (.pointer tUChar) = false := rfl
+  simp only [castPtr, tPUChar, tPUInt, QualType.ty, hq, hv, hblk]
   simp [hd]
 
 end VerifiedCC.LvalueTests

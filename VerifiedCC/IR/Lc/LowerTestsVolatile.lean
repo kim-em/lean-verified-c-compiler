@@ -1222,6 +1222,28 @@ def slotAccsOf (fl : Bool) (src : String) : Option (List String) :=
      "vload.char@0"],
    some ["load.entry@0", "vstore@0", "vload.char@0", "vstore@0", "vload.char@0", "vstore@0", "vload.char@0", "vstore@0",
      "vload.char@0"]]
+-- #1679: a K&R definition's volatile parameter, received as the
+-- unqualified `int` and unused in the body, is initialised at entry as a
+-- prototyped one is: the prologue's `entry` load and its `vstore`, the
+-- only memory instructions, and the same lowered body, which passes the
+-- Lc check (`accOf` gives the body only then).
+#guard [false, true].map (slotAccsOf · "void f(x) volatile int x; { }") =
+  [some ["load.entry@0", "vstore@0"], some ["load.entry@0", "vstore@0"]]
+#guard [false, true].map (accOf "void f(x) volatile int x; { }" ·) = [false, true].map (accOf "void f(volatile int x) { }" ·)
+#guard [false, true].map (fun fl => (accOf "void f(x) volatile int x; { }" fl).take 3) = List.replicate 2
+  ["scope []", "t0 := load i32 @&slot0 al4 entry", "vstore i32 @&slot0 t0 al4"]
+#guard [false, true].map (entryReadsOf · "int f(a, x) int a; volatile long x; { return a; }") = [some (true, 1), some (true, 1)]
+-- Its whole body: the 64-bit entry load and `vstore` are of `x`'s slot
+-- (1), and the body's `return a` an ordinary load of `a`'s (0).
+#guard [false, true].map (accOf "int f(a, x) int a; volatile long x; { return a; }" ·) = List.replicate 2
+  ["scope []", "t0 := load i64 @&slot1 al8 entry", "vstore i64 @&slot1 t0 al8", "scope []",
+   "t1 := load i32 @&slot0 al4 char", "ret t1", "end", "end"]
+-- These K&R definitions are in the slice (since #1679) at both flags, so
+-- the guards above are of admitted programs.
+#guard ["void f(x) volatile int x; { }", "int f(a, x) int a; volatile long x; { return a; }"].all fun src =>
+  [false, true].all fun fl => match parse src with
+    | .ok p => (Frontend.Slice.checkAt fl p).isEmpty
+    | .error _ => false
 -- The scan rejects an ordinary `entry` load whose operand is not a
 -- literal slot address (here a temporary) ...
 #guard entryReads (.instr (.load (t := .int .b32 true) ⟨2⟩ (.temp ⟨1⟩) 4 .entry)) = (false, 1)

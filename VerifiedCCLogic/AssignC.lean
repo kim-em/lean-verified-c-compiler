@@ -332,7 +332,7 @@ theorem step_ASCnd {E : EnvSpec} {log : List Event} (ha : AsgCnd ⟨L, a⟩ m lh
       have h₂ := hl.wc
       exact ⟨.node ho (back hx) hr, by simp [ascW, Wcl]; omega⟩
     · obtain ⟨ho', hr', hw⟩ := plug_red_CE hr hp' hred
-      exact ⟨.node (ho.trans ho') (hl.liveAlike ho'.cellsEq.liveAlike) hr', by simp [ascW, Wcl]; omega⟩
+      exact ⟨.node (ho.trans ho') (hl.liveLE ho'.cellsLE.liveLE) hr', by simp [ascW, Wcl]; omega⟩
   | @pend m₁ fp ho =>
     have ha₁ := ha.observed ho
     have hpos : ∀ r₀ x r', Plug (.pend (asgPend b n v) (.val (.int v) fp)) r₀ x r' → Inert L a m' r₀ := by

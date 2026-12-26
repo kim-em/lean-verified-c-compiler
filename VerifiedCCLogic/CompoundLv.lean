@@ -125,7 +125,7 @@ theorem cellValAt_update_setBytes {m : Mem} {b : BlockId} {blk : Block} {off n :
     (hok : ReadOK blk off n al) {bs : List AByte} (hl : bs.length = n) :
     cellValAt (m.update b (Mem.setBytes blk off bs)) b off n s al = (intsOf bs).map (intOfBytes s) := by
   have hok' : ReadOK (Mem.setBytes blk off bs) off n al := by
-    simpa [ReadOK, Block.isObject, Mem.setBytes, blockVolFree] using hok
+    simpa [ReadOK, BlkAligned, Block.isObject, Mem.setBytes, blockVolFree] using hok
   have hg := getBytes_setBytes_at blk off bs
   rw [hl] at hg
   simp [cellValAt, Mem.update, hok', hg]
@@ -135,36 +135,15 @@ theorem slotAt_update_setBytes {m : Mem} {b : BlockId} {blk : Block} {off n al :
     (hok : ReadOK blk off n al) (hw : blk.WritableBytes off n) (off' : Nat) (bs : List AByte) :
     SlotAt (m.update b (Mem.setBytes blk off' bs)) b off n al := by
   refine ⟨Mem.setBytes blk off' bs, by simp [Mem.update], ?_, ?_⟩
-  · simpa [ReadOK, Block.isObject, Mem.setBytes, blockVolFree] using hok
+  · simpa [ReadOK, BlkAligned, Block.isObject, Mem.setBytes, blockVolFree] using hok
   · simpa [Block.WritableBytes, Block.WritableAt, Mem.setBytes, Block.ConstAt, Block.isWritable] using hw
 
-theorem cellValAt_reveal {m m' : Mem} {b a : Nat} (h : m.Reveal b m' a) (b' : BlockId) (off n : Nat) (s : Bool)
-    (al : Nat) : cellValAt m' b' off n s al = cellValAt m b' off n s al := by
-  cases h with
-  | known => rfl
-  | fresh hb _ _ _ =>
-    by_cases hbb : b' = b
-    · subst hbb; simp [cellValAt, Mem.update, hb, ReadOK, Block.isObject, blockVolFree, Mem.getBytes]
-      first | rfl | exact if_congr Iff.rfl rfl rfl
-    · simp [cellValAt, Mem.update, hbb]
-
-theorem cellValAt_revealDead {m m' : Mem} {p : Ptr} (h : m.RevealDead p m') (b' : BlockId) (off n : Nat)
-    (s : Bool) (al : Nat) : cellValAt m' b' off n s al = cellValAt m b' off n s al := by
-  cases h with
-  | @fresh b _ _ _ _ hb _ _ _ =>
-    by_cases hbb : b' = b
-    · subst hbb; simp [cellValAt, Mem.update, hb, ReadOK, Block.isObject, blockVolFree, Mem.getBytes]
-      first | rfl | exact if_congr Iff.rfl rfl rfl
-    · simp [cellValAt, Mem.update, hbb]
-  | _ => rfl
-
-/-- **Revealing addresses changes no integer object.** -/
-theorem cellValAt_revealMore {m m' : Mem} (h : Mem.RevealMore m m') (b : BlockId) (off n : Nat) (s : Bool)
-    (al : Nat) : cellValAt m' b off n s al = cellValAt m b off n s al := by
-  induction h with
-  | refl => rfl
-  | step hr _ ih => rw [ih, cellValAt_reveal hr]
-  | dead hr _ ih => rw [ih, cellValAt_revealDead hr]
+/-- **Revealing addresses keeps every integer object's value** (a cell read
+in `m` reads the same in `m'`; revealing an address can only make a
+block's alignment hold, `BlkAligned.reveal`, so the converse need not). -/
+theorem cellValAt_revealMore {m m' : Mem} (h : Mem.RevealMore m m') {b : BlockId} {off n : Nat} {s : Bool}
+    {al : Nat} {v : Int} (hv : cellValAt m b off n s al = some v) : cellValAt m' b off n s al = some v :=
+  cellValAt_le (shapeLE_revealMore h b) hv
 
 /-! ### Positions -/
 
@@ -460,7 +439,7 @@ theorem CpdL.not_redUB (h : CpdL X m lhs rhs o k ct tc fc b off n s al x y z kl)
   cases hu with
   | placed hrm hs hn =>
     obtain ⟨v, fp, m', hred⟩ := h.red_exists hl hr (hs.1 _ (by simp)) (hs.1 _ (by simp))
-      (slotAt_revealMore hrm h.slot) (by rw [cellValAt_revealMore hrm]; exact hcell)
+      (slotAt_revealMore hrm h.slot) (cellValAt_revealMore hrm hcell)
     exact hn ⟨_, _, hred⟩
   | picked hrm hrc hpk =>
     obtain ⟨t', p, c', al', hrt, ha', -, hsz, hres⟩ := hrc
@@ -471,8 +450,7 @@ theorem CpdL.not_redUB (h : CpdL X m lhs rhs o k ct tc fc b off n s al x y z kl)
     simp only [Option.some.injEq, Prod.mk.injEq] at ha'
     obtain ⟨rfl, rfl⟩ := ha'
     obtain ⟨rfl, rfl⟩ := resolve_at_inv (by simpa [Mem.norm] using hres)
-    have hc := hcell
-    rw [← cellValAt_revealMore hrm] at hc
+    have hc := cellValAt_revealMore hrm hcell
     obtain ⟨blk, ints, hblk, hok, -, -⟩ := cellValAt_some hc
     cases hpk with
     | mk hb₀ _ _ hex =>
@@ -500,7 +478,7 @@ theorem CpdL.not_redUB (h : CpdL X m lhs rhs o k ct tc fc b off n s al x y z kl)
     rw [h.acc] at hacc
     simp only [Option.some.injEq, Prod.mk.injEq] at hacc
     obtain ⟨rfl, rfl⟩ := hacc
-    exact hno ⟨_, _, _, _, load_cellAt (by rw [cellValAt_revealMore hrm]; exact hcell)⟩
+    exact hno ⟨_, _, _, _, load_cellAt (cellValAt_revealMore hrm hcell)⟩
   | earlyVolObj hl' hvol hacc hsl hdn hok hload hblk hheld hvt =>
     simp only [compoundLhs, Option.some.injEq] at hl'
     subst hl'

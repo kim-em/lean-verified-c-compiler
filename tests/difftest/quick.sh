@@ -704,7 +704,7 @@ cat > "$crash" <<'SH'
 case "$2" in
   */slice-good.c) exit 0 ;;
   */slice-bad.c) echo "$2:1:1: error: outside [slice.type]" >&2; exit 1 ;;
-  *) echo "checker_quote_marker_5e1c" >&2; kill -SEGV $$ ;;
+  *) echo "checker_quote_marker_5e1c" >&2; prlimit --pid $$ --core=1:1; kill -SEGV $$ ;;
 esac
 SH
 chmod +x "$crash"

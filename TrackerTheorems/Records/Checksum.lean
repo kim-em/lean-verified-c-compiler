@@ -182,7 +182,7 @@ theorem ck_loop (hL : CkLink L u bb) {m : Mem} {bd : BlockId} (hok : MemOK m) (h
         rw [hk'.old c' (by bomega), hold₁ c' (by bomega), hF.old hT hc']
       have ha1 : ptrAlign L.target (L.prog u) tcUC = 1 := by rw [hT]; rfl
       exact ⟨⟨blkB, by rw [e1 _ hbbl, hbB], haB, hkB⟩, blkD, by rw [e1 _ hbdl, hbD], hokD.2.1,
-        by rw [ha1]; exact Nat.one_dvd _, by rw [ha1]; exact Nat.one_dvd _⟩
+        by rw [ha1]; exact Nat.one_dvd _, .inl (by rw [ha1]; exact Nat.one_dvd _)⟩
     have hdM₁ : ptrCellAt M₁ m.next 0 8 = some (.blk bd 0 .whole) := by
       rw [ptrCellAt_eqB (hold₁ _ (by bomega)), ptrCellAt_eqB (hF.entry hT (by bomega)), hEd]
     have hiM₁ : cellVal M₁ (m.next + 3) 4 true 4 = some (j : Int) := by

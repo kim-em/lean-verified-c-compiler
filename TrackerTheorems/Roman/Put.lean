@@ -60,7 +60,7 @@ theorem LetBlock.decay {L : Linked} {A : Act} {bl : BlockId} {M : Mem} (hT : L.t
     rw [this, arrayExtent_int (sz := 1) (al := 1) (by rw [hT]; rfl) (by rw [hT]; rfl)]
     rfl
   rw [he]
-  exact ⟨blk, hb, ⟨ha, by simp [Block.isObject, hk], by omega, Nat.one_dvd _⟩, hs⟩
+  exact ⟨blk, hb, ⟨ha, by simp [Block.isObject, hk], by omega, .inl (Nat.one_dvd _)⟩, hs⟩
 
 /-! ### The statement -/
 
@@ -284,7 +284,7 @@ theorem put (h : RV b bd bl P nv pl un t) (htl : t.length < 16) {c : Char} (hc :
   unit := by rw [cellVal_setMem_ne (by have := h.bdb; bomega), cellVal_storeMem_ne (by bomega)]; exact h.unit
   lets := h.lets.of_blocks (by
     rw [setMem_blocks_ne h.blbd, storeMem_blocks_ne (by have := h.blb; bomega)])
-  buf := (h.buf.of_blocks (storeMem_blocks_ne (by have := h.bdb; bomega))).wrIn (.set .refl)
+  buf := (h.buf.of_blocks (storeMem_blocks_ne (by have := h.bdb; bomega))).wrIn (.set .refl (AmbJoin.noFrag (by rintro _ hx _ _ rfl; simp at hx)))
   has := by
     intro i hi
     have hbs : ((bytesOfInt 1 (c.toNat : Int)).map VerifiedCC.C.AByte.int).length = 1 := by simp [bytesOfInt]

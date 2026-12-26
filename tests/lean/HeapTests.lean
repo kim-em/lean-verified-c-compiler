@@ -491,10 +491,92 @@ theorem merge_relink {b₁ b₂ b₃ : BlockId} {pa pb : Ptr} (hI : MergePre lis
   have hm₂ := LSeg.cons_setNext hw (hn₁.setMem _ _)
     (by rw [keyAt_of_blocks (setMem_blocks_ne h12)]; exact hk₁) (by simp [h12, h13]) hm₁
   have hwr : WrAt (cellsOf (nsA b₁ b₃ ++ nsB b₂)) m (storePtrMem (storePtrMem m b₂ 8 (.blk b₃ 0 .whole)) b₁ 8 (.blk b₂ 0 .whole)) :=
-    .set (.set .refl (by simp)) (by simp)
+    .set (.set .refl (by simp) (by amb_none)) (by simp) (by amb_none)
   refine ⟨⟨_, hwr, KeepsP.refl (hwr.fresh hok.fresh)⟩, _, _, rfl, hm₂, ?_, by simp [SortedKeys]⟩
   exact .cons _ (.swap _ _ _)
 
 end
+
+/-! ### Conversions of ambiguous pointers
+
+A pointer `malloc` returns, stored and read back, may be ambiguous
+(`.amb b₁ b₂ i s`: one past `b₁` or the start of `b₂`). `castPtr` keeps
+it unchanged in a conversion from `void *` (`fromVoidPtr`: no alignment
+check, `Conv.ptrToPtr`), the form of `g = malloc(..)` and of nauty's
+`(type *)ALLOCS(..)`, and in one to a type of alignment 1 (`free(g)`'s
+`graph *` to `void *`); the identity cast inside nauty's `GRAPHROW`,
+`(set *)(g)` for `graph *g` with `set` and `graph` both `setword`, is
+elaborated as `.conv .cast` and keeps any pointer (`ptrVal_cast`). An
+ambiguous pointer to a type aligned more than 1, in a conversion that
+neither only adds qualifiers nor is from `void *`, is not covered. -/
+
+section AmbCasts
+
+def castSrc : String :=
+  "typedef unsigned long setword; typedef setword set; typedef setword graph; " ++
+  "set *row(graph *g) { return (set *)(g); } int *fromV(void *p) { return (int *)p; } " ++
+  "void *toV(graph *g) { return g; }"
+
+/-- The conversion kind of the expression function `name` returns. -/
+def retConv (name : String) : Option ConvKind :=
+  match parse' "c.c" castSrc with
+  | .ok p =>
+    let body : Option Stmt := ((p.functions.toList.find? (·.name == name)).bind (·.body)).map (·.body)
+    match body with
+    | some (.block #[] #[.ret (some (.mk (.conv k _ _ _ _) _ _ _))]) => some k
+    | _ => none
+  | .error _ => none
+
+#guard retConv "row" == some .cast
+#guard retConv "fromV" == some .pointerToPointer
+#guard retConv "toV" == some .pointerToPointer
+
+def tV : QualType := .mk .void {} none
+def tPV : QualType := .mk (.pointer tV) {} none
+def tPI : QualType := .mk (.pointer tInt) {} none
+def tPUL : QualType := .mk (.pointer tUL) {} none
+
+/-- `(int *)p` and `(set *)p` from `void *` keep an ambiguous pointer. -/
+example {X : Ctx} {m : Mem} {b₁ b₂ i : Nat} {s : PtrSub} :
+    castPtr X m tPV.ty tPI.ty (.amb b₁ b₂ i s) = some (.amb b₁ b₂ i s) ∧
+      castPtr X m tPV.ty tPUL.ty (.amb b₁ b₂ i s) = some (.amb b₁ b₂ i s) :=
+  ⟨castPtr_of_fromVoidPtr _ rfl, castPtr_of_fromVoidPtr _ rfl⟩
+
+/-- `g = malloc(..)`, unambiguous: the start of the block `EnvOps.alloc`
+makes (recorded alignment 1; here at any address `a`, a synthetic
+fixture), from `void *` to a pointer to the 8-aligned `set`, is kept,
+whatever the block's alignment (`fromVoidPtr`). -/
+example {X : Ctx} {m : Mem} {n a : Nat} {blk : Block} :
+    castPtr X ((m.alloc n 1 .unknown (.object true) .envHeap false).1.update m.next
+        { blk with addr := some a, exposed := true, shared := true })
+      tPV.ty tPUL.ty (.blk m.next 0 .whole) = some (.blk m.next 0 .whole) :=
+  castPtr_of_fromVoidPtr _ rfl
+
+/-- `free(g)`'s `graph *` to `void *` keeps an ambiguous pointer, when
+`void` asks alignment 1 (`ptrAlign`'s fallback). -/
+example {X : Ctx} {m : Mem} {b₁ b₂ i : Nat} {s : PtrSub}
+    (h1 : ptrAlign X.L.target (X.L.prog X.act.unit) tV = 1) :
+    castPtr X m tPUL.ty tPV.ty (.amb b₁ b₂ i s) = some (.amb b₁ b₂ i s) := by
+  have hq : addsQuals tPUL.ty tV = false := by decide
+  simp [castPtr, tPUL, tPV, QualType.ty] at hq ⊢
+  simp [hq, fromVoidPtr, h1]
+
+/-- `GRAPHROW`'s identity cast keeps an ambiguous pointer. -/
+example {X : Ctx} {m : Mem} {e : Expr} {b₁ b₂ i : Nat} {s : PtrSub} {l : SrcPos}
+    (hp : ptrVal X m e = some (.amb b₁ b₂ i s)) (he : e.ty = tPUL) :
+    ptrVal X m (.mk (.conv .cast e true false []) tPUL .rvalue l) = some (.amb b₁ b₂ i s) :=
+  ptrVal_cast hp (by rw [he]; rfl)
+
+/-- To a type aligned more than 1, from `unsigned long *`, an ambiguous
+pointer is not covered. -/
+example {X : Ctx} {m : Mem} {b₁ b₂ i : Nat} {s : PtrSub}
+    (h4 : ptrAlign X.L.target (X.L.prog X.act.unit) tInt = 4) :
+    castPtr X m tPUL.ty tPI.ty (.amb b₁ b₂ i s) = none := by
+  have hq : addsQuals tPUL.ty tInt = false := by decide
+  have hv : fromVoidPtr tPUL.ty = false := rfl
+  simp [castPtr, tPUL, tPI, QualType.ty] at hq hv ⊢
+  simp [hq, hv, h4]
+
+end AmbCasts
 
 end VerifiedCC.HeapTests

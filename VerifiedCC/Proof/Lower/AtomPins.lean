@@ -31,18 +31,18 @@ def AtomNode : ExprNode → Prop
 
 /-- At `atom := false`, `Typed` refuses every atomic node, at every
 other flag. -/
-theorem typed_node'_atomic {Y : Typed.Ctx} {ty : QualType} {n : ExprNode} {fl vl vo : Bool} (hn : AtomNode n) :
-    Typed.node' Y ty n fl vl vo false = false := by
+theorem typed_node'_atomic {Y : Typed.Ctx} {ty : QualType} {n : ExprNode} {fl vl vo bf : Bool} (hn : AtomNode n) :
+    Typed.node' Y ty n fl vl vo false bf = false := by
   cases n <;> simp only [AtomNode] at hn <;> cases fl <;> cases vl <;> simp [Typed.node']
 
-theorem typed_nodeF_atomic {Y : Typed.Ctx} {ty : QualType} {n : ExprNode} {vl vo : Bool} (hn : AtomNode n) :
-    Typed.nodeF Y ty n vl vo false = false := by
+theorem typed_nodeF_atomic {Y : Typed.Ctx} {ty : QualType} {n : ExprNode} {vl vo bf : Bool} (hn : AtomNode n) :
+    Typed.nodeF Y ty n vl vo false bf = false := by
   cases n <;> simp only [AtomNode] at hn <;> simp [Typed.nodeF]
 
 /-- **No typed atomic node at `atom := false`**: the typing of an
 expression whose node is atomic fails there, at every other flag. -/
-theorem typed_atomic {Y : Typed.Ctx} {n : ExprNode} {ty c l} {fl vl vo : Bool} (hn : AtomNode n)
-    (h : Typed.expr Y (.mk n ty c l) fl vl vo false = true) : False := by
+theorem typed_atomic {Y : Typed.Ctx} {n : ExprNode} {ty c l} {fl vl vo bf : Bool} (hn : AtomNode n)
+    (h : Typed.expr Y (.mk n ty c l) fl vl vo false bf = true) : False := by
   cases fl
   · simp [Typed.expr, typed_node'_atomic hn] at h
   · simp only [Typed.expr] at h

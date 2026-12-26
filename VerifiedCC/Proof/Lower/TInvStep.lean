@@ -416,7 +416,7 @@ theorem srcT_of_typedRet {am mem : Bool} {Y : Typed.Ctx} {ret : QualType} {e : A
     · rename_i x xt _ _ cf fe rp t _ _
       simp only [Bool.and_eq_true, beq_iff_eq] at hm
       obtain ⟨k, hk⟩ := C.comp_of_retInMem hm.1.1.1.1
-      refine .inr (.inr (.inr ⟨_, cf, fe, rp, t, _, _, k, rfl, hm.2.trans hk, ?_⟩))
+      refine .inr (.inr (.inr (.inl ⟨_, cf, fe, rp, t, _, _, k, rfl, hm.2.trans hk, ?_⟩)))
       simp only [Typed.lvalue]
       exact Option.isSome_of_any hm.1.1.1.2
     · cases hm
@@ -462,7 +462,7 @@ theorem trAt_call_notComp {Y : Typed.Ctx} {F : Progress.Flags} {e r' e' : C.RExp
   obtain ⟨fl, vo, vl, am, mem⟩ := F
   cases hr with
   | op hs _ =>
-    obtain ⟨c', l', h | h | h | ⟨_, _, _, _, _, _, _, _, heq, -⟩⟩ := hs
+    obtain ⟨c', l', h | h | h | ⟨_, _, _, _, _, _, _, _, heq, -⟩ | ⟨⟨⟩, -⟩⟩ := hs
     · cases vl
       · have hft : Typed.funTypeOk Y.P.enums (Frontend.Slice.callType fty args) fl vo = true := by
           cases fl <;> simp only [Typed.expr, Typed.fltNode, Bool.false_eq_true, ↓reduceIte, Typed.node',

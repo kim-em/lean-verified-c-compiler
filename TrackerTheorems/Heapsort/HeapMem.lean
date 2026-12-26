@@ -48,6 +48,20 @@ def heapBytes (a : Arr) : List AByte := (List.range 40000).map fun k => (recByte
 
 theorem heapBytes_length (a : Arr) : (heapBytes a).length = 40000 := by simp [heapBytes]
 
+/-- A record's bytes are integers. -/
+theorem recBytes_noFrag {r : Rec} : ∀ x ∈ recBytes r, ∀ p k, x ≠ .frag p k := by
+  rintro _ hx _ _ rfl; simp [recBytes] at hx
+
+/-- The heap's bytes are integers. -/
+theorem heapBytes_noFrag {a : Arr} : ∀ x ∈ heapBytes a, ∀ p k, x ≠ .frag p k := by
+  intro x hx p k he
+  simp only [heapBytes, List.mem_map] at hx
+  obtain ⟨i, -, rfl⟩ := hx
+  rw [List.getD_eq_getElem?_getD] at he
+  cases hx : (recBytes (a (i / 8)))[i % 8]? with
+  | none => rw [hx] at he; cases he
+  | some y => rw [hx] at he; exact recBytes_noFrag y (List.mem_of_getElem? hx) p k he
+
 theorem getD_heapBytes (a : Arr) {k : Nat} (hk : k < 40000) :
     (heapBytes a).getD k .undef = (recBytes (a (k / 8))).getD (k % 8) .undef := by
   simp [heapBytes, List.getD_eq_getElem?_getD, hk]
@@ -263,7 +277,7 @@ theorem getBytes_drop (blk : Block) (off n k : Nat) :
 
 theorem readOK_heap {blk : Block} (hok : HeapOK blk) {j : Nat} (hj : j < 5000) (t : Nat) (ht : t = 0 ∨ t = 4) :
     ReadOK blk (8 * j + t) 4 4 :=
-  ⟨by decide, hok.alive, hok.isObject, by rw [hok.size]; omega, by rw [hok.align]; decide,
+  ⟨by decide, hok.alive, hok.isObject, by rw [hok.size]; omega, .inl (by rw [hok.align]; decide),
     ⟨2 * j + t / 4, by omega⟩, by decide, hok.vol⟩
 
 /-- **A member of record `j` is a writable slot** of 4 bytes at

@@ -360,6 +360,19 @@ theorem expAddr_atomicVolStep {a : Act} {r r' : RExpr} {m m' : Mem} {ev} (h : At
   | hitCas ha _ he => exact expAddr_hitEv he (expAddr_atomicStep ha hp)
 
 
+/-- A volatile read-modify-write (`VolRMW`) keeps `ExpAddr`: its read, the
+address revealed, the computation and the write. -/
+theorem expAddr_volRMW {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {P : LeanCFrontend.Ast.Program} {r r' : RExpr}
+    {m m' : Mem} {evs : List Event} (h : VolRMW T es P r m evs r' m') (hp : ExpAddr m) : ExpAddr m' := by
+  cases h with
+  | compound _ _ _ hl hr ha hc₁ _ _ hc₂ hs _ hb =>
+    exact expAddr_volAbi hb (expAddr_store hs (expAddr_conv hc₂ (expAddr_conv hc₁ (expAddr_volAbi ha (expAddr_reveal hr (expAddr_loadV hl hp))))))
+  | ptrCompound _ _ _ hl hr ha _ hs _ hb | ptrIncDec _ _ hl hr ha _ hs _ hb
+  | vmPtrCompound _ _ _ hl hr ha _ hs _ hb | vmPtrIncDec _ _ hl hr ha _ hs _ hb =>
+    exact expAddr_volAbi hb (expAddr_store hs (expAddr_commitAdd (expAddr_volAbi ha (expAddr_reveal hr (expAddr_loadV hl hp))) _ _))
+  | incDec _ _ _ _ _ hl hr ha _ hs _ hb =>
+    exact expAddr_volAbi hb (expAddr_store hs (expAddr_volAbi ha (expAddr_reveal hr (expAddr_loadV hl hp))))
+
 /-- **The redex steps** keep `FunBlocks`: every function block stays the
 link definition of its symbol or an environment one. -/
 theorem expAddr_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') (hp : ExpAddr m) : ExpAddr m' := by

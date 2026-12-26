@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.Proof.Lower.Rvalue
 import VerifiedCC.Proof.Lower.Code
 import VerifiedCC.Proof.Lower.BfPins
+import VerifiedCC.Proof.Lower.BfSim
 import VerifiedCC.Proof.Lower.BitOps
 import VerifiedCC.Proof.Lower.VolTyped
 import VerifiedCC.Proof.Lower.VlaTyped
@@ -103,8 +104,8 @@ theorem flt?_comp {q : QualType} {k : Nat} (h : q.ty = .composite k) : Slice.Qua
 /-- **The result type of a lowered expression** of `Typed` at the flag
 `vol` is the lowered type of its slice type at the flag (`ValOkAt`); a
 volatile access's (`vload`, `vassign`, ...) as its ordinary twin's. -/
-theorem lowR_valOkAt {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} (hE : X.P.enums = Y.P.enums) {va vo am : Bool} :
-    ∀ (e : Ast.Expr) {n code r n'}, LowR X e n code r n' → Typed.expr Y e false va vo am = true → ValOkAt Y.P.enums vo e.ty r
+theorem lowR_valOkAt {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} (hE : X.P.enums = Y.P.enums) {va vo am bf : Bool} :
+    ∀ (e : Ast.Expr) {n code r n'}, LowR X e n code r n' → Typed.expr Y e false va vo am bf = true → ValOkAt Y.P.enums vo e.ty r
   | .mk node ty c l, n, code, r, n', h, ht => by
     have ht0 := ht
     simp only [Typed.expr] at ht
@@ -129,11 +130,47 @@ theorem lowR_valOkAt {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx}
       cases am
       · atom_untyped ht
       · simp only [Typed.node'] at ht; exact valOkAt_none (sliceAt_void ht)
-    -- bf: generalised by BF-4b
-    | bfload => bf_untyped ht
-    | bfassign => bf_untyped ht
-    | bfcompound => bf_untyped ht
-    | bfincDec => bf_untyped ht
+    -- The bit-field accesses (BF-4b): of the field's declared type, as
+    -- their ordinary twins'.
+    | bfload _ hacc =>
+      obtain ⟨-, -, -, -, hs, -⟩ := bfAcc_spec hacc
+      cases bf
+      · bf_untyped ht
+      · cases va
+        · simp only [Typed.node', Bool.and_eq_true, beq_iff_eq] at ht
+          exact valOkAt_congr ht.2 (valOkAt_styOf (hE ▸ hT ▸ hs) _)
+        · simp only [Typed.node', Bool.and_eq_true, beq_iff_eq] at ht
+          exact valOkAt_vm_congr ht.2 ht.1.2 (valOkAt_styOf (hE ▸ hT ▸ hs) _)
+    | bfassign _ hacc _ =>
+      obtain ⟨-, -, -, -, hs, -⟩ := bfAcc_spec hacc
+      cases bf
+      · bf_untyped ht
+      · cases va
+        · simp only [Typed.node', Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at ht
+          rcases ht.2 with ht | ha
+          · exact valOkAt_congr ht.2 (valOkAt_styOf (hE ▸ hT ▸ hs) _)
+          · obtain ⟨_, _, _, _, _, _, _, _, -, hk, -⟩ := aggAssignOk_spec ha
+            simp only [Ast.Expr.ty] at hk; rw [hk, styOf?_comp] at hs; cases hs
+        · simp only [Typed.node', Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at ht
+          rcases ht.2 with ht | ha
+          · exact valOkAt_vm_congr ht.2 ht.1.1.1 (valOkAt_styOf (hE ▸ hT ▸ hs) _)
+          · obtain ⟨_, _, _, _, _, _, _, _, -, hk, -⟩ := aggAssignOk_spec ha
+            simp only [Ast.Expr.ty] at hk; rw [hk, styOf?_comp] at hs; cases hs
+    | bfcompound _ hacc _ _ _ _ =>
+      obtain ⟨-, -, -, -, hs, -⟩ := bfAcc_spec hacc
+      cases bf
+      · bf_untyped ht
+      · simp only [Typed.node', Bool.and_eq_true, beq_iff_eq] at ht
+        replace ht := ht.1
+        exact valOkAt_congr ht.1.2 (valOkAt_styOf (hE ▸ hT ▸ hs) _)
+    | bfincDec _ hacc _ _ =>
+      obtain ⟨-, -, -, -, hs, -⟩ := bfAcc_spec hacc
+      cases bf
+      · bf_untyped ht
+      · simp only [Typed.node', Bool.and_eq_true, beq_iff_eq] at ht
+        replace ht := ht.1
+        have hc := ht.2.1
+        split <;> exact valOkAt_congr hc (valOkAt_styOf (hE ▸ hT ▸ hs) _)
     | @vlaSizeof _ _ sz _ _ _ _ _ _ _ hs =>
       cases va
       · exact (typed_not_vlaNode ht0 trivial).elim
@@ -173,18 +210,18 @@ theorem lowR_valOkAt {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx}
     | vload _ hs _ _ _ => exact valOkAt_styOf (hE ▸ hT ▸ hs) _
     | @vassign _ lv _ _ _ _ _ _ _ _ _ _ _ _ _ _ hs _ _ _ _ =>
       cases va
-      · simp only [Typed.node', Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at ht
+      · have hnb := LowLAt.not_bf ‹LowLAt _ _ _ _ _ _ _›; simp only [Typed.node', bf_nb, hnb, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at ht
         rcases ht.2 with ht | ha
         · exact valOkAt_congr ht.2 (valOkAt_styOf (hE ▸ hT ▸ hs) _)
         · obtain ⟨_, _, _, _, _, _, _, _, -, hk, -⟩ := aggAssignOk_spec ha
           rw [hk, styOf?_comp] at hs; cases hs
-      · simp only [Typed.node', Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at ht
+      · have hnb := LowLAt.not_bf ‹LowLAt _ _ _ _ _ _ _›; simp only [Typed.node', bf_nb, hnb, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at ht
         rcases ht.2 with ht | ha
         · exact valOkAt_vm_congr ht.2 ht.1.1.1 (valOkAt_styOf (hE ▸ hT ▸ hs) _)
         · obtain ⟨_, _, _, _, _, _, _, _, -, hk, -⟩ := aggAssignOk_spec ha
           rw [hk, styOf?_comp] at hs; cases hs
     | vcompound _ _ hs _ _ _ _ _ =>
-      simp only [Typed.node', Bool.and_eq_true, beq_iff_eq] at ht
+      have hnb := LowLAt.not_bf ‹LowLAt _ _ _ _ _ _ _›; simp only [Typed.node', bf_nb, hnb, Bool.and_eq_true, beq_iff_eq] at ht
       replace ht := ht.1
       exact valOkAt_congr ht.1.2 (valOkAt_styOf (hE ▸ hT ▸ hs) _)
     | vptrCompound _ _ _ _ _ _ =>
@@ -193,7 +230,7 @@ theorem lowR_valOkAt {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx}
       obtain ⟨τ, hτ⟩ := ptrAt_of ht.1.1.1.1.2
       exact valOkAt_ptrTy ⟨τ, ht.1.2.trans hτ⟩ _
     | @vincDec _ pre _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hs _ _ _ _ =>
-      simp only [Typed.node', Bool.and_eq_true, beq_iff_eq] at ht
+      have hnb := LowLAt.not_bf ‹LowLAt _ _ _ _ _ _ _›; simp only [Typed.node', bf_nb, hnb, Bool.and_eq_true, beq_iff_eq] at ht
       replace ht := ht.1
       have hc := ht.2.1
       cases pre <;> exact valOkAt_congr hc (valOkAt_styOf (hE ▸ hT ▸ hs) _)
@@ -314,29 +351,29 @@ theorem lowR_valOkAt {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx}
       · simp only [Typed.node', Bool.and_eq_true] at ht; exact valOkAt_ptr ht.1.2 _
     | @assign _ lv _ _ _ _ _ _ _ _ _ _ _ _ _ _ hs =>
       cases va
-      · simp only [Typed.node', Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at ht
+      · have hnb := LowLAt.not_bf ‹LowLAt _ _ _ _ _ _ _›; simp only [Typed.node', bf_nb, hnb, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at ht
         rcases ht.2 with ht | ha
         · exact valOkAt_congr ht.2 (valOkAt_styOf (hE ▸ hT ▸ hs) _)
         · obtain ⟨_, _, _, _, _, _, _, _, -, hk, -⟩ := aggAssignOk_spec ha
           rw [hk, styOf?_comp] at hs; cases hs
-      · simp only [Typed.node', Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at ht
+      · have hnb := LowLAt.not_bf ‹LowLAt _ _ _ _ _ _ _›; simp only [Typed.node', bf_nb, hnb, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at ht
         rcases ht.2 with ht | ha
         · exact valOkAt_vm_congr ht.2 ht.1.1.1 (valOkAt_styOf (hE ▸ hT ▸ hs) _)
         · obtain ⟨_, _, _, _, _, _, _, _, -, hk, -⟩ := aggAssignOk_spec ha
           rw [hk, styOf?_comp] at hs; cases hs
-    | assignAgg _ hk _ _ _ =>
+    | assignAgg _ hk hlv _ _ =>
       cases va
-      · simp only [Typed.node', Bool.and_eq_true, Bool.or_eq_true] at ht
+      · have hnb := LowLAt.not_bf hlv; simp only [Typed.node', bf_nb, hnb, Bool.and_eq_true, Bool.or_eq_true] at ht
         obtain ⟨_, _, _, _, _, _, _, _, -, -, hty, -⟩ := aggAssignOk_spec (ht.2.resolve_left fun h => by
           obtain ⟨τ, hτ⟩ := scalarAt_of h.1.1.1
           rw [sliceAt_comp hk] at hτ; cases hτ)
         exact valOkAt_none (sliceAt_comp hty)
-      · simp only [Typed.node', Bool.and_eq_true, Bool.or_eq_true] at ht
+      · have hnb := LowLAt.not_bf hlv; simp only [Typed.node', bf_nb, hnb, Bool.and_eq_true, Bool.or_eq_true] at ht
         obtain ⟨_, _, _, _, _, _, _, _, -, -, hty, -⟩ := aggAssignOk_spec (ht.2.resolve_left fun h => by
           have h1 := h.1.1.1; simp [Typed.vtyOf, vmSlice_comp hk] at h1)
         exact valOkAt_none (sliceAt_comp hty)
     | compound _ _ hs =>
-      simp only [Typed.node', Bool.and_eq_true, beq_iff_eq] at ht
+      have hnb := LowLAt.not_bf ‹LowLAt _ _ _ _ _ _ _›; simp only [Typed.node', bf_nb, hnb, Bool.and_eq_true, beq_iff_eq] at ht
       replace ht := ht.1
       exact valOkAt_congr ht.1.2 (valOkAt_styOf (hE ▸ hT ▸ hs) _)
     | ptrCompound _ _ _ _ =>
@@ -346,7 +383,7 @@ theorem lowR_valOkAt {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx}
       exact valOkAt_sty (ht.1.2.trans hτ) _
     | incDec _ hs =>
       rename_i pre _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
-      simp only [Typed.node', Bool.and_eq_true, beq_iff_eq] at ht
+      have hnb := LowLAt.not_bf ‹LowLAt _ _ _ _ _ _ _›; simp only [Typed.node', bf_nb, hnb, Bool.and_eq_true, beq_iff_eq] at ht
       replace ht := ht.1
       have hc := ht.2.1
       cases pre <;> exact valOkAt_congr hc (valOkAt_styOf (hE ▸ hT ▸ hs) _)
@@ -609,8 +646,8 @@ theorem fltOk_isFlt {es : Array EnumInfo} {e : Ast.Expr} {t : Sty} {x : Expr t} 
 typing facts of `Typed` with the flag, the result has the lowered type
 of the expression's slice type (`ValOk`) or of its floating type
 (`FltOk`). -/
-theorem lowR_valOkTAt {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} (hE : X.P.enums = Y.P.enums) {va vo am : Bool} :
-    ∀ (e : Ast.Expr) {n code r n'}, LowRAt X true e n code r n' → Typed.expr Y e true va vo am = true →
+theorem lowR_valOkTAt {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} (hE : X.P.enums = Y.P.enums) {va vo am bf : Bool} :
+    ∀ (e : Ast.Expr) {n code r n'}, LowRAt X true e n code r n' → Typed.expr Y e true va vo am bf = true →
       ValOkAt Y.P.enums vo e.ty r ∧ FltOk Y.P.enums e.ty r
   | .mk node ty c l, n, code, r, n', h, ht => by
     have ht0 := ht
@@ -645,11 +682,60 @@ theorem lowR_valOkTAt {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx
       · atom_untyped ht
       · simp only [Typed.fltNode, Bool.false_eq_true, ↓reduceIte, Typed.node'] at ht
         exact ⟨valOkAt_none (sliceAt_void ht), fltOk_none (isVoidTy_flt? ht)⟩
-    -- bf: generalised by BF-4b
-    | bfload => bf_untyped ht
-    | bfassign => bf_untyped ht
-    | bfcompound => bf_untyped ht
-    | bfincDec => bf_untyped ht
+    -- The bit-field accesses (BF-4b): of the field's declared type, an
+    -- integer one, as their ordinary twins'.
+    | bfload _ hacc =>
+      obtain ⟨-, -, -, -, hs, -⟩ := bfAcc_spec hacc
+      split at ht
+      · rw [typed_nodeF_bf (by simp [BfNode, isBfDesig])] at ht; cases ht
+      cases bf
+      · bf_untyped ht
+      · cases va
+        · simp only [Typed.node', Bool.and_eq_true, beq_iff_eq] at ht
+          obtain ⟨τ, hτ⟩ := scalarAt_of ht.1.2
+          exact ⟨valOkAt_congr ht.2 (valOkAt_styOfT (hE ▸ hT ▸ hs) _), fltOk_none (sliceAt_flt? (ht.2.trans hτ))⟩
+        · simp only [Typed.node', Bool.and_eq_true, beq_iff_eq] at ht
+          obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp ht.1.2
+          exact ⟨valOkAt_vm_congr ht.2 ht.1.2 (valOkAt_styOfT (hE ▸ hT ▸ hs) _), fltOk_none (vm_flt? (ht.2.trans hτ))⟩
+    | bfassign _ hacc _ =>
+      obtain ⟨-, -, -, -, hs, -⟩ := bfAcc_spec hacc
+      split at ht
+      · rw [typed_nodeF_bf (by simp [BfNode, isBfDesig])] at ht; cases ht
+      cases bf
+      · bf_untyped ht
+      · cases va
+        · simp only [Typed.node', Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at ht
+          rcases ht.2 with ht | ha
+          · obtain ⟨τ, hτ⟩ := scalarAt_of ht.1.1.1
+            exact ⟨valOkAt_congr ht.2 (valOkAt_styOfT (hE ▸ hT ▸ hs) _), fltOk_none (sliceAt_flt? (ht.2.trans hτ))⟩
+          · obtain ⟨_, _, _, _, _, _, _, _, -, hk, -⟩ := aggAssignOk_spec ha
+            simp only [Ast.Expr.ty] at hk; rw [hk, styOf?_comp] at hs; cases hs
+        · simp only [Typed.node', Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at ht
+          rcases ht.2 with ht | ha
+          · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp ht.1.1.1
+            exact ⟨valOkAt_vm_congr ht.2 ht.1.1.1 (valOkAt_styOfT (hE ▸ hT ▸ hs) _), fltOk_none (vm_flt? (ht.2.trans hτ))⟩
+          · obtain ⟨_, _, _, _, _, _, _, _, -, hk, -⟩ := aggAssignOk_spec ha
+            simp only [Ast.Expr.ty] at hk; rw [hk, styOf?_comp] at hs; cases hs
+    | bfcompound _ hacc _ _ _ _ =>
+      obtain ⟨-, -, -, -, hs, -⟩ := bfAcc_spec hacc
+      split at ht
+      · rw [typed_nodeF_bf (by simp [BfNode, isBfDesig])] at ht; cases ht
+      cases bf
+      · bf_untyped ht
+      · simp only [Typed.node', Bool.and_eq_true, beq_iff_eq] at ht
+        replace ht := ht.1
+        obtain ⟨_, h'⟩ := intTyAt_of ht.1.1.1.1.1.1.2
+        exact ⟨valOkAt_congr ht.1.2 (valOkAt_styOfT (hE ▸ hT ▸ hs) _), fltOk_none (sliceAt_flt? (ht.1.2.trans h'))⟩
+    | bfincDec _ hacc _ _ =>
+      obtain ⟨-, -, -, -, hs, -⟩ := bfAcc_spec hacc
+      split at ht
+      · rw [typed_nodeF_bf (by simp [BfNode, isBfDesig])] at ht; cases ht
+      cases bf
+      · bf_untyped ht
+      · simp only [Typed.node', Bool.and_eq_true, beq_iff_eq] at ht
+        replace ht := ht.1
+        obtain ⟨_, h'⟩ := intTyAt_of ht.1.1.1.2
+        split <;> exact ⟨valOkAt_congr ht.2.1 (valOkAt_styOfT (hE ▸ hT ▸ hs) _), fltOk_none (sliceAt_flt? (ht.2.1.trans h'))⟩
     | @vlaSizeof _ _ sz _ _ _ _ _ _ _ hs =>
       cases va
       · exact (typed_not_vlaNode ht0 trivial).elim
@@ -698,14 +784,14 @@ theorem lowR_valOkTAt {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx
         exact valOkTAt_congr ((flt?_sliceAt hk').trans (flt?_sliceAt hk).symm) (hk'.trans hk.symm)
           (valOkTAt_styOf (hE ▸ hT ▸ hs) _)
       · cases va
-        · simp only [Typed.node', Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at ht
+        · have hnb := LowLAt.not_bf ‹LowLAt _ _ _ _ _ _ _›; simp only [Typed.node', bf_nb, hnb, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at ht
           rcases ht.2 with ht | ha
           · obtain ⟨τ, hτ⟩ := scalarAt_of ht.1.1.1
             have hτ' : Slice.QualType.sliceAt? Y.P.enums vo ty = some τ := ht.2.trans hτ
             exact ⟨valOkAt_congr ht.2 (valOkAt_styOfT (hE ▸ hT ▸ hs) _), fltOk_none (sliceAt_flt? hτ')⟩
           · obtain ⟨_, _, _, _, _, _, _, _, -, hk, -⟩ := aggAssignOk_spec ha
             rw [hk, styOf?_comp] at hs; cases hs
-        · simp only [Typed.node', Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at ht
+        · have hnb := LowLAt.not_bf ‹LowLAt _ _ _ _ _ _ _›; simp only [Typed.node', bf_nb, hnb, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at ht
           rcases ht.2 with ht | ha
           · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp ht.1.1.1
             exact ⟨valOkAt_vm_congr ht.2 ht.1.1.1 (valOkAt_styOfT (hE ▸ hT ▸ hs) _), fltOk_none (vm_flt? (ht.2.trans hτ))⟩
@@ -718,7 +804,7 @@ theorem lowR_valOkTAt {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx
         obtain ⟨k, hk⟩ := Option.isSome_iff_exists.mp hf
         rw [flt?_ty hk, hT] at hc
         obtain ⟨_, h'⟩ := styOf_float hc; cases h'
-      · simp only [Typed.node', Bool.and_eq_true, beq_iff_eq] at ht
+      · have hnb := LowLAt.not_bf ‹LowLAt _ _ _ _ _ _ _›; simp only [Typed.node', bf_nb, hnb, Bool.and_eq_true, beq_iff_eq] at ht
         replace ht := ht.1
         obtain ⟨_, h'⟩ := intTyAt_of ht.1.1.1.1.1.1.2
         have hτ : Slice.QualType.sliceAt? Y.P.enums vo ty = some _ := ht.1.2.trans h'
@@ -735,7 +821,7 @@ theorem lowR_valOkTAt {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx
         obtain ⟨k, hk⟩ := Option.isSome_iff_exists.mp hf
         rw [flt?_ty hk, hT] at hs
         obtain ⟨_, h'⟩ := styOf_float hs; cases h'
-      · simp only [Typed.node', Bool.and_eq_true, beq_iff_eq] at ht
+      · have hnb := LowLAt.not_bf ‹LowLAt _ _ _ _ _ _ _›; simp only [Typed.node', bf_nb, hnb, Bool.and_eq_true, beq_iff_eq] at ht
         replace ht := ht.1
         obtain ⟨_, h'⟩ := intTyAt_of ht.1.1.1.2
         have hτ : Slice.QualType.sliceAt? Y.P.enums vo ty = some _ := ht.2.1.trans h'
@@ -949,32 +1035,32 @@ theorem lowR_valOkTAt {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx
         exact valOkTAt_congr ((flt?_sliceAt hk').trans (flt?_sliceAt hk).symm) (hk'.trans hk.symm)
           (valOkTAt_styOf (hE ▸ hT ▸ hs) _)
       · cases va
-        · simp only [Typed.node', Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at ht
+        · have hnb := LowLAt.not_bf ‹LowLAt _ _ _ _ _ _ _›; simp only [Typed.node', bf_nb, hnb, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at ht
           rcases ht.2 with ht | ha
           · obtain ⟨τ, hτ⟩ := scalarAt_of ht.1.1.1
             have hτ' : Slice.QualType.sliceAt? Y.P.enums vo ty = some τ := ht.2.trans hτ
             exact ⟨valOkAt_congr ht.2 (valOkAt_styOfT (hE ▸ hT ▸ hs) _), fltOk_none (sliceAt_flt? hτ')⟩
           · obtain ⟨_, _, _, _, _, _, _, _, -, hk, -⟩ := aggAssignOk_spec ha
             rw [hk, styOf?_comp] at hs; cases hs
-        · simp only [Typed.node', Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at ht
+        · have hnb := LowLAt.not_bf ‹LowLAt _ _ _ _ _ _ _›; simp only [Typed.node', bf_nb, hnb, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at ht
           rcases ht.2 with ht | ha
           · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp ht.1.1.1
             exact ⟨valOkAt_vm_congr ht.2 ht.1.1.1 (valOkAt_styOfT (hE ▸ hT ▸ hs) _), fltOk_none (vm_flt? (ht.2.trans hτ))⟩
           · obtain ⟨_, _, _, _, _, _, _, _, -, hk, -⟩ := aggAssignOk_spec ha
             rw [hk, styOf?_comp] at hs; cases hs
-    | assignAgg _ hk _ _ _ =>
+    | assignAgg _ hk hlv _ _ =>
       split at ht
       · simp only [Typed.nodeF, Bool.and_eq_true, Typed.isFlt] at ht
         obtain ⟨κ, hκ⟩ := Option.isSome_iff_exists.mp ht.1.1.1.2
         rw [flt?_ty hκ] at hk; cases hk
       · cases va
-        · simp only [Typed.node', Bool.and_eq_true, Bool.or_eq_true] at ht
+        · have hnb := LowLAt.not_bf hlv; simp only [Typed.node', bf_nb, hnb, Bool.and_eq_true, Bool.or_eq_true] at ht
           obtain ⟨_, _, _, _, _, _, _, _, -, -, hty, -⟩ := aggAssignOk_spec (ht.2.resolve_left fun h => by
             obtain ⟨τ, hτ⟩ := scalarAt_of h.1.1.1
             rw [sliceAt_comp hk] at hτ; cases hτ)
           exact ⟨valOkAt_none (sliceAt_comp hty), fltOk_none (by
             obtain ⟨t, q, w⟩ := ty; simp only [QualType.ty] at hty; subst hty; rfl)⟩
-        · simp only [Typed.node', Bool.and_eq_true, Bool.or_eq_true] at ht
+        · have hnb := LowLAt.not_bf hlv; simp only [Typed.node', bf_nb, hnb, Bool.and_eq_true, Bool.or_eq_true] at ht
           obtain ⟨_, _, _, _, _, _, _, _, -, -, hty, -⟩ := aggAssignOk_spec (ht.2.resolve_left fun h => by
             have h1 := h.1.1.1; simp [Typed.vtyOf, vmSlice_comp hk] at h1)
           exact ⟨valOkAt_none (sliceAt_comp hty), fltOk_none (by
@@ -986,7 +1072,7 @@ theorem lowR_valOkTAt {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx
         obtain ⟨k, hk⟩ := Option.isSome_iff_exists.mp hf
         rw [flt?_ty hk, hT] at hc
         obtain ⟨_, h'⟩ := styOf_float hc; cases h'
-      · simp only [Typed.node', Bool.and_eq_true, beq_iff_eq] at ht
+      · have hnb := LowLAt.not_bf ‹LowLAt _ _ _ _ _ _ _›; simp only [Typed.node', bf_nb, hnb, Bool.and_eq_true, beq_iff_eq] at ht
         replace ht := ht.1
         obtain ⟨_, h'⟩ := intTyAt_of ht.1.1.1.1.1.1.2
         have hτ : Slice.QualType.sliceAt? Y.P.enums vo ty = some _ := ht.1.2.trans h'
@@ -1004,7 +1090,7 @@ theorem lowR_valOkTAt {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx
         obtain ⟨k, hk⟩ := Option.isSome_iff_exists.mp hf
         rw [flt?_ty hk, hT] at hs
         obtain ⟨_, h'⟩ := styOf_float hs; cases h'
-      · simp only [Typed.node', Bool.and_eq_true, beq_iff_eq] at ht
+      · have hnb := LowLAt.not_bf ‹LowLAt _ _ _ _ _ _ _›; simp only [Typed.node', bf_nb, hnb, Bool.and_eq_true, beq_iff_eq] at ht
         replace ht := ht.1
         obtain ⟨_, h'⟩ := intTyAt_of ht.1.1.1.2
         have hτ : Slice.QualType.sliceAt? Y.P.enums vo ty = some _ := ht.2.1.trans h'
@@ -1040,7 +1126,7 @@ theorem lowR_valOkTAt {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx
       split at ht
       · simp only [Typed.nodeF, Bool.and_eq_true, beq_iff_eq, fltKind_beq, Typed.sameVal] at ht
         exact valOkTAt_congr ht.1.1.2.1 ht.1.1.2.2 (valOkTAt_styOf (hE ▸ hT ▸ hs) _)
-      · simp only [Typed.node', Bool.and_eq_true] at ht
+      · have hnb := LowLAt.not_bf ‹LowLAt _ _ _ _ _ _ _›; simp only [Typed.node', bf_nb, hnb, Bool.and_eq_true] at ht
         replace ht := ht.1
         obtain ⟨_, h'⟩ := sliceAt_intTy ht.1.1.2
         rw [hT, hE, styOf?_sliceAtFl h'] at hc
@@ -1054,7 +1140,7 @@ theorem lowR_valOkTAt {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx
         cases pre <;>
           exact valOkTAt_congr ((flt?_sliceAt hk').trans (flt?_sliceAt hk).symm) (hk'.trans hk.symm)
             (valOkTAt_styOf (hE ▸ hT ▸ hs) _)
-      · simp only [Typed.node', Bool.and_eq_true] at ht
+      · have hnb := LowLAt.not_bf ‹LowLAt _ _ _ _ _ _ _›; simp only [Typed.node', bf_nb, hnb, Bool.and_eq_true] at ht
         replace ht := ht.1
         obtain ⟨_, h'⟩ := intTyAt_of ht.1.1.1.2
         rw [hT, hE, styOf?_sliceAtFl h'] at hs

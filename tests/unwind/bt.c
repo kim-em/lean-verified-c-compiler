@@ -6,9 +6,13 @@
    it got; at most 16 frames, so a bad row cannot loop. main (gcc) calls
    chain.c's top (lean-cc), whose call of f comes after an epilogue in
    address order (tests/run.sh checks the layout), so the unwinder needs
-   the restored rows there. Compiled by gcc. */
+   the restored rows there. Compiled by gcc. main first makes the process
+   not dumpable, so that a control run that dies by a signal mid-walk
+   starts no core-dump helper (docs/TESTING.md, *Deliberate crashes and
+   the core-dump helper*). */
 #include <stdint.h>
 #include <stdio.h>
+#include <sys/prctl.h>
 #include <unwind.h>
 int f(int), g(int), h(int), top(int);
 int main(void);
@@ -28,6 +32,7 @@ static _Unwind_Reason_Code step(struct _Unwind_Context *ctx, void *arg) {
 }
 int bt(void) { frames = 0; _Unwind_Backtrace(step, 0); return frames; }
 int main(void) {
+  prctl(PR_SET_DUMPABLE, 0UL, 0UL, 0UL, 0UL);
   setvbuf(stdout, 0, _IONBF, 0);
   return top(1) == 0 ? 0 : 1;
 }

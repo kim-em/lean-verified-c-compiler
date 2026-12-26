@@ -144,7 +144,7 @@ theorem exec_puCall [E.PreTrue] (hL : Link L u bf N) (hresp : L.resolve u "print
     rw [hsc]
     have hk3 : Keeps m (m₂.freeAll [m.next]) := Keeps.call hok.fresh hk₂'
     refine .done (.inr ⟨_, _, rfl, ⟨⟨hk.trans hk3, hok.keeps hk3 ⟨pl₂, Keeps.call_consistent hk₂' hc₂⟩⟩,
-      .op (hff.alike (hk3.liveAlike hok.fresh)) (.op (.val (reads_settleCall (by simpa using hfa))))⟩,
+      .op (hff.alike (hk3.liveEq hok.fresh)) (.op (.val (reads_settleCall (by simpa using hfa))))⟩,
       ?_⟩)
     simp [μo, μ, μl]
 end
