@@ -63,7 +63,7 @@ abbrev T : Target := Target.x86_64_linux
 
 theorem p_copy : Slice.copyTyOk cs #[] (cs.size + 1) (.composite 0) = true := by
   show Slice.copyTyOk #[pComp] #[] 2 (.composite 0) = true
-  simp [Slice.copyTyOk, pComp, mem, charTy, longTy, Slice.maxCopySize, QualType.ty]
+  simp [pComp, mem, charTy, longTy, Slice.maxCopySize, QualType.ty]
   decide
 
 theorem p_laidOut : LaidOut T cs #[] (.composite 0) := by
@@ -150,7 +150,7 @@ def csQ : Array Composite := #[qComp]
 
 theorem q_copy : Slice.copyTyOk csQ esQ (csQ.size + 1) (.composite 0) = true := by
   show Slice.copyTyOk #[qComp] #[eQ] 2 (.composite 0) = true
-  simp [Slice.copyTyOk, qComp, mem, longTy, qbTy, Slice.maxCopySize, QualType.ty]
+  simp [qComp, mem, longTy, qbTy, Slice.maxCopySize, QualType.ty]
   all_goals decide
 
 /-- Through the production lemma (`Frontend.copyTyOk_laidOut`, its

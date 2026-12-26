@@ -62,23 +62,29 @@ of the return of a result in memory (`Typed.retMem`):
 the lvalue conversion, of a structure or union type, of a designator
 with the typing facts of `Typed.lvalue`. It has no value of a slice
 type (`Typed.expr` does not hold of it); C reads it whole
-(`C.Red.loadAgg`). -/
-def AggSrcT (Y : Typed.Ctx) (F : Progress.Flags) (e : Ast.Expr) : Prop :=
+(`C.Red.loadAgg`). At `bf := true` (docs/design/BITFIELDS.md, BF-4b-ii)
+the designator is typed at `bf`. -/
+def AggSrcT (Y : Typed.Ctx) (F : Progress.Flags) (e : Ast.Expr) (bf : Bool := false) : Prop :=
   ∃ e' cf fe rp rty c l k, e = .mk (.conv .lvalue e' cf fe rp) rty c l ∧ rty.ty = .composite k ∧
-    Typed.lvalue Y e' F.fl F.va F.vo F.am = true
+    Typed.lvalue Y e' F.fl F.va F.vo F.am bf = true
 
 /-- A source expression with the typing facts of `Typed` (at the flags
-`fl`, the floats slice's with `true`, and `vl`, `vla`), as a value, a designator, a
+`F`: `fl`, the floats slice's with `true`, `vl`, `vla`, `vo` and `am`;
+and the trailing `bf`), as a value, a designator, a
 callee or the aggregate operand of a structure assignment or of the
-return of a result in memory (`AggSrcT`). -/
-def SrcTAt (Y : Typed.Ctx) (F : Progress.Flags) (e : Ast.Expr) : Prop :=
-  Typed.expr Y e F.fl F.va F.vo F.am = true ∨ Typed.lvalue Y e F.fl F.va F.vo F.am = true ∨ Typed.callee Y e = true ∨ AggSrcT Y F e
+return of a result in memory (`AggSrcT`). At `bf := true`
+(docs/design/BITFIELDS.md, BF-4b-ii) `Typed` is read at `bf`, and a
+bit-field designator, the operand of a bit-field access, is typed by
+`Typed.bfLvalue`. -/
+def SrcTAt (Y : Typed.Ctx) (F : Progress.Flags) (e : Ast.Expr) (bf : Bool := false) : Prop :=
+  Typed.expr Y e F.fl F.va F.vo F.am bf = true ∨ Typed.lvalue Y e F.fl F.va F.vo F.am bf = true ∨ Typed.callee Y e = true ∨
+    AggSrcT Y F e bf ∨ (bf = true ∧ Typed.bfLvalue Y e F.fl F.va F.vo F.am = true)
 
 /-- The typing facts at `fl`, `vl` and `vo` all `false`. -/
 abbrev SrcT (Y : Typed.Ctx) : Ast.Expr → Prop := SrcTAt Y ⟨false, false, false, false⟩
 
-theorem argList_kids {am : Bool} {fl vl vo : Bool} {Y : Typed.Ctx} :
-    ∀ {es : List Ast.Expr} {qs}, Typed.argList Y es qs fl vl vo am = true → ∀ e ∈ es, SrcTAt Y ⟨fl, vo, vl, am⟩ e
+theorem argList_kids {am bf : Bool} {fl vl vo : Bool} {Y : Typed.Ctx} :
+    ∀ {es : List Ast.Expr} {qs}, Typed.argList Y es qs fl vl vo am bf = true → ∀ e ∈ es, SrcTAt Y ⟨fl, vo, vl, am⟩ e bf
   | [], _, _ => by simp
   | e :: es, q :: qs, h => by
     cases fl <;> cases vl <;> cases vo <;> simp only [Typed.argList, Bool.and_eq_true] at h <;> intro x hx <;>
@@ -86,8 +92,8 @@ theorem argList_kids {am : Bool} {fl vl vo : Bool} {Y : Typed.Ctx} :
     all_goals first | exact .inl h.1.1.1 | exact argList_kids h.2 x hx
   | _ :: _, [], h => by cases fl <;> cases vl <;> cases vo <;> simp [Typed.argList] at h
 
-theorem callee_kid {cf fe fl vl vo am : Bool} {rp} {Y : Typed.Ctx} {k e ty c l}
-    (h : Typed.callee Y (.mk (.conv k e cf fe rp) ty c l) = true) : Typed.lvalue Y e fl vl vo am = true := by
+theorem callee_kid {cf fe fl vl vo am bf : Bool} {rp} {Y : Typed.Ctx} {k e ty c l}
+    (h : Typed.callee Y (.mk (.conv k e cf fe rp) ty c l) = true) : Typed.lvalue Y e fl vl vo am bf = true := by
   unfold Typed.callee at h
   split at h
   · next heq => cases heq; simpa [Typed.lvalue] using h
@@ -102,20 +108,20 @@ theorem builtinKids_eq {b : Builtin} {args : Array Ast.Expr} {es : List Ast.Expr
 /-- At `vla := false`, no node that `Red.vmUnfold` unfolds (`C.vmKids`:
 `vlaSizeof`, `vmPtrAdd`, `vmPtrDiff`, `vmPtrCompoundAssign`,
 `vmPtrIncDec`) is typed. -/
-theorem not_srcT_vm {am : Bool} {fl vo : Bool} {Y : Typed.Ctx} {n ty c l es} (hk : C.vmKids n = some es) :
-    ¬ SrcTAt Y ⟨fl, vo, false, am⟩ (.mk n ty c l) := by
-  cases n <;> simp [C.vmKids] at hk <;> cases fl <;> cases vo <;>
-    simp [SrcTAt, AggSrcT, Typed.expr, Typed.node', Typed.nodeF, Typed.lvalue, Typed.callee]
+theorem not_srcT_vm {am bf : Bool} {fl vo : Bool} {Y : Typed.Ctx} {n ty c l es} (hk : C.vmKids n = some es) :
+    ¬ SrcTAt Y ⟨fl, vo, false, am⟩ (.mk n ty c l) bf := by
+  cases n <;> simp [C.vmKids] at hk <;> cases fl <;> cases vo <;> cases bf <;>
+    simp [SrcTAt, AggSrcT, Typed.expr, Typed.node', Typed.nodeF, Typed.lvalue, Typed.callee, Typed.bfLvalue]
 
 /-- The `vmKids` operands of a typed node that `Red.vmUnfold` unfolds
 are typed. The root node is typed only at `vla := true`
 (`not_srcT_vm`); its operands are typed at the root's flags. -/
-theorem srcT_vmKids_kids {am : Bool} {fl vl vo : Bool} {Y : Typed.Ctx} {n ty c l es} (h : SrcTAt Y ⟨fl, vo, vl, am⟩ (.mk n ty c l))
-    (hk : C.vmKids n = some es) : ∀ e ∈ es, SrcTAt Y ⟨fl, vo, vl, am⟩ e := by
+theorem srcT_vmKids_kids {am bf : Bool} {fl vl vo : Bool} {Y : Typed.Ctx} {n ty c l es} (h : SrcTAt Y ⟨fl, vo, vl, am⟩ (.mk n ty c l) bf)
+    (hk : C.vmKids n = some es) : ∀ e ∈ es, SrcTAt Y ⟨fl, vo, vl, am⟩ e bf := by
   cases vl
   · exact absurd h (not_srcT_vm hk)
-  have he : Typed.node' Y ty n fl true vo am = true := by
-    rcases h with h | h | h | h
+  have he : Typed.node' Y ty n fl true vo am bf = true := by
+    rcases h with h | h | h | h | ⟨-, h⟩
     · cases fl
       · exact h
       · simp only [Typed.expr] at h
@@ -125,28 +131,38 @@ theorem srcT_vmKids_kids {am : Bool} {fl vl vo : Bool} {Y : Typed.Ctx} {n ty c l
     · cases n <;> simp [C.vmKids] at hk <;> simp [Typed.lvalue] at h
     · cases n <;> simp [C.vmKids] at hk <;> simp [Typed.callee] at h
     · obtain ⟨_, _, _, _, _, _, _, _, he, -⟩ := h; cases he; simp [C.vmKids] at hk
+    · cases n <;> simp [C.vmKids] at hk <;> simp [Typed.bfLvalue] at h
   cases n <;> simp only [C.vmKids, Option.some.injEq, reduceCtorEq] at hk <;> subst hk <;>
     simp only [Typed.node', Bool.and_eq_true, and_assoc] at he <;>
     simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq] <;>
     simp [SrcTAt, he]
 
 /-- At `vla := false`, no `vlaBoundExpr` is typed (`SrcTAt`). -/
-theorem not_srcT_vlaBound {am : Bool} {fl vo : Bool} {Y : Typed.Ctx} {x s r ty c l} :
-    ¬ SrcTAt Y ⟨fl, vo, false, am⟩ (.mk (.vlaBoundExpr x s r) ty c l) := by
-  cases fl <;> cases vo <;> simp [SrcTAt, AggSrcT, Typed.expr, Typed.node', Typed.nodeF, Typed.lvalue, Typed.callee]
+theorem not_srcT_vlaBound {am bf : Bool} {fl vo : Bool} {Y : Typed.Ctx} {x s r ty c l} :
+    ¬ SrcTAt Y ⟨fl, vo, false, am⟩ (.mk (.vlaBoundExpr x s r) ty c l) bf := by
+  cases fl <;> cases vo <;> cases bf <;>
+    simp [SrcTAt, AggSrcT, Typed.expr, Typed.node', Typed.nodeF, Typed.lvalue, Typed.callee, Typed.bfLvalue]
 
 /-- `__builtin_alloca` (`IsAlloca`, `Red.allocaUnfold`) is not typed:
 `Typed` has no case for it until milestone 9 admits it. -/
-theorem not_srcT_alloca {am : Bool} {fl vl vo : Bool} {Y : Typed.Ctx} {args nm fe ty c l} :
-    ¬ SrcTAt Y ⟨fl, vo, vl, am⟩ (.mk (.builtin (.alloca none none) args nm fe) ty c l) := by
-  rcases args with ⟨_ | ⟨e, _ | ⟨_, _ | ⟨_, _ | ⟨_, _⟩⟩⟩⟩⟩ <;> cases fl <;> cases vl <;> cases vo <;>
-    simp [SrcTAt, AggSrcT, Typed.expr, Typed.nodeF, Typed.node', Typed.lvalue, Typed.callee, Typed.bitBuiltinOk,
+theorem not_srcT_alloca {am bf : Bool} {fl vl vo : Bool} {Y : Typed.Ctx} {args nm fe ty c l} :
+    ¬ SrcTAt Y ⟨fl, vo, vl, am⟩ (.mk (.builtin (.alloca none none) args nm fe) ty c l) bf := by
+  rcases args with ⟨_ | ⟨e, _ | ⟨_, _ | ⟨_, _ | ⟨_, _⟩⟩⟩⟩⟩ <;> cases fl <;> cases vl <;> cases vo <;> cases bf <;>
+    simp [SrcTAt, AggSrcT, Typed.expr, Typed.nodeF, Typed.node', Typed.lvalue, Typed.callee, Typed.bitBuiltinOk, Typed.bfLvalue,
       show (Builtin.alloca none none == Builtin.unreachable) = false from rfl,
       show (Builtin.alloca none none == Builtin.trap) = false from rfl]
 
+/-- The designator of a bit-field access at `bf := true` (an lvalue, or
+a bit-field designator, `Typed.bfLvalue`) is typed. -/
+theorem srcT_lv {am fl vl vo : Bool} {Y : Typed.Ctx} {e}
+    (h : Typed.lvalue Y e fl vl vo am true = true ∨ Typed.bfLvalue Y e fl vl vo am = true) : SrcTAt Y ⟨fl, vo, vl, am⟩ e true := by
+  rcases h with h | h
+  · exact .inr (.inl h)
+  · exact .inr (.inr (.inr (.inr ⟨rfl, h⟩)))
+
 /-- The operands of a node with the typing facts of the slice are typed. -/
-theorem node'_kids {am : Bool} {fl vl vo : Bool} {Y : Typed.Ctx} {n ty es} (h : Typed.node' Y ty n fl vl vo am = true)
-    (hk : C.kidsOf n = some es) : ∀ e ∈ es, SrcTAt Y ⟨fl, vo, vl, am⟩ e := by
+theorem node'_kids {am bf : Bool} {fl vl vo : Bool} {Y : Typed.Ctx} {n ty es} (h : Typed.node' Y ty n fl vl vo am bf = true)
+    (hk : C.kidsOf n = some es) : ∀ e ∈ es, SrcTAt Y ⟨fl, vo, vl, am⟩ e bf := by
   cases n <;> simp only [C.kidsOf, Option.some.injEq, reduceCtorEq] at hk <;> (try subst hk)
   case call =>
     cases vl
@@ -166,15 +182,33 @@ theorem node'_kids {am : Bool} {fl vl vo : Bool} {Y : Typed.Ctx} {n ty es} (h : 
     unfold Typed.node' at h
     cases k <;> cases vl <;> simp_all [SrcTAt]
   case assign l r =>
-    cases vl <;> simp only [Typed.node', Bool.and_eq_true, Bool.or_eq_true] at h <;>
+    cases vl <;> cases bf <;> simp only [Typed.node', Bool.and_eq_true, Bool.or_eq_true] at h <;>
     · intro x hx
       simp only [List.mem_cons, List.mem_nil_iff, or_false] at hx
       rcases hx with rfl | rfl
-      · exact .inr (.inl h.1)
+      · first | exact .inr (.inl h.1) | exact srcT_lv h.1
       · rcases h.2 with h2 | h2
         · exact .inl h2.1.1.2
         · obtain ⟨k, e, cf, fe, rp, rty, c, lc, rfl, -, -, -, hr, -, -, he, -⟩ := aggAssignOk_spec h2
-          exact .inr (.inr (.inr ⟨e, cf, fe, rp, rty, c, lc, k, rfl, hr, he⟩))
+          exact .inr (.inr (.inr (.inl ⟨e, cf, fe, rp, rty, c, lc, k, rfl, hr, he⟩)))
+  case conv ck e _ _ _ =>
+    intro x hx
+    simp only [List.mem_cons, List.mem_nil_iff, or_false] at hx
+    subst hx
+    cases ck <;> cases vl <;> cases bf <;> simp only [Typed.node', Bool.and_eq_true, Bool.or_eq_true] at h <;>
+      first | exact .inr (.inl h.1.1) | exact srcT_lv h.1.1 | exact .inr (.inl h.1) | exact .inl h.1 | exact .inl h |
+        exact .inr (.inl h) | simp_all [SrcTAt]
+  case compoundAssign l r _ _ _ =>
+    intro x hx
+    simp only [List.mem_cons, List.mem_nil_iff, or_false] at hx
+    cases vl <;> cases bf <;> simp only [Typed.node', Bool.and_eq_true, Bool.or_eq_true] at h <;> rcases hx with rfl | rfl <;>
+      first | exact .inr (.inl h.1.1.1.1.1.1.1.1.2) | exact srcT_lv h.1.1.1.1.1.1.1.1.2 | exact .inl h.1.1.1.1.1.2
+  case incDec l _ _ _ =>
+    intro x hx
+    simp only [List.mem_cons, List.mem_nil_iff, or_false] at hx
+    subst hx
+    cases vl <;> cases bf <;> simp only [Typed.node', Bool.and_eq_true, Bool.or_eq_true] at h <;>
+      first | exact .inr (.inl h.1.1.1.1.1.2) | exact srcT_lv h.1.1.1.1.1.2
   case builtin b args _ _ =>
     rcases builtinKids_eq hk with rfl | ⟨o, sg, w, rfl⟩
     case inr =>
@@ -248,7 +282,7 @@ theorem node'_kids {am : Bool} {fl vl vo : Bool} {Y : Typed.Ctx} {n ty es} (h : 
     rename_i b _
     cases b <;> simp only [C.kidsOf, Option.some.injEq, reduceCtorEq] at hk
     subst hk; cases am <;> simp [Typed.node'] at h
-  all_goals cases vl
+  all_goals cases vl <;> cases bf
   all_goals first
     | (((rename_i k _; cases k) <;> simp_all [Typed.node', SrcTAt]) <;> done)
     | (((rename_i k _ _ _; cases k) <;> simp_all [Typed.node', SrcTAt]) <;> done)
@@ -257,8 +291,8 @@ theorem node'_kids {am : Bool} {fl vl vo : Bool} {Y : Typed.Ctx} {n ty es} (h : 
 
 /-- The operands of a node with the typing facts of the floats slice
 are typed with the flag. -/
-theorem nodeF_kids {Y : Typed.Ctx} {vl vo am : Bool} {n ty es} (h : Typed.nodeF Y ty n vl vo am = true)
-    (hk : C.kidsOf n = some es) : ∀ e ∈ es, SrcTAt Y ⟨true, vo, vl, am⟩ e := by
+theorem nodeF_kids {Y : Typed.Ctx} {vl vo am bf : Bool} {n ty es} (h : Typed.nodeF Y ty n vl vo am bf = true)
+    (hk : C.kidsOf n = some es) : ∀ e ∈ es, SrcTAt Y ⟨true, vo, vl, am⟩ e bf := by
   cases n <;> simp only [C.kidsOf, Option.some.injEq, reduceCtorEq] at hk <;> (try subst hk)
   all_goals first
     | (((rename_i k _ _ _; cases k) <;> simp_all [Typed.nodeF, SrcTAt]) <;> done)
@@ -267,16 +301,16 @@ theorem nodeF_kids {Y : Typed.Ctx} {vl vo am : Bool} {n ty es} (h : Typed.nodeF 
     | simp_all [Typed.nodeF, SrcTAt]
 
 /-- The operands of a typed node are typed. -/
-theorem srcT_kids {am : Bool} {fl vl vo : Bool} {Y : Typed.Ctx} {n ty c l es} (h : SrcTAt Y ⟨fl, vo, vl, am⟩ (.mk n ty c l))
-    (hk : C.kidsOf n = some es) : ∀ e ∈ es, SrcTAt Y ⟨fl, vo, vl, am⟩ e := by
-  rcases h with h | h | h | h
+theorem srcT_kids {am bf : Bool} {fl vl vo : Bool} {Y : Typed.Ctx} {n ty c l es} (h : SrcTAt Y ⟨fl, vo, vl, am⟩ (.mk n ty c l) bf)
+    (hk : C.kidsOf n = some es) : ∀ e ∈ es, SrcTAt Y ⟨fl, vo, vl, am⟩ e bf := by
+  rcases h with h | h | h | h | ⟨rfl, h⟩
   · cases fl
     · exact node'_kids h hk
     · simp only [Typed.expr] at h
       split at h
       · exact nodeF_kids h hk
       · exact node'_kids h hk
-  · cases n <;> simp only [C.kidsOf, Option.some.injEq, reduceCtorEq] at hk <;> (try subst hk) <;> cases vl <;>
+  · cases n <;> simp only [C.kidsOf, Option.some.injEq, reduceCtorEq] at hk <;> (try subst hk) <;> cases vl <;> cases bf <;>
       simp_all [Typed.lvalue, SrcTAt]
   · cases n <;> simp only [C.kidsOf, Option.some.injEq, reduceCtorEq] at hk <;> (try subst hk) <;>
       first
@@ -287,32 +321,40 @@ theorem srcT_kids {am : Bool} {fl vl vo : Bool} {Y : Typed.Ctx} {n ty c l es} (h
     simp only [C.kidsOf, Option.some.injEq] at hk
     subst hk
     intro x hx; simp at hx; subst hx; exact .inr (.inl hl)
+  · cases n <;> simp only [Typed.bfLvalue, Bool.false_eq_true] at h
+    simp only [C.kidsOf, Option.some.injEq] at hk
+    subst hk
+    simp only [Bool.and_eq_true] at h
+    intro x hx; simp at hx; subst hx; exact .inr (.inl h.1.1.1.1.1)
 
 set_option maxHeartbeats 1000000 in
-private theorem srcT_seqRest_at {am : Bool} (vl : Bool) {fl vo : Bool} {Y : Typed.Ctx} {n ty c l}
-    (h : SrcTAt Y ⟨fl, vo, vl, am⟩ (.mk n ty c l)) : ∀ e ∈ seqRest n, SrcTAt Y ⟨fl, vo, vl, am⟩ e := by
+private theorem srcT_seqRest_at {am bf : Bool} (vl : Bool) {fl vo : Bool} {Y : Typed.Ctx} {n ty c l}
+    (h : SrcTAt Y ⟨fl, vo, vl, am⟩ (.mk n ty c l) bf) : ∀ e ∈ seqRest n, SrcTAt Y ⟨fl, vo, vl, am⟩ e bf := by
   cases n
   all_goals first | (intro e he; simp [seqRest] at he; done) | skip
   all_goals simp only [seqRest, List.not_mem_nil, false_imp_iff, imp_true_iff, List.mem_cons, forall_eq_or_imp]
-  all_goals rcases h with h | h | h | h <;> cases fl <;> cases vl <;> cases vo <;>
-      simp_all [Typed.expr, Typed.nodeF, Typed.node', Typed.lvalue, Typed.callee, SrcTAt, AggSrcT] <;>
-      split at h <;> simp_all
+  all_goals rcases h with h | h | h | h | ⟨-, h⟩
+  all_goals first
+    | (simp [Typed.bfLvalue] at h; done)
+    | (cases fl <;> cases vl <;> cases vo <;>
+        simp_all [Typed.expr, Typed.nodeF, Typed.node', Typed.lvalue, Typed.callee, SrcTAt, AggSrcT] <;>
+        split at h <;> simp_all)
 
 /-- The operands a typed sequenced operator evaluates later are typed. -/
-theorem srcT_seqRest {am : Bool} {fl vl vo : Bool} {Y : Typed.Ctx} {n ty c l} (h : SrcTAt Y ⟨fl, vo, vl, am⟩ (.mk n ty c l)) :
-    ∀ e ∈ seqRest n, SrcTAt Y ⟨fl, vo, vl, am⟩ e :=
+theorem srcT_seqRest {am bf : Bool} {fl vl vo : Bool} {Y : Typed.Ctx} {n ty c l} (h : SrcTAt Y ⟨fl, vo, vl, am⟩ (.mk n ty c l) bf) :
+    ∀ e ∈ seqRest n, SrcTAt Y ⟨fl, vo, vl, am⟩ e bf :=
   srcT_seqRest_at vl h
 
 /-- Every source part of a runtime expression is typed (at the flags
-`fl`, `vl` and `vo`). -/
-inductive TRAt (Y : Typed.Ctx) (F : Progress.Flags) : C.RExpr → Prop
-  | src {e} : SrcTAt Y F e → TRAt Y F (.src e)
-  | val {v fp} : TRAt Y F (.val v fp)
-  | loc {p fp} : TRAt Y F (.loc p fp)
-  | hole {fp} : TRAt Y F (.hole fp)
-  | op {n ty kids} : (∃ c l, SrcTAt Y F (.mk n ty c l)) → (∀ k ∈ kids, TRAt Y F k) → TRAt Y F (.op n ty kids)
-  | seqd {n ty fp r} : (∃ c l, SrcTAt Y F (.mk n ty c l)) → TRAt Y F r → TRAt Y F (.seqd n ty fp r)
-  | pend {st r} : (∀ e₀, r ≠ .src e₀) → TRAt Y F r → TRAt Y F (.pend st r)
+`F` and the trailing `bf`, docs/design/BITFIELDS.md, BF-4b-ii). -/
+inductive TRAt (Y : Typed.Ctx) (F : Progress.Flags) : C.RExpr → (bf : Bool := false) → Prop
+  | src {e bf} : SrcTAt Y F e bf → TRAt Y F (.src e) bf
+  | val {v fp bf} : TRAt Y F (.val v fp) bf
+  | loc {p fp bf} : TRAt Y F (.loc p fp) bf
+  | hole {fp bf} : TRAt Y F (.hole fp) bf
+  | op {n ty kids bf} : (∃ c l, SrcTAt Y F (.mk n ty c l) bf) → (∀ k ∈ kids, TRAt Y F k bf) → TRAt Y F (.op n ty kids) bf
+  | seqd {n ty fp r bf} : (∃ c l, SrcTAt Y F (.mk n ty c l) bf) → TRAt Y F r bf → TRAt Y F (.seqd n ty fp r) bf
+  | pend {st r bf} : (∀ e₀, r ≠ .src e₀) → TRAt Y F r bf → TRAt Y F (.pend st r) bf
 
 /-- The typing facts at `fl`, `vl` and `vo` all `false`. -/
 abbrev TR (Y : Typed.Ctx) : C.RExpr → Prop := TRAt Y ⟨false, false, false, false⟩
@@ -650,9 +692,10 @@ theorem ge_node {nd ty c l es} (hg : GE L a (.mk nd ty c l)) (hk : C.kidsOf nd =
   | alignofType => simp [C.kidsOf] at hk
   | node hk' hn hes hseq => rw [hk] at hk'; cases hk'; exact ⟨hn, hes, hseq⟩
   | vm hk' => cases nd <;> simp [C.vmKids, C.kidsOf] at hk hk'
+  | bitField h => cases h
 
 /-- The operands of a variably modified node (`C.vmKids`) are `GE`
-(`GE.vm`). -/
+(`GEAt.vm`). -/
 theorem ge_vm {nd ty c l es} (hg : GE L a (.mk nd ty c l)) (hk : C.vmKids nd = some es) : ∀ e ∈ es, GE L a e := by
   cases hg with
   | node hk' => cases nd <;> simp [C.vmKids, C.kidsOf] at hk hk'
@@ -660,12 +703,13 @@ theorem ge_vm {nd ty c l es} (hg : GE L a (.mk nd ty c l)) (hk : C.vmKids nd = s
   | _ => simp [C.vmKids] at hk
 
 /-- The operands of a volatile access a source node unfolds to are of
-its shape (`GE.node`, `VolKids`). -/
+its shape (`GEAt.node`, `VolKids`). -/
 theorem ge_node_vol {nd ty c l es} (hg : GE L a (.mk nd ty c l)) (hk : C.kidsOf nd = some es) :
     VolOK L.target (L.enums a.unit) nd ty → VolKids nd (es.map .src) := by
   cases hg with
   | node hk' _ _ _ hv => rw [hk] at hk'; cases hk'; exact hv
   | vm hk' => cases nd <;> simp [C.vmKids, C.kidsOf] at hk hk'
+  | bitField h => cases h
   | _ => simp [C.kidsOf] at hk
 
 theorem nodeOK_slice {T : Target} {cs : Array Ast.Composite} {es : Array Ast.EnumInfo} {n ty} (h : NodeOK T cs es n ty)
@@ -689,8 +733,8 @@ theorem not_aggOK_conv {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {cs 
 
 /-- Only an lvalue conversion is the right operand of a structure
 assignment (`AggSrcT`). -/
-theorem not_aggSrcT_conv {am : Bool} {Y : Typed.Ctx} {fl vl vo : Bool} {ck e cf fe rp ty c l} (h : ck ≠ .lvalue) :
-    ¬ AggSrcT Y ⟨fl, vo, vl, am⟩ (.mk (.conv ck e cf fe rp) ty c l) := by
+theorem not_aggSrcT_conv {am bf : Bool} {Y : Typed.Ctx} {fl vl vo : Bool} {ck e cf fe rp ty c l} (h : ck ≠ .lvalue) :
+    ¬ AggSrcT Y ⟨fl, vo, vl, am⟩ (.mk (.conv ck e cf fe rp) ty c l) bf := by
   rintro ⟨_, _, _, _, _, _, _, _, he, -⟩
   simp only [Ast.Expr.mk.injEq, ExprNode.conv.injEq] at he
   exact h he.1.1
@@ -699,6 +743,7 @@ theorem gr_op {n ty kids} (h : GR L a (.op n ty kids)) :
     NodeOK L.target (L.comps a.unit) (L.enums a.unit) n ty ∧ (∀ e ∈ seqRest n, GE L a e) ∧ ∀ k ∈ kids, GR L a k := by
   cases h with
   | op h₁ h₂ h₃ => exact ⟨h₁, h₂, h₃⟩
+  | bfd h => cases h
 
 theorem gr_seqd {n ty fp r} (h : GR L a (.seqd n ty fp r)) : GR L a r := by
   cases h with
@@ -708,16 +753,35 @@ theorem gr_src {e} (h : GR L a (.src e)) : GE L a e := by
   cases h with
   | src h => exact h
 
-theorem tr_op {am : Bool} {fl vl vo : Bool} {Y : Typed.Ctx} {n ty kids} (h : TRAt Y ⟨fl, vo, vl, am⟩ (.op n ty kids)) :
-    (∃ c l, SrcTAt Y ⟨fl, vo, vl, am⟩ (.mk n ty c l)) ∧ ∀ k ∈ kids, TRAt Y ⟨fl, vo, vl, am⟩ k := by
+theorem tr_op {am bf : Bool} {fl vl vo : Bool} {Y : Typed.Ctx} {n ty kids} (h : TRAt Y ⟨fl, vo, vl, am⟩ (.op n ty kids) bf) :
+    (∃ c l, SrcTAt Y ⟨fl, vo, vl, am⟩ (.mk n ty c l) bf) ∧ ∀ k ∈ kids, TRAt Y ⟨fl, vo, vl, am⟩ k bf := by
   cases h with
   | op h₁ h₂ => exact ⟨h₁, h₂⟩
 
-theorem tr_seqd {am : Bool} {fl vl vo : Bool} {Y : Typed.Ctx} {n ty fp r} (h : TRAt Y ⟨fl, vo, vl, am⟩ (.seqd n ty fp r)) : TRAt Y ⟨fl, vo, vl, am⟩ r := by
+/-- A bit-field designator has no typing at `bf := false`
+(docs/design/BITFIELDS.md, BF-4b-ii): not a value, no `Typed.lvalue`
+(`typed_lvalue_bf`), no callee. -/
+theorem not_srcT_bitField {am : Bool} {fl vl vo : Bool} {Y : Typed.Ctx} {x c i bty c₀ l₀} :
+    ¬ SrcTAt Y ⟨fl, vo, vl, am⟩ (.mk (.bitField x c i) bty c₀ l₀) := by
+  rintro (h | h | h | h | ⟨⟨⟩, -⟩)
+  · cases fl <;> cases vl <;> simp [Typed.expr, Typed.node', Typed.fltNode, Typed.nodeF] at h
+  · simp [typed_lvalue_bf (by simp [isBfDesig] : isBfDesig (.mk (.bitField x c i) bty c₀ l₀) = true)] at h
+  · simp [Typed.callee] at h
+  · obtain ⟨_, _, _, _, _, _, _, _, he, -⟩ := h; cases he
+
+/-- So the match of a bit-field access, whose first operand is its
+bit-field designator unfolded (`MRAt.bfload` ..), has no typing at
+`bf := false`. -/
+theorem not_tr_bfKid {am : Bool} {fl vl vo : Bool} {Y : Typed.Ctx} {nd ty x c i bty ks rest}
+    (h : TRAt Y ⟨fl, vo, vl, am⟩ (.op nd ty (.op (.bitField x c i) bty ks :: rest))) : False := by
+  obtain ⟨⟨_, _, h⟩, -⟩ := tr_op ((tr_op h).2 _ (List.Mem.head _))
+  exact not_srcT_bitField h
+
+theorem tr_seqd {am bf : Bool} {fl vl vo : Bool} {Y : Typed.Ctx} {n ty fp r} (h : TRAt Y ⟨fl, vo, vl, am⟩ (.seqd n ty fp r) bf) : TRAt Y ⟨fl, vo, vl, am⟩ r bf := by
   cases h with
   | seqd _ h => exact h
 
-theorem tr_src {am : Bool} {fl vl vo : Bool} {Y : Typed.Ctx} {e} (h : TRAt Y ⟨fl, vo, vl, am⟩ (.src e)) : SrcTAt Y ⟨fl, vo, vl, am⟩ e := by
+theorem tr_src {am bf : Bool} {fl vl vo : Bool} {Y : Typed.Ctx} {e} (h : TRAt Y ⟨fl, vo, vl, am⟩ (.src e) bf) : SrcTAt Y ⟨fl, vo, vl, am⟩ e bf := by
   cases h with
   | src h => exact h
 
@@ -763,13 +827,13 @@ theorem fconst_cu {es : Array EnumInfo} (hT : L.target = Target.x86_64_linux) {f
 
 /-- An integer constant of an integer type, in range: its lowered constant
 has its value. -/
-private theorem intConst_valR₀ {am : Bool} {fl va : Bool} {Y : Typed.Ctx} {T : Target} (hT : T = Target.x86_64_linux) {v ty c l w s}
-    (hs' : styOf? Y.P.enums T ty.ty fl = some (.int w s)) (ht : SrcTAt Y ⟨fl, vo, va, am⟩ (.mk (.intConst v) ty c l)) :
+private theorem intConst_valR₀ {am bf : Bool} {fl va : Bool} {Y : Typed.Ctx} {T : Target} (hT : T = Target.x86_64_linux) {v ty c l w s}
+    (hs' : styOf? Y.P.enums T ty.ty fl = some (.int w s)) (ht : SrcTAt Y ⟨fl, vo, va, am⟩ (.mk (.intConst v) ty c l) bf) :
     ValR G ρ (.int v) (some ⟨.int w s, constOf w s v⟩) := by
   have hs := styOf?_unflag hs' (fun _ h => by cases h)
   have h : Typed.qIsIntTy Y.P.enums ty vo = true ∧ Typed.constOk Y.P.enums ty v vo = true := by
-    rcases ht with h | h | h | h <;> cases fl <;> cases va <;>
-      simp_all [Typed.expr, Typed.fltNode, Typed.node', Typed.lvalue, Typed.callee, AggSrcT]
+    rcases ht with h | h | h | h | ⟨-, h⟩ <;> cases fl <;> cases va <;>
+      simp_all [Typed.expr, Typed.fltNode, Typed.node', Typed.lvalue, Typed.callee, AggSrcT, Typed.bfLvalue]
   obtain ⟨k, hk⟩ := sliceAt_intTy h.1
   have hr : C.InRange Target.x86_64_linux k v := by
     have := h.2; cases vo <;>
@@ -788,46 +852,48 @@ private theorem intConst_valR₀ {am : Bool} {fl va : Bool} {Y : Typed.Ctx} {T :
 
 /-- The frontend's `sizeofType` node, whose operand type has a constant
 size (C17 6.5.3.4p2): an integer constant (`intConst_valR₀`). -/
-private theorem sizeofType_valR₀ {am : Bool} {fl va : Bool} {Y : Typed.Ctx} {T : Target} (hT : T = Target.x86_64_linux) {t v e ty c l w s}
-    (hs : styOf? Y.P.enums T ty.ty fl = some (.int w s)) (ht : SrcTAt Y ⟨fl, vo, va, am⟩ (.mk (.sizeofType t v e) ty c l)) :
+private theorem sizeofType_valR₀ {am bf : Bool} {fl va : Bool} {Y : Typed.Ctx} {T : Target} (hT : T = Target.x86_64_linux) {t v e ty c l w s}
+    (hs : styOf? Y.P.enums T ty.ty fl = some (.int w s)) (ht : SrcTAt Y ⟨fl, vo, va, am⟩ (.mk (.sizeofType t v e) ty c l) bf) :
     ValR G ρ (.int v) (some ⟨.int w s, constOf w s v⟩) :=
-  intConst_valR₀ (Y := Y) (va := va) (am := am) (c := c) (l := l) hT hs (.inl (by
-    rcases ht with h | h | h | h
+  intConst_valR₀ (Y := Y) (va := va) (am := am) (bf := bf) (c := c) (l := l) hT hs (.inl (by
+    rcases ht with h | h | h | h | ⟨-, h⟩
     · cases fl <;> cases va <;> simp only [Typed.expr, Typed.fltNode, Typed.node', Bool.and_eq_true, Bool.false_eq_true,
         ite_false] at h <;>
       simp only [Typed.expr, Typed.fltNode, Typed.node', Bool.and_eq_true, Bool.false_eq_true, ite_false] <;>
       exact h
     · simp [Typed.lvalue] at h
     · simp [Typed.callee] at h
-    · simp [AggSrcT] at h))
+    · simp [AggSrcT] at h
+    · simp [Typed.bfLvalue] at h))
 
 /-- `_Alignof` of a type: an integer constant (`intConst_valR₀`). -/
-private theorem alignofType_valR₀ {am : Bool} {fl va : Bool} {Y : Typed.Ctx} {T : Target} (hT : T = Target.x86_64_linux) {t v e ty c l w s}
-    (hs : styOf? Y.P.enums T ty.ty fl = some (.int w s)) (ht : SrcTAt Y ⟨fl, vo, va, am⟩ (.mk (.alignofType t v e) ty c l)) :
+private theorem alignofType_valR₀ {am bf : Bool} {fl va : Bool} {Y : Typed.Ctx} {T : Target} (hT : T = Target.x86_64_linux) {t v e ty c l w s}
+    (hs : styOf? Y.P.enums T ty.ty fl = some (.int w s)) (ht : SrcTAt Y ⟨fl, vo, va, am⟩ (.mk (.alignofType t v e) ty c l) bf) :
     ValR G ρ (.int v) (some ⟨.int w s, constOf w s v⟩) :=
-  intConst_valR₀ (Y := Y) (va := va) (am := am) (c := c) (l := l) hT hs (.inl (by
-    rcases ht with h | h | h | h
+  intConst_valR₀ (Y := Y) (va := va) (am := am) (bf := bf) (c := c) (l := l) hT hs (.inl (by
+    rcases ht with h | h | h | h | ⟨-, h⟩
     · cases fl <;> cases va <;> simp only [Typed.expr, Typed.fltNode, Typed.node', Bool.and_eq_true, Bool.false_eq_true,
         ite_false] at h <;>
       simp only [Typed.expr, Typed.fltNode, Typed.node', Bool.and_eq_true, Bool.false_eq_true, ite_false] <;>
       exact h
     · simp [Typed.lvalue] at h
     · simp [Typed.callee] at h
-    · simp [AggSrcT] at h))
+    · simp [AggSrcT] at h
+    · simp [Typed.bfLvalue] at h))
 
 /-- `intConst_valR₀` over any flags. -/
-theorem intConst_valR {F : Progress.Flags} {Y : Typed.Ctx} {T : Target} (hT : T = Target.x86_64_linux) {v ty c l w s}
-    (hs' : styOf? Y.P.enums T ty.ty F.fl = some (.int w s)) (ht : SrcTAt Y F (.mk (.intConst v) ty c l)) : ValR G ρ (.int v) (some ⟨.int w s, constOf w s v⟩) := by
+theorem intConst_valR {F : Progress.Flags} {bf : Bool} {Y : Typed.Ctx} {T : Target} (hT : T = Target.x86_64_linux) {v ty c l w s}
+    (hs' : styOf? Y.P.enums T ty.ty F.fl = some (.int w s)) (ht : SrcTAt Y F (.mk (.intConst v) ty c l) bf) : ValR G ρ (.int v) (some ⟨.int w s, constOf w s v⟩) := by
   obtain ⟨fl, vo, va, am⟩ := F; exact intConst_valR₀ hT hs' ht
 
 /-- `sizeofType_valR₀` over any flags. -/
-theorem sizeofType_valR {F : Progress.Flags} {Y : Typed.Ctx} {T : Target} (hT : T = Target.x86_64_linux) {t v e ty c l w s}
-    (hs : styOf? Y.P.enums T ty.ty F.fl = some (.int w s)) (ht : SrcTAt Y F (.mk (.sizeofType t v e) ty c l)) : ValR G ρ (.int v) (some ⟨.int w s, constOf w s v⟩) := by
+theorem sizeofType_valR {F : Progress.Flags} {bf : Bool} {Y : Typed.Ctx} {T : Target} (hT : T = Target.x86_64_linux) {t v e ty c l w s}
+    (hs : styOf? Y.P.enums T ty.ty F.fl = some (.int w s)) (ht : SrcTAt Y F (.mk (.sizeofType t v e) ty c l) bf) : ValR G ρ (.int v) (some ⟨.int w s, constOf w s v⟩) := by
   obtain ⟨fl, vo, va, am⟩ := F; exact sizeofType_valR₀ hT hs ht
 
 /-- `alignofType_valR₀` over any flags. -/
-theorem alignofType_valR {F : Progress.Flags} {Y : Typed.Ctx} {T : Target} (hT : T = Target.x86_64_linux) {t v e ty c l w s}
-    (hs : styOf? Y.P.enums T ty.ty F.fl = some (.int w s)) (ht : SrcTAt Y F (.mk (.alignofType t v e) ty c l)) : ValR G ρ (.int v) (some ⟨.int w s, constOf w s v⟩) := by
+theorem alignofType_valR {F : Progress.Flags} {bf : Bool} {Y : Typed.Ctx} {T : Target} (hT : T = Target.x86_64_linux) {t v e ty c l w s}
+    (hs : styOf? Y.P.enums T ty.ty F.fl = some (.int w s)) (ht : SrcTAt Y F (.mk (.alignofType t v e) ty c l) bf) : ValR G ρ (.int v) (some ⟨.int w s, constOf w s v⟩) := by
   obtain ⟨fl, vo, va, am⟩ := F; exact alignofType_valR₀ hT hs ht
 
 /-- The size of `__builtin_memcpy`, as a `size_t` (`Slice.memcpyLen?`). -/
@@ -859,12 +925,12 @@ theorem cu_vlaSizeof {t : QualType} {e : Ast.Expr} {ty : QualType} {k : C.RExpr}
 /-! ### Catching up on source operands -/
 
 section
-variable {X : ECtx} {Y : Typed.Ctx} {va am : Bool}
+variable {X : ECtx} {Y : Typed.Ctx} {va am bf : Bool}
 
 mutual
 /-- A source operand whose lowering emits no code. -/
 private theorem LowRAt.catchUp₀ (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums) :
-    ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → code = [] → GE L a e → SrcTAt Y ⟨fl, vo, va, am⟩ e → CU L a G ρ (.src e) m r
+    ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → code = [] → GE L a e → SrcTAt Y ⟨fl, vo, va, am⟩ e bf → CU L a G ρ (.src e) m r
   | _, _, _, _, _, _, .intConst hs, _, _, ht =>
     .inl ⟨_, _, .single (RStep.red C.Red.intConst), intConst_valR₀ hA.T (hE ▸ hs) ht⟩
   | _, _, _, _, _, _, .sizeofType hs, _, _, ht =>
@@ -1026,7 +1092,7 @@ private theorem LowRAt.catchUp₀ (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enu
 
 /-- A source designator whose lowering emits no code. -/
 private theorem LowLAt.catchUp₀ (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums) :
-    ∀ {fl e n code p n'}, LowLAt X fl e n code p n' → code = [] → GE L a e → SrcTAt Y ⟨fl, vo, va, am⟩ e → CUL L a G ρ (.src e) m p
+    ∀ {fl e n code p n'}, LowLAt X fl e n code p n' → code = [] → GE L a e → SrcTAt Y ⟨fl, vo, va, am⟩ e bf → CUL L a G ρ (.src e) m p
   | _, _, _, _, _, _, .local hs, _, hg, _ => by
     cases hg with
     | localVar hb =>
@@ -1060,13 +1126,13 @@ private theorem LowLAt.catchUp₀ (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enu
 end
 
 /-- `LowRAt.catchUp₀` over any flags. -/
-theorem LowRAt.catchUp {F : Progress.Flags} (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums) {e n code r n'}
-    (h : LowRAt X F.fl e n code r n') (hc : code = []) (hg : GE L a e) (ht : SrcTAt Y F e) : CU L a G ρ (.src e) m r := by
+theorem LowRAt.catchUp {F : Progress.Flags} {bf : Bool} (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums) {e n code r n'}
+    (h : LowRAt X F.fl e n code r n') (hc : code = []) (hg : GE L a e) (ht : SrcTAt Y F e bf) : CU L a G ρ (.src e) m r := by
   obtain ⟨fl, vo, va, am⟩ := F; exact LowRAt.catchUp₀ hA hE h hc hg ht
 
 /-- `LowLAt.catchUp₀` over any flags. -/
-theorem LowLAt.catchUp {F : Progress.Flags} (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums) {e n code p n'}
-    (h : LowLAt X F.fl e n code p n') (hc : code = []) (hg : GE L a e) (ht : SrcTAt Y F e) : CUL L a G ρ (.src e) m p := by
+theorem LowLAt.catchUp {F : Progress.Flags} {bf : Bool} (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums) {e n code p n'}
+    (h : LowLAt X F.fl e n code p n') (hc : code = []) (hg : GE L a e) (ht : SrcTAt Y F e bf) : CUL L a G ρ (.src e) m p := by
   obtain ⟨fl, vo, va, am⟩ := F; exact LowLAt.catchUp₀ hA hE h hc hg ht
 
 end
@@ -1074,16 +1140,17 @@ end
 /-! ### Catching up on operands in mid-evaluation -/
 
 section
-variable {X : ECtx} {Y : Typed.Ctx} {m₀ : C.Mem} {va am : Bool}
+variable {X : ECtx} {Y : Typed.Ctx} {m₀ : C.Mem} {va am bf : Bool}
 
-private theorem kid1₀ {am : Bool} {vo va : Bool} {fl : Bool} {n ty k} (hg : GR L a (.op n ty [k])) (ht : TRAt Y ⟨fl, vo, va, am⟩ (.op n ty [k])) :
-    NodeOK L.target (L.comps a.unit) (L.enums a.unit) n ty ∧ GR L a k ∧ TRAt Y ⟨fl, vo, va, am⟩ k :=
+private theorem kid1₀ {am bf : Bool} {vo va : Bool} {fl : Bool} {n ty k} (hg : GR L a (.op n ty [k])) (ht : TRAt Y ⟨fl, vo, va, am⟩ (.op n ty [k]) bf) :
+    NodeOK L.target (L.comps a.unit) (L.enums a.unit) n ty ∧ GR L a k ∧ TRAt Y ⟨fl, vo, va, am⟩ k bf :=
   ⟨(gr_op hg).1, (gr_op hg).2.2 k (by simp), (tr_op ht).2 k (by simp)⟩
 
+set_option maxHeartbeats 400000 in
 mutual
 /-- An operand whose remaining lowered code is empty: C catches up. -/
 private theorem MRAt.catchUp₀ (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums) :
-    ∀ {fl k n code r n'}, MRAt X G ρ m₀ fl k n code r n' → code = [] → GR L a k → TRAt Y ⟨fl, vo, va, am⟩ k → CU L a G ρ k m r
+    ∀ {fl k n code r n'}, MRAt X G ρ m₀ fl k n code r n' → code = [] → GR L a k → TRAt Y ⟨fl, vo, va, am⟩ k bf → CU L a G ρ k m r
   | _, _, _, _, _, _, .src h, hc, hg, ht => LowRAt.catchUp₀ hA hE h hc (gr_src hg) (tr_src ht)
   | _, _, _, _, _, _, .val hv _ _, _, _, _ => .inl ⟨_, _, .refl, hv⟩
   | _, _, _, _, _, _, .trap, hc, _, _ => by simp at hc
@@ -1151,6 +1218,8 @@ private theorem MRAt.catchUp₀ (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums
   | _, _, _, _, _, _, .callVal .., hc, _, _ | _, _, _, _, _, _, .ovfTail .., hc, _, _
   | _, _, _, _, _, _, .armwOldArm .., hc, _, _ | _, _, _, _, _, _, .armwNewArm .., hc, _, _ => by simp at hc
   | _, _, _, _, _, _, .valSets hs .., hc, _, _ => by subst hc; cases hs
+  | _, _, _, _, _, _, .bfload .., hc, _, _ | _, _, _, _, _, _, .bfassign .., hc, _, _
+  | _, _, _, _, _, _, .bfcompound .., hc, _, _ | _, _, _, _, _, _, .bfincDec .., hc, _, _ => by simp at hc
   | _, _, _, _, _, _, .memcpy .., hc, _, _ => by simp at hc
   | _, _, _, _, _, _, .vaStart .., hc, _, _ | _, _, _, _, _, _, .vaEnd .., hc, _, _
   | _, _, _, _, _, _, .vaCopy .., hc, _, _
@@ -1175,7 +1244,7 @@ private theorem MRAt.catchUp₀ (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums
 
 /-- A designator whose remaining lowered code is empty: C catches up. -/
 private theorem MLAt.catchUp₀ (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums) :
-    ∀ {fl k n code p n'}, MLAt X G ρ m₀ fl k n code p n' → code = [] → GR L a k → TRAt Y ⟨fl, vo, va, am⟩ k → CUL L a G ρ k m p
+    ∀ {fl k n code p n'}, MLAt X G ρ m₀ fl k n code p n' → code = [] → GR L a k → TRAt Y ⟨fl, vo, va, am⟩ k bf → CUL L a G ρ k m p
   | _, _, _, _, _, _, .src h, hc, hg, ht => LowLAt.catchUp₀ hA hE h hc (gr_src hg) (tr_src ht)
   | _, _, _, _, _, _, .loc hp _ _, _, _, _ => .inl ⟨_, _, .refl, hp⟩
   | _, _, _, _, _, _, .deref h, hc, hg, ht => by
@@ -1186,18 +1255,18 @@ end
 
 
 /-- `kid1₀` over any flags. -/
-theorem kid1 {F : Progress.Flags} {n ty k} (hg : GR L a (.op n ty [k])) (ht : TRAt Y F (.op n ty [k])) :
-    NodeOK L.target (L.comps a.unit) (L.enums a.unit) n ty ∧ GR L a k ∧ TRAt Y F k := by
+theorem kid1 {F : Progress.Flags} {bf : Bool} {n ty k} (hg : GR L a (.op n ty [k])) (ht : TRAt Y F (.op n ty [k]) bf) :
+    NodeOK L.target (L.comps a.unit) (L.enums a.unit) n ty ∧ GR L a k ∧ TRAt Y F k bf := by
   obtain ⟨fl, vo, va, am⟩ := F; exact kid1₀ hg ht
 
 /-- `MRAt.catchUp₀` over any flags. -/
-theorem MRAt.catchUp {F : Progress.Flags} (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums) {k n code r n'}
-    (h : MRAt X G ρ m₀ F.fl k n code r n') (hc : code = []) (hg : GR L a k) (ht : TRAt Y F k) : CU L a G ρ k m r := by
+theorem MRAt.catchUp {F : Progress.Flags} {bf : Bool} (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums) {k n code r n'}
+    (h : MRAt X G ρ m₀ F.fl k n code r n') (hc : code = []) (hg : GR L a k) (ht : TRAt Y F k bf) : CU L a G ρ k m r := by
   obtain ⟨fl, vo, va, am⟩ := F; exact MRAt.catchUp₀ hA hE h hc hg ht
 
 /-- `MLAt.catchUp₀` over any flags. -/
-theorem MLAt.catchUp {F : Progress.Flags} (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums) {k n code p n'}
-    (h : MLAt X G ρ m₀ F.fl k n code p n') (hc : code = []) (hg : GR L a k) (ht : TRAt Y F k) : CUL L a G ρ k m p := by
+theorem MLAt.catchUp {F : Progress.Flags} {bf : Bool} (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums) {k n code p n'}
+    (h : MLAt X G ρ m₀ F.fl k n code p n') (hc : code = []) (hg : GR L a k) (ht : TRAt Y F k bf) : CUL L a G ρ k m p := by
   obtain ⟨fl, vo, va, am⟩ := F; exact MLAt.catchUp₀ hA hE h hc hg ht
 
 end
