@@ -249,7 +249,7 @@ theorem instr_keep {X : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {i : IR.Instr} {m m' : Mem
   | armw hp _ hL _ hS _ =>
     have hq := pv _ (fun s hs => by simp [Compile.Opt.instrSlots, hs]) hp
     exact (Keep.loadAt hL hq).trans (Keep.store hS hq)
-  | afence => exact Keep.refl _ _
+  | afence | asfence => exact Keep.refl _ _
   | vaStart _ hp hR _ _ _ =>
     have hq := pv _ (fun s hs => by simp [Compile.Opt.instrSlots, hs]) hp
     exact (Keep.commit _ _ _).trans ((Keep.setAt_ne _ _ (resolve_ne hR hq)).trans (Keep.setLive _ _ _ _))

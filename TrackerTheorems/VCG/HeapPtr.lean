@@ -7,14 +7,19 @@ import TrackerTheorems.Logic.MemOK
 /-!
 # Pointers into or one past a block, possibly ambiguous
 
-The environment returns a pointer as an address (`OfAbi.ptr`). C17
-6.3.2.3p5 leaves the conversion implementation-defined. The model reads
+The environment returns an object or `void *` pointer as an address
+(`OfAbi.ptr`; a function pointer takes `OfAbi.funPtr` and
+`IntToFunPtr` instead). C17 6.3.2.3p5 leaves the conversion
+implementation-defined. The model reads
 it as TS 6010 does (`Mem.IntToPtr`): when two distinct live exposed
 objects meet at the address, one ending there and one starting there,
 the result is the ambiguous pointer `.amb b₁ b i` between them
-(`Mem.IntToPtr.two`). The first use that tells them apart picks one
+(`Mem.IntToPtr.two`). A use whose rule commits the class picks one
 (`Mem.commit`), and every later use, through copies of the pointer
-stored and reloaded included, follows the pick. With no pick, memory
+stored and reloaded included, follows the pick. Not every use that tells
+them apart commits: once the lower object has died, say, a comparison
+with a pointer to the upper one reads the ambiguity as the upper block
+(`Mem.norm`) and records no choice. With no pick, memory
 also reads the pointer as the block that is still live when the other
 has died (`Mem.norm`).
 
@@ -31,19 +36,28 @@ behaves as `.blk b off .whole`:
   access memory reads `q` as the block pointer, for an offset inside `b`
   (`norm_commit`), and the rest of the memory has the shape of the
   commit's (`Shape`);
-* arithmetic within `[0, size]` of a live object has a step
-  (`ptrAdd_exists`), and every step gives the block pointer at the new
-  offset, or, adding 0, the ambiguity itself (`ptrAdd`);
-* a relational comparison or subtraction of two such pointers that
-  steps is within `b`, at their offsets (`sameObj_inv`); the step may
-  commit or link the operands' classes (`Mem.SameObj`);
+* arithmetic from an offset in `[0, size]` of a live object to an
+  offset in `[0, size]` has a step (`ptrAdd_exists`): both the input
+  and the result must be in range, and an out-of-range input is not
+  brought back by a negative increment. Every step gives the block
+  pointer at the new offset, or, adding 0, the ambiguity itself
+  (`ptrAdd`);
+* for `b` live, a relational comparison or subtraction of two such
+  pointers that steps is within `b`, at their offsets (`sameObj_inv`);
+  the step may commit or link the operands' classes (`Mem.SameObj`).
+  With `b` dead, both operands may fall back to the live lower object
+  and step there;
 * it is kept by commits of other classes (`commit_other`) and of its own
   class to `b` (`commit_same`), by links of two identifiers with the
-  same choice (`link`), stores (`update`), allocations (`alloc`), frees
-  (`free`, `free'`, `freeAll`), and changes that keep every block's
-  liveness and size and the choices (`shape`, `of_views`). The general
-  form is `mono`. A commit of its own class to the other block, and a
-  commit of a pointer one past `b` that has no pick, do change it.
+  same choice (`link`), stores (`update`), allocations under their
+  block-existence premises (`alloc`), frees (`free`, `free'`,
+  `freeAll`), and changes that keep every block's liveness and size and
+  the choices (`shape`, `of_views`). The general form is `mono`. Two
+  commits may change it: a commit of its own class to the other block,
+  and, for a `q` one past `b` that is an unchosen ambiguity memory
+  currently reads as its lower block `b`, a commit to the upper block.
+  A literal one-past `.blk` is unaffected, as `commit` is the identity
+  on it.
 -/
 open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem LeanCFrontend LeanCFrontend.Ast
 
