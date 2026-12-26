@@ -63,7 +63,7 @@ variable {X : Ctx} {m : Mem}
 
 end
 
-attribute [c_val] Fr.pureVal Fr.ptrVal pv_ptrIdx pv_globIdx
+attribute [c_val] FrB.pureVal FrB.ptrVal pv_ptrIdx pv_globIdx
 attribute [c_val_low] pv_ptrIdxI pv_globIdxI
 
 /-! ### Integer arithmetic -/

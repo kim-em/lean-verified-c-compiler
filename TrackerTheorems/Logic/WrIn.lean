@@ -26,7 +26,7 @@ open VerifiedCC.C VerifiedCC.C.Mem
 /-- **`m'` is `m` with writes into block `bd`** (module documentation). -/
 inductive WrIn (bd : BlockId) (m : Mem) : Mem → Prop
   | refl : WrIn bd m m
-  | set {m' off bs} : WrIn bd m m' → WrIn bd m (setMem m' bd off bs)
+  | set {m' off bs} : WrIn bd m m' → AmbJoin m' (BytesAmb bs) → WrIn bd m (setMem m' bd off bs)
 
 namespace WrIn
 
@@ -35,39 +35,39 @@ variable {bd : BlockId} {m m' : Mem}
 theorem trans {m'' : Mem} (h₁ : WrIn bd m m') (h₂ : WrIn bd m' m'') : WrIn bd m m'' := by
   induction h₂ with
   | refl => exact h₁
-  | set _ ih => exact .set ih
+  | set _ hj ih => exact .set ih hj
 
 theorem next (h : WrIn bd m m') : m'.next = m.next := by
   induction h with
   | refl => rfl
-  | set _ ih => rw [setMem_next, ih]
+  | set _ _ ih => rw [setMem_next, ih]
 
 theorem clock (h : WrIn bd m m') : m'.clock = m.clock := by
   induction h with
   | refl => rfl
-  | set _ ih => rw [setMem_clock, ih]
+  | set _ _ ih => rw [setMem_clock, ih]
 
 theorem extCalls (h : WrIn bd m m') : m'.extCalls = m.extCalls := by
   induction h with
   | refl => rfl
-  | set _ ih => rw [setMem_extCalls, ih]
+  | set _ _ ih => rw [setMem_extCalls, ih]
 
 theorem blocks_ne (h : WrIn bd m m') {b : BlockId} (hb : b ≠ bd) : m'.blocks b = m.blocks b := by
   induction h with
   | refl => rfl
-  | set _ ih => rw [setMem_blocks_ne hb, ih]
+  | set _ _ ih => rw [setMem_blocks_ne hb, ih]
 
 theorem fresh (h : WrIn bd m m') (hf : Mem.Fresh m) : Mem.Fresh m' := by
   induction h with
   | refl => exact hf
-  | set _ ih => exact fresh_setMem ih _ _ _
+  | set _ _ ih => exact fresh_setMem ih _ _ _
 
 /-- The writes change only `bd`'s bytes: its other fields are kept. -/
 theorem flags (h : WrIn bd m m') {blk : Block} (hb : m.blocks bd = some blk) :
     ∃ blk', m'.blocks bd = some blk' ∧ { blk' with contents := blk.contents } = blk := by
   induction h with
   | refl => exact ⟨blk, hb, rfl⟩
-  | @set m'' off bs _ ih =>
+  | @set m'' off bs _ _ ih =>
     obtain ⟨blk', hb', he⟩ := ih
     refine ⟨_, setMem_blocks_self hb', ?_⟩
     rw [← he]; rfl
@@ -75,7 +75,7 @@ theorem flags (h : WrIn bd m m') {blk : Block} (hb : m.blocks bd = some blk) :
 theorem none_of (h : WrIn bd m m') (hm : m.blocks bd = none) : m'.blocks bd = none := by
   induction h with
   | refl => exact hm
-  | set _ ih => exact setMem_none ih
+  | set _ _ ih => exact setMem_none ih
 
 /-- `bd` stays private. -/
 theorem shared (h : WrIn bd m m') (hs : ∀ blk, m.blocks bd = some blk → blk.shared = false) :
@@ -94,7 +94,7 @@ theorem memOK (h : WrIn bd m m') (hok : MemOK m) (hs : ∀ blk, m.blocks bd = so
     MemOK m' := by
   induction h with
   | refl => exact hok
-  | @set m'' off bs h' ih => exact ih.setMem (h'.shared hs) off bs
+  | @set m'' off bs h' hj ih => exact ih.setMem (h'.shared hs) off bs hj
 
 end WrIn
 
