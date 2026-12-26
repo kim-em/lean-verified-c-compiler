@@ -133,9 +133,11 @@ the activations compared after removing `bindFrom` on both sides. A
   hypotheses `L.target = T` and `T = L.target` (head `Eq`, one side
   `Linked.target L`, the other not a `Linked.target`), every one, and
   through one hypothesis `K.target = L.target` (either orientation) the
-  fact `L.target = T` from `K.target = T` (and the other way), rewritten
-  with; where a link has both a closed target (no free variable) and an
-  open one (`K.target = T`, `T` a variable), only the closed one. `c_tgt` only rewrites; its callers then normalise (`c_norm` and
+  fact `L.target = T` from `K.target = T` (and the other way). Of a
+  link's facts, one is its representative `L.target = R` (the first with
+  a closed `R`, no free variable, if any; else the first), rewritten
+  with; each other fact `L.target = U` with `U` open gives the rewrite
+  `U = R`, and its other closed ones are not used. `c_tgt` only rewrites; its callers then normalise (`c_norm` and
   the width lemmas in `c_side` and `c_arith`, the value check in
   `c_val`). Two steps of link equations are not covered.
 * `c_arith`, a goal decided by `omega` (or `bomega`, or `split` then
@@ -207,10 +209,12 @@ the activations compared after removing `bindFrom` on both sides. A
   by `whnf` to `some lv`, or a hypothesis `A'.localVar x = some lv` (or
   reversed) with `A'` equal to `A` up to bindings; failing both, through
   hypotheses `SameFn A B` (either direction, up to bindings, several
-  steps, the first declaration found taken). The type is `lv.type`
-  reducing by `whnf` to `QualType.mk ..`, or given by a hypothesis
-  `lv.type = T` (or reversed); its `CType` reduces to `.pointer _` (the
-  `.ptr` layout) or `.int k` with `k` one of the `kindLay` kinds.
+  steps, the first declaration found taken). The layout is that of the
+  first of these types that determines one: `lv.type` itself, then the
+  `T` of each hypothesis `lv.type = T` (or reversed); a type determines
+  one when it reduces by `whnf` to `QualType.mk ct ..` with `ct`
+  reducing to `.pointer _` (the `.ptr` layout) or `.int k` with `k`
+  reducing to one of the `kindLay` kinds.
 -/
 
 namespace VerifiedCC.Logic.VCG
@@ -226,11 +230,26 @@ which swallows `done`'s abort, `done` would report success. -/
 elab "c_done" : tactic => do
   unless (← getUnsolvedGoals).isEmpty do throwError "c_done: goals left"
 
+/-- A target `v` followed along the rewrites `rew` (`(U, U = V)`), with
+the proof `v = v'`. -/
+def followTgt (rew : Array (Expr × Expr)) (v : Expr) : MetaM (Expr × Expr) := do
+  let mut v := v
+  let mut pf ← mkEqRefl v
+  for _ in [0:rew.size + 1] do
+    let mut moved := false
+    for (u, e) in rew do
+      if ← withNewMCtxDepth (withReducible (isDefEq u v)) then
+        pf ← mkEqTrans pf e
+        let some (_, _, w) := (← inferType e).eq? | break
+        v := w; moved := true; break
+    unless moved do break
+  return (v, pf)
+
 /-- The hypotheses `L.target = T` of the context, every link's, `T` not
 another link's target (`T = L.target` reversed); and, through one
 equation `K.target = L.target` (either orientation), `L.target = T` from
-`K.target = T` (and the other way); a fact with an open `T` dropped where
-another gives the link a closed target. An equation between two links'
+`K.target = T` (and the other way); then one representative per link
+(module documentation, "The target"). An equation between two links'
 targets is not itself a rewrite: oriented one way, it would compete with
 `K.target = T`. -/
 def targetHyps : MetaM (Array Expr) := do
@@ -255,23 +274,45 @@ def targetHyps : MetaM (Array Expr) := do
         let some (_, k', _) := (← inferType q).eq? | continue
         if ← withNewMCtxDepth (withReducible (isDefEq k k')) then
           out := out.push (← mkEqTrans (← mkEqSymm h') q)
-  -- One rewrite per link where a closed target is known: a fact
-  -- `K.target = T` with `T` open is dropped when another gives `K.target`
-  -- a closed value (it would rewrite first and leave `T` opaque).
+  -- One representative per link: its first closed target if it has one,
+  -- else its first fact. The link's other facts `K.target = U` with `U`
+  -- open become `U = R` (rewriting `U` to the representative's `R`); its
+  -- other closed ones are dropped (equal to `R`, or the context false).
   let mut res := #[]
-  for q in out do
-    let some (_, k, v) := (← inferType q).eq? | continue
+  let mut reps : Array (Expr × Expr) := #[]
+  let closed (q : Expr) : MetaM Bool := do
+    let some (_, _, v) := (← inferType q).eq? | return false
     let v ← instantiateMVars v
-    if v.hasFVar || v.hasMVar then
-      let mut shadowed := false
-      for q' in out do
-        let some (_, k', v') := (← inferType q').eq? | continue
-        let v' ← instantiateMVars v'
-        if v'.hasFVar || v'.hasMVar then continue
-        if ← withNewMCtxDepth (withReducible (isDefEq k k')) then shadowed := true; break
-      if shadowed then continue
-    res := res.push q
-  return res
+    return !(v.hasFVar || v.hasMVar)
+  for pass in [true, false] do
+    for q in out do
+      if (← closed q) != pass then continue
+      let some (_, k, _) := (← inferType q).eq? | continue
+      if ← reps.anyM (fun (k', _) => withNewMCtxDepth (withReducible (isDefEq k k'))) then continue
+      reps := reps.push (k, q)
+      res := res.push q
+  -- The rewrites `U = R` between targets, kept acyclic: each side first
+  -- followed along the rewrites already chosen, and none added between
+  -- targets already the same.
+  let mut rew : Array (Expr × Expr) := #[]
+  for q in out do
+    if res.contains q then continue
+    if ← closed q then continue
+    let some (_, k, _) := (← inferType q).eq? | continue
+    for (k', r) in reps do
+      if ← withNewMCtxDepth (withReducible (isDefEq k k')) then
+        -- `e : U = R`.
+        let e ← mkEqTrans (← mkEqSymm q) r
+        let some (_, u, v) := (← inferType e).eq? | break
+        let (u', pu) ← followTgt rew u
+        let (v', pv) ← followTgt rew v
+        if ← withNewMCtxDepth (withReducible (isDefEq u' v')) then break
+        if v'.hasFVar && !(u'.hasFVar) then break
+        -- `u' = v'` from `u = u'`, `u = v` and `v = v'`.
+        let e' ← mkEqTrans (← mkEqTrans (← mkEqSymm pu) e) pv
+        rew := rew.push (u', e')
+        break
+  return res ++ rew.map (·.2)
 
 /-- `simp only` with every hypothesis `L.target = T` (not the first one
 only: a context with several links), at the goal; `c_tgt_all` at every
@@ -737,28 +778,30 @@ partial def layOf (A x : Expr) (seen : List Expr := []) : MetaM Expr := do
         if ← seen.anyM (fun s => withNewMCtxDepth (isDefEq s other)) then continue
         try return ← layOf other x (A :: seen) catch _ => pure ()
     throwError "c_vcg: no local{indentExpr x}"
-  let mut qt ← whnf (mkApp (mkConst ``LeanCFrontend.Ast.LocalVar.type) lv)
-  -- A declaration of unknown type: a hypothesis `lv.type = T`.
-  unless qt.isAppOfArity ``LeanCFrontend.Ast.QualType.mk 3 do
-    for d in ← getLCtx do
-      if d.isImplementationDetail then continue
-      let t ← instantiateMVars d.type
-      unless t.isAppOfArity ``Eq 3 do continue
-      for (lhs, rhs) in [(t.appFn!.appArg!, t.appArg!), (t.appArg!, t.appFn!.appArg!)] do
-        unless lhs.isAppOfArity ``LeanCFrontend.Ast.LocalVar.type 1 do continue
-        if ← withNewMCtxDepth (isDefEq lhs.appArg! lv) then
-          let q ← whnf rhs
-          if q.isAppOfArity ``LeanCFrontend.Ast.QualType.mk 3 then qt := q
-      if qt.isAppOfArity ``LeanCFrontend.Ast.QualType.mk 3 then break
-  unless qt.isAppOfArity ``LeanCFrontend.Ast.QualType.mk 3 do
-    throwError "c_vcg: the local's type is not known{indentExpr x}"
-  let ct ← whnf qt.getAppArgs[0]!
-  if ct.isAppOf ``LeanCFrontend.Ast.CType.pointer then return mkConst ``Lay.ptr
-  if ct.isAppOf ``LeanCFrontend.Ast.CType.int then
-    let k ← whnf ct.appArg!
-    if let some (n, sg) := kindLay k.constName then
-      return mkApp3 (mkConst ``Lay.int) (mkNatLit n) (toExpr sg) (mkNatLit n)
-  throwError "c_vcg: no scalar layout for the local{indentExpr x}"
+  -- The layout of a type, if it determines one.
+  let classify (q : Expr) : MetaM (Option Expr) := do
+    let q ← whnf q
+    unless q.isAppOfArity ``LeanCFrontend.Ast.QualType.mk 3 do return none
+    let ct ← whnf q.getAppArgs[0]!
+    if ct.isAppOf ``LeanCFrontend.Ast.CType.pointer then return some (mkConst ``Lay.ptr)
+    if ct.isAppOf ``LeanCFrontend.Ast.CType.int then
+      let k ← whnf ct.appArg!
+      if let some (n, sg) := kindLay k.constName then
+        return some (mkApp3 (mkConst ``Lay.int) (mkNatLit n) (toExpr sg) (mkNatLit n))
+    return none
+  let qt := mkApp (mkConst ``LeanCFrontend.Ast.LocalVar.type) lv
+  if let some l ← classify qt then return l
+  -- Otherwise a hypothesis `lv.type = T` (either side) whose `T`
+  -- determines the layout, each tried.
+  for d in ← getLCtx do
+    if d.isImplementationDetail then continue
+    let t ← instantiateMVars d.type
+    unless t.isAppOfArity ``Eq 3 do continue
+    for (lhs, rhs) in [(t.appFn!.appArg!, t.appArg!), (t.appArg!, t.appFn!.appArg!)] do
+      unless lhs.isAppOfArity ``LeanCFrontend.Ast.LocalVar.type 1 do continue
+      if ← withNewMCtxDepth (isDefEq lhs.appArg! lv) then
+        if let some l ← classify rhs then return l
+  throwError "c_vcg: no scalar layout for the local (its type not known, or not a scalar){indentExpr x}"
 
 /-- Give a goal `DeclsOK L A xs ?ds` its layouts: those of a hypothesis
 `DeclsOK L A xs ds` if there is one, else computed (`layOf`); if neither,
@@ -1198,8 +1241,10 @@ elab "c_vcg" n:(num)? : tactic => do
   let g ← getMainGoal
   replaceMainGoal (← vcg g (n.map (·.getNat) |>.getD 1000000))
 
-/-- `c_step`: one statement rule at the main goal (`c_vcg`'s step), its
-continuations entered. -/
+/-- `c_step`: one statement rule at the main goal (`c_vcg`'s step,
+`step`), its continuations entered. Unlike `c_vcg`, it does not first
+normalise a closed parameter list (`normParams`: `b.params.toList` put in
+constructor form). -/
 elab "c_step" : tactic => do
   let g ← getMainGoal
   let some g ← enter g | replaceMainGoal []; return

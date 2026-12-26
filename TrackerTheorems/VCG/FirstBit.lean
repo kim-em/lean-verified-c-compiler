@@ -156,7 +156,8 @@ theorem natCast_ite (c : Prop) [Decidable c] (a b : Nat) :
     ((if c then a else b : Nat) : Int) = if c then (a : Int) else (b : Int) := by
   split <;> rfl
 
-/-- A zero mask over bits `k ..< n` of `x < 2 ^ n` bounds `x` below `2 ^ k`. -/
+/-- A mask `M` with every bit `k ..< n` set, and `x &&& M = 0` for
+`x < 2 ^ n`, bounds `x` below `2 ^ k`. -/
 theorem lt_of_and_zero {x n k M : Nat} (hx : x < 2 ^ n) (h : ((x &&& M : Nat) : Int) = 0)
     (hM : ∀ i < n, k ≤ i → M.testBit i = true) : x < 2 ^ k := by
   have h' : x &&& M = 0 := by exact_mod_cast h

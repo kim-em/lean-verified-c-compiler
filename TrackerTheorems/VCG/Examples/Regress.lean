@@ -599,4 +599,32 @@ example (a b : BlockId) : a >>> b ≤ a := by c_arith
 example (a b : BlockId) : a &&& b ≤ a := by c_arith
 example (a b : BlockId) : a &&& b ≤ b := by c_arith
 
+/-! Round 18 -/
+
+/-- Two open targets for one link, directly and through a link equation,
+in `c_side`, `c_arith` and `c_val` (both orientations). -/
+example (L : Linked) (T U : Target) (hT : L.target = T) (hU : L.target = U) :
+    L.target.intWidth .int = U.intWidth .int := by c_side
+example (K L : Linked) (T U : Target) (hT : L.target = T) (h : K.target = L.target) (hU : K.target = U) :
+    L.target.intWidth .int = U.intWidth .int := by c_side
+example (L : Linked) (T U : Target) (hT : L.target = T) (hU : L.target = U) (n : Nat)
+    (hn : n < U.intWidth .int) : n < L.target.intWidth .int := by c_arith
+example (L : Linked) (T U : Target) (hT : L.target = T) (hU : L.target = U) :
+    convInt L.target .uchar 300 = convInt U .uchar 300 := by c_val
+example (L : Linked) (T U : Target) (hT : L.target = T) (hU : U = L.target) :
+    convInt L.target .uchar 300 = convInt U .uchar 300 := by c_val
+
+/-- `layOf` with the outer `QualType.mk` visible and its `CType` or kind
+open, the type given by a hypothesis. -/
+example {L : Linked} {E : EnvSpec} {log : List Event} {Q : State → Prop} {k : Cont} {stk : List Frame}
+    (A : Act) (m₀ M : Mem) (ct : CType) (_hT : L.target = .x86_64_linux) (hF : Fr L m₀ A [] M)
+    (_hL : A.localVar "x" = some { name := "x", type := .mk ct {} none, align := 4, loc := default })
+    (_ht : (({ name := "x", type := .mk ct {} none, align := 4, loc := default } : LocalVar)).type = rgI)
+    (hD : True → DeclsOK L A ["x"] [.int 4 true 4])
+    (h : ∀ M', Exec L E log Q (.stmt .null (.seq [] (.endBlock (List.range' M.next 1) k))
+      (bindFrom A ["x"] M.next) stk M')) :
+    Exec L E log Q (.stmt (.block #["x"] #[]) k A stk M) := by
+  c_step
+  all_goals first | exact h _ | exact hD trivial | skip
+
 end VerifiedCC.Logic.VCG.Examples
