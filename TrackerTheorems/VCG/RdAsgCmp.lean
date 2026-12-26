@@ -1489,6 +1489,20 @@ theorem Fr.prdMf (hF : Fr L m₀ A Sc M) {x : String} {s : Slot} (hl : look Sc x
   rw [hlay, hv] at hva
   exact ⟨hc, fun _ => by rw [hb, hal]; exact hva.2, fun _ => by rw [hb, hal]; exact hva.1, fun _ => hadd⟩
 
+/-- **A pointer addition makes a block pointer** (`addPtr` succeeds on
+`.blk` only), so its bytes hold no ambiguity. -/
+theorem addPtr_blk {m : Mem} {q q' : Ptr} {k : Int} (h : addPtr m q k = some q') :
+    ∃ b o s, q' = .blk b o s := by
+  cases q with
+  | blk b off s =>
+    simp only [addPtr] at h
+    split at h
+    · split at h
+      · cases h; exact ⟨_, _, _, rfl⟩
+      · cases h
+    · cases h
+  | _ => simp [addPtr] at h
+
 /-- **`if ((x = (*p₁++ op *p₂++)) cmp R) tS else eS`**, `p₁`, `p₂` pointer
 slots, `x` an integer slot (naugraph.c:269/280's `if ((x = ((*set1++) &
 (*set2++))) != 0)`): the branch the comparison picks, the frame holding
@@ -1561,8 +1575,9 @@ theorem reach_vcg_iteRdAsgCmp (hIK : IKeep I K) (hF : Fr L m₀ A Sc M) {S : RAC
     kc := hkc, rv := hR, agR := hag, av₁ := hav₁, av₂ := hav₂, avx := havx }
   refine reach_iteRdAsgCmp hIK hS (hb₁ ▸ hF.notK hK hl₁) (hb₂ ▸ hF.notK hK hl₂) (hbx ▸ hF.notK hK hlx) hI
     (h _ ?_)
-  have f₁ := hF.storePtr hl₁ hlay₁ S.S₁.q'
+  have f₁ := hF.storePtr hl₁ hlay₁ S.S₁.q' (by obtain ⟨_, _, _, e⟩ := addPtr_blk hadd₁; rw [e]; amb_none)
   have f₂ := f₁.storePtr (look_upd_ne (Ne.symm h₁₂) hl₂) hlay₂ S.S₂.q'
+    (by obtain ⟨_, _, _, e⟩ := addPtr_blk hadd₂; rw [e]; amb_none)
   have f₃ := f₂.store (look_upd_ne (Ne.symm h₂x) (look_upd_ne (Ne.symm h₁x) hlx)) hlayx S.v
   have e : S.ap M .out .out .out = VerifiedCC.Logic.storeMem (storePtrMem (storePtrMem M s₁.b 0 S.S₁.q') s₂.b 0 S.S₂.q')
       sx.b n S.v := by
