@@ -33,6 +33,9 @@ import TrackerTheorems.VCG.Examples.CallProgram
 import TrackerTheorems.VCG.Examples.Gcd
 import TrackerTheorems.VCG.Examples.IncIdx
 import TrackerTheorems.VCG.Examples.NautyBody
+import TrackerTheorems.VCG.Examples.Permset
+import TrackerTheorems.VCG.Examples.PermsetModel
+import TrackerTheorems.VCG.Examples.PermsetOpen
 import TrackerTheorems.VCG.Examples.PtrEq
 import TrackerTheorems.VCG.Examples.VolRead
 import TrackerTheorems.VCG.Examples.PtrCompound
@@ -50,8 +53,11 @@ import TrackerTheorems.VCG.Examples.HeapMode
 import TrackerTheorems.VCG.Examples.ReachTypedef
 import TrackerTheorems.VCG.Examples.Wrap
 import TrackerTheorems.VCG.FirstBit
+import TrackerTheorems.VCG.FirstBitFacts
 import TrackerTheorems.VCG.Frame
 import TrackerTheorems.VCG.FrameObs
+import TrackerTheorems.VCG.PermsetFacts
+import TrackerTheorems.VCG.PermsetRules
 import TrackerTheorems.VCG.PtrEq
 import TrackerTheorems.VCG.VolRead
 import TrackerTheorems.VCG.HeapStep
@@ -73,6 +79,7 @@ import TrackerTheorems.VCG.ReachIncStmt
 import TrackerTheorems.VCG.ReachMember
 import TrackerTheorems.VCG.ReachStore
 import TrackerTheorems.VCG.CallFrame
+import TrackerTheorems.VCG.GhostW
 import TrackerTheorems.VCG.ReachInitAgg
 import TrackerTheorems.VCG.ReachPtrStmt
 import TrackerTheorems.VCG.ReachPtrCompound
