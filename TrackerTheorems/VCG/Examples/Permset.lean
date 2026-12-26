@@ -313,6 +313,7 @@ theorem permset_many {L : Linked} {E : EnvSpec} {u : Nat}
           obtain ⟨blk, h1, h2, h3, -⟩ := hL₁; exact ⟨blk, h1, h2, h3⟩
         c_enter
         · have hF₂ := hF
+          rename ∀ b, K b → b < (addCons m₀ _).next => hKe
           have hpos : 0 < e := by omega
           obtain ⟨e', rfl⟩ : ∃ e', e = e' + 1 := ⟨e - 1, by omega⟩
           have hc' := hc.addCons h_1
@@ -325,7 +326,7 @@ theorem permset_many {L : Linked} {E : EnvSpec} {u : Nat}
           refine reach_vcg_asgPIncLt (P := ⟨_, _, true, false, 8, _, _, _, false, _, _, _, _, _, M_5.next, 8,
               .blk b2 (8 * (e' + 1)) .whole, .blk b2 (8 * e') .whole, b2, 8 * e', .int 8 false, 8, .int 0,
               (bytesOfInt 8 0).map AByte.int⟩)
-            (x := "es_") (s := ⟨"es_", M_5.next, .ptr, .ptr (.blk b2 (8 * (e' + 1)) .whole)⟩) hIK hF₂ rfl rfl ?ok rfl hb2' StoreOK.ints hI_22 hA.notK (by assumption) ?cont
+            (x := "es_") (s := ⟨"es_", M_5.next, .ptr, .ptr (.blk b2 (8 * (e' + 1)) .whole)⟩) hIK hF₂ rfl rfl ?ok rfl hb2' StoreOK.ints hKe hA.notK (by assumption) ?cont
           case ok =>
             exact ⟨Fr.pinc hF₂ (x := "es_") (s := ⟨"es_", M_5.next, .ptr, .ptr (.blk b2 (8 * (e' + 1)) .whole)⟩) (l := p 187)
               (q := .blk b2 (8 * (e' + 1)) .whole) rfl rfl rfl hlo14 rfl
@@ -346,9 +347,10 @@ theorem permset_many {L : Linked} {E : EnvSpec} {u : Nat}
               rw [show mw - e' = (mw - (e' + 1)) + 1 by omega, List.replicate_succ]
               rw [show wrapInt false 8 0 = 0 by decide] at h0
               exact h0
-            exact ih e' _ _ ⟨rfl, _, hF₃, by simpa using hI_22, hc'.setMem (by simp) _ _, hC',
+            exact ih e' _ _ ⟨rfl, _, hF₃, by simpa using hKe, hc'.setMem (by simp) _ _, hC',
               (hW.of_blocks (M := addCons m₀ h_1) rfl).setMem _ _, by omega⟩ (by omega) (by assumption)
         · have hF₂ := hF
+          rename ∀ b, K b → b < (addCons m₀ _).next => hKe
           have he0 : e = 0 := by omega
           subst he0
           c_loop (fun (w : Nat) A₁ M₁ => A₁ = bindFrom (bindFrom (psAct u m.next) ["setw", "pos", "b", "w"] M.next) ["es_"] M_5.next ∧
@@ -356,7 +358,7 @@ theorem permset_many {L : Linked} {E : EnvSpec} {u : Nat}
               (∀ b, K b → b < m₀.next) ∧ ChangesOnly m m₀ [b2] ∧ CellsAt m₀ b2 0 8 false (cs.map Int.ofNat) ∧
               cs.length = mw ∧ Writable m₀ b2 (8 * mw) ∧ Img n ws ps (fun i => decide (i / 64 < w)) cs) (fun w => mw - w) 0
           case start =>
-            refine ⟨rfl, Nat.zero_le _, _, _, _, _, List.replicate mw 0, hF₂, by simpa using hI_22, hc.addCons h_1,
+            refine ⟨rfl, Nat.zero_le _, _, _, _, _, List.replicate mw 0, hF₂, by simpa using hKe, hc.addCons h_1,
               by simpa using hC.of_blocks (M := addCons m₀ h_1) rfl, by simp, hW.of_blocks (M := addCons m₀ h_1) rfl,
               img_empty (fun i _ => by simp) mw⟩
           case pass =>
@@ -365,10 +367,11 @@ theorem permset_many {L : Linked} {E : EnvSpec} {u : Nat}
             have hlb := hA.lb
             have hbt := hA.bt
             c_enter
-            · have hF₅ := hF_1
+            · rename FrB false L m₀ _ _ _ => hFe
+              have hF₅ := hFe
               have hwlt : w < mw := by omega
               rw [wrapU8_nat (getD_lt hA.set1w (by decide) w)] at hF₅
-              clear hF_1
+              clear hFe
               have himg0 : Img n ws ps (done w (ws.getD w 0)) cs := img_congr (fun i hs => (done_start w i hs).symm) himg
               c_loop (fun (a : Nat × List Nat) A₂ M₂ => A₂ = bindFrom (bindFrom (psAct u m.next) ["setw", "pos", "b", "w"] M.next) ["es_"] M_5.next ∧
                 ∃ m₀ vpos vb, Fr L m₀ A₂ (psS M.next m.next b1 b2 bp mw (.int a.1) vpos vb (.int w)) M₂ ∧ (∀ b, K b → b < m₀.next) ∧
