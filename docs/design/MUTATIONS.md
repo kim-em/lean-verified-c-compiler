@@ -6742,7 +6742,7 @@ a size), which no table `compOk` admits can tell apart.
 | `agg-b-copy-arr-vol` | Frontend/Slice | copyTyOk: an array of volatile elements copied | tests/lean/StructsTests `agg_copy_ty` | not measured |
 | `agg-b-copy-arr-elem` | Frontend/Slice | copyTyOk: an array's element type not checked (an array of unions is copied) | tests/lean/StructsTests `agg_assign_source` | not measured |
 | `agg-b-copy-other` | Frontend/Slice | copyTyOk: any other type (`long double`) copied | tests/lean/StructsTests `agg_copy_ty` | not measured |
-| `agg-b-copy-nofuel` | Frontend/Slice | copyTyOk: a structure met with no fuel left copied (`copyTyAt`'s `noFuel` refusal dropped) | VerifiedCC/Frontend/CopyTyKernelTests `kernel_nofuel` (intended; not yet run, hunk-checked) | not measured |
+| `agg-b-copy-nofuel` | Frontend/Slice | copyTyOk: a structure met with no fuel left copied (`copyTyAt`'s `noFuel` refusal dropped) | VerifiedCC/Frontend/CopyTyKernelTests `kernel_nofuel` | KILLED (2026-12-26) |
 | `agg-b-copy-float` | Frontend/Slice | copyTyOk: a `float` member refused | tests/lean/StructsTests `agg_copy_ty` | not measured |
 | `agg-b-copy-double` | Frontend/Slice | copyTyOk: a `double` member refused | tests/lean/StructsTests `agg_copy_ty` | not measured |
 | `agg-b-copy-fuel` | Frontend/Slice | copyOk: fuel 1 | tests/lean/StructsTests `agg_assign_source` | not measured |
