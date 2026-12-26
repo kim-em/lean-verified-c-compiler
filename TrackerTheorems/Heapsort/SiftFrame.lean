@@ -46,7 +46,7 @@ theorem SBase.heapHolds (a : Arr) : HeapHolds bh (heapSet m bh a) a := by
 
 theorem SBase.heapSet_ok (a : Arr) : MemOK (heapSet m bh a) := by
   obtain ⟨a₀, blk, hb, hok, -⟩ := hB.heap
-  exact hB.ok.setMem (fun blk' h => by rw [hb] at h; cases h; exact hok.shared) _ _
+  exact hB.ok.setMem (fun blk' h => by rw [hb] at h; cases h; exact hok.shared) _ _ (AmbJoin.noFrag heapBytes_noFrag)
 
 theorem SBase.heapSet_heapSet (x y : Arr) : heapSet (heapSet m bh x) bh y = heapSet m bh y := by
   obtain ⟨a₀, h⟩ := hB.heap; exact HeapHolds.heapSet_heapSet h x y
@@ -161,12 +161,13 @@ theorem PFrame.priv {c : BlockId} (h1 : M.next ≤ c) (h2 : c < M.next + 2) :
 
 omit hB in
 /-- **A write into `c` or `t`.** -/
-theorem PFrame.setNew {b : BlockId} (hb : b = M.next ∨ b = M.next + 1) (off : Nat) (bs : List AByte) :
+theorem PFrame.setNew {b : BlockId} (hb : b = M.next ∨ b = M.next + 1) (off : Nat) (bs : List AByte)
+    (hbs : AmbJoin Q (BytesAmb bs) := by amb_none) :
     PFrame m bh a' i n F M (setMem P b off bs) (setMem Q b off bs) where
   sf := h.sf
   pushed := h.pushed.setNew (by bomega) off bs
   keeps := h.keeps.setMem (by rw [h.pnext]; bomega) off bs
-  ok := h.ok.setMem (h.priv (by bomega) (by bomega)) off bs
+  ok := h.ok.setMem (h.priv (by bomega) (by bomega)) off bs hbs
   cc := cellAt_setMem h.cc
   ct := cellAt_setMem h.ct
 
@@ -203,12 +204,12 @@ theorem PFrame.heapSetW (a'' : Arr) :
   · have := h.sf.pushed.setMem (by rw [heapSet, setMem_next]; exact hbm) 0 (heapBytes a'')
     rwa [← heapSet, ← heapSet, hB.heapSet_heapSet] at this
   · exact h.sf.keeps.setMem (by bomega) _ _
-  · exact h.sf.ok.setMem (hshM (h.sf.heap hB)) _ _
+  · exact h.sf.ok.setMem (hshM (h.sf.heap hB)) _ _ (AmbJoin.noFrag heapBytes_noFrag)
   · rw [heapSet, cellVal_eqB (setMem_blocks_ne hn0), h.sf.ci]
   · rw [heapSet, cellVal_eqB (setMem_blocks_ne hn1), h.sf.cn]
   · exact h.pushed.setMem (by bomega) _ _
   · exact h.keeps.setMem (by bomega) _ _
-  · exact h.ok.setMem (hshM (h.heap hB)) _ _
+  · exact h.ok.setMem (hshM (h.heap hB)) _ _ (AmbJoin.noFrag heapBytes_noFrag)
 
 omit hB in
 /-- **A store of `v` into `i`**, made all the way down. -/
