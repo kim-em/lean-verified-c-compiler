@@ -380,11 +380,11 @@ theorem enter_fincDec {es : Array LeanCFrontend.Ast.EnumInfo} (hE : L.enums a.un
 /-! ### At the head -/
 
 /-- The typing of a node of the integer slice at the flag (`node'`). -/
-theorem tr_nodeAt {vo : Bool} {fl : Bool} {Y : Typed.Ctx} {nd ty ks} (h : TRAt Y fl false vo (.op nd ty ks))
-    (hl : ∀ c l, Typed.lvalue Y (.mk nd ty c l) fl false vo = false) (hc : ∀ c l, Typed.callee Y (.mk nd ty c l) = false)
+theorem tr_nodeAt {am : Bool} {vo : Bool} {fl : Bool} {Y : Typed.Ctx} {nd ty ks} (h : TRAt Y ⟨fl, vo, false, am⟩ (.op nd ty ks))
+    (hl : ∀ c l, Typed.lvalue Y (.mk nd ty c l) fl false vo am = false) (hc : ∀ c l, Typed.callee Y (.mk nd ty c l) = false)
     (hf : Typed.fltNode ty nd = false)
-    (ha : ∀ c l, ¬ AggSrcT Y fl false vo (.mk nd ty c l) := by intro _ _; simp [AggSrcT]) :
-    Typed.node' Y ty nd fl false vo = true := by
+    (ha : ∀ c l, ¬ AggSrcT Y ⟨fl, vo, false, am⟩ (.mk nd ty c l) := by intro _ _; simp [AggSrcT]) :
+    Typed.node' Y ty nd fl false vo am = true := by
   obtain ⟨⟨c, l, hst⟩, -⟩ := tr_op h
   rcases hst with h | h | h | h
   · cases fl <;> simpa [Typed.expr, hf] using h
@@ -403,8 +403,8 @@ theorem flt?_none_of_int {es : Array EnumInfo} {T : Target} {fl : Bool} {q : Qua
 /-- `Typed`'s conversion kinds of a floating compound assignment
 (`nodeF`): the usual arithmetic conversions to the computation type,
 back as if by assignment. -/
-theorem fcomp_kinds {vo : Bool} {Y : Typed.Ctx} {op ak lv rv ct tc fc fe ty c l} {fk : FloatKind}
-    (h : SrcTAt Y true false vo (.mk (.compoundAssign op ak lv rv ct tc fc fe) ty c l)) (hct : ct.ty = .float fk) :
+theorem fcomp_kinds {am : Bool} {vo : Bool} {Y : Typed.Ctx} {op ak lv rv ct tc fc fe ty c l} {fk : FloatKind}
+    (h : SrcTAt Y ⟨true, vo, false, am⟩ (.mk (.compoundAssign op ak lv rv ct tc fc fe) ty c l)) (hct : ct.ty = .float fk) :
     tc = .usualArith ∧ fc = .assign := by
   obtain ⟨t, qs, w⟩ := ct
   change t = _ at hct; subst hct
@@ -425,8 +425,8 @@ variable {X : ECtx} {Y : Typed.Ctx} in
 /-- **A combined head's load**: the head's own code starts with the
 load, and each step of it gives C going wrong or the stage beginning
 (after C catches up on the operands); no step makes C go wrong. -/
-theorem own_enter {fl : Bool} {vo : Bool} {h : C.RExpr} {n₀ c₀ r₀ n₀' mL} (hAt : AtomR X G L a) (hE : X.P.enums = Y.P.enums)
-    (hT : L.target = Target.x86_64_linux) (hg : GR L a h) (ht : TRAt Y fl false vo h) (ho : OwnAt X G ρ m fl h n₀ c₀ r₀ n₀')
+theorem own_enter {am : Bool} {fl : Bool} {vo : Bool} {h : C.RExpr} {n₀ c₀ r₀ n₀' mL} (hAt : AtomR X G L a) (hE : X.P.enums = Y.P.enums)
+    (hT : L.target = Target.x86_64_linux) (hg : GR L a h) (ht : TRAt Y ⟨fl, vo, false, am⟩ h) (ho : OwnAt X G ρ m fl h n₀ c₀ r₀ n₀')
     (hcomb : CombinedHead h) (hm : MemEq m mL) (hw : C.MInv m) (hva : VolAccAt L a h m) :
     ∃ i rest, c₀ = .instr i :: rest ∧ Cfg.isCall i = false ∧ Cfg.isVol i = false ∧ i.isVaArg = false ∧
       i.isAtomic = false ∧ (∀ ρ' mL', InstrStep G ρ i mL ρ' mL' → Ent L a h m (fun h' => MidHAt G ρ m X.P.enums fl h' n₀ ρ' mL' rest r₀ n₀')) ∧
@@ -623,8 +623,9 @@ theorem midEnter_holds (fl : Bool) : MidEnterAt fl := by
 /-- **The expression-step theorem** for the expression match, with every
 part proved (`stepPartsAt`, `midStep_holds`, `midEnter_holds`), at
 either flag. -/
-theorem exprMatch_step_all {fl : Bool} {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt fl vo ps us) {E log i S K a' stk' m' e c k a stk m l t'}
-    (hms : MSAt (exprMatchAt fl us) ps us fl i (.stmt S K a' stk' m') (.expr e c k a stk m)) (hinv : InvAt fl vo ps (.expr e c k a stk m))
+-- atom: at `am := false` until A5-4b (the atomic decomposition, `MRAt.decomp`)
+theorem exprMatch_step_all {fl : Bool} {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt ⟨fl, vo, false, false⟩ ps us) {E log i S K a' stk' m' e c k a stk m l t'}
+    (hms : MSAt (exprMatchAt fl us) ps us fl i (.stmt S K a' stk' m') (.expr e c k a stk m)) (hinv : InvAt ⟨fl, vo, false, false⟩ ps (.expr e c k a stk m))
     (hnc : NotCall S) (hlr : LcRes (.stmt S K a' stk' m')) (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt fl (exprMatchAt fl us) ps us E i (.expr e c k a stk m, log) l t' ∨
       HandoffAt fl (exprMatchAt fl us) ps us E i (.expr e c k a stk m, log) (.stmt S K a' stk' m') :=

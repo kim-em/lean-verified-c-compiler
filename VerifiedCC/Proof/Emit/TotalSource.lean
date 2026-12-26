@@ -204,6 +204,35 @@ theorem selInstr_syms (opt : List Rules.Rule) (va : VaOffs) (i : IR.Instr) (h : 
       cases y <;> first | trivial | exact hc₁ _ _ _ rfl | exact hc₂ _ _ _ rfl |
         simp [Mx.Instr.isDyn, Mx.Instr.isLoop] at hnd
     | _ => simp [IR.Instr.isVa] at hva
+  by_cases hbf : i.isBf = true
+  · -- A bit-field access's code is byte moves, shifts and arithmetic (`BfInstr`), so no call, no
+    -- dynamic-stack instruction and no `aloop`.
+    have hc' : ∀ {a : Mx.Addr} {o : Mx.Opnd} {y : Mx.Instr}, BfInstr a o y → NotCall y := fun h => by
+      rcases h with ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ | ⟨_, _, _, _, rfl⟩ | ⟨_, _, _, _, rfl⟩ |
+        ⟨_, _, _, _, rfl⟩ | ⟨_, _, _, rfl⟩ <;> trivial
+    cases i with
+    | bfload x p bf sz =>
+      rw [selInstr_bfload]
+      have ha := selAddr_in (S := fun _ => True) opt p k (exprIn_syms h)
+      refine (MxSyms.of_codeIn ha.1).append ?_
+      intro y hy
+      obtain ⟨-, hs, -, -, -⟩ := (bfLoadCode_bf (o := .imm 0) hy).facts
+      refine ⟨fun g hg => ?_, hc' (bfLoadCode_bf (o := .imm 0) hy)⟩
+      rcases hs g (by rwa [instrSyms_eq] at hg) with hg | hg
+      · exact ha.2.2 g hg
+      · simp [Mx.Opnd.refSyms] at hg
+    | bfstore p v bf sz ini =>
+      rw [selInstr_bfstore]
+      have ha := selAddr_in (S := fun _ => True) opt p k (exprIn_syms h.1)
+      have hv' := selExpr_syms opt v (selAddr (ET opt) p k).2.2 h.2
+      refine ((MxSyms.of_codeIn ha.1).append hv'.1).append ?_
+      intro y hy
+      obtain ⟨-, hs, -, -, -⟩ := (bfStoreCode_bf hy).facts
+      refine ⟨fun g hg => ?_, hc' (bfStoreCode_bf hy)⟩
+      rcases hs g (by rwa [instrSyms_eq] at hg) with hg | hg
+      · exact ha.2.2 g hg
+      · revert hg hv'; cases (ET opt _ v (selAddr (ET opt) p k).2.2).2.1 <;> simp [OpNoMem, Mx.Opnd.refSyms]
+    | _ => simp [IR.Instr.isBf] at hbf
   by_cases hat : i.isAtomic = true
   · cases i with
     | aload x p al o kd =>
@@ -232,9 +261,10 @@ theorem selInstr_syms (opt : List Rules.Rule) (va : VaOffs) (i : IR.Instr) (h : 
       rw [selInstr_afence]
       cases o <;> first | exact MxSyms.nil | exact MxSyms.one (fun g hg => by
         rw [instrSyms_eq] at hg; simp [Mx.Instr.refSyms] at hg)
+    | asfence o => rw [selInstr_asfence]; exact MxSyms.nil
     | _ => simp [IR.Instr.isAtomic] at hat
   cases hv : Cfg.isVol i
-  · rw [selInstr_tile opt va hnc hv (by simpa using hva) (by simpa using hat)]
+  · rw [selInstr_tile opt va hnc hv (by simpa using hva) (by simpa using hat) (by simpa using hbf)]
     exact MxSyms.of_codeIn (tileInstr_in opt i ⟨fun _ _ => trivial, isyms_irSyms h hc⟩ k)
   · cases i with
     | vload x p al q =>
