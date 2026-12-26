@@ -18,7 +18,8 @@ operands are a branch's compared register and operand, and a return's
 register (`Term.opUses`); its edges are `Term.edges`, which `setEdges`
 replaces in place (a `jmp`'s one, a `br`'s two). Destruction's move is
 the 64-bit register copy `mov .b64 d (.reg s)` (`mv`), the one `copy`
-recognises.
+recognises; a terminator is a jump exactly when it is a `jmp`
+(`Term.jmpOf`).
 -/
 
 namespace VerifiedCC.Backend.X64.Mx
@@ -42,6 +43,21 @@ def Term.setEdges : Term → List Edge → Term
 
 /-- The 64-bit register copy `d := s`. -/
 def mvReg (d s : VReg) : Instr := .mov .b64 d (.reg s)
+
+/-- The edge of a `jmp`. -/
+def Term.jmpOf : Term → Option Edge
+  | .jmp e => some e
+  | _ => none
+
+theorem Instr.copy_mv (i : Instr) (d s : VReg) (h : i.copy = some (d, s)) : i = mvReg d s := by
+  cases i <;> simp [Instr.copy] at h
+  rename_i w d' s'
+  cases w <;> rcases s' with r | v | a <;> simp [Instr.copy] at h
+  obtain ⟨rfl, rfl⟩ := h; rfl
+
+theorem Term.jmp_of (t : Term) (e : Edge) (h : t.jmpOf = some e) : t = .jmp e := by
+  cases t <;> simp [Term.jmpOf] at h
+  rw [h]
 
 theorem Opnd.vregs_rename (σ : VReg → VReg) (o : Opnd) : (o.rename σ).vregs = o.vregs.map σ := by
   rcases o with r | v | ⟨b, i, d⟩
@@ -134,6 +150,7 @@ abbrev lang : Mach.Lang where
   mv_defs _ _ := rfl
   mv_vregs _ _ := rfl
   mv_copy _ _ := rfl
+  copy_mv := Instr.copy_mv
   Term := Term
   tUses := Term.opUses
   tVregs := Term.opUses
@@ -143,6 +160,7 @@ abbrev lang : Mach.Lang where
   setEdges := Term.setEdges
   tRename := Term.rename
   jmp := Term.jmp
+  jmpOf := Term.jmpOf
   tUses_sub _ _ h := h
   termUses_eq := Term.uses_eq'
   termVregs_eq := Term.vregs_eq'
@@ -163,6 +181,8 @@ abbrev lang : Mach.Lang where
   edges_jmp _ := rfl
   tUses_jmp _ := rfl
   tVregs_jmp _ := rfl
+  jmpOf_jmp _ := rfl
+  jmp_of := Term.jmp_of
   Block := Block
   bParams := Block.params
   body := Block.body

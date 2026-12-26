@@ -211,6 +211,7 @@ import VerifiedCC.IR.Live
 import VerifiedCC.Backend.X64.Mx.Rename
 import VerifiedCC.Backend.X64.Mx.Live
 import VerifiedCC.Backend.Mach.LiveTests
+import VerifiedCC.Backend.X64.Mx.LangTests
 import VerifiedCC.Backend.X64.Regalloc
 import VerifiedCC.Backend.X64.Place
 import VerifiedCC.Backend.X64.RegallocTests

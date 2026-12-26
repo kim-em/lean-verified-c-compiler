@@ -14,9 +14,13 @@ block (`liveBefore`), given each block's live-in set; and the live-in
 sets themselves (`liveIn`), the generic solver's post-fixpoint
 (`liveIn_fix`).
 
-A definition kills its register: the language's writes define a whole
-register (x86-64's `Mx` zero-extends every write), so there is no
-partial-register liveness.
+A definition kills its register: on a continuing step, an instruction
+replaces the whole value of each register it defines, so there is no
+partial-register liveness. A language whose instruction keeps some old
+bits of a destination must list that register among the instruction's
+uses too. (In x86-64's `Mx` every write replaces all 64 bits: zero- or
+sign-extended, or, for a narrow call result, with upper bits the
+semantics leaves unspecified.)
 
 An edge from a block to `c` needs `c`'s live-in registers other than
 `c`'s parameters, which the edge assigns, and its own arguments, which
@@ -54,13 +58,17 @@ theorem mem_insAll {xs s : List L.Reg} {v : L.Reg} : v ∈ insAll L xs s ↔ v �
 
 variable (L)
 
-/-- `xs` without repetitions, in order of first occurrence, by one pass
-with a hash set of what is kept (`insAll` would scan the kept list for
-each element). -/
+/-- The worker of `dedup`: with `seen` the registers kept so far and
+`acc` the kept list, the last first, it appends to `acc` the elements of
+the rest not in `seen` (and not repeated), in order, then returns `acc`
+reversed. -/
 def dedupGo (seen : Std.HashSet L.Reg) (acc : List L.Reg) : List L.Reg → List L.Reg
   | [] => acc.reverse
   | x :: xs => if seen.contains x then dedupGo seen acc xs else dedupGo (seen.insert x) (x :: acc) xs
 
+/-- `xs` without repetitions, in order of first occurrence, by one pass
+with a hash set of what is kept (`insAll` would scan the kept list for
+each element). -/
 def dedup (xs : List L.Reg) : List L.Reg := dedupGo L {} [] xs
 
 variable {L}
@@ -124,7 +132,8 @@ with the live-in sets `Lv`: a set, without repetitions (the successors'
 sets are merged by `dedup`, not concatenated: a register live through
 both arms of each of a chain of diamonds would otherwise appear
 exponentially often; and `dedup` tests membership in a hash set, so
-merging is linear in the sets' sizes). -/
+merging is linear in the sets' sizes when the registers' hashes spread
+them, as `Mx`'s, by number, do). -/
 def liveOutIn (bk : Blocks L) (Lv : Label → List L.Reg) (t : L.Term) : List L.Reg :=
   -- Each successor's parameters as a hash set, built once per edge.
   dedup L (L.termUses t ++ (L.edges t).flatMap fun e =>
@@ -150,10 +159,12 @@ variable (L)
 
 Within a block the live set is a list (what the proofs reason about)
 paired with a hash set of the same registers (`LS.Good`), so that adding
-an instruction's uses tests membership in constant time rather than by
+an instruction's uses tests membership in the hash set (in expected
+constant time, when the hashes spread the registers) rather than by
 scanning the list, and removing its definitions erases them from the
 hash set; only the list's filter, when the instruction defines
-something, is linear in the set. Each operation is shown to compute the
+something, scans the set, testing each register against the
+instruction's few definitions. Each operation is shown to compute the
 list operation it replaces (`insAll`, `dropDefs`). -/
 
 /-- A live set: the list and a hash set of its elements. -/
@@ -368,8 +379,9 @@ Liveness flows backward, so the first pass should visit a block after
 its successors: the blocks reachable from the entry in **postorder** of
 a depth-first walk (each block after every successor it enters), from
 the entry and then from every block not yet entered. The order affects
-the number of visits only, never the solution's properties (the
-solver's post-fixpoint holds for any list that contains every block); a
+the number of visits and the order of the registers in each live-in
+list, never the solution's properties (the solver's post-fixpoint
+holds for any list that contains every block); a
 chain of jumps converges in one pass however its blocks are stored,
 each block then visited at most twice. -/
 
@@ -406,11 +418,12 @@ decreasing_by
     · simpa using hv
     · simp [Std.HashSet.contains_insert]
 
-/-- The initial worklist: the blocks in postorder of a walk from the
-entry, then from each block not yet entered, in storage order (so an
-unreachable chain is in postorder too). Every block is entered; the
-blocks the walk missed, if any, would follow (`mem_blockOrder` needs no
-proof that there are none). -/
+/-- The initial worklist: with `ix` the function's index (`index`, as
+`liveSol` passes), the blocks in postorder of a walk from the entry,
+then from each block not yet entered, in storage order (so an
+unreachable chain is in postorder too), and so every block is entered.
+Over another lookup the walk may miss blocks; those follow in storage
+order, so every block is listed whatever `ix` is (`mem_blockOrder`). -/
 def blockOrder (f : L.Func) (ix : Std.HashMap Label L.Block)
     (hall : ∀ {l b}, ix[l]? = some b → l ∈ (L.blocks f).map (·.1)) : List Label :=
   let roots := .enter (L.entry f) :: (L.blocks f).map fun lb => .enter lb.1

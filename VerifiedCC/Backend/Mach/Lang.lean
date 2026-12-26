@@ -16,20 +16,31 @@ given by a structure). `Lang` is the syntax those passes read:
   receive;
 * instructions, with the registers each reads (`uses`), writes (`defs`)
   and names (`vregs`), a register copy the allocator may coalesce
-  (`copy`), renaming, and the full-width move destruction builds (`mv`);
+  (`copy`, which recognises exactly destruction's move `mv`), renaming,
+  and that move;
 * terminators, with their operands' registers (`tUses`, `tVregs`), the
   same with the edges' arguments (`termUses`, `termVregs`), their
-  edges, which destruction replaces (`setEdges`), renaming, and the jump
-  destruction ends a block on a split edge with (`jmp`);
+  edges, which destruction replaces (`setEdges`), renaming, and the
+  unconditional jump (`jmp`, recognised by `jmpOf`), which destruction
+  ends a block on a split edge with and after whose block's body it
+  places an edge's moves;
 * blocks (parameters, body, terminator) and functions (labelled blocks,
   parameters, entry, the code's source positions), with renaming and
   the replacement of the code (`withCode`).
 
-The laws say what the passes rely on: renaming maps every register list
-by the renaming and keeps everything else; a move reads its source and
-writes its destination; a terminator's registers are its operands' and
-its edges' arguments. x86-64's `Mx` is the first instance
-(`Backend/X64/Mx/Lang.lean`). The semantics the proofs need is R5-iii's.
+The laws are the syntactic facts the passes rely on: renaming maps
+every register list by the renaming, keeps edge targets and the
+functions' entries and positions, and is the identity at `id`; a move
+reads its source and writes its destination, and is the only copy; a
+terminator's registers are its operands' and its edges' arguments, and
+`setEdges` keeps its operands. They do not say that renaming keeps an
+instruction's operation or a branch's comparison, or that `setEdges`
+keeps what a terminator does with its edges: those are facts about the
+semantics, which R5-iii's rename lemmas state. Nor do they say what
+renaming and `withCode` keep of a function's other parts (its
+signature, its slots): the instance's own lemmas do, for its own
+well-formedness. x86-64's `Mx` is the first instance
+(`Backend/X64/Mx/Lang.lean`).
 -/
 
 namespace VerifiedCC.Backend.Mach
@@ -73,6 +84,8 @@ structure Lang where
   mv_defs : ∀ d s, defs (mv d s) = [d]
   mv_vregs : ∀ d s, vregs (mv d s) = [d, s]
   mv_copy : ∀ d s, copy (mv d s) = some (d, s)
+  /-- A copy is the move: the coalescing hint is a full-width copy. -/
+  copy_mv : ∀ i d s, copy i = some (d, s) → i = mv d s
   /-- Terminators. -/
   Term : Type
   tUses : Term → List Reg
@@ -83,6 +96,8 @@ structure Lang where
   setEdges : Term → List Edge → Term
   tRename : (Reg → Reg) → Term → Term
   jmp : Edge → Term
+  /-- The edge of an unconditional jump, and `none` for any other terminator. -/
+  jmpOf : Term → Option Edge
   tUses_sub : ∀ t, ∀ v ∈ tUses t, v ∈ tVregs t
   termUses_eq : ∀ t, termUses t = tUses t ++ (edges t).flatMap args
   termVregs_eq : ∀ t, termVregs t = tVregs t ++ (edges t).flatMap args
@@ -96,6 +111,8 @@ structure Lang where
   edges_jmp : ∀ e, edges (jmp e) = [e]
   tUses_jmp : ∀ e, tUses (jmp e) = []
   tVregs_jmp : ∀ e, tVregs (jmp e) = []
+  jmpOf_jmp : ∀ e, jmpOf (jmp e) = some e
+  jmp_of : ∀ t e, jmpOf t = some e → t = jmp e
   /-- Blocks. -/
   Block : Type
   bParams : Block → List Reg

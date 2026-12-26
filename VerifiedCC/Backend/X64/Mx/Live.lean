@@ -14,8 +14,11 @@ docs/design/SSA.md, sections 5.2 and 7: the machine-language liveness
 `Mx/Uses.lean`'s; here are the registers live before the rest of a
 block (`liveBefore`), given each block's live-in set; and the live-in
 sets themselves (`liveIn`), the generic solver's post-fixpoint
-(`liveIn_fix`). Each name is the machine-language one at `Mx.lang`, and
-each theorem its instance, stated over `Mx`'s own syntax.
+(`liveIn_fix`). Each definition is the machine-language one at
+`Mx.lang`, and each theorem its instance, with the statement it had
+over `Mx`'s own syntax. `Visit` is now `Mach.Visit` itself, so its
+constructors are `Mach.Visit.enter` and `Mach.Visit.exit` (written
+`.enter` and `.exit` where the type is known).
 
 An edge from a block to `c` needs `c`'s live-in registers other than
 `c`'s parameters, which the edge assigns, and its own arguments, which
@@ -36,9 +39,10 @@ theorem mem_ins {x v : VReg} {s : List VReg} : v ∈ ins x s ↔ v = x ∨ v ∈
 
 theorem mem_insAll {xs s : List VReg} {v : VReg} : v ∈ insAll xs s ↔ v ∈ xs ∨ v ∈ s := Mach.mem_insAll (L := lang)
 
-/-- `xs` without repetitions, in order of first occurrence (`Mach.dedup`). -/
+/-- The worker of `dedup` (`Mach.dedupGo`). -/
 abbrev dedupGo (seen : Std.HashSet VReg) (acc : List VReg) (xs : List VReg) : List VReg := Mach.dedupGo lang seen acc xs
 
+/-- `xs` without repetitions, in order of first occurrence (`Mach.dedup`). -/
 abbrev dedup (xs : List VReg) : List VReg := Mach.dedup lang xs
 
 theorem mem_dedupGo {v : VReg} (xs : List VReg) {seen : Std.HashSet VReg} {acc : List VReg}
