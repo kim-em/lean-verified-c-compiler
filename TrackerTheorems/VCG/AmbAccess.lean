@@ -9,13 +9,13 @@ import TrackerTheorems.VCG.AmbRel
 
 An access of a positive width resolves to the same block and offset in
 the real memory `M` and in its view `V` (`MRel`), through pointers related
-by `LeafRel`: the same pointer, or a cell's pointer where the view has
-its literal. Memory reads an ambiguity of a cell's class in the view as
-its upper block (the view commits it), and in `M` as the ambiguity
-itself, as the upper block, or (its upper block dead) as one past the
-lower; an access of a positive width resolves the first two to the
-upper block at 0, as the view does, and the third to no live object of
-the view, whose upper block is dead.
+by `PRel`: the same pointer, or an ambiguity of a class of `K` where the
+view has its upper block's start. Memory reads an ambiguity of a class
+of `K` in the view as its upper block (the view commits it), and in `M`
+as the ambiguity itself, as the upper block, or (its upper block dead)
+as one past the lower; an access of a positive width resolves the first
+two to the upper block at 0, as the view does, and the third to no live
+object of the view, whose upper block is dead.
 
 The placements of `M` and `V` are taken as the same (`hpl`): the blocks
 are placed alike, and the constraints are related (`AmbOps.lean`).
@@ -26,28 +26,29 @@ namespace VerifiedCC.Logic.VCG
 open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Sem VerifiedCC.Logic LeanCFrontend LeanCFrontend.Ast
 
 section
-variable {E : List HCell} {K : List Nat} {M V : Mem}
+variable {K : List Nat} {M V : Mem}
 
-@[simp] theorem wblk_alive (E : List HCell) (x : BlockId) (blk : Block) : (wblk E x blk).alive = blk.alive := rfl
-@[simp] theorem wblk_size (E : List HCell) (x : BlockId) (blk : Block) : (wblk E x blk).size = blk.size := rfl
-@[simp] theorem wblk_isObject (E : List HCell) (x : BlockId) (blk : Block) :
-    (wblk E x blk).isObject = blk.isObject := rfl
+theorem MRel.blocks_some (h : MRel K M V) {x : BlockId} {blk : Block} (hb : M.blocks x = some blk) :
+    ∃ cs, V.blocks x = some { blk with contents := cs } ∧ ∀ j, ByteRel K M (blk.contents j) (cs j) := by
+  rcases h.blocks x with ⟨h₁, -⟩ | ⟨blk', blkv, h₁, h₂, cs, rfl, hc⟩
+  · simp [hb] at h₁
+  · rw [hb] at h₁; cases h₁; exact ⟨cs, h₂, hc⟩
 
-theorem MRel.blocks_some (h : MRel E K M V) {x : BlockId} {blk : Block} (hb : M.blocks x = some blk) :
-    V.blocks x = some (wblk E x blk) := by
-  rw [h.blocks, hb]; rfl
+theorem MRel.blocks_some' (h : MRel K M V) {x : BlockId} {blkv : Block} (hb : V.blocks x = some blkv) :
+    ∃ blk cs, M.blocks x = some blk ∧ blkv = { blk with contents := cs } ∧
+      ∀ j, ByteRel K M (blk.contents j) (cs j) := by
+  rcases h.blocks x with ⟨-, h₂⟩ | ⟨blk, blkv', h₁, h₂, cs, rfl, hc⟩
+  · simp [hb] at h₂
+  · rw [hb] at h₂; cases h₂; exact ⟨blk, cs, h₁, rfl, hc⟩
 
-theorem MRel.blocks_some' (h : MRel E K M V) {x : BlockId} {blkv : Block} (hb : V.blocks x = some blkv) :
-    ∃ blk, M.blocks x = some blk ∧ blkv = wblk E x blk := by
-  rw [h.blocks] at hb
-  obtain ⟨blk, hb₁, he⟩ := Option.map_eq_some_iff.mp hb
-  exact ⟨blk, hb₁, he.symm⟩
+theorem MRel.blocks_none (h : MRel K M V) {x : BlockId} : V.blocks x = none ↔ M.blocks x = none := by
+  rcases h.blocks x with ⟨h₁, h₂⟩ | ⟨blk, blkv, h₁, h₂, -⟩ <;> simp [h₁, h₂]
 
-theorem MRel.aliveB (h : MRel E K M V) (x : BlockId) : V.aliveB x = M.aliveB x := by
-  simp only [Mem.aliveB, h.blocks]; cases M.blocks x <;> rfl
+theorem MRel.aliveB (h : MRel K M V) (x : BlockId) : V.aliveB x = M.aliveB x := by
+  rcases h.blocks x with ⟨h₁, h₂⟩ | ⟨blk, blkv, h₁, h₂, cs, rfl, -⟩ <;> simp [Mem.aliveB, h₁, h₂]
 
-theorem MRel.blockSize (h : MRel E K M V) (x : BlockId) : V.blockSize x = M.blockSize x := by
-  simp only [Mem.blockSize, h.blocks]; cases M.blocks x <;> rfl
+theorem MRel.blockSize (h : MRel K M V) (x : BlockId) : V.blockSize x = M.blockSize x := by
+  rcases h.blocks x with ⟨h₁, h₂⟩ | ⟨blk, blkv, h₁, h₂, cs, rfl, -⟩ <;> simp [Mem.blockSize, h₁, h₂]
 
 /-- Placements read a pointer's location, the same in both. -/
 theorem aligned_iff (hpl : ∀ pl, Placement M pl ↔ Placement V pl) {p : Ptr} {al : Nat} :
@@ -55,135 +56,197 @@ theorem aligned_iff (hpl : ∀ pl, Placement M pl ↔ Placement V pl) {p : Ptr} 
   ⟨fun h pl hp => h pl ((hpl pl).mpr hp), fun h pl hp => h pl ((hpl pl).mp hp)⟩
 
 /-- A resolution of a block pointer, carried from `M` to `V`. -/
-theorem MRel.resolve_blk (h : MRel E K M V) (hpl : ∀ pl, Placement M pl ↔ Placement V pl) {b off : Nat}
+theorem MRel.resolve_blk (h : MRel K M V) (hpl : ∀ pl, Placement M pl ↔ Placement V pl) {b off : Nat}
     {s : PtrSub} {n al b' off' : Nat} (hr : M.Resolve (.blk b off s) n al b' off') :
     V.Resolve (.blk b off s) n al b' off' := by
   cases hr with
-  | blk hb ha ho hn hA => exact .blk (h.blocks_some hb) ha ho hn ((aligned_iff hpl).mp hA)
+  | blk hb ha ho hn hA =>
+    obtain ⟨cs, hv, -⟩ := h.blocks_some hb
+    exact .blk hv ha ho hn ((aligned_iff hpl).mp hA)
 
 /-- A resolution of a block pointer, carried from `V` to `M`. -/
-theorem MRel.resolve_blk' (h : MRel E K M V) (hpl : ∀ pl, Placement M pl ↔ Placement V pl) {b off : Nat}
+theorem MRel.resolve_blk' (h : MRel K M V) (hpl : ∀ pl, Placement M pl ↔ Placement V pl) {b off : Nat}
     {s : PtrSub} {n al b' off' : Nat} (hr : V.Resolve (.blk b off s) n al b' off') :
     M.Resolve (.blk b off s) n al b' off' := by
   cases hr with
   | blk hb ha ho hn hA =>
-    obtain ⟨blk, hb', rfl⟩ := h.blocks_some' hb
+    obtain ⟨blk, cs, hb', rfl, -⟩ := h.blocks_some' hb
     exact .blk hb' ha ho hn ((aligned_iff hpl).mpr hA)
 
 /-- An ambiguity resolved in `M` resolves as its upper block in `V`. -/
-theorem MRel.resolve_amb_up (h : MRel E K M V) (hpl : ∀ pl, Placement M pl ↔ Placement V pl) {b₁ b₂ i : Nat}
+theorem MRel.resolve_amb_up (h : MRel K M V) (hpl : ∀ pl, Placement M pl ↔ Placement V pl) {b₁ b₂ i : Nat}
     {s : PtrSub} {n al b' off' : Nat} (hr : M.Resolve (.amb b₁ b₂ i s) n al b' off') :
     V.Resolve (.blk b₂ 0 s) n al b' off' := by
   cases hr with
-  | amb hb ha ho hn hA => exact .blk (h.blocks_some hb) ha ho (by simpa using hn) ((aligned_iff hpl).mp hA)
+  | amb hb ha ho hn hA =>
+    obtain ⟨cs, hv, -⟩ := h.blocks_some hb
+    exact .blk hv ha ho (by simpa using hn) ((aligned_iff hpl).mp hA)
+
+/-- An upper block resolved in `V` resolves through the ambiguity in `M`. -/
+theorem MRel.resolve_up_amb (h : MRel K M V) (hpl : ∀ pl, Placement M pl ↔ Placement V pl) {b₁ b₂ i : Nat}
+    {s : PtrSub} {n al b' off' : Nat} (hr : V.Resolve (.blk b₂ 0 s) n al b' off') :
+    M.Resolve (.amb b₁ b₂ i s) n al b' off' := by
+  cases hr with
+  | blk hb ha ho hn hA =>
+    obtain ⟨blk, cs, hb', rfl, -⟩ := h.blocks_some' hb
+    exact .amb hb' ha ho (by simpa using hn) ((aligned_iff hpl).mpr hA)
 
 /-- Memory reads an ambiguity alike in `M` and `V` when its class has the
 same choice in both. -/
-theorem MRel.norm_amb_eq (h : MRel E K M V) {b₁ b₂ i : Nat} {s : PtrSub} (hc : V.choiceOf i = M.choiceOf i) :
+theorem MRel.norm_amb_eq (h : MRel K M V) {b₁ b₂ i : Nat} {s : PtrSub} (hc : V.choiceOf i = M.choiceOf i) :
     V.norm (.amb b₁ b₂ i s) = M.norm (.amb b₁ b₂ i s) := by
   simp only [Mem.norm, hc, h.aliveB, h.blockSize]
 
+/-- The view reads an ambiguity of a class of `K` as its upper block's start. -/
+theorem MRel.norm_K (h : MRel K M V) {b₁ b₂ i : Nat} {s : PtrSub} (hk : InK M K i) :
+    V.norm (.amb b₁ b₂ i s) = .blk b₂ 0 s := by
+  simp [Mem.norm, (h.choiceK i hk).1]
+
+/-- An access of a positive width through an ambiguity of a class of `K`
+in `M` resolves at its upper block's start in `V`. -/
+theorem MRel.resolve_K (h : MRel K M V) (hpl : ∀ pl, Placement M pl ↔ Placement V pl) {b₁ b₂ i : Nat}
+    {s : PtrSub} (hk : InK M K i) {n al b' off' : Nat} (hn : 0 < n)
+    (hr : M.Resolve (M.norm (.amb b₁ b₂ i s)) n al b' off') : V.Resolve (.blk b₂ 0 s) n al b' off' := by
+  rcases h.choiceK' hk with ⟨-, hmc | hmc⟩
+  · simp only [Mem.norm, hmc] at hr
+    split at hr
+    · split at hr
+      · exact h.resolve_amb_up hpl hr
+      · exact h.resolve_blk hpl hr
+    · cases hr with
+      | blk hb _ _ hn' _ => simp [Mem.blockSize, hb] at hn'; omega
+  · simp only [Mem.norm, hmc] at hr
+    exact h.resolve_blk hpl hr
+
+/-- The converse of `MRel.resolve_K`. -/
+theorem MRel.resolve_K' (h : MRel K M V) (hpl : ∀ pl, Placement M pl ↔ Placement V pl) {b₁ b₂ i : Nat}
+    {s : PtrSub} (hk : InK M K i) {n al b' off' : Nat}
+    (hr : V.Resolve (.blk b₂ 0 s) n al b' off') : M.Resolve (M.norm (.amb b₁ b₂ i s)) n al b' off' := by
+  rcases h.choiceK' hk with ⟨-, hmc | hmc⟩
+  · have ha₂ : M.aliveB b₂ = true := by
+      cases hr with
+      | blk hb ha _ _ _ =>
+        obtain ⟨blk, cs, hb', rfl, -⟩ := h.blocks_some' hb
+        simpa [Mem.aliveB, hb'] using ha
+    simp only [Mem.norm, hmc, ha₂, ↓reduceIte]
+    split
+    · exact h.resolve_up_amb hpl hr
+    · exact h.resolve_blk' hpl hr
+  · simp only [Mem.norm, hmc]
+    exact h.resolve_blk' hpl hr
+
 /-- **An access of a positive width through related pointers resolves
 alike** in `M` and in its view (module documentation). -/
-theorem MRel.resolve (h : MRel E K M V) (hpl : ∀ pl, Placement M pl ↔ Placement V pl) {p pv : Ptr}
-    (hp : LeafRel E p pv) {n al b' off' : Nat} (hn : 0 < n) (hr : M.Resolve (M.norm p) n al b' off') :
+theorem MRel.resolve (h : MRel K M V) (hpl : ∀ pl, Placement M pl ↔ Placement V pl) {p pv : Ptr}
+    (hp : PRel K M p pv) {n al b' off' : Nat} (hn : 0 < n) (hr : M.Resolve (M.norm p) n al b' off') :
     V.Resolve (V.norm pv) n al b' off' := by
-  rcases hp with rfl | ⟨c, hc, rfl, rfl⟩
+  rcases hp with rfl | ⟨b₁, b₂, i, s, rfl, hk, rfl⟩
   · cases p with
     | blk b off s => exact h.resolve_blk hpl hr
     | addr a => cases hr
     | amb b₁ b₂ i s =>
       by_cases hk : InK M K i
-      · obtain ⟨hvt, hmf⟩ := h.choiceK i hk
-        have hmc : M.choiceOf i = none ∨ M.choiceOf i = some true := by
-          cases e : M.choiceOf i with
-          | none => exact .inl rfl
-          | some x => cases x <;> simp_all
-        have hv : V.norm (.amb b₁ b₂ i s) = .blk b₂ 0 s := by simp [Mem.norm, hvt]
-        rcases hmc with hmc | hmc
-        · rw [hv]
-          simp only [Mem.norm, hmc] at hr
-          split at hr
-          · split at hr
-            · exact h.resolve_amb_up hpl hr
-            · exact h.resolve_blk hpl hr
-          · cases hr with
-            | blk hb _ _ hn' _ => simp [Mem.blockSize, hb] at hn'; omega
-        · rw [hv]
-          simp only [Mem.norm, hmc] at hr
-          exact h.resolve_blk hpl hr
-      · have hci := h.choice i hk
-        rw [h.norm_amb_eq hci]
+      · rw [h.norm_K hk]; exact h.resolve_K hpl hk hn hr
+      · rw [h.norm_amb_eq (h.choice i hk)]
         generalize hq : M.norm (.amb b₁ b₂ i s) = q at hr
         cases q with
         | blk => exact h.resolve_blk hpl hr
         | addr => cases hr
         | amb => cases hr with
-          | amb hb ha ho hn' hA => exact .amb (h.blocks_some hb) ha ho hn' ((aligned_iff hpl).mp hA)
-  · have hl : V.norm c.lit = c.lit := rfl
-    rw [hl]
-    rcases h.norm_cell hc with he | ⟨hoff, b₁, i, -, hq, -, -, hn'⟩
-    · rw [he] at hr; exact h.resolve_blk hpl hr
-    · rw [hn', hq] at hr
-      have := h.resolve_amb_up hpl hr
-      simpa [HCell.lit, hoff] using this
-
-/-- An upper block resolved in `V` resolves through the ambiguity in `M`. -/
-theorem MRel.resolve_up_amb (h : MRel E K M V) (hpl : ∀ pl, Placement M pl ↔ Placement V pl) {b₁ b₂ i : Nat}
-    {s : PtrSub} {n al b' off' : Nat} (hr : V.Resolve (.blk b₂ 0 s) n al b' off') :
-    M.Resolve (.amb b₁ b₂ i s) n al b' off' := by
-  cases hr with
-  | blk hb ha ho hn hA =>
-    obtain ⟨blk, hb', rfl⟩ := h.blocks_some' hb
-    exact .amb hb' ha ho (by simpa using hn) ((aligned_iff hpl).mpr hA)
+          | amb hb ha ho hn' hA =>
+            obtain ⟨cs, hv, -⟩ := h.blocks_some hb
+            exact .amb hv ha ho hn' ((aligned_iff hpl).mp hA)
+  · exact h.resolve_K hpl hk hn hr
 
 /-- **An access through related pointers that resolves in the view
 resolves alike in `M`** (the converse of `MRel.resolve`). -/
-theorem MRel.resolve' (h : MRel E K M V) (hpl : ∀ pl, Placement M pl ↔ Placement V pl) {p pv : Ptr}
-    (hp : LeafRel E p pv) {n al b' off' : Nat} (hr : V.Resolve (V.norm pv) n al b' off') :
+theorem MRel.resolve' (h : MRel K M V) (hpl : ∀ pl, Placement M pl ↔ Placement V pl) {p pv : Ptr}
+    (hp : PRel K M p pv) {n al b' off' : Nat} (hr : V.Resolve (V.norm pv) n al b' off') :
     M.Resolve (M.norm p) n al b' off' := by
-  rcases hp with rfl | ⟨c, hc, rfl, rfl⟩
+  rcases hp with rfl | ⟨b₁, b₂, i, s, rfl, hk, rfl⟩
   · cases p with
     | blk b off s => exact h.resolve_blk' hpl hr
     | addr a => cases hr
     | amb b₁ b₂ i s =>
       by_cases hk : InK M K i
-      · obtain ⟨hvt, hmf⟩ := h.choiceK i hk
-        have hmc : M.choiceOf i = none ∨ M.choiceOf i = some true := by
-          cases e : M.choiceOf i with
-          | none => exact .inl rfl
-          | some x => cases x <;> simp_all
-        have hv : V.norm (.amb b₁ b₂ i s) = .blk b₂ 0 s := by simp [Mem.norm, hvt]
-        rw [hv] at hr
-        rcases hmc with hmc | hmc
-        · have ha₂ : M.aliveB b₂ = true := by
-            cases hr with
-            | blk hb ha _ _ _ =>
-              obtain ⟨blk, hb', rfl⟩ := h.blocks_some' hb
-              simpa [Mem.aliveB, hb'] using ha
-          simp only [Mem.norm, hmc, ha₂, ↓reduceIte]
-          split
-          · exact h.resolve_up_amb hpl hr
-          · exact h.resolve_blk' hpl hr
-        · simp only [Mem.norm, hmc]
-          exact h.resolve_blk' hpl hr
-      · have hci := h.choice i hk
-        rw [h.norm_amb_eq hci] at hr
+      · rw [h.norm_K hk] at hr; exact h.resolve_K' hpl hk hr
+      · rw [h.norm_amb_eq (h.choice i hk)] at hr
         generalize hq : M.norm (.amb b₁ b₂ i s) = q at hr
         cases q with
         | blk => exact h.resolve_blk' hpl hr
         | addr => cases hr
         | amb => cases hr with
           | amb hb ha ho hn' hA =>
-            obtain ⟨blk, hb', rfl⟩ := h.blocks_some' hb
+            obtain ⟨blk, cs, hb', rfl, -⟩ := h.blocks_some' hb
             exact .amb hb' ha ho hn' ((aligned_iff hpl).mpr hA)
-  · have hl : V.norm c.lit = c.lit := rfl
-    rw [hl] at hr
-    rcases h.norm_cell hc with he | ⟨hoff, b₁, i, -, hq, -, -, hn'⟩
-    · rw [he]; exact h.resolve_blk' hpl hr
-    · rw [hn', hq]
-      simp only [HCell.lit, hoff] at hr
-      exact h.resolve_up_amb hpl hr
+  · exact h.resolve_K' hpl hk hr
+
+/-- **A change of a block's address, exposure or sharing**, made alike
+in `M` and its view, keeps them related. -/
+theorem MRel.update_meta (h : MRel K M V) {x : BlockId} {blk : Block} {cs : Nat → AByte}
+    (hx : M.blocks x = some blk) (hxv : V.blocks x = some { blk with contents := cs })
+    (a : Option Nat) (e sh : Bool) :
+    MRel K (M.update x { blk with addr := a, exposed := e, shared := sh })
+      (V.update x { blk with contents := cs, addr := a, exposed := e, shared := sh }) := by
+  have hrep : (M.update x { blk with addr := a, exposed := e, shared := sh }).ambRep = M.ambRep := rfl
+  refine ⟨fun y => ?_, fun j hj => ?_, fun j hj => ?_, h.cons, ?_⟩
+  · by_cases e' : y = x
+    · subst e'
+      obtain ⟨cs', hv', hc'⟩ := h.blocks_some hx
+      rw [hxv] at hv'
+      have hcs : cs = cs' := by cases hv'; rfl
+      subst hcs
+      exact .inr ⟨{ blk with addr := a, exposed := e, shared := sh }, { blk with contents := cs, addr := a, exposed := e, shared := sh },
+        by simp [Mem.update], by simp [Mem.update], cs, rfl, fun j => (hc' j).congr hrep⟩
+    · simp only [Mem.update, e', ↓reduceIte]
+      rcases h.blocks y with hn | ⟨b₁, b₂, h₁, h₂, hr⟩
+      · exact .inl hn
+      · exact .inr ⟨b₁, b₂, h₁, h₂, hr.congr hrep⟩
+  · exact h.choiceK j ((InK.congr hrep).mp hj)
+  · exact h.choice j (fun h' => hj ((InK.congr hrep).mpr h'))
+  · have e₁ := h.rest
+    simp only [Mem.update]
+    rw [← e₁]
+
+theorem MRel.validAddr (h : MRel K M V) (hpl : ∀ pl, Placement M pl ↔ Placement V pl) {b : BlockId}
+    {blk : Block} {cs : Nat → AByte} {a : Nat} (hv : ValidAddr M b blk a) :
+    ValidAddr V b { blk with contents := cs } a := by
+  obtain ⟨h₁, h₂, h₃, h₄, pl, hp, hpb⟩ := hv
+  refine ⟨h₁, h₂, h₃, fun b' blk' a' hne hb' ha' hlt => ?_, pl, (hpl pl).mp hp, hpb⟩
+  obtain ⟨blk₀, cs₀, hb₀, rfl, -⟩ := h.blocks_some' hb'
+  exact h₄ b' blk₀ a' hne hb₀ ha' hlt
+
+/-- **A reveal in `M` is a reveal in its view**, the memories after it
+related. -/
+theorem MRel.reveal (h : MRel K M V) (hpl : ∀ pl, Placement M pl ↔ Placement V pl) {b : BlockId}
+    {M' : Mem} {a : Nat} (hr : Reveal M b M' a) : ∃ V', Reveal V b V' a ∧ MRel K M' V' := by
+  cases hr with
+  | known hb ha hadr =>
+    obtain ⟨cs, hv, -⟩ := h.blocks_some hb
+    exact ⟨V, .known hv ha hadr, h⟩
+  | @fresh blk _ hb ha hadr hv =>
+    obtain ⟨cs, hbv, -⟩ := h.blocks_some hb
+    exact ⟨_, .fresh hbv ha hadr (h.validAddr hpl hv), h.update_meta hb hbv (some a) blk.exposed blk.shared⟩
+
+/-- **An exposure in `M` is an exposure in its view**, the memories
+after it related. -/
+theorem MRel.expose (h : MRel K M V) (hpl : ∀ pl, Placement M pl ↔ Placement V pl) {b : BlockId}
+    {M' : Mem} {a : Nat} (hr : Expose M b M' a) : ∃ V', Expose V b V' a ∧ MRel K M' V' := by
+  cases hr with
+  | @mk M₁ blk₁ _ hrv hb₁ =>
+    obtain ⟨V₁, hrv', h₁⟩ := h.reveal hpl hrv
+    obtain ⟨cs, hbv, -⟩ := h₁.blocks_some hb₁
+    exact ⟨_, .mk hrv' hbv, h₁.update_meta hb₁ hbv blk₁.addr true blk₁.shared⟩
+
+/-- **A share in `M` is a share in its view**, the memories after it
+related. -/
+theorem MRel.share (h : MRel K M V) (hpl : ∀ pl, Placement M pl ↔ Placement V pl) {b : BlockId}
+    {M' : Mem} {a : Nat} (hr : Share M b M' a) : ∃ V', Share V b V' a ∧ MRel K M' V' := by
+  cases hr with
+  | @mk M₁ blk₁ _ hrv hb₁ =>
+    obtain ⟨V₁, hrv', h₁⟩ := h.reveal hpl hrv
+    obtain ⟨cs, hbv, -⟩ := h₁.blocks_some hb₁
+    exact ⟨_, .mk hrv' hbv, h₁.update_meta hb₁ hbv blk₁.addr true true⟩
 
 end
 
