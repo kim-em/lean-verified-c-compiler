@@ -640,6 +640,134 @@ theorem MRel.load (hpl : PlIff K) (h : MRel K M V) {p pv : Ptr} (hp : PRel K M p
       (fun hcp => by rcases hcp with rfl | rfl <;> exact (hw off).mono hk₁) hd
     exact ⟨V', v', .mk hr' hv hd', h', hvr, hk₁.trans hk⟩
 
+/-! ### Stores -/
+
+theorem range8 : List.range 8 = [0, 1, 2, 3, 4, 5, 6, 7] := rfl
+
+theorem wholePtr_some {bs : List AByte} {q : Ptr} (h : wholePtr bs = some q) :
+    bs = (List.range 8).map (fun i => .frag q i) := by
+  unfold wholePtr at h
+  split at h
+  · split at h
+    · cases h; assumption
+    · cases h
+  · cases h
+
+theorem wholePtr_frags (q : Ptr) : wholePtr ((List.range 8).map (fun i => (.frag q i : AByte))) = some q := by
+  simp [wholePtr, range8]
+
+theorem wholePtr_getBytes {B : Block} {o : Nat} {q : Ptr} (h : wholePtr (getBytes B o 8) = some q) {k : Nat}
+    (hk : k < 8) : B.contents (o + k) = .frag q k := by
+  have e := congrArg (fun l => l[k]?) (wholePtr_some h)
+  simpa [getBytes, List.getElem?_map, List.getElem?_range hk] using e
+
+theorem getBytes_setBytes_out {B : Block} {off o n : Nat} {bs : List AByte} (hd : o + n ≤ off ∨ off + bs.length ≤ o ∨ bs.length = 0) :
+    getBytes (setBytes B off bs) o n = getBytes B o n := by
+  simp only [getBytes, setBytes]
+  apply List.map_congr_left
+  intro i hi
+  have := List.mem_range.mp hi
+  rw [ite_eq_right (by omega)]
+
+theorem getBytes_setBytes_self {B : Block} {off : Nat} {bs : List AByte} :
+    getBytes (setBytes B off bs) off bs.length = bs := by
+  simp only [getBytes, setBytes]
+  apply List.ext_getElem (by simp)
+  intro i h₁ h₂
+  simp only [List.getElem_map, List.getElem_range]
+  rw [ite_eq_left (by simp at h₁; omega)]
+  simp [List.getElem?_eq_getElem h₂]
+
+theorem setBytes_contents_in {B : Block} {off j : Nat} {bs : List AByte} (h₁ : off ≤ j) (h₂ : j < off + bs.length) :
+    (setBytes B off bs).contents j = bs[j - off]'(by omega) := by
+  simp only [setBytes]
+  rw [ite_eq_left ⟨h₁, h₂⟩]
+  simp [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem (show j - off < bs.length by omega)]
+
+/-- The bytes of a store, real against the view's: the same, none a
+fragment; or the fragments of related pointers. -/
+def StoreBytes (K : List Nat) (M : Mem) (bs bsv : List AByte) : Prop :=
+  (bs = bsv ∧ ∀ o ∈ bs, ∀ p k, o ≠ .frag p k) ∨
+    ∃ p pv, PRel K M p pv ∧ bs = (List.range 8).map (fun i => .frag p i) ∧
+      bsv = (List.range 8).map (fun i => .frag pv i)
+
+theorem StoreBytes.length {bs bsv : List AByte} (h : StoreBytes K M bs bsv) : bsv.length = bs.length := by
+  rcases h with ⟨rfl, -⟩ | ⟨p, pv, -, rfl, rfl⟩ <;> simp
+
+theorem StoreBytes.mono {M' : Mem} (hk : MemKeep M M') {bs bsv : List AByte} (h : StoreBytes K M bs bsv) :
+    StoreBytes K M' bs bsv := by
+  rcases h with h | ⟨p, pv, hp, h₁, h₂⟩
+  · exact .inl h
+  · exact .inr ⟨p, pv, hp.mono hk, h₁, h₂⟩
+
+theorem StoreBytes.get {bs bsv : List AByte} (h : StoreBytes K M bs bsv) (i : Nat) (h₁ : i < bs.length) :
+    ByteRel K M bs[i] (bsv[i]'(by rw [h.length]; exact h₁)) := by
+  rcases h with ⟨rfl, hn⟩ | ⟨p, pv, hp, rfl, rfl⟩
+  · exact .inl ⟨rfl, hn _ (List.getElem_mem _)⟩
+  · exact .inr ⟨p, pv, i, by simp, by simp, hp⟩
+
+/-- **A store keeps blocks related**: the stored bytes related. -/
+theorem BlkRel.setBytes {blk : Block} {cs : Nat → AByte} (hcs : ∀ j, ByteRel K M (blk.contents j) (cs j))
+    (hw : ∀ o, WholeRel K M (Mem.getBytes blk o 8) (Mem.getBytes { blk with contents := cs } o 8))
+    {off : Nat} {bs bsv : List AByte} (hs : StoreBytes K M bs bsv) :
+    BlkRel K M (Mem.setBytes blk off bs) (Mem.setBytes { blk with contents := cs } off bsv) := by
+  have hl := hs.length
+  refine ⟨(Mem.setBytes { blk with contents := cs } off bsv).contents, rfl, fun j => ?_, fun o => ?_⟩
+  · by_cases hj : off ≤ j ∧ j < off + bs.length
+    · rw [setBytes_contents_in hj.1 hj.2, setBytes_contents_in hj.1 (by rw [hl]; exact hj.2)]
+      exact hs.get _ _
+    · simp only [Mem.setBytes]
+      rw [ite_eq_right hj, ite_eq_right (by rw [hl]; exact hj)]
+      exact hcs j
+  · show WholeRel K M (Mem.getBytes (Mem.setBytes blk off bs) o 8) (Mem.getBytes (Mem.setBytes { blk with contents := cs } off bsv) o 8)
+    by_cases hd : o + 8 ≤ off ∨ off + bs.length ≤ o ∨ bs.length = 0
+    · rw [getBytes_setBytes_out hd, getBytes_setBytes_out (by rw [hl]; exact hd)]
+      exact hw o
+    · -- an overlapping group: the stored pointer's own, or none whole
+      have hov : ∀ (B : Block) (cs' : List AByte) (q : Ptr), cs'.length = bs.length →
+          (∀ i (h : i < cs'.length), ∀ p k, cs'[i] = .frag p k → k = i) →
+          wholePtr (Mem.getBytes (Mem.setBytes B off cs') o 8) = some q → o = off := by
+        intro B cs' q hlen hidx hq
+        let j := max o off
+        have hj₁ : off ≤ j := Nat.le_max_right _ _
+        have hj₂ : j < off + cs'.length := by omega
+        have hk : j - o < 8 := by omega
+        have e := wholePtr_getBytes hq hk
+        rw [show o + (j - o) = j by omega, setBytes_contents_in hj₁ hj₂] at e
+        have := hidx _ _ _ _ e
+        omega
+      rcases hs with ⟨rfl, hn⟩ | ⟨p, pv, hp, rfl, rfl⟩
+      · refine .inl ⟨?_, ?_⟩ <;>
+        · cases e : wholePtr (Mem.getBytes (Mem.setBytes _ off bs) o 8) with
+          | none => rfl
+          | some q =>
+            exfalso
+            let j := max o off
+            have hj₁ : off ≤ j := Nat.le_max_right _ _
+            have hj₂ : j < off + bs.length := by omega
+            have hk : j - o < 8 := by omega
+            have e' := wholePtr_getBytes e hk
+            rw [show o + (j - o) = j by omega, setBytes_contents_in hj₁ hj₂] at e'
+            exact hn _ (List.getElem_mem _) q _ e'
+      · have hidx : ∀ (r : Ptr) i (h : i < ((List.range 8).map (fun i => (.frag r i : AByte))).length), ∀ p k,
+            ((List.range 8).map (fun i => (.frag r i : AByte)))[i] = .frag p k → k = i := by
+          intro r i h p k e; simp at e; omega
+        by_cases ho : o = off
+        · subst ho
+          have e₁ := getBytes_setBytes_self (B := blk) (off := o) (bs := (List.range 8).map (fun i => (.frag p i : AByte)))
+          have e₂ := getBytes_setBytes_self (B := { blk with contents := cs }) (off := o)
+            (bs := (List.range 8).map (fun i => (.frag pv i : AByte)))
+          simp only [List.length_map, List.length_range] at e₁ e₂
+          rw [e₁, e₂]
+          exact .inr ⟨p, pv, wholePtr_frags p, wholePtr_frags pv, hp⟩
+        · refine .inl ⟨?_, ?_⟩
+          · cases e : wholePtr (Mem.getBytes (Mem.setBytes blk off _) o 8) with
+            | none => rfl
+            | some q => exact absurd (hov blk _ q rfl (hidx p) e) ho
+          · cases e : wholePtr (Mem.getBytes (Mem.setBytes { blk with contents := cs } off _) o 8) with
+            | none => rfl
+            | some q => exact absurd (hov _ _ q (by simp) (hidx pv) e) ho
+
 end
 
 end VerifiedCC.Logic.VCG
