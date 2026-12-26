@@ -33,6 +33,8 @@ import TrackerTheorems.VCG.Examples.ReachGcdH
 import TrackerTheorems.VCG.Examples.ReachMember
 import TrackerTheorems.VCG.Examples.ReachStore
 import TrackerTheorems.VCG.Examples.CallFrame
+import TrackerTheorems.VCG.Examples.CallFrameObj
+import TrackerTheorems.VCG.Examples.StoreFold
 import TrackerTheorems.VCG.Examples.HeapMode
 import TrackerTheorems.VCG.Examples.ReachTypedef
 import TrackerTheorems.VCG.Examples.Wrap
