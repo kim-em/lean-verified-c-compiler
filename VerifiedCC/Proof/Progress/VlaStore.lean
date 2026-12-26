@@ -36,7 +36,7 @@ The nodes whose operands are `vmKids` (`vlaSizeof`, `vmPtrAdd`,
 `vmPtrDiff`, `vmPtrCompoundAssign`, `vmPtrIncDec`), which write no bound
 object and allocate nothing (the last two store into their pointer
 object only), are not excluded otherwise: the expression invariant has a rule for
-each (`GE.vm`; 2b-p-3).
+each (`GEAt.vm`; 2b-p-3).
 -/
 
 namespace VerifiedCC.Proof.Progress

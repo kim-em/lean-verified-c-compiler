@@ -632,6 +632,7 @@ import VerifiedCC.Proof.Progress.Expr
 import VerifiedCC.Proof.Progress.MemRes
 import VerifiedCC.Proof.Progress.VolKidsTests
 import VerifiedCC.Proof.Progress.AtomKidsTests
+import VerifiedCC.Proof.Progress.BfProgressTests
 import VerifiedCC.Proof.Progress.VolRMWStepTests
 import VerifiedCC.Proof.Progress.Static
 import VerifiedCC.Proof.Progress.Unit

@@ -1611,7 +1611,7 @@ theorem ge_nodeAt (hc : SCtx L a P B) : ∀ (fl vl vo am : Bool) (ty : QualType)
     -- `sizeof` of a variable length array: its canonical size (`Red.vlaSizeof`).
     simp only [Typed.node', Bool.and_eq_true] at h₁
     simp only [scN] at h₂
-    exact GE.vm rfl (.inl trivial)
+    exact GEAt.vm rfl (.inl trivial)
       (by simpa using ge_exprAt hc fl _ vo am e h₁.1.1 (by vla_guard) h₂ (by simpa [nodeRefs] using h₃)) (by simp [seqRest])
       (fun _ h => by simp [vmStride] at h)
   | fl, false, vo, am, _, _, _, .vmPtrAdd .., h, _, _, _ => by cases fl <;> simp [Typed.node'] at h
@@ -1621,7 +1621,7 @@ theorem ge_nodeAt (hc : SCtx L a P B) : ∀ (fl vl vo am : Bool) (ty : QualType)
     obtain ⟨hx, hy, hsz, -⟩ := h₁
     simp only [scN, Bool.and_eq_true, and_assoc] at h₂
     simp only [nodeRefs, List.append_assoc] at h₃
-    exact GE.vm rfl (.inl trivial)
+    exact GEAt.vm rfl (.inl trivial)
       (by simpa using ⟨ge_exprAt hc fl _ vo am x hx (by vla_guard) h₂.1 (refs_sub h₃).1,
         ge_exprAt hc fl _ vo am y hy (by vla_guard) h₂.2.1 (refs_sub (refs_sub h₃).2).1⟩)
       (by simpa [seqRest] using ge_exprAt hc fl _ vo am sz hsz (by vla_guard) h₂.2.2 (refs_sub (refs_sub h₃).2).2)
@@ -1640,7 +1640,7 @@ theorem ge_nodeAt (hc : SCtx L a P B) : ∀ (fl vl vo am : Bool) (ty : QualType)
     obtain ⟨hx, hv, hy, -, hsz, -⟩ := h₁
     simp only [scN, Bool.and_eq_true, and_assoc] at h₂
     simp only [nodeRefs, List.append_assoc] at h₃
-    exact GE.vm rfl (.inl (by simp only [NodeInSlice, hc.target, hc.enums]; exact vm_access (isVPtr_vm hv)))
+    exact GEAt.vm rfl (.inl (by simp only [NodeInSlice, hc.target, hc.enums]; exact vm_access (isVPtr_vm hv)))
       (by simpa using ⟨ge_lvalueAt hc fl _ vo am x hx (by vla_guard) h₂.1 (refs_sub h₃).1,
         ge_exprAt hc fl _ vo am y hy (by vla_guard) h₂.2.1 (refs_sub (refs_sub h₃).2).1⟩)
       (by simpa [seqRest] using ge_exprAt hc fl _ vo am sz hsz (by vla_guard) h₂.2.2 (refs_sub (refs_sub h₃).2).2)
@@ -1654,7 +1654,7 @@ theorem ge_nodeAt (hc : SCtx L a P B) : ∀ (fl vl vo am : Bool) (ty : QualType)
     simp only [Typed.node', Bool.and_eq_true, and_assoc] at h₁
     obtain ⟨hx, hv, hsz, -⟩ := h₁
     simp only [scN, Bool.and_eq_true] at h₂
-    exact GE.vm rfl (.inl (by simp only [NodeInSlice, hc.target, hc.enums]; exact vm_access (isVPtr_vm hv)))
+    exact GEAt.vm rfl (.inl (by simp only [NodeInSlice, hc.target, hc.enums]; exact vm_access (isVPtr_vm hv)))
       (by simpa using ge_lvalueAt hc fl _ vo am x hx (by vla_guard) h₂.1 (refs_sub (by simpa [nodeRefs] using h₃)).1)
       (by simpa [seqRest] using ge_exprAt hc fl _ vo am sz hsz (by vla_guard) h₂.2 (refs_sub (by simpa [nodeRefs] using h₃)).2)
       (fun _ h => by
@@ -1667,7 +1667,7 @@ theorem ge_nodeAt (hc : SCtx L a P B) : ∀ (fl vl vo am : Bool) (ty : QualType)
     obtain ⟨hx, hy, hsz, -⟩ := h₁
     simp only [scN, Bool.and_eq_true, and_assoc] at h₂
     simp only [nodeRefs, List.append_assoc] at h₃
-    exact GE.vm rfl (.inl trivial)
+    exact GEAt.vm rfl (.inl trivial)
       (by simpa using ⟨ge_exprAt hc fl _ vo am x hx (by vla_guard) h₂.1 (refs_sub h₃).1,
         ge_exprAt hc fl _ vo am y hy (by vla_guard) h₂.2.1 (refs_sub (refs_sub h₃).2).1⟩)
       (by simpa [seqRest] using ge_exprAt hc fl _ vo am sz hsz (by vla_guard) h₂.2.2 (refs_sub (refs_sub h₃).2).2)
