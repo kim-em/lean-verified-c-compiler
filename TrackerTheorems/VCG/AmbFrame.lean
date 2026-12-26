@@ -416,4 +416,117 @@ theorem FrB.view {heap : Bool} {L : Linked} {m₀ : Mem} {A : Act} {S : List Sco
 
 end
 
+/-! ### Back from the view -/
+
+section
+variable {K : KG} {M V : Mem}
+
+/-- **The real memory is its view's `rMem`**: the view's blocks are the
+real ones but for their bytes (`MRel.blocks`), the rest the same
+(`MRel.rest`). -/
+theorem rMem_of_mRel (h : MRel K M V) : rMem M V = M := by
+  have e := h.rest
+  have hb : (fun b => (V.blocks b).map (cOf M b)) = M.blocks := by
+    funext x
+    rcases h.blocks x with ⟨h1, h2⟩ | ⟨blk, blkv, h1, h2, cs, rfl, -⟩
+    · rw [h1, h2]; rfl
+    · rw [h1, h2]; simp only [Option.map_some, cOf, h1]
+  simp only [rMem]; rw [hb]; exact e
+
+/-- A slot's value as the real memory holds it: a pointer slot's the
+real cell's pointer, any other as it is. -/
+def realSV (M : Mem) (b : BlockId) : SV → SV
+  | .ptr _ => match ptrCellAt M b 0 8 with
+    | some q => .ptr q
+    | none => .undef
+  | v => v
+
+/-- A slot with its value as the real memory holds it. -/
+def realSlot (M : Mem) (s : Slot) : Slot := { s with v := realSV M s.b s.v }
+
+/-- **The scopes with their slots' values as the real memory holds them.** -/
+def realS (M : Mem) (S : List Scope) : List Scope :=
+  S.map fun sc => { sc with σ := sc.σ.map (realSlot M) }
+
+theorem flat_realS (S : List Scope) : flat (realS M S) = (flat S).map (realSlot M) := by
+  simp [flat, realS, List.flatMap, List.map_flatten, Function.comp_def]
+
+theorem bounds_realS (S : List Scope) : bounds (realS M S) = bounds S := by
+  simp [bounds, realS, Function.comp_def]
+
+theorem lookL_realSlot (σ : List Slot) (x : String) :
+    lookL (σ.map (realSlot M)) x = (lookL σ x).map (realSlot M) := by
+  simp only [lookL, List.find?_map]
+  rfl
+
+/-- The real slot named `x` is the view's, its value as the real memory holds it. -/
+theorem look_realS (S : List Scope) (x : String) : look (realS M S) x = (look S x).map (realSlot M) := by
+  simp only [look, flat_realS, lookL_realSlot]
+
+theorem cellAt_of_view (h : MRel K M V) {b : BlockId} {n al : Nat} (hv : CellAt V b n al) : CellAt M b n al := by
+  obtain ⟨blkv, hb, hc⟩ := hv
+  obtain ⟨blk, hm, e⟩ := h.blocks_of_view hb
+  rw [e] at hc
+  exact ⟨blk, hm, hc⟩
+
+theorem slotAt_of_view (h : MRel K M V) {b : BlockId} {off n al : Nat} (hv : SlotAt V b off n al) :
+    SlotAt M b off n al := by
+  obtain ⟨blkv, hb, hc⟩ := hv
+  obtain ⟨blk, hm, e⟩ := h.blocks_of_view hb
+  rw [e] at hc
+  exact ⟨blk, hm, hc⟩
+
+/-- **A view's slot holds in the real memory**, its value as the real
+memory holds it. -/
+theorem svOK_of_view (h : MRel K M V) {b : BlockId} {l : Lay} {v : SV} (hv : SVOK V b l v) :
+    SVOK M b l (realSV M b v) := by
+  cases l <;> cases v <;> simp only [SVOK, realSV] at hv ⊢
+  · exact ⟨cellAt_of_view h hv.1, h.cellVal_of_view hv.2⟩
+  · exact cellAt_of_view h hv
+  · obtain ⟨q', e, -⟩ := h.ptrCellAt_of_view hv.1
+    simp only [e]
+    exact ⟨by simp, slotAt_of_view h hv.2⟩
+  · exact slotAt_of_view h hv
+  · exact cellAt_of_view h hv
+
+/-- **A view's pointer slot's pointer is related to the real one's.** -/
+theorem realSV_ptr (h : MRel K M V) {b : BlockId} {q : Ptr} (hv : ptrCellAt V b 0 8 = some q) :
+    ∃ q', realSV M b (.ptr q) = .ptr q' ∧ ptrCellAt M b 0 8 = some q' ∧ PRel K M q' q := by
+  obtain ⟨q', e, hp⟩ := h.ptrCellAt_of_view hv
+  exact ⟨q', by simp only [realSV, e], e, hp⟩
+
+theorem slotOK_of_view {L : Linked} {A : Act} (h : MRel K M V) {s : Slot} (hs : SlotOK L A V s) :
+    SlotOK L A M (realSlot M s) :=
+  ⟨hs.loc, hs.vol, svOK_of_view h hs.val⟩
+
+/-- **V2, given the real memory sound: the frame back from the view**
+(module documentation). The view's frame at the segment's end gives the
+real one, its slots' values as the real memory holds them, its entry
+memory the real memory's `rMem`. -/
+theorem FrB.of_view {heap : Bool} {L : Linked} {m₀ : Mem} {A : Act} {S : List Scope}
+    (hF : FrB heap L m₀ A S V) (h : MRel K M V) (hok : MemOK M) :
+    FrB heap L (rMem M m₀) A (realS M S) M := by
+  have hch := chainB_rMem (N := M) hF.base.chain
+  rw [rMem_of_mRel h] at hch
+  refine ⟨⟨hok, by rw [bounds_realS]; exact hch, ?_, ?_, ?_⟩, ?_⟩
+  · intro s hs
+    rw [flat_realS, List.mem_map] at hs
+    obtain ⟨s₀, hs₀, rfl⟩ := hs
+    exact slotOK_of_view h (hF.base.slots s₀ hs₀)
+  · intro s hs
+    rw [flat_realS, List.mem_map] at hs
+    obtain ⟨s₀, hs₀, rfl⟩ := hs
+    rw [bounds_realS]
+    exact hF.base.live s₀ hs₀
+  · rw [flat_realS, List.map_map]
+    exact hF.base.nodup
+  · intro sc hsc x hx
+    simp only [realS, List.mem_map] at hsc
+    obtain ⟨sc₀, hsc₀, rfl⟩ := hsc
+    simp only [List.mem_map] at hx
+    obtain ⟨x₀, hx₀, rfl⟩ := hx
+    exact hF.within sc₀ hsc₀ x₀ hx₀
+
+end
+
 end VerifiedCC.Logic.VCG
