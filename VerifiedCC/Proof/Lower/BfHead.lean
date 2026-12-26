@@ -31,9 +31,10 @@ designator, and then:
   (`NoVolHit`); or the access touches a volatile object (`C.BFTouch`),
   and C has it undefined (`RedUB.volBitField`). The premise is the
   disjunction (`hnv`, `BfLoadVolOK`, BF-4b-iii-a-2). The lowered access
-  is checked by whole bytes (`NoVolHit`), while C's (`C.BFTouch`) is
-  checked by the accessed object's designation where it names one and
-  otherwise by the field's own bits; `BfLoadVolOK` is a fact about the
+  is checked by whole bytes (`NoVolHit`). C's (`C.BFTouch`) uses the
+  lvalue's designation directly only where it names an object of the
+  field's structure or union whose range holds the field's bytes, and
+  otherwise falls back to `C.VolTouch` under the field's mask; `BfLoadVolOK` is a fact about the
   block the pointer resolves to at run time, which BF-5 discharges (a
   pointer from foreign code may resolve into a `volatile int` block,
   where only the second disjunct holds).
@@ -130,9 +131,12 @@ theorem gr_bfInt {bf : Bool} {nd ty x c i bty k}
 
 /-- **The volatile condition of a bit-field access's stuck case**: at the
 pointer the lowered operand `p` evaluates to, wherever C resolves the
-field `i` of structure `c` with layout `bo`, the bytes that hold the
-field have no volatile bit (`NoVolHit`), or the access touches a volatile
-object (`C.BFTouch`), so that C has it undefined (`RedUB.volBitField`). -/
+field `i` of structure or union `c` with layout `bo` (each successful
+`C.BFAt`), the bytes that hold the field have no volatile bit
+(`NoVolHit`), or the access touches a volatile object (`C.BFTouch`), so
+that C has it undefined (`RedUB.volBitField`). The second disjunct is
+exactly `RedUB.volBitField`'s side condition beyond the redex itself
+(with the `C.BFAt`, the block and `C.BFTouch`). -/
 def BfLoadVolOK (L : C.Linked) (a : C.Act) (G : Cfg.Ctx) (ρ : Cfg.Temps) (m : C.Mem) (x : Ast.Expr) (c i : Nat)
     (p : Expr .ptr) (bo : BitFieldLayout) : Prop :=
   ∀ q b o, p.eval G ρ = some (.ptr q) → C.BFAt (L.comps a.unit) m c i q bo b o →
@@ -141,12 +145,14 @@ def BfLoadVolOK (L : C.Linked) (a : C.Act) (G : Cfg.Ctx) (ρ : Cfg.Temps) (m : C
 /-- **The head of a bit-field load** (`OwnAt.bfload`): its one own
 statement, the lowered `bfload`, at any `bf`. A step is C's
 `Red.bfLoad`, or C goes wrong (`step_bfload`). With no step, C goes
-wrong: in the operand, or at the settled access, which has no successful
-`C.Red` reduction either, given that the units' structure tables agree
-(`hcs`) and that the bytes that hold the field at the evaluated pointer
-have no volatile bit, so the access is undefined (`RedUB.bitField`); or
-the access touches a volatile object, and is undefined so
-(`RedUB.volBitField`; `hnv`, `BfLoadVolOK`). -/
+wrong: in the operand, or at the settled access. Where the settled
+access has no successful `C.Red` reduction (a short block or a
+`BFClash`, say), it is undefined (`RedUB.bitField`). Where it has one,
+`hnv` (`BfLoadVolOK`) is consulted: the bytes that hold the field have
+no volatile bit, so that the `bfload` would step (`bfload_sim`, given
+that the units' structure tables agree, `hcs`), a contradiction; or the
+access touches a volatile object, and is undefined
+(`RedUB.volBitField`). -/
 theorem head_bfload (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums) (hcs : L.comps a.unit = X.P.composites)
     {bf fl vo am cf fe : Bool} {rp ty x c' i bty c₀ l₀ k n p n₁ bo sz w s}
     (hg : GRAt L a bf (.op (.conv .lvalue (.mk (.bitField x c' i) bty c₀ l₀) cf fe rp) ty [.op (.bitField x c' i) bty [k]]))

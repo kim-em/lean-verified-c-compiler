@@ -874,9 +874,9 @@ example {vo : Bool} (hP : StepParts) {L : C.Linked} {a : C.Act} {X : ECtx} {G : 
 
 /-- A bit-field load whose designator's code has run is a head at
 `bf := true` through `own_headOK` (`head_bfload`, BF-4b-iii-a-2), given
-its volatile condition (`BfLoadVolOK`: the field's bytes at the
-evaluated pointer have no volatile bit, or C has the access undefined,
-`RedUB.volBitField`). -/
+its volatile condition (`BfLoadVolOK`: for each successful `C.BFAt`
+resolution of the evaluated pointer, the field's bytes have no volatile
+bit, or C has the access undefined, `RedUB.volBitField`). -/
 example {vo am fl cf fe : Bool} (hP : StepParts) {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx}
     {Y : Frontend.Typed.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {rp ty x c' i bty c₀ l₀ k n p n₁ bo sz w s}
     (henv : NodeEnv X G L a (.op (.conv .lvalue (.mk (.bitField x c' i) bty c₀ l₀) cf fe rp) ty
@@ -891,6 +891,35 @@ example {vo am fl cf fe : Bool} (hP : StepParts) {L : C.Linked} {a : C.Act} {X :
       n (.instr (.bfload (⟨n₁⟩ : Temp (.int w s)) p bo sz)) [] (some ⟨.int w s, .temp ⟨n₁⟩⟩) (n₁ + 1) :=
   own_headOK hP henv hE hg ht (.bfload hl hb) id (by simp)
     (hbfv := by intros; rename_i hk hs; cases hk; cases hs; exact hv) (hbfs := by intros; intro h; cases h)
+
+/-- The same head where each resolution touches a volatile object
+(`C.BFTouch`): the condition's second disjunct, so that C has the access
+undefined (`RedUB.volBitField`), not the bytes' `NoVolHit`. -/
+example {vo am fl cf fe : Bool} (hP : StepParts) {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx}
+    {Y : Frontend.Typed.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {rp ty x c' i bty c₀ l₀ k n p n₁ bo sz w s}
+    (henv : NodeEnv X G L a (.op (.conv .lvalue (.mk (.bitField x c' i) bty c₀ l₀) cf fe rp) ty
+      [.op (.bitField x c' i) bty [k]]) m) (hE : X.P.enums = Y.P.enums)
+    (hg : GRAt L a true (.op (.conv .lvalue (.mk (.bitField x c' i) bty c₀ l₀) cf fe rp) ty [.op (.bitField x c' i) bty [k]]))
+    (ht : TRAt Y ⟨fl, vo, false, am⟩ (.op (.conv .lvalue (.mk (.bitField x c' i) bty c₀ l₀) cf fe rp) ty
+      [.op (.bitField x c' i) bty [k]]) true)
+    (hl : MLAt X G ρ m fl k n [] p n₁)
+    (hb : bfAcc X.T X.P.enums X.P.composites c' i bty x.ty.quals.volatile fl = some (bo, sz, w, s))
+    (hvt : ∀ q b o, p.eval G ρ = some (.ptr q) → C.BFAt (L.comps a.unit) m c' i q bo b o →
+      ∃ blk, m.blocks b = some blk ∧ C.BFTouch ⟨L, a⟩ x c' i blk bo o) :
+    HeadOKAt L a X G ρ m fl (.op (.conv .lvalue (.mk (.bitField x c' i) bty c₀ l₀) cf fe rp) ty [.op (.bitField x c' i) bty [k]])
+      n (.instr (.bfload (⟨n₁⟩ : Temp (.int w s)) p bo sz)) [] (some ⟨.int w s, .temp ⟨n₁⟩⟩) (n₁ + 1) :=
+  own_headOK hP henv hE hg ht (.bfload hl hb) id (by simp)
+    (hbfv := by intros; rename_i hk hs; cases hk; cases hs; exact fun q b o hq hat => .inr (hvt q b o hq hat))
+    (hbfs := by intros; intro h; cases h)
+
+/-- A head part of `StepParts` at `bf := true`: the `&&`/`||`/`?:` heads
+(`cond_headsAt`) with the invariant and the typing at `bf := true`. -/
+example {vo am : Bool} (hP : StepParts) {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Frontend.Typed.Ctx}
+    {ρ : Cfg.Temps} {m : C.Mem} {k n s rest r n'} (henv : NodeEnv X G L a k m) (hE : X.P.enums = Y.P.enums)
+    (hg : GRAt L a true k) (ht : TRAt Y ⟨true, vo, false, am⟩ k true) (h : CondHeadAt X G ρ m true k n (s :: rest) r n') :
+    (∀ ρ' m' s', CodeStep G ρ m s ρ' m' s' → AdvAt X L a G true ρ' k m m' n (flatS s' ++ rest) r n') ∧
+      (CodeStuck G ρ m s → Wrongs L a k m) :=
+  hP.cond true henv hE hg ht h
 
 /-- The head parts of `StepParts` are at either flag: the overflow
 builtins' own code at `true`. -/

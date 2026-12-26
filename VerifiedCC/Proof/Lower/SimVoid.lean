@@ -336,7 +336,8 @@ theorem lowR_void {X : ECtx} {Y : Typed.Ctx} {va vo am bf : Bool} :
     have hsV : Slice.QualType.sliceV? Y.P.enums _ = none := sliceAt_voidTy (vo := true) hv
     cases va <;> cases vo <;> cases bf <;> (revert ht; simp only [Typed.expr, Typed.node', Typed.bfLvalue, Typed.qIsVoidPtr, Typed.qIsVPtr, vmSlice_void hv, hv, VerifiedCC.C.fromVoidPtr, Typed.qIsInt, Typed.qIsIntTy, Typed.isIntTy, Typed.constOk, Typed.qIsPtr, Typed.qIsFnPtr, Typed.isFnPtrE, Typed.isScalar, Typed.isPtr, Typed.isInt, Typed.tyOf, Typed.qIsBool, Bool.and_eq_true, beq_iff_eq, Bool.or_eq_true, and_imp, hs, hsV, identityPtrCast_none hsV]; intros; simp_all [eq_comm (a := (none : Option Slice.Ty)), typed_lvalue_bf, isBfDesig])
 
-/-- The operands of a typed `void` `?:` are typed `void` expressions. -/
+/-- The second and third operands of a typed `void` `?:` are typed
+`void` expressions (C17 6.5.15p3, p5; the first is a scalar). -/
 theorem condVoid_kids {am bf : Bool} {vo : Bool} {fl : Bool} {Y : Typed.Ctx} {c a b ty cc l} (h : SrcTAt Y ⟨fl, vo, false, am⟩ (.mk (.cond c a b) ty cc l) bf)
     (hv : ty.ty = .void) :
     Typed.expr Y a fl false vo am bf = true ∧ a.ty.ty = .void ∧ Typed.expr Y b fl false vo am bf = true ∧ b.ty.ty = .void := by

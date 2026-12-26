@@ -448,7 +448,7 @@ theorem OwnAt.toMR {fl : Bool} {k n c r n'} (h : OwnAt X G ρ m fl k n c r n') :
   | bfcompound hl hb hr h₂ hk har => simpa using MRAt.bfcompound hl hb hr (.inl rfl) h₂ hk har
   | bfincDec hl hb h₂ hk => simpa using MRAt.bfincDec hl hb h₂ hk
 
-/-! ### Every `OwnAt` head but a combined redex, `__builtin_trap()`, a volatile access and an atomic operation -/
+/-! ### Every `OwnAt` head but a combined redex, `__builtin_trap()`, a volatile access, an atomic operation and a bit-field store -/
 
 /-- The combined redexes (`compoundAssign`, `incDec` and their pointer
 forms, floating ones included): their load enters the mid-stage
