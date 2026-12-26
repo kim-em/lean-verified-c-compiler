@@ -67,7 +67,7 @@ theorem rb_temp {t : Sty} {x n' : Nat} (h : x < n') : RB n' (some ⟨t, .temp �
 theorem srcT_expr {Y : Typed.Ctx} {nd ty c l} (h : SrcTAt Y ⟨false, vo, false, false⟩ (.mk nd ty c l)) (hl : Typed.lvalue Y (.mk nd ty c l) false false vo = false)
     (hc : Typed.callee Y (.mk nd ty c l) = false) (ha : ¬ AggSrcT Y ⟨false, vo, false, false⟩ (.mk nd ty c l)) :
     Typed.node' Y ty nd false false vo = true := by
-  rcases h with h | h | h | h
+  rcases h with h | h | h | h | ⟨⟨⟩, -⟩
   · simpa [Typed.expr] using h
   · rw [hl] at h; cases h
   · rw [hc] at h; cases h
@@ -87,7 +87,7 @@ theorem tr_nodeFl {am : Bool} {fl : Bool} {Y : Typed.Ctx} {nd ty ks} (h : TRAt Y
     (ha : ∀ c l, ¬ AggSrcT Y ⟨fl, vo, false, am⟩ (.mk nd ty c l) := by intro _ _; simp [AggSrcT]) :
     (fl = true ∧ Typed.fltNode ty nd = true ∧ Typed.nodeF Y ty nd false vo am = true) ∨ Typed.node' Y ty nd fl false vo am = true := by
   obtain ⟨⟨c, l, hst⟩, -⟩ := tr_op h
-  rcases hst with h | h | h | h
+  rcases hst with h | h | h | h | ⟨⟨⟩, -⟩
   · cases fl
     · exact .inr (by simpa [Typed.expr] using h)
     · by_cases hf : Typed.fltNode ty nd = true
