@@ -70,7 +70,7 @@ theorem reach_vcg_assignAt (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {lhs r
       I (.stmt .null k A stk (VerifiedCC.Logic.setMem M b off bs), log) →
       Reach (openLTS L E) I W Q (.stmt .null k A stk (VerifiedCC.Logic.setMem M b off bs), log)) :
     Reach (openLTS L E) I W Q (.stmt (.expr (.mk (.assign lhs rhs) ty cat loc)) k A stk M, log) :=
-  reach_assignLStmt hIK ha hKb hI (h (hF.setMemAt hst hs off) (by simpa using hK))
+  reach_assignLStmt hIK ha hKb hI (h (hF.setMemAt hst hs off (ha.ambJoin hF.base.ok)) (by simpa using hK))
 
 /-- **A structure assignment `lhs = src;` into a block no slot of the
 frame but an object slot's** (`reach_vcg_assignAt`). -/
@@ -86,7 +86,7 @@ theorem reach_vcg_assignAggAt (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {lh
       Reach (openLTS L E) I W Q (.stmt .null k A stk (VerifiedCC.Logic.setMem M b off bs), log)) :
     Reach (openLTS L E) I W Q
       (.stmt (.expr (.mk (.assign lhs (.mk (.conv .lvalue src cst fe rp) ty rc rl)) ty' cat loc)) k A stk M, log) :=
-  reach_assignAggStmt hIK ha hKb hI (h (hF.setMemAt hst hs off) (by simpa using hK))
+  reach_assignAggStmt hIK ha hKb hI (h (hF.setMemAt hst hs off (hF.base.ok.ambJoin_read ha.read ha.bytes)) (by simpa using hK))
 
 /-- No slot's block is a block of the environment's heap. -/
 theorem FrB.heap_notSlot (hF : FrB heap L m₀ A S M) {b : BlockId} (hh : HeapBlock M b) :
@@ -184,7 +184,7 @@ theorem reach_vcg_assignSlotL (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {x 
     Reach (openLTS L E) I W Q (.stmt (.expr (.mk (.assign lhs rhs) ty cat loc)) k A stk M, log) := by
   have hx : s.x = x := (lookL_mem hl).2
   have hl' : look S s.x = some s := hx ▸ hl
-  exact reach_assignLStmt hIK ha (hF.notK hK hl) hI (h (hx ▸ hF.setMem hl' off bs hv))
+  exact reach_assignLStmt hIK ha (hF.notK hK hl) hI (h (hx ▸ hF.setMem hl' off bs hv (ha.ambJoin hF.base.ok)))
 
 end
 

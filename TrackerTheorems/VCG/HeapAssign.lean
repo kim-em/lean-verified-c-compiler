@@ -712,6 +712,44 @@ theorem reach_vcg_assignHInt (hIK : IKeep I K) (hF : Fr L m₀ A S M) {x : Strin
   obtain ⟨m₀', hF', hm, hn⟩ := hF.heapInv hI₁
   exact h m₀' M₁ hF' hm hn hI₁ (hw ▸ hF'.store hl hlay v) hI'
 
+/-- The view holds only ambiguities the memory holds: it commits
+choices and writes block pointers (`hview`). -/
+theorem hview_ambAt {m : Mem} {E : List HCell} {b₁ b₂ : BlockId} {j : Nat} (h : (hview m E).AmbAt b₁ b₂ j) :
+    m.AmbAt b₁ b₂ j := by
+  have hc : ∀ (E : List HCell) {m : Mem}, (commitAll m E).AmbAt b₁ b₂ j → m.AmbAt b₁ b₂ j := by
+    intro E
+    induction E with
+    | nil => exact fun h => h
+    | cons c E ih =>
+      intro m h
+      have h' := ih h
+      unfold Mem.commit at h'
+      split at h'
+      · split at h'
+        · exact h'
+        · exact h'
+      · exact h'
+  have hw : ∀ (E : List HCell) {m : Mem}, (writeAll m E).AmbAt b₁ b₂ j → m.AmbAt b₁ b₂ j := by
+    intro E
+    induction E with
+    | nil => exact fun h => h
+    | cons c E ih =>
+      intro m h
+      exact (AmbAt.setMem (ih h)).resolve_right fun hb => by
+        obtain ⟨_, he⟩ := BytesAmb.ptrFrags hb; cases he
+  exact hc E (hw E h)
+
+/-- A pointer the slot gets from a heap assignment (`LeafRel`: the view's
+value, or a cell's pointer) names only ambiguities a real memory of the
+run holds. -/
+theorem leafRel_held {L : Linked} {A : Act} {M M₁ : Mem} {E : List HCell} (hE : HCells M E) {rhs : Ast.Expr}
+    {pv q : Ptr} (hv : VerifiedCC.Logic.ptrVal ⟨L, A⟩ (hview M E) rhs = some pv) (hI : HInv M E M₁)
+    (hq : LeafRel E q pv) : PtrHeld M₁ q := by
+  obtain ⟨f, rfl⟩ := hI.eq
+  rcases hq with rfl | ⟨c, hc, rfl, -⟩
+  · exact fun b₁ b₂ j s he => hview_ambAt (m := M) (ptrVal_held _ hv b₁ b₂ j s he)
+  · exact fun b₁ b₂ j s he => ptrCellAt_held (m := M) (hE c hc).1 b₁ b₂ j s he
+
 /-- **`p = e;`** for a pointer slot `p` and `e` of the fragment reading
 through the heap pointer cells `E` (`tcnode_this = tcnode_parent->next;`):
 the slot holds a pointer `q` related to the view's value of `e` (the
@@ -739,7 +777,8 @@ theorem reach_vcg_assignHPtr (hIK : IKeep I K) (hF : Fr L m₀ A S M) {x : Strin
   obtain ⟨q, rfl, hq⟩ := hwr.ptr
   rw [encode_ptr] at he; cases he
   obtain ⟨m₀', hF', hm, hn⟩ := hF.heapInv hI₁
-  exact h m₀' M₁ q hF' hm hn hI₁ hq (hF'.storePtr hl hlay q) hI'
+  exact h m₀' M₁ q hF' hm hn hI₁ hq
+    (hF'.storePtr hl hlay q (hF'.base.ok.ambJoin_ptr (leafRel_held hE hv hI₁ hq))) hI'
 
 /-- **`return e;`** with `e` of the fragment reading through the heap
 pointer cells `E` (bestcell's `return (int)workperm[v1];`), for an
