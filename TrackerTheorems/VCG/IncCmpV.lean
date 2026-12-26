@@ -222,8 +222,9 @@ end
 section
 variable {L : Linked} {a : Act} {M : Mem}
 
-/-- The comparison node is inert when its operands, once both done, are
-integers whose footprints do not conflict. -/
+/-- The comparison node is inert when its comparison is of integers
+(`cmpIsInt kc`) and its operands, once both done, are integers whose
+footprints do not conflict. -/
 theorem inert_cmpV {o : CmpOp} {kc : CmpKind} {A B : Ast.Expr} {fe : Bool} {ty : QualType} {k₀ k₁ : RExpr}
     (hk : cmpIsInt kc) (hv : ∀ f₁ f₂, k₀.done = some f₁ → k₁.done = some f₂ →
       ∃ x y, k₀ = .val (.int x) f₁ ∧ k₁ = .val (.int y) f₂ ∧ NoConflict [f₁, f₂]) :

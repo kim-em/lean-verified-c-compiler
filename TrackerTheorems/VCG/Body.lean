@@ -25,7 +25,8 @@ and defines
   these refer to the definitions of the statements in them, so a goal
   that runs through the body shows the statement it is at by its name;
 * `N.ty<k>`, an abbreviation of each position-free type (`QualType`)
-  the walk reaches (not the types inside one it abbreviates);
+  the walk reaches (not the types inside one it abbreviates), with the
+  same collision suffix (`N.ty0_2` when `N.ty0` exists);
 * `N.eq : ∃ p, t = N.body p`, checked by the kernel (`rfl`).
 
 The positions are in the program's terms (and a few facts of the

@@ -354,7 +354,7 @@ example (x : Int) (h0 : 1073741824 ≤ x) (h1 : x < 2147483648) :
 given; and one with the declaration's equation reversed, at an
 activation `SameFn` relates to the block's through a binding: `layOf`
 gives the layout `int` (in the first, the `DeclsOK` goal is left and
-closed by `hD`; the second discharges it). -/
+closed by `hD`; the second must discharge it). -/
 example {L : Linked} {E : EnvSpec} {log : List Event} {Q : State → Prop} {k : Cont} {stk : List Frame}
     (A : Act) (m₀ M : Mem) (lv : LocalVar) (_hT : L.target = .x86_64_linux) (hF : Fr L m₀ A [] M)
     (_hL : A.localVar "x" = some lv) (_ht : lv.type = rgI) (_ha : lv.align = 4)
@@ -368,12 +368,12 @@ example {L : Linked} {E : EnvSpec} {log : List Event} {Q : State → Prop} {k : 
 example {L : Linked} {E : EnvSpec} {log : List Event} {Q : State → Prop} {k : Cont} {stk : List Frame}
     (A₀ A : Act) (m₀ M : Mem) (_hT : L.target = .x86_64_linux) (hF : Fr L m₀ A [] M)
     (_h : SameFn A₀ (bindFrom A ["y"] 1)) (_hL : some rgLx = A₀.localVar "x")
-    (_hv : declVol ⟨L, A₀⟩ (.local "x") = false) (hD : True → DeclsOK L A ["x"] [.int 4 true 4])
+    (_hv : declVol ⟨L, A₀⟩ (.local "x") = false)
     (h : ∀ M', Exec L E log Q (.stmt .null (.seq [] (.endBlock (List.range' M.next 1) k))
       (bindFrom A ["x"] M.next) stk M')) :
     Exec L E log Q (.stmt (.block #["x"] #[]) k A stk M) := by
   c_step
-  all_goals first | exact h _ | exact hD trivial
+  exact h _
 
 example (A : Act) (xs : List String) (b : BlockId) (x : String) (lv : LocalVar) (_hL : some lv = A.localVar x) :
     (bindFrom A xs b).localVar x = some lv := by c_side
@@ -585,11 +585,11 @@ example (K L : Linked) (hk : L.target = .x86_64_linux) (h : K.target = L.target)
 /-! Round 17 -/
 
 /-- A closed target through a link equation, against an open one. -/
-example (K L : Linked) (T : Target) (h : K.target = L.target) (hk : K.target = T)
+example (K L : Linked) (T : Target) (h : K.target = L.target) (_hk : K.target = T)
     (hl : L.target = .x86_64_linux) : K.target.intWidth .uint = 32 := by c_side
-example (K L : Linked) (T : Target) (h : K.target = L.target) (hk : K.target = T)
+example (K L : Linked) (T : Target) (h : K.target = L.target) (_hk : K.target = T)
     (hl : L.target = .x86_64_linux) : convInt K.target .uchar 300 = 44 := by c_val
-example (K L : Linked) (T : Target) (h : K.target = L.target) (hk : K.target = T)
+example (K L : Linked) (T : Target) (h : K.target = L.target) (_hk : K.target = T)
     (hl : L.target = .x86_64_linux) (n : Nat) (hn : n < 32) : n < K.target.intWidth .uint := by c_arith
 
 /-- `c_mod_facts` on block numbers. -/
@@ -614,12 +614,25 @@ example (L : Linked) (T U : Target) (hT : L.target = T) (hU : L.target = U) :
 example (L : Linked) (T U : Target) (hT : L.target = T) (hU : U = L.target) :
     convInt L.target .uchar 300 = convInt U .uchar 300 := by c_val
 
-/-- `layOf` with the outer `QualType.mk` visible and its `CType` or kind
-open, the type given by a hypothesis. -/
+/-- `layOf` with the outer `QualType.mk` visible and its `CType` open, the
+type given by a hypothesis; then with `.int` visible and its kind open. -/
 example {L : Linked} {E : EnvSpec} {log : List Event} {Q : State → Prop} {k : Cont} {stk : List Frame}
     (A : Act) (m₀ M : Mem) (ct : CType) (_hT : L.target = .x86_64_linux) (hF : Fr L m₀ A [] M)
     (_hL : A.localVar "x" = some { name := "x", type := .mk ct {} none, align := 4, loc := default })
     (_ht : (({ name := "x", type := .mk ct {} none, align := 4, loc := default } : LocalVar)).type = rgI)
+    (hD : True → DeclsOK L A ["x"] [.int 4 true 4])
+    (h : ∀ M', Exec L E log Q (.stmt .null (.seq [] (.endBlock (List.range' M.next 1) k))
+      (bindFrom A ["x"] M.next) stk M')) :
+    Exec L E log Q (.stmt (.block #["x"] #[]) k A stk M) := by
+  c_step
+  all_goals first | exact h _ | exact hD trivial | skip
+
+/-! Round 19 -/
+
+example {L : Linked} {E : EnvSpec} {log : List Event} {Q : State → Prop} {k : Cont} {stk : List Frame}
+    (A : Act) (m₀ M : Mem) (ik : IntKind) (_hT : L.target = .x86_64_linux) (hF : Fr L m₀ A [] M)
+    (_hL : A.localVar "x" = some { name := "x", type := .mk (.int ik) {} none, align := 4, loc := default })
+    (_ht : (({ name := "x", type := .mk (.int ik) {} none, align := 4, loc := default } : LocalVar)).type = rgI)
     (hD : True → DeclsOK L A ["x"] [.int 4 true 4])
     (h : ∀ M', Exec L E log Q (.stmt .null (.seq [] (.endBlock (List.range' M.next 1) k))
       (bindFrom A ["x"] M.next) stk M')) :

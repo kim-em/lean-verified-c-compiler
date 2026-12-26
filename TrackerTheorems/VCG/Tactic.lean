@@ -157,6 +157,13 @@ the activations compared after removing `bindFrom` on both sides. A
   `&&&` (of type `Nat` after reducible unfolding, so `BlockId`) bounded by
   their left operand (`&&&` by both), `Int.tdiv`/`Int.tmod` by the Euclidean ones (`tdiv_cases`,
   `tmod_cases`), `BitVec.toNat` bounds, and the `@[c_bound]` lemmas.
+* Not covered anywhere in this list: a fact whose other side mentions
+  the projection it rewrites (a target `T` that mentions a
+  `Linked.target`, as in `L.target = if c then .x86_64_linux else
+  L.target`; a `SameFn` activation, or a fact's activation, that mentions
+  the goal activation's `unit`, `fn`, `localVar` or `declVol`, as in
+  `SameFn (Act.start (A.unit / 1) d fb) A`). On it the tactics may fail
+  or exhaust their recursion depth.
 * `c_side`, for `vcg_iteInc`'s agreement premise
   `∀ e₀, Sub e₀ R → ValsAgree X (storeMem M s.b n v) M e₀` and avoidance
   premise `LoadsAvoid X M s.b R`, only when `R` is a bare read of a local
@@ -209,7 +216,9 @@ the activations compared after removing `bindFrom` on both sides. A
   by `whnf` to `some lv`, or a hypothesis `A'.localVar x = some lv` (or
   reversed) with `A'` equal to `A` up to bindings; failing both, through
   hypotheses `SameFn A B` (either direction, up to bindings, several
-  steps, the first declaration found taken). The layout is that of the
+  steps: within an activation the first declaration found is taken, and
+  if no layout follows from it the search goes on to the next related
+  activation). The layout is that of the
   first of these types that determines one: `lv.type` itself, then the
   `T` of each hypothesis `lv.type = T` (or reversed); a type determines
   one when it reduces by `whnf` to `QualType.mk ct ..` with `ct`
