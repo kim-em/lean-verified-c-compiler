@@ -605,7 +605,12 @@ theorem pairOK_intToPtr {K : KG} {M : Mem} {x : BitVec 64} {p : Ptr} (hi : IntTo
   cases hi with
   | none => cases hp
   | one => cases hp
-  | two => cases hp; simp [KG.issue, ambPair, Mem.bumpAmb]
+  | two hne hc₁ hc₂ he₁ he₂ =>
+    cases hp
+    obtain ⟨hb₁, -, -, -, ha₁, -⟩ := hc₁
+    obtain ⟨hb₂, -, -, -, ha₂, -⟩ := hc₂
+    refine ⟨by simp [Mem.bumpAmb], by simp [KG.issue, ambPair], hne, _, _, _, hb₁, hb₂, ha₁, ?_⟩
+    rw [ha₂, ← he₂, he₁]
 
 theorem decode_ex {c : Chunk} {bsv : List AByte} {M' : Mem} {v : Val}
     (h : ∃ V' v', Decode V c bsv V' v' ∧ MRel K M' V' ∧ VRel K M' v v' ∧ MemKeep M M') :

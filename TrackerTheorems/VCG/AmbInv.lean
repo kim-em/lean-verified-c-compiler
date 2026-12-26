@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import TrackerTheorems.VCG.AmbExpr
 import TrackerTheorems.VCG.OwnKeep
 import TrackerTheorems.VCG.AmbExprInv
+import TrackerTheorems.VCG.AmbMemOK
 
 /-!
 # The state facts of the fragment, kept by its steps
@@ -134,5 +135,28 @@ theorem expr_inv {L : Linked} {E : EnvSpec} {log : List Event} {e : RExpr} {c : 
   all_goals (try (exact ⟨hsc.keep (hown _ rfl rfl) (fun _ h => h), hty, hact⟩; done))
   all_goals (try (exact ⟨hsc, hty, hact⟩; done))
   all_goals (try (split <;> exact ⟨hsc, by simpa [ContTy] using hty, hact⟩; done))
+
+open VerifiedCC.Proof.Progress VerifiedCC.Proof.CStep in
+set_option maxHeartbeats 1000000 in
+/-- **An expression step of the fragment keeps the memory invariant.** -/
+theorem expr_memAt {L : Linked} {E : EnvSpec} {log : List Event} {e : RExpr} {c : ExprCont} {k : Cont} {a : Act}
+    {stk : List Frame} {m : Mem} (hf : rfragOK e = true ∧ ECOK c = true ∧ ContOK k = true)
+    (hi : MemAt L (.expr e c k a stk m))
+    {l : Option Event} {s' : State} (hs : Step L E log (.expr e c k a stk m) l s') : MemAt L s' := by
+  simp only [MemAt] at hi
+  cases hs
+  all_goals (try (exfalso; simp_all [ECOK]; done))
+  all_goals (try (frag_vac hf.1; done))
+  all_goals (try (exact trivial))
+  all_goals (try (simpa [MemAt, Cont.scopes] using hi; done))
+  all_goals (try (split <;> simpa [MemAt, Cont.scopes] using hi; done))
+  case exprStep hred => exact (hi.pres (red_pres hred)).1
+  case initV => exact (hi.pres (initialise_pres (by assumption))).1
+  case initNullptr => exact (hi.pres (initialise_pres (by assumption))).1
+  case initAggV => exact (hi.pres (initAgg_pres (by assumption))).1
+  case initVol =>
+    exact (hi.pres ((initialise_pres (by assumption)).trans
+      ((reveal_pres (by assumption)).trans (volAbi_pres (by assumption))))).1
+
 
 end VerifiedCC.Logic.VCG
