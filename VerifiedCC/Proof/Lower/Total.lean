@@ -20,9 +20,9 @@ import VerifiedCC.Proof.Lower.SliceRefs
 the lowering's flag `fl`: `lowerAt fl` succeeds, with a well-formed
 `Lc` unit (`Lc.Ok`), on every unit in the slice at `fl`
 (`Slice.InSliceAt fl`), within the bounds of `Bounds`, with the symbol
-names of `Names` and the facts of `TypedAt fl` and `Scoped`. At `true`
-these are `InSlice`, `Typed` and `lower` (`lowerAt_true`), with the
-floats slice; at `false` they leave it out.
+names of `Names` and the facts of `TypedAt fl` and `Scoped`. At
+`fl := true` and `vo := true` these are `InSlice`, `Typed` and `lower`
+(`lowerAt_true`), with the floats slice; at `fl := false` they leave it out.
 
 Owner: lane A.
 -/
@@ -783,11 +783,14 @@ theorem unit_ok {p : Program} {fl vo am : Bool} (h : Typed.checkAt fl p false vo
   have : (fs.map (·.name.name)).Nodup := hnames ▸ hnd
   exact nodup_of_map' (fun r : SymRef => r.name) (by rw [List.map_map]; exact this)
 
-/-- **Totality at the flags** `fl`, `vo` and `am` (`lowerKAt`, retaining
-nothing): on every unit in the first slice (with `fl`, the floats slice),
-within `Bounds` and `Names`, with the typing facts of `Typed` at the
-flags (at `am`, its atomic value forms and initialisations, A5-4b-ii-b)
-and `Scoped`, the lowering succeeds with a well-formed `Lc` unit. -/
+/-- **Totality at the flags** `fl`, `vo` and `am` (`lowerKAt`, with an
+empty explicit keep list): on every unit in the first slice (with `fl`,
+the floats slice), within `Bounds` and `Names`, with the typing facts of
+`Typed` at the flags and `Scoped`, the lowering succeeds with a
+well-formed `Lc` unit. `am` changes only the typing premise: the slice
+premise `Slice.InSliceAt fl p` still excludes atomic types and
+operations, so this does not yet cover atomic units end to end; the
+function and statement lemmas it rests on (`func_ok`) hold at any `am`. -/
 theorem totalAt {p : Program} {fl vo am : Bool} (h1 : Slice.InSliceAt fl p) (h2 : Frontend.Bounds p)
     (hn : Frontend.Names p) (h3 : Typed.checkAt fl p false vo am = true) (h4 : Proof.Progress.Scoped p) :
     ∃ q, lowerKAt ⟨fl, vo, false, am⟩ [] p = .ok q ∧ Lc.Ok q := by
@@ -813,7 +816,8 @@ theorem totalAt {p : Program} {fl vo am : Bool} (h1 : Slice.InSliceAt fl p) (h2 
     · exact SliceRefs.slice_noConstCommon h1 hg hd
   simp [Lower.constCommonCheck, hnc]
 
-/-- **`Lower.total`**, at either flag (`lowerAt`; at `true`, `lower`):
+/-- **`Lower.total`**, at either flag (`lowerAt`; at `fl := true` and
+`vo := true`, `lower`):
 `totalAt` without atomics, as the compiler lowers (`lowerAt`). -/
 theorem total {p : Program} {fl vo : Bool} (h1 : Slice.InSliceAt fl p) (h2 : Frontend.Bounds p)
     (hn : Frontend.Names p) (h3 : Typed.checkAt fl p false vo = true) (h4 : Proof.Progress.Scoped p) :

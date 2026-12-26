@@ -72,6 +72,12 @@ example : C.accessOf Target.x86_64_linux #[] aInt8Q = some (.int 4 true, 8) := b
 example : ∃ c, C.accessOf Target.x86_64_linux #[] aInt8Q = some (c, 8) ∧ ChunkR c (.int .b32 true) :=
   accessOf_initTyA (fl := false) (by decide) (by decide) (by decide)
 
+/-- The lowering's `init` of it is at 8 too (`Lower.initStep` reads
+`alignOfQ` of the atomic type), not at the base's 4. -/
+example (st : LState) : alignOfQ Target.x86_64_linux #[] aInt8Q st = .ok (8, st) := rfl
+
+example (st : LState) : alignOfQ Target.x86_64_linux #[] ⟨aInt8Q.ty.nonAtomic, {}, none⟩ st = .ok (4, st) := rfl
+
 /-- `_Atomic double` and `_Atomic float`: at the floats flag, their
 formats' chunks; without it, no view of them is admitted. -/
 def aDblQ : QualType := .mk (.atomic (.float .double) 8 8) {} none

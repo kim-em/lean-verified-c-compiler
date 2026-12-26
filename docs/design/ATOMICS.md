@@ -245,7 +245,7 @@ and fences' cases of `lowR_void`, the signal fence's of `lowR_good` and
 | `CatchUp.lean` | `LowRAt.catchUp` | none left: every atomic node the slice lowers has code (`atomic_signal_fence` its `asfence`, below; compare-exchange is not lowered), and a catch-up covers only operands whose remaining lowered code is empty |
 | `ExprDecomp.lean` | `LowRAt.decomp` | the decomposition of the atomic nodes |
 | `EmitFacts.lean` | `lowR_good` | the emitted instructions' facts |
-| `LinChecks.lean` | `lowR_ok` | the lowered-code checks (`scaleOkB` accepts the atomic operations since A4, but for a bitwise `armw`, which an atomic `x &= 3` lowers to): they hold at `atom := true` for every lowered node under A6's intake refusal of the bitwise read-modify-writes, a premise of the proof; A7 lifts both |
+| `LinChecks.lean` | `lowR_ok` | the lowered-code checks (`scaleOkI` accepts the atomic operations since A4, but for a bitwise `armw`, which an atomic `x &= 3` lowers to): they hold at `atom := true` for every lowered node under the proof premise NoBitRmw (A5-4b-ii-c), matching A6's intake refusal of the bitwise read-modify-writes; A7's selection (`aloop`) does not lift the premise, which is narrowed only when `ShapeExtraI` is retired or by ledger 233 |
 | `RvalueAt.lean` | `rvalue_ok` (its `node_ok` cases) | the atomic value nodes' lowering succeeds |
 
 A5-4 lands as five PRs: A5-4a, A5-4b-i, A5-4b-ii-a, A5-4b-ii-b and A5-4b-ii-c. A5-4a threads the flags `F` (with `am`) through the
@@ -276,19 +276,27 @@ which now hold at any `am`. The abstract interfaces (`ExprFactsAt fl am`, `CallS
 `exprMatch_call_of`) and the postlude's decomposition (`sePost_decomp`)
 hold at any `am` too. The intake still refuses atomics, so the top-level
 `am` stays `false` and the tracked top-level statements are unchanged.
-A5-4b-ii-b takes totality at `am` (`Total.totalAt`, on `lowerKAt` at
+A5-4b-ii-b takes totality at `am` (`Lower.totalAt`, on `lowerKAt` at
 the flags; `total` is its instance at `am := false`): the lowering
 succeeds on the typed atomic nodes (`rvalue_ok`, already at any `am`)
-and on an explicit initialisation of an `_Atomic` subobject
-(`Stmt.lean`'s `succ_initStoreT`, `succ_initStep`: the store at the
-non-atomic view, `Typed.atomView`, at the atomic type's alignment, which
-`Typed.fits`'s size gives; a volatile atomic destination has no view,
-`Typed.atomVolInit`, so `Lower.initStep`'s refusal is not reached), and
-the statement and function lemmas above them. A5-4b-ii-c takes the
+and on the explicit `.store` initialisation of an automatic `_Atomic`
+object or subobject (`Stmt.lean`'s `succ_initStoreT`, `succ_initStep`:
+the store at the non-atomic view, `Typed.atomView`, at the alignment the
+atomic type records; `Typed.fits` gives its size, which passes the
+`atomicScalarOk` guard that size and alignment share, so the alignment
+exists. For a volatile atomic destination, `Typed.atomVolInit`,
+`atomView` returns the atomic type itself, which neither view recogniser
+accepts, so `Lower.initStep`'s refusal is not reached), and the
+statement and function lemmas above them (`func_ok`). `totalAt` keeps
+the slice premise, which still excludes atomic definitions, and a static
+atomic initialiser takes the global path. A5-4b-ii-c takes the
 lowered-code checks (`lowR_ok`) at `am`, under an internal premise,
-NoBitRmw: no atomic `&=`, `|=`, `^=` and no `fetch_and`/`or`/`xor`, so
-no bitwise `armw` reaches lowering. It is exactly what `scaleOkI`, the
-per-instruction check `IOkAt` carries, refuses. It is stricter than
+NoBitRmw: no typed node is a normalized bitwise atomic read-modify-write
+(whatever its spelling: `&=`, `|=`, `^=` on an `_Atomic` object, the
+`atomic_fetch_and`/`or`/`xor` calls, GNU `__atomic_and_fetch` and the
+like), so lowering emits no bitwise `armw`. It discharges the bitwise
+`armw` refusal of `scaleOkI`, the per-instruction check `IOkAt` carries
+(its other refusals are discharged as before). It is stricter than
 `scaleOkB f` after A7, which also accepts a bitwise `armw` into a
 write-only destination (`wonlyB`): a per-expression lemma cannot see that
 whole-function property. Narrowing it is left to the retirement of

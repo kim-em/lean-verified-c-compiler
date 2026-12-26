@@ -726,9 +726,10 @@ theorem lowR_ok : ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → Typed.ex
       · rfl
     have := lowL_ok hl (by typed_op ht)
     cases pre <;> simp_all [constOf]
-  -- atom: generalised by A5-4. `scaleOkB` accepts the atomic operations since A4, but for a
-  -- bitwise `armw`, which an atomic `x &= 3` lowers to: the generalised check takes A6's
-  -- intake refusal of the bitwise read-modify-writes as a premise (A7's loop lifts it).
+  -- atom: generalised by A5-4b-ii-c. `scaleOkB` accepts the atomic operations since A4, but
+  -- for a bitwise `armw`, which an atomic `x &= 3` lowers to: the generalised check takes the
+  -- premise NoBitRmw (no normalized bitwise atomic read-modify-write, matching A6's intake
+  -- refusal; docs/design/ATOMICS.md section 5).
   | _, _, _, _, _, _, .aload .., ht | _, _, _, _, _, _, .astore .., ht | _, _, _, _, _, _, .axchg .., ht
   | _, _, _, _, _, _, .armwOld .., ht | _, _, _, _, _, _, .armwNew .., ht | _, _, _, _, _, _, .afence, ht
   | _, _, _, _, _, _, .asfence, ht => by

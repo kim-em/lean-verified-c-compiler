@@ -255,14 +255,18 @@ theorem initGroups_mem {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {cs 
 
 /-! ### An `_Atomic` subobject's initialisation (A5-4b-ii-b)
 
-`Typed.initStep` at `atom` views an `_Atomic` subobject at its
-non-atomic type (`Typed.atomView`, `atomBase`), unless it is a volatile
-atomic destination (`Typed.atomVolInit`), which then has no slice view;
-the lowering stores at the same non-atomic type, at the atomic type's
-alignment, which its size (`Typed.fits`) gives. -/
+The explicit `.store` initialisation of an automatic object or its
+subobject (a file-scope initialiser takes the static path). `Typed.initStep`
+at `atom` views an `_Atomic` subobject at its non-atomic type
+(`Typed.atomView`, `atomBase`), unless it is a volatile atomic
+destination (`Typed.atomVolInit`): `atomView` then returns the atomic
+type itself, which neither view recogniser accepts. The lowering stores
+at the same non-atomic type, at the alignment recorded in the atomic
+type: its size (`Typed.fits`) passes the `atomicScalarOk` guard that the
+size and alignment share, so that alignment exists. -/
 
-/-- A view with no `_Atomic` type is the non-atomic view, and an
-`_Atomic` type is viewed only at `true`. -/
+/-- A view whose outer type is not `_Atomic` is the non-atomic view,
+and obtaining one from an `_Atomic` outer type forces `x = true`. -/
 theorem atomView_base {x : Bool} {q : QualType} (h : (Typed.atomView x q).ty.isAtomic = false) :
     Typed.atomBase q = Typed.atomView x q ∧ (q.ty.isAtomic = true → x = true) := by
   cases x
@@ -276,9 +280,9 @@ theorem alignOf_of_objSize_atomic {T : Target} {cs : Array Composite} {es : Arra
   simp only [C.objSize, C.scalarSize] at h
   split at h <;> simp_all [C.alignOf, C.scalarAlign]
 
-/-- The lowering's alignment of a subobject viewed at a type with no
-`_Atomic` part (`hna`) that has an alignment (`ha`), and a size: for an
-`_Atomic` subobject, the atomic type's. -/
+/-- The lowering's alignment of a subobject viewed at a type whose outer
+constructor is not `_Atomic` (`hna`) that has an alignment (`ha`), and a
+size: for an `_Atomic` subobject, the one the atomic type records. -/
 theorem succ_alignOfQ_view {T : Target} {cs : Array Composite} {es : Array EnumInfo} {x : Bool} {q : QualType}
     (hna : (Typed.atomView x q).ty.isAtomic = false) (ha : (C.alignOf T es (Typed.atomView x q).ty).isSome = true)
     (hs : (C.objSize T cs es q.ty).isSome = true) : Succ (alignOfQ T es q) (fun _ => True) := by
