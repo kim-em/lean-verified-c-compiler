@@ -180,7 +180,7 @@ theorem exec_digit {Q : State → Prop} {t pT : QualType} {l : List SrcPos} {K :
   · rw [cellVal_setMem_ne hne.2.1.symm, cellVal_storeMem_ne hne.2.2.symm]; exact hpd'
   · have hrd : ReadAt (VerifiedCC.Logic.storeMem mb bL 4 ((j + 1 : Nat) : Int)) bB j 1 1 := by
       obtain ⟨blk, hb, ⟨-, ha, hk', hs, -, -, hv, -⟩, -⟩ := (hP₁.gc he).buf
-      exact ⟨blk, hb, ⟨by decide, ha, by simp [Block.isObject, hk'], by omega, Nat.one_dvd _, Nat.one_dvd _,
+      exact ⟨blk, hb, ⟨by decide, ha, by simp [Block.isObject, hk'], by omega, .inl (Nat.one_dvd _), Nat.one_dvd _,
         by decide, hv⟩⟩
     rw [cellValAt_setMem_self hrd]
     rw [wrapInt_signed (by unfold dg; simp; omega) (by unfold dg; simp; omega) (by decide)]

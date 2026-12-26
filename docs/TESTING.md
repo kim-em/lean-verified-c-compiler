@@ -1231,6 +1231,54 @@ by `tests/run.sh`) check:
 ranges. `DIFFTEST_SANITIZERS` (names, comma-separated) restricts the
 sanitizer builds.
 
+### Deliberate crashes and the core-dump helper
+
+Several checks run a program that is meant to die by a signal that dumps
+core (SIGSEGV, SIGABRT, SIGILL). On the development host,
+`kernel.core_pattern` pipes to systemd-coredump
+(`|/usr/lib/systemd/systemd-coredump ...`) and `kernel.core_pipe_limit`
+is 16. There the kernel starts the helper for each such death of a
+dumpable process (up to that many at once), and does not reap the dying
+process until the helper has read it. That cost about 1 to 5 s per death
+there, and passed a check's 120 s limit under load. `RLIMIT_CORE` 0
+(`ulimit -c 0`) does not prevent it: the kernel does not apply the limit
+to a pipe, and passes it to the helper, which as configured there stores
+no core then, but has still run. So each deliberate crash is set up in
+one of three ways, each skipping the helper while the process still
+dies by its signal. What is preserved is the signal: a Python caller's
+negative return code, and a shell's 128 + N. The wait status's
+core-dump bit, and a shell's "(core dumped)", can go.
+
+- A C program the suite writes and builds calls
+  `prctl(PR_SET_DUMPABLE, 0)` before it crashes. Where it has no C
+  library, it makes the same system call directly: 157 on x86-64 Linux.
+  The kernel dumps no core of a process that is not dumpable, and starts
+  no helper. An ordinary `execve` resets the attribute, so the program
+  has to set it itself. Not being dumpable also stops an ordinary
+  debugger from attaching.
+- A shell script, which cannot make that call, first sets its own core
+  limit to exactly 1 byte: `prlimit --pid $$ --core=1:1` (util-linux).
+  bash's `ulimit -c` counts blocks, of 1024 bytes in its default mode
+  and 512 in POSIX mode, so `ulimit -c 1` is not 1 byte. For a pipe
+  pattern, the kernel's `do_coredump` treats a limit of 1 as its guard
+  against a recursive dump (the helper itself runs with that limit) and
+  gives up before starting the helper. For a file pattern, 1 byte is
+  less than any core, so none is written. The limit is inherited, so it
+  also covers what the script runs.
+- The differential and ABI harnesses set their own core limit to that
+  1 byte, soft and hard, once, when `tests/difftest/harness.py` is
+  imported (`core_limit`). Every command a process that imports it
+  starts then inherits the limit, whether or not through `harness.run`.
+  The programs their self-tests build with deliberately wrong compilers
+  crash by design, as may any program under test. A process whose hard
+  limit is already 0 cannot raise it to 1. The import then leaves the
+  limit as it is, and those crashes start the helper again. A descendant
+  may lower its own limit, but cannot raise it above 1, so none of them
+  leaves a kernel core dump. (gdb's `generate-core-file` is a separate
+  operation.)
+
+The sites refer to this section.
+
 ## CI
 
 Hosted CI (`.github/workflows/ci.yml`) is started by pushes to `main` (a

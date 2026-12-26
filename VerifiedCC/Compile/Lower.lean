@@ -14,6 +14,7 @@ import VerifiedCC.Frontend.CallTypeFacts
 import VerifiedCCSpec.Frontend.Scoped
 import VerifiedCC.IR.Lc
 import VerifiedCC.Compile.LowerPos
+import VerifiedCC.Compile.LowerDbg
 import VerifiedCCSpec.C.Varargs
 import VerifiedCC.IR.Expr.Sem
 import VerifiedCCSpec.C.Step
@@ -733,6 +734,99 @@ def symRef (X : ECtx) (s : String) : LM SymRef :=
   | some l => pure ⟨s, l != .external⟩
   | none => fail s!"the symbol '{s}' is not declared"
 
+-- docs/design/BITFIELDS.md, BF-4a: the bit-field accesses.
+
+/-- The expression is a bit-field designator (`.bitField`), whose load,
+assignment, compound assignment and `++`/`--` the lowering takes by its
+own branches (`rvalueNode`); every other lvalue goes through `lvalue`,
+which has no rule for a bit-field (it has no address, C17 6.5.3.2p1). -/
+def isBfDesig : Ast.Expr → Bool
+  | .mk (.bitField ..) _ _ _ => true
+  | _ => false
+
+/-- The access to the bit-field member `i` of the structure or union
+`c` that the lowering makes, through a designator of type `bty` of a
+structure or union lvalue whose type is volatile or not (`xvol`): the
+layout of member `i` and the structure's size (`C.BFAt`'s `memberOf`
+and `compSize`), and the IR integer type of `bty`, which then holds
+every value of the field (a positive width at most the type's, signed
+as the type is: `Sty.IntFits`, `InstrStep.bfload`'s premise), and the
+field's bytes within the structure's (`IR.BFOk`). That `bty` is the
+member's declared type is not checked here: the frontend gives the
+designator that type, and `Typed.bfMemberOk` asks it. Not through a
+volatile designator or of a volatile object (`bty`'s and `xvol`'s
+qualifiers): the C rules (`Red.bfLoad`, `bfAssign`, `bfCompound`,
+`bfIncDec`) ask a non-volatile field. -/
+def bfAcc (T : Target) (es : Array EnumInfo) (cs : Array Ast.Composite) (c i : Nat) (bty : QualType)
+    (xvol : Bool) (floats : Bool := false) : Option (Ast.BitFieldLayout × Nat × Bits × Bool) :=
+  if bty.quals.volatile || xvol then none else
+  match C.memberOf cs c i, C.compSize cs c, styOf? es T bty.ty floats with
+  | some mb, some sz, some (.int w s) =>
+    match mb.bitField with
+    | some bf =>
+      if 0 < bf.width ∧ bf.width ≤ w.n ∧ bf.signed = s ∧ C.bfCoverOff bf + C.bfCoverLen bf ≤ sz then
+        some (bf, sz, w, s)
+      else none
+    | none => none
+  | _, _, _ => none
+
+/-- `x := p->f` (`Red.bfLoad`), at the field's declared type: a fresh
+temporary, its value. -/
+def bfLoadI (a : Expr .ptr) (bf : Ast.BitFieldLayout) (sz : Nat) (w : Bits) (s : Bool) : LM AExpr := do
+  let x ← fresh (.int w s)
+  emitI (.bfload x a bf sz)
+  pure ⟨.int w s, .temp x⟩
+
+/-- `p->f := v` (`Red.bfAssign`, `bfAssignIndet`), its value read back
+from the field after the store. C's value of a store to a bit-field is
+the field's value after it: `bfWrap` of the stored value, or `.undef`
+where the stored value is indeterminate (`Red.bfAssignIndet`). The
+read-back (`Mem.BFRead` of what `Mem.BFWrite` wrote) gives `bfWrap` of
+a defined value, and for an indeterminate one the defined value of the
+bits the store chose, which refines C's `.undef`; computing the wrap
+from `v` instead would be an operator on an indeterminate operand,
+which `Lc` leaves undefined. -/
+def bfStoreI {w : Bits} {s : Bool} (a : Expr .ptr) (v : Expr (.int w s)) (bf : Ast.BitFieldLayout) (sz : Nat) :
+    LM AExpr := do
+  emitI (.bfstore a v bf sz false)
+  bfLoadI a bf sz w s
+
+/-- A compound assignment to a bit-field (`Red.bfCompound`), after its
+operands: the field read (the one read the operation uses), converted
+to the computation type `tc`, the operation, converted back and stored,
+as `compoundAssign`; its value read back after the store (`bfStoreI`). An integer computation type only: a floating one
+(`Red.bfFCompound`) is outside the lowering (BF-7). -/
+def bfCompoundI (T : Target) (a : Expr .ptr) (bf : Ast.BitFieldLayout) (sz : Nat) (w : Bits) (s : Bool)
+    (op : ArithOp) (k : ArithKind) (tc : Sty) (vr : AExpr) : LM AExpr := do
+  match tc with
+  | .int _ _ =>
+    let x ← bfLoadI a bf sz w s
+    let y ← convFresh tc x
+    checkKind T k tc
+    let z ← setFresh (← arithExpr op y vr)
+    let z' ← convFresh (.int w s) z
+    bfStoreI a (← asTy (.int w s) z') bf sz
+  | _ => fail "a compound assignment to a bit-field in a floating type"
+
+/-- `++`/`--` of a bit-field (`Red.bfIncDec`): the field read (the
+read the operation uses), converted to the computation type `tc`,
+`± 1`, converted back and stored, as `incDec`, then read back after the
+store (`bfStoreI`); a prefix operator's value is the read-back, a
+postfix one's the value read first. -/
+def bfIncDecI (T : Target) (a : Expr .ptr) (bf : Ast.BitFieldLayout) (sz : Nat) (w : Bits) (s : Bool)
+    (pre inc : Bool) (k : ArithKind) (tc : Sty) : LM AExpr := do
+  match tc with
+  | .int wc sc =>
+    let x ← bfLoadI a bf sz w s
+    let y ← convFresh (.int wc sc) x
+    checkKind T k (.int wc sc)
+    let ⟨w', s', ey⟩ ← asInt y
+    let r ← setFresh ⟨.int w' s', .bin (if inc then .add else .sub) ey (constOf w' s' 1)⟩
+    let r' ← convFresh (.int w s) r
+    let n ← bfStoreI a (← asTy (.int w s) r') bf sz
+    pure (if pre then n else x)
+  | _ => fail "an increment of a bit-field in a floating type"
+
 mutual
 /-- Lower an expression as a value: emit its instructions, in the chosen
 order, and return its value as an atom (`none` for `void`). With
@@ -764,13 +858,23 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
     | .flt .f32, .binary32 b => pure (some ⟨.flt .f32, .fconst (f := .f32) b⟩)
     | .flt .f64, .binary64 b => pure (some ⟨.flt .f64, .fconst (f := .f64) b⟩)
     | _, _ => fail "a floating constant of another format than its type's"
-  | .conv .lvalue e cst _ _, fl => do
-    let a ← lvalue X e fl
-    let t ← styOf X.P.enums X.T ty fl
-    let al ← alignOfQ X.T X.P.enums e.ty
-    let x ← fresh t
-    loadI x a al (convKind X e cst) e.ty
-    pure (some ⟨t, .temp x⟩)
+  | .conv .lvalue e cst _ _, fl =>
+    match e with
+    -- The lvalue conversion of a bit-field (`Red.bfLoad`, BF-4a): the
+    -- structure's address, then `bfload`.
+    | .mk (.bitField x c i) bty _ _ =>
+      match bfAcc X.T X.P.enums X.P.composites c i bty x.ty.quals.volatile fl with
+      | some (bf, sz, w, s) => do
+        let a ← lvalue X x fl
+        some <$> bfLoadI a bf sz w s
+      | none => fail "a bit-field access outside the lowering's scope"
+    | e => do
+      let a ← lvalue X e fl
+      let t ← styOf X.P.enums X.T ty fl
+      let al ← alignOfQ X.T X.P.enums e.ty
+      let x ← fresh t
+      loadI x a al (convKind X e cst) e.ty
+      pure (some ⟨t, .temp x⟩)
   | .conv .arrayDecay e _ _ _, fl | .conv .functionDecay e _ _ _, fl => do
     pure (some ⟨.ptr, ← lvalue X e fl⟩)
   | .conv .toVoid e _ _ _, fl => do
@@ -967,64 +1071,98 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
           | none => fail "a structure or union assignment of unknown size"
         else fail "a structure or union assignment of a type the slice does not copy"
       | _ => fail "a structure or union assignment from a value that is not an lvalue"
-    | _ => do
-      let a ← lvalue X l fl
-      let t ← styOf X.P.enums X.T l.ty fl
-      let v ← asTy t (← needVal (← rvalue X r fl))
-      storeI X.T X.P.enums a v (← alignOfQ X.T X.P.enums l.ty) l.ty
-      pure (some ⟨t, v⟩)
-  | .compoundAssign op k l r ct _ _ _, false => do
-    let a ← lvalue X l
-    let vr ← needVal (← rvalue X r)
-    let tl ← styOf X.P.enums X.T l.ty
-    let tc ← styOf X.P.enums X.T ct
-    let al ← alignOfQ X.T X.P.enums l.ty
-    let x ← fresh tl
-    loadI x a al (readKind X.T X.P.enums l.ty) l.ty (rmw := true)
-    let y ← convFresh tc ⟨tl, .temp x⟩
-    checkKind X.T k tc
-    let z ← setFresh (← arithExpr op y vr)
-    let z' ← convFresh tl z
-    storeI X.T X.P.enums a z'.2 al l.ty
-    pure (some z')
-  | .compoundAssign op k l r ct _ _ _, true => do
-    let a ← lvalue X l true
-    let vr ← needVal (← rvalue X r true)
-    let tl ← styOf X.P.enums X.T l.ty true
-    let tc ← styOf X.P.enums X.T ct true
-    let al ← alignOfQ X.T X.P.enums l.ty
-    let x ← fresh tl
-    loadI x a al (readKind X.T X.P.enums l.ty) l.ty (rmw := true)
-    match tc with
-    -- Computed in a floating type (`Red.fcompound`): `l`'s value to the
-    -- computation type, `farith`, and back to `l`'s type, never `_Bool`
-    -- (the intake keeps it out; its conversion back would be `toBool`).
-    | .flt f =>
-      -- Not of a volatile lvalue: `C.VolRMW` has no floating form
-      -- (`Red.fcompound` takes a non-volatile lvalue only; #1004).
-      if l.ty.quals.volatile then fail "a volatile compound assignment in a floating type" else
-      match l.ty.ty with
-      | .int .bool => fail "a floating compound assignment to a _Bool"
-      | _ =>
-        let y ← fltConvFresh (.flt f) ⟨tl, .temp x⟩
-        let ey ← asTy (.flt f) y
-        let er ← asTy (.flt f) vr
-        checkFltKind X.T k f
-        match fbinOf op with
-        | some o =>
-          let z ← fresh (.flt f)
-          emitI (.farith z o ey er)
-          let z' ← fltConvFresh tl ⟨.flt f, .temp z⟩
-          storeI X.T X.P.enums a z'.2 al l.ty
-          pure (some z')
-        | none => fail "a floating compound assignment other than + - * /"
     | _ =>
+      match l with
+      -- A store to a bit-field (`Red.bfAssign`, `bfAssignIndet`, BF-4a):
+      -- the structure's address, the value (already of the field's
+      -- type), then `bfstore` and the value read back (`bfStoreI`).
+      | .mk (.bitField x c i) bty _ _ =>
+        match bfAcc X.T X.P.enums X.P.composites c i bty x.ty.quals.volatile fl with
+        | some (bf, sz, w, s) => do
+          let a ← lvalue X x fl
+          let v ← asTy (.int w s) (← needVal (← rvalue X r fl))
+          some <$> bfStoreI a v bf sz
+        | none => fail "a bit-field access outside the lowering's scope"
+      | l => do
+        let a ← lvalue X l fl
+        let t ← styOf X.P.enums X.T l.ty fl
+        let v ← asTy t (← needVal (← rvalue X r fl))
+        storeI X.T X.P.enums a v (← alignOfQ X.T X.P.enums l.ty) l.ty
+        pure (some ⟨t, v⟩)
+  | .compoundAssign op k l r ct _ _ _, false =>
+    match l with
+    -- A compound assignment to a bit-field (`Red.bfCompound`, BF-4a).
+    | .mk (.bitField x c i) bty _ _ =>
+      match bfAcc X.T X.P.enums X.P.composites c i bty x.ty.quals.volatile false with
+      | some (bf, sz, w, s) => do
+        let a ← lvalue X x false
+        let vr ← needVal (← rvalue X r false)
+        let tc ← styOf X.P.enums X.T ct false
+        some <$> bfCompoundI X.T a bf sz w s op k tc vr
+      | none => fail "a bit-field access outside the lowering's scope"
+    | l => do
+      let a ← lvalue X l
+      let vr ← needVal (← rvalue X r)
+      let tl ← styOf X.P.enums X.T l.ty
+      let tc ← styOf X.P.enums X.T ct
+      let al ← alignOfQ X.T X.P.enums l.ty
+      let x ← fresh tl
+      loadI x a al (readKind X.T X.P.enums l.ty) l.ty (rmw := true)
       let y ← convFresh tc ⟨tl, .temp x⟩
       checkKind X.T k tc
       let z ← setFresh (← arithExpr op y vr)
       let z' ← convFresh tl z
       storeI X.T X.P.enums a z'.2 al l.ty
       pure (some z')
+  | .compoundAssign op k l r ct _ _ _, true =>
+    match l with
+    -- A compound assignment to a bit-field (`Red.bfCompound`, BF-4a).
+    | .mk (.bitField x c i) bty _ _ =>
+      match bfAcc X.T X.P.enums X.P.composites c i bty x.ty.quals.volatile true with
+      | some (bf, sz, w, s) => do
+        let a ← lvalue X x true
+        let vr ← needVal (← rvalue X r true)
+        let tc ← styOf X.P.enums X.T ct true
+        some <$> bfCompoundI X.T a bf sz w s op k tc vr
+      | none => fail "a bit-field access outside the lowering's scope"
+    | l => do
+      let a ← lvalue X l true
+      let vr ← needVal (← rvalue X r true)
+      let tl ← styOf X.P.enums X.T l.ty true
+      let tc ← styOf X.P.enums X.T ct true
+      let al ← alignOfQ X.T X.P.enums l.ty
+      let x ← fresh tl
+      loadI x a al (readKind X.T X.P.enums l.ty) l.ty (rmw := true)
+      match tc with
+      -- Computed in a floating type (`Red.fcompound`): `l`'s value to the
+      -- computation type, `farith`, and back to `l`'s type, never `_Bool`
+      -- (the intake keeps it out; its conversion back would be `toBool`).
+      | .flt f =>
+        -- Not of a volatile lvalue: `C.VolRMW` has no floating form
+        -- (`Red.fcompound` takes a non-volatile lvalue only; #1004).
+        if l.ty.quals.volatile then fail "a volatile compound assignment in a floating type" else
+        match l.ty.ty with
+        | .int .bool => fail "a floating compound assignment to a _Bool"
+        | _ =>
+          let y ← fltConvFresh (.flt f) ⟨tl, .temp x⟩
+          let ey ← asTy (.flt f) y
+          let er ← asTy (.flt f) vr
+          checkFltKind X.T k f
+          match fbinOf op with
+          | some o =>
+            let z ← fresh (.flt f)
+            emitI (.farith z o ey er)
+            let z' ← fltConvFresh tl ⟨.flt f, .temp z⟩
+            storeI X.T X.P.enums a z'.2 al l.ty
+            pure (some z')
+          | none => fail "a floating compound assignment other than + - * /"
+      | _ =>
+        let y ← convFresh tc ⟨tl, .temp x⟩
+        checkKind X.T k tc
+        let z ← setFresh (← arithExpr op y vr)
+        let z' ← convFresh tl z
+        storeI X.T X.P.enums a z'.2 al l.ty
+        pure (some z')
   | .ptrCompoundAssign l i sz sub, fl => do
     let a ← lvalue X l fl
     let vi ← needVal (← rvalue X i fl)
@@ -1034,40 +1172,23 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
     let q' ← ptrAddFresh (.temp q) vi sz sub
     storeI X.T X.P.enums a q' al l.ty
     pure (some ⟨.ptr, q'⟩)
-  | .incDec pre inc l k ct _, false => do
-    let a ← lvalue X l
-    let tl ← styOf X.P.enums X.T l.ty
-    let tc ← styOf X.P.enums X.T ct
-    let al ← alignOfQ X.T X.P.enums l.ty
-    let x ← fresh tl
-    loadI x a al (readKind X.T X.P.enums l.ty) l.ty (rmw := true)
-    let y ← convFresh tc ⟨tl, .temp x⟩
-    checkKind X.T k tc
-    let ⟨w, s, ey⟩ ← asInt y
-    let r ← setFresh ⟨.int w s, .bin (if inc then .add else .sub) ey (constOf w s 1)⟩
-    let r' ← convFresh tl r
-    storeI X.T X.P.enums a r'.2 al l.ty
-    pure (some (if pre then r' else ⟨tl, .temp x⟩))
-  | .incDec pre inc l k ct _, true => do
-    let a ← lvalue X l true
-    let tl ← styOf X.P.enums X.T l.ty true
-    let tc ← styOf X.P.enums X.T ct true
-    let al ← alignOfQ X.T X.P.enums l.ty
-    let x ← fresh tl
-    loadI x a al (readKind X.T X.P.enums l.ty) l.ty (rmw := true)
-    match tl with
-    -- On a floating object (`Red.fincDec`): `x ± 1.0` in its format,
-    -- stored; the value is the new or the old one.
-    | .flt f =>
-      if tc = .flt f then
-        checkFltKind X.T k f
-        let ex ← asTy (.flt f) ⟨tl, .temp x⟩
-        let r ← fresh (.flt f)
-        emitI (.farith r (if inc then .add else .sub) ex (fltOneE f))
-        storeI X.T X.P.enums a (.temp r) al l.ty
-        pure (some (if pre then ⟨.flt f, .temp r⟩ else ⟨.flt f, ex⟩))
-      else fail "'++' or '--' of a floating object in another type"
-    | _ =>
+  | .incDec pre inc l k ct _, false =>
+    match l with
+    -- `++`/`--` of a bit-field (`Red.bfIncDec`, BF-4a).
+    | .mk (.bitField x c i) bty _ _ =>
+      match bfAcc X.T X.P.enums X.P.composites c i bty x.ty.quals.volatile false with
+      | some (bf, sz, w, s) => do
+        let a ← lvalue X x false
+        let tc ← styOf X.P.enums X.T ct false
+        some <$> bfIncDecI X.T a bf sz w s pre inc k tc
+      | none => fail "a bit-field access outside the lowering's scope"
+    | l => do
+      let a ← lvalue X l
+      let tl ← styOf X.P.enums X.T l.ty
+      let tc ← styOf X.P.enums X.T ct
+      let al ← alignOfQ X.T X.P.enums l.ty
+      let x ← fresh tl
+      loadI x a al (readKind X.T X.P.enums l.ty) l.ty (rmw := true)
       let y ← convFresh tc ⟨tl, .temp x⟩
       checkKind X.T k tc
       let ⟨w, s, ey⟩ ← asInt y
@@ -1075,6 +1196,43 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
       let r' ← convFresh tl r
       storeI X.T X.P.enums a r'.2 al l.ty
       pure (some (if pre then r' else ⟨tl, .temp x⟩))
+  | .incDec pre inc l k ct _, true =>
+    match l with
+    -- `++`/`--` of a bit-field (`Red.bfIncDec`, BF-4a).
+    | .mk (.bitField x c i) bty _ _ =>
+      match bfAcc X.T X.P.enums X.P.composites c i bty x.ty.quals.volatile true with
+      | some (bf, sz, w, s) => do
+        let a ← lvalue X x true
+        let tc ← styOf X.P.enums X.T ct true
+        some <$> bfIncDecI X.T a bf sz w s pre inc k tc
+      | none => fail "a bit-field access outside the lowering's scope"
+    | l => do
+      let a ← lvalue X l true
+      let tl ← styOf X.P.enums X.T l.ty true
+      let tc ← styOf X.P.enums X.T ct true
+      let al ← alignOfQ X.T X.P.enums l.ty
+      let x ← fresh tl
+      loadI x a al (readKind X.T X.P.enums l.ty) l.ty (rmw := true)
+      match tl with
+      -- On a floating object (`Red.fincDec`): `x ± 1.0` in its format,
+      -- stored; the value is the new or the old one.
+      | .flt f =>
+        if tc = .flt f then
+          checkFltKind X.T k f
+          let ex ← asTy (.flt f) ⟨tl, .temp x⟩
+          let r ← fresh (.flt f)
+          emitI (.farith r (if inc then .add else .sub) ex (fltOneE f))
+          storeI X.T X.P.enums a (.temp r) al l.ty
+          pure (some (if pre then ⟨.flt f, .temp r⟩ else ⟨.flt f, ex⟩))
+        else fail "'++' or '--' of a floating object in another type"
+      | _ =>
+        let y ← convFresh tc ⟨tl, .temp x⟩
+        checkKind X.T k tc
+        let ⟨w, s, ey⟩ ← asInt y
+        let r ← setFresh ⟨.int w s, .bin (if inc then .add else .sub) ey (constOf w s 1)⟩
+        let r' ← convFresh tl r
+        storeI X.T X.P.enums a r'.2 al l.ty
+        pure (some (if pre then r' else ⟨tl, .temp x⟩))
   | .ptrIncDec pre inc l sz, fl => do
     let a ← lvalue X l fl
     let al ← alignOfQ X.T X.P.enums l.ty
@@ -1263,9 +1421,11 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
     -- `C.AtomicStep.fence`: `afence`, no value.
     emitI (.afence o)
     pure none
-  | .atomicSignalFence _, _ =>
-    -- `C.AtomicStep.signalFence`: no code, at every order
-    -- (docs/design/CONCURRENCY.md 7.1: a compiler barrier only).
+  | .atomicSignalFence o, _ => do
+    -- `C.AtomicStep.signalFence`: `asfence`, which selection drops (a
+    -- sequential no-op in a model without signal handlers;
+    -- docs/design/ATOMICS.md section 2, CONCURRENCY.md 7.1), no value.
+    emitI (.asfence o)
     pure none
   -- Milestone 9 (docs/design/VLA.md section 4.1): pointer arithmetic on a
   -- pointer to a variable length array (`Red.vmPtrAdd`, `Red.vmPtrDiff`):
@@ -2021,7 +2181,8 @@ def funcScalar (T : Target) (P : UnitView) (f : FunctionDecl) (body : FunctionBo
   let d := LowerPos.defPos f
   pure { name := refOf f.symbol f.linkage, sig, slots,
          tables := { target := T, comps := P.composites, enums := P.enums }, params, va, body := b,
-         pos := LowerPos.sitePos d { body with body := entrySrc body } b, declPos := some d }
+         pos := LowerPos.sitePos d { body with body := entrySrc body } b, declPos := some d,
+         dbg := LowerDbg.tables { body with body := entrySrc body } b }
 
 /-- **The refusal of a `const` common definition** (issue #1077): a
 common definition (`GlobalVar.isCommonDef`) whose type is `const`
@@ -2081,7 +2242,8 @@ def funcMem (T : Target) (P : UnitView) (f : FunctionDecl) (body : FunctionBody)
          tables := { target := T, comps := P.composites, enums := P.enums }, params,
          resParam := some ⟨.ptr, resTemp⟩, resBytes := C.objSize T P.composites P.enums f.type.ret.ty, va := none,
          body := b,
-         pos := LowerPos.sitePos d { body with body := entrySrc body } b, declPos := some d }
+         pos := LowerPos.sitePos d { body with body := entrySrc body } b, declPos := some d,
+         dbg := LowerDbg.tables { body with body := entrySrc body } b }
 
 /-- Lower a function definition: `funcMem` for a result returned in
 memory (`C.retInMem`), `funcScalar` otherwise. -/

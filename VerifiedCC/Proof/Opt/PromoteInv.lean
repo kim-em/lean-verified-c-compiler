@@ -101,6 +101,15 @@ structure CandOK (m : Mem) (a : Cfg.Act) (ρ' : Cfg.Temps) (c : Cand) (p : SStat
   det : p.det = true → ∃ b v, a.slots c.slot = some b ∧ LiveObj m b ∧ SlotHolds m b c.ty v ∧
     ρ' ⟨c.ty, promT (Compile.Ssa.modulus a.fn) c c.ty⟩ = Proof.Opt.roundVal c.ty v
 
+/-- **A parameter candidate's facts at its function's entry**, after
+the prologue: its instance a live object holding the encoding of a
+determinate value at its type, and its temporary holding that value
+rounded (what `CandOK`'s `det` asks, which with `LiveObj` gives its
+`live`). -/
+def ParOK (m : Mem) (a : Cfg.Act) (ρ' : Cfg.Temps) (c : Cand) : Prop :=
+  ∃ b v, a.slots c.slot = some b ∧ LiveObj m b ∧ SlotHolds m b c.ty v ∧
+    ρ' ⟨c.ty, promT (Compile.Ssa.modulus a.fn) c c.ty⟩ = Proof.Opt.roundVal c.ty v
+
 /-- **The analysis's state is true at position `k` of block `l`** of
 `a.fn`: for every candidate, the implications of its `live` and `det`
 bits there (the block's start state folded over its first `k`

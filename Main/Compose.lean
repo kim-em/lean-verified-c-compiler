@@ -436,51 +436,12 @@ theorem vaFix_of_pipeline {units : List (Opts × Ast.Program)} {lcs : List Lc.Un
   obtain ⟨P, -, hlow⟩ := Proof.Iface.lower_get_right hl hU
   exact vaFix_of_lower hlow fn₀ hfn₀
 
-/-- **A lowered unit's slots have no volatile bit**: slot `i` of a
-function has the type of the function's object `i` (`SF.func_slot`),
-a parameter or local of a definition of a unit in the slice, so `Good`
-(`VolFree.def_vars_good`: `Slice.checkLocal`, and `checkComps`'
-`compFunction` and `checkCompObj`), and so with no volatile bit
-(`VolFree.noVolTy_good`), whatever unit's tables it is read with. -/
-theorem slotNoVol_of_lower {p : Ast.Program} {U : Lc.Unit} (h : lower p = .ok U) :
-    ∀ fn ∈ U.funcs, ∀ u : Nat, ∀ d ∈ fn.slots, IR.NoVolTy (fn.tables.declTy u d.type) := by
-  intro fn hfn u d hd
-  obtain ⟨hsrc, -, hunit⟩ := Proof.Lower.lower_ok h
-  have hc := (Proof.Lower.SliceCheck.isEmpty_append.1 (Proof.Lower.SliceCheck.isEmpty_append.1 hsrc).1).1
-  obtain ⟨f, hf, b, hb, hfb⟩ := Proof.Iface.funcsOf_mem_right (Proof.Lower.unit_funcs hunit) fn hfn
-  obtain ⟨i, hi⟩ := List.mem_iff_getElem?.1 hd
-  have hlt : i < (Proof.Lower.funcVars b).length := by
-    rw [← Proof.Lower.SF.slots_length hfb]; exact (List.getElem?_eq_some_iff.1 hi).1
-  obtain ⟨d', hd', -, -, -, -, hty⟩ := Proof.Lower.SF.func_slot hfb (List.getElem?_eq_getElem hlt)
-  rw [hi] at hd'; cases hd'
-  have hg := Proof.Lower.VolFree.def_vars_good hc hf hb _ (List.getElem_mem hlt)
-  rw [Proof.Lower.func_tables hfb, hty]
-  exact fun n j k => Proof.Lower.VolFree.noVolTy_good hg _ _ _ n j k
-
-/-- The units of a pipeline after the passes keep the lowering's slots
-and tables, so their slots have no volatile bit (`slotNoVol_of_lower`;
-`Proof.Opt.postFunc_slots`, `Proof.Opt.postFunc_tables`): the proof of
-`Bridge.ProgOk.slotNoVol`, not a check the compiler runs. -/
-theorem slotNoVol_of_pipeline {units : List (Opts × Ast.Program)} {lcs : List Lc.Unit} {objs : List X64.Obj}
-    (hp : Pipeline units lcs objs) :
-    ∀ u fn, (u, fn) ∈ Bridge.funcsOf (middles (units.map (·.1)) lcs) → ∀ d ∈ fn.slots,
-      IR.NoVolTy (fn.tables.declTy u d.type) := by
-  intro u fn hf
-  obtain ⟨g, hg, hfn⟩ := Bridge.TermStep.mem_funcsOf hf
-  obtain ⟨u', U, hU, rfl⟩ := mem_middles hg
-  obtain ⟨fn₀, hfn₀, rfl⟩ := mem_middleAt_funcs.1 hfn
-  rw [postFunc_slots, postFunc_tables]
-  have hl : (units.map (·.2)).mapM lower = .ok lcs := by rw [List.mapM_map]; exact hp.1
-  obtain ⟨P, -, hlow⟩ := Proof.Iface.lower_get_right hl hU
-  exact slotNoVol_of_lower hlow fn₀ hfn₀ u
-
 /-- **`Bridge.ProgOk` of checked units**: `Cfg.Ok`, `progExtra`, no
-dynamic allocation form (`Bridge.StaticProg`, milestone 9's interim), no
-slot with a volatile bit (`Bridge.ProgOk.slotNoVol`), and the variadic
-functions' offsets their parameters' (`Bridge.ProgOk.vaFix`). -/
+dynamic allocation form (`Bridge.StaticProg`, milestone 9's interim),
+and the variadic functions' offsets their parameters'
+(`Bridge.ProgOk.vaFix`). -/
 theorem progOk_of_checks {gs : List Cfg.Unit} (hok : ∀ g ∈ gs, Cfg.Ok g) (hx : ∀ g ∈ gs, progExtra g = true)
     (hs : Bridge.StaticProg gs)
-    (hsv : ∀ u fn, (u, fn) ∈ Bridge.funcsOf gs → ∀ d ∈ fn.slots, IR.NoVolTy (fn.tables.declTy u d.type))
     (hvf : ∀ u fn, (u, fn) ∈ Bridge.funcsOf gs → ∀ v, fn.va = some v → v = fvaFixed fn.params) :
     Bridge.ProgOk gs := by
   have key : ∀ u fn, (u, fn) ∈ Bridge.funcsOf gs →
@@ -491,7 +452,7 @@ theorem progOk_of_checks {gs : List Cfg.Unit} (hok : ∀ g ∈ gs, Cfg.Ok g) (hx
     have h := List.all_eq_true.mp (hx g hg) fn hfn
     simp only [Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at h
     exact ⟨h.1, fun lb hlb => h.2 lb hlb⟩
-  refine ⟨hok, fun u fn hf d hd => ((key u fn hf).1 d hd).1, ?_, ?_, hs, hsv, hvf⟩
+  refine ⟨hok, fun u fn hf d hd => ((key u fn hf).1 d hd).1, ?_, ?_, hs, hvf⟩
   · intro u fn hf l blk hb i hi
     exact Proof.Opt.callTyped_of (((key u fn hf).2 (l, blk) hb).1 i hi)
   · intro u fn hf l blk hb
@@ -500,13 +461,12 @@ theorem progOk_of_checks {gs : List Cfg.Unit} (hok : ∀ g ∈ gs, Cfg.Ok g) (hx
 /-- **`prog_ok`**: the units of a pipeline after the passes are
 `Bridge.ProgOk` (`Cfg.Ok` is `Pre.ok`; call and return typing and slot
 sizes the pipeline's `progExtra`; no dynamic allocation form, `ProgOk.static`, its
-`ShapeExtra`, `staticProg_of_shapeExtra`; no slot with a volatile bit,
-`ProgOk.slotNoVol`, `slotNoVol_of_pipeline`; the variadic functions'
+`ShapeExtra`, `staticProg_of_shapeExtra`; the variadic functions'
 offsets their parameters', `ProgOk.vaFix`, `vaFix_of_pipeline`). -/
 theorem progOk_of_pipeline {units : List (Opts × Ast.Program)} {lcs : List Lc.Unit} {objs : List X64.Obj}
     (hp : Pipeline units lcs objs) : Bridge.ProgOk (middles (units.map (·.1)) lcs) :=
   progOk_of_checks (fun g hg => (pre_middles hp g hg).ok) (fun g hg => (hp.2.2.2.2.2 g hg).2)
-    (staticProg_of_shapeExtra (shapeExtra_of_pipeline hp)) (slotNoVol_of_pipeline hp) (vaFix_of_pipeline hp)
+    (staticProg_of_shapeExtra (shapeExtra_of_pipeline hp)) (vaFix_of_pipeline hp)
 
 /-- The emission of a pipeline in the form of lane E's
 `EmitCorrectStatement` (`Proof/Emit/Correct.lean`, m3-laneE): the units'
@@ -886,7 +846,7 @@ theorem volsOf_mem_at {units : List (Opts × Ast.Program)} {foreign : List Link.
   obtain ⟨g, hg, rfl⟩ := hg'
   obtain ⟨U, hU, hlow⟩ := Proof.Iface.lower_get_left hl hP
   have hn : (P.globals.toList.map (·.symbol)).Nodup := by
-    have h' : Proof.Lower.lowerKAt true [] P true = .ok U := hlow
+    have h' : Proof.Lower.lowerKAt ⟨true, true, false, false⟩ [] P = .ok U := hlow
     exact Proof.Lower.globals_nodup_of_lowerKAt h'
   split at he
   · next hc =>
@@ -1006,7 +966,7 @@ theorem volEntry_at {units : List (Opts × Ast.Program)} {lcs objs}
   obtain ⟨g, hg, rfl⟩ := hg'₀
   obtain ⟨U, hU, hlow⟩ := Proof.Iface.lower_get_left hl hP
   have hn : (P.globals.toList.map (·.symbol)).Nodup := by
-    have h' : Proof.Lower.lowerKAt true [] P true = .ok U := hlow
+    have h' : Proof.Lower.lowerKAt ⟨true, true, false, false⟩ [] P = .ok U := hlow
     exact Proof.Lower.globals_nodup_of_lowerKAt h'
   have hk : Proof.Iface.kept P g = true := kept_at hP hn hg hc
   obtain ⟨y, hy, hgy⟩ := Proof.Iface.mem_of_global (Proof.Lower.lower_ok hlow).2.2 hg hk
@@ -1329,14 +1289,16 @@ example {Accepted : Ast.Program → Prop} {NamesOk : Opts → X64.Mx.Unit → Pr
 
 /-- `total_of_passes`'s premise `lin_checks`, for any totality premise
 that implies the first slice: `ShapeExtra` and `progExtra` of the middle
-end's output (`Proof.Lower.lin_checks_of_lower`, kept by SSA
-construction), kept by the passes of every level (x86-64's
-`Opt.X64Keeps`, `Opt.middleAt_x64`). -/
+end's output, from its strict form (`ShapeExtraI`, which refuses every
+bitwise read-modify-write: `Proof.Lower.lin_checks_of_lower`, kept by SSA
+construction) kept by the passes of every level (x86-64's
+`Opt.X64Keeps`, `Opt.middleAt_x64`), and `ShapeExtraI.toShapeExtra`. -/
 theorem lin_checks_of_slice {Accepted : Ast.Program → Prop} (h : ∀ p, Accepted p → Frontend.Slice.InSlice p) :
     ∀ o p q, Accepted p → lower p = .ok q →
       X64.Select.ShapeExtra (middleAt o q) ∧ progExtra (middleAt o q) = true :=
   fun o p _ hp hq => let h := Proof.Lower.lin_checks_of_lower (h p hp) hq
-    Proof.Opt.middleAt_x64 o (Proof.Ssa.ssa_shapeExtra (Proof.Opt.shapeExtra_prune h.1))
+    let h' := Proof.Opt.middleAt_x64 o (Proof.Ssa.ssa_shapeExtra (Proof.Opt.shapeExtra_prune h.1))
       (Proof.Ssa.ssa_progExtra (Proof.Opt.progExtra_prune h.1 h.2))
+    ⟨h'.1.toShapeExtra, h'.2⟩
 
 end VerifiedCC.Main
