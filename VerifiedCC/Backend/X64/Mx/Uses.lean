@@ -7,9 +7,12 @@ import VerifiedCC.Backend.X64.Alloc
 /-!
 # What the instructions and terminators of `Mx` read and write
 
-docs/design/SSA.md, sections 5.2 and 7: what each instruction and
-terminator reads (`uses`) and writes (`defs`), and the register copies
-the allocator may coalesce (`copy`). Liveness (`Mx/Live.lean`) and the
+docs/design/SSA.md, sections 5.2 and 7: what each instruction reads
+(`Instr.uses`) and writes (`Instr.defs`), what each terminator may read
+(`Term.uses`: its operands and the arguments of all its edges, though a
+branch reads only the edge it takes, so that liveness, which does not
+know which, keeps them all), and the register copies the allocator may
+coalesce (`copy`). Liveness (`Mx/Live.lean`) and the
 machine-language instance (`Mx/Lang.lean`) read them.
 
 Every write in `Mx` defines all 64 bits of its destination (`Regs.setW`
@@ -65,8 +68,9 @@ def Instr.copy : Instr → Option (VReg × VReg)
   | .mov .b64 d (.reg s) => some (d, s)
   | _ => none
 
-/-- The registers a terminator reads: its operands and its edges'
-arguments. -/
+/-- The registers a terminator may read: its operands and the
+arguments of each of its edges (a branch reads only those of the edge
+it takes). -/
 def Term.uses : Term → List VReg
   | .jmp e => e.args
   | .br _ _ a b t f => a :: b.vregs ++ t.args ++ f.args

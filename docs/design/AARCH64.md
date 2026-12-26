@@ -1166,8 +1166,9 @@ integer function.
   end takes effect, since `Mem.vaLive` is by the structure's location),
   and a helper-owned `va_copy` that the helper ends itself. An initialised, empty foreign
   list (a variadic call with no unnamed arguments) that a helper copies
-  and ends without fetching is a positive control (C17 7.16.1p1,
-  7.16.1.2p2), separate from the exhausted-`va_arg` negative (C17
+  without fetching, ending its own copy with `va_end` while the foreign
+  variadic function ends the source, is a positive control (C17
+  7.16.1p1, 7.16.1.2p2), separate from the exhausted-`va_arg` negative (C17
   7.16.1.1p2).
 - **Foreign-created lists.** GCC may `va_start` a list and pass `&ap` to
   our non-variadic function. Its areas are GCC's save areas or its
@@ -1363,7 +1364,8 @@ integer function.
   live object (the repository's byte-copy rule; C17 6.2.6.1p4,
   7.24.2.1).
 - **Allocation and destruction** use R5's generic passes *(pending
-  Q2)*; **placement**, AArch64's own, assigns their output's colours.
+  Q2)*; **placement**, AArch64's own, maps the colours allocation
+  assigned to physical registers and spill slots.
   Placement uses the callee-saved `x19`–`x28` and spill
   slots. It never uses `x18`, and never keeps a value in `x16` or `x17`
   across a branch that may leave the unit. Scratch registers for
@@ -1964,7 +1966,9 @@ goldens stay unchanged, apart from moved modules.
     their laws;
   - a semantics with the rename lemma the allocator's proof uses.
 
-  x86-64's `Mx` is the first instance. Two or three PRs were planned;
+  As built, the syntax is one structure (`Mach.Lang`, R5-i) and the
+  semantics and its rename lemmas another (R5-iii). x86-64's `Mx` is
+  the first instance. Two or three PRs were planned;
   the interface reviewed on 2026-12-26 splits R5 into five stacked
   PRs, each untrusted:
   - **R5-i.** The language (`Backend/Mach/Lang.lean`, `Mach.Lang`):
@@ -1988,7 +1992,10 @@ goldens stay unchanged, apart from moved modules.
     `Mx.lts_eq`, which equates `Mx.lts` with it at x86-64. A move
     (`body_mv`) steps the same way in every activation and stack, and
     the related outcomes of a call relate the frames pushed, the
-    caller's continuation renamed.
+    caller's continuation renamed. It adds the edge-replacement law
+    (a branch of `setEdges t es` takes `es[j]` where `t` takes its
+    edge `j`), which R5-v needs for a branch whose chosen edge goes to
+    a split block.
   - **R5-iv.** The allocator's proof over the shared semantics, with
     x86-64's `Alloc.correct` from it.
   - **R5-v.** Destruction's proof likewise, with `Destruct.correct`
@@ -2139,7 +2146,8 @@ reviewed differences.
   SSA.md section 10 did for x86-64), and a proved lowering of every IR
   instruction the domain admits (section 5).
 - **B3** *(pending Q2)*. Allocation and destruction, through R5's
-  generic passes, and AArch64's placement of their colours.
+  generic passes, and AArch64's placement, which maps their colours to
+  registers and spill slots.
 - **B4.** Frames, calls and emission against `Kraken.AArch64`, with
   `Emit.correct` for AArch64. This needs the asm library's frames and
   classifier (its milestone 17, at the pin since the refresh of

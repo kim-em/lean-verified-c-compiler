@@ -30,13 +30,16 @@ given by a structure). `Lang` is the syntax those passes read:
 
 The laws are the syntactic facts the passes rely on: renaming maps
 every register list by the renaming, keeps edge targets and the
-functions' entries and positions, and is the identity at `id`; a move
-reads its source and writes its destination, and is the only copy; a
-terminator's registers are its operands' and its edges' arguments, and
-`setEdges` keeps its operands. They do not say that renaming keeps an
-instruction's operation or a branch's comparison, or that `setEdges`
-keeps what a terminator does with its edges: those are facts about the
-semantics, which R5-iii's rename lemmas state. Nor do they say what
+functions' entries and positions, and renaming an instruction or a
+terminator by `id` gives it back (for functions only the projections
+above are fixed); a move reads its source and writes its destination,
+and is the only copy; a terminator's registers are its operands' and
+its edges' arguments, and `setEdges` keeps its operands' register lists
+and, given as many edges as the terminator has, installs exactly those.
+They do not say that renaming keeps an instruction's operation or a
+branch's comparison, or that `setEdges` keeps a terminator's other
+operands or which edge it takes: those are facts about the semantics,
+which R5-iii's rename lemmas and its edge-replacement law state. Nor do they say what
 renaming and `withCode` keep of a function's other parts (its
 signature, its slots): the instance's own lemmas do, for its own
 well-formedness. x86-64's `Mx` is the first instance

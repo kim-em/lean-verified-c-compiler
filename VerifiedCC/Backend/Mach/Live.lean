@@ -18,9 +18,11 @@ A definition kills its register: on a continuing step, an instruction
 replaces the whole value of each register it defines, so there is no
 partial-register liveness. A language whose instruction keeps some old
 bits of a destination must list that register among the instruction's
-uses too. (In x86-64's `Mx` every write replaces all 64 bits: zero- or
-sign-extended, or, for a narrow call result, with upper bits the
-semantics leaves unspecified.)
+uses too. (In x86-64's `Mx` every write replaces all 64 bits: an
+ordinary write zero- or sign-extends its value; a call's result
+register receives a value whose upper bits, beyond a narrow result, are
+unspecified, or, when the callee returns no value of the expected
+shape, any 64 bits.)
 
 An edge from a block to `c` needs `c`'s live-in registers other than
 `c`'s parameters, which the edge assigns, and its own arguments, which
@@ -59,9 +61,10 @@ theorem mem_insAll {xs s : List L.Reg} {v : L.Reg} : v ∈ insAll L xs s ↔ v �
 variable (L)
 
 /-- The worker of `dedup`: with `seen` the registers kept so far and
-`acc` the kept list, the last first, it appends to `acc` the elements of
-the rest not in `seen` (and not repeated), in order, then returns `acc`
-reversed. -/
+`acc` the kept list, the last first, it puts on the front of `acc` each
+element of the rest not in `seen` (nor kept before it), then returns
+`acc` reversed: the kept list in order, then the new elements in
+order. -/
 def dedupGo (seen : Std.HashSet L.Reg) (acc : List L.Reg) : List L.Reg → List L.Reg
   | [] => acc.reverse
   | x :: xs => if seen.contains x then dedupGo seen acc xs else dedupGo (seen.insert x) (x :: acc) xs
@@ -131,9 +134,11 @@ def paramsIn (bk : Blocks L) (l : Label) : List L.Reg := ((bk l).map L.bParams).
 with the live-in sets `Lv`: a set, without repetitions (the successors'
 sets are merged by `dedup`, not concatenated: a register live through
 both arms of each of a chain of diamonds would otherwise appear
-exponentially often; and `dedup` tests membership in a hash set, so
-merging is linear in the sets' sizes when the registers' hashes spread
-them, as `Mx`'s, by number, do). -/
+exponentially often; and `dedup` tests membership in a hash set). It
+visits every edge and builds a hash set of each successor's parameters,
+so its cost is linear in the terminator's uses, its edges, their
+targets' parameter lists and their live-in sets, when the registers'
+hashes spread them, as `Mx`'s, by number, do. -/
 def liveOutIn (bk : Blocks L) (Lv : Label → List L.Reg) (t : L.Term) : List L.Reg :=
   -- Each successor's parameters as a hash set, built once per edge.
   dedup L (L.termUses t ++ (L.edges t).flatMap fun e =>

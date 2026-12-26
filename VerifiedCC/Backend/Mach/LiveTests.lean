@@ -12,8 +12,8 @@ docs/design/AARCH64.md, R5-i: the machine-level liveness
 `Toy` is a test-only language, unlike `Mx` in every type: an
 instruction defines one register from a list of sources (`op`) or reads
 registers and defines none (`st`); a terminator jumps (`goto`), branches
-on a register to one of two edges (`cond`), or returns an optional
-register (`ret`). The `#guard`s check its live-in sets on a loop, an
+on a register to one of two edges (`cond`) or to one of any number
+(`sw`), or returns an optional register (`ret`). The `#guard`s check its live-in sets on a loop, an
 register needed by a loop body only through its back edge, edge
 arguments and parameters, a store's sources, a branch's condition, the
 order of a terminator's live set, a third successor, a dead definition,
@@ -240,29 +240,33 @@ def loop : F where
 #guard ids (liveIn Toy loop 1) == [1]
 #guard ids (liveIn Toy loop 2) == [2]
 #guard ids (liveIn Toy loop 0) == []
+-- An instruction that reads and defines a register needs it before.
+#guard ids (liveBefore Toy loop (liveIn Toy loop) [.op (r 1) [r 1]] (.ret none)) == [1]
 -- A block no edge reaches has its own live-in set.
 #guard ids (liveIn Toy loop 4) == [9]
 
 /-- Edges with arguments and parameters: `b0: r7 := ; st r6; goto b1(r7)`,
-`b1(r8): cond r10 → b2 | b1(r3)`, with `r3` read only by the loop edge,
+`b1(r8): st r8; cond r10 → b2 | b1(r3)`, with `r3` read only by the loop edge,
 `r10` only by the branch, and `b2: ret r2`; and a multiway branch
 `b5: sw r11 → b2 | b2 | b6`, with `b6: ret r12`. -/
 def edgy : F where
   blocks := [
     (0, ⟨[], [.op (r 7) [], .st [r 6]], .goto ⟨1, [r 7]⟩⟩),
-    (1, ⟨[r 8], [], .cond (r 10) ⟨2, []⟩ ⟨1, [r 3]⟩⟩),
+    (1, ⟨[r 8], [.st [r 8]], .cond (r 10) ⟨2, []⟩ ⟨1, [r 3]⟩⟩),
     (2, ⟨[], [], .ret (some (r 2))⟩),
     (5, ⟨[], [], .sw (r 11) [⟨2, []⟩, ⟨2, []⟩, ⟨6, []⟩]⟩),
     (6, ⟨[], [], .ret (some (r 12))⟩)]
   params := []
   entry := 0
 
--- An edge's argument is live at its terminator, not in the target's
--- live-in set (the target's parameter is): `r7` is read only by the
--- edge, besides what block 1 needs (`r2`, `r3`, `r10`).
+-- An edge's argument is live at its terminator, and not in the target's
+-- live-in set; the target's parameter, which the edge supplies, is live
+-- at the start of its body (block 1 reads `r8`), and not at the edge:
+-- at block 0's jump, `r7` and what block 1 needs besides `r8` (`r2`,
+-- `r3`, `r10`).
 #guard ids (liveBefore Toy edgy (liveIn Toy edgy) [] (.goto ⟨1, [r 7]⟩)) == [2, 3, 7, 10]
 #guard !(liveIn Toy edgy 1).contains (r 7)
-#guard !(liveIn Toy edgy 1).contains (r 8)
+#guard (liveIn Toy edgy 1).contains (r 8)
 -- A store reads its sources: `r6` is live before it, and so into block 0.
 #guard ids (liveBefore Toy edgy (liveIn Toy edgy) [.st [r 6]] (.goto ⟨1, [r 7]⟩)) == [2, 3, 6, 7, 10]
 #guard ids (liveIn Toy edgy 0) == [2, 3, 6, 10]
@@ -272,5 +276,7 @@ def edgy : F where
 #guard (liveOut Toy edgy (liveIn Toy edgy) (.cond (r 10) ⟨2, []⟩ ⟨1, [r 3]⟩)).map R.id == [10, 3, 2]
 -- A register needed only by a third successor is live at the branch.
 #guard ids (liveIn Toy edgy 5) == [2, 11, 12]
+-- In order: the condition, then each successor's contribution in edge order.
+#guard (liveIn Toy edgy 5).map R.id == [11, 2, 12]
 
 end VerifiedCC.Backend.Mach.LiveTests
