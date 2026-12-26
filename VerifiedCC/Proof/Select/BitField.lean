@@ -308,7 +308,7 @@ theorem bfload_flat (opt : List Rule) {m : FMem} {fa : Cfg.FAct} {a : Act} (h : 
     (x : Temp (.int w s)) (p : Expr .ptr) (bf : LeanCFrontend.Ast.BitFieldLayout) (sz : Nat) (hs : BfSel bf)
     {temps : FTemps} {m' : FMem}
     (hi : fa.instr FL R (fun x => !writable P FL a.heap x) m (.bfload x p bf sz) = some (temps, m')) (k : Nat) :
-    ∃ ρ', execs P FL R a m (selInstr opt fa.fn.va (.bfload x p bf sz) k).1 = .ok (ρ', m') ∧
+    ∃ ρ', execs P FL R a m (selInstr opt fa.fn (.bfload x p bf sz) k).1 = .ok (ρ', m') ∧
       RegsHold (ofFTemps temps) ρ' := by
   simp only [Cfg.FAct.instr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
     Option.ite_none_right_eq_some, Option.some.injEq, Prod.mk.injEq] at hi
@@ -480,7 +480,7 @@ theorem bfstore_flat (opt : List Rule) {m : FMem} {fa : Cfg.FAct} {a : Act} (h :
     (hs : BfSel bf) {temps : FTemps} {m' : FMem}
     (hi : fa.instr FL R (fun x => !writable P FL a.heap x) m (.bfstore p v bf sz ini) = some (temps, m'))
     (k : Nat) :
-    ∃ ρ', execs P FL R a m (selInstr opt fa.fn.va (.bfstore p v bf sz ini) k).1 = .ok (ρ', m') ∧
+    ∃ ρ', execs P FL R a m (selInstr opt fa.fn (.bfstore p v bf sz ini) k).1 = .ok (ρ', m') ∧
       RegsHold (ofFTemps temps) ρ' := by
   simp only [Cfg.FAct.instr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
     Option.ite_none_right_eq_some, Option.some.injEq, Prod.mk.injEq] at hi
@@ -608,7 +608,7 @@ bit-field access's layout is one selection lowers, `Legal`). -/
 theorem selInstr_flat (opt : List Rule) {m : FMem} {fa : Cfg.FAct} {a : Act} (h : ActRel fa a) (i : IR.Instr)
     (hs : Legal i) {temps : FTemps} {m' : FMem}
     (hi : fa.instr FL R (fun x => !writable P FL a.heap x) m i = some (temps, m')) (k : Nat) :
-    ∃ ρ', execs P FL R a m (selInstr opt fa.fn.va i k).1 = .ok (ρ', m') ∧ RegsHold (ofFTemps temps) ρ' := by
+    ∃ ρ', execs P FL R a m (selInstr opt fa.fn i k).1 = .ok (ρ', m') ∧ RegsHold (ofFTemps temps) ρ' := by
   cases i with
   | call | vload | vstore => simp [Cfg.FAct.instr] at hi
   | vaStart p => exact vaStart_flat opt h p hi k

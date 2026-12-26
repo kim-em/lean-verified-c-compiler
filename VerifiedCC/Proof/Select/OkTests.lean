@@ -282,7 +282,7 @@ def selAct (p q : BitVec 64) : Mx.Act :=
 `Mx` machine; its result read from `t3`'s register. -/
 def selDiff (p q : BitVec 64) : Option (BitVec 64) :=
   match Mx.execs [] selFL (fun _ => false) (selAct p q) (fun _ => some 0)
-      (selInstr [] none (.ptrDiff ⟨3⟩ (.temp ⟨1⟩) (.temp ⟨2⟩) 4) 10).1 with
+      (selInstr [] (vaFn none) (.ptrDiff ⟨3⟩ (.temp ⟨1⟩) (.temp ⟨2⟩) 4) 10).1 with
   | .ok (ρ, _) => some (ρ (tempReg (⟨3⟩ : Temp .offset)))
   | _ => none
 
@@ -353,7 +353,7 @@ theorem bitwise_rmw_discarded :
 /-- Every fence order is accepted; only `seq_cst` has code. -/
 theorem fences_accepted (o : LeanCFrontend.Ast.MemOrder) :
     ShapeExtra.check (unitOf (fn1 [.op (.afence o)] ret7)) = true ∧
-      (selInstr [] none (.afence o) 0).1 = (if o = .seqCst then [.afence] else []) := by
+      (selInstr [] (vaFn none) (.afence o) 0).1 = (if o = .seqCst then [.afence] else []) := by
   cases o <;> decide
 
 /-- The atomic instructions' signatures: their own fixed ones, at their
@@ -374,36 +374,36 @@ materialised), then `axchg` or `axadd` (`sub` set for a sub), or for a
 bitwise one `alock`, with no destination; a store
 keeps its order; the access is at the type's width. -/
 theorem atomic_code :
-    (selInstr [] none (.afence .acquire) 0).1 = [] ∧ (selInstr [] none (.afence .release) 0).1 = [] ∧
-      (selInstr [] none (.afence .seqCst) 0).1 = [.afence] ∧
-      (selInstr [] none (.aload (t := .cint) ⟨1⟩ (.slot 0) 4 .seqCst .plain) 0).1 =
+    (selInstr [] (vaFn none) (.afence .acquire) 0).1 = [] ∧ (selInstr [] (vaFn none) (.afence .release) 0).1 = [] ∧
+      (selInstr [] (vaFn none) (.afence .seqCst) 0).1 = [.afence] ∧
+      (selInstr [] (vaFn none) (.aload (t := .cint) ⟨1⟩ (.slot 0) 4 .seqCst .plain) 0).1 =
         [.aload .b32 (tempReg (t := .cint) ⟨1⟩) { base := .slot 0 }] ∧
-      (selInstr [] none (.armw .sub (t := .cint) ⟨1⟩ (.slot 0) (.temp ⟨2⟩) 4 .seqCst .plain) 0).1 =
+      (selInstr [] (vaFn none) (.armw .sub (t := .cint) ⟨1⟩ (.slot 0) (.temp ⟨2⟩) 4 .seqCst .plain) 0).1 =
         [.axadd true .b32 (tempReg (t := .cint) ⟨1⟩) { base := .slot 0 } (tempReg (t := .cint) ⟨2⟩)] ∧
-      (selInstr [] none (.armw .xchg (t := .cint) ⟨1⟩ (.slot 0) (.const 7) 4 .seqCst .plain) 0).1 =
+      (selInstr [] (vaFn none) (.armw .xchg (t := .cint) ⟨1⟩ (.slot 0) (.const 7) 4 .seqCst .plain) 0).1 =
         [.mov .b64 (tmpReg 0) (.imm 7), .axchg .b32 (tempReg (t := .cint) ⟨1⟩) { base := .slot 0 } (tmpReg 0)] ∧
-      (selInstr [] none (.astore (t := .cint) (.slot 0) (.temp ⟨2⟩) 4 .release) 0).1 =
+      (selInstr [] (vaFn none) (.astore (t := .cint) (.slot 0) (.temp ⟨2⟩) 4 .release) 0).1 =
         [.astore .b32 .release { base := .slot 0 } (tempReg (t := .cint) ⟨2⟩)] ∧
-      (selInstr [] none (.armw .and (t := .cint) ⟨1⟩ (.slot 0) (.temp ⟨2⟩) 4 .seqCst .plain) 0).1 =
+      (selInstr [] (vaFn none) (.armw .and (t := .cint) ⟨1⟩ (.slot 0) (.temp ⟨2⟩) 4 .seqCst .plain) 0).1 =
         [.alock .and .b32 { base := .slot 0 } (tempReg (t := .cint) ⟨2⟩)] ∧
-      (selInstr [] none (.armw .xor (t := .int .b8 false) ⟨1⟩ (.slot 0) (.const 3) 1 .relaxed .plain) 0).1 =
+      (selInstr [] (vaFn none) (.armw .xor (t := .int .b8 false) ⟨1⟩ (.slot 0) (.const 3) 1 .relaxed .plain) 0).1 =
         [.mov .b64 (tmpReg 0) (.imm 3), .alock .xor .b8 { base := .slot 0 } (tmpReg 0)] ∧
-      (selInstr [] none (.armw .add (t := .cint) ⟨1⟩ (.slot 0) (.temp ⟨2⟩) 4 .relaxed .plain) 0).1 =
+      (selInstr [] (vaFn none) (.armw .add (t := .cint) ⟨1⟩ (.slot 0) (.temp ⟨2⟩) 4 .relaxed .plain) 0).1 =
         [.axadd false .b32 (tempReg (t := .cint) ⟨1⟩) { base := .slot 0 } (tempReg (t := .cint) ⟨2⟩)] ∧
-      (selInstr [] none (.astore (t := .cint) (.slot 0) (.temp ⟨2⟩) 4 .seqCst) 0).1 =
+      (selInstr [] (vaFn none) (.astore (t := .cint) (.slot 0) (.temp ⟨2⟩) 4 .seqCst) 0).1 =
         [.astore .b32 .seqCst { base := .slot 0 } (tempReg (t := .cint) ⟨2⟩)] ∧
-      (selInstr [] none (.armw .xchg (t := .ptr) ⟨1⟩ (.slot 0) (.temp ⟨2⟩) 8 .seqCst .plain) 0).1 =
+      (selInstr [] (vaFn none) (.armw .xchg (t := .ptr) ⟨1⟩ (.slot 0) (.temp ⟨2⟩) 8 .seqCst .plain) 0).1 =
         [.axchg .b64 (tempReg (t := .ptr) ⟨1⟩) { base := .slot 0 } (tempReg (t := .ptr) ⟨2⟩)] ∧
-      (selInstr [] none (.aload (t := .int .b8 false) ⟨1⟩ (.slot 0) 1 .acquire .plain) 0).1 =
+      (selInstr [] (vaFn none) (.aload (t := .int .b8 false) ⟨1⟩ (.slot 0) 1 .acquire .plain) 0).1 =
         [.aload .b8 (tempReg (t := .int .b8 false) ⟨1⟩) { base := .slot 0 }] ∧
-      (selInstr [] none (.astore (t := .int .b16 true) (.slot 0) (.temp ⟨2⟩) 2 .relaxed) 0).1 =
+      (selInstr [] (vaFn none) (.astore (t := .int .b16 true) (.slot 0) (.temp ⟨2⟩) 2 .relaxed) 0).1 =
         [.astore .b16 .relaxed { base := .slot 0 } (tempReg (t := .int .b16 true) ⟨2⟩)] := by
   decide +kernel
 
 /-- Both operands materialised, from scratch index 3: the address into
 `tmpReg 3`, the value into `tmpReg 4`, and the next free index is 5. -/
 theorem atomic_code_scratch :
-    selInstr [] none (.astore (t := .cint) .null (.const 9) 4 .seqCst) 3 =
+    selInstr [] (vaFn none) (.astore (t := .cint) .null (.const 9) 4 .seqCst) 3 =
       ([.mov .b64 (tmpReg 3) (.imm 0), .mov .b64 (tmpReg 4) (.imm 9),
         .astore .b32 .seqCst { base := .reg (tmpReg 3) } (tmpReg 4)], 5) := by
   decide +kernel
@@ -411,7 +411,7 @@ theorem atomic_code_scratch :
 /-- A weak fence is skipped: the code before the next flat step is the
 next instruction's, an exchange's operand materialisation. -/
 theorem stut_weak_fence :
-    stut [] false none 0 [.op (.afence .acquire),
+    stut [] false (vaFn none) 0 [.op (.afence .acquire),
       .op (.armw .xchg (t := .cint) ⟨1⟩ (.slot 0) (.const 7) 4 .seqCst .plain)] .trap =
       [.mov .b64 (tmpReg 0) (.imm 7)] := by
   decide +kernel
@@ -421,7 +421,7 @@ theorem stut_weak_fence :
 (docs/design/ATOMICS.md, section 2). -/
 theorem asfence_accepted (o : LeanCFrontend.Ast.MemOrder) :
     ShapeExtra.check (unitOf (fn1 [.op (.asfence o)] ret7)) = true ∧ (Instr.asfence o).isAtomic = true ∧
-      selInstr [] none (.asfence o) 3 = ([], 3) ∧ Rules.sigOf (Instr.asfence o) = Rules.OpSig.fixed .afence ∧
+      selInstr [] (vaFn none) (.asfence o) 3 = ([], 3) ∧ Rules.sigOf (Instr.asfence o) = Rules.OpSig.fixed .afence ∧
       ¬ Rules.ScaleLegal (.asfence o) := by
   cases o <;> exact ⟨by decide, rfl, rfl, rfl, fun h => h⟩
 

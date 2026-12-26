@@ -81,7 +81,7 @@ def window (m : FMem) : List (Option (BitVec 8)) := (List.range 18).map fun i =>
 def runLoad {w : Bits} {s : Bool} (bf : LeanCFrontend.Ast.BitFieldLayout) (bs : List (BitVec 8))
     (R : Nat → Bool := fun _ => false) (x : Temp (.int w s) := ⟨1⟩) (p : Expr .ptr := .temp tp)
     (m : FMem := memOf bs) (top : Nat := 0x400) : Option (BitVec 64) :=
-  match execs [] (FLt top) R act0 m (selInstr [] none (.bfload x p bf 8) 0).1 with
+  match execs [] (FLt top) R act0 m (selInstr [] (vaFn none) (.bfload x p bf 8) 0).1 with
   | .ok (ρ, _) => some (ρ (tempReg x))
   | _ => none
 
@@ -94,7 +94,7 @@ abbrev load64 (bf : LeanCFrontend.Ast.BitFieldLayout) (bs : List (BitVec 8)) (R 
 def runStore {w : Bits} {s : Bool} (bf : LeanCFrontend.Ast.BitFieldLayout) (bs : List (BitVec 8))
     (v : Expr (.int w s)) (ini : Bool := false) (R : Nat → Bool := fun _ => false) (p : Expr .ptr := .temp tp)
     (top : Nat := 0x400) : Option (List (Option (BitVec 8))) :=
-  match execs [] (FLt top) R act0 (memOf bs) (selInstr [] none (.bfstore p v bf 8 ini) 0).1 with
+  match execs [] (FLt top) R act0 (memOf bs) (selInstr [] (vaFn none) (.bfstore p v bf 8 ini) 0).1 with
   | .ok (_, m) => some (window m)
   | _ => none
 
@@ -160,7 +160,7 @@ def accesses (is : List Mx.Instr) : List (Bool × Int) :=
 
 /-- The store of 0xABC to `bf12`'s three bytes (scratch from 0: the
 merged word is computed from `tmpReg 9`, the word read). -/
-def store12 : List Mx.Instr := (selInstr [] none (.bfstore (.temp tp) (ci 0xABC) bf12 8 false) 0).1
+def store12 : List Mx.Instr := (selInstr [] (vaFn none) (.bfstore (.temp tp) (ci 0xABC) bf12 8 false) 0).1
 
 /-- The word the store's reads leave in `tmpReg 9`, run on its own:
 every cover byte, the filled middle one included. -/
@@ -199,8 +199,8 @@ def scratchIn (c : List Mx.Instr × Nat) (k : Nat) : Bool :=
 /-- An `int` value with scratch of its own: `1 + 2`. -/
 def sum12 : Expr (.int .b32 true) := .bin .add (ci 1) (ci 2)
 
-def ld5 := selInstr [] none (.bfload (w := .b64) (s := true) ⟨1⟩ (.temp tp) bf12 8) 5
-def st5 := selInstr [] none (.bfstore (.temp tp) sum12 bf12 8 false) 5
+def ld5 := selInstr [] (vaFn none) (.bfload (w := .b64) (s := true) ⟨1⟩ (.temp tp) bf12 8) 5
+def st5 := selInstr [] (vaFn none) (.bfstore (.temp tp) sum12 bf12 8 false) 5
 
 /-- A load of a field, then a store of a computed value to it. -/
 def bfBody : List Cfg.Inst :=

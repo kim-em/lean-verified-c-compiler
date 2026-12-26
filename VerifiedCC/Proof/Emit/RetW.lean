@@ -23,7 +23,7 @@ namespace VerifiedCC.Proof.Emit
 open VerifiedCC.IR VerifiedCC.Backend.X64 VerifiedCC.Bridge
 
 theorem block_selFunc {opt : List Rules.Rule} {cb : Bool} {f : Cfg.Func} {l : IR.Label} {b : Mx.Block} (h : (Select.selFunc opt cb f).block l = some b) :
-    b = Select.entryBlock f ∨ ∃ bc k, (l, bc) ∈ f.blocks ∧ b = (Select.selBlock opt cb f.va bc k).1 := by
+    b = Select.entryBlock f ∨ ∃ bc k, (l, bc) ∈ f.blocks ∧ b = (Select.selBlock opt cb f bc k).1 := by
   unfold Mx.Func.block at h
   obtain ⟨⟨l', b'⟩, hf, rfl⟩ := Option.map_eq_some_iff.mp h
   have hm := List.mem_of_find?_eq_some hf
@@ -32,7 +32,7 @@ theorem block_selFunc {opt : List Rules.Rule} {cb : Bool} {f : Cfg.Func} {l : IR
   simp only [Select.selFunc, List.mem_cons, Prod.mk.injEq] at hm
   rcases hm with ⟨-, rfl⟩ | hm
   · exact .inl rfl
-  · exact .inr (Select.mem_selBlocks opt cb f.va hm)
+  · exact .inr (Select.mem_selBlocks opt cb f hm)
 
 /-- **A selected function's returns have its result's width**, when the
 `Cfg` function's returns are of its result type. -/
@@ -58,7 +58,7 @@ theorem retW_selFunc {opt : List Rules.Rule} {cb : Bool} {f : Cfg.Func} (hr : �
         rw [← hty, ← ht.1]; rfl
     | jump e => simp [hterm, Select.selTerm_jump] at ht
     | branch c t e =>
-      rcases Select.selTerm_branch_cases opt cb c t e (Select.selBody opt f.va bc.body k).2 with h | ⟨_, _, _, _, _, -, -, h⟩
+      rcases Select.selTerm_branch_cases opt cb c t e (Select.selBody opt f bc.body k).2 with h | ⟨_, _, _, _, _, -, -, h⟩
       · simp [hterm, Select.selTerm_branch _ _ _ _ _ _ h] at ht
       · simp [hterm, h, Select.cmpBranchK] at ht
     | trap => simp [hterm, Select.selTerm_trap] at ht

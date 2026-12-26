@@ -380,7 +380,7 @@ theorem exprTile_on {fa : Cfg.FAct} {a : Act} (h : ActOn S fa a) {t : Sty} {e : 
 
 theorem selInstr_on {fa : Cfg.FAct} {a : Act} (h : ActOn S fa a) (i : IR.Instr) (hS : ∀ p ∈ i.temps, p ∈ S)
     (hs : Rules.Legal i) {temps : FTemps} {m' : FMem} (hi : fa.instr FL R (fun x => !writable P FL a.heap x) m i = some (temps, m'))
-    (k : Nat) : ∃ ρ', execs P FL R a m (selInstr opt fa.fn.va i k).1 = .ok (ρ', m') ∧ RegsOn S (ofFTemps temps) ρ' := by
+    (k : Nat) : ∃ ρ', execs P FL R a m (selInstr opt fa.fn i k).1 = .ok (ρ', m') ∧ RegsOn S (ofFTemps temps) ρ' := by
   obtain ⟨temps', hi', hA⟩ := instr_congr (mergeT_agree S fa.temps a.regs) hS hi
   obtain ⟨ρ', he, hh⟩ := selInstr_flat (P := P) (FL := FL) (R := R) opt h.merged i hs hi' k
   exact ⟨ρ', he, hh.regsOn_of_agree hA⟩

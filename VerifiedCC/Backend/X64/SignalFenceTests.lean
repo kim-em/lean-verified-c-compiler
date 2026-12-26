@@ -58,7 +58,7 @@ def sixFences : String :=
   some ["acquire"]
 
 -- Selection drops the fence and keeps the temporary counter.
-#guard (Select.selInstr [] none (.asfence .acquire) 7).1.isEmpty && (Select.selInstr [] none (.asfence .acquire) 7).2 == 7
+#guard (Select.selInstr [] (Select.vaFn none) (.asfence .acquire) 7).1.isEmpty && (Select.selInstr [] (Select.vaFn none) (.asfence .acquire) 7).2 == 7
 
 -- Each of the six orders alone, and all six together: the same assembly
 -- as the empty function.

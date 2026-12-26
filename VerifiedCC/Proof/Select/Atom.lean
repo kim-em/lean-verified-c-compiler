@@ -157,7 +157,7 @@ temporaries. -/
 theorem selAtom_flat {R' : Nat → Bool} {fa : Cfg.FAct} {a : Act} (h : ActRel fa a) (i : IR.Instr)
     (hs : atomSelB i = true) {temps : FTemps} {m' : FMem}
     (hi : fa.instr FL R (fun x => !writable P FL a.heap x) m i = some (temps, m')) (k : Nat) :
-    ∃ pre ai ρs ρ', (selInstr opt fa.fn.va i k).1 = pre ++ [ai] ∧ execs P FL R' a m pre = .ok (ρs, m) ∧
+    ∃ pre ai ρs ρ', (selInstr opt fa.fn i k).1 = pre ++ [ai] ∧ execs P FL R' a m pre = .ok (ρs, m) ∧
       (∀ stk fstk, volByte FL a stk = Cfg.volAllB FL fa fstk →
         atomHit FL { a with regs := ρs } stk ai = fa.atomHit FL fstk i) ∧
       exec P FL R { a with regs := ρs } m ai = .ok (ρ', m') ∧ RegsHold (ofFTemps temps) ρ' := by
@@ -213,7 +213,7 @@ bytes. -/
 theorem selAtomHit_flat {R' : Nat → Bool} {fa : Cfg.FAct} {a : Act} (h : ActRel fa a) (i : IR.Instr)
     (hs : atomSelB i = true) {ev : C.Event} {temps : FTemps} {m' : FMem}
     (hi : fa.avinstr FL R (fun x => !writable P FL a.heap x) m i = some (ev, temps, m')) (k : Nat) :
-    ∃ pre ai ρs ρ', (selInstr opt fa.fn.va i k).1 = pre ++ [ai] ∧ execs P FL R' a m pre = .ok (ρs, m) ∧
+    ∃ pre ai ρs ρ', (selInstr opt fa.fn i k).1 = pre ++ [ai] ∧ execs P FL R' a m pre = .ok (ρs, m) ∧
       (∀ stk fstk, volByte FL a stk = Cfg.volAllB FL fa fstk →
         atomHit FL { a with regs := ρs } stk ai = fa.atomHit FL fstk i) ∧
       aexec P FL R { a with regs := ρs } m ai = .ok (ev, ρ', m') ∧ RegsHold (ofFTemps temps) ρ' := by
@@ -313,7 +313,7 @@ holding every one the operation mentions. -/
 theorem selAtom_on {R' : Nat → Bool} {S : List (Nat × Sty)} {fa : Cfg.FAct} {a : Act} (h : ActOn S fa a)
     (i : IR.Instr) (hs : atomSelB i = true) (hS : ∀ p ∈ i.temps, p ∈ S) {temps : FTemps} {m' : FMem}
     (hi : fa.instr FL R (fun x => !writable P FL a.heap x) m i = some (temps, m')) (k : Nat) :
-    ∃ pre ai ρs ρ', (selInstr opt fa.fn.va i k).1 = pre ++ [ai] ∧ execs P FL R' a m pre = .ok (ρs, m) ∧
+    ∃ pre ai ρs ρ', (selInstr opt fa.fn i k).1 = pre ++ [ai] ∧ execs P FL R' a m pre = .ok (ρs, m) ∧
       (∀ stk fstk, volByte FL a stk = Cfg.volAllB FL fa fstk →
         atomHit FL { a with regs := ρs } stk ai = fa.atomHit FL fstk i) ∧
       exec P FL R { a with regs := ρs } m ai = .ok (ρ', m') ∧ RegsOn S (ofFTemps temps) ρ' := by
@@ -328,7 +328,7 @@ holding every one the access mentions. -/
 theorem selAtomHit_on {R' : Nat → Bool} {S : List (Nat × Sty)} {fa : Cfg.FAct} {a : Act} (h : ActOn S fa a)
     (i : IR.Instr) (hs : atomSelB i = true) (hS : ∀ p ∈ i.temps, p ∈ S) {ev : C.Event} {temps : FTemps}
     {m' : FMem} (hi : fa.avinstr FL R (fun x => !writable P FL a.heap x) m i = some (ev, temps, m')) (k : Nat) :
-    ∃ pre ai ρs ρ', (selInstr opt fa.fn.va i k).1 = pre ++ [ai] ∧ execs P FL R' a m pre = .ok (ρs, m) ∧
+    ∃ pre ai ρs ρ', (selInstr opt fa.fn i k).1 = pre ++ [ai] ∧ execs P FL R' a m pre = .ok (ρs, m) ∧
       (∀ stk fstk, volByte FL a stk = Cfg.volAllB FL fa fstk →
         atomHit FL { a with regs := ρs } stk ai = fa.atomHit FL fstk i) ∧
       aexec P FL R { a with regs := ρs } m ai = .ok (ev, ρ', m') ∧ RegsOn S (ofFTemps temps) ρ' := by
@@ -360,7 +360,7 @@ theorem selAlock_on {R' : Nat → Bool} {S : List (Nat × Sty)} {fa : Cfg.FAct} 
     {temps : FTemps} {m' : FMem}
     (hi : fa.instr FL R (fun x => !writable P FL a.heap x) m (.armw op x p v al o kd) = some (temps, m'))
     (k : Nat) :
-    ∃ pre ai ρs ρ', (selInstr opt fa.fn.va (.armw op x p v al o kd) k).1 = pre ++ [ai] ∧
+    ∃ pre ai ρs ρ', (selInstr opt fa.fn (.armw op x p v al o kd) k).1 = pre ++ [ai] ∧
       execs P FL R' a m pre = .ok (ρs, m) ∧
       (∀ stk fstk, volByte FL a stk = Cfg.volAllB FL fa fstk →
         atomHit FL { a with regs := ρs } stk ai = fa.atomHit FL fstk (.armw op x p v al o kd)) ∧
@@ -394,7 +394,7 @@ theorem selAlockHit_on {R' : Nat → Bool} {S : List (Nat × Sty)} {fa : Cfg.FAc
     {ev : C.Event} {temps : FTemps} {m' : FMem}
     (hi : fa.avinstr FL R (fun x => !writable P FL a.heap x) m (.armw op x p v al o kd) = some (ev, temps, m'))
     (k : Nat) :
-    ∃ pre ai ρs ρ', (selInstr opt fa.fn.va (.armw op x p v al o kd) k).1 = pre ++ [ai] ∧
+    ∃ pre ai ρs ρ', (selInstr opt fa.fn (.armw op x p v al o kd) k).1 = pre ++ [ai] ∧
       execs P FL R' a m pre = .ok (ρs, m) ∧
       (∀ stk fstk, volByte FL a stk = Cfg.volAllB FL fa fstk →
         atomHit FL { a with regs := ρs } stk ai = fa.atomHit FL fstk (.armw op x p v al o kd)) ∧
@@ -476,9 +476,9 @@ theorem item_atom {a : Act} {code : List Mx.Instr} {term : Mx.Term}
     obtain ⟨pre, ai, ρs, ρ', hc, he, hhit, hx, hρ⟩ :=
       selAtom_on (R' := rsv FL a stk) (opt := opt) hB.act.on i hs hS hfi' k
     have hhm : atomHit FL { a with regs := ρs } stk ai = false := (hhit stk fstk hvb).trans hh
-    have hstut : stut opt cb fa.fn.va k (.op i :: b) fterm = pre := by
+    have hstut : stut opt cb fa.fn k (.op i :: b) fterm = pre := by
       rw [stut_op _ _ _ _ _ _ hve hf hsf, hc, List.dropLast_concat]
-    refine .inr ⟨ρs, m, ai :: selRest opt cb fa.fn.va (selInstr opt fa.fn.va i k).2 b fterm, ?_, hstut ▸ he, ?_, ?_⟩
+    refine .inr ⟨ρs, m, ai :: selRest opt cb fa.fn (selInstr opt fa.fn i k).2 b fterm, ?_, hstut ▸ he, ?_, ?_⟩
     · rw [hB.code, hstut]
       simp only [selRest, selBody_cons, selInst, hc]
       simp
@@ -486,7 +486,7 @@ theorem item_atom {a : Act} {code : List Mx.Instr} {term : Mx.Term}
     · intro l' t' hs'
       obtain ⟨rfl, rfl⟩ := step_exec_det hx hhm hs'
       exact ⟨_, _, Plus.single' (Cfg.FStep.instr hfi), R.bnd (a := { a with regs := ρ' })
-        (k := (selInstr opt fa.fn.va i k).2)
+        (k := (selInstr opt fa.fn i k).2)
         { code := rfl, term := by rw [hB.term]; rfl, act := hB.act.update hρ, body := hB.body.tail, srel := hB.srel,
           sinv := hB.sinv, ainv := hB.ainv, out := hB.out, mem := hB.mem.dom (instr_dom hfi) } |>.rs⟩
   | true =>
@@ -500,9 +500,9 @@ theorem item_atom {a : Act} {code : List Mx.Instr} {term : Mx.Term}
     obtain ⟨pre, ai, ρs, ρ', hc, he, hhit, hx, hρ⟩ :=
       selAtomHit_on (R' := rsv FL a stk) (opt := opt) hB.act.on i hs hS hfi' k
     have hhm : atomHit FL { a with regs := ρs } stk ai = true := (hhit stk fstk hvb).trans hh
-    have hstut : stut opt cb fa.fn.va k (.op i :: b) fterm = pre := by
+    have hstut : stut opt cb fa.fn k (.op i :: b) fterm = pre := by
       rw [stut_op _ _ _ _ _ _ hve hf hsf, hc, List.dropLast_concat]
-    refine .inr ⟨ρs, m, ai :: selRest opt cb fa.fn.va (selInstr opt fa.fn.va i k).2 b fterm, ?_, hstut ▸ he, ?_, ?_⟩
+    refine .inr ⟨ρs, m, ai :: selRest opt cb fa.fn (selInstr opt fa.fn i k).2 b fterm, ?_, hstut ▸ he, ?_, ?_⟩
     · rw [hB.code, hstut]
       simp only [selRest, selBody_cons, selInst, hc]
       simp
@@ -510,7 +510,7 @@ theorem item_atom {a : Act} {code : List Mx.Instr} {term : Mx.Term}
     · intro l' t' hs'
       obtain ⟨rfl, rfl⟩ := step_atomVol_det hhm hx hs'
       exact ⟨_, _, Plus.single' (Cfg.FStep.atomVol hh hfi), R.bnd (a := { a with regs := ρ' })
-        (k := (selInstr opt fa.fn.va i k).2)
+        (k := (selInstr opt fa.fn i k).2)
         { code := rfl, term := by rw [hB.term]; rfl, act := hB.act.update hρ, body := hB.body.tail, srel := hB.srel,
           sinv := hB.sinv, ainv := hB.ainv, out := hB.out, mem := hB.mem.dom (avinstr_dom hfi) } |>.rs⟩
 
@@ -551,9 +551,9 @@ theorem item_alock {a : Act} {code : List Mx.Instr} {term : Mx.Term}
     obtain ⟨pre, ai, ρs, ρ', hc, he, hhit, hx, hρ⟩ :=
       selAlock_on (R' := rsv FL a stk) (opt := opt) hB.act.on hs x p v al o kd hS hxS hfi' k
     have hhm : atomHit FL { a with regs := ρs } stk ai = false := (hhit stk fstk hvb).trans hh
-    have hstut : stut opt cb fa.fn.va k (.op (IR.Instr.armw op x p v al o kd) :: b) fterm = pre := by
+    have hstut : stut opt cb fa.fn k (.op (IR.Instr.armw op x p v al o kd) :: b) fterm = pre := by
       rw [stut_op _ _ _ _ _ _ hve hf, hc, List.dropLast_concat]
-    refine .inr ⟨ρs, m, ai :: selRest opt cb fa.fn.va (selInstr opt fa.fn.va (IR.Instr.armw op x p v al o kd) k).2 b fterm, ?_, hstut ▸ he, ?_, ?_⟩
+    refine .inr ⟨ρs, m, ai :: selRest opt cb fa.fn (selInstr opt fa.fn (IR.Instr.armw op x p v al o kd) k).2 b fterm, ?_, hstut ▸ he, ?_, ?_⟩
     · rw [hB.code, hstut]
       simp only [selRest, selBody_cons, selInst, hc]
       simp
@@ -561,7 +561,7 @@ theorem item_alock {a : Act} {code : List Mx.Instr} {term : Mx.Term}
     · intro l' t' hs'
       obtain ⟨rfl, rfl⟩ := step_exec_det hx hhm hs'
       exact ⟨_, _, Plus.single' (Cfg.FStep.instr hfi), R.bnd (a := { a with regs := ρ' })
-        (k := (selInstr opt fa.fn.va (IR.Instr.armw op x p v al o kd) k).2)
+        (k := (selInstr opt fa.fn (IR.Instr.armw op x p v al o kd) k).2)
         { code := rfl, term := by rw [hB.term]; rfl, act := hB.act.update hρ, body := hB.body.tail, srel := hB.srel,
           sinv := hB.sinv, ainv := hB.ainv, out := hB.out, mem := hB.mem.dom (instr_dom hfi) } |>.rs⟩
   | true =>
@@ -575,9 +575,9 @@ theorem item_alock {a : Act} {code : List Mx.Instr} {term : Mx.Term}
     obtain ⟨pre, ai, ρs, ρ', hc, he, hhit, hx, hρ⟩ :=
       selAlockHit_on (R' := rsv FL a stk) (opt := opt) hB.act.on hs x p v al o kd hS hxS hfi' k
     have hhm : atomHit FL { a with regs := ρs } stk ai = true := (hhit stk fstk hvb).trans hh
-    have hstut : stut opt cb fa.fn.va k (.op (IR.Instr.armw op x p v al o kd) :: b) fterm = pre := by
+    have hstut : stut opt cb fa.fn k (.op (IR.Instr.armw op x p v al o kd) :: b) fterm = pre := by
       rw [stut_op _ _ _ _ _ _ hve hf, hc, List.dropLast_concat]
-    refine .inr ⟨ρs, m, ai :: selRest opt cb fa.fn.va (selInstr opt fa.fn.va (IR.Instr.armw op x p v al o kd) k).2 b fterm, ?_, hstut ▸ he, ?_, ?_⟩
+    refine .inr ⟨ρs, m, ai :: selRest opt cb fa.fn (selInstr opt fa.fn (IR.Instr.armw op x p v al o kd) k).2 b fterm, ?_, hstut ▸ he, ?_, ?_⟩
     · rw [hB.code, hstut]
       simp only [selRest, selBody_cons, selInst, hc]
       simp
@@ -585,7 +585,7 @@ theorem item_alock {a : Act} {code : List Mx.Instr} {term : Mx.Term}
     · intro l' t' hs'
       obtain ⟨rfl, rfl⟩ := step_atomVol_det hhm hx hs'
       exact ⟨_, _, Plus.single' (Cfg.FStep.atomVol hh hfi), R.bnd (a := { a with regs := ρ' })
-        (k := (selInstr opt fa.fn.va (IR.Instr.armw op x p v al o kd) k).2)
+        (k := (selInstr opt fa.fn (IR.Instr.armw op x p v al o kd) k).2)
         { code := rfl, term := by rw [hB.term]; rfl, act := hB.act.update hρ, body := hB.body.tail, srel := hB.srel,
           sinv := hB.sinv, ainv := hB.ainv, out := hB.out, mem := hB.mem.dom (avinstr_dom hfi) } |>.rs⟩
 

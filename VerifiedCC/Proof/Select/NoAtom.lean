@@ -62,7 +62,7 @@ theorem NoAtom.atomHit {FL : Bridge.FlatLayout} {a : Mx.Act} {stk : List Mx.Fram
 
 section
 
-variable {opt : List Rule} {va : VaOffs}
+variable {opt : List Rule} {vf : Cfg.Func}
 
 private theorem eIn {t : Sty} (e : Expr t) : ExprIn (fun _ => True) (fun _ => True) e :=
   ⟨fun _ _ => trivial, fun _ _ => trivial⟩
@@ -89,7 +89,7 @@ private theorem bfNA {a : Mx.Addr} {o : Mx.Opnd} {y : Mx.Instr} (h : BfInstr a o
 
 /-- **The code of an instruction other than an atomic operation** has no
 atomic access. -/
-theorem selInstr_noAtom (i : IR.Instr) (ha : i.isAtomic = false) (k : Nat) : NoAtom (selInstr opt va i k).1 := by
+theorem selInstr_noAtom (i : IR.Instr) (ha : i.isAtomic = false) (k : Nat) : NoAtom (selInstr opt vf i k).1 := by
   cases i with
   | call dst f sig args =>
     cases f with
@@ -99,6 +99,7 @@ theorem selInstr_noAtom (i : IR.Instr) (ha : i.isAtomic = false) (k : Nat) : NoA
   | vstore p v al => rw [selInstr_vstore]; exact ((addrNA p k).append (exprNA v _)).append (one rfl)
   | vaStart p =>
     rw [selInstr_vaStart]
+    generalize vf.va = va
     rcases va with _ | ⟨gp, fp, o⟩
     · exact NoAtom.nil
     refine (addrNA p k).append (NoAtom.of_mem fun y hy => ?_)
@@ -125,14 +126,14 @@ theorem selInstr_noAtom (i : IR.Instr) (ha : i.isAtomic = false) (k : Nat) : NoA
     rw [selInstr_bfstore]
     exact ((addrNA p k).append (exprNA v _)).append (NoAtom.of_mem fun y hy => bfNA (bfStoreCode_bf hy))
   | _ =>
-    rw [selInstr_tile opt va (fun _ _ _ _ h => by cases h) rfl rfl rfl rfl]
+    rw [selInstr_tile opt vf (fun _ _ _ _ h => by cases h) rfl rfl rfl rfl]
     exact NoAtom.of_codeIn (tileInstr_in (S := fun _ => True) (G := fun _ => True) opt _
       ⟨fun _ _ => trivial, fun _ _ => trivial⟩ k)
 
 /-- **All but the last instruction of any instruction's code** have no
 atomic access: an atomic operation's code is its operands' code, then
 the access. -/
-theorem selInstr_dropLast_noAtom (i : IR.Instr) (k : Nat) : NoAtom (selInstr opt va i k).1.dropLast := by
+theorem selInstr_dropLast_noAtom (i : IR.Instr) (k : Nat) : NoAtom (selInstr opt vf i k).1.dropLast := by
   cases hat : i.isAtomic with
   | false => exact (selInstr_noAtom i hat k).sub fun _ h => List.dropLast_subset _ h
   | true =>

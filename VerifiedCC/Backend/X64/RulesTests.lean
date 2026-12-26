@@ -110,19 +110,19 @@ def ti (i : Nat) : Temp .cint := ⟨i⟩
 def g : SymRef := { name := "g" }
 
 theorem load_sym :
-    (selInstr [] none (.load (ti 0) (.sym g) 4 .plain) 0).1 = [.mov .b32 (tempReg (ti 0)) (.mem { base := .sym g })] := by
+    (selInstr [] (vaFn none) (.load (ti 0) (.sym g) 4 .plain) 0).1 = [.mov .b32 (tempReg (ti 0)) (.mem { base := .sym g })] := by
   decide +kernel
 
 theorem load_slot :
-    (selInstr [] none (.load (ti 0) (.slot 3) 4 .plain) 0).1 = [.mov .b32 (tempReg (ti 0)) (.mem { base := .slot 3 })] := by
+    (selInstr [] (vaFn none) (.load (ti 0) (.slot 3) 4 .plain) 0).1 = [.mov .b32 (tempReg (ti 0)) (.mem { base := .slot 3 })] := by
   decide +kernel
 
 theorem store_sym :
-    (selInstr [] none (.store (.sym g) (.temp (ti 0)) 4) 0).1 = [.store .b32 { base := .sym g } (.reg (tempReg (ti 0)))] := by
+    (selInstr [] (vaFn none) (.store (.sym g) (.temp (ti 0)) 4) 0).1 = [.store .b32 { base := .sym g } (.reg (tempReg (ti 0)))] := by
   decide +kernel
 
 theorem store_slot :
-    (selInstr [] none (.store (.slot 3) (.temp (ti 0)) 4) 0).1 = [.store .b32 { base := .slot 3 } (.reg (tempReg (ti 0)))] := by
+    (selInstr [] (vaFn none) (.store (.slot 3) (.temp (ti 0)) 4) 0).1 = [.store .b32 { base := .slot 3 } (.reg (tempReg (ti 0)))] := by
   decide +kernel
 
 /-! ### Copies -/
@@ -131,7 +131,7 @@ def pd : Temp .ptr := ⟨0⟩
 def ps : Temp .ptr := ⟨1⟩
 
 /-- The tile of `*pd := *ps` for `n` bytes. -/
-def copyOf (n : Nat) : List Mx.Instr := (selInstr [] none (.copy (.temp pd) (.temp ps) n []) 0).1
+def copyOf (n : Nat) : List Mx.Instr := (selInstr [] (vaFn none) (.copy (.temp pd) (.temp ps) n []) 0).1
 
 /-- One piece of width `w` at offset `o`, through scratch register `j`. -/
 def piece (w : Bits) (o j : Nat) : List Mx.Instr :=
@@ -311,7 +311,7 @@ def wrongBoth {t : Sty} (e : Expr t) : Bool :=
 
 /-- An instruction's code, run: the register `r` after it. -/
 def runInstr (i : IR.Instr) (r : Mx.VReg) : Option (BitVec 64) :=
-  (runMem fregs (fun _ => none) (selInstr [] none i 0).1).map fun (ρ, _) => ρ r
+  (runMem fregs (fun _ => none) (selInstr [] (vaFn none) i 0).1).map fun (ρ, _) => ρ r
 
 def fv {t : Sty} (x : Temp t) : Option (BitVec t.width) := Expr.feval (fun _ => none) (fun _ => none) fenv (.temp x)
 
@@ -497,11 +497,11 @@ def fs (i : Nat) : Temp (.flt .f32) := ⟨i⟩
 /-- `d = f(x, n)` with `double f(float, int)`: the floating argument
 and the result are SSE, the integer argument INTEGER. -/
 theorem call_flt_selected :
-    selInstr [] none (.call (some ⟨.flt .f64, fd 1⟩) (.direct g) { params := [.flt .f32, .cint], ret := some (.flt .f64) }
+    selInstr [] (vaFn none) (.call (some ⟨.flt .f64, fd 1⟩) (.direct g) { params := [.flt .f32, .cint], ret := some (.flt .f64) }
         [⟨.flt .f32, .temp (fs 2)⟩, ⟨.cint, .temp (ti 3)⟩]) 0 =
       ([.call g [⟨.b32, false, tempReg (fs 2), true⟩, ⟨.b32, true, tempReg (ti 3), false⟩]
         (some (.b64, true, some (tempReg (fd 1))))], 0) ∧
-    selInstr [] none (.call (some ⟨.flt .f32, fs 1⟩) (.indirect (.temp ⟨4⟩)) { params := [.cint, .flt .f64], ret := some (.flt .f32) }
+    selInstr [] (vaFn none) (.call (some ⟨.flt .f32, fs 1⟩) (.indirect (.temp ⟨4⟩)) { params := [.cint, .flt .f64], ret := some (.flt .f32) }
         [⟨.cint, .temp (ti 3)⟩, ⟨.flt .f64, .temp (fd 2)⟩]) 0 =
       ([.callInd (tempReg (⟨4⟩ : Temp .ptr)) [⟨.b32, true, tempReg (ti 3), false⟩, ⟨.b64, false, tempReg (fd 2), true⟩]
         (some (.b32, true, some (tempReg (fs 1))))], 0) := by
@@ -516,11 +516,11 @@ theorem ret_flt_selected :
 /-- A discarded floating result keeps its class, directly and through
 a pointer (`f(x, n)` and `(*p)(x, n)` with `double f(float, int)`). -/
 theorem call_flt_discarded :
-    selInstr [] none (.call none (.direct g) { params := [.flt .f32, .cint], ret := some (.flt .f64) }
+    selInstr [] (vaFn none) (.call none (.direct g) { params := [.flt .f32, .cint], ret := some (.flt .f64) }
         [⟨.flt .f32, .temp (fs 2)⟩, ⟨.cint, .temp (ti 3)⟩]) 0 =
       ([.call g [⟨.b32, false, tempReg (fs 2), true⟩, ⟨.b32, true, tempReg (ti 3), false⟩]
         (some (.b64, true, none))], 0) ∧
-    selInstr [] none (.call none (.indirect (.temp ⟨4⟩)) { params := [.flt .f32, .cint], ret := some (.flt .f64) }
+    selInstr [] (vaFn none) (.call none (.indirect (.temp ⟨4⟩)) { params := [.flt .f32, .cint], ret := some (.flt .f64) }
         [⟨.flt .f32, .temp (fs 2)⟩, ⟨.cint, .temp (ti 3)⟩]) 0 =
       ([.callInd (tempReg (⟨4⟩ : Temp .ptr)) [⟨.b32, false, tempReg (fs 2), true⟩, ⟨.b32, true, tempReg (ti 3), false⟩]
         (some (.b64, true, none))], 0) := by

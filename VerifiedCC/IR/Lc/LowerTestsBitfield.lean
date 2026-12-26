@@ -320,7 +320,7 @@ def runF (src : String) (bs : List (BitVec 8)) (r : Nat := 1) : Option (List (Op
       | none => none
       | some fn =>
         let code := ((instrsOf fn.body).map unslot).foldl
-          (fun (acc : List Mx.Instr × Nat) i => let (c, k) := Select.selInstr [] none i acc.2; (acc.1 ++ c, k)) ([], 0)
+          (fun (acc : List Mx.Instr × Nat) i => let (c, k) := Select.selInstr [] (Select.vaFn none) i acc.2; (acc.1 ++ c, k)) ([], 0)
         match Mx.execs [] (FLt) (fun _ => false) act0 (memOf bs) code.1 with
         | .ok (ρ, m) => some (window m, ρ (Select.tempReg (⟨r⟩ : Temp (.int .b32 true))))
         | _ => none

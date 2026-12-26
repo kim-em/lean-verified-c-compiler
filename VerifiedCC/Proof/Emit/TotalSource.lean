@@ -162,14 +162,15 @@ theorem isyms_irSyms {i : IR.Instr} (h : Proof.Lower.ISyms G i) (hc : IRNotCall 
     | exact fun g hg => absurd hg List.not_mem_nil
     | exact hc.elim
 
-theorem selInstr_syms (opt : List Rules.Rule) (va : VaOffs) (i : IR.Instr) (h : Proof.Lower.ISyms G i)
-    (hc : IRNotCall i) (k : Nat) : MxSyms G (selInstr opt va i k).1 := by
+theorem selInstr_syms (opt : List Rules.Rule) (vf : Cfg.Func) (i : IR.Instr) (h : Proof.Lower.ISyms G i)
+    (hc : IRNotCall i) (k : Nat) : MxSyms G (selInstr opt vf i k).1 := by
   have hnc : ∀ dst f sig args, i ≠ .call dst f sig args := by
     rintro _ _ _ _ rfl; exact hc
   by_cases hva : i.isVa = true
   · cases i with
     | vaStart p =>
       rw [selInstr_vaStart]
+      generalize vf.va = va
       rcases va with _ | ⟨gp, fp, o⟩
       · exact MxSyms.nil
       have ha := selAddr_in (S := fun _ => True) opt p k (exprIn_syms h)
@@ -262,7 +263,7 @@ theorem selInstr_syms (opt : List Rules.Rule) (va : VaOffs) (i : IR.Instr) (h : 
     | asfence o => rw [selInstr_asfence]; exact MxSyms.nil
     | _ => simp [IR.Instr.isAtomic] at hat
   cases hv : Cfg.isVol i
-  · rw [selInstr_tile opt va hnc hv (by simpa using hva) (by simpa using hat) (by simpa using hbf)]
+  · rw [selInstr_tile opt vf hnc hv (by simpa using hva) (by simpa using hat) (by simpa using hbf)]
     exact MxSyms.of_codeIn (tileInstr_in opt i ⟨fun _ _ => trivial, isyms_irSyms h hc⟩ k)
   · cases i with
     | vload x p al q =>
@@ -856,9 +857,9 @@ end
 
 section
 open LeanCFrontend LeanCFrontend.Ast Proof.Lower Compile.Lower
-variable {p : Ast.Program} {opt : List Rules.Rule} {cb : Bool} {va : VaOffs}
+variable {p : Ast.Program} {opt : List Rules.Rule} {cb : Bool} {vf : Cfg.Func}
 
-theorem selInstr_good {i : IR.Instr} (h : BI p i) (k : Nat) : ∀ x ∈ (selInstr opt va i k).1, MGood p (C.usedSyms p) x := by
+theorem selInstr_good {i : IR.Instr} (h : BI p i) (k : Nat) : ∀ x ∈ (selInstr opt vf i k).1, MGood p (C.usedSyms p) x := by
   cases i with
   | call dst f sig args =>
     cases f with
@@ -900,10 +901,10 @@ theorem selInstr_good {i : IR.Instr} (h : BI p i) (k : Nat) : ∀ x ∈ (selInst
       · cases sig.ret <;> rfl
       · exact hft
   | _ =>
-    exact mGood_of_syms (selInstr_syms opt va _ h.1.1 trivial k)
+    exact mGood_of_syms (selInstr_syms opt vf _ h.1.1 trivial k)
 
 theorem selInst_good {i : Cfg.Inst} (h : InstGood p i) (k : Nat) :
-    ∀ x ∈ (selInst opt va i k).1, MGood p (C.usedSyms p) x := by
+    ∀ x ∈ (selInst opt vf i k).1, MGood p (C.usedSyms p) x := by
   cases i with
   | op i => exact selInstr_good h k
   | alloc _ | free _ | dynAlloc _ _ _ | alloca _ _ => intro x hx; exact nomatch hx
@@ -965,7 +966,7 @@ end
 
 section
 open LeanCFrontend LeanCFrontend.Ast Proof.Lower Compile.Lower
-variable {p : Ast.Program} {q : Lc.Unit} {opt : List Rules.Rule} {cb : Bool} {va : VaOffs}
+variable {p : Ast.Program} {q : Lc.Unit} {opt : List Rules.Rule} {cb : Bool} {vf : Cfg.Func}
 
 theorem entryBlock_good (f : Cfg.Func) : ∀ x ∈ (entryBlock f).body, MGood p (C.usedSyms p) x := by
   intro x hx
@@ -976,7 +977,7 @@ theorem entryBlock_good (f : Cfg.Func) : ∀ x ∈ (entryBlock f).body, MGood p 
   · exact ⟨by simp [instrSyms, opndSyms, addrSyms], trivial⟩
 
 theorem selBody_good : ∀ {is : List Cfg.Inst}, (∀ i ∈ is, InstGood p i) → ∀ k,
-    ∀ x ∈ (selBody opt va is k).1, MGood p (C.usedSyms p) x
+    ∀ x ∈ (selBody opt vf is k).1, MGood p (C.usedSyms p) x
   | [], _, k => by simp [selBody_nil]
   | i :: is, h, k => by
     rw [selBody_cons]
@@ -986,11 +987,11 @@ theorem selBody_good : ∀ {is : List Cfg.Inst}, (∀ i ∈ is, InstGood p i) �
     · exact selBody_good (fun j hj => h j (List.mem_cons_of_mem _ hj)) _ x hx
 
 theorem selBlock_good {ret : Option Sty} {b : Cfg.Block} (h : BlockGood p ret b) (k : Nat) :
-    (∀ x ∈ (selBlock opt cb va b k).1.body, MGood p (C.usedSyms p) x) ∧
-      (∀ g ∈ termSyms (selBlock opt cb va b k).1.term, SymGood p (C.usedSyms p) g) ∧
-      (∀ w r, (selBlock opt cb va b k).1.term = .ret (some (w, r)) → ret.map (fun t => (Mx.width t).n) = some w.n) := by
+    (∀ x ∈ (selBlock opt cb vf b k).1.body, MGood p (C.usedSyms p) x) ∧
+      (∀ g ∈ termSyms (selBlock opt cb vf b k).1.term, SymGood p (C.usedSyms p) g) ∧
+      (∀ w r, (selBlock opt cb vf b k).1.term = .ret (some (w, r)) → ret.map (fun t => (Mx.width t).n) = some w.n) := by
   obtain ⟨hi, ht⟩ := h
-  have := selTerm_good (opt := opt) (cb := cb) ht (selBody opt va b.body k).2
+  have := selTerm_good (opt := opt) (cb := cb) ht (selBody opt vf b.body k).2
   refine ⟨?_, this.2.1, this.2.2⟩
   rw [selBlock_body]
   intro x hx
@@ -1015,10 +1016,10 @@ theorem select_good {g : Cfg.Unit} (hg : ∀ fn ∈ g.funcs, ∀ lb ∈ fn.block
   rcases hlb with rfl | hlb
   · exact ⟨entryBlock_good _, by simp [entryBlock, termSyms], by simp [entryBlock, Backend.X64.retWidthOk]⟩
   · obtain ⟨l, mb⟩ := lb
-    obtain ⟨b, k, hlb', rfl⟩ := mem_selBlocks opt cb fn.va hlb
-    have := selBlock_good (opt := opt) (cb := cb) (va := fn.va) (hb _ hlb') k
+    obtain ⟨b, k, hlb', rfl⟩ := mem_selBlocks opt cb fn hlb
+    have := selBlock_good (opt := opt) (cb := cb) (vf := fn) (hb _ hlb') k
     refine ⟨this.1, this.2.1, ?_⟩
-    cases hterm : (selBlock opt cb fn.va b k).1.term with
+    cases hterm : (selBlock opt cb fn b k).1.term with
     | ret v =>
       cases v with
       | some v =>

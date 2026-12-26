@@ -115,25 +115,25 @@ theorem callsOut_prepare {f : Mx.Func} {l : IR.Label} {b : Mx.Block} {i : Mx.Ins
   · refine List.mem_append_left _ (List.mem_filter.mpr ⟨List.mem_map_of_mem hi, ?_⟩)
     cases i <;> simp_all [outInstr, Mx.Instr.rename, Destruct.isSelf]
 
-theorem mem_selBlocks_of {opt : List Rules.Rule} {cb : Bool} {va : Select.VaOffs} {l : IR.Label} {b : Cfg.Block} :
+theorem mem_selBlocks_of {opt : List Rules.Rule} {cb : Bool} {vf : Cfg.Func} {l : IR.Label} {b : Cfg.Block} :
     ∀ {bs : List (IR.Label × Cfg.Block)} {k : Nat}, (l, b) ∈ bs →
-      ∃ k', (l, (Select.selBlock opt cb va b k').1) ∈ Select.selBlocks opt cb va bs k
+      ∃ k', (l, (Select.selBlock opt cb vf b k').1) ∈ Select.selBlocks opt cb vf bs k
   | [], _, h => by cases h
   | (l', b') :: bs, k, h => by
     rcases List.mem_cons.mp h with h | h
     · cases h; exact ⟨k, List.mem_cons_self⟩
-    · obtain ⟨k', hk⟩ := mem_selBlocks_of (bs := bs) (k := (Select.selBlock opt cb va b' k).2) h
+    · obtain ⟨k', hk⟩ := mem_selBlocks_of (bs := bs) (k := (Select.selBlock opt cb vf b' k).2) h
       exact ⟨k', List.mem_cons_of_mem _ hk⟩
 
-theorem selBody_sub {opt : List Rules.Rule} {va : Select.VaOffs} {x : Cfg.Inst} :
+theorem selBody_sub {opt : List Rules.Rule} {vf : Cfg.Func} {x : Cfg.Inst} :
     ∀ {is : List Cfg.Inst} {k : Nat}, x ∈ is →
-      ∃ k', ∀ y ∈ (Select.selInst opt va x k').1, y ∈ (Select.selBody opt va is k).1
+      ∃ k', ∀ y ∈ (Select.selInst opt vf x k').1, y ∈ (Select.selBody opt vf is k).1
   | [], _, h => by cases h
   | i :: is, k, h => by
     rw [Select.selBody_cons]
     rcases List.mem_cons.mp h with rfl | h
     · exact ⟨k, fun y hy => List.mem_append_left _ hy⟩
-    · obtain ⟨k', hk⟩ := selBody_sub (is := is) (k := (Select.selInst opt va i k).2) h
+    · obtain ⟨k', hk⟩ := selBody_sub (is := is) (k := (Select.selInst opt vf i k).2) h
       exact ⟨k', fun y hy => List.mem_append_right _ (hk y hy)⟩
 
 /-- Register allocation and SSA destruction keep a function's variadic
@@ -158,9 +158,9 @@ theorem callsOut_selFunc (opt : List Rules.Rule) (cb : Bool) (f : Cfg.Func) (h :
     simp [Select.selFunc, h]
   obtain ⟨⟨l, b⟩, hb, h⟩ := List.any_eq_true.mp h
   obtain ⟨x, hx, h⟩ := List.any_eq_true.mp h
-  obtain ⟨k, hk⟩ := mem_selBlocks_of (opt := opt) (va := f.va) (k := 0) hb
-  obtain ⟨k', hk'⟩ := selBody_sub (opt := opt) (va := f.va) (k := k) hx
-  have : ∃ i ∈ (Select.selInst opt f.va x k').1, outInstr f.name i = true := by
+  obtain ⟨k, hk⟩ := mem_selBlocks_of (opt := opt) (vf := f) (k := 0) hb
+  obtain ⟨k', hk'⟩ := selBody_sub (opt := opt) (vf := f) (k := k) hx
+  have : ∃ i ∈ (Select.selInst opt f x k').1, outInstr f.name i = true := by
     split at h
     next dst g sig args =>
       refine ⟨.call g (Select.selArgs (Select.ET opt) args k').2.1 (Select.selDst sig.ret dst), ?_, ?_⟩

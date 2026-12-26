@@ -666,7 +666,7 @@ of the two `lea`s. -/
 theorem vaStart_flat (opt : List Rule) {m : FMem} {fa : Cfg.FAct} {a : Act} (h : ActRel fa a) (p : Expr .ptr)
     {temps : FTemps} {m' : FMem}
     (hi : fa.instr FL R (fun x => !writable P FL a.heap x) m (.vaStart p) = some (temps, m')) (k : Nat) :
-    ∃ ρ', execs P FL R a m (selInstr opt fa.fn.va (.vaStart p) k).1 = .ok (ρ', m') ∧
+    ∃ ρ', execs P FL R a m (selInstr opt fa.fn (.vaStart p) k).1 = .ok (ρ', m') ∧
       RegsHold (ofFTemps temps) ρ' := by
   simp only [Cfg.FAct.instr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
     Option.ite_none_right_eq_some, Option.some.injEq, Prod.mk.injEq] at hi
@@ -798,7 +798,7 @@ store of the 24 bytes read. -/
 theorem vaCopy_flat (opt : List Rule) {m : FMem} {fa : Cfg.FAct} {a : Act} (h : ActRel fa a) (d s : Expr .ptr)
     {temps : FTemps} {m' : FMem}
     (hi : fa.instr FL R (fun x => !writable P FL a.heap x) m (.vaCopy d s) = some (temps, m')) (k : Nat) :
-    ∃ ρ', execs P FL R a m (selInstr opt fa.fn.va (.vaCopy d s) k).1 = .ok (ρ', m') ∧
+    ∃ ρ', execs P FL R a m (selInstr opt fa.fn (.vaCopy d s) k).1 = .ok (ρ', m') ∧
       RegsHold (ofFTemps temps) ρ' := by
   simp only [Cfg.FAct.instr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
     Option.ite_none_right_eq_some, Option.some.injEq, Prod.mk.injEq] at hi
@@ -908,7 +908,7 @@ is written last, after the stores' addresses are read. -/
 theorem vaArg_flat (opt : List Rule) {m : FMem} {fa : Cfg.FAct} {a : Act} (h : ActRel fa a) {t : Sty}
     (x : Temp t) (p : Expr .ptr) (fn : Bool) {temps : FTemps} {m' : FMem}
     (hi : fa.instr FL R (fun x => !writable P FL a.heap x) m (.vaArg x p fn) = some (temps, m')) (k : Nat) :
-    ∃ ρ', execs P FL R a m (selInstr opt fa.fn.va (.vaArg x p fn) k).1 = .ok (ρ', m') ∧
+    ∃ ρ', execs P FL R a m (selInstr opt fa.fn (.vaArg x p fn) k).1 = .ok (ρ', m') ∧
       RegsHold (ofFTemps temps) ρ' := by
   simp only [Cfg.FAct.instr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
     Option.ite_none_right_eq_some, Option.some.injEq, Prod.mk.injEq] at hi
@@ -1221,11 +1221,11 @@ step is `Select.item_atom`'s or `Select.item_alock`'s) is never empty
 `va_end`, which has no code, and
 `va_start` in a function that is not variadic, where the flat
 `va_start` is undefined). -/
-theorem selInstr_ne_nil (opt : List Rule) (va : VaOffs) (i : IR.Instr) (hd : i.isDyn = false)
-    (ha : i.isAtomic = false) (hvs : ∀ p, i = .vaStart p → va.isSome = true)
+theorem selInstr_ne_nil (opt : List Rule) (vf : Cfg.Func) (i : IR.Instr) (hd : i.isDyn = false)
+    (ha : i.isAtomic = false) (hvs : ∀ p, i = .vaStart p → vf.va.isSome = true)
     (hve : ∀ p, i ≠ .vaEnd p)
     (k : Nat) :
-    (selInstr opt va i k).1 ≠ [] := by
+    (selInstr opt vf i k).1 ≠ [] := by
   cases i with
   | call dst f sig args =>
     cases f
@@ -1244,7 +1244,7 @@ theorem selInstr_ne_nil (opt : List Rule) (va : VaOffs) (i : IR.Instr) (hd : i.i
     exact List.append_ne_nil_of_right_ne_nil _ (List.cons_ne_nil _ _)
   | vaEnd p => exact absurd rfl (hve p)
   | vaCopy => rw [selInstr_vaCopy]; exact List.append_ne_nil_of_right_ne_nil _ (List.cons_ne_nil _ _)
-  | _ => rw [selInstr_tile opt va (fun _ _ _ _ h => by cases h) rfl rfl rfl rfl]
+  | _ => rw [selInstr_tile opt vf (fun _ _ _ _ h => by cases h) rfl rfl rfl rfl]
          exact tileInstr_ne_nil opt _ (fun _ _ _ _ h => by cases h) rfl hd ha rfl rfl k
 
 end VerifiedCC.Backend.X64.Select

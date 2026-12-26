@@ -130,28 +130,28 @@ def BodyOf (fn : Cfg.Func) (body : List Cfg.Inst) (term : Cfg.Term) : Prop :=
   ∃ l blk pre, (l, blk) ∈ fn.blocks ∧ blk.body = pre ++ body ∧ blk.term = term
 
 /-- The `Mx` code of the rest of a flat block of a function with variadic
-offsets `va`, tiled from scratch index `k`. -/
-def selRest (va : VaOffs) (k : Nat) (body : List Cfg.Inst) (term : Cfg.Term) : List Mx.Instr :=
-  (selBody opt va body k).1 ++ (selTerm opt cb term (selBody opt va body k).2).1
+offsets `vf`, tiled from scratch index `k`. -/
+def selRest (vf : Cfg.Func) (k : Nat) (body : List Cfg.Inst) (term : Cfg.Term) : List Mx.Instr :=
+  (selBody opt vf body k).1 ++ (selTerm opt cb term (selBody opt vf body k).2).1
 
 /-- The `Mx` terminator of the rest of a flat block, tiled from scratch
 index `k`. -/
-def selEnd (va : VaOffs) (k : Nat) (body : List Cfg.Inst) (term : Cfg.Term) : Mx.Term :=
-  (selTerm opt cb term (selBody opt va body k).2).2
+def selEnd (vf : Cfg.Func) (k : Nat) (body : List Cfg.Inst) (term : Cfg.Term) : Mx.Term :=
+  (selTerm opt cb term (selBody opt vf body k).2).2
 
-theorem selRest_nil (va : VaOffs) (k : Nat) (term : Cfg.Term) : selRest opt cb va k [] term = (selTerm opt cb term k).1 := rfl
+theorem selRest_nil (vf : Cfg.Func) (k : Nat) (term : Cfg.Term) : selRest opt cb vf k [] term = (selTerm opt cb term k).1 := rfl
 
-theorem selEnd_nil (va : VaOffs) (k : Nat) (term : Cfg.Term) : selEnd opt cb va k [] term = (selTerm opt cb term k).2 := rfl
+theorem selEnd_nil (vf : Cfg.Func) (k : Nat) (term : Cfg.Term) : selEnd opt cb vf k [] term = (selTerm opt cb term k).2 := rfl
 
 inductive FrRel : Mx.Frame → Cfg.FFrame → Prop
   | internal {opt : List Rules.Rule} {cb : Bool} {k : Nat} {a : Act} {fa : Cfg.FAct} {dst : Option ATemp} {fret : Option Sty} {rest : List Cfg.Inst}
       {term : Cfg.Term} :
       ARel gs opt cb FL fa a → BodyOf fa.fn rest term → (∀ d, dst = some d → fret = some d.1) →
-      FrRel (.internal a (selDst fret dst) (selRest opt cb fa.fn.va k rest term) (selEnd opt cb fa.fn.va k rest term)) (.internal fa dst rest term)
+      FrRel (.internal a (selDst fret dst) (selRest opt cb fa.fn k rest term) (selEnd opt cb fa.fn k rest term)) (.internal fa dst rest term)
   | pending {opt : List Rules.Rule} {cb : Bool} {k : Nat} {a : Act} {fa : Cfg.FAct} {dst : Option ATemp} {fret : Option Sty} {f : String}
       {rest : List Cfg.Inst} {term : Cfg.Term} :
       ARel gs opt cb FL fa a → BodyOf fa.fn rest term → (∀ d, dst = some d → fret = some d.1) →
-      FrRel (.pending a (selDst fret dst) (selRest opt cb fa.fn.va k rest term) (selEnd opt cb fa.fn.va k rest term))
+      FrRel (.pending a (selDst fret dst) (selRest opt cb fa.fn k rest term) (selEnd opt cb fa.fn k rest term))
         (.pending fa dst fret f rest term)
 
 inductive StkRel : List Mx.Frame → List Cfg.FFrame → Prop
@@ -164,8 +164,8 @@ inductive StkRel : List Mx.Frame → List Cfg.FFrame → Prop
 from scratch index `k`. -/
 structure Bnd (k : Nat) (a : Act) (code : List Mx.Instr) (term : Mx.Term) (stk : List Mx.Frame) (m : Mx.FMem)
     (fa : Cfg.FAct) (body : List Cfg.Inst) (fterm : Cfg.Term) (fstk : List Cfg.FFrame) : Prop where
-  code : code = selRest opt cb fa.fn.va k body fterm
-  term : term = selEnd opt cb fa.fn.va k body fterm
+  code : code = selRest opt cb fa.fn k body fterm
+  term : term = selEnd opt cb fa.fn k body fterm
   act : ARel gs opt cb FL fa a
   body : BodyOf fa.fn body fterm
   srel : StkRel gs FL stk fstk

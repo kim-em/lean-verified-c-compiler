@@ -425,12 +425,12 @@ def xq : IR.Temp (.int .b64 false) := ⟨1⟩
 def xd : IR.Temp .cint := ⟨1⟩
 
 theorem selected_aload_steps :
-    (Select.selInstr [] none (.aload xq vSym 8 .seqCst .plain) 0).1 =
+    (Select.selInstr [] (Select.vaFn none) (.aload xq vSym 8 .seqCst .plain) 0).1 =
         [.aload .b64 (Select.tempReg xq) { base := .sym { name := "v" } }] ∧
       OnlyStep LV (stA (regs2 0 0) (.aload .b64 (Select.tempReg xq) { base := .sym { name := "v" } }))
         (some (.vol false 0x2000 (.mk 64 0x1716151413121110)))
         (fun s => regOf s (Select.tempReg xq) = some 0x1716151413121110) ∧
-      (Select.selInstr [] none (.aload xd vSym 4 .seqCst .plain) 0).1 =
+      (Select.selInstr [] (Select.vaFn none) (.aload xd vSym 4 .seqCst .plain) 0).1 =
         [.aload .b32 (Select.tempReg xd) { base := .sym { name := "v" } }] ∧
       OnlyStep LV (stA (regs2 0 0) (.aload .b32 (Select.tempReg xd) { base := .sym { name := "v" } })) none
         (fun s => regOf s (Select.tempReg xd) = some 0x13121110) :=
