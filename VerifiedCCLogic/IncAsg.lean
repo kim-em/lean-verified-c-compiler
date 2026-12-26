@@ -327,13 +327,62 @@ structure IAS.OK (L : Linked) (a : Act) (m : Mem) (S : IAS) : Prop where
   avO : LoadsAvoid ⟨L, a⟩ m S.bx S.O
   avR : LoadsAvoid ⟨L, a⟩ m S.bx S.R
 
+/-- **`p` is fixed at offset `off` of `b`** in `m`: memory reads it as the
+literal `.blk b off .whole`, and pointer arithmetic or an access through it
+records no choice (`Mem.commitAdd`). It is the literal pointer, or an
+ambiguous one (`Ptr.amb`, `malloc`'s) whose choice is already made, for its
+second block. -/
+def PtrFixed (m : Mem) (p : Ptr) (b : BlockId) (off : Nat) : Prop :=
+  p = .blk b off .whole ∨ ∃ b₁ i, p = .amb b₁ b i .whole ∧ off = 0 ∧ m.choiceOf i = some true
+
+namespace PtrFixed
+variable {m M : Mem} {p : Ptr} {b : BlockId} {off : Nat}
+
+theorem blk (b : BlockId) (off : Nat) : PtrFixed m (.blk b off .whole) b off := .inl rfl
+
+theorem norm (h : PtrFixed m p b off) : m.norm p = .blk b off .whole := by
+  rcases h with rfl | ⟨b₁, i, rfl, rfl, hc⟩
+  · rfl
+  · simp [Mem.norm, hc]
+
+theorem commitAdd (h : PtrFixed m p b off) (k : Int) : m.commitAdd p k = m := by
+  rcases h with rfl | ⟨b₁, i, rfl, rfl, hc⟩
+  · unfold Mem.commitAdd; split <;> simp [Mem.commit]
+  · unfold Mem.commitAdd; split <;> simp [Mem.commit, hc]
+
+/-- A memory with `m`'s choices has `p` fixed alike. -/
+theorem of_choices (h : PtrFixed m p b off) (hc : M.ambChoice = m.ambChoice) (hr : M.ambRep = m.ambRep) :
+    PtrFixed M p b off := by
+  rcases h with rfl | ⟨b₁, i, rfl, rfl, h⟩
+  · exact .inl rfl
+  · exact .inr ⟨b₁, i, rfl, rfl, by simpa [Mem.choiceOf, hc, hr] using h⟩
+
+end PtrFixed
+
+/-- Revealing addresses keeps the choices. -/
+theorem revealMore_choices {m M : Mem} (h : Mem.RevealMore m M) : M.ambChoice = m.ambChoice ∧ M.ambRep = m.ambRep := by
+  induction h with
+  | refl => exact ⟨rfl, rfl⟩
+  | step hr _ ih =>
+    cases hr with
+    | known => exact ih
+    | fresh => exact ih
+  | dead hr _ ih =>
+    cases hr with
+    | fresh => exact ih
+    | _ => exact ih
+
+theorem storeMem_choices (m : Mem) (b : BlockId) (n : Nat) (v : Int) :
+    (storeMem m b n v).ambChoice = m.ambChoice ∧ (storeMem m b n v).ambRep = m.ambRep := by
+  unfold storeMem; split <;> exact ⟨rfl, rfl⟩
+
 /-- **The premises of `*(O + I)`**, those of `IAS.OK` the levels up to the
 indirection use (`IF`, `PF`, `DF`, and the read of `*(O + I)`,
 `TrackerTheorems/Logic/IncCall1.lean`): an lvalue `*(O + I)` read rather
 than assigned meets them too (`TrackerTheorems/VCG/IncIdx.lean`). -/
 structure IAS.PtrOK (L : Linked) (a : Act) (m : Mem) (S : IAS) : Prop where
   inc : Inc ⟨L, a⟩ m S.lv S.inc S.k S.ct S.bx S.n S.s S.al S.x S.r S.kl
-  ptr : ptrVal ⟨L, a⟩ m S.O = some (.blk S.bo S.o0 .whole)
+  ptr : ∃ p, ptrVal ⟨L, a⟩ m S.O = some p ∧ PtrFixed m p S.bo S.o0
   add : addPtr m (.blk S.bo S.o0 .whole) ((if S.sub then -S.vI L.target else S.vI L.target) * S.sz) = some S.q
   ne : S.bo ≠ S.bx
   vol : volFree ⟨L, a⟩ S.Lx = true
@@ -341,7 +390,7 @@ structure IAS.PtrOK (L : Linked) (a : Act) (m : Mem) (S : IAS) : Prop where
   avO : LoadsAvoid ⟨L, a⟩ m S.bx S.O
 
 theorem IAS.OK.toPtrOK {L : Linked} {a : Act} {m : Mem} {S : IAS} (hS : S.OK L a m) : S.PtrOK L a m :=
-  ⟨hS.inc, hS.ptr, hS.add, hS.ne, hS.vol, hS.agO, hS.avO⟩
+  ⟨hS.inc, ⟨_, hS.ptr, .blk _ _⟩, hS.add, hS.ne, hS.vol, hS.agO, hS.avO⟩
 
 instance {L : Linked} {a : Act} {m : Mem} {S : IAS} : CoeOut (S.OK L a m) (S.PtrOK L a m) := ⟨IAS.OK.toPtrOK⟩
 
@@ -557,24 +606,27 @@ variable {L : Linked} {a : Act} {m : Mem} {S : IAS}
 
 /-- The value of `O`, once evaluated. -/
 theorem IAS.PtrOK.o_done (hS : S.PtrOK L a m) {kO : RExpr} (hO : PE ⟨L, a⟩ m S.O kO) (hd : kO.done.isSome) :
-    ∃ fp, Reads fp ∧ kO = .val (.ptr (.blk S.bo S.o0 .whole)) fp := by
-  obtain ⟨q, fp, hq, hf, rfl⟩ := hO.done_ptr hd (by simp [hS.ptr])
-  rw [hS.ptr] at hq; cases hq; exact ⟨fp, hf, rfl⟩
+    ∃ p fp, Reads fp ∧ kO = .val (.ptr p) fp ∧ PtrFixed m p S.bo S.o0 := by
+  obtain ⟨p, hp, hfx⟩ := hS.ptr
+  obtain ⟨q, fp, hq, hf, rfl⟩ := hO.done_ptr hd (by simp [hp])
+  rw [hp] at hq; cases hq; exact ⟨_, fp, hf, rfl, hfx⟩
 
 /-- **The pointer addition is inert** in a memory `M` that has `O`'s
 block as `m` has it, when `I`'s operand, once a value, is `I`'s value. -/
-theorem IAS.PtrOK.inert_ptrAdd (hS : S.PtrOK L a m) {M : Mem} (hsh : shapeOf M S.bo = shapeOf m S.bo) {kO kI : RExpr}
+theorem IAS.PtrOK.inert_ptrAdd (hS : S.PtrOK L a m) {M : Mem} (hsh : shapeOf M S.bo = shapeOf m S.bo)
+    (hch : M.ambChoice = m.ambChoice ∧ M.ambRep = m.ambRep) {kO kI : RExpr}
     (hO : PE ⟨L, a⟩ m S.O kO) (htO : TAvoid S.bx kO)
     (hI : kI.done.isSome → ∃ fp, kI = .val (.int (S.vI L.target)) fp ∧ WAt S.bx fp) :
     Inert L a M (.op (.ptrAdd S.O S.I S.sz S.sub) S.tP [kO, kI]) := by
-  have hex : ∀ M₁, CellsLE M₁ M → (∀ k ∈ [kO, kI], k.done.isSome) →
+  have hex : ∀ M₁, CellsLE M₁ M → M₁.ambChoice = M.ambChoice ∧ M₁.ambRep = M.ambRep → (∀ k ∈ [kO, kI], k.done.isSome) →
       ∃ r' m', Red ⟨L, a⟩ (.op (.ptrAdd S.O S.I S.sz S.sub) S.tP [kO, kI]) M₁ r' m' := by
-    intro M₁ hce hd
-    obtain ⟨f₁, hf₁, rfl⟩ := hS.o_done hO (hd kO (by simp))
+    intro M₁ hce hc₁ hd
+    obtain ⟨p, f₁, hf₁, rfl, hfx⟩ := hS.o_done hO (hd kO (by simp))
     obtain ⟨f₂, rfl, hf₂⟩ := hI (hd kI (by simp))
     have hc := not_conflict_avoid hf₁ (fun t ht => htO t (by simpa [RExpr.touched] using ht)) hf₂
     refine ⟨_, _, .ptrAdd (p' := S.q) (noConflict_pair hc.1 hc.2) ?_⟩
-    simpa [Mem.norm] using ptrAdd_of_addPtr ((hce S.bo).trans (.of_eq hsh)) hS.add
+    rw [(hfx.of_choices (hc₁.1.trans hch.1) (hc₁.2.trans hch.2)).norm]
+    exact ptrAdd_of_addPtr ((hce S.bo).trans (.of_eq hsh)) hS.add
   exact {
     notBuiltin := rfl
     notCall := by intros; simp
@@ -591,7 +643,7 @@ theorem IAS.PtrOK.inert_ptrAdd (hS : S.PtrOK L a m) {M : Mem} (hsh : shapeOf M S
     notUB := by
       intro hu
       cases hu with
-      | placed hrm hs hn => exact hn (hex _ (cellsLE_revealMore hrm) hs.1)
+      | placed hrm hs hn => exact hn (hex _ (cellsLE_revealMore hrm) (revealMore_choices hrm) hs.1)
       | picked _ hrc => obtain ⟨_, _, _, _, hrt, -⟩ := hrc; simp [readTarget] at hrt
       | volObj hacc => simp [accessed] at hacc
       | nullptrAccess hn => simp [NullptrRedex] at hn
@@ -601,7 +653,7 @@ theorem IAS.PtrOK.inert_ptrAdd (hS : S.PtrOK L a m) {M : Mem} (hsh : shapeOf M S
       | volVa hva => simp [vaAccessed] at hva
       | earlyRead hl => simp [compoundLhs] at hl
       | earlyVolObj hl => simp [compoundLhs] at hl
-    slice := fun hs => hex _ (cellsLE_refl M) hs.1 }
+    slice := fun hs => hex _ (cellsLE_refl M) ⟨rfl, rfl⟩ hs.1 }
 
 /-- The memories `O`, `R` and `I`'s value forms are evaluated in: before
 `I`'s store or after it. -/
@@ -623,6 +675,11 @@ theorem IAS.PtrOK.shape (hS : S.PtrOK L a m) {M : Mem} (hM : S.InM L.target m M)
   rcases hM with rfl | rfl
   · rfl
   · exact shapeOf_of_blocks (storeMem_blocks_ne hS.ne)
+
+theorem IAS.InM.choices {T : Target} {M : Mem} (hM : S.InM T m M) : M.ambChoice = m.ambChoice ∧ M.ambRep = m.ambRep := by
+  rcases hM with rfl | rfl
+  · exact ⟨rfl, rfl⟩
+  · exact storeMem_choices _ _ _ _
 
 theorem PV.not_done_node {k : RExpr} (h : PV L a m S k) (hd : k.done = none) :
     ∃ kO fp, k = .op (.ptrAdd S.O S.I S.sz S.sub) S.tP [kO, .val (.int (S.vI L.target)) fp] ∧
@@ -654,7 +711,7 @@ theorem PV.inert {M : Mem} (hM : S.InM L.target m M) {k r₀ x k' : RExpr} (h : 
   cases h with
   | node hO ht hf =>
     rcases plug_pair hp with ⟨rfl, -⟩ | ⟨_, hp', -⟩ | ⟨_, hp', -⟩
-    · exact hS.inert_ptrAdd (hS.shape hM) hO ht (fun _ => ⟨_, rfl, hf⟩)
+    · exact hS.inert_ptrAdd (hS.shape hM) hM.choices hO ht (fun _ => ⟨_, rfl, hf⟩)
     · exact hO.inert_agree (hS.agOM hM) hp'
     · obtain ⟨rfl, -⟩ := plug_val hp'; exact inert_val
   | val => obtain ⟨rfl, -⟩ := plug_val hp; exact inert_val
@@ -664,13 +721,13 @@ theorem PV.inertRet {M : Mem} (hM : S.InM L.target m M) {k r₀ x k' : RExpr} (h
   cases h with
   | node hO ht hf =>
     rcases plugRet_pair hp with rfl | ⟨_, hp'⟩ | ⟨_, hp'⟩
-    · exact hS.inert_ptrAdd (hS.shape hM) hO ht (fun _ => ⟨_, rfl, hf⟩)
+    · exact hS.inert_ptrAdd (hS.shape hM) hM.choices hO ht (fun _ => ⟨_, rfl, hf⟩)
     · exact hO.inertRet_agree (hS.agOM hM) hp'
     · obtain ⟨rfl, -⟩ := plugRet_val hp'; exact inert_val
   | val => obtain ⟨rfl, -⟩ := plugRet_val hp; exact inert_val
 
 /-- The pointer addition's step, its operands evaluated: `q`. -/
-theorem IAS.PtrOK.red_ptrAdd {M : Mem} {kO kI : RExpr} (hO : PE ⟨L, a⟩ m S.O kO)
+theorem IAS.PtrOK.red_ptrAdd {M : Mem} (hM : S.InM L.target m M) {kO kI : RExpr} (hO : PE ⟨L, a⟩ m S.O kO)
     {fp : Footprint} (hf : WAt S.bx fp) (hkI : kI = .val (.int (S.vI L.target)) fp) {r' : RExpr} {M' : Mem}
     (hred : Red ⟨L, a⟩ (.op (.ptrAdd S.O S.I S.sz S.sub) S.tP [kO, kI]) M r' M') :
     M' = M ∧ ∃ fp', r' = .val (.ptr S.q) fp' ∧ WAt S.bx fp' := by
@@ -680,10 +737,14 @@ theorem IAS.PtrOK.red_ptrAdd {M : Mem} {kO kI : RExpr} (hO : PE ⟨L, a⟩ m S.O
   cases hred
   case ptrAdd =>
     obtain ⟨hq', hf₁⟩ := hO.ptr_inv
-    rw [hS.ptr] at hq'; cases hq'
-    have := ptrAdd_blk_inv (by simpa [Mem.norm] using ‹M.PtrAdd _ _ _›)
+    obtain ⟨p, hp, hfx⟩ := hS.ptr
+    rw [hp] at hq'; cases hq'
+    have hfx' := hfx.of_choices hM.choices.1 hM.choices.2
+    have hpa := ‹M.PtrAdd _ _ _›
+    rw [hfx'.norm] at hpa
+    have := ptrAdd_blk_inv hpa
     subst this
-    refine ⟨commitAdd_blk _ _ _ _, _, ?_, wat_append (wat_reads hf₁) hf⟩
+    refine ⟨hfx'.commitAdd _, _, ?_, wat_append (wat_reads hf₁) hf⟩
     rw [hq]
   case pendLift i _ _ _ hk =>
     match i, hk with
@@ -697,7 +758,7 @@ theorem PV.step {M : Mem} (hM : S.InM L.target m M) {k r₀ x k' : RExpr} {M' : 
   cases h with
   | node hO ht hf =>
     rcases plug_pair hp with ⟨rfl, rfl⟩ | ⟨kO', hp', rfl⟩ | ⟨_, hp', rfl⟩
-    · obtain ⟨rfl, fp', rfl, hf'⟩ := hS.red_ptrAdd hO hf rfl hred
+    · obtain ⟨rfl, fp', rfl, hf'⟩ := hS.red_ptrAdd hM hO hf rfl hred
       exact ⟨rfl, .val hf', by simp [pW]⟩
     · obtain ⟨rfl, hO', ht', hw⟩ := hO.step_agree (hS.agOM hM) hS.avO ht hp' hred
       exact ⟨rfl, .node hO' ht' hf, by simp [pW, incW]; omega⟩
@@ -713,7 +774,7 @@ theorem PV.exists {M : Mem} (hM : S.InM L.target m M) {k : RExpr} (h : PV L a m 
     obtain ⟨r₀, x', r', hp, ⟨e₀, he₀⟩, hred⟩ := exists_red hO' hdO
     exact ⟨_, _, _, _, .kid (i := 0) rfl hp, hred, he₀.not_builtin⟩
   | some _ =>
-    obtain ⟨r', M', hred⟩ := (hS.inert_ptrAdd (hS.shape hM) hO ht (fun _ => ⟨_, rfl, hf⟩)).slice
+    obtain ⟨r', M', hred⟩ := (hS.inert_ptrAdd (hS.shape hM) hM.choices hO ht (fun _ => ⟨_, rfl, hf⟩)).slice
       ⟨by intro k hk; simp at hk; rcases hk with rfl | rfl; · rw [hdO]; rfl
           · rfl, by simp [NodeInSlice]⟩
     exact ⟨_, _, _, _, .here, hred, rfl⟩
@@ -751,7 +812,7 @@ theorem PF.inert {k r₀ x k' : RExpr} {M : Mem} (h : PF L a m S k M) (hp : Plug
   | src => obtain ⟨rfl, -⟩ := plug_src hp; exact inert_src (by intros; simp)
   | node hO ht hI =>
     rcases plug_pair hp with ⟨rfl, -⟩ | ⟨_, hp', -⟩ | ⟨_, hp', -⟩
-    · exact hS.inert_ptrAdd rfl hO ht (fun hd => by rw [hI.not_done] at hd; cases hd)
+    · exact hS.inert_ptrAdd rfl ⟨rfl, rfl⟩ hO ht (fun hd => by rw [hI.not_done] at hd; cases hd)
     · obtain ⟨_, he₀, -⟩ := plug_PE hp' hO; exact he₀.inert
     · exact hI.inert hS hp'
   | vd hv => exact hv.inert hS (.inr rfl) hp
@@ -766,7 +827,7 @@ theorem PF.inertRet {k r₀ x k' : RExpr} {M : Mem} (h : PF L a m S k M) (hp : P
   | src => obtain ⟨rfl, -⟩ := plugRet_src hp; exact inert_src (by intros; simp)
   | node hO ht hI =>
     rcases plugRet_pair hp with rfl | ⟨_, hp'⟩ | ⟨_, hp'⟩
-    · exact hS.inert_ptrAdd rfl hO ht (fun hd => by rw [hI.not_done] at hd; cases hd)
+    · exact hS.inert_ptrAdd rfl ⟨rfl, rfl⟩ hO ht (fun hd => by rw [hI.not_done] at hd; cases hd)
     · obtain ⟨_, he₀⟩ := plugRet_PE hp' hO; exact he₀.inert
     · exact hI.inertRet hS hp'
   | vd hv => exact hv.inertRet hS (.inr rfl) hp
@@ -784,7 +845,7 @@ theorem PF.step {k r₀ x k' : RExpr} {M M' : Mem} (h : PF L a m S k M) (hp : Pl
     cases hred with
     | unfold hk' =>
       simp [kidsOf] at hk'; subst hk'
-      exact ⟨.node (.src (good_of_ptrVal hS.ptr)) TAvoid.src .src, by simp [pW, W, incW] <;> omega⟩
+      exact ⟨.node (.src (good_of_ptrVal hS.ptr.choose_spec.1)) TAvoid.src .src, by simp [pW, W, incW] <;> omega⟩
     | vmUnfold hk' => simp [vmKids] at hk'
   | @node kO kI hO ht hI =>
     rcases plug_pair hp with ⟨rfl, rfl⟩ | ⟨kO', hp', rfl⟩ | ⟨kI', hp', rfl⟩
