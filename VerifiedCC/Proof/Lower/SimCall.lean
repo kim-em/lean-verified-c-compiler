@@ -661,7 +661,7 @@ theorem call_reach {am : Bool} {fl : Bool} {vo : Bool} (hS : SettingAt ⟨fl, vo
       exact .inr ⟨i, (_, log ++ [.extCall _ _ _]), .inl (plus_of_star_step hst ⟨hstC, rfl⟩), .inl <| .wait
         (.cons (by rw [hab, Frontend.Slice.callType_ret fty cargs]
                    exact .pending hsusp' (Frontend.Slice.callType_ret fty cargs ▸ retTyR_of_sig (sig := { sig with vaTys := [], va := false }) hft hsig)) hstk)
-        (fun _ => ⟨by rw [Sig.abiRet_ty]; exact hdst, hdc⟩)
+        (fun _ => ⟨by rw [Sig.abiRet_ty]; exact .inl hdst, hdc⟩)
         (((memEq_withExt _ _).recordExt _ _ _).pushView)⟩
   | @placeRefused _ _ _ _ _ _ _ symL _ _ _ _ hcv' hev' hcb _ hsa hta hlen hx hnoL =>
     rw [hcv] at hcv'; cases hcv'

@@ -630,11 +630,14 @@ result type is `rt`), or, for a caller of a call returned in memory
 (`Lc.CallMemStep.internal`'s `.internal none K (a.withRes dst bt)`, which
 keeps the result object among its temporaries), no destination for the
 callee's pointer result; a pending external call's that of the call's
-result type. -/
+result type, or, for an external call returned in memory
+(`Lc.CallMemStep.external`'s pending frame, read at `Lc.memRetTy`, its
+activation keeping the result object among its temporaries), none. -/
 def DstChain : Option Sty → List Lc.Frame → Prop
   | rt, .internal dst _ a :: stk =>
     (DstTy dst rt ∨ (dst = none ∧ rt = some .ptr ∧ a.tmps ≠ [])) ∧ DstChain a.fn.sig.ret stk
-  | _, .pending _ _ _ rt' dst _ a :: stk => DstTy dst (rt'.map (·.ty)) ∧ DstChain a.fn.sig.ret stk
+  | _, .pending _ _ _ rt' dst _ a :: stk =>
+    (DstTy dst (rt'.map (·.ty)) ∨ (dst = none ∧ rt' = some Lc.memRetTy ∧ a.tmps ≠ [])) ∧ DstChain a.fn.sig.ret stk
   | _, [] => True
 
 @[simp] theorem setDst_fn (a : Lc.Act) (dst : Option ATemp) (v : C.Val) : (a.setDst dst v).fn = a.fn := by
