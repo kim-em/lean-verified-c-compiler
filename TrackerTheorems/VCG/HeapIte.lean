@@ -97,10 +97,28 @@ theorem ChainB.choice {heap : Bool} {m M : Mem} {sc : List (BlockId × Nat)} (h 
     obtain ⟨h₁, h₂⟩ := KeepsB.choice hk
     exact ⟨by rw [ih.1, ← h₁, ← hp.rest], by rw [ih.2, ← h₂, ← hp.rest]⟩
 
-/-- Nothing in `MemOK` reads choices. -/
-theorem _root_.VerifiedCC.Logic.MemOK.setChoice {M : Mem} (h : MemOK M) (f : Nat → Option Bool) : MemOK { M with ambChoice := f } :=
+/-- Nothing in `MemOK` reads choices but `AmbFresh.choice`: no
+identifier not yet issued has one (`hf`). -/
+theorem _root_.VerifiedCC.Logic.MemOK.setChoice {M : Mem} (h : MemOK M) (f : Nat → Option Bool)
+    (hf : ∀ k, M.ambNext ≤ k → f (M.ambRep k) = none) : MemOK { M with ambChoice := f } :=
   ⟨⟨h.minv.bounded, h.minv.died, h.minv.consistent⟩, h.clocked, h.cons, h.exposed, h.words, h.frags,
-    ⟨h.ambFresh.rep, h.ambFresh.below, h.ambFresh.pairs⟩, h.ambAdj⟩
+    ⟨h.ambFresh.rep, h.ambFresh.below, h.ambFresh.pairs, hf⟩, h.ambAdj, h.noEmptyExposed⟩
+
+/-- A choice made only in the classes of issued identifiers leaves the
+later ones without one (`AmbFresh.rep`, `AmbFresh.choice`). -/
+theorem _root_.VerifiedCC.Logic.MemOK.choice_fresh {M : Mem} (h : MemOK M) {f : Nat → Option Bool}
+    (hf : ∀ k, f (M.ambRep k) = M.choiceOf k ∨ ∃ i, i < M.ambNext ∧ M.ambRep k = M.ambRep i) :
+    ∀ k, M.ambNext ≤ k → f (M.ambRep k) = none := by
+  intro k hk
+  rcases hf k with e | ⟨i, hi, hr⟩
+  · rw [e]; exact h.ambFresh.choice k hk
+  · exact absurd hr.symm (h.ambFresh.rep k hk i (by omega))
+
+/-- The cells of a heap view hold issued identifiers (`ptrCellAt_held`,
+`AmbFresh.below`). -/
+theorem HCells.issued {M : Mem} {E : List HCell} (h : MemOK M) (hE : HCells M E) {c : HCell} (hc : c ∈ E)
+    {b₁ b₂ : BlockId} {i : Nat} {s : PtrSub} (hq : c.q = .amb b₁ b₂ i s) : i < M.ambNext :=
+  h.ambFresh.below _ _ _ (ptrCellAt_held (hE c hc).1 _ _ _ _ hq)
 
 section
 variable {L : Linked} {heap : Bool} {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem}
@@ -108,9 +126,10 @@ variable {L : Linked} {heap : Bool} {m₀ : Mem} {A : Act} {S : List Scope} {M :
 /-- **The frame with other choices** (module documentation). It holds for
 any `f` only because nothing in `MemOK` or `Fr` reads choices; if `MInv`
 ever ties choices to constraints, this is the lemma that breaks. -/
-theorem FrB.setChoice (hF : FrB heap L m₀ A S M) (f : Nat → Option Bool) :
+theorem FrB.setChoice (hF : FrB heap L m₀ A S M) (f : Nat → Option Bool)
+    (hf : ∀ k, M.ambNext ≤ k → f (M.ambRep k) = none) :
     FrB heap L { m₀ with ambChoice := f } A S { M with ambChoice := f } :=
-  ⟨⟨hF.base.ok.setChoice f, hF.base.chain.setChoice f, fun s hs => by
+  ⟨⟨hF.base.ok.setChoice f hf, hF.base.chain.setChoice f, fun s hs => by
       have h := hF.base.slots s hs
       exact ⟨h.loc, h.vol, h.val.of_blocks rfl⟩, hF.base.live, hF.base.nodup⟩, hF.within⟩
 
@@ -118,30 +137,51 @@ theorem FrB.setChoice (hF : FrB heap L m₀ A S M) (f : Nat → Option Bool) :
 theorem FrB.choice (hF : FrB heap L m₀ A S M) : M.ambChoice = m₀.ambChoice ∧ M.ambRep = m₀.ambRep :=
   hF.base.chain.choice
 
-/-- **The frame after a commit**, made at both ends. -/
-theorem FrB.commit (hF : FrB heap L m₀ A S M) (q : Ptr) (s : Bool) : FrB heap L (m₀.commit q s) A S (M.commit q s) := by
+/-- **The frame after a commit**, made at both ends, of a pointer with
+an issued identifier. -/
+theorem FrB.commit (hF : FrB heap L m₀ A S M) (q : Ptr) (s : Bool)
+    (hiss : ∀ b₁ b₂ i sb, q = .amb b₁ b₂ i sb → i < M.ambNext) : FrB heap L (m₀.commit q s) A S (M.commit q s) := by
   obtain ⟨hc, hr⟩ := hF.choice
   have e₀ := commit_eq m₀ q s
   have e := commit_eq M q s
   have hq : (M.commit q s).ambChoice = (m₀.commit q s).ambChoice := by
+    clear hiss
     cases q
     all_goals try simp only [Mem.commit, Mem.choiceOf, hc, hr]
     all_goals first | exact hc | (simp only [apply_ite Mem.ambChoice]; split <;> simp_all)
+  have hf : ∀ k, M.ambNext ≤ k → (M.commit q s).ambChoice (M.ambRep k) = none := by
+    clear hq e e₀
+    refine hF.base.ok.choice_fresh fun k => ?_
+    cases q with
+    | amb b₁ b₂ i sb =>
+      by_cases hk : M.ambRep k = M.ambRep i
+      · exact .inr ⟨i, hiss b₁ b₂ i sb rfl, hk⟩
+      · refine .inl ?_
+        simp only [Mem.choiceOf]
+        by_cases hn : M.ambChoice (M.ambRep i) = none
+        · simp only [Mem.commit, Mem.choiceOf, hn, if_true, hk, if_false]
+        · simp only [Mem.commit, Mem.choiceOf, hn, if_false]
+    | _ => exact .inl rfl
   rw [e₀, e, hq]
-  exact hF.setChoice _
+  exact hF.setChoice _ (hq ▸ hf)
 
 /-- **The frame after a heap condition**: in a real memory of the run
 (the memory with its choices replaced by some `f`), the entry memory with
 its choices replaced by the same `f`, framed as the memory is; both
 equations are returned, so every other field of the entry memory (its
 counter, its call record) is as it was. -/
-theorem FrB.heapInv (hF : FrB heap L m₀ A S M) {E : List HCell} {M' : Mem} (hI : HInv M E M') :
+theorem FrB.heapInv (hF : FrB heap L m₀ A S M) {E : List HCell} (hE : HCells M E) {M' : Mem} (hI : HInv M E M') :
     ∃ m₀', FrB heap L m₀' A S M' ∧ HeapFrame m₀ m₀' [] ∧ m₀'.next = m₀.next ∧
       ∃ f, M' = { M with ambChoice := f } ∧ m₀' = { m₀ with ambChoice := f } := by
+  have hch := hI.choices
   obtain ⟨f, rfl⟩ := hI.eq
   obtain ⟨hc, hr⟩ := hF.choice
   have hfr := hI.frame
-  refine ⟨_, hF.setChoice f, ⟨fun _ _ => rfl, fun _ => rfl, fun _ => rfl, rfl, fun i => ?_⟩, rfl, f, rfl, rfl⟩
+  have hf : ∀ k, M.ambNext ≤ k → f (M.ambRep k) = none := hF.base.ok.choice_fresh fun k => by
+    rcases hch k with e | ⟨c, hc', b₁, b₂, i, sb, hq, hk⟩
+    · exact .inl e
+    · exact .inr ⟨i, HCells.issued hF.base.ok hE hc' hq, hk⟩
+  refine ⟨_, hF.setChoice f hf, ⟨fun _ _ => rfl, fun _ => rfl, fun _ => rfl, rfl, fun i => ?_⟩, rfl, f, rfl, rfl⟩
   have h := hfr.choice i
   simp only [Mem.choiceOf, hc, hr] at h
   simpa [Mem.choiceOf] using h
@@ -288,7 +328,7 @@ theorem reach_vcg_iteTo (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {cnd : As
   refine reach_heap_test hIK (s' := fun M' => .stmt (if x ≠ 0 then t else f) k A stk M') notAsm_ite hE hf hv
     ⟨.iteS, by intro l s hs; cases hs <;> simp_all⟩ rfl (fun _ _ => only_iteV) (fun _ => rfl) hI ?_
   intro M' hI' hI''
-  obtain ⟨m₀', hF', hm, hn, hq⟩ := hF.heapInv hI'
+  obtain ⟨m₀', hF', hm, hn, hq⟩ := hF.heapInv hE hI'
   exact h m₀' M' hF' hm hn hI'.frame hI'.blocks hq hI'.choices (hI'.cells hE) hI''
 
 /-- **A `while` loop's test** with the condition reading through the heap
@@ -308,7 +348,7 @@ theorem reach_vcg_whileTo (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {cnd : 
     (s' := fun M' => if x ≠ 0 then .stmt body (.loopWhile cnd body k) A stk M' else .stmt .null k A stk M')
     notAsm_whileCond hE hf hv only_whileS rfl (fun _ _ => only_whileV) (fun _ => by split <;> rfl) hI ?_
   intro M' hI' hI''
-  obtain ⟨m₀', hF', hm, hn, hq⟩ := hF.heapInv hI'
+  obtain ⟨m₀', hF', hm, hn, hq⟩ := hF.heapInv hE hI'
   by_cases hx : x = 0
   · simp only [hx, ne_eq, not_true_eq_false, ↓reduceIte] at hI'' ⊢
     exact hf' m₀' M' hF' hm hn hI'.frame hI'.blocks hq hI'.choices (hI'.cells hE) hx hI''
@@ -333,7 +373,7 @@ theorem reach_vcg_forTo (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {cnd : As
     (s' := fun M' => if x ≠ 0 then .stmt body (.loopFor (some cnd) st body i k) A stk M' else .stmt .null k A stk M')
     notAsm_forCond hE hf hv only_forS rfl (fun _ _ => only_forV) (fun _ => by split <;> rfl) hI ?_
   intro M' hI' hI''
-  obtain ⟨m₀', hF', hm, hn, hq⟩ := hF.heapInv hI'
+  obtain ⟨m₀', hF', hm, hn, hq⟩ := hF.heapInv hE hI'
   by_cases hx : x = 0
   · simp only [hx, ne_eq, not_true_eq_false, ↓reduceIte] at hI'' ⊢
     exact hf' m₀' M' hF' hm hn hI'.frame hI'.blocks hq hI'.choices (hI'.cells hE) hx hI''

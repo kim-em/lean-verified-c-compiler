@@ -93,6 +93,7 @@ theorem MemOK.observed {m m' : Mem} (h : MemOK m) (ho : Observed m m') : MemOK m
     exact ⟨blk₀, by rw [ho.blocks]; exact hb₀, hs₀, ha₀⟩
   ambFresh := by have ha := ho.ambAt_aux; obtain ⟨cs, rfl, -⟩ := ho; exact h.ambFresh.sub rfl rfl ha
   ambAdj := by have ha := ho.ambAt_aux; obtain ⟨cs, rfl, -⟩ := ho; exact h.ambAdj.sub (KeepsAddr.refl m) ha
+  noEmptyExposed := by obtain ⟨cs, rfl, -⟩ := ho; exact h.noEmptyExposed
 
 /-- **An observation after a `Keeps` transition moves back to its
 origin**: a transition from `m₀` that keeps it (`Keeps`), then an

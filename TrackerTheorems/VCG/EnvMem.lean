@@ -103,16 +103,17 @@ theorem intToPtr_envAlloc {m : Mem} {n a : Nat} {v : BitVec 64} {q : Ptr} (hm : 
 
 theorem memOK_pushView {m : Mem} (h : MemOK m) : MemOK m.pushView :=
   ⟨⟨h.minv.bounded, h.minv.died, h.minv.consistent⟩, h.clocked, h.cons, h.exposed, h.words, h.frags,
-    ⟨h.ambFresh.rep, h.ambFresh.below, h.ambFresh.pairs⟩, h.ambAdj⟩
+    ⟨h.ambFresh.rep, h.ambFresh.below, h.ambFresh.pairs, h.ambFresh.choice⟩, h.ambAdj, h.noEmptyExposed⟩
 theorem memOK_popView {m : Mem} (h : MemOK m) : MemOK m.popView :=
   ⟨⟨h.minv.bounded, h.minv.died, h.minv.consistent⟩, h.clocked, h.cons, h.exposed, h.words, h.frags,
-    ⟨h.ambFresh.rep, h.ambFresh.below, h.ambFresh.pairs⟩, h.ambAdj⟩
+    ⟨h.ambFresh.rep, h.ambFresh.below, h.ambFresh.pairs, h.ambFresh.choice⟩, h.ambAdj, h.noEmptyExposed⟩
 /-- A fresh identifier issued (`Mem.bumpAmb`) keeps the ambiguities
 fresh: the ones held were below the old next. -/
 theorem memOK_bumpAmb {m : Mem} (h : MemOK m) : MemOK m.bumpAmb :=
   ⟨⟨h.minv.bounded, h.minv.died, h.minv.consistent⟩, h.clocked, h.cons, h.exposed, h.words, h.frags,
     ⟨fun k hk j hj => h.ambFresh.rep k (Nat.le_of_succ_le hk) j hj,
-      fun b₁ b₂ j ha => Nat.lt_succ_of_lt (h.ambFresh.below b₁ b₂ j ha), h.ambFresh.pairs⟩, h.ambAdj⟩
+      fun b₁ b₂ j ha => Nat.lt_succ_of_lt (h.ambFresh.below b₁ b₂ j ha), h.ambFresh.pairs,
+      fun k hk => h.ambFresh.choice k (Nat.le_of_succ_le hk)⟩, h.ambAdj, h.noEmptyExposed⟩
 
 /-- **A converted address's pointer may join the memory once its
 identifier is issued**: from a sound memory `m`, the pointer `q` an
