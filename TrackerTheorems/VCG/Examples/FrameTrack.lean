@@ -15,7 +15,9 @@ import TrackerTheorems.VCG.FrameTrack
 * A call writing a tracked block (`p` in its footprint), from a supplied
   tracked frame: the frame's ghost is its return memory, so the caller sees
   `9`, and a tracked block outside the footprint is as in the old ghost.
-  `mk(); wr();` composes the two calls.
+  `mk(); wr();` composes the two calls, `mk` publishing its block in a
+  static that `wr` writes through; `x = wr();` is the same through
+  `reach_vcgT_asgCallGStmt`.
 * A call returning with a tracked block dead (it freed it): the frame
   tracks it dead, never alive. `FrT.free` drops a block a statement may
   change; a caller's store into a tracked heap block writes the ghost too
@@ -154,37 +156,84 @@ example (hIK : IKeep I K) {G : Mem} {T : List BlockId} (hT : FrT true L m₀ A S
     have : (VerifiedCC.Logic.setMem M p off bs).blocks p = (VerifiedCC.Logic.setMem G p off bs).blocks p := hT'.blocks hp
     exact hfin _ hT' rfl hI'
 
-/-- **`mk(); wr();` composed**: `mk` creates `p` holding `7`; `wr`,
-whose specification names the block it writes (the caller passes it, or it
-reaches it through a static `mk` set), writes `9` into it. The second call
-starts from the first call's tracked frame, and the caller reads `9`. -/
-example (hIK : IKeep I K) (hF : FrB true L m₀ A S M) (hK : ∀ b, K b → b < m₀.next)
-    (hS : OpenSpec L E I W u d b Pre fun _ _ m w _ M' => KeepsOn m M' [] [] ∧ ScalarVal w ∧
-      ∃ p, m.next ≤ p ∧ p < M'.next ∧ (M'.blocks p).isSome ∧ cellValAt M' p 0 4 true 4 = some 7)
-    (hstk : Internal stk) (hk : CallOK L A u sym d b fty bg es vs M) (hpre : Pre log vs M)
-    (hfs : FnG ⟨L, A⟩ M bg f (.src f)) (hv : argVals ⟨L, A⟩ M es.toList = some vs)
+/-- **`mk(); wr();` composed, through a static**: `mk` creates `p`
+holding `7` and publishes it in the static `g` (its footprint `[g]`;
+`R p M` is "`g` points to `p` in `M`", one block at most, `hR`), and its
+return memory is one where `wr` may be called (`CallOK`, its function
+designator, its arguments and precondition, facts a real `mk` keeps);
+`wr` writes `9` into the block `g` points to (its footprint that block).
+The second call starts from the first call's tracked frame, and the
+caller reads `9`. -/
+example (hIK : IKeep I K) (hF : FrB true L m₀ A S M) (hK : ∀ b, K b → b < m₀.next) {g : BlockId}
     {u₂ : Nat} {sym₂ : String} {d₂ : FunctionDecl} {b₂ : FunctionBody} {fty₂ : FunType} {bg₂ : BlockId}
     {f₂ : Ast.Expr} {es₂ : Array Ast.Expr} {vs₂ : List Val} {gen₂ : Bool} {ty₂ : QualType} {cat₂ : ValueCat}
-    {l₂ : SrcPos} {Pre₂ : BlockId → List Event → List Val → Mem → Prop}
-    (hS₂ : ∀ p, OpenSpec L E I W u₂ d₂ b₂ (Pre₂ p) fun _ _ m w _ M' => KeepsOn m M' [p] [] ∧ ScalarVal w ∧
+    {l₂ : SrcPos} {Pre₂ : List Event → List Val → Mem → Prop} {R : BlockId → Mem → Prop}
+    (hR : ∀ p p' m, R p m → R p' m → p = p')
+    (hS : OpenSpec L E I W u d b Pre fun _ _ m w lg M' => KeepsOn m M' [g] [] ∧ ScalarVal w ∧
+      (∃ p, m.next ≤ p ∧ p < M'.next ∧ (M'.blocks p).isSome ∧ cellValAt M' p 0 4 true 4 = some 7 ∧ R p M') ∧
+      CallOK L A u₂ sym₂ d₂ b₂ fty₂ bg₂ es₂ vs₂ M' ∧ Pre₂ lg vs₂ M' ∧ FnG ⟨L, A⟩ M' bg₂ f₂ (.src f₂) ∧
+      argVals ⟨L, A⟩ M' es₂.toList = some vs₂)
+    (hstk : Internal stk) (hk : CallOK L A u sym d b fty bg es vs M) (hpre : Pre log vs M)
+    (hfs : FnG ⟨L, A⟩ M bg f (.src f)) (hv : argVals ⟨L, A⟩ M es.toList = some vs)
+    (hS₂ : OpenSpec L E I W u₂ d₂ b₂ Pre₂ fun _ _ m w _ M' => ∃ p, R p m ∧ KeepsOn m M' [p] [] ∧ ScalarVal w ∧
       cellValAt M' p 0 4 true 4 = some 9)
-    (hk₂ : ∀ M', CallOK L A u₂ sym₂ d₂ b₂ fty₂ bg₂ es₂ vs₂ M') (hpre₂ : ∀ p lg M', Pre₂ p lg vs₂ M')
-    (hfs₂ : ∀ M', FnG ⟨L, A⟩ M' bg₂ f₂ (.src f₂)) (hv₂ : ∀ M', argVals ⟨L, A⟩ M' es₂.toList = some vs₂)
     (hI : I (.stmt (.expr (callGE f es fty gen ty cat l)) (.seq [.expr (callGE f₂ es₂ fty₂ gen₂ ty₂ cat₂ l₂)] k)
       A stk M, log))
     (hfin : ∀ log' M'' p, M.next ≤ p → cellValAt M'' p 0 4 true 4 = some 9 →
       I (.stmt .null (.seq [] k) A stk M'', log') → Reach (openLTS L E) I W Q (.stmt .null (.seq [] k) A stk M'', log')) :
     Reach (openLTS L E) I W Q (.stmt (.expr (callGE f es fty gen ty cat l))
       (.seq [.expr (callGE f₂ es₂ fty₂ gen₂ ty₂ cat₂ l₂)] k) A stk M, log) := by
-  refine reach_vcgT_callGStmt (FrT.ofFrB hF M) hS hstk hk hIK hK hI hpre (fun _ _ _ hpo => hpo.2.1) hfs hv []
+  refine reach_vcgT_callGStmt (FrT.ofFrB hF M) hS hstk hk hIK hK hI hpre (fun _ _ _ hpo => hpo.2.1) hfs hv [g]
     (fun _ _ _ hpo => ⟨[], hpo.1⟩) fun w log' M' cs hpo hC hT _ hI' => ?_
-  obtain ⟨-, -, p, hp1, hp2, hp3, -⟩ := hpo
+  obtain ⟨-, -, ⟨p, hp1, hp2, hp3, -, hRp⟩, hk₂, hpre₂, hfs₂, hv₂⟩ := hpo
   have hpT : p ∈ [] ++ newBlocks M M' := by simpa using mem_newBlocks.mpr ⟨hp1, hp2, hp3⟩
   refine reach_nullSeq hIK hI' fun hI₂ => ?_
-  refine reach_vcgT_callGStmt hT (hS₂ p) hstk (hk₂ _) hIK (by simpa using hK) hI₂ (hpre₂ p _ _)
-    (fun _ _ _ hpo => hpo.2.1) (hfs₂ _) (hv₂ _) [p] (fun _ _ _ hpo => ⟨[], hpo.1⟩)
+  refine reach_vcgT_callGStmt hT hS₂ hstk hk₂ hIK (by simpa using hK) hI₂ hpre₂
+    (fun _ _ _ hpo => by obtain ⟨_, _, _, h, _⟩ := hpo; exact h) hfs₂ hv₂ [p]
+    (fun _ _ _ hpo => by
+      obtain ⟨p', hR', hC', -⟩ := hpo
+      exact ⟨[], hR p' p _ hR' hRp ▸ hC'⟩)
     fun w₂ log'' M'' cs₂ hpo₂ hC₂ hT₂ _ hI'' => ?_
-  exact hfin log'' M'' p hp1 (by rw [hT₂.cellValAt (List.mem_append_left _ hpT)]; exact hpo₂.2.2) hI''
+  obtain ⟨p', hR', -, -, h9⟩ := hpo₂
+  obtain rfl := hR p' p _ hR' hRp
+  exact hfin log'' M'' p' hp1 (by rw [hT₂.cellValAt (List.mem_append_left _ hpT)]; exact h9) hI''
+
+/-- **`x = wr();` from a frame tracking `p` and `q`**: the call writes
+`p` (its footprint) and returns `5`; the continuation, at the memory with
+`5` stored in `x`, reads `p`'s new `9` from the ghost, `q` as in the old
+ghost, and `x`'s result (`reach_vcgT_asgCallGStmt` over tracked blocks). -/
+example (hIK : IKeep I K) {G : Mem} {T : List BlockId} (hT : FrT true L m₀ A S M G T) {p q : BlockId} (hp : p ∈ T)
+    (hq : q ∈ T) (hqp : q ≠ p) (hK : ∀ b, K b → b < m₀.next)
+    {s : Slot} (hl : look S "x" = some s) {n : Nat} {sg : Bool} {al : Nat} (hlay : s.lay = .int n sg al)
+    {t : QualType} {lt : SrcPos} (hlo : LayOK L A t (.int n sg al)) {tyg : QualType} {catg : ValueCat}
+    {lg loc : SrcPos}
+    (hS : OpenSpec L E I W u d b Pre fun _ _ m w _ M' => KeepsOn m M' [p] [] ∧ w = .int 5 ∧
+      cellValAt M' p 0 4 true 4 = some 9)
+    (hstk : Internal stk) (hk : CallOK L A u sym d b fty bg es vs M) (hpre : Pre log vs M)
+    (hfs : FnG ⟨L, A⟩ M bg f (.src f)) (hv : argVals ⟨L, A⟩ M es.toList = some vs)
+    (hI : I (.stmt (.expr (asgGE (.mk (.var (.local "x")) t .lvalue lt) f es fty gen tyg catg lg ty cat loc)) k A stk M,
+      log))
+    (hfin : ∀ log' M', cellValAt (storeMem M' s.b n 5) p 0 4 true 4 = some 9 →
+      (storeMem M' s.b n 5).blocks q = G.blocks q →
+      cellVal (storeMem M' s.b n 5) s.b n sg al = some (wrapInt sg n 5) →
+      I (.stmt .null k A stk (storeMem M' s.b n 5), log') →
+      Reach (openLTS L E) I W Q (.stmt .null k A stk (storeMem M' s.b n 5), log')) :
+    Reach (openLTS L E) I W Q
+      (.stmt (.expr (asgGE (.mk (.var (.local "x")) t .lvalue lt) f es fty gen tyg catg lg ty cat loc)) k A stk M,
+        log) :=
+  reach_vcgT_asgCallGStmt hT hl hlay hlo hS hstk hk hIK hK hI hpre (fun _ _ _ hpo => ⟨5, hpo.2.1⟩)
+    hfs hv [p] (fun _ _ _ hpo => ⟨[], hpo.1⟩) fun z log' M' cs hpo hC hT' hold hI' => by
+      have hz : z = 5 := by simpa using hpo.2.1
+      subst hz
+      have hc : CellAt M' s.b n al := by
+        have := hT.fr.slot_overwrite hC (lookL_mem hl).1
+        have hns : s.b ∉ [p] := by
+          simpa using fun e => hT.noSlot p hp s (lookL_mem hl).1 e
+        simp only [forgetSlot, hns, ↓reduceIte, hlay] at this
+        exact this.cellAt
+      exact hfin log' M' (by rw [hT'.cellValAt (List.mem_append_left _ hp)]; exact hpo.2.2)
+        (by rw [hT'.blocks (List.mem_append_left _ hq)]; exact hold q hq (by simpa using hqp))
+        (cellVal_storeMem' hc 5) hI'
 
 /-- **A statement that may change the tracked block `p` alone** (a
 caller's `free(p)`): the frame keeps tracking the others. -/
