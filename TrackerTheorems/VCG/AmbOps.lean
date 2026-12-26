@@ -607,6 +607,55 @@ theorem MRel.link_out (h : MRel K M V) {i j : Nat} (hi : ¬ InK M K i) (hj : ¬ 
   · have e := congrArg (fun X : Mem => ({ X with ambRep := (M.link i j).ambRep } : Mem)) h.rest
     simpa [Mem.link] using e
 
+/-! ### (v) Relational comparison and subtraction -/
+
+/-- An ambiguity the view still reads as one is of a class outside `K`,
+with no choice. -/
+theorem MRel.vnorm_amb (h : MRel K M V) {x : Ptr} {b₁ b₂ i : Nat} {s : PtrSub} (e : V.norm x = .amb b₁ b₂ i s) :
+    ¬ InK M K i ∧ V.choiceOf i = none := by
+  have hc : V.choiceOf i = none := by
+    cases x with
+    | blk => cases e
+    | addr => cases e
+    | amb c₁ c₂ j t =>
+      simp only [Mem.norm] at e
+      split at e
+      · cases e
+      · cases e
+      · rename_i hn
+        split at e
+        · split at e
+          · cases e; exact hn
+          · cases e
+        · cases e
+  exact ⟨fun hk => (by rw [(h.choiceK i hk).1] at hc; cases hc), hc⟩
+
+
+theorem livePtr_of_normAmb {m : Mem} {x : Ptr} {b₁ b₂ i : Nat} {s : PtrSub} (e : m.norm x = .amb b₁ b₂ i s) :
+    m.LivePtr (m.norm x) := by
+  rw [e]; exact isAlive_iff_aliveB.mpr (norm_amb_alive e)
+
+theorem isAlive_of_liveObject {m : Mem} {b : BlockId} (h : m.isLiveObject b) : m.isAlive b :=
+  let ⟨blk, hb, ha, _⟩ := h; ⟨blk, hb, ha⟩
+
+/-- Both operands of a relational comparison, as memory reads them, are live. -/
+theorem sameObj_live {m m' : Mem} {x y : Ptr} {bk : BlockId} {o₁ o₂ : Nat}
+    (h : m.SameObj (m.norm x) (m.norm y) m' bk o₁ o₂) : m.LivePtr (m.norm x) ∧ m.LivePtr (m.norm y) := by
+  generalize ex : m.norm x = p at h
+  generalize ey : m.norm y = q at h
+  have ax : ∀ {b₁ b₂ i s}, p = .amb b₁ b₂ i s → m.LivePtr p := fun e => ex ▸ livePtr_of_normAmb (ex.trans e)
+  have ay : ∀ {b₁ b₂ i s}, q = .amb b₁ b₂ i s → m.LivePtr q := fun e => ey ▸ livePtr_of_normAmb (ey.trans e)
+  cases h with
+  | blk hl => exact ⟨isAlive_of_liveObject hl, isAlive_of_liveObject hl⟩
+  | ambFirst hl => exact ⟨ax rfl, isAlive_of_liveObject hl⟩
+  | ambSecond hl => exact ⟨ax rfl, isAlive_of_liveObject hl⟩
+  | firstAmb hl => exact ⟨isAlive_of_liveObject hl, ay rfl⟩
+  | secondAmb hl => exact ⟨isAlive_of_liveObject hl, ay rfl⟩
+  | ambSame hl => exact ⟨ax rfl, ay rfl⟩
+  | ambLink => exact ⟨ax rfl, ay rfl⟩
+  | ambUpLow => exact ⟨ax rfl, ay rfl⟩
+  | ambLowUp => exact ⟨ax rfl, ay rfl⟩
+
 end
 
 end VerifiedCC.Logic.VCG
