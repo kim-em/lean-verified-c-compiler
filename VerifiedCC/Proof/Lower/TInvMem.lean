@@ -19,7 +19,7 @@ namespace VerifiedCC.Proof.Lower
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Frontend VerifiedCC.Proof.CStep
 
-variable {Y : Typed.Ctx} {fl vo : Bool}
+variable {Y : Typed.Ctx} {fl vo am : Bool}
 
 theorem forall_mem_set {P : C.RExpr → Prop} {kids : List C.RExpr} {i : Nat} {k : C.RExpr} (h : ∀ x ∈ kids, P x)
     (hk : P k) : ∀ x ∈ kids.set i k, P x := fun x hx => by
@@ -28,25 +28,25 @@ theorem forall_mem_set {P : C.RExpr → Prop} {kids : List C.RExpr} {i : Nat} {k
   · exact hk
 
 /-- The callee of a call `Typed.memCallOk` admits is typed (`SrcTAt`). -/
-theorem memCallOk_fn {fn : Ast.Expr} {args fty ty} (h : Typed.memCallOk Y fn args fty ty fl vo false false = true) :
-    SrcTAt Y fl false vo fn := by
+theorem memCallOk_fn {fn : Ast.Expr} {args fty ty} (h : Typed.memCallOk Y fn args fty ty fl vo am false = true) :
+    SrcTAt Y ⟨fl, vo, false, am, true⟩ fn := by
   simp only [Typed.memCallOk, Bool.and_eq_true, Bool.or_eq_true] at h
   rcases h.1.1.1.1.1.1.1.1.1.1.1 with h | h
   · exact .inr (.inr (.inl h))
   · exact .inl h.1
 
 /-- So are its arguments (`Typed.argList`). -/
-theorem memCallOk_args {fn : Ast.Expr} {args fty ty} (h : Typed.memCallOk Y fn args fty ty fl vo false false = true) :
-    ∀ e ∈ args.toList, SrcTAt Y fl false vo e := by
+theorem memCallOk_args {fn : Ast.Expr} {args fty ty} (h : Typed.memCallOk Y fn args fty ty fl vo am false = true) :
+    ∀ e ∈ args.toList, SrcTAt Y ⟨fl, vo, false, am, true⟩ e := by
   simp only [Typed.memCallOk, Bool.and_eq_true] at h
   exact argList_kids h.1.2
 
 /-- The assignment `Typed.memStmt` admits: to a typed designator, not
 volatile, of a structure type, of a call `Typed.memCallOk` admits. -/
-theorem memStmt_assign {l r : Ast.Expr} {ty c loc} (h : Typed.memStmt Y (.mk (.assign l r) ty c loc) fl vo false false = true) :
-    Typed.lvalue Y l fl false vo = true ∧ l.ty.quals.volatile = false ∧ (∃ k, l.ty.ty = .composite k) ∧
+theorem memStmt_assign {l r : Ast.Expr} {ty c loc} (h : Typed.memStmt Y (.mk (.assign l r) ty c loc) fl vo am false = true) :
+    Typed.lvalue Y l fl false vo am = true ∧ l.ty.quals.volatile = false ∧ (∃ k, l.ty.ty = .composite k) ∧
       ∃ fn args fty gen rty rc rl, r = .mk (.call fn args fty gen) rty rc rl ∧
-        Typed.memCallOk Y fn args fty rty fl vo false false = true := by
+        Typed.memCallOk Y fn args fty rty fl vo am false = true := by
   unfold Typed.memStmt at h
   split at h
   · cases ‹Ast.Expr.mk _ _ _ _ = _›
@@ -60,7 +60,7 @@ theorem memStmt_assign {l r : Ast.Expr} {ty c loc} (h : Typed.memStmt Y (.mk (.a
   · cases h
 
 /-- The full expression `Typed.memStmt` admits starts a stage of `MemRAt`. -/
-theorem memR_of_memStmt {e : Ast.Expr} (h : Typed.memStmt Y e fl vo false false = true) : MemRAt Y fl vo (.src e) := by
+theorem memR_of_memStmt {e : Ast.Expr} (h : Typed.memStmt Y e fl vo am false = true) : MemRAt Y fl vo am (.src e) := by
   obtain ⟨n, ty, c, l⟩ := e
   cases n with
   | call fn args fty gen => exact .callSrc h
@@ -69,9 +69,9 @@ theorem memR_of_memStmt {e : Ast.Expr} (h : Typed.memStmt Y e fl vo false false 
 
 /-- A position of a `MemRAt` expression is in one of its typed parts
 (`TRAt`), or is one of its stages. -/
-theorem memR_plug {e r r' e' : C.RExpr} (h : C.Plug e r r' e') (he : MemRAt Y fl vo e) :
-    (TRAt Y fl false vo r ∧ (TRAt Y fl false vo r' → NotSrc r' → MemRAt Y fl vo e')) ∨
-      (MemRAt Y fl vo r ∧ (MemRAt Y fl vo r' → MemRAt Y fl vo e')) := by
+theorem memR_plug {e r r' e' : C.RExpr} (h : C.Plug e r r' e') (he : MemRAt Y fl vo am e) :
+    (TRAt Y ⟨fl, vo, false, am, true⟩ r ∧ (TRAt Y ⟨fl, vo, false, am, true⟩ r' → NotSrc r' → MemRAt Y fl vo am e')) ∨
+      (MemRAt Y fl vo am r ∧ (MemRAt Y fl vo am r' → MemRAt Y fl vo am e')) := by
   induction h with
   | here => exact .inr ⟨he, id⟩
   | @kid n ty kids i k r r' k' hk hp ih =>
@@ -108,9 +108,9 @@ theorem memR_plug {e r r' e' : C.RExpr} (h : C.Plug e r r' e') (he : MemRAt Y fl
       exact .inl ⟨h₁, fun ht' hn' => .tr (h₂ ht' hn') (plug_notSrc (.pend hp) hn')⟩
 
 /-- `memR_plug`, for the position a call returns into (`PlugRet`). -/
-theorem memR_plugRet {e r r' e' : C.RExpr} (h : C.PlugRet e r r' e') (he : MemRAt Y fl vo e) :
-    (TRAt Y fl false vo r ∧ (TRAt Y fl false vo r' → NotSrc r' → MemRAt Y fl vo e')) ∨
-      (MemRAt Y fl vo r ∧ (MemRAt Y fl vo r' → MemRAt Y fl vo e')) := by
+theorem memR_plugRet {e r r' e' : C.RExpr} (h : C.PlugRet e r r' e') (he : MemRAt Y fl vo am e) :
+    (TRAt Y ⟨fl, vo, false, am, true⟩ r ∧ (TRAt Y ⟨fl, vo, false, am, true⟩ r' → NotSrc r' → MemRAt Y fl vo am e')) ∨
+      (MemRAt Y fl vo am r ∧ (MemRAt Y fl vo am r' → MemRAt Y fl vo am e')) := by
   induction h with
   | here => exact .inr ⟨he, id⟩
   | @kid n ty kids i k r r' k' hk hp ih =>
@@ -149,14 +149,14 @@ theorem memR_plugRet {e r r' e' : C.RExpr} (h : C.PlugRet e r r' e') (he : MemRA
 /-- A typed replacement that is no source expression (a value, a
 location, or the hole `.hole` a suspended call leaves) fills a position
 of a `MemRAt` expression. -/
-theorem memR_plug_done {e r r' e' : C.RExpr} (h : C.Plug e r r' e') (he : MemRAt Y fl vo e)
-    (hr : TRAt Y fl false vo r') (hn : NotSrc r') : MemRAt Y fl vo e' := by
+theorem memR_plug_done {e r r' e' : C.RExpr} (h : C.Plug e r r' e') (he : MemRAt Y fl vo am e)
+    (hr : TRAt Y ⟨fl, vo, false, am, true⟩ r') (hn : NotSrc r') : MemRAt Y fl vo am e' := by
   rcases memR_plug h he with ⟨-, h₂⟩ | ⟨-, h₂⟩
   · exact h₂ hr hn
   · exact h₂ (.tr hr hn)
 
-theorem memR_plugRet_done {e r r' e' : C.RExpr} (h : C.PlugRet e r r' e') (he : MemRAt Y fl vo e)
-    (hr : TRAt Y fl false vo r') (hn : NotSrc r') : MemRAt Y fl vo e' := by
+theorem memR_plugRet_done {e r r' e' : C.RExpr} (h : C.PlugRet e r r' e') (he : MemRAt Y fl vo am e)
+    (hr : TRAt Y ⟨fl, vo, false, am, true⟩ r') (hn : NotSrc r') : MemRAt Y fl vo am e' := by
   rcases memR_plugRet h he with ⟨-, h₂⟩ | ⟨-, h₂⟩
   · exact h₂ hr hn
   · exact h₂ (.tr hr hn)
@@ -165,9 +165,9 @@ theorem memR_plugRet_done {e r r' e' : C.RExpr} (h : C.PlugRet e r r' e') (he : 
 (`memCallOk_fn`, `memCallOk_args`, `memStmt_assign`), a pending store
 is lifted past a stage or made, and every other step is of a typed part
 (`red_TR`) or leaves a value. -/
-theorem memR_red {X : C.Ctx} {r r' : C.RExpr} {m m' : C.Mem} (h : C.Red X r m r' m') (hr : MemRAt Y fl vo r) :
-    MemRAt Y fl vo r' := by
-  have hv : ∀ {v fp}, MemRAt Y fl vo (.val v fp) := .tr .val fun _ h => nomatch h
+theorem memR_red {X : C.Ctx} {r r' : C.RExpr} {m m' : C.Mem} (h : C.Red X r m r' m') (hr : MemRAt Y fl vo am r) :
+    MemRAt Y fl vo am r' := by
+  have hv : ∀ {v fp}, MemRAt Y fl vo am (.val v fp) := .tr .val fun _ h => nomatch h
   cases hr with
   | tr ht hn => exact .tr (red_TR h ht) (red_ne_src h ht)
   | callSrc hok =>
@@ -218,7 +218,7 @@ theorem memR_red {X : C.Ctx} {r r' : C.RExpr} {m m' : C.Mem} (h : C.Red X r m r'
 /-- **C's redex steps keep `MemRAt`**: of a typed part (`red_TR`), or of
 a stage (`memR_red`). -/
 theorem memR_plugRed {X : C.Ctx} {e r r' e' : C.RExpr} {m m' : C.Mem} (hp : C.PlugRed e r r' e')
-    (hr : C.Red X r m r' m') (he : MemRAt Y fl vo e) : MemRAt Y fl vo e' := by
+    (hr : C.Red X r m r' m') (he : MemRAt Y fl vo am e) : MemRAt Y fl vo am e' := by
   unfold C.PlugRed at hp
   split at hp
   · rcases memR_plugRet hp he with ⟨h₁, h₂⟩ | ⟨h₁, h₂⟩
@@ -231,7 +231,7 @@ theorem memR_plugRed {X : C.Ctx} {e r r' e' : C.RExpr} {m m' : C.Mem} (hp : C.Pl
 /-- No `MemRAt` expression is one of a statement expression at statement
 position before its statements (`Progress.SEPre`). -/
 theorem memR_not_sePre {E : Ast.Expr} {body : Array Stmt} {e : C.RExpr} (hp : Progress.SEPre E e)
-    (hv : Stmt.voidStmtExpr? (.expr E) = some body) (h : MemRAt Y fl vo e) : False := by
+    (hv : Stmt.voidStmtExpr? (.expr E) = some body) (h : MemRAt Y fl vo am e) : False := by
   cases h with
   | tr ht _ => exact not_TR_sePre hp hv ht
   | callSrc | assignSrc =>
@@ -243,7 +243,7 @@ theorem memR_not_sePre {E : Ast.Expr} {body : Array Stmt} {e : C.RExpr} (hp : Pr
 /-- A continuation keeps its typing with the temporary of a call returned
 in memory in its base (`Cont.addBase`, `CallStep.internalMem`). -/
 theorem typedK_addBase {ret : QualType} {mem : Bool} {b : C.BlockId} (k : C.Cont) :
-    TypedKAt Y ret fl false vo mem k → TypedKAt Y ret fl false vo mem (k.addBase b) := by
+    TypedKAt Y ret ⟨fl, vo, false, am, mem⟩ k → TypedKAt Y ret ⟨fl, vo, false, am, mem⟩ (k.addBase b) := by
   induction k with
   | stop => exact id
   | seq _ _ ih => exact fun h => ⟨h.1, ih h.2⟩
@@ -261,7 +261,7 @@ theorem typedK_addBase {ret : QualType} {mem : Bool} {b : C.BlockId} (k : C.Cont
 
 /-- And without the temporaries at their end (`Cont.dropBase`, `Step.tmpsEnd`). -/
 theorem typedK_dropBase {ret : QualType} {mem : Bool} {bs : List C.BlockId} (k : C.Cont) :
-    TypedKAt Y ret fl false vo mem k → TypedKAt Y ret fl false vo mem (k.dropBase bs) := by
+    TypedKAt Y ret ⟨fl, vo, false, am, mem⟩ k → TypedKAt Y ret ⟨fl, vo, false, am, mem⟩ (k.dropBase bs) := by
   induction k with
   | stop => exact id
   | seq _ _ ih => exact fun h => ⟨h.1, ih h.2⟩

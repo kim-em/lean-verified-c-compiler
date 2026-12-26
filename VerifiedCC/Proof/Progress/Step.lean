@@ -10,8 +10,8 @@ import VerifiedCC.Proof.CStep.LocalShape
 /-!
 # A state satisfying the invariant is not stuck
 
-`SInvAt.progress`: a state of units of the first slice (`UnitsAt ⟨fl, vo, va, mem⟩`)
-that satisfies the progress invariant (`SInvAt ⟨fl, vo, va, mem⟩`), the jump
+`SInvAt.progress`: a state of units of the first slice (`UnitsAt ⟨fl, vo, va, am, mem⟩`)
+that satisfies the progress invariant (`SInvAt ⟨fl, vo, va, am, mem⟩`), the jump
 invariant (`JInv`), the result invariant (`RInv`) and, at `va`, the
 locals' shape (`StateShape`), is final, undefined behaviour, an
 environment violation, a fault or a trap (`__builtin_trap()`), or has a
@@ -26,7 +26,7 @@ namespace VerifiedCC.Proof.Progress
 
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C VerifiedCC.Frontend VerifiedCC.Proof.CStep VerifiedCC.Sem
 
-variable {L : Linked} {E : EnvSpec} {fl : Bool} {vo : Bool} {va : Bool}
+variable {L : Linked} {E : EnvSpec} {fl : Bool} {vo : Bool} {va : Bool} {am : Bool}
 variable {mem : Bool}
 
 /-! ### The bound store of a VLA declarator -/
@@ -44,7 +44,7 @@ theorem eq_of_nodup_name : ∀ {l : List LocalVar}, (l.map (·.name)).Nodup → 
 
 /-- At `vla := true` the names of an activation's declarations are
 distinct (`Typed.func`). -/
-theorem decls_nodup {fl vo : Bool} (hU : UnitsAt ⟨fl, vo, true, mem⟩ L) {a : Act} {m : Mem} {P : Program}
+theorem decls_nodup {fl vo : Bool} (hU : UnitsAt ⟨fl, vo, true, am, mem⟩ L) {a : Act} {m : Mem} {P : Program}
     (hact : ActOK L a m) (hP : L.units[a.unit]? = some P) : ((Act.decls a).map (·.name)).Nodup := by
   obtain ⟨sym, hdef⟩ := hact.defn
   have hPm : P ∈ L.units := List.mem_of_getElem? hP
@@ -70,10 +70,10 @@ theorem accessOf_int_x86 {es : Array EnumInfo} {cs} {q : QualType} {kb : IntKind
 the bound object `x` of the activation, in scope (`B`), is a live
 object (`ScopesOK`, `StateShape`) of the size of its integer type
 (`ActOK`), at the alignment of its access (`Typed.boundObjOk`). -/
-theorem vlaBound_init {fl vo : Bool} (hU : UnitsAt ⟨fl, vo, true, mem⟩ L) {a : Act} {m : Mem} {P : Program}
+theorem vlaBound_init {fl vo : Bool} (hU : UnitsAt ⟨fl, vo, true, am, mem⟩ L) {a : Act} {m : Mem} {P : Program}
     {B : List String} {k : Cont} {stk : List Frame} {x : String} {b : BlockId} {lv : LocalVar} {kb : IntKind}
-    {c : Chunk} {al : Nat} (hm : MemOKAt ⟨fl, vo, true, mem⟩ L m k.scopes stk) (hact : ActOK L a m)
-    (hsh : ActShape a m) (hP : L.units[a.unit]? = some P) (hk : GoodKAt ⟨fl, vo, true, mem⟩ P a B k) (hxB : x ∈ B)
+    {c : Chunk} {al : Nat} (hm : MemOKAt ⟨fl, vo, true, am, mem⟩ L m k.scopes stk) (hact : ActOK L a m)
+    (hsh : ActShape a m) (hP : L.units[a.unit]? = some P) (hk : GoodKAt ⟨fl, vo, true, am, mem⟩ P a B k) (hxB : x ∈ B)
     (hxb : a.locals x = some b) (hlv : a.localVar x = some lv) (hkb : lv.type.ty = .int kb)
     (hca : accessOf L.target (L.enums a.unit) lv.type = some (c, al)) (hal : lv.align = al) (v : Int) :
     ∃ m', m.Initialise c al (.blk b 0 .whole) (.int v) b 0 m' := by
@@ -111,24 +111,33 @@ theorem fits_bound {X : Typed.Ctx} {ty sty : QualType} {off N : Nat} (h : Typed.
     exact ⟨n, hn, by simpa using h⟩
   · cases h
 
+/-- A subobject whose non-atomic view (`Typed.atomView`) is no structure
+or union is none (an `_Atomic` type is none either). -/
+theorem atomView_notComp {c : Bool} {q : QualType} (h : ∀ c', (Typed.atomView c q).ty ≠ .composite c') :
+    ∀ c', q.ty ≠ .composite c' := by
+  intro c' hc
+  obtain ⟨t, qs, w⟩ := q
+  simp only [QualType.ty] at hc; subst hc
+  cases c <;> exact h c' rfl
+
 /-- A store step of an initialisation (`Typed.initStep`'s `.store`), at
 any flags, is into a subobject that is no structure or union: a slice
 type at the flag `vo`, or a floating one, or at `vla := true` a variably
 modified view or a floating one. -/
 theorem store_notComp {X : Typed.Ctx} {ty : QualType} {path : Array SubobjectStep} {e : Ast.Expr}
-    (h : Typed.initStep X ty (.store path e) fl va vo = true) :
+    (h : Typed.initStep X ty (.store path e) fl va vo am = true) :
     ∃ off sty, C.subobject X.T X.P.composites X.P.enums ty path.toList = some (off, sty) ∧
       ∀ c, sty.ty ≠ .composite c := by
   cases fl <;> cases va <;> simp only [Typed.initStep] at h <;> split at h <;> (try cases h) <;>
     rename_i off sty hsub <;> refine ⟨off, sty, hsub, ?_⟩ <;>
     simp only [Bool.and_eq_true, Bool.or_eq_true] at h
-  · exact sliceAt_notComp h.1.1.1.1
+  · exact atomView_notComp (sliceAt_notComp h.1.1.1.1)
   · exact (paramV_facts h.1.1.1.1).1
-  · exact sliceAtFlt_notComp h.1.1.1.1
+  · exact atomView_notComp (sliceAtFlt_notComp h.1.1.1.1)
   · exact (paramV_facts (fl := true) (by simpa using h.1.1.1.1)).1
 
 /-- **Progress** of a state satisfying the invariant. -/
-theorem SInvAt.progress (hU : UnitsAt ⟨fl, vo, va, mem⟩ L) {log : List Event} {s : State} (hs : SInvAt ⟨fl, vo, va, mem⟩ L s) (hj : JInv s)
+theorem SInvAt.progress (hU : UnitsAt ⟨fl, vo, va, am, mem⟩ L) {log : List Event} {s : State} (hs : SInvAt ⟨fl, vo, va, am, mem⟩ L s) (hj : JInv s)
     (hr : RInv L s) (hsh : va = true → StateShape s) :
     (openLTS L E).final (s, log) ∨ (openLTS L E).ub (s, log) ∨ (openLTS L E).envBad (s, log) ∨
       (openLTS L E).trap (s, log) ∨ (openLTS L E).fault (s, log) ∨ ∃ l s', Step L E log s l s' := by
@@ -247,7 +256,7 @@ theorem SInvAt.progress (hU : UnitsAt ⟨fl, vo, va, mem⟩ L) {log : List Event
   | expr e c k a stk m =>
     refine .inr (.inr (.inr (.inr (.inr ?_))))
     obtain ⟨hm, hact, P, B, hP, he, hh, hl, hc, hk⟩ := hs
-    replace hc : GoodCAt ⟨fl, vo, va, mem⟩ L P a B c ∨ c = .ret := hc.imp_right (·.1)
+    replace hc : GoodCAt ⟨fl, vo, va, am, mem⟩ L P a B c ∨ c = .ret := hc.imp_right (·.1)
     rcases he with he | ⟨rfl, E₀, body, hpre, hv, -⟩
     rotate_left
     · exact sePre_progress hpre hv

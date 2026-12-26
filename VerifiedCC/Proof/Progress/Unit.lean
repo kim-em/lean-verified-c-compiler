@@ -107,17 +107,18 @@ def pnames (body : FunctionBody) : List String := body.params.toList.map (·.var
 
 /-- The facts of a definition of a unit that `Typed` and `Scoped`
 give. -/
-structure DefFactsAt (fl : Bool) (vo : Bool) (P : Program) (d : FunctionDecl) (body : FunctionBody) (mem : Bool := false) : Prop where
-  func : Typed.func Target.x86_64_linux P d body fl false vo false false mem = true
+structure DefFactsAt (fl : Bool) (vo : Bool) (P : Program) (d : FunctionDecl) (body : FunctionBody) (am : Bool := false)
+    (mem : Bool := false) : Prop where
+  func : Typed.func Target.x86_64_linux P d body fl false vo am false mem = true
   scope : scS P.enums (pnames body) body.body = true
   refs : ∀ r ∈ stmtRefs body.body, r ∈ usedSyms P
 
 /-- `DefFactsAt` without the floats slice, at `vol := false`. -/
 abbrev DefFacts := DefFactsAt false false
 
-theorem defFacts {fl vo mem : Bool} {P : Program} (h₁ : Typed.checkAt fl P false vo false false mem = true) (h₂ : Scoped P)
+theorem defFacts {fl vo am mem : Bool} {P : Program} (h₁ : Typed.checkAt fl P false vo am false mem = true) (h₂ : Scoped P)
     {d : FunctionDecl} {body : FunctionBody} (hd : d ∈ P.functions.toList) (hb : d.body = some body) :
-    DefFactsAt fl vo P d body mem := by
+    DefFactsAt fl vo P d body am mem := by
   simp only [Scoped, Scoped.check, List.all_eq_true] at h₂
   refine ⟨?_, ?_, fun r hr => ?_⟩
   · simp only [Typed.checkAt, Bool.and_eq_true, List.all_eq_true] at h₁
@@ -128,12 +129,12 @@ theorem defFacts {fl vo mem : Bool} {P : Program} (h₁ : Typed.checkAt fl P fal
     rw [hb]; exact hr
 
 /-- `Typed.func`, decomposed. -/
-theorem func_facts {fl vo mem : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody}
-    (h : Typed.func Target.x86_64_linux P d body fl false vo false false mem = true) :
+theorem func_facts {fl vo am mem : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody}
+    (h : Typed.func Target.x86_64_linux P d body fl false vo am false mem = true) :
     let vars := body.params.toList.map (·.var) ++ body.locals.toList
     (vars.map (·.name)).Nodup ∧ (∀ v ∈ vars, (C.objSize Target.x86_64_linux P.composites P.enums v.type.ty).isSome) ∧
       (pnames body ++ Typed.blockVars body.body).Nodup ∧
-      Typed.stmt { P, vars } d.type.ret body.body fl false vo false false mem = true := by
+      Typed.stmt { P, vars } d.type.ret body.body fl false vo am false mem = true := by
   cases fl with
   | false =>
     simp only [Typed.func, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at h
@@ -147,19 +148,19 @@ theorem func_facts {fl vo mem : Bool} {P : Program} {d : FunctionDecl} {body : F
 /-- `Typed.func`: every `continue` of the body is inside a loop of it,
 and every `break` inside a loop or a `switch` of it (so a `break` of a
 `switch` outside any loop is admitted). -/
-theorem func_jumps {fl vo va mem : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody}
-    (h : Typed.func Target.x86_64_linux P d body fl va vo false false mem = true) : Typed.jumps false false body.body = true := by
+theorem func_jumps {fl vo va am mem : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody}
+    (h : Typed.func Target.x86_64_linux P d body fl va vo am false mem = true) : Typed.jumps false false body.body = true := by
   cases fl <;> cases va <;> simp only [Typed.func, Bool.and_eq_true] at h <;> exact h.1.2
 
 /-- `Typed.func`: the body's labels are distinct and every `goto` names
 one of them. -/
-theorem func_labels {fl vo va mem : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody}
-    (h : Typed.func Target.x86_64_linux P d body fl va vo false false mem = true) : Typed.labelsOk body.body = true := by
+theorem func_labels {fl vo va am mem : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody}
+    (h : Typed.func Target.x86_64_linux P d body fl va vo am false mem = true) : Typed.labelsOk body.body = true := by
   cases fl <;> cases va <;> simp only [Typed.func, Bool.and_eq_true] at h <;> exact h.2.1
 
 /-- `Typed.func`: every `goto` of the body names one of its labels. -/
-theorem func_gotos {fl vo va mem : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody}
-    (h : Typed.func Target.x86_64_linux P d body fl va vo false false mem = true) :
+theorem func_gotos {fl vo va am mem : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody}
+    (h : Typed.func Target.x86_64_linux P d body fl va vo am false mem = true) :
     ∀ l ∈ Typed.gotoNames body.body, l ∈ Typed.labelNames body.body := by
   have h := func_labels h
   simp only [Typed.labelsOk, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at h
@@ -167,18 +168,18 @@ theorem func_gotos {fl vo va mem : Bool} {P : Program} {d : FunctionDecl} {body 
 
 /-- A definition of a unit `Typed.checkAt` accepts is `Typed.func`-typed,
 at any flags. -/
-theorem checkAt_func {fl vo va mem : Bool} {P : Program} (h : Typed.checkAt fl P va vo false false mem = true)
+theorem checkAt_func {fl vo va am mem : Bool} {P : Program} (h : Typed.checkAt fl P va vo am false mem = true)
     {d : FunctionDecl} {body : FunctionBody} (hd : d ∈ P.functions.toList) (hb : d.body = some body) :
-    Typed.func Target.x86_64_linux P d body fl va vo false false mem = true := by
+    Typed.func Target.x86_64_linux P d body fl va vo am false mem = true := by
   simp only [Typed.checkAt, Bool.and_eq_true, List.all_eq_true] at h
   have := h.1.2 d hd; rw [hb] at this; exact this
 
 /-- `Typed.func` at `vla := true` (where the body is checked at
-`vol := false`, whatever `vol`), decomposed: the names of the parameters
+`vol := false` and `atom := false`, whatever `vol` and `atom`), decomposed: the names of the parameters
 and locals, and of the parameters and the blocks' objects, are distinct,
 and the body is typed. -/
-theorem func_factsV {fl vo mem : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody}
-    (h : Typed.func Target.x86_64_linux P d body fl true vo false false mem = true) :
+theorem func_factsV {fl vo am mem : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody}
+    (h : Typed.func Target.x86_64_linux P d body fl true vo am false mem = true) :
     let vars := body.params.toList.map (·.var) ++ body.locals.toList
     (vars.map (·.name)).Nodup ∧ (pnames body ++ Typed.blockVars body.body).Nodup ∧
       Typed.stmt { P, vars } d.type.ret body.body fl true false = true := by

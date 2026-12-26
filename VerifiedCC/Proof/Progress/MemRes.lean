@@ -52,12 +52,13 @@ theorem call_retNotComp {e e' r' : RExpr} {fn : Ast.Expr} {args : Array Ast.Expr
   have hg := (plug_GR hp he).1
   cases hg with
   | op hn _ _ _ _ =>
-    rcases hn with hn | ⟨f, args', fty', gen', heq, -, -, -, hr, -⟩ | ⟨nm, fe, heq⟩ | hn | hn
+    rcases hn with hn | ⟨f, args', fty', gen', heq, -, -, -, hr, -⟩ | ⟨nm, fe, heq⟩ | hn | hn | hn
     · simp [NodeInSlice] at hn
     · cases heq; exact hr
     · cases heq
     · simp [AggOK] at hn
     · simp [VolOK] at hn
+    · simp [AtomOK] at hn
 
 /-! ### The return of `x` -/
 

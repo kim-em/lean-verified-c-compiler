@@ -99,7 +99,7 @@ theorem pLoad_volOK : Progress.VolOK LP.target (LP.enums pAct.unit) (.conv .lval
   ⟨rfl, ⟨_, rfl, rfl⟩, rfl, id⟩
 
 theorem pLoad_gr : Progress.GR LP pAct pLoad :=
-  .op (.inr (.inr (.inr (.inr pLoad_volOK)))) (fun e h => by simp [Progress.seqRest] at h)
+  .op (.inr (.inr (.inr (.inr (.inl pLoad_volOK))))) (fun e h => by simp [Progress.seqRest] at h)
     (fun k hk => by simp only [List.mem_singleton] at hk; subst hk; exact .loc)
     (fun _ _ h => by cases h) (fun _ => .loc)
 
@@ -114,14 +114,14 @@ theorem pAct_ok : Progress.ActOK LP pAct (mem 8 seven vI2) where
   vaLocal _ _ h := by cases h
 
 /-- **The progress invariant at `vol := true`**, proved. -/
-theorem pState_sInv {vo : Bool} : Progress.SInvAt ⟨true, vo, false, false⟩ LP pState :=
+theorem pState_sInv {vo : Bool} : Progress.SInvAt ⟨true, vo, false, false, false⟩ LP pState :=
   ⟨⟨minv7, ⟨List.nodup_nil, fun _ h => by simp [Progress.stkScopes, C.Cont.scopes] at h⟩, fun _ h => by cases h⟩,
     pAct_ok, pUnit, [], rfl, .inl pLoad_gr, rfl, .inl rfl, .inl trivial,
     ⟨[], [], rfl, (fun _ h => by cases h), Or.inl ⟨rfl, rfl, rfl, fun _ h => by cases h⟩⟩⟩
 
 /-- **The typing invariant at `vol := true`**: the read is typed there
 (`TRAt`), its operand evaluated. -/
-theorem pState_tInv : TInvAt [pUnit] true false true pState :=
+theorem pState_tInv : TInvAt [pUnit] ⟨true, true, false, false, false⟩ pState :=
   ⟨.inl ⟨pUnit, rfl, .op ⟨.rvalue, pos0, .inl (by decide +kernel)⟩
       (fun k hk => by simp only [List.mem_singleton] at hk; subst hk; exact .loc),
     trivial, trivial⟩, fun _ h => nomatch h⟩
@@ -147,7 +147,7 @@ theorem pState_step_vol (E : C.EnvSpec) (log : List C.Event) :
 
 /-- **The typing invariant over the read, at `vol := true`**
 (`TInvAt.cstep`), from the progress invariant proved of the state. -/
-theorem pNext_tInv (E : C.EnvSpec) (log : List C.Event) : TInvAt [pUnit] true false true pNext :=
+theorem pNext_tInv (E : C.EnvSpec) (log : List C.Event) : TInvAt [pUnit] ⟨true, true, false, false, false⟩ pNext :=
   TInvAt.cstep pUnit_typed (pState_step_vol E log) pState_sInv pState_tInv
 
 /-- **A concrete check of the C helper** `exprCode_volStep` uses at a

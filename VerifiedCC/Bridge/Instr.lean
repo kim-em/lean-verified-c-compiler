@@ -1691,6 +1691,7 @@ theorem instr_sim {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.FAct
       Bool.false_eq_true, ↓reduceIte, hread, hw]
     rfl
   | afence => exact ⟨ρ, m, a.temps, f, rfl, .afence, hI, MemExt.refl _ _, Keeps.refl _, hρ⟩
+  | asfence => exact ⟨ρ, m, a.temps, f, rfl, .asfence, hI, MemExt.refl _ _, Keeps.refl _, hρ⟩
   -- `va_arg`: `Bridge.vaArg_sim` (Bridge/VaArgSim.lean, after the
   -- placement lemmas this file's lemmas build), by `instr_sim_va`.
   | vaArgReg | vaArgOvf | vaArgSse | vaArgSseOvf => simp [Instr.isVaArg] at hnva

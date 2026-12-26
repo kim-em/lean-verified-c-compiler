@@ -36,7 +36,7 @@ namespace VerifiedCC.Proof.Progress
 
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C VerifiedCC.Frontend VerifiedCC.Proof.CStep
 
-variable {L : Linked} {P : Program} {a : Act} {fl : Bool} {vo : Bool} {va : Bool}
+variable {L : Linked} {P : Program} {a : Act} {fl : Bool} {vo : Bool} {va : Bool} {am : Bool}
 variable {mem : Bool}
 
 /-! ### `seek` finds a label of a statement -/
@@ -99,15 +99,15 @@ end
 /-! ### The function body -/
 
 /-- **The function body** of an activation of the units: given that at
-`va` the units' flag `vo` is `false` (`hvv`; `Typed.func` types a body
-at `vol := false` there, `UnitsAt.vlaVo`), it is `GoodSAt` with the
+`va` the units' flags `vo` and `am` are `false` (`hvv`; `Typed.func` types a body
+at `vol := false` and `atom := false` there, `UnitsAt.vlaVo`), it is `GoodSAt` with the
 parameters in scope, its jumps are legal (`Typed.jumps false false`: a
 `break` inside a loop or a `switch`, a `continue` inside a loop), and the
 parameters' and its blocks' names are distinct (label uniqueness is
 `func_labels`'). -/
-theorem body_good (hU : UnitsAt ⟨fl, vo, va, mem⟩ L) (hvv : va = true → vo = false) {m : Mem}
+theorem body_good (hU : UnitsAt ⟨fl, vo, va, am, mem⟩ L) (hvv : va = true → vo = false ∧ am = false) {m : Mem}
     (hact : ActOK L a m) (hP : L.units[a.unit]? = some P) :
-    GoodSAt ⟨fl, vo, va, mem⟩ P a (pnames a.body) a.body.body ∧ Typed.jumps false false a.body.body = true ∧
+    GoodSAt ⟨fl, vo, va, am, mem⟩ P a (pnames a.body) a.body.body ∧ Typed.jumps false false a.body.body = true ∧
       (pnames a.body ++ Typed.blockVars a.body.body).Nodup := by
   obtain ⟨sym, hdef⟩ := hact.defn
   have hPm : P ∈ L.units := List.mem_of_getElem? hP
@@ -119,8 +119,9 @@ theorem body_good (hU : UnitsAt ⟨fl, vo, va, mem⟩ L) (hvv : va = true → vo
     exact ⟨⟨hst, facts.scope, fun x hx hx' => (List.nodup_append.1 hnd).2.2 x hx' x hx rfl,
       (List.nodup_append.1 hnd).2.1, facts.refs, func_gotos facts.func⟩, func_jumps facts.func, hnd⟩
   | true =>
-    -- At `vla := true` the body is typed at `vol := false`.
-    obtain rfl := hvv rfl
+    -- At `vla := true` the body is typed at `vol := false` and
+    -- `atom := false`.
+    obtain ⟨rfl, rfl⟩ := hvv rfl
     have ht := hU.typed P hPm
     simp only [Bool.not_true, Bool.false_or, Bool.and_eq_true, List.all_eq_true] at ht
     have hf := checkAt_func ht.2 hd hbd
@@ -149,8 +150,8 @@ theorem vmSlice_notVolatile {es : Array EnumInfo} {t : QualType} (h : (Slice.Qua
 /-- At `vla := true` no parameter of a definition `Typed.func` accepts is
 `volatile`: each has a variably modified view (`vmSlice?`, which asks the
 slice's qualifiers) or a floating type (`flt_notVolatile`). -/
-theorem func_noVolParamV {fl vo : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody}
-    (h : Typed.func Target.x86_64_linux P d body fl true vo false false mem = true) : hasVolParam body = false := by
+theorem func_noVolParamV {fl vo am : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody}
+    (h : Typed.func Target.x86_64_linux P d body fl true vo am false mem = true) : hasVolParam body = false := by
   have hs : ∀ q ∈ body.params.toList,
       ((Slice.QualType.vmSlice? P.enums q.var.type).isSome || fl && (Slice.QualType.flt? q.var.type).isSome) = true := by
     intro q hq
@@ -169,9 +170,9 @@ scope, as its body is
 (`body_good`): `C.volEntry`'s block declares nothing, and its block
 variables, references and `goto` targets are the body's
 (`entryS_facts`). -/
-theorem entry_good (hU : UnitsAt ⟨fl, vo, va, mem⟩ L) (hvv : va = true → vo = false) {m : Mem}
+theorem entry_good (hU : UnitsAt ⟨fl, vo, va, am, mem⟩ L) (hvv : va = true → vo = false ∧ am = false) {m : Mem}
     (hact : ActOK L a m) (hP : L.units[a.unit]? = some P) :
-    GoodSAt ⟨fl, vo, va, mem⟩ P a (pnames a.body) (entryS a.body) := by
+    GoodSAt ⟨fl, vo, va, am, mem⟩ P a (pnames a.body) (entryS a.body) := by
   obtain ⟨sym, hdef⟩ := hact.defn
   have hPm : P ∈ L.units := List.mem_of_getElem? hP
   obtain ⟨hd, hbd⟩ := funDefIn_mem hP hdef
@@ -203,8 +204,8 @@ theorem labelNames_entryS (body : FunctionBody) : Typed.labelNames (entryS body)
 /-- The outermost frame of a `GoodK` continuation is the end of the
 function body, its blocks those of the parameters or the variadic
 areas (`vaBlocks`). -/
-theorem GoodKAt.base : ∀ {B : List String} {k : Cont}, GoodKAt ⟨fl, vo, va, mem⟩ P a B k →
-    ∃ bs, k.base = .endBlock bs .stop ∧ GoodKAt ⟨fl, vo, va, mem⟩ P a (pnames a.body) (.endBlock bs .stop) ∧
+theorem GoodKAt.base : ∀ {B : List String} {k : Cont}, GoodKAt ⟨fl, vo, va, am, mem⟩ P a B k →
+    ∃ bs, k.base = .endBlock bs .stop ∧ GoodKAt ⟨fl, vo, va, am, mem⟩ P a (pnames a.body) (.endBlock bs .stop) ∧
       ∀ b ∈ bs, (∃ x ∈ pnames a.body, a.locals x = some b) ∨ b ∈ vaBlocks a
   | _, .stop, h => h.elim
   | _, .seq _ k, h => GoodKAt.base (k := k) h.2
@@ -292,9 +293,9 @@ distinct blocks among `keep` and those it starts from, and the rest of
 the path is good for its names. -/
 theorem keptPart_good {m : Mem} (hact : ActOK L a m) {keep : List BlockId} :
     ∀ {B : List String} {fs : List PathFrame} {k : Cont} {t : Stmt},
-      PathGoodAt ⟨fl, vo, va, mem⟩ P a B fs t → GoodKAt ⟨fl, vo, va, mem⟩ P a B k → k.scopes.Nodup →
+      PathGoodAt ⟨fl, vo, va, am, mem⟩ P a B fs t → GoodKAt ⟨fl, vo, va, am, mem⟩ P a B k → k.scopes.Nodup →
         (∀ b ∈ k.scopes, (∃ x ∈ B, a.locals x = some b) ∨ b ∈ vaBlocks a) →
-      ∃ B', GoodKAt ⟨fl, vo, va, mem⟩ P a B' (keptPart a keep fs k).1 ∧ PathGoodAt ⟨fl, vo, va, mem⟩ P a B' (keptPart a keep fs k).2 t ∧
+      ∃ B', GoodKAt ⟨fl, vo, va, am, mem⟩ P a B' (keptPart a keep fs k).1 ∧ PathGoodAt ⟨fl, vo, va, am, mem⟩ P a B' (keptPart a keep fs k).2 t ∧
         (keptPart a keep fs k).1.scopes.Nodup ∧
         ∀ b ∈ (keptPart a keep fs k).1.scopes, b ∈ keep ∨ b ∈ k.scopes
   | B, [], k, t, hp, hk, hnd, _ => ⟨B, hk, hp, hnd, fun _ h => .inr h⟩
@@ -351,16 +352,16 @@ theorem keptPart_good {m : Mem} (hact : ActOK L a m) {keep : List BlockId} :
 
 /-- `MemOK` depends on the order of the current scopes only up to a
 permutation. -/
-theorem MemOKAt.perm {m : Mem} {cur cur' : List BlockId} {stk : List Frame} (h : MemOKAt ⟨fl, vo, va, mem⟩ L m cur stk)
-    (hp : cur.Perm cur') : MemOKAt ⟨fl, vo, va, mem⟩ L m cur' stk :=
+theorem MemOKAt.perm {m : Mem} {cur cur' : List BlockId} {stk : List Frame} (h : MemOKAt ⟨fl, vo, va, am, mem⟩ L m cur stk)
+    (hp : cur.Perm cur') : MemOKAt ⟨fl, vo, va, am, mem⟩ L m cur' stk :=
   ⟨h.1, ⟨(hp.append_right _).nodup_iff.1 h.2.1.1, fun b hb => h.2.1.2 b ((hp.append_right _).mem_iff.2 hb)⟩,
     h.2.2⟩
 
 /-- **Leaving the scopes** a `goto` does not keep: freeing those of
 `cur` not in `cur'`. -/
-theorem MemOKAt.freeSub {m : Mem} {cur cur' : List BlockId} {stk : List Frame} (h : MemOKAt ⟨fl, vo, va, mem⟩ L m cur stk)
+theorem MemOKAt.freeSub {m : Mem} {cur cur' : List BlockId} {stk : List Frame} (h : MemOKAt ⟨fl, vo, va, am, mem⟩ L m cur stk)
     (hnd : cur'.Nodup) (hsub : ∀ b ∈ cur', b ∈ cur) :
-    MemOKAt ⟨fl, vo, va, mem⟩ L (m.freeAll (cur.filter (· ∉ cur'))) cur' stk ∧ SizeKeep m (m.freeAll (cur.filter (· ∉ cur'))) := by
+    MemOKAt ⟨fl, vo, va, am, mem⟩ L (m.freeAll (cur.filter (· ∉ cur'))) cur' stk ∧ SizeKeep m (m.freeAll (cur.filter (· ∉ cur'))) := by
   have hnd₀ : cur.Nodup := (List.nodup_append.1 h.2.1.1).1
   have hp₁ : (cur.filter (· ∉ cur') ++ cur.filter fun b => !decide (b ∉ cur')).Perm cur :=
     List.filter_append_perm _ _
@@ -372,22 +373,22 @@ theorem MemOKAt.freeSub {m : Mem} {cur cur' : List BlockId} {stk : List Frame} (
 
 /-! ### The jump -/
 
-theorem GoodSAt.goto_any {B B' : List String} {l : String} (h : GoodSAt ⟨fl, vo, va, mem⟩ P a B (.goto l)) : GoodSAt ⟨fl, vo, va, mem⟩ P a B' (.goto l) :=
+theorem GoodSAt.goto_any {B B' : List String} {l : String} (h : GoodSAt ⟨fl, vo, va, am, mem⟩ P a B (.goto l)) : GoodSAt ⟨fl, vo, va, am, mem⟩ P a B' (.goto l) :=
   ⟨h.1, by simp [scS], by simp [Typed.blockVars], by simp [Typed.blockVars], h.2.2.2.2.1, h.2.2.2.2.2⟩
 
-theorem GoodSAt.goto_label {B : List String} {l : String} (h : GoodSAt ⟨fl, vo, va, mem⟩ P a B (.goto l)) :
+theorem GoodSAt.goto_label {B : List String} {l : String} (h : GoodSAt ⟨fl, vo, va, am, mem⟩ P a B (.goto l)) :
     l ∈ Typed.labelNames a.body.body :=
   h.2.2.2.2.2 l (by simp [Typed.gotoNames])
 
 /-- **The kept part of a `goto`'s path** from the top of the statement
 the function runs (`entryS`) is a good continuation, with distinct blocks among those the jump
 is in, and the rest of the path is good for its names. -/
-theorem goto_kept (hU : UnitsAt ⟨fl, vo, va, mem⟩ L) (hvv : va = true → vo = false) {m : Mem} {k : Cont} {stk : List Frame} {B : List String} {l : String}
+theorem goto_kept (hU : UnitsAt ⟨fl, vo, va, am, mem⟩ L) (hvv : va = true → vo = false ∧ am = false) {m : Mem} {k : Cont} {stk : List Frame} {B : List String} {l : String}
     {fs : List PathFrame} {t : Stmt} {k₁ : Cont} {rest : List PathFrame}
-    (hm : MemOKAt ⟨fl, vo, va, mem⟩ L m k.scopes stk) (hact : ActOK L a m) (hP : L.units[a.unit]? = some P)
-    (hk : GoodKAt ⟨fl, vo, va, mem⟩ P a B k) (hs : seek (.label l) (entryS a.body) = some (fs, t))
+    (hm : MemOKAt ⟨fl, vo, va, am, mem⟩ L m k.scopes stk) (hact : ActOK L a m) (hP : L.units[a.unit]? = some P)
+    (hk : GoodKAt ⟨fl, vo, va, am, mem⟩ P a B k) (hs : seek (.label l) (entryS a.body) = some (fs, t))
     (hkp : keptPart a k.scopes fs k.base = (k₁, rest)) :
-    ∃ B₁, GoodKAt ⟨fl, vo, va, mem⟩ P a B₁ k₁ ∧ PathGoodAt ⟨fl, vo, va, mem⟩ P a B₁ rest t ∧ k₁.scopes.Nodup ∧ ∀ b ∈ k₁.scopes, b ∈ k.scopes := by
+    ∃ B₁, GoodKAt ⟨fl, vo, va, am, mem⟩ P a B₁ k₁ ∧ PathGoodAt ⟨fl, vo, va, am, mem⟩ P a B₁ rest t ∧ k₁.scopes.Nodup ∧ ∀ b ∈ k₁.scopes, b ∈ k.scopes := by
   have hpg := seek_good _ (entry_good hU hvv hact hP) hs
   obtain ⟨bs, hbase, hgb, hon⟩ := GoodKAt.base hk
   obtain ⟨pre, hpre⟩ := Cont.base_scopes k
@@ -404,23 +405,23 @@ theorem goto_kept (hU : UnitsAt ⟨fl, vo, va, mem⟩ L) (hvv : va = true → vo
   · rw [hpre]; exact List.mem_append_right _ h
 
 /-- A bottom-of-function continuation `endBlock bs .stop` is good at
-either flag `vo` if at one (its statement part is empty). -/
-theorem GoodKAt.endStop_vo {vo vo' : Bool} {B : List String} {bs : List BlockId}
-    (h : GoodKAt ⟨fl, vo, va, mem⟩ P a B (.endBlock bs .stop)) : GoodKAt ⟨fl, vo', va, mem⟩ P a B (.endBlock bs .stop) := by
+either flags `vo` and `am` if at one (its statement part is empty). -/
+theorem GoodKAt.endStop_vo {vo vo' am' : Bool} {B : List String} {bs : List BlockId}
+    (h : GoodKAt ⟨fl, vo, va, am, mem⟩ P a B (.endBlock bs .stop)) : GoodKAt ⟨fl, vo', va, am', mem⟩ P a B (.endBlock bs .stop) := by
   obtain ⟨xs, B', h1, h2, h3⟩ := h
   refine ⟨xs, B', h1, h2, ?_⟩
   rcases h3 with h3 | h3
   · exact .inl h3
   · exact h3.elim
 
-/-- At `vla := true` the units' typing does not read `vol` (`Typed.func`
-checks the body at `vol := false`, `Typed.checkAt` the declarations at
-`vol && !vla`). -/
-theorem UnitsAt.vlaVo {vo : Bool} (h : UnitsAt ⟨fl, vo, true, mem⟩ L) : UnitsAt ⟨fl, false, true, mem⟩ L where
+/-- At `vla := true` the units' typing reads neither `vol` nor `atom`
+(`Typed.func` checks the body at `vol := false` and `atom := false`,
+`Typed.checkAt` the declarations at `vol && !vla`). -/
+theorem UnitsAt.vlaVo {vo : Bool} (h : UnitsAt ⟨fl, vo, true, am, mem⟩ L) : UnitsAt ⟨fl, false, true, false, mem⟩ L where
   target := h.target
   typed P hP := by
     have ht := h.typed P hP
-    have e : ∀ d b, Typed.func Target.x86_64_linux P d b fl true vo false false mem = Typed.func Target.x86_64_linux P d b fl true false false false mem := by
+    have e : ∀ d b, Typed.func Target.x86_64_linux P d b fl true vo am false mem = Typed.func Target.x86_64_linux P d b fl true false false false mem := by
       intro d b; cases fl <;> rfl
     simp only [Typed.checkAt, e, Bool.not_true, Bool.and_false] at ht ⊢
     exact ht
@@ -433,12 +434,12 @@ theorem UnitsAt.vlaVo {vo : Bool} (h : UnitsAt ⟨fl, vo, true, mem⟩ L) : Unit
 state and `vo'` of the units: the path is the label's in the statement
 the function runs (`entryS`), typed at `vo' && !va` (`Typed.func` types the body at
 `vol := false` at `va`; a size fact, whatever the flag). -/
-theorem goto_sized {vo' : Bool} (hU : UnitsAt ⟨fl, vo', va, mem⟩ L) {m : Mem} {k : Cont} {stk : List Frame} {B : List String} {l : String}
+theorem goto_sized {vo' : Bool} (hU : UnitsAt ⟨fl, vo', va, am, mem⟩ L) {m : Mem} {k : Cont} {stk : List Frame} {B : List String} {l : String}
     {fs : List PathFrame} {t : Stmt} {k₁ : Cont} {rest : List PathFrame}
-    (hm : MemOKAt ⟨fl, vo, va, mem⟩ L m k.scopes stk) (hact : ActOK L a m) (hP : L.units[a.unit]? = some P)
-    (hk : GoodKAt ⟨fl, vo, va, mem⟩ P a B k) (hs : seek (.label l) (entryS a.body) = some (fs, t))
+    (hm : MemOKAt ⟨fl, vo, va, am, mem⟩ L m k.scopes stk) (hact : ActOK L a m) (hP : L.units[a.unit]? = some P)
+    (hk : GoodKAt ⟨fl, vo, va, am, mem⟩ P a B k) (hs : seek (.label l) (entryS a.body) = some (fs, t))
     (hkp : keptPart a k.scopes fs k.base = (k₁, rest)) : PathSized L a rest := by
-  have hU' : UnitsAt ⟨fl, vo' && !va, va, mem⟩ L := by
+  have hU' : UnitsAt ⟨fl, vo' && !va, va, am && !va, mem⟩ L := by
     cases va
     · simpa only [Bool.not_false, Bool.and_true] using hU
     · simpa only [Bool.not_true, Bool.and_false] using hU.vlaVo
@@ -450,7 +451,7 @@ theorem goto_sized {vo' : Bool} (hU : UnitsAt ⟨fl, vo', va, mem⟩ L) {m : Mem
   rw [hbase] at hndb
   have honb : ∀ b ∈ (Cont.endBlock bs .stop).scopes, (∃ x ∈ pnames a.body, a.locals x = some b) ∨ b ∈ vaBlocks a := by
     intro b hb; simp only [Cont.scopes, List.append_nil] at hb; exact hon b hb
-  obtain ⟨B₁, -, h2, -, -⟩ := keptPart_good hact (keep := k.scopes) hpg (GoodKAt.endStop_vo (vo' := vo' && !va) hgb) hndb honb
+  obtain ⟨B₁, -, h2, -, -⟩ := keptPart_good hact (keep := k.scopes) hpg (GoodKAt.endStop_vo (vo' := vo' && !va) (am' := am && !va) hgb) hndb honb
   rw [← hbase, hkp] at h2
   exact pathGood_sized hact h2
 
