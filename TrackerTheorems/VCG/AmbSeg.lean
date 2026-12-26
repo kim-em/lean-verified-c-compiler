@@ -17,9 +17,16 @@ to `kv`, which goes on past the segment with `kR`'s blocks alone
 run): at `kR` itself (`cut`), or, for `kR = .seq post k₀`, after the
 first statements `pre` of the list `pre ++ post` of a compound
 statement (`seqCut`), below frames the two have alike (the
-congruences). The cut continuation frees the same blocks and is typed
-as the real one is (AmbSegEntry.lean). That gives the cut state the real
-state's `SInvAt`. Its jump invariant also needs `NE` of the cut state: a
+congruences). The cut continuation has the real one's ordered list of
+blocks (`eraseK_scopes`, `ContCut.scopes`). This is a fact about the
+lists, not about running the two: the real suffix may never reach its
+block's end (`while (1) {}`), while the erased one frees the block at
+once. The lifting stops before the suffix runs (C17 6.2.4p6, 6.8.5p6).
+`eraseK` turns a statement expression's frame into an `endBlock` of
+its blocks. The cut continuation keeps the real one's `GoodKAt`
+(`ContCut.goodK`, AmbSegEntry.lean); its `ContTy` is a separate premise
+of `seg_simR`. That gives the cut state the real state's `SInvAt`.
+Its jump invariant also needs `NE` of the cut state: a
 real `break` or `continue` may have its loop in `kR`, which `eraseK`
 drops (`jInv_cut`, `pInv_cut`). `TruncSt` relates a real state to its
 cut state: the same but for the cut continuation.
@@ -37,9 +44,11 @@ segment leaves only the way it ends. Two premises together give this:
 * no `goto`, `switch` or label: `stmtNE` rejects these. A computed
   `goto` (a GNU extension) passes `stmtNE`'s default arm, and `SFragS`
   (`sfragOK`) rejects it.
-The cut state's steps are the fragment's (`SFragS`), which make no call,
-so the frames stay as they are and the cut is in the activation's own
-continuation.
+The cut state's steps are the fragment's (`SFragS`). They push and pop
+no call frame, and the cut is in the activation's own continuation. A
+step may still update a frame, as `Step.initVol` records a volatile
+write's event in a pending frame (`recordEv`). Matched real and cut
+steps update the frames alike, so their frame stacks stay equal.
 -/
 
 namespace VerifiedCC.Logic.VCG
@@ -50,9 +59,10 @@ open TrackerTheorems.Run
 /-! ### Cut continuations -/
 
 /-- **A continuation's blocks alone**: its `endBlock` frames (and a
-statement expression's blocks), without the statements it will run.
-The cut state goes on with it past the segment: it frees the same
-blocks (`eraseK_scopes`), and its typing follows (`goodK_eraseK`). -/
+statement expression's blocks, as an `endBlock`), without the statements
+it will run. The cut state goes on with it past the segment. Its ordered
+block list is the real one's (`eraseK_scopes`), and it keeps the real
+one's `GoodKAt` (`goodK_eraseK`). -/
 def eraseK : Cont → Cont
   | .stop => .stop
   | .endBlock bs k => .endBlock bs (eraseK k)
@@ -149,7 +159,9 @@ theorem ContCut.continueAt : ∀ {kv k : Cont}, ContCut kR kv k → ∀ {bs kv'}
 /-! ### Leaving only the way it ends -/
 
 mutual
-/-- A statement with no `return`, whose `break` (`br`) and `continue`
+/-- The syntactic jump check of a statement, used together with the
+fragment predicate (`SFragS`), which supplies the call restriction: no
+`return`, and its `break` (`br`) and `continue`
 (`co`) have their loop. -/
 def stmtNE (br co : Bool) : Stmt → Bool
   | .ret _ | .goto _ | .switch .. | .case .. | .default _ | .label .. => false
@@ -172,7 +184,8 @@ end
 def brOf (k : Cont) : Bool := k.breakOut.isSome
 def coOf (k : Cont) : Bool := k.continueAt.isSome
 
-/-- Every statement a continuation holds leaves only the way it ends. -/
+/-- The syntactic jump check (`stmtNE`) of every statement a continuation
+holds, used together with `SFragS`. -/
 def ContNE : Cont → Bool
   | .stop => true
   | .seq rest k => stmtNEList (brOf k) (coOf k) rest && ContNE k
@@ -180,8 +193,9 @@ def ContNE : Cont → Bool
   | .loopWhile _ body k | .loopDo body _ k | .loopFor _ _ body _ k => stmtNE true true body && ContNE k
   | _ => false
 
-/-- Every statement an expression continuation holds leaves only the way
-it ends, with the statement continuation `k`. -/
+/-- The syntactic jump check (`stmtNE`) of every statement an expression
+continuation holds, with the statement continuation `k`, used together
+with `SFragS`. -/
 def ECNE (k : Cont) : ExprCont → Bool
   | .discard | .init .. => true
   | .ite t e => stmtNE (brOf k) (coOf k) t && stmtNE (brOf k) (coOf k) e
@@ -189,7 +203,8 @@ def ECNE (k : Cont) : ExprCont → Bool
   | .ret | .switchCond _ | .tmps .. | .stmtVal | .asmOp .. => false
   | _ => true
 
-/-- **A state that leaves only the way it ends.** -/
+/-- **A state's syntactic jump check.** With `SFragS`, which supplies the
+call restriction, a state of `NE` leaves only the way it ends. -/
 def NE : State → Prop
   | .stmt s k _ _ _ => stmtNE (brOf k) (coOf k) s = true ∧ ContNE k = true
   | .expr _ c k _ _ _ => ECNE k c = true ∧ ContNE k = true
@@ -594,7 +609,8 @@ theorem truncR_kind {s sv : State × List Event} (h : TruncR kR s sv) :
   | expr hc => exact .inr (.inl ⟨_, _, _, _, _, _, _, rfl, rfl, hc⟩)
   | same h₁ h₂ => exact .inr (.inr ⟨rfl, h₁, h₂⟩)
 
-/-- The classifications of a real state are its cut state's. -/
+/-- A predicate false on every statement and expression state that holds
+of a real state holds of its cut state. -/
 theorem truncR_class {s sv : State × List Event} (h : TruncR kR s sv) (P : State → Prop)
     (hst : ∀ st k a stk m, ¬ P (.stmt st k a stk m)) (hex : ∀ e c k a stk m, ¬ P (.expr e c k a stk m))
     (hp : P s.1) : P sv.1 := by
@@ -625,7 +641,10 @@ state, through states of the fragment (`hI`), of a cut state that
 leaves only the way it ends (`NE`), one of every real state it cuts,
 ending where the cut one does or where it is done with the segment
 (`CutNull`), there at a state of the derivation's invariant `I`: a
-derivation whose `I` excludes the segment's end ends at `Q` only. -/
+derivation whose `I` excludes the segment's end ends at `Q` only. `W`
+must be false everywhere (`hW`), not only absent from the derivation,
+and `Q` must exclude `.wrong` (`hQub`), whether or not the derivation
+reaches it. -/
 theorem reach_of_cut {I W Q : State × List Event → Prop} (hW : ∀ c, ¬ W c) (hI : ∀ c, I c → SFragS c.1)
     (hQub : ∀ c, Q c → ¬ (openLTS L E).ub c)
     {sv : State × List Event} (h : Reach (openLTS L E) I W Q sv) :

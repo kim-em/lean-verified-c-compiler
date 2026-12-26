@@ -12,11 +12,13 @@ import VerifiedCCSpec.C.Libc.Alloc
 
 For `VCG/AmbSeg.lean` and `VCG/AmbSegEntry.lean`:
 * **Lifted past calls.** The unit `segP` defines
-  `f(int *p) { *p = 1; g(); malloc(8); return 0; }` and
+  `int f(int *p) { *p = 1; g(); malloc(8); return 0; }` and
   `void g(void) {}`, and declares `void *malloc(size_t)`. The store
   `*p = 1` (`AmbToy.sStore`) runs with the real continuation `kR`, the
   rest of `f`'s body. It holds a call of the defined `g` and a call of
-  the declared `malloc` (at `Libc.mallocTy`). `kR` is not of the fragment
+  the declared `malloc` at its prototype (`Libc.mallocTy`). `seg_real`
+  stops before the calls and is generic in the environment, so no libc
+  binding or contract of `malloc` is used. `kR` is not of the fragment
   (`kR_out`, `calls_out`), but its cut (`eraseK kR`) is. The segment
   leaves only the way it ends (`seg_ne`). The unit is typed
   (`seg_typed`, `seg_unitsAt`), and `kR` and the store have the checks
@@ -27,7 +29,8 @@ For `VCG/AmbSeg.lean` and `VCG/AmbSegEntry.lean`:
 * **A cut inside a list.** The second unit `seg2P` stores twice,
   `*p = 1; *p = 2;`, before the calls. From the first store the cut
   (`ContCut.seqCut`) keeps the second store and drops the calls
-  (`cut2`). The lifted derivation ends with exactly `kR` pending and `2`
+  (`cut2`). The lifted derivation ends with `kR` pending (bare, or as
+  `.seq [] kR`) and `2`
   at `*p` (`seg2_real`).
 * **Re-entry.** At re-entry, the view's classes are chosen afresh
   (`hcells_of_cells`). The fixture memories record the choices as
@@ -46,7 +49,8 @@ open VerifiedCC.Logic.VCG.Examples.AmbToy
 /-- `void`. -/
 abbrev tV : QualType := .mk .void {} none
 
-/-- `unsigned long`, `size_t` on x86-64 Linux. -/
+/-- `unsigned long`, `size_t` on x86-64 Linux under its LP64 ABI
+(as `Libc.mallocTy`). -/
 abbrev tUL : QualType := .mk (.int .ulong) {} none
 
 /-- `g`'s type, `void (void)`. -/
@@ -61,7 +65,8 @@ def fnRef (s : String) (fty : FunType) : Ast.Expr :=
 /-- `g();`: an internal call. -/
 def sCall : Stmt := .expr (.mk (.call (fnRef "g" gTy) #[] gTy false) tV .rvalue l0)
 
-/-- `malloc(8);`: a `libc` call, at `malloc`'s type (`Libc.mallocTy`). -/
+/-- `malloc(8);`: a call of the declared function `malloc`, at its
+prototype (`Libc.mallocTy`). -/
 def sMalloc : Stmt :=
   .expr (.mk (.call (fnRef "malloc" Libc.mallocTy) #[.mk (.intConst 8) tUL .rvalue l0] Libc.mallocTy false)
     (.mk (.pointer tV) {} none) .rvalue l0)
@@ -217,8 +222,9 @@ theorem atEnd_stmt {bs : List BlockId} {a₀ : Act} {b : Nat} {v : Int} :
     ∀ x, AtEnd bs a₀ b v x → ∃ st k a stk m, x = .stmt st k a stk m := by
   rintro x ⟨V', (rfl | rfl), -⟩ <;> exact ⟨_, _, _, _, _, rfl⟩
 
-/-- From the segment's end at `kE`, the view's execution has nothing more
-to reach: the body's end returns to no caller frame. -/
+/-- A silent execution reaching `AtEnd` from the segment's end at `kE`
+is already there: the steps `nullEnd` from that state lead to the body's
+end, which returns to no caller frame, so they reach no `AtEnd` state. -/
 theorem end_stays {L : Linked} {E : EnvSpec} {log : List Event} {bs : List BlockId} {a₀ : Act} {b : Nat}
     {v : Int} {a : Act} {V : Mem} (h : Exec L E log (AtEnd bs a₀ b v) (.stmt .null (kE bs) a [] V)) :
     AtEnd bs a₀ b v (.stmt .null (kE bs) a [] V) := by
@@ -248,8 +254,9 @@ theorem endSt_done {L : Linked} {E : EnvSpec} {log : List Event} {bs : List Bloc
       · cases e; exact ⟨_, .inr rfl, hc⟩
       · cases e
 
-/-- The store, in the view of the cut state, to the segment's end, with
-no step from a state at the segment's end. -/
+/-- The store, in the view of the cut state, to the segment's end. The
+derivation's invariant excludes the states at the segment's end
+(`EndSt`), so it takes none of their steps (`nullEnd`, `nullSeqEnd`). -/
 theorem view_seg {L : Linked} {E : EnvSpec} {log : List Event} {u pb b : Nat} {bs : List BlockId} {V : Mem}
     (hT : L.target = Target.x86_64_linux)
     (hp : ptrCellAt V pb 0 8 = some (.blk b 0 .whole)) (hs : SlotAt V b 0 4 4) :

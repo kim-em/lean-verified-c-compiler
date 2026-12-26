@@ -16,15 +16,20 @@ a leaf's entry: the cut state's invariants are the real state's
 (`sInvAt_cut`: the cut continuation frees the same blocks,
 `ContCut.scopes`, and is typed alike, `ContCut.goodK`; `jInv_cut`, which
 also needs `NE` of the cut state), and the classes
-of `Kc` are held whole by cells, of candidates a `HeapPair`.
+of `Kc` are held whole by cells, with no recorded lower choice
+(`choiceOf j ≠ some false`), of candidates a `HeapPair`.
 
-`reach_seg`: so a derivation of that view, of the fragment, with no
-waiting state and ending at live states, is one of the real state, ending
+`reach_seg`: so a derivation of that view, of the fragment, with `W`
+false everywhere and ending at live states, is one of the real state, ending
 where it does or where the segment is done (`CutNull`) at a state of the
 view's invariant: there the real state is at `.null` with the real
-continuation `kR` past the segment, or with `.seq [] kR` when the segment
-ended a compound statement's list (`cutNull_real`). From the second shape
-the silent step `nullSeqEnd` drops the empty list. The real state goes on
+continuation `kR` past the segment, or with `.seq [] kR`
+(`cutNull_real`). An empty sequence in the cut state has two sources.
+Exhausting the prefix of an interior `seqCut` leaves `.seq [] (eraseK
+kR)` in the cut state and bare `kR` in the real one. A `.seq []` frame
+the two share above the cut leaves `.seq [] kR` in the real state. From
+that shape the silent step `nullSeqEnd` drops the empty list. The real
+state goes on
 in real mode (`Reach.bind`). A view derivation whose invariant excludes the
 segment's end (`Exec.reach_avoid`) ends at its `Q` only.
 -/
@@ -44,7 +49,7 @@ theorem eraseK_scopes : ∀ k : Cont, (eraseK k).scopes = k.scopes
   | .seq _ k | .loopWhile _ _ k | .loopDo _ _ k | .loopFor _ _ _ _ k | .initRest _ _ _ k | .initSlots _ _ _ k
   | .endSwitch k => by simp [eraseK, Cont.scopes, eraseK_scopes k]
 
-/-- **The cut continuation frees the real one's blocks.** -/
+/-- **The cut continuation has the real one's ordered block list.** -/
 theorem ContCut.scopes {kv k : Cont} (h : ContCut kR kv k) : kv.scopes = k.scopes := by
   induction h with
   | cut => exact eraseK_scopes kR
@@ -257,8 +262,9 @@ theorem ContCut.real_of_erase {k : Cont} (h : ContCut kR (eraseK kR) k) : k = kR
     rcases hc.erase_or_lt with rfl | hlt <;> exact absurd e (by intro e'; have := congrArg SizeOf.sizeOf e'; simp at this <;> omega)
 
 /-- **The real state where the segment is done**: at `.null`, with the
-real continuation `kR` past the segment, or with `.seq [] kR` (the
-segment ended a compound statement's list). -/
+real continuation `kR` past the segment, or with `.seq [] kR`. An
+interior `seqCut` whose prefix is exhausted gives bare `kR`; a `.seq []`
+frame the real and cut states share above the cut gives `.seq [] kR`. -/
 theorem cutNull_real {c : State × List Event} (h : Lift (TruncR kR) (CutNull kR) c) :
     ∃ a stk m, c.1 = .stmt .null kR a stk m ∨ c.1 = .stmt .null (.seq [] kR) a stk m := by
   obtain ⟨cv, ⟨-, hr⟩, kv, a, stk, m, e, he⟩ := h
