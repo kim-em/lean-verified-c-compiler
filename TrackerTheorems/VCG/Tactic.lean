@@ -140,7 +140,8 @@ the activations compared after removing `bindFrom` on both sides. A
   `Linked.target L`, the other not a `Linked.target`), and through one
   hypothesis `K.target = L.target` (either orientation) the fact
   `L.target = T` from `K.target = T` (and the other way), rewritten with.
-  Covered: a closed `T` (a `Target` constructor), and an open `T` (a
+  Covered: a closed `T` (a term with no free variable or metavariable,
+  such as `.x86_64_linux`), and an open `T` (a
   variable or other term) only as the sole fact of its link (directly or
   through one link equation), each fact's left-hand side `L.target`
   mentioning no other link's target (`(K L.target).target = T` is not
@@ -202,7 +203,11 @@ the activations compared after removing `bindFrom` on both sides. A
   `declVol ⟨L, A⟩ (.local x) = false` and those about `A.unit`, from a
   hypothesis of the same form at the other activation (or reversed), or
   by `rfl`/`decide`/the target after rewriting (the target also for the
-  declaration and volatility goals). Not covered: other facts
+  declaration and volatility goals): the target closes the rewritten
+  goal by `rfl`/`decide`, and is not used to match a hypothesis (a goal
+  that needs the target, the `SameFn` fact and another fact together is
+  one from several hypotheses; the same for the goal's own activation up
+  to bindings). Not covered: other facts
   across `SameFn` (the function or body, a global's volatility, another
   activation's `DeclsOK`), two `SameFn` steps, and a fact that follows
   only from several hypotheses together.
@@ -333,9 +338,11 @@ def targetHyps : MetaM (Array Expr) := do
         break
   return res ++ rew.map (·.2)
 
-/-- `simp only` with every hypothesis `L.target = T` (not the first one
-only: a context with several links), at the goal; `c_tgt_all` at every
-hypothesis too. Fails if there is none or nothing changes. -/
+/-- `simp only` with the rewrites `targetHyps` selects (one representative
+fact per link, the others as rewrites into it; module documentation, "The
+target"), at the goal; `c_tgt_all` at every hypothesis too. Fails if
+there is no target hypothesis, or if `simp only` fails (nothing changes
+and the goal is not closed; it can close a goal such as `1 = 1`). -/
 elab "c_tgt" : tactic => withMainContext do
   let hs ← targetHyps
   if hs.isEmpty then throwError "c_tgt: no target hypothesis"

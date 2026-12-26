@@ -111,8 +111,10 @@ theorem decay_intArr {L : Linked} {a : Act} {m : Mem} {r : VarRef} {k : IntKind}
 
 /-- **`a[i]`** for a global array `a` of the unit, of `n`-byte integers,
 whose block holds such integers from its start, and `i` of value `k`, an
-element. `hd` is the decay's extent, (`0`, its alignment), which divides
-the block's (`DecayOK`). -/
+element. `hd` gives the decay's extent, (`0`, its alignment `al`); `hal`
+says the block's recorded alignment is a multiple of `al`, the first case
+of `BlkAligned` (sufficient, not necessary: `DecayOK` also allows a fixed
+address that `al` divides). -/
 theorem pv_globIdx {P : Program} {g : GlobalVar} {s : String} {el : QualType} {len : ArrayLen} {q : Quals}
     {an : Option String} {t pt pt' ty : QualType} {cat : ValueCat} {l l₁ l₂ l₃ l₄ : SrcPos} {f₁ f₂ f₃ f₄ sb : Bool}
     {rp₂} {rp} {i : Ast.Expr} {b : BlockId} {k : Nat} {n : Nat} {sg : Bool} {al : Nat} {N : Nat} {f : Nat → Int}

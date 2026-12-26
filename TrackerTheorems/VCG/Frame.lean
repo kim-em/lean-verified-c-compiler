@@ -21,8 +21,10 @@ slot's layout (`LayOK`).
 * The value of a read of a slot's variable is the slot's (`Fr0.pureVal`
   through `Fr0.readVal` for an integer, `Fr0.ptrVal` through `readPtr`
   and `ptrCellAt` for a pointer).
-* An assignment to an integer slot (`Fr0.asg`, `Fr0.store`) and a
-  declaration with no initialiser (`Fr0.reset`) update the slot.
+* An assignment to an integer slot: `Fr0.asg` gives the assignment's
+  premises (`Asg`) in the memory before it, and `Fr0.store` the frame
+  after it with the slot updated; a declaration with no initialiser
+  (`Fr0.reset`) updates the slot.
 * Writes to the caller's objects have no statement rule: a proof that
   updates the caller's memory and the current one alike gets the
   frame's chain by `Chain.setMem_lt`, and must itself show `MemOK` of the

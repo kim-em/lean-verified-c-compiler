@@ -17,7 +17,8 @@ import TrackerTheorems.Logic.Stack
 block, the blocks inside it), each the start block and the number of
 blocks it pushed. Before the first scope, between two scopes and after
 the last, the memory may have dead blocks of scopes already closed (`Keeps`); the blocks of
-an open scope are alive and private (`Pushed`).
+an open scope exist, are private and have not died (`Pushed`), and are
+alive (a separate premise of `Chain.push`).
 
 * A write into a block of an open scope keeps the chain
   (`Chain.setMem`); so does a write into a block of the caller, made on
