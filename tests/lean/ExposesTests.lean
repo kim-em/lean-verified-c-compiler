@@ -10,6 +10,7 @@ import TrackerTheorems.Ptrdiff.Program
 import TrackerTheorems.Fib.Theorem
 import TrackerTheorems.Top.StartMem
 import VerifiedCC.C.SemTests
+import TrackerTheorems.VCG.FrameStore
 
 /-!
 # Tests of the exposure reservation (docs/design/TRACKER-THEOREMS.md, section 3.5)
@@ -520,7 +521,7 @@ def ambHeld : Mem :=
       else if b = 1 then some (heldCell 20 .undef) else none,
     next := 2, ambNext := 1 }
 
-example : ambHeld.AmbAt 0 1 0 := .inl ⟨0, _, 0, .whole, 0, rfl, rfl, rfl, by decide, rfl⟩
+theorem ambHeld_at00 : ambHeld.AmbAt 0 1 0 := .inl ⟨0, _, 0, .whole, 0, rfl, rfl, rfl, by decide, rfl⟩
 
 theorem ambHeld_at {b₁ b₂ j} (h : ambHeld.AmbAt b₁ b₂ j) : b₁ = 0 ∧ b₂ = 1 ∧ j = 0 := by
   rcases h with ⟨b, blk, i, s, k, hb, -, -, -, hc⟩ | ⟨c, hc, -⟩ | ⟨_, _, _, h, -⟩
@@ -534,7 +535,7 @@ theorem ambHeld_at {b₁ b₂ j} (h : ambHeld.AmbAt b₁ b₂ j) : b₁ = 0 ∧ 
   · simp [ambHeld, Mem.empty] at hc
   · simp [ambHeld, Mem.empty] at h
 
-example : MemOK ambHeld where
+theorem ambHeld_ok : MemOK ambHeld where
   minv := by
     refine ⟨fun b hb => ?_, fun b blk hb _ => ?_, ⟨fun b => if b = 0 then 16 else 20, ?_, ?_, ?_⟩⟩
     · have hb' : 2 ≤ b := hb
@@ -592,6 +593,23 @@ example : MemOK ambHeld where
   ambAdj b₁ b₂ j ha := by
     obtain ⟨rfl, rfl, -⟩ := ambHeld_at ha
     exact ⟨by decide, _, _, 16, rfl, rfl, rfl, rfl⟩
+
+/-! The ambiguity premises of the frame library on an ambiguous value:
+an entry's arguments (`Fr0.entry`'s `hv`) and a stored pointer
+(`Fr.storePtr`'s `hq`) are met for the ambiguity `ambHeld` holds
+(`MemOK.ambJoin_held`, `MemOK.ambJoin_ptr`), and not for one not issued. -/
+
+example : AmbJoin ambHeld (ValsAmb [.ptr (.amb 0 1 0 .whole)]) :=
+  ambHeld_ok.ambJoin_held fun b₁ b₂ j ⟨v, hv, ha⟩ => by
+    simp only [List.mem_singleton] at hv; subst hv
+    obtain ⟨s, he⟩ := ha; cases he; exact ambHeld_at00
+
+example : AmbJoin ambHeld (BytesAmb (ptrFrags (.amb 0 1 0 .whole))) :=
+  ambHeld_ok.ambJoin_ptr fun b₁ b₂ j s he => by cases he; exact ambHeld_at00
+
+example : ¬ AmbJoin ambHeld (ValsAmb [.ptr (.amb 0 1 5 .whole)]) := fun h => by
+  have := (h 0 1 5 ⟨_, List.mem_singleton_self _, .whole, rfl⟩).1
+  simp [ambHeld, Mem.empty] at this
 
 end AmbFreshNonVacuous
 
