@@ -32,8 +32,10 @@ import TrackerTheorems.VCG.FirstBit
 import TrackerTheorems.VCG.Frame
 import TrackerTheorems.VCG.FrameObs
 import TrackerTheorems.VCG.PtrEq
+import TrackerTheorems.VCG.HeapStep
 import TrackerTheorems.VCG.HeapIte
 import TrackerTheorems.VCG.Examples.HeapAmb
+import TrackerTheorems.VCG.HeapAssign
 import TrackerTheorems.VCG.AsgCmpV
 import TrackerTheorems.VCG.Examples.AsgCmp
 import TrackerTheorems.VCG.IncCmpV

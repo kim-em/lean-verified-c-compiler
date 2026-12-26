@@ -245,7 +245,7 @@ theorem instr {X : Cfg.Ctx} {ρ : Cfg.Temps} {i : Instr} {m : Mem} {ρ' : Cfg.Te
   | aload _ hL => exact loadAt hL
   | astore _ _ hS => exact store hS
   | armw _ _ hL _ hS => exact (loadAt hL).trans (store hS)
-  | afence => exact refl _
+  | afence | asfence => exact refl _
   | vaStart => exact (commit _ _ _).trans ((setAt _ _ _ _).trans (ofEq rfl rfl))
   | vaEnd => exact (commit _ _ _).trans (ofEq rfl rfl)
   | vaCopy => exact (commit _ _ _).trans ((commit _ _ _).trans ((setAt _ _ _ _).trans (ofEq rfl rfl)))

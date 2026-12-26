@@ -2644,12 +2644,12 @@ def gDyn : Func := { gFun with blocks := [(0, { params := [], body := [.alloca �
 /-- A 32-byte frame with slot 0 at offset `o` and outgoing area `O`. -/
 def flG (o O : Nat) : FrameLayout := { size := 32, outArea := O, slotOff := fun s => if s = 0 then some o else none }
 
-theorem header_sizes : gDyn.headerSize = 16 ∧ gFun.headerSize = 8 ∧ gDyn.callsOut = false ∧ gFun.callsOut = false ∧
+theorem header_sizes : gDyn.headerSize .x86_64 = 16 ∧ gFun.headerSize .x86_64 = 8 ∧ gDyn.callsOut = false ∧ gFun.callsOut = false ∧
     hFun.callsOut = true := by
   decide
 
-theorem flG_wf {f : Func} (hs : f.slots = [slot0]) (hc : f.callsOut = false) {o : Nat} (h1 : 4 + f.headerSize ≤ o)
-    (h2 : o + 0 ≤ 32) (h3 : o % 4 = 0) (hh : f.headerSize ≤ 32) (hv : f.va = none := by decide) : (flG o 0).WF f where
+theorem flG_wf {f : Func} (hs : f.slots = [slot0]) (hc : f.callsOut = false) {o : Nat} (h1 : 4 + f.headerSize .x86_64 ≤ o)
+    (h2 : o + 0 ≤ 32) (h3 : o % 4 = 0) (hh : f.headerSize .x86_64 ≤ 32) (hv : f.va = none := by decide) : (flG o 0).WF .x86_64 f where
   size16 := by show 32 % 16 = 0; decide
   slot d hd := by
     rw [hs, List.mem_singleton] at hd; subst hd
@@ -2658,7 +2658,7 @@ theorem flG_wf {f : Func} (hs : f.slots = [slot0]) (hc : f.callsOut = false) {o 
     rw [hs, List.mem_singleton] at hd hd'; subst hd hd'; exact absurd rfl hne
   outSize := .inl rfl
   outCalls h := absurd (hc ▸ h) Bool.false_ne_true
-  outHeader := by show 0 + f.headerSize ≤ 32; omega
+  outHeader := by show 0 + f.headerSize .x86_64 ≤ 32; omega
   outSlots d hd o' ho := by
     rw [hs, List.mem_singleton] at hd; subst hd; cases ho; exact h2
   va h := by rw [hv] at h; cases h
@@ -2667,15 +2667,15 @@ theorem flG_wf {f : Func} (hs : f.slots = [slot0]) (hc : f.callsOut = false) {o 
 `[B - 20, B - 16)`, immediately below the header, is accepted, and one at
 `[B - 16, B - 12)`, the saved `%rbp`, rejected, which a static function
 accepts. -/
-theorem slot_below_header_ok : (flG 20 0).WF gDyn :=
+theorem slot_below_header_ok : (flG 20 0).WF .x86_64 gDyn :=
   flG_wf rfl header_sizes.2.2.1 (by rw [header_sizes.1]; decide) (by decide) (by decide) (by rw [header_sizes.1]; decide)
 
-theorem slot_on_saved_rbp_bad : ¬ (flG 16 0).WF gDyn := by
+theorem slot_on_saved_rbp_bad : ¬ (flG 16 0).WF .x86_64 gDyn := by
   intro h
   obtain ⟨o, ho, h1, -⟩ := h.slot slot0 List.mem_cons_self
   cases ho; rw [header_sizes.1] at h1; exact absurd h1 (by decide)
 
-theorem slot_on_saved_rbp_static_ok : (flG 16 0).WF gFun :=
+theorem slot_on_saved_rbp_static_ok : (flG 16 0).WF .x86_64 gFun :=
   flG_wf rfl header_sizes.2.2.2.1 (by rw [header_sizes.2.1]; decide) (by decide) (by decide) (by rw [header_sizes.2.1]; decide)
 
 /-- A frame of `h`, which calls out, with no slots. -/
@@ -2685,23 +2685,23 @@ def flH (size O : Nat) : FrameLayout := { size, outArea := O, slotOff := fun _ =
 has 128 in a function that calls out**: `h`'s 144-byte frame with a
 128-byte area is accepted; a 128-byte frame that is all area, the return
 word inside it, is rejected, as are an area of 0 bytes and one of 1. -/
-theorem out_area_ok : (flH 144 128).WF hFun where
+theorem out_area_ok : (flH 144 128).WF .x86_64 hFun where
   size16 := rfl
   slot d hd := by simp [hFun] at hd
   disjoint d hd := by simp [hFun] at hd
   outSize := .inr rfl
   outCalls _ := rfl
-  outHeader := by show 128 + hFun.headerSize ≤ 144; rw [show hFun.headerSize = 8 by decide]; decide
+  outHeader := by show 128 + hFun.headerSize .x86_64 ≤ 144; rw [show hFun.headerSize .x86_64 = 8 by decide]; decide
   outSlots d hd := by simp [hFun] at hd
   va h := absurd h (by decide)
 
-theorem out_area_over_header_bad : ¬ (flH 128 128).WF hFun := fun h => by
-  have := h.outHeader; rw [show hFun.headerSize = 8 by decide] at this; exact absurd this (by decide)
+theorem out_area_over_header_bad : ¬ (flH 128 128).WF .x86_64 hFun := fun h => by
+  have := h.outHeader; rw [show hFun.headerSize .x86_64 = 8 by decide] at this; exact absurd this (by decide)
 
-theorem out_area_missing_bad : ¬ (flH 144 0).WF hFun := fun h =>
+theorem out_area_missing_bad : ¬ (flH 144 0).WF .x86_64 hFun := fun h =>
   absurd (h.outCalls header_sizes.2.2.2.2) (by decide)
 
-theorem out_area_odd_bad : ¬ (flG 16 1).WF gFun := fun h => by
+theorem out_area_odd_bad : ¬ (flG 16 1).WF .x86_64 gFun := fun h => by
   rcases h.outSize with e | e <;> exact absurd e (by decide)
 
 /-- A 144-byte frame with slot 0 at offset `o` and a 128-byte outgoing
@@ -2711,10 +2711,10 @@ def flS (o : Nat) : FrameLayout := { size := 144, outArea := 128, slotOff := fun
 /-- `g` with a call out (`e`): a caller. -/
 def gCall : Func := { gFun with blocks := [(0, { params := [], body := [hCallE], term := .ret none })] }
 
-theorem gCall_calls : gCall.callsOut = true ∧ gCall.headerSize = 8 := by decide
+theorem gCall_calls : gCall.callsOut = true ∧ gCall.headerSize .x86_64 = 8 := by decide
 
-theorem flS_wf {f : Func} (hs : f.slots = [slot0]) (hh : f.headerSize = 8) {o : Nat} (h1 : 12 ≤ o) (h2 : o + 128 ≤ 144)
-    (h3 : o % 4 = 0) (hv : f.va = none := by decide) : (flS o).WF f where
+theorem flS_wf {f : Func} (hs : f.slots = [slot0]) (hh : f.headerSize .x86_64 = 8) {o : Nat} (h1 : 12 ≤ o) (h2 : o + 128 ≤ 144)
+    (h3 : o % 4 = 0) (hv : f.va = none := by decide) : (flS o).WF .x86_64 f where
   size16 := by show 144 % 16 = 0; decide
   slot d hd := by
     rw [hs, List.mem_singleton] at hd; subst hd
@@ -2723,7 +2723,7 @@ theorem flS_wf {f : Func} (hs : f.slots = [slot0]) (hh : f.headerSize = 8) {o : 
     rw [hs, List.mem_singleton] at hd hd'; subst hd hd'; exact absurd rfl hne
   outSize := .inr rfl
   outCalls _ := rfl
-  outHeader := by show 128 + f.headerSize ≤ 144; rw [hh]; decide
+  outHeader := by show 128 + f.headerSize .x86_64 ≤ 144; rw [hh]; decide
   outSlots d hd o' ho := by
     rw [hs, List.mem_singleton] at hd; subst hd; cases ho; exact h2
   va h := by rw [hv] at h; cases h
@@ -2733,8 +2733,8 @@ in a 144-byte frame, a 4-byte slot at offset 16, just above the area, is
 accepted and one at offset 20, reaching into it, refused, in a caller and
 in a leaf (which may have the area too). -/
 theorem slot_above_area :
-    (flS 16).WF gCall ∧ (flS 16).WF gFun ∧ ¬ (flS 20).WF gCall ∧ ¬ (flS 20).WF gFun := by
-  have hb : ∀ f : Func, ¬ (flS 20).WF f ∨ f.slots ≠ [slot0] := fun f => by
+    (flS 16).WF .x86_64 gCall ∧ (flS 16).WF .x86_64 gFun ∧ ¬ (flS 20).WF .x86_64 gCall ∧ ¬ (flS 20).WF .x86_64 gFun := by
+  have hb : ∀ f : Func, ¬ (flS 20).WF .x86_64 f ∨ f.slots ≠ [slot0] := fun f => by
     by_cases hs : f.slots = [slot0]
     · refine .inl fun h => ?_
       have := h.outSlots slot0 (by rw [hs]; exact List.mem_cons_self) 20 rfl
@@ -2754,8 +2754,8 @@ def gDynB : Func :=
 
 /-- The header is read from every block: `gDynB`'s is 16 bytes, and its
 slot on the saved `%rbp` is refused. -/
-theorem header_later_block : gDynB.headerSize = 16 ∧ ¬ (flG 16 0).WF gDynB := by
-  have hh : gDynB.headerSize = 16 := by decide
+theorem header_later_block : gDynB.headerSize .x86_64 = 16 ∧ ¬ (flG 16 0).WF .x86_64 gDynB := by
+  have hh : gDynB.headerSize .x86_64 = 16 := by decide
   refine ⟨hh, fun h => ?_⟩
   obtain ⟨o, ho, h1, -⟩ := h.slot slot0 List.mem_cons_self
   cases ho; rw [hh] at h1; exact absurd h1 (by decide)
