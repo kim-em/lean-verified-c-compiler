@@ -787,6 +787,147 @@ theorem MRel.sameObj_norm (h : MRel K M V) {p pv q qv : Ptr} (hp : PRel K M p pv
         | secondAmb => exact absurd rfl hadjp.1
       · cases hc; cases hv; exact absurd rfl hadjp.1
 
+/-- **(v), view to real**: given that the real comparison is defined, the
+view's is a real one, with the same block and offsets, and the memories
+after them are related. Premises: the real pointers' ambiguities have
+distinct candidates, and a real link is of classes outside `K`. -/
+theorem MRel.sameObj_norm' (h : MRel K M V) {p pv q qv : Ptr} (hp : PRel K M p pv) (hq : PRel K M q qv)
+    (hdist : ∀ x b₁ b₂ i s, (x = M.norm p ∨ x = M.norm q) → x = .amb b₁ b₂ i s → b₁ ≠ b₂)
+    (hlink : ∀ b₁ b₂ i j s₁ s₂, M.norm p = .amb b₁ b₂ i s₁ → M.norm q = .amb b₁ b₂ j s₂ → i ≠ j →
+      ¬ InK M K i ∧ ¬ InK M K j)
+    {M₀ : Mem} {bk₀ : BlockId} {o₁₀ o₂₀ : Nat} (hreal : M.SameObj (M.norm p) (M.norm q) M₀ bk₀ o₁₀ o₂₀)
+    {V' : Mem} {bk : BlockId} {o₁ o₂ : Nat} (hv : V.SameObj (V.norm pv) (V.norm qv) V' bk o₁ o₂) :
+    ∃ M', M.SameObj (M.norm p) (M.norm q) M' bk o₁ o₂ ∧ MRel K M' V' := by
+  have np := h.norm_rel hp (sameObj_live hv).1
+  have nq := h.norm_rel hq (sameObj_live hv).2
+  have vp := fun {b₁ b₂ i s} (e : V.norm pv = .amb b₁ b₂ i s) => h.vnorm_amb e
+  have vq := fun {b₁ b₂ i s} (e : V.norm qv = .amb b₁ b₂ i s) => h.vnorm_amb e
+  have dp := fun {b₁ b₂ i s} (e : M.norm p = .amb b₁ b₂ i s) => hdist _ b₁ b₂ i s (.inl rfl) e
+  have dq := fun {b₁ b₂ i s} (e : M.norm q = .amb b₁ b₂ i s) => hdist _ b₁ b₂ i s (.inr rfl) e
+  generalize V.norm pv = Pv at np hv vp ⊢
+  generalize V.norm qv = Qv at nq hv vq ⊢
+  generalize M.norm p = P at np hreal hlink dp ⊢
+  generalize M.norm q = Q at nq hreal hlink dq ⊢
+  have hbs := h.blockSize
+  -- an unchosen ambiguity of a class outside `K` the view reads as one: no choice in `M` either
+  have hcn : ∀ {i}, ¬ InK M K i → V.choiceOf i = none → M.choiceOf i = none := fun hk hc =>
+    (h.choice _ hk).symm.trans hc
+  cases hv with
+  | @blk b o₁ o₂ s₁ s₂ hl =>
+    have hl' := (h.isLiveObject _).mp hl
+    rcases np with ⟨rfl, -⟩ | ⟨b₁, _, i, _, rfl, hc, hkp, hadjp, -⟩
+    · rcases nq with ⟨rfl, -⟩ | ⟨b₁', _, j, _, rfl, hc', hkq, hadjq, -⟩
+      · exact ⟨M, .blk hl', h⟩
+      · cases hc'; exact ⟨_, .secondAmb hl', h.commit_K hkq⟩
+    · cases hc
+      rcases nq with ⟨rfl, -⟩ | ⟨b₁', _, j, _, rfl, hc', hkq, hadjq, -⟩
+      · exact ⟨_, .ambSecond hl', h.commit_K hkp⟩
+      · cases hc'
+        cases hreal with
+        | ambSame => exact ⟨M, .ambSame hl', h⟩
+        | ambLink hij => exact absurd hkp (hlink _ _ _ _ _ _ rfl rfl hij).1
+        | ambUpLow => exact absurd rfl hadjq.1
+        | ambLowUp => exact absurd rfl hadjp.1
+  | @ambFirst b₁ b₂ i o s₁ s₂ hl =>
+    have hl' := (h.isLiveObject _).mp hl
+    rcases np with ⟨rfl, hnp⟩ | ⟨_, _, _, _, -, hc, -⟩
+    · obtain ⟨hni, hvc⟩ := vp rfl
+      rcases nq with ⟨rfl, -⟩ | ⟨a, _, j, _, rfl, hc', hkq, hadjq, hcj, -⟩
+      · refine ⟨_, ?_, h.commit_out hni false⟩
+        rw [hbs]; exact .ambFirst hl'
+      · cases hc'
+        by_cases hab : a = b₂
+        · subst hab
+          cases hreal with
+          | ambSame => exact absurd rfl (dp rfl)
+          | ambLink => exact absurd rfl hadjq.1
+          | ambUpLow hac => exact absurd rfl hac
+          | ambLowUp hac => exact absurd rfl hac
+        · have hrep : M.ambRep j ≠ M.ambRep i := fun e => hni (inK_of_rep hkq e.symm)
+          refine ⟨(M.commit (.amb bk b₂ i s₁) false).commit (.amb a bk j s₂) true, ?_, ?_⟩
+          · rw [hbs]; exact .ambLowUp hab hcj (hcn hni hvc) hrep hl'
+          · exact (h.commit_out hni false).commit_K (InK.commit.mpr hkq)
+    · cases hc
+  | @ambSecond b₁ b₂ i o s₁ s₂ hl =>
+    have hl' := (h.isLiveObject _).mp hl
+    rcases np with ⟨rfl, hnp⟩ | ⟨_, _, _, _, -, hc, -⟩
+    · obtain ⟨hni, hvc⟩ := vp rfl
+      rcases nq with ⟨rfl, -⟩ | ⟨a, _, j, _, rfl, hc', hkq, hadjq, hcj, -⟩
+      · exact ⟨_, .ambSecond hl', h.commit_out hni true⟩
+      · cases hc'
+        cases hreal with
+        | ambSame => exact absurd hkq (hnp _ _ _ _ rfl)
+        | ambLink hij => exact absurd hkq (hlink _ _ _ _ _ _ rfl rfl hij).2
+        | ambUpLow => exact absurd rfl hadjq.1
+        | ambLowUp => exact absurd rfl (dp rfl)
+    · cases hc
+  | @firstAmb b₁ b₂ i o s₁ s₂ hl =>
+    have hl' := (h.isLiveObject _).mp hl
+    rcases nq with ⟨rfl, hnq⟩ | ⟨_, _, _, _, -, hc, -⟩
+    · obtain ⟨hni, hvc⟩ := vq rfl
+      rcases np with ⟨rfl, -⟩ | ⟨a, _, j, _, rfl, hc', hkp, hadjp, hcj, -⟩
+      · refine ⟨_, ?_, h.commit_out hni false⟩
+        rw [hbs]; exact .firstAmb hl'
+      · cases hc'
+        by_cases hab : a = b₂
+        · subst hab
+          cases hreal with
+          | ambSame => exact absurd rfl (dq rfl)
+          | ambLink => exact absurd rfl hadjp.1
+          | ambUpLow hac => exact absurd rfl hac
+          | ambLowUp hac => exact absurd rfl hac
+        · have hrep : M.ambRep j ≠ M.ambRep i := fun e => hni (inK_of_rep hkp e.symm)
+          refine ⟨(M.commit (.amb a bk j s₁) true).commit (.amb bk b₂ i s₂) false, ?_, ?_⟩
+          · rw [hbs]; exact .ambUpLow hab hcj (hcn hni hvc) hrep hl'
+          · exact (h.commit_K hkp).commit_out (fun hk => hni (InK.commit.mp hk)) false
+    · cases hc
+  | @secondAmb b₁ b₂ i o s₁ s₂ hl =>
+    have hl' := (h.isLiveObject _).mp hl
+    rcases nq with ⟨rfl, hnq⟩ | ⟨_, _, _, _, -, hc, -⟩
+    · obtain ⟨hni, hvc⟩ := vq rfl
+      rcases np with ⟨rfl, -⟩ | ⟨a, _, j, _, rfl, hc', hkp, hadjp, hcj, -⟩
+      · exact ⟨_, .secondAmb hl', h.commit_out hni true⟩
+      · cases hc'
+        cases hreal with
+        | ambSame => exact absurd hkp (hnq _ _ _ _ rfl)
+        | ambLink hij => exact absurd hkp (hlink _ _ _ _ _ _ rfl rfl hij).1
+        | ambUpLow => exact absurd rfl (dq rfl)
+        | ambLowUp => exact absurd rfl hadjp.1
+    · cases hc
+  | @ambSame b₁ b₂ i s₁ s₂ hl =>
+    rcases np with ⟨rfl, -⟩ | ⟨_, _, _, _, -, hc, -⟩
+    · rcases nq with ⟨rfl, -⟩ | ⟨_, _, _, _, -, hc, -⟩
+      · exact ⟨M, .ambSame ((h.isLiveObject _).mp hl), h⟩
+      · cases hc
+    · cases hc
+  | @ambLink b₁ b₂ i j s₁ s₂ hij hci hcj hl =>
+    rcases np with ⟨rfl, hnp⟩ | ⟨_, _, _, _, -, hc, -⟩
+    · rcases nq with ⟨rfl, hnq⟩ | ⟨_, _, _, _, -, hc, -⟩
+      · have hni := hnp _ _ _ _ rfl; have hnj := hnq _ _ _ _ rfl
+        exact ⟨_, .ambLink hij (hcn hni hci) (hcn hnj hcj) ((h.isLiveObject _).mp hl), h.link_out hni hnj⟩
+      · cases hc
+    · cases hc
+  | @ambUpLow a b c i j s₁ s₂ hac hci hcj hrep hl =>
+    rcases np with ⟨rfl, hnp⟩ | ⟨_, _, _, _, -, hc, -⟩
+    · rcases nq with ⟨rfl, hnq⟩ | ⟨_, _, _, _, -, hc, -⟩
+      · have hni := hnp _ _ _ _ rfl; have hnj := hnq _ _ _ _ rfl
+        refine ⟨_, ?_, (h.commit_out hni true).commit_out (fun hk => hnj (InK.commit.mp hk)) false⟩
+        rw [hbs]
+        exact .ambUpLow hac (hcn hni hci) (hcn hnj hcj) (by rw [← h.ambRep]; exact hrep)
+          ((h.isLiveObject _).mp hl)
+      · cases hc
+    · cases hc
+  | @ambLowUp a b c i j s₁ s₂ hac hci hcj hrep hl =>
+    rcases np with ⟨rfl, hnp⟩ | ⟨_, _, _, _, -, hc, -⟩
+    · rcases nq with ⟨rfl, hnq⟩ | ⟨_, _, _, _, -, hc, -⟩
+      · have hnj := hnp _ _ _ _ rfl; have hni := hnq _ _ _ _ rfl
+        refine ⟨_, ?_, (h.commit_out hnj false).commit_out (fun hk => hni (InK.commit.mp hk)) true⟩
+        rw [hbs]
+        exact .ambLowUp hac (hcn hni hci) (hcn hnj hcj) (by rw [← h.ambRep]; exact hrep)
+          ((h.isLiveObject _).mp hl)
+      · cases hc
+    · cases hc
+
 end
 
 end VerifiedCC.Logic.VCG
