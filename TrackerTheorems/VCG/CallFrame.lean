@@ -85,6 +85,16 @@ def forget (S : List Scope) (bs : List BlockId) : List Scope :=
 @[simp] theorem forgetSlot_lay (bs : List BlockId) (s : Slot) : (forgetSlot bs s).lay = s.lay := by
   unfold forgetSlot; split <;> rfl
 
+/-- No slot's block written: nothing forgotten. -/
+theorem forget_of_disjoint {S : List Scope} {bs : List BlockId} (h : ∀ s ∈ flat S, s.b ∉ bs) : forget S bs = S := by
+  unfold forget
+  refine (List.map_congr_left fun sc hsc => ?_).trans (List.map_id S)
+  have hσ : sc.σ.map (forgetSlot bs) = sc.σ := by
+    refine (List.map_congr_left fun s hs => ?_).trans (List.map_id _)
+    have hm : s ∈ flat S := List.mem_flatMap.mpr ⟨sc, hsc, hs⟩
+    simp [forgetSlot, h s hm]
+  simp [hσ]
+
 theorem flat_forget (S : List Scope) (bs : List BlockId) : flat (forget S bs) = (flat S).map (forgetSlot bs) := by
   induction S with
   | nil => rfl
@@ -201,6 +211,16 @@ theorem FrB.overwrite (hF : FrB true L m₀ A S M) {M' : Mem} {bs : List BlockId
     simpa using hF.within sc₀ hsc₀ y hy
 
 /-! ### The statements of a call over the frame -/
+
+/-- **A call that writes no slot's block**: the frame holds after it, at
+an entry memory with the blocks outside `bs` as they were (a premise
+shape a caller states without `overlay`). -/
+theorem FrB.overwrite_keep (hF : FrB true L m₀ A S M) {M' : Mem} {bs : List BlockId} {cs : List PlaceCon}
+    (hC : KeepsOn M M' bs cs) (hd : ∀ s ∈ flat S, s.b ∉ bs) (hok : MemOK M') :
+    ∃ m₁ : Mem, m₁.next = m₀.next ∧ (∀ b, b ∉ bs → m₁.blocks b = m₀.blocks b) ∧ FrB true L m₁ A S M' := by
+  refine ⟨overlay m₀ M' bs cs, rfl, fun b hb => overlay_blocks_of_not fun h => hb h.1, ?_⟩
+  have h := hF.overwrite hC hok
+  rwa [forget_of_disjoint hd] at h
 
 section
 variable {E : EnvSpec} {log : List Event} {u : Nat} {sym : String}
