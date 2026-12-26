@@ -29,16 +29,16 @@ section
 variable {K : KG} {M V : Mem}
 
 theorem MRel.blocks_some (h : MRel K M V) {x : BlockId} {blk : Block} (hb : M.blocks x = some blk) :
-    ∃ cs, V.blocks x = some { blk with contents := cs } ∧ (∀ j, ByteRel K M (blk.contents j) (cs j)) ∧
-      ∀ off, WholeRel K M (getBytes blk off 8) (getBytes { blk with contents := cs } off 8) := by
+    ∃ cs, V.blocks x = some { blk with contents := cs } ∧ (∀ j, ByteRelAt K M blk cs j) ∧
+      ∀ off, ReadableW blk off → WholeRel K M (getBytes blk off 8) (getBytes { blk with contents := cs } off 8) := by
   rcases h.blocks x with ⟨h₁, -⟩ | ⟨blk', blkv, h₁, h₂, cs, rfl, hc⟩
   · simp [hb] at h₁
   · rw [hb] at h₁; cases h₁; exact ⟨cs, h₂, hc⟩
 
 theorem MRel.blocks_some' (h : MRel K M V) {x : BlockId} {blkv : Block} (hb : V.blocks x = some blkv) :
     ∃ blk cs, M.blocks x = some blk ∧ blkv = { blk with contents := cs } ∧
-      (∀ j, ByteRel K M (blk.contents j) (cs j)) ∧
-      ∀ off, WholeRel K M (getBytes blk off 8) (getBytes { blk with contents := cs } off 8) := by
+      (∀ j, ByteRelAt K M blk cs j) ∧
+      ∀ off, ReadableW blk off → WholeRel K M (getBytes blk off 8) (getBytes { blk with contents := cs } off 8) := by
   rcases h.blocks x with ⟨-, h₂⟩ | ⟨blk, blkv', h₁, h₂, cs, rfl, hc⟩
   · simp [hb] at h₂
   · rw [hb] at h₂; cases h₂; exact ⟨blk, cs, h₁, rfl, hc⟩
@@ -201,7 +201,7 @@ theorem MRel.update_meta (h : MRel K M V) {x : BlockId} {blk : Block} {cs : Nat 
       have hcs : cs = cs' := by cases hv'; rfl
       subst hcs
       exact .inr ⟨{ blk with addr := a, exposed := e, shared := sh }, { blk with contents := cs, addr := a, exposed := e, shared := sh },
-        by simp [Mem.update], by simp [Mem.update], cs, rfl, fun j => (hc' j).mono hk, fun off => (hw' off).mono hk⟩
+        by simp [Mem.update], by simp [Mem.update], cs, rfl, fun j => (hc' j).imp (·.mono hk), fun off ho => (hw' off ho).mono hk⟩
     · simp only [Mem.update, e', ↓reduceIte]
       rcases h.blocks y with hn | ⟨b₁, b₂, h₁, h₂, hr⟩
       · exact .inl hn

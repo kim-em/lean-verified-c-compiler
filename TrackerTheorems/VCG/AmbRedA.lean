@@ -487,8 +487,8 @@ theorem MRel.load0 (hpl : PlIff K) (h : MRel K M V) {p pv : Ptr} (hp : PRel K M 
     have hr' := h.resolve0 (hpl _ _ h) hp hr
     obtain ⟨cs, hv, hcs, hw⟩ := h.blocks_some hb
     have hk₁ := memKeep_commit M p true
-    obtain ⟨K', V', v', he, hd', h', hvr, hk⟩ := (h.commit hp).decode hpl ((BlkRel.getBytes hcs off c.size).mono hk₁)
-      (fun hcp => by rcases hcp with rfl | rfl <;> exact (hw off).mono hk₁) hd
+    obtain ⟨K', V', v', he, hd', h', hvr, hk⟩ := (h.commit hp).decode hpl ((BlkRel.getBytes hcs off c.size (hr.readable hb)).mono hk₁)
+      (fun hcp => by rcases hcp with rfl | rfl <;> exact (hw off (hr.readable hb)).mono hk₁) hd
     exact ⟨K', V', v', he.anti hk₁.ambNext, .mk hr' hv hd', h', hvr, hk₁.trans hk⟩
 
 theorem MRel.store0 (hpl : PlIff K) (h : MRel K M V) {p pv : Ptr} (hp : PRel K M p pv) {v vv : Val}
@@ -502,7 +502,7 @@ theorem MRel.store0 (hpl : PlIff K) (h : MRel K M V) {p pv : Ptr} (hp : PRel K M
     have hk₁ := memKeep_commit M p true
     have h₁ := h.commit hp
     have hb₁ : (M.commit p true).blocks b = some blk := by rw [PtrTo.commit_blocks]; exact hb
-    have hrel := BlkRel.setBytes (fun j => (hcs j).mono hk₁) (fun o => (hw o).mono hk₁) (off := off) (hsb.mono hk₁)
+    have hrel := BlkRel.setBytes (fun j => (hcs j).imp (·.mono hk₁)) (fun o ho => (hw o ho).mono hk₁) (off := off) (hsb.mono hk₁)
     exact ⟨_, .mk hr' hvb hwr he', h₁.update_blk hb₁ rfl rfl rfl rfl rfl hrel,
       hk₁.trans (MemKeep.update hb₁ rfl (fun _ => rfl) id (fun a o => ⟨a, o⟩))⟩
 
@@ -593,9 +593,10 @@ theorem MRel.load' (hpl : PlIff K) (h : MRel K M V) {p pv : Ptr} (hp : PRel K M 
   | mk hr hb hd =>
     have hr' := h.resolve' (hpl _ _ h) hp hr
     obtain ⟨blk, cs, hb', rfl, hcs, hw⟩ := h.blocks_some' hb
+    have hrd : ∀ i, i < c.size → Readable blk (off + i) := hr.readable (blk := { blk with contents := cs }) hb
     have hk₁ := memKeep_commit M p true
-    obtain ⟨K', M', v, he, hd', h', hvr, hk⟩ := (h.commit hp).decode' hpl ((BlkRel.getBytes hcs off c.size).mono hk₁)
-      (fun hcp => by rcases hcp with rfl | rfl <;> exact (hw off).mono hk₁) hd
+    obtain ⟨K', M', v, he, hd', h', hvr, hk⟩ := (h.commit hp).decode' hpl ((BlkRel.getBytes hcs off c.size hrd).mono hk₁)
+      (fun hcp => by rcases hcp with rfl | rfl <;> exact (hw off hrd).mono hk₁) hd
     exact ⟨K', M', v, he.anti hk₁.ambNext, .mk hr' hb' hd', h', hvr, hk₁.trans hk⟩
 
 theorem VRel.encode' {c : Chunk} {v vv : Val} {bsv : List AByte} (hv : VRel K M v vv) (he : Mem.encode c vv = some bsv) :
@@ -617,7 +618,7 @@ theorem MRel.store' (hpl : PlIff K) (h : MRel K M V) {p pv : Ptr} (hp : PRel K M
     have hk₁ := memKeep_commit M p true
     have h₁ := h.commit hp
     have hb₁ : (M.commit p true).blocks b = some blk := by rw [PtrTo.commit_blocks]; exact hb'
-    have hrel := BlkRel.setBytes (fun j => (hcs j).mono hk₁) (fun o => (hw o).mono hk₁) (off := off) (hsb.mono hk₁)
+    have hrel := BlkRel.setBytes (fun j => (hcs j).imp (·.mono hk₁)) (fun o ho => (hw o ho).mono hk₁) (off := off) (hsb.mono hk₁)
     exact ⟨_, .mk hr' hb' hwr he', h₁.update_blk hb₁ rfl rfl rfl rfl rfl hrel,
       hk₁.trans (MemKeep.update hb₁ rfl (fun _ => rfl) id (fun a o => ⟨a, o⟩))⟩
 
@@ -630,6 +631,12 @@ variable {K : KG} {M V : Mem}
 
 theorem ByteRel.undef_iff {o ov : AByte} (h : ByteRel K M o ov) : o = .undef ↔ ov = .undef := by
   rcases h with ⟨rfl, -⟩ | ⟨p, pv, k, rfl, rfl, -⟩ <;> simp
+
+theorem ByteRelAt.undef_iff {blk : Block} {cs : Nat → AByte} {j : Nat} (h : ByteRelAt K M blk cs j) :
+    blk.contents j = .undef ↔ cs j = .undef := by
+  rcases h with h | ⟨-, e⟩
+  · exact h.undef_iff
+  · rw [e]
 
 /-- The contents `c` with the indeterminate bytes of `[off, off + xs.length)`
 picked as `xs` (`PickAt`). -/
@@ -727,19 +734,20 @@ theorem WholeRel.congr {bs bs' bsv bsv' : List AByte} (e₁ : wholePtr bs' = who
   · exact .inr ⟨p, pv, e₁.trans h₁, e₂.trans h₂, hp⟩
 
 /-- **A pick made alike keeps blocks related.** -/
-theorem BlkRel.fill {B : Block} {cs : Nat → AByte} (hcs : ∀ j, ByteRel K M (B.contents j) (cs j))
-    (hw : ∀ o, WholeRel K M (Mem.getBytes B o 8) (Mem.getBytes { B with contents := cs } o 8)) (off : Nat)
+theorem BlkRel.fill {B : Block} {cs : Nat → AByte} (hcs : ∀ j, ByteRelAt K M B cs j)
+    (hw : ∀ o, ReadableW B o → WholeRel K M (Mem.getBytes B o 8) (Mem.getBytes { B with contents := cs } o 8)) (off : Nat)
     (xs : List (BitVec 8)) :
     BlkRel K M { B with contents := fillAt B.contents off xs } { B with contents := fillAt cs off xs } := by
-  refine ⟨fillAt cs off xs, rfl, fun j => ?_, fun o => ?_⟩
+  refine ⟨fillAt cs off xs, rfl, fun j => ?_, fun o ho => ?_⟩
   · have hu := (hcs j).undef_iff
+    unfold ByteRelAt
     simp only [fillAt]
     by_cases hj : off ≤ j ∧ j < off + xs.length ∧ B.contents j = .undef
     · rw [ite_eq_left hj, ite_eq_left ⟨hj.1, hj.2.1, hu.mp hj.2.2⟩]
-      exact .inl ⟨rfl, fun p k e => by cases e⟩
+      exact .inl (.inl ⟨rfl, fun p k e => by cases e⟩)
     · rw [ite_eq_right hj, ite_eq_right (fun h' => hj ⟨h'.1, h'.2.1, hu.mpr h'.2.2⟩)]
       exact hcs j
-  · exact (hw o).congr (wholePtr_fill (fillAt_cases _ off xs) o) (wholePtr_fill (fillAt_cases _ off xs) o)
+  · exact (hw o ho).congr (wholePtr_fill (fillAt_cases _ off xs) o) (wholePtr_fill (fillAt_cases _ off xs) o)
 
 theorem MRel.pickAt (h : MRel K M V) {b off : Nat} {xs : List (BitVec 8)} {M₀ : Mem} (hp : PickAt M b off xs M₀) :
     ∃ V₀, PickAt V b off xs V₀ ∧ MRel K M₀ V₀ ∧ MemKeep M M₀ := by
@@ -820,7 +828,7 @@ theorem MRel.loadChar (hpl : PlIff K) (h : MRel K M V) {p pv : Ptr} (hp : PRel K
     have hb₁ : (M.commit p true).blocks b = some blk := by rw [PtrTo.commit_blocks]; exact hb
     refine ⟨K, _, _, .refl _ _, .pick (x := x) hl' hv hrl hu', ?_, VRel.int _ _ _, ?_⟩
     · exact (h.commit hp).update_blk hb₁ rfl rfl rfl rfl rfl
-        (BlkRel.setBytes (fun j => (hcs j).mono hk₁) (fun o => (hw o).mono hk₁) (.inl ⟨rfl, by simp⟩))
+        (BlkRel.setBytes (fun j => (hcs j).imp (·.mono hk₁)) (fun o ho => (hw o ho).mono hk₁) (.inl ⟨rfl, by simp⟩))
     · exact hk₁.trans (MemKeep.update hb₁ rfl (fun _ => rfl) id (fun a o => ⟨a, o⟩))
 
 theorem MRel.loadChar' (hpl : PlIff K) (h : MRel K M V) {p pv : Ptr} (hp : PRel K M p pv) {s : Bool} {al : Nat}
@@ -853,7 +861,7 @@ theorem MRel.loadChar' (hpl : PlIff K) (h : MRel K M V) {p pv : Ptr} (hp : PRel 
     have hb₁ : (M.commit p true).blocks b = some blk := by rw [PtrTo.commit_blocks]; exact hb'
     refine ⟨K, _, _, .refl _ _, .pick (x := x) hl' hb' hrl hu', ?_, VRel.int _ _ _, ?_⟩
     · exact (h.commit hp).update_blk hb₁ rfl rfl rfl rfl rfl
-        (BlkRel.setBytes (fun j => (hcs j).mono hk₁) (fun o => (hw o).mono hk₁) (.inl ⟨rfl, by simp⟩))
+        (BlkRel.setBytes (fun j => (hcs j).imp (·.mono hk₁)) (fun o ho => (hw o ho).mono hk₁) (.inl ⟨rfl, by simp⟩))
     · exact hk₁.trans (MemKeep.update hb₁ rfl (fun _ => rfl) id (fun a o => ⟨a, o⟩))
 
 theorem VRel.indet_iff {v vv : Val} (h : VRel K M v vv) : v.Indet ↔ vv.Indet := by
@@ -1450,7 +1458,7 @@ theorem MRel.ptrRMW (hpl : PlIff K) (hM : MRel K M V) {p pv : Ptr} (hp : PRel K 
     have hrb' : V.Resolve (V.norm pv) Chunk.ptr.size al b' off' := by cases hlvr; assumption
     obtain ⟨rfl, rfl⟩ := resolve_det (hM.resolve0 (hpl _ _ hM) hp hrb) hrb'
     obtain ⟨cs, hbv, -, hwr⟩ := hM.blocks_some hb
-    have hw8 := hwr off
+    have hw8 := hwr off (hrb.readable hb)
     rcases hw8 with ⟨hn, -⟩ | ⟨q₀, qv₀, e₁, e₂, hq₀⟩
     · rw [hw] at hn; cases hn
     rw [hw] at e₁; cases e₁
@@ -1802,43 +1810,45 @@ end
 section
 variable {K : KG} {X : Ctx}
 
-/-- `m'` has every block of `m`, with the same contents. -/
+/-- `m'` has every block of `m`, with the same contents, a byte readable
+in it only if readable before. -/
 def CKeep (m m' : Mem) : Prop :=
-  ∀ x blk, m.blocks x = some blk → ∃ blk', m'.blocks x = some blk' ∧ blk'.contents = blk.contents
+  ∀ x blk, m.blocks x = some blk → ∃ blk', m'.blocks x = some blk' ∧ blk'.contents = blk.contents ∧
+    ∀ j, Readable blk' j → Readable blk j
 
-theorem CKeep.refl (m : Mem) : CKeep m m := fun _ blk h => ⟨blk, h, rfl⟩
+theorem CKeep.refl (m : Mem) : CKeep m m := fun _ blk h => ⟨blk, h, rfl, fun _ => id⟩
 
 theorem CKeep.trans {m₁ m₂ m₃ : Mem} (h₁ : CKeep m₁ m₂) (h₂ : CKeep m₂ m₃) : CKeep m₁ m₃ := by
   intro x blk h
-  obtain ⟨b₂, h₂', e₂⟩ := h₁ x blk h
-  obtain ⟨b₃, h₃', e₃⟩ := h₂ x b₂ h₂'
-  exact ⟨b₃, h₃', e₃.trans e₂⟩
+  obtain ⟨b₂, h₂', e₂, r₂⟩ := h₁ x blk h
+  obtain ⟨b₃, h₃', e₃, r₃⟩ := h₂ x b₂ h₂'
+  exact ⟨b₃, h₃', e₃.trans e₂, fun j hj => r₂ j (r₃ j hj)⟩
 
 theorem ckeep_update {m : Mem} {x : BlockId} {blk blk' : Block} (hx : m.blocks x = some blk)
-    (hc : blk'.contents = blk.contents) : CKeep m (m.update x blk') := by
+    (hc : blk'.contents = blk.contents) (hr : ∀ j, Readable blk' j → Readable blk j) : CKeep m (m.update x blk') := by
   intro y B hy
   by_cases e : y = x
-  · subst e; rw [hx] at hy; cases hy; exact ⟨blk', by simp [Mem.update], hc⟩
-  · exact ⟨B, by simp [Mem.update, e, hy], rfl⟩
+  · subst e; rw [hx] at hy; cases hy; exact ⟨blk', by simp [Mem.update], hc, hr⟩
+  · exact ⟨B, by simp [Mem.update, e, hy], rfl, fun _ => id⟩
 
 theorem ckeep_of_blocks {m m' : Mem} (h : m'.blocks = m.blocks) : CKeep m m' :=
-  fun _ blk hb => ⟨blk, by rw [h]; exact hb, rfl⟩
+  fun _ blk hb => ⟨blk, by rw [h]; exact hb, rfl, fun _ => id⟩
 
 theorem ckeep_reveal {m m' : Mem} {b : BlockId} {a : Nat} (h : Reveal m b m' a) : CKeep m m' := by
   cases h with
   | known => exact CKeep.refl m
-  | fresh hb _ _ _ => exact ckeep_update hb rfl
+  | fresh hb _ _ _ => exact ckeep_update hb rfl fun _ => id
 
 theorem ckeep_revealDead {m m' : Mem} {q : Ptr} (h : RevealDead m q m') : CKeep m m' := by
   cases h with
   | known => exact CKeep.refl m
-  | fresh hb _ _ _ => exact ckeep_update hb rfl
+  | fresh hb _ _ _ => exact ckeep_update hb rfl fun _ => id
   | none => exact CKeep.refl m
   | other => exact CKeep.refl m
 
 theorem ckeep_expose {m m' : Mem} {b : BlockId} {a : Nat} (h : Expose m b m' a) : CKeep m m' := by
   cases h with
-  | mk hr hb => exact (ckeep_reveal hr).trans (ckeep_update hb rfl)
+  | mk hr hb => exact (ckeep_reveal hr).trans (ckeep_update hb rfl fun _ => id)
 
 theorem ckeep_ptrToInt {m m' : Mem} {q : Ptr} {v : BitVec 64} (h : PtrToInt m q m' v) : CKeep m m' := by
   cases h with
@@ -2084,7 +2094,7 @@ theorem MRel.view_fix {K' : KG} {M V V' : Mem} (h : MRel K M V) (h' : MRel K' M 
       · rw [hm] at hm'; cases hm'
     · obtain ⟨cs, hv₁, -⟩ := h.blocks_some hm
       obtain ⟨cs', hv₂, -⟩ := h'.blocks_some hm
-      obtain ⟨B, hB, hBc⟩ := hc x _ hv₁
+      obtain ⟨B, hB, hBc, -⟩ := hc x _ hv₁
       have hv₂' : bl x = some { blk with contents := cs' } := hv₂
       have hB' : bl x = some B := hB
       rw [hv₂'] at hB'
@@ -2114,7 +2124,7 @@ theorem LoadV.not_pick_fix {M M₁ : Mem} {c : Chunk} {al : Nat} {p : Ptr} {b of
   cases hpk with
   | @mk blk hb _ _ hu =>
     obtain ⟨i, hi, hu⟩ := hu
-    obtain ⟨B, hB, hBc⟩ := ckeep_load hL b (setBytes blk off (fillUndef (getBytes blk off xs.length) xs)) (by simp [Mem.update])
+    obtain ⟨B, hB, hBc, -⟩ := ckeep_load hL b (setBytes blk off (fillUndef (getBytes blk off xs.length) xs)) (by simp [Mem.update])
     subst e
     rw [hb] at hB; cases hB
     rw [setBytes_fill] at hBc
@@ -2151,7 +2161,7 @@ theorem MRel.loadV_fix (hpl : PlIff K) {M V : Mem} (h : MRel K M V) {p pv : Ptr}
       obtain ⟨cs, hvb, hcs, -⟩ := h.blocks_some hb'
       obtain ⟨xv, hL', hx⟩ := h.load_fix hpl hp hL
       rcases hx with rfl | ⟨q, qv, h₁, -⟩
-      · exact ⟨_, .char (.undef hL' hvb (fun h' => hu ((ByteRel.undef_iff (hcs _)).2 h')))⟩
+      · exact ⟨_, .char (.undef hL' hvb (fun h' => hu ((ByteRelAt.undef_iff (hcs _)).2 h')))⟩
       · cases h₁
     | pick _ hb' _ hu =>
       rename_i blk₀ m' x₀
@@ -2172,7 +2182,7 @@ theorem MRel.loadV_fix (hpl : PlIff K) {M V : Mem} (h : MRel K M V) {p pv : Ptr}
       refine ⟨_, hvb, ?_⟩
       rcases hr with hr | hr
       · exact .inl hr
-      · exact .inr fun i hi h' => hr i hi ((ByteRel.undef_iff (hcs _)).2 h')
+      · exact .inr fun i hi h' => hr i hi ((ByteRelAt.undef_iff (hcs _)).2 h')
     · simp [Val.Indet] at hind
 
 /-- **Related operands of the fragment are both evaluated or neither.** -/
@@ -2213,10 +2223,11 @@ end
 /-- The window relation for a read of any width: of eight bytes, the
 block's; of another number, neither a whole pointer. -/
 theorem wholeRel_getBytes {M : Mem} {blk : Block} {cs : Nat → AByte}
-    (hw : ∀ o, WholeRel K M (getBytes blk o 8) (getBytes { blk with contents := cs } o 8)) (off n : Nat) :
+    (hw : ∀ o, ReadableW blk o → WholeRel K M (getBytes blk o 8) (getBytes { blk with contents := cs } o 8)) (off n : Nat)
+    (hr : ∀ i, i < n → Readable blk (off + i)) :
     WholeRel K M (getBytes blk off n) (getBytes { blk with contents := cs } off n) := by
   by_cases hn : n = 8
-  · subst hn; exact hw off
+  · subst hn; exact hw off hr
   · have hnone : ∀ (B : Block), wholePtr (getBytes B off n) = none := by
       intro B
       cases e : wholePtr (getBytes B off n) with
@@ -2228,12 +2239,13 @@ theorem wholeRel_getBytes {M : Mem} {blk : Block} {cs : Nat → AByte}
     exact .inl ⟨hnone _, hnone _⟩
 
 /-- The bytes a compound assignment holds, real against the view's. -/
-theorem heldBytes_rel {M : Mem} {blk : Block} {cs : Nat → AByte} (hcs : ∀ j, ByteRel K M (blk.contents j) (cs j))
-    (hw : ∀ o, WholeRel K M (getBytes blk o 8) (getBytes { blk with contents := cs } o 8))
-    {c : Chunk} {off : Nat} {bs : List AByte} (hh : heldBytes c (getBytes blk off c.size) = some bs) :
+theorem heldBytes_rel {M : Mem} {blk : Block} {cs : Nat → AByte} (hcs : ∀ j, ByteRelAt K M blk cs j)
+    (hw : ∀ o, ReadableW blk o → WholeRel K M (getBytes blk o 8) (getBytes { blk with contents := cs } o 8))
+    {c : Chunk} {off : Nat} (hr : ∀ i, i < c.size → Readable blk (off + i)) {bs : List AByte}
+    (hh : heldBytes c (getBytes blk off c.size) = some bs) :
     ∃ bsv, heldBytes c (getBytes { blk with contents := cs } off c.size) = some bsv ∧ HeldRel K M bs bsv := by
   have hb : HeldRel K M (getBytes blk off c.size) (getBytes { blk with contents := cs } off c.size) :=
-    ⟨BlkRel.getBytes hcs off c.size, wholeRel_getBytes hw off c.size⟩
+    ⟨BlkRel.getBytes hcs off c.size hr, wholeRel_getBytes hw off c.size hr⟩
   by_cases hc : c = .ptr ∨ c = .fnPtr
   · have hq : ∃ q, wholePtr (getBytes blk off 8) = some q ∧ bs = getBytes blk off 8 := by
       rcases hc with rfl | rfl <;>
@@ -2241,7 +2253,8 @@ theorem heldBytes_rel {M : Mem} {blk : Block} {cs : Nat → AByte} (hcs : ∀ j,
         obtain ⟨q, hq, rfl⟩ := hh
         exact ⟨q, hq, rfl⟩
     obtain ⟨q, hq, rfl⟩ := hq
-    rcases hw off with ⟨h₁, -⟩ | ⟨q', qv, -, h₂, -⟩
+    have hr8 : ReadableW blk off := by rcases hc with rfl | rfl <;> exact hr
+    rcases hw off hr8 with ⟨h₁, -⟩ | ⟨q', qv, -, h₂, -⟩
     · rw [hq] at h₁; cases h₁
     rcases hc with rfl | rfl <;>
       exact ⟨getBytes { blk with contents := cs } off 8, by simp [heldBytes, Chunk.size, h₂], by simpa [Chunk.size] using hb⟩
@@ -2265,7 +2278,7 @@ theorem RedSim.compoundRead {n ty p f₁ r m l c al b off m₁ x blk bs} (h₁ :
     simp only [rfragOK, rfragList, Bool.and_eq_true] at hf; exact hf.2.2.1
   obtain ⟨cs, hvb, hcs, hw⟩ := hM.blocks_some h₉
   obtain ⟨xv, hl'⟩ := hM.loadV_fix (plIff K) hp h₇ h₈
-  obtain ⟨bsv, hbv, hsb⟩ := heldBytes_rel hcs hw h₁₀
+  obtain ⟨bsv, hbv, hsb⟩ := heldBytes_rel hcs hw (h₇.readable h₉) h₁₀
   refine ⟨K, _, _, .refl _ _, .compoundRead h₁ h₂ h₃ (hk₂.done_none h₄) (by rw [hk₂.earlyOk_eq true hfr]; exact h₅)
     (not_callReadyIn (by rw [hk₂.rfragOK_eq]; exact hfr)) hl' rfl hvb hbv, hM,
     .op n ty (.cons (.loc f₁ hp) (.cons hk₂ (.cons (.held [] hsb) .nil))), PKeep.refl K m⟩
@@ -3482,9 +3495,10 @@ theorem MRel.boundVal_eq {M V : Mem} (h : MRel K M V) (b : BlockId) : boundVal V
     change ((List.mapM _ (List.map (fun i => cs (0 + i)) (List.range 8)) : Option (List (BitVec 8))) >>= _) =
       ((List.mapM _ (List.map (fun i => blk.contents (0 + i)) (List.range 8)) : Option (List (BitVec 8))) >>= _)
     rw [mapM_map_congr _ (fun i => cs (0 + i)) (fun i => blk.contents (0 + i)) (fun i => ?_)]
-    rcases hcs (0 + i) with ⟨e, -⟩ | ⟨q, qv, k, e₁, e₂, -⟩
+    rcases hcs (0 + i) with (⟨e, -⟩ | ⟨q, qv, k, e₁, e₂, -⟩) | ⟨-, e⟩
     · rw [e]
     · rw [e₁, e₂]
+    · rw [e]
 
 theorem vlaExact_eq {T : Target} {P : Program} {a : Act} {M V : Mem} (h : ∀ b, boundVal V b = boundVal M b)
     (t : CType) : vlaExact T P a V t = vlaExact T P a M t := by
@@ -3550,19 +3564,20 @@ theorem encode_shape {c : Chunk} {v : Val} {bs : List AByte} (h : encode c v = s
 
 /-- The contents of block `b` outside `[off, off + n)` kept. -/
 def OutKeep (m m' : Mem) (b off n : Nat) : Prop :=
-  ∀ B, m.blocks b = some B → ∃ B', m'.blocks b = some B' ∧ ∀ j, (j < off ∨ off + n ≤ j) → B'.contents j = B.contents j
+  ∀ B, m.blocks b = some B → ∃ B', m'.blocks b = some B' ∧ (∀ j, (j < off ∨ off + n ≤ j) → B'.contents j = B.contents j) ∧
+    ∀ j, Readable B' j → Readable B j
 
 theorem CKeep.out {m m' : Mem} (h : CKeep m m') (b off n : Nat) : OutKeep m m' b off n := by
   intro B hB
-  obtain ⟨B', h', e⟩ := h b B hB
-  exact ⟨B', h', fun j _ => by rw [e]⟩
+  obtain ⟨B', h', e, r⟩ := h b B hB
+  exact ⟨B', h', fun j _ => by rw [e], r⟩
 
 theorem OutKeep.trans {m₁ m₂ m₃ : Mem} {b off n : Nat} (h₁ : OutKeep m₁ m₂ b off n) (h₂ : OutKeep m₂ m₃ b off n) :
     OutKeep m₁ m₃ b off n := by
   intro B hB
-  obtain ⟨B₂, h₂', e₂⟩ := h₁ B hB
-  obtain ⟨B₃, h₃', e₃⟩ := h₂ B₂ h₂'
-  exact ⟨B₃, h₃', fun j hj => (e₃ j hj).trans (e₂ j hj)⟩
+  obtain ⟨B₂, h₂', e₂, r₂⟩ := h₁ B hB
+  obtain ⟨B₃, h₃', e₃, r₃⟩ := h₂ B₂ h₂'
+  exact ⟨B₃, h₃', fun j hj => (e₃ j hj).trans (e₂ j hj), fun j hj => r₂ j (r₃ j hj)⟩
 
 theorem OutKeep.of_eq {m m' : Mem} (e : m' = m) (b off n : Nat) : OutKeep m m' b off n := by
   subst e; exact (CKeep.refl _).out b off n
@@ -3576,7 +3591,7 @@ theorem outKeep_update {m : Mem} {b off n : Nat} {B : Block} (hb : m.blocks b = 
     (hl : bs.length ≤ n) : OutKeep m (m.update b (setBytes B off bs)) b off n := by
   intro B' hB'
   rw [hb] at hB'; cases hB'
-  exact ⟨_, by simp [Mem.update], fun j hj => setBytes_out (B := B) (off := off) (bs := bs) (by omega)⟩
+  exact ⟨_, by simp [Mem.update], fun j hj => setBytes_out (B := B) (off := off) (bs := bs) (by omega), fun _ => id⟩
 
 /-- A scalar read keeps the bytes outside those it reads. -/
 theorem loadV_out {m m₁ : Mem} {c : Chunk} {al : Nat} {p : Ptr} {b off : Nat} {x : Val}
@@ -3590,11 +3605,12 @@ theorem loadV_out {m m₁ : Mem} {c : Chunk} {al : Nat} {p : Ptr} {b off : Nat} 
     | pick hL hb =>
       intro B hB
       rw [hb] at hB; cases hB
-      refine ⟨_, by unfold Mem.update; exact ite_eq_left rfl, fun j hj => ?_⟩
-      simp only [setBytes]
-      split
-      · exfalso; simp [Chunk.size] at *; omega
-      · rfl
+      refine ⟨_, by unfold Mem.update; exact ite_eq_left rfl, fun j hj => ?_, fun _ h => ?_⟩
+      · simp only [setBytes]
+        split
+        · exfalso; simp [Chunk.size] at *; omega
+        · rfl
+      · exact h
   | wide _ _ hlen hpk hL =>
     cases hpk with
     | @mk blk hb _ _ _ =>
@@ -3611,7 +3627,8 @@ with fragments). -/
 def DeferOK (m m₂ : Mem) (v : Val) (t : Touch) : Prop :=
   ∀ B B₂, m.blocks t.blk = some B → m₂.blocks t.blk = some B₂ →
     (∀ j, (j < t.off ∨ t.off + t.size ≤ j) → B₂.contents j = B.contents j) ∧
-    ((∀ bs, v = .mixed bs → ∀ o ∈ bs, ∀ p k, o ≠ .frag p k) → StoreShape (getBytes B₂ t.off t.size))
+    ((∀ bs, v = .mixed bs → ∀ o ∈ bs, ∀ p k, o ≠ .frag p k) → StoreShape (getBytes B₂ t.off t.size)) ∧
+    (∀ j, Readable B₂ j → Readable B j) ∧ ∀ i, i < t.size → Readable B₂ (t.off + i)
 
 theorem deferOK_of {m m₃ m₄ : Mem} {c : Chunk} {al : Nat} {p : Ptr} {z v : Val} {b off : Nat} {t : Touch}
     (hb : t.blk = b) (ho : t.off = off) (hn : t.size = c.size)
@@ -3621,12 +3638,12 @@ theorem deferOK_of {m m₃ m₄ : Mem} {c : Chunk} {al : Nat} {p : Ptr} {z v : V
   intro B B₂ hB hB₂
   subst hb ho
   cases hs with
-  | @mk B₃ bs _ hb₃ _ he =>
-    obtain ⟨B₃', hB₃', e₃⟩ := hout B hB
+  | @mk B₃ bs hr₃ hb₃ _ he =>
+    obtain ⟨B₃', hB₃', e₃, r₃⟩ := hout B hB
     rw [hb₃] at hB₃'; cases hB₃'
     simp only [Mem.update, ite_true] at hB₂; cases hB₂
     have hl := encode_length he
-    refine ⟨fun j hj => ?_, fun hm => ?_⟩
+    refine ⟨fun j hj => ?_, fun hm => ?_, r₃, fun i hi => hr₃.readable hb₃ i (hn ▸ hi)⟩
     · rw [setBytes_out (by omega)]; exact e₃ j (by omega)
     · rw [hn, ← hl, getBytes_setBytes_self]; exact encode_shape he (hz hm)
 
@@ -3674,9 +3691,9 @@ theorem commitAdd_blocks (m : Mem) (q : Ptr) (k : Int) : (m.commitAdd q k).block
 theorem DeferOK.trans_out {m m₁ m₂ : Mem} {v : Val} {t : Touch} (h₁ : OutKeep m m₁ t.blk t.off t.size)
     (h₂ : DeferOK m₁ m₂ v t) : DeferOK m m₂ v t := by
   intro B B₂ hB hB₂
-  obtain ⟨B₁, hB₁, e₁⟩ := h₁ B hB
-  obtain ⟨h₃, h₄⟩ := h₂ B₁ B₂ hB₁ hB₂
-  exact ⟨fun j hj => (h₃ j hj).trans (e₁ j hj), h₄⟩
+  obtain ⟨B₁, hB₁, e₁, r₁⟩ := h₁ B hB
+  obtain ⟨h₃, h₄, r₂, h₅⟩ := h₂ B₁ B₂ hB₁ hB₂
+  exact ⟨fun j hj => (h₃ j hj).trans (e₁ j hj), h₄, fun j hj => r₁ j (r₂ j hj), h₅⟩
 
 theorem getLast_two {α : Type} {l : List α} {a b t : α} (h : (l ++ [a, b]).getLast? = some t) : t = b := by
   simp at h; exact h.symm
@@ -3812,15 +3829,16 @@ theorem restore_eq {B₂ B : Block} {off n : Nat} (h : ∀ j, (j < off ∨ off +
   · exact h j (by omega)
 
 /-- Bytes with no fragment read alike from a related block. -/
-theorem bytes_nofrag_eq {M : Mem} {blk : Block} {cs : Nat → AByte} (hcs : ∀ j, ByteRel K M (blk.contents j) (cs j))
+theorem bytes_nofrag_eq {M : Mem} {blk : Block} {cs : Nat → AByte} (hcs : ∀ j, ByteRelAt K M blk cs j)
     {off n : Nat} (hn : ∀ o ∈ getBytes blk off n, ∀ p k, o ≠ .frag p k) :
     getBytes { blk with contents := cs } off n = getBytes blk off n := by
   simp only [getBytes]
   apply List.map_congr_left
   intro i hi
-  rcases hcs (off + i) with ⟨e, -⟩ | ⟨p, pv, k, e, -, -⟩
+  rcases hcs (off + i) with (⟨e, -⟩ | ⟨p, pv, k, e, -, -⟩) | ⟨-, e⟩
   · exact e.symm
   · exact absurd e (hn _ (List.mem_map.mpr ⟨i, hi, rfl⟩) p k)
+  · exact e.symm
 
 /-- **`Red.defer`, real to view.** `hheld`: held bytes of the store's
 size (only `Red.compoundRead` makes them, of the read's size). The
@@ -3862,7 +3880,7 @@ theorem RedSim.defer {n ty p f ks m v fp m₂ l t blk blk₂} (h₁ : storeLhs n
       · cases e
     · cases e; rw [hh.bytes.length]; exact hheld _ _ _ rfl
   have hdv := (store_step (K := K) h₁ h₂ hfv hst h₄ hheldv).2
-  obtain ⟨hout, hsh⟩ := hd blk blk₂ h₆ h₇
+  obtain ⟨hout, hsh, hrb, hrs⟩ := hd blk blk₂ h₆ h₇
   obtain ⟨cs, hvb, hcs, hw⟩ := hM.blocks_some h₆
   obtain ⟨cs₂, hvb₂, hcs₂, hw₂⟩ := hM₂.blocks_some h₇
   have hout' : ∀ j, (j < t.off ∨ t.off + t.size ≤ j) → cs₂ j = cs j := (hdv _ _ hvb hvb₂).1
@@ -3876,7 +3894,7 @@ theorem RedSim.defer {n ty p f ks m v fp m₂ l t blk blk₂} (h₁ : storeLhs n
     · have hlen : t.size = 8 := by
         have := congrArg List.length hq; simpa [getBytes] using this
       rw [hlen] at hq ⊢
-      rcases hw₂ t.off with ⟨h₁', -⟩ | ⟨q', qv, h₁', h₂', hpq⟩
+      rcases hw₂ t.off (fun i hi => hrs i (by omega)) with ⟨h₁', -⟩ | ⟨q', qv, h₁', h₂', hpq⟩
       · rw [hq, wholePtr_frags] at h₁'; cases h₁'
       · rw [hq, wholePtr_frags] at h₁'; cases h₁'
         exact .inr ⟨q, qv, hpq, hq, wholePtr_some h₂'⟩
@@ -3884,7 +3902,8 @@ theorem RedSim.defer {n ty p f ks m v fp m₂ l t blk blk₂} (h₁ : storeLhs n
     (blkv' := Mem.setBytes { blk₂ with contents := cs₂ } t.off (Mem.getBytes { blk with contents := cs } t.off t.size))
     h₇ rfl rfl rfl rfl rfl (by
       rw [hres, hresv]
-      exact ⟨cs, rfl, fun j => (hcs j).pkeep hk₂, fun o => (hw o).plift hk₂⟩)
+      exact ⟨cs, rfl, fun j => ((hcs j).imp_left (·.pkeep hk₂)).imp_right fun h => ⟨fun hr => h.1 (hrb j hr), h.2⟩,
+        fun o ho => (hw o fun i hi => hrb _ (ho i hi)).plift hk₂⟩)
   exact ⟨K', _, _, hx, .defer h₁ h₂ hst h₄ h₅ hvb hvb₂ (hM.commit_fix hp h₈), hMf,
     .pend ⟨rfl, rfl, rfl, hsb.pkeep hkf.pkeep⟩ (hE₂.pkeep hkf.pkeep), hk₂.trans hkf.pkeep⟩
 
