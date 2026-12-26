@@ -17,7 +17,9 @@ through the heap (`pv_ptrIdxI`), so the twin applies unchanged.
 The pointer is a literal `.blk` pointer. An ambiguous pointer (`.amb`)
 reads nothing through `pureVal`; an argument through one needs the
 choice-committing evaluation that conditions get from `reach_heap_test`,
-which the call rules do not have.
+which the call rules do not have. This is not a gap for nauty: its bodies
+run in the literal view lifted by `reach_ofView`, where `malloc`'d arrays
+are `.blk` pointers.
 -/
 
 namespace VerifiedCC.Logic.VCG.Examples
