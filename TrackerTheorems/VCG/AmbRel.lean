@@ -36,10 +36,17 @@ structure KG where
 /-- `j` is in the class of one of the identifiers `K.cls`. -/
 def InK (M : Mem) (K : KG) (j : Nat) : Prop := ∃ i ∈ K.cls, M.ambRep j = M.ambRep i
 
+/-- The candidates of an ambiguity as an integer-to-pointer conversion
+(`IntToPtr.two`) makes them: distinct blocks, both revealed, the lower
+ending where the upper starts. -/
+def AdjP (M : Mem) (b₁ b₂ : BlockId) : Prop :=
+  b₁ ≠ b₂ ∧ ∃ blk₁ blk₂ x, M.blocks b₁ = some blk₁ ∧ M.blocks b₂ = some blk₂ ∧ blk₁.addr = some x ∧
+    blk₂.addr = some (x + blk₁.size)
+
 /-- An ambiguity `p` has an identifier already issued, with the
-candidates the ghost records for it. -/
+candidates the ghost records for it, adjacent (`AdjP`). -/
 def PairOK (K : KG) (M : Mem) (p : Ptr) : Prop :=
-  ∀ b₁ b₂ i s, p = .amb b₁ b₂ i s → i < M.ambNext ∧ K.pair i = (b₁, b₂)
+  ∀ b₁ b₂ i s, p = .amb b₁ b₂ i s → i < M.ambNext ∧ K.pair i = (b₁, b₂) ∧ AdjP M b₁ b₂
 
 /-- **Fresh ambiguity identifiers** (`MemOK.ambFresh`): an identifier
 not yet issued is alone in its class, and every ambiguity stored in
@@ -174,8 +181,17 @@ theorem Adj.mono {M' : Mem} (hk : MemKeep M M') {b₁ b₂ : BlockId} (h : Adj M
 theorem NotK.mono {M' : Mem} (hk : MemKeep M M') {p : Ptr} (h : NotK K M p) : NotK K M' p :=
   fun b₁ b₂ i s hp hi => h b₁ b₂ i s hp ((InK.congr hk.rep).mp hi)
 
+theorem AdjP.mono {M' : Mem} (hk : MemKeep M M') {b₁ b₂ : BlockId} (h : AdjP M b₁ b₂) : AdjP M' b₁ b₂ := by
+  obtain ⟨hne, blk₁, blk₂, x, h₁, h₂, ha₁, ha₂⟩ := h
+  obtain ⟨blk₁', h₁', hs₁, ha₁', -⟩ := hk.blk _ _ h₁
+  obtain ⟨blk₂', h₂', -, ha₂', -⟩ := hk.blk _ _ h₂
+  refine ⟨hne, blk₁', blk₂', x, h₁', h₂', ?_, ?_⟩
+  · rw [ha₁' (by simp [ha₁]), ha₁]
+  · rw [ha₂' (by simp [ha₂]), ha₂, hs₁]
+
 theorem PairOK.mono {M' : Mem} (hk : MemKeep M M') {p : Ptr} (h : PairOK K M p) : PairOK K M' p :=
-  fun b₁ b₂ i s hp => ⟨Nat.lt_of_lt_of_le (h b₁ b₂ i s hp).1 hk.ambNext, (h b₁ b₂ i s hp).2⟩
+  fun b₁ b₂ i s hp => ⟨Nat.lt_of_lt_of_le (h b₁ b₂ i s hp).1 hk.ambNext, (h b₁ b₂ i s hp).2.1,
+    (h b₁ b₂ i s hp).2.2.mono hk⟩
 
 theorem PRel.mono {M' : Mem} (hk : MemKeep M M') {p pv : Ptr} (h : PRel K M p pv) : PRel K M' p pv := by
   rcases h with ⟨h, hn, hp⟩ | ⟨b₁, b₂, i, s, h₁, hp, hi, ha, h₂⟩
@@ -202,7 +218,8 @@ theorem NotK.kext {K' : KG} (he : K.Ext M K') {p : Ptr} (h : NotK K M p) : NotK 
   fun b₁ b₂ i s hp hi => h b₁ b₂ i s hp ((InK.kext he).mp hi)
 
 theorem PairOK.kext {K' : KG} (he : K.Ext M K') {p : Ptr} (h : PairOK K M p) : PairOK K' M p :=
-  fun b₁ b₂ i s hp => ⟨(h b₁ b₂ i s hp).1, (he.2 i (h b₁ b₂ i s hp).1).trans (h b₁ b₂ i s hp).2⟩
+  fun b₁ b₂ i s hp => ⟨(h b₁ b₂ i s hp).1, (he.2 i (h b₁ b₂ i s hp).1).trans (h b₁ b₂ i s hp).2.1,
+    (h b₁ b₂ i s hp).2.2⟩
 
 theorem PRel.kext {K' : KG} (he : K.Ext M K') {p pv : Ptr} (h : PRel K M p pv) : PRel K' M p pv := by
   rcases h with ⟨h, hn, hp⟩ | ⟨b₁, b₂, i, s, h₁, hp, hi, ha, h₂⟩

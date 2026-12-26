@@ -614,14 +614,15 @@ theorem MRel.commit_out (h : MRel K M V) {b₁ b₂ i : Nat} {s : PtrSub} (hk : 
 theorem Adj.congrB {M' : Mem} (hb : M'.blocks = M.blocks) {b₁ b₂ : BlockId} (h : Adj M b₁ b₂) : Adj M' b₁ b₂ := by
   unfold Adj at h ⊢; rw [hb]; exact h
 
-theorem PairOK.congrN {M' : Mem} (hn : M'.ambNext = M.ambNext) {p : Ptr} (h : PairOK K M p) : PairOK K M' p := by
-  intro b₁ b₂ i s e; rw [hn]; exact h b₁ b₂ i s e
+theorem PairOK.congrN {M' : Mem} (hn : M'.ambNext = M.ambNext) (hb : M'.blocks = M.blocks) {p : Ptr}
+    (h : PairOK K M p) : PairOK K M' p := by
+  intro b₁ b₂ i s e; rw [hn]; unfold AdjP; rw [hb]; exact h b₁ b₂ i s e
 
 theorem PRel.congrK {M' : Mem} (hK : ∀ i, InK M K i ↔ InK M' K i) (hb : M'.blocks = M.blocks)
     (hn : M'.ambNext = M.ambNext) {p pv : Ptr} (h : PRel K M p pv) : PRel K M' p pv := by
   rcases h with ⟨h, hnk, hp⟩ | ⟨b₁, b₂, i, s, h₁, hp, hk, ha, h₂⟩
-  · exact .inl ⟨h, fun b₁ b₂ i s e hi => hnk b₁ b₂ i s e ((hK i).mpr hi), hp.congrN hn⟩
-  · exact .inr ⟨b₁, b₂, i, s, h₁, hp.congrN hn, (hK i).mp hk, ha.congrB hb, h₂⟩
+  · exact .inl ⟨h, fun b₁ b₂ i s e hi => hnk b₁ b₂ i s e ((hK i).mpr hi), hp.congrN hn hb⟩
+  · exact .inr ⟨b₁, b₂, i, s, h₁, hp.congrN hn hb, (hK i).mp hk, ha.congrB hb, h₂⟩
 
 theorem BlkRel.congrK {M' : Mem} (hK : ∀ i, InK M K i ↔ InK M' K i) (hb : M'.blocks = M.blocks)
     (hn : M'.ambNext = M.ambNext) {blk blkv : Block} (h : BlkRel K M blk blkv) : BlkRel K M' blk blkv := by
@@ -832,7 +833,7 @@ theorem PRel.link_K (h : MRel K M V) {i j n : Nat} {b₁ b₂ : BlockId} (hij : 
       by_cases hs : LinkS M i j x
       · rcases hS x hs with hk | e
         · exact absurd hk (hnk _ _ _ _ rfl)
-        · obtain ⟨hxl, hxp⟩ := hpo _ _ _ _ rfl
+        · obtain ⟨hxl, hxp, -⟩ := hpo _ _ _ _ rfl
           have e₂ : (c₁, c₂) = (b₁, b₂) := hxp.symm.trans ((h.classPair x n hxl hn e).trans hnp)
           cases e₂
           exact .inr ⟨b₁, b₂, x, s, rfl, hpo, (hlk x).mpr (.inr hs), hadj, .inr rfl⟩
@@ -1126,26 +1127,26 @@ theorem MRel.sameObj_norm (h : MRel K M V) {p pv q qv : Ptr} (hp : PRel K M p pv
       · cases hc; exact ⟨V, .blk ((h.isLiveObject _).mpr hl), h⟩
   | @ambLink b₁ b₂ i j s₁ s₂ hij hci hcj hl =>
     rcases np with ⟨rfl, hnp, hpp⟩ | ⟨_, _, _, _, hc, rfl, hkp, hadjp, -, -, -, hpp⟩
-    · obtain ⟨hil, hpi⟩ := hpp _ _ _ _ rfl
+    · obtain ⟨hil, hpi, -⟩ := hpp _ _ _ _ rfl
       have hni := hnp _ _ _ _ rfl
       rcases nq with ⟨rfl, hnq, hpq⟩ | ⟨_, _, _, _, hc, rfl, hkq, hadjq, -, -, -, hpq⟩
-      · obtain ⟨hjl, hpj⟩ := hpq _ _ _ _ rfl
+      · obtain ⟨hjl, hpj, -⟩ := hpq _ _ _ _ rfl
         have hnj := hnq _ _ _ _ rfl
         exact ⟨_, .ambLink hij (vp rfl).2 (vq rfl).2 ((h.isLiveObject _).mpr hl),
           h.link_out hni hnj hil hjl (hpi.trans hpj.symm)⟩
       · cases hc
-        obtain ⟨hjl, hpj⟩ := hpq _ _ _ _ rfl
+        obtain ⟨hjl, hpj, -⟩ := hpq _ _ _ _ rfl
         exact ⟨_, .ambSecond ((h.isLiveObject _).mpr hl),
           h.link_K (.inr ⟨hkq, rfl⟩) hni hci hil hjl (hpi.trans hpj.symm) hpi hadjq⟩
     · cases hc
-      obtain ⟨hil, hpi⟩ := hpp _ _ _ _ rfl
+      obtain ⟨hil, hpi, -⟩ := hpp _ _ _ _ rfl
       rcases nq with ⟨rfl, hnq, hpq⟩ | ⟨_, _, _, _, hc, rfl, hkq, -, -, -, -, hpq⟩
-      · obtain ⟨hjl, hpj⟩ := hpq _ _ _ _ rfl
+      · obtain ⟨hjl, hpj, -⟩ := hpq _ _ _ _ rfl
         have hnj := hnq _ _ _ _ rfl
         exact ⟨_, .secondAmb ((h.isLiveObject _).mpr hl),
           h.link_K (.inl ⟨hkp, rfl⟩) hnj hcj hil hjl (hpi.trans hpj.symm) hpj hadjp⟩
       · cases hc
-        obtain ⟨hjl, hpj⟩ := hpq _ _ _ _ rfl
+        obtain ⟨hjl, hpj, -⟩ := hpq _ _ _ _ rfl
         exact ⟨V, .blk ((h.isLiveObject _).mpr hl), h.link_KK hkp hkq hil hjl (hpi.trans hpj.symm)⟩
   | @ambUpLow a b c i j s₁ s₂ hac hci hcj hrep hl =>
     rcases np with ⟨rfl, hnp, -⟩ | ⟨_, _, _, _, hc, rfl, hkp, hadjp, -⟩
@@ -1296,8 +1297,8 @@ theorem MRel.sameObj_norm' (h : MRel K M V) {p pv q qv : Ptr} (hp : PRel K M p p
     rcases np with ⟨rfl, hnp, hpp⟩ | ⟨_, _, _, _, -, hc, -⟩
     · rcases nq with ⟨rfl, hnq, hpq⟩ | ⟨_, _, _, _, -, hc, -⟩
       · have hni := hnp _ _ _ _ rfl; have hnj := hnq _ _ _ _ rfl
-        obtain ⟨hil, hpi⟩ := hpp _ _ _ _ rfl
-        obtain ⟨hjl, hpj⟩ := hpq _ _ _ _ rfl
+        obtain ⟨hil, hpi, -⟩ := hpp _ _ _ _ rfl
+        obtain ⟨hjl, hpj, -⟩ := hpq _ _ _ _ rfl
         exact ⟨_, .ambLink hij (hcn hni hci) (hcn hnj hcj) ((h.isLiveObject _).mp hl),
           h.link_out hni hnj hil hjl (hpi.trans hpj.symm)⟩
       · cases hc

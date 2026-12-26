@@ -351,19 +351,19 @@ theorem PRel.linkK_pair (hM : MRel K M V) {i j : Nat} (hij : InK M K i ∨ InK M
   rcases hp with ⟨rfl, hnk, hpo⟩ | ⟨b₁, b₂, y, s, rfl, hpo, hk, ha, hpv⟩
   · by_cases hin : ∃ b₁ b₂ y s, x = .amb b₁ b₂ y s ∧ LinkS M i j y
     · obtain ⟨b₁, b₂, y, s, rfl, hS⟩ := hin
-      obtain ⟨hyl, hpy⟩ := hpo _ _ _ _ rfl
+      obtain ⟨hyl, hpy, -⟩ := hpo _ _ _ _ rfl
       have hpy' : K.pair y = K.pair i := by
         rcases hS with e | e
         · exact hM.classPair y i hyl hil e
         · exact (hM.classPair y j hyl hjl e).trans hpij.symm
       rw [hpy] at hpy'
       have ha : Adj M b₁ b₂ := by rw [show b₁ = (K.pair i).1 by rw [← hpy'], show b₂ = (K.pair i).2 by rw [← hpy']]; exact hadj
-      exact .inr ⟨b₁, b₂, y, s, rfl, hpo.congrN rfl, (inK_link_K hij y).mpr (.inr hS), ha.congrB rfl, .inr rfl⟩
-    · refine .inl ⟨rfl, fun b₁ b₂ y s e hy => ?_, hpo.congrN rfl⟩
+      exact .inr ⟨b₁, b₂, y, s, rfl, hpo.congrN rfl rfl, (inK_link_K hij y).mpr (.inr hS), ha.congrB rfl, .inr rfl⟩
+    · refine .inl ⟨rfl, fun b₁ b₂ y s e hy => ?_, hpo.congrN rfl rfl⟩
       rcases (inK_link_K hij y).mp hy with h | h
       · exact hnk _ _ _ _ e h
       · exact hin ⟨_, _, _, _, e, h⟩
-  · exact .inr ⟨b₁, b₂, y, s, rfl, hpo.congrN rfl, (inK_link_K hij y).mpr (.inl hk), ha.congrB rfl, hpv⟩
+  · exact .inr ⟨b₁, b₂, y, s, rfl, hpo.congrN rfl rfl, (inK_link_K hij y).mpr (.inl hk), ha.congrB rfl, hpv⟩
 
 theorem norm_eq_amb {m : Mem} {p : Ptr} {b₁ b₂ i : Nat} {s : PtrSub} (e : m.norm p = .amb b₁ b₂ i s) :
     p = .amb b₁ b₂ i s := by
@@ -387,9 +387,9 @@ theorem sameObj_pkeep (hM : MRel K M V) {p pv q qv : Ptr} (hp : PRel K M p pv) (
     have hpi := hp' rfl
     have hqj := hq' rfl
     have hpo_i : i < M.ambNext ∧ K.pair i = (b₁, bk) := by
-      rcases hpi with ⟨-, -, h⟩ | ⟨_, _, _, _, -, h, -⟩ <;> exact h _ _ _ _ rfl
+      rcases hpi with ⟨-, -, h⟩ | ⟨_, _, _, _, -, h, -⟩ <;> exact (h _ _ _ _ rfl).imp_right And.left
     have hpo_j : j < M.ambNext ∧ K.pair j = (b₁, bk) := by
-      rcases hqj with ⟨-, -, h⟩ | ⟨_, _, _, _, -, h, -⟩ <;> exact h _ _ _ _ rfl
+      rcases hqj with ⟨-, -, h⟩ | ⟨_, _, _, _, -, h, -⟩ <;> exact (h _ _ _ _ rfl).imp_right And.left
     have hpij : K.pair i = K.pair j := hpo_i.2.trans hpo_j.2.symm
     by_cases hK : InK M K i ∨ InK M K j
     · have hadj : Adj M b₁ bk := by
