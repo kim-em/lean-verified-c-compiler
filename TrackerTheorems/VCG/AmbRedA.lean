@@ -908,4 +908,211 @@ theorem MRel.touchKindAt_eq (h : MRel K M V) (b off : Nat) (c : Chunk) (e : Ast.
 
 end
 
+/-! ### Loads, assignments and `++`/`--` of integers -/
+
+section
+variable {K : List Nat} {X : Ctx}
+
+theorem store_agg {m : Mem} {c : Chunk} {al : Nat} {p : Ptr} {bs : List AByte} {b off : Nat} {m' : Mem}
+    (h : Store m c al p (.agg bs) b off m') : False := by
+  cases h with
+  | mk _ _ _ he => cases c <;> simp [Mem.encode] at he
+
+theorem nullVal_ptr {p : Ptr} (h : NullVal (.ptr p)) : p = .addr 0 := by
+  unfold NullVal at h
+  split at h
+  · rename_i heq; cases heq
+  · rename_i heq; cases heq; rfl
+  · exact h.elim
+
+theorem VRel.null_l {M : Mem} {v vv : Val} (h : VRel K M v vv) (hn : NullVal v) : vv = v := by
+  rcases h with ⟨rfl, -⟩ | ⟨p, pv, rfl, rfl, hp⟩
+  · rfl
+  · have : p = .addr 0 := nullVal_ptr hn
+    subst this
+    rcases hp with ⟨rfl, -⟩ | ⟨_, _, _, _, e, -⟩
+    · rfl
+    · cases e
+
+theorem VRel.null_r {M : Mem} {v vv : Val} (h : VRel K M v vv) (hn : NullVal vv) : v = vv := by
+  rcases h with ⟨rfl, -⟩ | ⟨p, pv, rfl, rfl, hp⟩
+  · rfl
+  · have : pv = .addr 0 := nullVal_ptr hn
+    subst this
+    rcases hp with ⟨rfl, -⟩ | ⟨_, _, _, _, -, -, -, e⟩
+    · rfl
+    · cases e
+
+theorem NullVal.not_agg {bs : List AByte} (h : NullVal (.agg bs)) : False := by simp [NullVal] at h
+
+theorem RedSim.load {e cst fe ty p fp m c al b off m' v rp} (h₁ : e.ty.quals.volatile = false)
+    (h₂ : accessOf X.L.target (X.L.enums X.act.unit) e.ty = some (c, al)) (h₃ : m.LoadV c al p b off m' v)
+    (h₄ : ¬ WriteClash fp ⟨false, b, off, c.size, false, false, MemberRepr m b off e, touchKindAt m b off c e⟩) :
+    RedSim K X (.op (.conv .lvalue e cst fe rp) ty [.loc p fp]) m
+      (.val v (fp ++ [⟨false, b, off, c.size, false, false, MemberRepr m b off e, touchKindAt m b off c e⟩])) m' := by
+  intro V rv hM hE _ _ _
+  obtain ⟨kv, rfl, hk⟩ := hE.op1_l
+  obtain ⟨pv, rfl, hp⟩ := hk.loc_l
+  obtain ⟨V', v', hl', h', hvr, hk'⟩ := hM.loadV (plIff K) hp h₃
+  have e₁ := hM.memberRepr_eq b off e
+  have e₂ := hM.touchKindAt_eq b off c e
+  refine ⟨_, _, .load h₁ h₂ hl' ?_, h', ?_, hk'.pkeep⟩
+  · rw [e₁, e₂]; exact h₄
+  · rw [e₁, e₂]; exact .val _ hvr
+
+theorem RedProg.load {e cst fe ty p fp m c al b off m' v rp} (h₁ : e.ty.quals.volatile = false)
+    (h₂ : accessOf X.L.target (X.L.enums X.act.unit) e.ty = some (c, al)) (h₃ : m.LoadV c al p b off m' v)
+    (h₄ : ¬ WriteClash fp ⟨false, b, off, c.size, false, false, MemberRepr m b off e, touchKindAt m b off c e⟩) :
+    RedProg K X (.op (.conv .lvalue e cst fe rp) ty [.loc p fp]) m := by
+  intro M r₀ hM hE _
+  obtain ⟨k, rfl, hk⟩ := hE.op1_r
+  obtain ⟨q, rfl, hq⟩ := hk.loc_r
+  obtain ⟨M', u, hl, -⟩ := hM.loadV' (plIff K) hq h₃
+  have e₁ := hM.memberRepr_eq b off e
+  have e₂ := hM.touchKindAt_eq b off c e
+  exact ⟨_, _, .load h₁ h₂ hl (by rw [← e₁, ← e₂]; exact h₄)⟩
+
+theorem RedSim.loadNullptr {e cst fe ty p fp m b off m' rp} (h₁ : e.ty.quals.volatile = false)
+    (h₂ : e.ty.ty = .nullptr)
+    (h₃ : m.Load (.int X.L.target.pointer.size false) X.L.target.pointer.align p b off m' (.int 0))
+    (h₄ : ¬ WriteClash fp ⟨false, b, off, X.L.target.pointer.size, false, false, MemberRepr m b off e,
+      touchKindAt m b off (.int X.L.target.pointer.size false) e⟩) :
+    RedSim K X (.op (.conv .lvalue e cst fe rp) ty [.loc p fp]) m
+      (.val (.int 0) (fp ++ [⟨false, b, off, X.L.target.pointer.size, false, false, MemberRepr m b off e,
+        touchKindAt m b off (.int X.L.target.pointer.size false) e⟩])) m' := by
+  intro V rv hM hE _ _ _
+  obtain ⟨kv, rfl, hk⟩ := hE.op1_l
+  obtain ⟨pv, rfl, hp⟩ := hk.loc_l
+  obtain ⟨V', v', hl', h', hvr, hk'⟩ := hM.load0 (plIff K) hp h₃
+  obtain rfl := hvr.eq_of_left (fun _ e => by cases e)
+  have e₁ := hM.memberRepr_eq b off e
+  have e₂ := hM.touchKindAt_eq b off (.int X.L.target.pointer.size false) e
+  refine ⟨_, _, .loadNullptr h₁ h₂ hl' ?_, h', ?_, hk'.pkeep⟩
+  · rw [e₁, e₂]; exact h₄
+  · rw [e₁, e₂]; exact .val _ hvr
+
+theorem RedProg.loadNullptr {e cst fe ty p fp m b off m' rp} (h₁ : e.ty.quals.volatile = false)
+    (h₂ : e.ty.ty = .nullptr)
+    (h₃ : m.Load (.int X.L.target.pointer.size false) X.L.target.pointer.align p b off m' (.int 0))
+    (h₄ : ¬ WriteClash fp ⟨false, b, off, X.L.target.pointer.size, false, false, MemberRepr m b off e,
+      touchKindAt m b off (.int X.L.target.pointer.size false) e⟩) :
+    RedProg K X (.op (.conv .lvalue e cst fe rp) ty [.loc p fp]) m := by
+  intro M r₀ hM hE _
+  obtain ⟨k, rfl, hk⟩ := hE.op1_r
+  obtain ⟨q, rfl, hq⟩ := hk.loc_r
+  obtain ⟨M', u, hl, -, hvr, -⟩ := hM.load' (plIff K) hq h₃
+  obtain rfl := hvr.eq_of_right (fun _ e => by cases e)
+  have e₁ := hM.memberRepr_eq b off e
+  have e₂ := hM.touchKindAt_eq b off (.int X.L.target.pointer.size false) e
+  exact ⟨_, _, .loadNullptr h₁ h₂ hl (by rw [← e₁, ← e₂]; exact h₄)⟩
+
+theorem RedSim.assign {l r ty p v f₁ f₂ m c al b off m'} (h₁ : l.ty.quals.volatile = false)
+    (h₂ : accessOf X.L.target (X.L.enums X.act.unit) l.ty = some (c, al)) (h₃ : NoConflict [f₁, f₂])
+    (h₄ : m.Store c al p v b off m')
+    (h₅ : ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false, MemberRepr m b off l, touchKindAt m b off c l⟩) :
+    RedSim K X (.op (.assign l r) ty [.loc p f₁, .val v f₂]) m
+      (.val v (f₁ ++ f₂ ++ [⟨true, b, off, c.size, false, false, MemberRepr m b off l, touchKindAt m b off c l⟩])) m' := by
+  intro V rv hM hE _ _ _
+  obtain ⟨kv₁, kv₂, rfl, hk₁, hk₂⟩ := hE.op2_l
+  obtain ⟨pv, rfl, hp⟩ := hk₁.loc_l
+  rcases hk₂.val_l with ⟨vv, rfl, hv⟩ | ⟨bs, -, rfl, -, -⟩
+  · obtain ⟨V', hs', h', hk⟩ := hM.store0 (plIff K) hp hv h₄
+    have e₁ := hM.memberRepr_eq b off l
+    have e₂ := hM.touchKindAt_eq b off c l
+    refine ⟨_, _, .assign h₁ h₂ h₃ hs' ?_, h', ?_, hk.pkeep⟩
+    · rw [e₁, e₂]; exact h₅
+    · rw [e₁, e₂]; exact .val _ (hv.mono hk)
+  · exact (store_agg h₄).elim
+
+theorem RedProg.assign {l r ty p v f₁ f₂ m c al b off m'} (h₁ : l.ty.quals.volatile = false)
+    (h₂ : accessOf X.L.target (X.L.enums X.act.unit) l.ty = some (c, al)) (h₃ : NoConflict [f₁, f₂])
+    (h₄ : m.Store c al p v b off m')
+    (h₅ : ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false, MemberRepr m b off l, touchKindAt m b off c l⟩) :
+    RedProg K X (.op (.assign l r) ty [.loc p f₁, .val v f₂]) m := by
+  intro M r₀ hM hE _
+  obtain ⟨k₁, k₂, rfl, hk₁, hk₂⟩ := hE.op2_r
+  obtain ⟨q, rfl, hq⟩ := hk₁.loc_r
+  rcases hk₂.val_r with ⟨u, rfl, hu⟩ | ⟨-, bsv, -, rfl, -⟩
+  · obtain ⟨M', hs, -, -⟩ := hM.store' (plIff K) hq hu h₄
+    have e₁ := hM.memberRepr_eq b off l
+    have e₂ := hM.touchKindAt_eq b off c l
+    exact ⟨_, _, .assign h₁ h₂ h₃ hs (by rw [← e₁, ← e₂]; exact h₅)⟩
+  · exact (store_agg h₄).elim
+
+theorem RedSim.assignNullptr {l r ty p v f₁ f₂ m b off m'} (h₁ : l.ty.quals.volatile = false)
+    (h₂ : l.ty.ty = .nullptr) (h₃ : NullVal v) (h₄ : NoConflict [f₁, f₂])
+    (h₅ : m.Store .ptr X.L.target.pointer.align p (.ptr (.addr 0)) b off m')
+    (h₆ : ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, Chunk.ptr.size, false, false, MemberRepr m b off l, touchKindAt m b off .ptr l⟩) :
+    RedSim K X (.op (.assign l r) ty [.loc p f₁, .val v f₂]) m
+      (.val (.int 0) (f₁ ++ f₂ ++ [⟨true, b, off, Chunk.ptr.size, false, false, MemberRepr m b off l, touchKindAt m b off .ptr l⟩])) m' := by
+  intro V rv hM hE _ _ _
+  obtain ⟨kv₁, kv₂, rfl, hk₁, hk₂⟩ := hE.op2_l
+  obtain ⟨pv, rfl, hp⟩ := hk₁.loc_l
+  rcases hk₂.val_l with ⟨vv, rfl, hv⟩ | ⟨bs, -, rfl, -, -⟩
+  · obtain rfl := hv.null_l h₃
+    obtain ⟨V', hs', h', hk⟩ := hM.store0 (plIff K) hp (.inr ⟨_, _, rfl, rfl, .inl ⟨rfl, notK_addr 0⟩⟩) h₅
+    have e₁ := hM.memberRepr_eq b off l
+    have e₂ := hM.touchKindAt_eq b off .ptr l
+    refine ⟨_, _, .assignNullptr h₁ h₂ h₃ h₄ hs' ?_, h', ?_, hk.pkeep⟩
+    · rw [e₁, e₂]; exact h₆
+    · rw [e₁, e₂]; exact .val _ (VRel.int _ _ _)
+  · exact (show False from h₃).elim
+
+theorem RedProg.assignNullptr {l r ty p v f₁ f₂ m b off m'} (h₁ : l.ty.quals.volatile = false)
+    (h₂ : l.ty.ty = .nullptr) (h₃ : NullVal v) (h₄ : NoConflict [f₁, f₂])
+    (h₅ : m.Store .ptr X.L.target.pointer.align p (.ptr (.addr 0)) b off m')
+    (h₆ : ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, Chunk.ptr.size, false, false, MemberRepr m b off l, touchKindAt m b off .ptr l⟩) :
+    RedProg K X (.op (.assign l r) ty [.loc p f₁, .val v f₂]) m := by
+  intro M r₀ hM hE _
+  obtain ⟨k₁, k₂, rfl, hk₁, hk₂⟩ := hE.op2_r
+  obtain ⟨q, rfl, hq⟩ := hk₁.loc_r
+  rcases hk₂.val_r with ⟨u, rfl, hu⟩ | ⟨-, bsv, -, rfl, -⟩
+  · obtain rfl := hu.null_r h₃
+    obtain ⟨M', hs, -, -⟩ := hM.store' (plIff K) hq (.inr ⟨_, _, rfl, rfl, .inl ⟨rfl, notK_addr 0⟩⟩) h₅
+    have e₁ := hM.memberRepr_eq b off l
+    have e₂ := hM.touchKindAt_eq b off .ptr l
+    exact ⟨_, _, .assignNullptr h₁ h₂ h₃ h₄ hs (by rw [← e₁, ← e₂]; exact h₆)⟩
+  · exact (show False from h₃).elim
+
+theorem RedSim.incDec {pre inc l k ct fe ty p fp m c al b off m₁ x kl kc s w r m₂}
+    (h₁ : l.ty.quals.volatile = false) (h₂ : accessOf X.L.target (X.L.enums X.act.unit) l.ty = some (c, al))
+    (h₃ : intKindIn (X.L.enums X.act.unit) l.ty.ty = some kl) (h₄ : ct.ty = .int kc) (h₅ : arithIntOf k = some (s, w))
+    (h₆ : m.LoadV c al p b off m₁ (.int x))
+    (h₇ : intArith (if inc then .add else .sub) s w (convInt X.L.target kc x) 1 = some r)
+    (h₈ : m₁.Store c al p (.int (convInt X.L.target kl r)) b off m₂)
+    (h₉ : ¬ WriteClash fp ⟨true, b, off, c.size, false, false, MemberRepr m b off l, touchKindAt m b off c l⟩) :
+    RedSim K X (.op (.incDec pre inc l k ct fe) ty [.loc p fp]) m
+      (.val (.int (if pre then convInt X.L.target kl r else x)) (fp ++ [⟨false, b, off, c.size, false, false, MemberRepr m b off l, touchKindAt m b off c l⟩, ⟨true, b, off, c.size, false, false, MemberRepr m b off l, touchKindAt m b off c l⟩])) m₂ := by
+  intro V rv hM hE _ _ _
+  obtain ⟨kv, rfl, hk⟩ := hE.op1_l
+  obtain ⟨pv, rfl, hp⟩ := hk.loc_l
+  obtain ⟨V₁, v', hl', h₁', hvr, hk₁⟩ := hM.loadV (plIff K) hp h₆
+  obtain rfl := hvr.eq_of_left (fun _ e => by cases e)
+  obtain ⟨V₂, hs', h₂', hk₂⟩ := h₁'.store0 (plIff K) (hp.mono hk₁) (VRel.int _ _ _) h₈
+  have e₁ := hM.memberRepr_eq b off l
+  have e₂ := hM.touchKindAt_eq b off c l
+  refine ⟨_, _, .incDec h₁ h₂ h₃ h₄ h₅ hl' h₇ hs' ?_, h₂', ?_, (hk₁.trans hk₂).pkeep⟩
+  · rw [e₁, e₂]; exact h₉
+  · rw [e₁, e₂]; exact .val _ (VRel.int _ _ _)
+
+theorem RedProg.incDec {pre inc l k ct fe ty p fp m c al b off m₁ x kl kc s w r m₂}
+    (h₁ : l.ty.quals.volatile = false) (h₂ : accessOf X.L.target (X.L.enums X.act.unit) l.ty = some (c, al))
+    (h₃ : intKindIn (X.L.enums X.act.unit) l.ty.ty = some kl) (h₄ : ct.ty = .int kc) (h₅ : arithIntOf k = some (s, w))
+    (h₆ : m.LoadV c al p b off m₁ (.int x))
+    (h₇ : intArith (if inc then .add else .sub) s w (convInt X.L.target kc x) 1 = some r)
+    (h₈ : m₁.Store c al p (.int (convInt X.L.target kl r)) b off m₂)
+    (h₉ : ¬ WriteClash fp ⟨true, b, off, c.size, false, false, MemberRepr m b off l, touchKindAt m b off c l⟩) :
+    RedProg K X (.op (.incDec pre inc l k ct fe) ty [.loc p fp]) m := by
+  intro M r₀ hM hE _
+  obtain ⟨k₀, rfl, hk⟩ := hE.op1_r
+  obtain ⟨q, rfl, hq⟩ := hk.loc_r
+  obtain ⟨M₁, u, hl, h₁', hvr, hk₁⟩ := hM.loadV' (plIff K) hq h₆
+  obtain rfl := hvr.eq_of_right (fun _ e => by cases e)
+  obtain ⟨M₂, hs, -, -⟩ := h₁'.store' (plIff K) (hq.mono hk₁) (VRel.int _ _ _) h₈
+  have e₁ := hM.memberRepr_eq b off l
+  have e₂ := hM.touchKindAt_eq b off c l
+  exact ⟨_, _, .incDec h₁ h₂ h₃ h₄ h₅ hl h₇ hs (by rw [← e₁, ← e₂]; exact h₉)⟩
+
+end
+
 end VerifiedCC.Logic.VCG
