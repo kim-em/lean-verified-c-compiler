@@ -372,13 +372,14 @@ def envReserved (FL : FlatLayout) (stk : List FFrame) (x : Nat) : Bool :=
   stackReserved stk x && !inWindows FL.top (pendSps stk) x
 
 /-- The memory the units own whatever the state, over which the
-environment may not allocate: the 16 bytes below the stack, and every
+environment may not allocate: the profile's exclusion below the stack
+(`FlatProfile.excl`, 16 bytes on x86-64), and every
 object and function the units define. The stack is not among them: the
 units' calls in progress hold parts of it, which the block semantics
 reads off the trace (`C.EnvSpec.area`), and the environment may announce
 storage in the rest. -/
 def Owned (gs : List Unit) (FL : FlatLayout) (x : Nat) : Prop :=
-  (FL.stackLo - 16 ≤ x ∧ x < FL.stackLo) ∨
+  (FL.stackLo - FL.prof.excl ≤ x ∧ x < FL.stackLo) ∨
   (∃ u g y a, gs[u]? = some g ∧ y ∈ g.globals ∧ y.init.isSome ∧ FL.symAddr (symOfRef u y.name) = some a ∧
     a ≤ x ∧ x < a + y.size) ∨
   ∃ u f, (u, f) ∈ funcsOf gs ∧ FL.symAddr (symOfRef u f.name) = some x
@@ -749,7 +750,7 @@ def FAct.instr (FL : FlatLayout) (a : FAct) (R W : Nat → Bool) (m : FMem) : In
       let old : BitVec t.width := ofBytes t.width bs
       let m' ← storeBytes R W m addr.toNat (bytesOf (op.bits old y) (t.width / 8))
       pure (a.temps.set x old, m')
-  | .afence _ => pure (a.temps, m)
+  | .afence _ | .asfence _ => pure (a.temps, m)
   /- `va_arg` (varargs-defs PR 2-ii): the `va_list` object's 24 bytes at
   `p` are read (`fvaArgStep`); the argument is read at the register save
   area's address plus the class's offset (`gp_offset`, or `fp_offset`
@@ -1069,10 +1070,11 @@ def envTop : List FFrame → Nat → Nat
   | _, sp => sp
 
 /-- The stack pointers the environment may call in with: 16-byte
-aligned, above the guard with room for a return address, at or below
-`envTop`. -/
+aligned, above the guard with room for what the call leaves on the
+stack (the profile's `envSlot`: x86-64's return address, 8 bytes), at or
+below `envTop`. -/
 def EnvSP (FL : FlatLayout) (stk : List FFrame) (sp sp' : Nat) : Prop :=
-  sp' % 16 = 0 ∧ FL.stackLo + 8 ≤ sp' ∧ sp' ≤ envTop stk sp
+  sp' % 16 = 0 ∧ FL.stackLo + FL.prof.envSlot ≤ sp' ∧ sp' ≤ envTop stk sp
 
 /-- **The snapshot at a return to the environment** (`C.Event.retOut`):
 `s` holds the memory `m` the environment resumes with at every byte that

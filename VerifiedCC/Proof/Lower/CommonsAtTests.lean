@@ -75,10 +75,10 @@ def uU : Ast.Program := unitOf #[gx, ga] #[readX]
 theorem uA_slice : (Frontend.Slice.checkAt true uA).isEmpty = true := by decide +kernel
 theorem uU_slice : (Frontend.Slice.checkAt true uU).isEmpty = true := by decide +kernel
 
-theorem uU_intake : sourceCheckAt true uU = .ok () := ok_of_isOk (by decide +kernel)
+theorem uU_intake : sourceCheckAt ⟨true, false, false, false, false⟩ uU = .ok () := ok_of_isOk (by decide +kernel)
 
 /-- **The theorem, on a used common its rewrite changes** (`uU_changed`). -/
-theorem uU_rw_intake_thm : sourceCheckAt true (rewriteProg ["x"] uU) = .ok () :=
+theorem uU_rw_intake_thm : sourceCheckAt ⟨true, false, false, false, false⟩ (rewriteProg ["x"] uU) = .ok () :=
   sourceCheckAt_rewriteProg ["x"] uU_intake
 
 /-! ### The rest of the intake, by the theorems -/
@@ -99,19 +99,19 @@ theorem uU_rw_rest : Frontend.Bounds.check (rewriteProg ["x"] uU) = #[] ∧
 
 /-! ### The rewritten unit -/
 
-theorem uU_rw_intake : sourceCheckAt true (rewriteProg ["x"] uU) = .ok () :=
+theorem uU_rw_intake : sourceCheckAt ⟨true, false, false, false, false⟩ (rewriteProg ["x"] uU) = .ok () :=
   ok_of_isOk (by decide +kernel)
 
-theorem uU_rw_lowers : (lowerKAt true ["x"] (rewriteProg ["x"] uU)).isOk = true := by decide +kernel
+theorem uU_rw_lowers : (lowerKAt ⟨true, false, false, false, false⟩ ["x"] (rewriteProg ["x"] uU)).isOk = true := by decide +kernel
 
 /-- A lowered unit's symbols, and its globals' names and `common` marks. -/
 def keptSumm (r : Except CompileError Lc.Unit) : Option (List String × List (String × Bool)) :=
   r.toOption.map fun U => (U.syms.map (·.name), U.globals.map fun g => (g.name.name, g.common))
 
-theorem uA_rw_kept : keptSumm (lowerKAt true ["x"] (rewriteProg ["x"] uA)) =
+theorem uA_rw_kept : keptSumm (lowerKAt ⟨true, false, false, false, false⟩ ["x"] (rewriteProg ["x"] uA)) =
     some (["x", "a"], [("x", false), ("a", false)]) := by decide +kernel
 
-theorem uA_rw_unkept : keptSumm (lowerKAt true [] (rewriteProg ["x"] uA)) = some (["a"], [("a", false)]) := by
+theorem uA_rw_unkept : keptSumm (lowerKAt ⟨true, false, false, false, false⟩ [] (rewriteProg ["x"] uA)) = some (["a"], [("a", false)]) := by
   decide +kernel
 
 /-! ### `srcAt`'s retention -/

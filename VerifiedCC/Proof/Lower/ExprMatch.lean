@@ -182,9 +182,9 @@ theorem start_mr {us : List Lc.Unit} {X : SCtx} {e : Ast.Expr} {c k m code B a'}
 /-- **Every way a statement starts a full expression matches**, at the
 flag `fl`. For `return e`, the typing invariant ties the lowered result
 to the function's lowered result type (`retR_start`). -/
-theorem exprMatch_start {vo : Bool} {ps : List Program} {us : List Lc.Unit} {P : Program} {X : SCtx} {e : Ast.Expr}
+theorem exprMatch_start {am mem : Bool} {vo : Bool} {ps : List Program} {us : List Lc.Unit} {P : Program} {X : SCtx} {e : Ast.Expr}
     {c k a stk m code B a'} (hA : ActRAt fl ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E)
-    (hinv : TInvAt ps fl false vo (.expr (.src e) c k a stk m))
+    (hinv : TInvAt ps ⟨fl, vo, false, am, mem⟩ (.expr (.src e) c k a stk m))
     (h : StartAt fl (a'.ctx us) X e c k code B) : FullMAt fl us X (.src e) c k m code B a' := by
   cases h with
   | discard hl hk => exact start_mr hl (.discard hk) rfl

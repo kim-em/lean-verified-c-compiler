@@ -18,6 +18,12 @@ one positional `Bool` each, so that a further flag is one more field:
   the forms excluded at `va` (`Stmt.hasVlaStore`); `GoodCAt .vlaBound`
   (a bound's store) arises only at `true`; `SInvAt.progress` at `true`
   takes `StateShape`;
+* `am`: atomic operations (`Typed`'s `atom`; docs/design/ATOMICS.md,
+  the A5-3 row). `GoodSAt`, `GoodStepAt` and `UnitsAt.typed` type at
+  it; `SInvAt.progress` holds at either value; the steps keep `SInvAt`
+  at either value at `va = false`, and at `am = false` at `va = true`
+  (`hvv : va = true → vo = false ∧ am = false`: `Typed.func` types a
+  body at `atom := false` there, `UnitsAt.vlaVo`).
 * `mem`: calls returned in memory at statement position (`Typed`'s
   `mem`, `Typed.memStmt`; C2-low-1b).
 
@@ -35,6 +41,8 @@ structure Flags where
   vo : Bool := false
   /-- Variably modified types. -/
   va : Bool := false
+  /-- Atomic operations (`Typed`'s `atom`, docs/design/ATOMICS.md, A5-3). -/
+  am : Bool := false
   /-- Calls returned in memory at statement position (`Typed`'s `mem`). -/
   mem : Bool := false
   deriving DecidableEq, Repr, Inhabited

@@ -7,8 +7,8 @@ import VerifiedCC.Proof.Lower.ExprFacts
 /-!
 # The invariants of the overall relation, along every C step
 
-`InvAt fl ps s` (`Rel.lean`) is the C semantics' progress invariant
-(`Progress.SInvAt ⟨fl, vo, false, false⟩`, preserved by every step: `SInvAt.step`) and the positive
+`InvAt ⟨fl, ps, false, false⟩ s` (`Rel.lean`) is the C semantics' progress invariant
+(`Progress.SInvAt ⟨fl, vo, false, false, false⟩`, preserved by every step: `SInvAt.step`) and the positive
 sizes of the live objects (`ObjPos`). Here `ObjPos` is preserved by every
 step of the C semantics, given that the objects a step allocates have
 positive sizes: the automatic objects of every definition of the units
@@ -157,6 +157,67 @@ theorem objPos_volStep {L : Linked} {a : Act} {r r' : RExpr} {m m' : Mem} {ev : 
   | load _ _ hl _ hr ha => exact hab ha (objPos_reveal hr (objPos_loadV hl hp))
   | store _ _ _ hs _ hr ha => exact hab ha (objPos_reveal hr (objPos_store hs hp))
 
+/-- The comparison of a compare-exchange (`AtomicSame`) keeps `ObjPos`. -/
+theorem objPos_atomicSame {m m' : Mem} {v e r} (h : AtomicSame m v e m' r) (hp : ObjPos m) : ObjPos m' := by
+  cases h <;> exact hp
+
+theorem objPos_casWriteBack {m m' : Mem} {b off size eb eoff} (h : m.CasWriteBack b off size eb eoff m') (hp : ObjPos m) :
+    ObjPos m' := by
+  obtain ⟨_, _, -, he, -, rfl⟩ := h
+  exact objPos_setBytes hp he _ _
+
+theorem objPos_atomicRMWNew {T : Target} {P : LeanCFrontend.Ast.Program} {A op} {m m' : Mem} {x y z}
+    (h : AtomicRMWNew T P A op m x y m' z) (hp : ObjPos m) : ObjPos m' := by
+  cases h with
+  | arith h₁ _ _ h₂ => exact objPos_conv h₂ (objPos_conv h₁ hp)
+  | nand h₁ _ _ _ h₂ => exact objPos_conv h₂ (objPos_conv h₁ hp)
+  | farith _ h₁ _ h₂ => exact objPos_conv h₂ (objPos_conv h₁ hp)
+  | ptrAdd => exact objPos_commitAdd hp _ _
+  | ptrAddr h₁ h₂ => exact objPos_conv h₂ (objPos_conv h₁ hp)
+
+/-- An atomic operation (`AtomicStep`) keeps `ObjPos` (docs/design/ATOMICS.md, A5-4):
+its memory effects are those of the sequential relations: the atomic
+object's read and write (`Mem.LoadV`, `Mem.Store`, the conversions), atomic
+in C (C17 5.1.2.4), and a compare-exchange's ordinary read of `*expected`
+(`Mem.Load`) and its write-back there (`CasWriteBack`, of a failure or of
+GNU's successful form), a byte copy without decoding (C17 7.17.7.4p2-4). -/
+theorem objPos_atomicStep {X : Ctx} {r r' : RExpr} {m m' : Mem} {acc} (h : AtomicStep X r m acc r' m') (hp : ObjPos m) :
+    ObjPos m' := by
+  cases h with
+  | load _ _ hl => exact objPos_loadV hl hp
+  | store _ _ _ hs => exact objPos_store hs hp
+  | exchange _ _ hr => exact objPos_store hr.2 (objPos_loadV hr.1 hp)
+  | rmw _ _ hn hr => exact objPos_store hr.2 (objPos_atomicRMWNew hn (objPos_loadV hr.1 hp))
+  | casOk _ _ _ _ _ hl hs hr => exact objPos_store hr.2 (objPos_atomicSame hs (objPos_load hl (objPos_loadV hr.1 hp)))
+  | casOkWB _ _ _ _ _ hl hs hw hr =>
+    exact objPos_store hr.2 (objPos_casWriteBack hw (objPos_atomicSame hs (objPos_load hl (objPos_loadV hr.1 hp))))
+  | casFail _ _ _ _ _ hf _ hl hs _ _ hw =>
+    exact objPos_casWriteBack hw (objPos_atomicSame hs (objPos_load hl (objPos_loadV hf hp)))
+  | fence => exact hp
+  | signalFence => exact hp
+
+theorem objPos_hitEv {L : Linked} {a : Act} {r acc ev} {m m' : Mem} (h : HitEv L a r acc m ev m') (hp : ObjPos m) : ObjPos m' := by
+  cases h with
+  | load _ hr ha => exact objPos_volAbi ha (objPos_reveal hr hp)
+  | store _ hr ha => exact objPos_volAbi ha (objPos_reveal hr hp)
+  | exchange _ hr h₁ h₂ => exact objPos_volAbi h₂ (objPos_volAbi h₁ (objPos_reveal hr hp))
+  | rmw hr h₁ h₂ => exact objPos_volAbi h₂ (objPos_volAbi h₁ (objPos_reveal hr hp))
+  | casOk hr h₁ h₂ => exact objPos_volAbi h₂ (objPos_volAbi h₁ (objPos_reveal hr hp))
+  | casFail hr ha => exact objPos_volAbi ha (objPos_reveal hr hp)
+
+/-- So does a volatile atomic access (`AtomicVolStep`). -/
+theorem objPos_atomicVolStep {L : Linked} {a : Act} {r r' : RExpr} {m m' : Mem} {ev} (h : AtomicVolStep L a r m ev r' m')
+    (hp : ObjPos m) : ObjPos m' := by
+  cases h with
+  | load _ ha hr hv => exact objPos_volAbi hv (objPos_reveal hr (objPos_atomicStep ha hp))
+  | store _ ha hr hv => exact objPos_volAbi hv (objPos_reveal hr (objPos_atomicStep ha hp))
+  | exchange _ ha hr h₁ h₂ => exact objPos_volAbi h₂ (objPos_volAbi h₁ (objPos_reveal hr (objPos_atomicStep ha hp)))
+  | hitLoad ha _ he => exact objPos_hitEv he (objPos_atomicStep ha hp)
+  | hitStore ha _ he => exact objPos_hitEv he (objPos_atomicStep ha hp)
+  | hitExchange ha _ he => exact objPos_hitEv he (objPos_atomicStep ha hp)
+  | hitRMW ha _ he => exact objPos_hitEv he (objPos_atomicStep ha hp)
+  | hitCas ha _ he => exact objPos_hitEv he (objPos_atomicStep ha hp)
+
 /-- **The redex steps** keep live objects of positive size. -/
 theorem objPos_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') (hp : ObjPos m) : ObjPos m' := by
   induction h with
@@ -268,8 +329,8 @@ theorem noVolMem_vaInstall {m : C.Mem} (hp : NoVolMem m) (R O : C.BlockId) (lay 
 
 /-- **Every step of the C semantics keeps live objects of positive
 size**, given the objects of the units' definitions positive sizes. -/
-theorem objPos_step (hO : ObjsPos ps)
-    {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') {fl : Bool} (hinv : InvAt fl vo ps s) :
+theorem objPos_step {am mem : Bool} (hO : ObjsPos ps)
+    {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') {fl : Bool} (hinv : InvAt ⟨fl, vo, false, am, mem⟩ ps s) :
     ∀ m, memOf s' = some m → ObjPos m := by
   have hp : ∀ m, memOf s = some m → ObjPos m := hinv.pos
   intro m' hm'
@@ -292,15 +353,8 @@ theorem objPos_step (hO : ObjsPos ps)
     obtain ⟨-, -, P, B, -, he | ⟨-, E₀, body, hp, -⟩, -⟩ := hinv.sinv
     · exact ((Progress.plug_GR hpl.plug he).1.not_volRMW hv).elim
     · exact ((sePre_pos hp hpl.plug).no_volRMW hv).elim
-  | atomic _ hpl _ ha =>
-    -- No atomic operation in the slice (`GR.not_atomicStep`).
-    obtain ⟨-, -, P, B, -, he | ⟨-, E₀, body, hp, -⟩, -⟩ := hinv.sinv
-    · exact ((Progress.plug_GR hpl.plug.choose_spec.1 he).1.not_atomicStep ha).elim
-    · exact ((sePre_pos hp hpl.plug.choose_spec.1).no_atomic ha).elim
-  | atomicVol _ hpl hv =>
-    obtain ⟨-, -, P, B, -, he | ⟨-, E₀, body, hp, -⟩, -⟩ := hinv.sinv
-    · exact ((Progress.plug_GR hpl.plug.choose_spec.1 he).1.not_atomicVolStep hv).elim
-    · exact ((sePre_pos hp hpl.plug.choose_spec.1).no_atomicVol hv).elim
+  | atomic _ _ _ ha => cases hm'; exact objPos_atomicStep ha (hp _ rfl)
+  | atomicVol _ _ hv => cases hm'; exact objPos_atomicVolStep hv (hp _ rfl)
   | call _ hc =>
     cases hc with
     | internal _ _ _ _ _ _ _ hdef _ _ _ _ _ _ hb | internalVol _ _ _ _ _ _ _ hdef _ _ _ _ _ _ hb =>
@@ -384,14 +438,14 @@ theorem objPos_step (hO : ObjsPos ps)
   | _ => first | (cases hm'; done) | (cases hm'; exact hp _ rfl) | (split at hm' <;> (cases hm'; exact hp _ rfl))
 
 /-- **The invariants along every C step.** -/
-theorem InvAt.cstep {fl : Bool} (hU : Progress.UnitsAt ⟨fl, vo, false, false⟩ (srcL ps)) (hO : ObjsPos ps) (hV : ObjsVolOK ps)
-    {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') (hinv : InvAt fl vo ps s) : InvAt fl vo ps s' :=
+theorem InvAt.cstep {am : Bool} {fl : Bool} (hU : Progress.UnitsAt ⟨fl, vo, false, am, false⟩ (srcL ps)) (hO : ObjsPos ps) (hV : ObjsVolOK ps)
+    {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') (hinv : InvAt ⟨fl, vo, false, am, false⟩ ps s) : InvAt ⟨fl, vo, false, am, false⟩ ps s' :=
   InvAt.step hU hV h hinv (objPos_step hO h hinv)
 
 /-- The invariants along executions of `C.openLTS`. -/
-theorem InvAt.star {fl : Bool} (hU : Progress.UnitsAt ⟨fl, vo, false, false⟩ (srcL ps)) (hO : ObjsPos ps) (hV : ObjsVolOK ps)
+theorem InvAt.star {am : Bool} {fl : Bool} (hU : Progress.UnitsAt ⟨fl, vo, false, am, false⟩ (srcL ps)) (hO : ObjsPos ps) (hV : ObjsVolOK ps)
     {s s' : C.State × List C.Event} {tr}
-    (h : Star (C.openLTS (srcL ps) E) s tr s') (hinv : InvAt fl vo ps s.1) : InvAt fl vo ps s'.1 := by
+    (h : Star (C.openLTS (srcL ps) E) s tr s') (hinv : InvAt ⟨fl, vo, false, am, false⟩ ps s.1) : InvAt ⟨fl, vo, false, am, false⟩ ps s'.1 := by
   induction h with
   | refl => exact hinv
   | step hs _ ih => exact ih (InvAt.cstep hU hO hV hs.1 hinv)
