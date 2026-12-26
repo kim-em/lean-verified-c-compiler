@@ -9,12 +9,18 @@ import TrackerTheorems.VCG.AssignCS
 import TrackerTheorems.VCG.AssignLCS
 import TrackerTheorems.VCG.Attr
 import TrackerTheorems.VCG.Body
+import TrackerTheorems.VCG.AllocNull
+import TrackerTheorems.VCG.AllocStatic
+import TrackerTheorems.VCG.FreeFrame
+import TrackerTheorems.VCG.AsgPtrVar
 import TrackerTheorems.VCG.CallAsg
+import TrackerTheorems.VCG.CallExtCtx
 import TrackerTheorems.VCG.CallAsgL
 import TrackerTheorems.VCG.CallG
 import TrackerTheorems.VCG.CallRec
 import TrackerTheorems.VCG.CallSpec
 import TrackerTheorems.VCG.CallStmt
+import TrackerTheorems.VCG.MallocCtx
 import TrackerTheorems.VCG.Chain
 import TrackerTheorems.VCG.Changes
 import TrackerTheorems.VCG.CompoundLt
@@ -30,6 +36,8 @@ import TrackerTheorems.VCG.Examples.CallAsgL
 import TrackerTheorems.VCG.Examples.Call
 import TrackerTheorems.VCG.Examples.CallFacts
 import TrackerTheorems.VCG.Examples.CallProgram
+import TrackerTheorems.VCG.Examples.Dynalloc
+import TrackerTheorems.VCG.Examples.DynallocProgram
 import TrackerTheorems.VCG.Examples.Gcd
 import TrackerTheorems.VCG.Examples.IncIdx
 import TrackerTheorems.VCG.Examples.IncLv
