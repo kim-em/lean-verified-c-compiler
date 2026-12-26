@@ -29,7 +29,8 @@ if ((size_t)(n) > wp_sz)
   `malloc`'s pointer is not null (`reach_vcg_iteAllocNullStatic`). The
   calls' environment premises (`ExtOK`, `free`'s ABI value, `malloc`'s
   `NullFacts`) are taken at the memories the calls happen in:
-  `malloc`'s at each `MallocSite`.
+  `malloc`'s at each `MallocSite`, the memory after no call (`z = 0`)
+  or after a return of the body's own `free(wp)`.
 * `grow_tail`: the body's last two statements, from the frame after the
   `free` (or without it).
 * `allocMemOK_empty`, `allocMemOK_twoCells`: the allocator rules' memory
@@ -248,8 +249,8 @@ theorem expose_addr' {m m' : Mem} {b : BlockId} {a : Nat} (h : Mem.Expose m b m'
 
 /-- **`grow_reach`'s ABI premise for `free` holds, nonvacuously**, for
 `wp` holding the block pointer of a live heap block at address `x`: the
-argument converts (its antecedent is inhabited), and every conversion
-gives `x` and leaves the memory alone. -/
+argument converts leaving the memory alone (the antecedent is
+inhabited), and every such conversion gives `x`. -/
 theorem abi_free_blk {cs : Array Composite} {es : Array EnumInfo} {bq : BlockId} {nq : Nat} {x : BitVec 64}
     (hl : HeapLive M bq nq x.toNat) :
     ToAbiList L.target cs es M ((argTys #[freeArg]).zip [.ptr (.blk bq 0 .whole)]) M [.mk 64 x] ∧
@@ -385,10 +386,15 @@ were; for `z < n`, the statics grown. -/
 def GrowPost (M : Mem) (log : List Event) (bs bw : BlockId) (n z : Int) (M' : Mem) (lg : List Event) : Prop :=
   (n ≤ z ∧ M' = M ∧ lg = log) ∨ (z < n ∧ Grown M' lg bs bw n)
 
-/-- **The memories `malloc` is called in**: from `M`, after `free` or
-not, `wp_sz` (block `bs`) set to `n`. -/
-def MallocSite (M : Mem) (bs : BlockId) (n : Int) (M₂ : Mem) : Prop :=
-  ∃ M₁, (M₁ = M ∨ ∃ hh c x b, FreeRet M hh c x b M₁) ∧ M₂ = szMem M₁ bs n
+/-- **The memories `malloc` is called in**: from `M`, with `wp_sz`
+(block `bs`) holding `z` and `wp` (block `bw`) the start of a live heap
+block, `wp_sz` set to `n` after, for `z = 0`, nothing, and for `z ≠ 0`,
+a return of the body's `free(wp)`: in unit `u`, of `wp`'s pointer `q`,
+its block `bq` and that block's address `x`. -/
+def MallocSite (u : Nat) (M : Mem) (bs bw : BlockId) (z n : Int) (M₂ : Mem) : Prop :=
+  ∃ M₁, ((z = 0 ∧ M₁ = M) ∨ (z ≠ 0 ∧ ∃ q bq nq x hh, ptrCellAt M bw 0 8 = some q ∧ HeapAt M q bq ∧
+      HeapLive M bq nq x.toNat ∧ x ≠ 0 ∧
+      FreeRet M hh ⟨u, freeFty, argTys #[freeArg], [.ptr q]⟩ x bq M₁)) ∧ M₂ = szMem M₁ bs n
 
 theorem wrapInt_ulong {n : Int} (h0 : 0 ≤ n) (h1 : n < 2 ^ 64) : wrapInt false 8 n = n := by
   simp only [wrapInt, Bool.false_eq_true, ite_false, BitVec.toNat_ofInt]
@@ -529,7 +535,7 @@ theorem grow_reach {m₀ M : Mem} {log : List Event} (hT : L.target = Target.x86
       ExtOK L E A "free" freeFty bgf #[freeArg] [.ptr q] M ∧
       ∀ abis, ToAbiList L.target (L.comps A.unit) (L.enums A.unit) M ((argTys #[freeArg]).zip [.ptr q]) M abis →
         abis = [.mk 64 x])
-    (hmx : ∀ M₂, MallocSite M bs n M₂ → ExtOK L E A "malloc" mallocFty bgm #[mallocArg] [.int (n * 4)] M₂ ∧
+    (hmx : ∀ M₂, MallocSite A.unit M bs bw z n M₂ → ExtOK L E A "malloc" mallocFty bgm #[mallocArg] [.int (n * 4)] M₂ ∧
       ∀ hh p b₁ Mr, MallocRet M₂ hh ⟨A.unit, mallocFty, argTys #[mallocArg], [.int (n * 4)]⟩
         (BitVec.ofInt 64 (n * 4)) p (.ptr (.amb b₁ M₂.next M₂.ambNext .whole)) Mr →
         NullFacts Mr (.amb b₁ M₂.next M₂.ambNext .whole) ∧
@@ -552,7 +558,7 @@ theorem grow_reach {m₀ M : Mem} {log : List Event} (hT : L.target = Target.x86
         I (.stmt .null k A stk M', lg) → Reach (openLTS L E) I W Q (.stmt .null k A stk M', lg) :=
       fun m₀' M' lg hF' hK' hg hI => hk m₀' M' lg hF' hK' (.inr ⟨hc, hg⟩) hI
     refine reach_ite hIK (pv_static hrs rfl (declVol_wp_sz hu) (accessOf_tSz hT) hzv) hI (fun hz0 hI => ?_)
-      (fun _ hI => ?_)
+      (fun hz0 hI => ?_)
     · obtain ⟨q, bq, nq, x, hpc, ⟨hq, hqs⟩, hlv, hml, hx0, hbq, hKq, hne, hkf, habf⟩ := hfree hz0
       have hsq : ∀ b, (∀ blk, M.blocks b = some blk → blk.shared = false) → b ≠ bq := by
         rintro b hsh rfl
@@ -561,7 +567,7 @@ theorem grow_reach {m₀ M : Mem} {log : List Event} (hT : L.target = Target.x86
       refine reach_vcg_freeStmt hF hEf hkf rfl rfl habf hq hlv hml hx0 hbq hne hIK hI (fun _ _ h => hIa _ _ _ h)
         (fun _ _ h => hIa _ _ _ h) hWf (fnG_lib hrf)
         (argVals_free hrw (declVol_wp hu) (accessOf_tPI hT) hpc hqs hlv) fun sp hh M₁ hret _ hF₁ hI => ?_
-      have hms := hmx _ ⟨M₁, .inr ⟨_, _, _, _, hret⟩, rfl⟩
+      have hms := hmx _ ⟨M₁, .inr ⟨hz0, q, bq, nq, x, hh, hpc, ⟨hq, hqs⟩, hlv, hx0, hret⟩, rfl⟩
       have hbs' := FreeRet.blocks_ne hret (hsq bs hshs)
       have hbw' := FreeRet.blocks_ne hret (hsq bw hshw)
       refine grow_tail hT hu hIK hF₁ hl hlay hv h0 h1 hrs hrw hrm (by simpa using hbs) (by simpa using hbw) hsw
@@ -570,7 +576,7 @@ theorem grow_reach {m₀ M : Mem} {log : List Event} (hT : L.target = Target.x86
         (NoEmptyExposed.freeRet hz hret) hEm hms.1 hms.2 hIa hWm hI hpost
       have hne : b ≠ bq := fun e => hKq (e ▸ hb)
       rwa [FreeRet.blocks_ne hret hne] at hbb
-    · have hms := hmx _ ⟨M, .inl rfl, rfl⟩
+    · have hms := hmx _ ⟨M, .inl ⟨by simpa using hz0, rfl⟩, rfl⟩
       exact grow_tail hT hu hIK hF hl hlay hv h0 h1 hrs hrw hrm hbs hbw hsw hcs hcw hshw hshs hKs hKw hK hKl hfa hz
         hEm hms.1 hms.2 hIa hWm hI hpost
   · have hc : n ≤ z := by by_cases e : z < n <;> simp_all <;> omega
