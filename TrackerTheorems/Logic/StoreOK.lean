@@ -17,7 +17,8 @@ fragments of one pointer, each written or old. `StoreOK M b bs`: the
 block is not shared, or the bytes are shareable.
 
 * `ShareableBytes`, `StoreOK`, `StoreOK.ints`.
-* `MemOK.setMem_store`, `MemOK.bumpAmb`, `MemOK.noWholePtrTo`.
+* `MemOK.setMem_store` (the ambiguities written joining the memory,
+  `AmbJoin`), `MemOK.bumpAmb`, `MemOK.noWholePtrTo`.
 -/
 
 namespace VerifiedCC.Logic
@@ -65,10 +66,10 @@ namespace MemOK
 variable {m : Mem}
 
 /-- **A write of bytes that keeps the memory sound** (`StoreOK`). -/
-theorem setMem_store (h : MemOK m) {b : BlockId} {bs : List AByte} (hst : StoreOK m b bs) (off : Nat) :
-    MemOK (VerifiedCC.Logic.setMem m b off bs) := by
+theorem setMem_store (h : MemOK m) {b : BlockId} {bs : List AByte} (hst : StoreOK m b bs) (off : Nat)
+    (hbs : AmbJoin m (BytesAmb bs) := by amb_none) : MemOK (VerifiedCC.Logic.setMem m b off bs) := by
   rcases hst with hns | hsb
-  · exact h.setMem hns off bs
+  · exact h.setMem hns off bs hbs
   cases hblk : m.blocks b with
   | none =>
     have e : VerifiedCC.Logic.setMem m b off bs = m := by unfold VerifiedCC.Logic.setMem; rw [hblk]
@@ -100,7 +101,9 @@ theorem setMem_store (h : MemOK m) {b : BlockId} {bs : List AByte} (hst : StoreO
   refine ⟨(VerifiedCC.Proof.CStep.pres_update (blk' := Mem.setBytes blk off bs) hblk
     ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl h.minv).1, ?_, fun c hc => h.cons c (by simpa [Mem.update] using hc),
     fun b' blk' hb' he => ?_, fun b' blk' i p hb' hs hi hp b₀ hpb => ?_,
-    fun b' blk' i p k hb' hobj hs hi hc b₀ hpb => ?_⟩
+    fun b' blk' i p k hb' hobj hs hi hc b₀ hpb => ?_,
+    h.ambFresh.join hbs rfl rfl fun _ _ _ => AmbAt.update_setBytes hblk off bs,
+    h.ambAdj.join hbs (KeepsAddr.update hblk rfl rfl) fun _ _ _ => AmbAt.update_setBytes hblk off bs⟩
   · have := clocked_setMem h.clocked b off bs
     simpa [VerifiedCC.Logic.setMem, hblk] using this
   · rw [hbl] at hb'
@@ -143,7 +146,11 @@ theorem setMem_store (h : MemOK m) {b : BlockId} {bs : List AByte} (hst : StoreO
 /-- **A load that drew an ambiguity id**: nothing in `MemOK` reads
 `ambNext`. -/
 theorem bumpAmb (h : MemOK m) : MemOK m.bumpAmb :=
-  ⟨(VerifiedCC.Proof.CStep.bumpAmb_pres m h.minv).1, h.clocked, h.cons, h.exposed, h.words, h.frags⟩
+  ⟨(VerifiedCC.Proof.CStep.bumpAmb_pres m h.minv).1, h.clocked, h.cons, h.exposed, h.words, h.frags,
+    ⟨fun k hk j hj => h.ambFresh.rep k (by simp [Mem.bumpAmb] at hk; omega) j hj,
+      fun b₁ b₂ j ha => by have := h.ambFresh.below b₁ b₂ j ha; simp [Mem.bumpAmb]; omega,
+      h.ambFresh.pairs⟩,
+    h.ambAdj⟩
 
 /-- **No pointer stored whole in a shared block names an unshared
 block**: a block the unit keeps to itself is out of reach of the

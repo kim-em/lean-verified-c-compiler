@@ -543,8 +543,9 @@ always allowed (an identity pass's case).
 
 The x86-64 obligation is `Opt.X64Keeps P` over `P.unit`
 (`Proof/Opt/X64.lean`; `P.x64` is section 2.3's, with the first
-validated pass), with `middleAt_x64` carrying `checkLinearised`'s checks
-from `middle lc` to `middleAt o lc`.
+validated pass), with `middleAt_x64` carrying `checkLinearised`'s checks,
+in their strict form (`ShapeExtraI`, which gives `ShapeExtra`, and
+`progExtra`), from `middle lc` to `middleAt o lc`.
 
 *As implemented (PR 1b-ii-a, 2026-12-19).* The chain of Theorem 2
 (`Main.Chain.refines'`) is stated over the units after the passes,
@@ -749,7 +750,7 @@ witness, those of `f'` once.
 `Opt.Pre`, and `correct` does not assume it: the refinement on `Cfg.lts`
 is target-independent. Each back end adds its own preservation
 obligation for its pass list, for x86-64 `Opt.X64Keeps P : ∀ g,
-ShapeExtra g → progExtra g → ShapeExtra (P.unit g) ∧ progExtra (P.unit g)`
+ShapeExtraI g → progExtra g → ShapeExtraI (P.unit g) ∧ progExtra (P.unit g)`
 as implemented (`Proof/Opt/X64.lean`), over the application `P.unit g`
 that the pipeline and `Pass.Some` use. The proposed interface of the
 first validated pass, an x86-64 application `P.x64 g` that the pipeline,
@@ -1025,8 +1026,10 @@ its outcomes: for a pass that proves
 the obligation of `P.unit g` itself (`X64Keeps`'s statement over
 `P.unit g`) its unit is `P.unit g`, with no runtime check, and `X64Keeps`
 follows; for a pass
-that needs one its unit is `P.unit g` if that keeps `ShapeExtra` and
-`progExtra`, and `g` (with its changed functions counted as fallbacks)
+that needs one its unit is `P.unit g` if that keeps `ShapeExtraI` (the
+strict form `X64Keeps` carries; a check of `ShapeExtra` alone would not
+establish it, since a discarded bitwise read-modify-write passes
+`ShapeExtra` but not `ShapeExtraI`) and `progExtra`, and `g` (with its changed functions counted as fallbacks)
 otherwise. `checkLinearised` still runs once after
 the last pass (F1). A residual shape check, where a
 certificate's type leaves one (F6), comes first and yields the
@@ -1214,15 +1217,20 @@ the only error a pass can propagate is F6's internal error for a residual
 certificate shape check, proved unreachable. `Main.compile_total`
 needs `Opt.run_pre`, `Opt.run_refs` and the x86-64 pass list's
 `Opt.X64Keeps`. `Pre` contains `Cfg.Ok` and `Opt.ProgCommon`, and
-`X64Keeps` carries `ShapeExtra` and `progExtra`: the facts the checks after the middle
-end and selection take, `refs` carries emission's reference-dependent
+`X64Keeps` carries `ShapeExtraI` (`ShapeExtra`'s strict per-instruction
+form, refusing every bitwise read-modify-write, which gives `ShapeExtra`:
+`ShapeExtraI.toShapeExtra`; replaced by proofs that the passes keep
+`Select.wonlyB` when totality admits atomic programs) and `progExtra`,
+for totality, which derives from them the `ShapeExtra` and `progExtra`
+that the checks after the middle end decide and selection takes; `refs` carries emission's reference-dependent
 facts, `Pre.prog` (`Opt.ProgCommon`: the calls' and returns' typing,
 `Bridge.CallTyped` and `Bridge.RetTyped`, and the slots' positive
 sizes) its typing facts, and placeability is re-derived for the output (section 2.1). PR 1 also
 re-proves `TotalStatement`'s linked part (`Main.Links`, today through
 `mOf`, which selected with `Rules.opt` before PR 1a and since selects
 with `selectFor o`) for the objects emitted with each unit's actual options, and every later stage change carries it. A pass that cannot keep `Pre` for some
-input falls back to that input, and `ShapeExtra` is kept by proof or by
+input falls back to that input, and `ShapeExtraI` (which gives
+`ShapeExtra`) is kept by proof or by
 the x86-64 application's check (section 2.3), so both are always provable. `docs/COMPLETENESS.md` gains no
 row, unless a pass's PR adds the internal-error result of F6, with its
 row and its unreachability proof.
@@ -1957,7 +1965,7 @@ M2's SSA premise and `keepsSsa` obligation (section 2.3).
   obligation: the raw rewrite adds only `set`s, which the back end's
   instruction checks accept, keeps the block parameters, terminators and
   header, and names only slots the input's blocks name; SSA construction
-  of one function keeps the per-function facts of `ShapeExtra` and
+  of one function keeps the per-function facts of `ShapeExtraI` and
   `progExtra` (`Ssa.ssa_shapeExtra` and `ssa_progExtra` on a unit of
   that function alone), though it may add block parameters and an entry
   block. M3-c-3b registers `promote` in the schedule, first

@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import TrackerTheorems.VCG
+import TrackerTheorems.VCG.AmbNull
 import TrackerTheorems.VCG.Arrays
 import TrackerTheorems.VCG.AssignCS
 import TrackerTheorems.VCG.AssignLCS
@@ -21,6 +22,7 @@ import TrackerTheorems.VCG.AssignChainLt
 import TrackerTheorems.VCG.CondEval
 import TrackerTheorems.VCG.Eval
 import TrackerTheorems.VCG.FrameStore
+import TrackerTheorems.VCG.Examples.AmbNull
 import TrackerTheorems.VCG.Examples.AssignCS
 import TrackerTheorems.VCG.Examples.AssignLCS
 import TrackerTheorems.VCG.Examples.CallAsgL
@@ -34,6 +36,7 @@ import TrackerTheorems.VCG.Examples.Permset
 import TrackerTheorems.VCG.Examples.PermsetModel
 import TrackerTheorems.VCG.Examples.PermsetOpen
 import TrackerTheorems.VCG.Examples.PtrEq
+import TrackerTheorems.VCG.Examples.VolRead
 import TrackerTheorems.VCG.Examples.PtrCompound
 import TrackerTheorems.VCG.Examples.Next
 import TrackerTheorems.VCG.Examples.ReachGcd
@@ -54,8 +57,11 @@ import TrackerTheorems.VCG.FrameObs
 import TrackerTheorems.VCG.PermsetFacts
 import TrackerTheorems.VCG.PermsetRules
 import TrackerTheorems.VCG.PtrEq
+import TrackerTheorems.VCG.VolRead
 import TrackerTheorems.VCG.HeapStep
 import TrackerTheorems.VCG.HeapIte
+import TrackerTheorems.VCG.Examples.HeapAmb
+import TrackerTheorems.VCG.HeapAssign
 import TrackerTheorems.VCG.IncCmpV
 import TrackerTheorems.VCG.IncIdx
 import TrackerTheorems.VCG.Reach

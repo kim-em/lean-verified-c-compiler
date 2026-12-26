@@ -169,6 +169,13 @@ theorem reach_asgPIncStmt (hIK : IKeep I K) {a : Act} {m : Mem} {S : PAS} (hS : 
     (fun _ _ h => h.kept hx ho) hI (fun r M (h : PAF L a m S r M) hd hI' => by
       cases h <;> simp_all [RExpr.done])
 
+/-- A block pointer's fragments name no ambiguity: they join any memory. -/
+theorem AmbJoin.blkFrags {M : Mem} {b : BlockId} {o : Nat} {s : PtrSub} :
+    AmbJoin M (BytesAmb (ptrFrags (.blk b o s))) :=
+  AmbJoin.none fun _ _ _ ⟨_, _, hm⟩ => by
+    obtain ⟨i, -, e⟩ := List.mem_map.mp hm
+    cases e
+
 /-- **`*--p = R;` into a block below the frame's entry memory's `next`**
 for a pointer slot `p` (`reach_asgPIncStmt`): the frame after `p`'s store
 (`Fr.storePtr`) and the object's (`FrB.setMemS_lt`, a `StoreOK` store), the entry memory
@@ -179,10 +186,13 @@ theorem reach_vcg_asgPIncLt {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem} (h
     (hst : StoreOK (P.mS M) P.bo P.bs) (hK : ∀ b, K b → b < m₀.next) (ho : ¬ K P.bo)
     (hI : I (.stmt (.expr P.A) k A stk M, log))
     (h : ∀ M', Fr L (setMem m₀ P.bo P.off P.bs) A (upd S x (.ptr P.q')) M' → I (.stmt .null k A stk M', log) →
-      Reach (openLTS L E) I W Q (.stmt .null k A stk M', log)) :
+      Reach (openLTS L E) I W Q (.stmt .null k A stk M', log))
+    (hq : AmbJoin M (BytesAmb (ptrFrags P.q')) := by first | exact AmbJoin.blkFrags | amb_none)
+    (hbs : AmbJoin (P.mS M) (BytesAmb P.bs) := by amb_none) :
     Reach (openLTS L E) I W Q (.stmt (.expr P.A) k A stk M, log) := by
   refine reach_asgPIncStmt hIK hS (hbx ▸ hF.notK hK hl) ho hI (h _ ?_)
-  have h1 := (hF.storePtr hl hlay P.q').setMemS_lt hlt (by simpa only [PAS.mS, hbx] using hst) P.off
+  have h1 := (hF.storePtr hl hlay P.q' hq).setMemS_lt hlt (by simpa only [PAS.mS, hbx] using hst) P.off
+    (by simpa only [PAS.mS, hbx] using hbs)
   simpa only [PAS.mS, hbx] using h1
 
 /-- **`lhs = rhs;` into a block below the frame's entry memory's `next`**,
@@ -198,7 +208,7 @@ theorem reach_vcg_assignLtS {heap : Bool} {m₀ : Mem} {A : Act} {S : List Scope
       (∀ b', K b' → b' < (VerifiedCC.Logic.setMem m₀ b off bs).next) → I (.stmt .null k A stk M', log) →
       Reach (openLTS L E) I W Q (.stmt .null k A stk M', log)) :
     Reach (openLTS L E) I W Q (.stmt (.expr (.mk (.assign lhs rhs) ty cat loc)) k A stk M, log) :=
-  reach_assignLStmt hIK ha hKb hI (h _ (hF.setMemS_lt hb hst off) (by simpa using hK))
+  reach_assignLStmt hIK ha hKb hI (h _ (hF.setMemS_lt hb hst off (ha.ambJoin hF.base.ok)) (by simpa using hK))
 
 end
 

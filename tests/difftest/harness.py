@@ -81,13 +81,33 @@ def stack_limit():
         resource.setrlimit(resource.RLIMIT_STACK, (want, hard))
 
 
+def core_limit():
+    """Set this process's RLIMIT_CORE to 1 byte, soft and hard, so that every
+    command it starts afterwards (through run or not) inherits it: a program
+    that dies by a signal that dumps core (many of the self-tests' programs
+    do, by design) still dies by that signal, but starts no core-dump helper
+    and writes no core (docs/TESTING.md, *Deliberate crashes and the
+    core-dump helper*). Set once, at import, so that no command needs a
+    preexec_fn for it. Where the hard limit is already 0 it cannot be
+    raised to 1; the limit is then left as it is, and such crashes start
+    the helper again."""
+    try:
+        resource.setrlimit(resource.RLIMIT_CORE, (1, 1))
+    except (OSError, ValueError):
+        pass
+
+
+core_limit()
+
+
 def run(argv, timeout=None, cwd=None, stdin=subprocess.DEVNULL, env=None, merge=False, stack=False):
     """Run argv; return (status, stdout, stderr). status is the exit code,
     -N for death by signal N, "timeout", or LAUNCH_ERROR if the command
     could not be started (stderr then holds the reason). Output is bytes.
     With merge, stderr goes into the same stream as stdout (as a shell's
-    `> out 2>&1`), and the returned stderr is empty. With stack, the
-    command runs with the stack limit STACK_LIMIT (stack_limit)."""
+    `> out 2>&1`), and the returned stderr is empty. Every command runs
+    with this process's 1-byte core limit (core_limit); with stack, also
+    with the stack limit STACK_LIMIT (stack_limit)."""
     try:
         p = subprocess.run(argv, cwd=cwd, stdin=stdin, stdout=subprocess.PIPE,
                            stderr=subprocess.STDOUT if merge else subprocess.PIPE, timeout=timeout, env=env,
