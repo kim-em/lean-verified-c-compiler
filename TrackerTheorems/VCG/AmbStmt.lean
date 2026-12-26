@@ -115,4 +115,66 @@ theorem stmt_sim {K : List Nat} {L : Linked} {E : EnvSpec} {log : List Event} {s
   case initEarly =>
     exfalso; simp only [ContOK, Bool.and_eq_true, decide_eq_true_eq, List.length_cons] at hf; omega
 
+/-- **A statement state of the fragment steps if its view does.** -/
+theorem stmt_prog {K : List Nat} {L : Linked} {E : EnvSpec} {log : List Event} {st : Stmt} {k : Cont} {a : Act}
+    {stk stkv : List Frame} {m mv : Mem} (h : MRel K m mv) (hf : sfragOK st = true ∧ ContOK k = true)
+    (hty : ContTy (TyOK L a.unit) k)
+    {l : Option Event} {sv' : State} (hs : Step L E log (.stmt st k a stkv mv) l sv') :
+    ∃ l s', Step L E log (.stmt st k a stk m) l s' := by
+  cases hs
+  all_goals (try (exfalso; simp_all [sfragOK, ContOK, sfragList, InitOK]; done))
+  case nullSeq => exact ⟨_, _, by apply Step.nullSeq <;> assumption⟩
+  case nullSeqEnd => exact ⟨_, _, by apply Step.nullSeqEnd <;> assumption⟩
+  case nullWhile => exact ⟨_, _, by apply Step.nullWhile <;> assumption⟩
+  case nullDo => exact ⟨_, _, by apply Step.nullDo <;> assumption⟩
+  case nullForStep => exact ⟨_, _, by apply Step.nullForStep <;> assumption⟩
+  case nullFor => exact ⟨_, _, by apply Step.nullFor <;> assumption⟩
+  case nullStop => exact ⟨_, _, by apply Step.nullStop <;> assumption⟩
+  case exprS => exact ⟨_, _, by apply Step.exprS <;> assumption⟩
+  case initS => exact ⟨_, _, by apply Step.initS <;> assumption⟩
+  case initNil => exact ⟨_, _, by apply Step.initNil <;> assumption⟩
+  case initStore => exact ⟨_, _, by apply Step.initStore <;> assumption⟩
+  case iteS => exact ⟨_, _, by apply Step.iteS <;> assumption⟩
+  case whileS => exact ⟨_, _, by apply Step.whileS <;> assumption⟩
+  case doS => exact ⟨_, _, by apply Step.doS <;> assumption⟩
+  case forS => exact ⟨_, _, by apply Step.forS <;> assumption⟩
+  case forNone => exact ⟨_, _, by apply Step.forNone <;> assumption⟩
+  case breakS => exact ⟨_, _, by apply Step.breakS <;> assumption⟩
+  case continueS => exact ⟨_, _, by apply Step.continueS <;> assumption⟩
+  case retNone => exact ⟨_, _, by apply Step.retNone <;> assumption⟩
+  case retSome => exact ⟨_, _, by apply Step.retSome <;> assumption⟩
+  case pragmaS => exact ⟨_, _, by apply Step.pragmaS <;> assumption⟩
+  case nullEnd => exact ⟨_, _, by apply Step.nullEnd <;> assumption⟩
+  case block =>
+    obtain ⟨m', hm'⟩ := h.allocLocals' ‹_›
+    exact ⟨_, _, Step.block hm'⟩
+  case blockUB =>
+    rename_i h₁ h₂
+    refine ⟨_, _, Step.blockUB h₁ fun ⟨a', m', bs, hm⟩ => h₂ ?_⟩
+    obtain ⟨mv', hv, -, -⟩ := h.allocLocals hm
+    exact ⟨a', mv', bs, hv⟩
+  case initAgg =>
+    obtain ⟨blk, cs, hb, rfl, -⟩ := h.blocks_some' ‹mv.blocks _ = some _›
+    exact ⟨_, _, by apply Step.initAgg <;> assumption⟩
+  case initZero =>
+    obtain ⟨blk, cs, hb, rfl, -⟩ := h.blocks_some' ‹mv.blocks _ = some _›
+    exact ⟨_, _, by apply Step.initZero <;> assumption⟩
+  case initIndet =>
+    obtain ⟨blk, cs, hb, rfl, -⟩ := h.blocks_some' ‹mv.blocks _ = some _›
+    exact ⟨_, _, by apply Step.initIndet <;> assumption⟩
+  case initZeroVol =>
+    have := hty.1.2 _ _ _ ‹subobject _ _ _ _ _ = some _›; simp_all
+  case initZeroVolUB =>
+    have := hty.1.2 _ _ _ ‹subobject _ _ _ _ _ = some _›; simp_all
+  case initZeroSplit =>
+    have := hty.1.2 _ _ _ ‹subobject _ _ _ _ _ = some _›; simp_all
+  case initStoreBF =>
+    have := hty.1.1 _ ▸ ‹bfSubobject _ _ _ _ _ = some _›; cases this
+  case initZeroBF =>
+    have := hty.1.1 _ ▸ ‹bfSubobject _ _ _ _ _ = some _›; cases this
+  case initZeroBFUB =>
+    have := hty.1.1 _ ▸ ‹bfSubobject _ _ _ _ _ = some _›; cases this
+  case initEarly =>
+    exfalso; simp only [ContOK, Bool.and_eq_true, decide_eq_true_eq, List.length_cons] at hf; omega
+
 end VerifiedCC.Logic.VCG
