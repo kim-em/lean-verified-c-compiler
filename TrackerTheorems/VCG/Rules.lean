@@ -199,7 +199,7 @@ theorem ParamsOK.consPtr {A : Act} {p : Param} {ps : List Param} {q : Ptr} {vs :
 
 /-- An x86-64 integer parameter, its size and signedness looked up. -/
 theorem IntParam.x86' {p : Param} {k : IntKind} {an : Option String} {n : Nat} {sg : Bool}
-    (ht : p.var.type = .mk (.int k) {} an) (hi : p.incoming = .mk (.int k) {} an)
+    (ht : p.var.type = .mk (.int k) {} an) (hi : p.incoming.ty = .int k)
     (hk : x86Ints.find? (·.1 == k) = some (k, n, sg))
     (ha : p.var.align = n) : IntParam Target.x86_64_linux p n sg :=
   IntParam.x86 ht hi ha (List.mem_of_find?_eq_some hk)

@@ -706,10 +706,8 @@ macro_rules
           | (have _hsym := (‹SameFn _ _›).symm; c_samefn_side))
       | c_spine
       | (exact IntParam.x86' rfl rfl rfl rfl)
-      | (exact PtrParam.x86 rfl rfl (by intro _ _ _ h; cases h) rfl)
       | (exact PtrParam.x86 rfl rfl rfl)
       | (c_tgt; exact IntParam.x86' rfl rfl rfl rfl)
-      | (c_tgt; exact PtrParam.x86 rfl rfl (by intro _ _ _ h; cases h) rfl)
       | (c_tgt; exact PtrParam.x86 rfl rfl rfl)
       | (simp only [Fits, Bool.false_eq_true, ↓reduceIte]; c_arith)
       | (apply IntDecl.mk' <;> c_side)
