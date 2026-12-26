@@ -39,18 +39,41 @@ open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Sem VerifiedCC.Logic Le
 /-- **Normalised pointers read alike**: the same, or an unresolved
 ambiguity of a `K` class with both candidates live against offset 0 of
 its upper block. -/
-def NRel (K : List Nat) (M : Mem) (p pv : Ptr) : Prop :=
-  (p = pv ∧ NotK K M p) ∨ ∃ b₁ b₂ i s, p = .amb b₁ b₂ i s ∧ pv = .blk b₂ 0 s ∧ InK M K i ∧ Adj M b₁ b₂ ∧
-    M.choiceOf i = none ∧ M.aliveB b₁ = true ∧ M.aliveB b₂ = true
+def NRel (K : KG) (M : Mem) (p pv : Ptr) : Prop :=
+  (p = pv ∧ NotK K M p ∧ PairOK K M p) ∨ ∃ b₁ b₂ i s, p = .amb b₁ b₂ i s ∧ pv = .blk b₂ 0 s ∧ InK M K i ∧ Adj M b₁ b₂ ∧
+    M.choiceOf i = none ∧ M.aliveB b₁ = true ∧ M.aliveB b₂ = true ∧ PairOK K M p
 
-theorem notK_blk {K : List Nat} {M : Mem} (b : BlockId) (o : Nat) (s : PtrSub) : NotK K M (.blk b o s) :=
+theorem notK_blk {K : KG} {M : Mem} (b : BlockId) (o : Nat) (s : PtrSub) : NotK K M (.blk b o s) :=
   fun _ _ _ _ e => by cases e
 
-theorem notK_addr {K : List Nat} {M : Mem} (a : BitVec 64) : NotK K M (.addr a) :=
+theorem notK_addr {K : KG} {M : Mem} (a : BitVec 64) : NotK K M (.addr a) :=
   fun _ _ _ _ e => by cases e
+
+theorem pairOK_blk {K : KG} {M : Mem} (b : BlockId) (o : Nat) (s : PtrSub) : PairOK K M (.blk b o s) :=
+  fun _ _ _ _ e => by cases e
+
+theorem pairOK_addr {K : KG} {M : Mem} (a : BitVec 64) : PairOK K M (.addr a) :=
+  fun _ _ _ _ e => by cases e
+
+/-- Memory reads an ambiguity with its ghost candidates as one. -/
+theorem norm_pairOK {K : KG} {M : Mem} {p : Ptr} (h : PairOK K M p) : PairOK K M (M.norm p) := by
+  intro b₁ b₂ i s e
+  cases p with
+  | blk => cases e
+  | addr => cases e
+  | amb c₁ c₂ j t =>
+    simp only [Mem.norm] at e
+    split at e
+    · cases e
+    · cases e
+    · split at e
+      · split at e
+        · cases e; exact h _ _ _ _ rfl
+        · cases e
+      · cases e
 
 /-- Memory reads a pointer of no class of `K` as one. -/
-theorem norm_notK {K : List Nat} {M : Mem} {p : Ptr} (h : NotK K M p) : NotK K M (M.norm p) := by
+theorem norm_notK {K : KG} {M : Mem} {p : Ptr} (h : NotK K M p) : NotK K M (M.norm p) := by
   intro b₁ b₂ i s e
   cases p with
   | blk => cases e
@@ -67,7 +90,7 @@ theorem norm_notK {K : List Nat} {M : Mem} {p : Ptr} (h : NotK K M p) : NotK K M
       · cases e
 
 section
-variable {K : List Nat} {M V : Mem}
+variable {K : KG} {M V : Mem}
 
 /-! ### Blocks: the view's are the real ones but for contents -/
 
@@ -99,37 +122,40 @@ theorem MRel.choiceK_cases (h : MRel K M V) {i : Nat} (hk : InK M K i) :
 /-- An ambiguity of a `K` class, normalised in `M`, against the view's
 reading, the start of its upper block, when that block is live. -/
 theorem MRel.norm_ambK (h : MRel K M V) {b₁ b₂ i : Nat} {s : PtrSub} (hk : InK M K i) (hadj : Adj M b₁ b₂)
-    (ha : M.aliveB b₂ = true) : NRel K M (M.norm (.amb b₁ b₂ i s)) (.blk b₂ 0 s) := by
+    (hpo : PairOK K M (.amb b₁ b₂ i s)) (ha : M.aliveB b₂ = true) :
+    NRel K M (M.norm (.amb b₁ b₂ i s)) (.blk b₂ 0 s) := by
   rcases h.choiceK_cases hk with hc | hc
   · cases ha₁ : M.aliveB b₁
     · have e : M.norm (.amb b₁ b₂ i s) = .blk b₂ 0 s := by simp [Mem.norm, hc, ha, ha₁]
-      rw [e]; exact .inl ⟨rfl, notK_blk _ _ _⟩
-    · right; refine ⟨b₁, b₂, i, s, ?_, rfl, hk, hadj, hc, ha₁, ha⟩
-      simp [Mem.norm, hc, ha, ha₁]
+      rw [e]; exact .inl ⟨rfl, notK_blk _ _ _, pairOK_blk _ _ _⟩
+    · right; refine ⟨b₁, b₂, i, s, ?_, rfl, hk, hadj, hc, ha₁, ha, ?_⟩
+      · simp [Mem.norm, hc, ha, ha₁]
+      · have e : M.norm (.amb b₁ b₂ i s) = .amb b₁ b₂ i s := by simp [Mem.norm, hc, ha, ha₁]
+        rw [e]; exact hpo
   · have e : M.norm (.amb b₁ b₂ i s) = .blk b₂ 0 s := by simp [Mem.norm, hc]
-    rw [e]; exact .inl ⟨rfl, notK_blk _ _ _⟩
+    rw [e]; exact .inl ⟨rfl, notK_blk _ _ _, pairOK_blk _ _ _⟩
 
 /-- **`norm` of related pointers** (amb_ops (i)): when the view's is
 live, they read alike. -/
 theorem MRel.norm_rel (h : MRel K M V) {p pv : Ptr} (hl : PRel K M p pv) (hva : V.LivePtr (V.norm pv)) :
     NRel K M (M.norm p) (V.norm pv) := by
-  rcases hl with ⟨rfl, hnk⟩ | ⟨b₁, b₂, i, s, rfl, hk, hadj, rfl⟩
+  rcases hl with ⟨rfl, hnk, hpo⟩ | ⟨b₁, b₂, i, s, rfl, hpo, hk, hadj, hpv⟩
   · cases p with
-    | blk b off s => exact .inl ⟨rfl, hnk⟩
-    | addr a => exact .inl ⟨rfl, hnk⟩
+    | blk b off s => exact .inl ⟨rfl, hnk, hpo⟩
+    | addr a => exact .inl ⟨rfl, hnk, hpo⟩
     | amb b₁ b₂ i s =>
-      exact .inl ⟨(h.norm_amb_eq (h.choice i (hnk _ _ _ _ rfl))).symm, norm_notK hnk⟩
-  · have hl : V.norm (.blk b₂ 0 s) = .blk b₂ 0 s := rfl
+      exact .inl ⟨(h.norm_amb_eq (h.choice i (hnk _ _ _ _ rfl))).symm, norm_notK hnk, norm_pairOK hpo⟩
+  · have hl : V.norm pv = .blk b₂ 0 s := h.normv_K hk hpv
     rw [hl] at hva ⊢
     have ha : M.aliveB b₂ = true := by
       rw [← h.aliveB]; exact isAlive_iff_aliveB.mp hva
-    exact h.norm_ambK hk hadj ha
+    exact h.norm_ambK hk hadj hpo ha
 
 /-- Related normalised pointers are related pointers. -/
 theorem NRel.prel {p pv : Ptr} (hn : NRel K M p pv) : PRel K M p pv := by
-  rcases hn with ⟨rfl, hnk⟩ | ⟨b₁, b₂, i, s, rfl, rfl, hk, hadj, -⟩
-  · exact .inl ⟨rfl, hnk⟩
-  · exact .inr ⟨b₁, b₂, i, s, rfl, hk, hadj, rfl⟩
+  rcases hn with ⟨rfl, hnk, hpo⟩ | ⟨b₁, b₂, i, s, rfl, rfl, hk, hadj, -, -, -, hpo⟩
+  · exact .inl ⟨rfl, hnk, hpo⟩
+  · exact .inr ⟨b₁, b₂, i, s, rfl, hpo, hk, hadj, .inl rfl⟩
 
 /-! ### (iii) Addresses and liveness, (vii) truth -/
 
@@ -206,12 +232,19 @@ theorem ptrAdd_notK {m : Mem} {p r : Ptr} {k : Int} (hn : NotK K M p) (h : m.Ptr
   | ambUp => exact notK_blk _ _ _
   | ambDown => exact notK_blk _ _ _
 
+theorem ptrAdd_pairOK {m : Mem} {p r : Ptr} {k : Int} (hn : PairOK K M p) (h : m.PtrAdd p k r) : PairOK K M r := by
+  cases h with
+  | blk => exact pairOK_blk _ _ _
+  | ambZero => exact hn
+  | ambUp => exact pairOK_blk _ _ _
+  | ambDown => exact pairOK_blk _ _ _
+
 /-- **(iv), real to view**: a real `PtrAdd` of related normalised
 pointers, given the view's, has a related result. -/
 theorem NRel.ptrAdd (h : MRel K M V) {p pv r rv : Ptr} {k : Int} (hn : NRel K M p pv)
     (hr : M.PtrAdd p k r) (hrv : V.PtrAdd pv k rv) : PRel K M r rv := by
-  rcases hn with ⟨rfl, hnk⟩ | ⟨b₁, b₂, i, s, rfl, rfl, hk, hadj, -⟩
-  · refine .inl ⟨?_, ptrAdd_notK hnk hr⟩
+  rcases hn with ⟨rfl, hnk, hpo⟩ | ⟨b₁, b₂, i, s, rfl, rfl, hk, hadj, -, -, -, hpo⟩
+  · refine .inl ⟨?_, ptrAdd_notK hnk hr, ptrAdd_pairOK hpo hr⟩
     cases hr with
     | blk hb ha ho hle h0 h1 => cases hrv with | blk => rfl
     | ambZero ha => cases hrv with
@@ -231,15 +264,15 @@ theorem NRel.ptrAdd (h : MRel K M V) {p pv r rv : Ptr} {k : Int} (hn : NRel K M 
   · cases hrv with
     | blk hbv hav hov hle h0 h1 =>
       cases hr with
-      | ambZero ha => exact .inr ⟨b₁, b₂, i, s, rfl, hk, hadj, by simp⟩
-      | ambUp hb ha hk' hle' => exact .inl ⟨by simp, notK_blk _ _ _⟩
+      | ambZero ha => exact .inr ⟨b₁, b₂, i, s, rfl, hpo, hk, hadj, .inl (by simp)⟩
+      | ambUp hb ha hk' hle' => exact .inl ⟨by simp, notK_blk _ _ _, pairOK_blk _ _ _⟩
       | ambDown _ _ hk' => omega
 
 /-- **(iv), view to real**: a view `PtrAdd` of related normalised
 pointers has a real one, with a related result. -/
 theorem NRel.ptrAdd' (h : MRel K M V) {p pv rv : Ptr} {k : Int} (hn : NRel K M p pv)
     (hrv : V.PtrAdd pv k rv) : ∃ r, M.PtrAdd p k r ∧ PRel K M r rv := by
-  rcases hn with ⟨rfl, hnk⟩ | ⟨b₁, b₂, i, s, rfl, rfl, hk, hadj, -, -, ha₂⟩
+  rcases hn with ⟨rfl, hnk, hpo⟩ | ⟨b₁, b₂, i, s, rfl, rfl, hk, hadj, -, -, ha₂, hpo⟩
   · have hr : M.PtrAdd p k rv := by
       cases hrv with
       | blk hbv hav hov hle h0 h1 =>
@@ -252,14 +285,14 @@ theorem NRel.ptrAdd' (h : MRel K M V) {p pv rv : Ptr} {k : Int} (hn : NRel K M p
       | ambDown hbv hav hk' hle =>
         obtain ⟨blk, hb, hsz, hal, -⟩ := h.blk_bwd hbv
         rw [hsz]; exact .ambDown hb (hal ▸ hav) hk' (hsz ▸ hle)
-    exact ⟨rv, hr, .inl ⟨rfl, ptrAdd_notK hnk hr⟩⟩
+    exact ⟨rv, hr, .inl ⟨rfl, ptrAdd_notK hnk hr, ptrAdd_pairOK hpo hr⟩⟩
   · cases hrv with
     | blk hbv hav hov hle h0 h1 =>
       obtain ⟨blk, hb, hsz, hal, -⟩ := h.blk_bwd hbv
       by_cases hk0 : k = 0
       · subst hk0
-        exact ⟨_, .ambZero (isAlive_iff_aliveB.mpr ha₂), .inr ⟨b₁, b₂, i, s, rfl, hk, hadj, by simp⟩⟩
-      · refine ⟨_, .ambUp hb (hal ▸ hav) (by omega) (by rw [← hsz]; omega), .inl ⟨by simp, notK_blk _ _ _⟩⟩
+        exact ⟨_, .ambZero (isAlive_iff_aliveB.mpr ha₂), .inr ⟨b₁, b₂, i, s, rfl, hpo, hk, hadj, .inl (by simp)⟩⟩
+      · refine ⟨_, .ambUp hb (hal ▸ hav) (by omega) (by rw [← hsz]; omega), .inl ⟨by simp, notK_blk _ _ _, pairOK_blk _ _ _⟩⟩
 
 /-! ### (vi) Pointer equality -/
 
@@ -504,7 +537,7 @@ theorem MRel.withChoice (h : MRel K M V) (f g : Nat → Option Bool)
   blocks x := by
     rcases h.blocks x with ⟨h₁, h₂⟩ | ⟨blk, blkv, h₁, h₂, hb⟩
     · exact .inl ⟨h₁, h₂⟩
-    · exact .inr ⟨blk, blkv, h₁, h₂, hb.mono ⟨rfl, fun x blk h => ⟨blk, h, rfl, fun _ => rfl, id, fun a o => ⟨a, o⟩⟩⟩⟩
+    · exact .inr ⟨blk, blkv, h₁, h₂, hb.mono ⟨rfl, Nat.le_refl _, fun x blk h => ⟨blk, h, rfl, fun _ => rfl, id, fun a o => ⟨a, o⟩⟩⟩⟩
   choiceK j hj := hK j ((InK.congr rfl).mp hj)
   choice j hj := hn j fun h' => hj ((InK.congr rfl).mpr h')
   cons := h.cons
@@ -513,6 +546,9 @@ theorem MRel.withChoice (h : MRel K M V) (f g : Nat → Option Bool)
     have e := congrArg (fun X : Mem => ({ X with ambChoice := f } : Mem)) h.rest
     simpa using e
   bounded := h.bounded
+  repOff := h.repOff
+  classPair := h.classPair
+  repFresh := h.repFresh
 
 /-- A commit sets the choices of a class. -/
 theorem commit_eta (m : Mem) (p : Ptr) (c : Bool) : ∃ f, m.commit p c = { m with ambChoice := f } := by
@@ -564,40 +600,44 @@ theorem MRel.commit_out (h : MRel K M V) {b₁ b₂ i : Nat} {s : PtrSub} (hk : 
   rw [e] at hM; rw [ev] at hV
   rw [e, ev]
   have hi := h.choice i hk
-  have hr := h.ambRep
   refine h.withChoice f g (fun j hj => ?_) (fun j hj => ?_)
   · have hne : ¬ (M.ambRep j = M.ambRep i) := fun e' => by
       obtain ⟨k, hk', hk''⟩ := hj; exact hk ⟨k, hk', e'.symm.trans hk''⟩
+    have hnv : ¬ (V.ambRep j = V.ambRep i) := fun e' => hne ((h.repOff i j hk).mpr e'.symm).symm
     have hne' : ¬ (M.choiceOf i = none ∧ M.ambRep j = M.ambRep i) := fun h' => hne h'.2
-    have hne'' : ¬ (V.choiceOf i = none ∧ M.ambRep j = M.ambRep i) := fun h' => hne h'.2
-    rw [hM, hV, hr]; simp only [hne', hne'', ↓reduceIte]
+    have hne'' : ¬ (V.choiceOf i = none ∧ V.ambRep j = V.ambRep i) := fun h' => hnv h'.2
+    rw [hM, hV]; simp only [hne', hne'', ↓reduceIte]
     exact h.choiceK j hj
-  · rw [hM, hV, hr, hi, h.choice j hj]
+  · rw [hM, hV, hi, h.choice j hj]
+    simp only [(h.repOff j i hj).symm]
 
 theorem Adj.congrB {M' : Mem} (hb : M'.blocks = M.blocks) {b₁ b₂ : BlockId} (h : Adj M b₁ b₂) : Adj M' b₁ b₂ := by
   unfold Adj at h ⊢; rw [hb]; exact h
 
-theorem PRel.congrK {M' : Mem} (hK : ∀ i, InK M K i ↔ InK M' K i) (hb : M'.blocks = M.blocks) {p pv : Ptr}
-    (h : PRel K M p pv) : PRel K M' p pv := by
-  rcases h with ⟨h, hn⟩ | ⟨b₁, b₂, i, s, h₁, hk, ha, h₂⟩
-  · exact .inl ⟨h, fun b₁ b₂ i s e hi => hn b₁ b₂ i s e ((hK i).mpr hi)⟩
-  · exact .inr ⟨b₁, b₂, i, s, h₁, (hK i).mp hk, ha.congrB hb, h₂⟩
+theorem PairOK.congrN {M' : Mem} (hn : M'.ambNext = M.ambNext) {p : Ptr} (h : PairOK K M p) : PairOK K M' p := by
+  intro b₁ b₂ i s e; rw [hn]; exact h b₁ b₂ i s e
+
+theorem PRel.congrK {M' : Mem} (hK : ∀ i, InK M K i ↔ InK M' K i) (hb : M'.blocks = M.blocks)
+    (hn : M'.ambNext = M.ambNext) {p pv : Ptr} (h : PRel K M p pv) : PRel K M' p pv := by
+  rcases h with ⟨h, hnk, hp⟩ | ⟨b₁, b₂, i, s, h₁, hp, hk, ha, h₂⟩
+  · exact .inl ⟨h, fun b₁ b₂ i s e hi => hnk b₁ b₂ i s e ((hK i).mpr hi), hp.congrN hn⟩
+  · exact .inr ⟨b₁, b₂, i, s, h₁, hp.congrN hn, (hK i).mp hk, ha.congrB hb, h₂⟩
 
 theorem BlkRel.congrK {M' : Mem} (hK : ∀ i, InK M K i ↔ InK M' K i) (hb : M'.blocks = M.blocks)
-    {blk blkv : Block} (h : BlkRel K M blk blkv) : BlkRel K M' blk blkv := by
+    (hn : M'.ambNext = M.ambNext) {blk blkv : Block} (h : BlkRel K M blk blkv) : BlkRel K M' blk blkv := by
   obtain ⟨cs, h₁, h₂, h₃⟩ := h
   refine ⟨cs, h₁, fun j => ?_, fun off => ?_⟩
   · rcases h₂ j with h | ⟨p, pv, k, e₁, e₂, hp⟩
     · exact .inl h
-    · exact .inr ⟨p, pv, k, e₁, e₂, hp.congrK hK hb⟩
+    · exact .inr ⟨p, pv, k, e₁, e₂, hp.congrK hK hb hn⟩
   · rcases h₃ off with h | ⟨p, pv, e₁, e₂, hp⟩
     · exact .inl h
-    · exact .inr ⟨p, pv, e₁, e₂, hp.congrK hK hb⟩
+    · exact .inr ⟨p, pv, e₁, e₂, hp.congrK hK hb hn⟩
 
 /-- Linking two classes outside `K` leaves `K`'s classes as they were. -/
 theorem inK_link {i j : Nat} (hi : ¬ InK M K i) (hj : ¬ InK M K j) (x : Nat) :
     InK (M.link i j) K x ↔ InK M K x := by
-  have hk : ∀ k ∈ K, M.ambRep k ≠ M.ambRep j := fun k hk e => hj ⟨k, hk, e.symm⟩
+  have hk : ∀ k ∈ K.cls, M.ambRep k ≠ M.ambRep j := fun k hk e => hj ⟨k, hk, e.symm⟩
   simp only [InK, Mem.link]
   constructor
   · rintro ⟨k, hkK, e⟩
@@ -610,18 +650,13 @@ theorem inK_link {i j : Nat} (hi : ¬ InK M K i) (hj : ¬ InK M K j) (x : Nat) :
     have h₂ : M.ambRep x ≠ M.ambRep j := by rw [e]; exact hk k hkK
     simp only [hk k hkK, h₂, ↓reduceIte]; exact e
 
-/-- **Linking two classes outside `K`, in both**, keeps the relation. -/
-theorem MRel.link_out (h : MRel K M V) {i j : Nat} (hi : ¬ InK M K i) (hj : ¬ InK M K j) :
+/-- **Linking two classes outside `K`, in both**, keeps the relation:
+`i` and `j` issued with the same candidates. -/
+theorem MRel.link_out (h : MRel K M V) {i j : Nat} (hi : ¬ InK M K i) (hj : ¬ InK M K j)
+    (hil : i < M.ambNext) (hjl : j < M.ambNext) (hij : K.pair i = K.pair j) :
     MRel K (M.link i j) (V.link i j) := by
-  have hr := h.ambRep
   have hlk := inK_link (K := K) hi hj
-  have hV : V.link i j = { V with ambRep := (M.link i j).ambRep } := by
-    simp only [Mem.link, hr]
-  have hk : ∀ k ∈ K, M.ambRep k ≠ M.ambRep j := fun k hk e => hj ⟨k, hk, e.symm⟩
-  -- the choice, in both, of a class outside `K`
-  have hout : ∀ y, ¬ InK M K y → V.ambChoice (M.ambRep y) = M.ambChoice (M.ambRep y) := by
-    intro y hy; have := h.choice y hy; simpa [Mem.choiceOf, hr] using this
-  rw [hV]
+  have hji : ¬ InK M K j := hj
   refine {
     blocks := fun x => ?_
     choiceK := fun x hx => ?_
@@ -629,21 +664,63 @@ theorem MRel.link_out (h : MRel K M V) {i j : Nat} (hi : ¬ InK M K i) (hj : ¬ 
     cons := h.cons
     fresh := fun x hx h' => h.fresh x hx ((hlk x).mp h')
     rest := ?_
-    bounded := h.bounded }
+    bounded := h.bounded
+    repOff := fun x y hx => ?_
+    classPair := fun x y hx hy e => ?_
+    repFresh := fun k hk x hxk => ?_ }
   · rcases h.blocks x with ⟨h₁, h₂⟩ | ⟨blk, blkv, h₁, h₂, hb⟩
     · exact .inl ⟨h₁, h₂⟩
-    · exact .inr ⟨blk, blkv, h₁, h₂, hb.congrK (fun y => (hlk y).symm) rfl⟩
+    · exact .inr ⟨blk, blkv, h₁, h₂, hb.congrK (fun y => (hlk y).symm) rfl rfl⟩
   · have hx' := (hlk x).mp hx
     have hne : M.ambRep x ≠ M.ambRep j := fun e => hj (inK_of_rep hx' e.symm)
+    have hnv : V.ambRep x ≠ V.ambRep j := fun e => hne ((h.repOff j x hj).mpr e.symm).symm
     have := h.choiceK x hx'
-    simpa [Mem.choiceOf, Mem.link, hne, hr] using this
+    simpa [Mem.choiceOf, Mem.link, hne, hnv] using this
   · have hx' : ¬ InK M K x := fun h' => hx ((hlk x).mpr h')
-    simp only [Mem.choiceOf, Mem.link]
+    have ci := h.choice i hi
+    have cx := h.choice x hx'
+    simp only [Mem.choiceOf] at ci cx
+    simp only [Mem.choiceOf, Mem.link, (h.repOff x j hx').symm]
     split
-    · exact hout i hi
-    · exact hout x hx'
+    · exact ci
+    · exact cx
   · have e := congrArg (fun X : Mem => ({ X with ambRep := (M.link i j).ambRep } : Mem)) h.rest
     simpa [Mem.link] using e
+  · have hx' : ¬ InK M K x := fun h' => hx ((hlk x).mpr h')
+    have e1 := h.repOff x j hx'
+    have e2 := h.repOff j y hj
+    have e3 := h.repOff i y hi
+    have e4 := h.repOff x i hx'
+    have e5 := h.repOff x y hx'
+    simp only [Mem.link]
+    by_cases a : M.ambRep x = M.ambRep j <;> by_cases b : M.ambRep y = M.ambRep j
+    · have a' := e1.mp a; have b' := (e2.mp b.symm).symm
+      simp [a, b, a', b']
+    · have a' := e1.mp a; have b' : ¬ V.ambRep y = V.ambRep j := fun h' => b ((e2.mpr h'.symm).symm)
+      simp only [a, b, a', b', ↓reduceIte]; exact e3
+    · have a' : ¬ V.ambRep x = V.ambRep j := fun h' => a (e1.mpr h')
+      have b' := (e2.mp b.symm).symm
+      simp only [a, b, a', b', ↓reduceIte]; exact e4
+    · have a' : ¬ V.ambRep x = V.ambRep j := fun h' => a (e1.mpr h')
+      have b' : ¬ V.ambRep y = V.ambRep j := fun h' => b ((e2.mpr h'.symm).symm)
+      simp only [a, b, a', b', ↓reduceIte]; exact e5
+  · have hx' : x < M.ambNext := hx
+    have hy' : y < M.ambNext := hy
+    simp only [Mem.link] at e
+    by_cases a : M.ambRep x = M.ambRep j <;> by_cases b : M.ambRep y = M.ambRep j <;>
+      simp only [a, b, ↓reduceIte] at e
+    · exact (h.classPair x j hx' hjl a).trans (h.classPair y j hy' hjl b).symm
+    · exact (h.classPair x j hx' hjl a).trans (hij.symm.trans (h.classPair i y hil hy' e))
+    · exact (h.classPair x i hx' hil e).trans (hij.trans (h.classPair y j hy' hjl b).symm)
+    · exact h.classPair x y hx' hy' e
+  · have hk' : M.ambNext ≤ k := hk
+    have hjk : j ≠ k := Nat.ne_of_lt (Nat.lt_of_lt_of_le hjl hk')
+    have hik : i ≠ k := Nat.ne_of_lt (Nat.lt_of_lt_of_le hil hk')
+    have hkj : M.ambRep k ≠ M.ambRep j := fun e => h.repFresh k hk' j hjk e.symm
+    simp only [Mem.link, hkj, ↓reduceIte]
+    split
+    · exact h.repFresh k hk' i hik
+    · exact h.repFresh k hk' x hxk
 
 /-! ### (v) Relational comparison and subtraction -/
 
@@ -725,73 +802,75 @@ theorem MRel.sameObj_norm (h : MRel K M V) {p pv q qv : Ptr} (hp : PRel K M p pv
     · cases hc
   | @ambFirst b₁ b₂ i o s₁ s₂ hl =>
     rcases nq with ⟨rfl, -⟩ | ⟨_, _, _, _, hc, -⟩
-    · rcases np with ⟨rfl, hnk⟩ | ⟨_, _, _, _, hc, rfl, hk, hadj, -⟩
+    · rcases np with ⟨rfl, hnk, -⟩ | ⟨_, _, _, _, hc, rfl, hk, hadj, -⟩
       · refine ⟨_, ?_, h.commit_out (hnk _ _ _ _ rfl) false⟩
         rw [← hbs]; exact .ambFirst ((h.isLiveObject _).mpr hl)
       · cases hc; cases hv; exact absurd rfl hadj.1
     · cases hc
   | @ambSecond b₁ b₂ i o s₁ s₂ hl =>
     rcases nq with ⟨rfl, -⟩ | ⟨_, _, _, _, hc, -⟩
-    · rcases np with ⟨rfl, hnk⟩ | ⟨_, _, _, _, hc, rfl, hk, hadj, -⟩
+    · rcases np with ⟨rfl, hnk, -⟩ | ⟨_, _, _, _, hc, rfl, hk, hadj, -⟩
       · exact ⟨_, .ambSecond ((h.isLiveObject _).mpr hl), h.commit_out (hnk _ _ _ _ rfl) true⟩
       · cases hc; exact ⟨V, .blk ((h.isLiveObject _).mpr hl), h.commit_K hk⟩
     · cases hc
   | @firstAmb b₁ b₂ i o s₁ s₂ hl =>
     rcases np with ⟨rfl, -⟩ | ⟨_, _, _, _, hc, -⟩
-    · rcases nq with ⟨rfl, hnk⟩ | ⟨_, _, _, _, hc, rfl, hk, hadj, -⟩
+    · rcases nq with ⟨rfl, hnk, -⟩ | ⟨_, _, _, _, hc, rfl, hk, hadj, -⟩
       · refine ⟨_, ?_, h.commit_out (hnk _ _ _ _ rfl) false⟩
         rw [← hbs]; exact .firstAmb ((h.isLiveObject _).mpr hl)
       · cases hc; cases hv; exact absurd rfl hadj.1
     · cases hc
   | @secondAmb b₁ b₂ i o s₁ s₂ hl =>
     rcases np with ⟨rfl, -⟩ | ⟨_, _, _, _, hc, -⟩
-    · rcases nq with ⟨rfl, hnk⟩ | ⟨_, _, _, _, hc, rfl, hk, hadj, -⟩
+    · rcases nq with ⟨rfl, hnk, -⟩ | ⟨_, _, _, _, hc, rfl, hk, hadj, -⟩
       · exact ⟨_, .secondAmb ((h.isLiveObject _).mpr hl), h.commit_out (hnk _ _ _ _ rfl) true⟩
       · cases hc; exact ⟨V, .blk ((h.isLiveObject _).mpr hl), h.commit_K hk⟩
     · cases hc
   | @ambSame b₁ b₂ i s₁ s₂ hl =>
-    rcases np with ⟨rfl, hnp⟩ | ⟨_, _, _, _, hc, rfl, hkp, -⟩
+    rcases np with ⟨rfl, hnp, -⟩ | ⟨_, _, _, _, hc, rfl, hkp, -⟩
     · rcases nq with ⟨rfl, -⟩ | ⟨_, _, _, _, hc, rfl, hkq, -⟩
       · exact ⟨V, .ambSame ((h.isLiveObject _).mpr hl), h⟩
       · cases hc; exact absurd hkq (hnp _ _ _ _ rfl)
     · cases hc
-      rcases nq with ⟨rfl, hnq⟩ | ⟨_, _, _, _, hc, rfl, -⟩
+      rcases nq with ⟨rfl, hnq, -⟩ | ⟨_, _, _, _, hc, rfl, -⟩
       · exact absurd hkp (hnq _ _ _ _ rfl)
       · cases hc; exact ⟨V, .blk ((h.isLiveObject _).mpr hl), h⟩
   | @ambLink b₁ b₂ i j s₁ s₂ hij hci hcj hl =>
     obtain ⟨hni, hnj⟩ := hlink _ _ _ _ _ _ rfl rfl hij
-    rcases np with ⟨rfl, -⟩ | ⟨_, _, _, _, hc, rfl, hkp, -⟩
-    · rcases nq with ⟨rfl, -⟩ | ⟨_, _, _, _, hc, rfl, hkq, -⟩
-      · exact ⟨_, .ambLink hij (vp rfl).2 (vq rfl).2 ((h.isLiveObject _).mpr hl), h.link_out hni hnj⟩
+    rcases np with ⟨rfl, -, hpp⟩ | ⟨_, _, _, _, hc, rfl, hkp, -⟩
+    · rcases nq with ⟨rfl, -, hpq⟩ | ⟨_, _, _, _, hc, rfl, hkq, -⟩
+      · obtain ⟨hil, hpi⟩ := hpp _ _ _ _ rfl
+        obtain ⟨hjl, hpj⟩ := hpq _ _ _ _ rfl
+        exact ⟨_, .ambLink hij (vp rfl).2 (vq rfl).2 ((h.isLiveObject _).mpr hl), h.link_out hni hnj hil hjl (hpi.trans hpj.symm)⟩
       · cases hc; exact absurd hkq hnj
     · cases hc; exact absurd hkp hni
   | @ambUpLow a b c i j s₁ s₂ hac hci hcj hrep hl =>
-    rcases np with ⟨rfl, hnp⟩ | ⟨_, _, _, _, hc, rfl, hkp, hadjp, -⟩
-    · rcases nq with ⟨rfl, hnq⟩ | ⟨_, _, _, _, hc, rfl, hkq, hadjq, -⟩
+    rcases np with ⟨rfl, hnp, -⟩ | ⟨_, _, _, _, hc, rfl, hkp, hadjp, -⟩
+    · rcases nq with ⟨rfl, hnq, -⟩ | ⟨_, _, _, _, hc, rfl, hkq, hadjq, -⟩
       · refine ⟨_, ?_, (h.commit_out (hnp _ _ _ _ rfl) true).commit_out
           (fun hk => hnq _ _ _ _ rfl (InK.commit.mp hk)) false⟩
         rw [← hbs]
-        exact .ambUpLow hac (vp rfl).2 (vq rfl).2 (by rw [h.ambRep]; exact hrep) ((h.isLiveObject _).mpr hl)
+        exact .ambUpLow hac (vp rfl).2 (vq rfl).2 (fun e => hrep ((h.repOff i j (hnp _ _ _ _ rfl)).mpr e)) ((h.isLiveObject _).mpr hl)
       · cases hc; cases hv with
         | ambFirst => exact absurd rfl hac
         | ambSecond => exact absurd rfl hadjq.1
     · cases hc
-      rcases nq with ⟨rfl, hnq⟩ | ⟨_, _, _, _, hc, rfl, hkq, hadjq, -⟩
+      rcases nq with ⟨rfl, hnq, -⟩ | ⟨_, _, _, _, hc, rfl, hkq, hadjq, -⟩
       · refine ⟨_, ?_, (h.commit_K hkp).commit_out (fun hk => hnq _ _ _ _ rfl (InK.commit.mp hk)) false⟩
         rw [← hbs]; exact .firstAmb ((h.isLiveObject _).mpr hl)
       · cases hc; cases hv; exact absurd rfl hadjq.1
   | @ambLowUp a b c i j s₁ s₂ hac hci hcj hrep hl =>
-    rcases np with ⟨rfl, hnp⟩ | ⟨_, _, _, _, hc, rfl, hkp, hadjp, -⟩
-    · rcases nq with ⟨rfl, hnq⟩ | ⟨_, _, _, _, hc, rfl, hkq, hadjq, -⟩
+    rcases np with ⟨rfl, hnp, -⟩ | ⟨_, _, _, _, hc, rfl, hkp, hadjp, -⟩
+    · rcases nq with ⟨rfl, hnq, -⟩ | ⟨_, _, _, _, hc, rfl, hkq, hadjq, -⟩
       · refine ⟨_, ?_, (h.commit_out (hnp _ _ _ _ rfl) false).commit_out
           (fun hk => hnq _ _ _ _ rfl (InK.commit.mp hk)) true⟩
         rw [← hbs]
-        exact .ambLowUp hac (vq rfl).2 (vp rfl).2 (by rw [h.ambRep]; exact hrep) ((h.isLiveObject _).mpr hl)
+        exact .ambLowUp hac (vq rfl).2 (vp rfl).2 (fun e => hrep ((h.repOff j i (hnp _ _ _ _ rfl)).mpr e.symm).symm) ((h.isLiveObject _).mpr hl)
       · cases hc
         refine ⟨_, ?_, (h.commit_out (hnp _ _ _ _ rfl) false).commit_K (InK.commit.mpr hkq)⟩
         rw [← hbs]; exact .ambFirst ((h.isLiveObject _).mpr hl)
     · cases hc
-      rcases nq with ⟨rfl, hnq⟩ | ⟨_, _, _, _, hc, rfl, hkq, hadjq, -⟩
+      rcases nq with ⟨rfl, hnq, -⟩ | ⟨_, _, _, _, hc, rfl, hkq, hadjq, -⟩
       · cases hv with
         | firstAmb => exact absurd rfl hac
         | secondAmb => exact absurd rfl hadjp.1
@@ -840,7 +919,7 @@ theorem MRel.sameObj_norm' (h : MRel K M V) {p pv q qv : Ptr} (hp : PRel K M p p
         | ambLowUp => exact absurd rfl hadjp.1
   | @ambFirst b₁ b₂ i o s₁ s₂ hl =>
     have hl' := (h.isLiveObject _).mp hl
-    rcases np with ⟨rfl, hnp⟩ | ⟨_, _, _, _, -, hc, -⟩
+    rcases np with ⟨rfl, hnp, -⟩ | ⟨_, _, _, _, -, hc, -⟩
     · obtain ⟨hni, hvc⟩ := vp rfl
       rcases nq with ⟨rfl, -⟩ | ⟨a, _, j, _, rfl, hc', hkq, hadjq, hcj, -⟩
       · refine ⟨_, ?_, h.commit_out hni false⟩
@@ -860,7 +939,7 @@ theorem MRel.sameObj_norm' (h : MRel K M V) {p pv q qv : Ptr} (hp : PRel K M p p
     · cases hc
   | @ambSecond b₁ b₂ i o s₁ s₂ hl =>
     have hl' := (h.isLiveObject _).mp hl
-    rcases np with ⟨rfl, hnp⟩ | ⟨_, _, _, _, -, hc, -⟩
+    rcases np with ⟨rfl, hnp, -⟩ | ⟨_, _, _, _, -, hc, -⟩
     · obtain ⟨hni, hvc⟩ := vp rfl
       rcases nq with ⟨rfl, -⟩ | ⟨a, _, j, _, rfl, hc', hkq, hadjq, hcj, -⟩
       · exact ⟨_, .ambSecond hl', h.commit_out hni true⟩
@@ -873,7 +952,7 @@ theorem MRel.sameObj_norm' (h : MRel K M V) {p pv q qv : Ptr} (hp : PRel K M p p
     · cases hc
   | @firstAmb b₁ b₂ i o s₁ s₂ hl =>
     have hl' := (h.isLiveObject _).mp hl
-    rcases nq with ⟨rfl, hnq⟩ | ⟨_, _, _, _, -, hc, -⟩
+    rcases nq with ⟨rfl, hnq, -⟩ | ⟨_, _, _, _, -, hc, -⟩
     · obtain ⟨hni, hvc⟩ := vq rfl
       rcases np with ⟨rfl, -⟩ | ⟨a, _, j, _, rfl, hc', hkp, hadjp, hcj, -⟩
       · refine ⟨_, ?_, h.commit_out hni false⟩
@@ -893,7 +972,7 @@ theorem MRel.sameObj_norm' (h : MRel K M V) {p pv q qv : Ptr} (hp : PRel K M p p
     · cases hc
   | @secondAmb b₁ b₂ i o s₁ s₂ hl =>
     have hl' := (h.isLiveObject _).mp hl
-    rcases nq with ⟨rfl, hnq⟩ | ⟨_, _, _, _, -, hc, -⟩
+    rcases nq with ⟨rfl, hnq, -⟩ | ⟨_, _, _, _, -, hc, -⟩
     · obtain ⟨hni, hvc⟩ := vq rfl
       rcases np with ⟨rfl, -⟩ | ⟨a, _, j, _, rfl, hc', hkp, hadjp, hcj, -⟩
       · exact ⟨_, .secondAmb hl', h.commit_out hni true⟩
@@ -911,29 +990,32 @@ theorem MRel.sameObj_norm' (h : MRel K M V) {p pv q qv : Ptr} (hp : PRel K M p p
       · cases hc
     · cases hc
   | @ambLink b₁ b₂ i j s₁ s₂ hij hci hcj hl =>
-    rcases np with ⟨rfl, hnp⟩ | ⟨_, _, _, _, -, hc, -⟩
-    · rcases nq with ⟨rfl, hnq⟩ | ⟨_, _, _, _, -, hc, -⟩
+    rcases np with ⟨rfl, hnp, hpp⟩ | ⟨_, _, _, _, -, hc, -⟩
+    · rcases nq with ⟨rfl, hnq, hpq⟩ | ⟨_, _, _, _, -, hc, -⟩
       · have hni := hnp _ _ _ _ rfl; have hnj := hnq _ _ _ _ rfl
-        exact ⟨_, .ambLink hij (hcn hni hci) (hcn hnj hcj) ((h.isLiveObject _).mp hl), h.link_out hni hnj⟩
+        obtain ⟨hil, hpi⟩ := hpp _ _ _ _ rfl
+        obtain ⟨hjl, hpj⟩ := hpq _ _ _ _ rfl
+        exact ⟨_, .ambLink hij (hcn hni hci) (hcn hnj hcj) ((h.isLiveObject _).mp hl),
+          h.link_out hni hnj hil hjl (hpi.trans hpj.symm)⟩
       · cases hc
     · cases hc
   | @ambUpLow a b c i j s₁ s₂ hac hci hcj hrep hl =>
-    rcases np with ⟨rfl, hnp⟩ | ⟨_, _, _, _, -, hc, -⟩
-    · rcases nq with ⟨rfl, hnq⟩ | ⟨_, _, _, _, -, hc, -⟩
+    rcases np with ⟨rfl, hnp, -⟩ | ⟨_, _, _, _, -, hc, -⟩
+    · rcases nq with ⟨rfl, hnq, -⟩ | ⟨_, _, _, _, -, hc, -⟩
       · have hni := hnp _ _ _ _ rfl; have hnj := hnq _ _ _ _ rfl
         refine ⟨_, ?_, (h.commit_out hni true).commit_out (fun hk => hnj (InK.commit.mp hk)) false⟩
         rw [hbs]
-        exact .ambUpLow hac (hcn hni hci) (hcn hnj hcj) (by rw [← h.ambRep]; exact hrep)
+        exact .ambUpLow hac (hcn hni hci) (hcn hnj hcj) (fun e => hrep ((h.repOff i j hni).mp e))
           ((h.isLiveObject _).mp hl)
       · cases hc
     · cases hc
   | @ambLowUp a b c i j s₁ s₂ hac hci hcj hrep hl =>
-    rcases np with ⟨rfl, hnp⟩ | ⟨_, _, _, _, -, hc, -⟩
-    · rcases nq with ⟨rfl, hnq⟩ | ⟨_, _, _, _, -, hc, -⟩
+    rcases np with ⟨rfl, hnp, -⟩ | ⟨_, _, _, _, -, hc, -⟩
+    · rcases nq with ⟨rfl, hnq, -⟩ | ⟨_, _, _, _, -, hc, -⟩
       · have hnj := hnp _ _ _ _ rfl; have hni := hnq _ _ _ _ rfl
         refine ⟨_, ?_, (h.commit_out hnj false).commit_out (fun hk => hni (InK.commit.mp hk)) true⟩
         rw [hbs]
-        exact .ambLowUp hac (hcn hni hci) (hcn hnj hcj) (by rw [← h.ambRep]; exact hrep)
+        exact .ambLowUp hac (hcn hni hci) (hcn hnj hcj) (fun e => hrep ((h.repOff i j hni).mp e))
           ((h.isLiveObject _).mp hl)
       · cases hc
     · cases hc
@@ -953,6 +1035,9 @@ theorem MRel.observe (h : MRel K M V) {p pv q qv : Ptr} (hp : NRel K M p pv) (hq
     have e := congrArg (fun X : Mem => ({ X with constraints := ⟨p.loc, q.loc, r⟩ :: M.constraints } : Mem)) h.rest
     simpa [Mem.observe] using e
   bounded := h.bounded
+  repOff := h.repOff
+  classPair := h.classPair
+  repFresh := h.repFresh
 
 /-- **(vi), as `Red.ptrEq` records it**. -/
 theorem MRel.observe_norm (h : MRel K M V) {p pv q qv : Ptr} (hp : PRel K M p pv) (hq : PRel K M q qv)
@@ -1014,7 +1099,7 @@ theorem consistent_commit (m : Mem) (p : Ptr) (c : Bool) (pl : BlockId → Nat) 
 
 
 /-- Related memories have the same placements, for any `K`. -/
-theorem plIff (K : List Nat) : PlIff K := fun _ _ h pl => h.placement_iff pl
+theorem plIff (K : KG) : PlIff K := fun _ _ h pl => h.placement_iff pl
 
 end
 

@@ -114,20 +114,24 @@ end
 
 /-! ### Related expressions -/
 
+/-- The bytes a compound assignment holds (`Red.compoundRead`), real
+against the view's: one by one. -/
+abbrev HeldRel (K : KG) (M : Mem) (bs bsv : List AByte) : Prop := BytesRel K M bs bsv
+
 /-- A real pending store against the view's. -/
-def PendRel (K : List Nat) (M : Mem) (st stv : PendStore) : Prop :=
+def PendRel (K : KG) (M : Mem) (st stv : PendStore) : Prop :=
   stv.blk = st.blk ∧ stv.off = st.off ∧ stv.rmw = st.rmw ∧ StoreBytes K M st.bytes stv.bytes
 
 mutual
 /-- A real expression against the view's: the same but for related
 values, locations and pending stores. -/
-inductive ERel (K : List Nat) (M : Mem) : RExpr → RExpr → Prop
+inductive ERel (K : KG) (M : Mem) : RExpr → RExpr → Prop
   | src (e : Ast.Expr) : ERel K M (.src e) (.src e)
   | val {v vv : Val} (fp : Footprint) : VRel K M v vv → ERel K M (.val v fp) (.val vv fp)
   | loc {p pv : Ptr} (fp : Footprint) : PRel K M p pv → ERel K M (.loc p fp) (.loc pv fp)
-  /-- The bytes a compound assignment holds (`Red.compoundRead`): none a
-  fragment, or a related pointer copied whole. -/
-  | held {bs bsv : List AByte} (fp : Footprint) : StoreBytes K M bs bsv → ERel K M (.val (.agg bs) fp) (.val (.agg bsv) fp)
+  /-- The bytes a compound assignment holds (`Red.compoundRead`), related
+  one by one. -/
+  | held {bs bsv : List AByte} (fp : Footprint) : HeldRel K M bs bsv → ERel K M (.val (.agg bs) fp) (.val (.agg bsv) fp)
   | op (n : ExprNode) (ty : QualType) {ks ksv : List RExpr} : ERels K M ks ksv → ERel K M (.op n ty ks) (.op n ty ksv)
   | seqd (n : ExprNode) (ty : QualType) (fp : Footprint) {e ev : RExpr} : ERel K M e ev →
       ERel K M (.seqd n ty fp e) (.seqd n ty fp ev)
@@ -135,41 +139,62 @@ inductive ERel (K : List Nat) (M : Mem) : RExpr → RExpr → Prop
   | pend {st stv : PendStore} {e ev : RExpr} : PendRel K M st stv → ERel K M e ev → ERel K M (.pend st e) (.pend stv ev)
 
 /-- Real expressions against the view's, one by one. -/
-inductive ERels (K : List Nat) (M : Mem) : List RExpr → List RExpr → Prop
+inductive ERels (K : KG) (M : Mem) : List RExpr → List RExpr → Prop
   | nil : ERels K M [] []
   | cons {e ev es esv} : ERel K M e ev → ERels K M es esv → ERels K M (e :: es) (ev :: esv)
 end
 
-/-- `M'` keeps the pointers related against `M`: a change of memory that
-keeps every `PRel` (`MemKeep`, or a link of classes outside `K`). -/
-def PKeep (K : List Nat) (M M' : Mem) : Prop := ∀ p pv, PRel K M p pv → PRel K M' p pv
+/-- Every pointer related at `K` and `M` is related at `K'` and `M'`
+(a change of memory, `MemKeep`; a link; an extension of the ghost,
+`KG.Ext`). -/
+def PLift (K : KG) (M : Mem) (K' : KG) (M' : Mem) : Prop := ∀ p pv, PRel K M p pv → PRel K' M' p pv
+
+/-- `M'` keeps the pointers related against `M` (`PLift` at the same
+ghost). -/
+abbrev PKeep (K : KG) (M M' : Mem) : Prop := PLift K M K M'
 
 section
-variable {K : List Nat} {M M' : Mem}
+variable {K K' : KG} {M M' : Mem}
 
 theorem MemKeep.pkeep (hk : MemKeep M M') : PKeep K M M' := fun _ _ h => h.mono hk
 
-theorem PKeep.refl (K : List Nat) (M : Mem) : PKeep K M M := fun _ _ h => h
+theorem PKeep.refl (K : KG) (M : Mem) : PKeep K M M := fun _ _ h => h
 
-theorem PKeep.trans {M₂ : Mem} (h₁ : PKeep K M M') (h₂ : PKeep K M' M₂) : PKeep K M M₂ :=
+theorem PLift.trans {K₂ : KG} {M₂ : Mem} (h₁ : PLift K M K' M') (h₂ : PLift K' M' K₂ M₂) : PLift K M K₂ M₂ :=
   fun p pv h => h₂ p pv (h₁ p pv h)
 
-theorem VRel.pkeep (hk : PKeep K M M') {v vv : Val} (h : VRel K M v vv) : VRel K M' v vv := by
+theorem PKeep.trans {M₂ : Mem} (h₁ : PKeep K M M') (h₂ : PKeep K M' M₂) : PKeep K M M₂ :=
+  PLift.trans h₁ h₂
+
+theorem PLift.kext (he : K.Ext M K') : PLift K M K' M := fun _ _ h => h.kext he
+
+theorem VRel.pkeep (hk : PLift K M K' M') {v vv : Val} (h : VRel K M v vv) : VRel K' M' v vv := by
   rcases h with h | ⟨p, pv, h₁, h₂, hp⟩
   · exact .inl h
   · exact .inr ⟨p, pv, h₁, h₂, hk p pv hp⟩
 
-theorem StoreBytes.pkeep (hk : PKeep K M M') {bs bsv : List AByte} (h : StoreBytes K M bs bsv) :
-    StoreBytes K M' bs bsv := by
+theorem StoreBytes.pkeep (hk : PLift K M K' M') {bs bsv : List AByte} (h : StoreBytes K M bs bsv) :
+    StoreBytes K' M' bs bsv := by
   rcases h with h | ⟨p, pv, hp, h₁, h₂⟩
   · exact .inl h
   · exact .inr ⟨p, pv, hk p pv hp, h₁, h₂⟩
 
-theorem PendRel.pkeep (hk : PKeep K M M') {st stv : PendStore} (h : PendRel K M st stv) : PendRel K M' st stv :=
+theorem ByteRel.pkeep (hk : PLift K M K' M') {o ov : AByte} (h : ByteRel K M o ov) : ByteRel K' M' o ov := by
+  rcases h with h | ⟨p, pv, k, h₁, h₂, hp⟩
+  · exact .inl h
+  · exact .inr ⟨p, pv, k, h₁, h₂, hk p pv hp⟩
+
+theorem BytesRel.pkeep (hk : PLift K M K' M') {bs bsv : List AByte} (h : BytesRel K M bs bsv) :
+    BytesRel K' M' bs bsv := by
+  induction h with
+  | nil => exact .nil
+  | cons ho _ ih => exact .cons (ho.pkeep hk) ih
+
+theorem PendRel.pkeep (hk : PLift K M K' M') {st stv : PendStore} (h : PendRel K M st stv) : PendRel K' M' st stv :=
   ⟨h.1, h.2.1, h.2.2.1, h.2.2.2.pkeep hk⟩
 
 mutual
-theorem ERel.pkeep (hk : PKeep K M M') {e ev : RExpr} : ERel K M e ev → ERel K M' e ev
+theorem ERel.pkeep (hk : PLift K M K' M') {e ev : RExpr} : ERel K M e ev → ERel K' M' e ev
   | .src e => .src e
   | .val fp hv => .val fp (hv.pkeep hk)
   | .loc fp hp => .loc fp (hk _ _ hp)
@@ -179,7 +204,7 @@ theorem ERel.pkeep (hk : PKeep K M M') {e ev : RExpr} : ERel K M e ev → ERel K
   | .hole fp => .hole fp
   | .pend hs h => .pend (hs.pkeep hk) (ERel.pkeep hk h)
 
-theorem ERels.pkeep (hk : PKeep K M M') {es esv : List RExpr} : ERels K M es esv → ERels K M' es esv
+theorem ERels.pkeep (hk : PLift K M K' M') {es esv : List RExpr} : ERels K M es esv → ERels K' M' es esv
   | .nil => .nil
   | .cons h hs => .cons (ERel.pkeep hk h) (ERels.pkeep hk hs)
 end
@@ -190,14 +215,14 @@ end
 
 /-- A real value a full expression takes against the view's: related, or
 held bytes (`ERel.held`). -/
-def RVRel (K : List Nat) (M : Mem) (v vv : Val) : Prop :=
+def RVRel (K : KG) (M : Mem) (v vv : Val) : Prop :=
   VRel K M v vv ∨ ∃ bs bsv, v = .agg bs ∧ vv = .agg bsv ∧ StoreBytes K M bs bsv
 
 /-- A real state against the view's: the same syntax, continuations and
 activation; related memories, expressions and returned values. The
 frames may differ: the fragment never reaches them (the view is run with
 no frames, `[]`, so that its return ends the derivation). -/
-inductive StRel (K : List Nat) : State → State → Prop
+inductive StRel (K : KG) : State → State → Prop
   | stmt {s k a stk stkv m mv} : MRel K m mv → StRel K (.stmt s k a stk m) (.stmt s k a stkv mv)
   | expr {e ev c k a stk stkv m mv} : MRel K m mv → ERel K m e ev →
       StRel K (.expr e c k a stk m) (.expr ev c k a stkv mv)
@@ -209,25 +234,26 @@ inductive StRel (K : List Nat) : State → State → Prop
   | refused : StRel K .refused .refused
 
 /-- **A real configuration against its view**: related states, the same trace. -/
-def SRel (K : List Nat) (c cv : State × List Event) : Prop := c.2 = cv.2 ∧ StRel K c.1 cv.1
+def SRel (K : KG) (c cv : State × List Event) : Prop := c.2 = cv.2 ∧ StRel K c.1 cv.1
 
 /-! ### What each rule of the fragment must give -/
 
 /-- **A real redex step, made alike in the view** (`Red`, real to view):
 given a related redex of the fragment in related memories, whose view has
 no undefined behaviour (`RedUB`, and a step if it is of the slice, `Step.exprUB`), the view makes a step to a related
-redex in related memories, keeping every other pointer related. -/
-def RedSim (K : List Nat) (X : Ctx) (r : RExpr) (M : Mem) (r' : RExpr) (M' : Mem) : Prop :=
+redex in related memories, keeping every other pointer related, the
+ghost extended by the identifiers the step issues. -/
+def RedSim (K : KG) (X : Ctx) (r : RExpr) (M : Mem) (r' : RExpr) (M' : Mem) : Prop :=
   ∀ V rv, MRel K M V → ERel K M r rv → rfragOK r = true → ¬ RedUB X rv V →
     (RedInSlice X.L.target (X.L.enums X.act.unit) rv → ∃ rv₀ V₀, Red X rv V rv₀ V₀) →
-    ∃ rv' V', Red X rv V rv' V' ∧ MRel K M' V' ∧ ERel K M' r' rv' ∧ PKeep K M M'
+    ∃ K' rv' V', K.Ext M K' ∧ Red X rv V rv' V' ∧ MRel K' M' V' ∧ ERel K' M' r' rv' ∧ PLift K M K' M'
 
 /-- **A view redex step has a real one** (`Red`, view to real). -/
-def RedProg (K : List Nat) (X : Ctx) (rv : RExpr) (V : Mem) : Prop :=
+def RedProg (K : KG) (X : Ctx) (rv : RExpr) (V : Mem) : Prop :=
   ∀ M r, MRel K M V → ERel K M r rv → rfragOK r = true → ∃ r' M', Red X r M r' M'
 
 /-- **A real redex undefined is undefined in the view** (`RedUB`). -/
-def RedUBSim (K : List Nat) (X : Ctx) (r : RExpr) (M : Mem) : Prop :=
+def RedUBSim (K : KG) (X : Ctx) (r : RExpr) (M : Mem) : Prop :=
   ∀ V rv, MRel K M V → ERel K M r rv → rfragOK r = true → RedUB X rv V
 
 end VerifiedCC.Logic.VCG

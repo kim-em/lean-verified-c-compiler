@@ -17,7 +17,7 @@ namespace VerifiedCC.Logic.VCG
 open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Sem VerifiedCC.Logic LeanCFrontend LeanCFrontend.Ast
 
 section
-variable {K : List Nat} {M V : Mem}
+variable {K : KG} {M V : Mem}
 
 theorem commit_ambRep (m : Mem) (p : Ptr) (c : Bool) : (m.commit p c).ambRep = m.ambRep := by
   cases p <;> simp only [Mem.commit] <;> (try split) <;> rfl
@@ -32,7 +32,7 @@ theorem commit_next (m : Mem) (p : Ptr) (c : Bool) : (m.commit p c).next = m.nex
   cases p <;> simp only [Mem.commit] <;> (try split) <;> rfl
 
 theorem memKeep_commit (m : Mem) (p : Ptr) (c : Bool) : MemKeep m (m.commit p c) :=
-  ⟨commit_ambRep m p c, fun x blk hb => ⟨blk, by rw [PtrTo.commit_blocks]; exact hb, rfl, fun _ => rfl, id, fun a o => ⟨a, o⟩⟩⟩
+  ⟨commit_ambRep m p c, Nat.le_of_eq (commit_ambNext m p c).symm, fun x blk hb => ⟨blk, by rw [PtrTo.commit_blocks]; exact hb, rfl, fun _ => rfl, id, fun a o => ⟨a, o⟩⟩⟩
 
 /-- A commit of `i`'s class, read at `j`. -/
 theorem choiceOf_commit_amb (m : Mem) {b₁ b₂ i : Nat} {s : PtrSub} (c : Bool) (j : Nat) :
@@ -44,31 +44,38 @@ theorem choiceOf_commit_amb (m : Mem) {b₁ b₂ i : Nat} {s : PtrSub} (c : Bool
     simp only [Mem.choiceOf]
   · simp [h]
 
+/-- A commit of a pointer whose class has a choice is no change. -/
+theorem commit_chosen {m : Mem} {b₁ b₂ i : Nat} {s : PtrSub} {c : Bool} {x : Bool} (hc : m.choiceOf i = some x) :
+    m.commit (.amb b₁ b₂ i s) c = m := by
+  simp [Mem.commit, hc]
+
 /-- The memories after a commit of related pointers to their upper
 blocks, related. -/
 theorem MRel.commit (h : MRel K M V) {p pv : Ptr} (hp : PRel K M p pv) :
     MRel K (M.commit p true) (V.commit pv true) := by
   have hk := memKeep_commit M p true
-  have hrep := h.ambRep
   have hblk : ∀ x, (M.commit p true).blocks x = M.blocks x := fun x => by rw [PtrTo.commit_blocks]
-  rcases hp with ⟨rfl, hnk⟩ | ⟨b₁, b₂, i, s, rfl, hi, -, rfl⟩
+  rcases hp with ⟨rfl, hnk, -⟩ | ⟨b₁, b₂, i, s, rfl, -, hi, -, hpv⟩
   · cases p with
     | amb b₁ b₂ i s =>
       have hi := hnk _ _ _ _ rfl
       have hci := h.choice i hi
+      obtain ⟨r₁, r₂, r₃⟩ := h.reps_keep (commit_ambRep M _ true) (commit_ambRep V _ true) (commit_ambNext M _ true)
       refine ⟨fun x => ?_, fun j hj => ?_, fun j hj => ?_, ?_, fun j hj h' => h.fresh j (by simpa [commit_ambNext] using hj) ((InK.congr hk.rep).mp h'), ?_,
-        fun y hy => by rw [hblk]; exact h.bounded y (by rwa [commit_next] at hy)⟩
+        fun y hy => by rw [hblk]; exact h.bounded y (by rwa [commit_next] at hy), r₁, r₂, r₃⟩
       · rw [hblk, PtrTo.commit_blocks]
         rcases h.blocks x with hn | ⟨b, bv, h₁, h₂, hr⟩
         · exact .inl hn
         · exact .inr ⟨b, bv, h₁, h₂, hr.mono hk⟩
       · have hj' := (InK.congr hk.rep).mp hj
         have hne : M.ambRep j ≠ M.ambRep i := fun e => hi (by obtain ⟨k, hk', e'⟩ := hj'; exact ⟨k, hk', e ▸ e'⟩)
-        rw [choiceOf_commit_amb, choiceOf_commit_amb, hrep]
-        simp only [hne, and_false, ↓reduceIte]
+        have hne' : V.ambRep j ≠ V.ambRep i := fun e => hne ((h.repOff i j hi).mpr e.symm).symm
+        rw [choiceOf_commit_amb, choiceOf_commit_amb]
+        simp only [hne, hne', and_false, ↓reduceIte]
         exact h.choiceK j hj'
       · have hj' : ¬ InK M K j := fun e => hj ((InK.congr hk.rep).mpr e)
-        rw [choiceOf_commit_amb, choiceOf_commit_amb, hrep, hci, h.choice j hj']
+        rw [choiceOf_commit_amb, choiceOf_commit_amb, hci, h.choice j hj']
+        simp only [(h.repOff j i hj').symm]
       · rw [commit_constraints, commit_constraints]; exact h.cons
       · have e₁ := h.rest
         simp only [Mem.commit, hci]
@@ -77,8 +84,14 @@ theorem MRel.commit (h : MRel K M V) {p pv : Ptr} (hp : PRel K M p pv) :
         · exact e₁
     | blk => exact h
     | addr => exact h
-  · refine ⟨fun x => ?_, fun j hj => ?_, fun j hj => ?_, ?_, fun j hj h' => h.fresh j (by simpa [commit_ambNext] using hj) ((InK.congr hk.rep).mp h'), ?_,
-        fun y hy => by rw [hblk]; exact h.bounded y (by rwa [commit_next] at hy)⟩
+  · have hV : V.commit pv true = V := by
+      rcases hpv with rfl | rfl
+      · rfl
+      · exact commit_chosen (h.choiceK i hi).1
+    rw [hV]
+    obtain ⟨r₁, r₂, r₃⟩ := h.reps_keep (commit_ambRep M _ true) rfl (commit_ambNext M _ true)
+    refine ⟨fun x => ?_, fun j hj => ?_, fun j hj => ?_, ?_, fun j hj h' => h.fresh j (by simpa [commit_ambNext] using hj) ((InK.congr hk.rep).mp h'), ?_,
+        fun y hy => by rw [hblk]; exact h.bounded y (by rwa [commit_next] at hy), r₁, r₂, r₃⟩
     · rw [hblk]
       rcases h.blocks x with hn | ⟨b, bv, h₁, h₂, hr⟩
       · exact .inl hn
@@ -173,22 +186,22 @@ theorem MRel.fragAddr (h : MRel K M V) (q : Ptr) : V.fragAddr q = M.fragAddr q :
 ambiguity of a class of `K`, read as itself with both candidates alive,
 or as one past the lower with the upper dead. -/
 theorem MRel.norm_cases (h : MRel K M V) {p pv : Ptr} (hp : PRel K M p pv) :
-    M.norm p = V.norm pv ∨ ∃ b₁ b₂ i s, p = .amb b₁ b₂ i s ∧ Adj M b₁ b₂ ∧ pv = .blk b₂ 0 s ∧
-      M.choiceOf i = none ∧
+    M.norm p = V.norm pv ∨ ∃ b₁ b₂ i s, p = .amb b₁ b₂ i s ∧ Adj M b₁ b₂ ∧ (pv = .blk b₂ 0 s ∨ pv = p) ∧
+      V.norm pv = .blk b₂ 0 s ∧ M.choiceOf i = none ∧
       ((M.aliveB b₂ = true ∧ M.aliveB b₁ = true ∧ M.norm p = p) ∨
         (M.aliveB b₂ = false ∧ M.norm p = .blk b₁ (M.blockSize b₁) .whole)) := by
-  rcases hp with ⟨rfl, hnk⟩ | ⟨b₁, b₂, i, s, rfl, hi, hadj, rfl⟩
+  rcases hp with ⟨rfl, hnk, -⟩ | ⟨b₁, b₂, i, s, rfl, -, hi, hadj, hpv⟩
   · left
     cases p with
     | amb b₁ b₂ i s => exact (h.norm_amb_eq (h.choice i (hnk _ _ _ _ rfl))).symm
     | _ => rfl
   · rcases h.choiceK' hi with ⟨-, hc | hc⟩
     · cases e₂ : M.aliveB b₂
-      · exact .inr ⟨b₁, b₂, i, s, rfl, hadj, rfl, hc, .inr ⟨e₂, by simp [Mem.norm, hc, e₂]⟩⟩
+      · exact .inr ⟨b₁, b₂, i, s, rfl, hadj, hpv, h.normv_K hi hpv, hc, .inr ⟨e₂, by simp [Mem.norm, hc, e₂]⟩⟩
       · cases e₁ : M.aliveB b₁
-        · left; simp [Mem.norm, hc, e₂, e₁]
-        · exact .inr ⟨b₁, b₂, i, s, rfl, hadj, rfl, hc, .inl ⟨e₂, e₁, by simp [Mem.norm, hc, e₂, e₁]⟩⟩
-    · left; simp [Mem.norm, hc]
+        · left; rw [h.normv_K hi hpv]; simp [Mem.norm, hc, e₂, e₁]
+        · exact .inr ⟨b₁, b₂, i, s, rfl, hadj, hpv, h.normv_K hi hpv, hc, .inl ⟨e₂, e₁, by simp [Mem.norm, hc, e₂, e₁]⟩⟩
+    · left; rw [h.normv_K hi hpv]; simp [Mem.norm, hc]
 
 /-- The upper candidate's address, read through the lower's end. -/
 theorem Adj.fragAddr {b₁ b₂ : BlockId} {s : PtrSub} (h : Adj M b₁ b₂) :
@@ -211,17 +224,15 @@ theorem MRel.intByte (h : MRel K M V) {o ov : AByte} (ho : ByteRel K M o ov) : V
     | frag q k => exact absurd rfl (hnf q k)
     | _ => rfl
   · simp only [Mem.intByte]
-    rcases h.norm_cases hp with he | ⟨b₁, b₂, i, s, rfl, hadj, rfl, -, ⟨h₂, -, hn⟩ | ⟨-, hn⟩⟩
+    rcases h.norm_cases hp with he | ⟨b₁, b₂, i, s, rfl, hadj, -, hvn, -, ⟨h₂, -, hn⟩ | ⟨-, hn⟩⟩
     · rw [← he, h.fragAddr]
-    · rw [hn, h.fragAddr, fragAddr_amb h₂]
-      rfl
-    · rw [hn, h.fragAddr, hadj.fragAddr]
-      rfl
+    · rw [hvn, hn, h.fragAddr, fragAddr_amb h₂]
+    · rw [hvn, hn, h.fragAddr, hadj.fragAddr]
 
 /-! ### Byte lists -/
 
 /-- Real bytes against the view's, one by one. -/
-inductive BytesRel (K : List Nat) (M : Mem) : List AByte → List AByte → Prop
+inductive BytesRel (K : KG) (M : Mem) : List AByte → List AByte → Prop
   | nil : BytesRel K M [] []
   | cons {o ov bs bsv} : ByteRel K M o ov → BytesRel K M bs bsv → BytesRel K M (o :: bs) (ov :: bsv)
 
@@ -348,7 +359,7 @@ theorem isAlive_of_aliveB {m : Mem} {b : BlockId} (h : m.aliveB b = true) : m.is
   · cases h
 
 /-- Related memories have the same placements (`AmbOps.lean`). -/
-def PlIff (K : List Nat) : Prop := ∀ M V, MRel K M V → ∀ pl, Placement M pl ↔ Placement V pl
+def PlIff (K : KG) : Prop := ∀ M V, MRel K M V → ∀ pl, Placement M pl ↔ Placement V pl
 
 /-- **Fragments read as integer bytes are exposed alike** in `M` and its
 view (`ExposeFrags`). -/
@@ -364,7 +375,7 @@ theorem MRel.exposeFrags (hpl : PlIff K) {bs : List AByte} {M' : Mem} (he : Expo
     · exact absurd rfl (hnf p i)
     cases he₁
     have hk₁ := memKeep_ptrToInt hpi
-    rcases h.norm_cases hp with hn | ⟨b₁, b₂, j, s, rfl, hadj, rfl, -, ⟨ha₂, -, hn⟩ | ⟨hd, hn⟩⟩
+    rcases h.norm_cases hp with hn | ⟨b₁, b₂, j, s, rfl, hadj, -, hvn, -, ⟨ha₂, -, hn⟩ | ⟨hd, hn⟩⟩
     · rw [hn] at hl hpi
       obtain ⟨V₁, hpi', h₁⟩ := h.ptrToInt (hpl _ _ h) hpi
       obtain ⟨V₂, he', h₂, hk₂⟩ := ih h₁ (hb'.mono hk₁)
@@ -378,12 +389,12 @@ theorem MRel.exposeFrags (hpl : PlIff K) {bs : List AByte} {M' : Mem} (he : Expo
         obtain ⟨cs, hv₂, -⟩ := h.blocks_some hb₂
         have hpv : PtrToInt V (.blk b₂ 0 s) V₁ (BitVec.ofNat 64 a) := by
           simpa using PtrToInt.blk (s := s) hv₂ (Nat.zero_le _) hx'
-        exact ⟨V₂, .fragLive ((h.isAlive b₂).mpr (isAlive_of_aliveB ha₂)) hpv he', h₂, hk₁.trans hk₂⟩
+        exact ⟨V₂, .fragLive (by rw [hvn]; exact (h.isAlive b₂).mpr (isAlive_of_aliveB ha₂)) (by rw [hvn]; exact hpv) he', h₂, hk₁.trans hk₂⟩
     · rw [hn] at hpi
       obtain ⟨hnl, hrd, hpz, -, -⟩ := h.dead_up (s := s) hadj hd
       obtain rfl := hpz _ _ hpi
       obtain ⟨V₂, he', h₂, hk₂⟩ := ih h hb'
-      exact ⟨V₂, .fragDead hnl hrd he', h₂, hk₂⟩
+      exact ⟨V₂, .fragDead (by rw [hvn]; exact hnl) (by rw [hvn]; exact hrd) he', h₂, hk₂⟩
   | @fragDead m m₁ m₂ p i bs hl hrd _ ih =>
     intro V bsv h hb
     cases hb with
@@ -392,7 +403,7 @@ theorem MRel.exposeFrags (hpl : PlIff K) {bs : List AByte} {M' : Mem} (he : Expo
     · exact absurd rfl (hnf p i)
     cases he₁
     have hk₁ := memKeep_revealDead hrd
-    rcases h.norm_cases hp with hn | ⟨b₁, b₂, j, s, rfl, hadj, rfl, -, ⟨ha₂, -, hn⟩ | ⟨hd, hn⟩⟩
+    rcases h.norm_cases hp with hn | ⟨b₁, b₂, j, s, rfl, hadj, -, hvn, -, ⟨ha₂, -, hn⟩ | ⟨hd, hn⟩⟩
     · rw [hn] at hl hrd
       obtain ⟨V₁, hrd', h₁⟩ := h.revealDead (hpl _ _ h) hrd
       obtain ⟨V₂, he', h₂, hk₂⟩ := ih h₁ (hb'.mono hk₁)
@@ -403,7 +414,7 @@ theorem MRel.exposeFrags (hpl : PlIff K) {bs : List AByte} {M' : Mem} (he : Expo
       obtain ⟨hnl, hrd', -, -, hdz⟩ := h.dead_up (s := s) hadj hd
       obtain rfl := hdz _ hrd
       obtain ⟨V₂, he', h₂, hk₂⟩ := ih h hb'
-      exact ⟨V₂, .fragDead hnl hrd' he', h₂, hk₂⟩
+      exact ⟨V₂, .fragDead (by rw [hvn]; exact hnl) (by rw [hvn]; exact hrd') he', h₂, hk₂⟩
   | @other m m' o bs hnf _ ih =>
     intro V bsv h hb
     cases hb with
@@ -427,7 +438,7 @@ theorem MRel.revealFrags (hpl : PlIff K) {bs : List AByte} {M' : Mem} (he : Reve
     · exact absurd rfl (hnf p i)
     cases he₁
     have hk₁ := memKeep_revealPtr hpi
-    rcases h.norm_cases hp with hn | ⟨b₁, b₂, j, s, rfl, hadj, rfl, -, ⟨ha₂, -, hn⟩ | ⟨hd, hn⟩⟩
+    rcases h.norm_cases hp with hn | ⟨b₁, b₂, j, s, rfl, hadj, -, hvn, -, ⟨ha₂, -, hn⟩ | ⟨hd, hn⟩⟩
     · rw [hn] at hl hpi
       obtain ⟨V₁, hpi', h₁⟩ := h.revealPtr (hpl _ _ h) hpi
       obtain ⟨V₂, he', h₂, hk₂⟩ := ih h₁ (hb'.mono hk₁)
@@ -437,12 +448,12 @@ theorem MRel.revealFrags (hpl : PlIff K) {bs : List AByte} {M' : Mem} (he : Reve
       | amb hx =>
         obtain ⟨V₁, hx', h₁⟩ := h.reveal (hpl _ _ h) hx
         obtain ⟨V₂, he', h₂, hk₂⟩ := ih h₁ (hb'.mono hk₁)
-        exact ⟨V₂, .fragLive ((h.isAlive b₂).mpr (isAlive_of_aliveB ha₂)) (.blk hx') he', h₂, hk₁.trans hk₂⟩
+        exact ⟨V₂, .fragLive (by rw [hvn]; exact (h.isAlive b₂).mpr (isAlive_of_aliveB ha₂)) (by rw [hvn]; exact .blk hx') he', h₂, hk₁.trans hk₂⟩
     · rw [hn] at hpi
       obtain ⟨hnl, hrd, -, hpz, -⟩ := h.dead_up (s := s) hadj hd
       obtain rfl := hpz _ hpi
       obtain ⟨V₂, he', h₂, hk₂⟩ := ih h hb'
-      exact ⟨V₂, .fragDead hnl hrd he', h₂, hk₂⟩
+      exact ⟨V₂, .fragDead (by rw [hvn]; exact hnl) (by rw [hvn]; exact hrd) he', h₂, hk₂⟩
   | @fragDead m m₁ m₂ p i bs hl hrd _ ih =>
     intro V bsv h hb
     cases hb with
@@ -451,7 +462,7 @@ theorem MRel.revealFrags (hpl : PlIff K) {bs : List AByte} {M' : Mem} (he : Reve
     · exact absurd rfl (hnf p i)
     cases he₁
     have hk₁ := memKeep_revealDead hrd
-    rcases h.norm_cases hp with hn | ⟨b₁, b₂, j, s, rfl, hadj, rfl, -, ⟨ha₂, -, hn⟩ | ⟨hd, hn⟩⟩
+    rcases h.norm_cases hp with hn | ⟨b₁, b₂, j, s, rfl, hadj, -, hvn, -, ⟨ha₂, -, hn⟩ | ⟨hd, hn⟩⟩
     · rw [hn] at hl hrd
       obtain ⟨V₁, hrd', h₁⟩ := h.revealDead (hpl _ _ h) hrd
       obtain ⟨V₂, he', h₂, hk₂⟩ := ih h₁ (hb'.mono hk₁)
@@ -462,7 +473,7 @@ theorem MRel.revealFrags (hpl : PlIff K) {bs : List AByte} {M' : Mem} (he : Reve
       obtain ⟨hnl, hrd', -, -, hdz⟩ := h.dead_up (s := s) hadj hd
       obtain rfl := hdz _ hrd
       obtain ⟨V₂, he', h₂, hk₂⟩ := ih h hb'
-      exact ⟨V₂, .fragDead hnl hrd' he', h₂, hk₂⟩
+      exact ⟨V₂, .fragDead (by rw [hvn]; exact hnl) (by rw [hvn]; exact hrd') he', h₂, hk₂⟩
   | @other m m' o bs hnf _ ih =>
     intro V bsv h hb
     cases hb with
@@ -480,7 +491,7 @@ def NoFragVal (v : Val) : Prop := (∀ p, v ≠ .ptr p) ∧ (∀ bs, v = .mixed 
 
 /-- A real value against the view's: the same, holding no pointer, or
 related pointers. -/
-def VRel (K : List Nat) (M : Mem) (v vv : Val) : Prop :=
+def VRel (K : KG) (M : Mem) (v vv : Val) : Prop :=
   (v = vv ∧ NoFragVal v) ∨ ∃ p pv, v = .ptr p ∧ vv = .ptr pv ∧ PRel K M p pv
 
 theorem VRel.mono {M' : Mem} (hk : MemKeep M M') {v vv : Val} (h : VRel K M v vv) : VRel K M' v vv := by
@@ -505,16 +516,32 @@ theorem NoFragVal.intABytes (m : Mem) (bs : List AByte) : NoFragVal (.mixed (bs.
   · intro bs' e; cases e; exact noFragVal_intABytes _ _
   · intro bs' e; cases e
 
-theorem MRel.bumpAmb (h : MRel K M V) : MRel K M.bumpAmb V.bumpAmb := by
-  have hk : MemKeep M M.bumpAmb := ⟨rfl, fun x blk hb => ⟨blk, hb, rfl, fun _ => rfl, id, fun a o => ⟨a, o⟩⟩⟩
-  refine ⟨fun x => ?_, fun j hj => h.choiceK j hj, fun j hj => h.choice j hj, h.cons,
-    fun j hj => h.fresh j (by simp [Mem.bumpAmb] at hj; omega), ?_, fun y hy => h.bounded y hy⟩
-  · rcases h.blocks x with hn | ⟨b, bv, h₁, h₂, hr⟩
+theorem memKeep_bumpAmb (M : Mem) : MemKeep M M.bumpAmb :=
+  ⟨rfl, Nat.le_succ _, fun x blk hb => ⟨blk, hb, rfl, fun _ => rfl, id, fun a o => ⟨a, o⟩⟩⟩
+
+/-- **Issuing an identifier**, with the ghost recording its candidates
+`pr`. -/
+theorem MRel.bumpAmb (h : MRel K M V) (pr : BlockId × BlockId) :
+    MRel (K.issue M.ambNext pr) M.bumpAmb V.bumpAmb := by
+  have h' := h.kext (K.issue_ext pr)
+  have hk := memKeep_bumpAmb M
+  refine ⟨fun x => ?_, fun j hj => h'.choiceK j hj, fun j hj => h'.choice j hj, h'.cons,
+    fun j hj => h'.fresh j (by simp [Mem.bumpAmb] at hj; omega), ?_, fun y hy => h'.bounded y hy,
+    fun j k hj => h'.repOff j k hj, fun i j hi hj e => ?_, fun k hk' j hjk => h'.repFresh k (by simp [Mem.bumpAmb] at hk'; omega) j hjk⟩
+  · rcases h'.blocks x with hn | ⟨b, bv, h₁, h₂, hr⟩
     · exact .inl hn
     · exact .inr ⟨b, bv, h₁, h₂, hr.mono hk⟩
   · have e₁ := h.rest
     simp only [Mem.bumpAmb, h.ambNext]
     rw [← e₁]
+  · simp only [Mem.bumpAmb] at hi hj e
+    by_cases ei : i = M.ambNext
+    · by_cases ej : j = M.ambNext
+      · rw [ei, ej]
+      · exact absurd (ei ▸ e) (h.repFresh _ (Nat.le_refl _) j ej ∘ Eq.symm)
+    · by_cases ej : j = M.ambNext
+      · exact absurd (ej ▸ e) (h.repFresh _ (Nat.le_refl _) i ei)
+      · exact h'.classPair i j (by omega) (by omega) e
 
 theorem MRel.cand (h : MRel K M V) {v : Nat} {b : BlockId} {blkv : Block} {a : Nat}
     (hc : Cand V v b blkv a) : ∃ blk, Cand M v b blk a ∧ blk.size = blkv.size := by
@@ -566,45 +593,67 @@ theorem MRel.notK_intToPtr (h : MRel K M V) {x : BitVec 64} {p : Ptr} (hi : IntT
   | one => cases hp
   | two => cases hp; exact h.fresh _ (Nat.le_refl _) hk
 
+/-- The candidates of an ambiguity (anything for another pointer). -/
+def ambPair : Ptr → BlockId × BlockId
+  | .amb b₁ b₂ _ _ => (b₁, b₂)
+  | _ => (0, 0)
+
+/-- A conversion's pointer, with the ghost recording its candidates. -/
+theorem pairOK_intToPtr {K : KG} {M : Mem} {x : BitVec 64} {p : Ptr} (hi : IntToPtr M x p) :
+    PairOK (K.issue M.ambNext (ambPair p)) M.bumpAmb p := by
+  intro b₁ b₂ i s hp
+  cases hi with
+  | none => cases hp
+  | one => cases hp
+  | two => cases hp; simp [KG.issue, ambPair, Mem.bumpAmb]
+
+theorem decode_ex {c : Chunk} {bsv : List AByte} {M' : Mem} {v : Val}
+    (h : ∃ V' v', Decode V c bsv V' v' ∧ MRel K M' V' ∧ VRel K M' v v' ∧ MemKeep M M') :
+    ∃ K' V' v', K.Ext M K' ∧ Decode V c bsv V' v' ∧ MRel K' M' V' ∧ VRel K' M' v v' ∧ MemKeep M M' := by
+  obtain ⟨V', v', h₁, h₂, h₃, h₄⟩ := h
+  exact ⟨K, V', v', .refl M K, h₁, h₂, h₃, h₄⟩
+
 /-- **Related bytes decode alike** in `M` and its view, read as a pointer
 from groups read alike (`WholeRel`). -/
 theorem MRel.decode (hpl : PlIff K) (h : MRel K M V) {c : Chunk} {bs bsv : List AByte} {M' : Mem} {v : Val}
     (hb : BytesRel K M bs bsv) (hw : c = .ptr ∨ c = .fnPtr → WholeRel K M bs bsv) (hd : Decode M c bs M' v) :
-    ∃ V' v', Decode V c bsv V' v' ∧ MRel K M' V' ∧ VRel K M' v v' ∧ MemKeep M M' := by
+    ∃ K' V' v', K.Ext M K' ∧ Decode V c bsv V' v' ∧ MRel K' M' V' ∧ VRel K' M' v v' ∧ MemKeep M M' := by
   cases hd with
   | ptrWhole hwp =>
     rcases hw (.inl rfl) with ⟨hn, -⟩ | ⟨p, pv, h₁, h₂, hp⟩
     · rw [hn] at hwp; cases hwp
     · rw [hwp] at h₁; cases h₁
-      exact ⟨V, _, .ptrWhole h₂, h, .inr ⟨_, pv, rfl, rfl, hp⟩, MemKeep.refl _⟩
-  | ptrInts hwp hr hi hp =>
+      exact decode_ex ⟨V, _, .ptrWhole h₂, h, .inr ⟨_, pv, rfl, rfl, hp⟩, MemKeep.refl _⟩
+  | @ptrInts _ m₂ _ p hwp hr hi hp =>
     rcases hw (.inl rfl) with ⟨-, hn⟩ | ⟨p, pv, h₁, -, -⟩
     · obtain ⟨V₂, hr', h₂, hk⟩ := h.revealFrags hpl hr hb
-      refine ⟨V₂.bumpAmb, _, .ptrInts hn hr' (by rw [h₂.intBytes (hb.mono hk)]; exact hi) (h₂.intToPtr hp),
-        h₂.bumpAmb, .inr ⟨_, _, rfl, rfl, .inl ⟨rfl, h₂.notK_intToPtr hp⟩⟩,
-        hk.trans ⟨rfl, fun x blk hb => ⟨blk, hb, rfl, fun _ => rfl, id, fun a o => ⟨a, o⟩⟩⟩⟩
+      have hn₂ : M.ambNext ≤ m₂.ambNext := hk.ambNext
+      refine ⟨K.issue m₂.ambNext (ambPair p), V₂.bumpAmb, _, (K.issue_ext _).anti hn₂,
+        .ptrInts hn hr' (by rw [h₂.intBytes (hb.mono hk)]; exact hi) (h₂.intToPtr hp),
+        h₂.bumpAmb _, .inr ⟨_, _, rfl, rfl, .inl ⟨rfl, h₂.notK_intToPtr hp, pairOK_intToPtr hp⟩⟩,
+        hk.trans (memKeep_bumpAmb _)⟩
     · rw [hwp] at h₁; cases h₁
   | int he hi =>
     obtain ⟨V₂, he', h₂, hk⟩ := h.exposeFrags hpl he hb
-    exact ⟨V₂, _, .int he' (by rw [h₂.intBytes (hb.mono hk)]; exact hi), h₂,
+    exact decode_ex ⟨V₂, _, .int he' (by rw [h₂.intBytes (hb.mono hk)]; exact hi), h₂,
       .inl ⟨rfl, .of_ne (fun _ e => by cases e) (fun _ e => by cases e) (fun _ e => by cases e)⟩, hk⟩
   | bool he hi hv =>
     obtain ⟨V₂, he', h₂, hk⟩ := h.exposeFrags hpl he hb
-    exact ⟨V₂, _, .bool he' (by rw [h₂.intBytes (hb.mono hk)]; exact hi) hv, h₂,
+    exact decode_ex ⟨V₂, _, .bool he' (by rw [h₂.intBytes (hb.mono hk)]; exact hi) hv, h₂,
       .inl ⟨rfl, .of_ne (fun _ e => by cases e) (fun _ e => by cases e) (fun _ e => by cases e)⟩, hk⟩
   | @flt f _ _ _ he hi =>
     obtain ⟨V₂, he', h₂, hk⟩ := h.exposeFrags hpl he hb
-    exact ⟨V₂, _, .flt he' (by rw [h₂.intBytes (hb.mono hk)]; exact hi), h₂,
+    exact decode_ex ⟨V₂, _, .flt he' (by rw [h₂.intBytes (hb.mono hk)]; exact hi), h₂,
       .inl ⟨rfl, .of_ne (fun _ e => by cases f <;> simp [fltOfBytes] at e) (fun _ e => by cases f <;> simp [fltOfBytes] at e)
         (fun _ e => by cases f <;> simp [fltOfBytes] at e)⟩, hk⟩
   | @cplx f _ _ _ he hi =>
     obtain ⟨V₂, he', h₂, hk⟩ := h.exposeFrags hpl he hb
-    exact ⟨V₂, _, .cplx he' (by rw [h₂.intBytes (hb.mono hk)]; exact hi), h₂,
+    exact decode_ex ⟨V₂, _, .cplx he' (by rw [h₂.intBytes (hb.mono hk)]; exact hi), h₂,
       .inl ⟨rfl, .of_ne (fun _ e => by cases f <;> simp [cplxOfBytes] at e) (fun _ e => by cases f <;> simp [cplxOfBytes] at e)
         (fun _ e => by cases f <;> simp [cplxOfBytes] at e)⟩, hk⟩
   | @indet _ _ m₂ hc₁ hc₂ he hi =>
     obtain ⟨V₂, he', h₂, hk⟩ := h.exposeFrags hpl he hb
-    refine ⟨V₂, _, .indet hc₁ hc₂ he' (by rw [h₂.intBytes (hb.mono hk)]; exact hi), h₂, .inl ⟨?_, ?_⟩, hk⟩
+    refine decode_ex ⟨V₂, _, .indet hc₁ hc₂ he' (by rw [h₂.intBytes (hb.mono hk)]; exact hi), h₂, .inl ⟨?_, ?_⟩, hk⟩
     · rw [h₂.intABytes (hb.mono hk)]
     · split
       · exact .of_ne (fun _ e => by cases e) (fun _ e => by cases e) (fun _ e => by cases e)
@@ -612,7 +661,7 @@ theorem MRel.decode (hpl : PlIff K) (h : MRel K M V) {c : Chunk} {bs bsv : List 
   | @ptrIndet _ m₂ hwp hr hi =>
     rcases hw (.inl rfl) with ⟨-, hn⟩ | ⟨p, pv, h₁, -, -⟩
     · obtain ⟨V₂, hr', h₂, hk⟩ := h.revealFrags hpl hr hb
-      refine ⟨V₂, _, .ptrIndet hn hr' (by rw [h₂.intBytes (hb.mono hk)]; exact hi), h₂, .inl ⟨?_, ?_⟩, hk⟩
+      refine decode_ex ⟨V₂, _, .ptrIndet hn hr' (by rw [h₂.intBytes (hb.mono hk)]; exact hi), h₂, .inl ⟨?_, ?_⟩, hk⟩
       · rw [h₂.intABytes (hb.mono hk)]
       · exact .intABytes _ _
     · rw [hwp] at h₁; cases h₁
@@ -620,18 +669,19 @@ theorem MRel.decode (hpl : PlIff K) (h : MRel K M V) {c : Chunk} {bs bsv : List 
     rcases hw (.inr rfl) with ⟨hn, -⟩ | ⟨p, pv, h₁, h₂, hp⟩
     · rw [hn] at hwp; cases hwp
     · rw [hwp] at h₁; cases h₁
-      exact ⟨V, _, .fnWhole h₂, h, .inr ⟨_, pv, rfl, rfl, hp⟩, MemKeep.refl _⟩
+      exact decode_ex ⟨V, _, .fnWhole h₂, h, .inr ⟨_, pv, rfl, rfl, hp⟩, MemKeep.refl _⟩
   | fnInts hwp hr hi hp =>
     rcases hw (.inr rfl) with ⟨-, hn⟩ | ⟨p, pv, h₁, -, -⟩
     · obtain ⟨V₂, hr', h₂, hk⟩ := h.revealFrags hpl hr hb
-      refine ⟨V₂, _, .fnInts hn hr' (by rw [h₂.intBytes (hb.mono hk)]; exact hi) (h₂.intToFunPtr hp), h₂,
-        .inr ⟨_, _, rfl, rfl, .inl ⟨rfl, ?_⟩⟩, hk⟩
-      intro b₁ b₂ i s he; cases hp <;> cases he
+      refine decode_ex ⟨V₂, _, .fnInts hn hr' (by rw [h₂.intBytes (hb.mono hk)]; exact hi) (h₂.intToFunPtr hp), h₂,
+        .inr ⟨_, _, rfl, rfl, .inl ⟨rfl, ?_, ?_⟩⟩, hk⟩
+      · intro b₁ b₂ i s he; cases hp <;> cases he
+      · intro b₁ b₂ i s he; cases hp <;> cases he
     · rw [hwp] at h₁; cases h₁
   | @fnIndet _ m₂ hwp hr hi =>
     rcases hw (.inr rfl) with ⟨-, hn⟩ | ⟨p, pv, h₁, -, -⟩
     · obtain ⟨V₂, hr', h₂, hk⟩ := h.revealFrags hpl hr hb
-      refine ⟨V₂, _, .fnIndet hn hr' (by rw [h₂.intBytes (hb.mono hk)]; exact hi), h₂, .inl ⟨?_, ?_⟩, hk⟩
+      refine decode_ex ⟨V₂, _, .fnIndet hn hr' (by rw [h₂.intBytes (hb.mono hk)]; exact hi), h₂, .inl ⟨?_, ?_⟩, hk⟩
       · rw [h₂.intABytes (hb.mono hk)]
       · exact .intABytes _ _
     · rw [hwp] at h₁; cases h₁
@@ -640,15 +690,15 @@ theorem MRel.decode (hpl : PlIff K) (h : MRel K M V) {c : Chunk} {bs bsv : List 
 positive width: the memories after it related, the values related. -/
 theorem MRel.load (hpl : PlIff K) (h : MRel K M V) {p pv : Ptr} (hp : PRel K M p pv) {c : Chunk} {al : Nat}
     {b off : Nat} {M' : Mem} {v : Val} (hc : 0 < c.size) (hl : Load M c al p b off M' v) :
-    ∃ V' v', Load V c al pv b off V' v' ∧ MRel K M' V' ∧ VRel K M' v v' ∧ MemKeep M M' := by
+    ∃ K' V' v', K.Ext M K' ∧ Load V c al pv b off V' v' ∧ MRel K' M' V' ∧ VRel K' M' v v' ∧ MemKeep M M' := by
   cases hl with
   | mk hr hb hd =>
     have hr' := h.resolve (hpl _ _ h) hp hc hr
     obtain ⟨cs, hv, hcs, hw⟩ := h.blocks_some hb
     have hk₁ := memKeep_commit M p true
-    obtain ⟨V', v', hd', h', hvr, hk⟩ := (h.commit hp).decode hpl ((BlkRel.getBytes hcs off c.size).mono hk₁)
+    obtain ⟨K', V', v', he, hd', h', hvr, hk⟩ := (h.commit hp).decode hpl ((BlkRel.getBytes hcs off c.size).mono hk₁)
       (fun hcp => by rcases hcp with rfl | rfl <;> exact (hw off).mono hk₁) hd
-    exact ⟨V', v', .mk hr' hv hd', h', hvr, hk₁.trans hk⟩
+    exact ⟨K', V', v', he.anti hk₁.ambNext, .mk hr' hv hd', h', hvr, hk₁.trans hk⟩
 
 /-! ### Stores -/
 
@@ -696,7 +746,7 @@ theorem setBytes_contents_in {B : Block} {off j : Nat} {bs : List AByte} (h₁ :
 
 /-- The bytes of a store, real against the view's: the same, none a
 fragment; or the fragments of related pointers. -/
-def StoreBytes (K : List Nat) (M : Mem) (bs bsv : List AByte) : Prop :=
+def StoreBytes (K : KG) (M : Mem) (bs bsv : List AByte) : Prop :=
   (bs = bsv ∧ ∀ o ∈ bs, ∀ p k, o ≠ .frag p k) ∨
     ∃ p pv, PRel K M p pv ∧ bs = (List.range 8).map (fun i => .frag p i) ∧
       bsv = (List.range 8).map (fun i => .frag pv i)
@@ -809,7 +859,7 @@ theorem MRel.update_blk (h : MRel K M V) {x : BlockId} {blk blk' blkv' : Block} 
     (hr : BlkRel K M blk' blkv') : MRel K (M.update x blk') (V.update x blkv') := by
   have hk : MemKeep M (M.update x blk') :=
     MemKeep.update hx hs (fun _ => ha) (fun h => he.trans h) (fun a o => ⟨by rw [hal]; exact a, by rw [ho]; exact o⟩)
-  refine ⟨fun y => ?_, fun j hj => ?_, fun j hj => ?_, h.cons, fun j hj h' => ?_, ?_, h.bounded_update hx⟩
+  refine ⟨fun y => ?_, fun j hj => ?_, fun j hj => ?_, h.cons, fun j hj h' => ?_, ?_, h.bounded_update hx, h.repOff, h.classPair, h.repFresh⟩
   · by_cases e' : y = x
     · subst e'; exact .inr ⟨blk', blkv', by simp [Mem.update], by simp [Mem.update], hr.mono hk⟩
     · simp only [Mem.update, e', ↓reduceIte]

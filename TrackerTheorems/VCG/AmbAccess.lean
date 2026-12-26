@@ -26,7 +26,7 @@ namespace VerifiedCC.Logic.VCG
 open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Sem VerifiedCC.Logic LeanCFrontend LeanCFrontend.Ast
 
 section
-variable {K : List Nat} {M V : Mem}
+variable {K : KG} {M V : Mem}
 
 theorem MRel.blocks_some (h : MRel K M V) {x : BlockId} {blk : Block} (hb : M.blocks x = some blk) :
     ∃ cs, V.blocks x = some { blk with contents := cs } ∧ (∀ j, ByteRel K M (blk.contents j) (cs j)) ∧
@@ -142,7 +142,7 @@ alike** in `M` and in its view (module documentation). -/
 theorem MRel.resolve (h : MRel K M V) (hpl : ∀ pl, Placement M pl ↔ Placement V pl) {p pv : Ptr}
     (hp : PRel K M p pv) {n al b' off' : Nat} (hn : 0 < n) (hr : M.Resolve (M.norm p) n al b' off') :
     V.Resolve (V.norm pv) n al b' off' := by
-  rcases hp with ⟨rfl, hnk⟩ | ⟨b₁, b₂, i, s, rfl, hk, -, rfl⟩
+  rcases hp with ⟨rfl, hnk, -⟩ | ⟨b₁, b₂, i, s, rfl, -, hk, -, hpv⟩
   · cases p with
     | blk b off s => exact h.resolve_blk hpl hr
     | addr a => cases hr
@@ -158,14 +158,14 @@ theorem MRel.resolve (h : MRel K M V) (hpl : ∀ pl, Placement M pl ↔ Placemen
           | amb hb ha ho hn' hA =>
             obtain ⟨cs, hv, -⟩ := h.blocks_some hb
             exact .amb hv ha ho hn' ((aligned_iff hpl).mp hA)
-  · exact h.resolve_K hpl hk hn hr
+  · rw [h.normv_K hk hpv]; exact h.resolve_K hpl hk hn hr
 
 /-- **An access through related pointers that resolves in the view
 resolves alike in `M`** (the converse of `MRel.resolve`). -/
 theorem MRel.resolve' (h : MRel K M V) (hpl : ∀ pl, Placement M pl ↔ Placement V pl) {p pv : Ptr}
     (hp : PRel K M p pv) {n al b' off' : Nat} (hr : V.Resolve (V.norm pv) n al b' off') :
     M.Resolve (M.norm p) n al b' off' := by
-  rcases hp with ⟨rfl, hnk⟩ | ⟨b₁, b₂, i, s, rfl, hk, -, rfl⟩
+  rcases hp with ⟨rfl, hnk, -⟩ | ⟨b₁, b₂, i, s, rfl, -, hk, -, hpv⟩
   · cases p with
     | blk b off s => exact h.resolve_blk' hpl hr
     | addr a => cases hr
@@ -181,7 +181,7 @@ theorem MRel.resolve' (h : MRel K M V) (hpl : ∀ pl, Placement M pl ↔ Placeme
           | amb hb ha ho hn' hA =>
             obtain ⟨blk, cs, hb', rfl, -⟩ := h.blocks_some' hb
             exact .amb hb' ha ho hn' ((aligned_iff hpl).mpr hA)
-  · exact h.resolve_K' hpl hk hr
+  · rw [h.normv_K hk hpv] at hr; exact h.resolve_K' hpl hk hr
 
 /-- **A change of a block's address, exposure or sharing**, made alike
 in `M` and its view, keeps them related, the address kept once revealed
@@ -193,7 +193,7 @@ theorem MRel.update_meta (h : MRel K M V) {x : BlockId} {blk : Block} {cs : Nat 
       (V.update x { blk with contents := cs, addr := a, exposed := e, shared := sh }) := by
   have hk : MemKeep M (M.update x { blk with addr := a, exposed := e, shared := sh }) :=
     MemKeep.update hx rfl ha he (fun a o => ⟨a, o⟩)
-  refine ⟨fun y => ?_, fun j hj => ?_, fun j hj => ?_, h.cons, fun j hj => ?_, ?_, h.bounded_update hx⟩
+  refine ⟨fun y => ?_, fun j hj => ?_, fun j hj => ?_, h.cons, fun j hj => ?_, ?_, h.bounded_update hx, h.repOff, h.classPair, h.repFresh⟩
   · by_cases e' : y = x
     · subst e'
       obtain ⟨cs', hv', hc', hw'⟩ := h.blocks_some hx
