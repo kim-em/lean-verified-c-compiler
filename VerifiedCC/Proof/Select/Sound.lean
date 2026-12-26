@@ -1302,7 +1302,7 @@ theorem farith_sound (f : C.FFmt) (op : FBin) : RuleSound (.farith f op .reg .re
     obtain ⟨rb, rfl⟩ := hreg rfl
     instr_step hi
     obtain ⟨v, hev, w, hew, rfl, rfl⟩ := hi
-    refine ⟨_, ?_, destHolds_setW fa.temps x (farithBits op₁ f₁ v w) act.regs⟩
+    refine ⟨_, ?_, destHolds_setW fa.temps x (FL.prof.flt.arith op₁ f₁ v w) act.regs⟩
     simp only [farithCode, destOf, instrDst, Dest.r, Operands.reg, Operands.opnd, List.getElem?_cons_zero,
       List.getElem?_cons_succ, List.map, sx]
     simp only [execs, exec, fget_of (hva v hev), fget_of (show low _ (act.regs rb) = _ from hvb w hew),
@@ -1320,7 +1320,7 @@ theorem fconv_sound (f f' : C.FFmt) : RuleSound (.fconv f f' .reg) none (fconvCo
     obtain ⟨r, rfl, -, hv⟩ := oner_holes (ms := []) hs hh
     instr_step hi
     obtain ⟨v, hev, rfl, rfl⟩ := hi
-    refine ⟨_, ?_, destHolds_setW fa.temps x (fconvBits f₁ f₂ v) act.regs⟩
+    refine ⟨_, ?_, destHolds_setW fa.temps x (FL.prof.flt.conv f₁ f₂ v) act.regs⟩
     simp only [fconvCode, destOf, instrDst, Dest.r, Operands.reg, Operands.opnd, List.getElem?_cons_zero,
       List.map, sx]
     simp only [execs, exec, fget_of (hv v hev), Res.pure_eq, set_fput]

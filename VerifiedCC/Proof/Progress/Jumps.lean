@@ -285,6 +285,10 @@ theorem JF.recordEv {stk : List Frame} (h : ∀ f ∈ stk, JF f) (ev : Event) : 
     · exact JF.recordEv (fun f hf => h f (List.mem_cons_of_mem _ hf)) ev f hf
   | .asm .. :: _, h => exact ((h _ (List.mem_cons_self ..)) : False).elim
 
+theorem JF.recordEvs : ∀ {stk : List Frame} (evs : List Event), (∀ f ∈ stk, JF f) → ∀ f ∈ evs.foldl C.recordEv stk, JF f
+  | _, [], h => h
+  | _, ev :: evs, h => by simpa using JF.recordEvs evs (JF.recordEv h ev)
+
 /-- A function of the units has its jumps where `Typed.jumps` puts them:
 every `continue` inside a loop of the body, every `break` inside a loop
 or a `switch` of it (C17 6.8.6.2p1, 6.8.6.3p1). `goto` is checked
@@ -400,9 +404,7 @@ theorem JInv.step_gr (hU : UnitsAt ⟨fl, vo, va, am⟩ L) (hvv : va = true → 
   | exprUB | exprUBSome | exprConflictUB | callUB | callPreUB | callPreCompUB => trivial
   | vol => exact ⟨hj.1, hj.2.1, JF.recordEv hj.2.2 _⟩
   | volUB => trivial
-  | volRMW _ hp hv =>
-    obtain ⟨-, -, -, -, -, he, -⟩ := hs
-    exact ((plug_GR hp.plug he).1.not_volRMW hv).elim
+  | volRMW => exact ⟨hj.1, hj.2.1, JF.recordEvs _ hj.2.2⟩
   | volRMWUB | volRMWReadConflictUB | asmVolRMWConflictUB | asmVolRMWConflictTmpsUB => trivial
   | atomic => exact hj
   | atomicVol => exact ⟨hj.1, hj.2.1, JF.recordEv hj.2.2 _⟩

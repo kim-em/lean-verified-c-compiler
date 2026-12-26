@@ -293,10 +293,32 @@ theorem sliceAt_local_align {es : Array EnumInfo} {fl vo : Bool} {fn : String} {
       rw [hq]; rcases hsh with ⟨k, -, rfl | ⟨_, rfl, -⟩, -⟩ | ⟨q', τ', rfl, -⟩ <;> simp [Slice.QualType.compObject?]
     have hf : Slice.QualType.flt? v.type = none := by
       rw [hq]; rcases hsh with ⟨k, -, rfl | ⟨_, rfl, -⟩, -⟩ | ⟨q', τ', rfl, -⟩ <;> simp [Slice.QualType.flt?]
-    simp only [Slice.checkLocal, rej_append, isEmpty_append] at h
-    have h1 := h.1.2
-    split at h1
-    · simp [reject_append_ne] at h1
+    cases hvv : C.hasVolatile v.type
+    case true =>
+      -- A volatile parameter or automatic object of the slice (the third
+      -- volatile flip): a volatile integer, aligned as its type without
+      -- the qualifier (`Slice.checkAlign`).
+      have hA := SliceCheck.checkLocal_autoVol h hvv
+      have hal := (SliceCheck.checkLocal_parts h).2.2
+      rw [hq] at hA hal hvv
+      rcases hsh with ⟨k, hk, rfl | ⟨_, rfl, -⟩, rfl⟩ | ⟨q', τ', rfl, -⟩
+      · simp only [Slice.autoVolTy, Slice.volObjTy, Bool.and_eq_true] at hA
+        unfold Slice.checkAlign at hal
+        simp only [hvv, ↓reduceIte, Slice.QualType.unVol, Slice.QualType.object?, Slice.QualType.slice?] at hal
+        simp only [Slice.sliceQualsAt, Bool.true_or, Bool.true_and, Bool.and_eq_true, beq_iff_eq,
+          Bool.not_eq_true'] at hA
+        simp only [Slice.sliceQuals, Slice.sliceQualsAt, hA.1.1.1.1, hA.1.1.1.2, Slice.CType.slice?, hk] at hal
+        simp only [Bool.not_false, beq_self_eq_true, Bool.and_self, Bool.or_false, ↓reduceIte, Option.map_some] at hal
+        split at hal
+        · rename_i hc'
+          simp only [Bool.or_eq_true, beq_iff_eq, Bool.and_eq_true, decide_eq_true_eq] at hc'
+          rcases hc' with hc' | ⟨⟨hc', -⟩, -⟩
+          · exact hc'
+          · omega
+        · simp [reject_ne] at hal
+      · simp [Slice.autoVolTy, Slice.volObjTy] at hA
+      · simp [Slice.autoVolTy, Slice.volObjTy] at hA
+    have h1 := SliceCheck.checkLocal_noVol h hvv
     simp only [Slice.checkObjTy, ho, hc] at h1
     cases hp : Slice.QualType.sliceP? es v.type with
     | none =>
@@ -307,7 +329,7 @@ theorem sliceAt_local_align {es : Array EnumInfo} {fl vo : Bool} {fn : String} {
       have := Lower.sliceV_of_sliceP hp
       change Slice.QualType.sliceV? es v.type = some τ at hτ
       rw [hτ] at this; cases this
-      exact check_align_sliceP (by simp only [Slice.checkLocal, rej_append, isEmpty_append]; exact h) ho hp
+      exact check_align_sliceP h ho hp
 
 /-- `DefSliceAt` without its function type's fact: what `Slice.checkAt
 fl` and `Typed.checkAt fl · false vo` say of the parameters and objects
@@ -475,13 +497,16 @@ theorem memResAt {am : Bool} {fl vo : Bool} {ps : List Program} {R : Nat → Lis
   exact memRes_of_check (isEmpty_append.1 (isEmpty_append.1 hsrc).1).1
 
 /-- At the flag `fl`, the received types of the parameters of a
-definition of a unit that lowers slice as the declared ones and, at
-`true`, are of the declared ones' floating types (`Slice.checkFunction`):
-`Progress.UnitsAt.incoming`. -/
+definition of a unit that lowers slice as the declared ones (for a K&R
+definition, as the declared ones without their volatile qualifiers,
+`Slice.QualType.unVol`) and, at `true`, are of the declared ones'
+floating types (`Slice.checkFunction`): `Progress.UnitsAt.incoming`. -/
 theorem defIncomingFlAt {am : Bool} {fl vo : Bool} {ps : List Program} {R : Nat → List String} {us : List Lc.Unit} (hl : LowersAt ⟨fl, vo, false, am⟩ R ps us)
     {P : Program} (hP : P ∈ ps) {d : FunctionDecl} (hd : d ∈ P.functions.toList) {body : FunctionBody}
     (hb : d.body = some body) :
-    ∀ p ∈ body.params.toList, Slice.QualType.slice? P.enums p.incoming = Slice.QualType.slice? P.enums p.var.type ∧
+    ∀ p ∈ body.params.toList,
+      Slice.QualType.slice? P.enums p.incoming =
+        Slice.QualType.slice? P.enums (if body.knr && !d.type.prototyped then Slice.QualType.unVol p.var.type else p.var.type) ∧
       (fl = true → Slice.QualType.flt? p.incoming = Slice.QualType.flt? p.var.type) := by
   obtain ⟨u, hu, rfl⟩ := List.getElem_of_mem hP
   obtain ⟨U, hU⟩ := lowerAt_unit hl (List.getElem?_eq_getElem hu)
@@ -893,5 +918,41 @@ theorem objPos_init {am : Bool} {fl vo : Bool} {ps : List Program} [Profiles ps]
       rw [hb] at hb'; cases hb'
       exact hst.2.2.2.2.2.1
     · rw [hm.noOther b (Nat.le_of_not_lt hn)] at hb; cases hb
+
+open VolFree in
+/-- **The parameters and automatic objects of a unit that lowers have
+`AutoVolOK`** (the third volatile flip): an object with no volatile part
+has case (a), no subobject of it volatile (its type is `Good`,
+`def_vars_good`, and so is each subobject, `WellTyped.subobject_good`,
+whose qualifiers have no `volatile`); one with a volatile part case (b),
+an `AutoVolTy` (`Slice.checkLocal`'s `autoVolTy`, `autoVolTy_of_bool`).
+A parameter of case (b) is a scalar, since a parameter has a `sliceAt?`
+type or a floating one (`defParams`), and an array has neither; a local
+of case (b) is initialised at its declaration (`Slice.compFunction`'s
+R4, `def_vars_checks`). -/
+theorem autoVolOK_of_lower {am : Bool} {fl vo : Bool} {ps : List Program} {R : Nat → List String} {us : List Lc.Unit}
+    (hl : LowersAt ⟨fl, vo, false, am⟩ R ps us) : ∀ P ∈ ps, AutoVolOK Target.x86_64_linux P := by
+  intro P hP
+  obtain ⟨u, hu, rfl⟩ := List.getElem_of_mem hP
+  have h := inSlice_of_lowers hl (List.getElem?_eq_getElem hu)
+  intro d hd b hb
+  have hg := def_vars_good h hd hb
+  refine ⟨fun v hv => ?_, fun p hp hA => ?_, fun v hv hA => ?_⟩
+  · cases hnv : C.hasVolatile v.type
+    · exact .inl fun path _ _ hsub =>
+        C.VolFree.hasVolatile_quals (WellTyped.subobject_good path v.type ((hg v hv).1 hnv) hsub).1
+    · exact .inr (autoVolTy_of_bool ((hg v hv).2 hnv))
+  · have hpar := (SF.defParams hl (List.getElem?_eq_getElem hu) hd hb).params p hp
+    generalize p.var.type = pt at hA hpar ⊢
+    obtain ⟨t, q, w⟩ := pt
+    cases t
+    case int k => exact ⟨k, q, w, rfl⟩
+    case array e n =>
+      exfalso
+      rcases hpar with ⟨τ, hτ, -⟩ | ⟨-, k, hk, -⟩
+      · rw [sliceAt_array] at hτ; cases hτ
+      · simp [Frontend.Slice.QualType.flt?] at hk
+    all_goals exact hA.elim
+  · exact (def_vars_checks h hd hb).2 v hv hA.hasVolatile
 
 end VerifiedCC.Proof.Lower

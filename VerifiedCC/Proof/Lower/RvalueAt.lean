@@ -200,7 +200,7 @@ theorem nodeF_convLvalue {cf fe : Bool} {rp} (hc : Compat X Y) {ty : QualType} {
   obtain ⟨hl, hf, hty⟩ := h
   obtain ⟨k, hk⟩ := isFlt_of hf
   have hk' : Slice.QualType.flt? ty = some k := (fltKind_beq.mp hty).trans hk
-  rw [rvalueNode]
+  (rw [rvalueNode]; all_goals (first | exact not_bfDesig (isBfDesig_of_lvalue hl) | skip))
   refine Succ.bind (ih hl) fun _ _ => Succ.bind (succ_styOfF hc.T hk') fun _ _ => ?_
   refine Succ.bind (succ_alignOfF hc.T hk) fun _ _ => ?_
   exact Succ.bind (succ_fresh _) fun _ _ => Succ.bind (succ_loadI _ _ _ _ (flt_nonvol hf)) fun _ _ => Succ.pure trivial
@@ -409,7 +409,7 @@ theorem nodeF_assign (hc : Compat X Y) {ty : QualType} {l r} (ihl : IHL X Y l tr
   simp only [Typed.nodeF, Bool.and_eq_true, and_assoc] at h
   obtain ⟨hl, hf, hr, hrl, -⟩ := h
   obtain ⟨k, hk⟩ := isFlt_of hf
-  rw [rvalueNode_assign fun _ h => by rw [flt?_ty hk] at h; cases h]
+  rw [rvalueNode_assign (fun _ h => by rw [flt?_ty hk] at h; cases h) (isBfDesig_of_lvalue hl)]
   refine Succ.bind (ihl hl) fun _ _ => Succ.bind (succ_styOfF hc.T hk) fun t ht => ?_
   subst ht
   refine Succ.bindF (ihr hr) ((fltOf_eq hrl).trans hk) fun _ => Succ.bind (succ_asTy rfl) fun _ _ => ?_
@@ -426,7 +426,7 @@ theorem nodeF_compoundAssign (hc : Compat X Y) {fe : Bool} {ty : QualType} {op k
   | some kc =>
   rw [hkc] at hk hrc
   obtain ⟨o, ho⟩ := fbinOf_some hop
-  rw [rvalueNode]
+  (rw [rvalueNode]; all_goals (first | exact not_bfDesig (isBfDesig_of_lvalue hl) | skip))
   refine Succ.bind (ihl hl) fun _ _ => Succ.bindF (ihr hr) (fltKind_beq.mp hrc) fun er => ?_
   -- The lvalue's type: an integer type other than `_Bool`, or floating.
   have hlv : l.ty.quals.volatile = false := by
@@ -477,7 +477,7 @@ theorem nodeF_incDec (hc : Compat X Y) {fe : Bool} {ty : QualType} {pre inc l k 
   obtain ⟨hl, hf, hct, hk, -⟩ := h
   obtain ⟨kl, hkl⟩ := isFlt_of hf
   rw [Typed.fltOf, hkl] at hk hct
-  rw [rvalueNode]
+  (rw [rvalueNode]; all_goals (first | exact not_bfDesig (isBfDesig_of_lvalue hl) | skip))
   refine Succ.bind (ihl hl) fun _ _ => Succ.bind (succ_styOfF hc.T hkl) fun _ h1 => ?_
   refine Succ.bind (succ_styOfF hc.T (fltKind_beq.mp hct)) fun _ h2 => ?_
   subst h1 h2

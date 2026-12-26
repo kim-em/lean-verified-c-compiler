@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.AtomPins
+import VerifiedCC.Proof.Lower.BfPins
 import VerifiedCC.Proof.Lower.CatchUp
 import VerifiedCC.Proof.Lower.VlaTyped
 import VerifiedCC.Proof.Lower.VlaViews
@@ -224,6 +225,9 @@ theorem lowR_void {X : ECtx} {Y : Typed.Ctx} {va vo am : Bool} :
       rw [sliceAt_voidTy hv] at hs
       rw [← hs] at ht
       simp at ht
+  -- bf: generalised by BF-4b
+  | _, _, _, _, _, _, .bfload .., ht, _ | _, _, _, _, _, _, .bfassign .., ht, _
+  | _, _, _, _, _, _, .bfcompound .., ht, _ | _, _, _, _, _, _, .bfincDec .., ht, _ => by bf_untyped ht
   | _, _, _, _, _, _, .assign .., ht, hv => by
     replace ht := expr_void ht hv (fun _ _ _ h => by cases h)
     simp only [Ast.Expr.ty] at hv

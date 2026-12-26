@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.AtomPins
+import VerifiedCC.Proof.Lower.BfPins
 import VerifiedCC.Proof.Lower.ExprExt
 
 /-!
@@ -1496,6 +1497,15 @@ theorem LowRAt.decomp : ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → co
       (fun h1 h2 h3 => LowRAt.decomp hr h1 (gr_src h2) (tr_src h3)) gg tt
   | _, _, _, _, _, _, .fincDec hl h₁ h₂ hal hk, _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
     dec_fincDec (.src hl) h₁ h₂ hal hk (fun h1 h2 h3 => LowLAt.decomp hl h1 (gr_src h2) (tr_src h3)) gg tt
+  -- bf: generalised by BF-4b
+  | _, _, _, _, _, _, .bfload .., _, _, ht | _, _, _, _, _, _, .bfassign .., _, _, ht
+  | _, _, _, _, _, _, .bfcompound .., _, _, ht | _, _, _, _, _, _, .bfincDec .., _, _, ht => by
+    exfalso
+    rcases ht with h | h | h | h
+    · exact typed_bf (by simp [BfNode, isBfDesig]) h
+    · simp [Typed.lvalue] at h
+    · simp [Typed.callee] at h
+    · obtain ⟨_, _, _, _, _, _, _, _, he, -, hl⟩ := h; cases he <;> simp [Typed.lvalue] at hl
   | _, _, _, _, _, _, .aload hl hA' ho, _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
     dec_aload (.src hl) hA' ho (fun h1 h2 h3 => LowLAt.decomp hl h1 (gr_src h2) (tr_src h3)) gg tt
   | _, _, _, _, _, _, .astore hl hA' ho hr, _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
@@ -1762,9 +1772,17 @@ theorem MRAt.decomp : ∀ {fl k n code r n'}, MRAt X G ρ m fl k n code r n' →
   -- At `vla := false` no variably modified node is typed (`not_srcT_vm`).
   | _, _, _, _, _, _, .vlaSizeof .., _, _, ht | _, _, _, _, _, _, .vmPtrAdd .., _, _, ht
   | _, _, _, _, _, _, .vmPtrAddSz .., _, _, ht | _, _, _, _, _, _, .vmPtrDiff .., _, _, ht
-  | _, _, _, _, _, _, .vmPtrDiffSz .., _, _, ht => by
+  | _, _, _, _, _, _, .vmPtrDiffSz .., _, _, ht | _, _, _, _, _, _, .vmPtrCompound .., _, _, ht
+  | _, _, _, _, _, _, .vmPtrCompoundSz .., _, _, ht | _, _, _, _, _, _, .vmPtrIncDec .., _, _, ht
+  | _, _, _, _, _, _, .vmPtrIncDecSz .., _, _, ht => by
     obtain ⟨⟨_, _, h⟩, -⟩ := tr_op ht
     exact (not_srcT_vm rfl h).elim
+  | _, _, _, _, _, _, .vlaBound .., _, _, ht => by
+    obtain ⟨⟨_, _, h⟩, -⟩ := tr_op ht
+    exact (not_srcT_vlaBound h).elim
+  | _, _, _, _, _, _, .vlaBoundRight .., _, _, ht => by
+    cases ht with
+    | seqd hn _ => obtain ⟨_, _, h⟩ := hn; exact (not_srcT_vlaBound h).elim
 
 theorem MLAt.decomp : ∀ {fl k n code p n'}, MLAt X G ρ m fl k n code p n' → code ≠ [] → GR L a k → TRAt Y ⟨fl, vo, false, am⟩ k →
     DecompAt L a X G Y ρ m ⟨fl, vo, false, am⟩ k n code (MLPAt X G fl n p n')
