@@ -48,4 +48,26 @@ example {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : B
     reach_vcg_assign hIK hF rfl rfl hlo (v := 1) (by c_val) (by decide) hK hI₁ fun M' hF' _ hI' =>
       reach_nullDo hIK (x := 1) (by c_val) hI' (fun _ hI'' => hloop M' hF' hI'') (fun h => absurd h (by decide))
 
+/-- The body `{ x = 1; }` as a compound statement. -/
+abbrev rdoBody (l : SrcPos) : Stmt :=
+  .block #[] #[.expr (.mk (.assign (.mk (.var (.local "x")) rdoI .lvalue l) (.mk (.intConst 1) rdoI .rvalue l)) rdoI .rvalue l)]
+
+/-- **`do { x = 1; } while (x);` by the tactics** (C17 6.8.2, 6.8.5.2p1):
+`c_enter` enters the loop, `c_vcg` runs the block (entry, the assignment,
+the block's end) to the test, which reads the written slot, and its
+nonzero branch goes back to the loop's head. -/
+example {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} (hIK : IKeep I K)
+    {m₀ : Mem} {A : Act} {M : Mem} {c bx : BlockId}
+    (hF : Fr L m₀ A [⟨c, 1, [⟨"x", bx, .int 4 true 4, .int 0⟩]⟩] M)
+    (hlo : LayOK L A rdoI (.int 4 true 4)) (hK : ∀ b, K b → b < m₀.next)
+    {k : Cont} {stk : List Frame} {log : List Event} {l : SrcPos}
+    (hI : I (.stmt (.doWhile (rdoBody l) (rdoX l)) k A stk M, log))
+    (hloop : ∀ M', Fr L m₀ A [⟨c, 1, [⟨"x", bx, .int 4 true 4, .int 1⟩]⟩] M' →
+      I (.stmt (.doWhile (rdoBody l) (rdoX l)) k A stk M', log) →
+      Reach (openLTS L E) I W Q (.stmt (.doWhile (rdoBody l) (rdoX l)) k A stk M', log)) :
+    Reach (openLTS L E) I W Q (.stmt (.doWhile (rdoBody l) (rdoX l)) k A stk M, log) := by
+  c_enter
+  c_vcg
+  exact hloop _ ‹_› ‹_›
+
 end VerifiedCC.Logic.VCG.Examples

@@ -147,24 +147,79 @@ example (hF : Fr L m₀ A S M) {s : Slot} (hl : look S "p" = some s) (hlay : s.l
   rfl
 
 
-/-! The short-circuit rules first (`cv_logAnd0`, `cv_logOr1`): the inferred
-value is the constant, also when the other operand has a value. -/
+/-! The short-circuit rules first (`ar_zero`, `or_nz`): the inferred value
+is the constant, also when the other operand has a value; the left operand
+computed once (a 12-deep chain at the default heartbeats); and a match that
+would leave a refuted goal is not taken over the full evaluation's. -/
 
+/-- `a || b`, `a` symbolic and nonzero, `b` with a value: 1. -/
 example {X : Ctx} {m : Mem} {a b : Ast.Expr} {ty : QualType} {cat : ValueCat} {loc : SrcPos} {x y : Int}
     (ha : opVal X m a = some x) (hx : x ≠ 0) (hb : opVal X m b = some y) :
     condVal X m (.mk (.logOr a b) ty cat loc) = some 1 := by
   rw [show condVal X m (.mk (.logOr a b) ty cat loc) = some _ by c_val]
 
-example {X : Ctx} {m : Mem} {a b : Ast.Expr} {ty : QualType} {cat : ValueCat} {loc : SrcPos} {y : Int}
-    (ha : opVal X m a = some 0) (hb : opVal X m b = some y) :
+/-- `a && b`, `a` symbolic and 0, `b` with a value: 0. -/
+example {X : Ctx} {m : Mem} {a b : Ast.Expr} {ty : QualType} {cat : ValueCat} {loc : SrcPos} {x y : Int}
+    (ha : opVal X m a = some x) (hx : x = 0) (hb : opVal X m b = some y) :
     condVal X m (.mk (.logAnd a b) ty cat loc) = some 0 := by
   rw [show condVal X m (.mk (.logAnd a b) ty cat loc) = some _ by c_val]
 
-/-- `b` with no value: only the short-circuit rule applies. -/
+/-- `b` with no value: only the short-circuit rules apply. -/
 example {X : Ctx} {m : Mem} {a b : Ast.Expr} {ty : QualType} {cat : ValueCat} {loc : SrcPos}
     (ha : opVal X m a = some 0) :
     condVal X m (.mk (.logAnd a b) ty cat loc) = some 0 := by
   rw [show condVal X m (.mk (.logAnd a b) ty cat loc) = some _ by c_val]
+
+example {X : Ctx} {m : Mem} {a b : Ast.Expr} {ty : QualType} {cat : ValueCat} {loc : SrcPos}
+    (ha : opVal X m a = some 1) :
+    condVal X m (.mk (.logOr a b) ty cat loc) = some 1 := by
+  rw [show condVal X m (.mk (.logOr a b) ty cat loc) = some _ by c_val]
+
+/-- `p[i]` for an `int *p` (abstract `p`, `i`). -/
+abbrev idxE (p i : Ast.Expr) : Ast.Expr :=
+  .mk (.conv .lvalue (.mk (.deref (.mk (.ptrAdd p i 4 false) ipT .rvalue default) false) intT .lvalue default)
+    false false []) intT .rvalue default
+
+/-- `a` 1 (resp. 0 for `||`) and `b` the element `p[i]`, `i` of a value
+`k` with no bounds known: the full evaluation's obligations (`0 ≤ k`,
+`k < 3`) are left for the caller, not the short-circuit rule's `1 = 0`
+(resp. `0 ≠ 0`). -/
+example {L : Linked} {A : Act} {m : Mem} {a p i : Ast.Expr} {ty : QualType} {cat : ValueCat} {loc : SrcPos}
+    {b : BlockId} {f : Nat → Int} {k : Int} {Pk : Int → Prop} (hPk : ∀ k, Pk k → 0 ≤ k ∧ k < 3) (hk : Pk k)
+    (hT : L.target = .x86_64_linux) (ha : opVal ⟨L, A⟩ m a = some 1)
+    (hp : ptrVal ⟨L, A⟩ m p = some (.blk b 0 .whole)) (hA : IntsAt m b 0 4 true 3 f)
+    (hi : pureVal ⟨L, A⟩ m i = some k) (hv : volFree ⟨L, A⟩ (.mk (.deref (.mk (.ptrAdd p i 4 false) ipT .rvalue default) false) intT .lvalue default) = true) :
+    ∃ r, condVal ⟨L, A⟩ m (.mk (.logAnd a (idxE p i)) ty cat loc) = some r := by
+  exact ⟨_, by c_val <;> first | exact (hPk k hk).1 | exact (hPk k hk).2⟩
+
+example {L : Linked} {A : Act} {m : Mem} {a p i : Ast.Expr} {ty : QualType} {cat : ValueCat} {loc : SrcPos}
+    {b : BlockId} {f : Nat → Int} {k : Int} {Pk : Int → Prop} (hPk : ∀ k, Pk k → 0 ≤ k ∧ k < 3) (hk : Pk k)
+    (hT : L.target = .x86_64_linux) (ha : opVal ⟨L, A⟩ m a = some 0)
+    (hp : ptrVal ⟨L, A⟩ m p = some (.blk b 0 .whole)) (hA : IntsAt m b 0 4 true 3 f)
+    (hi : pureVal ⟨L, A⟩ m i = some k) (hv : volFree ⟨L, A⟩ (.mk (.deref (.mk (.ptrAdd p i 4 false) ipT .rvalue default) false) intT .lvalue default) = true) :
+    ∃ r, condVal ⟨L, A⟩ m (.mk (.logOr a (idxE p i)) ty cat loc) = some r := by
+  exact ⟨_, by c_val <;> first | exact (hPk k hk).1 | exact (hPk k hk).2⟩
+
+/-- A 12-deep left-nested `&&` of operands of value 1, and the same `||`
+of operands of value 0, at the default heartbeats. -/
+abbrev andN (ty : QualType) (a : Ast.Expr) : Nat → Ast.Expr
+  | 0 => a
+  | n + 1 => .mk (.logAnd (andN ty a n) a) ty .rvalue default
+abbrev orN (ty : QualType) (a : Ast.Expr) : Nat → Ast.Expr
+  | 0 => a
+  | n + 1 => .mk (.logOr (orN ty a n) a) ty .rvalue default
+
+example {X : Ctx} {m : Mem} {a : Ast.Expr} {ty : QualType} (ha : opVal X m a = some 1) :
+    condVal X m (andN ty a 12) = some 1 := by
+  simp only [andN]
+  rw [show condVal X m _ = some _ by c_val]
+  rfl
+
+example {X : Ctx} {m : Mem} {a : Ast.Expr} {ty : QualType} (ha : opVal X m a = some 0) :
+    condVal X m (orN ty a 12) = some 0 := by
+  simp only [orN]
+  rw [show condVal X m _ = some _ by c_val]
+  rfl
 
 end
 

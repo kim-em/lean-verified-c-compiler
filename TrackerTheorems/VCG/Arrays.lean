@@ -136,9 +136,9 @@ theorem decay_intArr {L : Linked} {a : Act} {m : Mem} {r : VarRef} {k : IntKind}
 /-- **`a[i]`** for a global array `a` of the unit, of `n`-byte integers,
 whose block holds such integers from its start, and `i` of value `k`, an
 element. `hd` gives the decay's extent, (`0`, its alignment `al`); `hal`
-says the block's recorded alignment is a multiple of `al`, the first case
-of `BlkAligned` (sufficient, not necessary: `DecayOK` also allows a fixed
-address that `al` divides). -/
+says the block is aligned to `al` (`BlkAligned`: its recorded alignment
+a multiple of `al`, or a fixed address that `al` divides, as `DecayOK`
+allows). -/
 theorem pv_globIdx {P : Program} {g : GlobalVar} {s : String} {el : QualType} {len : ArrayLen} {q : Quals}
     {an : Option String} {t pt pt' ty : QualType} {cat : ValueCat} {l l₁ l₂ l₃ l₄ : SrcPos} {f₁ f₂ f₃ f₄ sb : Bool}
     {rp₂} {rp} {i : Ast.Expr} {b : BlockId} {k : Nat} {n : Nat} {sg : Bool} {al : Nat} {N : Nat} {f : Nat → Int}
@@ -147,7 +147,7 @@ theorem pv_globIdx {P : Program} {g : GlobalVar} {s : String} {el : QualType} {l
     (hgt : g.type = .mk (.array el len) q an) (hq : q.volatile = false) (hel : el.quals.volatile = false)
     (hrt : runtimeArray t.ty = false)
     (hd : decayExtent X.L X.act m (.mk (.var (.global s none)) t .lvalue l) = (0, al))
-    (hal : ∀ blk, m.blocks b = some blk → al ∣ blk.align)
+    (hal : ∀ blk, m.blocks b = some blk → BlkAligned blk al)
     (hi : pureVal X m i = some (k : Int)) (hk : k < N)
     (hint : intTy el = true) (hacc : accessOf X.L.target (X.L.enums X.act.unit) el = some (.int n sg, n)) :
     pureVal X m (.mk (.conv .lvalue (.mk (.deref (.mk (.ptrAdd (.mk (.conv .arrayDecay
@@ -157,7 +157,7 @@ theorem pv_globIdx {P : Program} {g : GlobalVar} {s : String} {el : QualType} {l
   have hle : n * k + n ≤ n * N := by rw [← Nat.mul_succ]; exact Nat.mul_le_mul_left _ hk
   have hkn : (k : Int) * (n : Int) = ((n * k : Nat) : Int) := by push_cast; rw [Int.mul_comm]
   rw [pureVal_globalElem (n := n) (sg := sg) (al := n) hu hg hgt hq hel hrt hres hb
-    (by rw [hd]; exact ⟨hlive, hobj, Nat.zero_le _, .inl (hal blk hb)⟩) hi (by omega) (by rw [hkn]; omega) hint hacc]
+    (by rw [hd]; exact ⟨hlive, hobj, Nat.zero_le _, hal blk hb⟩) hi (by omega) (by rw [hkn]; omega) hint hacc]
   rw [hkn, Int.toNat_natCast]
   have := hc _ hk; rwa [Nat.zero_add] at this
 
@@ -170,7 +170,7 @@ theorem pv_globIdxI {P : Program} {g : GlobalVar} {s : String} {el : QualType} {
     (hgt : g.type = .mk (.array el len) q an) (hq : q.volatile = false) (hel : el.quals.volatile = false)
     (hrt : runtimeArray t.ty = false)
     (hd : decayExtent X.L X.act m (.mk (.var (.global s none)) t .lvalue l) = (0, al))
-    (hal : ∀ blk, m.blocks b = some blk → al ∣ blk.align)
+    (hal : ∀ blk, m.blocks b = some blk → BlkAligned blk al)
     (hi : pureVal X m i = some k) (h0 : 0 ≤ k) (hk : k < N)
     (hint : intTy el = true) (hacc : accessOf X.L.target (X.L.enums X.act.unit) el = some (.int n sg, n)) :
     pureVal X m (.mk (.conv .lvalue (.mk (.deref (.mk (.ptrAdd (.mk (.conv .arrayDecay

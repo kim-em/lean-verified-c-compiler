@@ -23,7 +23,10 @@ import TrackerTheorems.VCG.Body
   default-transparency `@[c_val]` one. An `@[c_expr]` rule (a whole expression, such as
   `FIRSTBITNZ`) that matches is taken, its side conditions left as goals.
   Otherwise it prefers a lemma whose side conditions `c_side` discharges;
-  failing that, the first that applies, the side conditions left as goals.
+  failing that, the first that applies, the side conditions left as goals;
+  a match that would leave a closed goal (no variable) that `decide`
+  refutes does not apply. `&&` and `||` compute the left operand once and
+  then the rest (`andRest`, `orRest`), the short-circuit case first.
   A goal under hypotheses (`x ≠ 0 → CS ..`) is introduced first; a goal
   whose `v` is given and that no lemma closes at instance transparency
   is tried again as `e = ?r`, taking the first complete candidate (a
@@ -78,8 +81,9 @@ by design.
   definition is not covered), its element type at the subscript exactly
   the declaration's (a redeclaration through a typedef, `I g[3]`, is not
   covered): its decay's alignment is computed (`decay_intArr`) and the block-alignment
-  premise follows from a hypothesis `∀ blk, m.blocks b = some blk → d ∣
-  blk.align` with `d` a multiple of it.
+  premise (`BlkAligned`) follows from a hypothesis `∀ blk, m.blocks b =
+  some blk → d ∣ blk.align`, or `.. → BlkAligned blk d`, with `d` a
+  multiple of it.
 * An array read takes the first `IntsAt` fact for its block (pointer or
   global): a context with several regions at one block is not covered.
 * Side conditions are left as goals when `c_side` cannot prove them,
@@ -189,7 +193,11 @@ the activations compared after removing `bindFrom` on both sides. A
   `m.blocks b = some blk`, each such hypothesis tried) with `d ∣ d'` by
   `decide` or an assumption, or through the frame from a hypothesis
   `IntsAt ..` (each tried) and one of that form (`IntsAt.blockOfFr`);
-  the decay alignment by `decay_intArr`.
+  a goal `∀ blk, m.blocks b = some blk → BlkAligned blk d` the same way
+  into its first case (recorded alignment), or from a hypothesis of that
+  form (a fixed address, say) with `d` dividing its alignment, directly or
+  through the frame (`BlkAligned.mono`); the decay alignment by
+  `decay_intArr`.
 * `c_side`, regions: a goal `IntsAt M b ..` by `IntsAt.ofFr` from an
   `IntsAt` of the frame's base memory, every premise an assumption; a
   goal `∀ blk, M.blocks b = some blk → P blk` by `IntsAt.blockOfFr` from
@@ -753,6 +761,16 @@ macro_rules
       | (c_each_hyp (IntsAt _ _ _ _ _ _ _) => c_each_hyp (∀ blk, _ = some blk → _ ∣ _) =>
           refine IntsAt.blockOfFr ‹FrB _ _ _ _ _ _› ‹IntsAt _ _ _ _ _ _ _›
             (fun blk hb => Nat.dvd_trans ?_ (‹∀ blk, _ = some blk → _ ∣ _› blk hb)); first | decide | assumption)
+      -- The same into `BlkAligned` (its recorded-alignment case).
+      | (c_each_hyp (∀ blk, _ = some blk → _ ∣ _) => intro blk hb; refine Or.inl (Nat.dvd_trans ?_ (‹∀ blk, _ = some blk → _ ∣ _› blk hb)); first | decide | assumption)
+      | (c_each_hyp (IntsAt _ _ _ _ _ _ _) => c_each_hyp (∀ blk, _ = some blk → _ ∣ _) =>
+          refine IntsAt.blockOfFr ‹FrB _ _ _ _ _ _› ‹IntsAt _ _ _ _ _ _ _›
+            (fun blk hb => Or.inl (Nat.dvd_trans ?_ (‹∀ blk, _ = some blk → _ ∣ _› blk hb))); first | decide | assumption)
+      -- From a `BlkAligned` hypothesis (a fixed address, say) to a divisor of its alignment.
+      | (c_each_hyp (∀ blk, _ = some blk → BlkAligned blk _) => intro blk hb; refine BlkAligned.mono (‹∀ blk, _ = some blk → BlkAligned blk _› blk hb) ?_; first | decide | assumption)
+      | (c_each_hyp (IntsAt _ _ _ _ _ _ _) => c_each_hyp (∀ blk, _ = some blk → BlkAligned blk _) =>
+          refine IntsAt.blockOfFr ‹FrB _ _ _ _ _ _› ‹IntsAt _ _ _ _ _ _ _›
+            (fun blk hb => BlkAligned.mono (‹∀ blk, _ = some blk → BlkAligned blk _› blk hb) ?_); first | decide | assumption)
       | rfl
       | c_assum
       | decide
@@ -894,7 +912,9 @@ def assignDecls (ty : Expr) : MetaM Unit := do
 def valHeads : List Name :=
   [``VerifiedCC.Logic.pureVal, ``VerifiedCC.Logic.ptrVal, ``VerifiedCC.Logic.locVal, ``VerifiedCC.C.intArith,
     ``VerifiedCC.C.intUnary, ``VerifiedCC.C.convInt, ``VerifiedCC.Logic.wrapInt, ``VerifiedCC.Logic.VCG.CS,
-    ``VerifiedCC.Logic.condVal, ``VerifiedCC.Logic.opVal, ``VerifiedCC.Logic.ptrEqVal, ``VerifiedCC.Logic.ptrTruthVal]
+    ``VerifiedCC.Logic.condVal, ``VerifiedCC.Logic.opVal, ``VerifiedCC.Logic.ptrEqVal, ``VerifiedCC.Logic.ptrTruthVal,
+    -- The rest of `&&` and `||` once the left operand has a value (`VCG.PtrEq`, imported later).
+    `VerifiedCC.Logic.VCG.andRest, `VerifiedCC.Logic.VCG.orRest]
 
 /-- Whether `ty` (under its hypotheses) is a goal `c_val` computes. -/
 def isValGoal (ty : Expr) : MetaM Bool := do
@@ -942,6 +962,20 @@ def valCheck (v v' : Expr) (out : IO.Ref (Option Expr)) : TacticM Bool := do
     fun ex => do
       trace[c_vcg] "c_val check of {← instantiateMVars v}: {ex.toMessageData}"
       s.restore; pure false
+
+/-- Whether the goal `g` is closed (no free variable or metavariable) and
+false by `decide`: a rule that leaves it does not apply (a short-circuit
+rule's `x = 0` with `x` the numeral 1, say). -/
+def closedFalse (g : MVarId) : TacticM Bool := do
+  let t ← instantiateMVars (← g.getType)
+  if t.hasFVar || t.hasExprMVar || !(← isProp t) then return false
+  let s ← saveState
+  try
+    let ng ← mkFreshExprMVar (mkNot t)
+    let gs ← Tactic.run ng.mvarId! (withoutRecover <| evalTactic (← `(tactic| decide)))
+    s.restore
+    return gs.isEmpty
+  catch _ => s.restore; return false
 
 mutual
 /-- `c_val` on `g`: the side conditions left. A goal `e = v` with `v`
@@ -1090,6 +1124,10 @@ partial def cvalCore (g : MVarId) (accept : Option (TacticM Bool) := none) (only
         s.restore
         g.withContext do trace[c_vcg] "c_val {nm} ({red}): {ex.toMessageData}"
         pure none
+    -- A match leaving a closed goal `decide` refutes is no match.
+    let r ← match r with
+      | some left@(_ :: _) => if ← left.anyM closedFalse then s.restore; pure none else pure (some left)
+      | r => pure r
     match r with
     | some [] => if ← ok then return [] else s.restore
     | some left =>

@@ -142,15 +142,13 @@ attribute [c_val_low] condVal_of_pureVal
     (h : opVal X m a = some x) : condVal X m (.mk (.logNot a) ty cat loc) = some (if x = 0 then 1 else 0) := by
   simp only [opVal] at h; simp only [condVal, h]; rfl
 
-/-- `a && b` with `a` 0: `b` is not looked at (C17 6.5.13p4). Tried before
-`cv_logAnd`: `a`'s value is computed (`?x`), and the rule is taken when
-`c_side` shows it 0; otherwise the general rule follows. -/
-@[c_val] theorem cv_logAnd0 {a b : Ast.Expr} {ty : QualType} {cat : ValueCat} {loc : SrcPos} {x : Int}
-    (h : opVal X m a = some x) (hx : x = 0) : condVal X m (.mk (.logAnd a b) ty cat loc) = some 0 := by
-  subst hx; simp only [opVal] at h; simp only [condVal, h]; rfl
+/-- `a && b` with `a` 0 (C17 6.5.13p4). -/
+theorem condVal_logAnd0 {a b : Ast.Expr} {ty : QualType} {cat : ValueCat} {loc : SrcPos}
+    (h : opVal X m a = some 0) : condVal X m (.mk (.logAnd a b) ty cat loc) = some 0 := by
+  simp only [opVal] at h; simp only [condVal, h]; rfl
 
 /-- `a && b` (C17 6.5.13p3). -/
-@[c_val] theorem cv_logAnd {a b : Ast.Expr} {ty : QualType} {cat : ValueCat} {loc : SrcPos} {x y : Int}
+theorem condVal_logAnd {a b : Ast.Expr} {ty : QualType} {cat : ValueCat} {loc : SrcPos} {x y : Int}
     (ha : opVal X m a = some x) (hb : opVal X m b = some y) :
     condVal X m (.mk (.logAnd a b) ty cat loc) = some (if x = 0 then 0 else if y = 0 then 0 else 1) := by
   simp only [opVal] at ha hb; simp only [condVal, ha]
@@ -158,21 +156,75 @@ attribute [c_val_low] condVal_of_pureVal
   · simp [hx]
   · simp only [hx, ↓reduceIte, hb]; rfl
 
-/-- `a || b` with `a` nonzero: `b` is not looked at (C17 6.5.14p4). Tried
-before `cv_logOr`: `a`'s value is computed (`?x`), and the rule is taken when
-`c_side` shows it nonzero; otherwise the general rule follows. -/
-@[c_val] theorem cv_logOr1 {a b : Ast.Expr} {ty : QualType} {cat : ValueCat} {loc : SrcPos} {x : Int}
+/-- `a || b` with `a` nonzero (C17 6.5.14p4). -/
+theorem condVal_logOr1 {a b : Ast.Expr} {ty : QualType} {cat : ValueCat} {loc : SrcPos} {x : Int}
     (h : opVal X m a = some x) (hx : x ≠ 0) : condVal X m (.mk (.logOr a b) ty cat loc) = some 1 := by
   simp only [opVal] at h; simp [condVal, h, hx]
 
 /-- `a || b` (C17 6.5.14p3). -/
-@[c_val] theorem cv_logOr {a b : Ast.Expr} {ty : QualType} {cat : ValueCat} {loc : SrcPos} {x y : Int}
+theorem condVal_logOr {a b : Ast.Expr} {ty : QualType} {cat : ValueCat} {loc : SrcPos} {x y : Int}
     (ha : opVal X m a = some x) (hb : opVal X m b = some y) :
     condVal X m (.mk (.logOr a b) ty cat loc) = some (if x = 0 then (if y = 0 then 0 else 1) else 1) := by
   simp only [opVal] at ha hb; simp only [condVal, ha]
   by_cases hx : x = 0
   · simp only [hx, ↓reduceIte, hb]; rfl
   · simp [hx]
+
+end
+
+/-- **The rest of `a && b`** once `a` has the value `x`: 0 when `x` is 0,
+`b` not looked at (C17 6.5.13p4); otherwise `b`'s truth. A `c_val` head,
+so that `a`'s value is computed once, before the rules for the rest. -/
+def andRest (X : Ctx) (m : Mem) (x : Int) (b : Ast.Expr) : Option Int :=
+  if x = 0 then some 0 else (opVal X m b).map fun y => if y = 0 then 0 else 1
+
+/-- **The rest of `a || b`** once `a` has the value `x`: 1 when `x` is
+nonzero, `b` not looked at (C17 6.5.14p4); otherwise `b`'s truth. -/
+def orRest (X : Ctx) (m : Mem) (x : Int) (b : Ast.Expr) : Option Int :=
+  if x = 0 then (opVal X m b).map (fun y => if y = 0 then 0 else 1) else some 1
+
+section
+variable {X : Ctx} {m : Mem}
+
+/-- `a && b` (C17 6.5.13p3-4): `a`'s value, then the rest (`andRest`). -/
+@[c_val] theorem cv_logAnd {a b : Ast.Expr} {ty : QualType} {cat : ValueCat} {loc : SrcPos} {x r : Int}
+    (ha : opVal X m a = some x) (h : andRest X m x b = some r) :
+    condVal X m (.mk (.logAnd a b) ty cat loc) = some r := by
+  unfold andRest at h
+  by_cases hx : x = 0
+  · subst hx; simp only [↓reduceIte, Option.some.injEq] at h; subst h; exact condVal_logAnd0 ha
+  · rcases hb : opVal X m b with _ | y <;> simp [hx, hb] at h
+    rw [condVal_logAnd ha hb]; simp [hx, ← h]
+
+/-- `a` 0: the rest is 0, `b` not looked at. Tried first: its side
+condition `x = 0`, when `x` is a numeral other than 0, rejects it. -/
+@[c_val] theorem ar_zero {b : Ast.Expr} {x : Int} (hx : x = 0) : andRest X m x b = some 0 := by
+  subst hx; simp [andRest]
+
+/-- `b`'s truth. -/
+@[c_val] theorem ar_val {b : Ast.Expr} {x y : Int} (hb : opVal X m b = some y) :
+    andRest X m x b = some (if x = 0 then 0 else if y = 0 then 0 else 1) := by
+  unfold andRest; by_cases hx : x = 0 <;> simp [hx, hb]
+
+/-- `a || b` (C17 6.5.14p3-4): `a`'s value, then the rest (`orRest`). -/
+@[c_val] theorem cv_logOr {a b : Ast.Expr} {ty : QualType} {cat : ValueCat} {loc : SrcPos} {x r : Int}
+    (ha : opVal X m a = some x) (h : orRest X m x b = some r) :
+    condVal X m (.mk (.logOr a b) ty cat loc) = some r := by
+  unfold orRest at h
+  by_cases hx : x = 0
+  · rcases hb : opVal X m b with _ | y <;> simp [hx, hb] at h
+    rw [condVal_logOr ha hb]; simp [hx, ← h]
+  · simp only [hx, ↓reduceIte, Option.some.injEq] at h; subst h; exact condVal_logOr1 ha hx
+
+/-- `a` nonzero: the rest is 1, `b` not looked at. Tried first: its side
+condition `x ≠ 0`, when `x` is the numeral 0, rejects it. -/
+@[c_val] theorem or_nz {b : Ast.Expr} {x : Int} (hx : x ≠ 0) : orRest X m x b = some 1 := by
+  simp [orRest, hx]
+
+/-- `b`'s truth. -/
+@[c_val] theorem or_val {b : Ast.Expr} {x y : Int} (hb : opVal X m b = some y) :
+    orRest X m x b = some (if x = 0 then (if y = 0 then 0 else 1) else 1) := by
+  unfold orRest; by_cases hx : x = 0 <;> simp [hx, hb]
 
 /-- The truth of an operand with a value as a condition. -/
 @[c_val] theorem ov_cond {e : Ast.Expr} {v : Int} (h : condVal X m e = some v) : opVal X m e = some v := by

@@ -100,4 +100,21 @@ example {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop}
   c_reach_ret hk
   rfl
 
+/-- The implication from the invariant (as `reach_ret`'s continuation is),
+the activation under `bindFrom`, and a newer `SameFn` about other
+activations before the one that relates it to the start: both the
+function and the unit are found past it. -/
+example {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop}
+    {u : Nat} {d : FunctionDecl} {b : FunctionBody} {A A₁ A₂ : Act} {xs : List String} {c : BlockId}
+    (hA : SameFn (Act.start u d b) A) (_hX : SameFn A₁ A₂)
+    {S : List Scope} {m₀ M : Mem} (hF : Fr L m₀ (bindFrom A xs c) S M) {k : Cont} (hsc : k.scopes = scopes S)
+    {stk : List Frame} {log : List Event}
+    (hk : ∀ (k : Cont) (m₂ : Mem) (a' : Act), I (.ret (.int 7) k a' stk m₂, log) → a'.fn = d → a'.unit = u →
+      Keeps m₀ (m₂.freeAll k.scopes) → MemOK (m₂.freeAll k.scopes) →
+      Reach (openLTS L E) I W Q (.ret (.int 7) k a' stk m₂, log)) :
+    I (.ret (.int 7) k (bindFrom A xs c) stk M, log) →
+      Reach (openLTS L E) I W Q (.ret (.int 7) k (bindFrom A xs c) stk M, log) := by
+  c_reach_ret hk
+  rfl
+
 end VerifiedCC.Logic.VCG.Examples
