@@ -2,7 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import TrackerTheorems.VCG.AmbAccess
+import TrackerTheorems.VCG.AmbLoad
 
 /-!
 # The pointer operations of a real memory against its view
@@ -63,9 +63,6 @@ variable {K : List Nat} {M V : Mem}
 
 /-! ### Blocks: the view's are the real ones but for contents -/
 
-theorem MRel.isAlive (h : MRel K M V) (x : BlockId) : V.isAlive x ↔ M.isAlive x := by
-  rcases h.blocks x with ⟨h₁, h₂⟩ | ⟨blk, blkv, h₁, h₂, cs, rfl, -⟩ <;> simp [Mem.isAlive, h₁, h₂]
-
 theorem MRel.isLiveObject (h : MRel K M V) (x : BlockId) : V.isLiveObject x ↔ M.isLiveObject x := by
   rcases h.blocks x with ⟨h₁, h₂⟩ | ⟨blk, blkv, h₁, h₂, cs, rfl, -⟩ <;>
     simp [Mem.isLiveObject, Block.isObject, h₁, h₂]
@@ -77,9 +74,6 @@ theorem MRel.ptrAddr_eq (h : MRel K M V) (p : Ptr) : V.ptrAddr p = M.ptrAddr p :
   | addr a => rfl
   | amb b₁ b₂ i s =>
     rcases h.blocks b₂ with ⟨h₁, h₂⟩ | ⟨blk, blkv, h₁, h₂, cs, rfl, -⟩ <;> simp [Mem.ptrAddr, h₁, h₂]
-
-theorem MRel.livePtr (h : MRel K M V) (p : Ptr) : V.LivePtr p ↔ M.LivePtr p := by
-  cases p <;> simp [Mem.LivePtr, h.isAlive]
 
 theorem isAlive_iff_aliveB {m : Mem} {x : BlockId} : m.isAlive x ↔ m.aliveB x = true := by
   unfold Mem.isAlive Mem.aliveB; cases m.blocks x <;> simp
@@ -506,6 +500,7 @@ theorem MRel.withChoice (h : MRel K M V) (f g : Nat → Option Bool)
   choiceK j hj := hK j ((InK.congr rfl).mp hj)
   choice j hj := hn j fun h' => hj ((InK.congr rfl).mpr h')
   cons := h.cons
+  fresh j hj h' := h.fresh j hj ((InK.congr rfl).mp h')
   rest := by
     have e := congrArg (fun X : Mem => ({ X with ambChoice := f } : Mem)) h.rest
     simpa using e
@@ -527,9 +522,6 @@ theorem commit_choiceOf (m : Mem) {b₁ b₂ i : Nat} {s : PtrSub} (c : Bool) (j
   · simp only [h, true_and]
     by_cases hj : m.ambRep j = m.ambRep i <;> simp [Mem.choiceOf, hj]
   · simp [h]
-
-theorem commit_ambRep (m : Mem) (p : Ptr) (c : Bool) : (m.commit p c).ambRep = m.ambRep := by
-  obtain ⟨f, e⟩ := commit_eta m p c; rw [e]
 
 /-- A class of `K` shares its representative only with classes of `K`. -/
 theorem inK_of_rep {j i : Nat} (hi : InK M K i) (e : M.ambRep j = M.ambRep i) : InK M K j := by
@@ -626,6 +618,7 @@ theorem MRel.link_out (h : MRel K M V) {i j : Nat} (hi : ¬ InK M K i) (hj : ¬ 
     choiceK := fun x hx => ?_
     choice := fun x hx => ?_
     cons := h.cons
+    fresh := fun x hx h' => h.fresh x hx ((hlk x).mp h')
     rest := ?_ }
   · rcases h.blocks x with ⟨h₁, h₂⟩ | ⟨blk, blkv, h₁, h₂, hb⟩
     · exact .inl ⟨h₁, h₂⟩
