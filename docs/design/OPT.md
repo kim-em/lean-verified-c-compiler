@@ -28,7 +28,9 @@ middle end, `X64Keeps`), and M3-c-3b (`promote` the schedule's first
 pass, at every level but `-O0`, with its searches by well-founded
 recursion; its measurement goes in docs/OPTIMISATIONS.md's M3 row), and
 M3-d-1 (the selection of parameter slots, which the pass does not use
-yet); the rest
+yet), and M3-d-2a (the prologue's rewrite and the selection's refusals,
+with the invariant and the pass's facts over them; the pass does not
+admit parameters yet); the rest
 has not (section 8). It fixes
 where an optimisation can live in the pipeline, the contract every
 optional pass meets and how it joins the chain of refinements that
@@ -1870,7 +1872,7 @@ M2's SSA premise and `keepsSsa` obligation (section 2.3).
   The only premise on the pass's choice is `hEn`: every selected input
   function found by `Cfg.funcIn` is in SSA form of its non-floating
   temporaries (`SsaIntF`), which `Pass.Some`'s `needsSsa` premise gives.
-  Every step has a tracking given only the records' number
+  Every step has a tracking given the records' number and `hEn`
   (`trk_total`), and every execution from a state with `Promote.Inv`,
   `Prune.Inv` and `LO`, under `SymBelow` (`hS`) and `hEn`, has a
   `TrkStar` (`trkStar_of_star`), so the invariant is not vacuous; but
@@ -2008,10 +2010,17 @@ M2's SSA premise and `keepsSsa` obligation (section 2.3).
   position).
   M3-d (parameter slots; the ruling of 2026-12-25, option (a)): a
   parameter's slot is promoted as M3-c promotes a local, with one
-  added load, in a new entry block with no predecessor (the prologue),
-  that reads the slot into a fresh temporary and jumps to the old
-  entry; the flow takes the binding as a write of the slot made before
-  the entry, and every write is kept, as in M3-c. The prologue's load
+  added load (the prologue): the rewrite puts it first in the entry
+  block's body, a plain load of the slot at the candidate's type, at the
+  slot's declared alignment, into the candidate's temporary (`promT`),
+  with no position (code no source construct gives, `IR/Pos.lean`), and
+  the selection makes no parameter candidate when the entry block has a
+  predecessor (lowering gives it none), so the prologue runs once, at
+  the activation's start, and the entry's state is the selection's
+  seed (`entrySt`), nor of a slot no instruction or terminator of the
+  function references (`funcRefs`), so the prologue's load adds no
+  reference to the function's (the pass's contract); the flow takes the binding as a write of the slot
+  made before the entry, and every write is kept, as in M3-c. The prologue's load
   is one the source does not make, so it must be effect-free and must
   not fail wherever the source runs, and its value must be what every
   later source load of the slot reads until a write. Pointer parameters
@@ -2087,12 +2096,36 @@ M2's SSA premise and `keepsSsa` obligation (section 2.3).
   facts of points 1 and 2) is the selection: a parameter candidate
   (`Cand.par`) has its bits set at the entry, so each of its loads where
   the checked state still has `set` and `det` is replaceable; M3-d-2 is
-  the prologue's rewrite and the proof of points 1 to 4 with the
-  simulation, and also seeds the selection's entry from a
-  predecessor-free entry (now an edge back to the entry that writes one
-  parameter makes the entry check fail, and the whole choice with it);
-  M3-d-3 keeps x86-64's checks, turns `pm` on in the pass, and is
-  measured.
+  the prologue's rewrite, the selection's refusal of parameter
+  candidates when the entry block has a predecessor, and the proof of
+  points 1 to 4 with the simulation. The pass's selection takes `pm`
+  from a constant, `parPm`, false until M3-d-3. The invariant, the
+  structural fields of `Pass.Correct` and x86-64's checks
+  (`Proof/Opt/PromoteX64.lean`) are proved without unfolding it, so
+  they hold for both values, and after M3-d-2b the simulation and the
+  refinement field too. M3-d-2 is in two parts:
+  M3-d-2a is the rewrite, the selection's refusals, the invariant and
+  the pass's contract, with the simulation still taking `parPm`'s value
+  from one transitional lemma (`Proof/Opt/PromoteMatch.lean`'s
+  `parPm_eq`), so no prologue is emitted; M3-d-2b is the chain
+  simulation below, which removes that lemma. A kernel check
+  (`tests/lean/ParPmTests.lean`) replays the constants depending on
+  `parPm` (a syntactic dependency closure; unsafe and partial ones are
+  not replayed) with `parPm` an axiom and `parPm_eq` the only fact about
+  it, and checks that named facts of the invariant, of the contract's
+  structural fields and of x86-64's checks do not depend on `parPm_eq`. In
+  the simulation, the raw steps of an internal call or of a call-in from
+  the environment (a callback, or the top-level entry from an empty
+  stack, whose event is the call-in's step) into a function running the
+  rewrite are the call's step and then the callee's prologue, silent steps each with one outcome (the one-step
+  lookahead of a certified write generalised to a chain of them), and
+  the tracking gives the callee's candidate temporaries the prologue's
+  values; the invariant's privacy, instance and ownership facts gain
+  the binding's case (a fresh block, initialised with a value that
+  cannot refer to it). M3-d-3 sets `parPm`, deletes the kernel check
+  (whose purpose ends there), adds the end-to-end test, and is
+  measured; the pass's test of a change (fewer ordinary loads)
+  counts the prologue's, so M3-d-3 also revisits it.
 * **M4**: operand stability for substitution; no slot address or
   floating temporary substituted.
 * **M5**: the executable-edge closure and per-edge values; witnesses
