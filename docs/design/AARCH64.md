@@ -460,7 +460,7 @@ construct must be refused on AArch64:
 | The flat `Cfg` semantics and the memory bridge | `IR/Cfg/Flat.lean`, `Bridge/*` | parameterised (R6-i) by the layout's profile (`Bridge.FlatProfile`, `FlatLayout.prof`), besides the 64-bit values and a stack growing down from `Image.top`: `FlatLayout.Private` tests `a < privBound`; `FlatLayout.WF` (`Bridge/Layout.lean`) bounds the top and the symbols' extents by the profile's `addrBound`, kept apart from `C.Mem.addrBound` by an agreement premise of `Bridge.Correct`; `FrameLayout.WF` reserves `retSlot` bytes below the frame base (`Cfg.Func.headerSize`); `Cfg.EnvSP` (`IR/Cfg/Flat.lean`) admits an environment stack pointer from `stackLo + envSlot`; and the `excl` bytes below `stackLo` are owned by the layout, an ownership the proofs use in `Cfg.Owned`, `Bridge/Inv.lean`, `Bridge/Init.lean` and `Bridge/StepWait.lean`. The default profile, `FlatProfile.x86_64`, has x86-64's values: `privBound = 2 ^ 47`, `addrBound = C.Mem.addrBound`, `retSlot = 8`, `envSlot = 8` and `excl = 16`. An AArch64 call pushes nothing, so the AArch64 layout has no return slot. The outgoing argument window `Flat.argWindow` and the saved `%rbp` in `headerSize` stay x86-64's, for R7 and B1. R6-ii's tests run the profiled flat semantics on an environment callback that enters with `sp = stackLo` and assert the call-in event followed by the frame-exhaustion outcome, with a neighbour that enters with room for the frame and returns |
 | The pipeline | `Compile/Pipeline.lean` | fixed: `compileWithPasses ps B` (with `compileWith B` running the schedule, #713) lowers, linearises and prunes (`Cfg.prune`, milestone 9), runs SSA and then the optimisation passes of the unit's level, prunes again, checks the back end's premise `B.ready`, then `progExtra`, then the dynamic slots' discipline `DynOk.checkUnit` (`checkLinearised`; R1, #760), selects and emits, and attaches the passes' outcomes with `B.report`; `compileUnit` and `compileObj` are x86-64's, in the same file at `6708021bd` and in `Compile/X64.lean` after R0 (#1629) |
 | The back-end record | `Backend/Target.lean` | neutral (`target`, `Mach`, `Obj`, `ready`, `select`, `emit`) |
-| `Mx`, its semantics and liveness, selection and its rules, the allocator, destruction, placement, frames, emission | `Backend/X64/*`, `Proof/{Select,Alloc,Destruct,Emit}/*` | x86-64. The allocator and destruction are generic algorithms, but run over x86-64's `Mx` and are proved against `Mx.lts` (Q2) |
+| `Mx`, its semantics and liveness, selection and its rules, the allocator, destruction, placement, frames, emission | `Backend/X64/*`, `Proof/{Select,Alloc,Destruct,Emit}/*` | x86-64. The allocator and destruction are generic algorithms, but run over x86-64's `Mx` and are proved against `Mx.lts` (Q2). Since R5-i, liveness is written over a machine language (`Backend/Mach/Live.lean`), with `Mx` its first instance |
 | The shared ABI classifier | defined in the asm pin (`X86Asm/Call/Classify.lean`, `X86Asm.Call.classify`), used directly by the trusted `Target/X64/Abi.lean`; `VerifiedCC/Target/AbiClassify.lean` holds the compiler's classifier lemmas, connecting it to the ABI relation for scalar calls | x86-64 |
 | ELF reader, linked-image model and check, disassembly, PIE transfer | `Target/{Elf,ImageCheck,ImageFast,LinkCheck,Loaded,Disasm,PieTransfer}*` | x86-64: `EM_X86_64`, the `R_X86_64_*` relocations, the x86-64 decoder and `objdump` cross-check, 4 KiB pages for `PT_LOAD` congruence |
 
@@ -1958,7 +1958,36 @@ goldens stay unchanged, apart from moved modules.
     their laws;
   - a semantics with the rename lemma the allocator's proof uses.
 
-  x86-64's `Mx` is the first instance. Two or three PRs.
+  x86-64's `Mx` is the first instance. Two or three PRs were planned;
+  the interface reviewed on 2026-12-26 splits R5 into five stacked
+  PRs, each untrusted:
+  - **R5-i.** The language (`Backend/Mach/Lang.lean`, `Mach.Lang`):
+    registers, edges, instructions, terminators, blocks and functions,
+    with what an instruction reads, writes and names, renaming, the
+    coalescing hint and destruction's move, and their laws. The
+    liveness of `Backend/Mach/Live.lean` is written over it; x86-64's
+    `Mx.lang` (`Backend/X64/Mx/Lang.lean`) is the first instance, and
+    `Mx/Live.lean`'s names are the generic ones at it, with their
+    statements unchanged. Its test (`Backend/Mach/LiveTests.lean`)
+    computes live-in sets over a test-only second language.
+  - **R5-ii.** The colouring, `Respects`, destruction's algorithm and
+    its sequentialisation lemma, and what renaming and destruction keep,
+    over `Mach.Lang`.
+  - **R5-iii.** The shared semantics (`Mach.Step`: activations, frames,
+    calls and returns, the environment, edges and the dynamic stack),
+    over the per-language pieces and their rename lemmas, and
+    `Mx.lts_eq`, which equates `Mx.lts` with it at x86-64. A move
+    (`body_mv`) steps the same way in every activation and stack, and
+    the related outcomes of a call relate the frames pushed, the
+    caller's continuation renamed.
+  - **R5-iv.** The allocator's proof over the shared semantics, with
+    x86-64's `Alloc.correct` from it.
+  - **R5-v.** Destruction's proof likewise, with `Destruct.correct`
+    and `prepare_correct`.
+
+  `Mx.Step`, `Alloc.correct`, `Destruct.correct` and `prepare_correct`
+  keep their statements throughout. B1 defines AArch64's semantics as
+  the shared one.
 - **R6. Bridge parameters.** A high stack top also reaches
   `MemInv.placed` (`Bridge/Rel.lean`), the parameter-binding lemmas
   (`Bridge/CallLemmas.lean`, which assume `B ≤ Mem.addrBound`) and
