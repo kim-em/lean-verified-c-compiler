@@ -41,6 +41,7 @@ def acc : Lc.Stmt → List String
   | .instr (.armw (t := t) op x p v al o k) =>
     [s!"t{x.idx} := armw {opS op} {styS t} @{eF p} {eF v} al{al} {ordS o}{akS k}"]
   | .instr (.afence o) => [s!"afence {ordS o}"]
+  | .instr (.asfence o) => [s!"asfence {ordS o}"]
   | .seq a b => acc a ++ acc b
   | .ite c a b => [s!"if {eF c}"] ++ acc a ++ ["else"] ++ acc b ++ ["end"]
   | .block b => ["block"] ++ acc b ++ ["end"]
@@ -153,9 +154,14 @@ def accOf (src : String) (fl : Bool := false) (f : String := "f") : List String 
 /-! ### Fences -/
 
 -- `atomic_thread_fence` is `afence` at its order; `atomic_signal_fence`
--- emits nothing, at every order (docs/design/CONCURRENCY.md 7.1).
+-- is `asfence` at its order, which selection drops (docs/design/ATOMICS.md
+-- section 2, docs/design/CONCURRENCY.md 7.1).
 #guard accOf "void f(void) { __atomic_thread_fence(5); __atomic_thread_fence(0); __atomic_signal_fence(5); __atomic_signal_fence(0); }" =
-  ["scope []", "afence seq_cst", "afence relaxed", "end"]
+  ["scope []", "afence seq_cst", "afence relaxed", "asfence seq_cst", "asfence relaxed", "end"]
+-- Each order of the signal fence is kept.
+#guard accOf "void f(void) { __atomic_signal_fence(0); __atomic_signal_fence(1); __atomic_signal_fence(2); __atomic_signal_fence(3); __atomic_signal_fence(4); __atomic_signal_fence(5); }" =
+  ["scope []", "asfence relaxed", "asfence consume", "asfence acquire", "asfence release", "asfence acq_rel",
+   "asfence seq_cst", "end"]
 
 /-! ### Automatic `_Atomic` objects: initialised at the non-atomic type (`init`) -/
 
@@ -353,7 +359,7 @@ theorem bload_ub : AtomNoStep L a cbload (memAt byte2) := by
   obtain ⟨m', h⟩ := bload_steps
   obtain ⟨v, hv, hc | hub⟩ := aload_sim (L := L) (a := a) (fl := false) (obj := bA) (fp := []) (ty := bTy) accB rfl (minv _) (objPos _) rfl h
   · exfalso
-    obtain ⟨_, hs⟩ := hc
+    obtain ⟨_, hs, -⟩ := hc
     have hv' : v = .int 2 := by
       have := congrFun hv ⟨.int .b8 false, ⟨1⟩⟩
       simpa [Cfg.Temps.set] using this.symm
@@ -453,7 +459,8 @@ theorem fadd_run {c : Nat → C.AByte} {x zc : Int} {m₁ m₂ : Mem}
     have := congrFun hxi ⟨.int .b32 true, ⟨4⟩⟩
     simpa [Cfg.Temps.set] using this.symm
   subst this
-  exact hc zc hzc
+  obtain ⟨acc, hs, -⟩ := hc zc hzc
+  exact ⟨acc, hs⟩
 
 /-- The object at `.blk 0 4`, holding the four little-endian bytes `bs`. -/
 def holding (bs : List (BitVec 8)) : Nat → C.AByte := fun i => if 4 ≤ i ∧ i < 8 then .int (bs.getD (i - 4) 0) else .int 0

@@ -3386,8 +3386,8 @@ theorem lc_bf_frag_expose :
       cases hr with
       | blk => exact (C.SemTestsBitfields.bf_write_full_no_expose _ hB).2.1
 
-/-- `Instr.isBf`: the bit-field accesses, which selection refuses until
-BF-2 (docs/design/BITFIELDS.md, section 3). -/
+/-- `Instr.isBf`: the bit-field accesses, which selection lowers by their
+own fixed rules (docs/design/BITFIELDS.md, BF-2). -/
 theorem lc_bf_isBf :
     (Instr.bfload (w := .b32) (s := true) ⟨2⟩ (.temp ⟨1⟩) bfU 4).isBf = true ∧
       (Instr.bfstore (.temp (t := .ptr) ⟨1⟩) (ci 5) bfU 4 false).isBf = true ∧

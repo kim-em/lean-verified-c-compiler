@@ -6,6 +6,7 @@ import VerifiedCCLogic.ConstFree
 import VerifiedCCLogic.VolFree
 import VerifiedCCLogic.Exec
 import VerifiedCCLogic.Cells
+import VerifiedCCLogic.MonoTac
 import VerifiedCCLogic.PtrCells
 import VerifiedCCLogic.Pure
 import VerifiedCCLogic.Arrays
@@ -29,6 +30,8 @@ import VerifiedCCLogic.SubVals
 import VerifiedCCLogic.AssignC
 import VerifiedCCLogic.AssignAgg
 import VerifiedCCLogic.DoWhile
+import VerifiedCCLogic.CompoundLv
+import VerifiedCCLogic.AssignPreInc
 
 /-!
 # Proof tools for C units (milestone 14, #241)
@@ -116,4 +119,13 @@ only.
   objects overlapping exactly or not at all (C17 6.5.16.1p2, p3), and
   `step_inertA`, `step_inert` for redexes on structure values
   (`AggNodeIn`) that have a step (`AssignAgg`).
+* `exec_compoundL`, `exec_compoundLStmt`: compound assignment
+  `lhs op= e` (`s[i] |= bit[j]`, `*s |= w`) through an lvalue `locVal`
+  locates, of a non-volatile integer type other than `_Bool`, of a pure
+  value, its read made at once or early and held, its store made at once
+  or deferred (`CompoundLv`).
+* `exec_asgPInc`, `exec_asgPIncStmt`: `*I = R` (`*--p = 0`) for `I` a
+  `++`/`--` on a pointer variable and `R` pure and reading nothing of
+  `I`'s variable, the object `I`'s value points to not that variable,
+  each store made at once or deferred (`AssignPreInc`).
 -/
