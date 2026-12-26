@@ -29,19 +29,38 @@ open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Sem VerifiedCC.Logic Le
 /-- `j` is in the class of one of the identifiers `K`. -/
 def InK (M : Mem) (K : List Nat) (j : Nat) : Prop := ∃ i ∈ K, M.ambRep j = M.ambRep i
 
-/-- A real pointer against the view's: the same, or an ambiguity of a
-class of `K` where the view has its upper block's start. -/
+/-- The two candidates of an ambiguity, as an integer-to-pointer
+conversion (`IntToPtr.two`) or a `malloc` makes it: distinct blocks,
+both revealed and exposed, the lower ending where the upper starts. -/
+def Adj (M : Mem) (b₁ b₂ : BlockId) : Prop :=
+  b₁ ≠ b₂ ∧ ∃ blk₁ blk₂ a₁, M.blocks b₁ = some blk₁ ∧ M.blocks b₂ = some blk₂ ∧ blk₁.addr = some a₁ ∧
+    blk₁.exposed = true ∧ blk₂.addr = some (a₁ + blk₁.size) ∧ blk₂.exposed = true
+
+/-- `p` is no ambiguity of a class of `K`. -/
+def NotK (K : List Nat) (M : Mem) (p : Ptr) : Prop := ∀ b₁ b₂ i s, p = .amb b₁ b₂ i s → ¬ InK M K i
+
+/-- A real pointer against the view's: the same, not an ambiguity of a
+class of `K`; or an ambiguity of a class of `K` (`Adj`) where the view
+has its upper block's start. -/
 def PRel (K : List Nat) (M : Mem) (p pv : Ptr) : Prop :=
-  p = pv ∨ ∃ b₁ b₂ i s, p = .amb b₁ b₂ i s ∧ InK M K i ∧ pv = .blk b₂ 0 s
+  (p = pv ∧ NotK K M p) ∨ ∃ b₁ b₂ i s, p = .amb b₁ b₂ i s ∧ InK M K i ∧ Adj M b₁ b₂ ∧ pv = .blk b₂ 0 s
 
-/-- A real byte against the view's: the same, or the same fragment of
-related pointers. -/
+/-- A real byte against the view's: the same, not a fragment, or the
+same fragment of related pointers. -/
 def ByteRel (K : List Nat) (M : Mem) (o ov : AByte) : Prop :=
-  o = ov ∨ ∃ p pv k, o = .frag p k ∧ ov = .frag pv k ∧ PRel K M p pv
+  (o = ov ∧ ∀ p k, o ≠ .frag p k) ∨ ∃ p pv k, o = .frag p k ∧ ov = .frag pv k ∧ PRel K M p pv
 
-/-- A real block against the view's: the same but for related bytes. -/
+/-- The bytes read as a pointer from a real block and from the view's:
+both a pointer copied whole, related, or neither (`wholePtr`). -/
+def WholeRel (K : List Nat) (M : Mem) (bs bsv : List AByte) : Prop :=
+  (wholePtr bs = none ∧ wholePtr bsv = none) ∨
+    ∃ p pv, wholePtr bs = some p ∧ wholePtr bsv = some pv ∧ PRel K M p pv
+
+/-- A real block against the view's: the same but for related bytes,
+read alike as whole pointers. -/
 def BlkRel (K : List Nat) (M : Mem) (blk blkv : Block) : Prop :=
-  ∃ cs, blkv = { blk with contents := cs } ∧ ∀ j, ByteRel K M (blk.contents j) (cs j)
+  ∃ cs, blkv = { blk with contents := cs } ∧ (∀ j, ByteRel K M (blk.contents j) (cs j)) ∧
+    ∀ off, WholeRel K M (getBytes blk off 8) (getBytes { blk with contents := cs } off 8)
 
 /-- A real location against the view's. -/
 def LocRel (l lv : Loc) : Prop := l = lv ∨ ∃ b₁ b₂ i, l = .amb b₁ b₂ i ∧ lv = .blk b₂ 0
@@ -66,12 +85,8 @@ structure MRel (K : List Nat) (M V : Mem) : Prop where
 section
 variable {K : List Nat} {M V : Mem}
 
-theorem PRel.refl (K : List Nat) (M : Mem) (p : Ptr) : PRel K M p p := .inl rfl
-
-theorem ByteRel.refl (K : List Nat) (M : Mem) (o : AByte) : ByteRel K M o o := .inl rfl
-
 theorem PRel.loc {p pv : Ptr} (h : PRel K M p pv) : LocRel p.loc pv.loc := by
-  rcases h with rfl | ⟨b₁, b₂, i, s, rfl, -, rfl⟩
+  rcases h with ⟨rfl, -⟩ | ⟨b₁, b₂, i, s, rfl, -, -, rfl⟩
   · exact .inl rfl
   · exact .inr ⟨b₁, b₂, i, rfl, rfl⟩
 
@@ -79,24 +94,65 @@ theorem PRel.loc {p pv : Ptr} (h : PRel K M p pv) : LocRel p.loc pv.loc := by
 theorem InK.congr {M' : Mem} (he : M'.ambRep = M.ambRep) {j : Nat} : InK M' K j ↔ InK M K j := by
   simp only [InK, he]
 
-theorem PRel.congr {M' : Mem} (he : M'.ambRep = M.ambRep) {p pv : Ptr} (h : PRel K M p pv) : PRel K M' p pv := by
-  rcases h with h | ⟨b₁, b₂, i, s, h₁, hk, h₂⟩
-  · exact .inl h
-  · exact .inr ⟨b₁, b₂, i, s, h₁, (InK.congr he).mpr hk, h₂⟩
+/-- `M'` keeps the classes of `M` and what `Adj` reads of its blocks. -/
+structure MemKeep (M M' : Mem) : Prop where
+  rep : M'.ambRep = M.ambRep
+  blk : ∀ x blk, M.blocks x = some blk → ∃ blk', M'.blocks x = some blk' ∧ blk'.size = blk.size ∧
+    (blk.addr ≠ none → blk'.addr = blk.addr) ∧ (blk.exposed = true → blk'.exposed = true)
 
-theorem ByteRel.congr {M' : Mem} (he : M'.ambRep = M.ambRep) {o ov : AByte} (h : ByteRel K M o ov) :
+theorem MemKeep.refl (M : Mem) : MemKeep M M := ⟨rfl, fun _ blk h => ⟨blk, h, rfl, fun _ => rfl, id⟩⟩
+
+theorem MemKeep.trans {M₁ M₂ M₃ : Mem} (h₁ : MemKeep M₁ M₂) (h₂ : MemKeep M₂ M₃) : MemKeep M₁ M₃ := by
+  refine ⟨h₂.rep.trans h₁.rep, fun x blk hb => ?_⟩
+  obtain ⟨blk', hb', hs, ha, he⟩ := h₁.blk x blk hb
+  obtain ⟨blk'', hb'', hs', ha', he'⟩ := h₂.blk x blk' hb'
+  refine ⟨blk'', hb'', hs'.trans hs, fun h => ?_, fun h => he' (he h)⟩
+  rw [ha' (by rw [ha h]; exact h), ha h]
+
+/-- A change of a block that keeps its size, its address once revealed
+and its exposure. -/
+theorem MemKeep.update {M : Mem} {x : BlockId} {blk blk' : Block} (hx : M.blocks x = some blk)
+    (hs : blk'.size = blk.size) (ha : blk.addr ≠ none → blk'.addr = blk.addr)
+    (he : blk.exposed = true → blk'.exposed = true) :
+    MemKeep M (M.update x blk') := by
+  refine ⟨rfl, fun y b hb => ?_⟩
+  by_cases e : y = x
+  · subst e; rw [hx] at hb; cases hb
+    exact ⟨blk', by simp [Mem.update], hs, ha, he⟩
+  · exact ⟨b, by simp [Mem.update, e, hb], rfl, fun _ => rfl, id⟩
+
+theorem Adj.mono {M' : Mem} (hk : MemKeep M M') {b₁ b₂ : BlockId} (h : Adj M b₁ b₂) : Adj M' b₁ b₂ := by
+  obtain ⟨hne, blk₁, blk₂, a₁, h₁, h₂, ha₁, he₁, ha₂, he₂⟩ := h
+  obtain ⟨blk₁', h₁', hs₁, ha₁', he₁'⟩ := hk.blk _ _ h₁
+  obtain ⟨blk₂', h₂', -, ha₂', he₂'⟩ := hk.blk _ _ h₂
+  refine ⟨hne, blk₁', blk₂', a₁, h₁', h₂', ?_, he₁' he₁, ?_, he₂' he₂⟩
+  · rw [ha₁' (by simp [ha₁]), ha₁]
+  · rw [ha₂' (by simp [ha₂]), ha₂, hs₁]
+
+theorem NotK.mono {M' : Mem} (hk : MemKeep M M') {p : Ptr} (h : NotK K M p) : NotK K M' p :=
+  fun b₁ b₂ i s hp hi => h b₁ b₂ i s hp ((InK.congr hk.rep).mp hi)
+
+theorem PRel.mono {M' : Mem} (hk : MemKeep M M') {p pv : Ptr} (h : PRel K M p pv) : PRel K M' p pv := by
+  rcases h with ⟨h, hn⟩ | ⟨b₁, b₂, i, s, h₁, hi, ha, h₂⟩
+  · exact .inl ⟨h, hn.mono hk⟩
+  · exact .inr ⟨b₁, b₂, i, s, h₁, (InK.congr hk.rep).mpr hi, ha.mono hk, h₂⟩
+
+theorem ByteRel.mono {M' : Mem} (hk : MemKeep M M') {o ov : AByte} (h : ByteRel K M o ov) :
     ByteRel K M' o ov := by
   rcases h with h | ⟨p, pv, k, h₁, h₂, hp⟩
   · exact .inl h
-  · exact .inr ⟨p, pv, k, h₁, h₂, hp.congr he⟩
+  · exact .inr ⟨p, pv, k, h₁, h₂, hp.mono hk⟩
 
-theorem BlkRel.refl (K : List Nat) (M : Mem) (blk : Block) : BlkRel K M blk blk :=
-  ⟨blk.contents, rfl, fun _ => .inl rfl⟩
+theorem WholeRel.mono {M' : Mem} (hk : MemKeep M M') {bs bsv : List AByte} (h : WholeRel K M bs bsv) :
+    WholeRel K M' bs bsv := by
+  rcases h with h | ⟨p, pv, h₁, h₂, hp⟩
+  · exact .inl h
+  · exact .inr ⟨p, pv, h₁, h₂, hp.mono hk⟩
 
-theorem BlkRel.congr {M' : Mem} (he : M'.ambRep = M.ambRep) {blk blkv : Block} (h : BlkRel K M blk blkv) :
+theorem BlkRel.mono {M' : Mem} (hk : MemKeep M M') {blk blkv : Block} (h : BlkRel K M blk blkv) :
     BlkRel K M' blk blkv := by
-  obtain ⟨cs, h₁, h₂⟩ := h
-  exact ⟨cs, h₁, fun j => (h₂ j).congr he⟩
+  obtain ⟨cs, h₁, h₂, h₃⟩ := h
+  exact ⟨cs, h₁, fun j => (h₂ j).mono hk, fun off => (h₃ off).mono hk⟩
 
 theorem MRel.ambRep (h : MRel K M V) : V.ambRep = M.ambRep := by
   have e := congrArg Mem.ambRep h.rest; simpa using e
