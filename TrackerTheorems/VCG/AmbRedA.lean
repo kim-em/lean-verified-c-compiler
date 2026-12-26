@@ -1742,6 +1742,393 @@ theorem RedProg.compoundDrop {n ty k₀ r bs m l} (_h₁ : compoundLhs n = some 
 
 end
 
+/-! ### Reads that leave the memory as it is (`Red.compoundRead`) -/
+
+section
+variable {K : List Nat} {X : Ctx}
+
+/-- `m'` has every block of `m`, with the same contents. -/
+def CKeep (m m' : Mem) : Prop :=
+  ∀ x blk, m.blocks x = some blk → ∃ blk', m'.blocks x = some blk' ∧ blk'.contents = blk.contents
+
+theorem CKeep.refl (m : Mem) : CKeep m m := fun _ blk h => ⟨blk, h, rfl⟩
+
+theorem CKeep.trans {m₁ m₂ m₃ : Mem} (h₁ : CKeep m₁ m₂) (h₂ : CKeep m₂ m₃) : CKeep m₁ m₃ := by
+  intro x blk h
+  obtain ⟨b₂, h₂', e₂⟩ := h₁ x blk h
+  obtain ⟨b₃, h₃', e₃⟩ := h₂ x b₂ h₂'
+  exact ⟨b₃, h₃', e₃.trans e₂⟩
+
+theorem ckeep_update {m : Mem} {x : BlockId} {blk blk' : Block} (hx : m.blocks x = some blk)
+    (hc : blk'.contents = blk.contents) : CKeep m (m.update x blk') := by
+  intro y B hy
+  by_cases e : y = x
+  · subst e; rw [hx] at hy; cases hy; exact ⟨blk', by simp [Mem.update], hc⟩
+  · exact ⟨B, by simp [Mem.update, e, hy], rfl⟩
+
+theorem ckeep_of_blocks {m m' : Mem} (h : m'.blocks = m.blocks) : CKeep m m' :=
+  fun _ blk hb => ⟨blk, by rw [h]; exact hb, rfl⟩
+
+theorem ckeep_reveal {m m' : Mem} {b : BlockId} {a : Nat} (h : Reveal m b m' a) : CKeep m m' := by
+  cases h with
+  | known => exact CKeep.refl m
+  | fresh hb _ _ _ => exact ckeep_update hb rfl
+
+theorem ckeep_revealDead {m m' : Mem} {q : Ptr} (h : RevealDead m q m') : CKeep m m' := by
+  cases h with
+  | known => exact CKeep.refl m
+  | fresh hb _ _ _ => exact ckeep_update hb rfl
+  | none => exact CKeep.refl m
+  | other => exact CKeep.refl m
+
+theorem ckeep_expose {m m' : Mem} {b : BlockId} {a : Nat} (h : Expose m b m' a) : CKeep m m' := by
+  cases h with
+  | mk hr hb => exact (ckeep_reveal hr).trans (ckeep_update hb rfl)
+
+theorem ckeep_ptrToInt {m m' : Mem} {q : Ptr} {v : BitVec 64} (h : PtrToInt m q m' v) : CKeep m m' := by
+  cases h with
+  | blk _ _ he => exact ckeep_expose he
+  | addr => exact CKeep.refl m
+  | amb he => exact ckeep_expose he
+
+theorem ckeep_revealPtr {m m' : Mem} {q : Ptr} (h : RevealPtr m q m') : CKeep m m' := by
+  cases h with
+  | blk hr => exact ckeep_reveal hr
+  | addr => exact CKeep.refl m
+  | amb hr => exact ckeep_reveal hr
+
+theorem ckeep_exposeFrags {m m' : Mem} {bs : List AByte} (h : ExposeFrags m bs m') : CKeep m m' := by
+  induction h with
+  | nil => exact CKeep.refl _
+  | fragLive _ hp _ ih => exact (ckeep_ptrToInt hp).trans ih
+  | fragDead _ hd _ ih => exact (ckeep_revealDead hd).trans ih
+  | other _ _ ih => exact ih
+
+theorem ckeep_revealFrags {m m' : Mem} {bs : List AByte} (h : RevealFrags m bs m') : CKeep m m' := by
+  induction h with
+  | nil => exact CKeep.refl _
+  | fragLive _ hp _ ih => exact (ckeep_revealPtr hp).trans ih
+  | fragDead _ hd _ ih => exact (ckeep_revealDead hd).trans ih
+  | other _ _ ih => exact ih
+
+theorem ckeep_decode {m m' : Mem} {c : Chunk} {bs : List AByte} {v : Val} (h : Decode m c bs m' v) : CKeep m m' := by
+  cases h with
+  | ptrWhole => exact CKeep.refl m
+  | ptrInts _ hr => exact (ckeep_revealFrags hr).trans (ckeep_of_blocks rfl)
+  | int he => exact ckeep_exposeFrags he
+  | bool he => exact ckeep_exposeFrags he
+  | flt he => exact ckeep_exposeFrags he
+  | cplx he => exact ckeep_exposeFrags he
+  | indet _ _ he => exact ckeep_exposeFrags he
+  | ptrIndet _ hr => exact ckeep_revealFrags hr
+  | fnWhole => exact CKeep.refl m
+  | fnInts _ hr => exact ckeep_revealFrags hr
+  | fnIndet _ hr => exact ckeep_revealFrags hr
+
+theorem ckeep_load {m m' : Mem} {c : Chunk} {al : Nat} {p : Ptr} {b off : Nat} {v : Val}
+    (h : Load m c al p b off m' v) : CKeep m m' := by
+  cases h with
+  | mk _ _ hd => exact (ckeep_of_blocks (PtrTo.commit_blocks m p true)).trans (ckeep_decode hd)
+
+/-- Fragment-free bytes read as anything but a pointer: no change of memory, and the same value in any memory. -/
+theorem exposeFrags_nofrag {m m' : Mem} {bs : List AByte} (h : ExposeFrags m bs m')
+    (hn : ∀ o ∈ bs, ∀ p k, o ≠ .frag p k) : m' = m := by
+  induction h with
+  | nil => rfl
+  | fragLive _ _ _ _ => exact absurd rfl (hn _ List.mem_cons_self _ _)
+  | fragDead _ _ _ _ => exact absurd rfl (hn _ List.mem_cons_self _ _)
+  | other _ _ ih => exact ih (fun o ho => hn o (List.mem_cons_of_mem _ ho))
+
+theorem exposeFrags_self (m : Mem) : ∀ (bs : List AByte), (∀ o ∈ bs, ∀ p k, o ≠ .frag p k) → ExposeFrags m bs m
+  | [], _ => .nil
+  | o :: bs, hn => .other (fun p i e => hn o List.mem_cons_self p i e)
+      (exposeFrags_self m bs (fun o' ho => hn o' (List.mem_cons_of_mem _ ho)))
+
+theorem intByte_nofrag {o : AByte} (hn : ∀ p k, o ≠ .frag p k) (m m' : Mem) : intByte m o = intByte m' o := by
+  cases o with
+  | frag p k => exact absurd rfl (hn p k)
+  | _ => rfl
+
+theorem intBytes_nofrag (m m' : Mem) : ∀ {bs : List AByte}, (∀ o ∈ bs, ∀ p k, o ≠ .frag p k) →
+    intBytes m bs = intBytes m' bs
+  | [], _ => rfl
+  | o :: bs, hn => by
+    have ih := intBytes_nofrag m m' (bs := bs) (fun o' ho => hn o' (List.mem_cons_of_mem _ ho))
+    simp only [intBytes, List.mapM_cons] at ih ⊢
+    rw [intByte_nofrag (hn o List.mem_cons_self) m m', ih]
+
+theorem intAByte_nofrag (m m' : Mem) {bs : List AByte} (hn : ∀ o ∈ bs, ∀ p k, o ≠ .frag p k) :
+    bs.map m.intAByte = bs.map m'.intAByte := by
+  apply List.map_congr_left
+  intro o ho
+  simp only [intAByte, intByte_nofrag (hn o ho) m m']
+
+theorem decode_nofrag {m m₁ : Mem} {c : Chunk} {bs : List AByte} {v : Val} (hd : Decode m c bs m₁ v)
+    (h₁ : c ≠ .ptr) (h₂ : c ≠ .fnPtr) (hn : ∀ o ∈ bs, ∀ p k, o ≠ .frag p k) :
+    m₁ = m ∧ ∀ n : Mem, Decode n c bs n v := by
+  cases hd with
+  | ptrWhole => exact absurd rfl h₁
+  | ptrInts => exact absurd rfl h₁
+  | int he hi =>
+    obtain rfl := exposeFrags_nofrag he hn
+    exact ⟨rfl, fun n => .int (exposeFrags_self n _ hn) (by rw [intBytes_nofrag n m₁ hn]; exact hi)⟩
+  | bool he hi hv =>
+    obtain rfl := exposeFrags_nofrag he hn
+    exact ⟨rfl, fun n => .bool (exposeFrags_self n _ hn) (by rw [intBytes_nofrag n m₁ hn]; exact hi) hv⟩
+  | flt he hi =>
+    obtain rfl := exposeFrags_nofrag he hn
+    exact ⟨rfl, fun n => .flt (exposeFrags_self n _ hn) (by rw [intBytes_nofrag n m₁ hn]; exact hi)⟩
+  | cplx he hi =>
+    obtain rfl := exposeFrags_nofrag he hn
+    exact ⟨rfl, fun n => .cplx (exposeFrags_self n _ hn) (by rw [intBytes_nofrag n m₁ hn]; exact hi)⟩
+  | indet hc hc' he hi =>
+    obtain rfl := exposeFrags_nofrag he hn
+    refine ⟨rfl, fun n => ?_⟩
+    rw [← intAByte_nofrag n m₁ hn]
+    exact .indet hc hc' (exposeFrags_self n _ hn) (by rw [intBytes_nofrag n m₁ hn]; exact hi)
+  | ptrIndet => exact absurd rfl h₁
+  | fnWhole => exact absurd rfl h₂
+  | fnInts => exact absurd rfl h₂
+  | fnIndet => exact absurd rfl h₂
+
+theorem decode_whole {m m₁ : Mem} {c : Chunk} {bs : List AByte} {v : Val} {q : Ptr} (hd : Decode m c bs m₁ v)
+    (hc : c = .ptr ∨ c = .fnPtr) (hw : wholePtr bs = some q) : m₁ = m ∧ v = .ptr q := by
+  cases hd with
+  | ptrWhole h => rw [hw] at h; cases h; exact ⟨rfl, rfl⟩
+  | fnWhole h => rw [hw] at h; cases h; exact ⟨rfl, rfl⟩
+  | ptrInts h => rw [hw] at h; cases h
+  | ptrIndet h => rw [hw] at h; cases h
+  | fnInts h => rw [hw] at h; cases h
+  | fnIndet h => rw [hw] at h; cases h
+  | int => simp at hc
+  | bool => simp at hc
+  | flt => simp at hc
+  | cplx => simp at hc
+  | indet h₁ h₂ => rcases hc with rfl | rfl <;> contradiction
+
+/-- **A commitment that changes nothing changes nothing in the view.** -/
+theorem MRel.commit_fix {M V : Mem} (h : MRel K M V) {p pv : Ptr} (hp : PRel K M p pv) (e : M.commit p true = M) :
+    V.commit pv true = V := by
+  rcases hp with ⟨rfl, hnk⟩ | ⟨b₁, b₂, i, s, rfl, -, -, rfl⟩
+  · cases p with
+    | amb b₁ b₂ i s =>
+      have hk : ¬ InK M K i := hnk _ _ _ _ rfl
+      have hc : M.choiceOf i ≠ none := by
+        intro hn
+        simp only [Mem.commit, hn, ite_true] at e
+        have e' := congrArg (fun m : Mem => m.ambChoice (M.ambRep i)) e
+        simp only [ite_true] at e'
+        rw [show M.ambChoice (M.ambRep i) = M.choiceOf i from rfl, hn] at e'
+        cases e'
+      show (if V.choiceOf i = none then _ else V) = V
+      rw [h.choice i hk, ite_eq_right hc]
+    | _ => rfl
+  · rfl
+
+theorem bytes_nofrag_eq {M : Mem} {blk : Block} {cs : Nat → AByte} (hcs : ∀ j, ByteRel K M (blk.contents j) (cs j))
+    {off n : Nat} (hn : ∀ o ∈ getBytes blk off n, ∀ p k, o ≠ .frag p k) :
+    getBytes { blk with contents := cs } off n = getBytes blk off n := by
+  simp only [getBytes]
+  apply List.map_congr_left
+  intro i hi
+  have hm : blk.contents (off + i) ∈ getBytes blk off n := List.mem_map.2 ⟨i, hi, rfl⟩
+  rcases hcs (off + i) with ⟨e, -⟩ | ⟨p, pv, k, e₁, -, -⟩
+  · exact e.symm
+  · exact absurd e₁ (hn _ hm p k)
+
+/-- A `Load` that leaves the memory as it is, of bytes held as they are
+(`heldBytes`: a pointer copied whole, or none a fragment), is one in the
+view that leaves it as it is. -/
+theorem MRel.load_fix (hpl : PlIff K) {M V : Mem} (h : MRel K M V) {p pv : Ptr} (hp : PRel K M p pv)
+    {c : Chunk} {al b off : Nat} {M₁ : Mem} {x : Val} {blk : Block}
+    (hL : Load M c al p b off M₁ x) (e : M₁ = M) (hb : M.blocks b = some blk)
+    (hd : c = .ptr ∨ c = .fnPtr → ∃ q, wholePtr (getBytes blk off c.size) = some q)
+    (hn : c ≠ .ptr → c ≠ .fnPtr → ∀ o ∈ getBytes blk off c.size, ∀ p k, o ≠ .frag p k) :
+    ∃ xv, Load V c al pv b off V xv ∧ (xv = x ∨ ∃ q qv, x = .ptr q ∧ xv = .ptr qv) := by
+  cases hL with
+  | mk hr hb' hdec =>
+    rw [hb] at hb'; cases hb'
+    have hr' := h.resolve0 (hpl _ _ h) hp hr
+    obtain ⟨cs, hvb, hcs, hw⟩ := h.blocks_some hb
+    by_cases hc : c = .ptr ∨ c = .fnPtr
+    · obtain ⟨q, hq⟩ := hd hc
+      obtain ⟨e₁, rfl⟩ := decode_whole hdec hc hq
+      have hfix := h.commit_fix hp (e₁.symm.trans e)
+      have hq8 : wholePtr (getBytes blk off 8) = some q := by
+        rcases hc with rfl | rfl <;> exact hq
+      obtain ⟨qv, hqv⟩ : ∃ qv, wholePtr (getBytes { blk with contents := cs } off 8) = some qv := by
+        rcases hw off with ⟨h₁, -⟩ | ⟨q', qv, -, h₂, -⟩
+        · rw [hq8] at h₁; cases h₁
+        · exact ⟨qv, h₂⟩
+      rcases hc with rfl | rfl
+      · exact ⟨_, .mk (m' := V) hr' hvb (by rw [hfix]; exact .ptrWhole hqv), .inr ⟨_, _, rfl, rfl⟩⟩
+      · exact ⟨_, .mk (m' := V) hr' hvb (by rw [hfix]; exact .fnWhole hqv), .inr ⟨_, _, rfl, rfl⟩⟩
+    · have h₁ : c ≠ .ptr := fun e' => hc (.inl e')
+      have h₂ : c ≠ .fnPtr := fun e' => hc (.inr e')
+      obtain ⟨e₁, hall⟩ := decode_nofrag hdec h₁ h₂ (hn h₁ h₂)
+      have hfix := h.commit_fix hp (e₁.symm.trans e)
+      refine ⟨x, .mk (m' := V) hr' hvb ?_, .inl rfl⟩
+      rw [hfix, bytes_nofrag_eq hcs (hn h₁ h₂)]
+      exact hall V
+
+theorem LoadV.not_pick_fix {M M₁ : Mem} {c : Chunk} {al : Nat} {p : Ptr} {b off : Nat} {x : Val}
+    {xs : List (BitVec 8)} {m₀ : Mem} (hpk : PickAt M b off xs m₀) (hL : Load m₀ c al p b off M₁ x)
+    (e : M₁ = M) : False := by
+  cases hpk with
+  | @mk blk hb _ _ hu =>
+    obtain ⟨i, hi, hu⟩ := hu
+    obtain ⟨B, hB, hBc⟩ := ckeep_load hL b (setBytes blk off (fillUndef (getBytes blk off xs.length) xs)) (by simp [Mem.update])
+    subst e
+    rw [hb] at hB; cases hB
+    rw [setBytes_fill] at hBc
+    have e' := congrFun hBc (off + i)
+    simp only [fillAt] at e'
+    rw [ite_eq_left ⟨by omega, by omega, hu⟩] at e'
+    rw [hu] at e'
+    cases e'
+
+/-- **A scalar read that leaves the memory as it is, in the view**
+(`Red.compoundRead`'s `m₁ = m`). -/
+theorem MRel.loadV_fix (hpl : PlIff K) {M V : Mem} (h : MRel K M V) {p pv : Ptr} (hp : PRel K M p pv)
+    {c : Chunk} {al b off : Nat} {M₁ : Mem} {x : Val} {blk : Block}
+    (hl : M.LoadV c al p b off M₁ x) (e : M₁ = M) (hb : M.blocks b = some blk)
+    (hd : c = .ptr ∨ c = .fnPtr → ∃ q, wholePtr (getBytes blk off c.size) = some q)
+    (hn : c ≠ .ptr → c ≠ .fnPtr → ∀ o ∈ getBytes blk off c.size, ∀ p k, o ≠ .frag p k) :
+    ∃ xv, V.LoadV c al pv b off V xv := by
+  obtain ⟨cs, hvb, hcs, -⟩ := h.blocks_some hb
+  cases hl with
+  | char hc =>
+    cases hc with
+    | load hL hv =>
+      obtain ⟨xv, hL', hx⟩ := h.load_fix hpl hp hL e hb hd hn
+      refine ⟨xv, .char (.load hL' ?_)⟩
+      rcases hx with rfl | ⟨q, qv, -, rfl⟩
+      · exact hv
+      · simp
+    | regLike hL hb' hrl =>
+      rw [hb] at hb'; cases hb'
+      obtain ⟨xv, hL', hx⟩ := h.load_fix hpl hp hL e hb hd hn
+      rcases hx with rfl | ⟨q, qv, h₁, -⟩
+      · exact ⟨_, .char (.regLike hL' hvb hrl)⟩
+      · cases h₁
+    | undef hL hb' hu =>
+      rw [hb] at hb'; cases hb'
+      obtain ⟨xv, hL', hx⟩ := h.load_fix hpl hp hL e hb hd hn
+      rcases hx with rfl | ⟨q, qv, h₁, -⟩
+      · exact ⟨_, .char (.undef hL' hvb (fun h' => hu ((ByteRel.undef_iff (hcs off)).2 h')))⟩
+      · cases h₁
+    | pick _ hb' _ hu =>
+      rename_i blk₀ m' x₀
+      exfalso
+      have e' := congrArg (fun m : Mem => m.blocks b) e
+      simp only [Mem.update, ite_true, hb'] at e'
+      have := congrArg (fun B : Block => B.contents off) (Option.some.inj e')
+      rw [setBytes_contents_in (Nat.le_refl _) (by simp), hu] at this
+      simp at this
+  | wide _ _ _ hpk hL => exact (LoadV.not_pick_fix hpk hL e).elim
+  | other hc hL hw =>
+    obtain ⟨xv, hL', hx⟩ := h.load_fix hpl hp hL e hb hd hn
+    refine ⟨xv, .other hc hL' fun hwd hind => ?_⟩
+    rcases hx with rfl | ⟨q, qv, -, rfl⟩
+    · obtain ⟨blk', hb', hr⟩ := hw hwd hind
+      rw [hb] at hb'; cases hb'
+      refine ⟨_, hvb, ?_⟩
+      rcases hr with hr | hr
+      · exact .inl hr
+      · exact .inr fun i hi h' => hr i hi ((ByteRel.undef_iff (hcs _)).2 h')
+    · simp [Val.Indet] at hind
+
+/-- **Related operands of the fragment are both evaluated or neither.** -/
+theorem ERel.done_none {M : Mem} {e ev : RExpr} (h : ERel K M e ev) (hd : e.done = none) : ev.done = none := by
+  cases h <;> simp_all [RExpr.done]
+
+theorem earlyOk_op_frag {n : ExprNode} (hn : NodeOK n = true) (c : Bool) (ty : QualType) (ks : List RExpr) :
+    RExpr.earlyOk c (.op n ty ks) = ((liftThrough n || liftSeqd n && seqRestEarlyOk c n) && earlyOkList c ks) := by
+  cases n <;> (try simp [NodeOK] at hn) <;> simp [RExpr.earlyOk, vmKids, vmStride, liftThrough, liftSeqd]
+
+mutual
+/-- **Related expressions of the fragment are alike for `RExpr.earlyOk`.** -/
+theorem ERel.earlyOk_eq {M : Mem} (c : Bool) {e ev : RExpr} : ERel K M e ev → rfragOK e = true →
+    ev.earlyOk c = e.earlyOk c
+  | .src _, _ => rfl
+  | .val _ _, _ => by simp [RExpr.earlyOk]
+  | .loc _ _, _ => by simp [RExpr.earlyOk]
+  | .held _ _, _ => by simp [RExpr.earlyOk]
+  | .op n ty hs, hf => by
+    simp only [rfragOK, Bool.and_eq_true, NodeOK'] at hf
+    rw [earlyOk_op_frag hf.1.1, earlyOk_op_frag hf.1.1, ERels.earlyOkList_eq c hs hf.2]
+  | .seqd _ _ _ h, hf => by
+    simp only [rfragOK, Bool.and_eq_true] at hf
+    simp only [RExpr.earlyOk]; exact ERel.earlyOk_eq c h hf.2
+  | .hole _, _ => rfl
+  | .pend _ h, hf => by
+    simp only [rfragOK] at hf
+    simp only [RExpr.earlyOk]; exact ERel.earlyOk_eq c h hf
+
+theorem ERels.earlyOkList_eq {M : Mem} (c : Bool) {es esv : List RExpr} : ERels K M es esv → rfragList es = true →
+    earlyOkList c esv = earlyOkList c es
+  | .nil, _ => rfl
+  | .cons h hs, hf => by
+    simp only [rfragList, Bool.and_eq_true] at hf
+    simp only [earlyOkList, ERel.earlyOk_eq c h hf.1, ERels.earlyOkList_eq c hs hf.2]
+end
+
+/-- The bytes a compound assignment holds, real against the view's. -/
+theorem heldBytes_rel {M : Mem} {blk : Block} {cs : Nat → AByte} (hcs : ∀ j, ByteRel K M (blk.contents j) (cs j))
+    (hw : ∀ o, WholeRel K M (getBytes blk o 8) (getBytes { blk with contents := cs } o 8))
+    {c : Chunk} {off : Nat} {bs : List AByte} (hh : heldBytes c (getBytes blk off c.size) = some bs)
+    (hn : c ≠ .ptr → c ≠ .fnPtr → ∀ o ∈ getBytes blk off c.size, ∀ p k, o ≠ .frag p k) :
+    ∃ bsv, heldBytes c (getBytes { blk with contents := cs } off c.size) = some bsv ∧ StoreBytes K M bs bsv := by
+  by_cases hc : c = .ptr ∨ c = .fnPtr
+  · have hq : ∃ q, wholePtr (getBytes blk off 8) = some q ∧ bs = getBytes blk off 8 := by
+      rcases hc with rfl | rfl <;>
+      · simp only [heldBytes, Option.map_eq_some_iff] at hh
+        obtain ⟨q, hq, rfl⟩ := hh
+        exact ⟨q, hq, rfl⟩
+    obtain ⟨q, hq, rfl⟩ := hq
+    rcases hw off with ⟨h₁, -⟩ | ⟨q', qv, h₁, h₂, hpq⟩
+    · rw [hq] at h₁; cases h₁
+    rw [hq] at h₁; cases h₁
+    refine ⟨getBytes { blk with contents := cs } off 8, ?_, .inr ⟨q, qv, hpq, wholePtr_some hq, wholePtr_some h₂⟩⟩
+    rcases hc with rfl | rfl <;> simp [heldBytes, Chunk.size, h₂]
+  · have h₁ : c ≠ .ptr := fun e' => hc (.inl e')
+    have h₂ : c ≠ .fnPtr := fun e' => hc (.inr e')
+    rw [bytes_nofrag_eq hcs (hn h₁ h₂)]
+    refine ⟨bs, hh, .inl ⟨rfl, ?_⟩⟩
+    have : heldBytes c (getBytes blk off c.size) = some (getBytes blk off c.size) := by
+      cases c <;> first | rfl | exact absurd rfl h₁ | exact absurd rfl h₂
+    rw [this] at hh; cases hh
+    exact hn h₁ h₂
+
+/-- `Red.compoundRead`, real to view. `hnofrag`: the bytes read as
+anything but a pointer are none a pointer's fragment (a pointer chunk
+holds only a pointer copied whole, `heldBytes`). -/
+theorem RedSim.compoundRead {n ty p f₁ r m l c al b off m₁ x blk bs} (h₁ : compoundLhs n = some l)
+    (h₂ : l.ty.quals.volatile = false) (h₃ : accessOf X.L.target (X.L.enums X.act.unit) l.ty = some (c, al))
+    (h₄ : r.done = none) (h₅ : r.earlyOk true = true) (_h₆ : ¬ CallReadyIn r) (h₇ : m.LoadV c al p b off m₁ x)
+    (h₈ : m₁ = m) (h₉ : m.blocks b = some blk) (h₁₀ : heldBytes c (Mem.getBytes blk off c.size) = some bs)
+    (hnofrag : c ≠ .ptr → c ≠ .fnPtr → ∀ o ∈ Mem.getBytes blk off c.size, ∀ p k, o ≠ .frag p k) :
+    RedSim K X (.op n ty [.loc p f₁, r]) m (.op n ty [.loc p f₁, r, .val (.agg bs) []]) m := by
+  intro V rv hM hE hf _ _
+  obtain ⟨kv₁, kv₂, rfl, hk₁, hk₂⟩ := hE.op2_l
+  obtain ⟨pv, rfl, hp⟩ := hk₁.loc_l
+  have hfr : rfragOK r = true := by
+    simp only [rfragOK, rfragList, Bool.and_eq_true] at hf; exact hf.2.2.1
+  obtain ⟨cs, hvb, hcs, hw⟩ := hM.blocks_some h₉
+  have hd : c = .ptr ∨ c = .fnPtr → ∃ q, wholePtr (getBytes blk off c.size) = some q := by
+    intro hc
+    rcases hc with rfl | rfl <;>
+    · simp only [heldBytes, Option.map_eq_some_iff] at h₁₀
+      obtain ⟨q, hq, -⟩ := h₁₀
+      exact ⟨q, hq⟩
+  obtain ⟨xv, hl'⟩ := hM.loadV_fix (plIff K) hp h₇ h₈ h₉ hd hnofrag
+  obtain ⟨bsv, hbv, hsb⟩ := heldBytes_rel hcs hw h₁₀ hnofrag
+  refine ⟨_, _, .compoundRead h₁ h₂ h₃ (hk₂.done_none h₄) (by rw [hk₂.earlyOk_eq true hfr]; exact h₅)
+    (not_callReadyIn (by rw [hk₂.rfragOK_eq]; exact hfr)) hl' rfl hvb hbv, hM,
+    .op n ty (.cons (.loc f₁ hp) (.cons hk₂ (.cons (.held [] hsb) .nil))), PKeep.refl K m⟩
+
+end
+
 /-! ### The rules that store, as `RedSim` -/
 
 section
