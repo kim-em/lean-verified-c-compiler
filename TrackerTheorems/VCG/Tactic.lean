@@ -567,6 +567,11 @@ normalisation: add
 syntax "c_side_pre" : tactic
 macro_rules | `(tactic| c_side_pre) => `(tactic| fail "c_side_pre: no rule")
 
+/-- The ambiguities of integers and block pointers join any memory
+(`AmbJoin`, `amb_none`): an entry's arguments, a store's bytes. Only an
+`AmbJoin` goal: `amb_none` tries a hypothesis first. -/
+macro_rules | `(tactic| c_side_pre) => `(tactic| (show AmbJoin _ _; amb_none))
+
 /-- The arithmetic of a side condition, the target's widths evaluated by the
 registered `c_norm` width lemmas (shipped for the x86-64 integer kinds
 other than `_Bool`; another target or kind leaves the width an atom). -/

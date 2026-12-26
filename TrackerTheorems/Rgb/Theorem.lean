@@ -52,7 +52,7 @@ def facts : Top.Facts [program] outputS where
   wf := Top.forOne fun o _ => linked_wf o
   noCommon := by decide
   bytes := output_bytes
-  memOK_start := Top.forOne fun _ _ _ _ hm hcs hpl => memOK_start hm hcs hpl
+  memOK_start := Top.forOne fun _ _ _ _ hm hcs hca hpl => memOK_start hm hcs hca hpl
   Pre := OptsPre
   start := Top.forOne fun _ _ _ _ _ _ _ hm _ hok hops hr => mainPre_start hm hok hops hr
   main := Top.forOne fun o _ A _ log₀ _ _ _ hpre hok hW hP hk =>

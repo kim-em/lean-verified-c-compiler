@@ -60,6 +60,16 @@ theorem StoreOK.encode_ptr {M : Mem} {b : BlockId} {c : Chunk} {p : Ptr} {bs : L
     cases e
     exact hp b₀ hq
 
+/-- **A block pointer's bytes join any memory**: they hold no
+ambiguity (`AmbJoin`). -/
+theorem AmbJoin.encode_blk {M : Mem} {c : Chunk} {b : BlockId} {o : Nat} {sb : PtrSub} {bs : List AByte}
+    (h : Mem.encode c (.ptr (.blk b o sb)) = some bs) : AmbJoin M (BytesAmb bs) :=
+  AmbJoin.none fun _ _ _ ⟨_, _, hm⟩ => by
+    cases c <;> simp only [Mem.encode, Option.some.injEq] at h <;> (try cases h)
+    all_goals
+      obtain ⟨i, -, e⟩ := List.mem_map.mp hm
+      cases e
+
 section
 variable {L : Linked} {heap : Bool} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop}
   {log : List Event} {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem} {k : Cont} {stk : List Frame}
@@ -77,7 +87,7 @@ theorem reach_vcg_assignAt (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {lhs r
       I (.stmt .null k A stk (VerifiedCC.Logic.setMem M b off bs), log) →
       Reach (openLTS L E) I W Q (.stmt .null k A stk (VerifiedCC.Logic.setMem M b off bs), log)) :
     Reach (openLTS L E) I W Q (.stmt (.expr (.mk (.assign lhs rhs) ty cat loc)) k A stk M, log) :=
-  reach_assignLStmt hIK ha hKb hI (h (hF.setMemAt hst hs off) (by simpa using hK))
+  reach_assignLStmt hIK ha hKb hI (h (hF.setMemAt hst hs off (ha.ambJoin hF.base.ok)) (by simpa using hK))
 
 /-- **A structure assignment `lhs = src;` into a block no slot of the
 frame but an object slot's** (`reach_vcg_assignAt`). -/
@@ -93,7 +103,8 @@ theorem reach_vcg_assignAggAt (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {lh
       Reach (openLTS L E) I W Q (.stmt .null k A stk (VerifiedCC.Logic.setMem M b off bs), log)) :
     Reach (openLTS L E) I W Q
       (.stmt (.expr (.mk (.assign lhs (.mk (.conv .lvalue src cst fe rp) ty rc rl)) ty' cat loc)) k A stk M, log) :=
-  reach_assignAggStmt hIK ha hKb hI (h (hF.setMemAt hst hs off) (by simpa using hK))
+  reach_assignAggStmt hIK ha hKb hI
+    (h (hF.setMemAt hst hs off (hF.base.ok.ambJoin_read ha.read ha.bytes)) (by simpa using hK))
 
 /-- No slot's block is a block of the environment's heap. -/
 theorem FrB.heap_ne (hF : FrB heap L m₀ A S M) {b : BlockId} (hh : HeapBlock M b) :
@@ -211,7 +222,7 @@ theorem reach_vcg_assignSlotL (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {x 
     Reach (openLTS L E) I W Q (.stmt (.expr (.mk (.assign lhs rhs) ty cat loc)) k A stk M, log) := by
   have hx : s.x = x := (lookL_mem hl).2
   have hl' : look S s.x = some s := hx ▸ hl
-  exact reach_assignLStmt hIK ha (hF.notK hK hl) hI (h (hx ▸ hF.setMem hl' off bs hv))
+  exact reach_assignLStmt hIK ha (hF.notK hK hl) hI (h (hx ▸ hF.setMem hl' off bs hv (ha.ambJoin hF.base.ok)))
 
 /-- **A declaration with no initialiser of an object holding a
 composite** (`struct S s;`, an array of structures): every execution goes
@@ -273,7 +284,8 @@ theorem reach_vcg_initNoneObj (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {x 
   refine reach_initNoneComp hIK hOK.loc hlv hcomp hn hcell hnk hI fun z hz hI' => h z hz ?_ hI'
   have hv : SVOK (VerifiedCC.Logic.setMem M s.b 0 (List.replicate n z)) s.b s.lay .undef := by
     rw [hlay]; exact cellAt_setMem hcell
-  exact hF.setMem hl 0 _ hv
+  exact hF.setMem hl 0 _ hv (AmbJoin.noFrag fun x hx p k e => by
+    obtain ⟨-, rfl⟩ := List.mem_replicate.mp hx; rcases hz with rfl | rfl <;> cases e)
 
 end
 

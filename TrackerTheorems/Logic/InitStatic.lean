@@ -132,6 +132,50 @@ theorem initBytes_int {L : Linked} {u : Nat} {g : GlobalVar} {n : Nat} {bs : Lis
     obtain ⟨bss, hbss, rfl⟩ := Option.map_eq_some_iff.mp h
     exact mapM_int_mem hf hbss
 
+/-- A fragment among an initialiser item's bytes is one of a block
+pointer. -/
+theorem initItemBytes_blk {L : Linked} {u : Nat} {it : DataItem} {bs : List AByte}
+    (h : initItemBytes L u it = some bs) : ∀ x ∈ bs, ∀ q k, x = .frag q k → ∃ b off, q = .blk b off .whole := by
+  intro x hx q k hxq
+  subst hxq
+  cases it with
+  | addr sym off =>
+    simp only [initItemBytes] at h
+    split at h
+    · cases h
+      simp only [List.mem_map] at hx
+      obtain ⟨_, -, he⟩ := hx
+      injection he with he
+      exact ⟨_, _, he.symm⟩
+    · cases h
+  | _ => simp [initItemBytes] at h <;> subst h <;> simp at hx
+
+theorem mapM_blk {L : Linked} {u : Nat} :
+    ∀ {its : List DataItem} {bss : List (List AByte)},
+      its.mapM (initItemBytes L u) = some bss → ∀ x ∈ bss.flatten, ∀ q k, x = .frag q k → ∃ b off, q = .blk b off .whole
+  | [], bss, h => by simp at h; subst h; simp
+  | it :: its, bss, h => by
+    simp only [List.mapM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+      Option.some.injEq] at h
+    obtain ⟨bs, hbs, bss', hbss', rfl⟩ := h
+    intro x hx
+    simp only [List.flatten_cons, List.mem_append] at hx
+    rcases hx with hx | hx
+    · exact initItemBytes_blk hbs x hx
+    · exact mapM_blk hbss' x hx
+
+/-- **A fragment among the startup bytes of an object is one of a block
+pointer.** -/
+theorem initBytes_blk {L : Linked} {u : Nat} {g : GlobalVar} {n : Nat} {bs : List AByte}
+    (h : initBytes L u g n = some bs) : ∀ x ∈ bs, ∀ q k, x = .frag q k → ∃ b off, q = .blk b off .whole := by
+  unfold initBytes at h
+  cases hi : g.init with
+  | none => rw [hi] at h; simp at h; subst h; simp
+  | some i =>
+    rw [hi] at h
+    obtain ⟨bss, hbss, rfl⟩ := Option.map_eq_some_iff.mp h
+    exact mapM_blk hbss
+
 section
 variable {L : Linked} {m : Mem}
 
@@ -311,6 +355,89 @@ theorem initMem_frag (hm : InitMem L m) (hna : noInitAddrs L = true) {b : Nat} {
   rw [hb] at hb₀; cases hb₀
   exact envCase hst.2.1
 
+/-- **A fragment byte of a startup object is one of a block pointer**
+(`initMem_frag`'s cases): no startup byte holds an ambiguity. -/
+theorem initMem_frag_blk (hm : InitMem L m) {b : Nat} {blk : Block} {i : Nat} {p : Ptr}
+    {k : Nat} (hb : m.blocks b = some blk) (hobj : blk.isObject = true) (hi : i < blk.size)
+    (hc : blk.contents i = .frag p k) : ∃ b' off, p = .blk b' off .whole := by
+  have envCase : blk.owner = .env → ∃ b' off, p = .blk b' off .whole := by
+    intro hown
+    rcases hm.envBytes b blk hb hown hobj i hi with ⟨v, hv⟩ |
+        ⟨j, b'', off, tb, hj, hij, hj8, hg', -, -, -⟩
+    · rw [hv] at hc; cases hc
+    · have hc' : blk.contents i = .frag (.blk b'' off .whole) (i - j) := by
+        have := congrArg (·[i - j]?) hg'
+        simp only [Mem.getBytes, List.getElem?_map, List.getElem?_range (show i - j < 8 by omega)] at this
+        simpa [show j + (i - j) = i by omega] using this
+      rw [hc'] at hc; injection hc with hc; exact ⟨b'', off, hc.symm⟩
+  have intCase : ∀ bs : List AByte, (∀ x ∈ bs, ∃ v, x = .int v) → blk.contents i = bs.getD i .undef → False := by
+    intro bs hbs hc'
+    rw [hc', List.getD_eq_getElem?_getD] at hc
+    cases hx : bs[i]? with
+    | none => rw [hx] at hc; cases hc
+    | some x =>
+      rw [hx] at hc
+      obtain ⟨v, rfl⟩ := hbs x (List.mem_of_getElem? hx)
+      cases hc
+  by_cases h1 : b < L.syms.length
+  · obtain ⟨s', hs'⟩ : ∃ s', L.syms[b]? = some s' := ⟨_, List.getElem?_eq_getElem h1⟩
+    obtain ⟨blk₀, hb₀, hib, -, -, -⟩ := hm.blocks b s' hs'
+    rw [hb] at hb₀; cases hb₀
+    cases hib with
+    | fnUnit _ hk => simp [Block.isObject, hk] at hobj
+    | fnEnv _ _ hk => simp [Block.isObject, hk] at hobj
+    | @objUnit u g n bs _ _ _ hbs _ _ _ _ hc' _ =>
+      rw [hc' i, List.getD_eq_getElem?_getD] at hc
+      cases hx : bs[i]? with
+      | none => rw [hx] at hc; cases hc
+      | some x =>
+        rw [hx] at hc
+        exact initBytes_blk hbs x (List.mem_of_getElem? hx) p k hc
+    | objEnv _ _ _ _ _ _ hown => exact envCase hown
+  by_cases h2 : b < L.syms.length + L.strs.length
+  · obtain ⟨x, hx⟩ : ∃ x, L.strs[b - L.syms.length]? = some x :=
+      ⟨_, List.getElem?_eq_getElem (by omega)⟩
+    obtain ⟨blk₀, hb₀, hst, -⟩ := hm.strs _ x hx
+    rw [show L.syms.length + (b - L.syms.length) = b by omega, hb] at hb₀; cases hb₀
+    refine (intCase _ ?_ (hst.contents i)).elim
+    intro y hy
+    simp only [unitBytes, List.mem_flatMap, List.mem_map] at hy
+    obtain ⟨_, _, v, -, rfl⟩ := hy
+    exact ⟨v, rfl⟩
+  have hlt : b < m.next := Nat.lt_of_not_le fun h => by rw [hm.noOther b h] at hb; cases hb
+  obtain ⟨blk₀, hb₀, hst⟩ := hm.envStatic b (by omega) hlt
+  rw [hb] at hb₀; cases hb₀
+  exact envCase hst.2.1
+
+/-- **A startup memory holds no ambiguity**, with recorded comparisons
+that name none (`initMem_frag_blk`, `InitMem.extCalls`). -/
+theorem initMem_noAmbAt (hm : InitMem L m) {cs : List PlaceCon} (hca : ConsNoAmb cs) (b₁ b₂ : BlockId) (j : Nat) :
+    ¬ ({ m with constraints := cs } : Mem).AmbAt b₁ b₂ j := by
+  rintro (⟨b, blk, i, s, k, hb, -, hobj, hi, hc⟩ | ⟨c, hc, hp⟩ | ⟨f, h, cs', hf, -⟩)
+  · obtain ⟨_, _, he⟩ := initMem_frag_blk hm hb hobj hi hc; cases he
+  · rcases hp with hp | hp
+    · exact (hca c hc b₁ b₂ j).1 hp
+    · exact (hca c hc b₁ b₂ j).2 hp
+  · have : m.extCalls f = some (h, cs') := hf
+    rw [hm.extCalls f] at this; cases this
+
+/-- **The identifiers of a startup memory are fresh**, with recorded
+comparisons that name no ambiguity: no ambiguity is linked
+(`InitMem.ambRepId`), and none is held (`initMem_frag_blk`,
+`InitMem.extCalls`). -/
+theorem initMem_ambFresh (hm : InitMem L m) {cs : List PlaceCon}
+    (hca : ConsNoAmb cs) :
+    AmbFresh { m with constraints := cs } := by
+  have hno := initMem_noAmbAt hm hca
+  refine ⟨fun k _ j hj => ?_, fun b₁ b₂ j ha => (hno _ _ _ ha).elim, fun b₁ b₂ j _ _ _ ha => (hno _ _ _ ha).elim⟩
+  show m.ambRep j ≠ m.ambRep k
+  rw [hm.ambRepId, hm.ambRepId]; exact hj
+
+/-- **The candidates of a startup memory are adjacent**: it holds no
+ambiguity (`initMem_noAmbAt`). -/
+theorem initMem_ambAdj (hm : InitMem L m) {cs : List PlaceCon} (hca : ConsNoAmb cs) :
+    AmbAdj { m with constraints := cs } := fun b₁ b₂ j ha => (initMem_noAmbAt hm hca b₁ b₂ j ha).elim
+
 /-- **A fragment byte of a startup object names a shared block with an
 address** (`initMem_frag`, `InitMem.revealed`). -/
 theorem initMem_fragsShared (hm : InitMem L m) (hna : noInitAddrs L = true) : FragsShared m := by
@@ -386,11 +513,12 @@ which is shared because `ExportReach.word` reaches it from the shared
 block holding the pointer. -/
 theorem memOK_initMem (hm : InitMem L m) (hna : noInitAddrs L = true) {cs : List PlaceCon}
     (hcs : ∀ c ∈ cs, PtrBelow (L.syms.length + L.strs.length) c.p ∧ PtrBelow (L.syms.length + L.strs.length) c.q)
+    (hca : ConsNoAmb cs)
     (hpl : ∃ pl, Consistent { m with constraints := cs } pl) : MemOK { m with constraints := cs } := by
   refine ⟨⟨hm.noOther, fun b blk hb _ => initMem_died hm hb, hpl⟩,
     fun b blk d hb hd => (by rw [initMem_died hm hb] at hd; cases hd),
     fun c hc => ⟨(hcs c hc).1.mono hm.next, (hcs c hc).2.mono hm.next⟩,
-    fun b blk hb he => (by rw [← hm.exposedShared b blk hb]; exact he), ?_, ?_⟩
+    fun b blk hb he => (by rw [← hm.exposedShared b blk hb]; exact he), ?_, ?_, initMem_ambFresh hm hca, initMem_ambAdj hm hca⟩
   · intro b blk i p hb hsh hi hp b₀ hpb
     obtain ⟨tb, htb, -, o, s, rfl⟩ := initMem_word hm hna hb hi hp hpb
     exact ⟨tb, htb, (hm.sharedIff _ tb htb).2
