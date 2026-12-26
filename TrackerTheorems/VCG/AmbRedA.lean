@@ -2,7 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import TrackerTheorems.VCG.AmbState
+import TrackerTheorems.VCG.AmbConv
 
 /-!
 # Loads, stores and lvalues of a real redex against its view
@@ -1112,6 +1112,109 @@ theorem RedProg.incDec {pre inc l k ct fe ty p fp m c al b off m₁ x kl kc s w 
   have e₁ := hM.memberRepr_eq b off l
   have e₂ := hM.touchKindAt_eq b off c l
   exact ⟨_, _, .incDec h₁ h₂ h₃ h₄ h₅ hl h₇ hs (by rw [← e₁, ← e₂]; exact h₉)⟩
+
+end
+
+/-! ### Compound assignment of integers -/
+
+section
+variable {K : List Nat} {X : Ctx}
+
+/-- **A conversion of the fragment, view to real**, its result related. -/
+theorem MRel.convR {M V : Mem} (h : MRel K M V) {T : Target} {P : Program} {V' : Mem} {k : ConvKind} {s d : CType}
+    {v vv vv' : Val} (hk : ConvOK k = true) (hv : VRel K M v vv) (hc : Conv T P V k s d vv V' vv') :
+    ∃ v', Conv T P M k s d v M v' ∧ VRel K M v' vv' := by
+  rcases hv with ⟨rfl, hn⟩ | ⟨p, pv, rfl, rfl, hp⟩
+  · exact ⟨_, (conv_nonptr hk hn.1 hc).2 M, conv_vself hk hn hc⟩
+  · cases hc with
+    | toBool ht =>
+      exact ⟨_, .toBool (by rw [← truth_eq h (.inr ⟨_, _, rfl, rfl, hp⟩)]; exact ht), vrel_int_self _⟩
+    | nullPtr => exact ⟨_, .nullPtr, .inr ⟨_, _, rfl, rfl, hp⟩⟩
+    | ptrToInt => simp [ConvOK] at hk
+    | ptrToBool => simp [ConvOK] at hk
+    | ptrToPtr hd ha =>
+      exact ⟨_, .ptrToPtr hd (ha.imp_right (Or.imp_right (h.aligned_norm hp _).mpr)), .inr ⟨_, _, rfl, rfl, hp⟩⟩
+    | toVoid => exact ⟨_, .toVoid, .inl ⟨rfl, by nfv⟩⟩
+    | fltToInt _ _ _ _ _ _ e => exact (fltToInt_ptr e).elim
+    | fltToFlt _ _ _ _ _ e => exact (fltConv_ptr e).elim
+    | fltToCplx _ _ _ _ _ e => exact (fltConv_ptr e).elim
+    | cplxToCplx _ _ _ _ _ e => exact (cplxRe_ptr e).elim
+    | cplxToFlt _ _ _ _ _ e => exact (cplxRe_ptr e).elim
+    | cplxToInt _ _ _ _ _ _ e => exact (cplxRe_ptr e).elim
+    | cplxToWide _ _ _ _ _ e => exact (cplxRe_ptr e).elim
+    | castPtr a b => exact ⟨_, .castPtr a b, .inr ⟨_, _, rfl, rfl, hp⟩⟩
+    | fltToWide _ _ _ _ _ e => exact (fltToInt_ptr e).elim
+    | toBoolEnum a b c d e f =>
+      exact ⟨_, .toBoolEnum a b c d (by rw [← truth_eq h (.inr ⟨_, _, rfl, rfl, hp⟩)]; exact e) f, vrel_int_self _⟩
+
+/-- A conversion of the fragment leaves memory as it is. -/
+theorem conv_mem {T : Target} {P : Program} {m m' : Mem} {k : ConvKind} {s d : CType} {v v' : Val}
+    (hk : ConvOK k = true) (h : Conv T P m k s d v m' v') : m' = m := by
+  cases h <;> first | rfl | simp [ConvOK] at hk
+
+theorem compound_convOK {o k l r ct tc fc fe ty ks} (hf : rfragOK (.op (.compoundAssign o k l r ct tc fc fe) ty ks) = true) :
+    ConvOK tc = true ∧ ConvOK fc = true := by
+  have := nodeOK_of_frag hf
+  simp only [NodeOK, Bool.and_eq_true] at this
+  exact ⟨this.1.2, this.2⟩
+
+theorem RedSim.compound {o k l r ct tc fc fe ty p y f₁ f₂ m c al b off m₁ x m₂ a s w z m₃ m₄ z'}
+    (h₁ : l.ty.quals.volatile = false) (h₂ : accessOf X.L.target (X.L.enums X.act.unit) l.ty = some (c, al))
+    (h₃ : CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, MemberRepr m b off l, touchKindAt m b off c l⟩ f₂)
+    (h₄ : m.LoadV c al p b off m₁ x)
+    (h₅ : Conv X.L.target (X.L.prog X.act.unit) m₁ tc l.ty.ty ct.ty x m₂ (.int a)) (h₆ : arithIntOf k = some (s, w))
+    (h₇ : intArith o s w a y = some z)
+    (h₈ : Conv X.L.target (X.L.prog X.act.unit) m₂ fc ct.ty l.ty.ty (.int z) m₃ z')
+    (h₉ : m₃.Store c al p z' b off m₄)
+    (h₁₀ : ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false, MemberRepr m b off l, touchKindAt m b off c l⟩) :
+    RedSim K X (.op (.compoundAssign o k l r ct tc fc fe) ty [.loc p f₁, .val (.int y) f₂]) m
+      (.val z' (f₁ ++ f₂ ++ [⟨false, b, off, c.size, false, false, MemberRepr m b off l, touchKindAt m b off c l⟩, ⟨true, b, off, c.size, false, false, MemberRepr m b off l, touchKindAt m b off c l⟩])) m₄ := by
+  intro V rv hM hE hf _ _
+  obtain ⟨htc, hfc⟩ := compound_convOK hf
+  obtain ⟨kv₁, kv₂, rfl, hk₁, hk₂⟩ := hE.op2_l
+  obtain ⟨pv, rfl, hp⟩ := hk₁.loc_l
+  obtain ⟨vv, rfl, hv⟩ := hk₂.val_l' (fun _ e => by cases e)
+  obtain rfl := hv.eq_of_left (fun _ e => by cases e)
+  obtain ⟨V₁, x', hl', h₁', hvr, hk₁⟩ := hM.loadV (plIff K) hp h₄
+  obtain ⟨rfl, av, hc₁, hav⟩ := h₁'.conv htc hvr h₅
+  obtain rfl := hav.eq_of_left (fun _ e => by cases e)
+  obtain ⟨rfl, zv, hc₂, hzv⟩ := h₁'.conv hfc (VRel.int _ _ _) h₈
+  obtain ⟨V₄, hs', h₄', hk₄⟩ := h₁'.store0 (plIff K) (hp.mono hk₁) hzv h₉
+  have e₁ := hM.memberRepr_eq b off l
+  have e₂ := hM.touchKindAt_eq b off c l
+  refine ⟨_, _, .compound h₁ h₂ ?_ hl' hc₁ h₆ h₇ hc₂ hs' ?_, h₄', ?_, (hk₁.trans hk₄).pkeep⟩
+  · rw [e₁, e₂]; exact h₃
+  · rw [e₁, e₂]; exact h₁₀
+  · rw [e₁, e₂]; exact .val _ (hzv.mono hk₄)
+
+theorem RedProg.compound {o k l r ct tc fc fe ty p y f₁ f₂ m c al b off m₁ x m₂ a s w z m₃ m₄ z'}
+    (h₁ : l.ty.quals.volatile = false) (h₂ : accessOf X.L.target (X.L.enums X.act.unit) l.ty = some (c, al))
+    (h₃ : CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, MemberRepr m b off l, touchKindAt m b off c l⟩ f₂)
+    (h₄ : m.LoadV c al p b off m₁ x)
+    (h₅ : Conv X.L.target (X.L.prog X.act.unit) m₁ tc l.ty.ty ct.ty x m₂ (.int a)) (h₆ : arithIntOf k = some (s, w))
+    (h₇ : intArith o s w a y = some z)
+    (h₈ : Conv X.L.target (X.L.prog X.act.unit) m₂ fc ct.ty l.ty.ty (.int z) m₃ z')
+    (h₉ : m₃.Store c al p z' b off m₄)
+    (h₁₀ : ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false, MemberRepr m b off l, touchKindAt m b off c l⟩) :
+    RedProg K X (.op (.compoundAssign o k l r ct tc fc fe) ty [.loc p f₁, .val (.int y) f₂]) m := by
+  intro M r₀ hM hE hf
+  obtain ⟨k₁, k₂, rfl, hk₁, hk₂⟩ := hE.op2_r
+  obtain ⟨htc, hfc⟩ := compound_convOK hf
+  obtain ⟨q, rfl, hq⟩ := hk₁.loc_r
+  obtain ⟨u, rfl, hu⟩ := hk₂.val_r' (fun _ e => by cases e)
+  obtain rfl := hu.eq_of_right (fun _ e => by cases e)
+  obtain ⟨M₁, xr, hl, h₁', hvr, hk₁⟩ := hM.loadV' (plIff K) hq h₄
+  obtain ⟨ar, hc₁, har⟩ := h₁'.convR htc hvr h₅
+  obtain rfl := har.eq_of_right (fun _ e => by cases e)
+  have hm₂ := conv_mem htc h₅
+  subst hm₂
+  obtain ⟨zr, hc₂, hzr⟩ := h₁'.convR hfc (VRel.int _ _ _) h₈
+  have hm₃ := conv_mem hfc h₈
+  subst hm₃
+  obtain ⟨M₄, hs, -, -⟩ := h₁'.store' (plIff K) (hq.mono hk₁) hzr h₉
+  have e₁ := hM.memberRepr_eq b off l
+  have e₂ := hM.touchKindAt_eq b off c l
+  exact ⟨_, _, .compound h₁ h₂ (by rw [← e₁, ← e₂]; exact h₃) hl hc₁ h₆ h₇ hc₂ hs (by rw [← e₁, ← e₂]; exact h₁₀)⟩
 
 end
 
