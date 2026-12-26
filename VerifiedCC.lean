@@ -216,10 +216,13 @@ import VerifiedCC.Backend.X64.Mx.LangTests
 import VerifiedCC.Backend.X64.Regalloc
 import VerifiedCC.Backend.X64.Place
 import VerifiedCC.Backend.X64.RegallocTests
+import VerifiedCC.Backend.Mach.RegallocTests
 import VerifiedCC.Backend.X64.SignalFenceTests
 import VerifiedCC.Backend.X64.Destruct
 import VerifiedCC.Backend.X64.Prepare
 import VerifiedCC.Backend.X64.DestructTests
+import VerifiedCC.Backend.X64.DestructLang
+import VerifiedCC.Backend.Mach.DestructTests
 import VerifiedCC.Backend.X64.EmitTests
 import VerifiedCC.Backend.X64.Obj
 import VerifiedCC.Backend.X64.Emit
@@ -772,6 +775,7 @@ import VerifiedCC.Proof.Alloc.Fwd
 import VerifiedCC.Proof.Alloc.Correct
 import VerifiedCC.Proof.Alloc.Keep
 import VerifiedCC.Proof.Destruct.Seq
+import VerifiedCC.Proof.Mach.Seq
 import VerifiedCC.Proof.Destruct.Shape
 import VerifiedCC.Proof.Destruct.Rel
 import VerifiedCC.Proof.Destruct.Edge
