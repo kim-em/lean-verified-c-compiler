@@ -13,18 +13,23 @@ import VerifiedCCLogic.AssignPreInc
 
 nauty's `DYNALLOC1` sets a static to a block of the environment's heap
 (`HeapBlock`). Its first call, and every call that grows the block,
-allocates past the frame's entry memory's `next`; later calls keep the
-old block, which is then below it. The rules here take `HeapBlock` and
-nothing about `next`, so they cover both cases. The `Lt` rules
-(`reach_vcg_compoundLt`) need the block below `next`.
+allocates a block at or past the frame's entry memory's `next`; a later
+call keeps the old block, which is below the `next` of the entry memory
+of any frame entered after its allocation. The rules here take
+`HeapBlock` and ask nothing of how the destination block compares with
+the entry memory's `next` (`next` bounds only the protected blocks,
+`hK`), so they cover both cases. The `Lt` rules (`reach_vcg_compoundLt`)
+need the block below `next`.
 
 The pointer is a literal block pointer (`.blk`). A store through an
 ambiguous `malloc` result (`.amb`) is proved in the literal view, where
 these rules apply, and lifted by the simulation.
 
-* `reach_vcg_asgIncHeap`: `O[x++] = R;` (`workperm[nnt++] = i;`). This is
-  `reach_asgIncStmt` with `x` an integer slot of the frame, the element
-  in a heap block.
+* `reach_vcg_asgIncHeap`: `*(O ± I) = R;` for `I` a prefix or postfix
+  `++`/`--` on an integer variable, the element at the value `I`
+  produces (`workperm[nnt++] = i;` is the postfix case). This is
+  `reach_asgIncStmt` with the variable an integer slot of the frame, the
+  element in a heap block.
 * `reach_vcg_compoundHeap`: `lhs op= rhs;` into a heap block (nauty's
   `ADDELEMENT`, `s[SETWD(p)] |= BITT[SETBT(p)]`).
 * `reach_asgPInc`, `reach_asgPIncStmt`: the `Reach` twins of
@@ -52,14 +57,16 @@ section
 variable {L : Linked} {heap : Bool} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop}
   {log : List Event} {m₀ : Mem} {A : Act} {Sc : List Scope} {M : Mem} {k : Cont} {stk : List Frame}
 
-/-! ### `O[x++] = R;` -/
+/-! ### `*(O ± I) = R;`, `I` an integer increment -/
 
-/-- **`O[x++] = R;` into a block of the environment's heap**
-(`workperm[nnt++] = i;`). `x` is an integer slot of the frame (`S.bx`
-its block, `S.n` its width), and `O + x` points into the heap block
-`S.bo`. The frame holds after both stores: `x`'s slot takes the stored
-value wrapped to its cell, and the entry memory gets the element's
-bytes too. -/
+/-- **`*(O ± I) = R;` into a block of the environment's heap**
+(`workperm[nnt++] = i;`). `I` is a `++`/`--` on the variable `x`, an
+integer slot of the frame (`S.bx` its block, `S.n` its width), and the
+element is in the heap block `S.bo`. The frame holds after both stores:
+`x`'s slot takes the stored value wrapped to its cell, and the element's
+bytes are written into both the memory and the entry memory (a no-op on
+the entry memory when the block is not there, as when it was allocated
+after the frame's entry). -/
 theorem reach_vcg_asgIncHeap (hIK : IKeep I K) (hF : FrB heap L m₀ A Sc M) {S : IAS} (hS : S.OK L A M)
     {x : String} {s : Slot} (hl : look Sc x = some s) (hlay : s.lay = .int S.n S.s S.al) (hbx : S.bx = s.b)
     (hh : HeapBlock M S.bo) (hst : StoreOK (S.mS L.target M) S.bo S.bs)
@@ -85,8 +92,10 @@ variable {lhs rhs : Ast.Expr} {o : ArithOp} {kd : ArithKind} {ct : QualType} {tc
 
 /-- **`lhs op= rhs;` into a block of the environment's heap** (nauty's
 `ADDELEMENT`). Its bytes are integers (`StoreOK.ints`). The frame holds
-after the store, made on both sides (`FrB.setMemAt`), whether the block
-is below the entry memory's `next` or past it. -/
+after the store, written into both the memory and the entry memory (a
+no-op on the entry memory when the block is not there), whether the
+block is below the entry memory's `next` or at or past it
+(`FrB.setMemAt`). -/
 theorem reach_vcg_compoundHeap (hIK : IKeep I K) (hF : FrB heap L m₀ A Sc M)
     (ha : CpdL ⟨L, A⟩ M lhs rhs o kd ct tc fc b off n s al x y z kl) (hh : HeapBlock M b)
     (hKb : ¬ K b) (hK : ∀ b, K b → b < m₀.next)
@@ -161,7 +170,9 @@ variable {L : Linked} {heap : Bool} {E : EnvSpec} {I W Q : State × List Event �
 /-- **`*I = R;` into a block of the environment's heap**, `I` a `++`/`--`
 on a pointer slot `p` of the frame (`*--es_ = 0;`, nauty's
 `EMPTYSET0`). The frame holds after both stores: `p`'s slot takes the
-moved pointer, and the entry memory gets the element's bytes too. -/
+moved pointer, and the element's bytes are written into both the memory
+and the entry memory (a no-op on the entry memory when the block is not
+there). -/
 theorem reach_vcg_asgPIncHeap (hIK : IKeep I K) (hF : FrB heap L m₀ A Sc M) {S : PAS} (hS : S.OK L A M)
     {x : String} {s : Slot} (hl : look Sc x = some s) (hlay : s.lay = .ptr) (hbx : S.bx = s.b)
     (hq : AmbJoin M (BytesAmb (ptrFrags S.q'))) (hh : HeapBlock M S.bo) (hst : StoreOK (S.mS M) S.bo S.bs)

@@ -9,8 +9,9 @@ import TrackerTheorems.VCG.HeapWrap
 
 For `VCG/HeapWrap.lean`. nauty's `DYNALLOC1` leaves its static pointing
 to a block of the environment's heap. The first call, and every call
-that grows the block, allocates past the frame's entry memory's `next`.
-A later call keeps the old block, which is then below it.
+that grows the block, allocates a block at or past the frame's entry
+memory's `next`. A later call keeps the old block, which is below the
+`next` of the entry memory of any frame entered after its allocation.
 
 * **Both cases are real.** `hM` is a concrete memory holding one live
   block of the environment's heap (block 0). `grow_witness` gives the
@@ -18,8 +19,9 @@ A later call keeps the old block, which is then below it.
   past the entry memory's `next`. `reuse_witness` gives it with `hM` as
   the entry memory, the block below its `next`. So the premises the
   rules take of the frame and the block (`FrB true`, `HeapBlock`) hold
-  together in each case. `reach_vcg_compoundHeap` fires on both
-  concrete frames, storing into block 0.
+  together in each case. On both concrete frames,
+  `reach_vcg_compoundHeap` stores into block 0's first word, which reads
+  0 before the store (`hM_cell`) and the stored value after it.
 * **Each rule fires in each case.** `reach_vcg_asgIncHeap`,
   `reach_vcg_compoundHeap` and `reach_vcg_asgPIncHeap` apply on the heap
   mode's frame with the block on either side of the entry memory's
@@ -32,13 +34,14 @@ namespace VerifiedCC.Logic.VCG.Examples.HeapWrapEx
 open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Sem VerifiedCC.Logic LeanCFrontend LeanCFrontend.Ast
   TrackerTheorems.Run
 
-/-! ### A concrete heap block, below or past the entry memory's `next` -/
+/-! ### A concrete heap block, on either side of the entry memory's `next` -/
 
-/-- A live 16-byte block of the environment's heap at address 4096. -/
+/-- A live 16-byte block of the environment's heap at address 4096,
+every byte the integer byte 0 (a word of a set, emptied). -/
 def hblk : Block where
   size := 16
   align := 16
-  contents := fun _ => .undef
+  contents := fun _ => .int 0
   alive := true
   addr := some 4096
   exposed := true
@@ -98,8 +101,9 @@ theorem hM_ok : MemOK hM := by
 
 theorem hM_heap : HeapBlock hM 0 := ⟨hblk, rfl, rfl, rfl, rfl⟩
 
-/-- The growth case's chain: from the empty memory, the run that
-allocated the heap block. -/
+/-- The growth case's chain link: `hM` keeps the empty memory, its one
+block of the environment's heap new (a synthetic witness, not built by
+the allocator's `envAlloc`). -/
 theorem keepsH_grow : KeepsH Mem.empty hM where
   next_le := by decide
   old := fun b hb => absurd hb (Nat.not_lt_zero _)
@@ -127,24 +131,62 @@ theorem reuse_witness : FrB true L hM A [] hM ∧ HeapBlock hM 0 ∧ 0 < hM.next
 
 end
 
-/-- `ADDELEMENT` on the concrete frames: the frame and the heap block
-are `grow_witness`'s and `reuse_witness`'s, the store into block 0. -/
-example {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {log : List Event}
-    {A : Act} {k : Cont} {stk : List Frame} (hIK : IKeep I K)
-    {lhs rhs : Ast.Expr} {o : ArithOp} {kd : ArithKind} {ct : QualType} {tc fc : ConvKind} {off n : Nat}
-    {s : Bool} {al : Nat} {x y z : Int} {kl : IntKind} {fe : Bool} {ty : QualType} {cat : ValueCat} {loc : SrcPos}
-    (ha : CpdL ⟨L, A⟩ hM lhs rhs o kd ct tc fc 0 off n s al x y z kl) (hKb : ¬ K 0) (hK : ∀ b, K b → b < 0)
+/-- Block 0's first word is a writable 8-byte slot. -/
+theorem hM_slot : SlotAt hM 0 0 8 8 :=
+  ⟨hblk, rfl, by decide, rfl, fun _ _ _ _ _ h => by simp [Block.ConstAt, hblk] at h⟩
+
+/-- Block 0's first word reads as the integer 0. -/
+theorem hM_cell : cellValAt hM 0 0 8 false 8 = some 0 := by decide
+
+section
+variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {log : List Event}
+  {A : Act} {k : Cont} {stk : List Frame}
+  {lhs rhs : Ast.Expr} {o : ArithOp} {kd : ArithKind} {ct : QualType} {tc fc : ConvKind}
+  {y z : Int} {kl : IntKind} {fe : Bool} {ty : QualType} {cat : ValueCat} {loc : SrcPos}
+
+/-- **`ADDELEMENT` on the growth witness's frame**: `lhs |= rhs` (any
+`op=`) on block 0's first word, which reads 0. The lvalue's syntax and
+the arithmetic are premises; the word read is `hM`'s. The continuation
+gets the written memory itself, the word reading back the stored value,
+and the frame from the empty entry memory (on which the write is a
+no-op: the block is not there). -/
+example (hIK : IKeep I K) (hloc : locVal ⟨L, A⟩ hM lhs = some (.blk 0 0 .whole))
+    (hvol : volFree ⟨L, A⟩ lhs = true) (hity : intTy lhs.ty = true) (hkind : lhs.ty.ty = .int kl)
+    (hacc : accessOf L.target (L.enums A.unit) lhs.ty = some (.int 8 false, 8))
+    (hval : pureVal ⟨L, A⟩ hM rhs = some y) (hconv : intConvKind tc = true ∧ intConvKind fc = true)
+    (harith : ∃ kc sg w, ct.ty = .int kc ∧ arithIntOf kd = some (sg, w) ∧
+      intArith o sg w (convInt L.target kc 0) y = some z)
+    (hKb : ¬ K 0) (hK : ∀ b, K b → b < Mem.empty.next)
     (hI : I (.stmt (.expr (.mk (.compoundAssign o kd lhs rhs ct tc fc fe) ty cat loc)) k A stk hM, log))
-    (hk : ∀ m₀' M', FrB true L m₀' A [] M' → I (.stmt .null k A stk M', log) →
-      Reach (openLTS L E) I W Q (.stmt .null k A stk M', log)) :
-    Reach (openLTS L E) I W Q
-        (.stmt (.expr (.mk (.compoundAssign o kd lhs rhs ct tc fc fe) ty cat loc)) k A stk hM, log) ∧
-      Reach (openLTS L E) I W Q
-        (.stmt (.expr (.mk (.compoundAssign o kd lhs rhs ct tc fc fe) ty cat loc)) k A stk hM, log) :=
-  ⟨reach_vcg_compoundHeap hIK (grow_witness (L := L) (A := A)).1 ha hM_heap hKb hK hI
-      fun hF' _ hI' => hk _ _ hF' hI',
-    reach_vcg_compoundHeap hIK (reuse_witness (L := L) (A := A)).1 ha hM_heap hKb
-      (fun b hb => Nat.lt_of_lt_of_le (hK b hb) (Nat.zero_le _)) hI fun hF' _ hI' => hk _ _ hF' hI'⟩
+    (hk : ∀ M', M' = VerifiedCC.Logic.setMem hM 0 0 (cpdLBytes 8 (convInt L.target kl z)) →
+      cellValAt M' 0 0 8 false 8 = some (wrapInt false 8 (convInt L.target kl z)) →
+      FrB true L (VerifiedCC.Logic.setMem Mem.empty 0 0 (cpdLBytes 8 (convInt L.target kl z))) A [] M' →
+      I (.stmt .null k A stk M', log) → Reach (openLTS L E) I W Q (.stmt .null k A stk M', log)) :
+    Reach (openLTS L E) I W Q (.stmt (.expr (.mk (.compoundAssign o kd lhs rhs ct tc fc fe) ty cat loc)) k A stk hM, log) :=
+  reach_vcg_compoundHeap hIK (grow_witness (L := L) (A := A)).1
+    ⟨hloc, hvol, hity, hkind, hacc, hM_slot, hM_cell, hval, hconv, harith⟩ hM_heap hKb hK hI
+    fun hF' _ hI' => hk _ rfl (cellValAt_setMem_self hM_slot.readAt _) hF' hI'
+
+/-- **`ADDELEMENT` on the reuse witness's frame**: as above, the entry
+memory `hM` written too. -/
+example (hIK : IKeep I K) (hloc : locVal ⟨L, A⟩ hM lhs = some (.blk 0 0 .whole))
+    (hvol : volFree ⟨L, A⟩ lhs = true) (hity : intTy lhs.ty = true) (hkind : lhs.ty.ty = .int kl)
+    (hacc : accessOf L.target (L.enums A.unit) lhs.ty = some (.int 8 false, 8))
+    (hval : pureVal ⟨L, A⟩ hM rhs = some y) (hconv : intConvKind tc = true ∧ intConvKind fc = true)
+    (harith : ∃ kc sg w, ct.ty = .int kc ∧ arithIntOf kd = some (sg, w) ∧
+      intArith o sg w (convInt L.target kc 0) y = some z)
+    (hKb : ¬ K 0) (hK : ∀ b, K b → b < hM.next)
+    (hI : I (.stmt (.expr (.mk (.compoundAssign o kd lhs rhs ct tc fc fe) ty cat loc)) k A stk hM, log))
+    (hk : ∀ M', M' = VerifiedCC.Logic.setMem hM 0 0 (cpdLBytes 8 (convInt L.target kl z)) →
+      cellValAt M' 0 0 8 false 8 = some (wrapInt false 8 (convInt L.target kl z)) →
+      FrB true L (VerifiedCC.Logic.setMem hM 0 0 (cpdLBytes 8 (convInt L.target kl z))) A [] M' →
+      I (.stmt .null k A stk M', log) → Reach (openLTS L E) I W Q (.stmt .null k A stk M', log)) :
+    Reach (openLTS L E) I W Q (.stmt (.expr (.mk (.compoundAssign o kd lhs rhs ct tc fc fe) ty cat loc)) k A stk hM, log) :=
+  reach_vcg_compoundHeap hIK (reuse_witness (L := L) (A := A)).1
+    ⟨hloc, hvol, hity, hkind, hacc, hM_slot, hM_cell, hval, hconv, harith⟩ hM_heap hKb hK hI
+    fun hF' _ hI' => hk _ rfl (cellValAt_setMem_self hM_slot.readAt _) hF' hI'
+
+end
 
 /-! ### Each rule, with the block on either side of `next` -/
 
@@ -153,7 +195,7 @@ variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : 
   {m₀ : Mem} {A : Act} {Sc : List Scope} {M : Mem} {k : Cont} {stk : List Frame}
 
 /-- `workperm[nnt++] = i;` on the heap mode's frame, the element's block
-allocated past the entry memory's `next` (a growing `DYNALLOC1`). -/
+allocated at or past the entry memory's `next` (a growing `DYNALLOC1`). -/
 example (hIK : IKeep I K) (hF : FrB true L m₀ A Sc M) {S : IAS} (hS : S.OK L A M) {x : String} {s : Slot}
     (hl : look Sc x = some s) (hlay : s.lay = .int S.n S.s S.al) (hbx : S.bx = s.b) (hh : HeapBlock M S.bo)
     (_hgrow : m₀.next ≤ S.bo) (hst : StoreOK (S.mS L.target M) S.bo S.bs)
@@ -161,9 +203,10 @@ example (hIK : IKeep I K) (hF : FrB true L m₀ A Sc M) {S : IAS} (hS : S.OK L A
     (hI : I (.stmt (.expr S.A) k A stk M, log))
     (hk : ∀ M', FrB true L (VerifiedCC.Logic.setMem m₀ S.bo S.off S.bs) A
         (upd Sc x (.int (wrapInt S.s S.n (S.wI L.target)))) M' →
+      M' = VerifiedCC.Logic.setMem (S.mS L.target M) S.bo S.off S.bs →
       I (.stmt .null k A stk M', log) → Reach (openLTS L E) I W Q (.stmt .null k A stk M', log)) :
     Reach (openLTS L E) I W Q (.stmt (.expr S.A) k A stk M, log) :=
-  reach_vcg_asgIncHeap hIK hF hS hl hlay hbx hh hst hbs hKo hK hI fun hF' _ hI' => hk _ hF' hI'
+  reach_vcg_asgIncHeap hIK hF hS hl hlay hbx hh hst hbs hKo hK hI fun hF' _ hI' => hk _ hF' rfl hI'
 
 /-- `workperm[nnt++] = i;`, the element's block below the entry
 memory's `next` (a `DYNALLOC1` that keeps its block). -/
@@ -174,14 +217,15 @@ example (hIK : IKeep I K) (hF : FrB true L m₀ A Sc M) {S : IAS} (hS : S.OK L A
     (hI : I (.stmt (.expr S.A) k A stk M, log))
     (hk : ∀ M', FrB true L (VerifiedCC.Logic.setMem m₀ S.bo S.off S.bs) A
         (upd Sc x (.int (wrapInt S.s S.n (S.wI L.target)))) M' →
+      M' = VerifiedCC.Logic.setMem (S.mS L.target M) S.bo S.off S.bs →
       I (.stmt .null k A stk M', log) → Reach (openLTS L E) I W Q (.stmt .null k A stk M', log)) :
     Reach (openLTS L E) I W Q (.stmt (.expr S.A) k A stk M, log) :=
-  reach_vcg_asgIncHeap hIK hF hS hl hlay hbx hh hst hbs hKo hK hI fun hF' _ hI' => hk _ hF' hI'
+  reach_vcg_asgIncHeap hIK hF hS hl hlay hbx hh hst hbs hKo hK hI fun hF' _ hI' => hk _ hF' rfl hI'
 
 variable {lhs rhs : Ast.Expr} {o : ArithOp} {kd : ArithKind} {ct : QualType} {tc fc : ConvKind} {b off n : Nat}
   {s : Bool} {al : Nat} {x y z : Int} {kl : IntKind} {fe : Bool} {ty : QualType} {cat : ValueCat} {loc : SrcPos}
 
-/-- `ADDELEMENT` into a heap block past the entry memory's `next`: the
+/-- `ADDELEMENT` into a heap block at or past the entry memory's `next`: the
 continuation runs at the written memory. -/
 example (hIK : IKeep I K) (hF : FrB true L m₀ A Sc M) (ha : CpdL ⟨L, A⟩ M lhs rhs o kd ct tc fc b off n s al x y z kl)
     (hh : HeapBlock M b) (_hgrow : m₀.next ≤ b) (hKb : ¬ K b) (hK : ∀ b, K b → b < m₀.next)
@@ -197,9 +241,10 @@ example (hIK : IKeep I K) (hF : FrB true L m₀ A Sc M) (ha : CpdL ⟨L, A⟩ M 
     (hh : HeapBlock M b) (_hreuse : b < m₀.next) (hKb : ¬ K b) (hK : ∀ b, K b → b < m₀.next)
     (hI : I (.stmt (.expr (.mk (.compoundAssign o kd lhs rhs ct tc fc fe) ty cat loc)) k A stk M, log))
     (hk : ∀ M', FrB true L (VerifiedCC.Logic.setMem m₀ b off (cpdLBytes n (convInt L.target kl z))) A Sc M' →
+      M' = VerifiedCC.Logic.setMem M b off (cpdLBytes n (convInt L.target kl z)) →
       I (.stmt .null k A stk M', log) → Reach (openLTS L E) I W Q (.stmt .null k A stk M', log)) :
     Reach (openLTS L E) I W Q (.stmt (.expr (.mk (.compoundAssign o kd lhs rhs ct tc fc fe) ty cat loc)) k A stk M, log) :=
-  reach_vcg_compoundHeap hIK hF ha hh hKb hK hI fun hF' _ hI' => hk _ hF' hI'
+  reach_vcg_compoundHeap hIK hF ha hh hKb hK hI fun hF' _ hI' => hk _ hF' rfl hI'
 
 end
 
@@ -207,17 +252,18 @@ section
 variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {log : List Event}
   {m₀ : Mem} {A : Act} {Sc : List Scope} {M : Mem} {k : Cont} {stk : List Frame}
 
-/-- `*--es_ = 0;` (`EMPTYSET0`) into a heap block past the entry memory's
-`next`: `es_`'s slot takes the moved pointer. -/
+/-- `*--es_ = 0;` (`EMPTYSET0`) into a heap block at or past the entry
+memory's `next`: `es_`'s slot takes the moved pointer. -/
 example (hIK : IKeep I K) (hF : FrB true L m₀ A Sc M) {S : PAS} (hS : S.OK L A M) {x : String} {s : Slot}
     (hl : look Sc x = some s) (hlay : s.lay = .ptr) (hbx : S.bx = s.b)
     (hq : AmbJoin M (BytesAmb (ptrFrags S.q'))) (hh : HeapBlock M S.bo) (_hgrow : m₀.next ≤ S.bo)
     (hst : StoreOK (S.mS M) S.bo S.bs) (hbs : AmbJoin (S.mS M) (BytesAmb S.bs)) (hKo : ¬ K S.bo)
     (hK : ∀ b, K b → b < m₀.next) (hI : I (.stmt (.expr S.A) k A stk M, log))
     (hk : ∀ M', FrB true L (VerifiedCC.Logic.setMem m₀ S.bo S.off S.bs) A (upd Sc x (.ptr S.q')) M' →
+      M' = VerifiedCC.Logic.setMem (S.mS M) S.bo S.off S.bs →
       I (.stmt .null k A stk M', log) → Reach (openLTS L E) I W Q (.stmt .null k A stk M', log)) :
     Reach (openLTS L E) I W Q (.stmt (.expr S.A) k A stk M, log) :=
-  reach_vcg_asgPIncHeap hIK hF hS hl hlay hbx hq hh hst hbs hKo hK hI fun hF' _ hI' => hk _ hF' hI'
+  reach_vcg_asgPIncHeap hIK hF hS hl hlay hbx hq hh hst hbs hKo hK hI fun hF' _ hI' => hk _ hF' rfl hI'
 
 /-- `*--es_ = 0;` into a heap block below the entry memory's `next`. -/
 example (hIK : IKeep I K) (hF : FrB true L m₀ A Sc M) {S : PAS} (hS : S.OK L A M) {x : String} {s : Slot}
@@ -226,9 +272,10 @@ example (hIK : IKeep I K) (hF : FrB true L m₀ A Sc M) {S : PAS} (hS : S.OK L A
     (hst : StoreOK (S.mS M) S.bo S.bs) (hbs : AmbJoin (S.mS M) (BytesAmb S.bs)) (hKo : ¬ K S.bo)
     (hK : ∀ b, K b → b < m₀.next) (hI : I (.stmt (.expr S.A) k A stk M, log))
     (hk : ∀ M', FrB true L (VerifiedCC.Logic.setMem m₀ S.bo S.off S.bs) A (upd Sc x (.ptr S.q')) M' →
+      M' = VerifiedCC.Logic.setMem (S.mS M) S.bo S.off S.bs →
       I (.stmt .null k A stk M', log) → Reach (openLTS L E) I W Q (.stmt .null k A stk M', log)) :
     Reach (openLTS L E) I W Q (.stmt (.expr S.A) k A stk M, log) :=
-  reach_vcg_asgPIncHeap hIK hF hS hl hlay hbx hq hh hst hbs hKo hK hI fun hF' _ hI' => hk _ hF' hI'
+  reach_vcg_asgPIncHeap hIK hF hS hl hlay hbx hq hh hst hbs hKo hK hI fun hF' _ hI' => hk _ hF' rfl hI'
 
 end
 
