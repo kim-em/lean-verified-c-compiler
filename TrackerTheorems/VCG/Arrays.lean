@@ -137,7 +137,7 @@ theorem pv_globIdx {P : Program} {g : GlobalVar} {s : String} {el : QualType} {l
   have hle : n * k + n ≤ n * N := by rw [← Nat.mul_succ]; exact Nat.mul_le_mul_left _ hk
   have hkn : (k : Int) * (n : Int) = ((n * k : Nat) : Int) := by push_cast; rw [Int.mul_comm]
   rw [pureVal_globalElem (n := n) (sg := sg) (al := n) hu hg hgt hq hel hrt hres hb
-    (by rw [hd]; exact ⟨hlive, hobj, Nat.zero_le _, .inl (hal blk hb)⟩) hi (by omega) (by rw [hkn]; omega) hint hacc]
+    (by rw [hd]; exact ⟨hlive, hobj, Nat.zero_le _, hal blk hb⟩) hi (by omega) (by rw [hkn]; omega) hint hacc]
   rw [hkn, Int.toNat_natCast]
   have := hc _ hk; rwa [Nat.zero_add] at this
 
