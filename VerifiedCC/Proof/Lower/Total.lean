@@ -254,10 +254,13 @@ theorem entryStmt_succ {Y : Typed.Ctx} {ret : QualType} {sret : Option Sty} {fl 
     rwa [Progress.blockVars_volEntry, nlabels_volEntry, Progress.gotoNames_volEntry, Progress.caseRanges_volEntry] at hS'
   · exact stmt_succ hr X b.body false false hc hjo h hj hla hgo
 
-/-- A definition `Typed.func` accepts lowers its variadic entry
-(`Lower.vaOf`), at x86-64: `vaFixed_typed` classes the parameters at
-x86-64, as this totality proof's lowering is (generalising it in the
-target is R4's, docs/design/AARCH64.md). -/
+/-- A definition `Typed.func` accepts, whose parameters' received types
+erase to their declared ones (`herase`, which the intake supplies
+separately: `Typed.func` checks the declaration, and `vaOf` classes the
+received types), lowers its variadic entry (`Lower.vaOf`), at x86-64:
+`vaFixed_typed` classes the parameters at x86-64, as this totality
+proof's lowering is (generalising it in the target is R4's,
+docs/design/AARCH64.md). -/
 theorem vaOf_typed {T : Target} {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl vo : Bool}
     (h : Typed.func T P f b fl false vo = true)
     (herase : ∀ p ∈ b.params.toList, p.incoming.ty.erase = p.var.type.ty.erase) :
