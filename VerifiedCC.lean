@@ -211,13 +211,18 @@ import VerifiedCC.Backend.X64.Alloc
 import VerifiedCC.IR.Live
 import VerifiedCC.Backend.X64.Mx.Rename
 import VerifiedCC.Backend.X64.Mx.Live
+import VerifiedCC.Backend.Mach.LiveTests
+import VerifiedCC.Backend.X64.Mx.LangTests
 import VerifiedCC.Backend.X64.Regalloc
 import VerifiedCC.Backend.X64.Place
 import VerifiedCC.Backend.X64.RegallocTests
+import VerifiedCC.Backend.Mach.RegallocTests
 import VerifiedCC.Backend.X64.SignalFenceTests
 import VerifiedCC.Backend.X64.Destruct
 import VerifiedCC.Backend.X64.Prepare
 import VerifiedCC.Backend.X64.DestructTests
+import VerifiedCC.Backend.X64.DestructLang
+import VerifiedCC.Backend.Mach.DestructTests
 import VerifiedCC.Backend.X64.EmitTests
 import VerifiedCC.Backend.X64.Obj
 import VerifiedCC.Backend.X64.Emit
@@ -545,6 +550,7 @@ import VerifiedCC.Proof.Lower.VlaTyped
 import VerifiedCC.Proof.Lower.VlaViews
 import VerifiedCC.Proof.Lower.VlaTypedTests
 import VerifiedCC.Proof.Lower.BfLeafTests
+import VerifiedCC.Proof.Lower.BfDecompTests
 import VerifiedCC.Proof.Lower.VolUncovered
 import VerifiedCC.Proof.Lower.VolSim
 import VerifiedCC.Proof.Lower.AtomSim
@@ -626,6 +632,7 @@ import VerifiedCC.Proof.Progress.Expr
 import VerifiedCC.Proof.Progress.MemRes
 import VerifiedCC.Proof.Progress.VolKidsTests
 import VerifiedCC.Proof.Progress.AtomKidsTests
+import VerifiedCC.Proof.Progress.BfProgressTests
 import VerifiedCC.Proof.Progress.VolRMWStepTests
 import VerifiedCC.Proof.Progress.Static
 import VerifiedCC.Proof.Progress.Unit
@@ -778,6 +785,7 @@ import VerifiedCC.Proof.Alloc.Fwd
 import VerifiedCC.Proof.Alloc.Correct
 import VerifiedCC.Proof.Alloc.Keep
 import VerifiedCC.Proof.Destruct.Seq
+import VerifiedCC.Proof.Mach.Seq
 import VerifiedCC.Proof.Destruct.Shape
 import VerifiedCC.Proof.Destruct.Rel
 import VerifiedCC.Proof.Destruct.Edge

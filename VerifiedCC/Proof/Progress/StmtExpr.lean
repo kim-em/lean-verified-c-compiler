@@ -381,7 +381,7 @@ theorem SEHole.fill {L : Linked} {a : Act} {e e' : RExpr} (h : SEHole e) (hp : P
     rcases plug_op1_inv hp with ⟨h₁, -⟩ | ⟨x', hp₁, rfl⟩
     · cases h₁
     · cases hp₁
-      refine ⟨.op (.inl ?_) (by simp [seqRest]) (by simpa using GR.val) (by simp) (fun hv => by simp [VolOK] at hv), rfl⟩
+      refine ⟨.op (.inl ?_) (by simp [seqRest]) (by simpa using GRAt.val) (by simp) (fun hv => by simp [VolOK] at hv), rfl⟩
       simp [NodeInSlice, ConvInSlice]
   | comma =>
     rcases plug_seqd_inv hp with ⟨h₁, -⟩ | ⟨x', hp₁, rfl⟩

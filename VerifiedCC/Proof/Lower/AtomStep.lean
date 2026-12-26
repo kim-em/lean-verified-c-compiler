@@ -236,6 +236,7 @@ theorem gr_atomRedex {L : C.Linked} {a : C.Act} {n ty kids kids'} (hg : GR L a (
       rcases hn with hn | ⟨_, _, _, _, rfl, -⟩ | ⟨_, _, rfl⟩ | hn | hn | hn
       all_goals first | exact hn | (simp [AtomHead] at hat; done) | (cases n <;> simp_all [AtomHead, C.NodeInSlice, AggOK, VolOK])
     exact ⟨hall, ha.nodeIn⟩
+  | bfd h => cases h
 
 /-- The typing of an integer read-modify-write: integer conversions, and
 a computation type other than `_Bool`. -/
