@@ -115,7 +115,7 @@ theorem qIsBool_not_ptr {es : Array EnumInfo} {vo : Bool} {q : QualType} (h : Ty
 /-- A typed `toBool` conversion is of `_Bool`, so of no pointer type. -/
 theorem srcT_toBool {am : Bool} {vo : Bool} {fl : Bool} {Y : Typed.Ctx} {e cst fe rp ty c l}
     (h : SrcTAt Y ⟨fl, vo, false, am⟩ (.mk (.conv .toBool e cst fe rp) ty c l)) : isPtrTy ty = false := by
-  rcases h with h | h | h | h
+  rcases h with h | h | h | h | ⟨⟨⟩, -⟩
   · apply qIsBool_not_ptr
     cases fl
     · simp only [Typed.expr, Typed.node', Bool.and_eq_true] at h; exact h.2
@@ -169,7 +169,7 @@ theorem ptrAt_of_srcT {am : Bool} {vo : Bool} {fl : Bool} {Y : Typed.Ctx} : ∀ 
     case ptrAdd p i _ _ =>
       simp only [PtrAt]
       refine ⟨?_, ptrAt_of_srcT p (srcT_kids h rfl p (by simp))⟩
-      rcases h with h | h | h | h
+      rcases h with h | h | h | h | ⟨⟨⟩, -⟩
       · cases fl <;> simp [Typed.expr, Typed.node', Typed.fltNode] at h <;> exact isPtrTy_of_isPtr h.1.1.1.2
       · simp [Typed.lvalue] at h
       · simp [Typed.callee] at h
@@ -180,7 +180,7 @@ theorem ptrAt_of_srcT {am : Bool} {vo : Bool} {fl : Bool} {Y : Typed.Ctx} : ∀ 
       case deref p _ =>
         simp only [PtrAt]
         refine ⟨?_, ptrAt_of_srcT p (srcT_kid (srcT_kid h rfl) rfl)⟩
-        rcases h with h | h | h | h
+        rcases h with h | h | h | h | ⟨⟨⟩, -⟩
         · cases fl <;> simp [Typed.expr, Typed.node', Typed.fltNode, Typed.lvalue] at h <;>
             exact h.1.1.2.elim isPtrTy_of_isPtr isPtrTy_of_isFnPtrE
         · simp [Typed.lvalue] at h
@@ -190,7 +190,7 @@ theorem ptrAt_of_srcT {am : Bool} {vo : Bool} {fl : Bool} {Y : Typed.Ctx} : ∀ 
     case comma a b =>
       simp only [PtrAt]
       refine ⟨?_, ptrAt_of_srcT b (srcT_seqRest h b (by simp [seqRest]))⟩
-      rcases h with h | h | h | h
+      rcases h with h | h | h | h | ⟨⟨⟩, -⟩
       · cases fl
         · simp [Typed.expr, Typed.node'] at h; exact isPtrTy_comma (vo := vo) h.2
         · simp only [Typed.expr, Typed.fltNode] at h
@@ -222,7 +222,7 @@ theorem srcT_assign_laidOut {am : Bool} {vo : Bool} {fl : Bool} {Y : Typed.Ctx} 
     (h : SrcTAt Y ⟨fl, vo, false, am⟩ (.mk (.assign l q) ty c lc)) (hk : l.ty.ty = .composite k) :
     LaidOut Target.x86_64_linux Y.P.composites Y.P.enums l.ty.ty := by
   have hagg : Typed.aggAssignOk Y l q ty fl false vo am = true := by
-    rcases h with h | h | h | h
+    rcases h with h | h | h | h | ⟨⟨⟩, -⟩
     · have hs := tyOf_composite (es := Y.P.enums) (vo := vo) hk
       have hf := fltOf_composite hk
       cases fl <;> simp [Typed.expr, Typed.node', Typed.fltNode, Typed.isFlt, Typed.isScalar, hs, hf] at h <;> exact h.2
