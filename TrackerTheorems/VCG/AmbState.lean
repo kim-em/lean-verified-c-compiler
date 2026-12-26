@@ -80,7 +80,7 @@ mutual
 /-- A statement of the fragment. -/
 def sfragOK : Stmt → Bool
   | .expr e => ExprOK e
-  | .init _ ⟨steps⟩ => steps.all InitOK
+  | .init _ ⟨steps⟩ => decide (steps.length ≤ 1) && steps.all InitOK
   | .block _ body => sfragArr body
   | .ite c t e => ExprOK c && sfragOK t && sfragOK e
   | .while c b => ExprOK c && sfragOK b
