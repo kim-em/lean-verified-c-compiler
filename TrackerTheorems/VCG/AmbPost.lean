@@ -25,20 +25,22 @@ of the view, reads in `M` as follows.
   `ambNext` (`MRel.next`, …).
 * The returned value: an integer or any value that is no pointer and no
   aggregate is the same (`RVRel.eq_of_view`).
-* A block the view leaves as it was at entry (the view's entry memory,
-  `viewMem`, has the real blocks): the real block keeps its attributes and
-  every byte, but a fragment of a pointer `.blk b₂ 0 s` may be one of an
-  ambiguity `.amb b₁ b₂ i s` with `b₂` its upper candidate, not chosen
-  lower (`SameByte`, `MRel.block_kept`). Its integer bytes, and its
-  integer and pointer cells, as read, are kept (`MRel.cellValAt_kept`,
-  `MRel.ptrCellAt_kept`).
+* A block the view leaves as it was at entry (`viewMem`, the real blocks
+  with their whole pointers of the classes `Kc` made literal): the real
+  block keeps its attributes, and its bytes are related to the literal
+  entry block's (`MRel.block_kept`). A byte that was no pointer fragment is
+  kept (`MRel.byte_kept`); a pointer fragment may be any fragment the view's
+  relates to (an ambiguity of a class of the view's committed ones or the
+  start of its upper candidate). Its integer cells are kept
+  (`MRel.cellValAt_kept`), its pointer cells hold a pointer related to the
+  literal form of the one they held (`MRel.ptrCellAt_kept`).
 
 Not carried over from the ends of a run alone: that the real memory's
-bytes are equal where the view's are (`SameByte` is what holds), that its
-choices made stay made, that its constraints grow by a prefix, and that
-its classes of ambiguities are as they were. A real link of a class of the
-view's committed ambiguities (`MRel.link_K`) changes the real classes and
-not the view's.
+pointer fragments are equal where the view's are, that its choices made
+stay made, that its constraints grow by a prefix, and that its classes of
+ambiguities are as they were. A real link of a class of the view's
+committed ambiguities (`MRel.link_K`) changes the real classes and not the
+view's.
 -/
 
 namespace VerifiedCC.Logic.VCG
@@ -345,53 +347,60 @@ theorem ptrCellAt_congr_blocks {m₁ m : Mem} {b : BlockId} (e : m₁.blocks b =
     ptrCellAt m₁ b off al = ptrCellAt m b off al := by
   unfold ptrCellAt; rw [e]
 
-/-- A real byte against the one it was, where the view's is as it was:
-the same, or a fragment of the start `.blk b₂ 0 s` of a block become the
-same fragment of an ambiguity of upper candidate `b₂`, not chosen lower. -/
-def SameByte (M : Mem) (o o' : AByte) : Prop :=
-  o' = o ∨ ∃ b₁ b₂ i s k, o = .frag (.blk b₂ 0 s) k ∧ o' = .frag (.amb b₁ b₂ i s) k ∧ b₁ ≠ b₂ ∧
-    M.choiceOf i ≠ some false
+section
+variable {K : KG} {Kc : List Nat} {M₀ M₁ V₁ : Mem}
 
-/-- A byte that is no fragment of a block's start is kept. -/
-theorem SameByte.eq {M : Mem} {o o' : AByte} (h : SameByte M o o') (hn : ∀ b₂ s k, o ≠ .frag (.blk b₂ 0 s) k) :
-    o' = o := by
-  rcases h with h | ⟨b₁, b₂, i, s, k, e, -⟩
-  · exact h
-  · exact absurd e (hn b₂ s k)
-
-/-- **A block the view leaves as the real one was**: the real block keeps
-its attributes, and its bytes up to `SameByte`. -/
-theorem MRel.block_kept {K : KG} {M₀ M₁ V₁ : Mem} (h₁ : MRel K M₁ V₁) {b : BlockId}
-    (hv : V₁.blocks b = M₀.blocks b) :
+/-- **A block the view leaves as it was at entry**: the real block keeps
+its attributes, its bytes related to the literal entry block's. -/
+theorem MRel.block_kept (h₁ : MRel K M₁ V₁) {b : BlockId} (hv : V₁.blocks b = (viewMem Kc M₀).blocks b) :
     (M₀.blocks b = none → M₁.blocks b = none) ∧
       ∀ blk₀, M₀.blocks b = some blk₀ → ∃ c, M₁.blocks b = some { blk₀ with contents := c } ∧
-        ∀ j, SameByte M₁ (blk₀.contents j) (c j) := by
+        ∀ j, ByteRelAt K M₁ { blk₀ with contents := c } (litAt Kc M₀ blk₀) j := by
+  rw [viewMem_blocks] at hv
   rcases h₁.blocks b with ⟨hm, hvb⟩ | ⟨blk, blkv, hm, hvb, cs, rfl, hc, -⟩
   · refine ⟨fun _ => hm, fun blk₀ h0 => ?_⟩
-    rw [← hv, hvb] at h0; cases h0
+    rw [hvb, h0] at hv; cases hv
   · rw [hvb] at hv
     refine ⟨fun h0 => (by rw [h0] at hv; cases hv), fun blk₀ h0 => ?_⟩
-    rw [h0] at hv; cases hv
-    refine ⟨blk.contents, hm, fun j => ?_⟩
-    rcases hc j with (⟨e, -⟩ | ⟨p, pv, k, e₁, e₂, hp⟩) | ⟨-, e⟩
-    · exact .inl e
-    · rcases hp with ⟨rfl, -⟩ | ⟨b₁, b₂, i, s, rfl, -, hi, hadj, rfl | rfl⟩
-      · exact .inl (e₁.trans e₂.symm)
-      · exact .inr ⟨b₁, b₂, i, s, k, e₂, e₁, hadj.1, (h₁.choiceK i hi).2⟩
-      · exact .inl (e₁.trans e₂.symm)
-    · exact .inl e
+    rw [h0] at hv
+    have e := Option.some.inj hv
+    -- `blk` is `blk₀` but for its bytes, its view bytes the literal ones
+    have e' : cs = litAt Kc M₀ blk₀ := congrArg Block.contents e
+    have hblk : blk = { blk₀ with contents := blk.contents } := by
+      have := congrArg (fun B : Block => { B with contents := blk.contents }) e
+      exact this
+    refine ⟨blk.contents, hm.trans (congrArg some hblk), fun j => ?_⟩
+    rw [← hblk, ← e']; exact hc j
+
+/-- **A byte that was no pointer fragment is kept**, in a block the view
+leaves as it was. -/
+theorem MRel.byte_kept (h₁ : MRel K M₁ V₁) {b : BlockId} (hv : V₁.blocks b = (viewMem Kc M₀).blocks b)
+    {blk₀ blk₁ : Block} (h₀ : M₀.blocks b = some blk₀) (hb₁ : M₁.blocks b = some blk₁) {j : Nat}
+    (hn : ∀ p k, blk₀.contents j ≠ .frag p k) : blk₁.contents j = blk₀.contents j := by
+  obtain ⟨c, hc, hr⟩ := (h₁.block_kept hv).2 blk₀ h₀
+  rw [hc] at hb₁; cases hb₁
+  have hl : litAt Kc M₀ blk₀ j = blk₀.contents j := by
+    rcases litAt_cases (Kc := Kc) (m := M₀) blk₀ j with e | ⟨p, k, e, -⟩
+    · exact e
+    · exact absurd e (hn p k)
+  rcases hr j with (⟨e, -⟩ | ⟨p, pv, k, -, e, -⟩) | ⟨-, e⟩
+  · exact e.trans hl
+  · rw [hl] at e; exact absurd e (hn pv k)
+  · exact e.trans hl
 
 /-- **An integer cell of a block the view leaves as it was is kept.** -/
-theorem MRel.cellValAt_kept {K : KG} {M₀ M₁ V₁ : Mem} (h₁ : MRel K M₁ V₁) {b : BlockId}
-    (hv : V₁.blocks b = M₀.blocks b) {off n : Nat} {s : Bool} {al : Nat} {v : Int}
-    (h₀ : cellValAt M₀ b off n s al = some v) : cellValAt M₁ b off n s al = some v :=
-  h₁.cellValAt_of_view ((cellValAt_congr_blocks hv off n s al).trans h₀)
+theorem MRel.cellValAt_kept (h₁ : MRel K M₁ V₁) {b : BlockId} (hv : V₁.blocks b = (viewMem Kc M₀).blocks b)
+    {off n : Nat} {s : Bool} {al : Nat} {v : Int} (h₀ : cellValAt M₀ b off n s al = some v) :
+    cellValAt M₁ b off n s al = some v :=
+  h₁.cellValAt_of_view ((cellValAt_congr_blocks hv off n s al).trans ((cellValAt_viewMem b off n s al).trans h₀))
 
 /-- **A pointer cell of a block the view leaves as it was** holds a pointer
-related to the one it held. -/
-theorem MRel.ptrCellAt_kept {K : KG} {M₀ M₁ V₁ : Mem} (h₁ : MRel K M₁ V₁) {b : BlockId}
-    (hv : V₁.blocks b = M₀.blocks b) {off al : Nat} {q : Ptr} (h₀ : ptrCellAt M₀ b off al = some q) :
-    ∃ q', ptrCellAt M₁ b off al = some q' ∧ PRel K M₁ q' q :=
-  h₁.ptrCellAt_of_view ((ptrCellAt_congr_blocks hv off al).trans h₀)
+related to the literal form of the one it held. -/
+theorem MRel.ptrCellAt_kept (h₁ : MRel K M₁ V₁) {b : BlockId} (hv : V₁.blocks b = (viewMem Kc M₀).blocks b)
+    {off al : Nat} {q : Ptr} (h₀ : ptrCellAt M₀ b off al = some q) :
+    ∃ q', ptrCellAt M₁ b off al = some q' ∧ PRel K M₁ q' (litPtr Kc M₀ q) :=
+  h₁.ptrCellAt_of_view ((ptrCellAt_congr_blocks hv off al).trans (by rw [ptrCellAt_viewMem, h₀]; rfl))
+
+end
 
 end VerifiedCC.Logic.VCG
