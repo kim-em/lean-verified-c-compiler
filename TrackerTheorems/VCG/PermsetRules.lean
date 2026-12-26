@@ -27,7 +27,7 @@ of an existing one:
   `PAS.OK.forms`) by `reach_formsStmt`; the frame after `p`'s store
   (`Fr.storePtr`) and the object's (`Fr.setMem_lt`).
 
-`cv_ptrRel` is `condVal_ptrRel` for `c_val`; `ia_xor_u`, `ia_or_u` are `ia_and_u`'s
+`cv_ptrRel` is `condVal_ptrRel` for `c_val`; `ia_xor_u`, `ia_or_u` (now in `Eval.lean`) are `ia_and_u`'s
 twins for `^` and `|`.
 -/
 
@@ -76,20 +76,6 @@ theorem addPtr_dec {M : Mem} {b : BlockId} {blk : Block} (hb : M.blocks b = some
   simp only [addPtr, hb, incBy, Bool.false_eq_true, ↓reduceIte]
   rw [if_pos (by simp [hal, hobj]; omega)]
   congr; omega
-
-/-- `^` of two naturals below `2 ^ w`, unsigned. -/
-@[c_val] theorem ia_xor_u {w a b : Nat} (ha : a < 2 ^ w) (hb : b < 2 ^ w) :
-    intArith .bitXor false w (a : Int) (b : Int) = some ((a ^^^ b : Nat) : Int) := by
-  simp only [intArith, Bool.false_eq_true, ↓reduceIte, Option.some.injEq]
-  rw [bv_ofInt_nat ha, bv_ofInt_nat hb, BitVec.toNat_xor, BitVec.toNat_ofNat, BitVec.toNat_ofNat,
-    Nat.mod_eq_of_lt ha, Nat.mod_eq_of_lt hb]
-
-/-- `|` of two naturals below `2 ^ w`, unsigned. -/
-@[c_val] theorem ia_or_u {w a b : Nat} (ha : a < 2 ^ w) (hb : b < 2 ^ w) :
-    intArith .bitOr false w (a : Int) (b : Int) = some ((a ||| b : Nat) : Int) := by
-  simp only [intArith, Bool.false_eq_true, ↓reduceIte, Option.some.injEq]
-  rw [bv_ofInt_nat ha, bv_ofInt_nat hb, BitVec.toNat_or, BitVec.toNat_ofNat, BitVec.toNat_ofNat,
-    Nat.mod_eq_of_lt ha, Nat.mod_eq_of_lt hb]
 
 section
 variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {log : List Event}
