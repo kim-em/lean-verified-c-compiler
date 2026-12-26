@@ -1418,4 +1418,115 @@ theorem reach_iteRdAsgCmp (hIK : IKeep I K) (hS : S.OK L a m) {t e : Stmt} {k : 
 
 end
 
+/-! ### Over the frame -/
+
+theorem lookL_updL_ne {σ : List Slot} {x y : String} {v : SV} {s : Slot} (hxy : y ≠ x) (h : lookL σ y = some s) :
+    lookL (updL σ x v) y = some s := by
+  unfold lookL updL at *
+  induction σ with
+  | nil => cases h
+  | cons u σ ih =>
+    by_cases hu : u.x = y
+    · simp only [List.find?_cons, hu, beq_self_eq_true, Option.some.injEq] at h
+      subst h
+      simp [hu, hxy]
+    · have hb : (u.x == y) = false := by simpa using hu
+      simp only [List.find?_cons, hb] at h
+      by_cases hx : u.x = x <;> simp [hx, hu, ih h, Ne.symm hxy]
+
+theorem look_upd_ne {S : List Scope} {x y : String} {v : SV} {s : Slot} (hxy : y ≠ x) (h : look S y = some s) :
+    look (upd S x v) y = some s := by
+  unfold look at *; rw [flat_upd]; exact lookL_updL_ne hxy h
+
+section
+variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {log : List Event}
+  {m₀ : Mem} {A : Act} {Sc : List Scope} {M : Mem} {k : Cont} {stk : List Frame}
+
+/-- **The variable of a read `*p++`, `p` a pointer slot.** -/
+theorem Fr.prdVar (hF : Fr L m₀ A Sc M) {x : String} {s : Slot} (hl : look Sc x = some s) {t : QualType}
+    (hlo : LayOK L A t .ptr) (hvt : t.quals.volatile = false) (l : SrcPos) :
+    ∃ rr t' l', Ast.Expr.mk (.var (.local x)) t .lvalue l = .mk (.var rr) t' .lvalue l' ∧
+      VerifiedCC.Logic.refBlock ⟨L, A⟩ rr = some s.b ∧ declVol ⟨L, A⟩ rr = false ∧ t'.quals.volatile = false ∧
+      accessOf L.target (L.enums A.unit) t' = some (.ptr, 8) := by
+  obtain ⟨hs, rfl⟩ := lookL_mem hl
+  have hok := hF.base.slots s (by simpa [flat] using hs)
+  exact ⟨.local s.x, t, l, rfl, hok.loc, hok.vol, hvt, hlo.2⟩
+
+/-- A pointer slot's facts before `*p++`: its cell holds `q`, a slot. -/
+theorem Fr.prdMf (hF : Fr L m₀ A Sc M) {x : String} {s : Slot} (hl : look Sc x = some s) (hlay : s.lay = .ptr)
+    {R₀ : PRd} (hb : R₀.bx = s.b) (hal : R₀.al = 8) (hv : s.v = .ptr R₀.q)
+    (hc : cellValAt M R₀.bo R₀.off R₀.n R₀.sg R₀.alR = some R₀.c) (hadd : addPtr M R₀.q (incBy R₀.inc R₀.sz) = some R₀.q') :
+    R₀.Mf M .pre := by
+  obtain ⟨hs, rfl⟩ := lookL_mem hl
+  have hva := (hF.base.slots s (by simpa [flat] using hs)).val
+  rw [hlay, hv] at hva
+  exact ⟨hc, fun _ => by rw [hb, hal]; exact hva.2, fun _ => by rw [hb, hal]; exact hva.1, fun _ => hadd⟩
+
+/-- **`if ((x = (*p₁++ op *p₂++)) cmp R) tS else eS`**, `p₁`, `p₂` pointer
+slots, `x` an integer slot, the objects read in blocks below the entry
+memory's `next` (naugraph.c:269/280's `if ((x = ((*set1++) & (*set2++)))
+!= 0)`): the branch the comparison picks, the frame holding after the
+three stores. The reads' facts are the caller's (`PRd.OK`, the cells read
+`hc₁`, `hc₂`, the increments `hadd₁`, `hadd₂`); `R`'s, `RAC.OK`'s. -/
+theorem reach_vcg_iteRdAsgCmp (hIK : IKeep I K) (hF : Fr L m₀ A Sc M) {S : RAC}
+    {x₁ x₂ x : String} {s₁ s₂ sx : Slot} (hl₁ : look Sc x₁ = some s₁) (hl₂ : look Sc x₂ = some s₂)
+    (hlx : look Sc x = some sx) (h₁₂ : x₁ ≠ x₂) (h₁x : x₁ ≠ x) (h₂x : x₂ ≠ x)
+    (hlay₁ : s₁.lay = .ptr) (hlay₂ : s₂.lay = .ptr) {n : Nat} {sg : Bool} {al : Nat}
+    (hlayx : sx.lay = .int n sg al) {tx : QualType} {lx : SrcPos} (hlox : LayOK L A tx (.int n sg al))
+    (hlhs : S.lhs = .mk (.var (.local x)) tx .lvalue lx) (hbx : S.bx = sx.b) (hnx : S.nx = n) (hsx : S.sx = sg)
+    (halx : S.alx = al)
+    (hr₁ : S.S₁.OK L A) (hr₂ : S.S₂.OK L A) (hb₁ : S.S₁.bx = s₁.b) (hb₂ : S.S₂.bx = s₂.b)
+    (hal₁ : S.S₁.al = 8) (hal₂ : S.S₂.al = 8) (hv₁ : s₁.v = .ptr S.S₁.q) (hv₂ : s₂.v = .ptr S.S₂.q)
+    (hc₁ : cellValAt M S.S₁.bo S.S₁.off S.S₁.n S.S₁.sg S.S₁.alR = some S.S₁.c)
+    (hc₂ : cellValAt M S.S₂.bo S.S₂.off S.S₂.n S.S₂.sg S.S₂.alR = some S.S₂.c)
+    (hadd₁ : addPtr M S.S₁.q (incBy S.S₁.inc S.S₁.sz) = some S.S₁.q')
+    (hadd₂ : addPtr M S.S₂.q (incBy S.S₂.inc S.S₂.sz) = some S.S₂.q')
+    (ho₁ : S.S₁.bo < m₀.next) (ho₂ : S.S₂.bo < m₀.next)
+    (har : ∃ s w, arithIntOf S.kb = some (s, w) ∧ intArith S.ob s w S.S₁.c S.S₂.c = some S.v)
+    (hkc : cmpIsInt S.kc) (hR : pureVal ⟨L, A⟩ M S.R = some S.y) (hag : ∀ M' e₀, Sub e₀ S.R → ValsAgree ⟨L, A⟩ M' M e₀)
+    (hav₁ : LoadsAvoid ⟨L, A⟩ M S.S₁.bx S.R) (hav₂ : LoadsAvoid ⟨L, A⟩ M S.S₂.bx S.R)
+    (havx : LoadsAvoid ⟨L, A⟩ M S.bx S.R) (hK : ∀ b, K b → b < m₀.next) {tS eS : Stmt}
+    (hI : I (.stmt (.ite S.E tS eS) k A stk M, log))
+    (h : ∀ M', Fr L m₀ A (upd (upd (upd Sc x₁ (.ptr S.S₁.q')) x₂ (.ptr S.S₂.q')) x (.int (wrapInt sg n S.v))) M' →
+      I (.stmt (if S.z ≠ 0 then tS else eS) k A stk M', log) →
+      Reach (openLTS L E) I W Q (.stmt (if S.z ≠ 0 then tS else eS) k A stk M', log)) :
+    Reach (openLTS L E) I W Q (.stmt (.ite S.E tS eS) k A stk M, log) := by
+  have g₁ := hF.slot_ge (lookL_mem hl₁).1
+  have g₂ := hF.slot_ge (lookL_mem hl₂).1
+  have gx := hF.slot_ge (lookL_mem hlx).1
+  have hS : S.OK L A M := {
+    r₁ := hr₁, r₂ := hr₂
+    m₁ := hF.prdMf hl₁ hlay₁ hb₁ hal₁ hv₁ hc₁ hadd₁
+    m₂ := hF.prdMf hl₂ hlay₂ hb₂ hal₂ hv₂ hc₂ hadd₂
+    ar := har
+    asg := by
+      obtain ⟨hs, rfl⟩ := lookL_mem hlx
+      have hok := hF.base.slots sx (by simpa [flat] using hs)
+      rw [hlhs, hbx, hnx, hsx, halx]
+      exact ⟨_, _, _, rfl, hok.loc, hlox.1, hok.vol, hlox.2⟩
+    cell := by
+      obtain ⟨hs, -⟩ := lookL_mem hlx
+      have hva := (hF.base.slots sx (by simpa [flat] using hs)).val
+      rw [hlayx] at hva
+      rw [hbx, hnx, halx]; exact hva.cellAt
+    b₁₂ := by rw [hb₁, hb₂]; exact (hF.b_ne hl₁ hl₂ h₁₂).symm
+    b₁x := by rw [hb₁, hbx]; exact (hF.b_ne hl₁ hlx h₁x).symm
+    b₂x := by rw [hb₂, hbx]; exact (hF.b_ne hl₂ hlx h₂x).symm
+    o₁₂ := by rw [hb₂]; bomega
+    o₂₁ := by rw [hb₁]; bomega
+    o₁x := by rw [hbx]; bomega
+    o₂x := by rw [hbx]; bomega
+    kc := hkc, rv := hR, agR := hag, av₁ := hav₁, av₂ := hav₂, avx := havx }
+  refine reach_iteRdAsgCmp hIK hS (hb₁ ▸ hF.notK hK hl₁) (hb₂ ▸ hF.notK hK hl₂) (hbx ▸ hF.notK hK hlx) hI
+    (h _ ?_)
+  have f₁ := hF.storePtr hl₁ hlay₁ S.S₁.q'
+  have f₂ := f₁.storePtr (look_upd_ne (Ne.symm h₁₂) hl₂) hlay₂ S.S₂.q'
+  have f₃ := f₂.store (look_upd_ne (Ne.symm h₂x) (look_upd_ne (Ne.symm h₁x) hlx)) hlayx S.v
+  have e : S.ap M .out .out .out = VerifiedCC.Logic.storeMem (storePtrMem (storePtrMem M s₁.b 0 S.S₁.q') s₂.b 0 S.S₂.q')
+      sx.b n S.v := by
+    simp only [RAC.ap, cnd_out, RAC.mA, PRd.mS, hb₁, hb₂, hbx, hnx]
+  rw [e]; exact f₃
+
+end
+
 end VerifiedCC.Logic.VCG
