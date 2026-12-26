@@ -1011,6 +1011,26 @@ theorem resetOf {m m' : Mem} (h : MemOK m) {b : BlockId} {n : Nat}
     · subst e; rw [hblk] at hb'; cases hb'; rw [hsh] at hs; cases hs
     · exact ⟨blk₀, by simp [Mem.update, e, hb'], hs⟩
 
+/-- **Ambiguities memory already holds may join it**: they are issued, of
+one pair per class with the rest, and adjacent (`AmbFresh`, `AmbAdj`). -/
+theorem ambJoin_held (h : MemOK m) {X : BlockId → BlockId → Nat → Prop}
+    (hX : ∀ b₁ b₂ j, X b₁ b₂ j → m.AmbAt b₁ b₂ j) : AmbJoin m X :=
+  fun _ _ _ hx => ⟨h.ambFresh.below _ _ _ (hX _ _ _ hx),
+    fun _ _ _ ha he => h.ambFresh.pairs _ _ _ _ _ _ (hX _ _ _ hx) (ha.elim id (hX _ _ _)) he,
+    h.ambAdj _ _ _ (hX _ _ _ hx)⟩
+
+/-- **Bytes read from memory may join it** (a copy: `ReadAt`, a live
+object's bytes in range). -/
+theorem ambJoin_read (h : MemOK m) {b : BlockId} {off n al : Nat} {bs : List AByte}
+    (hr : ReadAt m b off n al) (hb : bytesAt m b off n = some bs) : AmbJoin m (BytesAmb bs) := by
+  refine h.ambJoin_held fun b₁ b₂ j ⟨s, k, hm⟩ => ?_
+  obtain ⟨blk, hblk, _, hal, hobj, hsz, -⟩ := hr
+  simp only [bytesAt, hblk, Option.map_some, Option.some.injEq] at hb
+  subst hb
+  simp only [Mem.getBytes, List.mem_map, List.mem_range] at hm
+  obtain ⟨i, hi, hc⟩ := hm
+  exact .inl ⟨b, blk, off + i, s, k, hblk, hal, hobj, by omega, hc⟩
+
 end MemOK
 
 /-! ### Flags and external definitions kept -/

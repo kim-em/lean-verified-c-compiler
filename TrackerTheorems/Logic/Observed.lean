@@ -60,15 +60,14 @@ theorem clocked (ho : Observed m m') (h : Clocked m) : Clocked m' := by
 
 end Observed
 
-/-- An observation adds no ambiguity: its comparisons are of blocks. -/
+/-- An observation adds no ambiguity: the comparisons it records (`ObsCon`) name none. -/
 theorem Observed.ambAt_aux {m m' : Mem} (ho : Observed m m') : ∀ b₁ b₂ j, m'.AmbAt b₁ b₂ j → m.AmbAt b₁ b₂ j := by
   obtain ⟨cs, rfl, hcs⟩ := ho
   intro b₁ b₂ j ha
   rcases ha with hb | ⟨c, hc, hp⟩ | hex
   · exact .inl hb
   · rcases List.mem_append.mp hc with hc | hc
-    · obtain ⟨b, o₁, o₂, -, rfl⟩ := hcs c hc
-      rcases hp with hp | hp <;> cases hp
+    · cases hcs c hc <;> rcases hp with hp | hp <;> cases hp
     · exact .inr (.inl ⟨c, hc, hp⟩)
   · exact .inr (.inr hex)
 
