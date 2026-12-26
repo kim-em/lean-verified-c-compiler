@@ -133,7 +133,7 @@ theorem WInv.of_local (h : WInv L E u bb bk bc bh N b M) (hlt : ∀ b', b' ∈ [
 
 /-- **A write to a local's block** keeps `WInv`. -/
 theorem WInv.setMem (h : WInv L E u bb bk bc bh N b M) (hlt : ∀ b', b' ∈ [bb, bk, bc, bh] → b' < N) {c : BlockId}
-    (h1 : b ≤ c) (h2 : c < b + 3) (off : Nat) (bs : List AByte) :
+    (h1 : b ≤ c) (h2 : c < b + 3) (off : Nat) (bs : List AByte) (hbs : AmbJoin M (BytesAmb bs) := by amb_none) :
     WInv L E u bb bk bc bh N b (VerifiedCC.Logic.setMem M c off bs) :=
   h.of_local hlt h1 h2 (fun c' e => setMem_blocks_ne e)
     (fun blk' hb' => by
@@ -142,7 +142,7 @@ theorem WInv.setMem (h : WInv L E u bb bk bc bh N b M) (hlt : ∀ b', b' ∈ [bb
       | some blk =>
         obtain ⟨blk'', hb'', -, hs⟩ := setMem_flags hb off bs
         rw [hb'] at hb''; cases hb''; exact ⟨blk, rfl, hs⟩)
-    (fun _ _ hc => cellAt_setMem hc) setMem_next (h.ok.setMem (h.priv c h1 h2) _ _) (h.ext.of_ext setMem_extCalls)
+    (fun _ _ hc => cellAt_setMem hc) setMem_next (h.ok.setMem (h.priv c h1 h2) _ _ hbs) (h.ext.of_ext setMem_extCalls)
 
 /-- **A store to a local's block** keeps `WInv`. -/
 theorem WInv.storeMem (h : WInv L E u bb bk bc bh N b M) (hlt : ∀ b', b' ∈ [bb, bk, bc, bh] → b' < N) {c : BlockId}

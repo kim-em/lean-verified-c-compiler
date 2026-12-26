@@ -206,10 +206,11 @@ from `m.next`, runs on the frame of the parameters' scope. -/
 theorem vcg_entry {u : Nat} {m : Mem} {ps : List Param} {vs : List Val} {xs : List String} {A₀ : Act} {s : Stmt}
     (hok : MemOK m) (hn : ps.map (·.var.name) = xs) (hA : A = bindFrom A₀ xs m.next) (hnd : xs.Nodup)
     {ls : List Lay} (hp : ParamsOK L A ps vs ls)
-    (h : ∀ M', Fr L m A [⟨m.next, vs.length, namedSlots xs vs ls m.next⟩] M' → Exec L E log Q (.stmt s k A stk M')) :
+    (h : ∀ M', Fr L m A [⟨m.next, vs.length, namedSlots xs vs ls m.next⟩] M' → Exec L E log Q (.stmt s k A stk M'))
+    (hv : AmbJoin m (ValsAmb vs) := by amb_none) :
     Exec L E log Q (.stmt s k A stk (pushArgs (L.declTy u) m ps vs)) := by
   subst hA hn
-  have hF := Fr.entry (u := u) (A₀ := A₀) hok hp hnd
+  have hF := Fr.entry (u := u) (A₀ := A₀) hok hp hnd hv
   rw [entrySlots_named] at hF
   exact h _ hF
 

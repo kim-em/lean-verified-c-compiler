@@ -122,6 +122,10 @@ elab "c_arith_prep" : tactic => withMainContext do
 syntax "c_side_pre" : tactic
 macro_rules | `(tactic| c_side_pre) => `(tactic| fail "c_side_pre: no rule")
 
+/-- The ambiguities of integers and block pointers join any memory
+(`AmbJoin`, `amb_none`): an entry's arguments, a store's bytes. -/
+macro_rules | `(tactic| c_side_pre) => `(tactic| amb_none)
+
 /-- The arithmetic of a side condition, the target's widths evaluated. -/
 syntax "c_arith" : tactic
 macro_rules
