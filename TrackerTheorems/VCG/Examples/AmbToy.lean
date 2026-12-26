@@ -202,11 +202,12 @@ theorem toy_simR {F : Flags} {L : Linked} {u : Nat} {M : Mem} {q : Ptr} {stk : L
     {Kc : List Nat} (hT : L.target = Target.x86_64_linux) (hu : L.units[u]? = some toyP)
     (hS : SInvAt F L (entS L u M q stk)) (hP : PInv F (entS L u M q stk))
     (hne : NoEmptyLive (entM L u M q)) (hf : EAmbFresh (entM L u M q)) (hadj : EAdj (entM L u M q))
+    (hcb : ConsBelow (entM L u M q) (entM L u M q).next)
     (hcells : ∀ i ∈ Kc, ∃ b off al b₁ b₂ j sb, ptrCellAt (entM L u M q) b off al = some (.amb b₁ b₂ j sb) ∧
       (entM L u M q).ambRep j = (entM L u M q).ambRep i ∧ (entM L u M q).choiceOf j ≠ some false ∧
       UpperOK (entM L u M q) b₁ b₂) :
     SimR F L (entS L u M q stk, log) (viewAt Kc (entS L u M q stk, log)) :=
-  entry_simR_of_call (a := actT u M.next) hT hu toy_defBody rfl toy_leafOK hS hP hne hf hadj hcells
+  entry_simR_of_call (a := actT u M.next) hT hu toy_defBody rfl toy_leafOK hS hP hne hf hadj hcb hcells
 
 /-- **The literal view at entry**: `p`'s cell, holding an ambiguity of a
 committed class, holds in the view the start of its upper candidate. -/
@@ -237,6 +238,7 @@ theorem toy_real {fl vo va am : Bool} {L : Linked} {E : EnvSpec} {u : Nat} {M : 
     (hP : PInv ⟨fl, vo, va, am⟩ (entS L u M (.amb b₁ b₂ j .whole) stk))
     (hne : NoEmptyLive (entM L u M (.amb b₁ b₂ j .whole))) (hf : EAmbFresh (entM L u M (.amb b₁ b₂ j .whole)))
     (hadj : EAdj (entM L u M (.amb b₁ b₂ j .whole)))
+    (hcb : ConsBelow (entM L u M (.amb b₁ b₂ j .whole)) (entM L u M (.amb b₁ b₂ j .whole)).next)
     (hcells : ∀ i ∈ Kc, ∃ b off al c₁ c₂ j' sb,
       ptrCellAt (entM L u M (.amb b₁ b₂ j .whole)) b off al = some (.amb c₁ c₂ j' sb) ∧
       (entM L u M (.amb b₁ b₂ j .whole)).ambRep j' = (entM L u M (.amb b₁ b₂ j .whole)).ambRep i ∧
@@ -247,7 +249,7 @@ theorem toy_real {fl vo va am : Bool} {L : Linked} {E : EnvSpec} {u : Nat} {M : 
       (Lift (SimR ⟨fl, vo, va, am⟩ L) (AfterStore b₂)) (entS L u M (.amb b₁ b₂ j .whole) stk, log) :=
   reach_of_view hU hvv (fun _ h => h) (fun _ h => afterStore_live h)
     (view_reach (E := E) (log := log) hT (lit_cell hin) (slot_view (pushArgs_slotAt_lt (toy_fit _) hb₂ hs))) _
-    (toy_simR hT hu hS hP hne hf hadj hcells)
+    (toy_simR hT hu hS hP hne hf hadj hcb hcells)
 
 /-- **`*p` holds `1` in the real memory**: `toy_real`'s posts, moved to
 the real states (`MRel.cellValAt_of_view`). -/
@@ -259,6 +261,7 @@ theorem toy_real_cell {fl vo va am : Bool} {L : Linked} {E : EnvSpec} {u : Nat} 
     (hP : PInv ⟨fl, vo, va, am⟩ (entS L u M (.amb b₁ b₂ j .whole) stk))
     (hne : NoEmptyLive (entM L u M (.amb b₁ b₂ j .whole))) (hf : EAmbFresh (entM L u M (.amb b₁ b₂ j .whole)))
     (hadj : EAdj (entM L u M (.amb b₁ b₂ j .whole)))
+    (hcb : ConsBelow (entM L u M (.amb b₁ b₂ j .whole)) (entM L u M (.amb b₁ b₂ j .whole)).next)
     (hcells : ∀ i ∈ Kc, ∃ b off al c₁ c₂ j' sb,
       ptrCellAt (entM L u M (.amb b₁ b₂ j .whole)) b off al = some (.amb c₁ c₂ j' sb) ∧
       (entM L u M (.amb b₁ b₂ j .whole)).ambRep j' = (entM L u M (.amb b₁ b₂ j .whole)).ambRep i ∧
@@ -268,7 +271,7 @@ theorem toy_real_cell {fl vo va am : Bool} {L : Linked} {E : EnvSpec} {u : Nat} 
     Reach (openLTS L E) (Lift (SimR ⟨fl, vo, va, am⟩ L) fun _ => True) (Lift (SimR ⟨fl, vo, va, am⟩ L) fun _ => False)
       (fun c => ∃ k a stk' M', c.1 = .stmt .null (.seq [sRet] k) a stk' M' ∧ cellValAt M' b₂ 0 4 true 4 = some 1)
       (entS L u M (.amb b₁ b₂ j .whole) stk, log) :=
-  (toy_real (E := E) hU hvv hT hu hS hP hne hf hadj hcells hin hb₂ hs).bind fun _ h => .done (afterStore_real h)
+  (toy_real (E := E) hU hvv hT hu hS hP hne hf hadj hcb hcells hin hb₂ hs).bind fun _ h => .done (afterStore_real h)
 
 /-! ### A committed ambiguous argument, explicitly -/
 
@@ -440,6 +443,9 @@ theorem fix_fresh (L : Linked) (u : Nat) : EAmbFresh (fixM L u) where
     obtain ⟨e₁', e₂', -⟩ := fixM_eAmbAt h'
     exact ⟨e₁.trans e₁'.symm, e₂.trans e₂'.symm⟩
 
+theorem fix_cons (L : Linked) (u : Nat) : ConsBelow (fixM L u) (fixM L u).next := by
+  intro c hc; rw [fixM_constraints] at hc; cases hc
+
 theorem fix_adj (L : Linked) (u : Nat) : EAdj (fixM L u) := by
   intro b₁ b₂ j h
   obtain ⟨rfl, rfl, -⟩ := fixM_eAmbAt h
@@ -454,7 +460,7 @@ theorem fix_simR {F : Flags} {L : Linked} {u : Nat} {stk : List Frame} {log : Li
     (hT : L.target = Target.x86_64_linux) (hu : L.units[u]? = some toyP)
     (hS : SInvAt F L (entS L u m₀ qAmb stk)) (hP : PInv F (entS L u m₀ qAmb stk)) :
     SimR F L (entS L u m₀ qAmb stk, log) (viewAt fixKc (entS L u m₀ qAmb stk, log)) :=
-  toy_simR hT hu hS hP (fix_ne L u) (fix_fresh L u) (fix_adj L u) (fix_hcells L u)
+  toy_simR hT hu hS hP (fix_ne L u) (fix_fresh L u) (fix_adj L u) (fix_cons L u) (fix_hcells L u)
 
 /-- **`toy_real_cell` at the explicit memory**: from the real entry with
 `p` holding `.amb 0 1 0 .whole`, the derivation to `*p`'s cell, block
@@ -466,7 +472,7 @@ theorem fix_real {fl vo va am : Bool} {L : Linked} {E : EnvSpec} {u : Nat} {stk 
     Reach (openLTS L E) (Lift (SimR ⟨fl, vo, va, am⟩ L) fun _ => True) (Lift (SimR ⟨fl, vo, va, am⟩ L) fun _ => False)
       (fun c => ∃ k a stk' M', c.1 = .stmt .null (.seq [sRet] k) a stk' M' ∧ cellValAt M' 1 0 4 true 4 = some 1)
       (entS L u m₀ qAmb stk, log) :=
-  toy_real_cell hU hvv hT hu hS hP (fix_ne L u) (fix_fresh L u) (fix_adj L u) (fix_hcells L u) (fix_inKc L u) (by decide) fix_slot
+  toy_real_cell hU hvv hT hu hS hP (fix_ne L u) (fix_fresh L u) (fix_adj L u) (fix_cons L u) (fix_hcells L u) (fix_inKc L u) (by decide) fix_slot
 
 /-- **`fix_real` in a link of the one unit `toyP`**: `UnitsAt` discharged
 (`toy_unitsAt`); the state invariants at entry (`SInvAt`, `PInv`) are the

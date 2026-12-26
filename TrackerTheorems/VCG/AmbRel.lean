@@ -130,6 +130,14 @@ inductive ConsRel : List PlaceCon → List PlaceCon → Prop
   | nil : ConsRel [] []
   | cons {c cv cs csv} : ConRel c cv → ConsRel cs csv → ConsRel (c :: cs) (cv :: csv)
 
+/-- **An ambiguity memory holds outside its bytes** (`Mem.AmbAt`'s other
+clauses): a location of a recorded comparison other than one with null
+found unequal (`PlaceCon.AmbNull`), or an argument of a recorded external
+call. -/
+def AmbOff (M : Mem) (b₁ b₂ : BlockId) (i : Nat) : Prop :=
+  (∃ c ∈ M.constraints, ¬ c.AmbNull ∧ (c.p = .amb b₁ b₂ i ∨ c.q = .amb b₁ b₂ i)) ∨
+  (∃ f h cs, M.extCalls f = some (h, cs) ∧ ∃ c ∈ cs, ∃ v ∈ c.vals, v.HasAmb b₁ b₂ i)
+
 /-- **A real memory against its view** (module documentation). -/
 structure MRel (K : KG) (M V : Mem) : Prop where
   blocks : ∀ x, (M.blocks x = none ∧ V.blocks x = none) ∨
@@ -149,6 +157,14 @@ structure MRel (K : KG) (M V : Mem) : Prop where
   classPair : ∀ i j, i < M.ambNext → j < M.ambNext → M.ambRep i = M.ambRep j → K.pair i = K.pair j
   /-- An identifier not yet issued is alone in its class. -/
   repFresh : ∀ k, M.ambNext ≤ k → ∀ j, j ≠ k → M.ambRep j ≠ M.ambRep k
+  /-- An ambiguity the real memory holds outside its bytes (`AmbOff`) is
+  related as a pointer would be (`PRel`): issued, of the ghost's
+  candidates, and adjacent (`Adj` too if of a class of `K`). -/
+  held : ∀ b₁ b₂ i s, AmbOff M b₁ b₂ i → ∃ pv, PRel K M (.amb b₁ b₂ i s) pv
+  /-- The candidates of an ambiguity of a recorded comparison are blocks
+  already allocated (`ConsBelow`). -/
+  consBelow : ∀ c ∈ M.constraints, ∀ b₁ b₂ i, (c.p = .amb b₁ b₂ i ∨ c.q = .amb b₁ b₂ i) →
+    b₁ < M.next ∧ b₂ < M.next
 
 section
 variable {K : KG} {M V : Mem}
@@ -222,6 +238,21 @@ theorem PRel.mono {M' : Mem} (hk : MemKeep M M') {p pv : Ptr} (h : PRel K M p pv
   rcases h with ⟨h, hn, hp⟩ | ⟨b₁, b₂, i, s, h₁, hp, hi, ha, h₂⟩
   · exact .inl ⟨h, hn.mono hk, hp.mono hk⟩
   · exact .inr ⟨b₁, b₂, i, s, h₁, hp.mono hk, (InK.congr hk.rep).mpr hi, ha.mono hk, h₂⟩
+
+/-- **The fields of `MRel` on what memory holds outside its bytes**
+(`held`, `consBelow`), for a memory kept (`MemKeep`) with the same
+constraints and external calls, and no fewer blocks. -/
+theorem MRel.offKeep {V M' : Mem} (h : MRel K M V) (hk : MemKeep M M') (hc : M'.constraints = M.constraints)
+    (he : M'.extCalls = M.extCalls) (hn : M.next ≤ M'.next) :
+    (∀ b₁ b₂ i s, AmbOff M' b₁ b₂ i → ∃ pv, PRel K M' (.amb b₁ b₂ i s) pv) ∧
+    (∀ c ∈ M'.constraints, ∀ b₁ b₂ i, (c.p = .amb b₁ b₂ i ∨ c.q = .amb b₁ b₂ i) → b₁ < M'.next ∧ b₂ < M'.next) := by
+  refine ⟨fun b₁ b₂ i s ha => ?_, fun c hc' b₁ b₂ i hi => ?_⟩
+  · have ha' : AmbOff M b₁ b₂ i := by unfold AmbOff at ha ⊢; rwa [hc, he] at ha
+    obtain ⟨pv, hp⟩ := h.held b₁ b₂ i s ha'
+    exact ⟨pv, hp.mono hk⟩
+  · rw [hc] at hc'
+    have := h.consBelow c hc' b₁ b₂ i hi
+    exact ⟨Nat.lt_of_lt_of_le this.1 hn, Nat.lt_of_lt_of_le this.2 hn⟩
 
 /-- `K'` extends `K` at `M`: the same committed classes, and the ghost
 the same for every identifier already issued. -/
@@ -308,7 +339,8 @@ theorem MRel.kext (h : MRel K M V) {K' : KG} (he : K.Ext M K') : MRel K' M V := 
   refine ⟨fun x => ?_, fun j hj => h.choiceK j ((InK.kext he).mp hj), fun j hj => h.choice j (fun h' => hj ((InK.kext he).mpr h')),
     h.cons, fun j hj h' => h.fresh j hj ((InK.kext he).mp h'), h.rest, h.bounded,
     fun j k hj => h.repOff j k (fun h' => hj ((InK.kext he).mpr h')),
-    fun i j hi hj e => by rw [he.2 i hi, he.2 j hj]; exact h.classPair i j hi hj e, h.repFresh⟩
+    fun i j hi hj e => by rw [he.2 i hi, he.2 j hj]; exact h.classPair i j hi hj e, h.repFresh,
+    fun b₁ b₂ i s ha => let ⟨pv, hp⟩ := h.held b₁ b₂ i s ha; ⟨pv, hp.kext he⟩, h.consBelow⟩
   rcases h.blocks x with hn | ⟨b, bv, h₁, h₂, hr⟩
   · exact .inl hn
   · exact .inr ⟨b, bv, h₁, h₂, hr.kext he⟩

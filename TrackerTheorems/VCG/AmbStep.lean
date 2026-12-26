@@ -138,7 +138,9 @@ theorem MRel.update_keep (h : MRel K M V) {x : BlockId} {blk blk' blkv' : Block}
     (hr : BlkRel K M blk' blkv') : MRel K (M.update x blk') (V.update x blkv') := by
   have hk : MemKeep M (M.update x blk') :=
     MemKeep.update hx hs (fun _ => ha) (fun h => he.trans h) hl
-  refine ⟨fun y => ?_, fun j hj => ?_, fun j hj => ?_, h.cons, fun j hj h' => ?_, ?_, h.bounded_update hx, h.repOff, h.classPair, h.repFresh⟩
+  obtain ⟨hh, hcb⟩ := h.offKeep hk rfl rfl (Nat.le_refl _)
+  refine ⟨fun y => ?_, fun j hj => ?_, fun j hj => ?_, h.cons, fun j hj h' => ?_, ?_, h.bounded_update hx, h.repOff, h.classPair,
+    h.repFresh, hh, hcb⟩
   · by_cases e' : y = x
     · subst e'; exact .inr ⟨blk', blkv', by simp [Mem.update], by simp [Mem.update], hr.mono hk⟩
     · simp only [Mem.update, e', ↓reduceIte]
@@ -157,7 +159,8 @@ theorem MRel.setClock (h : MRel K M V) (c : Nat) : MRel K { M with clock := c } 
   have hk : MemKeep M { M with clock := c } := ⟨rfl, Nat.le_refl _, fun _ blk hb => ⟨blk, hb, rfl, fun _ => rfl, id, fun a o => ⟨a, o⟩⟩⟩
   refine ⟨fun y => ?_, fun j hj => h.choiceK j ((InK.congr hk.rep).mp hj),
     fun j hj => h.choice j (fun h' => hj ((InK.congr hk.rep).mpr h')), h.cons,
-    fun j hj h' => h.fresh j hj ((InK.congr hk.rep).mp h'), ?_, h.bounded, h.repOff, h.classPair, h.repFresh⟩
+    fun j hj h' => h.fresh j hj ((InK.congr hk.rep).mp h'), ?_, h.bounded, h.repOff, h.classPair, h.repFresh,
+    (h.offKeep hk rfl rfl (Nat.le_refl _)).1, (h.offKeep hk rfl rfl (Nat.le_refl _)).2⟩
   · rcases h.blocks y with hn | ⟨b₁, b₂, h₁, h₂, hr'⟩
     · exact .inl hn
     · exact .inr ⟨b₁, b₂, h₁, h₂, hr'.mono hk⟩
@@ -210,7 +213,10 @@ theorem MRel.alloc (h : MRel K M V) (n al : Nat) (ty : DeclTy) (kind : BlockKind
     refine ⟨rfl, Nat.le_refl _, fun x blk hb => ⟨blk, ?_, rfl, fun _ => rfl, id, fun a o => ⟨a, o⟩⟩⟩
     have hne : x ≠ M.next := by rintro rfl; rw [h.bounded _ (Nat.le_refl _)] at hb; cases hb
     simp [Mem.alloc, Mem.update, hne, hb]
-  refine ⟨⟨fun y => ?_, fun j hj => ?_, fun j hj => ?_, ?_, fun j hj h' => ?_, ?_, fun y hy => ?_, h.repOff, h.classPair, h.repFresh⟩, by simp [Mem.alloc, hn], hk⟩
+  obtain ⟨hh, hcb⟩ := h.offKeep hk (by simp [Mem.alloc, Mem.update]) (by simp [Mem.alloc, Mem.update])
+    (by simp [Mem.alloc, Mem.update])
+  refine ⟨⟨fun y => ?_, fun j hj => ?_, fun j hj => ?_, ?_, fun j hj h' => ?_, ?_, fun y hy => ?_, h.repOff, h.classPair,
+    h.repFresh, hh, hcb⟩, by simp [Mem.alloc, hn], hk⟩
   · by_cases e : y = M.next
     · subst e
       simp only [Mem.alloc, Mem.update, hn, h.clock, ↓reduceIte]

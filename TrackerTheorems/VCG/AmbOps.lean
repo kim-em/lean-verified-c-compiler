@@ -549,6 +549,9 @@ theorem MRel.withChoice (h : MRel K M V) (f g : Nat → Option Bool)
   repOff := h.repOff
   classPair := h.classPair
   repFresh := h.repFresh
+  held := (h.offKeep (M' := { M with ambChoice := f })
+    ⟨rfl, Nat.le_refl _, fun x blk h => ⟨blk, h, rfl, fun _ => rfl, id, fun a o => ⟨a, o⟩⟩⟩ rfl rfl (Nat.le_refl _)).1
+  consBelow := h.consBelow
 
 /-- A commit sets the choices of a class. -/
 theorem commit_eta (m : Mem) (p : Ptr) (c : Bool) : ∃ f, m.commit p c = { m with ambChoice := f } := by
@@ -668,7 +671,9 @@ theorem MRel.link_out (h : MRel K M V) {i j : Nat} (hi : ¬ InK M K i) (hj : ¬ 
     bounded := h.bounded
     repOff := fun x y hx => ?_
     classPair := fun x y hx hy e => ?_
-    repFresh := fun k hk x hxk => ?_ }
+    repFresh := fun k hk x hxk => ?_
+    held := fun b₁ b₂ x s ha => let ⟨pv, hp⟩ := h.held b₁ b₂ x s ha; ⟨pv, hp.congrK (fun y => (hlk y).symm) rfl rfl⟩
+    consBelow := h.consBelow }
   · rcases h.blocks x with ⟨h₁, h₂⟩ | ⟨blk, blkv, h₁, h₂, hb⟩
     · exact .inl ⟨h₁, h₂⟩
     · exact .inr ⟨blk, blkv, h₁, h₂, hb.congrK (fun y => (hlk y).symm) rfl rfl⟩
@@ -906,7 +911,9 @@ theorem MRel.link_K (h : MRel K M V) {i j n : Nat} {b₁ b₂ : BlockId} {s : Pt
     bounded := h.bounded
     repOff := fun x y hx => ?_
     classPair := h.classPair_link hil hjl hpij
-    repFresh := h.repFresh_link hil hjl }
+    repFresh := h.repFresh_link hil hjl
+    held := fun b₁ b₂ x s ha => let ⟨pv, hp⟩ := h.held b₁ b₂ x s ha; ⟨pv, hp.link_K h hij hn hnp hadj hS⟩
+    consBelow := h.consBelow }
   · rw [PtrTo.commit_blocks]
     rcases h.blocks x with ⟨h₁, h₂⟩ | ⟨blk, blkv, h₁, h₂, hb⟩
     · exact .inl ⟨h₁, h₂⟩
@@ -984,7 +991,9 @@ theorem MRel.link_KK (h : MRel K M V) {i j : Nat} (hi : InK M K i) (hj : InK M K
     bounded := h.bounded
     repOff := fun x y hx => ?_
     classPair := h.classPair_link hil hjl hpij
-    repFresh := h.repFresh_link hil hjl }
+    repFresh := h.repFresh_link hil hjl
+    held := fun b₁ b₂ x s ha => let ⟨pv, hp⟩ := h.held b₁ b₂ x s ha; ⟨pv, hp.congrK (fun y => (hlk' y).symm) rfl rfl⟩
+    consBelow := h.consBelow }
   · rcases h.blocks x with ⟨h₁, h₂⟩ | ⟨blk, blkv, h₁, h₂, hb⟩
     · exact .inl ⟨h₁, h₂⟩
     · exact .inr ⟨blk, blkv, h₁, h₂, hb.congrK (fun y => (hlk' y).symm) rfl rfl⟩
@@ -1326,6 +1335,32 @@ theorem MRel.sameObj_norm' (h : MRel K M V) {p pv q qv : Ptr} (hp : PRel K M p p
 
 /-! ### (vi) `observe`, and placements -/
 
+/-- **A recorded location of a related normalised pointer** is an
+ambiguity related as a pointer would be, of any subobject. -/
+theorem NRel.amb_loc {p pv : Ptr} (hn : NRel K M p pv) {b₁ b₂ i : Nat} (e : p.loc = .amb b₁ b₂ i) (s : PtrSub) :
+    ∃ pv', PRel K M (.amb b₁ b₂ i s) pv' := by
+  cases p with
+  | blk => cases e
+  | addr => cases e
+  | amb c₁ c₂ x s₀ =>
+    simp only [Ptr.loc, Loc.amb.injEq] at e
+    obtain ⟨rfl, rfl, rfl⟩ := e
+    rcases hn with ⟨-, hnk, hpo⟩ | ⟨_, _, _, _, e', -, hk, ha, -, -, -, hpo⟩
+    · exact ⟨_, .inl ⟨rfl, fun _ _ _ _ e'' => hnk _ _ _ s₀ (by cases e''; rfl),
+        fun _ _ _ _ e'' => hpo _ _ _ s₀ (by cases e''; rfl)⟩⟩
+    · cases e'
+      exact ⟨_, .inr ⟨_, _, _, s, rfl, fun _ _ _ _ e'' => hpo _ _ _ s₀ (by cases e''; rfl), hk, ha, .inr rfl⟩⟩
+
+/-- The candidates of an ambiguity related as a pointer are allocated. -/
+theorem MRel.below_of_prel (h : MRel K M V) {b₁ b₂ i : Nat} {s : PtrSub} {pv : Ptr}
+    (hp : PRel K M (.amb b₁ b₂ i s) pv) : b₁ < M.next ∧ b₂ < M.next := by
+  have hpo : PairOK K M (.amb b₁ b₂ i s) := by
+    rcases hp with ⟨-, -, hpo⟩ | ⟨_, _, _, _, -, hpo, -⟩ <;> exact hpo
+  obtain ⟨-, blk₁, blk₂, -, h₁, h₂, -⟩ := (hpo _ _ _ _ rfl).2.2
+  refine ⟨Nat.lt_of_not_le fun hle => ?_, Nat.lt_of_not_le fun hle => ?_⟩
+  · rw [h.bounded _ hle] at h₁; cases h₁
+  · rw [h.bounded _ hle] at h₂; cases h₂
+
 /-- **(vi), the observation**: recording related outcomes keeps the
 relation. -/
 theorem MRel.observe (h : MRel K M V) {p pv q qv : Ptr} (hp : NRel K M p pv) (hq : NRel K M q qv) (r : Bool) :
@@ -1342,6 +1377,22 @@ theorem MRel.observe (h : MRel K M V) {p pv q qv : Ptr} (hp : NRel K M p pv) (hq
   repOff := h.repOff
   classPair := h.classPair
   repFresh := h.repFresh
+  held b₁ b₂ i s ha := by
+    rcases ha with ⟨c, hc, hn, hcp⟩ | he
+    · rcases List.mem_cons.mp hc with rfl | hc
+      · rcases hcp with e | e
+        · exact hp.amb_loc e s
+        · exact hq.amb_loc e s
+      · exact h.held b₁ b₂ i s (.inl ⟨c, hc, hn, hcp⟩)
+    · exact h.held b₁ b₂ i s (.inr he)
+  consBelow c hc b₁ b₂ i hcp := by
+    rcases List.mem_cons.mp hc with rfl | hc
+    · rcases hcp with e | e
+      · obtain ⟨pv', hp'⟩ := hp.amb_loc e .whole
+        exact h.below_of_prel hp'
+      · obtain ⟨pv', hp'⟩ := hq.amb_loc e .whole
+        exact h.below_of_prel hp'
+    · exact h.consBelow c hc b₁ b₂ i hcp
 
 /-- **(vi), as `Red.ptrEq` records it**. -/
 theorem MRel.observe_norm (h : MRel K M V) {p pv q qv : Ptr} (hp : PRel K M p pv) (hq : PRel K M q qv)

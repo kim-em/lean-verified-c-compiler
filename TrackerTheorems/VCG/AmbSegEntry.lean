@@ -203,7 +203,7 @@ theorem seg_simR {F : Flags} {L : Linked} {Kc : List Nat} {st : Stmt} {k kv : Co
     intro i hi
     obtain ⟨b, off, al, b₁, b₂, j, sb, hc, hr, hch, hup⟩ := hcells i hi
     exact ⟨b₁, b₂, j, hr, eAmbAt_of_ptrCell hc, hch, .of_heapPair hel hup⟩
-  refine entry_simR (Kc := Kc) hS' hsf hk hscope hty hact hmem hel hf hadj ?_ ?_ ?_ (pInv_cut hP hne)
+  refine entry_simR (Kc := Kc) hS' hsf hk hscope hty hact hmem hel hf hadj hok.cons ?_ ?_ ?_ (pInv_cut hP hne)
   · intro i hi
     obtain ⟨b₁, b₂, j, hr, he, -, -⟩ := hamb i hi
     exact ⟨b₁, b₂, j, hr, he⟩

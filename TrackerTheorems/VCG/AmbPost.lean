@@ -38,7 +38,12 @@ of the view, reads in `M` as follows.
 Not carried over from the ends of a run alone: that the real memory's
 pointer fragments are equal where the view's are, that its choices made
 stay made, that its constraints grow by a prefix, and that its classes of
-ambiguities are as they were. A real link of a class of the view's
+ambiguities are as they were. What is carried over of its constraints and
+external calls: every ambiguity they hold, but for a comparison with null
+found unequal, is related as a pointer would be (`MRel.held`: issued, of
+the ghost's candidates, adjacent, and `Adj` if of a class of `K`), and
+the candidates of every ambiguity of a constraint are allocated
+(`MRel.consBelow`). A real link of a class of the view's
 committed ambiguities (`MRel.link_K`) changes the real classes and not the
 view's.
 -/
