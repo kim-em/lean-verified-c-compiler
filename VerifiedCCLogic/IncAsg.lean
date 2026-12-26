@@ -327,6 +327,24 @@ structure IAS.OK (L : Linked) (a : Act) (m : Mem) (S : IAS) : Prop where
   avO : LoadsAvoid ⟨L, a⟩ m S.bx S.O
   avR : LoadsAvoid ⟨L, a⟩ m S.bx S.R
 
+/-- **The premises of `*(O + I)`**, those of `IAS.OK` the levels up to the
+indirection use (`IF`, `PF`, `DF`, and the read of `*(O + I)`,
+`TrackerTheorems/Logic/IncCall1.lean`): an lvalue `*(O + I)` read rather
+than assigned meets them too (`TrackerTheorems/VCG/IncIdx.lean`). -/
+structure IAS.PtrOK (L : Linked) (a : Act) (m : Mem) (S : IAS) : Prop where
+  inc : Inc ⟨L, a⟩ m S.lv S.inc S.k S.ct S.bx S.n S.s S.al S.x S.r S.kl
+  ptr : ptrVal ⟨L, a⟩ m S.O = some (.blk S.bo S.o0 .whole)
+  add : addPtr m (.blk S.bo S.o0 .whole) ((if S.sub then -S.vI L.target else S.vI L.target) * S.sz) = some S.q
+  ne : S.bo ≠ S.bx
+  vol : volFree ⟨L, a⟩ S.Lx = true
+  agO : ∀ e₀, Sub e₀ S.O → ValsAgree ⟨L, a⟩ (S.mS L.target m) m e₀
+  avO : LoadsAvoid ⟨L, a⟩ m S.bx S.O
+
+theorem IAS.OK.toPtrOK {L : Linked} {a : Act} {m : Mem} {S : IAS} (hS : S.OK L a m) : S.PtrOK L a m :=
+  ⟨hS.inc, hS.ptr, hS.add, hS.ne, hS.vol, hS.agO, hS.avO⟩
+
+instance {L : Linked} {a : Act} {m : Mem} {S : IAS} : CoeOut (S.OK L a m) (S.PtrOK L a m) := ⟨IAS.OK.toPtrOK⟩
+
 /-! ### The forms -/
 
 section
@@ -453,7 +471,7 @@ theorem IF.not_pendLift {k : RExpr} (h : IF L a m S k) {st : PendStore} {e : REx
     st = S.iP L.target ∧ ∃ fp, e = .val (.int (S.vI L.target)) fp ∧ WAt S.bx fp := by
   cases h <;> cases he; exact ⟨rfl, _, rfl, ‹_›⟩
 
-variable (hS : S.OK L a m)
+variable (hS : S.PtrOK L a m)
 include hS
 
 theorem IF.inert {k r₀ x k' : RExpr} (h : IF L a m S k) (hp : Plug k r₀ x k') : Inert L a m r₀ := by
@@ -538,14 +556,14 @@ section
 variable {L : Linked} {a : Act} {m : Mem} {S : IAS}
 
 /-- The value of `O`, once evaluated. -/
-theorem IAS.OK.o_done (hS : S.OK L a m) {kO : RExpr} (hO : PE ⟨L, a⟩ m S.O kO) (hd : kO.done.isSome) :
+theorem IAS.PtrOK.o_done (hS : S.PtrOK L a m) {kO : RExpr} (hO : PE ⟨L, a⟩ m S.O kO) (hd : kO.done.isSome) :
     ∃ fp, Reads fp ∧ kO = .val (.ptr (.blk S.bo S.o0 .whole)) fp := by
   obtain ⟨q, fp, hq, hf, rfl⟩ := hO.done_ptr hd (by simp [hS.ptr])
   rw [hS.ptr] at hq; cases hq; exact ⟨fp, hf, rfl⟩
 
 /-- **The pointer addition is inert** in a memory `M` that has `O`'s
 block as `m` has it, when `I`'s operand, once a value, is `I`'s value. -/
-theorem IAS.OK.inert_ptrAdd (hS : S.OK L a m) {M : Mem} (hsh : shapeOf M S.bo = shapeOf m S.bo) {kO kI : RExpr}
+theorem IAS.PtrOK.inert_ptrAdd (hS : S.PtrOK L a m) {M : Mem} (hsh : shapeOf M S.bo = shapeOf m S.bo) {kO kI : RExpr}
     (hO : PE ⟨L, a⟩ m S.O kO) (htO : TAvoid S.bx kO)
     (hI : kI.done.isSome → ∃ fp, kI = .val (.int (S.vI L.target)) fp ∧ WAt S.bx fp) :
     Inert L a M (.op (.ptrAdd S.O S.I S.sz S.sub) S.tP [kO, kI]) := by
@@ -589,7 +607,7 @@ theorem IAS.OK.inert_ptrAdd (hS : S.OK L a m) {M : Mem} (hsh : shapeOf M S.bo = 
 `I`'s store or after it. -/
 def IAS.InM (T : Target) (m M : Mem) (S : IAS) : Prop := M = m ∨ M = S.mS T m
 
-theorem IAS.OK.agOM (hS : S.OK L a m) {M : Mem} (hM : S.InM L.target m M) :
+theorem IAS.PtrOK.agOM (hS : S.PtrOK L a m) {M : Mem} (hM : S.InM L.target m M) :
     ∀ e₀, Sub e₀ S.O → ValsAgree ⟨L, a⟩ M m e₀ := by
   rcases hM with rfl | rfl
   · exact fun e₀ _ => valsAgree_refl e₀
@@ -601,7 +619,7 @@ theorem IAS.OK.agRM (hS : S.OK L a m) {M : Mem} (hM : S.InM L.target m M) :
   · exact fun e₀ _ => valsAgree_refl e₀
   · exact hS.agR
 
-theorem IAS.OK.shape (hS : S.OK L a m) {M : Mem} (hM : S.InM L.target m M) : shapeOf M S.bo = shapeOf m S.bo := by
+theorem IAS.PtrOK.shape (hS : S.PtrOK L a m) {M : Mem} (hM : S.InM L.target m M) : shapeOf M S.bo = shapeOf m S.bo := by
   rcases hM with rfl | rfl
   · rfl
   · exact shapeOf_of_blocks (storeMem_blocks_ne hS.ne)
@@ -628,7 +646,7 @@ theorem PV.nc {k : RExpr} (h : PV L a m S k) : ¬ ExprConflict k := by
 theorem PV.not_pend {k : RExpr} (h : PV L a m S k) {st : PendStore} {e : RExpr} : k ≠ .pend st e := by
   cases h <;> simp
 
-variable (hS : S.OK L a m)
+variable (hS : S.PtrOK L a m)
 include hS
 
 theorem PV.inert {M : Mem} (hM : S.InM L.target m M) {k r₀ x k' : RExpr} (h : PV L a m S k)
@@ -652,7 +670,7 @@ theorem PV.inertRet {M : Mem} (hM : S.InM L.target m M) {k r₀ x k' : RExpr} (h
   | val => obtain ⟨rfl, -⟩ := plugRet_val hp; exact inert_val
 
 /-- The pointer addition's step, its operands evaluated: `q`. -/
-theorem IAS.OK.red_ptrAdd {M : Mem} {kO kI : RExpr} (hO : PE ⟨L, a⟩ m S.O kO)
+theorem IAS.PtrOK.red_ptrAdd {M : Mem} {kO kI : RExpr} (hO : PE ⟨L, a⟩ m S.O kO)
     {fp : Footprint} (hf : WAt S.bx fp) (hkI : kI = .val (.int (S.vI L.target)) fp) {r' : RExpr} {M' : Mem}
     (hred : Red ⟨L, a⟩ (.op (.ptrAdd S.O S.I S.sz S.sub) S.tP [kO, kI]) M r' M') :
     M' = M ∧ ∃ fp', r' = .val (.ptr S.q) fp' ∧ WAt S.bx fp' := by
@@ -924,7 +942,7 @@ theorem DF.not_val {k : RExpr} {M : Mem} (h : DF L a m S k M) : ∀ v fp, k ≠ 
   | vd hv => cases hv <;> cases he
   | vp => cases he
 
-variable (hS : S.OK L a m)
+variable (hS : S.PtrOK L a m)
 include hS
 
 theorem LV.inert {M : Mem} (hM : S.InM L.target m M) {k r₀ x k' : RExpr} (h : LV L a m S k)

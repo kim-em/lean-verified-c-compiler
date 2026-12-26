@@ -2170,7 +2170,8 @@ COMPILER-ARCH.md 6 planned, so `Backend` keeps its fields. Each pass is
 total and has no error branch, so `Main.compile_total` needs only the
 preservation lemmas: `Cfg.Ok`, `ShapeExtra` (the proposition x86-64's
 `ready` decides: `ShapeExtra.check_iff`, and `checkLinearised_ok` for
-the whole check) and `progExtra` through `ssa` and the level's passes
+the whole check; carried in its strict form `ShapeExtraI`, which gives
+it, `ShapeExtraI.toShapeExtra`) and `progExtra` through `ssa` and the level's passes
 (for `checkLinearised x64`, whose rows 8 and 9 in `docs/COMPLETENESS.md`
 stay, now after construction and the passes; `Proof.Opt.middleAt_x64`),
 and `Mx.Ok`, `NamesOk'`, `unitChecks` through

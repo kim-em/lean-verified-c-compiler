@@ -128,6 +128,16 @@ theorem notAtomic_of_initTy {es : Array EnumInfo} {fl : Bool} {q : QualType} (h 
     · obtain ⟨k, hk⟩ := Option.isSome_iff_exists.mp h
       exact notAtomic_of_flt hk
 
+/-- A type `initTy` admits at an initialisation's view
+(`Frontend.Typed.atomView`) is admitted at its non-atomic view: at `false` the view is
+the type, which is then not `_Atomic` (`notAtomic_of_initTy`). -/
+theorem initTy_atomBase {es : Array EnumInfo} {fl x : Bool} {q : QualType}
+    (h : initTy es fl (Frontend.Typed.atomView x q) = true) : initTy es fl (Frontend.Typed.atomBase q) = true := by
+  cases x
+  · simp only [Frontend.Typed.atomView, Bool.false_eq_true, ↓reduceIte] at h
+    rwa [Frontend.Typed.atomBase, qual_nonAtomic (notAtomic_of_initTy h)]
+  · simpa [Frontend.Typed.atomView] using h
+
 /-- **An initialiser**: C starts its full expression, of the first
 remaining step. -/
 theorem initStore_init {am : Bool} {vo : Bool} (F : ExprFactsAt fl am) (hS : SettingAt ⟨fl, vo, false, am⟩ ps us) (hcall : CallHAt ⟨fl, vo, false, am⟩ (F.EM ps us) ps us E) {n : Nat}
@@ -137,15 +147,13 @@ theorem initStore_init {am : Bool} {vo : Bool} (F : ExprFactsAt fl am) (hS : Set
     (hb : (a'.ctx us).slot s = some b) (hsub : C.subobject X.E.T X.E.P.composites X.E.P.enums ty path.toList = some (off, sty))
     (ht : styOf? X.E.P.enums X.E.T sty.ty.nonAtomic fl = some t) (hal : C.alignOf X.E.T X.E.P.enums sty.ty = some al)
     (hl : LowRAt X.E fl ex n₀ code (some ⟨t, v⟩) n₁) (ho : OffR (.slot s) off n₁ co addr n₂)
+    (hav : (sty.ty.isAtomic && (sty.quals.volatile || C.volAbove X.E.P.composites ty path.toList)) = false)
     (his : LowIsAt fl X s ty rest n₂ sts n₃) (hk : LowKAt fl X k L B)
     (hc : cfg S K = ((seqList (code ++ co ++ [.instr (initInstr addr v al sty.quals.volatile)]) :: sts).flatMap flatS ++ L, B))
     (hm : MemEq m m') (hi : meas S K ≤ i) (hstk : StkRAt (F.EM ps us) ps us fl stk stk') (hd : DstChain a'.fn.sig.ret stk')
     (hlt : CMeas (.stmt .null (.initRest b ty (.store path ex :: rest) k) a stk m) ≤ n)
     (hinv : InvAt ⟨fl, vo, false, am⟩ ps (.stmt .null (.initRest b ty (.store path ex :: rest) k) a stk m))
-    (hlr : LcRes (.stmt S K a' stk' m')) (h : Lc.Step us E log (.stmt S K a' stk' m') l t')
-    -- atom: generalised by A5-4b (an `_Atomic` subobject, initialised at
-    -- `Typed.atomBase`/`atomView`)
-    (ham : am = false) :
+    (hlr : LcRes (.stmt S K a' stk' m')) (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt fl (F.EM ps us) ps us E i (.stmt .null (.initRest b ty (.store path ex :: rest) k) a stk m, log) l t' := by
   have hat : Atoms (code ++ co ++ [.instr (initInstr addr v al sty.quals.volatile)]) :=
     ((lowR_atoms hl).append (offR_atoms ho)).append (.instr _)
@@ -153,8 +161,8 @@ theorem initStore_init {am : Bool} {vo : Bool} (F : ExprFactsAt fl am) (hS : Set
   obtain ⟨h1, h2⟩ := cfg_eq_parts hc
   have hsub' : C.subobject (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) ty path.toList = some (off, sty) := by
     rw [target_eq hS hX, comps_eq hA hX, enums_eq hA hX]; exact hsub
-  subst ham
-  have hsl : initTy X.E.P.enums fl sty = true ∧ C.inheritsVol X.E.P.composites ty path.toList sty = false := by
+  have hsl : initTy X.E.P.enums fl (Frontend.Typed.atomBase sty) = true ∧
+      C.inheritsVol X.E.P.composites ty path.toList sty = false := by
     obtain ⟨-, -, P₀, B₀, hP₀, -, hgk⟩ := hinv.sinv
     replace hgk := hgk.resolve_right (by rintro ⟨h, -⟩; cases h)
     have h₁ := (hgk.1 _ (List.mem_cons_self ..)).1
@@ -170,16 +178,16 @@ theorem initStore_init {am : Bool} {vo : Bool} (F : ExprFactsAt fl am) (hS : Set
       refine ⟨?_, by simpa using h₁.2⟩
       have h₂ := h₁.1.1.1.1
       first
-        | exact sliceV_isSome_of_sliceAt (vo := vo) h₂
-        | (simp only [initTy, Bool.or_eq_true] at h₂ ⊢; exact h₂.imp_left (sliceV_isSome_of_sliceAt (vo := vo)))
+        | exact initTy_atomBase (fl := false) (sliceV_isSome_of_sliceAt (vo := vo) h₂)
+        | (simp only [Bool.or_eq_true] at h₂
+           exact initTy_atomBase (fl := true) (by
+             simp only [initTy, Bool.or_eq_true]; exact h₂.imp_left (sliceV_isSome_of_sliceAt (vo := vo))))
   obtain ⟨hsl, hinh⟩ := hsl
+  have hav' : sty.ty.isAtomic = true → sty.quals.volatile = false := fun h => by simp_all
   have hiv : C.inheritVol ((srcL ps).comps a.unit) ty path.toList sty = sty := by
     rw [comps_eq hA hX]; exact C.inheritVol_of hinh
-  -- atom: generalised by A5-4 (an `_Atomic` subobject's initialisation,
-  -- which the typing refuses: `initTy`)
-  rw [nonAtomic_eq (notAtomic_of_initTy hsl)] at ht
   refine start_stay F hS hcall IH ?hstep hA hX hV
-    (by rw [h1, h2]; simpa using StartAt.init hb hsub ht hal hl ho his hk hsl) hm hi hstk hd ?_ hinv hlr h
+    (by rw [h1, h2]; simpa using StartAt.init hb hsub ht hal hl ho his hk hsl hav') hm hi hstk hd ?_ hinv hlr h
   case hstep => exact hiv ▸ C.Step.initStore hsub'
   simp only [CMeas, cMeas, kMeas] at hlt ⊢; simp at hlt ⊢; omega
 
