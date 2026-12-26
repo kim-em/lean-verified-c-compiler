@@ -41,8 +41,10 @@ on the designator before the right operand runs, a `Wrongs` outcome).
 Before that, C unfolds the access and then its bit-field designator
 (`gr_unfoldBf`, `tr_unfoldBf`). The expression invariant is taken at the
 same `bf` (`GRAt`, `GEAt`; BF-4b-ii-b-2), which at `bf := true` admits
-the accesses' bit-field designators, so these cases are reached there
-(`BfDecompTests`).
+the accesses' bit-field designators, so these cases are reached there.
+`BfDecompTests` applies the decomposition to each access at
+`bf := true` over generic premises, and shows the invariant on a
+concrete load of `s.a`; a concrete decomposition is BF-4b-iii's.
 
 Owner: lane A (`Lower.correct`).
 -/

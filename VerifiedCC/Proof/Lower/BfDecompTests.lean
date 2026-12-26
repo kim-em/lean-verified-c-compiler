@@ -17,13 +17,19 @@ and `MRAt` fixtures); a bit-field designator is typed at `bf := true`; and the m
 `bf := false` (`not_tr_bfKid`).
 
 BF-4b-ii-b-2: the catch-up and the decomposition take the expression
-invariant at the same `bf` as the typing (`GEAt`, `GRAt`), so at
-`bf := true` their bit-field cases are reached: `MRAt.decomp` and
-`LowRAt.decomp` decompose each access, from source or with its
-designator's code pending, into its head (`OwnAt.bfload` ..), and the
-invariant they ask holds of the fixtures of
-`VerifiedCC.Proof.Progress.BfProgressTests` (the load of `s.a`, unfolded
-by `gr_unfoldBf`).
+invariant at the same `bf` as the typing (`GEAt`, `GRAt`). The catch-up
+applies to code-free operands at that index; the four accesses always
+have code, so its bit-field cases are still dismissed. The
+decomposition's bit-field cases are reached at `bf := true`: the
+examples below apply `LowRAt.decomp` (from source) and `MRAt.decomp`
+(operands' code pending) to each access, concluding `DecompAt` with the
+access's code, result and next temporary, over generic premises; the
+`OwnAt` fixtures pin the heads themselves. The invariant these cases
+ask holds of the fixtures of `VerifiedCC.Proof.Progress.BfProgressTests`
+(the load of `s.a`, unfolded by `gr_unfoldBf`), and fails of the
+unfolded load at `bf := false`. A concrete decomposition (a lowered
+fixture with an operand's code pending, and the head it selects) is
+left to BF-4b-iii.
 -/
 
 namespace VerifiedCC.Proof.Lower.BfDecompTests
@@ -63,10 +69,20 @@ example {fl vo am : Bool} (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums) {k n
     DecompAt L a X G Y ρ m ⟨fl, vo, false, am⟩ k n code (MRPAt X G fl n r n') true :=
   MRAt.decomp hA hE h hc hg ht
 
+example {fl vo am : Bool} (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums) {e n code p n'}
+    (h : LowLAt X fl e n code p n') (hc : code ≠ []) (hg : GEAt L a true e) (ht : SrcTAt Y ⟨fl, vo, false, am⟩ e true) :
+    DecompAt L a X G Y ρ m ⟨fl, vo, false, am⟩ (.src e) n code (MLPAt X G fl n p n') true :=
+  LowLAt.decomp hA hE h hc hg ht
+
+example {fl vo am : Bool} (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums) {k n code p n'}
+    (h : MLAt X G ρ m fl k n code p n') (hc : code ≠ []) (hg : GRAt L a true k) (ht : TRAt Y ⟨fl, vo, false, am⟩ k true) :
+    DecompAt L a X G Y ρ m ⟨fl, vo, false, am⟩ k n code (MLPAt X G fl n p n') true :=
+  MLAt.decomp hA hE h hc hg ht
+
 /-! The bit-field accesses' heads (`OwnAt`) and mid-states (`MRAt`), by
 their shapes: the code, result and next temporary each pins (as
-`LowRAt.bfload` ..). The decomposition reaching these heads at
-`bf := true` is exercised at the end of this file. -/
+`LowRAt.bfload` ..). The decomposition examples at the end of this file
+conclude `DecompAt` with these codes at `bf := true`. -/
 
 /-- A bit-field load whose designator's code has run: its one `bfload`,
 into the next temporary. -/
@@ -198,10 +214,11 @@ example {fl vo am : Bool} {e cf fe rp ty x c' i bty k}
 
 /-! ### The decomposition's bit-field cases at `bf := true` (BF-4b-ii-b-2)
 
-Each access, its designator's code pending, decomposes with the access
-as its head (`MRAt.decomp`'s `bfload` .. cases); from source, C first
-unfolds the access and its designator (`LowRAt.decomp`'s cases, through
-`gr_unfoldBf` and `tr_unfoldBf`). -/
+Each access decomposes through its operands' pending code (the
+designator's, then an assignment's right operand's) and is itself the
+head once that code has run (`MRAt.decomp`'s `bfload` .. cases); from
+source, C first unfolds the access and its designator (`LowRAt.decomp`'s
+cases, through `gr_unfoldBf` and `tr_unfoldBf`). -/
 
 section Reached
 variable {fl vo am : Bool} (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums)
@@ -226,6 +243,53 @@ example {rv ty c l x c' i bty c₀ l₀ n cl p n₁ cr n₂ bo sz w s} {v : Expr
       (cl ++ cr ++ [.instr (.bfstore p v bo sz false), .instr (.bfload (⟨n₂⟩ : Temp (.int w s)) p bo sz)])
       (MRPAt X G fl n (some ⟨.int w s, .temp ⟨n₂⟩⟩) (n₂ + 1)) true :=
   LowRAt.decomp hA hE (.bfassign hl hb hr) (by simp) hg ht
+
+/-- A compound assignment to a bit-field, from source. -/
+example {op k rv ct tc fc fe ty c l x c' i bty c₀ l₀ n cl p n₁ cr vr n₂ bo sz w s wc sc er}
+    (hl : LowLAt X fl x n cl p n₁) (hb : bfAcc X.T X.P.enums X.P.composites c' i bty x.ty.quals.volatile fl = some (bo, sz, w, s))
+    (hr : LowRAt X fl rv n₁ cr (some vr) n₂) (h₂ : styOf? X.P.enums X.T ct.ty fl = some (.int wc sc))
+    (hk : KindR k (.int wc sc)) (har : ArithR op ⟨.int wc sc, .temp ⟨n₂ + 1⟩⟩ vr ⟨.int wc sc, er⟩)
+    (hg : GEAt L a true (.mk (.compoundAssign op k (.mk (.bitField x c' i) bty c₀ l₀) rv ct tc fc fe) ty c l))
+    (ht : SrcTAt Y ⟨fl, vo, false, am⟩ (.mk (.compoundAssign op k (.mk (.bitField x c' i) bty c₀ l₀) rv ct tc fc fe) ty c l) true) :
+    DecompAt L a X G Y ρ m ⟨fl, vo, false, am⟩ (.src (.mk (.compoundAssign op k (.mk (.bitField x c' i) bty c₀ l₀) rv ct tc fc fe) ty c l)) n
+      (cl ++ cr ++ [.instr (.bfload (⟨n₂⟩ : Temp (.int w s)) p bo sz),
+        .instr (.set (⟨n₂ + 1⟩ : Temp (.int wc sc)) (.conv (.temp (⟨n₂⟩ : Temp (.int w s))))),
+        .instr (.set (⟨n₂ + 2⟩ : Temp (.int wc sc)) er),
+        .instr (.set (⟨n₂ + 3⟩ : Temp (.int w s)) (.conv (.temp (⟨n₂ + 2⟩ : Temp (.int wc sc))))),
+        .instr (.bfstore p (.temp (⟨n₂ + 3⟩ : Temp (.int w s))) bo sz false),
+        .instr (.bfload (⟨n₂ + 4⟩ : Temp (.int w s)) p bo sz)])
+      (MRPAt X G fl n (some ⟨.int w s, .temp ⟨n₂ + 4⟩⟩) (n₂ + 5)) true :=
+  LowRAt.decomp hA hE (.bfcompound hl hb hr h₂ hk har) (by simp) hg ht
+
+/-- `++`/`--` of a bit-field, prefix or postfix, from source. -/
+example {pre inc k ct fe ty c l x c' i bty c₀ l₀ n cl p n₁ bo sz w s wc sc}
+    (hl : LowLAt X fl x n cl p n₁) (hb : bfAcc X.T X.P.enums X.P.composites c' i bty x.ty.quals.volatile fl = some (bo, sz, w, s))
+    (h₂ : styOf? X.P.enums X.T ct.ty fl = some (.int wc sc)) (hk : KindR k (.int wc sc))
+    (hg : GEAt L a true (.mk (.incDec pre inc (.mk (.bitField x c' i) bty c₀ l₀) k ct fe) ty c l))
+    (ht : SrcTAt Y ⟨fl, vo, false, am⟩ (.mk (.incDec pre inc (.mk (.bitField x c' i) bty c₀ l₀) k ct fe) ty c l) true) :
+    DecompAt L a X G Y ρ m ⟨fl, vo, false, am⟩ (.src (.mk (.incDec pre inc (.mk (.bitField x c' i) bty c₀ l₀) k ct fe) ty c l)) n
+      (cl ++ [.instr (.bfload (⟨n₁⟩ : Temp (.int w s)) p bo sz),
+        .instr (.set (⟨n₁ + 1⟩ : Temp (.int wc sc)) (.conv (.temp (⟨n₁⟩ : Temp (.int w s))))),
+        .instr (.set (⟨n₁ + 2⟩ : Temp (.int wc sc))
+          (.bin (if inc then .add else .sub) (.temp ⟨n₁ + 1⟩) (constOf wc sc 1))),
+        .instr (.set (⟨n₁ + 3⟩ : Temp (.int w s)) (.conv (.temp (⟨n₁ + 2⟩ : Temp (.int wc sc))))),
+        .instr (.bfstore p (.temp (⟨n₁ + 3⟩ : Temp (.int w s))) bo sz false),
+        .instr (.bfload (⟨n₁ + 4⟩ : Temp (.int w s)) p bo sz)])
+      (MRPAt X G fl n (some (if pre then ⟨.int w s, .temp ⟨n₁ + 4⟩⟩ else ⟨.int w s, .temp ⟨n₁⟩⟩)) (n₁ + 5)) true :=
+  LowRAt.decomp hA hE (.bfincDec hl hb h₂ hk) (by simp) hg ht
+
+/-- A store to a bit-field with its operands' code pending (the
+designator's, then the right operand's): that code, then the store and
+the read-back. -/
+example {rv ty x c' i bty c₀ l₀ kl kr n cl p n₁ cr n₂ bo sz w s} {v : Expr (.int w s)}
+    (hl : MLAt X G ρ m fl kl n cl p n₁) (hb : bfAcc X.T X.P.enums X.P.composites c' i bty x.ty.quals.volatile fl = some (bo, sz, w, s))
+    (hr : MRAt X G ρ m fl kr n₁ cr (some ⟨.int w s, v⟩) n₂) (hq : Seq2 cl kr)
+    (hg : GRAt L a true (.op (.assign (.mk (.bitField x c' i) bty c₀ l₀) rv) ty [.op (.bitField x c' i) bty [kl], kr]))
+    (ht : TRAt Y ⟨fl, vo, false, am⟩ (.op (.assign (.mk (.bitField x c' i) bty c₀ l₀) rv) ty [.op (.bitField x c' i) bty [kl], kr]) true) :
+    DecompAt L a X G Y ρ m ⟨fl, vo, false, am⟩ (.op (.assign (.mk (.bitField x c' i) bty c₀ l₀) rv) ty [.op (.bitField x c' i) bty [kl], kr]) n
+      (cl ++ cr ++ [.instr (.bfstore p v bo sz false), .instr (.bfload (⟨n₂⟩ : Temp (.int w s)) p bo sz)])
+      (MRPAt X G fl n (some ⟨.int w s, .temp ⟨n₂⟩⟩) (n₂ + 1)) true :=
+  MRAt.decomp hA hE (.bfassign hl hb hr hq) (by simp) hg ht
 
 /-- A bit-field load with its designator's code pending: the code, then
 the `bfload` head. -/

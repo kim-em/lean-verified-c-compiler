@@ -28,16 +28,20 @@ neither operand has any, as without the flag, and C catches up on it
 through its operands.
 
 The facts this uses: the lowered activation's slots and symbols are the
-C activation's objects (`AtomR`), C's expression has a rule everywhere
-(`Progress.GRAt` at the same `bf` as the typing; `Progress.GR` at
-`bf := false`), and its source parts have the typing facts of `Typed`
+C activation's objects (`AtomR`), C's expression satisfies the
+expression invariant at the same `bf` as the typing (`Progress.GRAt`;
+`Progress.GR` at `bf := false`): every node has a rule (`NodeOK`), and at
+`bf := true` a bit-field designator, which has no redex of its own, is
+admitted only as the designator operand of its access (`GRAt.bfd`,
+`BfKids`), so the inversions of a node (`ge_node`, `gr_op`, `kid1`) ask
+that it is no bit-field designator; and its source parts have the typing facts of `Typed`
 at the flags `fl` (floats), `vl` (`vla`) and `vo` (`vol`) (`TRAt`,
 `SrcTAt`; for the range of an integer constant). `TR` and `SrcT` are
 the instances at `fl`, `vl` and `vo` all `false`. The catch-up on an
 operand with no code left (`LowRAt.catchUp`, `LowLAt.catchUp`,
-`MRAt.catchUp`, `MLAt.catchUp`) holds at any flags `F` whose atomic flag
-is off (`F.am = false`, an autoParam; the atomic cases are still
-dismissed by typing), in particular at either flag `va` (VLA PR 2c-i).
+`MRAt.catchUp`, `MLAt.catchUp`) holds at any flags `F` (the atomic
+accesses always have code), in particular at either flag `va` (VLA PR
+2c-i).
 `sizeof` of a variable length array type has no code of its own, and
 is typed only at `va = true`. As a source node, C unfolds it
 (`Red.vmUnfold`) and catches up on its size operand; as a runtime node
@@ -46,7 +50,7 @@ in mid-evaluation it already has its operand, which catches up, and
 name's bound is stored, its `rest` catches up as a comma's second
 operand does, and `Red.vlaBoundR` gives its value (`CU.vlaBoundR`, VLA
 PR 2c-ii-a). The other variably modified nodes always have code. The public theorems wrap the private
-`*₀` proofs at `⟨fl, vo, va, false⟩`.
+`*₀` proofs at `⟨fl, vo, va, am⟩`.
 
 Owner: lane A (`Lower.correct`).
 -/
@@ -699,8 +703,8 @@ theorem ge_node {bf : Bool} {nd ty c l es} (hg : GEAt L a bf (.mk nd ty c l)) (h
   | vm hk' => cases nd <;> simp [C.vmKids, C.kidsOf] at hk hk'
   | bitField hb => exact absurd rfl (hnb hb _ _ _)
 
-/-- The operands of a variably modified node (`C.vmKids`) are `GE`
-(`GEAt.vm`). -/
+/-- The operands of a variably modified node (`C.vmKids`) satisfy the
+invariant at the node's `bf` (`GEAt.vm`). -/
 theorem ge_vm {bf : Bool} {nd ty c l es} (hg : GEAt L a bf (.mk nd ty c l)) (hk : C.vmKids nd = some es) : ∀ e ∈ es, GEAt L a bf e := by
   cases hg with
   | node hk' => cases nd <;> simp [C.vmKids, C.kidsOf] at hk hk'
