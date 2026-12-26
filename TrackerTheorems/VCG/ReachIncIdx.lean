@@ -22,7 +22,7 @@ open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Sem VerifiedCC.Logic Le
   TrackerTheorems.Run
 
 section
-variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {log : List Event}
+variable {L : Linked} {heap : Bool} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {log : List Event}
   {a : Act} {m : Mem} {S : IAS} {D : LdC} {C : IdxCmp} {c : Int} {n : Nat} {sg : Bool} {al : Nat} {kC kA : IntKind}
 
 /-- **`*(O + I) op R` evaluates silently** to the comparison of the element
@@ -74,12 +74,12 @@ end
 /-! ### Over the frame -/
 
 section
-variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {log : List Event}
+variable {L : Linked} {heap : Bool} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {log : List Event}
   {m₀ : Mem} {A : Act} {Sc : List Scope} {M : Mem} {kk : Cont} {stk : List Frame}
 
 /-- **`while (O[I] op R) body`** for `I` a `++`/`--` of an integer slot `x`
 (`vcg_whileIdx`), under `I`. -/
-theorem reach_vcg_whileIdx (hIK : IKeep I K) (hF : Fr L m₀ A Sc M) {x : String} {s : Slot} (hl : look Sc x = some s) {n : Nat}
+theorem reach_vcg_whileIdx (hIK : IKeep I K) (hF : FrB heap L m₀ A Sc M) {x : String} {s : Slot} (hl : look Sc x = some s) {n : Nat}
     {sg : Bool} {al : Nat} (hlay : s.lay = .int n sg al) {z : Int} (hv : s.v = .int z) {t : QualType}
     {l : SrcPos} (hlo : LayOK L A t (.int n sg al)) {kl : IntKind} (hkl : t.ty = .int kl) {pre inc : Bool}
     {kd : ArithKind} {ct : QualType} {fe : Bool} {kc : IntKind} {sg' : Bool} {w : Nat} {r : Int}
@@ -105,14 +105,14 @@ theorem reach_vcg_whileIdx (hIK : IKeep I K) (hF : Fr L m₀ A Sc M) {x : String
     (hI : I (.stmt (.while (.mk (.cmp o kcm (.mk (.conv .lvalue (.mk (.deref (.mk (.ptrAdd O
         (.mk (.incDec pre inc (.mk (.var (.local x)) t .lvalue l) kd ct fe) tyI catI locI) ne false) tP catP locP)
         sb) tL .lvalue lL) cL fL rL) tC catC lC) R fe') ty cat loc) body) kk A stk M, log))
-    (ht : cmpRes o (f (incVal L.target pre kl z r).toNat) y ≠ 0 → ∀ M', Fr L m₀ A (upd Sc x (.int v')) M' →
+    (ht : cmpRes o (f (incVal L.target pre kl z r).toNat) y ≠ 0 → ∀ M', FrB heap L m₀ A (upd Sc x (.int v')) M' →
       I (.stmt body (.loopWhile (.mk (.cmp o kcm (.mk (.conv .lvalue (.mk (.deref (.mk (.ptrAdd O
         (.mk (.incDec pre inc (.mk (.var (.local x)) t .lvalue l) kd ct fe) tyI catI locI) ne false) tP catP locP)
         sb) tL .lvalue lL) cL fL rL) tC catC lC) R fe') ty cat loc) body kk) A stk M', log) →
       Reach (openLTS L E) I W Q (.stmt body (.loopWhile (.mk (.cmp o kcm (.mk (.conv .lvalue (.mk (.deref (.mk (.ptrAdd O
         (.mk (.incDec pre inc (.mk (.var (.local x)) t .lvalue l) kd ct fe) tyI catI locI) ne false) tP catP locP)
         sb) tL .lvalue lL) cL fL rL) tC catC lC) R fe') ty cat loc) body kk) A stk M', log))
-    (hf : cmpRes o (f (incVal L.target pre kl z r).toNat) y = 0 → ∀ M', Fr L m₀ A (upd Sc x (.int v')) M' →
+    (hf : cmpRes o (f (incVal L.target pre kl z r).toNat) y = 0 → ∀ M', FrB heap L m₀ A (upd Sc x (.int v')) M' →
       I (.stmt .null kk A stk M', log) → Reach (openLTS L E) I W Q (.stmt .null kk A stk M', log)) :
     Reach (openLTS L E) I W Q (.stmt (.while (.mk (.cmp o kcm (.mk (.conv .lvalue (.mk (.deref (.mk (.ptrAdd O
         (.mk (.incDec pre inc (.mk (.var (.local x)) t .lvalue l) kd ct fe) tyI catI locI) ne false) tP catP locP)

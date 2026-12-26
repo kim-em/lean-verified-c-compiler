@@ -20,7 +20,8 @@ against a pure model, by the call rules of `TrackerTheorems/VCG/Call*.lean`:
   `two_tri`: `2 * tri n = n * (n + 1)` for `n ≥ 0`), and `sum_to`
   returns what `sum` does (`sumToSpec`).
 
-The link is any whose unit `u` is `program` (`ExLink`).
+The link is any whose unit `u` is `program`, with the target, type
+compatibility and symbol-resolution facts `ExLink` packages.
 -/
 
 namespace VerifiedCC.Logic.VCG.Examples.CallEx
@@ -115,7 +116,7 @@ section
 variable {L : Linked} {u bsq bsum btbl : Nat} (hL : ExLink L u bsq bsum btbl)
 include hL
 
-theorem bothSpec {E : EnvSpec} [E.PreTrue] : SilentSpec L E u bothD bothB (BothPre u bsq btbl) BothPost := by
+theorem bothSpec {E : EnvSpec} : SilentSpec L E u bothD bothB (BothPre u bsq btbl) BothPost := by
   intro log Q m stk args hm ⟨x, hx, h0, h1, h2, hfn, htb⟩ hk
   subst hx
   have hT := hL.target
@@ -300,7 +301,8 @@ def SumPre (u : Nat) (bsum : BlockId) (args : List Val) (m : Mem) : Prop :=
 def SumPost (args : List Val) (m : Mem) (r : Val) (M : Mem) : Prop :=
   ∃ n : Int, args = [.int n] ∧ r = .int (tri n) ∧ Keeps m M
 
-/-- The measure of `sum`'s recursion: its argument. -/
+/-- The measure of `sum`'s recursion: `n.toNat` for the single integer
+argument `n` (so `0` for `n ≤ 0`), and `0` for any other list. -/
 def sumμ : List Val → Nat
   | [.int n] => n.toNat
   | _ => 0
@@ -314,7 +316,7 @@ section
 variable {L : Linked} {u bsq bsum btbl : Nat} (hL : ExLink L u bsq bsum btbl)
 include hL
 
-theorem sumSpec {E : EnvSpec} [E.PreTrue] : SilentSpec L E u sumD sumB (SumPre u bsum) SumPost := by
+theorem sumSpec {E : EnvSpec} : SilentSpec L E u sumD sumB (SumPre u bsum) SumPost := by
   refine SilentSpec.rec (ι := Unit) (u := fun _ => u) (d := fun _ => sumD) (b := fun _ => sumB)
     (Pre := fun _ => SumPre u bsum) (Post := fun _ => SumPost) (fun _ args _ => sumμ args) ?_ ()
   intro _ N ih log Q m stk args hm ⟨⟨x, hx, h0, h1, hfn⟩, hμ⟩ hk
@@ -425,7 +427,7 @@ section
 variable {L : Linked} {u bsq bsum btbl : Nat} (hL : ExLink L u bsq bsum btbl)
 include hL
 
-theorem sumToSpec {E : EnvSpec} [E.PreTrue] : SilentSpec L E u sumToD sumToB (SumPre u bsum) SumPost := by
+theorem sumToSpec {E : EnvSpec} : SilentSpec L E u sumToD sumToB (SumPre u bsum) SumPost := by
   intro log Q m stk args hm ⟨x, hx, h0, h1, hfn⟩ hk
   subst hx
   have hT := hL.target

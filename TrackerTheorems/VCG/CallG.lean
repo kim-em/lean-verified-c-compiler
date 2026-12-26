@@ -8,9 +8,10 @@ import TrackerTheorems.Logic.CallHeap
 # A call through any function designator
 
 `CallN` (`TrackerTheorems/Logic/CallN.lean`) is a call whose designator is
-a function's name, decayed. Here the designator is any pure expression
-whose value is the pointer `.blk bg 0 .whole` to the callee's block `bg`
-(`FnG`):
+a function's name, decayed. Here the designator is one of the following
+forms whose value is the pointer `.blk bg 0 .whole` to the callee's block
+`bg` (`FnG`). These are not all pure expressions: a conditional that
+selects a function, say, is outside `ptrVal` and so not covered.
 
 * the decay (C17 6.3.2.1p4) of an lvalue of function type that
   designates `bg` (`locVal`): the name `f`, or `*p` for a pointer `p`

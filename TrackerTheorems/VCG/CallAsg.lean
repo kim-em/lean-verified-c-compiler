@@ -8,7 +8,7 @@ import TrackerTheorems.Logic.CallValR
 /-!
 # `x = f(e₁, …, eₙ)`
 
-The assignment of a call (`callGE`, through any designator) of a callee
+The assignment of a call (`callGE`, through a designator `FnG` accepts) of a callee
 with a specification to an integer variable `x` whose object is the cell
 `b` (`AsgVar`, in the memory of the call and in every memory the callee
 may return in). The assignment's operands are unsequenced (C17 6.5.16p3):
@@ -203,7 +203,8 @@ theorem exec_asgEnter (hc : NotAsm c) (hk : CallOK L a u sym d b fty bg es vs m�
         · cases he
 
 /-- **The assignment enters the callee**, in the open semantics under an
-invariant `I` kept by a change of no memory (`exec_asgEnter`). -/
+invariant `I` kept by a change of no memory (`exec_asgEnter`). The cut
+at the entry gives no `I` there; the open assignment rule establishes it. -/
 theorem reach_asgEnter {I W : State × List Event → Prop} {K : BlockId → Prop} (hc : NotAsm c) (hk : CallOK L a u sym d b fty bg es vs m₀)
     (hlv : AsgVar ⟨L, a⟩ m₀ lhs bx n sg al) (hfs : FnG ⟨L, a⟩ m₀ bg f (.src f))
     (hv : argVals ⟨L, a⟩ m₀ es.toList = some vs) (hIK : IKeep I K)

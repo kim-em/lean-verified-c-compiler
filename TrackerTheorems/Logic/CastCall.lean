@@ -39,8 +39,9 @@ the same pointer, silently, in a sound memory that keeps the caller's.
 * (Sketch; the definition is normative.) `ptrVal_castLocal`: `(T *)p`, elaborated as `.conv .pointerToPointer`
   (an identity cast, elaborated as `.conv .cast`, is not covered), for
   `p` such a local whose cell holds the fragments of one stored
-  `.blk b o .whole`, is `.blk b o .whole` when the block is live and `o` and its
-  alignment are multiples of `T`'s alignment (`castPtr_aligned`).
+  `.blk b o .whole`, is `.blk b o .whole` when the block is live, `o` is a multiple of
+  `T`'s alignment and the block is aligned to it (`BlkAligned`,
+  `castPtr_aligned`).
 -/
 
 namespace VerifiedCC.Logic
@@ -66,9 +67,9 @@ cast is elaborated as `.conv .cast` and is not covered), for an
 unqualified object or `void` pointer local `x` (a `.ptr` access chunk,
 not a function pointer's `.fnPtr`) whose cell's eight bytes are the fragments
 of one stored `.blk b o .whole` (`ptrCellAt`, as for `ptrVal_rdLocal`; zero
-bytes are not covered), a block pointer of a live block with `o` and the
-block's recorded alignment multiples of the alignment `ptrAlign` gives
-for `T` (C17 6.3.2.3p7 between object pointer types): the same pointer.
+bytes are not covered), a block pointer of a live block with `o` a multiple of the alignment
+`ptrAlign` gives for `T` and the block aligned to it (`BlkAligned`)
+(C17 6.3.2.3p7 between object pointer types): the same pointer.
 No bounds are asked. -/
 theorem ptrVal_castLocal {X : Ctx} {m : Mem} {x : String} {t ty : QualType} {q₀ q : QualType} {l₁ l₂ l₃ : SrcPos}
     {f₁ f₂ : Bool} {b bx : BlockId} {o : Nat} {blk : Block}
@@ -76,7 +77,7 @@ theorem ptrVal_castLocal {X : Ctx} {m : Mem} {x : String} {t ty : QualType} {q�
     (ha : accessOf X.L.target (X.L.enums X.act.unit) t = some (.ptr, 8)) (hq : ptrCellAt m bx 0 8 = some (.blk b o .whole))
     (htt : t.ty = .pointer q₀) (hty : ty.ty = .pointer q)
     (hblk : m.blocks b = some blk) (hal : blk.alive = true) (hoff : ptrAlign X.L.target (X.L.prog X.act.unit) q ∣ o)
-    (hba : ptrAlign X.L.target (X.L.prog X.act.unit) q ∣ blk.align) :
+    (hba : BlkAligned blk (ptrAlign X.L.target (X.L.prog X.act.unit) q)) :
     ptrVal X m (.mk (.conv .pointerToPointer
       (.mk (.conv .lvalue (.mk (.var (.local x)) t .lvalue l₁) false false []) t .rvalue l₂) f₁ f₂ []) ty .rvalue l₃) =
       some (.blk b o .whole) := by
@@ -128,8 +129,9 @@ theorem CastFn.retNotMem {L : Linked} {u : Nat} {sym : String} {d : FunctionDecl
 /-- **What a call of the cast function needs of the memory**: `bf` the
 live block of the function `sym` defined in unit `u`
 (`.function (some u) sym`), and the argument `.blk b o .whole` a block pointer of a live block,
-`o` and the block's recorded alignment multiples of the alignment
-`ptrAlign` gives for `q`, the result's pointee type. No size or bounds
+`o` a multiple of the alignment `ptrAlign` gives for `q`, the result's
+pointee type, and the block aligned to it (`BlkAligned`: by its recorded
+alignment or its fixed address). No size or bounds
 check: callers establish what a later access needs (C17 6.5.3.2p4,
 6.5.6p8). A null argument (`.addr 0`), whose conversion is defined
 (6.3.2.3p2, p4), is not a block pointer and not covered. (Sketch; the
@@ -137,7 +139,7 @@ definition is normative.) -/
 def CastArg (L : Linked) (u : Nat) (sym : String) (bf b o : Nat) (q : QualType) (m : Mem) : Prop :=
   (∃ blk, m.blocks bf = some blk ∧ blk.alive = true ∧ blk.kind = .function (some u) sym) ∧
     ∃ blk, m.blocks b = some blk ∧ blk.alive = true ∧ ptrAlign L.target (L.prog u) q ∣ o ∧
-      ptrAlign L.target (L.prog u) q ∣ blk.align
+      BlkAligned blk (ptrAlign L.target (L.prog u) q)
 
 /-- `CastArg` holds of every memory that keeps the blocks. -/
 theorem CastArg.of_blocks {L : Linked} {u : Nat} {sym : String} {bf b o : Nat} {q : QualType} {m m' : Mem}

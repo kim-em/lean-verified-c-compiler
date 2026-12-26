@@ -176,15 +176,20 @@ elab "c_is_exists" : tactic => do
   let ty := (← instantiateMVars (← getMainTarget)).cleanupAnnotations
   unless ty.isAppOf ``Exists do throwError "c_is_exists: not an ∃"
 
-/-- `first`, each alternative without error recovery, and a runtime
-exception of an alternative (the recursion depth reached in unfolding a
-large program, say) its failure, not the whole tactic's. -/
+/-- `first` over alternatives that must close the goal, each without
+error recovery, and a runtime exception of an alternative (the
+recursion depth reached in unfolding a large program, say) its failure,
+not the whole tactic's. -/
 syntax "c_first " withPosition((ppDedent(ppLine) colGe "| " tacticSeq)+) : tactic
 elab_rules : tactic
   | `(tactic| c_first $[| $tacs]*) => do
     for t in tacs do
       let s ← saveState
-      let ok ← tryCatchRuntimeEx (do withoutRecover (evalTactic t); pure true) fun _ => do s.restore; pure false
+      let ok ← tryCatchRuntimeEx (do
+          withoutRecover (evalTactic t)
+          unless (← getUnsolvedGoals).isEmpty do throwError "c_first: goals left"
+          pure true)
+        fun _ => do s.restore; pure false
       if ok then return
     throwError "c_first: no alternative applies"
 
@@ -247,7 +252,11 @@ elab "c_spine" : tactic => do
     g := r
   setGoals []
 macro_rules
-  | `(tactic| c_side) => `(tactic| (try simp only [List.toList_toArray] at ⊢) <;> c_first
+  | `(tactic| c_side) => `(tactic| c_first
+    -- Before any `simp` (which would reduce the slot's `s.b` the lemmas match).
+    | (refine FrB.agreeRd ‹FrB _ _ _ _ _ _› (by rfl) (by rfl) (by simp))
+    | (refine FrB.avoidRd ‹FrB _ _ _ _ _ _› (by rfl) (by rfl) (by simp))
+    | (try simp only [List.toList_toArray] at ⊢) <;> c_first
       | c_side_pre
       | c_eval_rfl
       | rfl
@@ -266,6 +275,7 @@ macro_rules
       | (simp only [bindFrom_unit, bindFrom_fn, bindFrom_body]; with_reducible assumption)
       | (simp only [bindFrom_unit, VerifiedCC.C.Act.start]; with_reducible assumption)
       | (simp only [bindFrom_unit, ‹SameFn _ _›.unit]; with_reducible assumption)
+      | (simp only [‹SameFn _ _›.unit, bindFrom_unit, VerifiedCC.C.Act.start]; with_reducible assumption)
       | c_spine
       | (rw [‹Linked.target _ = _›]; exact IntParam.x86' rfl rfl rfl rfl)
       | (rw [‹Linked.target _ = _›]; exact PtrParam.x86 rfl rfl (by intro _ _ _ h; cases h) rfl)
@@ -461,12 +471,16 @@ elab "c_val" : tactic => do
   let left ← cval g
   replaceMainGoal left
 
+/-- A frame hypothesis's head: `Fr` or `FrB` (a rule generic in the
+frame's mode gives `FrB false ..` for `Fr ..`). -/
+def isFrameHead (f : Expr) : Bool := f.isConstOf ``Fr || f.isConstOf ``FrB
+
 /-- The normalisation of a new frame or branch hypothesis. -/
 def normHyp (g : MVarId) (h : FVarId) : TacticM (Option MVarId) := do
   let s ← saveState
   try
     let (n, isFr) ← g.withContext do
-      return (mkIdent (← h.getUserName), (← instantiateMVars (← h.getType)).getAppFn.isConstOf ``Fr)
+      return (mkIdent (← h.getUserName), isFrameHead (← instantiateMVars (← h.getType)).getAppFn)
     let tac ← if isFr then `(tactic|
       simp only [upd, updL, List.toList_toArray, List.length_cons, List.length_nil, List.map_cons, List.map_nil, newSlots, entrySlots, namedSlots, svOf, flat_cons, flat_nil,
         List.cons_append, List.nil_append, List.append_nil, c_norm, Nat.add_assoc, Nat.reduceAdd, ↓reduceIte,
@@ -494,7 +508,7 @@ def enter (g : MVarId) : TacticM (Option MVarId) := do
     let bases ← forallTelescope ty fun xs _ => xs.toList.mapM fun x => do
       let t ← instantiateMVars (← inferType x)
       if t.isConstOf ``VerifiedCC.C.Mem then return `M
-      if t.getAppFn.isConstOf ``Fr then return `hF
+      if isFrameHead t.getAppFn then return `hF
       if isBranchHyp t then return `h
       if ← isProp t then return `hI
       return `h
@@ -512,7 +526,7 @@ def enter (g : MVarId) : TacticM (Option MVarId) := do
       let t ← instantiateMVars (← fv.getType)
       -- Only the frame and a branch's condition are normalised; any other
       -- hypothesis (an invariant `I c`, `hI`) is kept as it is.
-      return t.getAppFn.isConstOf ``Fr || isBranchHyp t
+      return isFrameHead t.getAppFn || isBranchHyp t
     if ok then
       match ← normHyp g fv with
       | none => return none
@@ -522,7 +536,7 @@ def enter (g : MVarId) : TacticM (Option MVarId) := do
   let frs ← g.withContext do
     (← getLCtx).foldlM (init := #[]) fun acc d => do
       if d.isImplementationDetail then return acc
-      if (← instantiateMVars d.type).getAppFn.isConstOf ``Fr then return acc.push d.fvarId
+      if isFrameHead (← instantiateMVars d.type).getAppFn then return acc.push d.fvarId
       return acc
   let newMem ← fvs.anyM fun fv => g.withContext do
     match (← getLCtx).find? fv with
