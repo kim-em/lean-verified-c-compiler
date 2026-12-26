@@ -1562,4 +1562,84 @@ theorem Hpre.unfold {S : Ast.Expr → RExpr → Prop} (hS : ∀ b kb, Spre R b k
 
 end
 
+
+section
+variable {L : Linked} {a : Act} {m₀ : Mem} {f : Ast.Expr} {es : Array Ast.Expr} {fty : FunType} {gen : Bool}
+  {tyg : QualType} {catg : ValueCat} {lg : SrcPos} {bg : BlockId} {vs : List Val}
+  (R : CallRun L a m₀ f es fty gen tyg catg lg bg vs)
+
+theorem Spre.notPend {b : Ast.Expr} {kb : RExpr} (h : Spre R b kb) : NotPend kb :=
+  fun _ _ he => by subst he; exact h.1.not_pend
+
+/-- A sibling's step: in the memory of the run, which leaves it unchanged. -/
+theorem Spre.step {M : Mem} (hrel : R.Rel M) {b : Ast.Expr} {kb r₀ x kb' : RExpr} {M' : Mem} (h : Spre R b kb)
+    (hp : Plug kb r₀ x kb') (hr : Red ⟨L, a⟩ r₀ M x M') : M' = M ∧ Spre R b kb' ∧ μ kb' < μ kb := by
+  have hag := h.2.2 M hrel
+  obtain ⟨rfl, hpe', hlt⟩ := pe_plug_red (h.1.agree hag) hp hr
+  exact ⟨rfl, ⟨hpe'.agree fun e₀ he₀ => (hag e₀ he₀).symm, h.2.1, h.2.2⟩, hlt⟩
+
+/-- **A step of the context before the call returns** keeps its shape and lowers `μ`. -/
+theorem NT.pre_step {M : Mem} (hrel : R.Rel M) {e : Ast.Expr} {k : RExpr} (h : NT (Hpre R M) (Spre R) e k)
+    {r₀ x k' : RExpr} {M' : Mem} (hp : Plug k r₀ x k') (hin : Inert L a M r₀) (hr : Red ⟨L, a⟩ r₀ M x M') :
+    R.Rel M' ∧ NT (Hpre R M') (Spre R) e k' ∧ μ k' < μ k := by
+  have hpn := fun {e k} (h : NT (Hpre R M) (Spre R) e k) => h.notPend (fun _ _ h => Hpre.notPend R h)
+  have hdn := fun {e k} (h : NT (Hpre R M) (Spre R) e k) => h.done (fun _ _ h => Hpre.done R h)
+  induction h generalizing r₀ x k' with
+  | inner h =>
+    rcases h with ⟨rfl, hO, hx, hs, ha, hst, rfl⟩ | ⟨rfl, hR, ht⟩
+    · obtain ⟨rfl, rfl⟩ := plug_src hp
+      obtain ⟨rfl, hnt, hlt⟩ := Hpre.unfold R (fun _ _ h => h) hO hx hs ha hst hr
+      exact ⟨hrel, hnt, hlt⟩
+    · obtain ⟨hR', hlt⟩ := R.step _ _ _ _ _ _ hR hp hin hr
+      exact ⟨R.rel _ _ hR', .inner (.inr ⟨rfl, hR', ht.step hp hr⟩), hlt⟩
+  | unary h ih =>
+    rcases plug_single hp with ⟨rfl, rfl⟩ | ⟨k₁, hp₁, rfl⟩
+    · exact (red_spine_notDone (n := .unary _ _ _) trivial (by simpa using hpn h) ⟨_, by simp, hdn h⟩ hr).elim
+    · obtain ⟨h1, h2, h3⟩ := ih hp₁ hin hr
+      exact ⟨h1, .unary h2, by simp [μ, μl]; omega⟩
+  | logNot h ih =>
+    rcases plug_single hp with ⟨rfl, rfl⟩ | ⟨k₁, hp₁, rfl⟩
+    · exact (red_spine_notDone (n := .logNot _) trivial (by simpa using hpn h) ⟨_, by simp, hdn h⟩ hr).elim
+    · obtain ⟨h1, h2, h3⟩ := ih hp₁ hin hr
+      exact ⟨h1, .logNot h2, by simp [μ, μl]; omega⟩
+  | conv hc h ih =>
+    rcases plug_single hp with ⟨rfl, rfl⟩ | ⟨k₁, hp₁, rfl⟩
+    · exact (red_spine_notDone (n := .conv _ _ _ _ _) hc (by simpa using hpn h) ⟨_, by simp, hdn h⟩ hr).elim
+    · obtain ⟨h1, h2, h3⟩ := ih hp₁ hin hr
+      exact ⟨h1, .conv hc h2, by simp [μ, μl]; omega⟩
+  | arithL h hb ih =>
+    rcases plug_pair hp with ⟨rfl, rfl⟩ | ⟨k₁, hp₁, rfl⟩ | ⟨k₁, hp₁, rfl⟩
+    · exact (red_spine_notDone (n := .arith _ _ _ _ _) trivial (by simpa using ⟨hpn h, hb.notPend R⟩)
+        ⟨_, by simp, hdn h⟩ hr).elim
+    · obtain ⟨h1, h2, h3⟩ := ih hp₁ hin hr
+      exact ⟨h1, .arithL h2 hb, by simp [μ, μl]; omega⟩
+    · obtain ⟨rfl, h2, h3⟩ := hb.step R hrel hp₁ hr
+      exact ⟨hrel, .arithL h h2, by simp [μ, μl]; omega⟩
+  | arithR ha h ih =>
+    rcases plug_pair hp with ⟨rfl, rfl⟩ | ⟨k₁, hp₁, rfl⟩ | ⟨k₁, hp₁, rfl⟩
+    · exact (red_spine_notDone (n := .arith _ _ _ _ _) trivial (by simpa using ⟨ha.notPend R, hpn h⟩)
+        ⟨_, by simp, hdn h⟩ hr).elim
+    · obtain ⟨rfl, h2, h3⟩ := ha.step R hrel hp₁ hr
+      exact ⟨hrel, .arithR h2 h, by simp [μ, μl]; omega⟩
+    · obtain ⟨h1, h2, h3⟩ := ih hp₁ hin hr
+      exact ⟨h1, .arithR ha h2, by simp [μ, μl]; omega⟩
+  | cmpL h hb ih =>
+    rcases plug_pair hp with ⟨rfl, rfl⟩ | ⟨k₁, hp₁, rfl⟩ | ⟨k₁, hp₁, rfl⟩
+    · exact (red_spine_notDone (n := .cmp _ _ _ _ _) trivial (by simpa using ⟨hpn h, hb.notPend R⟩)
+        ⟨_, by simp, hdn h⟩ hr).elim
+    · obtain ⟨h1, h2, h3⟩ := ih hp₁ hin hr
+      exact ⟨h1, .cmpL h2 hb, by simp [μ, μl]; omega⟩
+    · obtain ⟨rfl, h2, h3⟩ := hb.step R hrel hp₁ hr
+      exact ⟨hrel, .cmpL h h2, by simp [μ, μl]; omega⟩
+  | cmpR ha h ih =>
+    rcases plug_pair hp with ⟨rfl, rfl⟩ | ⟨k₁, hp₁, rfl⟩ | ⟨k₁, hp₁, rfl⟩
+    · exact (red_spine_notDone (n := .cmp _ _ _ _ _) trivial (by simpa using ⟨ha.notPend R, hpn h⟩)
+        ⟨_, by simp, hdn h⟩ hr).elim
+    · obtain ⟨rfl, h2, h3⟩ := ha.step R hrel hp₁ hr
+      exact ⟨hrel, .cmpR h2 h, by simp [μ, μl]; omega⟩
+    · obtain ⟨h1, h2, h3⟩ := ih hp₁ hin hr
+      exact ⟨h1, .cmpR ha h2, by simp [μ, μl]; omega⟩
+
+end
+
 end VerifiedCC.Logic.VCG
