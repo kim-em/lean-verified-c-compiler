@@ -29,6 +29,15 @@ namespace VerifiedCC.Logic.VCG.Examples
 open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Sem VerifiedCC.Logic LeanCFrontend LeanCFrontend.Ast
   TrackerTheorems.Run
 
+/-- A literal is a pure value in every memory (the first example's `hrhs`). -/
+theorem rhs_one {X : Ctx} {t : QualType} {cat : ValueCat} {l : SrcPos} :
+    ∀ M, pureVal X M (.mk (.intConst 1) t cat l) = some 1 := fun _ => by simp [pureVal]
+
+/-- A relation that is a function of the memory names one block at most
+(the composed example's `hR`, for `R p M := f M = some p`). -/
+theorem functional_unique (f : Mem → Option BlockId) :
+    ∀ p p' m, f m = some p → f m = some p' → p = p' := fun _ _ _ h h' => Option.some.inj (h.symm.trans h')
+
 section
 variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {log : List Event}
   {u : Nat} {sym : String} {d : FunctionDecl} {b : FunctionBody} {fty : FunType} {bg : BlockId}
@@ -36,6 +45,10 @@ variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : 
   {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem} {es : Array Ast.Expr} {vs : List Val}
   {Pre : List Event → List Val → Mem → Prop}
 
+-- Premises satisfiable: `hS` by a callee `mk` whose body is `int *q = malloc(4); if (q) *q = 7;`
+-- on a successful `malloc` (its new block is at or above the call's `next`, `KeepsOn … [] []` as it
+-- writes no caller block); `hk`, `hpre`, `hfs`, `hv` are the call's ordinary premises at `M`;
+-- `hrhs` by a literal (`rhs_one` below); `hl`, `hlay`, `hlo` by `int x;` declared in the frame.
 /-- **`mk(); x = 1;`**: the block `mk` created, holding `7`, still holds
 it after the caller's own work. -/
 example (hIK : IKeep I K) (hF : FrB true L m₀ A S M) (hK : ∀ b, K b → b < m₀.next)
@@ -66,6 +79,8 @@ example (hIK : IKeep I K) (hF : FrB true L m₀ A S M) (hK : ∀ b, K b → b < 
     rfl fun b hb => flat_upd_b (hT.noSlot b hb)
   exact hfin log' M'' p hp1 (by rw [hT''.cellValAt hpT]; exact hp7) hI''
 
+-- Premises satisfiable: `hT` with `p`, `q` tracked by two allocating calls (the first example's
+-- frame); `hS` by a callee `*gp = 9;` for a static `gp` pointing to `p`, whose footprint is `[p]`.
 /-- **A second call writing the tracked block** `p`, from a frame that
 already tracks `p` and `q`: `p` is in the call's footprint, and the
 frame's ghost becomes its return memory, so the caller reads what it
@@ -88,6 +103,9 @@ example (hIK : IKeep I K) {G : Mem} {T : List BlockId} (hT : FrT true L m₀ A S
       exact hfin log' M' M' _ hT' (List.mem_append_left _ hp) (List.mem_append_left _ hq) hpo.2.2
         (hold q hq (by simpa using hqp)) hI'
 
+-- Premises satisfiable: `hT` with `p` tracked by an allocating call; `hS` by a callee `free(gp);`
+-- for a static `gp` pointing to `p` (malloc's block, live at the call), its footprint `[p]`
+-- (`BlkShape` lets a heap block die).
 /-- **A call returning with the tracked block `p` dead** (it freed it):
 the frame still tracks `p`, its ghost the return memory, where `p` is a
 dead block, so the frame never claims it alive. -/
@@ -108,6 +126,7 @@ example (hIK : IKeep I K) {G : Mem} {T : List BlockId} (hT : FrT true L m₀ A S
       subst hcs
       exact hfin log' M' M' _ hT' (List.mem_append_left _ hp) hpo.2.2 hI'
 
+-- Premises satisfiable: `hS` by `mk` as in the first example, returning `5`; the rest as there.
 /-- **`x = mk();`**: the result stored in the caller's slot `x`, and the
 block `mk` created, holding `7`, tracked at the post-store frame
 (`reach_vcgT_asgCallGStmt`). -/
@@ -138,6 +157,9 @@ example (hIK : IKeep I K) (hF : FrB true L m₀ A S M) (hK : ∀ b, K b → b < 
         have := hF.slot_overwrite hC (lookL_mem hl).1; rw [hlay] at this; exact this.cellAt
       exact hfin log' M' p hp1 (by rw [hT.cellValAt hpT]; exact hp7) (cellVal_storeMem' hc 5) hI'
 
+-- Premises satisfiable: `hT` with `p` tracked by an allocating call; `ha` by `*gp = 3;` through a
+-- static `gp` pointing to `p`; `hh` as `p` is `malloc`'s (an environment heap block); `hst` as its
+-- bytes are integers (`StoreOK.ints`).
 /-- **A caller's store through a pointer to the tracked block `p`**
 (`reach_vcg_assignHeap`, then `FrT.setMem`): the ghost is written too, so
 `p` stays tracked and the frame reads the new bytes from the ghost. -/
@@ -156,6 +178,10 @@ example (hIK : IKeep I K) {G : Mem} {T : List BlockId} (hT : FrT true L m₀ A S
     have : (VerifiedCC.Logic.setMem M p off bs).blocks p = (VerifiedCC.Logic.setMem G p off bs).blocks p := hT'.blocks hp
     exact hfin _ hT' rfl hI'
 
+-- Premises satisfiable: `mk` is `gp = malloc(4); if (gp) *gp = 7;` for a static `int *gp` (block
+-- `g`), on a successful `malloc`; `R p M` is "`gp` holds a pointer to `p`", a function of `M`
+-- (`functional_unique` below gives `hR`); `mk` keeps the function blocks, so `wr`'s `CallOK`,
+-- `FnG` and `argVals` (no arguments) hold at its return memory; `wr` is `*gp = 9;`.
 /-- **`mk(); wr();` composed, through a static**: `mk` creates `p`
 holding `7` and publishes it in the static `g` (its footprint `[g]`;
 `R p M` is "`g` points to `p` in `M`", one block at most, `hR`), and its
@@ -198,6 +224,7 @@ example (hIK : IKeep I K) (hF : FrB true L m₀ A S M) (hK : ∀ b, K b → b < 
   obtain rfl := hR p' p _ hR' hRp
   exact hfin log'' M'' p' hp1 (by rw [hT₂.cellValAt (List.mem_append_left _ hpT)]; exact h9) hI''
 
+-- Premises satisfiable: `hT` as in the second example; `hS` by `wr` = `*gp = 9; return 5;`.
 /-- **`x = wr();` from a frame tracking `p` and `q`**: the call writes
 `p` (its footprint) and returns `5`; the continuation, at the memory with
 `5` stored in `x`, reads `p`'s new `9` from the ghost, `q` as in the old
