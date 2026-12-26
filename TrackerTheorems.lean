@@ -485,6 +485,7 @@ import TrackerTheorems.VCG.AmbRun
 import TrackerTheorems.VCG.AmbKc
 import TrackerTheorems.VCG.AmbCall
 import TrackerTheorems.VCG.AmbPost
+import TrackerTheorems.VCG.Examples.AmbToy
 import TrackerTheorems.VCG.LeafFrag
 import TrackerTheorems.VCG.HeapAssign
 import TrackerTheorems.VCG.Examples.CallProgram
