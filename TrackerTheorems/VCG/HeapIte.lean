@@ -17,9 +17,12 @@ choices, `{M with ambChoice := f}`.
 The frame `FrB heap L m₀ A S M` holds of it with the entry memory given the
 same choices (`Fr.setChoice`), as `Fr.observed` gives the entry memory a
 condition's constraints: the chain of scopes asks both ends to have the
-same choices (`Keeps.rest`, `Pushed.rest`), and nothing in `MemOK` reads
-choices. The entry memory has the same blocks and `next`, and its
-choices are framed as the memory's are (`HeapFrame m₀ m₀' []`).
+same choices (`Keeps.rest`, `Pushed.rest`), and `MemOK` reads choices
+only in `AmbFresh.choice`: no identifier not yet issued has one, which a
+choice made in the classes of issued identifiers keeps
+(`MemOK.choice_fresh`; `HCells.issued`, `FrB.commit`'s premise). The
+entry memory has the same blocks and `next`, and its choices are framed
+as the memory's are (`HeapFrame m₀ m₀' []`).
 
 * `Keeps.setChoice`, `Pushed.setChoice`, `Chain.setChoice`, `Chain.choice`,
   `MemOK.setChoice`, `Fr.setChoice`, `Fr.commit`, `Fr.heapInv`.
@@ -114,8 +117,8 @@ theorem _root_.VerifiedCC.Logic.MemOK.choice_fresh {M : Mem} (h : MemOK M) {f : 
   · rw [e]; exact h.ambFresh.choice k hk
   · exact absurd hr.symm (h.ambFresh.rep k hk i (by omega))
 
-/-- The cells of a heap view hold issued identifiers (`ptrCellAt_held`,
-`AmbFresh.below`). -/
+/-- A cell of a heap view that holds an ambiguity holds an issued
+identifier (`ptrCellAt_held`, `AmbFresh.below`). -/
 theorem HCells.issued {M : Mem} {E : List HCell} (h : MemOK M) (hE : HCells M E) {c : HCell} (hc : c ∈ E)
     {b₁ b₂ : BlockId} {i : Nat} {s : PtrSub} (hq : c.q = .amb b₁ b₂ i s) : i < M.ambNext :=
   h.ambFresh.below _ _ _ (ptrCellAt_held (hE c hc).1 _ _ _ _ hq)
@@ -123,9 +126,10 @@ theorem HCells.issued {M : Mem} {E : List HCell} (h : MemOK M) (hE : HCells M E)
 section
 variable {L : Linked} {heap : Bool} {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem}
 
-/-- **The frame with other choices** (module documentation). It holds for
-any `f` only because nothing in `MemOK` or `Fr` reads choices; if `MInv`
-ever ties choices to constraints, this is the lemma that breaks. -/
+/-- **The frame with other choices** (module documentation), for an `f`
+that chooses for no identifier not yet issued (`hf`, `AmbFresh.choice`):
+nothing else in `MemOK` or `Fr` reads choices; if `MInv` ever ties
+choices to constraints, this is the lemma that breaks. -/
 theorem FrB.setChoice (hF : FrB heap L m₀ A S M) (f : Nat → Option Bool)
     (hf : ∀ k, M.ambNext ≤ k → f (M.ambRep k) = none) :
     FrB heap L { m₀ with ambChoice := f } A S { M with ambChoice := f } :=
@@ -137,8 +141,9 @@ theorem FrB.setChoice (hF : FrB heap L m₀ A S M) (f : Nat → Option Bool)
 theorem FrB.choice (hF : FrB heap L m₀ A S M) : M.ambChoice = m₀.ambChoice ∧ M.ambRep = m₀.ambRep :=
   hF.base.chain.choice
 
-/-- **The frame after a commit**, made at both ends, of a pointer with
-an issued identifier. -/
+/-- **The frame after a commit**, made at both ends, of a pointer that,
+if it is an ambiguity, has an issued identifier (`hiss`; a block or
+address pointer, null included, commits nothing). -/
 theorem FrB.commit (hF : FrB heap L m₀ A S M) (q : Ptr) (s : Bool)
     (hiss : ∀ b₁ b₂ i sb, q = .amb b₁ b₂ i sb → i < M.ambNext) : FrB heap L (m₀.commit q s) A S (M.commit q s) := by
   obtain ⟨hc, hr⟩ := hF.choice

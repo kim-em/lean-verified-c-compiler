@@ -92,9 +92,9 @@ one class that memory holds have the same candidates. So an identifier a
 conversion takes is of no class memory names. A link (`Mem.link`) is made
 by `SameObj.ambLink` only of two ambiguities with the same candidates, so
 `pairs` extends that agreement to every held member of the two classes.
-No identifier not yet issued has a choice (`choice`): a commit
-(`Mem.commit`) chooses for the class of an issued one, which `rep` keeps
-apart from every later one. -/
+No identifier not yet issued has a choice (`choice`). `Mem.commit` itself
+checks no issuance; freshness is kept when its caller supplies an issued
+identifier, whose class `rep` keeps apart from every later one. -/
 structure AmbFresh (m : Mem) : Prop where
   rep : ∀ k, m.ambNext ≤ k → ∀ j, j ≠ k → m.ambRep j ≠ m.ambRep k
   below : ∀ b₁ b₂ j, m.AmbAt b₁ b₂ j → j < m.ambNext
@@ -111,12 +111,17 @@ never revoked.
 The size is not `Cand`'s, and its creator proves it: `Cand` admits a live
 lower candidate of size 0 (the address its one-past-the-end and the upper
 candidate's start), and a later `Mem.free` would leave a dead block of
-size 0, of which neither `alive` nor `0 < size` holds. A conversion has
-`0 < size` of its lower candidate where no live object is empty
-(`NoEmptyLive`), as `Cand` makes it live. No allocation is empty: a
-variable length array or `alloca` of no bytes has one (`vlaBytes`), and
-`malloc(0)` is null with no allocation (`Mem.EnvOps.alloc` asks `0 < n`;
-VerifiedCCSpec/C/Libc/Alloc.lean, *`malloc(0)` returns a null pointer*). -/
+size 0, of which neither `alive` nor `0 < size` holds. `Cand` makes the
+lower candidate live, an object and exposed, so a conversion has its
+`0 < size` from `NoEmptyExposed`. That invariant holds of the model's
+allocations, not of raw `Mem.alloc`, which can make an empty (unexposed)
+block: a variable length array or `alloca` reserves at least one byte
+(`vlaBytes`; an evaluated VLA bound is positive anyway, C17 6.7.6.2p5),
+an environment allocation asks `0 < n` (`Mem.EnvOps.alloc`), and the
+repository's `malloc` contract returns null for `malloc(0)`
+(VerifiedCCSpec/C/Libc/Alloc.lean). C17 7.22.3p1 leaves that result
+implementation-defined, and glibc returns a non-null pointer; the
+contract is the model's choice. -/
 def _root_.VerifiedCC.C.Mem.AdjPair (m : Mem) (b₁ b₂ : BlockId) : Prop :=
   b₁ ≠ b₂ ∧ ∃ blk₁ blk₂ a₁, m.blocks b₁ = some blk₁ ∧ m.blocks b₂ = some blk₂ ∧ blk₁.addr = some a₁ ∧
     blk₂.addr = some (a₁ + blk₁.size) ∧ blk₁.exposed = true ∧ 0 < blk₁.size
@@ -196,7 +201,7 @@ namespace AmbFresh
 variable {m m' : Mem}
 
 /-- **The memory `m'` holds only what `m` holds or `X` has**, with the
-same classes and the same next identifier (an inclusion: `m'` may hold
+same classes, choices and next identifier (an inclusion: `m'` may hold
 less, as after a write over an old ambiguity). -/
 theorem join (h : AmbFresh m) {X : BlockId → BlockId → Nat → Prop} (hX : AmbJoin m X)
     (hr : m'.ambRep = m.ambRep) (hn : m'.ambNext = m.ambNext)
@@ -219,8 +224,8 @@ theorem join (h : AmbFresh m) {X : BlockId → BlockId → Nat → Prop} (hX : A
         exact ⟨this.1.symm, this.2.symm⟩
     · exact (hX _ _ _ ha).2.1 _ _ _ (hat _ _ _ ha') he
 
-/-- **The memory `m'` holds only what `m` holds**, with the same classes
-and the same next identifier. -/
+/-- **The memory `m'` holds only what `m` holds**, with the same classes,
+choices and next identifier. -/
 theorem sub (h : AmbFresh m) (hr : m'.ambRep = m.ambRep) (hn : m'.ambNext = m.ambNext)
     (hat : ∀ b₁ b₂ j, m'.AmbAt b₁ b₂ j → m.AmbAt b₁ b₂ j) (hc : m'.ambChoice = m.ambChoice := by rfl) :
     AmbFresh m' :=
@@ -371,7 +376,7 @@ end AmbAt
 
 /-- **Ambiguities `X` still to join, after `Y` joined**: if `Y ∪ X` may join
 `m`, and `m'` holds only what `m` holds or `Y` has, with the same classes
-and next identifier, keeping the blocks' sizes and addresses
+and next identifier, keeping the blocks' sizes, addresses and exposure
 (`KeepsAddr`), then `X` may join `m'`. -/
 theorem AmbJoin.shift {m m' : Mem} {X Y : BlockId → BlockId → Nat → Prop}
     (h : AmbJoin m fun b₁ b₂ j => Y b₁ b₂ j ∨ X b₁ b₂ j)
@@ -406,7 +411,7 @@ theorem AmbJoin.sub {m m' : Mem} {X : BlockId → BlockId → Nat → Prop} (h :
     fun _ _ _ ha => .inl (hat _ _ _ ha)
 
 /-- **Adjacent candidates kept**: `m'` holds only what `m` holds or `X`
-has (an inclusion), keeping the blocks' sizes and addresses. -/
+has (an inclusion), keeping the blocks' sizes, addresses and exposure. -/
 theorem AmbAdj.join {m m' : Mem} (h : AmbAdj m) {X : BlockId → BlockId → Nat → Prop} (hX : AmbJoin m X)
     (hk : KeepsAddr m m') (hat : ∀ b₁ b₂ j, m'.AmbAt b₁ b₂ j → m.AmbAt b₁ b₂ j ∨ X b₁ b₂ j) : AmbAdj m' := by
   intro b₁ b₂ j ha
@@ -414,12 +419,14 @@ theorem AmbAdj.join {m m' : Mem} (h : AmbAdj m) {X : BlockId → BlockId → Nat
   · exact (h _ _ _ ha).keep hk
   · exact (hX _ _ _ ha).2.2.keep hk
 
-/-- `m'` holds only what `m` holds, keeping the blocks' sizes and addresses. -/
+/-- `m'` holds only what `m` holds, keeping the blocks' sizes, addresses
+and exposure. -/
 theorem AmbAdj.sub {m m' : Mem} (h : AmbAdj m) (hk : KeepsAddr m m')
     (hat : ∀ b₁ b₂ j, m'.AmbAt b₁ b₂ j → m.AmbAt b₁ b₂ j) : AmbAdj m' :=
   fun _ _ _ ha => (h _ _ _ (hat _ _ _ ha)).keep hk
 
-/-- An update of a block to one of the same size and address. -/
+/-- An update of a block to one of the same size and address, exposed if
+it was. -/
 theorem KeepsAddr.update {m : Mem} {b : BlockId} {blk blk' : Block} (hb : m.blocks b = some blk)
     (hs : blk'.size = blk.size) (ha : blk'.addr = blk.addr)
     (he : blk.exposed = true → blk'.exposed = true := by exact id) : KeepsAddr m (m.update b blk') := by
@@ -429,7 +436,7 @@ theorem KeepsAddr.update {m : Mem} {b : BlockId} {blk blk' : Block} (hb : m.bloc
     exact ⟨blk', by simp [Mem.update], hs, fun a h => ha ▸ h, he⟩
   · exact ⟨blk₀, by simp [Mem.update, e, hb'], rfl, fun _ h => h, id⟩
 
-/-- A write of bytes keeps every block's size and address. -/
+/-- A write of bytes keeps every block's size, address and exposure. -/
 theorem KeepsAddr.setMem (m : Mem) (b : BlockId) (off : Nat) (bs : List AByte) :
     KeepsAddr m (VerifiedCC.Logic.setMem m b off bs) := by
   intro b' blk hb
@@ -465,13 +472,15 @@ theorem KeepsAddr.free {m : Mem} {b : BlockId} {blk : Block} (hb : m.blocks b = 
 
 /-! ### No empty exposed object -/
 
-/-- **No live exposed object is empty.** No allocation is: a variable
-length array or `alloca` of no bytes has one (`vlaBytes`), `malloc(0)` is
-null with no allocation (`Mem.EnvOps.alloc` asks `0 < n`), the
-environment's objects are of some bytes (`InitBlock.objEnv`,
-`EnvStatic`); a unit's object is of its type's size, which the slice
-makes positive (`Frontend.Typed.checkAt`), a premise at startup
-(`ObjDefsPos`). -/
+/-- **No live exposed object is empty.** Raw `Mem.alloc 0` can make an
+empty block, but it is never exposed, and the model's allocations are of
+some bytes: a variable length array or `alloca` reserves at least one
+(`vlaBytes`), an environment allocation asks `0 < n` (`Mem.EnvOps.alloc`,
+which is how the modelled `malloc` allocates; its contract returns null
+for `malloc(0)`, VerifiedCCSpec/C/Libc/Alloc.lean), and the environment's
+startup objects are of some bytes (`InitBlock.objEnv`, `EnvStatic`). A
+unit's object is of its type's size, which the slice makes positive
+(`Frontend.Typed.checkAt`), a premise at startup (`objsPos`). -/
 def NoEmptyExposed (m : Mem) : Prop :=
   ∀ b blk, m.blocks b = some blk → blk.alive = true → blk.isObject = true → blk.exposed = true → 0 < blk.size
 

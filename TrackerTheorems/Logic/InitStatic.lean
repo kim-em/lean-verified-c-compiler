@@ -30,8 +30,10 @@ The facts a proof needs of a static object of a unit in a startup memory
 * `envOps_keep_private`: the environment's operations that read nothing
   (`Libc.NoReads`) keep such a block (`envOps_keep`).
 * `memOK_initMem`: a startup memory, when no unit object's initialiser
-  holds an address, is one the proofs start from (`MemOK`), with the
-  recorded comparisons of the image's placement facts: a pointer stored
+  holds an address and every unit object and string literal is of some
+  bytes (`objsPos L = true`, by `rfl`), is one the proofs start from
+  (`MemOK`), with recorded comparisons of the image's placement facts
+  that name no ambiguity (`ConsNoAmb`): a pointer stored
   whole in a startup block names a block the environment can name
   (`initMem_word`), and no startup block has died (`initMem_died`).
 -/
@@ -435,12 +437,14 @@ theorem initMem_ambFresh (hm : InitMem L m) {cs : List PlaceCon}
   rw [hm.ambRepId, hm.ambRepId]; exact hj
 
 /-- **Every unit object and string literal of a link is of some bytes**:
-of positive size (`objSize`), as the slice's objects are
-(`Frontend.Typed.checkAt`, C17 6.2.6.1p2), and every string literal of
-at least one code unit (its terminating null) of a positive width. -/
+every unit object definition has a size (`objSize`), and it is positive,
+as the slice's objects are (`Frontend.Typed.checkAt`, C17 6.2.6.1p2); and
+every array of `L.strs`, a string literal's (C17 6.4.5p6) or a modelled
+`__func__`'s (C17 6.4.2.2p1), is of at least one code unit (its
+terminating null) of a positive width. -/
 def objsPos (L : Linked) : Bool :=
   (L.syms.all fun s => (L.objDefs s).all fun d =>
-    (objSize L.target (L.comps d.1) (L.enums d.1) d.2.type.ty).all (0 < ·)) &&
+    (objSize L.target (L.comps d.1) (L.enums d.1) d.2.type.ty).any (0 < ·)) &&
   L.strs.all fun x => decide (0 < x.2.units.size * unitSize L.target x.2.elem)
 
 /-- **No startup object is empty**, when no unit object or string
@@ -544,9 +548,11 @@ theorem initMem_died (hm : InitMem L m) {b : Nat} {blk : Block} (hb : m.blocks b
   exact hst.2.2.2.2.1
 
 /-- **A startup memory is one the proofs start from** (`MemOK`), when no
-unit object's initialiser holds an address, with recorded comparisons
-`cs` that name only the startup blocks of the symbols and string
-literals and leave a placement (the image's placement facts,
+unit object's initialiser holds an address and every unit object and
+string literal is of some bytes (`objsPos`, by `rfl` of a concrete link),
+with recorded comparisons `cs` that name no ambiguity (`ConsNoAmb`), name
+only the startup blocks of the symbols and string literals, and leave a
+placement (the image's placement facts,
 `Main.pin`): no block has died (`initMem_died`), every exposed block is
 shared, and a pointer stored whole in a shared block points to a block of
 a symbol with external linkage or of the environment (`initMem_word`),
