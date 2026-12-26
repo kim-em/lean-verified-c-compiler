@@ -338,8 +338,10 @@ def ECTy : ExprCont → Prop
   | .init _ _ ty => InitTy ty
   | _ => True
 
-/-- Every local of an activation at a type of the fragment. -/
-def ActTy (L : Linked) (a : Act) : Prop := ∀ x lv, a.localVar x = some lv → TyOK L a.unit lv.type
+/-- Every local of an activation at a type of the fragment, and not empty
+(no zero-length array: `NoEmptyLive`, AmbPairInv.lean). -/
+def ActTy (L : Linked) (a : Act) : Prop := ∀ x lv, a.localVar x = some lv → TyOK L a.unit lv.type ∧
+  ∀ n, objSize L.target (L.comps a.unit) (L.enums a.unit) lv.type.ty = some n → 0 < n
 
 theorem breakOut_spec : ∀ {k : Cont} {bs : List BlockId} {k' : Cont}, k.breakOut = some (bs, k') → ContOK k = true →
     ContOK k' = true ∧ (∀ b ∈ bs, b ∈ k.scopes) ∧ (∀ b ∈ k'.scopes, b ∈ k.scopes) ∧

@@ -80,8 +80,8 @@ theorem stmt_inv {L : Linked} {E : EnvSpec} {log : List Event} {st : Stmt} {k : 
     exact ⟨hsc.keep (hown _ rfl rfl) hs', hk' _ hty, hact⟩
   case initNil => exact ⟨fun b hb => hsc b (by simpa [Cont.scopes] using hb), hty.2, hact⟩
   case initAgg => exact ⟨hsc.keep (hown _ rfl rfl) (fun b hb => by simpa [Cont.scopes] using hb),
-    ⟨hact _ _ ‹_›, hty⟩, hact⟩
-  case initS => exact ⟨fun b hb => hsc b (by simpa [Cont.scopes] using hb), ⟨hact _ _ ‹_›, hty⟩, hact⟩
+    ⟨(hact _ _ ‹_›).1, hty⟩, hact⟩
+  case initS => exact ⟨fun b hb => hsc b (by simpa [Cont.scopes] using hb), ⟨(hact _ _ ‹_›).1, hty⟩, hact⟩
   case initStore =>
     refine ⟨fun b hb => hsc b (by simpa [Cont.scopes] using hb), ⟨hty.1, hty.2⟩, hact, ?_⟩
     obtain ⟨h₁, h₂, h₃, h₄, h₅⟩ := hty.1.2 _ _ _ ‹_›
