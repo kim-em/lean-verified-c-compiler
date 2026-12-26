@@ -272,6 +272,8 @@ import VerifiedCC.IR.Lc.LowerTestsVaTarget
 import VerifiedCC.Frontend.TypedFacts
 import VerifiedCC.Frontend.ElemFacts
 import VerifiedCC.Frontend.CopyFacts
+import VerifiedCC.Frontend.CopyTyOkTests
+import VerifiedCC.Frontend.CopyTyKernelTests
 import VerifiedCC.Frontend.IdentityCastFacts
 import VerifiedCC.Frontend.IntKindFacts
 import VerifiedCC.Frontend.PunFacts
