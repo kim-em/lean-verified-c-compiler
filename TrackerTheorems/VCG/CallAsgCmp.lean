@@ -1,0 +1,921 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import TrackerTheorems.VCG.CallNest
+
+/-!
+# `(x = f(..)) op B` under a wrapper
+
+* `OpReach.asgCallCmp`: `(x = f(..)) op B` is an operand (`OpReach`) under any wrapper with no
+  pending store, `f` with an open specification returning an integer `z`, `x` an integer
+  variable (`AsgVar`, at the call and at every return memory), `op` a comparison and `B` a pure
+  operand. Its value compares `z` with `B`'s value `y`. The store of `z` to `x` is a pending
+  store (`Red.defer`, C17 6.5.16p3: the side effect is sequenced after the value computation of
+  the operands only), so it is still pending at the end (`ps = [asgPend bx n z]`, memory the
+  return memory `Mr`) or made (`ps = []`, `PendsFired [asgPend bx n z] Mr M'`).
+  `asgPend_fired`: the store's memory is `storeMem Mr bx n z`, and `x` reads back as
+  `wrapInt sg n z` there.
+* `reach_acEnter` (before the call, `ACPre`) and `reach_acPost` (after it, `ACF`): the two phases.
+  After the return, the run may evaluate `B`, make the assignment (which leaves its store
+  pending, `Red.defer`), fire the store (`Red.pendFire`) and lift it over the wrapper's frames
+  (`Wrap.frame_red`), in any order the semantics allows.
+
+The comparison's value compares `z` itself, not `x`'s value after the store: `Red.assign`
+returns the right operand's value. C17 6.5.16p3 says the value of an assignment is that of the
+left operand after the assignment, which is `z` converted to `x`'s type; the shape covered
+here has the call as the assignment's right operand directly, and the frontend inserts a
+conversion node there whenever the types of `x` and `f`'s result differ, so a shape with a
+narrowing conversion (`char c; (c = f()) op k`, `f` returning `int`) has a `conv` node between
+the assignment and the call and is not this shape (fixture `conv_inserted` in
+`Examples/CallNest.lean`).
+
+## Limits
+
+Only the left form `(x = f(..)) op B` is covered: `B op (x = f(..))` is not.
+
+`B` is pure (`PE`, so it has no call and no assignment). Its value `y` is that at the call's
+memory `m₀` (`pureVal`), its loads avoid `x`'s cell (`LoadsAvoid`; without it
+`(x = f()) >= x` reads `x` unsequenced with the store, and the comparison has no step), and its
+values are the same in the return memory and after the store (`ValsAgree`, as `B` may be
+evaluated before the call, after it, or after the store).
+-/
+
+namespace VerifiedCC.Logic.VCG
+
+open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Sem VerifiedCC.Logic LeanCFrontend LeanCFrontend.Ast
+  TrackerTheorems.Run
+
+/-! ### Pending frames over any term -/
+
+theorem Wrap.pm_free : ∀ {w : Wrap}, w.PendFree → w.pm = 0
+  | [], _ => rfl
+  | f :: w, h => by
+    have := Wrap.pm_free h.tail
+    cases f with
+    | pend st => exact absurd rfl (h.head st)
+    | _ => simpa [Wrap.pm] using this
+
+theorem Wrap.PendIn.nil_inv {w V : Wrap} (h : Wrap.PendIn w [] V) : V = w := by
+  generalize hps : ([] : List PendStore) = ps at h
+  induction h with
+  | nil => rfl
+  | pend st _ _ => cases hps
+  | lift f _ _ ih => rw [ih hps]
+
+theorem Wrap.PendIn.pm_one {w V : Wrap} {st : PendStore} (h : Wrap.PendIn w [st] V) (hw : w.PendFree) :
+    V.pm ≤ w.length + 1 := by
+  generalize hps : [st] = ps at h
+  induction h with
+  | nil => cases hps
+  | pend st' h' _ =>
+    obtain ⟨rfl, rfl⟩ := List.cons.inj hps
+    rw [h'.nil_inv]; simp [Wrap.pm, Wrap.pm_free hw]
+  | lift f hf h' ih =>
+    have := ih hw.tail hps
+    cases f with
+    | pend st'' => exact absurd rfl (hw.head st'')
+    | _ => simp [Wrap.pm]; omega
+
+/-- No conflict is added by a wrapper with pending frames: its nodes have one kid. -/
+theorem Wrap.not_conflict_any (V : Wrap) {r : RExpr} (h : ¬ ExprConflict r) : ¬ ExprConflict (V.plug r) := by
+  rintro ⟨n, ty, kids, r', e', hp, hc⟩
+  rcases V.plug_split hp with ⟨V₁, g, V₂, -, he, -⟩ | ⟨r'', hp', -⟩
+  · cases g <;> simp only [WFrame.fill] at he <;> cases he <;>
+      (obtain ⟨i, j, ki, kj, hij, hi, hj, -⟩ := hc.of_unseq
+       rw [List.getElem?_eq_some_iff] at hi hj
+       obtain ⟨hi, -⟩ := hi; obtain ⟨hj, -⟩ := hj
+       simp at hi hj; omega)
+  · exact h ⟨n, ty, kids, _, _, hp', hc⟩
+
+/-- The frame positions of a wrapper with live pending frames are inert. -/
+theorem pendsIn_inert {L : Linked} {a : Act} {w : Wrap} (hwf : w.PendFree) {r : RExpr} (hd : r.done = none)
+    {M : Mem} {V : Wrap} {ps : List PendStore} (hP : Wrap.PendIn w ps V) (hlv : PendsLive ps M) {V₁ : Wrap}
+    {h : WFrame} {V₂ : Wrap} (he : V = V₁ ++ h :: V₂) : Inert L a M (h.fill (V₁.plug r)) := by
+  by_cases hh : h.NoPend
+  · exact WFrame.inert_fill hh (Wrap.plug_done V₁ hd)
+  · obtain ⟨st, rfl⟩ : ∃ st, h = .pend st := by simpa [WFrame.NoPend] using hh
+    subst he
+    obtain ⟨i, hi, -⟩ := Wrap.PendIn.fire V₁ hwf hP
+    obtain ⟨blk, hb, ha⟩ := hlv st (List.mem_of_getElem? hi)
+    exact inert_pend hb ha
+
+/-- **A step at a frame of a wrapper with pending frames**, over a term not done: a pending
+store lifted over a frame that lets it, or fired. -/
+theorem Wrap.frame_red {X : Ctx} {w : Wrap} (hwf : w.PendFree) {r : RExpr} (hd : r.done = none) (hn : NotPend r)
+    {V : Wrap} {ps : List PendStore} (hP : Wrap.PendIn w ps V) {V₁ : Wrap} {h : WFrame} {V₂ : Wrap}
+    (he : V = V₁ ++ h :: V₂) {x : RExpr} {M M' : Mem} (hr : Red X (h.fill (V₁.plug r)) M x M') :
+    (∃ V', Wrap.PendIn w ps V' ∧ V'.pm < V.pm ∧ V₂.plug x = V'.plug r ∧ M' = M) ∨
+    (∃ i st blk V', ps[i]? = some st ∧ M.blocks st.blk = some blk ∧ blk.alive ∧
+      Wrap.PendIn w (ps.eraseIdx i) V' ∧ V'.pm < V.pm ∧ V₂.plug x = V'.plug r ∧
+      M' = M.update st.blk (Mem.setBytes blk st.off st.bytes)) := by
+  subst he
+  by_cases hh : h.NoPend
+  · rcases List.eq_nil_or_concat V₁ with rfl | ⟨V₀, h₀, rfl⟩
+    · exact (WFrame.red_fill hh hd hn hr).elim
+    · rw [List.concat_eq_append] at hP hr ⊢
+      rw [Wrap.plug_append] at hr
+      by_cases hh₀ : h₀.NoPend
+      · exact (WFrame.red_fill hh (WFrame.fill_done _ _) (WFrame.fill_notPend hh₀ _) hr).elim
+      · obtain ⟨st, rfl⟩ : ∃ st, h₀ = .pend st := by simpa [WFrame.NoPend] using hh₀
+        obtain ⟨hl, rfl, rfl⟩ := WFrame.red_fill_pend hh hr
+        refine .inl ⟨V₀ ++ h :: .pend st :: V₂, Wrap.PendIn.liftOver hl hh V₀ hwf (by simpa using hP), ?_, ?_, rfl⟩
+        · have := Wrap.pm_lift hh st V₂ V₀
+          simpa using this
+        · rw [Wrap.plug_append]; rfl
+  · obtain ⟨st, rfl⟩ : ∃ st, h = .pend st := by simpa [WFrame.NoPend] using hh
+    simp only [WFrame.fill] at hr
+    cases hr with
+    | pendFire hb ha =>
+      obtain ⟨i, hi, hP'⟩ := Wrap.PendIn.fire V₁ hwf hP
+      exact .inr ⟨i, st, _, V₁ ++ V₂, hi, hb, ha, hP', Wrap.pm_fire V₁ st V₂, (Wrap.plug_append _ _ _).symm, rfl⟩
+
+/-! ### The assignment's store, made or deferred, with its footprint -/
+
+section
+variable {X : Ctx} {m : Mem} {lhs rhs : Ast.Expr} {b n : Nat} {s : Bool} {al : Nat} {v : Int}
+
+/-- **The steps of the node** (`AsgVar.red_node`), with the footprint of the value: reads,
+and the write of `b`. -/
+theorem AsgVar.red_node_wat (h : AsgVar X m lhs b n s al) {ty : QualType} {kl kr : RExpr} (hl : PE X m lhs kl)
+    (hr : RhsV v kr) {r' : RExpr} {m' : Mem} (hred : Red X (.op (.assign lhs rhs) ty [kl, kr]) m r' m') :
+    (∃ fp, WAt b fp ∧ r' = .val (.int v) fp ∧ m' = storeMem m b n v) ∨
+      (∃ fp, WAt b fp ∧ r' = .pend (asgPend b n v) (.val (.int v) fp) ∧ m' = m) := by
+  match r', hred with
+  | .val v' fp', hred =>
+    obtain ⟨rfl, rfl, hl', hd⟩ := h.red_val hl hr hred
+    exact .inl ⟨fp', wat_of_last hl' rfl hd, rfl, rfl⟩
+  | .pend st e, hred =>
+    have hred' := hred
+    cases hred with
+    | @defer n' ty' p f ks m₀ v₀ fp₀ m₂ l₀ t₀ blk₁ blk₂ hsl hnc hin hlast =>
+      obtain ⟨-, -, hl', hd⟩ := h.red_val hl hr hin
+      rcases h.red_node hl hr hred' with ⟨fp, he, -⟩ | ⟨fp, he, hm⟩
+      · cases he
+      · have hfp : fp₀ = fp := by injection he with _ h2; injection h2
+        subst hfp
+        exact .inr ⟨fp₀, wat_of_last hl' rfl hd, he, hm⟩
+    | @pendLift _ _ _ i _ _ _ _ hk =>
+      match i, hk with
+      | 0, hk => simp at hk; subst hk; exact absurd hl PE.not_pend
+      | 1, hk => simp at hk; exact (hr.1 _ _ hk).elim
+  | .src _, hred => cases hred
+  | .loc _ _, hred => cases hred <;> (first | (cases hl; done) | (simp [compoundLhs, vmStride] at *; done) | skip)
+  | .op _ _ _, hred => cases hred <;> (first | (cases hl; done) | (simp [compoundLhs, vmStride] at *; done) | skip)
+  | .seqd _ _ _ _, hred => cases hred <;> (first | (cases hl; done) | (simp [compoundLhs, vmStride] at *; done) | skip)
+  | .hole _, hred => cases hred <;> (first | (cases hl; done) | (simp [compoundLhs, vmStride] at *; done) | skip)
+
+/-- The firing of the assignment's pending store is the store into the cell. -/
+theorem asgPend_update {blk : Block} (hb : m.blocks b = some blk) :
+    m.update (asgPend b n v).blk (Mem.setBytes blk (asgPend b n v).off (asgPend b n v).bytes) = storeMem m b n v := by
+  simp [storeMem, hb, asgPend]
+
+/-- **The deferred store, once fired, is the store of `v`**, and the cell then reads back
+`wrapInt s n v` (`cellVal_storeMem'`), `v` itself when it is representable. -/
+theorem asgPend_fired {M M' : Mem} (hp : PendsFired [asgPend b n v] M M') (hc : CellAt M b n al) :
+    M' = storeMem M b n v ∧ cellVal M' b n s al = some (wrapInt s n v) := by
+  have : M' = storeMem M b n v := by
+    cases hp with
+    | fire i st hi hb _ hp' =>
+      match i, hi with
+      | 0, hi =>
+        simp at hi; subst hi
+        rw [← asgPend_update (b := b) (n := n) (v := v) hb]; simpa using hp'.nil_eq
+  exact ⟨this, this ▸ cellVal_storeMem' hc v⟩
+
+/-- The readback, for a representable value. -/
+theorem asgPend_fired_eq {M M' : Mem} (hp : PendsFired [asgPend b n v] M M') (hc : CellAt M b n al)
+    (hw : wrapInt s n v = v) : cellVal M' b n s al = some v := by
+  rw [← hw]; exact (asgPend_fired hp hc).2
+
+end
+
+theorem rhsV_val {z : Int} {fp : Footprint} (hf : Reads fp) : RhsV z (.val (.int z) fp) :=
+  ⟨fun _ _ h => (by cases h), fun f' hf' => by simp [RExpr.done] at hf'; subst hf'; exact ⟨rfl, hf⟩⟩
+
+theorem Wrap.PendIn.mem_pend {w V : Wrap} {st : PendStore} {ps : List PendStore} (h : Wrap.PendIn w (st :: ps) V) :
+    WFrame.pend st ∈ V := by
+  generalize hq : st :: ps = qs at h
+  induction h with
+  | nil => cases hq
+  | pend st' _ _ => obtain ⟨rfl, rfl⟩ := List.cons.inj hq; simp
+  | lift f _ _ ih => exact List.mem_cons_of_mem _ (ih hq)
+
+/-! ### After the return: the forms -/
+
+/-- The syntax and numbers of `(x = f(..)) op B` after the call returned `z`: `lhs` is `x`
+(cell `bx`, `n` bytes), `rhs` the call (a label here), `A` the assignment (a label), `y`
+`B`'s value. -/
+structure ACS where
+  lhs : Ast.Expr
+  rhs : Ast.Expr
+  ty : QualType
+  o : CmpOp
+  kc : CmpKind
+  A : Ast.Expr
+  B : Ast.Expr
+  fe : Bool
+  tyc : QualType
+  bx : Nat
+  n : Nat
+  sg : Bool
+  al : Nat
+  z : Int
+  y : Int
+
+namespace ACS
+variable (S : ACS)
+/-- The deferred store of `z`. -/
+abbrev st : PendStore := asgPend S.bx S.n S.z
+/-- The comparison node. -/
+abbrev nd : ExprNode := .cmp S.o S.kc S.A S.B S.fe
+/-- The memory after the store. -/
+abbrev mS (M : Mem) : Mem := storeMem M S.bx S.n S.z
+/-- The comparison's value. -/
+abbrev r : Int := cmpRes S.o S.z S.y
+end ACS
+
+/-- **What the steps after the return need**, in the return memory `Mr`. -/
+structure ACS.OK (L : Linked) (a : Act) (m₀ Mr : Mem) (S : ACS) : Prop where
+  kc : cmpIsInt S.kc
+  lv : AsgVar ⟨L, a⟩ Mr S.lhs S.bx S.n S.sg S.al
+  yv : pureVal ⟨L, a⟩ m₀ S.B = some S.y
+  av : LoadsAvoid ⟨L, a⟩ m₀ S.bx S.B
+  agR : ∀ e₀, Sub e₀ S.B → ValsAgree ⟨L, a⟩ Mr m₀ e₀
+  agF : ∀ e₀, Sub e₀ S.B → ValsAgree ⟨L, a⟩ (S.mS Mr) m₀ e₀
+
+section
+variable (L : Linked) (a : Act) (m₀ Mr : Mem) (S : ACS) (V : Wrap)
+
+/-- **The assignment after the return**, with the wrapper `V'` it leaves: the node (`x` partly
+evaluated), the pending store over the value, the value with the store lifted out into `V'`,
+or the value with the store made. -/
+inductive AKF : Wrap → RExpr → Mem → Prop
+  | node {kl fp} : PE ⟨L, a⟩ Mr S.lhs kl → Reads fp →
+      AKF V (.op (.assign S.lhs S.rhs) S.ty [kl, .val (.int S.z) fp]) Mr
+  | pend {fp} : WAt S.bx fp → AKF V (.pend S.st (.val (.int S.z) fp)) Mr
+  | lift {V' fp} : Wrap.PendIn V [S.st] V' → WAt S.bx fp → AKF V' (.val (.int S.z) fp) Mr
+  | fired {fp} : WAt S.bx fp → AKF V (.val (.int S.z) fp) (S.mS Mr)
+
+/-- **The comparison after the return**: the assignment's form and `B` partly evaluated. -/
+def ACF (V' : Wrap) (k : RExpr) (M : Mem) : Prop :=
+  ∃ kA kb, k = .op S.nd S.tyc [kA, kb] ∧ AKF L a Mr S V V' kA M ∧ PE ⟨L, a⟩ m₀ S.B kb ∧ TAvoid S.bx kb
+
+end
+
+/-- The work left in the assignment's form. -/
+def akW (N : Nat) (V' : Wrap) : RExpr → Nat
+  | .op _ _ [kl, _] => μ kl + 2 * N + 1
+  | .pend _ _ => 2 * N
+  | _ => V'.pm
+
+/-- The work left. -/
+def acW (N : Nat) (V' : Wrap) : RExpr → Nat
+  | .op _ _ [kA, kb] => W kb + akW N V' kA
+  | _ => 0
+
+section
+variable {L : Linked} {a : Act} {m₀ Mr : Mem} {S : ACS} {V : Wrap}
+
+theorem AKF.inM {V' : Wrap} {k : RExpr} {M : Mem} (h : AKF L a Mr S V V' k M) : M = Mr ∨ M = S.mS Mr := by
+  cases h <;> simp
+
+theorem AKF.wat {V' : Wrap} {k : RExpr} {M : Mem} (h : AKF L a Mr S V V' k M) : WAt S.bx k.touched := by
+  cases h with
+  | node hl hf => simpa [RExpr.touched, touchedList] using wat_append (bx := S.bx) (wat_reads hl.reads) (wat_reads hf)
+  | pend hf | lift _ hf | fired hf => simpa [RExpr.touched] using hf
+
+theorem AKF.nc {V' : Wrap} {k : RExpr} {M : Mem} (h : AKF L a Mr S V V' k M) : ¬ ExprConflict k := by
+  cases h with
+  | node hl hf => exact not_exprConflict_of_reads (by
+      simpa [RExpr.touched, touchedList] using reads_append hl.reads hf)
+  | pend => exact not_exprConflict_pend
+  | lift | fired => rintro ⟨_, _, _, _, _, hp, -⟩; cases (plug_val hp).1
+
+variable (hS : S.OK L a m₀ Mr)
+include hS
+
+theorem ACS.OK.ag {M : Mem} (hM : M = Mr ∨ M = S.mS Mr) : ∀ e₀, Sub e₀ S.B → ValsAgree ⟨L, a⟩ M m₀ e₀ := by
+  rcases hM with rfl | rfl
+  · exact hS.agR
+  · exact hS.agF
+
+/-- The value of `B`, once done. -/
+theorem ACS.OK.r_done {kb : RExpr} (hb : PE ⟨L, a⟩ m₀ S.B kb) {fp : Footprint} (hd : kb.done = some fp) :
+    kb = .val (.int S.y) fp ∧ Reads fp := by
+  obtain ⟨v, f, hv, hf, rfl⟩ := hb.done_val (by simp [hd]) (by simp [hS.yv])
+  rw [hS.yv] at hv; cases hv
+  simp [RExpr.done] at hd; subst hd; exact ⟨rfl, hf⟩
+
+/-- The stores the wrapper holds: none, or the assignment's, live and unprotected. -/
+theorem AKF.pendIn {K : BlockId → Prop} (hkx : ¬ K S.bx) {V' : Wrap} {k : RExpr} {M : Mem}
+    (h : AKF L a Mr S V V' k M) :
+    ∃ ps, Wrap.PendIn V ps V' ∧ PendsLive ps M ∧ PendsOut K ps ∧ (ps = [] ∨ ps = [S.st]) := by
+  cases h with
+  | lift hP _ =>
+    obtain ⟨blk, hb, hok⟩ := hS.lv.cell
+    refine ⟨_, hP, fun st hm => ?_, fun st hm => ?_, .inr rfl⟩
+    · simp at hm; subst hm; exact ⟨blk, by simpa [asgPend] using hb, hok.2.1⟩
+    · simp at hm; subst hm; exact hkx
+  | _ => exact ⟨[], .nil _, by simp [PendsLive], by simp [PendsOut], .inl rfl⟩
+
+theorem ACF.inert_node {V' : Wrap} {kA kb : RExpr} {M : Mem} (hA : AKF L a Mr S V V' kA M)
+    (hb : PE ⟨L, a⟩ m₀ S.B kb) (hta : TAvoid S.bx kb) : Inert L a M (.op S.nd S.tyc [kA, kb]) :=
+  inert_cmpV hS.kc fun f₁ f₂ hd₁ hd₂ => by
+    have hw := hA.wat
+    cases hA with
+    | node | pend => simp [RExpr.done] at hd₁
+    | lift _ hf | fired hf =>
+      simp [RExpr.done] at hd₁; subst hd₁
+      obtain ⟨h₁, h₂⟩ := hb.not_conflict hta hf
+      obtain ⟨rfl, -⟩ := hS.r_done hb hd₂
+      exact ⟨_, _, rfl, rfl, noConflict_pair h₂ h₁⟩
+
+omit hS in
+theorem ACF.nc {V' : Wrap} {k : RExpr} {M : Mem} (h : ACF L a m₀ Mr S V V' k M) : ¬ ExprConflict k := by
+  obtain ⟨kA, kb, rfl, hA, hb, hta⟩ := h
+  obtain ⟨h₁, h₂⟩ := hb.not_conflict hta hA.wat
+  exact not_exprConflict_two hA.nc hb.not_exprConflict (not_kidsConflict_pair h₂ h₁)
+
+theorem ACF.inert {V' : Wrap} {k r₀ x k' : RExpr} {M : Mem} (h : ACF L a m₀ Mr S V V' k M)
+    (hp : Plug k r₀ x k') : Inert L a M r₀ := by
+  obtain ⟨kA, kb, rfl, hA, hb, hta⟩ := h
+  have hag := hS.ag hA.inM
+  rcases plug_pair hp with ⟨rfl, -⟩ | ⟨_, hp', -⟩ | ⟨_, hp', -⟩
+  · exact ACF.inert_node hS hA hb hta
+  · cases hA with
+    | node hl hf =>
+      rcases plug_pair hp' with ⟨rfl, -⟩ | ⟨_, hp'', -⟩ | ⟨_, hp'', -⟩
+      · exact hS.lv.inert_node hl (rhsV_val hf)
+      · obtain ⟨_, he₀, -⟩ := plug_PE hp'' hl; exact he₀.inert
+      · obtain ⟨rfl, -⟩ := plug_val hp''; exact inert_val
+    | pend =>
+      cases hp' with
+      | here => exact hS.lv.asg.inert_pend
+      | pend hp'' => obtain ⟨rfl, -⟩ := plug_val hp''; exact inert_val
+    | lift | fired => obtain ⟨rfl, -⟩ := plug_val hp'; exact inert_val
+  · exact hb.inert_agree hag hp'
+
+theorem ACF.inertRet {V' : Wrap} {k r₀ x k' : RExpr} {M : Mem} (h : ACF L a m₀ Mr S V V' k M)
+    (hp : PlugRet k r₀ x k') : Inert L a M r₀ := by
+  obtain ⟨kA, kb, rfl, hA, hb, hta⟩ := h
+  have hag := hS.ag hA.inM
+  rcases plugRet_pair hp with rfl | ⟨_, hp'⟩ | ⟨_, hp'⟩
+  · exact ACF.inert_node hS hA hb hta
+  · cases hA with
+    | node hl hf =>
+      rcases plugRet_pair hp' with rfl | ⟨_, hp''⟩ | ⟨_, hp''⟩
+      · exact hS.lv.inert_node hl (rhsV_val hf)
+      · obtain ⟨_, he₀⟩ := plugRet_PE hp'' hl; exact he₀.inert
+      · obtain ⟨rfl, -⟩ := plugRet_val hp''; exact inert_val
+    | pend =>
+      cases hp' with
+      | here => exact hS.lv.asg.inert_pend
+      | pend hp'' => obtain ⟨rfl, -⟩ := plugRet_val hp''; exact inert_val
+    | lift | fired => obtain ⟨rfl, -⟩ := plugRet_val hp'; exact inert_val
+  · exact hb.inertRet_agree hag hp'
+
+theorem ACF.exists {V' : Wrap} {k : RExpr} {M : Mem} (h : ACF L a m₀ Mr S V V' k M) :
+    ∃ r₀ x k' M', Plug k r₀ x k' ∧ Red ⟨L, a⟩ r₀ M x M' ∧ r₀.isBuiltin = false := by
+  obtain ⟨kA, kb, rfl, hA, hb, hta⟩ := h
+  have hag := hS.ag hA.inM
+  obtain ⟨blk, hbk, hok⟩ := hS.lv.cell
+  cases hA with
+  | @node kl fp hl hf =>
+    cases hdl : kl.done with
+    | none =>
+      obtain ⟨r₀, x', r', hp, ⟨e₀, he₀⟩, hred⟩ := exists_red hl hdl
+      exact ⟨_, _, _, _, .kid (i := 0) rfl (.kid (i := 0) rfl hp), hred, he₀.not_builtin⟩
+    | some _ =>
+      obtain ⟨r', m'', hred⟩ := hS.lv.red_exists (ty := S.ty) (rhs := S.rhs) hl (rhsV_val hf) (by simp [hdl])
+        (by simp [RExpr.done]) hS.lv.cell
+      exact ⟨_, _, _, _, .kid (i := 0) rfl .here, hred, rfl⟩
+  | pend =>
+    exact ⟨_, _, _, _, .kid (i := 0) rfl .here, .pendFire (by simpa [asgPend] using hbk) hok.2.1, rfl⟩
+  | lift _ hf | fired hf =>
+    cases hdb : kb.done with
+    | none =>
+      obtain ⟨r₀, x', r', hp, ⟨e₀, he₀⟩, hred⟩ := exists_red (hb.agree hag) hdb
+      exact ⟨_, _, _, _, .kid (i := 1) rfl hp, hred, he₀.not_builtin⟩
+    | some f =>
+      obtain ⟨rfl, -⟩ := hS.r_done hb hdb
+      obtain ⟨h₁, h₂⟩ := hb.not_conflict hta hf
+      exact ⟨_, _, _, _, .here, .cmpInt hS.kc (noConflict_pair h₂ h₁), rfl⟩
+
+/-- **A step of the comparison after the return**: it keeps its forms (the store lifted out
+leaves it under one more pending frame) and lowers `acW`, or it gives the comparison's value. -/
+theorem ACF.step (hV : V.PendFree) {V' : Wrap} {k r₀ x k' : RExpr} {M M' : Mem} (h : ACF L a m₀ Mr S V V' k M)
+    (hp : Plug k r₀ x k') (hred : Red ⟨L, a⟩ r₀ M x M') :
+    (M' = M ∨ (M = Mr ∧ M' = S.mS Mr)) ∧
+    ((∃ V'' k'', V'.plug k' = V''.plug k'' ∧ ACF L a m₀ Mr S V V'' k'' M' ∧
+        acW (V.length + 2) V'' k'' < acW (V.length + 2) V' k) ∨
+     (∃ fp, k' = .val (.int S.r) fp ∧ M' = M ∧ ((Wrap.PendIn V [S.st] V' ∧ M = Mr) ∨ (V' = V ∧ M = S.mS Mr)))) := by
+  obtain ⟨kA, kb, rfl, hA, hb, hta⟩ := h
+  have hag := hS.ag hA.inM
+  have hbp : ∀ st e, kb ≠ .pend st e := fun _ _ he => by subst he; exact hb.not_pend
+  have hpm := Wrap.pm_free hV
+  rcases plug_pair hp with ⟨rfl, rfl⟩ | ⟨kA', hp', rfl⟩ | ⟨kb', hp', rfl⟩
+  · cases hA with
+    | node hl hf => obtain ⟨st, e, he, -⟩ := red_cmpNode hS.kc rfl hbp hred; cases he
+    | pend hf =>
+      obtain ⟨st, e, he, rfl, rfl⟩ := red_cmpNode hS.kc rfl hbp hred
+      cases he
+      refine ⟨.inl rfl, .inl ⟨.pend S.st :: V, _, rfl, ⟨_, _, rfl, .lift (.pend _ (.nil V)) hf, hb, hta⟩, ?_⟩⟩
+      simp [acW, akW, Wrap.pm, hpm]; omega
+    | lift hP hf =>
+      obtain ⟨rfl, y', fR, rfl, rfl⟩ := red_cmpV hS.kc hbp hred
+      obtain ⟨he, -⟩ := hS.r_done hb rfl
+      cases he
+      exact ⟨.inl rfl, .inr ⟨_, rfl, rfl, .inl ⟨hP, rfl⟩⟩⟩
+    | fired hf =>
+      obtain ⟨rfl, y', fR, rfl, rfl⟩ := red_cmpV hS.kc hbp hred
+      obtain ⟨he, -⟩ := hS.r_done hb rfl
+      cases he
+      exact ⟨.inl rfl, .inr ⟨_, rfl, rfl, .inr ⟨rfl, rfl⟩⟩⟩
+  · cases hA with
+    | node hl hf =>
+      rcases plug_pair hp' with ⟨rfl, rfl⟩ | ⟨kl', hp'', rfl⟩ | ⟨kr', hp'', rfl⟩
+      · rcases AsgVar.red_node_wat hS.lv hl (rhsV_val hf) hred with ⟨fp, hw, rfl, rfl⟩ | ⟨fp, hw, rfl, rfl⟩
+        · refine ⟨.inr ⟨rfl, rfl⟩, .inl ⟨V, _, rfl, ⟨_, _, rfl, .fired hw, hb, hta⟩, ?_⟩⟩
+          simp [acW, akW, hpm]
+        · refine ⟨.inl rfl, .inl ⟨V, _, rfl, ⟨_, _, rfl, .pend hw, hb, hta⟩, ?_⟩⟩
+          simp [acW, akW]; omega
+      · obtain ⟨rfl, hl', hlt⟩ := pe_plug_red hl hp'' hred
+        refine ⟨.inl rfl, .inl ⟨V, _, rfl, ⟨_, _, rfl, .node hl' hf, hb, hta⟩, ?_⟩⟩
+        simp [acW, akW]; omega
+      · obtain ⟨rfl, -⟩ := plug_val hp''; cases hred
+    | pend hf =>
+      cases hp' with
+      | here =>
+        obtain ⟨rfl, rfl⟩ := hS.lv.asg.red_pend hS.lv.cell rfl hred
+        refine ⟨.inr ⟨rfl, rfl⟩, .inl ⟨V, _, rfl, ⟨_, _, rfl, .fired hf, hb, hta⟩, ?_⟩⟩
+        simp [acW, akW, hpm]
+      | pend hp'' => obtain ⟨rfl, -⟩ := plug_val hp''; cases hred
+    | lift | fired => obtain ⟨rfl, -⟩ := plug_val hp'; cases hred
+  · obtain ⟨rfl, hb', hta', hw⟩ := hb.step_agree hag hS.av hta hp' hred
+    refine ⟨.inl rfl, .inl ⟨V', _, rfl, ⟨_, _, rfl, hA, hb', hta'⟩, ?_⟩⟩
+    simp [acW]; omega
+
+omit hS in
+/-- The store lifted further out: the form is kept, `acW` follows the pending frames. -/
+theorem ACF.repend (hV : V.PendFree) {V' V'' : Wrap} {k : RExpr} {M : Mem} (h : ACF L a m₀ Mr S V V' k M)
+    {ps : List PendStore} (hP : Wrap.PendIn V ps V') (hps : ps = [] ∨ ps = [S.st]) (hP' : Wrap.PendIn V ps V'')
+    (hlt : V''.pm < V'.pm) :
+    ACF L a m₀ Mr S V V'' k M ∧ acW (V.length + 2) V'' k < acW (V.length + 2) V' k := by
+  obtain ⟨kA, kb, rfl, hA, hb, hta⟩ := h
+  rcases hps with rfl | rfl
+  · rw [hP.nil_inv, hP'.nil_inv] at hlt; omega
+  · cases hA with
+    | lift _ hf => exact ⟨⟨_, _, rfl, .lift hP' hf, hb, hta⟩, by simp [acW, akW]; omega⟩
+    | _ => exact absurd hP.mem_pend (hV _)
+
+omit hS in
+/-- The store fired out of the wrapper. -/
+theorem ACF.fire (hV : V.PendFree) {V' : Wrap} {k : RExpr} {M : Mem} (h : ACF L a m₀ Mr S V V' k M)
+    (hP : Wrap.PendIn V [S.st] V') (hlt : V.pm < V'.pm) :
+    M = Mr ∧ ACF L a m₀ Mr S V V k (S.mS Mr) ∧ acW (V.length + 2) V k < acW (V.length + 2) V' k := by
+  obtain ⟨kA, kb, rfl, hA, hb, hta⟩ := h
+  cases hA with
+  | lift _ hf => exact ⟨rfl, ⟨_, _, rfl, .fired hf, hb, hta⟩, by simp [acW, akW]; omega⟩
+  | _ => exact absurd hP.mem_pend (hV _)
+
+end
+
+section
+variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {a : Act}
+  {m₀ Mr : Mem} {S : ACS}
+
+/-- **After the return**: every run of the comparison, its call returned `z` in `Mr`, under
+the wrapper `V`, reaches its value `S.r`, with the store still pending in `V'` (in `Mr`) or made
+(in `S.mS Mr`). -/
+theorem reach_acPost (hIK : IKeep I K) (hS : S.OK L a m₀ Mr) (hkx : ¬ K S.bx) {V : Wrap} (hV : V.PendFree)
+    {c : ExprCont} {kk : Cont} {stk : List Frame} {log : List Event} (hc : NotAsm c)
+    (hfin : ∀ V' M fp, ((Wrap.PendIn V [S.st] V' ∧ M = Mr) ∨ (V' = V ∧ M = S.mS Mr)) →
+      I (.expr (V'.plug (.val (.int S.r) fp)) c kk a stk M, log) →
+      Reach (openLTS L E) I W Q (.expr (V'.plug (.val (.int S.r) fp)) c kk a stk M, log)) :
+    ∀ V' k M, ACF L a m₀ Mr S V V' k M → I (.expr (V'.plug k) c kk a stk M, log) →
+      Reach (openLTS L E) I W Q (.expr (V'.plug k) c kk a stk M, log) := by
+  intro V' k
+  induction hμ : acW (V.length + 2) V' k using Nat.strongRecOn generalizing V' k with
+  | _ N ih =>
+  intro M h hI
+  obtain ⟨kA, kb, hk, hA, -⟩ := id h
+  obtain ⟨ps, hP, hlv, hko, hps⟩ := hA.pendIn hS hkx
+  have hd : k.done = none := by rw [hk]; rfl
+  have hn : NotPend k := by rw [hk]; simp [NotPend]
+  have hnc := V'.not_conflict_any (h.nc)
+  have hin : ∀ r₀ x r', Plug (V'.plug k) r₀ x r' → Inert L a M r₀ := by
+    intro r₀ x r' hp
+    rcases Wrap.plug_split _ hp with ⟨V₁, g, V₂, he, rfl, -⟩ | ⟨r'', hp', -⟩
+    · exact pendsIn_inert hV hd hP hlv he
+    · exact h.inert hS hp'
+  have hinR : ∀ r₀ x r', PlugRet (V'.plug k) r₀ x r' → Inert L a M r₀ := by
+    intro r₀ x r' hp
+    rcases Wrap.plugRet_split _ hp with ⟨V₁, g, V₂, he, rfl⟩ | ⟨r'', hp'⟩
+    · exact pendsIn_inert hV hd hP hlv he
+    · exact h.inertRet hS hp'
+  have hd' := Wrap.plug_done V' hd
+  have hex : ∃ s', Step L E log (.expr (V'.plug k) c kk a stk M) none s' := by
+    obtain ⟨r₀, x, k', M', hp, hred, hb⟩ := h.exists hS
+    exact step_of_red hnc hb (V'.plug_lift hp) hred
+  refine reach_silent hI hex (fun l s hs => (step_inert hin hinR hnc hd' hc hs).1) fun s hs => ?_
+  obtain ⟨-, r₀, x, r', m', hp, hr, rfl⟩ := step_inert hin hinR hnc hd' hc hs
+  rcases Wrap.plug_split _ hp with ⟨V₁, g, V₂, he, rfl, rfl⟩ | ⟨r'', hp', rfl⟩
+  · rcases Wrap.frame_red hV hd hn hP he hr with ⟨V'', hP'', hlt, heq, rfl⟩ |
+      ⟨i, st, blk, V'', hi, hb, ha, hP'', hlt, heq, rfl⟩
+    · rw [heq]
+      obtain ⟨h', hlt'⟩ := h.repend hV hP hps hP'' hlt
+      exact ih _ (hμ ▸ hlt') V'' k rfl _ h' (hIK.same rfl rfl hI)
+    · rw [heq]
+      rcases hps with rfl | rfl
+      · simp at hi
+      · match i, hi with
+        | 0, hi =>
+          simp at hi; subst hi
+          have hV'' : V'' = V := (show Wrap.PendIn V [] V'' by simpa using hP'').nil_inv
+          subst V''
+          obtain ⟨hM, h', hlt'⟩ := h.fire hV hP hlt
+          have hI' := hIK _ (.expr (V.plug k) c kk a stk _) log _ _ rfl rfl (kept_fire hb hkx) hI
+          rw [asgPend_update (b := S.bx) (n := S.n) (v := S.z) hb, hM] at hI' ⊢
+          exact ih _ (hμ ▸ hlt') V k rfl _ h' hI'
+  · rcases h.step hS hV hp' hr with ⟨hmem, ⟨V'', k'', heq, h', hlt⟩ | ⟨fp, rfl, rfl, hcase⟩⟩
+    · rw [heq]
+      have hkept : Kept K M m' := by
+        rcases hmem with h1 | ⟨h1, h2⟩
+        · rw [h1]; exact Kept.refl _
+        · rw [h1, h2]; exact Kept.storeMem hkx _ _
+      exact ih _ (hμ ▸ hlt) V'' k'' rfl m' h' (hIK _ _ log M m' rfl rfl hkept hI)
+    · exact hfin V' _ fp hcase (hIK.same rfl rfl hI)
+end
+
+/-! ### Before the call -/
+
+section
+variable (X : Ctx) (m : Mem) (lhs f : Ast.Expr) (es : Array Ast.Expr) (fty : FunType) (gen : Bool) (tyg : QualType)
+  (catg : ValueCat) (lg : SrcPos) (bg : BlockId) (ty : QualType) (cat : ValueCat) (loc : SrcPos)
+  (o : CmpOp) (kc : CmpKind) (B : Ast.Expr) (fe : Bool) (tyc : QualType) (catc : ValueCat) (lc : SrcPos) (bx : Nat)
+
+/-- The comparison `(x = f(..)) op B`. -/
+abbrev acE : Ast.Expr :=
+  .mk (.cmp o kc (asgGE lhs f es fty gen tyg catg lg ty cat loc) B fe) tyc catc lc
+
+/-- **The comparison before the call**: its source, or its node over the assignment before the
+call (`AsgPre`) and `B` partly evaluated, its accesses off `bx`. -/
+inductive ACPre : RExpr → Prop
+  | src : ACPre (.src (acE lhs f es fty gen tyg catg lg ty cat loc o kc B fe tyc catc lc))
+  | node {kA kb} : AsgPre X m lhs f es fty gen tyg catg lg bg ty cat loc kA → PE X m B kb → TAvoid bx kb →
+      ACPre (.op (.cmp o kc (asgGE lhs f es fty gen tyg catg lg ty cat loc) B fe) tyc [kA, kb])
+end
+
+/-- The work left before the call. -/
+def acPW : RExpr → Nat
+  | .src (.mk (.cmp _ _ A B _) _ _ _) => μa (.src A) + μ (.src B) + 2
+  | .op _ _ [kA, kb] => μa kA + μ kb + 1
+  | _ => 0
+
+theorem WFrame.fill_inj (f : WFrame) {r r' : RExpr} (h : f.fill r = f.fill r') : r = r' := by
+  cases f <;> simp [WFrame.fill] at h <;> exact h
+
+theorem Wrap.plug_inj : ∀ (w : Wrap) {r r' : RExpr}, w.plug r = w.plug r' → r = r'
+  | [], _, _, h => h
+  | f :: w, _, _, h => f.fill_inj (Wrap.plug_inj w h)
+
+open Classical in
+/-- `acPW` of the term a wrapper holds. -/
+noncomputable def acPWw (w : Wrap) (r : RExpr) : Nat :=
+  if h : ∃ k, r = w.plug k then acPW h.choose else 0
+
+theorem acPWw_plug (w : Wrap) (k : RExpr) : acPWw w (w.plug k) = acPW k := by
+  have h : ∃ k', w.plug k = w.plug k' := ⟨k, rfl⟩
+  simp only [acPWw, h, dite_true]
+  rw [← w.plug_inj h.choose_spec]
+
+section
+variable {L : Linked} {a : Act} {m₀ : Mem} {lhs f B : Ast.Expr} {es : Array Ast.Expr} {fty : FunType} {gen : Bool}
+  {tyg : QualType} {catg : ValueCat} {lg : SrcPos} {bg : BlockId} {ty : QualType} {cat : ValueCat} {loc : SrcPos}
+  {o : CmpOp} {kc : CmpKind} {fe : Bool} {tyc : QualType} {catc : ValueCat} {lc : SrcPos} {bx : Nat} {vs : List Val}
+  {n : Nat} {sg : Bool} {al : Nat}
+
+theorem ACPre.done {k : RExpr}
+    (h : ACPre ⟨L, a⟩ m₀ lhs f es fty gen tyg catg lg bg ty cat loc o kc B fe tyc catc lc bx k) : k.done = none := by
+  cases h <;> rfl
+
+theorem ACPre.notPend {k : RExpr}
+    (h : ACPre ⟨L, a⟩ m₀ lhs f es fty gen tyg catg lg bg ty cat loc o kc B fe tyc catc lc bx k) : NotPend k := by
+  cases h <;> simp [NotPend]
+
+theorem AsgPre.reads {X : Ctx} {k : RExpr} (h : AsgPre X m₀ lhs f es fty gen tyg catg lg bg ty cat loc k) :
+    Reads k.touched := by
+  cases h with
+  | src => exact reads_nil
+  | node hpe hop => simpa [RExpr.touched, touchedList] using reads_append hpe.reads hop.reads
+
+theorem ACPre.reads {k : RExpr}
+    (h : ACPre ⟨L, a⟩ m₀ lhs f es fty gen tyg catg lg bg ty cat loc o kc B fe tyc catc lc bx k) :
+    Reads k.touched := by
+  cases h with
+  | src => exact reads_nil
+  | node hA hb _ => simpa [RExpr.touched, touchedList] using reads_append hA.reads hb.reads
+
+theorem ACPre.rmwOpen {k : RExpr}
+    (h : ACPre ⟨L, a⟩ m₀ lhs f es fty gen tyg catg lg bg ty cat loc o kc B fe tyc catc lc bx k) :
+    k.rmwOpen = false := by
+  cases h with
+  | src => rfl
+  | node hA hb _ =>
+    cases hA with
+    | src => simp [RExpr.rmwOpen, heldRead, rmwOpenList, hb.rmwOpen]
+    | node hpe hop =>
+      have hro := hop.rmwOpen
+      simp [RExpr.rmwOpen, heldRead, rmwOpenList, hpe.rmwOpen, hro, hb.rmwOpen]
+
+/-- The only ready call is the call. -/
+theorem ACPre.pos {k : RExpr} (hv : argVals ⟨L, a⟩ m₀ es.toList = some vs)
+    (h : ACPre ⟨L, a⟩ m₀ lhs f es fty gen tyg catg lg bg ty cat loc o kc B fe tyc catc lc bx k) :
+    ∀ fn args fty' gen' ty' kids x e', Plug k (.op (.call fn args fty' gen') ty' kids) x e' →
+      (∀ kd ∈ kids, kd.done.isSome) → ∃ fn'' gen'' ty'' fpf kas, Reads fpf ∧ ArgVals kas vs ∧
+        RExpr.op (.call fn args fty' gen') ty' kids = .op (.call fn'' es fty gen'') ty'' (.val (.ptr (.blk bg 0 .whole)) fpf :: kas) := by
+  intro fn args fty' gen' ty' kids y e' hp hkd
+  cases h with
+  | src => cases (plug_src hp).1
+  | node hA hb _ =>
+    rcases plug_pair hp with ⟨he, -⟩ | ⟨k₁, hp₁, -⟩ | ⟨k₁, hp₁, -⟩
+    · cases he
+    · cases hA with
+      | src => cases (plug_src hp₁).1
+      | node hpe hop => exact asg_pos hpe hop hv _ _ _ _ _ _ _ _ hp₁ hkd
+    · obtain ⟨e₀, he₀, -⟩ := plug_PE hp₁ hb; cases he₀
+
+theorem ACPre.inert (hkc : cmpIsInt kc) (hlv : AsgVar ⟨L, a⟩ m₀ lhs bx n sg al) {k r₀ x k' : RExpr}
+    (h : ACPre ⟨L, a⟩ m₀ lhs f es fty gen tyg catg lg bg ty cat loc o kc B fe tyc catc lc bx k)
+    (hp : Plug k r₀ x k') : InertOrCall L a m₀ r₀ := by
+  cases h with
+  | src => obtain ⟨rfl, -⟩ := plug_src hp; exact .inl (inert_src (by intros; simp))
+  | node hA hb _ =>
+    rcases plug_pair hp with ⟨rfl, -⟩ | ⟨k₁, hp₁, -⟩ | ⟨k₁, hp₁, -⟩
+    · exact .inl (inert_cmpV hkc fun f₁ f₂ hd₁ _ => by cases hA <;> simp [RExpr.done] at hd₁)
+    · cases hA with
+      | src => obtain ⟨rfl, -⟩ := plug_src hp₁; exact .inl (inert_src (by intros; simp))
+      | @node kl kr hpe hop =>
+        have hrd : Redexes L a m₀ (.op (.assign lhs (callGE f es fty gen tyg catg lg)) ty [kl, kr]) :=
+          .op (.inl (hlv.inert_node hpe (hop.rhsV 0))) (fun k hk' => by
+            simp at hk'; rcases hk' with rfl | rfl
+            · exact .pe hpe
+            · exact hop.redexes)
+        exact hrd.plug _ _ _ hp₁
+    · obtain ⟨_, he₀, -⟩ := plug_PE hp₁ hb; exact .inl he₀.inert
+
+theorem ACPre.inertRet (hkc : cmpIsInt kc) (hlv : AsgVar ⟨L, a⟩ m₀ lhs bx n sg al) {k r₀ x k' : RExpr}
+    (h : ACPre ⟨L, a⟩ m₀ lhs f es fty gen tyg catg lg bg ty cat loc o kc B fe tyc catc lc bx k)
+    (hp : PlugRet k r₀ x k') : InertOrCall L a m₀ r₀ := by
+  cases h with
+  | src => obtain ⟨rfl, -⟩ := plugRet_src hp; exact .inl (inert_src (by intros; simp))
+  | node hA hb _ =>
+    rcases plugRet_pair hp with rfl | ⟨k₁, hp₁⟩ | ⟨k₁, hp₁⟩
+    · exact .inl (inert_cmpV hkc fun f₁ f₂ hd₁ _ => by cases hA <;> simp [RExpr.done] at hd₁)
+    · cases hA with
+      | src => obtain ⟨rfl, -⟩ := plugRet_src hp₁; exact .inl (inert_src (by intros; simp))
+      | @node kl kr hpe hop =>
+        have hrd : Redexes L a m₀ (.op (.assign lhs (callGE f es fty gen tyg catg lg)) ty [kl, kr]) :=
+          .op (.inl (hlv.inert_node hpe (hop.rhsV 0))) (fun k hk' => by
+            simp at hk'; rcases hk' with rfl | rfl
+            · exact .pe hpe
+            · exact hop.redexes)
+        exact hrd.plugRet _ _ _ hp₁
+    · obtain ⟨_, he₀⟩ := plugRet_PE hp₁ hb; exact .inl he₀.inert
+
+/-- Before the call, there is a step inside, or the call is ready. -/
+theorem ACPre.progress (hv : argVals ⟨L, a⟩ m₀ es.toList = some vs) {k : RExpr} (h : ACPre ⟨L, a⟩ m₀ lhs f es fty gen tyg catg lg bg ty cat loc o kc B fe tyc catc lc bx k) :
+    (∃ r₀ x k', Plug k r₀ x k' ∧ r₀.isBuiltin = false ∧ Red ⟨L, a⟩ r₀ m₀ x m₀) ∨
+      ∃ fpf kas x k', Reads fpf ∧ ArgVals kas vs ∧ Plug k (readyG f es fty gen tyg bg fpf kas) x k' := by
+  cases h with
+  | src => exact .inl ⟨_, _, _, .here, rfl, .unfold rfl⟩
+  | node hA hb _ =>
+    cases hA with
+    | src => exact .inl ⟨_, _, _, .kid (i := 0) rfl .here, rfl, .unfold rfl⟩
+    | @node kl kr hpe hop =>
+      cases hdl : kl.done with
+      | none =>
+        obtain ⟨r₀, y, r', hp, ⟨e₀, he₀⟩, hred⟩ := exists_red hpe hdl
+        exact .inl ⟨_, _, _, .kid (i := 0) rfl (.kid (i := 0) rfl hp), he₀.not_builtin, hred⟩
+      | some _ =>
+        rcases hop.progress hv with ⟨r₀, y, r', hp, hb', hred⟩ | ⟨fpf, kas, hrf, hav, rfl⟩
+        · exact .inl ⟨_, _, _, .kid (i := 0) rfl (.kid (i := 1) rfl hp), hb', hred⟩
+        · exact .inr ⟨fpf, kas, .hole [], _, hrf, hav, .kid (i := 0) rfl (.kid (i := 1) rfl .here)⟩
+
+/-- **A step before the call** keeps the forms and lowers `acPW`. -/
+theorem ACPre.step (hkc : cmpIsInt kc) (hlv : AsgVar ⟨L, a⟩ m₀ lhs bx n sg al) (hfs : FnG ⟨L, a⟩ m₀ bg f (.src f))
+    (hv : argVals ⟨L, a⟩ m₀ es.toList = some vs) (hBv : (pureVal ⟨L, a⟩ m₀ B).isSome)
+    (hav : LoadsAvoid ⟨L, a⟩ m₀ bx B) {k r₀ x k' : RExpr} {M' : Mem}
+    (h : ACPre ⟨L, a⟩ m₀ lhs f es fty gen tyg catg lg bg ty cat loc o kc B fe tyc catc lc bx k)
+    (hp : Plug k r₀ x k') (hin : Inert L a m₀ r₀) (hred : Red ⟨L, a⟩ r₀ m₀ x M') :
+    M' = m₀ ∧ ACPre ⟨L, a⟩ m₀ lhs f es fty gen tyg catg lg bg ty cat loc o kc B fe tyc catc lc bx k' ∧
+      acPW k' < acPW k := by
+  have hgood : Good ⟨L, a⟩ m₀ lhs := by
+    obtain ⟨r, t, l, he, hb, -⟩ := hlv.var
+    subst he; exact .inr (.inl ⟨r, t, l, rfl, by simp [hb]⟩)
+  cases h with
+  | src =>
+    obtain ⟨rfl, rfl⟩ := plug_src hp
+    obtain ⟨es', hk, rfl, rfl⟩ := red_src_spine (n := .cmp _ _ _ _ _) trivial hred
+    simp [kidsOf] at hk; subst hk
+    exact ⟨rfl, .node .src (.src (.inl hBv)) TAvoid.src, by simp [acPW]⟩
+  | node hA hb hta =>
+    rcases plug_pair hp with ⟨rfl, rfl⟩ | ⟨kA', hp', rfl⟩ | ⟨kb', hp', rfl⟩
+    · obtain ⟨st, e, he, -⟩ := red_cmpNode hkc (by cases hA <;> rfl)
+        (fun _ _ he => by subst he; exact hb.not_pend) hred
+      cases hA <;> cases he
+    · cases hA with
+      | src =>
+        obtain ⟨rfl, rfl⟩ := plug_src hp'
+        cases hred with
+        | unfold hk' =>
+          simp [kidsOf] at hk'; subst hk'
+          exact ⟨rfl, .node (.node (.src hgood) .src) hb hta, by simp [acPW, μa, μ, μl, esz]⟩
+        | vmUnfold hk' => simp [vmKids] at hk'
+      | @node kl kr hpe hop =>
+        rcases plug_pair hp' with ⟨rfl, rfl⟩ | ⟨kl', hp'', rfl⟩ | ⟨kr', hp'', rfl⟩
+        · have := red_assign_rdone (fun _ _ h => PE.not_pend (h ▸ hpe)) (hop.rhsV 0).1 hred
+          simp [hop.done] at this
+        · obtain ⟨rfl, hpe', hlt⟩ := pe_plug_red hpe hp'' hred
+          exact ⟨rfl, .node (.node hpe' hop) hb hta, by simp only [acPW, μa, μl]; omega⟩
+        · have hin' : Inert L a m₀ r₀ := hin
+          obtain ⟨rfl, hc', hlt⟩ := hop.step hfs hv hp'' hin' hred
+          exact ⟨rfl, .node (.node hpe hc') hb hta, by simp only [acPW, μa, μl] at hlt ⊢; omega⟩
+    · obtain ⟨rfl, hb', hlt⟩ := pe_plug_red hb hp' hred
+      exact ⟨rfl, .node hA hb' (red_PE_avoid hb hta hav hp' hred), by simp only [acPW]; omega⟩
+
+/-- At the call, the caller's expression is the node with `x` partly evaluated and a hole. -/
+theorem ACPre.enter (hv : argVals ⟨L, a⟩ m₀ es.toList = some vs) {k : RExpr}
+    (h : ACPre ⟨L, a⟩ m₀ lhs f es fty gen tyg catg lg bg ty cat loc o kc B fe tyc catc lc bx k)
+    {fn gen' ty' fpf kas f' e'} (hav : ArgVals kas vs)
+    (hp : Plug k (.op (.call fn es fty gen') ty' (.val (.ptr (.blk bg 0 .whole)) fpf :: kas)) (.hole f') e') :
+    ∃ kl kb, PE ⟨L, a⟩ m₀ lhs kl ∧ PE ⟨L, a⟩ m₀ B kb ∧ TAvoid bx kb ∧
+      e' = .op (.cmp o kc (asgGE lhs f es fty gen tyg catg lg ty cat loc) B fe) tyc
+        [.op (.assign lhs (callGE f es fty gen tyg catg lg)) ty [kl, .hole f'], kb] := by
+  cases h with
+  | src => cases (plug_src hp).1
+  | @node kA kb hA hb hta =>
+    rcases plug_pair hp with ⟨he, -⟩ | ⟨k₁, hp₁, rfl⟩ | ⟨k₁, hp₁, -⟩
+    · cases he
+    · cases hA with
+      | src => cases (plug_src hp₁).1
+      | @node kl kr hpe hop =>
+        refine ⟨kl, kb, hpe, hb, hta, ?_⟩
+        rcases plug_pair hp₁ with ⟨he, -⟩ | ⟨k₂, hp₂, -⟩ | ⟨k₂, hp₂, rfl⟩
+        · cases he
+        · obtain ⟨e₀, he₀, -⟩ := plug_PE hp₂ hpe; cases he₀
+        · obtain ⟨-, fpf', kas', -, hav', rfl⟩ := hop.call_pos hv hp₂ (fun kd hkd => by
+            simp at hkd; rcases hkd with rfl | hkd
+            · simp [RExpr.done]
+            · exact hav.done kd hkd)
+          rcases readyG_plug hav' hp₂ with ⟨-, rfl⟩ | ⟨_, _, he⟩
+          · rfl
+          · cases he
+    · obtain ⟨e₀, he₀, -⟩ := plug_PE hp₁ hb; cases he₀
+
+end
+
+section
+variable {L : Linked} {E : EnvSpec} {I W : State × List Event → Prop} {K : BlockId → Prop} {a : Act} {m₀ : Mem}
+  {lhs f B : Ast.Expr} {es : Array Ast.Expr} {fty : FunType} {gen : Bool}
+  {tyg : QualType} {catg : ValueCat} {lg : SrcPos} {bg : BlockId} {ty : QualType} {cat : ValueCat} {loc : SrcPos}
+  {o : CmpOp} {kc : CmpKind} {fe : Bool} {tyc : QualType} {catc : ValueCat} {lc : SrcPos} {bx : Nat} {vs : List Val}
+  {n : Nat} {sg : Bool} {al : Nat} {u : Nat} {sym : String} {d : FunctionDecl} {b : FunctionBody}
+
+/-- **Before the call**: every run of `(x = f(..)) op B` under the wrapper reaches the callee's
+entry, the caller's expression the node with `x` and `B` partly evaluated and a hole. -/
+theorem reach_acEnter {w : Wrap} {c : ExprCont} {kk : Cont} {stk : List Frame} {log : List Event}
+    (hc : NotAsm c) (hw : w.PendFree) (hkc : cmpIsInt kc) (hk : CallOK L a u sym d b fty bg es vs m₀)
+    (hlv : AsgVar ⟨L, a⟩ m₀ lhs bx n sg al) (hfs : FnG ⟨L, a⟩ m₀ bg f (.src f))
+    (hv : argVals ⟨L, a⟩ m₀ es.toList = some vs) (hBv : (pureVal ⟨L, a⟩ m₀ B).isSome)
+    (hav : LoadsAvoid ⟨L, a⟩ m₀ bx B) (hIK : IKeep I K)
+    (hI : I (.expr (w.plug (.src (acE lhs f es fty gen tyg catg lg ty cat loc o kc B fe tyc catc lc))) c kk a stk m₀, log)) :
+    Reach (openLTS L E) I W (fun c' => ∃ kl kb fp, PE ⟨L, a⟩ m₀ lhs kl ∧ PE ⟨L, a⟩ m₀ B kb ∧ TAvoid bx kb ∧
+        Reads fp ∧ c' = (entryState L u d b m₀ vs (.internal (w.plug (.op (.cmp o kc (asgGE lhs f es fty gen tyg catg lg ty cat loc) B fe) tyc
+          [.op (.assign lhs (callGE f es fty gen tyg catg lg)) ty [kl, .hole fp], kb])) c kk a :: stk), log))
+      (.expr (w.plug (.src (acE lhs f es fty gen tyg catg lg ty cat loc o kc B fe tyc catc lc))) c kk a stk m₀, log) := by
+  refine reach_calls (L := L) (E := E) (log := log) (c := c) (k := kk) (a := a) (stk := stk)
+    (fun M r => M = m₀ ∧ ∃ k, r = w.plug k ∧
+      ACPre ⟨L, a⟩ m₀ lhs f es fty gen tyg catg lg bg ty cat loc o kc B fe tyc catc lc bx k) (acPWw w) hc
+    ?_ ?_ ?_ ?_ ?_ ?_ m₀ _ ⟨rfl, _, rfl, .src⟩
+  · rintro M r ⟨rfl, k, rfl, -⟩
+    exact hIK.same rfl rfl hI
+  · rintro M r ⟨rfl, k, rfl, h⟩ hd
+    simp [Wrap.plug_done w h.done] at hd
+  · rintro M r ⟨rfl, k, rfl, h⟩ hd
+    have hnc := w.not_conflict hw h.done h.notPend (not_exprConflict_of_reads h.reads)
+    have hpos : ∀ fn args fty' gen' ty' kids x e', Plug (w.plug k) (.op (.call fn args fty' gen') ty' kids) x e' →
+        (∀ kd ∈ kids, kd.done.isSome) → ∃ fn'' gen'' ty'' fpf kas, Reads fpf ∧ ArgVals kas vs ∧
+          RExpr.op (.call fn args fty' gen') ty' kids = .op (.call fn'' es fty gen'') ty'' (.val (.ptr (.blk bg 0 .whole)) fpf :: kas) := by
+      intro fn args fty' gen' ty' kids y e' hp hkd
+      rcases w.plug_inv hw h.done h.notPend hp with ⟨f', k₁, hf, he, -, -⟩ | ⟨r'', hp', -⟩
+      · cases f' <;> first | exact (hf _ rfl).elim | simp [WFrame.fill] at he
+      · exact h.pos hv _ _ _ _ _ _ _ _ hp' hkd
+    refine ⟨preOK_of_pos hk.fn hpos, fun r₀ x r' hp => ?_, fun r₀ x r' hp => ?_, hnc, ?_⟩
+    · rcases w.plug_inv hw h.done h.notPend hp with ⟨f', k₁, hf, rfl, hk₁, -⟩ | ⟨r'', hp', -⟩
+      · exact .inl (WFrame.inert_fill hf hk₁)
+      · exact h.inert hkc hlv hp'
+    · rcases w.plugRet_inv hw h.done h.notPend hp with ⟨f', k₁, hf, rfl, hk₁, -⟩ | ⟨r'', hp', -⟩
+      · exact .inl (WFrame.inert_fill hf hk₁)
+      · exact h.inertRet hkc hlv hp'
+    · intro fn args fty' gen' ty' kids y e' hp hkd' _
+      obtain ⟨fn'', gen'', ty'', fpf, kas, hrf, hav, he⟩ := hpos _ _ _ _ _ _ _ _ hp hkd'
+      rw [he] at hp
+      obtain ⟨s, hs'⟩ := hk.callee.callStep hk.fit hk.agree hk.ok hk.fn hk.pass hrf hp hav
+      exact ⟨none, s, hs'⟩
+  · rintro M r ⟨rfl, k, rfl, h⟩ hd
+    have hnc := w.not_conflict hw h.done h.notPend (not_exprConflict_of_reads h.reads)
+    rcases h.progress hv with ⟨r₀, x, k', hp, hb, hr⟩ | ⟨fpf, kas, x, k', hrf, hav, hp⟩
+    · exact step_of_red hnc hb (w.plug_lift hp) hr
+    · obtain ⟨s, hs'⟩ := hk.callee.callStep hk.fit hk.agree hk.ok hk.fn hk.pass hrf (w.plug_lift hp) hav
+      exact ⟨s, .call hnc hs' (w.plug_rmwOpen hw h.rmwOpen)⟩
+  · rintro M r ⟨rfl, k, rfl, h⟩ hd r₀ y r' m' hp hin hred
+    obtain ⟨r'', hp', rfl⟩ := w.red_inv hw h.done h.notPend hp hred
+    obtain ⟨rfl, h', hlt⟩ := h.step hkc hlv hfs hv hBv hav hp' hin hred
+    exact ⟨⟨rfl, _, rfl, h'⟩, by rw [acPWw_plug, acPWw_plug]; exact hlt⟩
+  · rintro M r ⟨rfl, k, rfl, h⟩ hd l' s hcs'
+    obtain ⟨rfl, fn, gen', ty', fpf, kas, f', e', hrf, hav, hp, hfr, rfl⟩ :=
+      hk.callee.enter hk.fit hk.fn (fun fn args fty' gen' ty' kids y e' hp hkd => by
+        rcases w.plug_inv hw h.done h.notPend hp with ⟨f', k₁, hf, he, -, -⟩ | ⟨r'', hp', -⟩
+        · cases f' <;> first | exact (hf _ rfl).elim | simp [WFrame.fill] at he
+        · exact h.pos hv _ _ _ _ _ _ _ _ hp' hkd) hcs'
+    rcases w.plug_inv hw h.done h.notPend hp with ⟨f'', k₁, hf, he, -, -⟩ | ⟨r'', hp', rfl⟩
+    · cases f'' <;> first | exact (hf _ rfl).elim | simp [WFrame.fill] at he
+    obtain ⟨kl, kb, hpe, hb, hta, rfl⟩ := h.enter hv hav hp'
+    exact ⟨rfl, .done (.inl ⟨kl, kb, f', hpe, hb, hta, hfr, rfl⟩)⟩
+
+end
+
+/-! ### The leaf -/
+
+section
+variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {a : Act} {m₀ : Mem}
+  {lhs f B : Ast.Expr} {es : Array Ast.Expr} {fty : FunType} {gen : Bool}
+  {tyg : QualType} {catg : ValueCat} {lg : SrcPos} {bg : BlockId} {ty : QualType} {cat : ValueCat} {loc : SrcPos}
+  {o : CmpOp} {kc : CmpKind} {fe : Bool} {tyc : QualType} {catc : ValueCat} {lc : SrcPos} {bx : Nat} {vs : List Val}
+  {n : Nat} {sg : Bool} {al : Nat} {u : Nat} {sym : String} {d : FunctionDecl} {b : FunctionBody}
+  {Pre : List Event → List Val → Mem → Prop} {Post : List Event → List Val → Mem → Val → List Event → Mem → Prop}
+
+/-- **`(x = f(..)) op B` is an operand** (`OpReach`), `f` with an open specification returning
+an integer `z`, `x` an integer variable whose cell is `bx` (`AsgVar`, at the call and at every
+return memory), `B` a pure operand with value `y` at `m₀` whose reads avoid `bx` and whose values
+the call and the store keep. The comparison's value is that of `z` (the assignment's value,
+`Red.assign`) with `y`; the store of `z` is still pending (`ps = [asgPend bx n z]`, in the return
+memory `Mr`) or made (`PendsFired`, its memory `storeMem Mr bx n z`, `asgPend_fired`). -/
+theorem OpReach.asgCallCmp (hIK : IKeep I K) {log₀ : List Event} {y : Int} (hkc : cmpIsInt kc)
+    (hS : OpenSpec L E I W u d b Pre Post) (hk : CallOK L a u sym d b fty bg es vs m₀)
+    (hK : ∀ b, K b → b < m₀.next) (hkx : ¬ K bx)
+    (hpre : Pre log₀ vs m₀) (hint : ∀ w log' M, Post log₀ vs m₀ w log' M → ∃ z : Int, w = .int z)
+    (hfs : FnG ⟨L, a⟩ m₀ bg f (.src f)) (hv : argVals ⟨L, a⟩ m₀ es.toList = some vs)
+    (hlv : AsgVar ⟨L, a⟩ m₀ lhs bx n sg al)
+    (hlvR : ∀ w log' M, Post log₀ vs m₀ w log' M → AsgVar ⟨L, a⟩ M lhs bx n sg al)
+    (hBv : pureVal ⟨L, a⟩ m₀ B = some y) (hav : LoadsAvoid ⟨L, a⟩ m₀ bx B)
+    (hag : ∀ z log' M, Post log₀ vs m₀ (.int z) log' M →
+      (∀ e₀, Sub e₀ B → ValsAgree ⟨L, a⟩ M m₀ e₀) ∧ ∀ e₀, Sub e₀ B → ValsAgree ⟨L, a⟩ (storeMem M bx n z) m₀ e₀) :
+    OpReach L E I W Q a (acE lhs f es fty gen tyg catg lg ty cat loc o kc B fe tyc catc lc)
+      (fun M log => M = m₀ ∧ log = log₀) fun r ps M' log' => ∃ Mr z, Post log₀ vs m₀ (.int z) log' Mr ∧ MemOK Mr ∧
+        r = (if cmpNum o z y then 1 else 0) ∧
+        ((ps = [asgPend bx n z] ∧ M' = Mr) ∨ (ps = [] ∧ PendsFired [asgPend bx n z] Mr M')) := by
+  intro w c kk stk M log hc hstk hw ⟨hM, hl⟩ hI hcont
+  subst M log
+  refine (reach_acEnter hc hw hkc hk hlv hfs hv (by rw [hBv]; rfl) hav hIK hI).bind ?_
+  rintro _ ⟨kl, kb, fp, hpe, hb, hta, hfp, rfl⟩
+  refine hS log₀ Q m₀ _ vs hstk (hIK _ _ log₀ m₀ _ rfl rfl (Kept.pushArgs hk.fit hk.ok hK) hI) hk.ok hpre
+    fun k' m₂ a' w' log' hI' hfn hu hok₂ hpo => ?_
+  obtain ⟨z, rfl⟩ := hint _ _ _ hpo
+  have hcore : PlugRet (.op (.cmp o kc (asgGE lhs f es fty gen tyg catg lg ty cat loc) B fe) tyc
+      [.op (.assign lhs (callGE f es fty gen tyg catg lg)) ty [kl, .hole fp], kb]) (.hole fp)
+      (.val (.int z) fp.settleCall)
+      (.op (.cmp o kc (asgGE lhs f es fty gen tyg catg lg ty cat loc) B fe) tyc
+      [.op (.assign lhs (callGE f es fty gen tyg catg lg)) ty [kl, .val (.int z) fp.settleCall], kb]) :=
+    .kid (i := 0) rfl (.kid (i := 1) rfl .here)
+  refine reach_retInternal (by rw [hfn, hu]; exact hk.callee.retMem) ((ScalarVal.int z).passable _)
+    (by rw [hfn]; exact hk.callee.noreturn) ⟨fp, _, w.plugRet_lift hcore⟩ hI' fun fp' e' hpr => ?_
+  rcases w.plugRet_inv hw rfl (by simp [NotPend]) hpr with ⟨f', k₀, hf, he, -, -⟩ | ⟨r'', hp', rfl⟩
+  · cases f' <;> first | exact (hf _ rfl).elim | simp [WFrame.fill] at he
+  obtain rfl : r'' = .op (.cmp o kc (asgGE lhs f es fty gen tyg catg lg ty cat loc) B fe) tyc
+      [.op (.assign lhs (callGE f es fty gen tyg catg lg)) ty [kl, .val (.int z) fp.settleCall], kb] := by
+    rcases plugRet_pair_eq hp' with ⟨he, -⟩ | ⟨k₁, hpr₁, rfl⟩ | ⟨k₂, hpr₂, -⟩
+    · cases he
+    · rw [plugRet_asgHole hpe hpr₁]
+    · obtain ⟨e₀, he₀⟩ := plugRet_PE hpr₂ hb; cases he₀
+  let S : ACS := ⟨lhs, callGE f es fty gen tyg catg lg, ty, o, kc, asgGE lhs f es fty gen tyg catg lg ty cat loc,
+    B, fe, tyc, bx, n, sg, al, z, y⟩
+  have hlvR' := hlvR _ _ _ hpo
+  have hSo : S.OK L a m₀ (m₂.freeAll k'.scopes) :=
+    ⟨hkc, hlvR', hBv, hav, (hag _ _ _ hpo).1, (hag _ _ _ hpo).2⟩
+  refine reach_acPost (S := S) hIK hSo hkx hw.settleCall hc ?_ w.settleCall _ _
+    ⟨_, _, rfl, .node (asgVar_pe_mem hlv hpe) (reads_settleCall hfp), hb, hta⟩
+    (hIK _ _ log' m₂ _ rfl rfl (Kept.freeAll m₂ _) hI')
+  rintro V' M₃ fp₃ (⟨hP, rfl⟩ | ⟨rfl, rfl⟩) hI₃
+  · exact hcont _ _ V' (.inr rfl) hP _ fp₃ _ log' ⟨_, z, hpo, hok₂, rfl, .inl ⟨rfl, rfl⟩⟩ hI₃
+  · obtain ⟨blk, hbk, hokc⟩ := hlvR'.cell
+    refine hcont _ [] _ (.inr rfl) (.nil _) _ fp₃ _ log' ⟨_, z, hpo, hok₂, rfl, .inr ⟨rfl, ?_⟩⟩ hI₃
+    refine .fire 0 _ rfl (by simpa [asgPend] using hbk) hokc.2.1 ?_
+    rw [asgPend_update (b := bx) (n := n) (v := z) hbk]
+    exact .nil _
+
+end
+
+end VerifiedCC.Logic.VCG
