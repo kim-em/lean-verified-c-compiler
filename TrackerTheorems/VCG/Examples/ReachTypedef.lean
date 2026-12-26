@@ -35,6 +35,6 @@ theorem typedefEntryReach {L : Linked} {E : EnvSpec} (hT : L.target = .x86_64_li
     Reach (openLTS L E) I W Q
       (.stmt s k (bindFrom A₀ ["n"] m.next) stk (pushArgs (L.declTy u) m [myintParam] [.int x]), log) :=
   reach_vcg_entry (xs := ["n"]) hok rfl rfl (by simp)
-    (ParamsOK.consInt (hT ▸ myintParam_ok) hx hv ParamsOK.nil') hI (fun M' hF => h M' (by simpa [namedSlots, svOf] using hF))
+    (ParamsOK.consInt (hT ▸ myintParam_ok) hx hv ParamsOK.nil') hI (fun M' _ hF => h M' (by simpa [namedSlots, svOf] using hF))
 
 end VerifiedCC.Logic.VCG.Examples

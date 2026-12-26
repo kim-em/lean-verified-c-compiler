@@ -10,11 +10,20 @@ import TrackerTheorems.VCG.Tactic
 nauty's `FIRSTBITNZ(x)` (nauty.h:608-615, `WORDSIZE` 64, `HAVE_HWLZCNT`
 0) is a tree of seven mask tests and eight lookups in the global table
 `leftbit` (nautil.c:57-74). `fbnzE` is its expansion as lvcc's frontend
-gives it, its 15 reads of `x` (`r0` to `r14`) and its source positions
-(`l0` to `l92`) left open, `tS` the type of `x` (an `unsigned long`).
+gives it, its 15 occurrences of the operand `x` (the nodes `n0` to `n14`, at
+positions `q0` to `q14`; an evaluation evaluates three of them, in the
+mask tests, and one in a lookup's index, the arms selected under C17
+6.5.15p4) and its other source positions (`l0` to `l92`) left open, `tS` the type of `x` (an `unsigned long`).
 `cs_fbnz`, an expression rule of `c_val` (`@[c_expr]`), says it evaluates, with
-no undefined behaviour, to `fbN x` (the model's first-set-bit index) for
-any `x < 2 ^ 64` the reads give, with `leftbit` holding `lbN`.
+no undefined behaviour, to `fbN x` (the model's first-set-bit index,
+counted from the most significant bit: the leading-zero count, 63 at
+`x = 1` and 64 at `x = 0`) for any `x < 2 ^ 64` the reads give (as a
+`CS` fact; `exec_CS` turns it into the operational evaluation of a
+`NotAsm` context), with `leftbit` holding `lbN` (`IntsAt`), given the
+unit's lookup (`L.units[u]? = some P`), the global's declaration in it
+(`P.globals.toList.find? (·.symbol == "leftbit") = some g`) and its exact
+type (`g.type = tLB`), `leftbit`'s resolution to its block, the target
+(x86-64) and the block's alignment.
 -/
 
 namespace VerifiedCC.Logic.VCG
@@ -29,7 +38,8 @@ def leftbitTab : List Nat :=
   [8, 7, 6, 6] ++ List.replicate 4 5 ++ List.replicate 8 4 ++ List.replicate 16 3 ++ List.replicate 32 2 ++
     List.replicate 64 1 ++ List.replicate 128 0
 
-/-- `leftbit[j]`. -/
+/-- `leftbit[j]` for `j < 256`; `0` elsewhere (a totalisation of the
+proof model, not a C value: `leftbit[256]` is out of bounds). -/
 def lbN (j : Nat) : Nat := leftbitTab.getD j 0
 
 /-- `FIRSTBITNZ(x)` (nauty.h:608-615). -/
@@ -148,7 +158,8 @@ theorem natCast_ite (c : Prop) [Decidable c] (a b : Nat) :
     ((if c then a else b : Nat) : Int) = if c then (a : Int) else (b : Int) := by
   split <;> rfl
 
-/-- A zero mask over bits `k ..< n` of `x < 2 ^ n` bounds `x` below `2 ^ k`. -/
+/-- A mask `M` with every bit `k ..< n` set, and `x &&& M = 0` for
+`x < 2 ^ n`, bounds `x` below `2 ^ k`. -/
 theorem lt_of_and_zero {x n k M : Nat} (hx : x < 2 ^ n) (h : ((x &&& M : Nat) : Int) = 0)
     (hM : ∀ i < n, k ≤ i → M.testBit i = true) : x < 2 ^ k := by
   have h' : x &&& M = 0 := by exact_mod_cast h
