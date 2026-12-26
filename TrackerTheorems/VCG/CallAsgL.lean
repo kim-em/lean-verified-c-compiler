@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import TrackerTheorems.VCG.CallAsg
+import TrackerTheorems.VCG.CallFrame
 import VerifiedCCLogic.AssignLv
 import VerifiedCCLogic.SubVals
 
@@ -521,6 +522,88 @@ theorem reach_asgCallGLStmt {I W Q : State × List Event → Prop} {K : BlockId 
   Only.reachK only_exprS hI <| reach_asgCallGL notAsm_discard hS hstk hk hIK hK hkx (hIK.same rfl rfl hI) hpre hint
     hfs hv hlv hlvR hagR fun z log' M _ hpo hok hI' =>
       Only.reachK only_discardV hI' (h z log' M hpo hok (hIK.same rfl rfl hI'))
+end
+
+/-! ### Over the frame -/
+
+section
+variable {L : Linked} {E : EnvSpec} {log : List Event} {u : Nat} {sym : String}
+  {d : FunctionDecl} {b : FunctionBody} {fty : FunType} {bg : BlockId} {es : Array Ast.Expr} {vs : List Val}
+  {lhs f : Ast.Expr} {gen : Bool} {tyg : QualType} {catg : ValueCat} {lg : SrcPos} {ty : QualType} {cat : ValueCat}
+  {loc : SrcPos} {bx : BlockId} {off n : Nat} {sg : Bool} {al : Nat} {k : Cont} {stk : List Frame}
+  {I W Q : State × List Event → Prop} {K : BlockId → Prop} {Pre : List Event → List Val → Mem → Prop}
+  {Post : List Event → List Val → Mem → Val → List Event → Mem → Prop}
+  {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem}
+
+/-- A call keeps an unshared block below its memory's `next` unshared. -/
+theorem _root_.VerifiedCC.Logic.KeepsOn.unshared {m M' : Mem} {bs : List BlockId} {cs : List PlaceCon} (hC : KeepsOn m M' bs cs)
+    {b' : BlockId} (hb : b' < m.next) (hsh : ∀ blk, m.blocks b' = some blk → blk.shared = false) :
+    ∀ blk, M'.blocks b' = some blk → blk.shared = false := by
+  intro blk e
+  by_cases hm : b' ∈ bs
+  · have hs := hC.shape b' hm hb
+    cases hM : m.blocks b' with
+    | none => rw [hM] at hs; simp only [BlkShape] at hs; rw [hs] at e; cases e
+    | some o =>
+      rw [hM] at hs
+      obtain ⟨-, -, h, -⟩ := hs.life e
+      rw [h]; exact hsh o hM
+  · rw [hC.old b' hb hm] at e; exact hsh blk e
+
+/-- **`lhs = f(…)` over the frame, `lhs` a place in an unshared block below
+the entry memory's `next`** (`reach_asgCallGL`, in any `NotAsm c`): the
+callee's postcondition gives `KeepsOn M M' bs cs` (`hPK`); the
+continuation gets the frame over the overlay with the written blocks
+forgotten and `z`'s bytes written at the place on both sides
+(`FrB.setMem_lt`). -/
+theorem reach_vcg_asgCallGL (hF : FrB true L m₀ A S M) {c : ExprCont} (hc : NotAsm c)
+    (hS : OpenSpec L E I W u d b Pre Post) (hstk : Internal stk) (hk : CallOK L A u sym d b fty bg es vs M)
+    (hIK : IKeep I K) (hK : ∀ b', K b' → b' < m₀.next) (hbx : bx < m₀.next)
+    (hsh : ∀ blk, M.blocks bx = some blk → blk.shared = false) (hkx : ¬ K bx)
+    (hI : I (.expr (.src (asgGE lhs f es fty gen tyg catg lg ty cat loc)) c k A stk M, log))
+    (hpre : Pre log vs M) (hint : ∀ w log' M', Post log vs M w log' M' → ∃ z : Int, w = .int z)
+    (hfs : FnG ⟨L, A⟩ M bg f (.src f)) (hv : argVals ⟨L, A⟩ M es.toList = some vs)
+    (hlv : AsgPlace ⟨L, A⟩ M lhs bx off n sg al)
+    (hlvR : ∀ w log' M', Post log vs M w log' M' → AsgPlace ⟨L, A⟩ M' lhs bx off n sg al)
+    (hagR : ∀ w log' M', Post log vs M w log' M' → AllSub (ValsAgree ⟨L, A⟩ M' M) lhs)
+    (bs : List BlockId) (hPK : ∀ w log' M', Post log vs M w log' M' → ∃ cs, KeepsOn M M' bs cs)
+    (h : ∀ (z : Int) log' M' cs fp, Post log vs M (.int z) log' M' → KeepsOn M M' bs cs →
+      FrB true L (setMem (overlay m₀ M' bs cs) bx off (asgBytes n z)) A (forget S bs)
+        (setMem M' bx off (asgBytes n z)) →
+      I (.expr (.val (.int z) fp) c k A stk (setMem M' bx off (asgBytes n z)), log') →
+      Reach (openLTS L E) I W Q (.expr (.val (.int z) fp) c k A stk (setMem M' bx off (asgBytes n z)), log')) :
+    Reach (openLTS L E) I W Q (.expr (.src (asgGE lhs f es fty gen tyg catg lg ty cat loc)) c k A stk M, log) :=
+  reach_asgCallGL hc hS hstk hk hIK (fun b' hb => Nat.lt_of_lt_of_le (hK b' hb) hF.base.chain.next_le) hkx hI
+    hpre hint hfs hv hlv hlvR hagR fun z log' M' fp hpo hok hI' => by
+      obtain ⟨cs, hC⟩ := hPK _ log' M' hpo
+      have hb' : bx < M.next := Nat.lt_of_lt_of_le hbx hF.base.chain.next_le
+      exact h z log' M' cs fp hpo hC ((hF.overwrite hC hok).setMem_lt hbx (hC.unshared hb' hsh) off _) hI'
+
+/-- **`lhs = f(…);` over the frame, `lhs` a place** (`reach_asgCallGLStmt`):
+the statement form of `reach_vcg_asgCallGL`. -/
+theorem reach_vcg_asgCallGLStmt (hF : FrB true L m₀ A S M)
+    (hS : OpenSpec L E I W u d b Pre Post) (hstk : Internal stk) (hk : CallOK L A u sym d b fty bg es vs M)
+    (hIK : IKeep I K) (hK : ∀ b', K b' → b' < m₀.next) (hbx : bx < m₀.next)
+    (hsh : ∀ blk, M.blocks bx = some blk → blk.shared = false) (hkx : ¬ K bx)
+    (hI : I (.stmt (.expr (asgGE lhs f es fty gen tyg catg lg ty cat loc)) k A stk M, log))
+    (hpre : Pre log vs M) (hint : ∀ w log' M', Post log vs M w log' M' → ∃ z : Int, w = .int z)
+    (hfs : FnG ⟨L, A⟩ M bg f (.src f)) (hv : argVals ⟨L, A⟩ M es.toList = some vs)
+    (hlv : AsgPlace ⟨L, A⟩ M lhs bx off n sg al)
+    (hlvR : ∀ w log' M', Post log vs M w log' M' → AsgPlace ⟨L, A⟩ M' lhs bx off n sg al)
+    (hagR : ∀ w log' M', Post log vs M w log' M' → AllSub (ValsAgree ⟨L, A⟩ M' M) lhs)
+    (bs : List BlockId) (hPK : ∀ w log' M', Post log vs M w log' M' → ∃ cs, KeepsOn M M' bs cs)
+    (h : ∀ (z : Int) log' M' cs, Post log vs M (.int z) log' M' → KeepsOn M M' bs cs →
+      FrB true L (setMem (overlay m₀ M' bs cs) bx off (asgBytes n z)) A (forget S bs)
+        (setMem M' bx off (asgBytes n z)) →
+      I (.stmt .null k A stk (setMem M' bx off (asgBytes n z)), log') →
+      Reach (openLTS L E) I W Q (.stmt .null k A stk (setMem M' bx off (asgBytes n z)), log')) :
+    Reach (openLTS L E) I W Q (.stmt (.expr (asgGE lhs f es fty gen tyg catg lg ty cat loc)) k A stk M, log) :=
+  reach_asgCallGLStmt hS hstk hk hIK (fun b' hb => Nat.lt_of_lt_of_le (hK b' hb) hF.base.chain.next_le) hkx hI
+    hpre hint hfs hv hlv hlvR hagR fun z log' M' hpo hok hI' => by
+      obtain ⟨cs, hC⟩ := hPK _ log' M' hpo
+      have hb' : bx < M.next := Nat.lt_of_lt_of_le hbx hF.base.chain.next_le
+      exact h z log' M' cs hpo hC ((hF.overwrite hC hok).setMem_lt hbx (hC.unshared hb' hsh) off _) hI'
+
 end
 
 end VerifiedCC.Logic.VCG
