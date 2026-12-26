@@ -134,4 +134,22 @@ theorem nextSpecV {L : Linked} {E : EnvSpec} {u bl : Nat} (hT : L.target = Targe
        simp_all [scanC, Int.natCast_add, Int.natCast_mul]
        try omega)
 
+
+/-- A caller of `nextSpecV` whose `leftbit` block has recorded alignment 1
+at a fixed address that 4 divides (`BlkAligned`'s second case). -/
+example {L : Linked} {E : EnvSpec} {u bl : Nat} (hT : L.target = Target.x86_64_linux)
+    (hu : L.units[u]? = some nautil) (hres : L.resolve u "leftbit" = some bl)
+    {log : List Event} {Q : State → Prop} {ws : List (BitVec 64)} {mN : Nat} {pos : Int} {bs : BlockId}
+    {off : Nat} {m : Mem} {stk : List Frame} (hlen : ws.length = mN) (hm1 : 1 ≤ mN) (hm : 64 * mN < 2 ^ 31)
+    (hp0 : -1 ≤ pos) (hp1 : pos < 64 * mN) (hok : MemOK m)
+    (hS : IntsAt m bs off 8 false mN (fun i => (wordN ws i : Int)))
+    (hLB : IntsAt m bl 0 4 true 256 (fun j => (lbN j : Int)))
+    (hfix : ∀ blk, m.blocks bl = some blk → blk.align = 1 ∧ blk.addr = some 0x2000)
+    (hk : ∀ (k : Cont) m₂ (a' : Act), a'.fn = nextDecl → Keeps m (m₂.freeAll k.scopes) →
+      MemOK (m₂.freeAll k.scopes) → Exec L E log Q (.ret (.int (nextC ws mN pos)) k a' stk m₂)) :
+    Exec L E log Q (.stmt nextBody.body (.endBlock (List.range' m.next 3) .stop) (nPA u m.next) stk
+      (pushArgs (L.declTy u) m nextBody.params.toList [.ptr (.blk bs off .whole), .int (mN : Int), .int pos])) :=
+  nextSpecV (E := E) hT hu hres log Q ws mN pos bs off m stk hlen hm1 hm hp0 hp1 hok hS hLB
+    (fun blk hb => .inr ⟨0x2000, (hfix blk hb).2, by decide⟩) hk
+
 end VerifiedCC.Logic.VCG.Examples

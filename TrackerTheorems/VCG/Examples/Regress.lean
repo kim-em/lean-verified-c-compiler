@@ -159,6 +159,34 @@ example (X : Ctx) (m : Mem) (P : Program) (gv : GlobalVar) (b : BlockId) (f : Na
     .inr ⟨0x1000, (hfix blk hb).2, by decide⟩
   c_val
 
+/-- `g[2]` with the block at a fixed address that 16 divides, recorded
+alignment 1: `BlkAligned blk 16` weakened to the decay's 4
+(`BlkAligned.mono`), at the current memory. -/
+example (X : Ctx) (m : Mem) (P : Program) (gv : GlobalVar) (b : BlockId) (f : Nat → Int) (l : SrcPos)
+    (hT : X.L.target = .x86_64_linux) (hu : X.L.units[X.act.unit]? = some P)
+    (hres : X.L.resolve X.act.unit "g" = some b) (hA : IntsAt m b 0 4 true 3 f)
+    (hg : P.globals.toList.find? (·.symbol == "g") = some gv) (hgt : gv.type = rgA3)
+    (hal : ∀ blk, m.blocks b = some blk → BlkAligned blk 16) :
+    pureVal X m (.mk (.conv .lvalue (.mk (.deref (.mk (.ptrAdd (.mk (.conv .arrayDecay
+        (.mk (.var (.global "g" none)) rgA3 .lvalue l) false false []) rgPI .rvalue l)
+        (.mk (.intConst 2) rgI .rvalue l) 4 false) rgPI .rvalue l) true) rgI .lvalue l)
+        false false []) rgI .rvalue l) = some (f 2) := by
+  c_val
+
+/-- The same with the table and `BlkAligned blk 16` known in the caller's
+memory `m₀` only, carried through the frame. -/
+example (L : Linked) (A : Act) (S : List Scope) (m₀ M : Mem) (P : Program) (gv : GlobalVar) (b : BlockId)
+    (f : Nat → Int) (l : SrcPos) (hF : Fr L m₀ A S M)
+    (hT : L.target = .x86_64_linux) (hu : L.units[A.unit]? = some P)
+    (hres : L.resolve A.unit "g" = some b) (hA : IntsAt m₀ b 0 4 true 3 f)
+    (hg : P.globals.toList.find? (·.symbol == "g") = some gv) (hgt : gv.type = rgA3)
+    (hal : ∀ blk, m₀.blocks b = some blk → BlkAligned blk 16) :
+    pureVal ⟨L, A⟩ M (.mk (.conv .lvalue (.mk (.deref (.mk (.ptrAdd (.mk (.conv .arrayDecay
+        (.mk (.var (.global "g" none)) rgA3 .lvalue l) false false []) rgPI .rvalue l)
+        (.mk (.intConst 2) rgI .rvalue l) 4 false) rgPI .rvalue l) true) rgI .lvalue l)
+        false false []) rgI .rvalue l) = some (f 2) := by
+  c_val
+
 /-- `g[2]` with the table and its block's alignment (16, stronger than
 the decay's 4) known in the caller's memory `m₀` only, carried through
 the frame. -/
