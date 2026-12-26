@@ -14,9 +14,12 @@ An operand of `!`, `&&` or `||` may also be a pure pointer (`ptrVal`),
 as in `!p || !p->next` or `p && p->next`: its truth is its comparison
 with null (C17 6.5.3.3p5, 6.5.13p3, 6.5.14p3), 0 for a null pointer and
 1 for a pointer into a live block, a nonzero address or an ambiguous
-pointer with both candidates live (`ptrTruthVal`, `opTruth`); a pointer
-into a dead block, an ambiguous pointer with a dead candidate, or a bare
-pointer as the whole condition (#1154), is outside `condVal`.
+pointer with both candidates live (`ptrTruthVal`, `opTruth`). Where
+the evaluation needs the truth of a pointer into a dead block or of an
+ambiguous pointer with a dead candidate, `ptrTruthVal` gives none, so the
+condition has no `condVal` (a skipped operand, as `p` in `1 || p` or
+`0 && p`, is not needed); a bare pointer as the whole condition (#1154)
+is outside `condVal`.
 
 `p == q` and `p != q` (`Red.ptrEq`) are covered where `Mem.PtrEq`
 determines the outcome (`ptrEqVal`, `ptrEqVal_det`): two pointers into
@@ -1146,7 +1149,9 @@ theorem opVal_int {X : Ctx} {m : Mem} {e : Ast.Expr} {k : IntKind} (ht : e.ty.ty
   cases hc : condVal X m e <;> simp [opVal, opTruth, hc, ht]
 
 /-- **The truth `truth` gives a pointer** is its `ptrTruthVal`, compared
-with 0. -/
+with 0, whenever `ptrTruthVal` gives one (one way: where it gives none,
+`truth` may still give a truth, e.g. under a recorded choice of a live
+candidate). -/
 theorem truth_ptr {m : Mem} {p : Ptr} {x : Int} (h : ptrTruthVal m p = some x) : truth m (.ptr p) = some (x != 0) := by
   cases p with
   | addr a => simp only [ptrTruthVal, Option.some.injEq] at h; subst h; by_cases ha : a = 0#64 <;> simp [truth, Mem.norm, Mem.ptrTruth, ha]

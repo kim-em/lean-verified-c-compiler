@@ -65,8 +65,9 @@ example {X : Ctx} {m : Mem} {a n : Ast.Expr} {b₁ b₂ : BlockId} {i : Nat} {ty
 /-! ### An ambiguous pointer as an operand of `!`, `&&` or `||`
 
 canonio.c:70, `if (!g || !h || !lab || !ptn || !orbits) return 1;`, each
-a fresh `malloc` result, ambiguous when its address is also one past the
-end of another exposed live block. -/
+a fresh `malloc` result. In the model a successful `malloc` result can be
+ambiguous (`OfAbi.ptr`, `Mem.IntToPtr.two`): when the new block begins
+where another exposed live block ends. -/
 
 /-- `int`. -/
 abbrev intT : QualType := .mk (.int .int) {} none
@@ -78,12 +79,13 @@ example {m : Mem} {b₁ b₂ : BlockId} {i : Nat} (h₁ : m.isAlive b₁) (h₂ 
     truth { m with ambChoice := fun _ => c } (.ptr (.amb b₁ b₂ i .whole)) = some true :=
   truth_ptr (m := { m with ambChoice := fun _ => c }) (ptv_amb (m := { m with ambChoice := fun _ => c }) h₁ h₂)
 
-/-- `b₁` dead: no truth (the stated limit; the choice decides). -/
+/-- `b₁` dead: `ptrTruthVal` gives none (the stated limit; `truth` may
+still give one, by the recorded choice). -/
 example {m : Mem} {b₁ b₂ : BlockId} {i : Nat} {s : PtrSub} (hd : m.aliveB b₁ = false) :
     ptrTruthVal m (.amb b₁ b₂ i s) = none := by
   simp [ptrTruthVal, hd]
 
-/-- `b₂` dead: no truth either. -/
+/-- `b₂` dead: `ptrTruthVal` gives none too. -/
 example {m : Mem} {b₁ b₂ : BlockId} {i : Nat} {s : PtrSub} (hd : m.aliveB b₂ = false) :
     ptrTruthVal m (.amb b₁ b₂ i s) = none := by
   simp [ptrTruthVal, hd]
@@ -106,6 +108,67 @@ example {X : Ctx} {m : Mem} {g h : Ast.Expr} {b₁ b₂ b : BlockId} {i o : Nat}
     (hg : ptrVal X m g = some (.amb b₁ b₂ i .whole)) (hh : ptrVal X m h = some (.blk b o .whole)) :
     condVal X m (.mk (.logOr (.mk (.logNot g) intT .rvalue loc) (.mk (.logNot h) intT .rvalue loc)) ty cat loc) =
       some 0 := by
+  have : ptrDst g.ty.ty = true := by simp [htg, ptrDst]
+  have : ptrDst h.ty.ty = true := by simp [hth, ptrDst]
+  rw [show condVal X m (.mk (.logOr (.mk (.logNot g) intT .rvalue loc) (.mk (.logNot h) intT .rvalue loc)) ty cat
+    loc) = some _ by c_val]
+  rfl
+
+/-- `g && h`, both ambiguous with their candidates live, by `c_val`: 1
+(the right operand evaluated, C17 6.5.13p3-4). -/
+example {X : Ctx} {m : Mem} {g h : Ast.Expr} {b₁ b₂ c₁ c₂ : BlockId} {i j : Nat} {q : QualType} {ty : QualType}
+    {cat : ValueCat} {loc : SrcPos} (h₁ : m.isAlive b₁) (h₂ : m.isAlive b₂) (k₁ : m.isAlive c₁) (k₂ : m.isAlive c₂)
+    (htg : g.ty.ty = .pointer q) (hth : h.ty.ty = .pointer q)
+    (hg : ptrVal X m g = some (.amb b₁ b₂ i .whole)) (hh : ptrVal X m h = some (.amb c₁ c₂ j .whole)) :
+    condVal X m (.mk (.logAnd g h) ty cat loc) = some 1 := by
+  have : ptrDst g.ty.ty = true := by simp [htg, ptrDst]
+  have : ptrDst h.ty.ty = true := by simp [hth, ptrDst]
+  rw [show condVal X m (.mk (.logAnd g h) ty cat loc) = some _ by c_val]
+  rfl
+
+/-- `g || r`, `g` ambiguous with its candidates live and `r` with no
+value: 1 (`r` skipped, C17 6.5.14p4). -/
+example {X : Ctx} {m : Mem} {g r : Ast.Expr} {b₁ b₂ : BlockId} {i : Nat} {q : QualType} {ty : QualType}
+    {cat : ValueCat} {loc : SrcPos} (h₁ : m.isAlive b₁) (h₂ : m.isAlive b₂) (htg : g.ty.ty = .pointer q)
+    (hg : ptrVal X m g = some (.amb b₁ b₂ i .whole)) :
+    condVal X m (.mk (.logOr g r) ty cat loc) = some 1 := by
+  have : ptrDst g.ty.ty = true := by simp [htg, ptrDst]
+  rw [show condVal X m (.mk (.logOr g r) ty cat loc) = some _ by c_val]
+
+/-- `n || g`, `n` null and `g` ambiguous with its candidates live: 1
+(`g` evaluated, C17 6.5.14p3). -/
+example {X : Ctx} {m : Mem} {n g : Ast.Expr} {b₁ b₂ : BlockId} {i : Nat} {q : QualType} {ty : QualType}
+    {cat : ValueCat} {loc : SrcPos} (h₁ : m.isAlive b₁) (h₂ : m.isAlive b₂) (htn : n.ty.ty = .pointer q)
+    (htg : g.ty.ty = .pointer q) (hn : ptrVal X m n = some (.addr 0))
+    (hg : ptrVal X m g = some (.amb b₁ b₂ i .whole)) :
+    condVal X m (.mk (.logOr n g) ty cat loc) = some 1 := by
+  have : ptrDst n.ty.ty = true := by simp [htn, ptrDst]
+  have : ptrDst g.ty.ty = true := by simp [htg, ptrDst]
+  rw [show condVal X m (.mk (.logOr n g) ty cat loc) = some _ by c_val]
+  rfl
+
+/-- `!g || !h`, both ambiguous (distinct candidate pairs and
+identifiers), their candidates live: 0. -/
+example {X : Ctx} {m : Mem} {g h : Ast.Expr} {b₁ b₂ c₁ c₂ : BlockId} {i j : Nat} {q : QualType} {ty : QualType}
+    {cat : ValueCat} {loc : SrcPos} (h₁ : m.isAlive b₁) (h₂ : m.isAlive b₂) (k₁ : m.isAlive c₁) (k₂ : m.isAlive c₂)
+    (htg : g.ty.ty = .pointer q) (hth : h.ty.ty = .pointer q)
+    (hg : ptrVal X m g = some (.amb b₁ b₂ i .whole)) (hh : ptrVal X m h = some (.amb c₁ c₂ j .whole)) :
+    condVal X m (.mk (.logOr (.mk (.logNot g) intT .rvalue loc) (.mk (.logNot h) intT .rvalue loc)) ty cat loc) =
+      some 0 := by
+  have : ptrDst g.ty.ty = true := by simp [htg, ptrDst]
+  have : ptrDst h.ty.ty = true := by simp [hth, ptrDst]
+  rw [show condVal X m (.mk (.logOr (.mk (.logNot g) intT .rvalue loc) (.mk (.logNot h) intT .rvalue loc)) ty cat
+    loc) = some _ by c_val]
+  rfl
+
+/-- `!g || !h`, `g` ambiguous with its candidates live and `h` null: 1
+(the right operand evaluated and true). -/
+example {X : Ctx} {m : Mem} {g h : Ast.Expr} {b₁ b₂ : BlockId} {i : Nat} {q : QualType} {ty : QualType}
+    {cat : ValueCat} {loc : SrcPos} (h₁ : m.isAlive b₁) (h₂ : m.isAlive b₂)
+    (htg : g.ty.ty = .pointer q) (hth : h.ty.ty = .pointer q)
+    (hg : ptrVal X m g = some (.amb b₁ b₂ i .whole)) (hh : ptrVal X m h = some (.addr 0)) :
+    condVal X m (.mk (.logOr (.mk (.logNot g) intT .rvalue loc) (.mk (.logNot h) intT .rvalue loc)) ty cat loc) =
+      some 1 := by
   have : ptrDst g.ty.ty = true := by simp [htg, ptrDst]
   have : ptrDst h.ty.ty = true := by simp [hth, ptrDst]
   rw [show condVal X m (.mk (.logOr (.mk (.logNot g) intT .rvalue loc) (.mk (.logNot h) intT .rvalue loc)) ty cat
