@@ -69,16 +69,19 @@ def stut (opt : List Rules.Rule) (cb : Bool) (va : VaOffs) (k : Nat) : List Cfg.
   | .op (.vaEnd _) :: b, t => stut opt cb va k b t
   | .op (.afence .relaxed) :: b, t | .op (.afence .consume) :: b, t | .op (.afence .acquire) :: b, t
   | .op (.afence .release) :: b, t | .op (.afence .acqRel) :: b, t => stut opt cb va k b t
+  | .op (.asfence _) :: b, t => stut opt cb va k b t
   | .op i :: _, _ => (selInstr opt va i k).1.dropLast
   | [], t => (selTerm opt cb t k).1
 
-/-- `stut` at an instruction other than `va_end` and a weak fence (which
-have no code). -/
+/-- `stut` at an instruction other than `va_end`, a weak fence and a
+signal fence (which have no code). -/
 theorem stut_op (opt : List Rules.Rule) (cb : Bool) (va : VaOffs) (k : Nat) {i : IR.Instr} (b : List Cfg.Inst) (t : Cfg.Term)
-    (hve : ∀ p, i ≠ .vaEnd p) (hf : ∀ o, i = .afence o → o = .seqCst := by intro o h; cases h) :
+    (hve : ∀ p, i ≠ .vaEnd p) (hf : ∀ o, i = .afence o → o = .seqCst := by intro o h; cases h)
+    (hsf : ∀ o, i ≠ .asfence o := by intro o h; cases h) :
     stut opt cb va k (.op i :: b) t = (selInstr opt va i k).1.dropLast := by
   cases i with
   | vaEnd p => exact absurd rfl (hve p)
+  | asfence o => exact absurd rfl (hsf o)
   | afence o => cases o <;> first | rfl | exact absurd (hf _ rfl) (by decide)
   | _ => rfl
 
@@ -87,6 +90,10 @@ theorem stut_fence (opt : List Rules.Rule) (cb : Bool) (va : VaOffs) (k : Nat) {
     (b : List Cfg.Inst) (t : Cfg.Term) (ho : o ≠ .seqCst) :
     stut opt cb va k (.op (.afence o) :: b) t = stut opt cb va k b t := by
   cases o <;> first | rfl | exact absurd rfl ho
+
+/-- `stut` at a signal fence: it is skipped. -/
+theorem stut_asfence (opt : List Rules.Rule) (cb : Bool) (va : VaOffs) (k : Nat) (o : LeanCFrontend.Ast.MemOrder)
+    (b : List Cfg.Inst) (t : Cfg.Term) : stut opt cb va k (.op (.asfence o) :: b) t = stut opt cb va k b t := rfl
 
 /-- The code `stut` runs silently has no atomic access (`NoAtom`), so
 it supplies `Mx.Step.exec`'s no-hit premise for each of its
@@ -100,8 +107,10 @@ theorem stut_noAtom (opt : List Rules.Rule) (cb : Bool) (va : VaOffs) (k : Nat) 
     · obtain ⟨p, rfl⟩ := hve; exact stut_noAtom opt cb va k b t
     by_cases hf : ∃ o, i = .afence o ∧ o ≠ .seqCst
     · obtain ⟨o, rfl, ho⟩ := hf; rw [stut_fence opt cb va k b t ho]; exact stut_noAtom opt cb va k b t
+    by_cases hsf : ∃ o, i = .asfence o
+    · obtain ⟨o, rfl⟩ := hsf; rw [stut_asfence]; exact stut_noAtom opt cb va k b t
     rw [stut_op opt cb va k b t (fun p h => hve ⟨p, h⟩)
-      (fun o h => Classical.byContradiction fun hn => hf ⟨o, h, hn⟩)]
+      (fun o h => Classical.byContradiction fun hn => hf ⟨o, h, hn⟩) (fun o h => hsf ⟨o, h⟩)]
     exact selInstr_dropLast_noAtom i k
 
 section
@@ -314,16 +323,16 @@ theorem item_instr (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) {a : Act} {co
     cases hva : fa.fn.va with
     | none => simp [Cfg.FAct.instr, hva] at hfi
     | some _ => rfl
-  have hne := selInstr_ne_nil opt fa.fn.va i (isDyn_of_scaleOkB hx.1) ha (isBf_of_scaleOkB hx.1) hvs hve k
+  have hne := selInstr_ne_nil opt fa.fn.va i (isDyn_of_scaleOkB hx.1) ha hvs hve k
   have hsplit := List.dropLast_concat_getLast hne
   rw [← hsplit] at he
   obtain ⟨ρs, ms, he₁, he₂⟩ := execs_append_inv he
   have hlast := execs_single_inv he₂
   have hna : atomHit FL { a with regs := ρs } stk ((selInstr opt fa.fn.va i k).1.getLast hne) = false :=
     (selInstr_noAtom i ha k).atomHit (List.getLast_mem hne)
-  refine .inr ⟨ρs, ms, (selInstr opt fa.fn.va i k).1.getLast hne :: selRest opt cb fa.fn.va (selInstr opt fa.fn.va i k).2 b fterm, ?_, stut_op opt cb fa.fn.va k b fterm hve (by intro o h; subst h; cases ha) ▸ he₁, ?_, ?_⟩
+  refine .inr ⟨ρs, ms, (selInstr opt fa.fn.va i k).1.getLast hne :: selRest opt cb fa.fn.va (selInstr opt fa.fn.va i k).2 b fterm, ?_, stut_op opt cb fa.fn.va k b fterm hve (by intro o h; subst h; cases ha) (by intro o h; subst h; cases ha) ▸ he₁, ?_, ?_⟩
   · rw [hB.code]
-    simp only [stut_op opt cb fa.fn.va k b fterm hve (by intro o h; subst h; cases ha), selRest, selBody_cons, selInst]
+    simp only [stut_op opt cb fa.fn.va k b fterm hve (by intro o h; subst h; cases ha) (by intro o h; subst h; cases ha), selRest, selBody_cons, selInst]
     conv => lhs; rw [← hsplit]
     simp
   · exact ⟨none, _, Step.exec hlast hna⟩

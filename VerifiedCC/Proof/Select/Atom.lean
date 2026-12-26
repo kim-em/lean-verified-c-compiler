@@ -460,6 +460,7 @@ theorem item_atom {a : Act} {code : List Mx.Instr} {term : Mx.Term}
     mem_selTemps_inst hlb hib hp (by cases i <;> simp_all [wonlyAt, atomSelB])
   have hve : ∀ p, i ≠ .vaEnd p := by rintro p rfl; cases hs
   have hf : ∀ o, i = .afence o → o = .seqCst := by rintro o rfl; cases o <;> simp_all [atomSelB]
+  have hsf : ∀ o, i ≠ .asfence o := by rintro o rfl; cases hs
   have hnc : ∀ dst f sig args, i ≠ .call dst f sig args := by rintro _ _ _ _ rfl; cases hs
   have hnv : Cfg.isVol i = false := by cases i <;> simp_all [atomSelB, Cfg.isVol]
   have hvb := volByte_eq hB.act hB.srel
@@ -476,7 +477,7 @@ theorem item_atom {a : Act} {code : List Mx.Instr} {term : Mx.Term}
       selAtom_on (R' := rsv FL a stk) (opt := opt) hB.act.on i hs hS hfi' k
     have hhm : atomHit FL { a with regs := ρs } stk ai = false := (hhit stk fstk hvb).trans hh
     have hstut : stut opt cb fa.fn.va k (.op i :: b) fterm = pre := by
-      rw [stut_op _ _ _ _ _ _ hve hf, hc, List.dropLast_concat]
+      rw [stut_op _ _ _ _ _ _ hve hf hsf, hc, List.dropLast_concat]
     refine .inr ⟨ρs, m, ai :: selRest opt cb fa.fn.va (selInstr opt fa.fn.va i k).2 b fterm, ?_, hstut ▸ he, ?_, ?_⟩
     · rw [hB.code, hstut]
       simp only [selRest, selBody_cons, selInst, hc]
@@ -500,7 +501,7 @@ theorem item_atom {a : Act} {code : List Mx.Instr} {term : Mx.Term}
       selAtomHit_on (R' := rsv FL a stk) (opt := opt) hB.act.on i hs hS hfi' k
     have hhm : atomHit FL { a with regs := ρs } stk ai = true := (hhit stk fstk hvb).trans hh
     have hstut : stut opt cb fa.fn.va k (.op i :: b) fterm = pre := by
-      rw [stut_op _ _ _ _ _ _ hve hf, hc, List.dropLast_concat]
+      rw [stut_op _ _ _ _ _ _ hve hf hsf, hc, List.dropLast_concat]
     refine .inr ⟨ρs, m, ai :: selRest opt cb fa.fn.va (selInstr opt fa.fn.va i k).2 b fterm, ?_, hstut ▸ he, ?_, ?_⟩
     · rw [hB.code, hstut]
       simp only [selRest, selBody_cons, selInst, hc]

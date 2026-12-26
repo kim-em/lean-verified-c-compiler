@@ -21,7 +21,7 @@ constrains the environment only where the back end needs it to:
   which leaves out the pending calls' argument windows) breaks the
   environment's contract (as in the spike);
 * allocating an object over memory the units own (their defined static
-  objects, tentative definitions included, their functions and the 16 bytes below the stack;
+  objects, tentative definitions included, their functions and the profile's exclusion below the stack;
   the predicate `O`, `Cfg.Owned`) breaks it too; the stack itself is not
   owned, so the environment may announce a stack buffer in its free
   stack or a pending call's argument window:

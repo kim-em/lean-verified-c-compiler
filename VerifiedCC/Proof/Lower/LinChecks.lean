@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.AtomPins
+import VerifiedCC.Proof.Lower.BfPins
 import VerifiedCC.Compile.X64
 import VerifiedCC.Proof.Lower.SliceFacts
 import VerifiedCC.Proof.Iface.Lower
@@ -655,14 +656,14 @@ end rels
 
 /-! ## Lowered expressions -/
 
-theorem node_cmp {fl fe vo : Bool} {Y : Typed.Ctx} {op k a b ty} (h : Typed.node' Y ty (.cmp op k a b fe) fl false vo = true) :
-    Typed.expr Y a fl false vo = true ∧ Typed.expr Y b fl false vo = true := by
+theorem node_cmp {am : Bool} {fl fe vo : Bool} {Y : Typed.Ctx} {op k a b ty} (h : Typed.node' Y ty (.cmp op k a b fe) fl false vo am = true) :
+    Typed.expr Y a fl false vo am = true ∧ Typed.expr Y b fl false vo am = true := by
   cases k <;> simp_all [Typed.node']
   all_goals (rename_i n; split at h <;> simp_all)
 
-theorem node_conv {fl cf fe : Bool} {rp} {Y : Typed.Ctx} {k e ty}
+theorem node_conv {am : Bool} {fl cf fe : Bool} {rp} {Y : Typed.Ctx} {k e ty}
     (hk : k = .intPromotion ∨ k = .usualArith ∨ k = .defaultArgPromotion ∨ k = .assign ∨ k = .cast)
-    {vo : Bool} (h : Typed.node' Y ty (.conv k e cf fe rp) fl false vo = true) : Typed.expr Y e fl false vo = true := by
+    {vo : Bool} (h : Typed.node' Y ty (.conv k e cf fe rp) fl false vo am = true) : Typed.expr Y e fl false vo am = true := by
   rcases hk with rfl | rfl | rfl | rfl | rfl <;> simp_all [Typed.node']
 
 /-- The operands' typing facts, from either rule of the node
@@ -733,9 +734,13 @@ theorem lowR_ok : ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → Typed.ex
   -- bitwise `armw`, which an atomic `x &= 3` lowers to: the generalised check takes A6's
   -- intake refusal of the bitwise read-modify-writes as a premise (A7's loop lifts it).
   | _, _, _, _, _, _, .aload .., ht | _, _, _, _, _, _, .astore .., ht | _, _, _, _, _, _, .axchg .., ht
-  | _, _, _, _, _, _, .armwOld .., ht | _, _, _, _, _, _, .armwNew .., ht | _, _, _, _, _, _, .afence, ht => by
+  | _, _, _, _, _, _, .armwOld .., ht | _, _, _, _, _, _, .armwNew .., ht | _, _, _, _, _, _, .afence, ht
+  | _, _, _, _, _, _, .asfence, ht => by
     atom_untyped ht
-  | _, _, _, _, _, _, .asfence, _ => by simp [CodeOkAt, ROk]
+  -- bf: generalised by BF-4b (the bit-field accesses' checks)
+  | _, _, _, _, _, _, .bfload .., ht | _, _, _, _, _, _, .bfassign .., ht
+  | _, _, _, _, _, _, .bfcompound .., ht | _, _, _, _, _, _, .bfincDec .., ht => by
+    bf_untyped ht
   | _, _, _, _, _, _, .vptrIncDec hl _ _ _, ht => by
     have hvo : vo = true := by
       cases h : vo

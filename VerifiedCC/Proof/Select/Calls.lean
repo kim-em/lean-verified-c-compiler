@@ -28,7 +28,7 @@ open VerifiedCC.Bridge.Flat (frameBase)
 /-! ### Facts of the layout and the flat semantics -/
 
 theorem frame_wf {gs : List Cfg.Unit} {FL : FlatLayout} (hwf : FL.WF gs) {u : Nat} {fn : Cfg.Func}
-    {fl : FrameLayout} (hm : (u, fn) ∈ funcsOf gs) (hf : FL.frame (Cfg.symOfRef u fn.name) = some fl) : fl.WF fn := by
+    {fl : FrameLayout} (hm : (u, fn) ∈ funcsOf gs) (hf : FL.frame (Cfg.symOfRef u fn.name) = some fl) : fl.WF FL.prof fn := by
   obtain ⟨fl', h1, h2⟩ := hwf.frame u fn hm
   rw [hf] at h1; cases h1; exact h2
 
@@ -109,7 +109,7 @@ theorem entry_R (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF gs)
     intro x h1 h2
     simp only [writable, Bool.or_eq_true, decide_eq_true_eq]
     exact .inl (.inl ⟨by omega, by omega⟩)
-  have hB : B < 2 ^ 64 := by have := hwf.top.2.2; unfold C.Mem.addrBound at this; omega
+  have hB : B < 2 ^ 64 := by have := hwf.top64; omega
   obtain ⟨ρ', he, hon⟩ := entry_ok (P := selUnits O gs) (FL := FL) (a := enter u (selFunc opt cb fn) fr B outSP ρ hp)
     (R := rsv FL (enter u (selFunc opt cb fn) fr B outSP ρ hp) stk) rfl rfl hfl hB (show fr.size ≤ B by omega)
     (fun x h h1 h2 => by
