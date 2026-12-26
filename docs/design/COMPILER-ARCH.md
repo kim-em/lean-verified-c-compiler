@@ -501,7 +501,10 @@ the target of its simulation).
   globals; `exit`, `abort` and the environment's silent step; ABI-width
   event values.
 * **Statement.** `Bridge.Correct gs E` (`Bridge/Correct.lean`): for
-  every `FL` with `FL.WF gs` and initial memories with
+  every `FL` with `FL.WF gs` whose profile's address bound is within the
+  C memory's (`FL.prof.addrBound ≤ C.Mem.addrBound`; the profile,
+  `Bridge.FlatProfile`, is docs/design/AARCH64.md's R6, and x86-64's has
+  the C bound itself) and initial memories with
   `Bridge.InitRel (genvOf gs) gs FL m₀ f₀`, in an environment whose image area
   covers the layout's memory of the units and every symbol's extent
   (`ImageAreaOK gs E FL`: `E.imageArea`, the addresses at which the
@@ -549,7 +552,7 @@ the target of its simulation).
   relation, and a store the source makes is one the flat machine allows
   (`Cfg.writableB`, `HeapInv.writable`).
   `Bridge.init` (`Bridge/Start.lean`) proves
-  `InitRel` from a start memory (`StartMem`: its blocks are of their
+  `InitRel`, under the same agreement of the bounds, from a start memory (`StartMem`: its blocks are of their
   symbols' sizes, an object block is an object of the units (C11
   6.2.7p2), and none is the environment's allocation) and a data image
   (`DataImage`: the loaded bytes are C's initial bytes), parametric in

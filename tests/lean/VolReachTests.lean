@@ -27,7 +27,7 @@ This module discharges both hypotheses:
   and the store at `v`'s address (`trR`). The read then steps
   (`VolStep.load`), reading 3 with the 32-bit read event at that address
   (`reach_load`).
-- There the lowering's invariant holds (`invAt_init`, `InvM.star`),
+- There the lowering's invariant holds (`invAt_init`, `InvAt.star`),
   so `rRead_block` applies (`read_reached`), and with the existence of a
   startup memory and `rUnit_refines` the instance needs no hypothesis
   (`read_reached_closed`).
@@ -89,7 +89,7 @@ theorem blockFacts : BlockFacts S where
 
 /-- The layout: `v` at 16, `f` at 32. -/
 def FL : Bridge.FlatLayout :=
-  ⟨fun s => if s = sv then some 16 else if s = sf then some 32 else none, fun _ => none, 0, 0, []⟩
+  ⟨fun s => if s = sv then some 16 else if s = sf then some 32 else none, fun _ => none, 0, 0, [], .x86_64⟩
 
 def f₀ : Nat → Option (BitVec 8) := fun _ => some 0
 
@@ -360,7 +360,7 @@ theorem reach_load {m₀ : C.Mem} (hm : C.InitMem S m₀) :
 
 open VerifiedCC.Compile.Lower in
 /-- The lowering's invariant at the initial state, as `refinesAt` builds it. -/
-theorem invAt_init {m₀ : C.Mem} (hm₀ : C.InitMem S m₀) : InvAt true true [rUnit] (.wait [] m₀) := by
+theorem invAt_init {m₀ : C.Mem} (hm₀ : C.InitMem S m₀) : InvAt ⟨true, true, false, false, false⟩ [rUnit] (.wait [] m₀) := by
   have hS := rUnit_setting
   have hl := lowersAt_iff_mapM.2 rUnit_lowers
   have hk : RetainedOK (srcL [rUnit]) := RetainedOK.of_nil rfl
@@ -381,7 +381,7 @@ theorem invAt_init {m₀ : C.Mem} (hm₀ : C.InitMem S m₀) : InvAt true true [
 /-- **The read is reached, and its block is `v`'s object**: from any
 startup memory, the environment's call of `f` runs through the volatile
 store of 3 to the read of `v` (`reach`), and there the lowering's
-invariant (`InvM.star` from `invAt_init`) gives `rRead_block`'s
+invariant (`InvAt.star` from `invAt_init`) gives `rRead_block`'s
 conclusion: the read's block is block 0, the symbol `v`, of the type the
 startup memory gives `v`. -/
 theorem read_reached {m₀ : C.Mem} (hm : C.InitMem S m₀) :
@@ -390,7 +390,7 @@ theorem read_reached {m₀ : C.Mem} (hm : C.InitMem S m₀) :
       S.syms[0]? = some sv ∧ ∃ blk, m.blocks 0 = some blk ∧ ∃ blk₀, C.InitBlock S sv blk₀ ∧ blk.ty = blk₀.ty := by
   obtain ⟨fa, a₀, log, m, ha, h⟩ := reach hm
   have hS := rUnit_setting
-  have hinv := InvM.star hS.units hS.objs hS.novol h (invAt_init hm)
+  have hinv := InvAt.star hS.units hS.objs hS.novol h (invAt_init hm)
   obtain ⟨-, hs, hb⟩ := rRead_block hinv rfl rfl
   exact ⟨fa, a₀, log, m, ha, h, hs, hb⟩
 

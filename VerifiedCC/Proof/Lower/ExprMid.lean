@@ -49,10 +49,10 @@ open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep VerifiedCC.Proof.Pro
 
 /-- **The target's step from a combined redex between its load and
 store.** -/
-theorem midStep {fl vo : Bool} {ps us} [Profiles ps] (hS : SettingAt fl vo mem ps us) {E log i S K a' stk' m' e c k a stk m l t' P X}
+theorem midStep {am : Bool} {fl vo : Bool} {ps us} [Profiles ps] (hS : SettingAt ⟨fl, vo, false, am, mem⟩ ps us) {E log i S K a' stk' m' e c k a stk m l t' P X}
     (hA : ActRAt fl ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E) (hV : X.vars = funcVars a.body)
     (hi : meas S K ≤ i) (hstk : StkRAt (exprMatchAt fl us) ps us fl stk stk') (hdc : DstChain a'.fn.sig.ret stk')
-    (hrn : c = .ret → a.resDest = none) (hinv : InvM fl vo mem ps (.expr e c k a stk m)) (_hnc : NotCall S) (hns : NoStutter S K)
+    (hrn : c = .ret → a.resDest = none) (hinv : InvAt ⟨fl, vo, false, am, mem⟩ ps (.expr e c k a stk m)) (_hnc : NotCall S) (hns : NoStutter S K)
     (hrs : ActRes a'.fn S K) (hmid : MidMAt fl us X e c k m m' (cfg S K).1 (cfg S K).2 a')
     (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     StepOutAt fl ps us E i e c k a stk m log S K a' stk' m' l t' := by

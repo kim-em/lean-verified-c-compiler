@@ -260,7 +260,8 @@ def instrSyms : Mx.Instr → List SymRef
   | .call f _ _ => [f]
   | .vload _ _ a => addrSyms a
   | .vstore _ a src => addrSyms a ++ opndSyms src
-  | .aload _ _ a | .astore _ _ a _ | .axchg _ _ a _ | .axadd _ _ _ a _ | .alock _ _ a _ => addrSyms a
+  | .aload _ _ a | .astore _ _ a _ | .axchg _ _ a _ | .axadd _ _ _ a _ | .alock _ _ a _
+  | .aloop _ _ _ a _ => addrSyms a
   | _ => []
 
 def termSyms : Mx.Term → List SymRef

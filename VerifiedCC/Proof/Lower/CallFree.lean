@@ -179,6 +179,11 @@ theorem lowR_cf {fl : Bool} {X : ECtx} {e n code r n'} : LowRAt X fl e n code r 
   | .armwOld _ _ _ _ _ _ _ _, hn | .armwNew _ _ _ _ _ _ _ _ _, hn => by ne_bad hn
   | .afence, hn => by ne_bad hn
   | .asfence, hn => by ne_bad hn
+  | .bfload _ _, hn => by
+    revert hn
+    simp [noEffect_mk, Frontend.Slice.ExprNode.noEffect, Frontend.Slice.ExprNode.anyKid, Frontend.Slice.Expr.anyNode]
+  | .bfassign _ _ _, hn => by ne_bad hn
+  | .bfcompound _ _ _ _ _ _, hn | .bfincDec _ _ _ _, hn => by ne_bad hn
   | .vlaSizeof _, hn => by ne_bad hn
   | .vlaBoundExpr _ _ _ _, hn => by ne_bad hn
   | .vmPtrAdd _ _ _, hn => by ne_bad hn

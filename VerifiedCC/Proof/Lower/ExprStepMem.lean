@@ -33,9 +33,10 @@ variable {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec} {
 /-- **The expression-step theorem** for the expression match, from its
 parts (`StepPartsAt`) and the seams of the combined redexes (`MidStepAt`,
 `MidEnterAt`, lane A21), at the flag `fl`. -/
-theorem exprMatch_step_of {vo : Bool} (hP : StepPartsAt fl) (hMid : MidStepAt fl) (hEnter : MidEnterAt fl) {ps us} [Profiles ps] (hS : SettingAt fl vo mem ps us)
+-- atom: at `am := false` until A5-4b (the atomic decomposition, `MRAt.decomp`)
+theorem exprMatch_step_of {vo : Bool} (hP : StepPartsAt fl) (hMid : MidStepAt fl) (hEnter : MidEnterAt fl) {ps us} [Profiles ps] (hS : SettingAt ⟨fl, vo, false, false, mem⟩ ps us)
     {E log i S K a' stk' m' e c k a stk m l t'}
-    (hms : MSAt (exprMatchAt fl us) ps us fl i (.stmt S K a' stk' m') (.expr e c k a stk m)) (hinv : InvM fl vo mem ps (.expr e c k a stk m))
+    (hms : MSAt (exprMatchAt fl us) ps us fl i (.stmt S K a' stk' m') (.expr e c k a stk m)) (hinv : InvAt ⟨fl, vo, false, false, mem⟩ ps (.expr e c k a stk m))
     (hnc : NotCall S) (hlr : LcRes (.stmt S K a' stk' m')) (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt fl (exprMatchAt fl us) ps us E i (.expr e c k a stk m, log) l t' ∨
       HandoffAt fl (exprMatchAt fl us) ps us E i (.expr e c k a stk m, log) (.stmt S K a' stk' m') := by
@@ -54,7 +55,7 @@ theorem exprMatch_step_of {vo : Bool} (hP : StepPartsAt fl) (hMid : MidStepAt fl
         · subst hne
           simp only [List.nil_append] at hcode
           exact hP.done hS hx hinv hnc hns hmr (hcode ▸ hf) hst
-        · exact exprCode_step hP hEnter hS hx hinv hnc hns hmr hne hcode hf hst
+        · exact exprCode_step hP hEnter hS hx hinv hnc hns hmr hne hcode hf hst rfl
       · exact hP.dec hS hx hinv hnc hns he ht hd hst
       · exact hP.ready hS hx hinv hnc hns he hr hc hcond hf hst
     · exact hMid hS hA hX hV hi hstk hdc hrn hinv hnc hns hlr.1 hmid hst
@@ -73,9 +74,10 @@ redexes, `MidStepAt fl` and `MidEnterAt fl` (lane A21), which
 besides the theorem's own premises (the setting, the matched state, the
 source invariant, the target invariant `LcRes`, and a target step from a
 statement `S` with `NotCall S`). -/
-theorem exprMatch_step {fl : Bool} {vo : Bool} (hMid : MidStepAt fl) (hEnter : MidEnterAt fl) {ps us} [Profiles ps] (hS : SettingAt fl vo mem ps us)
+-- atom: at `am := false` until A5-4b (the atomic decomposition, `MRAt.decomp`)
+theorem exprMatch_step {fl : Bool} {vo : Bool} (hMid : MidStepAt fl) (hEnter : MidEnterAt fl) {ps us} [Profiles ps] (hS : SettingAt ⟨fl, vo, false, false, mem⟩ ps us)
     {E log i S K a' stk' m' e c k a stk m l t'}
-    (hms : MSAt (exprMatchAt fl us) ps us fl i (.stmt S K a' stk' m') (.expr e c k a stk m)) (hinv : InvM fl vo mem ps (.expr e c k a stk m))
+    (hms : MSAt (exprMatchAt fl us) ps us fl i (.stmt S K a' stk' m') (.expr e c k a stk m)) (hinv : InvAt ⟨fl, vo, false, false, mem⟩ ps (.expr e c k a stk m))
     (hnc : NotCall S) (hlr : LcRes (.stmt S K a' stk' m')) (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt fl (exprMatchAt fl us) ps us E i (.expr e c k a stk m, log) l t' ∨
       HandoffAt fl (exprMatchAt fl us) ps us E i (.expr e c k a stk m, log) (.stmt S K a' stk' m') :=

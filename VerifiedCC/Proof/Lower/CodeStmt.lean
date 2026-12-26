@@ -144,7 +144,7 @@ with a `vstore`. The simulation (`done_init`) cases on the subobject's
 volatility. Under its invariants, a successful `init` is matched by
 `C.Step.initV`, and a successful `vstore` by `C.Step.initVol`
 (`initVol_step`): the `vstore` asks writable bytes (`Mem.Store`), which
-an automatic object the invariant admits has (`InvM.initWritable`). A
+an automatic object the invariant admits has (`InvAt.initWritable`). A
 failed one, or a value with no event value, is matched by C's undefined
 initialisation (`initUB`, `initVolUB`). -/
 def initTy (es : Array EnumInfo) : Bool → QualType → Bool

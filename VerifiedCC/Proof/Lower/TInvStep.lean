@@ -18,7 +18,7 @@ statement form), continuations hand on theirs (`TypedK`), the value of a
 full expression is used as its typed context (`TypedC`) says, redex
 steps keep the source parts typed (`TInv.rstep`), calls suspend the
 caller with a hole (`plug_TR`) and enter a typed definition
-(`tinv_entry`), and returns fill the hole. At `mem := true` (`TInvM.cstep`,
+(`tinv_entry`), and returns fill the hole. At `mem := true` (`TInvAt.cstep`,
 at `vla := false`) a call returned in memory at statement position starts a full
 expression of `MemETAt`, which its steps keep (`MemETAt.cstep`, here,
 with the redex lemmas of `TInvMem.lean`), and returns into a caller of `MemETAt` fill its hole
@@ -53,7 +53,7 @@ theorem bindParams_same {a a' : Act} {m m' : Mem} {ps vs bs} (h : BindParams L a
 
 end
 
-variable {ps : List Program} [Profiles ps] {fl vl vo mem : Bool}
+variable {ps : List Program} [Profiles ps] {fl vl vo am mem : Bool}
 
 omit [Profiles ps] in
 theorem ActT.congr {a a' : C.Act} {f : Typed.Ctx → QualType → Prop} (h : ActT ps a f)
@@ -69,8 +69,8 @@ theorem ActT.mono {a : C.Act} {f g : Typed.Ctx → QualType → Prop} (h : ActT 
     ActT ps a g := by
   obtain ⟨P, hP, h⟩ := h; exact ⟨P, hP, hfg _ _ h⟩
 
-theorem typedK_breakOut {Y ret} :
-    ∀ {k : C.Cont} {bs k'}, k.breakOut = some (bs, k') → TypedKAt Y ret fl vl vo mem k → TypedKAt Y ret fl vl vo mem k'
+theorem typedK_breakOut {am mem : Bool} {Y ret} :
+    ∀ {k : C.Cont} {bs k'}, k.breakOut = some (bs, k') → TypedKAt Y ret ⟨fl, vo, vl, am, mem⟩ k → TypedKAt Y ret ⟨fl, vo, vl, am, mem⟩ k'
   | .stop, _, _, h, _ => by cases h
   | .seq _ k, _, _, h, ht => typedK_breakOut (k := k) h ht.2
   | .initRest _ _ _ k, _, _, h, ht | .initSlots _ _ _ k, _, _, h, ht => typedK_breakOut (k := k) h ht.2
@@ -88,8 +88,8 @@ theorem typedK_breakOut {Y ret} :
     cases he
     exact typedK_breakOut (k := k) h ht.2.2.2.2
 
-theorem typedK_continueAt {Y ret} :
-    ∀ {k : C.Cont} {bs k'}, k.continueAt = some (bs, k') → TypedKAt Y ret fl vl vo mem k → TypedKAt Y ret fl vl vo mem k'
+theorem typedK_continueAt {am mem : Bool} {Y ret} :
+    ∀ {k : C.Cont} {bs k'}, k.continueAt = some (bs, k') → TypedKAt Y ret ⟨fl, vo, vl, am, mem⟩ k → TypedKAt Y ret ⟨fl, vo, vl, am, mem⟩ k'
   | .stop, _, _, h, _ => by cases h
   | .seq _ k, _, _, h, ht => typedK_continueAt (k := k) h ht.2
   | .initRest _ _ _ k, _, _, h, ht | .initSlots _ _ _ k, _, _, h, ht => typedK_continueAt (k := k) h ht.2
@@ -108,8 +108,8 @@ theorem typedK_continueAt {Y ret} :
     exact typedK_continueAt (k := k) h ht.2.2.2.2
 
 omit [Profiles ps] in
-theorem typedF_recordEv {stk : List C.Frame} (h : ∀ f ∈ stk, TypedFAt ps fl vl vo mem f) (ev : C.Event) :
-    ∀ f ∈ C.recordEv stk ev, TypedFAt ps fl vl vo mem f := by
+theorem typedF_recordEv {am mem : Bool} {stk : List C.Frame} (h : ∀ f ∈ stk, TypedFAt ps ⟨fl, vo, vl, am, mem⟩ f) (ev : C.Event) :
+    ∀ f ∈ C.recordEv stk ev, TypedFAt ps ⟨fl, vo, vl, am, mem⟩ f := by
   match stk, h with
   | [], h => exact h
   | .internal e c k a :: stk, h =>
@@ -127,14 +127,14 @@ theorem typedF_recordEv {stk : List C.Frame} (h : ∀ f ∈ stk, TypedFAt ps fl 
   | .asm .. :: _, h => exact ((h _ (List.mem_cons_self ..)) : False).elim
 
 omit [Profiles ps] in
-theorem typedF_foldlRecordEv : ∀ (evs : List C.Event) {stk : List C.Frame}, (∀ f ∈ stk, TypedFAt ps fl vl vo mem f) →
-    ∀ f ∈ evs.foldl C.recordEv stk, TypedFAt ps fl vl vo mem f
+theorem typedF_foldlRecordEv {am mem : Bool} : ∀ (evs : List C.Event) {stk : List C.Frame}, (∀ f ∈ stk, TypedFAt ps ⟨fl, vo, vl, am, mem⟩ f) →
+    ∀ f ∈ evs.foldl C.recordEv stk, TypedFAt ps ⟨fl, vo, vl, am, mem⟩ f
   | [], _, h => h
   | ev :: evs, _, h => typedF_foldlRecordEv evs (typedF_recordEv h ev)
 
 omit [Profiles ps] in
-theorem typedF_cons {f : C.Frame} {stk : List C.Frame} (h : TypedFAt ps fl vl vo mem f) (hs : ∀ g ∈ stk, TypedFAt ps fl vl vo mem g) :
-    ∀ g ∈ f :: stk, TypedFAt ps fl vl vo mem g := by
+theorem typedF_cons {am mem : Bool} {f : C.Frame} {stk : List C.Frame} (h : TypedFAt ps ⟨fl, vo, vl, am, mem⟩ f) (hs : ∀ g ∈ stk, TypedFAt ps ⟨fl, vo, vl, am, mem⟩ g) :
+    ∀ g ∈ f :: stk, TypedFAt ps ⟨fl, vo, vl, am, mem⟩ g := by
   intro g hg
   simp only [List.mem_cons] at hg
   rcases hg with rfl | hg
@@ -143,37 +143,37 @@ theorem typedF_cons {f : C.Frame} {stk : List C.Frame} (h : TypedFAt ps fl vl vo
 
 omit [Profiles ps] in
 /-- Filling a typed expression's hole keeps it typed. -/
-theorem ExprT.plug {e e' r r' : C.RExpr} {c k a} (h : ExprTAt ps fl vl vo mem e c k a) (hp : C.Plug e r r' e')
-    (hr : ∀ Y, TRAt Y fl vl vo r') (hn : NotSrc r') : ExprTAt ps fl vl vo mem e' c k a :=
+theorem ExprT.plug {am mem : Bool} {e e' r r' : C.RExpr} {c k a} (h : ExprTAt ps ⟨fl, vo, vl, am, mem⟩ e c k a) (hp : C.Plug e r r' e')
+    (hr : ∀ Y, TRAt Y ⟨fl, vo, vl, am, mem⟩ r') (hn : NotSrc r') : ExprTAt ps ⟨fl, vo, vl, am, mem⟩ e' c k a :=
   h.mono fun _ _ ⟨ht, hc, hk⟩ => ⟨(plug_TR hp ht).2 (hr _) hn, hc.notSrc (plug_notSrc hp hn), hk⟩
 
 omit [Profiles ps] in
 /-- `ExprT.plug` for the value of a returning call (`PlugRet`). -/
-theorem ExprT.plugRet {e e' r r' : C.RExpr} {c k a} (h : ExprTAt ps fl vl vo mem e c k a) (hp : C.PlugRet e r r' e')
-    (hr : ∀ Y, TRAt Y fl vl vo r') (hn : NotSrc r') : ExprTAt ps fl vl vo mem e' c k a :=
+theorem ExprT.plugRet {am mem : Bool} {e e' r r' : C.RExpr} {c k a} (h : ExprTAt ps ⟨fl, vo, vl, am, mem⟩ e c k a) (hp : C.PlugRet e r r' e')
+    (hr : ∀ Y, TRAt Y ⟨fl, vo, vl, am, mem⟩ r') (hn : NotSrc r') : ExprTAt ps ⟨fl, vo, vl, am, mem⟩ e' c k a :=
   h.mono fun _ _ ⟨ht, hc, hk⟩ => ⟨(plugRet_TR hp ht).2 (hr _) hn, hc.notSrc (plugRet_notSrc hp hn), hk⟩
 
-theorem stmt_ite {Y ret} {c : Ast.Expr} {t e : Stmt} (h : Typed.stmt Y ret (.ite c t e) fl vl vo false false mem = true) :
-    Typed.expr Y c fl vl vo = true ∧ Typed.stmt Y ret t fl vl vo false false mem = true ∧ Typed.stmt Y ret e fl vl vo false false mem = true := by
+theorem stmt_ite {Y ret} {c : Ast.Expr} {t e : Stmt} (h : Typed.stmt Y ret (.ite c t e) fl vl vo am false mem = true) :
+    Typed.expr Y c fl vl vo am = true ∧ Typed.stmt Y ret t fl vl vo am false mem = true ∧ Typed.stmt Y ret e fl vl vo am false mem = true := by
   cases fl <;> simp only [Typed.stmt, Bool.and_eq_true] at h <;> exact ⟨h.1.1.1, h.1.2, h.2⟩
 
-theorem stmt_while {Y ret} {c : Ast.Expr} {b : Stmt} (h : Typed.stmt Y ret (.while c b) fl vl vo false false mem = true) :
-    Typed.expr Y c fl vl vo = true ∧ condTy Y.P.enums fl c vo = true ∧ Typed.stmt Y ret b fl vl vo false false mem = true := by
+theorem stmt_while {Y ret} {c : Ast.Expr} {b : Stmt} (h : Typed.stmt Y ret (.while c b) fl vl vo am false mem = true) :
+    Typed.expr Y c fl vl vo am = true ∧ condTy Y.P.enums fl c vo = true ∧ Typed.stmt Y ret b fl vl vo am false mem = true := by
   cases fl <;> simp only [Typed.stmt, Bool.and_eq_true] at h <;> exact ⟨h.1.1, h.1.2, h.2⟩
 
 /-- `stmt_while`'s converse: a `while` of a typed condition and body is typed. -/
-theorem stmt_while_of {Y ret} {c : Ast.Expr} {b : Stmt} (he : Typed.expr Y c fl vl vo = true) (hc : condTy Y.P.enums fl c vo = true)
-    (hb : Typed.stmt Y ret b fl vl vo false false mem = true) : Typed.stmt Y ret (.while c b) fl vl vo false false mem = true := by
+theorem stmt_while_of {Y ret} {c : Ast.Expr} {b : Stmt} (he : Typed.expr Y c fl vl vo am = true) (hc : condTy Y.P.enums fl c vo = true)
+    (hb : Typed.stmt Y ret b fl vl vo am false mem = true) : Typed.stmt Y ret (.while c b) fl vl vo am false mem = true := by
   cases fl <;> simp only [condTy] at hc <;> simp [Typed.stmt, he, hc, hb]
 
-theorem stmt_doWhile {Y ret} {c : Ast.Expr} {b : Stmt} (h : Typed.stmt Y ret (.doWhile b c) fl vl vo false false mem = true) :
-    Typed.expr Y c fl vl vo = true ∧ condTy Y.P.enums fl c vo = true ∧ Typed.stmt Y ret b fl vl vo false false mem = true := by
+theorem stmt_doWhile {Y ret} {c : Ast.Expr} {b : Stmt} (h : Typed.stmt Y ret (.doWhile b c) fl vl vo am false mem = true) :
+    Typed.expr Y c fl vl vo am = true ∧ condTy Y.P.enums fl c vo = true ∧ Typed.stmt Y ret b fl vl vo am false mem = true := by
   cases fl <;> simp only [Typed.stmt, Bool.and_eq_true] at h <;> exact ⟨h.1.1, h.1.2, h.2⟩
 
 theorem stmt_for {fi : ForInit} {Y ret} {c st : Option Ast.Expr} {b : Stmt}
-    (h : Typed.stmt Y ret (.for c st b fi) fl vl vo false false mem = true) :
-    (∀ e, c = some e → Typed.expr Y e fl vl vo = true ∧ condTy Y.P.enums fl e vo = true) ∧
-      (∀ e, st = some e → Typed.expr Y e fl vl vo = true) ∧ Typed.stmt Y ret b fl vl vo false false mem = true := by
+    (h : Typed.stmt Y ret (.for c st b fi) fl vl vo am false mem = true) :
+    (∀ e, c = some e → Typed.expr Y e fl vl vo am = true ∧ condTy Y.P.enums fl e vo = true) ∧
+      (∀ e, st = some e → Typed.expr Y e fl vl vo am = true) ∧ Typed.stmt Y ret b fl vl vo am false mem = true := by
   cases fl <;> simp only [Progress.typed_stmt_for_false, Progress.typed_stmt_for_true, Bool.and_eq_true] at h <;>
     refine ⟨fun e he => ?_, fun e he => ?_, h.2⟩ <;> subst he
   · simpa [condTy] using h.1.1
@@ -185,18 +185,18 @@ theorem stmt_for {fi : ForInit} {Y ret} {c st : Option Ast.Expr} {b : Stmt}
 
 /-- The frames of a path into a typed statement, and its target, typed
 as the continuation they make (`TypedK`). -/
-def TPath (Y : Typed.Ctx) (ret : QualType) (fl : Bool) (vl : Bool) (vo : Bool) (mem : Bool) : List C.PathFrame → Stmt → Prop
-  | [], t => Typed.stmt Y ret t fl vl vo false false mem = true
-  | .seq rest :: fs, t => Typed.stmtList Y ret rest fl vl vo false false mem = true ∧ TPath Y ret fl vl vo mem fs t
-  | .block _ :: fs, t | .endSwitch :: fs, t => TPath Y ret fl vl vo mem fs t
+def TPath (Y : Typed.Ctx) (ret : QualType) (fl : Bool) (vl : Bool) (vo : Bool) (am : Bool) (mem : Bool) : List C.PathFrame → Stmt → Prop
+  | [], t => Typed.stmt Y ret t fl vl vo am false mem = true
+  | .seq rest :: fs, t => Typed.stmtList Y ret rest fl vl vo am false mem = true ∧ TPath Y ret fl vl vo am mem fs t
+  | .block _ :: fs, t | .endSwitch :: fs, t => TPath Y ret fl vl vo am mem fs t
   | .loopWhile c b :: fs, t =>
-      (Typed.expr Y c fl vl vo = true ∧ condTy Y.P.enums fl c vo = true ∧ Typed.stmt Y ret b fl vl vo false false mem = true) ∧ TPath Y ret fl vl vo mem fs t
-  | .loopDo b c :: fs, t => Typed.stmt Y ret (.doWhile b c) fl vl vo false false mem = true ∧ TPath Y ret fl vl vo mem fs t
-  | .loopFor c st b i :: fs, t => Typed.stmt Y ret (.for c st b i) fl vl vo false false mem = true ∧ TPath Y ret fl vl vo mem fs t
+      (Typed.expr Y c fl vl vo am = true ∧ condTy Y.P.enums fl c vo = true ∧ Typed.stmt Y ret b fl vl vo am false mem = true) ∧ TPath Y ret fl vl vo am mem fs t
+  | .loopDo b c :: fs, t => Typed.stmt Y ret (.doWhile b c) fl vl vo am false mem = true ∧ TPath Y ret fl vl vo am mem fs t
+  | .loopFor c st b i :: fs, t => Typed.stmt Y ret (.for c st b i) fl vl vo am false mem = true ∧ TPath Y ret fl vl vo am mem fs t
 
 mutual
 theorem seek_tpath {Y : Typed.Ctx} {ret : QualType} : ∀ {J : C.JumpTo} (s : Stmt) {fs : List C.PathFrame} {t : Stmt},
-    Typed.stmt Y ret s fl vl vo false false mem = true → C.seek J s = some (fs, t) → TPath Y ret fl vl vo mem fs t
+    Typed.stmt Y ret s fl vl vo am false mem = true → C.seek J s = some (fs, t) → TPath Y ret fl vl vo am mem fs t
   | _, .label _ s, _, _, hs, h | _, .case _ _ s, _, _, hs, h | _, .default s, _, _, hs, h => by
     simp only [C.seek] at h
     split at h
@@ -208,7 +208,7 @@ theorem seek_tpath {Y : Typed.Ctx} {ret : QualType} : ∀ {J : C.JumpTo} (s : St
     simp only [Prod.mk.injEq] at he
     obtain ⟨rfl, rfl⟩ := he
     simp only [Typed.stmt, Typed.stmts, Bool.and_eq_true] at hs
-    exact (seekList_tpath ss hs.2 h' : TPath Y ret fl vl vo mem fs' t')
+    exact (seekList_tpath ss hs.2 h' : TPath Y ret fl vl vo am mem fs' t')
   | J, .ite _ t e, _, _, hs, h => by
     have h' := stmt_ite hs
     simp only [C.seek] at h
@@ -220,19 +220,19 @@ theorem seek_tpath {Y : Typed.Ctx} {ret : QualType} : ∀ {J : C.JumpTo} (s : St
     obtain ⟨⟨fs', t'⟩, h', he⟩ := h
     simp only [Prod.mk.injEq] at he
     obtain ⟨rfl, rfl⟩ := he
-    exact ⟨stmt_while hs, (seek_tpath b (stmt_while hs).2.2 h' : TPath Y ret fl vl vo mem fs' t')⟩
+    exact ⟨stmt_while hs, (seek_tpath b (stmt_while hs).2.2 h' : TPath Y ret fl vl vo am mem fs' t')⟩
   | _, .doWhile b _, _, _, hs, h => by
     simp only [C.seek, Option.map_eq_some_iff] at h
     obtain ⟨⟨fs', t'⟩, h', he⟩ := h
     simp only [Prod.mk.injEq] at he
     obtain ⟨rfl, rfl⟩ := he
-    exact ⟨hs, (seek_tpath b (stmt_doWhile hs).2.2 h' : TPath Y ret fl vl vo mem fs' t')⟩
+    exact ⟨hs, (seek_tpath b (stmt_doWhile hs).2.2 h' : TPath Y ret fl vl vo am mem fs' t')⟩
   | _, .for _ _ b _, _, _, hs, h => by
     simp only [C.seek, Option.map_eq_some_iff] at h
     obtain ⟨⟨fs', t'⟩, h', he⟩ := h
     simp only [Prod.mk.injEq] at he
     obtain ⟨rfl, rfl⟩ := he
-    exact ⟨hs, (seek_tpath b (stmt_for hs).2.2 h' : TPath Y ret fl vl vo mem fs' t')⟩
+    exact ⟨hs, (seek_tpath b (stmt_for hs).2.2 h' : TPath Y ret fl vl vo am mem fs' t')⟩
   | _, .switch _ b, _, _, hs, h => by
     simp only [C.seek] at h
     split at h
@@ -241,14 +241,14 @@ theorem seek_tpath {Y : Typed.Ctx} {ret : QualType} : ∀ {J : C.JumpTo} (s : St
       simp only [Prod.mk.injEq] at he
       obtain ⟨rfl, rfl⟩ := he
       simp only [Typed.stmt, Bool.and_eq_true] at hs
-      exact (seek_tpath b hs.1.2 h' : TPath Y ret fl vl vo mem fs' t')
+      exact (seek_tpath b hs.1.2 h' : TPath Y ret fl vl vo am mem fs' t')
     · cases h
   | _, .expr _, _, _, _, h | _, .init _ _, _, _, _, h | _, .goto _, _, _, _, h | _, .break, _, _, _, h
   | _, .continue, _, _, _, h | _, .ret _, _, _, _, h | _, .null, _, _, _, h => by simp [C.seek] at h
 
 theorem seekList_tpath {Y : Typed.Ctx} {ret : QualType} :
     ∀ {J : C.JumpTo} (ss : List Stmt) {fs : List C.PathFrame} {t : Stmt},
-    Typed.stmtList Y ret ss fl vl vo false false mem = true → C.seekList J ss = some (fs, t) → TPath Y ret fl vl vo mem fs t
+    Typed.stmtList Y ret ss fl vl vo am false mem = true → C.seekList J ss = some (fs, t) → TPath Y ret fl vl vo am mem fs t
   | _, [], _, _, _, h => by simp [C.seekList] at h
   | _, s :: ss, _, _, hs, h => by
     simp only [Typed.stmtList, Bool.and_eq_true] at hs
@@ -261,16 +261,16 @@ theorem seekList_tpath {Y : Typed.Ctx} {ret : QualType} :
 end
 
 theorem selectCase_tpath {Y : Typed.Ctx} {ret : QualType} {n : Int} {body t : Stmt} {fs : List C.PathFrame}
-    (hs : Typed.stmt Y ret body fl vl vo false false mem = true) (h : C.selectCase n body = some (fs, t)) : TPath Y ret fl vl vo mem fs t := by
+    (hs : Typed.stmt Y ret body fl vl vo am false mem = true) (h : C.selectCase n body = some (fs, t)) : TPath Y ret fl vl vo am mem fs t := by
   unfold C.selectCase at h
   cases hc : C.seek (.case n) body with
   | some p => rw [hc] at h; cases h; exact seek_tpath body hs hc
   | none => rw [hc] at h; exact seek_tpath body hs h
 
 /-- Entering a typed path gives a typed continuation. -/
-theorem enter_typed {L : C.Linked} {Y : Typed.Ctx} {ret : QualType} {a a' : C.Act} {m m' : C.Mem} {fs : List C.PathFrame}
+theorem enter_typed {am mem : Bool} {L : C.Linked} {Y : Typed.Ctx} {ret : QualType} {a a' : C.Act} {m m' : C.Mem} {fs : List C.PathFrame}
     {k k' : C.Cont} (h : C.Enter L a m fs k a' m' k') :
-    ∀ {t : Stmt}, TPath Y ret fl vl vo mem fs t → TypedKAt Y ret fl vl vo mem k → TypedKAt Y ret fl vl vo mem k' ∧ Typed.stmt Y ret t fl vl vo false false mem = true := by
+    ∀ {t : Stmt}, TPath Y ret fl vl vo am mem fs t → TypedKAt Y ret ⟨fl, vo, vl, am, mem⟩ k → TypedKAt Y ret ⟨fl, vo, vl, am, mem⟩ k' ∧ Typed.stmt Y ret t fl vl vo am false mem = true := by
   induction h with
   | nil => exact fun hp hk => ⟨hk, hp⟩
   | seq _ ih | loopDo _ ih | loopFor _ ih => exact fun hp hk => ih hp.2 ⟨hp.1, hk⟩
@@ -278,9 +278,9 @@ theorem enter_typed {L : C.Linked} {Y : Typed.Ctx} {ret : QualType} {a a' : C.Ac
   | endSwitch _ ih | block _ _ ih => exact fun hp hk => ih hp hk
 
 /-- The kept part of a typed path is typed. -/
-theorem keptPart_tk {Y : Typed.Ctx} {ret : QualType} {a : C.Act} {keep : List C.BlockId} :
-    ∀ {fs : List C.PathFrame} {k : C.Cont} {t : Stmt}, TPath Y ret fl vl vo mem fs t → TypedKAt Y ret fl vl vo mem k →
-      TypedKAt Y ret fl vl vo mem (C.keptPart a keep fs k).1 ∧ TPath Y ret fl vl vo mem (C.keptPart a keep fs k).2 t
+theorem keptPart_tk {am mem : Bool} {Y : Typed.Ctx} {ret : QualType} {a : C.Act} {keep : List C.BlockId} :
+    ∀ {fs : List C.PathFrame} {k : C.Cont} {t : Stmt}, TPath Y ret fl vl vo am mem fs t → TypedKAt Y ret ⟨fl, vo, vl, am, mem⟩ k →
+      TypedKAt Y ret ⟨fl, vo, vl, am, mem⟩ (C.keptPart a keep fs k).1 ∧ TPath Y ret fl vl vo am mem (C.keptPart a keep fs k).2 t
   | [], _, _, hp, hk => ⟨hk, hp⟩
   | .seq rest :: fs, k, _, hp, hk => keptPart_tk (fs := fs) (k := .seq rest k) hp.2 ⟨hp.1, hk⟩
   | .loopWhile c b :: fs, k, _, hp, hk =>
@@ -295,7 +295,7 @@ theorem keptPart_tk {Y : Typed.Ctx} {ret : QualType} {a : C.Act} {keep : List C.
     | some bs => exact keptPart_tk (fs := fs) (k := .endBlock bs k) hp hk
 
 /-- The outermost frame of a typed continuation is typed. -/
-theorem TypedK.base {Y : Typed.Ctx} {ret : QualType} (k : C.Cont) : TypedKAt Y ret fl vl vo mem k → TypedKAt Y ret fl vl vo mem k.base := by
+theorem TypedK.base {am mem : Bool} {Y : Typed.Ctx} {ret : QualType} (k : C.Cont) : TypedKAt Y ret ⟨fl, vo, vl, am, mem⟩ k → TypedKAt Y ret ⟨fl, vo, vl, am, mem⟩ k.base := by
   induction k with
   | stop => exact id
   | seq _ k ih => exact fun h => ih h.2
@@ -329,8 +329,8 @@ theorem enter_same {L : C.Linked} {a a' : C.Act} {m m' : C.Mem} {fs : List C.Pat
 evaluated out of list order (`C.Step.initEarly`): its value is typed (no
 store of the slice is to a bit-field). -/
 theorem typed_storeOK {P : Program} {a : C.Act} {ty : QualType} {path : Array SubobjectStep} {e : Ast.Expr}
-    (hP : ps[a.unit]? = some P) (hst : Typed.initStep (actY P a) ty (.store path e) fl vl vo = true)
-    (hok : C.InitStoreOK (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) ty path) : Typed.expr (actY P a) e fl vl vo = true := by
+    (hP : ps[a.unit]? = some P) (hst : Typed.initStep (actY P a) ty (.store path e) fl vl vo am = true)
+    (hok : C.InitStoreOK (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) ty path) : Typed.expr (actY P a) e fl vl vo am = true := by
   have hT' : (actY P a).T = Target.x86_64_linux := rfl
   have hP' : (actY P a).P = P := rfl
   rcases hok with ⟨off, sty, hsub⟩ | ⟨off, bf, hbf⟩
@@ -350,34 +350,34 @@ theorem typed_storeOK {P : Program} {a : C.Act} {ty : QualType} {path : Array Su
       rw [Progress.bfSubobject_subobject hbf] at hst
       cases hst
 
-theorem typed_null {Y : Typed.Ctx} {ret : QualType} {fl vl : Bool} : Typed.stmt Y ret .null fl vl vo false false mem = true := by
+theorem typed_null {Y : Typed.Ctx} {ret : QualType} {fl vl : Bool} : Typed.stmt Y ret .null fl vl vo am false mem = true := by
   rw [Typed.stmt]
 
 /-- `TInvAt` without its states of a statement expression at statement
 position (`SETAt`): what `TInvAt.cstep₀` proves the steps keep from the
 states other than those (`SESpecial`). -/
-def TInvAt₀ (ps : List Program) (fl : Bool) (vl : Bool) (vo : Bool) (mem : Bool) : C.State → Prop
-  | .stmt s k a stk _ => ActT ps a (fun Y ret => Typed.stmt Y ret s fl vl vo false false mem = true ∧ TypedKAt Y ret fl vl vo mem k) ∧
-      ∀ f ∈ stk, TypedFAt ps fl vl vo mem f
-  | .expr e c k a stk _ => ExprTAt ps fl vl vo mem e c k a ∧ ∀ f ∈ stk, TypedFAt ps fl vl vo mem f
-  | .ret _ _ _ stk _ | .wait stk _ => ∀ f ∈ stk, TypedFAt ps fl vl vo mem f
+def TInvAt₀ (ps : List Program) (F : Progress.Flags) : C.State → Prop
+  | .stmt s k a stk _ => ActT ps a (fun Y ret => Typed.stmt Y ret s F.fl F.va F.vo F.am false F.mem = true ∧ TypedKAt Y ret F k) ∧
+      ∀ f ∈ stk, TypedFAt ps F f
+  | .expr e c k a stk _ => ExprTAt ps F e c k a ∧ ∀ f ∈ stk, TypedFAt ps F f
+  | .ret _ _ _ stk _ | .wait stk _ => ∀ f ∈ stk, TypedFAt ps F f
   | .wrong | .envWrong | .halted | .trapped | .refused => True
-  | .emit _ s => TInvAt₀ ps fl vl vo mem s
+  | .emit _ s => TInvAt₀ ps F s
 
-theorem TInvAt₀.up : ∀ {s : C.State}, TInvAt₀ ps fl vl vo mem s → TInvM ps fl vl vo mem s
+theorem TInvAt₀.up {F : Progress.Flags} : ∀ {s : C.State}, TInvAt₀ ps F s → TInvAt ps F s
   | .stmt .., h | .ret .., h | .wait .., h | .wrong, h | .envWrong, h | .halted, h | .trapped, h | .refused, h => h
-  | .expr .., h => by cases mem <;> exact ⟨.inl h.1, h.2⟩
+  | .expr .., h => by rcases F with ⟨fl, vo, vl, am, _ | _⟩ <;> exact ⟨.inl h.1, h.2⟩
   | .emit _ s, h => TInvAt₀.up (s := s) h
 
 omit [Profiles ps] in
-theorem typedF_internal {e c k a} (h : ExprTAt ps fl vl vo mem e c k a) : TypedFAt ps fl vl vo mem (.internal e c k a) := by
+theorem typedF_internal {e c k a} (h : ExprTAt ps ⟨fl, vo, vl, am, mem⟩ e c k a) : TypedFAt ps ⟨fl, vo, vl, am, mem⟩ (.internal e c k a) := by
   cases mem
   · exact h
   · exact .inl h
 
 omit [Profiles ps] in
-theorem typedF_pending {f args hist rt e c k a} (h : ExprTAt ps fl vl vo mem e c k a) :
-    TypedFAt ps fl vl vo mem (.pending f args hist rt e c k a) := by
+theorem typedF_pending {f args hist rt e c k a} (h : ExprTAt ps ⟨fl, vo, vl, am, mem⟩ e c k a) :
+    TypedFAt ps ⟨fl, vo, vl, am, mem⟩ (.pending f args hist rt e c k a) := by
   cases mem
   · exact h
   · exact .inl h
@@ -386,9 +386,9 @@ theorem typedF_pending {f args hist rt e c k a} (h : ExprTAt ps fl vl vo mem e c
 expression `Typed.expr` accepts (not only `Typed.memStmt`), and a return
 or wait to a caller of `ExprTAt`. It is trivial on every other state
 shape. -/
-def RegularAt (ps : List Program) (fl vl vo mem : Bool) : C.State → Prop
-  | .stmt (.expr E) _ a _ _ => ActT ps a fun Y _ => Typed.expr Y E fl vl vo = true
-  | .ret _ _ _ (.internal e c k a :: _) _ | .wait (.pending _ _ _ _ e c k a :: _) _ => ExprTAt ps fl vl vo mem e c k a
+def RegularAt (ps : List Program) (F : Progress.Flags) : C.State → Prop
+  | .stmt (.expr E) _ a _ _ => ActT ps a fun Y _ => Typed.expr Y E F.fl F.va F.vo F.am = true
+  | .ret _ _ _ (.internal e c k a :: _) _ | .wait (.pending _ _ _ _ e c k a :: _) _ => ExprTAt ps F e c k a
   | _ => True
 
 /-- The statement states where a statement expression at statement
@@ -433,9 +433,9 @@ theorem funTypeOkV_notComp {es : Array EnumInfo} {f : FunType} {fl : Bool} (hf :
 value's (`Typed.expr`), or, returning `x` of a result returned in memory
 (`Typed.retMem`), those of the right operand of a structure assignment
 (`AggSrcT`). -/
-theorem srcT_of_typedRet {Y : Typed.Ctx} {ret : QualType} {e : Ast.Expr} {fl vl vo : Bool}
-    (h : Typed.stmt Y ret (.ret (some e)) fl vl vo false false mem = true) : SrcTAt Y fl vl vo e := by
-  have hm : Typed.retMem Y ret e = true → SrcTAt Y fl vl vo e := by
+theorem srcT_of_typedRet {am mem : Bool} {Y : Typed.Ctx} {ret : QualType} {e : Ast.Expr} {fl vl vo : Bool}
+    (h : Typed.stmt Y ret (.ret (some e)) fl vl vo am false mem = true) : SrcTAt Y ⟨fl, vo, vl, am, mem⟩ e := by
+  have hm : Typed.retMem Y ret e = true → SrcTAt Y ⟨fl, vo, vl, am, mem⟩ e := by
     intro hm
     unfold Typed.retMem at hm
     split at hm
@@ -452,15 +452,25 @@ theorem srcT_of_typedRet {Y : Typed.Ctx} {ret : QualType} {e : Ast.Expr} {fl vl 
 
 /-- The progress invariant's expression is good (`Progress.GR`) when the
 typing invariant's is typed. -/
-theorem gr_of_typed {L : C.Linked} {fl' vo' va' mem' : Bool} {P : Program} {a : C.Act} {B : List String} {Y : Typed.Ctx} {e : C.RExpr} {c : C.ExprCont}
-    (h : Progress.GR L a e ∨ Progress.SEAt ⟨fl', vo', va', mem'⟩ P a B e c) (ht : TRAt Y fl vl vo e) : Progress.GR L a e := by
+theorem gr_of_typed {am mem : Bool} {L : C.Linked} {fl' vo' va' am' mem' : Bool} {P : Program} {a : C.Act} {B : List String} {Y : Typed.Ctx} {e : C.RExpr} {c : C.ExprCont}
+    (h : Progress.GR L a e ∨ Progress.SEAt ⟨fl', vo', va', am', mem'⟩ P a B e c) (ht : TRAt Y ⟨fl, vo, vl, am, mem⟩ e) : Progress.GR L a e := by
   rcases h with h | ⟨-, E, body, hp, hv, -⟩
   · exact h
   · exact (not_TR_sePre hp hv ht).elim
+/-- An atomic operation's result is a value. -/
+theorem atomicStep_val {X : C.Ctx} {r r' : C.RExpr} {m m' : C.Mem} {acc : C.AtomicAcc} (h : C.AtomicStep X r m acc r' m') :
+    ∃ v fp, r' = C.RExpr.val v fp := by
+  cases h <;> exact ⟨_, _, rfl⟩
+
+/-- So is a volatile atomic access's. -/
+theorem atomicVolStep_val {L : C.Linked} {a : C.Act} {r r' : C.RExpr} {m m' : C.Mem} {ev : C.Event}
+    (h : C.AtomicVolStep L a r m ev r' m') : ∃ v fp, r' = C.RExpr.val v fp := by
+  cases h <;> exact atomicStep_val ‹_›
+
 
 /-- The typing facts of a redex in a context (`TRAt.of_plug`). -/
-theorem trAt_redex {Y : Typed.Ctx} {fl vl vo : Bool} {e r r' e' : C.RExpr} (hp : C.Plug e r r' e') (h : TRAt Y fl vl vo e) :
-    TRAt Y fl vl vo r := by
+theorem trAt_redex {Y : Typed.Ctx} {F : Progress.Flags} {e r r' e' : C.RExpr} (hp : C.Plug e r r' e') (h : TRAt Y F e) :
+    TRAt Y F r := by
   induction hp with
   | here => exact h
   | kid hi _ ih => cases h with | op _ hk => exact ih (hk _ (List.mem_of_getElem? hi))
@@ -471,10 +481,11 @@ theorem trAt_redex {Y : Typed.Ctx} {fl vl vo : Bool} {e r r' e' : C.RExpr} (hp :
 `Typed.expr` types a call through `Typed.funTypeOk`; a call returned in
 memory is typed only as a statement (`Typed.memStmt`), which `TRAt`
 does not cover. -/
-theorem trAt_call_notComp {Y : Typed.Ctx} {fl vl vo : Bool} {e r' e' : C.RExpr} {fn args fty gen ty kids}
-    (ht : TRAt Y fl vl vo e) (hp : C.Plug e (.op (.call fn args fty gen) ty kids) r' e') :
+theorem trAt_call_notComp {Y : Typed.Ctx} {F : Progress.Flags} {e r' e' : C.RExpr} {fn args fty gen ty kids}
+    (ht : TRAt Y F e) (hp : C.Plug e (.op (.call fn args fty gen) ty kids) r' e') :
     ∀ c, fty.ret.ty ≠ .composite c := by
-  have hr : TRAt Y fl vl vo (.op (.call fn args fty gen) ty kids) := trAt_redex hp ht
+  have hr : TRAt Y F (.op (.call fn args fty gen) ty kids) := trAt_redex hp ht
+  obtain ⟨fl, vo, vl, am, mem⟩ := F
   cases hr with
   | op hs _ =>
     obtain ⟨c', l', h | h | h | ⟨_, _, _, _, _, _, _, _, heq, -⟩⟩ := hs
@@ -494,8 +505,8 @@ theorem trAt_call_notComp {Y : Typed.Ctx} {fl vl vo : Bool} {e r' e' : C.RExpr} 
 /-- A call of the full expression of a state of the typing invariant
 returns no structure or union (`trAt_call_notComp`; a statement
 expression's pre- and post-statements make no call). -/
-theorem tinv_call_notComp {ps : List Program} {fl vl vo : Bool} {e c k a stk m} {r' e' : C.RExpr} {fn args fty gen ty kids}
-    (ht : TInvAt ps fl vl vo (.expr e c k a stk m)) (hp : C.Plug e (.op (.call fn args fty gen) ty kids) r' e') :
+theorem tinv_call_notComp {ps : List Program} {e c k a stk m} {r' e' : C.RExpr} {fn args fty gen ty kids}
+    (ht : TInvAt ps ⟨fl, vo, vl, am, false⟩ (.expr e c k a stk m)) (hp : C.Plug e (.op (.call fn args fty gen) ty kids) r' e') :
     ∀ c, fty.ret.ty ≠ .composite c := by
   rcases ht.1 with ⟨P, -, ht, -, -⟩ | ⟨-, P, -, -, ⟨E, body, hpre, -, -⟩ | hpost⟩
   · exact trAt_call_notComp ht hp
@@ -506,9 +517,9 @@ theorem tinv_call_notComp {ps : List Program} {fl vl vo : Bool} {e c k a stk m} 
 result is returned in memory (`CallStep.internalMem`): the call returns
 no structure or union (`tinv_call_notComp`), and neither, by the
 compatibility of the types, does the definition it enters. -/
-theorem no_internalMem {ps : List Program} {fl vl vo : Bool} {L : C.Linked} {e c k a stk m fn args fty gen ty kids r' e' u}
+theorem no_internalMem {ps : List Program} {L : C.Linked} {e c k a stk m fn args fty gen ty kids r' e' u}
     {d : FunctionDecl}
-    (ht : TInvAt ps fl vl vo (.expr e c k a stk m))
+    (ht : TInvAt ps ⟨fl, vo, vl, am, false⟩ (.expr e c k a stk m))
     (hp : C.Plug e (.op (.call fn args fty gen) ty kids) r' e')
     (hc : L.CompatTy u a.unit (.function d.type) (.function fty))
     (hr : C.retInMem L.target (L.comps u) (L.enums u) d.type.ret.ty = true) : False := by
@@ -516,24 +527,28 @@ theorem no_internalMem {ps : List Program} {fl vl vo : Bool} {L : C.Linked} {e c
 
 /-- Nor a call out whose result is returned in memory
 (`CallStep.externalMem`, `CallStep.placeMemRefused`). -/
-theorem no_externalMem {ps : List Program} {fl vl vo : Bool} {T : Target} {cs es} {e c k a stk m fn args fty gen ty kids r' e'}
-    (ht : TInvAt ps fl vl vo (.expr e c k a stk m))
+theorem no_externalMem {ps : List Program} {T : Target} {cs es} {e c k a stk m fn args fty gen ty kids r' e'}
+    (ht : TInvAt ps ⟨fl, vo, vl, am, false⟩ (.expr e c k a stk m))
     (hp : C.Plug e (.op (.call fn args fty gen) ty kids) r' e')
     (hr : C.retInMem T cs es fty.ret.ty = true) : False := by
   rw [C.retInMem_of_notComp (tinv_call_notComp ht hp)] at hr; cases hr
 
 /-- No state of the typing invariant has temporaries (`TypedCAt`): a call
 returned in memory is outside the slice. -/
-theorem tinv_no_tmps {ps : List Program} {fl vl vo : Bool} {e bs c k a stk m}
-    (ht : TInvAt ps fl vl vo (.expr e (.tmps bs c) k a stk m)) : False := by
+theorem tinv_no_tmps {ps : List Program} {e bs c k a stk m}
+    (ht : TInvAt ps ⟨fl, vo, vl, am, false⟩ (.expr e (.tmps bs c) k a stk m)) : False := by
   rcases ht.1 with ⟨_, -, -, hc, -⟩ | ⟨h, -⟩
   · exact hc
   · cases h
 
-theorem TInvAt.cstep₀ (hT : ∀ P ∈ ps, Typed.checkAt fl P vl vo false false mem = true) {E : C.EnvSpec} {log : List C.Event}
-    {s s' : C.State} {l}
-    (h : C.Step (srcL ps) E log s l s') (hsi : Progress.SInvAt ⟨fl, vo, vl, mem⟩ (srcL ps) s) (hs : TInvAt₀ ps fl vl vo mem s)
-    (hn : ¬ SESpecial s) (hx : RegularAt ps fl vl vo mem s) (hvv : vl = true → vo = false := by simp) : TInvAt₀ ps fl vl vo mem s' := by
+
+theorem TInvAt.cstep₀ {F : Progress.Flags} (hT : ∀ P ∈ ps, Typed.checkAt F.fl P F.va F.vo F.am false F.mem = true) {E : C.EnvSpec}
+    {log : List C.Event} {s s' : C.State} {l}
+    (h : C.Step (srcL ps) E log s l s') (hsi : Progress.SInvAt F (srcL ps) s) (hs : TInvAt₀ ps F s)
+    (hn : ¬ SESpecial s) (hx : RegularAt ps F s) (hvv : F.va = true → F.vo = false ∧ F.am = false := by simp) :
+    TInvAt₀ ps F s' := by
+  obtain ⟨fl, vo, vl, am, mem⟩ := F
+  dsimp only at hT hvv
   cases h with
   | nullSeq =>
     exact ⟨hs.1.mono fun _ _ ⟨_, h⟩ => by
@@ -661,7 +676,7 @@ theorem TInvAt.cstep₀ (hT : ∀ P ∈ ps, Typed.checkAt fl P vl vo false false
   -- The order of an initialiser list's values (issue #688).
   | @initEarly b ty s₀ s₁ rest pre path e post k a stk m heq hok _ =>
     obtain ⟨⟨P, hP, -, h⟩, hf⟩ := hs
-    have hrest : ∀ st ∈ pre ++ .store path e :: post, Typed.initStep (actY P a) ty st fl vl vo = true := fun st hst =>
+    have hrest : ∀ st ∈ pre ++ .store path e :: post, Typed.initStep (actY P a) ty st fl vl vo am = true := fun st hst =>
       h.1 st (heq ▸ hst)
     have hst := hrest _ (List.mem_append_right _ (List.mem_cons_self ..))
     refine ⟨⟨P, hP, .src (.inl (typed_storeOK hP hst hok)), ⟨fun sl hsl => ?_, hst⟩, h.2⟩, hf⟩
@@ -672,9 +687,9 @@ theorem TInvAt.cstep₀ (hT : ∀ P ∈ ps, Typed.checkAt fl P vl vo false false
       exact hrest st (List.mem_append_right _ (List.mem_cons_of_mem _ hst'))
   | @initSlotsEarly b ty sl₀ sl₁ rest pre path e post k a stk m heq hok _ =>
     obtain ⟨⟨P, hP, -, h⟩, hf⟩ := hs
-    have hrest : ∀ sl ∈ pre ++ .step (.store path e) :: post, Typed.initStep (actY P a) ty (slotStep sl) fl vl vo = true :=
+    have hrest : ∀ sl ∈ pre ++ .step (.store path e) :: post, Typed.initStep (actY P a) ty (slotStep sl) fl vl vo am = true :=
       fun sl hsl => h.1 sl (heq ▸ hsl)
-    have hst : Typed.initStep (actY P a) ty (.store path e) fl vl vo = true :=
+    have hst : Typed.initStep (actY P a) ty (.store path e) fl vl vo am = true :=
       hrest _ (List.mem_append_right _ (List.mem_cons_self ..))
     refine ⟨⟨P, hP, .src (.inl (typed_storeOK hP hst hok)), ⟨fun sl hsl => ?_, hst⟩, h.2⟩, hf⟩
     rcases List.mem_append.1 hsl with hsl | hsl
@@ -735,14 +750,14 @@ theorem TInvAt.cstep₀ (hT : ∀ P ∈ ps, Typed.checkAt fl P vl vo false false
   | labelS => exact ⟨hs.1.mono fun _ _ ⟨h₁, h⟩ => ⟨by simpa [Typed.stmt] using h₁, h⟩, hs.2⟩
   | @gotoLeave l k a stk m fs t k₁ rest hseek hkp _ =>
     obtain ⟨sym, hd⟩ := hsi.2.1.defn
-    have hb := (tinv_entryIf hT hd rfl rfl rfl [] hvv).mono fun _ _ h => h.1
+    have hb := (tinv_entryIf (F := ⟨fl, vo, vl, am, mem⟩) hT hd rfl rfl rfl [] hvv).mono fun _ _ h => h.1
     exact ⟨(hs.1.and hb).mono fun _ _ ⟨⟨_, hk⟩, hbt⟩ => by
       have := keptPart_tk (a := a) (keep := k.scopes) (seek_tpath _ hbt hseek) (TypedK.base _ hk)
       rw [hkp] at this
       exact ⟨by rw [Typed.stmt], this.1⟩, hs.2⟩
   | @gotoS l k a stk m fs t k₁ rest a' m' k' hseek hkp _ hen =>
     obtain ⟨sym, hd⟩ := hsi.2.1.defn
-    have hb := (tinv_entryIf hT hd rfl rfl rfl [] hvv).mono fun _ _ h => h.1
+    have hb := (tinv_entryIf (F := ⟨fl, vo, vl, am, mem⟩) hT hd rfl rfl rfl [] hvv).mono fun _ _ h => h.1
     exact ⟨ActT.congr ((hs.1.and hb).mono fun _ _ ⟨⟨_, hk⟩, hbt⟩ => by
       have := keptPart_tk (a := a) (keep := k.scopes) (seek_tpath _ hbt hseek) (TypedK.base _ hk)
       rw [hkp] at this
@@ -793,18 +808,18 @@ theorem TInvAt.cstep₀ (hT : ∀ P ∈ ps, Typed.checkAt fl P vl vo false false
     exact ⟨⟨P, hP, (plug_TR hp.plug hr).2 .val (fun _ h => by cases h),
       hc.notSrc (plug_notSrc hp.plug (fun _ h => by cases h)), hk⟩, typedF_foldlRecordEv evs hf⟩
   | volRMWUB | volRMWReadConflictUB | asmVolRMWConflictUB | asmVolRMWConflictTmpsUB => trivial
-  | atomic _ hp _ ha =>
-    obtain ⟨-, -, P, B, -, he, -⟩ := hsi
-    have ht₀ := hs.1
-    obtain ⟨_, _, ht₀, -⟩ := ht₀
-    replace he := gr_of_typed he ht₀
-    exact ((Progress.plug_GR hp.plug.choose_spec.1 he).1.not_atomicStep ha).elim
-  | atomicVol _ hp hv =>
-    obtain ⟨-, -, P, B, -, he, -⟩ := hsi
-    have ht₀ := hs.1
-    obtain ⟨_, _, ht₀, -⟩ := ht₀
-    replace he := gr_of_typed he ht₀
-    exact ((Progress.plug_GR hp.plug.choose_spec.1 he).1.not_atomicVolStep hv).elim
+  | @atomic _ _ r' _ _ _ _ _ _ _ _ _ hp _ ha =>
+    -- An atomic operation leaves a value (`atomicStep_val`): typed, as every value is.
+    obtain ⟨v, fp, rfl⟩ := atomicStep_val ha
+    obtain ⟨⟨P, hP, hr, hc, hk⟩, hf⟩ := hs
+    exact ⟨⟨P, hP, (plugRet_TR hp hr).2 .val (fun _ h => by cases h), hc.notSrc (plugRet_notSrc hp (fun _ h => by cases h)), hk⟩,
+      hf⟩
+  | @atomicVol _ _ r' _ _ _ _ _ _ _ _ _ hp hv =>
+    -- So does a volatile one, which records its event.
+    obtain ⟨v, fp, rfl⟩ := atomicVolStep_val hv
+    obtain ⟨⟨P, hP, hr, hc, hk⟩, hf⟩ := hs
+    exact ⟨⟨P, hP, (plugRet_TR hp hr).2 .val (fun _ h => by cases h), hc.notSrc (plugRet_notSrc hp (fun _ h => by cases h)), hk⟩,
+      typedF_recordEv hf _⟩
   | atomicUB | atomicVolUB | atomicHitUB | atomicUBSome => trivial
   | exprUB | exprUBSome | exprConflictUB | callUB | callPreUB | callPreCompUB => trivial
   | call _ hc =>
@@ -812,15 +827,15 @@ theorem TInvAt.cstep₀ (hT : ∀ P ∈ ps, Typed.checkAt fl P vl vo false false
     | placeRefused | placeMemRefused => trivial
     | internalVol hp _ _ _ _ _ _ hdef _ _ _ _ hv _ hb =>
       -- A function with volatile parameters is entered by `volEntry` (`tinv_volEntry`).
-      refine ⟨ActT.congr (tinv_volEntry hT hdef hv rfl rfl rfl _ hvv) (bindParams_same hb), typedF_cons ?_ hs.2⟩
+      refine ⟨ActT.congr (tinv_volEntry (F := ⟨fl, vo, vl, am, mem⟩) hT hdef hv rfl rfl rfl _ hvv) (bindParams_same hb), typedF_cons ?_ hs.2⟩
       exact typedF_internal <| ExprT.plug hs.1 hp (hr := fun _ => .hole) (fun _ h => nomatch h)
     | internalVa hp _ _ _ _ _ _ hdef _ _ _ _ _ hb =>
       have hsame := bindParams_same hb
-      refine ⟨ActT.congr (tinv_entryIf hT hdef rfl rfl rfl _ hvv) hsame, typedF_cons ?_ hs.2⟩
+      refine ⟨ActT.congr (tinv_entryIf (F := ⟨fl, vo, vl, am, mem⟩) hT hdef rfl rfl rfl _ hvv) hsame, typedF_cons ?_ hs.2⟩
       exact typedF_internal <| ExprT.plug hs.1 hp (hr := fun _ => .hole) (fun _ h => nomatch h)
     | internal hp _ _ _ _ _ _ hdef _ _ _ _ _ _ hb =>
       have hsame := bindParams_same hb
-      refine ⟨ActT.congr (tinv_entry hT hdef rfl rfl rfl _ hvv) hsame, typedF_cons ?_ hs.2⟩
+      refine ⟨ActT.congr (tinv_entry (F := ⟨fl, vo, vl, am, mem⟩) hT hdef rfl rfl rfl _ hvv) hsame, typedF_cons ?_ hs.2⟩
       exact typedF_internal <| ExprT.plug hs.1 hp (hr := fun _ => .hole) (fun _ h => nomatch h)
     -- The slice admits no internal call returned in memory.
     | internalMem hp _ _ _ _ _ _ _ _ hcmp _ _ _ hr | internalMemVol hp _ _ _ _ _ _ _ _ hcmp _ _ _ hr =>
@@ -878,10 +893,10 @@ theorem TInvAt.cstep₀ (hT : ∀ P ∈ ps, Typed.checkAt fl P vl vo false false
       fun f hf => hs f (List.mem_cons_of_mem _ hf)⟩
   | callInVol _ ht _ _ _ hv hb =>
     obtain ⟨_, _, _, _, _, _, _, _, hdef, _⟩ := ht
-    exact ⟨ActT.congr (tinv_volEntry hT hdef hv rfl rfl rfl _ hvv) (bindParams_same hb), typedF_recordEv hs _⟩
+    exact ⟨ActT.congr (tinv_volEntry (F := ⟨fl, vo, vl, am, mem⟩) hT hdef hv rfl rfl rfl _ hvv) (bindParams_same hb), typedF_recordEv hs _⟩
   | callIn _ ht _ _ _ _ hb =>
     obtain ⟨_, _, _, _, _, _, _, _, hdef, _⟩ := ht
-    exact ⟨ActT.congr (tinv_entry hT hdef rfl rfl rfl _ hvv) (bindParams_same hb), typedF_recordEv hs _⟩
+    exact ⟨ActT.congr (tinv_entry (F := ⟨fl, vo, vl, am, mem⟩) hT hdef rfl rfl rfl _ hvv) (bindParams_same hb), typedF_recordEv hs _⟩
   | callInUB | exit | abort | envBad => trivial
   | emitCons | emitNil => exact hs
   | envIdle => exact hs
@@ -903,7 +918,7 @@ omit [Profiles ps] in
 /-- At `mem := false`, the expressions of the typing invariant's
 expression statements are accepted by `Typed.expr`
 (`typed_stmt_expr_noMem`), and its callers are of `ExprTAt`. -/
-theorem regular_false {s : C.State} (hs : TInvAt₀ ps fl vl vo false s) (hn : ¬ SESpecial s) : RegularAt ps fl vl vo false s := by
+theorem regular_false {s : C.State} (hs : TInvAt₀ ps ⟨fl, vo, vl, am, false⟩ s) (hn : ¬ SESpecial s) : RegularAt ps ⟨fl, vo, vl, am, false⟩ s := by
   cases s with
   | stmt st k a stk m =>
     cases st with
@@ -917,19 +932,21 @@ theorem regular_false {s : C.State} (hs : TInvAt₀ ps fl vl vo false s) (hn : �
     | cons f _ => cases f <;> first | exact hs _ List.mem_cons_self | trivial
   | _ => trivial
 
-/-- **Every C step keeps the typing invariant**, for units with
-`Typed.checkAt fl P vl vo` (`hvv : vl = true → vo = false`), from a
-state with `Progress.SInvAt ⟨fl, vo, vl, false⟩`. A statement
+/-- **Every C step keeps the typing invariant at `mem := false`**, for
+units with `Typed.checkAt fl P vl vo am`
+(`hvv : vl = true → vo = false ∧ am = false`), from a state with
+`Progress.SInvAt ⟨fl, vo, vl, am, false⟩`. A statement
 expression at statement position (`Frontend.Stmt.voidStmtExpr?`) starts
 (`Step.exprS`) a full expression of `SETAt`, whose steps (`sePre_step`,
 `sePost_step`) are to the statements, typed by the view's statement
 (`Progress.typed_stmt_expr_some`), or to the `.void` value; and the end
 of the statements (`seEnd_step`) is to the `.void` value or to a state
 of `SETAt`. -/
-theorem TInvAt.cstep (hT : ∀ P ∈ ps, Typed.checkAt fl P vl vo = true) {E : C.EnvSpec} {log : List C.Event} {s s' : C.State} {l}
-    (h : C.Step (srcL ps) E log s l s') (hsi : Progress.SInvAt ⟨fl, vo, vl, false⟩ (srcL ps) s) (hs : TInvAt ps fl vl vo s)
-    (hvv : vl = true → vo = false := by simp) :
-    TInvAt ps fl vl vo s' := by
+theorem TInvAt.cstep_noMem (hT : ∀ P ∈ ps, Typed.checkAt fl P vl vo am = true) {E : C.EnvSpec}
+    {log : List C.Event} {s s' : C.State} {l}
+    (h : C.Step (srcL ps) E log s l s') (hsi : Progress.SInvAt ⟨fl, vo, vl, am, false⟩ (srcL ps) s)
+    (hs : TInvAt ps ⟨fl, vo, vl, am, false⟩ s) (hvv : vl = true → vo = false ∧ am = false := by simp) :
+    TInvAt ps ⟨fl, vo, vl, am, false⟩ s' := by
   cases s with
   | expr e c k a stk m =>
     obtain ⟨hE | ⟨rfl, P, hP, hk, hse⟩, hf⟩ := hs
@@ -963,13 +980,13 @@ theorem TInvAt.cstep (hT : ∀ P ∈ ps, Typed.checkAt fl P vl vo = true) {E : C
           · exact ⟨.inr ⟨rfl, P, hP, hk, .inr hp⟩, hf⟩
         | _ => simp [SESpecial] at hsp
       | _ => simp [SESpecial] at hsp
-    · exact (TInvAt.cstep₀ hT h hsi hs hsp (regular_false hs hsp) hvv).up
+    · exact (TInvAt.cstep₀ hT h hsi hs hsp (regular_false (ps := ps) (fl := fl) (vl := vl) (vo := vo) (am := am) hs hsp) hvv).up
   | emit evs s₀ =>
     cases h with
     | emitCons => exact hs
     | emitNil => exact hs
   | ret | wait | wrong | envWrong | halted | trapped | refused =>
-    exact (TInvAt.cstep₀ hT h hsi hs (by simp [SESpecial]) (regular_false hs (by simp [SESpecial])) hvv).up
+    exact (TInvAt.cstep₀ hT h hsi hs (by simp [SESpecial]) (regular_false (ps := ps) (fl := fl) (vl := vl) (vo := vo) (am := am) hs (by simp [SESpecial])) hvv).up
 
 
 /-! ### Calls returned in memory at statement position (`mem := true`) -/
@@ -981,7 +998,7 @@ omit [Profiles ps] in
 /-- The progress invariant's expression is good (`Progress.GR`) when it is
 of `MemRAt` (`memR_not_sePre`). -/
 theorem gr_of_memR {L : C.Linked} {F : Progress.Flags} {P : Program} {a : C.Act} {B : List String} {Y : Typed.Ctx}
-    {e : C.RExpr} {c : C.ExprCont} (h : Progress.GR L a e ∨ Progress.SEAt F P a B e c) (ht : MemRAt Y fl vo e) :
+    {e : C.RExpr} {c : C.ExprCont} (h : Progress.GR L a e ∨ Progress.SEAt F P a B e c) (ht : MemRAt Y fl vo am e) :
     Progress.GR L a e := by
   rcases h with h | ⟨-, E, body, hp, hv, -⟩
   · exact h
@@ -993,10 +1010,10 @@ a call returned in memory under its result's temporary (`memC_addTmp`,
 `typedK_addBase`), the end of the temporaries keeps it
 (`typedK_dropBase`), and its discarded value goes on to the typed
 continuation. -/
-theorem MemETAt.cstep (hT : ∀ P ∈ ps, Typed.checkAt fl P false vo false false true = true) {E : C.EnvSpec} {log : List C.Event}
+theorem MemETAt.cstep (hT : ∀ P ∈ ps, Typed.checkAt fl P false vo am false true = true) {E : C.EnvSpec} {log : List C.Event}
     {e c k a stk m s' l} (h : C.Step (srcL ps) E log (.expr e c k a stk m) l s')
-    (hsi : Progress.SInvAt ⟨fl, vo, false, true⟩ (srcL ps) (.expr e c k a stk m)) (hm : MemETAt ps fl vo e c k a)
-    (hf : ∀ f ∈ stk, TypedFAt ps fl false vo true f) : TInvM ps fl false vo true s' := by
+    (hsi : Progress.SInvAt ⟨fl, vo, false, am, true⟩ (srcL ps) (.expr e c k a stk m)) (hm : MemETAt ps fl vo am e c k a)
+    (hf : ∀ f ∈ stk, TypedFAt ps ⟨fl, vo, false, am, true⟩ f) : TInvAt ps ⟨fl, vo, false, am, true⟩ s' := by
   obtain ⟨hc, P, hP, hk, he⟩ := hm
   have hn : ∀ {fp}, NotSrc (.hole fp) := fun _ h => nomatch h
   have hvn : ∀ {v fp}, NotSrc (.val v fp) := fun _ h => nomatch h
@@ -1005,8 +1022,8 @@ theorem MemETAt.cstep (hT : ∀ P ∈ ps, Typed.checkAt fl P false vo false fals
     exact gr_of_memR he' he
   -- The frame of a call suspended in the expression.
   have hfr : ∀ {fn args fty gen ty kids e' fps c' k'}, C.Plug e (.op (.call fn args fty gen) ty kids) (.hole fps) e' →
-      (c' = .discard ∨ ∃ bs, c' = .tmps bs .discard) → TypedKAt (actY P a) a.fn.type.ret fl false vo true k' →
-      MemETAt ps fl vo e' c' k' a := fun hp hc' hk' => ⟨hc', P, hP, hk', memR_plug_done hp he .hole hn⟩
+      (c' = .discard ∨ ∃ bs, c' = .tmps bs .discard) → TypedKAt (actY P a) a.fn.type.ret ⟨fl, vo, false, am, true⟩ k' →
+      MemETAt ps fl vo am e' c' k' a := fun hp hc' hk' => ⟨hc', P, hP, hk', memR_plug_done hp he .hole hn⟩
   cases h with
   | exprStep _ hp hr => exact ⟨.inr (.inr ⟨hc, P, hP, hk, memR_plugRed hp hr he⟩), hf⟩
   | @vol _ _ r' _ _ _ _ _ _ _ _ _ hp hv =>
@@ -1017,8 +1034,12 @@ theorem MemETAt.cstep (hT : ∀ P ∈ ps, Typed.checkAt fl P false vo false fals
     have hval : ∃ v fp, r' = C.RExpr.val v fp := by cases hv <;> exact ⟨_, _, rfl⟩
     obtain ⟨v, fp, rfl⟩ := hval
     exact ⟨.inr (.inr ⟨hc, P, hP, hk, memR_plug_done hp.plug he .val hvn⟩), typedF_foldlRecordEv evs hf⟩
-  | atomic _ hp _ ha => exact ((Progress.plug_GR hp.plug.choose_spec.1 hgr).1.not_atomicStep ha).elim
-  | atomicVol _ hp hv => exact ((Progress.plug_GR hp.plug.choose_spec.1 hgr).1.not_atomicVolStep hv).elim
+  | @atomic _ _ r' _ _ _ _ _ _ _ _ _ hp _ ha =>
+    obtain ⟨v, fp, rfl⟩ := atomicStep_val ha
+    exact ⟨.inr (.inr ⟨hc, P, hP, hk, memR_plugRet_done hp he .val hvn⟩), hf⟩
+  | @atomicVol _ _ r' _ _ _ _ _ _ _ _ _ hp hv =>
+    obtain ⟨v, fp, rfl⟩ := atomicVolStep_val hv
+    exact ⟨.inr (.inr ⟨hc, P, hP, hk, memR_plugRet_done hp he .val hvn⟩), typedF_recordEv hf _⟩
   | alloca _ hb _ hp => exact (Progress.not_GR_alloca hb (Progress.plugRet_GR hp hgr).1).elim
   | stmtExprS _ hp _ =>
     rcases memR_plug hp he with ⟨h₁, -⟩ | ⟨h₁, -⟩
@@ -1058,8 +1079,8 @@ theorem MemETAt.cstep (hT : ∀ P ∈ ps, Typed.checkAt fl P false vo false fals
 /-- A return into a caller of `MemETAt` fills its hole with the value
 (`memR_plugRet_done`). -/
 theorem memF_cstep_ret {E : C.EnvSpec} {log : List C.Event} {v k a e c k' a' stk m s' l}
-    (h : C.Step (srcL ps) E log (.ret v k a (.internal e c k' a' :: stk) m) l s') (hm : MemETAt ps fl vo e c k' a')
-    (hf : ∀ f ∈ stk, TypedFAt ps fl false vo true f) : TInvM ps fl false vo true s' := by
+    (h : C.Step (srcL ps) E log (.ret v k a (.internal e c k' a' :: stk) m) l s') (hm : MemETAt ps fl vo am e c k' a')
+    (hf : ∀ f ∈ stk, TypedFAt ps ⟨fl, vo, false, am, true⟩ f) : TInvAt ps ⟨fl, vo, false, am, true⟩ s' := by
   obtain ⟨hc, P, hP, hk, he⟩ := hm
   have hvn : ∀ {v fp}, NotSrc (.val v fp) := fun _ h => nomatch h
   cases h with
@@ -1072,10 +1093,10 @@ theorem memF_cstep_ret {E : C.EnvSpec} {log : List C.Event} {v k a e c k' a' stk
 /-- The steps from a state waiting on the environment whose innermost
 pending caller is of `MemETAt`: the return fills its hole, and a call
 in or a step of the environment keeps the callers. -/
-theorem memF_cstep_wait (hT : ∀ P ∈ ps, Typed.checkAt fl P false vo false false true = true) {E : C.EnvSpec}
+theorem memF_cstep_wait (hT : ∀ P ∈ ps, Typed.checkAt fl P false vo am false true = true) {E : C.EnvSpec}
     {log : List C.Event} {f args hist rt e c k a stk m s' l}
     (h : C.Step (srcL ps) E log (.wait (.pending f args hist rt e c k a :: stk) m) l s')
-    (hm : MemETAt ps fl vo e c k a) (hf : ∀ f ∈ stk, TypedFAt ps fl false vo true f) : TInvM ps fl false vo true s' := by
+    (hm : MemETAt ps fl vo am e c k a) (hf : ∀ f ∈ stk, TypedFAt ps ⟨fl, vo, false, am, true⟩ f) : TInvAt ps ⟨fl, vo, false, am, true⟩ s' := by
   have hall := typedF_cons (ps := ps) (fl := fl) (vo := vo) (mem := true) (f := .pending f args hist rt e c k a) (Or.inr hm) hf
   obtain ⟨hc, P, hP, hk, he⟩ := hm
   have hvn : ∀ {v fp}, NotSrc (.val v fp) := fun _ h => nomatch h
@@ -1104,22 +1125,27 @@ end MemSteps
 
 /-- **Every C step keeps the typing invariant at `mem`**, for units with
 `Typed.checkAt` at `mem`, from a state with `Progress.SInvAt` at `mem`.
-At `mem := false` it is `TInvAt.cstep`. At `mem := true` an expression
+At `mem := false` it is `TInvAt.cstep_noMem`. At `mem := true` an expression
 statement of `Typed.memStmt` (whose expression `Typed.expr` does not
 accept, so not `RegularAt`) starts a full
 expression of `MemETAt` (`memR_of_memStmt`), whose steps keep it
 (`MemETAt.cstep`), and a return to a caller of `MemETAt` fills its hole
 (`memF_cstep_ret`, `memF_cstep_wait`); every other step is
 `TInvAt.cstep₀`'s, or a statement expression's, as at `false`. At
-`vla := true` the units are checked at `vol := false` and the bodies at
-`mem := false`: `hvv : vl = true → vo = false` and `hvm : vl = true →
-mem = false`, so the `mem := true` branch is the `vla := false` case. -/
-theorem TInvM.cstep (hT : ∀ P ∈ ps, Typed.checkAt fl P vl vo false false mem = true) {E : C.EnvSpec} {log : List C.Event}
-    {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') (hsi : Progress.SInvAt ⟨fl, vo, vl, mem⟩ (srcL ps) s)
-    (hs : TInvM ps fl vl vo mem s) (hvv : vl = true → vo = false := by simp) (hvm : vl = true → mem = false := by simp) :
-    TInvM ps fl vl vo mem s' := by
+`vla := true` the units are checked at `vol := false`, `atom := false`
+and the bodies at `mem := false`:
+`hvv : F.va = true → F.vo = false ∧ F.am = false` and
+`hvm : F.va = true → F.mem = false`, so the `mem := true` branch is the
+`vla := false` case. -/
+theorem TInvAt.cstep {F : Progress.Flags} (hT : ∀ P ∈ ps, Typed.checkAt F.fl P F.va F.vo F.am false F.mem = true)
+    {E : C.EnvSpec} {log : List C.Event} {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s')
+    (hsi : Progress.SInvAt F (srcL ps) s) (hs : TInvAt ps F s)
+    (hvv : F.va = true → F.vo = false ∧ F.am = false := by simp) (hvm : F.va = true → F.mem = false := by simp) :
+    TInvAt ps F s' := by
+  obtain ⟨fl, vo, vl, am, mem⟩ := F
+  dsimp only at hT hvv hvm
   cases mem
-  · exact TInvAt.cstep hT h hsi hs hvv
+  · exact TInvAt.cstep_noMem hT h hsi hs hvv
   obtain rfl : vl = false := by cases vl <;> simp_all
   cases s with
   | expr e c k a stk m =>
@@ -1155,7 +1181,7 @@ theorem TInvM.cstep (hT : ∀ P ∈ ps, Typed.checkAt fl P vl vo false false mem
           · exact ⟨.inr (.inl ⟨rfl, P, hP, hk, .inr hp⟩), hf⟩
         | _ => simp [SESpecial] at hsp
       | _ => simp [SESpecial] at hsp
-    · by_cases hx : RegularAt ps fl false vo true (.stmt st k a stk m)
+    · by_cases hx : RegularAt ps ⟨fl, vo, false, am, true⟩ (.stmt st k a stk m)
       · exact (TInvAt.cstep₀ hT h hsi hs hsp hx).up
       · cases st with
         | expr E₀ =>

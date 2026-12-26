@@ -27,6 +27,7 @@ Owner: Quake Q5 PR C2-low-1b-iii-A.
 
 namespace VerifiedCC.Proof.Lower
 
+
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Frontend VerifiedCC.C VerifiedCC.Proof.CStep VerifiedCC.Proof.Progress
 open VerifiedCC.Sem VerifiedCC.C.Mem
@@ -110,7 +111,7 @@ def CExtB (m : C.Mem) (vp : C.Val) : Prop :=
 /-- **A call C makes at the root call node of a call returned in
 memory** is into a definition whose result is returned in memory, or to
 an environment function. -/
-theorem cstep_mem_at {fl vo va mem : Bool} {L : C.Linked} (hU : Progress.UnitsAt ⟨fl, vo, va, mem⟩ L)
+theorem cstep_mem_at {fl vo va mem : Bool} {L : C.Linked} (hU : Progress.UnitsAt ⟨fl, vo, va, false, mem⟩ L)
     {E : C.EnvSpec} {log : List C.Event} {c k a stk m fn cargs fty gen ty kids vp vs fps l s}
     (hv : C.valsOf kids = some (vp :: vs, fps))
     (hrm : C.retInMem L.target (L.comps a.unit) (L.enums a.unit) fty.ret.ty = true)
@@ -173,7 +174,7 @@ theorem memCallReady_of {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E
     {m₀ : C.Mem} {kf ks n callee n₁ vs n₂ fn cargs fty gen ty c k stk m}
     (hcal : MCalleeAt X (a'.ctx us) a'.temps m₀ fl kf n [] callee n₁)
     (hargs : MArgsAt X (a'.ctx us) a'.temps m₀ fl ks n₁ [] vs n₂)
-    (hgr : ∀ x ∈ kf :: ks, GR (srcL ps) a x) (hty : ∀ x ∈ kf :: ks, TRAt Y fl false vo x) :
+    (hgr : ∀ x ∈ kf :: ks, GR (srcL ps) a x) (hty : ∀ x ∈ kf :: ks, TRAt Y ⟨fl, vo, false, false, true⟩ x) :
     CallMemReady ps us E log callee vs a' fn cargs fty gen ty (kf :: ks) c k a stk m := by
   have hmid := isCtx_mid (.call fn cargs fty gen) ty [] ks
   rcases MCalleeAt.catchUp hAt hE hcal (hgr kf (by simp)) (hty kf (by simp)) (m := m) with
@@ -240,7 +241,7 @@ theorem compat_retMem_layout {L : C.Linked} {u₁ u₂ : Nat} {f g : FunType}
 /-- `def_facts` at any `mem`, for a definition whose result is returned
 in memory (`DefMemOKAt`). -/
 theorem def_mem_facts {ps : List Program} [Profiles ps] {us : List Lc.Unit} {fl vo mem : Bool}
-    (hS : SettingAt fl vo mem ps us) {u sym d body}
+    (hS : SettingAt ⟨fl, vo, false, false, mem⟩ ps us) {u sym d body}
     (hdef : (srcL ps).funDefIn u sym = some (d, body)) :
     ∃ P fn, ps[u]? = some P ∧ Lc.funcIn us u sym = some fn ∧ Lower.func Target.x86_64_linux P.view d body fl = .ok fn ∧
       (C.retInMem Target.x86_64_linux P.composites P.enums d.type.ret.ty = true → DefMemOKAt fl P d body fn) := by
@@ -282,7 +283,7 @@ and the sizes and alignments of compatible results do,
 `compat_retMem_layout`), the parameters bound alike (`actR_entry_mem`),
 the caller suspended as `FrameRAt.internalMem` with the object among its
 temporaries, and the callee's pointer result discarded (`DstChain`). -/
-theorem callMem_enter {vo mem : Bool} (hS : SettingAt fl vo mem ps us)
+theorem callMem_enter {vo mem : Bool} (hS : SettingAt ⟨fl, vo, false, false, mem⟩ ps us)
     {E : C.EnvSpec} {log : List C.Event} {i : Nat} {K : Lc.Cont} {a' : Lc.Act} {stk' m' fn cargs fty gen ty kids c k bs}
     {a : C.Act} {stk m P} {X : SCtx} {L B n₂ vs sz al}
     (hA : ActRAt fl ps us P a { a' with tmps := [] }) (htm : a'.tmps = bs)
@@ -376,7 +377,7 @@ parameters bound alike (`bindParams_mem_c`), and the definition's
 signature the call's (`funcMem_sig`, `callMem_sig`: the `void`-result
 types' signatures agree by the scalar calls' cores, the call's checks
 `hcd` choosing the core). -/
-theorem lcMem_of_c {fl vo mem : Bool} (hS : SettingAt fl vo mem ps us) {log : List C.Event} {a : C.Act} {a' : Lc.Act}
+theorem lcMem_of_c {fl vo mem : Bool} (hS : SettingAt ⟨fl, vo, false, false, mem⟩ ps us) {log : List C.Event} {a : C.Act} {a' : Lc.Act}
     {K stk' m₁ m' dst f sig sz al args cargs fty vp vs fps}
     (hm₁ : MemEq m₁ m')
     (hcv : Cfg.calleeVal instrSem (a'.ctx us) a'.temps f = some vp)
@@ -487,7 +488,7 @@ theorem memCallOk_facts {Y : Typed.Ctx} {fl vo : Bool} {fn : Ast.Expr} {cargs ft
 arguments of slice or floating types, `argList_noAbiAt`; the result a
 structure or union, with an ABI value; a variadic definition's result not
 returned in memory). -/
-theorem callUB_mem {vo mem : Bool} (hS : SettingAt fl vo mem ps us) {E : C.EnvSpec} {log : List C.Event}
+theorem callUB_mem {vo mem : Bool} (hS : SettingAt ⟨fl, vo, false, false, mem⟩ ps us) {E : C.EnvSpec} {log : List C.Event}
     {fn cargs fty gen ty kids c k a stk m ws fps} {Y : Typed.Ctx}
     (hok : Typed.memCallOk Y fn cargs fty ty fl vo false false = true)
     (hvals : C.valsOf kids = some (ws, fps))
@@ -523,7 +524,7 @@ the transitional `MemDefsIn`: the callee's declaration has a structure
 or union result (`funCompatIn_ret_comp`), so a definition
 (`MemDefsIn`), so its symbol's block is no environment function's
 (`callTarget_env`). -/
-theorem not_lcEnvCallee {fl vo : Bool} (hD : MemDefsIn ps) (hl : LowersAt fl vo (Profiles.retained ps) ps us)
+theorem not_lcEnvCallee {fl vo mem : Bool} (hD : MemDefsIn ps) (hl : LowersAt ⟨fl, vo, false, false, mem⟩ (Profiles.retained ps) ps us)
     {a : C.Act} {P : Program} (hP : ps[a.unit]? = some P) {X : ECtx} {a' : Lc.Act} (hAt : AtomR X (a'.ctx us) (srcL ps) a)
     {fn : Ast.Expr} {g : String} (hg : directOf fn = some g) {fty : FunType}
     (hcc : Typed.calleeCompat (actY P a) fty fn = true) {callee : Callee} (hco : CalleeOf X fn callee) {vp : C.Val}
@@ -559,7 +560,7 @@ goes wrong (`callUB_mem`); `Lc` making no call while C does is refuted
 (`lcMem_of_c`), and an environment callee (`LcEnvCallee`, 1b-iii-B's) by
 the direct callee (`MemMRAt.op`) and the setting's transitional
 `MemDefsIn` (`not_lcEnvCallee`). -/
-theorem callMem_reach {vo mem : Bool} (hS : SettingAt fl vo mem ps us)
+theorem callMem_reach {vo mem : Bool} (hS : SettingAt ⟨fl, vo, false, false, mem⟩ ps us)
     {E : C.EnvSpec} {log : List C.Event} {i : Nat} {K : Lc.Cont} {a' : Lc.Act} {stk' m' fn cargs fty gen ty kids c k bs}
     {a : C.Act} {stk m P} {X : SCtx} {L B n code n' n₂ callee sig sz al vs l t'}
     (hA : ActRAt fl ps us P a { a' with tmps := [] }) (htm : a'.tmps = bs)
@@ -569,7 +570,7 @@ theorem callMem_reach {vo mem : Bool} (hS : SettingAt fl vo mem ps us)
     (hc : (c = .discard ∧ bs = []) ∨ (bs ≠ [] ∧ c = .tmps bs .discard))
     (hk : LowKAt fl X k L B) (hK : kflat K = (.endFull :: L, B)) (hme : MemEq m m')
     (hstk : StkRAt EM ps us fl stk stk') (hdc : DstChain a'.fn.sig.ret stk')
-    (hinv : InvM fl vo mem ps (.expr (.op (.call fn cargs fty gen) ty kids) c (k.addBases bs) a stk m))
+    (hinv : InvAt ⟨fl, vo, false, false, mem⟩ ps (.expr (.op (.call fn cargs fty gen) ty kids) c (k.addBases bs) a stk m))
     (hn₂ : ∀ q, a.resDest = some q → n₂ ≠ resTemp.idx)
     (h : Lc.Step us E log (.stmt (.callMem ⟨n₂⟩ callee sig sz al vs) K a' stk' m') l t') :
     ReachAt fl EM ps us E i (.expr (.op (.call fn cargs fty gen) ty kids) c (k.addBases bs) a stk m, log) l t' := by
@@ -643,7 +644,7 @@ theorem callMem_reach {vo mem : Bool} (hS : SettingAt fl vo mem ps us)
 unfolded** (`MSAt.memExpr` at `MemMRAt.op`, the target's statement no
 stutter): at its lone `callMem`, `callMem_reach`; else a step of the
 operands' code, `memExpr_kidStep`. -/
-theorem memExpr_opStep {vo mem : Bool} (hS : SettingAt fl vo mem ps us)
+theorem memExpr_opStep {vo mem : Bool} (hS : SettingAt ⟨fl, vo, false, false, mem⟩ ps us)
     {E : C.EnvSpec} {log : List C.Event} {i S K a' stk' m' fn args fty gen ty kids c k bs a stk m l t' P}
     {X : SCtx} {n code n' L B}
     (hA : ActRAt fl ps us P a { a' with tmps := [] }) (htm : a'.tmps = bs)
@@ -652,7 +653,7 @@ theorem memExpr_opStep {vo mem : Bool} (hS : SettingAt fl vo mem ps us)
     (hc : (c = .discard ∧ bs = []) ∨ (bs ≠ [] ∧ c = .tmps bs .discard))
     (hk : LowKAt fl X k L B) (hcode : cfg S K = (code ++ .endFull :: L, B)) (hme : MemEq m m') (hi : meas S K ≤ i)
     (hstk : StkRAt EM ps us fl stk stk') (hdc : DstChain a'.fn.sig.ret stk')
-    (hinv : InvM fl vo mem ps (.expr (.op (.call fn args fty gen) ty kids) c (k.addBases bs) a stk m))
+    (hinv : InvAt ⟨fl, vo, false, false, mem⟩ ps (.expr (.op (.call fn args fty gen) ty kids) c (k.addBases bs) a stk m))
     (hns : NoStutter S K) (hres : ActRes a'.fn S K)
     (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt fl EM ps us E i (.expr (.op (.call fn args fty gen) ty kids) c (k.addBases bs) a stk m, log) l t' := by
@@ -682,7 +683,7 @@ theorem memExpr_opStep {vo mem : Bool} (hS : SettingAt fl vo mem ps us)
 (`MSAt.memExpr`, the target's statement no stutter): before the
 unfolding, C unfolds (`memExpr_unfold`) and then steps as at the unfolded
 node (`memExpr_opStep`); after the call, at `endFull` (`memExpr_end`). -/
-theorem memExpr_step {vo mem : Bool} (hS : SettingAt fl vo mem ps us)
+theorem memExpr_step {vo mem : Bool} (hS : SettingAt ⟨fl, vo, false, false, mem⟩ ps us)
     {E : C.EnvSpec} {log : List C.Event} {i S K a' stk' m' e c k bs a stk m l t' P}
     {X : SCtx} {n code n' L B}
     (hA : ActRAt fl ps us P a { a' with tmps := [] }) (htm : a'.tmps = bs)
@@ -691,7 +692,7 @@ theorem memExpr_step {vo mem : Bool} (hS : SettingAt fl vo mem ps us)
     (hc : (c = .discard ∧ bs = [] ∧ ∀ v fp, e ≠ .val v fp) ∨ (bs ≠ [] ∧ c = .tmps bs .discard))
     (hk : LowKAt fl X k L B) (hcode : cfg S K = (code ++ .endFull :: L, B)) (hme : MemEq m m') (hi : meas S K ≤ i)
     (hstk : StkRAt EM ps us fl stk stk') (hdc : DstChain a'.fn.sig.ret stk')
-    (hinv : InvM fl vo mem ps (.expr e c (k.addBases bs) a stk m))
+    (hinv : InvAt ⟨fl, vo, false, false, mem⟩ ps (.expr e c (k.addBases bs) a stk m))
     (hns : NoStutter S K) (hres : ActRes a'.fn S K)
     (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt fl EM ps us E i (.expr e c (k.addBases bs) a stk m, log) l t' := by
@@ -712,7 +713,7 @@ theorem memExpr_step {vo mem : Bool} (hS : SettingAt fl vo mem ps us)
     rcases (RStep.red (L := srcL ps) (a := a) (m := m) (C.Red.unfold (n := .call fn args fty gen) (ty := ty)
         (cat := c₀) (loc := l₀) rfl)).plus (E := E) (c := c) (k := k.addBases bs) (stk := stk) (log := log) with hp | hb
     · exact ReachAt.pre hp.star (memExpr_opStep hS hA htm hX hV hm' hc' hk hcode hme hi hstk hdc
-        (InvM.star hS.units hS.objs (SettingAt.novol hS) hp.star hinv) hns hres h)
+        (InvAt.star hS.units hS.objs (SettingAt.novol hS) hp.star hinv) hns hres h)
     · exact .inl hb
   | op hcal hargs hq hrm hna hnf hva hsig hsz hal hat hco hcf hkne hdir =>
     exact memExpr_opStep hS hA htm hX hV (.op hcal hargs hq hrm hna hnf hva hsig hsz hal hat hco hcf hkne hdir) hc' hk hcode hme hi

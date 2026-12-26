@@ -125,9 +125,21 @@ theorem LowLAt.local_addr {X : ECtx} {fl : Bool} {x : String} {t : QualType} {c 
     (h : LowLAt X fl (.mk (.var (.local x)) t c l) n code a n') : ∃ s, a = .slot s := by
   cases h; exact ⟨_, rfl⟩
 
-theorem inv_load {cf fe : Bool} {rp} {e ty c l} (ih : LInvAt X fl e) : RInvAt X fl (.mk (.conv .lvalue e cf fe rp) ty c l) := by
+theorem inv_load {cf fe : Bool} {rp} {e ty c l} (ih : LInvAt X fl e)
+    (ihx : ∀ x c' i bty c₀ l₀, e = .mk (.bitField x c' i) bty c₀ l₀ → LInvAt X fl x) :
+    RInvAt X fl (.mk (.conv .lvalue e cf fe rp) ty c l) := by
   intro s r s' h
-  rw [rvalue, rvalueNode] at h
+  rw [rvalue, rvalueNode.eq_def] at h; dsimp only at h
+  split at h
+  · -- A bit-field (BF-4a): the structure's address, then `bfload`.
+    rename_i x c' i bty c₀ l₀
+    split at h
+    · rename_i bf sz w sg hacc
+      obtain ⟨code, a, s₁, hem, hl, k₁⟩ := bindL (ihx x c' i bty c₀ l₀ rfl) h
+      obtain ⟨r₁, h₁, rfl⟩ := run_map k₁
+      obtain ⟨rfl, hn, hem'⟩ := run_bfLoadI h₁
+      exact ⟨_, hem.trans hem', hn ▸ .bfload hl hacc⟩
+    · exact (run_fail h).elim
   obtain ⟨code, a, s₁, hem, hl, k₁⟩ := bindL ih h
   obtain ⟨t, s₂, h₂, k₂⟩ := run_bind k₁
   obtain ⟨ht, rfl⟩ := run_styOf h₂
@@ -326,10 +338,10 @@ theorem inv_conv {cf fe : Bool} {rp} {k e ty c l} (ih : RInvAt X fl e)
     RInvAt X fl (.mk (.conv k e cf fe rp) ty c l) := by
   intro s r s' h
   cases fl
-  · rw [rvalue, rvalueNode.eq_15] at h
+  · rw [rvalue, rvalueNode.eq_16] at h
     · exact inv_convBody ih hk (fun _ => rfl) h
     all_goals (intro hx; subst hx; rcases hk with h' | h' | h' | h' | h' <;> cases h')
-  · rw [rvalue, rvalueNode.eq_16] at h
+  · rw [rvalue, rvalueNode.eq_17] at h
     · exact inv_convBodyT ih hk (fun _ => rfl) h
     all_goals (intro hx; subst hx; rcases hk with h' | h' | h' | h' | h' <;> cases h')
 
@@ -760,7 +772,8 @@ theorem inv_addrOf {e ty c l} (ih : LInvAt X fl e) : RInvAt X fl (.mk (.addrOf e
   exact ⟨code, hem, .addrOf hl⟩
 
 theorem inv_assign {lv rv ty c l} (ihl : LInvAt X fl lv) (ihr : RInvAt X fl rv)
-    (ihe : ∀ e cf fe rp rty c' l', rv = .mk (.conv .lvalue e cf fe rp) rty c' l' → LInvAt X fl e) :
+    (ihe : ∀ e cf fe rp rty c' l', rv = .mk (.conv .lvalue e cf fe rp) rty c' l' → LInvAt X fl e)
+    (ihx : ∀ x c' i bty c₀ l₀, lv = .mk (.bitField x c' i) bty c₀ l₀ → LInvAt X fl x) :
     RInvAt X fl (.mk (.assign lv rv) ty c l) := by
   intro s r s' h
   rw [rvalue, rvalueNode.eq_def] at h; dsimp only at h
@@ -785,6 +798,21 @@ theorem inv_assign {lv rv ty c l} (ihl : LInvAt X fl lv) (ihr : RInvAt X fl rv)
         · exact (run_fail k₂).elim
       · exact (run_fail h).elim
     · exact (run_fail h).elim
+  split at h
+  · -- A store to a bit-field (BF-4a): the structure's address, the value,
+    -- `bfstore` and the value read back.
+    rename_i x c' i bty c₀ l₀ _
+    split at h
+    · rename_i bf sz w sg hacc
+      obtain ⟨cl, a, s₁, heml, hll, k₁⟩ := bindL (ihx x c' i bty c₀ l₀ rfl) h
+      obtain ⟨cr, vr, s₂, hemr, hlr, k₂⟩ := bindRV ihr k₁
+      obtain ⟨v, s₃, h₃, k₃⟩ := run_bind k₂
+      obtain ⟨hv, rfl⟩ := run_asTy h₃
+      subst hv
+      obtain ⟨r₁, h₄, rfl⟩ := run_map k₃
+      obtain ⟨rfl, hn, hem'⟩ := run_bfStoreI h₄
+      exact ⟨_, (heml.trans hemr).trans hem', hn ▸ .bfassign hll hacc hlr⟩
+    · exact (run_fail h).elim
   obtain ⟨cl, a, s₁, heml, hll, k₁⟩ := bindL ihl h
   obtain ⟨t, s₂, h₂, k₂⟩ := run_bind k₁
   obtain ⟨ht, rfl⟩ := run_styOf h₂
@@ -804,15 +832,25 @@ theorem inv_assign {lv rv ty c l} (ihl : LInvAt X fl lv) (ihr : RInvAt X fl rv)
     simp only [ldInstr, stInstr, hv, Bool.false_eq_true, ↓reduceIte]; exact .assign hll ht hlr hal hv
   · simp only [ldInstr, stInstr, hv, ↓reduceIte]; exact .vassign hll ht hlr hal hv (hok hv)
 
-theorem ArithR.int_res {op : ArithOp} {w s} {e : Expr (.int w s)} {b r} (h : ArithR op ⟨.int w s, e⟩ b r) :
-    ∃ er : Expr (.int w s), r = ⟨.int w s, er⟩ := by
-  cases h <;> exact ⟨_, rfl⟩
-
-theorem inv_compound {fe1 : Bool} {op k lv rv ct tc fc ty c l} (ihl : LInvAt X fl lv) (ihr : RInvAt X fl rv) :
+theorem inv_compound {fe1 : Bool} {op k lv rv ct tc fc ty c l} (ihl : LInvAt X fl lv) (ihr : RInvAt X fl rv)
+    (ihx : ∀ x c' i bty c₀ l₀, lv = .mk (.bitField x c' i) bty c₀ l₀ → LInvAt X fl x) :
     RInvAt X fl (.mk (.compoundAssign op k lv rv ct tc fc fe1) ty c l) := by
   intro s r s' h
   cases fl
-  · rw [rvalue, rvalueNode] at h
+  · rw [rvalue, rvalueNode.eq_def] at h; dsimp only at h
+    split at h
+    · -- A bit-field (BF-4a).
+      rename_i x c' i bty c₀ l₀
+      split at h
+      · rename_i bf sz w sg hacc
+        obtain ⟨cl, a, s₁, heml, hll, k₁⟩ := bindL (ihx x c' i bty c₀ l₀ rfl) h
+        obtain ⟨cr, vr, s₂, hemr, hlr, k₂⟩ := bindRV ihr k₁
+        obtain ⟨tc', s₃, h₃, k₃⟩ := run_bind k₂
+        obtain ⟨htc, rfl⟩ := run_styOf h₃
+        obtain ⟨r₁, h₄, rfl⟩ := run_map k₃
+        obtain ⟨wc, sc, er, rfl, hk, har, rfl, hn, hem'⟩ := run_bfCompoundI h₄
+        exact ⟨_, (heml.trans hemr).trans hem', hn ▸ .bfcompound hll hacc hlr htc hk har⟩
+      · exact (run_fail h).elim
     obtain ⟨cl, a, s₁, heml, hll, k₁⟩ := bindL ihl h
     obtain ⟨cr, vr, s₂, hemr, hlr, k₂⟩ := bindRV ihr k₁
     obtain ⟨tl, s₃, h₃, k₃⟩ := run_bind k₂
@@ -851,7 +889,20 @@ theorem inv_compound {fe1 : Bool} {op k lv rv ct tc fc ty c l} (ihl : LInvAt X f
     · have := LowRAt.vcompound (fe := fe1) (tc := tc) (fc := fc) (ty := ty) (c := c) (l := l) hll hlr htl htc hal hkr har hv
       simpa only [ldInstr, stInstr, hv, ↓reduceIte, hn₁₃, hn₁₂, hn₁₁, hn₈, hn₇, hn₆, List.append_assoc,
         List.cons_append, List.nil_append, Nat.add_assoc, Nat.reduceAdd] using this
-  · rw [rvalue, rvalueNode] at h
+  · rw [rvalue, rvalueNode.eq_def] at h; dsimp only at h
+    split at h
+    · -- A bit-field (BF-4a).
+      rename_i x c' i bty c₀ l₀
+      split at h
+      · rename_i bf sz w sg hacc
+        obtain ⟨cl, a, s₁, heml, hll, k₁⟩ := bindL (ihx x c' i bty c₀ l₀ rfl) h
+        obtain ⟨cr, vr, s₂, hemr, hlr, k₂⟩ := bindRV ihr k₁
+        obtain ⟨tc', s₃, h₃, k₃⟩ := run_bind k₂
+        obtain ⟨htc, rfl⟩ := run_styOf h₃
+        obtain ⟨r₁, h₄, rfl⟩ := run_map k₃
+        obtain ⟨wc, sc, er, rfl, hk, har, rfl, hn, hem'⟩ := run_bfCompoundI h₄
+        exact ⟨_, (heml.trans hemr).trans hem', hn ▸ .bfcompound hll hacc hlr htc hk har⟩
+      · exact (run_fail h).elim
     obtain ⟨cl, a, s₁, heml, hll, k₁⟩ := bindL ihl h
     obtain ⟨cr, vr, s₂, hemr, hlr, k₂⟩ := bindRV ihr k₁
     obtain ⟨tl, s₃, h₃, k₃⟩ := run_bind k₂
@@ -954,11 +1005,24 @@ theorem inv_ptrCompound {lv i sz sb ty c l} (ihl : LInvAt X fl lv) (ihi : RInvAt
   · simp only [ldInstr, stInstr, hv, Bool.false_eq_true, ↓reduceIte]; exact .ptrCompound hll hli hal hx
   · simp only [ldInstr, stInstr, hv, ↓reduceIte]; exact .vptrCompound hll hli hal hx hv (hoks hv)
 
-theorem inv_incDec {fe1 : Bool} {pre inc lv k ct ty c l} (ihl : LInvAt X fl lv) :
+theorem inv_incDec {fe1 : Bool} {pre inc lv k ct ty c l} (ihl : LInvAt X fl lv)
+    (ihx : ∀ x c' i bty c₀ l₀, lv = .mk (.bitField x c' i) bty c₀ l₀ → LInvAt X fl x) :
     RInvAt X fl (.mk (.incDec pre inc lv k ct fe1) ty c l) := by
   intro s r s' h
   cases fl
-  · rw [rvalue, rvalueNode] at h
+  · rw [rvalue, rvalueNode.eq_def] at h; dsimp only at h
+    split at h
+    · -- A bit-field (BF-4a).
+      rename_i x c' i bty c₀ l₀
+      split at h
+      · rename_i bf sz w sg hacc
+        obtain ⟨cl, a, s₁, heml, hll, k₁⟩ := bindL (ihx x c' i bty c₀ l₀ rfl) h
+        obtain ⟨tc', s₂, h₂, k₂⟩ := run_bind k₁
+        obtain ⟨htc, rfl⟩ := run_styOf h₂
+        obtain ⟨r₁, h₃, rfl⟩ := run_map k₂
+        obtain ⟨wc, sc, rfl, hk, rfl, hn, hem'⟩ := run_bfIncDecI h₃
+        exact ⟨_, heml.trans hem', hn ▸ .bfincDec hll hacc htc hk⟩
+      · exact (run_fail h).elim
     obtain ⟨cl, a, s₁, heml, hll, k₁⟩ := bindL ihl h
     obtain ⟨tl, s₃, h₃, k₃⟩ := run_bind k₁
     obtain ⟨htl, rfl⟩ := run_styOf h₃
@@ -997,7 +1061,19 @@ theorem inv_incDec {fe1 : Bool} {pre inc lv k ct ty c l} (ihl : LInvAt X fl lv) 
     · have := LowRAt.vincDec (fe := fe1) (pre := pre) (inc := inc) (ty := ty) (c := c) (l := l) hll htl htc hal hkr hv
       simpa only [ldInstr, stInstr, hv, ↓reduceIte, hn₁₃, hn₁₂, hn₁₁, hn₈, hn₇, hn₆, List.append_assoc,
         List.cons_append, List.nil_append, Nat.add_assoc, Nat.reduceAdd] using this
-  · rw [rvalue, rvalueNode] at h
+  · rw [rvalue, rvalueNode.eq_def] at h; dsimp only at h
+    split at h
+    · -- A bit-field (BF-4a).
+      rename_i x c' i bty c₀ l₀
+      split at h
+      · rename_i bf sz w sg hacc
+        obtain ⟨cl, a, s₁, heml, hll, k₁⟩ := bindL (ihx x c' i bty c₀ l₀ rfl) h
+        obtain ⟨tc', s₂, h₂, k₂⟩ := run_bind k₁
+        obtain ⟨htc, rfl⟩ := run_styOf h₂
+        obtain ⟨r₁, h₃, rfl⟩ := run_map k₂
+        obtain ⟨wc, sc, rfl, hk, rfl, hn, hem'⟩ := run_bfIncDecI h₃
+        exact ⟨_, heml.trans hem', hn ▸ .bfincDec hll hacc htc hk⟩
+      · exact (run_fail h).elim
     obtain ⟨cl, a, s₁, heml, hll, k₁⟩ := bindL ihl h
     obtain ⟨tl, s₃, h₃, k₃⟩ := run_bind k₁
     obtain ⟨htl, rfl⟩ := run_styOf h₃
@@ -1243,7 +1319,7 @@ theorem inv_call {fn args fty gen ty c l} (ihf : RInvAt X fl fn) (iha : AInvAt X
   cases hd : directOf fn with
   | some f =>
     obtain ⟨ty₁, c₁, l₁, cf, fe, rp, ty₂, c₂, l₂, rfl⟩ := directOf_some hd
-    rw [rvalueNode.eq_41] at h
+    rw [rvalueNode.eq_47] at h
     obtain ⟨rf, s₀, h₀, k₀⟩ := run_bind h
     obtain ⟨ln, hln, rfl, e₀⟩ := run_symRef h₀
     obtain ⟨cal, s₁, h₁, k₁⟩ := run_bind k₀
@@ -1273,7 +1349,7 @@ theorem inv_call {fn args fty gen ty c l} (ihf : RInvAt X fl fn) (iha : AInvAt X
       rw [hn₅, hn₄]; exact .callVal hlc hla hsig hret
 
   | none =>
-    rw [rvalueNode.eq_42] at h
+    rw [rvalueNode.eq_48] at h
     · obtain ⟨cc, p, s₀, hemc₀, hlp, k₀⟩ := bindRP ihf h
       obtain ⟨cal, s₁, h₁, k₁⟩ := run_bind k₀
       obtain ⟨rfl, e₁⟩ := run_pure h₁
@@ -1584,8 +1660,10 @@ theorem inv_afence {o ty c l} : RInvAt X fl (.mk (.atomicFence o) ty c l) := by
 theorem inv_asfence {o ty c l} : RInvAt X fl (.mk (.atomicSignalFence o) ty c l) := by
   intro s r s' h
   rw [rvalue, rvalueNode] at h
-  obtain ⟨rfl, rfl⟩ := run_pure h
-  exact ⟨[], Em.refl rfl, .asfence⟩
+  obtain ⟨u, s₁, h₁, k₁⟩ := run_bind h
+  obtain ⟨hn₁, ho₁⟩ := run_emitI h₁
+  obtain ⟨rfl, rfl⟩ := run_pure k₁
+  exact ⟨_, Em.push ho₁, hn₁ ▸ .asfence⟩
 
 /-! ### The induction over expressions -/
 
@@ -1599,7 +1677,7 @@ theorem node_inv : ∀ (ty : QualType) (c : ValueCat) (l : SrcPos) (n : ExprNode
   | _, _, _, .intConst _ => inv_intConst
   | _, _, _, .sizeofType .. => inv_sizeofType
   | _, _, _, .alignofType .. => inv_alignofType
-  | _, _, _, .conv .lvalue e _ _ _ => inv_load (lvalue_inv e)
+  | _, _, _, .conv .lvalue e _ _ _ => inv_load (lvalue_inv e) (fun x _ _ _ _ _ _ => lvalue_inv x)
   | _, _, _, .conv .arrayDecay e _ _ _ => inv_arrayDecay (lvalue_inv e)
   | _, _, _, .conv .functionDecay e _ _ _ => inv_funDecay (lvalue_inv e)
   | _, _, _, .conv .toVoid e _ _ _ => inv_toVoid (rvalue_inv e)
@@ -1633,9 +1711,11 @@ theorem node_inv : ∀ (ty : QualType) (c : ValueCat) (l : SrcPos) (n : ExprNode
   | _, _, _, .comma a b => inv_comma (rvalue_inv a) (rvalue_inv b)
   | _, _, _, .addrOf e => inv_addrOf (lvalue_inv e)
   | _, _, _, .assign lv rv => inv_assign (lvalue_inv lv) (rvalue_inv rv) (fun e _ _ _ _ _ _ _ => lvalue_inv e)
+      (fun x _ _ _ _ _ _ => lvalue_inv x)
   | _, _, _, .compoundAssign _ _ lv rv _ _ _ _ => inv_compound (lvalue_inv lv) (rvalue_inv rv)
+      (fun x _ _ _ _ _ _ => lvalue_inv x)
   | _, _, _, .ptrCompoundAssign lv i _ _ => inv_ptrCompound (lvalue_inv lv) (rvalue_inv i)
-  | _, _, _, .incDec _ _ lv _ _ _ => inv_incDec (lvalue_inv lv)
+  | _, _, _, .incDec _ _ lv _ _ _ => inv_incDec (lvalue_inv lv) (fun x _ _ _ _ _ _ => lvalue_inv x)
   | _, _, _, .ptrIncDec _ _ lv _ => inv_ptrIncDec (lvalue_inv lv)
   | _, _, _, .call fn args _ _ => inv_call (rvalue_inv fn) (args_inv args)
   | _, _, _, .var _ => inv_fail (fun _ _ h => by rw [rvalueNode] at h; exact run_fail h)

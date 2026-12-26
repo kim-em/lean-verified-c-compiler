@@ -94,7 +94,7 @@ abbrev ActR := ActRAt false
 
 /-- **Atoms.** A related activation's evaluation context gives the
 lowered slots and symbols the C activation's objects and blocks. -/
-theorem ActRAt.atomR {fl vo : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit} (h : LowersAt fl vo (Profiles.retained ps) ps us)
+theorem ActRAt.atomR {am mem : Bool} {fl vo : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit} (h : LowersAt ⟨fl, vo, false, am, mem⟩ (Profiles.retained ps) ps us)
     {P : Program} {a : C.Act} {a' : Lc.Act} (hr : ActRAt fl ps us P a a') :
     AtomR (funcCtx Target.x86_64_linux P a.body).E (a'.ctx us) (srcL ps) a where
   T := rfl
@@ -112,7 +112,7 @@ theorem ActRAt.atomR {fl vo : Bool} {ps : List Program} [Profiles ps] {us : List
     exact resolve_strAt (T := Target.x86_64_linux) h hr.prog hs
   entry := fun _ _ => rfl
 
-theorem ActR.atomR {ps : List Program} [Profiles ps] {us : List Lc.Unit} (h : LowersAt false false (Profiles.retained ps) ps us)
+theorem ActR.atomR {ps : List Program} [Profiles ps] {us : List Lc.Unit} (h : LowersAt ⟨false, false, false, false, false⟩ (Profiles.retained ps) ps us)
     {P : Program} {a : C.Act} {a' : Lc.Act} (hr : ActR ps us P a a') :
     AtomR (funcCtx Target.x86_64_linux P a.body).E (a'.ctx us) (srcL ps) a :=
   ActRAt.atomR h hr

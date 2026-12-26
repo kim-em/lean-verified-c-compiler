@@ -182,7 +182,7 @@ theorem AutoVolTy.subobject {T : Target} {cs : Array Composite} {es : Array Enum
 /-- **Every scalar subobject of an automatic volatile object is
 volatile** (c-2a-iii-2d-2b): a subobject that is not an array is a
 volatile integer. The initialisation of a non-volatile scalar of an
-automatic object (`InvM.initNoVol`) rests on it, through
+automatic object (`InvAt.initNoVol`) rests on it, through
 `subobject_access`; the zeroing and string initialisers rest on
 `subobject_hasVolatile` instead, which covers subobjects that are
 arrays too. -/
@@ -198,8 +198,8 @@ theorem AutoVolTy.subobject_volatile {T : Target} {cs : Array Composite} {es : A
   | _ => exact hA.elim
 
 /-- Every subobject of an automatic volatile object, an array included,
-has a volatile part. A zeroing (`InvM.zeroNoVol`) and a string
-initialiser (`InvM.stringNoVol`) of a subobject with none are thus not
+has a volatile part. A zeroing (`InvAt.zeroNoVol`) and a string
+initialiser (`InvAt.stringNoVol`) of a subobject with none are thus not
 in one. -/
 theorem AutoVolTy.subobject_hasVolatile {T : Target} {cs : Array Composite} {es : Array EnumInfo}
     {t sty : QualType} {path : List SubobjectStep} {off : Nat} (h : AutoVolTy t)
@@ -208,7 +208,7 @@ theorem AutoVolTy.subobject_hasVolatile {T : Target} {cs : Array Composite} {es 
 
 /-- An accessed subobject of an automatic volatile object (a scalar,
 `accessOf`, in any enum table) is volatile (`subobject_volatile`). An
-initialisation of a non-volatile scalar (`InvM.initNoVol`) is thus not
+initialisation of a non-volatile scalar (`InvAt.initNoVol`) is thus not
 in one. -/
 theorem AutoVolTy.subobject_access {T : Target} {cs : Array Composite} {es es' : Array EnumInfo}
     {t sty : QualType} {path : List SubobjectStep} {off : Nat} (h : AutoVolTy t)

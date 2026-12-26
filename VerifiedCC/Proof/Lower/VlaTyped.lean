@@ -25,7 +25,11 @@ instructions (PR 5) and emission the calls through variably modified
 parameter types (PRs 6a, 7b). PR 2b-p states the progress invariant
 (`Progress.SInvAt`) at `vla := true`, PR 2b-ii threads the flag through
 the typing invariant of C's states, and PR 2c proves the simulation of
-each form at `vla := true`, and totality.
+each form at `vla := true`, and totality (2c-i: the expression match of
+`vlaSizeof`, `vmPtrAdd` and `vmPtrDiff`, `MatchExpr.lean`; the catch-up
+at any flags (A5-4a lifted its `F.am = false`), so at either flag `va`,
+`CatchUp.lean`; and the stride and the steps of `ptrAddDyn` and
+`ptrDiffDyn`, `ExprVla.lean`).
 -/
 
 namespace VerifiedCC.Proof.Lower
@@ -39,8 +43,8 @@ def VlaNode : ExprNode → Prop
 
 /-- **At `vla := false`, a typed expression is no variably modified
 node.** -/
-theorem typed_not_vlaNode {Y : Typed.Ctx} {fl vo : Bool} {n : ExprNode} {ty : QualType} {c : ValueCat} {l : SrcPos}
-    (h : Typed.expr Y (.mk n ty c l) fl false vo = true) (hv : VlaNode n) : False := by
+theorem typed_not_vlaNode {Y : Typed.Ctx} {fl vo am : Bool} {n : ExprNode} {ty : QualType} {c : ValueCat} {l : SrcPos}
+    (h : Typed.expr Y (.mk n ty c l) fl false vo am = true) (hv : VlaNode n) : False := by
   cases n <;> simp only [VlaNode] at hv <;> cases fl <;>
     simp [Typed.expr, Typed.fltNode, Typed.node'] at h
 
@@ -51,15 +55,15 @@ def VlaStmt : Stmt → Prop
 
 /-- **At `vla := false`, a typed statement is no variably modified
 statement.** -/
-theorem typed_not_vlaStmt {Y : Typed.Ctx} {ret : QualType} {fl vo mem : Bool} {st : Stmt}
-    (h : Typed.stmt Y ret st fl false vo false false mem = true) (hv : VlaStmt st) : False := by
+theorem typed_not_vlaStmt {am : Bool} {Y : Typed.Ctx} {ret : QualType} {fl vo mem : Bool} {st : Stmt}
+    (h : Typed.stmt Y ret st fl false vo am false mem = true) (hv : VlaStmt st) : False := by
   cases st <;> simp only [VlaStmt] at hv <;> simp [Typed.stmt] at h
 
 /-- A typed expression statement (no statement expression), at
 `mem := false`, is a typed expression. -/
-theorem typed_stmt_expr_noMem {Y : Typed.Ctx} {ret : QualType} {e : Ast.Expr} {fl va vo : Bool}
-    (hn : Stmt.voidStmtExpr? (.expr e) = none) (h : Typed.stmt Y ret (.expr e) fl va vo false false = true) :
-    Typed.expr Y e fl va vo = true := by
+theorem typed_stmt_expr_noMem {Y : Typed.Ctx} {ret : QualType} {e : Ast.Expr} {fl va vo am : Bool}
+    (hn : Stmt.voidStmtExpr? (.expr e) = none) (h : Typed.stmt Y ret (.expr e) fl va vo am false false = true) :
+    Typed.expr Y e fl va vo am = true := by
   rw [Typed.stmt] at h
   split at h
   · next hv => rw [hn] at hv; cases hv

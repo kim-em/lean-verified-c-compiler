@@ -26,8 +26,9 @@ open VerifiedCC.Proof.CStep VerifiedCC.Proof.Progress VerifiedCC.Frontend
 
 section
 variable {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Typed.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {vo : Bool}
-variable (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums)
-include hA hE
+-- atom: at `am := false` until A5-4b (the atomic decomposition, `ham`)
+variable {am : Bool} (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums) (ham : am = false)
+include hA hE ham
 
 /-- **The head of the operands of a call**, with typed operands, for any
 match `Q` of the node that the operands' matches give. -/
@@ -37,12 +38,12 @@ theorem kids_decomp {fl : Bool} {nd ty kf ks n cc callee n₁ ca vs n₂} {rest 
     (hq : cc = [] ∨ ∀ k ∈ ks, IsSrc k) (hne : cc ++ ca ≠ [])
     (hmk : ∀ ρ' m' kf' ks' cc' ca', MCalleeAt X G ρ' m' fl kf' n cc' callee n₁ → MArgsAt X G ρ' m' fl ks' n₁ ca' vs n₂ →
       (cc' = [] ∨ ∀ k ∈ ks', IsSrc k) → Q ρ' m' (.op nd ty (kf' :: ks')) (cc' ++ ca' ++ rest))
-    (hg : ∀ k ∈ kf :: ks, GR L a k) (ht : ∀ k ∈ kf :: ks, TRAt Y fl false vo k) :
-    DecompAt L a X G Y ρ m fl vo (.op nd ty (kf :: ks)) n (cc ++ ca ++ rest) Q := by
+    (hg : ∀ k ∈ kf :: ks, GR L a k) (ht : ∀ k ∈ kf :: ks, TRAt Y ⟨fl, vo, false, am, true⟩ k) :
+    DecompAt L a X G Y ρ m ⟨fl, vo, false, am, true⟩ (.op nd ty (kf :: ks)) n (cc ++ ca ++ rest) Q := by
   by_cases h0 : cc = []
   · subst h0
     have h1 : ca ≠ [] := by simpa using hne
-    have d := MArgsAt.decomp hA hE hargs (nd := nd) (ty := ty) (pre := [kf])
+    have d := MArgsAt.decomp hA hE ham hargs (nd := nd) (ty := ty) (pre := [kf])
       (Q := fun ρ' m' e c => Q ρ' m' e (c ++ rest)) h1
       (fun k hk => hg k (by simp [hk])) (fun k hk => ht k (by simp [hk])) fun ρ' m' ks' c h ag => by
         simpa using hmk ρ' m' kf ks' [] c (MCalleeAt.done hcal ag) h (.inl rfl)
@@ -52,7 +53,7 @@ theorem kids_decomp {fl : Bool} {nd ty kf ks n cc callee n₁ ca vs n₂} {rest 
   · have hsrc := hq.resolve_left h0
     have hK : IsCtx (fun x => C.RExpr.op nd ty (x :: ks)) := by simpa using isCtx_mid nd ty [] ks
     have := DecompAt.lift hK (Nat.le_refl _)
-      (MCalleeAt.decomp hA hE hcal h0 (hg kf (by simp)) (ht kf (by simp))) (rest := ca ++ rest)
+      (MCalleeAt.decomp hA hE ham hcal h0 (hg kf (by simp)) (ht kf (by simp))) (rest := ca ++ rest)
       (Q := Q) fun ρ' m' e c h _ => by
         simpa using hmk ρ' m' e ks c ca h (hargs.src_any hsrc) (.inr hsrc)
     simpa using this

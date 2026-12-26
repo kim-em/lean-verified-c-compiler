@@ -41,10 +41,10 @@ open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep
 match relates (`MRAt`), at any `mem`: typed (`TRAt`), or of a statement
 expression at statement position. At `mem := true` a memory statement's
 stage (`MemETAt`) that the match relates is typed (`MRAt.memR_tr`). -/
-theorem InvM.exprTyped {fl : Bool} {vo mem : Bool} {ps : List Program} [Profiles ps] {e c k a stk m}
+theorem InvAt.exprTyped {am : Bool} {fl : Bool} {vo mem : Bool} {ps : List Program} [Profiles ps] {e c k a stk m}
     {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m₀ : C.Mem} {fl' : Bool} {n code r n'}
-    (hinv : InvM fl vo mem ps (.expr e c k a stk m)) (hm : MRAt X G ρ m₀ fl' e n code r n') :
-    (∃ P, ps[a.unit]? = some P ∧ TRAt (actY P a) fl false vo e) ∨
+    (hinv : InvAt ⟨fl, vo, false, am, mem⟩ ps (.expr e c k a stk m)) (hm : MRAt X G ρ m₀ fl' e n code r n') :
+    (∃ P, ps[a.unit]? = some P ∧ TRAt (actY P a) ⟨fl, vo, false, am, mem⟩ e) ∨
       (∃ E body, Progress.SEPre E e ∧ Frontend.Stmt.voidStmtExpr? (.expr E) = some body) ∨ SEPost e := by
   cases mem with
   | false =>
@@ -63,9 +63,9 @@ theorem InvM.exprTyped {fl : Bool} {vo mem : Bool} {ps : List Program} [Profiles
 lowered code has run: by `MRAt.catchUp`, or, for the postlude of a
 statement expression at statement position, by `sePost_cu` (its prelude
 matches no lowered code, `not_MR_sePre`). -/
-theorem InvM.cu {fl : Bool} {vo mem : Bool} {ps : List Program} [Profiles ps] {e c k a stk m}
+theorem InvAt.cu {am : Bool} {fl : Bool} {vo mem : Bool} {ps : List Program} [Profiles ps] {e c k a stk m}
     {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {n r n'}
-    (hinv : InvM fl vo mem ps (.expr e c k a stk m)) (hA : AtomR X G (srcL ps) a)
+    (hinv : InvAt ⟨fl, vo, false, am, mem⟩ ps (.expr e c k a stk m)) (hA : AtomR X G (srcL ps) a)
     (hm : MRAt X G ρ m fl e n [] r n') : CU (srcL ps) a G ρ e m r := by
   obtain ⟨_, _, _, _, _, hg, _⟩ := hinv.sinv
   rcases hinv.exprTyped hm with ⟨_, hP', ht⟩ | ⟨E, body, hp, hv⟩ | hp
@@ -80,11 +80,11 @@ with a call is neither in the prelude (`not_MR_sePre`) nor in the
 postlude (whose code is at most the setting of its value) of a
 statement expression at statement position: it has the invariants of
 an ordinary full expression. -/
-theorem InvM.gr_exprT {vo mem : Bool} {fl : Bool} {ps : List Program} [Profiles ps] {e c k a stk m}
+theorem InvAt.gr_exprT {am : Bool} {vo mem : Bool} {fl : Bool} {ps : List Program} [Profiles ps] {e c k a stk m}
     {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m₀ n r n' dst f sig args rest}
-    (hinv : InvM fl vo mem ps (.expr e c k a stk m))
+    (hinv : InvAt ⟨fl, vo, false, am, mem⟩ ps (.expr e c k a stk m))
     (hm : MRAt X G ρ m₀ fl e n (.instr (.call dst f sig args) :: rest) r n') :
-    Progress.GR (srcL ps) a e ∧ ∃ P, ps[a.unit]? = some P ∧ TRAt (actY P a) fl false vo e := by
+    Progress.GR (srcL ps) a e ∧ ∃ P, ps[a.unit]? = some P ∧ TRAt (actY P a) ⟨fl, vo, false, am, mem⟩ e := by
   have hpost : ¬ SEPost e := by
     intro hp
     generalize hcd : (Lc.Stmt.instr (.call dst f sig args) :: rest) = code at hm
@@ -103,20 +103,22 @@ theorem InvM.gr_exprT {vo mem : Bool} {fl : Bool} {ps : List Program} [Profiles 
 mid-evaluation: by `MRAt.decomp`, or, for the postlude of a statement
 expression at statement position, by `sePost_decomp` (its prelude
 matches no lowered code, `not_MR_sePre`). -/
-theorem InvM.decomp {fl : Bool} {vo mem : Bool} {ps : List Program} [Profiles ps] {e c k a stk m P}
+theorem InvAt.decomp {am : Bool} {fl : Bool} {vo mem : Bool} {ps : List Program} [Profiles ps] {e c k a stk m P}
     {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {n code r n'}
-    (hinv : InvM fl vo mem ps (.expr e c k a stk m)) (hA : AtomR X G (srcL ps) a) (hP : ps[a.unit]? = some P)
-    (hm : MRAt X G ρ m fl e n code r n') (hc : code ≠ []) :
-    DecompAt (srcL ps) a X G (actY P a) ρ m fl vo e n code (MRPAt X G fl n r n') := by
+    (hinv : InvAt ⟨fl, vo, false, am, mem⟩ ps (.expr e c k a stk m)) (hA : AtomR X G (srcL ps) a) (hP : ps[a.unit]? = some P)
+    (hm : MRAt X G ρ m fl e n code r n') (hc : code ≠ [])
+    -- atom: generalised by A5-4b (`ham`, as `MRAt.decomp`)
+    (ham : am = false) :
+    DecompAt (srcL ps) a X G (actY P a) ρ m ⟨fl, vo, false, am, mem⟩ e n code (MRPAt X G fl n r n') := by
   obtain ⟨_, _, _, _, _, hg, _⟩ := hinv.sinv
   have hE : X.P.enums = (actY P a).P.enums := by rw [← hA.enums, CStep.enums_of_unit (L := srcL ps) hP]; rfl
   rcases hinv.exprTyped hm with ⟨P', hP', ht⟩ | ⟨E, body, hp, hv⟩ | hp
   · rw [hP] at hP'; cases hP'
     rcases hg with hg | ⟨_, E, body, hp, hv, _⟩
-    · exact MRAt.decomp hA hE hm hc hg ht
+    · exact MRAt.decomp hA hE ham hm hc hg ht
     · exact (not_MR_sePre hp hv hm).elim
   · exact (not_MR_sePre hp hv hm).elim
-  · exact sePost_decomp hA hE hp hm hc
+  · exact sePost_decomp hp hm hc
 
 theorem truth_memEqC {mC mL : C.Mem} (h : MemEq mC mL) (v : C.Val) : C.truth mC v = C.truth mL v := by
   rw [← h]; cases v <;> rfl

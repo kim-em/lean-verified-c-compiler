@@ -412,10 +412,11 @@ theorem ActRAt.resBytes_mem {fl : Bool} {ps : List Program} [Profiles ps] {us : 
     a'.fn.resBytes = some n := by
   rw [funcMem_resBytes hA.fn (by rw [hA.res, hp]; rfl), ← hn, hT, CStep.comps_of_unit hA.prog, CStep.enums_of_unit hA.prog]
 
+
 /-- The result object of a returning activation is more than 16 bytes
 (`C.objSize_gt16_of_retInMem`, from `SInvAt`'s `RetMemOK`). -/
-theorem InvM.resSize {fl vo : Bool} {ps : List Program} [Profiles ps] {v k a stk m}
-    (hinv : InvM fl vo mem ps (.ret v k a stk m)) {p : C.Ptr} (hp : a.resDest = some p) {n : Nat}
+theorem InvAt.resSize {am mem : Bool} {fl vo : Bool} {ps : List Program} [Profiles ps] {v k a stk m}
+    (hinv : InvAt ⟨fl, vo, false, am, mem⟩ ps (.ret v k a stk m)) {p : C.Ptr} (hp : a.resDest = some p) {n : Nat}
     (hn : C.objSize (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) a.fn.type.ret.ty = some n) : 16 < n := by
   rcases hinv.sinv.2 with ⟨-, -, hd⟩ | ⟨-, hrm, -⟩
   · rw [hp] at hd; cases hd

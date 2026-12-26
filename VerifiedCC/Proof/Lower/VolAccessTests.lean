@@ -143,7 +143,7 @@ example : IR.NoVolHit mem2 1 4 4 :=
 
 Slot 0 is block 1 of `mem2`, a plain local; block 0 is the volatile
 global. The initialisation sites take `LocalNoVol` of the local's block
-(`InvM.zeroNoVol`, `InvM.stringNoVol`, `InvM.initNoVol`), which
+(`InvAt.zeroNoVol`, `InvAt.stringNoVol`, `InvAt.initNoVol`), which
 holds though the memory has a volatile byte. -/
 
 /-- Slot 0 is block 1. -/
@@ -839,7 +839,7 @@ theorem wf_nil : (srcL ([] : List Program)).WF := by
   constructor <;> first | (simp [syms_nil]; done) | decide
 
 example (a : Act) (ha : ∀ x, a.locals x = none) : VolAccAt (srcL []) a (.val .void []) memN :=
-  volAccAt_of (fl := false) (vo := false) wf_nil (fun b blk _ hb _ => .inl (memN_noVol b blk hb))
+  volAccAt_of (fl := false) (vo := false) (am := false) (mem := false) wf_nil (fun b blk _ hb _ => .inl (memN_noVol b blk hb))
     (fun b s h => by simp [syms_nil] at h) (fun b blk hb ⟨j, k, hv⟩ => absurd hv (memN_noVol b blk hb j k))
     (fun x b h => by simp [ha] at h) trivial trivial (.inr (.inl (.inr (.inr ⟨[], rfl⟩))))
 

@@ -26,12 +26,12 @@ judges a volatile touch (`C.VolTouch`) nor how a block records its
 volatile bytes (only `LocalNoVol` reads that), so that the sites survive
 a change of either.
 
-The first comes from the designation invariant (`InvM.volAcc`, by
+The first comes from the designation invariant (`InvAt.volAcc`, by
 `volAccAt_of`, DesigAcc.lean; volatile part (c), c-2a-ii, which replaced
 `InvAt.novol`, see `OrdAccess`), the second from the activations' blocks'
-declared types (`InvM.localTys`: the `LocalNoVol` lemmas
-`LocalTys.noVol`, `InvM.stmtNoVol`, `InvM.initNoVol`, Rel.lean,
-`InvM.zeroNoVol`, InitZero.lean, `InvM.stringNoVol`, InitString.lean). Besides, the
+declared types (`InvAt.localTys`: the `LocalNoVol` lemmas
+`LocalTys.noVol`, `InvAt.stmtNoVol`, `InvAt.initNoVol`, Rel.lean,
+`InvAt.zeroNoVol`, InitZero.lean, `InvAt.stringNoVol`, InitString.lean). Besides, the
 steps of an access between its read and its write keep each block's
 volatile bytes (`VolKeep`).
 -/
@@ -136,7 +136,7 @@ end VolAccAt
 one definition here that reads which bits of a block are volatile). The
 plain initialisations of an automatic object, which are steps of C's
 statements rather than redexes, need it of the object they initialise
-(`InvM.zeroNoVol`, `InvM.stringNoVol`, `InvM.initNoVol`). They obtain
+(`InvAt.zeroNoVol`, `InvAt.stringNoVol`, `InvAt.initNoVol`). They obtain
 it by `LocalTys.noVol` from the admitted-object premise `ObjsVolOK` (the
 object has `TyNoVol` or is `AutoVolTy`) and the typing's exclusion of
 `AutoVolTy` for that initialisation. -/

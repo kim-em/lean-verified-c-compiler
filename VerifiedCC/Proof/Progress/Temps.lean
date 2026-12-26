@@ -22,7 +22,7 @@ namespace VerifiedCC.Proof.Progress
 
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C VerifiedCC.Frontend VerifiedCC.Proof.CStep
 
-variable {L : Linked} {fl : Bool} {vo : Bool} {va : Bool}
+variable {L : Linked} {fl : Bool} {vo : Bool} {va : Bool} {am : Bool}
 variable {mem : Bool}
 
 /-! ### Continuations with a base -/
@@ -260,15 +260,15 @@ theorem ScopesOK.perm {m : Mem} {l l' : List BlockId} (hp : l.Perm l') (h : Scop
 /-- Leaving the temporaries' scope: they are the last of the current
 scopes. -/
 theorem MemOKAt.freeTail {m : Mem} {bs cur : List BlockId} {stk : List Frame}
-    (h : MemOKAt ⟨fl, vo, va, mem⟩ L m (cur ++ bs) stk) :
-    MemOKAt ⟨fl, vo, va, mem⟩ L (m.freeAll bs) cur stk ∧ SizeKeep m (m.freeAll bs) :=
+    (h : MemOKAt ⟨fl, vo, va, am, mem⟩ L m (cur ++ bs) stk) :
+    MemOKAt ⟨fl, vo, va, am, mem⟩ L (m.freeAll bs) cur stk ∧ SizeKeep m (m.freeAll bs) :=
   MemOKAt.freeAll ⟨h.1, h.2.1.perm (by simpa using List.perm_append_comm.append_right (stkScopes stk)), h.2.2⟩
 
 /-- Entering a scope of fresh blocks after the current ones. -/
-theorem MemOKAt.enterTail {m m' : Mem} {bs cur : List BlockId} {stk : List Frame} (h : MemOKAt ⟨fl, vo, va, mem⟩ L m cur stk)
+theorem MemOKAt.enterTail {m m' : Mem} {bs cur : List BlockId} {stk : List Frame} (h : MemOKAt ⟨fl, vo, va, am, mem⟩ L m cur stk)
     (hw' : MInv m') (hk : Keep m m') (hnd : bs.Nodup) (hfresh : ∀ b ∈ bs, m.next ≤ b)
     (hlive : ∀ b ∈ bs, ∃ blk, m'.blocks b = some blk ∧ blk.alive = true ∧ blk.owner = .unit) :
-    MemOKAt ⟨fl, vo, va, mem⟩ L m' (cur ++ bs) stk := by
+    MemOKAt ⟨fl, vo, va, am, mem⟩ L m' (cur ++ bs) stk := by
   have h' := h.enter hw' hk hnd hfresh hlive
   exact ⟨h'.1, h'.2.1.perm (by simpa using List.perm_append_comm.append_right (stkScopes stk)), h'.2.2⟩
 
@@ -299,9 +299,9 @@ theorem consistent_of_reveal_new {m m' : Mem} {b : BlockId} {a : Nat} (h : Mem.R
 /-- Allocating the result temporary, with a consistent placement: a
 fresh block, alive and the units', in the current scopes, last. -/
 theorem MemOKAt.allocTmp {m m₀ : Mem} {n al : Nat} {bt : BlockId} {cur : List BlockId} {stk : List Frame}
-    (h : MemOKAt ⟨fl, vo, va, mem⟩ L m cur stk) (halloc : m.alloc n al .untyped (.object true) .unit false = (m₀, bt))
+    (h : MemOKAt ⟨fl, vo, va, am, mem⟩ L m cur stk) (halloc : m.alloc n al .untyped (.object true) .unit false = (m₀, bt))
     (hc : ∃ pl, Mem.Consistent m₀ pl) :
-    MemOKAt ⟨fl, vo, va, mem⟩ L m₀ (cur ++ [bt]) stk ∧ Keep m m₀ ∧ bt ∉ cur := by
+    MemOKAt ⟨fl, vo, va, am, mem⟩ L m₀ (cur ++ [bt]) stk ∧ Keep m m₀ ∧ bt ∉ cur := by
   have h₁ := congrArg Prod.fst halloc; have h₂ := congrArg Prod.snd halloc
   simp only [alloc_snd] at h₁ h₂
   subst h₁ h₂
@@ -312,8 +312,8 @@ theorem MemOKAt.allocTmp {m m₀ : Mem} {n al : Nat} {bt : BlockId} {cur : List 
 
 /-- A suspended full expression, given a fresh temporary. -/
 theorem SuspOKAt.addTmp {m : Mem} {e : RExpr} {c : ExprCont} {k : Cont} {a : Act} {bt : BlockId}
-    (h : SuspOKAt ⟨fl, vo, va, mem⟩ L m e c k a) (hbt : bt ∉ k.scopes) :
-    SuspOKAt ⟨fl, vo, va, mem⟩ L m e (c.addTmp bt) (k.addBase bt) a ∧ (k.addBase bt).scopes = k.scopes ++ [bt] := by
+    (h : SuspOKAt ⟨fl, vo, va, am, mem⟩ L m e c k a) (hbt : bt ∉ k.scopes) :
+    SuspOKAt ⟨fl, vo, va, am, mem⟩ L m e (c.addTmp bt) (k.addBase bt) a ∧ (k.addBase bt).scopes = k.scopes ++ [bt] := by
   obtain ⟨hact, P, B, hP, hge, hh, hl, hc, hk⟩ := h
   obtain ⟨k₀, hk₀, hkeq, -, -⟩ := GoodKTAt.scopes hk
   have hB : Based k := by rw [hkeq]; exact Based.addBases _ hk₀.based
@@ -322,9 +322,9 @@ theorem SuspOKAt.addTmp {m : Mem} {e : RExpr} {c : ExprCont} {k : Cont} {a : Act
 /-- The frame of an internal call returned in memory, its temporary last
 among the caller's scopes. -/
 theorem MemOKAt.pushTmp {m : Mem} {e : RExpr} {c : ExprCont} {k : Cont} {a : Act} {bt : BlockId} {stk : List Frame}
-    (hm : MemOKAt ⟨fl, vo, va, mem⟩ L m (k.scopes ++ [bt]) stk) (hs : SuspOKAt ⟨fl, vo, va, mem⟩ L m e (c.addTmp bt) (k.addBase bt) a)
+    (hm : MemOKAt ⟨fl, vo, va, am, mem⟩ L m (k.scopes ++ [bt]) stk) (hs : SuspOKAt ⟨fl, vo, va, am, mem⟩ L m e (c.addTmp bt) (k.addBase bt) a)
     (hsc : (k.addBase bt).scopes = k.scopes ++ [bt]) :
-    MemOKAt ⟨fl, vo, va, mem⟩ L m [] (.internal e (c.addTmp bt) (k.addBase bt) a :: stk) :=
+    MemOKAt ⟨fl, vo, va, am, mem⟩ L m [] (.internal e (c.addTmp bt) (k.addBase bt) a :: stk) :=
   ⟨hm.1, by simpa [stkScopes_cons, Frame.scopes, hsc] using hm.2.1, fun f hf => by
     rcases List.mem_cons.1 hf with rfl | hf
     · exact hs
@@ -334,12 +334,12 @@ theorem MemOKAt.pushTmp {m : Mem} {e : RExpr} {c : ExprCont} {k : Cont} {a : Act
 the call's `outDest` (`PendOutAt`). -/
 theorem MemOKAt.pushPendTmp {m : Mem} {e : RExpr} {c : ExprCont} {k : Cont} {a : Act} {bt : BlockId} {stk : List Frame}
     {sym : String} {args : List AbiVal} {rt : QualType}
-    (hm : MemOKAt ⟨fl, vo, va, mem⟩ L m (k.scopes ++ [bt]) stk) (hs : SuspOKAt ⟨fl, vo, va, mem⟩ L m e (c.addTmp bt) (k.addBase bt) a)
+    (hm : MemOKAt ⟨fl, vo, va, am, mem⟩ L m (k.scopes ++ [bt]) stk) (hs : SuspOKAt ⟨fl, vo, va, am, mem⟩ L m e (c.addTmp bt) (k.addBase bt) a)
     (hsc : (k.addBase bt).scopes = k.scopes ++ [bt]) (ha : a.outDest = none)
     (hrm : retInMem L.target (L.comps a.unit) (L.enums a.unit) rt.ty = true)
     (hsz : (objSize L.target (L.comps a.unit) (L.enums a.unit) rt.ty).isSome)
     (hal : (objAlign L.target (L.comps a.unit) (L.enums a.unit) rt.ty).isSome) :
-    MemOKAt ⟨fl, vo, va, mem⟩ L m [] (.pending sym args [] rt e (c.addTmp bt) (k.addBase bt)
+    MemOKAt ⟨fl, vo, va, am, mem⟩ L m [] (.pending sym args [] rt e (c.addTmp bt) (k.addBase bt)
       { a with outDest := some (.blk bt 0 .whole) } :: stk) :=
   ⟨hm.1, by simpa [stkScopes_cons, Frame.scopes, hsc] using hm.2.1, fun f hf => by
     rcases List.mem_cons.1 hf with rfl | hf

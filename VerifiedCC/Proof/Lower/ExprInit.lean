@@ -36,7 +36,7 @@ fails (`initUB`, before any address step). Otherwise the target's
 admits is `ty.ty` (`initTy_vol`); a value with no event value is undefined
 in C (`initVolUB`). Where the target's `vstore` has no step, C's
 initialisation is undefined too: the subobject's bytes are writable
-(`InvM.initWritable`), so where C initialises, reveals and has an event
+(`InvAt.initWritable`), so where C initialises, reveals and has an event
 value, the `vstore`'s `Store` succeeds as well. At offset `0` the
 `vstore` is the target's first step; at a nonzero offset the target
 first computes the address, a silent `ptrAdd`, and C waits for the
@@ -312,8 +312,8 @@ theorem initVol_step {i S K a' stk' m' a stk m P X l t'} {s₀ : C.State × List
 
 /-- **The step of a volatile initialiser between its address and its
 store** (`InitVolMAt`): `initVol_step` from the state itself. -/
-theorem initVolM_step {vo : Bool} (hS : SettingAt fl vo mem ps us) {i S K a' stk' m' e c k a stk m P X l t'}
-    (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X c) (hinv : InvM fl vo mem ps (.expr e c k a stk m))
+theorem initVolM_step {am : Bool} {vo : Bool} (hS : SettingAt ⟨fl, vo, false, am, mem⟩ ps us) {i S K a' stk' m' e c k a stk m P X l t'}
+    (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X c) (hinv : InvAt ⟨fl, vo, false, am, mem⟩ ps (.expr e c k a stk m))
     (hnc : NotCall S) (hns : NoStutter S K) (h : InitVolMAt fl us X e c k m m' (cfg S K).1 (cfg S K).2 a')
     (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt fl (exprMatchAt fl us) ps us E i (.expr e c k a stk m, log) l t' := by
@@ -324,7 +324,7 @@ theorem initVolM_step {vo : Bool} (hS : SettingAt fl vo mem ps us) {i S K a' stk
   rw [← hA.enums] at hal hsl hst'
   obtain ⟨ch, hacc, hcr⟩ := accessOf_initTy hsl (hA.T ▸ hst') (hA.T ▸ hal)
   exact initVol_step hx hnc hns (.refl _) hvol hb hacc hcr (hA.T ▸ hst') hsl hp hv his hk hT rfl
-    (fun blk hblk => InvM.initWritable hS.novol hinv hvol blk hblk ch.size) hst
+    (fun blk hblk => InvAt.initWritable hS.novol hinv hvol blk hblk ch.size) hst
 
 /-- **An initialiser whose value's code has run**, after C's catch-up
 (or C goes wrong on the way). For a subobject that is not volatile, C
@@ -336,11 +336,11 @@ is undefined (`initUB`); otherwise, at offset `0` the target's step is
 the `vstore` (`initVol_step`), and at a nonzero offset it is the
 address's silent `ptrAdd`, after which C waits for the `vstore`
 (`InitVolMAt`). -/
-theorem done_init {vo : Bool} (hS : SettingAt fl vo mem ps us) {i S K a' stk' m' e k a stk m P X n t v n' l t'}
+theorem done_init {am : Bool} {vo : Bool} (hS : SettingAt ⟨fl, vo, false, am, mem⟩ ps us) {i S K a' stk' m' e k a stk m P X n t v n' l t'}
     {b : C.BlockId} {off : Nat} {ty : QualType} {s : SlotId} {al : Nat} {co : List St} {addr : Expr .ptr}
     {n₁ : Nat} {ty₀ : QualType} {rest : List InitStep} {n₂ : Nat} {sts : List St} {n₃ : Nat} {k' : C.Cont}
     {L : List St} {B : Lc.Cont}
-    (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X (.init b off ty)) (hinv : InvM fl vo mem ps (.expr e (.init b off ty) k a stk m))
+    (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X (.init b off ty)) (hinv : InvAt ⟨fl, vo, false, am, mem⟩ ps (.expr e (.init b off ty) k a stk m))
     (hnc : NotCall S) (hns : NoStutter S K)
     (hmr : MRAt X.E (a'.ctx us) a'.temps m fl e n [] (some ⟨t, v⟩) n')
     (hb : (a'.ctx us).slot s = some b) (hst : styOf? X.E.P.enums X.E.T ty.ty fl = some t) (hal : C.alignOf X.E.T X.E.P.enums ty.ty = some al)
@@ -375,7 +375,7 @@ theorem done_init {vo : Bool} (hS : SettingAt fl vo mem ps us) {i S K a' stk' m'
     · exact .inl (.inl ⟨(.wrong, log), hs.trans (cstep_plusD (.initUB hacc fun ⟨m'', h⟩ => hI ⟨m'', hcr.init_iff.1 h⟩)).star, .inl trivial⟩)
   · simp only [hvol, initInstr, ↓reduceIte] at hT
     have hwr : ∀ blk, m.blocks b = some blk → blk.WritableBytes off c.size :=
-      fun blk hblk => InvM.initWritable hS.novol hinv hvol blk hblk c.size
+      fun blk hblk => InvAt.initWritable hS.novol hinv hvol blk hblk c.size
     have hst₀ : styOf? ((srcL ps).enums a.unit) Target.x86_64_linux ty.ty fl = some t := hA.T ▸ hst
     by_cases hI : ∃ m'', m.Initialise c al (.blk b off .whole) x b off m''
     rotate_left

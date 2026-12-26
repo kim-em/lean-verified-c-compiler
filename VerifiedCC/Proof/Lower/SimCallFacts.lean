@@ -54,15 +54,15 @@ theorem valsOf_done_kids : ∀ {kids : List C.RExpr} {vs fps}, C.valsOf kids = s
 structure or union, has the typing facts of `Typed`. At `mem := true` a
 call node of a memory statement's stage (`MemRAt.callOp`) is of a
 structure or union result (`memCallOk_comp`). -/
-theorem call_typed {fl vo mem : Bool} {ps : List Program} [Profiles ps] {e₁ : C.RExpr} {c k a stk m fn cargs fty gen ty kids x e'}
-    (hinv : InvM fl vo mem ps (.expr e₁ c k a stk m)) (hp : C.Plug e₁ (.op (.call fn cargs fty gen) ty kids) x e')
+theorem call_typed {am : Bool} {fl vo mem : Bool} {ps : List Program} [Profiles ps] {e₁ : C.RExpr} {c k a stk m fn cargs fty gen ty kids x e'}
+    (hinv : InvAt ⟨fl, vo, false, am, mem⟩ ps (.expr e₁ c k a stk m)) (hp : C.Plug e₁ (.op (.call fn cargs fty gen) ty kids) x e')
     (hnc : ∀ k, fty.ret.ty ≠ .composite k) :
     ∃ Y, Y.P.enums = (srcL ps).enums a.unit ∧
-      Typed.argList Y cargs.toList (Frontend.Slice.callType fty cargs).params fl false vo = true ∧
+      Typed.argList Y cargs.toList (Frontend.Slice.callType fty cargs).params fl false vo am = true ∧
       Typed.funTypeOk Y.P.enums (Frontend.Slice.callType fty cargs) fl vo = true ∧ Typed.callArity fty cargs = true := by
-  have htr : ∃ P, ps[a.unit]? = some P ∧ TRAt (actY P a) fl false vo (.op (.call fn cargs fty gen) ty kids) := by
-    have hm : ∀ {P}, ps[a.unit]? = some P → MemRAt (actY P a) fl vo e₁ →
-        ∃ P, ps[a.unit]? = some P ∧ TRAt (actY P a) fl false vo (.op (.call fn cargs fty gen) ty kids) := by
+  have htr : ∃ P, ps[a.unit]? = some P ∧ TRAt (actY P a) ⟨fl, vo, false, am, mem⟩ (.op (.call fn cargs fty gen) ty kids) := by
+    have hm : ∀ {P}, ps[a.unit]? = some P → MemRAt (actY P a) fl vo am e₁ →
+        ∃ P, ps[a.unit]? = some P ∧ TRAt (actY P a) ⟨fl, vo, false, am, true⟩ (.op (.call fn cargs fty gen) ty kids) := by
       intro P hP hmr
       rcases memR_plug hp hmr with ⟨h, -⟩ | ⟨h, -⟩
       · exact ⟨P, hP, h⟩
@@ -101,10 +101,10 @@ theorem call_typed {fl vo mem : Bool} {ps : List Program} [Profiles ps] {e₁ : 
     · simp [AggSrcT] at h
 
 /-- A definition of the units has the typing facts of `Typed.func`. -/
-theorem typed_funDefIn {fl vo mem : Bool} {ps : List Program} [Profiles ps]
-    (hT : ∀ P ∈ ps, Typed.checkAt fl P false vo false false mem = true)
+theorem typed_funDefIn {am : Bool} {fl vo mem : Bool} {ps : List Program} [Profiles ps]
+    (hT : ∀ P ∈ ps, Typed.checkAt fl P false vo am false mem = true)
     {u : Nat} {sym : String} {d : FunctionDecl} {body : FunctionBody} (hd : (srcL ps).funDefIn u sym = some (d, body)) :
-    ∃ P, ps[u]? = some P ∧ Typed.func Target.x86_64_linux P d body fl false vo false false mem = true := by
+    ∃ P, ps[u]? = some P ∧ Typed.func Target.x86_64_linux P d body fl false vo am false mem = true := by
   unfold C.Linked.funDefIn at hd
   cases hP : ps[u]? with
   | none => simp [hP] at hd
