@@ -403,7 +403,7 @@ theorem srcT_of_typedRet {am : Bool} {Y : Typed.Ctx} {ret : QualType} {e : Ast.E
     · rename_i x xt _ _ cf fe rp t _ _
       simp only [Bool.and_eq_true, beq_iff_eq] at hm
       obtain ⟨k, hk⟩ := C.comp_of_retInMem hm.1.1.1.1
-      refine .inr (.inr (.inr ⟨_, cf, fe, rp, t, _, _, k, rfl, hm.2.trans hk, ?_⟩))
+      refine .inr (.inr (.inr (.inl ⟨_, cf, fe, rp, t, _, _, k, rfl, hm.2.trans hk, ?_⟩)))
       simp only [Typed.lvalue]
       exact Option.isSome_of_any hm.1.1.1.2
     · cases hm
