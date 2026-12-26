@@ -21,9 +21,9 @@ c_body nyB := nautyBody.body
 
 /-! Regression: an entry's `ParamsOK` by `c_side` over a closed
 `b.params.toList` of a large unit (naugraph.c) with a typedef'd integer
-parameter (`boolean digraph` of `isautom`): `IntParam.x86'` takes any
-written name, and a runtime exception of one alternative (the recursion
-depth reached unfolding the unit) is its failure only (`c_first`). -/
+parameter (`boolean digraph` of `isautom`): the fixture checks that
+`c_side` proves the `ParamsOK` goal (`IntParam.x86'` takes any written
+name); it does not check which alternatives fail on the way, or how. -/
 
 /-- `isautom`'s declaration (naugraph.c). -/
 def iaDecl : FunctionDecl := (naugraph.functions.toList.find? (·.symbol == "isautom")).get!
@@ -36,14 +36,16 @@ example {L : Linked} {u b : Nat} (hT : L.target = .x86_64_linux) (gp pp : Ptr) :
       iaBody.params.toList [.ptr gp, .ptr pp, .int 1, .int 3, .int 5] ls :=
   ⟨_, by c_side⟩
 
-/-- `densenauty`'s body (naugraph.c), through a lookup like the nauty
-proofs' `fb`. -/
-def dnBody : FunctionBody :=
-  ((naugraph.functions.toList.find? (·.symbol == "densenauty")).bind (·.body)).getD iaBody
+/-- `densenauty`'s declaration (naugraph.c). -/
+def dnDecl : FunctionDecl := (naugraph.functions.toList.find? (·.symbol == "densenauty")).get!
 
-/-- Nine parameters, six of them pointers to structures and typedefs. -/
+/-- `densenauty`'s body, through a lookup like the nauty proofs' `fb`. -/
+def dnBody : FunctionBody := dnDecl.body.getD iaBody
+
+/-- Nine parameters, seven of them pointers (four to typedef-named types,
+three `int *`). -/
 example {L : Linked} {u b : Nat} (hT : L.target = .x86_64_linux) (p₁ p₂ p₃ p₄ p₅ p₆ p₇ : Ptr) :
-    ∃ ls, ParamsOK L (bindFrom (Act.start u iaDecl dnBody)
+    ∃ ls, ParamsOK L (bindFrom (Act.start u dnDecl dnBody)
         ["g", "lab", "ptn", "orbits", "options", "stats", "m", "n", "h"] b)
       dnBody.params.toList [.ptr p₁, .ptr p₂, .ptr p₃, .ptr p₄, .ptr p₅, .ptr p₆, .int 1, .int 7, .ptr p₇] ls :=
   ⟨_, by c_side⟩

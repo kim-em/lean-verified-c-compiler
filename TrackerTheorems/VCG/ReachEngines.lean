@@ -21,7 +21,7 @@ open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Sem VerifiedCC.Logic Le
   TrackerTheorems.Run
 
 section
-variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {log : List Event}
+variable {L : Linked} {heap : Bool} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {log : List Event}
   {a : Act} {m : Mem} {c : ExprCont} {k : Cont} {stk : List Frame}
 
 /-- **An expression of `CS` evaluates silently to its value** (`exec_CS`),
@@ -57,7 +57,7 @@ theorem reach_retCS (hIK : IKeep I K) {e : Ast.Expr} {z : Int} (h : CS ⟨L, a�
 end
 
 section
-variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {log : List Event}
+variable {L : Linked} {heap : Bool} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {log : List Event}
   {a : Act} {m : Mem} {S : ICS}
 
 /-- **`I op R` evaluates silently** (`exec_cmpIncV`), `I`'s store into a
@@ -104,7 +104,7 @@ theorem reach_iteIncV (hIK : IKeep I K) (hS : S.OK L a m) {t e : Stmt} {k : Cont
 end
 
 section
-variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {log : List Event}
+variable {L : Linked} {heap : Bool} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {log : List Event}
   {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem} {k : Cont} {stk : List Frame}
 
 /-- **`if (x' op R) t else e`** for an integer slot `x`, where `x'` is
@@ -112,7 +112,7 @@ variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : 
 uses the new value for a prefix operator and the old one for a postfix
 one (C17 6.5.2.4p2-3 for postfix, 6.5.3.1p2-3 for prefix); either branch starts from the memory with the
 updated `x`. -/
-theorem reach_vcg_iteInc (hIK : IKeep I K) (hF : Fr L m₀ A S M) {x : String}
+theorem reach_vcg_iteInc (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {x : String}
     {s : Slot} (hl : look S x = some s) {n : Nat} {sg : Bool}
     {al : Nat} (hlay : s.lay = .int n sg al) {z : Int} (hv : s.v = .int z) {t : QualType} {l : SrcPos}
     (hlo : LayOK L A t (.int n sg al)) {kl : IntKind} (hkl : t.ty = .int kl) {pre inc : Bool} {kd : ArithKind}
@@ -126,9 +126,9 @@ theorem reach_vcg_iteInc (hIK : IKeep I K) (hF : Fr L m₀ A S M) {x : String}
     (hK : ∀ b, K b → b < m₀.next)
     (hI : I (.stmt (.ite (.mk (.cmp o kcm (.mk (.incDec pre inc (.mk (.var (.local x)) t .lvalue l) kd ct fe)
       tyI catI locI) R fe') ty cat loc) tS eS) k A stk M, log))
-    (ht : cmpRes o (if pre then r' else z) y ≠ 0 → ∀ M', Fr L m₀ A (upd S x (.int v')) M' →
+    (ht : cmpRes o (if pre then r' else z) y ≠ 0 → ∀ M', FrB heap L m₀ A (upd S x (.int v')) M' → KeptOut [s.b] M M' →
       I (.stmt tS k A stk M', log) → Reach (openLTS L E) I W Q (.stmt tS k A stk M', log))
-    (he : cmpRes o (if pre then r' else z) y = 0 → ∀ M', Fr L m₀ A (upd S x (.int v')) M' →
+    (he : cmpRes o (if pre then r' else z) y = 0 → ∀ M', FrB heap L m₀ A (upd S x (.int v')) M' → KeptOut [s.b] M M' →
       I (.stmt eS k A stk M', log) → Reach (openLTS L E) I W Q (.stmt eS k A stk M', log)) :
     Reach (openLTS L E) I W Q (.stmt (.ite (.mk (.cmp o kcm (.mk (.incDec pre inc (.mk (.var (.local x)) t .lvalue l) kd ct fe)
       tyI catI locI) R fe') ty cat loc) tS eS) k A stk M, log) := by
@@ -143,7 +143,7 @@ theorem reach_vcg_iteInc (hIK : IKeep I K) (hF : Fr L m₀ A S M) {x : String}
     { inc := ⟨⟨.local s.x, t, l, rfl, hok.loc, hlo.1, hok.vol, hlo.2, hkl⟩, hva.2, kc, sg', w, hct, hkd, har⟩
       kc := hkc, rv := hR, agR := hag, avR := hav }
   have hF' := hw ▸ hF.store hl hlay (convInt L.target kl r)
-  exact reach_iteIncV (S := J) hIK hS hnk hI (fun hz => ht hz _ hF') (fun hz => he hz _ hF')
+  exact reach_iteIncV (S := J) hIK hS hnk hI (fun hz => ht hz _ hF' (keptOut_storeMem _ _ _ _)) (fun hz => he hz _ hF' (keptOut_storeMem _ _ _ _))
 end
 
 attribute [c_stmt] reach_vcg_iteInc reach_retCS
