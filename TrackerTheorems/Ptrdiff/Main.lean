@@ -96,7 +96,7 @@ theorem main_spec : MainSpecOK := by
     obtain ⟨blk, hb', hrest⟩ := htb₀; exact ⟨blk, by rw [hold₂ _ (hb ▸ hfr hb'), hb'], hrest⟩
   refine reach_of_rule exec_nullSeq hP₀ ?_
   -- `int *end = table + 12;`
-  refine reach_of_rule (fun h => exec_initPtr (mA_end u b) (mA_localVar u b (.inl rfl)) (by rw [mLV_end]; rfl)
+  refine reach_of_rule (fun h => exec_initPtr (.inl rfl) (mA_end u b) (mA_localVar u b (.inl rfl)) (by rw [mLV_end]; rfl)
     (by rw [mLV_end]; rfl) (by rw [mLV_end]; exact access_tP hT) (by rw [mLV_end]; rfl) hcellE.readAt
     (ptrVal_endE hT (refBlock_global hL.resolveTable) htb₂ le) h) hP₀ ?_
   refine reach_of_rule exec_nullSeq hP₀ ?_

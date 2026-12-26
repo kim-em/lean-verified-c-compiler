@@ -1269,6 +1269,37 @@ theorem combinedLoadUB (X : Ctx) : CombinedLoadUB X where
         rw [← Frontend.MemberReprFacts.MemberRepr_congr (fixed_ty hfix _),
           ← Frontend.MemberReprFacts.touchKindAt_congr (fixed_ty hfix _)] at hwc
         exact ht ⟨_, _, _, rfl, ha, hs, hwc⟩
+  vmPtrCompound {l i e sub ty p n sz f₁ f₂ f₃ m al b off m₁ x} hw hpos hv hacc hnc hl ht := by
+    obtain ⟨_, hfix, hdet⟩ := loadV_placed hw hpos hl
+    refine .inr (fixed_redUB hfix ⟨_, rfl, hacc⟩ ⟨fun k hk => ?_, hv, by rw [hacc]; rfl⟩ ?_)
+    · simp only [List.mem_cons, List.not_mem_nil, or_false] at hk
+      rcases hk with rfl | rfl | rfl <;> rfl
+    · refine Red.noStep_of_imm' (by simp [RExpr.done]) fun r' m' hred hnp => ?_
+      cases hred with
+      | defer => exact hnp _ _ rfl
+      | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+      | vmPtrCompound _ hacc' _ hl' ha hs hwc =>
+        rw [hacc] at hacc'; cases hacc'
+        obtain ⟨rfl, rfl, rfl, rfl⟩ := hdet _ _ _ _ hl'
+        rw [← Frontend.MemberReprFacts.MemberRepr_congr (fixed_ty hfix _),
+          ← Frontend.MemberReprFacts.touchKindAt_congr (fixed_ty hfix _)] at hwc
+        exact ht ⟨_, _, _, rfl, ha, hs, hwc⟩
+  vmPtrIncDec {pre inc l e ty p sz fp f₃ m al b off m₁ x} hw hpos hv hacc hl ht := by
+    obtain ⟨_, hfix, hdet⟩ := loadV_placed hw hpos hl
+    refine .inr (fixed_redUB hfix ⟨_, rfl, hacc⟩ ⟨fun k hk => ?_, hv, by rw [hacc]; rfl⟩ ?_)
+    · simp only [List.mem_cons, List.not_mem_nil, or_false] at hk
+      rcases hk with rfl | rfl <;> rfl
+    · refine Red.noStep_of_imm (by simp [RExpr.done]) (by simp) fun r' m' hred hnp => ?_
+      cases hred with
+      | defer => exact hnp _ _ rfl
+      | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+      | compoundRead hc => simp [compoundLhs] at hc
+      | vmPtrIncDec _ hacc' hl' ha hs hwc =>
+        rw [hacc] at hacc'; cases hacc'
+        obtain ⟨rfl, rfl, rfl, rfl⟩ := hdet _ _ _ _ hl'
+        rw [← Frontend.MemberReprFacts.MemberRepr_congr (fixed_ty hfix _),
+          ← Frontend.MemberReprFacts.touchKindAt_congr (fixed_ty hfix _)] at hwc
+        exact ht ⟨_, _, _, rfl, ha, hs, hwc⟩
   fcompound {o k l r ct tc fc fe ty p y f₁ f₂ m c al b off m₁ x} hw hpos hv hacc hs hnc hl ht := by
     obtain ⟨_, hfix, hdet⟩ := loadV_placed hw hpos hl
     refine .inr (fixed_redUB hfix ⟨_, rfl, hacc⟩ ⟨fun k hk => ?_, hv, by rw [hacc]; rfl, .inr hs⟩ ?_)

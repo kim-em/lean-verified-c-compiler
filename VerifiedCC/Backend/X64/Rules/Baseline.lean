@@ -18,7 +18,8 @@ its code (`Backend/X64/Rules/Code.lean`); their proofs are in
 `baselineFor s` is the rule of signature `s`, by exhaustive matching on
 `s`, and `baseline` lists them in the order of `Sigs.table`. The fixed
 rules (`fixedFor`, `fixed`) lower calls, the lifetime instructions, the
-terminators, the volatile accesses and the varargs builtins.
+terminators, the volatile accesses, the varargs builtins and the
+bit-field accesses.
 
 Owner: lane D.
 -/
@@ -630,6 +631,99 @@ def vaArgRule (t : Sty) : FixedRule (.vaArg t) where
     let (ia, a, k₁) := selAddr T p k
     (ia ++ vaArgCode t (tempReg x) a k₁, k₁ + 15)
 
+/-! ### Bit-field accesses (BF-2, docs/design/BITFIELDS.md) -/
+
+/-- The bytes `0` to `j - 1` from `a`, the highest first, combined into
+one register: from the value of the bytes above them in `tmpReg k`,
+each step loads byte `i` (zero-extended), shifts the value left by 8
+and adds the byte, writing the scratch registers `k + 1` to `k + 3j`,
+each once; the value of all of them is in `tmpReg (k + 3 * j)`. -/
+def bfGather (a : Mx.Addr) : Nat → Nat → List Mx.Instr
+  | 0, _ => []
+  | j + 1, k =>
+    [.mov .b8 (tmpReg (k + 1)) (.mem { a with disp := a.disp + (j : Int) }),
+     .shift .shl .b64 (tmpReg (k + 2)) (tmpReg k) (.imm 8),
+     .alu .add .b64 (tmpReg (k + 3)) (tmpReg (k + 2)) (.reg (tmpReg (k + 1)))] ++ bfGather a j (k + 3)
+
+/-- The value of the `n` bytes from `a` (little-endian), in
+`tmpReg (k + 3 * n)`: scratch `k` starts at 0, then `bfGather`. -/
+def bfReadCode (a : Mx.Addr) (n k : Nat) : List Mx.Instr :=
+  .mov .b64 (tmpReg k) (.imm 0) :: bfGather a n k
+
+/-- The bytes `0` to `n - 1` of `src`, stored one at a time from `a`:
+byte `i` shifted down into scratch `k + i`, then stored. -/
+def bfScatter (a : Mx.Addr) (src : Mx.VReg) (k : Nat) : Nat → List Mx.Instr
+  | 0 => []
+  | n + 1 => bfScatter a src k n ++
+    [.shift .shr .b64 (tmpReg (k + n)) src (.imm (BitVec.ofNat 64 (8 * n))),
+     .store .b8 { a with disp := a.disp + (n : Int) } (.reg (tmpReg (k + n)))]
+
+/-- The scratch registers of a bit-field load's code over `n` bytes. -/
+def bfLoadScratch (n : Nat) : Nat := 3 * n + 3
+
+/-- The scratch registers of a bit-field store's code over `n` bytes. -/
+def bfStoreScratch (n : Nat) : Nat := 4 * n + 7
+
+/-- The code of a load of the bit-field `bf` whose bytes start at `a`,
+into register `d`, with scratch registers from `k`: the bytes that hold
+it read one at a time (`bfReadCode`), exactly the flat load's, then the
+field's bits shifted down to bit 0, up to bit 63, and down to bit 0
+again, arithmetically for a signed field (its sign extended) and
+logically for an unsigned one, into `d` last. The shifts are below 64
+for a layout selection lowers (`BfSel`). -/
+def bfLoadCode (bf : LeanCFrontend.Ast.BitFieldLayout) (d : Mx.VReg) (a : Mx.Addr) (k : Nat) : List Mx.Instr :=
+  let n := C.bfCoverLen bf
+  let g := k + 3 * n
+  bfReadCode a n k ++
+    [.shift .shr .b64 (tmpReg (g + 1)) (tmpReg g) (.imm (BitVec.ofNat 64 (C.bfShift bf))),
+     .shift .shl .b64 (tmpReg (g + 2)) (tmpReg (g + 1)) (.imm (BitVec.ofNat 64 (64 - bf.width))),
+     .shift (if bf.signed then .sar else .shr) .b64 d (tmpReg (g + 2)) (.imm (BitVec.ofNat 64 (64 - bf.width)))]
+
+/-- The code of a store of the value of operand `o` (width `w`,
+signedness `s`) to the bit-field `bf` whose bytes start at `a`, with
+scratch registers from `k`: every byte that holds the field read, as the
+flat store reads them (`bfReadCode`); the field's bits cleared (`u -
+(u & mask)`); the value extended to 64 bits by its signedness, its low
+`width` bits moved to the field's position (shifted up to bit 63, then
+down), and added; then the bytes stored one at a time
+(`bfScatter`), after every read. -/
+def bfStoreCode (bf : LeanCFrontend.Ast.BitFieldLayout) (w : Bits) (s : Bool) (o : Mx.Opnd) (a : Mx.Addr)
+    (k : Nat) : List Mx.Instr :=
+  let n := C.bfCoverLen bf
+  let g := k + 3 * n
+  bfReadCode a n k ++
+    [.alu .and .b64 (tmpReg (g + 1)) (tmpReg g)
+        (.imm (BitVec.ofNat 64 ((2 ^ bf.width - 1) * 2 ^ C.bfShift bf))),
+     .alu .sub .b64 (tmpReg (g + 2)) (tmpReg g) (.reg (tmpReg (g + 1))),
+     .movx (if s then .sign else .zero) w (tmpReg (g + 3)) o,
+     .shift .shl .b64 (tmpReg (g + 4)) (tmpReg (g + 3)) (.imm (BitVec.ofNat 64 (64 - bf.width))),
+     .shift .shr .b64 (tmpReg (g + 5)) (tmpReg (g + 4))
+        (.imm (BitVec.ofNat 64 (64 - bf.width - C.bfShift bf))),
+     .alu .add .b64 (tmpReg (g + 6)) (tmpReg (g + 2)) (.reg (tmpReg (g + 5)))] ++
+    bfScatter a (tmpReg (g + 6)) (g + 7) n
+
+/-- A bit-field load (BF-2): its pointer as an address (`selAddr`, as
+`load`'s `?a` hole is tiled), moved up to the bytes that hold the field,
+then `bfLoadCode` into the destination's register. -/
+def bfLoadRule (w : Bits) (s : Bool) : FixedRule (.bfload w s) where
+  name := "bfload"
+  lower := fun T (x, p, bf) k =>
+    let (ia, a, k₁) := selAddr T p k
+    (ia ++ bfLoadCode bf (tempReg x) { a with disp := a.disp + (C.bfCoverOff bf : Int) } k₁,
+      k₁ + bfLoadScratch (C.bfCoverLen bf))
+
+/-- A bit-field store (BF-2): its pointer as an address and its value as
+an operand (as `store`'s `?a` and `?e` holes are tiled), then
+`bfStoreCode` at the bytes that hold the field. An initialisation
+(`init`) has the same code, as the flat semantics has the same step. -/
+def bfStoreRule (w : Bits) (s : Bool) : FixedRule (.bfstore w s) where
+  name := "bfstore"
+  lower := fun T (p, v, bf) k =>
+    let (ia, a, k₁) := selAddr T p k
+    let (iv, o, k₂) := T (.int w s) v k₁
+    (ia ++ iv ++ bfStoreCode bf w s o { a with disp := a.disp + (C.bfCoverOff bf : Int) } k₂,
+      k₂ + bfStoreScratch (C.bfCoverLen bf))
+
 /-- An atomic load (docs/design/ATOMICS.md, PR A4): its address
 (`selAddr`, as `vload`'s), then one `aload` of the type's width into the
 destination's register (`mov`'s sequence when emitted). -/
@@ -650,34 +744,41 @@ def astoreRule (t : Sty) : FixedRule (.astore t) where
     let (iv, r, k₂) := toReg (T t v k₁)
     (ia ++ iv ++ [.astore (Mx.width t) o a r], k₂)
 
-/-- The read-modify-writes selection takes (docs/design/ATOMICS.md,
-section 4): an exchange, and an add or sub, whose old value goes to the
+/-- The read-modify-writes for which selection has an instruction
+producing the old value (docs/design/ATOMICS.md, section 4): an exchange
+(`axchg`), and an add or sub (`axadd`), whose old value goes to the
 destination whether or not it is used. A bitwise one (`and`, `or`,
-`xor`) is refused (`Select.scaleOkB`) until PR A7's `cmpxchg` loop:
-`alock` writes no destination, which the destination's register must
-hold. -/
+`xor`) is selected as `alock`, which writes no destination, so only where
+its destination is write-only (`Select.wonlyB`, checked by
+`Select.scaleOkB`): a discarded fetch (PR A4d). -/
 def armwSel : IR.ARmwOp → Bool
   | .xchg | .add | .sub => true
   | .and | .or | .xor => false
 
-/-- The `Mx` instruction of a selected read-modify-write (`armwSel`):
-`axchg` for an exchange, `axadd` for an add or a sub. The bitwise
-operations, which `armwSel` refuses, are never reached. -/
+/-- The `Mx` instruction of a read-modify-write: `axchg` for an
+exchange, `axadd` for an add or a sub, into `dst`; for a bitwise
+operation `alock`, which writes no register (`dst` unused). It builds
+the instruction unconditionally; on the checked path `ShapeExtra.check`
+(`Select.scaleOkB`) admits a bitwise one only where its destination is
+write-only (`Select.wonlyB`). -/
 def armwInstr (w : Bits) (dst : Mx.VReg) (a : Mx.Addr) (src : Mx.VReg) : IR.ARmwOp → Mx.Instr
   | .xchg => .axchg w dst a src
   | .sub => .axadd true w dst a src
-  | .add | .and | .or | .xor => .axadd false w dst a src
+  | .add => .axadd false w dst a src
+  | .and => .alock .and w a src
+  | .or => .alock .or w a src
+  | .xor => .alock .xor w a src
 
 /-- An atomic read-modify-write: its address and its operand in a
 register (as `astoreRule`'s), then its `armwInstr` of the type's width
-into the destination's register. A refused operation (`armwSel`) has no
-code and is never reached from a checked unit. -/
+(into the destination's register, but for a bitwise operation's
+`alock`). -/
 def armwRule (t : Sty) : FixedRule (.armw t) where
   name := "armw"
   lower := fun T (op, x, p, v) k =>
     let (ia, a, k₁) := selAddr T p k
     let (iv, r, k₂) := toReg (T t v k₁)
-    if armwSel op then (ia ++ iv ++ [armwInstr (Mx.width t) (tempReg x) a r op], k₂) else ([], k)
+    (ia ++ iv ++ [armwInstr (Mx.width t) (tempReg x) a r op], k₂)
 
 /-- A fence's code: `afence` (`mfence`) at `seq_cst`; none at a weaker
 order, which x86-TSO's plain loads and stores already give
@@ -712,6 +813,8 @@ def fixedFor : (s : FSig) → FixedRule s
   | .vaEnd => vaEndRule
   | .vaCopy => vaCopyRule
   | .vaArg t => vaArgRule t
+  | .bfload w s => bfLoadRule w s
+  | .bfstore w s => bfStoreRule w s
   | .aload t => aloadRule t
   | .astore t => astoreRule t
   | .armw t => armwRule t

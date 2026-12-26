@@ -99,12 +99,28 @@ theorem itemOK (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF gs) 
       obtain ⟨o, rfl, ho⟩ := hwk
       exact itemOK_lift (stut_fence _ _ _ _ _ _ ho) (Cfg.FStep.instr rfl)
         (itemOK hgs hwf (hB.tail (by cases o <;> first | rfl | exact absurd rfl ho)))
+    by_cases hsf : ∃ o, i = .asfence o
+    · -- A signal fence has no code (`Select.selInstr`): its flat step is
+      -- silent and matches nothing.
+      obtain ⟨o, rfl⟩ := hsf
+      exact itemOK_lift (stut_asfence _ _ _ _ _ _ _) (Cfg.FStep.instr rfl) (itemOK hgs hwf (hB.tail rfl))
     by_cases ha : i.isAtomic = true
-    · -- `instExtra` accepts only the atomic operations selection takes.
+    · -- `instExtra` accepts only the atomic operations selection takes: a
+      -- bitwise read-modify-write only with a write-only destination.
       obtain ⟨l, blk, hlb, hib⟩ := hB.body.head
       have hx := (fn_facts hgs hB.act.mem).2.insts _ hlb _ hib
+      by_cases hbw : ∃ t op x p v al o kd, i = @IR.Instr.armw t op x p v al o kd ∧ Rules.armwSel op = false
+      · obtain ⟨t, op, x, p, v, al, o, kd, rfl, hs⟩ := hbw
+        refine item_alock rfl hB hs ?_
+        simp only [instExtra, scaleOkB, hs, Bool.false_or, Bool.and_eq_true] at hx
+        exact hx.1
       refine item_atom hB ?_
-      cases i <;> simp_all [instExtra, scaleOkB, atomSelB, IR.Instr.isAtomic]
+      cases i with
+      | armw op x p v al o kd =>
+        cases hop : Rules.armwSel op
+        · exact absurd ⟨_, op, x, p, v, al, o, kd, rfl, hop⟩ hbw
+        · simp [atomSelB, hop]
+      | _ => simp_all [instExtra, scaleOkB, atomSelB, IR.Instr.isAtomic]
     by_cases hc : ∃ dst f sig args, i = .call dst f sig args
     · obtain ⟨dst, f, sig, args, rfl⟩ := hc
       exact item_call hgs hwf hB
@@ -294,7 +310,7 @@ theorem wait_step (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF g
       | @pending optp cbp kk _ fa dst fret f rest fterm hA hbody hdst =>
         obtain ⟨res, hres⟩ := ofAbiRet_of_fits hfits
         rcases resp_widen (.cons (.pending hA hbody hdst) hrest hout) hresp with hr | hr
-        · obtain ⟨temps, hset, hreg⟩ := ext_set (env := fa.temps) (ρ0 := a.regs) (S := funcTemps fa.fn) hdst hres
+        · obtain ⟨temps, hset, hreg⟩ := ext_set (env := fa.temps) (ρ0 := a.regs) (S := selTemps fa.fn) hdst hres
           refine ⟨_, _, R.rs <| R.bnd (opt := optp) (cb := cbp) (k := kk) (a := { a with regs := ρ, heap := Flat.heapDrop FL.stackLo (Mx.chainBase a stk') (heapAfter h ops) }) ?_,
             Plus.single' (l := some _) (Cfg.FStep.extRet hr hres hset)⟩
           exact { code := rfl, term := rfl, act := hA.updateH (hreg ρ hρ hA.on.regs)

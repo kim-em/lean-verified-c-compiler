@@ -418,6 +418,72 @@ theorem volStep {L : C.Linked} {a : C.Act} {r r' : C.RExpr} {m m' : C.Mem} {ev} 
   | load _ _ hl _ hr ha => exact (loadV hl).trans ((reveal hr).trans (volAbi ha))
   | store _ _ _ hs _ hr ha => exact (store hs).trans ((reveal hr).trans (volAbi ha))
 
+/-- The comparison of a compare-exchange (`C.AtomicSame`) keeps every
+block's declared type and size. -/
+theorem atomicSame {m m' : C.Mem} {v e r} (h : C.AtomicSame m v e m' r) : TyKeep m m' := by
+  cases h <;> first | exact refl _ | exact of_blocks rfl
+
+/-- So does a compare-exchange's write-back (`C.Mem.CasWriteBack`), of a
+failure or of GNU's successful form. -/
+theorem casWriteBack {m m' : C.Mem} {b off size eb eoff} (h : m.CasWriteBack b off size eb eoff m') :
+    TyKeep m m' := by
+  obtain ⟨_, _, -, he, -, rfl⟩ := h
+  exact setBytes he _ _
+
+/-- So does the computation of a read-modify-write's new value. -/
+theorem atomicRMWNew {T : Target} {P : LeanCFrontend.Ast.Program} {A op} {m m' : C.Mem} {x y z}
+    (h : C.AtomicRMWNew T P A op m x y m' z) : TyKeep m m' := by
+  cases h with
+  | arith h₁ _ _ h₂ => exact (conv h₁).trans (conv h₂)
+  | nand h₁ _ _ _ h₂ => exact (conv h₁).trans (conv h₂)
+  | farith _ h₁ _ h₂ => exact (conv h₁).trans (conv h₂)
+  | ptrAdd => exact commitAdd _ _ _
+  | ptrAddr h₁ h₂ => exact (conv h₁).trans (conv h₂)
+
+/-- **An atomic operation (`C.AtomicStep`) keeps every block's declared
+type and size** (docs/design/ATOMICS.md, A5-4): its memory effects are
+those of the sequential relations: the atomic object's read and write
+(`Mem.LoadV`, `Mem.Store`, the conversions), atomic in C (C17 5.1.2.4),
+and a compare-exchange's ordinary read of `*expected` (`Mem.Load`) and
+its write-back there (`CasWriteBack`), a byte copy without decoding
+(C17 7.17.7.4p2-4). -/
+theorem atomicStep {X : Ctx} {r r' : RExpr} {m m' : C.Mem} {acc} (h : C.AtomicStep X r m acc r' m') : TyKeep m m' := by
+  cases h with
+  | load _ _ hl => exact loadV hl
+  | store _ _ _ hs => exact store hs
+  | exchange _ _ hr => exact (loadV hr.1).trans (store hr.2)
+  | rmw _ _ hn hr => exact (loadV hr.1).trans ((atomicRMWNew hn).trans (store hr.2))
+  | casOk _ _ _ _ _ hl hs hr => exact (loadV hr.1).trans ((load hl).trans ((atomicSame hs).trans (store hr.2)))
+  | casOkWB _ _ _ _ _ hl hs hw hr =>
+    exact (loadV hr.1).trans ((load hl).trans ((atomicSame hs).trans ((casWriteBack hw).trans (store hr.2))))
+  | casFail _ _ _ _ _ hf _ hl hs _ _ hw =>
+    exact (loadV hf).trans ((load hl).trans ((atomicSame hs).trans (casWriteBack hw)))
+  | fence => exact refl _
+  | signalFence => exact refl _
+
+/-- So does a hit's volatile event (`C.HitEv`). -/
+theorem hitEv {L : C.Linked} {a : C.Act} {r acc ev} {m m' : C.Mem} (h : C.HitEv L a r acc m ev m') : TyKeep m m' := by
+  cases h with
+  | load _ hr ha => exact (reveal hr).trans (volAbi ha)
+  | store _ hr ha => exact (reveal hr).trans (volAbi ha)
+  | exchange _ hr h₁ h₂ => exact (reveal hr).trans ((volAbi h₁).trans (volAbi h₂))
+  | rmw hr h₁ h₂ => exact (reveal hr).trans ((volAbi h₁).trans (volAbi h₂))
+  | casOk hr h₁ h₂ => exact (reveal hr).trans ((volAbi h₁).trans (volAbi h₂))
+  | casFail hr ha => exact (reveal hr).trans (volAbi ha)
+
+/-- So does a volatile atomic access (`C.AtomicVolStep`). -/
+theorem atomicVolStep {L : C.Linked} {a : C.Act} {r r' : RExpr} {m m' : C.Mem} {ev}
+    (h : C.AtomicVolStep L a r m ev r' m') : TyKeep m m' := by
+  cases h with
+  | load _ ha hr hv => exact (atomicStep ha).trans ((reveal hr).trans (volAbi hv))
+  | store _ ha hr hv => exact (atomicStep ha).trans ((reveal hr).trans (volAbi hv))
+  | exchange _ ha hr h₁ h₂ => exact (atomicStep ha).trans ((reveal hr).trans ((volAbi h₁).trans (volAbi h₂)))
+  | hitLoad ha _ he => exact (atomicStep ha).trans (hitEv he)
+  | hitStore ha _ he => exact (atomicStep ha).trans (hitEv he)
+  | hitExchange ha _ he => exact (atomicStep ha).trans (hitEv he)
+  | hitRMW ha _ he => exact (atomicStep ha).trans (hitEv he)
+  | hitCas ha _ he => exact (atomicStep ha).trans (hitEv he)
+
 /-- A volatile read-modify-write (`C.VolRMW`) keeps every block's
 declared type and size. -/
 theorem volRMW {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {P : LeanCFrontend.Ast.Program} {r r' : C.RExpr}

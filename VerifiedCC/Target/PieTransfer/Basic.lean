@@ -28,19 +28,25 @@ def _root_.VerifiedCC.Target.Link.Piece.rebase (β : Nat) (p : Piece) : Piece :=
 /-- A range `[lo, hi)` moved by `β`. -/
 def rebaseRange (β : Nat) (r : Nat × Nat) : Nat × Nat := (r.1 + β, r.2 + β)
 
-/-- The component with every piece and every candidate range
-(`Component.relro`) moved by `β`. -/
+/-- A GOT slot (`Component.gotSlots`, `Linked.got`) moved by `β`. -/
+def rebaseSlot (β : Nat) (s : Label × Nat) : Label × Nat := (s.1, s.2 + β)
+
+/-- The component with every piece, every candidate range
+(`Component.relro`) and every GOT slot (`Component.gotSlots`) moved by
+`β`. -/
 def _root_.VerifiedCC.Target.Link.Component.rebase (β : Nat) (c : Component) : Component :=
-  { c with pieces := c.pieces.map (·.rebase β), relro := c.relro.map (rebaseRange β) }
+  { c with pieces := c.pieces.map (·.rebase β), relro := c.relro.map (rebaseRange β),
+           gotSlots := c.gotSlots.map (rebaseSlot β) }
 
 /-- **The linked program at its run-time addresses**: every piece, every
 kept range (`Linked.relro`; docs/design/CODE-MODELS.md, D5), and the
 generated common pieces and split tails (`Linked.commonPieces`,
-`Linked.commonTails`; docs/design/COMMONS.md, section 5), moved by the
-load bias `β`. -/
+`Linked.commonTails`; docs/design/COMMONS.md, section 5), and the GOT
+slots (`Linked.got`), moved by the load bias `β`. -/
 def _root_.VerifiedCC.Target.Link.Linked.rebase (β : Nat) (L : Linked) : Linked :=
   { L with pieces := L.pieces.map (·.rebase β), relro := L.relro.map (rebaseRange β),
-           commonPieces := L.commonPieces.map (·.rebase β), commonTails := L.commonTails.map (rebaseRange β) }
+           commonPieces := L.commonPieces.map (·.rebase β), commonTails := L.commonTails.map (rebaseRange β),
+           got := L.got.map (rebaseSlot β) }
 
 /-- The image's sections and symbols moved by `β`, with the file's bytes
 (no relocation applied: the code's bytes, which no relocation writes,
@@ -78,6 +84,10 @@ variable (β : Nat)
 @[simp] theorem linked_envRet (L : Linked) : (L.rebase β).envRet = L.envRet := rfl
 @[simp] theorem linked_symbols (L : Linked) : (L.rebase β).symbols = L.symbols := rfl
 @[simp] theorem comp_relro (c : Component) : (c.rebase β).relro = c.relro.map (rebaseRange β) := rfl
+@[simp] theorem comp_gotSlots (c : Component) : (c.rebase β).gotSlots = c.gotSlots.map (rebaseSlot β) := rfl
+@[simp] theorem comp_fixedLoad (c : Component) : (c.rebase β).fixedLoad = c.fixedLoad := rfl
+@[simp] theorem linked_got (L : Linked) : (L.rebase β).got = L.got.map (rebaseSlot β) := rfl
+@[simp] theorem linked_fixedLoad (L : Linked) : (L.rebase β).fixedLoad = L.fixedLoad := rfl
 @[simp] theorem linked_relro (L : Linked) : (L.rebase β).relro = L.relro.map (rebaseRange β) := rfl
 @[simp] theorem linked_commonPieces (L : Linked) :
     (L.rebase β).commonPieces = L.commonPieces.map (·.rebase β) := rfl

@@ -58,7 +58,7 @@ def instrUses : Instr → List ATemp
   | .ptrDiffDyn _ p q st => exprVars p ++ exprVars q ++ exprVars st
   | .aload _ p _ _ _ => exprVars p
   | .astore p v _ _ | .armw _ _ p v _ _ _ => exprVars p ++ exprVars v
-  | .afence _ => []
+  | .afence _ | .asfence _ => []
   | .vaStart p | .vaEnd p | .vaArg _ p _ => exprVars p
   | .bfload _ p _ _ => exprVars p
   | .bfstore p v _ _ _ => exprVars p ++ exprVars v
@@ -82,7 +82,7 @@ def instrDef : Instr → Option ATemp
   | .ptrAddDyn x .. => some ⟨.ptr, x⟩
   | .ptrDiffDyn x .. => some ⟨.offset, x⟩
   | .aload (t := t) x _ _ _ _ | .armw (t := t) _ x _ _ _ _ _ | .vaArg (t := t) x _ _ => some ⟨t, x⟩
-  | .astore .. | .afence _ | .vaStart _ | .vaEnd _ => none
+  | .astore .. | .afence _ | .asfence _ | .vaStart _ | .vaEnd _ => none
   | .bfload (w := w) (s := s) x .. => some ⟨.int w s, x⟩
   | .bfstore .. => none
 

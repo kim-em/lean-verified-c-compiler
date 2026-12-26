@@ -116,9 +116,9 @@ theorem gcells_init {o : Compile.Opts} {m : Mem} (hm : InitMem (linked o) m) : G
     (funDecls_len o) (objSize_len o)
   obtain ⟨b₂, h₂, s₂, a₂, k₂, l₂, v₂, p₂, -, c₂⟩ := get (b := 2) (.inr (.inr rfl)) (by rw [linked_syms]; rfl) (objDefs_pend o)
     (funDecls_pend o) (objSize_pend o)
-  refine ⟨⟨b₁, h₁, by decide, l₁, k₁, by rw [s₁]; decide, by rw [a₁, staticDef_len_align]; decide, by decide, v₁, c₁⟩,
-    ⟨b₂, h₂, by decide, l₂, k₂, by rw [s₂]; decide, by rw [a₂, staticDef_pend_align]; decide, by decide, v₂, c₂⟩,
-    ⟨b₀, h₀, ⟨by decide, l₀, k₀, by rw [s₀]; decide, Nat.one_dvd _, by decide, v₀, c₀⟩, by simp [Block.isWritable, k₀]⟩,
+  refine ⟨⟨b₁, h₁, by decide, l₁, k₁, by rw [s₁]; decide, .inl (by rw [a₁, staticDef_len_align]; decide), by decide, v₁, c₁⟩,
+    ⟨b₂, h₂, by decide, l₂, k₂, by rw [s₂]; decide, .inl (by rw [a₂, staticDef_pend_align]; decide), by decide, v₂, c₂⟩,
+    ⟨b₀, h₀, ⟨by decide, l₀, k₀, by rw [s₀]; decide, .inl (Nat.one_dvd _), by decide, v₀, c₀⟩, by simp [Block.isWritable, k₀]⟩,
     ?_, by decide⟩
   intro c hc
   simp only [List.mem_cons, List.not_mem_nil, or_false] at hc

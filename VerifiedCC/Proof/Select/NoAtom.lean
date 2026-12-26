@@ -82,6 +82,11 @@ private theorem argsNA (es : List AExpr) (k : Nat) : NoAtom (selArgs (ET opt) es
 private theorem one {i : Mx.Instr} (h : i.isAtomic = false) : NoAtom [i] := by
   intro j hj; simp only [List.mem_singleton] at hj; subst hj; exact .inl h
 
+/-- A bit-field access's code (BF-2) has no atomic access. -/
+private theorem bfNA {a : Mx.Addr} {o : Mx.Opnd} {y : Mx.Instr} (h : BfInstr a o y) : y.isAtomic = false := by
+  rcases h with ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ | ⟨_, _, _, _, rfl⟩ | ⟨_, _, _, _, rfl⟩ |
+    ⟨_, _, _, _, rfl⟩ | ⟨_, _, _, rfl⟩ <;> rfl
+
 /-- **The code of an instruction other than an atomic operation** has no
 atomic access. -/
 theorem selInstr_noAtom (i : IR.Instr) (ha : i.isAtomic = false) (k : Nat) : NoAtom (selInstr opt va i k).1 := by
@@ -111,10 +116,16 @@ theorem selInstr_noAtom (i : IR.Instr) (ha : i.isAtomic = false) (k : Nat) : NoA
     simp only [vaArgCode, List.mem_cons, List.not_mem_nil, or_false] at hy
     rcases hy with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
       rfl | rfl <;> rfl
-  | aload | astore | armw | afence => simp [IR.Instr.isAtomic] at ha
+  | aload | astore | armw | afence | asfence => simp [IR.Instr.isAtomic] at ha
   | ptrAddDyn | ptrDiffDyn => exact NoAtom.nil
+  | bfload x p bf sz =>
+    rw [selInstr_bfload]
+    exact (addrNA p k).append (NoAtom.of_mem fun y hy => bfNA (bfLoadCode_bf (o := .imm 0) hy))
+  | bfstore p v bf sz ini =>
+    rw [selInstr_bfstore]
+    exact ((addrNA p k).append (exprNA v _)).append (NoAtom.of_mem fun y hy => bfNA (bfStoreCode_bf hy))
   | _ =>
-    rw [selInstr_tile opt va (fun _ _ _ _ h => by cases h) rfl rfl rfl]
+    rw [selInstr_tile opt va (fun _ _ _ _ h => by cases h) rfl rfl rfl rfl]
     exact NoAtom.of_codeIn (tileInstr_in (S := fun _ => True) (G := fun _ => True) opt _
       ⟨fun _ _ => trivial, fun _ _ => trivial⟩ k)
 
@@ -130,11 +141,9 @@ theorem selInstr_dropLast_noAtom (i : IR.Instr) (k : Nat) : NoAtom (selInstr opt
     | astore p v al o =>
       rw [selInstr_astore, List.dropLast_concat]; exact (addrNA p k).append (toRegNA v _)
     | armw op x p v al o kd =>
-      rw [selInstr_armw]
-      split
-      · rw [List.dropLast_concat]; exact (addrNA p k).append (toRegNA v _)
-      · exact NoAtom.nil
+      rw [selInstr_armw, List.dropLast_concat]; exact (addrNA p k).append (toRegNA v _)
     | afence o => rw [selInstr_afence]; cases o <;> exact NoAtom.nil
+    | asfence o => rw [selInstr_asfence]; exact NoAtom.nil
     | _ => simp [IR.Instr.isAtomic] at hat
 
 private theorem selEdge_code (T : Rules.ETiler) (e : Cfg.Edge) (k : Nat) : (selEdge T e k).1 = (selArgs T e.args k).1 := by
