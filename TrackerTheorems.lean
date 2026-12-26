@@ -432,6 +432,7 @@ import TrackerTheorems.VCG.FrameObs
 import TrackerTheorems.VCG.PtrEq
 import TrackerTheorems.VCG.Examples.PtrEq
 import TrackerTheorems.VCG.Examples.ReachGcd
+import TrackerTheorems.VCG.Examples.ReachGcdH
 import TrackerTheorems.VCG.Examples.ReachTypedef
 import TrackerTheorems.VCG
 import TrackerTheorems.VCG.ReachAssignAgg
@@ -446,6 +447,7 @@ import TrackerTheorems.VCG.CallStmt
 import TrackerTheorems.VCG.CallAsg
 import TrackerTheorems.VCG.CallRec
 import TrackerTheorems.VCG.HeapPtr
+import TrackerTheorems.VCG.HeapStep
 import TrackerTheorems.VCG.HeapIte
 import TrackerTheorems.VCG.Examples.HeapAmb
 import TrackerTheorems.VCG.AsgCmpV
@@ -458,6 +460,10 @@ import TrackerTheorems.VCG.ReachIncStmt
 import TrackerTheorems.VCG.ReachPtrStmt
 import TrackerTheorems.VCG.FrameStore
 import TrackerTheorems.VCG.ReachMember
+import TrackerTheorems.VCG.Changes
+import TrackerTheorems.VCG.CompoundLt
+import TrackerTheorems.VCG.AssignChainLt
+import TrackerTheorems.VCG.ReachStore
 import TrackerTheorems.VCG.ReachPtrCompound
 import TrackerTheorems.VCG.Examples.PtrCompound
 import TrackerTheorems.VCG.AllImports

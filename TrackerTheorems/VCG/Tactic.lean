@@ -254,8 +254,8 @@ elab "c_spine" : tactic => do
 macro_rules
   | `(tactic| c_side) => `(tactic| c_first
     -- Before any `simp` (which would reduce the slot's `s.b` the lemmas match).
-    | (refine Fr.agreeRd ‹Fr _ _ _ _ _› (by rfl) (by rfl) (by simp))
-    | (refine Fr.avoidRd ‹Fr _ _ _ _ _› (by rfl) (by rfl) (by simp))
+    | (refine FrB.agreeRd ‹FrB _ _ _ _ _ _› (by rfl) (by rfl) (by simp))
+    | (refine FrB.avoidRd ‹FrB _ _ _ _ _ _› (by rfl) (by rfl) (by simp))
     | (try simp only [List.toList_toArray] at ⊢) <;> c_first
       | c_side_pre
       | c_eval_rfl
@@ -471,12 +471,16 @@ elab "c_val" : tactic => do
   let left ← cval g
   replaceMainGoal left
 
+/-- A frame hypothesis's head: `Fr` or `FrB` (a rule generic in the
+frame's mode gives `FrB false ..` for `Fr ..`). -/
+def isFrameHead (f : Expr) : Bool := f.isConstOf ``Fr || f.isConstOf ``FrB
+
 /-- The normalisation of a new frame or branch hypothesis. -/
 def normHyp (g : MVarId) (h : FVarId) : TacticM (Option MVarId) := do
   let s ← saveState
   try
     let (n, isFr) ← g.withContext do
-      return (mkIdent (← h.getUserName), (← instantiateMVars (← h.getType)).getAppFn.isConstOf ``Fr)
+      return (mkIdent (← h.getUserName), isFrameHead (← instantiateMVars (← h.getType)).getAppFn)
     let tac ← if isFr then `(tactic|
       simp only [upd, updL, List.toList_toArray, List.length_cons, List.length_nil, List.map_cons, List.map_nil, newSlots, entrySlots, namedSlots, svOf, flat_cons, flat_nil,
         List.cons_append, List.nil_append, List.append_nil, c_norm, Nat.add_assoc, Nat.reduceAdd, ↓reduceIte,
@@ -504,7 +508,7 @@ def enter (g : MVarId) : TacticM (Option MVarId) := do
     let bases ← forallTelescope ty fun xs _ => xs.toList.mapM fun x => do
       let t ← instantiateMVars (← inferType x)
       if t.isConstOf ``VerifiedCC.C.Mem then return `M
-      if t.getAppFn.isConstOf ``Fr then return `hF
+      if isFrameHead t.getAppFn then return `hF
       if isBranchHyp t then return `h
       if ← isProp t then return `hI
       return `h
@@ -522,7 +526,7 @@ def enter (g : MVarId) : TacticM (Option MVarId) := do
       let t ← instantiateMVars (← fv.getType)
       -- Only the frame and a branch's condition are normalised; any other
       -- hypothesis (an invariant `I c`, `hI`) is kept as it is.
-      return t.getAppFn.isConstOf ``Fr || isBranchHyp t
+      return isFrameHead t.getAppFn || isBranchHyp t
     if ok then
       match ← normHyp g fv with
       | none => return none
@@ -532,7 +536,7 @@ def enter (g : MVarId) : TacticM (Option MVarId) := do
   let frs ← g.withContext do
     (← getLCtx).foldlM (init := #[]) fun acc d => do
       if d.isImplementationDetail then return acc
-      if (← instantiateMVars d.type).getAppFn.isConstOf ``Fr then return acc.push d.fvarId
+      if isFrameHead (← instantiateMVars d.type).getAppFn then return acc.push d.fvarId
       return acc
   let newMem ← fvs.anyM fun fv => g.withContext do
     match (← getLCtx).find? fv with
