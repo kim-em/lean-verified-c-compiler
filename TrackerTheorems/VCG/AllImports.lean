@@ -25,6 +25,7 @@ import TrackerTheorems.VCG.Examples.PtrEq
 import TrackerTheorems.VCG.Examples.PtrCompound
 import TrackerTheorems.VCG.Examples.Next
 import TrackerTheorems.VCG.Examples.ReachGcd
+import TrackerTheorems.VCG.Examples.ReachGcdH
 import TrackerTheorems.VCG.Examples.ReachMember
 import TrackerTheorems.VCG.Examples.ReachTypedef
 import TrackerTheorems.VCG.Examples.Wrap

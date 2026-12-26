@@ -223,4 +223,21 @@ attribute [c_loop_rule] reach_vcg_loop reach_vcg_loopT
 attribute [c_stmt] reach_vcg_entry reach_nullSeq reach_nullSeqEnd reach_vcg_endNil reach_vcg_end reach_nullWhile reach_nullFor
   reach_block_nil reach_vcg_block reach_vcg_initNone reach_vcg_init reach_vcg_assign reach_ite reach_ret reach_label
 
+open Lean Meta Elab Tactic in
+/-- `c_rule r`: one step of `c_vcg` by the rule `r` (a rule a proof
+chooses, not tagged `c_stmt`: `reach_vcg_entryH`), its side conditions
+by `c_side` and its continuations entered. -/
+elab "c_rule " r:ident : tactic => do
+  let g ← getMainGoal
+  let some g ← enter g | replaceMainGoal []; return
+  let g ← normParams g
+  let gs ← g.withContext do g.apply (← mkConstWithFreshMVarLevels (← realizeGlobalConstNoOverload r))
+  let (left, conts) ← premises gs
+  let mut out := []
+  for c in conts do
+    match ← enter c with
+    | some c' => out := out ++ [c']
+    | none => pure ()
+  replaceMainGoal (out ++ left)
+
 end VerifiedCC.Logic.VCG

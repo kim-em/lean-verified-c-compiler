@@ -432,6 +432,7 @@ import TrackerTheorems.VCG.FrameObs
 import TrackerTheorems.VCG.PtrEq
 import TrackerTheorems.VCG.Examples.PtrEq
 import TrackerTheorems.VCG.Examples.ReachGcd
+import TrackerTheorems.VCG.Examples.ReachGcdH
 import TrackerTheorems.VCG.Examples.ReachTypedef
 import TrackerTheorems.VCG
 import TrackerTheorems.VCG.ReachAssignAgg
