@@ -12,7 +12,9 @@ import TrackerTheorems.VCG.ReachVCG
 (`ptrEqVal`, `VerifiedCCLogic/Cond.lean`): one live block, the offsets
 compared; a pointer into a live block and null, unequal, if the block is
 not at address 0 (`nonNullB`); two distinct live blocks kept apart
-(`apartB`), unequal; two integer addresses, compared. A memory with a
+(`apartB`), unequal; an ambiguous pointer and null, unequal, if both
+blocks are alive and not at address 0 (`ambNonNullB`; its `c_val` rules
+are in `VCG/AmbNull.lean`); two integer addresses, compared. A memory with a
 consistent placement has `nonNullB` for every block (`MemOK.nonNullB`),
 and `apartB` for pointers strictly inside two distinct live blocks
 (`MemOK.apartB`); a frame's memory has one (`Fr0.ok`), so over the frame
