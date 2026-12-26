@@ -318,7 +318,7 @@ theorem ObjsVolOK.volParam {ps : List Program} [Profiles ps] (h : ObjsVolOK ps) 
     rw [he] at h0; exact h0.2.2.2.2
 
 /-- The objects of a typed unit's definitions have distinct names. -/
-theorem bodyVars_nodup {am : Bool} {fl vo : Bool} {L : C.Linked} (hU : Progress.UnitsAt ⟨fl, vo, false, am, false⟩ L) {u sym d body}
+theorem bodyVars_nodup {am mem : Bool} {fl vo : Bool} {L : C.Linked} (hU : Progress.UnitsAt ⟨fl, vo, false, am, mem⟩ L) {u sym d body}
     (hd : L.funDefIn u sym = some (d, body)) : ((bodyVars body).map (·.name)).Nodup := by
   obtain ⟨P, hP⟩ := Progress.funDefIn_unit hd
   have hPm : P ∈ L.units := List.mem_of_getElem? hP

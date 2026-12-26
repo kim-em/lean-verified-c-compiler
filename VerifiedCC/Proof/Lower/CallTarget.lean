@@ -236,20 +236,6 @@ theorem callTarget {am mem : Bool} (hl : LowersAt ⟨fl, vo, false, am, mem⟩ (
       have hm := hmem b₀ hb₀
       rw [hfd] at hm; cases hm
 
-/-- **A direct call of `g` reaching the environment's block**: `g`'s
-symbol, declared first as `d₀` in the caller's unit, has no definition
-in the linked program (`FunBlocks`, `FunOK`). -/
-theorem callTarget_env {am : Bool} (hl : LowersAt ⟨fl, vo, false, am, mem⟩ (Profiles.retained ps) ps us) {a : C.Act} {P : Ast.Program}
-    (hP : ps[a.unit]? = some P) {g : String} {d₀ : FunctionDecl} (hd₀ : P.functions.toList.find? (·.symbol == g) = some d₀)
-    {b : Nat} (hr : (srcL ps).resolve a.unit g = some b) {m : C.Mem} (hfb : FunBlocks (srcL ps) m) {blk : C.Block}
-    (hb : m.blocks b = some blk) {sym : String} (hk : blk.kind = .function none sym) :
-    (srcL ps).funDefs (C.symOf a.unit g d₀.linkage) = [] := by
-  obtain ⟨s, hs, -, hfo⟩ := hfb b blk hb _ _ hk
-  rw [resolve_sym hl hP hd₀ hr] at hs; cases hs
-  rcases hfo with ⟨_, _, _, _, hu⟩ | ⟨hfd, -⟩
-  · cases hu
-  · exact hfd
-
 end
 
 /-- A call C makes is checked against its callee's declaration in the

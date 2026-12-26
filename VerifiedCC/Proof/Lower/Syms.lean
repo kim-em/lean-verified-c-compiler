@@ -172,6 +172,15 @@ inductive LowersFrom (F : Progress.Flags) (R : Nat → List String) : Nat → Li
   | cons {n : Nat} {p : Program} {U : Lc.Unit} {ps : List Program} {us : List Lc.Unit} :
       lowerKAt F (R n) p = .ok U → LowersFrom F R (n + 1) ps us → LowersFrom F R n (p :: ps) (U :: us)
 
+/-- The lowering does not read the flag `mem` (`sourceCheckAt` types the
+units at `mem := false`). -/
+theorem LowersFrom.withMem {fl vo va am mem : Bool} {R : Nat → List String} {n : Nat} {ps : List Program}
+    {us : List Lc.Unit} (h : LowersFrom ⟨fl, vo, va, am, mem⟩ R n ps us) (mem' : Bool) :
+    LowersFrom ⟨fl, vo, va, am, mem'⟩ R n ps us := by
+  induction h with
+  | nil => exact .nil
+  | cons h _ ih => exact .cons h ih
+
 /-- **The units `ps` lower at the flags `fl` and `vo` to `us`**, unit `u` retaining
 `R u`. With none retained it is `ps.mapM (lowerAt fl · vo) = .ok us`
 (`lowersAt_iff_mapM`). -/

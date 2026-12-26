@@ -63,18 +63,6 @@ def ObjsPos (ps : List Program) [Profiles ps] : Prop :=
     ∀ v ∈ body.params.toList.map (·.var) ++ body.locals.toList, ∀ n,
       C.objSize Target.x86_64_linux ((srcL ps).comps u) ((srcL ps).enums u) v.type.ty = some n → 0 < n
 
-/-- **Transitional (Quake Q5 PR C2-low-1b-iii-A; 1b-iii-B discharges
-it):** every function a unit declares with a structure or union result
-has a definition in the linked program. It excludes a call returned in
-memory to a function of the environment (`LcEnvCallee`; such as a C
-library function with a structure result), whose steps
-(`CallMemStep.external`, `placeRefused`, `placeMemRefused`) are
-1b-iii-B's. `SettingAt.memDefs` asks it at `mem := true` only; with
-`callTarget_env` it refutes `LcEnvCallee` at a direct call (`callMem_reach`). -/
-def MemDefsIn (ps : List Program) [Profiles ps] : Prop :=
-  ∀ u P d, ps[u]? = some P → d ∈ P.functions.toList → (∃ k, d.type.ret.ty = .composite k) →
-    (srcL ps).funDefs (C.symOf u d.symbol d.linkage) ≠ []
-
 /-- The setting of `Lower.correct`, at the flag `fl` of the lowering
 and the flag `vo` of volatile lvalues: the units `ps` lower to `us`, each
 retaining its retained list (`LowersAt ⟨fl, vo, false, false, false⟩ (Profiles.retained ps)`),
@@ -95,9 +83,6 @@ structure SettingAt (F : Progress.Flags) (ps : List Program) [Profiles ps] (us :
   automatic volatile objects (`ObjsVolOK`; `objsVolOK_objs_of_lower`,
   `autoVolOK_of_lower`). -/
   novol : ObjsVolOK ps
-  /-- At `mem := true`, the transitional `MemDefsIn` (1b-iii-B discharges
-  it); `settingAt`, at `mem := false`, has it trivially. -/
-  memDefs : F.mem = true → MemDefsIn ps
 
 /-- `SettingAt` without the floats slice. -/
 abbrev Setting := SettingAt ⟨false, false, false, false, false⟩

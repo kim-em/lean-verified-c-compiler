@@ -17,12 +17,19 @@ the full expression. This file relates C's call steps there to `Lc`'s
 
 * `cstep_mem_at`: a call step C makes at such a node is into a
   definition whose result is returned in memory (`CallStep.internalMem`,
-  `internalMemVol`: `CIntMem`), or to a function block of no definition
-  (`CExtB`); a call into a definition whose result is not returned in
-  memory is refuted, the definition's result type being compatible with
-  the call's (`compat_ret_notComp_l`, `Progress.def_retNotComp`).
+  `internalMemVol`: `CIntMem`), or to a function of the environment
+  (`CExt`, as for a scalar call); a call into a definition whose result
+  is not returned in memory is refuted, the definition's result type
+  being compatible with the call's (`compat_ret_notComp_l`,
+  `Progress.def_retNotComp`).
+* `callMem_enter`: into a definition, the caller suspended as
+  `FrameRAt.internalMem`.
+* `callMemExt_reach`: to the environment (`CallStep.externalMem`,
+  `placeRefused`, `placeMemRefused`, or C goes wrong at a failed
+  precondition), the caller waiting as `FrameRAt.pendingMem`;
+  `lcMemExt_of_c` refutes `Lc` making no call there.
 
-Owner: Quake Q5 PR C2-low-1b-iii-A.
+Owner: Quake Q5 PR C2-low-1b-iii-A, 1b-iii-B.
 -/
 
 namespace VerifiedCC.Proof.Lower
@@ -45,17 +52,6 @@ theorem compat_ret_notComp_l {L : C.Linked} {u₁ u₂ : Nat} {f g : FunType}
   subst hc
   simp only [tyCompatIn, funCompatIn, qtCompatIn, Bool.and_eq_true] at hR
   cases t <;> first | exact absurd rfl (hf _) | simp_all [tyCompatIn]
-
-/-- A function type compatible with one of a structure or union result
-(`C.funCompatIn`) is of one too. -/
-theorem funCompatIn_ret_comp {R : Nat → Nat → Bool} {E : C.EnumCmp} {f g : FunType} (h : C.funCompatIn R E f g = true)
-    {c : Nat} (hg : g.ret.ty = .composite c) : ∃ c', f.ret.ty = .composite c' := by
-  obtain ⟨⟨t, q, w⟩, ps, v, p⟩ := f
-  obtain ⟨⟨t', q', w'⟩, ps', v', p'⟩ := g
-  simp only [QualType.ty] at hg ⊢
-  subst hg
-  simp only [C.funCompatIn, C.qtCompatIn, Bool.and_eq_true] at h
-  cases t <;> first | exact ⟨_, rfl⟩ | simp_all [C.tyCompatIn]
 
 /-- A result returned in memory is of a structure or union type. -/
 theorem retInMem_comp {T : Target} {cs : Array Composite} {es : Array EnumInfo} {t : CType}
@@ -100,13 +96,6 @@ def CIntMem (L : C.Linked) (a : C.Act) (m : C.Mem) (cargs : Array Ast.Expr) (fty
     C.objAlign L.target (L.comps u) (L.enums u) d.type.ret.ty = some al ∧
     m.alloc n al .untyped (.object true) .unit false = (m₀, bt) ∧ (∃ pl, C.Mem.Consistent m₀ pl) ∧
     C.BindParams L (C.Act.startIn u d body (some (.blk bt 0 .whole))) m₀ body.params.toList vs a'' m'' bs
-
-/-- The callee is a function block of no definition (an environment
-function: `CallStep.external`, `placeRefused`, `externalMem`,
-`placeMemRefused`). -/
-def CExtB (m : C.Mem) (vp : C.Val) : Prop :=
-  ∃ p b s blk sym, vp = .ptr p ∧ m.norm p = .blk b 0 s ∧ m.blocks b = some blk ∧ blk.alive ∧
-    blk.kind = .function none sym
 
 /-- **A call C makes at the root call node of a call returned in
 memory** is into a definition whose result is returned in memory, or to
@@ -261,27 +250,6 @@ theorem def_mem_facts {ps : List Program} [Profiles ps] {us : List Lc.Unit} {fl 
 theorem addBases_snoc (k : C.Cont) (bs : List BlockId) (b : BlockId) :
     (k.addBases bs).addBase b = k.addBases (bs ++ [b]) := by
   simp [C.Cont.addBases, List.foldl_append]
-
-/-- **Transitional (Quake Q5 PR C2-low-1b-iii-A; 1b-iii-B discharges
-it):** `Lc`'s callee of a `callMem` is a function of the environment (a
-function block of no definition). Its three `CallMemStep`s
-(`external`, `placeRefused`, `placeMemRefused`) and C's
-(`externalMem`, `placeRefused`, `placeMemRefused`: `CExtB`) are
-1b-iii-B's, and the typing admits such a callee (`Typed.callee` asks only
-a declaration), so they cannot be refuted from the typing alone:
-`callMem_reach` refutes `LcEnvCallee` by the transitional `MemDefsIn`
-(`SettingAt.memDefs`, `not_lcEnvCallee`), which 1b-iii-B replaces by the
-simulation of those steps. -/
-def LcEnvCallee (us : List Lc.Unit) (a' : Lc.Act) (m' : C.Mem) (callee : Callee) : Prop :=
-  ∃ v b sym, Cfg.calleeVal instrSem (a'.ctx us) a'.temps callee = some v ∧ CalleeBlock m' v b (.function none sym)
-
-/-- C's environment callee is `Lc`'s (`CExtB` through equal memories). -/
-theorem lcEnvCallee_of_c {us : List Lc.Unit} {a' : Lc.Act} {m m' : C.Mem} {callee : Callee} {vp : C.Val}
-    (hme : MemEq m m') (hcv : Cfg.calleeVal instrSem (a'.ctx us) a'.temps callee = some vp) (h : CExtB m vp) :
-    LcEnvCallee us a' m' callee := by
-  obtain ⟨p, b, s, blk, sym, rfl, hn, hb, ha, hk⟩ := h
-  have hnn : ∀ q, m'.norm q = m.norm q := fun q => by rw [← hme]; rfl
-  exact ⟨_, b, sym, hcv, p, blk, rfl, ⟨_, by rw [hnn]; exact hn⟩, by rw [← hme.blocks]; exact hb, ha, hk⟩
 
 section
 variable {EM : EMatch} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {fl : Bool}
@@ -518,50 +486,6 @@ theorem callUB_mem {vo mem : Bool} (hS : SettingAt ⟨fl, vo, false, false, mem�
         Progress.intAtomicCplx_none (Progress.units_paramsNotAtomicCplx hS.units)⟩,
       Progress.intEnumCall_none (Progress.units_paramsNotEnum hS.units)⟩
     (valsOf_done_kids hvals) hno (rmwOpen_callVals hvals)
-
-/-- The declaration a direct callee names, through `Typed.calleeCompat`:
-its type is compatible with the call's. -/
-theorem calleeCompat_decl {Y : Typed.Ctx} {fty : FunType} {fn : Ast.Expr} {g : String} {d₀ : FunctionDecl}
-    (h : Typed.calleeCompat Y fty fn = true) (hd : directOf fn = some g)
-    (hf : Y.P.functions.toList.find? (·.symbol == g) = some d₀) :
-    C.funCompatIn (· == ·) (C.EnumCmp.within Y.P.enums) d₀.type fty = true := by
-  obtain ⟨_, _, _, _, _, _, _, _, _, rfl⟩ := directOf_some hd
-  simp only [Typed.calleeCompat, hf] at h
-  exact h
-
-/-- **No environment callee at a direct call returned in memory**, under
-the transitional `MemDefsIn`: the callee's declaration has a structure
-or union result (`funCompatIn_ret_comp`), so a definition
-(`MemDefsIn`), so its symbol's block is no environment function's
-(`callTarget_env`). -/
-theorem not_lcEnvCallee {fl vo mem : Bool} (hD : MemDefsIn ps) (hl : LowersAt ⟨fl, vo, false, false, mem⟩ (Profiles.retained ps) ps us)
-    {a : C.Act} {P : Program} (hP : ps[a.unit]? = some P) {X : ECtx} {a' : Lc.Act} (hAt : AtomR X (a'.ctx us) (srcL ps) a)
-    {fn : Ast.Expr} {g : String} (hg : directOf fn = some g) {fty : FunType}
-    (hcc : Typed.calleeCompat (actY P a) fty fn = true) {callee : Callee} (hco : CalleeOf X fn callee) {vp : C.Val}
-    (hcv : Cfg.calleeVal instrSem (a'.ctx us) a'.temps callee = some vp) {m m' : C.Mem} (hme : MemEq m m')
-    (hfb : FunBlocks (srcL ps) m) {c : Nat} (hc : fty.ret.ty = .composite c) :
-    ¬ LcEnvCallee us a' m' callee := by
-  rintro ⟨v, b', sym, hcv', p, blk, rfl, ⟨s, hn⟩, hb, -, hk⟩
-  rw [hcv] at hcv'; cases hcv'
-  obtain ⟨d₀, hfd, -⟩ : ∃ d₀, P.functions.toList.find? (·.symbol == g) = some d₀ ∧ True := by
-    cases hf : P.functions.toList.find? (·.symbol == g) with
-    | some d₀ => exact ⟨d₀, rfl, trivial⟩
-    | none =>
-      obtain ⟨_, _, _, _, _, _, _, _, _, rfl⟩ := directOf_some hg
-      simp [Typed.calleeCompat, actY, hf] at hcc
-  obtain ⟨ln, hln, rfl⟩ := hco g hg
-  have hsym := hAt.sym g ln hln
-  obtain ⟨bg, hres, hvpe⟩ : ∃ bg, (srcL ps).resolve a.unit g = some bg ∧ C.Val.ptr (.blk bg 0 .whole) = .ptr p := by
-    simp only [Cfg.calleeVal, hsym, Option.map_eq_some_iff] at hcv
-    exact hcv
-  cases hvpe
-  have hnn : m'.norm (.blk bg 0 .whole) = .blk bg 0 .whole := rfl
-  rw [hnn] at hn; cases hn
-  rw [← hme.blocks] at hb
-  have hnd := callTarget_env hl hP hfd hres hfb hb hk
-  obtain ⟨c', hc'⟩ := funCompatIn_ret_comp (calleeCompat_decl hcc hg hfd) hc
-  have hds : d₀.symbol = g := by have := _root_.List.find?_some hfd; simpa using this
-  exact hD a.unit P d₀ hP (List.mem_of_find?_eq_some hfd) ⟨c', hc'⟩ (hds ▸ hnd)
 
 /-- A call returned in memory to a function of the environment agrees
 with every declaration of it in the units (`Lc.ExtSigOK`), vacuously:
