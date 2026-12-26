@@ -1843,4 +1843,101 @@ theorem NT.pre_progress {M : Mem} {e : Ast.Expr} {k : RExpr} (h : NT (Hpre R M) 
 
 end
 
+
+theorem Wrap.μ_lt : ∀ (w : Wrap) {k k' : RExpr}, μ k' < μ k → μ (w.plug k') < μ (w.plug k)
+  | [], _, _, h => h
+  | f :: w, k, k', h => Wrap.μ_lt w (by cases f <;> simp [WFrame.fill, μ, μl] <;> omega)
+
+section
+variable {L : Linked} {a : Act} {m₀ : Mem} {f : Ast.Expr} {es : Array Ast.Expr} {fty : FunType} {gen : Bool}
+  {tyg : QualType} {catg : ValueCat} {lg : SrcPos} {bg : BlockId} {vs : List Val}
+  (R : CallRun L a m₀ f es fty gen tyg catg lg bg vs)
+
+/-- The ready calls under the wrapper are the call. -/
+theorem NT.pre_posW {wr : Wrap} (hw : wr.PendFree) {M : Mem} {e : Ast.Expr} {k : RExpr}
+    (h : NT (Hpre R M) (Spre R) e k) :
+    ∀ fn args fty' gen' ty' kids x e', Plug (wr.plug k) (.op (.call fn args fty' gen') ty' kids) x e' →
+      (∀ kd ∈ kids, kd.done.isSome) → ∃ fn'' gen'' ty'' fpf kas, Reads fpf ∧ ArgVals kas vs ∧
+        RExpr.op (.call fn args fty' gen') ty' kids = .op (.call fn'' es fty gen'') ty'' (.val (.ptr (.blk bg 0 .whole)) fpf :: kas) := by
+  intro fn args fty' gen' ty' kids y e' hp hkd
+  rcases wr.plug_inv hw (h.done fun _ _ h => Hpre.done R h) (h.notPend fun _ _ h => Hpre.notPend R h) hp with
+    ⟨f', k₁, hf, he, -, -⟩ | ⟨r'', hp', -⟩
+  · cases f' <;> first | exact (hf _ rfl).elim | simp [WFrame.fill] at he
+  · exact h.pre_pos R _ _ _ _ _ _ _ _ hp' hkd
+
+/-- **Before the call**: every run of the context under the wrapper, from a state of the
+context partly evaluated, reaches the callee's entry, the caller's expression the context with
+a hole in the call's place. -/
+theorem reach_nestEnter {I W : State × List Event → Prop} {K : BlockId → Prop} {E : EnvSpec} {u : Nat}
+    {sym : String} {d : FunctionDecl} {b : FunctionBody} {e : Ast.Expr} {wr : Wrap} {c : ExprCont} {kk : Cont}
+    {stk : List Frame} {log : List Event} (hc : NotAsm c) (hw : wr.PendFree)
+    (hk : ∀ M₁, R.Rel M₁ → CallOK L a u sym d b fty bg es vs M₁)
+    (hIK : IKeep I K) {s₀ : State} (hm₀ : memOf s₀ = some m₀) (hI : I (s₀, log)) :
+    ∀ M r, (R.Rel M ∧ ∃ k, r = wr.plug k ∧ NT (Hpre R M) (Spre R) e k) →
+    Reach (openLTS L E) I W (fun c' => ∃ M₁ k₁ fp, R.Rel M₁ ∧ Reads fp ∧
+        NT (fun x k => x = callGE f es fty gen tyg catg lg ∧ k = .hole fp) (Spre R) e k₁ ∧
+        c' = (entryState L u d b M₁ vs (.internal (wr.plug k₁) c kk a :: stk), log))
+      (.expr r c kk a stk M, log) := by
+  refine reach_calls (L := L) (E := E) (log := log) (c := c) (k := kk) (a := a) (stk := stk)
+    (fun M r => R.Rel M ∧ ∃ k, r = wr.plug k ∧ NT (Hpre R M) (Spre R) e k) μ hc ?_ ?_ ?_ ?_ ?_ ?_
+  · rintro M r ⟨hrel, k, rfl, h⟩
+    exact hIK _ _ log m₀ M hm₀ rfl (Kept.of_blocks (R.rel_blocks M hrel)) hI
+  · rintro M r ⟨hrel, k, rfl, h⟩ hd
+    simp [Wrap.plug_done wr (h.done fun _ _ h => Hpre.done R h)] at hd
+  · rintro M r ⟨hrel, k, rfl, h⟩ hd
+    have hkd := h.done fun _ _ h => Hpre.done R h
+    have hkn := h.notPend fun _ _ h => Hpre.notPend R h
+    have hnc := wr.not_conflict hw hkd hkn
+      (not_exprConflict_of_reads (h.reads (fun _ _ h => Hpre.reads R h) (fun _ _ h => Spre.reads R h)))
+    refine ⟨preOK_of_pos (hk M hrel).fn (h.pre_posW R hw), fun r₀ x r' hp => ?_, fun r₀ x r' hp => ?_, hnc, ?_⟩
+    · rcases wr.plug_inv hw hkd hkn hp with ⟨f', k₁, hf, rfl, hk₁, -⟩ | ⟨r'', hp', -⟩
+      · exact .inl (WFrame.inert_fill hf hk₁)
+      · exact h.pre_inert R hrel hp'
+    · rcases wr.plugRet_inv hw hkd hkn hp with ⟨f', k₁, hf, rfl, hk₁, -⟩ | ⟨r'', hp', -⟩
+      · exact .inl (WFrame.inert_fill hf hk₁)
+      · exact h.pre_inertRet R hrel hp'
+    · intro fn args fty' gen' ty' kids y e' hp hkd' _
+      obtain ⟨fn'', gen'', ty'', fpf, kas, hrf, hav, he⟩ := h.pre_posW R hw _ _ _ _ _ _ _ _ hp hkd'
+      rw [he] at hp
+      have hkM := hk M hrel
+      obtain ⟨s, hs'⟩ := hkM.callee.callStep hkM.fit hkM.agree hkM.ok hkM.fn hkM.pass hrf hp hav
+      exact ⟨none, s, hs'⟩
+  · rintro M r ⟨hrel, k, rfl, h⟩ hd
+    have hkd := h.done fun _ _ h => Hpre.done R h
+    have hkn := h.notPend fun _ _ h => Hpre.notPend R h
+    have hnc := wr.not_conflict hw hkd hkn
+      (not_exprConflict_of_reads (h.reads (fun _ _ h => Hpre.reads R h) (fun _ _ h => Spre.reads R h)))
+    rcases h.pre_progress R with ⟨r₀, x, k', M', hp, hb, hr⟩ | ⟨fpf, kas, x, k', hrf, hav, hp⟩
+    · exact step_of_red hnc hb (wr.plug_lift hp) hr
+    · have hkM := hk M hrel
+      obtain ⟨s, hs'⟩ := hkM.callee.callStep hkM.fit hkM.agree hkM.ok hkM.fn hkM.pass hrf (wr.plug_lift hp) hav
+      exact ⟨s, .call hnc hs' (wr.plug_rmwOpen hw (h.rmwOpen (fun _ _ h => Hpre.rmwOpen R h)
+        fun _ _ h => h.1.rmwOpen))⟩
+  · rintro M r ⟨hrel, k, rfl, h⟩ hd r₀ y r' m' hp hin hred
+    have hkd := h.done fun _ _ h => Hpre.done R h
+    have hkn := h.notPend fun _ _ h => Hpre.notPend R h
+    obtain ⟨r'', hp', rfl⟩ := wr.red_inv hw hkd hkn hp hred
+    obtain ⟨h1, h2, h3⟩ := h.pre_step R hrel hp' hin hred
+    exact ⟨⟨h1, _, rfl, h2⟩, Wrap.μ_lt wr h3⟩
+  · rintro M r ⟨hrel, k, rfl, h⟩ hd l' s hcs'
+    have hkd := h.done fun _ _ h => Hpre.done R h
+    have hkn := h.notPend fun _ _ h => Hpre.notPend R h
+    have hkM := hk M hrel
+    obtain ⟨rfl, fn, gen', ty', fpf, kas, f', e', hrf, hav, hp, hfr, rfl⟩ :=
+      hkM.callee.enter hkM.fit hkM.fn (h.pre_posW R hw) hcs'
+    rcases wr.plug_inv hw hkd hkn hp with ⟨f'', k₁, hf, he, -, -⟩ | ⟨r'', hp', rfl⟩
+    · cases f'' <;> first | exact (hf _ rfl).elim | simp [WFrame.fill] at he
+    rcases h.plug_cases hp' with ⟨x₀, k₀, k₀', hH, hp₀, hre⟩ | ⟨n, ty, kids', he, hn, -⟩ | ⟨b', kb, kb', hb, hp₁⟩
+    · rcases hH with ⟨rfl, -⟩ | ⟨rfl, hR, -⟩
+      · cases (plug_src hp₀).1
+      · obtain ⟨rfl, -⟩ := R.call_pos _ _ _ _ _ _ _ _ _ _ hR hp₀ (fun kd hkd => by
+          simp at hkd; rcases hkd with rfl | hkd
+          · simp [RExpr.done]
+          · exact hav.done kd hkd)
+        exact ⟨rfl, .done (.inl ⟨M, _, f', hrel, hfr, hre _ ⟨rfl, rfl⟩, rfl⟩)⟩
+    · cases he; simp [SpineNode] at hn
+    · obtain ⟨e₀, he₀, -⟩ := plug_PE hp₁ hb.1; cases he₀
+
+end
+
 end VerifiedCC.Logic.VCG
