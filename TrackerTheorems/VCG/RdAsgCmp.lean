@@ -1518,25 +1518,28 @@ the value `x`'s store keeps (no narrowing). Trees needing an integer
 promotion of the reads, an assignment conversion or a conversion of the
 comparison's left operand are not covered.
 
-The rule holds under either frame mode (`FrB heap`). It takes the cells
-read (`hc₁`, `hc₂`) and the increments (`hadd₁`, `hadd₂`) from the current
-memory and asks nothing else of the blocks read: no ownership and no bound
-against the entry memory's `next`. Two ways to meet those premises for
-`refine`'s `workset` (`set1`'s block):
+The rule holds under either frame mode (`FrB heap`). Of the blocks read it
+asks the cells read (`hc₁`, `hc₂`) and the increments (`hadd₁`, `hadd₂`) in
+the current memory, and their disjointness from the three slots written
+(`ho₁₂`, `ho₂₁`, `ho₁x`, `ho₂x`); no ownership and no bound against the
+entry memory's `next`. Two ways to meet those premises for `refine`'s
+`workset` (`set1`'s block):
 - reused, from an earlier call (DYNALLOC1's reuse case): a heap block below
   the entry memory's `next`, so `b₁ < m₀.next` and `HeapBlock M b₁` both
   hold. Its clearing and the bits set in it before the test (lines 255-257)
-  are kept by `FrB.setMem_heap`, or by `FrB.setMemS_lt` with
+  are kept by `FrB.setMem_heap` or `FrB.setMemS_lt`, each with
   `StoreOK.ints` (it is shared, so `FrB.setMem_lt`, for private blocks, does
   not apply); either updates the baseline `m₀` with the memory.
 - allocated in this call (line 198, DYNALLOC1's growth case): a block of the
   environment's heap at or past the entry `next`, which only the heap frame
   (`heap = true`, `KeepsH`) admits. Its earlier stores are kept by
-  `FrB.setMem_heap`.
+  `FrB.setMem_heap` with `StoreOK.ints` (the baseline's write is a no-op
+  there, the block being absent from it).
 The continuation also gets `KeptOut [s₁.b, s₂.b, sx.b] M M'`: every block
-below `M.next` but the three slots', `workset` among them, is as it was,
-and so is every field of the memory but its blocks (the ambiguity state,
-the external-call record), so the loop's next test reads the same words. -/
+below `M.next` but the three slots', `workset` and the graph among them, is
+as it was, and so is every field of the memory but its blocks, `next` and
+`clock` (the ambiguity state, the external-call record), so facts about the
+words at the pointers' new offsets carry over to the loop's next test. -/
 theorem reach_vcg_iteRdAsgCmp (hIK : IKeep I K) (hF : FrB heap L m₀ A Sc M) {S : RAC}
     {x₁ x₂ x : String} {s₁ s₂ sx : Slot} (hl₁ : look Sc x₁ = some s₁) (hl₂ : look Sc x₂ = some s₂)
     (hlx : look Sc x = some sx) (h₁₂ : x₁ ≠ x₂) (h₁x : x₁ ≠ x) (h₂x : x₂ ≠ x)

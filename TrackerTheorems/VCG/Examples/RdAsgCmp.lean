@@ -15,9 +15,10 @@ block below the entry memory's `next`, so it meets both disjuncts of `hb₁`;
 one allocated in this call (line 198, the growth case) is a heap block at
 or past it, meeting only `HeapBlock M b₁`, under the heap frame `FrB true`.
 Either way its clearing and the bits set in it before the test (lines
-255-257) are kept by `FrB.setMem_heap` (or, when reused, `FrB.setMemS_lt`
-with `StoreOK.ints`). The frame is either mode's (`FrB heap`), and the
-continuation keeps every block but the three slots' (`KeptOut`).
+255-257) are kept by `FrB.setMem_heap` with `StoreOK.ints` (or, when
+reused, `FrB.setMemS_lt` with the same). The frame is either mode's
+(`FrB heap`), and the continuation keeps every block below `M.next` but
+the three slots' (`KeptOut`).
 
 The tree reconstructs the operator and conversion structure of lean-cc's
 AST record of naugraph.c for that test (the post-increments of element
