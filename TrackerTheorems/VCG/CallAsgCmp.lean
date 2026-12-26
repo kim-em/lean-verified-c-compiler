@@ -950,19 +950,19 @@ variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : 
 
 /-- **`(x = f(..)) op B` is an operand** (`OpReach`), `f` with an open specification returning
 an integer `z`, `x` an integer variable whose cell is `bx` (`AsgVar`, at the call and at every
-return memory), `B` a pure operand with value `y` at `m₀` whose reads avoid `bx` and whose values
+sound return memory), `B` a pure operand with value `y` at `m₀` whose reads avoid `bx` and whose values
 the call and the store keep. The comparison's value is that of `z` (the assignment's value,
 `Red.assign`) with `y`; the store of `z` is still pending (`ps = [asgPend bx n z]`, in the return
 memory `Mr`) or made (`PendsFired`, its memory `storeMem Mr bx n z`, `asgPend_fired`). -/
 theorem OpReach.asgCallCmp (hIK : IKeep I K) {log₀ : List Event} {y : Int} (hkc : cmpIsInt kc)
     (hS : OpenSpec L E I W u d b Pre Post) (hk : CallOK L a u sym d b fty bg es vs m₀)
     (hK : ∀ b, K b → b < m₀.next) (hkx : ¬ K bx)
-    (hpre : Pre log₀ vs m₀) (hint : ∀ w log' M, Post log₀ vs m₀ w log' M → ∃ z : Int, w = .int z)
+    (hpre : Pre log₀ vs m₀) (hint : ∀ w log' M, Post log₀ vs m₀ w log' M → MemOK M → ∃ z : Int, w = .int z)
     (hfs : FnG ⟨L, a⟩ m₀ bg f (.src f)) (hv : argVals ⟨L, a⟩ m₀ es.toList = some vs)
     (hlv : AsgVar ⟨L, a⟩ m₀ lhs bx n sg al)
-    (hlvR : ∀ w log' M, Post log₀ vs m₀ w log' M → AsgVar ⟨L, a⟩ M lhs bx n sg al)
+    (hlvR : ∀ w log' M, Post log₀ vs m₀ w log' M → MemOK M → AsgVar ⟨L, a⟩ M lhs bx n sg al)
     (hBv : pureVal ⟨L, a⟩ m₀ B = some y) (hav : LoadsAvoid ⟨L, a⟩ m₀ bx B)
-    (hag : ∀ z log' M, Post log₀ vs m₀ (.int z) log' M →
+    (hag : ∀ z log' M, Post log₀ vs m₀ (.int z) log' M → MemOK M →
       (∀ e₀, Sub e₀ B → ValsAgree ⟨L, a⟩ M m₀ e₀) ∧ ∀ e₀, Sub e₀ B → ValsAgree ⟨L, a⟩ (storeMem M bx n z) m₀ e₀) :
     OpReach L E I W Q a (acE lhs f es fty gen tyg catg lg ty cat loc o kc B fe tyc catc lc)
       (fun M log => M = m₀ ∧ log = log₀) fun r ps M' log' => ∃ Mr z, Post log₀ vs m₀ (.int z) log' Mr ∧ MemOK Mr ∧
@@ -974,7 +974,7 @@ theorem OpReach.asgCallCmp (hIK : IKeep I K) {log₀ : List Event} {y : Int} (hk
   rintro _ ⟨kl, kb, fp, hpe, hb, hta, hfp, rfl⟩
   refine hS log₀ Q m₀ _ vs hstk (hIK _ _ log₀ m₀ _ rfl rfl (Kept.pushArgs hk.fit hk.ok.fresh hK) hI) hk.ok hpre
     fun k' m₂ a' w' log' hI' hfn hu hok₂ hpo => ?_
-  obtain ⟨z, rfl⟩ := hint _ _ _ hpo
+  obtain ⟨z, rfl⟩ := hint _ _ _ hpo hok₂
   have hcore : PlugRet (.op (.cmp o kc (asgGE lhs f es fty gen tyg catg lg ty cat loc) B fe) tyc
       [.op (.assign lhs (callGE f es fty gen tyg catg lg)) ty [kl, .hole fp], kb]) (.hole fp)
       (.val (.int z) fp.settleCall)
@@ -993,9 +993,9 @@ theorem OpReach.asgCallCmp (hIK : IKeep I K) {log₀ : List Event} {y : Int} (hk
     · obtain ⟨e₀, he₀⟩ := plugRet_PE hpr₂ hb; cases he₀
   let S : ACallCmp := ⟨lhs, callGE f es fty gen tyg catg lg, ty, o, kc, asgGE lhs f es fty gen tyg catg lg ty cat loc,
     B, fe, tyc, bx, n, sg, al, z, y⟩
-  have hlvR' := hlvR _ _ _ hpo
+  have hlvR' := hlvR _ _ _ hpo hok₂
   have hSo : S.OK L a m₀ (m₂.freeAll k'.scopes) :=
-    ⟨hkc, hlvR', hBv, hav, (hag _ _ _ hpo).1, (hag _ _ _ hpo).2⟩
+    ⟨hkc, hlvR', hBv, hav, (hag _ _ _ hpo hok₂).1, (hag _ _ _ hpo hok₂).2⟩
   refine reach_acPost (S := S) hIK hSo hkx hw.settleCall hc ?_ w.settleCall _ _
     ⟨_, _, rfl, .node (asgVar_pe_mem hlv hpe) (.inl ⟨_, rfl, reads_settleCall hfp⟩), hb, hta⟩
     (hIK _ _ log' m₂ _ rfl rfl (Kept.freeAll m₂ _) hI')

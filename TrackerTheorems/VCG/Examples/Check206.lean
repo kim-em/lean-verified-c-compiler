@@ -8,7 +8,8 @@ import TrackerTheorems.VCG.Examples.CallNest
 /-!
 # naugraph.c:206's condition as the frontend gives it is `fix206Next`'s
 
-A regression check of the shape `fix206Next` (`Examples/CallNest.lean`) claims: the condition of
+A regression check of the shape `fix206Next` (`Examples/CallNest.lean`) claims, through the
+definition the two share (`cond206Next`): the condition of
 `refine`'s first `while` (naugraph.c:206-208) in the frontend's tree of naugraph
 (`TrackerTheorems.NautyCanonIO.naugraph` in `TrackerTheorems/NautyCanonIO/Program.lean`, the
 program the nauty theorems are about) is `cond206` with `nextelement`'s designator (`nextD`), its
@@ -41,9 +42,8 @@ set_option maxRecDepth 200000 in
 /-- **The frontend's naugraph.c:206 condition is `fix206Next`'s.** -/
 theorem refineCond_eq : ∃ (l₁ l₂ l₃ l₄ l₅ l₆ lt lo lo' l lv las l0 lg lv' las' l0' lg' lv₁ las₁ lcm
     lc lc' ld₁ ld₂ ld₁' ld₂' la₁ la₂ la₃ la₁' la₂' la₃' lm₁ lm₂ lm₁' lm₂' lb lb' ln₁ ln₂ : SrcPos) (H B1 : Ast.Expr),
-    refineCond = some (cond206 false l₁ l₂ l₃ l₄ l₅ l₆ lt lo lo' l lv₁ las₁ lcm lv las l0 lg lv' las' l0' lg' lc lc'
-      H B1 (nextD ld₁ ld₂) (nextD ld₁' ld₂') #[actA la₁ la₂ la₃, rdI "m" lm₁ lm₂, rdI "split1" lb lb']
-      #[actA la₁' la₂' la₃', rdI "m" lm₁' lm₂', negOne ln₁ ln₂] nextFty false) :=
+    refineCond = some (cond206Next false l₁ l₂ l₃ l₄ l₅ l₆ lt lo lo' l lv₁ las₁ lcm lv las l0 lg lv' las' l0' lg' lc lc'
+      H B1 ld₁ ld₂ ld₁' ld₂' la₁ la₂ la₃ la₁' la₂' la₃' lm₁ lm₂ lm₁' lm₂' lb lb' ln₁ ln₂) :=
   ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _,
     _, _, _, _, _, rfl⟩
 
