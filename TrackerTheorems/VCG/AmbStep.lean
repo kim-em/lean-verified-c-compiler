@@ -254,6 +254,31 @@ theorem MRel.allocLocals {L : Linked} {a : Act} {xs : List String} {a' : Act} {M
     rw [← e₂] at hV' ⊢
     exact .cons hlv hn ⟨pl, (h₁.consistent_iff pl).mp hpl⟩ hV'
 
+/-- The view's automatic objects allocated: the real ones are too. -/
+theorem MRel.allocLocals' {L : Linked} {a : Act} {xs : List String} {a' : Act} {V' : Mem} {bs : List BlockId}
+    (ha : AllocLocals L a V xs a' V' bs) : ∀ {M}, MRel K M V → ∃ M', AllocLocals L a M xs a' M' bs := by
+  induction ha with
+  | nil => intro M _; exact ⟨M, .nil⟩
+  | @cons a m x xs lv n a' m' bs hlv hn hpl _ ih =>
+    intro M h
+    obtain ⟨h₁, e₂, -⟩ := h.alloc n (localAlign L.target (L.comps a.unit) (L.enums a.unit) lv)
+      (L.declTy a.unit lv.type) (.object true) .unit (regLikeIn a.body lv)
+    rw [e₂] at ih
+    obtain ⟨M', hM'⟩ := ih h₁
+    obtain ⟨pl, hpl⟩ := hpl
+    exact ⟨M', by rw [e₂]; exact .cons hlv hn ⟨pl, (h₁.consistent_iff pl).mpr hpl⟩ hM'⟩
+
+/-- **Bytes with no pointer fragment written alike** into a block of `M`
+and the view's. -/
+theorem MRel.fill (h : MRel K M V) {b : BlockId} {blk : Block} (hb : M.blocks b = some blk) (off : Nat)
+    {bs : List AByte} (hn : ∀ o ∈ bs, ∀ p k, o ≠ .frag p k) :
+    ∃ blkv, V.blocks b = some blkv ∧ blkv.alive = blk.alive ∧ blkv.size = blk.size ∧
+      MRel K (M.update b (Mem.setBytes blk off bs)) (V.update b (Mem.setBytes blkv off bs)) ∧
+      MemKeep M (M.update b (Mem.setBytes blk off bs)) := by
+  obtain ⟨cs, hv, hc, hw⟩ := h.blocks_some hb
+  refine ⟨_, hv, rfl, rfl, h.update_blk hb rfl rfl rfl rfl rfl (BlkRel.setBytes hc hw (.inl ⟨rfl, hn⟩)),
+    MemKeep.update hb rfl (fun _ => rfl) id (fun a o => ⟨a, o⟩)⟩
+
 end
 
 /-! ### States of the fragment -/
@@ -266,7 +291,7 @@ def ContOK : Cont → Bool
   | .loopWhile c body k => ExprOK c && sfragOK body && ContOK k
   | .loopDo body c k => sfragOK body && ExprOK c && ContOK k
   | .loopFor c st body _ k => OptOK c && OptOK st && sfragOK body && ContOK k
-  | .initRest _ _ steps k => steps.all InitOK && ContOK k
+  | .initRest _ _ steps k => decide (steps.length ≤ 1) && steps.all InitOK && ContOK k
   | _ => false
 
 /-- An expression continuation of the fragment. -/
@@ -285,5 +310,101 @@ def SFragS : State → Prop
   | .expr e c k _ _ _ => rfragOK e = true ∧ ECOK c = true ∧ ContOK k = true
   | .ret _ k _ _ _ => ContOK k = true
   | _ => True
+
+/-- The blocks of the scopes not yet left are the units', not the
+environment heap's, below `next`. -/
+def ScopeOK (m : Mem) (k : Cont) : Prop :=
+  ∀ b ∈ k.scopes, b < m.next ∧ ∃ blk, m.blocks b = some blk ∧ blk.owner ≠ .envHeap
+
+/-- The types initialised in the fragment: no bit-field and no volatile
+subobject. -/
+def TyOK (L : Linked) (u : Nat) (ty : QualType) : Prop :=
+  (∀ path, bfSubobject L.target (L.comps u) (L.enums u) ty path = none) ∧
+  ∀ path off sty, subobject L.target (L.comps u) (L.enums u) ty path = some (off, sty) →
+    hasVolatile sty = false ∧ sty.quals.volatile = false ∧ volAbove (L.comps u) ty path = false
+
+/-- Every initialisation of a continuation at a type of the fragment. -/
+def ContTy (P : QualType → Prop) : Cont → Prop
+  | .seq _ k | .endBlock _ k | .loopWhile _ _ k | .loopDo _ _ k | .loopFor _ _ _ _ k => ContTy P k
+  | .initRest _ ty _ k => P ty ∧ ContTy P k
+  | _ => True
+
+/-- Every local of an activation at a type of the fragment. -/
+def ActTy (L : Linked) (a : Act) : Prop := ∀ x lv, a.localVar x = some lv → TyOK L a.unit lv.type
+
+theorem breakOut_spec : ∀ {k : Cont} {bs : List BlockId} {k' : Cont}, k.breakOut = some (bs, k') → ContOK k = true →
+    ContOK k' = true ∧ (∀ b ∈ bs, b ∈ k.scopes) ∧ (∀ b ∈ k'.scopes, b ∈ k.scopes) ∧
+      ∀ P, ContTy P k → ContTy P k'
+  | .stop, _, _, h, _ => by simp [Cont.breakOut] at h
+  | .seq _ k, _, _, h, hk => by
+    simp only [Cont.breakOut] at h; simp only [ContOK, Bool.and_eq_true] at hk
+    obtain ⟨a, b, c, d⟩ := breakOut_spec h hk.2
+    exact ⟨a, by simpa [Cont.scopes] using b, by simpa [Cont.scopes] using c, fun P hp => d P (by simpa [ContTy] using hp)⟩
+  | .initRest _ _ _ k, _, _, h, hk => by
+    simp only [Cont.breakOut] at h; simp only [ContOK, Bool.and_eq_true] at hk
+    obtain ⟨a, b, c, d⟩ := breakOut_spec h hk.2
+    exact ⟨a, by simpa [Cont.scopes] using b, by simpa [Cont.scopes] using c, fun P hp => d P hp.2⟩
+  | .endBlock bs₀ k, _, _, h, hk => by
+    simp only [Cont.breakOut, Option.map_eq_some_iff] at h
+    obtain ⟨⟨bs', k''⟩, h', he⟩ := h
+    simp only [Prod.mk.injEq] at he; obtain ⟨rfl, rfl⟩ := he
+    simp only [ContOK] at hk
+    obtain ⟨a, b, c, d⟩ := breakOut_spec h' hk
+    refine ⟨a, fun x hx => ?_, fun x hx => ?_, fun P hp => d P (by simpa [ContTy] using hp)⟩
+    · simp only [List.mem_append, Cont.scopes] at hx ⊢; rcases hx with hx | hx
+      · exact .inl hx
+      · exact .inr (b x hx)
+    · simp only [List.mem_append, Cont.scopes]; exact .inr (c x hx)
+  | .loopWhile _ _ k, _, _, h, hk => by
+    simp only [Cont.breakOut, Option.some.injEq, Prod.mk.injEq] at h; obtain ⟨rfl, rfl⟩ := h
+    simp only [ContOK, Bool.and_eq_true] at hk
+    exact ⟨hk.2, by simp, by simp [Cont.scopes], fun P hp => by simpa [ContTy] using hp⟩
+  | .loopDo _ _ k, _, _, h, hk => by
+    simp only [Cont.breakOut, Option.some.injEq, Prod.mk.injEq] at h; obtain ⟨rfl, rfl⟩ := h
+    simp only [ContOK, Bool.and_eq_true] at hk
+    exact ⟨hk.2, by simp, by simp [Cont.scopes], fun P hp => by simpa [ContTy] using hp⟩
+  | .loopFor _ _ _ _ k, _, _, h, hk => by
+    simp only [Cont.breakOut, Option.some.injEq, Prod.mk.injEq] at h; obtain ⟨rfl, rfl⟩ := h
+    simp only [ContOK, Bool.and_eq_true] at hk
+    exact ⟨hk.2, by simp, by simp [Cont.scopes], fun P hp => by simpa [ContTy] using hp⟩
+  | .initSlots .., _, _, _, hk => by simp [ContOK] at hk
+  | .endSwitch _, _, _, _, hk => by simp [ContOK] at hk
+  | .stmtExpr .., _, _, _, hk => by simp [ContOK] at hk
+
+theorem continueAt_spec : ∀ {k : Cont} {bs : List BlockId} {k' : Cont}, k.continueAt = some (bs, k') → ContOK k = true →
+    ContOK k' = true ∧ (∀ b ∈ bs, b ∈ k.scopes) ∧ (∀ b ∈ k'.scopes, b ∈ k.scopes) ∧
+      ∀ P, ContTy P k → ContTy P k'
+  | .stop, _, _, h, _ => by simp [Cont.continueAt] at h
+  | .seq _ k, _, _, h, hk => by
+    simp only [Cont.continueAt] at h; simp only [ContOK, Bool.and_eq_true] at hk
+    obtain ⟨a, b, c, d⟩ := continueAt_spec h hk.2
+    exact ⟨a, by simpa [Cont.scopes] using b, by simpa [Cont.scopes] using c, fun P hp => d P (by simpa [ContTy] using hp)⟩
+  | .initRest _ _ _ k, _, _, h, hk => by
+    simp only [Cont.continueAt] at h; simp only [ContOK, Bool.and_eq_true] at hk
+    obtain ⟨a, b, c, d⟩ := continueAt_spec h hk.2
+    exact ⟨a, by simpa [Cont.scopes] using b, by simpa [Cont.scopes] using c, fun P hp => d P hp.2⟩
+  | .endBlock bs₀ k, _, _, h, hk => by
+    simp only [Cont.continueAt, Option.map_eq_some_iff] at h
+    obtain ⟨⟨bs', k''⟩, h', he⟩ := h
+    simp only [Prod.mk.injEq] at he; obtain ⟨rfl, rfl⟩ := he
+    simp only [ContOK] at hk
+    obtain ⟨a, b, c, d⟩ := continueAt_spec h' hk
+    refine ⟨a, fun x hx => ?_, fun x hx => ?_, fun P hp => d P (by simpa [ContTy] using hp)⟩
+    · simp only [List.mem_append, Cont.scopes] at hx ⊢; rcases hx with hx | hx
+      · exact .inl hx
+      · exact .inr (b x hx)
+    · simp only [List.mem_append, Cont.scopes]; exact .inr (c x hx)
+  | .loopWhile .., _, _, h, hk => by
+    simp only [Cont.continueAt, Option.some.injEq, Prod.mk.injEq] at h; obtain ⟨rfl, rfl⟩ := h
+    exact ⟨hk, by simp, fun _ h => h, fun _ h => h⟩
+  | .loopDo .., _, _, h, hk => by
+    simp only [Cont.continueAt, Option.some.injEq, Prod.mk.injEq] at h; obtain ⟨rfl, rfl⟩ := h
+    exact ⟨hk, by simp, fun _ h => h, fun _ h => h⟩
+  | .loopFor .., _, _, h, hk => by
+    simp only [Cont.continueAt, Option.some.injEq, Prod.mk.injEq] at h; obtain ⟨rfl, rfl⟩ := h
+    exact ⟨hk, by simp, fun _ h => h, fun _ h => h⟩
+  | .initSlots .., _, _, _, hk => by simp [ContOK] at hk
+  | .endSwitch _, _, _, _, hk => by simp [ContOK] at hk
+  | .stmtExpr .., _, _, _, hk => by simp [ContOK] at hk
 
 end VerifiedCC.Logic.VCG
