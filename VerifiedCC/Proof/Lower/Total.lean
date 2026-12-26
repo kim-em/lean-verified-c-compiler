@@ -203,8 +203,8 @@ theorem va_of_erase {es : Array EnumInfo} {fl vo : Bool} {q v : QualType} (he : 
 `C.vaTy`): their received types are, up to typedef names
 (`Slice.checkFunction`, `herase`), their declared types, of slice or, at
 the flag, floating types, all of a psABI class. -/
-theorem vaFixed_typed {T : Target} {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl vo : Bool}
-    (h : Typed.func T P f b fl false vo = true)
+theorem vaFixed_typed {T : Target} {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl vo am : Bool}
+    (h : Typed.func T P f b fl false vo am = true)
     (herase : ∀ p ∈ b.params.toList, p.incoming.ty.erase = p.var.type.ty.erase) :
     (C.vaFixed Target.x86_64_linux 0 C.vaGpEnd 0 (b.params.toList.map (C.vaTy P.enums ·.incoming.ty.nonAtomic))).isSome = true := by
   have hp : ∀ p ∈ b.params.toList, (C.vaClass Target.x86_64_linux (C.vaTy P.enums p.incoming.ty.nonAtomic)).isSome = true := by
@@ -236,10 +236,10 @@ theorem vaFixed_typed {T : Target} {P : Program} {f : FunctionDecl} {b : Functio
 lowering (`stmt_succ`), or, for a definition with a volatile parameter,
 `C.volEntry`'s, whose source facts are the body's (`labs_volEntry` and
 the rest). -/
-theorem entryStmt_succ {Y : Typed.Ctx} {ret : QualType} {sret : Option Sty} {fl vo : Bool} (hr : RetKind Y vo fl ret sret)
+theorem entryStmt_succ {Y : Typed.Ctx} {ret : QualType} {sret : Option Sty} {fl vo am : Bool} (hr : RetKind Y vo fl ret sret)
     (X : SCtx) (b : FunctionBody) (hc : SCompat X Y) (hjo : JumpOk X false false)
-    (h : Typed.stmt Y ret b.body fl false vo = true)
-    (hv : C.hasVolParam b = true → Typed.stmt Y ret (C.volEntry b) fl false vo = true)
+    (h : Typed.stmt Y ret b.body fl false vo am = true)
+    (hv : C.hasVolParam b = true → Typed.stmt Y ret (C.volEntry b) fl false vo am = true)
     (hj : Typed.jumps false false b.body = true) (hla : LabAt X (labs b.body))
     (hgo : ∀ x ∈ Typed.gotoNames b.body, (X.lab x).isSome) :
     Succ (entryStmt X b fl) (SOk sret X b.body) := by
@@ -255,8 +255,8 @@ theorem entryStmt_succ {Y : Typed.Ctx} {ret : QualType} {sret : Option Sty} {fl 
   · exact stmt_succ hr X b.body false false hc hjo h hj hla hgo
 
 /-- A definition `Typed.func` accepts lowers its variadic entry (`Lower.vaOf`). -/
-theorem vaOf_typed {T : Target} {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl vo : Bool}
-    (h : Typed.func T P f b fl false vo = true)
+theorem vaOf_typed {T : Target} {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl vo am : Bool}
+    (h : Typed.func T P f b fl false vo am = true)
     (herase : ∀ p ∈ b.params.toList, p.incoming.ty.erase = p.var.type.ty.erase) :
     ∃ va, Lower.vaOf P.enums f b = .ok va := by
   unfold Lower.vaOf
@@ -268,8 +268,8 @@ theorem vaOf_typed {T : Target} {P : Program} {f : FunctionDecl} {b : FunctionBo
 /-- **A `Typed` definition whose result is not returned in memory
 lowers** (`Lower.funcScalar`), given that its parameters' received types
 erase to their declared ones (`Slice.checkFunction`). -/
-theorem funcScalar_ok {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl vo : Bool}
-    (h : Typed.func Target.x86_64_linux P f b fl false vo = true)
+theorem funcScalar_ok {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl vo am : Bool}
+    (h : Typed.func Target.x86_64_linux P f b fl false vo am = true)
     (hns : C.retInMem Target.x86_64_linux P.composites P.enums f.type.ret.ty = false)
     (herase : ∀ p ∈ b.params.toList, p.incoming.ty.erase = p.var.type.ty.erase) :
     ∃ fn, Lower.func Target.x86_64_linux P.view f b fl = .ok fn ∧ fn.check = true ∧ fn.name = refOf f.symbol f.linkage := by
@@ -288,7 +288,7 @@ theorem funcScalar_ok {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl vo
       Typed.funTypeOk P.enums (Slice.namedType (Slice.defType f b)) fl vo = true ∧
       (b.params.toList.map (·.var.name) ++ Typed.blockVars b.body).Nodup ∧
       Typed.stmt { T := Target.x86_64_linux, P := P, vars := List.map (fun x => x.var) b.params.toList ++ b.locals.toList }
-        f.type.ret b.body fl false vo = true ∧
+        f.type.ret b.body fl false vo am = true ∧
       Typed.jumps false false b.body = true ∧ Typed.labelsOk b.body = true := by
     cases fl <;> simp only [Typed.func, Typed.defRetMemOk, hns, Bool.false_and, Bool.or_false, Bool.and_eq_true,
       decide_eq_true_eq] at h
@@ -336,9 +336,9 @@ theorem funcScalar_ok {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl vo
   rw [hsig, hva]
   -- A volatile parameter: the entry is `C.volEntry`, typed at `vol := true`
   -- (`Progress.volEntry_typed`); at `vol := false` there is none (`Typed.func_noVolParamAt`).
-  have hvt : Typed.func Target.x86_64_linux P f b fl false vo = true → C.hasVolParam b = true →
+  have hvt : Typed.func Target.x86_64_linux P f b fl false vo am = true → C.hasVolParam b = true →
       Typed.stmt { T := Target.x86_64_linux, P := P, vars := List.map (fun x => x.var) b.params.toList ++ b.locals.toList }
-        f.type.ret (C.volEntry b) fl false vo = true := fun h hv => by
+        f.type.ret (C.volEntry b) fl false vo am = true := fun h hv => by
     cases vo
     · rw [Typed.func_noVolParamAt h] at hv; cases hv
     · exact Progress.volEntry_typed h
@@ -459,8 +459,8 @@ theorem objSize_of_retInMem {T : Target} {cs : Array Composite} {es : Array Enum
 `Typed.defRetMemOk`, and `C.retInMem`): as `funcScalar_ok`'s, with
 `resTemp` as the temp entry parameter, and the body lowered from
 temporary 1, its `return x;`s by `Lower.retMem` (`RetMemOk`). -/
-theorem funcMem_ok {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl vo : Bool}
-    (h : Typed.func Target.x86_64_linux P f b fl false vo = true)
+theorem funcMem_ok {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl vo am : Bool}
+    (h : Typed.func Target.x86_64_linux P f b fl false vo am = true)
     (hm : C.retInMem Target.x86_64_linux P.composites P.enums f.type.ret.ty = true) :
     ∃ fn, Lower.funcMem Target.x86_64_linux P.view f b fl = .ok fn ∧ fn.check = true ∧ fn.name = refOf f.symbol f.linkage := by
   -- The typing facts at either flag, with `Typed.defRetMemOk`'s arm (the
@@ -478,7 +478,7 @@ theorem funcMem_ok {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl vo : 
       Typed.defRetMemOk Target.x86_64_linux P f b fl vo = true ∧
       (b.params.toList.map (·.var.name) ++ Typed.blockVars b.body).Nodup ∧
       Typed.stmt { T := Target.x86_64_linux, P := P, vars := List.map (fun x => x.var) b.params.toList ++ b.locals.toList }
-        f.type.ret b.body fl false vo = true ∧
+        f.type.ret b.body fl false vo am = true ∧
       Typed.jumps false false b.body = true ∧ Typed.labelsOk b.body = true := by
     have hnf : ∀ fl', Typed.funTypeOk P.enums (Slice.namedType (Slice.defType f b)) fl' vo = false := fun fl' => by
       cases hf : Typed.funTypeOk P.enums (Slice.namedType (Slice.defType f b)) fl' vo
@@ -558,9 +558,9 @@ theorem funcMem_ok {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl vo : 
   rw [hsig]
   -- A volatile parameter: the entry is `C.volEntry`, typed at `vol := true`
   -- (`Progress.volEntry_typed`); at `vol := false` there is none (`Typed.func_noVolParamAt`).
-  have hvt : Typed.func Target.x86_64_linux P f b fl false vo = true → C.hasVolParam b = true →
+  have hvt : Typed.func Target.x86_64_linux P f b fl false vo am = true → C.hasVolParam b = true →
       Typed.stmt { T := Target.x86_64_linux, P := P, vars := List.map (fun x => x.var) b.params.toList ++ b.locals.toList }
-        f.type.ret (C.volEntry b) fl false vo = true := fun h hv => by
+        f.type.ret (C.volEntry b) fl false vo am = true := fun h hv => by
     cases vo
     · rw [Typed.func_noVolParamAt h] at hv; cases hv
     · exact Progress.volEntry_typed h
@@ -669,8 +669,8 @@ theorem funcMem_ok {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl vo : 
 for a result returned in memory, `funcMem`, with a well-formed result,
 given that its parameters' received types erase to their declared ones
 (`Slice.checkFunction` gives it at the shipped entry point). -/
-theorem func_ok {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl vo : Bool}
-    (h : Typed.func Target.x86_64_linux P f b fl false vo = true)
+theorem func_ok {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl vo am : Bool}
+    (h : Typed.func Target.x86_64_linux P f b fl false vo am = true)
     (herase : ∀ p ∈ b.params.toList, p.incoming.ty.erase = p.var.type.ty.erase) :
     ∃ fn, Lower.func Target.x86_64_linux P.view f b fl = .ok fn ∧ fn.check = true ∧ fn.name = refOf f.symbol f.linkage := by
   cases hm : C.retInMem Target.x86_64_linux P.composites P.enums f.type.ret.ty
@@ -745,7 +745,7 @@ theorem bounds_volScope {p : Program} (h : Frontend.Bounds p) {g : GlobalVar} (h
 /-- **`Lower.total` on units**: lowering a unit with the typing facts at
 the flags whose kept objects with a volatile part are of the lowering's
 shapes (`Compile.volScopeB`) succeeds, with a well-formed result. -/
-theorem unit_ok {p : Program} {fl vo : Bool} (h : Typed.checkAt fl p false vo = true)
+theorem unit_ok {p : Program} {fl vo am : Bool} (h : Typed.checkAt fl p false vo am = true)
     (hv : ∀ g ∈ p.globals.toList, (g.status != .declaration || (C.usedSyms p).contains g.symbol) = true →
       C.hasVolatile g.type = true → Compile.volScopeB Compile.constCoverFuel g.type = true)
     (herase : ∀ d ∈ p.functions.toList, ∀ b, d.body = some b → ∀ q ∈ b.params.toList,
@@ -783,13 +783,14 @@ theorem unit_ok {p : Program} {fl vo : Bool} (h : Typed.checkAt fl p false vo = 
   have : (fs.map (·.name.name)).Nodup := hnames ▸ hnd
   exact nodup_of_map' (fun r : SymRef => r.name) (by rw [List.map_map]; exact this)
 
-/-- **`Lower.total`**, at either flag (`lowerAt`; at `true`, `lower`):
-on every unit in the first slice (with the flag, the floats slice),
-within `Bounds` and `Names`, with the typing facts of `Typed` at the flag
+/-- **Totality at the flags** `fl`, `vo` and `am` (`lowerKAt`, retaining
+nothing): on every unit in the first slice (with `fl`, the floats slice),
+within `Bounds` and `Names`, with the typing facts of `Typed` at the
+flags (at `am`, its atomic value forms and initialisations, A5-4b-ii-b)
 and `Scoped`, the lowering succeeds with a well-formed `Lc` unit. -/
-theorem total {p : Program} {fl vo : Bool} (h1 : Slice.InSliceAt fl p) (h2 : Frontend.Bounds p)
-    (hn : Frontend.Names p) (h3 : Typed.checkAt fl p false vo = true) (h4 : Proof.Progress.Scoped p) :
-    ∃ q, lowerAt fl p vo = .ok q ∧ Lc.Ok q := by
+theorem totalAt {p : Program} {fl vo am : Bool} (h1 : Slice.InSliceAt fl p) (h2 : Frontend.Bounds p)
+    (hn : Frontend.Names p) (h3 : Typed.checkAt fl p false vo am = true) (h4 : Proof.Progress.Scoped p) :
+    ∃ q, lowerKAt ⟨fl, vo, false, am⟩ [] p = .ok q ∧ Lc.Ok q := by
   have hc : (Slice.checkAt fl p).isEmpty = true := by
     simpa only [Slice.InSliceAt, Array.isEmpty_iff_size_eq_zero] using h1
   have herase : ∀ d ∈ p.functions.toList, ∀ b, d.body = some b → ∀ q ∈ b.params.toList,
@@ -799,8 +800,8 @@ theorem total {p : Program} {fl vo : Bool} (h1 : Slice.InSliceAt fl p) (h2 : Fro
   have he : (sourceRejectionsAt fl p).isEmpty = true := by
     simp only [Slice.InSliceAt, Frontend.Bounds, Frontend.Names, Array.isEmpty_iff_size_eq_zero] at h1 h2 hn
     simp only [sourceRejectionsAt, Array.isEmpty_iff_size_eq_zero, Array.size_append, h1, h2, hn]
-  unfold lowerAt lowerKAt
-  rw [sourceCheckAt_of (F := ⟨fl, vo, false, false⟩) he h3 h4]
+  unfold lowerKAt
+  rw [sourceCheckAt_of (F := ⟨fl, vo, false, am⟩) he h3 h4]
   refine unit_ok h3 (fun g hg hk => bounds_volScope h2 hg hk) herase fun g hg _ => ?_
   -- The slice refuses a `const` common definition (`slice_noConstCommon`),
   -- so `constCommonCheck` passes.
@@ -811,6 +812,13 @@ theorem total {p : Program} {fl vo : Bool} (h1 : Slice.InSliceAt fl p) (h2 : Fro
       simp only [Bool.and_false, Bool.false_and]
     · exact SliceRefs.slice_noConstCommon h1 hg hd
   simp [Lower.constCommonCheck, hnc]
+
+/-- **`Lower.total`**, at either flag (`lowerAt`; at `true`, `lower`):
+`totalAt` without atomics, as the compiler lowers (`lowerAt`). -/
+theorem total {p : Program} {fl vo : Bool} (h1 : Slice.InSliceAt fl p) (h2 : Frontend.Bounds p)
+    (hn : Frontend.Names p) (h3 : Typed.checkAt fl p false vo = true) (h4 : Proof.Progress.Scoped p) :
+    ∃ q, lowerAt fl p vo = .ok q ∧ Lc.Ok q :=
+  totalAt h1 h2 hn h3 h4
 
 /-- The success half of `Lower.total`. -/
 theorem lower_succeeds {p : Program} {fl vo : Bool} (h1 : Slice.InSliceAt fl p) (h2 : Frontend.Bounds p)

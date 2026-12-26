@@ -37,7 +37,7 @@ open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC
 open VerifiedCC.Frontend
 open VerifiedCC.Frontend.Slice (Ty)
 
-variable {vo : Bool}
+variable {vo am : Bool}
 
 /-! ### Monadic lists -/
 
@@ -66,13 +66,13 @@ structure SCompat (X : SCtx) (Y : Typed.Ctx) : Prop where
   vars : X.vars = Y.vars
 
 theorem succ_exprStmt {X : SCtx} {Y : Typed.Ctx} {fl : Bool} (hc : SCompat X Y) {e : Ast.Expr}
-    (h : Typed.expr Y e fl false vo = true) : Succ (exprStmt X e fl) StOk := by
+    (h : Typed.expr Y e fl false vo am = true) : Succ (exprStmt X e fl) StOk := by
   unfold exprStmt
   rw [typed_memStmt? h]
   exact Succ.bind (succ_sub' (rvalue_succ hc.E e h)) fun _ hr => Succ.pure hr.2
 
 theorem succ_stepStmt {X : SCtx} {Y : Typed.Ctx} {fl : Bool} (hc : SCompat X Y) {e : Ast.Expr}
-    (h : Typed.expr Y e fl false vo = true) : Succ (stepStmt X e fl) StOk := by
+    (h : Typed.expr Y e fl false vo am = true) : Succ (stepStmt X e fl) StOk := by
   unfold stepStmt
   exact Succ.bind (succ_sub' (rvalue_succ hc.E e h)) fun _ hr => Succ.pure hr.2
 
@@ -80,15 +80,15 @@ theorem succ_stepStmt {X : SCtx} {Y : Typed.Ctx} {fl : Bool} (hc : SCompat X Y) 
 6.8.5p2): of a scalar type of the slice, or, with the flag, of a
 floating type. A `switch`'s selector is an integer (6.8.4.2p1,
 `succ_switchVal`). -/
-def CondOk (Y : Typed.Ctx) (fl vo : Bool) (c : Ast.Expr) : Prop :=
-  Typed.expr Y c fl false vo = true ∧ (Typed.isScalar Y.P.enums c vo = true ∨ (fl = true ∧ Typed.isFlt c = true))
+def CondOk (Y : Typed.Ctx) (fl vo am : Bool) (c : Ast.Expr) : Prop :=
+  Typed.expr Y c fl false vo am = true ∧ (Typed.isScalar Y.P.enums c vo = true ∨ (fl = true ∧ Typed.isFlt c = true))
 
 /-- The typing facts of an `if` or a loop with its controlling
 expression, at either flag. -/
 theorem condOk_of {Y : Typed.Ctx} {fl : Bool} {c : Ast.Expr} {P : Prop}
-    (h0 : fl = false → (Typed.expr Y c false false vo = true ∧ Typed.isScalar Y.P.enums c vo = true) ∧ P)
-    (h1 : fl = true → (Typed.expr Y c true false vo = true ∧ (Typed.isScalar Y.P.enums c vo || Typed.isFlt c) = true) ∧ P) :
-    CondOk Y fl vo c ∧ P := by
+    (h0 : fl = false → (Typed.expr Y c false false vo am = true ∧ Typed.isScalar Y.P.enums c vo = true) ∧ P)
+    (h1 : fl = true → (Typed.expr Y c true false vo am = true ∧ (Typed.isScalar Y.P.enums c vo || Typed.isFlt c) = true) ∧ P) :
+    CondOk Y fl vo am c ∧ P := by
   cases fl
   · obtain ⟨⟨h, hs⟩, hp⟩ := h0 rfl; exact ⟨⟨h, .inl hs⟩, hp⟩
   · obtain ⟨⟨h, hs⟩, hp⟩ := h1 rfl
@@ -97,7 +97,7 @@ theorem condOk_of {Y : Typed.Ctx} {fl : Bool} {c : Ast.Expr} {P : Prop}
     · exact ⟨⟨h, .inr ⟨rfl, hs⟩⟩, hp⟩
 
 theorem succ_condStmt {X : SCtx} {Y : Typed.Ctx} {fl : Bool} (hc : SCompat X Y) {c : Ast.Expr}
-    (h : CondOk Y fl vo c) : Succ (condStmt X c fl) (fun r => StOk r.1) := by
+    (h : CondOk Y fl vo am c) : Succ (condStmt X c fl) (fun r => StOk r.1) := by
   obtain ⟨h, hs | ⟨rfl, hf⟩⟩ := h
   · obtain ⟨τ, hτ⟩ := scalarAt_of hs
     unfold condStmt
@@ -109,7 +109,7 @@ theorem succ_condStmt {X : SCtx} {Y : Typed.Ctx} {fl : Bool} (hc : SCompat X Y) 
       succ_condOfT _)) fun _ h => h.2
 
 theorem succ_loopTest {X : SCtx} {Y : Typed.Ctx} {fl : Bool} (hc : SCompat X Y) {c : Ast.Expr}
-    (h : CondOk Y fl vo c) :
+    (h : CondOk Y fl vo am c) :
     Succ (loopTest X c fl)
       (fun r => (∀ r' d, 0 < d → r.check r' d = true) ∧ r.binders = [] ∧ r.jumpFree = true ∧ r.isStatic = true) := by
   unfold loopTest
@@ -253,67 +253,154 @@ theorem initGroups_mem {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {cs 
       · exact hone g
     · exact hone g
 
+/-! ### An `_Atomic` subobject's initialisation (A5-4b-ii-b)
+
+`Typed.initStep` at `atom` views an `_Atomic` subobject at its
+non-atomic type (`Typed.atomView`, `atomBase`), unless it is a volatile
+atomic destination (`Typed.atomVolInit`), which then has no slice view;
+the lowering stores at the same non-atomic type, at the atomic type's
+alignment, which its size (`Typed.fits`) gives. -/
+
+/-- A view with no `_Atomic` type is the non-atomic view, and an
+`_Atomic` type is viewed only at `true`. -/
+theorem atomView_base {x : Bool} {q : QualType} (h : (Typed.atomView x q).ty.isAtomic = false) :
+    Typed.atomBase q = Typed.atomView x q ∧ (q.ty.isAtomic = true → x = true) := by
+  cases x
+  · simp only [Typed.atomView, Bool.false_eq_true, ↓reduceIte] at h ⊢
+    exact ⟨by rw [Typed.atomBase, qual_nonAtomic h], fun h' => by simp_all⟩
+  · simp [Typed.atomView]
+
+/-- An atomic type with a size has the atomic type's alignment. -/
+theorem alignOf_of_objSize_atomic {T : Target} {cs : Array Composite} {es : Array EnumInfo} {b : CType} {sz al n : Nat}
+    (h : C.objSize T cs es (.atomic b sz al) = some n) : C.alignOf T es (.atomic b sz al) = some al := by
+  simp only [C.objSize, C.scalarSize] at h
+  split at h <;> simp_all [C.alignOf, C.scalarAlign]
+
+/-- The lowering's alignment of a subobject viewed at a type with no
+`_Atomic` part (`hna`) that has an alignment (`ha`), and a size: for an
+`_Atomic` subobject, the atomic type's. -/
+theorem succ_alignOfQ_view {T : Target} {cs : Array Composite} {es : Array EnumInfo} {x : Bool} {q : QualType}
+    (hna : (Typed.atomView x q).ty.isAtomic = false) (ha : (C.alignOf T es (Typed.atomView x q).ty).isSome = true)
+    (hs : (C.objSize T cs es q.ty).isSome = true) : Succ (alignOfQ T es q) (fun _ => True) := by
+  unfold alignOfQ
+  cases hq : q.ty.isAtomic
+  · obtain ⟨hb, -⟩ := atomView_base hna
+    rw [← hb, Typed.atomBase, qual_nonAtomic hq] at ha
+    obtain ⟨a, h⟩ := Option.isSome_iff_exists.mp ha
+    rw [h]; exact Succ.pure trivial
+  · obtain ⟨t, qs, w⟩ := q
+    cases t <;> simp [CType.isAtomic, QualType.ty] at hq
+    obtain ⟨n, hn⟩ := Option.isSome_iff_exists.mp hs
+    simp only [QualType.ty] at hn ⊢
+    rw [alignOf_of_objSize_atomic hn]; exact Succ.pure trivial
+
 /-- A store of a scalar or floating value, with the flag. -/
 theorem succ_initStoreT {X : SCtx} {Y : Typed.Ctx} (hc : SCompat X Y) {s : SlotId} {ty : QualType} {path e}
-    (h : Typed.initStep Y ty (.store path e) true false vo = true) : Succ (initStep X s ty (.store path e) true) StOk := by
-  simp only [Typed.initStep, Typed.atomView, Bool.false_and, Bool.false_eq_true, ↓reduceIte] at h
+    (h : Typed.initStep Y ty (.store path e) true false vo am = true) : Succ (initStep X s ty (.store path e) true) StOk := by
+  simp only [Typed.initStep] at h
   rw [initStep, hc.E.T, hc.E.P, Program.view_composites, Program.view_enums]
   rw [hc.T] at h
   split at h
   · rename_i off sty hsub
     rw [hsub]
     simp only [Typed.sameVal, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at h
-    obtain ⟨⟨⟨⟨hs, he⟩, hts, htf⟩, -⟩, -⟩ := h
+    obtain ⟨⟨⟨⟨hs, he⟩, hts, htf⟩, hfit⟩, -⟩ := h
     dsimp only
+    have hsz : (C.objSize Target.x86_64_linux Y.P.composites Y.P.enums sty.ty).isSome = true := by
+      unfold Typed.fits at hfit; rw [hc.T] at hfit; split at hfit <;> simp_all
+    -- An `_Atomic` subobject at its non-atomic view, not a volatile atomic destination.
+    have hview : ∀ {x : Bool}, (Typed.atomView x sty).ty.isAtomic = false → x = (am && !Typed.atomVolInit Y ty path sty) →
+        (sty.ty.isAtomic && (sty.quals.volatile || C.volAbove Y.P.composites ty path.toList)) = false := by
+      intro x hna hxe
+      cases hq : sty.ty.isAtomic
+      · rfl
+      · have := (atomView_base hna).2 hq
+        subst hxe
+        simp only [Bool.and_eq_true, Bool.not_eq_true', Typed.atomVolInit, hq, Bool.true_and] at this
+        simp_all
     rcases hs with hs | hf
     · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp hs
-      -- atom: generalised by A5-4 (an `_Atomic` subobject's initialisation)
-      rw [if_neg (by simp [notAtomic_of_sliceAt (vo := vo) hτ]), qual_nonAtomic (notAtomic_of_sliceAt (vo := vo) hτ)]
+      have hna := notAtomic_of_sliceAt (vo := vo) hτ
+      obtain ⟨hb, hx⟩ := atomView_base hna
+      rw [if_neg (by rw [hview hna rfl]; decide)]
+      rw [show QualType.mk sty.ty.nonAtomic sty.quals sty.written = _ from hb]
       refine Succ.bind (succ_styOfAt rfl rfl hτ) fun t ht => ?_
-      refine Succ.bind (succ_alignOfQAt rfl rfl hτ) fun _ _ => ?_
+      refine Succ.bind (succ_alignOfQ_view hna (alignOf_sliceAt hτ) hsz) fun _ _ => ?_
       subst ht
       refine Succ.bind (succ_sub' (P := fun _ => True) (Succ.bindS (rvalue_succT hc.E e he) (hts.trans hτ) fun _ =>
         Succ.bind (succ_asTy rfl) fun _ _ => Succ.bind (succ_offsetAddr _ _) fun _ _ =>
-          succ_initI _ _ _ _ _ (volOk_sliceAt rfl hτ))) fun _ hr => ?_
+          succ_initI _ _ _ _ _ (fun hvol => by
+            cases hq : sty.ty.isAtomic
+            · have hv' : Typed.atomView (am && !Typed.atomVolInit Y ty path sty) sty = sty := by
+                rw [← hb, Typed.atomBase, qual_nonAtomic hq]
+              exact volOk_sliceAt rfl (hv' ▸ hτ) hvol
+            · exfalso
+              have := hx hq
+              simp [Typed.atomVolInit, hq, hvol] at this))) fun _ hr => ?_
       exact Succ.pure hr.2
     · obtain ⟨k, hk⟩ := Option.isSome_iff_exists.mp hf
-      -- atom: generalised by A5-4 (an `_Atomic` subobject's initialisation)
-      rw [if_neg (by simp [notAtomic_of_flt hk]), qual_nonAtomic (notAtomic_of_flt hk)]
+      have hna := notAtomic_of_flt hk
+      obtain ⟨hb, -⟩ := atomView_base hna
+      rw [if_neg (by rw [hview hna rfl]; decide)]
+      rw [show QualType.mk sty.ty.nonAtomic sty.quals sty.written = _ from hb]
       refine Succ.bind (succ_styOfF rfl hk) fun t ht => ?_
-      refine Succ.bind (succ_alignOfF rfl hk) fun _ _ => ?_
+      refine Succ.bind (succ_alignOfQ_view hna (by
+        obtain ⟨a, ha⟩ := Option.isSome_iff_exists.mp (flt_sty (es := Y.P.enums) hk).2.1
+        rw [ha]; rfl) hsz) fun _ _ => ?_
       subst ht
       refine Succ.bind (succ_sub' (P := fun _ => True) (Succ.bindF (rvalue_succT hc.E e he)
         ((fltKind_beq.mp htf).trans hk) fun _ =>
         Succ.bind (succ_asTy rfl) fun _ _ => Succ.bind (succ_offsetAddr _ _) fun _ _ =>
-          -- A floating subobject of the slice is not volatile (`flt?`).
-          succ_initI _ _ _ _ _ fun hv => absurd hv (by rw [flt_notVolatile (by rw [hk]; rfl)]; decide))) fun _ hr => ?_
+          -- A floating view is not volatile (`flt?`), nor, then, the subobject.
+          succ_initI _ _ _ _ _ fun hv => absurd hv (by
+            have h1 := flt_notVolatile (t := Typed.atomView (am && !Typed.atomVolInit Y ty path sty) sty) (by rw [hk]; rfl)
+            have h2 : (Typed.atomView (am && !Typed.atomVolInit Y ty path sty) sty).quals = sty.quals := by
+              unfold Typed.atomView; split <;> rfl
+            rw [h2] at h1; rw [h1]; decide))) fun _ hr => ?_
       exact Succ.pure hr.2
   · cases h
 
 theorem succ_initStep {X : SCtx} {Y : Typed.Ctx} {fl : Bool} (hc : SCompat X Y) {s : SlotId} {ty : QualType}
-    {st : InitStep} (h : Typed.initStep Y ty st fl false vo = true) : Succ (initStep X s ty st fl) StOk := by
+    {st : InitStep} (h : Typed.initStep Y ty st fl false vo am = true) : Succ (initStep X s ty st fl) StOk := by
   cases st with
   | store path e =>
     cases fl
     case true => exact succ_initStoreT hc h
-    simp only [Typed.initStep, Typed.atomView, Bool.false_and, Bool.false_eq_true, ↓reduceIte] at h
+    simp only [Typed.initStep] at h
     rw [initStep, hc.E.T, hc.E.P, Program.view_composites, Program.view_enums]
     rw [hc.T] at h
     split at h
     · rename_i off sty hsub
       rw [hsub]
       simp only [Bool.and_eq_true, beq_iff_eq] at h
-      obtain ⟨⟨⟨⟨hs, he⟩, hte⟩, -⟩, -⟩ := h
+      obtain ⟨⟨⟨⟨hs, he⟩, hte⟩, hfit⟩, -⟩ := h
       obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp hs
       dsimp only
-      -- atom: generalised by A5-4 (an `_Atomic` subobject's initialisation)
-      rw [if_neg (by simp [notAtomic_of_sliceAt (vo := vo) hτ]), qual_nonAtomic (notAtomic_of_sliceAt (vo := vo) hτ)]
+      -- An `_Atomic` subobject at its non-atomic view, not a volatile atomic destination.
+      have hna := notAtomic_of_sliceAt (vo := vo) hτ
+      obtain ⟨hb, hx⟩ := atomView_base hna
+      have hsz : (C.objSize Target.x86_64_linux Y.P.composites Y.P.enums sty.ty).isSome = true := by
+        unfold Typed.fits at hfit; rw [hc.T] at hfit; split at hfit <;> simp_all
+      rw [if_neg (by
+        intro h'
+        simp only [Bool.and_eq_true] at h'
+        have := hx h'.1
+        simp only [Bool.and_eq_true, Bool.not_eq_true', Typed.atomVolInit, h'.1, Bool.true_and] at this
+        simp_all)]
+      rw [show QualType.mk sty.ty.nonAtomic sty.quals sty.written = _ from hb]
       refine Succ.bind (succ_styOfAt rfl rfl hτ) fun t ht => ?_
-      refine Succ.bind (succ_alignOfQAt rfl rfl hτ) fun _ _ => ?_
+      refine Succ.bind (succ_alignOfQ_view hna (alignOf_sliceAt hτ) hsz) fun _ _ => ?_
       subst ht
       refine Succ.bind (succ_sub' (P := fun _ => True) (Succ.bindValAt (rvalue_succ hc.E e he) ((tyOf_eq e vo).symm.trans (hte.trans hτ)) fun v hv =>
         Succ.bind (succ_asTy hv) fun _ _ => Succ.bind (succ_offsetAddr _ _) fun _ _ =>
-          succ_initI _ _ _ _ _ (volOk_sliceAt rfl hτ))) fun _ hr => ?_
+          succ_initI _ _ _ _ _ (fun hvol => by
+            cases hq : sty.ty.isAtomic
+            · have hv' : Typed.atomView (am && !Typed.atomVolInit Y ty path sty) sty = sty := by
+                rw [← hb, Typed.atomBase, qual_nonAtomic hq]
+              exact volOk_sliceAt rfl (hv' ▸ hτ) hvol
+            · exfalso
+              have := hx hq
+              simp [Typed.atomVolInit, hq, hvol] at this))) fun _ hr => ?_
       exact Succ.pure hr.2
     · cases h
   | zero path =>
@@ -543,7 +630,7 @@ theorem SOk.of_stOk {sret : Option Sty} {X : SCtx} {s : Ast.Stmt} {st : Lc.Stmt}
 /-- The controlling expression of a `switch` of an integer type `k` is
 lowered to code and a value of `k`'s lowered type. -/
 theorem succ_switchVal {X : SCtx} {Y : Typed.Ctx} {fl : Bool} (hc : SCompat X Y) {e : Ast.Expr}
-    (h : Typed.expr Y e fl false vo = true) {k : IntKind} (hk : Slice.QualType.sliceAt? Y.P.enums vo e.ty = some (.int k)) :
+    (h : Typed.expr Y e fl false vo am = true) {k : IntKind} (hk : Slice.QualType.sliceAt? Y.P.enums vo e.ty = some (.int k)) :
     Succ (switchVal X e fl) (fun r => StOk r.1 ∧ r.2.1 = kbits k ∧ r.2.2.1 = Target.x86_64_linux.isSigned k) := by
   unfold switchVal
   exact Succ.mono (succ_sub' (P := fun r => r.1 = kbits k ∧ r.2.1 = Target.x86_64_linux.isSigned k)
@@ -601,7 +688,7 @@ theorem seArrOk_facts {ss : Array Ast.Stmt} (h : seStmtsOk ss = true) :
 structure or union is of a slice or floating type, so no structure or
 union either (`Lower.retMem` is not taken). -/
 theorem ret_notComp_of_typed {Y : Typed.Ctx} {ret : QualType} {e : Ast.Expr} {fl vo : Bool}
-    (h : Typed.stmt Y ret (.ret (some e)) fl false vo = true) (hr : ∀ k, ret.ty ≠ .composite k) :
+    (h : Typed.stmt Y ret (.ret (some e)) fl false vo am = true) (hr : ∀ k, ret.ty ≠ .composite k) :
     ∀ k, e.ty.ty ≠ .composite k := by
   intro k hk
   have h1 : Slice.QualType.sliceAt? Y.P.enums vo e.ty = none := sliceAt_comp hk
@@ -609,12 +696,12 @@ theorem ret_notComp_of_typed {Y : Typed.Ctx} {ret : QualType} {e : Ast.Expr} {fl
     revert hk; generalize e.ty = q; obtain ⟨t, q, a⟩ := q
     intro hk; simp only [QualType.ty] at hk; subst hk; rfl
   cases fl
-  · obtain ⟨-, hs, hte⟩ : Typed.expr Y e false false vo = true ∧
+  · obtain ⟨-, hs, hte⟩ : Typed.expr Y e false false vo am = true ∧
         (Slice.QualType.sliceAt? Y.P.enums vo ret).isSome = true ∧ Typed.tyOf Y.P.enums e vo = Slice.QualType.sliceAt? Y.P.enums vo ret := by
       cases vo <;> simp only [Typed.stmt, C.typed_retMem_of_notComp hr, Bool.or_false, Bool.and_eq_true,
         and_assoc, beq_iff_eq] at h <;> exact h
     rw [← hte, tyOf_eq, h1] at hs; cases hs
-  · obtain ⟨-, hs, hts, htf⟩ : Typed.expr Y e true false vo = true ∧
+  · obtain ⟨-, hs, hts, htf⟩ : Typed.expr Y e true false vo am = true ∧
         ((Slice.QualType.sliceAt? Y.P.enums vo ret).isSome = true ∨ (Slice.QualType.flt? ret).isSome = true) ∧
         Slice.QualType.sliceAt? Y.P.enums vo e.ty = Slice.QualType.sliceAt? Y.P.enums vo ret ∧
         (Slice.QualType.flt? e.ty == Slice.QualType.flt? ret) = true := by
@@ -663,7 +750,7 @@ mutual
 /-- **Statements**: lowering a `Typed` statement of a function of either
 kind of result (`RetKind`) succeeds, with a well-formed result. -/
 theorem stmt_succ {Y : Typed.Ctx} {ret : QualType} {sret : Option Sty} {fl : Bool} (hr : RetKind Y vo fl ret sret) :
-    ∀ (X : SCtx) (st : Ast.Stmt) (brk cont : Bool), SCompat X Y → JumpOk X brk cont → Typed.stmt Y ret st fl false vo = true →
+    ∀ (X : SCtx) (st : Ast.Stmt) (brk cont : Bool), SCompat X Y → JumpOk X brk cont → Typed.stmt Y ret st fl false vo am = true →
       Typed.jumps brk cont st = true → LabAt X (labs st) → (∀ x ∈ Typed.gotoNames st, (X.lab x).isSome) →
       Succ (stmt X st fl) (SOk sret X st)
   | X, .expr e, brk, cont, hc, hl, h, _, hla, hgo => by
@@ -697,7 +784,7 @@ theorem stmt_succ {Y : Typed.Ctx} {ret : QualType} {sret : Option Sty} {fl : Boo
         split
         · rename_i hco
           have h0 := h (.zero #[]) (by simp [C.initPre, hco])
-          replace h0 : Typed.initStep Y lv.type (.zero #[]) false false vo = true := by cases fl <;> exact h0
+          replace h0 : Typed.initStep Y lv.type (.zero #[]) false false vo am = true := by cases fl <;> exact h0
           exact Succ.bind (succ_initStep hc h0) fun b hb =>
             Succ.pure (by simpa using hb)
         · exact Succ.pure (by simp)
@@ -732,7 +819,7 @@ theorem stmt_succ {Y : Typed.Ctx} {ret : QualType} {sret : Option Sty} {fl : Boo
     · show caseRangesLc b = _
       rw [hb'.2.2.2.2.1]; obtain ⟨l⟩ := body; rfl
   | X, .ite c t e, brk, cont, hc, hl, h, hj, hla, hgo => by
-    obtain ⟨hcc, ht, he⟩ := condOk_of (Y := Y) (fl := fl) (c := c) (P := Typed.stmt Y ret t fl false vo = true ∧ Typed.stmt Y ret e fl false vo = true)
+    obtain ⟨hcc, ht, he⟩ := condOk_of (Y := Y) (fl := fl) (c := c) (P := Typed.stmt Y ret t fl false vo am = true ∧ Typed.stmt Y ret e fl false vo am = true)
       (fun h0 => by subst h0; simpa [Typed.stmt, and_assoc] using h)
       (fun h1 => by subst h1; simpa [Typed.stmt, and_assoc] using h)
     simp only [Typed.jumps, Bool.and_eq_true] at hj
@@ -762,7 +849,7 @@ theorem stmt_succ {Y : Typed.Ctx} {ret : QualType} {sret : Option Sty} {fl : Boo
     · show (sc.isStatic && (t'.isStatic && e'.isStatic)) = true
       rw [hsc.2.2.2, ht'.2.2.2.2.2, he'.2.2.2.2.2]; rfl
   | X, .while c b, _, _, hc, _, h, hj, hla, hgo => by
-    obtain ⟨hcc, hb⟩ := condOk_of (Y := Y) (fl := fl) (c := c) (P := Typed.stmt Y ret b fl false vo = true)
+    obtain ⟨hcc, hb⟩ := condOk_of (Y := Y) (fl := fl) (c := c) (P := Typed.stmt Y ret b fl false vo am = true)
       (fun h0 => by subst h0; simpa [Typed.stmt, and_assoc] using h)
       (fun h1 => by subst h1; simpa [Typed.stmt, and_assoc] using h)
     rw [stmt]
@@ -784,7 +871,7 @@ theorem stmt_succ {Y : Typed.Ctx} {ret : QualType} {sret : Option Sty} {fl : Boo
     · show (test.isStatic && b'.isStatic) = true
       rw [ht.2.2.2, hb'.2.2.2.2.2]; rfl
   | X, .doWhile b c, _, _, hc, _, h, hj, hla, hgo => by
-    obtain ⟨hcc, hb⟩ := condOk_of (Y := Y) (fl := fl) (c := c) (P := Typed.stmt Y ret b fl false vo = true)
+    obtain ⟨hcc, hb⟩ := condOk_of (Y := Y) (fl := fl) (c := c) (P := Typed.stmt Y ret b fl false vo am = true)
       (fun h0 => by subst h0; simpa [Typed.stmt, and_assoc] using h)
       (fun h1 => by subst h1; simpa [Typed.stmt, and_assoc] using h)
     simp only [Typed.jumps] at hj
@@ -805,7 +892,7 @@ theorem stmt_succ {Y : Typed.Ctx} {ret : QualType} {sret : Option Sty} {fl : Boo
     · show (b'.isStatic && test.isStatic) = true
       rw [ht.2.2.2, hb'.2.2.2.2.2]; rfl
   | X, .for c step b i, _, _, hc, _, h, hj, hla, hgo => by
-    have hb : Typed.stmt Y ret b fl false vo = true := by
+    have hb : Typed.stmt Y ret b fl false vo am = true := by
       cases fl <;> simp only [Progress.typed_stmt_for_false, Progress.typed_stmt_for_true, Bool.and_eq_true] at h <;> exact h.2
     simp only [Typed.jumps] at hj
     have key : ∀ (T S : LM Lc.Stmt),
@@ -840,7 +927,7 @@ theorem stmt_succ {Y : Typed.Ctx} {ret : QualType} {sret : Option Sty} {fl : Boo
         (fun r => (∀ r' d, 0 < d → r.check r' d = true) ∧ r.binders = [] ∧ r.jumpFree = true ∧
           r.isStatic = true) :=
       Succ.pure ⟨fun _ _ _ => rfl, rfl, rfl, rfl⟩
-    have hst : ∀ e, step = some e → Typed.expr Y e fl false vo = true := by
+    have hst : ∀ e, step = some e → Typed.expr Y e fl false vo am = true := by
       rintro e rfl; cases fl <;> simp only [Progress.typed_stmt_for_false, Progress.typed_stmt_for_true, Bool.and_eq_true] at h <;> exact h.1.2
     cases c with
     | some c =>
@@ -901,7 +988,7 @@ theorem stmt_succ {Y : Typed.Ctx} {ret : QualType} {sret : Option Sty} {fl : Boo
     -- flag, of a floating type.
     have hsucc : Succ (rvalue X.E e fl) (fun r => ∃ v', r = some v' ∧ some v'.1 = sret) := by
       cases fl
-      · obtain ⟨he, hs, hte⟩ : Typed.expr Y e false false vo = true ∧
+      · obtain ⟨he, hs, hte⟩ : Typed.expr Y e false false vo am = true ∧
             (Slice.QualType.sliceAt? Y.P.enums vo ret).isSome = true ∧ Typed.tyOf Y.P.enums e vo = Slice.QualType.sliceAt? Y.P.enums vo ret := by
           cases vo <;> simp only [Typed.stmt, C.typed_retMem_of_notComp hr.2.2.2, Bool.or_false, Bool.and_eq_true,
             and_assoc, beq_iff_eq] at h <;> exact h
@@ -909,7 +996,7 @@ theorem stmt_succ {Y : Typed.Ctx} {ret : QualType} {sret : Option Sty} {fl : Boo
         exact Succ.mono (rvalue_succ hc.E e he) fun r hv => by
           obtain ⟨v', rfl, hv'⟩ := hv τ ((tyOf_eq e vo).symm.trans (hte.trans hτ))
           exact ⟨v', rfl, by rw [hv', hr.1 τ hτ]⟩
-      · obtain ⟨he, hs, hts, htf⟩ : Typed.expr Y e true false vo = true ∧
+      · obtain ⟨he, hs, hts, htf⟩ : Typed.expr Y e true false vo am = true ∧
             ((Slice.QualType.sliceAt? Y.P.enums vo ret).isSome = true ∨ (Slice.QualType.flt? ret).isSome = true) ∧
             Slice.QualType.sliceAt? Y.P.enums vo e.ty = Slice.QualType.sliceAt? Y.P.enums vo ret ∧
             (Slice.QualType.flt? e.ty == Slice.QualType.flt? ret) = true := by
@@ -1052,7 +1139,7 @@ theorem stmt_succ {Y : Typed.Ctx} {ret : QualType} {sret : Option Sty} {fl : Boo
 
 theorem stmts_succ {Y : Typed.Ctx} {ret : QualType} {sret : Option Sty} {fl : Bool} (hr : RetKind Y vo fl ret sret) :
     ∀ (X : SCtx) (ss : Array Ast.Stmt) (brk cont : Bool), SCompat X Y → JumpOk X brk cont →
-      Typed.stmts Y ret ss fl false vo = true → Typed.jumpsArr brk cont ss = true → LabAt X (labsArr ss) →
+      Typed.stmts Y ret ss fl false vo am = true → Typed.jumpsArr brk cont ss = true → LabAt X (labsArr ss) →
       (∀ x ∈ Typed.gotoNamesArr ss, (X.lab x).isSome) →
       Succ (stmts X ss fl) (fun st => (∀ d, DepthOk X d → st.check sret d = true) ∧
         st.binders = (Typed.blockVarsArr ss).filterMap X.E.slotOf ∧
@@ -1077,7 +1164,7 @@ theorem stmts_succ {Y : Typed.Ctx} {ret : QualType} {sret : Option Sty} {fl : Bo
 
 theorem stmtList_succ {Y : Typed.Ctx} {ret : QualType} {sret : Option Sty} {fl : Bool} (hr : RetKind Y vo fl ret sret) :
     ∀ (X : SCtx) (ss : List Ast.Stmt) (brk cont : Bool), SCompat X Y → JumpOk X brk cont →
-      Typed.stmtList Y ret ss fl false vo = true → Typed.jumpsList brk cont ss = true → LabAt X (labsList ss) →
+      Typed.stmtList Y ret ss fl false vo am = true → Typed.jumpsList brk cont ss = true → LabAt X (labsList ss) →
       (∀ x ∈ Typed.gotoNamesList ss, (X.lab x).isSome) →
       Succ (stmtList X ss fl) (fun l => (∀ st ∈ l, ∀ d, DepthOk X d → st.check sret d = true) ∧
         l.flatMap (·.binders) = (Typed.blockVarsList ss).filterMap X.E.slotOf ∧
