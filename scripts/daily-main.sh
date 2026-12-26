@@ -58,7 +58,7 @@ if [ "${1:-}" = --suite ]; then
   mkdir -p "$run/tmp" "$cache" && [ -w "$run/tmp" ] || { echo "daily-main: no scratch directory $run/tmp" >&2; exit 3; }
   export TMPDIR=$run/tmp LEAN_NUM_THREADS=32 BENCH_CACHE=$cache
   ulimit -f $((10 * 1024 * 1024))  # KiB: no file over 10 GiB
-  ulimit -c 0  # no core dumps (systemd-coredump would handle them outside the scope)
+  prlimit --pid $$ --core=1:1 || exit 3  # no core dumps or systemd-coredump runs: for a pipe core_pattern the kernel starts the helper at limit 0, but not at 1 (docs/TESTING.md, *Deliberate crashes and the core-dump helper*)
   names=(fetch-c-testsuite fetch-actionlint build statement-deps check-axioms audit spec-imports pipefail-lint mutation-check-test tracker-test tests)
   printf '%s\n' "${names[@]}" > "$run/plan.txt" || exit 3
   # step NAME LIMIT CMD...: run CMD under `timeout LIMIT`, its output in

@@ -64,8 +64,9 @@ theorem bindParams_cons_int_exists (hsz : sizeOf L.target (L.enums a.unit) p.var
 /-- **The first of several parameters, a pointer**, its block a
 writable, non-volatile slot: a fresh block holding the argument, then
 the rest. -/
-theorem bindParams_cons_ptr {q : Ptr} (h : BindParams L a m (p :: ps) (.ptr q :: vs) a' m' bs)
-    (hsz : sizeOf L.target (L.enums a.unit) p.var.type.ty = some sz) (hacc : accessOf L.target (L.enums a.unit) p.var.type = some (.ptr, al))
+theorem bindParams_cons_ptr {q : Ptr} {c : Chunk} (hc : c = .ptr ∨ c = .fnPtr)
+    (h : BindParams L a m (p :: ps) (.ptr q :: vs) a' m' bs)
+    (hsz : sizeOf L.target (L.enums a.unit) p.var.type.ty = some sz) (hacc : accessOf L.target (L.enums a.unit) p.var.type = some (c, al))
     (hev : entryVal L.target (L.enums a.unit) p.incoming.ty p.var.type.ty (.ptr q) = .ptr q)
     (hcell : SlotAt (paramAlloc L a m p sz).1 m.next 0 8 al) :
     ∃ bs', bs = m.next :: bs' ∧
@@ -75,21 +76,22 @@ theorem bindParams_cons_ptr {q : Ptr} (h : BindParams L a m (p :: ps) (.ptr q ::
     rw [hsz] at hsz'; cases hsz'
     rw [hacc] at hacc'; cases hacc'
     rw [hev] at hin
-    rw [initialise_ptrCell_inv hcell.readAt hin] at hrest
+    rw [initialise_ptrCell_inv hc hcell.readAt hin] at hrest
     exact ⟨_, rfl, hrest⟩
   | consFlt => cases ‹FltConv _ _ _ _›
 
 /-- The binding of `bindParams_cons_ptr` exists, given a placement of
 the first block, a writable, non-volatile slot, and a binding of the
 rest. -/
-theorem bindParams_cons_ptr_exists {q : Ptr} (hsz : sizeOf L.target (L.enums a.unit) p.var.type.ty = some sz)
-    (hacc : accessOf L.target (L.enums a.unit) p.var.type = some (.ptr, al))
+theorem bindParams_cons_ptr_exists {q : Ptr} {c : Chunk} (hc : c = .ptr ∨ c = .fnPtr)
+    (hsz : sizeOf L.target (L.enums a.unit) p.var.type.ty = some sz)
+    (hacc : accessOf L.target (L.enums a.unit) p.var.type = some (c, al))
     (hev : entryVal L.target (L.enums a.unit) p.incoming.ty p.var.type.ty (.ptr q) = .ptr q)
     (hcell : SlotAt (paramAlloc L a m p sz).1 m.next 0 8 al)
     (hpl : ∃ pl, Mem.Consistent (paramAlloc L a m p sz).1 pl)
     (hrest : BindParams L (a.bind p.var.name m.next) (storePtrMem (paramAlloc L a m p sz).1 m.next 0 q) ps vs a' m' bs) :
     BindParams L a m (p :: ps) (.ptr q :: vs) a' m' (m.next :: bs) := by
-  have hin := initialise_ptrCell hcell.readAt q
+  have hin := initialise_ptrCell hc hcell.readAt q
   rw [← hev] at hin
   exact .cons hsz hacc hpl hin hrest
 

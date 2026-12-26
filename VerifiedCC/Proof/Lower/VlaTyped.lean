@@ -29,7 +29,15 @@ each form at `vla := true`, and totality (2c-i: the expression match of
 `vlaSizeof`, `vmPtrAdd` and `vmPtrDiff`, `MatchExpr.lean`; the catch-up
 at any flags (A5-4a lifted its `F.am = false`), so at either flag `va`,
 `CatchUp.lean`; and the stride and the steps of `ptrAddDyn` and
-`ptrDiffDyn`, `ExprVla.lean`).
+`ptrDiffDyn`, `ExprVla.lean`; 2c-ii-a: the match of
+`vmPtrCompoundAssign`, `vmPtrIncDec` and `vlaBoundExpr`,
+`MatchExpr.lean`; the catch-up of a stored bound's `rest`,
+`CatchUp.lean` (the pointer updates always have code); and the two
+pointer updates' strides, `ExprVlaMod.lean`; 2c-ii-b: after the
+lowered read (`load_inv`, `Combined.lean`), the lowered `ptrAddDyn` and
+write of the pointer updates against `Red.vmPtrCompound` and
+`Red.vmPtrIncDec`, and the bound's `init` against `Red.vlaBoundL`,
+`CombinedVla.lean`).
 -/
 
 namespace VerifiedCC.Proof.Lower

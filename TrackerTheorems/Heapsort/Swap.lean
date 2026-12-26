@@ -79,7 +79,7 @@ variable {bh : BlockId} {M : Mem} {a : Arr} {j : Nat}
 
 theorem HeapHolds.readAt (h : HeapHolds bh M a) (hj : j < 5000) : ReadAt M bh (8 * j) 8 4 := by
   obtain ⟨blk, hb, hok, -⟩ := h
-  exact ⟨blk, hb, by decide, hok.alive, hok.isObject, by rw [hok.size]; omega, by rw [hok.align]; decide,
+  exact ⟨blk, hb, by decide, hok.alive, hok.isObject, by rw [hok.size]; omega, .inl (by rw [hok.align]; decide),
     ⟨2 * j, by omega⟩, by decide, hok.vol⟩
 
 theorem HeapHolds.slotAt (h : HeapHolds bh M a) (hj : j < 5000) : SlotAt M bh (8 * j) 8 4 := by

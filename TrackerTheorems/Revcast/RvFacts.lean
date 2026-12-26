@@ -185,7 +185,7 @@ theorem rvLV_t : IntVar L.target (rvLV "t") 1 true := by
   rw [hT]; exact IntVar.x86 rfl rfl (by simp [x86Ints])
 
 theorem rvLV_ptr {x : String} (hx : x = "lo" ∨ x = "hi") : PtrVar L.target (rvLV x) := by
-  rw [hT]; rcases hx with rfl | rfl <;> exact PtrVar.x86 rfl (by intro _ _ _ h; cases h) rfl
+  rw [hT]; rcases hx with rfl | rfl <;> exact PtrVar.x86 rfl rfl
 
 theorem access_char {es : Array LeanCFrontend.Ast.EnumInfo} : accessOf L.target es tChar = some (.int 1 true, 1) := by rw [hT]; rfl
 theorem access_pc {es : Array LeanCFrontend.Ast.EnumInfo} : accessOf L.target es tPC = some (.ptr, 8) := by rw [hT]; rfl
@@ -202,7 +202,7 @@ end
 /-- `reverse`'s parameters: a pointer and an `int`. -/
 theorem rvBody_params : ∃ p₁ p₂, rvBody.params.toList = [p₁, p₂] ∧ PtrParam Target.x86_64_linux p₁ ∧
     IntParam Target.x86_64_linux p₂ 4 true :=
-  ⟨_, _, rfl, PtrParam.x86 rfl rfl (by intro _ _ _ h; cases h) rfl, IntParam.x86 rfl rfl rfl (by simp [x86Ints])⟩
+  ⟨_, _, rfl, PtrParam.x86 rfl rfl rfl, IntParam.x86 rfl rfl rfl (by simp [x86Ints])⟩
 
 /-- The memory at `reverse`'s entry from the caller's `m`, for the call
 `reverse(text + o, n)`. -/
@@ -339,7 +339,7 @@ theorem TxBlk.priv {m : Mem} (h : TxBlk m) : ∀ blk, m.blocks 0 = some blk → 
 /-- A byte of `text` is a writable one-byte slot. -/
 theorem TxBlk.slot {m : Mem} (h : TxBlk m) {i : Nat} (hi : i < 31) : SlotAt m 0 i 1 1 := by
   obtain ⟨blk, hb, ha, hk, hs, hv, -, hcf⟩ := h
-  exact ⟨blk, hb, ⟨by decide, ha, by simp [Block.isObject, hk], by omega, Nat.one_dvd _, Nat.one_dvd _, by decide, hv⟩,
+  exact ⟨blk, hb, ⟨by decide, ha, by simp [Block.isObject, hk], by omega, .inl (Nat.one_dvd _), Nat.one_dvd _, by decide, hv⟩,
     writableBytes_of_blockConstFree (by simp [Block.isWritable, hk]) hcf _ _⟩
 
 theorem TxBlk.alive {m : Mem} (h : TxBlk m) : m.isAlive 0 := by

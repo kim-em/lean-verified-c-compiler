@@ -1103,7 +1103,10 @@ Two mutations cover what the move added to the target semantics:
 The linked-program model (`Target/X64/Link.lean`), the linked-image check
 (`Target/LinkCheck.lean`) and read-only data in the target semantics
 (`Image.readOnly`, `Loaded.readOnly`) are checked by
-`Target/LinkTests.lean`, which imports only the two linking modules.
+`Target/LinkTests.lean`. It imports `Target/LinkCheck.lean`,
+`Target/ImageRuns.lean` and the joint link's renaming
+(`Target/X64/DynLink.lean`, for the GOT slots' renaming test, #859)
+directly, and reaches `Target/X64/Link.lean` through them.
 `tgt-write-granted` follows the new text of `Image.perms`' `write`
 (mapped and not read-only) and still makes every write granted.
 Mutations of `dataDirOk`, `bssOk` and `pieceMapped` are not listed: the
@@ -8781,7 +8784,14 @@ weekly on the hosted runner, never on the merge path).
 | `unproto-asm-msg` | Frontend/Slice | checkUnprotoCall: a direct call through an `__asm__`-labelled name gets the indirect message | tests/lean/IntakeTests `unproto_call_message` | not measured |
 | `knr-proto-accepted` | Frontend/Slice | checkFunction: a K&R definition of a function with a prototype is accepted | tests/lean/IntakeTests `unproto_function_checked` | not measured |
 | `knr-call-compat` | Frontend/Slice | unprotoCallOk: a call without a prototype need not match the definition's parameters | tests/lean/IntakeTests `unproto_call_checked` | not measured |
-| `knr-param-erase` | Frontend/Slice | checkFunction: without the floats flag, a K&R `float` parameter passed as a `double` loses its "passed with another type" refusal (`slice.function`; the declared `float` keeps its `slice.type`) | tests/lean/IntakeTests `unproto_param_passed` | not measured |
+| `knr-param-erase` | Frontend/Slice | checkFunction: without the floats flag, a K&R `float` parameter passed as a `double` loses its "passed with another type" refusal (`slice.function`; the declared `float` keeps its `slice.type`) | tests/lean/IntakeTests `unproto_param_passed` | KILLED (2026-12-25) |
+| `knr-vol-sigty-unvol` | Frontend/Slice | checkFunction: a K&R parameter's declared type is checked with its volatile qualifiers, so a K&R `volatile int` parameter is refused | tests/lean/VolFlipTests `vol_locals_admitted` | KILLED (2026-12-25) |
+| `knr-vol-sigty-diag` | Frontend/Slice | checkFunction: a refused K&R parameter's signature diagnostic names its type without volatile | tests/lean/VolFlipTests `vol_locals_refused` | KILLED (2026-12-25) |
+| `knr-vol-sigty-knronly` | Frontend/Slice | checkFunction: an unprototyped body not marked K&R has its parameters' signatures checked without volatile too | tests/lean/VolFlipTests `knr_vol_ast_controls` | KILLED (2026-12-25) |
+| `knr-vol-pass-unvol` | Frontend/Slice | checkFunction: a K&R definition's declared parameter type is compared with the received one with its volatile qualifiers, at both flags | tests/lean/VolFlipTests `vol_locals_admitted` | KILLED (2026-12-25) |
+| `knr-vol-pass-unvol-nofl` | Frontend/Slice | checkFunction: as `knr-vol-pass-unvol`, without the floats flag only | tests/lean/VolFlipTests `vol_locals_admitted` | KILLED (2026-12-25) |
+| `knr-vol-pass-unproto` | Frontend/Slice | checkFunction: a K&R body of a function with a prototype (refused) has its declared parameter types compared without volatile too, losing its received-type refusal | tests/lean/VolFlipTests `knr_vol_ast_controls` | KILLED (2026-12-25) |
+| `knr-vol-pass-knronly` | Frontend/Slice | checkFunction: every definition's declared parameter type is compared without volatile, prototyped ones included | tests/lean/VolFlipTests `knr_vol_ast_controls` | KILLED (2026-12-25) |
 | `knr-comp-roots` | Frontend/Slice | funRoots: a definition's roots come from its own type, so a K&R definition's parameters are no roots of `checkLinkReach` | tests/lean/StructsTests `enum_reach_knr` | not measured |
 | `knr-call-def-proto` | Frontend/Slice | unprotoCallOk: a call without a prototype of a definition whose type has one is accepted | tests/lean/IntakeTests `unproto_call_checked` | not measured |
 | `knr-call-undeclared` | Frontend/Slice | unprotoCallOk: a call without a prototype of a function the unit does not declare is accepted | tests/lean/IntakeTests `unproto_call_checked` | not measured |

@@ -17,8 +17,11 @@ import VerifiedCC.Proof.Lower.VlaTyped
 
 `lin_checks_of_lower`: the linearisation of a lowered unit passes the
 pipeline's checks after linearisation (`Compile.checkLinearised`): lane
-D's `ShapeExtra` and the bridge's `progExtra`. This is
-`Main.total_of_passes`'s premise `lin_checks`.
+D's `ShapeExtra`, in its strict form `ShapeExtraI` (which gives it), and
+the bridge's `progExtra`, of `linearise q`. `Main.lin_checks_of_slice`
+composes it with the prune, SSA construction and the scheduled passes,
+which keep both, and `ShapeExtraI.toShapeExtra`, into
+`Main.total_of_passes`'s premise `lin_checks` (about `middleAt o q`).
 
 The proof has three layers, each reusable for other facts about the code
 the passes produce:
@@ -39,7 +42,7 @@ the passes produce:
   `ptrDiff` it emits has the element size of a `Typed` subtraction,
   positive (`Typed.node'`'s `0 < sz`) and below `2 ^ 63`
   (`Slice.ptrDiffScaleOk`), so its scale
-  condition holds (`Select.scaleOkB`).
+  condition holds (`Select.scaleOkI`).
 
 Owner: lane T (totality).
 -/
@@ -398,7 +401,7 @@ namespace VerifiedCC.Proof.Lower
 
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Frontend
-open VerifiedCC.Backend.X64.Select (exprSlots argsSlots instrSlots scaleOkB)
+open VerifiedCC.Backend.X64.Select (exprSlots argsSlots instrSlots scaleOkI)
 
 /-! ## The slots and instructions of the lowered code -/
 
@@ -406,11 +409,11 @@ open VerifiedCC.Backend.X64.Select (exprSlots argsSlots instrSlots scaleOkB)
 def SlotsLt (N : Nat) {t : Sty} (e : Expr t) : Prop := ∀ s ∈ exprSlots e, s < N
 
 /-- An instruction of lowered code that names only slots below `N`, has the
-scale condition (`Select.scaleOkB`) and, at the flag `vol := false` of the
+scale condition (`Select.scaleOkI`) and, at the flag `vol := false` of the
 typing, is no volatile access (`Cfg.isVol`); with `vol` (volatile part (c),
 c-2a-iii-2a), volatile accesses too. -/
 def IOkAt (vo : Bool) (N : Nat) (i : IR.Instr) : Prop :=
-  scaleOkB i = true ∧ (∀ s ∈ instrSlots i, s < N) ∧ (vo = false → Cfg.isVol i = false)
+  scaleOkI i = true ∧ (∀ s ∈ instrSlots i, s < N) ∧ (vo = false → Cfg.isVol i = false)
 
 /-- `IOkAt` at `vol := false`: not a volatile access. -/
 abbrev IOk (N : Nat) : IR.Instr → Prop := IOkAt false N
@@ -533,56 +536,56 @@ theorem every_seqList' {l : List St} (h : CodeOkAt vo N l) : (seqList l).Every (
   Lc.every_seqList h
 
 @[simp] theorem iOk_set {t} (x : Temp t) (e : Expr t) : IOkAt vo N (.set x e) ↔ SlotsLt N e := by
-  simp [IOkAt, Cfg.isVol, scaleOkB, instrSlots, SlotsLt, and_comm]
+  simp [IOkAt, Cfg.isVol, scaleOkI, instrSlots, SlotsLt, and_comm]
 @[simp] theorem iOk_load {t} (x : Temp t) (p : Expr .ptr) (al : Nat) (ch : LoadKind) : IOkAt vo N (.load x p al ch) ↔ SlotsLt N p := by
-  simp [IOkAt, Cfg.isVol, scaleOkB, instrSlots, SlotsLt, and_comm]
+  simp [IOkAt, Cfg.isVol, scaleOkI, instrSlots, SlotsLt, and_comm]
 @[simp] theorem iOk_store {t} (p : Expr .ptr) (v : Expr t) (al : Nat) :
     IOkAt vo N (.store p v al) ↔ SlotsLt N p ∧ SlotsLt N v := by
-  simp [IOkAt, Cfg.isVol, scaleOkB, instrSlots, SlotsLt, Bool.and_eq_true, and_assoc, and_comm, and_left_comm, or_imp, forall_and]
+  simp [IOkAt, Cfg.isVol, scaleOkI, instrSlots, SlotsLt, Bool.and_eq_true, and_assoc, and_comm, and_left_comm, or_imp, forall_and]
 @[simp] theorem iOk_init {t} (p : Expr .ptr) (v : Expr t) (al : Nat) :
     IOkAt vo N (.init p v al) ↔ SlotsLt N p ∧ SlotsLt N v := by
-  simp [IOkAt, Cfg.isVol, scaleOkB, instrSlots, SlotsLt, Bool.and_eq_true, and_assoc, and_comm, and_left_comm, or_imp, forall_and]
+  simp [IOkAt, Cfg.isVol, scaleOkI, instrSlots, SlotsLt, Bool.and_eq_true, and_assoc, and_comm, and_left_comm, or_imp, forall_and]
 @[simp] theorem iOk_ptrAdd (x : Temp .ptr) (p : Expr .ptr) (k : Expr .offset) (sc : Nat) (w : Option Nat) :
     IOkAt vo N (.ptrAdd x p k sc w) ↔ SlotsLt N p ∧ SlotsLt N k := by
-  simp [IOkAt, Cfg.isVol, scaleOkB, instrSlots, SlotsLt, Bool.and_eq_true, and_assoc, and_comm, and_left_comm, or_imp, forall_and]
+  simp [IOkAt, Cfg.isVol, scaleOkI, instrSlots, SlotsLt, Bool.and_eq_true, and_assoc, and_comm, and_left_comm, or_imp, forall_and]
 @[simp] theorem iOk_ptrCmp (x : Temp .cint) (o : Cmp) (p q : Expr .ptr) :
     IOkAt vo N (.ptrCmp x o p q) ↔ SlotsLt N p ∧ SlotsLt N q := by
-  simp [IOkAt, Cfg.isVol, scaleOkB, instrSlots, SlotsLt, Bool.and_eq_true, and_assoc, and_comm, and_left_comm, or_imp, forall_and]
+  simp [IOkAt, Cfg.isVol, scaleOkI, instrSlots, SlotsLt, Bool.and_eq_true, and_assoc, and_comm, and_left_comm, or_imp, forall_and]
 @[simp] theorem iOk_ptrDiff (x : Temp .offset) (p q : Expr .ptr) (sc : Nat) :
     IOkAt vo N (.ptrDiff x p q sc) ↔ (0 < sc ∧ sc < 2 ^ 63) ∧ SlotsLt N p ∧ SlotsLt N q := by
-  simp [IOkAt, Cfg.isVol, scaleOkB, instrSlots, SlotsLt, Bool.and_eq_true, and_assoc, and_comm, and_left_comm, or_imp, forall_and]
+  simp [IOkAt, Cfg.isVol, scaleOkI, instrSlots, SlotsLt, Bool.and_eq_true, and_assoc, and_comm, and_left_comm, or_imp, forall_and]
 @[simp] theorem iOk_ptrToInt {w s} (x : Temp (.int w s)) (p : Expr .ptr) : IOkAt vo N (.ptrToInt x p) ↔ SlotsLt N p := by
-  simp [IOkAt, Cfg.isVol, scaleOkB, instrSlots, SlotsLt, and_comm]
+  simp [IOkAt, Cfg.isVol, scaleOkI, instrSlots, SlotsLt, and_comm]
 @[simp] theorem iOk_intToPtr {w s} (x : Temp .ptr) (e : Expr (.int w s)) : IOkAt vo N (.intToPtr x e) ↔ SlotsLt N e := by
-  simp [IOkAt, Cfg.isVol, scaleOkB, instrSlots, SlotsLt, and_comm]
+  simp [IOkAt, Cfg.isVol, scaleOkI, instrSlots, SlotsLt, and_comm]
 @[simp] theorem iOk_ptrTruth (x : Temp .cint) (p : Expr .ptr) : IOkAt vo N (.ptrTruth x p) ↔ SlotsLt N p := by
-  simp [IOkAt, Cfg.isVol, scaleOkB, instrSlots, SlotsLt, and_comm]
+  simp [IOkAt, Cfg.isVol, scaleOkI, instrSlots, SlotsLt, and_comm]
 @[simp] theorem iOk_callDirect (d : Option ATemp) (f : SymRef) (sig : Sig) (args : List AExpr) :
     IOkAt vo N (.call d (.direct f) sig args) ↔ ∀ a ∈ args, SlotsLt N a.2 := by
-  simp only [IOkAt, Cfg.isVol, scaleOkB, instrSlots, true_and, and_true, implies_true, ← argsSlots_lt]
+  simp only [IOkAt, Cfg.isVol, scaleOkI, instrSlots, true_and, and_true, implies_true, ← argsSlots_lt]
 @[simp] theorem iOk_callIndirect (d : Option ATemp) (p : Expr .ptr) (sig : Sig) (args : List AExpr) :
     IOkAt vo N (.call d (.indirect p) sig args) ↔ SlotsLt N p ∧ ∀ a ∈ args, SlotsLt N a.2 := by
   rw [← argsSlots_lt]
-  simp only [IOkAt, Cfg.isVol, scaleOkB, instrSlots, true_and, and_true, implies_true, SlotsLt, List.mem_append, or_imp, forall_and]
+  simp only [IOkAt, Cfg.isVol, scaleOkI, instrSlots, true_and, and_true, implies_true, SlotsLt, List.mem_append, or_imp, forall_and]
 @[simp] theorem iOk_farith {f} (x : Temp (.flt f)) (o : FBin) (a b : Expr (.flt f)) :
     IOkAt vo N (.farith x o a b) ↔ SlotsLt N a ∧ SlotsLt N b := by
-  simp [IOkAt, Cfg.isVol, scaleOkB, instrSlots, SlotsLt, or_imp, forall_and]
+  simp [IOkAt, Cfg.isVol, scaleOkI, instrSlots, SlotsLt, or_imp, forall_and]
 @[simp] theorem iOk_fconv {f f'} (x : Temp (.flt f')) (a : Expr (.flt f)) : IOkAt vo N (.fconv x a) ↔ SlotsLt N a := by
-  simp [IOkAt, Cfg.isVol, scaleOkB, instrSlots, SlotsLt]
+  simp [IOkAt, Cfg.isVol, scaleOkI, instrSlots, SlotsLt]
 
 @[simp] theorem iOk_bfload {w s} (x : Temp (.int w s)) (p : Expr .ptr) (bf : BitFieldLayout) (sz : Nat) :
     IOkAt vo N (.bfload x p bf sz) ↔ Backend.X64.Rules.BfSel bf ∧ SlotsLt N p := by
-  simp [IOkAt, Cfg.isVol, scaleOkB, instrSlots, SlotsLt]
+  simp [IOkAt, Cfg.isVol, scaleOkI, instrSlots, SlotsLt]
 @[simp] theorem iOk_bfstore {w s} (p : Expr .ptr) (v : Expr (.int w s)) (bf : BitFieldLayout) (sz : Nat) :
     IOkAt vo N (.bfstore p v bf sz false) ↔ Backend.X64.Rules.BfSel bf ∧ SlotsLt N p ∧ SlotsLt N v := by
-  simp [IOkAt, Cfg.isVol, scaleOkB, instrSlots, SlotsLt, or_imp, forall_and]
+  simp [IOkAt, Cfg.isVol, scaleOkI, instrSlots, SlotsLt, or_imp, forall_and]
 
 @[simp] theorem iOkAt_vload {t} (x : Temp t) (p : Expr .ptr) (al : Nat) (ch : LoadKind) :
     IOkAt vo N (.vload x p al ch) ↔ vo = true ∧ SlotsLt N p := by
-  cases vo <;> simp [IOkAt, Cfg.isVol, scaleOkB, instrSlots, SlotsLt]
+  cases vo <;> simp [IOkAt, Cfg.isVol, scaleOkI, instrSlots, SlotsLt]
 @[simp] theorem iOkAt_vstore {t} (p : Expr .ptr) (v : Expr t) (al : Nat) :
     IOkAt vo N (.vstore p v al) ↔ vo = true ∧ SlotsLt N p ∧ SlotsLt N v := by
-  cases vo <;> simp [IOkAt, Cfg.isVol, scaleOkB, instrSlots, SlotsLt, or_imp, forall_and]
+  cases vo <;> simp [IOkAt, Cfg.isVol, scaleOkI, instrSlots, SlotsLt, or_imp, forall_and]
 
 end simps
 
@@ -694,7 +697,7 @@ theorem lowR_ok : ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → Typed.ex
   | _, _, _, _, _, _, .vlaSizeof .., ht | _, _, _, _, _, _, .vlaBoundExpr .., ht
   | _, _, _, _, _, _, .vmPtrAdd .., ht | _, _, _, _, _, _, .vmPtrDiff .., ht
   | _, _, _, _, _, _, .vmPtrCompound .., ht | _, _, _, _, _, _, .vmPtrIncDec .., ht =>
-    -- At `vla := false` only until VLA PR 5: `IOkAt`'s `scaleOkB` refuses `ptrAddDyn`, `ptrDiffDyn`.
+    -- At `vla := false` only until VLA PR 5: `IOkAt`'s `scaleOkI` refuses `ptrAddDyn`, `ptrDiffDyn`.
     (typed_not_vlaNode ht trivial).elim
   | _, _, _, _, _, _, .vload hl _ _ _ _, ht => by
     have hvo : vo = true := by
@@ -737,7 +740,7 @@ theorem lowR_ok : ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → Typed.ex
       · rfl
     have := lowL_ok hl (by typed_op ht)
     cases pre <;> simp_all [constOf]
-  -- atom: generalised by A5-4. `scaleOkB` accepts the atomic operations since A4, but for a
+  -- atom: generalised by A5-4. `scaleOkI` (the strict `scaleOkB`) accepts the atomic operations since A4, but for a
   -- bitwise `armw`, which an atomic `x &= 3` lowers to: the generalised check takes A6's
   -- intake refusal of the bitwise read-modify-writes as a premise (A7's loop lifts it).
   | _, _, _, _, _, _, .aload .., ht | _, _, _, _, _, _, .astore .., ht | _, _, _, _, _, _, .axchg .., ht
@@ -883,7 +886,7 @@ theorem lowR_ok : ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → Typed.ex
     · exact this.1 st hs
     · simp only [List.mem_singleton] at hs; subst hs
       have h2 := this.2
-      simp_all [Lc.Stmt.Every, IOkAt, Cfg.isVol, scaleOkB, instrSlots, SlotsLt]
+      simp_all [Lc.Stmt.Every, IOkAt, Cfg.isVol, scaleOkI, instrSlots, SlotsLt]
   | _, _, _, _, _, _, .vaArg _ _ h, ht => by
     have := lowR_ok h (by typed_op ht)
     refine ⟨fun st hs => ?_, by simp [ROk]⟩
@@ -891,7 +894,7 @@ theorem lowR_ok : ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → Typed.ex
     · exact this.1 st hs
     · simp only [List.mem_singleton] at hs; subst hs
       have h2 := this.2
-      simp_all [Lc.Stmt.Every, IOkAt, Cfg.isVol, scaleOkB, instrSlots, SlotsLt]
+      simp_all [Lc.Stmt.Every, IOkAt, Cfg.isVol, scaleOkI, instrSlots, SlotsLt]
   | _, _, _, _, _, _, .unreachable, ht => by simp_all
   | _, _, _, _, _, _, .trap, ht => ⟨fun st hst => by simp at hst; subst hst; trivial, fun _ h => by cases h⟩
   | _, _, _, _, _, _, .logNot h hc, ht => by
@@ -1303,7 +1306,7 @@ theorem lowS_ok {vo : Bool} {fl : Bool} {ret : QualType} :
     cases hl
     rename_i hs
     have := hN _ _ hs
-    simp [Lc.Stmt.Every, seqList, IOkAt, scaleOkB, instrSlots, exprSlots, ROk, SlotsLt, Cfg.isVol, this]
+    simp [Lc.Stmt.Every, seqList, IOkAt, scaleOkI, instrSlots, exprSlots, ROk, SlotsLt, Cfg.isVol, this]
   | _, _, _, _, _, .retSome hne hl, hN, hV, ht => by
     have := lowR_ok hN (bf := false) (fun h => nomatch h) hl (stmt_ret ht hne)
     exact ⟨every_seqList' this.1, this.2⟩
@@ -1323,7 +1326,7 @@ theorem lowS_ok {vo : Bool} {fl : Bool} {ret : QualType} :
     exact this
   | _, _, _, _, _, .goto _, _, _, _ => trivial
   | _, _, _, _, _, .vlaBound .., _, _, ht | _, _, _, _, _, .vmDecl, _, _, ht | _, _, _, _, _, .vmStatic, _, _, ht =>
-    -- At `vla := false` only until VLA PR 5, with `lowR_ok` (`scaleOkB`).
+    -- At `vla := false` only until VLA PR 5, with `lowR_ok` (`scaleOkI`).
     (typed_not_vlaStmt ht trivial).elim
 
 theorem lowSL_ok {vo : Bool} {fl : Bool} {ret : QualType} :
@@ -1351,7 +1354,7 @@ end stmts
 /-! ## Lowered functions -/
 
 section funcs
-open Backend.X64.Select (ShapeExtra FuncExtra instExtra termExtra paramOkB blockSlots instSlots termSlots isTempArg)
+open Backend.X64.Select (ShapeExtraI FuncExtraI instExtraI termExtra paramOkB blockSlots instSlots termSlots isTempArg)
 open SliceCheck (check_function slice_size)
 open SF (func_slot some_of_length slots_length params_length func_param funcVars_param)
 open Frontend.Slice (Ty)
@@ -1495,7 +1498,7 @@ end funcs
 /-! ## The unit -/
 
 section unit
-open Backend.X64.Select (ShapeExtra FuncExtra instExtra termExtra paramOkB blockSlots instSlots termSlots isTempArg)
+open Backend.X64.Select (ShapeExtraI FuncExtraI instExtraI termExtra paramOkB blockSlots instSlots termSlots isTempArg)
 open SF (func_slot)
 open Linearise (BlockEvery InstEvery TermEvery every_blocks)
 
@@ -1581,10 +1584,12 @@ theorem lower_dynScoped {p : Ast.Program} {q : Lc.Unit} (hq : lower p = .ok q) :
   exact Lc.Func.dynScoped_static hck.1.1.1.1.1.2 (lower_static hq f hf)
 
 /-- **The checks after linearisation pass on a lowered unit**
-(`Main.total_of_passes`'s `lin_checks`): lane D's `ShapeExtra` and the
-bridge's `progExtra` of its linearisation. -/
+(the first step of `Main.total_of_passes`'s `lin_checks`, which
+`Main.lin_checks_of_slice` carries through the prune, SSA construction
+and the scheduled passes, then `ShapeExtraI.toShapeExtra`): lane D's
+`ShapeExtraI` and the bridge's `progExtra` of its linearisation. -/
 theorem lin_checks_of_lower {p : Ast.Program} {q : Lc.Unit} (h1 : Slice.InSlice p) (hq : lower p = .ok q) :
-    ShapeExtra (linearise q) ∧ progExtra (linearise q) = true := by
+    ShapeExtraI (linearise q) ∧ progExtra (linearise q) = true := by
   have hok := lower_lcOk hq
   have ht := (lower_ok hq).2.1
   have hmem : ∀ g ∈ (linearise q).funcs, ∃ fn ∈ q.funcs, g = lineariseFunc fn := fun g hg => by
@@ -1609,7 +1614,7 @@ theorem lin_checks_of_lower {p : Ast.Program} {q : Lc.Unit} (h1 : Slice.InSlice 
       func_dyns hlow⟩
     · have := (hb lb hlb).2.1 i hi
       cases i with
-      | op i => simp only [instExtra, Bool.and_eq_true]; exact ⟨this.1.1, this.2⟩
+      | op i => simp only [instExtraI, Bool.and_eq_true]; exact ⟨this.1.1, this.2⟩
       | alloc _ | free _ => rfl
       | dynAlloc _ _ _ | alloca _ _ => simp [InstEvery] at this
     · have := (hb lb hlb).2.2

@@ -211,6 +211,16 @@ theorem good_three {n ty v₁ f₁ v₂ f₂ kc} (hc : Good kc) : Good (.op n ty
   ⟨hf_op (by simp [C.heldRead]) (by simp [ha.good.1, hb.good.1, hc.1]),
     uc_op (ucl_cons ha.good.2 (ucl_cons hb.good.2 (ucl_cons hc.2 ucl_nil (.inr (by simp))) (.inl hb.2)) (.inl ha.2))⟩
 
+/-- Three operands, the first two quiet, with no read held. -/
+theorem good_three' {n ty k₁ k₂ kc} (h₁ : Quiet k₁) (h₂ : Quiet k₂) (hc : Good kc)
+    (hh : C.heldRead n [k₁, k₂, kc] = false) : Good (.op n ty [k₁, k₂, kc]) :=
+  ⟨hf_op hh (by simp [h₁.good.1, h₂.good.1, hc.1]),
+    uc_op (ucl_cons h₁.good.2 (ucl_cons h₂.good.2 (ucl_cons hc.2 ucl_nil (.inr (by simp))) (.inl h₂.2)) (.inl h₁.2))⟩
+
+/-- Two operands, the first quiet. -/
+theorem good_two_quiet {n ty k₁ kc} (h₁ : Quiet k₁) (hc : Good kc) : Good (.op n ty [k₁, kc]) :=
+  good_two h₁.good hc (.inl h₁)
+
 theorem good_seqd {n ty fp r} (h : Good r) : Good (.seqd n ty fp r) := ⟨hf_seqd h.1, uc_seqd h.2⟩
 theorem quiet_seqd {n ty fp r} (h : Quiet r) : Quiet (.seqd n ty fp r) := ⟨hf_seqd h.1, nc_seqd h.2⟩
 
@@ -269,6 +279,15 @@ theorem MRAt.good {fl : Bool} : ∀ {k n code r n'}, MRAt X G ρ m fl k n code r
     ⟨good_two (MRAt.good ha).1 (MRAt.good hb).1 (seq2_quiet hs (MRAt.good ha).2), fun hc => by simp at hc⟩
   | _, _, _, _, _, .vmPtrAddSz _ _ hs | _, _, _, _, _, .vmPtrDiffSz _ _ hs _ =>
     ⟨good_three (MRAt.good hs).1, fun hc => by simp at hc⟩
+  | _, _, _, _, _, .vmPtrCompound _ hl hr hs .. =>
+    ⟨good_two (MLAt.good hl).1 (MRAt.good hr).1 (seq2_quiet hs (MLAt.good hl).2), fun hc => by simp at hc⟩
+  | _, _, _, _, _, .vmPtrCompoundSz _ _ _ hs _ hh =>
+    ⟨good_three' quiet_loc quiet_val (MRAt.good hs).1 hh, fun hc => by simp at hc⟩
+  | _, _, _, _, _, .vmPtrIncDec _ hl .. => ⟨good_one (MLAt.good hl).1, fun hc => by simp at hc⟩
+  | _, _, _, _, _, .vmPtrIncDecSz _ _ hs _ => ⟨good_two_quiet quiet_loc (MRAt.good hs).1, fun hc => by simp at hc⟩
+  | _, _, _, _, _, .vlaBound h .. =>
+    ⟨good_one (MRAt.good h).1, fun hc => by simp at hc⟩
+  | _, _, _, _, _, .vlaBoundRight _ h => ⟨good_seqd (MRAt.good h).1, fun hc => quiet_seqd ((MRAt.good h).2 hc)⟩
   | _, _, _, _, _, .logAnd h .. | _, _, _, _, _, .logOr h .. =>
     ⟨good_one (MRAt.good h).1, fun hc => (nil_ne hc).elim⟩
   | _, _, _, _, _, .logAndReady .. | _, _, _, _, _, .logOrReady .. =>

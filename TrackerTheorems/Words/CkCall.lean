@@ -22,8 +22,8 @@ What `main`'s proof uses of its call `s = checksum(data, 8);`.
   (`ckCallee`), returning `sumTo 8`, from every sound memory (`MemOK`)
   satisfying `CkInv`: `checksum`'s
   and `bytes_of`'s blocks live and `data`'s block meeting the whole of
-  `DataBlock` (a live, writable object with no volatile range, its
-  recorded alignment a multiple of 16, holding the 8 words; a read-only or
+  `DataBlock` (a live, writable object with no volatile range, aligned
+  to 16 by its recorded alignment or its fixed address (`BlkAligned`), holding the 8 words; a read-only or
   4-aligned block with the same values does not meet it, though the
   reads would be defined) (`CalleeSpec` asks `MemOK` beside it); `Keeps` keeps all three, below the caller's `m.next`.
 -/
