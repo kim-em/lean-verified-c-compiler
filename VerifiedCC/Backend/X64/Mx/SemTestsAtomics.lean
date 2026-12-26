@@ -562,4 +562,41 @@ theorem frame_slot_hit_only_step :
   | vol h | volWrong h => cases h
   | dynFault h0 _ _ | dynWrong h0 _ => cases h0
 
+/-! ### A hit of a suspended frame's volatile slot byte (A4)
+
+A callee with no slots of its own, holding the address `0x3F0` of its
+caller `actVS`'s `volatile int` slot in a register, loads it atomically:
+a hit only because the caller's frame is on the stack (`stkVolB`), past a
+plain frame, as an internal and as a pending caller; with no caller it
+is a miss. -/
+
+/-- A slotless callee, `r 0` = `0x3F0`. -/
+def actCallee : Act := { act0 (regs2 0x3F0 0) with fn := { incF with slots := [] } }
+
+/-- A plain suspended activation (no slots). -/
+def actPlain : Act := { act0 (regs2 0 0) with fn := { incF with slots := [] } }
+
+def ldReg : Instr := .aload .b32 (r 1) { base := .reg (r 0) }
+
+theorem suspended_frame_hit :
+    atomHit FLV actCallee [.internal actPlain none [] (.ret none), .internal actVS none [] (.ret none)] ldReg = true ∧
+      atomHit FLV actCallee [.pending actPlain none [] (.ret none), .pending actVS none [] (.ret none)] ldReg = true := by
+  have hc : ∀ x, actCallee.volSlotB x = false := fun _ => rfl
+  have hp : ∀ x, actPlain.volSlotB x = false := fun _ => rfl
+  have e : ∀ stk, (stk = [.internal actPlain none [] (.ret none), .internal actVS none [] (.ret none)] ∨
+      stk = [.pending actPlain none [] (.ret none), .pending actVS none [] (.ret none)]) →
+      volByte FLV actCallee stk = fun x => FLV.volB x || decide (0x3F0 ≤ x ∧ x < 0x3F4) := by
+    rintro _ (rfl | rfl) <;> funext x <;>
+      simp only [volByte, stkVolB, hc, hp, Bool.or_false, Bool.false_or] <;>
+      rw [(actVS_volByte x).symm] <;> simp only [volByte, stkVolB, Bool.or_false]
+  constructor
+  · simp only [atomHit, ldReg, e _ (.inl rfl)]; decide
+  · simp only [atomHit, ldReg, e _ (.inr rfl)]; decide
+
+/-- With no caller on the stack the same load is a miss. -/
+theorem no_caller_miss : atomHit FLV actCallee [] ldReg = false := by
+  have e : volByte FLV actCallee [] = FLV.volB := by
+    funext x; simp only [volByte, stkVolB, show actCallee.volSlotB x = false from rfl, Bool.or_false]
+  simp only [atomHit, ldReg, e]; decide
+
 end VerifiedCC.Backend.X64.Mx.SemTestsAtomics

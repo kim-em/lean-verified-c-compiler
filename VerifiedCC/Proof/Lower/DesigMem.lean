@@ -442,10 +442,11 @@ theorem atomicRMWNew {T : Target} {P : LeanCFrontend.Ast.Program} {A op} {m m' :
 
 /-- **An atomic operation (`C.AtomicStep`) keeps every block's declared
 type and size** (docs/design/ATOMICS.md, A5-4): its memory effects are
-those of the sequential relations (`Mem.LoadV`, `Mem.Load`, `Mem.Store`,
-the conversions), and of a compare-exchange's write-back (`CasWriteBack`),
-which copies bytes without decoding them; the accesses stay atomic in C
-(C17 5.1.2.4, 7.17.7.4). -/
+those of the sequential relations: the atomic object's read and write
+(`Mem.LoadV`, `Mem.Store`, the conversions), atomic in C (C17 5.1.2.4),
+and a compare-exchange's ordinary read of `*expected` (`Mem.Load`) and
+its write-back there (`CasWriteBack`), a byte copy without decoding
+(C17 7.17.7.4p2-4). -/
 theorem atomicStep {X : Ctx} {r r' : RExpr} {m m' : C.Mem} {acc} (h : C.AtomicStep X r m acc r' m') : TyKeep m m' := by
   cases h with
   | load _ _ hl => exact loadV hl
@@ -482,6 +483,19 @@ theorem atomicVolStep {L : C.Linked} {a : C.Act} {r r' : RExpr} {m m' : C.Mem} {
   | hitExchange ha _ he => exact (atomicStep ha).trans (hitEv he)
   | hitRMW ha _ he => exact (atomicStep ha).trans (hitEv he)
   | hitCas ha _ he => exact (atomicStep ha).trans (hitEv he)
+
+/-- A volatile read-modify-write (`C.VolRMW`) keeps every block's
+declared type and size. -/
+theorem volRMW {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {P : LeanCFrontend.Ast.Program} {r r' : C.RExpr}
+    {m m' : C.Mem} {evs} (h : C.VolRMW T es P r m evs r' m') : TyKeep m m' := by
+  cases h with
+  | compound _ _ _ hl hr ha hc₁ _ _ hc₂ hs _ hb =>
+    exact (loadV hl).trans ((reveal hr).trans ((volAbi ha).trans ((conv hc₁).trans ((conv hc₂).trans ((store hs).trans (volAbi hb))))))
+  | ptrCompound _ _ _ hl hr ha _ hs _ hb | ptrIncDec _ _ hl hr ha _ hs _ hb
+  | vmPtrCompound _ _ _ hl hr ha _ hs _ hb | vmPtrIncDec _ _ hl hr ha _ hs _ hb =>
+    exact (loadV hl).trans ((reveal hr).trans ((volAbi ha).trans ((commitAdd _ _ _).trans ((store hs).trans (volAbi hb)))))
+  | incDec _ _ _ _ _ hl hr ha _ hs _ hb =>
+    exact (loadV hl).trans ((reveal hr).trans ((volAbi ha).trans ((store hs).trans (volAbi hb))))
 
 end TyKeep
 

@@ -889,12 +889,13 @@ theorem checkNoreturn_rewriteProg (N : List String) (P : Program) :
 theorem checkIncomplete_rewriteProg (N : List String) (P : Program) :
     checkIncomplete (rewriteProg N P) = checkIncomplete P := rfl
 
-theorem volMemberRoot_rewriteProg (N : List String) (P : Program) (e : Expr) :
-    volMemberRoot (rewriteProg N P) e = volMemberRoot P e := by
+theorem volMemberRoot_rewriteProg (N : List String) (P : Program) (b : FunctionBody) (e : Expr) :
+    volMemberRoot (rewriteProg N P) b e = volMemberRoot P b e := by
   unfold volMemberRoot
   split
   · rw [find_rewriteProg]
     cases P.globals.toList.find? _ <;> simp only [Option.map, rewriteCommon_type, rewriteCommon_name]
+  · rfl
   · rfl
 
 theorem checkVolMembers_rewriteProg (N : List String) (P : Program) :

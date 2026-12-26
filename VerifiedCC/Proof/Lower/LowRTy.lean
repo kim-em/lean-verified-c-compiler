@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.Rvalue
 import VerifiedCC.Proof.Lower.Code
+import VerifiedCC.Proof.Lower.BfPins
 import VerifiedCC.Proof.Lower.BitOps
 import VerifiedCC.Proof.Lower.VolTyped
 import VerifiedCC.Proof.Lower.VlaTyped
@@ -128,6 +129,11 @@ theorem lowR_valOkAt {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx}
       cases am
       · atom_untyped ht
       · simp only [Typed.node'] at ht; exact valOkAt_none (sliceAt_void ht)
+    -- bf: generalised by BF-4b
+    | bfload => bf_untyped ht
+    | bfassign => bf_untyped ht
+    | bfcompound => bf_untyped ht
+    | bfincDec => bf_untyped ht
     | @vlaSizeof _ _ sz _ _ _ _ _ _ _ hs =>
       cases va
       · exact (typed_not_vlaNode ht0 trivial).elim
@@ -639,6 +645,11 @@ theorem lowR_valOkTAt {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx
       · atom_untyped ht
       · simp only [Typed.fltNode, Bool.false_eq_true, ↓reduceIte, Typed.node'] at ht
         exact ⟨valOkAt_none (sliceAt_void ht), fltOk_none (isVoidTy_flt? ht)⟩
+    -- bf: generalised by BF-4b
+    | bfload => bf_untyped ht
+    | bfassign => bf_untyped ht
+    | bfcompound => bf_untyped ht
+    | bfincDec => bf_untyped ht
     | @vlaSizeof _ _ sz _ _ _ _ _ _ _ hs =>
       cases va
       · exact (typed_not_vlaNode ht0 trivial).elim

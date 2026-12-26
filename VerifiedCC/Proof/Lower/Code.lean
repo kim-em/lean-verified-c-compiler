@@ -469,6 +469,52 @@ inductive LowRAt (X : ECtx) : Bool → Ast.Expr → Nat → List St → Option A
   /-- `atomic_signal_fence` (`C.AtomicStep.signalFence`): `asfence`, which
   selection drops. -/
   | asfence {fl o ty c l n} : LowRAt X fl (.mk (.atomicSignalFence o) ty c l) n [.instr (.asfence o)] none n
+  -- docs/design/BITFIELDS.md, BF-4a: the bit-field accesses, through
+  -- the structure's address (`Lower.bfAcc`).
+  /-- The lvalue conversion of a bit-field (`C.Red.bfLoad`): `bfload`. -/
+  | bfload {fl x c' i bty c₀ l₀ cf fe rp ty c l n code a n₁ bf sz w s} : LowLAt X fl x n code a n₁ →
+      bfAcc X.T X.P.enums X.P.composites c' i bty x.ty.quals.volatile fl = some (bf, sz, w, s) →
+      LowRAt X fl (.mk (.conv .lvalue (.mk (.bitField x c' i) bty c₀ l₀) cf fe rp) ty c l) n
+        (code ++ [.instr (.bfload (⟨n₁⟩ : Temp (.int w s)) a bf sz)]) (some ⟨.int w s, .temp ⟨n₁⟩⟩) (n₁ + 1)
+  /-- A store to a bit-field (`C.Red.bfAssign`, `bfAssignIndet`): `bfstore`,
+  then the value read back (`Lower.bfStoreI`). -/
+  | bfassign {fl x c' i bty c₀ l₀ rv ty c l n cl a n₁ cr n₂ bf sz w s} {v : IR.Expr (.int w s)} : LowLAt X fl x n cl a n₁ →
+      bfAcc X.T X.P.enums X.P.composites c' i bty x.ty.quals.volatile fl = some (bf, sz, w, s) →
+      LowRAt X fl rv n₁ cr (some ⟨.int w s, v⟩) n₂ →
+      LowRAt X fl (.mk (.assign (.mk (.bitField x c' i) bty c₀ l₀) rv) ty c l) n
+        (cl ++ cr ++ [.instr (.bfstore a v bf sz false), .instr (.bfload (⟨n₂⟩ : Temp (.int w s)) a bf sz)])
+        (some ⟨.int w s, .temp ⟨n₂⟩⟩) (n₂ + 1)
+  /-- A compound assignment to a bit-field (`C.Red.bfCompound`), in an
+  integer computation type: as `compound`, with `bfload` and `bfstore`,
+  then the value read back. -/
+  | bfcompound {fl op k x c' i bty c₀ l₀ rv ct tc fc fe ty c l n cl a n₁ cr vr n₂ bf sz w s wc sc er} :
+      LowLAt X fl x n cl a n₁ →
+      bfAcc X.T X.P.enums X.P.composites c' i bty x.ty.quals.volatile fl = some (bf, sz, w, s) →
+      LowRAt X fl rv n₁ cr (some vr) n₂ → styOf? X.P.enums X.T ct.ty fl = some (.int wc sc) → KindR k (.int wc sc) →
+      ArithR op ⟨.int wc sc, .temp ⟨n₂ + 1⟩⟩ vr ⟨.int wc sc, er⟩ →
+      LowRAt X fl (.mk (.compoundAssign op k (.mk (.bitField x c' i) bty c₀ l₀) rv ct tc fc fe) ty c l) n
+        (cl ++ cr ++ [.instr (.bfload (⟨n₂⟩ : Temp (.int w s)) a bf sz),
+          .instr (.set (⟨n₂ + 1⟩ : Temp (.int wc sc)) (.conv (.temp (⟨n₂⟩ : Temp (.int w s))))),
+          .instr (.set (⟨n₂ + 2⟩ : Temp (.int wc sc)) er),
+          .instr (.set (⟨n₂ + 3⟩ : Temp (.int w s)) (.conv (.temp (⟨n₂ + 2⟩ : Temp (.int wc sc))))),
+          .instr (.bfstore a (.temp (⟨n₂ + 3⟩ : Temp (.int w s))) bf sz false),
+          .instr (.bfload (⟨n₂ + 4⟩ : Temp (.int w s)) a bf sz)])
+        (some ⟨.int w s, .temp ⟨n₂ + 4⟩⟩) (n₂ + 5)
+  /-- `++`/`--` of a bit-field (`C.Red.bfIncDec`): as `incDec`, with
+  `bfload` and `bfstore`; a prefix operator's value read back. -/
+  | bfincDec {fl pre inc x c' i bty c₀ l₀ k ct fe ty c l n cl a n₁ bf sz w s wc sc} :
+      LowLAt X fl x n cl a n₁ →
+      bfAcc X.T X.P.enums X.P.composites c' i bty x.ty.quals.volatile fl = some (bf, sz, w, s) →
+      styOf? X.P.enums X.T ct.ty fl = some (.int wc sc) → KindR k (.int wc sc) →
+      LowRAt X fl (.mk (.incDec pre inc (.mk (.bitField x c' i) bty c₀ l₀) k ct fe) ty c l) n
+        (cl ++ [.instr (.bfload (⟨n₁⟩ : Temp (.int w s)) a bf sz),
+          .instr (.set (⟨n₁ + 1⟩ : Temp (.int wc sc)) (.conv (.temp (⟨n₁⟩ : Temp (.int w s))))),
+          .instr (.set (⟨n₁ + 2⟩ : Temp (.int wc sc))
+            (.bin (if inc then .add else .sub) (.temp ⟨n₁ + 1⟩) (constOf wc sc 1))),
+          .instr (.set (⟨n₁ + 3⟩ : Temp (.int w s)) (.conv (.temp (⟨n₁ + 2⟩ : Temp (.int wc sc))))),
+          .instr (.bfstore a (.temp (⟨n₁ + 3⟩ : Temp (.int w s))) bf sz false),
+          .instr (.bfload (⟨n₁ + 4⟩ : Temp (.int w s)) a bf sz)])
+        (some (if pre then ⟨.int w s, .temp ⟨n₁ + 4⟩⟩ else ⟨.int w s, .temp ⟨n₁⟩⟩)) (n₁ + 5)
   -- The floats slice (`floats`; docs/design/FLOATS.md, *Status (floats
   -- PR 3b-1)*).
   /-- A `float` constant: its bit pattern (`Red.floatConst`). -/

@@ -263,7 +263,7 @@ theorem getBytes_drop (blk : Block) (off n k : Nat) :
 
 theorem readOK_heap {blk : Block} (hok : HeapOK blk) {j : Nat} (hj : j < 5000) (t : Nat) (ht : t = 0 ∨ t = 4) :
     ReadOK blk (8 * j + t) 4 4 :=
-  ⟨by decide, hok.alive, hok.isObject, by rw [hok.size]; omega, by rw [hok.align]; decide,
+  ⟨by decide, hok.alive, hok.isObject, by rw [hok.size]; omega, .inl (by rw [hok.align]; decide),
     ⟨2 * j + t / 4, by omega⟩, by decide, hok.vol⟩
 
 /-- **A member of record `j` is a writable slot** of 4 bytes at

@@ -22,10 +22,15 @@ of optional rules (each carries its proofs), with no proof per tile:
   writing no register but its own scratch registers (`TileOK`), from
   the holes' tiles (by induction on the expression's size, `ExprSound`
   of the rule, and `ScratchSsa`'s writes for the frame);
-* `selInstr_flat`: for an instruction other than a call, where the flat
+* `tileInstr_flat`: for an instruction the tiler lowers, where the flat
   semantics runs it by `FAct.instr` (never a volatile access, `FAct.vinstr`'s), its tile runs to the same memory with the
   registers holding the new temporaries (`InstrSound`, and
-  `ScratchSsa`'s writes: only scratch registers and the destination).
+  `ScratchSsa`'s writes: only scratch registers and the destination);
+  it requires `isVa = false` and `isBf = false`;
+* the varargs builtins' fixed-rule code (`vaStart_flat`, `vaCopy_flat`,
+  `vaArg_flat`). Their dispatcher, `selInstr_flat` (every straight-line
+  instruction's code), is in `Proof/Select/BitField.lean`, with the
+  bit-field accesses' lemmas.
 
 Owner: lane D.
 -/
@@ -240,7 +245,7 @@ theorem exec_frame {a : Act} {m : FMem} {i : Mx.Instr} {ρ : Regs} {m' : FMem}
     simp only [exec, Res.bind_eq_ok, Res.pure_eq, Res.ok.injEq, Prod.mk.injEq] at h
     obtain ⟨_, -, _, -, _, -, rfl, -⟩ := h
     rfl
-  | axchg w d x s | axadd _ w d x s =>
+  | axchg w d x s | axadd _ w d x s | aloop _ w d x s =>
     simp only [exec, Res.bind_eq_ok, Res.pure_eq, Res.ok.injEq, Prod.mk.injEq] at h
     obtain ⟨_, -, _, -, _, -, rfl, -⟩ := h
     exact Regs.setW_other _ _ _ (by simpa [Instr.defs] using hr)
@@ -544,7 +549,7 @@ theorem regsHold_instr {fa : Cfg.FAct} {i : IR.Instr} {temps : FTemps} {ρ₀ ρ
 /-- Where the flat semantics runs a straight-line instruction, its tile
 runs to the same memory, with the registers holding the new temporaries. -/
 theorem tileInstr_flat (opt : List Rule) {m : FMem} {fa : Cfg.FAct} {a : Act} (h : ActRel fa a) (i : IR.Instr)
-    (hs : Legal i) (hva : i.isVa = false) {temps : FTemps} {m' : FMem}
+    (hs : Legal i) (hva : i.isVa = false) (hbf : i.isBf = false) {temps : FTemps} {m' : FMem}
     (hi : fa.instr FL R (fun x => !writable P FL a.heap x) m i = some (temps, m')) (k : Nat) :
     ∃ ρ', execs P FL R a m (tileInstr opt i k).1 = .ok (ρ', m') ∧ RegsHold (ofFTemps temps) ρ' := by
   unfold tileInstr
@@ -570,8 +575,9 @@ theorem tileInstr_flat (opt : List Rule) {m : FMem} {fa : Cfg.FAct} {a : Act} (h
   · rename_i f hsig
     cases i <;> simp only [sigOf, reduceCtorEq] at hsig
     -- The dynamic pointer operations are not `Legal` (until PR 5); the
-    -- varargs builtins are `selInstr`'s own.
+    -- varargs builtins and the bit-field accesses are `selInstr`'s own.
     all_goals first | (simp [Legal, ScaleLegal] at hs; done) | (simp [IR.Instr.isVa] at hva; done) |
+      (simp [IR.Instr.isBf] at hbf; done) |
       simp [Cfg.FAct.instr] at hi
 
 /-! ### `va_start` -/
@@ -1181,30 +1187,11 @@ theorem vaArg_flat (opt : List Rule) {m : FMem} {fa : Cfg.FAct} {a : Act} (h : A
     execs_cons_ok e18]
   rfl
 
-/-- Every instruction that `FAct.instr` runs (not a call, not a volatile
-access): the flat result is the tile's, in the activation's function
-(`va_start`'s code is given the function's variadic offsets). -/
-theorem selInstr_flat (opt : List Rule) {m : FMem} {fa : Cfg.FAct} {a : Act} (h : ActRel fa a) (i : IR.Instr)
-    (hs : Legal i) {temps : FTemps} {m' : FMem}
-    (hi : fa.instr FL R (fun x => !writable P FL a.heap x) m i = some (temps, m')) (k : Nat) :
-    ∃ ρ', execs P FL R a m (selInstr opt fa.fn.va i k).1 = .ok (ρ', m') ∧ RegsHold (ofFTemps temps) ρ' := by
-  cases i with
-  | call | vload | vstore => simp [Cfg.FAct.instr] at hi
-  | vaStart p => exact vaStart_flat opt h p hi k
-  | vaArg x p fn => exact vaArg_flat opt h x p fn hi k
-  | vaEnd p =>
-    simp only [Cfg.FAct.instr, Option.pure_def, Option.some.injEq, Prod.mk.injEq] at hi
-    obtain ⟨rfl, rfl⟩ := hi
-    exact ⟨a.regs, rfl, h.regs⟩
-  | vaCopy d s => exact vaCopy_flat opt h d s hi k
-  | aload | astore | armw | afence | asfence => exact hs.elim
-  | _ => rw [selInstr_tile opt _ (fun _ _ _ _ h => by cases h) rfl rfl rfl]; exact tileInstr_flat opt h _ hs rfl hi k
 
 /-- A straight-line instruction's tile is never empty (but for milestone
 9's dynamic pointer arithmetic, refused by `ShapeExtra` until its PR 5,
-and the bit-field accesses, refused until BF-2 (docs/design/BITFIELDS.md),
-whose rule emits no code; the varargs builtins and the atomic operations
-are `selInstr`'s own). -/
+whose rule emits no code; the varargs builtins, the atomic operations
+and the bit-field accesses are `selInstr`'s own). -/
 theorem tileInstr_ne_nil (opt : List Rule) (i : IR.Instr) (hi : ∀ dst f sig args, i ≠ .call dst f sig args)
     (hv : Cfg.isVol i = false) (hd : i.isDyn = false) (ha : i.isAtomic = false) (hbf : i.isBf = false)
     (hva : i.isVa = false)
@@ -1230,12 +1217,12 @@ theorem tileInstr_ne_nil (opt : List Rule) (i : IR.Instr) (hi : ∀ dst f sig ar
 
 /-- The code of an instruction other than an atomic operation (whose
 step is `Select.item_atom`'s) is never empty (but for milestone 9's
-dynamic pointer arithmetic and the bit-field accesses, as
-`tileInstr_ne_nil`, `va_end`, which has no code, and
+dynamic pointer arithmetic, as `tileInstr_ne_nil`, `va_end`, which has
+no code, and
 `va_start` in a function that is not variadic, where the flat
 `va_start` is undefined). -/
 theorem selInstr_ne_nil (opt : List Rule) (va : VaOffs) (i : IR.Instr) (hd : i.isDyn = false)
-    (ha : i.isAtomic = false) (hbf : i.isBf = false) (hvs : ∀ p, i = .vaStart p → va.isSome = true)
+    (ha : i.isAtomic = false) (hvs : ∀ p, i = .vaStart p → va.isSome = true)
     (hve : ∀ p, i ≠ .vaEnd p)
     (k : Nat) :
     (selInstr opt va i k).1 ≠ [] := by
@@ -1248,7 +1235,8 @@ theorem selInstr_ne_nil (opt : List Rule) (va : VaOffs) (i : IR.Instr) (hd : i.i
   | vstore => rw [selInstr_vstore]; exact List.append_ne_nil_of_right_ne_nil _ (List.cons_ne_nil _ _)
   | ptrAddDyn | ptrDiffDyn => simp [IR.Instr.isDyn] at hd
   | aload | astore | armw | afence | asfence => simp [IR.Instr.isAtomic] at ha
-  | bfload | bfstore => simp [IR.Instr.isBf] at hbf
+  | bfload => rw [selInstr_bfload]; exact List.append_ne_nil_of_right_ne_nil _ (List.cons_ne_nil _ _)
+  | bfstore => rw [selInstr_bfstore]; exact List.append_ne_nil_of_right_ne_nil _ (List.cons_ne_nil _ _)
   | vaArg => rw [selInstr_vaArg]; exact List.append_ne_nil_of_right_ne_nil _ (List.cons_ne_nil _ _)
   | vaStart p =>
     obtain ⟨⟨gp, fp, o⟩, hv⟩ := Option.isSome_iff_exists.mp (hvs p rfl)
@@ -1256,7 +1244,7 @@ theorem selInstr_ne_nil (opt : List Rule) (va : VaOffs) (i : IR.Instr) (hd : i.i
     exact List.append_ne_nil_of_right_ne_nil _ (List.cons_ne_nil _ _)
   | vaEnd p => exact absurd rfl (hve p)
   | vaCopy => rw [selInstr_vaCopy]; exact List.append_ne_nil_of_right_ne_nil _ (List.cons_ne_nil _ _)
-  | _ => rw [selInstr_tile opt va (fun _ _ _ _ h => by cases h) rfl rfl rfl]
-         exact tileInstr_ne_nil opt _ (fun _ _ _ _ h => by cases h) rfl hd ha hbf rfl k
+  | _ => rw [selInstr_tile opt va (fun _ _ _ _ h => by cases h) rfl rfl rfl rfl]
+         exact tileInstr_ne_nil opt _ (fun _ _ _ _ h => by cases h) rfl hd ha rfl rfl k
 
 end VerifiedCC.Backend.X64.Select

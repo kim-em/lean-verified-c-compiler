@@ -26,7 +26,7 @@ nothing. The rule records it as a placement constraint
 (`Mem.observe`), so evaluating a condition may change the memory, but
 only so: the memory it ends in is `Observed` from the one it started in.
 An observed memory has the same blocks with the same contents
-(`Observed.cellsEq`), so the same evaluator results
+(`Observed.cellsLE`), so the same evaluator results
 (`Observed.condVal_eq` and the like), and the same consistent
 placements (`Observed.consistent_iff`): every constraint it adds holds
 in every placement. Only its list of constraints differs, which what
@@ -105,6 +105,8 @@ theorem constraints {m m' : Mem} (h : Observed m m') :
 theorem cellsEq {m m' : Mem} (h : Observed m m') : CellsEq m' m := by
   intro b; simp [shapeOf, h.blocks]
 
+theorem cellsLE {m m' : Mem} (h : Observed m m') : CellsLE m' m := h.cellsEq.le
+
 theorem pureVal_eq {X : Ctx} {m m' : Mem} (h : Observed m m') (e : Ast.Expr) : pureVal X m' e = pureVal X m e :=
   pureVal_cellsEq h.cellsEq e
 
@@ -158,10 +160,10 @@ def ptrRelVal (m : Mem) (o : CmpOp) : Option Ptr → Option Ptr → Option Int
     else none
   | _, _ => none
 
-theorem ptrRelVal_cellsEq {m₁ m : Mem} (h : CellsEq m₁ m) (o : CmpOp) (p q : Option Ptr) :
+theorem ptrRelVal_cellsLE {m₁ m : Mem} (h : CellsLE m₁ m) (o : CmpOp) (p q : Option Ptr) :
     ptrRelVal m₁ o p q = ptrRelVal m o p q := by
   unfold ptrRelVal
-  split <;> simp [liveObjB_liveAlike h.liveAlike]
+  split <;> simp [liveObjB_liveLE h.liveLE]
 
 /-- **The truth of a pointer** (`Mem.ptrTruth`, as `truth` takes it: C17
 6.5.3.3p5, 6.5.13p3, 6.5.14p3 and 6.5.15p4 compare the operand with 0):
@@ -231,17 +233,17 @@ theorem aliveB_iff {m : Mem} {b : BlockId} : m.aliveB b = true ↔ m.isAlive b :
   unfold Mem.aliveB Mem.isAlive
   cases h : m.blocks b <;> simp
 
-theorem aliveB_cellsEq {m₁ m : Mem} (h : CellsEq m₁ m) (b : BlockId) : m₁.aliveB b = m.aliveB b := by
-  rcases shapeOf_eq (h b) with ⟨h₁, h₂⟩ | ⟨blk₁, blk, h₁, h₂, -, -, ha, -⟩ <;> simp [Mem.aliveB, *]
+theorem aliveB_cellsLE {m₁ m : Mem} (h : CellsLE m₁ m) (b : BlockId) : m₁.aliveB b = m.aliveB b := by
+  rcases (h b).core with ⟨h₁, h₂⟩ | ⟨blk₁, blk, h₁, h₂, -, -, ha, -⟩ <;> simp [Mem.aliveB, *]
 
-theorem ptrTruthVal_cellsEq {m₁ m : Mem} (h : CellsEq m₁ m) (p : Ptr) : ptrTruthVal m₁ p = ptrTruthVal m p := by
-  cases p <;> simp [ptrTruthVal, aliveB_cellsEq h]
+theorem ptrTruthVal_cellsLE {m₁ m : Mem} (h : CellsLE m₁ m) (p : Ptr) : ptrTruthVal m₁ p = ptrTruthVal m p := by
+  cases p <;> simp [ptrTruthVal, aliveB_cellsLE h]
 
-theorem opTruth_cellsEq {m₁ m : Mem} (h : CellsEq m₁ m) (t : QualType) (c : Option Int) (p : Option Ptr) :
+theorem opTruth_cellsLE {m₁ m : Mem} (h : CellsLE m₁ m) (t : QualType) (c : Option Int) (p : Option Ptr) :
     opTruth m₁ t c p = opTruth m t c p := by
   unfold opTruth; split
   · rfl
-  · split <;> cases p <;> simp [ptrTruthVal_cellsEq h]
+  · split <;> cases p <;> simp [ptrTruthVal_cellsLE h]
 
 theorem opTruth_int {m : Mem} {t : QualType} (h : intTy t = true) (c : Option Int) (p : Option Ptr) :
     opTruth m t c p = c := by
@@ -254,10 +256,10 @@ theorem condVal_cellsEq {X : Ctx} {m₁ m : Mem} (h : CellsEq m₁ m) (e : Ast.E
   | case12 e h₁ h₂ h₃ h₄ =>
     rw [condVal.eq_5 X m₁ e h₁ h₂ h₃ h₄, condVal.eq_5 X m e h₁ h₂ h₃ h₄]
     exact pureVal_cellsEq h e
-  | _ => simp_all [condVal, ptrVal_cellsEq h, aliveB_cellsEq h, ptrRelVal_cellsEq h, opTruth_cellsEq h]
+  | _ => simp_all [condVal, ptrVal_cellsEq h, aliveB_cellsLE h.le, ptrRelVal_cellsLE h.le, opTruth_cellsLE h.le]
 
 theorem opVal_cellsEq {X : Ctx} {m₁ m : Mem} (h : CellsEq m₁ m) (e : Ast.Expr) : opVal X m₁ e = opVal X m e := by
-  simp only [opVal, condVal_cellsEq h, ptrVal_cellsEq h, opTruth_cellsEq h]
+  simp only [opVal, condVal_cellsEq h, ptrVal_cellsEq h, opTruth_cellsLE h.le]
 
 /-- An observation keeps every condition's value (`c_exec`'s normal form
 rewrites with it, `CExec.observedLemmas`). -/
@@ -315,6 +317,99 @@ theorem condVal_ptrVal {X : Ctx} {m : Mem} {e : Ast.Expr} {v : Int} {p : Ptr} (h
   induction e using condVal.induct (X := X) (m := m) generalizing v with
   | case12 e h₁ h₂ h₃ h₄ => rw [condVal.eq_5 X m e h₁ h₂ h₃ h₄] at h; exact pureVal_ptrVal h hp
   | _ => simp [ptrVal] at hp
+
+theorem ptrRelVal_le {X : Ctx} {m₁ m : Mem} (h : CellsLE m₁ m) {o : CmpOp} {a b : Ast.Expr} {v : Int}
+    (hv : ptrRelVal m o (ptrVal X m a) (ptrVal X m b) = some v) :
+    ptrRelVal m₁ o (ptrVal X m₁ a) (ptrVal X m₁ b) = some v := by
+  rw [ptrRelVal_cellsLE h]
+  cases ha : ptrVal X m a with
+  | none => rw [ha] at hv; simp [ptrRelVal] at hv
+  | some p =>
+    cases hb : ptrVal X m b with
+    | none => rw [hb] at hv; cases p <;> simp [ptrRelVal] at hv
+    | some q => rw [ha, hb] at hv; rw [ptrVal_cellsLE h ha, ptrVal_cellsLE h hb]; exact hv
+
+theorem cmpPtr_le {X : Ctx} {m₁ m : Mem} (h : CellsLE m₁ m) {o : CmpOp} {a b : Ast.Expr} {v : Int}
+    (hv : (if o = .eq ∨ o = .ne then
+      match ptrVal X m a, ptrVal X m b with
+      | some (.blk b₁ o₁ _), some (.blk b₂ o₂ _) =>
+        if b₁ = b₂ ∧ m.aliveB b₁ = true then some (if (o₁ == o₂) = (o == .eq) then 1 else 0) else none
+      | _, _ => none
+    else ptrRelVal m o (ptrVal X m a) (ptrVal X m b)) = some v) :
+    (if o = .eq ∨ o = .ne then
+      match ptrVal X m₁ a, ptrVal X m₁ b with
+      | some (.blk b₁ o₁ _), some (.blk b₂ o₂ _) =>
+        if b₁ = b₂ ∧ m₁.aliveB b₁ = true then some (if (o₁ == o₂) = (o == .eq) then 1 else 0) else none
+      | _, _ => none
+    else ptrRelVal m₁ o (ptrVal X m₁ a) (ptrVal X m₁ b)) = some v := by
+  by_cases ho : o = .eq ∨ o = .ne
+  · simp only [ho, ite_true] at hv ⊢
+    cases ha : ptrVal X m a with
+    | none => simp [ha] at hv
+    | some p =>
+      cases hb : ptrVal X m b with
+      | none => rw [ha, hb] at hv; cases p <;> simp at hv
+      | some q =>
+        rw [ptrVal_cellsLE h ha, ptrVal_cellsLE h hb]; rw [ha, hb] at hv
+        simpa only [aliveB_cellsLE h] using hv
+  · simp only [ho, ite_false] at hv ⊢
+    exact ptrRelVal_le h hv
+
+/-- **The truth of an operand in `m` is its truth in a memory `m₁` that
+reads at least as `m` does**, given its value as a condition is kept. -/
+theorem opTruth_le {X : Ctx} {m₁ m : Mem} (h : CellsLE m₁ m) {e : Ast.Expr}
+    (hc : ∀ v, condVal X m e = some v → condVal X m₁ e = some v) {x : Int}
+    (hx : opTruth m e.ty (condVal X m e) (ptrVal X m e) = some x) :
+    opTruth m₁ e.ty (condVal X m₁ e) (ptrVal X m₁ e) = some x := by
+  cases hce : condVal X m e with
+  | some v => rw [hce] at hx; simp only [opTruth_some, Option.some.injEq] at hx; subst hx; rw [hc _ hce]; rfl
+  | none =>
+    rw [hce] at hx
+    obtain ⟨q, r, ht, hp, hr⟩ := opTruth_none hx
+    have hp' := ptrVal_cellsLE h hp
+    have hc' : condVal X m₁ e = none := by
+      cases h' : condVal X m₁ e with
+      | none => rfl
+      | some w => exact (condVal_ptrVal h' hp').elim
+    rw [hc', hp']; simp [opTruth, ht, ptrTruthVal_cellsLE h, hr]
+
+/-- **A condition's value in `m` is its value in a memory `m₁` that reads
+at least as `m` does** (`CellsLE`). -/
+theorem condVal_cellsLE {X : Ctx} {m₁ m : Mem} (h : CellsLE m₁ m) (e : Ast.Expr) :
+    ∀ v, condVal X m e = some v → condVal X m₁ e = some v := by
+  induction e using condVal.induct (X := X) (m := m) with
+  | case12 e h₁ h₂ h₃ h₄ =>
+    intro v hv
+    rw [condVal.eq_5 X m e h₁ h₂ h₃ h₄] at hv
+    rw [condVal.eq_5 X m₁ e h₁ h₂ h₃ h₄]
+    exact pureVal_cellsLE h hv
+  | _ =>
+    intro v hv
+    simp only [condVal] at hv ⊢
+    first
+      | (simp at hv; done)
+      | exact cmpPtr_le h hv
+      | (obtain ⟨_, hx, rfl⟩ := Option.map_eq_some_iff.mp hv
+         mono_facts [opTruth_le h]
+         simp only [*, Option.map_some])
+      | (split at hv
+         · rename_i x hx
+           first
+             | (simp_all; done)
+             | (mono_facts [opTruth_le h]
+                rw [hm]; dsimp only
+                split at hv <;> rename_i h0 <;> simp only [h0, ite_true, ite_false] <;>
+                  first
+                    | exact hv
+                    | (obtain ⟨_, hy, rfl⟩ := Option.map_eq_some_iff.mp hv
+                       mono_facts [opTruth_le h]
+                       rw [hm]; rfl)
+                    | (simp_all; done))
+         · cases hv)
+
+theorem opVal_cellsLE {X : Ctx} {m₁ m : Mem} (h : CellsLE m₁ m) {e : Ast.Expr} {x : Int}
+    (hx : opVal X m e = some x) : opVal X m₁ e = some x :=
+  opTruth_le h (condVal_cellsLE h e) hx
 
 /-- A pointer comparison of two pointers into one live block: `==` or
 `!=`, or a relational one (`<`, `>`, `<=`, `>=`, C17 6.5.8p5) of two
@@ -455,24 +550,28 @@ theorem CE.src_op {X : Ctx} {m : Mem} {a : Ast.Expr} {x : Int} (h : opVal X m a 
     exact .ptr (by simp [h]) (by simp [hp]) (.src (good_of_ptrVal hp))
 
 /-- A condition stays one in a memory with the same cells. -/
-theorem CE.cellsEq {X : Ctx} {m' m : Mem} (hc : CellsEq m' m) {e : Ast.Expr} {r : RExpr} (h : CE X m e r) :
+theorem CE.cellsLE {X : Ctx} {m' m : Mem} (hc : CellsLE m' m) {e : Ast.Expr} {r : RExpr} (h : CE X m e r) :
     CE X m' e r := by
-  have hv := condVal_cellsEq (X := X) hc
-  have ho := opVal_cellsEq (X := X) hc
+  have hv : ∀ e v, condVal X m e = some v → condVal X m' e = some v := condVal_cellsLE hc
+  have ho : ∀ e x, opVal X m e = some x → opVal X m' e = some x := fun _ _ hx => opVal_cellsLE hc hx
+  have hvS : ∀ e, (condVal X m e).isSome → (condVal X m' e).isSome := fun e he => by
+    obtain ⟨v, hv'⟩ := Option.isSome_iff_exists.mp he; simp [hv _ _ hv']
+  have hoS : ∀ e, (opVal X m e).isSome → (opVal X m' e).isSome := fun e he => by
+    obtain ⟨v, hv'⟩ := Option.isSome_iff_exists.mp he; simp [ho _ _ hv']
   induction h with
-  | pure hp he => exact .pure (by rw [pureVal_cellsEq hc]; exact hp) (he.liveAlike hc.liveAlike)
-  | src hs => exact .src (by rw [hv]; exact hs)
-  | val hs hf => exact .val (by rw [hv]; exact hs) hf
-  | ptr hs hp he => exact .ptr (by rw [ho]; exact hs) (by rw [ptrVal_cellsEq hc]; exact hp) (he.liveAlike hc.liveAlike)
-  | ptrEq hs ha hb => exact .ptrEq (by rw [hv]; exact hs) (ha.liveAlike hc.liveAlike) (hb.liveAlike hc.liveAlike)
-  | logNot hs _ ih => exact .logNot (by rw [hv]; exact hs) ih
-  | logAnd hs _ ih => exact .logAnd (by rw [hv]; exact hs) ih
-  | logOr hs _ ih => exact .logOr (by rw [hv]; exact hs) ih
-  | andR hs hx h0 hf _ ih => exact .andR (by rw [hv]; exact hs) (by rw [ho]; exact hx) h0 hf ih
-  | orR hs hx hf _ ih => exact .orR (by rw [hv]; exact hs) (by rw [ho]; exact hx) hf ih
+  | pure hp he => exact .pure (by first | exact pureVal_cellsLE hc hp | exact (vals_liveLE hc.liveLE).1 _ _ hp | (obtain ⟨v, hv'⟩ := Option.isSome_iff_exists.mp hp; simp [pureVal_cellsLE hc hv'])) (he.liveLE hc.liveLE)
+  | src hs => exact .src (by first | exact hv _ _ hs | exact hvS _ hs)
+  | val hs hf => exact .val (by first | exact hv _ _ hs | exact hvS _ hs) hf
+  | ptr hs hp he => exact .ptr (by first | exact ho _ _ hs | exact hoS _ hs) (by first | exact ptrVal_cellsLE hc hp | (obtain ⟨v, hv'⟩ := Option.isSome_iff_exists.mp hp; simp [ptrVal_cellsLE hc hv'])) (he.liveLE hc.liveLE)
+  | ptrEq hs ha hb => exact .ptrEq (by first | exact hv _ _ hs | exact hvS _ hs) (ha.liveLE hc.liveLE) (hb.liveLE hc.liveLE)
+  | logNot hs _ ih => exact .logNot (by first | exact hv _ _ hs | exact hvS _ hs) ih
+  | logAnd hs _ ih => exact .logAnd (by first | exact hv _ _ hs | exact hvS _ hs) ih
+  | logOr hs _ ih => exact .logOr (by first | exact hv _ _ hs | exact hvS _ hs) ih
+  | andR hs hx h0 hf _ ih => exact .andR (by first | exact hv _ _ hs | exact hvS _ hs) (by first | exact ho _ _ hx | exact hoS _ hx) h0 hf ih
+  | orR hs hx hf _ ih => exact .orR (by first | exact hv _ _ hs | exact hvS _ hs) (by first | exact ho _ _ hx | exact hoS _ hx) hf ih
 
 theorem CE.observed {X : Ctx} {m m' : Mem} (ho : Observed m m') {e : Ast.Expr} {r : RExpr} (h : CE X m e r) :
-    CE X m' e r := h.cellsEq ho.cellsEq
+    CE X m' e r := h.cellsLE ho.cellsLE
 
 /-! ### The work left in a condition -/
 
@@ -1016,7 +1115,7 @@ theorem plug_red_CE {X : Ctx} {m m' : Mem} {e : Ast.Expr} {r r₀ x r' : RExpr} 
 
 /-- **A redex of the slice in a partly evaluated condition has a step**,
 also in a memory with the same cells. -/
-theorem progress_CE {X : Ctx} {m₁ m : Mem} (hce : CellsEq m₁ m) {e : Ast.Expr} {r : RExpr} (h : CE X m e r)
+theorem progress_CE {X : Ctx} {m₁ m : Mem} (hce : CellsLE m₁ m) {e : Ast.Expr} {r : RExpr} (h : CE X m e r)
     (hs : RedInSlice X.L.target (X.L.enums X.act.unit) r) : ∃ r' m', Red X r m₁ r' m' := by
   cases h with
   | pure _ hp => exact progress_slice hce hp hs
@@ -1030,40 +1129,40 @@ theorem progress_CE {X : Ctx} {m₁ m : Mem} (hce : CellsEq m₁ m) {e : Ast.Exp
       obtain ⟨pb, fb, hpb', hfb, rfl⟩ := hb.done_ptr (hs.1 _ (by simp)) (by simp [hpb])
       rw [hpa] at hpa'; cases hpa'
       rw [hpb] at hpb'; cases hpb'
-    · have hal₁ : m₁.isAlive bk := aliveB_iff.mp (by rw [aliveB_cellsEq hce]; exact aliveB_iff.mpr hal)
+    · have hal₁ : m₁.isAlive bk := aliveB_iff.mp (by rw [aliveB_cellsLE hce]; exact aliveB_iff.mpr hal)
       exact ⟨_, _, .ptrEq ho (noConflict_reads (by simp [hfa, hfb])) (Mem.PtrEq.sameBlock hal₁)⟩
-    · have hlo₁ : m₁.isLiveObject bk := liveObjB_iff.mp (by rw [liveObjB_liveAlike hce.liveAlike]; exact liveObjB_iff.mpr hlo)
+    · have hlo₁ : m₁.isLiveObject bk := liveObjB_iff.mp (by rw [liveObjB_liveLE hce.liveLE]; exact liveObjB_iff.mpr hlo)
       have ho' : o = .lt ∨ o = .gt ∨ o = .le ∨ o = .ge := by cases o <;> simp_all
       exact ⟨_, _, .ptrRel ho' (noConflict_reads (by simp [hfa, hfb])) (Mem.SameObj.blk hlo₁)⟩
   | ptr _ _ hp => exact progress_slice hce hp hs
   | logNot hv hk =>
     obtain ⟨v, hv⟩ := isSome_iff.mp hv
     obtain ⟨x, hx, -⟩ := condVal_logNot_inv hv
-    obtain ⟨w, fp, rfl, -, ht⟩ := (hk.cellsEq hce).done_truth (hs.1 _ (by simp)) (by rw [opVal_cellsEq hce]; exact hx)
+    obtain ⟨w, fp, rfl, -, ht⟩ := (hk.cellsLE hce).done_truth (hs.1 _ (by simp)) (opVal_cellsLE hce hx)
     exact ⟨_, _, .logNot ht⟩
   | logAnd hv hk =>
     obtain ⟨v, hv⟩ := isSome_iff.mp hv
     obtain ⟨x, hx, -⟩ := condVal_logAnd_inv hv
-    obtain ⟨w, fp, rfl, -, ht⟩ := (hk.cellsEq hce).done_truth (hs.1 _ (by simp)) (by rw [opVal_cellsEq hce]; exact hx)
+    obtain ⟨w, fp, rfl, -, ht⟩ := (hk.cellsLE hce).done_truth (hs.1 _ (by simp)) (opVal_cellsLE hce hx)
     exact ⟨_, _, .logAndL ht⟩
   | logOr hv hk =>
     obtain ⟨v, hv⟩ := isSome_iff.mp hv
     obtain ⟨x, hx, -⟩ := condVal_logOr_inv hv
-    obtain ⟨w, fp, rfl, -, ht⟩ := (hk.cellsEq hce).done_truth (hs.1 _ (by simp)) (by rw [opVal_cellsEq hce]; exact hx)
+    obtain ⟨w, fp, rfl, -, ht⟩ := (hk.cellsLE hce).done_truth (hs.1 _ (by simp)) (opVal_cellsLE hce hx)
     exact ⟨_, _, .logOrL ht⟩
   | andR hv hx hx0 _ hk =>
     obtain ⟨v, hv⟩ := isSome_iff.mp hv
     obtain ⟨x', hx', -, h1⟩ := condVal_logAnd_inv hv
     rw [hx] at hx'; cases hx'
     obtain ⟨y, hy, -⟩ := h1 hx0
-    obtain ⟨w, fp, rfl, -, ht⟩ := (hk.cellsEq hce).done_truth hs (by rw [opVal_cellsEq hce]; exact hy)
+    obtain ⟨w, fp, rfl, -, ht⟩ := (hk.cellsLE hce).done_truth hs (opVal_cellsLE hce hy)
     exact ⟨_, _, .logR (.inl ⟨_, _, rfl⟩) ht⟩
   | orR hv hx _ hk =>
     obtain ⟨v, hv⟩ := isSome_iff.mp hv
     obtain ⟨x', hx', -, h1⟩ := condVal_logOr_inv hv
     rw [hx] at hx'; cases hx'
     obtain ⟨y, hy, -⟩ := h1 rfl
-    obtain ⟨w, fp, rfl, -, ht⟩ := (hk.cellsEq hce).done_truth hs (by rw [opVal_cellsEq hce]; exact hy)
+    obtain ⟨w, fp, rfl, -, ht⟩ := (hk.cellsLE hce).done_truth hs (opVal_cellsLE hce hy)
     exact ⟨_, _, .logR (.inr ⟨_, _, rfl⟩) ht⟩
 
 /-- **A partly evaluated condition that is not done has a redex with a
@@ -1098,7 +1197,7 @@ theorem exists_red_CE {X : Ctx} {m : Mem} {e : Ast.Expr} {r : RExpr} (h : CE X m
         obtain ⟨r₀, x, r', hpl, -, hr⟩ := exists_red hb hdb
         exact ⟨r₀, x, _, _, .kid (i := 1) rfl hpl, hr⟩
       | some fb =>
-        obtain ⟨r', m', hr⟩ := progress_CE (cellsEq_refl m) (.ptrEq hv ha hb)
+        obtain ⟨r', m', hr⟩ := progress_CE (cellsLE_refl m) (.ptrEq hv ha hb)
           ⟨by intro k hk; simp at hk; rcases hk with rfl | rfl <;> simp [hda, hdb], .inr (.inl rfl)⟩
         exact ⟨_, _, _, _, .here, hr⟩
   | @logNot a ty cat loc ka hv hk ih =>
@@ -1107,7 +1206,7 @@ theorem exists_red_CE {X : Ctx} {m : Mem} {e : Ast.Expr} {r : RExpr} (h : CE X m
       obtain ⟨r₀, x, r', m', hpl, hr⟩ := ih hdk
       exact ⟨r₀, x, _, _, .kid (i := 0) rfl hpl, hr⟩
     | some fp =>
-      obtain ⟨r', m', hr⟩ := progress_CE (cellsEq_refl m) (.logNot hv hk)
+      obtain ⟨r', m', hr⟩ := progress_CE (cellsLE_refl m) (.logNot hv hk)
         ⟨by intro k hk; simp at hk; subst hk; simp [hdk], by simp [NodeInSlice]⟩
       exact ⟨_, _, _, _, .here, hr⟩
   | @logAnd a b ty cat loc ka hv hk ih =>
@@ -1116,7 +1215,7 @@ theorem exists_red_CE {X : Ctx} {m : Mem} {e : Ast.Expr} {r : RExpr} (h : CE X m
       obtain ⟨r₀, x, r', m', hpl, hr⟩ := ih hdk
       exact ⟨r₀, x, _, _, .kid (i := 0) rfl hpl, hr⟩
     | some fp =>
-      obtain ⟨r', m', hr⟩ := progress_CE (cellsEq_refl m) (.logAnd hv hk)
+      obtain ⟨r', m', hr⟩ := progress_CE (cellsLE_refl m) (.logAnd hv hk)
         ⟨by intro k hk; simp at hk; subst hk; simp [hdk], by simp [NodeInSlice]⟩
       exact ⟨_, _, _, _, .here, hr⟩
   | @logOr a b ty cat loc ka hv hk ih =>
@@ -1125,7 +1224,7 @@ theorem exists_red_CE {X : Ctx} {m : Mem} {e : Ast.Expr} {r : RExpr} (h : CE X m
       obtain ⟨r₀, x, r', m', hpl, hr⟩ := ih hdk
       exact ⟨r₀, x, _, _, .kid (i := 0) rfl hpl, hr⟩
     | some fp =>
-      obtain ⟨r', m', hr⟩ := progress_CE (cellsEq_refl m) (.logOr hv hk)
+      obtain ⟨r', m', hr⟩ := progress_CE (cellsLE_refl m) (.logOr hv hk)
         ⟨by intro k hk; simp at hk; subst hk; simp [hdk], by simp [NodeInSlice]⟩
       exact ⟨_, _, _, _, .here, hr⟩
   | andR hv hx hx0 hf hk ih =>
@@ -1134,7 +1233,7 @@ theorem exists_red_CE {X : Ctx} {m : Mem} {e : Ast.Expr} {r : RExpr} (h : CE X m
       obtain ⟨r₀, x, r', m', hpl, hr⟩ := ih hdk
       exact ⟨r₀, x, _, _, .seqd hpl, hr⟩
     | some fp =>
-      obtain ⟨r', m', hr⟩ := progress_CE (cellsEq_refl m) (.andR hv hx hx0 hf hk) (by simp [RedInSlice, hdk])
+      obtain ⟨r', m', hr⟩ := progress_CE (cellsLE_refl m) (.andR hv hx hx0 hf hk) (by simp [RedInSlice, hdk])
       exact ⟨_, _, _, _, .here, hr⟩
   | orR hv hx hf hk ih =>
     cases hdk : RExpr.done _ with
@@ -1142,7 +1241,7 @@ theorem exists_red_CE {X : Ctx} {m : Mem} {e : Ast.Expr} {r : RExpr} (h : CE X m
       obtain ⟨r₀, x, r', m', hpl, hr⟩ := ih hdk
       exact ⟨r₀, x, _, _, .seqd hpl, hr⟩
     | some fp =>
-      obtain ⟨r', m', hr⟩ := progress_CE (cellsEq_refl m) (.orR hv hx hf hk) (by simp [RedInSlice, hdk])
+      obtain ⟨r', m', hr⟩ := progress_CE (cellsLE_refl m) (.orR hv hx hf hk) (by simp [RedInSlice, hdk])
       exact ⟨_, _, _, _, .here, hr⟩
 
 /-! ### No conflicts, no undefined behaviour -/
@@ -1181,7 +1280,7 @@ theorem CE.not_exprConflict {X : Ctx} {m : Mem} {e : Ast.Expr} {r : RExpr} (h : 
   · exact conflict_reads (he₀.kids_reads _ (List.mem_of_getElem? hi)) (he₀.kids_reads _ (List.mem_of_getElem? hj)) hcf
 
 theorem CE.not_redUB {X : Ctx} {m : Mem} {e : Ast.Expr} {r : RExpr} (h : CE X m e r) : ¬ RedUB X r m := by
-  have hpr : ∀ m₁, CellsEq m₁ m → RedInSlice X.L.target (X.L.enums X.act.unit) r → ∃ r' m', Red X r m₁ r' m' :=
+  have hpr : ∀ m₁, CellsLE m₁ m → RedInSlice X.L.target (X.L.enums X.act.unit) r → ∃ r' m', Red X r m₁ r' m' :=
     fun m₁ hc hs => progress_CE hc h hs
   intro hu
   cases h with
@@ -1190,14 +1289,14 @@ theorem CE.not_redUB {X : Ctx} {m : Mem} {e : Ast.Expr} {r : RExpr} (h : CE X m 
   | _ =>
     cases hu
     all_goals first
-      | exact ‹¬ ∃ _ _, _› (hpr _ (cellsEq_revealMore ‹_›) ‹_›)
+      | exact ‹¬ ∃ _ _, _› (hpr _ (cellsLE_revealMore ‹_›) ‹_›)
       | (cases ‹BFRedex _ _ _›; done)
       | simp_all [RedReadsPick, readTarget, accessed, NullptrRedex, vaAccessed, compoundLhs]
 
 theorem CE.inert {L : Linked} {a : Act} {m : Mem} {e : Ast.Expr} {r : RExpr} (h : CE ⟨L, a⟩ m e r) :
     Inert L a m r := by
   have hub := h.not_redUB
-  have hsl := progress_CE (cellsEq_refl m) h
+  have hsl := progress_CE (cellsLE_refl m) h
   cases h with
   | pure _ hp => exact hp.inert
   | ptr _ _ hp => exact hp.inert

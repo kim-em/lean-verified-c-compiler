@@ -1443,9 +1443,21 @@ theorem SInvGR.step (hU : UnitsAt ⟨fl, vo, va, am⟩ L) (hvv : va = true → v
     · exact .inl hl
     · exact .inr (plug_notLv hp hl fun _ => trivial)
   | volUB => trivial
-  | volRMW _ hp hv =>
-    obtain ⟨-, -, -, -, -, he, -⟩ := hs
-    exact ((plug_GR hp.plug he).1.not_volRMW hv).elim
+  | @volRMW _ _ _ _ _ _ _ _ _ _ evs _ _ hp hv =>
+    -- A volatile read-modify-write: its value, the memory kept
+    -- (`volRMW_pres`), its events recorded in the frames.
+    obtain ⟨hm, hact, P, B, hP, he, hh, hl, hc, hk⟩ := hs
+    obtain ⟨hm', hkp⟩ := (hm.recordEvs evs).pres (volRMW_pres hv)
+    have hp₁ := hp.plug
+    obtain ⟨-, hr'⟩ := plug_GR hp₁ he
+    have hnl := volRMW_not_isLv hv
+    obtain ⟨v, fp, rfl⟩ := volRMW_val hv
+    have h₁ := hp₁.holes
+    refine ⟨hm', hact.sk (Keep.sizeKeep hkp), P, B, hP, .inl (hr' .val (fun h => (hnl h).elim) (fun _ => trivial)
+      (by cases hv <;> rfl) (.inr fun _ => rfl)), by simp [RExpr.holes] at h₁; omega, ?_, .inl hc, hk⟩
+    rcases hl with hl | hl
+    · exact .inl hl
+    · exact .inr (plug_notLv hp₁ hl fun _ => trivial)
   | volRMWUB | volRMWReadConflictUB | asmVolRMWConflictUB | asmVolRMWConflictTmpsUB => trivial
   | atomic _ hp _ ha hro =>
     -- An atomic operation (`AtomOK`): its value, the memory kept
