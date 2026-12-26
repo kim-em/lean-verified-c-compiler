@@ -57,8 +57,8 @@ structure Facts (units : List Ast.Program) (output : String) where
   startup blocks of the symbols and string literals and leave a
   placement, is one the proofs start from. -/
   memOK_start : ∀ os, UnitOpts os units → ∀ {m : Mem} {cs : List PlaceCon}, InitMem (linkOf units os) m →
-    (∀ c ∈ cs, PtrBelow blocks c.p ∧ PtrBelow blocks c.q) → (∃ pl, Consistent { m with constraints := cs } pl) →
-      MemOK { m with constraints := cs }
+    (∀ c ∈ cs, PtrBelow blocks c.p ∧ PtrBelow blocks c.q) → ConsNoAmb cs →
+      (∃ pl, Consistent { m with constraints := cs } pl) → MemOK { m with constraints := cs }
   /-- `main`'s precondition on the memory at its entry, in the
   environment `env A`. -/
   Pre : List Compile.Opts → (Nat → Prop) → Mem → Prop

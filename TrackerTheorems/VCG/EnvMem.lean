@@ -102,11 +102,17 @@ theorem intToPtr_envAlloc {m : Mem} {n a : Nat} {v : BitVec 64} {q : Ptr} (hm : 
     omega
 
 theorem memOK_pushView {m : Mem} (h : MemOK m) : MemOK m.pushView :=
-  ⟨⟨h.minv.bounded, h.minv.died, h.minv.consistent⟩, h.clocked, h.cons, h.exposed, h.words, h.frags⟩
+  ⟨⟨h.minv.bounded, h.minv.died, h.minv.consistent⟩, h.clocked, h.cons, h.exposed, h.words, h.frags,
+    ⟨h.ambFresh.rep, h.ambFresh.below, h.ambFresh.pairs⟩, h.ambAdj⟩
 theorem memOK_popView {m : Mem} (h : MemOK m) : MemOK m.popView :=
-  ⟨⟨h.minv.bounded, h.minv.died, h.minv.consistent⟩, h.clocked, h.cons, h.exposed, h.words, h.frags⟩
+  ⟨⟨h.minv.bounded, h.minv.died, h.minv.consistent⟩, h.clocked, h.cons, h.exposed, h.words, h.frags,
+    ⟨h.ambFresh.rep, h.ambFresh.below, h.ambFresh.pairs⟩, h.ambAdj⟩
+/-- A fresh identifier issued (`Mem.bumpAmb`) keeps the ambiguities
+fresh: the ones held were below the old next. -/
 theorem memOK_bumpAmb {m : Mem} (h : MemOK m) : MemOK m.bumpAmb :=
-  ⟨⟨h.minv.bounded, h.minv.died, h.minv.consistent⟩, h.clocked, h.cons, h.exposed, h.words, h.frags⟩
+  ⟨⟨h.minv.bounded, h.minv.died, h.minv.consistent⟩, h.clocked, h.cons, h.exposed, h.words, h.frags,
+    ⟨fun k hk j hj => h.ambFresh.rep k (Nat.le_of_succ_le hk) j hj,
+      fun b₁ b₂ j ha => Nat.lt_succ_of_lt (h.ambFresh.below b₁ b₂ j ha), h.ambFresh.pairs⟩, h.ambAdj⟩
 
 /-- **A pointer returned by the environment** (`OfAbi.ptr`), at a pointer
 type to an object or `void`: the conversion of its address, the

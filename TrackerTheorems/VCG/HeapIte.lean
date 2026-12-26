@@ -81,7 +81,8 @@ theorem Chain.choice {m M : Mem} {sc : List (BlockId × Nat)} (h : Chain m sc M)
 
 /-- Nothing in `MemOK` reads choices. -/
 theorem _root_.VerifiedCC.Logic.MemOK.setChoice {M : Mem} (h : MemOK M) (f : Nat → Option Bool) : MemOK { M with ambChoice := f } :=
-  ⟨⟨h.minv.bounded, h.minv.died, h.minv.consistent⟩, h.clocked, h.cons, h.exposed, h.words, h.frags⟩
+  ⟨⟨h.minv.bounded, h.minv.died, h.minv.consistent⟩, h.clocked, h.cons, h.exposed, h.words, h.frags,
+    ⟨h.ambFresh.rep, h.ambFresh.below, h.ambFresh.pairs⟩, h.ambAdj⟩
 
 section
 variable {L : Linked} {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem}

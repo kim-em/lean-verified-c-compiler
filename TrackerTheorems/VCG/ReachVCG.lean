@@ -160,10 +160,11 @@ theorem reach_vcg_entry {u : Nat} {m : Mem} {ps : List Param} {vs : List Val} {x
     {s : Stmt} (hok : MemOK m) (hn : ps.map (·.var.name) = xs) (hA : A = bindFrom A₀ xs m.next) (hnd : xs.Nodup)
     {ls : List Lay} (hp : ParamsOK L A ps vs ls) (hI : I (.stmt s k A stk (pushArgs (L.declTy u) m ps vs), log))
     (h : ∀ M', Fr L m A [⟨m.next, vs.length, namedSlots xs vs ls m.next⟩] M' → I (.stmt s k A stk M', log) →
-      Reach (openLTS L E) I W Q (.stmt s k A stk M', log)) :
+      Reach (openLTS L E) I W Q (.stmt s k A stk M', log))
+    (hv : AmbJoin m (ValsAmb vs) := by amb_none) :
     Reach (openLTS L E) I W Q (.stmt s k A stk (pushArgs (L.declTy u) m ps vs), log) := by
   subst hA hn
-  have hF := Fr.entry (u := u) (A₀ := A₀) hok hp hnd
+  have hF := Fr.entry (u := u) (A₀ := A₀) hok hp hnd hv
   rw [entrySlots_named] at hF
   exact h _ hF hI
 

@@ -274,11 +274,12 @@ variable {L : Linked} {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem}
 
 /-- **A store into a pointer slot**: the slot holds the pointer stored. -/
 theorem Fr.storePtr (hF : Fr L m₀ A S M) {x : String} {s : Slot} (hl : look S x = some s) (hlay : s.lay = .ptr)
-    (q : Ptr) : Fr L m₀ A (upd S x (.ptr q)) (storePtrMem M s.b 0 q) := by
+    (q : Ptr) (hq : AmbJoin M (BytesAmb (ptrFrags q)) := by amb_none) :
+    Fr L m₀ A (upd S x (.ptr q)) (storePtrMem M s.b 0 q) := by
   obtain ⟨hs, rfl⟩ := lookL_mem hl
   have hsl : SlotAt M s.b 0 8 8 := by
     have := (hF.base.slots s (by simpa [flat] using hs)).val; rw [hlay] at this; exact this.slotAt
-  exact hF.setMem hl 0 _ (by rw [hlay]; exact ⟨ptrCellAt_storePtrMem hsl.readAt q, slotAt_storePtrMem hsl⟩)
+  exact hF.setMem hl 0 _ (by rw [hlay]; exact ⟨ptrCellAt_storePtrMem hsl.readAt q, slotAt_storePtrMem hsl⟩) hq
 
 /-- **`p += n`, `p -= n` on a pointer slot's variable**: the premises of
 `exec_ptrCompound` from the slot. -/
@@ -448,7 +449,8 @@ theorem reach_vcg_assignPtr (hIK : IKeep I K) (hF : Fr L m₀ A S M) {x : String
       Reach (openLTS L E) I W Q (.stmt .null k A stk M', log)) :
     Reach (openLTS L E) I W Q
       (.stmt (.expr (.mk (.assign (.mk (.var (.local x)) t .lvalue l) rhs) ty cat loc)) k A stk M, log) :=
-  reach_assignLStmt hIK (hF.asgLPtr hl hlay hlo hv) (hF.notK hK hl) hI (h _ (hF.storePtr hl hlay q))
+  reach_assignLStmt hIK (hF.asgLPtr hl hlay hlo hv) (hF.notK hK hl) hI
+    (h _ (hF.storePtr hl hlay q (hF.base.ok.ambJoin_ptr (ptrVal_held _ hv))))
 
 /-- **`i = e₁, p = e₂;`** (densenauty's for-init `i = 0, gi = g`) for an
 integer slot `i`, a pure integer `e₁`, a pointer slot `p` and a pure
@@ -475,7 +477,7 @@ theorem reach_vcg_asgIntPtr (hIK : IKeep I K) (hF : Fr L m₀ A S M) {x : String
   have ha₂ := hF₁.asgLPtr (l := lp) hlp hlayp hlop (hq _ hF₁)
   rw [storeMem_eq_setMem] at ha₂
   exact reach_asgAsgStmt hIK (hF.asgLInt hl hlay hlo hv) ha₂ hnk (hF₁.notK hK hlp) hI
-    (h _ (by rw [← storeMem_eq_setMem]; exact hF₁.storePtr hlp hlayp q))
+    (h _ (by rw [← storeMem_eq_setMem]; exact hF₁.storePtr hlp hlayp q (hF₁.base.ok.ambJoin_ptr (ptrVal_held _ (hq _ hF₁)))))
 
 end
 

@@ -17,7 +17,7 @@ shared with the environment (`MemOK.setMem`).
 
 namespace VerifiedCC.Logic.VCG
 
-open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Logic
+open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Sem VerifiedCC.Logic LeanCFrontend
 
 section
 variable {L : Linked} {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem}
@@ -25,9 +25,10 @@ variable {L : Linked} {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem}
 /-- **A write into a block below the entry memory's `next`**: the frame
 holds, its entry memory written too. -/
 theorem Fr.setMem_lt (hF : Fr L m₀ A S M) {b : BlockId} (hb : b < m₀.next)
-    (hsh : ∀ blk, M.blocks b = some blk → blk.shared = false) (off : Nat) (bs : List AByte) :
+    (hsh : ∀ blk, M.blocks b = some blk → blk.shared = false) (off : Nat) (bs : List AByte)
+    (hbs : AmbJoin M (BytesAmb bs) := by amb_none) :
     Fr L (VerifiedCC.Logic.setMem m₀ b off bs) A S (VerifiedCC.Logic.setMem M b off bs) := by
-  refine ⟨⟨hF.base.ok.setMem hsh off bs, ?_, ?_, ?_, hF.base.nodup⟩, hF.within⟩
+  refine ⟨⟨hF.base.ok.setMem hsh off bs hbs, ?_, ?_, ?_, hF.base.nodup⟩, hF.within⟩
   · have h := hF.base.chain.setMem_lt hb off bs
     simpa using h
   · intro s hs
