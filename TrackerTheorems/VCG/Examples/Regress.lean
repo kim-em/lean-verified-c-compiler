@@ -144,6 +144,21 @@ example (X : Ctx) (m : Mem) (P : Program) (gv : GlobalVar) (b : BlockId) (f : Na
         false false []) rgI .rvalue l) = some (f 2) := by
   c_val
 
+/-- `g[2]` with the block at a fixed address that 4 divides, its recorded
+alignment only 1 (`BlkAligned`'s second case), given as written. -/
+example (X : Ctx) (m : Mem) (P : Program) (gv : GlobalVar) (b : BlockId) (f : Nat → Int) (l : SrcPos)
+    (hT : X.L.target = .x86_64_linux) (hu : X.L.units[X.act.unit]? = some P)
+    (hres : X.L.resolve X.act.unit "g" = some b) (hA : IntsAt m b 0 4 true 3 f)
+    (hg : P.globals.toList.find? (·.symbol == "g") = some gv) (hgt : gv.type = rgA3)
+    (hfix : ∀ blk, m.blocks b = some blk → blk.align = 1 ∧ blk.addr = some 0x1000) :
+    pureVal X m (.mk (.conv .lvalue (.mk (.deref (.mk (.ptrAdd (.mk (.conv .arrayDecay
+        (.mk (.var (.global "g" none)) rgA3 .lvalue l) false false []) rgPI .rvalue l)
+        (.mk (.intConst 2) rgI .rvalue l) 4 false) rgPI .rvalue l) true) rgI .lvalue l)
+        false false []) rgI .rvalue l) = some (f 2) := by
+  have hal : ∀ blk, m.blocks b = some blk → BlkAligned blk 4 := fun blk hb =>
+    .inr ⟨0x1000, (hfix blk hb).2, by decide⟩
+  c_val
+
 /-- `g[2]` with the table and its block's alignment (16, stronger than
 the decay's 4) known in the caller's memory `m₀` only, carried through
 the frame. -/
@@ -652,6 +667,26 @@ example {L : Linked} {A : Act} {m₀ M : Mem} {bx by' c : BlockId} {v : Int} {l 
 example {L : Linked} {A : Act} {m₀ M : Mem} {bx by' c : BlockId} {l : SrcPos}
     (hF : Fr L m₀ A [⟨c, 2, [⟨"x", bx, .int 4 true 4, .int 5⟩, ⟨"y", by', .int 4 true 4, .int 6⟩]⟩] M) :
     LoadsAvoid ⟨L, A⟩ M bx (.mk (.conv .lvalue (.mk (.var (.local "y")) rgI .lvalue l) false false []) rgI .rvalue l) := by
+  c_side
+
+/-- The same premises over the heap mode's frame (`FrB true`, the `FrB`
+branch of `c_frame_looks`): a frame written out with no lookups, and a
+symbolic frame with the lookups given. -/
+example {L : Linked} {A : Act} {m₀ M : Mem} {bx by' c : BlockId} {v : Int} {l : SrcPos}
+    (hF : FrB true L m₀ A [⟨c, 2, [⟨"x", bx, .int 4 true 4, .int 5⟩, ⟨"y", by', .int 4 true 4, .int 6⟩]⟩] M) :
+    ∀ e₀, Sub e₀ (.mk (.conv .lvalue (.mk (.var (.local "y")) rgI .lvalue l) false false []) rgI .rvalue l) →
+      ValsAgree ⟨L, A⟩ (storeMem M bx 4 v) M e₀ := by c_side
+example {L : Linked} {A : Act} {m₀ M : Mem} {bx by' c : BlockId} {l : SrcPos}
+    (hF : FrB true L m₀ A [⟨c, 2, [⟨"x", bx, .int 4 true 4, .int 5⟩, ⟨"y", by', .int 4 true 4, .int 6⟩]⟩] M) :
+    LoadsAvoid ⟨L, A⟩ M bx (.mk (.conv .lvalue (.mk (.var (.local "y")) rgI .lvalue l) false false []) rgI .rvalue l) := by
+  c_side
+example {L : Linked} {A : Act} {S : List Scope} {m₀ M : Mem} {s t : Slot} {v : Int} {l : SrcPos}
+    (hF : FrB true L m₀ A S M) (hx : look S "x" = some s) (hy : look S "y" = some t) :
+    ∀ e₀, Sub e₀ (.mk (.conv .lvalue (.mk (.var (.local "y")) rgI .lvalue l) false false []) rgI .rvalue l) →
+      ValsAgree ⟨L, A⟩ (storeMem M s.b 4 v) M e₀ := by c_side
+example {L : Linked} {A : Act} {S : List Scope} {m₀ M : Mem} {s t : Slot} {l : SrcPos}
+    (hF : FrB true L m₀ A S M) (hx : look S "x" = some s) (hy : look S "y" = some t) :
+    LoadsAvoid ⟨L, A⟩ M s.b (.mk (.conv .lvalue (.mk (.var (.local "y")) rgI .lvalue l) false false []) rgI .rvalue l) := by
   c_side
 
 /-- The agreement premise after a `have` (the goal annotated). -/

@@ -204,12 +204,16 @@ theorem reach_vcg_endNil (hIK : IKeep I K) (hI : I (.stmt .null (.endBlock [] k)
 
 /-- **A `return` to an open specification's continuation**
 (`vcg_retSpec`, for `Reach`): the `.ret` state over `M`, given to the
-continuation `hk` of a function `d` of unit `u` returning `R`, the shape
-of `OpenSpec`'s return continuation, with the facts of
-`M.freeAll k.scopes` (`Keeps`, `MemOK`); the value `v` returned `R`. -/
-theorem reach_retSpec {d : FunctionDecl} {u : Nat} {v R : Int} (hF : Fr L m₀ A S M) (hsc : k.scopes = scopes S)
+continuation `hk` of a function `d` of unit `u` returning `R`, with the
+facts of `M.freeAll k.scopes` (`KeepsB heap`: `Keeps` for a frame `Fr`,
+`KeepsH` for a heap-mode frame `FrB true`; `MemOK`); the value `v`
+returned `R`. An `OpenSpec`'s return continuation, which quantifies the
+value and trace and asks for its `Post`, is brought to the shape of `hk`
+by the caller (`Examples.ReachGcdH`). -/
+theorem reach_retSpec {d : FunctionDecl} {u : Nat} {v R : Int} (hF : FrB heap L m₀ A S M)
+    (hsc : k.scopes = scopes S)
     (hk : ∀ (k : Cont) (m₂ : Mem) (a' : Act), I (.ret (.int R) k a' stk m₂, log) → a'.fn = d → a'.unit = u →
-      Keeps m₀ (m₂.freeAll k.scopes) → MemOK (m₂.freeAll k.scopes) →
+      KeepsB heap m₀ (m₂.freeAll k.scopes) → MemOK (m₂.freeAll k.scopes) →
       Reach (openLTS L E) I W Q (.ret (.int R) k a' stk m₂, log))
     (hfn : A.fn = d) (hu : A.unit = u) (hv : v = R) (hI : I (.ret (.int v) k A stk M, log)) :
     Reach (openLTS L E) I W Q (.ret (.int v) k A stk M, log) := by
@@ -217,24 +221,50 @@ theorem reach_retSpec {d : FunctionDecl} {u : Nat} {v R : Int} (hF : Fr L m₀ A
   exact hk k M A hI hfn hu (hF.ret hsc).1 (hF.ret hsc).2
 end
 
+/-- The unit goal of `c_reach_ret` by the newest `SameFn` hypothesis
+(`c_ret_fn`'s unit counterpart). -/
+macro "c_ret_unit" : tactic => `(tactic| first
+  | (simp only [bindFrom_unit, ‹SameFn _ _›.unit]; done)
+  | (rw [‹SameFn _ _›.unit]; simp only [bindFrom_unit, VerifiedCC.C.Act.start]; done)
+  | (simp only [bindFrom_unit]; rw [‹SameFn _ _›.unit]; simp only [VerifiedCC.C.Act.start]; done)
+  | (simp only [bindFrom_unit]; rw [‹SameFn _ _›.unit]; done)
+  | ((try simp only [bindFrom_unit]); rw [‹SameFn _ _›.unit] <;>
+      first | c_assum | (simp only [bindFrom_unit, VerifiedCC.C.Act.start] at *; c_assum)))
+
 /-- `c_reach_ret hk`: a `Reach` goal at a `.ret` state (or the implication
 from its invariant, as `reach_ret`'s continuation is) by `reach_retSpec`
-with the specification's continuation `hk`; the goal left is the value's
-equation. -/
+with the specification's continuation `hk`, over the frame hypothesis
+(`Fr` or `FrB`, the one `‹FrB _ _ _ _ _ _›` finds). The scopes
+`k.scopes = scopes S` by `c_assum` or by `simp` over `Cont.scopes` and
+`scopes`; the function `A.fn = d` as `c_ret`'s (an assumption, the
+activation's start up to bindings, or across one `SameFn` hypothesis in
+either direction); the unit `A.unit = u` the same way. The goal left is
+the value's equation. -/
 macro "c_reach_ret " hk:term : tactic => `(tactic| (
   try intro
-  refine reach_retSpec ‹Fr _ _ _ _ _› ?sc $hk ?fn ?unit ?_ ‹_›
-  case sc => simp [Cont.scopes, scopes]
+  refine reach_retSpec ‹FrB _ _ _ _ _ _› (by first | c_assum | simp [Cont.scopes, scopes]) $hk ?fn ?unit ?_ ‹_›
   case fn =>
     first
+    | c_assum
     | (simp only [bindFrom_fn, VerifiedCC.C.Act.start]; done)
-    | (simp only [bindFrom_fn, ‹SameFn _ _›.fn]; done)
-    | (rw [‹SameFn _ _›.fn]; simp only [bindFrom_fn, VerifiedCC.C.Act.start]; done)
+    | (simp only [bindFrom_fn]; c_assum)
+    | (simp only [bindFrom_fn, VerifiedCC.C.Act.start]; c_assum)
+    | (simp only [bindFrom_fn, VerifiedCC.C.Act.start] at *; c_assum)
+    | (c_each_hyp (SameFn _ _) =>
+        (try simp only [sameFn_bindFrom_left, sameFn_bindFrom_right] at $(Lean.mkIdent `_hsel):ident); first
+        | c_ret_fn
+        | (have _hsym := (‹SameFn _ _›).symm; c_ret_fn))
   case unit =>
     first
+    | c_assum
     | (simp only [bindFrom_unit, VerifiedCC.C.Act.start]; done)
-    | (simp only [bindFrom_unit, ‹SameFn _ _›.unit]; done)
-    | (rw [‹SameFn _ _›.unit]; simp only [bindFrom_unit, VerifiedCC.C.Act.start]; done)))
+    | (simp only [bindFrom_unit]; c_assum)
+    | (simp only [bindFrom_unit, VerifiedCC.C.Act.start]; c_assum)
+    | (simp only [bindFrom_unit, VerifiedCC.C.Act.start] at *; c_assum)
+    | (c_each_hyp (SameFn _ _) =>
+        (try simp only [sameFn_bindFrom_left, sameFn_bindFrom_right] at $(Lean.mkIdent `_hsel):ident); first
+        | c_ret_unit
+        | (have _hsym := (‹SameFn _ _›).symm; c_ret_unit))))
 
 open Lean Meta Elab Tactic in
 /-- `c_reach_inv`: close a goal `I c`, `I` a local (the invariant premise

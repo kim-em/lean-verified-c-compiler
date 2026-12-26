@@ -29,6 +29,20 @@ example {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {u : N
   c_vcg 1
   exact hc _ _ ‹_› ‹_›
 
+-- The same entry by `c_step` directly (no `normParams` on the goal first).
+set_option maxHeartbeats 200000 in
+example {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {u : Nat} {m : Mem} {stk : List Frame}
+    {log : List Event} {k : Cont} (hT : L.target = .x86_64_linux) (gp pp : Ptr) (hok : MemOK m)
+    (hI : I (.stmt iaBody.body k (bindFrom (Act.start u iaDecl iaBody) ["g", "perm", "digraph", "m", "n"] m.next) stk
+      (pushArgs (L.declTy u) m iaBody.params.toList (.ptr gp :: .ptr pp :: List.map Val.int [1, 3, 5])), log))
+    (hc : ∀ S M', Fr L m (bindFrom (Act.start u iaDecl iaBody) ["g", "perm", "digraph", "m", "n"] m.next) S M' →
+      I (.stmt iaBody.body k (bindFrom (Act.start u iaDecl iaBody) ["g", "perm", "digraph", "m", "n"] m.next) stk M', log) →
+      Reach (openLTS L E) I W Q (.stmt iaBody.body k (bindFrom (Act.start u iaDecl iaBody) ["g", "perm", "digraph", "m", "n"] m.next) stk M', log)) :
+    Reach (openLTS L E) I W Q (.stmt iaBody.body k (bindFrom (Act.start u iaDecl iaBody) ["g", "perm", "digraph", "m", "n"] m.next) stk
+      (pushArgs (L.declTy u) m iaBody.params.toList (.ptr gp :: .ptr pp :: List.map Val.int [1, 3, 5])), log) := by
+  c_step
+  exact hc _ _ ‹_› ‹_›
+
 -- The same with symbolic arguments, bounded by conjunctions (as a
 -- precondition gives them): the parameters' `Fits` by `c_arith`.
 set_option maxHeartbeats 200000 in

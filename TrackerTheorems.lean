@@ -481,14 +481,3 @@ import TrackerTheorems.VCG.GhostW
 import TrackerTheorems.VCG.ReachPtrCompound
 import TrackerTheorems.VCG.Examples.PtrCompound
 import TrackerTheorems.VCG.AllImports
-import TrackerTheorems.VCG.Spec
-import TrackerTheorems.VCG.Reach
-import TrackerTheorems.VCG.CallG
-import TrackerTheorems.VCG.CallSpec
-import TrackerTheorems.VCG.CallStmt
-import TrackerTheorems.VCG.CallAsg
-import TrackerTheorems.VCG.CallRec
-import TrackerTheorems.VCG.HeapPtr
-import TrackerTheorems.VCG.Examples.CallProgram
-import TrackerTheorems.VCG.Examples.CallFacts
-import TrackerTheorems.VCG.Examples.Call
