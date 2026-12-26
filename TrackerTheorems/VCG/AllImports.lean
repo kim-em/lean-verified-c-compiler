@@ -10,6 +10,7 @@ import TrackerTheorems.VCG.Attr
 import TrackerTheorems.VCG.Body
 import TrackerTheorems.VCG.CallAsg
 import TrackerTheorems.VCG.CallAsgL
+import TrackerTheorems.VCG.CallAsgCmp
 import TrackerTheorems.VCG.CallG
 import TrackerTheorems.VCG.CallRec
 import TrackerTheorems.VCG.CallSpec

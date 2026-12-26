@@ -20,6 +20,11 @@ import TrackerTheorems.VCG.CallNest
   After the return, the run may evaluate `B`, make the assignment (which leaves its store
   pending, `Red.defer`), fire the store (`Red.pendFire`) and lift it over the wrapper's frames
   (`Wrap.frame_red`), in any order the semantics allows.
+* Over the frame (`FrB`): `reach_vcg_andP`, `reach_vcg_orP`, the twins of `reach_vcg_andG`/
+  `reach_vcg_orG` for operands that may leave stores pending, each into a slot of a frame whose
+  entry memory is above every protected block (`PendsFr`). Such a store is live and unprotected
+  (`PendsFr.live`), and so are the stores the result leaves pending (`PendsLive.perm_after`,
+  `PendsOut.perm_after`), so the result is an operand of `reach_andG`/`reach_orG` in turn.
 
 The comparison's value compares `z` itself, not `x`'s value after the store: `Red.assign`
 returns the right operand's value. C17 6.5.16p3 says the value of an assignment is that of the
@@ -206,7 +211,7 @@ theorem Wrap.PendIn.mem_pend {w V : Wrap} {st : PendStore} {ps : List PendStore}
 /-- The syntax and numbers of `(x = f(..)) op B` after the call returned `z`: `lhs` is `x`
 (cell `bx`, `n` bytes), `rhs` the call (a label here), `A` the assignment (a label), `y`
 `B`'s value. -/
-structure ACS where
+structure ACmp where
   lhs : Ast.Expr
   rhs : Ast.Expr
   ty : QualType
@@ -223,8 +228,8 @@ structure ACS where
   z : Int
   y : Int
 
-namespace ACS
-variable (S : ACS)
+namespace ACmp
+variable (S : ACmp)
 /-- The deferred store of `z`. -/
 abbrev st : PendStore := asgPend S.bx S.n S.z
 /-- The comparison node. -/
@@ -233,10 +238,10 @@ abbrev nd : ExprNode := .cmp S.o S.kc S.A S.B S.fe
 abbrev mS (M : Mem) : Mem := storeMem M S.bx S.n S.z
 /-- The comparison's value. -/
 abbrev r : Int := cmpRes S.o S.z S.y
-end ACS
+end ACmp
 
 /-- **What the steps after the return need**, in the return memory `Mr`. -/
-structure ACS.OK (L : Linked) (a : Act) (m₀ Mr : Mem) (S : ACS) : Prop where
+structure ACmp.OK (L : Linked) (a : Act) (m₀ Mr : Mem) (S : ACmp) : Prop where
   kc : cmpIsInt S.kc
   lv : AsgVar ⟨L, a⟩ Mr S.lhs S.bx S.n S.sg S.al
   yv : pureVal ⟨L, a⟩ m₀ S.B = some S.y
@@ -245,7 +250,7 @@ structure ACS.OK (L : Linked) (a : Act) (m₀ Mr : Mem) (S : ACS) : Prop where
   agF : ∀ e₀, Sub e₀ S.B → ValsAgree ⟨L, a⟩ (S.mS Mr) m₀ e₀
 
 section
-variable (L : Linked) (a : Act) (m₀ Mr : Mem) (S : ACS) (V : Wrap)
+variable (L : Linked) (a : Act) (m₀ Mr : Mem) (S : ACmp) (V : Wrap)
 
 /-- **The assignment after the return**, with the wrapper `V'` it leaves: the node (`x` partly
 evaluated), the pending store over the value, the value with the store lifted out into `V'`,
@@ -275,7 +280,7 @@ def acW (N : Nat) (V' : Wrap) : RExpr → Nat
   | _ => 0
 
 section
-variable {L : Linked} {a : Act} {m₀ Mr : Mem} {S : ACS} {V : Wrap}
+variable {L : Linked} {a : Act} {m₀ Mr : Mem} {S : ACmp} {V : Wrap}
 
 theorem AKF.inM {V' : Wrap} {k : RExpr} {M : Mem} (h : AKF L a Mr S V V' k M) : M = Mr ∨ M = S.mS Mr := by
   cases h <;> simp
@@ -295,13 +300,13 @@ theorem AKF.nc {V' : Wrap} {k : RExpr} {M : Mem} (h : AKF L a Mr S V V' k M) : �
 variable (hS : S.OK L a m₀ Mr)
 include hS
 
-theorem ACS.OK.ag {M : Mem} (hM : M = Mr ∨ M = S.mS Mr) : ∀ e₀, Sub e₀ S.B → ValsAgree ⟨L, a⟩ M m₀ e₀ := by
+theorem ACmp.OK.ag {M : Mem} (hM : M = Mr ∨ M = S.mS Mr) : ∀ e₀, Sub e₀ S.B → ValsAgree ⟨L, a⟩ M m₀ e₀ := by
   rcases hM with rfl | rfl
   · exact hS.agR
   · exact hS.agF
 
 /-- The value of `B`, once done. -/
-theorem ACS.OK.r_done {kb : RExpr} (hb : PE ⟨L, a⟩ m₀ S.B kb) {fp : Footprint} (hd : kb.done = some fp) :
+theorem ACmp.OK.r_done {kb : RExpr} (hb : PE ⟨L, a⟩ m₀ S.B kb) {fp : Footprint} (hd : kb.done = some fp) :
     kb = .val (.int S.y) fp ∧ Reads fp := by
   obtain ⟨v, f, hv, hf, rfl⟩ := hb.done_val (by simp [hd]) (by simp [hS.yv])
   rw [hS.yv] at hv; cases hv
@@ -483,7 +488,7 @@ end
 
 section
 variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {a : Act}
-  {m₀ Mr : Mem} {S : ACS}
+  {m₀ Mr : Mem} {S : ACmp}
 
 /-- **After the return**: every run of the comparison, its call returned `z` in `Mr`, under
 the wrapper `V`, reaches its value `S.r`, with the store still pending in `V'` (in `Mr`) or made
@@ -900,7 +905,7 @@ theorem OpReach.asgCallCmp (hIK : IKeep I K) {log₀ : List Event} {y : Int} (hk
     · cases he
     · rw [plugRet_asgHole hpe hpr₁]
     · obtain ⟨e₀, he₀⟩ := plugRet_PE hpr₂ hb; cases he₀
-  let S : ACS := ⟨lhs, callGE f es fty gen tyg catg lg, ty, o, kc, asgGE lhs f es fty gen tyg catg lg ty cat loc,
+  let S : ACmp := ⟨lhs, callGE f es fty gen tyg catg lg, ty, o, kc, asgGE lhs f es fty gen tyg catg lg ty cat loc,
     B, fe, tyc, bx, n, sg, al, z, y⟩
   have hlvR' := hlvR _ _ _ hpo
   have hSo : S.OK L a m₀ (m₂.freeAll k'.scopes) :=
@@ -916,6 +921,85 @@ theorem OpReach.asgCallCmp (hIK : IKeep I K) {log₀ : List Event} {y : Int} (hk
     rw [asgPend_update (b := bx) (n := n) (v := z) hbk]
     exact .nil _
 
+end
+
+/-! ### `&&` and `||` over the frame, stores pending into the frame's slots -/
+
+section
+variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {a : Act}
+
+/-- **The stores `ps` are into the frame's slots**: a frame holds over `M`, its entry memory
+above every protected block, and each store's block is one of its slots'. -/
+def PendsFr (L : Linked) (a : Act) (K : BlockId → Prop) (ps : List PendStore) (M : Mem) : Prop :=
+  ∃ m₀' S', FrB true L m₀' a S' M ∧ (∀ b, K b → b < m₀'.next) ∧ ∀ st ∈ ps, ∃ s ∈ flat S', st.blk = s.b
+
+/-- Stores into the frame's slots are live (the slots are) and unprotected (the slots are pushed
+after the entry memory, `FrB.slot_ge`). -/
+theorem PendsFr.live {ps : List PendStore} {M : Mem} (h : PendsFr L a K ps M) : PendsLive ps M ∧ PendsOut K ps := by
+  obtain ⟨m₀', S', hF, hK, hs⟩ := h
+  refine ⟨fun st hm => ?_, fun st hm hk => ?_⟩
+  · obtain ⟨s, hsm, he⟩ := hs st hm
+    obtain ⟨c, k, hck, h1, h2⟩ := hF.base.live s hsm
+    rw [he]; exact (hF.base.chain.live hck h1 h2).1
+  · obtain ⟨s, hsm, he⟩ := hs st hm
+    have := hF.slot_ge hsm
+    have := hK _ hk
+    rw [he] at this
+    bomega
+
+theorem PendsFr.nil {M : Mem} {m₀' : Mem} {S' : List Scope} (hF : FrB true L m₀' a S' M)
+    (hK : ∀ b, K b → b < m₀'.next) : PendsFr L a K [] M := ⟨m₀', S', hF, hK, by simp⟩
+
+/-- **`A && B` over the frame, stores pending** (`reach_andG`): the operands' pending stores are
+into the frame's slots (`PendsFr`); the stores the result leaves pending are live and
+unprotected, so it is an operand of `reach_andG`/`reach_orG` in turn. -/
+theorem reach_vcg_andP {A B : Ast.Expr} {ty : QualType} {cat : ValueCat} {l : SrcPos}
+    {Pre : Mem → List Event → Prop} {PA : Int → List PendStore → Mem → List Event → Prop}
+    {PB : Mem → List Event → Int → List PendStore → Mem → List Event → Prop}
+    (hIK : IKeep I K)
+    (hA : OpReach L E I W Q a A Pre PA)
+    (hAF : ∀ z ps M log, PA z ps M log → PendsFr L a K ps M)
+    (hB : ∀ z ps M log M₁, PA z ps M log → PendsFired ps M M₁ → z ≠ 0 →
+      OpReach L E I W Q a B (fun M' log' => M' = M₁ ∧ log' = log) (PB M₁ log))
+    (hBF : ∀ M₁ log₁ y psB MB log', PB M₁ log₁ y psB MB log' → PendsFr L a K psB MB) :
+    OpReach L E I W Q a (.mk (.logAnd A B) ty cat l) Pre fun r ps' M' log' =>
+      (PendsLive ps' M' ∧ PendsOut K ps') ∧
+      ((∃ ps M, PA 0 ps M log' ∧ PendsFired ps M M' ∧ ps' = [] ∧ r = 0) ∨
+      ∃ z ps M M₁ log₁ y psB MB psf, PA z ps M log₁ ∧ PendsFired ps M M₁ ∧ z ≠ 0 ∧
+        PB M₁ log₁ y psB MB log' ∧ psB.Perm (psf ++ ps') ∧ PendsFired psf MB M' ∧
+        r = if y ≠ 0 then 1 else 0) := by
+  refine (reach_andG (PB := PB) hIK hA (fun z ps M log h => (hAF z ps M log h).live) hB
+    (fun M₁ log₁ y psB MB log' h => (hBF M₁ log₁ y psB MB log' h).live)).mono ?_
+  rintro r ps' M' log' h
+  refine ⟨?_, h⟩
+  rcases h with ⟨_, _, -, -, rfl, -⟩ | ⟨_, _, _, _, _, _, psB, MB, psf, -, -, -, hPB, hperm, hpf, -⟩
+  · exact ⟨by simp [PendsLive], by simp [PendsOut]⟩
+  · obtain ⟨hl, ho⟩ := (hBF _ _ _ _ _ _ hPB).live
+    exact ⟨hl.perm_after hperm hpf, ho.perm_after hperm⟩
+
+/-- **`A || B` over the frame, stores pending** (`reach_orG`). -/
+theorem reach_vcg_orP {A B : Ast.Expr} {ty : QualType} {cat : ValueCat} {l : SrcPos}
+    {Pre : Mem → List Event → Prop} {PA : Int → List PendStore → Mem → List Event → Prop}
+    {PB : Mem → List Event → Int → List PendStore → Mem → List Event → Prop}
+    (hIK : IKeep I K)
+    (hA : OpReach L E I W Q a A Pre PA)
+    (hAF : ∀ z ps M log, PA z ps M log → PendsFr L a K ps M)
+    (hB : ∀ ps M log M₁, PA 0 ps M log → PendsFired ps M M₁ →
+      OpReach L E I W Q a B (fun M' log' => M' = M₁ ∧ log' = log) (PB M₁ log))
+    (hBF : ∀ M₁ log₁ y psB MB log', PB M₁ log₁ y psB MB log' → PendsFr L a K psB MB) :
+    OpReach L E I W Q a (.mk (.logOr A B) ty cat l) Pre fun r ps' M' log' =>
+      (PendsLive ps' M' ∧ PendsOut K ps') ∧
+      ((∃ z ps M, PA z ps M log' ∧ PendsFired ps M M' ∧ z ≠ 0 ∧ ps' = [] ∧ r = 1) ∨
+      ∃ ps M M₁ log₁ y psB MB psf, PA 0 ps M log₁ ∧ PendsFired ps M M₁ ∧ PB M₁ log₁ y psB MB log' ∧
+        psB.Perm (psf ++ ps') ∧ PendsFired psf MB M' ∧ r = if y ≠ 0 then 1 else 0) := by
+  refine (reach_orG (PB := PB) hIK hA (fun z ps M log h => (hAF z ps M log h).live) hB
+    (fun M₁ log₁ y psB MB log' h => (hBF M₁ log₁ y psB MB log' h).live)).mono ?_
+  rintro r ps' M' log' h
+  refine ⟨?_, h⟩
+  rcases h with ⟨_, _, _, -, -, -, rfl, -⟩ | ⟨_, _, _, _, _, psB, MB, psf, -, -, hPB, hperm, hpf, -⟩
+  · exact ⟨by simp [PendsLive], by simp [PendsOut]⟩
+  · obtain ⟨hl, ho⟩ := (hBF _ _ _ _ _ _ hPB).live
+    exact ⟨hl.perm_after hperm hpf, ho.perm_after hperm⟩
 end
 
 end VerifiedCC.Logic.VCG
