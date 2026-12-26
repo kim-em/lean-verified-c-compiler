@@ -15,12 +15,12 @@ namespace VerifiedCC.Logic.VCG.Examples
 
 open VerifiedCC VerifiedCC.C VerifiedCC.Logic LeanCFrontend
 
-/-- `x++` at `UINT_MAX` stores 0. -/
+/-- `x++` at `UINT_MAX`: the value computed for the store is 0. -/
 theorem uint_inc_wraps : ∃ z' r r' v : Int, convInt .x86_64_linux .uint 4294967295 = z' ∧
     intArith .add false 32 z' 1 = some r ∧ convInt .x86_64_linux .uint r = r' ∧ wrapInt false 4 r' = v ∧ v = 0 :=
   ⟨_, _, _, _, by c_val, by c_val, by c_val, by c_val, by decide⟩
 
-/-- `x--` at 0 stores `UINT_MAX`. -/
+/-- `x--` at 0: the value computed for the store is `UINT_MAX`. -/
 theorem uint_dec_wraps : ∃ z' r r' v : Int, convInt .x86_64_linux .uint 0 = z' ∧
     intArith .sub false 32 z' 1 = some r ∧ convInt .x86_64_linux .uint r = r' ∧ wrapInt false 4 r' = v ∧
     v = 4294967295 :=

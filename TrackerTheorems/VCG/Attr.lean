@@ -28,7 +28,8 @@ import Lean
 * `@[c_loop_rule]`: a loop-cut rule `c_loop I μ a₀` tries, applied as
   `r I μ ?pass a₀ _ _ ?start` (`vcg_loop`'s shape).
 * `@[c_bound]`: a bound `f a .. ≤ c` or `< c`, its arguments determined
-  by `f a ..`, that `c_arith` adds for each such application in the goal.
+  by `f a ..`, that `c_arith` adds for each such application in the goal
+  not under a binder.
 * `c_norm`: the simp set that normalises the values `c_val` computes and
   the target's widths.
 -/
@@ -41,7 +42,8 @@ register_label_attr c_expr
 /-- Value lemmas of `c_val`, tried after the `@[c_expr]` rules. -/
 register_label_attr c_val
 
-/-- Value lemmas of `c_val`, tried after every `@[c_val]` one. -/
+/-- Value lemmas of `c_val`, tried after every `@[c_val]` one within each
+matching pass (instance transparency, then default). -/
 register_label_attr c_val_low
 
 /-- Statement rules of `c_vcg`. -/

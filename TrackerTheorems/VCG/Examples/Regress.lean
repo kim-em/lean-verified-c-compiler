@@ -153,4 +153,14 @@ example (L : Linked) (A : Act) (S : List Scope) (m₀ M : Mem) (P : Program) (gv
         false false []) rgI .rvalue l) = some (f 2) := by
   c_val
 
+/-- Signed `/` and `%` by 1 of an in-range operand. -/
+example (x : Int) (h0 : -2147483648 ≤ x) (h1 : x < 2147483648) : ∃ z, intArith .div true 32 x 1 = some z :=
+  ⟨_, by c_val⟩
+
+example (x : Int) (h0 : -2147483648 ≤ x) (h1 : x < 2147483648) : ∃ z, intArith .rem true 32 x 1 = some z :=
+  ⟨_, by c_val⟩
+
+/-- A comparison's value in a side condition. -/
+example (x : Int) (h : 5 ≤ x) : (if cmpNum .lt 2 x = true then (1 : Int) else 0) ≠ 0 := by c_arith
+
 end VerifiedCC.Logic.VCG.Examples

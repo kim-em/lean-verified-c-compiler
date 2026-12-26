@@ -9,7 +9,8 @@ import VerifiedCCLogic.IncAsg
 
 lvcc's `exec_cmpInc` (`VerifiedCCLogic/IncCmp.lean`) covers `I op c` for a
 constant `c`. nauty's `nextelement` tests `++w == m`, whose right operand
-reads a variable. This file covers `I op R` for any pure `R` whose reads
+reads a variable. This file covers `I op R`, an integer comparison, for any pure `R` of
+integer value (`pureVal`) whose reads
 avoid `I`'s variable (`LoadsAvoid`) and whose values agree before and after
 `I`'s store (`ValsAgree`), after `exec_asgInc`'s method
 (`VerifiedCCLogic/IncAsg.lean`): `R` may be evaluated before or after the

@@ -42,7 +42,9 @@ by design.
   constructors out. An expression behind an ordinary `def` (not an
   `abbrev`) is not unfolded by `c_val`.
 * The expressions `c_val` covers are exactly: integer constants; reads
-  of a local's slot; `p[i]` for a pointer `p` to an `IntsAt` region and
+  of a local's slot; `p[i]` for a pointer `p` whose value is
+  `.blk b off .whole` (no subobject designation), an `IntsAt` region
+  starting at `off`, and a nonnegative index, and
   `a[i]` for a global array; integer arithmetic, comparisons, `!`, unary
   `-` and `~`, and integer conversions over these (`pureVal`); and, only
   as a `return`'s value (`exec_retCS`), a conditional `c ? t : e` whose
@@ -239,9 +241,10 @@ macro_rules
       c_arith_prep
       (try simp only [‹Linked.target _ = _›] at *)
       (try simp only [c_norm, FitsSigned, Fits, Bool.false_eq_true, Bool.true_eq_false, ↓reduceIte, Nat.reduceSub, Nat.reducePow, Nat.reduceMul, Nat.reduceAdd,
-        Int.reducePow, Int.reduceNeg, Int.reduceToNat, ne_eq, ← Int.natCast_emod, ← Int.natCast_ediv] at *)
+        Int.reducePow, Int.reduceNeg, Int.reduceToNat, ne_eq, ← Int.natCast_emod, ← Int.natCast_ediv,
+        Int.tdiv_one, Int.tmod_one, cmpNum, decide_eq_true_eq] at *)
       all_goals (try c_mod_facts)
-      all_goals first | omega | bomega))
+      all_goals first | omega | bomega | (split <;> omega)))
 
 /-- `constructor` on a goal of a structure of propositions (not `∃`, no
 data fields). -/
@@ -553,7 +556,7 @@ partial def cval (g : MVarId) : TacticM (List MVarId) := g.withContext do
         unless left.isEmpty do throwError "c_val: goals left"
         let z ← instantiateMVars z
         let g₂ ← mkFreshExprMVar (← mkEq z args[2]!)
-        let gs ← Tactic.run g₂.mvarId! (withoutRecover <| evalTactic (← `(tactic| first | rfl | decide | (simp; c_done) | c_side | ((try simp only [‹Linked.target _ = _›] at ⊢); simp [c_norm, convInt, wrapS, wrapU, cmpNum]; c_done))))
+        let gs ← Tactic.run g₂.mvarId! (withoutRecover <| evalTactic (← `(tactic| first | rfl | decide | (simp; c_done) | c_side | ((try simp only [‹Linked.target _ = _›] at ⊢); simp [c_norm, convInt, wrapS, wrapU, cmpNum]; c_done) | ((try simp only [‹Linked.target _ = _›] at ⊢); simp [c_norm, convInt, wrapS, wrapU, cmpNum] at ⊢; c_side))))
         unless gs.isEmpty do throwError "c_val: the value differs"
         let motive ← withLocalDeclD `z (mkConst ``Int) fun w => mkLambdaFVars #[w] (mkAppN ty.getAppFn (args.set! 2 w))
         g.assign (← mkEqMP (← mkCongrArg motive g₂) g₁)
@@ -577,7 +580,7 @@ partial def cval (g : MVarId) : TacticM (List MVarId) := g.withContext do
       let left ← cvalCore g₁.mvarId!
       unless left.isEmpty do throwError "c_val: goals left"
       let g₂ ← mkFreshExprMVar (← mkEq (← instantiateMVars v) ty.appArg!)
-      let gs ← Tactic.run g₂.mvarId! (withoutRecover <| evalTactic (← `(tactic| first | rfl | decide | (simp; c_done) | c_side | ((try simp only [‹Linked.target _ = _›] at ⊢); simp [c_norm, convInt, wrapS, wrapU, cmpNum]; c_done))))
+      let gs ← Tactic.run g₂.mvarId! (withoutRecover <| evalTactic (← `(tactic| first | rfl | decide | (simp; c_done) | c_side | ((try simp only [‹Linked.target _ = _›] at ⊢); simp [c_norm, convInt, wrapS, wrapU, cmpNum]; c_done) | ((try simp only [‹Linked.target _ = _›] at ⊢); simp [c_norm, convInt, wrapS, wrapU, cmpNum] at ⊢; c_side))))
       unless gs.isEmpty do throwError "c_val: the value differs"
       g.assign (← mkEqTrans g₁ g₂)
       pure true)
