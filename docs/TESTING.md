@@ -1259,8 +1259,9 @@ wait status:
   starting the helper; for a file pattern, 1 byte is less than any core,
   so none is written. The limit is inherited, so it also covers what the
   script runs.
-- the differential and ABI harnesses run every command with that 1-byte
-  limit, soft and hard (`harness.run`'s `core_limit`, before exec): the
+- the differential and ABI harnesses set their own core limit to that
+  1 byte, soft and hard, once, when `tests/difftest/harness.py` is
+  imported (`core_limit`), so every command they run inherits it: the
   programs their self-tests build with deliberately wrong compilers
   crash by design, as may any program under test.
 

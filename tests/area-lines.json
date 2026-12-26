@@ -1512,7 +1512,7 @@
   ]
  },
  "tests/difftest/harness.py": {
-  "digest": "eca3e7ca45f6cc354e9aad2b3aea45eb9cc07009cc245e009cafca78138eb1b3",
+  "digest": "81b052e17aac777fe3dbf4e09af839d36f11cd9304e3497f83bc44f9bec29a54",
   "none": [
    "# Released under the Apache License 2.0; see LICENSE and NOTICE.",
    "\"\"\"Shared helpers of the differential (tests/difftest) and ABI (tests/abi)\nharnesses: finding the compiler under test and the slice checker, running\ncommands with a timeout, seed ranges, and detecting the sanitizer builds\nused to validate generated programs. See docs/TESTING.md.\"\"\"",
@@ -1552,7 +1552,7 @@
    "# The non-PIE guard's refusal of a link (Driver/FnAddr.lean,",
    "# code model (Driver/FnAddr.lean, picRefusal), located at FILE:L or",
    "# starting `lean-cc: `; scripts/tracker/collect.py has its own LINK_NOPIE",
-   "\"\"\"Set RLIMIT_CORE to 1 byte, soft and hard, in the child before exec,\nso that a program that dies by a signal that dumps core (many of the\nself-tests' programs do, by design) still dies by it, with the same\nstatus, but starts no core-dump helper and writes no core\n(docs/TESTING.md, *Deliberate crashes and the core-dump helper*).\nWhere the hard limit is already 0 it cannot be raised to 1; the limit\nis then left as it is.\"\"\""
+   "\"\"\"Set this process's RLIMIT_CORE to 1 byte, soft and hard, so that every\ncommand it runs inherits it: a program that dies by a signal that\ndumps core (many of the self-tests' programs do, by design) still dies\nby it, with the same status, but starts no core-dump helper and writes\nno core (docs/TESTING.md, *Deliberate crashes and the core-dump\nhelper*). Set once, at import, so that no command needs a preexec_fn\nfor it. Where the hard limit is already 0 it cannot be raised to 1; the\nlimit is then left as it is.\"\"\""
   ],
   "target:lean-cc": [
    "LEAN_CC = os.path.join(REPO, \".lake\", \"build\", \"bin\", \"lean-cc\")"
