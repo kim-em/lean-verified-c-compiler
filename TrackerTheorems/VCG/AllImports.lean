@@ -1,0 +1,69 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import TrackerTheorems.VCG
+import TrackerTheorems.VCG.Arrays
+import TrackerTheorems.VCG.Attr
+import TrackerTheorems.VCG.Body
+import TrackerTheorems.VCG.CallAsg
+import TrackerTheorems.VCG.CallG
+import TrackerTheorems.VCG.CallRec
+import TrackerTheorems.VCG.CallSpec
+import TrackerTheorems.VCG.CallStmt
+import TrackerTheorems.VCG.Chain
+import TrackerTheorems.VCG.CondEval
+import TrackerTheorems.VCG.Eval
+import TrackerTheorems.VCG.FrameStore
+import TrackerTheorems.VCG.Examples.Call
+import TrackerTheorems.VCG.Examples.CallFacts
+import TrackerTheorems.VCG.Examples.CallProgram
+import TrackerTheorems.VCG.Examples.Gcd
+import TrackerTheorems.VCG.Examples.IncIdx
+import TrackerTheorems.VCG.Examples.NautyBody
+import TrackerTheorems.VCG.Examples.PtrEq
+import TrackerTheorems.VCG.Examples.PtrCompound
+import TrackerTheorems.VCG.Examples.Next
+import TrackerTheorems.VCG.Examples.ReachGcd
+import TrackerTheorems.VCG.Examples.ReachMember
+import TrackerTheorems.VCG.Examples.ReachTypedef
+import TrackerTheorems.VCG.Examples.Wrap
+import TrackerTheorems.VCG.FirstBit
+import TrackerTheorems.VCG.Frame
+import TrackerTheorems.VCG.FrameObs
+import TrackerTheorems.VCG.PtrEq
+import TrackerTheorems.VCG.HeapStep
+import TrackerTheorems.VCG.IncCmpV
+import TrackerTheorems.VCG.IncIdx
+import TrackerTheorems.VCG.Reach
+import TrackerTheorems.VCG.ReachAsg
+import TrackerTheorems.VCG.ReachAssignAgg
+import TrackerTheorems.VCG.ReachCond
+import TrackerTheorems.VCG.ReachCore
+import TrackerTheorems.VCG.ReachEngines
+import TrackerTheorems.VCG.ReachIncAsg
+import TrackerTheorems.VCG.ReachIncCmp
+import TrackerTheorems.VCG.ReachIncIdx
+import TrackerTheorems.VCG.ReachIncStmt
+import TrackerTheorems.VCG.ReachMember
+import TrackerTheorems.VCG.ReachInitAgg
+import TrackerTheorems.VCG.ReachPtrStmt
+import TrackerTheorems.VCG.ReachPtrCompound
+import TrackerTheorems.VCG.ReachRules
+import TrackerTheorems.VCG.ReachStmt
+import TrackerTheorems.VCG.ReachVCG
+import TrackerTheorems.VCG.Rules
+import TrackerTheorems.VCG.RulesInc
+import TrackerTheorems.VCG.Spec
+import TrackerTheorems.VCG.Tactic
+
+/-!
+# Every VCG module, imported together
+
+A regression check: Lean rejects conflicting imported declarations with
+the same name, so this module fails to build when two VCG modules (`Reach*.lean`,
+`Call*.lean`, the frame rules, the examples) declare the same name with different statements, even
+when each builds alone (`reach_initEnter`, `CallStmt.lean` and
+`ReachPtrStmt.lean`). A new module under `TrackerTheorems/VCG` is added
+here.
+-/
