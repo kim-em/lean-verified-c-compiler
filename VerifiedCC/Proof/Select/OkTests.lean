@@ -389,7 +389,8 @@ theorem atomic_sigs :
 operand in a register (a scratch register where it must be
 materialised), then `axchg` or `axadd` (`sub` set for a sub), or for a
 bitwise one `alock`, with no destination (`vaFn none` has no blocks, so
-every destination is write-only there: `bitwise_rmw_code`); a store
+`wonlyB` holds of every destination there; in a populated function see
+`bitwise_rmw_code`); a store
 keeps its order; the access is at the type's width. -/
 theorem atomic_code :
     (selInstr [] (vaFn none) (.afence .acquire) 0).1 = [] ∧ (selInstr [] (vaFn none) (.afence .release) 0).1 = [] ∧

@@ -7,7 +7,7 @@ import VerifiedCC.Proof.Select.Vol
 /-!
 # The backward simulation of selection: atomic operations
 
-docs/design/ATOMICS.md, PR A4. An atomic operation selection takes
+docs/design/ATOMICS.md, PR A4. An atomic operation the checker admits
 (`atomSelB`, `item_atom`'s subset: a load, a store, an exchange, an add
 or sub, a `seq_cst` fence; and, PR A4d, `item_alock`'s: a bitwise
 read-modify-write whose destination is write-only, `wonlyB`) is lowered by its fixed rule (`Rules.aloadRule`, `astoreRule`,
@@ -15,7 +15,10 @@ read-modify-write whose destination is write-only, `wonlyB`) is lowered by its f
 read-modify-write's address and then its value in a register, code which
 runs silently, then one `Mx` atomic instruction; a `seq_cst` fence is
 `Mx.afence` alone. A fence weaker than `seq_cst` has no code; `itemOK`
-steps over it.
+steps over it. A bitwise one whose destination is not write-only is
+selected as `aloop` (PR A7), which the checker refuses (ledger 233);
+`item_aloop` proves its step where it hits no volatile byte, outside
+the checked dispatch.
 
 * `selAtom_flat`: where the flat machine runs the operation as an
   ordinary one (`Cfg.FAct.instr`: an access, or the fence, which does
@@ -46,7 +49,7 @@ open VerifiedCC.Backend.X64.Rules
 
 /-- The atomic operations `item_atom` takes: a load, a store, a
 read-modify-write that `armwSel` takes, a `seq_cst` fence (a bitwise one
-is `item_alock`'s). -/
+the checker admits is `item_alock`'s). -/
 def atomSelB : IR.Instr → Bool
   | .aload .. | .astore .. => true
   | .armw op .. => armwSel op
@@ -340,8 +343,8 @@ theorem selAtomHit_on {R' : Nat → Bool} {S : List (Nat × Sty)} {fa : Cfg.FAct
 
 /-! ### A bitwise read-modify-write: `alock`
 
-A bitwise read-modify-write (not `armwSel`) is selected only where its
-destination is write-only (`wonlyB`), so outside the related registers
+A bitwise read-modify-write (not `armwSel`) is selected as `alock` only
+where its destination is write-only (`wonlyB`), so outside the related registers
 (`selTemps`): its code is its operands' code, then `alock`, which stores
 the flat word and writes no register. -/
 

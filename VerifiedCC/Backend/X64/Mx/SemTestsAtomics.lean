@@ -14,8 +14,9 @@ import VerifiedCC.Bridge.FrameVolTests
 
 Under the sequential semantics an atomic operation is an ordinary
 access run by `exec`, silent, unless its access touches a volatile byte
-(A5-1c-iii-b: then it makes the volatile event, `Step.atomVol`, with the
-values it reads and writes, or goes wrong):
+(A5-1c-iii-b: then each form but `aloop` makes the volatile event,
+`Step.atomVol`, with the values it reads and writes, or goes wrong; a
+hitting `aloop` has no step, see the loop's section below):
 
 * `aload` reads as `mov` from memory, zero-extended at its width;
 * `astore` writes as `store`, at every order (the order chooses only the
@@ -216,7 +217,8 @@ atomic access that touches one of its bytes makes the volatile event
 (`Step.atomVol`), with the value it reads and the one it writes, and no
 other step, when its access succeeds; when it fails it goes wrong
 silently (`Step.atomVolWrong`). One that touches none is the ordinary
-silent step. -/
+silent step. (The loop, `aloop`, is the exception: a hit has no step;
+its section below.) -/
 
 /-- `act0` with registers `ρ`, about to run `i`. -/
 def stA (ρ : Regs) (i : Instr) : State := .run (act0 ρ) [i] (.ret none) [] memVol
@@ -604,11 +606,12 @@ theorem no_caller_miss : atomHit FLV actCallee [] ldReg = false := by
 `aloop op w dst a src` stores `old op src` at width `w`, wrapping, and
 gives the old word to `dst`, zero-extended and read before `dst` is
 written. Selection gives it to a bitwise read-modify-write whose
-destination is not write-only (`Select.armwInstr`), and
+destination is not write-only (`Rules.armwInstr`), and
 `Select.scaleOkB` still refuses that case: an `aloop` that hits a
 volatile byte has no step (`aexec` has no `aloop` case; how the loop's
-hit matches the source is ledger 233's), while a miss is the ordinary
-step. -/
+hit matches the source is ledger 233's), while a miss whose access
+succeeds is the ordinary step (one that fails goes wrong,
+`Step.execWrong`). -/
 
 /-- An 8-bit subtraction wraps (`0x12 - 0x13`), takes only the source's
 low byte (`0x113`), gives the old byte zero-extended over a dirty
@@ -619,7 +622,8 @@ theorem aloop_sub8 :
       memV' (regs2 0x113 0xFFFFFFFFFFFFFFFF) (.aloop .sub .b8 (r 1) slot0 (r 0)) 0x3F1 = some (some 0x93) := by
   decide
 
-/-- Each operation's new byte, on `0x12` with `0x0F`. -/
+/-- The new byte of add, and, or and xor, on `0x12` with `0x0F` (sub:
+`aloop_sub8`). -/
 theorem aloop_ops8 :
     memV' (regs2 0x0F 0) (.aloop .add .b8 (r 1) slot0 (r 0)) 0x3F0 = some (some 0x21) ∧
       memV' (regs2 0x0F 0) (.aloop .and .b8 (r 1) slot0 (r 0)) 0x3F0 = some (some 0x02) ∧
@@ -627,7 +631,7 @@ theorem aloop_ops8 :
       memV' (regs2 0x0F 0) (.aloop .xor .b8 (r 1) slot0 (r 0)) 0x3F0 = some (some 0x1D) := by
   decide
 
-/-- Every width, on slot 0's bytes `0x10, ..., 0x17`: the old word is the
+/-- Each wider width, on slot 0's bytes `0x10, ..., 0x17`: the old word is the
 whole access's, and the new word's top byte is written. -/
 theorem aloop_widths :
     regW (regs2 0xFFFF 0) (.aloop .xor .b16 (r 1) slot0 (r 0)) (r 1) = some 0x1110 ∧
@@ -673,10 +677,12 @@ theorem aloop_not_straight : (Instr.aloop .and .b8 (r 1) slot0 (r 0)).straight =
 
 /-! #### Hits and misses of `aloop`
 
-A two-byte loop whose second byte alone is volatile is a hit, and has
-no step: as a static range (`FLV`'s `[0x2004, 0x2008)`, at `0x2003`) and
-as a live frame's volatile slot (`actVS`'s `[0x3F0, 0x3F4)`, at `0x3EF`).
-The two bytes below each are no hit: the ordinary step, its only one. -/
+A two-byte loop that hits a volatile byte has no step: one whose second
+byte alone is in a static range (`FLV`'s `[0x2004, 0x2008)`, at
+`0x2003`; the two bytes below it, at `0x2001`, are no hit: the ordinary
+step, its only one), and one of bytes 2 and 3 of the active frame's
+`volatile int` slot (`actVS`'s `[0x3F0, 0x3F4)`; the same loop in
+`inc`'s frame, whose slot 0 is not volatile, is no hit). -/
 
 theorem aloop_static_hit_no_step :
     atomHit FLV (act0 (regs2 0x0F 5)) [] (.aloop .or .b16 (r 1) (vAt 3) (r 0)) = true ∧

@@ -99,7 +99,8 @@ read-modify-writes write it; the lowering's fresh destination of a
 discarded fetch, such as `atomic_fetch_or(p, 1);`) is selected as
 `alock`, and the relation leaves that destination out (`selTemps`,
 A4d-1); `Select.scaleOkB` refuses the others, whose typed destination
-is read, bound as a block parameter or written by another instruction.
+is read, bound as a block parameter or written by an instruction other
+than a bitwise read-modify-write that does not read it (`wonlyAt`).
 Selection gives those the loop, `Mx.Instr.aloop` (A7,
 `Rules.armwInstr`), simulated only for an access that hits no volatile
 byte (`Select.item_aloop`, outside `Correct`'s dispatch): `Mx.aexec`
@@ -131,7 +132,7 @@ proofs that the passes keep `wonlyB` replace it.
 | A5-3 | `NodeOK` and `GR` admit A5-1's nodes (`AtomKids`: a load's lvalue object; a store's, exchange's and read-modify-write's lvalue object and value operand; a fence's none); progress through `Step.atomic` and `Step.atomicVol` (an access through a volatile lvalue or one that hits a volatile bit; `PlugRet`, sequenced like a call), `Step.atomicUB`, `Step.atomicVolUB`, and `Step.atomicHitUB` for a hit outcome with no event, and preservation | `Scoped.lean` (`scN` checks the atomic operations' operands; the slice refuses them, so no accepted program changes) | progress and preservation at `atom := true` (the invariant's flag `Flags.am`; at `vla := true` `Typed.func` types a body at `atom := false`, `UnitsAt.vlaVo`) |
 | A5-4 | the runtime match, heads, decomposition and catch-up of the atomic nodes, from `AtomSim`; totality at `atom := true`; section 5's pins made real; the lowered-code checks (`IOkAt`) once A4 lands, at `atom := true` for every lowered node, under A6's intake premise that no bitwise read-modify-write reaches lowering (`scaleOkI`, the strict form totality carries, refuses `armw and`/`or`/`xor`); possibly two PRs | no | `Lower.correct` at `atom := true`, with section 5's obligations |
 | A6 | the intake's admission of A5's subset, with 1.4's refusals (conversions between `T *` and `_Atomic T *` stay refused: 6.2.5p27 lets the representations differ); the driver profile (`frontendProfile` without `.atomics`); the exit tests, as subsets of the frontend's `atomic_ops.c` within A5's forms (its compare-exchange, buffer-form, aggregate and `atomic_flag` cases wait for A7, A8 and C17-PROFILE.md's PRs; `threads_tls.c` for milestone 10); the tracker's `refcount` demo rewritten to A5's value forms (GCC's `atomic_load` and `atomic_init` macros expand to buffer forms, A8); the intake refuses the atomic bitwise read-modify-writes, dead or used (`&=`, `\|=`, `^=` on an `_Atomic` object and the `atomic_fetch_and`/`or`/`xor` calls, and any other frontend spelling of the normalized bitwise read-modify-write, e.g. GNU `__atomic_and_fetch`), so they are outside A6's admitted subset and its exit tests (the frontend's `atomic_ops.c` has all three fetches), which is A5-4's premise for `lowR_ok`; a docs/COMPLETENESS.md row for that refusal, until A7 lifts it | `Slice.lean`, `Typed.check` at `atom := true` (`Typed.lean`), the driver | the intake tests |
-| A7 | compare-exchange, and the `cmpxchg`-loop read-modify-writes, which include the bitwise ones whose destination is not write-only (A4d selects the write-only ones as `alock`) | `Slice.lean` | the loop's simulation (one source step, at the successful `cmpxchg`); the loop's code also reads the object first (its load), and how a volatile hit of that first read matches the source is open (ledger 233), so until then emission refuses `Mx.Instr.aloop` (`Emit.NoDynForms`) and only the access that touches no volatile byte is simulated (`Proof.Emit.simAt_aloop`); selection gives a bitwise read-modify-write whose destination is not write-only `aloop` (`Rules.armwInstr`, from the function's `Select.wonlyB`; selection takes the function), simulated only where it hits no volatile byte (`Select.item_aloop`, outside `Correct`'s dispatch), and `Select.scaleOkB` refuses it until then |
+| A7 | compare-exchange, and the `cmpxchg`-loop read-modify-writes, which include the bitwise ones whose destination is not write-only (A4d selects the write-only ones as `alock`) | `Slice.lean` | the loop's simulation (one source step, at the successful `cmpxchg`); the loop's code also reads the object first (its load), and how a volatile hit of that first read matches the source is open (ledger 233), so until then emission refuses `Mx.Instr.aloop` (`Emit.NoDynForms`) and only the access that touches no volatile byte is simulated (`Proof.Emit.simAt_aloop`); selection gives a bitwise read-modify-write whose destination is not write-only `aloop` (`Rules.armwInstr`, from the function's `Select.wonlyB`; selection takes the function), simulated only where it hits no volatile byte (`Select.item_aloop`, outside `Correct`'s dispatch), and `Select.scaleOkB` refuses it until ledger 233 settles the hit (this selection and its non-hit proof are the landed part of A7's selection) |
 | A8 | GCC's buffer forms: their source rules, lowering and admission | `Atomic.lean`, `Expr.lean` (`kidsOf`: a buffer node's operands), `Slice.lean` | the new rules' tests, then the lowering |
 
 A5-1c-i and A5-1c-ii land before A5-4, whose simulation then takes a hit
@@ -145,8 +146,10 @@ fence as nothing) and proves `Bridge.instr_sim`'s four cases;
 `StaticInst` no longer excludes them, and `OpsStatic` is gone.
 Selection refused them (`scaleOkB`) until A4, which selects them by fixed
 rules (no table rule, `Rules.Legal`, takes one), but for the bitwise
-read-modify-writes, which A4d selects where their destination is
-write-only (`Select.wonlyB`).
+read-modify-writes, which A4d selects as `alock` where their destination
+is write-only (`Select.wonlyB`). A7 selects the others as `aloop`, with
+the simulation of a loop that hits no volatile byte (`item_aloop`), but
+`scaleOkB` still refuses them (ledger 233).
 Where the block IR's rule has no step because `IR.ARmwOp.apply` gives
 no new value (an operation other than an exchange at a pointer or
 floating IR type, or an old value or operand that is not an integer),
@@ -163,15 +166,17 @@ trusted PR of the sequence.
 
 ## 4. The `Mx` forms (PRs A3-i and A3-ii)
 
-`Mx` has six atomic instructions. Each but `afence` reads its operands
+`Mx` has seven atomic instructions. Each but `afence` reads its operands
 (every register, the address's included) and makes one access of exactly
-`w.bytes` bytes of its object; `aload`, `axchg` and `axadd` then write
-their destination (`astore` and `alock` have none, `afence` neither
+`w.bytes` bytes of its object; `aload`, `axchg`, `axadd` and `aloop` then
+write their destination (`astore` and `alock` have none, `afence` neither
 access nor destination). Under the sequential semantics each is an
 ordinary access, silent, run by `exec`, unless its access touches a
-volatile byte (`Mx.atomHit`, A5-1c-iii-b): then it is a volatile access,
-with one event when its access succeeds (`Mx.Step.atomVol`), silently
-wrong when it fails (`Mx.Step.atomVolWrong`). The source operand is a
+volatile byte (`Mx.atomHit`, A5-1c-iii-b): then each but `aloop` is a
+volatile access, with one event when its access succeeds
+(`Mx.Step.atomVol`), silently wrong when it fails
+(`Mx.Step.atomVolWrong`); a hitting `aloop` has no step (`Mx.aexec` has
+no `aloop` case; ledger 233). The source operand is a
 register (`xchg` and `xadd` need one).
 
 | `Mx` | meaning | A4 selects it for | code (A3-ii; `X86Asm.Atomic`) |
@@ -181,12 +186,13 @@ register (`xchg` and `xadd` need one).
 | `axchg w dst a src` | with `src`'s value and the old word read first: `*a := src`, then `dst :=` the old word, zero-extended | `armw xchg` | `exchangeProg` (`xchg`) |
 | `axadd sub w dst a src` | with `src`'s value `y` and the old word `old` read first: `*a := old ± y`, wrapping, then `dst := old`, zero-extended | `armw add`/`sub`, the old value used or not | `fetchAddProg` (`lock xadd`) / `fetchSubProg` (`neg`, then `lock xadd`) |
 | `alock op w a src` | `*a := *a op src`, wrapping, no result | `armw and`/`or`/`xor` whose destination is write-only (`Select.wonlyB`; A4d) | `rmwProg` (`lock op`) |
+| `aloop op w dst a src` | with `src`'s value `y` and the old word `old` read first: `*a := old op y`, then `dst := old`, zero-extended | `armw and`/`or`/`xor` with `wonlyB` false (A7; `scaleOkB` refuses it, ledger 233) | not `SCtx.instr`'s fixed sequence: `SCtx.instrAt`'s `cmpxchg` loop at its position (`loopCore`, with `loopLabel` and `loopEndLabel`); emission refuses it (`Emit.NoDynForms`) |
 | `afence` | nothing | `afence seq_cst` | `fenceProg .seqCst` (`mfence`) |
 
-- **A bitwise read-modify-write only with a write-only destination.**
+- **A bitwise read-modify-write: `alock` or the loop.**
   `armw and`/`or`/`xor` whose destination is write-only (`Select.wonlyB`)
-  is `alock` since A4d; one whose old value may be read needs 7.1's
-  `cmpxchg` loop, `aloop`, which selection gives it since A7, but which
+  is `alock` since A4d; one with `wonlyB` false needs 7.1's `cmpxchg`
+  loop, `aloop`, which selection gives it since A7, but which
   `Select.scaleOkB` refuses until a hit of the loop is settled
   (ledger 233; section 3).
 - **Weaker fences have no code.** A fence of order consume (an acquire

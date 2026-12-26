@@ -219,15 +219,18 @@ inductive Instr where
   /-- **Atomics (milestone 9, docs/design/ATOMICS.md, PRs A3-i and
   A3-ii).** Each but `afence` reads its operands and makes one access of
   exactly `w.bytes` bytes of its object (a read, a write, or a read and a
-  write in one instruction); `aload`, `axchg` and `axadd` then write their
-  destination, `astore` and `alock` have none. Under the sequential
-  semantics they are ordinary, silent accesses (`exec`). Emission
-  (`SCtx.instr`) gives `aload` `mov`'s sequence and each other form
-  `X86Asm.Atomic`'s directives (docs/design/CONCURRENCY.md 7.1), and
+  write in one instruction); `aload`, `axchg`, `axadd` and `aloop` then
+  write their destination, `astore` and `alock` have none. Under the
+  sequential semantics one that hits no volatile byte is an ordinary,
+  silent access (`exec`). Emission (`SCtx.instr`) gives `aload` `mov`'s
+  sequence and each other form but `aloop` `X86Asm.Atomic`'s directives
+  (docs/design/CONCURRENCY.md 7.1; `aloop`'s `cmpxchg` loop is
+  positional, `SCtx.instrAt`), and
   selection's fixed rules (PR A4; `Rules.aloadRule`, `astoreRule`,
   `armwRule`, `afenceRule`) produce `aload`, `astore`, `axchg`, `axadd`
-  and, at `seq_cst`, `afence`, and `alock` for a bitwise read-modify-write
-  whose destination is write-only (PR A4d, `Select.wonlyB`). An atomic
+  and, at `seq_cst`, `afence`, and for a bitwise read-modify-write `alock`
+  where its destination is write-only (PR A4d, `Select.wonlyB`), else
+  `aloop` (PR A7). An atomic
   load, `dst := *a` at
   width `w`, zero-extended: `mov`'s meaning (one load of exactly
   `w.bytes` bytes, at every order). -/

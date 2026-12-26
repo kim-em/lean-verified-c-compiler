@@ -105,8 +105,9 @@ theorem itemOK (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF gs) 
       obtain ⟨o, rfl⟩ := hsf
       exact itemOK_lift (stut_asfence _ _ _ _ _ _ _) (Cfg.FStep.instr rfl) (itemOK hgs hwf (hB.tail rfl))
     by_cases ha : i.isAtomic = true
-    · -- `instExtra` accepts only the atomic operations selection takes: a
-      -- bitwise read-modify-write only with a write-only destination.
+    · -- On the checked path `instExtra` accepts only the atomic operations
+      -- `item_atom` and `item_alock` take: a bitwise read-modify-write
+      -- only with a write-only destination (its `aloop` is refused).
       obtain ⟨l, blk, hlb, hib⟩ := hB.body.head
       have hx := (fn_facts hgs hB.act.mem).2.insts _ hlb _ hib
       by_cases hbw : ∃ t op x p v al o kd, i = @IR.Instr.armw t op x p v al o kd ∧ Rules.armwSel op = false

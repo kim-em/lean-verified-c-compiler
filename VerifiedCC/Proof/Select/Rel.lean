@@ -129,8 +129,8 @@ structure ARel (fa : Cfg.FAct) (a : Act) : Prop where
 def BodyOf (fn : Cfg.Func) (body : List Cfg.Inst) (term : Cfg.Term) : Prop :=
   ∃ l blk pre, (l, blk) ∈ fn.blocks ∧ blk.body = pre ++ body ∧ blk.term = term
 
-/-- The `Mx` code of the rest of a flat block of a function with variadic
-offsets `vf`, tiled from scratch index `k`. -/
+/-- The `Mx` code of the rest of a flat block of function `vf` (its
+variadic offsets `vf.va`), tiled from scratch index `k`. -/
 def selRest (vf : Cfg.Func) (k : Nat) (body : List Cfg.Inst) (term : Cfg.Term) : List Mx.Instr :=
   (selBody opt vf body k).1 ++ (selTerm opt cb term (selBody opt vf body k).2).1
 

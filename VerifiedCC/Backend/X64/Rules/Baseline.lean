@@ -744,7 +744,7 @@ def astoreRule (t : Sty) : FixedRule (.astore t) where
     let (iv, r, k₂) := toReg (T t v k₁)
     (ia ++ iv ++ [.astore (Mx.width t) o a r], k₂)
 
-/-- The read-modify-writes for which selection has an instruction
+/-- The read-modify-writes that have a direct locked instruction
 producing the old value (docs/design/ATOMICS.md, section 4): an exchange
 (`axchg`), and an add or sub (`axadd`), whose old value goes to the
 destination whether or not it is used. A bitwise one (`and`, `or`,
@@ -780,8 +780,9 @@ def armwInstr (w : Bits) (dst : Mx.VReg) (a : Mx.Addr) (src : Mx.VReg) (wo : Boo
 
 /-- An atomic read-modify-write: its address and its operand in a
 register (as `astoreRule`'s), then its `armwInstr` of the type's width,
-into the destination's register, with the write-only bit `wo` that
-selection gives (`Select.wonlyB`). -/
+into the destination's register (but for a bitwise operation's `alock`,
+which writes none), with the write-only bit `wo` that selection gives
+(`Select.wonlyB`). -/
 def armwRule (t : Sty) : FixedRule (.armw t) where
   name := "armw"
   lower := fun T (op, x, p, v, wo) k =>

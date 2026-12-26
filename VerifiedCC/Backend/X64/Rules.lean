@@ -947,8 +947,8 @@ inductive FSig where
   `Mx.aload` (`Rules.aloadRule`); a store and a read-modify-write are
   their address and their value in a register, then one `Mx` atomic
   instruction (`Rules.astoreRule`, `armwRule`; for a bitwise one
-  `alock`, which the checker admits only where its destination is
-  write-only, `Select.wonlyB`). -/
+  `alock` where its destination is write-only, `Select.wonlyB`, else
+  `aloop`, which the checker refuses, ledger 233). -/
   | aload (t : Sty)
   | astore (t : Sty)
   | armw (t : Sty)
@@ -1142,12 +1142,14 @@ terminators, volatile accesses and atomic operations is a
 simulation-step lemma each (a call suspends the frame, a terminator
 transfers control, a volatile access is a labelled step; none of these
 is a straight-line `Mx.execs` run; an atomic access steps by
-`Mx.Step.exec` where it hits no volatile byte and by the labelled
-`Mx.Step.atomVol` where it hits one, so it has its own lemma): `item_call` (`Proof/Select/Calls.lean`),
+`Mx.Step.exec` where it hits no volatile byte and, but for `aloop`, by
+the labelled `Mx.Step.atomVol` where it hits one, so it has its own
+lemma): `item_call` (`Proof/Select/Calls.lean`),
 `item_jump`, `item_branch`, `item_ret`, `item_trap`
 (`Proof/Select/Terms.lean`), `item_vol` (`Proof/Select/Vol.lean`),
-`item_atom` and, for a bitwise read-modify-write, `item_alock`
-(`Proof/Select/Atom.lean`), and the erasure of `alloc`,
+`item_atom` and, for a bitwise read-modify-write the checker admits,
+`item_alock` (`Proof/Select/Atom.lean`; `item_aloop` proves the refused
+loop's step where it hits no volatile byte), and the erasure of `alloc`,
 `free`, `vaEnd` and a fence weaker than `seq_cst`
 (`Proof/Select/Correct.lean`, `itemOK`'s cases, by `itemOK_lift`); `va_start`'s and `va_arg`'s code are straight-line
 runs, proved with the other instructions' tiles (`Select.selInstr_flat`,
@@ -1161,7 +1163,9 @@ abbrev ETiler := (t : Sty) → Expr t → Nat → Tile
 callee and arguments; the slots of a lifetime instruction; a
 terminator's operands; a volatile load's destination and address, a
 volatile store's address and stored value; an atomic operation's
-destination, address, operand, order and operation. -/
+destination, address, operand, order and operation (and, for a
+read-modify-write, whether its destination is write-only,
+`Select.wonlyB`). -/
 def FSig.Node : FSig → Type
   | .callDirect _ => Option ATemp × SymRef × List AExpr
   | .callInd _ => Option ATemp × Expr .ptr × List AExpr

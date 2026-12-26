@@ -711,8 +711,8 @@ def exec (R : Nat → Bool) (a : Act) (m : FMem) : Instr → Res (Regs × FMem)
   -- Atomics (docs/design/ATOMICS.md, PR A3): ordinary accesses under the
   -- sequential semantics. A load reads as `mov` from memory, a store
   -- writes as `store`; a read-modify-write reads the object's `w.bytes`
-  -- bytes and writes the new ones in one step, then (`axchg`, `axadd`)
-  -- writes its destination (every register is read before it).
+  -- bytes and writes the new ones in one step, then (`axchg`, `axadd`,
+  -- `aloop`) writes its destination (every register is read before it).
   | .aload w dst x => do
       let v ← readOp FL R a m w (.mem x)
       pure (a.regs.setW w dst (low w v), m)
@@ -773,7 +773,7 @@ def vexec (R Ro : Nat → Bool) (a : Act) (m : FMem) : Instr → Res (C.Event ×
   | _ => .stuck
 
 /-- **An atomic access that hits a volatile byte** (`aload`, `astore`,
-`axchg`, `axadd`, `alock` whose `w.bytes` bytes touch `volByte`; as the
+`axchg`, `axadd`, `alock`, `aloop` whose `w.bytes` bytes touch `volByte`; as the
 flat machine's `FAct.atomHit`, docs/design/ATOMICS.md, A5-1c-iii-b).
 `false` for every other instruction, and where the address does not
 evaluate. -/
@@ -791,7 +791,8 @@ constructors that use it (`Step.atomVol`, `Step.atomVolWrong`) ask
 `atomHit`. It reads and writes as `exec` does; a
 load makes `vload`'s event (`C.Event.vol false`), a store `vstore`'s
 (`vol true`), and an exchange or read-modify-write one `volRMW` event
-with the old and the new word (as `Cfg.FAct.avinstr`). When a check
+with the old and the new word (as `Cfg.FAct.avinstr`), but for `aloop`,
+which has no case (a hit of the loop is ledger 233's). When a check
 fails the result is `.wrong`, with no event (`Step.atomVolWrong`).
 Every other instruction has none (`.stuck`). -/
 def aexec (R : Nat → Bool) (a : Act) (m : FMem) : Instr → Res (C.Event × Regs × FMem)

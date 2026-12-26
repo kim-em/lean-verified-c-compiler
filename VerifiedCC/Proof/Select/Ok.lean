@@ -556,7 +556,8 @@ fence (`asfence`) dropped; a bitwise read-modify-write (not
 where its destination is write-only in `f` (`wonlyB`, PR A4d: such as a
 discarded fetch's fresh destination), and refused where its typed
 destination is not write-only (read, bound as a block parameter, or
-written by another instruction): a completeness limit. Selection gives
+written by an instruction other than a bitwise read-modify-write that
+does not read it, `wonlyAt`): a completeness limit. Selection gives
 such a one the `cmpxchg` loop `aloop` (PR A7; `Rules.armwInstr`), whose
 simulation `item_aloop` covers only an access that hits no volatile
 byte: `Mx.aexec` has no `aloop` case, and how the loop's hit matches the

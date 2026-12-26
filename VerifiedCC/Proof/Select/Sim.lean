@@ -57,8 +57,8 @@ open VerifiedCC.Bridge.Flat (frameBase)
 
 /-- The `Mx` code that runs before the instruction matching the next flat
 step: every instruction of the next instruction's tile but its last, or
-the code of the terminator, tiled from scratch index `k`, in a function
-with variadic offsets `vf`. Like the allocation markers, a `va_end` and
+the code of the terminator, tiled from scratch index `k`, in function
+`vf` (its variadic offsets `vf.va`). Like the allocation markers, a `va_end` and
 a fence weaker than `seq_cst` (`Rules.fenceCode`) have no code and are
 skipped. -/
 def stut (opt : List Rules.Rule) (cb : Bool) (vf : Cfg.Func) (k : Nat) : List Cfg.Inst → Cfg.Term → List Mx.Instr

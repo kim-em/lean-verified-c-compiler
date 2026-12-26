@@ -46,9 +46,9 @@ theorem unitChecks_prepare {m : Mx.Unit} {secs : List ObjSection} (h : unitCheck
     unitChecks (prepare m) secs = true := by
   rw [prepare_eq]; exact unitChecks_unit (by rw [Alloc.unitChecks_unit]; exact h)
 
-/-- **Allocation and destruction make no dynamic-stack instruction**
-(`Emit.NoDynForms`, the interim condition of `emit`): allocation renames
-registers, and destruction adds only moves. -/
+/-- **Allocation and destruction make no dynamic-stack instruction and
+no `aloop`** (`Emit.NoDynForms`, the interim condition of `emit`):
+allocation renames registers, and destruction adds only moves. -/
 theorem noDynForms_prepare {m : Mx.Unit} (h : Emit.NoDynForms m) : Emit.NoDynForms (prepare m) := by
   rw [prepare_eq]
   intro f hf lb hlb i hi
