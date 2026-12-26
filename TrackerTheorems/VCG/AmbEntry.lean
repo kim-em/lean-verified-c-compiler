@@ -42,7 +42,7 @@ def EHasAmb (v : Val) (b₁ b₂ : BlockId) (j : Nat) : Prop :=
 def EAmbAt (m : Mem) (b₁ b₂ : BlockId) (j : Nat) : Prop :=
   (∃ b blk i s k, m.blocks b = some blk ∧ blk.alive = true ∧ blk.isObject = true ∧ i < blk.size ∧
       blk.contents i = .frag (.amb b₁ b₂ j s) k) ∨
-  (∃ c ∈ m.constraints, c.p = .amb b₁ b₂ j ∨ c.q = .amb b₁ b₂ j) ∨
+  (∃ c ∈ m.constraints, ¬ c.AmbNull ∧ (c.p = .amb b₁ b₂ j ∨ c.q = .amb b₁ b₂ j)) ∨
   (∃ f h cs, m.extCalls f = some (h, cs) ∧ ∃ c ∈ cs, ∃ v ∈ c.vals, EHasAmb v b₁ b₂ j)
 
 /-- Fresh ambiguity identifiers (`AmbFresh`). -/

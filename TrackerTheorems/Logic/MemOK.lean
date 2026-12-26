@@ -61,14 +61,25 @@ def _root_.VerifiedCC.C.Val.HasAmb (v : Val) (b₁ b₂ : BlockId) (j : Nat) : P
   | .agg bs => ∃ s k, AByte.frag (.amb b₁ b₂ j s) k ∈ bs
   | _ => False
 
+/-- **A recorded comparison of an ambiguous location with null, found
+unequal**: `⟨.amb b₁ b₂ j, .addr 0, false⟩` or its mirror. When both
+candidate blocks exist, as they do for every comparison `Red.ptrEq`
+records, either candidate's address is positive, so it holds for both and
+binds no placement. The predicate checks only the record's shape. -/
+def _root_.VerifiedCC.C.PlaceCon.AmbNull (c : PlaceCon) : Prop :=
+  c.eq = false ∧ ((∃ b₁ b₂ j, c.p = .amb b₁ b₂ j) ∧ c.q = .addr 0 ∨
+    c.p = .addr 0 ∧ ∃ b₁ b₂ j, c.q = .amb b₁ b₂ j)
+
 /-- **The ambiguity `.amb b₁ b₂ j` is somewhere memory holds one**: a
 byte of a live object block, in range (the bytes a load can read); a
-location of a recorded comparison (`Mem.constraints`); or an argument of
-a recorded external call (`Mem.extCalls`). -/
+location of a recorded comparison (`Mem.constraints`) other than one with
+null found unequal (`PlaceCon.AmbNull`, which binds no placement when
+its candidates exist, as for a comparison `Red.ptrEq` records); or an
+argument of a recorded external call (`Mem.extCalls`). -/
 def _root_.VerifiedCC.C.Mem.AmbAt (m : Mem) (b₁ b₂ : BlockId) (j : Nat) : Prop :=
   (∃ b blk i s k, m.blocks b = some blk ∧ blk.alive = true ∧ blk.isObject = true ∧ i < blk.size ∧
       blk.contents i = .frag (.amb b₁ b₂ j s) k) ∨
-  (∃ c ∈ m.constraints, c.p = .amb b₁ b₂ j ∨ c.q = .amb b₁ b₂ j) ∨
+  (∃ c ∈ m.constraints, ¬ c.AmbNull ∧ (c.p = .amb b₁ b₂ j ∨ c.q = .amb b₁ b₂ j)) ∨
   (∃ f h cs, m.extCalls f = some (h, cs) ∧ ∃ c ∈ cs, ∃ v ∈ c.vals, v.HasAmb b₁ b₂ j)
 
 /-- **Fresh ambiguity identifiers**: an identifier not yet issued
