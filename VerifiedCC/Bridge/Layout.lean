@@ -100,6 +100,59 @@ structure FrameLayout where
   constrains it only for a variadic one. -/
   vaOff : Option Nat := none
 
+/-- **The flat-layout profile**: the target's facts the memory bridge
+relies on besides 64-bit values and a stack growing down from `top`
+(docs/design/AARCH64.md, R6). `FlatProfile.x86_64` has x86-64's values.
+
+* `privBound`: the environment's private bytes lie below it
+  (`FlatLayout.Private`; the canonical lower half, `2 ^ 47` on x86-64).
+* `addrBound`: the layout's bound on the stack top and the symbols
+  (`FlatLayout.WF.top`, `WF.sym`). It is the layout's own: where the
+  bridge relates layout addresses to the C memory's placement bound
+  `C.Mem.addrBound` (`MemInv.placed`), it takes the agreement premise
+  `FL.prof.addrBound ≤ C.Mem.addrBound` (option (a) of R6; S1 makes the
+  C bound per target, and each target's profile then states its
+  agreement).
+* `excl`: the bytes below `stackLo` the layout owns, outside every
+  symbol (`Cfg.Owned`, `Private`, `OutStack`, `WF.sym`). It is distinct
+  from the machine's guard, which must contain it: on x86-64 the guard
+  is at least `Target.Open.guardMin` (4,096) bytes, so it covers the 16
+  bytes (`Proof.Emit.guard16_of`); S3 states AArch64's guard.
+* `envSlot`: the room an environment's call in needs above `stackLo`
+  (`Cfg.EnvSP`): x86-64's `call` pushes the 8-byte return address.
+* `retSlot`: the bytes a call leaves at the top of the callee's frame
+  (`Cfg.Func.headerSize`): x86-64's return address. -/
+structure FlatProfile where
+  privBound : Nat
+  addrBound : Nat
+  excl : Nat
+  envSlot : Nat
+  retSlot : Nat
+
+/-- x86-64's profile. -/
+def FlatProfile.x86_64 : FlatProfile where
+  privBound := 2 ^ 47
+  addrBound := C.Mem.addrBound
+  excl := 16
+  envSlot := 8
+  retSlot := 8
+
+/-- What the bridge's proofs need of a profile: the layout's bound is
+below `2 ^ 64` (so are the addresses below it), and the exclusion below
+the stack is not empty (so, with `FlatLayout.WF.stackLo`, the stack
+starts at 16 or above, `FlatLayout.WF.stackLo16`). -/
+structure FlatProfile.WF (P : FlatProfile) : Prop where
+  addrBound : P.addrBound < 2 ^ 64
+  excl : 0 < P.excl
+
+theorem FlatProfile.x86_64_wf : FlatProfile.x86_64.WF := ⟨by decide, by decide⟩
+
+@[simp] theorem FlatProfile.x86_64_privBound : FlatProfile.x86_64.privBound = 2 ^ 47 := rfl
+@[simp] theorem FlatProfile.x86_64_addrBound : FlatProfile.x86_64.addrBound = C.Mem.addrBound := rfl
+@[simp] theorem FlatProfile.x86_64_excl : FlatProfile.x86_64.excl = 16 := rfl
+@[simp] theorem FlatProfile.x86_64_envSlot : FlatProfile.x86_64.envSlot = 8 := rfl
+@[simp] theorem FlatProfile.x86_64_retSlot : FlatProfile.x86_64.retSlot = 8 := rfl
+
 /-- The layout of a linked program in flat memory. -/
 structure FlatLayout where
   /-- The address of each object and function symbol. -/
@@ -123,6 +176,8 @@ structure FlatLayout where
   source in `Mx` included (`Mx.vexec`); the volatile access itself is
   not. -/
   vols : List (Nat × Nat)
+  /-- The target's profile (`FlatProfile`); x86-64's by default. -/
+  prof : FlatProfile := .x86_64
 
 /-- The byte at `x` lies in one of the layout's volatile ranges
 (`FlatLayout.vols`). -/
@@ -152,19 +207,22 @@ def Meets (a n a' n' : Nat) : Prop := a < a' + n' ∧ a' < a + n
 /-! ### The environment's private bytes -/
 
 /-- The byte at `a` is private to the environment (`Target.Open.Private`
-over what the layout knows): canonical (below `2 ^ 47`), outside the
-stack and the 16 bytes below it, outside the extent of every symbol of
+over what the layout knows): below the profile's `privBound` (x86-64's
+canonical `2 ^ 47`), outside the stack and the profile's `excl` bytes
+below it (16 on x86-64), outside the extent of every symbol of
 `syms` (the units' objects and functions, and the objects they declare),
 and outside every live allocation of the environment (`h`). While it has
 control the environment may change, map or unmap these bytes without
 listing it (`Flat.Scribble`): the C library's own state, which no C
 object of the source semantics occupies. `Target.Open.Private` also
 excludes the code and the whole guard, which the layout does not know;
-it is therefore contained in this predicate when the guard covers the
-16 bytes below the stack, the units' functions lie in the code and the
-units' objects in `Image.visible` (lane E). -/
+it is therefore contained in this predicate when the two describe one
+image (the same stack), the machine's private bytes lie below
+`privBound` (x86-64's are canonical, below `2 ^ 47`), the guard covers
+the `excl` bytes below the stack, the units' functions lie in the code
+and the units' objects in `Image.visible` (lane E; `EnvAgree.priv`). -/
 def FlatLayout.Private (FL : FlatLayout) (syms : List (C.Sym × Nat)) (h : Flat.Heap) (a : Nat) : Prop :=
-  a < 2 ^ 47 ∧ ¬ (FL.stackLo - 16 ≤ a ∧ a < FL.top) ∧
+  a < FL.prof.privBound ∧ ¬ (FL.stackLo - FL.prof.excl ≤ a ∧ a < FL.top) ∧
     ¬ (∃ s n b, (s, n) ∈ syms ∧ FL.symAddr s = some b ∧ b ≤ a ∧ a < b + n) ∧ ¬ Flat.InRanges h a
 
 /-! ### Well-formedness -/
@@ -210,23 +268,27 @@ back end's `Frame.outAreaOf` is this. (P4 adds the protection policy,
 whose failure call needs the area too.) -/
 def outAreaFor (callsOut : Bool) : Nat := if callsOut then Flat.argWindow else 0
 
-/-- The bytes of a frame's header, at its top: the return word `[B - 8,
-B)`, and in a function with a dynamic allocation (`dynAlloc` or
-`alloca`) the saved `%rbp` below it, `[B - 16, B - 8)`. Such a function
-anchors its frame on `%rbp` (its prologue's `push %rbp; mov %rsp, %rbp`,
-docs/design/VLA.md section 5.1), as its stack pointer moves, so no slot
-may occupy that word. The protection policy is off (P4 adds the canary's
+/-- The bytes of a frame's header under the profile `P`, at its top: the
+return slot `[B - P.retSlot, B)` (x86-64's return word, `[B - 8, B)`),
+and in a function with a dynamic allocation (`dynAlloc` or `alloca`) the
+saved `%rbp` below it, 8 bytes. Such a function anchors its frame on
+`%rbp` (its prologue's `push %rbp; mov %rsp, %rbp`, docs/design/VLA.md
+section 5.1), as its stack pointer moves, so no slot may occupy that
+word. The saved frame pointer's 8 bytes are x86-64's, and not a profile
+field: B1 decides AArch64's frame record (its `x29`/`x30` pair), which
+reshapes this header. The protection policy is off (P4 adds the canary's
 8 bytes below the saved `%rbp`). -/
-def _root_.VerifiedCC.IR.Cfg.Func.headerSize (f : Cfg.Func) : Nat :=
-  if f.blocks.any fun (_, b) => b.body.any Cfg.Inst.isDyn then 16 else 8
+def _root_.VerifiedCC.IR.Cfg.Func.headerSize (f : Cfg.Func) (P : FlatProfile) : Nat :=
+  if f.blocks.any fun (_, b) => b.body.any Cfg.Inst.isDyn then P.retSlot + 8 else P.retSlot
 
-theorem _root_.VerifiedCC.IR.Cfg.Func.eight_le_headerSize (f : Cfg.Func) : 8 ≤ f.headerSize := by
+theorem _root_.VerifiedCC.IR.Cfg.Func.retSlot_le_headerSize (f : Cfg.Func) (P : FlatProfile) :
+    P.retSlot ≤ f.headerSize P := by
   unfold Cfg.Func.headerSize; split <;> omega
 
 /-- A frame layout is well formed for the function `f`: a whole number of
 16-byte units (so that every frame base is 16-byte aligned, System V);
 every slot of `f` has an offset, lies inside the frame below the header
-(`Cfg.Func.headerSize`: the return word, and the saved `%rbp` of a
+(`Cfg.Func.headerSize`: the return slot, and the saved `%rbp` of a
 function with a dynamic allocation), is aligned to its alignment from
 every 16-byte-aligned base, and is disjoint from the other slots; and
 the outgoing argument area `[B - size, B - size + outArea)` (the back
@@ -236,9 +298,9 @@ and is the window for a function that needs it (`Cfg.Func.callsOut`):
 while its call out is pending those bytes are the environment's
 argument window (`Flat.inWindow`), where the environment may announce
 storage. -/
-structure FrameLayout.WF (fl : FrameLayout) (f : Cfg.Func) : Prop where
+structure FrameLayout.WF (fl : FrameLayout) (P : FlatProfile) (f : Cfg.Func) : Prop where
   size16 : fl.size % 16 = 0
-  slot : ∀ d ∈ f.slots, ∃ o, fl.slotOff d.id = some o ∧ d.size + f.headerSize ≤ o ∧ o ≤ fl.size ∧
+  slot : ∀ d ∈ f.slots, ∃ o, fl.slotOff d.id = some o ∧ d.size + f.headerSize P ≤ o ∧ o ≤ fl.size ∧
     0 < d.align ∧ 16 % d.align = 0 ∧ o % d.align = 0
   disjoint : ∀ d ∈ f.slots, ∀ d' ∈ f.slots, d.id ≠ d'.id → ∀ o o', fl.slotOff d.id = some o →
     fl.slotOff d'.id = some o' → ¬ Meets (fl.size - o) d.size (fl.size - o') d'.size
@@ -247,73 +309,79 @@ structure FrameLayout.WF (fl : FrameLayout) (f : Cfg.Func) : Prop where
   function's (docs/design/VLA.md section 4.4). -/
   outSize : fl.outArea = 0 ∨ fl.outArea = Flat.argWindow
   outCalls : f.callsOut = true → fl.outArea = Flat.argWindow
-  outHeader : fl.outArea + f.headerSize ≤ fl.size
+  outHeader : fl.outArea + f.headerSize P ≤ fl.size
   outSlots : ∀ d ∈ f.slots, ∀ o, fl.slotOff d.id = some o → o + fl.outArea ≤ fl.size
   /-- A variadic function's register save area `R` (varargs-defs 1a-ii):
   16-aligned from every 16-byte-aligned base (the prologue's `movaps`),
   inside the frame below the header, above the outgoing area, and
   disjoint from every slot. -/
-  va : f.va.isSome = true → ∃ r, fl.vaOff = some r ∧ r % 16 = 0 ∧ C.vaRegSaveSize + f.headerSize ≤ r ∧
+  va : f.va.isSome = true → ∃ r, fl.vaOff = some r ∧ r % 16 = 0 ∧ C.vaRegSaveSize + f.headerSize P ≤ r ∧
     r + fl.outArea ≤ fl.size ∧ ∀ d ∈ f.slots, ∀ o, fl.slotOff d.id = some o →
       ¬ Meets (fl.size - r) C.vaRegSaveSize (fl.size - o) d.size
 
-/-- The frame holds its return address at `B - 8`. -/
-theorem FrameLayout.WF.retAddr {fl : FrameLayout} {f : Cfg.Func} (h : fl.WF f) : 8 ≤ fl.size := by
-  have := h.outHeader; have := f.eight_le_headerSize; omega
+/-- The frame holds its return slot, `[B - P.retSlot, B)`. -/
+theorem FrameLayout.WF.retAddr {fl : FrameLayout} {P : FlatProfile} {f : Cfg.Func} (h : fl.WF P f) :
+    P.retSlot ≤ fl.size := by
+  have := h.outHeader; have := f.retSlot_le_headerSize P; omega
 
 /-- The outgoing area is a multiple of 16 bytes. -/
-theorem FrameLayout.WF.out16 {fl : FrameLayout} {f : Cfg.Func} (h : fl.WF f) : fl.outArea % 16 = 0 := by
+theorem FrameLayout.WF.out16 {fl : FrameLayout} {P : FlatProfile} {f : Cfg.Func} (h : fl.WF P f) : fl.outArea % 16 = 0 := by
   rcases h.outSize with e | e <;> rw [e] <;> decide
 
 /-- A function that may call out keeps the bottom `Flat.argWindow` bytes
-of its frame free of slots and below its return address. -/
-theorem FrameLayout.WF.out {fl : FrameLayout} {f : Cfg.Func} (h : fl.WF f) (hc : f.callsOut = true) :
-    Flat.argWindow + 8 ≤ fl.size ∧ ∀ d ∈ f.slots, ∀ o, fl.slotOff d.id = some o → o + Flat.argWindow ≤ fl.size := by
+of its frame free of slots and below its return slot. -/
+theorem FrameLayout.WF.out {fl : FrameLayout} {P : FlatProfile} {f : Cfg.Func} (h : fl.WF P f)
+    (hc : f.callsOut = true) :
+    Flat.argWindow + P.retSlot ≤ fl.size ∧ ∀ d ∈ f.slots, ∀ o, fl.slotOff d.id = some o → o + Flat.argWindow ≤ fl.size := by
   have e := h.outCalls hc
   refine ⟨?_, fun d hd o ho => e ▸ h.outSlots d hd o ho⟩
-  have := h.outHeader; have := f.eight_le_headerSize; omega
+  have := h.outHeader; have := f.retSlot_le_headerSize P; omega
 
-/-- A slot lies below the return address. -/
-theorem FrameLayout.WF.slot8 {fl : FrameLayout} {f : Cfg.Func} (h : fl.WF f) :
-    ∀ d ∈ f.slots, ∃ o, fl.slotOff d.id = some o ∧ d.size + 8 ≤ o ∧ o ≤ fl.size ∧
+/-- A slot lies below the return slot. -/
+theorem FrameLayout.WF.slotRet {fl : FrameLayout} {P : FlatProfile} {f : Cfg.Func} (h : fl.WF P f) :
+    ∀ d ∈ f.slots, ∃ o, fl.slotOff d.id = some o ∧ d.size + P.retSlot ≤ o ∧ o ≤ fl.size ∧
       0 < d.align ∧ 16 % d.align = 0 ∧ o % d.align = 0 := by
   intro d hd
   obtain ⟨o, ho, h1, h2⟩ := h.slot d hd
-  exact ⟨o, ho, by have := f.eight_le_headerSize; omega, h2⟩
+  exact ⟨o, ho, by have := f.retSlot_le_headerSize P; omega, h2⟩
 
 /-- The layout is well formed for the units `gs`:
 * the stack `[stackLo, top)` is 16-byte aligned at both ends, with room
-  for the guard's 16 bytes below it (the spike's `stackFree`), and does
-  not wrap;
+  for the profile's exclusion below it (`excl ≤ stackLo`, 16 bytes on
+  x86-64; the spike's `stackFree`), and `top ≤ addrBound` (the
+  profile's);
 * every function the units define has a well-formed frame;
 * every symbol the units reference has an address; every symbol with an
-  address is aligned (objects to their alignment), positive, not
-  wrapping, outside the stack and the 16 bytes below it;
+  address is aligned (objects to their alignment), at a positive address,
+  with its extent ending at or below the profile's `addrBound`
+  (`a + n ≤ addrBound`), outside the stack and the exclusion below it;
 * distinct symbols have disjoint ranges, and one symbol has one size;
-* every volatile byte (`FlatLayout.vols`) lies in a symbol's extent.
+* every volatile byte (`FlatLayout.vols`) lies in a symbol's extent;
+* the profile is well formed (`FlatProfile.WF`).
 
 The units' own facts that the layout relies on (slots of positive size,
 alignments dividing 16) are stated in `FrameLayout.WF` as conditions the
 back end checks against the function. -/
 structure FlatLayout.WF (FL : FlatLayout) (gs : List Cfg.Unit) : Prop where
-  stackLo : 16 ≤ FL.stackLo ∧ FL.stackLo % 16 = 0
-  top : FL.stackLo ≤ FL.top ∧ FL.top % 16 = 0 ∧ FL.top ≤ C.Mem.addrBound
-  frame : ∀ u f, (u, f) ∈ funcsOf gs → ∃ fl, FL.frame (Cfg.symOfRef u f.name) = some fl ∧ fl.WF f
+  stackLo : FL.prof.excl ≤ FL.stackLo ∧ FL.stackLo % 16 = 0
+  top : FL.stackLo ≤ FL.top ∧ FL.top % 16 = 0 ∧ FL.top ≤ FL.prof.addrBound
+  frame : ∀ u f, (u, f) ∈ funcsOf gs → ∃ fl, FL.frame (Cfg.symOfRef u f.name) = some fl ∧ fl.WF FL.prof f
   globalAlign : ∀ u g x, gs[u]? = some g → x ∈ g.globals → ∀ a, FL.symAddr (Cfg.symOfRef u x.name) = some a →
     0 < x.align ∧ a % x.align = 0
   /-- Every symbol the units reference (`Cfg.syms`: the startup memory's
   blocks, `C.unitSyms`) has an address. An unused declaration need not
   (C11 6.9p5: it needs no definition, so the link may not place it). -/
   symAddr : ∀ s n, (s, n) ∈ symsOf gs → s ∈ IR.Cfg.syms gs → (FL.symAddr s).isSome
-  /-- A symbol with an address is placed positive, not wrapping, outside
-  the stack and the 16 bytes below it. -/
-  sym : ∀ s n a, (s, n) ∈ symsOf gs → FL.symAddr s = some a → 0 < a ∧ a + n ≤ C.Mem.addrBound ∧
-    (a + n + 16 ≤ FL.stackLo ∨ FL.top ≤ a)
+  /-- A symbol with an address is placed at a positive address, its extent
+  ending at or below the profile's bound (`a + n ≤ addrBound`), outside
+  the stack and the profile's exclusion below it. -/
+  sym : ∀ s n a, (s, n) ∈ symsOf gs → FL.symAddr s = some a → 0 < a ∧ a + n ≤ FL.prof.addrBound ∧
+    (a + n + FL.prof.excl ≤ FL.stackLo ∨ FL.top ≤ a)
   oneSize : ∀ s n n', (s, n) ∈ symsOf gs → (s, n') ∈ symsOf gs → n = n'
   disjoint : ∀ s n s' n' a a', (s, n) ∈ symsOf gs → (s', n') ∈ symsOf gs → s ≠ s' →
     FL.symAddr s = some a → FL.symAddr s' = some a' → ¬ Meets a n a' n'
   /-- Every volatile byte of the layout lies in the extent of a symbol of
-  the units (so, by `sym`, outside the stack and the 16 bytes below it).
+  the units (so, by `sym`, outside the stack and the exclusion below it).
   This is all it establishes: symbol containment and stack exclusion. A
   function's symbol has a one-byte extent (`symsOf`), so a layout may
   mark it and satisfy this field; that the ranges are bytes of static
@@ -323,10 +391,20 @@ structure FlatLayout.WF (FL : FlatLayout) (gs : List Cfg.Unit) : Prop where
   Bridge excludes them by a separate invariant of the environment
   (`ImageAreaOK`, maintained as `HeapInv`). -/
   vols : ∀ x, FL.volB x = true → ∃ s n a, (s, n) ∈ symsOf gs ∧ FL.symAddr s = some a ∧ a ≤ x ∧ x < a + n
+  prof : FL.prof.WF
 
-/-- No volatile byte of the layout is in the stack or the 16 bytes below it. -/
+/-- The stack starts at 16 or above: it is 16-byte aligned, and above the
+profile's exclusion, which is not empty. -/
+theorem FlatLayout.WF.stackLo16 {FL : FlatLayout} {gs : List Cfg.Unit} (hwf : FL.WF gs) : 16 ≤ FL.stackLo := by
+  have := hwf.stackLo; have := hwf.prof.excl; omega
+
+/-- The stack top is below `2 ^ 64`. -/
+theorem FlatLayout.WF.top64 {FL : FlatLayout} {gs : List Cfg.Unit} (hwf : FL.WF gs) : FL.top < 2 ^ 64 :=
+  Nat.lt_of_le_of_lt hwf.top.2.2 hwf.prof.addrBound
+
+/-- No volatile byte of the layout is in the stack or the exclusion below it. -/
 theorem FlatLayout.WF.volB_stack {FL : FlatLayout} {gs : List Cfg.Unit} (hwf : FL.WF gs) {x : Nat}
-    (h1 : FL.stackLo - 16 ≤ x) (h2 : x < FL.top) : FL.volB x = false := by
+    (h1 : FL.stackLo - FL.prof.excl ≤ x) (h2 : x < FL.top) : FL.volB x = false := by
   cases h : FL.volB x with
   | false => rfl
   | true =>

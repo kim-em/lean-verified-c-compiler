@@ -118,7 +118,7 @@ def VaAt (ta : TA) (m : Mem) (a : Cfg.Act) (fa : FAct) (vf : VaFrame) : Prop :=
 structure ActRel (FL : FlatLayout) (ta : TA) (m : Mem) (a : Cfg.Act) (fa : FAct) : Prop where
   unit : fa.unit = a.unit
   fn : fa.fn = a.fn
-  frame : FL.frame (Cfg.symOfRef a.unit a.fn.name) = some fa.fl ∧ fa.fl.WF a.fn
+  frame : FL.frame (Cfg.symOfRef a.unit a.fn.name) = some fa.fl ∧ fa.fl.WF FL.prof a.fn
   temps : TempsRel ta m a.temps fa.temps
   slots : AddrRel ta m a.slots fa.slotAddr
   /-- Each live instance is the current instance of a slot, a live object

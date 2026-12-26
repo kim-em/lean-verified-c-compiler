@@ -113,7 +113,7 @@ expression a statement expression's continuation holds is filled only
 with `void` (`Step.stmtExprVoid`), and `StateDesig` need not track it
 (c-2a-ii settled item 23). Admitting statement expressions with a value
 breaks this lemma, and with it `stateDesig_step`. -/
-theorem stmtVal_excluded {fl vo : Bool} {e k a stk m} : ¬ Progress.SInvAt ⟨fl, vo, false, false⟩ L (.expr e .stmtVal k a stk m) := by
+theorem stmtVal_excluded {am : Bool} {fl vo : Bool} {e k a stk m} : ¬ Progress.SInvAt ⟨fl, vo, false, am⟩ L (.expr e .stmtVal k a stk m) := by
   simp [Progress.SInvAt, Progress.GoodCAt, Progress.RetMemAt]
 
 /-! ### `DesigOK` reads an activation's locals and unit only
@@ -172,8 +172,8 @@ theorem desig_call {E log e c k stk m l s} (h : CallStep L E log e c k a stk m l
      trivial)
 
 /-- **`StateDesig` along every C step.** -/
-theorem stateDesig_step {fl vo : Bool} {E log s l s'} (h : C.Step L E log s l s') (hs : StateDesig L s)
-    (hinv : Progress.SInvAt ⟨fl, vo, false, false⟩ L s) : StateDesig L s' := by
+theorem stateDesig_step {am : Bool} {fl vo : Bool} {E log s l s'} (h : C.Step L E log s l s') (hs : StateDesig L s)
+    (hinv : Progress.SInvAt ⟨fl, vo, false, am⟩ L s) : StateDesig L s' := by
   cases h
   case exprStep =>
     rename_i hp hr; simp only [StateDesig] at hs ⊢
