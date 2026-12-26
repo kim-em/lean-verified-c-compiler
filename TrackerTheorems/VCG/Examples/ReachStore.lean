@@ -36,4 +36,17 @@ example {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : B
   reach_vcg_assignHeap hIK hF (asgL_int (locVal_derefV hp) hv ht hacc hs hr) hh StoreOK.ints hKb hK hI
     fun hF' _ hI' => hk _ hF' (by rw [cellValAt_setMem_self hs.readAt]; rfl) hI'
 
+/-- `struct S s;` with no initialiser, `s` an object slot (`reach_vcg_initNoneObj`):
+the frame holds after the declaration, `s` of no value known. -/
+example {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {log : List Event}
+    {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem} {k : Cont} {stk : List Frame} (hIK : IKeep I K)
+    (hF : FrB false L m₀ A S M) {s : Slot} (hl : look S "s" = some s) {n al : Nat} (hlay : s.lay = .obj n al)
+    {lv : LocalVar} (hlv : A.localVar "s" = some lv) (hcomp : holdsComp lv.type.ty = true)
+    (hn : objSize L.target (L.comps A.unit) (L.enums A.unit) lv.type.ty = some n)
+    (hK : ∀ b, K b → b < m₀.next) (hI : I (.stmt (.init "s" #[]) k A stk M, log))
+    (hk : ∀ M', Fr L m₀ A (upd S "s" .undef) M' → I (.stmt .null k A stk M', log) →
+      Reach (openLTS L E) I W Q (.stmt .null k A stk M', log)) :
+    Reach (openLTS L E) I W Q (.stmt (.init "s" #[]) k A stk M, log) :=
+  reach_vcg_initNoneObj hIK hF hl hlay hlv hcomp hn hK hI hk
+
 end VerifiedCC.Logic.VCG.Examples

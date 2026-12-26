@@ -89,13 +89,18 @@ theorem reach_vcg_assignAggAt (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {lh
   reach_assignAggStmt hIK ha hKb hI (h (hF.setMemAt hst hs off) (by simpa using hK))
 
 /-- No slot's block is a block of the environment's heap. -/
-theorem FrB.heap_notSlot (hF : FrB heap L m₀ A S M) {b : BlockId} (hh : HeapBlock M b) :
-    ∀ s ∈ flat S, s.b = b → ∃ n al, s.lay = .obj n al := fun s hs e => by
+theorem FrB.heap_ne (hF : FrB heap L m₀ A S M) {b : BlockId} (hh : HeapBlock M b) :
+    ∀ s ∈ flat S, s.b ≠ b := fun s hs e => by
   obtain ⟨c, k, hck, h1, h2⟩ := hF.base.live s hs
   obtain ⟨-, hsh⟩ := hF.base.chain.live hck h1 h2
   obtain ⟨blk, hb, -, hs', -⟩ := hh
   rw [← e] at hb
   rw [hsh blk hb] at hs'; cases hs'
+
+/-- No slot's block is a block of the environment's heap, in the form
+`reach_vcg_assignAt` takes. -/
+theorem FrB.heap_notSlot (hF : FrB heap L m₀ A S M) {b : BlockId} (hh : HeapBlock M b) :
+    ∀ s ∈ flat S, s.b = b → ∃ n al, s.lay = .obj n al := fun s hs e => absurd e (hF.heap_ne hh s hs)
 
 /-- An object slot's block is that slot's alone. -/
 theorem FrB.obj_slot (hF : FrB heap L m₀ A S M) {x : String} {s : Slot} (hl : look S x = some s) {n al : Nat}
@@ -185,6 +190,65 @@ theorem reach_vcg_assignSlotL (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {x 
   have hx : s.x = x := (lookL_mem hl).2
   have hl' : look S s.x = some s := hx ▸ hl
   exact reach_assignLStmt hIK ha (hF.notK hK hl) hI (h (hx ▸ hF.setMem hl' off bs hv))
+
+/-- **A declaration with no initialiser of an object holding a
+composite** (`struct S s;`, an array of structures): every execution goes
+on from the object's `n` bytes all zero (`initAgg`, then `initNil`) or all
+indeterminate (`initIndet`), the block not protected. -/
+theorem reach_initNoneComp (hIK : IKeep I K) {x : String} {a : Act} {m : Mem} {b : BlockId} {lv : LocalVar}
+    {n al : Nat} (hb : a.locals x = some b) (hlv : a.localVar x = some lv) (hcomp : holdsComp lv.type.ty = true)
+    (hn : objSize L.target (L.comps a.unit) (L.enums a.unit) lv.type.ty = some n) (hc : CellAt m b n al)
+    (hK : ¬ K b) (hI : I (.stmt (.init x #[]) k a stk m, log))
+    (h : ∀ z : AByte, z = .int 0 ∨ z = .undef →
+      I (.stmt .null k a stk (VerifiedCC.Logic.setMem m b 0 (List.replicate n z)), log) →
+      Reach (openLTS L E) I W Q (.stmt .null k a stk (VerifiedCC.Logic.setMem m b 0 (List.replicate n z)), log)) :
+    Reach (openLTS L E) I W Q (.stmt (.init x #[]) k a stk m, log) := by
+  obtain ⟨blk, hblk, hok⟩ := hc
+  have hal : blk.alive = true := hok.2.1
+  have hsz : n ≤ blk.size := hok.2.2.2.1
+  have hset : ∀ z : AByte, m.update b (Mem.setBytes blk 0 (List.replicate n z)) =
+      VerifiedCC.Logic.setMem m b 0 (List.replicate n z) := fun z => by
+    unfold VerifiedCC.Logic.setMem; rw [hblk]
+  refine reach_silent hI ⟨_, .initIndet hb hlv hn hblk hal hsz⟩ (fun l st hs => by cases hs <;> rfl) ?_
+  intro st hs
+  cases hs with
+  | initS hb' hlv' hc' =>
+    rw [hlv] at hlv'; cases hlv'
+    simp [hcomp, wholeInit] at hc'
+  | initAgg hb' hlv' hc' hw hn' hblk' hal' hsz' =>
+    rw [hb] at hb'; cases hb'; rw [hlv] at hlv'; cases hlv'; rw [hn] at hn'; cases hn'
+    rw [hblk] at hblk'; cases hblk'
+    rw [hset]
+    have hk := Kept.setMem (K := K) (m := m) hK 0 (List.replicate n (.int 0))
+    refine Only.reachSame hIK ⟨.initNil, by intro l st hs; cases hs <;> simp_all⟩ rfl rfl
+      (hIK.of_kept rfl hI rfl hk) (h _ (.inl rfl))
+  | initIndet hb' hlv' hn' hblk' hal' hsz' =>
+    rw [hb] at hb'; cases hb'; rw [hlv] at hlv'; cases hlv'; rw [hn] at hn'; cases hn'
+    rw [hblk] at hblk'; cases hblk'
+    rw [hset]
+    exact h _ (.inr rfl) (hIK.of_kept rfl hI rfl (Kept.setMem hK _ _))
+
+/-- **`T x;` for an object slot `x` holding a composite**
+(`struct S s;`): the frame holds after either of the object's
+initialisations, the slot of no value known (`reach_vcg_initNone`, for
+`holdsComp = true`). -/
+theorem reach_vcg_initNoneObj (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {x : String} {s : Slot}
+    (hl : look S x = some s) {n al : Nat} (hlay : s.lay = .obj n al) {lv : LocalVar} (hlv : A.localVar x = some lv)
+    (hcomp : holdsComp lv.type.ty = true)
+    (hn : objSize L.target (L.comps A.unit) (L.enums A.unit) lv.type.ty = some n)
+    (hK : ∀ b, K b → b < m₀.next)
+    (hI : I (.stmt (.init x #[]) k A stk M, log))
+    (h : ∀ M', FrB heap L m₀ A (upd S x .undef) M' → I (.stmt .null k A stk M', log) →
+      Reach (openLTS L E) I W Q (.stmt .null k A stk M', log)) :
+    Reach (openLTS L E) I W Q (.stmt (.init x #[]) k A stk M, log) := by
+  have hnk := hF.notK hK hl
+  obtain ⟨hs, rfl⟩ := lookL_mem hl
+  have hOK := hF.base.slots s (by simpa [flat] using hs)
+  have hcell : CellAt M s.b n al := by have := hOK.val; rw [hlay] at this; exact this.objCell
+  refine reach_initNoneComp hIK hOK.loc hlv hcomp hn hcell hnk hI fun z _ hI' => h _ ?_ hI'
+  have hv : SVOK (VerifiedCC.Logic.setMem M s.b 0 (List.replicate n z)) s.b s.lay .undef := by
+    rw [hlay]; exact cellAt_setMem hcell
+  exact hF.setMem hl 0 _ hv
 
 end
 

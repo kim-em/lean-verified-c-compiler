@@ -31,7 +31,7 @@ theorem gcdReachH {L : Linked} {E : EnvSpec} {u : Nat} (hT : L.target = Target.x
       (.stmt gBody.body (.endBlock (List.range' m.next 2) .stop) (gAct u m.next) stk (gEntry L u m x y), log) := by
   obtain ⟨p, hp⟩ := gcdB.eq
   rw [hp] at hI ⊢
-  c_rule reach_vcg_entryH
+  c_rule reach_vcg_entryH (u := u) (hok := hok)
   c_vcg
   c_loop (fun (a : Nat × Nat) A M => SameFn (gAct u m.next) A ∧ FrB true L m A (gS m.next a.1 a.2) M ∧
     a.1 < 2 ^ 64 ∧ a.2 < 2 ^ 64 ∧ Nat.gcd a.1 a.2 = Nat.gcd x y) (fun a => a.2) (x, y)

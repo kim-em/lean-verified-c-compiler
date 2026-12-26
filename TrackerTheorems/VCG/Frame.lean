@@ -73,7 +73,11 @@ structure Slot where
   lay : Lay
   v : SV
 
-/-- The layout of an lvalue of type `ty`. -/
+/-- The layout of a scalar lvalue of type `ty`, the access of a whole
+slot's read or write. No such access names an object slot (`obj`) as a
+whole: its bytes are written through its members and elements
+(`reach_vcg_assignObj`), and its size and alignment come from the
+declaration (`DeclsOK`, `LocalObj`). -/
 def LayOK (L : Linked) (A : Act) (ty : QualType) : Lay → Prop
   | .int n sg al => intTy ty = true ∧ accessOf L.target (L.enums A.unit) ty = some (.int n sg, al)
   | .ptr => ptrTy ty = true ∧ accessOf L.target (L.enums A.unit) ty = some (.ptr, 8)

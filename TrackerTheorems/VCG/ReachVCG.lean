@@ -226,12 +226,13 @@ attribute [c_stmt] reach_vcg_entry reach_nullSeq reach_nullSeqEnd reach_vcg_endN
 open Lean Meta Elab Tactic in
 /-- `c_rule r`: one step of `c_vcg` by the rule `r` (a rule a proof
 chooses, not tagged `c_stmt`: `reach_vcg_entryH`), its side conditions
-by `c_side` and its continuations entered. -/
-elab "c_rule " r:ident : tactic => do
+by `c_side` and its continuations entered. `r` is a term: a rule's
+name, or the rule partly applied (`reach_vcg_entryH (n := 2)`). -/
+elab "c_rule " r:term : tactic => do
   let g ← getMainGoal
   let some g ← enter g | replaceMainGoal []; return
   let g ← normParams g
-  let gs ← g.withContext do g.apply (← mkConstWithFreshMVarLevels (← realizeGlobalConstNoOverload r))
+  let gs ← g.withContext do g.apply (← elabTermForApply r)
   let (left, conts) ← premises gs
   let mut out := []
   for c in conts do
