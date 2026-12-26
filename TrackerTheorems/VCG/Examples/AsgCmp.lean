@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import TrackerTheorems.VCG.AsgCmpV
+import TrackerTheorems.VCG.AsgCmpS
 
 /-!
 `reach_vcg_iteAsg` at the shape of nauty's
@@ -93,6 +94,37 @@ example {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : B
       Reach (openLTS L E) I W Q (.stmt (if v = y then tS else eS) k A stk M', log)) :
     Reach (openLTS L E) I W Q (.stmt (.ite (orbCond tP p) tS eS) k A stk M, log) := by
   refine reach_vcg_iteAsgLt hIK hF (asgL_int hl hvf rfl hacc hs hv) hb hsh (by decide) hR hag hav hKb hK hI
+    fun M' hF' _ hI' => ?_
+  have e₁ : (cmpRes .eq v y ≠ 0) = (v = y) := by
+    by_cases hz : v = y <;> simp [cmpRes, cmpNum, hz]
+  simp only [e₁] at hI' ⊢
+  exact h M' hF' hI'
+
+/-- **`reach_vcg_iteAsgLtS` with `orbits`'s block shared** (orbjoin's
+case: its specification does not give the caller's array unshared): the
+same test as above, `reach_vcg_iteAsgLt`'s unshared premise false here
+(`hshd`), the integer store's `StoreOK` by `StoreOK.ints`. -/
+example {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {log : List Event}
+    (hIK : IKeep I K) {heap : Bool} {m₀ : Mem} {A : Act} {Sc : List Scope} {M : Mem} {k : Cont} {stk : List Frame}
+    {p : SrcPos} {tP : QualType} (hF : FrB heap L m₀ A Sc M) {b off : Nat}
+    {blk : Block} (hshd : M.blocks b = some blk ∧ blk.shared = true)
+    (hl : locVal ⟨L, A⟩ M (elt tP (rv "i" tI p) p) = some (.blk b off .whole))
+    (hvf : volFree ⟨L, A⟩ (elt tP (rv "i" tI p) p) = true)
+    (hacc : accessOf L.target (L.enums A.unit) tI = some (.int 4 true, 4)) (hs : SlotAt M b off 4 4)
+    {v : Int} (hv : pureVal ⟨L, A⟩ M (.mk (.conv .lvalue (elt tP (.mk (.conv .lvalue (elt tP (rv "i" tI p) p)
+      false false []) tI .rvalue p) p) false false []) tI .rvalue p) = some v)
+    (hb : b < m₀.next) {y : Int} (hR : pureVal ⟨L, A⟩ M (rv "i" tI p) = some y)
+    (hag : ∀ e₀, Sub e₀ (rv "i" tI p) →
+      ValsAgree ⟨L, A⟩ (VerifiedCC.Logic.setMem M b off ((bytesOfInt 4 v).map VerifiedCC.C.AByte.int)) M e₀)
+    (hav : LoadsAvoid ⟨L, A⟩ M b (rv "i" tI p)) (hKb : ¬ K b) (hK : ∀ b, K b → b < m₀.next) {tS eS : Stmt}
+    (hI : I (.stmt (.ite (orbCond tP p) tS eS) k A stk M, log))
+    (h : ∀ M', FrB heap L (VerifiedCC.Logic.setMem m₀ b off ((bytesOfInt 4 v).map VerifiedCC.C.AByte.int)) A Sc M' →
+      I (.stmt (if v = y then tS else eS) k A stk M', log) →
+      Reach (openLTS L E) I W Q (.stmt (if v = y then tS else eS) k A stk M', log)) :
+    ¬ (∀ blk', M.blocks b = some blk' → blk'.shared = false) ∧
+      Reach (openLTS L E) I W Q (.stmt (.ite (orbCond tP p) tS eS) k A stk M, log) := by
+  refine ⟨fun hu => by simpa [hshd.2] using hu _ hshd.1, ?_⟩
+  refine reach_vcg_iteAsgLtS hIK hF (asgL_int hl hvf rfl hacc hs hv) hb StoreOK.ints (by decide) hR hag hav hKb hK hI
     fun M' hF' _ hI' => ?_
   have e₁ : (cmpRes .eq v y ≠ 0) = (v = y) := by
     by_cases hz : v = y <;> simp [cmpRes, cmpNum, hz]
