@@ -127,7 +127,7 @@ records in docs/SOURCES.md the further editions and sections it uses
   their entry points fix x86-64 (`lower`), the lowering's alignment of
   locals is x86-64's (`C.localAlign`), and their proofs and checks are
   x86-64's** (and the flat evaluator's floating results
-  are x86-64's, section 2.1).
+  are the layout profile's, x86-64's by default, section 2.1).
   - `Lower.unit` takes the frontend's `Target`, but `lower` fixes
     `Target.x86_64_linux`; and even at another target, `Lower.func`
     sizes locals with `C.localAlign`, whose 16-byte minimum for arrays
@@ -151,10 +151,12 @@ records in docs/SOURCES.md the further editions and sections it uses
   - `Compile/Pipeline.lean` holds the x86-64 instance (`compileUnit`,
     `compileObj`) beside the shared pipeline, so every proof that
     imports the pipeline imports the x86-64 back end (R0).
-  - The trusted C semantics and the memory bridge have x86-64 facts
-    built in (section 2.1, section 2.2): the `2 ^ 47` address bound,
-    the 8-byte return slot below the frame base, `C.localAlign`, and
-    System V `va_list` steps.
+  - The trusted C semantics has x86-64 facts built in (section 2.1):
+    the `2 ^ 47` placement bound `C.Mem.addrBound`, `C.localAlign`, and
+    System V `va_list` steps. The memory bridge's (section 2.2) are
+    the x86-64 defaults of its flat-layout profile since R6-i: the
+    `2 ^ 47` layout bound and the 8-byte return slot below the frame
+    base.
 - **Below `Cfg` everything is x86-64's**:
   - the machine language `Mx`, selection, the allocator, destruction,
     placement, emission and their proofs;
@@ -321,8 +323,10 @@ construct must be refused on AArch64:
   models (five-level paging admits user addresses above it). With a 48-bit user address space, AArch64 Linux places
   the initial stack just below `2 ^ 48`. Two obligations follow, and
   they are separate. First, the bridge's `FlatLayout.WF.top` bounds the
-  stack top by `C.Mem.addrBound`, so the loader assumption and the
-  layout must admit a top above `2 ^ 47` (S3 and R6); a small image's
+  stack top by the layout profile's `FL.prof.addrBound` (R6-i; before
+  it, `C.Mem.addrBound`), and `Bridge.Correct` separately requires that
+  bound to be at most `C.Mem.addrBound`, so the loader assumption and
+  the layout must admit a top above `2 ^ 47` (S3 and R6); a small image's
   static blocks still fit below `2 ^ 47`. Second, once a stack address
   above `2 ^ 47` has to represent a source block, the C placement bound
   must admit it (S1). S1 settles how the bound
@@ -413,13 +417,17 @@ construct must be refused on AArch64:
   follows `AArch64Float`'s hardware policy, is in the C relation's
   permitted set. `AArch64Float.C.Permitted` is the place for those
   lemmas. The C relation is not replaced by the hardware result
-  (decision 72). Below the C level the IR is not neutral here: the flat
-  evaluator's `farithBits` and `fconvBits` (`IR/Expr/Flat.lean`) return
-  x86-64's exact results, and the bridge writes those bits into the
-  related state (`Bridge/Instr.lean`). Runtime `0.0 / 0.0` gives
+  (decision 72). Below the C level the flat evaluator's binary arithmetic
+  and conversions between formats are the layout profile's
+  (`Bridge.FlatProfile.flt`, an `IR.FltOps`, since R7-i), whose x86-64
+  instance is `farithBits` and `fconvBits` (`IR/Expr/Flat.lean`),
+  x86-64's exact results. Those operations produce the bits; the bridge
+  writes them into the related state, and `FltOps.OK` shows that the C
+  relation permits them, so the bridge can choose a source step with
+  those bits (`Bridge/Instr.lean`). Runtime `0.0 / 0.0` gives
   `0xfff8000000000000` on x86-64 and `0x7ff8000000000000` on AArch64,
   both permitted by the C relation and observable by a foreign caller.
-  R7 makes the evaluator target-parametric (or relational) and keeps
+  R7-i made the evaluator target-parametric and kept
   the x86-64 instance exact; F1 gives the AArch64 instance and its
   admission lemmas, and adds a control that observes the NaN bits for
   arithmetic. For a conversion between different formats,
@@ -456,7 +464,7 @@ construct must be refused on AArch64:
 | The variadic entry and `va_list` operations in the IR (since the varargs definitions, after `4a8c98352`) | `IR/VaEntry.lean`, `IR/Lc/Sem.lean`, `IR/Cfg/Sem.lean`, `IR/Instr/Sem.lean`, `IR/Cfg/Flat.lean`, `Compile/Lower.lean`, `Bridge/{VaEntry,VaArgSim,StepCall}.lean` | fixed, at System V's layout, in the IR's semantics, its flat semantics and the bridge (`Bridge/Instr.lean` for `va_start`, `va_copy` and `va_end`, `Bridge/VaArgSim.lean` for `va_arg`): the lowering computes the named arguments' cursors with `C.vaFixed` at `x86_64_linux` (`vaOf`); the variadic entry (`VaEntry` at `x86_64_linux` in the Lc and Cfg semantics, `fvaFixed`, `FVaEntry` and `AVaEntry` in the flat one) fills the register save area (`vaRegSaveSize`); `va_start` writes the 24-byte record; `va_arg` reads the register save area while `gp_offset` or `fp_offset` is below `vaGpEnd` or `vaFpEnd`, and the overflow area otherwise; `va_copy` copies the 24 bytes without following their pointers; and `va_end` resolves a writable 24-byte object (a no-op in the flat semantics). R7 makes the layout a parameter; AAPCS64's rules are F3's |
 | The VLA alignment | `IR/Cfg/Sem.lean` (`allocDyn_vla`), `IR/Types.lean`, from `C.vlaAlign` | fixed: the trusted source rule `C.vlaAlign al = max al 16` (already at `4a8c98352`) is the System V minimum, and the IR allocates every dynamic slot at exactly 16 (`DynDecl.align`), so the typed-allocation lemma `allocDyn_vla` (added after `4a8c98352`) needs `C.vlaAlign al = 16`, which fails for an element alignment above 16, such as `_Alignas(32)`. The VLA's declared alignment must be kept (C17 6.2.8, 6.7.5). S1 decides `vlaAlign`'s AArch64 value, and the phase that admits VLAs on AArch64 (section 2.4) owns the IR's alignment |
 | Selection-premise preservation through SSA | `Proof/Ssa/Preserve.lean` (it opens `Backend.X64.Select`): `ssa_shapeExtra` and the lemmas it rests on, which name the x86-64 selector's predicates (`scaleOkB_renI`, `instExtra_rwInst`, and `termExtra_rwTerm`) | fixed: they preserve `X64.Select.ShapeExtra`'s parts only; an AArch64 `ready` needs its own preservation (B2) |
-| `Lc`, `Cfg`, linearisation, SSA, liveness | `IR/*`, `Compile/{Linearise,Ssa}.lean`, `Proof/{Linearise,Lc}/*`, and `Proof/Ssa/*` apart from `Preserve.lean` | neutral as passes; the IR's semantics has the variadic and VLA exceptions of the two rows above, and in addition the flat evaluator's floating results (`farithBits`, `fconvBits`: x86-64's, section 2.1) and integer-to-float conversion (flat `itof` calls `IR.intToFltS`, which uses `X86Float.C` for both widths and signednesses; F1 checks agreement with AArch64 under the selected rounding premise), and within what the IR can express: `IR.Bits` stops at 64 and signatures carry scalar types, so `__int128` values and composite arguments are not representable yet, on either target |
+| `Lc`, `Cfg`, linearisation, SSA, liveness | `IR/*`, `Compile/{Linearise,Ssa}.lean`, `Proof/{Linearise,Lc}/*`, and `Proof/Ssa/*` apart from `Preserve.lean` | neutral as passes; the flat evaluator's binary floating arithmetic and conversions between formats are parameters of the layout profile (`FlatProfile.flt`, R7-i; x86-64's `farithBits` and `fconvBits` by default, section 2.1); the IR's semantics has the variadic and VLA exceptions of the two rows above, and in addition one fixed rule, integer-to-float conversion (flat `itof` calls `IR.intToFltS`, which uses `X86Float.C` for both widths and signednesses; F1 checks agreement with AArch64 under the selected rounding premise), and within what the IR can express: `IR.Bits` stops at 64 and signatures carry scalar types, so `__int128` values and composite arguments are not representable yet, on either target |
 | The flat `Cfg` semantics and the memory bridge | `IR/Cfg/Flat.lean`, `Bridge/*` | parameterised (R6-i) by the layout's profile (`Bridge.FlatProfile`, `FlatLayout.prof`), besides the 64-bit values and a stack growing down from `Image.top`: `FlatLayout.Private` tests `a < privBound`; `FlatLayout.WF` (`Bridge/Layout.lean`) bounds the top and the symbols' extents by the profile's `addrBound`, kept apart from `C.Mem.addrBound` by an agreement premise of `Bridge.Correct`; `FrameLayout.WF` reserves `retSlot` bytes below the frame base (`Cfg.Func.headerSize`); `Cfg.EnvSP` (`IR/Cfg/Flat.lean`) admits an environment stack pointer from `stackLo + envSlot`; and the `excl` bytes below `stackLo` are owned by the layout, an ownership the proofs use in `Cfg.Owned`, `Bridge/Inv.lean`, `Bridge/Init.lean` and `Bridge/StepWait.lean`. The default profile, `FlatProfile.x86_64`, has x86-64's values: `privBound = 2 ^ 47`, `addrBound = C.Mem.addrBound`, `retSlot = 8`, `envSlot = 8` and `excl = 16`. An AArch64 call pushes nothing, so the AArch64 layout has no return slot. The outgoing argument window `Flat.argWindow` and the saved `%rbp` in `headerSize` stay x86-64's, for R7 and B1. R6-ii's tests run the profiled flat semantics on an environment callback that enters with `sp = stackLo` and assert the call-in event followed by the frame-exhaustion outcome, with a neighbour that enters with room for the frame and returns |
 | The pipeline | `Compile/Pipeline.lean` | fixed: `compileWithPasses ps B` (with `compileWith B` running the schedule, #713) lowers, linearises and prunes (`Cfg.prune`, milestone 9), runs SSA and then the optimisation passes of the unit's level, prunes again, checks the back end's premise `B.ready`, then `progExtra`, then the dynamic slots' discipline `DynOk.checkUnit` (`checkLinearised`; R1, #760), selects and emits, and attaches the passes' outcomes with `B.report`; `compileUnit` and `compileObj` are x86-64's, in the same file at `6708021bd` and in `Compile/X64.lean` after R0 (#1629) |
 | The back-end record | `Backend/Target.lean` | neutral (`target`, `Mach`, `Obj`, `ready`, `select`, `emit`) |
@@ -2071,7 +2079,21 @@ goldens stay unchanged, apart from moved modules.
   window: it is part of the call ABI, so it belongs to R7 and B1. The
   second is the saved `%rbp`'s 8 bytes in `headerSize`: B1 decides
   AArch64's frame record (the `x29`/`x30` pair), which reshapes the
-  header. R6-ii adds the tests listed above.
+  header.
+
+  *R6-ii (landed in the PR that adds `Bridge/ProfileTests.lean`).* The
+  tests listed above, flat-only, in `Bridge/ProfileTests.lean`. They use
+  two fixture profiles: a 48-bit one with no return slot and an
+  `envSlot` of 0, and one with x86-64's values and a 64-byte exclusion.
+  Each test has `FlatProfile.x86_64` as its negative control. The cases:
+  - a parameter bound and loaded back from a slot at `[2 ^ 48 - 4,
+    2 ^ 48)`, directly against the frame base, in a layout whose
+    `FlatLayout.WF` is asserted;
+  - `FlatLayout.Private` asserted at an address above `2 ^ 47`;
+  - a referenced symbol above `2 ^ 47`, checked through `WF.sym`;
+  - the verdicts of `Owned`, `Private`, `OutStack`, `WF.stackLo` and
+    `WF.sym`, on each side of each profile's exclusion boundary;
+  - the call in at `stackLo` and its neighbour.
 - **R7. The IR's `va_list` layout and floating results as parameters**
   (added in the refresh of 2026-12-25). Two parts.
   - **Variadic.** One layout profile, from the unit's target, covers
@@ -2085,17 +2107,40 @@ goldens stay unchanged, apart from moved modules.
     remains) and asserts the entry cursor, the last register fetch, the
     first stack fetch and the end check. The source relation keeps
     C17 6.5.2.2p7's promotions and 7.16.1.1p2's checks.
-  - **Floating.** The evaluator's floating results (`farithBits`,
-    `fconvBits`) and integer-to-floating conversion (`intToFltS`, which
-    both the block evaluation and the flat `itof` call, and which the
-    lowering's proofs relate by equality, `Proof/Lower/CombinedFlt.lean`)
-    become target-parametric, consistently in both semantics and the
-    bridge, with x86-64's instance exact; or they become relational over
-    the C-level permitted sets (`C.FltArith`, `C.FltConv`), keeping
-    C17 6.3.1.4p2's rounding rule for the conversion.
+  - **Floating.** The flat evaluator's floating results (`farithBits`,
+    `fconvBits`) become target-parametric, consistently in the flat
+    semantics, `Mx` and the bridge, with x86-64's instance exact (R7-i,
+    below: the parametric form, ruled over the relational one).
+    Integer-to-floating conversion (`intToFltS`, which both the block
+    evaluation and the flat `itof` call, and which the lowering's proofs
+    relate by equality, `Proof/Lower/CombinedFlt.lean`) stays the C
+    rule's function, C17 6.3.1.4p2's choice fixed by `C.intToFlt` (the
+    R7-i ruling below).
   AAPCS64's variadic rules stay F3's and AArch64's floating instance
   F1's: R7 only removes the fixed instance. Untrusted. It follows R3,
   which threads the target.
+
+  *R7-i (landed in the PR that adds `IR.FltOps`).* The floating part,
+  in the parametric form. `IR.FltOps` (`IR/Expr/Flat.lean`) holds the
+  flat semantics' `arith` and `conv`, and `FltOps.OK` says each result
+  is in `C.FltArith` or `C.FltConv`. `FltOps.x86_64` is `farithBits`
+  and `fconvBits`, and `FltOps.x86_64_ok` restates the bridge's earlier
+  permittedness lemmas. The layout's profile (`FlatProfile`, R6-i)
+  carries the operations in a field R7-i adds (`FlatProfile.flt`), and `FlatProfile.WF` requires `flt.OK`, so
+  the back end supplies them with the layout. The flat step
+  (`IR/Cfg/Flat.lean`) and `Mx`'s `fbin` and `fcvt` (whose semantics
+  are the flat machine's) read them. The bridge (`Bridge.instr_sim`)
+  uses only `FltOps.OK`. Emission, which writes x86-64's instructions,
+  takes `E.FL.prof.flt = .x86_64` from `EnvAgree.flt`, as R6-i's
+  `envSlot`. The block semantics needed no change: its arithmetic and
+  conversions step through `C.FltArith` and `C.FltConv`. Integer-to-
+  floating conversion stays out of `FltOps` (coordinator ruling): its C
+  rule `C.intToFlt` is a function, so a profile operation would be
+  pinned to it by its own premise. `intToFltS` restates that rule at a
+  signedness (`Proof.Lower.intToFlt_S`). If S1 or F1 makes
+  `C.intToFlt` per target, `intToFltS` follows it. The tests
+  (`Bridge/FltProfileTests.lean`) use a default-NaN profile, which is a
+  test fixture and not F1's instance.
 
 **Phase S: the AArch64 trusted instance.** All TRUSTED. The coordinator
 reviews it, and each new TRUST premise goes to Kim's ledger.

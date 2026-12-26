@@ -320,40 +320,47 @@ open VerifiedCC.Proof.CStep
 variable {L : C.Linked} {a : C.Act} {G : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {m m' : C.Mem} {fl : Bool} {obj val : Ast.Expr}
   {o : MemOrder} {ty : QualType} {q : C.Ptr} {pa : Expr .ptr} {al : Nat} {lk : LoadKind}
 
+/-- An access the lowered instruction makes with no volatile hit
+(`NoVolHit`) hits none in C (`AtomicAcc.VolHit`). -/
+theorem not_volHitAt_of {m : C.Mem} {b : C.BlockId} {off n : Nat} (h : NoVolHit m b off n) : ¬ m.VolHitAt b off n :=
+  fun ⟨blk, hb, hv⟩ => h blk hb hv
+
 /-- **An atomic load** (`Instr.aload`) is C's `AtomicStep.load`, with the
-same value and memory, or C's load is undefined (a `_Bool` byte above 1). -/
+same value and memory and no volatile hit, or C's load is undefined (a
+`_Bool` byte above 1). -/
 theorem aload_sim {fp : C.Footprint} {t : Sty} {x : Temp t}
     (hA : atomAcc L.target (L.enums a.unit) obj.ty fl = some (t, al, lk)) (ho : o.isLoadOrder = true)
     (hw : C.MInv m) (hpos : ObjPos m) (hp : pa.eval G ρ = some (.ptr q))
     (h : InstrStep G ρ (.aload x pa al o lk) m ρ' m') :
     ∃ v, ρ' = ρ.set ⟨_, x⟩ v ∧
-      ((∃ acc, C.AtomicStep ⟨L, a⟩ (.op (.atomicLoad obj o false) ty [.loc q fp]) m acc (.val v fp.settleCall) m') ∨
+      ((∃ acc, C.AtomicStep ⟨L, a⟩ (.op (.atomicLoad obj o false) ty [.loc q fp]) m acc (.val v fp.settleCall) m' ∧
+          ¬ acc.VolHit m) ∨
         AtomNoStep L a (.op (.atomicLoad obj o false) ty [.loc q fp]) m) := by
   obtain ⟨-, -, -, c, hacc, hac, hcr, rfl⟩ := atomAcc_spec hA
   cases h with
-  | aload hp' hl _ =>
+  | aload hp' hl hnv =>
     rw [hp] at hp'; cases hp'
     refine ⟨_, rfl, ?_⟩
     rcases load_achunk hac hcr hw hpos hl with hl' | ⟨rfl, hmore, hno⟩
-    · exact .inl ⟨_, .load ho hacc hl'⟩
+    · exact .inl ⟨_, .load ho hacc hl', fun hh => not_volHitAt_of hnv (hcr.size ▸ hh)⟩
     · refine .inr ⟨_, hmore, fun ⟨_, _, _, hs⟩ => ?_⟩
       cases hs with
       | load _ hacc' hl₂ => rw [hacc] at hacc'; cases hacc'; exact hno _ _ _ _ hl₂
 
 /-- **An atomic store** (`Instr.astore`) is C's `AtomicStep.store`, with
-the same memory. -/
+the same memory and no volatile hit. -/
 theorem astore_sim {f₁ f₂ : C.Footprint} {t : Sty} {e : Expr t} {v : C.Val}
     (hA : atomAcc L.target (L.enums a.unit) obj.ty fl = some (t, al, lk)) (ho : o.isStoreOrder = true)
     (hnc : C.NoConflict [f₁, f₂]) (hp : pa.eval G ρ = some (.ptr q)) (he : e.eval G ρ = some v)
     (h : InstrStep G ρ (.astore pa e al o) m ρ' m') :
     ρ' = ρ ∧ ∃ acc, C.AtomicStep ⟨L, a⟩ (.op (.atomicStore obj val o false) ty [.loc q f₁, .val v f₂]) m acc
-      (.val (C.storeResult ty.ty v) (f₁ ++ f₂).settleCall) m' := by
+      (.val (C.storeResult ty.ty v) (f₁ ++ f₂).settleCall) m' ∧ ¬ acc.VolHit m := by
   obtain ⟨-, -, -, c, hacc, -, hcr, -⟩ := atomAcc_spec hA
   cases h with
-  | astore hp' he' hst _ =>
+  | astore hp' he' hst hnv =>
     rw [hp] at hp'; cases hp'
     rw [he] at he'; cases he'
-    exact ⟨rfl, _, .store ho hacc hnc (hcr.store_iff.2 hst)⟩
+    exact ⟨rfl, _, .store ho hacc hnc (hcr.store_iff.2 hst), fun hh => not_volHitAt_of hnv (hcr.size ▸ hh)⟩
 
 /-- **An atomic exchange** (`Instr.armw .xchg`) is C's
 `AtomicStep.exchange`, with the same old value and memory, or C's
@@ -364,17 +371,17 @@ theorem axchg_sim {f₁ f₂ : C.Footprint} {t : Sty} {x : Temp t} {e : Expr t} 
     (he : e.eval G ρ = some v) (h : InstrStep G ρ (.armw .xchg x pa e al o lk) m ρ' m') :
     ∃ v₀, ρ' = ρ.set ⟨_, x⟩ v₀ ∧
       ((∃ acc, C.AtomicStep ⟨L, a⟩ (.op (.atomicExchange obj val o false) ty [.loc q f₁, .val v f₂]) m acc
-        (.val v₀ (f₁ ++ f₂).settleCall) m') ∨
+        (.val v₀ (f₁ ++ f₂).settleCall) m' ∧ ¬ acc.VolHit m) ∨
         AtomNoStep L a (.op (.atomicExchange obj val o false) ty [.loc q f₁, .val v f₂]) m) := by
   obtain ⟨-, -, -, c, hacc, hac, hcr, rfl⟩ := atomAcc_spec hA
   cases h with
-  | armw hp' he' hl happ hst _ =>
+  | armw hp' he' hl happ hst hnv =>
     rw [hp] at hp'; cases hp'
     rw [he] at he'; cases he'
     simp only [ARmwOp.apply, Option.some.injEq] at happ; subst happ
     refine ⟨_, rfl, ?_⟩
     rcases load_achunk hac hcr hw hpos hl with hl' | ⟨rfl, hmore, hno⟩
-    · exact .inl ⟨_, .exchange hacc hnc ⟨hl', hcr.store_iff.2 hst⟩⟩
+    · exact .inl ⟨_, .exchange hacc hnc ⟨hl', hcr.store_iff.2 hst⟩, fun hh => not_volHitAt_of hnv (hcr.size ▸ hh)⟩
     · refine .inr ⟨_, hmore, fun ⟨_, _, _, hs⟩ => ?_⟩
       cases hs with
       | exchange hacc' _ har => rw [hacc] at hacc'; cases hacc'; exact hno _ _ _ _ har.1
@@ -503,21 +510,21 @@ theorem armw_rmw_sim {op : ArithOp} {k : ArithKind} {ct : QualType} {tc fc : Con
       (∀ zc, C.intArith op sc wc.n (convTo wc sc xi) yb = some zc →
         ∃ acc, C.AtomicStep ⟨L, a⟩ (.op (.atomicRMW (.arith op k ct tc fc false) obj val old o) ty
           [.loc q f₁, .val (.int yb) f₂]) m acc
-          (.val (if old then .int xi else .int (convTo w s zc)) (f₁ ++ f₂).settleCall) m') ∧
+          (.val (if old then .int xi else .int (convTo w s zc)) (f₁ ++ f₂).settleCall) m' ∧ ¬ acc.VolHit m) ∧
       (C.intArith op sc wc.n (convTo wc sc xi) yb = none →
         AtomNoStep L a (.op (.atomicRMW (.arith op k ct tc fc false) obj val old o) ty
           [.loc q f₁, .val (.int yb) f₂]) m ∨
         C.AtomicUBSome ⟨L, a⟩ (.op (.atomicRMW (.arith op k ct tc fc false) obj val old o) ty
           [.loc q f₁, .val (.int yb) f₂]) m) := by
   cases h with
-  | armw hp' he' hl happ hst _ =>
+  | armw hp' he' hl happ hst hnv =>
     rw [hp] at hp'; cases hp'
     rw [he] at he'; cases he'
     obtain ⟨xi, rfl, hdef, hund⟩ := armw_rmw_core (val := val) (old := old) (ty := ty) (k := k) (tc := tc)
       (fc := fc) (o := o) hA hop hb hct hcb hwc hk htc hfc hnc hw hpos hl happ hst
     refine ⟨xi, rfl, fun zc hz => ?_, hund⟩
     obtain ⟨rfl, hs⟩ := hdef zc hz
-    exact ⟨_, hs⟩
+    exact ⟨_, hs, not_volHitAt_of hnv⟩
 
 /-- **A fence** (`Instr.afence`) is C's `AtomicStep.fence`. -/
 theorem afence_sim (h : InstrStep G ρ (.afence o) m ρ' m') :

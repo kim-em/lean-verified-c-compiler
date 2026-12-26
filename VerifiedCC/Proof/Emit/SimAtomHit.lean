@@ -1041,6 +1041,7 @@ theorem simAt_aload_hit {E : ECtx} (hP : Placed E)
 atomic access is its ordinary step's (`SimMem.lean`) unless it hits a
 volatile byte (`Mx.atomHit`), then its event's (above). -/
 theorem simAt_instr_bodyM {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hSW : StoreWritable E)
+    (hflt : E.FL.prof.flt = .x86_64)
     {s : MachineState} {ctl : List Open.Ctl} {h : Open.Heap}
     {a : Mx.Act} {i : Mx.Instr} {is : List Mx.Instr} {term : Mx.Term} {stk : List Mx.Frame} {m : Mx.FMem}
     {l : IR.Label} {b : Mx.Block} {k : Nat}
@@ -1060,7 +1061,7 @@ theorem simAt_instr_bodyM {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hSW : 
   | call f args ret => exact absurd rfl (hc f args ret)
   | callInd g args ret => exact absurd rfl (hci g args ret)
   | fbin | fneg | fcvt | itof | ftoi | fsetcc | ftest =>
-    exact simAt_flt hP hhp hdf hmem hb hdrop hterm hbody hbody.2.2.2.frameOK.frameIn henv trivial
+    exact simAt_flt hP hhp hdf hmem hb hdrop hterm hbody hbody.2.2.2.frameOK.frameIn henv trivial hflt
   | dynAlloc | alloca | release =>
     obtain ⟨⟨un, hu, hfm⟩, -⟩ := hbody.2.2.2.frameOK
     have hi : _ ∈ b.body := List.mem_of_mem_drop (by rw [hdrop]; exact List.mem_cons_self ..)

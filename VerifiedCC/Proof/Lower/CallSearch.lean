@@ -110,8 +110,8 @@ theorem abiTyR_of_flt {es : Array EnumInfo} {q : QualType} {k : FloatKind} {t : 
     obtain ⟨f, hf, -⟩ := ht
     simp [C.noAbiTy, C.abiFmt, hf]
 
-theorem argList_abi_false {Y : Typed.Ctx} {vo : Bool} :
-    ∀ {es : List Ast.Expr} {qs : List QualType} {vs : List AExpr}, Typed.argList Y es qs false false vo = true →
+theorem argList_abi_false {Y : Typed.Ctx} {vo am : Bool} :
+    ∀ {es : List Ast.Expr} {qs : List QualType} {vs : List AExpr}, Typed.argList Y es qs false false vo am = true →
       ArgsTy Y.P.enums false es vs →
       Pw (AbiTyR Y.P.enums Target.x86_64_linux) (es.map (·.ty.ty)) (vs.map (·.1))
   | [], _, [], _, .nil => .nil
@@ -126,10 +126,10 @@ theorem argList_abi_false {Y : Typed.Ctx} {vo : Bool} :
     show AbiTyR _ _ e.ty.ty v.1
     rw [hvt]
     exact abiTyR_sliceAt hτe
-  | _ :: _, [], _, h, _ => by cases vo <;> simp [Typed.argList] at h
+  | _ :: _, [], _, h, _ => by cases vo <;> cases am <;> simp [Typed.argList] at h
 
-theorem argList_abi_true {Y : Typed.Ctx} {vo : Bool} :
-    ∀ {es : List Ast.Expr} {qs : List QualType} {vs : List AExpr}, Typed.argList Y es qs true false vo = true →
+theorem argList_abi_true {Y : Typed.Ctx} {vo am : Bool} :
+    ∀ {es : List Ast.Expr} {qs : List QualType} {vs : List AExpr}, Typed.argList Y es qs true false vo am = true →
       ArgsTy Y.P.enums true es vs → Pw (AbiTyRAt Y.P.enums true Target.x86_64_linux) (es.map (·.ty.ty)) (vs.map (·.1))
   | [], _, [], _, .nil => .nil
   | e :: es, q :: qs, v :: vs, h, .cons ⟨hv, hf⟩ hs => by
@@ -155,12 +155,12 @@ theorem argList_abi_true {Y : Typed.Ctx} {vo : Bool} :
       obtain ⟨v', hv', hvt⟩ := hf k hke
       cases hv'
       exact abiTyR_of_flt hke hvt
-  | _ :: _, [], _, h, _ => by cases vo <;> simp [Typed.argList] at h
+  | _ :: _, [], _, h, _ => by cases vo <;> cases am <;> simp [Typed.argList] at h
 
 /-- **The arguments' lowered types are their types at the ABI boundary**,
 at the flag `fl`. -/
-theorem argList_abi {fl vo : Bool} {Y : Typed.Ctx} {es : List Ast.Expr} {qs : List QualType} {vs : List AExpr}
-    (h : Typed.argList Y es qs fl false vo = true) (hv : ArgsTy Y.P.enums fl es vs) :
+theorem argList_abi {fl vo am : Bool} {Y : Typed.Ctx} {es : List Ast.Expr} {qs : List QualType} {vs : List AExpr}
+    (h : Typed.argList Y es qs fl false vo am = true) (hv : ArgsTy Y.P.enums fl es vs) :
     Pw (AbiTyRAt Y.P.enums fl Target.x86_64_linux) (es.map (·.ty.ty)) (vs.map (·.1)) := by
   cases fl with
   | false => exact argList_abi_false h hv
@@ -203,14 +203,13 @@ theorem Wrongs.bad {e : C.RExpr} {m : C.Mem} (h : Wrongs L a e m) :
 end
 
 /-- **The call-node search.** -/
--- atom: at `am := false` until A5-4b (the atomic decomposition, `MRAt.decomp`)
-theorem callSearch {fl : Bool} : CallSearchAt fl false := by
+theorem callSearch {fl am : Bool} : CallSearchAt fl am := by
   intro vo ps us _ hS E log dst f sig args K a' m' e c k a stk m P X n rest r n' tail hA hX hV hinv hmem hm hf hK
   have hAt := hA.atomR hS.lower
   rw [← hX] at hAt
   obtain ⟨hg, _, hP', ht, _⟩ := hinv.gr_exprT hm
   have hE := hAt.enums.symm.trans (CStep.enums_of_unit (L := srcL ps) hP')
-  rcases MRAt.decomp hAt hE rfl hm (by simp) hg ht with hw | ⟨K₁, h, n₀, c₀, r₀, n₀', tail₀, hK₁, hs, hcode, -, ho, hgh, hth, hmc⟩ |
+  rcases MRAt.decomp hAt hE hm (by simp) hg ht with hw | ⟨K₁, h, n₀, c₀, r₀, n₀', tail₀, hK₁, hs, hcode, -, ho, hgh, hth, hmc⟩ |
     ⟨_, _, _, _, _, _, _, -, -, hcode, -, ho, -⟩
   · exact .inl hw.bad
   rotate_left
@@ -218,6 +217,7 @@ theorem callSearch {fl : Bool} : CallSearchAt fl false := by
   obtain ⟨fn, cargs, fty, gen, ty, kf, ks, callee, n₁, vs, n₂, sig', dst', rfl, hi, rfl, hcal, hargs, hsig, hres, hvo, hco⟩ :=
     OwnAt.callHead ho hcode.symm rfl
   simp only [Instr.call.injEq] at hi
+  dsimp only at hvo
   obtain ⟨rfl, rfl, rfl, rfl⟩ := hi
   simp only [List.cons_append, List.nil_append, List.cons.injEq, true_and] at hcode
   subst hcode
@@ -253,7 +253,7 @@ theorem callSearch {fl : Bool} : CallSearchAt fl false := by
   · exact .inl hbad
   by_cases hcf : C.ExprConflict (K₁ h')
   · exact .inl (silentBad_of_star hstar (silentBad_of_conflict hcf))
-  have hsrc : ∃ c l, SrcTAt _ ⟨fl, vo, false, false⟩ (.mk (.call fn cargs fty gen) ty c l) := (tr_op hth).1
+  have hsrc : ∃ c l, SrcTAt _ ⟨fl, vo, false, am⟩ (.mk (.call fn cargs fty gen) ty c l) := (tr_op hth).1
   obtain ⟨cc, ll, hsrc⟩ := hsrc
   refine .inr ⟨K₁ h', m, fn, cargs, fty, gen, ty, .val vp fpf :: ks', vp, ws, fpf :: fps, X, hstar, hmem, hcf, hgood.1.2,
     fun x => ⟨_, hK₁ h' x⟩, by simp [C.valsOf, hvals], ?_, hvp, evalList_of hpw,
@@ -287,11 +287,10 @@ theorem callSearch {fl : Bool} : CallSearchAt fl false := by
       simpa [MRP, Lc.Act.setDst] using this
 
 /-- **`ExprFactsAt.call` for the expression match at the flag.** -/
--- atom: at `am := false` until A5-4b (the atomic decomposition, `MRAt.decomp`)
-theorem exprMatch_call {fl : Bool} {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt ⟨fl, vo, false, false⟩ ps us)
+theorem exprMatch_call {fl am : Bool} {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt ⟨fl, vo, false, am⟩ ps us)
     {E log i dst f sig args K a' stk' m' e c k a stk m}
     (hms : MSAt (exprMatchAt fl us) ps us fl i (.stmt (.instr (.call dst f sig args)) K a' stk' m') (.expr e c k a stk m))
-    (hinv : InvAt ⟨fl, vo, false, false⟩ ps (.expr e c k a stk m)) :
+    (hinv : InvAt ⟨fl, vo, false, am⟩ ps (.expr e c k a stk m)) :
     CallReadyAt ((srcL ps).enums a.unit) fl (exprMatchAt fl us) ps us E log dst f sig args K a' m' e c k a stk m ∨
       HandoffAt fl (exprMatchAt fl us) ps us E i (.expr e c k a stk m, log) (.stmt (.instr (.call dst f sig args)) K a' stk' m') :=
   exprMatch_call_of callSearch hS hms hinv
