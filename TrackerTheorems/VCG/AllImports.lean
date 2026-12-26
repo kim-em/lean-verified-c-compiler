@@ -44,6 +44,7 @@ import TrackerTheorems.VCG.Examples.CallFrame
 import TrackerTheorems.VCG.Examples.CallFrameObj
 import TrackerTheorems.VCG.Examples.StoreFold
 import TrackerTheorems.VCG.Examples.CallHeapArg
+import TrackerTheorems.VCG.Examples.IndetRead
 import TrackerTheorems.VCG.Examples.HeapMode
 import TrackerTheorems.VCG.Examples.ReachTypedef
 import TrackerTheorems.VCG.Examples.Wrap
@@ -58,6 +59,7 @@ import TrackerTheorems.VCG.Examples.HeapAmb
 import TrackerTheorems.VCG.HeapAssign
 import TrackerTheorems.VCG.IncCmpV
 import TrackerTheorems.VCG.IncIdx
+import TrackerTheorems.VCG.IndetRead
 import TrackerTheorems.VCG.Reach
 import TrackerTheorems.VCG.ReachAsg
 import TrackerTheorems.VCG.ReachAssignAgg
