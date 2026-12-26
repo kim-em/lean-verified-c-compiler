@@ -457,6 +457,7 @@ import TrackerTheorems.VCG.ReachIncStmt
 import TrackerTheorems.VCG.ReachPtrStmt
 import TrackerTheorems.VCG.FrameStore
 import TrackerTheorems.VCG.ReachMember
+import TrackerTheorems.VCG.ReachStore
 import TrackerTheorems.VCG.ReachPtrCompound
 import TrackerTheorems.VCG.Examples.PtrCompound
 import TrackerTheorems.VCG.AllImports

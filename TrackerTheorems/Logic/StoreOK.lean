@@ -17,7 +17,7 @@ fragments of one pointer, each written or old. `StoreOK M b bs`: the
 block is not shared, or the bytes are shareable.
 
 * `ShareableBytes`, `StoreOK`, `StoreOK.ints`.
-* `MemOK.setMem_store`.
+* `MemOK.setMem_store`, `MemOK.bumpAmb`, `MemOK.noWholePtrTo`.
 -/
 
 namespace VerifiedCC.Logic
@@ -144,6 +144,16 @@ theorem setMem_store (h : MemOK m) {b : BlockId} {bs : List AByte} (hst : StoreO
 `ambNext`. -/
 theorem bumpAmb (h : MemOK m) : MemOK m.bumpAmb :=
   ⟨(VerifiedCC.Proof.CStep.bumpAmb_pres m h.minv).1, h.clocked, h.cons, h.exposed, h.words, h.frags⟩
+
+/-- **No pointer stored whole in a shared block names an unshared
+block**: a block the unit keeps to itself is out of reach of the
+environment's heap (`WordsShared`). -/
+theorem noWholePtrTo (h : MemOK m) {s b : BlockId} {blk : Block} {i : Nat} {p : Ptr}
+    (hs : ∀ blk, m.blocks s = some blk → blk.shared = false) (hb : m.blocks b = some blk)
+    (hsh : blk.shared = true) (hi : i + 8 ≤ blk.size) (hp : Mem.wholePtr (Mem.getBytes blk i 8) = some p) :
+    ¬ PtrBlock p s := fun hpb => by
+  obtain ⟨blk₀, hb₀, hs₀⟩ := h.words b blk i p hb hsh hi hp s hpb
+  rw [hs blk₀ hb₀] at hs₀; cases hs₀
 
 end MemOK
 
