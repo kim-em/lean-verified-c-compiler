@@ -41,7 +41,8 @@ example (X : Ctx) (m : Mem) (l : SrcPos) :
 /-- Unsigned `<<` out of range wraps (C17 6.5.7p4). -/
 example : intArith .shl false 32 2147483648 1 = some 0 := by c_val
 
-/-- Unsigned unary minus wraps (C17 6.5.3.3p3). -/
+/-- Unsigned unary minus wraps (C17 6.5.3.3p3, reduced modulo 2^32 by
+6.2.5p9). -/
 example : intUnary .neg false 32 1 = some 4294967295 := by c_val
 
 /-- `c_arith` uses hypotheses under `∧` and `∨`. -/
@@ -669,5 +670,36 @@ example (L : Linked) (A : Act) (p : Param) (ps : List Param) (q : Ptr) (vs : Lis
     ParamsOK L A (p :: ps) (.ptr q :: vs) (.ptr :: ls) := by
   have _hh : True := trivial
   c_side
+
+/-! Round 21 -/
+
+/-- A link's target whose link mentions another link's target. -/
+example (K : Target → Linked) (L : Linked) (hL : L.target = .x86_64_linux)
+    (hK : (K L.target).target = .x86_64_linux) : (K L.target).target.intWidth .int = 32 := by c_side
+example (K : Target → Linked) (L : Linked) (hL : L.target = .x86_64_linux)
+    (hK : (K L.target).target = .x86_64_linux) (n : Nat) (hn : n < 32) :
+    n < (K L.target).target.intWidth .int := by c_arith
+example (K : Target → Linked) (L : Linked) (hL : L.target = .x86_64_linux)
+    (hK : (K L.target).target = .x86_64_linux) : convInt (K L.target).target .uchar 300 = 44 := by c_val
+
+/-- A written-out frame whose slot names are not string literals. -/
+example {L : Linked} {A : Act} {m₀ M : Mem} {bx by' c : BlockId} {v : Int} {l : SrcPos}
+    (hF : Fr L m₀ A [⟨c, 2, [⟨String.singleton 'x', bx, .int 4 true 4, .int 5⟩,
+      ⟨String.singleton 'y', by', .int 4 true 4, .int 6⟩]⟩] M) :
+    ∀ e₀, Sub e₀ (.mk (.conv .lvalue (.mk (.var (.local "y")) rgI .lvalue l) false false []) rgI .rvalue l) →
+      ValsAgree ⟨L, A⟩ (storeMem M bx 4 v) M e₀ := by c_side
+example {L : Linked} {A : Act} {m₀ M : Mem} {bx by' c : BlockId} {l : SrcPos}
+    (hF : Fr L m₀ A [⟨c, 2, [⟨String.singleton 'x', bx, .int 4 true 4, .int 5⟩,
+      ⟨String.singleton 'y', by', .int 4 true 4, .int 6⟩]⟩] M) :
+    LoadsAvoid ⟨L, A⟩ M bx (.mk (.conv .lvalue (.mk (.var (.local "y")) rgI .lvalue l) false false []) rgI .rvalue l) := by
+  c_side
+
+/-- A global's volatility between two bindings of an activation. -/
+example (L : Linked) (A : Act) (xs ys : List String) (b c : BlockId)
+    (h : declVol ⟨L, bindFrom A xs b⟩ (.global "g" none) = false) :
+    declVol ⟨L, bindFrom A ys c⟩ (.global "g" none) = false := by c_side
+example (L : Linked) (A : Act) (xs ys : List String) (b c : BlockId)
+    (h : false = declVol ⟨L, bindFrom A xs b⟩ (.global "g" none)) :
+    declVol ⟨L, bindFrom A ys c⟩ (.global "g" none) = false := by c_side
 
 end VerifiedCC.Logic.VCG.Examples

@@ -186,7 +186,7 @@ the activations compared after removing `bindFrom` on both sides. A
   such an `IntsAt` and the same property at the base memory, every
   premise an assumption.
 * `c_side`, activation facts: at the goal's activation up to bindings
-  (`bindFrom_localVar`, `declVol_bindFrom`, `bindFrom_unit`,
+  (`bindFrom_localVar`, `declVol_bindFrom` for locals and globals, `bindFrom_unit`,
   `bindFrom_fn`, `bindFrom_body`), an assumption or a reversed one; and
   across one hypothesis `SameFn A B` (each tried, in either direction,
   its endpoints up to bindings) the goals `A.localVar x = some lv`,
@@ -329,14 +329,15 @@ hypothesis too. Fails if there is none or nothing changes. -/
 elab "c_tgt" : tactic => withMainContext do
   let hs ← targetHyps
   if hs.isEmpty then throwError "c_tgt: no target hypothesis"
-  let ids ← hs.mapM fun h => do `(Lean.Parser.Tactic.simpLemma| $(← Term.exprToSyntax h):term)
+  -- Pre-rewrites (`↓`): an outer link's target before its argument's.
+  let ids ← hs.mapM fun h => do `(Lean.Parser.Tactic.simpLemma| ↓ $(← Term.exprToSyntax h):term)
   evalTactic (← `(tactic| simp only [$ids,*]))
 
 /-- `c_tgt` at every hypothesis too. -/
 elab "c_tgt_all" : tactic => withMainContext do
   let hs ← targetHyps
   if hs.isEmpty then throwError "c_tgt_all: no target hypothesis"
-  let ids ← hs.mapM fun h => do `(Lean.Parser.Tactic.simpLemma| $(← Term.exprToSyntax h):term)
+  let ids ← hs.mapM fun h => do `(Lean.Parser.Tactic.simpLemma| ↓ $(← Term.exprToSyntax h):term)
   evalTactic (← `(tactic| simp only [$ids,*] at *))
 
 /-- Extension point of `c_side`: add `macro_rules | `(tactic| c_side_ext) => ..`. -/
@@ -524,9 +525,9 @@ elab "c_frame_looks" : tactic => withMainContext do
   let mut names : Array Expr := #[]
   for sc in ← listElems S do
     for sl in ← listElems (← whnf (mkApp (mkConst ``Scope.σ) sc)) do
-      let x ← whnf (mkApp (mkConst ``Slot.x) sl)
-      if x.isStringLit then names := names.push x
-  if names.isEmpty then throwError "c_frame_looks: no slot of a known name"
+      -- The slot's name as written in its literal (any term).
+      names := names.push (← whnfR (mkApp (mkConst ``Slot.x) sl))
+  if names.isEmpty then throwError "c_frame_looks: no slot"
   for x in names do
     let Sx ← Term.exprToSyntax S
     let xx ← Term.exprToSyntax x
@@ -716,9 +717,11 @@ macro_rules
         exact Fr.avoidRd' ‹Fr _ _ _ _ _› $(Lean.mkIdent `_hsel):ident (by c_assum) (by first | c_assum | decide))
     -- A frame written out: its lookups as hypotheses, then the same.
     | (c_target_is ValsAgree; c_frame_looks; c_each_hyp (look _ _ = some _) =>
-        exact Fr.agreeRd' ‹Fr _ _ _ _ _› $(Lean.mkIdent `_hsel):ident (by c_assum) (by first | c_assum | decide))
+        exact Fr.agreeRd' ‹Fr _ _ _ _ _› $(Lean.mkIdent `_hsel):ident (by first | c_assum | rfl)
+          (by first | c_assum | decide))
     | (c_target_is LoadsAvoid; c_frame_looks; c_each_hyp (look _ _ = some _) =>
-        exact Fr.avoidRd' ‹Fr _ _ _ _ _› $(Lean.mkIdent `_hsel):ident (by c_assum) (by first | c_assum | decide))
+        exact Fr.avoidRd' ‹Fr _ _ _ _ _› $(Lean.mkIdent `_hsel):ident (by first | c_assum | rfl)
+          (by first | c_assum | decide))
     | (c_is_closed_fits; simp only [Fits, Bool.false_eq_true, ↓reduceIte]; decide)
     | (try simp only [List.toList_toArray] at ⊢) <;> c_first
       | c_side_pre
@@ -744,7 +747,8 @@ macro_rules
       | (simp only [bindFrom_unit, VerifiedCC.C.Act.start] <;> c_assum)
       -- A declaration's facts through a block's bindings, in the goal and
       -- the hypotheses.
-      | (simp only [bindFrom_localVar, declVol_bindFrom, bindFrom_unit, bindFrom_fn, bindFrom_body] at * <;> c_assum)
+      | (simp only [bindFrom_localVar, declVol_bindFrom, declVol_bindFrom_global, bindFrom_unit, bindFrom_fn,
+          bindFrom_body] at * <;> c_assum)
       -- Facts of an activation `SameFn` relates to the goal's, each
       -- `SameFn` hypothesis tried in either direction.
       | (c_each_hyp (SameFn _ _) =>

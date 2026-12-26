@@ -22,7 +22,9 @@ predicate of the caller's memory holds in the call's (`IntsAt.ofFr`).
   finds none), with the region's access layout (`accessOf` giving
   `.int n sg`).
 * `pv_globIdx`: `a[i]` for a global array `a` whose block holds such
-  integers from its start reads `f k` (`pv_globIdxI`).
+  integers from its start reads `f k` (`pv_globIdxI`), for `k` below the
+  `IntsAt` region's length `N` (the modelled block region; the
+  declaration's own length is not compared with it).
 
 `bomega` decides the linear facts about block numbers these need
 (`TrackerTheorems/Logic/Keeps.lean`).

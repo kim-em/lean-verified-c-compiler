@@ -174,6 +174,9 @@ partial def abstr (N : Name) (p : Expr) (e : Expr) : BodyM Expr := do
 /-- **`c_body N := t`** (module documentation). -/
 elab "c_body " id:ident " := " t:term : command => liftTermElabM do
   let N := (← getCurrNamespace) ++ id.getId
+  -- The reserved names checked before anything is added.
+  for n in [N.str "body", N.str "eq"] do
+    if (← getEnv).contains n then throwError "c_body: {n} already exists"
   let te ← Term.elabTermEnsuringType t (mkConst ``LeanCFrontend.Ast.Stmt)
   Term.synthesizeSyntheticMVarsNoPostponing
   let te ← instantiateMVars te

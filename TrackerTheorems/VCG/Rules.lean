@@ -270,6 +270,12 @@ theorem SameFn.declVol {A₀ A : Act} (h : SameFn A₀ A) (L : Linked) (x : Stri
     declVol ⟨L, VerifiedCC.Logic.bindFrom A xs b⟩ (.local x) = declVol ⟨L, A⟩ (.local x) :=
   ((SameFn.refl A).bindFrom xs b).declVol L x
 
+/-- A global's volatility through a block's bindings (the unit kept). -/
+@[simp] theorem declVol_bindFrom_global (L : Linked) (A : Act) (xs : List String) (b : BlockId) (s : String)
+    (an : Option String) :
+    declVol ⟨L, VerifiedCC.Logic.bindFrom A xs b⟩ (.global s an) = declVol ⟨L, A⟩ (.global s an) := by
+  simp only [declVol, bindFrom_unit]
+
 section
 variable {L : Linked} {E : EnvSpec} {log : List Event} {Q : State → Prop} {s : Stmt} {k : Cont} {stk : List Frame}
 
