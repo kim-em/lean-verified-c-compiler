@@ -12,7 +12,9 @@ import TrackerTheorems.VCG.ReachVCG
 (`ptrEqVal`, `VerifiedCCLogic/Cond.lean`): one live block, the offsets
 compared; a pointer into a live block and null, unequal, if the block is
 not at address 0 (`nonNullB`); two distinct live blocks kept apart
-(`apartB`), unequal; two integer addresses, compared. A memory with a
+(`apartB`), unequal; an ambiguous pointer and null, unequal, if both
+blocks are alive and not at address 0 (`ambNonNullB`; its `c_val` rules
+are in `VCG/AmbNull.lean`); two integer addresses, compared. A memory with a
 consistent placement has `nonNullB` for every block (`MemOK.nonNullB`),
 and `apartB` for pointers strictly inside two distinct live blocks
 (`MemOK.apartB`); a frame's memory has one (`Fr0.ok`), so over the frame
@@ -80,12 +82,12 @@ theorem _root_.VerifiedCC.Logic.MemOK.apartB {m : Mem} (h : MemOK m) {b₁ b₂ 
       simp [hne]; omega
 
 section
-variable {L : Linked} {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem}
+variable {L : Linked} {heap : Bool} {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem}
 
-theorem Fr.nonNullB (hF : Fr L m₀ A S M) (b : BlockId) (o : Nat) : VerifiedCC.Logic.nonNullB M b o = true :=
+theorem FrB.nonNullB (hF : FrB heap L m₀ A S M) (b : BlockId) (o : Nat) : VerifiedCC.Logic.nonNullB M b o = true :=
   hF.base.ok.nonNullB b o
 
-theorem Fr.apartB (hF : Fr L m₀ A S M) {b₁ b₂ : BlockId} {o₁ o₂ : Nat} {k₁ k₂ : Block} (hne : b₁ ≠ b₂)
+theorem FrB.apartB (hF : FrB heap L m₀ A S M) {b₁ b₂ : BlockId} {o₁ o₂ : Nat} {k₁ k₂ : Block} (hne : b₁ ≠ b₂)
     (h₁ : M.blocks b₁ = some k₁) (h₂ : M.blocks b₂ = some k₂) (ha₁ : k₁.alive = true) (ha₂ : k₂.alive = true)
     (hs₁ : o₁ < k₁.size) (hs₂ : o₂ < k₂.size) : VerifiedCC.Logic.apartB M b₁ o₁ b₂ o₂ = true :=
   hF.base.ok.apartB hne h₁ h₂ ha₁ ha₂ hs₁ hs₂
@@ -93,13 +95,13 @@ theorem Fr.apartB (hF : Fr L m₀ A S M) {b₁ b₂ : BlockId} {o₁ o₂ : Nat}
 /-- **A slot's block is alive** (and unshared), the frame's slots being in
 blocks its chain pushed and has not freed (`Chain.live`): the `isAlive`
 premise of `pe_same`, `pe_nullR`, … for a pointer into a slot. -/
-theorem Fr.isAlive_slot (hF : Fr L m₀ A S M) {x : String} {s : Slot} (hl : look S x = some s) :
+theorem FrB.isAlive_slot (hF : FrB heap L m₀ A S M) {x : String} {s : Slot} (hl : look S x = some s) :
     M.isAlive s.b := by
   obtain ⟨c, k, hck, h1, h2⟩ := hF.base.live s (lookL_mem hl).1
   exact (hF.base.chain.live hck h1 h2).1
 end
 
-macro_rules | `(tactic| c_side_ext) => `(tactic| exact Fr.nonNullB (by assumption) _ _)
+macro_rules | `(tactic| c_side_ext) => `(tactic| exact FrB.nonNullB (by assumption) _ _)
 
 /-! ### `c_val` lemmas -/
 
@@ -142,13 +144,13 @@ attribute [c_val_low] condVal_of_pureVal
     (h : opVal X m a = some x) : condVal X m (.mk (.logNot a) ty cat loc) = some (if x = 0 then 1 else 0) := by
   simp only [opVal] at h; simp only [condVal, h]; rfl
 
-/-- `a && b` with `a` 0: `b` is not looked at (C17 6.5.13p4). -/
-@[c_val] theorem cv_logAnd0 {a b : Ast.Expr} {ty : QualType} {cat : ValueCat} {loc : SrcPos}
+/-- `a && b` with `a` 0 (C17 6.5.13p4). -/
+theorem condVal_logAnd0 {a b : Ast.Expr} {ty : QualType} {cat : ValueCat} {loc : SrcPos}
     (h : opVal X m a = some 0) : condVal X m (.mk (.logAnd a b) ty cat loc) = some 0 := by
   simp only [opVal] at h; simp only [condVal, h]; rfl
 
 /-- `a && b` (C17 6.5.13p3). -/
-@[c_val] theorem cv_logAnd {a b : Ast.Expr} {ty : QualType} {cat : ValueCat} {loc : SrcPos} {x y : Int}
+theorem condVal_logAnd {a b : Ast.Expr} {ty : QualType} {cat : ValueCat} {loc : SrcPos} {x y : Int}
     (ha : opVal X m a = some x) (hb : opVal X m b = some y) :
     condVal X m (.mk (.logAnd a b) ty cat loc) = some (if x = 0 then 0 else if y = 0 then 0 else 1) := by
   simp only [opVal] at ha hb; simp only [condVal, ha]
@@ -156,19 +158,75 @@ attribute [c_val_low] condVal_of_pureVal
   · simp [hx]
   · simp only [hx, ↓reduceIte, hb]; rfl
 
-/-- `a || b` with `a` nonzero: `b` is not looked at (C17 6.5.14p4). -/
-@[c_val] theorem cv_logOr1 {a b : Ast.Expr} {ty : QualType} {cat : ValueCat} {loc : SrcPos} {x : Int}
+/-- `a || b` with `a` nonzero (C17 6.5.14p4). -/
+theorem condVal_logOr1 {a b : Ast.Expr} {ty : QualType} {cat : ValueCat} {loc : SrcPos} {x : Int}
     (h : opVal X m a = some x) (hx : x ≠ 0) : condVal X m (.mk (.logOr a b) ty cat loc) = some 1 := by
   simp only [opVal] at h; simp [condVal, h, hx]
 
 /-- `a || b` (C17 6.5.14p3). -/
-@[c_val] theorem cv_logOr {a b : Ast.Expr} {ty : QualType} {cat : ValueCat} {loc : SrcPos} {x y : Int}
+theorem condVal_logOr {a b : Ast.Expr} {ty : QualType} {cat : ValueCat} {loc : SrcPos} {x y : Int}
     (ha : opVal X m a = some x) (hb : opVal X m b = some y) :
     condVal X m (.mk (.logOr a b) ty cat loc) = some (if x = 0 then (if y = 0 then 0 else 1) else 1) := by
   simp only [opVal] at ha hb; simp only [condVal, ha]
   by_cases hx : x = 0
   · simp only [hx, ↓reduceIte, hb]; rfl
   · simp [hx]
+
+end
+
+/-- **The rest of `a && b`** once `a` has the value `x`: 0 when `x` is 0,
+`b` not looked at (C17 6.5.13p4); otherwise `b`'s truth. A `c_val` head,
+so that `a`'s value is computed once, before the rules for the rest. -/
+def andRest (X : Ctx) (m : Mem) (x : Int) (b : Ast.Expr) : Option Int :=
+  if x = 0 then some 0 else (opVal X m b).map fun y => if y = 0 then 0 else 1
+
+/-- **The rest of `a || b`** once `a` has the value `x`: 1 when `x` is
+nonzero, `b` not looked at (C17 6.5.14p4); otherwise `b`'s truth. -/
+def orRest (X : Ctx) (m : Mem) (x : Int) (b : Ast.Expr) : Option Int :=
+  if x = 0 then (opVal X m b).map (fun y => if y = 0 then 0 else 1) else some 1
+
+section
+variable {X : Ctx} {m : Mem}
+
+/-- `a && b` (C17 6.5.13p3-4): `a`'s value, then the rest (`andRest`). -/
+@[c_val] theorem cv_logAnd {a b : Ast.Expr} {ty : QualType} {cat : ValueCat} {loc : SrcPos} {x r : Int}
+    (ha : opVal X m a = some x) (h : andRest X m x b = some r) :
+    condVal X m (.mk (.logAnd a b) ty cat loc) = some r := by
+  unfold andRest at h
+  by_cases hx : x = 0
+  · subst hx; simp only [↓reduceIte, Option.some.injEq] at h; subst h; exact condVal_logAnd0 ha
+  · rcases hb : opVal X m b with _ | y <;> simp [hx, hb] at h
+    rw [condVal_logAnd ha hb]; simp [hx, ← h]
+
+/-- `a` 0: the rest is 0, `b` not looked at. Tried first: its side
+condition `x = 0`, when `x` is a numeral other than 0, rejects it. -/
+@[c_val] theorem ar_zero {b : Ast.Expr} {x : Int} (hx : x = 0) : andRest X m x b = some 0 := by
+  subst hx; simp [andRest]
+
+/-- `b`'s truth. -/
+@[c_val] theorem ar_val {b : Ast.Expr} {x y : Int} (hb : opVal X m b = some y) :
+    andRest X m x b = some (if x = 0 then 0 else if y = 0 then 0 else 1) := by
+  unfold andRest; by_cases hx : x = 0 <;> simp [hx, hb]
+
+/-- `a || b` (C17 6.5.14p3-4): `a`'s value, then the rest (`orRest`). -/
+@[c_val] theorem cv_logOr {a b : Ast.Expr} {ty : QualType} {cat : ValueCat} {loc : SrcPos} {x r : Int}
+    (ha : opVal X m a = some x) (h : orRest X m x b = some r) :
+    condVal X m (.mk (.logOr a b) ty cat loc) = some r := by
+  unfold orRest at h
+  by_cases hx : x = 0
+  · rcases hb : opVal X m b with _ | y <;> simp [hx, hb] at h
+    rw [condVal_logOr ha hb]; simp [hx, ← h]
+  · simp only [hx, ↓reduceIte, Option.some.injEq] at h; subst h; exact condVal_logOr1 ha hx
+
+/-- `a` nonzero: the rest is 1, `b` not looked at. Tried first: its side
+condition `x ≠ 0`, when `x` is the numeral 0, rejects it. -/
+@[c_val] theorem or_nz {b : Ast.Expr} {x : Int} (hx : x ≠ 0) : orRest X m x b = some 1 := by
+  simp [orRest, hx]
+
+/-- `b`'s truth. -/
+@[c_val] theorem or_val {b : Ast.Expr} {x y : Int} (hb : opVal X m b = some y) :
+    orRest X m x b = some (if x = 0 then (if y = 0 then 0 else 1) else 1) := by
+  unfold orRest; by_cases hx : x = 0 <;> simp [hx, hb]
 
 /-- The truth of an operand with a value as a condition. -/
 @[c_val] theorem ov_cond {e : Ast.Expr} {v : Int} (h : condVal X m e = some v) : opVal X m e = some v := by
@@ -212,69 +270,69 @@ end
 /-! ### The frame rules -/
 
 section
-variable {L : Linked} {E : EnvSpec} {log : List Event} {Q : State → Prop}
+variable {L : Linked} {heap : Bool} {E : EnvSpec} {log : List Event} {Q : State → Prop}
   {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem} {k : Cont} {stk : List Frame}
 
 /-- **`if (c) t else e`** of a condition (`exec_iteC`), the branch run on
 the frame after the condition's observations (`Fr.observed`). -/
-theorem vcg_iteC (hF : Fr L m₀ A S M) {c : Ast.Expr} {t e : Stmt} {x : Int} (hv : condVal ⟨L, A⟩ M c = some x)
-    (ht : ∀ cs M', Fr L (addCons m₀ cs) A S M' → x ≠ 0 → Exec L E log Q (.stmt t k A stk M'))
-    (hf : ∀ cs M', Fr L (addCons m₀ cs) A S M' → x = 0 → Exec L E log Q (.stmt e k A stk M')) :
+theorem vcg_iteC (hF : FrB heap L m₀ A S M) {c : Ast.Expr} {t e : Stmt} {x : Int} (hv : condVal ⟨L, A⟩ M c = some x)
+    (ht : ∀ cs M', FrB heap L (addCons m₀ cs) A S M' → Observed M M' → x ≠ 0 → Exec L E log Q (.stmt t k A stk M'))
+    (hf : ∀ cs M', FrB heap L (addCons m₀ cs) A S M' → Observed M M' → x = 0 → Exec L E log Q (.stmt e k A stk M')) :
     Exec L E log Q (.stmt (.ite c t e) k A stk M) :=
-  exec_iteC hv (fun _ ho hx => let ⟨cs, h⟩ := hF.observed ho; ht cs _ h hx)
-    (fun _ ho hx => let ⟨cs, h⟩ := hF.observed ho; hf cs _ h hx)
+  exec_iteC hv (fun _ ho hx => let ⟨cs, h⟩ := hF.observed ho; ht cs _ h ho hx)
+    (fun _ ho hx => let ⟨cs, h⟩ := hF.observed ho; hf cs _ h ho hx)
 
 /-- **A `while` loop's test** of a condition (`exec_whileC`). -/
-theorem vcg_whileC (hF : Fr L m₀ A S M) {c : Ast.Expr} {body : Stmt} {x : Int} (hv : condVal ⟨L, A⟩ M c = some x)
-    (ht : ∀ cs M', Fr L (addCons m₀ cs) A S M' → x ≠ 0 → Exec L E log Q (.stmt body (.loopWhile c body k) A stk M'))
-    (hf : ∀ cs M', Fr L (addCons m₀ cs) A S M' → x = 0 → Exec L E log Q (.stmt .null k A stk M')) :
+theorem vcg_whileC (hF : FrB heap L m₀ A S M) {c : Ast.Expr} {body : Stmt} {x : Int} (hv : condVal ⟨L, A⟩ M c = some x)
+    (ht : ∀ cs M', FrB heap L (addCons m₀ cs) A S M' → Observed M M' → x ≠ 0 → Exec L E log Q (.stmt body (.loopWhile c body k) A stk M'))
+    (hf : ∀ cs M', FrB heap L (addCons m₀ cs) A S M' → Observed M M' → x = 0 → Exec L E log Q (.stmt .null k A stk M')) :
     Exec L E log Q (.stmt (.while c body) k A stk M) :=
-  exec_whileC hv (fun _ ho hx => let ⟨cs, h⟩ := hF.observed ho; ht cs _ h hx)
-    (fun _ ho hx => let ⟨cs, h⟩ := hF.observed ho; hf cs _ h hx)
+  exec_whileC hv (fun _ ho hx => let ⟨cs, h⟩ := hF.observed ho; ht cs _ h ho hx)
+    (fun _ ho hx => let ⟨cs, h⟩ := hF.observed ho; hf cs _ h ho hx)
 
 /-- **`return c`** of a condition (`exec_retC`). -/
-theorem vcg_retC (hF : Fr L m₀ A S M) {c : Ast.Expr} {x : Int} (hv : condVal ⟨L, A⟩ M c = some x)
-    (h : ∀ cs M', Fr L (addCons m₀ cs) A S M' → Exec L E log Q (.ret (.int x) k A stk M')) :
+theorem vcg_retC (hF : FrB heap L m₀ A S M) {c : Ast.Expr} {x : Int} (hv : condVal ⟨L, A⟩ M c = some x)
+    (h : ∀ cs M', FrB heap L (addCons m₀ cs) A S M' → Observed M M' → Exec L E log Q (.ret (.int x) k A stk M')) :
     Exec L E log Q (.stmt (.ret (some c)) k A stk M) :=
-  exec_retC hv (fun _ ho => let ⟨cs, h'⟩ := hF.observed ho; h cs _ h')
+  exec_retC hv (fun _ ho => let ⟨cs, h'⟩ := hF.observed ho; h cs _ h' ho)
 
 end
 
 section
-variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {log : List Event}
+variable {L : Linked} {heap : Bool} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {log : List Event}
   {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem} {k : Cont} {stk : List Frame}
 
 /-- **`if (c) t else e`** of a condition (`reach_iteC`), on the frame after
 the condition's observations. -/
-theorem reach_vcg_iteC (hIK : IKeep I K) (hF : Fr L m₀ A S M) {c : Ast.Expr} {t e : Stmt} {x : Int}
+theorem reach_vcg_iteC (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {c : Ast.Expr} {t e : Stmt} {x : Int}
     (hv : condVal ⟨L, A⟩ M c = some x) (hK : ∀ b, K b → b < m₀.next) (hI : I (.stmt (.ite c t e) k A stk M, log))
-    (ht : ∀ cs M', Fr L (addCons m₀ cs) A S M' → (∀ b, K b → b < (addCons m₀ cs).next) → x ≠ 0 →
+    (ht : ∀ cs M', FrB heap L (addCons m₀ cs) A S M' → Observed M M' → (∀ b, K b → b < (addCons m₀ cs).next) → x ≠ 0 →
       I (.stmt t k A stk M', log) → Reach (openLTS L E) I W Q (.stmt t k A stk M', log))
-    (hf : ∀ cs M', Fr L (addCons m₀ cs) A S M' → (∀ b, K b → b < (addCons m₀ cs).next) → x = 0 →
+    (hf : ∀ cs M', FrB heap L (addCons m₀ cs) A S M' → Observed M M' → (∀ b, K b → b < (addCons m₀ cs).next) → x = 0 →
       I (.stmt e k A stk M', log) → Reach (openLTS L E) I W Q (.stmt e k A stk M', log)) :
     Reach (openLTS L E) I W Q (.stmt (.ite c t e) k A stk M, log) :=
-  reach_iteC hIK hv hI (fun _ ho hx hI' => let ⟨cs, h⟩ := hF.observed ho; ht cs _ h (by simpa using hK) hx hI')
-    (fun _ ho hx hI' => let ⟨cs, h⟩ := hF.observed ho; hf cs _ h (by simpa using hK) hx hI')
+  reach_iteC hIK hv hI (fun _ ho hx hI' => let ⟨cs, h⟩ := hF.observed ho; ht cs _ h ho (by simpa using hK) hx hI')
+    (fun _ ho hx hI' => let ⟨cs, h⟩ := hF.observed ho; hf cs _ h ho (by simpa using hK) hx hI')
 
 /-- **A `while` loop's test** of a condition (`reach_whileC`). -/
-theorem reach_vcg_whileC (hIK : IKeep I K) (hF : Fr L m₀ A S M) {c : Ast.Expr} {body : Stmt} {x : Int}
+theorem reach_vcg_whileC (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {c : Ast.Expr} {body : Stmt} {x : Int}
     (hv : condVal ⟨L, A⟩ M c = some x) (hK : ∀ b, K b → b < m₀.next) (hI : I (.stmt (.while c body) k A stk M, log))
-    (ht : ∀ cs M', Fr L (addCons m₀ cs) A S M' → (∀ b, K b → b < (addCons m₀ cs).next) → x ≠ 0 →
+    (ht : ∀ cs M', FrB heap L (addCons m₀ cs) A S M' → Observed M M' → (∀ b, K b → b < (addCons m₀ cs).next) → x ≠ 0 →
       I (.stmt body (.loopWhile c body k) A stk M', log) →
       Reach (openLTS L E) I W Q (.stmt body (.loopWhile c body k) A stk M', log))
-    (hf : ∀ cs M', Fr L (addCons m₀ cs) A S M' → (∀ b, K b → b < (addCons m₀ cs).next) → x = 0 →
+    (hf : ∀ cs M', FrB heap L (addCons m₀ cs) A S M' → Observed M M' → (∀ b, K b → b < (addCons m₀ cs).next) → x = 0 →
       I (.stmt .null k A stk M', log) → Reach (openLTS L E) I W Q (.stmt .null k A stk M', log)) :
     Reach (openLTS L E) I W Q (.stmt (.while c body) k A stk M, log) :=
-  reach_whileC hIK hv hI (fun _ ho hx hI' => let ⟨cs, h⟩ := hF.observed ho; ht cs _ h (by simpa using hK) hx hI')
-    (fun _ ho hx hI' => let ⟨cs, h⟩ := hF.observed ho; hf cs _ h (by simpa using hK) hx hI')
+  reach_whileC hIK hv hI (fun _ ho hx hI' => let ⟨cs, h⟩ := hF.observed ho; ht cs _ h ho (by simpa using hK) hx hI')
+    (fun _ ho hx hI' => let ⟨cs, h⟩ := hF.observed ho; hf cs _ h ho (by simpa using hK) hx hI')
 
 /-- **`return c`** of a condition (`reach_retC`). -/
-theorem reach_vcg_retC (hIK : IKeep I K) (hF : Fr L m₀ A S M) {c : Ast.Expr} {x : Int}
+theorem reach_vcg_retC (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {c : Ast.Expr} {x : Int}
     (hv : condVal ⟨L, A⟩ M c = some x) (hK : ∀ b, K b → b < m₀.next) (hI : I (.stmt (.ret (some c)) k A stk M, log))
-    (h : ∀ cs M', Fr L (addCons m₀ cs) A S M' → (∀ b, K b → b < (addCons m₀ cs).next) →
+    (h : ∀ cs M', FrB heap L (addCons m₀ cs) A S M' → Observed M M' → (∀ b, K b → b < (addCons m₀ cs).next) →
       I (.ret (.int x) k A stk M', log) → Reach (openLTS L E) I W Q (.ret (.int x) k A stk M', log)) :
     Reach (openLTS L E) I W Q (.stmt (.ret (some c)) k A stk M, log) :=
-  reach_retC hIK hv hI (fun _ ho hI' => let ⟨cs, h'⟩ := hF.observed ho; h cs _ h' (by simpa using hK) hI')
+  reach_retC hIK hv hI (fun _ ho hI' => let ⟨cs, h'⟩ := hF.observed ho; h cs _ h' ho (by simpa using hK) hI')
 
 end
 

@@ -35,6 +35,7 @@ import VerifiedCCLogic.AssignPreInc
 import VerifiedCCLogic.Forms
 import VerifiedCCLogic.PtrCompound
 import VerifiedCCLogic.Comma
+import VerifiedCCLogic.AssignChain
 
 /-!
 # Proof tools for C units (milestone 14, #241)
