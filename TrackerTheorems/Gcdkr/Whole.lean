@@ -274,8 +274,9 @@ comparisons `cs` that name only the startup blocks of the units' symbols
 and leave a placement (the image's placement facts, `Main.pin`): by the
 generic `Logic.memOK_initMem`, since the units define no object. -/
 theorem memOK_start (hm : InitMem (linked o) m) {cs : List PlaceCon} (hcs : ∀ c ∈ cs, PtrBelow 5 c.p ∧ PtrBelow 5 c.q)
+    (hca : ConsNoAmb cs)
     (hpl : ∃ pl, Consistent { m with constraints := cs } pl) : MemOK { m with constraints := cs } :=
-  VerifiedCC.Logic.memOK_initMem hm (by rfl) (by rw [linked_syms, linked_strs]; exact hcs) hpl
+  VerifiedCC.Logic.memOK_initMem hm (by rfl) (by rw [linked_syms, linked_strs]; exact hcs) hca hpl
 
 end
 

@@ -123,11 +123,12 @@ theorem MInv.store (hL : CLink L E u I) (h : MInv L E u I b M) (v : Int) : MInv 
     iblk := ⟨blk', hb', hs'.trans hs⟩ }
 
 /-- **A write to `buf`.** -/
-theorem MInv.setBuf (hL : CLink L E u I) (h : MInv L E u I b M) (off : Nat) (bs : List AByte) :
+theorem MInv.setBuf (hL : CLink L E u I) (h : MInv L E u I b M) (off : Nat) (bs : List AByte)
+    (hbs : AmbJoin M (BytesAmb bs) := by amb_none) :
     MInv L E u I b (setMem M I.buf off bs) := by
   have hbuf : b ≠ I.buf := by have := hL.ids_lt I.buf (by simp); have := h.hN; bomega
   exact {
-    ok := h.ok.setMem h.buf.shared off bs
+    ok := h.ok.setMem h.buf.shared off bs hbs
     ext := h.ext.of_ext setMem_extCalls
     gb := h.gb.of_blocks fun c hc => setMem_blocks_ne (hL.bufNe c hc)
     buf := h.buf.setMem _ _ _

@@ -86,7 +86,7 @@ theorem sbDecl_noreturn (L : Linked) : ¬ L.NoreturnFn sbDecl := by
 
 theorem sbBody_params : ∃ p₁ p₂, sbBody.params.toList = [p₁, p₂] ∧ PtrParam Target.x86_64_linux p₁ ∧
     IntParam Target.x86_64_linux p₂ 4 true :=
-  ⟨_, _, rfl, PtrParam.x86 rfl rfl (by intro _ _ _ h; cases h) rfl, IntParam.x86 rfl rfl rfl (by simp [x86Ints])⟩
+  ⟨_, _, rfl, PtrParam.x86 rfl rfl rfl, IntParam.x86 rfl rfl rfl (by simp [x86Ints])⟩
 
 theorem sbBody_names : sbBody.params.toList.map (·.var.name) = ["p", "k"] := by rfl
 

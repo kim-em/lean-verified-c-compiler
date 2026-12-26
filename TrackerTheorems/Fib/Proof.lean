@@ -212,7 +212,7 @@ theorem body_spec (hL : Link L u bf N) (E : EnvSpec) [E.PreTrue] (log : List Eve
           refine .done (.inr ⟨_, _, rfl, ⟨⟨hi.1.trans hk3, pl₂, Keeps.call_consistent hk₂' hc₂,
             Keeps.below hk3 hbel fun b hb => ?_, fun b hb => ?_⟩,
             .hi h2 (.op (.val (reads_settleCall (by simpa using hfa)))
-              (hk₂.alike (hk3.liveAlike hi.1.fresh))) (reads_settleCall hfp)⟩, ?_⟩)
+              (hk₂.alike (hk3.liveEq hi.1.fresh))) (reads_settleCall hfp)⟩, ?_⟩)
           · rw [hag₂ b (by bomega)]; simp [plAt, show b ≠ m'.next by bomega]
           · rw [hag₂ b (by bomega)]; simp only [plAt, show b ≠ m'.next by bomega, ↓reduceIte]; exact hag b hb
           · simp [μ, μl]
@@ -241,7 +241,7 @@ theorem body_spec (hL : Link L u bf N) (E : EnvSpec) [E.PreTrue] (log : List Eve
           have hk3 : Keeps m' (m₂.freeAll [m'.next]) := Keeps.call hi.1.fresh hk₂'
           refine .done (.inr ⟨_, _, rfl, ⟨⟨hi.1.trans hk3, pl₂, Keeps.call_consistent hk₂' hc₂,
             Keeps.below hk3 hbel fun b hb => ?_, fun b hb => ?_⟩,
-            .hi h2 (.op (hk₁.alike (hk3.liveAlike hi.1.fresh))
+            .hi h2 (.op (hk₁.alike (hk3.liveEq hi.1.fresh))
               (.val (reads_settleCall (by simpa using hfa)))) (reads_settleCall hfp)⟩, ?_⟩)
           · rw [hag₂ b (by bomega)]; simp [plAt, show b ≠ m'.next by bomega]
           · rw [hag₂ b (by bomega)]; simp only [plAt, show b ≠ m'.next by bomega, ↓reduceIte]; exact hag b hb

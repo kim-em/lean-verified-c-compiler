@@ -6,6 +6,7 @@ import VerifiedCCLogic.ConstFree
 import VerifiedCCLogic.VolFree
 import VerifiedCCLogic.Exec
 import VerifiedCCLogic.Cells
+import VerifiedCCLogic.MonoTac
 import VerifiedCCLogic.PtrCells
 import VerifiedCCLogic.Pure
 import VerifiedCCLogic.Arrays
@@ -31,6 +32,9 @@ import VerifiedCCLogic.AssignAgg
 import VerifiedCCLogic.DoWhile
 import VerifiedCCLogic.CompoundLv
 import VerifiedCCLogic.AssignPreInc
+import VerifiedCCLogic.Forms
+import VerifiedCCLogic.PtrCompound
+import VerifiedCCLogic.Comma
 
 /-!
 # Proof tools for C units (milestone 14, #241)
@@ -54,20 +58,23 @@ only.
 * `Arrays`: the read of an element of a named array, `a[k]`.
 * `Lvalue`: the runtime designator of a member (`e.i`, `p->i`) or of
   `*p` (`locVal`); integer reads through `*p` and through a member
-  (of integer bytes), pointer reads of an object or `void` pointer member
-  only (of a whole stored pointer's fragments; no pointer-valued `*p`,
-  no function pointer member); `&e` when `locVal` computes `e`'s
+  (of integer bytes), pointer reads of a pointer member only (an object,
+  `void` or function pointer, of a whole stored pointer's fragments; no
+  pointer-valued `*p`); `&e` when `locVal` computes `e`'s
   designator (not `&s.a[0]`, whose subscript needs the decay of the
   member array `s.a`, which `decayPtr` does not cover); and the frontend's
   `.conv .pointerToPointer` conversions between object pointer types,
-  to and from `void *` included (C17 6.3.2.3p1), in a supported subset (`castPtr`: adding qualifiers, for any pointer,
-  null and foreign ones included, or otherwise a block pointer of a live
-  block, one past its end included, whose offset and block's recorded alignment suit the target;
-  other pointers, null among them, are not covered when the conversion
-  does more than add qualifiers). An identity cast such as
+  to and from `void *` included (C17 6.3.2.3p1), in a supported subset (`castPtr`: adding qualifiers or converting from
+  `void *`, for any pointer, null, foreign and ambiguous ones included;
+  an ambiguous pointer to a type of alignment 1; or otherwise a block
+  pointer of a live block, one past its end included, whose offset suits
+  the target and whose block is aligned to it by its recorded alignment
+  or its fixed address, `BlkAligned`; other pointers, null among them,
+  are not covered). An identity cast such as
   `(unsigned *)p` for `unsigned *p` is elaborated as `.conv .cast`, not
-  `.pointerToPointer`, and is not covered (`ptrVal` is `none` for it),
-  nor is a null pointer constant's conversion (`.nullToPointer`). The
+  `.pointerToPointer`, and keeps its pointer (`castSameB`,
+  `ptrVal_cast`); a null pointer constant's conversion
+  (`.nullToPointer`) is not covered. The
   implicit removal of a qualifier from an operand of a comparison, a
   `.pointerToPointer` node too, gets `castPtr`'s ordinary checks: it is
   covered where they pass (an aligned block pointer), not where only

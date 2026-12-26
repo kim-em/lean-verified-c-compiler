@@ -143,7 +143,7 @@ theorem ptrVal_txDecay (hr : L.resolve u "text" = some 0) (hD : TxBlk M) (l₁ l
   refine ptrVal_decay rfl (show refBlock ⟨L, mA u b⟩ (.global "text" none) = some 0 from hr) hb ?_
   show DecayOK blk (decayExtent L (mA u b) M _).1 (decayExtent L (mA u b) M _).2
   rw [decayExtent_text hT]
-  exact ⟨ha, by simp [Block.isObject, hk], by omega, Nat.one_dvd _⟩
+  exact ⟨ha, by simp [Block.isObject, hk], by omega, .inl (Nat.one_dvd _)⟩
 
 /-- **`text + x`**, `x` an `int` local holding `j ≤ 31`: byte `j`'s
 address in `text`'s block. -/

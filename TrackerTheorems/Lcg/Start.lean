@@ -90,7 +90,7 @@ theorem init_next {o : Compile.Opts} {m : Mem} (hm : InitMem (linked o) m) :
 theorem init_next_cell {blk : Block} (hi : InitObj (staticDef "next") 8 nextBytes blk) (hk : blk.kind = .object true)
     (hal : blk.align = 8) (hcf : blockConstFree blk = true) {m : Mem} (hb : m.blocks 0 = some blk) : cellVal m 0 8 false 8 = some 1 := by
   have hg : Mem.getBytes blk 0 8 = nextBytes := hi.getBytes
-  have hok : CellOK blk 8 8 := ⟨by decide, hi.alive, hk, by rw [hi.size]; decide, by rw [hal]; decide, by decide, hi.vol, hcf⟩
+  have hok : CellOK blk 8 8 := ⟨by decide, hi.alive, hk, by rw [hi.size]; decide, .inl (by rw [hal]; decide), by decide, hi.vol, hcf⟩
   simp only [cellVal, hb, hok, ↓reduceIte, hg]
   rfl
 

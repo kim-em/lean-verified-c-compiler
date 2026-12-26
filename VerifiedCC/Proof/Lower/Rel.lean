@@ -725,7 +725,7 @@ open VerifiedCC.Frontend
 (`Typed.expr` asks `funTypeOk` of its type). -/
 theorem srcT_call_notComp {Y : Typed.Ctx} {fl vo am : Bool} {fn args fty gen ty c l}
     (h : SrcTAt Y ⟨fl, vo, false, am, mem⟩ (.mk (.call fn args fty gen) ty c l)) : ∀ c, fty.ret.ty ≠ .composite c := by
-  rcases h with h | h | h | ⟨_, _, _, _, _, _, _, _, heq, -⟩
+  rcases h with h | h | h | ⟨_, _, _, _, _, _, _, _, heq, -⟩ | ⟨⟨⟩, -⟩
   · have hft : Typed.funTypeOk Y.P.enums (Frontend.Slice.callType fty args) fl vo = true := by
       cases fl <;> simp only [Typed.expr, Typed.fltNode, Bool.false_eq_true, ↓reduceIte, Typed.node',
         Bool.and_eq_true, and_assoc] at h <;> exact h.2.1

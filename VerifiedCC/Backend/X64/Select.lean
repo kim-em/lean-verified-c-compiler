@@ -480,12 +480,10 @@ theorem selInstr_astore (opt : List Rule) (va : VaOffs) {t : Sty} (p : Expr .ptr
 theorem selInstr_armw (opt : List Rule) (va : VaOffs) {t : Sty} (op : ARmwOp) (x : Temp t) (p : Expr .ptr) (v : Expr t)
     (al : Nat) (o : LeanCFrontend.Ast.MemOrder) (kd : LoadKind) (k : Nat) :
     selInstr opt va (.armw op x p v al o kd) k =
-      if armwSel op then
-        ((selAddr (ET opt) p k).1 ++ (toReg (ET opt t v (selAddr (ET opt) p k).2.2)).1 ++
-            [armwInstr (Mx.width t) (tempReg x) (selAddr (ET opt) p k).2.1
-              (toReg (ET opt t v (selAddr (ET opt) p k).2.2)).2.1 op],
-          (toReg (ET opt t v (selAddr (ET opt) p k).2.2)).2.2)
-      else ([], k) := rfl
+      ((selAddr (ET opt) p k).1 ++ (toReg (ET opt t v (selAddr (ET opt) p k).2.2)).1 ++
+          [armwInstr (Mx.width t) (tempReg x) (selAddr (ET opt) p k).2.1
+            (toReg (ET opt t v (selAddr (ET opt) p k).2.2)).2.1 op],
+        (toReg (ET opt t v (selAddr (ET opt) p k).2.2)).2.2) := rfl
 
 theorem selInstr_afence (opt : List Rule) (va : VaOffs) (o : LeanCFrontend.Ast.MemOrder) (k : Nat) :
     selInstr opt va (.afence o) k = (fenceCode o, k) := rfl
@@ -637,6 +635,30 @@ def blockTemps (b : Cfg.Block) : List (Nat × Sty) :=
 
 /-- The temporaries a function mentions, each once. -/
 def funcTemps (f : Cfg.Func) : List (Nat × Sty) := (f.blocks.flatMap (blockTemps ·.2)).eraseDups
+
+/-- An instruction that may mention a write-only temporary `p`
+(`wonlyB`): a bitwise read-modify-write (`!armwSel op`) whose destination
+is `p` and whose address and operand do not read it. -/
+def wonlyAt (p : Nat × Sty) : Cfg.Inst → Bool
+  | .op (.armw (t := t) op x a v ..) => !armwSel op && (x.idx, t) == p && !(a.temps ++ v.temps).contains p
+  | _ => false
+
+/-- `p` is write-only in `f`: no block lists it as a parameter, no
+terminator mentions it, and every instruction that mentions it is a
+bitwise read-modify-write whose destination it is and that does not read
+it (`wonlyAt`). It holds vacuously of a pair no block mentions;
+`selTemps` filters only the pairs in `funcTemps`, so it drops exactly
+the mentioned pairs whose every mention is such a write. Their registers
+need not hold their values. -/
+def wonlyB (f : Cfg.Func) (p : Nat × Sty) : Bool :=
+  f.blocks.all fun lb =>
+    !(lb.2.params.map fun q => (q.2.idx, q.1)).contains p && !(termTemps lb.2.term).contains p &&
+    lb.2.body.all fun i => !(instTemps i).contains p || wonlyAt p i
+
+/-- The typed temporaries whose registers selection keeps holding their
+flat values: those the function's blocks mention (`funcTemps`) but the
+write-only ones (`wonlyB`). -/
+def selTemps (f : Cfg.Func) : List (Nat × Sty) := (funcTemps f).filter fun p => !wonlyB f p
 
 /-- The temporaries live at the start of the function's entry block, each
 once, with their types: those some path from the entry reads before

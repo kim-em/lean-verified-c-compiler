@@ -228,12 +228,12 @@ theorem step_exec_det {P : List Mx.Unit} {FL : FlatLayout} {a : Act} {i : Mx.Ins
 /-! ### Facts about functions and blocks -/
 
 theorem ARel.update {gs : List Cfg.Unit} {opt : List Rules.Rule} {cb : Bool} {FL : FlatLayout} {fa : Cfg.FAct} {a : Act} (h : ARel gs opt cb FL fa a)
-    {temps : FTemps} {ρ : Regs} (hρ : RegsOn (funcTemps fa.fn) (ofFTemps temps) ρ) :
+    {temps : FTemps} {ρ : Regs} (hρ : RegsOn (selTemps fa.fn) (ofFTemps temps) ρ) :
     ARel gs opt cb FL { fa with temps } { a with regs := ρ } :=
   ⟨⟨h.on.unit, h.on.base, h.on.frame, hρ, h.on.slots⟩, h.fn, h.mem, h.fl, h.top, h.lo, h.heap, h.spFloor, h.vaOut, h.mspStatic⟩
 
 theorem ARel.updateH {gs : List Cfg.Unit} {opt : List Rules.Rule} {cb : Bool} {FL : FlatLayout} {fa : Cfg.FAct} {a : Act} (h : ARel gs opt cb FL fa a)
-    {temps : FTemps} {ρ : Regs} (hρ : RegsOn (funcTemps fa.fn) (ofFTemps temps) ρ) {hm hf : Flat.Heap}
+    {temps : FTemps} {ρ : Regs} (hρ : RegsOn (selTemps fa.fn) (ofFTemps temps) ρ) {hm hf : Flat.Heap}
     (hh : hm = hf) : ARel gs opt cb FL { fa with temps, heap := hf } { a with regs := ρ, heap := hm } :=
   ⟨⟨h.on.unit, h.on.base, h.on.frame, hρ, h.on.slots⟩, h.fn, h.mem, h.fl, h.top, h.lo, hh, h.spFloor, h.vaOut, h.mspStatic⟩
 
@@ -243,7 +243,7 @@ theorem ARel.withVa {gs : List Cfg.Unit} {opt : List Rules.Rule} {cb : Bool} {FL
   ⟨⟨h.on.unit, h.on.base, h.on.frame, h.on.regs, h.on.slots⟩, h.fn, h.mem, h.fl, h.top, h.lo, h.heap, h.spFloor, rfl, h.mspStatic⟩
 
 theorem ARel.withRegs {gs : List Cfg.Unit} {opt : List Rules.Rule} {cb : Bool} {FL : FlatLayout} {fa : Cfg.FAct} {a : Act} (h : ARel gs opt cb FL fa a)
-    {ρ : Regs} (hρ : RegsOn (funcTemps fa.fn) (ofFTemps fa.temps) ρ) : ARel gs opt cb FL fa { a with regs := ρ } :=
+    {ρ : Regs} (hρ : RegsOn (selTemps fa.fn) (ofFTemps fa.temps) ρ) : ARel gs opt cb FL fa { a with regs := ρ } :=
   h.update hρ
 
 theorem BodyOf.tail {fn : Cfg.Func} {i : Cfg.Inst} {b : List Cfg.Inst} {t : Cfg.Term} (h : BodyOf fn (i :: b) t) :
@@ -268,7 +268,7 @@ theorem Bnd.tail {gs : List Cfg.Unit} {opt : List Rules.Rule} {cb : Bool} {FL : 
   { h with code := by rw [h.code]; simp [selRest, selBody_cons, hx],
            term := by rw [h.term]; simp [selEnd, selBody_cons, hx], body := h.body.tail }
 
-theorem legal_of {i : IR.Instr} (h : scaleOkB i = true) (ha : i.isAtomic = false) : Rules.Legal i := by
+theorem legal_of {f : Cfg.Func} {i : IR.Instr} (h : scaleOkB f i = true) (ha : i.isAtomic = false) : Rules.Legal i := by
   cases i <;> simp_all [scaleOkB, Rules.Legal, Rules.ScaleLegal, IR.Instr.isAtomic]
 
 section Item
@@ -294,7 +294,8 @@ theorem itemOK_lift {a : Act} {code : List Mx.Instr} {term : Mx.Term} {stk : Lis
 
 /-- An instruction other than a call, a volatile access (`hv`; a
 volatile access is `item_vol`'s, in `Proof/Select/Vol.lean`), an atomic
-operation (`ha`; `item_atom`'s, in `Proof/Select/Atom.lean`) or a
+operation (`ha`; `item_atom`'s or `item_alock`'s, in
+`Proof/Select/Atom.lean`) or a
 `va_end` (`hve`; it has no code, and `itemOK` steps over it). -/
 theorem item_instr (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) {a : Act} {code : List Mx.Instr} {term : Mx.Term}
     {stk : List Mx.Frame} {m : Mx.FMem} {fa : Cfg.FAct} {i : IR.Instr} {b : List Cfg.Inst} {fterm : Cfg.Term}
@@ -312,8 +313,8 @@ theorem item_instr (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) {a : Act} {co
     exact .inl (silentBad_wrong (Cfg.FStep.instrWrong hi hv hh hfi))
   | some r =>
   obtain ⟨temps, m'⟩ := r
-  have hS : ∀ p ∈ i.temps, p ∈ funcTemps fa.fn := fun p hp =>
-    mem_funcTemps hlb (by simp only [blockTemps, List.mem_append, List.mem_flatMap]; exact .inl (.inr ⟨_, hib, hp⟩))
+  have hS : ∀ p ∈ i.temps, p ∈ selTemps fa.fn := fun p hp =>
+    mem_selTemps_inst hlb hib hp (by cases i <;> simp_all [wonlyAt, IR.Instr.isAtomic])
   have hfi' : fa.instr FL (rsv FL a stk) (fun x => !writable (selUnits O gs) FL a.heap x) m i = some (temps, m') := by
     rw [writable_selUnits, hB.act.heap]; exact Cfg.FAct.instr_mono (rsv_le hB.act hB.srel i) hfi
   obtain ⟨ρ', he, hρ⟩ := selInstr_on hB.act.on i hS (legal_of hx.1 ha) hfi' k

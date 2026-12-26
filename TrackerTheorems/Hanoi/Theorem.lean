@@ -37,7 +37,7 @@ variable {o : Compile.Opts} {A : Nat → Prop}
 /-- A static's block at startup reads as 0. -/
 theorem StaticBlk.cellVal {m : Mem} {b : BlockId} {blk : Block} (hb : m.blocks b = some blk) (h : StaticBlk blk) :
     cellVal m b 8 false 8 = some 0 := by
-  have hok : CellOK blk 8 8 := ⟨by decide, h.alive, h.kind, by simp [h.size], by simp [h.align], by decide, h.vol, h.cf⟩
+  have hok : CellOK blk 8 8 := ⟨by decide, h.alive, h.kind, by simp [h.size], .inl (by simp [h.align]), by decide, h.vol, h.cf⟩
   have hg : Mem.getBytes blk 0 8 = List.replicate 8 (.int 0) := by
     simp [Mem.getBytes, h.zero, List.range_succ]
   simp only [VerifiedCC.Logic.cellVal, hb, hok, ↓reduceIte, hg]
@@ -104,7 +104,7 @@ def facts : Top.Facts [program] output where
   wf := Top.forOne fun o _ => linked_wf o
   noCommon := by decide
   bytes := output_bytes
-  memOK_start := Top.forOne fun _ _ _ _ hm hcs hpl => memOK_start hm hcs hpl
+  memOK_start := Top.forOne fun _ _ _ _ hm hcs hca hpl => memOK_start hm hcs hca hpl
   Pre := OptsPre
   start := Top.forOne fun _ _ _ _ _ _ _ hm _ hok hops hr => mainPre_start hm hok hops hr
   main := Top.forOne fun o _ A _ log₀ _ _ _ hpre hok hW hP hk =>

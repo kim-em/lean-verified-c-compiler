@@ -20,8 +20,11 @@ docs/design/OPT.md, section 3.3 (M3). `promote_correct : promote.Correct`.
   program's chosen functions (`Ssa.Mix`), refines the raw program for
   every marking (`Ssa.correct_mixOpt`); `Opt.Refines.trans_mo` composes
   them.
-* **What the output keeps**: the raw rewrite only replaces loads by
-  `set`s and adds `set`s after writes (`rwInstP_refs`), so it keeps the
+* **What the output keeps**: the raw rewrite replaces loads by `set`s,
+  adds `set`s after writes (`rwInstP_refs`) and, with parameter
+  candidates (M3-d-2, none while `parPm` is false), puts the prologue's
+  loads of their slots first in the entry block (`refs_prologueAt`:
+  slots the input references, `sel_par_ref`), so it keeps the
   slot discipline (`funcDisc_rwFuncWith`), call and return typing, and
   every reference but a replaced load's slot reference
   (`funcRefs_rwFuncWith_sub`, `_sup`); SSA construction keeps every
@@ -217,33 +220,64 @@ end Raw
 section RawFunc
 variable {f : Func} {σ : Sel}
 
-theorem funcRefs_rwFuncWith_sub {k : RefKey} (h : k ∈ funcRefs (rwFuncWith f σ)) : k ∈ funcRefs f := by
-  simp only [funcRefs, rwFuncWith, List.mem_flatMap, List.mem_map, List.mem_append] at h ⊢
-  obtain ⟨_, ⟨lb, hlb, rfl⟩, h⟩ := h
-  refine ⟨lb, hlb, ?_⟩
-  rcases h with h | h
-  · exact .inl (refs_rwBodyP_sub (List.mem_flatMap.mpr h) |> List.mem_flatMap.mp)
-  · exact .inr h
+theorem tailOk_ops (A : IR.Label → List SlotId) (Dl : List SlotId) (t : Term) :
+    ∀ (ps is : List Inst), (∀ j ∈ ps, ∃ o, j = .op o) → tailOk A Dl (ps ++ is) t = tailOk A Dl is t
+  | [], _, _ => rfl
+  | j :: ps, is, h => by
+    obtain ⟨o, rfl⟩ := h j (List.mem_cons_self ..)
+    simp only [List.cons_append, tailOk]
+    exact tailOk_ops A Dl t ps is fun j hj => h j (List.mem_cons_of_mem _ hj)
+
+theorem tailOk_prologueAt (A : IR.Label → List SlotId) (Dl : List SlotId) (t : Term) (l : IR.Label) (is : List Inst) :
+    tailOk A Dl (prologueAt f σ.cands l ++ is) t = tailOk A Dl is t :=
+  tailOk_ops A Dl t _ is fun _ hj => mem_prologueAt hj
+
+/-- The prologue's references: its slots are the parameter candidates'. -/
+theorem refs_prologueAt {l : IR.Label} {k : RefKey} (h : k ∈ (prologueAt f σ.cands l).flatMap (instRefs f.name)) :
+    ∃ c ∈ σ.cands, c.par = true ∧ k = .slot f.name c.slot := by
+  obtain ⟨j, hj, hk⟩ := List.mem_flatMap.mp h
+  obtain ⟨c, hc, hp, x, a, rfl⟩ := mem_prologueAt_load hj
+  exact ⟨c, hc, hp, by simpa [instRefs, instrRefs, exprRefs] using hk⟩
+
+/-- Each of the rewrite's references is one of the input's, given that
+each parameter candidate's slot is referenced (`parOk`'s check); the
+rewrite may drop some (a replaced load's). -/
+theorem funcRefs_rwFuncWith_sub {k : RefKey}
+    (hσ : ∀ c ∈ σ.cands, c.par = true → RefKey.slot f.name c.slot ∈ funcRefs f)
+    (h : k ∈ funcRefs (rwFuncWith f σ)) : k ∈ funcRefs f := by
+  unfold funcRefs at h ⊢
+  obtain ⟨lb', hlb', hk⟩ := List.mem_flatMap.mp h
+  obtain ⟨lb, hlb, rfl⟩ := List.mem_map.mp hlb'
+  simp only [rwFuncWith, List.flatMap_append, List.mem_append] at hk
+  rcases hk with (hk | hk) | hk
+  · obtain ⟨c, hc, hp, rfl⟩ := refs_prologueAt hk
+    exact hσ c hc hp
+  · exact List.mem_flatMap.mpr ⟨lb, hlb, List.mem_append.mpr (.inl (refs_rwBodyP_sub hk))⟩
+  · exact List.mem_flatMap.mpr ⟨lb, hlb, List.mem_append.mpr (.inr hk)⟩
 
 theorem funcRefs_rwFuncWith_sup {k : RefKey} (hk : ∀ s, k ≠ .slot f.name s) (h : k ∈ funcRefs f) :
     k ∈ funcRefs (rwFuncWith f σ) := by
-  simp only [funcRefs, rwFuncWith, List.mem_flatMap, List.mem_map, List.mem_append] at h ⊢
-  obtain ⟨lb, hlb, h⟩ := h
-  refine ⟨_, ⟨lb, hlb, rfl⟩, ?_⟩
+  unfold funcRefs at h ⊢
+  obtain ⟨lb, hlb, h⟩ := List.mem_flatMap.mp h
+  refine List.mem_flatMap.mpr ⟨_, List.mem_map.mpr ⟨lb, hlb, rfl⟩, ?_⟩
+  simp only [rwFuncWith, List.flatMap_append, List.mem_append] at h ⊢
   rcases h with h | h
-  · exact .inl (refs_rwBodyP_sup hk (List.mem_flatMap.mpr h) |> List.mem_flatMap.mp)
+  · exact .inl (.inr (refs_rwBodyP_sup hk h))
   · exact .inr h
 
 theorem funcDisc_rwFuncWith (h : FuncDisc f) : FuncDisc (rwFuncWith f σ) := by
   obtain ⟨A, hA⟩ := h
   refine ⟨A, ?_⟩
   simp only [funcOk, rwFuncWith, Bool.and_eq_true, List.all_eq_true, List.forall_mem_map] at hA ⊢
-  exact ⟨hA.1, fun lb hlb => by rw [tailOk_rwBodyP]; exact hA.2 lb hlb⟩
+  exact ⟨hA.1, fun lb hlb => by rw [tailOk_prologueAt, tailOk_rwBodyP]; exact hA.2 lb hlb⟩
 
 theorem calls_rwFuncWith (h : ∀ l blk, (l, blk) ∈ f.blocks → ∀ i ∈ blk.body, Bridge.CallTyped i) :
     ∀ l blk, (l, blk) ∈ (rwFuncWith f σ).blocks → ∀ i ∈ blk.body, Bridge.CallTyped i := by
   intro l blk hm i hi
   obtain ⟨b, hb, rfl⟩ := mem_rwFuncWith_blocks hm
+  rcases List.mem_append.mp hi with hi | hi
+  · obtain ⟨c, -, -, x, a, rfl⟩ := mem_prologueAt_load hi
+    trivial
   rcases mem_rwBodyP_set hi with hi | ⟨_, _, _, rfl⟩
   · exact h l b hb i hi
   · trivial
@@ -326,10 +360,17 @@ theorem promote_keepsSsa (g : Cfg.Unit) (hp : Pre g) (h : Cfg.SsaInt g) : Cfg.Ss
   · exact h f hf
   · exact func_ssaInt (funcOk_rwFuncWith _ (hp.ok f hf)) (params_rwFuncWith (hp.nodup f hf))
 
+/-- A parameter candidate of the selection has its slot referenced. -/
+theorem sel_par_ref {f : Func} {c : Cand} (hc : c ∈ (selection f).cands) (hp : c.par = true) :
+    RefKey.slot f.name c.slot ∈ funcRefs f := by
+  have h := (selOk_cands (Priv.selection_cands hc)).2 c hc
+  simp only [candOk, hp, ite_true, Bool.and_eq_true] at h
+  exact (parOk_int h.1.1.2.2).2.2.2.2
+
 theorem funcRefs_promF_sub {b : Bool} {f : Func} {k : RefKey} (h : k ∈ funcRefs (promF b f)) : k ∈ funcRefs f := by
   cases b
   · exact h
-  · rw [promF_true, funcRefs_func] at h; exact funcRefs_rwFuncWith_sub h
+  · rw [promF_true, funcRefs_func] at h; exact funcRefs_rwFuncWith_sub (fun c hc hp => sel_par_ref hc hp) h
 
 theorem funcRefs_promF_sup {b : Bool} {f : Func} {k : RefKey} (hk : ∀ fn s, k ≠ .slot fn s) (h : k ∈ funcRefs f) :
     k ∈ funcRefs (promF b f) := by

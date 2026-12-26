@@ -28,7 +28,9 @@ middle end, `X64Keeps`), and M3-c-3b (`promote` the schedule's first
 pass, at every level but `-O0`, with its searches by well-founded
 recursion; its measurement goes in docs/OPTIMISATIONS.md's M3 row), and
 M3-d-1 (the selection of parameter slots, which the pass does not use
-yet); the rest
+yet), and M3-d-2a (the prologue's rewrite and the selection's refusals,
+with the invariant and the pass's facts over them; the pass does not
+admit parameters yet); the rest
 has not (section 8). It fixes
 where an optimisation can live in the pipeline, the contract every
 optional pass meets and how it joins the chain of refinements that
@@ -541,8 +543,9 @@ always allowed (an identity pass's case).
 
 The x86-64 obligation is `Opt.X64Keeps P` over `P.unit`
 (`Proof/Opt/X64.lean`; `P.x64` is section 2.3's, with the first
-validated pass), with `middleAt_x64` carrying `checkLinearised`'s checks
-from `middle lc` to `middleAt o lc`.
+validated pass), with `middleAt_x64` carrying `checkLinearised`'s checks,
+in their strict form (`ShapeExtraI`, which gives `ShapeExtra`, and
+`progExtra`), from `middle lc` to `middleAt o lc`.
 
 *As implemented (PR 1b-ii-a, 2026-12-19).* The chain of Theorem 2
 (`Main.Chain.refines'`) is stated over the units after the passes,
@@ -747,7 +750,7 @@ witness, those of `f'` once.
 `Opt.Pre`, and `correct` does not assume it: the refinement on `Cfg.lts`
 is target-independent. Each back end adds its own preservation
 obligation for its pass list, for x86-64 `Opt.X64Keeps P : ∀ g,
-ShapeExtra g → progExtra g → ShapeExtra (P.unit g) ∧ progExtra (P.unit g)`
+ShapeExtraI g → progExtra g → ShapeExtraI (P.unit g) ∧ progExtra (P.unit g)`
 as implemented (`Proof/Opt/X64.lean`), over the application `P.unit g`
 that the pipeline and `Pass.Some` use. The proposed interface of the
 first validated pass, an x86-64 application `P.x64 g` that the pipeline,
@@ -1023,8 +1026,10 @@ its outcomes: for a pass that proves
 the obligation of `P.unit g` itself (`X64Keeps`'s statement over
 `P.unit g`) its unit is `P.unit g`, with no runtime check, and `X64Keeps`
 follows; for a pass
-that needs one its unit is `P.unit g` if that keeps `ShapeExtra` and
-`progExtra`, and `g` (with its changed functions counted as fallbacks)
+that needs one its unit is `P.unit g` if that keeps `ShapeExtraI` (the
+strict form `X64Keeps` carries; a check of `ShapeExtra` alone would not
+establish it, since a discarded bitwise read-modify-write passes
+`ShapeExtra` but not `ShapeExtraI`) and `progExtra`, and `g` (with its changed functions counted as fallbacks)
 otherwise. `checkLinearised` still runs once after
 the last pass (F1). A residual shape check, where a
 certificate's type leaves one (F6), comes first and yields the
@@ -1212,15 +1217,20 @@ the only error a pass can propagate is F6's internal error for a residual
 certificate shape check, proved unreachable. `Main.compile_total`
 needs `Opt.run_pre`, `Opt.run_refs` and the x86-64 pass list's
 `Opt.X64Keeps`. `Pre` contains `Cfg.Ok` and `Opt.ProgCommon`, and
-`X64Keeps` carries `ShapeExtra` and `progExtra`: the facts the checks after the middle
-end and selection take, `refs` carries emission's reference-dependent
+`X64Keeps` carries `ShapeExtraI` (`ShapeExtra`'s strict per-instruction
+form, refusing every bitwise read-modify-write, which gives `ShapeExtra`:
+`ShapeExtraI.toShapeExtra`; replaced by proofs that the passes keep
+`Select.wonlyB` when totality admits atomic programs) and `progExtra`,
+for totality, which derives from them the `ShapeExtra` and `progExtra`
+that the checks after the middle end decide and selection takes; `refs` carries emission's reference-dependent
 facts, `Pre.prog` (`Opt.ProgCommon`: the calls' and returns' typing,
 `Bridge.CallTyped` and `Bridge.RetTyped`, and the slots' positive
 sizes) its typing facts, and placeability is re-derived for the output (section 2.1). PR 1 also
 re-proves `TotalStatement`'s linked part (`Main.Links`, today through
 `mOf`, which selected with `Rules.opt` before PR 1a and since selects
 with `selectFor o`) for the objects emitted with each unit's actual options, and every later stage change carries it. A pass that cannot keep `Pre` for some
-input falls back to that input, and `ShapeExtra` is kept by proof or by
+input falls back to that input, and `ShapeExtraI` (which gives
+`ShapeExtra`) is kept by proof or by
 the x86-64 application's check (section 2.3), so both are always provable. `docs/COMPLETENESS.md` gains no
 row, unless a pass's PR adds the internal-error result of F6, with its
 row and its unreachability proof.
@@ -1870,7 +1880,7 @@ M2's SSA premise and `keepsSsa` obligation (section 2.3).
   The only premise on the pass's choice is `hEn`: every selected input
   function found by `Cfg.funcIn` is in SSA form of its non-floating
   temporaries (`SsaIntF`), which `Pass.Some`'s `needsSsa` premise gives.
-  Every step has a tracking given only the records' number
+  Every step has a tracking given the records' number and `hEn`
   (`trk_total`), and every execution from a state with `Promote.Inv`,
   `Prune.Inv` and `LO`, under `SymBelow` (`hS`) and `hEn`, has a
   `TrkStar` (`trkStar_of_star`), so the invariant is not vacuous; but
@@ -1955,7 +1965,7 @@ M2's SSA premise and `keepsSsa` obligation (section 2.3).
   obligation: the raw rewrite adds only `set`s, which the back end's
   instruction checks accept, keeps the block parameters, terminators and
   header, and names only slots the input's blocks name; SSA construction
-  of one function keeps the per-function facts of `ShapeExtra` and
+  of one function keeps the per-function facts of `ShapeExtraI` and
   `progExtra` (`Ssa.ssa_shapeExtra` and `ssa_progExtra` on a unit of
   that function alone), though it may add block parameters and an entry
   block. M3-c-3b registers `promote` in the schedule, first
@@ -2008,10 +2018,17 @@ M2's SSA premise and `keepsSsa` obligation (section 2.3).
   position).
   M3-d (parameter slots; the ruling of 2026-12-25, option (a)): a
   parameter's slot is promoted as M3-c promotes a local, with one
-  added load, in a new entry block with no predecessor (the prologue),
-  that reads the slot into a fresh temporary and jumps to the old
-  entry; the flow takes the binding as a write of the slot made before
-  the entry, and every write is kept, as in M3-c. The prologue's load
+  added load (the prologue): the rewrite puts it first in the entry
+  block's body, a plain load of the slot at the candidate's type, at the
+  slot's declared alignment, into the candidate's temporary (`promT`),
+  with no position (code no source construct gives, `IR/Pos.lean`), and
+  the selection makes no parameter candidate when the entry block has a
+  predecessor (lowering gives it none), so the prologue runs once, at
+  the activation's start, and the entry's state is the selection's
+  seed (`entrySt`), nor of a slot no instruction or terminator of the
+  function references (`funcRefs`), so the prologue's load adds no
+  reference to the function's (the pass's contract); the flow takes the binding as a write of the slot
+  made before the entry, and every write is kept, as in M3-c. The prologue's load
   is one the source does not make, so it must be effect-free and must
   not fail wherever the source runs, and its value must be what every
   later source load of the slot reads until a write. Pointer parameters
@@ -2087,12 +2104,36 @@ M2's SSA premise and `keepsSsa` obligation (section 2.3).
   facts of points 1 and 2) is the selection: a parameter candidate
   (`Cand.par`) has its bits set at the entry, so each of its loads where
   the checked state still has `set` and `det` is replaceable; M3-d-2 is
-  the prologue's rewrite and the proof of points 1 to 4 with the
-  simulation, and also seeds the selection's entry from a
-  predecessor-free entry (now an edge back to the entry that writes one
-  parameter makes the entry check fail, and the whole choice with it);
-  M3-d-3 keeps x86-64's checks, turns `pm` on in the pass, and is
-  measured.
+  the prologue's rewrite, the selection's refusal of parameter
+  candidates when the entry block has a predecessor, and the proof of
+  points 1 to 4 with the simulation. The pass's selection takes `pm`
+  from a constant, `parPm`, false until M3-d-3. The invariant, the
+  structural fields of `Pass.Correct` and x86-64's checks
+  (`Proof/Opt/PromoteX64.lean`) are proved without unfolding it, so
+  they hold for both values, and after M3-d-2b the simulation and the
+  refinement field too. M3-d-2 is in two parts:
+  M3-d-2a is the rewrite, the selection's refusals, the invariant and
+  the pass's contract, with the simulation still taking `parPm`'s value
+  from one transitional lemma (`Proof/Opt/PromoteMatch.lean`'s
+  `parPm_eq`), so no prologue is emitted; M3-d-2b is the chain
+  simulation below, which removes that lemma. A kernel check
+  (`tests/lean/ParPmTests.lean`) replays the constants depending on
+  `parPm` (a syntactic dependency closure; unsafe and partial ones are
+  not replayed) with `parPm` an axiom and `parPm_eq` the only fact about
+  it, and checks that named facts of the invariant, of the contract's
+  structural fields and of x86-64's checks do not depend on `parPm_eq`. In
+  the simulation, the raw steps of an internal call or of a call-in from
+  the environment (a callback, or the top-level entry from an empty
+  stack, whose event is the call-in's step) into a function running the
+  rewrite are the call's step and then the callee's prologue, silent steps each with one outcome (the one-step
+  lookahead of a certified write generalised to a chain of them), and
+  the tracking gives the callee's candidate temporaries the prologue's
+  values; the invariant's privacy, instance and ownership facts gain
+  the binding's case (a fresh block, initialised with a value that
+  cannot refer to it). M3-d-3 sets `parPm`, deletes the kernel check
+  (whose purpose ends there), adds the end-to-end test, and is
+  measured; the pass's test of a change (fewer ordinary loads)
+  counts the prologue's, so M3-d-3 also revisits it.
 * **M4**: operand stability for substitution; no slot address or
   floating temporary substituted.
 * **M5**: the executable-edge closure and per-edge values; witnesses

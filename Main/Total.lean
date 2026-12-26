@@ -42,7 +42,8 @@ x86-64's `Opt.X64Keeps`: `Opt.run_pre` (`Pre`, so `Cfg.Ok` and
 `ProgCommon`'s call and return typing), `Opt.run_refs` (no reference is
 added, so emission's facts on the bodies, stated over `Opt.Refs`,
 `Proof.Emit.KeyGood`, carry over: `Proof.Emit.post_good`),
-`Opt.X64Keeps` (`ShapeExtra` and `progExtra` of the output), and
+`Opt.X64Keeps` (`ShapeExtraI`, the strict form of `ShapeExtra`, and
+`progExtra` of the output), and
 placeability of every emitted unit (`Placeable.emitUnit_placeable'`).
 -/
 

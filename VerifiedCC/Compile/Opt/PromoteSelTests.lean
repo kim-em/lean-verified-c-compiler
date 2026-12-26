@@ -25,7 +25,9 @@ choice passes its check (`selOk`) on each.
 * not a candidate: a slot whose address is passed (`addrCall`);
 * parameters (M3-d-1, with `pm`): promoted integer and enumeration
   parameters, and not an `int` parameter whose address is passed
-  (`paddr`) or a pointer parameter.
+  (`paddr`) or a pointer parameter; an entry block with no predecessor
+  for loops and labels at a function's top, and a parameter refused
+  when the entry has one or its slot is not referenced (M3-d-2).
 
 Hand-built choices that the check refuses (`selOk`), each beside one it
 accepts where the refusal is not otherwise forced: a claim on a call's
@@ -257,7 +259,8 @@ def danglingC : Cand := { slot := 0, idx := 0, ty := .cint, decl := decl (qt int
 /-! ### Parameters (M3-d-1; admitted with `pm`, off in the pass)
 
 The selection's choice for C programs through the middle end, with
-parameters admitted (what the rewrite then emits is M3-d-2's to test):
+parameters admitted (what the rewrite then emits, PromoteRwTests'
+prologue section tests):
 an integer parameter read twice (`pinc`) is a parameter candidate both
 of whose loads the choice marks replaceable (the entry's bits,
 `entrySt`), and without parameters admitted it is no candidate; a
@@ -384,5 +387,77 @@ def parLocSel (en : St) : Sel :=
 #guard !selOk parLocF (parLocSel ⟨1, 1, 3⟩) true
 /- The search finds the honest choice. -/
 #guard selOk parF (select parF true) true && nRep parF (select parF true) == 1
+
+/-! #### The entry block with no predecessor (M3-d-2)
+
+A parameter candidate needs an entry block no edge targets (`entryFree`):
+the rewrite's prologue in the entry block then runs once, at the
+activation's start. Lowering gives the entry no predecessor even for a
+loop or label at the top of the function: for each shape below, the
+linearised function's entry (before pruning and SSA construction, whose
+`Ssa.pre` would add a fresh entry) and the middle end's have none, and
+in the four with a parameter it is still a candidate. A hand-built entry
+with a predecessor (a jump, or either arm of a branch) refuses the
+parameter, beside the same function whose second block returns or
+branches to itself; the search then proposes the local alone. And a
+parameter whose slot nothing references (no load: the prologue's load
+would be a new reference) is refused. -/
+
+/-- The named function of the linearised unit, before pruning and SSA
+construction. -/
+def linOf (src fname : String) : Option Func :=
+  match Lc.LowerTests.parse src with
+  | .ok p => match lower p with
+    | .ok lc => (linearise lc).funcs.find? (·.name.name == fname)
+    | .error _ => none
+  | .error _ => none
+
+/-- Whether the named function's entry has no predecessor, linearised and
+after the middle end, and whether its parameter `0` is a parameter
+candidate with parameters admitted. -/
+def entrySumm (src fname : String) : Option (Bool × Bool × Bool) :=
+  match middleOf src, linOf src fname with
+  | .ok g, some lf => (g.funcs.find? (·.name.name == fname)).map fun f =>
+      (entryFree lf, entryFree f, (selection f true).cands.any fun c => c.slot == 0 && c.par)
+  | _, _ => none
+
+#guard entrySumm "int gt(int p) { top: if (p > 0) { p--; goto top; } return p; }" "gt" == some (true, true, true)
+#guard entrySumm "int wh(int p) { while (p > 0) p--; return p; }" "wh" == some (true, true, true)
+#guard entrySumm "int fe(int p) { for (;;) { if (p > 3) return p; p++; } }" "fe" == some (true, true, true)
+#guard entrySumm "int dw(int p) { do p--; while (p > 0); return p; }" "dw" == some (true, true, true)
+#guard (entrySumm "void k(void) { L: goto L; }" "k").map (fun r => (r.1, r.2.1)) == some (true, true)
+
+/-- `parF` with a second block, ending in `t`. -/
+def parF2 (t : Term) : Func :=
+  { parF with blocks := parF.blocks ++ [(1, { params := [], body := [], term := t })] }
+def parSel2 : Sel := { parSel with ins := parIns.insert 1 ⟨1, 1, 1⟩ }
+def toL (l : IR.Label) : Edge := { target := l, args := [] }
+/- The control: the second block returns. -/
+#guard selOk (parF2 ret1) parSel2 true
+/- The second block jumps to the entry: refused. -/
+#guard !entryFree (parF2 (.jump (toL 0)))
+#guard !selOk (parF2 (.jump (toL 0))) parSel2 true
+/- A branch: the control branches to itself on both arms; with the entry
+as either arm, refused. -/
+#guard selOk (parF2 (.branch (.temp xi) (toL 1) (toL 1))) parSel2 true
+#guard !entryFree (parF2 (.branch (.temp xi) (toL 0) (toL 1)))
+#guard !entryFree (parF2 (.branch (.temp xi) (toL 1) (toL 0)))
+#guard !selOk (parF2 (.branch (.temp xi) (toL 0) (toL 1))) parSel2 true
+#guard !selOk (parF2 (.branch (.temp xi) (toL 1) (toL 0))) parSel2 true
+/- No reference of the parameter's slot. -/
+#guard !selOk (parF []) { parSel with claims := {} } true
+/- `parLocF` with a second block jumping to the entry: the search
+proposes the local alone, which the check accepts. -/
+def parLocF2 : Func :=
+  { parLocF with blocks := parLocF.blocks ++ [(1, { params := [], body := [], term := .jump (toL 0) })] }
+#guard (select parLocF true).cands.map (fun c => (c.slot, c.par)) == [(0, true), (1, false)]
+#guard (select parLocF2 true).cands.map (fun c => (c.slot, c.par)) == [(1, false)] &&
+  selOk parLocF2 (select parLocF2 true) true
+/- The entry jumping to itself (one block): refused, beside the control
+returning. -/
+def parSelf : Func := { parF with blocks := [(0, { params := [], body := [.op plainLoad], term := .jump (toL 0) })] }
+#guard !entryFree parSelf && !selOk parSelf parSel true
+/- A parameter only stored to (its slot referenced by the store): accepted. -/
+#guard selOk (parF [.op (.store (.slot 0) one 4)]) { parSel with claims := {} } true
 
 end VerifiedCC.Compile.Opt.PromoteSelTests

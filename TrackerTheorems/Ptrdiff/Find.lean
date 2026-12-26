@@ -33,6 +33,13 @@ namespace TrackerTheorems.Ptrdiff
 open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Sem VerifiedCC.Logic TrackerTheorems.Run
   TrackerTheorems.Common LeanCFrontend LeanCFrontend.Ast
 
+/-- **`find`'s entry memory is sound** when the caller's is and its
+pointer arguments' ambiguities may join it (`AmbJoin`; none for block
+pointers). -/
+theorem memOK_fdEntry {L : Linked} {u : Nat} {m : Mem} (h : MemOK m) (p q : Ptr) {v : Int} (hv : Fits true 4 v)
+    (hpq : AmbJoin m (ValsAmb [.ptr p, .ptr q, .int v]) := by amb_none) :
+    MemOK (fdEntry L u m p q v) := MemOK.pushArgs (fdArgs_fit rfl hv) h hpq
+
 /-! ### The activation -/
 
 section
@@ -80,7 +87,7 @@ theorem fd_neEnd {bt o oe : Nat} (hp : ptrCellAt M b 0 8 = some (.blk bt o .whol
     condVal ⟨L, fdAct u b⟩ M (neEnd l) = some (if o = oe then 0 else 1) := by
   have hl : M.aliveB bt = true := aliveB_iff.mpr hal
   have hne : (CmpOp.ne == CmpOp.eq) = false := rfl
-  simp only [condVal, fd_rdP hT fdAct_p fd_declVol_p hp, fd_rdP hT fdAct_end fd_declVol_end he, hl]
+  simp only [condVal, fd_rdP hT fdAct_p fd_declVol_p hp, fd_rdP hT fdAct_end fd_declVol_end he, ptrEqVal_blk_self, hl]
   by_cases h : o = oe <;> simp [h, hne]
 
 /-- `*p != v`. -/

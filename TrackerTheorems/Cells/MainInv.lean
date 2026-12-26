@@ -141,10 +141,11 @@ theorem CInv.storeI (h : CInv L E u bpool bs bp bc N b x M) {x' : Int} (hx : Fit
     exact ⟨blk', hb', ha'.trans ha, hs'.trans hs⟩
 
 /-- A write to the pool's block. -/
-theorem CInv.setPool (h : CInv L E u bpool bs bp bc N b x M) (off : Nat) (bs' : List AByte) :
+theorem CInv.setPool (h : CInv L E u bpool bs bp bc N b x M) (off : Nat) (bs' : List AByte)
+    (hbs : AmbJoin M (BytesAmb bs') := by amb_none) :
     CInv L E u bpool bs bp bc N b x (setMem M bpool off bs') where
   target := h.target
-  ok := h.ok.setMem (fun blk hb => by obtain ⟨blk', hb', hp⟩ := h.pool; rw [hb] at hb'; cases hb'; exact hp.shared) _ _
+  ok := h.ok.setMem (fun blk hb => by obtain ⟨blk', hb', hp⟩ := h.pool; rw [hb] at hb'; cases hb'; exact hp.shared) _ _ hbs
   ext := h.ext.of_ext setMem_extCalls
   pb := (h.blocks_set h.ne_pool _ _).1
   sb := (h.blocks_set h.ne_pool _ _).2

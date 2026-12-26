@@ -141,7 +141,7 @@ address, then the store of the floating value (`FullRAt.init`). -/
 example {G : Cfg.Ctx} {rt : Option Sty} {b : C.BlockId} {v : Expr (.flt .f64)} {n : Nat} (hb : G.slot 0 = some b) :
     FullRAt true G rt dblX (.init b 0 dblTy) (.initRest b dblTy [] .stop) (some ⟨.flt .f64, v⟩) n
       ([] ++ [.instr (.init (.slot 0) v 8)] ++ (([] : List St).flatMap flatS ++ [])) .stop :=
-  .init hb (by decide) (by decide) .zero (LowIsAt.nil (n := n)) (.stop rfl rfl) (by decide)
+  .init hb (by decide) (by decide) .zero (LowIsAt.nil (n := n)) (.stop rfl rfl) (by decide) (by decide)
 
 /-- Without the flag no initialiser of a `double` object is related. -/
 example {G : Cfg.Ctx} {rt : Option Sty} {X : SCtx} (hT : X.E.T = Target.x86_64_linux) {b off ty₀ rest k}
@@ -149,7 +149,7 @@ example {G : Cfg.Ctx} {rt : Option Sty} {X : SCtx} (hT : X.E.T = Target.x86_64_l
     ¬ FullR G rt X (.init b off dblTy) (.initRest b ty₀ rest k) (some ⟨.flt .f64, v⟩) n tail B := by
   intro h
   cases h with
-  | init _ ht => rw [hT] at ht; simp [styOf?, dblTy, QualType.ty] at ht
+  | init _ ht => rw [hT] at ht; simp [styOf?, dblTy, QualType.ty, CType.nonAtomic] at ht
 
 /-- `const double`, an initialised subobject `Typed.initStep` admits since
 #870 (`flt?` takes the slice's qualifiers, `sliceQuals`). -/
@@ -173,7 +173,7 @@ example {G : Cfg.Ctx} {rt : Option Sty} {X : SCtx} {b off ty₀ rest k} {v : Exp
   intro h
   cases h with
   | init _ _ _ _ _ _ hi =>
-    revert hi; simp [initTy, vDblTy, VerifiedCC.Frontend.Slice.QualType.sliceV?, VerifiedCC.Frontend.Slice.QualType.flt?, VerifiedCC.Frontend.Slice.CType.sliceV?]; decide
+    revert hi; simp [initTy, vDblTy, VerifiedCC.Frontend.Typed.atomBase, CType.nonAtomic, QualType.ty, VerifiedCC.Frontend.Slice.QualType.sliceV?, VerifiedCC.Frontend.Slice.QualType.flt?, VerifiedCC.Frontend.Slice.CType.sliceV?]; decide
 
 /-! ### A decided floating loop condition -/
 

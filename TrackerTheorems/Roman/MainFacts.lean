@@ -137,7 +137,7 @@ theorem ptrVal_bufArg (hD : BufBlk b M) (l : List SrcPos) :
   refine ptrVal_decay rfl (mA_buf u b) hb ?_
   show DecayOK blk (decayExtent L (mA u b) M _).1 (decayExtent L (mA u b) M _).2
   rw [decayExtent_buf hT]
-  exact ⟨ha, by simp [Block.isObject, hk], Nat.zero_le _, Nat.one_dvd _⟩
+  exact ⟨ha, by simp [Block.isObject, hk], Nat.zero_le _, .inl (Nat.one_dvd _)⟩
 
 /-- **The arguments of `roman(n, buf)`**: `n` and the start of `buf`'s
 block. -/

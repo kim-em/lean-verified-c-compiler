@@ -24,13 +24,79 @@ namespace VerifiedCC.Frontend
 
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C
 
+/-! ### `copyTyOk`'s equations
+
+`Slice.copyTyOk` is structural (on the fuel, then on the type, through
+`Slice.copyTyAt`), so that the kernel reduces it. These are its defining
+equations, as the earlier well-founded definition had them. -/
+
+namespace Slice
+
+variable {cs : Array Composite} {es : Array LeanCFrontend.Ast.EnumInfo}
+
+/-- `copyTyOk` at a fuel is `copyTyAt` at that level. -/
+theorem copyTyOk_eq (fuel : Nat) (t : CType) :
+    copyTyOk cs es fuel t = copyTyAt cs es (match fuel with | 0 => fun _ => false | f + 1 => copyTyOk cs es f)
+      (fuel == 0) t := by
+  cases fuel <;> rfl
+
+@[simp] theorem copyTyOk_int (fuel : Nat) (k : IntKind) : copyTyOk cs es fuel (.int k) = true := by
+  cases fuel <;> rfl
+@[simp] theorem copyTyOk_pointer (fuel : Nat) (q : QualType) : copyTyOk cs es fuel (.pointer q) = true := by
+  cases fuel <;> rfl
+@[simp] theorem copyTyOk_float (fuel : Nat) : copyTyOk cs es fuel (.float .float) = true := by
+  cases fuel <;> rfl
+@[simp] theorem copyTyOk_double (fuel : Nat) : copyTyOk cs es fuel (.float .double) = true := by
+  cases fuel <;> rfl
+@[simp] theorem copyTyOk_longDouble (fuel : Nat) : copyTyOk cs es fuel (.float .longDouble) = false := by
+  cases fuel <;> rfl
+@[simp] theorem copyTyOk_enum (fuel : Nat) (e : Nat) :
+    copyTyOk cs es fuel (.enum e) = (enumSliceKind? es e).isSome := by
+  cases fuel <;> rfl
+@[simp] theorem copyTyOk_array_fixed (fuel : Nat) (t : CType) (q : Quals) (w : Option String) (n : Nat) :
+    copyTyOk cs es fuel (.array (.mk t q w) (.fixed n)) = (decide (0 < n) && !q.volatile && copyTyOk cs es fuel t) := by
+  cases fuel <;> simp only [copyTyOk, copyTyAt, copyTyAtQ, Bool.and_assoc]
+@[simp] theorem copyTyOk_array_incomplete (fuel : Nat) (q : QualType) :
+    copyTyOk cs es fuel (.array q .incomplete) = false := by
+  cases fuel <;> rfl
+@[simp] theorem copyTyOk_array_variable (fuel : Nat) (q : QualType) (b : String) :
+    copyTyOk cs es fuel (.array q (.variable b)) = false := by
+  cases fuel <;> rfl
+@[simp] theorem copyTyOk_array_unspecified (fuel : Nat) (q : QualType) :
+    copyTyOk cs es fuel (.array q .unspecified) = false := by
+  cases fuel <;> rfl
+@[simp] theorem copyTyOk_composite_zero (c : Nat) : copyTyOk cs es 0 (.composite c) = false := rfl
+@[simp] theorem copyTyOk_composite_succ (fuel : Nat) (c : Nat) :
+    copyTyOk cs es (fuel + 1) (.composite c) =
+      match cs[c]? with
+      | some d =>
+        !d.isUnion && d.complete && !d.hasFlexibleArray && decide (d.size ≤ maxCopySize) &&
+          d.members.all (fun mb => mb.bitField.isNone && !mb.type.quals.volatile &&
+            (VerifiedCC.C.layoutSize Target.x86_64_linux cs es mb.type.ty).isSome && copyTyOk cs es fuel mb.type.ty)
+      | none => false := by
+  simp only [copyTyOk, copyTyAt, Bool.not_false, Bool.true_and]
+  cases cs[c]? <;> rfl
+@[simp] theorem copyTyOk_void (fuel : Nat) : copyTyOk cs es fuel .void = false := by
+  cases fuel <;> rfl
+@[simp] theorem copyTyOk_complex (fuel : Nat) (k : FloatKind) : copyTyOk cs es fuel (.complex k) = false := by
+  cases fuel <;> rfl
+@[simp] theorem copyTyOk_function (fuel : Nat) (f : FunType) : copyTyOk cs es fuel (.function f) = false := by
+  cases fuel <;> rfl
+@[simp] theorem copyTyOk_nullptr (fuel : Nat) : copyTyOk cs es fuel .nullptr = false := by
+  cases fuel <;> rfl
+@[simp] theorem copyTyOk_atomic (fuel : Nat) (t : CType) (size align : Nat) :
+    copyTyOk cs es fuel (.atomic t size align) = false := by
+  cases fuel <;> rfl
+
+end Slice
+
 /-- The conjuncts of `copyTyOk` at a structure. -/
 theorem copyTyOk_comp {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite} {fuel : Nat} {c : Nat}
     (h : Slice.copyTyOk cs es (fuel + 1) (.composite c) = true) :
     ∃ d, cs[c]? = some d ∧ d.isUnion = false ∧ d.complete = true ∧ d.hasFlexibleArray = false ∧
       ∀ mb ∈ d.members, mb.bitField = none ∧ mb.type.quals.volatile = false ∧
         (layoutSize Target.x86_64_linux cs es mb.type.ty).isSome ∧ Slice.copyTyOk cs es fuel mb.type.ty = true := by
-  unfold Slice.copyTyOk at h
+  rw [Slice.copyTyOk_composite_succ] at h
   split at h
   · rename_i d hd
     simp only [Bool.and_eq_true, Bool.not_eq_true', Array.all_eq_true', List.all_eq_true,
@@ -47,10 +113,10 @@ theorem copyTyOk_arr {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composi
     ∃ k, n = .fixed k ∧ q.volatile = false ∧ Slice.copyTyOk cs es fuel t = true := by
   cases n with
   | fixed k =>
-    unfold Slice.copyTyOk at h
+    rw [Slice.copyTyOk_array_fixed] at h
     simp only [Bool.and_eq_true, Bool.not_eq_true'] at h
     exact ⟨k, rfl, h.1.2, h.2⟩
-  | _ => simp [Slice.copyTyOk] at h
+  | _ => simp at h
 
 /-- **The layout is known** of a type of `copyTyOk`. -/
 theorem copyTyOk_laidOut {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite} :
@@ -61,14 +127,14 @@ theorem copyTyOk_laidOut {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Com
   | fuel, .array (.mk t q a) n, h => by
     obtain ⟨k, rfl, -, h⟩ := copyTyOk_arr h
     exact .elem (copyTyOk_laidOut fuel t h)
-  | 0, .composite c, h => by simp [Slice.copyTyOk] at h
+  | 0, .composite c, h => by simp at h
   | fuel + 1, .composite c, h => by
     obtain ⟨d, hd, -, -, -, hm⟩ := copyTyOk_comp h
     exact .comp hd (fun mb hmb _ _ => (hm mb hmb).2.2.1)
       (fun mb hmb _ => copyTyOk_laidOut fuel mb.type.ty (hm mb hmb).2.2.2)
   | _, .enum _, _ => .leaf (fun _ h => by cases h) (fun _ _ h => by cases h)
   | _, .void, h | _, .complex _, h | _, .function _, h | _, .nullptr, h
-  | _, .atomic .., h => by simp [Slice.copyTyOk] at h
+  | _, .atomic .., h => by simp at h
 termination_by fuel t => (fuel, sizeOf t)
 decreasing_by
   all_goals first
@@ -128,7 +194,7 @@ theorem padB_iff {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite} 
           · have : (i + 1) * sz ≤ k * sz := Nat.mul_le_mul_right _ hi
             rw [Nat.add_mul] at this; omega
           · rw [Nat.mul_comm, Nat.mul_add_mod, Nat.mod_eq_of_lt ho]; exact (ih o').2 hp
-  | 0, .composite c, o, h => by simp [Slice.copyTyOk] at h
+  | 0, .composite c, o, h => by simp at h
   | fuel + 1, .composite c, o, h => by
     obtain ⟨d, hd, -, -, -, hm⟩ := copyTyOk_comp h
     rw [Compile.padB, hd]
@@ -154,7 +220,7 @@ theorem padB_iff {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite} 
   | _, .enum _, _, _ => by
     simp only [Compile.padB, Bool.false_eq_true, false_iff]; intro h; cases h
   | _, .void, _, h | _, .complex _, _, h | _, .function _, _, h | _, .nullptr, _, h
-  | _, .atomic .., _, h => by simp [Slice.copyTyOk] at h
+  | _, .atomic .., _, h => by simp at h
 termination_by fuel t => (fuel, sizeOf t)
 decreasing_by
   all_goals first
@@ -177,7 +243,7 @@ theorem copyTyOk_noVol {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Compo
     intro fuel _ h
     rw [hq] at h
     cases fuel with
-    | zero => simp [Slice.copyTyOk] at h
+    | zero => simp at h
     | succ fuel =>
       obtain ⟨d, hd, -, -, -, hm⟩ := copyTyOk_comp h
       have hmem : mb ∈ d.members := by
@@ -222,11 +288,11 @@ theorem copyOk_facts {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composi
   · cases hs
 
 /-- What `Typed` asks of a structure assignment (`Typed.aggAssignOk`). -/
-theorem aggAssignOk_spec {Y : Typed.Ctx} {l r : Expr} {ty : QualType} {fl vl vo am : Bool}
-    (h : Typed.aggAssignOk Y l r ty fl vl vo am = true) :
+theorem aggAssignOk_spec {Y : Typed.Ctx} {l r : Expr} {ty : QualType} {fl vl vo am bf : Bool}
+    (h : Typed.aggAssignOk Y l r ty fl vl vo am bf = true) :
     ∃ k e cf fe rp rty c lc, r = .mk (.conv .lvalue e cf fe rp) rty c lc ∧ l.ty.ty = .composite k ∧ ty.ty = .composite k ∧
       e.ty.ty = .composite k ∧ rty.ty = .composite k ∧ l.ty.quals.volatile = false ∧
-      e.ty.quals.volatile = false ∧ Typed.lvalue Y e fl vl vo am = true ∧ Slice.copyOk Y.P.composites Y.P.enums k = true := by
+      e.ty.quals.volatile = false ∧ Typed.lvalue Y e fl vl vo am bf = true ∧ Slice.copyOk Y.P.composites Y.P.enums k = true := by
   unfold Typed.aggAssignOk at h
   split at h
   · rename_i e cf fe rp rty c lc

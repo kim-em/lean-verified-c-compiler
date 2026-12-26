@@ -203,7 +203,7 @@ theorem ptrVal_wb (hD : CellAt M b 8 8) (lw lb : SrcPos) :
     simp only [decayExtent, Ast.Expr.ty, Ast.Expr.node, QualType.ty, QualType.quals, e]
     rfl
   simp only [ptrVal, decayPtr]
-  simp [show runtimeArray tB8.ty = false from rfl, hde, refBlock, mA_w, hb, hmp, DecayOK, hok.2.1, Block.isObject, hok.2.2.1]
+  simp [show runtimeArray tB8.ty = false from rfl, hde, refBlock, mA_w, hb, hmp, DecayOK, hok.2.1, Block.isObject, hok.2.2.1, BlkAligned]
 
 /-- **`w.b[k]`**, for `w`'s bytes those of `x` and `k` holding `j < 8`:
 byte `j` of `x`. -/
