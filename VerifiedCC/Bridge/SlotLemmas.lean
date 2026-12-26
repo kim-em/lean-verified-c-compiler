@@ -40,7 +40,7 @@ in the frame, of the slot's size. -/
 theorem ActRel.slotAt {FL : FlatLayout} {ta : TA} {m : Mem} {a : Cfg.Act} {fa : FAct}
     (h : ActRel FL ta m a fa) {b : BlockId} (hb : b ∈ a.live) (hnv : ¬ IsVaBlock a b) :
     ∃ s d o blk, a.slots s = some b ∧ a.fn.slotDecl s = some d ∧ d ∈ a.fn.slots ∧ d.id = s ∧
-      fa.fl.slotOff s = some o ∧ ta b = some (fa.base - o) ∧ d.size + 8 ≤ o ∧ o ≤ fa.fl.size ∧
+      fa.fl.slotOff s = some o ∧ ta b = some (fa.base - o) ∧ d.size + FL.prof.retSlot ≤ o ∧ o ≤ fa.fl.size ∧
       m.blocks b = some blk ∧ blk.alive = true ∧ blk.isObject = true ∧ blk.size = d.size := by
   obtain ⟨s, d, blk, hs, hd, hblk, hal, ho, hsz⟩ := (h.live b hb).resolve_right hnv
   have hdm : d ∈ a.fn.slots ∧ d.id = s := by
@@ -49,7 +49,7 @@ theorem ActRel.slotAt {FL : FlatLayout} {ta : TA} {m : Mem} {a : Cfg.Act} {fa : 
   obtain ⟨blk', x, hb', hta, hx⟩ := h.slots s b hs
   rw [hblk] at hb'; cases hb'
   have hwf := h.frame.2
-  obtain ⟨o, ho', h1, h2, -⟩ := hwf.slot8 d hdm.1
+  obtain ⟨o, ho', h1, h2, -⟩ := hwf.slotRet d hdm.1
   rw [hdm.2] at ho'
   have : x = fa.base - o := by
     rw [FAct.slotAddr_decl (h.fn ▸ hd)] at hx; simp [slotAddrAt, ho'] at hx; omega
@@ -585,11 +585,12 @@ theorem StackRel.preserve {FL : FlatLayout} {ta ta' : TA} {m m' : Mem} (he : Mem
 /-- The running activation's live instances are not a suspended one's. -/
 theorem live_disjoint {FL : FlatLayout} {ta : TA} {m : Mem} {a : Cfg.Act} {fa : FAct} {stk : List Cfg.Frame}
     {fstk : List FFrame} (ha : ActRel FL ta m a fa) (hs : StackRel FL ta m stk fstk) (hf : Fits FL fa (stkSp FL fstk))
-    (hn : Nested FL fstk) {b : BlockId} (h1 : b ∈ a.live) (hnv : ¬ IsVaBlock a b) (h2 : b ∈ stkLive stk) : False := by
-  obtain ⟨s, d, o, blk, -, -, -, -, -, hy, g1, g2, hb, -⟩ := ha.slotAt h1 hnv
+    (hn : Nested FL fstk) (hpos : ∀ b blk, m.blocks b = some blk → 0 < blk.size) {b : BlockId} (h1 : b ∈ a.live)
+    (hnv : ¬ IsVaBlock a b) (h2 : b ∈ stkLive stk) : False := by
+  obtain ⟨s, d, o, blk, -, -, -, -, -, hy, g1, g2, hb, -, -, hsz⟩ := ha.slotAt h1 hnv
   obtain ⟨y', blk', hy', hb', g3⟩ := stkLive_above hs hn b h2
   rw [hy] at hy'; cases hy'
-  have := hf.caller; have := hf.hi; have := hf.lo
+  have := hf.caller; have := hf.hi; have := hf.lo; have := hpos b blk hb
   omega
 
 /-- The units' read-only bytes are outside the stack. -/

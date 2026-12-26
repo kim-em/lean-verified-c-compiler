@@ -895,7 +895,7 @@ theorem instr_sim_va {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.F
     {i : Instr}
     (hVs : i.isEntryLoad = true → ∀ s b blk x, X.slot s = some b → m.blocks b = some blk → blk.alive = true →
       ta b = some x → ∀ i, i < blk.size → V (x + i) = false)
-    (hva : VaTgts ta m X a) {ρ₁ : Cfg.Temps} {m₁ : Mem}
+    (hva : VaTgts ta m X a) (hflt : FL.prof.flt.OK) {ρ₁ : Cfg.Temps} {m₁ : Mem}
     (hs : InstrStep X ρ i m ρ₁ m₁) :
     VaArgOk ta X ρ FL a R V W m f i ∨
       (i.isVaArg = true ∧ ∃ M, C.Mem.RevealMore m M ∧ ¬ ∃ ρ' m', InstrStep X ρ i M ρ' m') := by
@@ -906,7 +906,7 @@ theorem instr_sim_va {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.F
     · exact .inl h
     · exact .inr ⟨rfl, h⟩
   | false =>
-    exact .inl (instr_sim hI hsym hslot hρ hR hV hW hWs hVs hva hva' hs)
+    exact .inl (instr_sim hI hsym hslot hρ hR hV hW hWs hVs hva hva' hflt hs)
 
 /-- **Instructions, at the flat machine's reserved bytes**
 (`Cfg.instrReserved`): `instr_sim_va` for the bytes `FStep.instr`
@@ -927,7 +927,7 @@ theorem instr_sim_rsv {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.
       ∀ i, i < blk.size → W (x + i) = false)
     (hVs : ∀ s b blk x, X.slot s = some b → m.blocks b = some blk → blk.alive = true → ta b = some x →
       ∀ i, i < blk.size → FL.volB (x + i) = false)
-    (hva : VaTgts ta m X a) {i : Instr} {ρ₁ : Cfg.Temps} {m₁ : Mem}
+    (hva : VaTgts ta m X a) (hflt : FL.prof.flt.OK) {i : Instr} {ρ₁ : Cfg.Temps} {m₁ : Mem}
     (hs : InstrStep X ρ i m ρ₁ m₁) :
     (∃ ρ' m' temps f', a.instr FL (Cfg.instrReserved FL a stk i) W f i = some (temps, f') ∧
       InstrStep X ρ i m ρ' m' ∧ MemInv ta m' f' ∧ MemExt ta ta m m' ∧ Keeps m m' ∧ TempsRel ta m' ρ' temps) ∨
@@ -935,9 +935,9 @@ theorem instr_sim_rsv {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.
   cases he : i.isEntryLoad with
   | true =>
     rw [Cfg.instrReserved_of_entry he]
-    exact instr_sim_va hI hsym hslot hρ hR hVst hW hWs (fun _ => hVs) hva hs
+    exact instr_sim_va hI hsym hslot hρ hR hVst hW hWs (fun _ => hVs) hva hflt hs
   | false =>
     rw [Cfg.instrReserved_of_not_entry he]
-    exact instr_sim_va hI hsym hslot hρ hR hVA hW hWs (fun h => absurd h (by rw [he]; decide)) hva hs
+    exact instr_sim_va hI hsym hslot hρ hR hVA hW hWs (fun h => absurd h (by rw [he]; decide)) hva hflt hs
 
 end VerifiedCC.Bridge

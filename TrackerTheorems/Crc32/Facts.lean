@@ -142,7 +142,7 @@ dividing 16. -/
 theorem ArrBlk.decay (h : ArrBlk b n m) {n' al : Nat} (hn : n' ≤ n) (hal : al ∣ 16) :
     ∃ blk, m.blocks b = some blk ∧ DecayOK blk n' al ∧ blk.size = n := by
   obtain ⟨blk, hb, ha, hkd, hs, hal', -, -, -⟩ := h
-  exact ⟨blk, hb, ⟨ha, by simp [Block.isObject, hkd], by omega, by rw [hal']; exact hal⟩, hs⟩
+  exact ⟨blk, hb, ⟨ha, by simp [Block.isObject, hkd], by omega, .inl (by rw [hal']; exact hal)⟩, hs⟩
 
 end
 
