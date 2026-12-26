@@ -188,6 +188,11 @@ end
 
 /-! ### Related states -/
 
+/-- A real value a full expression takes against the view's: related, or
+held bytes (`ERel.held`). -/
+def RVRel (K : List Nat) (M : Mem) (v vv : Val) : Prop :=
+  VRel K M v vv ∨ ∃ bs bsv, v = .agg bs ∧ vv = .agg bsv ∧ StoreBytes K M bs bsv
+
 /-- A real state against the view's: the same syntax, continuations and
 activation; related memories, expressions and returned values. The
 frames may differ: the fragment never reaches them (the view is run with
@@ -196,7 +201,7 @@ inductive StRel (K : List Nat) : State → State → Prop
   | stmt {s k a stk stkv m mv} : MRel K m mv → StRel K (.stmt s k a stk m) (.stmt s k a stkv mv)
   | expr {e ev c k a stk stkv m mv} : MRel K m mv → ERel K m e ev →
       StRel K (.expr e c k a stk m) (.expr ev c k a stkv mv)
-  | ret {v vv k a stk stkv m mv} : MRel K m mv → VRel K m v vv → StRel K (.ret v k a stk m) (.ret vv k a stkv mv)
+  | ret {v vv k a stk stkv m mv} : MRel K m mv → RVRel K m v vv → StRel K (.ret v k a stk m) (.ret vv k a stkv mv)
   | wrong : StRel K .wrong .wrong
   | envWrong : StRel K .envWrong .envWrong
   | halted : StRel K .halted .halted
