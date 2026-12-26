@@ -327,6 +327,65 @@ structure IAS.OK (L : Linked) (a : Act) (m : Mem) (S : IAS) : Prop where
   avO : LoadsAvoid ⟨L, a⟩ m S.bx S.O
   avR : LoadsAvoid ⟨L, a⟩ m S.bx S.R
 
+/-! ### Values in a memory with the same blocks
+
+`pureVal`, `ptrVal` and `locVal` read only a memory's blocks: a memory
+that differs from another in its choices (`Mem.commit`) gives every
+expression the same values (`valsAgree_of_blocks`). -/
+
+section BlocksOnly
+variable {m' m : Mem} (h : m'.blocks = m.blocks)
+include h
+
+theorem vlaExact_blocks (T : Target) (P : Program) (a : Act) (t : CType) : vlaExact T P a m' t = vlaExact T P a m t := by
+  fun_induction vlaExact T P a m t <;> simp_all [vlaExact, boundVal]
+
+theorem decayExtent_blocks (L : Linked) (a : Act) (e : Expr) : decayExtent L a m' e = decayExtent L a m e := by
+  simp only [decayExtent, vlaExact_blocks h]
+
+theorem addPtr_blocks (p : Ptr) (k : Int) : addPtr m' p k = addPtr m p k := by
+  cases p <;> simp [addPtr, h]
+
+theorem cellValAt_blocks (b : BlockId) (off n : Nat) (s : Bool) (al : Nat) : cellValAt m' b off n s al = cellValAt m b off n s al := by
+  simp [cellValAt, h]
+
+theorem cellVal_blocks (b : BlockId) (n : Nat) (s : Bool) (al : Nat) : cellVal m' b n s al = cellVal m b n s al := by
+  simp [cellVal, h]
+
+theorem ptrCellAt_blocks (b : BlockId) (off al : Nat) : ptrCellAt m' b off al = ptrCellAt m b off al := by
+  simp [ptrCellAt, h]
+
+theorem readVal_blocks (X : Ctx) (r : VarRef) (t : QualType) : readVal X m' r t = readVal X m r t := by
+  simp only [readVal, cellVal_blocks h]
+
+theorem readPtr_blocks (X : Ctx) (r : VarRef) (t : QualType) : readPtr X m' r t = readPtr X m r t := by
+  simp only [readPtr, ptrCellAt_blocks h]
+
+theorem memberPtr_blocks (X : Ctx) (c : CompositeId) (i : Nat) (p : Ptr) : memberPtr X m' c i p = memberPtr X m c i p := by
+  cases p <;> simp only [memberPtr, addPtr_blocks h]
+
+theorem decayPtr_blocks (X : Ctx) (e : Ast.Expr) : decayPtr X m' e = decayPtr X m e := by
+  unfold decayPtr; split <;> simp only [decayExtent_blocks h, h, memberPtr_blocks h]
+
+theorem castPtr_blocks (X : Ctx) (src dst : CType) (p : Ptr) : castPtr X m' src dst p = castPtr X m src dst p := by
+  simp only [castPtr, h]
+
+theorem ptrDiffVal_blocks (T : Target) (k : IntKind) (sz : Nat) (p q : Ptr) : ptrDiffVal T m' k sz p q = ptrDiffVal T m k sz p q := by
+  unfold ptrDiffVal liveObjB; rw [h]
+
+theorem valsAgree_of_blocks (X : Ctx) (e : Ast.Expr) : ValsAgree X m' m e := by
+  suffices H : (∀ e, pureVal X m' e = pureVal X m e) ∧ (∀ e, locVal X m' e = locVal X m e) ∧
+      (∀ e, ptrVal X m' e = ptrVal X m e) from ⟨H.1 e, H.2.2 e, H.2.1 e⟩
+  apply pureVal.mutual_induct X m
+  all_goals intros
+  all_goals (try simp only [pureVal, ptrVal, readVal_blocks h, readPtr_blocks h, cellValAt_blocks h,
+    ptrCellAt_blocks h, addPtr_blocks h, decayPtr_blocks h, castPtr_blocks h, ptrDiffVal_blocks h,
+    memberPtr_blocks h, *])
+  all_goals (try simp only [locVal, memberPtr_blocks h, *])
+  all_goals simp
+
+end BlocksOnly
+
 /-- **`p` is fixed at offset `off` of `b`** in `m`: memory reads it as the
 literal `.blk b off .whole`, and pointer arithmetic or an access through it
 records no choice (`Mem.commitAdd`). It is the literal pointer, or an
