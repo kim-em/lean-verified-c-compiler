@@ -453,6 +453,12 @@ import TrackerTheorems.VCG.CallRec
 import TrackerTheorems.VCG.HeapPtr
 import TrackerTheorems.VCG.HeapStep
 import TrackerTheorems.VCG.HeapIte
+import TrackerTheorems.VCG.AmbSim
+import TrackerTheorems.VCG.AmbRel
+import TrackerTheorems.VCG.AmbAccess
+import TrackerTheorems.VCG.AmbLoad
+import TrackerTheorems.VCG.AmbOps
+import TrackerTheorems.VCG.AmbState
 import TrackerTheorems.VCG.Examples.CallProgram
 import TrackerTheorems.VCG.Examples.CallFacts
 import TrackerTheorems.VCG.Examples.Call
