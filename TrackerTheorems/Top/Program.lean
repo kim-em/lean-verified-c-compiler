@@ -153,6 +153,42 @@ theorem stdoutSame_kept {so : Nat} {ms m m' : Mem} (h : StdoutSame so ms m) (hn 
     · exact absurd ⟨blk₀, hb₀, ha₀⟩ hn
     · rw [hc ⟨blk₀, hb₀, ha₀⟩]; exact h.2.1 b blk₀ blk hb₀ ha₀ hb i hi
 
+/-- **A memory keeps `StdoutSame` if the blocks at `so`, and the
+startup blocks at `so`, are old blocks with their address and their
+first eight bytes** (`hk`), and the next block id does not decrease. It
+asks nothing of any other block: one new, revealed, freed or written
+elsewhere. -/
+theorem stdoutSame_of_stdout {so : Nat} {ms m m' : Mem} (h : StdoutSame so ms m) (hn : m.next ≤ m'.next)
+    (hk : ∀ b blk', m'.blocks b = some blk' →
+      (blk'.addr = some so ∨ ∃ blk₀, ms.blocks b = some blk₀ ∧ blk₀.addr = some so) →
+        ∃ blk, m.blocks b = some blk ∧ blk'.addr = blk.addr ∧ ∀ i, i < 8 → blk'.contents i = blk.contents i) :
+    StdoutSame so ms m' := by
+  refine ⟨fun b blk' hb' ha' => ?_, fun b blk₀ blk' hb₀ ha₀ hb' i hi => ?_,
+    fun b blk₀ hb₀ ha₀ => Nat.lt_of_lt_of_le (h.2.2 b blk₀ hb₀ ha₀) hn⟩
+  · obtain ⟨blk, hb, hae, -⟩ := hk b blk' hb' (.inl ha')
+    exact h.1 b blk hb (hae ▸ ha')
+  · obtain ⟨blk, hb, -, hc⟩ := hk b blk' hb' (.inr ⟨blk₀, hb₀, ha₀⟩)
+    rw [hc i hi]; exact h.2.1 b blk₀ blk hb₀ ha₀ hb i hi
+
+/-- **A memory keeps `StdoutSame` if the startup blocks at `so` are as
+they were** (`heq`, as a frame that keeps them gives), every block at
+`so` was there before (`hat`: a new or newly revealed block is placed
+elsewhere), and the next block id does not decrease. -/
+theorem stdoutSame_of_eq {so : Nat} {ms m m' : Mem} (h : StdoutSame so ms m) (hn : m.next ≤ m'.next)
+    (heq : ∀ b blk₀, ms.blocks b = some blk₀ → blk₀.addr = some so → m'.blocks b = m.blocks b)
+    (hat : ∀ b blk', m'.blocks b = some blk' → blk'.addr = some so →
+      ∃ blk, m.blocks b = some blk ∧ blk.addr = some so) :
+    StdoutSame so ms m' := by
+  refine stdoutSame_of_stdout h hn fun b blk' hb' hor => ?_
+  have hs : ∃ blk₀, ms.blocks b = some blk₀ ∧ blk₀.addr = some so := by
+    rcases hor with ha | hs
+    · obtain ⟨blk, hb, ha₁⟩ := hat b blk' hb' ha
+      exact h.1 b blk hb ha₁
+    · exact hs
+  obtain ⟨blk₀, hb₀, ha₀⟩ := hs
+  rw [heq b blk₀ hb₀ ha₀] at hb'
+  exact ⟨blk', hb', rfl, fun _ _ => rfl⟩
+
 /-- The startup memory, whose blocks are below its next block id, keeps
 its own `stdout`'s bytes. -/
 theorem stdoutSame_refl (so : Nat) {ms : Mem} (hn : ∀ b blk, ms.blocks b = some blk → b < ms.next) :

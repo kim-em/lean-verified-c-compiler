@@ -159,8 +159,8 @@ structure FindFrame (m M : Mem) (p q : Ptr) (v : Int) : Prop where
 /-- **`find`'s parameters**: `p` and `end` pointers, `v` an `int`. -/
 theorem fdBody_params : ∃ p₁ p₂ p₃, fdBody.params.toList = [p₁, p₂, p₃] ∧ PtrParam Target.x86_64_linux p₁ ∧
     PtrParam Target.x86_64_linux p₂ ∧ IntParam Target.x86_64_linux p₃ 4 true :=
-  ⟨_, _, _, rfl, PtrParam.x86 rfl rfl (by intro _ _ _ h; cases h) rfl,
-    PtrParam.x86 rfl rfl (by intro _ _ _ h; cases h) rfl, IntParam.x86 rfl rfl rfl (by simp [x86Ints])⟩
+  ⟨_, _, _, rfl, PtrParam.x86 rfl rfl rfl,
+    PtrParam.x86 rfl rfl rfl, IntParam.x86 rfl rfl rfl (by simp [x86Ints])⟩
 
 /-- **The memory at `find`'s entry** from the caller's `m`: its
 parameters' cells pushed (`pushArgs`), holding `p`, `q` and `v`. -/

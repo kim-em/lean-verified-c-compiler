@@ -107,10 +107,40 @@ theorem rawBody_cons {rw : Bool} {f : Func} {l : IR.Label} {blk : Cfg.Block} (hb
   obtain ⟨hi, -⟩ := Proof.Ssa.drop_eq_cons hd
   cases rw <;> simp only [rawBody, rawIns, hb, rwBodyP, stAt_succ hi] <;> rfl
 
+/-! ### Transitional (M3-d-2a): no parameter candidate in the raw execution's matching
+
+The simulation below still assumes that the pass's selection makes no
+parameter candidate (`parPm` false), so that the prologue is empty and
+a callee's raw temporaries need no prologue facts at its entry. M3-d-2b
+removes this section: the raw steps of a call then include the callee's
+prologue. -/
+
+/-- TRANSITIONAL (M3-d-2a, removed by M3-d-2b): the pass's flag. -/
+theorem parPm_eq : Compile.Opt.parPm = false := by unfold Compile.Opt.parPm; rfl
+
+/-- TRANSITIONAL (M3-d-2a): no candidate of the pass's selection is a
+parameter's. -/
+theorem sel_par_false {f : Func} {c : Cand} (hc : c ∈ (selection f).cands) : c.par = false :=
+  Proof.Opt.cand_par_false (Eq.mp (congrArg (fun p => Compile.Opt.selOk f (selection f) p = true) parPm_eq)
+    (selection_cands hc)) hc
+
+/-- TRANSITIONAL (M3-d-2a): the prologue of the pass's selection is
+empty. -/
+theorem prologueAt_nil (f : Func) (l : IR.Label) : Compile.Opt.prologueAt f (selection f).cands l = [] := by
+  unfold Compile.Opt.prologueAt Compile.Opt.prologue
+  split
+  · refine List.filterMap_eq_nil_iff.mpr fun c hc => ?_
+    simp [sel_par_false hc]
+  · rfl
+
+/-- TRANSITIONAL (M3-d-2a): every record meets `EntryP`. -/
+theorem entryP_any (m : Mem) (a : Cfg.Act) (t : Trk) : EntryP m a t := fun _ c hc hp => by
+  rw [sel_par_false hc] at hp; cases hp
+
 /-- The raw code at the start of a block is the raw program's block. -/
 theorem rawBody_zero {f : Func} {l : IR.Label} {blk : Cfg.Block} (hb : f.block l = some blk) :
     rawBody true f l 0 blk.body = ((rwFunc f).block l).map (·.body) := by
-  simp [rawBody, hb, rwFunc, Proof.Opt.block_rwFuncWith, Proof.Opt.rwBlk, stAt]
+  simp [rawBody, hb, rwFunc, Proof.Opt.block_rwFuncWith, Proof.Opt.rwBlk, stAt, prologueAt_nil]
 
 /-! ### The match -/
 
@@ -616,7 +646,7 @@ theorem trk_call {E : EnvSpec} {log logR : List Event} {dst : Option ATemp} {g :
               recsL_cons, TrkTemps, codesOf.frameCode]
             subst hrw
             rw [← htr]
-            simp
+            simp [entryP_any]
           | _ => simp [ShapeM] at hS'
         | op hc => simp [Cfg.isCall] at hc
         | opUB hc => simp [Cfg.isCall] at hc
@@ -846,7 +876,7 @@ theorem trk_wait {E : EnvSpec} {log logR : List Event} {stk : List Cfg.Frame} {m
     | callIn =>
       simp only [Ssa.adv, Proof.Ssa.length_recordEv, ite_true, recsOf, codesOf_run, frameCode_recordEv, recsL_cons,
         TrkTemps]
-      exact ⟨_, by rw [← hrec], rfl⟩
+      exact ⟨_, by rw [← hrec], rfl, entryP_any _ _ _⟩
     | extRet =>
       exfalso
       simp only [ShapeM] at hS'
