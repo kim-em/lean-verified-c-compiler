@@ -35,7 +35,8 @@ while a sibling's store is pending above it is not covered. Example: in `(x = 1)
 the store to `x` lifts past `+` and wraps the evaluation of `c && d`.
 
 `reach_nestG` covers one-call contexts with no assignment on the spine (`AsgFree e = true`):
-`x = f(..)` and `(x = f(..)) >= 0` are not covered yet.
+`x = f(..)` and `(x = f(..)) >= 0` are not covered by it (`CallAsgCmp.lean` covers
+`(x = f(..)) op B` as an operand, `OpReach.asgCallCmp`).
 
 The context's values are integers (`NestVal` has no pointer clauses; `OpReach.nest` asks the
 value to be one, `hint`). In nauty 2.9.3's nauty.c, naugraph.c, nautil.c, schreier.c and

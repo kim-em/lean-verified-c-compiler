@@ -3,6 +3,8 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import TrackerTheorems.VCG.CallNest
+import TrackerTheorems.VCG.CallAsgCmp
+import TrackerTheorems.VCG.Examples.ConvProgram
 import TrackerTheorems.VCG.Examples.CallFacts
 
 /-!
@@ -19,7 +21,18 @@ caller's memory (`KeepsOn m M [] []`) and returns an integer:
 * `fixSib`: `(*tbl.f)(a) >= y`, a sibling read after the call returns;
 * `fixShort`: `c && 1 / 0` at `c = 0`: the right operand, undefined if evaluated, is not;
 * `fixRefine`: naugraph.c:206's `*numcells < n && (D1 || D2 || D3)`, the operands `D1`,
-  `D2`, `D3` any `OpReach` (pending stores allowed).
+  `D2`, `D3` any `OpReach` (pending stores allowed);
+* `Disp.asgCmpOp`: naugraph.c:206's `D2`/`D3` shape, `(split1 = (*tbl.f)(a)) >= 0`
+  (`OpReach.asgCallCmp`), every premise from the frame, the table and the callee's
+  postcondition; `Disp.asgCmp_fr`: the store it leaves pending is into a slot (`PendsFr`), so live
+  and unprotected (`fixRefine`'s `hl2`/`hl3` for it);
+* `fixD2`: `D1 || (split1 = (*tbl.f)(a)) >= 0`, `D1` pure (`reach_vcg_orP`);
+* `fixAsgConst`: `(x = 1) >= y` (`OpReach.asgPureCmp`), the store free to lift out before `y`
+  is read;
+* `ConvEx.conv_inserted`, `ConvEx.conv_excluded`: in `char c; (c = f()) >= 0`, `f` returning
+  `int`, the frontend puts a conversion between the assignment and the call
+  (`ConvProgram.lean`), so the shape is not `OpReach.asgCallCmp`'s; `ConvEx.same_type`: with
+  `int x` it is.
 
 Every variable is a slot of the frame (`FrB`); the values of the reads, the siblings'
 definedness (`NestSibs`) and their stability across the call (`NestStable`) come from the
@@ -451,5 +464,176 @@ theorem fixRefine (hT : L.target = Target.x86_64_linux) (hF : FrB true L m₀' A
     · exact hlt
     · simp [cmpNum, hlt] at hz; exact (hz0 hz.symm).elim
 end
+
+/-! ### naugraph.c:206's `D2`/`D3`, `(split1 = (*tbl.f)(a)) >= 0` (`OpReach.asgCallCmp`) -/
+
+/-- `x = e`, `x` an `int` variable. -/
+abbrev asgI (x : String) (e : Ast.Expr) (l₁ l : SrcPos) : Ast.Expr := .mk (.assign (lvI x l₁) e) tI .rvalue l
+
+section
+variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop}
+  {u : Nat} {sym : String} {d : FunctionDecl} {b : FunctionBody} {A : Act} {m₀' m₀ : Mem} {S : List Scope}
+  {btbl bg : BlockId} {za : Int} {sb : Bool} {ls : List SrcPos} {la la' lc : SrcPos}
+  {Pre : List Event → List Val → Mem → Prop} {R : List Event → List Val → Mem → Val → List Event → Mem → Prop}
+  {c : ExprCont} {k : Cont} {stk : List Frame} {log : List Event}
+
+/-- The result of `(x = (*tbl.f)(a)) >= 0`, `x`'s cell `bx`: the call returned `z` in `Mr`, the
+value is `z >= 0`, and the store of `z` is pending or made. -/
+def AsgP (R : List Event → List Val → Mem → Val → List Event → Mem → Prop) (log₀ : List Event) (za : Int)
+    (m₀ : Mem) (bx : Nat) : Int → List PendStore → Mem → List Event → Prop := fun r ps M' log' =>
+  ∃ Mr z, KPost R log₀ [.int za] m₀ (.int z) log' Mr ∧ MemOK Mr ∧ r = (if cmpNum .ge z 0 then 1 else 0) ∧
+    ((ps = [asgPend bx 4 z] ∧ M' = Mr) ∨ (ps = [] ∧ PendsFired [asgPend bx 4 z] Mr M'))
+
+/-- **`(split1 = (*tbl.f)(a)) >= 0` is an operand**, every premise of `OpReach.asgCallCmp` from
+the frame, the table and the callee's postcondition: `split1` an `int` slot. -/
+theorem Disp.asgCmpOp (hD : Disp L A m₀' m₀ S btbl bg za u sym d b la la') (hS : OpenSpec L E I W u d b Pre (KPost R))
+    (hIK : IKeep I K) (hK : ∀ b, K b → b < m₀'.next) {log₀ : List Event} (hpre : Pre log₀ [.int za] m₀)
+    {s : Slot} (hl : look S "split1" = some s) (hlay : s.lay = .int 4 true 4) (hlo : LayOK L A tI (.int 4 true 4))
+    {lv las l0 lg : SrcPos} :
+    OpReach L E I W Q A (cmpI .ge (asgI "split1" (dispCall sb ls la la' lc) lv las) (cI 0 l0) lg)
+      (fun M log => M = m₀ ∧ log = log₀) (AsgP R log₀ za m₀ s.b) := by
+  have hF := hD.frame
+  have hlt : s.b < m₀.next := hF.base.slot_lt (lookL_mem hl).1
+  have hlv := hF.asgVar hl hlay hlo (l := lv)
+  exact OpReach.asgCallCmp (y := 0) hIK rfl hS hD.call
+    (fun b hb => Nat.lt_of_lt_of_le (hK b hb) hF.base.chain.next_le) (hF.notK hK hl) hpre
+    (fun w _ _ hpo => hpo.2.1) (FnG.src_deref (pv_tblF hD.target hD.unit hD.comps hD.resolve hD.tbl ls))
+    (by simp only [argVals, argVal_of_pureVal (hD.a.pv hF la la')]) hlv
+    (fun w log' M hpo => hlv.of_blocks (hpo.1.old _ hlt (by simp))) rfl
+    (loadsAvoid_of (allSub_const (la_other fun _ _ _ _ _ _ _ h => by cases h)))
+    (fun _ _ _ _ => ⟨allSub_const ⟨rfl, rfl, rfl⟩, allSub_const ⟨rfl, rfl, rfl⟩⟩)
+
+/-- **The store it leaves pending is into the frame's slots** (`PendsFr`), so it is live and
+unprotected (`PendsFr.live`): `fixRefine`'s `hl2`/`hl3` for this operand, from the frame. -/
+theorem Disp.asgCmp_fr (hD : Disp L A m₀' m₀ S btbl bg za u sym d b la la') (hK : ∀ b, K b → b < m₀'.next)
+    {log₀ : List Event} {s : Slot} (hl : look S "split1" = some s) (hlay : s.lay = .int 4 true 4)
+    (hlo : LayOK L A tI (.int 4 true 4)) :
+    ∀ r ps M' log', AsgP R log₀ za m₀ s.b r ps M' log' → PendsFr L A K ps M' := by
+  rintro r ps M' log' ⟨Mr, z, hpo, hok, -, h⟩
+  obtain ⟨m₁, hn, -, hF'⟩ := hD.frame.overwrite_keep hpo.1 (by simp) hok
+  have hK' : ∀ b, K b → b < m₁.next := by rw [hn]; exact hK
+  rcases h with ⟨rfl, rfl⟩ | ⟨rfl, hpf⟩
+  · exact hF'.pendsFr hK' hl 4 z
+  · obtain ⟨rfl, -⟩ := asgPend_fired (s := true) hpf (hF'.asgVar hl hlay hlo (l := default)).cell
+    exact PendsFr.nil (hF'.store hl hlay z) hK'
+/-- **naugraph.c:206's `D1 || D2`, `D2` the call-assignment** (`reach_vcg_orP`): `D1` a pure
+operand of value `z₁`. At `z₁ ≠ 0` the condition is `1` and `D2` does not run; at `z₁ = 0` it is
+`D2`'s truth, `split1`'s store pending or made as `reach_orG` says; the stores left pending are
+live and unprotected, from the frame. -/
+theorem fixD2 (hD : Disp L A m₀' m₀ S btbl bg za u sym d b la la') (hS : OpenSpec L E I W u d b Pre (KPost R))
+    (hstk : Internal stk) (hc : NotAsm c) (hIK : IKeep I K) (hK : ∀ b, K b → b < m₀'.next)
+    (hpre : Pre log [.int za] m₀) {D1 : Ast.Expr} {z₁ : Int} (hD1 : pureVal ⟨L, A⟩ m₀ D1 = some z₁)
+    {s : Slot} (hl : look S "split1" = some s) (hlay : s.lay = .int 4 true 4) (hlo : LayOK L A tI (.int 4 true 4))
+    {lv las l0 lg lo : SrcPos}
+    (hI : I (.expr (.src (orI D1 (cmpI .ge (asgI "split1" (dispCall sb ls la la' lc) lv las) (cI 0 l0) lg) lo))
+      c k A stk m₀, log))
+    (h : ∀ r ps w' fp M' log', Wrap.PendIn [] ps w' → PendsLive ps M' ∧ PendsOut K ps →
+      ((z₁ ≠ 0 ∧ r = 1 ∧ ps = [] ∧ M' = m₀ ∧ log' = log) ∨
+        (z₁ = 0 ∧ ∃ y psB MB psf, AsgP R log za m₀ s.b y psB MB log' ∧ psB.Perm (psf ++ ps) ∧
+          PendsFired psf MB M' ∧ r = if y ≠ 0 then 1 else 0)) →
+      I (.expr (w'.plug (.val (.int r) fp)) c k A stk M', log') →
+      Reach (openLTS L E) I W Q (.expr (w'.plug (.val (.int r) fp)) c k A stk M', log')) :
+    Reach (openLTS L E) I W Q (.expr (.src (orI D1 (cmpI .ge (asgI "split1" (dispCall sb ls la la' lc) lv las)
+      (cI 0 l0) lg) lo)) c k A stk m₀, log) := by
+  have hPA := OpReach.pure (L := L) (E := E) (I := I) (W := W) (Q := Q) (a := A)
+    (Pre := fun M log' => M = m₀ ∧ log' = log) hIK (A := D1) fun M _ h => by rw [h.1, hD1]; rfl
+  have hOR := reach_vcg_orP (ty := tI) (cat := .rvalue) (l := lo)
+    (B := cmpI .ge (asgI "split1" (dispCall sb ls la la' lc) lv las) (cI 0 l0) lg)
+    (PB := fun M₁ lg => fun y psB MB log' => M₁ = m₀ ∧ AsgP R lg za m₀ s.b y psB MB log') hIK hPA
+    (fun _ _ _ _ h => by obtain ⟨hps, ⟨hM, -⟩, -⟩ := h; rw [hps, hM]; exact PendsFr.nil hD.frame hK)
+    (fun ps M lg M₁ hP hpf => by
+      obtain ⟨hps, ⟨hM, hlg⟩, -⟩ := hP
+      subst hps
+      rw [hpf.nil_eq, hM, hlg]
+      exact (hD.asgCmpOp hS hIK hK hpre hl hlay hlo).mono fun _ _ _ _ hp => ⟨rfl, hp⟩)
+    (fun M₁ lg y psB MB log' h => by
+      obtain ⟨-, h⟩ := h
+      exact hD.asgCmp_fr hK hl hlay hlo _ _ _ _ h)
+  refine hOR [] c k stk m₀ log hc hstk .nil ⟨rfl, rfl⟩ hI ?_
+  intro w₁ ps w' hw₁ hP z fp M' log' hPz hI'
+  have hw₁' : w₁ = [] := by rcases hw₁ with rfl | rfl <;> rfl
+  subst hw₁'
+  obtain ⟨hlive, hcase⟩ := hPz
+  refine h z ps w' fp M' log' hP hlive ?_ hI'
+  rcases hcase with ⟨z', ps₀, M₀, ⟨rfl, ⟨rfl, rfl⟩, hz⟩, hpf, hz0, rfl, rfl⟩ |
+    ⟨ps₀, M₀, M₁, log₁, y, psB, MB, psf, ⟨rfl, ⟨rfl, rfl⟩, hz⟩, hpf, ⟨rfl, hPB⟩, hperm, hpf₃, rfl⟩
+  · cases hpf.nil_eq
+    rw [hD1] at hz; cases hz
+    exact .inl ⟨hz0, rfl, rfl, rfl, rfl⟩
+  · rw [hD1] at hz; cases hz
+    exact .inr ⟨rfl, y, psB, MB, psf, hPB, hperm, hpf₃, rfl⟩
+
+/-- **`(x = 1) >= y`** (`OpReach.asgPureCmp`), `x` and `y` `int` slots of the frame: its value
+is `1 >= y`, the store of `1` to `x` pending or made. The run may lift the store out of the
+comparison and fire it before `y` is read: `y`'s value does not depend on it (`FrB.agreeRd`). -/
+theorem fixAsgConst (hF : FrB true L m₀' A S m₀) (hstk : Internal stk) (hc : NotAsm c) (hIK : IKeep I K)
+    (hK : ∀ b, K b → b < m₀'.next) {s : Slot} (hl : look S "x" = some s) (hlay : s.lay = .int 4 true 4)
+    (hlo : LayOK L A tI (.int 4 true 4)) {zy : Int} (hy : IntSlot L A S "y" zy) {lx las l1 l₁ l₂ lg : SrcPos}
+    (hI : I (.expr (.src (cmpI .ge (asgI "x" (cI 1 l1) lx las) (rdI "y" l₁ l₂) lg)) c k A stk m₀, log))
+    (h : ∀ ps w' fp M', Wrap.PendIn [] ps w' →
+      ((ps = [asgPend s.b 4 1] ∧ M' = m₀) ∨ (ps = [] ∧ M' = storeMem m₀ s.b 4 1)) →
+      I (.expr (w'.plug (.val (.int (if zy ≤ 1 then 1 else 0)) fp)) c k A stk M', log) →
+      Reach (openLTS L E) I W Q (.expr (w'.plug (.val (.int (if zy ≤ 1 then 1 else 0)) fp)) c k A stk M', log)) :
+    Reach (openLTS L E) I W Q (.expr (.src (cmpI .ge (asgI "x" (cI 1 l1) lx las) (rdI "y" l₁ l₂) lg)) c k A stk m₀,
+      log) := by
+  obtain ⟨t, hly, hlayy, hvy, hloy⟩ := hy
+  have hxy : s.x ≠ "y" := by rw [(lookL_mem hl).2]; decide
+  have hl' : look S s.x = some s := by rw [(lookL_mem hl).2]; exact hl
+  have hlv := hF.asgVar hl hlay hlo (l := lx)
+  have hOp := OpReach.asgPureCmp (E := E) (I := I) (W := W) (Q := Q) (log₀ := log) (z := 1) (y := zy)
+    (ty := tI) (cat := .rvalue) (loc := las) (tyc := tI) (catc := .rvalue) (lc := lg) (o := .ge) (fe := false)
+    hIK (lhs := lvI "x" lx) (R := cI 1 l1) (B := rdI "y" l₁ l₂) (kc := .signed 32) rfl (hF.notK hK hl) hlv rfl (hF.pureVal hly hlayy hvy hloy)
+    (hF.avoidRd hl' hly hxy) (hF.agreeRd hl' hly hxy)
+  refine hOp [] c k stk m₀ log hc hstk .nil ⟨rfl, rfl⟩ hI ?_
+  intro w₁ ps w' hw₁ hP z fp M' log' ⟨hlg, hz, hcase⟩ hI'
+  subst hlg hz
+  have hw₁' : w₁ = [] := by rcases hw₁ with rfl | rfl <;> rfl
+  subst hw₁'
+  have hr : (if cmpNum .ge 1 zy then (1 : Int) else 0) = if zy ≤ 1 then 1 else 0 := by
+    simp [cmpNum]
+  rw [hr] at hI' ⊢
+  refine h ps w' fp M' hP ?_ hI'
+  rcases hcase with ⟨rfl, rfl⟩ | ⟨rfl, hpf⟩
+  · exact .inl ⟨rfl, rfl⟩
+  · exact .inr ⟨rfl, (asgPend_fired (s := true) hpf hlv.cell).1⟩
+end
+
+/-! ### The frontend's conversion of a narrower assignment target -/
+
+namespace ConvEx
+
+/-- The expression `s`'s body returns, its last statement, in `ConvProgram.lean`'s unit. -/
+def retOf (s : String) : Option Ast.Expr :=
+  match (VerifiedCC.Logic.VCG.Examples.ConvEx.program.functions.toList.find? (·.symbol == s)).bind (·.body) with
+  | some b => match b.body with
+    | .block _ ss => match ss.back? with
+      | some (.ret (some e)) => some e
+      | _ => none
+    | _ => none
+  | none => none
+
+/-- **`int x; (x = f()) >= 0`**: the assignment's right operand is the call itself, the shape
+`OpReach.asgCallCmp` covers (`acE`). -/
+theorem same_type : ∃ lhs f es fty gen tyg catg lg ty cat loc kc B fe tyc catc lc,
+    retOf "h" = some (acE lhs f es fty gen tyg catg lg ty cat loc .ge kc B fe tyc catc lc) :=
+  ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, rfl⟩
+
+/-- **`char c; (c = f()) >= 0`, `f` returning `int`**: the frontend converts the call's value to
+`char` (a `conv` node between the assignment and the call, C17 6.5.16.1p2), and promotes the
+assignment's value (C17 6.3.1.1p2), so the comparison is not of the shape `acE`. -/
+theorem conv_inserted : ∃ kc lhs f es fty gen tyg catg lg B fe tyc catc lc t₁ c₁ l₁ t₂ c₂ l₂ t₃ c₃ l₃,
+    retOf "g" = some (.mk (.cmp .ge kc (.mk (.conv .intPromotion (.mk (.assign lhs
+      (.mk (.conv .assign (callGE f es fty gen tyg catg lg) false false []) t₁ c₁ l₁)) t₂ c₂ l₂) false false [])
+      t₃ c₃ l₃) B fe) tyc catc lc) :=
+  ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, rfl⟩
+
+theorem conv_excluded : ∀ lhs f es fty gen tyg catg lg ty cat loc kc B fe tyc catc lc,
+    retOf "g" ≠ some (acE lhs f es fty gen tyg catg lg ty cat loc .ge kc B fe tyc catc lc) := by
+  intro lhs f es fty gen tyg catg lg ty cat loc kc B fe tyc catc lc h
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, h'⟩ := conv_inserted
+  rw [h'] at h
+  simp [acE, asgGE] at h
+
+end ConvEx
 
 end VerifiedCC.Logic.VCG.Examples.CallEx
