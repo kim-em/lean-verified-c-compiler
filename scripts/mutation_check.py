@@ -6063,7 +6063,7 @@ MUTATIONS += [
          what="Slice.copyTyOk: a structure met with no fuel left is copied (copyTyAt's noFuel refusal dropped)",
          file=SLICE,
          hunks=[("  | .composite c => !noFuel &&\n", "  | .composite c =>\n")],
-         test=("VerifiedCC/Frontend/CopyTyOkTests.lean", "kernel_nofuel")),
+         test=("VerifiedCC/Frontend/CopyTyKernelTests.lean", "kernel_nofuel")),
     dict(id="agg-b-copy-float",
          what="Slice.copyTyOk: a float member is refused (only double admitted)",
          file=SLICE,

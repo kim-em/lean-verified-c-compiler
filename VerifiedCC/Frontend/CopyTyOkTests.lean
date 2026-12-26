@@ -18,9 +18,8 @@ structural (on the fuel, then on the type, through `Slice.copyTyAt`).
   here as `copyTyOkWF`, on every input.
 * The defining equations, as theorems about the new definition, are
   `Slice.copyTyOk_int` and the rest (VerifiedCC/Frontend/CopyFacts.lean).
-* `kernel_dispatch`: the kernel decides `copyOk` on a structure of the shape
-  of nauty's `dispatchvec` (composite 41: function pointers), at the
-  table's last index, nested in another structure, and through an array.
+* The kernel reduces it: `CopyTyKernelTests` (which imports only the
+  specification, so that a mutation of `copyTyOk` reaches its tests).
 -/
 
 namespace VerifiedCC.Frontend.CopyTyOkTests
@@ -81,49 +80,5 @@ theorem copyTyOk_eq_wf (cs : Array Composite) (es : Array EnumInfo) :
 
 /-- info: 'VerifiedCC.Frontend.CopyTyOkTests.copyTyOk_eq_wf' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms copyTyOk_eq_wf
-
-/-! ## The kernel reduces it -/
-
-def ptrTy : QualType := .mk (.pointer (.mk .void {} none)) {} none
-def intTy : QualType := .mk (.int .int) {} none
-
-/-- A structure of three pointers, as nauty's `dispatchvec` (of function
-pointers) is. -/
-def dispatchLike : Composite :=
-  { tag := some "dispatchvec", isUnion := false, size := 24, align := 8, complete := true,
-    hasFlexibleArray := false, packed := false,
-    members := #[{ name := some "a", type := ptrTy, offset := 0, align := 8 },
-      { name := some "b", type := ptrTy, offset := 8, align := 8 },
-      { name := some "c", type := ptrTy, offset := 16, align := 8 }] }
-
-/-- A structure holding `dispatchLike` (entry 41) and an array of two ints. -/
-def holder : Composite :=
-  { tag := some "holder", isUnion := false, size := 32, align := 8, complete := true,
-    hasFlexibleArray := false, packed := false,
-    members := #[{ name := some "d", type := .mk (.composite 41) {} none, offset := 0, align := 8 },
-      { name := some "x", type := .mk (.array intTy (.fixed 2)) {} none, offset := 24, align := 4 }] }
-
-/-- A table of 43 entries: 0 to 40 placeholders, 41 `dispatchLike`, 42 `holder`. -/
-def table : Array Composite := (Array.replicate 41 { dispatchLike with tag := none }).push dispatchLike |>.push holder
-
-theorem kernel_dispatch : copyTyOk table #[] (table.size + 1) (.composite 41) = true := by decide +kernel
-
-theorem kernel_holder : copyTyOk table #[] (table.size + 1) (.composite 42) = true := by decide +kernel
-
-/-- With no fuel for the nested structure, `holder` is refused. -/
-theorem kernel_holder_short : copyTyOk table #[] 1 (.composite 42) = false := by decide +kernel
-
-/-- An empty structure, which only the fuel check refuses at no fuel. -/
-def emptyComp : Composite :=
-  { tag := some "e", isUnion := false, size := 0, align := 1, complete := true,
-    hasFlexibleArray := false, packed := false, members := #[] }
-
-/-- With no fuel left, a structure is refused, even one with no member to
-check (the `noFuel` arm; mutation `agg-b-copy-nofuel`). -/
-theorem kernel_nofuel : copyTyOk #[emptyComp] #[] 0 (.composite 0) = false := by decide +kernel
-
-/-- A volatile array element is refused. -/
-theorem kernel_volatile : copyTyOk table #[] 1
-    (.array (.mk (.int .int) { volatile := true } none) (.fixed 2)) = false := by decide +kernel
 
 end VerifiedCC.Frontend.CopyTyOkTests
