@@ -158,11 +158,11 @@ theorem permset_one {L : Linked} {E : EnvSpec} {u : Nat}
   c_vcg
   · unfold psB.L162
     have hF₀ := ‹Fr _ _ _ _ _›
-    refine reach_vcg_assignLt hIK hF₀ (asgL_int (b := b2) (off := 0) (n := 8) (s := false) (al := 8) (v := 0)
+    refine reach_vcg_assignLtS hIK hF₀ (asgL_int (b := b2) (off := 0) (n := 8) (s := false) (al := 8) (v := 0)
       (locVal_derefV (q := .blk b2 0 .whole) (by c_val)) (by c_side) (by c_side) (by c_side)
       (slotAt_of_live (by decide) (hA.live2.of_blocks (hF₀.base.chain.blocks_lt hb2))
         (hA.wr2.of_blocks (hF₀.base.chain.blocks_lt hb2)) (by have := hA.mw1; omega) (by decide)) (by c_val))
-      hb2 ((hA.wr2.of_blocks (hF₀.base.chain.blocks_lt hb2)).shared) hA.notK hK (by assumption) ?_
+      hb2 StoreOK.ints hA.notK hK (by assumption) ?_
     intro M' hF' hK' hI'
     clear hF₀
     have hc : ChangesOnly m (setMem m b2 0 (List.map AByte.int (bytesOfInt 8 0))) [b2] :=

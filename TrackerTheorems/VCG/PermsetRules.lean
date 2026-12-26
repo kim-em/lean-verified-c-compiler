@@ -185,21 +185,34 @@ theorem reach_asgPIncStmt (hIK : IKeep I K) {a : Act} {m : Mem} {S : PAS} (hS : 
 
 /-- **`*--p = R;` into a block below the frame's entry memory's `next`**
 for a pointer slot `p` (`reach_asgPIncStmt`): the frame after `p`'s store
-(`Fr.storePtr`) and the object's (`Fr.setMem_lt`), the entry memory
+(`Fr.storePtr`) and the object's (`FrB.setMemS_lt`, a `StoreOK` store), the entry memory
 written too. -/
 theorem reach_vcg_asgPIncLt {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem} (hIK : IKeep I K)
     (hF : Fr L m₀ A S M) {x : String} {s : Slot} (hl : look S x = some s) (hlay : s.lay = .ptr) {P : PAS}
     (hS : P.OK L A M) (hbx : P.bx = s.b) (hlt : P.bo < m₀.next)
-    (hsh : ∀ blk, M.blocks P.bo = some blk → blk.shared = false) (hK : ∀ b, K b → b < m₀.next) (ho : ¬ K P.bo)
+    (hst : StoreOK (P.mS M) P.bo P.bs) (hK : ∀ b, K b → b < m₀.next) (ho : ¬ K P.bo)
     (hI : I (.stmt (.expr P.A) k A stk M, log))
     (h : ∀ M', Fr L (setMem m₀ P.bo P.off P.bs) A (upd S x (.ptr P.q')) M' → I (.stmt .null k A stk M', log) →
       Reach (openLTS L E) I W Q (.stmt .null k A stk M', log)) :
     Reach (openLTS L E) I W Q (.stmt (.expr P.A) k A stk M, log) := by
   refine reach_asgPIncStmt hIK hS (hbx ▸ hF.notK hK hl) ho hI (h _ ?_)
-  have hne : P.bo ≠ s.b := hbx ▸ hS.ne
-  have h1 := (hF.storePtr hl hlay P.q').setMem_lt hlt
-    (fun blk hb => hsh blk (by rw [← hb]; exact (setMem_blocks_ne hne).symm)) P.off P.bs
+  have h1 := (hF.storePtr hl hlay P.q').setMemS_lt hlt (by simpa only [PAS.mS, hbx] using hst) P.off
   simpa only [PAS.mS, hbx] using h1
+
+/-- **`lhs = rhs;` into a block below the frame's entry memory's `next`**,
+a `StoreOK` store (`reach_vcg_assignLt` with `FrB.setMemS_lt`: integer
+bytes, `StoreOK.ints`, need no unshared block). -/
+theorem reach_vcg_assignLtS {heap : Bool} {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem} (hIK : IKeep I K)
+    (hF : FrB heap L m₀ A S M) {lhs rhs : Ast.Expr} {b off : Nat} {c : Chunk}
+    {al : Nat} {w : Val} {bs : List AByte} (ha : AsgL ⟨L, A⟩ M lhs rhs b off c al w bs) (hb : b < m₀.next)
+    (hst : StoreOK M b bs) {ty : QualType} {cat : ValueCat} {loc : SrcPos}
+    (hKb : ¬ K b) (hK : ∀ b, K b → b < m₀.next)
+    (hI : I (.stmt (.expr (.mk (.assign lhs rhs) ty cat loc)) k A stk M, log))
+    (h : ∀ M', FrB heap L (VerifiedCC.Logic.setMem m₀ b off bs) A S M' →
+      (∀ b', K b' → b' < (VerifiedCC.Logic.setMem m₀ b off bs).next) → I (.stmt .null k A stk M', log) →
+      Reach (openLTS L E) I W Q (.stmt .null k A stk M', log)) :
+    Reach (openLTS L E) I W Q (.stmt (.expr (.mk (.assign lhs rhs) ty cat loc)) k A stk M, log) :=
+  reach_assignLStmt hIK ha hKb hI (h _ (hF.setMemS_lt hb hst off) (by simpa using hK))
 
 end
 

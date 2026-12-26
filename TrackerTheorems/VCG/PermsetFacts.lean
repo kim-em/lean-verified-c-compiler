@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import TrackerTheorems.VCG.Changes
 import TrackerTheorems.VCG.Arrays
+import VerifiedCCLogic.ConstFree
 
 /-!
 # Cells written from nothing, for nautil.c's `permset`
@@ -12,10 +13,12 @@ import TrackerTheorems.VCG.Arrays
 first clears its result's words (`EMPTYSET0`, `*set2 = 0`), cells that may
 hold anything. The facts here:
 
-* `Writable m b sz`: the bytes `[0, sz)` of block `b` may be written
-  (`WritableBytes`), its type has no volatile part (`blockVolFree`) and it
-  is not shared with the environment: what a store into a block outside
-  the frame asks (`AsgL.slot`, `Fr.setMem_lt`) beyond `LiveAt`.
+* `Writable m b sz`: block `b` is a writable object whose type has no
+  `const` and no `volatile` part (lvcc-nauty-proofs' proposed v14
+  `WritableAt`, for one block): its bytes may be written
+  (`writableBytes_of_blockConstFree`) and its cells read (`blockVolFree`),
+  what a store into a block outside the frame asks (`AsgL.slot`) beyond
+  `LiveAt`. `sz` is unused; it names the bytes the proof writes.
 * `slotAt_of_live`: such a block, live and placed, has a slot at each
   aligned offset.
 * `CellsAt.nil`, `CellsAt.cons`: no cells; one more written just below.
@@ -27,10 +30,10 @@ namespace VerifiedCC.Logic.VCG
 
 open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Logic
 
-/-- The bytes `[0, sz)` of block `b` may be written, its type has no
-volatile part, and it is not shared (module documentation). -/
-def Writable (m : Mem) (b : BlockId) (sz : Nat) : Prop :=
-  ∀ blk, m.blocks b = some blk → blk.WritableBytes 0 sz ∧ blockVolFree blk = true ∧ blk.shared = false
+/-- Block `b` is a writable object with no `const` and no `volatile` part
+(module documentation). -/
+def Writable (m : Mem) (b : BlockId) (_sz : Nat) : Prop :=
+  ∀ blk, m.blocks b = some blk → blk.kind = .object true ∧ blockConstFree blk = true ∧ blockVolFree blk = true
 
 section
 variable {m M : Mem} {b b' : BlockId} {sz : Nat}
@@ -48,23 +51,23 @@ theorem Writable.setMem (h : Writable m b sz) (off : Nat) (v : List AByte) :
     | some blk =>
       rw [setMem_blocks_self hb] at hb'; cases hb'
       obtain ⟨h1, h2, h3⟩ := h blk hb
-      exact ⟨h1, h2, h3⟩
+      exact ⟨by simpa [Mem.setBytes] using h1, by simpa [Mem.setBytes, blockConstFree] using h2,
+        by simpa [Mem.setBytes, blockVolFree] using h3⟩
   · exact h.of_blocks (setMem_blocks_ne e)
 
-theorem Writable.mono {sz' : Nat} (h : Writable m b sz) (hs : sz' ≤ sz) : Writable m b sz' := by
-  intro blk hb
-  obtain ⟨⟨h1, h2⟩, h3, h4⟩ := h blk hb
-  exact ⟨⟨h1, fun j k hj hj' hm => h2 j k hj (by omega) hm⟩, h3, h4⟩
+theorem Writable.mono {sz' : Nat} (h : Writable m b sz) (_hs : sz' ≤ sz) : Writable m b sz' := h
 
-theorem Writable.shared (h : Writable m b sz) : ∀ blk, m.blocks b = some blk → blk.shared = false :=
-  fun blk hb => (h blk hb).2.2
+/-- A writable block's bytes may be written. -/
+theorem Writable.bytes (h : Writable m b sz) {blk : Block} (hb : m.blocks b = some blk) (off n : Nat) :
+    blk.WritableBytes off n := by
+  obtain ⟨h1, h2, -⟩ := h blk hb
+  exact writableBytes_of_blockConstFree (by simp [Block.isWritable, h1]) h2 off n
 
 /-- **A slot at an aligned offset** of a live, placed, writable block. -/
 theorem slotAt_of_live {w : Nat} (hw : 0 < w) (hL : LiveAt m b sz w) (hW : Writable m b sz) {o : Nat}
     (ho : o + w ≤ sz) (ha : w ∣ o) : SlotAt m b o w w := by
   obtain ⟨blk, hb, h1, h2, h3, h4⟩ := hL
-  obtain ⟨⟨hw1, hw2⟩, hv, -⟩ := hW blk hb
-  exact ⟨blk, hb, ⟨hw, h1, h2, by omega, h4, ha, hw, hv⟩, hw1, fun j k hj hj' hm => hw2 j k (Nat.zero_le _) (by omega) hm⟩
+  exact ⟨blk, hb, ⟨hw, h1, h2, by omega, h4, ha, hw, (hW blk hb).2.2⟩, hW.bytes hb o w⟩
 
 /-- **No cells.** -/
 theorem CellsAt.nil {off w : Nat} {sg : Bool} (h : LiveAt m b off w) : CellsAt m b off w sg [] :=
