@@ -30,13 +30,18 @@ condition of `!`, `(_Bool)`, `&&`, `||` or `?:` adds no statement of its
 own: `CondRAt.flt` gives the expression `ftruth x`, which the head's
 `set` or `ite` evaluates directly.
 
-With the bit-fields' (docs/design/BITFIELDS.md, BF-4b-ii) the
-decomposition holds at any `bf` (`DecompAt`'s trailing flag, that of its
-heads' `TRAt`): a bit-field access is a head once its designator's code,
-and an assignment's right operand's, have run (`OwnAt.bfload`,
-`bfassign`, `bfcompound`, `bfincDec`), its whole code taken by C in one
-step; before that, C unfolds the access and then its bit-field
-designator (`gr_unfoldBf`, `tr_unfoldBf`).
+For bit-fields (docs/design/BITFIELDS.md, BF-4b-ii) the decomposition
+holds at any `bf` (`DecompAt`'s trailing flag, that of its heads'
+`TRAt`). A bit-field access is a head once the lowered code of its
+designator, and of an assignment's right operand, has run (`OwnAt.bfload`,
+`bfassign`, `bfcompound`, `bfincDec`); its own code is matched to the one
+C step that performs the access once C's operands have caught up
+(`Red.bfLoad` ..; C evaluates the operands unsequenced, and can go wrong
+on the designator before the right operand runs, a `Wrongs` outcome).
+Before that, C unfolds the access and then its bit-field designator
+(`gr_unfoldBf`, `tr_unfoldBf`). These cases are reached only once `GR`
+admits bit-field nodes (`NodeOK` has none yet; BF-4b-ii-b): until then
+their `GR` premises cannot hold.
 
 Owner: lane A (`Lower.correct`).
 -/
@@ -294,25 +299,25 @@ whose result goes to the temporary `n₂` after the operands'
         (some (if pre then ⟨.flt f, .temp ⟨n₁ + 1⟩⟩ else ⟨.flt f, .temp ⟨n₁⟩⟩)) (n₁ + 2)
   /-- The lvalue conversion of a bit-field whose designator's code has
   run: the whole access is the head (one C step, `Red.bfLoad`). -/
-  | bfload {fl e cf fe rp ty x c' i bty k n a n₁ bf sz w s} : MLAt X G ρ m fl k n [] a n₁ →
+  | bfload {fl cf fe rp ty x c' i bty c₀ l₀ k n a n₁ bf sz w s} : MLAt X G ρ m fl k n [] a n₁ →
       bfAcc X.T X.P.enums X.P.composites c' i bty x.ty.quals.volatile fl = some (bf, sz, w, s) →
-      OwnAt fl (.op (.conv .lvalue e cf fe rp) ty [.op (.bitField x c' i) bty [k]]) n
+      OwnAt fl (.op (.conv .lvalue (.mk (.bitField x c' i) bty c₀ l₀) cf fe rp) ty [.op (.bitField x c' i) bty [k]]) n
         [.instr (.bfload (⟨n₁⟩ : Temp (.int w s)) a bf sz)] (some ⟨.int w s, .temp ⟨n₁⟩⟩) (n₁ + 1)
   /-- A store to a bit-field whose operands' code has run
   (`Red.bfAssign`, `bfAssignIndet`): the store and the read back. -/
-  | bfassign {fl lv rv ty x c' i bty kl kr n a n₁ n₂ bf sz w s} {v : Expr (.int w s)} : MLAt X G ρ m fl kl n [] a n₁ →
+  | bfassign {fl rv ty x c' i bty c₀ l₀ kl kr n a n₁ n₂ bf sz w s} {v : Expr (.int w s)} : MLAt X G ρ m fl kl n [] a n₁ →
       bfAcc X.T X.P.enums X.P.composites c' i bty x.ty.quals.volatile fl = some (bf, sz, w, s) →
       MRAt X G ρ m fl kr n₁ [] (some ⟨.int w s, v⟩) n₂ →
-      OwnAt fl (.op (.assign lv rv) ty [.op (.bitField x c' i) bty [kl], kr]) n
+      OwnAt fl (.op (.assign (.mk (.bitField x c' i) bty c₀ l₀) rv) ty [.op (.bitField x c' i) bty [kl], kr]) n
         [.instr (.bfstore a v bf sz false), .instr (.bfload (⟨n₂⟩ : Temp (.int w s)) a bf sz)]
         (some ⟨.int w s, .temp ⟨n₂⟩⟩) (n₂ + 1)
   /-- A compound assignment to a bit-field whose operands' code has run
   (`Red.bfCompound`): its six statements. -/
-  | bfcompound {fl op k lv rv ct tc fc fe ty x c' i bty kl kr n a n₁ vr n₂ bf sz w s wc sc er} :
+  | bfcompound {fl op k rv ct tc fc fe ty x c' i bty c₀ l₀ kl kr n a n₁ vr n₂ bf sz w s wc sc er} :
       MLAt X G ρ m fl kl n [] a n₁ → bfAcc X.T X.P.enums X.P.composites c' i bty x.ty.quals.volatile fl = some (bf, sz, w, s) →
       MRAt X G ρ m fl kr n₁ [] (some vr) n₂ → styOf? X.P.enums X.T ct.ty fl = some (.int wc sc) → KindR k (.int wc sc) →
       ArithR op ⟨.int wc sc, .temp ⟨n₂ + 1⟩⟩ vr ⟨.int wc sc, er⟩ →
-      OwnAt fl (.op (.compoundAssign op k lv rv ct tc fc fe) ty [.op (.bitField x c' i) bty [kl], kr]) n
+      OwnAt fl (.op (.compoundAssign op k (.mk (.bitField x c' i) bty c₀ l₀) rv ct tc fc fe) ty [.op (.bitField x c' i) bty [kl], kr]) n
         [.instr (.bfload (⟨n₂⟩ : Temp (.int w s)) a bf sz),
           .instr (.set (⟨n₂ + 1⟩ : Temp (.int wc sc)) (.conv (.temp (⟨n₂⟩ : Temp (.int w s))))),
           .instr (.set (⟨n₂ + 2⟩ : Temp (.int wc sc)) er),
@@ -322,10 +327,10 @@ whose result goes to the temporary `n₂` after the operands'
         (some ⟨.int w s, .temp ⟨n₂ + 4⟩⟩) (n₂ + 5)
   /-- `++`/`--` of a bit-field whose designator's code has run
   (`Red.bfIncDec`): its six statements. -/
-  | bfincDec {fl pre inc lv k ct fe ty x c' i bty kl n a n₁ bf sz w s wc sc} :
+  | bfincDec {fl pre inc k ct fe ty x c' i bty c₀ l₀ kl n a n₁ bf sz w s wc sc} :
       MLAt X G ρ m fl kl n [] a n₁ → bfAcc X.T X.P.enums X.P.composites c' i bty x.ty.quals.volatile fl = some (bf, sz, w, s) →
       styOf? X.P.enums X.T ct.ty fl = some (.int wc sc) → KindR k (.int wc sc) →
-      OwnAt fl (.op (.incDec pre inc lv k ct fe) ty [.op (.bitField x c' i) bty [kl]]) n
+      OwnAt fl (.op (.incDec pre inc (.mk (.bitField x c' i) bty c₀ l₀) k ct fe) ty [.op (.bitField x c' i) bty [kl]]) n
         [.instr (.bfload (⟨n₁⟩ : Temp (.int w s)) a bf sz),
           .instr (.set (⟨n₁ + 1⟩ : Temp (.int wc sc)) (.conv (.temp (⟨n₁⟩ : Temp (.int w s))))),
           .instr (.set (⟨n₁ + 2⟩ : Temp (.int wc sc))
@@ -1115,7 +1120,7 @@ An access's designator operand is under its bit-field node
 the designator's code runs first (then, for an assignment, the right
 operand's), and the whole access is the head. -/
 
-/-- One designator operand under p bit-field node, then the node's own
+/-- One designator operand under a bit-field node, then the node's own
 code. -/
 theorem dec_oneBf {am : Bool} {nd ty x c' i bty k n cl p n₁ own r n'}
     (d : DLAt L a X G Y ρ m ⟨fl, vo, false, am⟩ k n cl p n₁ bf)
@@ -1129,7 +1134,7 @@ theorem dec_oneBf {am : Bool} {nd ty x c' i bty k n cl p n₁ own r n'}
     (fun h => d h (gr_kid hgb (by simp)) (tr_kid htb (by simp)))
     (fun ρ' m' e c h _ => hf ρ' m' e c h) (fun h0 => DecompAt.own (hb h0) hg ht)
 
-/-- A designator operand under p bit-field node and p value operand,
+/-- A designator operand under a bit-field node and a value operand,
 left to right, then the node's own code. -/
 theorem dec_twoBf {am : Bool} {nd ty x c' i bty kl kr n cl p n₁ cr r₁ n₂ own r n'}
     (hs : Seq2 cl kr) (hb₁ : n ≤ n₁)
@@ -1153,23 +1158,23 @@ theorem dec_twoBf {am : Bool} {nd ty x c' i bty kl kr n cl p n₁ cr r₁ n₂ o
     (fun ρ' m' _ c hk ⟨k', he, hp⟩ _ => by subst he; simpa using hfa ρ' m' k' c hk hp) hfb
     (fun h0 h1 => DecompAt.own (hb h0 h1) hg ht)
 
-theorem dec_bfload {am : Bool} {e cf fe rp ty x c' i bty k n cl p n₁ bo sz w s} (hl : MLAt X G ρ m fl k n cl p n₁)
+theorem dec_bfload {am : Bool} {cf fe rp ty x c' i bty c₀ l₀ k n cl p n₁ bo sz w s} (hl : MLAt X G ρ m fl k n cl p n₁)
     (hb : bfAcc X.T X.P.enums X.P.composites c' i bty x.ty.quals.volatile fl = some (bo, sz, w, s))
     (d : DLAt L a X G Y ρ m ⟨fl, vo, false, am⟩ k n cl p n₁ bf)
-    (hg : GR L a (.op (.conv .lvalue e cf fe rp) ty [.op (.bitField x c' i) bty [k]]))
-    (ht : TRAt Y ⟨fl, vo, false, am⟩ (.op (.conv .lvalue e cf fe rp) ty [.op (.bitField x c' i) bty [k]]) bf) :
-    DecompAt L a X G Y ρ m ⟨fl, vo, false, am⟩ (.op (.conv .lvalue e cf fe rp) ty [.op (.bitField x c' i) bty [k]]) n
+    (hg : GR L a (.op (.conv .lvalue (.mk (.bitField x c' i) bty c₀ l₀) cf fe rp) ty [.op (.bitField x c' i) bty [k]]))
+    (ht : TRAt Y ⟨fl, vo, false, am⟩ (.op (.conv .lvalue (.mk (.bitField x c' i) bty c₀ l₀) cf fe rp) ty [.op (.bitField x c' i) bty [k]]) bf) :
+    DecompAt L a X G Y ρ m ⟨fl, vo, false, am⟩ (.op (.conv .lvalue (.mk (.bitField x c' i) bty c₀ l₀) cf fe rp) ty [.op (.bitField x c' i) bty [k]]) n
       (cl ++ [.instr (.bfload (⟨n₁⟩ : Temp (.int w s)) p bo sz)]) (MRPAt X G fl n (some ⟨.int w s, .temp ⟨n₁⟩⟩) (n₁ + 1)) bf :=
   dec_oneBf d (fun _ _ _ _ h => .bfload h hb) (fun h0 => by subst h0; exact .bfload hl hb) hg ht
 
-theorem dec_bfassign {am : Bool} {lv rv ty x c' i bty kl kr n cl p n₁ cr n₂ bo sz w s} {v : Expr (.int w s)}
+theorem dec_bfassign {am : Bool} {rv ty x c' i bty c₀ l₀ kl kr n cl p n₁ cr n₂ bo sz w s} {v : Expr (.int w s)}
     (hl : MLAt X G ρ m fl kl n cl p n₁) (hb : bfAcc X.T X.P.enums X.P.composites c' i bty x.ty.quals.volatile fl = some (bo, sz, w, s))
     (hr : MRAt X G ρ m fl kr n₁ cr (some ⟨.int w s, v⟩) n₂) (hq : Seq2 cl kr)
     (dl : DLAt L a X G Y ρ m ⟨fl, vo, false, am⟩ kl n cl p n₁ bf)
     (dr : DRAt L a X G Y ρ m ⟨fl, vo, false, am⟩ kr n₁ cr (some ⟨.int w s, v⟩) n₂ bf)
-    (hg : GR L a (.op (.assign lv rv) ty [.op (.bitField x c' i) bty [kl], kr]))
-    (ht : TRAt Y ⟨fl, vo, false, am⟩ (.op (.assign lv rv) ty [.op (.bitField x c' i) bty [kl], kr]) bf) :
-    DecompAt L a X G Y ρ m ⟨fl, vo, false, am⟩ (.op (.assign lv rv) ty [.op (.bitField x c' i) bty [kl], kr]) n
+    (hg : GR L a (.op (.assign (.mk (.bitField x c' i) bty c₀ l₀) rv) ty [.op (.bitField x c' i) bty [kl], kr]))
+    (ht : TRAt Y ⟨fl, vo, false, am⟩ (.op (.assign (.mk (.bitField x c' i) bty c₀ l₀) rv) ty [.op (.bitField x c' i) bty [kl], kr]) bf) :
+    DecompAt L a X G Y ρ m ⟨fl, vo, false, am⟩ (.op (.assign (.mk (.bitField x c' i) bty c₀ l₀) rv) ty [.op (.bitField x c' i) bty [kl], kr]) n
       (cl ++ cr ++ [.instr (.bfstore p v bo sz false), .instr (.bfload (⟨n₂⟩ : Temp (.int w s)) p bo sz)])
       (MRPAt X G fl n (some ⟨.int w s, .temp ⟨n₂⟩⟩) (n₂ + 1)) bf :=
   dec_twoBf hq (MLAt.bounds hl).1 dl dr
@@ -1177,14 +1182,14 @@ theorem dec_bfassign {am : Bool} {lv rv ty x c' i bty kl kr n cl p n₁ cr n₂ 
     (fun _ _ _ _ h0 h hag => by subst h0; simpa using MRAt.bfassign (MLAt.done hl rfl hag) hb h (.inl rfl))
     (fun h0 h1 => by subst h0 h1; exact .bfassign hl hb hr) hg ht
 
-theorem dec_bfcompound {am : Bool} {op k lv rv ct tc fc fe ty x c' i bty kl kr n cl p n₁ cr vr n₂ bo sz w s wc sc er}
+theorem dec_bfcompound {am : Bool} {op k rv ct tc fc fe ty x c' i bty c₀ l₀ kl kr n cl p n₁ cr vr n₂ bo sz w s wc sc er}
     (hl : MLAt X G ρ m fl kl n cl p n₁) (hb : bfAcc X.T X.P.enums X.P.composites c' i bty x.ty.quals.volatile fl = some (bo, sz, w, s))
     (hr : MRAt X G ρ m fl kr n₁ cr (some vr) n₂) (hq : Seq2 cl kr) (h₂ : styOf? X.P.enums X.T ct.ty fl = some (.int wc sc))
     (hk : KindR k (.int wc sc)) (har : ArithR op ⟨.int wc sc, .temp ⟨n₂ + 1⟩⟩ vr ⟨.int wc sc, er⟩)
     (dl : DLAt L a X G Y ρ m ⟨fl, vo, false, am⟩ kl n cl p n₁ bf) (dr : DRAt L a X G Y ρ m ⟨fl, vo, false, am⟩ kr n₁ cr (some vr) n₂ bf)
-    (hg : GR L a (.op (.compoundAssign op k lv rv ct tc fc fe) ty [.op (.bitField x c' i) bty [kl], kr]))
-    (ht : TRAt Y ⟨fl, vo, false, am⟩ (.op (.compoundAssign op k lv rv ct tc fc fe) ty [.op (.bitField x c' i) bty [kl], kr]) bf) :
-    DecompAt L a X G Y ρ m ⟨fl, vo, false, am⟩ (.op (.compoundAssign op k lv rv ct tc fc fe) ty [.op (.bitField x c' i) bty [kl], kr]) n
+    (hg : GR L a (.op (.compoundAssign op k (.mk (.bitField x c' i) bty c₀ l₀) rv ct tc fc fe) ty [.op (.bitField x c' i) bty [kl], kr]))
+    (ht : TRAt Y ⟨fl, vo, false, am⟩ (.op (.compoundAssign op k (.mk (.bitField x c' i) bty c₀ l₀) rv ct tc fc fe) ty [.op (.bitField x c' i) bty [kl], kr]) bf) :
+    DecompAt L a X G Y ρ m ⟨fl, vo, false, am⟩ (.op (.compoundAssign op k (.mk (.bitField x c' i) bty c₀ l₀) rv ct tc fc fe) ty [.op (.bitField x c' i) bty [kl], kr]) n
       (cl ++ cr ++ [.instr (.bfload (⟨n₂⟩ : Temp (.int w s)) p bo sz),
           .instr (.set (⟨n₂ + 1⟩ : Temp (.int wc sc)) (.conv (.temp (⟨n₂⟩ : Temp (.int w s))))),
           .instr (.set (⟨n₂ + 2⟩ : Temp (.int wc sc)) er),
@@ -1197,13 +1202,13 @@ theorem dec_bfcompound {am : Bool} {op k lv rv ct tc fc fe ty x c' i bty kl kr n
     (fun _ _ _ _ h0 h hag => by subst h0; simpa using MRAt.bfcompound (MLAt.done hl rfl hag) hb h (.inl rfl) h₂ hk har)
     (fun h0 h1 => by subst h0 h1; exact .bfcompound hl hb hr h₂ hk har) hg ht
 
-theorem dec_bfincDec {am : Bool} {pre inc lv k ct fe ty x c' i bty kl n cl p n₁ bo sz w s wc sc}
+theorem dec_bfincDec {am : Bool} {pre inc k ct fe ty x c' i bty c₀ l₀ kl n cl p n₁ bo sz w s wc sc}
     (hl : MLAt X G ρ m fl kl n cl p n₁) (hb : bfAcc X.T X.P.enums X.P.composites c' i bty x.ty.quals.volatile fl = some (bo, sz, w, s))
     (h₂ : styOf? X.P.enums X.T ct.ty fl = some (.int wc sc)) (hk : KindR k (.int wc sc))
     (d : DLAt L a X G Y ρ m ⟨fl, vo, false, am⟩ kl n cl p n₁ bf)
-    (hg : GR L a (.op (.incDec pre inc lv k ct fe) ty [.op (.bitField x c' i) bty [kl]]))
-    (ht : TRAt Y ⟨fl, vo, false, am⟩ (.op (.incDec pre inc lv k ct fe) ty [.op (.bitField x c' i) bty [kl]]) bf) :
-    DecompAt L a X G Y ρ m ⟨fl, vo, false, am⟩ (.op (.incDec pre inc lv k ct fe) ty [.op (.bitField x c' i) bty [kl]]) n
+    (hg : GR L a (.op (.incDec pre inc (.mk (.bitField x c' i) bty c₀ l₀) k ct fe) ty [.op (.bitField x c' i) bty [kl]]))
+    (ht : TRAt Y ⟨fl, vo, false, am⟩ (.op (.incDec pre inc (.mk (.bitField x c' i) bty c₀ l₀) k ct fe) ty [.op (.bitField x c' i) bty [kl]]) bf) :
+    DecompAt L a X G Y ρ m ⟨fl, vo, false, am⟩ (.op (.incDec pre inc (.mk (.bitField x c' i) bty c₀ l₀) k ct fe) ty [.op (.bitField x c' i) bty [kl]]) n
       (cl ++ [.instr (.bfload (⟨n₁⟩ : Temp (.int w s)) p bo sz),
           .instr (.set (⟨n₁ + 1⟩ : Temp (.int wc sc)) (.conv (.temp (⟨n₁⟩ : Temp (.int w s))))),
           .instr (.set (⟨n₁ + 2⟩ : Temp (.int wc sc))
@@ -1214,9 +1219,10 @@ theorem dec_bfincDec {am : Bool} {pre inc lv k ct fe ty x c' i bty kl n cl p n�
       (MRPAt X G fl n (some (if pre then ⟨.int w s, .temp ⟨n₁ + 4⟩⟩ else ⟨.int w s, .temp ⟨n₁⟩⟩)) (n₁ + 5)) bf :=
   dec_oneBf d (fun _ _ _ _ h => .bfincDec h hb h₂ hk) (fun h0 => by subst h0; exact .bfincDec hl hb h₂ hk) hg ht
 
-/-- **A bit-field designator operand of p node, unfolded** (`C.kidsOf
-(.bitField x c i) = [x]`), in the context `K` of its node: p redex step
-that keeps the memory, the node's rule set (`GR`) kept. -/
+/-- **A bit-field designator operand of a node, unfolded** (`C.kidsOf
+(.bitField x c i) = some [x]`), in the context `K` of its node: a redex
+step that keeps the memory, the node's rule set (`GR`) kept. Vacuous
+until `GR` admits bit-field nodes (BF-4b-ii-b). -/
 theorem gr_unfoldBf (m₀ : C.Mem) {K : C.RExpr → C.RExpr} (hK : IsCtx K) {x c' i bty c₀ l₀}
     (hg : GR L a (K (.src (.mk (.bitField x c' i) bty c₀ l₀)))) (hro : (K (.src (.mk (.bitField x c' i) bty c₀ l₀))).rmwOpen = false) :
     GR L a (K (.op (.bitField x c' i) bty [.src x])) := by
@@ -1224,8 +1230,9 @@ theorem gr_unfoldBf (m₀ : C.Mem) {K : C.RExpr → C.RExpr} (hK : IsCtx K) {x c
   exact h2 (red_GR (m := m₀) (m' := m₀) (C.Red.unfold (es := [x]) rfl) h1) (fun h => by cases h with | src h => cases h)
     (fun _ => by simp [NotLv]) rfl (.inl hro)
 
-/-- The typing of a bit-field designator (`SrcTAt`'s fifth case, or a
-`Typed.lvalue` at no flag), unfolded. -/
+/-- The typing of a bit-field designator (at `bf := true`, `SrcTAt`'s
+fifth case, `Typed.bfLvalue`; its structure or union designator `x` is a
+`Typed.lvalue`), unfolded. -/
 theorem tr_unfoldBf {am : Bool} {x c' i bty c₀ l₀} (h : SrcTAt Y ⟨fl, vo, false, am⟩ (.mk (.bitField x c' i) bty c₀ l₀) bf) :
     TRAt Y ⟨fl, vo, false, am⟩ (.op (.bitField x c' i) bty [.src x]) bf :=
   .op ⟨c₀, l₀, h⟩ fun k hk => by

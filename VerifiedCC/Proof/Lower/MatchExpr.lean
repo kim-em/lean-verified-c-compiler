@@ -691,26 +691,26 @@ inductive MRAt : Bool → C.RExpr → Nat → List St → Option AExpr → Nat �
   -- bit-field designator unfolded (`.op (.bitField x c i) bty [k]`, its
   -- structure designator `k`): the designator's code, then the value
   -- operand's, then the access (`LowRAt.bfload` .. `LowRAt.bfincDec`),
-  -- which C's `Red.bfLoad`, `bfAssign`, `bfCompound`, `bfIncDec` take in
+  -- which C's `Red.bfLoad`, `bfAssign` (or `bfAssignIndet`), `bfCompound`, `bfIncDec` take in
   -- one step.
   /-- The lvalue conversion of a bit-field (`LowRAt.bfload`), unfolded. -/
-  | bfload {fl e cf fe rp ty x c' i bty k n code a n₁ bf sz w s} : MLAt fl k n code a n₁ →
+  | bfload {fl cf fe rp ty x c' i bty c₀ l₀ k n code a n₁ bf sz w s} : MLAt fl k n code a n₁ →
       bfAcc X.T X.P.enums X.P.composites c' i bty x.ty.quals.volatile fl = some (bf, sz, w, s) →
-      MRAt fl (.op (.conv .lvalue e cf fe rp) ty [.op (.bitField x c' i) bty [k]]) n
+      MRAt fl (.op (.conv .lvalue (.mk (.bitField x c' i) bty c₀ l₀) cf fe rp) ty [.op (.bitField x c' i) bty [k]]) n
         (code ++ [.instr (.bfload (⟨n₁⟩ : Temp (.int w s)) a bf sz)]) (some ⟨.int w s, .temp ⟨n₁⟩⟩) (n₁ + 1)
   /-- A store to a bit-field (`LowRAt.bfassign`), unfolded. -/
-  | bfassign {fl lv rv ty x c' i bty kl kr n cl a n₁ cr n₂ bf sz w s} {v : Expr (.int w s)} : MLAt fl kl n cl a n₁ →
+  | bfassign {fl rv ty x c' i bty c₀ l₀ kl kr n cl a n₁ cr n₂ bf sz w s} {v : Expr (.int w s)} : MLAt fl kl n cl a n₁ →
       bfAcc X.T X.P.enums X.P.composites c' i bty x.ty.quals.volatile fl = some (bf, sz, w, s) →
       MRAt fl kr n₁ cr (some ⟨.int w s, v⟩) n₂ → Seq2 cl kr →
-      MRAt fl (.op (.assign lv rv) ty [.op (.bitField x c' i) bty [kl], kr]) n
+      MRAt fl (.op (.assign (.mk (.bitField x c' i) bty c₀ l₀) rv) ty [.op (.bitField x c' i) bty [kl], kr]) n
         (cl ++ cr ++ [.instr (.bfstore a v bf sz false), .instr (.bfload (⟨n₂⟩ : Temp (.int w s)) a bf sz)])
         (some ⟨.int w s, .temp ⟨n₂⟩⟩) (n₂ + 1)
   /-- A compound assignment to a bit-field (`LowRAt.bfcompound`), unfolded. -/
-  | bfcompound {fl op k lv rv ct tc fc fe ty x c' i bty kl kr n cl a n₁ cr vr n₂ bf sz w s wc sc er} :
+  | bfcompound {fl op k rv ct tc fc fe ty x c' i bty c₀ l₀ kl kr n cl a n₁ cr vr n₂ bf sz w s wc sc er} :
       MLAt fl kl n cl a n₁ → bfAcc X.T X.P.enums X.P.composites c' i bty x.ty.quals.volatile fl = some (bf, sz, w, s) →
       MRAt fl kr n₁ cr (some vr) n₂ → Seq2 cl kr → styOf? X.P.enums X.T ct.ty fl = some (.int wc sc) → KindR k (.int wc sc) →
       ArithR op ⟨.int wc sc, .temp ⟨n₂ + 1⟩⟩ vr ⟨.int wc sc, er⟩ →
-      MRAt fl (.op (.compoundAssign op k lv rv ct tc fc fe) ty [.op (.bitField x c' i) bty [kl], kr]) n
+      MRAt fl (.op (.compoundAssign op k (.mk (.bitField x c' i) bty c₀ l₀) rv ct tc fc fe) ty [.op (.bitField x c' i) bty [kl], kr]) n
         (cl ++ cr ++ [.instr (.bfload (⟨n₂⟩ : Temp (.int w s)) a bf sz),
           .instr (.set (⟨n₂ + 1⟩ : Temp (.int wc sc)) (.conv (.temp (⟨n₂⟩ : Temp (.int w s))))),
           .instr (.set (⟨n₂ + 2⟩ : Temp (.int wc sc)) er),
@@ -719,10 +719,10 @@ inductive MRAt : Bool → C.RExpr → Nat → List St → Option AExpr → Nat �
           .instr (.bfload (⟨n₂ + 4⟩ : Temp (.int w s)) a bf sz)])
         (some ⟨.int w s, .temp ⟨n₂ + 4⟩⟩) (n₂ + 5)
   /-- `++`/`--` of a bit-field (`LowRAt.bfincDec`), unfolded. -/
-  | bfincDec {fl pre inc lv k ct fe ty x c' i bty kl n cl a n₁ bf sz w s wc sc} :
+  | bfincDec {fl pre inc k ct fe ty x c' i bty c₀ l₀ kl n cl a n₁ bf sz w s wc sc} :
       MLAt fl kl n cl a n₁ → bfAcc X.T X.P.enums X.P.composites c' i bty x.ty.quals.volatile fl = some (bf, sz, w, s) →
       styOf? X.P.enums X.T ct.ty fl = some (.int wc sc) → KindR k (.int wc sc) →
-      MRAt fl (.op (.incDec pre inc lv k ct fe) ty [.op (.bitField x c' i) bty [kl]]) n
+      MRAt fl (.op (.incDec pre inc (.mk (.bitField x c' i) bty c₀ l₀) k ct fe) ty [.op (.bitField x c' i) bty [kl]]) n
         (cl ++ [.instr (.bfload (⟨n₁⟩ : Temp (.int w s)) a bf sz),
           .instr (.set (⟨n₁ + 1⟩ : Temp (.int wc sc)) (.conv (.temp (⟨n₁⟩ : Temp (.int w s))))),
           .instr (.set (⟨n₁ + 2⟩ : Temp (.int wc sc))

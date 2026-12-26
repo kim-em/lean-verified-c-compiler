@@ -67,7 +67,8 @@ def AggSrcT (Y : Typed.Ctx) (F : Progress.Flags) (e : Ast.Expr) (bf : Bool := fa
     Typed.lvalue Y e' F.fl F.va F.vo F.am bf = true
 
 /-- A source expression with the typing facts of `Typed` (at the flags
-`fl`, the floats slice's with `true`, and `vl`, `vla`), as a value, a designator, a
+`F`: `fl`, the floats slice's with `true`, `vl`, `vla`, `vo` and `am`;
+and the trailing `bf`), as a value, a designator, a
 callee or the aggregate operand of a structure assignment or of the
 return of a result in memory (`AggSrcT`). At `bf := true`
 (docs/design/BITFIELDS.md, BF-4b-ii) `Typed` is read at `bf`, and a
@@ -343,7 +344,7 @@ theorem srcT_seqRest {am bf : Bool} {fl vl vo : Bool} {Y : Typed.Ctx} {n ty c l}
   srcT_seqRest_at vl h
 
 /-- Every source part of a runtime expression is typed (at the flags
-`fl`, `vl` and `vo`, and `bf`, docs/design/BITFIELDS.md, BF-4b-ii). -/
+`F` and the trailing `bf`, docs/design/BITFIELDS.md, BF-4b-ii). -/
 inductive TRAt (Y : Typed.Ctx) (F : Progress.Flags) : C.RExpr → (bf : Bool := false) → Prop
   | src {e bf} : SrcTAt Y F e bf → TRAt Y F (.src e) bf
   | val {v fp bf} : TRAt Y F (.val v fp) bf
