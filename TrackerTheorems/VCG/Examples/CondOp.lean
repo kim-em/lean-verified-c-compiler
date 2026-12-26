@@ -110,10 +110,10 @@ theorem DispG.asgCmpOpX {f : Ast.Expr} {es : Array Ast.Expr} {vs : List Val} {ft
   have hlv := hF.asgVar hl hlay hlo (l := lv)
   exact OpReach.asgCallCmp (y := 0) hIK rfl hS hD.call
     (fun b hb => Nat.lt_of_lt_of_le (hK b hb) hF.base.chain.next_le) (hF.notK hK hl) hpre
-    (fun w _ _ hpo => hpo.2.1) hD.fn hD.argv hlv
-    (fun w log' M hpo => hlv.of_blocks (hpo.1.old _ hlt (by simp))) rfl
+    (fun w _ _ hpo _ => hpo.2.1) hD.fn hD.argv hlv
+    (fun w log' M hpo _ => hlv.of_blocks (hpo.1.old _ hlt (by simp))) rfl
     (loadsAvoid_of (allSub_const (la_other fun _ _ _ _ _ _ _ h => by cases h)))
-    (fun _ _ _ _ => ⟨allSub_const ⟨rfl, rfl, rfl⟩, allSub_const ⟨rfl, rfl, rfl⟩⟩)
+    (fun _ _ _ _ _ => ⟨allSub_const ⟨rfl, rfl, rfl⟩, allSub_const ⟨rfl, rfl, rfl⟩⟩)
 
 /-- The store `AsgP` leaves pending is into the frame's slots (`AsgP.fr`, any `int` slot). -/
 theorem AsgP.frX {vs : List Val} (hF : FrB true L m₀' A S m₀) (hK : ∀ b, K b → b < m₀'.next)

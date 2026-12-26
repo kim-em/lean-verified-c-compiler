@@ -950,19 +950,19 @@ variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : 
 
 /-- **`(x = f(..)) op B` is an operand** (`OpReach`), `f` with an open specification returning
 an integer `z`, `x` an integer variable whose cell is `bx` (`AsgVar`, at the call and at every
-return memory), `B` a pure operand with value `y` at `m₀` whose reads avoid `bx` and whose values
+sound return memory), `B` a pure operand with value `y` at `m₀` whose reads avoid `bx` and whose values
 the call and the store keep. The comparison's value is that of `z` (the assignment's value,
 `Red.assign`) with `y`; the store of `z` is still pending (`ps = [asgPend bx n z]`, in the return
 memory `Mr`) or made (`PendsFired`, its memory `storeMem Mr bx n z`, `asgPend_fired`). -/
 theorem OpReach.asgCallCmp (hIK : IKeep I K) {log₀ : List Event} {y : Int} (hkc : cmpIsInt kc)
     (hS : OpenSpec L E I W u d b Pre Post) (hk : CallOK L a u sym d b fty bg es vs m₀)
     (hK : ∀ b, K b → b < m₀.next) (hkx : ¬ K bx)
-    (hpre : Pre log₀ vs m₀) (hint : ∀ w log' M, Post log₀ vs m₀ w log' M → ∃ z : Int, w = .int z)
+    (hpre : Pre log₀ vs m₀) (hint : ∀ w log' M, Post log₀ vs m₀ w log' M → MemOK M → ∃ z : Int, w = .int z)
     (hfs : FnG ⟨L, a⟩ m₀ bg f (.src f)) (hv : argVals ⟨L, a⟩ m₀ es.toList = some vs)
     (hlv : AsgVar ⟨L, a⟩ m₀ lhs bx n sg al)
-    (hlvR : ∀ w log' M, Post log₀ vs m₀ w log' M → AsgVar ⟨L, a⟩ M lhs bx n sg al)
+    (hlvR : ∀ w log' M, Post log₀ vs m₀ w log' M → MemOK M → AsgVar ⟨L, a⟩ M lhs bx n sg al)
     (hBv : pureVal ⟨L, a⟩ m₀ B = some y) (hav : LoadsAvoid ⟨L, a⟩ m₀ bx B)
-    (hag : ∀ z log' M, Post log₀ vs m₀ (.int z) log' M →
+    (hag : ∀ z log' M, Post log₀ vs m₀ (.int z) log' M → MemOK M →
       (∀ e₀, Sub e₀ B → ValsAgree ⟨L, a⟩ M m₀ e₀) ∧ ∀ e₀, Sub e₀ B → ValsAgree ⟨L, a⟩ (storeMem M bx n z) m₀ e₀) :
     OpReach L E I W Q a (acE lhs f es fty gen tyg catg lg ty cat loc o kc B fe tyc catc lc)
       (fun M log => M = m₀ ∧ log = log₀) fun r ps M' log' => ∃ Mr z, Post log₀ vs m₀ (.int z) log' Mr ∧ MemOK Mr ∧
@@ -974,7 +974,7 @@ theorem OpReach.asgCallCmp (hIK : IKeep I K) {log₀ : List Event} {y : Int} (hk
   rintro _ ⟨kl, kb, fp, hpe, hb, hta, hfp, rfl⟩
   refine hS log₀ Q m₀ _ vs hstk (hIK _ _ log₀ m₀ _ rfl rfl (Kept.pushArgs hk.fit hk.ok.fresh hK) hI) hk.ok hpre
     fun k' m₂ a' w' log' hI' hfn hu hok₂ hpo => ?_
-  obtain ⟨z, rfl⟩ := hint _ _ _ hpo
+  obtain ⟨z, rfl⟩ := hint _ _ _ hpo hok₂
   have hcore : PlugRet (.op (.cmp o kc (asgGE lhs f es fty gen tyg catg lg ty cat loc) B fe) tyc
       [.op (.assign lhs (callGE f es fty gen tyg catg lg)) ty [kl, .hole fp], kb]) (.hole fp)
       (.val (.int z) fp.settleCall)
@@ -993,9 +993,9 @@ theorem OpReach.asgCallCmp (hIK : IKeep I K) {log₀ : List Event} {y : Int} (hk
     · obtain ⟨e₀, he₀⟩ := plugRet_PE hpr₂ hb; cases he₀
   let S : ACallCmp := ⟨lhs, callGE f es fty gen tyg catg lg, ty, o, kc, asgGE lhs f es fty gen tyg catg lg ty cat loc,
     B, fe, tyc, bx, n, sg, al, z, y⟩
-  have hlvR' := hlvR _ _ _ hpo
+  have hlvR' := hlvR _ _ _ hpo hok₂
   have hSo : S.OK L a m₀ (m₂.freeAll k'.scopes) :=
-    ⟨hkc, hlvR', hBv, hav, (hag _ _ _ hpo).1, (hag _ _ _ hpo).2⟩
+    ⟨hkc, hlvR', hBv, hav, (hag _ _ _ hpo hok₂).1, (hag _ _ _ hpo hok₂).2⟩
   refine reach_acPost (S := S) hIK hSo hkx hw.settleCall hc ?_ w.settleCall _ _
     ⟨_, _, rfl, .node (asgVar_pe_mem hlv hpe) (.inl ⟨_, rfl, reads_settleCall hfp⟩), hb, hta⟩
     (hIK _ _ log' m₂ _ rfl rfl (Kept.freeAll m₂ _) hI')
@@ -1200,20 +1200,24 @@ variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : 
 /-- **The result of an `||` chain of `n` operands** under the invariants `Inv i` (operand `i`
 runs from a memory where `Inv i` holds), the operands' results `P i`: the stores left pending
 are live and unprotected; at `0`, `Inv n` holds once they fire; otherwise an operand `i` gave a
-nonzero value from a memory where `Inv i` held. -/
+nonzero value from a memory where `Inv i` held, at the chain's final trace, its stores `ps₀` the
+ones fired since (`psf`, from its memory to the chain's) and the ones left (`ps`). -/
 def OrCR (K : BlockId → Prop) (Inv : Nat → Mem → List Event → Prop)
     (P : Nat → Mem → List Event → Int → List PendStore → Mem → List Event → Prop) (n : Nat) :
     Int → List PendStore → Mem → List Event → Prop := fun r ps M' lg' =>
   (PendsLive ps M' ∧ PendsOut K ps) ∧ (r = 0 → ∀ M₁, PendsFired ps M' M₁ → Inv n M₁ lg') ∧
-    (r ≠ 0 → ∃ i < n, ∃ M lg z ps₀ M₀ lg₀, Inv i M lg ∧ P i M lg z ps₀ M₀ lg₀ ∧ z ≠ 0)
+    (r ≠ 0 → ∃ i < n, ∃ M lg z ps₀ M₀ psf, Inv i M lg ∧ P i M lg z ps₀ M₀ lg' ∧ z ≠ 0 ∧
+      ps₀.Perm (psf ++ ps) ∧ PendsFired psf M₀ M')
 
 /-- **The result of an `&&` chain**: at a nonzero value, `Inv n` holds once the stores left
-pending fire; at `0`, an operand `i` gave `0` from a memory where `Inv i` held. -/
+pending fire; at `0`, an operand `i` gave `0` from a memory where `Inv i` held, at the chain's
+final trace, with its stores' history as in `OrCR`. -/
 def AndCR (K : BlockId → Prop) (Inv : Nat → Mem → List Event → Prop)
     (P : Nat → Mem → List Event → Int → List PendStore → Mem → List Event → Prop) (n : Nat) :
     Int → List PendStore → Mem → List Event → Prop := fun r ps M' lg' =>
   (PendsLive ps M' ∧ PendsOut K ps) ∧ (r ≠ 0 → ∀ M₁, PendsFired ps M' M₁ → Inv n M₁ lg') ∧
-    (r = 0 → ∃ i < n, ∃ M lg ps₀ M₀ lg₀, Inv i M lg ∧ P i M lg 0 ps₀ M₀ lg₀)
+    (r = 0 → ∃ i < n, ∃ M lg ps₀ M₀ psf, Inv i M lg ∧ P i M lg 0 ps₀ M₀ lg' ∧
+      ps₀.Perm (psf ++ ps) ∧ PendsFired psf M₀ M')
 
 theorem orChain_aux (hIK : IKeep I K) {Inv : Nat → Mem → List Event → Prop}
     {P : Nat → Mem → List Event → Int → List PendStore → Mem → List Event → Prop} {n : Nat}
@@ -1253,11 +1257,13 @@ theorem orChain_aux (hIK : IKeep I K) {Inv : Nat → Mem → List Event → Prop
         have hI₁ := (hQ M lg 0 ps M₀ lg₀ hM hq).2.1 rfl M₁ hpf
         exact (hB M₁ lg₀ hI₁).mono fun _ _ _ _ h => ⟨hI₁, h⟩)
       (fun M₁ lg₁ y psB MB lg' h => (hFr _ M₁ lg₁ y psB MB lg' hkn h.1 h.2).live)).mono ?_
-    rintro r ps' M' lg' (⟨z, ps, M₀, hq, -, hz, rfl, rfl⟩ |
+    rintro r ps' M' lg' (⟨z, ps, M₀, hq, hpf₀, hz, rfl, rfl⟩ |
       ⟨ps, M₀, M₁, lg₁, y, psB, MB, psf, -, -, ⟨hI₁, hPB⟩, hperm, hpf, rfl⟩)
     · refine ⟨⟨by simp [PendsLive], by simp [PendsOut]⟩, fun h => absurd h (by decide), fun _ => ?_⟩
-      obtain ⟨i, hi, h⟩ := (hQ M lg z ps M₀ lg' hM hq).2.2 hz
-      exact ⟨i, by omega, h⟩
+      obtain ⟨i, hi, Mi, lgi, zi, psi, Mi₀, psfi, hIi, hPi, hzi, hpermi, hpfi⟩ :=
+        (hQ M lg z ps M₀ lg' hM hq).2.2 hz
+      exact ⟨i, by omega, Mi, lgi, zi, psi, Mi₀, psfi ++ ps, hIi, hPi, hzi, by simpa using hpermi,
+        hpfi.append hpf₀⟩
     · obtain ⟨hl, ho⟩ := (hFr _ M₁ lg₁ y psB MB lg' hkn hI₁ hPB).live
       refine ⟨⟨hl.perm_after hperm hpf, ho.perm_after hperm⟩, fun hr M₂ hpf' => ?_, fun hr => ?_⟩
       · rcases Classical.em (y = 0) with hy | hy
@@ -1265,7 +1271,7 @@ theorem orChain_aux (hIK : IKeep I K) {Inv : Nat → Mem → List Event → Prop
           exact hInv _ M₁ lg₁ psB MB lg' M₂ hkn hI₁ hPB (hpf.perm_append hperm hpf')
         · simp [hy] at hr
       · have hy : y ≠ 0 := by intro hy; simp [hy] at hr
-        exact ⟨k + 1, by omega, M₁, lg₁, y, psB, MB, lg', hI₁, hPB, hy⟩
+        exact ⟨k + 1, by omega, M₁, lg₁, y, psB, MB, psf, hI₁, hPB, hy, hperm, hpf⟩
 
 /-- **A chain of `||`** (`reach_orG`), `n = Ds.length + 1` operands. Operand `i` is any
 `OpReach` from a memory where the invariant `Inv i` holds (`hD`), leaves its stores pending
@@ -1286,7 +1292,7 @@ theorem OpReach.orChain (hIK : IKeep I K) {Inv : Nat → Mem → List Event → 
     fun M lg r ps M' lg' hM h => ⟨(hFr 0 M lg r ps M' lg' (by omega) hM h).live, fun hr M₁ hpf => ?_, fun hr => ?_⟩
   · rw [show 0 + 1 + j = j + 1 by omega]; exact hD (j + 1) D (by simpa using hj)
   · subst hr; exact hInv 0 M lg ps M' lg' M₁ (by omega) hM h hpf
-  · exact ⟨0, by omega, M, lg, r, ps, M', lg', hM, h, hr⟩
+  · exact ⟨0, by omega, M, lg, r, ps, M', [], hM, h, hr, by simp, .nil _⟩
 
 theorem andChain_aux (hIK : IKeep I K) {Inv : Nat → Mem → List Event → Prop}
     {P : Nat → Mem → List Event → Int → List PendStore → Mem → List Event → Prop} {n : Nat}
@@ -1326,18 +1332,18 @@ theorem andChain_aux (hIK : IKeep I K) {Inv : Nat → Mem → List Event → Pro
         have hI₁ := (hQ M lg z ps M₀ lg₀ hM hq).2.1 hz M₁ hpf
         exact (hB M₁ lg₀ hI₁).mono fun _ _ _ _ h => ⟨hI₁, h⟩)
       (fun M₁ lg₁ y psB MB lg' h => (hFr _ M₁ lg₁ y psB MB lg' hkn h.1 h.2).live)).mono ?_
-    rintro r ps' M' lg' (⟨ps, M₀, hq, -, rfl, rfl⟩ |
+    rintro r ps' M' lg' (⟨ps, M₀, hq, hpf₀, rfl, rfl⟩ |
       ⟨z, ps, M₀, M₁, lg₁, y, psB, MB, psf, -, -, -, ⟨hI₁, hPB⟩, hperm, hpf, rfl⟩)
     · refine ⟨⟨by simp [PendsLive], by simp [PendsOut]⟩, fun h => absurd rfl h, fun _ => ?_⟩
-      obtain ⟨i, hi, h⟩ := (hQ M lg 0 ps M₀ lg' hM hq).2.2 rfl
-      exact ⟨i, by omega, h⟩
+      obtain ⟨i, hi, Mi, lgi, psi, Mi₀, psfi, hIi, hPi, hpermi, hpfi⟩ := (hQ M lg 0 ps M₀ lg' hM hq).2.2 rfl
+      exact ⟨i, by omega, Mi, lgi, psi, Mi₀, psfi ++ ps, hIi, hPi, by simpa using hpermi, hpfi.append hpf₀⟩
     · obtain ⟨hl, ho⟩ := (hFr _ M₁ lg₁ y psB MB lg' hkn hI₁ hPB).live
       refine ⟨⟨hl.perm_after hperm hpf, ho.perm_after hperm⟩, fun hr M₂ hpf' => ?_, fun hr => ?_⟩
       · have hy : y ≠ 0 := by intro hy; simp [hy] at hr
         exact hInv _ M₁ lg₁ y psB MB lg' M₂ hkn hI₁ hPB hy (hpf.perm_append hperm hpf')
       · rcases Classical.em (y = 0) with hy | hy
         · subst hy
-          exact ⟨k + 1, by omega, M₁, lg₁, psB, MB, lg', hI₁, hPB⟩
+          exact ⟨k + 1, by omega, M₁, lg₁, psB, MB, psf, hI₁, hPB, hperm, hpf⟩
         · simp [hy] at hr
 
 /-- **A chain of `&&`** (`reach_andG`): the same, the next operand running after a nonzero
@@ -1356,7 +1362,7 @@ theorem OpReach.andChain (hIK : IKeep I K) {Inv : Nat → Mem → List Event →
     fun M lg r ps M' lg' hM h => ⟨(hFr 0 M lg r ps M' lg' (by omega) hM h).live, fun hr M₁ hpf => ?_, fun hr => ?_⟩
   · rw [show 0 + 1 + j = j + 1 by omega]; exact hD (j + 1) D (by simpa using hj)
   · exact hInv 0 M lg r ps M' lg' M₁ (by omega) hM h hr hpf
-  · subst hr; exact ⟨0, by omega, M, lg, ps, M', lg', hM, h⟩
+  · subst hr; exact ⟨0, by omega, M, lg, ps, M', [], hM, h, by simp, .nil _⟩
 end
 
 /-! ### The facts of a call after the previous one -/
