@@ -79,7 +79,7 @@ type `t` with `hasVolatile t = false` whose structures and unions are in
 a set `G` closed under `heldComps` whose entries' members `m` have
 `hasVolatile m.type = false`: no leaf of it is `volatile` (`sub_noVol`).
 The one route from the intake's refusal of volatile qualifiers to the
-activations' blocks (`objsNoVol_of_lower`) and the startup memory's
+activations' blocks of no volatile part (`objsNoVol_of_lower`) and the startup memory's
 non-volatile objects (`DesigMem.volDeclOK_init`). -/
 theorem noVolTy_nil : TyNoVol cs t := by
   rintro T u es n j k ⟨⟨p, o, t', q, hl⟩, hall⟩

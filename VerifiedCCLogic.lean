@@ -30,6 +30,11 @@ import VerifiedCCLogic.SubVals
 import VerifiedCCLogic.AssignC
 import VerifiedCCLogic.AssignAgg
 import VerifiedCCLogic.DoWhile
+import VerifiedCCLogic.CompoundLv
+import VerifiedCCLogic.AssignPreInc
+import VerifiedCCLogic.Forms
+import VerifiedCCLogic.PtrCompound
+import VerifiedCCLogic.Comma
 
 /-!
 # Proof tools for C units (milestone 14, #241)
@@ -53,9 +58,9 @@ only.
 * `Arrays`: the read of an element of a named array, `a[k]`.
 * `Lvalue`: the runtime designator of a member (`e.i`, `p->i`) or of
   `*p` (`locVal`); integer reads through `*p` and through a member
-  (of integer bytes), pointer reads of an object or `void` pointer member
-  only (of a whole stored pointer's fragments; no pointer-valued `*p`,
-  no function pointer member); `&e` when `locVal` computes `e`'s
+  (of integer bytes), pointer reads of a pointer member only (an object,
+  `void` or function pointer, of a whole stored pointer's fragments; no
+  pointer-valued `*p`); `&e` when `locVal` computes `e`'s
   designator (not `&s.a[0]`, whose subscript needs the decay of the
   member array `s.a`, which `decayPtr` does not cover); and the frontend's
   `.conv .pointerToPointer` conversions between object pointer types,
@@ -120,4 +125,13 @@ only.
   objects overlapping exactly or not at all (C17 6.5.16.1p2, p3), and
   `step_inertA`, `step_inert` for redexes on structure values
   (`AggNodeIn`) that have a step (`AssignAgg`).
+* `exec_compoundL`, `exec_compoundLStmt`: compound assignment
+  `lhs op= e` (`s[i] |= bit[j]`, `*s |= w`) through an lvalue `locVal`
+  locates, of a non-volatile integer type other than `_Bool`, of a pure
+  value, its read made at once or early and held, its store made at once
+  or deferred (`CompoundLv`).
+* `exec_asgPInc`, `exec_asgPIncStmt`: `*I = R` (`*--p = 0`) for `I` a
+  `++`/`--` on a pointer variable and `R` pure and reading nothing of
+  `I`'s variable, the object `I`'s value points to not that variable,
+  each store made at once or deferred (`AssignPreInc`).
 -/

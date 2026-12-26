@@ -26,10 +26,9 @@ the modifiable-lvalue constraint on the operand's type (C17 6.5.16p2)
 and is undefined (6.7.3p6). `PE` evaluates them step by
 step (`PE.dloc`, `PE.deref`, `PE.mloc`, `PE.member`) and reads through
 them: an integer read of `*p` (`PE.dload`) or of a member (`PE.mload`),
-and a pointer read of a member only, of an object or `void` pointer
-type (`PE.mpload`; there is no pointer-valued read of `*p`, such as
-`*pp` for `long **pp`, nor of a function pointer member, whose access
-chunk is `.fnPtr`). `&e` is `e`'s location as a pointer value
+and a pointer read of a member only, of an object, `void` or function
+pointer type (`PE.mpload`, at the access chunk `.ptr` or `.fnPtr`; there
+is no pointer-valued read of `*p`, such as `*pp` for `long **pp`). `&e` is `e`'s location as a pointer value
 (`PE.addrOf`, 6.5.3.2p3), when `locVal` computes it (not for
 `&s.a[0]`, whose subscript needs the decay of the member array `s.a`,
 which `decayPtr` does not cover), and a conversion between object pointer types,

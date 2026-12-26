@@ -133,12 +133,13 @@ theorem exec_initValInt {k a stk m} {b : BlockId} {ty : QualType} {n : Nat} {s :
 
 /-- **A pointer initialiser's value stored**: the object's cell then
 holds it (`Step.initV`, `storePtrMem`), and the declaration is done. -/
-theorem exec_initValPtr {k a stk m} {b : BlockId} {ty : QualType} {al : Nat} {q : Ptr} {fp : Footprint}
-    (hcomp : holdsComp ty.ty = false) (hacc : accessOf L.target (L.enums a.unit) ty = some (.ptr, al))
+theorem exec_initValPtr {k a stk m} {b : BlockId} {ty : QualType} {c : Chunk} {al : Nat} {q : Ptr} {fp : Footprint}
+    (hch : c = .ptr ∨ c = .fnPtr)
+    (hcomp : holdsComp ty.ty = false) (hacc : accessOf L.target (L.enums a.unit) ty = some (c, al))
     (hvol : ty.quals.volatile = false) (hc : ReadAt m b 0 8 al)
     (h : Exec L E log Q (.stmt .null k a stk (storePtrMem m b 0 q))) :
     Exec L E log Q (.expr (.val (.ptr q) fp) (.init b 0 ty) (.initRest b ty [] k) a stk m) := by
-  have hinit := initialise_ptrCell hc q
+  have hinit := initialise_ptrCell hch hc q
   refine Exec.det (.initV hacc hvol hinit) ?_ ?_
   · intro l st hs
     cases hs
@@ -146,7 +147,7 @@ theorem exec_initValPtr {k a stk m} {b : BlockId} {ty : QualType} {al : Nat} {q 
     case initV =>
       rename_i c' al' m'' _ hacc' hin
       rw [hacc] at hacc'; cases hacc'
-      exact ⟨rfl, by rw [initialise_ptrCell_inv hc hin]⟩
+      exact ⟨rfl, by rw [initialise_ptrCell_inv hch hc hin]⟩
     all_goals exfalso
     case initAggUB => simp_all [holdsComp]
     all_goals (have hnp : ty.ty = .nullptr := ‹_›; simp [accessOf, chunkOf, hnp] at hacc)
@@ -155,17 +156,17 @@ theorem exec_initValPtr {k a stk m} {b : BlockId} {ty : QualType} {al : Nat} {q 
 /-- **A declaration of a pointer object with a pure initialiser**,
 `int *end = table + 12;`: its cell holds the pointer. The block may be
 read-only (`ReadAt`): `int *const end = table + 12;`. -/
-theorem exec_initPtr {x : String} {e : Ast.Expr} {k a stk m} {b : BlockId} {lv : LocalVar} {al : Nat} {q : Ptr}
-    (hb : a.locals x = some b) (hlv : a.localVar x = some lv)
+theorem exec_initPtr {x : String} {e : Ast.Expr} {k a stk m} {b : BlockId} {lv : LocalVar} {c : Chunk} {al : Nat}
+    {q : Ptr} (hch : c = .ptr ∨ c = .fnPtr) (hb : a.locals x = some b) (hlv : a.localVar x = some lv)
     (hcomp : holdsComp lv.type.ty = false) (hbf : bfSubobject L.target (L.comps a.unit) (L.enums a.unit) lv.type [] = none)
-    (hacc : accessOf L.target (L.enums a.unit) lv.type = some (.ptr, al)) (hvol : lv.type.quals.volatile = false)
+    (hacc : accessOf L.target (L.enums a.unit) lv.type = some (c, al)) (hvol : lv.type.quals.volatile = false)
     (hc : ReadAt m b 0 8 al) (hv : ptrVal ⟨L, a⟩ m e = some q)
     (h : Exec L E log Q (.stmt .null k a stk (storePtrMem m b 0 q))) :
     Exec L E log Q (.stmt (.init x #[.store #[] e]) k a stk m) := by
   refine exec_initEnter hb hlv hcomp hbf ((exec_ptr notAsm_init (by simp [hv])).bind ?_)
   rintro _ ⟨q', fp, hq', -, rfl⟩
   rw [hv] at hq'; cases hq'
-  exact exec_initValPtr hcomp hacc hvol hc h
+  exact exec_initValPtr hch hcomp hacc hvol hc h
 end
 
 /-! ### `++` and `--` on a pointer variable -/
@@ -226,7 +227,7 @@ theorem PInc.red_val (h : PInc X m lhs inc sz b al q q') {pre : Bool} {ty : Qual
     rw [ha] at hacc; cases hacc
     obtain ⟨b'', hb'', hkk⟩ := hl.var_done (by simp [RExpr.done])
     rw [hb] at hb''; cases hb''; cases hkk
-    obtain ⟨rfl, rfl, rfl, hx⟩ := loadV_ptrCellAt_inv h.cell hload
+    obtain ⟨rfl, rfl, rfl, hx⟩ := loadV_ptrCellAt_inv (.inl rfl) h.cell hload
     cases hx
     have hq := ptrAdd_blk_inv (show Mem.PtrAdd _ (.blk bq oq _) _ _ from hpa)
     subst hq
@@ -251,7 +252,7 @@ theorem PInc.red_exists (h : PInc X m lhs inc sz b al q q') {pre : Bool} {ty : Q
   rw [hb] at hb'; cases hb'
   have hpa := ptrAdd_of_addPtr (m₁ := m₁) (.refl _ _) hadd
   exact ⟨_, _, .ptrIncDec (by simpa [Ast.Expr.ty] using htv) (by simpa [Ast.Expr.ty] using ha)
-    (loadV_ptrCellAt hc) hpa (by rw [commitAdd_blk]; exact store_ptrCell hs _)
+    (loadV_ptrCellAt (.inl rfl) hc) hpa (by rw [commitAdd_blk]; exact store_ptrCell hs _)
     (not_writeClash_reads reads_nil _)⟩
 
 /-- **The node is not undefined.** -/
