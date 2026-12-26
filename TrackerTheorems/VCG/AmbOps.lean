@@ -1009,6 +1009,10 @@ theorem consistent_commit (m : Mem) (p : Ptr) (c : Bool) (pl : BlockId → Nat) 
   obtain ⟨f, e⟩ := commit_eta m p c
   rw [e]; rfl
 
+
+/-- Related memories have the same placements, for any `K`. -/
+theorem plIff (K : List Nat) : PlIff K := fun _ _ h pl => h.placement_iff pl
+
 end
 
 end VerifiedCC.Logic.VCG
