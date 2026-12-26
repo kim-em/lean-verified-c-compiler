@@ -109,8 +109,8 @@ theorem longTy_notVolIn {cs : Array Composite} : ¬ VolIn cs longTy := by
 copies (`Slice.copyTyOk`). -/
 theorem unitT_copy : Slice.copyTyOk unitT.composites unitT.enums (unitT.composites.size + 1) fF.type.ret.ty = true := by
   show Slice.copyTyOk #[tComp] #[] 2 (.composite 0) = true
-  simp [Slice.copyTyOk, tComp, mem, longTy, Slice.maxCopySize]
-  exact ⟨⟨rfl, rfl⟩, by simp [QualType.ty, Slice.copyTyOk]⟩
+  simp [tComp, mem, longTy, Slice.maxCopySize]
+  exact ⟨⟨rfl, rfl⟩, by simp [QualType.ty]⟩
 
 /-- `memRes` of `unitT`: `struct t` is laid out, 24 bytes aligned to 8,
 its members are not volatile, and it satisfies `Slice.copyTyOk`
@@ -203,7 +203,7 @@ theorem unitL_old : LaidOut Target.x86_64_linux unitL.composites unitL.enums fF.
 member. -/
 theorem unitL_not_copy : Slice.copyTyOk unitL.composites unitL.enums (unitL.composites.size + 1) fF.type.ret.ty = false := by
   show Slice.copyTyOk #[lComp] #[] 2 (.composite 0) = false
-  simp [Slice.copyTyOk, lComp, mem, ldTy, longTy, Slice.maxCopySize, QualType.ty]
+  simp [lComp, mem, ldTy, longTy, Slice.maxCopySize, QualType.ty]
 
 /-- **`memRes` fails of `unitL` through `copyTyOk` alone**: the other
 conjuncts hold (`unitL_old`). -/
@@ -248,7 +248,7 @@ theorem retInMem_q : retInMem Target.x86_64_linux #[qComp] #[eQ, eP] (.composite
 (its `.enum` arm: `qboolean` has a kind of the slice, `unsigned int`). -/
 theorem unitQ_copy : Slice.copyTyOk unitQ.composites unitQ.enums (unitQ.composites.size + 1) fF.type.ret.ty = true := by
   show Slice.copyTyOk #[qComp] #[eQ, eP] 2 (.composite 0) = true
-  simp [Slice.copyTyOk, qComp, mem, longTy, qbTy, Slice.maxCopySize, QualType.ty]
+  simp [qComp, mem, longTy, qbTy, Slice.maxCopySize, QualType.ty]
   all_goals decide
 
 /-- **`memRes` of `unitQ`**: `struct q` is laid out and has no volatile
@@ -267,7 +267,7 @@ theorem unitQ_memRes : MemResOK Target.x86_64_linux unitQ := by
 (`enumSliceKind?` gives `enum P` no kind), so `memRes` fails of `unitP`. -/
 theorem unitP_not_copy : Slice.copyTyOk unitP.composites unitP.enums (unitP.composites.size + 1) fF.type.ret.ty = false := by
   show Slice.copyTyOk #[pComp] #[eQ, eP] 2 (.composite 0) = false
-  simp [Slice.copyTyOk, pComp, qComp, mem, longTy, pTy, Slice.maxCopySize, QualType.ty]
+  simp [pComp, qComp, mem, longTy, pTy, Slice.maxCopySize, QualType.ty]
   all_goals decide
 
 theorem unitP_not_memRes : ¬ MemResOK Target.x86_64_linux unitP := fun h => by
