@@ -223,7 +223,7 @@ end
 /-- A real value a full expression takes against the view's: related, or
 held bytes (`ERel.held`). -/
 def RVRel (K : KG) (M : Mem) (v vv : Val) : Prop :=
-  VRel K M v vv ∨ ∃ bs bsv, v = .agg bs ∧ vv = .agg bsv ∧ StoreBytes K M bs bsv
+  VRel K M v vv ∨ ∃ bs bsv, v = .agg bs ∧ vv = .agg bsv ∧ HeldRel K M bs bsv
 
 /-- A real state against the view's: the same syntax, continuations and
 activation; related memories, expressions and returned values. The
