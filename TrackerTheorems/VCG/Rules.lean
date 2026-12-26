@@ -27,7 +27,7 @@ namespace VerifiedCC.Logic.VCG
 open VerifiedCC.C VerifiedCC.Logic LeanCFrontend LeanCFrontend.Ast
 
 section
-variable {L : Linked} {E : EnvSpec} {log : List Event} {Q : State → Prop} {m₀ : Mem} {A : Act}
+variable {L : Linked} {heap : Bool} {E : EnvSpec} {log : List Event} {Q : State → Prop} {m₀ : Mem} {A : Act}
   {S : List Scope} {M : Mem} {k : Cont} {stk : List Frame}
 
 /-- **`x = e;`** for an integer slot `x`. -/
@@ -105,8 +105,40 @@ theorem vcg_end {c n : Nat} {τ : List Slot} (hF : Fr L m₀ A (⟨c, n, τ⟩ :
 theorem vcg_endNil (h : Exec L E log Q (.stmt .null k A stk M)) :
     Exec L E log Q (.stmt .null (.endBlock [] k) A stk M) := exec_nullEnd h
 
+/-- A slot's variable's block. -/
+theorem FrB.refBlock (hF : FrB heap L m₀ A S M) {x : String} {s : Slot} (hl : look S x = some s) :
+    VerifiedCC.Logic.refBlock ⟨L, A⟩ (.local x) = some s.b := by
+  obtain ⟨hs, rfl⟩ := lookL_mem hl
+  exact (hF.base.slots s (by simpa [flat] using hs)).loc
+
+/-- Two variables' slots are at two blocks. -/
+theorem FrB.b_ne (hF : FrB heap L m₀ A S M) {x y : String} {s t : Slot} (hx : look S x = some s)
+    (hy : look S y = some t) (hxy : x ≠ y) : t.b ≠ s.b := by
+  obtain ⟨hs, rfl⟩ := lookL_mem hx
+  obtain ⟨ht, rfl⟩ := lookL_mem hy
+  intro hb
+  exact hxy (congrArg Slot.x (slot_eq_of_b hF.base.nodup (by simpa [flat] using ht)
+    (by simpa [flat] using hs) hb)).symm
+
+/-- **A read of `y` keeps its values** once another slot `s` is stored. -/
+theorem FrB.agreeRd (hF : FrB heap L m₀ A S M) {y : String} {s t : Slot} (hx : look S s.x = some s)
+    (hy : look S y = some t) (hxy : s.x ≠ y) {n : Nat} {v : Int} {ty ty' : QualType} {l l' : SrcPos} {f₁ f₂ : Bool}
+    {cat : ValueCat} :
+    ∀ e₀, Sub e₀ (.mk (.conv .lvalue (.mk (.var (.local y)) ty .lvalue l) f₁ f₂ []) ty' cat l') →
+      ValsAgree ⟨L, A⟩ (storeMem M s.b n v) M e₀ :=
+  allSub_conv (va_rdVar (hF.refBlock hy) (storeMem_blocks_ne (hF.b_ne hx hy hxy))) (allSub_var va_var)
+
+/-- **A read of `y` avoids another slot `s`'s block.** -/
+theorem FrB.avoidRd (hF : FrB heap L m₀ A S M) {y : String} {s t : Slot} (hx : look S s.x = some s)
+    (hy : look S y = some t) (hxy : s.x ≠ y) {ty ty' : QualType} {l l' : SrcPos} {f₁ f₂ : Bool} {cat : ValueCat} :
+    LoadsAvoid ⟨L, A⟩ M s.b (.mk (.conv .lvalue (.mk (.var (.local y)) ty .lvalue l) f₁ f₂ []) ty' cat l') :=
+  loadsAvoid_of (allSub_conv (la_rdVar (hF.refBlock hy) (hF.b_ne hx hy hxy))
+    (allSub_var (la_other fun _ _ _ _ _ _ _ h => by cases h)))
+
 /-- **`if (++x op R) t else e`** for an integer slot `x` and a pure `R`
-whose reads avoid `x`'s block, of the same values once `x` is stored. -/
+whose reads avoid `x`'s block, of the same values once `x` is stored;
+the value compared is the converted result `r'` (`++x`) or the old `z`
+(`x++`). -/
 theorem vcg_iteInc (hF : Fr L m₀ A S M) {x : String} {s : Slot} (hl : look S x = some s) {n : Nat} {sg : Bool}
     {al : Nat} (hlay : s.lay = .int n sg al) {z : Int} (hv : s.v = .int z) {t : QualType} {l : SrcPos}
     (hlo : LayOK L A t (.int n sg al)) {kl : IntKind} (hkl : t.ty = .int kl) {pre inc : Bool} {kd : ArithKind}
@@ -117,9 +149,9 @@ theorem vcg_iteInc (hF : Fr L m₀ A S M) {x : String} {s : Slot} (hl : look S x
     {ty : QualType} {cat : ValueCat} {loc : SrcPos} {y : Int} (hkc : cmpIsInt kcm) (hR : pureVal ⟨L, A⟩ M R = some y)
     (hag : ∀ e₀, Sub e₀ R → ValsAgree ⟨L, A⟩ (storeMem M s.b n r') M e₀)
     (hav : LoadsAvoid ⟨L, A⟩ M s.b R) {v' : Int} (hw : wrapInt sg n r' = v') {tS eS : Stmt}
-    (ht : cmpRes o (incVal L.target pre kl z r) y ≠ 0 → ∀ M', Fr L m₀ A (upd S x (.int v')) M' →
+    (ht : cmpRes o (if pre then r' else z) y ≠ 0 → ∀ M', Fr L m₀ A (upd S x (.int v')) M' →
       Exec L E log Q (.stmt tS k A stk M'))
-    (he : cmpRes o (incVal L.target pre kl z r) y = 0 → ∀ M', Fr L m₀ A (upd S x (.int v')) M' →
+    (he : cmpRes o (if pre then r' else z) y = 0 → ∀ M', Fr L m₀ A (upd S x (.int v')) M' →
       Exec L E log Q (.stmt eS k A stk M')) :
     Exec L E log Q (.stmt (.ite (.mk (.cmp o kcm (.mk (.incDec pre inc (.mk (.var (.local x)) t .lvalue l) kd ct fe)
       tyI catI locI) R fe') ty cat loc) tS eS) k A stk M) := by
@@ -154,7 +186,7 @@ theorem IntParam.x86' {p : Param} {k : IntKind} {an : Option String} {n : Nat} {
     (ht : p.var.type = .mk (.int k) {} an) (hi : p.incoming = .mk (.int k) {} an)
     (hk : x86Ints.find? (·.1 == k) = some (k, n, sg))
     (ha : p.var.align = n) : IntParam Target.x86_64_linux p n sg :=
-  IntParam.x86 ht hi ha (List.mem_of_find?_eq_some hk)
+  IntParam.x86 ht (by rw [hi]; rfl) ha (List.mem_of_find?_eq_some hk)
 
 /-- The parameters' slots, by their names. -/
 def namedSlots : List String → List Val → List Lay → BlockId → List Slot
@@ -177,7 +209,7 @@ theorem vcg_entry {u : Nat} {m : Mem} {ps : List Param} {vs : List Val} {xs : Li
     (h : ∀ M', Fr L m A [⟨m.next, vs.length, namedSlots xs vs ls m.next⟩] M' → Exec L E log Q (.stmt s k A stk M')) :
     Exec L E log Q (.stmt s k A stk (pushArgs (L.declTy u) m ps vs)) := by
   subst hA hn
-  have hF := Fr.entry (u := u) (A₀ := A₀) hok hp hnd
+  have hF := FrB.entry (heap := false) (u := u) (A₀ := A₀) hok hp hnd
   rw [entrySlots_named] at hF
   exact h _ hF
 
@@ -204,7 +236,7 @@ theorem SameFn.declVol {A₀ A : Act} (h : SameFn A₀ A) (L : Linked) (x : Stri
   simp [VerifiedCC.Logic.declVol, h.localVar]
 
 section
-variable {L : Linked} {E : EnvSpec} {log : List Event} {Q : State → Prop} {s : Stmt} {k : Cont} {stk : List Frame}
+variable {L : Linked} {heap : Bool} {E : EnvSpec} {log : List Event} {Q : State → Prop} {s : Stmt} {k : Cont} {stk : List Frame}
 
 /-- **A loop cut at the statement `s`**: an invariant `I` of ghost values
 `a`, the activation and the memory, and a measure `μ` of the ghost

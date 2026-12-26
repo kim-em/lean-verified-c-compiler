@@ -11,7 +11,7 @@ import TrackerTheorems.VCG.ReachAsg
 `lhs op= rhs;` with `lhs` designating an integer object of a block below
 the frame's entry memory's `next` (`*set2 |= bit[...]`, `set2[i] |= ...`
 in nautil.c's `permset`): `exec_compoundLStmt` (`CompoundLv.lean`) with
-the frame moved by `Fr.setMem_lt`, its entry memory written too.
+the frame moved by `FrB.setMemS_lt`, its entry memory written too.
 
 * `vcg_compoundLt`: the `Exec` rule.
 * `reach_compoundL`, `reach_compoundLStmt`: the `Reach` twins of
@@ -64,29 +64,30 @@ theorem reach_compoundLStmt (hIK : IKeep I K) {a : Act} {m : Mem}
   Only.reachSame hIK only_exprS rfl rfl hI fun hI₀ =>
     reach_compoundL hIK ha notAsm_discard hK hI₀ fun _ hI₁ => Only.reachSame hIK only_discardV rfl rfl hI₁ h
 
-variable {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem} {k : Cont} {stk : List Frame}
+variable {heap : Bool} {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem} {k : Cont} {stk : List Frame}
 
 /-- **`lhs op= rhs;` into a block below the frame's entry memory's
-`next`**, the block unshared: the frame holds after the store, made on
-both sides (`Fr.setMem_lt`). -/
-theorem vcg_compoundLt (hF : Fr L m₀ A S M) (ha : CpdL ⟨L, A⟩ M lhs rhs o kd ct tc fc b off n s al x y z kl)
-    (hb : b < m₀.next) (hsh : ∀ blk, M.blocks b = some blk → blk.shared = false) {Q' : State → Prop}
-    (h : ∀ M', Fr L (VerifiedCC.Logic.setMem m₀ b off (cpdLBytes n (convInt L.target kl z))) A S M' →
+`next`**, shared or not (its bytes are integers, `StoreOK.ints`): the
+frame, in either mode, holds after the store, made on both sides
+(`FrB.setMemS_lt`). -/
+theorem vcg_compoundLt (hF : FrB heap L m₀ A S M) (ha : CpdL ⟨L, A⟩ M lhs rhs o kd ct tc fc b off n s al x y z kl)
+    (hb : b < m₀.next) {Q' : State → Prop}
+    (h : ∀ M', FrB heap L (VerifiedCC.Logic.setMem m₀ b off (cpdLBytes n (convInt L.target kl z))) A S M' →
       Exec L E log Q' (.stmt .null k A stk M')) :
     Exec L E log Q' (.stmt (.expr (.mk (.compoundAssign o kd lhs rhs ct tc fc fe) ty cat loc)) k A stk M) :=
-  exec_compoundLStmt ha (h _ (hF.setMem_lt hb hsh _ _))
+  exec_compoundLStmt ha (h _ (hF.setMemS_lt hb StoreOK.ints _))
 
 /-- **The `Reach` twin of `vcg_compoundLt`**, the block not protected
 (`¬ K b`), in `reach_vcg_assignLt`'s premise order. -/
-theorem reach_vcg_compoundLt (hIK : IKeep I K) (hF : Fr L m₀ A S M)
+theorem reach_vcg_compoundLt (hIK : IKeep I K) (hF : FrB heap L m₀ A S M)
     (ha : CpdL ⟨L, A⟩ M lhs rhs o kd ct tc fc b off n s al x y z kl) (hb : b < m₀.next)
-    (hsh : ∀ blk, M.blocks b = some blk → blk.shared = false) (hKb : ¬ K b) (hK : ∀ b, K b → b < m₀.next)
+    (hKb : ¬ K b) (hK : ∀ b, K b → b < m₀.next)
     (hI : I (.stmt (.expr (.mk (.compoundAssign o kd lhs rhs ct tc fc fe) ty cat loc)) k A stk M, log))
-    (h : ∀ M', Fr L (VerifiedCC.Logic.setMem m₀ b off (cpdLBytes n (convInt L.target kl z))) A S M' →
+    (h : ∀ M', FrB heap L (VerifiedCC.Logic.setMem m₀ b off (cpdLBytes n (convInt L.target kl z))) A S M' →
       (∀ b', K b' → b' < (VerifiedCC.Logic.setMem m₀ b off (cpdLBytes n (convInt L.target kl z))).next) →
       I (.stmt .null k A stk M', log) → Reach (openLTS L E) I W Q (.stmt .null k A stk M', log)) :
     Reach (openLTS L E) I W Q (.stmt (.expr (.mk (.compoundAssign o kd lhs rhs ct tc fc fe) ty cat loc)) k A stk M, log) :=
-  reach_compoundLStmt hIK ha hKb hI (h _ (hF.setMem_lt hb hsh _ _) (by simpa using hK))
+  reach_compoundLStmt hIK ha hKb hI (h _ (hF.setMemS_lt hb StoreOK.ints _) (by simpa using hK))
 
 end
 

@@ -33,6 +33,7 @@ import VerifiedCCLogic.DoWhile
 import VerifiedCCLogic.Forms
 import VerifiedCCLogic.PtrCompound
 import VerifiedCCLogic.Comma
+import VerifiedCCLogic.AssignChain
 import VerifiedCCLogic.CompoundLv
 import VerifiedCCLogic.AssignPreInc
 

@@ -14,11 +14,12 @@ is what a function's specification says of the memory it returns
 
 * `ChangesOnly.refl`, `.trans` (over the union), `.mono` (a larger list).
 * `ChangesOnly.setMem`: one more write into a block of the list.
-* `ChangesOnly.keeps`, `.of_keeps`: a memory `Keeps` (a return, which
-  frees only the call's own blocks).
+* `ChangesOnly.keeps`, `.of_keeps`: a memory `KeepsH` (a return, which
+  frees only the call's own blocks; `KeepsB.keepsH` from either frame
+  mode's link).
 
 A body's stores outside its frame move the frame's entry memory along
-(`Fr.setMem_lt`); `Fr.ret` gives `Keeps` from that moved entry memory to
+(`FrB.setMemS_lt`); the return gives `KeepsH` from that moved entry memory to
 the returned one. So the specification's `ChangesOnly m M bs` is the
 chain of the stores (`ChangesOnly.setMem`, from `refl`) closed by
 `ChangesOnly.keeps`.
@@ -79,12 +80,12 @@ theorem of_setMem {b : BlockId} (hb : b ∈ bs) (off : Nat) (v : List AByte) :
     ChangesOnly m (VerifiedCC.Logic.setMem m b off v) bs :=
   (refl m bs).setMem hb off v
 
-/-- A memory the call `Keeps` (its return) changes none of the caller's blocks. -/
-theorem of_keeps (h : Keeps m M) (bs : List BlockId) : ChangesOnly m M bs :=
+/-- A memory the call `KeepsH` (its return) changes none of the caller's blocks. -/
+theorem of_keeps (h : KeepsH m M) (bs : List BlockId) : ChangesOnly m M bs :=
   ⟨h.next_le, fun b hb _ => h.old b hb⟩
 
 /-- **The changes, then a return.** -/
-theorem keeps (h : ChangesOnly m₁ m₂ bs) (hk : Keeps m₂ M) : ChangesOnly m₁ M bs := by
+theorem keeps (h : ChangesOnly m₁ m₂ bs) (hk : KeepsH m₂ M) : ChangesOnly m₁ M bs := by
   refine ⟨Nat.le_trans h.1 hk.next_le, fun b hb hn => ?_⟩
   rw [hk.old b (Nat.lt_of_lt_of_le hb h.1), h.2 b hb hn]
 

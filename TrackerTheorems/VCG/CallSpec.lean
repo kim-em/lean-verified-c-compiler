@@ -17,9 +17,10 @@ variadic, of a type compatible with the call's, with no volatile
 parameter, its result not returned in memory, not `_Noreturn`), the call
 meets lvcc's generic callee interface `CalleeSpecH`
 (`SilentSpec.calleeH`), with the relation the callee's postcondition.
-So the call rules of `TrackerTheorems/Logic/CallHeap.lean`
-(`exec_callH`, `exec_initPtrCallH`) and of `TrackerTheorems/VCG/CallG.lean`
-apply to it.
+So `exec_callH` (`TrackerTheorems/Logic/CallHeap.lean`) applies to it,
+and the call is covered by this file's scalar call rules.
+`exec_initPtrCallH` does not apply: it needs a pointer return, which
+`ScalarRet` excludes.
 
 The callee's parameters must be integers in range or pointers
 (`ArgsFit`), which is what `TrackerTheorems/Logic/Frame.lean` binds; the
@@ -35,7 +36,10 @@ trace and its waiting states `W`: `I` must be kept by the call's own
 changes of memory (`IKeep`, `TrackerTheorems/VCG/Reach.lean`: reads, the
 callee's frame pushed above every protected block, the frame freed), and
 every execution returns into the caller with the postcondition, the trace
-extended as the callee extends it, `I` holding there.
+extended as the callee extends it, `I` holding there. The exception is
+an execution that stops at a waiting state of `W`: it may idle there for
+ever, or the environment may break its contract (`OpenSpec`, on choosing
+`W`).
 -/
 
 namespace VerifiedCC.Logic.VCG
@@ -102,7 +106,9 @@ variable {L : Linked} {E : EnvSpec} {log : List Event} {a : Act} {u : Nat} {sym 
   {b : FunctionBody} {fty : FunType} {bg : BlockId} {es : Array Ast.Expr} {vs : List Val}
 
 /-- The arguments agree with the parameters as the definition receives
-them (`ArgsOK`, C17 6.5.2.2p6), at the call's argument types. -/
+them (`ArgsOK`), at the call's argument types: C17 6.5.2.2p7 for a call
+through a prototype, p6 for a call with no prototype or of a K&R
+definition. -/
 abbrev ArgsAgree (L : Linked) (cu u : Nat) (b : FunctionBody) (d : FunctionDecl) (fty : FunType)
     (es : Array Ast.Expr) (vs : List Val) : Prop :=
   ArgsOK L.target (L.CompatTy cu u) (!fty.prototyped && b.knr) d.type.variadic (es.toList.map (·.ty.ty))
@@ -327,7 +333,8 @@ theorem exec_callG {Q : State → Prop} {Pre : List Val → Mem → Prop} {Post 
 
 /-- **The call `f(e₁, …, eₙ)` enters the callee**, in the open semantics
 under an invariant `I` kept by the reads of the designator and the
-arguments (`IKeep`): from the memory `m₀`, as `exec_enterG`. -/
+arguments (`IKeep`): from the memory `m₀`, as `exec_enterG`. The cut at
+the entry gives no `I` there; `reach_callG` establishes it. -/
 theorem reach_enterG {I W : State × List Event → Prop} {K : BlockId → Prop} {c : ExprCont} {kk : Cont}
     {stk : List Frame} {m₀ : Mem} (hc : NotAsm c) (hk : CallOK L a u sym d b fty bg es vs m₀) (hIK : IKeep I K)
     (hI : I (.expr (.src (callGE f es fty gen ty cat l)) c kk a stk m₀, log))

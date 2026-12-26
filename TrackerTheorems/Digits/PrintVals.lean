@@ -109,7 +109,7 @@ theorem ptrVal_bufD (hg : GCells bB bL bP M) (l₁ l₂ : SrcPos) :
   simp only [QualType.ty, QualType.quals] at e ⊢
   rw [e]
   obtain ⟨-, ha, hk, -, -, -, -⟩ := hok
-  exact ⟨ha, by simp [Block.isObject, hk], by simp, Nat.one_dvd _⟩
+  exact ⟨ha, by simp [Block.isObject, hk], by simp, .inl (Nat.one_dvd _)⟩
 
 /-- **`buf[len++]` and `buf[--len]` meet `IncAsg`'s premises** in a
 memory with the globals' cells, `len` holding `x`, the byte written or

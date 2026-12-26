@@ -41,15 +41,15 @@ theorem IntsAt.of_blocks {m m' : Mem} {b : BlockId} {off n : Nat} {sg : Bool} {l
   exact ⟨by bomega, ⟨blk, he.trans hb, hr⟩, fun i hi => by rw [cellValAt_eqB he]; exact hc i hi⟩
 
 /-- **The caller's arrays in the call's frame.** -/
-theorem IntsAt.ofFr {L : Linked} {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem}
-    (hF : Fr L m₀ A S M) {b : BlockId} {off n : Nat} {sg : Bool} {len : Nat} {f : Nat → Int}
+theorem IntsAt.ofFr {L : Linked} {heap : Bool} {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem}
+    (hF : FrB heap L m₀ A S M) {b : BlockId} {off n : Nat} {sg : Bool} {len : Nat} {f : Nat → Int}
     (h : IntsAt m₀ b off n sg len f) : IntsAt M b off n sg len f :=
   h.of_blocks hF.base.chain.next_le (hF.base.chain.blocks_lt h.lt)
 
 /-- A fact of the caller's block holding `IntsAt` (its alignment, say),
 kept by the frame. -/
-theorem IntsAt.blockOfFr {L : Linked} {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem}
-    (hF : Fr L m₀ A S M) {b : BlockId} {off n : Nat} {sg : Bool} {len : Nat} {f : Nat → Int}
+theorem IntsAt.blockOfFr {L : Linked} {heap : Bool} {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem}
+    (hF : FrB heap L m₀ A S M) {b : BlockId} {off n : Nat} {sg : Bool} {len : Nat} {f : Nat → Int}
     (h : IntsAt m₀ b off n sg len f) {P : Block → Prop} (hP : ∀ blk, m₀.blocks b = some blk → P blk) :
     ∀ blk, M.blocks b = some blk → P blk := by
   rw [hF.base.chain.blocks_lt h.lt]; exact hP
@@ -127,7 +127,7 @@ theorem pv_globIdx {P : Program} {g : GlobalVar} {s : String} {el : QualType} {l
     (hgt : g.type = .mk (.array el len) q an) (hq : q.volatile = false) (hel : el.quals.volatile = false)
     (hrt : runtimeArray t.ty = false)
     (hd : decayExtent X.L X.act m (.mk (.var (.global s none)) t .lvalue l) = (0, al))
-    (hal : ∀ blk, m.blocks b = some blk → al ∣ blk.align)
+    (hal : ∀ blk, m.blocks b = some blk → BlkAligned blk al)
     (hi : pureVal X m i = some (k : Int)) (hk : k < N)
     (hint : intTy el = true) (hacc : accessOf X.L.target (X.L.enums X.act.unit) el = some (.int n sg, n)) :
     pureVal X m (.mk (.conv .lvalue (.mk (.deref (.mk (.ptrAdd (.mk (.conv .arrayDecay
@@ -150,7 +150,7 @@ theorem pv_globIdxI {P : Program} {g : GlobalVar} {s : String} {el : QualType} {
     (hgt : g.type = .mk (.array el len) q an) (hq : q.volatile = false) (hel : el.quals.volatile = false)
     (hrt : runtimeArray t.ty = false)
     (hd : decayExtent X.L X.act m (.mk (.var (.global s none)) t .lvalue l) = (0, al))
-    (hal : ∀ blk, m.blocks b = some blk → al ∣ blk.align)
+    (hal : ∀ blk, m.blocks b = some blk → BlkAligned blk al)
     (hi : pureVal X m i = some k) (h0 : 0 ≤ k) (hk : k < N)
     (hint : intTy el = true) (hacc : accessOf X.L.target (X.L.enums X.act.unit) el = some (.int n sg, n)) :
     pureVal X m (.mk (.conv .lvalue (.mk (.deref (.mk (.ptrAdd (.mk (.conv .arrayDecay
