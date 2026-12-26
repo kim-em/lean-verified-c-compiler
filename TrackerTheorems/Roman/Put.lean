@@ -60,7 +60,7 @@ theorem LetBlock.decay {L : Linked} {A : Act} {bl : BlockId} {M : Mem} (hT : L.t
     rw [this, arrayExtent_int (sz := 1) (al := 1) (by rw [hT]; rfl) (by rw [hT]; rfl)]
     rfl
   rw [he]
-  exact ⟨blk, hb, ⟨ha, by simp [Block.isObject, hk], by omega, Nat.one_dvd _⟩, hs⟩
+  exact ⟨blk, hb, ⟨ha, by simp [Block.isObject, hk], by omega, .inl (Nat.one_dvd _)⟩, hs⟩
 
 /-! ### The statement -/
 

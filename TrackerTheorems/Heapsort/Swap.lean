@@ -342,7 +342,7 @@ theorem exec_initT (hX : HeapCtx ⟨L, A⟩ bh) (htb : A.locals "t" = some bt) {
   have hC : L.comps A.unit = program.composites := hX.comps
   obtain ⟨blk, hb, h0, hal, hkd, hsz, hdv, -, hvol, -⟩ := hc
   have hrd : ∀ off, 4 ∣ off → off + 4 ≤ 8 → ReadOK blk off 4 4 := fun off h4 hle =>
-    ⟨by decide, hal, by simp [Block.isObject, hkd], by omega, .inl hdv, h4, by decide, hvol⟩
+    ⟨by decide, hal, by simp [Block.isObject, hkd], by omega, hdv, h4, by decide, hvol⟩
   have hpv : ∀ (l₁ l₂ : SrcPos), pureVal ⟨L, A⟩ (zeroMem M bt 8)
       (.mk (.conv .assign (cI 0 l₁) false false []) tUInt .rvalue l₂) = some 0 := fun l₁ l₂ => by
     simp [pureVal, intConvKind, intTy, Expr.ty, QualType.ty, convInt, hT, QualType.quals]

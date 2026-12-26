@@ -31,10 +31,13 @@ target's).
 
 What it assumes (`EnvAgree`):
 
-* the layout's bottom of the stack is the image's;
+* the layout's bottom and top of the stack are the image's;
+* the layout's room for a call in is x86-64's return address
+  (`envSlot`: `Bridge.FlatProfile.envSlot = 8`);
 * every byte private to the open process's environment is private to the
   layout's (`Open.Private ⊆ FlatLayout.Private`). The two differ: the
-  layout's excludes the stack and the 16 bytes below it, and the extent
+  layout's excludes the stack and the profile's exclusion below it (16
+  bytes on x86-64), and the extent
   of every symbol of the units (as the units declare it), while the open
   process's excludes the code, the guard and the stack, our units'
   pieces and the extent of every object symbol of the link's symbol table
@@ -57,12 +60,20 @@ namespace VerifiedCC.Proof.Emit
 
 open VerifiedCC.Sem VerifiedCC.IR VerifiedCC.Target VerifiedCC.Target.X64 VerifiedCC.Backend.X64
 
-/-- What the environment's mirror needs of the layout (see the module
-documentation; a hypothesis, owed by the link). -/
+/-- What emission needs of the layout (a hypothesis, owed by the link):
+the environment's mirror (see the module documentation) all but `flt`,
+and the bodies' floating instructions `flt`. -/
 structure EnvAgree (E : ECtx) : Prop where
   stackLo : E.FL.stackLo = E.I.base.stackLo
   top : E.FL.top = E.I.base.top
   priv : ∀ h x, Open.Private E.I h x → E.FL.Private (Mx.symsOf E.P) h x
+  /-- The layout's room for a call in is x86-64's return address
+  (`Bridge.FlatProfile.envSlot`): the environment's `call` pushes 8 bytes. -/
+  envSlot : E.FL.prof.envSlot = 8
+  /-- The layout's floating operations are x86-64's (`IR.FltOps.x86_64`:
+  `addss`, `cvtss2sd`, …, the instructions emission writes for `Mx`'s
+  `fbin` and `fcvt`). -/
+  flt : E.FL.prof.flt = .x86_64
   /-- The image lists no loader data objects (`Open.Image.loaderObjs`,
   ledger 195 T a), so the target's environment performs neither loader
   operation (`Open.Ops.loaderWrite`, `Open.Ops.handoff`); its ordinary

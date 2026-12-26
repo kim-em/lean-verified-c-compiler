@@ -18,7 +18,8 @@ pointer stored whole in a shared block naming a shared block. It gives
 `Mem.EnvClosed` (`MemOK.envClosed`), so a call to the environment with
 integer arguments shares nothing, and it is kept by the units'
 allocations of private blocks, their stores to them and resets of
-them (`MemOK.resetOf`), their frees, a call that keeps its caller's
+them (`MemOK.resetOf`), stores of integer bytes to any block, shared
+or not (`MemOK.setMem_ints`, `MemOK.storeMem_any`), their frees, a call that keeps its caller's
 memory (`Keeps`), and the environment's operations that read nothing (`MemOK.envOps`). A program's proof shows
 it of its startup memories (for fib, `Fib.memOK_start`).
 -/
@@ -144,6 +145,99 @@ theorem setMem (h : MemOK m) {b : BlockId} (hb : ∀ blk, m.blocks b = some blk 
       · subst e; rw [hblk] at hb'; cases hb'; rw [hsh] at hs; cases hs
       · exact ⟨blk₀, by simp [Mem.update, e, hb'], hs⟩
   · exact h
+
+/-- A byte written by `setBytes` is one of `bs`, or the block's own. -/
+theorem setBytes_contents_cases (blk : Block) (off : Nat) (bs : List AByte) (j : Nat) :
+    (Mem.setBytes blk off bs).contents j ∈ bs ∨ (Mem.setBytes blk off bs).contents j = blk.contents j := by
+  simp only [Mem.setBytes]
+  split
+  · rename_i hj
+    left
+    rw [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem (by omega : j - off < bs.length), Option.getD_some]
+    exact List.getElem_mem _
+  · right; rfl
+
+/-- **A write of integer bytes to any block**, shared or not: integer
+bytes are no pointer's, so every whole pointer and every fragment the
+block holds afterwards it held before. -/
+theorem setMem_ints (h : MemOK m) (b : BlockId) (off : Nat) {bs : List AByte}
+    (hbs : ∀ x ∈ bs, ∃ v, x = .int v) : MemOK (VerifiedCC.Logic.setMem m b off bs) := by
+  unfold VerifiedCC.Logic.setMem
+  split
+  · next blk hblk =>
+    have hw := (VerifiedCC.Proof.CStep.pres_update (blk' := Mem.setBytes blk off bs) hblk
+      ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl h.minv).1
+    have hcl : Clocked (m.update b (Mem.setBytes blk off bs)) := by
+      have := clocked_setMem h.clocked b off bs
+      simpa [VerifiedCC.Logic.setMem, hblk] using this
+    -- The blocks afterwards, and their flags.
+    have hblocks : ∀ b' blk', (m.update b (Mem.setBytes blk off bs)).blocks b' = some blk' →
+        ∃ blk₀, m.blocks b' = some blk₀ ∧ blk'.shared = blk₀.shared ∧ blk'.exposed = blk₀.exposed ∧
+          blk'.size = blk₀.size ∧ blk'.kind = blk₀.kind ∧ blk'.addr = blk₀.addr ∧
+          ∀ j, blk'.contents j ∈ bs ∨ blk'.contents j = blk₀.contents j := by
+      intro b' blk' hb'
+      by_cases e : b' = b
+      · subst e
+        simp only [Mem.update, ite_true, Option.some.injEq] at hb'
+        subst hb'
+        exact ⟨blk, hblk, rfl, rfl, rfl, rfl, rfl, setBytes_contents_cases blk off bs⟩
+      · simp only [Mem.update, e, ite_false] at hb'
+        exact ⟨blk', hb', rfl, rfl, rfl, rfl, rfl, fun _ => .inr rfl⟩
+    have hback : ∀ b' blk₀, m.blocks b' = some blk₀ → ∃ blk', (m.update b (Mem.setBytes blk off bs)).blocks b' =
+        some blk' ∧ blk'.shared = blk₀.shared ∧ blk'.addr = blk₀.addr := by
+      intro b' blk₀ hb'
+      by_cases e : b' = b
+      · subst e; rw [hblk] at hb'; cases hb'
+        exact ⟨Mem.setBytes blk off bs, by simp [Mem.update], rfl, rfl⟩
+      · exact ⟨blk₀, by simp [Mem.update, e, hb'], rfl, rfl⟩
+    refine ⟨hw, hcl, fun c hc => h.cons c (by simpa [Mem.update] using hc), ?_, ?_, ?_⟩
+    · intro b' blk' hb' he
+      obtain ⟨blk₀, hb₀, hs, hx, -⟩ := hblocks b' blk' hb'
+      rw [hs]; exact h.exposed b' blk₀ hb₀ (hx ▸ he)
+    · intro b' blk' i p hb' hs hi hp b₀ hpb
+      obtain ⟨blk₀, hb₀, hs', -, hsz, -, -, hc⟩ := hblocks b' blk' hb'
+      -- Each byte of the window is a fragment, so the block's own.
+      have hwin : Mem.getBytes blk' i 8 = Mem.getBytes blk₀ i 8 := by
+        have hfr : ∀ j < 8, ∃ k, blk'.contents (i + j) = .frag p k := by
+          intro j hj
+          simp only [Mem.wholePtr] at hp
+          split at hp
+          · rename_i heq
+            split at hp
+            · rename_i hall
+              cases hp
+              have := congrArg (fun l => l[j]?) hall
+              simp only [Mem.getBytes, List.getElem?_map, List.getElem?_range hj, Option.map_some] at this
+              exact ⟨j, by simpa using this⟩
+            · cases hp
+          · cases hp
+        apply List.ext_getElem (by simp [Mem.getBytes])
+        intro j h1 h2
+        simp only [Mem.getBytes, List.length_map, List.length_range] at h1
+        obtain ⟨k, hk⟩ := hfr j h1
+        simp only [Mem.getBytes, List.getElem_map, List.getElem_range]
+        rcases hc (i + j) with hm | he'
+        · obtain ⟨v, hv⟩ := hbs _ hm; rw [hk] at hv; cases hv
+        · exact he'
+      obtain ⟨blk₁, hb₁, hs₁⟩ := h.words b' blk₀ i p hb₀ (hs' ▸ hs) (hsz ▸ hi) (hwin ▸ hp) b₀ hpb
+      obtain ⟨blk₂, hb₂, hs₂, -⟩ := hback b₀ blk₁ hb₁
+      exact ⟨blk₂, hb₂, hs₂ ▸ hs₁⟩
+    · intro b' blk' i p k hb' hobj hs hi hcf b₀ hpb
+      obtain ⟨blk₀, hb₀, hs', -, hsz, hk, -, hc⟩ := hblocks b' blk' hb'
+      have hobj' : blk₀.isObject = true := by unfold Block.isObject at hobj ⊢; rw [← hk]; exact hobj
+      have hcf' : blk₀.contents i = .frag p k := by
+        rcases hc i with hm | he'
+        · obtain ⟨v, hv⟩ := hbs _ hm; rw [hcf] at hv; cases hv
+        · rw [← he']; exact hcf
+      obtain ⟨blk₁, hb₁, hs₁, ha₁⟩ := h.frags b' blk₀ i p k hb₀ hobj' (hs' ▸ hs) (hsz ▸ hi) hcf' b₀ hpb
+      obtain ⟨blk₂, hb₂, hs₂, ha₂⟩ := hback b₀ blk₁ hb₁
+      exact ⟨blk₂, hb₂, hs₂ ▸ hs₁, ha₂ ▸ ha₁⟩
+  · exact h
+
+/-- **A store of an integer to any block**, shared or not. -/
+theorem storeMem_any (h : MemOK m) (b : BlockId) (n : Nat) (v : Int) : MemOK (VerifiedCC.Logic.storeMem m b n v) := by
+  rw [storeMem_eq_setMem]
+  exact h.setMem_ints b 0 (by intro x hx; simp at hx; obtain ⟨a, -, rfl⟩ := hx; exact ⟨a, rfl⟩)
 
 /-- **A store of an integer to a block not shared.** -/
 theorem storeMem (h : MemOK m) {b : BlockId} (hb : ∀ blk, m.blocks b = some blk → blk.shared = false) (n : Nat)
