@@ -3023,7 +3023,7 @@ example {m : Mem} {n a : Nat} {blk : Block} (hn : 8 ≤ n)
   cellVal_storeMem ⟨_, by simp [Mem.update], (cellOK_envAlloc hn hb ha).1⟩ v
 
 /-! A conversion of a pointer to the start of that block, to a pointer to
-a type of alignment 8 or less (`double *` from `void *`'s `char *`, say),
+a type whose alignment divides 8 (`double *` from `char *`, say),
 keeps it (`castPtr`, by `BlkAligned.of_addr`): the address is 8-aligned,
 though the recorded alignment is 1. -/
 

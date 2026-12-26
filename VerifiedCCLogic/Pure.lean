@@ -2248,6 +2248,8 @@ theorem castPtr_liveLE {X : Ctx} {m₁ m : Mem} (h : LiveLE m₁ m) {src dst : C
       · exact castPtr_of_addsQuals _ hq
       · simp [castPtr, hq, h₁, hle.2.2.1, hal, h1, h2.le hle]
 
+/-- **A value a pure expression has in `m` it has in a memory `m₁` that
+reads at least as `m` does** (`LiveLE`). -/
 theorem vals_liveLE_all {X : Ctx} {m₁ m : Mem} (h : LiveLE m₁ m) :
     (∀ e v, pureVal X m e = some v → pureVal X m₁ e = some v) ∧
       (∀ e q, locVal X m e = some q → locVal X m₁ e = some q) ∧
@@ -2418,9 +2420,6 @@ theorem castPtr_liveEq {X : Ctx} {m₁ m : Mem} (h : LiveEq m₁ m) (src dst : C
             simp [h₁, h₂, e3, ha]
       · rfl
   · rfl
-
-/-- **A value a pure expression has in `m` it has in a memory `m₁` that
-reads at least as `m` does** (`LiveLE`). -/
 
 theorem decayPtr_liveEq {X : Ctx} {m₁ m : Mem} (h : LiveEq m₁ m) (a : Ast.Expr) :
     decayPtr X m₁ a = decayPtr X m a := by
