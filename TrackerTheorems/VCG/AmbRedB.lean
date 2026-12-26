@@ -758,38 +758,6 @@ variable {K : List Nat} {M : Mem}
 theorem vmStride_frag {n : ExprNode} (hn : NodeOK n = true) : vmStride n = none := by
   cases n <;> simp_all [NodeOK, vmStride]
 
-theorem earlyOk_op_frag {n : ExprNode} {ty : QualType} {ks : List RExpr} {c : Bool} (hn : NodeOK n = true) :
-    RExpr.earlyOk c (.op n ty ks) =
-      ((liftThrough n || (vmKids n).isSome || (liftSeqd n && seqRestEarlyOk c n)) && earlyOkList c ks) := by
-  cases n <;> simp_all [NodeOK, RExpr.earlyOk, vmStride]
-
-mutual
-/-- Related redexes of the fragment have the same early reads. -/
-theorem ERel.earlyOk_eq (c : Bool) : ∀ {e ev : RExpr}, ERel K M e ev → rfragOK e = true → ev.earlyOk c = e.earlyOk c
-  | _, _, .src _, _ => rfl
-  | _, _, .val _ _, _ => rfl
-  | _, _, .loc _ _, _ => rfl
-  | _, _, .held _ _, _ => rfl
-  | _, _, .hole _, _ => rfl
-  | _, _, .op _ _ hs, hf => by
-    rw [earlyOk_op_frag (nodeOK_of_frag hf), earlyOk_op_frag (nodeOK_of_frag hf), ERels.earlyOk_eq c hs (rfragList_of hf)]
-  | _, _, .seqd _ _ _ h, hf => by
-    simp only [RExpr.earlyOk]
-    simp only [rfragOK, Bool.and_eq_true] at hf
-    exact ERel.earlyOk_eq c h hf.2
-  | _, _, .pend _ h, hf => by
-    simp only [RExpr.earlyOk]
-    simp only [rfragOK] at hf
-    exact ERel.earlyOk_eq c h hf
-
-theorem ERels.earlyOk_eq (c : Bool) : ∀ {ks ksv : List RExpr}, ERels K M ks ksv → rfragList ks = true →
-    earlyOkList c ksv = earlyOkList c ks
-  | _, _, .nil, _ => rfl
-  | _, _, .cons h hs, hf => by
-    simp only [rfragList, Bool.and_eq_true] at hf
-    simp only [earlyOkList, ERel.earlyOk_eq c h hf.1, ERels.earlyOk_eq c hs hf.2]
-end
-
 end
 
 section
