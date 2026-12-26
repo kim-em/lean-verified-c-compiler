@@ -156,9 +156,9 @@ theorem ret_succ {v : Val} {k : Cont} {a : Act} {m : Mem} {l : Option Event} {s'
 end
 
 /-- **Every step of the fragment keeps the simulation's invariants.** -/
-theorem simInv_step {fl vo va : Bool} {L : Linked} {E : EnvSpec} {log : List Event} (hU : UnitsAt ⟨fl, vo, va⟩ L)
-    (hvv : va = true → vo = false) {s s' : State} {l : Option Event} (hsrc : SimSrc s) (hfrag : SFragS s)
-    (hi : SimInv ⟨fl, vo, va⟩ L s) (hs : Step L E log s l s') : SimInv ⟨fl, vo, va⟩ L s' := by
+theorem simInv_step {fl vo va am : Bool} {L : Linked} {E : EnvSpec} {log : List Event} (hU : UnitsAt ⟨fl, vo, va, am⟩ L)
+    (hvv : va = true → vo = false ∧ am = false) {s s' : State} {l : Option Event} (hsrc : SimSrc s) (hfrag : SFragS s)
+    (hi : SimInv ⟨fl, vo, va, am⟩ L s) (hs : Step L E log s l s') : SimInv ⟨fl, vo, va, am⟩ L s' := by
   obtain ⟨h₁, h₂, h₃, h₄, h₅⟩ := hi
   have h₆ := SInvAt.step hU hs h₅ hvv
   cases s with
