@@ -597,4 +597,434 @@ theorem RedProg.ptrAdd {a i sz sub ty p n f₁ f₂ m p'} (h₁ : NoConflict [f�
 
 end
 
+/-! ### Undefined behaviour: helpers -/
+
+section
+variable {K : List Nat} {M V : Mem}
+
+/-- **A reveal of more addresses in `M` is one in its view**, the
+memories after it related. -/
+theorem MRel.revealMore (h : MRel K M V) {M₁ : Mem} (hr : RevealMore M M₁) :
+    ∃ V₁, RevealMore V V₁ ∧ MRel K M₁ V₁ ∧ MemKeep M M₁ := by
+  induction hr generalizing V with
+  | refl => exact ⟨V, .refl, h, MemKeep.refl _⟩
+  | step hr _ ih =>
+    obtain ⟨V', hr', h'⟩ := h.reveal h.placement_iff hr
+    obtain ⟨V₁, h₁, h₂, h₃⟩ := ih h'
+    exact ⟨V₁, .step hr' h₁, h₂, (memKeep_reveal hr).trans h₃⟩
+  | dead hr _ ih =>
+    obtain ⟨V', hr', h'⟩ := h.revealDead h.placement_iff hr
+    obtain ⟨V₁, h₁, h₂, h₃⟩ := ih h'
+    exact ⟨V₁, .dead hr' h₁, h₂, (memKeep_revealDead hr).trans h₃⟩
+
+/-- **An access through related pointers resolves alike**, of any width:
+the upper block of an ambiguity of a `K` class is live (`Adj`). -/
+theorem MRel.resolve₀ (h : MRel K M V) {p pv : Ptr} (hp : PRel K M p pv) {n al b off : Nat}
+    (hr : M.Resolve (M.norm p) n al b off) : V.Resolve (V.norm pv) n al b off := by
+  have hpl := h.placement_iff
+  rcases h.norm_cases hp with e | ⟨b₁, b₂, i, s, rfl, hadj, rfl, -, ⟨-, -, e⟩ | ⟨e₂, -⟩⟩
+  · rw [← e]
+    generalize M.norm p = q at hr
+    cases q with
+    | blk => exact h.resolve_blk hpl hr
+    | addr => cases hr
+    | amb => cases hr with
+      | amb hb ha ho hn hA =>
+        obtain ⟨cs, hv, -⟩ := h.blocks_some hb
+        exact .amb hv ha ho hn ((aligned_iff hpl).mp hA)
+  · rw [e] at hr
+    show V.Resolve (.blk b₂ 0 s) n al b off
+    cases hr with
+    | amb hb ha ho hn hA =>
+      obtain ⟨cs, hv, -⟩ := h.blocks_some hb
+      exact .blk hv ha ho (by simpa using hn) ((aligned_iff hpl).mp hA)
+  · rw [hadj.aliveB₂] at e₂; cases e₂
+
+theorem ERels.done_all {ks ksv : List RExpr} (h : ERels K M ks ksv) (hd : ∀ k ∈ ks, k.done.isSome) :
+    ∀ k ∈ ksv, k.done.isSome := by
+  cases h with
+  | nil => simp
+  | cons h₁ hs =>
+    intro k hk
+    rcases List.mem_cons.mp hk with rfl | hk
+    · rw [h₁.done]; exact hd _ (List.mem_cons_self ..)
+    · exact ERels.done_all hs (fun k hk => hd k (List.mem_cons_of_mem _ hk)) k hk
+
+theorem ERel.redInSlice {T : Target} {es : Array EnumInfo} {r rv : RExpr} (h : ERel K M r rv)
+    (hs : RedInSlice T es r) : RedInSlice T es rv := by
+  cases h with
+  | op n ty hks => exact ⟨hks.done_all hs.1, hs.2⟩
+  | seqd n ty fp he => simp only [RedInSlice] at hs ⊢; rw [he.done]; exact hs
+  | pend => trivial
+  | _ => exact hs
+
+theorem erel_loc1 {n : ExprNode} {ty : QualType} {p : Ptr} {fp : Footprint} {rv : RExpr}
+    (h : ERel K M (.op n ty [.loc p fp]) rv) : ∃ pv, rv = .op n ty [.loc pv fp] ∧ PRel K M p pv := by
+  cases h with
+  | op _ _ hs => cases hs with
+    | cons h₁ h₂ => cases h₂; cases h₁ with
+      | loc _ hp => exact ⟨_, rfl, hp⟩
+
+theorem erel_locval {n : ExprNode} {ty : QualType} {p : Ptr} {v : Val} {f₁ f₂ : Footprint} {rv : RExpr}
+    (h : ERel K M (.op n ty [.loc p f₁, .val v f₂]) rv) :
+    ∃ pv vv, rv = .op n ty [.loc pv f₁, .val vv f₂] ∧ PRel K M p pv ∧ ERel K M (.val v f₂) (.val vv f₂) := by
+  cases h with
+  | op _ _ hs => cases hs with
+    | cons h₁ h₂ => cases h₂ with
+      | cons h₃ h₄ =>
+        cases h₄
+        cases h₁ with
+        | loc _ hp =>
+          obtain ⟨vv, rfl, hv⟩ := erel_val_inv h₃
+          exact ⟨_, _, rfl, hp, hv⟩
+
+theorem ERel.nullptrRedex {r rv : RExpr} (h : ERel K M r rv) (hn : NullptrRedex r) : NullptrRedex rv := by
+  unfold NullptrRedex at hn
+  split at hn
+  · obtain ⟨_, rfl, -⟩ := erel_loc1 h; exact hn
+  · obtain ⟨_, _, rfl, -⟩ := erel_locval h; exact hn
+  · exact hn.elim
+
+/-- The kids of a redex of the fragment are of the fragment. -/
+theorem rfragList_of {n : ExprNode} {ty : QualType} {ks : List RExpr} (hf : rfragOK (.op n ty ks) = true) :
+    rfragList ks = true := by
+  simp only [rfragOK, Bool.and_eq_true] at hf; exact hf.2
+
+theorem rfragOK_bitField {x : Ast.Expr} {c : CompositeId} {i : Nat} {bty : QualType} {ks : List RExpr} :
+    rfragOK (.op (.bitField x c i) bty ks) = false := by
+  simp [rfragOK, NodeOK', NodeOK]
+
+/-- A bit-field access is of no redex of the fragment. -/
+theorem bfRedex_not_frag {T : Target} {es : Array EnumInfo} {r : RExpr} (h : BFRedex T es r) : rfragOK r = false := by
+  cases h <;> simp [rfragOK, rfragList, NodeOK', NodeOK]
+
+theorem vaAccessed_not_frag {r : RExpr} {p : Ptr} {a : Option Ast.Expr} (h : (p, a) ∈ vaAccessed r) :
+    rfragOK r = false := by
+  unfold vaAccessed at h
+  split at h <;> simp_all [rfragOK, NodeOK', NodeOK]
+
+/-- **The access of a related redex**: the same type and lvalue, through
+the related pointer. -/
+theorem erel_accessed {r rv : RExpr} (h : ERel K M r rv) (hf : rfragOK r = true) {p : Ptr} {t : QualType}
+    {e : Option Ast.Expr} (ha : accessed r = some (p, t, e)) :
+    ∃ pv, accessed rv = some (pv, t, e) ∧ PRel K M p pv := by
+  unfold accessed at ha
+  split at ha <;> (try cases ha) <;>
+    first
+    | (obtain ⟨pv, rfl, hp⟩ := erel_loc1 h; exact ⟨pv, by simp [accessed], hp⟩)
+    | (obtain ⟨pv, _, rfl, hp, -⟩ := erel_locval h; exact ⟨pv, by simp [accessed], hp⟩)
+    | (simp [rfragOK, NodeOK', NodeOK] at hf)
+
+
+theorem erel_op_inv' {r : RExpr} {n : ExprNode} {ty : QualType} {ksv : List RExpr} (h : ERel K M r (.op n ty ksv)) :
+    ∃ ks, r = .op n ty ks := by
+  cases h; exact ⟨_, rfl⟩
+
+theorem erel_loc1' {n : ExprNode} {ty : QualType} {pv : Ptr} {fp : Footprint} {r : RExpr}
+    (h : ERel K M r (.op n ty [.loc pv fp])) : ∃ p, r = .op n ty [.loc p fp] := by
+  cases h with
+  | op _ _ hs => cases hs with
+    | cons h₁ h₂ => cases h₂; cases h₁ with
+      | loc _ _ => exact ⟨_, rfl⟩
+
+/-- Held bytes against the view's. -/
+theorem erel_agg {bs : List AByte} {g : Val} {fp : Footprint} (h : ERel K M (.val (.agg bs) fp) (.val g fp)) :
+    ∃ bsv, g = .agg bsv ∧ StoreBytes K M bs bsv := by
+  obtain ⟨-, hv | ⟨bs', bsv, e, rfl, hs⟩⟩ := erel_val h
+  · rcases hv with ⟨rfl, hn⟩ | ⟨p, pv, e, -⟩
+    · exact ⟨bs, rfl, .inl ⟨rfl, hn.2.2 bs rfl⟩⟩
+    · cases e
+  · cases e; exact ⟨bsv, rfl, hs⟩
+
+end
+
+section
+variable {K : List Nat} {M V : Mem} {X : Ctx}
+
+/-- The semantics' entry read is the view's only if it is the real one. -/
+theorem erel_entryRead {r rv : RExpr} (h : ERel K M r rv) (he : EntryRead X rv) : EntryRead X r := by
+  unfold EntryRead at he
+  split at he
+  · obtain ⟨p, rfl⟩ := erel_loc1' h; exact he
+  · exact he.elim
+
+end
+
+/-! ### Undefined behaviour
+
+`RedUBSim.C` for each `RedUB` rule. The rules that cannot fire on a
+redex of the fragment (`rfragOK`) hold vacuously: `ptrToIntRange`
+(`pointerToInt` is no `ConvOK` kind), `volCplxLoad`, `volCplxStore`
+(volatile lvalues), `fcompoundBack` (a floating computation),
+`bfFcompoundBack`, `bitField`, `bitFieldAt`, `volBitField` (bit-fields),
+`litStoreUB`, `litStoreBFUB`, `litZeroBFUB` (compound literals),
+`sqrtOperand`, `volCopy` (builtins), `volVa`, `volVaArg`, `vaArgBad`
+(varargs). -/
+
+section
+variable {K : List Nat} {X : Ctx}
+set_option linter.unusedVariables false
+
+theorem RedUBSim.ptrToIntRange {e cst fe ty p fp m k m' a rp}
+    (h₁ : intKindIn (X.L.enums X.act.unit) ty.ty = some k)
+    (h₂ : k ≠ .bool)
+    (h₃ : m.LivePtr (m.norm p))
+    (h₄ : m.PtrToInt (m.norm p) m' a)
+    (h₅ : ¬ InRange X.L.target k a.toNat) :
+    RedUBSim K X (.op (.conv .pointerToInt e cst fe rp) ty [.val (.ptr p) fp]) m := by
+  intro _ _ _ _ hf
+  simp [rfragOK, rfragList, NodeOK', NodeOK, ConvOK] at hf
+
+theorem RedUBSim.placed {r m m₁}
+    (h₁ : Mem.RevealMore m m₁)
+    (h₂ : RedInSlice X.L.target (X.L.enums X.act.unit) r)
+    (h₃ : (¬ ∃ r' m', Red X r m₁ r' m'))
+    (hprog : ∀ rv V rv' V', Red X rv V rv' V' → RedProg K X rv V) :
+    RedUBSim K X r m := by
+  intro V rv hM hE hf
+  obtain ⟨V₁, hR, hM₁, hk⟩ := hM.revealMore h₁
+  exact .placed hR (hE.redInSlice h₂)
+    (fun ⟨_, _, hst⟩ => h₃ (hprog _ _ _ _ hst m₁ r hM₁ (hE.pkeep hk.pkeep) hf))
+
+theorem RedUBSim.volCplxLoad {e cst fe ty p fp m m₁ c al rp}
+    (h₁ : e.ty.quals.volatile = true)
+    (h₂ : IsCplx X.L.target e.ty.ty)
+    (h₃ : accessOf X.L.target (X.L.enums X.act.unit) e.ty = some (c, al))
+    (h₄ : Mem.RevealMore m m₁)
+    (h₅ : (¬ ∃ b off m' v, m₁.Load c al p b off m' v ∧ ¬ v.Indet ∧ ¬ WriteClash fp ⟨false, b, off, c.size, false, false, MemberRepr m₁ b off e, touchKindAt m₁ b off c e⟩)) :
+    RedUBSim K X (.op (.conv .lvalue e cst fe rp) ty [.loc p fp]) m := by
+  intro _ _ _ _ hf
+  simp [rfragOK, NodeOK', NodeOK, h₁] at hf
+
+theorem RedUBSim.volCplxStore {l r ty p v f₁ f₂ m m₁ c al}
+    (h₁ : l.ty.quals.volatile = true)
+    (h₂ : IsCplx X.L.target l.ty.ty)
+    (h₃ : accessOf X.L.target (X.L.enums X.act.unit) l.ty = some (c, al))
+    (h₄ : Mem.RevealMore m m₁)
+    (h₅ : (¬ ∃ b off m', ¬ v.Indet ∧ NoConflict [f₁, f₂] ∧ m₁.Store c al p v b off m' ∧ ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false, MemberRepr m₁ b off l, touchKindAt m₁ b off c l⟩)) :
+    RedUBSim K X (.op (.assign l r) ty [.loc p f₁, .val v f₂]) m := by
+  intro _ _ _ _ hf
+  simp [rfragOK, NodeOK', NodeOK, h₁] at hf
+
+theorem RedUBSim.fcompoundBack {o k l r ct tc fc fe ty p y f₁ f₂ m c al b off m₁ x m₂ a f z}
+    (h₁ : FltCompoundInSlice X.L.target (X.L.enums X.act.unit) o k l.ty.ty ct.ty tc fc)
+    (h₂ : l.ty.quals.volatile = false)
+    (h₃ : accessOf X.L.target (X.L.enums X.act.unit) l.ty = some (c, al))
+    (h₄ : m.LoadV c al p b off m₁ x)
+    (h₅ : Conv X.L.target (X.L.prog X.act.unit) m₁ tc l.ty.ty ct.ty x m₂ a)
+    (h₆ : arithFltOf X.L.target k = some f)
+    (h₇ : FltArith f o a y z)
+    (h₈ : (¬ ∃ m₃ z', Conv X.L.target (X.L.prog X.act.unit) m₂ (fltBack fc l.ty.ty) ct.ty l.ty.ty z m₃ z')) :
+    RedUBSim K X (.op (.compoundAssign o k l r ct tc fc fe) ty [.loc p f₁, .val y f₂]) m := by
+  intro _ _ _ _ hf
+  have := nodeOK_of_frag hf
+  simp only [NodeOK, Bool.and_eq_true] at this
+  cases k <;> simp [IntArith] at this <;> simp [arithFltOf] at h₆
+
+theorem RedUBSim.nullptrAccess {r m m₁}
+    (h₁ : NullptrRedex r)
+    (h₂ : Mem.RevealMore m m₁)
+    (h₃ : (¬ ∃ r' m', Red X r m₁ r' m'))
+    (hprog : ∀ rv V rv' V', Red X rv V rv' V' → RedProg K X rv V) :
+    RedUBSim K X r m := by
+  intro V rv hM hE hf
+  obtain ⟨V₁, hR, hM₁, hk⟩ := hM.revealMore h₂
+  exact .nullptrAccess (hE.nullptrRedex h₁) hR
+    (fun ⟨_, _, hst⟩ => h₃ (hprog _ _ _ _ hst m₁ r hM₁ (hE.pkeep hk.pkeep) hf))
+
+theorem RedUBSim.bfFcompoundBack {op k l r ct tc fc fe ty x c i bty p y f₁ f₂ m bf b o m₁ v m₂ a f z}
+    (h₁ : FltCompoundInSlice X.L.target (X.L.enums X.act.unit) op k l.ty.ty ct.ty tc fc)
+    (h₂ : bty.quals.volatile = false)
+    (h₃ : BFAt (X.L.comps X.act.unit) m c i p bf b o)
+    (h₄ : (m.commit p true).BFRead bf b o m₁ v)
+    (h₅ : Conv X.L.target (X.L.prog X.act.unit) m₁ tc l.ty.ty ct.ty v m₂ a)
+    (h₆ : arithFltOf X.L.target k = some f)
+    (h₇ : FltArith f op a y z)
+    (h₈ : (¬ ∃ m₃ z', Conv X.L.target (X.L.prog X.act.unit) m₂ (fltBack fc l.ty.ty) ct.ty l.ty.ty z m₃ (.int z') ∧ bfWrap bf z' = z')) :
+    RedUBSim K X (.op (.compoundAssign op k l r ct tc fc fe) ty [.op (.bitField x c i) bty [.loc p f₁], .val y f₂]) m := by
+  intro _ _ _ _ hf
+  simp [rfragOK, rfragList, NodeOK', NodeOK, ConvOK] at hf
+
+theorem RedUBSim.bitField {r m m₁}
+    (h₁ : Mem.RevealMore m m₁)
+    (h₂ : BFRedex X.L.target (X.L.enums X.act.unit) r)
+    (h₃ : (¬ ∃ r' m', Red X r m₁ r' m')) :
+    RedUBSim K X r m := by
+  intro _ _ _ _ hf
+  rw [bfRedex_not_frag h₂] at hf; cases hf
+
+theorem RedUBSim.bitFieldAt {x c i bty p fp m m₁ mb bf k}
+    (h₁ : Mem.RevealMore m m₁)
+    (h₂ : bty.quals.volatile = false)
+    (h₃ : memberOf (X.L.comps X.act.unit) c i = some mb)
+    (h₄ : mb.bitField = some bf)
+    (h₅ : mb.type.ty = .int k)
+    (h₆ : (¬ ∃ b o, BFAt (X.L.comps X.act.unit) m₁ c i p bf b o)) :
+    RedUBSim K X (.op (.bitField x c i) bty [.loc p fp]) m := by
+  intro _ _ _ _ hf
+  simp [rfragOK, rfragList, NodeOK', NodeOK, ConvOK] at hf
+
+theorem RedUBSim.held {n ty p f₁ y f₂ bs m l c al b off blk}
+    (h₁ : compoundLhs n = some l)
+    (h₂ : accessOf X.L.target (X.L.enums X.act.unit) l.ty = some (c, al))
+    (h₃ : m.Resolve (m.norm p) c.size al b off)
+    (h₄ : m.blocks b = some blk)
+    (ih : RedUBSim K X (.op n ty [.loc p f₁, .val y f₂]) (m.update b (Mem.setBytes blk off bs))) :
+    RedUBSim K X (.op n ty [.loc p f₁, .val y f₂, .val (.agg bs) []]) m := by
+  intro V rv hM hE hf
+  cases hE with
+  | op _ _ hs => cases hs with
+    | cons h₁' hs => cases hs with
+      | cons h₂' hs => cases hs with
+        | cons h₃' hs =>
+          cases hs
+          cases h₁' with
+          | @loc _ pv _ hp =>
+            obtain ⟨yv, rfl, hy⟩ := erel_val_inv h₂'
+            obtain ⟨g, rfl, hg⟩ := erel_val_inv h₃'
+            obtain ⟨bsv, rfl, hsb⟩ := erel_agg hg
+            obtain ⟨cs, hbv, hcs, hw⟩ := hM.blocks_some h₄
+            have hrel := BlkRel.setBytes hcs hw (off := off) hsb
+            have hM' := hM.update_blk (blk' := Mem.setBytes blk off bs) h₄ rfl rfl rfl rfl rfl hrel
+            have hk : MemKeep m (m.update b (Mem.setBytes blk off bs)) :=
+              MemKeep.update h₄ rfl (fun _ => rfl) id (fun a o => ⟨a, o⟩)
+            have hE' : ERel K (m.update b (Mem.setBytes blk off bs)) (.op n ty [.loc p f₁, .val y f₂])
+                (.op n ty [.loc pv f₁, .val yv f₂]) :=
+              ERel.pkeep hk.pkeep (.op _ _ (.cons (.loc _ hp) (.cons hy .nil)))
+            have hf' : rfragOK (.op n ty [.loc p f₁, .val y f₂]) = true := by
+              simpa [rfragOK, rfragList] using hf
+            exact .held h₁ h₂ (hM.resolve₀ hp h₃) hbv (ih _ _ hM' hE' hf')
+
+theorem RedUBSim.litStoreUB {x steps rest ty fp v hfp hs m b lv path e off sty c al}
+    (h₁ : X.act.locals x = some b)
+    (h₂ : X.act.localVar x = some lv)
+    (h₃ : steps.toList = .store path e :: rest)
+    (h₄ : subobject X.L.target (X.L.comps X.act.unit) (X.L.enums X.act.unit) lv.type path.toList = some (off, sty))
+    (h₅ : accessOf X.L.target (X.L.enums X.act.unit) sty = some (c, al))
+    (h₆ : sty.quals.volatile = false)
+    (h₇ : (¬ ∃ m', m.Initialise c al (.blk b off .whole) v b off m'))
+    (h₈ : LitSlots x ty hs) :
+    RedUBSim K X (.op (.compoundLit x steps) ty (.val .void fp :: .val v hfp :: hs)) m := by
+  intro _ _ _ _ hf
+  simp [rfragOK, rfragList, NodeOK', NodeOK, ConvOK] at hf
+
+theorem RedUBSim.litStoreBFUB {x steps rest ty fp v hfp hs m b lv path e off bf}
+    (h₁ : X.act.locals x = some b)
+    (h₂ : X.act.localVar x = some lv)
+    (h₃ : steps.toList = .store path e :: rest)
+    (h₄ : bfSubobject X.L.target (X.L.comps X.act.unit) (X.L.enums X.act.unit) lv.type path.toList = some (off, bf))
+    (h₅ : (¬ ∃ z m', v = .int z ∧ BFInit m b off bf ∧ (bfFromFloat e = true → bfWrap bf z = z) ∧ m.BFWrite bf b off z m'))
+    (h₆ : (bfIndetVal v = true → ¬ ∃ z m', BFInit m b off bf ∧ bfWrap bf z = z ∧ m.BFWrite bf b off z m'))
+    (h₇ : LitSlots x ty hs) :
+    RedUBSim K X (.op (.compoundLit x steps) ty (.val .void fp :: .val v hfp :: hs)) m := by
+  intro _ _ _ _ hf
+  simp [rfragOK, rfragList, NodeOK', NodeOK, ConvOK] at hf
+
+theorem RedUBSim.litZeroBFUB {x steps rest ty fp h hs m b lv path off bf}
+    (h₁ : X.act.locals x = some b)
+    (h₂ : X.act.localVar x = some lv)
+    (h₃ : steps.toList = .zero path :: rest)
+    (h₄ : bfSubobject X.L.target (X.L.comps X.act.unit) (X.L.enums X.act.unit) lv.type path.toList = some (off, bf))
+    (h₅ : BFInit m b off bf)
+    (h₆ : (∀ blk, m.blocks b = some blk → m.FragsInBlock (bfKept bf 0 (Mem.bfBytes blk bf off))))
+    (h₇ : (¬ ∃ m', m.BFWrite bf b off 0 m'))
+    (h₈ : LitSlots x ty hs) :
+    RedUBSim K X (.op (.compoundLit x steps) ty (.val .void fp :: h :: hs)) m := by
+  intro _ _ _ _ hf
+  simp [rfragOK, rfragList, NodeOK', NodeOK, ConvOK] at hf
+
+theorem RedUBSim.sqrtOperand {args nm fe ty v fp m}
+    (h₁ : (∀ a, v ≠ .f64 a)) :
+    RedUBSim K X (.op (.builtin .sqrt args nm fe) ty [.val v fp]) m := by
+  intro _ _ _ _ hf
+  simp [rfragOK, rfragList, NodeOK', NodeOK, ConvOK] at hf
+
+theorem RedUBSim.volObj {r m p t e c al b off blk}
+    (h₁ : accessed r = some (p, t, e))
+    (h₂ : t.quals.volatile = false)
+    (h₃ : ¬ EntryRead X r)
+    (h₄ : volAccessOf X.L.target (X.L.enums X.act.unit) t = some (c, al))
+    (h₅ : m.Resolve (m.norm p) c.size al b off)
+    (h₆ : m.blocks b = some blk)
+    (h₇ : VolTouch X e blk off c.size (fun _ => 255))
+    (h₈ : (RedInSlice X.L.target (X.L.enums X.act.unit) r ∨ NullptrRedex r)) :
+    RedUBSim K X r m := by
+  intro V rv hM hE hf
+  obtain ⟨pv, ha, hp⟩ := erel_accessed hE hf h₁
+  obtain ⟨cs, hv, -⟩ := hM.blocks_some h₆
+  exact .volObj ha h₂ (fun he => h₃ (erel_entryRead hE he)) h₄ (hM.resolve₀ hp h₅) hv h₇
+    (h₈.imp hE.redInSlice hE.nullptrRedex)
+
+theorem RedUBSim.volCopy {args nm fe ty d s n fd fs fn m q a b off blk}
+    (h₁ : 0 < n.toNat)
+    (h₂ : (q = d ∧ a = args.toList[0]? ∨ q = s ∧ a = args.toList[1]?))
+    (h₃ : m.Resolve (m.norm q) n.toNat 1 b off)
+    (h₄ : m.blocks b = some blk)
+    (h₅ : VolTouch X (a.bind addrObj) blk off n.toNat (fun _ => 255)) :
+    RedUBSim K X (.op (.builtin .memcpy args nm fe) ty [.val (.ptr d) fd, .val (.ptr s) fs, .val (.int n) fn]) m := by
+  intro _ _ _ _ hf
+  simp [rfragOK, rfragList, NodeOK', NodeOK, ConvOK] at hf
+
+theorem RedUBSim.volBitField {r m x c i bty p bf b o blk}
+    (h₁ : bfAccessed r = some (x, c, i, bty, p))
+    (h₂ : bty.quals.volatile = false)
+    (h₃ : BFAt (X.L.comps X.act.unit) m c i p bf b o)
+    (h₄ : m.blocks b = some blk)
+    (h₅ : BFTouch X x c i blk bf o)
+    (h₆ : BFRedex X.L.target (X.L.enums X.act.unit) r) :
+    RedUBSim K X r m := by
+  intro _ _ _ _ hf
+  rw [bfRedex_not_frag h₆] at hf; cases hf
+
+theorem RedUBSim.volVa {r m p a b off blk}
+    (h₁ : (p, a) ∈ vaAccessed r)
+    (h₂ : m.Resolve (m.norm p) vaListSize 8 b off)
+    (h₃ : m.blocks b = some blk)
+    (h₄ : VolTouch X (a.bind addrObj) blk off vaListSize (fun _ => 255))
+    (h₅ : RedInSlice X.L.target (X.L.enums X.act.unit) r) :
+    RedUBSim K X r m := by
+  intro _ _ _ _ hf
+  rw [vaAccessed_not_frag h₁] at hf; cases hf
+
+theorem RedUBSim.volVaArg {ap ty p fp m m₁ c bq oq m₂ blk}
+    (h₁ : Mem.RevealMore m m₁)
+    (h₂ : VaArgLoad X m₁ p ty c bq oq m₂)
+    (h₃ : m₂.blocks bq = some blk)
+    (h₄ : VolTouch X none blk oq c.size (fun _ => 255))
+    (h₅ : RedInSlice X.L.target (X.L.enums X.act.unit) (.op (.vaArg ap) ty [.val (.ptr p) fp])) :
+    RedUBSim K X (.op (.vaArg ap) ty [.val (.ptr p) fp]) m := by
+  intro _ _ _ _ hf
+  simp [rfragOK, rfragList, NodeOK', NodeOK, ConvOK] at hf
+
+theorem RedUBSim.vaArgBad {ap ty p fp m m₁ Ck}
+    (h₁ : Mem.RevealMore m m₁)
+    (h₂ : VaArgRead X m₁ p ty Ck)
+    (h₃ : ¬ Ck)
+    (h₄ : RedInSlice X.L.target (X.L.enums X.act.unit) (.op (.vaArg ap) ty [.val (.ptr p) fp])) :
+    RedUBSim K X (.op (.vaArg ap) ty [.val (.ptr p) fp]) m := by
+  intro _ _ _ _ hf
+  simp [rfragOK, rfragList, NodeOK', NodeOK, ConvOK] at hf
+
+theorem RedUBSim.volAgg {r m p t e c n al b off blk}
+    (h₁ : accessed r = some (p, t, e))
+    (h₂ : t.quals.volatile = false)
+    (h₃ : ¬ VolIn (X.L.comps X.act.unit) t)
+    (h₄ : t.ty = .composite c)
+    (h₅ : objSize X.L.target (X.L.comps X.act.unit) (X.L.enums X.act.unit) t.ty = some n)
+    (h₆ : objAlign X.L.target (X.L.comps X.act.unit) (X.L.enums X.act.unit) t.ty = some al)
+    (h₇ : m.Resolve (m.norm p) n al b off)
+    (h₈ : (∀ l q ty kids, r = .op (.assign l q) ty kids → LaidOut X.L.target (X.L.comps X.act.unit) (X.L.enums X.act.unit) t.ty))
+    (h₉ : m.blocks b = some blk)
+    (h₁₀ : VolTouchAgg X e blk off n) :
+    RedUBSim K X r m := by
+  intro V rv hM hE hf
+  obtain ⟨pv, ha, hp⟩ := erel_accessed hE hf h₁
+  obtain ⟨cs, hv, -⟩ := hM.blocks_some h₉
+  refine .volAgg ha h₂ h₃ h₄ h₅ h₆ (hM.resolve₀ hp h₇) (fun l q ty kids e => ?_) hv h₁₀
+  subst e
+  obtain ⟨ks, rfl⟩ := erel_op_inv' hE
+  exact h₈ l q ty ks rfl
+
+end
+
 end VerifiedCC.Logic.VCG
