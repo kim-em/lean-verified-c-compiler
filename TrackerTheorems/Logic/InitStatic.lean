@@ -413,7 +413,7 @@ theorem initMem_frag_blk (hm : InitMem L m) {b : Nat} {blk : Block} {i : Nat} {p
 that name none (`initMem_frag_blk`, `InitMem.extCalls`). -/
 theorem initMem_noAmbAt (hm : InitMem L m) {cs : List PlaceCon} (hca : ConsNoAmb cs) (b₁ b₂ : BlockId) (j : Nat) :
     ¬ ({ m with constraints := cs } : Mem).AmbAt b₁ b₂ j := by
-  rintro (⟨b, blk, i, s, k, hb, -, hobj, hi, hc⟩ | ⟨c, hc, hp⟩ | ⟨f, h, cs', hf, -⟩)
+  rintro (⟨b, blk, i, s, k, hb, -, hobj, hi, hc⟩ | ⟨c, hc, -, hp⟩ | ⟨f, h, cs', hf, -⟩)
   · obtain ⟨_, _, he⟩ := initMem_frag_blk hm hb hobj hi hc; cases he
   · rcases hp with hp | hp
     · exact (hca c hc b₁ b₂ j).1 hp

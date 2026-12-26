@@ -439,6 +439,8 @@ import TrackerTheorems.VCG.Examples.AssignLCS
 import TrackerTheorems.VCG.AssignCS
 import TrackerTheorems.VCG.Examples.AssignCS
 import TrackerTheorems.VCG.FrameObs
+import TrackerTheorems.VCG.AmbNull
+import TrackerTheorems.VCG.Examples.AmbNull
 import TrackerTheorems.VCG.PtrEq
 import TrackerTheorems.VCG.Examples.PtrEq
 import TrackerTheorems.VCG.Examples.ReachEntryBig
@@ -481,6 +483,9 @@ import TrackerTheorems.VCG.ReachIncStmt
 import TrackerTheorems.VCG.ReachPtrStmt
 import TrackerTheorems.VCG.FrameStore
 import TrackerTheorems.VCG.ReachMember
+import TrackerTheorems.VCG.Changes
+import TrackerTheorems.VCG.CompoundLt
+import TrackerTheorems.VCG.AssignChainLt
 import TrackerTheorems.VCG.ReachStore
 import TrackerTheorems.Logic.KeepsOn
 import TrackerTheorems.VCG.CallFrame
