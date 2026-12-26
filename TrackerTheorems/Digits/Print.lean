@@ -69,9 +69,10 @@ theorem storeMem {c : BlockId} (hc : c ∈ [bB, bL, bP]) (n : Nat) (v : Int) :
     PIn L E u bB bL bP m₁ (VerifiedCC.Logic.storeMem M c n v) :=
   ⟨h.gf.storeMem hc n v, h.ok.storeMem ((h.gc he).privF hc) n v, h.ext.of_ext storeMem_extCalls'⟩
 
-theorem setMem {c : BlockId} (hc : c ∈ [bB, bL, bP]) (off : Nat) (bs : List AByte) :
+theorem setMem {c : BlockId} (hc : c ∈ [bB, bL, bP]) (off : Nat) (bs : List AByte)
+    (hbs : AmbJoin M (BytesAmb bs) := by amb_none) :
     PIn L E u bB bL bP m₁ (VerifiedCC.Logic.setMem M c off bs) :=
-  ⟨h.gf.setMem hc off bs, h.ok.setMem ((h.gc he).privF hc) off bs, h.ext.of_ext setMem_extCalls⟩
+  ⟨h.gf.setMem hc off bs, h.ok.setMem ((h.gc he).privF hc) off bs hbs, h.ext.of_ext setMem_extCalls⟩
 
 theorem keeps (hk : Keeps M M') (hok : MemOK M') : PIn L E u bB bL bP m₁ M' :=
   ⟨h.gf.trans (GF.of_keeps hk (h.lt he)), hok, h.ext.of_ext hk.ext⟩
