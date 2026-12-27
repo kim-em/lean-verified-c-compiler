@@ -657,7 +657,7 @@ theorem reach_zeroCmp (hIK : IKeep I K) (hz : ZFn ⟨L, a⟩ m lv b off al) (ho 
     ?_ ?_ ?_ hI ?_ _ _ .src
   · intro r m' h
     cases h with
-    | val => exact Kept.of_blocks rfl
+    | val => exact Kept.of_blocks rfl (Nat.le_refl _)
     | _ => exact Kept.refl _
   · intro r m' h hd; exact step_ZC_exists hz ho hnb h hd
   · intro r m' h hd l s hs; exact step_ZC hz ho hnb h hd hc hs
