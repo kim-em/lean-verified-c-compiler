@@ -9,7 +9,8 @@ import VerifiedCCLogic.IncAsg
 
 lvcc's `exec_cmpInc` (`VerifiedCCLogic/IncCmp.lean`) covers `I op c` for a
 constant `c`. nauty's `nextelement` tests `++w == m`, whose right operand
-reads a variable. This file covers `I op R` for any pure `R` whose reads
+reads a variable. This file covers `I op R`, an integer comparison, for any pure `R` of
+integer value (`pureVal`) whose reads
 avoid `I`'s variable (`LoadsAvoid`) and whose values agree before and after
 `I`'s store (`ValsAgree`), after `exec_asgInc`'s method
 (`VerifiedCCLogic/IncAsg.lean`): `R` may be evaluated before or after the
@@ -18,8 +19,10 @@ store, which may be made at once or deferred past the comparison.
 The forms (`CF`): the source; the node over `I`'s forms (`IFv`, before its
 store) and `R`'s; the node with `I`'s value, the store made (`vd`); the
 node under `I`'s pending store (`lift`); the comparison's value under the
-store (`pval`); the value, the store made (`done`). Every execution reaches
-the comparison of `I`'s value with `R`'s, the store made (`exec_cmpIncV`).
+store (`pval`); the value, the store made (`done`). Under `ICS.OK` and a
+continuation that is not an `asm` operand's (`NotAsm`), every execution
+reaches the comparison of `I`'s value with `R`'s, the store made
+(`exec_cmpIncV`).
 -/
 
 namespace VerifiedCC.Logic.VCG
@@ -219,8 +222,9 @@ end
 section
 variable {L : Linked} {a : Act} {M : Mem}
 
-/-- The comparison node is inert when its operands, once both done, are
-integers whose footprints do not conflict. -/
+/-- The comparison node is inert when its comparison is of integers
+(`cmpIsInt kc`) and its operands, once both done, are integers whose
+footprints do not conflict. -/
 theorem inert_cmpV {o : CmpOp} {kc : CmpKind} {A B : Ast.Expr} {fe : Bool} {ty : QualType} {k₀ k₁ : RExpr}
     (hk : cmpIsInt kc) (hv : ∀ f₁ f₂, k₀.done = some f₁ → k₁.done = some f₂ →
       ∃ x y, k₀ = .val (.int x) f₁ ∧ k₁ = .val (.int y) f₂ ∧ NoConflict [f₁, f₂]) :
@@ -499,7 +503,8 @@ section
 variable {L : Linked} {E : EnvSpec} {log : List Event} {a : Act} {m : Mem} {S : ICS}
 
 /-- **`I op R` evaluates silently** to the comparison of `I`'s value with
-`R`'s, `I`'s store made. -/
+`R`'s, `I`'s store made, under `S.OK` and a continuation that is not an
+`asm` operand's. -/
 theorem exec_cmpIncV (hS : S.OK L a m) {ec : ExprCont} {k : Cont} {stk : List Frame} (hc : NotAsm ec) :
     Exec L E log (fun st => ∃ fp, st = .expr (.val (.int (S.z L.target)) fp) ec k a stk (S.mS L.target m))
       (.expr (.src S.E) ec k a stk m) := by

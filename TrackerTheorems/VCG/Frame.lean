@@ -18,14 +18,21 @@ and its value (`SV`: an integer, a pointer, or none known). The memory
 is sound (`MemOK`). A read or write at a type checks the type has the
 slot's layout (`LayOK`).
 
-* The value of a read of a slot's variable is the slot's (`Fr0.pureVal`,
-  `Fr0.ptrVal`, through `Fr0.readVal`).
-* An assignment to an integer slot (`Fr0.asg`, `Fr0.store`) and a
-  declaration with no initialiser (`Fr0.reset`) update the slot.
+* The value of a read of a slot's variable is the slot's (`Fr0.pureVal`
+  through `Fr0.readVal` for an integer, `Fr0.ptrVal` through `readPtr`
+  and `ptrCellAt` for a pointer).
+* An assignment to an integer slot: `Fr0.asg` gives the assignment's
+  premises (`Asg`) in the memory before it, and `Fr0.store` the frame
+  after it with the slot updated; a declaration with no initialiser
+  (`Fr0.reset`) updates the slot.
+* Writes to the caller's objects have no statement rule: a proof that
+  updates the caller's memory and the current one alike gets the
+  frame's chain by `Chain.setMem_lt`, and must itself show `MemOK` of the
+  new memory and that the tracked slots are kept.
 * Entering a block (`Fr0.alloc`) opens a scope with a slot per object;
   its end (`Fr0.pop`) closes it and drops them. With no scope left the
-  caller's memory is kept (`Fr0.done`); the scopes a `return` frees are
-  `Fr0.scopes`, so `Fr0.ret` gives `Keeps` and `MemOK` of the returned
+  caller's memory is kept (`Fr0.close`); the scopes a `return` frees are
+  `scopesOf`, so `Fr0.ret` gives `Keeps` and `MemOK` of the returned
   memory.
 * The entry of a function (`Fr0.entry`) opens the parameters' scope.
 
@@ -73,7 +80,11 @@ structure Slot where
   lay : Lay
   v : SV
 
-/-- The layout of an lvalue of type `ty`. -/
+/-- The layout of a scalar lvalue of type `ty`, the access of a whole
+slot's read or write. No such access names an object slot (`obj`) as a
+whole: its bytes are written through its members and elements
+(`reach_vcg_assignObj`), and its size and alignment come from the
+declaration (`DeclsOK`, `LocalObj`). -/
 def LayOK (L : Linked) (A : Act) (ty : QualType) : Lay → Prop
   | .int n sg al => intTy ty = true ∧ accessOf L.target (L.enums A.unit) ty = some (.int n sg, al)
   | .ptr => ptrTy ty = true ∧ accessOf L.target (L.enums A.unit) ty = some (.ptr, 8)
@@ -116,7 +127,8 @@ abbrev Fr0 (L : Linked) (m₀ : Mem) (sc : List (BlockId × Nat)) (A : Act) (σ 
 /-- The slot named `x`. -/
 def lookL (σ : List Slot) (x : String) : Option Slot := σ.find? (·.x == x)
 
-/-- The slots with the one named `x` given the value `v`. -/
+/-- The slots named `x` given the value `v` (every one; in a valid frame's
+list there is at most one). -/
 def updL (σ : List Slot) (x : String) (v : SV) : List Slot :=
   σ.map fun s => if s.x = x then { s with v := v } else s
 
@@ -672,7 +684,8 @@ def bounds (S : List Scope) : List (BlockId × Nat) := (S.map fun s => (s.c, s.k
 def scopes (S : List Scope) : List BlockId := (S.map fun s => List.range' s.c s.k).flatten
 
 /-- **The symbolic frame** (module documentation): the scopes `S`,
-innermost first, each with the slots of its objects. -/
+innermost first, each with the slots it tracks (`Fr0B.entry` and
+`Fr0B.alloc` give each object of the scope its slot). -/
 structure FrB (heap : Bool) (L : Linked) (m₀ : Mem) (A : Act) (S : List Scope) (M : Mem) : Prop where
   base : Fr0B heap L m₀ (bounds S) A (flat S) M
   within : ∀ s ∈ S, ∀ x ∈ s.σ, s.c ≤ x.b ∧ x.b < s.c + s.k
@@ -687,7 +700,8 @@ abbrev Fr (L : Linked) (m₀ : Mem) (A : Act) (S : List Scope) (M : Mem) : Prop 
 /-- The slot named `x`, the innermost. -/
 def look (S : List Scope) (x : String) : Option Slot := lookL (flat S) x
 
-/-- The slots with the one named `x` given the value `v`. -/
+/-- `updL` in every scope: the slots named `x` given the value `v` (in a
+valid frame, one slot). -/
 def upd (S : List Scope) (x : String) (v : SV) : List Scope := S.map fun s => { s with σ := updL s.σ x v }
 
 @[simp] theorem flat_nil : flat [] = [] := rfl
@@ -741,6 +755,17 @@ theorem FrB.setMem (hF : FrB heap L m₀ A S M) {s : Slot} (hs : look S s.x = so
 it sound): the frame holds in its memory. -/
 theorem FrB.keeps (hF : FrB heap L m₀ A S M) {M' : Mem} (hk : Keeps M M') (hok : MemOK M') : FrB heap L m₀ A S M' :=
   ⟨hF.base.keeps hk hok, hF.within⟩
+
+/-- **A run that kept the memory in the frame's mode** (`KeepsB heap`:
+`KeepsH` at the heap mode, an output-only call's): the frame holds in its
+memory. -/
+theorem FrB.keepsB (hF : FrB heap L m₀ A S M) {M' : Mem} (hk : KeepsB heap M M') (hok : MemOK M') :
+    FrB heap L m₀ A S M' :=
+  ⟨⟨hok, hF.base.chain.keepsEndB hk, fun s hs => by
+    have h := hF.base.slots s hs
+    exact ⟨h.loc, h.vol, h.val.of_blocks (hk.old _ (by
+      obtain ⟨c, k, hck, h1, h2⟩ := hF.base.live s hs
+      have := (hF.base.chain.bounds c k hck).2; bomega))⟩, hF.base.live, hF.base.nodup⟩, hF.within⟩
 
 /-- **The value of an integer slot's variable.** -/
 theorem FrB.readVal (hF : FrB heap L m₀ A S M) {x : String} {s : Slot} (hl : look S x = some s) {n : Nat} {sg : Bool}
@@ -850,5 +875,126 @@ theorem FrB.entry {u : Nat} {A₀ : Act} {m : Mem} {ps : List Param} {vs : List 
     exact entrySlots_b ps vs ls m.next y hy
 
 end
+
+/-! ### Blocks a statement leaves alone -/
+
+/-- **The continuation's memory is `M`**: an equation given a name, so that
+`c_vcg` keeps it as it is (neither substituted nor read as a branch's
+condition) while a proof can still use it (`AtMem.eq`). -/
+def AtMem (M M' : Mem) : Prop := M' = M
+
+theorem AtMem.eq {M M' : Mem} (h : AtMem M M') : M' = M := h
+
+
+/-- A memory with its blocks, `next` and `clock` erased: what a
+deterministic statement step (a store, a block's allocation, a scope's
+close) leaves as it was. -/
+def stepRest (M : Mem) : Mem := { M with blocks := fun _ => none, next := 0, clock := 0 }
+
+theorem stepRest_update (M : Mem) (b : BlockId) (blk : Block) : stepRest (M.update b blk) = stepRest M := rfl
+
+theorem stepRest_freeAll : ∀ (M : Mem) (bs : List BlockId), stepRest (M.freeAll bs) = stepRest M
+  | _, [] => rfl
+  | M, b :: bs => by
+    simp only [Mem.freeAll]
+    split
+    · rw [stepRest_freeAll]; rfl
+    · exact stepRest_freeAll M bs
+
+theorem stepRest_storeMem (M : Mem) (b : BlockId) (n : Nat) (v : Int) :
+    stepRest (VerifiedCC.Logic.storeMem M b n v) = stepRest M := by
+  unfold VerifiedCC.Logic.storeMem; split <;> rfl
+
+theorem stepRest_setMem (M : Mem) (b : BlockId) (off : Nat) (bs : List AByte) :
+    stepRest (VerifiedCC.Logic.setMem M b off bs) = stepRest M := by
+  unfold VerifiedCC.Logic.setMem; split <;> rfl
+
+/-- A call's entry memory (`pushArgs`) has every field but the blocks,
+`next` and `clock` of the caller's: so `AtMem (pushArgs ..) M'` gives the
+continuation the caller's counter and call record. -/
+theorem stepRest_pushArgs (dt : QualType → DeclTy) : ∀ (m : Mem) (ps : List Param) (vs : List Val),
+    stepRest (pushArgs dt m ps vs) = stepRest m
+  | m, p :: ps, v :: vs => by
+    rw [pushArgs, stepRest_pushArgs dt _ ps vs]
+    cases v <;> simp only [pushVal, pushCell, pushPtr, storePtrMem, stepRest_storeMem, stepRest_setMem] <;> rfl
+  | _, [], _ => rfl
+  | _, _ :: _, [] => rfl
+
+/-- **The blocks below `M.next` other than `X` are as they were in `M'`**:
+what a statement rule's continuation knows of the memory beyond the
+frame's slots, so facts about untracked bytes (a heap block's, an object
+slot's) survive the statement, and every field of the memory but its
+blocks, `next` and `clock` is as it was (`rest`: the ambiguity counter,
+choices and constraints, the external-call record, the variadic areas),
+so a later `malloc` or ambiguity draw still sees the counter it had. -/
+structure KeptOut (X : List BlockId) (M M' : Mem) : Prop where
+  blocks : ∀ b, b < M.next → b ∉ X → M'.blocks b = M.blocks b
+  rest : stepRest M' = stepRest M
+
+namespace KeptOut
+
+theorem refl (X : List BlockId) (M : Mem) : KeptOut X M M := ⟨fun _ _ _ => rfl, rfl⟩
+
+theorem of_ne {X : List BlockId} {M M' : Mem} (h : ∀ b, b ∉ X → M'.blocks b = M.blocks b)
+    (hr : stepRest M' = stepRest M) : KeptOut X M M' :=
+  ⟨fun b _ hb => h b hb, hr⟩
+
+theorem mono {X Y : List BlockId} {M M' : Mem} (h : KeptOut X M M') (hXY : ∀ b ∈ X, b ∈ Y) : KeptOut Y M M' :=
+  ⟨fun b hb hY => h.blocks b hb fun hX => hY (hXY b hX), h.rest⟩
+
+theorem trans {X Y : List BlockId} {M M₁ M₂ : Mem} (h₁ : KeptOut X M M₁) (h₂ : KeptOut Y M₁ M₂)
+    (hle : M.next ≤ M₁.next) : KeptOut (X ++ Y) M M₂ :=
+  ⟨fun b hb hXY => by
+    rw [h₂.blocks b (Nat.lt_of_lt_of_le hb hle) fun h => hXY (List.mem_append_right _ h),
+      h₁.blocks b hb fun h => hXY (List.mem_append_left _ h)], h₂.rest.trans h₁.rest⟩
+
+/-- An integer read of a block the statement left alone is as it was. -/
+theorem cellValAt {X : List BlockId} {M M' : Mem} (h : KeptOut X M M') {b : BlockId} (hb : b < M.next) (hX : b ∉ X)
+    (off n : Nat) (s : Bool) (al : Nat) : cellValAt M' b off n s al = cellValAt M b off n s al :=
+  cellValAt_eqB (h.blocks b hb hX) off n s al
+
+theorem ambNext {X : List BlockId} {M M' : Mem} (h : KeptOut X M M') : M'.ambNext = M.ambNext :=
+  (congrArg Mem.ambNext h.rest : (stepRest M').ambNext = (stepRest M).ambNext)
+
+theorem ambChoice {X : List BlockId} {M M' : Mem} (h : KeptOut X M M') : M'.ambChoice = M.ambChoice :=
+  (congrArg Mem.ambChoice h.rest : (stepRest M').ambChoice = (stepRest M).ambChoice)
+
+theorem ambRep {X : List BlockId} {M M' : Mem} (h : KeptOut X M M') : M'.ambRep = M.ambRep :=
+  (congrArg Mem.ambRep h.rest : (stepRest M').ambRep = (stepRest M).ambRep)
+
+theorem constraints {X : List BlockId} {M M' : Mem} (h : KeptOut X M M') : M'.constraints = M.constraints :=
+  (congrArg Mem.constraints h.rest : (stepRest M').constraints = (stepRest M).constraints)
+
+theorem extCalls {X : List BlockId} {M M' : Mem} (h : KeptOut X M M') : M'.extCalls = M.extCalls :=
+  (congrArg Mem.extCalls h.rest : (stepRest M').extCalls = (stepRest M).extCalls)
+
+theorem choiceOf {X : List BlockId} {M M' : Mem} (h : KeptOut X M M') (i : Nat) : M'.choiceOf i = M.choiceOf i := by
+  simp only [Mem.choiceOf, h.ambChoice, h.ambRep]
+
+end KeptOut
+
+theorem keptOut_storeMem (M : Mem) (b : BlockId) (n : Nat) (v : Int) : KeptOut [b] M (storeMem M b n v) :=
+  KeptOut.of_ne (fun _ hb => storeMem_blocks_ne (by simpa using hb)) (stepRest_storeMem _ _ _ _)
+
+theorem keptOut_setMem (M : Mem) (b : BlockId) (off : Nat) (bs : List AByte) :
+    KeptOut [b] M (VerifiedCC.Logic.setMem M b off bs) :=
+  KeptOut.of_ne (fun _ hb => setMem_blocks_ne (by simpa using hb)) (stepRest_setMem _ _ _ _)
+
+theorem ResetOf.keptOut {M M' : Mem} {b : BlockId} {n : Nat} (h : ResetOf M b n M') : KeptOut [b] M M' :=
+  KeptOut.of_ne (fun _ hb => resetOf_blocks_ne h (by simpa using hb))
+    (by rcases h with rfl | ⟨_, -, -, -, rfl⟩ <;> rfl)
+
+theorem keptOut_freeAll (M : Mem) (bs : List BlockId) : KeptOut bs M (M.freeAll bs) :=
+  KeptOut.of_ne (fun _ hb => freeAll_blocks_notMem M bs hb) (stepRest_freeAll M bs)
+
+/-- A block's objects allocated leave every older block alone. -/
+theorem _root_.VerifiedCC.C.AllocLocals.keptOut {L : Linked} {a a' : Act} {m m' : Mem} {xs : List String} {bs : List BlockId}
+    (h : AllocLocals L a m xs a' m' bs) : KeptOut [] m m' := by
+  induction h with
+  | nil => exact KeptOut.refl _ _
+  | cons _ _ _ _ ih =>
+    refine ⟨fun b hb _ => ?_, ?_⟩
+    · rw [ih.blocks b (by rw [alloc_next]; bomega) (List.not_mem_nil), alloc_blocks_ne (by bomega)]
+    · rw [ih.rest]; rfl
 
 end VerifiedCC.Logic.VCG

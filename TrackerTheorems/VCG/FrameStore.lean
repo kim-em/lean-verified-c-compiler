@@ -82,8 +82,7 @@ theorem FrB.setMemAt (hF : FrB heap L m₀ A S M) {b : BlockId} {bs : List AByte
 /-- **A write into a block below the entry memory's `next`**, keeping
 the memory sound (`FrB.setMem_lt`, widened to `StoreOK`). -/
 theorem FrB.setMemS_lt (hF : FrB heap L m₀ A S M) {b : BlockId} (hb : b < m₀.next) {bs : List AByte}
-    (hst : StoreOK M b bs) (off : Nat)
-    (hbs : AmbJoin M (BytesAmb bs) := by amb_none) :
+    (hst : StoreOK M b bs) (off : Nat) (hbs : AmbJoin M (BytesAmb bs) := by amb_none) :
     FrB heap L (VerifiedCC.Logic.setMem m₀ b off bs) A S (VerifiedCC.Logic.setMem M b off bs) :=
   hF.setMemAt hst (fun s hs e => absurd e (by have := hF.slot_ge hs; bomega)) off hbs
 
@@ -94,8 +93,7 @@ def HeapBlock (M : Mem) (b : BlockId) : Prop := ∃ blk, M.blocks b = some blk �
 memory sound: no slot's block is one (slots are the units' private
 blocks). -/
 theorem FrB.setMem_heap (hF : FrB heap L m₀ A S M) {b : BlockId} (hh : HeapBlock M b) {bs : List AByte}
-    (hst : StoreOK M b bs) (off : Nat)
-    (hbs : AmbJoin M (BytesAmb bs) := by amb_none) :
+    (hst : StoreOK M b bs) (off : Nat) (hbs : AmbJoin M (BytesAmb bs) := by amb_none) :
     FrB heap L (VerifiedCC.Logic.setMem m₀ b off bs) A S (VerifiedCC.Logic.setMem M b off bs) := by
   refine hF.setMemAt hst (fun s hs e => ?_) off hbs
   obtain ⟨c, k, hck, h1, h2⟩ := hF.base.live s hs
@@ -106,8 +104,7 @@ theorem FrB.setMem_heap (hF : FrB heap L m₀ A S M) {b : BlockId} (hh : HeapBlo
 
 /-- **A write into an object slot's block**: it is not shared. -/
 theorem FrB.setMem_obj (hF : FrB heap L m₀ A S M) {x : String} {s : Slot} (hl : look S x = some s) {n al : Nat}
-    (hlay : s.lay = .obj n al) (off : Nat) (bs : List AByte)
-    (hbs : AmbJoin M (BytesAmb bs) := by amb_none) :
+    (hlay : s.lay = .obj n al) (off : Nat) (bs : List AByte) (hbs : AmbJoin M (BytesAmb bs) := by amb_none) :
     FrB heap L (VerifiedCC.Logic.setMem m₀ s.b off bs) A S (VerifiedCC.Logic.setMem M s.b off bs) := by
   obtain ⟨hs, -⟩ := lookL_mem hl
   obtain ⟨c, k, hck, h1, h2⟩ := hF.base.live s hs
