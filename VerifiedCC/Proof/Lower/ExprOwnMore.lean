@@ -36,8 +36,9 @@ the `set`s after an operate-then-fetch read-modify-write's `armw`
 heads are `ExprFlt.lean`'s. These heads and `own_headOK` hold at any `bf`
 of the invariant and the typing (BF-4b-iii-a-2): a bit-field load's head
 is `BfHead.head_bfload`'s, given its volatile condition (`BfLoadVolOK`),
-and a bit-field store's (`OwnAt.bfassign`) is left out by a premise
-until BF-4b-iii-b.
+a bit-field store's `BfHead.head_bfassign`'s (BF-4b-iii-b), given its
+volatile condition and, until ledger 236 is answered, that its value
+is no indeterminate one, and its read-back's `head_valBfRead`'s.
 
 Owner: lane A (`Lower.correct`).
 -/
@@ -443,12 +444,13 @@ theorem OwnAt.toMR {fl : Bool} {k n c r n'} (h : OwnAt X G ρ m fl k n c r n') :
   | armwNewArm hA hop hct hb hwc hk hp hrp hn h₂ hev hre har =>
     exact .armwNewArm hA hop hct hb hwc hk hp hrp hn h₂ hev hre har
   | valSets hs hty hw hx hn => exact .valSets hs hty hw hx hn
+  | valBfRead h₁ h₂ h₃ h₄ h₅ h₆ => exact .valBfRead h₁ h₂ h₃ h₄ h₅ h₆
   | bfload hl hb => simpa using MRAt.bfload hl hb
   | bfassign hl hb hr => simpa using MRAt.bfassign hl hb hr (.inl rfl)
   | bfcompound hl hb hr h₂ hk har => simpa using MRAt.bfcompound hl hb hr (.inl rfl) h₂ hk har
   | bfincDec hl hb h₂ hk => simpa using MRAt.bfincDec hl hb h₂ hk
 
-/-! ### Every `OwnAt` head but a combined redex, `__builtin_trap()`, a volatile access, an atomic operation and a bit-field store -/
+/-! ### Every `OwnAt` head but a combined redex, `__builtin_trap()`, a volatile access and an atomic operation -/
 
 /-- The combined redexes (`compoundAssign`, `incDec` and their pointer
 forms, floating ones included): their load enters the mid-stage
@@ -477,10 +479,12 @@ failure when its own checks fail) and an atomic operation (`hna`,
 `AtomHead`: `exprCode_atomStep`) has `HeadOKAt`**, at either flag (a member designator's
 address is `OwnLAt`'s, `ownL_step`), and at any `bf` of the invariant and
 the typing. At `bf := true` a bit-field load's head is `head_bfload`'s,
-given its volatile condition (`hbfv`, `BfLoadVolOK`), and a bit-field
-store's head (`OwnAt.bfassign`, whose first statement is a `bfstore`) is
-left out (`hbfs`) until BF-4b-iii-b; the bit-field compound assignments
-and `++`/`--` are combined redexes (`hnc`). -/
+given its volatile condition (`hbfv`, `BfLoadVolOK`), a bit-field
+store's (`OwnAt.bfassign`) is `head_bfassign`'s, given its volatile
+condition and that its value is no indeterminate one (`hbfa`; the
+latter, ledger 236's, temporary), and a read-back still to run
+(`OwnAt.valBfRead`) is `head_valBfRead`'s; the bit-field compound
+assignments and `++`/`--` are combined redexes (`hnc`). -/
 theorem own_headOK {bf : Bool} {am : Bool} {fl : Bool} {vo : Bool} {fl₀ : Bool} (hP : StepPartsAt fl₀) {k n s rest r n'} (henv : NodeEnv X G L a k m) (hE : X.P.enums = Y.P.enums) (hg : GRAt L a bf k)
     (ht : TRAt Y ⟨fl, vo, false, am⟩ k bf) (ho : OwnAt X G ρ m fl k n (s :: rest) r n') (hnc : ¬ CombinedHead k) (hh : s ≠ .trap)
     (hvl : ∀ i, s = .instr i → Cfg.isVol i = false := by intro _ h; cases h; rfl)
@@ -489,7 +493,10 @@ theorem own_headOK {bf : Bool} {am : Bool} {fl : Bool} {vo : Bool} {fl₀ : Bool
       k = .op (.conv .lvalue (.mk (.bitField x c' i) bty c₀ l₀) cf fe rp) ty [.op (.bitField x c' i) bty [k₀]] →
       s = .instr (.bfload (⟨n₁⟩ : Temp (.int w sg)) p bo sz) → BfLoadVolOK L a G ρ m x c' i p bo := by
       intro h; cases h)
-    (hbfs : bf = true → ∀ {w sg} (p : Expr .ptr) (v : Expr (.int w sg)) bo sz b, s ≠ .instr (.bfstore p v bo sz b) := by
+    (hbfa : bf = true → ∀ {rv ty x c' i bty c₀ l₀ kl kr p bo sz w sg} {v : Expr (.int w sg)},
+      k = .op (.assign (.mk (.bitField x c' i) bty c₀ l₀) rv) ty [.op (.bitField x c' i) bty [kl], kr] →
+      s = .instr (.bfstore p v bo sz false) →
+      BfLoadVolOK L a G ρ m x c' i p bo ∧ (∀ u, v.eval G ρ = some u → C.bfIndetVal u = false) := by
       intro h; cases h) :
     HeadOKAt L a X G ρ m fl k n s rest r n' := by
   have hA := henv.atom
@@ -555,17 +562,20 @@ theorem own_headOK {bf : Bool} {am : Bool} {fl : Bool} {vo : Bool} {fl₀ : Bool
   | aload | astore | axchg | armwOld | armwNew | afence | asfence | armwOldArm | armwNewArm =>
     exact (hna trivial).elim
   | valSets hs hty hw hx hn => exact head_valSets hs hty hw hx hn hc.symm
+  | valBfRead h₁ h₂ h₃ h₄ h₅ h₆ =>
+    simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_valBfRead h₁ h₂ h₃ h₄ h₅ h₆
   -- The bit-field accesses have no typing at `bf := false` (`not_tr_bfKid`).
   | bfload hl hb =>
     simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc
     cases bf
     · exact (not_tr_bfKid ht).elim
     · exact head_bfload hA hE henv.comps hg ht hl hb (hbfv rfl rfl rfl)
-  | bfassign =>
+  | bfassign hl hb hr =>
     simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc
     cases bf
     · exact (not_tr_bfKid ht).elim
-    · exact (hbfs rfl _ _ _ _ _ rfl).elim
+    · obtain ⟨hv, hni⟩ := hbfa rfl rfl rfl
+      exact head_bfassign hA hE henv.comps hg ht hl hb hr hv hni
   | bfcompound | bfincDec => exact (hnc trivial).elim
 
 end

@@ -7,6 +7,7 @@ import TrackerTheorems.VCG.AmbNull
 import TrackerTheorems.VCG.Arrays
 import TrackerTheorems.VCG.AssignCS
 import TrackerTheorems.VCG.AssignLCS
+import TrackerTheorems.VCG.AssignFlt
 import TrackerTheorems.VCG.Attr
 import TrackerTheorems.VCG.Body
 import TrackerTheorems.VCG.AllocNull
@@ -15,6 +16,7 @@ import TrackerTheorems.VCG.FreeFrame
 import TrackerTheorems.VCG.Dynalloc
 import TrackerTheorems.VCG.ItePtr
 import TrackerTheorems.VCG.IteZeroBytes
+import TrackerTheorems.VCG.MemberStatic
 import TrackerTheorems.VCG.AsgPtrVar
 import TrackerTheorems.VCG.CallAsg
 import TrackerTheorems.VCG.CallExtCtx
@@ -36,9 +38,11 @@ import TrackerTheorems.VCG.CondOp
 import TrackerTheorems.VCG.Eval
 import TrackerTheorems.VCG.FrameStore
 import TrackerTheorems.VCG.FrameTrack
+import TrackerTheorems.VCG.FrameTrackFree
 import TrackerTheorems.VCG.Examples.AmbNull
 import TrackerTheorems.VCG.Examples.AssignCS
 import TrackerTheorems.VCG.Examples.AssignLCS
+import TrackerTheorems.VCG.Examples.AssignFlt
 import TrackerTheorems.VCG.Examples.CallAsgL
 import TrackerTheorems.VCG.Examples.CallNest
 import TrackerTheorems.VCG.Examples.CondOp
@@ -63,11 +67,16 @@ import TrackerTheorems.VCG.Examples.Next
 import TrackerTheorems.VCG.Examples.ReachGcd
 import TrackerTheorems.VCG.Examples.ReachGcdH
 import TrackerTheorems.VCG.Examples.ReachMember
+import TrackerTheorems.VCG.Examples.MemberStatic
 import TrackerTheorems.VCG.Examples.ReachStore
 import TrackerTheorems.VCG.Examples.HeapWrap
+import TrackerTheorems.VCG.Examples.HeapAct
 import TrackerTheorems.VCG.Examples.CallFrame
 import TrackerTheorems.VCG.Examples.CallFrameObj
 import TrackerTheorems.VCG.Examples.FrameTrack
+import TrackerTheorems.VCG.Examples.HeapRules
+import TrackerTheorems.VCG.Examples.LibcStmt
+import TrackerTheorems.VCG.Examples.FrameTrackFree
 import TrackerTheorems.VCG.Examples.StoreFold
 import TrackerTheorems.VCG.Examples.CallHeapArg
 import TrackerTheorems.VCG.Examples.IndetRead
@@ -96,6 +105,7 @@ import TrackerTheorems.VCG.IncCmpV
 import TrackerTheorems.VCG.IncIdx
 import TrackerTheorems.VCG.IncLt
 import TrackerTheorems.VCG.IndetRead
+import TrackerTheorems.VCG.LibcStmt
 import TrackerTheorems.VCG.Reach
 import TrackerTheorems.VCG.ReachAsg
 import TrackerTheorems.VCG.ReachAssignAgg
