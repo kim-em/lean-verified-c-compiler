@@ -63,25 +63,38 @@ def LeafRel (E : List HCell) (p pv : Ptr) : Prop := p = pv ∨ ∃ c ∈ E, p = 
 
 theorem LeafRel.refl (E : List HCell) (p : Ptr) : LeafRel E p p := .inl rfl
 
-/-- The conversions of the engine's fragment: lvalue conversion, array
-decay, the integer conversions of an integer operand, and the
-`nullToPointer` tag, of any operand: the frontend's conversion of a null
-pointer constant to a pointer type (C17 6.3.2.3p3), its only steps
-`Conv.nullInt` and `Conv.nullPtr`. nauty's `NULL` is `((void *)0)`,
-`nullToPointer` of `nullToPointer` of `0`, in the frozen tree. -/
-def HConv (k : ConvKind) (e : Ast.Expr) : Prop :=
-  k = .lvalue ∨ k = .arrayDecay ∨ (intConvKind k = true ∧ ∃ ik, e.ty.ty = .int ik) ∨ k = .nullToPointer
+/-- The conversions of the engine's fragment, to the type `ty`: lvalue
+conversion, array decay, the integer conversions of an integer operand,
+the `nullToPointer` tag, of any operand: the frontend's conversion of a
+null pointer constant to a pointer type (C17 6.3.2.3p3), its only steps
+`Conv.nullInt` and `Conv.nullPtr` (nauty's `NULL` is `((void *)0)`,
+`nullToPointer` of `nullToPointer` of `0`, in the frozen tree), and two
+conversions of a pointer that keep it: an identity cast (`castSameB`, the
+step `Conv.castPtr`, C17 6.5.4p5), and a pointer-to-pointer conversion
+that adds qualifiers (C17 6.3.2.3p2) or is from `void *` (6.3.2.3p1),
+the steps `Conv.ptrToPtr` and `Red.convQualImplicit`.
+
+A pointer-to-pointer conversion justified only by the alignment of the
+pointer (6.3.2.3p7, `Conv.ptrToPtr`'s third disjunct) is not in the
+fragment: whether it is defined depends on the pointer, and the real
+pointer (an ambiguous one, say) and the view's (a cell's literal block
+pointer) may differ in it, so a step of one need not be a step of the
+other. -/
+def HConv (k : ConvKind) (e : Ast.Expr) (ty : QualType) : Prop :=
+  k = .lvalue ∨ k = .arrayDecay ∨ (intConvKind k = true ∧ ∃ ik, e.ty.ty = .int ik) ∨ k = .nullToPointer ∨
+    (k = .cast ∧ castSameB e.ty.ty ty.ty = true) ∨
+    (k = .pointerToPointer ∧ ∃ q, ty.ty = .pointer q ∧ (addsQuals e.ty.ty q = true ∨ fromVoidPtr e.ty.ty = true))
 
 /-- **The expressions of the engine's fragment**: integer constants,
 variables, lvalue conversions, array decay, integer conversions,
 arithmetic, comparisons, unary operators, `!`, pointer arithmetic, `*`,
-members and `&`, and `nullToPointer` conversions (`HConv`). (No pointer
-difference, pointer cast or other pointer conversion, or string
-literal.) -/
+members and `&`, `nullToPointer` conversions, and the conversions of a
+pointer that keep it (`HConv`). (No pointer difference, other pointer
+cast or conversion, or string literal.) -/
 inductive HFrag : Ast.Expr → Prop
   | intConst {v ty cat loc} : HFrag (.mk (.intConst v) ty cat loc)
   | var {r ty cat loc} : HFrag (.mk (.var r) ty cat loc)
-  | conv {k e cst fe rp ty cat loc} : HConv k e → HFrag e → HFrag (.mk (.conv k e cst fe rp) ty cat loc)
+  | conv {k e cst fe rp ty cat loc} : HConv k e ty → HFrag e → HFrag (.mk (.conv k e cst fe rp) ty cat loc)
   | arith {o k a b fe ty cat loc} : HFrag a → HFrag b → HFrag (.mk (.arith o k a b fe) ty cat loc)
   | cmp {o k a b fe ty cat loc} : HFrag a → HFrag b → HFrag (.mk (.cmp o k a b fe) ty cat loc)
   | unary {op k a ty cat loc} : HFrag a → HFrag (.mk (.unary op k a) ty cat loc)
@@ -92,7 +105,7 @@ inductive HFrag : Ast.Expr → Prop
   | addrOf {e ty cat loc} : HFrag e → HFrag (.mk (.addrOf e) ty cat loc)
 
 /-- **A node of the fragment**, with its operands. -/
-def HNode (n : ExprNode) : Prop := ∃ ty cat loc, HFrag (.mk n ty cat loc)
+def HNode (n : ExprNode) (ty : QualType) : Prop := ∃ cat loc, HFrag (.mk n ty cat loc)
 
 mutual
 /-- **A real tree against a view tree**: the same, but for pointer leaves
@@ -102,7 +115,7 @@ inductive RRel (E : List HCell) : RExpr → RExpr → Prop
   | val {v : Val} {fp : Footprint} : (∀ p, v ≠ .ptr p) → RRel E (.val v fp) (.val v fp)
   | ptr {p pv : Ptr} {fp : Footprint} : LeafRel E p pv → RRel E (.val (.ptr p) fp) (.val (.ptr pv) fp)
   | loc {p pv : Ptr} {fp : Footprint} : LeafRel E p pv → RRel E (.loc p fp) (.loc pv fp)
-  | op {n : ExprNode} {ty : QualType} {ks ks' : List RExpr} : HNode n → RRels E ks ks' → RRel E (.op n ty ks) (.op n ty ks')
+  | op {n : ExprNode} {ty : QualType} {ks ks' : List RExpr} : HNode n ty → RRels E ks ks' → RRel E (.op n ty ks) (.op n ty ks')
 
 /-- `RRel` kid by kid. -/
 inductive RRels (E : List HCell) : List RExpr → List RExpr → Prop

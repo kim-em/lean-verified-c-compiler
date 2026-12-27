@@ -70,44 +70,44 @@ theorem RRel.inert (hE : HCells m₀ E) (hI : HInv m₀ E m) {e₀ : Ast.Expr} {
   notBuiltin := h₀.not_builtin
   notCall := by
     intro _ _ _ _ _ _ he; subst he
-    exact not_hnode (h₀.nodes rfl).1 (fun _ _ _ hf => by cases hf)
+    exact not_hnode (h₀.nodes rfl).1 (fun _ _ hf => by cases hf)
   notVol := by
     intro _ _ _ _ hv
     cases hv with
     | load hvol =>
       obtain ⟨_, _, _, -, hrc⟩ := lv_readCell he₀ h₀
       simp [hrc.1] at hvol
-    | store => exact not_hnode (h₀.nodes rfl).1 (fun _ _ _ hf => by cases hf)
+    | store => exact not_hnode (h₀.nodes rfl).1 (fun _ _ hf => by cases hf)
   notVolRedex := by
     intro hv
     unfold VolRedex at hv
     split at hv
     · obtain ⟨_, _, _, -, hrc⟩ := lv_readCell he₀ h₀
       simp [hrc.1] at hv
-    · exact not_hnode (h₀.nodes rfl).1 (fun _ _ _ hf => by cases hf)
+    · exact not_hnode (h₀.nodes rfl).1 (fun _ _ hf => by cases hf)
     · exact hv
   notAtomic := by
     intro _ _ _ _ _ ha
-    cases ha <;> exact not_hnode (h₀.nodes rfl).1 (fun _ _ _ hf => by cases hf)
+    cases ha <;> exact not_hnode (h₀.nodes rfl).1 (fun _ _ hf => by cases hf)
   notAtomicVol := by
     intro _ _ _ _ _ ha
-    cases ha <;> exact not_hnode (h₀.nodes rfl).1 (fun _ _ _ hf => by cases hf)
+    cases ha <;> exact not_hnode (h₀.nodes rfl).1 (fun _ _ hf => by cases hf)
   notAtomicRedex := by
     intro ha
     unfold AtomicRedex at ha
     split at ha
-    · obtain ⟨_, _, _, hf⟩ := (h₀.nodes rfl).1
+    · obtain ⟨_, _, hf⟩ := (h₀.nodes rfl).1
       cases hf <;> simp [AtomicNodeIn] at ha
     · exact ha
   notAtomicUBSome := by
     intro _ _ ha
-    cases ha <;> exact not_hnode (h₀.nodes rfl).1 (fun _ _ _ hf => by cases hf)
+    cases ha <;> exact not_hnode (h₀.nodes rfl).1 (fun _ _ hf => by cases hf)
   notAgg := by
     intro n ty kids he hagg
     subst he
     cases h₀ with
     | op hn hs =>
-      obtain ⟨_, _, _, hf⟩ := hn
+      obtain ⟨_, _, hf⟩ := hn
       cases hf with
       | @conv k _ _ _ _ _ _ _ _ _ =>
         cases k <;> first | (simp [AggNodeIn] at hagg; done) | exact he₀.not_aggNodeIn hagg
@@ -124,14 +124,14 @@ theorem RRel.inert (hE : HCells m₀ E) (hI : HInv m₀ E m) {e₀ : Ast.Expr} {
     cases h₀ with | src hf => cases hf
   notVolRMW := by
     intro _ _ _ _ _ _ _ hv
-    cases hv <;> exact not_hnode (h₀.nodes rfl).1 (fun _ _ _ hf => by cases hf)
+    cases hv <;> exact not_hnode (h₀.nodes rfl).1 (fun _ _ hf => by cases hf)
   notVolRMWRedex := by
     intro hv
     unfold VolRMWRedex at hv
     split at hv
     all_goals first
       | exact hv
-      | exact not_hnode (h₀.nodes rfl).1 (fun _ _ _ hf => by cases hf)
+      | exact not_hnode (h₀.nodes rfl).1 (fun _ _ hf => by cases hf)
   notUB := hnot_redUB hE hI he₀ h₀
   slice := fun hs => hfwd hE (hI.hfwd hE) he₀ h₀ hs
 
@@ -381,7 +381,7 @@ theorem AsgH.red_val (h : AsgH X m₀ E lhs rhs b off c al wv) (hI : HInv m₀ E
   all_goals first
     | (rcases hty with ⟨k, hk, -⟩ | ⟨q, hq⟩ <;> simp_all [Ast.Expr.ty]; done)
     | (cases hrl; done)
-    | (cases hrl with | op hn _ => exact (not_hnode hn (fun _ _ _ hf => by cases hf)).elim)
+    | (cases hrl with | op hn _ => exact (not_hnode hn (fun _ _ hf => by cases hf)).elim)
     | skip
   have hacc := ‹accessOf X.L.target (X.L.enums X.act.unit) _ = some _›
   have hst := ‹m.Store _ _ _ _ _ _ _›
@@ -492,11 +492,11 @@ theorem AsgH.not_redUB (h : AsgH X m₀ E lhs rhs b off c al wv) (hI : HInv m₀
   | bitField _ hbf =>
     cases hbf
     cases hrl with
-    | op hn _ => exact not_hnode hn (fun _ _ _ hf => by cases hf)
+    | op hn _ => exact not_hnode hn (fun _ _ hf => by cases hf)
   | volBitField hba =>
     obtain ⟨_, _, _, _, _, rfl⟩ := bfAccessed_assign hba
     cases hrl with
-    | op hn _ => exact not_hnode hn (fun _ _ _ hf => by cases hf)
+    | op hn _ => exact not_hnode hn (fun _ _ hf => by cases hf)
   | volAgg hacc _ _ htc =>
     obtain ⟨p, f₁, v₀, f₂, rfl, rfl, he⟩ := accessed_assign hacc
     simp only [Prod.mk.injEq] at he

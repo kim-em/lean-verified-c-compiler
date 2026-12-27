@@ -75,7 +75,7 @@ theorem RRel.plugRet {r r₀ x r' : RExpr} (hp : PlugRet r r₀ x r') : ∀ {rv 
 theorem RRel.not_builtin {r rv : RExpr} (h : RRel E r rv) : r.isBuiltin = false := by
   cases h with
   | op hn _ =>
-    obtain ⟨_, _, _, hf⟩ := hn
+    obtain ⟨_, _, hf⟩ := hn
     cases hf <;> rfl
   | _ => rfl
 
@@ -130,14 +130,14 @@ theorem RRels.not_pend' {ks kv : List RExpr} (h : RRels E ks kv) {i : Nat} {st :
 
 /-- A step of a node of the fragment has its operands evaluated. -/
 theorem red_kids_done {X : Ctx} {m m' : Mem} {n : ExprNode} {ty : QualType} {kr ks : List RExpr} {r' : RExpr}
-    (hn : HNode n) (hs : RRels E kr ks) (hr : Red X (.op n ty ks) m r' m') : ∀ k ∈ ks, k.done.isSome := by
-  obtain ⟨_, _, _, hf⟩ := hn
+    (hn : HNode n ty) (hs : RRels E kr ks) (hr : Red X (.op n ty ks) m r' m') : ∀ k ∈ ks, k.done.isSome := by
+  obtain ⟨_, _, hf⟩ := hn
   cases hf <;> cases hr
   all_goals simp_all [RExpr.done, storeLhs, compoundLhs, liftThrough, vmStride, Ast.Expr.ty]
   all_goals first
     | exact (hs.not_pend' ‹_›).elim
     | (obtain ⟨_, -, h⟩ := hs.get' (i := 0) rfl
-       cases h with | op hn _ => exact not_hnode hn (fun _ _ _ hf => by cases hf))
+       cases h with | op hn _ => exact not_hnode hn (fun _ _ hf => by cases hf))
 
 end
 
@@ -183,10 +183,10 @@ theorem hstep (hE : HCells m₀ E) (hI : HInv m₀ E m) {e : Ast.Expr} {r rv : R
   all_goals exfalso
   case alloca =>
     obtain ⟨_, h₀⟩ := hrel.plugRet ‹PlugRet _ _ _ _›
-    exact not_hnode (h₀.nodes rfl).1 (fun _ _ _ hf => by cases hf)
+    exact not_hnode (h₀.nodes rfl).1 (fun _ _ hf => by cases hf)
   case allocaUB =>
     obtain ⟨_, _, h₀, -⟩ := hrel.sub ‹Plug _ _ _ _› hpe
-    exact not_hnode (h₀.nodes rfl).1 (fun _ _ _ hf => by cases hf)
+    exact not_hnode (h₀.nodes rfl).1 (fun _ _ hf => by cases hf)
   case exprUB =>
     obtain ⟨_, _, h₀, he₀⟩ := hrel.sub ‹Plug _ _ _ _› hpe
     exact ‹¬ ∃ _ _, _› (hfwd hE (hI.hfwd hE) he₀ h₀ ‹RedInSlice _ _ _›)
@@ -197,17 +197,17 @@ theorem hstep (hE : HCells m₀ E) (hI : HInv m₀ E m) {e : Ast.Expr} {r rv : R
   case call =>
     cases ‹CallStep _ _ _ _ _ _ _ _ _ _ _› <;>
       (obtain ⟨_, _, h₀, -⟩ := hrel.sub ‹Plug _ (.op (.call _ _ _ _) _ _) _ _› hpe
-       exact not_hnode (h₀.nodes rfl).1 (fun _ _ _ hf => by cases hf))
+       exact not_hnode (h₀.nodes rfl).1 (fun _ _ hf => by cases hf))
   case trap =>
     obtain ⟨_, _, h₀, -⟩ := hrel.sub ‹Plug _ _ _ _› hpe
-    exact not_hnode (h₀.nodes rfl).1 (fun _ _ _ hf => by cases hf)
+    exact not_hnode (h₀.nodes rfl).1 (fun _ _ hf => by cases hf)
   case vol =>
     obtain ⟨_, _, h₀, he₀⟩ := hrel.sub ‹Plug _ _ _ _› hpe
     cases ‹VolStep _ _ _ _ _ _ _› with
     | load hvol =>
       obtain ⟨_, _, _, -, hrc⟩ := lv_readCell he₀ h₀
       simp [hrc.1] at hvol
-    | store => exact not_hnode (h₀.nodes rfl).1 (fun _ _ _ hf => by cases hf)
+    | store => exact not_hnode (h₀.nodes rfl).1 (fun _ _ hf => by cases hf)
   case volUB =>
     obtain ⟨_, _, h₀, he₀⟩ := hrel.sub ‹Plug _ _ _ _› hpe
     have hv := ‹VolRedex _ _ _›
@@ -215,34 +215,34 @@ theorem hstep (hE : HCells m₀ E) (hI : HInv m₀ E m) {e : Ast.Expr} {r rv : R
     split at hv
     · obtain ⟨_, _, _, -, hrc⟩ := lv_readCell he₀ h₀
       simp [hrc.1] at hv
-    · exact not_hnode (h₀.nodes rfl).1 (fun _ _ _ hf => by cases hf)
+    · exact not_hnode (h₀.nodes rfl).1 (fun _ _ hf => by cases hf)
     · exact hv
   case atomic =>
     obtain ⟨_, h₀⟩ := hrel.plugRet ‹PlugRet _ _ _ _›
-    cases ‹AtomicStep _ _ _ _ _ _› <;> exact not_hnode (h₀.nodes rfl).1 (fun _ _ _ hf => by cases hf)
+    cases ‹AtomicStep _ _ _ _ _ _› <;> exact not_hnode (h₀.nodes rfl).1 (fun _ _ hf => by cases hf)
   case atomicVol =>
     obtain ⟨_, h₀⟩ := hrel.plugRet ‹PlugRet _ _ _ _›
-    cases ‹AtomicVolStep _ _ _ _ _ _ _› <;> exact not_hnode (h₀.nodes rfl).1 (fun _ _ _ hf => by cases hf)
+    cases ‹AtomicVolStep _ _ _ _ _ _ _› <;> exact not_hnode (h₀.nodes rfl).1 (fun _ _ hf => by cases hf)
   case atomicUB | atomicVolUB | atomicHitUB =>
     obtain ⟨_, _, h₀, -⟩ := hrel.sub ‹Plug _ _ _ _› hpe
     have ha := ‹AtomicRedex _ _ _›
     unfold AtomicRedex at ha
     split at ha
-    · obtain ⟨_, _, _, hf⟩ := (h₀.nodes rfl).1
+    · obtain ⟨_, _, hf⟩ := (h₀.nodes rfl).1
       cases hf <;> simp [AtomicNodeIn] at ha
     · exact ha
   case atomicUBSome =>
     obtain ⟨_, _, h₀, -⟩ := hrel.sub ‹Plug _ _ _ _› hpe
-    cases ‹AtomicUBSome _ _ _› <;> exact not_hnode (h₀.nodes rfl).1 (fun _ _ _ hf => by cases hf)
+    cases ‹AtomicUBSome _ _ _› <;> exact not_hnode (h₀.nodes rfl).1 (fun _ _ hf => by cases hf)
   case callUB | callPreUB | callPreCompUB =>
     obtain ⟨_, _, h₀, -⟩ := hrel.sub ‹Plug _ _ _ _› hpe
-    exact not_hnode (h₀.nodes rfl).1 (fun _ _ _ hf => by cases hf)
+    exact not_hnode (h₀.nodes rfl).1 (fun _ _ hf => by cases hf)
   case exprAggUB =>
     obtain ⟨_, _, h₀, he₀⟩ := hrel.sub ‹Plug _ _ _ _› hpe
     have hagg := ‹AggNodeIn _ _ _ _ _ _›
     cases h₀ with
     | op hn hs =>
-      obtain ⟨_, _, _, hf⟩ := hn
+      obtain ⟨_, _, hf⟩ := hn
       cases hf with
       | @conv k _ _ _ _ _ _ _ _ _ =>
         cases k <;> first | (simp [AggNodeIn] at hagg; done) | exact he₀.not_aggNodeIn hagg
@@ -259,7 +259,7 @@ theorem hstep (hE : HCells m₀ E) (hI : HInv m₀ E m) {e : Ast.Expr} {r rv : R
     cases h₀ with | src hf => cases hf
   case volRMW | volRMWReadConflictUB =>
     obtain ⟨_, _, h₀, -⟩ := hrel.sub ‹Plug2 _ _ _ _ _ _›.plug hpe
-    cases ‹VolRMW _ _ _ _ _ _ _ _› <;> exact not_hnode (h₀.nodes rfl).1 (fun _ _ _ hf => by cases hf)
+    cases ‹VolRMW _ _ _ _ _ _ _ _› <;> exact not_hnode (h₀.nodes rfl).1 (fun _ _ hf => by cases hf)
   case volRMWUB =>
     obtain ⟨_, _, h₀, -⟩ := hrel.sub ‹Plug _ _ _ _› hpe
     have hv := ‹VolRMWRedex _ _ _›
@@ -267,7 +267,7 @@ theorem hstep (hE : HCells m₀ E) (hI : HInv m₀ E m) {e : Ast.Expr} {r rv : R
     split at hv
     all_goals first
       | exact hv
-      | exact not_hnode (h₀.nodes rfl).1 (fun _ _ _ hf => by cases hf)
+      | exact not_hnode (h₀.nodes rfl).1 (fun _ _ hf => by cases hf)
 
 /-- **The real run has a step.** -/
 theorem hstep_exists (hE : HCells m₀ E) (hI : HInv m₀ E m) {e : Ast.Expr} {r rv : RExpr}

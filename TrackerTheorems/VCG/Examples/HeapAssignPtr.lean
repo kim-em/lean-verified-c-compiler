@@ -89,7 +89,7 @@ theorem hfrag580r {x : String} {t : QualType} {l : SrcPos} : HFrag (rdLocal x t 
   .conv (.inl rfl) .var
 
 theorem hfrag581r {ti vt pt : QualType} {l : SrcPos} : HFrag (nullE ti vt pt l) :=
-  .conv (.inr (.inr (.inr rfl))) (.conv (.inr (.inr (.inr rfl))) .intConst)
+  .conv (.inr (.inr (.inr (.inl rfl)))) (.conv (.inr (.inr (.inr (.inl rfl)))) .intConst)
 
 /-- The view reads `NULL` as the null pointer, in any memory, for pointer types `vt`, `pt`. -/
 theorem ptrVal581 {X : Ctx} {m : Mem} {ti vt pt : QualType} {l : SrcPos} {qv qp : QualType}
