@@ -746,12 +746,13 @@ inductive MRAt : Bool → C.RExpr → Nat → List St → Option AExpr → Nat �
   operate-then-fetch read-modify-write after its `armw`. -/
   | valSets {fl v fp n code t x n'} : SetsTo G ρ code t x v → TyOK t v → WritesIn n n' code → x < n' → n ≤ n' →
       MRAt fl (.val v fp) n code (some ⟨t, .temp ⟨x⟩⟩) n'
-  /-- A value whose lowered read-back is still to run: a bit-field store
-  after its `bfstore` (`Red.bfAssign` taken), the `bfload` of the field
-  still to run (BF-4b-iii-b). Every step of the `bfload` in the current
-  memory sets the result temporary to the value and leaves the memory
-  as it is, and it has one. Its code is never empty, so `MRAt.done`
-  (any memory) never applies to it. -/
+  /-- A value whose lowered `bfload` is still to run: every step of the
+  `bfload` in the current memory sets the result temporary to the value
+  and leaves the memory as it is, and it has one. In this PR
+  (BF-4b-iii-b) it is the read-back of a bit-field store after its
+  `bfstore`, where `Red.bfAssign` has been taken (`head_bfassign`
+  establishes the premises, `bfreadback_det`, `bfreadback_sim`). Its code
+  is never empty, so `MRAt.done` (any memory) never applies to it. -/
   | valBfRead {fl v fp n x n' a bf sz w s} :
       (∀ ρ' m', InstrStep G ρ (.bfload (⟨x⟩ : Temp (.int w s)) a bf sz) m ρ' m' →
         ρ' = ρ.set ⟨.int w s, ⟨x⟩⟩ v ∧ m' = m) →

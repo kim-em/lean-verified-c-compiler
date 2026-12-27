@@ -912,11 +912,13 @@ example {vo am fl cf fe : Bool} (hP : StepParts) {L : C.Linked} {a : C.Act} {X :
     (hbfv := by intros; rename_i hk hs; cases hk; cases hs; exact fun q b o hq hat => .inr (hvt q b o hq hat))
     (hbfa := by intros; rename_i hk _; cases hk)
 
-/-- A bit-field store whose operands' code has run is a head at
-`bf := true` through `own_headOK` (`head_bfassign`, BF-4b-iii-b): its
-`bfstore` steps as C's `Red.bfAssign`, its read-back after it, given its
-volatile condition and that its value is no indeterminate one (ledger
-236's, temporary). -/
+/-- An interface check: a bit-field store whose operands' code has run
+is a head at `bf := true` through `own_headOK` (`head_bfassign`,
+BF-4b-iii-b), given its volatile condition and that its value is no
+indeterminate one (ledger 236's, temporary). `HeadOKAt` allows either
+outcome of a `bfstore` step: C's `Red.bfAssign`, its read-back still to
+run, or `Wrongs` (a value out of the field's range from a floating
+conversion, say); the outcomes themselves are BF-4b-iii-d's fixtures. -/
 example {vo am fl : Bool} (hP : StepParts) {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx}
     {Y : Frontend.Typed.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {rv ty x c' i bty c₀ l₀ kl kr n p n₁ n₂ bo sz w s}
     {v : Expr (.int w s)}
@@ -936,9 +938,11 @@ example {vo am fl : Bool} (hP : StepParts) {L : C.Linked} {a : C.Act} {X : ECtx}
     (hbfv := by intros; rename_i hk _; cases hk)
     (hbfa := by intros; rename_i hk hs; cases hk; cases hs; exact ⟨hv, hni⟩)
 
-/-- A read-back still to run (`OwnAt.valBfRead`) is a head through
-`own_headOK` (`head_valBfRead`): its `bfload` steps to the value, C
-does not step, and it is never stuck. -/
+/-- An interface check: a read-back still to run (`OwnAt.valBfRead`) is a
+head through `own_headOK` (`head_valBfRead`), given the constructor's
+premises as assumptions (`hst`: every step of the `bfload` sets the
+temporary to the value and keeps the memory; `hex`: it has one), not
+derived from a write. -/
 example {vo am fl bf : Bool} (hP : StepParts) {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx}
     {Y : Frontend.Typed.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {v fp n x n' p bo sz w s}
     (henv : NodeEnv X G L a (.val v fp) m) (hE : X.P.enums = Y.P.enums)
@@ -951,7 +955,7 @@ example {vo am fl bf : Bool} (hP : StepParts) {L : C.Linked} {a : C.Act} {X : EC
       (some ⟨.int w s, .temp ⟨x⟩⟩) n' :=
   own_headOK hP henv hE hg ht (.valBfRead hst hex hty hx hx') id (by simp)
     (hbfv := by intros; rename_i hk _; cases hk) (hbfa := by intros; rename_i hk _; cases hk)
-   
+
 
 /-- A head part of `StepParts` at `bf := true`: the `&&`/`||`/`?:` heads
 (`cond_headsAt`) with the invariant and the typing at `bf := true`. -/
