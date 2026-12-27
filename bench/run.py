@@ -800,16 +800,43 @@ class Bench:
         size["obj"] = osum
         return exe, bdir, size, ctimes, round(wall, 4)
 
+    def content_failure(self, path, msg, detail=""):
+        """A Failure for workload stdout that failed a content check, saying
+        so when the output file's file system is full after the run. On a
+        full file system a write(2) is short or fails with ENOSPC (POSIX).
+        Stdout is buffered (C17 7.21.3p3), so a stdio call can meet that
+        error at once, and report it (7.21.6.3p3, 7.21.7.3p3), which the
+        program may ignore; or it returns success with the bytes buffered,
+        and the error comes at a later flush, perhaps the one at exit, which
+        the program cannot see (7.22.4.4p4). Returning 0 from main is exit(0)
+        (5.1.2.2.3p1), a successful status (7.22.4.4p5); so the program
+        reports success with its output cut short or empty, which a check
+        then judges as if the program had printed that. This
+        is a diagnostic only: the content checks decide (an output that
+        fills the last block exactly is still accepted), and when the file
+        system cannot be read the failure is reported without it. The
+        outputs are on /dev/shm where it exists, else the default temporary
+        directory; Docker's default /dev/shm is 64 MiB, which nightly.yml's
+        long job's container has."""
+        try:
+            st = os.statvfs(path)
+        except OSError:
+            st = None
+        if st is not None and st.f_bavail == 0:
+            msg += (f" (the file system of {path} was full after the run, "
+                    f"{st.f_blocks * st.f_frsize} bytes: the output may have been cut short)")
+        return Failure(msg + (f"\n{detail}" if detail else ""))
+
     def check(self, w, spec, stdout_path, record_value=True):
         with open(stdout_path, "rb") as f:
             raw = f.read()
         text = raw.decode("utf-8", "replace")
         for r in spec.get("require", []):
             if not re.search(r, text):
-                raise Failure(f"{w['name']}: output lacks /{r}/\n{tail(stdout_path)}")
+                raise self.content_failure(stdout_path, f"{w['name']}: output lacks /{r}/", tail(stdout_path))
         for r in spec.get("forbid", []):
             if re.search(r, text):
-                raise Failure(f"{w['name']}: output matches forbidden /{r}/\n{tail(stdout_path)}")
+                raise self.content_failure(stdout_path, f"{w['name']}: output matches forbidden /{r}/", tail(stdout_path))
         v = spec.get("value")
         if v is None or not record_value:
             return None
@@ -818,7 +845,7 @@ class Bench:
         else:
             m = re.search(v, text)
             if not m:
-                raise Failure(f"{w['name']}: output lacks /{v}/\n{tail(stdout_path)}")
+                raise self.content_failure(stdout_path, f"{w['name']}: output lacks /{v}/", tail(stdout_path))
             got = m.group(1)
         key = w.get("expected_key", w["name"])
         want = self.expected.get(key)
@@ -831,7 +858,7 @@ class Bench:
             raise Failure(f"{w['name']}: no expected value {key} in bench/expected.tsv (observed {got}); "
                           "rerun with --update-expected to record it")
         if got != want:
-            raise Failure(f"{w['name']}: WRONG OUTPUT: check value {got}, expected {want}")
+            raise self.content_failure(stdout_path, f"{w['name']}: WRONG OUTPUT: check value {got}, expected {want}")
         return "ok"
 
     def argv(self, exe, args):
@@ -869,7 +896,7 @@ class Bench:
                 raise Failure(f"{name}: reference run exited {rc}\n{tail(err)}")
             with open(out, "rb") as f1, open(resolve(("cache", ref["file"])), "rb") as f2:
                 if f1.read() != f2.read():
-                    raise Failure(f"{name}: output at {ref['args']} differs from upstream {ref['file']}")
+                    raise self.content_failure(out, f"{name}: output at {ref['args']} differs from upstream {ref['file']}")
             res["reference_check"] = dict(args=ref["args"], file=ref["file"], status="ok")
         if "validate" in w:
             v = w["validate"]
@@ -1235,6 +1262,20 @@ def main():
             failed = True
             results["failures"][w["name"]] = str(e).splitlines()[0]
             print(f"  FAILED: {e}", file=sys.stderr, flush=True)
+        finally:
+            # The workload's scratch output and standard input, removed
+            # when its attempt ends, failed or not, so the workloads'
+            # outputs do not pile up in the scratch directory (bg-fasta's
+            # alone is 25 MB; all of them, 120 MB, overflowed the 64 MiB
+            # /dev/shm of nightly.yml's container from dsum on).
+            # Best effort, as the directory's own removal at the end
+            # (ignore_errors): a file left behind takes space, and a later
+            # content failure on a full file system says so.
+            for ext in (".out", ".in"):
+                try:
+                    os.unlink(os.path.join(b.outdir, w["name"] + ext))
+                except OSError:
+                    pass
     if do_compile_time:
         try:
             results["compile_time"] = b.compile_time()

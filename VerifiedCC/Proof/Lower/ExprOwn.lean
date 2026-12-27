@@ -176,6 +176,24 @@ theorem head_valSet {fl : Bool} {v fp n t x n'} {e : Expr t} (he : e.eval G ρ =
       | set he' => rw [he] at he'; cases he'; exact .inl ⟨v, fp, RStar.toB .refl, valR_set hty⟩)
     (rb_temp hx') (by omega) fun h => (h ⟨_, _, .set he⟩).elim
 
+/-- **A value whose `bfload` is still to run** (`OwnAt.valBfRead`): given
+its premises (every step of the `bfload` keeps the memory and leaves the
+value in the result temporary `y`, and it has one), the `bfload` steps, C
+does not, and the value matches with no code left; the `bfload` is never
+stuck. The callers that establish the premises are the bit-field store
+after its `bfstore` (`head_bfassign`) and the bit-field compound
+assignment and `++`/`--` after theirs (`MidHAt.step`). -/
+theorem head_valBfRead {fl : Bool} {v fp n x y n' p bo sz w s}
+    (hst : ∀ ρ' m', InstrStep G ρ (.bfload (⟨x⟩ : Temp (.int w s)) p bo sz) m ρ' m' →
+      m' = m ∧ (Expr.temp (⟨y⟩ : Temp (.int w s))).eval G ρ' = some v)
+    (hex : ∃ ρ' m', InstrStep G ρ (.bfload (⟨x⟩ : Temp (.int w s)) p bo sz) m ρ' m') (hty : TyOK (.int w s) v)
+    (hx : n ≤ x) (hx' : x < n') (hy : y < n') :
+    HeadOKAt L a X G ρ m fl (.val v fp) n (.instr (.bfload (⟨x⟩ : Temp (.int w s)) p bo sz)) [] (some ⟨.int w s, .temp ⟨y⟩⟩) n' :=
+  HeadOKAt.instr rfl (fun ρ' m' h => by
+      obtain ⟨rfl, he⟩ := hst _ _ h
+      exact .inl ⟨v, fp, RStar.toB .refl, he, hty⟩)
+    (rb_temp hy) (by omega) fun h => (h hex).elim
+
 /-- A value whose `set`s are still to run (`OwnAt.valSets`): each `set`
 runs, C does not step, and the value matches the rest, or with no code
 left. -/
