@@ -14,8 +14,10 @@ pointer member (C17 6.8.4.1p2: the branch is taken when the controlling
 expression compares unequal to 0). canonio's options leave that member
 `NULL`: its static initialiser (`DEFAULTOPTIONS_GRAPH`) lays it down as
 eight integer zero bytes, at offset 40 of the options block. The rule
-also covers the other representation of `NULL`, a stored null pointer's
-fragments. Read as a function pointer, both are the null pointer
+covers two forms of `NULL`: all-zero integer bytes, and a stored null
+pointer's eight intact fragments. Other bytes that also decode as null
+(say a null pointer's fragments with one byte rewritten as zero through
+an `unsigned char` lvalue) are not covered. Read as a function pointer, both are the null pointer
 `.addr 0` (`ptrCellAt`, or `load_zeroFn` under `NoZeroAddr`). Its truth
 is false (`truth`, `Mem.ptrTruth`), and taking it observes nothing, so the
 `else` branch runs in the same memory.
@@ -188,9 +190,10 @@ pointer member holding `NULL`** (nauty.c:274, `if (options->userrefproc)`):
 its cell either a stored null pointer (`PtrAt _ _ _ (.addr 0)`) or an
 8-byte cell whose `cellValAt` is the unsigned integer 0
 (`CellsAt _ _ _ 8 false [0]`, as an initialiser of zero bytes leaves it).
-Both ask the cell readable at alignment 8 in a block with no volatile
-byte (`ReadOK`, `blockVolFree`), so a member of a structure that also
-holds a `volatile` member is outside the rule. The `else` branch runs at
+Both ask the cell readable at alignment 8 in a block that
+`blockVolFree` passes (`ReadOK`), a check of the block's recorded type:
+so a member of a declared structure that also holds a `volatile` member
+is outside the rule. The `else` branch runs at
 the same memory `M`; the frame is the caller's `hF`, unchanged, which
 gives `NoZeroAddr` (`MemOK`) for the zero-byte read. -/
 theorem reach_vcg_iteNullFnT (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) (hty : ptrTy t = true)

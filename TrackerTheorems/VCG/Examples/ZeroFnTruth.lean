@@ -12,12 +12,13 @@ Regressions for `VCG/ZeroFnTruth.lean`, with nauty.c:274's shape: the
 condition is `options->userrefproc` itself, the member read through the
 local pointer `options` with no comparison. The member holds `NULL`. In
 canonio that is eight integer zero bytes (its static initialiser): an
-8-byte cell whose `cellValAt` is the unsigned integer 0. The other case is
-a stored null pointer. Either way the `else` branch runs at the same
-memory `M`.
+8-byte cell whose `cellValAt` is the unsigned integer 0. The other form
+the rule covers is a stored null pointer's intact fragments. Either way
+the `else` branch runs at the same memory `M`.
 
-The last example derives the continuation form of nauty's seam (any
-frame over `addCons m₀ cs`) from the rule's.
+The third branch example applies the rule for a caller holding nauty's
+seam continuation (any frame over `addCons m₀ cs`), specialising it at
+`[]` and `M` (`hf [] M hF hK`).
 -/
 
 namespace VerifiedCC.Logic.VCG.Examples.ZeroFnTruthEx
@@ -60,7 +61,8 @@ example (hT : L.target = .x86_64_linux) (hIK : IKeep I K) (hF : FrB heap L m₀ 
   reach_vcg_iteNullFnT hIK hF rfl (access_fp hT _ f) (by simp [volFree, namedObj, ptrObj]) hloc (.inl hp) hI hf
 
 /-- **nauty's seam form** (`Seg274`): a continuation for every frame over
-`addCons m₀ cs` and every memory meets the rule's, at `cs = []` and `M`. -/
+`addCons m₀ cs` and every memory, with the bound on the protected blocks,
+gives the rule's by `hf [] M hF hK`. -/
 example (hT : L.target = .x86_64_linux) (hIK : IKeep I K) (hF : FrB heap L m₀ A S M)
     (hloc : locVal ⟨L, A⟩ M (optLv pT sT c i f) = some (.blk b off ps))
     (hnull : PtrAt M b off (.addr 0) ∨ CellsAt M b off 8 false [0]) (hK : ∀ b, K b → b < m₀.next)
