@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.Proof.Lower.ExprOwnMore
 import VerifiedCC.Proof.Lower.ExprFlt
 import VerifiedCC.Proof.Lower.ExprMidEnter
+import VerifiedCC.Proof.Lower.ExprMidEnterBf
 import VerifiedCC.Proof.Lower.ExprStepOf
 import VerifiedCC.C.OpaqueFacts
 
@@ -956,6 +957,38 @@ example {vo am fl bf : Bool} (hP : StepParts) {L : C.Linked} {a : C.Act} {X : EC
   own_headOK hP henv hE hg ht (.valBfRead hst hex hty hx hx') id (by simp)
     (hbfv := by intros; rename_i hk _; cases hk) (hbfa := by intros; rename_i hk _; cases hk)
 
+
+/-- `OwnAt.bfcompound`'s code is the `bfload` `enter_bfcompound` steps,
+then the stages' (`compSetsW` with `bfFin`, the code `BfMidH.compound`
+holds), with `BfMidH.compound`'s result and temporary bound
+(BF-4b-iii-c-1): the constructor itself is typed at them, so a change to
+its code, result or bound fails here. -/
+example {fl : Bool} {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem}
+    {op k rv ct tc fc fe ty x c' i bty c₀ l₀ kl kr n a n₁ vr n₂ bf sz w s wc sc er}
+    (hl : MLAt X G ρ m fl kl n [] a n₁)
+    (hb : bfAcc X.T X.P.enums X.P.composites c' i bty x.ty.quals.volatile fl = some (bf, sz, w, s))
+    (hr : MRAt X G ρ m fl kr n₁ [] (some vr) n₂) (h₂ : styOf? X.P.enums X.T ct.ty fl = some (.int wc sc))
+    (hk : KindR k (.int wc sc)) (har : ArithR op ⟨.int wc sc, .temp ⟨n₂ + 1⟩⟩ vr ⟨.int wc sc, er⟩) :
+    OwnAt X G ρ m fl (.op (.compoundAssign op k (.mk (.bitField x c' i) bty c₀ l₀) rv ct tc fc fe) ty
+        [.op (.bitField x c' i) bty [kl], kr]) n
+      (.instr (.bfload (⟨n₂⟩ : Temp (.int w s)) a bf sz) :: compSetsW n₂ (wl := w) (sl := s) er (bfFin n₂ a bf sz w s))
+      (some ⟨.int w s, .temp ⟨n₂ + 4⟩⟩) (n₂ + 5) :=
+  .bfcompound hl hb hr h₂ hk har
+
+/-- The same for `++`/`--`: `OwnAt.bfincDec`'s code is the `bfload`
+`enter_bfincDec` steps, then the stages' with `incEr`'s arithmetic, with
+`BfMidH.incDec`'s result and bound, for either `inc` and `pre`. -/
+example {fl pre inc : Bool} {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem}
+    {k ct fe ty x c' i bty c₀ l₀ kl n a n₁ bf sz w s wc sc}
+    (hl : MLAt X G ρ m fl kl n [] a n₁)
+    (hb : bfAcc X.T X.P.enums X.P.composites c' i bty x.ty.quals.volatile fl = some (bf, sz, w, s))
+    (h₂ : styOf? X.P.enums X.T ct.ty fl = some (.int wc sc)) (hk : KindR k (.int wc sc)) :
+    OwnAt X G ρ m fl (.op (.incDec pre inc (.mk (.bitField x c' i) bty c₀ l₀) k ct fe) ty
+        [.op (.bitField x c' i) bty [kl]]) n
+      (.instr (.bfload (⟨n₁⟩ : Temp (.int w s)) a bf sz) ::
+        compSetsW n₁ (wl := w) (sl := s) (incEr inc n₁ wc sc) (bfFin n₁ a bf sz w s))
+      (some (if pre then ⟨.int w s, .temp ⟨n₁ + 4⟩⟩ else ⟨.int w s, .temp ⟨n₁⟩⟩)) (n₁ + 5) :=
+  .bfincDec hl hb h₂ hk
 
 /-- A head part of `StepParts` at `bf := true`: the `&&`/`||`/`?:` heads
 (`cond_headsAt`) with the invariant and the typing at `bf := true`. -/
