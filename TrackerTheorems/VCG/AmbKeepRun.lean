@@ -3,6 +3,8 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import TrackerTheorems.VCG.AmbKeep
+import TrackerTheorems.VCG.AmbMono
+import TrackerTheorems.VCG.Frame
 import TrackerTheorems.VCG.Spec
 import TrackerTheorems.Logic.Frame
 
@@ -436,6 +438,100 @@ theorem sStoreS_entry {P : Program} {f : String} {body : FunctionBody} {bs : Lis
   simp only [LeafStoreOK, hb] at h
   exact ⟨h, rfl⟩
 
+/-! ### The ambiguity state along the run -/
+
+/-- **The ambiguity state has only grown from `M₀`'s** (`AmbMono`). -/
+def AMK (M₀ : Mem) (s : State) : Prop := ∀ m, VerifiedCC.Proof.CStep.memOf s = some m → AmbMono M₀ m
+
+theorem allocLocals_same {L : Linked} {a : Act} {m : Mem} {xs : List String} {a' : Act} {m' : Mem}
+    {bs : List BlockId} (h : AllocLocals L a m xs a' m' bs) : AmbSame m m' := by
+  induction h with
+  | nil => exact .refl _
+  | cons _ _ _ _ ih => exact (ambSame_alloc _ _ _ _ _ _ _).trans ih
+
+set_option maxHeartbeats 1000000 in
+/-- **A statement step of the fragment only grows the ambiguity state.** -/
+theorem ambMono_stmt {st : Stmt} {k : Cont} {a : Act} {stk : List Frame} {m : Mem} {l : Option Event}
+    {s' : State} (hs : Step L E log (.stmt st k a stk m) l s') (hf : sfragOK st = true ∧ ContOK k = true)
+    (hty : ContTy (TyOK L a.unit) k) : ∀ m', VerifiedCC.Proof.CStep.memOf s' = some m' → AmbMono m m' := by
+  intro m' e
+  cases hs
+  all_goals (try (exfalso; simp_all [sfragOK, ContOK, sfragList, InitOK]; done))
+  case initZeroVol =>
+    have := hty.1.2 _ _ _ ‹subobject _ _ _ _ _ = some _›; simp_all
+  case initZeroVolUB =>
+    have := hty.1.2 _ _ _ ‹subobject _ _ _ _ _ = some _›; simp_all
+  case initZeroSplit =>
+    have := hty.1.2 _ _ _ ‹subobject _ _ _ _ _ = some _›; simp_all
+  case initStoreBF =>
+    have := hty.1.1 _ ▸ ‹bfSubobject _ _ _ _ _ = some _›; cases this
+  case initZeroBF =>
+    have := hty.1.1 _ ▸ ‹bfSubobject _ _ _ _ _ = some _›; cases this
+  case initZeroBFUB =>
+    have := hty.1.1 _ ▸ ‹bfSubobject _ _ _ _ _ = some _›; cases this
+  case initEarly =>
+    exfalso; simp only [ContOK, Bool.and_eq_true, decide_eq_true_eq, List.length_cons] at hf; omega
+  all_goals simp only [VerifiedCC.Proof.CStep.memOf, Option.some.injEq, reduceCtorEq] at e
+  all_goals (try subst e)
+  case block => exact .of_same (allocLocals_same ‹_›)
+  case nullEnd => exact .of_same (ambSame_freeAll _ _)
+  case breakS => exact .of_same (ambSame_freeAll _ _)
+  case continueS => exact .of_same (ambSame_freeAll _ _)
+  all_goals first
+    | exact .refl _
+    | exact .of_same (ambSame_update _ _ _)
+
+set_option maxHeartbeats 1000000 in
+/-- **An expression step of the fragment only grows the ambiguity state.** -/
+theorem ambMono_expr {e : RExpr} {c : ExprCont} {k : Cont} {a : Act} {stk : List Frame} {m : Mem}
+    {l : Option Event} {s' : State} (hs : Step L E log (.expr e c k a stk m) l s')
+    (hf : rfragOK e = true ∧ ECOK c = true ∧ ContOK k = true) (hc : ECTy c) :
+    ∀ m', VerifiedCC.Proof.CStep.memOf s' = some m' → AmbMono m m' := by
+  intro m' e'
+  cases hs
+  all_goals (try (exfalso; simp_all [ECOK]; done))
+  all_goals (try (frag_vac hf.1; done))
+  case exprStep =>
+    have hp := plugRed_plug hf.1 ‹PlugRed _ _ _ _›
+    simp only [VerifiedCC.Proof.CStep.memOf, Option.some.injEq] at e'; subst e'
+    exact red_mono ‹_› (Plug.frag hp hf.1).1
+  case initV =>
+    simp only [VerifiedCC.Proof.CStep.memOf, Option.some.injEq] at e'; subst e'
+    exact ambMono_initialise ‹_›
+  case initVol => obtain ⟨h₁, -, -⟩ := hc; simp_all
+  case initVolUB => obtain ⟨h₁, -, -⟩ := hc; simp_all
+  case initVolCplxUB => obtain ⟨h₁, -, -⟩ := hc; simp_all
+  case initAggV => obtain ⟨-, h₁, -⟩ := hc; exact absurd ‹_› (h₁ _)
+  case initAggUB => obtain ⟨-, h₁, -⟩ := hc; exact absurd ‹_› (h₁ _)
+  case initNullptr => obtain ⟨-, -, h₁⟩ := hc; exact absurd ‹_› h₁
+  case initNullptrUB => obtain ⟨-, -, h₁⟩ := hc; exact absurd ‹_› h₁
+  all_goals first
+    | (simp [VerifiedCC.Proof.CStep.memOf] at e'; done)
+    | (simp only [VerifiedCC.Proof.CStep.memOf, Option.some.injEq] at e'; subst e'; exact .refl _)
+    | (split at e' <;> (simp only [VerifiedCC.Proof.CStep.memOf, Option.some.injEq] at e'; subst e'; exact .refl _))
+
+/-- **`AMK` is kept by every step of the fragment** from a statement or
+expression state. -/
+theorem amk_step {s s' : State} {l : Option Event} (hs : Step L E log s l s') (hse : StmtOrExpr s)
+    (hf : SFragS s) (hi : StInv L s) (hr : AMK M₀ s) : AMK M₀ s' := by
+  cases s with
+  | stmt => exact fun m' e => (hr _ rfl).trans (ambMono_stmt hs hf hi.2.1 m' e)
+  | expr => exact fun m' e => (hr _ rfl).trans (ambMono_expr hs hf hi.2.2.2 m' e)
+  | _ => exact hse.elim
+
+/-- **`AMK` at a leaf's entry state**: pushing the arguments leaves the
+ambiguity state as it was. -/
+theorem amk_entryState {L : Linked} {u : Nat} {d : FunctionDecl} {b : FunctionBody} {M : Mem}
+    {args : List Val} {stk : List Frame} : AMK M (entryState L u d b M args stk) := by
+  intro m e
+  simp only [entryState, VerifiedCC.Proof.CStep.memOf, Option.some.injEq] at e; subst e
+  have h := stepRest_pushArgs (L.declTy u) M b.params.toList args
+  have h₁ := congrArg Mem.ambChoice h
+  have h₂ := congrArg Mem.ambRep h
+  have h₃ := congrArg Mem.constraints h
+  simp only [stepRest] at h₁ h₂ h₃
+  exact .of_same ⟨h₁, h₂, h₃⟩
+
 end
 
 /-! ### Along a run -/
@@ -443,9 +539,9 @@ end
 section
 variable {fl vo va am : Bool} {L : Linked} {E : EnvSpec}
 
-/-- **`SimR` with `RK` and the store check.** -/
+/-- **`SimR` with `RK`, the store check and `AMK`.** -/
 def SimRK (F : Flags) (L : Linked) (B : Nat) (M₀ : Mem) (s sv : State × List Event) : Prop :=
-  SimR F L s sv ∧ RK B M₀ s.1 ∧ SStoreS s.1
+  SimR F L s sv ∧ RK B M₀ s.1 ∧ SStoreS s.1 ∧ AMK M₀ s.1
 
 theorem simRK_step (hU : UnitsAt ⟨fl, vo, va, am⟩ L) (hvv : va = true → vo = false ∧ am = false)
     {B : Nat} {M₀ : Mem} {I W Q : State × List Event → Prop} (hW : ∀ c, ¬ W c) (hQ : ∀ c, Q c → LiveSt c.1)
@@ -456,15 +552,17 @@ theorem simRK_step (hU : UnitsAt ⟨fl, vo, va, am⟩ L) (hvv : va = true → vo
     ∃ sv', (openLTS L E).step sv l sv' ∧ SimRK ⟨fl, vo, va, am⟩ L B M₀ s' sv' := by
   obtain ⟨sv', hsv, hr'⟩ := simR_step hU hvv hW hQ hr.1 hall hsafe hex hs
   refine ⟨sv', hsv, hr', ?_⟩
-  obtain ⟨⟨K, ⟨ht, hst⟩, hfr, hi, -, hv⟩, hk, hso⟩ := hr
+  obtain ⟨⟨K, ⟨ht, hst⟩, hfr, hi, -, hv⟩, hk, hso, hab⟩ := hr
   obtain ⟨s₁, t⟩ := s; obtain ⟨sv₁, tv⟩ := sv; obtain ⟨s₁', t'⟩ := s'
   obtain ⟨hs, -⟩ := hs
-  simp only at ht hst hfr hi hv hs hk hso ⊢
+  simp only at ht hst hfr hi hv hs hk hso hab ⊢
   cases hst with
   | stmt =>
-    exact ⟨rk_step hs trivial hfr hso hi.1 hi.2.2.2.1 trivial hk, sStoreS_step hs trivial hfr hi.1 hso⟩
+    exact ⟨rk_step hs trivial hfr hso hi.1 hi.2.2.2.1 trivial hk, sStoreS_step hs trivial hfr hi.1 hso,
+      amk_step hs trivial hfr hi.1 hab⟩
   | expr _ he =>
-    exact ⟨rk_step hs trivial hfr hso hi.1 hi.2.2.2.1 (ERel.mixFree he) hk, sStoreS_step hs trivial hfr hi.1 hso⟩
+    exact ⟨rk_step hs trivial hfr hso hi.1 hi.2.2.2.1 (ERel.mixFree he) hk, sStoreS_step hs trivial hfr hi.1 hso,
+      amk_step hs trivial hfr hi.1 hab⟩
   | ret =>
     simp only [ViewOK] at hv; subst hv; subst ht
     exact (view_ret_dead hW hQ hall hex).elim
@@ -493,6 +591,12 @@ theorem Lift.fragKeep {B : Nat} {M₀ : Mem} {P : State × List Event → Prop} 
     (h : Lift (SimRK ⟨fl, vo, va, am⟩ L B M₀) P c) {m : Mem} (hm : VerifiedCC.Proof.CStep.memOf c.1 = some m) :
     FragKeep B M₀ m :=
   let ⟨_, hr, _⟩ := h; (hr.2.1.1 m hm).1
+
+/-- **`AMK` at a state of a derivation of `reach_of_view'`.** -/
+theorem Lift.ambMono {B : Nat} {M₀ : Mem} {P : State × List Event → Prop} {c : State × List Event}
+    (h : Lift (SimRK ⟨fl, vo, va, am⟩ L B M₀) P c) {m : Mem} (hm : VerifiedCC.Proof.CStep.memOf c.1 = some m) :
+    AmbMono M₀ m :=
+  let ⟨_, hr, _⟩ := h; hr.2.2.2 m hm
 
 end
 

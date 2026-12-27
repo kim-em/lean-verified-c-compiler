@@ -61,7 +61,7 @@ theorem toy_real_keep {fl vo va am : Bool} {L : Linked} {E : EnvSpec} {u : Nat} 
   reach_of_view' hU hvv (fun _ h => h) (fun _ h => afterStore_live h)
     (view_reach (E := E) (log := log) hT (lit_cell hin) (slot_view (pushArgs_slotAt_lt (toy_fit _) hb₂ hs))) _
     ⟨toy_simR hT hu hS hP hne hf hadj hcb hcells, rk_entryState (toy_fit _),
-      sStoreS_entry toy_defBody toy_storeOK⟩
+      sStoreS_entry toy_defBody toy_storeOK, amk_entryState⟩
 
 /-- **At the end, the caller's fragments are as they were**: at each final
 state of `toy_real_keep`'s derivation, every fragment of a block below
