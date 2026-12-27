@@ -308,7 +308,7 @@ theorem reach_heap_pureI (hIK : IKeep I K) {e : Ast.Expr} {c : ExprCont} {k : Co
   refine reach_exprInv hIK (s₀ := .expr (.src e) c k a stk M) rfl
     (fun r m' => HInv M E m' ∧ ∃ rv, PE ⟨L, a⟩ (hview M E) e rv ∧ RRel E r rv) VerifiedCC.Logic.W
     ?_ ?_ ?_ hI ?_ _ M ⟨.refl M E, _, .src (.inl (by simp [hv])), .src hf⟩
-  · rintro r m' ⟨hI', -⟩; exact Kept.of_blocks hI'.blocks
+  · rintro r m' ⟨hI', -⟩; exact Kept.of_blocks hI'.blocks (Nat.le_of_eq hI'.next.symm)
   · rintro r m' ⟨hI', rv, hpe, hrel⟩ hd; exact hstep_exists hE hI' hpe hrel hd
   · rintro r m' ⟨hI', rv, hpe, hrel⟩ hd l s hs
     obtain ⟨hl, r', m'', rfl, hI'', rv', hpe', hrel', hw⟩ := hstep hE hI' hpe hrel hd hc hs
