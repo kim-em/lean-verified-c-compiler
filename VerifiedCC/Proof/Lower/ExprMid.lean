@@ -22,7 +22,9 @@ again, with the memories equal but for `extCalls` (at a bit-field's
 `bfstore`, its read-back `bfload` still to run, `BfReadBack.mrat`), or C silently goes
 wrong, the store succeeding in the target all the same. Two checks can
 fail: the redex's own, when it conflicts with an unsettled write in its
-operand's footprint (C17 6.5p2; `MatchTests`' unsettled-write example),
+operand's footprint or its operands conflict with each other or with its
+read (C17 6.5p2; `C.CompoundNoConflict`, `C.BFCompoundNoConflict`, as
+`s[(i = 0)].b += i`; `MatchTests`' unsettled-write example),
 and, once a local `C.Red` is found, the whole expression's, on the
 expression before the step (`RStepA.plus`'s `ExprConflict`), when it
 already holds conflicting unsequenced accesses (6.5p2). A conflict the

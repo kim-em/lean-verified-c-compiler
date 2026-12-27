@@ -16,10 +16,12 @@ conversion or `farith`), or, at the last instruction (the
 redex's value then matching the redex's lowered result, or C's redex is
 undefined (`RedWrong`). An instruction with no step gives an undefined
 execution of the redex, the one with the values the target's steps
-chose. A bit-field compound assignment or `++`/`--` (`MidHAt.bf`,
-`BfMidH.step`) is taken at its `bfstore`, its read-back `bfload` still
-to run (`MidOut`'s done case with `BfReadBack`, the premises of
-`MRAt.valBfRead`).
+chose. A bit-field compound assignment in an integer computation type or
+`++`/`--` (`MidHAt.bf`, `BfMidH.step`) is decided at its `bfstore`: where C
+takes the redex, its read-back `bfload` is still to run (`MidOut`'s done
+case with `BfReadBack`, the premises of `MRAt.valBfRead`); otherwise C's
+redex is undefined (`RedWrong`), as for `s.b += (s.b = 3, 4)` (C17 6.5p2),
+though the lowered `bfstore` steps.
 
 Owner: lane A (`Lower.correct`).
 -/
@@ -98,7 +100,12 @@ continues the stage (`bfStage_step`); the `bfstore` is C's combined step
 run (`BfReadBack`: `bfreadback_det`, `bfreadback_sim`), or C's redex is
 undefined; an instruction with no step makes the redex undefined
 (`bfStage_stuck`, then `bfcompound_wrong` or `bfincDec_wrong`). The
-stage's facts carry the field's bytes' having no volatile bit, so no
+compound assignment is the one in an integer computation type
+(`Red.bfCompound`). The stage's facts carry the field's bytes' having no
+volatile bit (`NoVolHit`), which is what the lowered accesses need; C's
+volatile undefinedness (`RedUB.volBitField`, as for a named access to a
+union's volatile alternative whose bytes `NoVolHit` allows) is
+`MidHAt.step`'s `RedUB` check, made before it dispatches here, so no
 volatile-access premise is needed. An indeterminate read (`.undef`) never
 gets past the first `set`'s conversion, and makes the redex undefined
 (`Red.bfCompound` and `Red.bfIncDec` ask an integer), whatever ledger 236

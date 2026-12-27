@@ -5,14 +5,17 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.Proof.Lower.Combined
 
 /-!
-# The stage of a bit-field compound assignment or `++`/`--`
+# The stage of a bit-field compound assignment (integer computation) or `++`/`--`
 
 Bit-fields (docs/design/BITFIELDS.md). The definitions of the state between
-a bit-field compound assignment's or `++`/`--`'s lowered `bfload` and its
-`bfstore`, below `MidStage` so that `MidHAt` can carry it (`MidHAt.bf`,
-BF-4b-iii-c-2): the final code (`bfFin`), the stages (`BfCompStage`), the
-two redexes (`bfcompRedex`, `bfincRedex`) and the state (`BfMidH`). Their
-lemmas are `CombinedBf`'s.
+the lowered `bfload` and the `bfstore` of a bit-field compound assignment
+in an integer computation type (`Red.bfCompound`; a floating one,
+`Red.bfFCompound`, is BF-7's) or of a `++`/`--` (`Red.bfIncDec`), below
+`MidStage` so that `MidHAt` can carry it (`MidHAt.bf`, BF-4b-iii-c-2): the
+final code (`bfFin`), the stages (`BfCompStage`), the two redexes
+(`bfcompRedex`, `bfincRedex`) and the state (`BfMidH`). The state's head
+facts are here (`BfMidH.head`, `BfMidH.head_nonAtomic`); the stage lemmas
+are `CombinedBf`'s, and the state's step `MidStep`'s (`BfMidH.step`).
 
 Owner: lane A (`Lower.correct`).
 -/

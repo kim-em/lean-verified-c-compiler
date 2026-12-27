@@ -19,15 +19,16 @@ memory `m` is the one before the combined step, and its expression has
 the redex, its operands values, at an evaluable position. `MidH` is the
 redex in that state: the facts of the C load (in `m`, to `m₁`), the
 stage (`CompStage`, `PtrStage`; with the floats slice also `FCompStage`,
-`FIncStage`) of the code still to run `cs` and of the
+`FIncStage`) of the code still to run `code` and of the
 lowered temporaries `ρ` (from the temporaries `ρ₀` at the load), and the
 C memory of the stage equal to the lowered one `mL` but for `extCalls`.
 `MidR` places it in an operand match: the rest of the expression is a
 context of the match (`MCtx`, inlined). Both are indexed by the flag
 (`MidHAt`, `MidRAt`), the floating redexes (`Red.fcompound`,
 `Red.fincDec`) at `true` only; `MidH` and `MidR` are the instances
-without it. A bit-field compound assignment or `++`/`--` between its
-lowered `bfload` and `bfstore` is `MidHAt.bf`, carrying `BfMidH`
+without it. A bit-field compound assignment in an integer computation
+type (`Red.bfCompound`; the floating one is BF-7's) or `++`/`--` between
+its lowered `bfload` and `bfstore` is `MidHAt.bf`, carrying `BfMidH`
 (`BfStage`, BF-4b-iii-c-2), at either flag; for it `MidHAt` takes the
 units' structures and unions `cs` besides their enumerations `es`.
 
@@ -42,8 +43,9 @@ open VerifiedCC.Proof.CStep VerifiedCC.C.Mem
 variable (G : Cfg.Ctx) (ρ₀ : Cfg.Temps) (m : C.Mem) in
 /-- **A combined redex between its lowered load and store**: the redex
 `h` (from temporary `n₀`), the lowered temporaries `ρ` and memory `mL`,
-the code `cs` still to run of its own, its lowered result `r₀` and the
-end `n₀'` of its temporaries. -/
+the code `code` still to run of its own, its lowered result `r₀` and the
+end `n₀'` of its temporaries; `es` and `cs` are the units' enumerations
+and structures and unions. -/
 inductive MidHAt (es : Array EnumInfo) (cs : Array Composite) : Bool → C.RExpr → Nat → Cfg.Temps → C.Mem → List St → Option AExpr → Nat → Prop
   | compound {fl op ak lv rv ct tc fc fe ty p f₁ y f₂ n₀ a al n₂ wl sl wc sc kl kc vr er b off m₁ x code ρ mL} :
       CompTy Target.x86_64_linux es ak lv ct tc fc wl wc sl sc kl kc → lv.ty.quals.volatile = false →

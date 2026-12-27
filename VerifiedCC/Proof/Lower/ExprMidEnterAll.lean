@@ -10,11 +10,13 @@ import VerifiedCC.Proof.Lower.ExprMidEnterBf
 `own_enter`, at any `bf`: a combined head's own code starts with its
 lowered load, and each step of it gives C going wrong or the stage
 beginning (`MidHAt`), after C catches up on the operands; with no step C
-goes wrong. Its integer, pointer and floating cases are `ExprMidEnter`'s
-entry lemmas; at `bf := true` (BF-4b-iii-c-2) the bit-field compound
-assignment and `++`/`--` are `ExprMidEnterBf`'s (`enter_bfcompound`,
-`enter_bfincDec`), their state `BfMidH` carried by `MidHAt.bf`, given the
-volatile condition at the lowered `bfload` (`hbfv`, `BfLoadVolOK`).
+goes wrong. Its integer, pointer and floating cases (the floating ones of
+ordinary lvalues) are `ExprMidEnter`'s entry lemmas; at `bf := true`
+(BF-4b-iii-c-2) the bit-field compound assignment in an integer
+computation type and `++`/`--` are `ExprMidEnterBf`'s (`enter_bfcompound`,
+`enter_bfincDec`), a step of the lowered `bfload` beginning their state
+`BfMidH` (carried by `MidHAt.bf`) or C going wrong, given the volatile
+condition at that `bfload` (`hbfv`, `BfLoadVolOK`).
 `midEnter_holds` (at `bf := false`, the seam `MidEnterAt`) and
 `exprMatch_step_all` follow. They are here, not in `ExprMidEnter`, as the
 bit-field entry lemmas import that module.
@@ -82,11 +84,14 @@ variable {X : ECtx} {Y : Typed.Ctx} in
 /-- **A combined head's load**, at any `bf`: the head's own code starts
 with the load, and each step of it gives C going wrong or the stage
 beginning (after C catches up on the operands); no step makes C go
-wrong. At `bf := true` a bit-field compound assignment's or `++`/`--`'s
-lowered `bfload` begins `BfMidH` (`MidHAt.bf`; `enter_bfcompound`,
-`enter_bfincDec`), given the volatile condition at that `bfload`
-(`hbfv`, `BfLoadVolOK`, as `own_headOK`'s); at `bf := false` they have
-no typing. -/
+wrong. At `bf := true`, for a bit-field compound assignment in an integer
+computation type or a `++`/`--`, given the volatile condition at the
+lowered `bfload` (`hbfv`, `BfLoadVolOK`, as `own_headOK`'s): a step of the
+`bfload` begins `BfMidH` (`MidHAt.bf`) or C goes wrong (as for a settled
+right operand that is no integer), and a `bfload` with no step (as at a
+null designator, where `hbfv` holds vacuously) makes C go wrong
+(`enter_bfcompound`, `enter_bfincDec`); at `bf := false` they have no
+typing. -/
 theorem own_enter {bf am : Bool} {fl : Bool} {vo : Bool} {h : C.RExpr} {n₀ c₀ r₀ n₀' mL} (hAt : AtomR X G L a) (hE : X.P.enums = Y.P.enums)
     (hcs : L.comps a.unit = X.P.composites)
     (hT : L.target = Target.x86_64_linux) (hg : GRAt L a bf h) (ht : TRAt Y ⟨fl, vo, false, am⟩ h bf) (ho : OwnAt X G ρ m fl h n₀ c₀ r₀ n₀')
@@ -251,7 +256,9 @@ theorem own_enter {bf am : Bool} {fl : Bool} {vo : Bool} {h : C.RExpr} {n₀ c�
   | copy hc => cases hc <;> exact hcomb.elim
   | va hc => cases hc <;> exact hcomb.elim
   -- The bit-field accesses have no typing at `bf := false`; at `bf := true`
-  -- their lowered `bfload` begins `BfMidH` (BF-4b-iii-c-2).
+  -- they are the entry lemmas' (BF-4b-iii-c-2): the compound assignment in
+  -- an integer computation type and `++`/`--`, each a step to `BfMidH` or
+  -- C going wrong (`Wrongs`).
   | @bfcompound _ _ k _ ct tc fc _ _ x c' i bty _ _ kd kr _ a' _ _ n₂ bo sz w s wc sc _ hl hb hr h₂ hk har =>
     first
     | exact (not_tr_bfKid ht).elim
