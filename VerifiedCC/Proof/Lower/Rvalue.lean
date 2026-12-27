@@ -220,15 +220,13 @@ theorem node_arith {fe : Bool} {ty : QualType} {op k a b} (iha : IH X Y a fl vo 
 /-! ### Bit-field accesses at `bf := true` (BF-4b-iv-a)
 
 A typed bit-field designator (`Typed.bfLvalue`) has the lowering's
-access (`Lower.bfAcc`): `Typed.bfMemberOk` asks the facts `bfAcc`
-checks. The four accesses then lower as the ordinary ones, the
-designator's structure operand by the induction (`ihx`). -/
-
-theorem bfLvalue_inv {e : Ast.Expr} {fl vl vo atom : Bool} (h : Typed.bfLvalue Y e fl vl vo atom = true) :
-    ∃ x c i bty c₀ l₀, e = .mk (.bitField x c i) bty c₀ l₀ := by
-  obtain ⟨n, ty, c, l⟩ := e
-  cases n <;> simp only [Typed.bfLvalue, Bool.false_eq_true] at h
-  exact ⟨_, _, _, _, _, _, rfl⟩
+access (`Lower.bfAcc`), each of `bfAcc`'s checks asked by the typing:
+the structure operand being an lvalue and the base's and field's
+qualifiers by `Typed.bfLvalue` itself, the member and its layout by
+`Typed.bfMemberOk`, and the field's lowered integer type by the
+access's slice type (`sliceAt?`). The four accesses then lower as the
+ordinary ones, the designator's structure operand by the induction
+(`ihx`). -/
 
 theorem bitsOf_n_bf {n : Nat} {a : Bits} (h : bitsOf n = some a) : a.n = n := by
   unfold bitsOf at h; split at h <;> cases h <;> rfl
