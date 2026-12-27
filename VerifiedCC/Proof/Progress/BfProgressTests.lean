@@ -205,7 +205,7 @@ def eRet (p : Ptr) : RExpr :=
   .op ldB uintTy [.op (.bitField derefE 0 1) uintTy [.op (.deref callE false) s1Ty [.val (.ptr p) []]]]
 
 theorem gr_call (q : Ptr) : GRAt X.L aS true (.op callN sPtrQ [.val (.ptr q) []]) :=
-  .op (.inr (.inl ⟨gsFn, #[], gsTy, false, rfl, by simp, by simp, rfl, (fun _ h => by cases h), by simp⟩))
+  .op (.inr (.inl ⟨gsFn, #[], gsTy, false, rfl, by simp, by simp, rfl, .inl (fun _ h => by cases h), by simp⟩))
     (by simp [callN, seqRest]) (fun k hk => by simp at hk; subst hk; exact .val) (by simp [callN])
     (fun hv => by simp [VolOK, callN] at hv)
     (hat := fun h => by simp [AtomOK, callN] at h) (hvm := fun _ h => by simp [vmStride, callN] at h)

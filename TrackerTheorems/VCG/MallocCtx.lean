@@ -75,7 +75,7 @@ theorem reach_mallocCtx {m₀ : Mem} {n : BitVec 64} {t : QualType} (P : RExpr �
     trivial hnd hsh hpos hprog hred hret hIK hP₀ hI ?_ (fun _ abis hta => ⟨⟨n, hab abis hta⟩, t, hrt, hrf⟩) hW ?_
   · intro r e' hh abis sp hr hI' hta
     obtain rfl := hab abis hta
-    exact hIc _ sp (hIK _ _ log m₀ _ rfl rfl (Kept.of_blocks rfl) hI')
+    exact hIc _ sp (hIK _ _ log m₀ _ rfl rfl (Kept.of_blocks rfl (Nat.le_refl _)) hI')
   · intro r e' e'' hh abis sp rr ops m₁ m₂ v fp hr hpl hta hx hal hops hof hpr hIw
     obtain ⟨rfl, p, hevs, hma, hmr, hpl', hok₂, hjn, hKt⟩ :=
       malloc_ret (K := K) (log := log) hrt hrf hab hok hv hfa hz hK hKb hta hal hops hof

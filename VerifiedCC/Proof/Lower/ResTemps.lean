@@ -150,7 +150,7 @@ theorem lowStep_writes {fl : Bool} {X : SCtx} {e n st n'} (h : LowStepAt fl X e 
 theorem memCall_temps {fl : Bool} {X : ECtx} {fn args fty n code p n'} (h : MemCallAt X fl fn args fty n code p n') :
     n ≤ n' ∧ WritesIn n n' code ∧ n ≤ p.idx ∧ p.idx < n' := by
   cases h with
-  | mk _ hc ha _ _ _ _ =>
+  | mk _ _ hc ha _ _ _ _ =>
     obtain ⟨h₁, h₂, -⟩ := calleeR_temps hc
     obtain ⟨h₄, h₅, -⟩ := lowArgs_temps ha
     refine ⟨by omega, ((h₂.mono (by omega) (by omega)).append (h₅.mono (by omega) (by omega))).append ?_,

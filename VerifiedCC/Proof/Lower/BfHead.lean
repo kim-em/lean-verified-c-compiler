@@ -181,9 +181,9 @@ that the units' structure tables agree, `hcs`), a contradiction; or the
 access touches a volatile object, and is undefined
 (`RedUB.volBitField`). -/
 theorem head_bfload (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums) (hcs : L.comps a.unit = X.P.composites)
-    {bf fl vo am cf fe : Bool} {rp ty x c' i bty c₀ l₀ k n p n₁ bo sz w s}
+    {bf fl vo am mem cf fe : Bool} {rp ty x c' i bty c₀ l₀ k n p n₁ bo sz w s}
     (hg : GRAt L a bf (.op (.conv .lvalue (.mk (.bitField x c' i) bty c₀ l₀) cf fe rp) ty [.op (.bitField x c' i) bty [k]]))
-    (ht : TRAt Y ⟨fl, vo, false, am⟩ (.op (.conv .lvalue (.mk (.bitField x c' i) bty c₀ l₀) cf fe rp) ty
+    (ht : TRAt Y ⟨fl, vo, false, am, mem⟩ (.op (.conv .lvalue (.mk (.bitField x c' i) bty c₀ l₀) cf fe rp) ty
       [.op (.bitField x c' i) bty [k]]) bf)
     (hl : MLAt X G ρ m fl k n [] p n₁)
     (hb : bfAcc X.T X.P.enums X.P.composites c' i bty x.ty.quals.volatile fl = some (bo, sz, w, s))
@@ -237,9 +237,9 @@ integer) waits on ledger 236's answer; `hni` is an internal premise of
 this proof, discharged by no lemma, and goes when that case is proved
 here. -/
 theorem head_bfassign (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums) (hcs : L.comps a.unit = X.P.composites)
-    {bf fl vo am : Bool} {rv ty x c' i bty c₀ l₀ kl kr n p n₁ n₂ bo sz w s} {v : Expr (.int w s)}
+    {bf fl vo am mem : Bool} {rv ty x c' i bty c₀ l₀ kl kr n p n₁ n₂ bo sz w s} {v : Expr (.int w s)}
     (hg : GRAt L a bf (.op (.assign (.mk (.bitField x c' i) bty c₀ l₀) rv) ty [.op (.bitField x c' i) bty [kl], kr]))
-    (ht : TRAt Y ⟨fl, vo, false, am⟩ (.op (.assign (.mk (.bitField x c' i) bty c₀ l₀) rv) ty
+    (ht : TRAt Y ⟨fl, vo, false, am, mem⟩ (.op (.assign (.mk (.bitField x c' i) bty c₀ l₀) rv) ty
       [.op (.bitField x c' i) bty [kl], kr]) bf)
     (hl : MLAt X G ρ m fl kl n [] p n₁)
     (hb : bfAcc X.T X.P.enums X.P.composites c' i bty x.ty.quals.volatile fl = some (bo, sz, w, s))
