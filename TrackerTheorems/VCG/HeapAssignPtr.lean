@@ -8,7 +8,9 @@ import TrackerTheorems.VCG.CallLibc
 /-!
 # A pointer stored through the view's location
 
-`lhs = e;` for `lhs` and a pointer-valued `e` of the fragment reading
+`lhs = e;` for `lhs` accessed with the data-pointer chunk `.ptr` (an
+object pointer type, `void *` included; not a function pointer, whose
+chunk is `.fnPtr`) and a pointer-valued `e`, both of the fragment reading
 through the heap pointer cells `E` (nauty.c:580,
 `tcnode_parent->next = tcnode_this;`, and :581,
 `tcnode_this->next = NULL;`).
@@ -36,13 +38,18 @@ theorem StoreOK.of_blocks {M M' : Mem} (h : M'.blocks = M.blocks) {b : BlockId} 
 
 /-! ### Blocks a shared block's pointer may name -/
 
-/-- **Block `b` is shared and has an address**: the blocks a pointer
-stored into a shared block may name (`ShareableBytes`, `MemOK.frags`). -/
+/-- **Block `b` is shared and has an address**: the condition on the
+blocks a pointer's fragments name that `ShareableBytes` and
+`MemOK.frags` put on the bytes of a shared object. A store itself may
+write any pointer into a shared block (`Mem.Store`); one naming another
+block leaves a memory that is not `MemOK`. -/
 def SharedPlaced (M : Mem) (b : BlockId) : Prop :=
   ∃ blk, M.blocks b = some blk ∧ blk.shared = true ∧ blk.addr.isSome = true
 
-/-- **A pointer's bytes may go anywhere** when each block it names is
-shared and has an address. -/
+/-- **`StoreOK` of a pointer's bytes, for any destination block id**,
+when each block the pointer names is shared and has an address. (Whether
+the destination is live, writable and in bounds is the store's own
+premise, not `StoreOK`'s.) -/
 theorem StoreOK.ptr_of_placed {M : Mem} {b : BlockId} {q : Ptr} (h : ∀ b₀, PtrBlock q b₀ → SharedPlaced M b₀) :
     StoreOK M b (ptrFrags q) :=
   StoreOK.encode_ptr (VerifiedCC.Logic.encode_ptr q) h
@@ -92,7 +99,8 @@ theorem KeepsPlaced.setMem (m : Mem) (b : BlockId) (off : Nat) (bs : List AByte)
   · exact ⟨blk, hb, hs, ha⟩
 
 /-- **`malloc` keeps every block of the call's memory** (`MallocRet`):
-the new block is `m₀.next`, where `m₀` has none. -/
+the arm of `malloc(0)` keeps the block map; the arm of `n ≠ 0` changes
+only block `m₀.next`, where the fresh `m₀` has none. -/
 theorem KeepsPlaced.mallocRet {m₀ M : Mem} {hh : Nat} {c : ExtCall} {n p : BitVec 64} {v : Val}
     (hf : Mem.Fresh m₀) (h : MallocRet m₀ hh c n p v M) : KeepsPlaced m₀ M := by
   intro b ⟨blk, hb, hs, ha⟩
@@ -106,7 +114,8 @@ address** in the memory after the call: the new block is the
 environment's heap (`HeapBlk`, exposed and shared at `p`), and the other
 block of an ambiguous result is an exposed candidate of the conversion
 of `p` (`Mem.IntToPtr.two`, `Mem.Cand`), so shared in a sound memory
-(`MemOK.exposed`); `malloc(0)`'s null pointer names no block. -/
+(`MemOK.exposed`). The null pointer of `MallocRet`'s `malloc(0)` arm
+names no block. -/
 theorem MallocRet.shareable {m₀ M : Mem} {hh : Nat} {c : ExtCall} {n p : BitVec 64} {q : Ptr}
     (hok : MemOK M) (h : MallocRet m₀ hh c n p (.ptr q) M) : ∀ b₀, PtrBlock q b₀ → SharedPlaced M b₀ := by
   rcases h with ⟨-, -, hq, -⟩ | ⟨-, -, -, ⟨q', hq, -, hitp, hform⟩, ⟨⟨blk, hb, -, -, -, -, ha, -, hsh, -⟩, -⟩, hold, -⟩
@@ -134,15 +143,16 @@ section
 variable {L : Linked} {E' : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {log : List Event}
   {heap : Bool} {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem} {k : Cont} {stk : List Frame}
 
-/-- **`lhs = e;` storing a pointer through the view's location**, into a
+/-- **`lhs = e;` storing a data pointer (chunk `.ptr`) through the view's
+location**, into a
 block `b` that is no slot of the frame but an object slot's (a static, a
 caller's object, the environment's heap): the view locates `lhs` at a
 pointer whose literal is offset `off` of `b`, and `e` has the pointer
 value `pv` there. The real run stores a pointer `q` related to `pv`
 (`LeafRel E q pv`: `pv` itself, or a cell's pointer whose literal `pv`
 is). The store shares nothing (`Mem.Store`), so the frame's memory
-invariant (`MemOK`: a shared block's pointer fragments name shared
-blocks with an address) needs `StoreOK` of each such `q`'s bytes: `b`
+invariant (`MemOK.frags`, `FragsShared`: each in-bounds pointer
+fragment of a shared object names shared blocks with an address) needs `StoreOK` of each such `q`'s bytes: `b`
 is not shared, or `q`'s blocks are shared and have an address (`hst`).
 The frame is carried at a real memory of the run, written on both sides,
 as for `reach_vcg_assignHHeapInt`. -/
@@ -173,8 +183,8 @@ theorem reach_vcg_assignHPtrAt (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {l
       (hF'.base.ok.ambJoin_ptr (leafRel_held hE hv hI₁ hq)))
     (by simpa [hn] using hK) hI'
 
-/-- **`lhs = e;` storing a pointer into a block of the environment's
-heap** (`tcnode_parent->next = tcnode_this;` with `tcnode_parent` a
+/-- **`lhs = e;` storing a data pointer (chunk `.ptr`) into a block of
+the environment's heap** (`tcnode_parent->next = tcnode_this;` with `tcnode_parent` a
 `malloc` result): `reach_vcg_assignHPtrAt`, no slot's block being a heap
 block. A heap block is shared (`EnvHeap`), so `hst` is that each
 related pointer's blocks are shared and have an address. -/

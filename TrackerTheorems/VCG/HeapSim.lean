@@ -408,8 +408,8 @@ theorem hred_conv {k : ConvKind} {e₁ : Ast.Expr} {cst fe : Bool} {rp} {ty : Qu
     | exact (hs'.not_pend ‹_›).elim
     | (cases h₁; exact (hke.not_loc (by simp [hx])).elim)
 
-/-- **A null pointer constant's conversion of a related operand**
-(`Conv.nullInt`, `Conv.nullPtr`): the integer `0` becomes the null
+/-- **The simulation of a `nullToPointer` conversion of a related
+operand** (`Conv.nullInt`, `Conv.nullPtr`): the integer `0` becomes the null
 pointer on both sides, and a pointer is passed on, related as it was. -/
 theorem hred_null {e₁ : Ast.Expr} {cst fe : Bool} {rp} {ty : QualType}
     {ke : RExpr} {ks : List RExpr} (hke : PE ⟨L, a⟩ (hview m₀ E) e₁ ke) (hs : RRels E ks [ke])
