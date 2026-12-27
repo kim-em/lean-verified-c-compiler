@@ -36,7 +36,20 @@ open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C
 /-- A write of bytes leaves every pointer addition as it was. -/
 theorem addPtr_setMem (m : Mem) (b : BlockId) (off : Nat) (bs : List AByte) (q : Ptr) (k : Int) :
     addPtr (setMem m b off bs) q k = addPtr m q k := by
+  have hblk : ∀ b' o s, addPtr (setMem m b off bs) (.blk b' o s) k = addPtr m (.blk b' o s) k := by
+    intro b' o s
+    by_cases he : b' = b
+    · subst he
+      cases hb : m.blocks b' with
+      | none => simp [addPtr, setMem_none hb, hb]
+      | some blk =>
+        simp only [addPtr, setMem_blocks_self hb, hb]
+        simp [Mem.setBytes, Block.isObject]
+        first | rfl | exact if_congr Iff.rfl rfl rfl
+    · simp only [addPtr, setMem_blocks_ne he]
   cases q with
+  | amb b₁ b₂ i s =>
+    rw [addPtr_amb, addPtr_amb, hblk, setMem_choiceOf]
   | blk b' o s =>
     by_cases he : b' = b
     · subst he

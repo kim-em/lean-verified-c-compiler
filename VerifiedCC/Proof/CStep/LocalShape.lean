@@ -55,7 +55,7 @@ def StateShape : State → Prop
 theorem ActShape.mono {a : Act} {m m' : Mem} (h : ActShape a m) (hk : ShapeKeep m m') : ActShape a m' := by
   intro x b hx
   obtain ⟨hlt, blk, hb, ho, lv, hlv, hn, hal⟩ := h x b hx
-  obtain ⟨blk', hb', ha, hk'⟩ := hk.2 b blk hlt hb
+  obtain ⟨blk', hb', ha, hk', -, -⟩ := hk.2 b blk hlt hb
   refine ⟨Nat.lt_of_lt_of_le hlt hk.1, blk', hb', ?_, lv, hlv, hn, fun hi => ha.trans (hal hi)⟩
   simpa [Block.isObject, hk'] using ho
 
