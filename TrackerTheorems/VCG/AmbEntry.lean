@@ -288,12 +288,12 @@ theorem entry_rel (hf : EAmbFresh m) (hadj : EAdj m)
     (hKc : ∀ i ∈ Kc, ∃ b₁ b₂ j, m.ambRep j = m.ambRep i ∧ EAmbAt m b₁ b₂ j)
     (hKch : ∀ i ∈ Kc, m.choiceOf i ≠ some false)
     (hKadj : ∀ i ∈ Kc, Adj m (entryPair m i).1 (entryPair m i).2)
-    (hbd : ∀ x, m.next ≤ x → m.blocks x = none) :
+    (hbd : ∀ x, m.next ≤ x → m.blocks x = none) (hcb : ConsBelow m m.next) :
     MRel (entryK Kc m) m (viewMem Kc m) := by
   have hb : ∀ b blk, m.blocks b = some blk → BlkRel (entryK Kc m) m blk (litBlk Kc m blk) :=
     fun _ _ h => blkRel_lit hf hadj hKadj h
   refine ⟨fun x => ?_, fun j hj => ?_, fun j hj => ?_, consRel_refl _, fun j hj hk => ?_, rfl, hbd,
-    fun _ _ _ => Iff.rfl, fun i j _ _ e => entryPair_rep e, hf.rep⟩
+    fun _ _ _ => Iff.rfl, fun i j _ _ e => entryPair_rep e, hf.rep, fun b₁ b₂ i s ha => ?_, fun c hc b₁ b₂ i hi => ?_⟩
   · cases h : m.blocks x with
     | none => exact .inl ⟨rfl, by simp [viewMem, h]⟩
     | some blk => exact .inr ⟨blk, litBlk Kc m blk, rfl, by simp [viewMem, h], hb x blk h⟩
@@ -311,6 +311,15 @@ theorem entry_rel (hf : EAmbFresh m) (hadj : EAdj m)
       intro hij; subst hij
       exact hf.rep _ hj j' (by omega) (e'.trans rfl)
     exact hf.rep j hj i hne e.symm
+  · -- an ambiguity held outside the bytes is held (`EAmbAt`)
+    have he : EAmbAt m b₁ b₂ i := by
+      rcases ha with hc | ⟨f, h, cs, hf', c, hc, v, hv, hh⟩
+      · exact .inr (.inl hc)
+      · exact .inr (.inr ⟨f, h, cs, hf', c, hc, v, hv, by cases v <;> exact hh⟩)
+    exact ⟨_, prel_entry hf hadj hKadj fun _ _ _ _ e => by cases e; exact he⟩
+  · rcases hi with e | e
+    · have := (hcb c hc).1; rw [e] at this; exact this
+    · have := (hcb c hc).2; rw [e] at this; exact this
 
 end
 
@@ -322,13 +331,13 @@ theorem entry_simR {F : Flags} {L : Linked} {Kc : List Nat} {st : Stmt} {k : Con
     (hS : SInvAt F L (.stmt st k a stk m))
     (hsf : sfragOK st = true) (hk : ContOK k = true) (hsc : ScopeOK m k) (hty : ContTy (TyOK L a.unit) k)
     (hact : ActTy L a) (hmem : VerifiedCC.Proof.Progress.MemOK L m k.scopes []) (hne : NoEmptyLive m)
-    (hf : EAmbFresh m) (hadj : EAdj m)
+    (hf : EAmbFresh m) (hadj : EAdj m) (hcb : ConsBelow m m.next)
     (hKc : ∀ i ∈ Kc, ∃ b₁ b₂ j, m.ambRep j = m.ambRep i ∧ EAmbAt m b₁ b₂ j)
     (hKch : ∀ i ∈ Kc, m.choiceOf i ≠ some false)
     (hKadj : ∀ i ∈ Kc, Adj m (entryPair m i).1 (entryPair m i).2)
     (hP : PInv F (.stmt st k a stk m)) :
     SimR F L (.stmt st k a stk m, log) (viewAt Kc (.stmt st k a stk m, log)) :=
-  ⟨entryK Kc m, ⟨rfl, .stmt (entry_rel hf hadj hKc hKch hKadj hmem.1.bounded)⟩, ⟨hsf, hk⟩,
+  ⟨entryK Kc m, ⟨rfl, .stmt (entry_rel hf hadj hKc hKch hKadj hmem.1.bounded hcb)⟩, ⟨hsf, hk⟩,
     ⟨⟨hsc, hty, hact⟩, hmem, hne, trivial, hS⟩, hP, rfl⟩
 
 end VerifiedCC.Logic.VCG
