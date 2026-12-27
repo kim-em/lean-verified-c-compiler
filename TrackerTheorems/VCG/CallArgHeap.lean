@@ -12,7 +12,8 @@ import TrackerTheorems.VCG.CallNest
 read in the view `hview M E` of the memory `M` the call starts in: a
 load through a slot holding a pointer of a cell of `E`, possibly an
 unresolved ambiguity (canonio's `putbyte((unsigned long)((unsigned)lab[i] >> (8 * k)))`).
-The real run of the arguments commits classes of `E` (`HInv M E`); each
+The real run of the arguments may commit classes of `E` to their upper
+blocks, and `HInv M E` bounds what it changes; each
 argument is related to its view twin (`RRel`), so an argument whose view
 value is an integer has that value in the real run too (`VRel.int`).
 
@@ -22,8 +23,8 @@ value is an integer has that value in the real run too (`VRel.int`).
 * `CallRun.heap`: the call's run (`CallRun`, VCG/CallNest.lean) with
   `Rel := HInv M E`, for integer arguments. The engine (`reach_nestG`,
   `reach_callRunG`, `OpReach.nest`) takes it as it takes `CallRun.pure`.
-* `CallOK.setChoice`: what a call step checks holds in every real memory
-  of the run.
+* `CallOK.setChoice`: `CallOK`, for integer arguments, carries over to
+  every memory `M'` with `HInv M E M'`.
 * Over the frame: `reach_vcg_nestGH`, `OpReach.vcg_nestH`, whose frame
   moves with the choices (`FrB.heapInv`).
 
@@ -282,8 +283,8 @@ variable {L : Linked} {a : Act} {M : Mem} {E : List HCell} {f : Ast.Expr} {es : 
   {gen : Bool} {ty : QualType} {cat : ValueCat} {l : SrcPos} {bg : BlockId} {vs : List Val}
 
 /-- **The call's run with arguments read through the heap pointer cells**
-(module documentation): a `CallRun` whose memories are the real memories
-of the run from `M` (`HInv M E`). -/
+(module documentation): a `CallRun` whose relation `Rel` is `HInv M E`,
+an invariant every memory of the run from `M` satisfies. -/
 def CallRun.heap (hE : HCells M E) (hn : FnName f) (hfs : FnG ⟨L, a⟩ M bg f (.src f))
     (hf : ∀ e ∈ es.toList, HFrag e) (hv : argVals ⟨L, a⟩ (hview M E) es.toList = some vs)
     (hint : ∀ v ∈ vs, ∃ z : Int, v = .int z) :
@@ -342,15 +343,15 @@ def CallRun.heap (hE : HCells M E) (hn : FnName f) (hfs : FnG ⟨L, a⟩ M bg f 
 
 end
 
-/-! ### What the call step checks, in every memory of the run -/
+/-! ### `CallOK` across `HInv` -/
 
 section
 variable {L : Linked} {a : Act} {u : Nat} {sym : String} {d : FunctionDecl} {b : FunctionBody} {fty : FunType}
   {bg : BlockId} {es : Array Ast.Expr} {vs : List Val} {M M' : Mem} {E : List HCell}
 
-/-- **A call's checks hold in every real memory of the run** from `M`:
-the choices are all a commit changes, and nothing checked of integer
-arguments reads them. -/
+/-- **`CallOK` carries over across `HInv`**, for integer arguments: a
+memory `M'` with `HInv M E M'` differs from `M` in its choices only, and
+nothing `CallOK` asks of integer arguments reads them. -/
 theorem CallOK.setChoice (hk : CallOK L a u sym d b fty bg es vs M) (hI : HInv M E M')
     (hint : ∀ v ∈ vs, ∃ z : Int, v = .int z) : CallOK L a u sym d b fty bg es vs M' where
   callee := hk.callee
