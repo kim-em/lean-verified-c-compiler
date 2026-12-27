@@ -38,8 +38,8 @@ no `mixed` value with fragments, as every real value related to its view
 is (`AVRel`, `MixFree`); a store that may write fragments writes them to
 an object of the leaf's frame.
 
-`reach_of_view'` (AmbKeepRun.lean) is `reach_of_view` with `RK` and
-`SStoreS` carried along.
+`reach_of_view'` (AmbKeepRun.lean) is `reach_of_view` with `RK`,
+`SStoreS`, `AMK` and `StkK` carried along.
 -/
 
 namespace VerifiedCC.Logic.VCG

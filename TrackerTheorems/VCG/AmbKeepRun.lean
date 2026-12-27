@@ -13,8 +13,12 @@ import TrackerTheorems.Logic.Frame
 
 The state form of `AmbKeep.lean`'s invariant (`RK`), kept by every step of
 the fragment (`rk_step`), and the store check of a state (`SStoreS`),
-kept by every step of the fragment (`sStoreS_step`); `reach_of_view'` is
-`reach_of_view` (AmbRun.lean) with both carried along.
+kept by every step of the fragment (`sStoreS_step`), the ambiguity state
+grown only from the caller's (`AMK`, `AmbMono.lean`; `amk_step`) and the
+frames kept the caller's internal ones (`StkK`; `stkK_step`, which rests
+on `Internal stk` for the steps that record an event in the frames);
+`reach_of_view'` is `reach_of_view` (AmbRun.lean) with all four carried
+along (`SimRK`).
 
 `RK B M₀ s`: the memory of `s` holds, below `B`, only fragments `M₀` holds
 at the same place (`FragKeep`), and `B ≤ next`; every local of the
@@ -625,7 +629,7 @@ theorem simRK_step (hU : UnitsAt ⟨fl, vo, va, am⟩ L) (hvv : va = true → vo
     exact (view_ret_dead hW hQ hall hex).elim
   | _ => cases hs
 
-/-- **`reach_of_view` with `RK` and the store check carried along**: from
+/-- **`reach_of_view` with `RK`, the store check, `AMK` and `StkK` carried along**: from
 a derivation of the view with no waiting state, ending at statement,
 expression or return states, one of every real state it simulates, each
 of whose states keeps the fragments of the blocks below `B` (`RK`). -/
