@@ -6,6 +6,7 @@ import TrackerTheorems.VCG
 import TrackerTheorems.VCG.AmbNull
 import TrackerTheorems.VCG.AmbKeep
 import TrackerTheorems.VCG.AmbMono
+import TrackerTheorems.VCG.SizeKeep
 import TrackerTheorems.VCG.AmbKeepRun
 import TrackerTheorems.VCG.AmbRestack
 import TrackerTheorems.VCG.Arrays

@@ -121,12 +121,15 @@ bytes, a partly indeterminate value `.mixed bs` as `bs`, and a pointer at
 a chunk that is not a pointer's has no encoding), and every `.mixed`
 value is made of `intAByte` bytes (`Mem.Decode.indet`, `ptrIndet`,
 `fnIndet`, Mem.lean:1094-1111), each `.int` or `.undef` (Mem.lean:1048-1051).
-So a store at an integer type (`FragFree`), a character type among them,
+So a scalar store at an integer type (`FragFree`), a character type among
+them, of a value that is no `.mixed` value with fragments (`MixFree`),
 writes no fragment, and only the other stores (of a pointer, a function
 pointer, a floating, complex or aggregate value, or `nullptr_t`) are
 restricted: their designator must be a
 local variable of the leaf, whose object is the leaf's own (`fragLhs`,
-`StmtStoreOK`). The check is of the leaf alone: its values are computed
+`StmtStoreOK`). An aggregate assignment copies bytes by its own rule,
+not through `Mem.encode`; the fragment's nodes exclude it (`NodeOK`),
+as they exclude a call such as `memcpy`. The check is of the leaf alone: its values are computed
 inside it (it makes no call), and its integer arguments are integers
 (`ArgsFit`), so no `.mixed` value with fragments reaches a store. -/
 
@@ -164,7 +167,9 @@ def ExprStoreOK (e : Ast.Expr) : Bool := !VerifiedCC.Frontend.Slice.Expr.anyNode
 def StmtStoreOK (s : Stmt) : Bool := !VerifiedCC.Frontend.Slice.Stmt.anyNode BadStore s
 
 /-- **The store check of a leaf**: `s` is defined in `P`, and its body's
-stores that may write a pointer's fragments are to its local variables. -/
+stores that may write a pointer's fragments are to its local variables.
+It checks the `BadStore` nodes only, and is used alongside the fragment
+check `LeafOK`, which rejects the rest (a call, a byte copy). -/
 def LeafStoreOK (P : Program) (s : String) : Bool :=
   match defBody? P s with
   | some b => StmtStoreOK b.body

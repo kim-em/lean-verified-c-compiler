@@ -10,15 +10,17 @@ import VerifiedCC.Proof.CStep.ShapeKeepStep
 # The pointer fragments of the caller's objects, kept by a leaf
 
 `reach_of_view` (AmbRun.lean) reads a leaf's postcondition in its view,
-where every pointer argument is literal; a real byte is related to the
-view's (`MRel`), which, for a pointer fragment, leaves the real pointer
-open (`PRel`: an ambiguous real pointer against the view's committed
-one). This module keeps the real fragments of the objects that exist
-before the call (blocks below `M₀.next`, `M₀` the caller's memory)
-exactly as they were: every fragment such a block holds is one it held in
-`M₀`, at the same place (`FragKeep`). A byte that is not a fragment is
-the view's own (`ByteRel`), so with this a byte of the caller's objects
-is determined by the view's.
+where the ambiguities of the selected classes are committed to their
+upper candidates; a real byte is related to the view's (`MRel`), which,
+for a pointer fragment, leaves the real pointer open (`PRel`: an
+ambiguity of a selected class against the view's upper-start literal or
+the same ambiguity, and any other pointer against itself). This module
+keeps the real fragments of the objects that exist before the call
+(blocks below `M₀.next`, `M₀` the caller's memory): every fragment such a
+block holds is one it held in `M₀`, at the same place (`FragKeep`); a
+store may overwrite one, so a fragment of `M₀` need not survive. A byte
+that is not a fragment is the view's own (`ByteRel`), so with this a byte
+of the caller's objects is determined by the view's.
 
 The invariant (`RK`): the memory keeps `M₀`'s fragments below `M₀.next`;
 `next` has not gone below `M₀.next`; every local of the activation, and
@@ -29,10 +31,13 @@ store that may write fragments (`fragLhs`) designates such an object
 or above `M₀.next`), and each pending store either is to such an object
 or holds no fragment (`ENew`).
 
-It is kept by every step of the fragment of a state whose stores pass
-the store check (`SStoreS`, the state form of `StmtStoreOK`, LeafFrag.lean,
-kept by every step, `sStoreS_step`): `rk_step` (AmbKeepRun.lean, which
-states `RK`; this module has its memory and expression parts). A store at a type of
+It is kept by every statement or expression step of the fragment
+(`rk_step`, AmbKeepRun.lean, which states `RK`; this module has its
+memory and expression parts), given the state invariant (`StInv`), the
+held bytes' lengths (`HeldLenAt`), no `mixed` value with fragments in the
+expression (`MixAt`), and stores that pass the store check (`SStoreS`,
+the state form of `StmtStoreOK`, LeafFrag.lean, kept by every step,
+`sStoreS_step`); along a run of the simulation these all hold (`SimRK`). A store at a type of
 `FragFree` writes no fragment (`encode_nofrag`), given that its value is
 no `mixed` value with fragments, as every real value related to its view
 is (`AVRel`, `MixFree`); a store that may write fragments writes them to
@@ -561,7 +566,10 @@ def PendNew (B : Nat) (st : PendStore) : Prop := B ≤ st.blk ∨ NoFrags st.byt
 
 mutual
 /-- **Every store that may write fragments designates an object at or
-above `B`, and every pending store is to one or holds no fragment.** -/
+above `B`, and every pending store is to one or holds no fragment.** A
+store's designator is either not yet evaluated, a local variable
+(`.src`, whose block the evaluation allocates at or above `B`), or an
+evaluated location in a block at or above `B` (`LhsNew`). -/
 def ENew (B : Nat) : RExpr → Prop
   | .op n _ kids => (fragLhs n ≠ none → ∃ k ks, kids = k :: ks ∧ LhsNew B k) ∧ ENews B kids
   | .seqd _ _ _ e => ENew B e
@@ -713,7 +721,8 @@ theorem isLocal_of_storeOK {n : ExprNode} {l : Ast.Expr} (hn : NodeStoreOK' n = 
   simp only [NodeStoreOK', BadStore, h, Bool.and_eq_true, Bool.not_eq_true'] at hn
   simpa using hn.1
 
-/-- The write of a store with its operands evaluated is the last access of its footprint. -/
+/-- The footprint of a store with its operands evaluated is not empty:
+it has a last access. -/
 theorem store_fp_last {n ty p f y f₂ m v fp m₂ l} (hsl : storeLhs n = some l)
     (hf : rfragOK (.op n ty [.loc p f, .val y f₂]) = true)
     (hs : Red X (.op n ty [.loc p f, .val y f₂]) m (.val v fp) m₂) : ∃ t, fp.getLast? = some t := by

@@ -330,7 +330,7 @@ theorem malloc_ret {m₀ : Mem} {n : BitVec 64} {t : QualType}
             (by simp [lifetimesOverlap, hok.minv.died _ _ hb₀' hal₀])
           simp [envBlk] at hd
           omega
-        · exact .inr ⟨blk', by rw [← hold _ e]; exact hb', rfl, fun _ => rfl⟩
+        · exact .inr ⟨blk', by rw [← hold _ e]; exact hb', rfl, fun _ => ⟨rfl, fun _ _ => rfl⟩⟩
       · have hne : b ≠ m₀.next := fun e => by rw [e, hfr] at hb; cases hb
         exact ⟨blk, by rw [hold _ hne]; exact hb⟩
     have hokE : MemOK (envAlloc (callMem L a m₀ "malloc" hh fty es vs) n.toNat p.toNat) :=
@@ -1008,8 +1008,8 @@ theorem reach_freeG {m₀ : Mem} {x : BitVec 64} {q : Ptr} {b : BlockId} (hc : N
         refine ⟨fun b'' blk'' hb'' => ?_, fun b'' blk'' hb'' => ?_, Nat.le_refl _⟩
         · by_cases e : b'' = b
           · subst e; rw [hfb] at hb''; cases hb''
-            exact .inr ⟨blk, hb, rfl, fun _ => rfl⟩
-          · exact .inr ⟨blk'', by rw [← hold _ e]; exact hb'', rfl, fun _ => rfl⟩
+            exact .inr ⟨blk, hb, rfl, fun _ => ⟨rfl, fun _ _ => rfl⟩⟩
+          · exact .inr ⟨blk'', by rw [← hold _ e]; exact hb'', rfl, fun _ => ⟨rfl, fun _ _ => rfl⟩⟩
         · by_cases e : b'' = b
           · subst e; exact ⟨_, hfb⟩
           · exact ⟨blk'', by rw [hold _ e]; exact hb''⟩

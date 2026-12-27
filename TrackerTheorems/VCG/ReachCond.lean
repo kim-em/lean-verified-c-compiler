@@ -28,7 +28,7 @@ open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Sem VerifiedCC.Logic Le
 large, keeps every block. -/
 theorem Kept.of_blocks {K : BlockId → Prop} {m m' : Mem} (h : m'.blocks = m.blocks) (hn : m.next ≤ m'.next) :
     Kept K m m' :=
-  ⟨fun b blk' hb => .inr ⟨blk', by rw [← h]; exact hb, rfl, fun _ => rfl⟩,
+  ⟨fun b blk' hb => .inr ⟨blk', by rw [← h]; exact hb, rfl, fun _ => ⟨rfl, fun _ _ => rfl⟩⟩,
     fun b blk hb => ⟨blk, by rw [h]; exact hb⟩, hn⟩
 
 /-- An observed memory keeps every block. -/

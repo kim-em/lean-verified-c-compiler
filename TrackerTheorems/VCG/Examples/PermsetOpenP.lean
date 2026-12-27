@@ -21,12 +21,13 @@ no frames come from the caller's memory (`entry_inv_nil`,
 AmbRestack.lean). The derivation is moved back to the real states by
 `reach_of_view'` (AmbKeepRun.lean), along `SimRK`, and then under the
 caller's frames by `reach_restack`. The invariant `I`, kept by the
-constant blocks (`IKeep`), holds of a real state iff of the view's
-(`simRK_iff`): the constant blocks hold no fragment of an ambiguity
-(`noAmbC`), so the related memories have them alike. The real return
+protected blocks (`IKeep`), holds of a real state iff of the view's
+(`simRK_iff`): the protected blocks hold no fragment of an ambiguity
+in range (`noAmbK`), so the related memories have them alike. The real return
 memory's facts come from the view's:
-* the cells and the bytes the view keeps through `MRel`. The blocks other
-  than `set2`'s are the caller's exactly (`MRel.block_exact`), and so are
+* the cells and the bytes the view keeps through `MRel`. The blocks below
+  the caller's `next` other than `set2`'s are the caller's exactly
+  (`MRel.block_exact`), and so are
   `set2`'s bytes outside its row (`keptOutside_of_view`), as a fragment
   real memory holds below the caller's `next` is the caller's (`FragKeep`,
   from `RK`) and any other byte is the view's (`byte_exact`);
@@ -39,12 +40,12 @@ The theorem's premises beyond `permset_open`'s:
 * `UnitsAt` and the flags of the simulation;
 * the entry memory's facts (`PsPreP`): no empty live block, `MemOK`
   with the parameter cells (`entryOK`), and no fragment of an ambiguity
-  in the constant blocks (`noAmbC`).
+  in range in the protected blocks (`noAmbK`).
 
 Fixtures: `permset_openP_lit` (literal arguments, `Kc = []`), `FixP`
 (an uncommitted `.amb` `set2` at offset 0 with a literal `set1`, at an
-explicit memory) and `FixC` (a constant block holding a literal
-pointer's fragments, which `noAmbC` allows).
+explicit memory) and `FixC` (a protected block holding a literal
+pointer's fragments, which `noAmbK` allows).
 -/
 
 namespace VerifiedCC.Logic.VCG.Examples
@@ -466,16 +467,16 @@ structure PsPreP (L : Linked) (u : Nat) (K : BlockId → Prop) (m : Mem) (n : Na
   noEmpty : NoEmptyLive (psM L u m q1 q2 qp n)
   /-- The memory at the entry, with the parameter cells. -/
   entryOK : MemOK (psM L u m q1 q2 qp n)
-  /-- **No byte of a constant block is a fragment of an ambiguity**: a
-  fragment of any other pointer (the `FILE *` `stdout` among `cb`) is
-  the same byte in the view, so the invariant, kept by the constant
-  blocks, holds of the real states iff of the view's (`simRK_iff`). A
-  program discharges it from its startup memory (`InitMem`, where no
-  ambiguity exists) and `Kept K` from startup: the constant blocks are
-  never written, so their bytes are still the startup's, whatever
-  ambiguities `malloc` (`MallocRet`) or a conversion (`IntToPtr`) made
-  since. -/
-  noAmbC : ∀ b ∈ cb, ∀ blk, m.blocks b = some blk → ∀ j b₁ b₂ i s k, blk.contents j ≠ .frag (.amb b₁ b₂ i s) k
+  /-- **No byte in range of a protected block is a fragment of an
+  ambiguity** (`NoAmbK`): a fragment of any other pointer (as `stdout`'s
+  `FILE *` holds) is the same byte in the view, so the invariant, kept by
+  the protected blocks, holds of the real states iff of the view's
+  (`simRK_iff`). A program discharges it from its startup memory
+  (`InitMem`, whose objects' bytes in range hold no ambiguity) and
+  `Kept K` from startup, which keeps a protected block's size and bytes in
+  range, whatever ambiguities `malloc` (`MallocRet`) or a conversion
+  (`IntToPtr`) made since. -/
+  noAmbK : NoAmbK K m
 
 theorem words_fits {n : Nat} (h : n ≤ 2 ^ 23) : Fits true 4 (TrackerTheorems.Graphs.words n : Int) := by
   simp only [Fits, ↓reduceIte, TrackerTheorems.Graphs.words]; omega
@@ -486,7 +487,7 @@ theorem words_fits {n : Nat} (h : n ≤ 2 ^ 23) : Fits true 4 (TrackerTheorems.G
 in the view that commits their classes to the upper candidates
 (`viewMem`), moved back to the real states (`reach_of_view'`), and then
 under the caller's frames (`reach_restack`). The invariant holds of a
-real state iff of the view's (`simRK_iff`, by `noAmbC`). -/
+real state iff of the view's (`simRK_iff`, by `noAmbK`). -/
 theorem permset_openP {fl vo va am : Bool} {L : Linked} {E : EnvSpec} {u : Nat} {I W : State × List Event → Prop}
     {K : BlockId → Prop} (hIK : IKeep I K) (hU : UnitsAt ⟨fl, vo, va, am⟩ L)
     (hvv : va = true → vo = false ∧ am = false)
@@ -507,7 +508,7 @@ theorem permset_openP {fl vo va am : Bool} {L : Linked} {E : EnvSpec} {u : Nat} 
     rw [Linked.funDefIn, hP.pre.unit]; rfl
   have hS := entry_inv_nil hU hvv hdef (by decide) (by rfl) (by decide) hm (by rw [hP.pre.target]; exact hfit)
     (by rw [psBody_size]; rfl)
-  have hnK : NoAmbK K m := fun b hb => hP.noAmbC b (hP.pre.hKc b hb)
+  have hnK : NoAmbK K m := hP.noAmbK
   have hlt : ∀ b, K b → b < m.next := fun b hb => hP.pre.cbLt b (hP.pre.hKc b hb)
   -- the simulation at the entry with no frames
   have hsim : SimRK ⟨fl, vo, va, am⟩ L m.next m [] (entryState L u psDecl psBody m
@@ -515,7 +516,7 @@ theorem permset_openP {fl vo va am : Bool} {L : Linked} {E : EnvSpec} {u : Nat} 
       (viewAt (ambIds [q1, q2, qp]) (entryState L u psDecl psBody m
         [.ptr q1, .ptr q2, .int (TrackerTheorems.Graphs.words n), .ptr qp] [], log)) := by
     refine ⟨?_, rk_entryState hfit, sStoreS_entry ps_defBody leaves_store_ok_io.2.1, amk_entryState,
-      stkK_entryState trivial⟩
+      stkK_entryState trivial, szK_entryState hfit⟩
     unfold entryState at hS ⊢
     exact entry_simR_of_call hP.pre.target (by simpa [Act.start] using hP.pre.unit) ps_defBody (by simp [Act.start])
       leaves_ok_io.2.1 hS.1 hS.2 hP.noEmpty (EAmbFresh.of_memOK hP.entryOK) (EAdj.of_memOK hP.entryOK)
@@ -565,7 +566,7 @@ theorem permset_openP {fl vo va am : Bool} {L : Linked} {E : EnvSpec} {u : Nat} 
   rintro c ⟨c₀, hr₀, cv, hr, a', V', rfl, hfn, hu, hc, ⟨cs, hko⟩, hKO, hC, hok, hIv'⟩
   have hIc₀ := (simRK_iff hIK hnK hlt hr).2 hIv'
   obtain ⟨c₁, t⟩ := c₀
-  obtain ⟨⟨K', ⟨ht, hst⟩, -⟩, hrk, -, hab, hsk⟩ := hr
+  obtain ⟨⟨K', ⟨ht, hst⟩, -⟩, hrk, -, hab, hsk, -⟩ := hr
   simp only at ht hst hrk hab hsk hIc₀
   subst t
   cases hst with
@@ -608,8 +609,7 @@ theorem permset_openP_lit {fl vo va am : Bool} {L : Linked} {E : EnvSpec} {u : N
           .int (TrackerTheorems.Graphs.words n), .ptr (.blk bp 0 .whole)] ∧
         PsPre L u K m n ws ps b1 b2 bp bl bb o1 o2 cb ∧
         NoEmptyLive (psM L u m (.blk b1 o1 .whole) (.blk b2 o2 .whole) (.blk bp 0 .whole) n) ∧
-        MemOK (psM L u m (.blk b1 o1 .whole) (.blk b2 o2 .whole) (.blk bp 0 .whole) n) ∧
-        ∀ b ∈ cb, ∀ blk, m.blocks b = some blk → ∀ j b₁ b₂ i s k, blk.contents j ≠ .frag (.amb b₁ b₂ i s) k)
+        MemOK (psM L u m (.blk b1 o1 .whole) (.blk b2 o2 .whole) (.blk bp 0 .whole) n) ∧ NoAmbK K m)
       (fun log _ m r log' M => r = .void ∧ log' = log ∧ ChangesOnly m M [b2] ∧ (∃ cs, KeepsOn m M [b2] cs) ∧
         KeptOutside m M b2 o2 (8 * TrackerTheorems.Graphs.words n) ∧
         CellsAt M b2 o2 8 false ((permsetModel n (TrackerTheorems.Graphs.words n) (ws.map BitVec.toNat) ps).map Int.ofNat)) :=
@@ -675,11 +675,11 @@ theorem hcells (L : Linked) (u : Nat) :
 
 end FixP
 
-/-! ### Fixture (c): a constant block holding a pointer's bytes -/
+/-! ### Fixture (c): a protected block holding a pointer's bytes -/
 
 namespace FixC
 
-/-- A constant block of eight bytes holding the representation of a
+/-- A block of eight bytes (protected, as a constant one is) holding the representation of a
 literal pointer to block `1` (as `stdout`'s `FILE *` does). -/
 def blkC : Block :=
   Mem.setBytes { FixP.blkS1 with size := 8, born := 0 } 0 (ptrFrags (.blk 1 0 .whole))
@@ -691,12 +691,11 @@ def mC : Mem :=
 /-- The constant block does hold a pointer's fragment. -/
 theorem frag0 : blkC.contents 0 = .frag (.blk 1 0 .whole) 0 := by decide
 
-/-- **`noAmbC` holds of a constant block holding a literal pointer's
-fragments**: they are fragments of no ambiguity. -/
-theorem noAmbC : ∀ b ∈ [0], ∀ blk, mC.blocks b = some blk → ∀ j b₁ b₂ i s k,
-    blk.contents j ≠ .frag (.amb b₁ b₂ i s) k := by
-  intro b hb blk h j b₁ b₂ i s k
-  simp only [List.mem_singleton] at hb; subst hb
+/-- **`PsPreP.noAmbK` holds of a protected block holding a literal
+pointer's fragments**: they are fragments of no ambiguity. -/
+theorem noAmbK : NoAmbK (· = 0) mC := by
+  intro b hb blk h j _ b₁ b₂ i s k
+  subst hb
   simp only [mC, reduceIte, Option.some.injEq] at h; subst h
   simp only [blkC, Mem.setBytes, ptrFrags]
   intro e

@@ -63,13 +63,16 @@ def AddrApart (K : BlockId → Prop) (m' : Mem) (x : Option Nat) : Prop :=
 either not protected, with no address before (new, or one of `m`'s with
 none) and an address apart from the protected blocks' (`AddrApart`; a
 block revealed, or none), or one of `m`'s at the same address, with the
-same contents if protected; and every block of `m` is still a block of
-`m'` (blocks are never removed, only freed); and `m'`'s next block id is
-at least `m`'s. -/
+same size and the same bytes in range (below its size) if protected; and
+every block of `m` is still a block of `m'` (blocks are never removed,
+only freed); and `m'`'s next block id is at least `m`'s. A protected
+block's bytes beyond its size are no part of its object (C17 6.2.6.1p2,
+p4) and are not kept. -/
 structure Kept (K : BlockId → Prop) (m m' : Mem) : Prop where
   new_or_old : ∀ b blk', m'.blocks b = some blk' →
     (¬ K b ∧ AddrApart K m' blk'.addr ∧ (m.blocks b = none ∨ ∃ blk, m.blocks b = some blk ∧ blk.addr = none)) ∨
-    ∃ blk, m.blocks b = some blk ∧ blk'.addr = blk.addr ∧ (K b → blk'.contents = blk.contents)
+    ∃ blk, m.blocks b = some blk ∧ blk'.addr = blk.addr ∧
+      (K b → blk'.size = blk.size ∧ ∀ j, j < blk.size → blk'.contents j = blk.contents j)
   old : ∀ b blk, m.blocks b = some blk → ∃ blk', m'.blocks b = some blk'
   next_le : m.next ≤ m'.next
 
@@ -83,11 +86,13 @@ namespace Kept
 variable {K : BlockId → Prop}
 
 theorem refl (m : Mem) : Kept K m m :=
-  ⟨fun _ blk h => .inr ⟨blk, h, rfl, fun _ => rfl⟩, fun _ blk h => ⟨blk, h⟩, Nat.le_refl _⟩
+  ⟨fun _ blk h => .inr ⟨blk, h, rfl, fun _ => ⟨rfl, fun _ _ => rfl⟩⟩, fun _ blk h => ⟨blk, h⟩, Nat.le_refl _⟩
 
-/-- A protected block of `m'` is one of `m`'s, at the same address. -/
+/-- A protected block of `m'` is one of `m`'s, at the same address, of the
+same size, with the same bytes in range. -/
 theorem protected_old {m m' : Mem} (h : Kept K m m') {b : BlockId} {blk' : Block} (hk : K b)
-    (hb : m'.blocks b = some blk') : ∃ blk, m.blocks b = some blk ∧ blk'.addr = blk.addr ∧ blk'.contents = blk.contents := by
+    (hb : m'.blocks b = some blk') : ∃ blk, m.blocks b = some blk ∧ blk'.addr = blk.addr ∧
+      blk'.size = blk.size ∧ ∀ j, j < blk.size → blk'.contents j = blk.contents j := by
   rcases h.1 b blk' hb with ⟨hn, -⟩ | ⟨blk, hb', ha, hc⟩
   · exact absurd hk hn
   · exact ⟨blk, hb', ha, hc hk⟩
@@ -108,19 +113,21 @@ theorem trans {m₁ m₂ m₃ : Mem} (h₁ : Kept K m₁ m₂) (h₂ : Kept K m�
       · refine .inl ⟨hk, fun a ha b₀ blk₀ hk₀ hb₀ => ?_, hn⟩
         obtain ⟨blk₀', hb₀', ha₀, -⟩ := h₂.protected_old hk₀ hb₀
         rw [ha₀]; exact hap a (ha₂ ▸ ha) b₀ blk₀' hk₀ hb₀'
-      · exact .inr ⟨blk₁, hb₁, ha₂.trans ha₁, fun hk => (hc₂ hk).trans (hc₁ hk)⟩
+      · refine .inr ⟨blk₁, hb₁, ha₂.trans ha₁, fun hk => ⟨(hc₂ hk).1.trans (hc₁ hk).1, fun j hj => ?_⟩⟩
+        exact ((hc₂ hk).2 j (by rw [(hc₁ hk).1]; exact hj)).trans ((hc₁ hk).2 j hj)
   · obtain ⟨blk₂, hb₂⟩ := h₁.2 b blk hb
     exact h₂.2 b blk₂ hb₂
 
-/-- Replacing a block by one at the same address, with the same contents
-if it is protected. -/
+/-- Replacing a block by one at the same address, with the same size and
+bytes in range if it is protected. -/
 theorem update {m : Mem} {b : BlockId} {blk blk' : Block} (hb : m.blocks b = some blk) (ha : blk'.addr = blk.addr)
-    (hc : K b → blk'.contents = blk.contents) : Kept K m (m.update b blk') := by
+    (hc : K b → blk'.size = blk.size ∧ ∀ j, j < blk.size → blk'.contents j = blk.contents j) :
+    Kept K m (m.update b blk') := by
   refine ⟨fun b' blk'' h => ?_, fun b' blk₀ h => ?_, Nat.le_refl _⟩
   · simp only [Mem.update] at h
     split at h
     · next e => subst e; cases h; exact .inr ⟨blk, hb, ha, hc⟩
-    · exact .inr ⟨blk'', h, rfl, fun _ => rfl⟩
+    · exact .inr ⟨blk'', h, rfl, fun _ => ⟨rfl, fun _ _ => rfl⟩⟩
   · simp only [Mem.update]
     split
     · exact ⟨_, rfl⟩
@@ -147,7 +154,7 @@ theorem alloc {m : Mem} (hk : ¬ K m.next) (hf : m.blocks m.next = none) (size a
   · simp only [Mem.alloc, Mem.update] at h
     split at h
     · next e => subst e; cases h; exact .inl ⟨hk, (fun a ha => by cases ha), .inl hf⟩
-    · exact .inr ⟨blk', h, rfl, fun _ => rfl⟩
+    · exact .inr ⟨blk', h, rfl, fun _ => ⟨rfl, fun _ _ => rfl⟩⟩
   · simp only [Mem.alloc, Mem.update]
     split
     · exact ⟨_, rfl⟩
@@ -158,8 +165,8 @@ theorem free {m : Mem} {b : BlockId} {blk : Block} (hb : m.blocks b = some blk) 
   refine ⟨fun b' blk' h => ?_, fun b' blk₀ h => ?_, Nat.le_refl _⟩
   · simp only [Mem.free, Mem.update] at h
     split at h
-    · next e => subst e; cases h; exact .inr ⟨blk, hb, rfl, fun _ => rfl⟩
-    · exact .inr ⟨blk', h, rfl, fun _ => rfl⟩
+    · next e => subst e; cases h; exact .inr ⟨blk, hb, rfl, fun _ => ⟨rfl, fun _ _ => rfl⟩⟩
+    · exact .inr ⟨blk', h, rfl, fun _ => ⟨rfl, fun _ _ => rfl⟩⟩
   · simp only [Mem.free, Mem.update]
     split
     · exact ⟨_, rfl⟩

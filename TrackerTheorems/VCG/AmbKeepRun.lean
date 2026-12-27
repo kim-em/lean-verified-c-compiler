@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import TrackerTheorems.VCG.AmbKeep
 import TrackerTheorems.VCG.AmbMono
+import TrackerTheorems.VCG.SizeKeep
 import TrackerTheorems.VCG.Frame
 import TrackerTheorems.VCG.Spec
 import TrackerTheorems.Logic.Frame
@@ -12,8 +13,9 @@ import TrackerTheorems.Logic.Frame
 # The pointer fragments of the caller's objects, kept along a run
 
 The state form of `AmbKeep.lean`'s invariant (`RK`), kept by every step of
-the fragment (`rk_step`), and the store check of a state (`SStoreS`),
-kept by every step of the fragment (`sStoreS_step`), the ambiguity state
+the fragment from a statement or expression state (`rk_step`; a return
+leaves the leaf, and the simulation stops there), and the store check of
+a state (`SStoreS`), kept by the same steps (`sStoreS_step`), the ambiguity state
 grown only from the caller's (`AMK`, `AmbMono.lean`; `amk_step`) and the
 frames kept the caller's internal ones (`StkK`; `stkK_step`, which rests
 on `Internal stk` for the steps that record an event in the frames);
@@ -25,7 +27,8 @@ at the same place (`FragKeep`), and `B ≤ next`; every local of the
 activation is at or above `B` (`LocNew`), and so is every object an
 initialisation of the continuation writes (`ContNew`, `ECNew`); and the
 expression's stores that may write fragments designate objects at or
-above `B` (`ENew`). For a leaf called from a memory `M₀`, `B` is
+above `B`, or are to a local variable not yet evaluated, and its pending
+stores are to such objects or hold no fragment (`ENew`). For a leaf called from a memory `M₀`, `B` is
 `M₀.next`: the leaf's parameters and locals are its own new blocks.
 -/
 
@@ -593,6 +596,27 @@ theorem stkK_entryState {L : Linked} {u : Nat} {d : FunctionDecl} {b : FunctionB
     {args : List Val} {stk : List Frame} (h : Internal stk) : StkK stk (entryState L u d b M args stk) :=
   ⟨h, fun _ e => by simp only [entryState, stkOf, Option.some.injEq] at e; exact e.symm⟩
 
+/-! ### The sizes of the caller's blocks along the run -/
+
+/-- **The blocks of `M₀` below its `next` keep their sizes** in the memory
+of `s` (`Size.SzKeep`). -/
+def SzK (M₀ : Mem) (s : State) : Prop := ∀ m, Size.memOf s = some m → Size.SzKeep M₀ m
+
+/-- **`SzK` is kept by every step** (`Size.szKeep_step`) from a state
+with a memory. -/
+theorem szK_step {m : Mem} {s s' : State} {l : Option Event} (hs : Step L E log s l s')
+    (hm : Size.memOf s = some m) (hr : SzK M₀ s) : SzK M₀ s' :=
+  fun m' hm' => (hr m hm).trans (Size.szKeep_step hs m m' hm hm')
+
+/-- **`SzK` at a leaf's entry state**: the parameters' cells are new blocks. -/
+theorem szK_entryState {T : Target} {L : Linked} {u : Nat} {d : FunctionDecl} {b : FunctionBody} {M : Mem}
+    {args : List Val} {stk : List Frame} (h : ArgsFit T b.params.toList args) :
+    SzK M (entryState L u d b M args stk) := by
+  intro m hm
+  simp only [entryState, Size.memOf, Option.some.injEq] at hm; subst hm
+  refine ⟨by rw [pushArgs_next h]; exact Nat.le_add_right _ _, fun x blk hx hb => ⟨blk, ?_, rfl, rfl⟩⟩
+  rw [pushArgs_blocks_lt h hx]; exact hb
+
 end
 
 /-! ### Along a run -/
@@ -600,9 +624,9 @@ end
 section
 variable {fl vo va am : Bool} {L : Linked} {E : EnvSpec}
 
-/-- **`SimR` with `RK`, the store check, `AMK` and `StkK`.** -/
+/-- **`SimR` with `RK`, the store check, `AMK`, `StkK` and `SzK`.** -/
 def SimRK (F : Flags) (L : Linked) (B : Nat) (M₀ : Mem) (stk : List Frame) (s sv : State × List Event) : Prop :=
-  SimR F L s sv ∧ RK B M₀ s.1 ∧ SStoreS s.1 ∧ AMK M₀ s.1 ∧ StkK stk s.1
+  SimR F L s sv ∧ RK B M₀ s.1 ∧ SStoreS s.1 ∧ AMK M₀ s.1 ∧ StkK stk s.1 ∧ SzK M₀ s.1
 
 theorem simRK_step (hU : UnitsAt ⟨fl, vo, va, am⟩ L) (hvv : va = true → vo = false ∧ am = false)
     {B : Nat} {M₀ : Mem} {stk : List Frame} {I W Q : State × List Event → Prop} (hW : ∀ c, ¬ W c) (hQ : ∀ c, Q c → LiveSt c.1)
@@ -613,23 +637,23 @@ theorem simRK_step (hU : UnitsAt ⟨fl, vo, va, am⟩ L) (hvv : va = true → vo
     ∃ sv', (openLTS L E).step sv l sv' ∧ SimRK ⟨fl, vo, va, am⟩ L B M₀ stk s' sv' := by
   obtain ⟨sv', hsv, hr'⟩ := simR_step hU hvv hW hQ hr.1 hall hsafe hex hs
   refine ⟨sv', hsv, hr', ?_⟩
-  obtain ⟨⟨K, ⟨ht, hst⟩, hfr, hi, -, hv⟩, hk, hso, hab, hsk⟩ := hr
+  obtain ⟨⟨K, ⟨ht, hst⟩, hfr, hi, -, hv⟩, hk, hso, hab, hsk, hsz⟩ := hr
   obtain ⟨s₁, t⟩ := s; obtain ⟨sv₁, tv⟩ := sv; obtain ⟨s₁', t'⟩ := s'
   obtain ⟨hs, -⟩ := hs
-  simp only at ht hst hfr hi hv hs hk hso hab hsk ⊢
+  simp only at ht hst hfr hi hv hs hk hso hab hsk hsz ⊢
   cases hst with
   | stmt =>
     exact ⟨rk_step hs trivial hfr hso hi.1 hi.2.2.2.1 trivial hk, sStoreS_step hs trivial hfr hi.1 hso,
-      amk_step hs trivial hfr hi.1 hab, stkK_step hs trivial hfr hsk⟩
+      amk_step hs trivial hfr hi.1 hab, stkK_step hs trivial hfr hsk, szK_step hs rfl hsz⟩
   | expr _ he =>
     exact ⟨rk_step hs trivial hfr hso hi.1 hi.2.2.2.1 (ERel.mixFree he) hk, sStoreS_step hs trivial hfr hi.1 hso,
-      amk_step hs trivial hfr hi.1 hab, stkK_step hs trivial hfr hsk⟩
+      amk_step hs trivial hfr hi.1 hab, stkK_step hs trivial hfr hsk, szK_step hs rfl hsz⟩
   | ret =>
     simp only [ViewOK] at hv; subst hv; subst ht
     exact (view_ret_dead hW hQ hall hex).elim
   | _ => cases hs
 
-/-- **`reach_of_view` with `RK`, the store check, `AMK` and `StkK` carried along**: from
+/-- **`reach_of_view` with `RK`, the store check, `AMK`, `StkK` and `SzK` carried along**: from
 a derivation of the view with no waiting state, ending at statement,
 expression or return states, one of every real state it simulates, each
 of whose states keeps the fragments of the blocks below `B` (`RK`). -/
@@ -664,7 +688,7 @@ are the caller's. -/
 theorem Lift.stk {B : Nat} {M₀ : Mem} {stk : List Frame} {P : State × List Event → Prop} {c : State × List Event}
     (h : Lift (SimRK ⟨fl, vo, va, am⟩ L B M₀ stk) P c) {stk' : List Frame} (hs : stkOf c.1 = some stk') :
     stk' = stk :=
-  let ⟨_, hr, _⟩ := h; hr.2.2.2.2.2 _ hs
+  let ⟨_, hr, _⟩ := h; hr.2.2.2.2.1.2 _ hs
 
 end
 

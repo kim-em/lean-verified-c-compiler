@@ -752,16 +752,17 @@ end
 section
 variable {L : Linked} {E : EnvSpec}
 
-/-- A configuration with the frames `stk` against one with none: the same
-trace, the same state but for the frames beneath its activation. -/
+/-- A configuration against another with the frames beneath its
+activation replaced by `stk` (`up`): the same trace, the same state but
+for those frames. Used with no frames on the right (`reach_restack`). -/
 def RestackR (stk : List Frame) (c cv : State × List Event) : Prop := c.2 = cv.2 ∧ c.1 = up stk cv.1
 
 /-- **A derivation with no frames is one with the frames `stk`**: from a
 derivation with no waiting state, ending at statement, expression or
-return states, each of whose states is of the fragment (`SFragS`) and
-either has no frames or makes no step, one of each configuration that is
-the same but for the internal frames `stk`. A return to no frame goes on
-to no derivation (`view_ret_dead`). -/
+return states, whose invariant states (`I`, the states it steps from) are
+of the fragment (`SFragS`) and either have no frames or make no step, one
+of each configuration that is the same but for the internal frames
+`stk`. A return to no frame goes on to no derivation (`view_ret_dead`). -/
 theorem reach_restack {stk : List Frame} (hI : Internal stk) {I W Q : State × List Event → Prop}
     (hW : ∀ c, ¬ W c) (hQ : ∀ c, Q c → LiveSt c.1)
     (hIf : ∀ c, I c → SFragS c.1 ∧ (stkOf c.1 = some [] ∨ ∀ l s', ¬ Step L E c.2 c.1 l s'))
@@ -856,26 +857,29 @@ end
 section
 variable {L : Linked} {E : EnvSpec}
 
-/-- No byte of a protected block of `m` is a fragment of an ambiguity. -/
+/-- **No byte in range of a protected block of `m` is a fragment of an
+ambiguity.** -/
 def NoAmbK (K : BlockId → Prop) (m : Mem) : Prop :=
-  ∀ b, K b → ∀ blk, m.blocks b = some blk → ∀ j b₁ b₂ i s k, blk.contents j ≠ .frag (.amb b₁ b₂ i s) k
+  ∀ b, K b → ∀ blk, m.blocks b = some blk → ∀ j, j < blk.size → ∀ b₁ b₂ i s k,
+    blk.contents j ≠ .frag (.amb b₁ b₂ i s) k
 
 /-- **Related memories keep the protected blocks both ways** when these
-hold no fragment of an ambiguity: a related pair of blocks differs in
-the fragments of ambiguities only (`PRel`), and has the same address. -/
+hold no fragment of an ambiguity in range: a related pair of blocks has
+the same size and address, and differs in the fragments of ambiguities
+only (`PRel`). -/
 theorem kept_of_mRel {K : BlockId → Prop} {G : KG} {M V : Mem} (hM : MRel G M V) (hn : NoAmbK K M) :
     Kept K M V ∧ Kept K V M := by
   have hc : ∀ b blk blkv, K b → M.blocks b = some blk → V.blocks b = some blkv → BlkRel G M blk blkv →
-      blkv.contents = blk.contents := by
+      blkv.size = blk.size ∧ ∀ j, j < blk.size → blkv.contents j = blk.contents j := by
     rintro b blk blkv hk hb - ⟨cs, rfl, hr, -⟩
-    funext j
+    refine ⟨rfl, fun j hj => ?_⟩
     rcases hr j with (⟨e, -⟩ | ⟨p, pv, k, e, e', hp⟩) | ⟨-, e⟩
     · exact e.symm
     · rcases hp with ⟨rfl, -⟩ | ⟨b₁, b₂, i, s, rfl, -⟩
       · exact e'.trans e.symm
-      · exact absurd e (hn b hk blk hb j b₁ b₂ i s k)
+      · exact absurd e (hn b hk blk hb j hj b₁ b₂ i s k)
     · exact e.symm
-  refine ⟨⟨fun b blkv hbv => ?_, fun b blk hb => ?_⟩, ⟨fun b blk hb => ?_, fun b blkv hbv => ?_⟩⟩
+  refine ⟨⟨fun b blkv hbv => ?_, fun b blk hb => ?_, ?_⟩, ⟨fun b blk hb => ?_, fun b blkv hbv => ?_, ?_⟩⟩
   · rcases hM.blocks b with ⟨-, e⟩ | ⟨blk, blkv', hb, hbv', hr⟩
     · rw [hbv] at e; cases e
     · rw [hbv] at hbv'; cases hbv'
@@ -884,42 +888,54 @@ theorem kept_of_mRel {K : BlockId → Prop} {G : KG} {M V : Mem} (hM : MRel G M 
   · rcases hM.blocks b with ⟨e, -⟩ | ⟨blk', blkv, hb', hbv, -⟩
     · rw [hb] at e; cases e
     · exact ⟨blkv, hbv⟩
+  · have e : V.next = M.next := by have := congrArg Mem.next hM.rest; exact this
+    first | exact Nat.le_of_eq e.symm | exact Nat.le_of_eq e
   · rcases hM.blocks b with ⟨e, -⟩ | ⟨blk', blkv, hb', hbv, hr⟩
     · rw [hb] at e; cases e
     · rw [hb] at hb'; cases hb'
-      refine .inr ⟨blkv, hbv, ?_, fun hk => (hc b blk blkv hk hb hbv hr).symm⟩
-      obtain ⟨cs, rfl, -⟩ := hr; rfl
+      have h := hc b blk blkv
+      refine .inr ⟨blkv, hbv, ?_, fun hk => ?_⟩
+      · obtain ⟨cs, rfl, -⟩ := hr; rfl
+      · obtain ⟨hs, he⟩ := h hk hb hbv hr
+        exact ⟨hs.symm, fun j hj => (he j (by rw [← hs]; exact hj)).symm⟩
   · rcases hM.blocks b with ⟨-, e⟩ | ⟨blk, blkv', hb, hbv', -⟩
     · rw [hbv] at e; cases e
     · exact ⟨blk, hb⟩
+  · have e : V.next = M.next := by have := congrArg Mem.next hM.rest; exact this
+    first | exact Nat.le_of_eq e.symm | exact Nat.le_of_eq e
 
 /-- `NoAmbK` is kept by a memory that keeps the fragments of the blocks
-below `B` (`FragKeep`), for protected blocks below `B`. -/
-theorem NoAmbK.keep {K : BlockId → Prop} {B : Nat} {M₀ M : Mem} (h : NoAmbK K M₀) (hlt : ∀ b, K b → b < B)
-    (hk : FragKeep B M₀ M) : NoAmbK K M := by
-  intro b hb blk hblk j b₁ b₂ i s k e
+below `M₀.next` (`FragKeep`) and their sizes (`Size.SzKeep`), for
+protected blocks below `M₀.next`. -/
+theorem NoAmbK.keep {K : BlockId → Prop} {M₀ M : Mem} (h : NoAmbK K M₀) (hlt : ∀ b, K b → b < M₀.next)
+    (hk : FragKeep M₀.next M₀ M) (hs : Size.SzKeep M₀ M) : NoAmbK K M := by
+  intro b hb blk hblk j hj b₁ b₂ i s k e
   obtain ⟨blk₀, hb₀, e₀⟩ := hk b blk (hlt b hb) hblk j _ k e
-  exact h b hb blk₀ hb₀ j b₁ b₂ i s k e₀
+  obtain ⟨blk₁, hb₁, -, hs₁⟩ := hs.2 b blk₀ (hlt b hb) hb₀
+  rw [hblk] at hb₁; cases hb₁
+  exact h b hb blk₀ hb₀ j (hs₁ ▸ hj) b₁ b₂ i s k e₀
 
 /-- **An invariant kept by `K` holds of a real configuration iff of the
 view's** (`SimRK`), when the protected blocks are below `M₀.next` and
-held no fragment of an ambiguity in `M₀`: their bytes stay so (`RK`),
-and the related memories keep them both ways (`kept_of_mRel`). -/
-theorem simRK_iff {F : VerifiedCC.Proof.Progress.Flags} {B : Nat} {M₀ : Mem} {stk : List Frame} {I : State × List Event → Prop}
-    {K : BlockId → Prop} (hIK : IKeep I K) (hn : NoAmbK K M₀) (hlt : ∀ b, K b → b < B)
-    {c cv : State × List Event} (hr : SimRK F L B M₀ stk c cv) : I c ↔ I cv := by
-  obtain ⟨⟨G, ⟨ht, hst⟩, -⟩, hrk, -⟩ := hr
+held no fragment of an ambiguity in range in `M₀`: their bytes stay so
+(`RK`, `SzK`), and the related memories keep them both ways
+(`kept_of_mRel`). -/
+theorem simRK_iff {F : VerifiedCC.Proof.Progress.Flags} {M₀ : Mem} {stk : List Frame}
+    {I : State × List Event → Prop} {K : BlockId → Prop} (hIK : IKeep I K) (hn : NoAmbK K M₀)
+    (hlt : ∀ b, K b → b < M₀.next)
+    {c cv : State × List Event} (hr : SimRK F L M₀.next M₀ stk c cv) : I c ↔ I cv := by
+  obtain ⟨⟨G, ⟨ht, hst⟩, -⟩, hrk, -, -, -, hsz⟩ := hr
   obtain ⟨c₁, t⟩ := c; obtain ⟨cv₁, tv⟩ := cv
-  simp only at ht hst hrk; subst ht
+  simp only at ht hst hrk hsz; subst ht
   cases hst with
   | stmt hM =>
-    have hk := kept_of_mRel hM (hn.keep hlt (hrk.1 _ rfl).1)
+    have hk := kept_of_mRel hM (hn.keep hlt (hrk.1 _ rfl).1 (hsz _ rfl))
     exact ⟨hIK _ _ _ _ _ rfl rfl hk.1, hIK _ _ _ _ _ rfl rfl hk.2⟩
   | expr hM _ =>
-    have hk := kept_of_mRel hM (hn.keep hlt (hrk.1 _ rfl).1)
+    have hk := kept_of_mRel hM (hn.keep hlt (hrk.1 _ rfl).1 (hsz _ rfl))
     exact ⟨hIK _ _ _ _ _ rfl rfl hk.1, hIK _ _ _ _ _ rfl rfl hk.2⟩
   | ret hM _ =>
-    have hk := kept_of_mRel hM (hn.keep hlt (hrk.1 _ rfl).1)
+    have hk := kept_of_mRel hM (hn.keep hlt (hrk.1 _ rfl).1 (hsz _ rfl))
     exact ⟨hIK _ _ _ _ _ rfl rfl hk.1, hIK _ _ _ _ _ rfl rfl hk.2⟩
   | _ => exact Iff.rfl
 
@@ -933,7 +949,7 @@ fragment, and with no frames or no step. -/
 theorem simRK_nil {F : VerifiedCC.Proof.Progress.Flags} {B : Nat} {M₀ : Mem} {c cv : State × List Event}
     (hr : SimRK F L B M₀ [] c cv) :
     SFragS c.1 ∧ (stkOf c.1 = some [] ∨ ∀ l s', ¬ Step L E c.2 c.1 l s') := by
-  obtain ⟨⟨G, ⟨-, hst⟩, hf, -⟩, -, -, -, hsk⟩ := hr
+  obtain ⟨⟨G, ⟨-, hst⟩, hf, -⟩, -, -, -, hsk, -⟩ := hr
   refine ⟨hf, ?_⟩
   obtain ⟨c₁, t⟩ := c; obtain ⟨cv₁, tv⟩ := cv
   simp only at hst hf hsk ⊢

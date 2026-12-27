@@ -62,11 +62,12 @@ theorem toy_real_keep {fl vo va am : Bool} {L : Linked} {E : EnvSpec} {u : Nat} 
     (view_reach (E := E) (log := log) hT (lit_cell hin) (slot_view (pushArgs_slotAt_lt (toy_fit _) hb₂ hs))) _
     ⟨toy_simR hT hu hS hP hne hf hadj hcb hcells, rk_entryState (toy_fit _),
       sStoreS_entry toy_defBody toy_storeOK, amk_entryState,
-      stkK_entryState hstk⟩
+      stkK_entryState hstk, szK_entryState (toy_fit _)⟩
 
-/-- **At the end, the caller's fragments are as they were**: at each final
+/-- **At the end, the caller's fragments are kept**: at each final
 state of `toy_real_keep`'s derivation, every fragment of a block below
-`M.next` is one `M` holds at the same place. -/
+`M.next` is one `M` holds at the same place (a store may have
+overwritten one of `M`'s). -/
 theorem toy_end_keep {fl vo va am : Bool} {L : Linked} {M : Mem} {b₂ : Nat} {stk : List Frame}
     {c : State × List Event}
     (h : Lift (SimRK ⟨fl, vo, va, am⟩ L M.next M stk) (AfterStore b₂) c) {m : Mem}

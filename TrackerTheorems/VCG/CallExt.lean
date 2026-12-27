@@ -361,7 +361,7 @@ abbrev FreeW := LibWait "free" fun args rt m => ∃ x : BitVec 64, args = [.mk 6
 block id at least `m`'s, whatever its other fields. -/
 theorem Kept.of_blocks {K : BlockId → Prop} {m m' : Mem} (h : m'.blocks = m.blocks) (hn : m.next ≤ m'.next) :
     Kept K m m' :=
-  ⟨fun b blk' hb => .inr ⟨blk', by rw [← h]; exact hb, rfl, fun _ => rfl⟩, fun b blk hb => ⟨blk, by rw [h]; exact hb⟩, hn⟩
+  ⟨fun b blk' hb => .inr ⟨blk', by rw [← h]; exact hb, rfl, fun _ => ⟨rfl, fun _ _ => rfl⟩⟩, fun b blk hb => ⟨blk, by rw [h]; exact hb⟩, hn⟩
 
 section
 variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {log : List Event}
