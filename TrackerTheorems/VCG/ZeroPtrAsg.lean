@@ -32,7 +32,7 @@ not pure.
   `.addr 0` in every memory): under its premises, `lv`'s zero bytes and
   the null `q`, the condition is 1, so only `t` is evaluated (C17
   6.5.15p4), `t`'s evaluation itself an `RV`.
-* `AR`, `reach_assignR`, `reach_assignRStmt`: `x = rhs` for a non-volatile
+* `ZAR`, `reach_assignR`, `reach_assignRStmt`: `x = rhs` for a non-volatile
   pointer variable `x` (`AsgVar`) and `rhs` evaluated by an `RV`: the
   value computation of `rhs` is sequenced before the store (C17 6.5.16p3),
   so `rhs`'s memory changes come first and the store is made in its final
@@ -61,6 +61,12 @@ namespace VerifiedCC.Logic.VCG
 
 open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Sem VerifiedCC.Logic LeanCFrontend LeanCFrontend.Ast
   TrackerTheorems.Run
+
+/-- An address's fragments name no ambiguity: they join any memory. -/
+theorem AmbJoin.addrFrags {M : Mem} {a : BitVec 64} : AmbJoin M (BytesAmb (ptrFrags (.addr a))) :=
+  AmbJoin.none fun _ _ _ ⟨_, _, hm⟩ => by
+    obtain ⟨i, -, e⟩ := List.mem_map.mp hm
+    cases e
 
 /-! ### The read of zero bytes as an object pointer -/
 
@@ -400,15 +406,15 @@ def VarK (lhs : Ast.Expr) (b : BlockId) (k : RExpr) : Prop := k = .src lhs ∨ k
 block `b`, the right operand evaluating by `R` from `m₀` to the pointer
 `q` in `mf`: the source, the node, the pending store, and the value in
 `mf` with `q`'s fragments written. -/
-inductive AR (lhs rhs : Ast.Expr) (ty : QualType) (cat : ValueCat) (loc : SrcPos) (R : RExpr → Mem → Prop)
+inductive ZAR (lhs rhs : Ast.Expr) (ty : QualType) (cat : ValueCat) (loc : SrcPos) (R : RExpr → Mem → Prop)
     (m₀ mf : Mem) (b : BlockId) (q : Ptr) : RExpr → Mem → Prop
-  | src : AR lhs rhs ty cat loc R m₀ mf b q (.src (.mk (.assign lhs rhs) ty cat loc)) m₀
-  | node {kl kr m} : VarK lhs b kl → R kr m → AR lhs rhs ty cat loc R m₀ mf b q (.op (.assign lhs rhs) ty [kl, kr]) m
-  | pend {fp} : AR lhs rhs ty cat loc R m₀ mf b q (.pend (asgLPend b 0 (ptrFrags q)) (.val (.ptr q) fp)) mf
-  | done {fp} : AR lhs rhs ty cat loc R m₀ mf b q (.val (.ptr q) fp) (VerifiedCC.Logic.setMem mf b 0 (ptrFrags q))
+  | src : ZAR lhs rhs ty cat loc R m₀ mf b q (.src (.mk (.assign lhs rhs) ty cat loc)) m₀
+  | node {kl kr m} : VarK lhs b kl → R kr m → ZAR lhs rhs ty cat loc R m₀ mf b q (.op (.assign lhs rhs) ty [kl, kr]) m
+  | pend {fp} : ZAR lhs rhs ty cat loc R m₀ mf b q (.pend (asgLPend b 0 (ptrFrags q)) (.val (.ptr q) fp)) mf
+  | done {fp} : ZAR lhs rhs ty cat loc R m₀ mf b q (.val (.ptr q) fp) (VerifiedCC.Logic.setMem mf b 0 (ptrFrags q))
 
 /-- The work left in the evaluation of the assignment. -/
-def arW (w : RExpr → Nat) (rhs : Ast.Expr) : RExpr → Nat
+def zarW (w : RExpr → Nat) (rhs : Ast.Expr) : RExpr → Nat
   | .src _ => w (.src rhs) + 4
   | .op _ _ [kl, kr] => (if kl.done.isSome then 0 else 1) + w kr + 2
   | .pend _ _ => 1
@@ -655,13 +661,13 @@ theorem not_exprConflict_nodeR (hR : RV L a K m₀ R w (.ptr q) mf) {kl kr : REx
   not_exprConflict_of_reads (by simpa [RExpr.touched, touchedList] using reads_append hl.reads (hR.reads _ _ hr))
 
 /-- **The steps of the evaluation of the assignment**: silent, each to a
-form of `AR` with less work. -/
+form of `ZAR` with less work. -/
 theorem step_AR {E : EnvSpec} {log : List Event} (h : AsgVar ⟨L, a⟩ lhs b al) (hR : RV L a K m₀ R w (.ptr q) mf)
     (h₀ : R (.src rhs) m₀) (hs : SlotAt mf b 0 8 al) {cat : ValueCat} {loc : SrcPos} {r : RExpr} {m' : Mem}
-    (har : AR lhs rhs ty cat loc R m₀ mf b q r m') (hd : r.done = none) {ec : ExprCont} {k : Cont}
+    (har : ZAR lhs rhs ty cat loc R m₀ mf b q r m') (hd : r.done = none) {ec : ExprCont} {k : Cont}
     {stk : List Frame} (hc : NotAsm ec) {l : Option Event} {st : State} (hst : Step L E log (.expr r ec k a stk m') l st) :
-    l = none ∧ ∃ r' m'', st = .expr r' ec k a stk m'' ∧ AR lhs rhs ty cat loc R m₀ mf b q r' m'' ∧
-      arW w rhs r' < arW w rhs r := by
+    l = none ∧ ∃ r' m'', st = .expr r' ec k a stk m'' ∧ ZAR lhs rhs ty cat loc R m₀ mf b q r' m'' ∧
+      zarW w rhs r' < zarW w rhs r := by
   cases har with
   | src =>
     have hin : Inert L a m₀ (.src (.mk (.assign lhs rhs) ty cat loc)) := inert_src (by intros; simp)
@@ -674,7 +680,7 @@ theorem step_AR {E : EnvSpec} {log : List Event} (h : AsgVar ⟨L, a⟩ lhs b al
     cases hred with
     | unfold hk =>
       simp [kidsOf] at hk; subst hk
-      exact ⟨.node (.inl rfl) h₀, by simp [arW, RExpr.done]; omega⟩
+      exact ⟨.node (.inl rfl) h₀, by simp [zarW, RExpr.done]; omega⟩
     | vmUnfold hk => simp [vmKids] at hk
   | @node kl kr _ hl hr =>
     have hpos : ∀ r₀ x r', Plug (.op (.assign lhs rhs) ty [kl, kr]) r₀ x r' → Inert L a m' r₀ := by
@@ -694,17 +700,17 @@ theorem step_AR {E : EnvSpec} {log : List Event} (h : AsgVar ⟨L, a⟩ lhs b al
     refine ⟨rfl, _, _, rfl, ?_⟩
     rcases plug_pair hp with ⟨rfl, rfl⟩ | ⟨kl', hp', rfl⟩ | ⟨kr', hp', rfl⟩
     · obtain ⟨rfl, ⟨fp, rfl, rfl⟩ | ⟨fp, rfl, rfl⟩⟩ := h.red_node hR hs hl hr hred
-      · exact ⟨.done, by simp [arW]⟩
-      · exact ⟨.pend, by simp [arW]⟩
+      · exact ⟨.done, by simp [zarW]⟩
+      · exact ⟨.pend, by simp [zarW]⟩
     · rcases hl with rfl | rfl
       · obtain ⟨rfl, hk', hlt⟩ := pe_plug_red (h.pe (.inl rfl) m') hp' hred
         rcases h.varK hk' with rfl | rfl
         · exact absurd hlt (Nat.lt_irrefl _)
-        · exact ⟨.node (.inr rfl) hr, by simp [arW, RExpr.done]⟩
+        · exact ⟨.node (.inr rfl) hr, by simp [zarW, RExpr.done]⟩
       · obtain ⟨rfl, rfl⟩ := plug_loc hp'
         cases hred
     · obtain ⟨hr', hlt⟩ := hR.step _ _ _ _ _ _ hr hp' hred
-      exact ⟨.node hl hr', by simp only [arW]; omega⟩
+      exact ⟨.node hl hr', by simp only [zarW]; omega⟩
   | @pend fp =>
     have hpos : ∀ r₀ x r', Plug (.pend (asgLPend b 0 (ptrFrags q)) (.val (.ptr q) fp)) r₀ x r' →
         Inert L a mf r₀ := by
@@ -723,13 +729,13 @@ theorem step_AR {E : EnvSpec} {log : List Event} (h : AsgVar ⟨L, a⟩ lhs b al
     cases hp with
     | here =>
       obtain ⟨rfl, rfl⟩ := red_pendPtr hs hred
-      exact ⟨.done, by simp [arW]⟩
+      exact ⟨.done, by simp [zarW]⟩
     | pend hp' => obtain ⟨rfl, -⟩ := plug_val hp'; cases hred
   | done => simp [RExpr.done] at hd
 
 theorem step_AR_exists {E : EnvSpec} {log : List Event} (h : AsgVar ⟨L, a⟩ lhs b al) (hR : RV L a K m₀ R w (.ptr q) mf)
     (hs : SlotAt mf b 0 8 al) {cat : ValueCat} {loc : SrcPos} {r : RExpr} {m' : Mem}
-    (har : AR lhs rhs ty cat loc R m₀ mf b q r m') (hd : r.done = none) {ec : ExprCont} {k : Cont}
+    (har : ZAR lhs rhs ty cat loc R m₀ mf b q r m') (hd : r.done = none) {ec : ExprCont} {k : Cont}
     {stk : List Frame} : ∃ st, Step L E log (.expr r ec k a stk m') none st := by
   cases har with
   | src => exact step_of_red not_exprConflict_src rfl .here (.unfold rfl)
@@ -772,7 +778,7 @@ theorem reach_assignR (hIK : IKeep I K) (h : AsgVar ⟨L, a⟩ lhs b al) (hR : R
       Reach (openLTS L E) I W Q (.expr (.val (.ptr q) fp) ec k a stk (VerifiedCC.Logic.setMem mf b 0 (ptrFrags q)), log)) :
     Reach (openLTS L E) I W Q (.expr (.src (.mk (.assign lhs rhs) ty cat loc)) ec k a stk m₀, log) := by
   refine reach_exprInv hIK (s₀ := .expr (.src (.mk (.assign lhs rhs) ty cat loc)) ec k a stk m₀) rfl
-    (AR lhs rhs ty cat loc R m₀ mf b q) (arW w rhs) ?_ ?_ ?_ hI ?_ _ _ .src
+    (ZAR lhs rhs ty cat loc R m₀ mf b q) (zarW w rhs) ?_ ?_ ?_ hI ?_ _ _ .src
   · intro r m' har
     cases har with
     | src => exact Kept.refl _
@@ -1161,7 +1167,7 @@ theorem reach_vcg_asgZeroPtr (hIK : IKeep I K) (hF : FrB true L m₀ A S M) {x :
   have hav : AsgVar ⟨L, A⟩ (.mk (.var (.local s.x)) t .lvalue l) s.b 8 :=
     ⟨⟨.local s.x, t, l, rfl, hok.loc⟩, hlo.1, volFree_local hok.vol, hlo.2⟩
   exact reach_assignRStmt hIK hav (hz.rv (K := K) (cst := cst) (fe := fe) (rp := rp) (zty := zty) (zcat := zcat)
-    (zloc := zloc)) .src hsl (hF.notK hK hl) hI (h _ (hF.bumpAmb.storePtr hl hlay (.addr 0)))
+    (zloc := zloc)) .src hsl (hF.notK hK hl) hI (h _ (hF.bumpAmb.storePtr hl hlay (.addr 0) AmbJoin.addrFrags))
 
 end
 
@@ -1176,7 +1182,9 @@ declared type and any recorded address as in `M₁` (`SameMeta`; its
 contents may change); and every block `v` names shared with an address,
 so `v`'s fragments pass `StoreOK`'s sharing check even into a shared
 destination (`StoreOK.encode_ptr`; the destination itself is the rule's
-`SlotAt`). For
+`SlotAt`); and `v`'s fragments may join `mf` (`AmbJoin`, as
+`FrB.setMemAt` asks of the bytes stored: an ambiguous `v` names an
+ambiguity `mf` holds). For
 nauty.c:393 the arm is the read of glibc's `stdout`; this premise is
 discharged by the `libc-stdio` rules, not here. -/
 structure PtrArm (L : Linked) (A : Act) (K : BlockId → Prop) (S : List Scope) (M₁ : Mem) (t : Ast.Expr) (v : Ptr)
@@ -1185,13 +1193,16 @@ structure PtrArm (L : Linked) (A : Act) (K : BlockId → Prop) (S : List Scope) 
   frame : ∀ m₀', FrB true L m₀' A S M₁ → ∃ m₀'', FrB true L m₀'' A S mf ∧ m₀'.next ≤ m₀''.next
   sameMeta : ∀ b, SameMeta M₁ mf b
   shared : ∀ b₀, PtrBlock v b₀ → ∃ blk₀, mf.blocks b₀ = some blk₀ ∧ blk₀.shared = true ∧ blk₀.addr.isSome = true
+  amb : AmbJoin mf (BytesAmb (ptrFrags v))
 
 /-- **A pure pointer arm is a `PtrArm`**: an arm `t` whose value the pure
 layer gives (`ptrVal`) evaluates in place (`PE`), the memory unchanged, so
-the frame and the metadata are carried as they are. -/
+the frame and the metadata are carried as they are; `hamb` (by default
+discharged for an address or a block pointer) is `PtrArm.amb`. -/
 theorem PtrArm.ofPtrVal {L : Linked} {A : Act} {K : BlockId → Prop} {S : List Scope} {M₁ : Mem} {t : Ast.Expr}
     {v : Ptr} (hv : ptrVal ⟨L, A⟩ M₁ t = some v)
-    (hsh : ∀ b₀, PtrBlock v b₀ → ∃ blk₀, M₁.blocks b₀ = some blk₀ ∧ blk₀.shared = true ∧ blk₀.addr.isSome = true) :
+    (hsh : ∀ b₀, PtrBlock v b₀ → ∃ blk₀, M₁.blocks b₀ = some blk₀ ∧ blk₀.shared = true ∧ blk₀.addr.isSome = true)
+    (hamb : AmbJoin M₁ (BytesAmb (ptrFrags v)) := by first | exact AmbJoin.addrFrags | amb_none) :
     PtrArm L A K S M₁ t v M₁ where
   eval := ⟨fun r m => m = M₁ ∧ PE ⟨L, A⟩ M₁ t r, μ, {
     kept := by rintro r m ⟨rfl, -⟩; exact Kept.refl _
@@ -1220,6 +1231,7 @@ theorem PtrArm.ofPtrVal {L : Linked} {A : Act} {K : BlockId → Prop} {S : List 
   frame m₀' hF := ⟨m₀', hF, Nat.le_refl _⟩
   sameMeta b blk hb := ⟨blk, hb, rfl, rfl, rfl, rfl, rfl, fun _ h => h⟩
   shared := hsh
+  amb := hamb
 
 section
 variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {log : List Event}
@@ -1256,7 +1268,7 @@ theorem reach_vcg_asgCondZeroPtr (hIK : IKeep I K) (hF : FrB true L m₀ A S M) 
         (.mk (.cond (zcE lv cst fe rp zty zcat zloc nb fe₂ ccty ccat cloc) t e) cty pcat ploc)) ty cat loc))
         k A stk M, log) := by
   have hz : ZPtr ⟨L, A⟩ M lv b off al := ⟨hty, hacc, hvf, hgood, ⟨ps, hloc⟩, hcell, hF.base.ok.noZeroAddr⟩
-  obtain ⟨⟨R, w, hT, hT₀⟩, hfr, hmeta, hsh⟩ := hArm
+  obtain ⟨⟨R, w, hT, hT₀⟩, hfr, hmeta, hsh, hamb⟩ := hArm
   have hR := hz.rvCond (cst := cst) (fe := fe) (rp := rp) (zty := zty) (zcat := zcat) (zloc := zloc) (fe₂ := fe₂)
     (cty := ccty) (ccat := ccat) (cloc := cloc) (e := e) (cat := pcat) (loc := ploc) hnb hcty hT hT₀
   have hav : AsgVar ⟨L, A⟩ (.mk (.var gr) gt .lvalue gl) ob gal := ⟨⟨gr, gt, gl, rfl, hgr⟩, hgty, hgvf, hgacc⟩
@@ -1264,7 +1276,7 @@ theorem reach_vcg_asgCondZeroPtr (hIK : IKeep I K) (hF : FrB true L m₀ A S M) 
   obtain ⟨cs, hF₁⟩ := hF.bumpAmb.observed (Observed.observe_obsCon (p := .addr 0) (q := .addr 0)
     (by simpa using ObsCon.addr (m := M.bumpAmb) (x := 0) (y := 0)))
   obtain ⟨m₀'', hF₂, hnext⟩ := hfr _ hF₁
-  have hF₃ := hF₂.setMemAt (StoreOK.encode_ptr (encode_ptr v) hsh) hobj 0
+  have hF₃ := hF₂.setMemAt (StoreOK.encode_ptr (encode_ptr v) hsh) hobj 0 hamb
   exact reach_assignRStmt hIK hav hR .src hs hKob hI
     (h _ _ hF₃ (fun b hb => by
       rw [setMem_next]; exact Nat.lt_of_lt_of_le (hK b hb) (by simpa using hnext)))
