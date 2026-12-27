@@ -30,7 +30,7 @@ open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC
 open VerifiedCC.Proof.CStep VerifiedCC.Proof.Progress VerifiedCC.Frontend
 
 section
-variable {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem}
+variable {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {bf : Bool}
 
 /-- Pointer arithmetic on values other than a pointer and an integer has
 no rule. -/
@@ -78,8 +78,8 @@ theorem ptrConv_conv {am mem : Bool} {fl : Bool} {vo : Bool} {Y : Typed.Ctx} {p 
     {kp ki : C.RExpr} {n n₁ n₂ n₃ : Nat} {vp : Expr .ptr} {vi : AExpr} {cx : List St} {x : Expr .ptr}
     {s : St} {rest : List St}
     (henv : NodeEnv X G L a (.op (.ptrAdd p i sz sub) ty [kp, ki]) m) (hE : X.P.enums = Y.P.enums)
-    (hg : GR L a (.op (.ptrAdd p i sz sub) ty [kp, ki]))
-    (ht : TRAt Y ⟨fl, vo, false, am, mem⟩ (.op (.ptrAdd p i sz sub) ty [kp, ki]))
+    (hg : GRAt L a bf (.op (.ptrAdd p i sz sub) ty [kp, ki]))
+    (ht : TRAt Y ⟨fl, vo, false, am, mem⟩ (.op (.ptrAdd p i sz sub) ty [kp, ki]) bf)
     (hmp : MRAt X G ρ m fl kp n [] (some ⟨.ptr, vp⟩) n₁) (hmi : MRAt X G ρ m fl ki n₁ [] (some vi) n₂)
     (hx : PtrAddR vp sz vi sub n₂ cx x n₃) (hvi : ValOkAt X.P.enums true i.ty (some vi)) (hc : s :: rest = cx) :
     (∀ ρ' m' s', CodeStep G ρ m s ρ' m' s' →
@@ -196,7 +196,7 @@ end
 /-- **The offset conversion and negation of pointer arithmetic**, at
 either flag. -/
 theorem ptrConv_headsAt (fl : Bool) : HeadStepsAt fl (fun X G ρ m => PtrConvHeadAt X G ρ m fl) := by
-  intro vo am mem L a X G Y ρ m k n s rest r n' henv hE hg ht hh
+  intro bf vo am mem L a X G Y ρ m k n s rest r n' henv hE hg ht hh
   generalize hc : s :: rest = code at hh
   cases hh with
   | conv hmp hmi hx hvi => exact ptrConv_conv henv hE hg ht hmp hmi hx hvi hc
