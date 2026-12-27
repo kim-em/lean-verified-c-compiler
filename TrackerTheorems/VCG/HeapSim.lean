@@ -50,8 +50,13 @@ theorem ChoiceMono.commit (m : Mem) (q : Ptr) (s : Bool) : ChoiceMono m (m.commi
     · exact h
   | _ => exact h
 
-/-- **A real memory of the run**: `m₀` with only choices of `E`'s
-classes made, each `true`, none of `m₀`'s undone. -/
+/-- **A real memory of the run**: the invariant the run of an expression
+of the fragment keeps from its entry memory `m₀` (each step commits at
+most a cell's pointer, `MStep`). It does not say the memory was reached
+by such commits; it guarantees: `m` is `m₀` with another choice table;
+the choices seen through the classes (`choiceOf`) differ from `m₀`'s
+only by new `true` choices (`frame`), all in `E`'s classes (`choices`);
+and no raw entry of `m₀`'s table is changed (`mono`). -/
 structure HInv (m₀ : Mem) (E : List HCell) (m : Mem) : Prop where
   eq : ∃ f, m = { m₀ with ambChoice := f }
   frame : HeapFrame m₀ m []
