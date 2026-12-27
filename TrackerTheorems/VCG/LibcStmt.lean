@@ -132,7 +132,7 @@ theorem reach_asgPost {E : EnvSpec} {I W Q : State × List Event → Prop} {K : 
 /-! ### `x = (T *)malloc(n)`: the expression -/
 
 /-- The expression the return of `v` plugs, from the waiting one. -/
-theorem plugRet_asgHole {L : Linked} {a : Act} {S : ANS} {m : Mem} {kx : RExpr} {fp₀ fp : Footprint} {v : Val}
+theorem plugRet_asgCHole {L : Linked} {a : Act} {S : ANS} {m : Mem} {kx : RExpr} {fp₀ fp : Footprint} {v : Val}
     {e : RExpr} (hpe : PE ⟨L, a⟩ m S.lhs kx)
     (hpr : PlugRet (.op S.nA S.tA [kx, .op S.nC S.tC [.hole fp₀]]) (.hole fp) (.val v fp.settleCall) e) :
     e = .op S.nA S.tA [kx, .op S.nC S.tC [.val v fp₀.settleCall]] := by
@@ -204,7 +204,7 @@ theorem reach_asgMallocS {S : ANS} {m₀ : Mem} {n : BitVec 64} {bx al : Nat} {t
     exact ⟨_, .kid (i := 1) rfl (.kid (i := 0) rfl .here)⟩
   · rintro r e' e'' sp hh p v M fp h' ⟨fpf, kas, fp₀, hp, hfp₀⟩ hpr - hret hpl hokM hjn hKt hI'
     obtain ⟨kx, hpe, rfl⟩ := h'.plug_call hp
-    obtain rfl := plugRet_asgHole hpe hpr
+    obtain rfl := plugRet_asgCHole hpe hpr
     have hq : ∃ q, v = .ptr q := by
       rcases hret with ⟨-, -, rfl, -⟩ | ⟨-, -, -, ⟨q, rfl, -⟩, -⟩ <;> exact ⟨_, rfl⟩
     obtain ⟨q, rfl⟩ := hq
