@@ -54,8 +54,9 @@ section
 variable {L : Linked} {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem}
 
 /-- **`++p`, `--p` on a pointer slot's variable**: `PInc` from the slot. -/
-theorem Fr.pinc (hF : Fr L m₀ A S M) {x : String} {s : Slot} (hl : look S x = some s) (hlay : s.lay = .ptr)
-    {q : Ptr} (hv : s.v = .ptr q) {t : QualType} (hlo : LayOK L A t .ptr) (hvt : t.quals.volatile = false)
+theorem Fr.pinc {heap : Bool} (hF : FrB heap L m₀ A S M) {x : String} {s : Slot} (hl : look S x = some s)
+    (hlay : s.lay = .ptr) {q : Ptr} (hv : s.v = .ptr q) {t : QualType} (hlo : LayOK L A t .ptr)
+    (hvt : t.quals.volatile = false)
     {l : SrcPos} {inc : Bool} {sz : Nat} {q' : Ptr} (hadd : addPtr M q (incBy inc sz) = some q') :
     PInc ⟨L, A⟩ M (.mk (.var (.local x)) t .lvalue l) inc sz s.b 8 q q' := by
   obtain ⟨hs, rfl⟩ := lookL_mem hl
@@ -78,18 +79,18 @@ theorem addPtr_dec {M : Mem} {b : BlockId} {blk : Block} (hb : M.blocks b = some
   congr; omega
 
 section
-variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {log : List Event}
+variable {L : Linked} {heap : Bool} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {log : List Event}
   {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem} {k : Cont} {stk : List Frame}
 
 /-- **A `for` loop on a condition** (`reach_forC`), the frame after the
 condition's observations (`Fr.observed`), as `reach_vcg_whileC`. -/
-theorem reach_vcg_forC (hIK : IKeep I K) (hF : Fr L m₀ A S M) {c : Ast.Expr} {st : Option Ast.Expr} {body : Stmt}
+theorem reach_vcg_forC (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {c : Ast.Expr} {st : Option Ast.Expr} {body : Stmt}
     {i : ForInit} {x : Int} (hv : condVal ⟨L, A⟩ M c = some x) (hK : ∀ b, K b → b < m₀.next)
     (hI : I (.stmt (.for (some c) st body i) k A stk M, log))
-    (ht : ∀ cs M', Fr L (addCons m₀ cs) A S M' → (∀ b, K b → b < (addCons m₀ cs).next) → x ≠ 0 →
+    (ht : ∀ cs M', FrB heap L (addCons m₀ cs) A S M' → (∀ b, K b → b < (addCons m₀ cs).next) → x ≠ 0 →
       I (.stmt body (.loopFor (some c) st body i k) A stk M', log) →
       Reach (openLTS L E) I W Q (.stmt body (.loopFor (some c) st body i k) A stk M', log))
-    (hf : ∀ cs M', Fr L (addCons m₀ cs) A S M' → (∀ b, K b → b < (addCons m₀ cs).next) → x = 0 →
+    (hf : ∀ cs M', FrB heap L (addCons m₀ cs) A S M' → (∀ b, K b → b < (addCons m₀ cs).next) → x = 0 →
       I (.stmt .null k A stk M', log) → Reach (openLTS L E) I W Q (.stmt .null k A stk M', log)) :
     Reach (openLTS L E) I W Q (.stmt (.for (some c) st body i) k A stk M, log) :=
   reach_forC hIK hv hI (fun _ ho hx hI' => let ⟨cs, h⟩ := hF.observed ho; ht cs _ h (by simpa using hK) hx hI')
@@ -180,12 +181,12 @@ theorem AmbJoin.blkFrags {M : Mem} {b : BlockId} {o : Nat} {s : PtrSub} :
 for a pointer slot `p` (`reach_asgPIncStmt`): the frame after `p`'s store
 (`Fr.storePtr`) and the object's (`FrB.setMemS_lt`, a `StoreOK` store), the entry memory
 written too. -/
-theorem reach_vcg_asgPIncLt {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem} (hIK : IKeep I K)
-    (hF : Fr L m₀ A S M) {x : String} {s : Slot} (hl : look S x = some s) (hlay : s.lay = .ptr) {P : PAS}
+theorem reach_vcg_asgPIncLt {heap : Bool} {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem} (hIK : IKeep I K)
+    (hF : FrB heap L m₀ A S M) {x : String} {s : Slot} (hl : look S x = some s) (hlay : s.lay = .ptr) {P : PAS}
     (hS : P.OK L A M) (hbx : P.bx = s.b) (hlt : P.bo < m₀.next)
     (hst : StoreOK (P.mS M) P.bo P.bs) (hK : ∀ b, K b → b < m₀.next) (ho : ¬ K P.bo)
     (hI : I (.stmt (.expr P.A) k A stk M, log))
-    (h : ∀ M', Fr L (setMem m₀ P.bo P.off P.bs) A (upd S x (.ptr P.q')) M' → I (.stmt .null k A stk M', log) →
+    (h : ∀ M', FrB heap L (setMem m₀ P.bo P.off P.bs) A (upd S x (.ptr P.q')) M' → I (.stmt .null k A stk M', log) →
       Reach (openLTS L E) I W Q (.stmt .null k A stk M', log))
     (hq : AmbJoin M (BytesAmb (ptrFrags P.q')) := by first | exact AmbJoin.blkFrags | amb_none)
     (hbs : AmbJoin (P.mS M) (BytesAmb P.bs) := by amb_none) :

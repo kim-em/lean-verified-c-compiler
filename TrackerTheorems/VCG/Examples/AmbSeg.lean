@@ -101,8 +101,8 @@ def mallocD : FunctionDecl :=
 def segP : Program := { (default : Program) with target := "x86_64-linux", functions := #[segD, gD, mallocD] }
 
 /-- **The unit is typed** at every flag combination (`Typed.checkAt`). -/
-theorem seg_typed (fl va vo am : Bool) : VerifiedCC.Frontend.Typed.checkAt fl segP va vo am = true := by
-  cases fl <;> cases va <;> cases vo <;> cases am <;> decide +kernel
+theorem seg_typed (fl va vo am mem : Bool) : VerifiedCC.Frontend.Typed.checkAt fl segP va vo am false mem = true := by
+  cases fl <;> cases va <;> cases vo <;> cases am <;> cases mem <;> decide +kernel
 
 /-- **`UnitsAt` of a link of the one unit `segP`**, at every flag
 combination: `seg_real`'s unit premises can hold together. -/
@@ -111,7 +111,7 @@ theorem seg_unitsAt {F : Flags} {L : Linked} (hT : L.target = Target.x86_64_linu
   target := hT
   typed P hP := by
     rw [hL, List.mem_singleton] at hP; subst hP
-    obtain ⟨fl, vo, va, am⟩ := F
+    obtain ⟨fl, vo, va, am, mem⟩ := F
     have hb : (segP.functions.toList.all fun d => d.body.all fun b => bodyVaOk segP b) = true := by decide +kernel
     simp only [hb, seg_typed, Bool.or_true, Bool.and_self]
   scope P hP := by
@@ -167,11 +167,11 @@ theorem seg_actTy {L : Linked} {u pb : Nat} (hT : L.target = Target.x86_64_linux
 /-- The store has the checks `SInvAt` asks of the current statement at
 `f`'s activation (`GoodSAt`). -/
 theorem seg_goodS (F : Flags) (u pb : Nat) : GoodSAt F segP (segA u pb) ["p"] sStore := by
-  obtain ⟨fl, vo, va, am⟩ := F
+  obtain ⟨fl, vo, va, am, mem⟩ := F
   have hb : (segA u pb).body = segB := rfl
   have hf : (segA u pb).fn = segD := rfl
   simp only [GoodSAt, ctxOf, hb, hf]
-  cases fl <;> cases vo <;> cases va <;> cases am <;> decide +kernel
+  cases fl <;> cases vo <;> cases va <;> cases am <;> cases mem <;> decide +kernel
 
 theorem ref_pS (L : Linked) (u pb : Nat) : refBlock ⟨L, segA u pb⟩ (.local "p") = some pb := rfl
 theorem decl_pS (L : Linked) (u pb : Nat) : declVol ⟨L, segA u pb⟩ (.local "p") = false := rfl
@@ -180,7 +180,7 @@ theorem decl_pS (L : Linked) (u pb : Nat) : declVol ⟨L, segA u pb⟩ (.local "
 part of `SInvAt`) at `f`'s activation, its body's blocks `[pb]`: the
 calls are typed, of declared functions the unit uses. -/
 theorem seg_goodK (F : Flags) (u pb : Nat) : GoodKAt F segP (segA u pb) ["p"] (kR [pb]) := by
-  obtain ⟨fl, vo, va, am⟩ := F
+  obtain ⟨fl, vo, va, am, mem⟩ := F
   refine ⟨?_, [], ["p"], rfl, by simp, .inr ⟨["p"], [], rfl, ?_, .inl ⟨rfl, rfl, rfl, ?_⟩⟩⟩
   · have hb : (segA u pb).body = segB := rfl
     have hf : (segA u pb).fn = segD := rfl
@@ -188,7 +188,7 @@ theorem seg_goodK (F : Flags) (u pb : Nat) : GoodKAt F segP (segA u pb) ["p"] (k
     simp only [List.mem_cons, List.mem_nil_iff, or_false] at hs
     simp only [GoodSAt, ctxOf, hb, hf]
     rcases hs with rfl | rfl | rfl <;>
-      cases fl <;> cases vo <;> cases va <;> cases am <;> decide +kernel
+      cases fl <;> cases vo <;> cases va <;> cases am <;> cases mem <;> decide +kernel
   · intro x hx; simp only [List.mem_singleton] at hx; subst hx; exact ⟨pb, by simp, rfl⟩
   · intro b hb; simp only [List.mem_singleton] at hb; subst hb; exact .inl ⟨"p", by simp, rfl⟩
 
@@ -285,12 +285,12 @@ statement and unit parts of the premises can hold for `segP`. No
 concrete memory and stack are built for the rest of `SInvAt` and
 `PInv` (`AmbToy` names them as premises too), so `hS` and `hP` stay
 named. -/
-theorem seg_real {fl vo va am : Bool} {L : Linked} {E : EnvSpec} {u pb b₁ b₂ j : Nat} {bs : List BlockId}
+theorem seg_real {fl vo va am mem : Bool} {L : Linked} {E : EnvSpec} {u pb b₁ b₂ j : Nat} {bs : List BlockId}
     {stk : List Frame} {M : Mem} {log : List Event} {Kc : List Nat}
-    (hU : UnitsAt ⟨fl, vo, va, am⟩ L) (hvv : va = true → vo = false ∧ am = false)
+    (hU : UnitsAt ⟨fl, vo, va, am, mem⟩ L) (hvv : va = true → vo = false ∧ am = false)
     (hT : L.target = Target.x86_64_linux) (hu : L.units[u]? = some segP)
-    (hS : SInvAt ⟨fl, vo, va, am⟩ L (.stmt sStore (kR bs) (segA u pb) stk M))
-    (hP : PInv ⟨fl, vo, va, am⟩ (.stmt sStore (kR bs) (segA u pb) stk M))
+    (hS : SInvAt ⟨fl, vo, va, am, mem⟩ L (.stmt sStore (kR bs) (segA u pb) stk M))
+    (hP : PInv ⟨fl, vo, va, am, mem⟩ L (.stmt sStore (kR bs) (segA u pb) stk M))
     (hel : NoEmptyLive M) (hok : VerifiedCC.Logic.MemOK M)
     (hcells : ∀ i ∈ Kc, ∃ b off al c₁ c₂ j' sb, ptrCellAt M b off al = some (.amb c₁ c₂ j' sb) ∧
       M.ambRep j' = M.ambRep i ∧ M.choiceOf j' ≠ some false ∧ HeapPair M c₁ c₂)
@@ -380,8 +380,8 @@ theorem seg2_ne {a : Act} {stk : List Frame} {m : Mem} (bs : List BlockId) :
   · simp [kR_cut, brOf, coOf, Cont.breakOut, Cont.continueAt, stmtNE, sStore]
   · simp [kR_cut, ContNE, stmtNEList, stmtNE, sStore2]
 
-theorem seg2_typed (fl va vo am : Bool) : VerifiedCC.Frontend.Typed.checkAt fl seg2P va vo am = true := by
-  cases fl <;> cases va <;> cases vo <;> cases am <;> decide +kernel
+theorem seg2_typed (fl va vo am mem : Bool) : VerifiedCC.Frontend.Typed.checkAt fl seg2P va vo am false mem = true := by
+  cases fl <;> cases va <;> cases vo <;> cases am <;> cases mem <;> decide +kernel
 
 theorem seg2_actTy {L : Linked} {u pb : Nat} (hT : L.target = Target.x86_64_linux)
     (hu : L.units[u]? = some seg2P) : ActTy L (seg2A u pb) := by
@@ -394,7 +394,7 @@ theorem seg2_actTy {L : Linked} {u pb : Nat} (hT : L.target = Target.x86_64_linu
 /-- The real continuation at the first store has the checks `SInvAt`
 asks of it (`GoodKAt`), as `seg_goodK`. -/
 theorem seg2_goodK (F : Flags) (u pb : Nat) : GoodKAt F seg2P (seg2A u pb) ["p"] (k2 [pb]) := by
-  obtain ⟨fl, vo, va, am⟩ := F
+  obtain ⟨fl, vo, va, am, mem⟩ := F
   refine ⟨?_, [], ["p"], rfl, by simp, .inr ⟨["p"], [], rfl, ?_, .inl ⟨rfl, rfl, rfl, ?_⟩⟩⟩
   · have hb : (seg2A u pb).body = seg2B := rfl
     have hf : (seg2A u pb).fn = seg2D := rfl
@@ -402,7 +402,7 @@ theorem seg2_goodK (F : Flags) (u pb : Nat) : GoodKAt F seg2P (seg2A u pb) ["p"]
     simp only [List.cons_append, List.nil_append, List.mem_cons, List.mem_nil_iff, or_false] at hs
     simp only [GoodSAt, ctxOf, hb, hf]
     rcases hs with rfl | rfl | rfl | rfl <;>
-      cases fl <;> cases vo <;> cases va <;> cases am <;> decide +kernel
+      cases fl <;> cases vo <;> cases va <;> cases am <;> cases mem <;> decide +kernel
   · intro x hx; simp only [List.mem_singleton] at hx; subst hx; exact ⟨pb, by simp, rfl⟩
   · intro b hb; simp only [List.mem_singleton] at hb; subst hb; exact .inl ⟨"p", by simp, rfl⟩
 
@@ -444,12 +444,12 @@ at `.null` with exactly `kR = .seq post (kE bs)` pending (or `.seq []`
 around it), with `2` at `*p` in the real memory: the second store, kept
 by the cut, has run. Premises as `seg_real`'s, and `p`'s own block is not
 `b₂`. -/
-theorem seg2_real {fl vo va am : Bool} {L : Linked} {E : EnvSpec} {u pb b₁ b₂ j : Nat} {bs : List BlockId}
+theorem seg2_real {fl vo va am mem : Bool} {L : Linked} {E : EnvSpec} {u pb b₁ b₂ j : Nat} {bs : List BlockId}
     {stk : List Frame} {M : Mem} {log : List Event} {Kc : List Nat}
-    (hU : UnitsAt ⟨fl, vo, va, am⟩ L) (hvv : va = true → vo = false ∧ am = false)
+    (hU : UnitsAt ⟨fl, vo, va, am, mem⟩ L) (hvv : va = true → vo = false ∧ am = false)
     (hT : L.target = Target.x86_64_linux) (hu : L.units[u]? = some seg2P)
-    (hS : SInvAt ⟨fl, vo, va, am⟩ L (.stmt sStore (k2 bs) (seg2A u pb) stk M))
-    (hP : PInv ⟨fl, vo, va, am⟩ (.stmt sStore (k2 bs) (seg2A u pb) stk M))
+    (hS : SInvAt ⟨fl, vo, va, am, mem⟩ L (.stmt sStore (k2 bs) (seg2A u pb) stk M))
+    (hP : PInv ⟨fl, vo, va, am, mem⟩ L (.stmt sStore (k2 bs) (seg2A u pb) stk M))
     (hel : NoEmptyLive M) (hok : VerifiedCC.Logic.MemOK M)
     (hcells : ∀ i ∈ Kc, ∃ b off al c₁ c₂ j' sb, ptrCellAt M b off al = some (.amb c₁ c₂ j' sb) ∧
       M.ambRep j' = M.ambRep i ∧ M.choiceOf j' ≠ some false ∧ HeapPair M c₁ c₂)

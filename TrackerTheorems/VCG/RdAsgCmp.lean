@@ -1493,15 +1493,8 @@ theorem FrB.prdMf (hF : FrB heap L m₀ A Sc M) {x : String} {s : Slot} (hl : lo
 `.blk` only), so its bytes hold no ambiguity. -/
 theorem addPtr_blk {m : Mem} {q q' : Ptr} {k : Int} (h : addPtr m q k = some q') :
     ∃ b o s, q' = .blk b o s := by
-  cases q with
-  | blk b off s =>
-    simp only [addPtr] at h
-    split at h
-    · split at h
-      · cases h; exact ⟨_, _, _, rfl⟩
-      · cases h
-    · cases h
-  | _ => simp [addPtr] at h
+  obtain ⟨_, _, _, _, -, -, -, -, -, -, -, rfl⟩ := addPtr_some h
+  exact ⟨_, _, _, rfl⟩
 
 /-- **`if ((x = (*p₁++ op *p₂++)) cmp R) tS else eS`**, `p₁`, `p₂` pointer
 slots, `x` an integer slot (naugraph.c:269/280's `if ((x = ((*set1++) &
