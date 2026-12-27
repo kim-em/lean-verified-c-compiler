@@ -14,7 +14,9 @@ For `VCG/AmbUp.lean`. The trees are those of the checked-in program
 (`TrackerTheorems/NautyCanon/Program.lean`): `stmtsAt P f n` lists the
 expression statements and `for` loops of `f`'s body in `P` at line `n`,
 `condsAt P f n` the conditions of its `if`s there, `argAt P f n k` the
-`k`-th argument of the calls stated there; each tie below is `rfl`.
+argument at zero-based index `k` of each call that is itself an
+expression statement there (not a call nested in an assignment, a
+`return` or a condition); each tie below is `rfl`.
 
 * nauty.c:429 and :477, `EMPTYSET(active, m)` and `EMPTYSET(fixedpts, m)`:
   `es_ = (setword*)active + m` on an uncommitted ambiguity
@@ -102,7 +104,9 @@ def condsAt (P : Program) (f : String) (n : Nat) : List Ast.Expr :=
   | some b => condsS n b.body
   | none => []
 
-/-- The `k`-th argument of each call stated at line `n` of `f` in `P`. -/
+/-- The argument at zero-based index `k` of each call that is an
+expression statement at line `n` of `f` in `P` (a nested call is not
+seen). -/
 def argAt (P : Program) (f : String) (n k : Nat) : List Ast.Expr :=
   (stmtsAt P f n).filterMap fun
     | .expr (.mk (.call _ args _ _) _ _ _) => args[k]?
@@ -303,6 +307,11 @@ theorem v_k488 (hw : readVal ⟨L, A⟩ M (.local "worksize") tI = some 101) (hm
     pureVal ⟨L, A⟩ M k488 = some 100 := by
   simp only [pureVal, hw, hm]; rfl
 
+/-- At `worksize = 4` (nauty's own `defltwork`, `2*m` words), `m = 2`: 4. -/
+theorem v_k488d (hw : readVal ⟨L, A⟩ M (.local "worksize") tI = some 4) (hm : readVal ⟨L, A⟩ M (gl "m") tI = some 2) :
+    pureVal ⟨L, A⟩ M k488 = some 4 := by
+  simp only [pureVal, hw, hm]; rfl
+
 end
 
 /-! ### `EMPTYSET` -/
@@ -311,7 +320,7 @@ section
 variable {L : Linked} {heap : Bool} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop}
   {log : List Event} {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem} {k : Cont} {stk : List Frame}
 
-/-- **`es_ = (setword*)active + m;` on a `malloc` result not yet used**
+/-- **`es_ = (setword*)active + m;`, `active` an uncommitted ambiguity**
 (nauty.c:429, :477; `stmts429`, `stmts477`), `m = 2`: the class is
 committed to the upper block `b₂`, of at least two words, and `es_`
 holds the pointer two words into it. -/
@@ -382,9 +391,10 @@ example (hIK : IKeep I K) (hF : FrB true L m₀ A S M) {x act : String} {p : EsP
 
 /-! ### `worktop = workspace + k` -/
 
-/-- **`worktop = workspace + k;` on a `malloc` result not yet used**
-(nauty.c:488, `stmts488`), `worksize = 101`, `m = 2`, so `k = 100`: the
-class committed, `worktop` 800 bytes into `workspace`'s block. -/
+/-- **`worktop = workspace + k;`, `workspace` an uncommitted ambiguity**
+(nauty.c:488, `stmts488`), the caller-supplied workspace (`ws_arg`) of
+`worksize = 101` words, `m = 2`, so `k = 100`: the class committed,
+`worktop` 800 bytes into `workspace`'s block. -/
 theorem reach_w488 (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {b : BlockId}
     (hres : L.resolve A.unit "worktop" = some b) (hdv : declVol ⟨L, A⟩ (gl "worktop") = false)
     (hacc : accessOf L.target (L.enums A.unit) tStP = some (.ptr, 8)) (hs : SlotAt M b 0 8 8) (hb0 : b < m₀.next)
@@ -400,6 +410,25 @@ theorem reach_w488 (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {b : BlockId}
     Reach (openLTS L E) I W Q (.stmt (.expr w488) k A stk M, log) :=
   reach_vcg_assignAmbUpStatic (y := 100) (sz := 8) hIK hF hres hdv rfl hacc hs hb0 hsh (pv_rd ha) hj
     (v_k488 hw hm) hb hal hob (by decide) (by push_cast; omega) hKb hK hI fun hF' _ hc hI' => h _ hF' hc hI'
+
+/-- **The same on nauty's own workspace** (`defltwork`, allocated at
+nauty.c:355 with `worksize = 2*m` words), `m = 2`, so `k = 4`: `worktop`
+32 bytes into the 32-byte block, one past its end (C17 6.5.6p8). -/
+theorem reach_w488d (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {b : BlockId}
+    (hres : L.resolve A.unit "worktop" = some b) (hdv : declVol ⟨L, A⟩ (gl "worktop") = false)
+    (hacc : accessOf L.target (L.enums A.unit) tStP = some (.ptr, 8)) (hs : SlotAt M b 0 8 8) (hb0 : b < m₀.next)
+    (hsh : ∀ blk, M.blocks b = some blk → blk.shared = false) {b₁ b₂ : BlockId} {j : Nat} {ps : PtrSub}
+    (ha : readPtr ⟨L, A⟩ M (gl "workspace") tStP = some (.amb b₁ b₂ j ps)) (hj : M.choiceOf j = none)
+    (hw : readVal ⟨L, A⟩ M (.local "worksize") tI = some 4) (hm : readVal ⟨L, A⟩ M (gl "m") tI = some 2)
+    {blk : Block} (hb : M.blocks b₂ = some blk) (hal : blk.alive = true) (hob : blk.isObject = true)
+    (hsz : blk.size = 32) (hKb : ¬ K b) (hK : ∀ b, K b → b < m₀.next)
+    (hI : I (.stmt (.expr w488) k A stk M, log))
+    (h : ∀ M', FrB heap L (storePtrMem (m₀.commit (.amb b₁ b₂ j ps) true) b 0 (.blk b₂ 32 ps)) A S M' →
+      M'.choiceOf j = some true → I (.stmt .null k A stk M', log) →
+      Reach (openLTS L E) I W Q (.stmt .null k A stk M', log)) :
+    Reach (openLTS L E) I W Q (.stmt (.expr w488) k A stk M, log) :=
+  reach_vcg_assignAmbUpStatic (y := 4) (sz := 8) hIK hF hres hdv rfl hacc hs hb0 hsh (pv_rd ha) hj
+    (v_k488d hw hm) hb hal hob (by decide) (by push_cast; omega) hKb hK hI fun hF' _ hc hI' => h _ hF' hc hI'
 
 end
 
@@ -500,6 +529,87 @@ theorem pv_fmDown {l₁ l₂ l₃ : SrcPos} {b₂ : BlockId} {ps : PtrSub}
 
 end
 
+/-! ### The automation -/
+
+section
+variable {L : Linked} {heap : Bool} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop}
+  {log : List Event} {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem} {k : Cont} {stk : List Frame}
+
+/-- **`fmptr += 2*M;` by `c_vcg`**, `fmptr`'s cell the committed class:
+`c_side` gives the literal (`hlit`) from the choice. -/
+example (hT : L.target = Target.x86_64_linux) (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {b : BlockId}
+    {l₁ l₂ l₃ l₄ l₅ : SrcPos} (hres : L.resolve A.unit "fmptr" = some b) (hdv : declVol ⟨L, A⟩ (gl "fmptr") = false)
+    {b₁ b₂ : BlockId} {j : Nat} {ps : PtrSub} (hcl : ptrCellAt M b 0 8 = some (.amb b₁ b₂ j ps))
+    (hc : M.choiceOf j = some true) (hs : SlotAt M b 0 8 8) (hb0 : b < m₀.next)
+    (hsh : ∀ blk, M.blocks b = some blk → blk.shared = false) (hy : pureVal ⟨L, A⟩ M (twoM l₂ l₃ l₄) = some 4)
+    (hadd : addPtr M (.amb b₁ b₂ j ps) (cpdBy false 4 8) = some (.blk b₂ 32 ps)) (hKb : ¬ K b)
+    (hK : ∀ b, K b → b < m₀.next) (hI : I (.stmt (.expr (fmCpd false l₁ l₂ l₃ l₄ l₅)) k A stk M, log))
+    (hk : ∀ m₀' M', FrB heap L m₀' A S M' → ptrCellAt M' b 0 8 = some (.blk b₂ 32 ps) →
+      I (.stmt .null k A stk M', log) → Reach (openLTS L E) I W Q (.stmt .null k A stk M', log)) :
+    Reach (openLTS L E) I W Q (.stmt (.expr (fmCpd false l₁ l₂ l₃ l₄ l₅)) k A stk M, log) := by
+  c_vcg
+  case hadd => exact hadd
+  exact hk _ _ ‹_› (by rw [ptrCellAt_storePtrMem hs.readAt]; rfl) ‹_›
+
+end
+
+section
+variable {X : Ctx} {m : Mem} {a b : Ast.Expr} {fe : Bool} {ty : QualType} {cat : ValueCat} {loc : SrcPos}
+  {b₁ b₁' bk : BlockId} {j j' : Nat} {s₁ s₂ : PtrSub}
+
+/-! Each `c_val` rule of `AmbUp.lean` by `c_val`. -/
+
+example (ha : ptrVal X m a = some (.amb b₁ bk j s₁)) (hc : m.choiceOf j = some true)
+    (hb : ptrVal X m b = some (.blk bk 8 s₂)) (hl : m.isLiveObject bk) :
+    condVal X m (.mk (.cmp .lt .pointer a b fe) ty cat loc) = some 1 := by c_val
+example (ha : ptrVal X m a = some (.amb b₁ bk j s₁)) (hc : m.choiceOf j = some true)
+    (hb : ptrVal X m b = some (.amb b₁' bk j' s₂)) (hc' : m.choiceOf j' = some true) (hl : m.isLiveObject bk) :
+    condVal X m (.mk (.cmp .gt .pointer a b fe) ty cat loc) = some 0 := by c_val
+example (ha : ptrVal X m a = some (.blk bk 0 s₁)) (hb : ptrVal X m b = some (.amb b₁ bk j s₂))
+    (hc : m.choiceOf j = some true) (hal : m.aliveB bk = true) :
+    condVal X m (.mk (.cmp .eq .pointer a b fe) ty cat loc) = some 1 := by c_val
+example (ha : ptrVal X m a = some (.amb b₁ bk j s₁)) (hc : m.choiceOf j = some true)
+    (hb : ptrVal X m b = some (.amb b₁' bk j' s₂)) (hc' : m.choiceOf j' = some true) (hal : m.aliveB bk = true) :
+    condVal X m (.mk (.cmp .eq .pointer a b fe) ty cat loc) = some 1 := by c_val
+example (ha : ptrVal X m a = some (.amb b₁ bk j s₁)) (hc : m.choiceOf j = some true)
+    (hb : ptrVal X m b = some (.blk bk 16 s₂)) (hal : m.aliveB bk = true) :
+    condVal X m (.mk (.cmp .ne .pointer a b fe) ty cat loc) = some 1 := by c_val
+example (ha : ptrVal X m a = some (.blk bk 0 s₁)) (hb : ptrVal X m b = some (.amb b₁ bk j s₂))
+    (hc : m.choiceOf j = some true) (hal : m.aliveB bk = true) :
+    condVal X m (.mk (.cmp .ne .pointer a b fe) ty cat loc) = some 0 := by c_val
+example (ha : ptrVal X m a = some (.amb b₁ bk j s₁)) (hc : m.choiceOf j = some true)
+    (hb : ptrVal X m b = some (.amb b₁' bk j' s₂)) (hc' : m.choiceOf j' = some true) (hal : m.aliveB bk = true) :
+    condVal X m (.mk (.cmp .ne .pointer a b fe) ty cat loc) = some 0 := by c_val
+
+/-! Null against the committed class, `ambNonNullB` false, in both orders. -/
+
+example (ha : ptrVal X m a = some (.amb b₁ bk j s₁)) (hc : m.choiceOf j = some true)
+    (hb : ptrVal X m b = some (.addr 0)) (hn : ambNonNullB m b₁ bk = false) (hal : m.aliveB bk = true)
+    (hnn : nonNullB m bk 0 = true) :
+    condVal X m (.mk (.cmp .eq .pointer a b fe) ty cat loc) = some 0 := by c_val
+example (ha : ptrVal X m a = some (.addr 0)) (hb : ptrVal X m b = some (.amb b₁ bk j s₂))
+    (hc : m.choiceOf j = some true) (hn : ambNonNullB m b₁ bk = false) (hal : m.aliveB bk = true)
+    (hnn : nonNullB m bk 0 = true) :
+    condVal X m (.mk (.cmp .eq .pointer a b fe) ty cat loc) = some 0 := by c_val
+example (ha : ptrVal X m a = some (.amb b₁ bk j s₁)) (hc : m.choiceOf j = some true)
+    (hb : ptrVal X m b = some (.addr 0)) (hn : ambNonNullB m b₁ bk = false) (hal : m.aliveB bk = true)
+    (hnn : nonNullB m bk 0 = true) :
+    condVal X m (.mk (.cmp .ne .pointer a b fe) ty cat loc) = some 1 := by c_val
+example (ha : ptrVal X m a = some (.addr 0)) (hb : ptrVal X m b = some (.amb b₁ bk j s₂))
+    (hc : m.choiceOf j = some true) (hn : ambNonNullB m b₁ bk = false) (hal : m.aliveB bk = true)
+    (hnn : nonNullB m bk 0 = true) :
+    condVal X m (.mk (.cmp .ne .pointer a b fe) ty cat loc) = some 1 := by c_val
+
+/-! `eqOutcome` on two operands neither an ambiguity is `ptrEqVal`,
+definitionally. -/
+
+example (b₁ o₁ b₂ o₂ : Nat) (s₁ s₂ : PtrSub) :
+    eqOutcome m (.blk b₁ o₁ s₁) (.blk b₂ o₂ s₂) = ptrEqVal m (.blk b₁ o₁ s₁) (.blk b₂ o₂ s₂) := rfl
+example (b o : Nat) (s : PtrSub) : eqOutcome m (.blk b o s) (.addr 0) = ptrEqVal m (.blk b o s) (.addr 0) := rfl
+example (b o : Nat) (s : PtrSub) : eqOutcome m (.addr 0) (.blk b o s) = ptrEqVal m (.addr 0) (.blk b o s) := rfl
+
+end
+
 /-! ### Negative fixtures: no move, relational comparison, or equality
 with a pointer into a block, on an uncommitted or lower-committed class;
 null comparisons -/
@@ -526,7 +636,7 @@ theorem ptrRelVal_amb_none (hc : m.choiceOf j ≠ some true) (o : CmpOp) (q : Op
 /-- No equality outcome with a pointer into a block. -/
 theorem eqOutcome_amb_none (hc : m.choiceOf j ≠ some true) (b o : Nat) (s : PtrSub) :
     eqOutcome m (.amb b₁ b₂ j ps) (.blk b o s) = none := by
-  simp [eqOutcome, ptrEqVal, litC_amb_none hc]
+  simp [eqOutcome_eq, eqFall, ptrEqVal, litC_amb_none hc]
 
 /-- An ambiguity committed up moves as its literal: not below its
 block's start. -/
@@ -537,27 +647,39 @@ example (hc : m.choiceOf j = some true) : addPtr m (.amb b₁ b₂ j ps) (-8) = 
   · rw [ite_eq_right (by omega)]
   · rfl
 
+/-- Nor past its block's end, nor into a dead block. -/
+example (hc : m.choiceOf j = some true) {blk : Block} (hb : m.blocks b₂ = some blk) (hsz : blk.size = 16) :
+    addPtr m (.amb b₁ b₂ j ps) 17 = none := by
+  rw [addPtr_amb, ite_eq_left hc]
+  simp only [addPtr, hb]
+  rw [ite_eq_right (by omega)]
+example (hc : m.choiceOf j = some true) {blk : Block} (hb : m.blocks b₂ = some blk) (hal : blk.alive = false) :
+    addPtr m (.amb b₁ b₂ j ps) 8 = none := by
+  rw [addPtr_amb, ite_eq_left hc]
+  simp only [addPtr, hb]
+  rw [ite_eq_right (by simp [hal])]
+
 /-- Null: unequal by `ptrEqVal` when both candidates are live and
 non-null (`ambNonNullB`), whatever the choice; in either order. -/
 example (hn : ambNonNullB m b₁ b₂ = true) : eqOutcome m (.amb b₁ b₂ j ps) (.addr 0) = some false := by
-  simp [eqOutcome, ptrEqVal, hn]
+  simp [eqOutcome_eq, eqFall, ptrEqVal, hn]
 example (hn : ambNonNullB m b₁ b₂ = true) : eqOutcome m (.addr 0) (.amb b₁ b₂ j ps) = some false := by
-  simp [eqOutcome, ptrEqVal, hn]
+  simp [eqOutcome_eq, eqFall, ptrEqVal, hn]
 
 /-- Null, the lower candidate not live and non-null (`ambNonNullB`
 false), the class committed up: unequal by the literal; in either order. -/
 example (hn : ambNonNullB m b₁ b₂ = false) (hc : m.choiceOf j = some true) (hal : m.aliveB b₂ = true)
     (hnn : nonNullB m b₂ 0 = true) : eqOutcome m (.amb b₁ b₂ j ps) (.addr 0) = some false := by
-  simp [eqOutcome, ptrEqVal, hn, litC_amb_true hc, hal, hnn]
+  simp [eqOutcome_eq, eqFall, ptrEqVal, hn, litC_amb_true hc, hal, hnn]
 example (hn : ambNonNullB m b₁ b₂ = false) (hc : m.choiceOf j = some true) (hal : m.aliveB b₂ = true)
     (hnn : nonNullB m b₂ 0 = true) : eqOutcome m (.addr 0) (.amb b₁ b₂ j ps) = some false := by
-  simp [eqOutcome, ptrEqVal, hn, litC_amb_true hc, hal, hnn]
+  simp [eqOutcome_eq, eqFall, ptrEqVal, hn, litC_amb_true hc, hal, hnn]
 
 /-- Uncommitted, the same: no outcome. -/
 example (hn : ambNonNullB m b₁ b₂ = false) (hc : m.choiceOf j = none) :
     eqOutcome m (.amb b₁ b₂ j ps) (.addr 0) = none := by
   have hl : litC m (.amb b₁ b₂ j ps) = .amb b₁ b₂ j ps := litC_amb_none (by simp [hc])
-  simp [eqOutcome, hl, ptrEqVal, hn]
+  simp [eqOutcome_eq, eqFall, hl, ptrEqVal, hn]
 
 variable {L : Linked} {A : Act} {M : Mem}
 

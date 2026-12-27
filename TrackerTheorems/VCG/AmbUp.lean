@@ -12,18 +12,20 @@ import TrackerTheorems.VCG.AmbLoad
 /-!
 # The first move of a `malloc` result up
 
-The model's `malloc` (`MallocRet`) may return an ambiguous pointer
-(`.amb b₁ b₂ i s`) when the new block's address is also one past the end
-of an exposed object: the start of the new block `b₂`, or one past the
-end of `b₁`, the class `i` not yet committed to either (C17 7.22.3.4
-returns a pointer to the new object; the ambiguity is the model's, for
-the integer view of the address). When the pointer nauty first uses is
-such an uncommitted ambiguity, that use moves it up:
-`es_ = (setword*)active + m` (`EMPTYSET`), `worktop = workspace + k`.
-The addition commits the class to `b₂` (`Mem.commitAdd`, `Red.ptrAdd`),
-so the pure layer, which reads an ambiguity only once it is committed to
-its upper block (`litC`, `addPtr`), does not evaluate the right operand
-in the memory before the step. The forms here are an assignment's
+On a successful allocation, the model's `malloc` (`MallocRet`) may
+return an ambiguous pointer (`.amb b₁ b₂ i s`) when the new block's
+address is also one past the end of an exposed object: the start of the
+new block `b₂`, or one past the end of `b₁`, the class `i` not yet
+committed to either (C17 7.22.3.4p3 returns a null pointer or a pointer
+to the allocated space; the ambiguity is the model's, for the integer
+view of the address). nauty's first upward arithmetic on such a pointer,
+its class still uncommitted (after the null tests, which leave the class
+uncommitted), is `es_ = (setword*)active + m` (`EMPTYSET`) or
+`worktop = workspace + k`. The addition commits the class to `b₂`
+(`Mem.commitAdd`, `Red.ptrAdd`). `addPtr` and the relational comparisons
+take an ambiguity only once its class is committed to its upper block
+(`litC`), so the pure layer does not evaluate the right operand in the
+memory before the step. The forms here are an assignment's
 (`ASL`) in the memory after the commit, preceded by the forms before the
 addition fires: the left operand partly evaluated in the first memory,
 the right the addition's source or its node with its operands partly
@@ -98,7 +100,8 @@ theorem ptrAdd_ambUp_exists {m : Mem} {b₁ b₂ : BlockId} {j : Nat} {s : PtrSu
 /-- **`lhs = pa + i`, `pa` an uncommitted ambiguity moved up**: `lhs`
 designates the pointer slot at offset 0 of `b`; `pa`'s value is
 `.amb b₁ b₂ j s`, its class `j` uncommitted; `i`'s value `y` scaled by
-the element size `sz` is a positive offset `k` within the live object
+the element size `sz` is a positive offset `k`, up to and including one
+past the end, of the live object
 `b₂`. The value stored is `.blk b₂ k s`. -/
 structure AsgUp (X : Ctx) (m : Mem) (lhs pa i : Ast.Expr) (sz : Nat) (b : BlockId) (q : Ptr) (y : Int) (q' : Ptr) :
     Prop where
@@ -421,8 +424,9 @@ variable {L : Linked} {heap : Bool} {E : EnvSpec} {I W Q : State × List Event �
 
 /-- **`p = pa + i;`** for a pointer slot `p`, `pa`'s value an
 uncommitted ambiguity `.amb b₁ b₂ j ps` and `i`'s value `y`, the offset
-`y * sz` within the live object `b₂` (EMPTYSET's `es_ = (setword*)active
-+ m` on a `malloc` result not yet used): the frame after the commit,
+`y * sz` positive and at most one past the end of the live object `b₂`
+(EMPTYSET's `es_ = (setword*)active + m`, the first upward arithmetic on
+a `malloc` result's uncommitted class): the frame after the commit,
 made at both its ends, with `p` holding `.blk b₂ (y * sz) ps` and the
 class committed to `b₂`. -/
 theorem reach_vcg_assignAmbUp (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {x : String} {s : Slot}
@@ -457,7 +461,8 @@ theorem reach_vcg_assignAmbUp (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {x 
 (`.global sym none`), its block `b` below the entry memory's `next`
 (nauty's `worktop = workspace + k`): as `reach_vcg_assignAmbUp`, with
 `p`'s resolution, access and writable slot (`SlotAt`) as premises (not
-its old value), and the store made in the entry memory too. -/
+its old value), its block unshared (`hsh`) and not protected (`hKb`), and
+the store made in the entry memory too. -/
 theorem reach_vcg_assignAmbUpStatic (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {sym : String} {b : BlockId}
     (hres : L.resolve A.unit sym = some b) (hdv : declVol ⟨L, A⟩ (.global sym none) = false) {t : QualType}
     {l : SrcPos} (hpt : ptrTy t = true) (hacc : accessOf L.target (L.enums A.unit) t = some (.ptr, 8))
@@ -522,7 +527,7 @@ theorem cv_ptrEqC {a b : Ast.Expr} {fe : Bool} {ty : QualType} {cat : ValueCat} 
     (hn : ptrEqVal m p q = none) (hp : litC m p = p₁) (hq : litC m q = q₁) (hr : ptrEqVal m p₁ q₁ = some r) :
     condVal X m (.mk (.cmp .eq .pointer a b fe) ty cat loc) = some (if r then 1 else 0) := by
   have e : (CmpOp.eq == CmpOp.eq) = true := rfl
-  cases r <;> simp [condVal, ha, hb, eqOutcome, hn, hp, hq, hr, e]
+  cases r <;> simp [condVal, ha, hb, eqOutcome_eq, eqFall, hn, hp, hq, hr, e]
 
 /-- **`p != q` with an operand a committed ambiguity.** -/
 theorem cv_ptrNeC {a b : Ast.Expr} {fe : Bool} {ty : QualType} {cat : ValueCat} {loc : SrcPos}
@@ -530,7 +535,7 @@ theorem cv_ptrNeC {a b : Ast.Expr} {fe : Bool} {ty : QualType} {cat : ValueCat} 
     (hn : ptrEqVal m p q = none) (hp : litC m p = p₁) (hq : litC m q = q₁) (hr : ptrEqVal m p₁ q₁ = some r) :
     condVal X m (.mk (.cmp .ne .pointer a b fe) ty cat loc) = some (if r then 0 else 1) := by
   have e : (CmpOp.ne == CmpOp.eq) = false := rfl
-  cases r <;> simp [condVal, ha, hb, eqOutcome, hn, hp, hq, hr, e]
+  cases r <;> simp [condVal, ha, hb, eqOutcome_eq, eqFall, hn, hp, hq, hr, e]
 
 variable {o : CmpOp} {a b : Ast.Expr} {fe : Bool} {ty : QualType} {cat : ValueCat} {loc : SrcPos}
   {b₁ b₁' bk : BlockId} {j j' : Nat} {s₁ s₂ : PtrSub} {o₁ o₂ : Nat}
@@ -600,7 +605,43 @@ ambiguity of the same upper block. -/
     condVal X m (.mk (.cmp .ne .pointer a b fe) ty cat loc) = some 0 :=
   cv_ptrNeC (r := true) ha hb rfl (litC_amb_true hc) (litC_amb_true hc') (by simp [hal])
 
+/-! Null against a committed ambiguity whose candidates are not both live
+and non-null (`ambNonNullB` false, so `ptrEqVal` has no outcome): its
+literal, the upper block's start, live and non-null, is unequal. -/
+
+/-- `p == NULL`. -/
+@[c_val] theorem cv_ptrEqNullAmbL (ha : ptrVal X m a = some (.amb b₁ bk j s₁)) (hc : m.choiceOf j = some true)
+    (hb : ptrVal X m b = some (.addr 0)) (hn : ambNonNullB m b₁ bk = false) (hal : m.aliveB bk = true)
+    (hnn : nonNullB m bk 0 = true) :
+    condVal X m (.mk (.cmp .eq .pointer a b fe) ty cat loc) = some 0 :=
+  cv_ptrEqC (r := false) ha hb (by simp [ptrEqVal, hn]) (litC_amb_true hc) rfl (by simp [ptrEqVal, hal, hnn])
+
+/-- `NULL == p`. -/
+@[c_val] theorem cv_ptrEqNullAmbR (ha : ptrVal X m a = some (.addr 0)) (hb : ptrVal X m b = some (.amb b₁ bk j s₂))
+    (hc : m.choiceOf j = some true) (hn : ambNonNullB m b₁ bk = false) (hal : m.aliveB bk = true)
+    (hnn : nonNullB m bk 0 = true) :
+    condVal X m (.mk (.cmp .eq .pointer a b fe) ty cat loc) = some 0 :=
+  cv_ptrEqC (r := false) ha hb (by simp [ptrEqVal, hn]) rfl (litC_amb_true hc) (by simp [ptrEqVal, hal, hnn])
+
+/-- `p != NULL`. -/
+@[c_val] theorem cv_ptrNeNullAmbL (ha : ptrVal X m a = some (.amb b₁ bk j s₁)) (hc : m.choiceOf j = some true)
+    (hb : ptrVal X m b = some (.addr 0)) (hn : ambNonNullB m b₁ bk = false) (hal : m.aliveB bk = true)
+    (hnn : nonNullB m bk 0 = true) :
+    condVal X m (.mk (.cmp .ne .pointer a b fe) ty cat loc) = some 1 :=
+  cv_ptrNeC (r := false) ha hb (by simp [ptrEqVal, hn]) (litC_amb_true hc) rfl (by simp [ptrEqVal, hal, hnn])
+
+/-- `NULL != p`. -/
+@[c_val] theorem cv_ptrNeNullAmbR (ha : ptrVal X m a = some (.addr 0)) (hb : ptrVal X m b = some (.amb b₁ bk j s₂))
+    (hc : m.choiceOf j = some true) (hn : ambNonNullB m b₁ bk = false) (hal : m.aliveB bk = true)
+    (hnn : nonNullB m bk 0 = true) :
+    condVal X m (.mk (.cmp .ne .pointer a b fe) ty cat loc) = some 1 :=
+  cv_ptrNeC (r := false) ha hb (by simp [ptrEqVal, hn]) rfl (litC_amb_true hc) (by simp [ptrEqVal, hal, hnn])
+
 end
+
+/-- `c_side`: the literal of an ambiguity whose class a hypothesis commits
+up (`hlit` of `reach_vcg_ptrCompoundStmt` and `…Static`). -/
+macro_rules | `(tactic| c_side_ext) => `(tactic| exact litC_amb_true (by assumption))
 
 attribute [c_stmt] reach_vcg_assignAmbUp reach_vcg_assignAmbUpStatic
 

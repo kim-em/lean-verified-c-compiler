@@ -8,11 +8,14 @@ import VerifiedCCLogic.ExprStep
 /-!
 # The view of a memory in which heap pointers are literal
 
-The pure layer (`pureVal`, `ptrVal`, `PE`) moves and compares a pointer
-only as a literal `.blk`, or an ambiguity committed to its upper block
-read as its literal (`litC`); a cell holding an ambiguous pointer `q`
-with `PtrTo m q b off` (`HeapPtr.lean`) reads as `q` itself, whose
-arithmetic `addPtr` refuses unless its class is committed up. An `HCell` names such a cell: offset `so` of block
+The pure layer (`pureVal`, `ptrVal`, `PE`) reads an ambiguous pointer
+as itself, but its arithmetic (`addPtr`) and relational comparisons
+(`ptrRelVal`) take only a literal `.blk`, or an ambiguity committed to
+its upper block read as its literal (`litC`); equality (`eqOutcome`)
+compares an ambiguity by `ptrEqVal`, then by its literal. A cell holding
+an ambiguous pointer `q` with `PtrTo m q b off` (`HeapPtr.lean`) reads
+as `q` itself, whose arithmetic `addPtr` refuses unless its class is
+committed up. An `HCell` names such a cell: offset `so` of block
 `sb` holds `q`, which points to offset `off` of `b`. The *view* of `m`
 for a list of them (`hview m E`) writes each cell with the literal
 `.blk b off .whole`, and leaves the classes' choices as `m` has them. In the view,

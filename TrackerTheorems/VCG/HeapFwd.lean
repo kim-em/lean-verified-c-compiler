@@ -107,7 +107,8 @@ theorem HFwd.leaf_ptrAdd (h : HFwd m₀ E m₁) {p q : Ptr}
   have hob' : blk.isObject = true := by simpa [Block.isObject, e4] using hob
   rcases litC_eq_blk he with rfl | ⟨b₁, j, rfl, rfl, hcj⟩
   rotate_left
-  · -- an ambiguity the view has committed to its upper block: so has `m₁`
+  · -- an ambiguity committed to its upper block in `m₀`, which the view inherits
+    -- (`hview_choiceOf`) and `HFwd.choice` carries into `m₁`
     rcases hl with rfl | ⟨c, -, -, hc⟩
     · have hcm : m₁.choiceOf j = some true := h.choice j (by rwa [hview_choiceOf] at hcj)
       have hlm : litC m₁ (.amb b₁ b j ps) = .blk b 0 ps := by simp [litC, hcm]

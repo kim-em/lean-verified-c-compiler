@@ -723,44 +723,54 @@ theorem ptrEqVal_norm_live {m m₁ : Mem} {p q : Ptr} {r : Bool} (hc : CellsLE m
        · cases h)
     | (simp [ptrEqVal] at h)
 
-/-- **The outcome of `==` of two pointers**: `ptrEqVal`'s, or, where it
-has none, `ptrEqVal`'s of their literals (`litC`: an ambiguity committed
+/-- **`==` with an ambiguous operand**: `ptrEqVal`'s outcome, or, where it
+has none, `ptrEqVal`'s of the literals (`litC`: an ambiguity committed
 to its upper block is the pointer to that block's start, as `Mem.norm`
 reads it). -/
-def eqOutcome (m : Mem) (p q : Ptr) : Option Bool :=
+def eqFall (m : Mem) (p q : Ptr) : Option Bool :=
   match ptrEqVal m p q with
   | some r => some r
   | none => ptrEqVal m (litC m p) (litC m q)
 
+/-- **The outcome of `==` of two pointers**: for an operand an ambiguity,
+`eqFall`'s; for two others, `ptrEqVal`'s, definitionally. -/
+def eqOutcome (m : Mem) : Ptr → Ptr → Option Bool
+  | p@(.amb ..), q => eqFall m p q
+  | p, q@(.amb ..) => eqFall m p q
+  | p, q => ptrEqVal m p q
+
+/-- `eqOutcome` is `eqFall` (on two operands other than ambiguities, both
+are `ptrEqVal`). -/
+theorem eqOutcome_eq (m : Mem) (p q : Ptr) : eqOutcome m p q = eqFall m p q := by
+  cases p <;> cases q <;> first
+    | rfl
+    | (simp only [eqOutcome, eqFall, litC_blk, litC_addr]; split <;> simp_all)
+
 /-- On pointers that are their own literals (`litC`), `eqOutcome` is `ptrEqVal`. -/
 theorem eqOutcome_lit {m : Mem} {p q : Ptr} (hp : litC m p = p) (hq : litC m q = q) :
     eqOutcome m p q = ptrEqVal m p q := by
-  unfold eqOutcome; rw [hp, hq]; split <;> simp_all
+  rw [eqOutcome_eq]; unfold eqFall; rw [hp, hq]; split <;> simp_all
 
 @[simp] theorem eqOutcome_blk_blk {m : Mem} {b₁ o₁ b₂ o₂ : Nat} {s₁ s₂ : PtrSub} :
-    eqOutcome m (.blk b₁ o₁ s₁) (.blk b₂ o₂ s₂) = ptrEqVal m (.blk b₁ o₁ s₁) (.blk b₂ o₂ s₂) :=
-  eqOutcome_lit rfl rfl
+    eqOutcome m (.blk b₁ o₁ s₁) (.blk b₂ o₂ s₂) = ptrEqVal m (.blk b₁ o₁ s₁) (.blk b₂ o₂ s₂) := rfl
 
 @[simp] theorem eqOutcome_blk_addr {m : Mem} {b o : Nat} {s : PtrSub} {a : BitVec 64} :
-    eqOutcome m (.blk b o s) (.addr a) = ptrEqVal m (.blk b o s) (.addr a) :=
-  eqOutcome_lit rfl rfl
+    eqOutcome m (.blk b o s) (.addr a) = ptrEqVal m (.blk b o s) (.addr a) := rfl
 
 @[simp] theorem eqOutcome_addr_blk {m : Mem} {b o : Nat} {s : PtrSub} {a : BitVec 64} :
-    eqOutcome m (.addr a) (.blk b o s) = ptrEqVal m (.addr a) (.blk b o s) :=
-  eqOutcome_lit rfl rfl
+    eqOutcome m (.addr a) (.blk b o s) = ptrEqVal m (.addr a) (.blk b o s) := rfl
 
 @[simp] theorem eqOutcome_addr_addr {m : Mem} {a c : BitVec 64} :
-    eqOutcome m (.addr a) (.addr c) = ptrEqVal m (.addr a) (.addr c) :=
-  eqOutcome_lit rfl rfl
+    eqOutcome m (.addr a) (.addr c) = ptrEqVal m (.addr a) (.addr c) := rfl
 
 theorem eqOutcome_of {m : Mem} {p q : Ptr} {r : Bool} (h : ptrEqVal m p q = some r) : eqOutcome m p q = some r := by
-  simp [eqOutcome, h]
+  simp [eqOutcome_eq, eqFall, h]
 
 /-- **An outcome `eqOutcome` gives the pointers, `ptrEqVal` gives their
 `Mem.norm`**, which `Red.ptrEq` compares. -/
 theorem eqOutcome_norm {m : Mem} {p q : Ptr} {r : Bool} (h : eqOutcome m p q = some r) :
     ptrEqVal m (m.norm p) (m.norm q) = some r := by
-  unfold eqOutcome at h
+  rw [eqOutcome_eq] at h; unfold eqFall at h
   split at h
   · rename_i r' hr; cases h; exact ptrEqVal_norm rfl hr
   · have := ptrEqVal_norm (m₁ := m) rfl h
@@ -768,13 +778,15 @@ theorem eqOutcome_norm {m : Mem} {p q : Ptr} {r : Bool} (h : eqOutcome m p q = s
 
 theorem eqOutcome_choiceT {m₁ m : Mem} (hb : m₁.blocks = m.blocks) (hc : ChoiceT m₁ m) (p q : Ptr) :
     eqOutcome m₁ p q = eqOutcome m p q := by
-  simp only [eqOutcome, ptrEqVal_blocks hb, litC_choiceT hc]
+  simp only [eqOutcome_eq, eqFall, ptrEqVal_blocks hb, litC_choiceT hc]
 
 /-- The normal forms of the pointers `eqOutcome` compares are alive, in
-any memory whose cells extend `m`'s (`ptrEqVal_norm_live`). -/
+any memory whose cells extend `m`'s and which keeps `m`'s commitments to
+upper blocks (`CellsLE`: its `ChoiceLE` part keeps the literal an
+upper-committed operand compares as; `ptrEqVal_norm_live`). -/
 theorem eqOutcome_norm_live {m m₁ : Mem} {p q : Ptr} {r : Bool} (hc : CellsLE m₁ m)
     (h : eqOutcome m p q = some r) : m₁.LivePtr (m₁.norm p) ∧ m₁.LivePtr (m₁.norm q) := by
-  unfold eqOutcome at h
+  rw [eqOutcome_eq] at h; unfold eqFall at h
   split at h
   · rename_i r' hr; exact ptrEqVal_norm_live hc hr
   · have := ptrEqVal_norm_live hc h
