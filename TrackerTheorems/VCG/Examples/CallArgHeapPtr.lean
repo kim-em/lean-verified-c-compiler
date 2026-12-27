@@ -122,7 +122,7 @@ example (hIK : IKeep I K) (hF : FrB true L m₀ A S M) (hK : ∀ b, K b → b < 
       obtain ⟨p, rfl, hpt⟩ := wsOf hE hI₁ hws; exact hsc M₁ p w log' M' hI₁ hpt hpo) bs
     (fun M₁ ws w log' M' hI₁ hws hpo => by
       obtain ⟨p, rfl, hpt⟩ := wsOf hE hI₁ hws; exact hPK M₁ p w log' M' hI₁ hpt hpo) ?_
-  intro M₁ m₁ ws w log' M' cs hI₁ hws _ hn hpo hC hF' hI'
+  intro M₁ m₁ ws w log' M' cs hI₁ hws _ hn _ _ _ hpo hC hF' hI'
   obtain ⟨p, rfl, hpt⟩ := wsOf hE hI₁ hws
   exact h M₁ m₁ p w log' M' cs hI₁ hpt hn hpo hC hF' hI'
 end
