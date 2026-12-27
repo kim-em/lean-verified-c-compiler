@@ -32,7 +32,7 @@ the pending store over the value.
 * `exec_assignLStmt`, `exec_nullForAssignL`: the statement `lhs = rhs;`
   and a `for` step;
 * `asgL_int`, `asgL_ptr`, `asgL_fnPtr`: the premises for an integer, an
-  object pointer and a function pointer;
+  object or `void` pointer, and a function pointer;
 * `cellValAt_setMem_self`, `cellValAt_setMem_disjoint`,
   `ptrCellAt_setMem_disjoint`, `ptrCellAt_storePtrMem`: what the object
   reads back, and the objects of its block whose bytes are disjoint from
