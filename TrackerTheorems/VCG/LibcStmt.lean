@@ -413,7 +413,7 @@ theorem reach_putcharSCtx {m₀ : Mem} {so : Nat} {cv : BitVec 32} (P : RExpr �
     (fun _ abis hta => ⟨⟨cv, hab abis hta⟩, hrt⟩) hW ?_
   · intro r e' hh abis sp hr hI' hta
     obtain rfl := hab abis hta
-    exact hIc _ sp (hIK _ _ log m₀ _ rfl rfl (Kept.of_blocks rfl) hI')
+    exact hIc _ sp (hIK _ _ log m₀ _ rfl rfl (Kept.of_blocks rfl (Nat.le_refl _)) hI')
   · intro r e' e'' hh abis sp rr ops m₁ m₂ v fp hr hpl hta hx hal hops hof hpr hIw
     obtain rfl := hab abis hta
     obtain ⟨cv', hcv, r', ops', he, hoo, hres⟩ := hal
@@ -424,7 +424,7 @@ theorem reach_putcharSCtx {m₀ : Mem} {so : Nat} {cv : BitVec 32} (P : RExpr �
     subst hm₁
     rw [hrt] at hof
     obtain ⟨rfl, rfl⟩ := ofAbiRet_int hsg hof
-    have hKt : Kept K m₀ (callMem L a m₀ "putchar" hh fty es vs).popView := Kept.of_blocks rfl
+    have hKt : Kept K m₀ (callMem L a m₀ "putchar" hh fty es vs).popView := Kept.of_blocks rfl (Nat.le_refl _)
     exact h r e' e'' sp hh r' ops _ fp hr hpl hpr hops ⟨hoo, hres⟩ rfl rfl
       (memOK_popView (memOK_callMem hok (argVals_ambJoin hok hv))) hKt
       (hIr _ sp hh r' ops hops ⟨hoo, hres⟩ (hIK _ _ log m₀ _ rfl rfl hKt hI))

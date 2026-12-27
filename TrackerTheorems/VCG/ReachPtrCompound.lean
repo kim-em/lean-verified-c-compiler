@@ -44,8 +44,8 @@ open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Sem VerifiedCC.Logic Le
 /-- An `addPtr` reads only the blocks' metadata, which a byte write keeps. -/
 theorem addPtr_setMem (m : Mem) (b : BlockId) (off : Nat) (bs : List AByte) (q : Ptr) (k : Int) :
     addPtr (setMem m b off bs) q k = addPtr m q k := by
-  cases q with
-  | blk b' o s =>
+  have hblk : ∀ b' o s, addPtr (setMem m b off bs) (.blk b' o s) k = addPtr m (.blk b' o s) k := by
+    intro b' o s
     by_cases h : b' = b
     · subst h
       simp only [addPtr, setMem_blocks, ↓reduceIte]
@@ -53,6 +53,9 @@ theorem addPtr_setMem (m : Mem) (b : BlockId) (off : Nat) (bs : List AByte) (q :
       | none => rfl
       | some blk => simp only [Option.map, Mem.setBytes]; split <;> split <;> simp_all [Block.isObject]
     · simp only [addPtr, setMem_blocks, h, ↓reduceIte]
+  cases q with
+  | blk b' o s => exact hblk b' o s
+  | amb b₁ b₂ i s => rw [addPtr_amb, addPtr_amb, hblk, setMem_choiceOf]
   | _ => simp [addPtr]
 
 /-- A local variable not declared `volatile` designates no volatile object. -/
@@ -323,13 +326,15 @@ variable {L : Linked} {heap : Bool} {E : EnvSpec} {I W Q : State × List Event �
   {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem} {k : Cont} {stk : List Frame}
 
 /-- **`p += n;`, `p -= n;`** for a pointer slot `p` holding a pointer into
-a block: its move (`addPtr`, C17 6.5.6p8) a premise. -/
+a block, or an ambiguity committed to its upper block: its move (`addPtr`,
+C17 6.5.6p8) a premise. -/
 theorem reach_vcg_ptrCompoundStmt (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {x : String} {s : Slot}
-    (hl : look S x = some s) (hlay : s.lay = .ptr) {bq : BlockId} {off : Nat} {ps : PtrSub}
-    (hv : s.v = .ptr (.blk bq off ps)) {t : QualType} {l : SrcPos} (hlo : LayOK L A t .ptr)
+    (hl : look S x = some s) (hlay : s.lay = .ptr) {q : Ptr}
+    (hv : s.v = .ptr q) {bq : BlockId} {off : Nat} {ps : PtrSub} (hlit : litC M q = .blk bq off ps) {t : QualType}
+    {l : SrcPos} (hlo : LayOK L A t .ptr)
     (hvt : t.quals.volatile = false) {rhs : Ast.Expr} {y : Int} (hy : pureVal ⟨L, A⟩ M rhs = some y) {sub : Bool}
     {sz : Nat}
-    (hadd : addPtr M (.blk bq off ps) (cpdBy sub y sz) = some (.blk bq (((off : Int) + cpdBy sub y sz).toNat) ps))
+    (hadd : addPtr M q (cpdBy sub y sz) = some (.blk bq (((off : Int) + cpdBy sub y sz).toNat) ps))
     {ty : QualType} {cat : ValueCat} {loc : SrcPos} (hK : ∀ b, K b → b < m₀.next)
     (hI : I (.stmt (.expr (.mk (.ptrCompoundAssign (.mk (.var (.local x)) t .lvalue l) rhs sz sub) ty cat loc)) k A
       stk M, log))
@@ -372,11 +377,12 @@ the store too (`Fr.setMem_lt`). -/
 theorem reach_vcg_ptrCompoundStatic (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {sym : String} {b : BlockId}
     (hres : L.resolve A.unit sym = some b) (hdv : declVol ⟨L, A⟩ (.global sym none) = false) {t : QualType}
     {l : SrcPos} (hvt : t.quals.volatile = false)
-    (hacc : accessOf L.target (L.enums A.unit) t = some (.ptr, 8)) {bq : BlockId} {off : Nat} {ps : PtrSub}
-    (hc : ptrCellAt M b 0 8 = some (.blk bq off ps)) (hs : SlotAt M b 0 8 8) (hb : b < m₀.next)
+    (hacc : accessOf L.target (L.enums A.unit) t = some (.ptr, 8)) {q : Ptr}
+    (hc : ptrCellAt M b 0 8 = some q) {bq : BlockId} {off : Nat} {ps : PtrSub} (hlit : litC M q = .blk bq off ps)
+    (hs : SlotAt M b 0 8 8) (hb : b < m₀.next)
     (hsh : ∀ blk, M.blocks b = some blk → blk.shared = false) {rhs : Ast.Expr} {y : Int}
     (hy : pureVal ⟨L, A⟩ M rhs = some y) {sub : Bool} {sz : Nat}
-    (hadd : addPtr M (.blk bq off ps) (cpdBy sub y sz) = some (.blk bq (((off : Int) + cpdBy sub y sz).toNat) ps))
+    (hadd : addPtr M q (cpdBy sub y sz) = some (.blk bq (((off : Int) + cpdBy sub y sz).toNat) ps))
     {ty : QualType} {cat : ValueCat} {loc : SrcPos} (hKb : ¬ K b) (hK : ∀ b, K b → b < m₀.next)
     (hI : I (.stmt (.expr (.mk (.ptrCompoundAssign (.mk (.var (.global sym none)) t .lvalue l) rhs sz sub) ty cat
       loc)) k A stk M, log))
