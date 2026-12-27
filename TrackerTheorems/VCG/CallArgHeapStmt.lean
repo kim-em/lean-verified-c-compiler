@@ -303,11 +303,14 @@ theorem reach_callGH {I W Q : State × List Event → Prop} {K : BlockId → Pro
 /-- **`f(…);` over the frame** with arguments read through the heap cells
 (`reach_callGH`): the continuation is given the values `ws` the call
 was made with, related to the view's (`VRels`), in a memory `M₁` with
-`HInv M E M₁`, the callee's postcondition, and the frame after the
-return at an entry memory `m₁` moved with the choices: `m₀` and `M` with
-the same choices `f` replacing theirs, each framed (`HeapFrame`) by its
-moved twin (`FrB.heapInv`), and no raw choice of `M` undone in `M₁`
-(`HInv.mono`). -/
+`HInv M E M₁`, and the callee's postcondition. Two frames: at the call,
+`FrB true L m₁ a S M₁` for the memory `M₁` after the arguments, with
+the entry memory `m₁` moved from `m₀` by the same choice table `f` that
+moved `M` to `M₁` (`FrB.heapInv`), each framed by its predecessor
+(`HeapFrame m₀ m₁ []`, `HeapFrame M M₁ []`), and no raw choice of `M`
+undone in `M₁` (`ChoiceMono M M₁`, `HInv.mono`); after the return,
+`FrB true L (overlay m₁ M' bs cs) a (forget S bs) M'` for the memory
+`M'` the callee returns. -/
 theorem reach_vcg_callGHStmt {I W Q : State × List Event → Prop} {K : BlockId → Prop}
     {Pre : List Event → List Val → Mem → Prop} {Post : List Event → List Val → Mem → Val → List Event → Mem → Prop}
     {m₀ : Mem} {S : List Scope} {k : Cont}

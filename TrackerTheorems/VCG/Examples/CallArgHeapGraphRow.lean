@@ -9,22 +9,30 @@ import TrackerTheorems.VCG.Examples.CallArgHeap
 # naugraph.c:156's call to `permset`, its first argument a graph row
 
 `permset(GRAPHROW(g,lab[i],m), …)`: the first argument, as the frozen
-tree has it, is
+tree has it, is, in equivalent C notation,
 
 `(const set *)((set *)g + (size_t)m * (size_t)lab[i])`
 
-an identity cast of `g` (`graph *` to `set *`, both pointers to
-`setword`, `castSameB`), a pointer addition scaled by 8, and the implicit
-conversion to the parameter's `const set *` (`addsQuals`). Every node is
-of the heap fragment (`HFrag`): the cast and the conversion by `HConv`'s
-`cast` and `pointerToPointer` disjuncts, the index's integer conversions
-by its integer disjunct, and `lab[i]` a read through a pointer.
+of which the source spells two casts, of `g` (`graph *` to `set *`,
+both pointers to `setword`, `castSameB`) and of `lab[i]` to `size_t`;
+the frontend inserts the other two conversions, `m`'s to `size_t` (the
+usual arithmetic conversions, C17 6.3.1.8p1) and the argument's to the
+parameter's `const set *` (C17 6.5.2.2p7, `addsQuals`). Between them is
+a pointer addition scaled by 8. Every node is of the heap fragment
+(`HFrag`): the pointer cast and conversion by `HConv`'s `cast` and
+`pointerToPointer` disjuncts, the index's integer conversions by its
+integer disjunct, and `lab[i]` a read through a pointer. `ptrVal_rowE`
+checks the view's value for `(size_t)m = 2` and `(size_t)lab[i] = 3`: byte 48 of `g`'s
+block.
 
-The call goes through `reach_vcg_callGHStmt` for any cells `E` and any
-values the view gives the arguments. The continuation is given the
-exports a loop around the call needs to rebuild the frame: the moved
-entry memory framed by `m₀` and `M₁` by `M` (`HeapFrame`), both moved
-by the same choices, and no raw choice of `M` undone (`ChoiceMono`).
+The call goes through `reach_vcg_callGHStmt`, the fixture parameterized
+by the cells `E`, the other arguments and the view's values of the
+arguments, subject to the rule's premises (the cells, the arguments'
+evaluation in the view, the callee's contract). The continuation is
+given the exports a loop around the call needs to rebuild the frame:
+the moved entry memory framed by `m₀` and `M₁` by `M` (`HeapFrame`),
+both moved by the same choices, and no raw choice of `M` undone
+(`ChoiceMono`).
 -/
 
 namespace VerifiedCC.Logic.VCG.Examples.CallArgHeapGraphRowEx
@@ -61,7 +69,8 @@ abbrev idxE (l : SrcPos) : Ast.Expr :=
   .mk (.arith .mul (.unsigned 64) (.mk (.conv .usualArith (rd "m" tI l) false false []) tZ .rvalue l)
     (.mk (.conv .cast (labE l) true false []) tZ .rvalue l) false) tZ .rvalue l
 
-/-- The first argument: `(const set *)((set *)g + (size_t)m * (size_t)lab[i])`. -/
+/-- The first argument, in equivalent C notation
+`(const set *)((set *)g + (size_t)m * (size_t)lab[i])`. -/
 abbrev rowE (l : SrcPos) : Ast.Expr :=
   .mk (.conv .pointerToPointer
     (.mk (.ptrAdd (.mk (.conv .cast (rd "g" tS l) true false []) tS .rvalue l) (idxE l) 8 false) tS .rvalue l)
@@ -78,6 +87,30 @@ theorem hfrag_rowE (l : SrcPos) : HFrag (rowE l) :=
       (.arith (.conv (.inr (.inr (.inl ⟨rfl, _, rfl⟩))) (.conv (.inl rfl) .var))
         (.conv (.inr (.inr (.inl ⟨rfl, _, rfl⟩)))
           (.conv (.inl rfl) (.deref (.ptrAdd (.conv (.inl rfl) .var) (.conv (.inl rfl) .var)))))))
+
+/-- **The view evaluates the row** (`(size_t)m = 2`, `(size_t)lab[i] =
+3`, the operands converted to `size_t`): the index is `6`, scaled by 8
+to byte 48 of `g`'s block, and both pointer conversions keep the
+pointer. -/
+theorem ptrVal_rowE {X : Ctx} {V : Mem} {l : SrcPos} {bgr : BlockId} {blk : Block}
+    (hg : VerifiedCC.Logic.ptrVal X V (rd "g" tS l) = some (.blk bgr 0 .whole))
+    (hm : pureVal X V (.mk (.conv .usualArith (rd "m" tI l) false false []) tZ .rvalue l) = some 2)
+    (hlab : pureVal X V (.mk (.conv .cast (labE l) true false []) tZ .rvalue l) = some 3)
+    (hb : V.blocks bgr = some blk) (ha : blk.alive = true) (ho : blk.isObject = true) (hs : 48 ≤ blk.size) :
+    VerifiedCC.Logic.ptrVal X V (rowE l) = some (.blk bgr 48 .whole) := by
+  have h₁ := ptrVal_cast (cst := true) (fe := false) (rp := []) (ty := tS) (cat := .rvalue) (loc := l) hg castSameB_tS
+  have hi : pureVal X V (idxE l) = some 6 := by
+    rw [pureVal]; simp [hm, hlab, intTy, arithIntOf, intArith, Ast.Expr.ty, wrapU, tZ]; rfl
+  have h₂ := ptrVal_ptrAdd (sz := 8) (pt := tS) (cat := .rvalue) (l := l) (k := 6) h₁ hi hb ha ho (by omega) (by omega)
+    (by simp; omega)
+  have h₃ : VerifiedCC.Logic.ptrVal X V
+      (.mk (.ptrAdd (.mk (.conv .cast (rd "g" tS l) true false []) tS .rvalue l) (idxE l) 8 false) tS .rvalue l) =
+      some (.blk bgr 48 .whole) := by rw [h₂]; rfl
+  have hc : castPtr X V tS.ty tCS.ty (.blk bgr 48 .whole) = some (.blk bgr 48 .whole) := by
+    show castPtr _ _ (CType.pointer tW) (CType.pointer tCW) _ = _
+    have hq : addsQuals (CType.pointer tW) tCW = true := by decide
+    simp only [castPtr, hq, true_or, ite_true]
+  rw [VerifiedCC.Logic.ptrVal, h₃]; exact hc
 
 /-- `permset(row, …)`. -/
 abbrev permsetCall (r : VarRef) (tF tFP : QualType) (rest : Array Ast.Expr) (fty : FunType) (tR : QualType)
