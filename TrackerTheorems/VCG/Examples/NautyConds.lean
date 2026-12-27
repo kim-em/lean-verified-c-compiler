@@ -261,7 +261,9 @@ variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : 
 /-- **`orbjoin`'s test at nautil.c:284**, `orbits = {0, 0, 1}` (the
 caller's array, below the entry `next`) and `i = 2`: `orbits[2] =
 orbits[orbits[2]] = orbits[1] = 0` is stored at byte 8, and `0 == 2` is
-false, so the `else` branch is taken, from the memory with the store. -/
+false, so the `else` branch is taken, from the memory with the store; the
+continuation is given the protected blocks' bound in the memory after
+the store (`next` unchanged). -/
 theorem reach284 (hIK : IKeep I K) (hF : Fr L m₀ A S M)
     (hlo : look S "orbits" = some so) (hlayo : so.lay = .ptr) (hvo : so.v = .ptr (.blk bo 0 .whole))
     (hli : look S "i" = some si) (hlayi : si.lay = .int 4 true 4) (hvi : si.v = .int 2)
@@ -273,7 +275,8 @@ theorem reach284 (hIK : IKeep I K) (hF : Fr L m₀ A S M)
     (hc : (c, tS, eS) ∈ itesAt TrackerTheorems.NautyCanon.nautil "orbjoin" 284)
     (hI : I (.stmt (.ite c tS eS) k A stk M, log))
     (h : ∀ M', Fr L (VerifiedCC.Logic.setMem m₀ bo 8 ((bytesOfInt 4 0).map VerifiedCC.C.AByte.int)) A S M' →
-      I (.stmt eS k A stk M', log) → Reach (openLTS L E) I W Q (.stmt eS k A stk M', log)) :
+      (∀ b', K b' → b' < m₀.next) → I (.stmt eS k A stk M', log) →
+      Reach (openLTS L E) I W Q (.stmt eS k A stk M', log)) :
     Reach (openLTS L E) I W Q (.stmt (.ite c tS eS) k A stk M, log) := by
   obtain rfl := cond_of_mem conds284 hc
   have hv : pureVal ⟨L, A⟩ M rhs284 = some 0 := by c_val
@@ -287,7 +290,8 @@ theorem reach284 (hIK : IKeep I K) (hF : Fr L m₀ A S M)
   have hne : si.b ≠ bo := by have := hF.slot_ge (lookL_mem hli).1; bomega
   have e : (if cmpRes .eq 0 2 ≠ 0 then tS else eS) = eS := by simp [cmpRes, cmpNum]
   exact reach_vcg_iteAsgLt (y := 2) hIK hF (asgL_int hl hvf rfl hacc hs hv) hb hsh (by decide) (by c_val)
-    (va_rd hF hli hne) (la_rd hF hli hne) hKb hK hI fun M' hF' _ hI' => by rw [e] at hI' ⊢; exact h M' hF' hI'
+    (va_rd hF hli hne) (la_rd hF hli hne) hKb hK hI fun M' hF' hK' hI' => by
+      rw [e] at hI' ⊢; exact h M' hF' (by simpa using hK') hI'
 end
 
 /-! ### naugraph.c:269 and :280, the recorded statements -/
