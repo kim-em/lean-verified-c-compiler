@@ -10,10 +10,14 @@ import TrackerTheorems.VCG.Examples.ZeroPtr
 
 Regressions for `VCG/ZeroFnTruth.lean`, with nauty.c:274's shape: the
 condition is `options->userrefproc` itself, the member read through the
-local pointer `options` with no comparison. The member holds `NULL`, as
-bytes that read as the integer 0 (an initialiser of zero bytes) or as a
-stored null pointer. Either way the `else` branch runs, in the same
-memory.
+local pointer `options` with no comparison. The member holds `NULL`. In
+canonio that is eight integer zero bytes (its static initialiser): an
+8-byte cell whose `cellValAt` is the unsigned integer 0. The other case is
+a stored null pointer. Either way the `else` branch runs at the same
+memory `M`.
+
+The last example derives the continuation form of nauty's seam (any
+frame over `addCons m₀ cs`) from the rule's.
 -/
 
 namespace VerifiedCC.Logic.VCG.Examples.ZeroFnTruthEx
@@ -32,43 +36,57 @@ abbrev optLv (pT sT : QualType) (c : CompositeId) (i : Nat) (f : FunType) : Ast.
 abbrev iteOpt (pT sT : QualType) (c : CompositeId) (i : Nat) (f : FunType) (t e : Stmt) : Stmt :=
   .ite (.mk (.conv .lvalue (optLv pT sT c i f) false false []) (fpT f) .rvalue default) t e
 
-theorem good_opt {X : Ctx} {m : Mem} {pT sT : QualType} {c : CompositeId} {i : Nat} {f : FunType} {p : Ptr}
-    (h : locVal X m (optLv pT sT c i f) = some p) : Good X m (optLv pT sT c i f) :=
-  .inr (.inr (.inr (.inr (.inl ⟨_, _, _, _, _, rfl, by simp [h]⟩))))
-
 section
 variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {log : List Event}
   {heap : Bool} {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem} {k : Cont} {stk : List Frame} {t e : Stmt}
   {pT sT : QualType} {c : CompositeId} {i : Nat} {f : FunType} {b off : Nat} {ps : PtrSub}
 
-/-- **Zero bytes** (`CellsAt _ _ _ 8 false [0]`): the `else` branch, the
-frame unchanged. -/
+/-- **Zero bytes** (`CellsAt _ _ _ 8 false [0]`): the `else` branch, at
+`M` itself. -/
 example (hT : L.target = .x86_64_linux) (hIK : IKeep I K) (hF : FrB heap L m₀ A S M)
     (hloc : locVal ⟨L, A⟩ M (optLv pT sT c i f) = some (.blk b off ps)) (hz : CellsAt M b off 8 false [0])
-    (hK : ∀ b, K b → b < m₀.next) (hI : I (.stmt (iteOpt pT sT c i f t e) k A stk M, log))
-    (hf : ∀ cs M', FrB heap L (addCons m₀ cs) A S M' → I (.stmt e k A stk M', log) →
-      Reach (openLTS L E) I W Q (.stmt e k A stk M', log)) :
+    (hI : I (.stmt (iteOpt pT sT c i f t e) k A stk M, log))
+    (hf : I (.stmt e k A stk M, log) → Reach (openLTS L E) I W Q (.stmt e k A stk M, log)) :
     Reach (openLTS L E) I W Q (.stmt (iteOpt pT sT c i f t e) k A stk M, log) :=
-  reach_vcg_iteNullFnT hIK hF rfl (access_fp hT _ f) (by simp [volFree, namedObj, ptrObj]) (good_opt hloc) hloc (.inr hz) hK hI
-    fun cs M' hF' _ hI' => hf cs M' hF' hI'
+  reach_vcg_iteNullFnT hIK hF rfl (access_fp hT _ f) (by simp [volFree, namedObj, ptrObj]) hloc (.inr hz) hI hf
 
-/-- **A stored null pointer** (`PtrAt _ _ _ (.addr 0)`): the same branch. -/
+/-- **A stored null pointer** (`PtrAt _ _ _ (.addr 0)`): the same branch,
+at `M` itself. -/
 example (hT : L.target = .x86_64_linux) (hIK : IKeep I K) (hF : FrB heap L m₀ A S M)
     (hloc : locVal ⟨L, A⟩ M (optLv pT sT c i f) = some (.blk b off ps)) (hp : PtrAt M b off (.addr 0))
-    (hK : ∀ b, K b → b < m₀.next) (hI : I (.stmt (iteOpt pT sT c i f t e) k A stk M, log))
-    (hf : ∀ cs M', FrB heap L (addCons m₀ cs) A S M' → I (.stmt e k A stk M', log) →
-      Reach (openLTS L E) I W Q (.stmt e k A stk M', log)) :
+    (hI : I (.stmt (iteOpt pT sT c i f t e) k A stk M, log))
+    (hf : I (.stmt e k A stk M, log) → Reach (openLTS L E) I W Q (.stmt e k A stk M, log)) :
     Reach (openLTS L E) I W Q (.stmt (iteOpt pT sT c i f t e) k A stk M, log) :=
-  reach_vcg_iteNullFnT hIK hF rfl (access_fp hT _ f) (by simp [volFree, namedObj, ptrObj]) (good_opt hloc) hloc (.inl hp) hK hI
-    fun cs M' hF' _ hI' => hf cs M' hF' hI'
+  reach_vcg_iteNullFnT hIK hF rfl (access_fp hT _ f) (by simp [volFree, namedObj, ptrObj]) hloc (.inl hp) hI hf
+
+/-- **nauty's seam form** (`Seg274`): a continuation for every frame over
+`addCons m₀ cs` and every memory meets the rule's, at `cs = []` and `M`. -/
+example (hT : L.target = .x86_64_linux) (hIK : IKeep I K) (hF : FrB heap L m₀ A S M)
+    (hloc : locVal ⟨L, A⟩ M (optLv pT sT c i f) = some (.blk b off ps))
+    (hnull : PtrAt M b off (.addr 0) ∨ CellsAt M b off 8 false [0]) (hK : ∀ b, K b → b < m₀.next)
+    (hI : I (.stmt (iteOpt pT sT c i f t e) k A stk M, log))
+    (hf : ∀ cs M', FrB heap L (addCons m₀ cs) A S M' → (∀ b, K b → b < (addCons m₀ cs).next) →
+      I (.stmt e k A stk M', log) → Reach (openLTS L E) I W Q (.stmt e k A stk M', log)) :
+    Reach (openLTS L E) I W Q (.stmt (iteOpt pT sT c i f t e) k A stk M, log) :=
+  reach_vcg_iteNullFnT hIK hF rfl (access_fp hT _ f) (by simp [volFree, namedObj, ptrObj]) hloc hnull hI
+    (hf [] M hF hK)
 
 end
 
-/-! ### Bytes that read as the integer 0 are zero bytes -/
+/-! ### Cells whose `cellValAt` is the integer 0 hold zero bytes -/
 
-/-- The read of a function pointer from eight bytes that read as the
-integer 0 is the null pointer, in the same memory (`zeroCell_of_cellsAt`,
-`loadV_zeroFn_inv`). -/
+/-- **The function pointer read of such a cell succeeds**: it is the null
+pointer, in the same memory (`loadV_zeroFn`), in a memory with no block
+at address 0. -/
+example {M : Mem} {b : BlockId} {off : Nat} {ps : PtrSub} (hz : CellsAt M b off 8 false [0]) (hn : NoZeroAddr M) :
+    ∃ b' off', M.LoadV .fnPtr 8 (.blk b off ps) b' off' M (.ptr (.addr 0)) :=
+  ⟨_, _, loadV_zeroFn (zeroCell_of_cellsAt hz) hn⟩
+
+/-- **And every outcome of that read is that one**: under `NoZeroAddr`,
+a successful load of the cell (`zeroCell_of_cellsAt`,
+`loadV_zeroFn_inv`) is the null pointer, in the same memory. Without
+`NoZeroAddr`, a live function block exposed at address 0 could be read
+instead (`Decode.fnInts`). -/
 example {M M' : Mem} {b : BlockId} {off : Nat} {ps : PtrSub} (hz : CellsAt M b off 8 false [0]) (hn : NoZeroAddr M)
     {b' off' : Nat} {v : Val} (hl : M.LoadV .fnPtr 8 (.blk b off ps) b' off' M' v) : M' = M ∧ v = .ptr (.addr 0) :=
   let ⟨_, _, h₁, h₂⟩ := loadV_zeroFn_inv (zeroCell_of_cellsAt hz) hn hl; ⟨h₁, h₂⟩

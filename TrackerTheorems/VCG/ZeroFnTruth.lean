@@ -12,9 +12,11 @@ import TrackerTheorems.VCG.Changes
 nauty.c:274 tests `if (options->userrefproc)`, the truth of a function
 pointer member (C17 6.8.4.1p2: the branch is taken when the controlling
 expression compares unequal to 0). canonio's options leave that member
-`NULL`, either as a stored null pointer or as eight integer zero bytes
-(`DEFAULTOPTIONS_GRAPH`'s initialiser). Read as a function pointer, both
-are the null pointer `.addr 0` (`ptrCellAt`, or `load_zeroFn`). Its truth
+`NULL`: its static initialiser (`DEFAULTOPTIONS_GRAPH`) lays it down as
+eight integer zero bytes, at offset 40 of the options block. The rule
+also covers the other representation of `NULL`, a stored null pointer's
+fragments. Read as a function pointer, both are the null pointer
+`.addr 0` (`ptrCellAt`, or `load_zeroFn` under `NoZeroAddr`). Its truth
 is false (`truth`, `Mem.ptrTruth`), and taking it observes nothing, so the
 `else` branch runs in the same memory.
 
@@ -22,12 +24,14 @@ is false (`truth`, `Mem.ptrTruth`), and taking it observes nothing, so the
   to `.ptr (.addr 0)`, with the memory unchanged;
 * `only_iteNull`: `if` on the null pointer takes its `else` branch;
 * `reach_iteZeroT`: `if (lv) t else e` for `lv` over zero bytes (`ZFn`);
-* `zeroCell_of_cellsAt`: eight bytes that read as the integer 0
-  (`CellsAt _ _ _ 8 false [0]`) are integer zero bytes (`ZeroCell`);
+* `zeroCell_of_cellsAt`: an 8-byte cell whose `cellValAt` is the unsigned
+  integer 0 (`CellsAt _ _ _ 8 false [0]`: eight `.int` bytes, read
+  unsigned) holds integer zero bytes (`ZeroCell`);
+* `reach_ptrRd`: a pointer expression whose value `ptrVal` computes runs
+  silently to it, under a `NotAsm` continuation;
 * `reach_vcg_iteNullFnT`: over the frame, `lv`'s cell either a stored
-  null pointer (`PtrAt _ _ _ (.addr 0)`) or bytes that read as the
-  integer 0. The continuation takes the frame in the form of
-  `reach_vcg_iteZero`'s.
+  null pointer (`PtrAt _ _ _ (.addr 0)`) or such a zero cell. The `else`
+  branch runs at the same memory.
 -/
 
 namespace VerifiedCC.Logic.VCG
@@ -107,9 +111,9 @@ theorem reach_iteZeroT (hIK : IKeep I K) (hz : ZFn ⟨L, a⟩ m lv b off al) {t 
 
 end
 
-/-! ### Bytes that read as the integer 0 -/
+/-! ### Cells whose `cellValAt` is the integer 0 -/
 
-/-- Eight bytes whose integer value is 0 are all zero. -/
+/-- Bytes (any number of them) whose unsigned value is 0 are all zero. -/
 theorem natOfBytes_eq_zero {bs : List (BitVec 8)} (h : natOfBytes bs = 0) : bs = List.replicate bs.length 0 := by
   induction bs with
   | nil => rfl
@@ -136,31 +140,21 @@ theorem intsOf_eq_map {bs : List AByte} {ints : List (BitVec 8)} (h : intsOf bs 
       | some ints' => rw [e] at h; cases h; simp [ih e]
     | _ => simp [intsOf] at h
 
-/-- **Eight bytes that read as the unsigned integer 0 are integer zero
-bytes** (`ZeroCell`): a read as an integer sees only integer bytes, and
-their value is 0 only if each is. -/
+/-- **An 8-byte cell whose `cellValAt` is the unsigned integer 0 holds
+integer zero bytes** (`ZeroCell`): `cellValAt` reads only `.int` bytes
+(`intsOf`), and their unsigned value is 0 only if each is 0. -/
 theorem zeroCell_of_cellsAt {m : Mem} {b : BlockId} {off : Nat} (h : CellsAt m b off 8 false [0]) :
     ZeroCell m b off 8 := by
   have hc := h.2 0 (by simp)
   simp only [Nat.mul_zero, Nat.add_zero, List.getElem_cons_zero] at hc
-  unfold cellValAt at hc
-  split at hc
-  · rename_i blk hb
-    split at hc
-    · rename_i hok
-      cases e : intsOf (Mem.getBytes blk off 8) with
-      | none => rw [e] at hc; cases hc
-      | some ints =>
-        rw [e] at hc
-        simp only [Option.map_some, Option.some.injEq, intOfBytes, Bool.false_eq_true, ↓reduceIte] at hc
-        have hz : natOfBytes ints = 0 := by omega
-        have hm := intsOf_eq_map e
-        have hl : ints.length = 8 := by
-          have := congrArg List.length hm; simp [Mem.getBytes] at this; omega
-        refine ⟨blk, hb, hok, ?_⟩
-        rw [hm, natOfBytes_eq_zero hz, hl]; simp
-    · cases hc
-  · cases hc
+  obtain ⟨blk, ints, hb, hok, e, hv⟩ := cellValAt_some hc
+  simp only [intOfBytes, Bool.false_eq_true, ↓reduceIte] at hv
+  have hz : natOfBytes ints = 0 := by omega
+  have hm := intsOf_eq_map e
+  have hl : ints.length = 8 := by
+    have := congrArg List.length hm; simp [Mem.getBytes] at this; omega
+  refine ⟨blk, hb, hok, ?_⟩
+  rw [hm, natOfBytes_eq_zero hz, hl]; simp
 
 /-! ### Over the frame -/
 
@@ -170,7 +164,8 @@ variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : 
   {e : Ast.Expr} {c : CompositeId} {i : Nat} {t : QualType} {l : SrcPos} {b off : Nat} {cst fe : Bool}
   {rp : List ConvKind} {zty : QualType} {zcat : ValueCat} {zloc : SrcPos}
 
-/-- A pointer rvalue runs silently to its value, the memory unchanged. -/
+/-- A pointer expression whose value `ptrVal` computes runs silently to
+it, under a `NotAsm` continuation, the memory unchanged. -/
 theorem reach_ptrRd (hIK : IKeep I K) {a : Act} {m : Mem} {x : Ast.Expr} {cn : ExprCont} (hc : NotAsm cn) {q : Ptr}
     (hq : ptrVal ⟨L, a⟩ m x = some q) (hI : I (.expr (.src x) cn k a stk m, log))
     (hk : ∀ fp, I (.expr (.val (.ptr q) fp) cn k a stk m, log) →
@@ -188,38 +183,37 @@ theorem reach_ptrRd (hIK : IKeep I K) {a : Act} {m : Mem} {x : Ast.Expr} {cn : E
     rw [hq] at hq'; cases hq'
     exact hk _ hI'
 
-/-- **`if (e.i) t else e'` over the frame, `e.i` a function pointer
-member holding `NULL`** (nauty.c:274, `if (options->userrefproc)`): its
-cell either a stored null pointer (`PtrAt _ _ _ (.addr 0)`) or eight
-bytes that read as the integer 0 (`CellsAt _ _ _ 8 false [0]`, as an
-initialiser of zero bytes leaves it). The `else` branch runs, in the same
-memory, the frame unchanged; the continuation takes it in the form of
-`reach_vcg_iteZero`'s (here with no constraints added). -/
+/-- **`if (e.i) t else e'` over the frame, `e.i` a non-volatile function
+pointer member holding `NULL`** (nauty.c:274, `if (options->userrefproc)`):
+its cell either a stored null pointer (`PtrAt _ _ _ (.addr 0)`) or an
+8-byte cell whose `cellValAt` is the unsigned integer 0
+(`CellsAt _ _ _ 8 false [0]`, as an initialiser of zero bytes leaves it).
+Both ask the cell readable at alignment 8 in a block with no volatile
+byte (`ReadOK`, `blockVolFree`), so a member of a structure that also
+holds a `volatile` member is outside the rule. The `else` branch runs at
+the same memory `M`; the frame is the caller's `hF`, unchanged, which
+gives `NoZeroAddr` (`MemOK`) for the zero-byte read. -/
 theorem reach_vcg_iteNullFnT (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) (hty : ptrTy t = true)
     (hacc : accessOf L.target (L.enums A.unit) t = some (.fnPtr, 8))
     (hvf : volFree ⟨L, A⟩ (.mk (.member e c i) t .lvalue l) = true)
-    (hgood : Good ⟨L, A⟩ M (.mk (.member e c i) t .lvalue l)) {ps : PtrSub}
+    {ps : PtrSub}
     (hloc : locVal ⟨L, A⟩ M (.mk (.member e c i) t .lvalue l) = some (.blk b off ps))
-    (hnull : PtrAt M b off (.addr 0) ∨ CellsAt M b off 8 false [0]) {s₁ s₂ : Stmt} (hK : ∀ b, K b → b < m₀.next)
+    (hnull : PtrAt M b off (.addr 0) ∨ CellsAt M b off 8 false [0]) {s₁ s₂ : Stmt}
     (hI : I (.stmt (.ite (.mk (.conv .lvalue (.mk (.member e c i) t .lvalue l) cst fe rp) zty zcat zloc) s₁ s₂)
       k A stk M, log))
-    (hf : ∀ cs M', FrB heap L (addCons m₀ cs) A S M' → (∀ b, K b → b < (addCons m₀ cs).next) →
-      I (.stmt s₂ k A stk M', log) → Reach (openLTS L E) I W Q (.stmt s₂ k A stk M', log)) :
+    (hf : I (.stmt s₂ k A stk M, log) → Reach (openLTS L E) I W Q (.stmt s₂ k A stk M, log)) :
     Reach (openLTS L E) I W Q
       (.stmt (.ite (.mk (.conv .lvalue (.mk (.member e c i) t .lvalue l) cst fe rp) zty zcat zloc) s₁ s₂)
         k A stk M, log) := by
-  have h0 : addCons m₀ [] = m₀ := rfl
-  have hf' : I (.stmt s₂ k A stk M, log) → Reach (openLTS L E) I W Q (.stmt s₂ k A stk M, log) :=
-    hf [] M (h0 ▸ hF) (h0 ▸ hK)
   rcases hnull with hp | hz
   · refine Only.reachSame hIK
       (s' := .expr (.src (.mk (.conv .lvalue (.mk (.member e c i) t .lvalue l) cst fe rp) zty zcat zloc)) (.ite s₁ s₂)
         k A stk M) ⟨.iteS, by intro l s hs; cases hs <;> simp_all⟩ rfl rfl hI fun hI₀ => ?_
     exact reach_ptrRd hIK notAsm_ite (pv_memberPtr hloc hty hvf hacc (.inr rfl) hp) hI₀
-      fun fp hI₁ => Only.reachSame hIK only_iteNull rfl rfl hI₁ hf'
+      fun fp hI₁ => Only.reachSame hIK only_iteNull rfl rfl hI₁ hf
   · have hzf : ZFn ⟨L, A⟩ M (.mk (.member e c i) t .lvalue l) b off 8 :=
-      ⟨hty, hacc, hvf, hgood, ⟨ps, hloc⟩, zeroCell_of_cellsAt hz, hF.base.ok.noZeroAddr⟩
-    exact reach_iteZeroT hIK hzf hI hf'
+      ⟨hty, hacc, hvf, good_of_locVal hloc, ⟨ps, hloc⟩, zeroCell_of_cellsAt hz, hF.base.ok.noZeroAddr⟩
+    exact reach_iteZeroT hIK hzf hI hf
 
 end
 
