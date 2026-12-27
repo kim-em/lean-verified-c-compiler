@@ -283,7 +283,11 @@ unit axy $'\t.comm x,16,16\n\t.comm y,4,4'
 lnk r13 --sort-common start.o mainx.o axy.o
 ck "13. --sort-common: accepted" 0 "accepted" $(ev r13 --unit=axy+common=x/16/16+common=y/4/4@axy.s)
 xy=$(readelf -sW r13 | awk '$8 == "x" || $8 == "y" { print $8, $2, $3 }' | sort | tr '\n' ' ')
-if grep -q '^ COMMON  *0x[0-9a-f]*  *0x14 axy.o$' r13.map && [ "$(echo $xy | awk '{ print strtonum("0x" $5) - strtonum("0x" $2), $3, $6 }')" = "16 16 4" ]; then
+# The addresses are subtracted by bash: mawk, the CI container's awk, has
+# no strtonum.
+read -r _ xa13 xs13 _ ya13 ys13 <<< "$xy"
+if grep -q '^ COMMON  *0x[0-9a-f]*  *0x14 axy.o$' r13.map && [[ ${xa13:-} =~ ^[0-9a-f]+$ && ${ya13:-} =~ ^[0-9a-f]+$ ]] \
+   && [ "$((16#$ya13 - 16#$xa13)) ${xs13:-} ${ys13:-}" = "16 16 4" ]; then
   pass "13. x and y in axy.o's one COMMON row, y at x + 16"
 else fail "13. the layout: $xy $(grep -F ' COMMON ' r13.map | head -2)"; fi
 
