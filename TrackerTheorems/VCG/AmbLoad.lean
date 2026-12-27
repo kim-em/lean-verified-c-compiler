@@ -16,8 +16,90 @@ namespace VerifiedCC.Logic.VCG
 
 open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Sem VerifiedCC.Logic LeanCFrontend LeanCFrontend.Ast
 
+/-- **No live block is empty.** -/
+def NoEmptyLive (M : Mem) : Prop := ∀ b blk, M.blocks b = some blk → blk.alive = true → 0 < blk.size
+
+/-! ### No live block of a reveal is new: `LBack` -/
+
+/-- Every live block of `m'` is a live block of `m`, of the same size. -/
+def LBack (m m' : Mem) : Prop :=
+  ∀ b blk', m'.blocks b = some blk' → blk'.alive = true →
+    ∃ blk, m.blocks b = some blk ∧ blk.alive = true ∧ blk.size = blk'.size
+
+theorem LBack.refl (m : Mem) : LBack m m := fun _ blk h ha => ⟨blk, h, ha, rfl⟩
+
+theorem LBack.trans {m₁ m₂ m₃ : Mem} (h₁ : LBack m₁ m₂) (h₂ : LBack m₂ m₃) : LBack m₁ m₃ := by
+  intro b blk₃ hb ha
+  obtain ⟨blk₂, hb₂, ha₂, hs₂⟩ := h₂ b blk₃ hb ha
+  obtain ⟨blk₁, hb₁, ha₁, hs₁⟩ := h₁ b blk₂ hb₂ ha₂
+  exact ⟨blk₁, hb₁, ha₁, hs₁.trans hs₂⟩
+
+theorem NoEmptyLive.back {m m' : Mem} (h : NoEmptyLive m) (hk : LBack m m') : NoEmptyLive m' := by
+  intro b blk' hb ha
+  obtain ⟨blk, hb₀, ha₀, hs⟩ := hk b blk' hb ha
+  rw [← hs]; exact h b blk hb₀ ha₀
+
+theorem _root_.VerifiedCC.Proof.CStep.Shape.lback {m m' : Mem} (h : VerifiedCC.Proof.CStep.Shape m m') : LBack m m' := by
+  intro b blk' hb ha
+  obtain ⟨blk, hb₀, hs, -, hal, -⟩ := h.back b blk' hb
+  exact ⟨blk, hb₀, by rw [← hal]; exact ha, hs.symm⟩
+
+theorem lb_update {m : Mem} {b : BlockId} {blk blk' : Block} (hb : m.blocks b = some blk) (h : VerifiedCC.Proof.CStep.SameSkel blk blk') :
+    LBack m (m.update b blk') :=
+  (VerifiedCC.Proof.CStep.Shape.update hb h).lback
+
+theorem lb_reveal {m m' : Mem} {b : BlockId} {a : Nat} (h : Reveal m b m' a) : LBack m m' := by
+  cases h with
+  | known => exact LBack.refl m
+  | fresh hb => exact lb_update hb ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+theorem lb_revealDead {m m' : Mem} {p : Ptr} (h : RevealDead m p m') : LBack m m' := by
+  cases h with
+  | known => exact LBack.refl m
+  | none => exact LBack.refl m
+  | other => exact LBack.refl m
+  | fresh hb => exact lb_update hb ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+theorem lb_revealPtr {m m' : Mem} {p : Ptr} (h : RevealPtr m p m') : LBack m m' := by
+  cases h with
+  | blk hr => exact lb_reveal hr
+  | addr => exact LBack.refl m
+  | amb hr => exact lb_reveal hr
+
+theorem NoEmptyLive.commit {m : Mem} (h : NoEmptyLive m) (p : Ptr) (c : Bool) : NoEmptyLive (m.commit p c) :=
+  fun b blk hb => h b blk (by rw [PtrTo.commit_blocks] at hb; exact hb)
+
+theorem NoEmptyLive.pickAt {m m' : Mem} {b off : Nat} {xs : List (BitVec 8)} (h : NoEmptyLive m)
+    (hp : PickAt m b off xs m') : NoEmptyLive m' := by
+  cases hp with
+  | mk hb _ _ _ => exact h.back (lb_update hb ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩)
+
+theorem NoEmptyLive.revealMore {m m' : Mem} (h : NoEmptyLive m) (hr : RevealMore m m') : NoEmptyLive m' := by
+  induction hr with
+  | refl => exact h
+  | step hr _ ih => exact ih (h.back (lb_reveal hr))
+  | dead hd _ ih => exact ih (h.back (lb_revealDead hd))
+
+theorem lb_revealFrags {m m' : Mem} {bs : List AByte} (h : RevealFrags m bs m') : LBack m m' := by
+  induction h with
+  | nil => exact LBack.refl _
+  | fragLive _ hp _ ih => exact (lb_revealPtr hp).trans ih
+  | fragDead _ hd _ ih => exact (lb_revealDead hd).trans ih
+  | other _ _ ih => exact ih
+
 section
 variable {K : KG} {M V : Mem}
+
+theorem NoEmptyLive.of_view (hM : MRel K M V) (h : NoEmptyLive V) : NoEmptyLive M := by
+  intro b blk hb ha
+  obtain ⟨cs, hv, -⟩ := hM.blocks_some hb
+  have := h b _ hv; exact this ha
+
+theorem NoEmptyLive.to_view (hM : MRel K M V) (h : NoEmptyLive M) : NoEmptyLive V := by
+  intro b blkv hb ha
+  obtain ⟨blk, cs, hb', rfl, -⟩ := hM.blocks_some' hb
+  exact h b blk hb' ha
+
 
 theorem commit_ambRep (m : Mem) (p : Ptr) (c : Bool) : (m.commit p c).ambRep = m.ambRep := by
   cases p <;> simp only [Mem.commit] <;> (try split) <;> rfl
@@ -29,6 +111,9 @@ theorem commit_ambNext (m : Mem) (p : Ptr) (c : Bool) : (m.commit p c).ambNext =
   cases p <;> simp only [Mem.commit] <;> (try split) <;> rfl
 
 theorem commit_next (m : Mem) (p : Ptr) (c : Bool) : (m.commit p c).next = m.next := by
+  cases p <;> simp only [Mem.commit] <;> (try split) <;> rfl
+
+theorem commit_extCalls (m : Mem) (p : Ptr) (c : Bool) : (m.commit p c).extCalls = m.extCalls := by
   cases p <;> simp only [Mem.commit] <;> (try split) <;> rfl
 
 theorem memKeep_commit (m : Mem) (p : Ptr) (c : Bool) : MemKeep m (m.commit p c) :=
@@ -61,8 +146,10 @@ theorem MRel.commit (h : MRel K M V) {p pv : Ptr} (hp : PRel K M p pv) :
       have hi := hnk _ _ _ _ rfl
       have hci := h.choice i hi
       obtain ⟨r₁, r₂, r₃⟩ := h.reps_keep (commit_ambRep M _ true) (commit_ambRep V _ true) (commit_ambNext M _ true)
+      obtain ⟨hh, hcb⟩ := h.offKeep hk (commit_constraints M _ true) (commit_extCalls M _ true)
+        (Nat.le_of_eq (commit_next M _ true).symm)
       refine ⟨fun x => ?_, fun j hj => ?_, fun j hj => ?_, ?_, fun j hj h' => h.fresh j (by simpa [commit_ambNext] using hj) ((InK.congr hk.rep).mp h'), ?_,
-        fun y hy => by rw [hblk]; exact h.bounded y (by rwa [commit_next] at hy), r₁, r₂, r₃⟩
+        fun y hy => by rw [hblk]; exact h.bounded y (by rwa [commit_next] at hy), r₁, r₂, r₃, hh, hcb⟩
       · rw [hblk, PtrTo.commit_blocks]
         rcases h.blocks x with hn | ⟨b, bv, h₁, h₂, hr⟩
         · exact .inl hn
@@ -90,8 +177,10 @@ theorem MRel.commit (h : MRel K M V) {p pv : Ptr} (hp : PRel K M p pv) :
       · exact commit_chosen (h.choiceK i hi).1
     rw [hV]
     obtain ⟨r₁, r₂, r₃⟩ := h.reps_keep (commit_ambRep M _ true) rfl (commit_ambNext M _ true)
+    obtain ⟨hh, hcb⟩ := h.offKeep hk (commit_constraints M _ true) (commit_extCalls M _ true)
+      (Nat.le_of_eq (commit_next M _ true).symm)
     refine ⟨fun x => ?_, fun j hj => ?_, fun j hj => ?_, ?_, fun j hj h' => h.fresh j (by simpa [commit_ambNext] using hj) ((InK.congr hk.rep).mp h'), ?_,
-        fun y hy => by rw [hblk]; exact h.bounded y (by rwa [commit_next] at hy), r₁, r₂, r₃⟩
+        fun y hy => by rw [hblk]; exact h.bounded y (by rwa [commit_next] at hy), r₁, r₂, r₃, hh, hcb⟩
     · rw [hblk]
       rcases h.blocks x with hn | ⟨b, bv, h₁, h₂, hr⟩
       · exact .inl hn
@@ -536,9 +625,11 @@ theorem MRel.bumpAmb (h : MRel K M V) (pr : BlockId × BlockId) :
     MRel (K.issue M.ambNext pr) M.bumpAmb V.bumpAmb := by
   have h' := h.kext (K.issue_ext pr)
   have hk := memKeep_bumpAmb M
+  obtain ⟨hh, hcb⟩ := h'.offKeep hk rfl rfl (Nat.le_refl _)
   refine ⟨fun x => ?_, fun j hj => h'.choiceK j hj, fun j hj => h'.choice j hj, h'.cons,
     fun j hj => h'.fresh j (by simp [Mem.bumpAmb] at hj; omega), ?_, fun y hy => h'.bounded y hy,
-    fun j k hj => h'.repOff j k hj, fun i j hi hj e => ?_, fun k hk' j hjk => h'.repFresh k (by simp [Mem.bumpAmb] at hk'; omega) j hjk⟩
+    fun j k hj => h'.repOff j k hj, fun i j hi hj e => ?_, fun k hk' j hjk => h'.repFresh k (by simp [Mem.bumpAmb] at hk'; omega) j hjk,
+    hh, hcb⟩
   · rcases h'.blocks x with hn | ⟨b, bv, h₁, h₂, hr⟩
     · exact .inl hn
     · exact .inr ⟨b, bv, h₁, h₂, hr.mono hk⟩
@@ -609,8 +700,9 @@ def ambPair : Ptr → BlockId × BlockId
   | .amb b₁ b₂ _ _ => (b₁, b₂)
   | _ => (0, 0)
 
-/-- A conversion's pointer, with the ghost recording its candidates. -/
-theorem pairOK_intToPtr {K : KG} {M : Mem} {x : BitVec 64} {p : Ptr} (hi : IntToPtr M x p) :
+/-- A conversion's pointer, with the ghost recording its candidates: the
+lower one exposed (`Cand`), and of some bytes, as no live block is empty. -/
+theorem pairOK_intToPtr {K : KG} {M : Mem} {x : BitVec 64} {p : Ptr} (hz : NoEmptyLive M) (hi : IntToPtr M x p) :
     PairOK (K.issue M.ambNext (ambPair p)) M.bumpAmb p := by
   intro b₁ b₂ i s hp
   cases hi with
@@ -618,9 +710,10 @@ theorem pairOK_intToPtr {K : KG} {M : Mem} {x : BitVec 64} {p : Ptr} (hi : IntTo
   | one => cases hp
   | two hne hc₁ hc₂ he₁ he₂ =>
     cases hp
-    obtain ⟨hb₁, -, -, -, ha₁, -⟩ := hc₁
+    obtain ⟨hb₁, hl₁, -, hx₁, ha₁, -⟩ := hc₁
     obtain ⟨hb₂, -, -, -, ha₂, -⟩ := hc₂
-    refine ⟨by simp [Mem.bumpAmb], by simp [KG.issue, ambPair], hne, _, _, _, hb₁, hb₂, ha₁, ?_⟩
+    refine ⟨by simp [Mem.bumpAmb], by simp [KG.issue, ambPair], hne, _, _, _, hb₁, hb₂, ha₁, ?_, hx₁,
+      hz _ _ hb₁ hl₁⟩
     rw [ha₂, ← he₂, he₁]
 
 theorem decode_ex {c : Chunk} {bsv : List AByte} {M' : Mem} {v : Val}
@@ -631,7 +724,7 @@ theorem decode_ex {c : Chunk} {bsv : List AByte} {M' : Mem} {v : Val}
 
 /-- **Related bytes decode alike** in `M` and its view, read as a pointer
 from groups read alike (`WholeRel`). -/
-theorem MRel.decode (hpl : PlIff K) (h : MRel K M V) {c : Chunk} {bs bsv : List AByte} {M' : Mem} {v : Val}
+theorem MRel.decode (hpl : PlIff K) (h : MRel K M V) (hz : NoEmptyLive M) {c : Chunk} {bs bsv : List AByte} {M' : Mem} {v : Val}
     (hb : BytesRel K M bs bsv) (hw : c = .ptr ∨ c = .fnPtr → WholeRel K M bs bsv) (hd : Decode M c bs M' v) :
     ∃ K' V' v', K.Ext M K' ∧ Decode V c bsv V' v' ∧ MRel K' M' V' ∧ AVRel K' M' v v' ∧ MemKeep M M' := by
   cases hd with
@@ -646,7 +739,7 @@ theorem MRel.decode (hpl : PlIff K) (h : MRel K M V) {c : Chunk} {bs bsv : List 
       have hn₂ : M.ambNext ≤ m₂.ambNext := hk.ambNext
       refine ⟨K.issue m₂.ambNext (ambPair p), V₂.bumpAmb, _, (K.issue_ext _).anti hn₂,
         .ptrInts hn hr' (by rw [h₂.intBytes (hb.mono hk)]; exact hi) (h₂.intToPtr hp),
-        h₂.bumpAmb _, .inr ⟨_, _, rfl, rfl, .inl ⟨rfl, h₂.notK_intToPtr hp, pairOK_intToPtr hp⟩⟩,
+        h₂.bumpAmb _, .inr ⟨_, _, rfl, rfl, .inl ⟨rfl, h₂.notK_intToPtr hp, pairOK_intToPtr (hz.back (lb_revealFrags hr)) hp⟩⟩,
         hk.trans (memKeep_bumpAmb _)⟩
     · rw [hwp] at h₁; cases h₁
   | int he hi =>
@@ -718,7 +811,7 @@ theorem _root_.VerifiedCC.C.Mem.LoadV.readable {m m' : Mem} {c : Chunk} {al : Na
 
 /-- **A load through related pointers, made alike in the view**, of a
 positive width: the memories after it related, the values related. -/
-theorem MRel.load (hpl : PlIff K) (h : MRel K M V) {p pv : Ptr} (hp : PRel K M p pv) {c : Chunk} {al : Nat}
+theorem MRel.load (hpl : PlIff K) (h : MRel K M V) (hz : NoEmptyLive M) {p pv : Ptr} (hp : PRel K M p pv) {c : Chunk} {al : Nat}
     {b off : Nat} {M' : Mem} {v : Val} (hc : 0 < c.size) (hl : Load M c al p b off M' v) :
     ∃ K' V' v', K.Ext M K' ∧ Load V c al pv b off V' v' ∧ MRel K' M' V' ∧ AVRel K' M' v v' ∧ MemKeep M M' := by
   cases hl with
@@ -727,7 +820,8 @@ theorem MRel.load (hpl : PlIff K) (h : MRel K M V) {p pv : Ptr} (hp : PRel K M p
     obtain ⟨cs, hv, hcs, hw⟩ := h.blocks_some hb
     have hk₁ := memKeep_commit M p true
     have hrd := hr.readable hb
-    obtain ⟨K', V', v', he, hd', h', hvr, hk⟩ := (h.commit hp).decode hpl ((BlkRel.getBytes hcs off c.size hrd).mono hk₁)
+    obtain ⟨K', V', v', he, hd', h', hvr, hk⟩ := (h.commit hp).decode hpl (hz.commit p true)
+      ((BlkRel.getBytes hcs off c.size hrd).mono hk₁)
       (fun hcp => by rcases hcp with rfl | rfl <;> exact (hw off hrd).mono hk₁) hd
     exact ⟨K', V', v', he.anti hk₁.ambNext, .mk hr' hv hd', h', hvr, hk₁.trans hk⟩
 
@@ -919,7 +1013,9 @@ theorem MRel.update_blk (h : MRel K M V) {x : BlockId} {blk blk' blkv' : Block} 
     (hr : BlkRel K M blk' blkv') : MRel K (M.update x blk') (V.update x blkv') := by
   have hk : MemKeep M (M.update x blk') :=
     MemKeep.update hx hs (fun _ => ha) (fun h => he.trans h) (fun a o => ⟨by rw [hal]; exact a, by rw [ho]; exact o⟩)
-  refine ⟨fun y => ?_, fun j hj => ?_, fun j hj => ?_, h.cons, fun j hj h' => ?_, ?_, h.bounded_update hx, h.repOff, h.classPair, h.repFresh⟩
+  obtain ⟨hh, hcb⟩ := h.offKeep hk rfl rfl (Nat.le_refl _)
+  refine ⟨fun y => ?_, fun j hj => ?_, fun j hj => ?_, h.cons, fun j hj h' => ?_, ?_, h.bounded_update hx, h.repOff, h.classPair,
+    h.repFresh, hh, hcb⟩
   · by_cases e' : y = x
     · subst e'; exact .inr ⟨blk', blkv', by simp [Mem.update], by simp [Mem.update], hr.mono hk⟩
     · simp only [Mem.update, e', ↓reduceIte]
