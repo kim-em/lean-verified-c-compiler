@@ -18,6 +18,8 @@ on the heap mode's frame (`FrB true`), its variables statics of the unit.
   memory's `next` (`FreeRet`, `p` not null), the heap mode's frame holds,
   its entry memory with `b` dead too (`freeEntry`): what the caller later
   sees includes the free.
+* `FrB.freeRet_ge`: the same for a block of the environment's heap at
+  or above the entry memory's `next`, its entry memory as it was (`ChainB.free_ge`, `ChainB.update_heap_ge`).
 * `reach_vcg_freeStmt`: the statement `free(e);` for `e`'s value `q` a
   pointer to the start of a live block of the environment's heap
   (`HeapPtr`, `HeapLive`, live in the trace) below the entry memory's
@@ -101,6 +103,65 @@ theorem ChainB.update_lt {m M : Mem} {sc : List (BlockId × Nat)} (h : ChainB tr
       (ih (by rw [hp.next]; exact Nat.lt_of_lt_of_le hP (Nat.le_add_right _ _)))
     rwa [e] at this
 
+/-! ### A block of the environment's heap at or above the entry memory's `next` replaced -/
+
+/-- **The block `b` of the end memory, `m.next ≤ b < M.next`, set to a
+block of the environment's heap** (`EnvHeap`), whatever was there before:
+`KeepsH` asks of a block in that range only that it is the environment
+heap's, or dead with a death before the clock (`dead`) and private
+(`priv`), and the new one is the heap's. -/
+theorem KeepsH.update_heap_ge {m M : Mem} (h : KeepsH m M) {b : BlockId} (hb : m.next ≤ b) (hbM : b < M.next)
+    {blk : Block} (he : EnvHeap blk) : KeepsH m (M.update b blk) where
+  next_le := h.next_le
+  old b' hb' := by
+    have hne : b' ≠ b := by bomega
+    simp only [Mem.update, hne, ite_false]
+    exact h.old b' hb'
+  dead b' blk' hb' h' := by
+    by_cases e : b' = b
+    · subst e; simp only [Mem.update, ite_true, Option.some.injEq] at h'; subst h'; exact .inl he
+    · simp only [Mem.update, e, ite_false] at h'; exact h.dead b' blk' hb' h'
+  priv b' blk' hb' h' := by
+    by_cases e : b' = b
+    · subst e; simp only [Mem.update, ite_true, Option.some.injEq] at h'; subst h'; exact .inl he
+    · simp only [Mem.update, e, ite_false] at h'; exact h.priv b' blk' hb' h'
+  fresh b' hb' := by
+    have hne : b' ≠ b := by have : M.next ≤ b' := hb'; bomega
+    simp only [Mem.update, hne, ite_false]
+    exact h.fresh b' hb'
+  clock_le := h.clock_le
+  ambNext_le := h.ambNext_le
+  rest := h.rest
+
+/-- **A shared block of the chain's end memory at or above the chain's
+entry memory's `next`, replaced by a block of the environment's heap**:
+it is no open scope's block (those are private, `Pushed.new`), so it lies
+in a link before the first scope, between two, or after the last. The
+chain holds with the memories from that link's output on replaced too
+(`KeepsH.update_heap_ge` at that output, `Pushed.update_lt` and
+`ChainB.update_lt` after it). -/
+theorem ChainB.update_heap_ge {m M : Mem} {sc : List (BlockId × Nat)} (h : ChainB true m sc M) {b : BlockId}
+    (hb : m.next ≤ b) (hbM : b < M.next) (hsh : ∃ blk₀, M.blocks b = some blk₀ ∧ blk₀.shared = true)
+    {blk : Block} (he : EnvHeap blk) : ChainB true m sc (M.update b blk) := by
+  induction h with
+  | top hk => exact .top (KeepsH.update_heap_ge hk hb hbM he)
+  | @push m P E M k sc hk hp ha hc ih =>
+    by_cases hP : b < P.next
+    · have e : (P.update b blk).next = P.next := rfl
+      have hE : b < E.next := by rw [hp.next]; exact Nat.lt_of_lt_of_le hP (Nat.le_add_right _ _)
+      have := ChainB.push (heap := true) (KeepsH.update_heap_ge hk hb hP he) (hp.update_lt hP blk)
+        (fun b' h1 h2 => isAlive_update_ne (ha b' (e ▸ h1) (e ▸ h2)) (by have : P.next ≤ b' := h1; bomega))
+        (hc.update_lt hE blk)
+      rwa [e] at this
+    · by_cases hk' : b < P.next + k
+      · exfalso
+        obtain ⟨blk₀, h0, hs0⟩ := hsh
+        obtain ⟨blk', hE', hs', -⟩ := hp.new b (by bomega) hk'
+        have : M.blocks b = E.blocks b := hc.blocks_lt (by rw [hp.next]; exact hk')
+        rw [this, hE'] at h0; cases h0
+        rw [hs'] at hs0; cases hs0
+      · exact .push hk hp ha (ih (by rw [hp.next]; bomega) hbM hsh)
+
 /-! ### `free` keeps the frame -/
 
 /-- The block `b` of `M` dead, as `free` leaves it (`Mem.free`, `died` the
@@ -160,6 +221,49 @@ theorem FrB.freeRet (hF : FrB true L m₀ A S M) {hh : Nat} {c : ExtCall} {x : B
   rw [he]
   refine hF.ofChain hc hok fun s hs => hold _ ?_
   have := hF.slot_ge hs; bomega
+
+/-- **`free` of a block of the environment's heap at or above the chain's
+entry memory's `next`** (the block dead, as `free` leaves it): the chain
+holds, its entry memory as it was.
+
+The block is at or above the entry memory's `next`, so it was created
+after this frame's entry. A caller's `KeepsOn` over this frame's call,
+from that entry memory, asks nothing of it through `old` or `shape`: those
+apply below their input's `next`. At or above it, `KeepsOn` asks only
+`dead` and `priv`, which the freed block meets through `EnvHeap`. -/
+theorem ChainB.free_ge {m M : Mem} {sc : List (BlockId × Nat)} (h : ChainB true m sc M) {b : BlockId}
+    (hb : m.next ≤ b) {blk : Block} (hbM : M.blocks b = some blk) (he : EnvHeap blk) :
+    ChainB true m sc (M.update b (freedBlk M blk)) := by
+  have hlt : b < M.next := by
+    refine Nat.lt_of_not_le fun hle => ?_
+    rw [h.fresh b hle] at hbM; cases hbM
+  exact h.update_heap_ge hb hlt ⟨blk, hbM, he.2.1⟩ he
+
+/-- **`free(p)` of a block of the environment's heap at or above the
+entry memory's `next`**, `p` not null (`FreeRet`, `x ≠ 0`), the memory
+after it sound: the heap mode's frame holds, its entry memory as it was
+(`ChainB.free_ge`). The block is no slot's: slots are private. -/
+theorem FrB.freeRet_ge (hF : FrB true L m₀ A S M) {hh : Nat} {c : ExtCall} {x : BitVec 64} {b : BlockId}
+    {M' : Mem} (hret : FreeRet M hh c x b M') (hx : x ≠ 0) (hge : m₀.next ≤ b) (hhb : HeapBlock M b)
+    (hok : MemOK M') : FrB true L m₀ A S M' := by
+  rcases hret with ⟨hx0, -⟩ | ⟨-, blk, hbM, -, hold, rfl⟩
+  · exact absurd hx0 hx
+  obtain ⟨blk₀, hb0, he⟩ := hhb
+  rw [hbM] at hb0; cases hb0
+  have hbM' : b < M.next := by
+    refine Nat.lt_of_not_le fun hle => ?_
+    rw [hF.base.ok.fresh b hle] at hbM; cases hbM
+  have hc := (hF.base.chain.free_ge hge hbM he).keepsEndB
+    (KeepsB.true_iff.mpr (KeepsH.freeMem hF.base.ok.fresh hbM' hh c))
+  refine hF.ofChain hc hok fun s hs => ?_
+  have hne : s.b ≠ b := by
+    intro e
+    obtain ⟨c', k, hck, h1, h2⟩ := hF.base.live s hs
+    obtain ⟨-, hsh⟩ := hF.base.chain.live hck h1 h2
+    rw [e] at hsh
+    have h2 := he.2.1
+    rw [hsh blk hbM] at h2; cases h2
+  exact hold _ hne
 
 end
 
