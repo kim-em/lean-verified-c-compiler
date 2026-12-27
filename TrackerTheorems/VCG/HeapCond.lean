@@ -676,7 +676,7 @@ theorem reach_heap_condI (hIK : IKeep I K) {e : Ast.Expr} {c : ExprCont} {k : Co
   refine reach_exprInv hIK (s₀ := .expr (.src e) c k a stk M) rfl
     (fun r m' => HInv M E m' ∧ HCE E ⟨L, a⟩ (hview M E) e r) Wc
     ?_ ?_ ?_ hI ?_ _ M ⟨.refl M E, .src hf (by simp [hv])⟩
-  · rintro r m' ⟨hI', -⟩; exact Kept.of_blocks hI'.blocks
+  · rintro r m' ⟨hI', -⟩; exact Kept.of_blocks hI'.blocks (Nat.le_of_eq hI'.next.symm)
   · rintro r m' ⟨hI', h⟩ hd; exact hstepC_exists hE hI' h hd
   · rintro r m' ⟨hI', h⟩ hd l s hs
     obtain ⟨hl, r', m'', rfl, hI'', h', hw⟩ := hstepC hE hI' h hd hc hs
