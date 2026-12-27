@@ -77,6 +77,10 @@ theorem alloc (m : Mem) (n al : Nat) (ty : DeclTy) (k : BlockKind) (o : Owner) {
   ⟨by simp [Mem.alloc, Mem.update], fun b blk hlt h =>
     ⟨blk, by simp [Mem.alloc, Mem.update, Nat.ne_of_lt hlt, h], rfl⟩⟩
 
+theorem alloc_eq {m m' : Mem} {n al : Nat} {ty : DeclTy} {k : BlockKind} {o : Owner} {rl : Bool} {b : BlockId}
+    (h : m.alloc n al ty k o rl = (m', b)) : OwnK m m' := by
+  have := alloc m n al ty k o (rl := rl); rw [h] at this; exact this
+
 theorem setAt (m : Mem) (b : BlockId) (off : Nat) (bs : List AByte) : OwnK m (m.setAt b off bs) := by
   unfold Mem.setAt
   split
@@ -467,6 +471,25 @@ theorem lo_step {log : List Event} {s s' : Cfg.State} {l : Option Event} (hs : S
       rw [stkLive_cons]
       exact h.mono (((OwnK.toAbiList hta).trans (OwnK.ofGrow ((exposeClosure_grow hec).trans (revealShared_grow hrs)))).trans (OwnK.ofGrow (Grow.pushView _)))
   | callUB => exact good_nil _
+  | callMem hc =>
+    cases hc with
+    | internal _ _ _ _ _ _ _ _ _ _ hal _ hbp _ =>
+      have hk₀ := OwnK.alloc_eq hal
+      obtain ⟨hk, hg⟩ := bindParams hbp
+      show Good _ (_ ++ stkLive (_ :: _))
+      rw [stkLive_cons]
+      exact hg.append ((h.mono hk₀).mono hk)
+    | @external _ _ _ _ _ _ _ _ _ _ _ _ _ blkT _ _ _ _ _ _ _ _ hta _ hec hrs hal hrv hbt =>
+      have hk₀ := OwnK.alloc_eq hal
+      show Good _ (stkLive (_ :: _))
+      rw [stkLive_cons]
+      exact h.mono ((((((OwnK.toAbiList hta).trans (OwnK.ofGrow ((exposeClosure_grow hec).trans
+        (revealShared_grow hrs)))).trans hk₀).trans (OwnK.ofGrow (reveal_grow hrv))).trans
+        (OwnK.update (blk' := { blkT with shared := true }) hbt rfl)).trans (OwnK.ofGrow (Grow.pushView _)))
+    | placeRefused => exact good_nil _
+    | placeMemRefused => exact good_nil _
+  | callMemUB => exact good_nil _
+  | endFull => exact Good.mono (OwnK.freeAll _ _) h
   | alloc hal =>
     obtain ⟨hk, hg⟩ := allocSlots hal
     show Good _ ((_ ++ _) ++ _)

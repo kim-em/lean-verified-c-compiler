@@ -145,7 +145,7 @@ theorem rawBody_zero {f : Func} {l : IR.Label} {blk : Cfg.Block} (hb : f.block l
 /-! ### The match -/
 
 /-- **A raw activation matches a source one**: the same unit, slots, live
-list and variadic frame; the raw program's function; the temporaries
+list, variadic frame and result objects; the raw program's function; the temporaries
 equal off the candidates' (`pT`), all of them for an activation not
 running the rewrite. -/
 structure ActM (rw : Bool) (a aR : Cfg.Act) : Prop where
@@ -155,6 +155,7 @@ structure ActM (rw : Bool) (a aR : Cfg.Act) : Prop where
   live : aR.live = a.live
   va : aR.va = a.va
   temps : ∀ x, (rw = true → ∀ c ∈ (selection a.fn).cands, x ≠ pT a.fn c) → aR.temps x = a.temps x
+  tmps : aR.tmps = a.tmps
 
 /-- The raw context is the source's. -/
 theorem ActM.ctx {En : Nat → Func → Bool} {gs gsR : List Cfg.Unit} (hG : RawRel En gs gsR) {rw : Bool}
@@ -292,13 +293,14 @@ theorem Fin.noStep {R : InstrSem} {gs : List Cfg.Unit} {E : EnvSpec} {log : List
 theorem Fin.codes {s : Cfg.State} (h : Fin s) : codesOf s = [] := by
   cases s <;> simp_all [Fin, codesOf]
 
-/-- **A step of an instruction other than a call** stays in its block,
+/-- **A step of an instruction other than a call or a `callMem`** stays in its block,
 changing no temporary but the instruction's destination and, for a
 `set`, giving it the expression's value (slots, liveness and memory may
 change, as at an `alloc`); or it ends the execution. -/
 theorem step_noCall {gs : List Cfg.Unit} {E : EnvSpec} {log : List Event} {j : Inst} {b : List Inst} {tm : Term}
     {a : Cfg.Act} {stk : List Cfg.Frame} {m : Mem} {l : Option Event} {s' : Cfg.State}
-    (hj : ∀ dst f sig args, j ≠ .op (.call dst f sig args)) (h : Cfg.Step instrSem gs E log (.run (j :: b) tm a stk m) l s') :
+    (hj : ∀ dst f sig args, j ≠ .op (.call dst f sig args)) (hjm : ∀ x f sig n al args, j ≠ .callMem x f sig n al args)
+    (h : Cfg.Step instrSem gs E log (.run (j :: b) tm a stk m) l s') :
     (∃ a' stk' m', s' = .run b tm a' stk' m' ∧ a'.unit = a.unit ∧ a'.fn = a.fn ∧
       (∀ y, y ∉ j.defs → a'.temps y = a.temps y) ∧ stk'.map codesOf.frameCode = stk.map codesOf.frameCode ∧
       (∀ (ty : Sty) (x : Temp ty) (e : Expr ty), j = .op (.set x e) → e.eval (a.ctx gs) a.temps = some (a'.temps ⟨ty, x⟩)) ∧
@@ -315,6 +317,9 @@ theorem step_noCall {gs : List Cfg.Unit} {E : EnvSpec} {log : List Event} {j : I
     exact .inl ⟨_, _, _, rfl, rfl, rfl, Proof.Ssa.atomVolInstrStep_frame hx, frameCode_recordEv _ _,
       (fun ty x e he => by cases he; cases hv), fun _ _ => ⟨rfl, rfl⟩⟩
   | call => exact absurd rfl (hj _ _ _ _)
+  | callMem => exact absurd rfl (hjm _ _ _ _ _ _)
+  | endFull => exact .inl ⟨_, _, _, rfl, rfl, rfl, fun _ _ => rfl, rfl, (fun _ _ _ he => by cases he),
+      fun _ he => by cases he⟩
   | alloc => exact .inl ⟨_, _, _, rfl, rfl, rfl, fun _ _ => rfl, rfl, (fun _ _ _ he => by cases he),
       fun _ he => by cases he⟩
   | free => exact .inl ⟨_, _, _, rfl, rfl, rfl, fun _ _ => rfl, rfl, (fun _ _ _ he => by cases he),
@@ -516,19 +521,20 @@ a pending frame). -/
 theorem raw_steps {gsR : List Cfg.Unit} {E : EnvSpec} {log : List Event} {js rest : List Inst} {tm : Term}
     {aR : Cfg.Act} {stkR : List Cfg.Frame} {mR : Mem} {l : Option Event} {sR' : Cfg.State}
     (hjs : (∃ j, js = [j]) ∨ ∃ o j, js = [.op o, j]) (hnc : ∀ j ∈ js, ∀ dst f sig args, j ≠ .op (.call dst f sig args))
+    (hnm : ∀ j ∈ js, ∀ x f sig n al args, j ≠ .callMem x f sig n al args)
     (h : RawSteps gsR E log js.length (.run (js ++ rest) tm aR stkR mR) l sR') (hf : ¬ Fin sR') :
     ∃ aR' stkR' mR', sR' = .run rest tm aR' stkR' mR' ∧ aR'.unit = aR.unit ∧ aR'.fn = aR.fn ∧
       stkR'.map codesOf.frameCode = stkR.map codesOf.frameCode ∧ IRun (aR.ctx gsR) js aR.temps aR'.temps := by
   rcases hjs with ⟨j, rfl⟩ | ⟨o, j, rfl⟩
   · simp only [RawSteps, List.length_singleton, List.singleton_append] at h
-    rcases step_noCall (hnc j (by simp)) h with ⟨aR', stkR', mR', rfl, hu, hfn, hfr, hstk, hset, -⟩ | hF
+    rcases step_noCall (hnc j (by simp)) (hnm j (by simp)) h with ⟨aR', stkR', mR', rfl, hu, hfn, hfr, hstk, hset, -⟩ | hF
     · exact ⟨aR', stkR', mR', rfl, hu, hfn, hstk, aR'.temps, ⟨hfr, hset⟩, rfl⟩
     · exact absurd hF hf
   · obtain ⟨sM, h₁, h₂ | ⟨hFM, rfl⟩⟩ := h
     rotate_left
     · exact absurd hFM hf
-    rcases step_noCall (hnc _ (by simp)) h₁ with ⟨aM, stkM, mM, rfl, huM, hfM, hfrM, hstkM, hsetM, hsv⟩ | hF
-    · rcases step_noCall (hnc j (by simp)) h₂ with ⟨aR', stkR', mR', rfl, hu, hfn, hfr, hstk, hset, -⟩ | hF
+    rcases step_noCall (hnc _ (by simp)) (hnm _ (by simp)) h₁ with ⟨aM, stkM, mM, rfl, huM, hfM, hfrM, hstkM, hsetM, hsv⟩ | hF
+    · rcases step_noCall (hnc j (by simp)) (hnm j (by simp)) h₂ with ⟨aR', stkR', mR', rfl, hu, hfn, hfr, hstk, hset, -⟩ | hF
       · obtain ⟨hsl, hva⟩ := hsv o rfl
         have hX : aM.ctx gsR = aR.ctx gsR := by simp only [Act.ctx, huM, hsl, hva]
         refine ⟨aR', stkR', mR', rfl, hu.trans huM, hfn.trans hfM, hstk.trans hstkM, aM.temps, ⟨hfrM, hsetM⟩,
@@ -540,33 +546,36 @@ theorem raw_steps {gsR : List Cfg.Unit} {E : EnvSpec} {log : List Event} {js res
 /-- The raw instructions of an instruction that is not a call: one or
 two, none a call, the first an `op` when there are two. -/
 theorem rawIns_shape {rw : Bool} {f : Func} {l : IR.Label} {k : Nat} {ins : Inst}
-    (hnc : ∀ dst g sig args, ins ≠ .op (.call dst g sig args)) :
+    (hnc : ∀ dst g sig args, ins ≠ .op (.call dst g sig args))
+    (hnm : ∀ x g sig n al args, ins ≠ .callMem x g sig n al args) :
     ((∃ j, rawIns rw f l k ins = [j]) ∨ ∃ o j, rawIns rw f l k ins = [.op o, j]) ∧
-      ∀ j ∈ rawIns rw f l k ins, ∀ dst g sig args, j ≠ .op (.call dst g sig args) := by
+      (∀ j ∈ rawIns rw f l k ins, ∀ dst g sig args, j ≠ .op (.call dst g sig args)) ∧
+      ∀ j ∈ rawIns rw f l k ins, ∀ x g sig n al args, j ≠ .callMem x g sig n al args := by
   unfold rawIns
   split
   · rcases rwInstP_cases (candTab (selection f).cands) (selection f).claims (Compile.Ssa.modulus f) _ ins with
       h | ⟨_, _, _, _, _, _, -, h⟩ | ⟨_, _, _, _, _, hw, -, -, -, h⟩ <;> rw [h]
-    · exact ⟨.inl ⟨_, rfl⟩, by simpa using hnc⟩
-    · exact ⟨.inl ⟨_, rfl⟩, by simp⟩
+    · exact ⟨.inl ⟨_, rfl⟩, by simpa using hnc, by simpa using hnm⟩
+    · exact ⟨.inl ⟨_, rfl⟩, by simp, by simp⟩
     · rcases hw with rfl | rfl
-      · exact ⟨.inr ⟨_, _, rfl⟩, by simp⟩
-      · exact ⟨.inr ⟨_, _, rfl⟩, by simp⟩
-  · exact ⟨.inl ⟨_, rfl⟩, by simpa using hnc⟩
+      · exact ⟨.inr ⟨_, _, rfl⟩, by simp, by simp⟩
+      · exact ⟨.inr ⟨_, _, rfl⟩, by simp, by simp⟩
+  · exact ⟨.inl ⟨_, rfl⟩, by simpa using hnc, by simpa using hnm⟩
 
-/-- **An instruction other than a call moves the records as `TrkTemps`
+/-- **An instruction other than a call or a `callMem` moves the records as `TrkTemps`
 says.** -/
 theorem trk_instr (hG : RawRel En gs gsR) {E : EnvSpec} {log logR : List Event} {ins : Inst} {body : List Inst}
     {term : Term} {a : Cfg.Act} {stk : List Cfg.Frame} {m : Mem} {t : Trk} {tr : List Trk}
     {l lR : Option Event} {sR s' sR' : Cfg.State}
     (hnc : ∀ dst g sig args, ins ≠ .op (.call dst g sig args))
+    (hnm : ∀ x g sig n al args, ins ≠ .callMem x g sig n al args)
     (hF : FlowSound En (.run (ins :: body) term a stk m) (t :: tr))
     (hM : Match En (.run (ins :: body) term a stk m) (t :: tr) sR)
     (hs : Cfg.Step instrSem gs E log (.run (ins :: body) term a stk m) l s')
     (hR : RawSteps gsR E logR (rawIns t.rw a.fn t.pt.1 t.pt.2 ins).length sR lR sR') (hS' : ShapeM s' sR') :
     TrkTemps En gs (.run (ins :: body) term a stk m) (t :: tr) s'
       (recsOf En (Ssa.adv gs (.run (ins :: body) term a stk m) (t.pt :: tr.map (·.pt)) s') s' sR') := by
-  rcases step_noCall hnc hs with ⟨a', stk', m', rfl, hu, hf, -, hstk, -, -⟩ | hfin
+  rcases step_noCall hnc hnm hs with ⟨a', stk', m', rfl, hu, hf, -, hstk, -, -⟩ | hfin
   · obtain ⟨bodyR, termR, aR, stkR, rfl, -⟩ := shapeM_run hM.shape
     obtain ⟨⟨l₀, k⟩, rw, ρt⟩ := t
     have hrec := hM.recs
@@ -583,10 +592,10 @@ theorem trk_instr (hG : RawRel En gs gsR) {E : EnvSpec} {log logR : List Event} 
       simp only at hbody
       rw [rawBody_cons hb hd.symm] at hbody
       subst hbody hterm
-      obtain ⟨hjs, hnc'⟩ := rawIns_shape (rw := rw) (f := a.fn) (l := l₀) (k := k) hnc
+      obtain ⟨hjs, hnc', hnm'⟩ := rawIns_shape (rw := rw) (f := a.fn) (l := l₀) (k := k) hnc hnm
       obtain ⟨bR', tR', aR₁, stkR₁, rfl, -⟩ := shapeM_run hS'
       obtain ⟨aR'', stkR'', mR'', he, huR, hfR, hstkR, hrun⟩ :=
-        raw_steps hjs hnc' hR (fun h => by simp [Fin] at h)
+        raw_steps hjs hnc' hnm' hR (fun h => by simp [Fin] at h)
       cases he
       have hlen : stk'.length = stk.length := by
         simpa using congrArg List.length hstk
@@ -646,7 +655,7 @@ theorem trk_call {E : EnvSpec} {log logR : List Event} {dst : Option ATemp} {g :
               recsL_cons, TrkTemps, codesOf.frameCode]
             subst hrw
             rw [← htr]
-            simp [entryP_any]
+            simp [entryP_any, PromAgree]
           | _ => simp [ShapeM] at hS'
         | op hc => simp [Cfg.isCall] at hc
         | opUB hc => simp [Cfg.isCall] at hc
@@ -663,6 +672,7 @@ theorem trk_call {E : EnvSpec} {log logR : List Event} {dst : Option ATemp} {g :
             simp only [Ssa.adv, recsOf, codesOf_wait, List.map_cons, codesOf.frameCode, recsL_cons, TrkTemps]
             subst hrw
             rw [← htr]
+            simp [PromAgree]
           | _ => simp [ShapeM] at hS'
         | op hc => simp [Cfg.isCall] at hc
         | opUB hc => simp [Cfg.isCall] at hc
@@ -675,6 +685,76 @@ theorem trk_call {E : EnvSpec} {log logR : List Event} {dst : Option ATemp} {g :
     | op hc => simp [Cfg.isCall] at hc
     | vol hv => simp [Cfg.isVol] at hv
     | atomVol hv => simp [Instr.isAtomic] at hv
+    | _ => exact trkTemps_fin (by trivial)
+
+/-- A `callMem`'s raw code is itself. -/
+theorem rawIns_callMem {rw : Bool} {f : Func} {l : IR.Label} {k : Nat} {x : Temp .ptr} {g : Callee} {sig : Sig}
+    {n al : Nat} {args : List AExpr} :
+    rawIns rw f l k (.callMem x g sig n al args) = [.callMem x g sig n al args] := by
+  unfold rawIns; split
+  · simp [rwInstP]
+  · rfl
+
+/-- **A `callMem` moves the records as `TrkTemps` says**, as a call: the
+caller's destination is no candidate's temporary. -/
+theorem trk_callMem {E : EnvSpec} {log logR : List Event} {x : Temp .ptr} {g : Callee} {sig : Sig} {n al : Nat}
+    {args : List AExpr} {body : List Inst} {term : Term} {a : Cfg.Act} {stk : List Cfg.Frame} {m : Mem} {t : Trk}
+    {tr : List Trk} {l lR : Option Event} {sR s' sR' : Cfg.State}
+    (hF : FlowSound En (.run (.callMem x g sig n al args :: body) term a stk m) (t :: tr))
+    (hM : Match En (.run (.callMem x g sig n al args :: body) term a stk m) (t :: tr) sR)
+    (hs : Cfg.Step instrSem gs E log (.run (.callMem x g sig n al args :: body) term a stk m) l s')
+    (hR : Cfg.Step instrSem gsR E logR sR lR sR') (hS' : ShapeM s' sR') :
+    TrkTemps En gs (.run (.callMem x g sig n al args :: body) term a stk m) (t :: tr) s'
+      (recsOf En (Ssa.adv gs (.run (.callMem x g sig n al args :: body) term a stk m) (t.pt :: tr.map (·.pt)) s')
+        s' sR') := by
+  obtain ⟨bodyR, termR, aR, stkR, rfl, -⟩ := shapeM_run hM.shape
+  obtain ⟨⟨l₀, k⟩, rw, ρt⟩ := t
+  have hrec := hM.recs
+  simp only [recsOf, codesOf_run, List.map_cons, recsL_cons, List.cons.injEq, Trk.mk.injEq] at hrec
+  obtain ⟨⟨-, hrw, rfl⟩, htr⟩ := hrec
+  obtain ⟨⟨hA, hterm, -, hbody⟩, -⟩ := hM.codes
+  have hF' := flowSound_iff.mp hF
+  simp only [codesOf_run] at hF'
+  cases hF' with
+  | cons hAF _ =>
+    obtain ⟨⟨-, blk, hb, -, -, hd⟩, -, -⟩ := hAF
+    dsimp only at hd hbody hterm hrw hb
+    have hx : (⟨.ptr, x⟩ : ATemp) ∈ a.fn.vars :=
+      mem_vars hb (List.mem_of_getElem? (Proof.Ssa.drop_eq_cons hd.symm).1) (.inr (by simp [Inst.defs]))
+    have hag : ∀ v, ∀ c ∈ (selection a.fn).cands, (aR.temps.set ⟨.ptr, x⟩ v) (pT a.fn c) = aR.temps (pT a.fn c) :=
+      fun v c _ => Proof.Ssa.set_ne (Proof.Opt.promT_ne (.inl hx) c c.ty).symm
+    rw [flowPos_none _ rfl] at hbody
+    dsimp only at hbody
+    rw [rawBody_cons hb hd.symm, rawIns_callMem] at hbody
+    subst hbody hterm
+    cases hs with
+    | callMem hc =>
+      cases hc with
+      | internal =>
+        cases hR with
+        | callMem hcR =>
+          cases hcR with
+          | internal =>
+            simp only [Ssa.adv, List.length_cons, Nat.succ_ne_self, ite_false, recsOf, codesOf_run, List.map_cons,
+              recsL_cons, TrkTemps, codesOf.frameCode]
+            subst hrw
+            rw [← htr]
+            exact ⟨⟨_, rfl, rfl, hag _⟩, trivial, entryP_any _ _ _⟩
+          | _ => simp [ShapeM] at hS'
+        | callMemUB => simp [ShapeM] at hS'
+      | external =>
+        cases hR with
+        | callMem hcR =>
+          cases hcR with
+          | external =>
+            simp only [Ssa.adv, recsOf, codesOf_wait, List.map_cons, codesOf.frameCode, recsL_cons, TrkTemps]
+            subst hrw
+            rw [← htr]
+            exact ⟨rfl, rfl, hag _⟩
+          | _ => simp [ShapeM] at hS'
+        | callMemUB => simp [ShapeM] at hS'
+      | placeRefused => exact trkTemps_fin (by trivial)
+      | placeMemRefused => exact trkTemps_fin (by trivial)
     | _ => exact trkTemps_fin (by trivial)
 
 theorem rawBody_nil (rw : Bool) (f : Func) (l : IR.Label) (k : Nat) : rawBody rw f l k [] = [] := by
@@ -706,8 +786,9 @@ theorem dst_vars {x : Code} {p : Ssa.Pt} (h : CodeAt x p) {d : ATemp} (hd : x.ds
     d ∈ x.act.fn.vars := by
   obtain ⟨-, blk, hb, -, hc⟩ := h
   rw [hd] at hc
-  obtain ⟨⟨g, sig, args, hi⟩, -⟩ := hc
-  exact mem_vars hb (List.mem_of_getElem? hi) (.inr (by simp [Inst.defs, instrDef]))
+  obtain ⟨⟨g, sig, args, hi⟩ | ⟨h, -⟩, -⟩ := hc
+  · exact mem_vars hb (List.mem_of_getElem? hi) (.inr (by simp [Inst.defs, instrDef]))
+  · cases h
 
 theorem dst_vars' {x : Code} {p : Ssa.Pt} (h : CodeAt x p) {dst : Option ATemp} (hd : x.dst = some dst) :
     ∀ d, dst = some d → d ∈ x.act.fn.vars := fun d e => dst_vars h (by rw [hd, e])
@@ -934,7 +1015,12 @@ theorem trk_target (hG : RawRel En gs gsR) {E : EnvSpec} {log logR : List Event}
         · obtain ⟨dst, g, sig, args, rfl⟩ := hc
           simp only [rawN, rawIns_call, List.length_singleton] at hR
           exact trk_call hF hM hs hR hS'
-        · exact trk_instr hG (fun dst g sig args h => hc ⟨dst, g, sig, args, h⟩) hF hM hs hR hS'
+        · by_cases hcm : ∃ x g sig n al args, ins = .callMem x g sig n al args
+          · obtain ⟨x, g, sig, n, al, args, rfl⟩ := hcm
+            simp only [rawN, rawIns_callMem, List.length_singleton] at hR
+            exact trk_callMem hF hM hs hR hS'
+          · exact trk_instr hG (fun dst g sig args h => hc ⟨dst, g, sig, args, h⟩)
+              (fun x g sig n al args h => hcm ⟨x, g, sig, n, al, args, h⟩) hF hM hs hR hS'
   | wait stk m => exact trk_wait hF hM hs hR hS'
   | _ => exact absurd hs (Fin.noStep trivial)
 

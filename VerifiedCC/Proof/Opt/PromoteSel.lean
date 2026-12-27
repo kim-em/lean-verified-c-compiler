@@ -96,6 +96,10 @@ theorem instCount_eq (s : SlotId) (i : Inst) : instCount s i = (instSlots i).cou
     | nil => rfl
     | cons d ds ih => simp [slotCount_eq, ih]
   | alloca _ n => simp [instCount, instSlots, slotCount_eq]
+  | callMem _ f _ _ _ args =>
+    simp only [instCount, instSlots, List.count_append, argsCount_eq]
+    cases f <;> simp [calleeCount, calleeSlots, slotCount_eq]
+  | endFull => simp [instCount, instSlots]
 
 theorem termCount_eq (s : SlotId) (t : Term) : termCount s t = (termSlots t).count s := by
   cases t with

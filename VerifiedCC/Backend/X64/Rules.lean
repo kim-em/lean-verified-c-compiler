@@ -1068,6 +1068,8 @@ instance : HasSig Cfg.Inst where
     | .alloc _ => .fixed .alloc
     | .free _ => .fixed .free
     | .dynAlloc .. | .alloca .. => .fixed .dyn
+    -- Quake Q5 PR C2-low-2a: refused as the dynamic forms are, until PR C2-low-3.
+    | .callMem .. | .endFull => .fixed .dyn
 
 instance : HasSig Cfg.Term where
   sigOf

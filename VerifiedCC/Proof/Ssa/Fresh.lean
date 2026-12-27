@@ -50,7 +50,7 @@ theorem rwBody_alloc {N : Nat} {σ : Env} {n : Nat} {is : List Inst} {ss : List 
     cases i with
     | op _ => cases h
     | alloc ss' => simp only [rwBody, rwInst, List.cons.injEq, Inst.alloc.injEq] at h; exact ⟨is, by rw [h.1]⟩
-    | free _ | dynAlloc _ _ _ | alloca _ _ => cases h
+    | free _ | dynAlloc _ _ _ | alloca _ _ | callMem _ _ _ _ _ _ | endFull => cases h
 
 /-- **Construction of some functions keeps the bridge's fresh
 allocations.** -/

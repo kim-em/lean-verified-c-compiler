@@ -99,6 +99,19 @@ theorem callStep_refine {gs log a dst f sig args body term stk m l s}
   | placeRefused h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 =>
     exact .placeRefused (calleeVal_refine h h1) (evalList_refine h h2) h3 h4 h5 h6 h7 h8 h9 h10 h11 h12
 
+theorem callMemStep_refine {gs log a dst f sig n al args body term stk m l s}
+    (hc : CallMemStep R gs log a dst f sig n al args body term stk m l s) :
+    CallMemStep R' gs log a dst f sig n al args body term stk m l s := by
+  cases hc with
+  | internal h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 h13 h14 =>
+    exact .internal (calleeVal_refine h h1) (evalList_refine h h2) h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 h13 h14
+  | external h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 h13 h14 =>
+    exact .external (calleeVal_refine h h1) (evalList_refine h h2) h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 h13 h14
+  | placeRefused h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 =>
+    exact .placeRefused (calleeVal_refine h h1) (evalList_refine h h2) h3 h4 h5 h6 h7 h8 h9 h10 h11 h12
+  | placeMemRefused h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 h13 =>
+    exact .placeMemRefused (calleeVal_refine h h1) (evalList_refine h h2) h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 h13
+
 /-- A step at `R` that does not go to `.wrong` is a step at `R'`. -/
 theorem step_refine {gs E log s l s'} (hs : Step R gs E log s l s') (hw : s' ≠ .wrong) : Step R' gs E log s l s' := by
   cases hs with
@@ -107,6 +120,8 @@ theorem step_refine {gs E log s l s'} (hs : Step R gs E log s l s') (hw : s' ≠
   | vol h1 h2 h3 => exact .vol h1 h2 (h.vexec _ _ _ _ _ _ _ h3)
   | atomVol h1 h2 h3 => exact .atomVol h1 h2 (h.avexec _ _ _ _ _ _ _ h3)
   | call h1 => exact .call (callStep_refine h h1)
+  | callMem h1 => exact .callMem (callMemStep_refine h h1)
+  | endFull => exact .endFull
   | alloc h1 => exact .alloc h1
   | free => exact .free
   | dynAlloc h1 h2 h3 h4 h5 => exact .dynAlloc (h.eval _ _ _ _ h1) h2 (evalDims_refine h h3) h4 h5
@@ -125,7 +140,7 @@ theorem step_refine {gs E log s l s'} (hs : Step R gs E log s l s') (hw : s' ≠
   | envIdle => exact .envIdle
   | envStep h1 => exact .envStep h1
   | envBad h1 => exact .envBad h1
-  | opUB | volUB | callUB | allocUB | dynAllocUB | allocaUB | branchUB | edgeUB | branchEdgeUB | retIndetUB
+  | opUB | volUB | callUB | callMemUB | allocUB | dynAllocUB | allocaUB | branchUB | edgeUB | branchEdgeUB | retIndetUB
   | retOutUB | retUB => exact absurd rfl hw
 
 /-- A run of `ltsWith R` that does not end at `.wrong` is a run of

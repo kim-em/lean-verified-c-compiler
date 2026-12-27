@@ -165,6 +165,21 @@ theorem step_inv {gs : List Cfg.Unit} {E : C.EnvSpec} {log : List C.Event} {s : 
       · exact hi.1.tail
       · exact hi.2 fr hfr
     | placeRefused => trivial
+  | callMem hc =>
+    cases hc with
+    | internal _ _ _ _ _ _ _ _ _ _ _ _ _ he =>
+      refine ⟨CodeIn.entry he, ?_⟩
+      intro fr hfr
+      rcases List.mem_cons.mp hfr with rfl | hfr
+      · exact hi.1.tail
+      · exact hi.2 fr hfr
+    | external =>
+      intro fr hfr
+      rcases List.mem_cons.mp hfr with rfl | hfr
+      · exact hi.1.tail
+      · exact hi.2 fr hfr
+    | placeRefused | placeMemRefused => trivial
+  | endFull => exact ⟨hi.1.tail, hi.2⟩
   | alloc => exact ⟨hi.1.tail, hi.2⟩
   | free => exact ⟨hi.1.tail, hi.2⟩
   | dynAlloc => exact ⟨hi.1.tail, hi.2⟩
@@ -400,6 +415,70 @@ theorem callStep_iff {log : List C.Event} {a : Act} {dst f sig args body term st
   · rintro ⟨l, s, h⟩
     exact ⟨l, _, callStep_fwd h⟩
 
+theorem callMemStep_fwd {log : List C.Event} {a : Act} {dst f sig n al args body term stk m l s}
+    (h : CallMemStep instrSem gs log a dst f sig n al args body term stk m l s) :
+    CallMemStep instrSem (gs.map prune) log (prAct a) dst f sig n al args body term (stk.map prFrame) m l (prState s) := by
+  cases h with
+  | @internal p vs b blk u sym fn m₀ bt σ m' bs eb hp hv hn hb ha hkd hf hva hs hi hal hc hbp he =>
+    have h := CallMemStep.internal (u := u) (fn := pruneFunc fn) (eb := eb) (dst := dst) (body := body) (term := term)
+      (stk := stk.map prFrame) (log := log) (n := n) (al := al) (f := f) (sig := sig) (args := args) (a := prAct a) (m := m)
+      (by rw [ctx_pr]; exact hp) (by rw [ctx_pr]; exact hv) hn hb ha hkd
+      (by rw [funcIn_prune, hf]; rfl) (by rw [pruneFunc_va]; exact hva) (by rw [pruneFunc_sig]; exact hs) hi hal hc
+      (by rw [pruneFunc_params, pruneFunc_slotArgs]; exact bindParams_pr.mpr hbp)
+      (by rw [pruneFunc_entry, pruneFunc_block_entry, he])
+    have he' : prState (.run eb.body eb.term (Act.start u fn σ bs (.ptr (.blk bt 0 .whole) :: vs))
+        (.internal none body term (a.withRes dst bt) :: stk) m') =
+        .run eb.body eb.term (Act.start u (pruneFunc fn) σ bs (.ptr (.blk bt 0 .whole) :: vs))
+          (.internal none body term ((prAct a).withRes dst bt) :: stk.map prFrame) m' := by
+      simp [prState, prFrame, prAct, Act.start, Act.withRes]
+    rw [he']; exact h
+  | external hp hv hn hb ha hkd hsig habi hl hx hrs hal hrv hbt =>
+    exact CallMemStep.external (by rw [ctx_pr]; exact hp) (by rw [ctx_pr]; exact hv) hn hb ha hkd
+      (by rw [decls_prune]; exact hsig) habi hl hx hrs hal hrv hbt
+  | placeRefused hp hv hn hb ha hkd hsig hsa habi hl hx hno =>
+    exact CallMemStep.placeRefused (by rw [ctx_pr]; exact hp) (by rw [ctx_pr]; exact hv) hn hb ha hkd
+      (by rw [decls_prune]; exact hsig) hsa habi hl hx hno
+  | placeMemRefused hp hv hn hb ha hkd hsig habi hl hx hrs hal hno =>
+    exact CallMemStep.placeMemRefused (by rw [ctx_pr]; exact hp) (by rw [ctx_pr]; exact hv) hn hb ha hkd
+      (by rw [decls_prune]; exact hsig) habi hl hx hrs hal hno
+
+theorem callMemStep_back {log : List C.Event} {a : Act} {dst f sig n al args body term stk m l s'}
+    (h : CallMemStep instrSem (gs.map prune) log (prAct a) dst f sig n al args body term (stk.map prFrame) m l s') :
+    ∃ s, CallMemStep instrSem gs log a dst f sig n al args body term stk m l s ∧ s' = prState s := by
+  cases h with
+  | internal hp hv hn hb ha hkd hf hva hs hi hal hc hbp he =>
+    rw [ctx_pr] at hp hv
+    rw [funcIn_prune] at hf
+    obtain ⟨fn, hf', rfl⟩ := Option.map_eq_some_iff.mp hf
+    rw [pruneFunc_entry, pruneFunc_block_entry] at he
+    rw [pruneFunc_params, pruneFunc_slotArgs] at hbp
+    rw [pruneFunc_sig] at hs
+    rw [pruneFunc_va] at hva
+    exact ⟨_, .internal hp hv hn hb ha hkd hf' hva hs hi hal hc (bindParams_pr.mp hbp) he,
+      by simp [prState, prFrame, prAct, Act.start, Act.withRes]⟩
+  | external hp hv hn hb ha hkd hsig habi hl hx hrs hal hrv hbt =>
+    rw [ctx_pr] at hp hv
+    rw [decls_prune] at hsig
+    exact ⟨_, .external hp hv hn hb ha hkd hsig habi hl hx hrs hal hrv hbt, rfl⟩
+  | placeRefused hp hv hn hb ha hkd hsig hsa habi hl hx hno =>
+    rw [ctx_pr] at hp hv
+    rw [decls_prune] at hsig
+    exact ⟨.refused, .placeRefused hp hv hn hb ha hkd hsig hsa habi hl hx hno, rfl⟩
+  | placeMemRefused hp hv hn hb ha hkd hsig habi hl hx hrs hal hno =>
+    rw [ctx_pr] at hp hv
+    rw [decls_prune] at hsig
+    exact ⟨.refused, .placeMemRefused hp hv hn hb ha hkd hsig habi hl hx hrs hal hno, rfl⟩
+
+theorem callMemStep_iff {log : List C.Event} {a : Act} {dst f sig n al args body term stk m} :
+    (∃ l s', CallMemStep instrSem (gs.map prune) log (prAct a) dst f sig n al args body term (stk.map prFrame) m l s') ↔
+    ∃ l s, CallMemStep instrSem gs log a dst f sig n al args body term stk m l s := by
+  constructor
+  · rintro ⟨l, s', h⟩
+    obtain ⟨s, h, -⟩ := callMemStep_back h
+    exact ⟨l, s, h⟩
+  · rintro ⟨l, s, h⟩
+    exact ⟨l, _, callMemStep_fwd h⟩
+
 theorem envViolation_pr {E : C.EnvSpec} {log : List C.Event} {stk : List Frame} {m : C.Mem} {ev : C.Event} :
     EnvViolation (gs.map prune) E log (stk.map prFrame) m ev ↔ EnvViolation gs E log stk m ev := by
   cases ev with
@@ -443,6 +522,9 @@ theorem step_fwd {E : C.EnvSpec} {log : List C.Event} {s : State} {l : Option C.
   | volUB hv hn => exact .volUB hv (by rw [ctx_pr]; exact hn)
   | call hc => exact .call (callStep_fwd hc)
   | callUB hn => exact .callUB fun ⟨l, s, hc⟩ => hn (callStep_iff.mp ⟨l, s, hc⟩)
+  | callMem hc => exact .callMem (callMemStep_fwd hc)
+  | callMemUB hn => exact .callMemUB fun ⟨l, s, hc⟩ => hn (callMemStep_iff.mp ⟨l, s, hc⟩)
+  | endFull => exact .endFull
   | alloc hA => exact .alloc (allocSlots_pr.mpr hA)
   | allocUB hs hn =>
     exact .allocUB (by rw [prAct_fn, pruneFunc_slotDecl]; exact hs) fun ⟨σ, m', bs, hA⟩ => hn ⟨σ, m', bs, allocSlots_pr.mp hA⟩
@@ -615,6 +697,17 @@ theorem step_back {E : C.EnvSpec} {log : List C.Event} {s : State} {l : Option C
         cases h with
         | alloca h1 h2 => rw [ctx_pr] at h1; exact ⟨_, .alloca h1 h2, rfl⟩
         | allocaUB h1 => rw [ctx_pr] at h1; exact ⟨_, .allocaUB h1, rfl⟩
+      | callMem dst f sig n al args =>
+        simp only [prState] at h
+        cases h with
+        | callMem hc =>
+          obtain ⟨s, hs, rfl⟩ := callMemStep_back hc
+          exact ⟨_, .callMem hs, rfl⟩
+        | callMemUB hn => exact ⟨_, .callMemUB fun hc => hn (callMemStep_iff.mpr hc), rfl⟩
+      | endFull =>
+        simp only [prState] at h
+        cases h with
+        | endFull => exact ⟨_, .endFull, rfl⟩
   | wait stk m =>
     simp only [prState] at h
     generalize hS : List.map prFrame stk = S at h

@@ -293,9 +293,13 @@ PR 4b. (The dynamic pointer operations, `ptrAddDyn` and `ptrDiffDyn`,
 are covered, and so are the atomic operations since
 docs/design/ATOMICS.md's PR A2, an atomic access that hits a volatile
 bit (`Cfg.Step.atomVol`, the flat machine's `FStep.atomVol`) since
-A5-1c-iii, and the varargs builtins since varargs-defs PR 1b-ii.) -/
+A5-1c-iii, and the varargs builtins since varargs-defs PR 1b-ii.) Nor
+is it a form of a call whose result is returned in memory (`callMem`,
+`endFull`), interim: the bridge does not cover them until Quake Q5 PR
+C2-low-3. -/
 def StaticInst : Inst → Prop
   | .dynAlloc .. | .alloca .. => False
+  | .callMem .. | .endFull => False
   | _ => True
 
 /-- A return's `first` list is empty (interim, as `StaticInst`): the
@@ -355,16 +359,17 @@ theorem static_of_code {gs : List Cfg.Unit} (hs : StaticProg gs) {u : Nat} {fn :
 /-- What flat progress needs of the code (milestone 9, interim): no
 dynamic allocation and no declared dynamic slot (whose release has no
 step unless it pops the newest segment), which the bridge does not cover
-until PR 4b. -/
+until PR 4b; and no form of a call whose result is returned in memory
+(`Inst.isMem`), until Quake Q5 PR C2-low-3. -/
 def NoStuckCode (gs : List Cfg.Unit) : Prop :=
-  ∀ u fn body term, CodeAt gs u fn body term → (∀ i ∈ body, i.isDyn = false) ∧ fn.dyns = []
+  ∀ u fn body term, CodeAt gs u fn body term → (∀ i ∈ body, i.isDyn = false ∧ i.isMem = false) ∧ fn.dyns = []
 
 theorem StaticProg.noStuck {gs : List Cfg.Unit} (hs : StaticProg gs) : NoStuckCode gs := by
   intro u fn body term hc
   obtain ⟨hi, -, hd⟩ := static_of_code hs hc
   refine ⟨fun i hm => ?_, hd⟩
   have := hi i hm
-  cases i <;> first | rfl | exact this.elim
+  cases i <;> first | exact ⟨rfl, rfl⟩ | exact this.elim
 
 /-- An `alloc` names distinct slots, none of whose current instance is
 live, in any execution from `m₀` (`FreshAllocs`, with distinctness: the

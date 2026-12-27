@@ -140,6 +140,21 @@ theorem typed_step (hok : ProgOk gs) {log : List Event} {s s' : Cfg.State} {l : 
     | _ =>
       exact ⟨⟨hbody, hf, hbl, hch⟩, fun _ _ _ _ _ h => by cases h⟩
   | callUB => trivial
+  | callMem hc =>
+    obtain ⟨hb, hf, hbl, hch⟩ := h
+    have hbody : BodyOk _ := fun i hi => hb i (List.mem_cons_of_mem _ hi)
+    cases hc with
+    | internal _ _ _ _ _ _ hfn _ _ _ _ _ _ heb =>
+      have hm := funcIn_mem hfn
+      refine ⟨fn_ok hok hm heb, hm, ?_, hbody, hf, hbl, hch⟩
+      intro x hx; cases hx
+    | placeRefused | placeMemRefused => trivial
+    | external =>
+      exact ⟨⟨hbody, hf, hbl, hch⟩, fun _ _ _ _ _ h => by cases h⟩
+  | callMemUB => trivial
+  | endFull =>
+    obtain ⟨hb, hf, hbl, hc⟩ := h
+    exact ⟨fun i hi => hb i (List.mem_cons_of_mem _ hi), hf, hbl, hc⟩
   | alloc _ =>
     obtain ⟨hb, hf, hbl, hc⟩ := h
     exact ⟨fun i hi => hb i (List.mem_cons_of_mem _ hi), hf, hbl, hc⟩

@@ -171,8 +171,9 @@ def updEnv (σ : Env) (n : Nat) : Inst → Env
   | .op i => match instrDef i with
     | some x => σ.insert x (defK n)
     | none => σ
-  | .alloc _ | .free _ | .dynAlloc .. => σ
+  | .alloc _ | .free _ | .dynAlloc .. | .endFull => σ
   | .alloca x _ => σ.insert ⟨_, x⟩ (defK n)
+  | .callMem dst .. => σ.insert ⟨_, dst⟩ (defK n)
 
 /-- The renaming of the destination of the instruction at position `n`:
 its new version, `defK n`, or 0 for a floating temporary (`Env.get`). -/
@@ -188,6 +189,9 @@ def rwInst (N : Nat) (σ : Env) (n : Nat) : Inst → Inst
   | .free ss => .free ss
   | .dynAlloc s e dims => .dynAlloc s (renE (uRen N σ) e) (dims.map (renE (uRen N σ)))
   | .alloca x e => .alloca (renT (dRen N n) x) (renE (uRen N σ) e)
+  | .callMem dst f sig sz al args =>
+    .callMem (renT (dRen N n) dst) (renCallee (uRen N σ) f) sig sz al (args.map (renA (uRen N σ)))
+  | .endFull => .endFull
 
 /-- `renI` reads its destination renaming only at the destination. -/
 theorem renI_congr_d (u : ATemp → Nat) {d d' : ATemp → Nat} :

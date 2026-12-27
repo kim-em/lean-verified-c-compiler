@@ -65,7 +65,24 @@ inductive Inst where
   parameters, so that successive `alloca` blocks die in allocation order
   after everything else when the activation returns. -/
   | alloca (x : Temp .ptr) (n : Expr .size)
+  -- Quake Q5 PR C2-low-2a: calls whose result is returned in memory.
+  /-- A call whose result is returned in memory, as `Lc.Stmt.callMem`:
+  after the callee and the arguments, the call allocates the result
+  object, `n` bytes at `al` (psABI §3.2.3), `dst` receives its address,
+  and the activation keeps it among the objects `endFull` frees
+  (`Act.tmps`); its address is passed first. `sig` is the callee's
+  entry signature, a pointer first and as the result. -/
+  | callMem (dst : Temp .ptr) (f : Callee) (sig : Sig) (n al : Nat) (args : List AExpr)
+  /-- The end of a full expression, as `Lc.Stmt.endFull`: the result
+  objects of the `callMem`s since the last `endFull` (`Act.tmps`) die. -/
+  | endFull
   deriving Repr
+
+/-- A form of a call whose result is returned in memory (`callMem`,
+`endFull`), of Quake Q5 PR C2-low-2a. -/
+def Inst.isMem : Inst → Bool
+  | .callMem .. | .endFull => true
+  | _ => false
 
 /-- A dynamic allocation (`dynAlloc`, `alloca`), of milestone 9. -/
 def Inst.isDyn : Inst → Bool

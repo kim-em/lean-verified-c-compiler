@@ -52,6 +52,17 @@ theorem step_ownK {log : List Event} {s s' : Cfg.State} {l : Option Event} (hs :
       exact .inr (((OwnK.toAbiList hta).trans (OwnK.ofGrow ((Bridge.exposeClosure_grow hec).trans
         (Bridge.revealShared_grow hrs)))).trans (OwnK.ofEq rfl rfl))
     | placeRefused => exact .inl id
+  | callMem hc =>
+    cases hc with
+    | internal _ _ _ _ _ _ _ _ _ _ hal _ hbp _ =>
+      exact .inr ((OwnK.alloc_eq hal).trans (VerifiedCC.Bridge.LiveOwner.bindParams hbp).1)
+    | @external _ _ _ _ _ _ _ _ _ _ _ _ _ blkT _ _ _ _ _ _ _ _ hta _ hec hrs hal hrv hbt =>
+      exact .inr ((((((OwnK.toAbiList hta).trans (OwnK.ofGrow ((Bridge.exposeClosure_grow hec).trans
+        (Bridge.revealShared_grow hrs)))).trans (OwnK.alloc_eq hal)).trans
+        (OwnK.ofGrow (Bridge.reveal_grow hrv))).trans
+        (OwnK.update (blk' := { blkT with shared := true }) hbt rfl)).trans (OwnK.ofGrow (Bridge.Grow.pushView _)))
+    | _ => exact .inl id
+  | endFull => exact .inr (OwnK.freeAll _ _)
   | alloc hal => exact .inr (VerifiedCC.Bridge.LiveOwner.allocSlots hal).1
   | free => exact .inr (OwnK.freeAll _ _)
   | dynAlloc => exact .inr (OwnK.alloc _ _ _ _ _ _)
@@ -187,7 +198,8 @@ theorem bind_inst {log : List Event} {s s' : Cfg.State} {l : Option Event}
     (ha' : a' ∈ actsOf s') {sl : SlotId} {b : BlockId} (hb : a'.slots sl = some b) (hle : (memOf s).next ≤ b) :
     SlotInst (memOf s') a' sl b := by
   obtain ⟨body, term, a₁, stk, m', rfl, hE⟩ := hE
-  rcases hE with ⟨dst, g, sig, args, body₀, term₀, a₀, stk₀, m₀, rfl, hstk⟩ | ⟨stk₀, m₀, ev, rfl, hstk⟩
+  rcases hE with ⟨dst, g, sig, args, body₀, term₀, a₀, stk₀, m₀, rfl, hstk⟩ |
+    ⟨dst, g, sig, n, al, args, bt, body₀, term₀, a₀, stk₀, m₀, rfl, hstk⟩ | ⟨stk₀, m₀, ev, rfl, hstk⟩
   · have hoth : a' = a₁ := by
       simp only [actsOf, List.mem_cons] at ha'
       rcases ha' with rfl | ha'
@@ -214,6 +226,23 @@ theorem bind_inst {log : List Event} {s s' : Cfg.State} {l : Option Event}
     | op hcl => exact absurd hcl (by simp [VerifiedCC.IR.Cfg.isCall])
     | vol hv => simp [VerifiedCC.IR.Cfg.isVol] at hv
     | atomVol hv => simp [Instr.isAtomic] at hv
+  · have hoth : a' = a₁ := by
+      simp only [actsOf, List.mem_cons] at ha'
+      rcases ha' with rfl | ha'
+      · rfl
+      · subst hstk
+        simp only [List.map_cons, List.mem_cons] at ha'
+        rcases ha' with rfl | ha'
+        · exact absurd (slot_below hP (S := .run _ _ a₀ stk₀ m₀) List.mem_cons_self hb) (Nat.not_lt.mpr hle)
+        · exact absurd (slot_below hP (S := .run _ _ a₀ stk₀ m₀) (List.mem_cons_of_mem _ ha') hb)
+            (Nat.not_lt.mpr hle)
+    subst hoth
+    cases hs with
+    | callMem hcs =>
+      cases hcs with
+      | internal _ _ _ _ _ _ _ _ _ _ _ _ hbp _ =>
+        have hle' := (Priv.bindParams_slots hbp).2 sl b hb |>.elim (fun h => by cases h) (·.2.1)
+        exact bindParams_inst hbp (fun _ _ h => by cases h) sl b hb hle'
   · have hoth : a' = a₁ := by
       simp only [actsOf, List.mem_cons] at ha'
       rcases ha' with rfl | ha'

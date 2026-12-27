@@ -61,7 +61,7 @@ open VerifiedCC.IR VerifiedCC.IR.Cfg
 
 /-- The set after instruction `i`, from `D`. -/
 def slotsAfter (D : List SlotId) : Inst → List SlotId
-  | .op _ | .dynAlloc .. | .alloca .. => D
+  | .op _ | .dynAlloc .. | .alloca .. | .callMem .. | .endFull => D
   | .alloc ss => ss ++ D
   | .free ss => D.filter (· ∉ ss)
 
@@ -77,6 +77,7 @@ def tailOk (A : Label → List SlotId) : List SlotId → List Inst → Term → 
   | D, [], t => t.edges.all fun e => D.all (· ∈ A e.target)
   | D, .op _ :: is, t => tailOk A D is t
   | D, .dynAlloc .. :: is, t | D, .alloca .. :: is, t => tailOk A D is t
+  | D, .callMem .. :: is, t | D, .endFull :: is, t => tailOk A D is t
   | D, .alloc ss :: is, t => decide ss.Nodup && ss.all (· ∉ D) && tailOk A (ss ++ D) is t
   | D, .free ss :: is, t => tailOk A (D.filter (· ∉ ss)) is t
 
@@ -102,6 +103,7 @@ theorem tailOk_congr {A A' : Label → List SlotId} {t : Term} (h : ∀ e ∈ t.
   | D, .alloc ss :: is => by simp only [tailOk, tailOk_congr h _ is]
   | D, .free ss :: is => by simp only [tailOk, tailOk_congr h _ is]
   | D, .dynAlloc .. :: is | D, .alloca .. :: is => by simp only [tailOk, tailOk_congr h D is]
+  | D, .callMem .. :: is | D, .endFull :: is => by simp only [tailOk, tailOk_congr h D is]
 
 /-- `tailOk` is antitone in the set: from a smaller set, an `alloc` has
 fewer slots to avoid and every set after it is smaller. -/
@@ -121,6 +123,8 @@ theorem tailOk_anti {A : Label → List SlotId} {t : Term} :
     exact tailOk_anti is h fun x hx => by
       simp only [List.mem_filter] at hx ⊢; exact ⟨hs x hx.1, hx.2⟩
   | D, D', .dynAlloc .. :: is, h, hs | D, D', .alloca .. :: is, h, hs => by
+    simp only [tailOk] at h ⊢; exact tailOk_anti is h hs
+  | D, D', .callMem .. :: is, h, hs | D, D', .endFull :: is, h, hs => by
     simp only [tailOk] at h ⊢; exact tailOk_anti is h hs
 
 /-! ## Inference -/

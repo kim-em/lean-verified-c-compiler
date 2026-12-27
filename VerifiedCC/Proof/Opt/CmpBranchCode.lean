@@ -293,6 +293,8 @@ theorem tailOk_snoc_op (A : Label → List SlotId) (t : Term) (i : Instr) :
   | D, .free _ :: body => by simp only [List.cons_append, tailOk]; exact tailOk_snoc_op A t i _ body
   | D, .dynAlloc .. :: body | D, .alloca .. :: body => by
     simp only [List.cons_append, tailOk]; exact tailOk_snoc_op A t i D body
+  | D, .callMem .. :: body | D, .endFull :: body => by
+    simp only [List.cons_append, tailOk]; exact tailOk_snoc_op A t i D body
 
 theorem tailOk_edges (A : Label → List SlotId) {t t' : Term} (he : t'.edges = t.edges) :
     ∀ (D : List SlotId) (body : List Inst), tailOk A D body t' = tailOk A D body t
@@ -301,6 +303,7 @@ theorem tailOk_edges (A : Label → List SlotId) {t t' : Term} (he : t'.edges = 
   | D, .alloc _ :: body => by simp only [tailOk, tailOk_edges A he _ body]
   | D, .free _ :: body => by simp only [tailOk]; exact tailOk_edges A he _ body
   | D, .dynAlloc .. :: body | D, .alloca .. :: body => by simp only [tailOk]; exact tailOk_edges A he D body
+  | D, .callMem .. :: body | D, .endFull :: body => by simp only [tailOk]; exact tailOk_edges A he D body
 
 theorem tailOk_cbC (A : Label → List SlotId) (D : List SlotId) (en : Bool) (f : Func) (body : List Inst) (term : Term) :
     tailOk A D (cbC en f body term).1 (cbC en f body term).2 = tailOk A D body term := by

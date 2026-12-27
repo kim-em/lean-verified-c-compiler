@@ -66,6 +66,7 @@ def stut (opt : List Rules.Rule) (cb : Bool) (va : VaOffs) (k : Nat) : List Cfg.
   | .free _ :: b, t => stut opt cb va k b t
   | .dynAlloc .. :: b, t => stut opt cb va k b t
   | .alloca .. :: b, t => stut opt cb va k b t
+  | .callMem .. :: b, t | .endFull :: b, t => stut opt cb va k b t
   | .op (.vaEnd _) :: b, t => stut opt cb va k b t
   | .op (.afence .relaxed) :: b, t | .op (.afence .consume) :: b, t | .op (.afence .acquire) :: b, t
   | .op (.afence .release) :: b, t | .op (.afence .acqRel) :: b, t => stut opt cb va k b t
@@ -102,6 +103,7 @@ theorem stut_noAtom (opt : List Rules.Rule) (cb : Bool) (va : VaOffs) (k : Nat) 
     ∀ (b : List Cfg.Inst) (t : Cfg.Term), NoAtom (stut opt cb va k b t)
   | [], t => selTerm_noAtom cb t k
   | .alloc _ :: b, t | .free _ :: b, t | .dynAlloc .. :: b, t | .alloca .. :: b, t => stut_noAtom opt cb va k b t
+  | .callMem .. :: b, t | .endFull :: b, t => stut_noAtom opt cb va k b t
   | .op i :: b, t => by
     by_cases hve : ∃ p, i = .vaEnd p
     · obtain ⟨p, rfl⟩ := hve; exact stut_noAtom opt cb va k b t

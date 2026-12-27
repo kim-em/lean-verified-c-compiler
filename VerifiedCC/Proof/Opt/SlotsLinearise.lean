@@ -261,7 +261,8 @@ theorem tailOk_dynExitTail {A : Label → List SlotId} {D : List SlotId} (ss : L
   | ([], .jump _), h | ([], .branch ..), h | ([], .trap), h => by
     simp only [dynExitTail, tailOk]
     exact tailOk_anti (D := D) [] h fun x hx => (List.mem_filter.1 hx).1
-  | (.op _ :: _, _), h | (.alloc _ :: _, _), h | (.dynAlloc .. :: _, _), h | (.alloca .. :: _, _), h => by
+  | (.op _ :: _, _), h | (.alloc _ :: _, _), h | (.dynAlloc .. :: _, _), h | (.alloca .. :: _, _), h
+  | (.callMem .. :: _, _), h | (.endFull :: _, _), h => by
     simp only [dynExitTail, tailOk]
     exact tailOk_anti (D := D) _ h fun x hx => (List.mem_filter.1 hx).1
 
@@ -573,8 +574,10 @@ theorem go_disc {S : List SlotId} {N : Nat} {P : List SlotId} (hP : P = F.params
     obtain ⟨A₁, ha₁, hb₁, hd₁⟩ := go_disc hP j hi' hk he hs.2 hg hN hso.dynExit.1 hB
       (by rw [hlj]; intro p hp; cases hp) hed hb hkd (fun x hx => hdy x (by simp [Lc.Stmt.dynSlots, hx]))
     exact ⟨A₁, ha₁, hb₁, tailOk_dynExitTail ss hd₁⟩
-  | .trap, _, _, _, _, A, _, _, _, _, _, _, _, _, _, _, hb, _, hdy | .callMem .., _, _, _, _, A, _, _, _, _, _, _, _, _, _, _, hb, _, hdy
-  | .endFull, _, _, _, _, A, _, _, _, _, _, _, _, _, _, _, hb, _, hdy => ⟨A, Agree.refl _ _, hb, by simp [go, tailOk, Cfg.Term.edges]⟩
+  | .trap, _, _, _, _, A, _, _, _, _, _, _, _, _, _, _, hb, _, hdy => ⟨A, Agree.refl _ _, hb, by simp [go, tailOk, Cfg.Term.edges]⟩
+  | .callMem .., _, _, _, _, A, _, _, _, _, _, _, _, _, _, _, hb, hkd, _
+  | .endFull, _, _, _, _, A, _, _, _, _, _, _, _, _, _, _, hb, hkd, _ =>
+    ⟨A, Agree.refl _ _, hb, by simpa [go, tailOk] using hkd⟩
   | .label l b, Q, env, k, st, A, hi, hk, he, hs, hg, hN, hso, hB, hlab, hed, hb, hkd, hdy
   | .case l _ _ b, Q, env, k, st, A, hi, hk, he, hs, hg, hN, hso, hB, hlab, hed, hb, hkd, hdy
   | .dflt l b, Q, env, k, st, A, hi, hk, he, hs, hg, hN, hso, hB, hlab, hed, hb, hkd, hdy => by

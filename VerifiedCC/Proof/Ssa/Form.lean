@@ -73,6 +73,10 @@ theorem uses_rwInst (N : Nat) (σ : Env) (n : Nat) (i : Inst) :
   | dynAlloc _ e dims =>
     simp only [rwInst, Inst.uses, exprVars_renE, List.flatMap_map, List.map_append, List.map_flatMap]; rfl
   | alloca _ e => simp only [rwInst, Inst.uses, exprVars_renE]; rfl
+  | callMem _ fc _ _ _ args =>
+    cases fc <;> simp only [rwInst, renCallee, Inst.uses, calleeVars, exprVars_renE, flatMap_renA,
+      List.map_append, List.nil_append] <;> rfl
+  | endFull => rfl
 
 theorem defs_rwInst (N : Nat) (σ : Env) (n : Nat) (i : Inst) :
     (rwInst N σ n i).defs = i.defs.map fun y => verT N y (if y.1.isFlt then 0 else defK n) := by
@@ -82,8 +86,9 @@ theorem defs_rwInst (N : Nat) (σ : Env) (n : Nat) (i : Inst) :
     cases instrDef i with
     | none => rfl
     | some y => simp [rmap, dRen, verT]
-  | alloc _ | free _ | dynAlloc _ _ _ => rfl
+  | alloc _ | free _ | dynAlloc _ _ _ | endFull => rfl
   | alloca x e => rfl
+  | callMem x _ _ _ _ _ => rfl
 
 /-- The environment before position `i` of a body. -/
 abbrev envAt (σ : Env) (n : Nat) (is : List Inst) (i : Nat) : Env := envAfter σ n (is.take i)
@@ -170,8 +175,13 @@ theorem get_updEnv_mem {σ : Env} {n : Nat} {i : Inst} {y : ATemp} (h : y ∈ i.
       subst this
       simp only [updEnv, hd]
       rw [get_insert_self, hf]; rfl
-  | alloc _ | free _ | dynAlloc _ _ _ => cases h
+  | alloc _ | free _ | dynAlloc _ _ _ | endFull => cases h
   | alloca x e =>
+    simp only [Inst.defs, List.mem_singleton] at h
+    subst h
+    simp only [updEnv]
+    rw [get_insert_self, hf]; rfl
+  | callMem x _ _ _ _ _ =>
     simp only [Inst.defs, List.mem_singleton] at h
     subst h
     simp only [updEnv]

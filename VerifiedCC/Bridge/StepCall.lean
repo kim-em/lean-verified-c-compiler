@@ -166,11 +166,12 @@ theorem enter_sim (hwf : FL.WF gs) (hab : FL.prof.addrBound ≤ Mem.addrBound) (
         obtain ⟨-, s', d', blk', hs', hd', hb', -, -, -, hty⟩ := hL b hb
         have e := slot_unique hflwf (hok.slotPos u fn hmem) (by omega) haddr' hsb hs' hd hd'
         subst e; cases (hd'.symm.trans hd : some d' = some d); rw [hblk] at hb'; cases hb'; exact hty
-      vaTy := fun vf h => by cases h }
+      vaTy := fun vf h => by cases h
+      tmps := rfl }
   -- The caller records no overflow area (`FAct.vaOut`): the callee is not variadic.
   have ha₁ := actRel_adds ha hext hold
   have ha₀ : ActRel FL ta' m' ca { fa with vaOut := 0 } :=
-    ⟨ha₁.unit, ha₁.fn, ha₁.frame, ha₁.temps, ha₁.slots, ha₁.live, ha₁.liveNodup, ha₁.slotLive, ha₁.va, ha₁.slotTy, ha₁.vaTy⟩
+    ⟨ha₁.unit, ha₁.fn, ha₁.frame, ha₁.temps, ha₁.slots, ha₁.live, ha₁.liveNodup, ha₁.slotLive, ha₁.va, ha₁.slotTy, ha₁.vaTy, ha₁.tmps⟩
   have hstk : StackRel FL ta' m' (.internal dst body term ca :: stk) (.internal { fa with vaOut := 0 } dst body term :: fstk) :=
     .internal ha₀ (stackRel_adds hext hold hs)
   have hfits' : Fits FL ⟨u, fn, fl, frameBase fa.sp, fa.sp, FTemps.start fn.resParam fvs, fa.heap, frameBase fa.sp - fl.size, [], 0⟩
@@ -686,11 +687,12 @@ theorem enter_va_sim (hwf : FL.WF gs) (hab : FL.prof.addrBound ≤ Mem.addrBound
         cases h
         rcases hb' with rfl | rfl
         · have e := hblk.symm.trans hRb; cases e; rfl
-        · have e := hblk.symm.trans hOb; cases e; rfl }
+        · have e := hblk.symm.trans hOb; cases e; rfl
+      tmps := rfl }
   -- The caller records the overflow area (`FAct.vaOut`).
   have ha₁ := actRel_adds ha hmext hadds
   have ha₀ : ActRel FL ta'' M ca { fa with vaOut := max osz 1 } :=
-    ⟨ha₁.unit, ha₁.fn, ha₁.frame, ha₁.temps, ha₁.slots, ha₁.live, ha₁.liveNodup, ha₁.slotLive, ha₁.va, ha₁.slotTy, ha₁.vaTy⟩
+    ⟨ha₁.unit, ha₁.fn, ha₁.frame, ha₁.temps, ha₁.slots, ha₁.live, ha₁.liveNodup, ha₁.slotLive, ha₁.va, ha₁.slotTy, ha₁.vaTy, ha₁.tmps⟩
   have hstk : StackRel FL ta'' M (.internal dst body term ca :: stk)
       (.internal { fa with vaOut := max osz 1 } dst body term :: fstk) :=
     .internal ha₀ (stackRel_adds hmext hadds hs)

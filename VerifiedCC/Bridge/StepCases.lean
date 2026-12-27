@@ -68,6 +68,8 @@ theorem stepSim_of_cases (hw : WaitSim gs E FL m₀) (hs : SlotSim gs E FL m₀)
     | .free ss :: body, hI, hst => exact hs ta a _ body term fstk f s log l t' ⟨ss, .inr rfl⟩ hI hst
     | .dynAlloc .. :: body, hI, hst => exact hd ta a _ body term fstk f s log l t' rfl hI hst
     | .alloca .. :: body, hI, hst => exact hd ta a _ body term fstk f s log l t' rfl hI hst
+    | .callMem .. :: body, hI, hst | .endFull :: body, hI, hst =>
+      cases hst <;> simp_all [FAct.dynSize]
     | .op (.call dst g sig args) :: body, hI, hst => exact hc ta a dst g sig args body term fstk f s log l t' hI hst
     | .op i :: body, hI, hst =>
       by_cases hi : isCall i = false

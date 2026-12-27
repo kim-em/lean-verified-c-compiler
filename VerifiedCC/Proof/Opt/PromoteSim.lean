@@ -258,7 +258,7 @@ theorem ActM.vars {rw : Bool} {a aR : Cfg.Act} (h : ActM rw a aR) {y : ATemp}
 theorem ActM.withTemps {rw : Bool} {a aR : Cfg.Act} (h : ActM rw a aR) {ρ ρR : Cfg.Temps}
     (ht : ∀ x, (rw = true → ∀ c ∈ (selection a.fn).cands, x ≠ pT a.fn c) → ρR x = ρ x) :
     ActM rw { a with temps := ρ } { aR with temps := ρR } :=
-  ⟨h.unit, h.fn, h.slots, h.live, h.va, ht⟩
+  ⟨h.unit, h.fn, h.slots, h.live, h.va, ht, h.tmps⟩
 
 theorem ActM.set {rw : Bool} {a aR : Cfg.Act} (h : ActM rw a aR) (x : ATemp) (v : Val) :
     ActM rw { a with temps := a.temps.set x v } { aR with temps := aR.temps.set x v } :=
@@ -297,10 +297,18 @@ theorem ActM.retFrees {rw : Bool} {a aR : Cfg.Act} (h : ActM rw a aR) (first : L
     aR.retFrees first = a.retFrees first := by
   simp only [Act.retFrees, h.instances, h.live]
 
+theorem ActM.withRes {rw : Bool} {a aR : Cfg.Act} (h : ActM rw a aR) (x : Temp .ptr) (bt : BlockId) :
+    ActM rw (a.withRes x bt) (aR.withRes x bt) :=
+  ⟨h.unit, h.fn, h.slots, h.live, h.va, (h.set _ _).temps, by simp [Act.withRes, h.tmps]⟩
+
+theorem ActM.retAll {rw : Bool} {a aR : Cfg.Act} (h : ActM rw a aR) (first : List SlotId) :
+    aR.retAll first = a.retAll first := by
+  simp only [Act.retAll, h.retFrees, h.tmps]
+
 theorem actM_start (rw : Bool) (u : Nat) (fn : Func) (σ : SlotId → Option BlockId) (bs : List BlockId) (vs : List Val)
     (va : Option VaFrame) :
     ActM rw { Cfg.Act.start u fn σ bs vs with va } { Cfg.Act.start u (rawFn rw fn) σ bs vs with va } :=
-  ⟨rfl, rfl, rfl, rfl, rfl, fun _ _ => by simp [Cfg.Act.start]⟩
+  ⟨rfl, rfl, rfl, rfl, rfl, fun _ _ => by simp [Cfg.Act.start], rfl⟩
 
 /-! ### The units -/
 
@@ -409,7 +417,8 @@ include hG
 /-- **A raw step of an instruction the rewrite keeps, other than a call,
 is the source's.** -/
 theorem inst_back {E : EnvSpec} {log : List Event} {rw : Bool} {a aR : Cfg.Act} (hA : ActM rw a aR) {i : Inst}
-    (hnc : ∀ dst f sig args, i ≠ .op (.call dst f sig args)) (hu : ∀ y ∈ i.uses, aR.temps y = a.temps y)
+    (hnc : ∀ dst f sig args, i ≠ .op (.call dst f sig args))
+    (hnm : ∀ x f sig n al args, i ≠ .callMem x f sig n al args) (hu : ∀ y ∈ i.uses, aR.temps y = a.temps y)
     {rest restR : List Inst} {term : Term} {tr : List Trk} {stk stkR : List Cfg.Frame} {m : Mem}
     {l : Option Event} {sR' : Cfg.State} (hS : StkM tr stk stkR)
     (h : Cfg.Step instrSem gsR E log (.run (i :: restR) term aR stkR m) l sR') :
@@ -459,7 +468,7 @@ theorem inst_back {E : EnvSpec} {log : List Event} {rw : Bool} {a aR : Cfg.Act} 
     | alloc hA' =>
       rw [hA.fn, allocSlots_rawFn, hA.unit, hA.slots] at hA'
       refine ⟨_, .alloc hA', .inr ⟨_, _, _, _, _, rfl, rfl, ?_, hS, rfl, rfl, rfl⟩⟩
-      exact ⟨hA.unit, hA.fn, rfl, by simp [hA.live], hA.va, hA.temps⟩
+      exact ⟨hA.unit, hA.fn, rfl, by simp [hA.live], hA.va, hA.temps, hA.tmps⟩
     | allocUB hs hn =>
       rw [hA.fn] at hs hn
       simp only [rawFn_slotDecl, allocSlots_rawFn, hA.unit, hA.slots] at hs hn
@@ -468,7 +477,7 @@ theorem inst_back {E : EnvSpec} {log : List Event} {rw : Bool} {a aR : Cfg.Act} 
     cases h with
     | free =>
       refine ⟨_, .free, .inr ⟨_, _, _, _, _, rfl, by rw [hA.instances], ?_, hS, rfl, rfl, rfl⟩⟩
-      exact ⟨hA.unit, hA.fn, hA.slots, by simp [hA.live], hA.va, hA.temps⟩
+      exact ⟨hA.unit, hA.fn, hA.slots, by simp [hA.live], hA.va, hA.temps, hA.tmps⟩
   | dynAlloc s n dims =>
     have hn : ∀ y ∈ exprVars n, aR.temps y = a.temps y := fun y hy => hu y (by simp [Inst.uses, hy])
     have hd : ∀ y ∈ dims.flatMap exprVars, aR.temps y = a.temps y := fun y hy => hu y (by simp_all [Inst.uses])
@@ -481,7 +490,7 @@ theorem inst_back {E : EnvSpec} {log : List Event} {rw : Bool} {a aR : Cfg.Act} 
       have et : aR.fn.tables = a.fn.tables := by rw [hA.fn, rawFn_tables]
       simp only [et, hA.unit] at h4 h5 ⊢
       refine ⟨_, .dynAlloc h1 h2 h3 h4 h5, .inr ⟨_, _, _, _, _, rfl, rfl, ?_, hS, rfl, rfl, rfl⟩⟩
-      exact ⟨rfl, hA.fn, by simp [hA.slots], by simp [hA.live], hA.va, hA.temps⟩
+      exact ⟨rfl, hA.fn, by simp [hA.slots], by simp [hA.live], hA.va, hA.temps, hA.tmps⟩
     | dynAllocUB h1 h2 =>
       rw [hG.evalE hA n hn, hD] at h2
       rw [hA.fn, rawFn_dynDecl] at h1
@@ -493,16 +502,23 @@ theorem inst_back {E : EnvSpec} {log : List Event} {rw : Bool} {a aR : Cfg.Act} 
     | alloca h1 h2 =>
       rw [hG.evalE hA n hn] at h1
       refine ⟨_, .alloca h1 h2, .inr ⟨_, _, _, _, _, rfl, rfl, ?_, hS, rfl, rfl, rfl⟩⟩
-      exact ⟨hA.unit, hA.fn, hA.slots, by simp [hA.live], hA.va, (hA.set _ _).temps⟩
+      exact ⟨hA.unit, hA.fn, hA.slots, by simp [hA.live], hA.va, (hA.set _ _).temps, hA.tmps⟩
     | allocaUB h1 =>
       rw [hG.evalE hA n hn] at h1
       exact ⟨_, .allocaUB h1, .inl ⟨trivial, rfl⟩⟩
+  | callMem => exact absurd rfl (hnm _ _ _ _ _ _)
+  | endFull =>
+    cases h with
+    | endFull =>
+      refine ⟨_, .endFull, .inr ⟨_, _, _, _, _, rfl, by rw [hA.tmps], ?_, hS, rfl, rfl, rfl⟩⟩
+      exact ⟨hA.unit, hA.fn, hA.slots, hA.live, hA.va, hA.temps, rfl⟩
 
 
 /-- **A source step of an instruction the rewrite keeps, other than a
 call, has a raw step.** -/
 theorem inst_fwd {E : EnvSpec} {log : List Event} {rw : Bool} {a aR : Cfg.Act} (hA : ActM rw a aR) {i : Inst}
-    (hnc : ∀ dst f sig args, i ≠ .op (.call dst f sig args)) (hu : ∀ y ∈ i.uses, aR.temps y = a.temps y)
+    (hnc : ∀ dst f sig args, i ≠ .op (.call dst f sig args))
+    (hnm : ∀ x f sig n al args, i ≠ .callMem x f sig n al args) (hu : ∀ y ∈ i.uses, aR.temps y = a.temps y)
     {rest restR : List Inst} {term : Term} {stk stkR : List Cfg.Frame} {m : Mem}
     {l : Option Event} {s' : Cfg.State}
     (h : Cfg.Step instrSem gs E log (.run (i :: rest) term a stk m) l s') :
@@ -574,6 +590,8 @@ theorem inst_fwd {E : EnvSpec} {log : List Event} {rw : Bool} {a aR : Cfg.Act} (
     cases h with
     | alloca h1 h2 => exact ⟨_, _, .alloca (by rw [hG.evalE hA n hn]; exact h1) h2⟩
     | allocaUB h1 => exact ⟨_, _, .allocaUB (by rw [hG.evalE hA n hn]; exact h1)⟩
+  | callMem => exact absurd rfl (hnm _ _ _ _ _ _)
+  | endFull => cases h with | endFull => exact ⟨_, _, .endFull⟩
 end
 
 /-! ### After a step -/
@@ -717,7 +735,7 @@ theorem term_back {E : EnvSpec} {log : List Event} {a aR : Cfg.Act} {t : Trk} (h
           rw [hr] at hv
           subst hb₀
           cases hFt with | cons hrw₁ hFl₁ =>
-          rw [hA.retFrees]
+          rw [hA.retAll]
           refine ⟨_, .retInternal hv hi, ⟨(t₁.pt.1, t₁.pt.2 + 1), t₁.rw, Temps.init⟩ :: tr₁, by simp [Ssa.adv], ?_, ?_, ?_⟩
           · exact .cons (by simp only [setDst_unit, setDst_fn]; exact hrw₁) hFl₁
           · exact ⟨rfl, (stkM_iff.mp hS).1⟩
@@ -732,7 +750,7 @@ theorem term_back {E : EnvSpec} {log : List Event} {a aR : Cfg.Act} {t : Trk} (h
     | retOut hn hv ha hx hrs hsn =>
       rw [hr] at hv
       rw [hA.fn, rawFn_resBytes, rawFn_sig] at ha
-      rw [hA.retFrees] at hx
+      rw [hA.retAll] at hx
       refine ⟨_, .retOut ((notInternal_stkM hS).mp hn) hv ha hx hrs hsn, tr, by simp [Ssa.adv], ?_, ?_, ?_⟩
       · simpa [codesOf, frameCode_recordEv] using hFt
       · exact ⟨rfl, (stkM_iff.mp (recordEv_stkM hS _)).1⟩
@@ -740,7 +758,7 @@ theorem term_back {E : EnvSpec} {log : List Event} {a aR : Cfg.Act} {t : Trk} (h
     | retOutRefused hn hv ha hx hno =>
       rw [hr] at hv
       rw [hA.fn, rawFn_resBytes, rawFn_sig] at ha hno
-      rw [hA.retFrees] at hx hno
+      rw [hA.retAll] at hx hno
       exact ⟨_, .retOutRefused ((notInternal_stkM hS).mp hn) hv ha hx hno, post_fin trivial⟩
     | retOutUB hn hv ha =>
       rw [hr] at hv
@@ -792,11 +810,11 @@ theorem term_fwd {E : EnvSpec} {log : List Event} {rw : Bool} {a aR : Cfg.Act} (
         | internal _ _ => exact ⟨_, _, .retIndetUB (by rw [hr]; exact hv) hi⟩
     | retOut hn hv ha hx hrs hsn =>
       exact ⟨_, _, .retOut ((notInternal_stkM hS).mpr hn) (by rw [hr]; exact hv)
-        (by rw [hA.fn, rawFn_resBytes, rawFn_sig]; exact ha) (by rw [hA.retFrees]; exact hx) hrs hsn⟩
+        (by rw [hA.fn, rawFn_resBytes, rawFn_sig]; exact ha) (by rw [hA.retAll]; exact hx) hrs hsn⟩
     | retOutRefused hn hv ha hx hno =>
       exact ⟨_, _, .retOutRefused ((notInternal_stkM hS).mpr hn) (by rw [hr]; exact hv)
-        (by rw [hA.fn, rawFn_resBytes, rawFn_sig]; exact ha) (by rw [hA.retFrees]; exact hx)
-        (by rw [hA.fn, rawFn_resBytes, rawFn_sig, hA.retFrees]; exact hno)⟩
+        (by rw [hA.fn, rawFn_resBytes, rawFn_sig]; exact ha) (by rw [hA.retAll]; exact hx)
+        (by rw [hA.fn, rawFn_resBytes, rawFn_sig, hA.retAll]; exact hno)⟩
     | retOutUB hn hv ha =>
       exact ⟨_, _, .retOutUB ((notInternal_stkM hS).mpr hn) (by rw [hr]; exact hv)
         (by rw [hA.fn, rawFn_resBytes, rawFn_sig]; exact ha)⟩
@@ -879,6 +897,80 @@ theorem call_fwd {log : List Event} {rw : Bool} {a aR : Cfg.Act} (hA : ActM rw a
   | placeRefused hp hvs hn hb ha hkd hsig hsa habi hl hx hno =>
     exact ⟨_, .placeRefused (by rw [hf]; exact hp) (by rw [hv]; exact hvs) hn hb ha hkd
       (by rw [hG.decls]; exact hsig) hsa habi hl hx hno⟩
+
+/-- **A raw `callMem` is the source's**, as a call. -/
+theorem callMem_back {log : List Event} {a aR : Cfg.Act} {t : Trk} (hA : ActM t.rw a aR)
+    {x : Temp .ptr} {f : Callee} {sig : Sig} {n al : Nat} {args : List AExpr} {rest : List Inst} {term : Term}
+    {tr : List Trk} {stk stkR : List Cfg.Frame} {m : Mem} {l : Option Event} {sR' : Cfg.State}
+    (hu : ∀ y ∈ (Inst.callMem x f sig n al args).uses, aR.temps y = a.temps y) (hS : StkM tr stk stkR)
+    (hFl : Flags En (codesOf (.run (.callMem x f sig n al args :: rest) term a stk m)) (t :: tr))
+    (h : CallMemStep instrSem gsR log aR x f sig n al args (rawBody t.rw a.fn t.pt.1 (t.pt.2 + 1) rest) term stkR m
+      l sR') :
+    ∃ s', CallMemStep instrSem gs log a x f sig n al args rest term stk m l s' ∧
+      Post En gs (.run (.callMem x f sig n al args :: rest) term a stk m) (t :: tr) s' sR' := by
+  simp only [Inst.uses, List.mem_append] at hu
+  have hf := hG.callee hA (fun y hy => hu y (.inl hy))
+  have hv := hG.evalArgs hA args (fun y hy => hu y (.inr hy))
+  obtain ⟨hrw, hFt⟩ : t.rw = En a.unit a.fn ∧ Flags En (stk.map codesOf.frameCode) tr := by
+    cases hFl with | cons h1 h2 => exact ⟨h1, h2⟩
+  obtain ⟨hK, hC⟩ := stkM_iff.mp hS
+  cases h with
+  | @internal p vs b blk u sym fn' m₀ bt σ m' bs ebR hp hvs hn hb ha hkd hfn hva hs hi hal hcons hbp he =>
+    rw [hf] at hp; rw [hv] at hvs
+    rw [hG.funcIn] at hfn
+    obtain ⟨fn, hfn', rfl⟩ := Option.map_eq_some_iff.mp hfn
+    rw [rawFn_entry, rawFn_block] at he
+    obtain ⟨eb, he', rfl⟩ := Option.map_eq_some_iff.mp he
+    simp only [rawFn_va, rawFn_sig, rawFn_params', rawFn_slotArgs, bindParams_rawFn] at hs hbp hva
+    refine ⟨_, .internal hp hvs hn hb ha hkd hfn' hva hs hi hal hcons hbp he',
+      ⟨(fn.entry, 0), En u fn, Temps.init⟩ :: ⟨t.pt, t.rw, t.temps⟩ :: tr, ?_, ?_, ?_, ?_⟩
+    · simp [Ssa.adv, Cfg.Act.start]
+    · exact .cons rfl (.cons hrw hFt)
+    · exact ⟨rfl, .cons trivial hK⟩
+    · refine ⟨⟨actM_start _ u fn σ bs _ none, rfl, rfl, by simp [Code.flowPos, Cfg.Act.start]⟩,
+        ⟨hA.withRes x bt, rfl, rfl, by simp [Code.flowPos, codesOf.frameCode, Act.withRes]⟩, hC⟩
+  | external hp hvs hn hb ha hkd hsig habi hl hx hrs hal hrv hbt =>
+    rw [hf] at hp; rw [hv] at hvs
+    rw [hG.decls] at hsig
+    refine ⟨_, .external hp hvs hn hb ha hkd hsig habi hl hx hrs hal hrv hbt, ⟨t.pt, t.rw, t.temps⟩ :: tr,
+      by simp [Ssa.adv], ?_, ?_, ?_⟩
+    · exact .cons hrw hFt
+    · exact ⟨rfl, .cons ⟨rfl, rfl, rfl, rfl⟩ hK⟩
+    · exact ⟨⟨hA.withRes x _, rfl, rfl, by simp [Code.flowPos, codesOf.frameCode, Act.withRes]⟩, hC⟩
+  | placeRefused hp hvs hn hb ha hkd hsig hsa habi hl hx hno =>
+    rw [hf] at hp; rw [hv] at hvs
+    rw [hG.decls] at hsig
+    exact ⟨_, .placeRefused hp hvs hn hb ha hkd hsig hsa habi hl hx hno, post_fin trivial⟩
+  | placeMemRefused hp hvs hn hb ha hkd hsig habi hl hx hrs hal hno =>
+    rw [hf] at hp; rw [hv] at hvs
+    rw [hG.decls] at hsig
+    exact ⟨_, .placeMemRefused hp hvs hn hb ha hkd hsig habi hl hx hrs hal hno, post_fin trivial⟩
+
+/-- **A source `callMem` has a raw one.** -/
+theorem callMem_fwd {log : List Event} {rw : Bool} {a aR : Cfg.Act} (hA : ActM rw a aR)
+    {x : Temp .ptr} {f : Callee} {sig : Sig} {n al : Nat} {args : List AExpr} {rest restR : List Inst}
+    {term : Term} {stk stkR : List Cfg.Frame} {m : Mem} {l : Option Event} {s' : Cfg.State}
+    (hu : ∀ y ∈ (Inst.callMem x f sig n al args).uses, aR.temps y = a.temps y)
+    (h : CallMemStep instrSem gs log a x f sig n al args rest term stk m l s') :
+    ∃ sR', CallMemStep instrSem gsR log aR x f sig n al args restR term stkR m l sR' := by
+  simp only [Inst.uses, List.mem_append] at hu
+  have hf := hG.callee hA (fun y hy => hu y (.inl hy))
+  have hv := hG.evalArgs hA args (fun y hy => hu y (.inr hy))
+  cases h with
+  | @internal p vs b blk u sym fn m₀ bt σ m' bs eb hp hvs hn hb ha hkd hfn hva hs hi hal hcons hbp he =>
+    exact ⟨_, .internal (u := u) (fn := rawFn (En u fn) fn) (eb := { eb with body := rawBody (En u fn) fn fn.entry 0 eb.body })
+      (by rw [hf]; exact hp) (by rw [hv]; exact hvs) hn hb ha hkd (by rw [hG.funcIn, hfn]; rfl)
+      (by simpa using hva) (by simpa using hs) hi hal hcons (by simpa [bindParams_rawFn] using hbp)
+      (by rw [rawFn_entry, rawFn_block, he]; rfl)⟩
+  | external hp hvs hn hb ha hkd hsig habi hl hx hrs hal hrv hbt =>
+    exact ⟨_, .external (by rw [hf]; exact hp) (by rw [hv]; exact hvs) hn hb ha hkd (by rw [hG.decls]; exact hsig)
+      habi hl hx hrs hal hrv hbt⟩
+  | placeRefused hp hvs hn hb ha hkd hsig hsa habi hl hx hno =>
+    exact ⟨_, .placeRefused (by rw [hf]; exact hp) (by rw [hv]; exact hvs) hn hb ha hkd
+      (by rw [hG.decls]; exact hsig) hsa habi hl hx hno⟩
+  | placeMemRefused hp hvs hn hb ha hkd hsig habi hl hx hrs hal hno =>
+    exact ⟨_, .placeMemRefused (by rw [hf]; exact hp) (by rw [hv]; exact hvs) hn hb ha hkd
+      (by rw [hG.decls]; exact hsig) habi hl hx hrs hal hno⟩
 
 /-! ### The environment -/
 
@@ -1197,7 +1289,8 @@ theorem write_back {E : EnvSpec} {log : List Event} {a aR : Cfg.Act} (hA : ActM 
   have hnc : ∀ dst f sig args, Inst.op ins ≠ .op (.call dst f sig args) := by
     rcases hw with rfl | rfl <;> simp
   have hu : ∀ y ∈ (Inst.op ins).uses, aR.temps y = a.temps y := fun y hy => hA.vars (.inl (hvar y hy))
-  obtain ⟨s', hs, hP⟩ := inst_back hG hA hnc hu hS h
+  have hnm : ∀ x f sig n al args, Inst.op ins ≠ .callMem x f sig n al args := fun _ _ _ _ _ _ h => by cases h
+  obtain ⟨s', hs, hP⟩ := inst_back hG hA hnc hnm hu hS h
   refine ⟨s', hs, ?_⟩
   rcases hP with hF | ⟨a', aR', stk', stkR', m', rfl, rfl, hA', hS', -, -, hfc⟩
   · exact .inl hF
@@ -1333,9 +1426,22 @@ theorem instr_back {n₀ : Nat} {E : EnvSpec} {log : List Event} {ins : Inst} {b
       | vol hv => simp [isVol] at hv
       | atomVol hv => simp [Instr.isAtomic] at hv
       | volUB hv => simp [isVol] at hv
-    · have hnc : ∀ dst g sig args, ins ≠ .op (.call dst g sig args) := fun dst g sig args e => hc ⟨dst, g, sig, args, e⟩
-      obtain ⟨s', hs, hP⟩ := inst_back hG hA hnc hu hS h
-      exact ⟨s', hs, .inl ⟨by simp [rawN, hr], instPost_post hrw hFt hS rfl hP⟩⟩
+    · by_cases hcm : ∃ x g sig n al args, ins = .callMem x g sig n al args
+      · obtain ⟨x, g, sig, n, al, args, rfl⟩ := hcm
+        have hFl : Flags En (codesOf (.run (.callMem x g sig n al args :: body) term a stk m)) (t :: tr) :=
+          .cons hrw hFt
+        cases h with
+        | callMem hcs =>
+          obtain ⟨s', hs', hP⟩ := callMem_back hG hA hu hS hFl hcs
+          exact ⟨s', .callMem hs', .inl ⟨by simp [rawN, hr], hP⟩⟩
+        | callMemUB hn =>
+          refine ⟨_, .callMemUB fun ⟨l', s', hcs⟩ => hn ?_, .inl ⟨by simp [rawN, hr], post_fin trivial⟩⟩
+          exact ⟨l', callMem_fwd hG hA hu hcs⟩
+      · have hnc : ∀ dst g sig args, ins ≠ .op (.call dst g sig args) := fun dst g sig args e => hc ⟨dst, g, sig, args, e⟩
+        have hnm : ∀ x g sig n al args, ins ≠ .callMem x g sig n al args :=
+          fun x g sig n al args e => hcm ⟨x, g, sig, n, al, args, e⟩
+        obtain ⟨s', hs, hP⟩ := inst_back hG hA hnc hnm hu hS h
+        exact ⟨s', hs, .inl ⟨by simp [rawN, hr], instPost_post hrw hFt hS rfl hP⟩⟩
   cases hrwv : t.rw with
   | false => exact hkept (by simp [rawIns, hrwv])
   | true =>
@@ -1466,20 +1572,33 @@ theorem sim_fwd {n₀ : Nat} {E : EnvSpec} {log : List Event} {s sR s' : Cfg.Sta
           | vol hv => simp [isVol] at hv
           | atomVol hv => simp [Instr.isAtomic] at hv
           | volUB hv => simp [isVol] at hv
-        · have hnc : ∀ dst g sig args, ins ≠ .op (.call dst g sig args) := fun dst g sig args e => hc ⟨dst, g, sig, args, e⟩
-          have hkept : ∀ rest, ∃ l' sR', Cfg.Step instrSem gsR E log (.run (ins :: rest) term aR stkR m) l' sR' :=
-            fun _ => inst_fwd hG hA hnc hu h
-          cases hrwv : t.rw with
-          | false => simp only [rawIns, List.singleton_append]; exact hkept _
-          | true =>
-            simp only [rawIns, hb]
-            rcases rwInstP_cases (candTab (selection a.fn).cands) (selection a.fn).claims (Compile.Ssa.modulus a.fn)
-              (stAt a.fn t.pt.1 blk t.pt.2) ins with he | ⟨ty, x, p, al, ld, c₀, rfl, he⟩ |
-                ⟨ty, sl, e, al, c, hw, hCs, hty, hde, he⟩
-            · rw [he, List.singleton_append]; exact hkept _
-            · rw [he, List.singleton_append]
-              exact ⟨_, _, .op rfl rfl (InstrStep.set (m := m) rfl)⟩
-            · rw [he, List.cons_append]; exact hkept _
+        · by_cases hcm : ∃ x g sig n al args, ins = .callMem x g sig n al args
+          · obtain ⟨x, g, sig, n, al, args, rfl⟩ := hcm
+            rw [rawIns_callMem, List.singleton_append]
+            cases h with
+            | callMem hcs =>
+              obtain ⟨sR', h'⟩ := callMem_fwd hG hA hu hcs
+              exact ⟨_, _, .callMem h'⟩
+            | callMemUB hn =>
+              refine ⟨_, _, .callMemUB fun ⟨l', sR', hcs⟩ => hn ?_⟩
+              obtain ⟨s', hs', -⟩ := callMem_back hG hA hu hS (flags_of_flowSound hI.flow_sound) hcs
+              exact ⟨l', s', hs'⟩
+          · have hnc : ∀ dst g sig args, ins ≠ .op (.call dst g sig args) := fun dst g sig args e => hc ⟨dst, g, sig, args, e⟩
+            have hnm : ∀ x g sig n al args, ins ≠ .callMem x g sig n al args :=
+              fun x g sig n al args e => hcm ⟨x, g, sig, n, al, args, e⟩
+            have hkept : ∀ rest, ∃ l' sR', Cfg.Step instrSem gsR E log (.run (ins :: rest) term aR stkR m) l' sR' :=
+              fun _ => inst_fwd hG hA hnc hnm hu h
+            cases hrwv : t.rw with
+            | false => simp only [rawIns, List.singleton_append]; exact hkept _
+            | true =>
+              simp only [rawIns, hb]
+              rcases rwInstP_cases (candTab (selection a.fn).cands) (selection a.fn).claims (Compile.Ssa.modulus a.fn)
+                (stAt a.fn t.pt.1 blk t.pt.2) ins with he | ⟨ty, x, p, al, ld, c₀, rfl, he⟩ |
+                  ⟨ty, sl, e, al, c, hw, hCs, hty, hde, he⟩
+              · rw [he, List.singleton_append]; exact hkept _
+              · rw [he, List.singleton_append]
+                exact ⟨_, _, .op rfl rfl (InstrStep.set (m := m) rfl)⟩
+              · rw [he, List.cons_append]; exact hkept _
   | wait stk m =>
     obtain ⟨stkR, rfl, hS⟩ := match_wait_iff.mp ⟨hM.shape, hM.codes⟩
     exact wait_fwd hG hS h

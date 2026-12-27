@@ -351,6 +351,9 @@ theorem genuine_step {gs : List Cfg.Unit} {E : C.EnvSpec} {s s' : State × List 
         · exact .inl (evalList_none ⟨e, he, hu⟩)
     cases hc <;> rcases hargs with h | h <;> simp_all
   | callUB => trivial
+  | callMem => exact hg.elim
+  | callMemUB => trivial
+  | endFull => exact hg.elim
   | alloc => exact hg.elim
   | allocUB => trivial
   | free => exact hg.elim

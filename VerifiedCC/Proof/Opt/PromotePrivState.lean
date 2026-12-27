@@ -369,6 +369,12 @@ theorem code_op {body : List Inst} {term : Term} {a : Cfg.Act} {stk : List Cfg.F
   obtain ⟨l, blk, -, hb, hi⟩ := hc.1.head
   exact cand_op (Func.block_mem hb) hi hs
 
+theorem code_inst {i : Inst} {body : List Inst} {term : Term} {a : Cfg.Act} {stk : List Cfg.Frame} {m : Mem}
+    (hc : Prune.Inv (.run (i :: body) term a stk m)) (hop : ∀ ins, i ≠ .op ins) {s : SlotId}
+    (hs : s ∈ candSlots a.fn) : s ∉ instSlots i := by
+  obtain ⟨l, blk, -, hb, hi⟩ := hc.1.head
+  exact cand_inst (Func.block_mem hb) hi hop hs
+
 theorem code_term {term : Term} {a : Cfg.Act} {stk : List Cfg.Frame} {m : Mem}
     (hc : Prune.Inv (.run [] term a stk m)) {s : SlotId} (hs : s ∈ candSlots a.fn) : s ∉ termSlots term := by
   obtain ⟨l, blk, -, hb, rfl, -⟩ := hc.1
@@ -484,6 +490,74 @@ theorem priv_step {K : Func → SlotId → Prop} (hK : ∀ f s, K f s → s ∈ 
       · exact hA
       · exact hF fr hfr
     | placeRefused => exact priv_term rfl rfl
+  | @callMem dst f sig n al args body term a stk m l s hcs =>
+    obtain ⟨hm, hA, hF⟩ := priv_run.mp h
+    have hargs : ∀ s ∈ argsSlots args, s ∉ candSlots a.fn := fun s hs hc' =>
+      code_inst hc (fun _ h => by cases h) hc' (by simp [instSlots, hs])
+    have hres : ∀ {bt : BlockId}, bt ≠ b → ActOK K b (a.withRes dst bt) := fun hne =>
+      ⟨Temps.set_unref hA.temps _ (not_ptrBlock_blk hne), hA.va, hA.slots⟩
+    cases hcs with
+    | @internal p vs bb blk u sym fn m₀ bt σ m' bs eb _ hev _ _ _ _ _ _ _ _ hal _ hbp _ =>
+      have hvs := act_evalList hK hS hb hA hargs hev
+      obtain ⟨hn₀, hbt⟩ : m₀.next = m.next + 1 ∧ bt = m.next := by
+        have := alloc_next m n al .untyped (.object true) .unit false; rw [hal] at this; exact this
+      obtain ⟨hn₁, hσ⟩ := bindParams_slots hbp
+      have fresh : ∀ x, m.next ≤ x → x < m'.next → x ≠ b := by
+        intro x h1 h2 e; subst e
+        rcases hside with h' | h'
+        · exact Nat.lt_irrefl _ (Nat.lt_of_lt_of_le h' h1)
+        · exact Nat.lt_irrefl _ (Nat.lt_of_lt_of_le h2 h')
+      have hlt : m.next < m'.next := Nat.lt_of_lt_of_le (by rw [hn₀]; exact Nat.lt_succ_self _) hn₁
+      have hle : m.next ≤ m₀.next := by rw [hn₀]; exact Nat.le_succ _
+      have hne : bt ≠ b := fresh _ (by rw [hbt]; exact Nat.le_refl _) (by rw [hbt]; exact hlt)
+      have hvs' : ∀ v ∈ (Val.ptr (.blk bt 0 .whole) :: vs), ¬ ValRef b v := by
+        intro v hv
+        rcases List.mem_cons.1 hv with rfl | hv
+        · exact not_ptrBlock_blk hne
+        · exact hvs v hv
+      have hm₀ : MemOK m₀ b := by
+        have := alloc_ok hm n al .untyped true .unit false; rw [hal] at this; exact this
+      have hm₁ := bindParams_ok hbp hm₀ fun v hv => hvs' v (slotArgs_mem hv)
+      refine priv_run.mpr ⟨hm₁, ⟨start_unref _ hvs', (fun x hx => by cases hx), fun s hs => ?_⟩, ?_⟩
+      · rcases hσ s b hs with h' | ⟨-, h1, h2⟩
+        · cases h'
+        · exact absurd rfl (fresh _ (Nat.le_trans hle h1) h2)
+      · intro fr hfr
+        rcases List.mem_cons.mp hfr with rfl | hfr
+        · exact hres hne
+        · exact hF fr hfr
+    | @external p vs bb blk sym m₁ abis m₂ m₃ m₃' bt m₄ a₀ blkT w _ hev _ _ _ _ _ hta _ hec hrs hal hrv hbt =>
+      have hvs := act_evalList hK hS hb hA hargs hev
+      have h1 := toAbiList_ok hta hm fun tv htv => hvs _ (List.of_mem_zip htv).2
+      have h2 := (exposeClosure_same hec h1 hvs).memOK h1
+      have h3 := (revealShared_same hrs).memOK h2
+      have hn : m.next ≤ m₃.next := ((OwnK.toAbiList hta).trans (OwnK.ofGrow ((Bridge.exposeClosure_grow hec).trans
+        (Bridge.revealShared_grow hrs)))).next
+      obtain ⟨hn₀, hbt'⟩ : m₃'.next = m₃.next + 1 ∧ bt = m₃.next := by
+        have := alloc_next m₃ n al .untyped (.object true) .unit false; rw [hal] at this; exact this
+      have hfin : ((m₄.update bt { blkT with shared := true }).pushView).next = m₃'.next := by
+        rw [(Bridge.Grow.pushView _).next]; exact (Bridge.reveal_grow hrv).next
+      have hne : bt ≠ b := by
+        intro e; subst e
+        simp only [memOf, hfin] at hside
+        rcases hside with h' | h'
+        · rw [hbt'] at h'; exact Nat.lt_irrefl _ (Nat.lt_of_lt_of_le h' hn)
+        · rw [hn₀, hbt'] at h'; exact Nat.not_succ_le_self _ h'
+      have h4 : MemOK m₃' b := by
+        have := alloc_ok h3 n al .untyped true .unit false; rw [hal] at this; exact this
+      have h5 := (reveal_same hrv).memOK h4
+      have h6 : MemOK (m₄.update bt { blkT with shared := true }) b :=
+        memOK_update h5 h5 hbt rfl rfl (fun e => absurd e hne) fun ho i hi => h5.bytes bt blkT i hbt ho hi
+      refine priv_wait.mpr ⟨MemOK.of_blocks (m := m₄.update bt { blkT with shared := true }) (m' := (m₄.update bt { blkT with shared := true }).pushView) rfl h6, ?_⟩
+      intro fr hfr
+      rcases List.mem_cons.mp hfr with rfl | hfr
+      · exact hres hne
+      · exact hF fr hfr
+    | placeRefused => exact priv_term rfl rfl
+    | placeMemRefused => exact priv_term rfl rfl
+  | endFull =>
+    obtain ⟨hm, hA, hF⟩ := priv_run.mp h
+    exact priv_run.mpr ⟨freeAll_ok _ hm, ⟨hA.temps, hA.va, hA.slots⟩, hF⟩
   | @alloc ss body term a stk m σ m' bs hal =>
     obtain ⟨hm, hA, hF⟩ := priv_run.mp h
     obtain ⟨hn, hσ, -⟩ := allocSlots_slots hal
@@ -537,7 +611,7 @@ theorem priv_step {K : Func → SlotId → Prop} (hK : ∀ f s, K f s → s ∈ 
   | @retOut r first a stk m v m₁ x m₃ m₄ sn _ hr hta hec hrs _ =>
     obtain ⟨hm, hA, hF⟩ := priv_run.mp h
     have hv := retVal_unref hK hS hb hA (fun s hs hc' => code_term hc hc' hs) hr
-    have h1 := freeAll_ok (a.retFrees first) (retPrep_ok hta hm hv)
+    have h1 := freeAll_ok (a.retAll first) (retPrep_ok hta hm hv)
     have h2 := (exposeClosure_same hec h1 (by simpa using hv)).memOK h1
     have h3 := (revealShared_same hrs).memOK h2
     exact priv_wait.mpr ⟨MemOK.of_blocks (m := m₄) (m' := m₄.recordRet) rfl h3, frames_recordEv _ hF⟩
@@ -624,6 +698,17 @@ theorem step_next {log : List Event} {s s' : Cfg.State} {l : Option Event} (hs :
       exact .inr ((OwnK.toAbiList hta).trans (OwnK.ofGrow ((Bridge.exposeClosure_grow hec).trans
         (Bridge.revealShared_grow hrs)))).next
     | placeRefused => exact .inl id
+  | callMem hc =>
+    cases hc with
+    | internal _ _ _ _ _ _ _ _ _ _ hal _ hbp _ =>
+      exact .inr (Nat.le_trans (OwnK.alloc_eq hal).next (bindParams_slots hbp).1)
+    | @external _ _ _ _ _ _ _ _ _ _ _ _ _ blkT _ _ _ _ _ _ _ _ hta _ hec hrs hal hrv hbt =>
+      exact .inr ((((((OwnK.toAbiList hta).trans (OwnK.ofGrow ((Bridge.exposeClosure_grow hec).trans
+        (Bridge.revealShared_grow hrs)))).trans (OwnK.alloc_eq hal)).trans
+        (OwnK.ofGrow (Bridge.reveal_grow hrv))).trans
+        (OwnK.update (blk' := { blkT with shared := true }) hbt rfl)).trans (OwnK.ofGrow (Bridge.Grow.pushView _))).next
+    | _ => exact .inl id
+  | endFull => exact .inr (OwnK.freeAll _ _).next
   | alloc hal => exact .inr (allocSlots_slots hal).1
   | free => exact .inr (OwnK.freeAll _ _).next
   | dynAlloc => exact .inr (Nat.le_succ _)
@@ -681,6 +766,9 @@ def Enters (s s' : Cfg.State) : Prop :=
   ∃ body term a stk m, s' = .run body term a stk m ∧
     ((∃ dst g sig args body₀ term₀ a₀ stk₀ m₀, s = .run (.op (.call dst g sig args) :: body₀) term₀ a₀ stk₀ m₀ ∧
         stk = .internal dst body₀ term₀ a₀ :: stk₀) ∨
+      (∃ dst g sig n al args bt body₀ term₀ a₀ stk₀ m₀,
+        s = .run (.callMem dst g sig n al args :: body₀) term₀ a₀ stk₀ m₀ ∧
+        stk = .internal none body₀ term₀ (a₀.withRes dst bt) :: stk₀) ∨
       (∃ stk₀ m₀ ev, s = .wait stk₀ m₀ ∧ stk = recordEv stk₀ ev))
 
 /-- Each slot instance after a step is one before it, of an activation
@@ -713,6 +801,23 @@ theorem slots_step {log : List Event} {s s' : Cfg.State} {l : Option Event} (hs 
       · exact .inl ⟨a', by simpa [actsOf, frameAct] using ha', rfl, hsl, rfl⟩
     | external => exact same (sameActs_sub fun _ h => h)
     | placeRefused => cases ha'
+  | callMem hc =>
+    cases hc with
+    | internal _ _ _ _ _ _ _ _ _ _ hal _ hbp _ =>
+      simp only [actsOf, List.mem_cons] at ha'
+      rcases ha' with rfl | ha'
+      · rcases (bindParams_slots hbp).2 sl bb hsl with h | ⟨-, h1, -⟩
+        · cases h
+        · exact .inr ⟨Nat.le_trans (OwnK.alloc_eq hal).next h1,
+            fun _ => .inr ⟨_, _, _, _, _, rfl, .inr (.inl ⟨_, _, _, _, _, _, _, _, _, _, _, _, rfl, rfl⟩)⟩⟩
+      · simp only [List.map_cons, List.mem_cons, frameAct] at ha'
+        rcases ha' with rfl | ha'
+        · exact .inl ⟨_, List.mem_cons_self, rfl, hsl, rfl⟩
+        · exact .inl ⟨a', List.mem_cons_of_mem _ ha', rfl, hsl, rfl⟩
+    | external => exact same (sameActs_run rfl rfl rfl rfl rfl fun _ h => h)
+    | placeRefused => cases ha'
+    | placeMemRefused => cases ha'
+  | endFull => exact same (sameActs_run rfl rfl rfl rfl rfl fun _ h => h)
   | alloc hal =>
     simp only [actsOf, List.mem_cons] at ha'
     rcases ha' with rfl | ha'
@@ -747,10 +852,131 @@ theorem slots_step {log : List Event} {s s' : Cfg.State} {l : Option Event} (hs 
     · rcases (bindParams_slots hbp).2 sl bb hsl with h | ⟨-, h1, -⟩
       · cases h
       · refine .inr ⟨Nat.le_trans ((Bridge.LiveOwner.OwnK.envOps hops).trans
-          (Bridge.LiveOwner.OwnK.ofAbiList hoa)).next h1, fun _ => .inr ⟨_, _, _, _, _, rfl, .inr ⟨_, _, _, rfl, rfl⟩⟩⟩
+          (Bridge.LiveOwner.OwnK.ofAbiList hoa)).next h1, fun _ => .inr ⟨_, _, _, _, _, rfl, .inr (.inr ⟨_, _, _, rfl, rfl⟩)⟩⟩
     · exact .inl ⟨a', acts_recordEv _ _ _ ha', rfl, hsl, rfl⟩
   | envIdle => exact same (sameActs_sub fun _ h => h)
   | envStep => exact same (sameActs_sub fun _ h => by simpa [actsOf, frameAct] using h)
+  | _ => cases ha'
+
+
+theorem setDst_tmps' (a : Cfg.Act) (dst : Option ATemp) (v : Val) : (a.setDst dst v).tmps = a.tmps := by
+  cases dst <;> rfl
+
+theorem sameTmps_run {a a₁ : Cfg.Act} {L L' : List Cfg.Act} {s s' : Cfg.State} (hs : actsOf s = a :: L)
+    (hs' : actsOf s' = a₁ :: L') (ht : a.tmps = a₁.tmps) (hL : ∀ x ∈ L', x ∈ L) :
+    ∀ a' ∈ actsOf s', ∃ x ∈ actsOf s, x.tmps = a'.tmps := by
+  intro a' ha'
+  rw [hs'] at ha'
+  rw [hs]
+  rcases List.mem_cons.mp ha' with rfl | h
+  · exact ⟨a, List.mem_cons_self, ht⟩
+  · exact ⟨a', List.mem_cons_of_mem _ (hL _ h), rfl⟩
+
+theorem sameTmps_sub {s s' : Cfg.State} (h : ∀ x ∈ actsOf s', x ∈ actsOf s) :
+    ∀ a' ∈ actsOf s', ∃ x ∈ actsOf s, x.tmps = a'.tmps :=
+  fun a' ha' => ⟨a', h _ ha', rfl⟩
+
+/-- **Each result object after a step is one before it, or new**: the
+one a `callMem` allocates, at or above the old `next` and below the new
+one, and above every slot instance the step makes. -/
+theorem tmps_origin {log : List Event} {s s' : Cfg.State} {l : Option Event} (hs : Cfg.Step instrSem gs E log s l s')
+    {a' : Cfg.Act} (ha' : a' ∈ actsOf s') {bt : BlockId} (hb : bt ∈ a'.tmps) :
+    (∃ a ∈ actsOf s, bt ∈ a.tmps) ∨ ((memOf s).next ≤ bt ∧ bt < (memOf s').next ∧
+      ∀ x ∈ actsOf s', ∀ sl bb, x.slots sl = some bb → (∃ y ∈ actsOf s, y.slots sl = some bb) ∨ bt < bb) := by
+  have same : (∀ a' ∈ actsOf s', ∃ x ∈ actsOf s, x.tmps = a'.tmps) →
+      (∃ a ∈ actsOf s, bt ∈ a.tmps) ∨ ((memOf s).next ≤ bt ∧ bt < (memOf s').next ∧
+        ∀ x ∈ actsOf s', ∀ sl bb, x.slots sl = some bb → (∃ y ∈ actsOf s, y.slots sl = some bb) ∨ bt < bb) :=
+    fun h => by
+      obtain ⟨x, hx, e⟩ := h a' ha'
+      exact .inl ⟨x, hx, e ▸ hb⟩
+  cases hs with
+  | op => exact same (sameTmps_run rfl rfl rfl fun _ h => h)
+  | vol => exact same (sameTmps_run rfl rfl rfl (acts_recordEv _ _))
+  | atomVol => exact same (sameTmps_run rfl rfl rfl (acts_recordEv _ _))
+  | call hc =>
+    cases hc with
+    | internal =>
+      simp only [actsOf, List.mem_cons] at ha'
+      rcases ha' with rfl | ha'
+      · cases hb
+      · exact .inl ⟨a', by simpa [actsOf, frameAct] using ha', hb⟩
+    | external => exact same (sameTmps_sub fun _ h => h)
+    | placeRefused => cases ha'
+  | @callMem dst f sig n al args body term a stk m _ _ hc =>
+    cases hc with
+    | @internal p vs bb blk u sym fn m₀ bt' σ m' bs eb _ _ _ _ _ _ _ _ _ _ hal _ hbp _ =>
+      obtain ⟨hn₀, hbt⟩ : m₀.next = m.next + 1 ∧ bt' = m.next := by
+        have := alloc_next m n al .untyped (.object true) .unit false; rw [hal] at this; exact this
+      have hn₁ := (bindParams_slots hbp).1
+      simp only [actsOf, List.mem_cons] at ha'
+      rcases ha' with rfl | ha'
+      · cases hb
+      · simp only [List.map_cons, List.mem_cons, frameAct] at ha'
+        rcases ha' with rfl | ha'
+        · simp only [Act.withRes, List.mem_append, List.mem_singleton] at hb
+          rcases hb with hb | rfl
+          · exact .inl ⟨a, List.mem_cons_self, hb⟩
+          · refine .inr ⟨by rw [hbt]; exact Nat.le_refl _,
+              by rw [hbt]; exact Nat.lt_of_lt_of_le (by rw [hn₀]; exact Nat.lt_succ_self _) hn₁, ?_⟩
+            intro x hx sl bb' hsl
+            simp only [actsOf, List.mem_cons, List.map_cons, frameAct] at hx
+            rcases hx with rfl | rfl | hx
+            · rcases (bindParams_slots hbp).2 sl bb' hsl with h | ⟨-, h1, -⟩
+              · cases h
+              · exact .inr (Nat.lt_of_lt_of_le (by rw [hn₀, hbt]; exact Nat.lt_succ_self _) h1)
+            · exact .inl ⟨_, List.mem_cons_self, hsl⟩
+            · exact .inl ⟨x, List.mem_cons_of_mem _ hx, hsl⟩
+        · exact .inl ⟨a', List.mem_cons_of_mem _ ha', hb⟩
+    | @external p vs bb blk sym m₁ abis m₂ m₃ m₃' bt' m₄ a₀ blkT w _ _ _ _ _ _ _ hta _ hec hrs hal hrv hbt =>
+      have hn : m.next ≤ m₃.next := ((OwnK.toAbiList hta).trans (OwnK.ofGrow ((Bridge.exposeClosure_grow hec).trans
+        (Bridge.revealShared_grow hrs)))).next
+      obtain ⟨hn₀, hbt'⟩ : m₃'.next = m₃.next + 1 ∧ bt' = m₃.next := by
+        have := alloc_next m₃ n al .untyped (.object true) .unit false; rw [hal] at this; exact this
+      have hfin : ((m₄.update bt' { blkT with shared := true }).pushView).next = m₃'.next := by
+        rw [(Bridge.Grow.pushView _).next]; exact (Bridge.reveal_grow hrv).next
+      simp only [actsOf, List.map_cons, List.mem_cons, frameAct] at ha'
+      rcases ha' with rfl | ha'
+      · simp only [Act.withRes, List.mem_append, List.mem_singleton] at hb
+        rcases hb with hb | rfl
+        · exact .inl ⟨a, List.mem_cons_self, hb⟩
+        · refine .inr ⟨by rw [hbt']; exact hn, by
+            show _ < ((m₄.update _ { blkT with shared := true }).pushView).next
+            rw [hfin, hn₀, hbt']; exact Nat.lt_succ_self _, ?_⟩
+          intro x hx sl bb' hsl
+          simp only [actsOf, List.mem_cons, List.map_cons, frameAct] at hx
+          rcases hx with rfl | hx
+          · exact .inl ⟨_, List.mem_cons_self, hsl⟩
+          · exact .inl ⟨x, List.mem_cons_of_mem _ hx, hsl⟩
+      · exact .inl ⟨a', List.mem_cons_of_mem _ ha', hb⟩
+    | placeRefused => cases ha'
+    | placeMemRefused => cases ha'
+  | endFull =>
+    simp only [actsOf, List.mem_cons] at ha'
+    rcases ha' with rfl | ha'
+    · cases hb
+    · exact .inl ⟨a', List.mem_cons_of_mem _ ha', hb⟩
+  | alloc => exact same (sameTmps_run rfl rfl rfl fun _ h => h)
+  | free => exact same (sameTmps_run rfl rfl rfl fun _ h => h)
+  | dynAlloc => exact same (sameTmps_run rfl rfl rfl fun _ h => h)
+  | alloca => exact same (sameTmps_run rfl rfl rfl fun _ h => h)
+  | jump ht =>
+    exact same (by obtain ⟨-, -, -, -, rfl⟩ := ht; exact sameTmps_run rfl rfl rfl fun _ h => h)
+  | branch _ _ ht =>
+    exact same (by obtain ⟨-, -, -, -, rfl⟩ := ht; exact sameTmps_run rfl rfl rfl fun _ h => h)
+  | @retInternal r first a dst body term a₁ stk m v _ _ =>
+    simp only [actsOf, List.mem_cons] at ha'
+    rcases ha' with rfl | ha'
+    · exact .inl ⟨a₁, by simp [actsOf, frameAct], (setDst_tmps' a₁ dst v) ▸ hb⟩
+    · exact .inl ⟨a', by simp [actsOf, ha'], hb⟩
+  | retOut => exact same (sameTmps_sub fun x hx => List.mem_cons_of_mem _ (acts_recordEv _ _ x hx))
+  | extRet => exact same (sameTmps_run rfl rfl (setDst_tmps' _ _ _).symm fun _ h => h)
+  | callIn =>
+    simp only [actsOf, List.mem_cons] at ha'
+    rcases ha' with rfl | ha'
+    · cases hb
+    · exact .inl ⟨a', acts_recordEv _ _ _ ha', hb⟩
+  | envIdle => exact same (sameTmps_sub fun _ h => h)
+  | envStep => exact same (sameTmps_sub fun _ h => by simpa [actsOf, frameAct] using h)
   | _ => cases ha'
 
 end
@@ -795,7 +1021,8 @@ theorem priv_bind (hS : SymBelow gs n₀) {b : BlockId} (hb0 : n₀ ≤ b) {log 
     (hb : (memOf s).next ≤ b) (h : Priv noSlot b s) (hO : Owned b s') : Priv candSlot b s' := by
   obtain ⟨body, term, a', stk, m', rfl, hE⟩ := hE
   obtain ⟨a'', ha'', sl, hsl, hcand⟩ := hO
-  rcases hE with ⟨dst, g, sig, args, body₀, term₀, a₀, stk₀, m₀, rfl, hstk⟩ | ⟨stk₀, m₀, ev, rfl, hstk⟩
+  rcases hE with ⟨dst, g, sig, args, body₀, term₀, a₀, stk₀, m₀, rfl, hstk⟩ |
+    ⟨dst, g, sig, n, al, args, bt, body₀, term₀, a₀, stk₀, m₀, rfl, hstk⟩ | ⟨stk₀, m₀, ev, rfl, hstk⟩
   · obtain ⟨hm, hA, hF⟩ := priv_run.mp h
     have hargs : ∀ s ∈ argsSlots args, s ∉ candSlots a₀.fn := fun s hs hc' =>
       code_op hc hc' (by rw [escSlots_none rfl]; simp [instrSlots, hs])
@@ -838,6 +1065,52 @@ theorem priv_bind (hS : SymBelow gs n₀) {b : BlockId} (hb0 : n₀ ≤ b) {log 
     | op hcl => exact absurd hcl (by simp [VerifiedCC.IR.Cfg.isCall])
     | vol hv => simp [Cfg.isVol] at hv
     | atomVol hv => simp [Instr.isAtomic] at hv
+  · obtain ⟨hm, hA, hF⟩ := priv_run.mp h
+    have hargs : ∀ s ∈ argsSlots args, s ∉ candSlots a₀.fn := fun s hs hc' =>
+      code_inst hc (fun _ h => by cases h) hc' (by simp [instSlots, hs])
+    have hoth : ∀ x ∈ actsOf (.run body term a' stk m'), x ≠ a' →
+        ∀ s, x.slots s ≠ some b := by
+      intro x hx hne s' hs'
+      subst hstk
+      simp only [actsOf, List.map_cons, List.mem_cons] at hx
+      rcases hx with rfl | rfl | hx
+      · exact hne rfl
+      · exact (hA.slots s' hs').elim
+      · obtain ⟨fr, hfr, rfl⟩ := List.mem_map.mp hx
+        exact ((hF fr hfr).slots s' hs').elim
+    cases hs with
+    | callMem hcs =>
+      cases hcs with
+      | @internal p vs bb blk u sym fn m₁ bt' σ m₂ bs eb _ hev _ _ _ _ _ _ _ _ hal _ hbp _ =>
+        have hvs := act_evalList noSlot_cand hS hb0 hA hargs hev
+        obtain ⟨-, hσ⟩ := bindParams_slots hbp
+        have hown : a'' = Act.start u fn σ bs (.ptr (.blk bt' 0 .whole) :: vs) :=
+          Classical.byContradiction fun hne => hoth a'' ha'' hne sl hsl
+        subst hown
+        obtain ⟨hn₀, hbt⟩ : m₁.next = m₀.next + 1 ∧ bt' = m₀.next := by
+          have := alloc_next m₀ n al .untyped (.object true) .unit false; rw [hal] at this; exact this
+        have hb₁ : m₁.next ≤ b := by
+          rcases hσ sl b hsl with h' | ⟨-, h1, -⟩
+          · cases h'
+          · exact h1
+        have hne : bt' ≠ b := by
+          intro e; rw [← e, hn₀, hbt] at hb₁; exact Nat.not_succ_le_self _ hb₁
+        have hvs' : ∀ v ∈ (Val.ptr (.blk bt' 0 .whole) :: vs), ¬ ValRef b v := by
+          intro v hv
+          rcases List.mem_cons.1 hv with rfl | hv
+          · exact not_ptrBlock_blk hne
+          · exact hvs v hv
+        have hm₁ : MemOK m₁ b := by
+          have := alloc_ok hm n al .untyped true .unit false; rw [hal] at this; exact this
+        have hm₂ := bindParams_ok hbp hm₁ fun v hv => hvs' v (slotArgs_mem hv)
+        refine priv_run.mpr ⟨hm₂, ⟨start_unref _ hvs', (fun x hx => by cases hx), fun s hs => ?_⟩, ?_⟩
+        · show s ∈ candSlots fn
+          rw [bindParams_inj hbp b (fun _ h => by cases h) hb₁ s sl hs hsl]; exact hcand
+        · intro fr hfr
+          rcases List.mem_cons.mp hfr with rfl | hfr
+          · exact (⟨Temps.set_unref hA.temps _ (not_ptrBlock_blk hne), hA.va, hA.slots⟩ :
+              ActOK noSlot b (a₀.withRes dst bt')).mono fun _ _ h => h.elim
+          · exact (hF fr hfr).mono fun _ _ h => h.elim
   · obtain ⟨hm, hF⟩ := priv_wait.mp h
     have hoth : ∀ x ∈ actsOf (.run body term a' stk m'), x ≠ a' → ∀ s, x.slots s ≠ some b := by
       intro x hx hne s' hs'

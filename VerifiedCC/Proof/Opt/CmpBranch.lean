@@ -566,6 +566,69 @@ theorem CbOk.callStep_fwd {log : List C.Event} {a : Act} {ρ : Temps}
     exact ⟨_, .placeRefused (by rw [hf]; exact hp) (by rw [hv]; exact hvs) hn hb ha hkd
       (by rw [hK.decls]; exact hsig) hsa habi hl hx hno⟩
 
+/-- **A call returning in memory of the output is the input's.** -/
+theorem CbOk.callMemStep_back {log : List C.Event} {a : Act} {ρ : Temps} (hA : Agree En a ρ)
+    {dst : Temp .ptr} {f : Callee} {sig : Sig} {n al : Nat} {args : List AExpr} {body' : List Inst} {term' : Term}
+    {body : List Inst} {term : Term} {stk' stk : List Frame} {m : C.Mem} {l : Option C.Event} {t' : State}
+    (hu : ∀ y ∈ (Inst.callMem dst f sig n al args).uses, ρ y = a.temps y)
+    (hC : CRel En a.unit a.fn body' term' body term) (hS : StkRel En stk' stk)
+    (h : CallMemStep instrSem gs' log (tAct En a ρ) dst f sig n al args body' term' stk' m l t') :
+    ∃ s', CallMemStep instrSem gs log a dst f sig n al args body term stk m l s' ∧ SR En t' s' := by
+  simp only [Inst.uses, List.mem_append] at hu
+  have hf := hK.callee (fun y hy => hu y (.inl hy))
+  have hv := hK.evalArgs args (fun y hy => hu y (.inr hy))
+  have hres : ∀ bt, FrRel En (.internal none body' term' ((tAct En a ρ).withRes dst bt))
+      (.internal none body term (a.withRes dst bt)) := fun bt =>
+    FrRel.internal (a := a.withRes dst bt) (agree_set hA _ _) hC
+  cases h with
+  | @internal p vs b blk u sym fn' m₀ bt σ m' bs eb' hp hvs hn hb ha hkd hfn hva hs hi hal hcons hbp he =>
+    rw [hf] at hp; rw [hv] at hvs
+    rw [hK.funcIn] at hfn
+    obtain ⟨fn, hfn', rfl⟩ := Option.map_eq_some_iff.mp hfn
+    rw [cbF_entry, block_cbF] at he
+    obtain ⟨eb, he', rfl⟩ := Option.map_eq_some_iff.mp he
+    refine ⟨_, .internal hp hvs hn hb ha hkd hfn' hva hs hi hal hcons (bindParams_cbF.mp hbp) he', ?_⟩
+    rw [start_eq']
+    exact .run (fun _ _ => rfl) (crel_block (a := Act.start u fn σ bs _) he') (.cons (hres bt) hS)
+  | external hp hvs hn hb ha hkd hsig habi hl hx hrs hal hrv hbt =>
+    rw [hf] at hp; rw [hv] at hvs
+    rw [hK.decls] at hsig
+    exact ⟨_, .external hp hvs hn hb ha hkd hsig habi hl hx hrs hal hrv hbt,
+      .wait (.cons (FrRel.pending (a := a.withRes dst _) (agree_set hA _ _) hC) hS)⟩
+  | placeRefused hp hvs hn hb ha hkd hsig hsa habi hl hx hno =>
+    rw [hf] at hp; rw [hv] at hvs
+    rw [hK.decls] at hsig
+    exact ⟨_, .placeRefused hp hvs hn hb ha hkd hsig hsa habi hl hx hno, .refused⟩
+  | placeMemRefused hp hvs hn hb ha hkd hsig habi hl hx hrs hal hno =>
+    rw [hf] at hp; rw [hv] at hvs
+    rw [hK.decls] at hsig
+    exact ⟨_, .placeMemRefused hp hvs hn hb ha hkd hsig habi hl hx hrs hal hno, .refused⟩
+
+/-- **A call returning in memory of the input is one of the output.** -/
+theorem CbOk.callMemStep_fwd {log : List C.Event} {a : Act} {ρ : Temps}
+    {dst : Temp .ptr} {f : Callee} {sig : Sig} {n al : Nat} {args : List AExpr} {body' : List Inst} {term' : Term}
+    {body : List Inst} {term : Term} {stk' stk : List Frame} {m : C.Mem} {l : Option C.Event} {s' : State}
+    (hu : ∀ y ∈ (Inst.callMem dst f sig n al args).uses, ρ y = a.temps y)
+    (h : CallMemStep instrSem gs log a dst f sig n al args body term stk m l s') :
+    ∃ t', CallMemStep instrSem gs' log (tAct En a ρ) dst f sig n al args body' term' stk' m l t' := by
+  simp only [Inst.uses, List.mem_append] at hu
+  have hf := hK.callee (fun y hy => hu y (.inl hy))
+  have hv := hK.evalArgs args (fun y hy => hu y (.inr hy))
+  cases h with
+  | @internal p vs b blk u sym fn m₀ bt σ m' bs eb hp hvs hn hb ha hkd hfn hva hs hi hal hcons hbp he =>
+    exact ⟨_, .internal (u := u) (fn := cbF (En u fn) fn) (eb := cbB (En u fn) fn eb) (by rw [hf]; exact hp)
+      (by rw [hv]; exact hvs) hn hb ha hkd (by rw [hK.funcIn, hfn]; rfl) hva hs hi hal hcons (bindParams_cbF.mpr hbp)
+      (by rw [cbF_entry, block_cbF, he]; rfl)⟩
+  | external hp hvs hn hb ha hkd hsig habi hl hx hrs hal hrv hbt =>
+    exact ⟨_, .external (by rw [hf]; exact hp) (by rw [hv]; exact hvs) hn hb ha hkd (by rw [hK.decls]; exact hsig)
+      habi hl hx hrs hal hrv hbt⟩
+  | placeRefused hp hvs hn hb ha hkd hsig hsa habi hl hx hno =>
+    exact ⟨_, .placeRefused (by rw [hf]; exact hp) (by rw [hv]; exact hvs) hn hb ha hkd
+      (by rw [hK.decls]; exact hsig) hsa habi hl hx hno⟩
+  | placeMemRefused hp hvs hn hb ha hkd hsig habi hl hx hrs hal hno =>
+    exact ⟨_, .placeMemRefused (by rw [hf]; exact hp) (by rw [hv]; exact hvs) hn hb ha hkd
+      (by rw [hK.decls]; exact hsig) habi hl hx hrs hal hno⟩
+
 end
 
 /-! ## Instructions -/
@@ -676,6 +739,18 @@ theorem CbOk.inst_back {E : C.EnvSpec} {log : List C.Event} {a : Act} {ρ : Temp
     | allocaUB h1 =>
       rw [hK.evalE n hn] at h1
       exact ⟨_, .allocaUB h1, .wrong⟩
+  | callMem dst f sig n al args =>
+    cases h with
+    | callMem hc =>
+      obtain ⟨s', hs, hr⟩ := hK.callMemStep_back hA hu hC hS hc
+      exact ⟨_, .callMem hs, hr⟩
+    | callMemUB hn =>
+      refine ⟨_, .callMemUB ?_, .wrong⟩
+      rintro ⟨l, s', hc⟩
+      exact hn ⟨l, _, (hK.callMemStep_fwd (body' := rest') (term' := term') (stk' := stk') hu hc).choose_spec⟩
+  | endFull =>
+    cases h with
+    | endFull => exact ⟨_, .endFull, SR.run' _ ρ rfl hA hC hS⟩
 
 end
 
@@ -989,6 +1064,19 @@ theorem CbOk.inst_fwd {E : C.EnvSpec} {log : List C.Event} {a : Act} {ρ : Temps
     cases h with
     | alloca h1 h2 => exact ⟨_, _, .alloca (by rw [hK.evalE n hn]; exact h1) h2⟩
     | allocaUB h1 => exact ⟨_, _, .allocaUB (by rw [hK.evalE n hn]; exact h1)⟩
+  | callMem dst f sig n al args =>
+    cases h with
+    | callMem hc =>
+      obtain ⟨t', ht⟩ := hK.callMemStep_fwd (body' := rest') (term' := term') (stk' := stk') (ρ := ρ) hu hc
+      exact ⟨_, _, .callMem ht⟩
+    | callMemUB hn =>
+      refine ⟨_, _, .callMemUB ?_⟩
+      rintro ⟨l, t', hc⟩
+      obtain ⟨s', hs, -⟩ := hK.callMemStep_back hA hu hC hS hc
+      exact hn ⟨l, s', hs⟩
+  | endFull =>
+    cases h with
+    | endFull => exact ⟨_, _, .endFull⟩
 
 theorem CbOk.wait_fwd {E : C.EnvSpec} {log : List C.Event} {stk' stk : List Frame} {m : C.Mem}
     {l : Option C.Event} {s' : State} (hS : StkRel En stk' stk)

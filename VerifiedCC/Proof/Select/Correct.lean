@@ -83,8 +83,9 @@ theorem itemOK (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF gs) 
     itemOK_lift rfl (Cfg.FStep.free (by
       simp [Cfg.FAct.dynOf, Cfg.FAct.isDynSlot, (fn_facts hgs hB.act.mem).2.dyns]))
       (itemOK hgs hwf (hB.tail rfl))
-  | .dynAlloc .. :: b, hB | .alloca .. :: b, hB => by
-    -- `instExtra` refuses the dynamic allocations (milestone 9, interim).
+  | .dynAlloc .. :: b, hB | .alloca .. :: b, hB | .callMem .. :: b, hB | .endFull :: b, hB => by
+    -- `instExtra` refuses the dynamic allocations (milestone 9, interim)
+    -- and the memory calls (Quake Q5 PR C2-low-3).
     obtain ⟨l, blk, hlb, hib⟩ := hB.body.head
     have hx := (fn_facts hgs hB.act.mem).2.insts _ hlb _ hib
     simp [instExtra] at hx

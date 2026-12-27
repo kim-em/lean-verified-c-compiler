@@ -141,6 +141,10 @@ structure ActRel (FL : FlatLayout) (ta : TA) (m : Mem) (a : Cfg.Act) (fa : FAct)
   /-- A variadic activation's areas have no declared type (`IR.vaEntryMem`). -/
   vaTy : ∀ vf, a.va = some vf → ∀ b ∈ a.live, (b = vf.reg ∨ b = vf.ovf) → ∀ blk, m.blocks b = some blk →
     blk.ty = .untyped
+  /-- No result object of a call whose result is returned in memory
+(`Cfg.Act.tmps`; interim, as `StaticInst`, until Quake Q5 PR C2-low-3):
+a return frees the slot instances alone (`Cfg.Act.retAll_of_tmps`). -/
+  tmps : a.tmps = []
 
 /-- Each live instance of an activation is a live object. -/
 theorem ActRel.live_obj {FL : FlatLayout} {ta : TA} {m : Mem} {a : Cfg.Act} {fa : FAct} (h : ActRel FL ta m a fa)
@@ -249,6 +253,7 @@ theorem ActRel.keeps {FL : FlatLayout} {ta : TA} {m m' : Mem} {a : Cfg.Act} {fa 
     cases hb : m.blocks b with
     | none => rw [hk.gone b hb] at hb'; cases hb'
     | some blk => rw [hk.ty b blk blk' hb hb']; exact h.vaTy vf hv b hl hr blk hb
+  tmps := h.tmps
 
 theorem StackRel.keeps {FL : FlatLayout} {ta : TA} {m m' : Mem} (he : MemExt ta ta m m') (hk : Keeps m m') :
     ∀ {stk fstk}, StackRel FL ta m stk fstk → StackRel FL ta m' stk fstk
@@ -329,7 +334,7 @@ theorem op_sim {gs : List Cfg.Unit} {FL : FlatLayout} {ta : TA} (E : EnvSpec) {f
       rw [hf] at heq; cases heq
       have h0 := ha.keeps hext hk
       refine .inr ⟨rfl, _, Step.op (R := instrSem) hi hv hs, rfl, rfl, hI', hsr.ext hext,
-        ⟨h0.unit, h0.fn, h0.frame, hρ', h0.slots, h0.live, h0.liveNodup, h0.slotLive, h0.va, h0.slotTy, h0.vaTy⟩, hst.keeps hext hk, hfi.keeps hk⟩
+        ⟨h0.unit, h0.fn, h0.frame, hρ', h0.slots, h0.live, h0.liveNodup, h0.slotLive, h0.va, h0.slotTy, h0.vaTy, h0.tmps⟩, hst.keeps hext hk, hfi.keeps hk⟩
     · exact .inl (bad hex)
   | instrWrong _ _ _ hf =>
     by_cases hex : ∃ ρ' m', InstrStep (a.ctx gs) a.temps i m ρ' m'

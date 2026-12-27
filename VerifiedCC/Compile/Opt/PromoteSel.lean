@@ -153,6 +153,8 @@ def instSlots : Inst → List SlotId
   | .alloc _ | .free _ => []
   | .dynAlloc _ n dims => slotsOf n ++ dims.flatMap slotsOf
   | .alloca _ n => slotsOf n
+  | .callMem _ f _ _ _ args => calleeSlots f ++ argsSlots args
+  | .endFull => []
 
 def termSlots : Term → List SlotId
   | .jump e => argsSlots e.args

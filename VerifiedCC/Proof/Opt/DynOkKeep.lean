@@ -120,6 +120,7 @@ theorem instUses_map (fn : SymRef) (i : Inst) :
   | op i => exact congrArg slotsOf this
   | alloc | free => rfl
   | dynAlloc | alloca => simp [Compile.Opt.mapInst, DynOk.instUses, hk, List.flatMap_map]
+  | callMem | endFull => rfl
 
 theorem instStep_map (isD : SlotId → Bool) (fn : SymRef) (S : List SlotId) (i : Inst) :
     DynOk.instStep isD fn S (Compile.Opt.mapInst k i) = DynOk.instStep isD fn S i := by
@@ -204,6 +205,9 @@ theorem instStep_rwInst (isD : SlotId → Bool) (fn : SymRef) (N : Nat) (σ : En
     | op i => simp only [rwInst, DynOk.instUses, instrRefs_renI]
     | alloc | free => rfl
     | dynAlloc | alloca => simp only [rwInst, DynOk.instUses, exprRefs_renE, List.flatMap_map]
+    | callMem _ f _ _ _ _ =>
+      cases f <;> simp [rwInst, DynOk.instUses, instRefs, renCallee, renA, exprRefs_renE, List.flatMap_map]
+    | endFull => rfl
   unfold DynOk.instStep
   rw [hu]
   cases i <;> rfl

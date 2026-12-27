@@ -41,6 +41,8 @@ def instSlots : Cfg.Inst → List SlotId
   | .alloc _ | .free _ => []
   | .dynAlloc _ n dims => exprSlots n ++ dims.flatMap exprSlots
   | .alloca _ n => exprSlots n
+  | .callMem dst f sig _ _ args => instrSlots (.call (some ⟨.ptr, dst⟩) f sig args)
+  | .endFull => []
 
 def termSlots : Cfg.Term → List SlotId
   | .jump e => argsSlots e.args
@@ -376,7 +378,7 @@ theorem selBody_slots : ∀ (is : List Cfg.Inst) (k : Nat), SlotsIn (selBody opt
     refine SlotsIn.append ?_ ((selBody_slots is _).mono sub_r)
     cases i with
     | op i => exact (selInstr_slots i k).mono sub_l
-    | alloc _ | free _ | dynAlloc _ _ _ | alloca _ _ => exact .nil
+    | alloc _ | free _ | dynAlloc _ _ _ | alloca _ _ | callMem _ _ _ _ _ _ | endFull => exact .nil
 
 theorem selBlock_slots (b : Cfg.Block) (k : Nat) : ∀ s ∈ (selBlock opt cb va b k).1.slots, s ∈ blockSlots b := by
   intro s hs
@@ -576,11 +578,13 @@ theorem isDyn_of_scaleOkB {f : Cfg.Func} {i : IR.Instr} (h : scaleOkB f i = true
 the arguments have the parameter types, the destination the result
 type). A volatile access is selected by its fixed rule since volatile
 part (c)'s c-1b-ii. Milestone 9's dynamic allocations (`dynAlloc`,
-`alloca`) are refused until milestone 9's PR 5 selects them (interim). -/
+`alloca`) are refused until milestone 9's PR 5 selects them (interim),
+and so are the forms of a call whose result is returned in memory
+(`callMem`, `endFull`) until Quake Q5 PR C2-low-3. -/
 def instExtra (f : Cfg.Func) : Cfg.Inst → Bool
   | .op i => scaleOkB f i && i.sigOk
   | .alloc _ | .free _ => true
-  | .dynAlloc .. | .alloca .. => false
+  | .dynAlloc .. | .alloca .. | .callMem .. | .endFull => false
 
 /-- A branch passes only temporaries to its blocks' parameters: both
 edges' arguments are computed before the branch, so they must be defined
@@ -670,7 +674,7 @@ theorem scaleOkB_of_scaleOkI {f : Cfg.Func} {i : IR.Instr} (h : scaleOkI i = tru
 def instExtraI : Cfg.Inst → Bool
   | .op i => scaleOkI i && i.sigOk
   | .alloc _ | .free _ => true
-  | .dynAlloc .. | .alloca .. => false
+  | .dynAlloc .. | .alloca .. | .callMem .. | .endFull => false
 
 theorem instExtra_of_instExtraI {f : Cfg.Func} {i : Cfg.Inst} (h : instExtraI i = true) : instExtra f i = true := by
   cases i with

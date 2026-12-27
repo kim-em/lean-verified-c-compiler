@@ -279,6 +279,8 @@ def selInst (opt : List Rule) (va : VaOffs) : Cfg.Inst → Nat → List Mx.Instr
   | .alloc ss, k => (fixedFor .alloc).lower (ET opt) ss k
   | .free ss, k => (fixedFor .free).lower (ET opt) ss k
   | .dynAlloc .., k | .alloca .., k => (fixedFor .dyn).lower (ET opt) () k
+  -- Quake Q5 PR C2-low-2a: refused as the dynamic forms are, until PR C2-low-3.
+  | .callMem .., k | .endFull, k => (fixedFor .dyn).lower (ET opt) () k
 
 /-- The comparison an expression is at its root, if it is one (`Expr.cmp`):
 its operands' width and signedness, its operator and its operands. -/
@@ -627,6 +629,8 @@ def instTemps : Cfg.Inst → List (Nat × Sty)
   | .alloc _ | .free _ => []
   | .dynAlloc _ n dims => n.temps ++ dims.flatMap (·.temps)
   | .alloca x n => (x.idx, .ptr) :: n.temps
+  | .callMem dst f _ _ _ args => (dst.idx, .ptr) :: f.temps ++ args.flatMap (·.2.temps)
+  | .endFull => []
 
 /-- The temporaries a block mentions: its parameters, its instructions'
 and its terminator's. -/
