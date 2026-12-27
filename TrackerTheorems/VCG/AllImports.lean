@@ -85,6 +85,8 @@ import TrackerTheorems.VCG.HeapStep
 import TrackerTheorems.VCG.HeapIte
 import TrackerTheorems.VCG.Examples.HeapAmb
 import TrackerTheorems.VCG.HeapAssign
+import TrackerTheorems.VCG.HeapAssignPtr
+import TrackerTheorems.VCG.Examples.HeapAssignPtr
 import TrackerTheorems.VCG.AsgCmpV
 import TrackerTheorems.VCG.AsgCmpS
 import TrackerTheorems.VCG.Examples.AsgCmp
