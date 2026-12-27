@@ -7,7 +7,7 @@ import TrackerTheorems.VCG.PermsetRules
 import TrackerTheorems.VCG.IncLt
 import TrackerTheorems.VCG.CompoundLt
 
-/-! # `sp->f = 3;`, `++sp->g;` and `sp->h += x;` through a pointer static
+/-! # `sp->f = 0;`, `++sp->g;` and `sp->h += x;` through a pointer static
 
 The static `sp` holds a block pointer to a structure in a block `b`
 below the frame's entry memory's `next` (nauty's `stats`, pointing to
@@ -32,7 +32,9 @@ abbrev spF (sym : String) (tp t' dt tf : QualType) (l l' l₀ lf : SrcPos) (f₁
   .mk (.member (.mk (.deref (.mk (.conv .lvalue (.mk (.var (.global sym none)) tp .lvalue l) f₁ f₂ rp) t' cat l') sb)
     dt .lvalue l₀) c i) tf .lvalue lf
 
-/-- **`sp->f = 3;`** for an integer member `f` (`stats->numnodes = 0;`). -/
+/-- **`sp->f = 0;`** for an integer member `f` (`stats->numnodes = 0;`,
+nauty.c:472), the constant converted to the member's type as by
+assignment, as the frontend elaborates it (C17 6.5.16.1p2). -/
 example (hIK : IKeep I K) (hF : FrB heap L m₀ A S M)
     (hres : L.resolve A.unit sym = some bS) (ht : ptrTy tp = true)
     (hd : declVol ⟨L, A⟩ (.global sym none) = false)
@@ -43,14 +45,14 @@ example (hIK : IKeep I K) (hF : FrB heap L m₀ A S M)
     (hit : intTy tf = true) {n : Nat} {sg : Bool} {al : Nat}
     (hfa : accessOf L.target (L.enums A.unit) tf = some (.int n sg, al)) (hs : SlotAt M b (off + mb.offset) n al)
     (hb : b < m₀.next) (hKb : ¬ K b) (hK : ∀ b, K b → b < m₀.next)
-    {ty : QualType} {cat' : ValueCat} {loc : SrcPos}
-    (hv : pureVal ⟨L, A⟩ M (.mk (.intConst 3) ty .rvalue loc) = some 3)
+    {t₀ : QualType} {cat' : ValueCat} {loc l₃ : SrcPos} {cf ff : Bool} {rc : List ConvKind}
+    (hv : pureVal ⟨L, A⟩ M (.mk (.conv .assign (.mk (.intConst 0) t₀ .rvalue l₃) cf ff rc) tf .rvalue loc) = some 0)
     (hI : I (.stmt (.expr (.mk (.assign (spF sym tp t' dt tf l l' l₀ lf f₁ f₂ rp cat sb c i)
-      (.mk (.intConst 3) ty .rvalue loc)) tf cat' loc)) k A stk M, log))
-    (h : ∀ M', FrB heap L (VerifiedCC.Logic.setMem m₀ b (off + mb.offset) ((bytesOfInt n 3).map AByte.int)) A S M' →
+      (.mk (.conv .assign (.mk (.intConst 0) t₀ .rvalue l₃) cf ff rc) tf .rvalue loc)) tf cat' loc)) k A stk M, log))
+    (h : ∀ M', FrB heap L (VerifiedCC.Logic.setMem m₀ b (off + mb.offset) ((bytesOfInt n 0).map AByte.int)) A S M' →
       I (.stmt .null k A stk M', log) → Reach (openLTS L E) I W Q (.stmt .null k A stk M', log)) :
     Reach (openLTS L E) I W Q (.stmt (.expr (.mk (.assign (spF sym tp t' dt tf l l' l₀ lf f₁ f₂ rp cat sb c i)
-      (.mk (.intConst 3) ty .rvalue loc)) tf cat' loc)) k A stk M, log) :=
+      (.mk (.conv .assign (.mk (.intConst 0) t₀ .rvalue l₃) cf ff rc) tf .rvalue loc)) tf cat' loc)) k A stk M, log) :=
   reach_vcg_assignLtS hIK hF
     (asgL_int (locVal_memberStatic hres ht hd hacc hc hmb hsz hle hadd) (volFree_memberDerefVar _) hit hfa hs hv)
     hb StoreOK.ints hKb hK hI fun M' hF' _ hI' => h M' hF' hI'
