@@ -8,13 +8,15 @@ import TrackerTheorems.VCG.HeapAssign
 # Heap conditions with `&&`, `||` and `!`
 
 A condition built with `&&`, `||` and `!` from leaves of the fragment
-(`HCond`), each leaf a pure integer expression (`hleaf`: `condPure`, and
-not of pointer type), reading through the pointer cells `E`: nauty's
+(`HCond`), each leaf passing the syntactic filter `hleaf` (`condPure`,
+and not of pointer type: no pointer comparison and no pointer operand),
+reading through the pointer cells `E`: nauty's
 `hint >= 0 && ptn[hint] > level && (hint == 0 || ptn[hint-1] <= level)`.
-It runs to the value `condVal` gives it in the view (`reach_heap_condI`),
-in a real memory of the run (`HInv`), evaluating the second operand of
-`&&` and `||` only when the first does not decide (C17 6.5.13p4,
-6.5.14p4): `ptn[hint]` is not read when `hint < 0`.
+Given a value `condVal` gives it in the view (each leaf it evaluates
+then has an integer `pureVal` there), it runs to that value
+(`reach_heap_condI`), in a real memory of the run (`HInv`), evaluating
+the second operand of `&&` and `||` only when the first does not decide
+(C17 6.5.13p4, 6.5.14p4): `ptn[hint]` is not read when `hint < 0`.
 
 `HCE` is `CE` (`VerifiedCCLogic/Cond.lean`) over the view: its pure
 parts are real trees related (`RRel`) to partly evaluated trees of the
@@ -44,9 +46,10 @@ namespace VerifiedCC.Logic.VCG
 
 /-! ### Conditions -/
 
-/-- **A leaf of a heap condition**: a pure integer expression as a
-condition (`condPure`), not of pointer type, so that its value as a
-condition and as an operand of `!`, `&&` or `||` is its pure value
+/-- **A leaf of a heap condition**, a syntactic filter: `condPure` (no
+pointer comparison, `&&` or `||`, and no `!` of such or of a non-integer
+operand) and not of pointer type, so that its value as a condition and
+as an operand of `!`, `&&` or `||` is its pure value, if any
 (`hleaf_condVal`, `hleaf_opVal`). -/
 def hleaf (e : Ast.Expr) : Bool :=
   condPure e && match e.ty.ty with
@@ -223,11 +226,11 @@ theorem HCE.reads {e : Ast.Expr} {r : RExpr} (h : HCE E X V e r) : Reads r.touch
   | andR _ _ _ hf _ ih => simpa [RExpr.touched] using reads_append hf ih
   | orR _ _ hf _ ih => simpa [RExpr.touched] using reads_append hf ih
 
-/-- **A position of a partly evaluated heap condition**: a redex
-strictly inside a pure part, related to a partly evaluated redex of the
-view, whose step there, mirrored by the real one, gives a partly
-evaluated heap condition of less work; or a partly evaluated heap
-condition, whose replacement by another gives one. -/
+/-- **A position of a partly evaluated heap condition**: a position
+strictly inside a pure part, related to a position of the view's
+partly evaluated tree, where a step of the view, mirrored by a real one,
+gives a partly evaluated heap condition of less work; or a partly
+evaluated heap condition, whose replacement by another gives one. -/
 theorem plug_HCE {r r₀ x r' : RExpr} (hp : Plug r r₀ x r') :
     ∀ {e}, HCE E X V e r →
       (∃ rv₀ e₀, RRel E r₀ rv₀ ∧ PE X V e₀ rv₀ ∧

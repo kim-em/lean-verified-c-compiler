@@ -15,16 +15,26 @@ block `b`, an array of `len` `int`s `f` (`IntsAt`); `i` and `lvl` are
 rules of `HeapCond.lean` take the statement to the branch that value
 picks:
 
-* `p[0] < p[1] && p[1] < p[2]` (`if`, `reach_vcg_iteToC`);
+* `p[0] < p[1] && p[1] < p[2]` (`if`, `reach_vcg_iteToC`), and, with
+  only two elements and `p[0] >= p[1]`, the same test without `p[2]`;
 * `p[0] < p[1] || p[1] < p[2]` (`while`, `reach_vcg_whileToC`);
 * `!(p[0] < lvl)` (`for`, `reach_vcg_forToC`);
-* `i >= 0 && p[i] > lvl` with `i == -1` (targetcell's hint test): the
-  right operand, a read before the array with no value in the view
-  (`scR_none`), is not evaluated, and the `if` takes its else branch;
+* `i >= 0 && p[i] > lvl` with `i == -1`, the first two conjuncts of
+  targetcell's hint test: the right operand, a read before the array
+  with no value in the view (`scR_none`), is not evaluated, and the `if`
+  takes its else branch;
+* targetcell's whole hint test,
+  `(i >= 0 && p[i] > lvl) && (i == 0 || p[i-1] <= lvl)`, with `i == 0`
+  and `p[0] > lvl`: true, without evaluating `p[i-1]`;
+* targetcell's deep scan, `for (; i < n && p[i] <= lvl; ) ..`, with
+  `i == n`: the loop ends without evaluating `p[i]`;
 * `do ; while (p[0] > lvl);` with `p[0] <= lvl`: the body runs once
-  (`reach_vcg_doTo`), and with `0 <= lvl && p[0] > lvl` (`reach_vcg_doToC`);
-* `do body while (p[i] > lvl);` from `i == 0`, with `body` taking `i`
-  to `i + 1` (a premise) and `p[1] > lvl >= p[2]`: the body runs twice.
+  (`reach_vcg_doTo`);
+* `do ; while (0 <= lvl && p[0] > lvl);` with `p[0] <= lvl`: the body
+  runs once (`reach_vcg_doToC`);
+* `do body while (p[i] > lvl);` from `i == 0`, with `p[1] > lvl >= p[2]`
+  and a premise for `body`'s two runs, from `i == 0` and `i == 1`, each
+  taking `i` to `i + 1`: the two tests, true then false.
 
 Each leaf's `hleaf` is discharged by `rfl` or `decide`.
 -/
@@ -180,8 +190,25 @@ example (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) (h : Arr L A S M sp b len
   rw [ite_bool] at hI' ⊢
   exact hk m₀' M' hF' hE₁ hI'
 
-/-- **`while (p[0] < p[1] || p[1] < p[2]) body`**: the body runs
-exactly when one holds. -/
+/-- **`if (p[0] < p[1] && p[1] < p[2]) t else e` over two elements**,
+with `p[1] <= p[0]`: the else branch, without evaluating `p[2]`, past
+the array. -/
+example (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) (h : Arr L A S M sp b len f) (h2 : 2 ≤ len) {t e : Stmt}
+    (h10 : f 1 ≤ f 0) (hI : I (.stmt (.ite (andE (c01 l) (c12 l) l) t e) k A stk M, log))
+    (hk : ∀ m₀' M', FrB heap L m₀' A S M' → HCells M' (cells sp.b b) →
+      I (.stmt e k A stk M', log) → Reach (openLTS L E') I W Q (.stmt e k A stk M', log)) :
+    Reach (openLTS L E') I W Q (.stmt (.ite (andE (c01 l) (c12 l) l) t e) k A stk M, log) := by
+  have h0 := h.idx hF (e := cI 0 l) (l := l) (k := 0) rfl (by omega)
+  have h1 := h.idx hF (e := cI 1 l) (l := l) (k := 1) rfl (by omega)
+  have hv : condVal ⟨L, A⟩ (hview M (cells sp.b b)) (andE (c01 l) (c12 l) l) = some 0 := by
+    rw [condVal_logAndH hc12 (by rw [hleaf_condVal rfl, pv_cmp h0 h1 rfl rfl])]
+    simp [cmpNum, Int.not_lt.mpr h10]
+  refine reach_vcg_iteToC hIK hF h.hcells (.logAnd hc01 hc12) hv hI fun m₀' M' hF' _ _ _ _ _ _ hE₁ hI' => ?_
+  simp only [ne_eq, not_true_eq_false, ↓reduceIte] at hI' ⊢
+  exact hk m₀' M' hF' hE₁ hI'
+
+/-- **`while (p[0] < p[1] || p[1] < p[2]) body`**: the body runs when
+at least one comparison holds, and the loop ends when neither does. -/
 example (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) (h : Arr L A S M sp b len f) (h3 : 3 ≤ len) {body : Stmt}
     (hI : I (.stmt (.while (orE (c01 l) (c12 l) l) body) k A stk M, log))
     (ht : ∀ m₀' M', FrB heap L m₀' A S M' → HCells M' (cells sp.b b) → (f 0 < f 1 ∨ f 1 < f 2) →
@@ -235,13 +262,13 @@ variable {L : Linked} {E' : EnvSpec} {I W Q : State × List Event → Prop} {K :
   {heap : Bool} {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem} {k : Cont} {stk : List Frame}
   {sp : Slot} {b : BlockId} {len : Nat} {f : Nat → Int} {l : SrcPos}
 
-/-- `p[i] > lvl`, the right operand of the hint test. -/
+/-- `p[i] > lvl`, the right operand of `scC`. -/
 abbrev scR (l : SrcPos) : Ast.Expr := cmpE .gt (at' (rd "i" tI l) l) (rd "lvl" tI l) l
-/-- `i >= 0 && p[i] > lvl`. -/
+/-- `i >= 0 && p[i] > lvl`, the first two conjuncts of targetcell's
+hint test. -/
 abbrev scC (l : SrcPos) : Ast.Expr := andE (cmpE .ge (rd "i" tI l) (cI 0 l) l) (scR l) l
 
-/-- **`p[-1]` has no value in the view**: the pointer arithmetic leaves
-the block, so the right operand, evaluated, would have none. -/
+/-- A comparison whose first operand has no pure value has none. -/
 theorem pv_cmp_none {X : Ctx} {m : Mem} {o : CmpOp} {a b : Ast.Expr} {l : SrcPos}
     (ha : pureVal X m a = none) : pureVal X m (cmpE o a b l) = none := by
   simp [pureVal, ha]
@@ -266,9 +293,9 @@ theorem scR_none (hF : FrB heap L m₀ A S M) (h : Arr L A S M sp b len f)
   simp only [addPtr]
   split <;> simp
 
-/-- **`if (i >= 0 && p[i] > lvl) t else e` with `i == -1`** (targetcell's
-hint test): the else branch, without evaluating `p[i]`, which has no
-value (`scR_none`). -/
+/-- **`if (i >= 0 && p[i] > lvl) t else e` with `i == -1`** (the first
+two conjuncts of targetcell's hint test): the else branch, without
+evaluating `p[i]`, which has no value (`scR_none`). -/
 example (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) (h : Arr L A S M sp b len f)
     {si : Slot} (hli : look S "i" = some si) (hlay : si.lay = .int 4 true 4) (hz : si.v = .int (-1))
     (hlo : LayOK L A tI (.int 4 true 4)) {t e : Stmt}
@@ -356,14 +383,17 @@ example (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) (h : Arr L A S M sp b len
   refine reach_doWhile hIK hI fun hI' => reach_vcg_doToC hIK hF h.hcells (.logAnd (hcond_cmp hfrag_rd .intConst) hc)
     hv hI' (fun _ _ _ _ _ _ _ _ _ _ hx _ => absurd rfl hx) (fun m₀' M' hF' _ _ _ _ _ _ _ _ hI'' => hk m₀' M' hF' hI'')
 
-/-- **`do body while (p[i] > lvl);` from `i == 0`**, with `body` taking
-`i` to `i + 1` and keeping the array and `lvl` (the premise `hbody`, in
-any frame of the loop's scopes), and `p[1] > lvl >= p[2]`: the body runs
-twice, the first test true and the second false. -/
+/-- **`do body while (p[i] > lvl);` from `i == 0`**, with
+`p[1] > lvl >= p[2]`. The premise `hbody` gives the body's run from an
+entry with `i == j`, `j` 0 or 1, in any frame of the loop's scopes: it
+reaches the test with `i == j + 1`, the array and `lvl` kept, or reaches
+`Q` (or leaves `I`) on the way. The proof composes the two runs with the
+two tests, the first true (back to the `do`) and the second false (out
+of the loop). -/
 example (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) (h : Arr L A S M sp b len f) {body : Stmt} {v : Int}
     (hlo : LayOK L A tI (.int 4 true 4)) (h3 : 3 ≤ len) (h1 : v < f 1) (h2 : f 2 ≤ v) (hv0 : IVal S 0 v)
     (hI : I (.stmt (.doWhile body (scR l)) k A stk M, log))
-    (hbody : ∀ (j : Nat) S₁ m₀₁ M₁, FrB heap L m₀₁ A S₁ M₁ → Arr L A S₁ M₁ sp b len f → IVal S₁ j v →
+    (hbody : ∀ (j : Nat), j < 2 → ∀ S₁ m₀₁ M₁, FrB heap L m₀₁ A S₁ M₁ → Arr L A S₁ M₁ sp b len f → IVal S₁ j v →
       I (.stmt body (.loopDo body (scR l) k) A stk M₁, log) →
       (∀ S₂ m₀₂ M₂, FrB heap L m₀₂ A S₂ M₂ → Arr L A S₂ M₂ sp b len f → IVal S₂ ((j + 1 : Nat) : Int) v →
         I (.stmt .null (.loopDo body (scR l) k) A stk M₂, log) →
@@ -373,16 +403,88 @@ example (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) (h : Arr L A S M sp b len
       Reach (openLTS L E') I W Q (.stmt .null k A stk M', log)) :
     Reach (openLTS L E') I W Q (.stmt (.doWhile body (scR l)) k A stk M, log) := by
   have hfs : HFrag (scR l) := hfrag_cmp (hfrag_at hfrag_rd) hfrag_rd
-  refine reach_doWhile hIK hI fun hI₁ => hbody 0 S m₀ M hF h hv0 hI₁ fun S₂ m₀₂ M₂ hF₂ h₂ hv₁ hI₂ => ?_
+  refine reach_doWhile hIK hI fun hI₁ => hbody 0 (by decide) S m₀ M hF h hv0 hI₁ fun S₂ m₀₂ M₂ hF₂ h₂ hv₁ hI₂ => ?_
   -- The first test: `p[1] > lvl`, true.
   refine reach_vcg_doTo hIK hF₂ h₂.hcells hfs (cv_scR (j := 1) hF₂ h₂ hv₁ hlo (by omega)) hI₂
     (fun m₀' M' hF' _ _ _ _ hq _ _ _ hI₃ => ?_) (fun _ _ _ _ _ _ _ _ _ _ hx _ => by simp [h1] at hx)
   obtain ⟨g, rfl, rfl⟩ := hq
-  refine reach_doWhile hIK hI₃ fun hI₄ => hbody 1 S₂ _ _ hF' (h₂.choice g) hv₁ hI₄ fun S₃ m₀₃ M₃ hF₃ h₃ hv₂ hI₅ => ?_
+  refine reach_doWhile hIK hI₃ fun hI₄ => hbody 1 (by decide) S₂ _ _ hF' (h₂.choice g) hv₁ hI₄ fun S₃ m₀₃ M₃ hF₃ h₃ hv₂ hI₅ => ?_
   -- The second test: `p[2] > lvl`, false.
   refine reach_vcg_doTo hIK hF₃ h₃.hcells hfs (cv_scR (j := 2) hF₃ h₃ hv₂ hlo (by omega)) hI₅
     (fun _ _ _ _ _ _ _ _ _ _ hx _ => by simp [Int.not_lt.mpr h2] at hx)
     (fun m₀' M' hF' _ _ _ _ _ _ _ _ hI₆ => hk S₃ m₀' M' hF' (by simpa using hv₂) hI₆)
+
+end
+
+section
+variable {L : Linked} {E' : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {log : List Event}
+  {heap : Bool} {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem} {k : Cont} {stk : List Frame}
+  {sp : Slot} {b : BlockId} {len : Nat} {f : Nat → Int} {l : SrcPos}
+
+/-! ### targetcell's two tests -/
+
+/-- `i - 1`. -/
+abbrev iPred (l : SrcPos) : Ast.Expr := .mk (.arith .sub (.signed 32) (rd "i" tI l) (cI 1 l) false) tI .rvalue l
+
+/-- **targetcell's hint test**,
+`(i >= 0 && p[i] > lvl) && (i == 0 || p[i-1] <= lvl)`. -/
+abbrev hintC (l : SrcPos) : Ast.Expr :=
+  andE (scC l) (orE (cmpE .eq (rd "i" tI l) (cI 0 l) l) (cmpE .le (at' (iPred l) l) (rd "lvl" tI l) l) l) l
+
+/-- **`if (hint test) t else e` with `i == 0` and `p[0] > lvl`**: `t`,
+the inner `||` decided by `i == 0` without evaluating `p[i-1]`, a read
+before the array. -/
+example (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) (h : Arr L A S M sp b len f) {v : Int} (hv0 : IVal S 0 v)
+    (hlo : LayOK L A tI (.int 4 true 4)) (hgt : v < f 0) {t e : Stmt}
+    (hI : I (.stmt (.ite (hintC l) t e) k A stk M, log))
+    (hk : ∀ m₀' M', FrB heap L m₀' A S M' → HCells M' (cells sp.b b) →
+      I (.stmt t k A stk M', log) → Reach (openLTS L E') I W Q (.stmt t k A stk M', log)) :
+    Reach (openLTS L E') I W Q (.stmt (.ite (hintC l) t e) k A stk M, log) := by
+  obtain ⟨si, sl, hli, hlai, hzi, hll, hlal, hzl⟩ := hv0
+  have hi := intV hF h.cells' hli hlai hzi hlo (l := l)
+  have hc1 : HCond (scR l) := hcond_cmp (hfrag_at hfrag_rd) hfrag_rd
+  have hc2 : HCond (cmpE .le (at' (iPred l) l) (rd "lvl" tI l) l) :=
+    hcond_cmp (hfrag_at (.arith hfrag_rd .intConst)) hfrag_rd
+  have hcr : HCond (orE (cmpE .eq (rd "i" tI l) (cI 0 l) l) (cmpE .le (at' (iPred l) l) (rd "lvl" tI l) l) l) :=
+    .logOr (hcond_cmp hfrag_rd .intConst) hc2
+  have hr : pureVal ⟨L, A⟩ (hview M (cells sp.b b)) (scR l) = some 1 := by
+    rw [cv_scR (j := 0) hF h ⟨si, sl, hli, hlai, hzi, hll, hlal, hzl⟩ hlo h.pos]; simp [hgt]
+  have hl : condVal ⟨L, A⟩ (hview M (cells sp.b b)) (scC l) = some 1 := by
+    rw [condVal_logAndH hc1 (by rw [hleaf_condVal rfl, pv_cmp hi rfl rfl rfl]), hleaf_condVal rfl, hr]
+    simp [cmpNum]
+  have hv : condVal ⟨L, A⟩ (hview M (cells sp.b b)) (hintC l) = some 1 := by
+    rw [condVal_logAndH hcr hl,
+      condVal_logOrH hc2 (by rw [hleaf_condVal rfl, pv_cmp hi rfl rfl rfl])]
+    simp [cmpNum]
+  refine reach_vcg_iteToC hIK hF h.hcells (.logAnd (.logAnd (hcond_cmp hfrag_rd .intConst) hc1) hcr) hv hI
+    fun m₀' M' hF' _ _ _ _ _ _ hE₁ hI' => ?_
+  have h1 : ((1 : Int) ≠ 0) = True := eq_true (by decide)
+  simp only [h1, ↓reduceIte] at hI' ⊢
+  exact hk m₀' M' hF' hE₁ hI'
+
+/-- `i < n && p[i] <= lvl`, targetcell's deep scan. -/
+abbrev scanC (l : SrcPos) : Ast.Expr :=
+  andE (cmpE .lt (rd "i" tI l) (rd "n" tI l) l) (cmpE .le (at' (rd "i" tI l) l) (rd "lvl" tI l) l) l
+
+/-- **`for (; i < n && p[i] <= lvl; st) body` with `i == n`**: the loop
+ends without evaluating `p[i]` (past the array when `n` is its length). -/
+example (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) (h : Arr L A S M sp b len f)
+    {si sn : Slot} (hli : look S "i" = some si) (hln : look S "n" = some sn)
+    (hlai : si.lay = .int 4 true 4) (hlan : sn.lay = .int 4 true 4) {z : Int} (hzi : si.v = .int z)
+    (hzn : sn.v = .int z) (hlo : LayOK L A tI (.int 4 true 4)) {st : Option Ast.Expr} {body : Stmt} {i : ForInit}
+    (hI : I (.stmt (.for (some (scanC l)) st body i) k A stk M, log))
+    (he : ∀ m₀' M', FrB heap L m₀' A S M' → HCells M' (cells sp.b b) →
+      I (.stmt .null k A stk M', log) → Reach (openLTS L E') I W Q (.stmt .null k A stk M', log)) :
+    Reach (openLTS L E') I W Q (.stmt (.for (some (scanC l)) st body i) k A stk M, log) := by
+  have hi := intV hF h.cells' hli hlai hzi hlo (l := l)
+  have hn := intV hF h.cells' hln hlan hzn hlo (l := l)
+  have hc : HCond (cmpE .le (at' (rd "i" tI l) l) (rd "lvl" tI l) l) := hcond_cmp (hfrag_at hfrag_rd) hfrag_rd
+  have hv : condVal ⟨L, A⟩ (hview M (cells sp.b b)) (scanC l) = some 0 := by
+    rw [condVal_logAndH hc (by rw [hleaf_condVal rfl, pv_cmp hi hn rfl rfl])]
+    simp [cmpNum]
+  refine reach_vcg_forToC hIK hF h.hcells (.logAnd (hcond_cmp hfrag_rd hfrag_rd) hc) hv hI
+    (fun _ _ _ _ _ _ _ _ _ _ hx _ => absurd rfl hx)
+    (fun m₀' M' hF' _ _ _ _ _ _ hE₁ _ hI' => he m₀' M' hF' hE₁ hI')
 
 end
 
