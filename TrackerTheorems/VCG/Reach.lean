@@ -25,7 +25,9 @@ one of the old memory's at the same address, with the same contents if
 protected, or an unprotected block that had no address before, now with
 none or with one apart from every protected block's. The second case is
 a new block or an old one whose address is revealed. `Kept.alloc` is
-the case of a new block with no address. A store into a block the rule
+the case of a new block with no address. Every block of the old memory
+is still a block of the new one, and the new memory's next block id is
+at least the old one's (`Kept.next_le`). A store into a block the rule
 is told is not protected (`¬ K b`) is a change that keeps `K`.
 
 The invariant of the nauty theorem, `P c.2 ∧ Sk c.1` with `Sk` saying that

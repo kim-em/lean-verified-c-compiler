@@ -8,24 +8,28 @@ import TrackerTheorems.Top.Program
 /-!
 # Invariants kept by `Kept`, which records that `next` only grows
 
-`Kept K m m'` gives `m.next ≤ m'.next` (`Kept.next_le`), so invariants that
-bound block ids by the memory's `next` are kept by every change of memory
-that keeps `K` (`IKeep`):
+`Kept K m m'` gives `m.next ≤ m'.next` (`Kept.next_le`), so a strict
+bound by the memory's `next` on a fixed set of block ids, such as the
+protected ones, is kept by every change of memory that keeps `K`
+(`IKeep`):
 
 * `ikeep_below`: every protected block is below `next`. This is the third
   conjunct of the nauty proofs' `IFits`.
-* `ikeep_stdoutAt`: in a world with `fputs` or `stdout` modelled, every
-  startup block at `stdout`'s address is still a block, at that address
-  (`StdoutAt`), when every such block is protected. It holds at startup
+* `ikeep_stdoutAt`: in a world with `fputs` or `stdout` modelled, in each
+  state that carries memory, every startup block at `stdout`'s address is
+  still a block, at that address (`StdoutAt`), when every such block is
+  protected. It holds at startup
   (`stdoutAt_start`).
 * `ikeep_skOf`: `P c.2 ∧ SkOf W syms ms c.1 ∧ StdoutAt W syms ms c.1` is
   kept, when every startup block at `stdout`'s address is protected and,
   in a world with `fputs` or `stdout` modelled, there is one.
 
-`SkOf` alone is not kept, whatever `K` is. A memory can satisfy
-`StdoutSame` while the startup `stdout` block is missing, or at another
-address; a new block at `stdout`'s address that is not protected is then
-`Kept`, but it is not a startup block. `StdoutAt`, with a startup block
+`SkOf` alone is not kept, even when the startup blocks at `stdout`'s
+address are protected. Let startup block `0` be at `stdout`'s address,
+the old memory have no blocks and `next = 1`, and `K` be `{0}`: the old
+memory has `StdoutSame`. Adding an unprotected block `1` at `stdout`'s
+address is `Kept`, but block `1` is not a startup block, so the new
+memory does not have `StdoutSame`. `StdoutAt`, with a startup block
 at `stdout`'s address, rules this out: the new block would not be apart
 from that protected block, which is still at the address.
 -/
@@ -49,7 +53,8 @@ theorem ikeep_below (K : BlockId → Prop) :
 
 /-- **Every startup block at `stdout`'s address is still a block, at that
 address**, in a world with `fputs` or `stdout` modelled (the premise of
-`SkOf`). -/
+`SkOf`), whenever the state carries a memory (`stateMem`); a state with
+none has it vacuously. -/
 def StdoutAt (W : World) (syms : String → Nat) (ms : Mem) (s : State) : Prop :=
   (LibFn.fputs ∈ W.libc ∨ W.stdoutModelled = true) → ∀ m, stateMem s = some m →
     ∀ b blk₀, ms.blocks b = some blk₀ → blk₀.addr = some (syms "stdout") →
@@ -82,8 +87,13 @@ theorem ikeep_stdoutAt {W : World} {syms : String → Nat} {ms : Mem} {K : Block
 
 /-- **`stdout`'s bytes as at startup, with the startup blocks at its
 address present, are kept** by every change of memory that keeps those
-blocks: the log's condition `P` aside, `SkOf` and `StdoutAt` hold of the
-new state when they held of the old. -/
+blocks: `SkOf` and `StdoutAt` hold of the new state when they held of
+the old, and `P` is carried as it is, the two states sharing the log
+(`IKeep`). `hex`, that in a world with `fputs` or `stdout` modelled the
+startup memory `ms` has a block at `stdout`'s address, is a fact about
+`ms` alone, discharged once at startup (from `SymsAt`), not an invariant;
+without it a new block at `stdout`'s address, in a memory with none, would
+break `StdoutSame`. -/
 theorem ikeep_skOf {W : World} {syms : String → Nat} {ms : Mem} {K : BlockId → Prop} (P : List Event → Prop)
     (hex : (LibFn.fputs ∈ W.libc ∨ W.stdoutModelled = true) → ∃ b, StdoutBlk syms ms b)
     (hK : ∀ b, StdoutBlk syms ms b → K b) :
