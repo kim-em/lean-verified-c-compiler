@@ -5,14 +5,15 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import TrackerTheorems.VCG.HeapAssign
 import TrackerTheorems.VCG.AmbRedB
 import TrackerTheorems.Logic.CallDiff
+import VerifiedCC.C.MemRep
 
 /-!
 # Relational comparisons of pointers read through heap cells
 
 `a o b` for `o` one of `<`, `>`, `<=`, `>=`, both operands pointers of
 the fragment (`HFrag`) reading through the heap cells `E`, at the top of
-a condition (nauty's EMPTYSET loops `--es >= g`, longprune's
-`bottom < top`). The pure layer gives the comparison its value in the
+a condition (nauty's EMPTYSET loops' test `es_ > (setword *)g`, with
+`--es_` in the body, and longprune's `bottom < top`). The pure layer gives the comparison its value in the
 view (`condVal`): both operands are block pointers into one live object
 there, their literals (`litC`). The operands run as in the view, their
 trees related (`RRel`), and the node's step (`Red.ptrRel`,
@@ -25,12 +26,16 @@ trees related (`RRel`), and the node's step (`Red.ptrRel`,
   `bk` gives the view's offsets, in one of the run's memory steps
   (`MStep`): none, or the commit of a cell's pointer
   (`SameObj.ambSecond`, `secondAmb`). The linking step
-  (`SameObj.ambLink`) changes nothing when the two identifiers are of
-  one class already, which the premise `HSameAmb` gives.
+  (`SameObj.ambLink`), of two operands both still ambiguous, changes
+  nothing when the two identifiers are of one class already; the
+  premise `HSameAmb` gives that for cells unresolved in the entry
+  memory (`rnorm_entry`: an operand still ambiguous is such a cell).
 * `rnorm_sameObj_exists`: a step exists, in every memory the placements
-  reveal more of. `HSameAmb` is needed here too: two cells' ambiguities
-  with one upper block and two lower blocks have no step of `SameObj`.
-  It holds for one cell (`hSameAmb_single`).
+  reveal more of. For two operands both still ambiguous, `HSameAmb`'s
+  common lower block is what gives one (`ambSame` or `ambLink`): two
+  ambiguities with one upper block and two lower blocks have no step of
+  `SameObj`. `HSameAmb` holds for one cell (`hSameAmb_single`), and for
+  cells of one class (the fixtures' `hSameAmb_cells₂`).
 * `PRelH`: the premises; `PRelH.red_node`, `PRelH.progress`,
   `PRelH.inert_node`: the node's steps, that one exists, and that it is
   inert. `PRH`, `step_PRH`, `step_PRH_exists`: the forms of the
@@ -47,24 +52,23 @@ open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Sem VerifiedCC.Logic Le
 
 namespace VerifiedCC.Logic.VCG
 
-/-- **The cells' ambiguities with one upper block are one**: two cells
-whose pointers are ambiguities with the same upper block have the same
-lower block and identifiers of one class (in `M`). -/
+/-- **The cells' unresolved ambiguities with one upper block are one**:
+two cells whose pointers are ambiguities with the same upper block, both
+still unresolved in `M` (`M.norm` keeps them: no choice, both blocks
+alive), have the same lower block and identifiers of one class (in
+`M`). A cell `M` resolves stays resolved in every memory of the run
+(`HInv`), so it is not constrained. -/
 def HSameAmb (M : Mem) (E : List HCell) : Prop :=
   ∀ c ∈ E, ∀ d ∈ E, ∀ {b₁ b₁' b₂ : BlockId} {i j : Nat} {s s' : PtrSub},
-    c.q = .amb b₁ b₂ i s → d.q = .amb b₁' b₂ j s' → b₁ = b₁' ∧ M.ambRep i = M.ambRep j
+    c.q = .amb b₁ b₂ i s → d.q = .amb b₁' b₂ j s' → M.norm c.q = c.q → M.norm d.q = d.q →
+      b₁ = b₁' ∧ M.ambRep i = M.ambRep j
 
 /-- One cell meets `HSameAmb`. -/
 theorem hSameAmb_single (M : Mem) (c : HCell) : HSameAmb M [c] := by
-  intro c₁ h₁ c₂ h₂ b₁ b₁' b₂ i j s s' e₁ e₂
+  intro c₁ h₁ c₂ h₂ b₁ b₁' b₂ i j s s' e₁ e₂ _ _
   simp only [List.mem_singleton] at h₁ h₂
   subst h₁ h₂
   rw [e₁] at e₂; cases e₂; exact ⟨rfl, rfl⟩
-
-theorem link_of_rep {m : Mem} {i j : Nat} (h : m.ambRep i = m.ambRep j) : m.link i j = m := by
-  have e : (fun k => if m.ambRep k = m.ambRep j then m.ambRep i else m.ambRep k) = m.ambRep := by
-    funext k; split <;> simp_all
-  unfold Mem.link; rw [e]
 
 section
 variable {M m : Mem} {E : List HCell}
@@ -80,13 +84,36 @@ theorem HInv.isLiveObject (hI : HInv M E m) {bk : BlockId} (h : (hview M E).isLi
     subst hb
     exact ⟨B, by rw [hI.blocks, hM], ha, ho⟩
 
+/-- An unresolved ambiguity of a real memory of the run is unresolved
+in its entry memory. -/
+theorem HInv.norm_amb (hI : HInv M E m) {b₁ b₂ : BlockId} {i : Nat} {s : PtrSub} (hch : m.choiceOf i = none) :
+    M.norm (.amb b₁ b₂ i s) = m.norm (.amb b₁ b₂ i s) := by
+  have hM : M.choiceOf i = none := by
+    cases h : M.choiceOf i with
+    | none => rfl
+    | some v => rw [hI.frame.choice_some h] at hch; cases hch
+  simp only [Mem.norm, hM, hch, hI.frame.alive, hI.frame.size]
+
 /-- **The real form of an operand** whose view literal is `.blk bk o _`:
-a block pointer there, or an uncommitted cell's ambiguity with upper
-block `bk` (`o = 0`). -/
+a block pointer there, or a cell's ambiguity with upper block `bk`
+(`o = 0`) that the memory leaves unresolved. -/
 def RNorm (m : Mem) (E : List HCell) (p : Ptr) (bk : BlockId) (o : Nat) : Prop :=
   (∃ s, m.norm p = .blk bk o s) ∨
     (o = 0 ∧ ∃ c ∈ E, ∃ b₁ i, c.q = .amb b₁ bk i .whole ∧ b₁ ≠ bk ∧ m.choiceOf i = none ∧
       m.norm p = .amb b₁ bk i .whole)
+
+/-- The cell of `RNorm`'s second case is unresolved in the entry memory. -/
+theorem rnorm_entry (hI : HInv M E m) {c : HCell} {b₁ bk : BlockId} {i : Nat} {p : Ptr}
+    (hcq : c.q = .amb b₁ bk i .whole) (hch : m.choiceOf i = none) (hn : m.norm p = .amb b₁ bk i .whole) :
+    M.norm c.q = c.q := by
+  rw [hcq, hI.norm_amb hch]
+  have hp : p = .amb b₁ bk i .whole := by
+    cases p with
+    | amb a b k t =>
+      simp only [Mem.norm] at hn
+      split at hn <;> (try split at hn) <;> (try split at hn) <;> first | (cases hn; rfl) | cases hn
+    | _ => exact hn
+  subst hp; exact hn
 
 theorem leafRel_rnorm (hE : HCells M E) (hI : HInv M E m) {p pv : Ptr} (hl : LeafRel E p pv)
     {bk o : Nat} {s : PtrSub} (hlit : litC (hview M E) pv = .blk bk o s) : RNorm m E p bk o := by
@@ -99,11 +126,9 @@ theorem leafRel_rnorm (hE : HCells M E) (hI : HInv M E m) {p pv : Ptr} (hl : Lea
   · simp only [HCell.lit, litC_blk, Ptr.blk.injEq] at hlit
     obtain ⟨rfl, rfl, -⟩ := hlit
     obtain ⟨-, hP, hal, -⟩ := (hI.cells hE) c hc
-    rcases hP with hn | ⟨ho, b₁, i, hne, hq, hch⟩
+    rcases hP.norm_live hal with hn | ⟨ho, b₁, i, hne, hq, hch, -, hn⟩
     · exact .inl ⟨_, hn⟩
-    · by_cases h₁ : m.aliveB b₁ = true
-      · exact .inr ⟨ho, c, hc, b₁, i, hq, hne, hch, by rw [hq]; simp [Mem.norm, hch, hal, h₁]⟩
-      · exact .inl ⟨.whole, by rw [hq, ho]; simp [Mem.norm, hch, hal, h₁]⟩
+    · exact .inr ⟨ho, c, hc, b₁, i, hq, hne, hch, by rw [hn, hq]⟩
 
 /-- **The comparison's step on real forms** gives the view's offsets, in
 one of the run's memory steps. -/
@@ -118,13 +143,14 @@ theorem rnorm_sameObj (hS : HSameAmb M E) (hI : HInv M E m) {p q : Ptr} {bk o₁
     | exact ⟨rfl, rfl, .inl rfl⟩
     | exact absurd rfl hne
     | exact absurd rfl hne'
-    | exact ⟨rfl, rfl, .inl (link_of_rep (by rw [hI.rep]; exact (hS c hc d hd hcq hdq).2))⟩
+    | exact ⟨rfl, rfl, .inl (VerifiedCC.C.MemRep.link_same (by
+        rw [hI.rep]; exact (hS c hc d hd hcq hdq (rnorm_entry hI hcq hch e₁) (rnorm_entry hI hdq hch' e₂)).2))⟩
     | exact ⟨rfl, rfl, .inr ⟨c, hc, hcq ▸ rfl⟩⟩
     | exact ⟨rfl, rfl, .inr ⟨d, hd, hdq ▸ rfl⟩⟩
 
 /-- **The comparison has a step on real forms**, in every memory the
 placements reveal more of. -/
-theorem rnorm_sameObj_exists (hS : HSameAmb M E) {p q : Ptr} {bk o₁ o₂ : Nat}
+theorem rnorm_sameObj_exists (hS : HSameAmb M E) (hI : HInv M E m) {p q : Ptr} {bk o₁ o₂ : Nat}
     (h₁ : RNorm m E p bk o₁) (h₂ : RNorm m E q bk o₂) (hl : m.isLiveObject bk) {m₁ : Mem}
     (hr : RevealMore m m₁) : ∃ m', m₁.SameObj (m₁.norm p) (m₁.norm q) m' bk o₁ o₂ := by
   have hl₁ := isLiveObject_revealMore hr hl
@@ -137,7 +163,7 @@ theorem rnorm_sameObj_exists (hS : HSameAmb M E) {p q : Ptr} {bk o₁ o₂ : Nat
   · exact ⟨_, .blk hl₁⟩
   · exact ⟨_, .secondAmb hl₁⟩
   · exact ⟨_, .ambSecond hl₁⟩
-  · obtain ⟨rfl, -⟩ := hS c hc d hd hcq hdq
+  · obtain ⟨rfl, -⟩ := hS c hc d hd hcq hdq (rnorm_entry hI hcq hch e₁) (rnorm_entry hI hdq hch' e₂)
     by_cases hij : i = j
     · subst hij; exact ⟨_, .ambSame hl₁⟩
     · exact ⟨_, .ambLink hij (by rw [hch₁]; exact hch) (by rw [hch₁]; exact hch') hl₁⟩
@@ -235,7 +261,7 @@ theorem PRelH.progress (h : PRelH X M E o a b fe ty cat loc x) (hI : HInv M E m)
     ∃ r' m', Red X (.op (.cmp o .pointer a b fe) ty [k₁, k₂]) m₁ r' m' := by
   obtain ⟨p', f, bk, o₁, o₂, hf, rfl, hn₁, hlo, hk₂⟩ := h.done_a hI hr₁ hp₁ hd₁
   obtain ⟨q', f₂, hf₂, rfl, hn₂, -⟩ := hk₂ hr₂ hp₂ hd₂
-  obtain ⟨m', hso⟩ := rnorm_sameObj_exists h.same hn₁ hn₂ (hI.isLiveObject hlo) hrm
+  obtain ⟨m', hso⟩ := rnorm_sameObj_exists h.same hI hn₁ hn₂ (hI.isLiveObject hlo) hrm
   have ho : o = .lt ∨ o = .gt ∨ o = .le ∨ o = .ge := by have := h.rel; cases o <;> simp_all
   exact ⟨_, _, .ptrRel ho (noConflict_reads (by simp [hf, hf₂])) hso⟩
 
