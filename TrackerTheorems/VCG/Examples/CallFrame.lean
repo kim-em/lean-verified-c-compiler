@@ -86,7 +86,7 @@ example {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : B
         log) :=
   reach_vcg_asgCallGStmt hF hl hlay hlo hS hstk hk hIK hK hI hpre (fun _ _ _ hpo => hpo.2.1) hfs hv
     [] (fun _ _ _ hpo => ⟨[], hpo.1⟩)
-    fun z log' M' _ hpo _ hF' hI' => h z log' M' hpo.2.2 _ hF' hI'
+    fun z log' M' _ hpo _ _ hF' hI' => h z log' M' hpo.2.2 _ hF' hI'
 
 /-! ### A call that merges two ambiguity classes (v17 item 10)
 
