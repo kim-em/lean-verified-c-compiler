@@ -791,8 +791,8 @@ theorem FrB.ptrVal (hF : FrB heap L m₀ A S M) {x : String} {s : Slot} (hl : lo
   hF.base.ptrVal hl hlay hv hlo
 
 /-- **A pointer slot's variable read as a function pointer**: `FrB.ptrVal`
-for a variable whose type's access is a function pointer's (`.fnPtr`, 8
-bytes) in place of `LayOK`'s object pointer's. -/
+for a pointer-typed variable whose type's access is chunk `.fnPtr` with
+alignment 8, in place of `LayOK`'s `.ptr` chunk. -/
 theorem FrB.fnPtrVal (hF : FrB heap L m₀ A S M) {x : String} {s : Slot} (hl : look S x = some s) (hlay : s.lay = .ptr)
     {q : Ptr} (hv : s.v = .ptr q) {t t' : QualType} (ht : ptrTy t = true)
     (hacc : accessOf L.target (L.enums A.unit) t = some (.fnPtr, 8)) {l₁ l₂ : SrcPos} {f₁ f₂ : Bool}

@@ -355,7 +355,7 @@ theorem _root_.VerifiedCC.Logic.Mem.Fresh.commit {m : Mem} (h : Mem.Fresh m) (q 
 
 /-- The `KeepsOn` half of `FrB.overwrite_keepOn`: the overlay of a callee's
 memory on the frame's entry memory keeps it on the callee's footprint, for an
-entry memory with no block above its `next` (`Mem.Fresh m₀`). -/
+entry memory with no block at or above its `next` (`Mem.Fresh m₀`). -/
 theorem FrB.keepOn_overlay (hF : FrB true L m₀ A S M) {M' : Mem} {bs : List BlockId} {cs : List PlaceCon}
     (hC : KeepsOn M M' bs cs) (hf₀ : Mem.Fresh m₀) : KeepsOn m₀ (overlay m₀ M' bs cs) bs cs := by
   have hch := hF.base.chain.choice

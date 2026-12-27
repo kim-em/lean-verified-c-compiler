@@ -32,11 +32,11 @@ open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Sem VerifiedCC.Logic Le
 section
 variable {L : Linked} {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem}
 
-/-- `++p` from a pointer slot at the heap mode's frame. -/
+/-- `++p` or `--p` (`inc`) from a pointer slot at the heap mode's frame. -/
 example (hF : FrB true L m₀ A S M) {x : String} {s : Slot} (hl : look S x = some s) (hlay : s.lay = .ptr)
     {q : Ptr} (hv : s.v = .ptr q) {t : QualType} (hlo : LayOK L A t .ptr) (hvt : t.quals.volatile = false)
-    {l : SrcPos} {sz : Nat} {q' : Ptr} (hadd : addPtr M q (incBy true sz) = some q') :
-    PInc ⟨L, A⟩ M (.mk (.var (.local x)) t .lvalue l) true sz s.b 8 q q' :=
+    {l : SrcPos} {inc : Bool} {sz : Nat} {q' : Ptr} (hadd : addPtr M q (incBy inc sz) = some q') :
+    PInc ⟨L, A⟩ M (.mk (.var (.local x)) t .lvalue l) inc sz s.b 8 q q' :=
   Fr.pinc hF hl hlay hv hlo hvt hadd
 
 /-- `*--p = R;` at the heap mode's frame: the continuation gets the heap
@@ -70,8 +70,8 @@ example (hF : FrB true L m₀ A S M) {x : String} {s : Slot} (hl : look S x = so
 end
 
 /-- `x = f(…);`: the continuation uses the return memory's `MemOK` to move
-the entry memory (`FrB.overwrite_keepOn`) when the call writes no slot of
-the frame. -/
+the entry memory (`FrB.overwrite_keepOn`), for a call footprint `bs`
+disjoint from the frame's slots and a fresh entry memory. -/
 example {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {log : List Event}
     {u : Nat} {sym : String} {d : FunctionDecl} {b : FunctionBody} {fty : FunType} {bg : BlockId}
     {es : Array Ast.Expr} {vs : List Val} {f : Ast.Expr} {gen : Bool} {tyg ty t : QualType} {catg cat : ValueCat}
