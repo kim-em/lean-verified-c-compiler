@@ -551,7 +551,7 @@ theorem retsLe_premises (n x : BitVec 64) :
     (∀ s lg sp, RetsLe (s, lg) → RetsLe (s, lg ++ [.extCall "free" [.mk 64 x] sp])) ∧
     (∀ s lg sp, RetsLe (s, lg) → RetsLe (s, lg ++ freeEvs x sp)) := by
   refine ⟨?_, ?_, ?_, ?_⟩ <;> intros <;>
-    simp_all [RetsLe, List.countP_append, mallocEvs, freeEvs, isRet, isCall] <;> omega
+    simp_all [RetsLe, List.countP_append, List.countP_cons, List.countP_nil, mallocEvs, freeEvs, isRet, isCall] <;> omega
 
 /-- **A lone return breaks `RetsLe`**: the unconditional extension
 (`∀ s lg evs, I (s, lg) → I (s, lg ++ evs)`) fails of it, at the empty

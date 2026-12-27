@@ -184,6 +184,8 @@ theorem keepsOn_blocks {m₀ : Mem} {B : BlockId → Option Block} {bs : List Bl
     clock_le := Nat.le_refl _
     ambNext_le := Nat.le_refl _
     choice := fun _ _ h => h
+    rep := fun _ _ h => h
+    choiceKept := fun _ _ h => h
     cons := rfl
     rest := by cases m₀; rfl }
 
