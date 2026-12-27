@@ -289,15 +289,18 @@ theorem AsgH.rhs_done (h : AsgH X m₀ E lhs rhs b c al wv) {kr kv : RExpr} (hre
 /-- **The real value's encoding**, of the slot's size. -/
 theorem AsgH.enc (h : AsgH X m₀ E lhs rhs b c al wv) {w : Val} (hw : VRel E w wv) :
     ∃ bs, Mem.encode c w = some bs := by
-  rcases h.val with ⟨n, s, v, rfl, rfl, -⟩ | ⟨q, rfl, rfl, -⟩
+  rcases h.val with ⟨n, s, v, rfl, rfl, -⟩ | ⟨q, hc, rfl, -⟩
   · rw [hw.int]; exact ⟨_, encode_int n s v⟩
-  · obtain ⟨p, rfl, -⟩ := hw.ptr; exact ⟨_, encode_ptr p⟩
+  · obtain ⟨p, rfl, -⟩ := hw.ptr
+    rcases hc with rfl | rfl
+    · exact ⟨_, encode_ptr p⟩
+    · exact ⟨_, encode_fnPtr p⟩
 
 theorem AsgH.len (h : AsgH X m₀ E lhs rhs b c al wv) {w : Val} (hw : VRel E w wv) {bs : List AByte}
     (he : Mem.encode c w = some bs) : bs.length = c.size := by
-  rcases h.val with ⟨n, s, v, rfl, rfl, -⟩ | ⟨q, rfl, rfl, -⟩
+  rcases h.val with ⟨n, s, v, rfl, rfl, -⟩ | ⟨q, hc, rfl, -⟩
   · rw [hw.int] at he; exact encode_length he (.inl ⟨n, s, v, rfl, rfl⟩)
-  · obtain ⟨p, rfl, -⟩ := hw.ptr; exact encode_length he (.inr ⟨p, rfl, rfl⟩)
+  · obtain ⟨p, rfl, -⟩ := hw.ptr; exact encode_length he (.inr ⟨p, hc, rfl⟩)
 
 theorem AsgH.slotAt (h : AsgH X m₀ E lhs rhs b c al wv) (hI : HInv m₀ E m) : SlotAt m b 0 c.size al := by
   obtain ⟨blk, hb, hok, hw⟩ := h.slot
@@ -772,7 +775,7 @@ theorem reach_vcg_assignHPtr (hIK : IKeep I K) (hF : Fr L m₀ A S M) {x : Strin
   have hva := hok.val; rw [hlay] at hva
   have ha : AsgH ⟨L, A⟩ M E (.mk (.var (.local s.x)) t .lvalue l) rhs s.b .ptr 8 (.ptr pv) :=
     ⟨⟨_, _, _, rfl, hok.loc⟩, volFree_local hok.vol, hlo.2, by simpa [Chunk.size] using hva.slotAt,
-      hE, hf, .inr ⟨pv, rfl, rfl, hlo.1, hv⟩⟩
+      hE, hf, .inr ⟨pv, .inl rfl, rfl, hlo.1, hv⟩⟩
   refine reach_assignHStmt hIK ha hnk hI fun M₁ w bs hI₁ hwr he hI' => ?_
   obtain ⟨q, rfl, hq⟩ := hwr.ptr
   rw [encode_ptr] at he; cases he

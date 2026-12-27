@@ -11,10 +11,9 @@ import VerifiedCCLogic.Lvalue
 
 (Sketch; the definition is normative.) `lhs = rhs` for an lvalue `lhs` that `locVal` locates (a variable, `*p`,
 an array element `a[i]`, a member `e.i` or `p->i`), of a non-volatile
-integer type other than `_Bool` (`intTy`) or of an object or `void`
-pointer type (`ptrTy`, a `.ptr` access chunk; a function pointer, whose
-chunk is `.fnPtr`, is not covered, though C17 6.5.16.1p1 permits its
-assignment), with no `volatile` object declaration found through named
+integer type other than `_Bool` (`intTy`) or of a pointer type
+(`ptrTy`: an object or `void` pointer, accessed with chunk `.ptr`, or a
+function pointer, with chunk `.fnPtr`, C17 6.5.16.1p1), with no `volatile` object declaration found through named
 variables (`volFree`, the `namedObj` check), whose bytes are a
 writable slot (`SlotAt`), and a right operand with a value: an integer
 (`pureVal`) or a pointer (`ptrVal`). It evaluates silently to the value
@@ -32,7 +31,8 @@ the pending store over the value.
 * `exec_assignL`: the evaluation, against `C.Step`;
 * `exec_assignLStmt`, `exec_nullForAssignL`: the statement `lhs = rhs;`
   and a `for` step;
-* `asgL_int`, `asgL_ptr`: the premises for an integer and a pointer;
+* `asgL_int`, `asgL_ptr`, `asgL_fnPtr`: the premises for an integer, an
+  object pointer and a function pointer;
 * `cellValAt_setMem_self`, `cellValAt_setMem_disjoint`,
   `ptrCellAt_setMem_disjoint`, `ptrCellAt_storePtrMem`: what the object
   reads back, and the objects of its block whose bytes are disjoint from
@@ -47,14 +47,16 @@ namespace VerifiedCC.Logic
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C
 
 /-- The value `w` of the right operand, of the left one's kind: an
-integer when the chunk `c` is an integer chunk, or a pointer. Only the
+integer when the chunk `c` is an integer chunk, or a pointer when it is
+`.ptr` or `.fnPtr` (both store a pointer as its eight fragments,
+`Mem.encode`). Only the
 value's kind is checked, not that the integer is in the range of the left
 operand's type: that is the frontend's conversion of the right operand
 (C17 6.5.16.1p2, 6.3.1.3p2), so a hand-built `unsigned char` assignment
 of an unconverted `256` meets this. (Sketch; the definition is normative.) -/
 def AsgVal (X : Ctx) (m : Mem) (lhs rhs : Ast.Expr) (c : Chunk) (w : Val) : Prop :=
   (∃ n s v, c = .int n s ∧ w = .int v ∧ intTy lhs.ty = true ∧ pureVal X m rhs = some v) ∨
-    (∃ q, c = .ptr ∧ w = .ptr q ∧ ptrTy lhs.ty = true ∧ ptrVal X m rhs = some q)
+    (∃ q, (c = .ptr ∨ c = .fnPtr) ∧ w = .ptr q ∧ ptrTy lhs.ty = true ∧ ptrVal X m rhs = some q)
 
 /-- **The assignment `lhs = rhs`** writes the value `w`, in the bytes
 `bs`, to the slot at offset `off` of block `b`, accessed with chunk `c`
@@ -89,10 +91,11 @@ section
 variable {m : Mem} {b : BlockId} {off al : Nat}
 
 theorem encode_length {c : Chunk} {w : Val} {bs : List AByte} (h : Mem.encode c w = some bs)
-    (hc : (∃ n s v, c = .int n s ∧ w = .int v) ∨ ∃ q, c = .ptr ∧ w = .ptr q) : bs.length = c.size := by
-  rcases hc with ⟨n, s, v, rfl, rfl⟩ | ⟨q, rfl, rfl⟩
+    (hc : (∃ n s v, c = .int n s ∧ w = .int v) ∨ ∃ q, (c = .ptr ∨ c = .fnPtr) ∧ w = .ptr q) : bs.length = c.size := by
+  rcases hc with ⟨n, s, v, rfl, rfl⟩ | ⟨q, rfl | rfl, rfl⟩
   · rw [encode_int] at h; cases h; simp [bytesOfInt, Chunk.size]
   · rw [encode_ptr] at h; cases h; simp [ptrFrags_length, Chunk.size]
+  · rw [encode_fnPtr] at h; cases h; simp [ptrFrags_length, Chunk.size]
 
 /-- **A store into a slot**, of any chunk whose encoding of the value is
 `bs`. -/
@@ -186,14 +189,24 @@ theorem asgL_ptr {q : Ptr} (hl : locVal X m lhs = some (.blk b off .whole)) (hv 
     (ht : ptrTy lhs.ty = true) (hacc : accessOf X.L.target (X.L.enums X.act.unit) lhs.ty = some (.ptr, al)) (hs : SlotAt m b off 8 al)
     (hr : ptrVal X m rhs = some q) :
     AsgL X m lhs rhs b off .ptr al (.ptr q) (ptrFrags q) :=
-  ⟨hl, hv, hacc, by simpa [Chunk.size] using hs, encode_ptr q, .inr ⟨q, rfl, rfl, ht, hr⟩⟩
+  ⟨hl, hv, hacc, by simpa [Chunk.size] using hs, encode_ptr q, .inr ⟨q, .inl rfl, rfl, ht, hr⟩⟩
+
+/-- **The premises for a function pointer**: `lhs` of function pointer
+type (its access chunk `.fnPtr`), written `q`'s eight fragments, as for
+an object pointer (C17 6.5.16.1p1: `dispatch.refine = dispatch.refine1`,
+nauty.c:277). -/
+theorem asgL_fnPtr {q : Ptr} (hl : locVal X m lhs = some (.blk b off .whole)) (hv : volFree X lhs = true)
+    (ht : ptrTy lhs.ty = true) (hacc : accessOf X.L.target (X.L.enums X.act.unit) lhs.ty = some (.fnPtr, al))
+    (hs : SlotAt m b off 8 al) (hr : ptrVal X m rhs = some q) :
+    AsgL X m lhs rhs b off .fnPtr al (.ptr q) (ptrFrags q) :=
+  ⟨hl, hv, hacc, by simpa [Chunk.size] using hs, encode_fnPtr q, .inr ⟨q, .inr rfl, rfl, ht, hr⟩⟩
 
 variable {c : Chunk} {w : Val} {bs : List AByte}
 
 theorem AsgL.len (h : AsgL X m lhs rhs b off c al w bs) : bs.length = c.size := by
-  rcases h.val with ⟨n, s, v, rfl, rfl, -⟩ | ⟨q, rfl, rfl, -⟩
+  rcases h.val with ⟨n, s, v, rfl, rfl, -⟩ | ⟨q, hc, rfl, -⟩
   · exact encode_length h.enc (.inl ⟨n, s, v, rfl, rfl⟩)
-  · exact encode_length h.enc (.inr ⟨q, rfl, rfl⟩)
+  · exact encode_length h.enc (.inr ⟨q, hc, rfl⟩)
 
 /-- The left operand's type: a non-volatile integer type other than
 `_Bool`, or a pointer type. -/

@@ -265,6 +265,9 @@ theorem wholePtr_ptrFrags (p : Ptr) : Mem.wholePtr (ptrFrags p) = some p := by
 
 theorem encode_ptr (p : Ptr) : Mem.encode .ptr (.ptr p) = some (ptrFrags p) := rfl
 
+/-- A function pointer's store writes the same eight fragments (`Mem.encode`). -/
+theorem encode_fnPtr (p : Ptr) : Mem.encode .fnPtr (.ptr p) = some (ptrFrags p) := rfl
+
 /-- The memory after storing the pointer `p` into the slot at offset
 `off` of block `b` (`store_ptrCell`). -/
 abbrev storePtrMem (m : Mem) (b : BlockId) (off : Nat) (p : Ptr) : Mem := setMem m b off (ptrFrags p)
