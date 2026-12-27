@@ -103,7 +103,7 @@ theorem dbl_actR {fn : Lc.Func} (h : Lower.func Target.x86_64_linux dblUnit.view
   tmps := rfl
 
 /-- `return 1.0;` typed at the flag. -/
-theorem ret_tinv {vo : Bool} (m : C.Mem) : TInvAt [dblUnit] ⟨true, vo, false, false⟩ (.expr (.src oneD) .ret .stop dblAct [] m) :=
+theorem ret_tinv {vo : Bool} (m : C.Mem) : TInvAt [dblUnit] ⟨true, vo, false, false, false⟩ (.expr (.src oneD) .ret .stop dblAct [] m) :=
   ⟨.inl ⟨dblUnit, rfl, .src (.inl (by cases vo <;> decide)), fun e₀ h => by cases h; cases vo <;> decide +kernel, trivial⟩, fun _ h => nomatch h⟩
 
 /-- **`return 1.0;` starts a full expression that matches at the flag**
@@ -232,7 +232,7 @@ example {us : List Lc.Unit} {X : SCtx} {e c k a dst code B a'} :
 (`MidHAt … true`, as the floating ones are), is a `MidMAt true` match:
 the redex at the top, its own code, then the full expression's use. -/
 example {us : List Lc.Unit} {X : SCtx} {h : C.RExpr} {c k m mL B a'} {ρ₀ n₀ cs r₀ n₀'}
-    (hh : MidHAt (a'.ctx us) ρ₀ m X.E.P.enums true h n₀ a'.temps mL cs r₀ n₀')
+    (hh : MidHAt (a'.ctx us) ρ₀ m X.E.P.enums X.E.P.composites true h n₀ a'.temps mL cs r₀ n₀')
     (hf : FullRAt true (a'.ctx us) a'.fn.sig.ret X c k r₀ n₀' [] B) :
     MidMAt true us X h c k m mL (cs ++ []) B a' :=
   ⟨n₀, cs ++ [], r₀, n₀', [], ⟨fun x => x, h, ρ₀, n₀, cs, r₀, n₀', [], CStep.IsCtx.id, rfl, rfl, hh,

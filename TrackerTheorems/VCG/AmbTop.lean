@@ -36,12 +36,12 @@ def ViewOK : State → Prop
   | _ => True
 
 /-- The invariants `SInvAt.progress` asks besides `SInvAt`. -/
-def PInv (F : Flags) (s : State) : Prop :=
-  JInv s ∧ RInv s ∧ (F.va = true → VerifiedCC.Proof.CStep.StateShape s)
+def PInv (F : Flags) (L : Linked) (s : State) : Prop :=
+  JInv s ∧ RInv L s ∧ (F.va = true → VerifiedCC.Proof.CStep.StateShape s)
 
 /-- **The simulation relation** (module documentation). -/
 def SimR (F : Flags) (L : Linked) (s sv : State × List Event) : Prop :=
-  ∃ K, SRel K s sv ∧ SFragS s.1 ∧ SimInv F L s.1 ∧ PInv F s.1 ∧ ViewOK sv.1
+  ∃ K, SRel K s sv ∧ SFragS s.1 ∧ SimInv F L s.1 ∧ PInv F L s.1 ∧ ViewOK sv.1
 
 section
 variable {F : Flags} {L : Linked} {E : EnvSpec} {s sv : State × List Event}
