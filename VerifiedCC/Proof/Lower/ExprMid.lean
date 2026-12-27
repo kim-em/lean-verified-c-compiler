@@ -18,7 +18,8 @@ and with the floats slice a format conversion (`fconv`) or a floating
 operation (`farith`), keeps C where it is, and the match is `MidMAt`
 again, at a smaller index. At the `store`, either C takes its combined
 step (`C.Red`, in the context of the redex) and the match is `FullMAt`
-again, with the memories equal but for `extCalls`, or C silently goes
+again, with the memories equal but for `extCalls` (at a bit-field's
+`bfstore`, its read-back `bfload` still to run, `BfReadBack.mrat`), or C silently goes
 wrong, the store succeeding in the target all the same. Two checks can
 fail: the redex's own, when it conflicts with an unsettled write in its
 operand's footprint (C17 6.5p2; `MatchTests`' unsettled-write example),
@@ -60,24 +61,29 @@ theorem midStep {am : Bool} {fl vo : Bool} {ps us} [Profiles ps] (hS : SettingAt
   have hw : C.MInv m := hinv.sinv.1.1
   have hpos : ObjPos m := hinv.pos m rfl
   have hE : (srcL ps).enums a.unit = X.E.P.enums := by rw [CStep.enums_of_unit hA.prog, hX]; rfl
-  have hstep := MidHAt.step (L := srcL ps) (A := a) hS.units.target hw hpos ((hinv.volAcc hS.novol).ctx hK) (hE ▸ hH)
+  have hcs : (srcL ps).comps a.unit = X.E.P.composites := by rw [CStep.comps_of_unit hA.prog, hX]; rfl
+  have hstep := MidHAt.step (L := srcL ps) (A := a) hS.units.target hw hpos ((hinv.volAcc hS.novol).ctx hK)
+    (hcs ▸ hE ▸ hH)
   have hcfg : (cfg .skip K).1 = rest ++ tail₀ ++ tail := by simp [cfg, flatS, hkf]
   have hcfg2 : (cfg .skip K).2 = (cfg (.instr i₀) K).2 := rfl
   have hlt : meas .skip K < meas (.instr i₀) K := by simp [meas, stSize]
   cases hst with
   | instr hs =>
-    rcases hstep.1 _ _ hs with ⟨hr, hH'⟩ | ⟨hr, v, fp, mC', hred, hmC, hv, hrb, hle, hag⟩ | hwr
+    rcases hstep.1 _ _ hs with ⟨hr, hH'⟩ | ⟨v, fp, mC', hred, hmC, hdone, hrb, hle, hag⟩ | hwr
     · refine .inl (.inr ⟨meas .skip K, _, .inr ⟨.refl _, by omega⟩, .inl ?_⟩)
       refine .expr (hA.temps _ (hA.stepStk_resTemp hrs (Lc.Step.instr (E := E) (log := log) (stk := stk') hs))) hX hV (.inr (.inl ⟨n, rest ++ tail₀, r, n', tail,
-        ⟨Kc, hd, ρ₀, n₀, rest, r₀, n₀', tail₀, hK, rfl, rfl, hE ▸ hH', hctx⟩, hcfg, ?_⟩)) (Nat.le_refl _) hstk hdc hrn
+        ⟨Kc, hd, ρ₀, n₀, rest, r₀, n₀', tail₀, hK, rfl, rfl, hE ▸ hcs ▸ hH', hctx⟩, hcfg, ?_⟩)) (Nat.le_refl _) hstk hdc hrn
       rw [hcfg2]; exact hfull
-    · subst hr
-      obtain ⟨e₁, hs₁, hse⟩ := RStepA.ctx hK (RStepA.red hred)
-      have hmr := (hctx _ mC' (.val v fp) [] (.val hv hrb hle) hag).seqEq hse
+    · obtain ⟨e₁, hs₁, hse⟩ := RStepA.ctx hK (RStepA.red hred)
+      -- No code left, or a bit-field's read-back still to run (`BfReadBack`).
+      have hmr := (hctx _ mC' (.val v fp) rest (by
+        rcases hdone with ⟨rfl, hv⟩ | hbr
+        · exact .val hv hrb hle
+        · exact hbr.mrat) hag).seqEq hse
       rcases hs₁.plus (E := E) (c := c) (k := k) (stk := stk) (log := log) with
         hp | hb
       · refine .inl (.inr ⟨meas .skip K, _, .inl hp, .inl ?_⟩)
-        refine .expr (hA.temps _ (hA.stepStk_resTemp hrs (Lc.Step.instr (E := E) (log := log) (stk := stk') hs))) hX hV (.inl ⟨.inl ⟨n, [] ++ tail₀, r, n', tail, hmr, by rw [hcfg], ?_⟩, hmC⟩)
+        refine .expr (hA.temps _ (hA.stepStk_resTemp hrs (Lc.Step.instr (E := E) (log := log) (stk := stk') hs))) hX hV (.inl ⟨.inl ⟨n, rest ++ tail₀, r, n', tail, hmr, by rw [hcfg], ?_⟩, hmC⟩)
           (Nat.le_refl _) hstk hdc hrn
         rw [hcfg2]; exact hfull
       · exact .inl (.inl hb)

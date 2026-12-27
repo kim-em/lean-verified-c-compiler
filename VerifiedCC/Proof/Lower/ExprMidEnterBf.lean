@@ -25,9 +25,9 @@ integer computation type whose right operand is no integer has no step
 (`Red.bfCompound` asks an integer; `Red.bfFCompound`, the floating
 computation's, does not apply).
 
-These are the entry lemmas only; `own_enter`'s bit-field cases, the
-`MidHAt` constructors that carry `BfMidH` and its steps (`MidHAt.step`,
-`MidOut`) are BF-4b-iii-c-2's.
+These are the entry lemmas only; `own_enter`'s bit-field cases are
+`ExprMidEnterAll`'s, and the stage's steps `BfMidH.step`'s (`MidStep`,
+BF-4b-iii-c-2).
 
 Owner: lane A (`Lower.correct`).
 -/

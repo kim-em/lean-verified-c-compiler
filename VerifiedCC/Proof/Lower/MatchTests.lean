@@ -4,7 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.ExprOwnMore
 import VerifiedCC.Proof.Lower.ExprFlt
-import VerifiedCC.Proof.Lower.ExprMidEnter
+import VerifiedCC.Proof.Lower.ExprMidEnterAll
 import VerifiedCC.Proof.Lower.ExprMidEnterBf
 import VerifiedCC.Proof.Lower.ExprStepOf
 import VerifiedCC.C.OpaqueFacts
@@ -479,7 +479,7 @@ example (hT : L.target = Target.x86_64_linux) (hw : C.MInv m) (hpos : ObjPos m)
         ⟨.flt .f32, ⟨0 + 3⟩⟩ (.f32 mone32)) mL₄) :
     ∃ h', RStar L A (fcompRedex .add k l r ct tc fc fe ty p [] (.f64 mtwo24p1) []) m h' m ∧
       ∃ fp mC', C.Red ⟨L, A⟩ h' m (.val (.f32 mone32) fp) mC' ∧ C.Mem.MemEq mC' mL₄ := by
-  have hE : EnterOK L A G ρ m mL true (L.enums A.unit) (.load (⟨0⟩ : Temp (.flt .f32)) a al (readKind Target.x86_64_linux (L.enums A.unit) l.ty)) 0
+  have hE : EnterOK L A G ρ m mL true (L.enums A.unit) (L.comps A.unit) (.load (⟨0⟩ : Temp (.flt .f32)) a al (readKind Target.x86_64_linux (L.enums A.unit) l.ty)) 0
       (fcompSets 0 a al (.flt .f32) .add er fcy fcz) (some ⟨.flt .f32, .temp ⟨0 + 3⟩⟩) (0 + 4)
       (fcompRedex .add k l r ct tc fc fe ty p [] (.f64 mtwo24p1) []) :=
     enter_fcompound rfl hT hty hv hal .fconv .fconv hrd hra (Nat.le_refl _) hq hy hm hva
@@ -490,27 +490,28 @@ example (hT : L.target = Target.x86_64_linux) (hw : C.MInv m) (hpos : ObjPos m)
   -- the `fconv` to `double`
   rcases (MidHAt.step hT hw hpos (hva.star hrs) hM₁).1 _ _
       (.fconv (v := .f32 two24f') (by simp [Expr.eval, hx]) (.f32f64 (a := two24f') (r := two24d) (by decide +kernel)))
-    with ⟨-, hM₂⟩ | ⟨h, -⟩ | hu
-  rotate_left; · simp at h
+    with ⟨-, hM₂⟩ | ⟨_, _, _, _, _, h, -⟩ | hu
+  rotate_left; · simp [BfReadBack] at h
   · exact absurd hu hnw
   -- the `farith`, in `double`
   rcases (MidHAt.step hT hw hpos (hva.star hrs) hM₂).1 _ _
       (.farith (va := .f64 two24d) (vb := .f64 mtwo24p1) (r := .f64 mone64) (by simp [Expr.eval, Cfg.Temps.set])
         (evalB0 hrd hy.1 _) (.f64 rfl (by decide +kernel)))
-    with ⟨-, hM₃⟩ | ⟨h, -⟩ | hu
-  rotate_left; · simp at h
+    with ⟨-, hM₃⟩ | ⟨_, _, _, _, _, h, -⟩ | hu
+  rotate_left; · simp [BfReadBack] at h
   · exact absurd hu hnw
   -- the `fconv` back to `float`
   rcases (MidHAt.step hT hw hpos (hva.star hrs) hM₃).1 _ _
       (.fconv (v := .f64 mone64) (by simp [Expr.eval, Cfg.Temps.set])
         (.f64f32 (a := mone64) (r := mone32) (by decide +kernel)))
-    with ⟨-, hM₄⟩ | ⟨h, -⟩ | hu
-  rotate_left; · simp at h
+    with ⟨-, hM₄⟩ | ⟨_, _, _, _, _, h, -⟩ | hu
+  rotate_left; · simp [BfReadBack] at h
   · exact absurd hu hnw
   -- the store
-  rcases (MidHAt.step hT hw hpos (hva.star hrs) hM₄).1 _ _ hs with ⟨h, -⟩ | ⟨-, v, fp, mC', hr, hmC, ⟨hve, -⟩, -⟩ | hu
+  rcases (MidHAt.step hT hw hpos (hva.star hrs) hM₄).1 _ _ hs with ⟨h, -⟩ | ⟨v, fp, mC', hr, hmC, hd, -⟩ | hu
   · simp at h
-  · simp [Expr.eval, Cfg.Temps.set] at hve
+  · obtain ⟨-, hve, -⟩ := hd.resolve_right (by simp [BfReadBack])
+    simp [Expr.eval, Cfg.Temps.set] at hve
     subst hve; exact ⟨fp, mC', hr, hmC⟩
   · exact absurd hu hnw
 
@@ -543,7 +544,7 @@ example (hT : L.target = Target.x86_64_linux) (hw : C.MInv m) (hpos : ObjPos m)
         ⟨.int .b32 true, ⟨0 + 3⟩⟩ (.int 5)) mL₄) :
     ∃ h', RStar L A (fcompRedex .add k l r ct tc fc fe ty p [] (.f64 two5d) []) m h' m ∧
       ∃ fp mC', C.Red ⟨L, A⟩ h' m (.val (.int 5) fp) mC' ∧ C.Mem.MemEq mC' mL₄ := by
-  have hE : EnterOK L A G ρ m mL true (L.enums A.unit) (.load (⟨0⟩ : Temp (.int .b32 true)) a al (readKind Target.x86_64_linux (L.enums A.unit) l.ty)) 0
+  have hE : EnterOK L A G ρ m mL true (L.enums A.unit) (L.comps A.unit) (.load (⟨0⟩ : Temp (.int .b32 true)) a al (readKind Target.x86_64_linux (L.enums A.unit) l.ty)) 0
       (fcompSets 0 a al (.int .b32 true) .add er icy icz) (some ⟨.int .b32 true, .temp ⟨0 + 3⟩⟩) (0 + 4)
       (fcompRedex .add k l r ct tc fc fe ty p [] (.f64 two5d) []) :=
     enter_fcompound rfl hT hty hv hal .itof .ftoi hrd hra (Nat.le_refl _) hq hy hm hva
@@ -553,26 +554,27 @@ example (hT : L.target = Target.x86_64_linux) (hw : C.MInv m) (hpos : ObjPos m)
   refine ⟨h', hrs, ?_⟩
   -- the `itof` to `double`
   rcases (MidHAt.step hT hw hpos (hva.star hrs) hM₁).1 _ _ (fltConvR_of_lcv .itof (by rw [hx]; exact itof_three))
-    with ⟨-, hM₂⟩ | ⟨h, -⟩ | hu
-  rotate_left; · simp at h
+    with ⟨-, hM₂⟩ | ⟨_, _, _, _, _, h, -⟩ | hu
+  rotate_left; · simp [BfReadBack] at h
   · exact absurd hu hnw
   -- the `farith`, in `double`
   rcases (MidHAt.step hT hw hpos (hva.star hrs) hM₂).1 _ _
       (.farith (va := .f64 three64) (vb := .f64 two5d) (r := .f64 five5d) (by simp [Expr.eval, Cfg.Temps.set])
         (evalB0 hrd hy.1 _) (.f64 rfl (by decide +kernel)))
-    with ⟨-, hM₃⟩ | ⟨h, -⟩ | hu
-  rotate_left; · simp at h
+    with ⟨-, hM₃⟩ | ⟨_, _, _, _, _, h, -⟩ | hu
+  rotate_left; · simp [BfReadBack] at h
   · exact absurd hu hnw
   -- the `ftoi` back to `int`
   rcases (MidHAt.step hT hw hpos (hva.star hrs) hM₃).1 _ _
       (fltConvR_of_lcv (v := .int 5) .ftoi (by simp [Cfg.Temps.set]; exact .ftoi (by decide +kernel)))
-    with ⟨-, hM₄⟩ | ⟨h, -⟩ | hu
-  rotate_left; · simp at h
+    with ⟨-, hM₄⟩ | ⟨_, _, _, _, _, h, -⟩ | hu
+  rotate_left; · simp [BfReadBack] at h
   · exact absurd hu hnw
   -- the store
-  rcases (MidHAt.step hT hw hpos (hva.star hrs) hM₄).1 _ _ hs with ⟨h, -⟩ | ⟨-, v, fp, mC', hr, hmC, ⟨hve, -⟩, -⟩ | hu
+  rcases (MidHAt.step hT hw hpos (hva.star hrs) hM₄).1 _ _ hs with ⟨h, -⟩ | ⟨v, fp, mC', hr, hmC, hd, -⟩ | hu
   · simp at h
-  · simp [Expr.eval, Cfg.Temps.set] at hve
+  · obtain ⟨-, hve, -⟩ := hd.resolve_right (by simp [BfReadBack])
+    simp [Expr.eval, Cfg.Temps.set] at hve
     subst hve; exact ⟨fp, mC', hr, hmC⟩
   · exact absurd hu hnw
 
@@ -630,7 +632,7 @@ theorem fcomp_nan_path {z : BitVec 64}
         ⟨.flt .f64, ⟨0 + 3⟩⟩ (.f64 z)) mL₄) :
     ∃ h', RStar L A (fcompRedex .add k l r ct tc fc fe ty p [] (.f64 sNaN64) []) m h' m ∧
       ∃ fp mC', C.Red ⟨L, A⟩ h' m (.val (.f64 z) fp) mC' ∧ C.Mem.MemEq mC' mL₄ := by
-  have hE : EnterOK L A G ρ m mL true (L.enums A.unit) (.load (⟨0⟩ : Temp (.flt .f64)) a al (readKind Target.x86_64_linux (L.enums A.unit) l.ty)) 0
+  have hE : EnterOK L A G ρ m mL true (L.enums A.unit) (L.comps A.unit) (.load (⟨0⟩ : Temp (.flt .f64)) a al (readKind Target.x86_64_linux (L.enums A.unit) l.ty)) 0
       (fcompSets 0 a al (.flt .f64) .add er dcy dcz) (some ⟨.flt .f64, .temp ⟨0 + 3⟩⟩) (0 + 4)
       (fcompRedex .add k l r ct tc fc fe ty p [] (.f64 sNaN64) []) :=
     enter_fcompound rfl hT hty hv hal .fconv .fconv hrd hra (Nat.le_refl _) hq hy hm hva
@@ -640,23 +642,24 @@ theorem fcomp_nan_path {z : BitVec 64}
   refine ⟨h', hrs, ?_⟩
   rcases (MidHAt.step hT hw hpos (hva.star hrs) hM₁).1 _ _
       (.fconv (v := .f64 0) (by simp [Expr.eval, hx]) (.f64f64 (a := (0 : BitVec 64)) (r := (0 : BitVec 64)) (cv64 _)))
-    with ⟨-, hM₂⟩ | ⟨h, -⟩ | hu
-  rotate_left; · simp at h
+    with ⟨-, hM₂⟩ | ⟨_, _, _, _, _, h, -⟩ | hu
+  rotate_left; · simp [BfReadBack] at h
   · exact absurd hu hnw
   rcases (MidHAt.step hT hw hpos (hva.star hrs) hM₂).1 _ _
       (.farith (va := .f64 0) (vb := .f64 sNaN64) (r := .f64 z) (by simp [Expr.eval, Cfg.Temps.set])
         (evalB0 hrd hy.1 _) (.f64 rfl hz))
-    with ⟨-, hM₃⟩ | ⟨h, -⟩ | hu
-  rotate_left; · simp at h
+    with ⟨-, hM₃⟩ | ⟨_, _, _, _, _, h, -⟩ | hu
+  rotate_left; · simp [BfReadBack] at h
   · exact absurd hu hnw
   rcases (MidHAt.step hT hw hpos (hva.star hrs) hM₃).1 _ _
       (.fconv (v := .f64 z) (by simp [Expr.eval, Cfg.Temps.set]) (.f64f64 (a := z) (r := z) (cv64 _)))
-    with ⟨-, hM₄⟩ | ⟨h, -⟩ | hu
-  rotate_left; · simp at h
+    with ⟨-, hM₄⟩ | ⟨_, _, _, _, _, h, -⟩ | hu
+  rotate_left; · simp [BfReadBack] at h
   · exact absurd hu hnw
-  rcases (MidHAt.step hT hw hpos (hva.star hrs) hM₄).1 _ _ hs with ⟨h, -⟩ | ⟨-, v, fp, mC', hr, hmC, ⟨hve, -⟩, -⟩ | hu
+  rcases (MidHAt.step hT hw hpos (hva.star hrs) hM₄).1 _ _ hs with ⟨h, -⟩ | ⟨v, fp, mC', hr, hmC, hd, -⟩ | hu
   · simp at h
-  · simp [Expr.eval, Cfg.Temps.set] at hve
+  · obtain ⟨-, hve, -⟩ := hd.resolve_right (by simp [BfReadBack])
+    simp [Expr.eval, Cfg.Temps.set] at hve
     subst hve; exact ⟨fp, mC', hr, hmC⟩
   · exact absurd hu hnw
 
@@ -752,7 +755,7 @@ example (hT : L.target = Target.x86_64_linux) (hw : C.MInv m) (hpos : ObjPos m)
       (.store a (.temp (⟨0 + 1⟩ : Temp (.flt .f64))) al) mL₁ (ρ₁.set ⟨.flt .f64, ⟨0 + 1⟩⟩ (.f64 0x3FF0000000000000)) mL₂) :
     ∃ h', RStar L A (.op (.incDec true true l k ct fe) ty [.loc p []]) m h' m ∧
       ∃ fp mC', C.Red ⟨L, A⟩ h' m (.val (.f64 0x3FF0000000000000) fp) mC' ∧ C.Mem.MemEq mC' mL₂ := by
-  have hE : EnterOK L A G ρ m mL true (L.enums A.unit) (.load (⟨0⟩ : Temp (.flt .f64)) a al (readKind Target.x86_64_linux (L.enums A.unit) l.ty)) 0 (fincSets 0 a al .f64 true)
+  have hE : EnterOK L A G ρ m mL true (L.enums A.unit) (L.comps A.unit) (.load (⟨0⟩ : Temp (.flt .f64)) a al (readKind Target.x86_64_linux (L.enums A.unit) l.ty)) 0 (fincSets 0 a al .f64 true)
       (some (if true then ⟨.flt .f64, .temp ⟨0 + 1⟩⟩ else ⟨.flt .f64, .temp ⟨0⟩⟩)) (0 + 2)
       (.op (.incDec true true l k ct fe) ty [.loc p []]) :=
     enter_fincDec rfl hT hv hacc hk hs hra (Nat.le_refl _) hq hm hva
@@ -763,12 +766,13 @@ example (hT : L.target = Target.x86_64_linux) (hw : C.MInv m) (hpos : ObjPos m)
   rcases (MidHAt.step hT hw hpos (hva.star hrs) hM₁).1 _ _
       (.farith (va := .f64 0) (vb := C.fltOne .f64) (r := .f64 0x3FF0000000000000) (by simp [Expr.eval, hx])
         (fltOneE_eval .f64) (.f64 rfl (by decide +kernel)))
-    with ⟨-, hM₂⟩ | ⟨h, -⟩ | hu
-  rotate_left; · simp at h
+    with ⟨-, hM₂⟩ | ⟨_, _, _, _, _, h, -⟩ | hu
+  rotate_left; · simp [BfReadBack] at h
   · exact absurd hu hnw
-  rcases (MidHAt.step hT hw hpos (hva.star hrs) hM₂).1 _ _ hst with ⟨h, -⟩ | ⟨-, v, fp, mC', hr, hmC, ⟨hve, -⟩, -⟩ | hu
+  rcases (MidHAt.step hT hw hpos (hva.star hrs) hM₂).1 _ _ hst with ⟨h, -⟩ | ⟨v, fp, mC', hr, hmC, hd, -⟩ | hu
   · simp at h
-  · simp [Expr.eval, Cfg.Temps.set] at hve
+  · obtain ⟨-, hve, -⟩ := hd.resolve_right (by simp [BfReadBack])
+    simp [Expr.eval, Cfg.Temps.set] at hve
     subst hve; exact ⟨fp, mC', hr, hmC⟩
   · exact absurd hu hnw
 
@@ -814,7 +818,7 @@ example (hT : L.target = Target.x86_64_linux) (hw : C.MInv m) (hpos : ObjPos m)
       ∃ h', RStar L A (.op (.incDec false false l k ct fe) ty [.loc p []]) m h' m ∧
         ∃ fp mC', C.Red ⟨L, A⟩ h' m (.val (.f32 0) fp) mC' ∧ C.Mem.MemEq mC' mL₂ := by
   refine ⟨by simp [Expr.eval, Cfg.Temps.set], ?_⟩
-  have hE : EnterOK L A G ρ m mL true (L.enums A.unit) (.load (⟨0⟩ : Temp (.flt .f32)) a al (readKind Target.x86_64_linux (L.enums A.unit) l.ty)) 0 (fincSets 0 a al .f32 false)
+  have hE : EnterOK L A G ρ m mL true (L.enums A.unit) (L.comps A.unit) (.load (⟨0⟩ : Temp (.flt .f32)) a al (readKind Target.x86_64_linux (L.enums A.unit) l.ty)) 0 (fincSets 0 a al .f32 false)
       (some (if false then ⟨.flt .f32, .temp ⟨0 + 1⟩⟩ else ⟨.flt .f32, .temp ⟨0⟩⟩)) (0 + 2)
       (.op (.incDec false false l k ct fe) ty [.loc p []]) :=
     enter_fincDec rfl hT hv hacc hk hs hra (Nat.le_refl _) hq hm hva
@@ -826,13 +830,14 @@ example (hT : L.target = Target.x86_64_linux) (hw : C.MInv m) (hpos : ObjPos m)
   rcases (MidHAt.step hT hw hpos (hva.star hrs) hM₁).1 _ _
       (.farith (va := .f32 0) (vb := C.fltOne .f32) (r := .f32 mone32) (by simp [Expr.eval, hx])
         (fltOneE_eval .f32) (.f32 rfl (by decide +kernel)))
-    with ⟨-, hM₂⟩ | ⟨h, -⟩ | hu
-  rotate_left; · simp at h
+    with ⟨-, hM₂⟩ | ⟨_, _, _, _, _, h, -⟩ | hu
+  rotate_left; · simp [BfReadBack] at h
   · exact absurd hu hnw
   -- the store
-  rcases (MidHAt.step hT hw hpos (hva.star hrs) hM₂).1 _ _ hst with ⟨h, -⟩ | ⟨-, v, fp, mC', hr, hmC, ⟨hve, -⟩, -⟩ | hu
+  rcases (MidHAt.step hT hw hpos (hva.star hrs) hM₂).1 _ _ hst with ⟨h, -⟩ | ⟨v, fp, mC', hr, hmC, hd, -⟩ | hu
   · simp at h
-  · simp [Expr.eval, Cfg.Temps.set, hx] at hve
+  · obtain ⟨-, hve, -⟩ := hd.resolve_right (by simp [BfReadBack])
+    simp [Expr.eval, Cfg.Temps.set, hx] at hve
     subst hve; exact ⟨fp, mC', hr, hmC⟩
   · exact absurd hu hnw
 
@@ -941,20 +946,21 @@ example {vo am fl : Bool} (hP : StepParts) {L : C.Linked} {a : C.Act} {X : ECtx}
 
 /-- An interface check: a read-back still to run (`OwnAt.valBfRead`) is a
 head through `own_headOK` (`head_valBfRead`), given the constructor's
-premises as assumptions (`hst`: every step of the `bfload` sets the
-temporary to the value and keeps the memory; `hex`: it has one), not
-derived from a write. -/
+premises as assumptions (`hst`: every step of the `bfload` keeps the
+memory and leaves the value in the result temporary `y`; `hex`: it has
+one), not derived from a write. The result temporary is any `y`, not
+only the `bfload`'s own `x` (a postfix `++`/`--`, BF-4b-iii-c-2). -/
 example {vo am fl bf : Bool} (hP : StepParts) {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx}
-    {Y : Frontend.Typed.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {v fp n x n' p bo sz w s}
+    {Y : Frontend.Typed.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {v fp n x y n' p bo sz w s}
     (henv : NodeEnv X G L a (.val v fp) m) (hE : X.P.enums = Y.P.enums)
     (hg : GRAt L a bf (.val v fp)) (ht : TRAt Y ⟨fl, vo, false, am⟩ (.val v fp) bf)
     (hst : ∀ ρ' m', InstrStep G ρ (.bfload (⟨x⟩ : Temp (.int w s)) p bo sz) m ρ' m' →
-      ρ' = ρ.set ⟨.int w s, ⟨x⟩⟩ v ∧ m' = m)
+      m' = m ∧ (Expr.temp (⟨y⟩ : Temp (.int w s))).eval G ρ' = some v)
     (hex : ∃ ρ' m', InstrStep G ρ (.bfload (⟨x⟩ : Temp (.int w s)) p bo sz) m ρ' m') (hty : TyOK (.int w s) v)
-    (hx : n ≤ x) (hx' : x < n') :
+    (hx : n ≤ x) (hx' : x < n') (hy : y < n') :
     HeadOKAt L a X G ρ m fl (.val v fp) n (.instr (.bfload (⟨x⟩ : Temp (.int w s)) p bo sz)) []
-      (some ⟨.int w s, .temp ⟨x⟩⟩) n' :=
-  own_headOK hP henv hE hg ht (.valBfRead hst hex hty hx hx') id (by simp)
+      (some ⟨.int w s, .temp ⟨y⟩⟩) n' :=
+  own_headOK hP henv hE hg ht (.valBfRead hst hex hty hx hx' hy) id (by simp)
     (hbfv := by intros; rename_i hk _; cases hk) (hbfa := by intros; rename_i hk _; cases hk)
 
 
@@ -1131,6 +1137,64 @@ example {vo : Bool} (hP : StepParts) {L : C.Linked} {a : C.Act} {X : ECtx} {G : 
     AdvAt X L a G true ρ' (.seqd (.cond cnd x y) ty fp kb) m m' n [] (some ⟨.flt .f64, .temp ⟨n₂⟩⟩) n₄ := by
   simpa [flatS] using
     (own_headOK hP henv hE hg ht (.condValRight hvd hn h₂₅ h₃₄ hb) id (by simp)).1 ρ' m' _ (.instr hst)
+
+/-! ### BF-4b-iii-c-2: the bit-field stage in the expression match
+
+Interface checks only; the concrete fixtures are BF-4b-iii-d's. -/
+
+/-- An interface check: a bit-field stage (`BfMidH`) is a stage of the
+expression match at either flag (`MidHAt.bf`), at the units' structures
+and unions `cs`. -/
+example {G : Cfg.Ctx} {ρ₀ ρ : Cfg.Temps} {m mL : C.Mem} {es : Array EnumInfo} {cs : Array Composite} {fl : Bool}
+    {h : C.RExpr} {n₀ n₀' : Nat} {code : List St} {r₀ : Option AExpr}
+    (hb : BfMidH G ρ₀ m Target.x86_64_linux es cs h n₀ ρ mL code r₀ n₀') :
+    MidHAt G ρ₀ m es cs fl h n₀ ρ mL code r₀ n₀' :=
+  .bf hb
+
+/-- An interface check: C's combined step with a read-back still to run
+(`BfReadBack`) is `MidOut`'s done case, its code not empty. -/
+example {L : C.Linked} {A : C.Act} {G : Cfg.Ctx} {ρ₀ ρ' : Cfg.Temps} {m mL' mC' : C.Mem} {fl : Bool} {hd : C.RExpr}
+    {n₀ n₀' : Nat} {rest : List St} {r₀ : Option AExpr} {v : C.Val} {fp : C.Footprint}
+    (hred : C.Red ⟨L, A⟩ hd m (.val v fp) mC') (hm : C.Mem.MemEq mC' mL') (hb : BfReadBack G ρ' mC' v rest r₀ n₀ n₀')
+    (hrb : RB n₀' r₀) (hle : n₀ ≤ n₀') (hag : AgreeBelow n₀ ρ₀ ρ') :
+    MidOut L A G ρ₀ m fl hd n₀ ρ' mL' rest r₀ n₀' :=
+  .inr (.inl ⟨v, fp, mC', hred, hm, .inr hb, hrb, hle, hag⟩)
+
+/-- An interface check: a postfix `++`/`--`'s read-back, in the shape its
+stage leaves it (the read-back `bfload` into `n₁ + 4`, the value in the
+first `bfload`'s temporary `n₁`), is an operand match
+(`MRAt.valBfRead` at a result temporary other than the `bfload`'s). -/
+example {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {fl : Bool} {v : C.Val} {fp : C.Footprint}
+    {n₁ : Nat} {a : Expr .ptr} {bf : BitFieldLayout} {sz : Nat} {w : Bits} {s : Bool}
+    (hst : ∀ ρ' m', InstrStep G ρ (.bfload (⟨n₁ + 4⟩ : Temp (.int w s)) a bf sz) m ρ' m' →
+      m' = m ∧ (Expr.temp (⟨n₁⟩ : Temp (.int w s))).eval G ρ' = some v)
+    (hex : ∃ ρ' m', InstrStep G ρ (.bfload (⟨n₁ + 4⟩ : Temp (.int w s)) a bf sz) m ρ' m') (hty : TyOK (.int w s) v) :
+    MRAt X G ρ m fl (.val v fp) n₁ [.instr (.bfload (⟨n₁ + 4⟩ : Temp (.int w s)) a bf sz)]
+      (some ⟨.int w s, .temp ⟨n₁⟩⟩) (n₁ + 5) :=
+  (show BfReadBack G ρ m v _ _ n₁ (n₁ + 5) from
+    ⟨_, _, _, _, _, _, _, rfl, rfl, hst, hex, hty, by omega, by omega, by omega⟩).mrat
+
+/-- An interface check: `own_enter` at `bf := true` on a bit-field
+`++`/`--` (`OwnAt.bfincDec`): a step of its lowered `bfload` begins a
+stage of the expression match (after C catches up on the designator), or
+C goes wrong, given the volatile condition at that `bfload`. -/
+example {am fl vo : Bool} {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Frontend.Typed.Ctx}
+    {ρ ρ' : Cfg.Temps} {m mL mL' : C.Mem} {pre inc k ct fe ty x c' i bty c₀ l₀ kl n p n₁ bo sz w s wc sc} {h : C.RExpr}
+    (hh : h = .op (.incDec pre inc (.mk (.bitField x c' i) bty c₀ l₀) k ct fe) ty [.op (.bitField x c' i) bty [kl]])
+    (hAt : AtomR X G L a) (hE : X.P.enums = Y.P.enums) (hcs : L.comps a.unit = X.P.composites)
+    (hT : L.target = Target.x86_64_linux) (hg : GRAt L a true h) (ht : TRAt Y ⟨fl, vo, false, am⟩ h true)
+    (hl : MLAt X G ρ m fl kl n [] p n₁)
+    (hb : bfAcc X.T X.P.enums X.P.composites c' i bty x.ty.quals.volatile fl = some (bo, sz, w, s))
+    (h₂ : styOf? X.P.enums X.T ct.ty fl = some (.int wc sc)) (hk : KindR k (.int wc sc))
+    (hm : C.Mem.MemEq m mL) (hw : C.MInv m) (hva : VolAccAt L a h m) (hvol : BfLoadVolOK L a G ρ m x c' i p bo)
+    (hs : InstrStep G ρ (.bfload (⟨n₁⟩ : Temp (.int w s)) p bo sz) mL ρ' mL') :
+    Ent L a h m (fun h' => ∃ rest r₀ n₀', MidHAt G ρ m X.P.enums X.P.composites fl h' n ρ' mL' rest r₀ n₀') := by
+  subst hh
+  obtain ⟨i₀, rest, hc, -, -, -, -, hst, -⟩ := own_enter (bf := true) hAt hE hcs hT hg ht (.bfincDec hl hb h₂ hk)
+    trivial hm hw hva (hbfv := by intros; rename_i hh hc; cases hh; cases hc; exact hvol)
+  simp only [List.cons.injEq, Lc.Stmt.instr.injEq] at hc
+  obtain ⟨rfl, rfl⟩ := hc
+  exact (hst ρ' mL' hs).imp id fun ⟨h', hs', hp⟩ => ⟨h', hs', _, _, _, hp⟩
 
 end HeadsAt
 

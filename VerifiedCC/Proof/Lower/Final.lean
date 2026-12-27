@@ -8,7 +8,7 @@ import VerifiedCC.Proof.Lower.InitString
 import VerifiedCC.Proof.Lower.CallSearch
 import VerifiedCC.Proof.Lower.SliceFacts
 import VerifiedCC.Proof.Lower.ExprStepOf
-import VerifiedCC.Proof.Lower.ExprMidEnter
+import VerifiedCC.Proof.Lower.ExprMidEnterAll
 import VerifiedCC.Proof.Lower.StmtAt
 
 /-!
