@@ -13,10 +13,13 @@ pointer comparisons with `!`, `&&` and `||`. Its value is `condVal`.
 An operand of `!`, `&&` or `||` may also be a pure pointer (`ptrVal`),
 as in `!p || !p->next` or `p && p->next`: its truth is its comparison
 with null (C17 6.5.3.3p5, 6.5.13p3, 6.5.14p3), 0 for a null pointer and
-1 for a pointer into a live block or a nonzero address (`ptrTruthVal`,
-`opTruth`); a pointer
-into a dead block, or a bare pointer as the whole condition (#1154), is
-outside `condVal`.
+1 for a pointer into a live block, a nonzero address or an ambiguous
+pointer with both candidates live (`ptrTruthVal`, `opTruth`). Where
+the evaluation needs the truth of a pointer into a dead block or of an
+ambiguous pointer with a dead candidate, `ptrTruthVal` gives none, so the
+condition has no `condVal` (a skipped operand, as `p` in `1 || p` or
+`0 && p`, is not needed); a bare pointer as the whole condition (#1154)
+is outside `condVal`.
 
 `p == q` and `p != q` (`Red.ptrEq`) are covered where `Mem.PtrEq`
 determines the outcome (`ptrEqVal`, `ptrEqVal_det`): two pointers into
@@ -24,8 +27,10 @@ one live block (`sameBlock`: the comparison of the offsets); a pointer
 into a live block and null (unequal, if the block's revealed address, if
 any, plus the offset is not 0, `nonNullB`); two pointers strictly inside
 two distinct live blocks with overlapping lifetimes and, if both are
-revealed, distinct addresses (unequal, `apartB`); two integer addresses
-(`known`). So are `<`, `>`, `<=` and `>=` (`Red.ptrRel`, C17 6.5.8p5)
+revealed, distinct addresses (unequal, `apartB`); an ambiguous pointer
+`amb b₁ b₂ i` and null, either order, with both blocks alive and neither
+block's address 0 at its end or start (unequal, `ambNonNullB`); two
+integer addresses (`known`). So are `<`, `>`, `<=` and `>=` (`Red.ptrRel`, C17 6.5.8p5)
 for two pointers into one live object (`Mem.SameObj.blk`), which record
 nothing. `Red.ptrEq` records its outcome as a placement constraint
 (`Mem.observe`), so evaluating a condition may change the memory, but
@@ -65,13 +70,18 @@ def SameBlockCon (m : Mem) (c : PlaceCon) : Prop :=
 consistent placement of `m`** (`ObsCon.holds`): two pointers into one live
 block (`SameBlockCon`); a pointer into a live block and the null pointer,
 unequal (`Consistent` places every block at a positive address); two
-integer addresses; or two pointers strictly inside two distinct live
+integer addresses; two pointers strictly inside two distinct live
 blocks whose lifetimes overlap, unequal (`Consistent` keeps such blocks
-apart). -/
+apart); or an unresolved ambiguous pointer and null, either order,
+unequal (`nullAmbR`, `nullAmbL`: its location is `b₂`'s, which
+`Consistent` places at a positive address; both blocks are alive, as
+`ConsBelow` needs of the location). -/
 inductive ObsCon (m : Mem) : PlaceCon → Prop
   | sameBlock {b o₁ o₂} : m.isAlive b → ObsCon m ⟨.blk b o₁, .blk b o₂, o₁ == o₂⟩
   | nullR {b o} : m.isAlive b → ObsCon m ⟨.blk b o, .addr 0, false⟩
   | nullL {b o} : m.isAlive b → ObsCon m ⟨.addr 0, .blk b o, false⟩
+  | nullAmbR {b₁ b₂ i} : m.isAlive b₁ → m.isAlive b₂ → ObsCon m ⟨.amb b₁ b₂ i, .addr 0, false⟩
+  | nullAmbL {b₁ b₂ i} : m.isAlive b₁ → m.isAlive b₂ → ObsCon m ⟨.addr 0, .amb b₁ b₂ i, false⟩
   | addr {x y} : ObsCon m ⟨.addr x, .addr y, x == y⟩
   | apart {b₁ b₂ o₁ o₂ blk₁ blk₂} : b₁ ≠ b₂ → m.blocks b₁ = some blk₁ → m.blocks b₂ = some blk₂ →
       blk₁.alive → blk₂.alive → o₁ < blk₁.size → o₂ < blk₂.size →
@@ -101,6 +111,8 @@ theorem ObsCon.mono {m m' : Mem} {c : PlaceCon} (h : ObsCon m c) (hl : LiveSame 
   | sameBlock hb => exact .sameBlock (hl.isAlive hb)
   | nullR hb => exact .nullR (hl.isAlive hb)
   | nullL hb => exact .nullL (hl.isAlive hb)
+  | nullAmbR h₁ h₂ => exact .nullAmbR (hl.isAlive h₁) (hl.isAlive h₂)
+  | nullAmbL h₁ h₂ => exact .nullAmbL (hl.isAlive h₁) (hl.isAlive h₂)
   | addr => exact .addr
   | apart hne h₁ h₂ ha₁ ha₂ hs₁ hs₂ hov₁ hov₂ =>
     obtain ⟨blk₁', h₁', ha₁', hz₁, hb₁, hd₁⟩ := hl _ _ h₁ ha₁
@@ -119,6 +131,14 @@ theorem ObsCon.holds {m : Mem} {c : PlaceCon} (h : ObsCon m c) {pl : BlockId →
     have := (hpl.1 _ _ hb).2.1
     simp [Mem.locOf]; omega
   | nullL hb =>
+    obtain ⟨blk, hb, -⟩ := hb
+    have := (hpl.1 _ _ hb).2.1
+    simp [Mem.locOf]; omega
+  | nullAmbR _ hb =>
+    obtain ⟨blk, hb, -⟩ := hb
+    have := (hpl.1 _ _ hb).2.1
+    simp [Mem.locOf]; omega
+  | nullAmbL _ hb =>
     obtain ⟨blk, hb, -⟩ := hb
     have := (hpl.1 _ _ hb).2.1
     simp [Mem.locOf]; omega
@@ -171,6 +191,8 @@ theorem ambNext {m m' : Mem} (h : Observed m m') : m'.ambNext = m.ambNext := by
 theorem extCalls {m m' : Mem} (h : Observed m m') : m'.extCalls = m.extCalls := by
   obtain ⟨cs, rfl, -⟩ := h; rfl
 
+theorem choiceT {m m' : Mem} (h : Observed m m') : ChoiceT m' m := ChoiceT.of_eq h.ambChoice h.ambRep
+
 /-- Everything but the constraints is as it was. -/
 theorem rest {m m' : Mem} (h : Observed m m') : { m' with constraints := m.constraints } = m := by
   obtain ⟨cs, rfl, -⟩ := h; rfl
@@ -180,8 +202,8 @@ theorem constraints {m m' : Mem} (h : Observed m m') :
     ∃ cs, m'.constraints = cs ++ m.constraints ∧ ∀ c ∈ cs, ObsCon m c := by
   obtain ⟨cs, rfl, hc⟩ := h; exact ⟨cs, rfl, hc⟩
 
-theorem cellsEq {m m' : Mem} (h : Observed m m') : CellsEq m' m := by
-  intro b; simp [shapeOf, h.blocks]
+theorem cellsEq {m m' : Mem} (h : Observed m m') : CellsEq m' m :=
+  ⟨fun b => by simp [shapeOf, h.blocks], h.choiceT⟩
 
 theorem cellsLE {m m' : Mem} (h : Observed m m') : CellsLE m' m := h.cellsEq.le
 
@@ -248,16 +270,40 @@ theorem ptrRelVal_cellsLE {m₁ m : Mem} (h : CellsLE m₁ m) (o : CmpOp) (p q :
   unfold ptrRelVal
   split <;> simp [liveObjB_liveLE h.liveLE]
 
+/-- The memory reads a pointer as it reads its literal (`litC`). -/
+theorem norm_litC (m : Mem) (p : Ptr) : m.norm (litC m p) = m.norm p := by
+  cases p with
+  | amb b₁ b₂ i s =>
+    simp only [litC]; split
+    · rename_i h; simp [Mem.norm, h]
+    · rfl
+  | _ => rfl
+
+/-- `norm_litC` in a memory with at least `m`'s classes committed. -/
+theorem norm_litC_le {m₁ m : Mem} (h : ChoiceLE m₁ m) (p : Ptr) : m₁.norm (litC m p) = m₁.norm p := by
+  cases p with
+  | amb b₁ b₂ i s =>
+    simp only [litC]; split
+    · rename_i hc; simp [Mem.norm, h i hc]
+    · rfl
+  | _ => rfl
+
 /-- **The truth of a pointer** (`Mem.ptrTruth`, as `truth` takes it: C17
 6.5.3.3p5, 6.5.13p3, 6.5.14p3 and 6.5.15p4 compare the operand with 0):
 0 for the null pointer (`.addr 0`), 1 for a pointer into a live block or
-another integer address; none for an ambiguous pointer (`.amb`, whose
-truth depends on the provenance chosen) or one into a block that is not
-live (`ptrTruth` gives that none, the model's undefined use). -/
+another integer address, and 1 for an ambiguous pointer (`.amb b₁ b₂`)
+with both candidates live; none for a pointer into a block that is not
+live (`ptrTruth` gives that none, the model's undefined use) and for an
+ambiguous pointer with a candidate that is not. `truth` takes
+`Mem.ptrTruth` of `Mem.norm`, which for an ambiguous pointer is the
+pointer itself, `.blk b₁ (blockSize b₁)` or `.blk b₂ 0` by the recorded
+choice and the candidates' liveness: with both live each of the three is
+true, whatever the choice (`truth_ptr`); with one dead the choice decides
+between true and none, so it is not covered (a stated limit). -/
 def ptrTruthVal (m : Mem) : Ptr → Option Int
   | .addr a => some (if a = 0 then 0 else 1)
   | .blk b _ _ => if m.aliveB b then some 1 else none
-  | .amb .. => none
+  | .amb b₁ b₂ _ _ => if m.aliveB b₁ && m.aliveB b₂ then some 1 else none
 
 /-- **The truth of an operand of `!`, `&&` or `||`** of type `t`, given its
 value as a condition `c` (`condVal`) and as a pointer `p` (`ptrVal`): `c`
@@ -288,7 +334,7 @@ theorem aliveB_iff {m : Mem} {b : BlockId} : m.aliveB b = true ↔ m.isAlive b :
   cases h : m.blocks b <;> simp
 
 theorem aliveB_cellsLE {m₁ m : Mem} (h : CellsLE m₁ m) (b : BlockId) : m₁.aliveB b = m.aliveB b := by
-  rcases (h b).core with ⟨h₁, h₂⟩ | ⟨blk₁, blk, h₁, h₂, -, -, ha, -⟩ <;> simp [Mem.aliveB, *]
+  rcases (h.1 b).core with ⟨h₁, h₂⟩ | ⟨blk₁, blk, h₁, h₂, -, -, ha, -⟩ <;> simp [Mem.aliveB, *]
 
 theorem aliveB_cellsEq {m₁ m : Mem} (h : CellsEq m₁ m) (b : BlockId) : m₁.aliveB b = m.aliveB b :=
   aliveB_cellsLE h.le b
@@ -305,6 +351,23 @@ def nonNullB (m : Mem) (b : BlockId) (o : Nat) : Bool :=
   match (m.blocks b).bind (·.addr) with
   | some a => a + o != 0
   | none => true
+
+/-- **An ambiguous pointer `amb b₁ b₂ i` none of whose resolutions is
+null**: `b₁` alive and not at address 0 at its one-past-end offset, `b₂`
+alive and not at address 0 at its start. `Red.ptrEq` compares `m.norm` of
+the pointer (Mem.lean, `norm`), which is the ambiguous pointer itself,
+`.blk b₁ (blockSize b₁)` or `.blk b₂ 0`, by the recorded choice and the
+blocks' liveness (the ambiguous pointer itself when no choice is recorded
+and both blocks are alive, its address `b₂`'s). The test checks both
+blocks' addresses, so it covers all three forms: each is unequal to
+null, and the outcome does not depend on the choice. With either block
+dead `ptrEqVal` gives none (a stated limit): with `b₁` dead, say freed
+after the conversion that made the pointer, the choice decides whether
+`Red.ptrEq` has a step at all (a dead one-past-end pointer has none, C17
+6.2.4p2) or gives false. `IntToPtr.two` makes an ambiguous pointer only of
+two live candidates (`Cand`). -/
+def ambNonNullB (m : Mem) (b₁ b₂ : BlockId) : Bool :=
+  m.aliveB b₁ && m.aliveB b₂ && nonNullB m b₁ (m.blockSize b₁) && nonNullB m b₂ 0
 
 /-- `Mem.lifetimesOverlap` as a `Bool`. -/
 def overlapB (k₁ k₂ : Block) : Bool :=
@@ -335,15 +398,19 @@ determines it** (`ptrEqVal_ptrEq`, `ptrEqVal_det`): `sameBlock`, the
 comparison of the offsets; two distinct blocks kept apart (`apartB`),
 unequal; a pointer into a live block and null, unequal if the block is not
 at address 0 (`nonNullB`, C17 6.3.2.3p3); two integer addresses, their
-comparison (`known`). Any other pair (an ambiguous pointer, a block not
-alive, a nonzero integer address against a block, a premise failing) is
-none: there the model may leave the outcome open. -/
+comparison (`known`); an ambiguous pointer and null, unequal if both
+blocks are alive and not at address 0 (`ambNonNullB`). Any other pair (an
+ambiguous pointer otherwise, a block not alive, a nonzero integer address
+against a block, a premise failing) is none: there the model may leave
+the outcome open. -/
 def ptrEqVal (m : Mem) : Ptr → Ptr → Option Bool
   | .blk b₁ o₁ _, .blk b₂ o₂ _ =>
     if b₁ = b₂ then (if m.aliveB b₁ then some (o₁ == o₂) else none)
     else if apartB m b₁ o₁ b₂ o₂ then some false else none
   | .blk b o _, .addr a => if a = 0 ∧ m.aliveB b = true ∧ nonNullB m b o = true then some false else none
   | .addr a, .blk b o _ => if a = 0 ∧ m.aliveB b = true ∧ nonNullB m b o = true then some false else none
+  | .amb b₁ b₂ _ _, .addr a => if a = 0 ∧ ambNonNullB m b₁ b₂ = true then some false else none
+  | .addr a, .amb b₁ b₂ _ _ => if a = 0 ∧ ambNonNullB m b₁ b₂ = true then some false else none
   | .addr x, .addr y => some (x == y)
   | _, _ => none
 
@@ -355,7 +422,12 @@ if the block is alive. -/
 
 theorem ptrEqVal_blocks {m₁ m : Mem} (h : m₁.blocks = m.blocks) : ptrEqVal m₁ = ptrEqVal m := by
   funext p q
-  cases p <;> cases q <;> (try simp only [ptrEqVal, Mem.aliveB, nonNullB, apartB, h]) <;> rfl
+  cases p <;> cases q <;> (try simp only [ptrEqVal, Mem.aliveB, nonNullB, apartB, ambNonNullB, Mem.blockSize, h]) <;> rfl
+
+theorem ambNonNullB_spec {m : Mem} {b₁ b₂ : BlockId} (h : ambNonNullB m b₁ b₂ = true) :
+    m.isAlive b₁ ∧ m.isAlive b₂ ∧ nonNullB m b₁ (m.blockSize b₁) = true ∧ nonNullB m b₂ 0 = true := by
+  simp only [ambNonNullB, Bool.and_eq_true] at h
+  exact ⟨aliveB_iff.mp h.1.1.1, aliveB_iff.mp h.1.1.2, h.1.2, h.2⟩
 
 theorem nonNullB_addr {m : Mem} {b : BlockId} {o : Nat} (hn : nonNullB m b o = true) {blk : Block} {a : Nat}
     (hb : m.blocks b = some blk) (ha : blk.addr = some a) : a + o ≠ 0 := by
@@ -396,6 +468,11 @@ theorem ptrEqVal_obsCon {m : Mem} {p q : Ptr} {r : Bool} (h : ptrEqVal m p q = s
        · rename_i hc; obtain ⟨rfl, hl, -⟩ := hc; cases h
          first | exact .nullR (aliveB_iff.mp hl) | exact .nullL (aliveB_iff.mp hl)
        · cases h)
+    | (split at h
+       · rename_i hc; obtain ⟨rfl, hn⟩ := hc; cases h
+         obtain ⟨h₁, h₂, -⟩ := ambNonNullB_spec hn
+         first | exact .nullAmbR h₁ h₂ | exact .nullAmbL h₁ h₂
+       · cases h)
     | (cases h; exact .addr)
     | cases h
 
@@ -419,6 +496,14 @@ theorem ptrEqVal_live {m : Mem} {p q : Ptr} {r : Bool} (h : ptrEqVal m p q = som
   case addr.blk =>
     split at h
     · rename_i hc; exact ⟨trivial, aliveB_iff.mp hc.2.1⟩
+    · cases h
+  case amb.addr =>
+    split at h
+    · rename_i hc; exact ⟨(ambNonNullB_spec hc.2).2.1, trivial⟩
+    · cases h
+  case addr.amb =>
+    split at h
+    · rename_i hc; exact ⟨trivial, (ambNonNullB_spec hc.2).2.1⟩
     · cases h
   case addr.addr => exact ⟨trivial, trivial⟩
   all_goals cases h
@@ -525,6 +610,42 @@ theorem ptrEqVal_det {m : Mem} {p q : Ptr} {r r' : Bool} (h : ptrEqVal m p q = s
         have he' := of_decide_eq_true he
         simp [Ptr.loc, Mem.locOf] at he'; omega
     · cases h
+  case amb.addr b₁ b₂ i s a =>
+    split at h
+    · rename_i hc; obtain ⟨rfl, hn⟩ := hc; cases h
+      obtain ⟨-, ⟨blk, hb, ha⟩, -, hn₂⟩ := ambNonNullB_spec hn
+      cases h' with
+      | known _ _ _ e₁ e₂ =>
+        simp only [Mem.ptrAddr, hb, ha, ↓reduceIte] at e₁
+        simp only [Mem.ptrAddr, Option.some.injEq] at e₂; subst e₂
+        have := nonNullB_addr hn₂ hb e₁
+        simp; omega
+      | unknownNe => rfl
+      | unknownMay _ _ _ _ hm =>
+        exfalso
+        obtain ⟨pl, hpl, he⟩ := hm
+        have := hnz hpl b₂ blk hb
+        have he' := of_decide_eq_true he
+        simp [Ptr.loc, Mem.locOf] at he'; omega
+    · cases h
+  case addr.amb a b₁ b₂ i s =>
+    split at h
+    · rename_i hc; obtain ⟨rfl, hn⟩ := hc; cases h
+      obtain ⟨-, ⟨blk, hb, ha⟩, -, hn₂⟩ := ambNonNullB_spec hn
+      cases h' with
+      | known _ _ _ e₁ e₂ =>
+        simp only [Mem.ptrAddr, hb, ha, ↓reduceIte] at e₂
+        simp only [Mem.ptrAddr, Option.some.injEq] at e₁; subst e₁
+        have := nonNullB_addr hn₂ hb e₂
+        simp; omega
+      | unknownNe => rfl
+      | unknownMay _ _ _ _ hm =>
+        exfalso
+        obtain ⟨pl, hpl, he⟩ := hm
+        have := hnz hpl b₂ blk hb
+        have he' := of_decide_eq_true he
+        simp [Ptr.loc, Mem.locOf] at he'; omega
+    · cases h
   case addr.addr x y =>
     cases h' with
     | known _ _ _ e₁ e₂ =>
@@ -542,11 +663,37 @@ theorem ptrEqVal_ptrEq {m : Mem} {p q : Ptr} {r : Bool} (h : ptrEqVal m p q = so
   obtain ⟨r', h'⟩ := ptrEq_exists hp hq
   rwa [ptrEqVal_det h h'] at h'
 
-/-- The pointers `ptrEqVal` compares are their own `Mem.norm` (no
-ambiguous pointer), in any memory. -/
-theorem ptrEqVal_norm {m m₁ : Mem} {p q : Ptr} {r : Bool} (h : ptrEqVal m p q = some r) :
-    m₁.norm p = p ∧ m₁.norm q = q := by
-  cases p <;> cases q <;> simp [ptrEqVal] at h <;> simp [Mem.norm]
+/-- **An outcome `ptrEqVal` gives the pointers, it gives their `Mem.norm`
+too**, which `Red.ptrEq` compares, in any memory `m₁` with the same
+blocks, whatever its choices of ambiguous pointers (one direction: with
+`b₁` dead the raw ambiguous pointer has none, while a normal form may
+have one): an ambiguous pointer compared with null has an outcome only if
+every normal form is unequal to null (`ambNonNullB`); any other pointer is
+its own normal form. -/
+theorem ptrEqVal_norm {m m₁ : Mem} {p q : Ptr} {r : Bool} (hb : m₁.blocks = m.blocks)
+    (h : ptrEqVal m p q = some r) : ptrEqVal m (m₁.norm p) (m₁.norm q) = some r := by
+  have hal : ∀ b, m₁.aliveB b = m.aliveB b := fun b => by simp [Mem.aliveB, hb]
+  have hsz : ∀ b, m₁.blockSize b = m.blockSize b := fun b => by simp [Mem.blockSize, hb]
+  cases p <;> cases q <;> simp only [Mem.norm] <;> try exact h
+  case amb.addr b₁ b₂ i s a =>
+    simp only [ptrEqVal] at h
+    split at h
+    · rename_i hc; obtain ⟨rfl, hn⟩ := hc; cases h
+      obtain ⟨h₁, h₂, hn₁, hn₂⟩ := ambNonNullB_spec hn
+      have e₁ := aliveB_iff.mpr h₁; have e₂ := aliveB_iff.mpr h₂
+      split <;> (try split) <;> (try split) <;>
+        simp_all [ptrEqVal]
+    · cases h
+  case addr.amb a b₁ b₂ i s =>
+    simp only [ptrEqVal] at h
+    split at h
+    · rename_i hc; obtain ⟨rfl, hn⟩ := hc; cases h
+      obtain ⟨h₁, h₂, hn₁, hn₂⟩ := ambNonNullB_spec hn
+      have e₁ := aliveB_iff.mpr h₁; have e₂ := aliveB_iff.mpr h₂
+      split <;> (try split) <;> (try split) <;>
+        simp_all [ptrEqVal]
+    · cases h
+  all_goals simp [ptrEqVal] at h
 
 theorem livePtr_cellsLE {m₁ m : Mem} (h : CellsLE m₁ m) {p : Ptr} (hp : m.LivePtr p) : m₁.LivePtr p := by
   cases p with
@@ -556,6 +703,94 @@ theorem livePtr_cellsLE {m₁ m : Mem} (h : CellsLE m₁ m) {p : Ptr} (hp : m.Li
 
 theorem livePtr_cellsEq {m₁ m : Mem} (h : CellsEq m₁ m) {p : Ptr} (hp : m.LivePtr p) : m₁.LivePtr p :=
   livePtr_cellsLE h.le hp
+
+/-- The normal forms of the pointers `ptrEqVal` compares are alive, in
+any memory whose cells extend `m`'s (`CellsLE`, `progress_CE`). -/
+theorem ptrEqVal_norm_live {m m₁ : Mem} {p q : Ptr} {r : Bool} (hc : CellsLE m₁ m)
+    (h : ptrEqVal m p q = some r) : m₁.LivePtr (m₁.norm p) ∧ m₁.LivePtr (m₁.norm q) := by
+  obtain ⟨hlp, hlq⟩ := ptrEqVal_live h
+  have hl₁ := livePtr_cellsLE hc hlp
+  have hl₂ := livePtr_cellsLE hc hlq
+  cases p <;> cases q <;> simp only [Mem.norm] <;> try exact ⟨hl₁, hl₂⟩
+  all_goals first
+    | (simp only [ptrEqVal] at h; split at h
+       · rename_i hcd
+         obtain ⟨h₁, h₂, -⟩ := ambNonNullB_spec hcd.2
+         have e₁ : m₁.isAlive _ := aliveB_iff.mp (by rw [aliveB_cellsLE hc]; exact aliveB_iff.mpr h₁)
+         have e₂ : m₁.isAlive _ := aliveB_iff.mp (by rw [aliveB_cellsLE hc]; exact aliveB_iff.mpr h₂)
+         refine ⟨?_, ?_⟩ <;> (try split) <;> (try split) <;> (try split) <;>
+           first | trivial | exact e₁ | exact e₂
+       · cases h)
+    | (simp [ptrEqVal] at h)
+
+/-- **`==` with an ambiguous operand**: `ptrEqVal`'s outcome, or, where it
+has none, `ptrEqVal`'s of the literals (`litC`: an ambiguity committed
+to its upper block is the pointer to that block's start, as `Mem.norm`
+reads it). -/
+def eqFall (m : Mem) (p q : Ptr) : Option Bool :=
+  match ptrEqVal m p q with
+  | some r => some r
+  | none => ptrEqVal m (litC m p) (litC m q)
+
+/-- **The outcome of `==` of two pointers**: for an operand an ambiguity,
+`eqFall`'s; for two others, `ptrEqVal`'s, definitionally. -/
+def eqOutcome (m : Mem) : Ptr → Ptr → Option Bool
+  | p@(.amb ..), q => eqFall m p q
+  | p, q@(.amb ..) => eqFall m p q
+  | p, q => ptrEqVal m p q
+
+/-- `eqOutcome` is `eqFall` (on two operands other than ambiguities, both
+are `ptrEqVal`). -/
+theorem eqOutcome_eq (m : Mem) (p q : Ptr) : eqOutcome m p q = eqFall m p q := by
+  cases p <;> cases q <;> first
+    | rfl
+    | (simp only [eqOutcome, eqFall, litC_blk, litC_addr]; split <;> simp_all)
+
+/-- On pointers that are their own literals (`litC`), `eqOutcome` is `ptrEqVal`. -/
+theorem eqOutcome_lit {m : Mem} {p q : Ptr} (hp : litC m p = p) (hq : litC m q = q) :
+    eqOutcome m p q = ptrEqVal m p q := by
+  rw [eqOutcome_eq]; unfold eqFall; rw [hp, hq]; split <;> simp_all
+
+@[simp] theorem eqOutcome_blk_blk {m : Mem} {b₁ o₁ b₂ o₂ : Nat} {s₁ s₂ : PtrSub} :
+    eqOutcome m (.blk b₁ o₁ s₁) (.blk b₂ o₂ s₂) = ptrEqVal m (.blk b₁ o₁ s₁) (.blk b₂ o₂ s₂) := rfl
+
+@[simp] theorem eqOutcome_blk_addr {m : Mem} {b o : Nat} {s : PtrSub} {a : BitVec 64} :
+    eqOutcome m (.blk b o s) (.addr a) = ptrEqVal m (.blk b o s) (.addr a) := rfl
+
+@[simp] theorem eqOutcome_addr_blk {m : Mem} {b o : Nat} {s : PtrSub} {a : BitVec 64} :
+    eqOutcome m (.addr a) (.blk b o s) = ptrEqVal m (.addr a) (.blk b o s) := rfl
+
+@[simp] theorem eqOutcome_addr_addr {m : Mem} {a c : BitVec 64} :
+    eqOutcome m (.addr a) (.addr c) = ptrEqVal m (.addr a) (.addr c) := rfl
+
+theorem eqOutcome_of {m : Mem} {p q : Ptr} {r : Bool} (h : ptrEqVal m p q = some r) : eqOutcome m p q = some r := by
+  simp [eqOutcome_eq, eqFall, h]
+
+/-- **An outcome `eqOutcome` gives the pointers, `ptrEqVal` gives their
+`Mem.norm`**, which `Red.ptrEq` compares. -/
+theorem eqOutcome_norm {m : Mem} {p q : Ptr} {r : Bool} (h : eqOutcome m p q = some r) :
+    ptrEqVal m (m.norm p) (m.norm q) = some r := by
+  rw [eqOutcome_eq] at h; unfold eqFall at h
+  split at h
+  · rename_i r' hr; cases h; exact ptrEqVal_norm rfl hr
+  · have := ptrEqVal_norm (m₁ := m) rfl h
+    rwa [norm_litC, norm_litC] at this
+
+theorem eqOutcome_choiceT {m₁ m : Mem} (hb : m₁.blocks = m.blocks) (hc : ChoiceT m₁ m) (p q : Ptr) :
+    eqOutcome m₁ p q = eqOutcome m p q := by
+  simp only [eqOutcome_eq, eqFall, ptrEqVal_blocks hb, litC_choiceT hc]
+
+/-- The normal forms of the pointers `eqOutcome` compares are alive, in
+any memory whose cells extend `m`'s and which keeps `m`'s commitments to
+upper blocks (`CellsLE`: its `ChoiceLE` part keeps the literal an
+upper-committed operand compares as; `ptrEqVal_norm_live`). -/
+theorem eqOutcome_norm_live {m m₁ : Mem} {p q : Ptr} {r : Bool} (hc : CellsLE m₁ m)
+    (h : eqOutcome m p q = some r) : m₁.LivePtr (m₁.norm p) ∧ m₁.LivePtr (m₁.norm q) := by
+  rw [eqOutcome_eq] at h; unfold eqFall at h
+  split at h
+  · rename_i r' hr; exact ptrEqVal_norm_live hc hr
+  · have := ptrEqVal_norm_live hc h
+    rwa [norm_litC_le hc.2, norm_litC_le hc.2] at this
 
 /-- **The value of a condition**: a pointer comparison `==` or `!=` whose
 outcome `Mem.PtrEq` determines (`ptrEqVal`), a relational one of two pointers into
@@ -570,9 +805,9 @@ def condVal (X : Ctx) (m : Mem) : Ast.Expr → Option Int
   | .mk (.cmp o .pointer a b _) _ _ _ =>
     if o = .eq ∨ o = .ne then
       match ptrVal X m a, ptrVal X m b with
-      | some p, some q => (ptrEqVal m p q).map fun r => if r = (o == .eq) then 1 else 0
+      | some p, some q => (eqOutcome m p q).map fun r => if r = (o == .eq) then 1 else 0
       | _, _ => none
-    else ptrRelVal m o (ptrVal X m a) (ptrVal X m b)
+    else ptrRelVal m o ((ptrVal X m a).map (litC m)) ((ptrVal X m b).map (litC m))
   | .mk (.logNot a) _ _ _ => (opTruth m a.ty (condVal X m a) (ptrVal X m a)).map fun x => if x = 0 then 1 else 0
   | .mk (.logAnd a b) _ _ _ =>
     match opTruth m a.ty (condVal X m a) (ptrVal X m a) with
@@ -604,36 +839,39 @@ theorem opTruth_int {m : Mem} {t : QualType} (h : intTy t = true) (c : Option In
   obtain ⟨k, hk, -⟩ := intTy_ty h
   cases c <;> simp [opTruth, hk]
 
-theorem cellsEq_of_blocks {m₁ m : Mem} (h : m₁.blocks = m.blocks) : CellsEq m₁ m := by
-  intro b; simp [shapeOf, h]
+theorem cellsEq_of_blocks {m₁ m : Mem} (h : m₁.blocks = m.blocks) (hch : ChoiceT m₁ m) : CellsEq m₁ m :=
+  ⟨fun b => by simp [shapeOf, h], hch⟩
 
 /-- **A memory with the same blocks gives every condition its value.**
 (With pointer equality across blocks and with null, `condVal` reads the
 blocks' addresses and lifetimes, `ptrEqVal`, which `CellsEq` does not
 compare: the former `condVal_cellsEq` holds only for conditions without
 such comparisons.) -/
-theorem condVal_blocks {X : Ctx} {m₁ m : Mem} (h : m₁.blocks = m.blocks) (e : Ast.Expr) :
+theorem condVal_blocks {X : Ctx} {m₁ m : Mem} (h : m₁.blocks = m.blocks) (hch : ChoiceT m₁ m) (e : Ast.Expr) :
     condVal X m₁ e = condVal X m e := by
-  have hc := cellsEq_of_blocks h
+  have hc := cellsEq_of_blocks h hch
+  have hl : litC m₁ = litC m := funext (litC_choiceT hch)
   induction e using condVal.induct (X := X) (m := m) with
   | case11 e h₁ h₂ h₃ h₄ =>
     rw [condVal.eq_5 X m₁ e h₁ h₂ h₃ h₄, condVal.eq_5 X m e h₁ h₂ h₃ h₄]
     exact pureVal_cellsEq hc e
-  | _ => simp_all [condVal, ptrVal_cellsEq hc, ptrEqVal_blocks h, ptrRelVal_cellsLE hc.le, opTruth_cellsLE hc.le]
+  | _ => simp_all [condVal, ptrVal_cellsEq hc, eqOutcome_choiceT h hch, hl, ptrRelVal_cellsLE hc.le,
+      opTruth_cellsLE hc.le]
 
-theorem opVal_blocks {X : Ctx} {m₁ m : Mem} (h : m₁.blocks = m.blocks) (e : Ast.Expr) : opVal X m₁ e = opVal X m e := by
-  have hc := cellsEq_of_blocks h
-  simp only [opVal, condVal_blocks h, ptrVal_cellsEq hc, opTruth_cellsLE hc.le]
+theorem opVal_blocks {X : Ctx} {m₁ m : Mem} (h : m₁.blocks = m.blocks) (hch : ChoiceT m₁ m) (e : Ast.Expr) :
+    opVal X m₁ e = opVal X m e := by
+  have hc := cellsEq_of_blocks h hch
+  simp only [opVal, condVal_blocks h hch, ptrVal_cellsEq hc, opTruth_cellsLE hc.le]
 
 /-- An observation keeps every condition's value (`c_exec`'s normal form
 rewrites with it, `CExec.observedLemmas`). -/
 theorem Observed.condVal_eq {X : Ctx} {m m' : Mem} (h : Observed m m') (e : Ast.Expr) :
     condVal X m' e = condVal X m e :=
-  condVal_blocks h.blocks e
+  condVal_blocks h.blocks h.choiceT e
 
 theorem Observed.opVal_eq {X : Ctx} {m m' : Mem} (h : Observed m m') (e : Ast.Expr) :
     opVal X m' e = opVal X m e :=
-  opVal_blocks h.blocks e
+  opVal_blocks h.blocks h.choiceT e
 
 theorem condVal_of_pureVal {X : Ctx} {m : Mem} {e : Ast.Expr} {v : Int} (h : pureVal X m e = some v) :
     condVal X m e = some v := by
@@ -692,8 +930,8 @@ of two pointers into one live object. -/
 theorem condVal_ptrCmp_inv {X : Ctx} {m : Mem} {o : CmpOp} {a b : Ast.Expr} {fe : Bool} {ty : QualType}
     {cat : ValueCat} {loc : SrcPos} {v : Int} (h : condVal X m (.mk (.cmp o .pointer a b fe) ty cat loc) = some v) :
     ∃ p q, ptrVal X m a = some p ∧ ptrVal X m b = some q ∧
-      (((o = .eq ∨ o = .ne) ∧ ∃ r, ptrEqVal m p q = some r ∧ v = if r = (o == .eq) then 1 else 0) ∨
-        (¬ (o = .eq ∨ o = .ne) ∧ ∃ bk o₁ o₂ s₁ s₂, p = .blk bk o₁ s₁ ∧ q = .blk bk o₂ s₂ ∧ m.isLiveObject bk ∧
+      (((o = .eq ∨ o = .ne) ∧ ∃ r, eqOutcome m p q = some r ∧ v = if r = (o == .eq) then 1 else 0) ∨
+        (¬ (o = .eq ∨ o = .ne) ∧ ∃ bk o₁ o₂ s₁ s₂, litC m p = .blk bk o₁ s₁ ∧ litC m q = .blk bk o₂ s₂ ∧ m.isLiveObject bk ∧
           v = if cmpNum o (o₁ : Int) (o₂ : Int) then 1 else 0)) := by
   simp only [condVal] at h
   split at h
@@ -704,22 +942,31 @@ theorem condVal_ptrCmp_inv {X : Ctx} {m : Mem} {o : CmpOp} {a b : Ast.Expr} {fe 
       exact ⟨p, q, ha, hb, .inl ⟨ho, r, hr, rfl⟩⟩
     · cases h
   · rename_i ho
-    unfold ptrRelVal at h
-    split at h
-    · rename_i b₁ o₁ s₁ b₂ o₂ s₂ ha hb
-      split at h
-      · rename_i hc
-        obtain ⟨-, rfl, hl⟩ := hc
-        cases h
-        exact ⟨_, _, ha, hb, .inr ⟨ho, b₁, o₁, o₂, s₁, s₂, rfl, rfl, liveObjB_iff.mp hl, rfl⟩⟩
-      · cases h
-    · cases h
+    cases ha : ptrVal X m a with
+    | none => simp [ha, ptrRelVal] at h
+    | some p =>
+      cases hb : ptrVal X m b with
+      | none => simp [hb, ptrRelVal] at h
+      | some q =>
+        rw [ha, hb] at h
+        simp only [Option.map_some] at h
+        unfold ptrRelVal at h
+        split at h
+        · rename_i b₁ o₁ s₁ b₂ o₂ s₂ ea eb
+          simp only [Option.some.injEq] at ea eb
+          split at h
+          · rename_i hc
+            obtain ⟨-, rfl, hl⟩ := hc
+            cases h
+            exact ⟨_, _, rfl, rfl, .inr ⟨ho, b₁, o₁, o₂, s₁, s₂, ea, eb, liveObjB_iff.mp hl, rfl⟩⟩
+          · cases h
+        · cases h
 
 /-- **`==` or `!=` of two pointers**: the outcome `ptrEqVal` gives. -/
 theorem condVal_ptrEq_inv {X : Ctx} {m : Mem} {o : CmpOp} {a b : Ast.Expr} {fe : Bool} {ty : QualType} {cat : ValueCat}
     {loc : SrcPos} {v : Int} (h : condVal X m (.mk (.cmp o .pointer a b fe) ty cat loc) = some v)
     (ho : o = .eq ∨ o = .ne) :
-    ∃ p q r, ptrVal X m a = some p ∧ ptrVal X m b = some q ∧ ptrEqVal m p q = some r ∧
+    ∃ p q r, ptrVal X m a = some p ∧ ptrVal X m b = some q ∧ eqOutcome m p q = some r ∧
       v = if r = (o == .eq) then 1 else 0 := by
   obtain ⟨p, q, ha, hb, ⟨-, r, hr, rfl⟩ | ⟨ho', -⟩⟩ := condVal_ptrCmp_inv h
   · exact ⟨p, q, r, ha, hb, hr, rfl⟩
@@ -730,7 +977,7 @@ theorem condVal_ptrEq {X : Ctx} {m : Mem} {o : CmpOp} {a b : Ast.Expr} {fe : Boo
     {loc : SrcPos} {p q : Ptr} {r : Bool} (ho : o = .eq ∨ o = .ne) (ha : ptrVal X m a = some p)
     (hb : ptrVal X m b = some q) (hr : ptrEqVal m p q = some r) :
     condVal X m (.mk (.cmp o .pointer a b fe) ty cat loc) = some (if r = (o == .eq) then 1 else 0) := by
-  simp [condVal, ho, ha, hb, hr]
+  simp [condVal, ho, ha, hb, eqOutcome_of hr]
 
 /-- **A relational comparison of two pointers into one live object**
 (`<`, `>`, `<=`, `>=`, `Red.ptrRel`, C17 6.5.8p5): the comparison of
@@ -827,11 +1074,11 @@ theorem CE.src_op {X : Ctx} {m : Mem} {a : Ast.Expr} {x : Int} (h : opVal X m a 
     exact .ptr (by simp [h]) (by simp [hp]) (.src (good_of_ptrVal hp))
 
 /-- A condition stays one in a memory with the same blocks. -/
-theorem CE.blocks {X : Ctx} {m' m : Mem} (hb : m'.blocks = m.blocks) {e : Ast.Expr} {r : RExpr} (h : CE X m e r) :
-    CE X m' e r := by
-  have hc := cellsEq_of_blocks hb
-  have hv := condVal_blocks (X := X) hb
-  have ho := opVal_blocks (X := X) hb
+theorem CE.blocks {X : Ctx} {m' m : Mem} (hb : m'.blocks = m.blocks) (hch : ChoiceT m' m) {e : Ast.Expr} {r : RExpr}
+    (h : CE X m e r) : CE X m' e r := by
+  have hc := cellsEq_of_blocks hb hch
+  have hv := condVal_blocks (X := X) hb hch
+  have ho := opVal_blocks (X := X) hb hch
   induction h with
   | pure hp he => exact .pure (by rw [pureVal_cellsEq hc]; exact hp) (he.liveLE hc.le.liveLE)
   | src hs => exact .src (by rw [hv]; exact hs)
@@ -845,7 +1092,7 @@ theorem CE.blocks {X : Ctx} {m' m : Mem} (hb : m'.blocks = m.blocks) {e : Ast.Ex
   | orR hs hx hf _ ih => exact .orR (by rw [hv]; exact hs) (by rw [ho]; exact hx) hf ih
 
 theorem CE.observed {X : Ctx} {m m' : Mem} (ho : Observed m m') {e : Ast.Expr} {r : RExpr} (h : CE X m e r) :
-    CE X m' e r := h.blocks ho.blocks
+    CE X m' e r := h.blocks ho.blocks ho.choiceT
 
 /-! ### The work left in a condition -/
 
@@ -1003,7 +1250,9 @@ theorem opVal_int {X : Ctx} {m : Mem} {e : Ast.Expr} {k : IntKind} (ht : e.ty.ty
   cases hc : condVal X m e <;> simp [opVal, opTruth, hc, ht]
 
 /-- **The truth `truth` gives a pointer** is its `ptrTruthVal`, compared
-with 0. -/
+with 0, whenever `ptrTruthVal` gives one (one way: where it gives none,
+`truth` may still give a truth, e.g. under a recorded choice of a live
+candidate). -/
 theorem truth_ptr {m : Mem} {p : Ptr} {x : Int} (h : ptrTruthVal m p = some x) : truth m (.ptr p) = some (x != 0) := by
   cases p with
   | addr a => simp only [ptrTruthVal, Option.some.injEq] at h; subst h; by_cases ha : a = 0#64 <;> simp [truth, Mem.norm, Mem.ptrTruth, ha]
@@ -1012,7 +1261,15 @@ theorem truth_ptr {m : Mem} {p : Ptr} {x : Int} (h : ptrTruthVal m p = some x) :
     split at h
     · cases h; simp_all [truth, Mem.norm, Mem.ptrTruth]
     · cases h
-  | amb => simp [ptrTruthVal] at h
+  | amb b₁ b₂ i s =>
+    simp only [ptrTruthVal] at h
+    split at h
+    · rename_i hl; cases h
+      simp only [Bool.and_eq_true] at hl
+      obtain ⟨h₁, h₂⟩ := hl
+      simp only [truth, Mem.norm]
+      split <;> (try split) <;> (try split) <;> simp_all [Mem.ptrTruth]
+    · cases h
 
 /-- **A done operand of `!`, `&&` or `||`** is a value whose truth is
 the operand's (`opVal`): an integer, or a pointer. -/
@@ -1094,7 +1351,7 @@ theorem plug_CE {X : Ctx} {m : Mem} {r r₀ x r' : RExpr} (hp : Plug r r₀ x r'
         obtain ⟨e₀, ⟨h1, h2⟩ | ⟨h1, h2⟩⟩ := ih hk₀
         · exact ⟨e₀, .inl ⟨h1, fun hx => by simpa using CE.logNot hs (h2 hx)⟩⟩
         · refine ⟨e₀, .inr ⟨h1, fun m' ho hx => ?_⟩⟩
-          simpa using CE.logNot (by rw [condVal_blocks ho.blocks]; exact hs) (h2 m' ho hx)
+          simpa using CE.logNot (by rw [condVal_blocks ho.blocks ho.choiceT]; exact hs) (h2 m' ho hx)
     | logAnd hs hk₀ =>
       match i, hk with
       | 0, hk =>
@@ -1102,7 +1359,7 @@ theorem plug_CE {X : Ctx} {m : Mem} {r r₀ x r' : RExpr} (hp : Plug r r₀ x r'
         obtain ⟨e₀, ⟨h1, h2⟩ | ⟨h1, h2⟩⟩ := ih hk₀
         · exact ⟨e₀, .inl ⟨h1, fun hx => by simpa using CE.logAnd hs (h2 hx)⟩⟩
         · refine ⟨e₀, .inr ⟨h1, fun m' ho hx => ?_⟩⟩
-          simpa using CE.logAnd (by rw [condVal_blocks ho.blocks]; exact hs) (h2 m' ho hx)
+          simpa using CE.logAnd (by rw [condVal_blocks ho.blocks ho.choiceT]; exact hs) (h2 m' ho hx)
     | logOr hs hk₀ =>
       match i, hk with
       | 0, hk =>
@@ -1110,7 +1367,7 @@ theorem plug_CE {X : Ctx} {m : Mem} {r r₀ x r' : RExpr} (hp : Plug r r₀ x r'
         obtain ⟨e₀, ⟨h1, h2⟩ | ⟨h1, h2⟩⟩ := ih hk₀
         · exact ⟨e₀, .inl ⟨h1, fun hx => by simpa using CE.logOr hs (h2 hx)⟩⟩
         · refine ⟨e₀, .inr ⟨h1, fun m' ho hx => ?_⟩⟩
-          simpa using CE.logOr (by rw [condVal_blocks ho.blocks]; exact hs) (h2 m' ho hx)
+          simpa using CE.logOr (by rw [condVal_blocks ho.blocks ho.choiceT]; exact hs) (h2 m' ho hx)
   | @seqd n ty fp k r₀ x k' hp' ih =>
     intro e he
     cases he with
@@ -1124,14 +1381,14 @@ theorem plug_CE {X : Ctx} {m : Mem} {r r₀ x r' : RExpr} (hp : Plug r r₀ x r'
       obtain ⟨e₀, ⟨h1, h2⟩ | ⟨h1, h2⟩⟩ := ih hk₀
       · exact ⟨e₀, .inl ⟨h1, fun hx' => .andR hs hx h0 hf (h2 hx')⟩⟩
       · refine ⟨e₀, .inr ⟨h1, fun m' ho hx' => ?_⟩⟩
-        have hc := condVal_blocks (X := X) ho.blocks
-        exact .andR (by rw [hc]; exact hs) (by rw [opVal_blocks ho.blocks]; exact hx) h0 hf (h2 m' ho hx')
+        have hc := condVal_blocks (X := X) ho.blocks ho.choiceT
+        exact .andR (by rw [hc]; exact hs) (by rw [opVal_blocks ho.blocks ho.choiceT]; exact hx) h0 hf (h2 m' ho hx')
     | orR hs hx hf hk₀ =>
       obtain ⟨e₀, ⟨h1, h2⟩ | ⟨h1, h2⟩⟩ := ih hk₀
       · exact ⟨e₀, .inl ⟨h1, fun hx' => .orR hs hx hf (h2 hx')⟩⟩
       · refine ⟨e₀, .inr ⟨h1, fun m' ho hx' => ?_⟩⟩
-        have hc := condVal_blocks (X := X) ho.blocks
-        exact .orR (by rw [hc]; exact hs) (by rw [opVal_blocks ho.blocks]; exact hx) hf (h2 m' ho hx')
+        have hc := condVal_blocks (X := X) ho.blocks ho.choiceT
+        exact .orR (by rw [hc]; exact hs) (by rw [opVal_blocks ho.blocks ho.choiceT]; exact hx) hf (h2 m' ho hx')
   | pend hp' =>
     intro e he
     cases he with
@@ -1228,7 +1485,7 @@ theorem red_ptrEqC {X : Ctx} {m : Mem} {o : CmpOp} {a b : Ast.Expr} {fe : Bool} 
     Observed m m' ∧ CE X m' (.mk (.cmp o .pointer a b fe) ty cat loc) r' ∧
       Wc r' < Wc (.op (.cmp o .pointer a b fe) ty [ka, kb]) := by
   obtain ⟨v, hv⟩ := isSome_iff.mp hs
-  obtain ⟨p, q, hpa, hpb, ⟨ho, r, hrv, rfl⟩ | ⟨ho, bk, o₁, o₂, s₁, s₂, rfl, rfl, hlo, rfl⟩⟩ := condVal_ptrCmp_inv hv
+  obtain ⟨p, q, hpa, hpb, ⟨ho, r, hrv, rfl⟩ | ⟨ho, bk, o₁, o₂, s₁, s₂, hlp, hlq, hlo, rfl⟩⟩ := condVal_ptrCmp_inv hv
   rotate_left
   · cases hr
     case ptrRel hso =>
@@ -1236,7 +1493,7 @@ theorem red_ptrEqC {X : Ctx} {m : Mem} {o : CmpOp} {a b : Ast.Expr} {fe : Bool} 
       obtain ⟨hpb', hfb⟩ := hb.ptr_inv
       rw [hpa] at hpa'; cases hpa'
       rw [hpb] at hpb'; cases hpb'
-      simp only [Mem.norm] at hso
+      rw [norm_of_litC hlp, norm_of_litC hlq] at hso
       cases hso
       exact ⟨.refl _, .val hv (reads_append hfa hfb), by simp [Wc, Wcl]⟩
     case ptrEq => simp_all
@@ -1252,11 +1509,10 @@ theorem red_ptrEqC {X : Ctx} {m : Mem} {o : CmpOp} {a b : Ast.Expr} {fe : Bool} 
     obtain ⟨hpb', hfb⟩ := hb.ptr_inv
     rw [hpa] at hpa'; cases hpa'
     rw [hpb] at hpb'; cases hpb'
-    obtain ⟨hnp, hnq⟩ := ptrEqVal_norm (m₁ := m) hrv
-    rw [hnp, hnq] at hpq ⊢
-    obtain rfl := ptrEqVal_det hrv hpq
-    have ho' := Observed.observe_obsCon (ptrEqVal_obsCon hrv)
-    exact ⟨ho', .val ((condVal_blocks ho'.blocks _).trans hv) (reads_append hfa hfb), by simp [Wc, Wcl]⟩
+    have hrv' := eqOutcome_norm hrv
+    obtain rfl := ptrEqVal_det hrv' hpq
+    have ho' := Observed.observe_obsCon (ptrEqVal_obsCon hrv')
+    exact ⟨ho', .val ((condVal_blocks ho'.blocks ho'.choiceT _).trans hv) (reads_append hfa hfb), by simp [Wc, Wcl]⟩
   case ptrRel => rcases ho with rfl | rfl <;> simp_all
   case cmpNullptr =>
     cases ha with
@@ -1278,7 +1534,7 @@ theorem red_ptrRelC_mem {X : Ctx} {m : Mem} {o : CmpOp} {a b : Ast.Expr} {fe : B
     (ha : PE X m a ka) (hb : PE X m b kb) {r' : RExpr} {m' : Mem}
     (hr : Red X (.op (.cmp o .pointer a b fe) ty [ka, kb]) m r' m') : m' = m := by
   obtain ⟨v, hv⟩ := isSome_iff.mp hs
-  obtain ⟨p, q, hpa, hpb, ⟨ho', -⟩ | ⟨-, bk, o₁, o₂, s₁, s₂, rfl, rfl, -, rfl⟩⟩ := condVal_ptrCmp_inv hv
+  obtain ⟨p, q, hpa, hpb, ⟨ho', -⟩ | ⟨-, bk, o₁, o₂, s₁, s₂, hlp, hlq, -, rfl⟩⟩ := condVal_ptrCmp_inv hv
   · exact absurd ho' ho
   cases hr
   case ptrRel hso =>
@@ -1286,7 +1542,7 @@ theorem red_ptrRelC_mem {X : Ctx} {m : Mem} {o : CmpOp} {a b : Ast.Expr} {fe : B
     obtain ⟨hpb', -⟩ := hb.ptr_inv
     rw [hpa] at hpa'; cases hpa'
     rw [hpb] at hpb'; cases hpb'
-    simp only [Mem.norm] at hso
+    rw [norm_of_litC hlp, norm_of_litC hlq] at hso
     cases hso
     rfl
   case ptrEq => simp_all
@@ -1423,19 +1679,20 @@ theorem progress_CE {X : Ctx} {m₁ m : Mem} (hce : CellsLE m₁ m) {e : Ast.Exp
   | val => simp [RedInSlice] at hs
   | @ptrEq o _ _ _ _ _ _ _ _ hv ha hb =>
     obtain ⟨v, hv⟩ := isSome_iff.mp hv
-    obtain ⟨p, q, hpa, hpb, ⟨ho, r, hr, -⟩ | ⟨ho, bk, o₁, o₂, s₁, s₂, rfl, rfl, hlo, -⟩⟩ := condVal_ptrCmp_inv hv
+    obtain ⟨p, q, hpa, hpb, ⟨ho, r, hr, -⟩ | ⟨ho, bk, o₁, o₂, s₁, s₂, hlp, hlq, hlo, -⟩⟩ := condVal_ptrCmp_inv hv
     all_goals
       obtain ⟨pa, fa, hpa', hfa, rfl⟩ := ha.done_ptr (hs.1 _ (by simp)) (by simp [hpa])
       obtain ⟨pb, fb, hpb', hfb, rfl⟩ := hb.done_ptr (hs.1 _ (by simp)) (by simp [hpb])
       rw [hpa] at hpa'; cases hpa'
       rw [hpb] at hpb'; cases hpb'
-    · obtain ⟨hlp, hlq⟩ := ptrEqVal_live hr
-      have hnp := ptrEqVal_norm (m₁ := m₁) hr
-      obtain ⟨r₁, h₁⟩ := ptrEq_exists (m := m₁) (livePtr_cellsLE hce hlp) (livePtr_cellsLE hce hlq)
-      exact ⟨_, _, .ptrEq ho (noConflict_reads (by simp [hfa, hfb])) (by rw [hnp.1, hnp.2]; exact h₁)⟩
+    · obtain ⟨hlp, hlq⟩ := eqOutcome_norm_live hce hr
+      obtain ⟨r₁, h₁⟩ := ptrEq_exists (m := m₁) hlp hlq
+      exact ⟨_, _, .ptrEq ho (noConflict_reads (by simp [hfa, hfb])) h₁⟩
     · have hlo₁ : m₁.isLiveObject bk := liveObjB_iff.mp (by rw [liveObjB_liveLE hce.liveLE]; exact liveObjB_iff.mpr hlo)
       have ho' : o = .lt ∨ o = .gt ∨ o = .le ∨ o = .ge := by cases o <;> simp_all
-      exact ⟨_, _, .ptrRel ho' (noConflict_reads (by simp [hfa, hfb])) (Mem.SameObj.blk hlo₁)⟩
+      have e₁ : m₁.norm p = .blk bk o₁ s₁ := norm_of_litC (litC_choiceLE hce.2 hlp)
+      have e₂ : m₁.norm q = .blk bk o₂ s₂ := norm_of_litC (litC_choiceLE hce.2 hlq)
+      exact ⟨_, _, .ptrRel ho' (noConflict_reads (by simp [hfa, hfb])) (by rw [e₁, e₂]; exact Mem.SameObj.blk hlo₁)⟩
   | ptr _ _ hp => exact progress_slice hce hp hs
   | logNot hv hk =>
     obtain ⟨v, hv⟩ := isSome_iff.mp hv
@@ -1669,7 +1926,7 @@ theorem exec_CE {L : Linked} {E : EnvSpec} {log : List Event} {e : Ast.Expr} {c 
     cases hd : r.done with
     | some fp =>
       obtain ⟨v, fp', hv', hf, rfl⟩ := h.done_val (by simp [hd]) (by rw [ho.condVal_eq]; exact hv)
-      exact .done ⟨m', v, fp', ho, by rw [← condVal_blocks ho.blocks]; exact hv', hf, rfl⟩
+      exact .done ⟨m', v, fp', ho, by rw [← condVal_blocks ho.blocks ho.choiceT]; exact hv', hf, rfl⟩
     | none =>
       refine .step (step_CE_exists h hd) (fun l s hs => (step_CE h hd hc hs).1) ?_
       intro s hs

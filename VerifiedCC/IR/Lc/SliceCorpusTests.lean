@@ -38,7 +38,8 @@ the file's contents only, not its path, as the `input_dir` trace does
 def driverOnly (src : String) (accept : Bool) : Bool :=
   let has (m : String) := (src.splitOn m).length > 1
   hasDirective src || has "expect: slice.member-align" ||
-    (!accept && (has "expect: slice.case-range" || has "expect: slice.placement-attribute"))
+    (!accept && (has "expect: slice.case-range" || has "expect: slice.placement-attribute" ||
+      has "expect: slice.volatile-designator"))
 
 /-- Over the C files under tests/intake/accept and tests/intake/reject,
 at any depth: every accepted program is `Typed` and lowers to a unit
@@ -62,7 +63,10 @@ def checkSlice : IO PUnit := do
       -- (`Driver/CaseRange.lean`: the frontend drops the label, so the
       -- elaborated program is in the slice); and one it makes from the
       -- source tokens, of an attribute the frontend discards
-      -- (`Driver/PlacementAttr.lean`). tests/run.sh's loops read only the
+      -- (`Driver/PlacementAttr.lean`); and the designator guard of an
+      -- automatic volatile object's initialiser (`Driver.VolInit`), a
+      -- source-path guard on an object the intake admits since the third
+      -- volatile flip. tests/run.sh's loops read only the
       -- top level of tests/intake/{accept,reject}, so such a file nested
       -- deeper is tested by neither (issue #1130).
       if driverOnly src accept then continue

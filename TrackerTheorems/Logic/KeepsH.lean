@@ -321,8 +321,8 @@ theorem Pushed.setMemAny {m E : Mem} {k : Nat} (h : Pushed m E k) (b : BlockId) 
     obtain ⟨blk, hb, hs, he, hd⟩ := h.new b' h1 h2
     rw [setMem_blocks]
     by_cases e : b' = b
-    · subst e; rw [if_pos rfl, hb]; exact ⟨_, rfl, hs, he, hd⟩
-    · rw [if_neg e]; exact ⟨blk, hb, hs, he, hd⟩
+    · subst e; simp only [↓reduceIte, hb, Option.map_some]; exact ⟨_, rfl, hs, he, hd⟩
+    · simp only [e, ↓reduceIte]; exact ⟨blk, hb, hs, he, hd⟩
   rest := by
     have e := h.rest
     rw [setMem_eq (m := E), setMem_eq (m := m)]

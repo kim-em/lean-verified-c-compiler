@@ -246,7 +246,7 @@ theorem instr_live {fa : FAct} {e₂ : FTemps} {S : List ATemp} (hA : LAgree S f
     refine ⟨_, ?_, hA.set_self x _⟩
     simp only [FAct.instr, ev p (fun u hu => by simp [instrUses, hu]), ev e (fun u hu => by simp [instrUses, hu]),
       hv, hx, Option.bind_eq_bind, Option.bind_some, hb, hm]; rfl
-  | afence =>
+  | afence | asfence =>
     simp only [FAct.instr, Option.pure_def, Option.some.injEq, Prod.mk.injEq] at h
     obtain ⟨rfl, rfl⟩ := h
     exact ⟨e₂, by simp [FAct.instr], hA⟩

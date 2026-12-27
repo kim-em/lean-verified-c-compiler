@@ -75,6 +75,7 @@ def mapInstr : Instr → Instr
   | .astore p v al o => .astore (k _ p) (k _ v) al o
   | .armw op x p v al o lk => .armw op x (k _ p) (k _ v) al o lk
   | .afence o => .afence o
+  | .asfence o => .asfence o
   | .vaStart p => .vaStart (k _ p)
   | .vaEnd p => .vaEnd (k _ p)
   | .vaArg x p fn => .vaArg x (k _ p) fn
@@ -198,7 +199,7 @@ def instrSize : Instr → Nat
   | .ptrDiffDyn _ p q st => exprSize p + exprSize q + exprSize st
   | .aload _ p _ _ _ => exprSize p
   | .astore p v _ _ | .armw _ _ p v _ _ _ => exprSize p + exprSize v
-  | .afence _ => 0
+  | .afence _ | .asfence _ => 0
   | .vaStart p | .vaEnd p | .vaArg _ p _ => exprSize p
   | .bfload _ p _ _ => exprSize p
   | .bfstore p v _ _ _ => exprSize p + exprSize v

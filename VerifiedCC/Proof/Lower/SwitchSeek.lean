@@ -129,8 +129,11 @@ theorem lowR_jf {fl : Bool} {X : ECtx} {e n code r n'} : LowRAt X fl e n code r 
   | .aload h _ _ => (lowL_jf h).append (.instr _)
   | .astore hl _ _ hr | .axchg hl _ hr => ((lowL_jf hl).append (lowR_jf hr)).append (.instr _)
   | .armwOld _ _ _ _ _ _ hl hr | .armwNew _ _ _ _ _ _ hl hr _ => ((lowL_jf hl).append (lowR_jf hr)).append rfl
-  | .afence => rfl
-  | .asfence => .nil
+  | .afence | .asfence => rfl
+  | .bfload h _ => (lowL_jf h).append (.instr _)
+  | .bfassign hl _ hr => ((lowL_jf hl).append (lowR_jf hr)).append rfl
+  | .bfcompound hl _ hr _ _ _ => ((lowL_jf hl).append (lowR_jf hr)).append rfl
+  | .bfincDec hl _ _ _ => (lowL_jf hl).append rfl
   | .vlaSizeof h => lowR_jf h
   | .vlaBoundExpr hs _ _ hr => ((lowR_jf hs).append (.instr _)).append (lowR_jf hr)
   | .vmPtrAdd hp hi hs => (((lowR_jf hp).append (lowR_jf hi)).append (lowR_jf hs)).append (.instr _)
@@ -182,7 +185,7 @@ theorem lowI_jf {fl : Bool} {X : SCtx} {s ty i n st n'} (h : LowIAt fl X s ty i 
 theorem memCall_jf {fl : Bool} {X : ECtx} {fn args fty n code p n'} (h : MemCallAt X fl fn args fty n code p n') :
     JFree code := by
   cases h with
-  | mk _ hc ha _ _ _ _ => exact ((calleeR_jf hc).append (lowArgs_jf ha)).append rfl
+  | mk _ _ hc ha _ _ _ _ => exact ((calleeR_jf hc).append (lowArgs_jf ha)).append rfl
 
 /-- The code of a `MemStmt` (`LowSAt.callMem`, `LowSAt.assignMem`). -/
 theorem callMemS_jf {fl : Bool} {X : ECtx} {fn args fty n code p n'} (h : MemCallAt X fl fn args fty n code p n') :

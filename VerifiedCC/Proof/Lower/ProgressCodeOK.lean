@@ -136,10 +136,17 @@ theorem lowArgs_plain {X : ECtx} {fl : Bool} {es n code vs n'} (h : LowArgsAt X 
 section
 variable {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem}
 
+/-- `set`s are plain code. -/
+theorem SetsTo.plain {t : Sty} {x : Nat} {v : C.Val} {ρ' : Cfg.Temps} {code : List St} (h : SetsTo G ρ' code t x v) :
+    Plain code := by
+  induction h with
+  | last => exact Plain.cons trivial Plain.nil
+  | cons _ _ ih => exact Plain.cons trivial ih
+
 theorem mr_plain {fl : Bool} {e n code r n'} (h : MRAt X G ρ m fl e n code r n') : Plain code := by
   apply MRAt.rec (motive_1 := fun _ _ _ code _ _ _ => Plain code) (motive_2 := fun _ _ _ code _ _ _ => Plain code)
     (motive_3 := fun _ _ _ code _ _ _ => Plain code) (motive_4 := fun _ _ _ code _ _ _ => Plain code) (t := h)
-  all_goals plain_tac
+  all_goals first | (intros; exact SetsTo.plain ‹_›) | plain_tac
 
 end
 
@@ -259,13 +266,13 @@ theorem lowS_allOK {fn X s n S₀ n' B} (h : LowSAt fl X s n S₀ n') (hc : CtxO
   | .expr _ hl => by rw [(lowR_plain hl).seqFlat]; exact (lowR_plain hl).allOK
   | .callMem _ hl => by
     cases hl with
-    | mk _ hc ha _ _ _ _ =>
+    | mk _ _ hc ha _ _ _ _ =>
       simpa only [List.append_assoc, List.cons_append, List.nil_append] using
         allOK_plain_tail (fn := fn) (B := B) ((calleeR_plain hc).append (lowArgs_plain ha)) [_, .endFull]
           (by simp [flatS, StOK])
   | .assignMem _ _ _ _ hll hl => by
     cases hl with
-    | mk _ hc ha _ _ _ _ =>
+    | mk _ _ hc ha _ _ _ _ =>
       simpa only [List.append_assoc, List.cons_append, List.nil_append] using
         allOK_plain_tail (fn := fn) (B := B) (((lowL_plain hll).append (calleeR_plain hc)).append (lowArgs_plain ha))
           [_, .instr _, .endFull] (by simp [flatS, StOK])

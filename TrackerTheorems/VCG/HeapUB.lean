@@ -61,8 +61,25 @@ theorem PE.readCell {X : Ctx} {V : Mem} {e₀ e : Ast.Expr} {cst fe : Bool} {rp}
       cellValAt_nonvol hc hbk, fun i hi h => ?_⟩
     obtain ⟨x, hx⟩ := cellValAt_byte hc hbk (i := i) (by simpa [Chunk.size] using hi)
     rw [hx] at h; cases h
-  | mload => cases hf
-  | mpload => cases hf
+  | mload hv hk =>
+    obtain ⟨hit, hvf, b, off, ps, n, s, al, x, hp, ha, hc⟩ := mload_facts hv
+    obtain ⟨ik, htk, -, htv⟩ := intTy_ty hit
+    rcases hk.member_cases with h | ⟨ka, h, -⟩ | ⟨q, fp', hq, -, h⟩ <;> cases h
+    rw [hp] at hq; cases hq
+    obtain ⟨blk, ints, hbk, hok, -, -⟩ := cellValAt_some hc
+    refine ⟨_, _, htv, .inl ⟨ik, htk⟩, b, off, ps, rfl, ha, by simpa using namedObj_volFree hvf, blk, hbk, hok.2.1,
+      cellValAt_nonvol hc hbk, fun i hi h => ?_⟩
+    obtain ⟨y, hy⟩ := cellValAt_byte hc hbk (i := i) (by simpa [Chunk.size] using hi)
+    rw [hy] at h; cases h
+  | mpload hv hk =>
+    obtain ⟨hpt, hvf, b, off, ps, al, ch, q', hp, hch, ha, hc⟩ := mpload_facts hv
+    obtain ⟨q, htq, htv⟩ := ptrTy_ty hpt
+    rcases hk.member_cases with h | ⟨ka, h, -⟩ | ⟨q₁, fp', hq, -, h⟩ <;> cases h
+    rw [hp] at hq; cases hq
+    obtain ⟨blk, hbk, hok, hw⟩ := ptrCellAt_some hc
+    have hsz : ch.size = 8 := by rcases hch with rfl | rfl <;> rfl
+    exact ⟨_, _, htv, .inr ⟨q, htq⟩, b, off, ps, rfl, ha, by simpa using namedObj_volFree hvf, blk, hbk, hok.2.1,
+      ptrCellAt_nonvol hc hbk, fun i hi => wholePtr_getBytes_ne_undef hw (by omega)⟩
   | conv hk => simp [intConvKind] at hk
 
 /-- The view's block `b` is `m'`'s with the same type, and a byte

@@ -85,20 +85,36 @@ theorem storeOK_setMems {M : Mem} {b : BlockId} {bs : List AByte} (h : StoreOK M
     | none => rw [hM] at this; cases this
     | some blk => rw [hM] at this; simp at this; exact ⟨blk, rfl, this.1 ▸ hs, this.2 ▸ ha⟩
 
+/-- The ambiguities of the bytes `bs`, which may join `M`, may join it
+after a store of `bs` (`AmbJoin.shift`: the store adds only those). -/
+theorem AmbJoin.setMem_self {M : Mem} {bs : List AByte} (h : AmbJoin M (BytesAmb bs)) (b : BlockId) (off : Nat) :
+    AmbJoin (VerifiedCC.Logic.setMem M b off bs) (BytesAmb bs) :=
+  AmbJoin.shift (Y := BytesAmb bs) (h.mono fun _ _ _ h => h.elim id id) (by simp) (by simp)
+    (KeepsAddr.setMem _ _ _ _) fun _ _ _ ha => AmbAt.setMem ha
+
+/-- The same, after the stores of `bs` into the blocks `B`. -/
+theorem AmbJoin.setMems_self {M : Mem} {bs : List AByte} (h : AmbJoin M (BytesAmb bs)) (B : List BlockId) :
+    AmbJoin (setMems M B bs) (BytesAmb bs) := by
+  induction B with
+  | nil => exact h
+  | cons b B ih => exact AmbJoin.setMem_self ih b 0
+
 section
 variable {heap : Bool} {L : Linked} {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem}
 
 /-- **The frame after stores into blocks below its entry memory's
-`next`**, each sound (`StoreOK`), made on both sides. -/
+`next`**, each sound (`StoreOK`), made on both sides, the bytes'
+ambiguities joining `M` (`AmbJoin`, as for one store, `FrB.setMemS_lt`). -/
 theorem FrB.setMems_lt (hF : FrB heap L m₀ A S M) {B : List BlockId} {bs : List AByte}
-    (hb : ∀ b ∈ B, b < m₀.next) (hst : ∀ b ∈ B, StoreOK M b bs) :
+    (hb : ∀ b ∈ B, b < m₀.next) (hst : ∀ b ∈ B, StoreOK M b bs)
+    (hbs : AmbJoin M (BytesAmb bs) := by amb_none) :
     FrB heap L (setMems m₀ B bs) A S (setMems M B bs) := by
   induction B with
   | nil => exact hF
   | cons b B ih =>
     have ih' := ih (fun b' h => hb b' (List.mem_cons_of_mem _ h)) (fun b' h => hst b' (List.mem_cons_of_mem _ h))
     exact ih'.setMemS_lt (by rw [setMems_next]; exact hb b (List.mem_cons_self ..))
-      (storeOK_setMems (hst b (List.mem_cons_self ..)) B bs) 0
+      (storeOK_setMems (hst b (List.mem_cons_self ..)) B bs) 0 (AmbJoin.setMems_self hbs B)
 
 end
 
@@ -111,9 +127,10 @@ variable {heap : Bool} {L : Linked} {E : EnvSpec} {I W Q : State × List Event �
 holds after the stores, made on both sides. -/
 theorem vcg_assignChain (hF : FrB heap L m₀ A S M) (ha : AsgChain ⟨L, A⟩ M c w bs e B) (hb : ∀ b ∈ B, b < m₀.next)
     (hst : ∀ b ∈ B, StoreOK M b bs) {Q' : State → Prop}
-    (h : ∀ M', FrB heap L (setMems m₀ B bs) A S M' → Exec L E log Q' (.stmt .null k A stk M')) :
+    (h : ∀ M', FrB heap L (setMems m₀ B bs) A S M' → Exec L E log Q' (.stmt .null k A stk M'))
+    (hbs : AmbJoin M (BytesAmb bs) := by amb_none) :
     Exec L E log Q' (.stmt (.expr e) k A stk M) :=
-  ha.exec (h _ (hF.setMems_lt hb hst))
+  ha.exec (h _ (hF.setMems_lt hb hst hbs))
 
 /-- **The `Reach` twin of `vcg_assignChain`**, the blocks not protected
 (`¬ K b`), in `reach_vcg_assignLt`'s premise order. -/
@@ -121,14 +138,15 @@ theorem reach_vcg_assignChain (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) (ha
     (hb : ∀ b ∈ B, b < m₀.next) (hst : ∀ b ∈ B, StoreOK M b bs)
     (hKb : ∀ b ∈ B, ¬ K b) (hK : ∀ b, K b → b < m₀.next) (hI : I (.stmt (.expr e) k A stk M, log))
     (h : ∀ M', FrB heap L (setMems m₀ B bs) A S M' → (∀ b', K b' → b' < (setMems m₀ B bs).next) →
-      I (.stmt .null k A stk M', log) → Reach (openLTS L E) I W Q (.stmt .null k A stk M', log)) :
+      I (.stmt .null k A stk M', log) → Reach (openLTS L E) I W Q (.stmt .null k A stk M', log))
+    (hbs : AmbJoin M (BytesAmb bs) := by amb_none) :
     Reach (openLTS L E) I W Q (.stmt (.expr e) k A stk M, log) := by
   obtain ⟨F, μ, hC, h0⟩ := ha.forms
   refine reach_formsStmt hIK hC.forms h0 (fun r M' hr hd => ?_) (fun r M' hr => (hC.stores hr).kept hKb) hI ?_
   · obtain ⟨f, rfl⟩ := hC.done_val hr hd; exact ⟨w, f, rfl⟩
   · intro r M' hr hd hI'
     obtain rfl := hC.fin hr hd
-    exact h _ (hF.setMems_lt hb hst) (by rw [setMems_next]; exact hK) hI'
+    exact h _ (hF.setMems_lt hb hst hbs) (by rw [setMems_next]; exact hK) hI'
 
 end
 

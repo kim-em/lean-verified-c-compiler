@@ -12,7 +12,8 @@ zeroes the registers of the temporaries live at the entry, and the
 simulation relates the registers to the temporaries of a flat activation
 that holds zero in those and the registers' values in the others
 (`Proof/Select/Live.lean`), on the temporaries the function mentions
-(`funcTemps`) only (`RegsOn`). The tile lemmas, proved for a
+but the write-only ones (`selTemps`: `funcTemps` without the pairs
+`wonlyB` holds of) only (`RegsOn`). The tile lemmas, proved for a
 relation on every temporary (`RegsHold`), apply to a flat activation whose
 temporaries outside the set are taken from the registers (`mergeT`): the
 flat semantics of code that mentions only temporaries of the set does not
@@ -285,7 +286,7 @@ theorem instr_congr {fa : Cfg.FAct} {e₂ : FTemps} (hA : Agree S fa.temps e₂)
     simp only [Cfg.FAct.instr, eval_congr hA (e := p) (fun q hq => hS q (by simp [Instr.temps, hq])),
       eval_congr hA (e := e) (fun q hq => hS q (by simp [Instr.temps, hq])), hv, hx,
       Option.bind_eq_bind, Option.bind_some, hb, hm]; rfl
-  | afence =>
+  | afence | asfence =>
     simp only [Cfg.FAct.instr, Option.pure_def, Option.some.injEq, Prod.mk.injEq] at h
     obtain ⟨rfl, rfl⟩ := h
     exact ⟨e₂, rfl, hA⟩

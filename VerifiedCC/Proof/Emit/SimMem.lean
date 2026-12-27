@@ -1416,7 +1416,7 @@ theorem simAt_atomMem {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hSW : Stor
     rw [hpA, kw_bytes]; exact readBytes_agree hmem hRl hrl
   have hv : i.isVol = false := isVol_of_exec hex
   obtain ⟨post, hpl, hrun⟩ := placed_from hP hu hf hb henv k
-  rw [hdrop, bodyFrom_cons_of _ hv, List.append_assoc, List.append_assoc, sized_append] at hpl hrun
+  rw [hdrop, bodyFrom_cons_of _ (atPos_false hv (isLoop_of_instr_ne hne)), List.append_assoc, List.append_assoc, sized_append] at hpl hrun
   have hS := spans_of_instrs hP.good hpl.append.1 hrun.append.1 (sized_allI hall)
   have hne' : ∃ c i', (sized ((ectxOf E a.unit (fidx E a) a.fn).instr i))[0]? = some c ∧
       c.directive = .instr i' := by

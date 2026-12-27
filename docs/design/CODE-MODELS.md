@@ -2509,3 +2509,186 @@ loader to write the resolved address into `p` through a symbolic
 relocation, which GOT-load lowering does not establish. The slice
 either covers symbolic relocations of our initialisers or keeps the
 case refused, as the check refuses it today (section 2).
+
+## 11. The GOT slice (#859)
+
+Status: **design notes for G2, with G3's proposed statement text.** The
+survey, plan and PR series are in #859. G2 is the link model and the
+check. G3 changes `VerifiedCCSpec/Correctness.lean` and waits for Kim.
+The asm library's relaxation lemmas (A1) and the ruling on the library's
+own functions' addresses (G6) are ledger 229.
+
+### Measurements (GCC 11.5, GNU ld 2.41, glibc 2.34)
+
+* For `movq s@GOTPCREL(%rip), %r`, `as` emits `R_X86_64_REX_GOTPCRELX`.
+  When `s` binds in the output, `ld` rewrites the instruction: to
+  `lea s(%rip), %r` in a PIE or a shared object, and to `mov $s, %r`
+  (`48 c7 c0+r`, a sign-extended imm32) in a non-PIE executable. All
+  three forms are 7 bytes, so relaxation moves no label. An import keeps
+  the load, through a slot with an `R_X86_64_GLOB_DAT`.
+* `ld` relaxes plain `R_X86_64_GOTPCREL` too (`as
+  -mrelax-relocations=no`): from `mov` to `lea` in a PIE. Only `ld
+  --no-relax` keeps the load, which then reads a `RELATIVE` slot. So the
+  model includes the relaxation.
+* Under `-Bsymbolic-functions`, the GOT reference to a function the
+  library defines binds locally as well: it is relaxed to a `lea` of the
+  body, or reads a `RELATIVE` slot. A gcc `-fno-pie -no-pie` consumer
+  with a canonical PLT entry then compares unequal. Without the flag the
+  slot is `GLOB_DAT` and the two compare equal. No `ld` option binds
+  calls locally and leaves address references preemptible, so D1's
+  sentence on how the GOT slice lifts the refusal does not hold. G6
+  waits on ledger 229 B.
+
+### G2: the link model and the check (no emission, no statement change)
+
+* **Slots.** The ordinary statements link through `Link.linkWith` and
+  the joint one (`DynLinkedFrom`) through `Link.link`, both over the
+  units' components and the foreign ones, so the slots come in as
+  input, on a foreign component: `Component.gotSlots : List (Label ×
+  Nat)` names, for the linker's `.got` piece (opaque, `.data`), each
+  claimed name with a claimed slot address. Both links keep in
+  `Linked.got : List (Label × Nat)` (`gotKept`) the candidates that pass
+  the slot rules. They drop, and do not refuse, any candidate on one of
+  our units, any not wholly inside a single `.data` piece of its own
+  component, any for a name that is a definition row or a label of our
+  units, and both candidates of a clash (two that overlap, or two for
+  one name). In the joint link, slot names are renamed with the image's
+  other names, and a raw `$` spelling is listed twice so that it is
+  dropped while its range still counts (`Link.renameComp`). The kept
+  slots are then pairwise apart and for distinct names
+  (`gotKept_pairwise`). Dropping rather than refusing keeps Theorem 1's
+  totality, whose `ForeignFor` says nothing of slots (coordinator's
+  ruling, G2a). A dropped slot adds no memory claim: the 8 bytes at its
+  candidate address keep the usual piece and loader rules of the piece
+  that holds them, if any (data, our data or code), and so do the bytes
+  of the name it is for. A retained GOT load (not relaxed) of ours needs a kept slot for
+  its name, and is refused otherwise. A relaxed reference to a name the
+  image defines needs no slot. The check builds that component from
+  the image. A slot is an 8-byte field in an allocated, writable,
+  non-executable section, wholly on the `PT_GNU_RELRO` pages.
+  It is written by exactly one dynamic relocation, an `R_X86_64_GLOB_DAT`
+  with addend 0 against the name, whose version is the one the image's
+  `.dynsym` gives it. It meets no other field, none of the loader's
+  metadata, and none of our pieces. A name the image defines is relaxed
+  instead (below). An image linked with `--no-relax`, which has a
+  `RELATIVE` slot, is refused. So is a relaxed reference whose target
+  is a PLT entry (`pltSymbols`).
+* **Relaxation form.** Whether `ld` relaxed to the `lea` or to the
+  `mov $imm32` depends on the output's kind (an `ET_EXEC` takes the
+  second), which `Profile` does not record. The linker's component
+  carries it (`Component.fixedLoad : Bool`, added in G2a, whose value
+  the later image reader supplies: true for an `ET_EXEC`). That keeps Correctness.lean's text unchanged: the
+  statements already quantify over every foreign component. The link
+  takes the flag from any component (`Linked.fixedLoad := cs.any
+  (·.fixedLoad)`, G2a); which component carries it, and agreement with
+  the image's `e_type`, are the image reader's to check.
+* **Model.** `Linked.model` keeps `got _ := none` for the static
+  argument. The loaded model is `Linked.modelAt (res : Label → Option
+  Int64)`, with `pre l = true` and `got l = some slot` for a slotted
+  name, `sel l = (res l).map ({ addr := · })` for it, and every other
+  name as before. `modelAt_wf` holds for every `res`: a slotted name is
+  not `inUnit`, so `Wf.lookup` is vacuous for it.
+* **Bytes.** `Linked.exe` resolves the `.got` modifier: `S` is the slot's
+  address for a slotted name. A reference to a name the image defines is
+  rewritten as `ld` rewrites it (to the `lea`, or to the `mov $imm32` in
+  an `ET_EXEC`, where the address must fit), using A1's predicate for
+  when `ld` relaxes. `LinkError.modifier` is kept for `@PLT`, `@TPOFF`
+  and the other modifiers. LinkTests' `sse_got_rejected` stays a
+  refusal: its four SSE and FMA operands name our own `counter`, whose
+  slots the rules drop, and the relaxation applies to `movq` loads only.
+  The acceptance tests are a `movq` GOT load of an import with a kept
+  slot, and an image with a real RIP-relative GOT load and its matching
+  `GLOB_DAT` slot, rather than ImageTests' synthetic `reloc_gotpcrel`.
+  Each slot rule has a fixture. In G2a these are successful links whose
+  GOT lacks the dropped slot (LinkTests, *GOT slots*). The image check's
+  slot rules (relocation, RELRO, version) get refusal fixtures of their
+  own.
+* **Two images' slots for one import** (a limit of the joint link). An
+  executable and a library may each have a GOT word for one exported
+  import. `Linked.got` maps a name to one slot, so the clash rule drops
+  both, and a `.got` operand of that name in the joint link stays
+  refused. Supporting it needs a slot key that tells the referring
+  images apart. Until then it is a completeness limit of the joint
+  statement.
+* **The loaded slots.** `Link.GotLoaded L s₀` is part of
+  `Open.LinkLoaded`. It is a premise of the statements, in Open.lean,
+  not in Correctness.lean's text. Its clauses:
+  * (a) each slot holds 8 bytes at load (`X64.load64`), its value
+    `gotValue L s₀ l`;
+  * (b) the value is outside our pieces and our text, or is the address
+    a foreign piece of the image gives the name (a canonical PLT entry);
+  * (c) the slotted names our units name (`Iface.extNames`) have
+    distinct values, distinct also from every other external's address
+    in the image;
+  * (d) the slot is on `Image.readOnly`'s pages, so it stays as loaded.
+
+  TRUST.md, *The dynamic loader*, gains the loader facts behind (a) and
+  (d), and the premise (c). (a) and (d): glibc writes a `GLOB_DAT` field
+  with the global lookup's result for the name and version, the
+  definition its `JUMP_SLOT` and a symbolic `R_X86_64_64` against the
+  same name get too, before any of our code runs (`-z now`), then
+  protects the RELRO pages. (c) is a premise, not a fact: aliases in a
+  library, such as glibc's `fopen` and `fopen64`, can break it, and
+  then the units must not name both.
+
+### G3: the statement text (proposed, for Kim)
+
+Only these Correctness.lean definitions change. Each statement then
+passes `s₀`, which it already binds, to `abiRel`.
+
+```lean
+/-- The address of the source block of the static object or function
+`l`: for a name our pieces reach through the GOT, the value its slot
+holds at load (`Link.gotValue`; the loader's lookup, which other modules'
+references to the name get too); for any other name, its address in the
+link (`Open.addrNat`). -/
+def blockAddr (L : Link.Linked) (s₀ : MachineState) (l : Label) : Option Nat :=
+  (Link.gotValue L s₀ l).orElse fun _ => Open.addrNat L l
+
+def ImageMem (units : List (Opts × Ast.Program)) (S : C.Linked) (L : Link.Linked) (s₀ : MachineState) (m : C.Mem) :
+    Prop :=
+  m.next = S.statics.length ∧
+  (∀ b s blk a, S.statics[b]? = some s → m.blocks b = some blk → blk.addr = some a →
+    ∃ l, imageLabel units s = some l ∧ blockAddr L s₀ l = some a) ∧
+  (∀ b s blk, S.syms[b]? = some s → m.blocks b = some blk → blk.owner = .env → blk.isObject = true →
+    ∀ i, i < blk.size → ∃ l a w, imageLabel units s = some l ∧ Open.addrNat L l = some a ∧
+      X64.byte s₀.data.dmem (a + i) = some w ∧ blk.contents i = .int w)
+
+def pins (units : List (Opts × Ast.Program)) (S : C.Linked) (L : Link.Linked) (s₀ : MachineState) :
+    List C.PlaceCon :=
+  S.statics.zipIdx.filterMap fun (s, b) => do
+    let a ← blockAddr L s₀ (← imageLabel units s)
+    pure ⟨.blk b 0, .addr (BitVec.ofNat 64 a), true⟩
+
+def pin (units : List (Opts × Ast.Program)) (S : C.Linked) (L : Link.Linked) (s₀ : MachineState) (m : C.Mem) :
+    C.Mem :=
+  { m with constraints := pins units S L s₀ ++ m.constraints }
+
+/-- ... `gotAddr`: for a function our pieces reach through the GOT, the
+value its slot holds at load. A call out to `f` may go to either address:
+the PLT entry a direct call reaches, or the resolved address that a call
+through a pointer reaches. -/
+def abiCtx (F : Open.Iface) (L : Link.Linked) (st : Link.Linked.Stack) (s₀ : MachineState) : Abi.Ctx :=
+  { addr := Open.addrNat L, gotAddr := Link.gotValue L s₀, volRanges := Open.volRangesOf L st F }
+
+def abiRel (F : Open.Iface) (L : Link.Linked) (st : Link.Linked.Stack) (s₀ : MachineState) :
+    Abi.X64Event → List C.Event → Prop :=
+  Abi.EvMatch (abiCtx F L st s₀)
+```
+
+`ImageStart` passes `s₀` to `pin`. In `RefinesAt`, `NoStuckStatement`,
+`SafeAt` and `RefinesDynAt`, `abiRel F L st` becomes
+`abiRel F L st s₀`, with no other change. In `VerifiedCCSpec/Target/X64/Abi.lean`
+(trusted, not Correctness text), `Ctx` gains `gotAddr : String → Option
+Nat`, and `AbiMatch`'s `extCall`/`callOut` case reads `(X.addr f = some pc
+∨ X.gotAddr f = some pc)`. The ESC pair's other cases are unchanged.
+
+What the text says, in words: an imported function the units take the
+address of has one source block, at the address the loader resolved, the
+one other modules' pointers to it carry. A call of it reaches the
+environment at the PLT entry or at that address. With no slot (no GOT
+reference), every definition reads exactly as today, so links without
+GOT references keep their meaning.
+
+Not in G3: words in our data that the loader writes (G5), objects
+through the GOT (G7, G8), and the library's own functions (G6).

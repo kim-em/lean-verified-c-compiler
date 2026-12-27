@@ -41,6 +41,7 @@ def acc : Lc.Stmt → List String
   | .instr (.armw (t := t) op x p v al o k) =>
     [s!"t{x.idx} := armw {opS op} {styS t} @{eF p} {eF v} al{al} {ordS o}{akS k}"]
   | .instr (.afence o) => [s!"afence {ordS o}"]
+  | .instr (.asfence o) => [s!"asfence {ordS o}"]
   | .seq a b => acc a ++ acc b
   | .ite c a b => [s!"if {eF c}"] ++ acc a ++ ["else"] ++ acc b ++ ["end"]
   | .block b => ["block"] ++ acc b ++ ["end"]
@@ -153,9 +154,14 @@ def accOf (src : String) (fl : Bool := false) (f : String := "f") : List String 
 /-! ### Fences -/
 
 -- `atomic_thread_fence` is `afence` at its order; `atomic_signal_fence`
--- emits nothing, at every order (docs/design/CONCURRENCY.md 7.1).
+-- is `asfence` at its order, which selection drops (docs/design/ATOMICS.md
+-- section 2, docs/design/CONCURRENCY.md 7.1).
 #guard accOf "void f(void) { __atomic_thread_fence(5); __atomic_thread_fence(0); __atomic_signal_fence(5); __atomic_signal_fence(0); }" =
-  ["scope []", "afence seq_cst", "afence relaxed", "end"]
+  ["scope []", "afence seq_cst", "afence relaxed", "asfence seq_cst", "asfence relaxed", "end"]
+-- Each order of the signal fence is kept.
+#guard accOf "void f(void) { __atomic_signal_fence(0); __atomic_signal_fence(1); __atomic_signal_fence(2); __atomic_signal_fence(3); __atomic_signal_fence(4); __atomic_signal_fence(5); }" =
+  ["scope []", "asfence relaxed", "asfence consume", "asfence acquire", "asfence release", "asfence acq_rel",
+   "asfence seq_cst", "end"]
 
 /-! ### Automatic `_Atomic` objects: initialised at the non-atomic type (`init`) -/
 
@@ -353,7 +359,7 @@ theorem bload_ub : AtomNoStep L a cbload (memAt byte2) := by
   obtain ⟨m', h⟩ := bload_steps
   obtain ⟨v, hv, hc | hub⟩ := aload_sim (L := L) (a := a) (fl := false) (obj := bA) (fp := []) (ty := bTy) accB rfl (minv _) (objPos _) rfl h
   · exfalso
-    obtain ⟨_, hs⟩ := hc
+    obtain ⟨_, hs, -⟩ := hc
     have hv' : v = .int 2 := by
       have := congrFun hv ⟨.int .b8 false, ⟨1⟩⟩
       simpa [Cfg.Temps.set] using this.symm
@@ -439,7 +445,7 @@ theorem fadd_run {c : Nat → C.AByte} {x zc : Int} {m₁ m₂ : Mem}
     (hs : m₁.Store (.int 4 true) 4 (.blk 0 4 .whole) (.int (convTo .b32 true zc)) 0 4 m₂)
     (hzc : C.intArith .add false 32 (convTo .b32 false x) 1 = some zc) :
     InstrStep G ρ₃ fadd (memAt c) (ρ₃.set ⟨.int .b32 true, ⟨4⟩⟩ (.int x)) m₂ ∧
-      ∃ acc, C.AtomicStep ⟨L, a⟩ cfadd (memAt c) acc (.val (.int x) []) m₂ := by
+      ∃ acc, C.AtomicStep ⟨L, a⟩ cfadd (memAt c) acc (.val (.int x) []) m₂ ∧ ¬ acc.VolHit (memAt c) := by
   have h : InstrStep G ρ₃ fadd (memAt c) (ρ₃.set ⟨.int .b32 true, ⟨4⟩⟩ (.int x)) m₂ :=
     .armw rfl rfl hl hz hs (novol (by decide))
   refine ⟨h, ?_⟩
@@ -474,11 +480,14 @@ theorem store_holding (bs bs' : List (BitVec 8)) (v : Int) (he : C.Mem.encode (.
   .mk (.blk rfl rfl rfl (by simp [C.SemTestsVolatile.blk, C.Chunk.size]) (C.SemTestsVolatile.aligned0 rfl rfl (by decide))) rfl
     (C.Block.writableBytes_of_constFree rfl (constFree_ord _) _ _) he
 
-/-- **On 7: the lowered fetch steps, yielding 7 and leaving 8, and is C's.** -/
+/-- **On 7: the lowered fetch steps, yielding 7 and leaving 8, and is C's**,
+an access that hits no volatile bit (`¬ VolHit`, the no-hit premise of
+C's `Step.atomic`). -/
 theorem fadd_seven : ∃ m₂, InstrStep G ρ₃ fadd (memAt (holding [7, 0, 0, 0]))
       (ρ₃.set ⟨.int .b32 true, ⟨4⟩⟩ (.int 7)) m₂ ∧
     (∃ blk, m₂.blocks 0 = some blk ∧ C.Mem.getBytes blk 4 4 = ([8, 0, 0, 0] : List (BitVec 8)).map .int) ∧
-    ∃ acc, C.AtomicStep ⟨L, a⟩ cfadd (memAt (holding [7, 0, 0, 0])) acc (.val (.int 7) []) m₂ := by
+    ∃ acc, C.AtomicStep ⟨L, a⟩ cfadd (memAt (holding [7, 0, 0, 0])) acc (.val (.int 7) []) m₂ ∧
+      ¬ acc.VolHit (memAt (holding [7, 0, 0, 0])) := by
   have h := fadd_run (zc := 8) (.ofLoad (load_holding [7, 0, 0, 0] rfl) (by simp)) (by decide)
     (store_holding [7, 0, 0, 0] [8, 0, 0, 0] _ (by decide)) (by decide)
   exact ⟨_, h.1, ⟨_, rfl, by decide⟩, h.2⟩
@@ -489,7 +498,8 @@ unsigned computation wraps (7.17.7.5p3; `x++` would be undefined,
 theorem fadd_intMax : ∃ m₂, InstrStep G ρ₃ fadd (memAt (holding [0xff, 0xff, 0xff, 0x7f]))
       (ρ₃.set ⟨.int .b32 true, ⟨4⟩⟩ (.int 2147483647)) m₂ ∧
     (∃ blk, m₂.blocks 0 = some blk ∧ C.Mem.getBytes blk 4 4 = ([0, 0, 0, 0x80] : List (BitVec 8)).map .int) ∧
-    ∃ acc, C.AtomicStep ⟨L, a⟩ cfadd (memAt (holding [0xff, 0xff, 0xff, 0x7f])) acc (.val (.int 2147483647) []) m₂ := by
+    ∃ acc, C.AtomicStep ⟨L, a⟩ cfadd (memAt (holding [0xff, 0xff, 0xff, 0x7f])) acc (.val (.int 2147483647) []) m₂ ∧
+      ¬ acc.VolHit (memAt (holding [0xff, 0xff, 0xff, 0x7f])) := by
   have h := fadd_run (zc := 2147483648) (.ofLoad (load_holding [0xff, 0xff, 0xff, 0x7f] rfl) (by simp)) (by decide)
     (store_holding [0xff, 0xff, 0xff, 0x7f] [0, 0, 0, 0x80] _ (by decide)) (by decide)
   exact ⟨_, h.1, ⟨_, rfl, by decide⟩, h.2⟩

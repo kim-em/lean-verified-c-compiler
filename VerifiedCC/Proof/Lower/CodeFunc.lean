@@ -227,7 +227,7 @@ theorem func_slots {T : Target} {P : Program} {f : FunctionDecl} {body : Functio
 
 /-- A lowered function's variadic record is `Lower.vaOf`'s. -/
 theorem func_va {T : Target} {P : Program} {f : FunctionDecl} {body : FunctionBody} {fn : Lc.Func} {fl : Bool}
-    (h : func T P.view f body fl = .ok fn) : vaOf P.view.enums f body = .ok fn.va := by
+    (h : func T P.view f body fl = .ok fn) : vaOf T P.view.enums f body = .ok fn.va := by
   cases hm : C.retInMem T P.composites P.enums f.type.ret.ty
   · rw [func_eq_scalar hm] at h; unfold funcScalar at h
     obtain ⟨slots, -, h⟩ := bind_ok h
@@ -242,8 +242,8 @@ theorem func_va {T : Target} {P : Program} {f : FunctionDecl} {body : FunctionBo
 
 /-- A definition's lowering records no variadic entry exactly when it
 is not variadic (`Lower.vaOf`). -/
-theorem vaOf_none_iff {es : Array EnumInfo} {f : FunctionDecl} {body : FunctionBody} :
-    vaOf es f body = .ok none ↔ f.type.variadic = false := by
+theorem vaOf_none_iff {T : Target} {es : Array EnumInfo} {f : FunctionDecl} {body : FunctionBody} :
+    vaOf T es f body = .ok none ↔ f.type.variadic = false := by
   unfold vaOf
   cases hv : f.type.variadic
   · simp; rfl

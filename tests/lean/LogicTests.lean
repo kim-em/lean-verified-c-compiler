@@ -646,7 +646,7 @@ theorem neE_val {L : Linked} {a : Act} {m : Mem} (hT : L.target = Target.x86_64_
     condVal ⟨L, a⟩ m neE = some (if o = oe then 0 else 1) := by
   have hl : m.aliveB b = true := aliveB_iff.mpr hal
   have hne : (CmpOp.ne == CmpOp.eq) = false := rfl
-  simp only [neE, condVal, ptrRd_val hT hbp hdp hp, ptrRd_val hT hbe hde he, ptrEqVal_blk_self, hl]
+  simp only [neE, condVal, ptrRd_val hT hbp hdp hp, ptrRd_val hT hbe hde he, eqOutcome_blk_blk, ptrEqVal_blk_self, hl]
   by_cases h : o = oe <;> simp [h, hne]
 
 /-- Two pointers into different blocks that the model does not keep
@@ -794,8 +794,8 @@ theorem notOr_val {L : Linked} {a : Act} {m : Mem} (hT : L.target = Target.x86_6
   · simp [notOr, eqPQ, condVal, ptrRd_val hT hbp hdp hp, ptrRd_val hT hbq hdq hq, hl, h, heq]
   · have hr : condVal ⟨L, a⟩ m (rdU "n" tInt 51) = some n := condVal_of_pureVal (hn h)
     have hb : (o₁ == o₂) = false := by simpa using h
-    simp only [notOr, eqPQ, condVal, ptrRd_val hT hbp hdp hp, ptrRd_val hT hbq hdq hq, ptrEqVal_blk_self, hl, h, hr, heq,
-      hb]
+    simp only [notOr, eqPQ, condVal, ptrRd_val hT hbp hdp hp, ptrRd_val hT hbq hdq hq, eqOutcome_blk_blk,
+      ptrEqVal_blk_self, hl, h, hr, heq, hb]
     by_cases h' : n = 0 <;> simp [h']
 
 /-- **`return !(p == q || n);` returns 0** for equal `p` and `q`,
@@ -2943,6 +2943,45 @@ theorem member_decay_nonzero {X : Ctx} {m : Mem} {c : CompositeId} {i : Nat} {b 
 
 end MemberDecay
 
+section EnvAlloc
+
+/-! A block the environment allocates (`Mem.EnvOps.alloc`, `malloc`'s)
+records alignment 1 and holds its address. With an 8-aligned address it
+is a cell for an 8-byte access with alignment 8 (`CellOK`, by
+`BlkAligned.of_addr`), which its recorded alignment alone does not
+give; so a store of an integer into it reads back (`cellVal_storeMem`). -/
+
+theorem cellOK_envAlloc {m : Mem} {n a : Nat} {blk : Block} (hn : 8 ≤ n)
+    (hb : (m.alloc n 1 .unknown (.object true) .envHeap false).1.blocks m.next = some blk) (ha : 8 ∣ a) :
+    CellOK { blk with addr := some a, exposed := true, shared := true } 8 8 ∧ ¬ 8 ∣ blk.align := by
+  simp only [Mem.alloc, Mem.update, ite_true, Option.some.injEq] at hb
+  subst hb
+  exact ⟨⟨by decide, rfl, rfl, hn, .of_addr rfl ha, by decide, rfl, rfl⟩, by simp⟩
+
+example {m : Mem} {n a : Nat} {blk : Block} (hn : 8 ≤ n)
+    (hb : (m.alloc n 1 .unknown (.object true) .envHeap false).1.blocks m.next = some blk) (ha : 8 ∣ a)
+    (s : Bool) (v : Int) :
+    let m₁ := (m.alloc n 1 .unknown (.object true) .envHeap false).1.update m.next
+      { blk with addr := some a, exposed := true, shared := true }
+    cellVal (storeMem m₁ m.next 8 v) m.next 8 s 8 = some (intOfBytes s (bytesOfInt 8 v)) :=
+  cellVal_storeMem ⟨_, by simp [Mem.update], (cellOK_envAlloc hn hb ha).1⟩ v
+
+/-! A conversion of a pointer to the start of that block, to a pointer to
+a type whose alignment divides 8 (`double *` from `char *`, say),
+keeps it (`castPtr`, by `BlkAligned.of_addr`): the address is 8-aligned,
+though the recorded alignment is 1. -/
+
+example {X : Ctx} {m : Mem} {n a : Nat} {blk : Block} {q₀ q : QualType}
+    (hb : (m.alloc n 1 .unknown (.object true) .envHeap false).1.blocks m.next = some blk) (ha : 8 ∣ a)
+    (hq : ptrAlign X.L.target (X.L.prog X.act.unit) q ∣ 8) :
+    castPtr X ((m.alloc n 1 .unknown (.object true) .envHeap false).1.update m.next
+        { blk with addr := some a, exposed := true, shared := true })
+      (.pointer q₀) (.pointer q) (.blk m.next 0 .whole) = some (.blk m.next 0 .whole) := by
+  have hal : blk.alive = true := by simp [Mem.alloc, Mem.update] at hb; rw [← hb]
+  exact castPtr_aligned (blk := { blk with addr := some a, exposed := true, shared := true }) (by simp [Mem.update]) hal (Nat.dvd_zero _) (.of_addr rfl (Nat.dvd_trans hq ha))
+
+end EnvAlloc
+
 /-! ### Typedef'd parameters
 
 `typedef int myint; int f(myint n);`: the parameter's declared and
@@ -2998,44 +3037,5 @@ theorem typedef_entry {L : Linked} (hT : L.target = .x86_64_linux) {a : Act} {m 
   bindParams_args (.int (hT ▸ myint_param) hx (.ptr (hT ▸ fnPtr_param) .nil)) hs
 
 end TypedefParams
-
-section EnvAlloc
-
-/-! A block the environment allocates (`Mem.EnvOps.alloc`, `malloc`'s)
-records alignment 1 and holds its address. With an 8-aligned address it
-is a cell for an 8-byte access with alignment 8 (`CellOK`, by
-`BlkAligned.of_addr`), which its recorded alignment alone does not
-give; so a store of an integer into it reads back (`cellVal_storeMem`). -/
-
-theorem cellOK_envAlloc {m : Mem} {n a : Nat} {blk : Block} (hn : 8 ≤ n)
-    (hb : (m.alloc n 1 .unknown (.object true) .envHeap false).1.blocks m.next = some blk) (ha : 8 ∣ a) :
-    CellOK { blk with addr := some a, exposed := true, shared := true } 8 8 ∧ ¬ 8 ∣ blk.align := by
-  simp only [Mem.alloc, Mem.update, ite_true, Option.some.injEq] at hb
-  subst hb
-  exact ⟨⟨by decide, rfl, rfl, hn, .of_addr rfl ha, by decide, rfl, rfl⟩, by simp⟩
-
-example {m : Mem} {n a : Nat} {blk : Block} (hn : 8 ≤ n)
-    (hb : (m.alloc n 1 .unknown (.object true) .envHeap false).1.blocks m.next = some blk) (ha : 8 ∣ a)
-    (s : Bool) (v : Int) :
-    let m₁ := (m.alloc n 1 .unknown (.object true) .envHeap false).1.update m.next
-      { blk with addr := some a, exposed := true, shared := true }
-    cellVal (storeMem m₁ m.next 8 v) m.next 8 s 8 = some (intOfBytes s (bytesOfInt 8 v)) :=
-  cellVal_storeMem ⟨_, by simp [Mem.update], (cellOK_envAlloc hn hb ha).1⟩ v
-
-/-! A conversion of a pointer to the start of that block, to a pointer to
-a type of alignment 8 or less (`double *` from `void *`'s `char *`, say),
-keeps it (`castPtr`, by `BlkAligned.of_addr`): the address is 8-aligned,
-though the recorded alignment is 1. -/
-
-example {X : Ctx} {m : Mem} {n a : Nat} {blk : Block} {q₀ q : QualType}
-    (hb : (m.alloc n 1 .unknown (.object true) .envHeap false).1.blocks m.next = some blk) (ha : 8 ∣ a)
-    (hq : ptrAlign X.L.target (X.L.prog X.act.unit) q ∣ 8) :
-    castPtr X ((m.alloc n 1 .unknown (.object true) .envHeap false).1.update m.next
-        { blk with addr := some a, exposed := true, shared := true })
-      (.pointer q₀) (.pointer q) (.blk m.next 0 .whole) = some (.blk m.next 0 .whole) := by
-  have hal : blk.alive = true := by simp [Mem.alloc, Mem.update] at hb; rw [← hb]
-  exact castPtr_aligned (blk := { blk with addr := some a, exposed := true, shared := true }) (by simp [Mem.update]) hal (Nat.dvd_zero _) (.of_addr rfl (Nat.dvd_trans hq ha))
-
-end EnvAlloc
 
 end VerifiedCC.LogicTests

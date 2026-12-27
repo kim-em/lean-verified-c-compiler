@@ -328,6 +328,22 @@ theorem exec_rename (P : List Mx.Unit) (FL : Bridge.FlatLayout) (R : Nat → Boo
             first | trivial | exact ⟨rfl, upd_set _ _ _ _⟩)
       | wrong => trivial
       | stuck => trivial
+  | aloop op w d x s =>
+    simp only [Instr.rename, exec]
+    have hu' : ∀ v ∈ x.vregs ++ [s], a'.regs (σ v) = a.regs v := by simpa [Instr.uses] using hu
+    rw [addrOf_rename FL hs x (fun v hv => hu' v (List.mem_append_left _ hv)), hs.heap,
+      hu' s (by simp)]
+    cases addrOf FL a x with
+    | none => trivial
+    | some p =>
+      simp only [res_ok_bind, res_ofOption_some]
+      cases loadBytes R m p w.bytes with
+      | ok bs =>
+        simp only [res_ok_bind]
+        cases storeBytes R (fun x => !writable P FL a.heap x) m p _ <;>
+          first | trivial | exact ⟨rfl, upd_set _ _ _ _⟩
+      | wrong => trivial
+      | stuck => trivial
   | alock op w x s =>
     simp only [Instr.rename, exec]
     have hu' : ∀ v ∈ x.vregs ++ [s], a'.regs (σ v) = a.regs v := by simpa [Instr.uses] using hu
@@ -409,7 +425,7 @@ theorem atomHit_rename (FL : Bridge.FlatLayout) {a' a : Act} (hs : Same a' a) {s
   case aload w d x =>
     simp only [Instr.rename, atomHit]
     rw [addrOf_rename FL hs x (by simpa [Instr.uses, Opnd.vregs] using hu), hv]
-  case astore w o x s | axchg w d x s | axadd sb w d x s | alock op w x s =>
+  case astore w o x s | axchg w d x s | axadd sb w d x s | alock op w x s | aloop op w d x s =>
     simp only [Instr.rename, atomHit]
     have hu' : ∀ v ∈ x.vregs ++ [s], a'.regs (σ v) = a.regs v := by simpa [Instr.uses] using hu
     rw [addrOf_rename FL hs x (fun v hv => hu' v (List.mem_append_left _ hv)), hv]

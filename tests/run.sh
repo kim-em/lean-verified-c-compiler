@@ -3387,6 +3387,194 @@ if (cd "$cp" && PATH="tools:$PATH" "$cc" -fvcc-require-image-check "$sl/a.o" "$s
 else fail "separate link: a caller's directory with ':': $(head -3 "$out/stage.err"); decoy: $(cat "$cp/decoy" 2>/dev/null)"; fi
 ;; esac
 rm -rf "$cp" "$sl/src/x"
+#     One probe for a loop of replays: the frontend's probe of the host
+#     compiler (nine gcc runs) runs once for the four replayed units of a
+#     checked link and once for those of --check-image, each through one
+#     replay script shared by its units, whose directory is removed
+#     afterwards (`CUnit.ReplayScripts`, `probeCheckedMemo`). A gcc first
+#     on PATH logs each run's arguments, and at each `--version` the
+#     directories in TMPDIR then holding a replay script (one named gcc);
+#     each of the nine probe commands
+#     must have run as many times as the others. From a caller's directory
+#     with a ':' and no relative PATH entry, which shares the script too.
+#     With a ready header cache (an absolute XDG_CACHE_HOME, primed by a
+#     compile), once; with a fresh one, which the first probe makes, the
+#     second repeats it: twice, for the link and for --check-image; and so
+#     with a ready cache whose bundled headers were changed, which the
+#     first probe repairs, and with one whose sibling for temporary files
+#     is missing, which it makes. In those three the first replay is not
+#     shared: it has a script of its own, in a directory of its own, removed
+#     after it, and the second the shared one (`Driver.headerCacheReady`):
+#     each probe sees one script directory, the two other ones. After each
+#     command the cache it used is the primed one, file for file and byte
+#     for byte. A unit before the others, first.c, and the last, third.c,
+#     each have a `#warning`: each is printed once by each command, the
+#     first's before the third's, whose replay comes after a probe and
+#     reuses it.
+printf '#warning stable-first\nint first(void) { return 1; }\n' > "$sl/src/first.c"
+printf '#warning stable-third\nint third(void) { return 3; }\n' > "$sl/src/third.c"
+(cd "$sl/src" && "$cc" -c first.c -o ../first.o && "$cc" -c third.c -o ../third.o) 2>"$out/stage.err" || fail "separate link: the first and third units' compiles: $(head -3 "$out/stage.err")"
+#     PATH's absolute entries only, so that the shared script is used.
+abs_path=; IFS=: read -r -d '' -a pdirs < <(printf '%s' "$PATH")
+for d in "${pdirs[@]}"; do case $d in /*) abs_path=${abs_path:+$abs_path:}$d ;; esac; done
+# probes FILE: the number of probe sets logged, or "x" when the nine probe
+# commands did not all run that many times.
+probes() { local n v a; n=$(grep -cxF -- '--version' "$1")
+  for a in '-dM -E -x c /dev/null' -dumpmachine -print-sysroot -print-file-name=include \
+      '-E -v -x c /dev/null -o /dev/null' '-std=gnu17 -E -x c /dev/null -o /dev/null' \
+      '-E -P -x c -std=gnu17 -undef -nostdinc -' '-dM -E -x c -std=gnu17 -undef -nostdinc /dev/null'; do
+    v=$(grep -cxF -- "$a" "$1"); [ "$v" = "$n" ] || { echo x; return; }; done; echo "$n"; }
+# empty DIR: DIR exists and is empty.
+empty() { local l; [ -d "$1" ] && l=$(ls -A -- "$1") && [ -z "$l" ]; }
+# manifest DIR: every path under the header cache of the XDG_CACHE_HOME
+# DIR with its type (a directory, a regular file, a symbolic link...),
+# then each regular file's SHA-256; fails when one cannot be listed or read.
+manifest() { (cd "$1/cfrontend" && find . -printf '%y %p\n' | LC_ALL=C sort && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum); }
+# intact DIR: the header cache under DIR is the primed one ($pman), path
+# for path and byte for byte, its sibling for temporary files included.
+intact() { local m; m=$(manifest "$1") && [ "$m" = "$pman" ]; }
+# logging_gcc BIN: a gcc in BIN that logs its arguments to BIN/n, and at a
+# lone --version the directories in TMPDIR (pt) holding a script named
+# gcc, their number and names ("scripts: N NAME...": the driver's scratch
+# names, lean-cc.XXXXXX, hold no space), before running gcc.
+logging_gcc() { printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> %s\nif [ "$*" = --version ]; then s=; k=0; for d in %s/*; do [ -f "$d/gcc" ] && k=$((k+1)) && s="$s ${d##*/}"; done; printf "scripts: %%s%%s\\n" "$k" "$s" >> %s; fi\nexec %s "$@"\n' \
+  "$(sq "$1/n")" "$(sq "$pt")" "$(sq "$1/n")" "$(sq "$(abs_cmd gcc)")" > "$1/gcc" && chmod +x "$1/gcc"; }
+px="$sl/pcxdg"; rm -rf "$px"
+pman=
+if mkdir -p "$px" && (cd "$sl/src" && XDG_CACHE_HOME="$px" "$cc" -fsyntax-only third.c) 2>"$out/stage.err" \
+   && pman=$(manifest "$px") && n=0 && for d in "$px"/cfrontend/*; do case $d in *.tmp) ;; *) [ -f "$d/stddef.h" ] && [ -d "$d.tmp" ] && n=$((n+1)) ;; esac; done && [ "$n" = 1 ]; then
+# damage: append a comment to each bundled stddef.h of the primed cache;
+# untmp: remove its sibling for temporary files.
+damage() { local d; for d in "$px"/cfrontend/*; do case $d in *.tmp) ;; *) [ -f "$d/stddef.h" ] && printf '/* changed */\n' >> "$d/stddef.h" ;; esac; done; }
+untmp() { local d; for d in "$px"/cfrontend/*.tmp; do [ -d "$d" ] && rmdir -- "$d"; done; }
+pt="$sl/pctmp"; pb="$sl/pcbin"; warn1='first.c:1:2: warning: #warning stable-first [cpp.warning]'; warn3='third.c:1:2: warning: #warning stable-third [cpp.warning]'
+# ordered FILE: FILE has the first unit's warning once and the third's once, in that order.
+ordered() { local i j; [ "$(grep -cxF "$warn1" "$1")" = 1 ] && [ "$(grep -cxF "$warn3" "$1")" = 1 ] \
+  && i=$(grep -nxF "$warn1" "$1" | cut -d: -f1) && j=$(grep -nxF "$warn3" "$1" | cut -d: -f1) && [ "$i" -lt "$j" ]; }
+for pc in "$sl/pc" "$sl/pc:z" "$sl/pc-cold" "$sl/pc-repair" "$sl/pc-tmp"; do
+  # The logging gcc, the scratch and the caches outside it (a ':' would split PATH).
+  rm -rf "$pc" "$pt" "$pb" "$sl/pcx1" "$sl/pcx2"; links=; checks=; want=1; x1=$px; x2=$px; prep=:
+  mkdir -p "$pc" "$pt" "$pb" || { fail "separate link: one probe for a loop of replays: fixture directories"; continue; }
+  logging_gcc "$pb" || { fail "separate link: one probe for a loop of replays: the logging gcc"; continue; }
+  case $pc in *:*) what=" from a caller's directory with ':'" ;; *-cold) what=" with a fresh header cache"; want=2; x1="$sl/pcx1"; x2="$sl/pcx2" ;;
+    *-repair) what=" with changed bundled headers"; want=2; prep=damage ;; *-tmp) what=" with no sibling for temporary files"; want=2; prep=untmp ;; *) what="" ;; esac
+  # own: each probe saw one script directory; with two probes, other ones.
+  own() { local l; l=$(grep '^scripts:' "$pb/n") || return 1
+    [ "$(printf '%s\n' "$l" | wc -l)" = "$want" ] && ! grep -qv '^scripts: 1 [^ ]*$' <<< "$l" \
+      && [ "$(printf '%s\n' "$l" | sort -u | wc -l)" = "$want" ]; }
+  w1=no; w2=no
+  : > "$pb/n"; $prep
+  if (cd "$pc" && XDG_CACHE_HOME="$x1" TMPDIR="$pt" PATH="$pb${abs_path:+:$abs_path}" "$cc" -fvcc-require-image-check "$sl/first.o" "$sl/a.o" "$sl/b.o" "$sl/third.o" -o app 2>"$out/stage.err") \
+     && links=$(probes "$pb/n") && empty "$pt" && own && intact "$x1" && ordered "$out/stage.err" && w1=ok && : > "$pb/n" && $prep \
+     && (cd "$pc" && XDG_CACHE_HOME="$x2" TMPDIR="$pt" PATH="$pb${abs_path:+:$abs_path}" "$cc" --check-image=app 2>"$out/stage.err") \
+     && checks=$(probes "$pb/n") && empty "$pt" && own && intact "$x2" && [ "$links" = "$want" ] && [ "$checks" = "$want" ] \
+     && ordered "$out/stage.err" && w2=ok; then
+    check_run "separate link: $want probe set(s) for the four replayed units of a checked link and of --check-image$what, no replay directory left" "$pc/app"
+  else fail "separate link: one probe for a loop of replays$what: link ${links:-?}, --check-image ${checks:-?} probe sets (want $want); warnings $w1, $w2; $(grep '^scripts:' "$pb/n" 2>&1 | head -3); $(head -3 "$out/stage.err"); left: $(ls -A "$pt" 2>&1)"; fi
+  rm -rf "$pc" "$pt" "$pb" "$sl/pcx1" "$sl/pcx2"
+done
+#     The fixtures below share a checked image of the four units, the
+#     primed cache and a logging gcc first on PATH.
+pa="$sl/pcapp"; rm -rf "$pa" "$pt" "$pb"; mkdir -p "$pa" "$pt" "$pb" && logging_gcc "$pb" \
+  && (cd "$pa" && XDG_CACHE_HOME="$px" "$cc" -fvcc-require-image-check "$sl/first.o" "$sl/a.o" "$sl/b.o" "$sl/third.o" -o app 2>"$out/stage.err") \
+  || fail "separate link: the probe fixtures' image: $(head -3 "$out/stage.err")"
+lg() { (cd "$1" && shift && XDG_CACHE_HOME="$px" TMPDIR="$pt" PATH="$pb${abs_path:+:$abs_path}" "$cc" "$@"); }
+#     --check-image's --c-unit compiles: one probe for the four with the
+#     primed cache, two with a fresh one (made by the first, which is not
+#     kept), which is then the primed one. The units compiled from
+#     source, not replayed: the probe saw no replay script; the first and
+#     third sources' warnings once each, in order.
+for cx in "$px" "$sl/pcx3"; do
+  rm -rf "$sl/pcx3"; : > "$pb/n"; n=; want=1; [ "$cx" = "$px" ] || want=2
+  if (cd "$sl/src" && XDG_CACHE_HOME="$cx" TMPDIR="$pt" PATH="$pb${abs_path:+:$abs_path}" "$cc" --check-image="$pa/app" -Iinc --c-unit=first.c --c-unit=a.c --c-unit=b.c --c-unit=third.c 2>"$out/stage.err") \
+     && n=$(probes "$pb/n") && [ "$n" = "$want" ] && empty "$pt" && intact "$cx" \
+     && [ "$(grep -cx 'scripts: 0' "$pb/n")" = "$want" ] && ordered "$out/stage.err"; then
+    pass "separate link: $want probe set(s) for four --c-unit compiles of --check-image$([ "$want" = 1 ] || echo " with a fresh header cache"), compiled from their sources"
+  else fail "separate link: --c-unit probes: ${n:-?} probe sets (want $want); $(head -3 "$out/stage.err")"; fi
+done
+rm -rf "$sl/pcx3"
+#     A stale third unit (its source changed): both entry points name it,
+#     so it was replayed, after the first unit (whose warning comes
+#     before the refusal) and with its probe reused, publish nothing, and
+#     leave no replay directory.
+# first_then_stale FILE: the first unit's warning once, then the third's refusal.
+first_then_stale() { local i j; [ "$(grep -cxF "$warn1" "$1")" = 1 ] && i=$(grep -nxF "$warn1" "$1" | cut -d: -f1) \
+  && j=$(grep -n "the unit third.c .*recompiles to other assembly" "$1" | head -1 | cut -d: -f1) && [ -n "$j" ] && [ "$i" -lt "$j" ]; }
+cp "$sl/src/third.c" "$sl/third.c.orig"; sed -i 's/return 3;/return 4;/' "$sl/src/third.c"; : > "$pb/n"
+if cmp -s "$sl/src/third.c" "$sl/third.c.orig"; then fail "separate link: the third unit's edit changed nothing"
+elif lg "$pa" -fvcc-require-image-check "$sl/first.o" "$sl/a.o" "$sl/b.o" "$sl/third.o" -o stale 2>"$out/stage.err"; then fail "separate link: a stale third unit must fail the checked link"
+elif first_then_stale "$out/stage.err" && [ ! -e "$pa/stale" ] && empty "$pt" && [ "$(probes "$pb/n")" = 1 ] && : > "$pb/n" \
+     && ! lg "$pa" --check-image=app 2>"$out/stage.err" && first_then_stale "$out/stage.err" && empty "$pt" && [ "$(probes "$pb/n")" = 1 ]; then
+  pass "separate link: a stale third unit, its probe reused, is named by the checked link (nothing published) and by --check-image, no replay directory left"
+else fail "separate link: a stale third unit: $(head -3 "$out/stage.err"); left: $(ls -A "$pt" 2>&1)"; fi
+cp "$sl/third.c.orig" "$sl/src/third.c"; rm -f "$sl/third.c.orig"
+#     The replays' scripts are removed after the loop, before the checks
+#     that follow it and the link's publication: a script directory that
+#     cannot be removed (the probe's gcc puts a read-only directory with a
+#     file in it, and logs it) fails the checked link with nothing
+#     published, and fails --check-image, each naming that file. Not as
+#     root, who can remove it anyway.
+printf '#!/bin/sh\nif [ "$*" = --version ]; then for d in %s/*; do [ -f "$d/gcc" ] && mkdir -p "$d/keep" && : > "$d/keep/f" && chmod a-w "$d/keep" && printf "%%s\\n" "$d/keep/f" >> %s; done; fi\nexec %s "$@"\n' \
+  "$(sq "$pt")" "$(sq "$pb/keep.log")" "$(sq "$(abs_cmd gcc)")" > "$pb/gcc" && chmod +x "$pb/gcc"
+# kept_named: the obstruction was put in one directory, and the error names it.
+kept_named() { local k; [ "$(grep -c . "$pb/keep.log" 2>/dev/null)" = 1 ] && k=$(cat "$pb/keep.log") && grep -qF "$k" "$out/stage.err"; }
+if [ "$(id -u)" = 0 ]; then echo "SKIP separate link: a replay directory that cannot be removed (root removes it)"
+elif lg "$pa" -fvcc-require-image-check "$sl/first.o" "$sl/a.o" "$sl/b.o" "$sl/third.o" -o kept 2>"$out/stage.err"; then fail "separate link: a replay directory that cannot be removed must fail the checked link"
+elif kept_named && [ ! -e "$pa/kept" ] && chmod -R u+w "$pt" && rm -rf "$pt" "$pb/keep.log" && mkdir -p "$pt" \
+     && ! lg "$pa" --check-image=app 2>"$out/stage.err" && kept_named; then
+  pass "separate link: the replays' scripts are removed before the link publishes: a directory that cannot be removed fails it, named, nothing published, and fails --check-image"
+else fail "separate link: a replay directory that cannot be removed: $(head -3 "$out/stage.err"); put: $(cat "$pb/keep.log" 2>&1)"; fi
+chmod -R u+w "$pt"; rm -rf "$pt" "$pb/keep.log"; mkdir -p "$pt"; logging_gcc "$pb"
+#     Inputs of the probe that differ within one loop, each probed once:
+#     the dialect (-std=c11), the recorded directory, CPATH, C_INCLUDE_PATH,
+#     and units with none of these changed or with -std=c11 again (whose
+#     probes are reused, the second from a bucket of two dialects): five
+#     probes for seven units, each of all its commands. The host compiler
+#     is found once per loop: the logging gcc puts another gcc first on
+#     PATH at the first probe, which no later run of the loop starts.
+pk="$sl/pk"; pe="$sl/pkbin"; rm -rf "$pk" "$pe"; mkdir -p "$pk/src" "$pk/src2" "$pk/inc" "$pe"
+printf 'int k2(void); int k3(void); int k4(void); int k5(void); int k6(void); int k7(void);\nint main(void) { return k2() + k3() + k4() + k5() + k6() + k7() - 6; }\n' > "$pk/src/k1.c"
+for k in 2 3 4 5 6 7; do printf 'int k%s(void) { return 1; }\n' "$k" > "$pk/src/k$k.c"; done; mv "$pk/src/k3.c" "$pk/src2/"
+printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> %s\nexec %s "$@"\n' "$(sq "$pe/n")" "$(sq "$(abs_cmd gcc)")" > "$pe/gcc.next"; chmod +x "$pe/gcc.next"
+printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> %s\n[ "$*" = --version ] && [ ! -e %s ] && cp %s %s\nexec %s "$@"\n' \
+  "$(sq "$pb/n")" "$(sq "$pe/gcc")" "$(sq "$pe/gcc.next")" "$(sq "$pe/gcc")" "$(sq "$(abs_cmd gcc)")" > "$pb/gcc"; chmod +x "$pb/gcc"
+kl() { (cd "$pk" && XDG_CACHE_HOME="$px" TMPDIR="$pt" PATH="$pe:$pb${abs_path:+:$abs_path}" "$cc" "$@"); }
+if (cd "$pk/src" && "$cc" -c k1.c -o ../k1.o && "$cc" -c -std=c11 k2.c -o ../k2.o && CPATH="$pk/inc" "$cc" -c k4.c -o ../k4.o \
+      && C_INCLUDE_PATH="$pk/inc" "$cc" -c k5.c -o ../k5.o && "$cc" -c k6.c -o ../k6.o && "$cc" -c -std=c11 k7.c -o ../k7.o \
+      && cd ../src2 && "$cc" -c k3.c -o ../k3.o) 2>"$out/stage.err"; then
+  # kprobes FILE: "ok" when FILE has five probes' commands, four of gnu17
+  # and one of c11, else what it has.
+  kprobes() { local a v r=ok
+    for a in --version '-dM -E -x c /dev/null' -dumpmachine -print-sysroot -print-file-name=include '-E -v -x c /dev/null -o /dev/null'; do
+      v=$(grep -cxF -- "$a" "$1"); [ "$v" = 5 ] || r="$a: $v"; done
+    for a in 'X -E -x c /dev/null -o /dev/null' '-E -P -x c X -undef -nostdinc -' '-dM -E -x c X -undef -nostdinc /dev/null'; do
+      v=$(grep -cxF -- "${a/X/-std=gnu17}" "$1"),$(grep -cxF -- "${a/X/-std=c11}" "$1"); [ "$v" = 4,1 ] || r="$a: $v"; done; echo "$r"; }
+  : > "$pb/n"; : > "$pe/n"; links=; checks=
+  if kl -fvcc-require-image-check k1.o k2.o k3.o k4.o k5.o k6.o k7.o -o app 2>"$out/stage.err" && links=$(kprobes "$pb/n") \
+     && [ ! -s "$pe/n" ] && [ -x "$pe/gcc" ] && rm -f "$pe/gcc" && : > "$pb/n" \
+     && kl --check-image=app 2>"$out/stage.err" && checks=$(kprobes "$pb/n") && [ ! -s "$pe/n" ] && [ -x "$pe/gcc" ] \
+     && [ "$links" = ok ] && [ "$checks" = ok ] && empty "$pt" && timeout --kill-after=10 60 "$pk/app"; then
+    pass "separate link: five probes for seven replayed units whose dialect, directory, CPATH and C_INCLUDE_PATH differ, the host compiler found once per loop"
+  else fail "separate link: probes over differing inputs: link ${links:-?}, --check-image ${checks:-?}; $(head -3 "$out/stage.err"); later gcc: $(head -3 "$pe/n" 2>&1)"; fi
+else fail "separate link: probes over differing inputs: the compiles: $(head -3 "$out/stage.err")"; fi
+rm -rf "$pk" "$pe" "$pa" "$pt" "$pb"
+#     A symbolic link to the header cache in C_INCLUDE_PATH does not
+#     displace it (#559): the bundled float.h is read under the cache's
+#     own name (the dependency file's, quoted for Make as `DepFile.munge`
+#     quotes it: not checked under a path with a tab or a backslash).
+# mk PATH: PATH quoted for Make ($ doubled; a backslash before a space or #).
+mk() { printf '%s' "$1" | sed -e 's/\$/$$/g' -e 's/[ #]/\\&/g'; }
+rm -rf "$sl/pcal"; mkdir -p "$sl/pcal"; printf '#include <float.h>\nint main(void) { return 0; }\n' > "$sl/pcal/fl.c"
+own=; for d in "$px"/cfrontend/*; do case $d in *.tmp) ;; *) own=$d ;; esac; done
+case $sl in *$'\t'*|*\\*) echo "SKIP separate link: a C_INCLUDE_PATH link to the header cache (a tab or backslash in the path)" ;; *)
+if [ -n "$own" ] && [ -f "$own/float.h" ] && ln -s "$own" "$sl/pcal/alias" && [ -L "$sl/pcal/alias" ] && [ "$(readlink -f "$sl/pcal/alias")" = "$(readlink -f "$own")" ] \
+   && (cd "$sl/pcal" && XDG_CACHE_HOME="$px" C_INCLUDE_PATH="$sl/pcal/alias" env -u CPATH "$cc" -MD -MF fl.d -c fl.c -o fl.o 2>"$out/stage.err") \
+   && grep -qF " $(mk "$own/float.h")" "$sl/pcal/fl.d" && ! grep -qF "$(mk "$sl/pcal/alias")" "$sl/pcal/fl.d"; then
+  pass "separate link: a C_INCLUDE_PATH link to the header cache does not displace it (#559)"
+else fail "separate link: a C_INCLUDE_PATH link to the header cache: $(head -3 "$out/stage.err"); $(cat "$sl/pcal/fl.d" 2>&1 | head -3)"; fi ;; esac
+rm -rf "$sl/pcal"
+else fail "separate link: one probe for a loop of replays: priming the header cache: $(head -3 "$out/stage.err")"; fi
+rm -rf "$px"
 #     A PATH entry beginning with '~' is kept as it is: a bash wrapper
 #     reads '~/bin' as the home directory's from any directory (#442's
 #     eighth review). HOME is a fixture; a decoy helper under the caller's
@@ -5985,9 +6173,10 @@ for t in memcpy ptr; do
 done
 # The refusals of _Bool read a volatile _Bool as _Bool (Slice.notBoolTy,
 # c-2a-iii-0): volatile-bool-param.c carries the _Bool refusal and,
-# beside it, the refusal of the volatile parameter ('b'); its control,
-# volatile-int-param.c, carries the parameter's refusal at 'volatile int'
-# and none of the _Bool refusals. Since c-2c a volatile read-modify-write
+# beside it, the refusal of the volatile parameter ('b', not of the
+# slice's volatile objects, Slice.checkLocal's checkObjTyV); its control,
+# accept/volatile-int-param.c, is in the slice since the third volatile
+# flip. Since c-2c a volatile read-modify-write
 # is refused as a form (Slice.ExprNode.volForbidden?, slice.volatile, a
 # completeness limit), before its operands' checks: volatile-bool-compound.c,
 # -incdec.c and their control volatile-int-rmw.c carry that refusal at
@@ -5995,21 +6184,20 @@ done
 vb_cmp="a compound assignment to a _Bool is outside the slice \\[slice\\.expr\\]$"
 vb_inc="'\\+\\+' or '--' of a _Bool is outside the slice \\[slice\\.expr\\]$"
 vb_par="a _Bool parameter of the function 'f' is outside the slice \\[slice\\.type\\]$"
-vp_tail=", with a volatile part: .*\\[slice\\.volatile\\]$"
+vp_tail=", outside the slice's volatile objects .*\\[slice\\.volatile\\]$"
 vr_msg="a compound assignment, '\\+\\+' or '--' of a volatile object is outside the slice .*\\[slice\\.volatile\\]$"
 e="$out/reject-volatile-bool-param.c.err"
 if [ -f "$e" ] && has -E -- "volatile-bool-param.c:5:[0-9]+: error: $vb_par" < "$e" \
    && has -E -- "volatile-bool-param.c:5:[0-9]+: error: 'b' in 'f' has type 'volatile _Bool'$vp_tail" < "$e"; then
   pass "intake: volatile-bool-param.c carries the _Bool refusal and the volatile parameter's"
 else fail "intake: volatile-bool-param.c: expected the _Bool refusal and the volatile parameter's; $(head -3 "$e" 2>/dev/null)"; fi
-# The columns of each update ('+=' and '++'), and of volatile-int-param.c's 'b'.
-for c in "volatile-bool-compound.c|32|$vr_msg" "volatile-bool-incdec.c|33|$vr_msg" "volatile-int-rmw.c|30 42|$vr_msg" \
-         "volatile-int-param.c|20|'b' in 'f' has type 'volatile int'$vp_tail"; do
+# The columns of each update ('+=' and '++').
+for c in "volatile-bool-compound.c|32|$vr_msg" "volatile-bool-incdec.c|33|$vr_msg" "volatile-int-rmw.c|30 42|$vr_msg"; do
   n=${c%%|*}; rest=${c#*|}; cols=${rest%%|*}; vt=${rest#*|}; e="$out/reject-$n.err"
   ok=1; for col in $cols; do has -E -- "$n:5:$col: error: $vt" 2>/dev/null < "$e" || ok=0; done
   if [ -f "$e" ] && [ "$(cat "$e.st" 2>/dev/null)" = 1 ] && [ "$ok" = 1 ] \
      && ! has -E -- "$vb_cmp|$vb_inc|$vb_par" < "$e"; then
-    pass "intake: $n is refused for its volatile update or parameter, with no _Bool refusal"
+    pass "intake: $n is refused for its volatile update, with no _Bool refusal"
   else fail "intake: $n: expected the volatile refusal and no _Bool refusal; $(head -3 "$e" 2>/dev/null)"; fi
 done
 # extern-incomplete-array.c's three refusals (#1107): the decay of `a`
@@ -6039,6 +6227,18 @@ elif [ "$rc" -ne 1 ]; then fail "intake: knr-merged.c: exit $rc, not a refusal: 
 elif has -E -- "knr-merged\.c:2:[0-9]+: error: a call without a prototype of 'f', whose merged type has one .*, and write the K&R definition in prototype form too.*\[slice\.call\]$" < "$out/s1.err"; then
   pass "intake: a call without a prototype of a K&R definition with a later prototype asks for both fixes"
 else fail "intake: knr-merged.c: $(head -3 "$out/s1.err")"; fi
+# A lexer diagnostic for an escape in a string from a macro's replacement
+# is at the token after the string where the macro is used (2:26, the '['
+# after 'S'), as GCC 14 has it, not at its column in the preprocessed
+# text (2:31): the driver takes the frontend's diagnostics with the text's
+# provenance (lean-c-frontend#625).
+printf '#define S "ab\\q"\nint main(void) { return S[0]; }\n' > "$out/esc-macro.c"
+"$cc" -fsyntax-only "$out/esc-macro.c" 2>"$out/s1.err"; rc=$?
+if [ "$rc" -ne 1 ]; then fail "intake: esc-macro.c: exit $rc, not a refusal: $(head -3 "$out/s1.err")"
+elif has -E -- "esc-macro\.c:2:26: error: unknown escape sequence '\\\\q' \[lex\.bad-escape\]$" < "$out/s1.err" \
+     && ! has -F -- "esc-macro.c:2:31:" < "$out/s1.err"; then
+  pass "intake: an escape diagnostic in a string from a macro is at the token after the string"
+else fail "intake: esc-macro.c: expected lex.bad-escape at 2:26; $(head -3 "$out/s1.err")"; fi
 # A call C17 defines only by 6.5.2.2p6's exception (a 'char *' for an
 # 'unsigned char *'): the advice says a prototype needs a cast there.
 printf 'static int f();\nint main(void) { char c = 0; return f(&c); }\nstatic int f(p) unsigned char *p; { return *p; }\nstatic int f(unsigned char *);\n' > "$out/knr-merged-cp.c"
@@ -6252,8 +6452,7 @@ for t in "retmem-complex:5:10:slice.type:$rr" \
          "retmem-params:6:10:bounds.params:the function 'f' has 23 parameters of class INTEGER (including the address of the memory result) and 0 of class SSE" \
          "retmem-enum-param-params:8:10:bounds.params:the function 'f' has 23 parameters of class INTEGER (including the address of the memory result) and 0 of class SSE" \
          "retmem-return-global:6:27:slice.type:the lvalue conversion has type" \
-         "retmem-call:6:21:slice.type:a call has type" \
-         "retmem-volatile-param:5:26:slice.volatile:'x' in 'f' has type 'volatile long'"; do
+         "retmem-call:6:21:slice.type:a call has type"; do
   n=${t%%:*}; r=${t#*:}; ln=${r%%:*}; r=${r#*:}; col=${r%%:*}; r=${r#*:}; id=${r%%:*}; msg=${r#*:}
   f="$root/tests/intake/reject/$n.c"; e="$out/reject-$n.c.err"
   if [ -f "$e" ] && grep -F -- "$f:$ln:$col: error: $msg" "$e" | has -F -- "[$id]"; then
@@ -6612,24 +6811,26 @@ rm -f "$out/knr-two"
 if "$cc" "$out/knr-two-a.c" "$out/knr-two-b.c" -o "$out/knr-two" 2>"$out/s1.err" && "$out/knr-two"; then
   pass "intake: two units' static K&R definitions of 'f' are separate functions, each unit's call reaching its own"
 else fail "intake: knr-two: $(head -3 "$out/s1.err")"; fi
-# A K&R parameter's refusal names its cause: a volatile int, passed as an
-# int, is a type outside the slice (slice.type, 'volatile int'), not a
-# parameter passed with another type; a float one, passed as a double,
-# is (slice.function), and a double one is admitted (below).
-knr_param() {  # NAME SOURCE WANT-PASSED(yes|no) [DECLARED-TYPE, for no]
+# A K&R parameter's refusal names its cause: a short or float one, which
+# the default argument promotions change (passed as an int or a double),
+# volatile or not, is a parameter passed with another type
+# (slice.function), and a double one is admitted (below).
+knr_param() {  # NAME SOURCE
   printf '%b' "$2" > "$out/knr-param.c"
   "$cc" -fsyntax-only "$out/knr-param.c" 2>"$out/s1.err"; local rc=$?
   if [ "$rc" -eq 0 ]; then fail "intake: $1 must be refused"
   elif [ "$rc" -ne 1 ]; then fail "intake: $1: exit $rc, not a refusal: $(head -3 "$out/s1.err")"
-  elif { has -F -- "is passed with another type [slice.function]" < "$out/s1.err" && [ "$3" = yes ]; } \
-       || { ! has -F -- "is passed with another type" < "$out/s1.err" && [ "$3" = no ] \
-            && has -E -- "knr-param\.c:1:[0-9]+: error: .*'$4'.*\[slice\.type\]$" < "$out/s1.err"; }; then
-    pass "intake: $1 is refused$( [ "$3" = yes ] && echo ' as passed with another type' || echo ' for its type alone')"
+  elif has -F -- "is passed with another type [slice.function]" < "$out/s1.err"; then
+    pass "intake: $1 is refused as passed with another type"
   else fail "intake: $1: $(head -3 "$out/s1.err")"; fi
 }
-knr_param "a K&R volatile int parameter" 'static int f(x) volatile int x; { return 0; }\nint main(void) { return f(1); }\n' no 'volatile int'
-knr_param "a K&R short parameter (promoted to int, C17 6.3.1.1p2)" 'static int f(x) short x; { return x; }\nint main(void) { return f(3) != 3; }\n' yes
-knr_param "a K&R float parameter" 'static int f(x) float x; { return 0; }\nint main(void) { return 0; }\n' yes
+# A K&R volatile int parameter is in the slice since #1679
+# (accept/volatile-param-knr.c); a volatile short one, which the
+# promotions change, is refused as passed with another type, as a short
+# one is.
+knr_param "a K&R volatile short parameter (promoted to int)" 'static int f(x) volatile short x; { return x; }\nint main(void) { return 0; }\n'
+knr_param "a K&R short parameter (promoted to int, C17 6.3.1.1p2)" 'static int f(x) short x; { return x; }\nint main(void) { return f(3) != 3; }\n'
+knr_param "a K&R float parameter" 'static int f(x) float x; { return 0; }\nint main(void) { return 0; }\n'
 # A K&R double parameter is passed as itself (C17 6.5.2.2p6: double is
 # its own promoted type), so the call is defined and runs; the argument
 # 2.5 is not an integer, so an integer-register or truncating pass fails.
@@ -6691,19 +6892,53 @@ for t in "long double:compare-long-double" "__int128:compare-int128" "double _Co
 done
 # The initialiser's refusal is at the declaration (line 8), not at the
 # statement before it (line 7): from the loop's run, rejected (status 1,
-# the driver's summary last), exactly two [slice.volatile], both at line 8
-# (since c-2c the automatic volatile object and its initialiser,
-# Slice.checkLocal and Slice.compInitStep, one each).
+# the driver's summary last), exactly one [slice.volatile], at line 8
+# (since the third volatile flip the automatic volatile array is in the
+# slice, and its string initialisation is refused, Slice.compInitStep's
+# N1).
 e="$out/reject-string-init-volatile.c.err"
 if [ -f "$e" ] && grep -E -- '\[slice\.volatile\]$' "$e" > "$out/s2.err" && [ "$(cat "$e.st")" = 1 ] \
    && PRE="$root/tests/intake/reject/string-init-volatile.c:8:" awk 'BEGIN { pre = ENVIRON["PRE"] }
         { n++ } !(index($0, pre) == 1 && substr($0, length(pre) + 1) ~ /^[0-9]+: error: /) { bad = 1 }
-        END { exit !(n == 2 && !bad) }' "$out/s2.err" \
-   && grep -c -F -- 'automatic volatile objects and volatile parameters' "$out/s2.err" | has -Fx 1 \
-   && grep -c -F -- 'an initialiser of an automatic object of type' "$out/s2.err" | has -Fx 1 \
+        END { exit !(n == 1 && !bad) }' "$out/s2.err" \
+   && grep -c -F -- 'a zero or string initialisation of a subobject of an automatic object of type' "$out/s2.err" | has -Fx 1 \
    && tail -1 "$e" | has -Fx "lean-cc: 1 of 1 C inputs rejected"; then
-  pass "intake: string-init-volatile.c's two slice.volatile, the object's and its initialiser's, are reported at the declaration's line"
+  pass "intake: string-init-volatile.c's one slice.volatile, its initialiser's, is reported at the declaration's line"
 else fail "intake: string-init-volatile.c: slice.volatile not at line 8: $(head -3 "$e" 2>/dev/null)"; fi
+# The third volatile flip's refusals of parameters and automatic objects
+# with a volatile part (completeness limits), each fixture's at its line
+# and column, with its diagnostic: R1 (not of the slice's volatile
+# objects), R2 (const volatile), R3 (an initialiser of another type with
+# a volatile part), N1 (the zero steps of the elements an initialiser
+# leaves out, one per element), R4 (no initialiser), and a K&R
+# definition's volatile parameter of a type the default argument
+# promotions change (slice.function; one they leave unchanged is in the
+# slice since #1679, accept/volatile-param-knr.c). From the loop's
+# run.
+vo="outside the slice's volatile objects"
+for t in "volatile-local-ptr|7:29|slice.volatile|'p' in 'f' has type 'volatile pointer to int', $vo|1" \
+         "volatile-local-const|5:26|slice.volatile|'p' in 'f' has type 'const volatile int', const and volatile: a const volatile automatic object or parameter is outside the slice|1" \
+         "volatile-local-const|5:50|slice.volatile|'c' in 'f' has type 'const volatile int', const and volatile|1" \
+         "volatile-local-const|5:76|slice.volatile|'a' in 'f' has type 'array of const volatile int', const and volatile|1" \
+         "volatile-local-bool-init|6:34|slice.volatile|an initialiser of an automatic object of type 'volatile _Bool' (with a volatile part) is outside the slice|1" \
+         "volatile-local-zero-init|6:28|slice.volatile|a zero or string initialisation of a subobject of an automatic object of type 'array of volatile int' (with a volatile part) is outside the slice|2" \
+         "volatile-local-noinit|5:28|slice.volatile|'x' in 'f' is an automatic object with a volatile part and no initialiser, outside the slice|1" \
+         "volatile-param-knr|11:14|slice.function|a parameter of the function 'f' is passed with another type|1" \
+         "volatile-param-knr|12:14|slice.function|a parameter of the function 'g' is passed with another type|1"; do
+  n=${t%%|*}; r=${t#*|}; lc=${r%%|*}; r=${r#*|}; id=${r%%|*}; r=${r#*|}; msg=${r%|*}; k=${r##*|}
+  f="$root/tests/intake/reject/$n.c"; e="$out/reject-$n.c.err"
+  if [ -f "$e" ] && [ "$(cat "$e.st" 2>/dev/null)" = 1 ] \
+     && [ "$(grep -F -- "$f:$lc: error: $msg" "$e" | grep -c -F -- "[$id]")" = "$k" ]; then
+    pass "intake: $n.c is refused at $lc ($k): $msg ($id)"
+  else fail "intake: $n.c: expected $k at $lc: $msg [$id]; got: $(head -3 "$e" 2>/dev/null)"; fi
+done
+# volatile-param-knr.c has exactly its two refusals, both slice.function
+# (no signature or volatile-object refusal besides).
+e="$out/reject-volatile-param-knr.c.err"
+if [ -f "$e" ] && [ "$(grep -c -E -- '\[slice\.[a-z-]+\]$' "$e")" = 2 ] \
+   && [ "$(grep -c -F -- '[slice.function]' "$e")" = 2 ]; then
+  pass "intake: volatile-param-knr.c has exactly its two slice.function refusals"
+else fail "intake: volatile-param-knr.c: expected exactly two slice.function refusals; got: $(head -5 "$e" 2>/dev/null)"; fi
 # memcpy-volatile-dst.c's one refusal is its operand's (Slice.checkMemcpyPtr),
 # at the call (line 12): the volatile array itself is in the slice. Its
 # one located error, by the fixture's own path (`after`, a literal

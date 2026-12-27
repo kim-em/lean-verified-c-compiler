@@ -1089,7 +1089,7 @@ theorem instr_ok {X : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {i : Instr} {m m' : Mem} {b 
     refine ⟨store_ok hS h1 ?_, Temps.set_unref hρ _ hv⟩
     unfold ARmwOp.apply at hap
     split at hap <;> (try cases hap) <;> first | exact hy | exact fun h => h
-  | afence => exact ⟨h, hρ⟩
+  | afence | asfence => exact ⟨h, hρ⟩
   | bfload hok _ _ hR _ hB =>
     obtain ⟨blk, hb, ho, hn⟩ := resolve_obj hR
     obtain ⟨h1, hv⟩ := bfRead_ok hB (h.of_blocks (commit_blocks _ _ _)) fun blk' hb' => by

@@ -124,4 +124,64 @@ theorem scN_ptrDiff :
       (false, false, true) := by
   decide
 
+/-- `x`, an `int` local, as a designator. -/
+def lvX : Ast.Expr := .mk (.var (.local "x")) (.mk (.int .int) {} none) .lvalue default
+
+/-- The statement `e;` of a `void` expression node `n`. -/
+def stmtOf (n : Ast.ExprNode) : Stmt := .expr (.mk n (.mk .void {} none) .rvalue default)
+
+/-- `y`, another `int` local, as a designator: the object of the cases
+whose value operand alone is out of scope. -/
+def lvY : Ast.Expr := .mk (.var (.local "y")) (.mk (.int .int) {} none) .lvalue default
+
+/-- The operands of the atomic operations are scoped (`scN`, A5-3): an
+atomic load or store whose object names `x` out of its scope is not
+`Scoped` (`scS`), nor is a store whose object `y` is in scope but whose
+value operand names `x`, in the value and buffer forms (`scS_atomics₂`
+for an exchange and a read-modify-write). -/
+theorem scS_atomics :
+    (scS #[] [] (stmtOf (.atomicLoad lvX .seqCst false)), scS #[] [] (stmtOf (.atomicLoad lvX .seqCst true)),
+      scS #[] [] (stmtOf (.atomicStore lvX zero .seqCst false)), scS #[] ["y"] (stmtOf (.atomicStore lvY readX .seqCst false)),
+      scS #[] ["y"] (stmtOf (.atomicStore lvY readX .seqCst true))) =
+      (false, false, false, false, false) := by
+  decide +kernel
+
+/-- The same for an exchange and a read-modify-write: the object out of
+scope, or the object `y` in scope and the value operand out of it. -/
+theorem scS_atomics₂ :
+    (scS #[] [] (stmtOf (.atomicExchange lvX zero .seqCst false)),
+      scS #[] ["y"] (stmtOf (.atomicExchange lvY readX .seqCst false)),
+      scS #[] ["y"] (stmtOf (.atomicExchange lvY readX .seqCst true)),
+      scS #[] [] (stmtOf (.atomicRMW (.ptrAdd 1 false) lvX zero true .seqCst)),
+      scS #[] ["y"] (stmtOf (.atomicRMW (.ptrAdd 1 false) lvY readX true .seqCst))) =
+      (false, false, false, false, false) := by
+  decide +kernel
+
+/-- A compare-exchange, each of its three operands alone out of scope
+in the value form and `expected` in the buffer form (`scS_atomics₄`
+for the buffer form's other two), and each operation of the block with
+`x` and `y` in scope `Scoped`. -/
+theorem scS_atomics₃ :
+    (scS #[] [] (stmtOf (.atomicCompareExchange lvX zero zero false .seqCst .seqCst false false)),
+      scS #[] [] (stmtOf (.atomicCompareExchange zero lvX zero false .seqCst .seqCst false false)),
+      scS #[] [] (stmtOf (.atomicCompareExchange zero zero readX false .seqCst .seqCst false false)),
+      scS #[] [] (stmtOf (.atomicCompareExchange zero lvX zero false .seqCst .seqCst true true)),
+      scS #[] ["x", "y"] (.block #[] #[stmtOf (.atomicLoad lvX .seqCst false), stmtOf (.atomicLoad lvX .seqCst true),
+        stmtOf (.atomicStore lvY readX .seqCst false), stmtOf (.atomicStore lvY readX .seqCst true),
+        stmtOf (.atomicExchange lvY readX .seqCst false), stmtOf (.atomicExchange lvY readX .seqCst true),
+        stmtOf (.atomicRMW (.ptrAdd 1 false) lvY readX true .seqCst),
+        stmtOf (.atomicCompareExchange lvX lvY readX false .seqCst .seqCst false false),
+        stmtOf (.atomicCompareExchange lvX lvY readX false .seqCst .seqCst true true),
+        stmtOf (.atomicFence .seqCst), stmtOf (.atomicSignalFence .seqCst)])) =
+      (false, false, false, false, true) := by
+  decide +kernel
+
+/-- A buffer compare-exchange whose object, or whose desired operand,
+alone is out of scope. -/
+theorem scS_atomics₄ :
+    (scS #[] [] (stmtOf (.atomicCompareExchange lvX zero zero false .seqCst .seqCst true true)),
+      scS #[] [] (stmtOf (.atomicCompareExchange zero zero readX false .seqCst .seqCst true true))) =
+      (false, false) := by
+  decide +kernel
+
 end VerifiedCC.Proof.Progress.ScopeTests
