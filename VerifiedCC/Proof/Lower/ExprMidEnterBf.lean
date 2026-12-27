@@ -20,8 +20,10 @@ no step, C goes wrong: the redex has no successful `C.Red` reduction
 (`RedUB.bitField`), or it has one, whose read would give a step of the
 `bfload` (`bfload_sim`) given the volatile condition `BfLoadVolOK`'s
 first disjunct (`NoVolHit`), or the access touches a volatile object, its
-second, and is undefined (`RedUB.volBitField`). A compound assignment's
-right operand that is no integer leaves the redex no step.
+second, and is undefined (`RedUB.volBitField`). A compound assignment in an
+integer computation type whose right operand is no integer has no step
+(`Red.bfCompound` asks an integer; `Red.bfFCompound`, the floating
+computation's, does not apply).
 
 These are the entry lemmas only; `own_enter`'s bit-field cases, the
 `MidHAt` constructors that carry `BfMidH` and its steps (`MidHAt.step`,

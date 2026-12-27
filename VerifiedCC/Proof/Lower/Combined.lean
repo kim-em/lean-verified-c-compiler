@@ -247,7 +247,9 @@ theorem compoundTail_iff {X : C.Ctx} {es : Array EnumInfo} (hE : X.L.enums X.act
     · exact .int hty.hfc hcP hlP
     · rw [← convTo_convInt hty.sl' hty.nbl]; exact hs
 
-/-- The address and the right operand keep their values in the stages. -/
+/-- The stages keep every temporary below `n₂` (`AgreeBelow n₂`), so the
+expressions that read only those (`ReadsBelow n₂`: the address and the
+right operand) keep their values. -/
 theorem compStage_agree {fin : List St} {ρ' : Cfg.Temps} {cs : List St}
     (h : CompStageW G ρ n₂ er x (wl := wl) (sl := sl) fin cs ρ') : AgreeBelow n₂ ρ ρ' := by
   have h₀ : AgreeBelow n₂ ρ (compT₁ ρ n₂ x wl sl) := agree_set (Nat.le_refl _) _
@@ -342,8 +344,9 @@ theorem compound_load {es : Array LeanCFrontend.Ast.EnumInfo} {ρ' : Cfg.Temps} 
           have hk := kindR_arith hty.kind
           cases k <;> simp [C.arithIntOf, C.arithFltOf] at hk hf
 
-/-- **A `set` of the stages continues them**, for any final code `fin`
-whose head is not the instruction (`hfin`). -/
+/-- **A `set` of the stages continues them**, for any final code `fin`,
+while the code still to run has not reached it (`hfin`: the remaining
+code after the instruction is not `fin` itself). -/
 theorem compStageW_step {op : ArithOp} {fin : List St} {ρ' ρ'' : Cfg.Temps} {cs cs' : List St} {i : Instr} {m'' : C.Mem}
     (har : ArithR op ⟨.int wc sc, .temp ⟨n₂ + 1⟩⟩ vr ⟨.int wc sc, er⟩) (hvr : ReadsBelow n₂ vr.2)
     (hy : vr.2.eval G ρ = some (.int y))

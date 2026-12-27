@@ -9,14 +9,17 @@ import VerifiedCC.Proof.Lower.BfHead
 # A bit-field compound assignment and `++`/`--`, between the lowered load and store
 
 Bit-fields, PR BF-4b-iii-c-1 (docs/design/BITFIELDS.md). `Red.bfCompound`
-and `Red.bfIncDec` read, compute and write a bit-field in one C step;
+(a compound assignment in an integer computation type; a floating one is
+`Red.bfFCompound`, BF-7's) and `Red.bfIncDec` read, compute and write a
+bit-field in one C step;
 their lowering (`OwnAt.bfcompound`, `OwnAt.bfincDec`) is a `bfload`,
 three `set`s, a `bfstore` and the read-back `bfload` (`bfFin`). Between
 the lowered `bfload` and the `bfstore` C has not stepped: the C memory is
 the one before the combined step, and the lowered temporaries hold what
 the code has computed so far, the stages of `CompStageW` with `bfFin` as
-the final code (`BfCompStage`; the integer compound assignment's, its
-`store` in place of the `bfstore`). `BfMidH` records that state, with
+the final code (`BfCompStage`: the final code `bfFin`, the `bfstore` and
+the read-back `bfload`; an integer compound assignment's is the `store`
+alone, `compSets`). `BfMidH` records that state, with
 C's read of the field (the read the lowered `bfload` made). The lemmas:
 
 * each `set` continues the stages (`bfStage_step`, from
@@ -62,8 +65,9 @@ abbrev bfFin (n₂ : Nat) (a : Expr .ptr) (bf : BitFieldLayout) (sz : Nat) (w : 
     .instr (.bfload (⟨n₂ + 4⟩ : Temp (.int w s)) a bf sz)]
 
 /-- **A bit-field read with its addresses fixed**: revealing in advance
-what the read revealed (`fillAddr m m₁`, which `Mem.RevealMore` reaches)
-leaves the read exactly one result, the same (as `load_placed`). -/
+what the read revealed (`fillAddr m m₁`, which `Mem.RevealMore` reaches),
+every read there has the same result (as `load_placed`): uniqueness, not
+existence. -/
 theorem bfRead_placed {m m₁ : C.Mem} {q : C.Ptr} {bf : BitFieldLayout} {b : C.BlockId} {o : Nat} {x : C.Val}
     (h : (m.commit q true).BFRead bf b o m₁ x) :
     C.Mem.RevealMore m (fillAddr m m₁) ∧
@@ -136,8 +140,8 @@ theorem bfAt_same {cs : Array Composite} {m m' : C.Mem} {c i : Nat} {q : C.Ptr} 
 
 /-- The memory a field's read left: the composite still resolves at the
 same object, the pointer's choice is committed, the field's bytes still
-have no volatile bit, and each block is the one before but for its
-address and flags (so as writable). -/
+have no volatile bit, and the accessed block `b` is there, as writable
+at the field as before (the read changes only its address and flags). -/
 theorem bfRead_facts {T : Target} {es : Array EnumInfo} {cs : Array Composite} {c i : Nat} {bty : QualType}
     {xv fl : Bool} {bf sz w s} (hacc : bfAcc T es cs c i bty xv fl = some (bf, sz, w, s))
     {m : C.Mem} {q : C.Ptr} {b o} (hat : C.BFAt cs m c i q bf b o)
@@ -166,9 +170,11 @@ abbrev bfcompRedex (op : ArithOp) (k : ArithKind) (l r : Ast.Expr) (ct : QualTyp
     (f₂ : C.Footprint) : C.RExpr :=
   .op (.compoundAssign op k l r ct tc fc fe) ty [.op (.bitField x c i) bty [.loc q f₁], .val (.int y) f₂]
 
-/-- The rest of `Red.bfCompound` after the read of `x` into `m₁`: the
-block writable at the field, the conversions and arithmetic, the write,
-and no clash. -/
+/-- The premises of `Red.bfCompound` beyond the field's designation, its
+read of `x` into `m₁` and `C.BFCompoundNoConflict` (which the callers
+take separately): the block, in the memory `m` before the read, writable
+at the field; the conversions and arithmetic; the write from `m₁`'s
+successor; and no clash. -/
 def BfCompTail (L : C.Linked) (A : C.Act) (op : ArithOp) (k : ArithKind) (l : Ast.Expr) (ct : QualType) (tc fc : ConvKind)
     (y : Int) (f₁ f₂ : C.Footprint) (bf : BitFieldLayout) (b : C.BlockId) (o : Nat) (m m₁ : C.Mem) (x : C.Val) : Prop :=
   ∃ blk m₂ a s w z m₃ z' m₄, m.blocks b = some blk ∧ blk.BFWritable bf o ∧
@@ -299,9 +305,10 @@ theorem bfStage_stuck {T : Target} {es : Array EnumInfo} {w wc : Bits} {s sc : B
 step** (as `compStage_store`): in the memory before the combined step,
 the redex steps to the field's new value (`Red.bfCompound`), with the
 memory after the lowered store; or it is undefined. Where it steps, the
-read-back's facts hold in the memory the read left: the stored value
-`z'`, held in the stored temporary, its write, and the field's
-designation and no volatile bit there (`bfreadback_sim`,
+read-back's facts hold in the memory the read left: the converted store
+operand `z'` (held in the stored temporary; the field then holds
+`bfWrap bf z'`), its write, and the field's designation and no volatile
+bit there (`bfreadback_sim`,
 `bfreadback_det`). -/
 theorem bfStage_store {T : Target} {es : Array EnumInfo} (hE : L.enums A.unit = es) {op k l r ct tc fc fe ty w wc s sc kl kc}
     (hty : CompTy T es k l ct tc fc w wc s sc kl kc) (hT : L.target = T) (hkl : l.ty.ty = .int kl)
@@ -372,8 +379,10 @@ abbrev bfincRedex (pre inc : Bool) (l : Ast.Expr) (k : ArithKind) (ct : QualType
     (x : Ast.Expr) (c i : Nat) (bty : QualType) (q : C.Ptr) (fp : C.Footprint) : C.RExpr :=
   .op (.incDec pre inc l k ct fe) ty [.op (.bitField x c i) bty [.loc q fp]]
 
-/-- The rest of `Red.bfIncDec` after the read of `x` into `m₁` (as
-`BfCompTail`). -/
+/-- The premises of `Red.bfIncDec` beyond the field's designation and its
+read of `x` into `m₁` (as `BfCompTail`): the block, in the memory `m`
+before the read, writable at the field; the types; the read an integer;
+the arithmetic; the write; and no clash. -/
 def BfIncTail (L : C.Linked) (inc : Bool) (l : Ast.Expr) (k : ArithKind) (ct : QualType) (fp : C.Footprint)
     (bf : BitFieldLayout) (b : C.BlockId) (o : Nat) (m m₁ : C.Mem) (x : C.Val) : Prop :=
   ∃ blk kl kc s w v rr m₂, m.blocks b = some blk ∧ blk.BFWritable bf o ∧ l.ty.ty = .int kl ∧ ct.ty = .int kc ∧
@@ -504,10 +513,11 @@ end
 variable (G : Cfg.Ctx) (ρ₀ : Cfg.Temps) (m : C.Mem) in
 /-- **A bit-field compound assignment or `++`/`--` between its lowered
 `bfload` and `bfstore`** (as `MidHAt`'s integer constructors): the redex
-`h` (from temporary `n₀`), C's read of the field in `m` (the field's
-designation `C.BFAt`, no volatile bit in its bytes, the read `x` to
-`m₁`), the stage (`BfCompStage`) of the code still to run `cs` and of the
-lowered temporaries `ρ` (from `ρ₀` at the `bfload`), and the C memory of
+`h` (its temporaries from the starting bound `n₀`), C's read of the field
+in `m` (the field's designation `C.BFAt`, no volatile bit in its bytes,
+the read `v` to `m₁`), the stage (`BfCompStage`) of the code still to run
+`code` and of the lowered temporaries `ρ` (from `ρ₀` at the `bfload`),
+and the C memory of
 the stage equal to the lowered one `mL` but for `extCalls`. The facts
 are those of the target `T`, the enumerations `es` and the structures and
 unions `cs` of the access's unit. -/
