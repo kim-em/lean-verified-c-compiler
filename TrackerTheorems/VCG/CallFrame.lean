@@ -12,7 +12,7 @@ import TrackerTheorems.VCG.HeapIte
 # The frame across an internal call
 
 A call's effect on the caller's memory is `KeepsOn M M' bs cs`
-(`Logic/KeepsOn.lean`, v16's `CallFrame`): only the blocks `bs` are
+(`Logic/KeepsOn.lean`, v17's `CallFrame`): only the blocks `bs` are
 written, and those stay the same objects; the new blocks are the
 environment's heap or dead and private. After such a call the caller's
 frame holds again (`FrB.overwrite`): its ghost memories are overlaid with
@@ -49,6 +49,8 @@ theorem KeepsOn.of_keepsH {m M : Mem} (h : KeepsH m M) : KeepsOn m M [] [] where
   clock_le := h.clock_le
   ambNext_le := h.ambNext_le
   choice i v hv := by rw [h.choice.1]; exact hv
+  rep i j e := by rw [h.choice.2]; exact e
+  choiceKept i c e := by simp only [Mem.choiceOf, h.choice.1, h.choice.2]; exact e
   cons := by
     have e := congrArg Mem.constraints h.rest; simp only [keepRest] at e; simp [e]
   rest := by
@@ -101,6 +103,8 @@ theorem KeepsOn.setMem_left {m M : Mem} {b : BlockId} {off : Nat} {bs : List ABy
       clock_le := h.clock_le
       ambNext_le := h.ambNext_le
       choice := h.choice
+      rep := h.rep
+      choiceKept := h.choiceKept
       cons := h.cons
       rest := by have e := h.rest; cases m; cases M; simp_all [callRest, Mem.update] }
   · exact {
@@ -112,7 +116,7 @@ theorem KeepsOn.setMem_left {m M : Mem} {b : BlockId} {off : Nat} {bs : List ABy
         · have e : b' = b := by simpa [hx] using hm
           subst e; rw [h.old b' hb' hx]; rename_i hn; rw [hn]; rfl
       dead := h.dead, priv := h.priv, fresh := h.fresh, clock_le := h.clock_le, ambNext_le := h.ambNext_le
-      choice := h.choice, cons := h.cons, rest := h.rest }
+      choice := h.choice, rep := h.rep, choiceKept := h.choiceKept, cons := h.cons, rest := h.rest }
 
 /-- Two block shapes in a row are one. -/
 theorem BlkShape.trans {a b c : Option Block} (h₁ : BlkShape a b) (h₂ : BlkShape b c) : BlkShape a c := by
@@ -174,6 +178,8 @@ theorem KeepsOn.trans {m M₁ M₂ : Mem} {bs₁ bs₂ : List BlockId} {cs₁ cs
   clock_le := Nat.le_trans h₁.clock_le h₂.clock_le
   ambNext_le := Nat.le_trans h₁.ambNext_le h₂.ambNext_le
   choice i v e := h₂.choice i v (h₁.choice i v e)
+  rep i j e := h₂.rep i j (h₁.rep i j e)
+  choiceKept i c e := h₂.choiceKept i c (h₁.choiceKept i c e)
   cons := by rw [h₂.cons, h₁.cons, List.append_assoc]
   rest := by rw [← callRest_callRest m M₁ M₂, h₂.rest, h₁.rest]
 
@@ -383,6 +389,12 @@ theorem FrB.overwrite_keepOn (hF : FrB true L m₀ A S M) {M' : Mem} {bs : List 
       choice := fun i v e => by
         show M'.ambChoice i = some v
         exact hC.choice i v (by rw [hch.1]; exact e)
+      rep := fun i j e => by
+        show M'.ambRep i = M'.ambRep j
+        exact hC.rep i j (by rw [hch.2]; exact e)
+      choiceKept := fun i c e => by
+        show M'.ambChoice (M'.ambRep i) = some c
+        exact hC.choiceKept i c (by simp only [Mem.choiceOf, hch.1, hch.2]; exact e)
       cons := rfl
       rest := by cases m₀; rfl }
   · have h := hF.overwrite hC hok

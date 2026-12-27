@@ -114,6 +114,31 @@ theorem memOK_bumpAmb {m : Mem} (h : MemOK m) : MemOK m.bumpAmb :=
     ⟨fun k hk j hj => h.ambFresh.rep k (Nat.le_of_succ_le hk) j hj,
       fun b₁ b₂ j ha => Nat.lt_succ_of_lt (h.ambFresh.below b₁ b₂ j ha), h.ambFresh.pairs⟩, h.ambAdj⟩
 
+/-- **A converted address's pointer may join the memory once its
+identifier is issued**: from a sound memory `m`, the pointer `q` an
+integer-to-pointer conversion gives (`IntToPtr`) may be stored into
+`m.bumpAmb.popView`. An ambiguous `q` has the fresh identifier
+`m.ambNext`, alone in its class, and its candidates adjacent. -/
+theorem ambJoin_intToPtr {m : Mem} (h : MemOK m) {v : BitVec 64} {q : Ptr} (hq : m.IntToPtr v q) :
+    AmbJoin m.bumpAmb.popView (BytesAmb (ptrFrags q)) := by
+  intro b₁ b₂ j hx
+  have hx' := BytesAmb.ptrFrags hx
+  cases hq with
+  | none => obtain ⟨s, hs⟩ := hx'; cases hs
+  | one => obtain ⟨s, hs⟩ := hx'; cases hs
+  | two hne hc₁ hc₂ ha₁ ha₂ =>
+    obtain ⟨s, hs⟩ := hx'
+    cases hs
+    obtain ⟨hb₁, -, -, -, hA₁, -, -⟩ := hc₁
+    obtain ⟨hb₂, -, -, -, hA₂, -, -⟩ := hc₂
+    refine ⟨Nat.lt_succ_self _, fun b₁' b₂' j' ha he => ?_, hne, _, _, _, hb₁, hb₂, hA₁, ?_⟩
+    · rcases ha with ha | ha
+      · have hlt : j' < m.ambNext := h.ambFresh.below _ _ _ ha
+        exact absurd he.symm (h.ambFresh.rep _ (Nat.le_refl _) _ (Nat.ne_of_lt hlt))
+      · obtain ⟨s', hs'⟩ := BytesAmb.ptrFrags ha
+        cases hs'; exact ⟨rfl, rfl⟩
+    · rw [hA₂, ← ha₂, ha₁]
+
 /-- **A pointer returned by the environment** (`OfAbi.ptr`), at a pointer
 type to an object or `void`: the conversion of its address, the
 ambiguity counter bumped. -/
