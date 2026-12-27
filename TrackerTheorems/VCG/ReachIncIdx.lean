@@ -118,14 +118,14 @@ theorem reach_vcg_whileIdx (hIK : IKeep I K) (hF : FrB heap L m₀ A Sc M) {x : 
     (hI : I (.stmt (.while (.mk (.cmp o kcm (.mk (.conv .lvalue (.mk (.deref (.mk (.ptrAdd O
         (.mk (.incDec pre inc (.mk (.var (.local x)) t .lvalue l) kd ct fe) tyI catI locI) ne false) tP catP locP)
         sb) tL .lvalue lL) cL fL rL) tC catC lC) R fe') ty cat loc) body) kk A stk M, log))
-    (ht : cmpRes o (f (incVal L.target pre kl z r).toNat) y ≠ 0 → ∀ M', FrB heap L m₀ A (upd Sc x (.int v')) M' →
+    (ht : cmpRes o (f (incVal L.target pre kl z r).toNat) y ≠ 0 → ∀ M', FrB heap L m₀ A (upd Sc x (.int v')) M' → KeptOut [s.b] M M' →
       I (.stmt body (.loopWhile (.mk (.cmp o kcm (.mk (.conv .lvalue (.mk (.deref (.mk (.ptrAdd O
         (.mk (.incDec pre inc (.mk (.var (.local x)) t .lvalue l) kd ct fe) tyI catI locI) ne false) tP catP locP)
         sb) tL .lvalue lL) cL fL rL) tC catC lC) R fe') ty cat loc) body kk) A stk M', log) →
       Reach (openLTS L E) I W Q (.stmt body (.loopWhile (.mk (.cmp o kcm (.mk (.conv .lvalue (.mk (.deref (.mk (.ptrAdd O
         (.mk (.incDec pre inc (.mk (.var (.local x)) t .lvalue l) kd ct fe) tyI catI locI) ne false) tP catP locP)
         sb) tL .lvalue lL) cL fL rL) tC catC lC) R fe') ty cat loc) body kk) A stk M', log))
-    (hf : cmpRes o (f (incVal L.target pre kl z r).toNat) y = 0 → ∀ M', FrB heap L m₀ A (upd Sc x (.int v')) M' →
+    (hf : cmpRes o (f (incVal L.target pre kl z r).toNat) y = 0 → ∀ M', FrB heap L m₀ A (upd Sc x (.int v')) M' → KeptOut [s.b] M M' →
       I (.stmt .null kk A stk M', log) → Reach (openLTS L E) I W Q (.stmt .null kk A stk M', log)) :
     Reach (openLTS L E) I W Q (.stmt (.while (.mk (.cmp o kcm (.mk (.conv .lvalue (.mk (.deref (.mk (.ptrAdd O
         (.mk (.incDec pre inc (.mk (.var (.local x)) t .lvalue l) kd ct fe) tyI catI locI) ne false) tP catP locP)
@@ -168,7 +168,7 @@ theorem reach_vcg_whileIdx (hIK : IKeep I K) (hF : FrB heap L m₀ A Sc M) {x : 
   let C : IdxCmp := ⟨o, kcm, R, fe', ty, cat, loc, y⟩
   have hC : C.OK L A M S := { kc := hkc, rv := hR, agR := hag, avR := hav }
   have hF' := hw ▸ hF.store hl hlay (convInt L.target kl r)
-  exact reach_whileIdx (S := S) (D := D) (C := C) hIK hS hD hC hnk hI (fun hz => ht hz _ hF') (fun hz => hf hz _ hF')
+  exact reach_whileIdx (S := S) (D := D) (C := C) hIK hS hD hC hnk hI (fun hz => ht hz _ hF' (keptOut_storeMem _ _ _ _)) (fun hz => hf hz _ hF' (keptOut_storeMem _ _ _ _))
 
 /-- **`if (O[I] op R) tb else eb`** for `I` a `++`/`--` of an integer slot
 `x` (`reach_vcg_whileIdx`'s premises), under `I`: the branch taken, `x`
