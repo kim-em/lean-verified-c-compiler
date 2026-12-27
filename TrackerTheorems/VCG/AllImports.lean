@@ -91,6 +91,8 @@ import TrackerTheorems.VCG.VolRead
 import TrackerTheorems.VCG.HeapStep
 import TrackerTheorems.VCG.HeapIte
 import TrackerTheorems.VCG.Examples.HeapAmb
+import TrackerTheorems.VCG.HeapCond
+import TrackerTheorems.VCG.Examples.HeapCond
 import TrackerTheorems.VCG.HeapAssign
 import TrackerTheorems.VCG.AsgCmpV
 import TrackerTheorems.VCG.AsgCmpS
