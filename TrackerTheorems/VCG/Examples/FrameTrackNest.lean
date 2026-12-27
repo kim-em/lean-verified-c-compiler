@@ -13,11 +13,13 @@ import TrackerTheorems.VCG.FrameTrack
   statement 27, a block, its statement 1, a `for`, whose body is a block, its statement 1, a
   `for`, whose body is the `if`): the condition is `!` of the direct call of `putbyte`
   (`int (unsigned long)`) with one argument, the then-branch `return 1;`, no else-branch.
-  The argument and the source positions are free.
-* `fixPut87`: that condition, for any argument with a value, over the tracked frame
-  (`FrT`): the condition's value is `1` exactly when `putbyte` returned `0`, at the return
-  memory, with the frame tracking the blocks the call created and the tracked blocks outside
-  the call's footprint as they were.
+  The argument and the source positions are free, but the condition's position is on line
+  87 (so the path does not select line 84's statement, which has the same shape).
+* `fixPut87`: that condition, for an argument `argVals` evaluates (with no side effects; the
+  call run is `CallRun.pure`), over the tracked frame (`FrT`): the condition's value is `1`
+  exactly when `putbyte` returned `0`, at the return memory. The frame tracks every block it
+  tracked before, plus the blocks the call created; of the blocks it tracked before, those
+  outside the call's footprint `bs` are as they were in the old ghost.
 -/
 
 namespace VerifiedCC.Logic.VCG.Examples.FrameTrackNestEx
@@ -58,10 +60,11 @@ def put87 : Option Stmt :=
   | none => none
 
 set_option maxRecDepth 200000 in
-/-- **The frontend's canonio.c:87 is `if (!putbyte(arg)) return 1;`.** -/
+/-- **The frontend's canonio.c:87 is `if (!putbyte(arg)) return 1;`**, its condition on line 87. -/
 theorem put87_eq : ∃ (arg : Ast.Expr) (lf l₁ l₂ l₃ : SrcPos),
-    put87 = some (.ite (notPut arg lf l₁ l₂) (.ret (some (.mk (.intConst 1) tI .rvalue l₃))) .null) :=
-  ⟨_, _, _, _, _, rfl⟩
+    put87 = some (.ite (notPut arg lf l₁ l₂) (.ret (some (.mk (.intConst 1) tI .rvalue l₃))) .null) ∧
+      l₂.line = 87 :=
+  ⟨_, _, _, _, _, rfl, rfl⟩
 
 section
 variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {log : List Event}
