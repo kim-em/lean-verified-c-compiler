@@ -136,9 +136,9 @@ theorem MCalleeAt.catchUp {am mem : Bool} (hA : AtomR X G L a) (hE : X.P.enums =
 
 /-- **C catches up on code-less arguments**, left to right, to their
 lowered values; they then match as values. -/
-theorem MArgsAt.catchUp {am mem : Bool} {vo : Bool} (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums) {m₀ : C.Mem} :
-    ∀ {fl ks n code vs n'}, MArgsAt X G ρ m₀ fl ks n code vs n' → code = [] → (∀ k ∈ ks, GR L a k) →
-      (∀ k ∈ ks, TRAt Y ⟨fl, vo, false, am, mem⟩ k) →
+theorem MArgsAt.catchUp {bf : Bool} {am mem : Bool} {vo : Bool} (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums) {m₀ : C.Mem} :
+    ∀ {fl ks n code vs n'}, MArgsAt X G ρ m₀ fl ks n code vs n' → code = [] → (∀ k ∈ ks, GRAt L a bf k) →
+      (∀ k ∈ ks, TRAt Y ⟨fl, vo, false, am, mem⟩ k bf) →
       ∀ (nd : ExprNode) (ty : QualType) (pre : List C.RExpr),
       Wrongs L a (.op nd ty (pre ++ ks)) m ∨
         ∃ ks' ws fps, RStar L a (.op nd ty (pre ++ ks)) m (.op nd ty (pre ++ ks')) m ∧
