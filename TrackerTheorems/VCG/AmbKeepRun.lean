@@ -532,6 +532,63 @@ theorem amk_entryState {L : Linked} {u : Nat} {d : FunctionDecl} {b : FunctionBo
   simp only [stepRest] at h₁ h₂ h₃
   exact .of_same ⟨h₁, h₂, h₃⟩
 
+/-! ### The caller's frames along the run -/
+
+/-- The frames of a statement, expression or return state. -/
+def stkOf : State → Option (List Frame)
+  | .stmt _ _ _ stk _ | .expr _ _ _ _ stk _ | .ret _ _ _ stk _ => some stk
+  | _ => none
+
+/-- **The frames are still the caller's `stk`**, all internal calls
+(`Internal`). `Internal stk` is what lets a step that records an event in
+the frames (`recordEv`, a volatile access) leave them as they were
+(`recordEv_internal`); the fragment makes no call. -/
+def StkK (stk : List Frame) (s : State) : Prop := Internal stk ∧ ∀ stk', stkOf s = some stk' → stk' = stk
+
+set_option maxHeartbeats 1000000 in
+/-- **A statement step of the fragment keeps the frames.** -/
+theorem stkK_stmt {st : Stmt} {k : Cont} {a : Act} {stk : List Frame} {m : Mem} {l : Option Event}
+    {s' : State} (hs : Step L E log (.stmt st k a stk m) l s') (hf : sfragOK st = true ∧ ContOK k = true)
+    (hI : Internal stk) : ∀ stk', stkOf s' = some stk' → stk' = stk := by
+  intro stk' e
+  cases hs
+  all_goals (try (exfalso; simp_all [sfragOK, ContOK, sfragList, InitOK]; done))
+  all_goals (simp only [stkOf, Option.some.injEq, reduceCtorEq, recordEv_internal hI] at e)
+  all_goals first
+    | exact e.symm
+    | (split at e <;> simp only [stkOf, Option.some.injEq, reduceCtorEq] at e <;> exact e.symm)
+
+set_option maxHeartbeats 1000000 in
+/-- **An expression step of the fragment keeps the frames.** -/
+theorem stkK_expr {e : RExpr} {c : ExprCont} {k : Cont} {a : Act} {stk : List Frame} {m : Mem}
+    {l : Option Event} {s' : State} (hs : Step L E log (.expr e c k a stk m) l s')
+    (hf : rfragOK e = true ∧ ECOK c = true ∧ ContOK k = true) (hI : Internal stk) :
+    ∀ stk', stkOf s' = some stk' → stk' = stk := by
+  intro stk' e'
+  cases hs
+  all_goals (try (exfalso; simp_all [ECOK]; done))
+  all_goals (try (frag_vac hf.1; done))
+  all_goals (simp only [stkOf, Option.some.injEq, reduceCtorEq, recordEv_internal hI] at e')
+  all_goals first
+    | exact e'.symm
+    | (rename_i b _; cases b <;> simp at e' <;> exact e'.symm)
+
+/-- **`StkK` is kept by every step of the fragment** from a statement or
+expression state; it rests on `Internal stk` for the steps that record an
+event in the frames (`StkK`). -/
+theorem stkK_step {stk : List Frame} {s s' : State} {l : Option Event} (hs : Step L E log s l s')
+    (hse : StmtOrExpr s) (hf : SFragS s) (hr : StkK stk s) : StkK stk s' := by
+  refine ⟨hr.1, ?_⟩
+  cases s with
+  | stmt => obtain rfl := hr.2 _ rfl; exact stkK_stmt hs hf hr.1
+  | expr => obtain rfl := hr.2 _ rfl; exact stkK_expr hs hf hr.1
+  | _ => exact hse.elim
+
+/-- **`StkK` at a leaf's entry state**, called from internal frames. -/
+theorem stkK_entryState {L : Linked} {u : Nat} {d : FunctionDecl} {b : FunctionBody} {M : Mem}
+    {args : List Val} {stk : List Frame} (h : Internal stk) : StkK stk (entryState L u d b M args stk) :=
+  ⟨h, fun _ e => by simp only [entryState, stkOf, Option.some.injEq] at e; exact e.symm⟩
+
 end
 
 /-! ### Along a run -/
@@ -539,30 +596,30 @@ end
 section
 variable {fl vo va am : Bool} {L : Linked} {E : EnvSpec}
 
-/-- **`SimR` with `RK`, the store check and `AMK`.** -/
-def SimRK (F : Flags) (L : Linked) (B : Nat) (M₀ : Mem) (s sv : State × List Event) : Prop :=
-  SimR F L s sv ∧ RK B M₀ s.1 ∧ SStoreS s.1 ∧ AMK M₀ s.1
+/-- **`SimR` with `RK`, the store check, `AMK` and `StkK`.** -/
+def SimRK (F : Flags) (L : Linked) (B : Nat) (M₀ : Mem) (stk : List Frame) (s sv : State × List Event) : Prop :=
+  SimR F L s sv ∧ RK B M₀ s.1 ∧ SStoreS s.1 ∧ AMK M₀ s.1 ∧ StkK stk s.1
 
 theorem simRK_step (hU : UnitsAt ⟨fl, vo, va, am⟩ L) (hvv : va = true → vo = false ∧ am = false)
-    {B : Nat} {M₀ : Mem} {I W Q : State × List Event → Prop} (hW : ∀ c, ¬ W c) (hQ : ∀ c, Q c → LiveSt c.1)
-    {s sv s' : State × List Event} {l : Option Event} (hr : SimRK ⟨fl, vo, va, am⟩ L B M₀ s sv)
+    {B : Nat} {M₀ : Mem} {stk : List Frame} {I W Q : State × List Event → Prop} (hW : ∀ c, ¬ W c) (hQ : ∀ c, Q c → LiveSt c.1)
+    {s sv s' : State × List Event} {l : Option Event} (hr : SimRK ⟨fl, vo, va, am⟩ L B M₀ stk s sv)
     (hall : ∀ l sv', (openLTS L E).step sv l sv' → Reach (openLTS L E) I W Q sv')
     (hsafe : ∀ l sv', (openLTS L E).step sv l sv' → ¬ (openLTS L E).ub sv')
     (hex : ∃ l sv', (openLTS L E).step sv l sv') (hs : (openLTS L E).step s l s') :
-    ∃ sv', (openLTS L E).step sv l sv' ∧ SimRK ⟨fl, vo, va, am⟩ L B M₀ s' sv' := by
+    ∃ sv', (openLTS L E).step sv l sv' ∧ SimRK ⟨fl, vo, va, am⟩ L B M₀ stk s' sv' := by
   obtain ⟨sv', hsv, hr'⟩ := simR_step hU hvv hW hQ hr.1 hall hsafe hex hs
   refine ⟨sv', hsv, hr', ?_⟩
-  obtain ⟨⟨K, ⟨ht, hst⟩, hfr, hi, -, hv⟩, hk, hso, hab⟩ := hr
+  obtain ⟨⟨K, ⟨ht, hst⟩, hfr, hi, -, hv⟩, hk, hso, hab, hsk⟩ := hr
   obtain ⟨s₁, t⟩ := s; obtain ⟨sv₁, tv⟩ := sv; obtain ⟨s₁', t'⟩ := s'
   obtain ⟨hs, -⟩ := hs
-  simp only at ht hst hfr hi hv hs hk hso hab ⊢
+  simp only at ht hst hfr hi hv hs hk hso hab hsk ⊢
   cases hst with
   | stmt =>
     exact ⟨rk_step hs trivial hfr hso hi.1 hi.2.2.2.1 trivial hk, sStoreS_step hs trivial hfr hi.1 hso,
-      amk_step hs trivial hfr hi.1 hab⟩
+      amk_step hs trivial hfr hi.1 hab, stkK_step hs trivial hfr hsk⟩
   | expr _ he =>
     exact ⟨rk_step hs trivial hfr hso hi.1 hi.2.2.2.1 (ERel.mixFree he) hk, sStoreS_step hs trivial hfr hi.1 hso,
-      amk_step hs trivial hfr hi.1 hab⟩
+      amk_step hs trivial hfr hi.1 hab, stkK_step hs trivial hfr hsk⟩
   | ret =>
     simp only [ViewOK] at hv; subst hv; subst ht
     exact (view_ret_dead hW hQ hall hex).elim
@@ -573,12 +630,12 @@ a derivation of the view with no waiting state, ending at statement,
 expression or return states, one of every real state it simulates, each
 of whose states keeps the fragments of the blocks below `B` (`RK`). -/
 theorem reach_of_view' (hU : UnitsAt ⟨fl, vo, va, am⟩ L) (hvv : va = true → vo = false ∧ am = false)
-    {B : Nat} {M₀ : Mem} {I W Q : State × List Event → Prop} (hW : ∀ c, ¬ W c) (hQ : ∀ c, Q c → LiveSt c.1)
+    {B : Nat} {M₀ : Mem} {stk : List Frame} {I W Q : State × List Event → Prop} (hW : ∀ c, ¬ W c) (hQ : ∀ c, Q c → LiveSt c.1)
     {sv : State × List Event} (h : Reach (openLTS L E) I W Q sv) :
-    ∀ s, SimRK ⟨fl, vo, va, am⟩ L B M₀ s sv →
-      Reach (openLTS L E) (Lift (SimRK ⟨fl, vo, va, am⟩ L B M₀) I) (Lift (SimRK ⟨fl, vo, va, am⟩ L B M₀) W)
-        (Lift (SimRK ⟨fl, vo, va, am⟩ L B M₀) Q) s :=
-  Reach.sim (SimRK ⟨fl, vo, va, am⟩ L B M₀) (fun _ _ _ hw => hW _ hw) (fun _ _ h hu => simR_ub h.1 hu)
+    ∀ s, SimRK ⟨fl, vo, va, am⟩ L B M₀ stk s sv →
+      Reach (openLTS L E) (Lift (SimRK ⟨fl, vo, va, am⟩ L B M₀ stk) I) (Lift (SimRK ⟨fl, vo, va, am⟩ L B M₀ stk) W)
+        (Lift (SimRK ⟨fl, vo, va, am⟩ L B M₀ stk) Q) s :=
+  Reach.sim (SimRK ⟨fl, vo, va, am⟩ L B M₀ stk) (fun _ _ _ hw => hW _ hw) (fun _ _ h hu => simR_ub h.1 hu)
     (fun _ _ h hf => simR_final h.1 hf) (fun _ _ h hb => simR_envBad h.1 hb) (fun _ _ h ht => simR_trap h.1 ht)
     (fun _ _ h hf => simR_fault h.1 hf) (fun c hq hu => by
       have e := hQ c hq; obtain ⟨c₁, t⟩ := c; simp only [openLTS] at hu e; split at hu <;> simp_all [LiveSt])
@@ -587,16 +644,23 @@ theorem reach_of_view' (hU : UnitsAt ⟨fl, vo, va, am⟩ L) (hvv : va = true �
 
 /-- **`RK` at a state of a derivation of `reach_of_view'`**: its memory
 keeps the fragments of the blocks below `B`. -/
-theorem Lift.fragKeep {B : Nat} {M₀ : Mem} {P : State × List Event → Prop} {c : State × List Event}
-    (h : Lift (SimRK ⟨fl, vo, va, am⟩ L B M₀) P c) {m : Mem} (hm : VerifiedCC.Proof.CStep.memOf c.1 = some m) :
+theorem Lift.fragKeep {B : Nat} {M₀ : Mem} {stk : List Frame} {P : State × List Event → Prop} {c : State × List Event}
+    (h : Lift (SimRK ⟨fl, vo, va, am⟩ L B M₀ stk) P c) {m : Mem} (hm : VerifiedCC.Proof.CStep.memOf c.1 = some m) :
     FragKeep B M₀ m :=
   let ⟨_, hr, _⟩ := h; (hr.2.1.1 m hm).1
 
 /-- **`AMK` at a state of a derivation of `reach_of_view'`.** -/
-theorem Lift.ambMono {B : Nat} {M₀ : Mem} {P : State × List Event → Prop} {c : State × List Event}
-    (h : Lift (SimRK ⟨fl, vo, va, am⟩ L B M₀) P c) {m : Mem} (hm : VerifiedCC.Proof.CStep.memOf c.1 = some m) :
+theorem Lift.ambMono {B : Nat} {M₀ : Mem} {stk : List Frame} {P : State × List Event → Prop} {c : State × List Event}
+    (h : Lift (SimRK ⟨fl, vo, va, am⟩ L B M₀ stk) P c) {m : Mem} (hm : VerifiedCC.Proof.CStep.memOf c.1 = some m) :
     AmbMono M₀ m :=
-  let ⟨_, hr, _⟩ := h; hr.2.2.2 m hm
+  let ⟨_, hr, _⟩ := h; hr.2.2.2.1 m hm
+
+/-- **`StkK` at a state of a derivation of `reach_of_view'`**: its frames
+are the caller's. -/
+theorem Lift.stk {B : Nat} {M₀ : Mem} {stk : List Frame} {P : State × List Event → Prop} {c : State × List Event}
+    (h : Lift (SimRK ⟨fl, vo, va, am⟩ L B M₀ stk) P c) {stk' : List Frame} (hs : stkOf c.1 = some stk') :
+    stk' = stk :=
+  let ⟨_, hr, _⟩ := h; hr.2.2.2.2.2 _ hs
 
 end
 

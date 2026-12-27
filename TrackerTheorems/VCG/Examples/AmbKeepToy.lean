@@ -54,20 +54,22 @@ theorem toy_real_keep {fl vo va am : Bool} {L : Linked} {E : EnvSpec} {u : Nat} 
       (entM L u M (.amb b₁ b₂ j .whole)).ambRep j' = (entM L u M (.amb b₁ b₂ j .whole)).ambRep i ∧
       (entM L u M (.amb b₁ b₂ j .whole)).choiceOf j' ≠ some false ∧ UpperOK (entM L u M (.amb b₁ b₂ j .whole)) c₁ c₂)
     (hin : inKc Kc (entM L u M (.amb b₁ b₂ j .whole)) j = true)
-    (hb₂ : b₂ < M.next) (hs : SlotAt M b₂ 0 4 4) :
-    Reach (openLTS L E) (Lift (SimRK ⟨fl, vo, va, am⟩ L M.next M) fun _ => True)
-      (Lift (SimRK ⟨fl, vo, va, am⟩ L M.next M) fun _ => False)
-      (Lift (SimRK ⟨fl, vo, va, am⟩ L M.next M) (AfterStore b₂)) (entS L u M (.amb b₁ b₂ j .whole) stk, log) :=
+    (hb₂ : b₂ < M.next) (hs : SlotAt M b₂ 0 4 4) (hstk : Internal stk) :
+    Reach (openLTS L E) (Lift (SimRK ⟨fl, vo, va, am⟩ L M.next M stk) fun _ => True)
+      (Lift (SimRK ⟨fl, vo, va, am⟩ L M.next M stk) fun _ => False)
+      (Lift (SimRK ⟨fl, vo, va, am⟩ L M.next M stk) (AfterStore b₂)) (entS L u M (.amb b₁ b₂ j .whole) stk, log) :=
   reach_of_view' hU hvv (fun _ h => h) (fun _ h => afterStore_live h)
     (view_reach (E := E) (log := log) hT (lit_cell hin) (slot_view (pushArgs_slotAt_lt (toy_fit _) hb₂ hs))) _
     ⟨toy_simR hT hu hS hP hne hf hadj hcb hcells, rk_entryState (toy_fit _),
-      sStoreS_entry toy_defBody toy_storeOK, amk_entryState⟩
+      sStoreS_entry toy_defBody toy_storeOK, amk_entryState,
+      stkK_entryState hstk⟩
 
 /-- **At the end, the caller's fragments are as they were**: at each final
 state of `toy_real_keep`'s derivation, every fragment of a block below
 `M.next` is one `M` holds at the same place. -/
-theorem toy_end_keep {fl vo va am : Bool} {L : Linked} {M : Mem} {b₂ : Nat} {c : State × List Event}
-    (h : Lift (SimRK ⟨fl, vo, va, am⟩ L M.next M) (AfterStore b₂) c) {m : Mem}
+theorem toy_end_keep {fl vo va am : Bool} {L : Linked} {M : Mem} {b₂ : Nat} {stk : List Frame}
+    {c : State × List Event}
+    (h : Lift (SimRK ⟨fl, vo, va, am⟩ L M.next M stk) (AfterStore b₂) c) {m : Mem}
     (hm : VerifiedCC.Proof.CStep.memOf c.1 = some m) : FragKeep M.next M m :=
   Lift.fragKeep h hm
 
