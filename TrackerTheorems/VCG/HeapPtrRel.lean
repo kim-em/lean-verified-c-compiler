@@ -44,7 +44,7 @@ trees related (`RRel`), and the node's step (`Red.ptrRel`,
 
 `HSameAmb` is on the view's operand values, not on what each operand's
 evaluation commits: two cells of different classes, both operands'
-literals, are refused even when an integer subexpression of one operand
+literals and both unresolved in the entry memory, are refused even when an integer subexpression of one operand
 commits the other's class before the node (`p + *(q + 1)` with
 `*(q + 1) = 0`).
 * `PRelH`: the premises; `PRelH.red_node`, `PRelH.progress`,

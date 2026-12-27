@@ -32,10 +32,10 @@ candidate pair of blocks whose identifiers are of one class (copies of
 one ambiguity, or two identifiers already linked, where
 `SameObj.ambLink`'s step changes nothing), `HSameAmb` by
 `hSameAmb_cells₂`. With classes that differ: for `n > 0`, `q + n > p`
-and `p < q + n` (`prelH₂_o`, `prelH₂_o'`; the node's steps
-`SameObj.secondAmb` and `ambSecond`), where `q + n`'s view value is no
+and `p < q + n` (`prelH₂_o`, `prelH₂_o'`; with `b₁` live, the node's
+steps `SameObj.secondAmb` and `ambSecond`), where `q + n`'s view value is no
 cell's literal (`hSameAmb_cells₂_off`); and, with `b₁` dead, any `n`
-(`prelH₂_dead`), where `M` resolves both cells
+(`prelH₂_dead`), where neither cell is ambiguous in `M`
 (`hSameAmb_cells₂_dead`). The operators `<`, `<=` and `>=`, and both
 operand orders for one cell, are `prelH_o` and `prelH_o'`, through
 `ite_of`.
@@ -239,8 +239,8 @@ theorem hSameAmb_cells₂_off {M : Mem} {sp sq b₁ b₂ : BlockId} {i j : Nat} 
   rcases hc with rfl | rfl <;> rcases hd with rfl | rfl <;> subst hcl hdl <;> simp [HCell.lit] at h
 
 /-- **Two cells with a dead lower block meet `HSameAmb`**, whatever
-their classes and the operand values: `M.norm` resolves both to `b₂`'s
-start, so neither is unresolved. -/
+their classes and the operand values: `M.norm` changes both, so neither
+remains ambiguous. -/
 theorem hSameAmb_cells₂_dead {M : Mem} {sp sq b₁ b₂ : BlockId} {i j : Nat} (hd : M.aliveB b₁ = false)
     {pa pb : Ptr} : HSameAmb M (cells₂ sp sq b₁ b₂ i j) pa pb := by
   intro c hc d _ _ _ b b' b'' i' j' s s' e₁ _ hn₁ _
@@ -264,7 +264,8 @@ theorem cells₂_ok {sp sq : Slot} (hspq : sp.b ≠ sq.b) {b₁ b₂ : BlockId} 
     · exact ⟨hp, .inr ⟨rfl, b₁, j, hne, rfl, hchj⟩, by simp [Mem.aliveB, hb, ha], by simp [Mem.blockSize, hb]; omega⟩
     · exact ⟨hq, .inr ⟨rfl, b₁, i, hne, rfl, hch⟩, by simp [Mem.aliveB, hb, ha], by simp [Mem.blockSize, hb]; omega⟩
 
-/-- The view's value of `p`, with `q`'s, `q + n`'s and `b₂` live. -/
+/-- The view's values of `p` and of `q + n`, and `b₂` a live object of
+the view. -/
 theorem vals₂ (hF : FrB heap L m₀ A S M) {l : SrcPos} {sp sq : Slot} (hlp : look S "p" = some sp)
     (hlq : look S "q" = some sq) (hlo : LayOK L A tP .ptr) {b₁ b₂ : BlockId} {i j : Nat}
     (hD : HDisj (cells₂ sp.b sq.b b₁ b₂ i j)) (hp : ptrCellAt M sp.b 0 8 = some (.amb b₁ b₂ j .whole))
@@ -279,7 +280,8 @@ theorem vals₂ (hF : FrB heap L m₀ A S M) {l : SrcPos} {sp sq : Slot} (hlp : 
 
 /-- **`(q + n) o p`, `p` and `q` of different classes, `n > 0`**: `q + n`
 is no cell's literal (`hSameAmb_cells₂_off`); its step commits `q`'s
-class, and the node's (`SameObj.secondAmb`) `p`'s. -/
+class, and, with `b₁` live and the classes' reps distinct, the node's
+(`SameObj.secondAmb`) commits `p`'s. -/
 theorem prelH₂_o (hF : FrB heap L m₀ A S M) {o : CmpOp} (hro : o = .lt ∨ o = .gt ∨ o = .le ∨ o = .ge) {l : SrcPos}
     {sp sq : Slot} (hlp : look S "p" = some sp) (hlq : look S "q" = some sq) (hspq : sp.b ≠ sq.b)
     (hlo : LayOK L A tP .ptr) {b₁ b₂ : BlockId} {i j : Nat}
@@ -294,8 +296,9 @@ theorem prelH₂_o (hF : FrB heap L m₀ A S M) {o : CmpOp} (hro : o = .lt ∨ o
   exact prelH_of hro (.ptrAdd (.conv (.inl rfl) .var) .intConst) (.conv (.inl rfl) .var) hav hpv hl hE
     (hSameAmb_cells₂_off (.inl (by simp; omega)))
 
-/-- **`p o (q + n)`**, the operands in the other order
-(`SameObj.ambSecond`). -/
+/-- **`p o (q + n)`**, the operands in the other order: with `b₁` live
+and the classes' reps distinct, the node's step is `SameObj.ambSecond`;
+otherwise `p` normalizes to a block pointer and it is `SameObj.blk`. -/
 theorem prelH₂_o' (hF : FrB heap L m₀ A S M) {o : CmpOp} (hro : o = .lt ∨ o = .gt ∨ o = .le ∨ o = .ge) {l : SrcPos}
     {sp sq : Slot} (hlp : look S "p" = some sp) (hlq : look S "q" = some sq) (hspq : sp.b ≠ sq.b)
     (hlo : LayOK L A tP .ptr) {b₁ b₂ : BlockId} {i j : Nat}
@@ -311,8 +314,9 @@ theorem prelH₂_o' (hF : FrB heap L m₀ A S M) {o : CmpOp} (hro : o = .lt ∨ 
     (hSameAmb_cells₂_off (.inr (by simp; omega)))
 
 /-- **`(q + n) o p` with `b₁` dead, `p` and `q` of different classes,
-any `n`**: both cells read as `b₂`'s start in `M` (`hSameAmb_cells₂_dead`),
-so the node compares block pointers. -/
+any `n`**: the loads return the raw ambiguities, which normalize to
+`b₂`'s start when used (`hSameAmb_cells₂_dead`), so the node compares
+block pointers. -/
 theorem prelH₂_dead (hF : FrB heap L m₀ A S M) {o : CmpOp} (hro : o = .lt ∨ o = .gt ∨ o = .le ∨ o = .ge)
     {l : SrcPos} {sp sq : Slot} (hlp : look S "p" = some sp) (hlq : look S "q" = some sq) (hspq : sp.b ≠ sq.b)
     (hlo : LayOK L A tP .ptr) {b₁ b₂ : BlockId} {i j : Nat}
@@ -425,7 +429,9 @@ example (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {sp : Slot} (hlp : look S
   rw [e] at hI' ⊢
   exact h m₀' M' hF' hE hI'
 
-/-- `if (a o b)` through `reach_vcg_iteRel`, the frame's facts dropped. -/
+/-- `if (a o b)` through `reach_vcg_iteRel`; the continuation keeps the
+frame (`FrB`) and the cells (`HCells`), and omits the rule's memory
+preservation and choice premises. -/
 theorem ite_of (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {E : List HCell} {o : CmpOp} {a b : Ast.Expr} {x : Int}
     (hP : PRelH ⟨L, A⟩ M E o a b false tI .rvalue l x) {t f : Stmt}
     (hI : I (.stmt (.ite (cmpE o a b l) t f) k A stk M, log))
@@ -434,8 +440,9 @@ theorem ite_of (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {E : List HCell} {
     Reach (openLTS L E') I W Q (.stmt (.ite (cmpE o a b l) t f) k A stk M, log) :=
   reach_vcg_iteRel hIK hF hP hI (fun m₀' M' hF' _ _ _ _ _ _ hE hI' => h m₀' M' hF' hE hI')
 
-/-- **`if (q < q + n)`**, `n > 0`: the operands in the other order, the
-node's step `SameObj.ambSecond`; `t` runs. -/
+/-- **`if (q < q + n)`**, `n > 0`: the operands in the other order; the
+step `q + n` commits the one class, so the node's step is
+`SameObj.blk`; `t` runs. -/
 example (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) (hlq : look S "q" = some sq) (hlo : LayOK L A tP .ptr)
     (hq : ptrCellAt M sq.b 0 8 = some (.amb b₁ b₂ i .whole)) (hne : b₁ ≠ b₂) (hch : M.choiceOf i = none)
     (hb : M.blocks b₂ = some blk) (ha : blk.alive = true) (ho : blk.isObject = true) (hn0 : 0 < n)
@@ -479,8 +486,8 @@ example (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) (hlq : look S "q" = some 
     (by simpa [cmpNum, show ¬ (4 * (n : Int) ≤ 0) by omega] using h)
 
 /-- **`if (q + n > p)`, `p` and `q` of different classes, `n > 0`**: the
-step `q + n` commits `q`'s class, the node's (`SameObj.secondAmb`)
-`p`'s; `t` runs. -/
+step `q + n` commits `q`'s class, and, with `b₁` live and the classes'
+reps distinct, the node's (`SameObj.secondAmb`) `p`'s; `t` runs. -/
 example (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {sp : Slot} (hlp : look S "p" = some sp)
     (hlq : look S "q" = some sq) (hspq : sp.b ≠ sq.b) (hlo : LayOK L A tP .ptr) {j : Nat}
     (hp : ptrCellAt M sp.b 0 8 = some (.amb b₁ b₂ j .whole)) (hq : ptrCellAt M sq.b 0 8 = some (.amb b₁ b₂ i .whole))
@@ -493,8 +500,8 @@ example (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {sp : Slot} (hlp : look S
   ite_of hIK hF (prelH₂_o hF (by simp) hlp hlq hspq hlo hp hq hne hch hchj hb ha ho hn0 hn) hI
     (by simpa [cmpNum, show (0 : Int) < 4 * n by omega] using h)
 
-/-- **`if (p < q + n)`**, the other order (`SameObj.ambSecond`); `t`
-runs. -/
+/-- **`if (p < q + n)`**, the other order (`SameObj.ambSecond` with
+`b₁` live and the classes' reps distinct); `t` runs. -/
 example (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {sp : Slot} (hlp : look S "p" = some sp)
     (hlq : look S "q" = some sq) (hspq : sp.b ≠ sq.b) (hlo : LayOK L A tP .ptr) {j : Nat}
     (hp : ptrCellAt M sp.b 0 8 = some (.amb b₁ b₂ j .whole)) (hq : ptrCellAt M sq.b 0 8 = some (.amb b₁ b₂ i .whole))
@@ -508,7 +515,8 @@ example (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {sp : Slot} (hlp : look S
     (by simpa [cmpNum, show (0 : Int) < 4 * n by omega] using h)
 
 /-- **`if (q + 0 >= p)` with `b₁` dead**, `p` and `q` of different
-classes: both read as `b₂`'s start, `>=` true; `t` runs. -/
+classes: both operands normalize to `b₂`'s start, where `>=` is true;
+`t` runs. -/
 example (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {sp : Slot} (hlp : look S "p" = some sp)
     (hlq : look S "q" = some sq) (hspq : sp.b ≠ sq.b) (hlo : LayOK L A tP .ptr) {j : Nat}
     (hp : ptrCellAt M sp.b 0 8 = some (.amb b₁ b₂ j .whole)) (hq : ptrCellAt M sq.b 0 8 = some (.amb b₁ b₂ i .whole))
