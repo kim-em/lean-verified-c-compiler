@@ -586,10 +586,12 @@ metadata that assumption does not cover.
     `endbr64`), and every other destination in our code that a tracked
     transfer of ours can reach, starts with `endbr64`. Under Q10's
     ruling every register-indirect jump emission makes within a
-    function is `notrack jmp r11`, untracked. That covers the
+    function is `notrack jmp r11` (`notrack jmp rdx` in an `aloop`'s
+    `cmpxchg` loop), untracked when the run time enables `notrack`
+    (Q10 (b)). That covers the
     prologue's jump to the entry block, the unconditional and
-    conditional block jumps, a trampoline's exit and the protector's
-    failure branch. `IbtOk` requires each of them to carry `notrack`
+    conditional block jumps, a trampoline's exit, the protector's
+    failure branch and the `cmpxchg` loop's back edge and exit. `IbtOk` requires each of them to carry `notrack`
     and asks no `endbr64` of their targets. Indirect calls (`call r10`)
     stay tracked. Their destinations are function entries, ours (padded
     here) or foreign ones (the linked and environment obligations
@@ -1319,13 +1321,18 @@ and mixed units (section 2).
 - **C1a. TRUSTED: `IbtOk` and the landing pads.** No dependency (pending
   Q4; Q10 ruled (b)). `IbtOk` (section 3) and `emit_ibtOk` over the model.
   Under IBT, every register-indirect jump emission makes within a
-  function becomes `notrack jmp r11`:
+  function becomes `notrack` (`notrack jmp r11`, or `notrack jmp rdx` in
+  the `cmpxchg` loop):
   - the prologue's jump to the entry block (`jumpTo`);
   - the unconditional block jump;
   - the conditional one, whose `cmov` selects the target;
   - a trampoline's exit;
-  - the protector's failure branch, once P2b2 has added it. So no block label, trampoline or
-  failure block is a tracked destination, and none gets an `endbr64`.
+  - the `cmpxchg` loop of an `aloop` (`loopCore`, ATOMICS.md A7), whose
+    `cmov` selects its retry or exit label (`notrack jmp rdx`; under
+    Q10 (b), with `notrack` enabled, neither label needs an `endbr64`);
+  - the protector's failure branch, once P2b2 has added it. So, with
+  `notrack` enabled at run time (Q10 (b)), no block label, trampoline,
+  loop label or failure block is a tracked destination, and none gets an `endbr64`.
   Emission puts `endbr64` at every function entry, alias labels
   sharing it, and at every other label of ours that a tracked transfer
   (`call r10`, or an environment's call through an address we hand

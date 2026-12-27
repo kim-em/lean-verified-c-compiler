@@ -192,14 +192,14 @@ theorem item_vol {a : Act} {code : List Mx.Instr} {term : Mx.Term}
   | none => exact .inl (silentBad_wrong (Cfg.FStep.volWrong hv hfi))
   | some r =>
   obtain ⟨ev, temps, m'⟩ := r
-  have hS : ∀ p ∈ i.temps, p ∈ funcTemps fa.fn := fun p hp =>
-    mem_funcTemps hlb (by simp only [blockTemps, List.mem_append, List.mem_flatMap]; exact .inl (.inr ⟨_, hib, hp⟩))
+  have hS : ∀ p ∈ i.temps, p ∈ selTemps fa.fn := fun p hp =>
+    mem_selTemps_inst hlb hib hp (by cases i <;> simp_all [wonlyAt, Cfg.isVol])
   have hfi' : fa.vinstr FL (vrsv FL a stk) (fun x => !writable (selUnits O gs) FL a.heap x) m i = some (ev, temps, m') := by
     rw [vrsv_eq hB.act hB.srel, writable_selUnits, hB.act.heap]; exact hfi
   obtain ⟨pre, vi, ρs, ρ', hc, he, hvx, hρ⟩ := selVol_on (R' := rsv FL a stk) (Ro := rsv FL a stk) (opt := opt) hB.act.on i hS hfi' k
   have hstut : stut opt cb fa.fn.va k (.op i :: b) fterm = pre := by
     rw [stut_op _ _ _ _ _ _ (fun p h => by subst h; simp [Cfg.isVol] at hv)
-      (fun o h => by subst h; simp [Cfg.isVol] at hv), hc,
+      (fun o h => by subst h; simp [Cfg.isVol] at hv) (fun o h => by subst h; simp [Cfg.isVol] at hv), hc,
       List.dropLast_concat]
   refine .inr ⟨ρs, m, vi :: selRest opt cb fa.fn.va (selInstr opt fa.fn.va i k).2 b fterm, ?_, hstut ▸ he, ?_, ?_⟩
   · rw [hB.code, hstut]

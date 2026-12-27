@@ -248,12 +248,13 @@ check replays those the unit was compiled with (PR 21's fourth review).
 `used` are the tags of the units compiled before it in the invocation
 being replayed: the tag is `uniqueTag used` of the resolved path, as the
 driver gives it (PR 21's fifth review: one file given twice). -/
-def compileCSrc (path : String) (o : Options := {}) (used : List String := []) :
+def compileCSrc (path : String) (o : Options := {}) (used : List String := [])
+    (memo : Option ProbeMemo := none) :
     IO (Except String (LeanCFrontend.Ast.Program × Backend.X64.Obj)) := do
   let fo ← match frontendOptions o with
     | .ok fo => pure fo
     | .error e => return .error e
-  match ← frontendSlice fo path (macroMaps := macroPrefixMaps o.codegen.prefixMaps) with
+  match ← frontendSlice fo path (macroMaps := macroPrefixMaps o.codegen.prefixMaps) (memo := memo) with
   | .error e => return .error e
   -- The profile of the options (`Options.cProfile`): the edition of
   -- their `-std=` and the trailing-array level of their
@@ -480,6 +481,15 @@ def absPathEntries (path : String) (base : String) : String :=
     if d.startsWith "/" || d.startsWith "~" then d
     else if d.isEmpty then base else (System.FilePath.mk base / d).toString)
 
+/-- Whether `callerPathAbs` names the caller's directory through a link in
+the replay's private directory: `PATH` has a relative entry (an empty one
+too) and the caller's directory has a `:`. Otherwise its value depends on
+`PATH` and the caller's directory only. -/
+def callerPathNeedsLink : IO Bool := do
+  let some p ← IO.getEnv "PATH" | return false
+  let cwd := (← IO.currentDir).toString
+  return (p.splitOn ":").any (fun d => !d.startsWith "/" && !d.startsWith "~") && cwd.contains ':'
+
 /-- `absPathEntries` of the caller's `PATH` for the replay, written in its
 private directory `dir`. A caller's directory with a `:`, which no `PATH`
 entry can hold, is named through a symbolic link `dir/caller` to it
@@ -487,8 +497,7 @@ entry can hold, is named through a symbolic link `dir/caller` to it
 def callerPathAbs (dir : String) : IO (Option String) := do
   let some p ← IO.getEnv "PATH" | return none
   let cwd := (← IO.currentDir).toString
-  let relative := (p.splitOn ":").any fun d => !d.startsWith "/" && !d.startsWith "~"
-  if !relative || !cwd.contains ':' then return some (absPathEntries p cwd)
+  if !(← callerPathNeedsLink) then return some (absPathEntries p cwd)
   if dir.contains ':' then
     throw (IO.userError s!"the caller's directory {cwd} has a ':', which a PATH entry cannot hold, and so does the replay's scratch directory {dir}; set TMPDIR to a directory without one")
   let link := dir ++ "/caller"
@@ -562,18 +571,23 @@ def replayOptions (r : UnitRecord.Record) : Except String LeanCFrontend.Options 
 /-- Run `act` with `CPATH` and `C_INCLUDE_PATH` (`includePathVars`) set as
 the record `r` has them (unset when empty), which the frontend's probe
 reads from the driver's environment (`ExternalCpp.probe`), and restored
-afterwards: the replay searches the directories its compile did (PR 61's
-third review). The host compiler's processes never see them
+afterwards as they were (unset, or set, an empty value included): the
+replay's probe reads the search-path lists its compile had (an empty
+value unset, which gives the same, empty, list; PR 61's third review;
+which header cache it selects is the caller's, `callerDirVars`). The host compiler's processes never see them
 (`ExternalCpp.childEnv`). -/
 def withRecordedSearchPaths {α : Type} (r : UnitRecord.Record) (act : IO α) : IO α := do
   let saved ← includePathVars.mapM fun v => return (v, ← IO.getEnv v)
   let set (v : String) (val : Option String) : IO Unit :=
     match val with
-    | some x => if x.isEmpty then Std.Async.System.unsetEnvVar v else Std.Async.System.setEnvVar v x
+    | some x => Std.Async.System.setEnvVar v x
     | none => Std.Async.System.unsetEnvVar v
+  -- The record's, unset when empty; the caller's restored as they were
+  -- (set and empty kept so).
+  let recorded (x : String) : Option String := if x.isEmpty then none else some x
   try
-    set "CPATH" (some r.cpath)
-    set "C_INCLUDE_PATH" (some r.cIncludePath)
+    set "CPATH" (recorded r.cpath)
+    set "C_INCLUDE_PATH" (recorded r.cIncludePath)
     act
   finally
     for (v, val) in saved do set v val
@@ -591,7 +605,8 @@ is there (`Headers.materialiseIn`; with neither variable set the probe
 fails, `cpp.probe`). The built-in preprocessor then answers a lookup by
 the directory's own name from its bundled headers in memory, and reads
 no header or resource in the directory from the disk under any spelling
-(`Env.frontendPath?`, `Env.onDiskIO`,
+whose real path is the directory's (a bind mount of it is another
+directory, read from the disk; docs/TRUST.md) (`Env.frontendPath?`, `Env.onDiskIO`,
 `intakeCppHost`; the primary file is read as given, `readMain`). The external one also checks the
 directory again before the host compiler runs and, when the run returns
 a captured result, again before that result is used (`Headers.validate`;
@@ -646,9 +661,106 @@ def withRecordedCwd {α : Type} (r : UnitRecord.Record) (act : IO (Except String
     for (v, val) in vars do set v val
     IO.Process.setCurrentDir saved
 
+/-- The replay scripts (`replayCppScript`) of one loop of replays (a
+checked link's, `--check-image`'s): each script is written once, in a
+private directory that `scratch` makes, and given to every later replay of
+the loop whose script would have the same name and text (not to a replay
+whose script names the caller's directory through a link in its own
+directory, `callerPathNeedsLink`, which has its own as without sharing),
+so that those replays name one host compiler. That makes the compiler
+part of the frontend's probe key the same (`Driver.probeCheckedMemo`): a
+successful probe is reused, while the header cache is ready, for the
+replays whose other inputs (recorded directory, dialect, include-path
+variables) agree too, and runs again for the others. A replay shares
+only while the header cache is ready (`Driver.headerCacheReady`); before
+that it has its own script and resolution, as without sharing. A replay whose script the loop does not have yet (its resolution
+not made, or of other text) makes its
+private directory before it finds the host compiler, as without sharing:
+the loop keeps one made directory spare (`spare`) for a new script. The
+loop's owner removes the directories (`cleanup`) after its last replay,
+before the checks that follow the loop and any publication, and again
+however it ends. And, for the replays that share, the host compiler as
+`resolveHostCC` found it for a name, `PATH` and caller's directory is
+found once per loop: what this
+trusts is that the files on `PATH` do not change within the loop, as the
+probe's memo trusts of the host compiler. -/
+structure ReplayScripts where
+  scratch : IO String
+  /-- Each script written: its name and text, and its path. -/
+  made : IO.Ref (Array ((String × String) × String))
+  /-- Each private directory made and not yet removed, for `cleanup`. -/
+  dirs : IO.Ref (Array String)
+  /-- A directory made and holding no script yet. -/
+  spare : IO.Ref (Option String)
+  /-- Each resolution: the name, `PATH` and caller's directory, and what
+  `resolveHostCC` found. -/
+  found : IO.Ref (Array ((String × Option String × String) × String))
+  /-- The loop's probes of the host compiler (`Driver.probeCheckedMemo`). -/
+  probes : ProbeMemo
+
+/-- No replay script yet; directories from `scratch`. -/
+def ReplayScripts.new (scratch : IO String) : IO ReplayScripts :=
+  return { scratch, made := ← IO.mkRef #[], dirs := ← IO.mkRef #[], spare := ← IO.mkRef none,
+           found := ← IO.mkRef #[], probes := ← ProbeMemo.new }
+
+/-- Remove every directory `rs` made, each attempted, forgetting its
+scripts: one whose removal fails is kept for a later `cleanup`, and the
+first failure is thrown. -/
+def ReplayScripts.cleanup (rs : ReplayScripts) : IO Unit := do
+  rs.made.set #[]
+  rs.spare.set none
+  let mut err : Option IO.Error := none
+  let mut kept : Array String := #[]
+  for d in (← rs.dirs.get).reverse do
+    try IO.FS.removeDirAll d catch e =>
+      kept := kept.push d
+      if err.isNone then err := some e
+  rs.dirs.set kept.reverse
+  if let some e := err then throw e
+
+/-- A private directory for the next new script: the spare one, made now
+if there is none. -/
+def ReplayScripts.reserve (rs : ReplayScripts) : IO String := do
+  if let some d ← rs.spare.get then return d
+  let d ← rs.scratch
+  rs.dirs.modify (·.push d)
+  rs.spare.set (some d)
+  return d
+
+/-- What `rs` found for the name `cc`, `PATH` `path` and caller's directory
+`cwd`, if it has resolved them (`resolve`). -/
+def ReplayScripts.resolved? (rs : ReplayScripts) (cc : String) (path : Option String) (cwd : String) :
+    IO (Option String) :=
+  return ((← rs.found.get).find? (·.1 == (cc, path, cwd))).map (·.2)
+
+/-- `resolveHostCC cc`, once per name, `PATH` and caller's directory in
+`rs`. -/
+def ReplayScripts.resolve (rs : ReplayScripts) (cc : String) : IO String := do
+  let key := (cc, ← IO.getEnv "PATH", (← IO.currentDir).toString)
+  if let some f ← rs.resolved? key.1 key.2.1 key.2.2 then return f
+  let f ← resolveHostCC cc
+  rs.found.modify (·.push (key, f))
+  return f
+
+/-- The script named `name` with the text `text` in `rs`: the one written
+before, or a new one in the spare directory (`reserve`). -/
+def ReplayScripts.script (rs : ReplayScripts) (name text : String) : IO String := do
+  if let some (_, p) := (← rs.made.get).find? (·.1 == (name, text)) then return p
+  let dir ← rs.reserve
+  let script := dir ++ "/" ++ name
+  writeFileChecked script text.toUTF8
+  IO.setAccessRights script { user := { read := true, write := true, execution := true } }
+  rs.spare.set none
+  rs.made.modify (·.push ((name, text), script))
+  return script
+
 /-- Run `k` with the frontend's options for the record `r` (`replayOptions`),
 its preprocessor the replay's (`replayCppScript`, written in a private
-directory that `scratch` makes, removed after `k`) and the include-path
+directory that `scratch` makes, removed after `k`; with `scripts`, the
+loop's script of the same name and text, `ReplayScripts.script`, kept for
+the loop's later replays, but for a script that names the caller's
+directory through a link in its own directory, `callerPathNeedsLink`,
+which is the replay's own as without `scripts`) and the include-path
 variables the record's (`withRecordedSearchPaths`), in the record's
 working directory (`withRecordedCwd`), or say why the record's options are
 not ones the frontend takes, or its directory cannot be entered.
@@ -661,14 +773,54 @@ it, in the caller's directory, never within it: `withRecordedCwd`). The driver's
 is `Driver.mkTempDir`, a fresh private directory as every scratch
 directory of the build (PR #43's fourth review). -/
 def withReplayCpp {α : Type} (scratch : IO String) (r : UnitRecord.Record)
-    (k : LeanCFrontend.Options → IO (Except String α)) : IO (Except String α) := do
+    (k : LeanCFrontend.Options → IO (Except String α)) (scripts : Option ReplayScripts := none) :
+    IO (Except String α) := do
   let fo ← match replayOptions r with
     | .ok fo => pure fo
     | .error e => return .error e
+  -- Named as the compiler it runs, which the frontend's diagnostics name.
+  let name := (System.FilePath.mk fo.hostCC).fileName.getD "cc"
+  -- Shared unless the script would name the caller's directory through a
+  -- link in its own directory, or that directory cannot be read (then the
+  -- per-unit path below reports it, as without `scripts`), or the
+  -- frontend's header cache is not ready (`Driver.headerCacheReady`): this
+  -- replay's probe would then write it, which could change what a later
+  -- resolution or scratch directory finds (a `PATH` entry or `TMPDIR`
+  -- through the cache's directory), so it takes the per-unit path, and the
+  -- loop's resolutions and scripts are all made while the cache is ready.
+  let shared ← match scripts with
+    | none => pure none
+    | some rs => do
+      match ← callerPathNeedsLink.toBaseIO with
+      | .ok false => if ← Driver.headerCacheReady then pure (some rs) else pure none
+      | _ => pure none
+  if let some rs := shared then
+    do
+      -- Its private directory first, as below (`reserve`), unless the
+      -- loop has this replay's script already: one whose resolution
+      -- (`ReplayScripts.resolve`) the loop has made, of the text it gives.
+      -- A replay that would resolve the compiler again (a new `PATH`, say)
+      -- makes it before the resolution, as without sharing.
+      let known : IO Bool := do
+        let cwd := (← IO.currentDir).toString
+        let pathV ← IO.getEnv "PATH"
+        let some cc ← rs.resolved? fo.hostCC pathV cwd | return false
+        let text := replayCppScript cc (pathV.map (absPathEntries · cwd))
+        return (← rs.made.get).any (·.1 == (name, text))
+      if !((← known.toBaseIO).toOption.getD false) then discard rs.reserve
+      -- Found from the caller's directory, before the replay leaves it, as
+      -- below; `callerPathAbs` needs no directory here.
+      let found : IO (String × Option String) := do
+        let cwd := (← IO.currentDir).toString
+        return (← rs.resolve fo.hostCC, (← IO.getEnv "PATH").map (absPathEntries · cwd))
+      let (cc, path) ← match ← found.toBaseIO with
+        | .ok v => pure v
+        | .error e => return .error (toString e)
+      let script ← rs.script name (replayCppScript cc path)
+      return ← withRecordedCwd r (withRecordedSearchPaths r (k { fo with hostCC := script }))
   let dir ← scratch
   try
-    -- Named as the compiler it runs, which the frontend's diagnostics name.
-    let script := dir ++ "/" ++ ((System.FilePath.mk fo.hostCC).fileName.getD "cc")
+    let script := dir ++ "/" ++ name
     -- Found from the caller's directory, before the replay leaves it; a
     -- failure is the replay's, which its caller names with the unit and
     -- the image (#442's eleventh review).
@@ -706,16 +858,18 @@ compile, say, or the note itself was altered), the callers refuse the unit as st
 comparing any image (`staleMessage`: the delivery link and
 `--check-image`). -/
 def compileRecorded (scratch : IO String) (r : UnitRecord.Record)
-    (onCompiled : Backend.X64.Obj → IO Unit := fun _ => pure ()) :
+    (onCompiled : Backend.X64.Obj → IO Unit := fun _ => pure ())
+    (scripts : Option ReplayScripts := none) :
     IO (Except String (LeanCFrontend.Ast.Program × Backend.X64.Obj × Bool)) :=
-  withReplayCpp scratch r fun fo => do
+  withReplayCpp scratch r (scripts := scripts) fun fo => do
     -- A replay, not a fresh compile: the #984 intake check is not run
     -- (`frontendSliceFull`'s `fresh`); the object gate is the compile's.
     -- With the compile's date and time of translation, when its record
     -- has them (`Record.transDate`), so that `__DATE__` and `__TIME__`
     -- expand as they did there.
     let transTime := if r.transDate.isEmpty then none else some (r.transDate, r.transTime)
-    match ← frontendSlice fo r.path (replayGetEnv fun v => IO.getEnv v) (fresh := false) (transTime := transTime) with
+    match ← frontendSlice fo r.path (replayGetEnv fun v => IO.getEnv v) (fresh := false) (transTime := transTime)
+        (memo := scripts.map (·.probes)) with
     | .error e => return .error e
     | .ok p =>
       -- The dynamic-allocation gate, under the recorded setting.

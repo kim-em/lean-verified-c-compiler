@@ -70,7 +70,7 @@ theorem ArrBlk.tblMem {n : Nat} (h : ArrBlk bt n m) : ∀ j, ArrBlk bt n (tblMem
 
 theorem memOK_tblMem {n : Nat} (hok : MemOK m) (h : ArrBlk bt n m) : ∀ j, MemOK (tblMem bt m j)
   | 0 => hok
-  | j + 1 => (memOK_tblMem hok h j).setMem ((h.tblMem j).shared) _ _
+  | j + 1 => (memOK_tblMem hok h j).setMem ((h.tblMem j).shared) _ _ (AmbJoin.noFrag (by simp [tblBytes]))
 
 theorem tblMem_extCalls : ∀ j, (tblMem bt m j).extCalls = m.extCalls
   | 0 => rfl

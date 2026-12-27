@@ -33,6 +33,10 @@ when it reports a change, is the rewrite in SSA form, `promoteBody`):
   (`ShapeExtra.check`, `progExtra`) before and after the pass
   (`Proof/Opt/PromoteX64.lean` proves them kept).
 
+With parameters admitted (M3-d-2): the prologue's loads at the entry's
+start, of the parameter candidates' slots, at position `none`, and
+none in the pass as run.
+
 By hand: a write sets the candidate's temporary to its value converted
 to the candidate's type (`roundExpr`), so an integer temporary holding a
 value outside its type's range (`u8` holding 300) gives the temporary
@@ -226,5 +230,86 @@ def unitSumm (src : String) : Option (List (String × Bool × Bool) × Bool) :=
         Backend.X64.Select.ShapeExtra.check g' && progExtra g')
   | .error _ => none
 #guard unitSumm incCall == some ([("inc", true, true), ("fromCall", false, true)], true)
+
+/-! ### The prologue (M3-d-2, parameters admitted)
+
+With parameters admitted (`selection f true`), the entry block starts
+with one load per parameter candidate, in candidate order: a plain load
+of its slot at its type, at the slot's declared alignment, into its
+temporary (`promT`, index `N` plus the candidate's index), and the
+replaced loads' `set`s read only those temporaries. The entry's position
+row is kept, with one `none` per prologue load first and the rest the
+input's positions; no other block has a prologue load, and the pass as
+run (`rwFunc`, parameters not admitted until M3-d-3) has none in any
+block. `pinc`'s two loads of `p` are replaced by the prologue's one;
+`pl`'s three of two parameters by two; `ps` reads its parameter in a
+successor block. -/
+
+/-- A load into a temporary of index at least `N`: its slot, type,
+alignment, kind and the index less `N`. -/
+def proLoad (N : Nat) : Inst → Option (SlotId × Sty × Nat × Bool × Nat)
+  | .op (.load (t := t) x (.slot s) a k) => if N ≤ x.idx then some (s, t, a, k == .plain, x.idx - N) else none
+  | _ => none
+
+/-- The temporaries of index at least `N` that a `set` reads. -/
+def setReads (N : Nat) : Inst → List Nat
+  | .op (.set _ (.temp y)) => if N ≤ y.idx then [y.idx - N] else []
+  | _ => []
+
+/-- For the rewrite with parameters admitted: the loads before and
+after; the entry block's leading prologue loads; whether any other
+block has such a load; whether every temporary of index at least `N`
+that a `set` reads is a prologue load's (in the entry) or another added
+`set`'s; whether the entry has a position row in the input and in the
+output, the output's starting with one `none` per prologue load, then the
+input's positions (as a set) and terminator position; the checker,
+distinct block parameters and SSA form after SSA construction; and
+whether the pass's own rewrite has no such load in any block. -/
+def proSumm (src fname : String) :
+    Option (Nat × Nat × List (SlotId × Sty × Nat × Bool × Nat) × Bool × Bool × Bool × Bool × Bool) :=
+  match middleOf src with
+  | .ok g => (g.funcs.find? (·.name.name == fname)).map fun f =>
+    let N := Compile.Ssa.modulus f
+    let f' := rwFuncWith f (selection f true)
+    let lead (b : Block) := (b.body.takeWhile fun i => (proLoad N i).isSome).filterMap (proLoad N)
+    let pro := match f'.block f'.entry with | some b => lead b | none => []
+    let others := f'.blocks.any fun lb => lb.1 != f'.entry && lb.2.body.any fun i => (proLoad N i).isSome
+    let defs : List Nat := pro.map (·.2.2.2.2) ++ f'.blocks.flatMap fun lb => lb.2.body.filterMap fun
+      | .op (.set x _) => if N ≤ x.idx then some (x.idx - N) else none
+      | _ => none
+    let readsOk := f'.blocks.all fun lb => lb.2.body.all fun i => (setReads N i).all (defs.contains ·)
+    let k := pro.length
+    let posOk := match f.pos.find f.entry, f'.pos.find f'.entry with
+      | some r, some r' => f'.posAligned && r'.body.take k == List.replicate k none &&
+          (r'.body.drop k).eraseDups == r.body.eraseDups && r'.term == r.term
+      | _, _ => false
+    let nd (h : Func) : Bool := h.blocks.all fun lb => lb.2.params.Nodup
+    let none' := (rwFunc f).blocks.all fun lb => lb.2.body.all fun i => (proLoad N i).isNone
+    (loadCount f, loadCount f', pro, others, readsOk, posOk,
+      checkFunc f' && nd f' && Ssa.check (Compile.Ssa.func f'), none')
+  | .error _ => none
+
+#guard proSumm pinc "pinc" == some (2, 1, [(0, .cint, 4, true, 0)], false, true, true, true, true)
+#guard proSumm "long pl(char c, long l) { return c + l + c; }" "pl" ==
+  some (3, 2, [(0, .int .b8 true, 1, true, 0), (1, .int .b64 true, 8, true, 1)], false, true, true, true, true)
+#guard proSumm "int ps(int c, int p) { if (c) return p; return 0; }" "ps" ==
+  some (2, 2, [(0, .cint, 4, true, 0), (1, .cint, 4, true, 1)], false, true, true, true, true)
+
+/- A local candidate (slot 0, index 0) before a parameter candidate
+(slot 1, index 1, declared at alignment 8, accessed at 4): the prologue
+loads slot 1 at alignment 8 into the temporary of index `N + 1`. -/
+def d8 : SlotDecl := { decl (qt intTy) with id := 1, align := 8 }
+def locParF : Func :=
+  let f := fn [decl (qt intTy), d8]
+    [(0, { params := [], body := [.alloc [0], .op (.store (.slot 0) one 4), .op plainLoad,
+             .op (.load yi (.slot 1) 4 .plain)], term := ret1 })]
+  { f with params := [(1, .cint)], sig := { f.sig with params := [.cint] } }
+def locParSel : Sel := select locParF true
+#guard locParSel.cands.map (fun c => (c.slot, c.idx, c.par)) == [(0, 0, false), (1, 1, true)] &&
+  selOk locParF locParSel true
+#guard match (rwFuncWith locParF locParSel).block 0 with
+  | some b => b.body.filterMap (proLoad (Compile.Ssa.modulus locParF)) == [(1, .cint, 8, true, 1)] &&
+      b.body.any (fun i => setReads (Compile.Ssa.modulus locParF) i == [1])
+  | none => false
 
 end VerifiedCC.Compile.Opt.PromoteRwTests

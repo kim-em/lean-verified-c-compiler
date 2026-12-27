@@ -373,6 +373,9 @@ theorem simAt_body_run {E : ECtx} (hP : Placed E) {s : MachineState} {ctl : List
       Match E (.run ⟨d, E.addr (E.pl.body a.unit fi l (k + 1))⟩ ctl h) s') :
     SimAt E (.run s ctl h) (.run a (i :: is) term stk m) := by
   subst hfi
+  have hnl : (ectxOf E a.unit (fidx E a) a.fn).instr i ≠ [] := by
+    intro he; obtain ⟨_, _, hc, -⟩ := hne; rw [he] at hc; cases hc
+  have hv : i.atPos = false := atPos_false hv (isLoop_of_instr_ne hnl)
   obtain ⟨post, hpl, hrun⟩ := placed_from hP hu hf hb henv k
   rw [hdrop, bodyFrom_cons_of _ hv, List.append_assoc, List.append_assoc, sized_append] at hpl hrun
   have hpl1 := hpl.append.1
@@ -699,6 +702,7 @@ theorem allI_instr (c : SCtx) (i : Mx.Instr) (hc : ∀ f args ret, i ≠ .call f
     exact ((((allI_ldV _ _ _).append (allI_addr _ _)).append (AllI.of_all (by cases sub <;> cases w <;> rfl))).append
       (allI_zext _ _)).append (allI_stV _ _ _)
   | alock op w => exact ((allI_ldV _ _ _).append (allI_addr _ _)).append (AllI.of_all (by cases op <;> cases w <;> rfl))
+  | aloop => exact AllI.of_all rfl
   | afence => exact AllI.of_all rfl
   | fbin f op =>
     exact (((allI_ldV _ _ _).append (allI_ldV _ _ _)).append (AllI.of_all (by cases f <;> cases op <;> rfl))).append
@@ -819,7 +823,7 @@ theorem simAt_write {E : ECtx} (hP : Placed E) {s : MachineState} {ctl : List Op
   -- the spans of the code
   have hv : i.isVol = false := isVol_of_exec hexec
   obtain ⟨post, hpl, hrun⟩ := placed_from hP hu hf hb henv k
-  rw [hdrop, bodyFrom_cons_of _ hv, List.append_assoc, List.append_assoc, sized_append] at hpl hrun
+  rw [hdrop, bodyFrom_cons_of _ (atPos_false hv (isLoop_of_instr_ne hne)), List.append_assoc, List.append_assoc, sized_append] at hpl hrun
   have hS := spans_of_instrs hP.good hpl.append.1 hrun.append.1 (sized_allI hall)
   have hne' : ∃ c i', (sized ((ectxOf E a.unit (fidx E a) a.fn).instr i))[0]? = some c ∧ c.directive = .instr i' := by
     obtain ⟨d, ds, hds⟩ := List.exists_cons_of_ne_nil hne

@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.Proof.Lower.ExprOwn
 import VerifiedCC.Proof.Lower.ExprIte
 import VerifiedCC.Proof.Lower.ExprFlt
+import VerifiedCC.Proof.Lower.BfHead
 
 /-!
 # One step of a head node's own code: the remaining heads
@@ -28,8 +29,16 @@ matched by `OwnAt` (a member designator's address is `OwnLAt`'s,
 `ownL_step`) other than a combined redex (`CombinedHead`, whose load enters the mid-stage,
 `MidHAt`) and `__builtin_trap()` (whose `trap` statement
 `exprCode_step` takes apart, `RStar.trap`) and a volatile access (`hvl`, whose
-`vload`/`vstore` takes a labelled step, `Lc.Step.vol`, or fails, `Lc.Step.volUB`) has `HeadOKAt`; the floating
-heads are `ExprFlt.lean`'s.
+`vload`/`vstore` takes a labelled step, `Lc.Step.vol`, or fails, `Lc.Step.volUB`) and an atomic
+operation (`AtomHead`, whose step is `exprCode_atomStep`'s) has `HeadOKAt`,
+the `set`s after an operate-then-fetch read-modify-write's `armw`
+(`MRAt.valSets`) included; the floating
+heads are `ExprFlt.lean`'s. These heads and `own_headOK` hold at any `bf`
+of the invariant and the typing (BF-4b-iii-a-2): a bit-field load's head
+is `BfHead.head_bfload`'s, given its volatile condition (`BfLoadVolOK`),
+a bit-field store's `BfHead.head_bfassign`'s (BF-4b-iii-b), given its
+volatile condition and, until ledger 236 is answered, that its value
+is no indeterminate one, and its read-back's `head_valBfRead`'s.
 
 Owner: lane A (`Lower.correct`).
 -/
@@ -135,8 +144,8 @@ theorem head_of_ready' {fl : Bool} {nd ty ka n va n₁ cc cv n₂ ite rr n'} {s 
       | some b => exact absurd ⟨_, _, .ptrTruth hv.1 ht⟩ (hno.of_not_va rfl)
 
 /-- **`!e` at its operand's truth value.** -/
-theorem head_logNot {fl : Bool} {vo : Bool} (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums) {e ty k n v n₁ cc cv n₂} {s : St} {rest : List St}
-    (hg : GR L a (.op (.logNot e) ty [k])) (ht : TRAt Y fl false vo (.op (.logNot e) ty [k]))
+theorem head_logNot {bf : Bool} {am mem : Bool} {fl : Bool} {vo : Bool} (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums) {e ty k n v n₁ cc cv n₂} {s : St} {rest : List St}
+    (hg : GRAt L a bf (.op (.logNot e) ty [k])) (ht : TRAt Y ⟨fl, vo, false, am, mem⟩ (.op (.logNot e) ty [k]) bf)
     (hmr : MRAt X G ρ m fl k n [] (some v) n₁) (hcr : CondRAt fl v n₁ cc cv n₂)
     (hc : s :: rest = cc ++ [.instr (.set (⟨n₂⟩ : Temp .cint) (.lnot cv.2.2))]) :
     HeadOKAt L a X G ρ m fl (.op (.logNot e) ty [k]) n s rest (some ⟨.cint, .temp ⟨n₂⟩⟩) (n₂ + 1) := by
@@ -187,8 +196,8 @@ theorem head_toBoolReady {fl cf fe : Bool} {rp} {e ty w fp n cv n₂} (hr : Read
     exact valR_set (TyOK.int (by by_cases h0 : z = 0 <;> simp [h0, Sty.IntFits, Bits.n]))
 
 /-- **A conversion to `_Bool` at its operand's truth value.** -/
-theorem head_toBool {vo : Bool} {fl cf fe : Bool} {rp} (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums) {e ty k n v n₁ cc cv n₂} {s : St} {rest : List St}
-    (hg : GR L a (.op (.conv .toBool e cf fe rp) ty [k])) (ht : TRAt Y fl false vo (.op (.conv .toBool e cf fe rp) ty [k]))
+theorem head_toBool {bf : Bool} {am mem : Bool} {vo : Bool} {fl cf fe : Bool} {rp} (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums) {e ty k n v n₁ cc cv n₂} {s : St} {rest : List St}
+    (hg : GRAt L a bf (.op (.conv .toBool e cf fe rp) ty [k])) (ht : TRAt Y ⟨fl, vo, false, am, mem⟩ (.op (.conv .toBool e cf fe rp) ty [k]) bf)
     (hmr : MRAt X G ρ m fl k n [] (some v) n₁) (hcr : CondRAt fl v n₁ cc cv n₂)
     (hc : s :: rest = cc ++ [.instr (.set (⟨n₂⟩ : Temp (.int .b8 false)) (.conv (.cmp .ne cv.2.2 (constOf _ _ 0))))]) :
     HeadOKAt L a X G ρ m fl (.op (.conv .toBool e cf fe rp) ty [k]) n s rest (some ⟨.int .b8 false, .temp ⟨n₂⟩⟩) (n₂ + 1) := by
@@ -224,9 +233,9 @@ include hA
 
 /-- **The copy of a `?:`'s chosen operand's value** into the node's
 temporary: C's `Red.valR`. -/
-theorem head_condValRight (hE : X.P.enums = Y.P.enums) {fl : Bool} {vo : Bool} {cnd x y ty fp kb n n₂ t n₅ eb n₃ n₄}
-    (hg : GR L a (.seqd (.cond cnd x y) ty fp kb))
-    (ht : TRAt Y fl false vo (.seqd (.cond cnd x y) ty fp kb)) (hn : n ≤ n₂) (h₂₅ : n₂ < n₅) (h₃₄ : n₃ ≤ n₄)
+theorem head_condValRight {bf : Bool} {am mem : Bool} (hE : X.P.enums = Y.P.enums) {fl : Bool} {vo : Bool} {cnd x y ty fp kb n n₂ t n₅ eb n₃ n₄}
+    (hg : GRAt L a bf (.seqd (.cond cnd x y) ty fp kb))
+    (ht : TRAt Y ⟨fl, vo, false, am, mem⟩ (.seqd (.cond cnd x y) ty fp kb) bf) (hn : n ≤ n₂) (h₂₅ : n₂ < n₅) (h₃₄ : n₃ ≤ n₄)
     (hmr : MRAt X G ρ m fl kb n₅ [] (some ⟨t, eb⟩) n₃) :
     HeadOKAt L a X G ρ m fl (.seqd (.cond cnd x y) ty fp kb) n (.instr (.set (⟨n₂⟩ : Temp t) eb)) []
       (some ⟨t, .temp ⟨n₂⟩⟩) n₄ := by
@@ -246,8 +255,8 @@ theorem head_condValRight (hE : X.P.enums = Y.P.enums) {fl : Bool} {vo : Bool} {
 
 /-- **The truth value of the second operand of `&&` or `||`**: C's
 `Red.logR`. -/
-theorem head_logRight (hE : X.P.enums = Y.P.enums) {fl : Bool} {vo : Bool} {nd ty fp kb n n₂ vb n₃ sb} (hg : GR L a (.seqd nd ty fp kb))
-    (ht : TRAt Y fl false vo (.seqd nd ty fp kb))
+theorem head_logRight {bf : Bool} {am mem : Bool} (hE : X.P.enums = Y.P.enums) {fl : Bool} {vo : Bool} {nd ty fp kb n n₂ vb n₃ sb} (hg : GRAt L a bf (.seqd nd ty fp kb))
+    (ht : TRAt Y ⟨fl, vo, false, am, mem⟩ (.seqd nd ty fp kb) bf)
     (hnd : (∃ x y, nd = .logAnd x y) ∨ ∃ x y, nd = .logOr x y) (hn : n ≤ n₂)
     (hmr : MRAt X G ρ m fl kb (n₂ + 1) [] (some vb) n₃) (hsb : TruthRAt ⟨n₂⟩ fl vb sb) :
     HeadOKAt L a X G ρ m fl (.seqd nd ty fp kb) n sb [] (some ⟨.cint, .temp ⟨n₂⟩⟩) n₃ := by
@@ -424,8 +433,24 @@ theorem OwnAt.toMR {fl : Bool} {k n c r n'} (h : OwnAt X G ρ m fl k n c r n') :
   | fcmp hck ha hb hk => simpa using MRAt.fcmp hck ha hb (.inl rfl) hk
   | fcompound hl hr h₁ h₂ hb hal hk ho hy hz => simpa using MRAt.fcompound hl hr (.inl rfl) h₁ h₂ hb hal hk ho hy hz
   | fincDec hl h₁ h₂ hal hk => simpa using MRAt.fincDec hl h₁ h₂ hal hk
+  | aload hl hA ho => simpa using MRAt.aload hl hA ho
+  | astore hl hA ho hr => simpa using MRAt.astore hl hA ho hr (.inl rfl)
+  | axchg hl hA hr => simpa using MRAt.axchg hl hA hr (.inl rfl)
+  | armwOld hA hop hct hb hwc hk hl hr => simpa using MRAt.armwOld hA hop hct hb hwc hk hl hr (.inl rfl)
+  | armwNew hA hop hct hb hwc hk hl hr har => simpa using MRAt.armwNew hA hop hct hb hwc hk hl hr (.inl rfl) har
+  | afence => exact .afence
+  | asfence => exact .asfence
+  | armwOldArm hA hop hct hb hwc hk hp hrp hn h₂ => exact .armwOldArm hA hop hct hb hwc hk hp hrp hn h₂
+  | armwNewArm hA hop hct hb hwc hk hp hrp hn h₂ hev hre har =>
+    exact .armwNewArm hA hop hct hb hwc hk hp hrp hn h₂ hev hre har
+  | valSets hs hty hw hx hn => exact .valSets hs hty hw hx hn
+  | valBfRead h₁ h₂ h₃ h₄ h₅ h₆ => exact .valBfRead h₁ h₂ h₃ h₄ h₅ h₆
+  | bfload hl hb => simpa using MRAt.bfload hl hb
+  | bfassign hl hb hr => simpa using MRAt.bfassign hl hb hr (.inl rfl)
+  | bfcompound hl hb hr h₂ hk har => simpa using MRAt.bfcompound hl hb hr (.inl rfl) h₂ hk har
+  | bfincDec hl hb h₂ hk => simpa using MRAt.bfincDec hl hb h₂ hk
 
-/-! ### Every `OwnAt` head but a combined redex, `__builtin_trap()` and a volatile access -/
+/-! ### Every `OwnAt` head but a combined redex, `__builtin_trap()`, a volatile access and an atomic operation -/
 
 /-- The combined redexes (`compoundAssign`, `incDec` and their pointer
 forms, floating ones included): their load enters the mid-stage
@@ -435,16 +460,44 @@ def CombinedHead : C.RExpr → Prop
   | .op (.ptrIncDec ..) _ _ => True
   | _ => False
 
+/-- The atomic operations (docs/design/ATOMICS.md, A5-4b): their own code
+is matched by C's atomic steps (`exprCode_atomStep`), not by redex steps.
+That includes the conversion (`set`) of a read-modify-write's operand
+before its `armw`: where it steps, it is a stutter (`armwOldArm`,
+`armwNewArm`); where it has no step, C's operation has no rule either and
+C goes wrong (`Step.atomicUB`). -/
+def AtomHead : C.RExpr → Prop
+  | .op (.atomicLoad ..) _ _ | .op (.atomicStore ..) _ _ | .op (.atomicExchange ..) _ _
+  | .op (.atomicRMW ..) _ _ | .op (.atomicFence ..) _ _ | .op (.atomicSignalFence ..) _ _ => True
+  | _ => False
+
 /-- **Every head matched by `OwnAt` other than a combined redex,
 `__builtin_trap()` (`s ≠ .trap`) and a volatile access (`hvl`: its step is
 a labelled `Lc.Step.vol` when the access succeeds, else `Lc.Step.volUB`,
 which `exprCode_volStep` matches, including C's undefined or silent
-failure when its own checks fail) has
-`HeadOKAt`**, at either flag (a member designator's
-address is `OwnLAt`'s, `ownL_step`). -/
-theorem own_headOK {fl : Bool} {vo : Bool} {fl₀ : Bool} (hP : StepPartsAt fl₀) {k n s rest r n'} (henv : NodeEnv X G L a k m) (hE : X.P.enums = Y.P.enums) (hg : GR L a k)
-    (ht : TRAt Y fl false vo k) (ho : OwnAt X G ρ m fl k n (s :: rest) r n') (hnc : ¬ CombinedHead k) (hh : s ≠ .trap)
-    (hvl : ∀ i, s = .instr i → Cfg.isVol i = false := by intro _ h; cases h; rfl) :
+failure when its own checks fail) and an atomic operation (`hna`,
+`AtomHead`: `exprCode_atomStep`) has `HeadOKAt`**, at either flag (a member designator's
+address is `OwnLAt`'s, `ownL_step`), and at any `bf` of the invariant and
+the typing. At `bf := true` a bit-field load's head is `head_bfload`'s,
+given its volatile condition (`hbfv`, `BfLoadVolOK`), a bit-field
+store's (`OwnAt.bfassign`) is `head_bfassign`'s, given its volatile
+condition and that its value is no indeterminate one (`hbfa`; the
+latter, ledger 236's, temporary), and a read-back still to run
+(`OwnAt.valBfRead`) is `head_valBfRead`'s; the bit-field compound
+assignments and `++`/`--` are combined redexes (`hnc`). -/
+theorem own_headOK {bf : Bool} {am mem : Bool} {fl : Bool} {vo : Bool} {fl₀ : Bool} (hP : StepPartsAt fl₀) {k n s rest r n'} (henv : NodeEnv X G L a k m) (hE : X.P.enums = Y.P.enums) (hg : GRAt L a bf k)
+    (ht : TRAt Y ⟨fl, vo, false, am, mem⟩ k bf) (ho : OwnAt X G ρ m fl k n (s :: rest) r n') (hnc : ¬ CombinedHead k) (hh : s ≠ .trap)
+    (hvl : ∀ i, s = .instr i → Cfg.isVol i = false := by intro _ h; cases h; rfl)
+    (hna : ¬ AtomHead k := by simp [AtomHead])
+    (hbfv : bf = true → ∀ {cf fe : Bool} {rp ty x c' i bty c₀ l₀ k₀ p bo sz w sg n₁},
+      k = .op (.conv .lvalue (.mk (.bitField x c' i) bty c₀ l₀) cf fe rp) ty [.op (.bitField x c' i) bty [k₀]] →
+      s = .instr (.bfload (⟨n₁⟩ : Temp (.int w sg)) p bo sz) → BfLoadVolOK L a G ρ m x c' i p bo := by
+      intro h; cases h)
+    (hbfa : bf = true → ∀ {rv ty x c' i bty c₀ l₀ kl kr p bo sz w sg} {v : Expr (.int w sg)},
+      k = .op (.assign (.mk (.bitField x c' i) bty c₀ l₀) rv) ty [.op (.bitField x c' i) bty [kl], kr] →
+      s = .instr (.bfstore p v bo sz false) →
+      BfLoadVolOK L a G ρ m x c' i p bo ∧ (∀ u, v.eval G ρ = some u → C.bfIndetVal u = false) := by
+      intro h; cases h) :
     HeadOKAt L a X G ρ m fl k n s rest r n' := by
   have hA := henv.atom
   have hT : X.T = L.target := hA.T.trans henv.T.symm
@@ -506,6 +559,24 @@ theorem own_headOK {fl : Bool} {vo : Bool} {fl₀ : Bool} (hP : StepPartsAt fl�
     simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_farith hA hE hg ht ha hb hk ho
   | fcmp _ ha hb hk =>
     simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_fcmp hA hE hg ht ha hb hk
+  | aload | astore | axchg | armwOld | armwNew | afence | asfence | armwOldArm | armwNewArm =>
+    exact (hna trivial).elim
+  | valSets hs hty hw hx hn => exact head_valSets hs hty hw hx hn hc.symm
+  | valBfRead h₁ h₂ h₃ h₄ h₅ h₆ =>
+    simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_valBfRead h₁ h₂ h₃ h₄ h₅ h₆
+  -- The bit-field accesses have no typing at `bf := false` (`not_tr_bfKid`).
+  | bfload hl hb =>
+    simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc
+    cases bf
+    · exact (not_tr_bfKid ht).elim
+    · exact head_bfload hA hE henv.comps hg ht hl hb (hbfv rfl rfl rfl)
+  | bfassign hl hb hr =>
+    simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc
+    cases bf
+    · exact (not_tr_bfKid ht).elim
+    · obtain ⟨hv, hni⟩ := hbfa rfl rfl rfl
+      exact head_bfassign hA hE henv.comps hg ht hl hb hr hv hni
+  | bfcompound | bfincDec => exact (hnc trivial).elim
 
 end
 

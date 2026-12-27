@@ -92,6 +92,7 @@ def Instr.tag : Instr → String
   | .astore (t := t) .. => s!"astore {reprStr t}"
   | .armw (t := t) op .. => s!"armw {reprStr op} {reprStr t}"
   | .afence o => s!"afence {reprStr o}"
+  | .asfence o => s!"asfence {reprStr o}"
   | .vaStart _ => "vaStart"
   | .vaEnd _ => "vaEnd"
   | .vaCopy _ _ => "vaCopy"
@@ -636,11 +637,11 @@ theorem string_step_bytes :
       [23, 15, 7, 3, 1].map Lower.pieceLen = [8, 8, 4, 2, 1] := by
   decide +kernel
 
--- Arrays initialised from string literals lower, and an automatic
--- volatile one is refused, as a local and by `compInitStep`
--- (`slice.volatile`, c-2c).
+-- Arrays initialised from string literals lower; an automatic volatile
+-- one's string step is refused by `compInitStep` (`slice.volatile`, the
+-- third volatile flip's N1; the object itself is admitted).
 #guard (lowerSrc "int f(void) { char s[] = \"ok\"; char t[2] = \"ab\"; char u[8] = \"xy\"; return s[0] + t[1] + u[7]; }").toBool
-#guard rejections "int f(void) { volatile char s[3] = \"ab\"; return 0; }" = ["slice.volatile", "slice.volatile"]
+#guard rejections "int f(void) { volatile char s[3] = \"ab\"; return 0; }" = ["slice.volatile"]
 -- Rows of an array of arrays, through a member (the type itself in the
 -- slice): refused by the string step's `rowsOnPath`, `slice.init`.
 #guard rejections "struct R { char m[2][4]; }; int f(void) { struct R r = {{\"ab\", \"cd\"}}; return 0; }" = ["slice.init", "slice.init"]
@@ -3246,6 +3247,18 @@ def bigSrc : String := "struct big { long a, b, c; }; struct big g(int); "
 -- variadic prototype, and a call inside a larger expression.
 #guard (bodyTagsAny (bigSrc ++ "void f(int x) { struct big y; y = g(x++); }") "f") =
   ["VerifiedCC.Compile.CompileError.internal \"lower\" \"a call returned in memory with an argument that has an effect\""]
+-- A callee with an effect, and a destination with a call or a store in
+-- it, are refused too: nothing before the call may suspend or store.
+#guard (bodyTagsAny (bigSrc ++ "struct big (*h(void))(int); void f(int x) { struct big y; y = h()(x); }") "f") =
+  ["VerifiedCC.Compile.CompileError.internal \"lower\" \"a call returned in memory through a callee that has an effect\""]
+#guard (bodyTagsAny (bigSrc ++ "struct big (*tb[2])(int); void f(int x, int i) { g(x); tb[i++](x); }") "f") =
+  ["VerifiedCC.Compile.CompileError.internal \"lower\" \"a call returned in memory through a callee that has an effect\""]
+#guard (bodyTagsAny (bigSrc ++ "struct big *h(void); void f(int x) { *h() = g(x); }") "f") =
+  ["VerifiedCC.Compile.CompileError.internal \"lower\" \"a structure or union assignment to a destination that has an effect\""]
+#guard (bodyTagsAny (bigSrc ++ "int h(void); void f(int x) { struct big a[2]; a[h()] = g(x); }") "f") =
+  ["VerifiedCC.Compile.CompileError.internal \"lower\" \"a structure or union assignment to a destination that has an effect\""]
+#guard (bodyTagsAny (bigSrc ++ "void f(int x, int i) { struct big a[2]; a[i++] = g(x); }") "f") =
+  ["VerifiedCC.Compile.CompileError.internal \"lower\" \"a structure or union assignment to a destination that has an effect\""]
 #guard !(bodyTagsAny (bigSrc ++ "void f(int x) { (void)g(x); }") "f").contains "callMem"
 #guard !(bodyTagsAny (bigSrc ++ "void f(int x) { for (;; g(x)) ; }") "f").contains "callMem"
 #guard !(bodyTagsAny "struct big { long a, b, c; }; struct big g(int, ...); void f(int x) { g(x); }" "f").contains "callMem"

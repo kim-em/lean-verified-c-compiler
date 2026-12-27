@@ -138,11 +138,12 @@ theorem slotAt_update_setBytes {m : Mem} {b : BlockId} {blk : Block} {off n al :
   · simpa [ReadOK, BlkAligned, Block.isObject, Mem.setBytes, blockVolFree] using hok
   · simpa [Block.WritableBytes, Block.WritableAt, Mem.setBytes, Block.ConstAt, Block.isWritable] using hw
 
-/-- **Revealing addresses keeps every integer object's value** (it may
-make more readable: a revealed address can align a block, `BlkAligned`). -/
+/-- **Revealing addresses keeps every integer object's value** (a cell read
+in `m` reads the same in `m'`; revealing an address can only make a
+block's alignment hold, `BlkAligned.reveal`, so the converse need not). -/
 theorem cellValAt_revealMore {m m' : Mem} (h : Mem.RevealMore m m') {b : BlockId} {off n : Nat} {s : Bool}
-    {al : Nat} {v : Int} (hc : cellValAt m b off n s al = some v) : cellValAt m' b off n s al = some v :=
-  cellValAt_le (shapeLE_revealMore h b) hc
+    {al : Nat} {v : Int} (hv : cellValAt m b off n s al = some v) : cellValAt m' b off n s al = some v :=
+  cellValAt_le (shapeLE_revealMore h b) hv
 
 /-! ### Positions -/
 
@@ -449,8 +450,7 @@ theorem CpdL.not_redUB (h : CpdL X m lhs rhs o k ct tc fc b off n s al x y z kl)
     simp only [Option.some.injEq, Prod.mk.injEq] at ha'
     obtain ⟨rfl, rfl⟩ := ha'
     obtain ⟨rfl, rfl⟩ := resolve_at_inv (by simpa [Mem.norm] using hres)
-    have hc := hcell
-    replace hc := cellValAt_revealMore hrm hc
+    have hc := cellValAt_revealMore hrm hcell
     obtain ⟨blk, ints, hblk, hok, -, -⟩ := cellValAt_some hc
     cases hpk with
     | mk hb₀ _ _ hex =>

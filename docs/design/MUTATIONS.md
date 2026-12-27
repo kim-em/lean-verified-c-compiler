@@ -1103,7 +1103,10 @@ Two mutations cover what the move added to the target semantics:
 The linked-program model (`Target/X64/Link.lean`), the linked-image check
 (`Target/LinkCheck.lean`) and read-only data in the target semantics
 (`Image.readOnly`, `Loaded.readOnly`) are checked by
-`Target/LinkTests.lean`, which imports only the two linking modules.
+`Target/LinkTests.lean`. It imports `Target/LinkCheck.lean`,
+`Target/ImageRuns.lean` and the joint link's renaming
+(`Target/X64/DynLink.lean`, for the GOT slots' renaming test, #859)
+directly, and reaches `Target/X64/Link.lean` through them.
 `tgt-write-granted` follows the new text of `Image.perms`' `write`
 (mapped and not read-only) and still makes every write granted.
 Mutations of `dataDirOk`, `bssOk` and `pieceMapped` are not listed: the
@@ -6738,7 +6741,8 @@ a size), which no table `compOk` admits can tell apart.
 | `agg-b-copy-member-rec` | Frontend/Slice | copyTyOk: a member's type not checked (a member union is copied) | tests/lean/StructsTests `agg_assign_source` | not measured |
 | `agg-b-copy-arr-vol` | Frontend/Slice | copyTyOk: an array of volatile elements copied | tests/lean/StructsTests `agg_copy_ty` | not measured |
 | `agg-b-copy-arr-elem` | Frontend/Slice | copyTyOk: an array's element type not checked (an array of unions is copied) | tests/lean/StructsTests `agg_assign_source` | not measured |
-| `agg-b-copy-other` | Frontend/Slice | copyTyOk: any other type (`long double`; no fuel left) copied | tests/lean/StructsTests `agg_copy_ty` | not measured |
+| `agg-b-copy-other` | Frontend/Slice | copyTyOk: any other type (`long double`) copied | tests/lean/StructsTests `agg_copy_ty` | not measured |
+| `agg-b-copy-nofuel` | Frontend/Slice | copyTyOk: a structure met with no fuel left copied (`copyTyAt`'s `noFuel` refusal dropped) | VerifiedCC/Frontend/CopyTyKernelTests `kernel_nofuel` | KILLED (2026-12-26) |
 | `agg-b-copy-float` | Frontend/Slice | copyTyOk: a `float` member refused | tests/lean/StructsTests `agg_copy_ty` | not measured |
 | `agg-b-copy-double` | Frontend/Slice | copyTyOk: a `double` member refused | tests/lean/StructsTests `agg_copy_ty` | not measured |
 | `agg-b-copy-fuel` | Frontend/Slice | copyOk: fuel 1 | tests/lean/StructsTests `agg_assign_source` | not measured |
@@ -6828,6 +6832,18 @@ with their tests kept (adapted to the new premises).
 | `q5-c2-retinternal-any` | C/Step | Step.retInternal: a result returned in memory may be returned directly | C/SemTestsInternalMem `ret_mem_only` | not measured |
 | `q5-c2-asmconflict-tmps` | C/Step | Step.asmConflictTmpsUB: no conflict under a call's temporaries is undefined | C/SemTestsAsm `asm_conflict_tmps_ub` | not measured |
 | `q5-c2-asmconflict-def` | C/Step | ExprCont.asmConflict: no conflict seen under a call's temporaries | C/SemTestsAsm `asm_vol_rmw_read_conflict_tmps_ub` | not measured |
+
+## Quake Q5 PR C2-low-1b: calls returned in memory at statement position
+
+`Typed.stmt`'s `mem` flag admits `f(args);` and `x = f(args);` with a
+result returned in memory (`Typed.memStmt`); `Typed.check` pins it to
+`false` until the lowering simulates such calls. `CallStep.internalMem`
+asks the result object a consistent placement.
+
+| Mutation | Module | Change | Test | Kill |
+|---|---|---|---|---|
+| `q5-c2-internalmem-place` | C/Step | CallStep.internalMem: the result object needs no consistent placement | C/SemTestsInternalMem `call_mem_unplaced` | not measured |
+| `q5-c2low-typed-mem` | Frontend/Typed | Typed.stmt: a memory call statement is typed whatever `mem` | Progress/RetMemTests `unitM_mem` | not measured |
 
 ## Quake Q5 PR C1a-ii: a call out whose result is returned in memory
 
@@ -8781,7 +8797,14 @@ weekly on the hosted runner, never on the merge path).
 | `unproto-asm-msg` | Frontend/Slice | checkUnprotoCall: a direct call through an `__asm__`-labelled name gets the indirect message | tests/lean/IntakeTests `unproto_call_message` | not measured |
 | `knr-proto-accepted` | Frontend/Slice | checkFunction: a K&R definition of a function with a prototype is accepted | tests/lean/IntakeTests `unproto_function_checked` | not measured |
 | `knr-call-compat` | Frontend/Slice | unprotoCallOk: a call without a prototype need not match the definition's parameters | tests/lean/IntakeTests `unproto_call_checked` | not measured |
-| `knr-param-erase` | Frontend/Slice | checkFunction: without the floats flag, a K&R `float` parameter passed as a `double` loses its "passed with another type" refusal (`slice.function`; the declared `float` keeps its `slice.type`) | tests/lean/IntakeTests `unproto_param_passed` | not measured |
+| `knr-param-erase` | Frontend/Slice | checkFunction: without the floats flag, a K&R `float` parameter passed as a `double` loses its "passed with another type" refusal (`slice.function`; the declared `float` keeps its `slice.type`) | tests/lean/IntakeTests `unproto_param_passed` | KILLED (2026-12-25) |
+| `knr-vol-sigty-unvol` | Frontend/Slice | checkFunction: a K&R parameter's declared type is checked with its volatile qualifiers, so a K&R `volatile int` parameter is refused | tests/lean/VolFlipTests `vol_locals_admitted` | KILLED (2026-12-25) |
+| `knr-vol-sigty-diag` | Frontend/Slice | checkFunction: a refused K&R parameter's signature diagnostic names its type without volatile | tests/lean/VolFlipTests `vol_locals_refused` | KILLED (2026-12-25) |
+| `knr-vol-sigty-knronly` | Frontend/Slice | checkFunction: an unprototyped body not marked K&R has its parameters' signatures checked without volatile too | tests/lean/VolFlipTests `knr_vol_ast_controls` | KILLED (2026-12-25) |
+| `knr-vol-pass-unvol` | Frontend/Slice | checkFunction: a K&R definition's declared parameter type is compared with the received one with its volatile qualifiers, at both flags | tests/lean/VolFlipTests `vol_locals_admitted` | KILLED (2026-12-25) |
+| `knr-vol-pass-unvol-nofl` | Frontend/Slice | checkFunction: as `knr-vol-pass-unvol`, without the floats flag only | tests/lean/VolFlipTests `vol_locals_admitted` | KILLED (2026-12-25) |
+| `knr-vol-pass-unproto` | Frontend/Slice | checkFunction: a K&R body of a function with a prototype (refused) has its declared parameter types compared without volatile too, losing its received-type refusal | tests/lean/VolFlipTests `knr_vol_ast_controls` | KILLED (2026-12-25) |
+| `knr-vol-pass-knronly` | Frontend/Slice | checkFunction: every definition's declared parameter type is compared without volatile, prototyped ones included | tests/lean/VolFlipTests `knr_vol_ast_controls` | KILLED (2026-12-25) |
 | `knr-comp-roots` | Frontend/Slice | funRoots: a definition's roots come from its own type, so a K&R definition's parameters are no roots of `checkLinkReach` | tests/lean/StructsTests `enum_reach_knr` | not measured |
 | `knr-call-def-proto` | Frontend/Slice | unprotoCallOk: a call without a prototype of a definition whose type has one is accepted | tests/lean/IntakeTests `unproto_call_checked` | not measured |
 | `knr-call-undeclared` | Frontend/Slice | unprotoCallOk: a call without a prototype of a function the unit does not declare is accepted | tests/lean/IntakeTests `unproto_call_checked` | not measured |
@@ -9204,22 +9227,33 @@ cannot give their C meaning (`FnAddr`). Each mutation in the table
 changes one scan so that a construct it refused gets through, except
 `drv-folded-rem-compound`, `drv-fnaddr-direct-callee`,
 `drv-fnaddr-static`, `drv-fnaddr-declared-only` and
-`drv-fnaddr-link-defined`, which refuse what the scan accepted. Each is
-killed by the scan's case in tests/lean/DriverTests.lean. The
+`drv-fnaddr-link-defined`, which refuse what the scan accepted, and the
+two that change the driver's choice of the frontend's diagnostics
+rather than a scan: `drv-provenance-diag-fallback`, which lets a unit
+the text's own lexing refuses through, and `drv-provenance-diag-dropped`,
+which drops the diagnostics' columns in the file (leaving those in the
+preprocessed text) and macro notes and the
+refusal of a system header's escape used in the program. Each is
+killed by the scan's case in tests/lean/DriverTests.lean (those two by
+the diagnostic-selection case). The
 function-address scans were tested through the driver's entry points
 (tests/run.sh, tests/driver/frozen-ast.sh, the differential harness),
 but no Lean declaration tested them directly, so `fn_addr_scans` was
 added for their mutations. The table's mutations were registered
 and run once on the PR that added this section, except
 `drv-fnaddr-inline-only` and `drv-fnaddr-unbound`, added with PR #1336
-and run there, and `drv-delimited-ucn-operand`, added with the
-lean-c-frontend bump to `ec2bbf49` and run there. The scans of `Driver/GnuFold.lean`
+and run there, `drv-delimited-ucn-operand`, added with the
+lean-c-frontend bump to `ec2bbf49` and run there, and
+`drv-provenance-diag-fallback` and `drv-provenance-diag-dropped`, added
+with the bump to `d52be3b9` and run there. The scans of `Driver/GnuFold.lean`
 (`driver.alignof-function`, `driver.alignof-assign`, kept by #1135's
 PR 2) have no registered mutation yet.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
 | `drv-delimited-ucn-operand` | Driver/Frontend | delimitedUcnOperand?: a -D or -U operand with a delimited or named universal character name is not refused (a -U can leave the -D's macro defined) | tests/lean/DriverTests `delimited_ucn_operands` | not measured |
+| `drv-provenance-diag-fallback` | Driver/Frontend | frontendSliceFull: the diagnostics with the text's provenance are taken even when only the text's own reject (a unit the text's own lexing refuses is accepted) | tests/lean/DriverTests `escape_diagnostics_provenance` | not measured |
+| `drv-provenance-diag-dropped` | Driver/Frontend | frontendSliceFull: the diagnostics with the text's provenance are never taken (a macro-produced escape error is at its column in the preprocessed text, and a system header's escape used in the program is accepted) | tests/lean/DriverTests `escape_diagnostics_provenance` | not measured |
 | `drv-case-range-ellipsis` | Driver/CaseRange | CaseRange.isRange: a `...` at depth 0 does not make a case label a GNU range | tests/lean/DriverTests `case_ranges` | not measured |
 | `drv-bool-init-ident` | Driver/BoolInit | BoolInit.boolOk: an identifier is on the `_Bool` initialiser allowlist | tests/lean/DriverTests `bool_init_ptrs` | not measured |
 | `drv-folded-rem-compound` | Driver/FoldedRem | FoldedRem.exprRems: a kept `%=` node is not recorded, so its token is refused as folded | tests/lean/DriverTests `folded_rems` | not measured |
@@ -9476,7 +9510,7 @@ The line rows of a compiled unit (`VerifiedCCSpec/Target/X64/LineRows.lean`)
 and the driver's check that the debug sections carry them
 (`Driver/DebugRead.lean`, docs/TRUST.md, *The line rows read back*).
 Six mutations change the model rows, their section or the lookup.
-Thirty-seven change the
+Thirty-eight change the
 decoder or the verdict: an opcode's arithmetic, the file entries and
 directory 0 GNU `as` writes, a refusal of what the producer never
 writes, a relocation check, or one of the comparisons and ownership
@@ -9529,3 +9563,4 @@ or tests/lean/DriverTests.lean. Registered and run on the PR.
 | `dr-scan-start` | Driver/DebugRead | lineRanges: the address register's initial 0 unknown in a linked file | DriverTests `linerows_copies` | not measured |
 | `dr-placements-distinct` | Driver/DebugRead | verdict: two placements of lean-cc code at one address accepted | DriverTests `linerows_copies` | not measured |
 | `dr-touch` | Driver/DebugRead | verdict: only a table starting at a placement touches the code | DriverTests `linerows_copies` | not measured |
+| `dr-root-reloc` | Driver/DebugRead | fieldAt: a relocatable object's root entry read with an unrelocated offset into another debug section (issue #1662) | DriverTests `root_relocs` | not measured |

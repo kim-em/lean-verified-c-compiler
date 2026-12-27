@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.IR.Instr
 import VerifiedCC.IR.Pos
+import VerifiedCC.IR.Dbg
 import LeanCFrontend.Ast.Program
 
 /-!
@@ -343,10 +344,13 @@ structure Func where
   rows before the first positioned code, the prologue). No semantics
   reads it. -/
   declPos : Option LinePos := none
+  /-- The variable table and scope tree (`IR/Dbg.lean`, milestone 11
+  D2b1a), over `body`'s nodes in pre-order. No semantics reads it. -/
+  dbg : DbgInfo := {}
   deriving Repr
 
-/-- The function without its positions. -/
-def Func.erasePos (f : Func) : Func := { f with pos := [], declPos := none }
+/-- The function without its positions and debug tables. -/
+def Func.erasePos (f : Func) : Func := { f with pos := [], declPos := none, dbg := {} }
 
 /-- The parameters' types, in the order of the arguments: the temp entry
 parameter's (`resTys`), then the slot parameters'. -/
@@ -511,7 +515,7 @@ def _root_.VerifiedCC.IR.Instr.slotRefs : Instr → List SlotId
   | .ptrDiffDyn _ p q st => p.slotRefs ++ q.slotRefs ++ st.slotRefs
   | .aload _ p _ _ _ => p.slotRefs
   | .astore p v _ _ | .armw _ _ p v _ _ _ => p.slotRefs ++ v.slotRefs
-  | .afence _ => []
+  | .afence _ | .asfence _ => []
   | .vaStart p | .vaEnd p | .vaArg _ p _ => p.slotRefs
   | .bfload _ p _ _ => p.slotRefs
   | .bfstore p v _ _ _ => p.slotRefs ++ v.slotRefs
@@ -538,7 +542,7 @@ def _root_.VerifiedCC.IR.Instr.temps : Instr → List (Nat × Sty)
   | .aload (t := t) x p _ _ _ => (x.idx, t) :: p.temps
   | .astore p v _ _ => p.temps ++ v.temps
   | .armw (t := t) _ x p v _ _ _ => (x.idx, t) :: p.temps ++ v.temps
-  | .afence _ => []
+  | .afence _ | .asfence _ => []
   | .vaStart p | .vaEnd p => p.temps
   | .vaArg (t := t) x p _ => (x.idx, t) :: p.temps
   | .bfload (w := w) (s := s) x p _ _ => (x.idx, .int w s) :: p.temps

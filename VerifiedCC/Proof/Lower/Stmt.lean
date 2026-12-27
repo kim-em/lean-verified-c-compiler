@@ -630,18 +630,18 @@ theorem ret_notComp_of_typed {Y : Typed.Ctx} {ret : QualType} {e : Ast.Expr} {fl
 the other arm needs a result type of the slices. For a union, or a
 structure of at most 16 bytes, `Typed.retMem` needs `C.retInMem`, which
 fails, so such a return is not typed at all. -/
-theorem typed_retMem_of_comp {Y : Typed.Ctx} {ret : QualType} {e : Ast.Expr} {fl vo : Bool}
-    (h : Typed.stmt Y ret (.ret (some e)) fl false vo = true) {k : Nat} (hk : ret.ty = .composite k) :
+theorem typed_retMem_of_comp {Y : Typed.Ctx} {ret : QualType} {e : Ast.Expr} {fl vo am : Bool}
+    (h : Typed.stmt Y ret (.ret (some e)) fl false vo am = true) {k : Nat} (hk : ret.ty = .composite k) :
     Typed.retMem Y ret e = true := by
   have h1 : Slice.QualType.sliceAt? Y.P.enums vo ret = none := sliceAt_comp hk
   have h2 : Slice.QualType.flt? ret = none := by
     revert hk; obtain ⟨t, q, a⟩ := ret; intro hk; simp only [QualType.ty] at hk; subst hk; rfl
   cases fl
-  · have : (Typed.expr Y e false false vo && (Slice.QualType.sliceAt? Y.P.enums vo ret).isSome &&
+  · have : (Typed.expr Y e false false vo am && (Slice.QualType.sliceAt? Y.P.enums vo ret).isSome &&
         Typed.tyOf Y.P.enums e vo == Slice.QualType.sliceAt? Y.P.enums vo ret || Typed.retMem Y ret e) = true := by
       cases vo <;> simp only [Typed.stmt] at h <;> exact h
     simpa [h1] using this
-  · have : (Typed.expr Y e true false vo && ((Slice.QualType.sliceAt? Y.P.enums vo ret).isSome || (Slice.QualType.flt? ret).isSome) &&
+  · have : (Typed.expr Y e true false vo am && ((Slice.QualType.sliceAt? Y.P.enums vo ret).isSome || (Slice.QualType.flt? ret).isSome) &&
         Typed.sameVal Y.P.enums e.ty ret vo || Typed.retMem Y ret e) = true := by
       cases vo <;> simp only [Typed.stmt] at h <;> exact h
     simpa [h1, h2] using this
@@ -678,8 +678,7 @@ theorem stmt_succ {Y : Typed.Ctx} {ret : QualType} {sret : Option Sty} {fl : Boo
         fun r ⟨k₁, k₂, k₃, k₄, k₅, k₆⟩ => ⟨k₁, by rw [k₂, h₅]; simp [Typed.blockVars], by rw [k₃, h₂]; simp [nlabels],
           by rw [h₆] at k₄; simpa [Typed.gotoNames] using k₄, by rw [k₅, h₃]; simp [Typed.caseRanges], k₆⟩
     · rename_i hv
-      rw [Progress.typed_stmt_expr_none hv] at h
-      exact Succ.mono (succ_exprStmt hc h) fun r h' => SOk.of_stOk h' rfl rfl rfl
+      exact Succ.mono (succ_exprStmt hc (typed_stmt_expr_noMem hv h)) fun r h' => SOk.of_stOk h' rfl rfl rfl
   | X, .init x steps, _, _, hc, _, h, _, hla, hgo => by
     simp only [Typed.stmt] at h
     split at h

@@ -24,7 +24,9 @@ state has none.
   candidates' facts follow the analysis's transfer (`candOK_op` and the
   others of `Proof/Opt/PromoteFlow.lean`, with `Proof.Opt.proj_stepC`),
   an edge's by the block's state implying its target's
-  (`Proof.Opt.flow_spec`), a callee's from the entry's empty state; its
+  (`Proof.Opt.flow_specP`), a callee's from the entry's state (a
+  parameter candidate's bits set, from the prologue's facts, `EntryP`;
+  every other clear); its
   claims by `claimsAt_next`, `claimsAt_edge` and `claimsAt_entry`.
 * A suspended activation's candidates' instances are untouched by the
   step (`Keep`): none is the running activation's (`slot_owned`), none is
@@ -32,7 +34,7 @@ state has none.
   shared with the environment.
 
 The tracking constrains nothing the execution chooses: every step has
-one, given only that the records number the source's activations
+one, given that the records number the source's activations and `hEn`
 (`trk_total`), so every execution from a state with the invariant,
 `Prune.Inv` and `Bridge.LiveOwner.LO`, under `SymBelow` of the symbols'
 blocks and `hEn`, is tracked (`trkStar_of_star`), and all three hold
@@ -63,6 +65,12 @@ rewrite and on its candidates' temporaries. -/
 def PromAgree (f : Func) (t t' : Trk) : Prop :=
   t'.rw = t.rw ∧ ∀ c ∈ (selection f).cands, t'.temps (pT f c) = t.temps (pT f c)
 
+/-- **A callee's record at its entry**: when it runs the rewrite, its
+parameter candidates' facts after the prologue (`ParOK`: the prologue
+has loaded each one's slot into its temporary). -/
+def EntryP (m : Mem) (a : Cfg.Act) (t : Trk) : Prop :=
+  t.rw = true → ∀ c ∈ (selection a.fn).cands, c.par = true → ParOK m a t.temps c
+
 /-- **How the activations' records move** with a step of the input from
 `s` with records `ts` to `s'` with `ts'`, for rewritten and unrewritten
 activations alike:
@@ -70,27 +78,28 @@ activations alike:
   rewrite, sets its candidate temporaries as the raw rewrite does
   (`certT`); an unrewritten record's temporaries are unconstrained;
 * a call pushes a record for the callee, running the rewrite as the pass
-  chose (`En`);
+  chose (`En`), its parameter candidates' temporaries as the prologue
+  sets them (`EntryP`);
 * an edge, a return into a caller of the units (rewritten or not) and an
   external call's return keep the surviving record's flag and candidate
   temporaries (`PromAgree`; the others may change);
 * a return out drops the returning activation's record, an external
   call keeps it (its caller's, pending);
 * a callback (waiting to running, same stack) pushes a fresh record with
-  the pass's flag; idle and the environment's other steps keep the
+  the pass's flag, as a call does; idle and the environment's other steps keep the
   records; a terminal state has none. -/
 def TrkTemps (En : Nat → Func → Bool) (gs : List Cfg.Unit) : Cfg.State → List Trk → Cfg.State → List Trk → Prop
-  | .run (ins :: _) _ a stk _, t :: tr, .run _ _ a' stk' _, t' :: tr' =>
+  | .run (ins :: _) _ a stk _, t :: tr, .run _ _ a' stk' m', t' :: tr' =>
     if stk'.length = stk.length then
       tr' = tr ∧ t'.rw = t.rw ∧ (t.rw = true → ∀ c ∈ (selection a.fn).cands,
         t'.temps (pT a.fn c) = certT a.fn (selection a.fn).claims c (a.ctx gs) a.temps t.temps ins)
-    else tr' = t :: tr ∧ t'.rw = En a'.unit a'.fn
+    else tr' = t :: tr ∧ t'.rw = En a'.unit a'.fn ∧ EntryP m' a' t'
   | .run [] (.ret ..) _ _ _, _ :: t :: tr, .run _ _ a' _ _, t' :: tr' => tr' = tr ∧ PromAgree a'.fn t t'
   | .run [] _ a _ _, t :: tr, .run _ _ _ _ _, t' :: tr' => tr' = tr ∧ PromAgree a.fn t t'
   | .run (_ :: _) _ _ _ _, ts, .wait _ _, ts' => ts' = ts
   | .run [] _ _ _ _, ts, .wait _ _, ts' => ts' = ts.tail
-  | .wait stk _, ts, .run _ _ a' stk' _, ts' =>
-    if stk'.length = stk.length then ∃ t', ts' = t' :: ts ∧ t'.rw = En a'.unit a'.fn
+  | .wait stk _, ts, .run _ _ a' stk' m', ts' =>
+    if stk'.length = stk.length then ∃ t', ts' = t' :: ts ∧ t'.rw = En a'.unit a'.fn ∧ EntryP m' a' t'
     else ∃ t tr t', ts = t :: tr ∧ ts' = t' :: tr ∧ PromAgree a'.fn t t'
   | .wait _ _, ts, .wait _ _, ts' => ts' = ts
   | _, _, _, ts' => ts' = []
@@ -260,7 +269,7 @@ theorem cand_inj {f : Func} {c : Cand} (hc : c ∈ (selection f).cands) :
 
 theorem cand_nf {f : Func} {c : Cand} (hc : c ∈ (selection f).cands) : c.ty.isFlt = false :=
   have hsel := selection_cands hc
-  accessTy_nf (Proof.Opt.cand_spec hsel (Proof.Opt.cand_mem hsel hc)).2.2.2.2.2
+  accessTy_nf (Proof.Opt.cand_specP hsel (Proof.Opt.cand_mem hsel hc)).2.2.2.2.2.2
 
 /-- **The facts after an instruction**, from each candidate's transfer. -/
 theorem flowAt_step {m m' : Mem} {a a' : Cfg.Act} {ρt ρt' : Cfg.Temps} {l : IR.Label} {blk : Cfg.Block} {i : Nat}
@@ -511,7 +520,7 @@ theorem flow_dynAlloc (hS : SymBelow gs n₀) {s : SlotId} {n : Expr .size} {dim
                             live := (allocDyn m sz (.object true) ty).2 :: a.live }) hS hI rfl rfl rfl rfl
     (fun _ _ _ _ _ _ _ _ c hc _ _ hρ _ hp => by
       have hsel := selection_cands hc
-      have hnd := (Proof.Opt.cand_spec hsel (Proof.Opt.cand_mem hsel hc)).2.2.1
+      have hnd := (Proof.Opt.cand_specP hsel (Proof.Opt.cand_mem hsel hc)).2.2.1
       have hne : c.slot ≠ s := fun e => hnd (e ▸ Priv.dynDecl_dynIds hd)
       refine candOK_allocNew ?_ ?_ (fun b hb => (run_privAt hS hI hc hb).2) ?_ hp
       · rfl
@@ -587,7 +596,7 @@ theorem flow_edge {term : Term} {a a' : Cfg.Act} {stk : List Cfg.Frame} {m : Mem
     have hcm := Proof.Opt.cand_mem hsel hc
     have h := hC c hc
     rw [List.take_of_length_le (Nat.le_refl _), Proof.Opt.proj_foldl (cand_inj hc)] at h
-    have himp := (Proof.Opt.flow_spec hsel hcm).2 (l, blk) (Func.block_mem hb) e.target
+    have himp := (Proof.Opt.flow_specP hsel hcm).2 (l, blk) (Func.block_mem hb) e.target
       (List.mem_map_of_mem he')
     simp only [List.take_zero, List.foldl_nil]
     exact (h.imp himp).keep rfl rfl (hag c hc) fun b _ => Keep.refl b m
@@ -632,11 +641,12 @@ theorem flow_branch {w : Bits} {sg : Bool} {c : Expr (.int w sg)} {et ef : Edge}
 
 /-! ### Calls and returns -/
 
-/-- **A started activation's tracking**: at its entry, where no
-candidate's bit is set and no claimed temporary is in scope. -/
+/-- **A started activation's tracking**: at its entry, where only a
+parameter candidate's bits are set, its facts those of the prologue
+(`EntryP`), and no claimed temporary is in scope. -/
 theorem callee_flow {a : Cfg.Act} (hEn : En a.unit a.fn = true → SsaIntF a.fn) {eb : Cfg.Block}
     (heb : a.fn.block a.fn.entry = some eb) {t : Trk} (hpt : t.pt = (a.fn.entry, 0))
-    (hrw : t.rw = En a.unit a.fn) (m : Mem) : ActFlow En m ⟨a, eb.body, eb.term, none⟩ t := by
+    (hrw : t.rw = En a.unit a.fn) (m : Mem) (hP : EntryP m a t) : ActFlow En m ⟨a, eb.body, eb.term, none⟩ t := by
   obtain ⟨pt, rw, ρt⟩ := t
   simp only at hpt hrw
   subst hpt hrw
@@ -646,8 +656,11 @@ theorem callee_flow {a : Cfg.Act} (hEn : En a.unit a.fn = true → SsaIntF a.fn)
   refine ⟨hss, ⟨eb, heb, fun c hc => ?_⟩, claimsAt_entry hss.ok⟩
   have hsel := selection_cands hc
   simp only [List.take_zero, List.foldl_nil]
-  rw [(Proof.Opt.flow_spec hsel (Proof.Opt.cand_mem hsel hc)).1]
-  exact CandOK.zero _ _ _ _
+  rw [(Proof.Opt.flow_specP hsel (Proof.Opt.cand_mem hsel hc)).1]
+  cases hp : c.par
+  · exact CandOK.zero _ _ _ _
+  · obtain ⟨b, v, hb, ho, hh, hρ⟩ := hP hr c hc hp
+    exact ⟨fun _ => ⟨b, hb, ho⟩, fun _ => ⟨b, v, hb, ho, hh, hρ⟩⟩
 
 /-- **A caller suspended at its call keeps its tracking** (its point at
 the call, its state read after it: a call changes no candidate's bits),
@@ -750,7 +763,7 @@ theorem flow_call (hS : SymBelow gs n₀) (hEn : ∀ u sym f, Cfg.funcIn gs u sy
       | cons t' tr' =>
         simp only [List.map_cons, List.cons.injEq] at hpts
         simp only [TrkTemps, List.length_cons, Nat.succ_ne_self, ite_false] at htemps
-        obtain ⟨rfl, hrw⟩ := htemps
+        obtain ⟨rfl, hrw, hP⟩ := htemps
         have hk : ∀ b, b < m.next → Keep b m _ := fun b hb =>
           (Keep.bindParams hB hb).trans
             (Keep.vaEntry hV (Nat.lt_of_lt_of_le hb (Bridge.LiveOwner.bindParams hB).1.next))
@@ -758,7 +771,7 @@ theorem flow_call (hS : SymBelow gs n₀) (hEn : ∀ u sym f, Cfg.funcIn gs u sy
         apply flowSound_iff.mpr
         simp only [codesOf, List.map_cons]
         refine .cons ?_ (.cons hC hR)
-        exact callee_flow (hEn _ _ _ hf) (by exact heb) (by exact hpts.1) (by exact hrw) _
+        exact callee_flow (hEn _ _ _ hf) (by exact heb) (by exact hpts.1) (by exact hrw) _ hP
     | external _ _ _ _ _ _ _ h1 _ h2 h3 =>
       simp only [TrkTemps] at htemps
       subst htemps
@@ -883,12 +896,12 @@ theorem flow_callIn {stk : List Cfg.Frame} {m : Mem} {A : Nat → Prop}
   simp only [codesOf] at hF
   obtain ⟨hpts, htemps⟩ := hT
   simp only [TrkTemps, Proof.Ssa.length_recordEv, ite_true] at htemps
-  obtain ⟨t', rfl, hrw⟩ := htemps
+  obtain ⟨t', rfl, hrw, hP⟩ := htemps
   simp only [Ssa.adv, Proof.Ssa.length_recordEv, ite_true, List.map_cons, List.cons.injEq] at hpts
   apply flowSound_iff.mpr
   simp only [codesOf]
   rw [frameCode_recordEv]
-  exact .cons (callee_flow hEn heb hpts.1 hrw _) (hF.mono_mem fun x hx t hA => hA.keep (hk x hx))
+  exact .cons (callee_flow hEn heb hpts.1 hrw _ hP) (hF.mono_mem fun x hx t hA => hA.keep (hk x hx))
 
 /-- **The environment's operations during an external call keep the
 tracking.** -/
@@ -1019,14 +1032,48 @@ theorem trk_same {ins : Inst} {body body' : List Inst} {term term' : Term} {a a'
     · simp only [TrkTemps, hlen, ite_true]
       exact ⟨by trivial, by trivial, fun _ c hc => setP_pT hc⟩
 
+/-- **A callee's temporaries at its entry, as the prologue sets them**:
+given its parameter candidates' instances' facts, the temporaries with
+each one's temporary set to its value rounded meet `ParOK`. -/
+theorem entry_temps {m : Mem} {a : Cfg.Act}
+    (h : ∀ c ∈ (selection a.fn).cands, c.par = true → ∃ b v, a.slots c.slot = some b ∧ LiveObj m b ∧
+      SlotHolds m b c.ty v) :
+    ∃ ρ, ∀ c ∈ (selection a.fn).cands, c.par = true → ParOK m a ρ c := by
+  classical
+  let P : Cand → Val → Prop := fun c v => ∃ b, a.slots c.slot = some b ∧ LiveObj m b ∧ SlotHolds m b c.ty v
+  refine ⟨setP a.fn (fun c => if hx : ∃ v, P c v then Proof.Opt.roundVal c.ty (Classical.choose hx) else .undef)
+    Temps.init, fun c hc hp => ?_⟩
+  obtain ⟨b₀, v₀, hb₀, ho₀, hh₀⟩ := h c hc hp
+  have hx : ∃ v, P c v := ⟨v₀, b₀, hb₀, ho₀, hh₀⟩
+  obtain ⟨b, hb, ho, hh⟩ := Classical.choose_spec hx
+  refine ⟨b, Classical.choose hx, hb, ho, hh, ?_⟩
+  show setP a.fn _ Temps.init (pT a.fn c) = _
+  rw [setP_pT hc]
+  simp only [hx, ↓reduceDIte]
+
+/-- A record for a callee entered by a step, meeting `EntryP`, given its
+parameter candidates' instances' facts when it runs the rewrite. -/
+theorem entry_rec {m : Mem} {a : Cfg.Act}
+    (h : En a.unit a.fn = true → ∀ c ∈ (selection a.fn).cands, c.par = true → ∃ b v, a.slots c.slot = some b ∧
+      LiveObj m b ∧ SlotHolds m b c.ty v) :
+    ∃ ρ, EntryP m a ⟨(a.fn.entry, 0), En a.unit a.fn, ρ⟩ := by
+  cases hE : En a.unit a.fn with
+  | false => exact ⟨Temps.init, fun h => by simp at h⟩
+  | true =>
+    obtain ⟨ρ, hρ⟩ := entry_temps (h hE)
+    exact ⟨ρ, fun _ => hρ⟩
+
 theorem trk_push {ins : Inst} {body body' : List Inst} {term term' : Term} {a a' : Cfg.Act}
-    {stk stk' : List Cfg.Frame} {m m' : Mem} {t : Trk} {tr : List Trk} (hlen : stk'.length ≠ stk.length) :
+    {stk stk' : List Cfg.Frame} {m m' : Mem} {t : Trk} {tr : List Trk} (hlen : stk'.length ≠ stk.length)
+    (hP : En a'.unit a'.fn = true → ∀ c ∈ (selection a'.fn).cands, c.par = true → ∃ b v, a'.slots c.slot = some b ∧
+      LiveObj m' b ∧ SlotHolds m' b c.ty v) :
     ∃ ts', TrkStep En gs (.run (ins :: body) term a stk m) (t :: tr) (.run body' term' a' stk' m') ts' := by
   obtain ⟨⟨l, i⟩, rw, ρ⟩ := t
-  refine ⟨⟨(a'.fn.entry, 0), En a'.unit a'.fn, ρ⟩ :: ⟨(l, i), rw, ρ⟩ :: tr, ?_, ?_⟩
+  obtain ⟨ρ', hρ'⟩ := entry_rec hP
+  refine ⟨⟨(a'.fn.entry, 0), En a'.unit a'.fn, ρ'⟩ :: ⟨(l, i), rw, ρ⟩ :: tr, ?_, ?_⟩
   · simp [Ssa.adv, hlen]
   · simp only [TrkTemps, hlen, ite_false]
-    exact ⟨by trivial, by trivial⟩
+    exact ⟨by trivial, by trivial, hρ'⟩
 
 theorem trk_jump {e : Edge} {body' : List Inst} {term' : Term} {a a' : Cfg.Act} {stk stk' : List Cfg.Frame}
     {m m' : Mem} {t : Trk} {tr : List Trk} :
@@ -1041,17 +1088,22 @@ theorem trk_branch {w : Bits} {sg : Bool} {c : Expr (.int w sg)} {et ef : Edge} 
     by simp [TrkTemps, PromAgree]⟩
 
 theorem trk_callIn {stk stk' : List Cfg.Frame} {m m' : Mem} {body' : List Inst} {term' : Term} {a' : Cfg.Act}
-    {ts : List Trk} (hlen : stk'.length = stk.length) :
+    {ts : List Trk} (hlen : stk'.length = stk.length)
+    (hP : En a'.unit a'.fn = true → ∀ c ∈ (selection a'.fn).cands, c.par = true → ∃ b v, a'.slots c.slot = some b ∧
+      LiveObj m' b ∧ SlotHolds m' b c.ty v) :
     ∃ ts', TrkStep En gs (.wait stk m) ts (.run body' term' a' stk' m') ts' := by
-  refine ⟨⟨(a'.fn.entry, 0), En a'.unit a'.fn, fun _ => .undef⟩ :: ts, ?_, ?_⟩
+  obtain ⟨ρ', hρ'⟩ := entry_rec hP
+  refine ⟨⟨(a'.fn.entry, 0), En a'.unit a'.fn, ρ'⟩ :: ts, ?_, ?_⟩
   · simp [Ssa.adv, hlen]
   · simp only [TrkTemps, hlen, ite_true]
-    exact ⟨_, rfl, rfl⟩
+    exact ⟨_, rfl, rfl, hρ'⟩
 
-/-- **Every step has a tracking** (`TrkStep`), given only that the
-records are as many as the activations: the tracking constrains nothing
+/-- **Every step has a tracking** (`TrkStep`), given that the records
+are as many as the activations and `hEn` (a callee's SSA form, for a
+parameter candidate's entry facts, `entry_par`): the tracking constrains nothing
 the execution chooses (`trkStar_of_star` for a whole execution). -/
-theorem trk_total {E : EnvSpec} {log : List Event} {s s' : Cfg.State} {l : Option Event}
+theorem trk_total (hEn : ∀ u sym f, Cfg.funcIn gs u sym = some f → En u f = true → SsaIntF f) {E : EnvSpec}
+    {log : List Event} {s s' : Cfg.State} {l : Option Event}
     (hs : Cfg.Step instrSem gs E log s l s') {ts : List Trk} (hl : (codesOf s).length = ts.length) :
     ∃ ts', TrkStep En gs s ts s' ts' := by
   cases hs with
@@ -1068,7 +1120,13 @@ theorem trk_total {E : EnvSpec} {log : List Event} {s s' : Cfg.State} {l : Optio
     | cons t tr =>
       obtain ⟨⟨l, i⟩, rw, ρ⟩ := t
       cases hc with
-      | internal => exact trk_push (by simp)
+      | internal _ _ _ _ _ _ hf _ hvs hB hV _ =>
+        refine trk_push (by simp) fun hE c hc hp => ?_
+        obtain ⟨b, v, hb, ho, hh⟩ := entry_par (hEn _ _ _ hf hE).ok hB
+          (fun v hv => hvs v (Priv.slotArgs_mem (Priv.namedArgs_mem hv))) hc hp
+        have hlt : b < _ := (Priv.bindParams_slots hB).2 _ b hb |>.elim (fun h => by cases h) (·.2.2)
+        have hk := Keep.vaEntry hV hlt
+        exact ⟨b, v, hb, liveObj_keep hk ho, slotHolds_keep hk hh⟩
       | external => exact ⟨⟨(l, i), rw, ρ⟩ :: tr, by simp [Ssa.adv], by simp [TrkTemps]⟩
       | placeRefused => exact ⟨[], by simp [Ssa.adv], by simp [TrkTemps]⟩
   | jump =>
@@ -1101,7 +1159,10 @@ theorem trk_total {E : EnvSpec} {log : List Event} {s s' : Cfg.State} {l : Optio
       · simp [Ssa.adv]
       · simp only [TrkTemps, List.length_cons, Nat.ne_of_lt (Nat.lt_succ_self _), ite_false]
         exact ⟨_, _, _, rfl, rfl, rfl, fun _ _ => rfl⟩
-  | callIn => exact trk_callIn (Proof.Ssa.length_recordEv _ _)
+  | callIn _ ht _ hO hB _ _ =>
+    obtain ⟨_, _, _, _, _, _, _, _, hf, _⟩ := ht
+    exact trk_callIn (Proof.Ssa.length_recordEv _ _) fun hE c hc hp =>
+      entry_par (hEn _ _ _ hf hE).ok hB (fun v hv => Proof.Opt.ofAbiList_not_indet hO v (Priv.slotArgs_mem hv)) hc hp
   | envIdle => exact ⟨ts, by simp [Ssa.adv], by simp [TrkTemps]⟩
   | envStep => exact ⟨ts, by simp [Ssa.adv], by simp [TrkTemps]⟩
   | _ => exact ⟨[], by simp [Ssa.adv], by simp [TrkTemps]⟩
@@ -1119,7 +1180,7 @@ theorem trkStar_of_star (hS : SymBelow gs n₀) (hEn : ∀ u sym f, Cfg.funcIn g
   induction h generalizing ts with
   | refl => exact ⟨ts, .refl⟩
   | step h₁ _ ih =>
-    obtain ⟨ts₁, hT⟩ := trk_total (En := En) h₁.1 hI.flow_sound.1
+    obtain ⟨ts₁, hT⟩ := trk_total (En := En) hEn h₁.1 hI.flow_sound.1
     have hL' := Bridge.LiveOwner.lo_step h₁.1 hL
     obtain ⟨ts', h'⟩ := ih (Prune.step_inv hc h₁.1) hL' (inv_step hS hEn h₁.1 hc hL' hI hT)
     exact ⟨ts', .step h₁ hT h'⟩

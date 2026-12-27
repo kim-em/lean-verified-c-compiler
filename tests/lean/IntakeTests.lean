@@ -1115,11 +1115,11 @@ unit's verdict see `Slice.intake`. For an automatic array's `InitStep.string` se
   == some ([some 0], (false, true))
 -- The wide case (C17 6.7.9p15): the same refusal.
 #guard ids? "int f(void) { volatile unsigned short s[3] = u\"ab\"; return 0; }" ==
-  some ["slice.volatile", "slice.volatile"]
+  some ["slice.volatile"]
 -- The initialiser's refusal is reported at the declaration (its `loc`),
 -- not at the statement before it.
 #guard (elab? "int f(void) {\n  int n = 0;\n  n++;\n  volatile char s[3] = \"ab\";\n  return n;\n}").map
-  (fun p => ((check p).toList.filter (·.id == "slice.volatile")).map (·.loc.map (·.line))) == some [some 4, some 4]
+  (fun p => ((check p).toList.filter (·.id == "slice.volatile")).map (·.loc.map (·.line))) == some [some 4]
 -- So is a zero step's (the implicit zero of the rows `m`, C17 6.7.9p21).
 #guard (elab? "struct S { char m[2][4]; int n; };\nint f(void) {\n  int k = 0;\n  k++;\n  struct S s = { .n = 1 };\n  return k;\n}").map
   (fun p => let l := ((check p).toList.filter (·.id == "slice.init")).map (·.loc.map (·.line))
@@ -4822,7 +4822,7 @@ theorem redecl_shape_checked :
 -- (a qualifier, an attribute) is refused by its own checks, not as
 -- differing in having a prototype (`checkProtoParams`).
 #guard anyMsg? "void f(volatile int p) { (void)p; }" "differ in having a prototype" == some false
-#guard (ids? "void f(volatile int p) { (void)p; }").map (·.contains "slice.volatile") == some true
+#guard ids? "void f(volatile int p) { (void)p; }" == some []
 #guard anyMsg? "void f(volatile double p) { (void)p; }" "differ in having a prototype" == some false
 #guard (ids? "void f(volatile double p) { (void)p; }").map (·.contains "slice.volatile") == some true
 #guard anyMsg? "typedef int A __attribute__((aligned(8))); void f(A p) { (void)p; }" "differ in having a prototype" == some false
@@ -6664,8 +6664,8 @@ theorem retmem_return_guard : True := by
 #guard resultRefused? "typedef enum { qfalse, qtrue } qboolean; struct S { qboolean b; long a, c; }; struct S f(long x) { struct S s; s.b = qtrue; s.a = x; s.c = x; return s; }" == some false
 #guard ids? "typedef enum { qfalse, qtrue } qboolean; typedef float vec3_t[3]; typedef struct { vec3_t normal; float dist; unsigned char type, signbits, pad[2]; } mplane_t; typedef struct { qboolean allsolid, startsolid, inopen, inwater; float fraction; vec3_t endpos; mplane_t plane; void *ent; } trace_t; trace_t g(int k) { trace_t t; t.allsolid = qtrue; t.fraction = 1.0f; t.ent = 0; return t; }" == some []
 #guard resultRefused? (s24 ++ "struct S f(long x) { struct S s; s.a = x; s.b = x; s.c = x; return s; }") == some false
--- a volatile parameter (`slice.volatile`, the parameter's own refusal);
-#guard (ids? (s24 ++ "struct S f(volatile long x) { struct S s; s.a = x; s.b = x; s.c = x; return s; }")) == some ["slice.volatile"]
+-- a volatile parameter (admitted since the third volatile flip);
+#guard (ids? (s24 ++ "struct S f(volatile long x) { struct S s; s.a = x; s.b = x; s.c = x; return s; }")) == some []
 -- a return of another expression (#1359), refused at the operand: a
 -- global, a volatile local, a call;
 #guard ids? (s24 ++ "struct S g; struct S f(long x) { return g; }") == some ["slice.type"]

@@ -174,16 +174,18 @@ theorem callsOut_selFunc (opt : List Rules.Rule) (cb : Bool) (f : Cfg.Func) (h :
   exact callsOut_prepare (List.mem_cons_of_mem _ hk)
     (by rw [Select.selBlock_body]; exact List.mem_append_left _ (hk' i hi)) ho
 
-/-- **Emission's frame is well formed for the function** with no dynamic
-allocation (header size 8) whose slot identifiers are distinct and whose
+/-- **Emission's frame is well formed for the function** whose header,
+under the profile `P`, is 8 bytes (`f.headerSize P = 8`: at x86-64's
+profile, a function with no dynamic allocation), whose slot identifiers
+are distinct and whose
 slots' alignments divide 16: the frame of any machine function `mf` with
 the function's slots (its selection, after register allocation),
 whatever its registers, that has the outgoing area if the function may
 call out. -/
 theorem frameOf_wf (f : Cfg.Func) (mf : Mx.Func) (hslots : mf.slots = f.slots) (hva : mf.va = f.va) (a : Assignment)
-    (hnd : (f.slots.map (·.id)).Nodup) (hh : f.headerSize = 8)
+    (hnd : (f.slots.map (·.id)).Nodup) {P : Bridge.FlatProfile} (hh : f.headerSize P = 8)
     (hal : ∀ d ∈ f.slots, 0 < d.align ∧ 16 % d.align = 0) (hco : f.callsOut = true → callsOut mf = true) :
-    (frameOf mf a).WF f := by
+    (frameOf mf a).WF P f := by
   have hL := ofFunc_layout mf a
   have hsize : (frameOf mf a).size = (Frame.ofFunc mf a).size := rfl
   have hO : (frameOf mf a).outArea = outAreaOf mf := rfl
@@ -287,7 +289,7 @@ theorem layout_wf_of_gaps {os : List Opts} {gs : List Cfg.Unit} {O : Nat → Lis
     (hl : os.length = ((Select.selUnits O gs).map prepare).length) (hb : bases.length = objs.length)
     (hbs : ∀ (u : Nat) (o : Obj) (b : List Nat), objs[u]? = some o → bases[u]? = some b → b.length = o.sections.length)
     (hL : LinkOut (compsOf objs bases foreign) L) (hld : Open.LinkLoaded L st F s₀ prof)
-    (hok : ∀ g ∈ gs, Cfg.Ok g) (hx : ∀ g ∈ gs, progExtra g = true) (hh : ∀ u f, (u, f) ∈ Bridge.funcsOf gs → f.headerSize = 8)
+    (hok : ∀ g ∈ gs, Cfg.Ok g) (hx : ∀ g ∈ gs, progExtra g = true) (hh : ∀ u f, (u, f) ∈ Bridge.funcsOf gs → f.headerSize .x86_64 = 8)
     (G : LayoutGaps os gs objs L st F) :
     (Emit.layout L objs st F).WF gs := by
   have hguard := hld.boundary.guard
@@ -299,7 +301,7 @@ theorem layout_wf_of_gaps {os : List Opts} {gs : List Cfg.Unit} {O : Nat → Lis
     (fun u o b ho hb' => Nat.le_of_eq (hbs u o b ho hb').symm)
   refine ⟨⟨by show 16 ≤ st.stackLo; omega, hal.1⟩,
     ⟨horder.2, hal.2, by show st.top ≤ 2 ^ 47; exact hcan.2.1⟩, ?_, G.globalAlign, G.symAddr, G.sym, G.oneSize,
-    G.disjoint, G.vols⟩
+    G.disjoint, G.vols, Bridge.FlatProfile.x86_64_wf⟩
   intro u f hf
   obtain ⟨g, fi, hg, hfi⟩ := funcsOf_get hf
   have hgm : g ∈ gs := List.mem_of_getElem? hg

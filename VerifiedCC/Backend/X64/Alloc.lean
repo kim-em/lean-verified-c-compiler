@@ -76,7 +76,7 @@ def Instr.vregs : Instr → List VReg
   | .vstore _ a s => a.vregs ++ s.vregs
   | .aload _ d a => d :: a.vregs
   | .astore _ _ a s | .alock _ _ a s => a.vregs ++ [s]
-  | .axchg _ d a s | .axadd _ _ d a s => d :: a.vregs ++ [s]
+  | .axchg _ d a s | .axadd _ _ d a s | .aloop _ _ d a s => d :: a.vregs ++ [s]
   | .afence => []
   | .dynAlloc d mk n => [d, mk, n]
   | .alloca d n => [d, n]

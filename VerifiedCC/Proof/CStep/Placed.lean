@@ -1269,6 +1269,37 @@ theorem combinedLoadUB (X : Ctx) : CombinedLoadUB X where
         rw [← Frontend.MemberReprFacts.MemberRepr_congr (fixed_ty hfix _),
           ← Frontend.MemberReprFacts.touchKindAt_congr (fixed_ty hfix _)] at hwc
         exact ht ⟨_, _, _, rfl, ha, hs, hwc⟩
+  vmPtrCompound {l i e sub ty p n sz f₁ f₂ f₃ m al b off m₁ x} hw hpos hv hacc hnc hl ht := by
+    obtain ⟨_, hfix, hdet⟩ := loadV_placed hw hpos hl
+    refine .inr (fixed_redUB hfix ⟨_, rfl, hacc⟩ ⟨fun k hk => ?_, hv, by rw [hacc]; rfl⟩ ?_)
+    · simp only [List.mem_cons, List.not_mem_nil, or_false] at hk
+      rcases hk with rfl | rfl | rfl <;> rfl
+    · refine Red.noStep_of_imm' (by simp [RExpr.done]) fun r' m' hred hnp => ?_
+      cases hred with
+      | defer => exact hnp _ _ rfl
+      | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+      | vmPtrCompound _ hacc' _ hl' ha hs hwc =>
+        rw [hacc] at hacc'; cases hacc'
+        obtain ⟨rfl, rfl, rfl, rfl⟩ := hdet _ _ _ _ hl'
+        rw [← Frontend.MemberReprFacts.MemberRepr_congr (fixed_ty hfix _),
+          ← Frontend.MemberReprFacts.touchKindAt_congr (fixed_ty hfix _)] at hwc
+        exact ht ⟨_, _, _, rfl, ha, hs, hwc⟩
+  vmPtrIncDec {pre inc l e ty p sz fp f₃ m al b off m₁ x} hw hpos hv hacc hl ht := by
+    obtain ⟨_, hfix, hdet⟩ := loadV_placed hw hpos hl
+    refine .inr (fixed_redUB hfix ⟨_, rfl, hacc⟩ ⟨fun k hk => ?_, hv, by rw [hacc]; rfl⟩ ?_)
+    · simp only [List.mem_cons, List.not_mem_nil, or_false] at hk
+      rcases hk with rfl | rfl <;> rfl
+    · refine Red.noStep_of_imm (by simp [RExpr.done]) (by simp) fun r' m' hred hnp => ?_
+      cases hred with
+      | defer => exact hnp _ _ rfl
+      | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+      | compoundRead hc => simp [compoundLhs] at hc
+      | vmPtrIncDec _ hacc' hl' ha hs hwc =>
+        rw [hacc] at hacc'; cases hacc'
+        obtain ⟨rfl, rfl, rfl, rfl⟩ := hdet _ _ _ _ hl'
+        rw [← Frontend.MemberReprFacts.MemberRepr_congr (fixed_ty hfix _),
+          ← Frontend.MemberReprFacts.touchKindAt_congr (fixed_ty hfix _)] at hwc
+        exact ht ⟨_, _, _, rfl, ha, hs, hwc⟩
   fcompound {o k l r ct tc fc fe ty p y f₁ f₂ m c al b off m₁ x} hw hpos hv hacc hs hnc hl ht := by
     obtain ⟨_, hfix, hdet⟩ := loadV_placed hw hpos hl
     refine .inr (fixed_redUB hfix ⟨_, rfl, hacc⟩ ⟨fun k hk => ?_, hv, by rw [hacc]; rfl, .inr hs⟩ ?_)
@@ -1306,5 +1337,113 @@ theorem combinedLoadUB (X : Ctx) : CombinedLoadUB X where
         rw [← Frontend.MemberReprFacts.MemberRepr_congr (fixed_ty hfix _),
           ← Frontend.MemberReprFacts.touchKindAt_congr (fixed_ty hfix _)] at hwc
         exact ht ⟨_, _, _, hk', hfa, hst, hwc⟩
+
+
+/-! ### A placement after a read is one before
+
+Volatile part (c), c-2a-iii-3-b-1: the read of a volatile
+read-modify-write reveals its block's address for the event
+(`Mem.Reveal`), which the store after it must find aligned. A known
+reveal leaves the memory as it is; a fresh one is at an address some
+placement before it gives the block (`ValidAddr`, `DeadAddr`), so each
+placement after it is one before (`placement_setAddr`); the read's other
+effects (exposure, a commit, a pick, `bumpAmb`) keep what placements
+depend on (`PlaceEq`). -/
+
+theorem PlaceEq.refl (m : Mem) : PlaceEq m m := ⟨fun _ => rfl, rfl⟩
+
+theorem reveal_placement_back {m m' : Mem} {b : BlockId} {a : Nat} (h : Reveal m b m' a) {pl : BlockId → Nat}
+    (hp : Placement m' pl) : Placement m pl := by
+  cases h with
+  | known => exact hp
+  | fresh hb _ hn hv => exact placement_setAddr hb hn hv.2.2.1 hv.2.2.2.2 hp
+
+theorem expose_placement_back {m m' : Mem} {b : BlockId} {a : Nat} (h : Expose m b m' a) {pl : BlockId → Nat}
+    (hp : Placement m' pl) : Placement m pl := by
+  cases h with
+  | @mk m₀ blk _ hr hb =>
+    exact reveal_placement_back hr (((PlaceEq.refl m₀).update_left (B := { blk with exposed := true }) hb rfl).placement hp)
+
+theorem ptrToInt_placement_back {m m' : Mem} {q : Ptr} {v : BitVec 64} (h : PtrToInt m q m' v) {pl : BlockId → Nat}
+    (hp : Placement m' pl) : Placement m pl := by
+  cases h with
+  | blk _ _ he => exact expose_placement_back he hp
+  | addr => exact hp
+  | amb he => exact expose_placement_back he hp
+
+theorem revealPtr_placement_back {m m' : Mem} {q : Ptr} (h : RevealPtr m q m') {pl : BlockId → Nat}
+    (hp : Placement m' pl) : Placement m pl := by
+  cases h with
+  | blk hr => exact reveal_placement_back hr hp
+  | addr => exact hp
+  | amb hr => exact reveal_placement_back hr hp
+
+theorem revealDead_placement_back {m m' : Mem} {q : Ptr} (h : RevealDead m q m') {pl : BlockId → Nat}
+    (hp : Placement m' pl) : Placement m pl := by
+  cases h with
+  | fresh hb _ hn hd => exact placement_setAddr hb hn hd.2.2.1 hd.2.2.2 hp
+  | _ => exact hp
+
+theorem exposeFrags_placement_back {m m' : Mem} {bs : List AByte} (h : ExposeFrags m bs m') {pl : BlockId → Nat}
+    (hp : Placement m' pl) : Placement m pl := by
+  induction h with
+  | nil => exact hp
+  | fragLive _ hq _ ih => exact ptrToInt_placement_back hq (ih hp)
+  | fragDead _ hd _ ih => exact revealDead_placement_back hd (ih hp)
+  | other _ _ ih => exact ih hp
+
+theorem revealFrags_placement_back {m m' : Mem} {bs : List AByte} (h : RevealFrags m bs m') {pl : BlockId → Nat}
+    (hp : Placement m' pl) : Placement m pl := by
+  induction h with
+  | nil => exact hp
+  | fragLive _ hq _ ih => exact revealPtr_placement_back hq (ih hp)
+  | fragDead _ hd _ ih => exact revealDead_placement_back hd (ih hp)
+  | other _ _ ih => exact ih hp
+
+theorem decode_placement_back {m m' : Mem} {c : Chunk} {bs : List AByte} {v : Val} (h : Decode m c bs m' v)
+    {pl : BlockId → Nat} (hp : Placement m' pl) : Placement m pl := by
+  cases h with
+  | ptrWhole => exact hp
+  | ptrInts _ hr _ _ => exact revealFrags_placement_back hr hp
+  | int he _ => exact exposeFrags_placement_back he hp
+  | bool he _ _ => exact exposeFrags_placement_back he hp
+  | flt he _ => exact exposeFrags_placement_back he hp
+  | cplx he _ => exact exposeFrags_placement_back he hp
+  | indet _ _ he _ => exact exposeFrags_placement_back he hp
+  | ptrIndet _ hr _ => exact revealFrags_placement_back hr hp
+  | fnWhole => exact hp
+  | fnInts _ hr _ _ => exact revealFrags_placement_back hr hp
+  | fnIndet _ hr _ => exact revealFrags_placement_back hr hp
+
+theorem placeEq_commit (m : Mem) (p : Ptr) (s : Bool) : PlaceEq (m.commit p s) m := by
+  refine ⟨fun b => by rw [commit_blocks], ?_⟩
+  unfold Mem.commit; split
+  · split <;> rfl
+  · rfl
+
+theorem load_placement_back {m m' : Mem} {c : Chunk} {al : Nat} {p : Ptr} {b : BlockId} {off : Nat} {v : Val}
+    (h : m.Load c al p b off m' v) {pl : BlockId → Nat} (hp : Placement m' pl) : Placement m pl := by
+  cases h with
+  | mk _ _ hd => exact (placeEq_commit m p true).placement (decode_placement_back hd hp)
+
+theorem pickAt_placeEq {m m' : Mem} {b off : Nat} {xs : List (BitVec 8)} (h : PickAt m b off xs m') : PlaceEq m' m := by
+  cases h with
+  | @mk blk hb => exact (PlaceEq.refl m).update_left (B := setBytes blk off (fillUndef (getBytes blk off xs.length) xs)) hb rfl
+
+/-- **A placement after a read is one before.** -/
+theorem loadV_placement_back {m m' : Mem} {c : Chunk} {al : Nat} {p : Ptr} {b : BlockId} {off : Nat} {v : Val}
+    (h : m.LoadV c al p b off m' v) {pl : BlockId → Nat} (hp : Placement m' pl) : Placement m pl := by
+  cases h with
+  | char h =>
+    cases h with
+    | load hl => exact load_placement_back hl hp
+    | regLike hl => exact load_placement_back hl hp
+    | undef hl => exact load_placement_back hl hp
+    | @pick blk _ x hl hb _ hu =>
+      obtain ⟨rfl, hb₀⟩ := Mem.pick_mem hl hb hu
+      exact load_placement_back hl
+        (((PlaceEq.refl _).update_left (B := setBytes blk off [.int x]) hb₀ rfl).placement hp)
+  | wide _ _ _ hpk hl => exact (pickAt_placeEq hpk).placement (load_placement_back hl hp)
+  | other _ hl _ => exact load_placement_back hl hp
 
 end VerifiedCC.Proof.CStep

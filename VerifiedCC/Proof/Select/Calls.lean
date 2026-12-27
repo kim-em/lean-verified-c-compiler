@@ -28,7 +28,7 @@ open VerifiedCC.Bridge.Flat (frameBase)
 /-! ### Facts of the layout and the flat semantics -/
 
 theorem frame_wf {gs : List Cfg.Unit} {FL : FlatLayout} (hwf : FL.WF gs) {u : Nat} {fn : Cfg.Func}
-    {fl : FrameLayout} (hm : (u, fn) ∈ funcsOf gs) (hf : FL.frame (Cfg.symOfRef u fn.name) = some fl) : fl.WF fn := by
+    {fl : FrameLayout} (hm : (u, fn) ∈ funcsOf gs) (hf : FL.frame (Cfg.symOfRef u fn.name) = some fl) : fl.WF FL.prof fn := by
   obtain ⟨fl', h1, h2⟩ := hwf.frame u fn hm
   rw [hf] at h1; cases h1; exact h2
 
@@ -109,7 +109,7 @@ theorem entry_R (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF gs)
     intro x h1 h2
     simp only [writable, Bool.or_eq_true, decide_eq_true_eq]
     exact .inl (.inl ⟨by omega, by omega⟩)
-  have hB : B < 2 ^ 64 := by have := hwf.top.2.2; unfold C.Mem.addrBound at this; omega
+  have hB : B < 2 ^ 64 := by have := hwf.top64; omega
   obtain ⟨ρ', he, hon⟩ := entry_ok (P := selUnits O gs) (FL := FL) (a := enter u (selFunc opt cb fn) fr B outSP ρ hp)
     (R := rsv FL (enter u (selFunc opt cb fn) fr B outSP ρ hp) stk) rfl rfl hfl hB (show fr.size ≤ B by omega)
     (fun x h h1 h2 => by
@@ -121,7 +121,7 @@ theorem entry_R (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF gs)
       · rw [hwf.volB_stack (by omega) (by omega)] at h; cases h) hro hx.params htypes hin hb
   refine ⟨m', blk, hb, hblk, fun fa hfa => ?_⟩
   subst hfa
-  have hon' : RegsOn (funcTemps fn) (ofFTemps (mergeT (entryTemps fn) (FTemps.start fn.resParam vs) ρ')) ρ' :=
+  have hon' : RegsOn (selTemps fn) (ofFTemps (mergeT (entryTemps fn) (FTemps.start fn.resParam vs) ρ')) ρ' :=
     (mergeT_hold hon).regsOn_of_agree (fun _ _ _ => rfl)
   refine ⟨_, entry_seq hblk _ ρ' fstk m', ?_⟩
   refine R.entry (fa := ⟨u, fn, fr, B, csp, mergeT (entryTemps fn) (FTemps.start fn.resParam vs) ρ', hp', B - fr.size, [], 0⟩) he rfl hblk hpar
@@ -455,16 +455,14 @@ theorem item_call (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF g
   obtain ⟨_, _, hc⟩ := Classical.not_not.mp hex
   obtain ⟨s, vs, hres, hvs, hsigs, hext⟩ := callStep_facts hc
   obtain ⟨l, blk, hlb, hib⟩ := hB.body.head
-  have hT : ∀ p ∈ (IR.Instr.call dst f sig args).temps, p ∈ funcTemps fa.fn := fun p hp =>
-    mem_funcTemps hlb (by
-      simp only [blockTemps, List.mem_append, List.mem_flatMap]
-      exact .inl (.inr ⟨_, hib, by simpa [instTemps] using hp⟩))
+  have hT : ∀ p ∈ (IR.Instr.call dst f sig args).temps, p ∈ selTemps fa.fn := fun p hp =>
+    mem_selTemps_inst hlb hib (by simpa [instTemps] using hp) rfl
   have hx := (fn_facts hgs hB.act.mem).2.insts _ hlb _ hib
   simp only [instExtra, IR.Instr.sigOk, Bool.and_eq_true] at hx
   obtain ⟨-, hok, hdst⟩ := hx
   have hfdst : ∀ d, dst = some d → sig.ret = some d.1 := by
     rintro d rfl; simpa using hdst
-  have hargsT : ∀ p ∈ args.flatMap (·.2.temps), p ∈ funcTemps fa.fn := fun p hp =>
+  have hargsT : ∀ p ∈ args.flatMap (·.2.temps), p ∈ selTemps fa.fn := fun p hp =>
     hT p (by simp only [IR.Instr.temps, List.mem_append]; exact .inr hp)
   have hB' := hB.term
   cases f with
@@ -535,7 +533,7 @@ theorem item_call (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF g
   | indirect p =>
     simp only [Cfg.resolveCallee, Option.bind_eq_some_iff, Option.map_eq_some_iff] at hres
     obtain ⟨v, hv, ⟨s', _⟩, hfind, rfl⟩ := hres
-    have hpT : ∀ q ∈ p.temps, q ∈ funcTemps fa.fn := fun q hq =>
+    have hpT : ∀ q ∈ p.temps, q ∈ selTemps fa.fn := fun q hq =>
       hT q (by simp only [IR.Instr.temps, List.mem_append, Callee.temps]; exact .inl (.inr hq))
     have ht0 := toReg_ok (exprTile_on (opt := opt) (P := selUnits O gs) (R := rsv FL a stk) (m := m) hB.act.on hpT hv k)
     obtain ⟨⟨ip, rp, k₁⟩, ht⟩ : ∃ x, toReg (ET opt _ p k) = x := ⟨_, rfl⟩

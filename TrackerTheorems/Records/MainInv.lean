@@ -13,8 +13,9 @@ definition of `putchar` already fixed one the calls agree with
 and `hex`'s holds the digits; `N ≤ b` (that the symbols' blocks are
 below `N` is not part of `WInv`: the lemmas that need it take it as the
 separate premise `hlt`); the locals' blocks `b`, `b + 1`, `b + 2`
-(`recs`, `s`, `i`) are private cells of at least 48, 4 and 4 bytes, with
-recorded alignments multiples of 16, 4 and 4 (`CellAt`). Writes to
+(`recs`, `s`, `i`) are private cells of at least 48, 4 and 4 bytes, aligned
+to 16, 4 and 4 by their recorded alignments or fixed addresses (`CellAt`,
+`BlkAligned`). Writes to
 the locals keep it (`WInv.setMem`, `WInv.storeMem`, `WInv.resetOf`), and
 so do calls (`WInv.keeps`, `WInv.recordExt`).
 
@@ -133,7 +134,8 @@ theorem WInv.of_local (h : WInv L E u bb bk bc bh N b M) (hlt : ∀ b', b' ∈ [
 
 /-- **A write to a local's block** keeps `WInv`. -/
 theorem WInv.setMem (h : WInv L E u bb bk bc bh N b M) (hlt : ∀ b', b' ∈ [bb, bk, bc, bh] → b' < N) {c : BlockId}
-    (h1 : b ≤ c) (h2 : c < b + 3) (off : Nat) (bs : List AByte) :
+    (h1 : b ≤ c) (h2 : c < b + 3) (off : Nat) (bs : List AByte)
+    (hbs : AmbJoin M (BytesAmb bs) := by amb_none) :
     WInv L E u bb bk bc bh N b (VerifiedCC.Logic.setMem M c off bs) :=
   h.of_local hlt h1 h2 (fun c' e => setMem_blocks_ne e)
     (fun blk' hb' => by
@@ -142,7 +144,7 @@ theorem WInv.setMem (h : WInv L E u bb bk bc bh N b M) (hlt : ∀ b', b' ∈ [bb
       | some blk =>
         obtain ⟨blk'', hb'', -, hs⟩ := setMem_flags hb off bs
         rw [hb'] at hb''; cases hb''; exact ⟨blk, rfl, hs⟩)
-    (fun _ _ hc => cellAt_setMem hc) setMem_next (h.ok.setMem (h.priv c h1 h2) _ _) (h.ext.of_ext setMem_extCalls)
+    (fun _ _ hc => cellAt_setMem hc) setMem_next (h.ok.setMem (h.priv c h1 h2) _ _ hbs) (h.ext.of_ext setMem_extCalls)
 
 /-- **A store to a local's block** keeps `WInv`. -/
 theorem WInv.storeMem (h : WInv L E u bb bk bc bh N b M) (hlt : ∀ b', b' ∈ [bb, bk, bc, bh] → b' < N) {c : BlockId}
@@ -213,6 +215,7 @@ theorem fill_loop (hP : L.prog u = program) (hC : L.comps u = program.composites
     generalize hBk : (bytesOfInt 4 (kw : Int)).map VerifiedCC.C.AByte.int = Bk at hasgK
     have hBkl : Bk.length = 4 := by rw [← hBk]; exact bytesInt_length 4 _
     have hW₁ := hW.setMem hlt (Nat.le_refl _) (by bomega) (8 * j) Bk
+      (AmbJoin.noFrag fun _ hx _ _ he => by subst he; rw [← hBk] at hx; simp at hx)
     have hi₁ : cellVal (VerifiedCC.Logic.setMem M b (8 * j) Bk) (b + 2) 4 true 4 = some (j : Int) := by
       rw [cellVal_setMem_ne (by bomega)]; exact hi
     -- `recs[i].val = 0x85ebca6bu ^ (unsigned)i;`
@@ -232,6 +235,7 @@ theorem fill_loop (hP : L.prog u = program) (hC : L.comps u = program.composites
     rw [hfa]
     have hW₂ : WInv L E u bb bk bc bh N b M₂ := by
       rw [← hM₂]; exact hW₁.setMem hlt (Nat.le_refl _) (by bomega) (8 * j + 4) Bv
+        (AmbJoin.noFrag fun _ hx _ _ he => by subst he; rw [← hBv] at hx; simp at hx)
     have hi₂ : cellVal M₂ (b + 2) 4 true 4 = some (j : Int) := by
       rw [← hM₂, cellVal_setMem_ne (by bomega)]; exact hi₁
     -- `i++`

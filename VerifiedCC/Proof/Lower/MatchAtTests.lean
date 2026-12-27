@@ -103,7 +103,7 @@ theorem dbl_actR {fn : Lc.Func} (h : Lower.func Target.x86_64_linux dblUnit.view
   tmps := rfl
 
 /-- `return 1.0;` typed at the flag. -/
-theorem ret_tinv {vo : Bool} (m : C.Mem) : TInvAt [dblUnit] true false vo (.expr (.src oneD) .ret .stop dblAct [] m) :=
+theorem ret_tinv {vo : Bool} (m : C.Mem) : TInvAt [dblUnit] ⟨true, vo, false, false, false⟩ (.expr (.src oneD) .ret .stop dblAct [] m) :=
   ⟨.inl ⟨dblUnit, rfl, .src (.inl (by cases vo <;> decide)), fun e₀ h => by cases h; cases vo <;> decide +kernel, trivial⟩, fun _ h => nomatch h⟩
 
 /-- **`return 1.0;` starts a full expression that matches at the flag**
@@ -141,7 +141,7 @@ address, then the store of the floating value (`FullRAt.init`). -/
 example {G : Cfg.Ctx} {rt : Option Sty} {b : C.BlockId} {v : Expr (.flt .f64)} {n : Nat} (hb : G.slot 0 = some b) :
     FullRAt true G rt dblX (.init b 0 dblTy) (.initRest b dblTy [] .stop) (some ⟨.flt .f64, v⟩) n
       ([] ++ [.instr (.init (.slot 0) v 8)] ++ (([] : List St).flatMap flatS ++ [])) .stop :=
-  .init hb (by decide) (by decide) .zero (LowIsAt.nil (n := n)) (.stop rfl rfl) (by decide)
+  .init hb (by decide) (by decide) .zero (LowIsAt.nil (n := n)) (.stop rfl rfl) (by decide) (by decide)
 
 /-- Without the flag no initialiser of a `double` object is related. -/
 example {G : Cfg.Ctx} {rt : Option Sty} {X : SCtx} (hT : X.E.T = Target.x86_64_linux) {b off ty₀ rest k}
@@ -149,7 +149,7 @@ example {G : Cfg.Ctx} {rt : Option Sty} {X : SCtx} (hT : X.E.T = Target.x86_64_l
     ¬ FullR G rt X (.init b off dblTy) (.initRest b ty₀ rest k) (some ⟨.flt .f64, v⟩) n tail B := by
   intro h
   cases h with
-  | init _ ht => rw [hT] at ht; simp [styOf?, dblTy, QualType.ty] at ht
+  | init _ ht => rw [hT] at ht; simp [styOf?, dblTy, QualType.ty, CType.nonAtomic] at ht
 
 /-- `const double`, an initialised subobject `Typed.initStep` admits since
 #870 (`flt?` takes the slice's qualifiers, `sliceQuals`). -/
@@ -173,7 +173,7 @@ example {G : Cfg.Ctx} {rt : Option Sty} {X : SCtx} {b off ty₀ rest k} {v : Exp
   intro h
   cases h with
   | init _ _ _ _ _ _ hi =>
-    revert hi; simp [initTy, vDblTy, VerifiedCC.Frontend.Slice.QualType.sliceV?, VerifiedCC.Frontend.Slice.QualType.flt?, VerifiedCC.Frontend.Slice.CType.sliceV?]; decide
+    revert hi; simp [initTy, vDblTy, VerifiedCC.Frontend.Typed.atomBase, CType.nonAtomic, QualType.ty, VerifiedCC.Frontend.Slice.QualType.sliceV?, VerifiedCC.Frontend.Slice.QualType.flt?, VerifiedCC.Frontend.Slice.CType.sliceV?]; decide
 
 /-! ### A decided floating loop condition -/
 
@@ -232,7 +232,7 @@ example {us : List Lc.Unit} {X : SCtx} {e c k a dst code B a'} :
 (`MidHAt … true`, as the floating ones are), is a `MidMAt true` match:
 the redex at the top, its own code, then the full expression's use. -/
 example {us : List Lc.Unit} {X : SCtx} {h : C.RExpr} {c k m mL B a'} {ρ₀ n₀ cs r₀ n₀'}
-    (hh : MidHAt (a'.ctx us) ρ₀ m X.E.P.enums true h n₀ a'.temps mL cs r₀ n₀')
+    (hh : MidHAt (a'.ctx us) ρ₀ m X.E.P.enums X.E.P.composites true h n₀ a'.temps mL cs r₀ n₀')
     (hf : FullRAt true (a'.ctx us) a'.fn.sig.ret X c k r₀ n₀' [] B) :
     MidMAt true us X h c k m mL (cs ++ []) B a' :=
   ⟨n₀, cs ++ [], r₀, n₀', [], ⟨fun x => x, h, ρ₀, n₀, cs, r₀, n₀', [], CStep.IsCtx.id, rfl, rfl, hh,

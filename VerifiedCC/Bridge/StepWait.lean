@@ -42,12 +42,15 @@ theorem slotDecl_mem {fn : Func} {s : SlotId} {d : SlotDecl} (h : fn.slotDecl s 
   unfold Func.slotDecl at h
   exact ⟨List.mem_of_find?_eq_some h, by simpa using List.find?_some h⟩
 
-/-- A slot's address lies in its frame, below the return address. -/
-theorem slotAddr_in {fl : FrameLayout} {fn : Func} (hwf : fl.WF fn) {s : SlotId} {d : SlotDecl}
+/-- A slot's address is at its offset `o` below the frame base, with the
+slot below the return slot and inside the frame (`d.size + retSlot ≤ o ≤
+fl.size`); it lies in the frame `[base - fl.size, base)` when
+`fl.size ≤ base`. -/
+theorem slotAddr_in {fl : FrameLayout} {P : FlatProfile} {fn : Func} (hwf : fl.WF P fn) {s : SlotId} {d : SlotDecl}
     (hd : fn.slotDecl s = some d) {base x : Nat} (hx : slotAddrAt fl base s = some x) :
-    ∃ o, fl.slotOff s = some o ∧ x = base - o ∧ d.size + 8 ≤ o ∧ o ≤ fl.size := by
+    ∃ o, fl.slotOff s = some o ∧ x = base - o ∧ d.size + P.retSlot ≤ o ∧ o ≤ fl.size := by
   obtain ⟨hm, rfl⟩ := slotDecl_mem hd
-  obtain ⟨o, ho, h1, h2, -⟩ := hwf.slot8 d hm
+  obtain ⟨o, ho, h1, h2, -⟩ := hwf.slotRet d hm
   unfold slotAddrAt at hx; rw [ho] at hx; cases hx
   exact ⟨o, ho, rfl, h1, h2⟩
 
@@ -75,7 +78,7 @@ theorem ovf_next {ta : TA} {m : Mem} {a : Cfg.Act} {fa : FAct} :
     obtain ⟨blk', hb', hfb, -, hle, -⟩ := hv vf hvf
     rw [hblk] at hb'; cases hb'
     simp only [fframeAct] at hf
-    have h16 := (show c.fl.WF c.fn by rw [hc.fn]; exact hc.frame.2).size16
+    have h16 := (show c.fl.WF FL.prof c.fn by rw [hc.fn]; exact hc.frame.2).size16
     have := hf.base16; have := hf.lo; have := hf.sp_eq
     refine ⟨c, _, _, _, _, rfl, ?_, hle, hf, hn⟩
     unfold frameBase at hfb; omega
@@ -394,16 +397,16 @@ theorem readOnly_owned {x : Nat} (h : readOnlyB gs FL x = true) : Owned gs FL x 
   · simp
 
 /-- A nonempty block below the stack with no byte in the units' memory
-(the 16 bytes below the stack among them) is outside the stack and those
-16 bytes. -/
+(the profile's exclusion below the stack among them) is outside the
+stack and the exclusion. -/
 theorem outStack_of (hwf : FL.WF gs) {x n : Nat} (hx : x < FL.stackLo) (hn : 0 < n)
     (h : ∀ i, i < n → ¬ Owned gs FL (x + i)) : OutStack FL x n := by
-  have := hwf.stackLo.1
+  have := hwf.stackLo.1; have := hwf.prof.excl
   unfold OutStack
   refine Or.inl (Classical.byContradiction fun h2 => ?_)
-  by_cases h3 : FL.stackLo - 16 ≤ x
+  by_cases h3 : FL.stackLo - FL.prof.excl ≤ x
   · exact h 0 hn (Or.inl ⟨by omega, by omega⟩)
-  · exact h (FL.stackLo - 16 - x) (by omega) (Or.inl ⟨by omega, by omega⟩)
+  · exact h (FL.stackLo - FL.prof.excl - x) (by omega) (Or.inl ⟨by omega, by omega⟩)
 
 
 /-! ### After the environment's operations -/
@@ -599,7 +602,7 @@ only its share of the stack (the free stack and the pending calls'
 argument windows, outside its live allocations) and its private bytes,
 is related to the source memory: no live object is in either. -/
 theorem memInv_scribble {ta : TA} {m : Mem} {f f' : FMem} {stk : List Cfg.Frame} {fstk : List FFrame} {sp : Nat}
-    {H : Heap} {C : List ActiveCall} (hI : MemInv ta m f) (hst : StackRel FL ta m stk fstk)
+    {H : Heap} {C : List ActiveCall} (h16 : FL.stackLo % 16 = 0) (hI : MemInv ta m f) (hst : StackRel FL ta m stk fstk)
     (hg : sp ≤ stkSp FL fstk ∧ Nested FL fstk) (hr : PendRoom fstk) (hown : StackOwn FL ta m (stkLive stk) C)
     (hH : HeapInv gs FL ta m H) (hv : VaOutStk m stk fstk)
     (hm : Scribble (FL.Private (symsOf gs) H) (EnvFree FL.stackLo FL.top sp (pendSps fstk) H) f f') :
@@ -615,9 +618,9 @@ theorem memInv_scribble {ta : TA} {m : Mem} {f f' : FMem} {stk : List Cfg.Frame}
     · simp only [below] at h1; omega
     · unfold inWindows at h1
       obtain ⟨s, hs, hw⟩ := List.any_eq_true.1 h1
-      have := pendSps_ge hg.2 s hs
+      have := CallStep.stackLo_le_frameBase h16 (pendSps_ge hg.2 s hs).2
       simp only [inWindow, Bool.and_eq_true, decide_eq_true_eq] at hw
-      unfold frameBase at hw; omega
+      omega
   · have := stk_live hst hg.2 hv h hb hta
     rcases hfree with h1 | h1
     · simp only [below] at h1; omega
@@ -629,9 +632,9 @@ theorem memInv_scribble {ta : TA} {m : Mem} {f f' : FMem} {stk : List Cfg.Frame}
     rw [this] at hheap; cases hheap
 
 /-- The environment's unlisted changes keep the mapping of the stack and
-the 16 bytes below it. -/
+the profile's exclusion below it. -/
 theorem scribble_stack {H : Heap} {F : Nat → Prop} {f f' : FMem}
-    (hm : Scribble (FL.Private (symsOf gs) H) F f f') {j : Nat} (h1 : FL.stackLo - 16 ≤ j)
+    (hm : Scribble (FL.Private (symsOf gs) H) F f f') {j : Nat} (h1 : FL.stackLo - FL.prof.excl ≤ j)
     (h2 : j < FL.top) : (f' j).isSome = (f j).isSome := by
   by_cases hj : F j
   · exact (hm j).1 hj
@@ -653,9 +656,9 @@ theorem wResp (hwf : FL.WF gs) (hA : ImageAreaOK gs E FL) {ta : TA} {fstk : List
       SymRel gs FL ta' m' ∧ StackRel FL ta' m' stk fstk ∧ FrameInv gs FL ta' m' (envReserved FL fstk) ∧
       StackOwn FL ta' m' (stkLive stk) (waitCalls FL fstk) ∧ FunInv (genvOf gs) gs FL ta' m' ∧
       MemExt ta ta' m m' ∧ Persist m m' ∧ HeapInv gs FL ta' m' (heapAfter H ops) ∧
-      ∀ j, FL.stackLo - 16 ≤ j → j < FL.top → (f' j).isSome = (f j).isSome := by
+      ∀ j, FL.stackLo - FL.prof.excl ≤ j → j < FL.top → (f' j).isSome = (f j).isSome := by
   obtain ⟨f₁, f₂, hm₁, hops, hm₂⟩ := hR
-  have hIh := memInv_scribble hI hst hg hr hown hH hv hm₁
+  have hIh := memInv_scribble hwf.stackLo.2 hI hst hg hr hown hH hv hm₁
   have hcov := wait_covered hA hfi.covered hown hst hg.2 hr hni hv hH hcalls
   rcases wEnvOps hIh hcov (fun _ h => h.1) hops with hb | ⟨ta', m', hops', hI', he, hc', hp, hn, hH'⟩
   · exact .inl hb
@@ -664,7 +667,7 @@ theorem wResp (hwf : FL.WF gs) (hA : ImageAreaOK gs E FL) {ta : TA} {fstk : List
       fun x h => Or.inr (by rw [hcalls]; exact h)
     have hown' := stackOwn_env hwf hown hI' he hp (hn.mono fun x h => h.elim .inl fun h => .inr (hheld x h))
     have hH₂ := hH' gs FL H (fun y h => Or.inl (hA y (.inr h))) hH
-    refine .inr ⟨ta', m', hops', memInv_scribble hI' hst' hg hr hown' hH₂ (VaOutStk.sized (Persist.sizes hp) hv) hm₂, hs.ext he, hst',
+    refine .inr ⟨ta', m', hops', memInv_scribble hwf.stackLo.2 hI' hst' hg hr hown' hH₂ (VaOutStk.sized (Persist.sizes hp) hv) hm₂, hs.ext he, hst',
       ⟨avoids_env hfi.reserved (fun x h => .inr (hheld x (envReserved_held hg.2 hr hni h))) he hp hn,
         avoids_env hfi.readOnly (fun x h => .inl (readOnly_owned h)) he hp hn, hc'.mono fun _ h => h.2,
         volAt_env hfi.vol (fun x h => .inr (.inl (hA x (.inr (hwf.vols x h))))) he hp hn,
@@ -910,7 +913,7 @@ theorem mod_sub {a b k : Nat} (ha : a % k = 0) (hb : b % k = 0) (_hle : b ≤ a)
 
 /-- **Binding parameters**: the source's allocations and stores of the
 parameters are the flat machine's writes to the frame's slots. -/
-theorem bindParams_sim {u : Nat} (hfl : fl.WF fn) (hposd : ∀ d ∈ fn.slots, 0 < d.size)
+theorem bindParams_sim {u : Nat} {P : FlatProfile} (hfl : fl.WF P fn) (hposd : ∀ d ∈ fn.slots, 0 < d.size)
     (hbase : FL.stackLo + fl.size ≤ base) (hb16 : base % 16 = 0) (htop : base ≤ FL.top) (h64 : FL.top ≤ Mem.addrBound)
     (hlo : 16 ≤ FL.stackLo) :
     ∀ {σ m ps svs σ' m' bs}, BindParams fn u σ m ps svs σ' m' bs →
@@ -953,7 +956,7 @@ theorem bindParams_sim {u : Nat} (hfl : fl.WF fn) (hposd : ∀ d ∈ fn.slots, 0
       simp only [hx, hw, Option.bind_eq_bind, Option.bind_some] at hf
       obtain ⟨hdm, rfl⟩ := slotDecl_mem hd
       obtain ⟨o, hso, rfl, ho1, ho2⟩ := slotAddr_in hfl hd hx
-      obtain ⟨o', ho', -, -, -, h16, hoal⟩ := hfl.slot8 d hdm
+      obtain ⟨o', ho', -, -, -, h16, hoal⟩ := hfl.slotRet d hdm
       rw [hso] at ho'; cases ho'
       have hpos := hposd d hdm
       simp only [List.map_cons, List.nodup_cons] at hnd
@@ -1003,7 +1006,7 @@ theorem bindParams_sim {u : Nat} (hfl : fl.WF fn) (hposd : ∀ d ∈ fn.slots, 0
           obtain ⟨hdm', hid'⟩ := slotDecl_mem hd'
           have hne : d.id ≠ d'.id := by
             rw [hid']; intro h; exact hnd.1 (h ▸ List.mem_map_of_mem hp)
-          obtain ⟨o'', ho'', -, ho''2, -⟩ := hfl.slot8 d' hdm'
+          obtain ⟨o'', ho'', -, ho''2, -⟩ := hfl.slotRet d' hdm'
           rw [hid', ho'] at ho''; cases ho''
           have := hfl.disjoint d hdm d' hdm' hne o o' hso (by rw [hid']; exact ho')
           unfold Meets at this
@@ -1163,7 +1166,7 @@ theorem wEnvBadOps {R W : Nat → Bool} {A O Q : Nat → Prop}
 
 /-- A flat response the environment may not make is a source contract
 violation. -/
-theorem respBad (hA : ImageAreaOK gs E FL) {ta : TA} {fstk : List FFrame} {f : FMem} {sp : Nat}
+theorem respBad (h16 : FL.stackLo % 16 = 0) (hA : ImageAreaOK gs E FL) {ta : TA} {fstk : List FFrame} {f : FMem} {sp : Nat}
     {stk : List Cfg.Frame} {m : Mem} {H : Heap} {ops : List EnvOp} {log : List Event} (hI : MemInv ta m f)
     (hst : StackRel FL ta m stk fstk) (hfi : FrameInv gs FL ta m (envReserved FL fstk))
     (hg : sp ≤ stkSp FL fstk ∧ Nested FL fstk) (hr : PendRoom fstk) (hni : NotInternal fstk)
@@ -1173,7 +1176,7 @@ theorem respBad (hA : ImageAreaOK gs E FL) {ta : TA} {fstk : List FFrame} {f : F
   obtain ⟨mh, hm, hops⟩ := hR
   exact wEnvBadOps (fun x h => Or.inl (hA x (.inl h))) (fun _ h => h.1)
     (fun x h => .inr (Or.inr (by rw [hcalls]; exact envReserved_held hg.2 hr hni h)))
-    (fun x h => .inl (readOnly_owned h)) hops (memInv_scribble hI hst hg hr hown hH hv hm)
+    (fun x h => .inl (readOnly_owned h)) hops (memInv_scribble h16 hI hst hg hr hown hH hv hm)
     (wait_covered hA hfi.covered hown hst hg.2 hr hni hv hH hcalls) hfi.reserved hfi.readOnly
 
 /-! ### Functions, frames and steps -/
@@ -1320,7 +1323,7 @@ theorem stkCode_recordEv (ev : Event) : ∀ {stk : List Cfg.Frame}, StkCode gs s
   | .pending .. :: _, h => h
 
 theorem readOnly_out (hwf : FL.WF gs) {x : Nat} (h : readOnlyB gs FL x = true) :
-    x + 16 < FL.stackLo ∨ FL.top ≤ x := by
+    x + FL.prof.excl < FL.stackLo ∨ FL.top ≤ x := by
   unfold readOnlyB at h
   simp only [List.any_eq_true] at h
   obtain ⟨⟨g, u⟩, hm, y, hy, h⟩ := h
@@ -1481,7 +1484,7 @@ theorem wrong_case (hwf : FL.WF gs) (hlu : LiveNotEnv gs E m₀) (hn : FuncSymsU
     EnvViolation gs E log stk m ev := by
   obtain ⟨hmi, -, hsr, hfi⟩ := hI.rel
   have bad : ∀ ops, EnvRespBad gs FL fstk sp f H ops → m.EnvBadOps (E.area log) ops :=
-    fun ops h => respBad hA hmi hsr hfi hI.geo hI.room.1 hI.room.2 hI.own hI.calls hI.heap hI.va h
+    fun ops h => respBad hwf.stackLo.2 hA hmi hsr hfi hI.geo hI.room.1 hI.room.2 hI.own hI.calls hI.heap hI.va h
   cases ev with
   | extRet r ops =>
     obtain ⟨fa, dst, ret, fname, rest, term, fstk', rfl, hfit, h⟩ := hw
@@ -1717,8 +1720,8 @@ theorem envTop_reserved {fstk : List FFrame} {sp : Nat} (hni : NotInternal fstk)
   | .pending .. :: _, _, hg, _, hr => exact Nat.le_trans (frameBase_mono hg.1) hr.1
 
 /-- **The environment calls a function of the units.** -/
-theorem callIn_case (hwf : FL.WF gs) (hA : ImageAreaOK gs E FL) (hlu : LiveNotEnv gs E m₀) (hok : ProgOk gs)
-    (hn : FuncSymsUnique gs)
+theorem callIn_case (hwf : FL.WF gs) (hab : FL.prof.addrBound ≤ Mem.addrBound) (hA : ImageAreaOK gs E FL)
+    (hlu : LiveNotEnv gs E m₀) (hok : ProgOk gs) (hn : FuncSymsUnique gs)
     {ta : TA} {fstk : List FFrame} {f : FMem} {sp : Nat} {stk : List Cfg.Frame} {m : Mem} {fname : Nat}
     {args : List AbiVal} {ops : List EnvOp} {u : Nat} {fn : Func} {f₁ : FMem} {vs : List FVal}
     {sp' : Nat}
@@ -1759,20 +1762,20 @@ theorem callIn_case (hwf : FL.WF gs) (hA : ImageAreaOK gs E FL) (hlu : LiveNotEn
   have hg1 := hg.1
   have htop := stkSp_le_top hg.2
   have hsp'sp : sp' ≤ sp := Nat.le_trans hsp.2.2 (envTop_le fstk sp)
-  have hlo16 := hwf.stackLo.1
+  have hlo16 := hwf.stackLo16
   have hcl : ∀ p ∈ fn.params, ∀ d o, fn.slotDecl p.1 = some d → fl.slotOff p.1 = some o →
       Clear ta₁ m₂ (sp' - o) (sp' - o + d.size) := by
     intro p _ d o hd ho b blk a hb hal hta
     rw [hb₂] at hb
     obtain ⟨hdm, hid⟩ := slotDecl_mem hd
-    obtain ⟨o', ho', h1, h2, -⟩ := hflwf.slot8 d hdm
+    obtain ⟨o', ho', h1, h2, -⟩ := hflwf.slotRet d hdm
     rw [hid, ho] at ho'; cases ho'
     rcases hown₁ b blk a hb hal hta with h | h | ⟨how, hlo', hpos, -⟩
     · unfold OutStack at h; omega
     · have := stk_live hsr₁ hg.2 hva₁ h hb hta; omega
     · have := env_above hI₁ hH₁ hbr hb hal how hta hlo' hpos; omega
   obtain ⟨ta₃, hI₃, he₃, hk₃, hmap₃, hσ₃, -, hnew, -, hnd, hns, hσo⟩ :=
-    bindParams_sim hflwf hposd hlo hsp.1 (by omega) hwf.top.2.2 hlo16 hB hI₂ hmap₁ hfok.paramsNodup hcl
+    bindParams_sim hflwf hposd hlo hsp.1 (by omega) (Nat.le_trans hwf.top.2.2 hab) hlo16 hB hI₂ hmap₁ hfok.paramsNodup hcl
       (fun _ _ h => by cases h) (hvr.drop _) hbp
   have hs : Step instrSem gs E log (.wait stk m) (some (.callIn fname args ops FL.stackLo sp'))
       (.run blk.body blk.term (Act.start u fn σ bs svs) (recordEv stk (.callIn fname args ops FL.stackLo sp')) m₃) :=
@@ -1805,10 +1808,10 @@ theorem callIn_case (hwf : FL.WF gs) (hA : ImageAreaOK gs E FL) (hlu : LiveNotEn
     · have := stk_live hsr₁ hg.2 hva₁ h hb hta; omega
     · have := env_above hI₁ hH₁ hbr hb hal how hta hlo' hpos; omega
   have hslot : ∀ s d o, fn.slotDecl s = some d → fl.slotOff s = some o →
-      d ∈ fn.slots ∧ d.id = s ∧ d.size + 8 ≤ o ∧ o ≤ fl.size := by
+      d ∈ fn.slots ∧ d.id = s ∧ d.size + FL.prof.retSlot ≤ o ∧ o ≤ fl.size := by
     intro s d o hd ho
     obtain ⟨hdm, hid⟩ := slotDecl_mem hd
-    obtain ⟨o', ho', h1, h2, -⟩ := hflwf.slot8 d hdm
+    obtain ⟨o', ho', h1, h2, -⟩ := hflwf.slotRet d hdm
     rw [hid, ho] at ho'; cases ho'
     exact ⟨hdm, hid, h1, h2⟩
   -- the new activation
@@ -1984,7 +1987,7 @@ open WaitStep in
 (proved in `Bridge/LiveOwner.lean`) and the two gaps of
 `Bridge/Inv.lean`. -/
 theorem waitSim {gs : List Cfg.Unit} {E : EnvSpec} {FL : FlatLayout} {m₀ : Mem} (hwf : FL.WF gs)
-    (hok : ProgOk gs) (hn : FuncSymsUnique gs) (hA : ImageAreaOK gs E FL) (hlu : LiveNotEnv gs E m₀) :
+    (hab : FL.prof.addrBound ≤ Mem.addrBound) (hok : ProgOk gs) (hn : FuncSymsUnique gs) (hA : ImageAreaOK gs E FL) (hlu : LiveNotEnv gs E m₀) :
     WaitSim gs E FL m₀ := by
   intro ta fstk f sp H s log l t' hI hst
   obtain ⟨stk, m, rfl⟩ : ∃ stk m, s = .wait stk m := by
@@ -1997,7 +2000,7 @@ theorem waitSim {gs : List Cfg.Unit} {E : EnvSpec} {FL : FlatLayout} {m₀ : Mem
   cases hst with
   | extRet hR hres hset => exact extRet_case hwf hA hlu hI hR hres hset fun h => hv' _ ⟨rfl, h⟩
   | callIn hni hfind _ hR hargs hsp hfr hlo hbp hblk =>
-    exact callIn_case hwf hA hlu hok hn hI hni hfind hR hargs hsp hfr hlo hbp hblk fun h => hv' _ ⟨rfl, h⟩
+    exact callIn_case hwf hab hA hlu hok hn hI hni hfind hR hargs hsp hfr hlo hbp hblk fun h => hv' _ ⟨rfl, h⟩
   | callInFault _ hfind _ hR hargs _ _ _ =>
     exact callInFault_case hwf hA hlu hok hn hI hfind hR hargs fun h => hv' _ ⟨rfl, h⟩
   | exit hR => exact exit_case hwf hA hlu haltedMapped hI (.inl ⟨_, rfl⟩) hR fun h => hv' _ ⟨rfl, h⟩

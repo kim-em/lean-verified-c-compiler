@@ -359,12 +359,13 @@ example : alignUp 8 16 = 16 ∧ alignUp 16 16 = 16 ∧ slotSize 32 = 32 ∧ slot
 pointer on (C17 6.5.2.3p4 designates a member of an object of the
 structure's type), even when the selected member alone would fit, and a
 block that is dead or not an object, and `castPtr`, outside the
-qualifier-only case (6.3.2.3p2, tried first), refuses a pointer whose
-offset or whose block's recorded alignment is not a multiple of the new
-pointee's alignment, or whose block is dead. These are the helpers'
-checks, not C's: a block whose recorded alignment is 1 may still be
-placed at an address aligned for the pointee, where 6.3.2.3p7 permits
-the conversion; outside the qualifier-only case, `castPtr` covers only
+qualifier-only and from-`void *` cases (6.3.2.3p2, p1, tried first), refuses a pointer whose
+offset is not a multiple of the new pointee's alignment, or whose block
+is aligned to it neither by its recorded alignment nor by its fixed
+address (`BlkAligned`), or whose block is dead. These are the helpers'
+checks, not C's: a block whose recorded alignment is 1 and that has no
+fixed address may still be placed at an address aligned for the
+pointee, where 6.3.2.3p7 permits the conversion; outside the qualifier-only case, `castPtr` covers only
 the conversions that are aligned in every placement (6.3.2.3p7). Dropping any of these checks makes one of them
 fail. -/
 
@@ -396,7 +397,8 @@ example {a : Act} {m : Mem} {b : BlockId} {blk : Block} (hu : a.unit = 0) (hblk 
     castPtr ⟨L, a⟩ m tPUChar.ty tPUInt.ty (.blk b 0 .whole) = none := by
   have h4 : ptrAlign L.target (L.prog a.unit) tUInt = 4 := by rw [hu]; rfl
   have hq : addsQuals (.pointer tUChar) tUInt = false := rfl
-  simp only [castPtr, tPUChar, tPUInt, QualType.ty, hq, hblk]
+  have hv : fromVoidPtr (.pointer tUChar) = false := rfl
+  simp only [castPtr, tPUChar, tPUInt, QualType.ty, hq, hv, hblk]
   simp (config := { decide := true }) [h4, hal, BlkAligned, hna]
 
 /-- Adding `const` keeps even a misaligned pointer, of any block: the
@@ -437,7 +439,8 @@ example {a : Act} {m : Mem} {b : BlockId} {blk : Block} (hu : a.unit = 0) (hblk 
     castPtr ⟨L, a⟩ m tPUChar.ty tPUInt.ty (.blk b 2 .whole) = none := by
   have h4 : ptrAlign L.target (L.prog a.unit) tUInt = 4 := by rw [hu]; rfl
   have hq : addsQuals (.pointer tUChar) tUInt = false := rfl
-  simp only [castPtr, tPUChar, tPUInt, QualType.ty, hq, hblk]
+  have hv : fromVoidPtr (.pointer tUChar) = false := rfl
+  simp only [castPtr, tPUChar, tPUInt, QualType.ty, hq, hv, hblk]
   simp (config := { decide := true }) [h4]
 
 /-- A dead block of 16 bytes holds no `struct s`, though it is big
@@ -461,7 +464,8 @@ example {a : Act} {m : Mem} {b : BlockId} {blk : Block} (hu : a.unit = 0) (hblk 
     castPtr ⟨L, a⟩ m tPUChar.ty tPUInt.ty (.blk b 0 .whole) = none := by
   have h4 : ptrAlign L.target (L.prog a.unit) tUInt = 4 := by rw [hu]; rfl
   have hq : addsQuals (.pointer tUChar) tUInt = false := rfl
-  simp only [castPtr, tPUChar, tPUInt, QualType.ty, hq, hblk]
+  have hv : fromVoidPtr (.pointer tUChar) = false := rfl
+  simp only [castPtr, tPUChar, tPUInt, QualType.ty, hq, hv, hblk]
   simp [hd]
 
 end VerifiedCC.LvalueTests
