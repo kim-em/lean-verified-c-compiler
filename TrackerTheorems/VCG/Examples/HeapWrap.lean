@@ -99,8 +99,9 @@ theorem hM_ok : MemOK hM := by
   · intro b blk i p k h _ _ _ hc
     obtain ⟨-, rfl⟩ := hM_blocks h; cases hc
   · exact ⟨fun k _ j hj => hj, fun b₁ b₂ j h => (hM_noAmb _ _ _ h).elim,
-      fun b₁ b₂ j _ _ _ h => (hM_noAmb _ _ _ h).elim⟩
+      fun b₁ b₂ j _ _ _ h => (hM_noAmb _ _ _ h).elim, fun _ _ => rfl⟩
   · intro b₁ b₂ j h; exact (hM_noAmb _ _ _ h).elim
+  · intro b blk h _ _ _; obtain ⟨-, rfl⟩ := hM_blocks h; decide
 
 theorem hM_heap : HeapBlock hM 0 := ⟨hblk, rfl, rfl, rfl, rfl⟩
 
