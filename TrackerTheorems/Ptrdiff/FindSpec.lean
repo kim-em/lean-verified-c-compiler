@@ -173,20 +173,19 @@ theorem fdArgs_fit {T : Target} (hT : T = Target.x86_64_linux) {p q : Ptr} {v : 
   obtain ⟨p₁, p₂, p₃, he, h₁, h₂, h₃⟩ := fdBody_params
   rw [he]; exact .ptr h₁ (.ptr h₂ (.int h₃ hv .nil))
 
-theorem memOK_fdEntry {L : Linked} {u : Nat} {m : Mem} (h : MemOK m) (p q : Ptr) {v : Int} (hv : Fits true 4 v) :
-    MemOK (fdEntry L u m p q v) := MemOK.pushArgs (fdArgs_fit rfl hv) h
-
 /-- **The binding's frame is `FindFrame`'s**: `find`'s entry memory from
 a sound `m` meets it. -/
 theorem findFrame_fdEntry {L : Linked} {u : Nat} {m : Mem} (hok : MemOK m) (p q : Ptr) {v : Int} (hv : Fits true 4 v) :
     FindFrame m (fdEntry L u m p q v) p q v := by
   have hargs := fdArgs_fit (p := p) (q := q) rfl hv
   have hp := pushArgs_pushed (dt := L.declTy u) hargs m
-  have hokM := memOK_fdEntry (L := L) (u := u) hok p q hv
   obtain ⟨p₁, p₂, p₃, he, h₁, h₂, h₃⟩ := fdBody_params
   have hM : fdEntry L u m p q v = pushCell (pushPtr (pushPtr m (L.declTy u p₁.var.type) p) (L.declTy u p₂.var.type) q) 4
       (L.declTy u p₃.var.type) v := by
     simp only [fdEntry, he, pushArgs, pushVal, h₃.var.align]
+  have hfr : Mem.Fresh (fdEntry L u m p q v) := by
+    rw [hM]
+    exact fresh_storeMem (fresh_alloc (fresh_setMem (fresh_alloc (fresh_setMem (fresh_alloc hok.fresh) _ _ _)) _ _ _)) _ _ _
   have hn2 : (pushPtr (pushPtr m (L.declTy u p₁.var.type) p) (L.declTy u p₂.var.type) q).next = m.next + 2 := by simp only [pushPtr_next]
   refine ⟨hp.next, hp.old, by rw [hp.clock]; omega, ?_, hok.fresh, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · have e := hp.rest
@@ -216,7 +215,7 @@ theorem findFrame_fdEntry {L : Linked} {u : Nat} {m : Mem} (hok : MemOK m) (p q 
     by_cases hlt : c < m.next + 3
     · obtain ⟨blk', hb', hs, hx, -⟩ := hp.new c hc (by simpa using hlt)
       rw [hb] at hb'; cases hb'; exact ⟨hs, hx⟩
-    · have := hokM.fresh c (by rw [hp.next]; simpa using hlt)
+    · have := hfr c (by rw [hp.next]; simpa using hlt)
       rw [hb] at this; cases this
 
 /-! ### The specification -/

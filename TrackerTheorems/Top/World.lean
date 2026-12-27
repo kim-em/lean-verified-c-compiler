@@ -39,7 +39,8 @@ theorem GFacts.c_run : CSpecOf units W R.Tgt := by
   · rcases c₀ with ⟨s, lg⟩
     simp only at hs hlog; subst hs; subst hlog
     have hR := reach_init F.toGBase ho (A := A) (syms := syms) hm (cs := m.constraints)
-      (fun c hc => by rw [hm.constraints] at hc; cases hc) hm.placed hsy (fun h => hhd h m rfl)
+      (fun c hc => by rw [hm.constraints] at hc; cases hc) (fun c hc => by rw [hm.constraints] at hc; cases hc)
+      hm.placed hsy (fun h => hhd h m rfl)
     have ⟨hsafe, hb'⟩ := R.beh rfl hR
     exact ⟨hsafe, callsOK_of_reach (F.clauses os ho syms) hR, hb'⟩
   · exact absurd (F.startupOK os ho m) hno
@@ -62,6 +63,19 @@ theorem pins_below {us : List (Compile.Opts × Ast.Program)} (L : VerifiedCC.Tar
   refine ⟨?_, trivial⟩
   show b < (srcOf Target.x86_64_linux us).syms.length + (srcOf Target.x86_64_linux us).strs.length
   omega
+
+omit F in
+/-- The image's placement facts name no ambiguity: each pins a block to an
+address. -/
+theorem pins_noAmb {us : List (Compile.Opts × Ast.Program)} {S : C.Linked} (L : VerifiedCC.Target.Link.Linked) :
+    ConsNoAmb (pins us S L) := by
+  intro c hc b₁ b₂ j
+  unfold pins at hc
+  obtain ⟨⟨s, b⟩, -, hc⟩ := List.mem_filterMap.1 hc
+  obtain ⟨l, -, hc⟩ := Option.bind_eq_some_iff.1 hc
+  obtain ⟨a, -, hc⟩ := Option.bind_eq_some_iff.1 hc
+  cases hc
+  exact ⟨fun h => (by cases h), fun h => (by cases h)⟩
 
 omit F in
 open VerifiedCC.Target in
@@ -128,7 +142,11 @@ theorem image_outcome {os : List Compile.Opts} (ho : UnitOpts os units) {bases :
       rw [hm.constraints, List.append_nil] at hc
       rw [← F.blocks_eq os ho]
       exact pins_below L c hc
-    have hR := reach_init F.toGBase ho (A := A) (syms := fun s => (Open.addrNat L s).getD 0) hm hcs
+    have hca : ConsNoAmb (pins (os.zip units) (linkOf units os) L ++ m.constraints) := by
+      intro c hc
+      rw [hm.constraints, List.append_nil] at hc
+      exact pins_noAmb L c hc
+    have hR := reach_init F.toGBase ho (A := A) (syms := fun s => (Open.addrNat L s).getD 0) hm hcs hca
       (by have := Main.pin_consistent hL (h ▸ hwf) hld' (h ▸ hm) (h ▸ hi); rwa [h] at this) hsy (fun _ => hH _ rfl)
     have ⟨hsafe, hb'⟩ := R.beh rfl hR
     exact ⟨hsafe, callsOK_of_reach (F.clauses os ho _) hR, hb'⟩
