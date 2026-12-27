@@ -225,6 +225,14 @@ inductive OwnAt : Bool → C.RExpr → Nat → List St → Option AExpr → Nat 
   /-- A value whose `set`s are still to run (`MRAt.valSets`). -/
   | valSets {fl v fp n code t x n'} : SetsTo G ρ code t x v → TyOK t v → WritesIn n n' code → x < n' → n ≤ n' →
       OwnAt fl (.val v fp) n code (some ⟨t, .temp ⟨x⟩⟩) n'
+  /-- A value whose read-back is still to run, its result in temporary `y`
+  (`MRAt.valBfRead`). -/
+  | valBfRead {fl v fp n x y n' a bf sz w s} :
+      (∀ ρ' m', InstrStep G ρ (.bfload (⟨x⟩ : Temp (.int w s)) a bf sz) m ρ' m' →
+        m' = m ∧ (Expr.temp (⟨y⟩ : Temp (.int w s))).eval G ρ' = some v) →
+      (∃ ρ' m', InstrStep G ρ (.bfload (⟨x⟩ : Temp (.int w s)) a bf sz) m ρ' m') →
+      TyOK (.int w s) v → n ≤ x → x < n' → y < n' →
+      OwnAt fl (.val v fp) n [.instr (.bfload (⟨x⟩ : Temp (.int w s)) a bf sz)] (some ⟨.int w s, .temp ⟨y⟩⟩) n'
   | compound {fl op ak lv rv ct tc fc ty kl kr n a n₁ vr n₂ wl sl wc sc al er fe} :
       MLAt X G ρ m fl kl n [] a n₁ → MRAt X G ρ m fl kr n₁ [] (some vr) n₂ → styOf? X.P.enums X.T lv.ty.ty fl = some (.int wl sl) →
       styOf? X.P.enums X.T ct.ty fl = some (.int wc sc) → C.alignOf X.T X.P.enums lv.ty.ty = some al → KindR ak (.int wc sc) →
@@ -455,6 +463,7 @@ theorem MRAt.decomp_val {F : Progress.Flags} {v fp} {n : Nat} {c : List St} {r :
   | val => exact absurd rfl hc
   | valSet hv hty hx hx' => exact DecompAt.own (.valSet hv hty hx hx') hg ht
   | valSets hs hty hw hx hn => exact DecompAt.own (.valSets hs hty hw hx hn) hg ht
+  | valBfRead h₁ h₂ h₃ h₄ h₅ h₆ => exact DecompAt.own (.valBfRead h₁ h₂ h₃ h₄ h₅ h₆) hg ht
 
 /-- A head designator is its own decomposition. -/
 theorem DecompAt.ownL {F : Progress.Flags} {h : C.RExpr} {n : Nat} {c : List St} {p : Expr .ptr} {n' : Nat}
@@ -1935,6 +1944,7 @@ theorem MRAt.decomp : ∀ {fl k n code r n'}, MRAt X G ρ m fl k n code r n' →
   | _, _, _, _, _, _, .armwNewArm hA' hop hct hb hwc hk hp hrp hn h₂ hev hre har, _, hg, ht =>
     DecompAt.own (.armwNewArm hA' hop hct hb hwc hk hp hrp hn h₂ hev hre har) hg ht
   | _, _, _, _, _, _, .valSets hs hty hw hx hn, _, hg, ht => DecompAt.own (.valSets hs hty hw hx hn) hg ht
+  | _, _, _, _, _, _, .valBfRead h₁ h₂ h₃ h₄ h₅ h₆, _, hg, ht => DecompAt.own (.valBfRead h₁ h₂ h₃ h₄ h₅ h₆) hg ht
   | _, _, _, _, _, _, .compound hl hr hq h₁ h₂ hal hk har, _, hg, ht =>
     dec_compound hl hr hq h₁ h₂ hal hk har (fun h1 h2 h3 => MLAt.decomp hl h1 h2 h3)
       (fun h1 h2 h3 => MRAt.decomp hr h1 h2 h3) hg ht

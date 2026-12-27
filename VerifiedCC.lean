@@ -514,6 +514,7 @@ import VerifiedCC.Proof.Lower.CatchUp
 import VerifiedCC.Proof.Lower.SimVal
 import VerifiedCC.Proof.Lower.SimVoid
 import VerifiedCC.Proof.Lower.Combined
+import VerifiedCC.Proof.Lower.BfStage
 import VerifiedCC.Proof.Lower.CombinedPtr
 import VerifiedCC.Proof.Lower.CombinedFlt
 import VerifiedCC.Proof.Lower.MidStage
@@ -555,6 +556,8 @@ import VerifiedCC.Proof.Lower.VlaViews
 import VerifiedCC.Proof.Lower.VlaTypedTests
 import VerifiedCC.Proof.Lower.BfLeafTests
 import VerifiedCC.Proof.Lower.BfDecompTests
+import VerifiedCC.Proof.Lower.BfHead
+import VerifiedCC.Proof.Lower.CombinedBf
 import VerifiedCC.Proof.Lower.VolUncovered
 import VerifiedCC.Proof.Lower.VolSim
 import VerifiedCC.Proof.Lower.AtomSim
@@ -586,6 +589,8 @@ import VerifiedCC.Proof.Lower.ExprFlt
 import VerifiedCC.Proof.Lower.ExprStepOf
 import VerifiedCC.Proof.Lower.ExprStepMem
 import VerifiedCC.Proof.Lower.ExprMidEnter
+import VerifiedCC.Proof.Lower.ExprMidEnterBf
+import VerifiedCC.Proof.Lower.ExprMidEnterAll
 import VerifiedCC.Proof.Lower.SimStmt
 import VerifiedCC.Proof.Lower.SimStmtCtl
 import VerifiedCC.Proof.Lower.SimStmtExpr

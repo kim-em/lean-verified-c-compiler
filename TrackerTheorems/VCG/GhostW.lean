@@ -61,6 +61,8 @@ theorem KeepsOn.addCons_left {m M : Mem} {c : List PlaceCon} {xs : List BlockId}
     clock_le := h.clock_le
     ambNext_le := h.ambNext_le
     choice := h.choice
+    rep := h.rep
+    choiceKept := h.choiceKept
     cons := by rw [h.cons]; simp [VCG.addCons]
     rest := by have e := h.rest; cases m; cases M; simp_all [callRest, VCG.addCons] }
 

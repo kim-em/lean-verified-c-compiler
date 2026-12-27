@@ -13,12 +13,13 @@ stay the same objects (`BlkShape`). A written heap block may also be
 freed. Every block the call allocated is the environment's heap
 (`EnvHeap`: `malloc`'s, live or freed) or is dead and private (the
 callee's scopes). The constraints grow by `cs`, the choices made stay
-made, the record of external calls may change, and every other part of
-the memory is as it was. The text is v16's `CallFrame` of the nauty
+made, ambiguity classes only merge and a class's choice stays made
+through merges (v17 item 10), the record of external calls may change, and every other part of
+the memory is as it was. The text is v17's `CallFrame` of the nauty
 specification, field for field.
 
 `overlay m M' bs cs` is `m` with the blocks `bs` below `m.next` taken
-from `M'`, the choices of `M'` and the constraints `cs` added. A frame's
+from `M'`, the choices and ambiguity classes of `M'` and the constraints `cs` added. A frame's
 ghost memories are overlaid so that the frame holds again after the call
 (`VCG.FrB.overwrite`). `KeepsH.overwrite`, `Pushed.overwrite` and
 `KeepsH.overwriteTop` are its links.
@@ -41,7 +42,7 @@ def BlkShape : Option Block → Option Block → Prop
 /-- `M` with the parts a call may change taken from `m`. -/
 def callRest (m M : Mem) : Mem :=
   { M with blocks := m.blocks, next := m.next, clock := m.clock, extCalls := m.extCalls,
-           ambNext := m.ambNext, ambChoice := m.ambChoice, constraints := m.constraints }
+           ambNext := m.ambNext, ambChoice := m.ambChoice, ambRep := m.ambRep, constraints := m.constraints }
 
 /-- **What a call does to its caller's memory** (module documentation). -/
 structure KeepsOn (m M : Mem) (bs : List BlockId) (cs : List PlaceCon) : Prop where
@@ -56,13 +57,17 @@ structure KeepsOn (m M : Mem) (bs : List BlockId) (cs : List PlaceCon) : Prop wh
   clock_le : m.clock ≤ M.clock
   ambNext_le : m.ambNext ≤ M.ambNext
   choice : ∀ i v, m.ambChoice i = some v → M.ambChoice i = some v
+  /-- v17 item 10: ambiguity classes only merge (`Mem.link`, `SameObj.ambLink`). -/
+  rep : ∀ i j, m.ambRep i = m.ambRep j → M.ambRep i = M.ambRep j
+  /-- v17 item 10: a choice made for an identifier's class stays made, through merges. -/
+  choiceKept : ∀ i c, m.choiceOf i = some c → M.choiceOf i = some c
   cons : M.constraints = cs ++ m.constraints
   rest : callRest m M = m
 
 /-- **A frame's memory after a call** (module documentation). -/
 def overlay (m M' : Mem) (bs : List BlockId) (cs : List PlaceCon) : Mem :=
   { m with blocks := fun b => if b ∈ bs ∧ b < m.next then M'.blocks b else m.blocks b,
-           ambChoice := M'.ambChoice, constraints := cs ++ m.constraints }
+           ambChoice := M'.ambChoice, ambRep := M'.ambRep, constraints := cs ++ m.constraints }
 
 section overlay
 

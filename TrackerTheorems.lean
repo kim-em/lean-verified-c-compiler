@@ -436,6 +436,8 @@ import TrackerTheorems.VCG.AssignCS
 import TrackerTheorems.VCG.AssignLCS
 import TrackerTheorems.VCG.Examples.AssignCS
 import TrackerTheorems.VCG.Examples.AssignLCS
+import TrackerTheorems.VCG.AssignFlt
+import TrackerTheorems.VCG.Examples.AssignFlt
 import TrackerTheorems.VCG.AssignCS
 import TrackerTheorems.VCG.Examples.AssignCS
 import TrackerTheorems.VCG.FrameObs
@@ -464,6 +466,9 @@ import TrackerTheorems.VCG.CallSpec
 import TrackerTheorems.VCG.CallStmt
 import TrackerTheorems.VCG.CallAsg
 import TrackerTheorems.VCG.CallAsgL
+import TrackerTheorems.VCG.CallNest
+import TrackerTheorems.VCG.CallAsgCmp
+import TrackerTheorems.VCG.CallComma
 import TrackerTheorems.VCG.Examples.CallAsgL
 import TrackerTheorems.VCG.CallRec
 import TrackerTheorems.VCG.HeapPtr
@@ -478,6 +483,7 @@ import TrackerTheorems.VCG.Examples.AsgCmp
 import TrackerTheorems.VCG.PIncRd
 import TrackerTheorems.VCG.RdAsgCmp
 import TrackerTheorems.VCG.Examples.RdAsgCmp
+import TrackerTheorems.VCG.Examples.HeapAct
 import TrackerTheorems.VCG.HeapStep
 import TrackerTheorems.VCG.HeapIte
 import TrackerTheorems.VCG.AmbSim
@@ -508,6 +514,7 @@ import TrackerTheorems.VCG.AmbCall
 import TrackerTheorems.VCG.AmbPost
 import TrackerTheorems.VCG.AmbSeg
 import TrackerTheorems.VCG.AmbSegEntry
+import TrackerTheorems.VCG.AmbFrame
 import TrackerTheorems.VCG.Examples.AmbToy
 import TrackerTheorems.VCG.AmbStatics
 import TrackerTheorems.VCG.Examples.AmbStatics
@@ -515,6 +522,7 @@ import TrackerTheorems.VCG.Examples.AmbSeg
 import TrackerTheorems.VCG.LeafFrag
 import TrackerTheorems.VCG.HeapAssign
 import TrackerTheorems.VCG.Examples.CallProgram
+import TrackerTheorems.VCG.Examples.ConvProgram
 import TrackerTheorems.VCG.Examples.CallFacts
 import TrackerTheorems.VCG.Examples.Call
 import TrackerTheorems.VCG.ReachIncIdx
@@ -526,10 +534,12 @@ import TrackerTheorems.VCG.Changes
 import TrackerTheorems.VCG.CompoundLt
 import TrackerTheorems.VCG.AssignChainLt
 import TrackerTheorems.VCG.ReachStore
+import TrackerTheorems.VCG.HeapWrap
 import TrackerTheorems.Logic.KeepsOn
 import TrackerTheorems.VCG.CallFrame
 import TrackerTheorems.VCG.GhostW
 import TrackerTheorems.VCG.FrameTrack
+import TrackerTheorems.VCG.FrameTrackFree
 import TrackerTheorems.VCG.ReachPtrCompound
 import TrackerTheorems.VCG.Examples.PtrCompound
 import TrackerTheorems.VCG.AllImports
