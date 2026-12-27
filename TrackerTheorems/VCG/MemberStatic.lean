@@ -15,7 +15,9 @@ empty in the tracker's configuration, which does not define `USE_TLS`;
 set at nauty.c:381 by `stats = stats_arg;`), and writes its members as
 `stats->f = e;`, `++stats->f;` and `stats->f += e;`. The left operand's
 shape is `member (deref (conv lvalue (var (global "stats"))))`. These
-are its `AsgL`/`IncL`/`CpdL` premises `loc` and `vol`:
+are its `AsgL`/`IncL`/`CpdL` premises `loc` and `vol`, and the
+destination premises of a call assignment `stats->f = g(…);`
+(`reach_vcg_asgCallGLStmt`'s `hlv`, `hlvR`, `hagR`):
 
 * `volFree_memberDerefVar`: no member of `*v` for a pointer variable
   `v` is found `volatile` by `namedObj`, which finds objects only
@@ -28,8 +30,9 @@ are its `AsgL`/`IncL`/`CpdL` premises `loc` and `vol`:
   cell holds a block pointer (`ptrv_static`, `locVal_memberDeref`), the
   member and the composite's size are in the unit's table, the
   member's offset is at most that size, and the whole composite fits
-  from the pointer in a live object (`addPtr` by the size; a pointer
-  one past its block, or into a dead block, fails it).
+  from the pointer in a live object (`addPtr` by the size; for a
+  composite of positive size, a pointer one past its block fails it,
+  and so does one into a dead block).
 -/
 
 open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Logic LeanCFrontend LeanCFrontend.Ast
@@ -53,8 +56,9 @@ holds the block pointer `.blk b off s`: member `i` of the structure at
 `off` in `b`, given the member `mb` and the composite's size `sz` from
 the unit's table (`hmb`, `hsz`), `mb.offset ≤ sz` (`hle`), and the whole
 composite within a live object from the pointer (`hadd`: `addPtr` by
-`sz`, which fails for a pointer one past its block or into a dead
-block, though the cell may still hold its bytes). The premise `hc` on
+`sz`, which fails for a pointer into a dead block, though the cell may
+still hold its bytes, and, when `sz` is positive, for a pointer one
+past its block). The premise `hc` on
 the static's cell is the caller's invariant. nauty.c:381
 `stats = stats_arg;` copies the caller's argument into the cell; for
 the tracked drivers (canonio.c and canon16.c, through `densenauty`)

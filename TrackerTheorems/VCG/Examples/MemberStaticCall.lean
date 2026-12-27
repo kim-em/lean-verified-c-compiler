@@ -11,17 +11,21 @@ import TrackerTheorems.VCG.MemberStatic
 * `stats988_eq`, `stats1000_eq`: nauty.c:988 and :1000, in the frontend's tree of nauty
   (`TrackerTheorems.NautyCanonIO.nauty`, function 524, `processnode`; its body's statement 9,
   a `switch` whose body is a block, its statements 5 and 14): each is
-  `stats->numorbits = orbjoin(…);`, the destination member 2 of `struct statsblk`
-  (composite 39), of type `int`, through the static `stats`, the callee `orbjoin` with three
-  arguments, on its line. The types of `stats`, of `*stats`, the callee's type, the arguments
-  and the source positions are free.
-* `fixStatsCall`: that statement for any callee of an open specification returning integers
-  (`reach_vcg_asgCallGLStmt`), its destination's premises `hlv`, `hlvR`, `hagR` from
-  `locVal_memberStatic`, `volFree_memberDerefVar` and `allSub_memberStatic`, given that the
-  call keeps the static's block and the block `stats` points into (as `KeepsOn` gives for
-  blocks outside its footprint). The block is the caller's `statsblk`, below the frame's
-  entry memory's `next` and unshared (`hsh`, the caller's invariant: `&stats` goes only to
-  internal calls, which share nothing).
+  `stats->numorbits = orbjoin(…);`, the destination member 2 of `statsblk` (composite 39, an
+  unnamed structure the typedef names), of type `int`, through the static `stats`, the callee
+  `orbjoin` with three arguments, on its line. The types of `stats`, of `*stats`, the callee's
+  type, the arguments and the source positions are free, except that the callee's variable
+  and its decay share one position (`fnD`).
+* `fixStatsCall`: that statement for a call the rule supports (`reach_vcg_asgCallGLStmt`:
+  `CallOK`, `FnG`, `argVals`) whose postcondition yields an integer, its destination's
+  premises `hlv`, `hlvR`, `hagR` from `locVal_memberStatic`, `volFree_memberDerefVar` and
+  `allSub_memberStatic`, given that the call keeps the static's block and the block `stats`
+  points into (`hkeep`; `KeepsOn` gives it for existing blocks below `M.next` and outside
+  the footprint). The block is the caller's `statsblk`, below the frame's entry memory's
+  `next` and unshared (`hsh`). That is the caller's invariant: the entry to `densenauty` with
+  `&stats` does not itself share the block (an internal call runs no `ExposeClosure`), but a
+  later foreign call shares every block reachable from a shared one, so the program must
+  keep `&stats` out of shared blocks.
 -/
 
 namespace VerifiedCC.Logic.VCG.Examples.MemberStaticCallEx
