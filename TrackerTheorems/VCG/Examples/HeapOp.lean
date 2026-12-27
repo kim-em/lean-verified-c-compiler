@@ -246,12 +246,14 @@ theorem op771_skip (hIK : IKeep I K) {A : Ast.Expr} {ty : QualType} {cat : Value
 end
 
 /-- `ptrVal` of an addition to a pointer `ptrVal` gives as a raw ambiguous
-one is `none` (`addPtr` refuses it). -/
+one, its class not committed to the upper block, is `none` (`addPtr`
+refuses it). -/
 theorem ptrVal_ptrAdd_amb {X : Ctx} {m : Mem} {p i : Ast.Expr} {b₁ b₂ : BlockId} {j : Nat} {s : PtrSub}
-    {sz : Nat} {sub : Bool} {ty : QualType} {cat : ValueCat} {l : SrcPos} (h : VerifiedCC.Logic.ptrVal X m p = some (.amb b₁ b₂ j s)) :
+    {sz : Nat} {sub : Bool} {ty : QualType} {cat : ValueCat} {l : SrcPos} (h : VerifiedCC.Logic.ptrVal X m p = some (.amb b₁ b₂ j s))
+    (hc : m.choiceOf j ≠ some true) :
     VerifiedCC.Logic.ptrVal X m (.mk (.ptrAdd p i sz sub) ty cat l) = none := by
   simp only [VerifiedCC.Logic.ptrVal, h]
-  cases pureVal X m i <;> simp [addPtr]
+  cases pureVal X m i <;> simp [addPtr, hc]
 
 /-- `pureVal` of a read through a pointer whose `ptrVal` is `none` is `none`. -/
 theorem pureVal_deref_none {X : Ctx} {m : Mem} {p : Ast.Expr} {sb : Bool} {t ty : QualType} {cat : ValueCat}
@@ -281,8 +283,7 @@ theorem pureVal_cmp_none {X : Ctx} {m : Mem} {o : CmpOp} {k : CmpKind} {a b : As
 /-- **nauty.c:771 with `firstcode`'s cell holding an ambiguous pointer**,
 the conditions stated on the memory, not on a run of nauty: the cell
 holds the raw `.amb b₁ b₂ i .whole`, `b₁ ≠ b₂`, its class has no choice
-or has chosen `b₂` (nauty's first write through `firstcode`, nauty.c:594,
-can record that choice while the cell keeps the raw pointer), `b₂` is a
+yet, `b₂` is a
 live object with an initialized `short` `v` at element `k` (no other
 element need be written), `level` reads `k` and `code` reads `cv`,
 `firstcode` resolves to `bf` and is not `volatile`, and `short` and
@@ -295,7 +296,7 @@ theorem firstcode_amb {L : Linked} {A : Act} {M : Mem} {bf b₁ b₂ : BlockId} 
     (hap : accessOf L.target (L.enums A.unit) tPS = some (.ptr, 8))
     (has : accessOf L.target (L.enums A.unit) tS = some (.int 2 true, 2))
     (hq : ptrCellAt M bf 0 8 = some (.amb b₁ b₂ i .whole)) (hne : b₁ ≠ b₂)
-    (hch : M.choiceOf i = none ∨ M.choiceOf i = some true)
+    (hch : M.choiceOf i = none)
     {blk : Block} (hb : M.blocks b₂ = some blk) (hal : blk.alive = true) (hobj : blk.isObject = true)
     {k : Nat} (hsz : 2 * k + 2 ≤ blk.size) {v : Int} (hval : cellValAt M b₂ (2 * k) 2 true 2 = some v) {cv : Int}
     (hlev : readVal ⟨L, A⟩ M (.local "level") tI = some k) (hcode : readVal ⟨L, A⟩ M (.local "code") tS = some cv)
@@ -307,9 +308,7 @@ theorem firstcode_amb {L : Linked} {A : Act} {M : Mem} {bf b₁ b₂ : BlockId} 
   have ha₂ : M.aliveB b₂ = true := by simp only [Mem.aliveB, hb]; exact hal
   have hs₂ : 0 < M.blockSize b₂ := by simp only [Mem.blockSize, hb]; omega
   have hto : PtrTo M (.amb b₁ b₂ i .whole) b₂ 0 := by
-    rcases hch with hch | hch
-    · exact .inr ⟨rfl, b₁, i, hne, rfl, hch⟩
-    · exact .inl (by simp [Mem.norm, hch])
+    exact .inr ⟨rfl, b₁, i, hne, rfl, hch⟩
   have hE : HCells M [⟨bf, 0, .amb b₁ b₂ i .whole, b₂, 0⟩] := by
     intro c hc
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hc
@@ -345,7 +344,7 @@ theorem firstcode_amb {L : Linked} {A : Act} {M : Mem} {bf b₁ b₂ : BlockId} 
     (sb := true) (l := l₉) rfl hvol hpa has
   rw [cellValAt_to_hview hE' hval] at hx
   refine ⟨hE, ?_, ?_⟩
-  · exact pureVal_cmp_none (pureVal_prom_none (pureVal_deref_none (ptrVal_ptrAdd_amb hpm)))
+  · exact pureVal_cmp_none (pureVal_prom_none (pureVal_deref_none (ptrVal_ptrAdd_amb hpm (by simp [hch]))))
   · simp only [pureVal, Ast.Expr.ty] at hx hc ⊢
     simp only [hx, hc]
     rfl
