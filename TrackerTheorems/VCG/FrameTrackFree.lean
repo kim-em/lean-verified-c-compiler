@@ -19,8 +19,8 @@ and `free` leaves it as it was (`FreeRet`).
 * `reach_vcgT_freeStmt`: the statement `free(e);` over the tracked frame,
   `reach_vcg_freeStmt` with the continuation's frame tracked.
 
-Freeing a tracked block itself, which lies above the entry memory's `next`,
-is outside this rule.
+Freeing a tracked block itself, which lies at or above the entry memory's
+`next`, is outside this rule.
 -/
 
 namespace VerifiedCC.Logic.VCG
@@ -31,9 +31,10 @@ open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Sem VerifiedCC.Logic Le
 section
 variable {L : Linked} {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem} {G : Mem} {T : List BlockId}
 
-/-- **`free(p)` of a live block below the entry memory's `next`** over the
-tracked frame (`FrB.freeRet`): no tracked block is the freed one, so each
-is as it was, and the ghost and the tracked blocks are unchanged. -/
+/-- **A `free` return (`FreeRet`, `x ≠ 0`) of a block `b` below the entry
+memory's `next`**, the return memory `MemOK`, over the tracked frame
+(`FrB.freeRet`): no tracked block is `b`, so each is as it was, and the
+ghost and the tracked blocks are unchanged. -/
 theorem FrT.freeRet (h : FrT true L m₀ A S M G T) {hh : Nat} {c : ExtCall} {x : BitVec 64} {b : BlockId}
     {M' : Mem} (hret : FreeRet M hh c x b M') (hx : x ≠ 0) (hb : b < m₀.next) (hok : MemOK M') :
     FrT true L (freeEntry m₀ M b) A S M' G T := by

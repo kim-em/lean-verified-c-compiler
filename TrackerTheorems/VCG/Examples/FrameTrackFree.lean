@@ -7,11 +7,13 @@ import TrackerTheorems.VCG.FrameTrackFree
 /-!
 # A tracked block across `free(e);`
 
-A caller tracks a block `t` that an earlier call created (`FrT`), then
-frees a heap block `b` that was there at its entry (`b < m₀.next`). After
-`free(e);` (`reach_vcgT_freeStmt`), `t`'s integer cells read as the ghost's,
-as they did before the free. If the rule dropped the tracked blocks, or
-the ghost, this example would fail to check.
+A caller's frame tracks a block `t` (`FrT`, `t ∈ T`; an earlier call that
+created `t` is one way to get there), and the caller frees a heap block `b`
+that was there at its entry (`b < m₀.next`). After `free(e);`
+(`reach_vcgT_freeStmt`), a signed 4-byte read of `t` with alignment 4 at any
+offset gives the same optional result as the ghost's. If the rule dropped
+the tracked blocks, the ghost, or the entry memory with `b` dead, this
+example would fail to check.
 -/
 
 namespace VerifiedCC.Logic.VCG.Examples
@@ -19,8 +21,9 @@ namespace VerifiedCC.Logic.VCG.Examples
 open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Sem VerifiedCC.Logic LeanCFrontend LeanCFrontend.Ast
   TrackerTheorems.Run
 
-/-- After `free(e);` of a block below the entry memory's `next`, a tracked
-block's cell is the ghost's, and the continuation is given that fact. -/
+/-- After `free(e);` of a block below the entry memory's `next`, the
+continuation gets the equality of a tracked block's read result with the
+ghost's. -/
 example {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {log : List Event}
     {m₀ : Mem} {A : Act} {S : List Scope} {M G : Mem} {T : List BlockId} {k : Cont} {stk : List Frame}
     {bg : BlockId} {vs : List Val} {f : Ast.Expr} {es : Array Ast.Expr} {fty : FunType} {gen : Bool}
@@ -43,6 +46,8 @@ example {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : B
       Reach (openLTS L E) I W Q (.stmt .null k A stk M', log ++ freeEvs x sp)) :
     Reach (openLTS L E) I W Q (.stmt (.expr (callGE f es fty gen ty cat l)) k A stk M, log) :=
   reach_vcgT_freeStmt hF hE hk hrt hvs hab hq hl hml hx hb hne hIK hI hIc hIr hW hfs hv
-    fun sp _ M' _ _ hT hI' => h sp M' (hT.cellValAt ht off 4 true 4) hI'
+    fun sp _ M' _ _ hT hI' =>
+      have hT' : FrT true L (freeEntry m₀ M b) A S M' G T := hT
+      h sp M' (hT'.cellValAt ht off 4 true 4) hI'
 
 end VerifiedCC.Logic.VCG.Examples
