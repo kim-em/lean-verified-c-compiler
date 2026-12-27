@@ -88,4 +88,44 @@ example {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : B
     [] (fun _ _ _ hpo => ⟨[], hpo.1⟩)
     fun z log' M' _ hpo _ _ hF' hI' => h z log' M' hpo.2.2 _ hF' hI'
 
+/-! ### A call that merges two ambiguity classes (v17 item 10)
+
+`KeepsOn`'s `rep` and `choiceKept` are not vacuous: a callee whose run
+merges the classes of `i` and `j` (`Mem.link`, as `SameObj.ambLink`
+steps; `j`'s class unchosen, which `ambLink` asks of both) returns a memory `KeepsOn` of its caller's,
+with nothing written. In the concrete memory below the classes of `0` and
+`1` differ before the call and agree after it, and the choice made for
+`2`'s class stays made. -/
+
+/-- A merge into `i`'s class of an unchosen class is a call's effect writing nothing. -/
+theorem KeepsOn.link {m : Mem} {i j : Nat} (hf : Mem.Fresh m)
+    (hj : m.choiceOf j = none) : KeepsOn m (m.link i j) [] [] where
+  next_le := Nat.le_refl _
+  old _ _ _ := rfl
+  shape _ hb := by cases hb
+  dead b blk hb e := by rw [show (m.link i j).blocks b = none from hf b hb] at e; cases e
+  priv b blk hb e := by rw [show (m.link i j).blocks b = none from hf b hb] at e; cases e
+  fresh := hf
+  clock_le := Nat.le_refl _
+  ambNext_le := Nat.le_refl _
+  choice _ _ e := e
+  rep a c e := by simp only [Mem.link, e]
+  choiceKept a c e := by
+    simp only [Mem.choiceOf, Mem.link] at e hj ⊢
+    split
+    · rename_i h; rw [h] at e; rw [hj] at e; cases e
+    · exact e
+  cons := rfl
+  rest := rfl
+
+/-- The caller's memory: every identifier alone in its class, `2`'s class
+chosen. -/
+def linkM : Mem := { Mem.empty with ambChoice := fun k => if k = 2 then some true else none }
+
+example : linkM.ambRep 0 ≠ linkM.ambRep 1 ∧ (linkM.link 0 1).ambRep 0 = (linkM.link 0 1).ambRep 1 ∧
+    KeepsOn linkM (linkM.link 0 1) [] [] ∧ linkM.choiceOf 2 = some true ∧
+    (linkM.link 0 1).choiceOf 2 = some true := by
+  have hK : KeepsOn linkM (linkM.link 0 1) [] [] := KeepsOn.link (fun _ _ => rfl) (by decide)
+  refine ⟨by decide, by decide, hK, by decide, hK.choiceKept 2 true (by decide)⟩
+
 end VerifiedCC.Logic.VCG.Examples

@@ -531,10 +531,10 @@ theorem addrObjP_sub : ∀ (q : Ast.Expr) {pd : Option QualType} {e : Ast.Expr},
 section
 open VerifiedCC.Frontend VerifiedCC.Proof.CStep
 
-theorem node'_builtin {am : Bool} {vo : Bool} {fl : Bool} {Y : Typed.Ctx} {o args nm fe ty c l}
-    (h : SrcTAt Y ⟨fl, vo, false, am⟩ (.mk (.builtin (.overflow o) args nm fe) ty c l)) :
-    Typed.node' Y ty (.builtin (.overflow o) args nm fe) fl false vo am = true := by
-  rcases h with h | h | h | h | ⟨⟨⟩, -⟩
+theorem node'_builtin {bf : Bool} {am : Bool} {vo : Bool} {fl : Bool} {Y : Typed.Ctx} {o args nm fe ty c l}
+    (h : SrcTAt Y ⟨fl, vo, false, am⟩ (.mk (.builtin (.overflow o) args nm fe) ty c l) bf) :
+    Typed.node' Y ty (.builtin (.overflow o) args nm fe) fl false vo am bf = true := by
+  rcases h with h | h | h | h | ⟨-, h⟩
   · cases fl
     · simpa [Typed.expr] using h
     · simp only [Typed.expr] at h; split at h
@@ -543,9 +543,10 @@ theorem node'_builtin {am : Bool} {vo : Bool} {fl : Bool} {Y : Typed.Ctx} {o arg
   · simp [Typed.lvalue] at h
   · simp [Typed.callee] at h
   · obtain ⟨_, _, _, _, _, _, _, _, he, -⟩ := h; cases he
+  · rw [bfLvalue_nb rfl] at h; cases h
 
-theorem srcT_ovf_ptr {am : Bool} {vo : Bool} {fl : Bool} {Y : Typed.Ctx} {o args nm fe ty c l q}
-    (h : SrcTAt Y ⟨fl, vo, false, am⟩ (.mk (.builtin (.overflow o) args nm fe) ty c l)) (hq : args.toList[2]? = some q) :
+theorem srcT_ovf_ptr {bf : Bool} {am : Bool} {vo : Bool} {fl : Bool} {Y : Typed.Ctx} {o args nm fe ty c l q}
+    (h : SrcTAt Y ⟨fl, vo, false, am⟩ (.mk (.builtin (.overflow o) args nm fe) ty c l) bf) (hq : args.toList[2]? = some q) :
     isPtrTy q.ty = true := by
   have h' := node'_builtin h
   rcases args with ⟨_ | ⟨a, _ | ⟨b, _ | ⟨p, _ | ⟨x, xs⟩⟩⟩⟩⟩
