@@ -29,6 +29,7 @@ import TrackerTheorems.VCG.CondEval
 import TrackerTheorems.VCG.Eval
 import TrackerTheorems.VCG.FrameStore
 import TrackerTheorems.VCG.FrameTrack
+import TrackerTheorems.VCG.FrameTrackFree
 import TrackerTheorems.VCG.Examples.AmbNull
 import TrackerTheorems.VCG.Examples.AssignCS
 import TrackerTheorems.VCG.Examples.AssignLCS
@@ -56,6 +57,7 @@ import TrackerTheorems.VCG.Examples.ReachStore
 import TrackerTheorems.VCG.Examples.CallFrame
 import TrackerTheorems.VCG.Examples.CallFrameObj
 import TrackerTheorems.VCG.Examples.FrameTrack
+import TrackerTheorems.VCG.Examples.FrameTrackFree
 import TrackerTheorems.VCG.Examples.StoreFold
 import TrackerTheorems.VCG.Examples.CallHeapArg
 import TrackerTheorems.VCG.Examples.HeapMode
