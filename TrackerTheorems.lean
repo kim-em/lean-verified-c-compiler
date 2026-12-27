@@ -508,6 +508,7 @@ import TrackerTheorems.VCG.AmbCall
 import TrackerTheorems.VCG.AmbPost
 import TrackerTheorems.VCG.AmbSeg
 import TrackerTheorems.VCG.AmbSegEntry
+import TrackerTheorems.VCG.AmbFrame
 import TrackerTheorems.VCG.Examples.AmbToy
 import TrackerTheorems.VCG.AmbStatics
 import TrackerTheorems.VCG.Examples.AmbStatics
