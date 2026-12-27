@@ -81,6 +81,7 @@ import TrackerTheorems.VCG.RdAsgCmp
 import TrackerTheorems.VCG.Examples.RdAsgCmp
 import TrackerTheorems.VCG.Examples.NautyConds
 import TrackerTheorems.VCG.Examples.AsgCmpSched
+import TrackerTheorems.VCG.Examples.RdAsgCmpSched
 import TrackerTheorems.VCG.IncCmpV
 import TrackerTheorems.VCG.IncIdx
 import TrackerTheorems.VCG.IncLt
