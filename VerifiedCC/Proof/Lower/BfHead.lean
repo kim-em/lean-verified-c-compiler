@@ -4,9 +4,10 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.ExprOwn
 import VerifiedCC.Proof.Lower.BfSim
+import VerifiedCC.Proof.Lower.BfReadBack
 
 /-!
-# One step of a bit-field access's own code: the load
+# One step of a bit-field access's own code: the load and the store
 
 Bit-fields, PR BF-4b-iii-a (docs/design/BITFIELDS.md). The head of a
 bit-field load (`OwnAt.bfload`), its designator's code run, has one own
@@ -38,6 +39,18 @@ designator, and then:
   block the pointer resolves to at run time, which BF-5 discharges (a
   pointer from foreign code may resolve into a `volatile int` block,
   where only the second disjunct holds).
+
+The head of a bit-field store (`OwnAt.bfassign`, PR BF-4b-iii-b) is
+alike (`head_bfassign`): C catches up on the designator's operand, then on
+the stored value; at the settled store a successful `C.Red` reduction is
+`Red.bfAssign` (`red_bfAssign_inv`), which C takes with the `bfstore`'s
+write, to the stored field's value `bfWrap bf z` with the read-back still
+to run (`MRAt.valBfRead`): the lowered read-back `bfload` of the written
+memory is determined (`bfreadback_det`) and steps (`bfreadback_sim`).
+With no `C.Red` reduction, or no `bfstore` step, C goes wrong as for the
+load. The indeterminate store (`Red.bfAssignIndet`) waits on ledger 236:
+until then `head_bfassign` asks that the stored value is no indeterminate
+one (`hni`), a temporary untrusted premise.
 
 The typing and the invariant are at any `bf`; at `bf := false` the head
 has neither: no typing, by `not_tr_bfKid`, and no invariant, since an
@@ -120,11 +133,25 @@ theorem step_bfload (hcs : L.comps a.unit = X.P.composites) {fl cf fe : Bool} {r
       · exact .inr (Wrongs.of_ub (.bitField .refl (.load hbv hkb) hC))
     · exact .inr (hw.ctx hK)
 
+/-- **A successful `C.Red` reduction of a bit-field store whose operands
+are settled, of an integer value**, is `Red.bfAssign`'s: its object,
+layout, writability, range check, conflict checks and write. -/
+theorem red_bfAssign_inv {l r : Ast.Expr} {ty x c i bty q f₁ z f₂ r' m'}
+    (h : C.Red ⟨L, a⟩ (.op (.assign l r) ty [.op (.bitField x c i) bty [.loc q f₁], .val (.int z) f₂]) m r' m') :
+    ∃ bf b o blk, C.BFAt (L.comps a.unit) m c i q bf b o ∧ m.blocks b = some blk ∧ blk.BFWritable bf o ∧
+      (C.bfFromFloat r = true → C.bfWrap bf z = z) ∧ C.NoConflict [f₁, f₂] ∧
+      (m.commit q true).BFWrite bf b o z m' ∧ ¬ C.BFClash (f₁ ++ f₂) bf b o ∧
+      r' = .val (.int (C.bfWrap bf z)) (f₁ ++ f₂ ++ C.bfFoot bf true b o) := by
+  cases h with
+  | bfAssign _ hat hb hwr hfl hnc hw hcl => exact ⟨_, _, _, _, hat, hb, hwr, hfl, hnc, hw, hcl, rfl⟩
+  | bfAssignIndet _ _ _ _ hi => simp [C.bfIndetVal] at hi
+  | @pendLift _ _ _ j _ _ _ _ hi => rcases j with _ | _ | j <;> simp at hi
+
 /-- The designator's bit-field type is an integer one, from the
 invariant (`GRAt.bfd`'s `BfDOK`; at `bf := false` there is no
 designator). -/
-theorem gr_bfInt {bf : Bool} {nd ty x c i bty k}
-    (hg : GRAt L a bf (.op nd ty [.op (.bitField x c i) bty [k]])) : ∃ kb, bty.ty = .int kb := by
+theorem gr_bfInt {bf : Bool} {nd ty x c i bty k ks}
+    (hg : GRAt L a bf (.op nd ty (.op (.bitField x c i) bty [k] :: ks))) : ∃ kb, bty.ty = .int kb := by
   cases gr_kid' hg (List.Mem.head _) with
   | op hn => exact (not_nodeOK_bitField hn).elim
   | bfd _ hd => exact hd.2
@@ -186,6 +213,118 @@ theorem head_bfload (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums) (hcs : L.c
       · exact Wrongs.of_ub (.volBitField rfl hbv hat hblk htch (.load hbv hkb))
     · exact Wrongs.of_ub (.bitField .refl (.load hbv hkb) hC)
   · exact hw.ctx hK
+
+
+/-- **The head of a bit-field store** (`OwnAt.bfassign`): its first own
+statement, the lowered `bfstore`, at any `bf`, with the read-back
+`bfload` after it. The operands caught up (the designator's, then the
+right operand's), a step of the `bfstore` is C's `Red.bfAssign` with the
+`bfstore`'s write, to the stored value `bfWrap bf z`, whose read-back is
+still to run (`MRAt.valBfRead`, the read-back determined,
+`bfreadback_det`); or C goes wrong, in an operand, or at the settled
+store, undefined where it has no successful `C.Red` reduction
+(`RedUB.bitField`: a value out of the field's range from a floating
+conversion, say). With no step, C goes wrong: in an operand; at the
+settled store with no successful `C.Red` reduction (`RedUB.bitField`);
+or, where it has one, `hnv` (`BfLoadVolOK`) gives a step of the
+`bfstore` (`bfstore_sim`), a contradiction, or the access touches a
+volatile object (`RedUB.volBitField`).
+
+`hni` (**ledger 236**, temporary): the right operand's value is no
+indeterminate one (`C.bfIndetVal`). The indeterminate store
+(`Red.bfAssignIndet`, whose result is `.undef` where the read-back is an
+integer) waits on ledger 236's answer; `hni` is an internal premise of
+this proof, discharged by no lemma, and goes when that case is proved
+here. -/
+theorem head_bfassign (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums) (hcs : L.comps a.unit = X.P.composites)
+    {bf fl vo am : Bool} {rv ty x c' i bty c₀ l₀ kl kr n p n₁ n₂ bo sz w s} {v : Expr (.int w s)}
+    (hg : GRAt L a bf (.op (.assign (.mk (.bitField x c' i) bty c₀ l₀) rv) ty [.op (.bitField x c' i) bty [kl], kr]))
+    (ht : TRAt Y ⟨fl, vo, false, am⟩ (.op (.assign (.mk (.bitField x c' i) bty c₀ l₀) rv) ty
+      [.op (.bitField x c' i) bty [kl], kr]) bf)
+    (hl : MLAt X G ρ m fl kl n [] p n₁)
+    (hb : bfAcc X.T X.P.enums X.P.composites c' i bty x.ty.quals.volatile fl = some (bo, sz, w, s))
+    (hr : MRAt X G ρ m fl kr n₁ [] (some ⟨.int w s, v⟩) n₂)
+    (hnv : BfLoadVolOK L a G ρ m x c' i p bo)
+    (hni : ∀ u, v.eval G ρ = some u → C.bfIndetVal u = false) :
+    HeadOKAt L a X G ρ m fl (.op (.assign (.mk (.bitField x c' i) bty c₀ l₀) rv) ty [.op (.bitField x c' i) bty [kl], kr])
+      n (.instr (.bfstore p v bo sz false)) [.instr (.bfload (⟨n₂⟩ : Temp (.int w s)) p bo sz)]
+      (some ⟨.int w s, .temp ⟨n₂⟩⟩) (n₂ + 1) := by
+  have hgd := gr_kid' hg (List.Mem.head _)
+  have htd := tr_kid ht (List.Mem.head _)
+  have hcl := MLAt.catchUp (m := m) hA hE hl rfl (gr_kid' hgd (List.Mem.head _)) (tr_kid htd (List.Mem.head _))
+  have hcr := MRAt.catchUp (m := m) hA hE hr rfl (gr_kid' hg (by simp)) (tr_kid ht (by simp))
+  have bl := MLAt.bounds hl
+  have br := MRAt.bounds hr
+  obtain ⟨hbv, -⟩ := bfAcc_spec hb
+  obtain ⟨kb, hkb⟩ := gr_bfInt hg
+  have hKl : IsCtx (fun z => C.RExpr.op (.assign (.mk (.bitField x c' i) bty c₀ l₀) rv) ty
+      [.op (.bitField x c' i) bty [z], kr]) := (isCtx_two_left _ _ _).comp (isCtx_one _ _)
+  -- The operands caught up: the designator to `.loc q f₁`, the right
+  -- operand to `.val u f₂`; or C goes wrong in one.
+  have key : ∀ (P : Prop), (Wrongs L a (.op (.assign (.mk (.bitField x c' i) bty c₀ l₀) rv) ty
+        [.op (.bitField x c' i) bty [kl], kr]) m → P) →
+      (∀ q f₁ u f₂, p.eval G ρ = some (.ptr q) → v.eval G ρ = some u →
+        RStar L a (.op (.assign (.mk (.bitField x c' i) bty c₀ l₀) rv) ty [.op (.bitField x c' i) bty [kl], kr]) m
+          (.op (.assign (.mk (.bitField x c' i) bty c₀ l₀) rv) ty [.op (.bitField x c' i) bty [.loc q f₁], .val u f₂]) m →
+        P) → P := by
+    intro P hw hk
+    rcases hcl with ⟨q, f₁, hs₁, hq⟩ | hw₁
+    · have hKr : IsCtx (fun z => C.RExpr.op (.assign (.mk (.bitField x c' i) bty c₀ l₀) rv) ty
+          [.op (.bitField x c' i) bty [.loc q f₁], z]) := isCtx_two_right _ _ _
+      rcases hcr with ⟨u, f₂, hs₂, hu⟩ | hw₂
+      · exact hk q f₁ u f₂ hq hu.1 ((hs₁.ctx hKl).trans (hs₂.ctx hKr))
+      · exact hw (Wrongs.pre (hs₁.ctx hKl) (hw₂.ctx hKr))
+    · exact hw (hw₁.ctx hKl)
+  refine ⟨fun ρ' m' s' hs => ?_, fun hst => ?_⟩
+  · cases hs with
+    | instr hi =>
+      cases hi with
+      | @bfstore _ _ _ _ _ _ _ q b o blk u z _ _ hp hv hsv hres hblk hwr hnvh hw =>
+        refine key _ .inl fun q' f₁ u' f₂ hq hu hpre => ?_
+        rw [hp] at hq; cases hq
+        rw [hv] at hu; cases hu
+        have hz : u = .int z := by
+          rcases hsv with h | ⟨h, -⟩
+          · exact h
+          · rw [hni _ hv] at h; cases h
+        subst hz
+        by_cases hC : ∃ r' mr, C.Red ⟨L, a⟩ (.op (.assign (.mk (.bitField x c' i) bty c₀ l₀) rv) ty
+            [.op (.bitField x c' i) bty [.loc q f₁], .val (.int z) f₂]) m r' mr
+        · obtain ⟨r', mr, hr'⟩ := hC
+          obtain ⟨bf', b', o', blk', hat, -, -, hfl, hnc, -, hcl', -⟩ := red_bfAssign_inv hr'
+          have hbf := bfAt_layout hb (hcs ▸ hat); subst hbf
+          obtain ⟨mb, sz', kk, hm, hmb, hty, hsz, hres'⟩ := hat
+          obtain ⟨-, -, -, hsz₀, -, h0, hwd, hsg, -⟩ := bfAcc_spec hb
+          rw [hcs, hsz₀] at hsz; cases hsz
+          obtain ⟨rfl, rfl⟩ := resolve_det hres' hres
+          have hat₀ : C.BFAt (L.comps a.unit) m c' i q bf' b o := ⟨mb, sz, kk, hm, hmb, hty, hcs ▸ hsz₀, hres⟩
+          have hred : C.Red ⟨L, a⟩ (.op (.assign (.mk (.bitField x c' i) bty c₀ l₀) rv) ty
+              [.op (.bitField x c' i) bty [.loc q f₁], .val (.int z) f₂]) m
+              (.val (.int (C.bfWrap bf' z)) (f₁ ++ f₂ ++ C.bfFoot bf' true b o)) m' :=
+            .bfAssign hbv hat₀ hblk hwr hfl hnc hw hcl'
+          have hat₁ : C.BFAt X.P.composites m c' i q bf' b o := hcs ▸ hat₀
+          refine .inr ⟨_, (RStarB.red hred).pre hpre, ?_⟩
+          simp only [flatS, List.nil_append]
+          refine .valBfRead (fun ρ₂ m₂ h => bfreadback_det hb hat₁ hnvh hw hp _ h)
+            ⟨_, _, bfreadback_sim hb hat₁ hnvh hw hp _⟩ ?_ (by omega) (by omega)
+          have hl0 : (List.replicate (C.bfCoverLen bf') (0 : BitVec 8)).length = C.bfCoverLen bf' := by simp
+          rw [← bfValue_bfMerge bf' _ z hl0]
+          exact TyOK.int (bfValue_fits h0 hwd hsg _)
+        · exact .inl (Wrongs.pre hpre (Wrongs.of_ub (.bitField .refl (.assign hbv hkb) hC)))
+  · have hno : ¬ ∃ ρ' m', InstrStep G ρ (.bfstore p v bo sz false) m ρ' m' := hst.2.of_not_va rfl
+    refine key _ id fun q f₁ u f₂ hq hu hpre => Wrongs.pre hpre ?_
+    by_cases hC : ∃ r' mr, C.Red ⟨L, a⟩ (.op (.assign (.mk (.bitField x c' i) bty c₀ l₀) rv) ty
+        [.op (.bitField x c' i) bty [.loc q f₁], .val u f₂]) m r' mr
+    · obtain ⟨r', mr, hr'⟩ := hC
+      cases hr' with
+      | bfAssign _ hat hblk hwr _ _ hw _ =>
+        have hbf := bfAt_layout hb (hcs ▸ hat); subst hbf
+        rcases hnv _ _ _ hq hat with hnv' | ⟨blk', hblk', htch⟩
+        · exact (hno ⟨_, _, bfstore_sim hb (hcs ▸ hat) hblk hwr hnv' hw hq hu (.inl rfl)⟩).elim
+        · exact Wrongs.of_ub (.volBitField rfl hbv hat hblk' htch (.assign hbv hkb))
+      | bfAssignIndet _ _ _ _ hi => rw [hni _ hu] at hi; cases hi
+      | @pendLift _ _ _ j _ _ _ _ hi => rcases j with _ | _ | j <;> simp at hi
+    · exact Wrongs.of_ub (.bitField .refl (.assign hbv hkb) hC)
 
 end
 
