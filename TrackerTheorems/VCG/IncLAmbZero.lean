@@ -855,7 +855,7 @@ theorem reach_incLAmb0 (hIK : IKeep I K)
       have e : (zM m q).blocks = m.blocks := PtrTo.commit_blocks m _ true
       have hc : Kept K m (zM m q) :=
         ⟨fun b blk' hb => .inr ⟨blk', by rw [← e]; exact hb, rfl, fun _ => rfl⟩,
-          fun b blk hb => ⟨blk, by rw [e]; exact hb⟩⟩
+          fun b blk hb => ⟨blk, by rw [e]; exact hb⟩, Nat.le_of_eq (commit_next m _ true).symm⟩
       cases hF with
       | pend => exact hc
       | done => exact Kept.trans hc (Kept.setMem hK _ _)

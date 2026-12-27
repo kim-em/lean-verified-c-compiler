@@ -592,11 +592,11 @@ variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : 
   {a : Act} {m : Mem} {lhs rhs : Ast.Expr} {sub : Bool} {sz : Nat} {b : BlockId} {al : Nat} {q : Ptr}
   {y : Int} {q' : Ptr} {ty : QualType} {cat : ValueCat} {loc : SrcPos}
 
-theorem PCUF.kept {m₁ : Mem} (he : m₁.blocks = m.blocks) {w : Ptr} (hK : ¬ K b) {r : RExpr}
+theorem PCUF.kept {m₁ : Mem} (he : m₁.blocks = m.blocks) (hn : m₁.next = m.next) {w : Ptr} (hK : ¬ K b) {r : RExpr}
     {M : Mem} (h : PCUF ⟨L, a⟩ m m₁ lhs rhs sz sub ty cat loc b w r M) : Kept K m M := by
   have hc : Kept K m m₁ :=
     ⟨fun b blk' hb => .inr ⟨blk', by rw [← he]; exact hb, rfl, fun _ => rfl⟩,
-      fun b blk hb => ⟨blk, by rw [he]; exact hb⟩⟩
+      fun b blk hb => ⟨blk, by rw [he]; exact hb⟩, Nat.le_of_eq hn.symm⟩
   cases h with
   | pend => exact hc
   | done => exact hc.trans (Kept.storePtrMem hK _ _)
@@ -611,7 +611,7 @@ theorem reach_ptrCompoundAmbUpStmt (hIK : IKeep I K) (ha : PCU ⟨L, a⟩ m lhs 
       Reach (openLTS L E) I W Q (.stmt .null k a stk (storePtrMem (m.commit q true) b 0 q'), log)) :
     Reach (openLTS L E) I W Q (.stmt (.expr (.mk (.ptrCompoundAssign lhs rhs sz sub) ty cat loc)) k a stk m, log) :=
   reach_formsStmt hIK ha.forms .src (fun _ _ h hd => by obtain ⟨fp, rfl, -⟩ := h.done_inv hd; exact ⟨_, _, rfl⟩)
-    (fun _ _ h => h.kept (PtrTo.commit_blocks m q true) hK) hI fun _ _ hf hd hI' => by
+    (fun _ _ h => h.kept (PtrTo.commit_blocks m q true) (commit_next m q true) hK) hI fun _ _ hf hd hI' => by
       obtain ⟨fp, rfl, rfl⟩ := hf.done_inv hd
       exact h hI'
 
@@ -646,7 +646,7 @@ theorem reach_nullForIncPtrCompoundAmbUp (hIK : IKeep I K) {lhs₁ : Ast.Expr} {
   refine reach_formsForStep hIK hF (.src .src)
     (fun _ _ h hd => by obtain ⟨v, fp, fp', g, rfl, -⟩ := h.done_inv hd; exact ⟨_, _, rfl⟩)
     (CmF.kept (fun _ _ h => h.kept hK₁) fun _ _ h => (Kept.storeMem hK₁ _ _).trans
-      (h.kept (PtrTo.commit_blocks _ q true) hK)) hI
+      (h.kept (PtrTo.commit_blocks _ q true) (commit_next _ q true) hK)) hI
     fun _ _ hf hd hI' => ?_
   obtain ⟨v, fp, fp', g, rfl, hB⟩ := hf.done_inv hd
   obtain ⟨fp'', -, rfl⟩ := hB.done_inv rfl

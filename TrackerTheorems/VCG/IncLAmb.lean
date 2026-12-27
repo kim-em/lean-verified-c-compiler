@@ -520,7 +520,7 @@ theorem reach_incLAmb (hIK : IKeep I K)
       have e : (m.commit q true).blocks = m.blocks := PtrTo.commit_blocks m q true
       have hc : Kept K m (m.commit q true) :=
         ⟨fun b blk' hb => .inr ⟨blk', by rw [← e]; exact hb, rfl, fun _ => rfl⟩,
-          fun b blk hb => ⟨blk, by rw [e]; exact hb⟩⟩
+          fun b blk hb => ⟨blk, by rw [e]; exact hb⟩, Nat.le_of_eq (commit_next m q true).symm⟩
       cases hF with
       | post h' =>
         cases h' with
