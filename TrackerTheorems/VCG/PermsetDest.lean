@@ -10,10 +10,11 @@ import TrackerTheorems.VCG.HeapDest
 # `*--p = R;` into a destination block, the other blocks kept
 
 `reach_vcg_asgPIncLtK` stores through a pointer step only into a block
-below the frame's entry memory's `next`. nauty's `EMPTYSET` and
-`ADDELEMENT` into the sets `nauty()` allocates (nauty.c:429's
-`ADDELEMENT(active, 0)`, :477's `*--es_ = 0` over `fixedpts`) store into
-a block of the environment's heap, which may be at or past it.
+below the frame's entry memory's `next`. nauty's `EMPTYSET` bodies
+`*--es_ = 0` into the sets `nauty()` allocates (nauty.c:429 and :442 over
+`active`, :477 over `fixedpts`) store into a block of the environment's
+heap, which may be at or past it. (`ADDELEMENT`, nauty.c:430, is a `|=`
+compound assignment: `reach_vcg_compoundHeap`'s, not this rule's.)
 `reach_vcg_asgPIncDestK` takes the block as a `HeapDest` instead (a heap
 block, or one below `next`), as `reach_vcg_assignHDestInt` does for a
 plain integer store, and gives the continuation the same frame and
@@ -42,8 +43,10 @@ section
 variable {L : Linked} {heap : Bool} {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem}
 
 /-- **The frame after `*I = R;`'s two stores into a destination block**:
-the pointer slot `x` holds the moved pointer, and the element's bytes are
-written into both the memory and the entry memory. -/
+the pointer slot `x` holds the moved pointer, and `setMem` writes the
+element's bytes into both the memory and the entry memory (a no-op on the
+entry memory when the block is not in it, as for a block allocated after
+the frame's entry). -/
 theorem FrB.asgPIncDest (hF : FrB heap L m₀ A S M) {x : String} {s : Slot} (hl : look S x = some s)
     (hlay : s.lay = .ptr) {P : PAS} (hS : P.OK L A M) (hbx : P.bx = s.b) (hd : HeapDest m₀ M P.bo)
     (hst : StoreOK (P.mS M) P.bo P.bs) :
@@ -65,8 +68,8 @@ variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : 
 environment's heap, or one below the frame's entry memory's `next`), for
 a pointer slot `p`: `reach_vcg_asgPIncLtK` with `HeapDest` for its bound.
 The continuation gets the frame after both stores (`FrB.asgPIncDest`)
-and `KeptOut [s.b, P.bo] M M'` (`PAS.keptOut`). nauty.c:477's
-`*--es_ = 0` into `fixedpts`, :429's `ADDELEMENT(active, 0)`. -/
+and `KeptOut [s.b, P.bo] M M'` (`PAS.keptOut`). The `EMPTYSET` bodies
+`*--es_ = 0`: nauty.c:429 and :442 into `active`, :477 into `fixedpts`. -/
 theorem reach_vcg_asgPIncDestK {heap : Bool} {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem} (hIK : IKeep I K)
     (hF : FrB heap L m₀ A S M) {x : String} {s : Slot} (hl : look S x = some s) (hlay : s.lay = .ptr) {P : PAS}
     (hS : P.OK L A M) (hbx : P.bx = s.b) (hd : HeapDest m₀ M P.bo)
