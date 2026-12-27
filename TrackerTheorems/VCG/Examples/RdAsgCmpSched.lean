@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import TrackerTheorems.VCG.RdAsgCmp
 import TrackerTheorems.VCG.Examples.AsgCmpSched
+import TrackerTheorems.VCG.PermsetRules
 
 /-!
 A schedule of `(x = (*I₁ op *I₂)) cmp R` (`RdAsgCmp.lean`, naugraph.c:269
@@ -17,6 +18,10 @@ stores fired in the order assignment, `I₂`, `I₁`, the reverse of the order
 redex, `Plug`ged back, `CStep`); every state reached from a form is one
 (`Run.forms`), and the memory the schedule ends in is the one of the
 engine's final form (`sched`).
+
+`predec` is the read engine (`PIncRd.lean`) at an operand `*--p`: the word
+read is the one the decremented pointer designates (4, not the 9 at the
+old pointer), and the store made is of the decremented pointer.
 -/
 
 namespace VerifiedCC.Logic.VCG.Examples.RdAsgCmpSched
@@ -368,6 +373,78 @@ theorem sched : ∃ f fR,
     rw [hS.c₂x, hS.c₁x, hS.c₁₂]
   exact ⟨fA, fR, run₁, run₂, c₃, f₁, f₂, f₃, hap,
     Run.forms hS ((((run₁.trans run₂).tail c₃).tail f₁).tail f₂ |>.tail f₃) (k₀_F hS)⟩
+
+end
+
+/-! ### `*--p` -/
+
+section
+variable {L : Linked} {E : EnvSpec} {m₀ : Mem} {A : Act} {Sc : List Scope} {M : Mem} {s : Slot} {bo : BlockId}
+
+/-- `*--p`, read, `p` a local of pointer type `tP` at slot `s`, moving
+from byte 16 to byte 8 of block `bo`, the word there `c`. -/
+abbrev rdDec (tP tW : QualType) (l : SrcPos) (s : Slot) (bo : BlockId) (c : Int) : PRd where
+  lv := .mk (.var (.local "p")) tP .lvalue l
+  pre := true
+  inc := false
+  sz := 8
+  tyI := tP
+  catI := .rvalue
+  locI := l
+  sb := false
+  tL := tW
+  lL := l
+  cst := false
+  fe := false
+  rp := []
+  tC := tW
+  catC := .rvalue
+  lC := l
+  bx := s.b
+  al := 8
+  q := .blk bo 16 .whole
+  q' := .blk bo 8 .whole
+  bo := bo
+  off := 8
+  n := 8
+  sg := false
+  alR := 8
+  c := c
+
+/-- **`*--p` over the words `{1, 4, 9}`, `p` at the 9**: the read, with
+the decrement's store deferred, gives 4, the word at the decremented
+pointer; the store fired leaves `p`'s slot holding the decremented
+pointer, byte 8. -/
+theorem predec (hF : Fr L m₀ A Sc M) {tP tW : QualType} {l : SrcPos} (hl : look Sc "p" = some s)
+    (hlay : s.lay = .ptr) (hlo : LayOK L A tP .ptr) (hvt : tP.quals.volatile = false) (hv : s.v = .ptr (.blk bo 16 .whole))
+    (hbo : bo < m₀.next) (hW : IntsAt M bo 0 8 false 3 (fun j => if j = 0 then 1 else if j = 1 then 4 else 9))
+    (htv : tW.quals.volatile = false) (htk : ∃ k, tW.ty = .int k)
+    (hacc : accessOf L.target (L.enums A.unit) tW = some (.int 8 false, 8))
+    (hvf : volFree ⟨L, A⟩ (rdDec tP tW l s bo 4).Lx = true) :
+    ∃ fp, Run ⟨L, A⟩ (rn (rdDec tP tW l s bo 4) (dn (rdDec tP tW l s bo 4) (iN (rdDec tP tW l s bo 4)))) M
+        (.pend (ptrIncPend s.b (.blk bo 8 .whole)) (.val (.int 4) fp)) M ∧
+      CStep ⟨L, A⟩ (.pend (ptrIncPend s.b (.blk bo 8 .whole)) (.val (.int 4) fp)) M (.val (.int 4) fp)
+        (storePtrMem M s.b 0 (.blk bo 8 .whole)) := by
+  have g := hF.slot_ge (lookL_mem hl).1
+  have hP : (rdDec tP tW l s bo 4).OK L A := {
+    var := hF.prdVar hl hlo hvt l
+    tgt := rfl
+    ne := show bo ≠ s.b by bomega
+    vol := hvf
+    tvol := htv
+    tint := htk
+    acc := hacc }
+  obtain ⟨-, ⟨blk, hbk, hal, hobj, hsz⟩, hval⟩ := hW
+  have hM : (rdDec tP tW l s bo 4).Mf M .pre :=
+    hF.prdMf hl hlay rfl rfl hv (by simpa using hval 1 (by decide))
+      (addPtr_dec (o := 8) (sz := 8) hbk hal hobj (by omega))
+  obtain ⟨fp, -, hrun⟩ := runRd hP hM
+  obtain ⟨b', hb', hok, -⟩ := hM.slot (by decide)
+  have hfire := Red.pendFire (X := ⟨L, A⟩) (st := ptrIncPend s.b (.blk bo 8 .whole))
+    (e := .val (.int 4) (fp ++ [(rdDec tP tW l s bo 4).touch M])) (by simpa [ptrIncPend] using hb') hok.2.1
+  obtain ⟨-, hm⟩ := red_iP (hM.slot (by decide)) hfire
+  rw [hm] at hfire
+  exact ⟨_, hrun, cs_here hfire⟩
 
 end
 

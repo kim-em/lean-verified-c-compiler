@@ -18,6 +18,8 @@ recorded tests (`NautyConds.lean`):
   (`reach_refine`), `set1`, `set2` at the last words of two-word arrays:
   old words 3 and 5 (`x = 1`, the `then` branch) and 2 and 5 (`x = 0`, the
   `else` branch), both pointers moved one past the end.
+* `refineLimit`: `reach_vcg_iteRdAsgCmp` with `R` reading a local `limit`
+  none of the stores writes, `v = limit`, the `else` branch.
 -/
 
 namespace VerifiedCC.Logic.VCG.Examples.NautyExact
@@ -195,6 +197,88 @@ theorem refine269_eq (hIK : IKeep I K) (hT : L.target = .x86_64_linux) (hF : Fr 
   have e : (if (0 : Int) ≠ 0 then tS else eS) = eS := by simp
   exact reach_refine (v := 0) hIK hT conds269 hF hl₁ hl₂ hlx hlay₁ hlay₂ hlayx hlo₁ hlox hv₁ hv₂ hb₁ hb₂ hc₁ hc₂ hadd₁ hadd₂
     hvf₁ hvf₂ hacc (by decide) (by decide) hK hc hI fun M' hF' hI' => by rw [e] at hI' ⊢; exact h M' hF' hI'
+
+end
+
+/-! ### The full rule with an `R` that reads -/
+
+section
+variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {log : List Event}
+  {m₀ : Mem} {A : Act} {Sc : List Scope} {M : Mem} {k : Cont} {stk : List Frame} {s₁ s₂ sx sl : Slot}
+  {b₁ b₂ : BlockId}
+
+/-- naugraph.c:269's tree with `R` the `unsigned long` local `limit`, read:
+`(x = ((*set1++) & (*set2++))) != limit`. -/
+abbrev condL (l : RdAsgCmpEx.Pos) (lr : SrcPos) : Ast.Expr :=
+  .mk (.cmp .ne (.unsigned 64) (.mk (.assign (.mk (.var (.local "x")) tSW .lvalue l.x)
+      (.mk (.arith .bitAnd (.unsigned 64) (RdAsgCmpEx.rdInc "set1" tSetP l.r₁) (RdAsgCmpEx.rdInc "set2" tSetP l.r₂) false) tUL .rvalue l.b))
+      tUL .rvalue l.a)
+    (NautyConds.rd "limit" tUL lr) false) tI .rvalue l.e
+
+/-- **`reach_vcg_iteRdAsgCmp` with `R` reading `limit`** (a local none of
+the three stores writes, holding 1), the words 3 and 5 at the last
+elements: `x = 1 = limit`, so the `else` branch, `x` 1 and both pointers
+one past the end. -/
+theorem refineLimit (hIK : IKeep I K) (hF : Fr L m₀ A Sc M) {l : RdAsgCmpEx.Pos}
+    {lr : SrcPos} (hl₁ : look Sc "set1" = some s₁) (hl₂ : look Sc "set2" = some s₂)
+    (hlx : look Sc "x" = some sx) (hll : look Sc "limit" = some sl)
+    (hlay₁ : s₁.lay = .ptr) (hlay₂ : s₂.lay = .ptr) (hlayx : sx.lay = .int 8 false 8)
+    (hlayl : sl.lay = .int 8 false 8) (hvl : sl.v = .int 1)
+    (hlo₁ : LayOK L A tSetP .ptr) (hlox : LayOK L A tSW (.int 8 false 8)) (hlol : LayOK L A tUL (.int 8 false 8))
+    (hv₁ : s₁.v = .ptr (.blk b₁ 8 .whole)) (hv₂ : s₂.v = .ptr (.blk b₂ 8 .whole))
+    (hb₁ : b₁ < m₀.next) (hb₂ : b₂ < m₀.next)
+    (hA₁ : IntsAt M b₁ 0 8 false 2 (fun j => if j = 1 then 3 else 7))
+    (hA₂ : IntsAt M b₂ 0 8 false 2 (fun j => if j = 1 then 5 else 6))
+    (hvf₁ : volFree ⟨L, A⟩ (RdAsgCmpEx.rd "set1" tSetP l.r₁ s₁ b₁ 8 3).Lx = true)
+    (hvf₂ : volFree ⟨L, A⟩ (RdAsgCmpEx.rd "set2" tSetP l.r₂ s₂ b₂ 8 5).Lx = true)
+    (hacc : accessOf L.target (L.enums A.unit) RdAsgCmpEx.tSet = some (.int 8 false, 8))
+    (hK : ∀ b, K b → b < m₀.next) {tS eS : Stmt}
+    (hI : I (.stmt (.ite (condL l lr) tS eS) k A stk M, log))
+    (h : ∀ M', Fr L m₀ A (upd (upd (upd Sc "set1" (.ptr (.blk b₁ 16 .whole))) "set2" (.ptr (.blk b₂ 16 .whole)))
+        "x" (.int 1)) M' → I (.stmt eS k A stk M', log) → Reach (openLTS L E) I W Q (.stmt eS k A stk M', log)) :
+    Reach (openLTS L E) I W Q (.stmt (.ite (condL l lr) tS eS) k A stk M, log) := by
+  obtain ⟨hc₁, hadd₁⟩ := lastWord hA₁ rfl
+  obtain ⟨hc₂, hadd₂⟩ := lastWord hA₂ rfl
+  let R₁ := RdAsgCmpEx.rd "set1" tSetP l.r₁ s₁ b₁ 8 3
+  let R₂ := RdAsgCmpEx.rd "set2" tSetP l.r₂ s₂ b₂ 8 5
+  have gx := hF.slot_ge (lookL_mem hlx).1
+  have g₁ := hF.slot_ge (lookL_mem hl₁).1
+  have g₂ := hF.slot_ge (lookL_mem hl₂).1
+  have hok : ∀ {x : String} {s : Slot} {b o : Nat} {c : Int} {lr : RdAsgCmpEx.RPos}, look Sc x = some s → b < m₀.next →
+      volFree ⟨L, A⟩ (RdAsgCmpEx.rd x tSetP lr s b o c).Lx = true → (RdAsgCmpEx.rd x tSetP lr s b o c).OK L A := by
+    intro x s b o c lr hl hb hvf
+    have g := hF.slot_ge (lookL_mem hl).1
+    exact {
+      var := hF.prdVar hl hlo₁ rfl lr.v
+      tgt := rfl
+      ne := show b ≠ s.b by bomega
+      vol := hvf
+      tvol := rfl
+      tint := ⟨_, rfl⟩
+      acc := hacc }
+  have hbl : VerifiedCC.Logic.refBlock ⟨L, A⟩ (.local "limit") = some sl.b := by
+    obtain ⟨hs, he⟩ := lookL_mem hll
+    have := (hF.base.slots sl (by simpa [flat] using hs)).loc
+    rwa [he] at this
+  have n₁ : sl.b ≠ s₁.b := hF.b_ne hl₁ hll (by decide)
+  have n₂ : sl.b ≠ s₂.b := hF.b_ne hl₂ hll (by decide)
+  have nx : sl.b ≠ sx.b := hF.b_ne hlx hll (by decide)
+  let J : RAC := {
+    S₁ := R₁, S₂ := R₂, ob := .bitAnd, kb := .unsigned 64, feB := false, tyB := tUL
+    catB := .rvalue, locB := l.b, lhs := .mk (.var (.local "x")) tSW .lvalue l.x, tyA := tUL, catA := .rvalue
+    locA := l.a, o := .ne, kc := .unsigned 64, R := NautyConds.rd "limit" tUL lr, ty := tI, cat := .rvalue, loc := l.e
+    bx := sx.b, nx := 8, sx := false, alx := 8, v := 1, y := 1
+    fe' := false }
+  have e : (if cmpRes .ne 1 1 ≠ 0 then tS else eS) = eS := by simp [cmpRes, cmpNum]
+  refine reach_vcg_iteRdAsgCmp (S := J) hIK hF hl₁ hl₂ hlx (by decide) (by decide) (by decide) hlay₁ hlay₂ hlayx
+    hlox rfl rfl rfl rfl rfl (hok hl₁ hb₁ hvf₁) (hok hl₂ hb₂ hvf₂) rfl rfl rfl rfl hv₁ hv₂ hc₁ hc₂ hadd₁ hadd₂
+    (show b₁ ≠ s₂.b by bomega) (show b₂ ≠ s₁.b by bomega) (show b₁ ≠ sx.b by bomega)
+    (show b₂ ≠ sx.b by bomega) ⟨false, 64, rfl, show intArith .bitAnd false 64 3 5 = some 1 by decide⟩
+    (show wrapInt false 8 1 = 1 by decide) rfl (by c_val)
+    (fun _ _ _ => allSub_conv (va_rdVar hbl (RAC.ap_blocks_ne n₁ n₂ nx)) (allSub_var va_var))
+    (NautyConds.la_rd hF hll n₁) (NautyConds.la_rd hF hll n₂) (NautyConds.la_rd hF hll nx) hK hI fun M' hF' hI' => ?_
+  simp only [J, RAC.z, e] at hI' hF' ⊢
+  exact h M' hF' hI'
 
 end
 
