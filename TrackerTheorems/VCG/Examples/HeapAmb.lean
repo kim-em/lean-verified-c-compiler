@@ -251,7 +251,7 @@ example (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {l : SrcPos} {sp sq : Slo
     simpa using this
   refine reach_vcg_assignHHeapInt hIK hF hE (hfrag_lidx "q" 1 l) hloc rfl
     (by simp [volFree, namedObj, ptrObj]) hacc rfl ⟨blk₂, hb₂, hok, hw⟩ hh (hfrag_idx "p" 0 l) hv hKb hK hI
-    fun m₀' M₁ _ _ _ hI₁ hF₁ _ hI' => h m₀' M₁ hF₁ hI₁ ?_ hI'
+    fun m₀' M₁ _ _ _ hI₁ _ hF₁ _ hI' => h m₀' M₁ hF₁ hI₁ ?_ hI'
   exact cellValAt_setMem_self ⟨blk₂, by rw [hI₁.blocks]; exact hb₂, hok⟩ _
 
 /-- **`*q = p[0];`**: the store itself commits `q`'s class (no pointer
@@ -277,7 +277,7 @@ example (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {l : SrcPos} {sp sq : Slo
     rw [locVal_deref]; exact hqv
   refine reach_vcg_assignHHeapInt hIK hF hE (hfrag_lder "q" l) hloc rfl
     (by simp [volFree, namedObj, ptrObj]) hacc rfl ⟨blk₂, hb₂, hok, hw⟩ hh (hfrag_idx "p" 0 l) hv hKb hK hI
-    fun m₀' M₁ _ _ _ hI₁ hF₁ _ hI' => h m₀' M₁ hF₁ hI₁ ?_ hI'
+    fun m₀' M₁ _ _ _ hI₁ _ hF₁ _ hI' => h m₀' M₁ hF₁ hI₁ ?_ hI'
   exact cellValAt_setMem_self ⟨blk₂, by rw [hI₁.blocks]; exact hb₂, hok⟩ _
 
 /-- **`*r = 7;`, `r` a pointer local holding an ambiguity already
@@ -304,7 +304,7 @@ example (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {l : SrcPos} {sr : Slot}
     simp [litC, hview, writeAll, hch]
   refine reach_vcg_assignHHeapInt hIK hF hE (hfrag_lder "r" l) hloc hlit
     (by simp [volFree, namedObj, ptrObj]) hacc rfl hs hh .intConst rfl hKb hK hI
-    fun m₀' M₁ _ _ _ hI₁ hF₁ _ hI' => h m₀' M₁ hF₁ (fun j => ?_) ?_ hI'
+    fun m₀' M₁ _ _ _ hI₁ _ hF₁ _ hI' => h m₀' M₁ hF₁ (fun j => ?_) ?_ hI'
   · rw [VerifiedCC.Logic.setMem_choiceOf]
     rcases hI₁.choices j with hj | ⟨c, hc, -⟩
     · exact hj
@@ -371,5 +371,42 @@ theorem store_amb_not_deferred {L : Linked} {A : Act} {l : SrcPos} {M : Mem} {b�
     | 1, hi => simp at hi
 
 end
+
+/-! ### Across a call: the cells kept (`HCells.call`)
+
+The callee's postcondition on the choices, in the shape of nauty's
+callee-post conjunct: each ambiguous pointer argument's class is left
+undecided or decided up, and every other class below the counter is as
+it was, or shares an argument's class. Each cell's `ChoiceOK` at the
+return memory then comes from one of two places. A cell whose pointer is
+passed gets it from the first conjunct. A cell whose class no argument
+shares gets it through the frame (the second conjunct, from the cells'
+`ChoiceOK` before the call, `HCells.choiceOK`). -/
+
+/-- The callee's postcondition on the choices. -/
+def TcChoices (args : List Val) (m M : Mem) : Prop :=
+  (∀ v ∈ args, ∀ b₁ b₂ i s, v = .ptr (.amb b₁ b₂ i s) → M.choiceOf i = none ∨ M.choiceOf i = some true) ∧
+  (∀ j, j < m.ambNext → M.choiceOf j = m.choiceOf j ∨
+    ∃ v ∈ args, ∃ b₁ b₂ i s, v = .ptr (.amb b₁ b₂ i s) ∧ m.ambRep j = m.ambRep i)
+
+/-- **(a) A passed cell**: its pointer is an argument. -/
+example {m M' : Mem} {E : List HCell} {bs : List BlockId} {cs : List PlaceCon} {args : List Val}
+    (hE : HCells m E) (hf : VerifiedCC.Logic.Mem.Fresh m) (hK : KeepsOn m M' bs cs)
+    (hd : ∀ c ∈ E, c.sb ∉ bs ∧ c.b ∉ bs) (hT : TcChoices args m M') (hpass : ∀ c ∈ E, .ptr c.q ∈ args) :
+    HCells M' E :=
+  hE.call hf hK hd fun c hc b₁ b₂ i s hq => hT.1 _ (hpass c hc) b₁ b₂ i s (by rw [hq])
+
+/-- **(b) A cell no argument shares a class with**, through the frame. -/
+example {m M' : Mem} {E : List HCell} {bs : List BlockId} {cs : List PlaceCon} {args : List Val}
+    (hE : HCells m E) (hf : VerifiedCC.Logic.Mem.Fresh m) (hK : KeepsOn m M' bs cs)
+    (hd : ∀ c ∈ E, c.sb ∉ bs ∧ c.b ∉ bs) (hT : TcChoices args m M')
+    (hlt : ∀ c ∈ E, ∀ b₁ b₂ i s, c.q = .amb b₁ b₂ i s → i < m.ambNext)
+    (hapart : ∀ c ∈ E, ∀ b₁ b₂ i s, c.q = .amb b₁ b₂ i s → ∀ v ∈ args, ∀ b₁' b₂' i' s',
+      v = .ptr (.amb b₁' b₂' i' s') → m.ambRep i ≠ m.ambRep i') :
+    HCells M' E := by
+  refine hE.call hf hK hd fun c hc b₁ b₂ i s hq => ?_
+  rcases hT.2 i (hlt c hc b₁ b₂ i s hq) with he | ⟨v, hv, b₁', b₂', i', s', hv', hr⟩
+  · rw [he]; exact hE.choiceOK hc b₁ b₂ i s hq
+  · exact absurd hr (hapart c hc b₁ b₂ i s hq v hv b₁' b₂' i' s' hv')
 
 end VerifiedCC.Logic.VCG.Examples.HeapAmbEx

@@ -174,4 +174,18 @@ theorem ordered {c k : Nat} : ∀ {m M : Mem} {sc : List (BlockId × Nat)}, Chai
 
 end ChainB
 
+/-- A link keeps or grows the ambiguity counter, in either mode. -/
+theorem keepsB_ambNext_le : ∀ {heap : Bool} {m M : Mem}, KeepsB heap m M → m.ambNext ≤ M.ambNext
+  | false, _, _, h => by have e := congrArg Mem.ambNext h.rest; simp only at e; omega
+  | true, _, _, h => h.ambNext_le
+
+/-- **A chain keeps or grows the ambiguity counter.** -/
+theorem ChainB.ambNext_le' {heap : Bool} {m M : Mem} {sc : List (BlockId × Nat)} (h : ChainB heap m sc M) :
+    m.ambNext ≤ M.ambNext := by
+  induction h with
+  | top hk => exact keepsB_ambNext_le hk
+  | push hk hp _ _ ih =>
+    have e := congrArg Mem.ambNext hp.rest; simp only at e
+    have := keepsB_ambNext_le hk; omega
+
 end VerifiedCC.Logic.VCG

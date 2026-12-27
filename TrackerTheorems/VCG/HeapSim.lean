@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import TrackerTheorems.VCG.HeapView
+import TrackerTheorems.Logic.KeepsOn
 
 /-!
 # The real run against the view's
@@ -97,6 +98,98 @@ theorem commit (h : HInv m₀ E m) {c : HCell} (hc : c ∈ E) : HInv m₀ E (m.c
     · exact .inr ⟨c, hc, b₁, b₂, i, s, hq, by rw [h.rep] at hj; exact hj⟩
 
 end HInv
+
+/-! ### Across a call -/
+
+/-- **A cell's class is undecided or decided up** in `M`: the choice a
+cell's ambiguous pointer needs for the cell to keep pointing at its
+upper block. -/
+def ChoiceOK (M : Mem) (c : HCell) : Prop :=
+  ∀ b₁ b₂ i s, c.q = .amb b₁ b₂ i s → M.choiceOf i = none ∨ M.choiceOf i = some true
+
+/-- An ambiguity that points at a block points at its upper block, at
+offset `0`, and is uncommitted only if its blocks differ. -/
+theorem PtrTo.amb_up {m : Mem} {b₁ b₂ : BlockId} {i : Nat} {s : PtrSub} {b : BlockId} {off : Nat}
+    (h : PtrTo m (.amb b₁ b₂ i s) b off) (hoff : off < m.blockSize b) :
+    s = .whole ∧ b = b₂ ∧ off = 0 ∧ (m.choiceOf i = some true ∨ b₁ ≠ b₂) := by
+  rcases h with h | ⟨rfl, b₁', i', hne, he, hn⟩
+  · simp only [Mem.norm] at h
+    split at h
+    · cases h; omega
+    · cases h; exact ⟨rfl, rfl, rfl, .inl ‹_›⟩
+    · rename_i hn
+      split at h
+      · rename_i ha₂
+        split at h
+        · cases h
+        · rename_i ha₁
+          cases h
+          refine ⟨rfl, rfl, rfl, .inr fun he => ?_⟩
+          subst he; exact ha₁ ha₂
+      · cases h; omega
+  · cases he; exact ⟨rfl, rfl, rfl, .inr hne⟩
+
+/-- **A cell's class is undecided or decided up** where the cells hold. -/
+theorem HCells.choiceOK {m : Mem} {E : List HCell} (hE : HCells m E) {c : HCell} (hc : c ∈ E) : ChoiceOK m c := by
+  intro b₁ b₂ i s hq
+  obtain ⟨-, h₂, -, h₄⟩ := hE c hc
+  rw [hq] at h₂
+  obtain ⟨-, -, -, hup⟩ := PtrTo.amb_up h₂ h₄
+  rcases hup with ht | hne
+  · exact .inr ht
+  · rcases h₂ with h | ⟨-, _, _, -, he, hn⟩
+    · cases hi : m.choiceOf i with
+      | none => exact .inl rfl
+      | some v =>
+        cases v
+        · simp only [Mem.norm, hi, Ptr.blk.injEq] at h
+          obtain ⟨hb, ho, -⟩ := h; rw [← hb, ← ho] at h₄; omega
+        · exact .inr rfl
+    · cases he; exact .inl hn
+
+/-- **The cells after a call** that frames each cell's slot and target
+block (neither among the blocks `bs` the callee may write) and leaves
+each cell's class undecided or decided up (`ChoiceOK`): the call keeps
+the raw choices (`KeepsOn.choice`) and the blocks outside `bs`
+(`KeepsOn.old`). -/
+theorem HCells.call {m M' : Mem} {E : List HCell} {bs : List BlockId} {cs : List PlaceCon} (hE : HCells m E)
+    (hf : Mem.Fresh m) (hK : KeepsOn m M' bs cs) (hd : ∀ c ∈ E, c.sb ∉ bs ∧ c.b ∉ bs)
+    (hok : ∀ c ∈ E, ChoiceOK M' c) : HCells M' E := by
+  intro c hc
+  obtain ⟨h₁, h₂, h₃, h₄⟩ := hE c hc
+  have hlt : ∀ x, (∃ blk, m.blocks x = some blk) → x < m.next := by
+    intro x ⟨blk, hx⟩
+    refine Nat.lt_of_not_le fun hle => ?_
+    rw [hf x hle] at hx; cases hx
+  have hsb : M'.blocks c.sb = m.blocks c.sb := by
+    refine hK.old _ (hlt _ ?_) (hd c hc).1
+    cases hx : m.blocks c.sb with
+    | some blk => exact ⟨blk, rfl⟩
+    | none => simp [ptrCellAt, hx] at h₁
+  have hb : M'.blocks c.b = m.blocks c.b := by
+    refine hK.old _ (hlt _ ?_) (hd c hc).2
+    cases hx : m.blocks c.b with
+    | some blk => exact ⟨blk, rfl⟩
+    | none => simp [Mem.aliveB, hx] at h₃
+  have hal : M'.aliveB c.b = m.aliveB c.b := by simp only [Mem.aliveB, hb]
+  have hsz : M'.blockSize c.b = m.blockSize c.b := by simp only [Mem.blockSize, hb]
+  refine ⟨by rw [ptrCellAt_eqB hsb]; exact h₁, ?_, by rw [hal]; exact h₃, by rw [hsz]; exact h₄⟩
+  cases hq : c.q with
+  | amb b₁ b₂ i s =>
+    rw [hq] at h₂
+    obtain ⟨rfl, hbe, ho, hup⟩ := PtrTo.amb_up h₂ h₄
+    rw [hbe, ho]
+    rcases hok c hc b₁ b₂ i .whole hq with hn | ht
+    · rcases hup with ht | hne
+      · rw [hK.choiceKept i true ht] at hn; cases hn
+      · exact .inr ⟨rfl, b₁, i, hne, rfl, hn⟩
+    · exact .inl (by simp [Mem.norm, ht])
+  | _ =>
+    rw [hq] at h₂
+    rcases h₂ with h | ⟨-, _, _, -, he, -⟩
+    · exact .inl h
+    · cases he
+
 
 /-! ### Starting a node -/
 
