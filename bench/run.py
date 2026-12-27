@@ -801,13 +801,14 @@ class Bench:
         return exe, bdir, size, ctimes, round(wall, 4)
 
     def content_failure(self, path, msg, detail=""):
-        """A Failure for output that failed a content check, saying so when
-        the output file's file system is full after the run. A program's
-        write past ENOSPC fails, and so can the flush of its buffered
-        output at exit (C17 7.21.6.3p3, 7.21.7.3p3, 7.22.4.4p4; ENOSPC, or
-        a short write, under POSIX); a program that ignores those errors
-        and returns 0 reports success with its output cut short or empty,
-        which a check then judges as if the program had printed that. This
+        """A Failure for workload stdout that failed a content check, saying
+        so when the output file's file system is full after the run. On a
+        full file system (ENOSPC, or a short write, under POSIX) an output
+        call fails (C17 7.21.6.3p3, 7.21.7.3p3), which a program may ignore,
+        and the flush of buffered output at exit can fail too, which the
+        program cannot see (7.22.4.4p4); either way a program that returns
+        0 reports success with its output cut short or empty, which a check
+        then judges as if the program had printed that. This
         is a diagnostic only: the content checks decide (an output that
         fills the last block exactly is still accepted), and when the file
         system cannot be read the failure is reported without it. The
@@ -1251,10 +1252,7 @@ def main():
         print(f"run.sh: {e}", file=sys.stderr)
         return 2
     failed = False
-    cleanup_failed = False
     for w in sel:
-        if cleanup_failed:
-            break
         try:
             results["workloads"][w["name"]] = b.run_workload(w)
         except Failure as e:
@@ -1267,19 +1265,14 @@ def main():
             # outputs do not pile up in the scratch directory (bg-fasta's
             # alone is 25 MB; all of them, 120 MB, overflowed the 64 MiB
             # /dev/shm of nightly.yml's container from dsum on).
-            # A removal that fails stops the run (the scratch space is not
-            # freed), with the results so far written.
+            # Best effort, as the directory's own removal at the end
+            # (ignore_errors): a file left behind takes space, and a later
+            # content failure on a full file system says so.
             for ext in (".out", ".in"):
-                f = os.path.join(b.outdir, w["name"] + ext)
                 try:
-                    os.unlink(f)
-                except FileNotFoundError:
+                    os.unlink(os.path.join(b.outdir, w["name"] + ext))
+                except OSError:
                     pass
-                except OSError as e:
-                    failed = cleanup_failed = True
-                    results["failures"]["scratch-cleanup"] = f"cannot remove {f}: {e}"
-                    print(f"  FAILED: cannot remove {f}: {e}; no further workload runs",
-                          file=sys.stderr, flush=True)
     if do_compile_time:
         try:
             results["compile_time"] = b.compile_time()
