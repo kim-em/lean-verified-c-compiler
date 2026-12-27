@@ -1,0 +1,440 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import TrackerTheorems.NautyCanonIO.Program
+import TrackerTheorems.VCG.HeapOp
+import TrackerTheorems.VCG.FreeFrame
+import TrackerTheorems.VCG.Examples.HeapAmb
+
+/-!
+# `&&` and `||` with an operand reading through heap pointers, on nauty's conditions
+
+The conditions of four nauty statements, as the frontend gives them
+(`TrackerTheorems.NautyCanonIO.nauty`, `naugraph`, the programs the nauty
+theorems are about), each with one operand reading through a heap pointer
+cell and one pure operand:
+
+* nauty.c:771 (`othernode0`), `eqlev_first == level - 1 && code == firstcode[level]`:
+  the right operand reads through the static `firstcode`, which `DYNALLOC1`
+  sets to `malloc`'s pointer, possibly ambiguous (`b771`);
+* nauty.c:975 (`processnode`), `code != 0 && level > stats->maxlevel`: the
+  right operand reads a member through the static `stats` (`b975`). Its
+  value in the view is a premise here (a077's member reads);
+* naugraph.c:239 (`refine`), `ISELEMENT(active,cell1) || c2-cell1 >= cell2-c1`,
+  `ISELEMENT` the multi-word `ISELEMENT0`: the left operand reads through
+  the parameter `active` and the table `bit` (`a239`);
+* naugraph.c:396 (`refine1`), the same with `ISELEMENT1` (`a396`).
+
+Each `condAt` finds the condition by its function's symbol and its source
+line, and `cond*_eq` checks the operand reading through the heap pointer,
+node by node, the source positions and the other operand left free.
+`hfrag*` puts it in the engine's fragment (`HFrag`), and `op*` composes
+the operator's rule (`reach_vcg_andG`, `reach_vcg_orG`) from
+`OpReach.vcg_pure` and `OpReach.heap` (`andPureHeap`, `orHeapPure`).
+
+`firstcode_amb` is the case the rule is for: `firstcode`'s cell holds an
+ambiguous pointer, so the right operand of nauty.c:771 has no value in
+the memory (`pureVal` is `none`), and it has one in the view, the cells
+being heap pointer cells (`HCells`).
+-/
+
+namespace VerifiedCC.Logic.VCG.Examples.HeapOpEx
+
+open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Logic LeanCFrontend LeanCFrontend.Ast TrackerTheorems.Run
+
+/-! ### The operator rules with a pure operand and a heap operand -/
+
+section
+variable {L : Linked} {E' : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {a : Act}
+
+/-- **`A && B`, `A` pure and `B` reading through the cells `E`**, over the
+frame: `0` when `A` is `0`, the memory unchanged; otherwise `B`'s truth
+in the view, in a real memory of the run (`HInv`). The trace is
+unchanged. -/
+theorem andPureHeap (hIK : IKeep I K) {A B : Ast.Expr} {ty : QualType} {cat : ValueCat} {l : SrcPos}
+    {E : List HCell} (hf : HFrag B) {Pre : Mem → List Event → Prop}
+    (hA : ∀ M log, Pre M log → (pureVal ⟨L, a⟩ M A).isSome)
+    (hB : ∀ M log, Pre M log → HCells M E ∧ (pureVal ⟨L, a⟩ (hview M E) B).isSome) :
+    OpReach L E' I W Q a (.mk (.logAnd A B) ty cat l) (fun M log => (∃ m₀' S', FrB true L m₀' a S' M) ∧ Pre M log)
+      fun r ps M' log' => ps = [] ∧ (∃ m₀' S', FrB true L m₀' a S' M') ∧ ∃ M x, Pre M log' ∧
+        pureVal ⟨L, a⟩ M A = some x ∧ ((x = 0 ∧ M' = M ∧ r = 0) ∨
+          (x ≠ 0 ∧ HInv M E M' ∧ ∃ y, pureVal ⟨L, a⟩ (hview M E) B = some y ∧ r = if y ≠ 0 then 1 else 0)) := by
+  refine (reach_vcg_andG (ty := ty) (cat := cat) (l := l)
+    (PB := fun M log y ps MB log' => ps = [] ∧ (∃ m₀' S', FrB true L m₀' a S' MB) ∧ HInv M E MB ∧ log' = log ∧
+      pureVal ⟨L, a⟩ (hview M E) B = some y)
+    hIK (OpReach.vcg_pure hIK hA) (fun _ _ _ _ h => ⟨h.1, h.2.1⟩) (fun z M log hPA _ => ?_)
+    (fun _ _ _ _ _ _ h => ⟨h.1, h.2.1⟩)).mono ?_
+  · obtain ⟨-, ⟨m₀', S', hF⟩, hpre, -⟩ := hPA
+    refine (OpReach.heap (E := E) (Pre := fun M' log' => M' = M ∧ log' = log) hIK hf fun M' log' h => ?_).mono ?_
+    · obtain ⟨rfl, rfl⟩ := h; exact hB _ _ hpre
+    · rintro y ps MB log' ⟨rfl, M₀, ⟨rfl, rfl⟩, hI, hy⟩
+      obtain ⟨m₀'', hF', -⟩ := hF.heapInv hI
+      exact ⟨rfl, ⟨m₀'', S', hF'⟩, hI, rfl, hy⟩
+  · rintro r ps M' log' ⟨rfl, hF, (⟨⟨-, -, hpre, hx⟩, rfl⟩ | ⟨z, M₁, log₁, y, ⟨-, -, hpre, hx⟩, hz, hPB, rfl⟩)⟩
+    · exact ⟨rfl, hF, M', 0, hpre, hx, .inl ⟨rfl, rfl, rfl⟩⟩
+    · obtain ⟨-, -, hI, rfl, hy⟩ := hPB
+      exact ⟨rfl, hF, M₁, z, hpre, hx, .inr ⟨hz, hI, y, hy, rfl⟩⟩
+
+/-- **`A || B`, `A` reading through the cells `E` and `B` pure**, over the
+frame: `1` when `A` is true in the view; otherwise `B`'s truth in the real
+memory of the run `A` ends in. The trace is unchanged. -/
+theorem orHeapPure (hIK : IKeep I K) {A B : Ast.Expr} {ty : QualType} {cat : ValueCat} {l : SrcPos}
+    {E : List HCell} (hf : HFrag A) {Pre : Mem → List Event → Prop}
+    (hA : ∀ M log, Pre M log → HCells M E ∧ (pureVal ⟨L, a⟩ (hview M E) A).isSome)
+    (hB : ∀ M log M', Pre M log → HInv M E M' → (pureVal ⟨L, a⟩ M' B).isSome) :
+    OpReach L E' I W Q a (.mk (.logOr A B) ty cat l) (fun M log => (∃ m₀' S', FrB true L m₀' a S' M) ∧ Pre M log)
+      fun r ps M' log' => ps = [] ∧ (∃ m₀' S', FrB true L m₀' a S' M') ∧ ∃ M x, Pre M log' ∧ HInv M E M' ∧
+        pureVal ⟨L, a⟩ (hview M E) A = some x ∧ ((x ≠ 0 ∧ r = 1) ∨
+          (x = 0 ∧ ∃ y, pureVal ⟨L, a⟩ M' B = some y ∧ r = if y ≠ 0 then 1 else 0)) := by
+  refine (reach_vcg_orG (ty := ty) (cat := cat) (l := l)
+    (PB := fun M log y ps MB log' => ps = [] ∧ (∃ m₀' S', FrB true L m₀' a S' MB) ∧ MB = M ∧ log' = log ∧
+      pureVal ⟨L, a⟩ M B = some y)
+    hIK (OpReach.vcg_heap hIK hf hA) (fun _ _ _ _ h => ⟨h.1, h.2.1⟩) (fun M log hPA => ?_)
+    (fun _ _ _ _ _ _ h => ⟨h.1, h.2.1⟩)).mono ?_
+  · obtain ⟨-, hF, M₀, hpre, hI, -⟩ := hPA
+    refine (OpReach.pure (Pre := fun M' log' => M' = M ∧ log' = log) hIK fun M' log' h => ?_).mono ?_
+    · obtain ⟨rfl, rfl⟩ := h; exact hB _ _ _ hpre hI
+    · rintro y ps MB log' ⟨rfl, ⟨rfl, rfl⟩, hy⟩
+      exact ⟨rfl, hF, rfl, rfl, hy⟩
+  · rintro r ps M' log' ⟨rfl, hF, (⟨z, ⟨-, -, M₀, hpre, hI, hx⟩, hz, rfl⟩ | ⟨M₁, log₁, y, ⟨-, -, M₀, hpre, hI, hx⟩, hPB, rfl⟩)⟩
+    · exact ⟨rfl, hF, M₀, z, hpre, hI, hx, .inl ⟨hz, rfl⟩⟩
+    · obtain ⟨-, -, rfl, rfl, hy⟩ := hPB
+      exact ⟨rfl, hF, M₀, 0, hpre, hI, hx, .inr ⟨rfl, y, hy, rfl⟩⟩
+
+end
+
+/-! ### The conditions as the frontend gives them -/
+
+/-- The condition of the first `if` at source line `line`, searching
+`fuel` statements deep. -/
+def condIn (line : Nat) : Nat → Stmt → Option Ast.Expr
+  | 0, _ => none
+  | n + 1, .ite c t e => if c.loc.line = line then some c else (condIn line n t).orElse fun _ => condIn line n e
+  | n + 1, .block _ ss => ss.findSome? (condIn line n)
+  | n + 1, .while _ b => condIn line n b
+  | n + 1, .doWhile b _ => condIn line n b
+  | n + 1, .for _ _ b _ => condIn line n b
+  | n + 1, .switch _ b => condIn line n b
+  | n + 1, .case _ _ s => condIn line n s
+  | n + 1, .default s => condIn line n s
+  | n + 1, .label _ s => condIn line n s
+  | _ + 1, _ => none
+
+/-- The condition at source line `line` of the function with symbol `f`
+and a body in the program `p`. -/
+def condAt (p : Ast.Program) (f : String) (line : Nat) : Option Ast.Expr :=
+  match p.functions.find? (fun d => d.symbol = f && d.body.isSome) with
+  | some d => match d.body with
+    | some b => condIn line 12 b.body
+    | none => none
+  | none => none
+
+/-- `int`. -/
+abbrev tI : QualType := .mk (.int .int) {} none
+/-- `short`. -/
+abbrev tS : QualType := .mk (.int .short) {} none
+/-- `short *`. -/
+abbrev tPS : QualType := .mk (.pointer tS) {} none
+/-- `set` (`setword`, `unsigned long`, as `set`). -/
+abbrev tSet : QualType := .mk (.int .ulong) {} (some "set")
+/-- `set *`. -/
+abbrev tPSet : QualType := .mk (.pointer tSet) {} none
+/-- `const setword`. -/
+abbrev tCW : QualType := .mk (.int .ulong) { const := true } (some "setword")
+/-- `setword`. -/
+abbrev tW : QualType := .mk (.int .ulong) {} (some "setword")
+/-- `unsigned long`. -/
+abbrev tUL : QualType := .mk (.int .ulong) {} none
+/-- `statsblk *`. -/
+abbrev tPStats : QualType := .mk (.pointer (.mk (.composite 39) {} (some "statsblk"))) {} none
+/-- `statsblk`. -/
+abbrev tStats : QualType := .mk (.composite 39) {} (some "statsblk")
+
+/-- A read of the variable `r` of type `t`. -/
+abbrev rd (r : VarRef) (t : QualType) (l l' : SrcPos) : Ast.Expr :=
+  .mk (.conv .lvalue (.mk (.var r) t .lvalue l) false false []) t .rvalue l'
+
+/-! ### nauty.c:771 -/
+
+/-- `code == firstcode[level]`. -/
+abbrev b771 (l₁ l₂ l₃ l₄ l₅ l₆ l₇ l₈ l₉ l₁₀ l₁₁ l₁₂ : SrcPos) : Ast.Expr :=
+  .mk (.cmp .eq (.signed 32)
+    (.mk (.conv .intPromotion (rd (.local "code") tS l₁ l₂) false false []) tI .rvalue l₃)
+    (.mk (.conv .intPromotion (.mk (.conv .lvalue (.mk (.deref (.mk (.ptrAdd
+        (rd (.global "firstcode" none) tPS l₄ l₅) (rd (.local "level") tI l₆ l₇) 2 false) tPS .rvalue l₈) true)
+        tS .lvalue l₉) false false []) tS .rvalue l₁₀) false false []) tI .rvalue l₁₁) false) tI .rvalue l₁₂
+
+/-- nauty.c:771's condition. -/
+def cond771 : Option Ast.Expr := condAt TrackerTheorems.NautyCanonIO.nauty "othernode0" 771
+
+set_option maxRecDepth 200000 in
+/-- **nauty.c:771's condition is `A && code == firstcode[level]`.** -/
+theorem cond771_eq : ∃ (A : Ast.Expr) (ty : QualType) (cat : ValueCat) (l l₁ l₂ l₃ l₄ l₅ l₆ l₇ l₈ l₉ l₁₀ l₁₁ l₁₂ : SrcPos),
+    cond771 = some (.mk (.logAnd A (b771 l₁ l₂ l₃ l₄ l₅ l₆ l₇ l₈ l₉ l₁₀ l₁₁ l₁₂)) ty cat l) :=
+  ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, rfl⟩
+
+theorem hfrag771 (l₁ l₂ l₃ l₄ l₅ l₆ l₇ l₈ l₉ l₁₀ l₁₁ l₁₂ : SrcPos) :
+    HFrag (b771 l₁ l₂ l₃ l₄ l₅ l₆ l₇ l₈ l₉ l₁₀ l₁₁ l₁₂) :=
+  .cmp (.conv (.inr (.inr ⟨rfl, .short, rfl⟩)) (.conv (.inl rfl) .var))
+    (.conv (.inr (.inr ⟨rfl, .short, rfl⟩)) (.conv (.inl rfl) (.deref (.ptrAdd (.conv (.inl rfl) .var)
+      (.conv (.inl rfl) .var)))))
+
+section
+variable {L : Linked} {E' : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {a : Act}
+
+/-- **nauty.c:771's `&&`** over the frame, `code == firstcode[level]` read
+through the cells `E`. -/
+theorem op771 (hIK : IKeep I K) {A : Ast.Expr} {ty : QualType} {cat : ValueCat}
+    {l l₁ l₂ l₃ l₄ l₅ l₆ l₇ l₈ l₉ l₁₀ l₁₁ l₁₂ : SrcPos} {E : List HCell} {Pre : Mem → List Event → Prop}
+    (hA : ∀ M log, Pre M log → (pureVal ⟨L, a⟩ M A).isSome)
+    (hB : ∀ M log, Pre M log → HCells M E ∧
+      (pureVal ⟨L, a⟩ (hview M E) (b771 l₁ l₂ l₃ l₄ l₅ l₆ l₇ l₈ l₉ l₁₀ l₁₁ l₁₂)).isSome) :
+    OpReach L E' I W Q a (.mk (.logAnd A (b771 l₁ l₂ l₃ l₄ l₅ l₆ l₇ l₈ l₉ l₁₀ l₁₁ l₁₂)) ty cat l)
+      (fun M log => (∃ m₀' S', FrB true L m₀' a S' M) ∧ Pre M log)
+      fun r ps M' log' => ps = [] ∧ (∃ m₀' S', FrB true L m₀' a S' M') ∧ ∃ M x, Pre M log' ∧
+        pureVal ⟨L, a⟩ M A = some x ∧ ((x = 0 ∧ M' = M ∧ r = 0) ∨
+          (x ≠ 0 ∧ HInv M E M' ∧ ∃ y, pureVal ⟨L, a⟩ (hview M E) (b771 l₁ l₂ l₃ l₄ l₅ l₆ l₇ l₈ l₉ l₁₀ l₁₁ l₁₂) = some y ∧
+            r = if y ≠ 0 then 1 else 0)) :=
+  andPureHeap hIK (hfrag771 _ _ _ _ _ _ _ _ _ _ _ _) hA hB
+
+end
+
+/-- An ambiguous pointer plus an offset has no value (`addPtr`). -/
+theorem ptrVal_ptrAdd_amb {X : Ctx} {m : Mem} {p i : Ast.Expr} {b₁ b₂ : BlockId} {j : Nat} {s : PtrSub}
+    {sz : Nat} {sub : Bool} {ty : QualType} {cat : ValueCat} {l : SrcPos} (h : VerifiedCC.Logic.ptrVal X m p = some (.amb b₁ b₂ j s)) :
+    VerifiedCC.Logic.ptrVal X m (.mk (.ptrAdd p i sz sub) ty cat l) = none := by
+  simp only [VerifiedCC.Logic.ptrVal, h]
+  cases pureVal X m i <;> simp [addPtr]
+
+/-- A read through a pointer with no value has none. -/
+theorem pureVal_deref_none {X : Ctx} {m : Mem} {p : Ast.Expr} {sb : Bool} {t ty : QualType} {cat : ValueCat}
+    {l l' : SrcPos} {f₁ f₂ : Bool} {rp : List ConvKind} (h : VerifiedCC.Logic.ptrVal X m p = none) :
+    pureVal X m (.mk (.conv .lvalue (.mk (.deref p sb) t .lvalue l) f₁ f₂ rp) ty cat l') = none := by
+  simp only [pureVal, h]
+  split <;> rfl
+
+/-- An integer promotion of an operand with no value has none. -/
+theorem pureVal_prom_none {X : Ctx} {m : Mem} {e : Ast.Expr} {ty : QualType} {cat : ValueCat} {l : SrcPos}
+    {f₁ f₂ : Bool} {rp : List ConvKind} (h : pureVal X m e = none) :
+    pureVal X m (.mk (.conv .intPromotion e f₁ f₂ rp) ty cat l) = none := by
+  simp only [pureVal, h]
+  split
+  · split <;> rfl
+  · rfl
+
+/-- A comparison whose right operand has no value has none. -/
+theorem pureVal_cmp_none {X : Ctx} {m : Mem} {o : CmpOp} {k : CmpKind} {a b : Ast.Expr} {fe : Bool} {ty : QualType}
+    {cat : ValueCat} {l : SrcPos} (h : pureVal X m b = none) :
+    pureVal X m (.mk (.cmp o k a b fe) ty cat l) = none := by
+  simp only [pureVal, h]
+  cases pureVal X m a <;> simp
+
+/-- **The case the rule is for, at nauty.c:771**: `firstcode`'s cell holds
+the ambiguous pointer `.amb b₁ b₂ i` of two adjacent blocks with no choice
+made for its class (`Examples/HeapAmb.lean`), `b₂` an array of `len`
+`short`s `f` and `level` reading `k < len`. The right operand has no value
+in the memory (`addPtr` refuses the ambiguous pointer); the cell is a
+heap pointer cell, and in the view the operand compares `code` with
+`f k`. -/
+theorem firstcode_amb {L : Linked} {A : Act} {M : Mem} {bf b₁ b₂ : BlockId} {i : Nat}
+    (hres : L.resolve A.unit "firstcode" = some bf) (hd : declVol ⟨L, A⟩ (.global "firstcode" none) = false)
+    (hap : accessOf L.target (L.enums A.unit) tPS = some (.ptr, 8))
+    (has : accessOf L.target (L.enums A.unit) tS = some (.int 2 true, 2))
+    (hq : ptrCellAt M bf 0 8 = some (.amb b₁ b₂ i .whole)) (hne : b₁ ≠ b₂) (hch : M.choiceOf i = none)
+    {len : Nat} {f : Nat → Int} (hA₂ : IntsAt M b₂ 0 2 true len f) {k : Nat} (hk : k < len) {cv : Int}
+    (hlev : readVal ⟨L, A⟩ M (.local "level") tI = some k) (hcode : readVal ⟨L, A⟩ M (.local "code") tS = some cv)
+    (l₁ l₂ l₃ l₄ l₅ l₆ l₇ l₈ l₉ l₁₀ l₁₁ l₁₂ : SrcPos) :
+    HCells M [⟨bf, 0, .amb b₁ b₂ i .whole, b₂, 0⟩] ∧
+      pureVal ⟨L, A⟩ M (b771 l₁ l₂ l₃ l₄ l₅ l₆ l₇ l₈ l₉ l₁₀ l₁₁ l₁₂) = none ∧
+      pureVal ⟨L, A⟩ (hview M [⟨bf, 0, .amb b₁ b₂ i .whole, b₂, 0⟩]) (b771 l₁ l₂ l₃ l₄ l₅ l₆ l₇ l₈ l₉ l₁₀ l₁₁ l₁₂) =
+        some (if cmpNum .eq (convInt L.target .int cv) (convInt L.target .int (f k)) then 1 else 0) := by
+  have hlen : 0 < len := by omega
+  obtain ⟨-, ⟨blk, hb, ha, -, hs⟩, -⟩ := id hA₂
+  have ha₂ : M.aliveB b₂ = true := by simp only [Mem.aliveB, hb]; exact ha
+  have hs₂ : 0 < M.blockSize b₂ := by simp only [Mem.blockSize, hb]; omega
+  have hE : HCells M [⟨bf, 0, .amb b₁ b₂ i .whole, b₂, 0⟩] := by
+    intro c hc
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hc
+    subst hc
+    exact ⟨hq, .inr ⟨rfl, b₁, i, hne, rfl, hch⟩, ha₂, hs₂⟩
+  have hE' : ∀ c ∈ [(⟨bf, 0, .amb b₁ b₂ i .whole, b₂, 0⟩ : HCell)], ptrCellAt M c.sb c.so 8 = some c.q :=
+    fun c hc => (hE c hc).1
+  have hD : HDisj [(⟨bf, 0, .amb b₁ b₂ i .whole, b₂, 0⟩ : HCell)] := by
+    intro c hc d hd _ _ _
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hc hd
+    subst hc hd; exact ⟨rfl, rfl⟩
+  have hvol : volFree ⟨L, A⟩ (.mk (.deref (.mk (.ptrAdd (rd (.global "firstcode" none) tPS l₄ l₅)
+      (rd (.local "level") tI l₆ l₇) 2 false) tPS .rvalue l₈) true) tS .lvalue l₉) = true := by
+    simp [volFree, namedObj, ptrObj, rd]
+  have hpm : VerifiedCC.Logic.ptrVal ⟨L, A⟩ M (rd (.global "firstcode" none) tPS l₄ l₅) =
+      some (.amb b₁ b₂ i .whole) := ptrv_static hres rfl hd hap hq
+  have hpv : VerifiedCC.Logic.ptrVal ⟨L, A⟩ (hview M [⟨bf, 0, .amb b₁ b₂ i .whole, b₂, 0⟩])
+      (rd (.global "firstcode" none) tPS l₄ l₅) = some (.blk b₂ 0 .whole) :=
+    ptrv_static hres rfl hd hap (ptrCellAt_hview_lit hD (c := ⟨bf, 0, .amb b₁ b₂ i .whole, b₂, 0⟩) (by simp) hq)
+  have hi : pureVal ⟨L, A⟩ (hview M [⟨bf, 0, .amb b₁ b₂ i .whole, b₂, 0⟩]) (rd (.local "level") tI l₆ l₇) =
+      some (k : Int) := by
+    simp only [pureVal]; exact readVal_to_hview hE' hlev
+  have hc : pureVal ⟨L, A⟩ (hview M [⟨bf, 0, .amb b₁ b₂ i .whole, b₂, 0⟩]) (rd (.local "code") tS l₁ l₂) =
+      some cv := by
+    simp only [pureVal]; exact readVal_to_hview hE' hcode
+  have hx := pv_ptrIdx (k := k) hpv
+    (Examples.HeapAmbEx.IntsAt.to_hview hE' hA₂) hi hk rfl hvol has
+    (pt := tPS) (cat := .rvalue) (l := l₈) (l' := l₉) (l'' := l₁₀) (f₁ := false) (f₂ := false) (rp := []) (sb := true)
+    (ty := tS) (cat' := .rvalue)
+  refine ⟨hE, ?_, ?_⟩
+  · exact pureVal_cmp_none (pureVal_prom_none (pureVal_deref_none (ptrVal_ptrAdd_amb hpm)))
+  · simp only [pureVal, Ast.Expr.ty] at hx hc ⊢
+    simp only [hx, hc]
+    rfl
+
+/-! ### nauty.c:975 -/
+
+/-- `level > stats->maxlevel`. -/
+abbrev b975 (l₁ l₂ l₃ l₄ l₅ l₆ l₇ l₈ : SrcPos) : Ast.Expr :=
+  .mk (.cmp .gt (.signed 32) (rd (.local "level") tI l₁ l₂)
+    (.mk (.conv .lvalue (.mk (.member (.mk (.deref (rd (.global "stats" none) tPStats l₃ l₄) false) tStats .lvalue l₅)
+      39 7) tI .lvalue l₆) false false []) tI .rvalue l₇) false) tI .rvalue l₈
+
+/-- nauty.c:975's condition. -/
+def cond975 : Option Ast.Expr := condAt TrackerTheorems.NautyCanonIO.nauty "processnode" 975
+
+set_option maxRecDepth 200000 in
+/-- **nauty.c:975's condition is `A && level > stats->maxlevel`.** -/
+theorem cond975_eq : ∃ (A : Ast.Expr) (ty : QualType) (cat : ValueCat) (l l₁ l₂ l₃ l₄ l₅ l₆ l₇ l₈ : SrcPos),
+    cond975 = some (.mk (.logAnd A (b975 l₁ l₂ l₃ l₄ l₅ l₆ l₇ l₈)) ty cat l) :=
+  ⟨_, _, _, _, _, _, _, _, _, _, _, _, rfl⟩
+
+theorem hfrag975 (l₁ l₂ l₃ l₄ l₅ l₆ l₇ l₈ : SrcPos) : HFrag (b975 l₁ l₂ l₃ l₄ l₅ l₆ l₇ l₈) :=
+  .cmp (.conv (.inl rfl) .var) (.conv (.inl rfl) (.member (.deref (.conv (.inl rfl) .var))))
+
+section
+variable {L : Linked} {E' : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {a : Act}
+
+/-- **nauty.c:975's `&&`** over the frame, `level > stats->maxlevel` read
+through the cells `E`; its value in the view (`hB`) is a premise. -/
+theorem op975 (hIK : IKeep I K) {A : Ast.Expr} {ty : QualType} {cat : ValueCat}
+    {l l₁ l₂ l₃ l₄ l₅ l₆ l₇ l₈ : SrcPos} {E : List HCell} {Pre : Mem → List Event → Prop}
+    (hA : ∀ M log, Pre M log → (pureVal ⟨L, a⟩ M A).isSome)
+    (hB : ∀ M log, Pre M log → HCells M E ∧ (pureVal ⟨L, a⟩ (hview M E) (b975 l₁ l₂ l₃ l₄ l₅ l₆ l₇ l₈)).isSome) :
+    OpReach L E' I W Q a (.mk (.logAnd A (b975 l₁ l₂ l₃ l₄ l₅ l₆ l₇ l₈)) ty cat l)
+      (fun M log => (∃ m₀' S', FrB true L m₀' a S' M) ∧ Pre M log)
+      fun r ps M' log' => ps = [] ∧ (∃ m₀' S', FrB true L m₀' a S' M') ∧ ∃ M x, Pre M log' ∧
+        pureVal ⟨L, a⟩ M A = some x ∧ ((x = 0 ∧ M' = M ∧ r = 0) ∨
+          (x ≠ 0 ∧ HInv M E M' ∧ ∃ y, pureVal ⟨L, a⟩ (hview M E) (b975 l₁ l₂ l₃ l₄ l₅ l₆ l₇ l₈) = some y ∧
+            r = if y ≠ 0 then 1 else 0)) :=
+  andPureHeap hIK (hfrag975 _ _ _ _ _ _ _ _) hA hB
+
+end
+
+/-! ### naugraph.c:239 and :396 -/
+
+/-- `ISELEMENT0(active,cell1)`, multi-word:
+`(active[cell1 >> 6] & bit[cell1 & 63]) != 0`. -/
+abbrev a239 (l₁ l₂ l₃ l₄ l₅ l₆ l₇ l₈ l₉ l₁₀ l₁₁ l₁₂ l₁₃ l₁₄ l₁₅ l₁₆ l₁₇ l₁₈ l₁₉ l₂₀ l₂₁ l₂₂ : SrcPos) : Ast.Expr :=
+  .mk (.cmp .ne (.unsigned 64)
+    (.mk (.arith .bitAnd (.unsigned 64)
+      (.mk (.conv .lvalue (.mk (.deref (.mk (.ptrAdd (rd (.local "active") tPSet l₁ l₂)
+          (.mk (.arith .shr (.signed 32) (rd (.local "cell1") tI l₃ l₄) (.mk (.intConst 6) tI .rvalue l₅) false)
+            tI .rvalue l₆) 8 false) tPSet .rvalue l₇) true) tSet .lvalue l₈) false false []) tSet .rvalue l₉)
+      (.mk (.conv .lvalue (.mk (.deref (.mk (.ptrAdd
+          (.mk (.conv .arrayDecay (.mk (.var (.global "bit" none)) (.mk (.array tCW (.fixed 64)) {} none) .lvalue l₁₀)
+            false false []) (.mk (.pointer tCW) {} none) .rvalue l₁₁)
+          (.mk (.arith .bitAnd (.signed 32) (rd (.local "cell1") tI l₁₂ l₁₃) (.mk (.intConst 63) tI .rvalue l₁₄) false)
+            tI .rvalue l₁₅) 8 false) (.mk (.pointer tCW) {} none) .rvalue l₁₆) true) tCW .lvalue l₁₇) false false [])
+        tW .rvalue l₁₈) false) tUL .rvalue l₁₉)
+    (.mk (.conv .usualArith (.mk (.intConst 0) tI .rvalue l₂₀) false false []) tUL .rvalue l₂₁) false) tI .rvalue l₂₂
+
+/-- `ISELEMENT1(active,cell1)`: `(*active & bit[cell1]) != 0`. -/
+abbrev a396 (l₁ l₂ l₃ l₄ l₅ l₆ l₇ l₈ l₉ l₁₀ l₁₁ l₁₂ l₁₃ l₁₄ l₁₅ : SrcPos) : Ast.Expr :=
+  .mk (.cmp .ne (.unsigned 64)
+    (.mk (.arith .bitAnd (.unsigned 64)
+      (.mk (.conv .lvalue (.mk (.deref (rd (.local "active") tPSet l₁ l₂) false) tSet .lvalue l₃) false false [])
+        tSet .rvalue l₄)
+      (.mk (.conv .lvalue (.mk (.deref (.mk (.ptrAdd
+          (.mk (.conv .arrayDecay (.mk (.var (.global "bit" none)) (.mk (.array tCW (.fixed 64)) {} none) .lvalue l₅)
+            false false []) (.mk (.pointer tCW) {} none) .rvalue l₆)
+          (rd (.local "cell1") tI l₇ l₈) 8 false) (.mk (.pointer tCW) {} none) .rvalue l₉) true) tCW .lvalue l₁₀)
+        false false []) tW .rvalue l₁₁) false) tUL .rvalue l₁₂)
+    (.mk (.conv .usualArith (.mk (.intConst 0) tI .rvalue l₁₃) false false []) tUL .rvalue l₁₄) false) tI .rvalue l₁₅
+
+/-- naugraph.c:239's condition. -/
+def cond239 : Option Ast.Expr := condAt TrackerTheorems.NautyCanonIO.naugraph "refine" 239
+
+/-- naugraph.c:396's condition. -/
+def cond396 : Option Ast.Expr := condAt TrackerTheorems.NautyCanonIO.naugraph "refine1" 396
+
+set_option maxRecDepth 200000 in
+/-- **naugraph.c:239's condition is `ISELEMENT(active,cell1) || B`.** -/
+theorem cond239_eq : ∃ (B : Ast.Expr) (ty : QualType) (cat : ValueCat)
+    (l l₁ l₂ l₃ l₄ l₅ l₆ l₇ l₈ l₉ l₁₀ l₁₁ l₁₂ l₁₃ l₁₄ l₁₅ l₁₆ l₁₇ l₁₈ l₁₉ l₂₀ l₂₁ l₂₂ : SrcPos),
+    cond239 = some (.mk (.logOr (a239 l₁ l₂ l₃ l₄ l₅ l₆ l₇ l₈ l₉ l₁₀ l₁₁ l₁₂ l₁₃ l₁₄ l₁₅ l₁₆ l₁₇ l₁₈ l₁₉ l₂₀ l₂₁ l₂₂) B)
+      ty cat l) :=
+  ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, rfl⟩
+
+set_option maxRecDepth 200000 in
+/-- **naugraph.c:396's condition is `ISELEMENT1(active,cell1) || B`.** -/
+theorem cond396_eq : ∃ (B : Ast.Expr) (ty : QualType) (cat : ValueCat)
+    (l l₁ l₂ l₃ l₄ l₅ l₆ l₇ l₈ l₉ l₁₀ l₁₁ l₁₂ l₁₃ l₁₄ l₁₅ : SrcPos),
+    cond396 = some (.mk (.logOr (a396 l₁ l₂ l₃ l₄ l₅ l₆ l₇ l₈ l₉ l₁₀ l₁₁ l₁₂ l₁₃ l₁₄ l₁₅) B) ty cat l) :=
+  ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, rfl⟩
+
+theorem hfrag239 (l₁ l₂ l₃ l₄ l₅ l₆ l₇ l₈ l₉ l₁₀ l₁₁ l₁₂ l₁₃ l₁₄ l₁₅ l₁₆ l₁₇ l₁₈ l₁₉ l₂₀ l₂₁ l₂₂ : SrcPos) :
+    HFrag (a239 l₁ l₂ l₃ l₄ l₅ l₆ l₇ l₈ l₉ l₁₀ l₁₁ l₁₂ l₁₃ l₁₄ l₁₅ l₁₆ l₁₇ l₁₈ l₁₉ l₂₀ l₂₁ l₂₂) := by
+  have hx : HFrag (.mk (.conv .lvalue (.mk (.deref (.mk (.ptrAdd (rd (.local "active") tPSet l₁ l₂)
+      (.mk (.arith .shr (.signed 32) (rd (.local "cell1") tI l₃ l₄) (.mk (.intConst 6) tI .rvalue l₅) false)
+        tI .rvalue l₆) 8 false) tPSet .rvalue l₇) true) tSet .lvalue l₈) false false []) tSet .rvalue l₉) :=
+    .conv (.inl rfl) (.deref (.ptrAdd (.conv (.inl rfl) .var) (.arith (.conv (.inl rfl) .var) .intConst)))
+  have hy : HFrag (.mk (.conv .lvalue (.mk (.deref (.mk (.ptrAdd
+      (.mk (.conv .arrayDecay (.mk (.var (.global "bit" none)) (.mk (.array tCW (.fixed 64)) {} none) .lvalue l₁₀)
+        false false []) (.mk (.pointer tCW) {} none) .rvalue l₁₁)
+      (.mk (.arith .bitAnd (.signed 32) (rd (.local "cell1") tI l₁₂ l₁₃) (.mk (.intConst 63) tI .rvalue l₁₄) false)
+        tI .rvalue l₁₅) 8 false) (.mk (.pointer tCW) {} none) .rvalue l₁₆) true) tCW .lvalue l₁₇) false false [])
+      tW .rvalue l₁₈) :=
+    .conv (.inl rfl) (.deref (.ptrAdd (.conv (.inr (.inl rfl)) .var) (.arith (.conv (.inl rfl) .var) .intConst)))
+  exact .cmp (.arith hx hy) (.conv (.inr (.inr ⟨rfl, .int, rfl⟩)) .intConst)
+
+theorem hfrag396 (l₁ l₂ l₃ l₄ l₅ l₆ l₇ l₈ l₉ l₁₀ l₁₁ l₁₂ l₁₃ l₁₄ l₁₅ : SrcPos) :
+    HFrag (a396 l₁ l₂ l₃ l₄ l₅ l₆ l₇ l₈ l₉ l₁₀ l₁₁ l₁₂ l₁₃ l₁₄ l₁₅) :=
+  .cmp (.arith (.conv (.inl rfl) (.deref (.conv (.inl rfl) .var)))
+    (.conv (.inl rfl) (.deref (.ptrAdd (.conv (.inr (.inl rfl)) .var) (.conv (.inl rfl) .var)))))
+    (.conv (.inr (.inr ⟨rfl, .int, rfl⟩)) .intConst)
+
+section
+variable {L : Linked} {E' : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {a : Act}
+
+/-- **naugraph.c:239's `||`** over the frame, `ISELEMENT(active,cell1)`
+read through the cells `E`. -/
+theorem op239 (hIK : IKeep I K) {B : Ast.Expr} {ty : QualType} {cat : ValueCat}
+    {l l₁ l₂ l₃ l₄ l₅ l₆ l₇ l₈ l₉ l₁₀ l₁₁ l₁₂ l₁₃ l₁₄ l₁₅ l₁₆ l₁₇ l₁₈ l₁₉ l₂₀ l₂₁ l₂₂ : SrcPos} {E : List HCell}
+    {Pre : Mem → List Event → Prop}
+    (hA : ∀ M log, Pre M log → HCells M E ∧ (pureVal ⟨L, a⟩ (hview M E)
+      (a239 l₁ l₂ l₃ l₄ l₅ l₆ l₇ l₈ l₉ l₁₀ l₁₁ l₁₂ l₁₃ l₁₄ l₁₅ l₁₆ l₁₇ l₁₈ l₁₉ l₂₀ l₂₁ l₂₂)).isSome)
+    (hB : ∀ M log M', Pre M log → HInv M E M' → (pureVal ⟨L, a⟩ M' B).isSome) :
+    OpReach L E' I W Q a
+      (.mk (.logOr (a239 l₁ l₂ l₃ l₄ l₅ l₆ l₇ l₈ l₉ l₁₀ l₁₁ l₁₂ l₁₃ l₁₄ l₁₅ l₁₆ l₁₇ l₁₈ l₁₉ l₂₀ l₂₁ l₂₂) B) ty cat l)
+      (fun M log => (∃ m₀' S', FrB true L m₀' a S' M) ∧ Pre M log)
+      fun r ps M' log' => ps = [] ∧ (∃ m₀' S', FrB true L m₀' a S' M') ∧ ∃ M x, Pre M log' ∧ HInv M E M' ∧
+        pureVal ⟨L, a⟩ (hview M E)
+          (a239 l₁ l₂ l₃ l₄ l₅ l₆ l₇ l₈ l₉ l₁₀ l₁₁ l₁₂ l₁₃ l₁₄ l₁₅ l₁₆ l₁₇ l₁₈ l₁₉ l₂₀ l₂₁ l₂₂) = some x ∧
+        ((x ≠ 0 ∧ r = 1) ∨ (x = 0 ∧ ∃ y, pureVal ⟨L, a⟩ M' B = some y ∧ r = if y ≠ 0 then 1 else 0)) :=
+  orHeapPure hIK (hfrag239 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _) hA hB
+
+/-- **naugraph.c:396's `||`** over the frame, `ISELEMENT1(active,cell1)`
+read through the cells `E`. -/
+theorem op396 (hIK : IKeep I K) {B : Ast.Expr} {ty : QualType} {cat : ValueCat}
+    {l l₁ l₂ l₃ l₄ l₅ l₆ l₇ l₈ l₉ l₁₀ l₁₁ l₁₂ l₁₃ l₁₄ l₁₅ : SrcPos} {E : List HCell}
+    {Pre : Mem → List Event → Prop}
+    (hA : ∀ M log, Pre M log → HCells M E ∧ (pureVal ⟨L, a⟩ (hview M E)
+      (a396 l₁ l₂ l₃ l₄ l₅ l₆ l₇ l₈ l₉ l₁₀ l₁₁ l₁₂ l₁₃ l₁₄ l₁₅)).isSome)
+    (hB : ∀ M log M', Pre M log → HInv M E M' → (pureVal ⟨L, a⟩ M' B).isSome) :
+    OpReach L E' I W Q a (.mk (.logOr (a396 l₁ l₂ l₃ l₄ l₅ l₆ l₇ l₈ l₉ l₁₀ l₁₁ l₁₂ l₁₃ l₁₄ l₁₅) B) ty cat l)
+      (fun M log => (∃ m₀' S', FrB true L m₀' a S' M) ∧ Pre M log)
+      fun r ps M' log' => ps = [] ∧ (∃ m₀' S', FrB true L m₀' a S' M') ∧ ∃ M x, Pre M log' ∧ HInv M E M' ∧
+        pureVal ⟨L, a⟩ (hview M E) (a396 l₁ l₂ l₃ l₄ l₅ l₆ l₇ l₈ l₉ l₁₀ l₁₁ l₁₂ l₁₃ l₁₄ l₁₅) = some x ∧
+        ((x ≠ 0 ∧ r = 1) ∨ (x = 0 ∧ ∃ y, pureVal ⟨L, a⟩ M' B = some y ∧ r = if y ≠ 0 then 1 else 0)) :=
+  orHeapPure hIK (hfrag396 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _) hA hB
+
+end
+
+end VerifiedCC.Logic.VCG.Examples.HeapOpEx
