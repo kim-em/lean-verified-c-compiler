@@ -29,6 +29,7 @@ import TrackerTheorems.VCG.Changes
 import TrackerTheorems.VCG.CompoundLt
 import TrackerTheorems.VCG.AssignChainLt
 import TrackerTheorems.VCG.CondEval
+import TrackerTheorems.VCG.CondOp
 import TrackerTheorems.VCG.Eval
 import TrackerTheorems.VCG.FrameStore
 import TrackerTheorems.VCG.FrameTrack
@@ -37,6 +38,7 @@ import TrackerTheorems.VCG.Examples.AssignCS
 import TrackerTheorems.VCG.Examples.AssignLCS
 import TrackerTheorems.VCG.Examples.CallAsgL
 import TrackerTheorems.VCG.Examples.CallNest
+import TrackerTheorems.VCG.Examples.CondOp
 import TrackerTheorems.VCG.Examples.Check206
 import TrackerTheorems.VCG.Examples.Call
 import TrackerTheorems.VCG.Examples.CallFacts
