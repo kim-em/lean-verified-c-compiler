@@ -18,7 +18,7 @@ import VerifiedCC.Proof.Lower.AtomStep
 `hMid` and `hEnter`: the heads' typing at the flag is the invariant's
 (`InvAt.typed`, `TInvAt ps fl`). `exprMatch_step` supplies the parts
 (`stepPartsAt`), leaving the seams, and `exprMatch_step_all`
-(`ExprMidEnter.lean`) the seams too (`midStep_holds`, `midEnter_holds`).
+(`ExprMidEnterAll.lean`) the seams too (`midStep_holds`, `midEnter_holds`).
 Its `false` instance gives `ExprFacts.step`, which takes the `false`
 setting (`Setting`); at `true` it is a theorem of its own, for the
 assembly. From a matched expression state (`MSAt.expr`) and a target

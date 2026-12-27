@@ -142,14 +142,18 @@ theorem NodeEnv.star {X : ECtx} {G : Cfg.Ctx} {L : C.Linked} {a : C.Act} {k k' :
 /-- **The steps of a node's own code**, for the node shapes `H`: every
 step of the first statement gives an `AdvAt`, and a first statement
 with no step makes C go wrong. The expression and its subexpressions
-are in the modelled domain (`GR`; a rule may still have no result, as
+are in the modelled domain (`GRAt`; a rule may still have no result, as
 `&&` with an indeterminate floating first operand) and the node is
-typed and matched at the flag `fl` (`TRAt`, `AdvAt`). -/
+typed and matched at the flag `fl` (`TRAt`, `AdvAt`). The `GRAt` and
+`TRAt` premises are at any `bf` (BF-4b-iii-a-2); `H` and `AdvAt` have no
+`bf`. None of the five current providers' shapes (`cond_headsAt`,
+`copy_headsAt`, `ovf_headsAt`, `ptrConv_headsAt`, `va_headsAt`) is a
+bit-field access. -/
 def HeadStepsAt (fl : Bool)
     (H : ECtx → Cfg.Ctx → Cfg.Temps → C.Mem → C.RExpr → Nat → List St → Option AExpr → Nat → Prop) : Prop :=
-  ∀ {vo am mem : Bool} {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Typed.Ctx} {ρ : Cfg.Temps} {m : C.Mem}
+  ∀ {bf vo am mem : Bool} {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Typed.Ctx} {ρ : Cfg.Temps} {m : C.Mem}
     {k : C.RExpr} {n : Nat} {s : St} {rest : List St} {r : Option AExpr} {n' : Nat},
-    NodeEnv X G L a k m → X.P.enums = Y.P.enums → GR L a k → TRAt Y ⟨fl, vo, false, am, mem⟩ k → H X G ρ m k n (s :: rest) r n' →
+    NodeEnv X G L a k m → X.P.enums = Y.P.enums → GRAt L a bf k → TRAt Y ⟨fl, vo, false, am, mem⟩ k bf → H X G ρ m k n (s :: rest) r n' →
     (∀ ρ' m' s', CodeStep G ρ m s ρ' m' s' → AdvAt X L a G fl ρ' k m m' n (flatS s' ++ rest) r n') ∧
       (CodeStuck G ρ m s → Wrongs L a k m)
 

@@ -746,6 +746,21 @@ inductive MRAt : Bool → C.RExpr → Nat → List St → Option AExpr → Nat �
   operate-then-fetch read-modify-write after its `armw`. -/
   | valSets {fl v fp n code t x n'} : SetsTo G ρ code t x v → TyOK t v → WritesIn n n' code → x < n' → n ≤ n' →
       MRAt fl (.val v fp) n code (some ⟨t, .temp ⟨x⟩⟩) n'
+  /-- A value whose lowered `bfload` (into temporary `x`) is still to run:
+  every step of the `bfload` in the current memory leaves the memory as
+  it is and the value in the result temporary `y`, and it has one. It is
+  the read-back of a bit-field store, compound assignment or `++`/`--`
+  after its `bfstore`, C having taken the redex (`head_bfassign`,
+  `MidHAt.step`; `bfreadback_det`, `bfreadback_sim`): `y` is `x` but for
+  a postfix `++`/`--`, whose value is the `bfload`'s temporary before the
+  stages (BF-4b-iii-c-2). Its code is never empty, so `MRAt.done` (any
+  memory) never applies to it. -/
+  | valBfRead {fl v fp n x y n' a bf sz w s} :
+      (∀ ρ' m', InstrStep G ρ (.bfload (⟨x⟩ : Temp (.int w s)) a bf sz) m ρ' m' →
+        m' = m ∧ (Expr.temp (⟨y⟩ : Temp (.int w s))).eval G ρ' = some v) →
+      (∃ ρ' m', InstrStep G ρ (.bfload (⟨x⟩ : Temp (.int w s)) a bf sz) m ρ' m') →
+      TyOK (.int w s) v → n ≤ x → x < n' → y < n' →
+      MRAt fl (.val v fp) n [.instr (.bfload (⟨x⟩ : Temp (.int w s)) a bf sz)] (some ⟨.int w s, .temp ⟨y⟩⟩) n'
   -- The bit-field accesses (docs/design/BITFIELDS.md, BF-4b-ii), the
   -- bit-field designator unfolded (`.op (.bitField x c i) bty [k]`, its
   -- structure designator `k`): the designator's code, then the value
@@ -906,6 +921,7 @@ theorem MRAt.done {fl : Bool} {X : ECtx} {G : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {m m
   | _, _, _, _, _, .bfload .., hc, _ | _, _, _, _, _, .bfassign .., hc, _ | _, _, _, _, _, .bfcompound .., hc, _
   | _, _, _, _, _, .bfincDec .., hc, _ => by simp at hc
   | _, _, _, _, _, .valSets hs .., hc, _ => by subst hc; cases hs
+  | _, _, _, _, _, .valBfRead .., hc, _ => by cases hc
   | _, _, _, _, _, .logNotReady .., hc, _ | _, _, _, _, _, .logAndReady .., hc, _
   | _, _, _, _, _, .toBoolReady .., hc, _
   | _, _, _, _, _, .logOrReady .., hc, _ | _, _, _, _, _, .condVoidReady .., hc, _
@@ -927,6 +943,8 @@ end
 
 /-! ### Temporaries of a match -/
 
+-- The match on `MRAt` takes more than the default heartbeats.
+set_option maxHeartbeats 400000 in
 mutual
 /-- The code still to run for an operand sets only its own temporaries,
 and its result reads only temporaries below its end. -/
@@ -1130,6 +1148,7 @@ theorem MRAt.bounds {fl : Bool} {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hc
     rcases hc with rfl | rfl | rfl | rfl <;> simp [stWrites, Instr.dst] at hi <;> omega
   | _, _, _, _, _, .valSets _ _ hw hx hn => ⟨hn, hw, .some (.temp hx)⟩
+  | _, _, _, _, _, .valBfRead _ _ _ h₁ h₂ h₃ => ⟨by omega, .instr (by simp [Instr.dst]; omega), .some (.temp h₃)⟩
   | _, _, _, _, _, .bfload h _ => by
     obtain ⟨h₁, h₂, h₃⟩ := MLAt.bounds h
     exact ⟨by omega, (h₂.mono (by omega) (by omega)).append (.instr (by simp [Instr.dst]; omega)), .some (.temp (by omega))⟩

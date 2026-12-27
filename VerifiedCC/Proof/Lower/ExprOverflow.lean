@@ -73,13 +73,13 @@ theorem valsOf_three {ks : List C.RExpr} {w₁ w₂ w₃ : C.Val} {fps : List C.
   | [g₁, g₂, g₃], _ => exact ⟨g₁, g₂, g₃, by simpa using h1⟩
 
 section
-variable {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Typed.Ctx} {ρ : Cfg.Temps} {m : C.Mem}
+variable {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Typed.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {bf : Bool}
 
 /-- The typing of an overflow-checking builtin, at either flag: no
 floating node. -/
 theorem ovf_node {am mem : Bool} {vo : Bool} {fl : Bool} {o : OverflowOp} {args : Array Ast.Expr} {nm : String} {fe : Bool} {ty : QualType}
-    {ks : List C.RExpr} (ht : TRAt Y ⟨fl, vo, false, am, mem⟩ (.op (.builtin (.overflow o) args nm fe) ty ks)) :
-    Typed.node' Y ty (.builtin (.overflow o) args nm fe) fl false vo am = true := by
+    {ks : List C.RExpr} (ht : TRAt Y ⟨fl, vo, false, am, mem⟩ (.op (.builtin (.overflow o) args nm fe) ty ks) bf) :
+    Typed.node' Y ty (.builtin (.overflow o) args nm fe) fl false vo am bf = true := by
   obtain ⟨⟨c, l, hs⟩, -⟩ := tr_op ht
   exact node'_builtin hs
 
@@ -91,7 +91,7 @@ theorem ovf_tail {am : Bool} {fl vo : Bool} {nm : String} {fe : Bool} {o : Overf
     (henv : NodeEnv X G L a (.op (.builtin (.overflow o) args nm fe) ty [.val (.int x) f₁, .val (.int y) f₂, .val (.ptr q) f₃]) m)
     (hE : X.P.enums = Y.P.enums)
     (hnis : C.NodeInSlice L.target (L.enums a.unit) (.builtin (.overflow o) args nm fe) ty)
-    (hty : Typed.node' Y ty (.builtin (.overflow o) args nm fe) fl false vo am = true)
+    (hty : Typed.node' Y ty (.builtin (.overflow o) args nm fe) fl false vo am bf = true)
     (hk : C.ovfTarget args.toList = some (k, pq)) (hs : styOf? X.P.enums X.T pq.ty fl = some (.int wk sk))
     (hal : C.alignOf X.T X.P.enums pq.ty = some al) (hot : OvfTail G ρ o x y q n n₀ ea eb ep wk sk es i)
     (hc : s :: rest = Overflow.setsFrom (n₀ + i) (es.drop i) ++
@@ -223,8 +223,8 @@ theorem ovf_start {am mem : Bool} {fl : Bool} {vo : Bool} {nm : String} {fe : Bo
     {ep : Expr .ptr} {k : IntKind} {pq : QualType} {wk : Bits} {sk : Bool} {al : Nat} {es : List AExpr}
     {s : St} {rest : List St}
     (henv : NodeEnv X G L a (.op (.builtin (.overflow o) ⟨[a₁, a₂, a₃]⟩ nm fe) ty ks) m) (hE : X.P.enums = Y.P.enums)
-    (hg : GR L a (.op (.builtin (.overflow o) ⟨[a₁, a₂, a₃]⟩ nm fe) ty ks))
-    (ht : TRAt Y ⟨fl, vo, false, am, mem⟩ (.op (.builtin (.overflow o) ⟨[a₁, a₂, a₃]⟩ nm fe) ty ks))
+    (hg : GRAt L a bf (.op (.builtin (.overflow o) ⟨[a₁, a₂, a₃]⟩ nm fe) ty ks))
+    (ht : TRAt Y ⟨fl, vo, false, am, mem⟩ (.op (.builtin (.overflow o) ⟨[a₁, a₂, a₃]⟩ nm fe) ty ks) bf)
     (hk : C.ovfTarget [a₁, a₂, a₃] = some (k, pq))
     (hargs : MArgsAt X G ρ m fl ks n [] [⟨.int wa sa, ea⟩, ⟨.int wb sb, eb⟩, ⟨.ptr, ep⟩] n₁)
     (hs : styOf? X.P.enums X.T pq.ty fl = some (.int wk sk)) (hal : C.alignOf X.T X.P.enums pq.ty = some al)
@@ -277,7 +277,7 @@ end
 
 /-- **The own code of the overflow-checking builtins**, at either flag. -/
 theorem ovf_headsAt (fl : Bool) : HeadStepsAt fl (fun X G ρ m => OvfHeadAt X G ρ m fl) := by
-  intro vo am mem L a X G Y ρ m k n s rest r n' henv hE hg ht hh
+  intro bf vo am mem L a X G Y ρ m k n s rest r n' henv hE hg ht hh
   generalize hc : s :: rest = code at hh
   cases hh with
   | start hk hargs hs hal hes => exact ovf_start henv hE hg ht hk hargs hs hal hes hc

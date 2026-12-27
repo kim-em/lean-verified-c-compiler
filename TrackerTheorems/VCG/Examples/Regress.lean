@@ -98,6 +98,12 @@ example (L : Linked) (hT : L.target = .x86_64_linux) : convInt L.target .uchar 3
 
 example (L : Linked) (hT : L.target = .x86_64_linux) : convInt L.target .schar 128 = -128 := by c_val
 
+/-- A given value that is a local variable (#1773): the equality retry and the `CS` retry run on
+it as on any other given value. -/
+example (x : Int) (hx : x = 44) : convInt .x86_64_linux .uchar 300 = x := by c_val
+
+example (X : Ctx) (m : Mem) (x : Int) (r : RExpr) (h : CS X m 44 r) (hx : x = 44) : CS X m x r := by c_val
+
 /-- A result hole of the user's. -/
 example (X : Ctx) (m : Mem) (l : SrcPos) : ∃ v, pureVal X m (.mk (.intConst 1) rgI .rvalue l) = some v := by
   refine ⟨?v, ?_⟩
