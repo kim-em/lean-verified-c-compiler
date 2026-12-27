@@ -386,7 +386,7 @@ theorem ZPtr.rv {L : Linked} {a : Act} {K : BlockId → Prop} {m : Mem} {lv : As
     RV L a K m (ZLP ⟨L, a⟩ m lv cst fe rp zty zcat zloc) (zlW lv) (.ptr (.addr 0)) m.bumpAmb where
   kept r m' h := by
     cases h with
-    | val => exact Kept.of_blocks rfl
+    | val => exact Kept.of_blocks rfl (Nat.le_refl _)
     | _ => exact Kept.refl _
   reads _ _ h := h.reads
   not_pend _ _ _ h := h.not_pend
@@ -395,7 +395,7 @@ theorem ZPtr.rv {L : Linked} {a : Act} {K : BlockId → Prop} {m : Mem} {lv : As
   step _ _ _ _ _ _ h hp hr := h.plug_red hz hp hr
   progress _ _ h hd := h.progress hz hd
   done _ _ h hd := h.done_val hd
-  kept_f := Kept.of_blocks rfl
+  kept_f := Kept.of_blocks rfl (Nat.le_refl _)
 
 /-! ### `x = rhs` for a pointer variable `x` and such a right operand -/
 
@@ -808,10 +808,11 @@ end
 
 /-! ### `lv == q` over the object pointer read -/
 
-theorem cellsLE_of_blocks {m₁ m : Mem} (h : m₁.blocks = m.blocks) : CellsLE m₁ m := fun b => by
+theorem cellsLE_of_blocks {m₁ m : Mem} (h : m₁.blocks = m.blocks) (hc : m₁.choiceOf = m.choiceOf) :
+    CellsLE m₁ m := ⟨fun b => by
   have := ShapeLE.refl m b
   unfold ShapeLE at this ⊢
-  rw [h]; exact this
+  rw [h]; exact this, fun i hi => by rw [hc]; exact hi⟩
 
 section
 variable {X : Ctx} {m : Mem} {lv : Ast.Expr} {cst fe : Bool} {rp : List ConvKind} {zty : QualType}
@@ -825,6 +826,13 @@ theorem ZLP.toZL {r : RExpr} {m₁ : Mem} (h : ZLP X m lv cst fe rp zty zcat zlo
   | val hf => exact .val hf
 
 theorem ZLP.blocks {r : RExpr} {m₁ : Mem} (h : ZLP X m lv cst fe rp zty zcat zloc r m₁) : m₁.blocks = m.blocks := by
+  cases h <;> rfl
+
+theorem ZLP.choice {r : RExpr} {m₁ : Mem} (h : ZLP X m lv cst fe rp zty zcat zloc r m₁) :
+    m₁.choiceOf = m.choiceOf := by
+  cases h <;> rfl
+
+theorem ZLP.next {r : RExpr} {m₁ : Mem} (h : ZLP X m lv cst fe rp zty zcat zloc r m₁) : m₁.next = m.next := by
   cases h <;> rfl
 end
 
@@ -855,6 +863,12 @@ theorem ZCP.blocks {r : RExpr} {m₁ : Mem} (h : ZCP ⟨L, a⟩ m lv cst fe rp z
   | node ha _ => exact ha.blocks
   | _ => rfl
 
+theorem ZCP.next {r : RExpr} {m₁ : Mem} (h : ZCP ⟨L, a⟩ m lv cst fe rp zty zcat zloc o nb fe₂ ty cat loc r m₁) :
+    m₁.next = m.next := by
+  cases h with
+  | node ha _ => exact ha.next
+  | _ => rfl
+
 theorem ZCP.reads {r : RExpr} {m₁ : Mem} (h : ZCP ⟨L, a⟩ m lv cst fe rp zty zcat zloc o nb fe₂ ty cat loc r m₁) :
     Reads r.touched := by
   cases h with
@@ -881,7 +895,7 @@ theorem ZCP.inert_at (hz : ZPtr ⟨L, a⟩ m lv b off al) (ho : o = .eq ∨ o = 
   | src => obtain ⟨rfl, -⟩ := plug_src hp; exact inert_src (by intros; simp)
   | node ha hb =>
     have hnb' : ptrVal ⟨L, a⟩ _ nb = some (.addr 0) :=
-      (vals_liveLE (cellsLE_of_blocks ha.blocks).liveLE).2 _ _ hnb
+      (vals_liveLE (cellsLE_of_blocks ha.blocks ha.choice).liveLE).2 _ _ hnb
     rcases plug_pair hp with ⟨rfl, -⟩ | ⟨_, hp', -⟩ | ⟨_, hp', -⟩
     · exact inert_zcmp ho ha.toZL hb hnb'
     · exact ha.inert_at hz hp'
@@ -896,7 +910,7 @@ theorem ZCP.inert_ret (hz : ZPtr ⟨L, a⟩ m lv b off al) (ho : o = .eq ∨ o =
   | src => obtain ⟨rfl, -⟩ := plugRet_src hp; exact inert_src (by intros; simp)
   | node ha hb =>
     have hnb' : ptrVal ⟨L, a⟩ _ nb = some (.addr 0) :=
-      (vals_liveLE (cellsLE_of_blocks ha.blocks).liveLE).2 _ _ hnb
+      (vals_liveLE (cellsLE_of_blocks ha.blocks ha.choice).liveLE).2 _ _ hnb
     rcases plugRet_pair hp with rfl | ⟨_, hp'⟩ | ⟨_, hp'⟩
     · exact inert_zcmp ho ha.toZL hb hnb'
     · exact ha.inert_ret hz hp'
@@ -919,7 +933,7 @@ theorem ZCP.plug_red (hz : ZPtr ⟨L, a⟩ m lv b off al) (ho : o = .eq ∨ o = 
     | vmUnfold hk => simp [vmKids] at hk
   | @node ka kb m₁ ha hb =>
     have hnb' : ptrVal ⟨L, a⟩ m₁ nb = some (.addr 0) :=
-      (vals_liveLE (cellsLE_of_blocks ha.blocks).liveLE).2 _ _ hnb
+      (vals_liveLE (cellsLE_of_blocks ha.blocks ha.choice).liveLE).2 _ _ hnb
     rcases plug_pair hp with ⟨rfl, rfl⟩ | ⟨ka', hp', rfl⟩ | ⟨kb', hp', rfl⟩
     · obtain ⟨fp, rfl, hf, rfl⟩ := red_zcmp ho ha.toZL hb hnb' hr
       obtain ⟨rfl, -⟩ := ha.done_val (by
@@ -932,7 +946,7 @@ theorem ZCP.plug_red (hz : ZPtr ⟨L, a⟩ m lv b off al) (ho : o = .eq ∨ o = 
       exact ⟨.val hf, by simp [zcW]⟩
     · obtain ⟨ha', hlt⟩ := ha.plug_red hz hp' hr
       have hm : m'.blocks = m₁.blocks := ha'.blocks.trans ha.blocks.symm
-      exact ⟨.node ha' (hb.liveLE (cellsLE_of_blocks hm).liveLE), by simp only [zcW]; omega⟩
+      exact ⟨.node ha' (hb.liveLE (cellsLE_of_blocks hm (ha'.choice.trans ha.choice.symm)).liveLE), by simp only [zcW]; omega⟩
     · obtain ⟨rfl, hb', hlt⟩ := pe_plug_red hb hp' hr
       exact ⟨.node ha hb', by simp only [zcW]; omega⟩
   | val =>
@@ -947,7 +961,7 @@ theorem ZCP.progress (hz : ZPtr ⟨L, a⟩ m lv b off al) (ho : o = .eq ∨ o = 
   | src => exact ⟨_, _, _, _, .here, rfl, .unfold rfl⟩
   | @node ka kb m₁ ha hb =>
     have hnb' : ptrVal ⟨L, a⟩ m₁ nb = some (.addr 0) :=
-      (vals_liveLE (cellsLE_of_blocks ha.blocks).liveLE).2 _ _ hnb
+      (vals_liveLE (cellsLE_of_blocks ha.blocks ha.choice).liveLE).2 _ _ hnb
     cases hda : ka.done with
     | none =>
       obtain ⟨r₀, x, r', m'', hp, hbi, hred⟩ := ha.progress hz hda
@@ -1028,12 +1042,12 @@ theorem ZPtr.rvCond (hz : ZPtr ⟨L, a⟩ m lv b off al) (hnb : ptrVal ⟨L, a�
     RV L a K m (CR ⟨L, a⟩ m lv cst fe rp zty zcat zloc nb fe₂ cty ccat cloc t e ty cat loc Rt v mf)
       (crW lv nb t wt) v mf := by
   have ho : (CmpOp.eq) = .eq ∨ (CmpOp.eq) = .ne := .inl rfl
-  have hk₁ : Kept K m (m.bumpAmb.observe (.addr 0) (.addr 0) true) := Kept.of_blocks rfl
+  have hk₁ : Kept K m (m.bumpAmb.observe (.addr 0) (.addr 0) true) := Kept.of_blocks rfl (Nat.le_refl _)
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hk₁.trans hT.kept_f⟩
   · intro r m' h
     cases h with
     | src => exact Kept.refl _
-    | cnd hc => exact Kept.of_blocks hc.blocks
+    | cnd hc => exact Kept.of_blocks hc.blocks (Nat.le_of_eq hc.next.symm)
     | arm _ hk => exact hk₁.trans (hT.kept _ _ hk)
     | val => exact hk₁.trans hT.kept_f
   · intro r m' h
