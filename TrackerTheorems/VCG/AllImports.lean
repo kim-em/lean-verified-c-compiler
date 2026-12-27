@@ -81,6 +81,7 @@ import TrackerTheorems.VCG.Examples.KeptNext
 import TrackerTheorems.VCG.Examples.HeapRules
 import TrackerTheorems.VCG.Examples.LibcStmt
 import TrackerTheorems.VCG.Examples.FrameTrackFree
+import TrackerTheorems.VCG.Examples.FrameTrackNest
 import TrackerTheorems.VCG.Examples.StoreFold
 import TrackerTheorems.VCG.Examples.CallHeapArg
 import TrackerTheorems.VCG.Examples.IndetRead
