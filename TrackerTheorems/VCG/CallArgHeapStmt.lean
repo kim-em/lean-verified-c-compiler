@@ -55,6 +55,24 @@ theorem RRel.of_val {E : List HCell} {k : RExpr} {v : Val} {fp : Footprint} (h :
   | val hnp => exact ⟨_, rfl, RRel.val hnp⟩
   | ptr hl => exact ⟨_, rfl, RRel.ptr hl⟩
 
+/-- **A pointer argument related to a view literal** that is `b` at
+`off`: the real argument is a pointer there in a real memory of the run
+(`PtrTo`, `leafRel_ptrTo`). -/
+theorem VRels.ptrTo {m₀ m : Mem} {E : List HCell} (hE : HCells m₀ E) (hI : HInv m₀ E m) :
+    ∀ {ws vs : List Val}, VRels E ws vs → ∀ {i : Nat} {pv : Ptr} {b : BlockId} {off : Nat},
+      vs[i]? = some (.ptr pv) → litC (hview m₀ E) pv = .blk b off .whole →
+      ∃ p, ws[i]? = some (.ptr p) ∧ PtrTo m p b off
+  | _, _, .nil, _, _, _, _, hv, _ => by simp at hv
+  | _, _, .cons hw hws, i, _, _, _, hv, hlit => by
+    cases i with
+    | zero =>
+      simp only [List.getElem?_cons_zero, Option.some.injEq] at hv
+      subst hv
+      cases hw with
+      | val hnp => exact absurd rfl (hnp _)
+      | ptr hl => exact ⟨_, rfl, (leafRel_ptrTo hE hI hl hlit).1⟩
+    | succ i => simpa using VRels.ptrTo hE hI hws (by simpa using hv) hlit
+
 section
 variable {L : Linked} {a : Act} {M M' : Mem} {E : List HCell} {f : Ast.Expr} {es : Array Ast.Expr} {fty : FunType}
   {gen : Bool} {ty : QualType} {cat : ValueCat} {l : SrcPos} {bg : BlockId} {vsv : List Val}
