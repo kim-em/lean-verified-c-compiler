@@ -2,7 +2,8 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import TrackerTheorems.VCG.FreeFrame
+import TrackerTheorems.VCG.Dynalloc
+import TrackerTheorems.VCG.ItePtr
 import TrackerTheorems.VCG.Examples.DynallocProgram
 
 /-!
@@ -20,20 +21,32 @@ if ((size_t)(n) > wp_sz)
 
 * The syntax: the frontend's nodes, named (`growBody`), the body of
   `program`'s `grow` (`grow_body`).
-* `grow_reach`: from the heap mode's frame at the body's start, every
-  execution reaches the body's end. If `n > z` (`z` the value of
-  `wp_sz`), `wp`'s block is freed (when `z ≠ 0`), `wp_sz` holds `n` and
-  `wp` points to the start of a live block of the environment's heap of
-  `4 * n` bytes, live in the trace (`Grown`); otherwise the memory and
-  the trace are as they were (`GrowPost`). `alloc_error` is not called:
-  `malloc`'s pointer is not null (`reach_vcg_iteAllocNullStatic`). The
-  calls' environment premises (`ExtOK`, `free`'s ABI value) are taken at the memories the calls happen in:
-  `malloc`'s at each `MallocSite`, the memory after no call (`z = 0`)
-  or after a return of the body's own `free(wp)`.
-* `grow_tail`: the body's last two statements, from the frame after the
-  `free` (or without it).
-* `allocMemOK_empty`, `allocMemOK_twoCells`: the allocator rules' memory
-  premises (`AllocMemOK`) hold of concrete memories.
+* `grow_reach`: an instance of the generic rule `reach_vcg_dynalloc`
+  (`TrackerTheorems/VCG/Dynalloc.lean`), its value premises discharged
+  for this unit's nodes (`pv_cond1`, `pv_asgRhs`, `argVals_malloc`,
+  `abi_malloc`, `argVals_free`). From the heap mode's frame at the body's
+  start, every execution reaches the body's end, in `DynPost`: if
+  `n > z` (`z` the value of `wp_sz`), `wp`'s block is freed (when
+  `z ≠ 0`), `wp_sz` holds `n` and `wp` points to the start of a fresh
+  live block of the environment's heap of `4 * n` bytes, live in the
+  trace; otherwise the memory and the trace are as they were. The calls'
+  environment premises (`ExtOK`, `free`'s ABI value) are taken at the
+  memories the calls happen in: `malloc`'s at each `DynMallocSite`, the
+  memory after no call (`z = 0`) or after a return of the body's own
+  `free(wp)`.
+* `abi_free_blk`: `free`'s ABI premise holds, nonvacuously, of a block
+  pointer.
+* `if (wp)` (`reach_vcg_itePtr`, `TrackerTheorems/VCG/ItePtr.lean`):
+  `wp` holding what `malloc` returned, the `then` branch; `wp` null, the
+  `else` branch; `wp` holding the startup's zero bytes, the `else`
+  branch (`reach_vcg_iteZeroPtr`). `wp = NULL;`
+  (`reach_vcg_assignStaticPtr`). `DYNFREE(wp, wp_sz)`
+  (`reach_vcg_dynfree`) with its syntactic and value premises
+  discharged. A zero-initialised cell reads as the null pointer
+  (`load_zero`). In a
+  concrete memory the ambiguity with its lower block dead is `HeapPtr`
+  and true; `HeapPtr` of a dead block has no truth value (the liveness
+  premise is needed).
 -/
 
 namespace VerifiedCC.Logic.VCG.Examples.Dyn
@@ -278,133 +291,6 @@ theorem abi_free_blk {cs : Array Composite} {es : Array EnumInfo} {bq : BlockId}
 
 end
 
-/-! ### Memory -/
-
-section
-variable {M : Mem}
-
-theorem setMem_choiceOf (m : Mem) (b : BlockId) (off : Nat) (bs : List AByte) (i : Nat) :
-    (VerifiedCC.Logic.setMem m b off bs).choiceOf i = m.choiceOf i := by
-  rw [setMem_eq]; rfl
-
-theorem setMem_ambNext (m : Mem) (b : BlockId) (off : Nat) (bs : List AByte) :
-    (VerifiedCC.Logic.setMem m b off bs).ambNext = m.ambNext := by
-  rw [setMem_eq]
-
-theorem setMem_blk {m : Mem} {b x : BlockId} {off : Nat} {bs : List AByte} {blk' : Block}
-    (h : (VerifiedCC.Logic.setMem m b off bs).blocks x = some blk') :
-    ∃ blk, m.blocks x = some blk ∧ blk'.alive = blk.alive ∧ blk'.size = blk.size ∧ blk'.isObject = blk.isObject ∧
-      blk'.exposed = blk.exposed ∧ blk'.shared = blk.shared := by
-  by_cases e : x = b
-  · subst e
-    cases hb : m.blocks x with
-    | none => simp [VerifiedCC.Logic.setMem, hb] at h
-    | some blk =>
-      rw [setMem_blocks_self hb] at h; cases h
-      exact ⟨blk, rfl, rfl, rfl, rfl, rfl, rfl⟩
-  · rw [setMem_blocks_ne e] at h; exact ⟨_, h, rfl, rfl, rfl, rfl, rfl⟩
-
-theorem NoEmptyExposed.setMem (h : NoEmptyExposed M) (b : BlockId) (off : Nat) (bs : List AByte) :
-    NoEmptyExposed (VerifiedCC.Logic.setMem M b off bs) := by
-  intro x blk' hx hal ho he
-  obtain ⟨blk, hb, e1, e2, e3, e4, -⟩ := setMem_blk hx
-  rw [e2]; exact h x blk hb (e1 ▸ hal) (e3 ▸ ho) (e4 ▸ he)
-
-theorem freeMem_choiceOf (hh : Nat) (c : ExtCall) (b : BlockId) (blk : Block) (i : Nat) :
-    (freeMem M hh c b blk).choiceOf i = M.choiceOf i := rfl
-
-theorem freeMem_ambNext (hh : Nat) (c : ExtCall) (b : BlockId) (blk : Block) :
-    (freeMem M hh c b blk).ambNext = M.ambNext := rfl
-
-end
-
-section
-variable {M M₁ : Mem} {hh : Nat} {c : ExtCall} {x : BitVec 64} {b : BlockId}
-
-theorem FreeRet.blocks_ne (h : FreeRet M hh c x b M₁) {b' : BlockId} (hne : b' ≠ b) : M₁.blocks b' = M.blocks b' := by
-  rcases h with ⟨-, e, -⟩ | ⟨-, blk, -, -, ho, -⟩
-  · rw [e]
-  · exact ho b' hne
-
-theorem FreeRet.choiceOf (h : FreeRet M hh c x b M₁) (i : Nat) : M₁.choiceOf i = M.choiceOf i := by
-  rcases h with ⟨-, -, rfl⟩ | ⟨-, blk, -, -, -, rfl⟩ <;> rfl
-
-theorem FreeRet.ambNext (h : FreeRet M hh c x b M₁) : M₁.ambNext = M.ambNext := by
-  rcases h with ⟨-, -, rfl⟩ | ⟨-, blk, -, -, -, rfl⟩ <;> rfl
-
-/-- Every block of the memory after `free` is one of the memory before
-it, or the dead `b`. -/
-theorem FreeRet.blk (h : FreeRet M hh c x b M₁) {b' : BlockId} {blk' : Block} (hb : M₁.blocks b' = some blk') :
-    M.blocks b' = some blk' ∨ (b' = b ∧ blk'.alive = false) := by
-  by_cases e : b' = b
-  · rcases h with ⟨-, he, -⟩ | ⟨-, blk, -, hd, -, -⟩
-    · exact .inl (he ▸ hb)
-    · subst e; rw [hd] at hb; cases hb; exact .inr ⟨rfl, rfl⟩
-  · exact .inl ((FreeRet.blocks_ne h e).symm.trans hb)
-
-theorem NoEmptyExposed.freeRet (hz : NoEmptyExposed M) (h : FreeRet M hh c x b M₁) : NoEmptyExposed M₁ := by
-  intro b' blk' hb hal ho he
-  rcases FreeRet.blk h hb with hb' | ⟨-, hd⟩
-  · exact hz b' blk' hb' hal ho he
-  · rw [hd] at hal; cases hal
-
-end
-
-/-- `Shape` of a byte write. -/
-theorem shape_setMem (m : Mem) (b : BlockId) (off : Nat) (bs : List AByte) :
-    Shape m (VerifiedCC.Logic.setMem m b off bs) := by
-  unfold VerifiedCC.Logic.setMem
-  split
-  · rename_i blk hb; exact Shape.update hb rfl rfl
-  · exact Shape.refl m
-
-theorem shape_addCons (m : Mem) (cs : List PlaceCon) : Shape m (addCons m cs) :=
-  ⟨fun _ => rfl, fun _ => rfl, rfl, rfl⟩
-
-theorem heapLive_eqB {m m' : Mem} {b : BlockId} {n p : Nat} (he : m'.blocks b = m.blocks b) (h : HeapLive m b n p) :
-    HeapLive m' b n p := by
-  unfold HeapLive at h ⊢; rw [he]; exact h
-
-/-! ### The heap mode's `wp` and `wp_sz` after the body -/
-
-/-- `wp_sz = n`, stored. -/
-abbrev szMem (M : Mem) (bs : BlockId) (n : Int) : Mem :=
-  VerifiedCC.Logic.setMem M bs 0 ((bytesOfInt 8 n).map AByte.int)
-
-/-- **The statics grown**: `wp_sz` (block `bs`) holds `n`, `wp` (block
-`bw`) points to the start of a live block of the environment's heap of
-`4 * n` bytes, live in the trace `lg`. -/
-def Grown (M' : Mem) (lg : List Event) (bs bw : BlockId) (n : Int) : Prop :=
-  cellVal M' bs 8 false 8 = some n ∧
-    ∃ q b p, ptrCellAt M' bw 0 8 = some q ∧ HeapAt M' q b ∧ HeapLive M' b (n * 4).toNat p ∧
-      Libc.mallocLive lg p = true
-
-/-- **What `grow`'s body leaves**, from the memory `M` and trace `log`
-with `wp_sz` holding `z`: for `n ≤ z`, the memory and the trace as they
-were; for `z < n`, the statics grown. -/
-def GrowPost (M : Mem) (log : List Event) (bs bw : BlockId) (n z : Int) (M' : Mem) (lg : List Event) : Prop :=
-  (n ≤ z ∧ M' = M ∧ lg = log) ∨ (z < n ∧ Grown M' lg bs bw n)
-
-/-- **The memories `malloc` is called in**: from `M`, with `wp_sz`
-(block `bs`) holding `z` and `wp` (block `bw`) the start of a live heap
-block, `wp_sz` set to `n` after, for `z = 0`, nothing, and for `z ≠ 0`,
-a return of the body's `free(wp)`: in unit `u`, of `wp`'s pointer `q`,
-its block `bq` and that block's address `x`. -/
-def MallocSite (u : Nat) (M : Mem) (bs bw : BlockId) (z n : Int) (M₂ : Mem) : Prop :=
-  ∃ M₁, ((z = 0 ∧ M₁ = M) ∨ (z ≠ 0 ∧ ∃ q bq nq x hh, ptrCellAt M bw 0 8 = some q ∧ HeapAt M q bq ∧
-      HeapLive M bq nq x.toNat ∧ x ≠ 0 ∧
-      FreeRet M hh ⟨u, freeFty, argTys #[freeArg], [.ptr q]⟩ x bq M₁)) ∧ M₂ = szMem M₁ bs n
-
-theorem wrapInt_ulong {n : Int} (h0 : 0 ≤ n) (h1 : n < 2 ^ 64) : wrapInt false 8 n = n := by
-  simp only [wrapInt, Bool.false_eq_true, ite_false, BitVec.toNat_ofInt]
-  have e : (((2 : Nat) ^ (8 * 8) : Nat) : Int) = 2 ^ 64 := rfl
-  rw [e, Int.emod_eq_of_lt h0 h1, Int.toNat_of_nonneg h0]
-
-theorem ofInt_toNat {v : Int} (h0 : 0 ≤ v) (h1 : v < 2 ^ 64) : (BitVec.ofInt 64 v).toNat = v.toNat := by
-  rw [BitVec.toNat_ofInt]
-  have e : (((2 : Nat) ^ 64 : Nat) : Int) = 2 ^ 64 := rfl
-  rw [e, Int.emod_eq_of_lt h0 h1]
-
 /-! ### The body, on `Reach` -/
 
 section
@@ -428,90 +314,16 @@ theorem declVol_wp (hu : L.units[A.unit]? = some program) : declVol ⟨L, A⟩ (
 
 theorem nullE_null : NullE nullE := ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, rfl, rfl, rfl⟩
 
-/-- **The tail of the body**: `wp_sz = (n);` and the allocating `if`,
-from a frame whose memory `M₁` has `wp_sz` and `wp` as cells below its
-entry memory's `next`. -/
-theorem grow_tail {m₀₁ M₁ : Mem} {log₁ : List Event} (hT : L.target = Target.x86_64_linux)
-    (hu : L.units[A.unit]? = some program) (hIK : IKeep I K) (hF : FrB true L m₀₁ A S M₁)
-    (hl : look S "n" = some sn) (hlay : sn.lay = .int 4 true 4) (hv : sn.v = .int n) (h0 : 0 < n) (h1 : n < 2 ^ 61)
-    (hrs : L.resolve A.unit "wp_sz" = some bs) (hrw : L.resolve A.unit "wp" = some bw)
-    (hrm : L.resolve A.unit "malloc" = some bgm)
-    (hbs : bs < m₀₁.next) (hbw : bw < m₀₁.next) (hsw : bs ≠ bw) (hcs : CellAt M₁ bs 8 8) (hcw : CellAt M₁ bw 8 8)
-    (hshw : ∀ blk, M₁.blocks bw = some blk → blk.shared = false)
-    (hshs : ∀ blk, M₁.blocks bs = some blk → blk.shared = false)
-    (hKs : ¬ K bs) (hKw : ¬ K bw) (hK : ∀ b, K b → b < m₀₁.next)
-    (hKl : ∀ b blk, K b → M₁.blocks b = some blk → blk.alive = true ∧ 0 < blk.size)
-    (hfa : M₁.choiceOf M₁.ambNext = none) (hz : NoEmptyExposed M₁)
-    (hE : E.contract "malloc" = Libc.malloc)
-    (hx : ExtOK L E A "malloc" mallocFty bgm #[mallocArg] [.int (n * 4)] (szMem M₁ bs n))
-    (hIa : ∀ s lg evs, I (s, lg) → I (s, lg ++ evs)) (hW : ∀ c', MallocW c' → W c')
-    (hI : I (.stmt .null (.seq [.expr asgSz, allocIte] (.endBlock [] (.seq [] (.endBlock [] k)))) A stk M₁, log₁))
-    (hk : ∀ m₀' M' lg, FrB true L m₀' A S M' → (∀ b, K b → b < m₀'.next) → Grown M' lg bs bw n →
-      I (.stmt .null k A stk M', lg) → Reach (openLTS L E) I W Q (.stmt .null k A stk M', lg)) :
-    Reach (openLTS L E) I W Q
-      (.stmt .null (.seq [.expr asgSz, allocIte] (.endBlock [] (.seq [] (.endBlock [] k)))) A stk M₁, log₁) := by
-  have hle := hF.base.chain.next_le
-  have hn₁ := hF.readVal hl hlay hv (layOK_tI hT)
-  refine reach_nullSeq hIK hI fun hI => ?_
-  refine reach_vcg_assignStatic hIK hF hrs (declVol_wp_sz hu) rfl (accessOf_tSz hT) (slotAt_of_cellAt hcs) hbs hshs hKs
-    (pv_asgRhs hT hn₁ h0 h1) hI fun hF₂ hI => ?_
-  refine reach_nullSeq hIK hI fun hI => ?_
-  have hn₂ := hF₂.readVal hl hlay hv (layOK_tI hT)
-  have hbwM : bw < M₁.next := Nat.lt_of_lt_of_le hbw hle
-  have hbsM : bs < M₁.next := Nat.lt_of_lt_of_le hbs hle
-  have hnz : BitVec.ofInt 64 (n * 4) ≠ 0 := by
-    intro e
-    have := congrArg BitVec.toNat e
-    rw [ofInt_toNat (by omega) (by omega)] at this
-    simp at this; omega
-  refine reach_vcg_iteAllocNullStatic (tv := tV) (n := BitVec.ofInt 64 (n * 4)) hF₂ hrw (declVol_wp hu) rfl
-    (accessOf_tPI hT) (slotAt_setMem (slotAt_of_cellAt hcw)) (by simpa using hbw)
-    (by rw [setMem_blocks_ne (Ne.symm hsw)]; exact hshw) hKw (by simpa using hK)
-    (fun b blk hb hbb => by
-      obtain ⟨blk₀, h₀, e1, e2, -⟩ := setMem_blk hbb
-      rw [e1, e2]; exact hKl b blk₀ hb h₀)
-    hE hx rfl rfl rfl ⟨_, rfl⟩ (fun _ h => abi_malloc hT h) hnz
-    (by rw [setMem_choiceOf, setMem_ambNext]; exact hfa) (NoEmptyExposed.setMem hz _ _ _) hIK hI
-    (fun _ _ h => hIa _ _ _ h) (fun _ _ _ _ _ _ h => hIa _ _ _ h) hW (fnG_lib hrm)
-    (argVals_malloc hT hn₂ h0 h1) nullE_null ?_
-  intro sp hh p q Mr M' cs hret _ hhp hhb hM' hF' hpc hK' hI
-  refine reach_nullSeqEnd hIK hI fun hI => ?_
-  refine reach_vcg_endNil hIK hI fun hI => ?_
-  refine reach_nullSeqEnd hIK hI fun hI => ?_
-  refine reach_vcg_endNil hIK hI fun hI => hk _ M' _ hF' hK' ?_ hI
-  rcases hret with ⟨h00, -⟩ | ⟨-, -, -, ⟨q', hq', -, -, hsh⟩, -, hold, -⟩
-  · exact absurd h00 hnz
-  cases hq'
-  have hnext : (szMem M₁ bs n).next = M₁.next := by simp
-  have hbr : ∀ x, x ≠ M₁.next → x ≠ bw → M'.blocks x = (szMem M₁ bs n).blocks x := by
-    intro x hx hxw
-    rw [hM', addCons_blocks, setMem_blocks_ne hxw]; exact hold x (by rw [hnext]; exact hx)
-  refine ⟨?_, q, (szMem M₁ bs n).next, p.toNat, hpc, ⟨?_, ?_⟩, ?_, ?_⟩
-  · rw [cellVal_eqB (hbr bs (Nat.ne_of_lt hbsM) hsw)]
-    show cellVal (storeMem M₁ bs 8 n) bs 8 false 8 = some n
-    rw [cellVal_storeMem' hcs, wrapInt_ulong (by omega) (by omega)]
-  · rw [hM']; exact (hhp.shape (shape_setMem _ _ _ _)).shape (shape_addCons _ _)
-  · rcases hsh with rfl | ⟨b₁, -, rfl⟩
-    · exact .inl rfl
-    · exact .inr ⟨b₁, _, rfl⟩
-  · have e : M'.blocks (szMem M₁ bs n).next = Mr.blocks (szMem M₁ bs n).next := by
-      rw [hM', addCons_blocks, setMem_blocks_ne (by rw [hnext]; exact Ne.symm (Nat.ne_of_lt hbwM))]
-    have := heapLive_eqB e hhb.1
-    rwa [ofInt_toNat (by omega) (by omega)] at this
-  · simp only [mallocEvs, hnz, ite_false]
-    exact mallocLive_malloc _ _ _ _ _ _
-
-
-/-- **`grow`'s body, on `Reach`** (module documentation): from the heap
-mode's frame at the body's start, of memory `M` and trace `log`, `n`'s
-slot holding `n` (`0 < n < 2 ^ 61`), `wp_sz` (block `bs`) holding `z`,
-`wp` (block `bw`) the start of a live block of the environment's heap
-`bq` at the address `x`, live in the trace, if `z ≠ 0`. The calls'
+/-- **`grow`'s body, on `Reach`** (module documentation): an instance
+of `reach_vcg_dynalloc`, from the heap mode's frame at the body's start,
+of memory `M` and trace `log`, `n`'s slot holding `n`
+(`0 < n < 2 ^ 61`), `wp_sz` (block `bs`) holding `z`, `wp` (block `bw`)
+the start (`HeapAt`) of a live block of the environment's heap `bq` at
+the address `x`, live in the trace, if `z ≠ 0` and `z < n`. The calls'
 premises are `reach_vcg_freeStmt`'s at `M` and
 `reach_vcg_iteAllocNullStatic`'s at every memory `malloc` may be called
-in (`MallocSite`); `I` holds of every extension of the trace. Every
-execution reaches the body's end, in a memory and trace of `GrowPost`,
-the frame holding. -/
+in (`DynMallocSite`); `I` holds of every extension of the trace. Every
+execution reaches the body's end, in `DynPost`, the frame holding. -/
 theorem grow_reach {m₀ M : Mem} {log : List Event} (hT : L.target = Target.x86_64_linux)
     (hu : L.units[A.unit]? = some program) (hIK : IKeep I K) (hF : FrB true L m₀ A S M)
     (hl : look S "n" = some sn) (hlay : sn.lay = .int 4 true 4) (hv : sn.v = .int n) (h0 : 0 < n) (h1 : n < 2 ^ 61)
@@ -522,114 +334,178 @@ theorem grow_reach {m₀ M : Mem} {log : List Event} (hT : L.target = Target.x86
     (hshs : ∀ blk, M.blocks bs = some blk → blk.shared = false)
     (hKs : ¬ K bs) (hKw : ¬ K bw) (hK : ∀ b, K b → b < m₀.next)
     (hKl : ∀ b blk, K b → M.blocks b = some blk → blk.alive = true ∧ 0 < blk.size)
-    (hfa : M.choiceOf M.ambNext = none) (hz : NoEmptyExposed M) {z : Int} (hzv : cellVal M bs 8 false 8 = some z)
-    (hEf : E.contract "free" = Libc.free) (hEm : E.contract "malloc" = Libc.malloc)
-    (hfree : z ≠ 0 → ∃ q bq nq x, ptrCellAt M bw 0 8 = some q ∧ HeapAt M q bq ∧ HeapLive M bq nq x.toNat ∧
+    {z : Int} (hzv : cellVal M bs 8 false 8 = some z)
+    (hEf : E.contract "free" = Libc.free) (hEm : E.contract "malloc" = Libc.malloc) {bq : BlockId}
+    (hfree : z ≠ 0 → z < n → ∃ q nq x, ptrCellAt M bw 0 8 = some q ∧ HeapAt M q bq ∧ HeapLive M bq nq x.toNat ∧
       Libc.mallocLive log x.toNat = true ∧ x ≠ 0 ∧ bq < m₀.next ∧ ¬ K bq ∧ HeapNonEmpty M ∧
       ExtOK L E A "free" freeFty bgf #[freeArg] [.ptr q] M ∧
       ∀ abis, ToAbiList L.target (L.comps A.unit) (L.enums A.unit) M ((argTys #[freeArg]).zip [.ptr q]) M abis →
         abis = [.mk 64 x])
-    (hmx : ∀ M₂, MallocSite A.unit M bs bw z n M₂ → ExtOK L E A "malloc" mallocFty bgm #[mallocArg] [.int (n * 4)] M₂)
+    (hmx : ∀ M₂, DynMallocSite A.unit freeFty #[freeArg] M bw bs z n M₂ →
+      ExtOK L E A "malloc" mallocFty bgm #[mallocArg] [.int (n * 4)] M₂)
     (hIa : ∀ s lg evs, I (s, lg) → I (s, lg ++ evs)) (hWf : ∀ c', FreeW c' → W c') (hWm : ∀ c', MallocW c' → W c')
     (hI : I (.stmt growBody k A stk M, log))
-    (hk : ∀ m₀' M' lg, FrB true L m₀' A S M' → (∀ b, K b → b < m₀'.next) → GrowPost M log bs bw n z M' lg →
+    (hk : ∀ m₁ M' lg, FrB true L m₁ A S M' → (∀ b, K b → b < m₁.next) → DynPost m₀ M log bw bs 4 n z bq m₁ M' lg →
       I (.stmt .null k A stk M', lg) → Reach (openLTS L E) I W Q (.stmt .null k A stk M', lg)) :
     Reach (openLTS L E) I W Q (.stmt growBody k A stk M, log) := by
   have hzr : readVal ⟨L, A⟩ M (.global "wp_sz" none) tSz = some z := by
     rw [readVal_eq rfl (declVol_wp_sz hu) hrs (accessOf_tSz hT)]; exact hzv
+  have hn := hF.readVal hl hlay hv (layOK_tI hT)
   refine reach_block_nil hIK hI fun hI => ?_
   refine reach_nullSeq hIK hI fun hI => ?_
-  refine reach_ite hIK (pv_cond1 hT (hF.readVal hl hlay hv (layOK_tI hT)) hzr h0 h1) hI (fun hc hI => ?_)
-    (fun hc hI => ?_)
-  · have hc : z < n := by by_cases e : z < n <;> simp_all
-    refine reach_block_nil hIK hI fun hI => ?_
-    refine reach_nullSeq hIK hI fun hI => ?_
-    have hpost : ∀ m₀' M' lg, FrB true L m₀' A S M' → (∀ b, K b → b < m₀'.next) → Grown M' lg bs bw n →
-        I (.stmt .null k A stk M', lg) → Reach (openLTS L E) I W Q (.stmt .null k A stk M', lg) :=
-      fun m₀' M' lg hF' hK' hg hI => hk m₀' M' lg hF' hK' (.inr ⟨hc, hg⟩) hI
-    refine reach_ite hIK (pv_static hrs rfl (declVol_wp_sz hu) (accessOf_tSz hT) hzv) hI (fun hz0 hI => ?_)
-      (fun hz0 hI => ?_)
-    · obtain ⟨q, bq, nq, x, hpc, ⟨hq, hqs⟩, hlv, hml, hx0, hbq, hKq, hne, hkf, habf⟩ := hfree hz0
-      have hsq : ∀ b, (∀ blk, M.blocks b = some blk → blk.shared = false) → b ≠ bq := by
-        rintro b hsh rfl
-        obtain ⟨blk, hb, -, -, -, -, -, -, hs, -⟩ := hlv
-        rw [hsh blk hb] at hs; cases hs
-      refine reach_vcg_freeStmt hF hEf hkf rfl rfl habf hq hlv hml hx0 hbq hne hIK hI (fun _ _ h => hIa _ _ _ h)
-        (fun _ _ h => hIa _ _ _ h) hWf (fnG_lib hrf)
-        (argVals_free hrw (declVol_wp hu) (accessOf_tPI hT) hpc hqs hlv) fun sp hh M₁ hret _ hF₁ hI => ?_
-      have hms := hmx _ ⟨M₁, .inr ⟨hz0, q, bq, nq, x, hh, hpc, ⟨hq, hqs⟩, hlv, hx0, hret⟩, rfl⟩
-      have hbs' := FreeRet.blocks_ne hret (hsq bs hshs)
-      have hbw' := FreeRet.blocks_ne hret (hsq bw hshw)
-      refine grow_tail hT hu hIK hF₁ hl hlay hv h0 h1 hrs hrw hrm (by simpa using hbs) (by simpa using hbw) hsw
-        (cellAt_eqB hbs' hcs) (cellAt_eqB hbw' hcw) (by rw [hbw']; exact hshw) (by rw [hbs']; exact hshs) hKs hKw
-        (by simpa using hK) (fun b blk hb hbb => hKl b blk hb ?_) (by rw [FreeRet.choiceOf hret, FreeRet.ambNext hret]; exact hfa)
-        (NoEmptyExposed.freeRet hz hret) hEm hms hIa hWm hI hpost
-      have hne : b ≠ bq := fun e => hKq (e ▸ hb)
-      rwa [FreeRet.blocks_ne hret hne] at hbb
-    · have hms := hmx _ ⟨M, .inl ⟨by simpa using hz0, rfl⟩, rfl⟩
-      exact grow_tail hT hu hIK hF hl hlay hv h0 h1 hrs hrw hrm hbs hbw hsw hcs hcw hshw hshs hKs hKw hK hKl hfa hz
-        hEm hms hIa hWm hI hpost
-  · have hc : n ≤ z := by by_cases e : z < n <;> simp_all <;> omega
-    refine reach_nullSeqEnd hIK hI fun hI => ?_
-    exact reach_vcg_endNil hIK hI fun hI => hk m₀ M log hF hK (.inl ⟨hc, rfl, rfl⟩) hI
+  refine reach_vcg_dynalloc (w := 4) (bq := bq) (tv := tV) hIK hF hrw hrs (declVol_wp hu) (declVol_wp_sz hu) rfl
+    (accessOf_tPI hT) rfl (accessOf_tSz hT) hbw hbs (Ne.symm hsw) hcw hcs hshw hshs hKw hKs hK hKl h0 (by decide)
+    (by omega) (pv_cond1 hT hn hzr h0 h1) (pv_static hrs rfl (declVol_wp_sz hu) (accessOf_tSz hT) hzv)
+    (fun _ hs => pv_asgRhs hT (hF.readVal_freeSite hl hlay hv (layOK_tI hT) hs) h0 h1) rfl (fun _ => fnG_lib hrf)
+    rfl rfl rfl ⟨_, rfl⟩ nullE_null (fun _ => fnG_lib hrm)
+    (fun _ hs => argVals_malloc hT (hF.readVal_mallocSite hl hlay hv (layOK_tI hT) hbs hs) h0 h1)
+    (fun _ _ _ h => abi_malloc hT h) hEf hEm (fun hz0 hlt => ?_) hmx hIa hWf hWm hI
+    (fun m₁ M' lg hF' hK' hP hI => ?_)
+  · obtain ⟨q, nq, x, hpc, ⟨hq, hqs⟩, hlv, hml, hx0, hbq, hKq, hne, hkf, habf⟩ := hfree hz0 hlt
+    exact ⟨q, nq, x, hpc, hq, hlv, hml, hx0, hbq, hKq, hne,
+      argVals_free hrw (declVol_wp hu) (accessOf_tPI hT) hpc hqs hlv, hkf, habf⟩
+  · refine reach_nullSeqEnd hIK hI fun hI => ?_
+    exact reach_vcg_endNil hIK hI fun hI => hk m₁ M' lg hF' hK' hP hI
 
 end
 
-/-! ### Non-vacuity of the memory premises
+/-! ### `if (wp)` -/
 
-`MemOK`, no recorded choice for the next ambiguity id, and
-`NoEmptyExposed` (the premises `reach_vcg_iteAllocNullStatic` and
-`grow_reach` take of the memory beyond the frame) hold together of the
-empty memory and of one holding two unit cells of 8 bytes, as `wp` and
-`wp_sz` are. -/
+/-- `wp`, read. -/
+abbrev rdWp (p : SrcPos) : Ast.Expr := .mk (.conv .lvalue (lvWp p) false false []) tPI .rvalue p
 
-/-- The memory premises of the allocator rules. -/
-def AllocMemOK (m : Mem) : Prop := MemOK m ∧ m.choiceOf m.ambNext = none ∧ NoEmptyExposed m
+section
+variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {log : List Event}
+  {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem} {k : Cont} {stk : List Frame} {bw : BlockId} {t e : Stmt}
 
-theorem allocMemOK_empty : AllocMemOK Mem.empty := by
-  have hb : ∀ b, Mem.empty.blocks b = none := fun _ => rfl
-  have hok : MemOK Mem.empty := by
-    constructor
-    · refine ⟨fun b _ => hb b, fun b blk h => by simp [hb] at h, fun _ => 1, ?_⟩
-      refine ⟨fun b blk h => by simp [hb] at h, fun b _ blk _ _ h => by simp [hb] at h, fun c h => ?_⟩
-      simp [Mem.empty] at h
-    · intro b blk _ h; simp [hb] at h
-    · intro c h; simp [Mem.empty] at h
-    · intro b blk h; simp [hb] at h
-    · intro b blk _ _ h; simp [hb] at h
-    · intro b blk _ _ _ h; simp [hb] at h
-    · have hn : ∀ b₁ b₂ j, ¬ Mem.empty.AmbAt b₁ b₂ j := by
-        rintro b₁ b₂ j (⟨b, blk, i, s, k, h, -⟩ | ⟨c, hc, -⟩ | ⟨f, h, cs, hf, -⟩)
-        · simp [hb] at h
-        · cases hc
-        · simp [Mem.empty] at hf
-      exact ⟨fun k _ j hj => hj, fun b₁ b₂ j h => (hn _ _ _ h).elim, fun b₁ b₂ j _ _ _ h => (hn _ _ _ h).elim,
-        fun k _ => rfl⟩
-    · intro b₁ b₂ j h
-      rcases h with ⟨b, blk, i, s, k, h, -⟩ | ⟨c, hc, -⟩ | ⟨f, h, cs, hf, -⟩
-      · simp [hb] at h
-      · cases hc
-      · simp [Mem.empty] at hf
-    · intro b blk h; simp [hb] at h
-  exact ⟨hok, rfl, fun b blk h => by simp [hb] at h⟩
+/-- **`if (wp)`, `wp` holding what `malloc` returned** (`HeapPtr` of a
+live block): the `then` branch. -/
+example (hIK : IKeep I K) (hF : FrB true L m₀ A S M) (hT : L.target = Target.x86_64_linux)
+    (hu : L.units[A.unit]? = some program) (hres : L.resolve A.unit "wp" = some bw) {q : Ptr} {b : BlockId}
+    (hc : ptrCellAt M bw 0 8 = some q) (hq : HeapPtr M q b) (hb : M.isAlive b)
+    (hI : I (.stmt (.ite (rdWp (P 1 1 1)) t e) k A stk M, log))
+    (h : FrB true L m₀ A S M → I (.stmt t k A stk M, log) → Reach (openLTS L E) I W Q (.stmt t k A stk M, log)) :
+    Reach (openLTS L E) I W Q (.stmt (.ite (rdWp (P 1 1 1)) t e) k A stk M, log) :=
+  reach_vcg_itePtr hIK hF (ptrv_static hres rfl (declVol_wp hu) (accessOf_tPI hT) hc) (truth_heapPtr hq hb) hI h
 
-/-- An allocation of a unit block keeps the allocator rules' memory premises. -/
-theorem AllocMemOK.alloc {m : Mem} (h : AllocMemOK m) {size align : Nat} {ty : DeclTy} {kd : BlockKind} {rl : Bool}
-    (hal : 0 < align) (hfit : align + size ≤ addrBound) : AllocMemOK (m.alloc size align ty kd .unit rl).1 := by
-  refine ⟨h.1.alloc hal hfit, h.2.1, fun b blk hb hl ho he => ?_⟩
-  simp only [Mem.alloc, Mem.update] at hb
-  split at hb
-  · cases hb; cases he
-  · exact h.2.2 b blk hb hl ho he
+/-- **`if (wp)`, `wp` null**: the `else` branch. -/
+example (hIK : IKeep I K) (hF : FrB true L m₀ A S M) (hT : L.target = Target.x86_64_linux)
+    (hu : L.units[A.unit]? = some program) (hres : L.resolve A.unit "wp" = some bw)
+    (hc : ptrCellAt M bw 0 8 = some (.addr 0)) (hI : I (.stmt (.ite (rdWp (P 1 1 1)) t e) k A stk M, log))
+    (h : FrB true L m₀ A S M → I (.stmt e k A stk M, log) → Reach (openLTS L E) I W Q (.stmt e k A stk M, log)) :
+    Reach (openLTS L E) I W Q (.stmt (.ite (rdWp (P 1 1 1)) t e) k A stk M, log) :=
+  reach_vcg_itePtr hIK hF (ptrv_static hres rfl (declVol_wp hu) (accessOf_tPI hT) hc) (truth_null M) hI h
 
-/-- **Two unit cells of 8 bytes**, as `wp` and `wp_sz`. -/
-def twoCells : Mem :=
-  ((Mem.empty.alloc 8 8 .unknown (.object true) .unit false).1.alloc 8 8 .unknown (.object true) .unit false).1
+/-- `NULL` (`nullE`) is the null pointer. -/
+theorem ptrVal_nullE : ptrVal ⟨L, A⟩ M nullE = some (.addr 0) :=
+  ptrVal_null rfl (ptrVal_null0 rfl (by simp [ptrVal]) (by simp [pureVal]))
 
-theorem allocMemOK_twoCells : AllocMemOK twoCells :=
-  (allocMemOK_empty.alloc (by decide) (by decide)).alloc (by decide) (by decide)
+/-- **`wp = NULL;`** (`reach_vcg_assignStaticPtr`): the frame holds after
+the store, with `wp` holding the null pointer. -/
+example (hIK : IKeep I K) (hF : FrB true L m₀ A S M) (hT : L.target = Target.x86_64_linux)
+    (hu : L.units[A.unit]? = some program) (hres : L.resolve A.unit "wp" = some bw) (hs : SlotAt M bw 0 8 8)
+    (hb : bw < m₀.next) (hsh : ∀ blk, M.blocks bw = some blk → blk.shared = false) (hKb : ¬ K bw)
+    (hI : I (.stmt (.expr (.mk (.assign (lvWp (P 1 1 1)) nullE) tPI .rvalue (P 1 1 1))) k A stk M, log))
+    (h : FrB true L (VerifiedCC.Logic.setMem m₀ bw 0 (ptrFrags (.addr 0))) A S
+        (VerifiedCC.Logic.setMem M bw 0 (ptrFrags (.addr 0))) →
+      I (.stmt .null k A stk (VerifiedCC.Logic.setMem M bw 0 (ptrFrags (.addr 0))), log) →
+      Reach (openLTS L E) I W Q (.stmt .null k A stk (VerifiedCC.Logic.setMem M bw 0 (ptrFrags (.addr 0))), log)) :
+    Reach (openLTS L E) I W Q (.stmt (.expr (.mk (.assign (lvWp (P 1 1 1)) nullE) tPI .rvalue (P 1 1 1))) k A stk M, log) :=
+  reach_vcg_assignStaticPtr hIK hF hres (declVol_wp hu) rfl (accessOf_tPI hT) hs hb hsh hKb ptrVal_nullE hI h
 
-theorem twoCells_blocks : twoCells.next = 2 ∧ (twoCells.blocks 0).isSome ∧ (twoCells.blocks 1).isSome := by
-  simp [twoCells, Mem.alloc, Mem.update, Mem.empty]
+/-- **`if (wp)`, `wp` holding the integer 0** (the startup's zero bytes,
+`reach_vcg_iteZeroPtr`): the `else` branch, an identifier drawn. -/
+example (hIK : IKeep I K) (hF : FrB true L m₀ A S M) (hT : L.target = Target.x86_64_linux)
+    (hu : L.units[A.unit]? = some program) (hres : L.resolve A.unit "wp" = some bw)
+    (hz : cellValAt M bw 0 8 false 8 = some 0) (hI : I (.stmt (.ite (rdWp (P 1 1 1)) t e) k A stk M, log))
+    (h : FrB true L m₀ A S M.bumpAmb → I (.stmt e k A stk M.bumpAmb, log) →
+      Reach (openLTS L E) I W Q (.stmt e k A stk M.bumpAmb, log)) :
+    Reach (openLTS L E) I W Q (.stmt (.ite (rdWp (P 1 1 1)) t e) k A stk M, log) :=
+  reach_vcg_iteZeroPtr hIK hF rfl rfl (declVol_wp hu) (accessOf_tPI hT) (by simp [refBlock, hres]) hz hI h
+
+/-- `0`, converted to `size_t`. -/
+abbrev zeroSz : Ast.Expr :=
+  .mk (.conv .assign (.mk (.intConst 0) tI .rvalue (P 1 1 1)) false false []) tSz .rvalue (P 1 1 1)
+
+/-- **`DYNFREE(wp, wp_sz)`** (`reach_vcg_dynfree`), the frontend's
+nodes: its syntactic and value premises discharged, the memory's left to
+the caller. -/
+example (hIK : IKeep I K) (hF : FrB true L m₀ A S M) (hT : L.target = Target.x86_64_linux)
+    (hu : L.units[A.unit]? = some program) (hres : L.resolve A.unit "wp" = some bw)
+    {bs bgf : BlockId} (hrs : L.resolve A.unit "wp_sz" = some bs) (hrf : L.resolve A.unit "free" = some bgf)
+    (hbp : bw < m₀.next) (hbz : bs < m₀.next) (hpz : bw ≠ bs) (hcp : CellAt M bw 8 8) (hcz : CellAt M bs 8 8)
+    (hshp : ∀ blk, M.blocks bw = some blk → blk.shared = false)
+    (hshz : ∀ blk, M.blocks bs = some blk → blk.shared = false)
+    (hKp : ¬ K bw) (hKz : ¬ K bs) (hK : ∀ b, K b → b < m₀.next) (hEf : E.contract "free" = Libc.free)
+    {fr : List BlockId}
+    (hq : (ptrCellAt M bw 0 8 = some (.addr 0) ∧ fr = []) ∨ (cellValAt M bw 0 8 false 8 = some 0 ∧ fr = []) ∨
+      ∃ q bq nq x, fr = [bq] ∧ ptrCellAt M bw 0 8 = some q ∧ HeapPtr M q bq ∧ HeapLive M bq nq x.toNat ∧
+      Libc.mallocLive log x.toNat = true ∧ x ≠ 0 ∧ bq < m₀.next ∧ ¬ K bq ∧ HeapNonEmpty M ∧
+      argVals ⟨L, A⟩ M #[freeArg].toList = some [.ptr q] ∧ ExtOK L E A "free" freeFty bgf #[freeArg] [.ptr q] M ∧
+      ∀ abis, ToAbiList L.target (L.comps A.unit) (L.enums A.unit) M ((argTys #[freeArg]).zip [.ptr q]) M abis →
+        abis = [.mk 64 x])
+    (hIa : ∀ s lg evs, I (s, lg) → I (s, lg ++ evs)) (hWf : ∀ c', FreeW c' → W c')
+    (hI : I (.stmt (dynfreeS (P 1 1 1) false false [] tPI .rvalue (P 1 1 1) (fnD "free" freeFty (P 9 16 196))
+      #[freeArg] freeFty false tV .rvalue (P 9 20 200) "wp" tPI (P 1 1 1) nullE tPI .rvalue (P 1 1 1) "wp_sz" tSz
+      (P 1 1 1) zeroSz tUL .rvalue (P 1 1 1)) k A stk M, log))
+    (hk : ∀ m₁ M' lg, FrB true L m₁ A S M' → (∀ b, K b → b < m₁.next) →
+      DynFreePost m₀ M log bw bs fr m₁ M' lg →
+      I (.stmt .null k A stk M', lg) → Reach (openLTS L E) I W Q (.stmt .null k A stk M', lg)) :
+    Reach (openLTS L E) I W Q
+      (.stmt (dynfreeS (P 1 1 1) false false [] tPI .rvalue (P 1 1 1) (fnD "free" freeFty (P 9 16 196))
+        #[freeArg] freeFty false tV .rvalue (P 9 20 200) "wp" tPI (P 1 1 1) nullE tPI .rvalue (P 1 1 1) "wp_sz" tSz
+        (P 1 1 1) zeroSz tUL .rvalue (P 1 1 1)) k A stk M, log) :=
+  reach_vcg_dynfree hIK hF hres hrs (declVol_wp hu) (declVol_wp_sz hu) rfl (accessOf_tPI hT) rfl (accessOf_tSz hT)
+    hbp hbz hpz hcp hcz hshp hshz hKp hKz hK (fun _ => ptrVal_nullE)
+    (fun _ => by simp [pureVal, intTy, Ast.Expr.ty, intConvKind, tI, QualType.ty, QualType.quals, convInt, hT,
+      Target.isSigned, Target.intWidth, wrapU])
+    rfl (fnG_lib hrf) hEf hq hIa hWf hI hk
+
+end
+
+/-- **A zero-initialised pointer cell** (`liveZero`, 8 integer bytes 0):
+it holds the integer 0, and its read as a pointer is the null pointer
+with an identifier drawn (`load_zero`): `reach_vcg_iteZeroPtr`'s premise
+is met by a startup-shaped memory. -/
+def liveZero : Block :=
+  { size := 8, align := 8, contents := fun _ => .int 0, alive := true, addr := some 4096, exposed := false,
+    born := 0, died := none, kind := .object true, owner := .unit, ty := .unknown, eff := fun _ => none,
+    regLike := false }
+
+/-- Block 0 the zero-initialised cell. -/
+def zeroMem : Mem := { Mem.empty with blocks := fun b => if b = 0 then some liveZero else none }
+
+example : cellValAt zeroMem 0 0 8 false 8 = some 0 ∧
+    zeroMem.Load .ptr 8 (.blk 0 0 .whole) 0 0 zeroMem.bumpAmb (.ptr (.addr 0)) := by
+  have hz : cellValAt zeroMem 0 0 8 false 8 = some 0 := by decide
+  have hp : AddrPos zeroMem := by
+    intro b blk a hb ha
+    simp only [zeroMem, Mem.empty] at hb
+    split at hb
+    · cases hb; simp [liveZero] at ha; omega
+    · cases hb
+  exact ⟨hz, load_zero hz hp⟩
+
+/-- A live heap block of 4 bytes. -/
+def liveHeap : Block :=
+  { size := 4, align := 16, contents := fun _ => .undef, alive := true, addr := none, exposed := false,
+    born := 0, died := none, kind := .object true, owner := .envHeap, ty := .unknown, eff := fun _ => none,
+    regLike := false }
+
+/-- Block 1 live, block 0 absent (dead), no choice recorded. -/
+def ambMem : Mem := { Mem.empty with blocks := fun b => if b = 1 then some liveHeap else none }
+
+/-- The ambiguity between dead block 0 and live block 1 is `HeapPtr` of
+block 1, and true. -/
+example : HeapPtr ambMem (.amb 0 1 0 .whole) 1 ∧ truth ambMem (.ptr (.amb 0 1 0 .whole)) = some true := by
+  have hq : HeapPtr ambMem (.amb 0 1 0 .whole) 1 :=
+    .inr ⟨rfl, 0, 0, by decide, rfl, by simp [ambMem, Mem.empty, Mem.choiceOf]⟩
+  exact ⟨hq, truth_heapPtr hq ⟨_, rfl, rfl⟩⟩
+
+/-- `HeapPtr` of a dead block (2, absent), its lower block dead too: no
+truth value (`truth_heapPtr`'s liveness premise is needed). -/
+example : HeapPtr ambMem (.amb 0 2 0 .whole) 2 ∧ truth ambMem (.ptr (.amb 0 2 0 .whole)) = none := by
+  refine ⟨.inr ⟨rfl, 0, 0, by decide, rfl, by simp [ambMem, Mem.empty, Mem.choiceOf]⟩, ?_⟩
+  simp [truth, Mem.norm, Mem.ptrTruth, ambMem, Mem.empty, Mem.choiceOf, Mem.aliveB, liveHeap, Mem.blockSize]
 
 end VerifiedCC.Logic.VCG.Examples.Dyn
