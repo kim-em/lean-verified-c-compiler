@@ -17,9 +17,10 @@ them (`TrackerTheorems.NautyCanonIO.naugraph`): the head `count[i]`,
 `count` an `int *` parameter and `i` an `int` local, and the tail
 `bmin = bmax = cnt`, three `int` locals.
 
-* `exprAt` finds the statement by its function's symbol and its source
-  line; `stmt272_eq`, `stmt426_eq` check it node by node, the source
-  positions left free (`c272`).
+* `exprAt` finds the statement by its function's symbol, its source
+  file and its source line, the only expression statement there in the
+  function's body; `stmt272_eq`, `stmt426_eq` check it node by node, the
+  source positions left free (`c272`).
 * `head272`: the head's premises (`LinkG`) from the frame: `count`'s slot
   holding a literal pointer into a heap block, `i`'s the index. The
   disjointness (`LinkG.avoid`, `LinkG.agree`) is discharged from the
@@ -29,16 +30,20 @@ them (`TrackerTheorems.NautyCanonIO.naugraph`): the head `count[i]`,
 * `tail272`: the tail (`AsgChain`), `bmin` and `bmax` the frame's integer
   slots.
 * `reach272`: the statement over the frame (`reach_vcg_assignChainMixed`):
-  after it `count[i]` reads `cnt`'s value in the memory, and the slots of
-  `bmin` and `bmax` hold it.
+  after it the destination cell of `count[i]` holds `cnt`'s value
+  (`cellValAt`), and the updated frame has the slots of `bmin` and
+  `bmax` holding it.
 * `real272`, `real272_cell`: `count`'s cell holding an ambiguous `malloc`
-  result `.amb b₁ b₂ j` of a class of the view's (`inKc`): in the literal
-  view (`viewMem`) the cell holds `.blk b₂ 0` (`ptrCellAt_viewMem_some`),
-  `reach272` runs there, and `reach_of_view` lifts it to any real state
-  the view's simulates (`SimR`), where `count[i]` reads the value too
-  (`MRel.cellValAt_of_view`). `SimR` at the statement is a premise: its
-  establishment in the middle of `refine` (the mode switch) is the
-  simulation's, not this rule's.
+  result `.amb b₁ b₂ j` of a class the view selects (`inKc`): in the
+  literal view (`viewMem`) the cell holds `.blk b₂ 0`
+  (`ptrCellAt_viewMem_some`), `reach272` runs there, and `reach_of_view`
+  lifts it to a real state related to the view's by `SimR`. At the end
+  the real destination cell holds the value too
+  (`MRel.cellValAt_of_view`), at the statement's own continuation,
+  activation and trace, and the view's updated frame gives the real one
+  (`FrB.back`), with `bmin`'s and `bmax`'s slots. `SimR` at the
+  statement is a premise: its establishment in the middle of `refine`
+  (the mode switch) is the simulation's, not this rule's.
 -/
 
 namespace VerifiedCC.Logic.VCG.Examples.ChainMixEx
@@ -49,37 +54,43 @@ open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Logic VerifiedCC.Proof.
 /-! ### The statements as the frontend gives them -/
 
 mutual
-/-- The first expression statement, in source order, at source line
-`line` (of any file), in the statement and the statements nested in it
-as statements (not into expressions). -/
-def exprIn (line : Nat) : Stmt → Option Ast.Expr
-  | .expr e => if e.loc.line = line then some e else none
-  | .ite _ t e => (exprIn line t).orElse fun _ => exprIn line e
-  | .block _ ⟨ss⟩ => exprInList line ss
-  | .while _ b => exprIn line b
-  | .doWhile b _ => exprIn line b
-  | .for _ _ b _ => exprIn line b
-  | .switch _ b => exprIn line b
-  | .case _ _ s => exprIn line s
-  | .default s => exprIn line s
-  | .label _ s => exprIn line s
-  | .vlaExit _ s => exprIn line s
-  | _ => none
+/-- The expression statements, in source order, at source file `file`
+and line `line`, in the statement and the statements nested in it as
+statements (not into expressions). -/
+def exprsIn (file : String) (line : Nat) : Stmt → List Ast.Expr
+  | .expr e => if e.loc.file = file ∧ e.loc.line = line then [e] else []
+  | .ite _ t e => exprsIn file line t ++ exprsIn file line e
+  | .block _ ⟨ss⟩ => exprsInList file line ss
+  | .while _ b => exprsIn file line b
+  | .doWhile b _ => exprsIn file line b
+  | .for _ _ b _ => exprsIn file line b
+  | .switch _ b => exprsIn file line b
+  | .case _ _ s => exprsIn file line s
+  | .default s => exprsIn file line s
+  | .label _ s => exprsIn file line s
+  | .vlaExit _ s => exprsIn file line s
+  | _ => []
 
-/-- `exprIn` over a list of statements, the first match. -/
-def exprInList (line : Nat) : List Stmt → Option Ast.Expr
-  | [] => none
-  | s :: ss => (exprIn line s).orElse fun _ => exprInList line ss
+/-- `exprsIn` over a list of statements. -/
+def exprsInList (file : String) (line : Nat) : List Stmt → List Ast.Expr
+  | [] => []
+  | s :: ss => exprsIn file line s ++ exprsInList file line ss
 end
 
-/-- The expression statement (`exprIn`) at source line `line` in the body
-of the first function of the program `p` with symbol `f` and a body. -/
-def exprAt (p : Ast.Program) (f : String) (line : Nat) : Option Ast.Expr :=
+/-- The expression statement (`exprsIn`) at source file `file` and line
+`line` in the body of the first function of the program `p` with symbol
+`f` and a body, if it is the only one there. -/
+def exprAt (p : Ast.Program) (f file : String) (line : Nat) : Option Ast.Expr :=
   match p.functions.find? (fun d => d.symbol = f && d.body.isSome) with
   | some d => match d.body with
-    | some b => exprIn line b.body
+    | some b => match exprsIn file line b.body with
+      | [e] => some e
+      | _ => none
     | none => none
   | none => none
+
+/-- nauty's `naugraph.c`, as the unit's source positions name it. -/
+abbrev naugraphC : String := "cache/nauty/unpacked/nauty2_9_3/naugraph.c"
 
 /-- `int`. -/
 abbrev tI : QualType := .mk (.int .int) {} none
@@ -106,16 +117,18 @@ abbrev c272 (l₁ l₂ l₃ l₄ l₅ l₆ l₇ l₈ l₉ l₁₀ l₁₁ l₁�
   .mk (.assign (hd l₁ l₂ l₃ l₄ l₅ l₆) (tl l₇ l₈ l₉ l₁₀ l₁₁ l₁₂)) tI .rvalue l₁₃
 
 set_option maxRecDepth 200000 in
-/-- **naugraph.c:272 is `count[i] = bmin = bmax = cnt;`.** -/
+/-- **naugraph.c:272 is `count[i] = bmin = bmax = cnt;`**: the only
+expression statement of `refine` at that file and line. -/
 theorem stmt272_eq : ∃ l₁ l₂ l₃ l₄ l₅ l₆ l₇ l₈ l₉ l₁₀ l₁₁ l₁₂ l₁₃,
-    exprAt TrackerTheorems.NautyCanonIO.naugraph "refine" 272 =
+    exprAt TrackerTheorems.NautyCanonIO.naugraph "refine" naugraphC 272 =
       some (c272 l₁ l₂ l₃ l₄ l₅ l₆ l₇ l₈ l₉ l₁₀ l₁₁ l₁₂ l₁₃) :=
   ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, rfl⟩
 
 set_option maxRecDepth 200000 in
-/-- **naugraph.c:426 is `count[i] = bmin = bmax = cnt;`.** -/
+/-- **naugraph.c:426 is `count[i] = bmin = bmax = cnt;`**: the only
+expression statement of `refine1` at that file and line. -/
 theorem stmt426_eq : ∃ l₁ l₂ l₃ l₄ l₅ l₆ l₇ l₈ l₉ l₁₀ l₁₁ l₁₂ l₁₃,
-    exprAt TrackerTheorems.NautyCanonIO.naugraph "refine1" 426 =
+    exprAt TrackerTheorems.NautyCanonIO.naugraph "refine1" naugraphC 426 =
       some (c272 l₁ l₂ l₃ l₄ l₅ l₆ l₇ l₈ l₉ l₁₀ l₁₁ l₁₂ l₁₃) :=
   ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, rfl⟩
 
@@ -130,7 +143,7 @@ theorem FrB.cellAt (hF : FrB heap L m₀ A S M) {x : String} {s : Slot} (hl : lo
   obtain ⟨hs, rfl⟩ := lookL_mem hl
   have h := (hF.base.slots s (by simpa [flat] using hs)).val
   rw [hlay] at h
-  cases hv : s.v <;> rw [hv] at h <;> first | exact h.1 | exact h | exact h.elim
+  exact h.cellAt
 
 theorem FrB.mem_flat {x : String} {s : Slot} (hl : look S x = some s) : s ∈ flat S := by
   obtain ⟨hs, -⟩ := lookL_mem hl; simpa [flat] using hs
@@ -230,8 +243,9 @@ variable {heap : Bool} {L : Linked} {E : EnvSpec} {I W Q : State × List Event �
 /-- **naugraph.c:272 (and 426) over the frame**: `count` points to offset
 `o` of a heap block `b` of `int`s, `i` holds `j` with element `j` in
 the block, and `bmin`, `bmax`, `cnt` are `int` slots, `cnt` holding `v`.
-After the statement `count[i]` reads `v` (wrapped to `int`) in the
-memory, and the slots of `bmin` and `bmax` hold it. -/
+After the statement the destination cell of `count[i]` holds `v`
+(wrapped to `int`), and the updated frame has the slots of `bmin` and
+`bmax` holding it. -/
 theorem reach272 (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {sc si smn smx sn : Slot}
     (hc : look S "count" = some sc) (hi : look S "i" = some si) (hmn : look S "bmin" = some smn)
     (hmx : look S "bmax" = some smx) (hn : look S "cnt" = some sn) (hloP : LayOK L A tPI .ptr)
@@ -276,14 +290,12 @@ end
 
 /-! ### An ambiguous `count`, lifted from the literal view -/
 
-/-- After the statement, `count[i]` (offset `off` of `b`) holding `x`. -/
-def After272 (b off : Nat) (x : Int) (c : State × List Event) : Prop :=
-  ∃ k a stk V, c.1 = .stmt .null k a stk V ∧ cellValAt V b off 4 true 4 = some x
-
-theorem slotAt_viewMem {Kc : List Nat} {m : Mem} {b off n al : Nat} (h : SlotAt m b off n al) :
-    SlotAt (viewMem Kc m) b off n al := by
-  obtain ⟨blk, hb, hok, hw⟩ := h
-  exact ⟨litBlk Kc m blk, by rw [viewMem_blocks, hb]; rfl, hok, hw⟩
+/-- After the statement, at its continuation `k`, activation `A` and
+trace `log`: the destination cell of `count[i]` (offset `off` of `b`)
+holds `x`, and the frame `FrB heap L m₀ A S` holds. -/
+def After272 (heap : Bool) (L : Linked) (m₀ : Mem) (A : Act) (S : List Scope) (k : Cont) (log : List Event)
+    (b off : Nat) (x : Int) (c : State × List Event) : Prop :=
+  ∃ V, c = (.stmt .null k A [] V, log) ∧ cellValAt V b off 4 true 4 = some x ∧ FrB heap L m₀ A S V
 
 theorem heapBlock_viewMem {Kc : List Nat} {m : Mem} {b : BlockId} (h : HeapBlock m b) :
     HeapBlock (viewMem Kc m) b := by
@@ -295,12 +307,13 @@ variable {fl vo va am : Bool} {heap : Bool} {L : Linked} {E : EnvSpec} {log : Li
   {S : List Scope} {M : Mem} {k : Cont} {Kc : List Nat}
 
 /-- **naugraph.c:272 with `count` ambiguous**: the real memory `M`'s cell
-of `count` holds `.amb b₁ b₂ j .whole`, its class one of the view's
+of `count` holds `.amb b₁ b₂ j .whole`, its class one the view selects
 (`hin`); in the literal view `viewMem Kc M` it is `.blk b₂ 0`, and the
 frame (`hF`) and `reach272`'s other premises hold there. Every real state
-the view's state at the statement simulates (`SimR`) reaches, through
-states simulating the view's, one where the view has `count[i]` holding
-`cnt`'s value. -/
+related to the view's state at the statement by `SimR` reaches, each
+real state along the way related to a view state by `SimR`, one related
+to a view end (`After272`): there the destination cell of `count[i]`
+holds `cnt`'s value and the updated frame holds. -/
 theorem real272 (hU : UnitsAt ⟨fl, vo, va, am⟩ L) (hvv : va = true → vo = false ∧ am = false)
     (hF : FrB heap L m₀ A S (viewMem Kc M)) {sc si smn smx sn : Slot}
     (hc : look S "count" = some sc) (hi : look S "i" = some si) (hmn : look S "bmin" = some smn)
@@ -316,28 +329,37 @@ theorem real272 (hU : UnitsAt ⟨fl, vo, va, am⟩ L) (hvv : va = true → vo = 
       (.stmt (.expr (c272 l₁ l₂ l₃ l₄ l₅ l₆ l₇ l₈ l₉ l₁₀ l₁₁ l₁₂ l₁₃)) k A [] (viewMem Kc M), log)) :
     Reach (openLTS L E) (Lift (SimR ⟨fl, vo, va, am⟩ L) fun _ => True)
       (Lift (SimR ⟨fl, vo, va, am⟩ L) fun _ => False)
-      (Lift (SimR ⟨fl, vo, va, am⟩ L) (After272 b₂ (4 * x) (wrapInt true 4 v))) s := by
+      (Lift (SimR ⟨fl, vo, va, am⟩ L) (After272 heap L
+        (setMem m₀ b₂ (4 * x) ((bytesOfInt 4 v).map VerifiedCC.C.AByte.int)) A
+        (updAll S ["bmin", "bmax"] (.int (wrapInt true 4 v))) k log b₂ (4 * x) (wrapInt true 4 v))) s := by
   have hqv : ptrCellAt (viewMem Kc M) sc.b 0 8 = some (.blk b₂ 0 .whole) := by
     rw [ptrCellAt_viewMem_some hq]; simp [litPtr, hin]
-  have hview : Reach (openLTS L E) (fun _ => True) (fun _ => False) (After272 b₂ (4 * x) (wrapInt true 4 v))
+  have hview : Reach (openLTS L E) (fun _ => True) (fun _ => False) (After272 heap L
+        (setMem m₀ b₂ (4 * x) ((bytesOfInt 4 v).map VerifiedCC.C.AByte.int)) A
+        (updAll S ["bmin", "bmax"] (.int (wrapInt true 4 v))) k log b₂ (4 * x) (wrapInt true 4 v))
       (.stmt (.expr (c272 l₁ l₂ l₃ l₄ l₅ l₆ l₇ l₈ l₉ l₁₀ l₁₁ l₁₂ l₁₃)) k A [] (viewMem Kc M), log) :=
     reach272 (K := fun _ => False) (fun _ _ _ _ _ _ _ _ h => h) hF hc hi hmn hmx hn hloP hloI hqv hlay hx hlmn
       hlmx hln hv (heapBlock_viewMem hh) (blk := litBlk Kc M blk) (by rw [viewMem_blocks, hb]; rfl) hal hobj
       (by simpa [litBlk] using hsz) (by simpa using slotAt_viewMem hsl) id (fun _ h => h.elim) trivial
-      fun M' hcell _ _ => .done ⟨k, A, [], M', rfl, by simpa using hcell⟩
-  exact reach_of_view hU hvv (fun _ h => h) (fun c ⟨_, _, _, _, e, _⟩ => by rw [e]; trivial) hview s hsim
+      fun M' hcell hF' _ => .done ⟨M', rfl, by simpa using hcell, by simpa using hF'⟩
+  exact reach_of_view hU hvv (fun _ h => h) (fun c ⟨_, e, _⟩ => by subst e; trivial) hview s hsim
 
-/-- **`count[i]` holds `cnt`'s value in the real memory** at the ends
-`real272` reaches (`MRel.cellValAt_of_view`). -/
-theorem real272_cell {F : Flags} {b off : Nat} {x : Int} {c : State × List Event}
-    (h : Lift (SimR F L) (After272 b off x) c) :
-    ∃ k a stk M', c.1 = .stmt .null k a stk M' ∧ cellValAt M' b off 4 true 4 = some x := by
-  obtain ⟨⟨c₁, t⟩, ⟨K, ⟨-, hr⟩, -⟩, k, a, stk, V, e, hv⟩ := h
+/-- **The real end of `real272`**: at the statement's continuation `k`,
+activation `A` and trace `log`, the real destination cell of `count[i]`
+holds `cnt`'s value (`MRel.cellValAt_of_view`), and the view's frame
+gives the real one (`FrB.back`). -/
+theorem real272_cell {F : Flags} {m₀' : Mem} {S' : List Scope} {b off : Nat} {x : Int} {c : State × List Event}
+    (h : Lift (SimR F L) (After272 heap L m₀' A S' k log b off x) c) :
+    ∃ stk M', c = (.stmt .null k A stk M', log) ∧ cellValAt M' b off 4 true 4 = some x ∧
+      FrB heap L (rMem M' m₀') A (realS M' S') M' := by
+  obtain ⟨⟨c₁, t⟩, ⟨K, ⟨ht, hr⟩, -⟩, V, e, hv, hF⟩ := h
   obtain ⟨s₁, t'⟩ := c
-  simp only at e hr ⊢
-  subst e
+  simp only [Prod.mk.injEq] at e
+  obtain ⟨rfl, rfl⟩ := e
+  simp only at ht hr
+  subst ht
   cases hr with
-  | stmt hm => exact ⟨k, a, _, _, rfl, hm.cellValAt_of_view hv⟩
+  | stmt hm => exact ⟨_, _, rfl, hm.cellValAt_of_view hv, hF.back hm⟩
 
 end
 

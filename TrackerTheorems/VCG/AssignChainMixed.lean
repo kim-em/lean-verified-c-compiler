@@ -18,15 +18,19 @@ bmax = cnt;`): the tail `x₁ = … = e` a chain of `AsgChain`
 (`AssignChain.lean`, variables of their own blocks `B`, every link
 storing `bs`), and the head `lhs` an lvalue that `locVal` locates at
 offset `off` of a block `b ∉ B` (`*(count + i)`), without side effects.
-The head's operands and the tail are unsequenced (C17 6.5.16p3): the
-head's location may be computed before, between or after the tail's
-stores, and a tail store left pending (`Red.defer`) may be lifted past
-the head's node (`Red.pendLift`). The orders are defined (6.5p2) when
-no lvalue the head reads designates a block of `B` (`LinkG.avoid`,
-`LoadsAvoid`), and the head's values are the same in every memory the
-tail's stores leave (`LinkG.agree`, `ValsAgree`): its forms are then
-those of the start memory (`PE.agree`), its accesses off `B`
-(`red_PE_avoid`).
+The evaluations of the outer assignment's two operands, the designator
+`lhs` and the tail, are unsequenced, and the outer store follows the
+value computations of both (C17 6.5.16p3): the head's location may be
+computed before, between or after the tail's stores, and a tail store
+left pending (`Red.defer`) may be lifted past the head's node
+(`Red.pendLift`). These premises rule out the conflicts of 6.5p2 and
+keep the head's evaluation fixed: no lvalue the head reads designates a
+block of `B` (`LinkG.avoid`, `LoadsAvoid`), and the head's
+subexpressions have the same values in every memory `M` with
+`StoresIn B m M` (`LinkG.agree`, `ValsAgree`), so its forms are those
+of the start memory (`PE.agree`) and its accesses are off `B`
+(`red_PE_avoid`). The store itself is defined by the writable-slot
+premise at the head's location (`LinkG.slot`, `SlotAt`).
 
 * `LinkG`: the head's premises.
 * `LinkG.red_val`, `LinkG.red_node`, `LinkG.red_exists`,
@@ -34,7 +38,8 @@ those of the start memory (`PE.agree`), its accesses off `B`
 * `HdF`, `ChainForms.assignG`: the forms of `lhs = rhs` over the tail's
   (`ChainForms`), themselves a link's: `b :: B`, ending at the tail's
   end with the head's store, at `off`.
-* `AsgChain.forms_head`, `reach_assignChainG`: the statement.
+* `AsgChain.formsW`, `ChainForms.assignG`, `reach_assignChainG`: the
+  statement.
 * `reach_vcg_assignChainMixed`: over the frame, the tail's variables the
   frame's integer slots (`FrB.store`) and the head's block the
   environment's heap (`FrB.setMem_heap`).
@@ -42,7 +47,9 @@ those of the start memory (`PE.agree`), its accesses off `B`
 The head's location is a literal block pointer (`.blk b off`). A store
 through an ambiguous `malloc` result (`.amb`) is proved in the literal
 view and lifted to the real state by `reach_of_view` (`AmbRun.lean`), as
-for any store of the fragment (`ReachStore.lean`).
+for any store of the fragment (`ReachStore.lean`): for a pointer whose
+ambiguity class is one the view selects (`inKc`), from a real state
+already related to the view's by `SimR`.
 
 *Scope*: every link stores `bs` (no conversion between links); the
 head's value is not used (the chain is a statement).
@@ -63,8 +70,8 @@ def TAvoidB (B : List BlockId) (r : RExpr) : Prop := ∀ bx ∈ B, TAvoid bx r
 not volatile, accessed with chunk `c` at alignment `al`, an integer type
 other than `_Bool` or a pointer type; `bs` encodes `w` at `c`. No lvalue
 it reads designates a block of `B` (`avoid`), and its subexpressions
-have the same values in every memory the tail's stores leave
-(`agree`). -/
+have the same values in every memory `M` with `StoresIn B m M`, any
+bytes stored into the blocks of `B` (`agree`). -/
 structure LinkG (X : Ctx) (m : Mem) (B : List BlockId) (lhs : Ast.Expr) (b off : Nat) (c : Chunk) (al : Nat)
     (w : Val) (bs : List AByte) : Prop where
   loc : locVal X m lhs = some (.blk b off .whole)
@@ -200,8 +207,9 @@ variable {L : Linked} {a : Act} {m M : Mem} {B : List BlockId} {lhs rhs : Ast.Ex
   {al : Nat} {w : Val} {bs : List AByte} {ty : QualType}
 
 /-- **The head's node is not undefined**: its right operand, once done,
-is the value `w` with writes into `B`, and its left operand's reads are
-off `B`. -/
+is the value `w` with writes into `B`, its left operand's reads are off
+`B`, and the head's location is a slot in the current memory `M`
+(`hs`). -/
 theorem LinkG.not_redUB (h : LinkG ⟨L, a⟩ m B lhs b off c al w bs) {kl k : RExpr} (hl : PE ⟨L, a⟩ m lhs kl)
     (hav : TAvoidB B kl) (hs : SlotAt M b off c.size al)
     (hv : k.done.isSome → ∃ f, k = .val w f ∧ WritesIn B f) :
@@ -285,8 +293,10 @@ theorem touched_wrapP (P : List PendStore) (e : RExpr) : (wrapP P e).touched = e
   | cons st P ih => simp [RExpr.touched, ih]
 
 /-- The forms of `lhs = rhs` over the forms `FB` of the tail `rhs`
-(module documentation): the head's operand partly evaluated in `m`, its
-accesses off `B`. -/
+(module documentation), an invariant of the forms the statement reaches:
+at `node`, the head's operand partly evaluated in `m` with its accesses
+off `B` (`TAvoidB`); at `fired` and `deferred`, the head's reads (`fl`)
+are only required to be reads. -/
 inductive HdF (X : Ctx) (m : Mem) (B : List BlockId) (lhs rhs : Ast.Expr) (ty : QualType) (cat : ValueCat)
     (loc : SrcPos) (b off : Nat) (bs : List AByte) (w : Val) (FB : RExpr → Mem → Prop) : RExpr → Mem → Prop
   | src {M} : FB (.src rhs) M → HdF X m B lhs rhs ty cat loc b off bs w FB (.src (.mk (.assign lhs rhs) ty cat loc)) M
@@ -655,8 +665,9 @@ variable {heap : Bool} {L : Linked} {E : EnvSpec} {I W Q : State × List Event �
   {w : Val} {bs : List AByte} {lhs rhs : Ast.Expr} {B : List BlockId} {b off al : Nat}
 
 /-- **`lhs = x₁ = … = xₖ = e;`** (module documentation), the blocks not
-protected (`¬ K b`): the continuation runs at the tail's stores, then the
-head's store at `off`. -/
+protected (`¬ K b`): in every allowed order of the stores, including a
+tail store that fires after the head's, the statement ends in the memory
+`setMem (setMems M B bs) b off bs`, where the continuation runs. -/
 theorem reach_assignChainG (hIK : IKeep I K) (hch : AsgChain ⟨L, A⟩ M c w bs rhs B)
     (ha : LinkG ⟨L, A⟩ M B lhs b off c al w bs) (hKb : ∀ b' ∈ b :: B, ¬ K b') {ty : QualType} {cat : ValueCat}
     {loc : SrcPos} (hI : I (.stmt (.expr (.mk (.assign lhs rhs) ty cat loc)) k A stk M, log))
