@@ -23,8 +23,11 @@ indeterminate operand, so:
 - a multi-byte `Mem.Load` of partly indeterminate bytes gives `.mixed`
   where `Mem.BFRead` gives `.undef`.
 
-So `IR.Instr` has two bit-field instructions whose block rules are
-exactly the C semantics' read and write (section 2). Selection expands
+So `IR.Instr` has two bit-field instructions whose block rules share the
+C semantics' read and write memory operations (`Mem.BFRead`,
+`Mem.BFWrite`, section 2). Their access checks differ: C also rejects
+a footprint conflict (`BFClash`, C17 6.5p2), which the IR does not
+check, and the volatile checks differ in granularity (below). Selection expands
 them into existing `Mx` byte loads, shifts, masks and stores (BF-2), so
 `Mx` gains no form and emission is untouched.
 
@@ -47,12 +50,19 @@ The rules' further premises:
   value (`C.bfIndetVal`), which writes any value of the field's width,
   as `Red.bfAssignIndet` does.
 - **Volatile bits, at byte granularity** (ruling on BF-1):
-  `NoVolHit` is asked of the whole bytes that hold the field, not of the
-  field's own bits (`C.BFTouch`). It is more than C asks, since a field
-  sharing a byte with a volatile bit of another member is undefined in
-  these rules. The flat machine's volatile bytes (`FlatLayout.vols`)
-  are byte-granular, so the bridge needs it. The intake keeps the
-  difference out (section 4, BF-5).
+  `NoVolHit` is asked of the whole bytes that hold the field. C's check
+  (`C.BFTouch`) is a different one, not a weaker one: it judges the
+  access by the lvalue's designation where that names an object of the
+  field's structure or union holding the field's bytes, and otherwise
+  by the field's own bits (`VolTouch` under the field's mask). The two
+  can differ either way: a field sharing a byte with a volatile bit of
+  another member fails `NoVolHit` without touching a volatile object in
+  C, and a named access through a volatile union member can touch one
+  in C where another member supplies a non-volatile leaf for each bit.
+  The flat machine's volatile bytes (`FlatLayout.vols`) are
+  byte-granular, so the bridge needs `NoVolHit`. Where the two differ, the
+  load head accepts either (`BfLoadVolOK`; the store heads will too), and BF-5 discharges that at
+  run time (section 4).
 
 The flat machine (`FAct.instr`) reads the field's bytes, and a store
 writes back their merge with the new value (`C.bfMerge`); an access
@@ -81,10 +91,12 @@ flat byte as its `fill`.
   time. An initialisation (`init`) has the same code. Reading only the
   bytes whose bits it partly overwrites (`C.bfKept`) would save one read
   for each byte the field fills completely: an optimisation,
-  docs/OPTIMISATIONS.md, B9b (ruling on BF-2). The extra reads touch no
-  byte outside the field's memory location (C17 3.14), whose bytes the
-  C store touches. An access to a volatile object is observable (C17
-  5.1.2.3p6; what constitutes one is implementation-defined, 6.7.3p7),
+  docs/OPTIMISATIONS.md, B9b (ruling on BF-2). The extra reads touch
+  only the bytes the field covers (`C.bfCoverOff`, `C.bfCoverLen`),
+  which the C store (`Mem.BFWrite`) also reads and writes; that these
+  bytes lie in the field's memory location matters only for races
+  (C17 3.14, 5.1.2.4p4 and p25). An access to a volatile object is observable (C17
+  5.1.2.3p6; what constitutes one is implementation-defined, 6.7.3p8),
   so an extra read of a volatile byte would add one. This rests on
   volatile bit-field objects staying refused: the rules' `NoVolHit` over
   the bytes; the flat step and the selected code's ordinary byte
@@ -132,11 +144,15 @@ may run in parallel.
 | BF-2 | selection's expansion of both forms into existing `Mx` byte loads, shifts, masks and stores, one byte at a time (a load reads the field's bytes exactly; a store reads every byte that holds the field, as the flat store does, not only the covering bytes whose bits it only partly overwrites, `C.bfKept`), with selection's proof; the range guard `Rules.BfSel` (section 2, *Selection*) | no | #1668 |
 | BF-3 | `Typed`'s facts for bit-field designators in a load, `=`, an integer compound assignment and `++`/`--` (`bf := true`); `check` pins `bf := false` until BF-5 | yes (`Typed.lean`) | #1646 |
 | BF-4a | the lowering of `Red.bfLoad`, `bfAssign`, `bfAssignIndet`, `bfCompound` (in an integer computation type) and `bfIncDec` to the forms (`Lower.bfAcc`: a non-volatile designator of a non-volatile object; a store is followed by a `bfload` of the field, the value of an assignment and of a prefix `++`/`--`, so no arithmetic is done on an indeterminate value: for an indeterminate stored value it reads the defined bits the store chose, a refinement of C's `.undef`; a postfix `++`/`--` gives the value read first), the `LowRAt` constructors and their inversion, the instruction-level simulation (`BfSim`: `bfload_sim`, `bfstore_sim`); the `LowRAt` consumers that need the typing dismiss the four cases by `Typed` at `bf := false` (`BfPins.typed_bf`, each labelled `-- bf: generalised by BF-4b`: `LinChecks.lowR_ok`, `LowRTy.lowR_valOkAt` and `lowR_valOkTAt`, `SimVoid.lowR_void`, `EmitFacts.lowR_good`, `ExprDecomp.LowRAt.decomp`), the others prove their facts of them outright; still refused by the intake | no | #1681 |
-| BF-4b-i | the read-back's value after a store (`BfReadBack`: the field bits `C.bfMerge` writes read back as `C.bfWrap bf x`, `bfRead_of_bfWrite`, and the lowering's read-back step `bfreadback_sim`); the leaf consumers of `LowRAt` generalised over a `bf` flag of their typing hypothesis, the bit-field cases proved at `bf := true` (`LinChecks.lowR_ok`, given the units' structures agree at `bf := true`; `LowRTy.lowR_valOkAt` and `lowR_valOkTAt`; `SimVoid.lowR_void`; `EmitFacts.lowR_good`), with the other accesses' typing at any `bf` off a bit-field designator (`BfPins`: the simp set `bf_nb`, `LowLAt.not_bf`); stacked on BF-4a and A5-4a (#1676), whose `am` flag precedes `bf` | no | this PR |
-| BF-4b-ii | the decomposition and catch-up of the four forms (`ExprDecomp.LowRAt.decomp`'s pin, `CatchUp`), with `bf` a field of `Progress.Flags` after `am` | no | planned |
-| BF-4b-iii | the run's match: `bfload_sim`, `bfstore_sim` and `bfreadback_sim` against `Red.bfLoad`, `bfAssign`, `bfAssignIndet`, `bfCompound` and `bfIncDec`; after `bfAssignIndet` the source's result is `.undef` while the read-back is a concrete int, so the expression relation must accept that refinement where an enclosing expression consumes it (e.g. `p->c = (p->b = p->a)`) | no | planned |
+| BF-4b-i | the read-back's value after a store (`BfReadBack`: the field bits `C.bfMerge` writes read back as `C.bfWrap bf x`, `bfRead_of_bfWrite`, and the lowering's read-back step `bfreadback_sim`); the leaf consumers of `LowRAt` generalised over a `bf` flag of their typing hypothesis, the bit-field cases proved at `bf := true` (`LinChecks.lowR_ok`, given the units' structures agree at `bf := true`; `LowRTy.lowR_valOkAt` and `lowR_valOkTAt`; `SimVoid.lowR_void`; `EmitFacts.lowR_good`), with the other accesses' typing at any `bf` off a bit-field designator (`BfPins`: the simp set `bf_nb`, `LowLAt.not_bf`); stacked on BF-4a and A5-4a (#1676), whose `am` flag precedes `bf` | no | #1698 |
+| BF-4b-ii | the decomposition of the four forms, and the catch-up of code-free operands, at any `bf` (the four forms have code, so the catch-up dismisses them), a trailing parameter (default `false`) of `SrcTAt`, `AggSrcT`, `TRAt` and `DecompAt`, not a field of `Progress.Flags`: `SrcTAt` reads `Typed` at `bf` and, at `bf := true`, a bit-field designator (`Typed.bfLvalue`); the match's mid-states of the accesses, the designator's under its unfolded bit-field node (`MRAt.bfload`, `bfassign`, `bfcompound`, `bfincDec`) with their structural facts (`done`, `bounds`, `good`, `seqEq`, `catchUp`); the whole access a head, taken by C in one step (`OwnAt.bfload` ..; `dec_bfload` ..), and `ExprDecomp.LowRAt.decomp`'s pin replaced by the unfolding of the access and of its bit-field designator (`gr_unfoldBf`, `tr_unfoldBf`); the step consumers stay at `bf := false`; the bit-field cases' `GE`/`GR` premises cannot hold here; BF-4b-ii-b-1 introduces the indexed invariant (`GEAt`/`GRAt`), and BF-4b-ii-b-2 moves the decomposition's premises to it, which reaches the cases; stacked on BF-4b-i (#1698) and A5-4b-i (#1695) | no | #1733 |
+| BF-4b-ii-b-1 | the progress invariant at `bf`: `GE`/`GR` become `GEAt`/`GRAt` at a flag `bf` (`GE`, `GR` their instances at `false`, as `SrcTAt`/`TRAt` take theirs), which at `bf := true` admit a bit-field designator (`GEAt.bitField`, `GRAt.bfd`: a non-volatile integer field, `BfDOK`, of an operand that evaluates only to a designator; the composite and member are checked by `Typed.bfLvalue` and `BFAt`, not here); as an operand of a node, only as the first operand of a load, assignment, compound assignment or `++`/`--` with the facts `BFRedex` asks of it (`BfKids`, `BfAcc`, `BfShape`), and not as a sequenced operand (`BfSeq`, `GRAt.seqd`); the whole expression may itself be one, which `expr_step` excludes by its own premise; `NodeOK` is unchanged (the designator has no `RedInSlice` redex of its own); `red_GR`, `plug_GR`, `plugRet_GR` and `decomp` hold at either flag (`plug_GR` and `plugRet_GR` with the premise `IsBfD r' → IsBfD r`: a step makes no new designator), `decomp` of an expression that is not a settled designator (`BfSettled`); an unevaluated designator unfolds (`Red.unfold`), and a settled one is no redex of its own but the operand of its access, which once its other operands are evaluated is a `BFRedex` (`bfRedex_of`) and steps or is undefined (`bf_step`: `Step.exprStep`, or `Step.exprUBSome` with `RedUB.bitField`); a settled invalid designator also has a `RedUB.bitFieldAt` witness while the access's right operand runs, but progress does not need it, since the access becomes a `BFRedex` with no step; `expr_step` at `bf := true` of a full expression that is no designator; tests in `BfProgressTests`; `SInv` stays at `false` until BF-5 | no | #1748 |
+| BF-4b-ii-b-2 | the decomposition at `bf`: `ExprDecomp`/`CatchUp` take the expression invariant at the typing's `bf` (`GRAt`, `GEAt`; their inversions `ge_node`, `gr_op`, `kid1` ask, at `bf := true`, that the node is no bit-field designator, and `gr_kid'` reads a designator's operand), so `LowRAt.decomp`'s and `MRAt.decomp`'s bit-field cases are reached at `bf := true` (the catch-up's are still dismissed, the accesses having code); tests in `BfDecompTests`: the catch-up and decomposition entry points (`LowRAt`, `MRAt`, `LowLAt`, `MLAt`) at `bf := true`, each access decomposed by `LowRAt.decomp` from source and by `MRAt.decomp` generically over its operands' code (which may be empty), concluding `DecompAt` over generic premises, and the invariant on the fixtures of `BfProgressTests` (the load of `s.a`, unfolded by `gr_unfoldBf`; none at `bf := false`); a concrete decomposition is BF-4b-iii's; stacked on BF-4b-ii-b-1 (#1748) | no | #1756 |
+| BF-4b-iii | the run's match: `bfload_sim`, `bfstore_sim` and `bfreadback_sim` against `Red.bfLoad`, `bfAssign`, `bfAssignIndet`, `bfCompound` and `bfIncDec`; after `bfAssignIndet` the source's result is `.undef` while the read-back is a concrete int, so the expression relation must accept that refinement where an enclosing expression consumes it (e.g. `p->c = (p->b = p->a)`); also, from BF-4b-ii-b-2's review, a concrete decomposition at `bf := true`: a lowered fixture (match, typing and invariant) of an access with an operand's code pending (e.g. `p->a`, the pointer's load pending; for an assignment, the designator's code pending and then the right operand's), asserting the selected head (the operand's while its code is pending, `OwnAt.bfload` and its one instruction for a code-free `s.a`) | no | planned |
+| BF-4b-iii-a | the head of a bit-field load (`BfHead.head_bfload`, `HeadOKAt` of `OwnAt.bfload`, at any `bf`): the lowered `bfload` is `Red.bfLoad` with the `bfload`'s read (`step_bfload`, `red_bfLoad_inv`), or C goes wrong: the operand during the catch-up (`Wrongs`), or the settled access, undefined (`RedUB.bitField`); where the `bfload` has no step, C goes wrong too, the settled access having no successful `C.Red` reduction (`bfload_sim`), given the units' structures agree (`hcs`) and, a premise of this stuck argument, the field's bytes at the evaluated pointer have no volatile bit (`hnv`, BF-5's); `ExprOwn`'s head lemmas take the invariant and the typing at `bf` (`tr_nodeFl`, `srcT_expr` and `nis_of_gr` at `bf`, the load's and the scalar assignment's typing read but for their designator's, `node'_load_any`, `node'_assignScalarAny`); `head_steps` (`HeadStepsAt`) stays at `false`; a concrete `head_bfload` fixture (from #1766's review: the `s.a` load with a separate volatile block, a signed read, an `.undef` read, an ambiguous pointer's commit, a fragment exposure; and the wrong cases of a null or dead pointer, a block too short for the composite and a `BFClash` footprint the IR still reads; and, from its second round, positive `BFRead` witnesses for `SemTestsBitfields`' fragment reads `bfA` and `bfB` and a positive `BFWrite` witness for the merge, so that the existing result checks there are not vacuous) is BF-4b-iii-d's | no | #1766 |
+| BF-4b-iii-a-2 | the heads at `bf`: `HeadStepsAt` (`GRAt`, `TRAt` at `bf`) and its provers (`cond_headsAt`, `copy_headsAt`, `ovf_headsAt`, `ptrConv_headsAt`, `va_headsAt`, with the lemmas they read: `condVoid_kids`, `node'_builtin`, `MArgsAt.catchUp`, `copy_aggSteps`), `ExprOwnMore`'s and the floating heads, and `own_headOK` at `bf`; its `OwnAt.bfload` case is `head_bfload`'s, given the access's volatile condition (`hbfv`), its `OwnAt.bfassign` case is left out by a premise (`hbfs`) until BF-4b-iii-b, and the bit-field compound assignment and `++`/`--` are combined redexes; `head_bfload`'s premise `hnv` is weakened to `BfLoadVolOK`: "`NoVolHit`, or the access touches a volatile object (`C.BFTouch`), so that C has it undefined (`RedUB.volBitField`)", the volatile witness giving `Wrongs` by that undefined access where the IR load is stuck and C has a settled `C.Red` step (where it has none, `RedUB.bitField` does) (coordinator ruling, 2026-12-26 AEDT, from #1766's second round: the unweakened `hnv` is a fact about the block the pointer resolves to, which the intake cannot give for a pointer from foreign code into a `volatile int` block); `exprMatch_step_of` calls `own_headOK` at `bf := false`, where both premises are trivial, until BF-4b-iv | no | this PR |
 | BF-4b-iv | `bf` threaded through `LowersAt`, `sourceCheckAt`, `correctAt` and the lowering's totality, so that `correctAt` holds at `bf := true` | no | planned |
-| BF-5 | admission (section 4) | yes | planned |
+| BF-5 | admission (section 4). *Note (2026-12-26 AEDT, coordinator ruling, from BF-4b-ii-b-1's review):* BF-5 may not admit compound assignment to a bit-field until it either refuses at intake the shape below or models the early read. In `union { signed int b:32; unsigned raw; } u = {.b = 0}; u.b += (u.raw = 2147483647u, 1);` the comma sequences the store to `raw` before its `1` but not before the compound's read (C17 6.5.17p2, 6.5.16.2p3), so C17 allows a read of 0 and the result 1. `Red.bfCompound` reads only after the right operand is a value, so it sees `INT_MAX`, and the addition, which overflows, has no step: that defined execution is lost. *Note (2026-12-26 AEDT, coordinator ruling, from BF-4b-iii-a):* BF-5 must also discharge `head_bfload`'s premise `hnv` (and that of the store heads after it): at the pointer the access's operand evaluates to, the bytes that hold the accessed field have no volatile bit (`IR.NoVolHit`, checked by whole bytes, where `C.BFTouch` checks the accessed object's designation where it names one and otherwise the field's own bits). That is a fact about the block the pointer resolves to at run time, and the intake's refusal of declarations does not give it alone: a pointer from foreign code may resolve into a `volatile int` block, where C has the access undefined (`RedUB.volBitField`) and `NoVolHit` fails. BF-4b-iii-a-2 therefore weakens `hnv` to "`NoVolHit`, or `RedUB.volBitField`", and BF-5 discharges that weaker form; it must not be planned on the strength of the intake alone | yes | planned |
 | BF-6 | automatic initialisers of bit-fields: the intake lifts `slice.init` for a bit-field's path, and the lowering of `Step.initBFV`, `initBFIndet` and the zero-initialisation uses `bfstore`'s `init` form | partly (`Slice.lean`) | planned |
 | BF-7 | `_Bool` bit-fields (`memberOk` exempts them from `boolHeld`); a floating compound assignment to a bit-field (`Red.bfFCompound`), if floating compound assignment is in the slice | yes | planned |
 | BF-8 | enumerated bit-fields (docs/design/ENUMS.md's E5 part): `C.BFAt`, `BFRedex`, the subobjects and `memberEnumOk`; waits for the enums owner's E5 sign-off | yes (semantics) | planned |
@@ -148,9 +164,12 @@ may run in parallel.
   is an integer, outside a compound literal.
 - **Volatile bit-field members (a completeness limit).** The intake
   refuses a structure or union that declares a volatile bit-field
-  member. That is what makes section 2's byte-level `NoVolHit` exact:
-  in an admitted object no byte that holds a field holds a volatile
-  bit. Refusing is allowed (decision 72). BF-5 records the limit in
+  member. That is a check of declarations: in an admitted object no
+  byte that holds a field holds a volatile bit. Section 2's byte-level
+  `NoVolHit` is a separate run-time obligation, about the block an
+  access's pointer resolves to, which may be another object (a pointer
+  from foreign code into a `volatile int`, say); see BF-5's row in
+  section 3 and BF-4b-iii-a-2's weakening of `hnv`. Refusing is allowed (decision 72). BF-5 records the limit in
   COMPLETENESS.md and in its digest line.
 - **Wide fields in arithmetic (a completeness limit, BF-4a).** A field
   wider than `int` that does not fill its type promotes to the

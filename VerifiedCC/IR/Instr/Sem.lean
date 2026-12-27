@@ -558,8 +558,9 @@ inductive InstrStep (X : Cfg.Ctx) (ρ : Cfg.Temps) : Instr → Mem → Cfg.Temps
   at alignment 1, as `C.BFAt`), and the field's value is read as
   `Mem.BFRead` reads it, after `p` is committed (`Mem.commit`). Undefined
   on a volatile bit of the bytes that hold the field (`NoVolHit`, of whole
-  bytes: more than C, where only the field's own bits count, `C.BFTouch`;
-  the intake keeps out a field sharing a byte with a volatile bit). The
+  bytes). C's check, `C.BFTouch`, is a different one: by the lvalue's
+  designation where it names the field's object, otherwise by the field's
+  own bits (`C.VolTouch` under the field's mask). The
   layout must be one the slice admits (`BFOk`), and every value of the
   field must fit the temporary's type (`Sty.IntFits`; the field's
   declared type holds them all). -/

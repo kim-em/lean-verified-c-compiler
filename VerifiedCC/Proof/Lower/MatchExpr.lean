@@ -746,6 +746,50 @@ inductive MRAt : Bool → C.RExpr → Nat → List St → Option AExpr → Nat �
   operate-then-fetch read-modify-write after its `armw`. -/
   | valSets {fl v fp n code t x n'} : SetsTo G ρ code t x v → TyOK t v → WritesIn n n' code → x < n' → n ≤ n' →
       MRAt fl (.val v fp) n code (some ⟨t, .temp ⟨x⟩⟩) n'
+  -- The bit-field accesses (docs/design/BITFIELDS.md, BF-4b-ii), the
+  -- bit-field designator unfolded (`.op (.bitField x c i) bty [k]`, its
+  -- structure designator `k`): the designator's code, then the value
+  -- operand's, then the access (`LowRAt.bfload` .. `LowRAt.bfincDec`),
+  -- which C's `Red.bfLoad`, `bfAssign` (or `bfAssignIndet`), `bfCompound`, `bfIncDec` take in
+  -- one step.
+  /-- The lvalue conversion of a bit-field (`LowRAt.bfload`), unfolded. -/
+  | bfload {fl cf fe rp ty x c' i bty c₀ l₀ k n code a n₁ bf sz w s} : MLAt fl k n code a n₁ →
+      bfAcc X.T X.P.enums X.P.composites c' i bty x.ty.quals.volatile fl = some (bf, sz, w, s) →
+      MRAt fl (.op (.conv .lvalue (.mk (.bitField x c' i) bty c₀ l₀) cf fe rp) ty [.op (.bitField x c' i) bty [k]]) n
+        (code ++ [.instr (.bfload (⟨n₁⟩ : Temp (.int w s)) a bf sz)]) (some ⟨.int w s, .temp ⟨n₁⟩⟩) (n₁ + 1)
+  /-- A store to a bit-field (`LowRAt.bfassign`), unfolded. -/
+  | bfassign {fl rv ty x c' i bty c₀ l₀ kl kr n cl a n₁ cr n₂ bf sz w s} {v : Expr (.int w s)} : MLAt fl kl n cl a n₁ →
+      bfAcc X.T X.P.enums X.P.composites c' i bty x.ty.quals.volatile fl = some (bf, sz, w, s) →
+      MRAt fl kr n₁ cr (some ⟨.int w s, v⟩) n₂ → Seq2 cl kr →
+      MRAt fl (.op (.assign (.mk (.bitField x c' i) bty c₀ l₀) rv) ty [.op (.bitField x c' i) bty [kl], kr]) n
+        (cl ++ cr ++ [.instr (.bfstore a v bf sz false), .instr (.bfload (⟨n₂⟩ : Temp (.int w s)) a bf sz)])
+        (some ⟨.int w s, .temp ⟨n₂⟩⟩) (n₂ + 1)
+  /-- A compound assignment to a bit-field (`LowRAt.bfcompound`), unfolded. -/
+  | bfcompound {fl op k rv ct tc fc fe ty x c' i bty c₀ l₀ kl kr n cl a n₁ cr vr n₂ bf sz w s wc sc er} :
+      MLAt fl kl n cl a n₁ → bfAcc X.T X.P.enums X.P.composites c' i bty x.ty.quals.volatile fl = some (bf, sz, w, s) →
+      MRAt fl kr n₁ cr (some vr) n₂ → Seq2 cl kr → styOf? X.P.enums X.T ct.ty fl = some (.int wc sc) → KindR k (.int wc sc) →
+      ArithR op ⟨.int wc sc, .temp ⟨n₂ + 1⟩⟩ vr ⟨.int wc sc, er⟩ →
+      MRAt fl (.op (.compoundAssign op k (.mk (.bitField x c' i) bty c₀ l₀) rv ct tc fc fe) ty [.op (.bitField x c' i) bty [kl], kr]) n
+        (cl ++ cr ++ [.instr (.bfload (⟨n₂⟩ : Temp (.int w s)) a bf sz),
+          .instr (.set (⟨n₂ + 1⟩ : Temp (.int wc sc)) (.conv (.temp (⟨n₂⟩ : Temp (.int w s))))),
+          .instr (.set (⟨n₂ + 2⟩ : Temp (.int wc sc)) er),
+          .instr (.set (⟨n₂ + 3⟩ : Temp (.int w s)) (.conv (.temp (⟨n₂ + 2⟩ : Temp (.int wc sc))))),
+          .instr (.bfstore a (.temp (⟨n₂ + 3⟩ : Temp (.int w s))) bf sz false),
+          .instr (.bfload (⟨n₂ + 4⟩ : Temp (.int w s)) a bf sz)])
+        (some ⟨.int w s, .temp ⟨n₂ + 4⟩⟩) (n₂ + 5)
+  /-- `++`/`--` of a bit-field (`LowRAt.bfincDec`), unfolded. -/
+  | bfincDec {fl pre inc k ct fe ty x c' i bty c₀ l₀ kl n cl a n₁ bf sz w s wc sc} :
+      MLAt fl kl n cl a n₁ → bfAcc X.T X.P.enums X.P.composites c' i bty x.ty.quals.volatile fl = some (bf, sz, w, s) →
+      styOf? X.P.enums X.T ct.ty fl = some (.int wc sc) → KindR k (.int wc sc) →
+      MRAt fl (.op (.incDec pre inc (.mk (.bitField x c' i) bty c₀ l₀) k ct fe) ty [.op (.bitField x c' i) bty [kl]]) n
+        (cl ++ [.instr (.bfload (⟨n₁⟩ : Temp (.int w s)) a bf sz),
+          .instr (.set (⟨n₁ + 1⟩ : Temp (.int wc sc)) (.conv (.temp (⟨n₁⟩ : Temp (.int w s))))),
+          .instr (.set (⟨n₁ + 2⟩ : Temp (.int wc sc))
+            (.bin (if inc then .add else .sub) (.temp ⟨n₁ + 1⟩) (constOf wc sc 1))),
+          .instr (.set (⟨n₁ + 3⟩ : Temp (.int w s)) (.conv (.temp (⟨n₁ + 2⟩ : Temp (.int wc sc))))),
+          .instr (.bfstore a (.temp (⟨n₁ + 3⟩ : Temp (.int w s))) bf sz false),
+          .instr (.bfload (⟨n₁ + 4⟩ : Temp (.int w s)) a bf sz)])
+        (some (if pre then ⟨.int w s, .temp ⟨n₁ + 4⟩⟩ else ⟨.int w s, .temp ⟨n₁⟩⟩)) (n₁ + 5)
 
 /-- A runtime designator, against the lowered code still to run for its
 address `a`. -/
@@ -859,6 +903,8 @@ theorem MRAt.done {fl : Bool} {X : ECtx} {G : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {m m
   | _, _, _, _, _, .armwOld .., hc, _ | _, _, _, _, _, .armwNew .., hc, _ | _, _, _, _, _, .afence, hc, _
   | _, _, _, _, _, .asfence, hc, _ | _, _, _, _, _, .armwOldArm .., hc, _ | _, _, _, _, _, .armwNewArm .., hc, _ => by
     simp at hc
+  | _, _, _, _, _, .bfload .., hc, _ | _, _, _, _, _, .bfassign .., hc, _ | _, _, _, _, _, .bfcompound .., hc, _
+  | _, _, _, _, _, .bfincDec .., hc, _ => by simp at hc
   | _, _, _, _, _, .valSets hs .., hc, _ => by subst hc; cases hs
   | _, _, _, _, _, .logNotReady .., hc, _ | _, _, _, _, _, .logAndReady .., hc, _
   | _, _, _, _, _, .toBoolReady .., hc, _
@@ -1084,6 +1130,32 @@ theorem MRAt.bounds {fl : Bool} {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hc
     rcases hc with rfl | rfl | rfl | rfl <;> simp [stWrites, Instr.dst] at hi <;> omega
   | _, _, _, _, _, .valSets _ _ hw hx hn => ⟨hn, hw, .some (.temp hx)⟩
+  | _, _, _, _, _, .bfload h _ => by
+    obtain ⟨h₁, h₂, h₃⟩ := MLAt.bounds h
+    exact ⟨by omega, (h₂.mono (by omega) (by omega)).append (.instr (by simp [Instr.dst]; omega)), .some (.temp (by omega))⟩
+  | _, _, _, _, _, .bfassign hl _ hr _ => by
+    obtain ⟨h₁, h₂, -⟩ := MLAt.bounds hl
+    obtain ⟨h₄, h₅, -⟩ := MRAt.bounds hr
+    refine ⟨by omega, ((h₂.mono (by omega) (by omega)).append (h₅.mono (by omega) (by omega))).append ?_,
+      .some (.temp (by omega))⟩
+    intro c hc i hi
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hc
+    rcases hc with rfl | rfl <;> simp [stWrites, Instr.dst] at hi <;> omega
+  | _, _, _, _, _, .bfcompound hl _ hr _ _ _ _ => by
+    obtain ⟨h₁, h₂, -⟩ := MLAt.bounds hl
+    obtain ⟨h₄, h₅, -⟩ := MRAt.bounds hr
+    refine ⟨by omega, ((h₂.mono (by omega) (by omega)).append (h₅.mono (by omega) (by omega))).append ?_,
+      .some (.temp (by omega))⟩
+    intro c hc i hi
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hc
+    rcases hc with rfl | rfl | rfl | rfl | rfl | rfl <;> simp [stWrites, Instr.dst] at hi <;> omega
+  | _, _, _, _, _, .bfincDec (pre := pre) hl _ _ _ => by
+    obtain ⟨h₁, h₂, -⟩ := MLAt.bounds hl
+    refine ⟨by omega, (h₂.mono (by omega) (by omega)).append ?_, ?_⟩
+    · intro c hc i hi
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hc
+      rcases hc with rfl | rfl | rfl | rfl | rfl | rfl <;> simp [stWrites, Instr.dst] at hi <;> omega
+    · cases pre <;> exact .some (.temp (by omega))
   | _, _, _, _, _, .compound hl hr _ _ _ _ _ _ => by
     obtain ⟨h₁, h₂, -⟩ := MLAt.bounds hl
     obtain ⟨h₄, h₅, -⟩ := MRAt.bounds hr
