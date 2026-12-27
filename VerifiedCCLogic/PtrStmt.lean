@@ -265,7 +265,7 @@ theorem PInc.not_redUB (h : PInc X m lhs inc sz b al q q') {pre : Bool} {ty : Qu
   | placed hrm hs hn =>
     refine hn (h.red_exists hl (hs.1 _ (by simp)) (ptrCellAt_revealMore hrm hcell)
       (slotAt_revealMore hrm h.slot) ?_)
-    rw [addPtr_liveLE (cellsLE_revealMore hrm).liveLE]; exact h.add
+    exact addPtr_liveLE (cellsLE_revealMore hrm).liveLE h.add
   | picked hrm hrc hpk =>
     obtain ⟨t', p, c', al', hrt, ha', -, hsz, hres⟩ := hrc
     rcases hl.var_cases with rfl | ⟨b'', hb'', rfl⟩

@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import TrackerTheorems.VCG
 import TrackerTheorems.VCG.AmbNull
+import TrackerTheorems.VCG.AmbUp
 import TrackerTheorems.VCG.Arrays
 import TrackerTheorems.VCG.AssignCS
 import TrackerTheorems.VCG.AssignLCS
@@ -34,6 +35,7 @@ import TrackerTheorems.VCG.Eval
 import TrackerTheorems.VCG.FrameStore
 import TrackerTheorems.VCG.FrameTrack
 import TrackerTheorems.VCG.Examples.AmbNull
+import TrackerTheorems.VCG.Examples.AmbUp
 import TrackerTheorems.VCG.Examples.AssignCS
 import TrackerTheorems.VCG.Examples.AssignLCS
 import TrackerTheorems.VCG.Examples.CallAsgL

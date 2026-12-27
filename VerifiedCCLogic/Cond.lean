@@ -279,6 +279,15 @@ theorem norm_litC (m : Mem) (p : Ptr) : m.norm (litC m p) = m.norm p := by
     · rfl
   | _ => rfl
 
+/-- `norm_litC` in a memory with at least `m`'s classes committed. -/
+theorem norm_litC_le {m₁ m : Mem} (h : ChoiceLE m₁ m) (p : Ptr) : m₁.norm (litC m p) = m₁.norm p := by
+  cases p with
+  | amb b₁ b₂ i s =>
+    simp only [litC]; split
+    · rename_i hc; simp [Mem.norm, h i hc]
+    · rfl
+  | _ => rfl
+
 /-- **The truth of a pointer** (`Mem.ptrTruth`, as `truth` takes it: C17
 6.5.3.3p5, 6.5.13p3, 6.5.14p3 and 6.5.15p4 compare the operand with 0):
 0 for the null pointer (`.addr 0`), 1 for a pointer into a live block or
@@ -769,7 +778,7 @@ theorem eqOutcome_norm_live {m m₁ : Mem} {p q : Ptr} {r : Bool} (hc : CellsLE 
   split at h
   · rename_i r' hr; exact ptrEqVal_norm_live hc hr
   · have := ptrEqVal_norm_live hc h
-    rwa [← litC_choiceT hc.2 p, ← litC_choiceT hc.2 q, norm_litC, norm_litC] at this
+    rwa [norm_litC_le hc.2, norm_litC_le hc.2] at this
 
 /-- **The value of a condition**: a pointer comparison `==` or `!=` whose
 outcome `Mem.PtrEq` determines (`ptrEqVal`), a relational one of two pointers into
@@ -1669,8 +1678,8 @@ theorem progress_CE {X : Ctx} {m₁ m : Mem} (hce : CellsLE m₁ m) {e : Ast.Exp
       exact ⟨_, _, .ptrEq ho (noConflict_reads (by simp [hfa, hfb])) h₁⟩
     · have hlo₁ : m₁.isLiveObject bk := liveObjB_iff.mp (by rw [liveObjB_liveLE hce.liveLE]; exact liveObjB_iff.mpr hlo)
       have ho' : o = .lt ∨ o = .gt ∨ o = .le ∨ o = .ge := by cases o <;> simp_all
-      have e₁ : m₁.norm p = .blk bk o₁ s₁ := norm_of_litC ((litC_choiceT hce.2 p).trans hlp)
-      have e₂ : m₁.norm q = .blk bk o₂ s₂ := norm_of_litC ((litC_choiceT hce.2 q).trans hlq)
+      have e₁ : m₁.norm p = .blk bk o₁ s₁ := norm_of_litC (litC_choiceLE hce.2 hlp)
+      have e₂ : m₁.norm q = .blk bk o₂ s₂ := norm_of_litC (litC_choiceLE hce.2 hlq)
       exact ⟨_, _, .ptrRel ho' (noConflict_reads (by simp [hfa, hfb])) (by rw [e₁, e₂]; exact Mem.SameObj.blk hlo₁)⟩
   | ptr _ _ hp => exact progress_slice hce hp hs
   | logNot hv hk =>

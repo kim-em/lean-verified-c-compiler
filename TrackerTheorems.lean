@@ -516,6 +516,8 @@ import TrackerTheorems.VCG.Examples.AmbToy
 import TrackerTheorems.VCG.AmbStatics
 import TrackerTheorems.VCG.Examples.AmbStatics
 import TrackerTheorems.VCG.Examples.AmbSeg
+import TrackerTheorems.VCG.AmbUp
+import TrackerTheorems.VCG.Examples.AmbUp
 import TrackerTheorems.VCG.LeafFrag
 import TrackerTheorems.VCG.HeapAssign
 import TrackerTheorems.VCG.Examples.CallProgram

@@ -2195,6 +2195,24 @@ theorem litC_choiceT {m₁ m : Mem} (h : ChoiceT m₁ m) (q : Ptr) : litC m₁ q
       simp [hc, hc₁]
   | _ => rfl
 
+/-- **`m₁` has every class `m` has committed to its upper block so
+committed** (and maybe more): what `m₁` reads of an ambiguous pointer
+through `litC` it reads as `m` does wherever `m` reads a literal. -/
+def ChoiceLE (m₁ m : Mem) : Prop := ∀ i, m.choiceOf i = some true → m₁.choiceOf i = some true
+
+theorem ChoiceLE.refl (m : Mem) : ChoiceLE m m := fun _ h => h
+
+theorem ChoiceT.le {m₁ m : Mem} (h : ChoiceT m₁ m) : ChoiceLE m₁ m := fun i => (h i).mpr
+
+theorem ChoiceLE.trans {m₂ m₁ m : Mem} (h₂ : ChoiceLE m₂ m₁) (h₁ : ChoiceLE m₁ m) : ChoiceLE m₂ m :=
+  fun i h => h₂ i (h₁ i h)
+
+theorem litC_choiceLE {m₁ m : Mem} (h : ChoiceLE m₁ m) {q : Ptr} {b off : Nat} {s : PtrSub}
+    (hl : litC m q = .blk b off s) : litC m₁ q = .blk b off s := by
+  rcases litC_eq_blk hl with rfl | ⟨b₁, i, rfl, rfl, hc⟩
+  · rfl
+  · simp [litC, h i hc]
+
 /-- Two memories in which every block live in either reads in `m₁` at
 least as in `m` (`ShapeLE`: alike, but for an address `m₁` may have
 recorded). Every read `pureVal` and `ptrVal` make is of a live block
@@ -2206,7 +2224,7 @@ may succeed in `m₁` only, when an address recorded there makes a block
 aligned (`BlkAligned`). Revealing addresses gives it
 (`shapeLE_revealMore`), and so does a call that leaves the caller's
 blocks as they were and its own dead. -/
-def LiveLE (m₁ m : Mem) : Prop := (∀ b, ¬ (DeadIn m₁ b ∧ DeadIn m b) → ShapeLE m₁ m b) ∧ ChoiceT m₁ m
+def LiveLE (m₁ m : Mem) : Prop := (∀ b, ¬ (DeadIn m₁ b ∧ DeadIn m b) → ShapeLE m₁ m b) ∧ ChoiceLE m₁ m
 
 theorem cellVal_dead {m : Mem} {b : BlockId} (h : DeadIn m b) (n : Nat) (s : Bool) (al : Nat) :
     cellVal m b n s al = none := by
@@ -2299,8 +2317,17 @@ theorem addPtr_liveLE_blk {m₁ m : Mem} (h : LiveLE m₁ m) (b off : Nat) (ps :
   · rw [addPtr_dead hd.1, addPtr_dead hd.2]
   · exact addPtr_congr (h.1 b hd) off k
 
-theorem addPtr_liveLE {m₁ m : Mem} (h : LiveLE m₁ m) (q : Ptr) (k : Int) : addPtr m₁ q k = addPtr m q k := by
-  rw [addPtr_litC, addPtr_litC m, litC_choiceT h.2]
+/-- **A move `addPtr` makes in `m` it makes in `m₁`.** -/
+theorem addPtr_liveLE {m₁ m : Mem} (h : LiveLE m₁ m) {q p : Ptr} {k : Int} (ha : addPtr m q k = some p) :
+    addPtr m₁ q k = some p := by
+  obtain ⟨b, off, ps, -, hl, -⟩ := addPtr_some ha
+  rw [addPtr_litC] at ha ⊢
+  rw [hl] at ha; rw [litC_choiceLE h.2 hl, addPtr_liveLE_blk h]; exact ha
+
+/-- With the same classes committed, `addPtr` is the same. -/
+theorem addPtr_liveLE_eq {m₁ m : Mem} (h : LiveLE m₁ m) (hc : ChoiceT m₁ m) (q : Ptr) (k : Int) :
+    addPtr m₁ q k = addPtr m q k := by
+  rw [addPtr_litC, addPtr_litC m, litC_choiceT hc]
   cases e : litC m q with
   | blk b off ps => exact addPtr_liveLE_blk h b off ps k
   | amb b₁ b₂ i s =>
@@ -2308,13 +2335,13 @@ theorem addPtr_liveLE {m₁ m : Mem} (h : LiveLE m₁ m) (q : Ptr) (k : Int) : a
       intro hc; cases q with
       | amb => simp only [litC] at e; split at e <;> simp_all
       | _ => simp [litC] at e
-    have hn₁ : m₁.choiceOf i ≠ some true := fun hc => hn ((h.2 i).mp hc)
+    have hn₁ : m₁.choiceOf i ≠ some true := fun hc' => hn ((hc i).mp hc')
     simp [addPtr, hn, hn₁]
   | _ => simp [addPtr]
 
 theorem memberPtr_liveLE {X : Ctx} {m₁ m : Mem} (h : LiveLE m₁ m) (c : CompositeId) (i : Nat) (q : Ptr) :
     memberPtr X m₁ c i q = memberPtr X m c i q := by
-  cases q <;> simp [memberPtr, addPtr_liveLE h]
+  cases q <;> simp [memberPtr, addPtr_liveLE_blk h]
 
 /-- The extent and alignment `decayExtent` computes for a member of an
 array type of a size known at compile time do not depend on memory (the
@@ -2402,12 +2429,12 @@ theorem vals_liveLE_all {X : Ctx} {m₁ m : Mem} (h : LiveLE m₁ m) :
     (fun e => ∀ q, ptrVal X m e = some q → ptrVal X m₁ e = some q)
   all_goals intros
   all_goals rename_i hw
-  all_goals (try simp only [pureVal, ptrVal, locVal, addPtr_liveLE h,
+  all_goals (try simp only [pureVal, ptrVal, locVal,
     ptrDiffVal_liveLE h, memberPtr_liveLE h] at *)
   all_goals (try simp only [*, ↓reduceIte] at hw)
   all_goals (try contradiction)
   all_goals mono_facts [readVal_liveLE h, cellValAt_liveLE h, ptrCellAt_liveLE h, readPtr_liveLE h, castPtr_liveLE h,
-    decayPtr_liveLE h]
+    decayPtr_liveLE h, addPtr_liveLE h]
   all_goals (try simp only [*, ↓reduceIte])
   all_goals first
     | (obtain ⟨_, hx, rfl⟩ := Option.map_eq_some_iff.mp hw
@@ -2480,7 +2507,7 @@ theorem PE.liveLE {X : Ctx} {m' m : Mem} {e : Ast.Expr} {r : RExpr} (hp : PE X m
 /-- Two memories in which every block reads in `m₁` at least as in `m`
 (`ShapeLE`): a memory and one with more addresses revealed
 (`shapeLE_revealMore`). -/
-def CellsLE (m₁ m : Mem) : Prop := (∀ b, ShapeLE m₁ m b) ∧ ChoiceT m₁ m
+def CellsLE (m₁ m : Mem) : Prop := (∀ b, ShapeLE m₁ m b) ∧ ChoiceLE m₁ m
 
 theorem CellsLE.liveLE {m₁ m : Mem} (h : CellsLE m₁ m) : LiveLE m₁ m := ⟨fun b _ => h.1 b, h.2⟩
 
@@ -2506,14 +2533,14 @@ Pure expressions have the same values in both (`vals_liveEq`). -/
 def LiveEq (m₁ m : Mem) : Prop :=
   (∀ b, ¬ (DeadIn m₁ b ∧ DeadIn m b) → shapeOf m₁ b = shapeOf m b) ∧ ChoiceT m₁ m
 
-theorem LiveEq.le {m₁ m : Mem} (h : LiveEq m₁ m) : LiveLE m₁ m := ⟨fun b hd => .of_eq (h.1 b hd), h.2⟩
+theorem LiveEq.le {m₁ m : Mem} (h : LiveEq m₁ m) : LiveLE m₁ m := ⟨fun b hd => .of_eq (h.1 b hd), h.2.le⟩
 
 /-- Two memories in which every block reads alike (`shapeOf`, its
 address included): a memory and one with more constraints observed
 (`Observed.cellsEq`). -/
 def CellsEq (m₁ m : Mem) : Prop := (∀ b, shapeOf m₁ b = shapeOf m b) ∧ ChoiceT m₁ m
 
-theorem CellsEq.le {m₁ m : Mem} (h : CellsEq m₁ m) : CellsLE m₁ m := ⟨fun b => .of_eq (h.1 b), h.2⟩
+theorem CellsEq.le {m₁ m : Mem} (h : CellsEq m₁ m) : CellsLE m₁ m := ⟨fun b => .of_eq (h.1 b), h.2.le⟩
 
 theorem CellsEq.liveEq {m₁ m : Mem} (h : CellsEq m₁ m) : LiveEq m₁ m := ⟨fun b _ => h.1 b, h.2⟩
 
@@ -2650,7 +2677,7 @@ theorem vals_liveEq_all {X : Ctx} {m₁ m : Mem} (h : LiveEq m₁ m) :
   all_goals intros
   all_goals first
     | (simp only [pureVal, ptrVal, locVal, readVal_liveEq h, readPtr_liveEq h, decayPtr_liveEq h,
-        cellValAt_liveEq h, ptrCellAt_liveEq h, addPtr_liveLE hl, ptrDiffVal_liveLE hl,
+        cellValAt_liveEq h, ptrCellAt_liveEq h, addPtr_liveLE_eq hl h.2, ptrDiffVal_liveLE hl,
         memberPtr_liveLE hl, castPtr_liveEq h, *]; done)
     | (rw [pureVal.eq_def, pureVal.eq_def]; dsimp only; simp only [*, Bool.false_eq_true, ↓reduceIte]; done)
     | (rw [ptrVal.eq_def, ptrVal.eq_def]; dsimp only; simp only [*, Bool.false_eq_true, ↓reduceIte]; done)
@@ -2851,7 +2878,7 @@ theorem progress_slice {X : Ctx} {m₁ m : Mem} (hce : CellsLE m₁ m) {e : Ast.
     obtain ⟨n', fi, hn', hfi, rfl⟩ := hi.done_val (hs.1 _ (by simp)) (by simp [hn])
     rw [hq] at hq'; cases hq'; rw [hn] at hn'; cases hn'
     obtain ⟨b, off, ps, blk, hlit, -⟩ := addPtr_some hadd
-    have hlit₁ : litC m₁ q = .blk b off ps := (litC_choiceT hce.2 q).trans hlit
+    have hlit₁ : litC m₁ q = .blk b off ps := litC_choiceLE hce.2 hlit
     have ha' : addPtr m (.blk b off ps) ((if sub then -n else n) * sz) = some p := by
       rw [← hlit, ← addPtr_litC]; exact hadd
     exact ⟨_, _, .ptrAdd (noConflict_reads (by simp [hfa, hfi]))
@@ -2973,7 +3000,7 @@ theorem progress_slice {X : Ctx} {m₁ m : Mem} (hce : CellsLE m₁ m) {e : Ast.
       rw [h0] at hv'; cases hv'
       exact ⟨_, _, .conv .nullInt⟩
 
-theorem cellsLE_refl (m : Mem) : CellsLE m m := ⟨fun _ => .refl _ _, ChoiceT.refl m⟩
+theorem cellsLE_refl (m : Mem) : CellsLE m m := ⟨fun _ => .refl _ _, ChoiceLE.refl m⟩
 
 /-- A source expression satisfying `Good` (with a value, or a variable,
 `*p`, member or string literal, resolving in its unit, to designate)
@@ -3435,7 +3462,7 @@ theorem choice_revealMore {m m₁ : Mem} (h : Mem.RevealMore m m₁) :
   | dead hr _ ih => cases hr <;> exact ih
 
 theorem cellsLE_revealMore {m m₁ : Mem} (h : Mem.RevealMore m m₁) : CellsLE m₁ m :=
-  ⟨fun b => shapeLE_revealMore h b, ChoiceT.of_eq (choice_revealMore h).1 (choice_revealMore h).2⟩
+  ⟨fun b => shapeLE_revealMore h b, (ChoiceT.of_eq (choice_revealMore h).1 (choice_revealMore h).2).le⟩
 
 /-- An access touches no volatile object when its lvalue names none
 declared `volatile` and its block has no volatile bit. -/

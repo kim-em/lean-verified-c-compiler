@@ -54,7 +54,7 @@ section
 variable {L : Linked} {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem}
 
 /-- **`++p`, `--p` on a pointer slot's variable**: `PInc` from the slot. -/
-theorem Fr.pinc (hF : Fr L m₀ A S M) {x : String} {s : Slot} (hl : look S x = some s) (hlay : s.lay = .ptr)
+theorem Fr.pinc {heap : Bool} (hF : FrB heap L m₀ A S M) {x : String} {s : Slot} (hl : look S x = some s) (hlay : s.lay = .ptr)
     {q : Ptr} (hv : s.v = .ptr q) {t : QualType} (hlo : LayOK L A t .ptr) (hvt : t.quals.volatile = false)
     {l : SrcPos} {inc : Bool} {sz : Nat} {q' : Ptr} (hadd : addPtr M q (incBy inc sz) = some q') :
     PInc ⟨L, A⟩ M (.mk (.var (.local x)) t .lvalue l) inc sz s.b 8 q q' := by
