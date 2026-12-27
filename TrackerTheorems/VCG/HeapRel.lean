@@ -10,14 +10,16 @@ import TrackerTheorems.VCG.AllocNull
 
 `a < b` (`<`, `>`, `<=`, `>=`; C17 6.5.8p5) of two pointer operands of
 the fragment (`HFrag`), which may read through the pointer cells `E`,
-pointing into one live object in the view (`hview`): the comparison of
-the offsets of their literals (`litF`; `condVal`'s `ptrRelVal` of
-`litC` is a case). `reach_heap_test` does not take
+pointing into one common live block of the model in the view (`hview`;
+the model compares at block granularity, one past the end included,
+not C17 6.5.8p5's array and aggregate cases): the comparison of the
+offsets of their literals (`litF`; `condVal`'s `ptrRelVal` of `litC` is
+a case). `reach_heap_test` does not take
 it: `pureVal` has no value for a pointer comparison. The operands run in
 the real memory, their trees related (`RRel`) to the view's; the real
 comparison (`Red.ptrRel`) relates the pointers as the memory reads them
-(`Mem.norm`, `Mem.SameObj`). A cell's pointer whose class has no choice
-reads as the ambiguity itself; against a pointer into its upper block
+(`Mem.norm`, `Mem.SameObj`). A cell's pointer whose class has no choice,
+both its blocks alive, reads as the ambiguity itself; against a pointer into its upper block
 it is `SameObj.ambSecond` or `secondAmb`, which record the upper block,
 a step of the run (`MStep`), and against itself `SameObj.ambSame`.
 
@@ -27,7 +29,8 @@ Two cells' ambiguities with one upper block are asked to be of one class
 distinct classes with one upper block (two integer-to-pointer
 conversions of one address, `Mem.IntToPtr.two`), the real comparison may
 link them (`SameObj.ambLink`, `Mem.link`, which rewrites `ambRep`, a
-change `HInv` does not allow), or, of two lower blocks, has no step. Of
+change `HInv` does not allow), or, of two different lower blocks, has no
+step (both operands still ambiguous after `Mem.norm`). Of
 one class, the link changes nothing (`link_self`), and `MemOK` gives the
 one pair (`HSame.of`).
 
@@ -37,11 +40,14 @@ literal is the real pointer (`LeafRel.refl`), not a cell's literal
 (`HCells` asks a cell's offset inside its block).
 
 An ambiguity one past the end of its lower block (`litF`: its class chose
-the lower block, or has no choice and its upper block is dead; longprune's
-`bottom` and `top` with the store empty) reads as that pointer in the run
-when no run commits its class: a recorded choice stays (`HeapFrame`), and
-an uncommitted class that is no cell's stays uncommitted (`FKeep`,
-`ChoicesFromL`).
+the lower block, or has no choice and its upper block is dead) reads as
+that pointer in the run when no run commits its class: a recorded choice
+stays (`HeapFrame`), and an uncommitted class that is no cell's stays
+uncommitted (`FKeep`, `ChoicesFromL`). An uncommitted ambiguity with its
+lower block dead and its upper block alive reads as the start of the
+upper block, as a commit would make it. longprune's `bottom` and `top`
+at one such endpoint is a provenance the caller supplies (an empty store
+over an unambiguous workspace is two copies of its start).
 
 The rules deliver `HInv` and `HCells`, not the choice made.
 
@@ -84,15 +90,18 @@ theorem choiceOf_revealMore {m m₁ : Mem} (h : Mem.RevealMore m m₁) (i : Nat)
   obtain ⟨hc, hr⟩ := choice_revealMore h
   simp [Mem.choiceOf, hc, hr]
 
-/-- **A pointer's literal, one past the end of the lower block
-included** (`litC`, and the normal form `Mem.norm` gives an ambiguity
-whose class chose the lower block, or with no choice and its upper block
-dead: one past the end of the lower block). -/
+/-- **A pointer's literal, as more of `Mem.norm`'s block forms**: an
+ambiguity `.amb b₁ b₂ i s` is `.blk b₂ 0 s` if its class chose the upper
+block (as `litC`) or has no choice with `b₁` dead and `b₂` alive, and
+`.blk b₁ (blockSize b₁)` (one past the end of the lower block) if its
+class chose the lower block or has no choice with `b₂` dead. With no
+choice and both blocks alive it is the ambiguity itself; every other
+pointer is returned unchanged. -/
 def litF (m : Mem) : Ptr → Ptr
   | p@(.amb b₁ b₂ i s) => match m.choiceOf i with
     | some true => .blk b₂ 0 s
     | some false => .blk b₁ (m.blockSize b₁) .whole
-    | none => if m.aliveB b₂ then p else .blk b₁ (m.blockSize b₁) .whole
+    | none => if m.aliveB b₂ then (if m.aliveB b₁ then p else .blk b₂ 0 s) else .blk b₁ (m.blockSize b₁) .whole
   | p => p
 
 @[simp] theorem litF_blk (m : Mem) (b off : Nat) (s : PtrSub) : litF m (.blk b off s) = .blk b off s := rfl
@@ -127,7 +136,12 @@ theorem hview_aliveB (m : Mem) (E : List HCell) (b : BlockId) : (hview m E).aliv
 theorem hview_blockSize (m : Mem) (E : List HCell) (b : BlockId) : (hview m E).blockSize b = m.blockSize b := by
   simp only [Mem.blockSize, hview_blocks]; cases m.blocks b <;> rfl
 
-/-- **A memory of the run reads a pointer as its view literal `litF`.** -/
+/-- **A memory of the run reads a pointer as its view literal `litF`**,
+when that literal is a block pointer and `FKeep` holds: a recorded
+choice stays (`HeapFrame.choice_some`); with no choice, `b₁` dead and
+`b₂` alive, a run may only commit the class to `b₂`, which reads the
+same; with no choice and `b₂` dead, the class is no cell's (`FKeep`), so
+it stays uncommitted. -/
 theorem norm_of_litF {M m : Mem} {E : List HCell} (hI : HInv M E m) {p : Ptr} {b o : Nat} {s : PtrSub}
     (hk : FKeep M E p) (h : litF (hview M E) p = .blk b o s) : m.norm p = .blk b o s := by
   cases p with
@@ -140,7 +154,12 @@ theorem norm_of_litF {M m : Mem} {E : List HCell} (hI : HInv M E m) {p : Ptr} {b
     | none =>
       simp only [hc] at h
       by_cases ha : M.aliveB b₂ = true
-      · simp [ha] at h
+      · by_cases ha₁ : M.aliveB b₁ = true
+        · simp [ha, ha₁] at h
+        · simp only [ha, ha₁, Bool.false_eq_true, ↓reduceIte] at h
+          rcases hI.frame.choice i with e | ⟨-, e⟩
+          · simp only [Mem.norm, e, hc, hI.frame.alive, ha, ha₁, Bool.false_eq_true, ↓reduceIte, h]
+          · simp only [Mem.norm, e, h]
       · have hm : m.choiceOf i = none := by
           rcases hI.choices i with e | ⟨c, hcE, b₁', b₂', j, s'', hq, hr⟩
           · rw [e, hc]
@@ -229,8 +248,9 @@ theorem HSame.revealMore {m₁ : Mem} (h : HSame m E) (hr : Mem.RevealMore m m�
   obtain ⟨e₁, e₂⟩ := h c hc d hd _ _ _ _ _ _ _ h₁ h₂
   exact ⟨e₁, by rw [(choice_revealMore hr).2]; exact e₂⟩
 
-/-- **The real comparison of two related pointers into one view object**
-compares the view's offsets, its memory a step of the run. -/
+/-- **The real comparison of two related pointers into one block of the
+view** (offsets one past the end included) compares the view's offsets,
+its memory a step of the run. -/
 theorem sameObj_rshape (hNL : HSame m E) {p q : Ptr} {b : BlockId} {o₁ o₂ : Nat} {s₁ s₂ : PtrSub}
     (h₁ : RShape m E p b o₁ s₁) (h₂ : RShape m E q b o₂ s₂) {m' : Mem} {bk : BlockId} {o₁' o₂' : Nat}
     (hso : m.SameObj (m.norm p) (m.norm q) m' bk o₁' o₂') : o₁' = o₁ ∧ o₂' = o₂ ∧ MStep E m m' := by
@@ -250,8 +270,8 @@ theorem sameObj_rshape (hNL : HSame m E) {p q : Ptr} {b : BlockId} {o₁ o₂ : 
     | ambUpLow hac => exact absurd rfl hne₁
     | ambLowUp hac => exact absurd rfl hne₁
 
-/-- **The real comparison of two related pointers into one live view
-object has a step.** -/
+/-- **The real comparison of two related pointers into one live block of
+the view has a step** (offsets one past the end included). -/
 theorem sameObj_rshape_exists (hNL : HSame m E) {p q : Ptr} {b : BlockId} {o₁ o₂ : Nat} {s₁ s₂ : PtrSub}
     (h₁ : RShape m E p b o₁ s₁) (h₂ : RShape m E q b o₂ s₂) (hl : m.isLiveObject b) :
     ∃ m' bk o₁' o₂', m.SameObj (m.norm p) (m.norm q) m' bk o₁' o₂' := by
@@ -304,9 +324,10 @@ theorem isLiveObject_to_hview {m : Mem} {E : List HCell} {b : BlockId} (h : m.is
 
 /-- **The premises of `a op b`**, `op` relational, at entry memory `M`
 and cells `E`: both operands of the fragment, their view values `pa`,
-`pb` with literals into one live view object `bk` at `o₁`, `o₂`, and the
-cells' ambiguities of one class per upper block in every memory with
-`HInv` (`HSame.of`). -/
+`pb` with literals (`litF`) into one live block `bk` of the view at `o₁`,
+`o₂` (one past the end allowed: no separate bound here), `FKeep` for
+both, and the cells' ambiguities of one class per upper block in every
+memory with `HInv` (`HSame.of`). -/
 structure PRelH (X : Ctx) (M : Mem) (E : List HCell) (o : CmpOp) (a b : Ast.Expr) (pa pb : Ptr) (bk : BlockId)
     (o₁ o₂ : Nat) (s₁ s₂ : PtrSub) : Prop where
   ho : o = .lt ∨ o = .gt ∨ o = .le ∨ o = .ge
