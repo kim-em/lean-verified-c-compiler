@@ -11,8 +11,10 @@ import TrackerTheorems.VCG.Changes
 `lhs = c`, for an lvalue `lhs` that `locVal` locates (a member `p->f`
 of a pointer's object, a member of a static, an element), of a
 non-volatile floating type, with no `volatile` object declaration found
-through named variables (`volFree`), whose bytes are a writable slot
-(`SlotAt`), as in `VerifiedCCLogic/AssignLv.lean`, and a right operand
+through named variables (`volFree`), whose bytes are a writable slot of
+a live, non-volatile object block (`SlotAt`: the whole block's type is
+free of `volatile`, so a member of a struct with another, volatile member
+is not covered), as in `VerifiedCCLogic/AssignLv.lean`, and a right operand
 `c` that is a floating constant of the left operand's format: nauty's
 `stats->grpsize1 = 1.0;` (nauty.c:469). The constant evaluates to its
 bit pattern in one step and leaves memory unchanged (`Red.floatConst`).
@@ -43,13 +45,16 @@ open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Sem VerifiedCC.Logic Le
 /-! ### A floating value's bytes -/
 
 /-- The bytes of the floating value `w` in the format `f`: its bit
-pattern, little-endian, as integer bytes (`Mem.encode`). -/
+pattern, little-endian, as integer bytes. When `w` is a value of the
+format `f` (`.f32` with `.f32`, `.f64` with `.f64`), this is
+`Mem.encode (.flt f) w`; otherwise it is `[]`. -/
 def fltBytes : FFmt → Val → List AByte
   | .f32, .f32 x => (bytesOfInt 4 x.toNat).map AByte.int
   | .f64, .f64 x => (bytesOfInt 8 x.toNat).map AByte.int
   | _, _ => []
 
-/-- The bits of a floating value, as a natural number. -/
+/-- The bits of a floating value, as a nonnegative `Int` (the unsigned
+integer of its width); `0` for a value that is not floating. -/
 def fltBits : Val → Int
   | .f32 x => x.toNat
   | .f64 x => x.toNat
@@ -253,8 +258,8 @@ theorem AsgLF.red_node (h : AsgLF X m lhs rhs b off f al w) {ty : QualType} {kl 
   | .seqd _ _ _ _, hred => cases hred <;> (first | (cases hl; done) | (simp [compoundLhs, vmStride] at *; done) | skip)
   | .hole _, hred => cases hred <;> (first | (cases hl; done) | (simp [compoundLhs, vmStride] at *; done) | skip)
 
-/-- The node with its operands evaluated has a step, in any memory where
-the slot is one. -/
+/-- The node with both operands evaluated has a step, the store, in any
+memory `m₁` where the destination satisfies `SlotAt`. -/
 theorem AsgLF.red_exists (h : AsgLF X m lhs rhs b off f al w) {ty : QualType} {kl kr : RExpr}
     (hl : PE X m lhs kl) (hr : FC rhs w kr) (hdl : kl.done.isSome) (hdr : kr.done.isSome) {m₁ : Mem}
     (hs : SlotAt m₁ b off (Chunk.flt f).size al) : ∃ r' m', Red X (.op (.assign lhs rhs) ty [kl, kr]) m₁ r' m' := by
@@ -518,11 +523,14 @@ variable {heap : Bool} {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem} {k : Co
 
 /-- **`lhs = c;` through an lvalue, `c` a floating constant, into a block
 whose frame entries, if it has any, all have layout `.obj`** (nauty.c:469,
-`stats->grpsize1 = 1.0;`, into the caller's `stats`). A floating value's
-bytes are integer bytes, which may go anywhere (`StoreOK.ints`). The
-frame holds after the write, made on both sides, at the written memory
-(`FrB.setMemAt`), and the cell reads back as the value's bits
-(`cellValAt_fltBytes`). -/
+`stats->grpsize1 = 1.0;`, into the caller-provided object that the
+file-scope pointer `stats` points to). A floating value's bytes are
+integer bytes, which satisfy `StoreOK` even into a shared block
+(`StoreOK.ints`; the slot's own conditions are `SlotAt`'s). The
+continuation receives the frame with `setMem` applied to both the entry
+memory and the current one (`FrB.setMemAt`; for a block absent from the
+entry memory, `setMem` leaves it as it is), the bound of `K`, and the cell
+read back as the value's bits (`cellValAt_fltBytes`). -/
 theorem reach_vcg_asgFltConstAt (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {lhs rhs : Ast.Expr} {b off : Nat}
     {f : FFmt} {al : Nat} {w : Val} (ha : AsgLF ⟨L, A⟩ M lhs rhs b off f al w)
     (hs : ∀ s ∈ flat S, s.b = b → ∃ n al, s.lay = .obj n al)
@@ -545,8 +553,10 @@ end
 /-! ### A double cell -/
 
 /-- **A double written into a live block holds its bits as one 8-byte
-unsigned cell** (`CellsAt`, the form the nauty proofs' `DoubleAt`
-unfolds to), when the access is `(.flt .f64, 8)`, the x86-64 double's. -/
+unsigned cell** (`CellsAt … 8 false [bits]`), when the access is
+`(.flt .f64, 8)`, the x86-64 double's. This is the form downstream nauty
+proofs state doubles in (their `DoubleAt`, `Spec/Mem.lean`, is this
+`CellsAt`); no `DoubleAt` is defined in this repository. -/
 theorem CellsAt.fltBytes64 {L : Linked} {a : Act} {m : Mem} {lhs rhs : Ast.Expr} {b off : Nat} {w : Val}
     (ha : AsgLF ⟨L, a⟩ m lhs rhs b off .f64 8 w) (hl : LiveAt m b (off + 8) 8) :
     CellsAt (VerifiedCC.Logic.setMem m b off (fltBytes .f64 w)) b off 8 false [fltBits w] := by
