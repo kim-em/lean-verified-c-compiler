@@ -676,11 +676,11 @@ theorem reach_cmpAsgH (hIK : IKeep I K) (hS : S.OK L a M E) {ec : ExprCont} {k :
     have hw : Kept K M (S.wm M) := Kept.setMem hK _ _
     cases h with
     | src => exact Kept.refl _
-    | node hI' => exact Kept.of_blocks hI'.blocks
-    | vd hI' => exact Kept.blocks_congr hI'.blocks hw
-    | lift hI' => exact Kept.of_blocks hI'.blocks
-    | pval hI' => exact Kept.of_blocks hI'.blocks
-    | done hI' => exact Kept.blocks_congr hI'.blocks hw
+    | node hI' => exact Kept.of_blocks hI'.blocks (Nat.le_of_eq hI'.next.symm)
+    | vd hI' => exact Kept.blocks_congr hI'.blocks hI'.next hw
+    | lift hI' => exact Kept.of_blocks hI'.blocks (Nat.le_of_eq hI'.next.symm)
+    | pval hI' => exact Kept.of_blocks hI'.blocks (Nat.le_of_eq hI'.next.symm)
+    | done hI' => exact Kept.blocks_congr hI'.blocks hI'.next hw
   · intro r m h hd
     obtain ⟨r₀, x, k', m', hp, hred, hb⟩ := h.exists hS hd
     exact step_of_red h.nc hb hp hred

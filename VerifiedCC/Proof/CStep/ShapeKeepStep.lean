@@ -5,12 +5,12 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.Proof.CStep.ShapeKeep
 
 /-!
-# Every step keeps the blocks' alignment and kind
+# Every step keeps the blocks' alignment, kind, size and declared type
 
 `shapeKeep_step`: when both a step's source and its target have a memory
 (`memOf`; a final state such as `.halted` has none), the target's keeps
 the shape (`ShapeKeep`) of the source's: the blocks below the source's
-`next` keep their alignment and kind.
+`next` keep their alignment, kind, size and declared type.
 -/
 
 namespace VerifiedCC.Proof.CStep
@@ -41,7 +41,7 @@ theorem shk_callStep {L : Linked} {E : EnvSpec} {log e c k a stk m l s}
        · have hb := shk_alloc_snd (by assumption)
          rw [hb]; apply ShapeKeep.next_le; shk_close)
 
-/-- **Every step keeps the alignment and kind of the blocks below the
+/-- **Every step keeps the alignment, kind, size and declared type of the blocks below the
 source's `next`**, when both states have a memory. -/
 theorem shapeKeep_step {L : Linked} {E : EnvSpec} {log s l s'} (h : Step L E log s l s') :
     ∀ m m', memOf s = some m → memOf s' = some m' → ShapeKeep m m' := by

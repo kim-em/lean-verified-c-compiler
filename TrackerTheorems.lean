@@ -436,6 +436,8 @@ import TrackerTheorems.VCG.AssignCS
 import TrackerTheorems.VCG.AssignLCS
 import TrackerTheorems.VCG.Examples.AssignCS
 import TrackerTheorems.VCG.Examples.AssignLCS
+import TrackerTheorems.VCG.AssignFlt
+import TrackerTheorems.VCG.Examples.AssignFlt
 import TrackerTheorems.VCG.AssignCS
 import TrackerTheorems.VCG.Examples.AssignCS
 import TrackerTheorems.VCG.FrameObs
@@ -481,6 +483,7 @@ import TrackerTheorems.VCG.Examples.AsgCmp
 import TrackerTheorems.VCG.PIncRd
 import TrackerTheorems.VCG.RdAsgCmp
 import TrackerTheorems.VCG.Examples.RdAsgCmp
+import TrackerTheorems.VCG.Examples.HeapAct
 import TrackerTheorems.VCG.HeapStep
 import TrackerTheorems.VCG.HeapIte
 import TrackerTheorems.VCG.AmbSim
@@ -538,6 +541,7 @@ import TrackerTheorems.Logic.KeepsOn
 import TrackerTheorems.VCG.CallFrame
 import TrackerTheorems.VCG.GhostW
 import TrackerTheorems.VCG.FrameTrack
+import TrackerTheorems.VCG.FrameTrackFree
 import TrackerTheorems.VCG.ReachPtrCompound
 import TrackerTheorems.VCG.Examples.PtrCompound
 import TrackerTheorems.VCG.AllImports

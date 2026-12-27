@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import TrackerTheorems.VCG.HeapAsgCmp
 import TrackerTheorems.VCG.AllocNull
+import TrackerTheorems.VCG.AmbRedB
 
 /-!
 # Relational comparisons of pointers read through heap pointer cells
@@ -63,21 +64,6 @@ open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Sem VerifiedCC.Logic Le
 namespace VerifiedCC.Logic.VCG
 
 /-! ### Pointers as a real memory reads them -/
-
-theorem norm_revealMore {m m₁ : Mem} (h : Mem.RevealMore m m₁) (p : Ptr) : m₁.norm p = m.norm p := by
-  obtain ⟨hc, hr⟩ := choice_revealMore h
-  have hch : ∀ i, m₁.choiceOf i = m.choiceOf i := fun i => by simp [Mem.choiceOf, hc, hr]
-  have hal : ∀ b, m₁.aliveB b = m.aliveB b := fun b => by
-    rcases shapeLE_revealMore h b with ⟨h₁, h₂⟩ | ⟨blk₁, blk, h₁, h₂, hle⟩
-    · simp [Mem.aliveB, h₁, h₂]
-    · simp [Mem.aliveB, h₁, h₂, hle.2.2.1]
-  have hsz : ∀ b, m₁.blockSize b = m.blockSize b := fun b => by
-    rcases shapeLE_revealMore h b with ⟨h₁, h₂⟩ | ⟨blk₁, blk, h₁, h₂, hle⟩
-    · simp [Mem.blockSize, h₁, h₂]
-    · simp [Mem.blockSize, h₁, h₂, hle.1]
-  cases p with
-  | amb b₁ b₂ i s => simp only [Mem.norm, hch, hal, hsz]
-  | _ => rfl
 
 theorem isLiveObject_revealMore' {m m₁ : Mem} (h : Mem.RevealMore m m₁) {b : BlockId} :
     m₁.isLiveObject b ↔ m.isLiveObject b := by
@@ -239,9 +225,9 @@ theorem leafRel_rshape (hE : HCells M E) (hI : HInv M E m) {p pv : Ptr} (hl : Le
 theorem RShape.revealMore {m₁ : Mem} {p : Ptr} {b : BlockId} {o : Nat} {s : PtrSub} (h : RShape m E p b o s)
     (hr : Mem.RevealMore m m₁) : RShape m₁ E p b o s := by
   rcases h with hn | ⟨h₁, h₂, c, hc, b₁, i, hq, hp, hne, hch, hn⟩
-  · exact .inl (by rw [norm_revealMore hr]; exact hn)
+  · exact .inl (by rw [revealMore_norm hr]; exact hn)
   · exact .inr ⟨h₁, h₂, c, hc, b₁, i, hq, hp, hne, by rw [choiceOf_revealMore hr]; exact hch,
-      by rw [norm_revealMore hr]; exact hn⟩
+      by rw [revealMore_norm hr]; exact hn⟩
 
 theorem HSame.revealMore {m₁ : Mem} (h : HSame m E) (hr : Mem.RevealMore m m₁) : HSame m₁ E := by
   intro c hc d hd b₁ b₁' b i j s s' h₁ h₂
@@ -549,8 +535,8 @@ theorem reach_ptrRelH (hIK : IKeep I K) (h : PRelH ⟨L, ac⟩ M E o a b pa pb b
   · intro r m hf
     cases hf with
     | src => exact Kept.refl _
-    | node hI' => exact Kept.of_blocks hI'.blocks
-    | done hI' => exact Kept.of_blocks hI'.blocks
+    | node hI' => exact Kept.of_blocks hI'.blocks (Nat.le_of_eq hI'.next.symm)
+    | done hI' => exact Kept.of_blocks hI'.blocks (Nat.le_of_eq hI'.next.symm)
   · intro r m hf hd
     obtain ⟨r₀, x, k', m', hp, hred, hb⟩ := hf.exists h hd
     exact step_of_red hf.nc hb hp hred

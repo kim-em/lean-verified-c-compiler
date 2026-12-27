@@ -416,7 +416,7 @@ theorem reach_assignAmbUp (hIK : IKeep I K) (h : AsgUp ⟨L, a⟩ m lhs pa i sz 
       | post h' =>
         have e : (m.commit q true).blocks = m.blocks := PtrTo.commit_blocks m q true
         exact Kept.trans ⟨fun b blk' hb => .inr ⟨blk', by rw [← e]; exact hb, rfl, fun _ => rfl⟩,
-          fun b blk hb => ⟨blk, by rw [e]; exact hb⟩⟩ (h'.kept hK)
+          fun b blk hb => ⟨blk, by rw [e]; exact hb⟩, Nat.le_of_eq (commit_next m q true).symm⟩ (h'.kept hK)
       | _ => exact Kept.refl _)
     hI (fun _ _ hF hd hI' => by obtain ⟨fp, rfl, rfl⟩ := hF.done_inv hd; exact hk hI')
 
