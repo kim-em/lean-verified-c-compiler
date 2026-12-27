@@ -15,11 +15,16 @@ call twins take `argVals` at the call's memory, which `pureVal` computes
 through the heap (`pv_ptrIdxI`), so the twin applies unchanged.
 
 The pointer is a literal `.blk` pointer. An ambiguous pointer (`.amb`)
-reads nothing through `pureVal`; an argument through one needs the
+with no choice recorded reads nothing through `pureVal` (one committed
+to its upper block reads through `addPtr`); an argument through one needs the
 choice-committing evaluation that conditions get from `reach_heap_test`,
-which the call rules do not have. This is not a gap for nauty: its bodies
-run in the literal view lifted by `reach_ofView`, where `malloc`'d arrays
-are `.blk` pointers.
+which the call rules do not have. An argument expression that passes a
+pointer value passes the raw pointer, and the callee's contract can take
+it as `PtrTo`; this is unlike an argument that reads through a pointer,
+as `h[i]` here. Reads and stores through a
+cell holding one, in the statements around the call, run against the view
+(`hview`), where `malloc`'d arrays are `.blk` pointers (`reach_heap_pure`,
+`reach_vcg_assignHHeapInt`).
 -/
 
 namespace VerifiedCC.Logic.VCG.Examples

@@ -34,12 +34,12 @@ variable {L : C.Linked} {a : C.Act} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem}
 
 /-- The typing of a node of the integer slice at the flag (`node'`), at
 any `bf` (as `tr_nodeAt`): a node that is no bit-field designator. -/
-theorem tr_nodeAtB {am : Bool} {vo : Bool} {fl bf : Bool} {Y : Typed.Ctx} {nd ty ks}
-    (h : TRAt Y ⟨fl, vo, false, am⟩ (.op nd ty ks) bf)
+theorem tr_nodeAtB {am mem : Bool} {vo : Bool} {fl bf : Bool} {Y : Typed.Ctx} {nd ty ks}
+    (h : TRAt Y ⟨fl, vo, false, am, mem⟩ (.op nd ty ks) bf)
     (hl : ∀ c l, Typed.lvalue Y (.mk nd ty c l) fl false vo am bf = false) (hc : ∀ c l, Typed.callee Y (.mk nd ty c l) = false)
     (hb : ∀ c l, Typed.bfLvalue Y (.mk nd ty c l) fl false vo am = false)
     (hf : Typed.fltNode ty nd = false)
-    (ha : ∀ c l, ¬ AggSrcT Y ⟨fl, vo, false, am⟩ (.mk nd ty c l) bf := by intro _ _; simp [AggSrcT]) :
+    (ha : ∀ c l, ¬ AggSrcT Y ⟨fl, vo, false, am, mem⟩ (.mk nd ty c l) bf := by intro _ _; simp [AggSrcT]) :
     Typed.node' Y ty nd fl false vo am bf = true := by
   obtain ⟨⟨c, l, hst⟩, -⟩ := tr_op h
   rcases hst with h | h | h | h | ⟨-, h⟩
@@ -92,9 +92,9 @@ right operand that is no integer), and a `bfload` with no step (as at a
 null designator, where `hbfv` holds vacuously) makes C go wrong
 (`enter_bfcompound`, `enter_bfincDec`); at `bf := false` they have no
 typing. -/
-theorem own_enter {bf am : Bool} {fl : Bool} {vo : Bool} {h : C.RExpr} {n₀ c₀ r₀ n₀' mL} (hAt : AtomR X G L a) (hE : X.P.enums = Y.P.enums)
+theorem own_enter {bf am mem : Bool} {fl : Bool} {vo : Bool} {h : C.RExpr} {n₀ c₀ r₀ n₀' mL} (hAt : AtomR X G L a) (hE : X.P.enums = Y.P.enums)
     (hcs : L.comps a.unit = X.P.composites)
-    (hT : L.target = Target.x86_64_linux) (hg : GRAt L a bf h) (ht : TRAt Y ⟨fl, vo, false, am⟩ h bf) (ho : OwnAt X G ρ m fl h n₀ c₀ r₀ n₀')
+    (hT : L.target = Target.x86_64_linux) (hg : GRAt L a bf h) (ht : TRAt Y ⟨fl, vo, false, am, mem⟩ h bf) (ho : OwnAt X G ρ m fl h n₀ c₀ r₀ n₀')
     (hcomb : CombinedHead h) (hm : MemEq m mL) (hw : C.MInv m) (hva : VolAccAt L a h m)
     (hbfv : bf = true → ∀ {op ty x c' i bty k₀ ks p bo sz w sg n₁ rest'},
       h = .op op ty (.op (.bitField x c' i) bty [k₀] :: ks) →
@@ -382,8 +382,8 @@ theorem midEnter_holds (fl : Bool) : MidEnterAt fl := by
 /-- **The expression-step theorem** for the expression match, with every
 part proved (`stepPartsAt`, `midStep_holds`, `midEnter_holds`), at
 either flag. -/
-theorem exprMatch_step_all {fl : Bool} {am vo : Bool} {ps us} [Profiles ps] (hS : SettingAt ⟨fl, vo, false, am⟩ ps us) {E log i S K a' stk' m' e c k a stk m l t'}
-    (hms : MSAt (exprMatchAt fl us) ps us fl i (.stmt S K a' stk' m') (.expr e c k a stk m)) (hinv : InvAt ⟨fl, vo, false, am⟩ ps (.expr e c k a stk m))
+theorem exprMatch_step_all {fl : Bool} {am vo : Bool} {ps us} [Profiles ps] (hS : SettingAt ⟨fl, vo, false, am, false⟩ ps us) {E log i S K a' stk' m' e c k a stk m l t'}
+    (hms : MSAt (exprMatchAt fl us) ps us fl i (.stmt S K a' stk' m') (.expr e c k a stk m)) (hinv : InvAt ⟨fl, vo, false, am, false⟩ ps (.expr e c k a stk m))
     (hnc : NotCall S) (hlr : LcRes (.stmt S K a' stk' m')) (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt fl (exprMatchAt fl us) ps us E i (.expr e c k a stk m, log) l t' ∨
       HandoffAt fl (exprMatchAt fl us) ps us E i (.expr e c k a stk m, log) (.stmt S K a' stk' m') :=
