@@ -69,10 +69,12 @@ progress invariant's facts of the units
 (`Progress.UnitsAt ⟨fl, vo, false, false, false⟩`, of `Typed.checkAt fl · false vo`), the definitions'
 (`DefsOKAt fl`: their parameters' ABI types by `AbiTyRAt fl`, so at
 `true` a floating parameter lowers to its floating IR type), and the
-results' (`RetsOKAt fl`, which holds at either flag, `retsOKAt`). -/
-structure SettingAt (F : Progress.Flags) (ps : List Program) [Profiles ps] (us : List Lc.Unit) : Prop where
+results' (`RetsOKAt fl`, which holds at either flag, `retsOKAt`). The
+units' facts are at `bf` (bit-field designators), `false` by
+construction while the slice refuses bit-fields (`InvAt`). -/
+structure SettingAt (F : Progress.Flags) (ps : List Program) [Profiles ps] (us : List Lc.Unit) (bf : Bool := false) : Prop where
   lower : LowersAt F (Profiles.retained ps) ps us
-  units : Progress.UnitsAt F (srcL ps)
+  units : Progress.UnitsAt F (srcL ps) bf
   defs : DefsOKAt F.fl ps
   rets : RetsOKAt F.fl ps
   objs : ObjsPos ps
@@ -83,7 +85,7 @@ structure SettingAt (F : Progress.Flags) (ps : List Program) [Profiles ps] (us :
   novol : ObjsVolOK ps
 
 /-- `SettingAt` without the floats slice. -/
-abbrev Setting := SettingAt ⟨false, false, false, false, false⟩
+abbrev Setting (ps : List Program) [Profiles ps] (us : List Lc.Unit) : Prop := SettingAt ⟨false, false, false, false, false⟩ ps us
 
 /-- **The ways a statement starts a full expression**, with the code
 the lowering runs for the expression, its use and the C continuation,

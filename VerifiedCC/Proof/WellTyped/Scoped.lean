@@ -331,14 +331,15 @@ theorem scN_of {es : Array LeanCFrontend.Ast.EnumInfo} : ∀ (n : ExprNode) (ty 
     scN_builtin hc (by simpa [Typed.nodeLocals, Typed.exprArrLocals] using hl) (scMem_of args) (scInners args)
   | .var (.global _ _), _, _, _, _, _, _, _ | .intConst _, _, _, _, _, _, _, _ | .floatConst _, _, _, _, _, _, _, _
   | .complexConst .., _, _, _, _, _, _, _ | .stringLit _, _, _, _, _, _, _, _ | .sizeofType .., _, _, _, _, _, _, _
-  | .alignofType .., _, _, _, _, _, _, _ | .bitField .., _, _, _, _, _, _, _
+  | .alignofType .., _, _, _, _, _, _, _
   | .complexPart .., _, _, _, _, _, _, _ | .intPtrAddAssign .., _, _, _, _, _, _, _
   | .compoundLit .., _, _, _, _, _, _, _ | .stmtExpr .., _, _, _, _, _, _, _
   | .atomicFence _, _, _, _, _, _, _, _ | .atomicSignalFence _, _, _, _, _, _, _, _ => fun _ => by simp [scN]
   -- The atomic operations: refused (`ExprNode.forbidden?`).
   | .atomicLoad .., _, _, _, _, _, _, _ | .atomicStore .., _, _, _, _, _, _, _
   | .atomicExchange .., _, _, _, _, _, _, _ | .atomicRMW .., _, _, _, _, _, _, _
-  | .atomicCompareExchange .., _, _, _, _, _, _, _ => by intro hf; simp [Slice.ExprNode.forbidden?] at hf
+  | .atomicCompareExchange .., _, _, _, _, _, _, _ | .bitField .., _, _, _, _, _, _, _ => by
+    intro hf; simp [Slice.ExprNode.forbidden?] at hf
   | .vaArg e, _, _, _, _, _, hl, hc => by
     intro hfo; clear hfo
     simp only [checkNode] at hc

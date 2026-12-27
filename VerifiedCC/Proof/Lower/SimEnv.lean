@@ -576,10 +576,10 @@ theorem funBlocks_step {am mem : Bool}
     obtain ⟨-, -, P, B, -, hg, -⟩ := hinv.sinv
     simp [Progress.GoodSAt, Frontend.Typed.stmt] at hg
   | vlaBoundV =>
-    obtain ⟨-, -, P, B, -, -, -, -, hc, -⟩ := hinv.sinv
+    obtain ⟨-, -, P, B, -, -, -, -, -, hc, -⟩ := hinv.sinv
     exact hc.elim (fun h => absurd h.1 (by simp)) (fun h => nomatch h.1)
   | vlaAllocV =>
-    obtain ⟨-, -, P, B, -, -, -, -, hc, -⟩ := hinv.sinv
+    obtain ⟨-, -, P, B, -, -, -, -, -, hc, -⟩ := hinv.sinv
     exact hc.elim (fun h => h.elim) (fun h => nomatch h.1)
   | alloca _ hb _ hpl =>
     obtain ⟨-, -, -, -, -, he | ⟨-, _, _, hse, -⟩, -⟩ := hinv.sinv
@@ -685,10 +685,10 @@ theorem expAddr_step {am mem : Bool}
     obtain ⟨-, -, P, B, -, hg, -⟩ := hinv.sinv
     simp [Progress.GoodSAt, Frontend.Typed.stmt] at hg
   | vlaBoundV =>
-    obtain ⟨-, -, P, B, -, -, -, -, hc, -⟩ := hinv.sinv
+    obtain ⟨-, -, P, B, -, -, -, -, -, hc, -⟩ := hinv.sinv
     exact hc.elim (fun h => absurd h.1 (by simp)) (fun h => nomatch h.1)
   | vlaAllocV =>
-    obtain ⟨-, -, P, B, -, -, -, -, hc, -⟩ := hinv.sinv
+    obtain ⟨-, -, P, B, -, -, -, -, -, hc, -⟩ := hinv.sinv
     exact hc.elim (fun h => h.elim) (fun h => nomatch h.1)
   | alloca _ hb _ hpl =>
     obtain ⟨-, -, -, -, -, he | ⟨-, _, _, hse, -⟩, -⟩ := hinv.sinv
@@ -998,7 +998,7 @@ object: `GoodCAt .ret` (a return of a result in memory has no call). -/
 theorem pending_retNone {am mem : Bool} {vo : Bool} {L : C.Linked} {m : C.Mem} {f args hist rt e c k a stk}
     (h : Progress.MemOKAt ⟨fl, vo, false, am, mem⟩ L m [] (.pending f args hist rt e c k a :: stk)) : c = .ret → a.resDest = none := by
   obtain ⟨-, -, hf⟩ := h
-  obtain ⟨⟨-, P, B, -, -, -, -, hc, -⟩, -⟩ := hf _ (List.mem_cons_self ..)
+  obtain ⟨⟨-, P, B, -, -, -, -, -, hc, -⟩, -⟩ := hf _ (List.mem_cons_self ..)
   rintro rfl; exact hc
 
 /-- **The innermost external call returns.** C reads the result at the

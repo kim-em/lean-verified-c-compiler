@@ -161,10 +161,10 @@ theorem memGrow_step {am mem : Bool} (hV : ObjsVolOK ps)
     obtain ⟨-, -, P, B, -, hg, -⟩ := hinv.sinv
     simp [Progress.GoodSAt, Frontend.Typed.stmt] at hg
   | vlaBoundV =>
-    obtain ⟨-, -, P, B, -, -, -, -, hc, -⟩ := hinv.sinv
+    obtain ⟨-, -, P, B, -, -, -, -, -, hc, -⟩ := hinv.sinv
     exact hc.elim (fun h => absurd h.1 (by simp)) (fun h => nomatch h.1)
   | vlaAllocV =>
-    obtain ⟨-, -, P, B, -, -, -, -, hc, -⟩ := hinv.sinv
+    obtain ⟨-, -, P, B, -, -, -, -, -, hc, -⟩ := hinv.sinv
     exact hc.elim (fun h => h.elim) (fun h => nomatch h.1)
   | alloca _ hb _ hpl =>
     obtain ⟨-, -, P, B, -, he | ⟨-, E₀, body, hp, -⟩, -⟩ := hinv.sinv
@@ -434,10 +434,10 @@ theorem localTys_step {am mem : Bool} (hV : ObjsVolOK ps)
     · exact .inr ((keyG a (by simp [stActs, frameAct])).of_new rfl rfl fun x b hx => .inl hx)
     · left; simp only [stActs, List.map_cons, frameAct, List.mem_cons]; exact .inr ha₀
   | vlaBoundV =>
-    obtain ⟨-, -, P, B, -, -, -, -, hc, -⟩ := hinv.sinv
+    obtain ⟨-, -, P, B, -, -, -, -, -, hc, -⟩ := hinv.sinv
     exact hc.elim (fun h => absurd h.1 (by simp)) (fun h => nomatch h.1)
   | vlaAllocV =>
-    obtain ⟨-, -, P, B, -, -, -, -, hc, -⟩ := hinv.sinv
+    obtain ⟨-, -, P, B, -, -, -, -, -, hc, -⟩ := hinv.sinv
     exact hc.elim (fun h => h.elim) (fun h => nomatch h.1)
   -- A returning activation with a result object has no internal caller (`InvAt.intRes`).
   | retInternalMem _ hp | retInternalMemMissing _ hp => cases (intRes_none hinv.intRes hinv.typed).symm.trans hp
@@ -469,7 +469,7 @@ theorem InvAt.initWritable {am mem : Bool} {vo fl : Bool} {ps : List Program} [P
     {e : C.RExpr} {b : C.BlockId} {off : Nat} {ty : QualType} {k : C.Cont} {a : C.Act} {stk : List C.Frame} {m : C.Mem}
     (h : InvAt ⟨fl, vo, false, am, mem⟩ ps (.expr e (.init b off ty) k a stk m)) (hvol : ty.quals.volatile = true) :
     ∀ blk, m.blocks b = some blk → ∀ n, blk.WritableBytes off n := by
-  obtain ⟨_, hact, P, _, hP, _, _, _, hgc, _⟩ := h.sinv
+  obtain ⟨_, hact, P, _, hP, _, _, -, _, hgc, _⟩ := h.sinv
   obtain ⟨-, -, x, lv, path, -, hxb, hlv, hsub⟩ := hgc.resolve_right (fun h => nomatch h.1)
   obtain ⟨sym, hdef⟩ := hact.defn
   obtain ⟨hd, hbd⟩ := Progress.funDefIn_mem hP hdef
