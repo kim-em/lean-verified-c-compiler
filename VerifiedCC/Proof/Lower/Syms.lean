@@ -145,7 +145,7 @@ theorem sourceCheckAt_of {F : Progress.Flags} {p : Program} (hr : (sourceRejecti
   simp only [hr, ite_true, ht,
     show Proof.Progress.Scoped.check p = true from hs, Bool.and_self]
 
-theorem sourceCheckAt_true : (sourceCheckAt ⟨true, true, false, false⟩ ·) = sourceCheck := rfl
+theorem sourceCheckAt_true : (sourceCheckAt ⟨true, true, false, false, false⟩ ·) = sourceCheck := rfl
 
 /-- **The lowering of a unit at the flag** `fl` and the flag `vo` of
 volatile lvalues, retaining the declarations `keep` (`Lower.unit`'s,
@@ -161,7 +161,7 @@ def lowerKAt (F : Progress.Flags) (keep : List String) (p : Program) : Except Co
 /-- **The lowering of a unit at the flags** `fl` and `vo`, as the
 compiler lowers it (retaining nothing, `lowerKAt`). At `true` and `true`
 it is `lower` (`lowerAt_true`). -/
-abbrev lowerAt (fl : Bool) (p : Program) (vo : Bool := false) : Except CompileError Lc.Unit := lowerKAt ⟨fl, vo, false, false⟩ [] p
+abbrev lowerAt (fl : Bool) (p : Program) (vo : Bool := false) : Except CompileError Lc.Unit := lowerKAt ⟨fl, vo, false, false, false⟩ [] p
 
 theorem lowerAt_true : (lowerAt true · true) = lower := rfl
 
@@ -203,7 +203,7 @@ theorem LowersFrom.pw {F : Progress.Flags} {R : Nat → List String} :
   | _, _ :: _, _ :: _, .cons h hs => .cons ⟨_, h⟩ (LowersFrom.pw hs)
 
 theorem lowersFrom_of_mapM {fl vo : Bool} {R : Nat → List String} (hR : ∀ u, R u = []) :
-    ∀ {n : Nat} {ps : List Program} {us : List Lc.Unit}, ps.mapM (lowerAt fl · vo) = .ok us → LowersFrom ⟨fl, vo, false, false⟩ R n ps us
+    ∀ {n : Nat} {ps : List Program} {us : List Lc.Unit}, ps.mapM (lowerAt fl · vo) = .ok us → LowersFrom ⟨fl, vo, false, false, false⟩ R n ps us
   | n, ps, us, h => by
     have hpw := forall₂_of_mapM h
     clear h
@@ -212,7 +212,7 @@ theorem lowersFrom_of_mapM {fl vo : Bool} {R : Nat → List String} (hR : ∀ u,
     | cons hab _ ih => exact .cons (by rw [hR]; exact hab) (ih (n + 1))
 
 theorem mapM_of_lowersFrom {fl vo : Bool} {R : Nat → List String} (hR : ∀ u, R u = []) :
-    ∀ {n : Nat} {ps : List Program} {us : List Lc.Unit}, LowersFrom ⟨fl, vo, false, false⟩ R n ps us → ps.mapM (lowerAt fl · vo) = .ok us
+    ∀ {n : Nat} {ps : List Program} {us : List Lc.Unit}, LowersFrom ⟨fl, vo, false, false, false⟩ R n ps us → ps.mapM (lowerAt fl · vo) = .ok us
   | _, [], [], .nil => rfl
   | n, _ :: _, _ :: _, .cons h hs => by
     rw [hR] at h
@@ -220,7 +220,7 @@ theorem mapM_of_lowersFrom {fl vo : Bool} {R : Nat → List String} (hR : ∀ u,
 
 /-- With none retained, the units lower as the compiler lowers them. -/
 theorem lowersAt_iff_mapM {fl vo : Bool} {ps : List Program} {us : List Lc.Unit} :
-    LowersAt ⟨fl, vo, false, false⟩ (fun _ => []) ps us ↔ ps.mapM (lowerAt fl · vo) = .ok us :=
+    LowersAt ⟨fl, vo, false, false, false⟩ (fun _ => []) ps us ↔ ps.mapM (lowerAt fl · vo) = .ok us :=
   ⟨mapM_of_lowersFrom (fun _ => rfl), lowersFrom_of_mapM (fun _ => rfl)⟩
 
 /-- What the intake's decision at the flag accepts: the source
@@ -259,7 +259,7 @@ is `Target.x86_64_linux.name` (`sourceCheckAt_target`), so `lowerFor`'s
 name check never fails at `Target.x86_64_linux` (`lowerFor_x86_64`). -/
 theorem sourceCheck_target {p : Program} (h : sourceCheck p = .ok ()) :
     p.target = Target.x86_64_linux.name :=
-  sourceCheckAt_target (F := ⟨true, true, false, false⟩) h
+  sourceCheckAt_target (F := ⟨true, true, false, false, false⟩) h
 
 /-- `lowerFor` at x86-64 is `lower`: its target check never fails on a
 unit the intake accepts (`sourceCheck_target`). -/
@@ -335,7 +335,7 @@ theorem lowerAt_strs {F : Progress.Flags} {k : List String} {p : Program} {U : L
 /-! ### The literals' globals -/
 
 theorem lower_strings {p : Program} {U : Lc.Unit} (h : lower p = .ok U) : Frontend.Slice.stringsOk p = true :=
-  lowerAt_strings (F := ⟨true, true, false, false⟩) h
+  lowerAt_strings (F := ⟨true, true, false, false, false⟩) h
 
 theorem strGlobal_name (T : Target) (d : StringData) : (Lower.strGlobal T d).name = ⟨d.symbol, true⟩ := rfl
 theorem strGlobal_init (T : Target) (d : StringData) : (Lower.strGlobal T d).init.isSome = true := rfl
@@ -689,7 +689,7 @@ theorem resolve_strAt {T : Target} {pf : Nat → C.Profile} {R : Nat → List St
 theorem resolve_refOf {T : Target} {pf : Nat → C.Profile} {ps : List Program} {us : List Lc.Unit} (h : ps.mapM lower = .ok us)
     {u : Nat} {P : Program} (hP : ps[u]? = some P) {s : String} {l : Linkage} (hl : C.declLinkage P s = some l) :
     Lc.resolve us u (Lower.refOf s l) = ({ target := T, units := ps, profile := pf } : C.Linked).resolve u s :=
-  resolve_refOfAt (F := ⟨true, true, false, false⟩) (lowersFrom_of_mapM (R := fun _ => []) (fun _ => rfl) h) hP hl
+  resolve_refOfAt (F := ⟨true, true, false, false, false⟩) (lowersFrom_of_mapM (R := fun _ => []) (fun _ => rfl) h) hP hl
 
 /-! ### Functions -/
 
@@ -1002,18 +1002,18 @@ theorem decls_protoAt {F : Progress.Flags} {ps : List Program} [Profiles ps] {R 
 theorem funcIn_of_funDefIn {ps : List Program} [Profiles ps] {us : List Lc.Unit} (h : ps.mapM lower = .ok us) {u : Nat}
     {sym : String} {d : FunctionDecl} {body : FunctionBody} (hd : (srcL ps).funDefIn u sym = some (d, body)) :
     ∃ P fn, ps[u]? = some P ∧ Lc.funcIn us u sym = some fn ∧ Lower.func Target.x86_64_linux P.view d body true = .ok fn :=
-  funcIn_of_funDefInAt (F := ⟨true, true, false, false⟩) (lowersFrom_of_mapM (R := fun _ => []) (fun _ => rfl) h) hd
+  funcIn_of_funDefInAt (F := ⟨true, true, false, false, false⟩) (lowersFrom_of_mapM (R := fun _ => []) (fun _ => rfl) h) hd
 
 theorem funDefIn_of_funcIn {ps : List Program} [Profiles ps] {us : List Lc.Unit} (h : ps.mapM lower = .ok us) {u : Nat}
     {sym : String} {fn : Lc.Func} (hf : Lc.funcIn us u sym = some fn) :
     ∃ P d body, ps[u]? = some P ∧ (srcL ps).funDefIn u sym = some (d, body) ∧
       Lower.func Target.x86_64_linux P.view d body true = .ok fn :=
-  funDefIn_of_funcInAt (F := ⟨true, true, false, false⟩) (lowersFrom_of_mapM (R := fun _ => []) (fun _ => rfl) h) hf
+  funDefIn_of_funcInAt (F := ⟨true, true, false, false, false⟩) (lowersFrom_of_mapM (R := fun _ => []) (fun _ => rfl) h) hf
 
 theorem decls_proto {ps : List Program} [Profiles ps] {us : List Lc.Unit} (h : ps.mapM lower = .ok us) (sym : String) :
     ∀ ds ∈ us.map (·.decls), ∀ d ∈ ds, d.name = { name := sym, internal := false } →
       ∃ x ∈ (srcL ps).funDecls ⟨none, sym⟩, (x.2.type.prototyped = true ∨ x.2.type.params = []) ∧
         Lower.sigOf? ((srcL ps).enums x.1) Target.x86_64_linux x.2.type true = some d.sig ∧ d.variadic = Lower.declVariadic x.2.type :=
-  decls_protoAt (F := ⟨true, true, false, false⟩) (lowersFrom_of_mapM (R := fun _ => []) (fun _ => rfl) h) sym
+  decls_protoAt (F := ⟨true, true, false, false, false⟩) (lowersFrom_of_mapM (R := fun _ => []) (fun _ => rfl) h) sym
 
 end VerifiedCC.Proof.Lower
