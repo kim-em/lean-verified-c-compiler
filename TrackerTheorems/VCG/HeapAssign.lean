@@ -625,9 +625,12 @@ end
 
 /-! ### The Reach rules -/
 
-theorem Kept.blocks_congr {K : BlockId → Prop} {m m₁ m₂ : Mem} (h : m₁.blocks = m₂.blocks) (hk : Kept K m m₂) :
-    Kept K m m₁ := by
-  unfold Kept AddrApart at *; rw [h]; exact hk
+theorem Kept.blocks_congr {K : BlockId → Prop} {m m₁ m₂ : Mem} (h : m₁.blocks = m₂.blocks) (hn : m₁.next = m₂.next)
+    (hk : Kept K m m₂) : Kept K m m₁ := by
+  obtain ⟨h₁, h₂, h₃⟩ := hk
+  refine ⟨?_, ?_, hn ▸ h₃⟩
+  · unfold AddrApart at h₁ ⊢; rw [h]; exact h₁
+  · rw [h]; exact h₂
 
 theorem setMem_blocks_congr {m₁ m₂ : Mem} (h : m₁.blocks = m₂.blocks) (b : BlockId) (off : Nat) (bs : List AByte) :
     (setMem m₁ b off bs).blocks = (setMem m₂ b off bs).blocks := by
@@ -652,9 +655,11 @@ theorem reach_assignH (hIK : IKeep I K) (ha : AsgH ⟨L, a⟩ M E lhs rhs b c al
   · intro r m' h
     cases h with
     | src => exact Kept.refl _
-    | node hI' => exact Kept.of_blocks hI'.blocks
-    | pend hI' => exact Kept.of_blocks hI'.blocks
-    | done hI' => exact Kept.blocks_congr (setMem_blocks_congr hI'.blocks b 0 _) (Kept.setMem hK _ _)
+    | node hI' => exact Kept.of_blocks hI'.blocks (Nat.le_of_eq hI'.next.symm)
+    | pend hI' => exact Kept.of_blocks hI'.blocks (Nat.le_of_eq hI'.next.symm)
+    | done hI' =>
+      exact Kept.blocks_congr (setMem_blocks_congr hI'.blocks b 0 _) (by rw [setMem_next, setMem_next, hI'.next])
+        (Kept.setMem hK _ _)
   · intro r m' h hd; exact step_ASH_exists ha h hd
   · intro r m' h hd l st hs; exact step_ASH ha h hd hc hs
   · intro r m' h hd hI'

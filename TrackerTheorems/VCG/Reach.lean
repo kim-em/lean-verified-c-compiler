@@ -62,12 +62,14 @@ either not protected, with no address before (new, or one of `m`'s with
 none) and an address apart from the protected blocks' (`AddrApart`; a
 block revealed, or none), or one of `m`'s at the same address, with the
 same contents if protected; and every block of `m` is still a block of
-`m'` (blocks are never removed, only freed). -/
-def Kept (K : BlockId → Prop) (m m' : Mem) : Prop :=
-  (∀ b blk', m'.blocks b = some blk' →
+`m'` (blocks are never removed, only freed); and `m'`'s next block id is
+at least `m`'s. -/
+structure Kept (K : BlockId → Prop) (m m' : Mem) : Prop where
+  new_or_old : ∀ b blk', m'.blocks b = some blk' →
     (¬ K b ∧ AddrApart K m' blk'.addr ∧ (m.blocks b = none ∨ ∃ blk, m.blocks b = some blk ∧ blk.addr = none)) ∨
-    ∃ blk, m.blocks b = some blk ∧ blk'.addr = blk.addr ∧ (K b → blk'.contents = blk.contents)) ∧
-  (∀ b blk, m.blocks b = some blk → ∃ blk', m'.blocks b = some blk')
+    ∃ blk, m.blocks b = some blk ∧ blk'.addr = blk.addr ∧ (K b → blk'.contents = blk.contents)
+  old : ∀ b blk, m.blocks b = some blk → ∃ blk', m'.blocks b = some blk'
+  next_le : m.next ≤ m'.next
 
 /-- **`I` is kept by every change of memory that keeps `K`** (`Kept`), the
 trace and the rest of the state aside. -/
@@ -79,7 +81,7 @@ namespace Kept
 variable {K : BlockId → Prop}
 
 theorem refl (m : Mem) : Kept K m m :=
-  ⟨fun _ blk h => .inr ⟨blk, h, rfl, fun _ => rfl⟩, fun _ blk h => ⟨blk, h⟩⟩
+  ⟨fun _ blk h => .inr ⟨blk, h, rfl, fun _ => rfl⟩, fun _ blk h => ⟨blk, h⟩, Nat.le_refl _⟩
 
 /-- A protected block of `m'` is one of `m`'s, at the same address. -/
 theorem protected_old {m m' : Mem} (h : Kept K m m') {b : BlockId} {blk' : Block} (hk : K b)
@@ -89,7 +91,7 @@ theorem protected_old {m m' : Mem} (h : Kept K m m') {b : BlockId} {blk' : Block
   · exact ⟨blk, hb', ha, hc hk⟩
 
 theorem trans {m₁ m₂ m₃ : Mem} (h₁ : Kept K m₁ m₂) (h₂ : Kept K m₂ m₃) : Kept K m₁ m₃ := by
-  refine ⟨fun b blk₃ hb₃ => ?_, fun b blk hb => ?_⟩
+  refine ⟨fun b blk₃ hb₃ => ?_, fun b blk hb => ?_, Nat.le_trans h₁.next_le h₂.next_le⟩
   · rcases h₂.1 b blk₃ hb₃ with ⟨hk, hap, hn⟩ | ⟨blk₂, hb₂, ha₂, hc₂⟩
     · refine .inl ⟨hk, hap, ?_⟩
       rcases hn with hn | ⟨blk₂, hb₂, ha₂⟩
@@ -112,7 +114,7 @@ theorem trans {m₁ m₂ m₃ : Mem} (h₁ : Kept K m₁ m₂) (h₂ : Kept K m�
 if it is protected. -/
 theorem update {m : Mem} {b : BlockId} {blk blk' : Block} (hb : m.blocks b = some blk) (ha : blk'.addr = blk.addr)
     (hc : K b → blk'.contents = blk.contents) : Kept K m (m.update b blk') := by
-  refine ⟨fun b' blk'' h => ?_, fun b' blk₀ h => ?_⟩
+  refine ⟨fun b' blk'' h => ?_, fun b' blk₀ h => ?_, Nat.le_refl _⟩
   · simp only [Mem.update] at h
     split at h
     · next e => subst e; cases h; exact .inr ⟨blk, hb, ha, hc⟩
@@ -139,7 +141,7 @@ theorem storeMem {m : Mem} {b : BlockId} (hk : ¬ K b) (n : Nat) (v : Int) :
 of `m`'s. -/
 theorem alloc {m : Mem} (hk : ¬ K m.next) (hf : m.blocks m.next = none) (size align : Nat) (ty : DeclTy)
     (kd : BlockKind) (o : Owner) (rl : Bool) : Kept K m (m.alloc size align ty kd o rl).1 := by
-  refine ⟨fun b blk' h => ?_, fun b blk₀ h => ?_⟩
+  refine ⟨fun b blk' h => ?_, fun b blk₀ h => ?_, by simp only [Mem.alloc, Mem.update]; exact Nat.le_succ _⟩
   · simp only [Mem.alloc, Mem.update] at h
     split at h
     · next e => subst e; cases h; exact .inl ⟨hk, (fun a ha => by cases ha), .inl hf⟩
@@ -151,7 +153,7 @@ theorem alloc {m : Mem} (hk : ¬ K m.next) (hf : m.blocks m.next = none) (size a
 
 /-- A block freed. -/
 theorem free {m : Mem} {b : BlockId} {blk : Block} (hb : m.blocks b = some blk) : Kept K m (m.free b blk) := by
-  refine ⟨fun b' blk' h => ?_, fun b' blk₀ h => ?_⟩
+  refine ⟨fun b' blk' h => ?_, fun b' blk₀ h => ?_, Nat.le_refl _⟩
   · simp only [Mem.free, Mem.update] at h
     split at h
     · next e => subst e; cases h; exact .inr ⟨blk, hb, rfl, fun _ => rfl⟩
