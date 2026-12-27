@@ -121,7 +121,7 @@ theorem not_lit_typed (h : NodeTypedAt Y fl vla vol am n ty) : ∀ x st, n ≠ .
 callee (`nodeTyped_not_uncovered`), or the right operand of a structure
 or union assignment (`AggSrcT`), an lvalue conversion. -/
 theorem srcT_not_uncovered {am : Bool} {vo : Bool} (h : SrcTAt Y ⟨fl, vo, false, am⟩ (.mk n ty c l)) (hu : Uncovered n) : False := by
-  rcases h with h | h | h | ⟨_, _, _, _, _, _, _, _, he, -⟩
+  rcases h with h | h | h | ⟨_, _, _, _, _, _, _, _, he, -⟩ | ⟨⟨⟩, -⟩
   · exact typed_not_uncovered h hu
   · exact lvalue_not_uncovered h hu
   · exact callee_not_uncovered h hu
