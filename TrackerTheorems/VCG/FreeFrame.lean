@@ -19,8 +19,7 @@ on the heap mode's frame (`FrB true`), its variables statics of the unit.
   its entry memory with `b` dead too (`freeEntry`): what the caller later
   sees includes the free.
 * `FrB.freeRet_ge`: the same for a block of the environment's heap at
-  or above the entry memory's `next` (one the frame's run allocated), its
-  entry memory as it was (`ChainB.free_ge`, `ChainB.update_heap_ge`).
+  or above the entry memory's `next`, its entry memory as it was (`ChainB.free_ge`, `ChainB.update_heap_ge`).
 * `reach_vcg_freeStmt`: the statement `free(e);` for `e`'s value `q` a
   pointer to the start of a live block of the environment's heap
   (`HeapPtr`, `HeapLive`, live in the trace) below the entry memory's
@@ -104,11 +103,13 @@ theorem ChainB.update_lt {m M : Mem} {sc : List (BlockId × Nat)} (h : ChainB tr
       (ih (by rw [hp.next]; exact Nat.lt_of_lt_of_le hP (Nat.le_add_right _ _)))
     rwa [e] at this
 
-/-! ### A block of the environment's heap above the entry memory replaced -/
+/-! ### A block of the environment's heap at or above the entry memory's `next` replaced -/
 
-/-- **A block of the environment's heap at or above `m.next` replaced** at
-the end of a link: `KeepsH` asks of such a block only that it is the
-environment heap's or dead (and private), and the new one is the heap's. -/
+/-- **The block `b` of the end memory, `m.next ≤ b < M.next`, set to a
+block of the environment's heap** (`EnvHeap`), whatever was there before:
+`KeepsH` asks of a block in that range only that it is the environment
+heap's, or dead with a death before the clock (`dead`) and private
+(`priv`), and the new one is the heap's. -/
 theorem KeepsH.update_heap_ge {m M : Mem} (h : KeepsH m M) {b : BlockId} (hb : m.next ≤ b) (hbM : b < M.next)
     {blk : Block} (he : EnvHeap blk) : KeepsH m (M.update b blk) where
   next_le := h.next_le
@@ -134,9 +135,11 @@ theorem KeepsH.update_heap_ge {m M : Mem} (h : KeepsH m M) {b : BlockId} (hb : m
 
 /-- **A shared block of the chain's end memory at or above the chain's
 entry memory's `next`, replaced by a block of the environment's heap**:
-it is no open scope's block (those are private, `ChainB.live`), so it lies
-in a link between scopes, and the chain holds with that link's memories,
-and every later one, replaced too (`ChainB.update_lt`). -/
+it is no open scope's block (those are private, `Pushed.new`), so it lies
+in a link before the first scope, between two, or after the last. The
+chain holds with the memories from that link's output on replaced too
+(`KeepsH.update_heap_ge` at that output, `Pushed.update_lt` and
+`ChainB.update_lt` after it). -/
 theorem ChainB.update_heap_ge {m M : Mem} {sc : List (BlockId × Nat)} (h : ChainB true m sc M) {b : BlockId}
     (hb : m.next ≤ b) (hbM : b < M.next) (hsh : ∃ blk₀, M.blocks b = some blk₀ ∧ blk₀.shared = true)
     {blk : Block} (he : EnvHeap blk) : ChainB true m sc (M.update b blk) := by
@@ -223,11 +226,11 @@ theorem FrB.freeRet (hF : FrB true L m₀ A S M) {hh : Nat} {c : ExtCall} {x : B
 entry memory's `next`** (the block dead, as `free` leaves it): the chain
 holds, its entry memory as it was.
 
-Such a block was created after this frame's entry (it is at or above the
-entry memory's `next`). So no caller's `KeepsOn` protects it: the caller's
-footprint and protected blocks are all below that `next`, and `KeepsOn`
-asks of a block at or above it only that it is dead or the environment
-heap's, which the freed block is. -/
+The block is at or above the entry memory's `next`, so it was created
+after this frame's entry. A caller's `KeepsOn` over this frame's call,
+from that entry memory, asks nothing of it through `old` or `shape`: those
+apply below their input's `next`. At or above it, `KeepsOn` asks only
+`dead` and `priv`, which the freed block meets through `EnvHeap`. -/
 theorem ChainB.free_ge {m M : Mem} {sc : List (BlockId × Nat)} (h : ChainB true m sc M) {b : BlockId}
     (hb : m.next ≤ b) {blk : Block} (hbM : M.blocks b = some blk) (he : EnvHeap blk) :
     ChainB true m sc (M.update b (freedBlk M blk)) := by

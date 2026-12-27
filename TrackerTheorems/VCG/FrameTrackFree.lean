@@ -24,8 +24,9 @@ life over the tracked frame is the second part of this file:
 
 * `FrT.mallocRet`: after a `malloc` return (`MallocRet`, `n ≠ 0`) the
   tracked frame tracks the new block, the ghost the memory after the call.
-* `FrT.freeRet_ge`: after `free(p)` of a tracked block (`FrB.freeRet_ge`),
-  the frame tracks the others, its entry memory as it was.
+* `FrT.freeRet_ge`: after `free(p)` of a tracked block of the
+  environment's heap (`FrB.freeRet_ge`), the frame tracks the others, its
+  entry memory as it was.
 * `reach_vcgT_freeTrackedStmt`: the statement `free(e);` of a tracked
   block.
 -/
@@ -113,8 +114,8 @@ theorem FrT.mallocRet (h : FrT true L m₀ A S M G T) {hh : Nat} {c : ExtCall} {
     · simp [hb]
     · rw [hold' t ht]; exact h.some t ht
 
-/-- **`free(p)` of a tracked block** `t` (`FreeRet`, `x ≠ 0`, `t` of the
-environment's heap), the memory after it sound: the frame tracks the
+/-- **`free(p)` of a tracked block of the environment's heap** `t`
+(`FreeRet`, `x ≠ 0`, `HeapBlock M t`), the memory after it sound: the frame tracks the
 others, its entry memory as it was (`FrB.freeRet_ge`). -/
 theorem FrT.freeRet_ge (h : FrT true L m₀ A S M G T) {t : BlockId} (ht : t ∈ T) (hhb : HeapBlock M t)
     {hh : Nat} {c : ExtCall} {x : BitVec 64} {M' : Mem} (hret : FreeRet M hh c x t M') (hx : x ≠ 0)
