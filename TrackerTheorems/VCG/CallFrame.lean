@@ -12,7 +12,7 @@ import TrackerTheorems.VCG.HeapIte
 # The frame across an internal call
 
 A call's effect on the caller's memory is `KeepsOn M M' bs cs`
-(`Logic/KeepsOn.lean`, v16's `CallFrame`): only the blocks `bs` are
+(`Logic/KeepsOn.lean`, v17's `CallFrame`): only the blocks `bs` are
 written, and those stay the same objects; the new blocks are the
 environment's heap or dead and private. After such a call the caller's
 frame holds again (`FrB.overwrite`): its ghost memories are overlaid with
@@ -49,6 +49,8 @@ theorem KeepsOn.of_keepsH {m M : Mem} (h : KeepsH m M) : KeepsOn m M [] [] where
   clock_le := h.clock_le
   ambNext_le := h.ambNext_le
   choice i v hv := by rw [h.choice.1]; exact hv
+  rep i j e := by rw [h.choice.2]; exact e
+  choiceKept i c e := by simp only [Mem.choiceOf, h.choice.1, h.choice.2]; exact e
   cons := by
     have e := congrArg Mem.constraints h.rest; simp only [keepRest] at e; simp [e]
   rest := by
@@ -101,6 +103,8 @@ theorem KeepsOn.setMem_left {m M : Mem} {b : BlockId} {off : Nat} {bs : List ABy
       clock_le := h.clock_le
       ambNext_le := h.ambNext_le
       choice := h.choice
+      rep := h.rep
+      choiceKept := h.choiceKept
       cons := h.cons
       rest := by have e := h.rest; cases m; cases M; simp_all [callRest, Mem.update] }
   · exact {
@@ -112,7 +116,7 @@ theorem KeepsOn.setMem_left {m M : Mem} {b : BlockId} {off : Nat} {bs : List ABy
         · have e : b' = b := by simpa [hx] using hm
           subst e; rw [h.old b' hb' hx]; rename_i hn; rw [hn]; rfl
       dead := h.dead, priv := h.priv, fresh := h.fresh, clock_le := h.clock_le, ambNext_le := h.ambNext_le
-      choice := h.choice, cons := h.cons, rest := h.rest }
+      choice := h.choice, rep := h.rep, choiceKept := h.choiceKept, cons := h.cons, rest := h.rest }
 
 /-- Two block shapes in a row are one. -/
 theorem BlkShape.trans {a b c : Option Block} (h₁ : BlkShape a b) (h₂ : BlkShape b c) : BlkShape a c := by
@@ -174,6 +178,8 @@ theorem KeepsOn.trans {m M₁ M₂ : Mem} {bs₁ bs₂ : List BlockId} {cs₁ cs
   clock_le := Nat.le_trans h₁.clock_le h₂.clock_le
   ambNext_le := Nat.le_trans h₁.ambNext_le h₂.ambNext_le
   choice i v e := h₂.choice i v (h₁.choice i v e)
+  rep i j e := h₂.rep i j (h₁.rep i j e)
+  choiceKept i c e := h₂.choiceKept i c (h₁.choiceKept i c e)
   cons := by rw [h₂.cons, h₁.cons, List.append_assoc]
   rest := by rw [← callRest_callRest m M₁ M₂, h₂.rest, h₁.rest]
 
@@ -353,6 +359,37 @@ theorem _root_.VerifiedCC.Logic.Mem.Fresh.commit {m : Mem} (h : Mem.Fresh m) (q 
     Mem.Fresh (m.commit q s) := by
   rw [commit_eq]; exact h.setChoice _
 
+/-- The `KeepsOn` half of `FrB.overwrite_keepOn`: the overlay of a callee's
+memory on the frame's entry memory keeps it on the callee's footprint, for an
+entry memory with no block at or above its `next` (`Mem.Fresh m₀`). -/
+theorem FrB.keepOn_overlay (hF : FrB true L m₀ A S M) {M' : Mem} {bs : List BlockId} {cs : List PlaceCon}
+    (hC : KeepsOn M M' bs cs) (hf₀ : Mem.Fresh m₀) : KeepsOn m₀ (overlay m₀ M' bs cs) bs cs := by
+  have hch := hF.base.chain.choice
+  have hlt : ∀ b, b < m₀.next → M.blocks b = m₀.blocks b := fun b h => hF.base.chain.blocks_lt h
+  have hab : ∀ b, m₀.next ≤ b → (overlay m₀ M' bs cs).blocks b = none := hf₀.overlay bs cs
+  exact {
+    next_le := Nat.le_refl _
+    old := fun b _ hn => overlay_blocks_of_not fun h => hn h.1
+    shape := fun b hm hb' => by
+      rw [overlay_blocks_of_mem hm hb', ← hlt b hb']
+      exact hC.shape b hm (Nat.lt_of_lt_of_le hb' hF.base.chain.next_le)
+    dead := fun b blk h e => by rw [hab b h] at e; cases e
+    priv := fun b blk h e => by rw [hab b h] at e; cases e
+    fresh := fun b h => hab b h
+    clock_le := Nat.le_refl _
+    ambNext_le := Nat.le_refl _
+    choice := fun i v e => by
+      show M'.ambChoice i = some v
+      exact hC.choice i v (by rw [hch.1]; exact e)
+    rep := fun i j e => by
+      show M'.ambRep i = M'.ambRep j
+      exact hC.rep i j (by rw [hch.2]; exact e)
+    choiceKept := fun i c e => by
+      show M'.ambChoice (M'.ambRep i) = some c
+      exact hC.choiceKept i c (by simp only [Mem.choiceOf, hch.1, hch.2]; exact e)
+    cons := rfl
+    rest := by cases m₀; rfl }
+
 /-- **`FrB.overwrite_keep` with the moved entry memory's relation**: the
 new entry memory `m₁` (the overlay) is `KeepsOn` of the old one for the
 same footprint, so a postcondition stating `KeepsOn` of a whole body (v16's
@@ -365,26 +402,8 @@ theorem FrB.overwrite_keepOn (hF : FrB true L m₀ A S M) {M' : Mem} {bs : List 
     (hC : KeepsOn M M' bs cs) (hd : ∀ s ∈ flat S, s.b ∉ bs) (hok : MemOK M') (hf₀ : Mem.Fresh m₀) :
     ∃ m₁ : Mem, m₁.next = m₀.next ∧ (∀ b, b ∉ bs → m₁.blocks b = m₀.blocks b) ∧ KeepsOn m₀ m₁ bs cs ∧
       FrB true L m₁ A S M' := by
-  have hch := hF.base.chain.choice
-  have hlt : ∀ b, b < m₀.next → M.blocks b = m₀.blocks b := fun b h => hF.base.chain.blocks_lt h
   refine ⟨overlay m₀ M' bs cs, rfl, fun b hb => overlay_blocks_of_not fun h => hb h.1, ?_, ?_⟩
-  · have hab : ∀ b, m₀.next ≤ b → (overlay m₀ M' bs cs).blocks b = none := hf₀.overlay bs cs
-    exact {
-      next_le := Nat.le_refl _
-      old := fun b _ hn => overlay_blocks_of_not fun h => hn h.1
-      shape := fun b hm hb' => by
-        rw [overlay_blocks_of_mem hm hb', ← hlt b hb']
-        exact hC.shape b hm (Nat.lt_of_lt_of_le hb' hF.base.chain.next_le)
-      dead := fun b blk h e => by rw [hab b h] at e; cases e
-      priv := fun b blk h e => by rw [hab b h] at e; cases e
-      fresh := fun b h => hab b h
-      clock_le := Nat.le_refl _
-      ambNext_le := Nat.le_refl _
-      choice := fun i v e => by
-        show M'.ambChoice i = some v
-        exact hC.choice i v (by rw [hch.1]; exact e)
-      cons := rfl
-      rest := by cases m₀; rfl }
+  · exact hF.keepOn_overlay hC hf₀
   · have h := hF.overwrite hC hok
     rwa [forget_of_disjoint hd] at h
 
@@ -509,7 +528,8 @@ theorem reach_vcg_asgCallG (hF : FrB true L m₀ A S M) {x : String} {s : Slot} 
 `reach_asgCallGStmt`. The callee's postcondition gives `KeepsOn M M' bs cs`
 (`hPK`), so the slot's cell survives the call (`FrB.slot_overwrite`), and
 the continuation gets the frame over the overlay, the written blocks
-forgotten and `x` holding the result, wrapped to its cell. -/
+forgotten and `x` holding the result, wrapped to its cell, and the return
+memory's `MemOK` (from `reach_asgCallGStmt`, for `FrB.overwrite_keepOn`). -/
 theorem reach_vcg_asgCallGStmt (hF : FrB true L m₀ A S M) {x : String} {s : Slot} (hl : look S x = some s)
     {n : Nat} {sg : Bool} {al : Nat} (hlay : s.lay = .int n sg al) {t : QualType} (hlo : LayOK L A t (.int n sg al))
     {lx : SrcPos} {tyg : QualType} {catg : ValueCat} {lg loc : SrcPos} (hS : OpenSpec L E I W u d b Pre Post) (hstk : Internal stk)
@@ -519,7 +539,7 @@ theorem reach_vcg_asgCallGStmt (hF : FrB true L m₀ A S M) {x : String} {s : Sl
     (hpre : Pre log vs M) (hint : ∀ w log' M', Post log vs M w log' M' → ∃ z : Int, w = .int z)
     (hfs : FnG ⟨L, A⟩ M bg f (.src f)) (hv : argVals ⟨L, A⟩ M es.toList = some vs)
     (bs : List BlockId) (hPK : ∀ w log' M', Post log vs M w log' M' → ∃ cs, KeepsOn M M' bs cs)
-    (h : ∀ (z : Int) log' M' cs, Post log vs M (.int z) log' M' → KeepsOn M M' bs cs →
+    (h : ∀ (z : Int) log' M' cs, Post log vs M (.int z) log' M' → KeepsOn M M' bs cs → MemOK M' →
       FrB true L (overlay m₀ M' bs cs) A (upd (forget S bs) x (.int (wrapInt sg n z))) (storeMem M' s.b n z) →
       I (.stmt .null k A stk (storeMem M' s.b n z), log') →
       Reach (openLTS L E) I W Q (.stmt .null k A stk (storeMem M' s.b n z), log')) :
@@ -546,7 +566,7 @@ theorem reach_vcg_asgCallGStmt (hF : FrB true L m₀ A S M) {x : String} {s : Sl
     have hl' : look (forget S bs) x = some (forgetSlot bs s) := by rw [look_forget, hl]; rfl
     have := (hF.overwrite hC hok).store hl' (show (forgetSlot bs s).lay = .int n sg al by simpa using hlay) z
     simp only [forgetSlot_b] at this
-    exact h z log' M' cs hpo hC this hI'
+    exact h z log' M' cs hpo hC hok this hI'
 
 end
 
