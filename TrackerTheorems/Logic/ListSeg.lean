@@ -202,7 +202,7 @@ theorem LSeg.keepsP {p q : Ptr} {ns : List (BlockId × Int)} (h : LSeg N m p ns 
 /-- **`m'` is `m` with writes into the blocks `bs`** (module documentation). -/
 inductive WrAt (bs : List BlockId) (m : Mem) : Mem → Prop
   | refl : WrAt bs m m
-  | set {m' b off bytes} : WrAt bs m m' → b ∈ bs → WrAt bs m (setMem m' b off bytes)
+  | set {m' b off bytes} : WrAt bs m m' → b ∈ bs → AmbJoin m' (BytesAmb bytes) → WrAt bs m (setMem m' b off bytes)
 
 namespace WrAt
 
@@ -211,39 +211,39 @@ variable {bs : List BlockId}
 theorem trans {m'' : Mem} (h₁ : WrAt bs m m') (h₂ : WrAt bs m' m'') : WrAt bs m m'' := by
   induction h₂ with
   | refl => exact h₁
-  | set _ hb ih => exact .set ih hb
+  | set _ hb hj ih => exact .set ih hb hj
 
 theorem next (h : WrAt bs m m') : m'.next = m.next := by
   induction h with
   | refl => rfl
-  | set _ _ ih => rw [setMem_next, ih]
+  | set _ _ _ ih => rw [setMem_next, ih]
 
 theorem clock (h : WrAt bs m m') : m'.clock = m.clock := by
   induction h with
   | refl => rfl
-  | set _ _ ih => rw [setMem_clock, ih]
+  | set _ _ _ ih => rw [setMem_clock, ih]
 
 theorem extCalls (h : WrAt bs m m') : m'.extCalls = m.extCalls := by
   induction h with
   | refl => rfl
-  | set _ _ ih => rw [setMem_extCalls, ih]
+  | set _ _ _ ih => rw [setMem_extCalls, ih]
 
 theorem blocks_not_mem (h : WrAt bs m m') {b : BlockId} (hb : b ∉ bs) : m'.blocks b = m.blocks b := by
   induction h with
   | refl => rfl
-  | set _ hb' ih => rw [setMem_blocks_ne (fun e => hb (by rw [e]; exact hb')), ih]
+  | set _ hb' _ ih => rw [setMem_blocks_ne (fun e => hb (by rw [e]; exact hb')), ih]
 
 theorem fresh (h : WrAt bs m m') (hf : Mem.Fresh m) : Mem.Fresh m' := by
   induction h with
   | refl => exact hf
-  | set _ _ ih => exact fresh_setMem ih _ _ _
+  | set _ _ _ ih => exact fresh_setMem ih _ _ _
 
 /-- The writes change only the blocks' bytes. -/
 theorem flags (h : WrAt bs m m') {b : BlockId} {blk : Block} (hb : m.blocks b = some blk) :
     ∃ blk', m'.blocks b = some blk' ∧ { blk' with contents := blk.contents } = blk := by
   induction h with
   | refl => exact ⟨blk, hb, rfl⟩
-  | @set m'' b' off bytes _ _ ih =>
+  | @set m'' b' off bytes _ _ _ ih =>
     obtain ⟨blk', hb', he⟩ := ih
     by_cases e : b = b'
     · subst e; refine ⟨_, setMem_blocks_self hb', ?_⟩; rw [← he]; rfl
@@ -252,7 +252,7 @@ theorem flags (h : WrAt bs m m') {b : BlockId} {blk : Block} (hb : m.blocks b = 
 theorem none_of (h : WrAt bs m m') {b : BlockId} (hm : m.blocks b = none) : m'.blocks b = none := by
   induction h with
   | refl => exact hm
-  | set _ _ ih => exact setMem_none ih
+  | set _ _ _ ih => exact setMem_none ih
 
 /-- The blocks stay private. -/
 theorem shared (h : WrAt bs m m') (hs : ∀ b ∈ bs, ∀ blk, m.blocks b = some blk → blk.shared = false) :
@@ -271,7 +271,7 @@ theorem memOK (h : WrAt bs m m') (hok : MemOK m) (hs : ∀ b ∈ bs, ∀ blk, m.
     MemOK m' := by
   induction h with
   | refl => exact hok
-  | @set m'' b off bytes h' hb ih => exact ih.setMem (h'.shared hs b hb) off bytes
+  | @set m'' b off bytes h' hb hj ih => exact ih.setMem (h'.shared hs b hb) off bytes hj
 
 /-- A node stays one. -/
 theorem nodeBlk (h : WrAt bs m m') {b : BlockId} (hn : NodeBlk N m b) : NodeBlk N m' b := by
