@@ -7,6 +7,8 @@ import TrackerTheorems.VCG.CompoundLt
 import TrackerTheorems.VCG.ReachIncAsg
 import TrackerTheorems.VCG.ReachPtrCompound
 import VerifiedCCLogic.AssignPreInc
+import TrackerTheorems.VCG.RdAsgCmp
+import TrackerTheorems.VCG.PermsetRules
 
 /-!
 # Stores into the environment's heap through an index or a pointer step
@@ -60,6 +62,39 @@ section
 variable {L : Linked} {heap : Bool} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop}
   {log : List Event} {m₀ : Mem} {A : Act} {Sc : List Scope} {M : Mem} {k : Cont} {stk : List Frame}
 
+/-! ### The stored bytes join the memory -/
+
+/-- **An assignment's bytes join the memory after `I`'s store**: an
+integer's hold no fragment; a pointer `R` evaluates to agrees across
+`I`'s store (`IAS.OK.agR`), so it is held there (`ptrVal_held`). -/
+theorem _root_.VerifiedCC.Logic.IAS.OK.ambJoin {a : Act} {S : IAS} (hS : S.OK L a M) (hok : MemOK (S.mS L.target M)) :
+    AmbJoin (S.mS L.target M) (BytesAmb S.bs) := by
+  have he := hS.enc
+  rcases hS.val with ⟨n, sg, v, hc, hw, -, -⟩ | ⟨q, hc, hw, -, hq⟩
+  · rw [hc, hw] at he; simp only [Mem.encode, Option.some.injEq] at he; rw [← he]
+    exact AmbJoin.noFrag (by simp)
+  · rw [hc, hw] at he; simp only [Mem.encode, Option.some.injEq] at he; rw [← he]
+    have hq' : ptrVal ⟨L, a⟩ (S.mS L.target M) S.R = some q := by rw [(hS.agR _ .refl).2.1, hq]
+    exact hok.ambJoin_ptr (ptrVal_held _ hq')
+
+/-- **The same for `*I = R`**, after `I`'s store (`PAS.OK.agR`). -/
+theorem _root_.VerifiedCC.Logic.PAS.OK.ambJoin {a : Act} {S : PAS} (hS : S.OK L a M) (hok : MemOK (S.mS M)) :
+    AmbJoin (S.mS M) (BytesAmb S.bs) := by
+  have he := hS.enc
+  rcases hS.val with ⟨n, sg, v, hc, hw, -, -⟩ | ⟨q, hc, hw, -, hq⟩
+  · rw [hc, hw] at he; simp only [Mem.encode, Option.some.injEq] at he; rw [← he]
+    exact AmbJoin.noFrag (by simp)
+  · rw [hc, hw] at he; simp only [Mem.encode, Option.some.injEq] at he; rw [← he]
+    have hq' : ptrVal ⟨L, a⟩ (S.mS M) S.R = some q := by rw [(hS.agR _ .refl).2.1, hq]
+    exact hok.ambJoin_ptr (ptrVal_held _ hq')
+
+/-- **`I`'s new pointer is a block pointer** (`addPtr_blk`), so its
+fragments join any memory. -/
+theorem _root_.VerifiedCC.Logic.PAS.OK.ambJoin_q' {a : Act} {S : PAS} (hS : S.OK L a M) {M' : Mem} :
+    AmbJoin M' (BytesAmb (ptrFrags S.q')) := by
+  obtain ⟨b, o, sb, e⟩ := addPtr_blk hS.inc.add
+  rw [e]; exact AmbJoin.blkFrags
+
 /-! ### `*(O ± I) = R;`, `I` an integer increment -/
 
 /-- **`*(O ± I) = R;` into a block of the environment's heap**
@@ -72,8 +107,7 @@ the entry memory when the block is not there, as when it was allocated
 after the frame's entry). -/
 theorem reach_vcg_asgIncHeap (hIK : IKeep I K) (hF : FrB heap L m₀ A Sc M) {S : IAS} (hS : S.OK L A M)
     {x : String} {s : Slot} (hl : look Sc x = some s) (hlay : s.lay = .int S.n S.s S.al) (hbx : S.bx = s.b)
-    (hh : HeapBlock M S.bo) (hst : StoreOK (S.mS L.target M) S.bo S.bs)
-    (hbs : AmbJoin (S.mS L.target M) (BytesAmb S.bs)) (hKo : ¬ K S.bo) (hK : ∀ b, K b → b < m₀.next)
+    (hh : HeapBlock M S.bo) (hst : StoreOK (S.mS L.target M) S.bo S.bs) (hKo : ¬ K S.bo) (hK : ∀ b, K b → b < m₀.next)
     (hI : I (.stmt (.expr S.A) k A stk M, log))
     (h : FrB heap L (VerifiedCC.Logic.setMem m₀ S.bo S.off S.bs) A (upd Sc x (.int (wrapInt S.s S.n (S.wI L.target))))
         (VerifiedCC.Logic.setMem (S.mS L.target M) S.bo S.off S.bs) →
@@ -86,7 +120,7 @@ theorem reach_vcg_asgIncHeap (hIK : IKeep I K) (hF : FrB heap L m₀ A Sc M) {S 
   have hh₁ : HeapBlock (S.mS L.target M) S.bo := by
     simpa [IAS.mS] using hh.storeMem_ne hS.ne S.n (S.wI L.target)
   exact reach_asgIncStmt hIK hS (hbx ▸ hF.notK hK hl) hKo hI
-    (h (hF₁.setMemAt hst (hF₁.heap_notSlot hh₁) S.off hbs) (by simpa using hK))
+    (h (hF₁.setMemAt hst (hF₁.heap_notSlot hh₁) S.off (hS.ambJoin hF₁.base.ok)) (by simpa using hK))
 
 /-! ### `lhs op= rhs;` -/
 
@@ -178,8 +212,7 @@ and the entry memory (a no-op on the entry memory when the block is not
 there). -/
 theorem reach_vcg_asgPIncHeap (hIK : IKeep I K) (hF : FrB heap L m₀ A Sc M) {S : PAS} (hS : S.OK L A M)
     {x : String} {s : Slot} (hl : look Sc x = some s) (hlay : s.lay = .ptr) (hbx : S.bx = s.b)
-    (hq : AmbJoin M (BytesAmb (ptrFrags S.q'))) (hh : HeapBlock M S.bo) (hst : StoreOK (S.mS M) S.bo S.bs)
-    (hbs : AmbJoin (S.mS M) (BytesAmb S.bs)) (hKo : ¬ K S.bo) (hK : ∀ b, K b → b < m₀.next)
+    (hh : HeapBlock M S.bo) (hst : StoreOK (S.mS M) S.bo S.bs) (hKo : ¬ K S.bo) (hK : ∀ b, K b → b < m₀.next)
     (hI : I (.stmt (.expr S.A) k A stk M, log))
     (h : FrB heap L (VerifiedCC.Logic.setMem m₀ S.bo S.off S.bs) A (upd Sc x (.ptr S.q'))
         (VerifiedCC.Logic.setMem (S.mS M) S.bo S.off S.bs) →
@@ -188,10 +221,10 @@ theorem reach_vcg_asgPIncHeap (hIK : IKeep I K) (hF : FrB heap L m₀ A Sc M) {S
       Reach (openLTS L E) I W Q (.stmt .null k A stk (VerifiedCC.Logic.setMem (S.mS M) S.bo S.off S.bs), log)) :
     Reach (openLTS L E) I W Q (.stmt (.expr S.A) k A stk M, log) := by
   have hF₁ : FrB heap L m₀ A (upd Sc x (.ptr S.q')) (S.mS M) := by
-    simpa [PAS.mS, hbx] using hF.storePtr hl hlay S.q' hq
+    simpa [PAS.mS, hbx] using hF.storePtr hl hlay S.q' hS.ambJoin_q'
   have hh₁ : HeapBlock (S.mS M) S.bo := hh.setMem_ne hS.ne 0 _
   exact reach_asgPIncStmtH hIK hS (hbx ▸ hF.notK hK hl) hKo hI
-    (h (hF₁.setMemAt hst (hF₁.heap_notSlot hh₁) S.off hbs) (by simpa using hK))
+    (h (hF₁.setMemAt hst (hF₁.heap_notSlot hh₁) S.off (hS.ambJoin hF₁.base.ok)) (by simpa using hK))
 
 end
 
