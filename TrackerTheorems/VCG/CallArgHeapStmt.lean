@@ -232,7 +232,7 @@ theorem reach_enterGH {I W : State × List Event → Prop} {K : BlockId → Prop
   refine reach_calls (L := L) (E := E') (log := log) (c := c) (k := kk) (a := a) (stk := stk)
     (fun M' k => CGH L a M E f es fty gen ty cat l bg M' k) μ hc ?_ ?_ ?_ ?_ ?_ ?_ M _ (.src (.refl M E))
   · intro M' k h
-    exact hIK _ _ log M M' rfl rfl (Kept.of_blocks h.hInv.blocks) hI
+    exact hIK _ _ log M M' rfl rfl (Kept.of_blocks h.hInv.blocks (Nat.le_of_eq h.hInv.next.symm)) hI
   · intro M' k h hd
     cases h <;> simp [RExpr.done] at hd
   · intro M' k h hd
@@ -291,7 +291,7 @@ theorem reach_callGH {I W Q : State × List Event → Prop} {K : BlockId → Pro
   have hK₁ : ∀ b, K b → b < M₁.next := fun b hb => by
     obtain ⟨g, rfl⟩ := hI₁.eq; exact hK b hb
   have hIe : I (entryState L u d b M₁ ws (.internal (.hole fp) c kk a :: stk), log) :=
-    hIK _ _ log M _ rfl rfl (Kept.trans (Kept.of_blocks hI₁.blocks) (Kept.pushArgs hkM.fit hkM.ok.fresh hK₁)) hI
+    hIK _ _ log M _ rfl rfl (Kept.trans (Kept.of_blocks hI₁.blocks (Nat.le_of_eq hI₁.next.symm)) (Kept.pushArgs hkM.fit hkM.ok.fresh hK₁)) hI
   refine hS log Q M₁ _ ws hstk hIe hkM.ok (hpre M₁ ws hI₁ hws) fun k' m₂ a' w log' hI' hfn hu hok₂ hpo => ?_
   refine reach_retInternal (by rw [hfn, hu]; exact hkM.callee.retMem) ((hsc _ _ _ _ _ hI₁ hws hpo).passable _)
     (by rw [hfn]; exact hkM.callee.noreturn) ⟨fp, _, .here⟩ hI' fun fp' e' hpr => ?_
@@ -306,7 +306,8 @@ was made with, related to the view's (`VRels`), in a memory `M₁` with
 `HInv M E M₁`, the callee's postcondition, and the frame after the
 return at an entry memory `m₁` moved with the choices: `m₀` and `M` with
 the same choices `f` replacing theirs, each framed (`HeapFrame`) by its
-moved twin (`FrB.heapInv`). -/
+moved twin (`FrB.heapInv`), and no raw choice of `M` undone in `M₁`
+(`HInv.mono`). -/
 theorem reach_vcg_callGHStmt {I W Q : State × List Event → Prop} {K : BlockId → Prop}
     {Pre : List Event → List Val → Mem → Prop} {Post : List Event → List Val → Mem → Val → List Event → Mem → Prop}
     {m₀ : Mem} {S : List Scope} {k : Cont}
@@ -322,7 +323,7 @@ theorem reach_vcg_callGHStmt {I W Q : State × List Event → Prop} {K : BlockId
     (hPK : ∀ M₁ ws w log' M', HInv M E M₁ → VRels E ws vsv → Post log ws M₁ w log' M' → ∃ cs, KeepsOn M₁ M' bs cs)
     (h : ∀ M₁ m₁ ws w log' M' cs, HInv M E M₁ → VRels E ws vsv → FrB true L m₁ a S M₁ → m₁.next = m₀.next →
       HeapFrame m₀ m₁ [] → HeapFrame M M₁ [] →
-      (∃ f, M₁ = { M with ambChoice := f } ∧ m₁ = { m₀ with ambChoice := f }) →
+      (∃ f, M₁ = { M with ambChoice := f } ∧ m₁ = { m₀ with ambChoice := f }) → ChoiceMono M M₁ →
       Post log ws M₁ w log' M' → KeepsOn M₁ M' bs cs → FrB true L (overlay m₁ M' bs cs) a (forget S bs) M' →
       I (.stmt .null k a stk M', log') → Reach (openLTS L E') I W Q (.stmt .null k a stk M', log')) :
     Reach (openLTS L E') I W Q (.stmt (.expr (callGE f es fty gen ty cat l)) k a stk M, log) :=
@@ -332,7 +333,7 @@ theorem reach_vcg_callGHStmt {I W Q : State × List Event → Prop} {K : BlockId
       obtain ⟨m₁, hF₁, hm₁, hn₁, hq⟩ := hF.heapInv hI₁
       obtain ⟨cs, hC⟩ := hPK M₁ ws w log' M' hI₁ hws hpo
       exact Only.reachK only_discardV hI'
-        (h M₁ m₁ ws w log' M' cs hI₁ hws hF₁ hn₁ hm₁ hI₁.frame hq hpo hC (hF₁.overwrite hC hok) (hIK.same rfl rfl hI'))
+        (h M₁ m₁ ws w log' M' cs hI₁ hws hF₁ hn₁ hm₁ hI₁.frame hq hI₁.mono hpo hC (hF₁.overwrite hC hok) (hIK.same rfl rfl hI'))
 end
 
 end VerifiedCC.Logic.VCG
