@@ -11,9 +11,10 @@ must cover: the assignment's store deferred (`Red.defer`), lifted past
 the comparison's node (`Red.pendLift`, which needs `.cmp` in
 `liftThrough`), `R` evaluated to its value with the store still pending,
 the comparison made under the store, and the store fired last
-(`Red.pendFire`). Each step is a step of the whole expression (a redex,
-`Plug`ged back: `Step.exprStep`'s expression part, `step_of_red`), and
-each state reached is a form (`AF.step`). `sched` is the schedule for an
+(`Red.pendFire`). Each step is a step of the machine (`CStep`, a
+non-builtin redex `Plug`ged back in an expression with no unsequenced
+conflict, as `Step.exprStep` makes it: `CStep.step`), and each state
+reached is a form (`AF.step`). `sched` is the schedule for an
 assignment to an integer variable (`Asg`) and any pure `R`; `run422`:
 naugraph.c:422's right operand (`NautyConds.zero422`, the checked-in
 tree's: `0` converted to `unsigned long`) takes at least two steps under
@@ -25,10 +26,23 @@ namespace VerifiedCC.Logic.VCG.Examples.AsgCmpSched
 open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Logic LeanCFrontend LeanCFrontend.Ast
   TrackerTheorems.Run
 
-/-- One step of the expression `k` in memory `M`: a redex of it steps,
+/-- A redex of the expression `k` (not a builtin) steps in memory `M`,
 plugged back. -/
+def PStep (X : Ctx) (k : RExpr) (M : Mem) (k' : RExpr) (M' : Mem) : Prop :=
+  ∃ r₀ x, Plug k r₀ x k' ∧ r₀.isBuiltin = false ∧ Red X r₀ M x M'
+
+/-- **A step of the whole expression `k`**: a plugged redex step
+(`PStep`) of an expression with no unsequenced conflict, as
+`Step.exprStep` makes it (`CStep.step`). -/
 def CStep (X : Ctx) (k : RExpr) (M : Mem) (k' : RExpr) (M' : Mem) : Prop :=
-  ∃ r₀ x, Plug k r₀ x k' ∧ Red X r₀ M x M'
+  ¬ ExprConflict k ∧ PStep X k M k' M'
+
+/-- **A `CStep` is a step of the machine**, in any continuation. -/
+theorem CStep.step {L : Linked} {E : EnvSpec} {log : List Event} {a : Act} {k k' : RExpr} {M M' : Mem}
+    (h : CStep ⟨L, a⟩ k M k' M') {c : ExprCont} {kc : Cont} {stk : List Frame} :
+    Step L E log (.expr k c kc a stk M) none (.expr k' c kc a stk M') := by
+  obtain ⟨hnc, r₀, x, hp, hb, hr⟩ := h
+  exact .exprStep hnc (by unfold PlugRed; simp only [hb, Bool.false_eq_true, ↓reduceIte]; exact hp) hr
 
 section
 variable {L : Linked} {a : Act} {m : Mem} {S : ACmp}
@@ -39,7 +53,7 @@ abbrev lifted (S : ACmp) (fp : Footprint) (kR : RExpr) : RExpr :=
   .pend S.aP (.op (.cmp S.o S.kc S.A S.R S.fe') S.ty [.val (.int S.v) fp, kR])
 
 /-- `R` runs from `kR` to `kR'` in `n` steps under `A`'s pending store,
-each a step of the whole expression in the memory before the store,
+each a step of the whole expression (`CStep`) in the memory before the store,
 each state reached a form (`AF`). -/
 inductive PendRun (L : Linked) (a : Act) (m : Mem) (S : ACmp) (fp : Footprint) : RExpr → RExpr → Nat → Prop
   | refl {kR} : PendRun L a m S fp kR kR 0
@@ -47,8 +61,8 @@ inductive PendRun (L : Linked) (a : Act) (m : Mem) (S : ACmp) (fp : Footprint) :
       PendRun L a m S fp kR₁ kR₂ n → PendRun L a m S fp kR kR₂ (n + 1)
 
 theorem afStep (hS : S.OK L a m) {k k' : RExpr} {M M' : Mem} (h : AF L a m S k M)
-    (hs : CStep ⟨L, a⟩ k M k' M') : AF L a m S k' M' := by
-  obtain ⟨r₀, x, hp, hr⟩ := hs; exact (h.step hS hp hr).1
+    (hs : PStep ⟨L, a⟩ k M k' M') : AF L a m S k' M' := by
+  obtain ⟨r₀, x, hp, -, hr⟩ := hs; exact (h.step hS hp hr).1
 
 /-- **`R` runs to its value under the pending store**, taking at least one
 step when its form is not a value. -/
@@ -63,12 +77,13 @@ theorem runR (hS : S.OK L a m) {fp : Footprint} (hf : WAt S.bx fp) :
       obtain ⟨rfl, -⟩ := hS.r_done hR hd
       exact ⟨f, 0, .refl, hR, ht, fun h => by simp at h⟩
     | none =>
-      obtain ⟨r₀, x, r', hp, -, hred⟩ := exists_red hR hd
+      obtain ⟨r₀, x, r', hp, ⟨e₀, he₀⟩, hred⟩ := exists_red hR hd
       obtain ⟨-, hR', ht', hw'⟩ := hR.step_agree (fun e₀ _ => valsAgree_refl e₀) hS.avR ht hp hred
-      have hs : CStep ⟨L, a⟩ (lifted S fp kR) m (lifted S fp r') m :=
-        ⟨r₀, x, .pend (.kid (i := 1) rfl hp), hred⟩
+      have hs : PStep ⟨L, a⟩ (lifted S fp kR) m (lifted S fp r') m :=
+        ⟨r₀, x, .pend (.kid (i := 1) rfl hp), he₀.not_builtin, hred⟩
       obtain ⟨fR, n, hrun, hRv, htv, -⟩ := runR hS hf w (by omega) hR' ht'
-      exact ⟨fR, n + 1, .step hs (afStep hS (.lift hf hR ht) hs) hrun, hRv, htv, fun _ => by omega⟩
+      exact ⟨fR, n + 1, .step ⟨(AF.lift hf hR ht).nc, hs⟩ (afStep hS (.lift hf hR ht) hs) hrun, hRv, htv,
+        fun _ => by omega⟩
 
 /-- The assignment's node, its operands evaluated, has a step that defers
 its store (`Red.defer`). -/
@@ -122,29 +137,30 @@ theorem sched (hS : S.OK L a m) {n : Nat} {s : Bool} {al : Nat} (ha : Asg ⟨L, 
   obtain ⟨fp, -, he, -⟩ | ⟨fp, hf, he, hm⟩ := hS.asg.rnode hl hr hdef
   · cases he
   rw [he, hm] at hdef
-  have s₁ : CStep ⟨L, a⟩ (.op (.cmp S.o S.kc S.A S.R S.fe') S.ty [.op (.assign S.lhs S.rhs) S.tyA [kl, kr], .src S.R])
+  have p₁ : PStep ⟨L, a⟩ (.op (.cmp S.o S.kc S.A S.R S.fe') S.ty [.op (.assign S.lhs S.rhs) S.tyA [kl, kr], .src S.R])
       m (.op (.cmp S.o S.kc S.A S.R S.fe') S.ty [.pend S.aP (.val (.int S.v) fp), .src S.R]) m :=
-    ⟨_, _, .kid (i := 0) rfl .here, hdef⟩
-  have h₁ := afStep hS h₀ s₁
+    ⟨_, _, .kid (i := 0) rfl .here, rfl, hdef⟩
+  have s₁ : CStep ⟨L, a⟩ _ m _ m := ⟨h₀.nc, p₁⟩
+  have h₁ := afStep hS h₀ p₁
   -- lifted past the comparison
   have s₂ : CStep ⟨L, a⟩ (.op (.cmp S.o S.kc S.A S.R S.fe') S.ty [.pend S.aP (.val (.int S.v) fp), .src S.R]) m
       (lifted S fp (.src S.R)) m :=
-    ⟨_, _, .here, Red.pendLift (n := .cmp S.o S.kc S.A S.R S.fe') (ty := S.ty)
+    ⟨h₁.nc, _, _, .here, rfl, Red.pendLift (n := .cmp S.o S.kc S.A S.R S.fe') (ty := S.ty)
       (kids := [.pend S.aP (.val (.int S.v) fp), .src S.R]) (i := 0) rfl rfl⟩
-  have h₂ := afStep hS h₁ s₂
+  have h₂ := afStep hS h₁ s₂.2
   -- `R` under the pending store
   obtain ⟨fR, nR, hrun, hRv, htv, hpos⟩ := runR hS hf (W (.src S.R) + 1) (Nat.lt_succ_self _) (.src hgR) TAvoid.src
   -- the comparison under the store
   obtain ⟨c₁, c₂⟩ := hRv.not_conflict htv hf
   have s₃ : CStep ⟨L, a⟩ (lifted S fp (.val (.int S.y) fR)) m (.pend S.aP (.val (.int S.z) (fp ++ fR))) m :=
-    ⟨_, _, .pend .here, .cmpInt hS.kc (noConflict_pair c₂ c₁)⟩
-  have h₃ := afStep hS (.lift hf hRv htv) s₃
+    ⟨(AF.lift hf hRv htv).nc, _, _, .pend .here, rfl, .cmpInt hS.kc (noConflict_pair c₂ c₁)⟩
+  have h₃ := afStep hS (.lift hf hRv htv) s₃.2
   -- the store fired
   obtain ⟨r', m'', hfire⟩ := hS.asg.xpend (.val (.int S.z) (fp ++ fR))
   obtain ⟨rfl, rfl⟩ := hS.asg.rpend hfire
   have s₄ : CStep ⟨L, a⟩ (.pend S.aP (.val (.int S.z) (fp ++ fR))) m (.val (.int S.z) (fp ++ fR)) S.mA :=
-    ⟨_, _, .here, hfire⟩
-  exact ⟨fp, fR, nR, s₁, h₁, s₂, h₂, hrun, hpos rfl, s₃, h₃, s₄, afStep hS h₃ s₄⟩
+    ⟨h₃.nc, _, _, .here, rfl, hfire⟩
+  exact ⟨fp, fR, nR, s₁, h₁, s₂, h₂, hrun, hpos rfl, s₃, h₃, s₄, afStep hS h₃ s₄.2⟩
 
 /-- **naugraph.c:422's `R` under the pending store** (`zero422`): its
 source unfolds to the conversion's node, which is no value, and runs on
@@ -157,9 +173,11 @@ theorem run422 (hS : S.OK L a m) (hR0 : S.R = NautyConds.zero422) {fp : Footprin
       [.src (.mk (.intConst 0) NautyConds.tI .rvalue (NautyConds.ng 422 51 12087))]) m := by
     rw [hR0]; unfold NautyConds.zero422; exact Red.unfold (es := [_]) rfl
   obtain ⟨-, hR', ht', -⟩ := PE.step_agree (fun e₀ _ => valsAgree_refl e₀) hS.avR (.src hgR) TAvoid.src .here hu
-  have hs : CStep ⟨L, a⟩ (lifted S fp (.src S.R)) m (lifted S fp _) m := ⟨_, _, .pend (.kid (i := 1) rfl .here), hu⟩
+  have hs : PStep ⟨L, a⟩ (lifted S fp (.src S.R)) m (lifted S fp _) m :=
+    ⟨_, _, .pend (.kid (i := 1) rfl .here), rfl, hu⟩
   obtain ⟨fR, n, hrun, -, -, hpos⟩ := runR hS hf _ (Nat.lt_succ_self _) hR' ht'
-  exact ⟨fR, n + 1, .step hs (afStep hS (.lift hf (.src hgR) TAvoid.src) hs) hrun, by have := hpos rfl; omega⟩
+  exact ⟨fR, n + 1, .step ⟨(AF.lift hf (.src hgR) TAvoid.src).nc, hs⟩
+    (afStep hS (.lift hf (.src hgR) TAvoid.src) hs) hrun, by have := hpos rfl; omega⟩
 
 end
 

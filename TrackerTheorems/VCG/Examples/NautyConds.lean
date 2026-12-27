@@ -12,9 +12,10 @@ import TrackerTheorems.VCG.Tactic
 /-!
 # The PR3d fixtures at the recorded nauty conditions
 
-The trees of `Examples/AsgCmp.lean` and `Examples/RdAsgCmp.lean` are the
-frontend's for nauty's tests, by construction from lean-cc's AST record.
-Here the record is the checked-in program (`TrackerTheorems/NautyCanon/Program.lean`):
+The trees of `Examples/AsgCmp.lean` and `Examples/RdAsgCmp.lean` have the
+operator shapes of the frontend's for nauty's tests (lean-cc's AST
+record), positions (and, at naugraph.c:422, the right operand)
+abstracted. Here the complete conditions are pinned: the record is the checked-in program (`TrackerTheorems/NautyCanon/Program.lean`):
 `condsAt P f n` is the list of the conditions of the `if` statements of
 `f`'s body in `P` whose condition is at line `n`, and each recorded test
 below is, by `rfl`, exactly one such condition, the tree the rule takes
@@ -35,7 +36,11 @@ namespace VerifiedCC.Logic.VCG.Examples.NautyConds
 open VerifiedCC VerifiedCC.C VerifiedCC.Logic LeanCFrontend LeanCFrontend.Ast TrackerTheorems.Run
 
 mutual
-/-- The `if` statements of `s` whose condition is at line `n`, with their arms. -/
+/-- The `if` statements of `s` whose condition is at line `n` (of any
+source file: the expected trees pin the file, column and offset), with
+their arms. Only the statement forms on the paths to the tests here are
+entered: not a `vlaExit`'s body, nor a statement expression inside an
+expression, so this is no general enumeration of a function's `if`s. -/
 def itesS (n : Nat) : Stmt → List (Ast.Expr × Stmt × Stmt)
   | .block _ ⟨ss⟩ => itesL n ss
   | .ite c t e => (if c.loc.line == n then [(c, t, e)] else []) ++ itesS n t ++ itesS n e

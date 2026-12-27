@@ -5,7 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import TrackerTheorems.VCG.Examples.NautyConds
 
 /-!
-Exact-memory and joint-satisfiability checks of the PR3d rules at nauty's
+Conditional exact-memory fixtures of the PR3d rules at nauty's
 recorded tests (`NautyConds.lean`):
 
 * `exact422`, `exact284`: the engine (`reach_iteAsgV`) at naugraph.c:422
@@ -17,7 +17,9 @@ recorded tests (`NautyConds.lean`):
 * `refine269_ne`, `refine269_eq`: `reach_vcg_iteRdAsgCmp` at naugraph.c:269
   (`reach_refine`), `set1`, `set2` at the last words of two-word arrays:
   old words 3 and 5 (`x = 1`, the `then` branch) and 2 and 5 (`x = 0`, the
-  `else` branch), both pointers moved one past the end.
+  `else` branch), both pointers moved to byte 16, one past the two words
+  `IntsAt` fixes (the blocks' extent is not fixed, so nothing here says
+  byte 16 is the end of the block).
 * `refineLimit`: `reach_vcg_iteRdAsgCmp` with `R` reading a local `limit`
   none of the stores writes, `v = limit`, the `else` branch.
 -/
@@ -139,8 +141,8 @@ variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : 
   {m₀ : Mem} {A : Act} {Sc : List Scope} {M : Mem} {k : Cont} {stk : List Frame} {s₁ s₂ sx : Slot}
   {b₁ b₂ : BlockId}
 
-/-- The facts at the last word of a two-word array of `unsigned long`
-holding `w` there. -/
+/-- The facts at word 1 (byte 8) of two `unsigned long` words from byte 0
+holding `w` there: it reads `w`, and the pointer moves to byte 16. -/
 theorem lastWord {f : Nat → Int} {w : Int} {b : BlockId} (h : IntsAt M b 0 8 false 2 f) (hw : f 1 = w) :
     cellValAt M b 8 8 false 8 = some w ∧ addPtr M (.blk b 8 .whole) (incBy true 8) = some (.blk b (8 + 8) .whole) := by
   refine ⟨by simpa [hw] using h.val 1 (by decide), ?_⟩
@@ -149,7 +151,8 @@ theorem lastWord {f : Nat → Int} {w : Int} {b : BlockId} (h : IntsAt M b 0 8 f
 
 /-- **naugraph.c:269, the words 3 and 5**: `set1`, `set2` at the last
 words (byte 8) of two-word arrays holding 3 and 5; `x = 3 & 5 = 1`, the
-`then` branch, both pointers one past the end (byte 16). -/
+`then` branch, both pointers moved to byte 16, one past the two words
+`IntsAt` fixes. -/
 theorem refine269_ne (hIK : IKeep I K) (hT : L.target = .x86_64_linux) (hF : Fr L m₀ A Sc M)
     (hl₁ : look Sc "set1" = some s₁) (hl₂ : look Sc "set2" = some s₂) (hlx : look Sc "x" = some sx)
     (hlay₁ : s₁.lay = .ptr) (hlay₂ : s₂.lay = .ptr) (hlayx : sx.lay = .int 8 false 8)
@@ -174,7 +177,7 @@ theorem refine269_ne (hIK : IKeep I K) (hT : L.target = .x86_64_linux) (hF : Fr 
     hvf₁ hvf₂ hacc (by decide) (by decide) hK hc hI fun M' hF' hI' => by rw [e] at hI' ⊢; exact h M' hF' hI'
 
 /-- **The words 2 and 5**: `x = 2 & 5 = 0`, the `else` branch, both
-pointers one past the end. -/
+pointers moved to byte 16. -/
 theorem refine269_eq (hIK : IKeep I K) (hT : L.target = .x86_64_linux) (hF : Fr L m₀ A Sc M)
     (hl₁ : look Sc "set1" = some s₁) (hl₂ : look Sc "set2" = some s₂) (hlx : look Sc "x" = some sx)
     (hlay₁ : s₁.lay = .ptr) (hlay₂ : s₂.lay = .ptr) (hlayx : sx.lay = .int 8 false 8)
@@ -218,7 +221,7 @@ abbrev condL (l : RdAsgCmpEx.Pos) (lr : SrcPos) : Ast.Expr :=
 /-- **`reach_vcg_iteRdAsgCmp` with `R` reading `limit`** (a local none of
 the three stores writes, holding 1), the words 3 and 5 at the last
 elements: `x = 1 = limit`, so the `else` branch, `x` 1 and both pointers
-one past the end. -/
+moved to byte 16. -/
 theorem refineLimit (hIK : IKeep I K) (hF : Fr L m₀ A Sc M) {l : RdAsgCmpEx.Pos}
     {lr : SrcPos} (hl₁ : look Sc "set1" = some s₁) (hl₂ : look Sc "set2" = some s₂)
     (hlx : look Sc "x" = some sx) (hll : look Sc "limit" = some sl)
