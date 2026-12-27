@@ -227,8 +227,8 @@ example {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Frontend.Typed.
     (hal : C.alignOf X.T X.P.enums x.ty.ty = some al) (hv : x.ty.quals.volatile = false) (hk : C.arithFltOf X.T ak = some f)
     (hen : convKind X x cf = .entry → ∃ s, p = .slot s)
     (hg : Progress.GR L a (.op (.unary .neg ak e) ty [.op (.conv .lvalue x cf fe []) xty [kl]]))
-    (ht : TRAt Y ⟨true, vo, false, false⟩ (.op (.unary .neg ak e) ty [.op (.conv .lvalue x cf fe []) xty [kl]])) :
-    DecompAt L a X G Y ρ m ⟨true, vo, false, false⟩ (.op (.unary .neg ak e) ty [.op (.conv .lvalue x cf fe []) xty [kl]]) n
+    (ht : TRAt Y ⟨true, vo, false, false, false⟩ (.op (.unary .neg ak e) ty [.op (.conv .lvalue x cf fe []) xty [kl]])) :
+    DecompAt L a X G Y ρ m ⟨true, vo, false, false, false⟩ (.op (.unary .neg ak e) ty [.op (.conv .lvalue x cf fe []) xty [kl]]) n
       ([] ++ [.instr (.load (⟨n₁⟩ : Temp (.flt f)) p al (convKind X x cf))] ++
         [.instr (.set (⟨n₁ + 1⟩ : Temp (.flt f)) (.fneg (.temp ⟨n₁⟩)))])
       (MRPAt X G true n (some ⟨.flt f, .temp ⟨n₁ + 1⟩⟩) (n₁ + 2)) :=
@@ -860,7 +860,7 @@ example {vo : Bool} (hP : StepParts) {L : C.Linked} {a : C.Act} {X : ECtx} {G : 
     {ρ : Cfg.Temps} {m : C.Mem} {e ty k n p n₁ al cf fe}
     (henv : NodeEnv X G L a (.op (.conv .lvalue e cf fe []) ty [k]) m) (hE : X.P.enums = Y.P.enums)
     (hg : GR L a (.op (.conv .lvalue e cf fe []) ty [k]))
-    (ht : TRAt Y ⟨true, vo, false, false⟩ (.op (.conv .lvalue e cf fe []) ty [k])) (hl : MLAt X G ρ m true k n [] p n₁)
+    (ht : TRAt Y ⟨true, vo, false, false, false⟩ (.op (.conv .lvalue e cf fe []) ty [k])) (hl : MLAt X G ρ m true k n [] p n₁)
     (hs : styOf? X.P.enums X.T ty.ty true = some (.flt .f64)) (hal : C.alignOf X.T X.P.enums e.ty.ty = some al)
     (hv : e.ty.quals.volatile = false) (hen : convKind X e cf = .entry → ∃ s, p = .slot s) :
     HeadOKAt L a X G ρ m true (.op (.conv .lvalue e cf fe []) ty [k]) n
@@ -872,7 +872,7 @@ through `own_headOK` (`head_fneg`). -/
 example {vo : Bool} (hP : StepParts) {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Frontend.Typed.Ctx}
     {ρ : Cfg.Temps} {m : C.Mem} {ak e ty k n f x n₁}
     (henv : NodeEnv X G L a (.op (.unary .neg ak e) ty [k]) m) (hE : X.P.enums = Y.P.enums)
-    (hg : GR L a (.op (.unary .neg ak e) ty [k])) (ht : TRAt Y ⟨true, vo, false, false⟩ (.op (.unary .neg ak e) ty [k]))
+    (hg : GR L a (.op (.unary .neg ak e) ty [k])) (ht : TRAt Y ⟨true, vo, false, false, false⟩ (.op (.unary .neg ak e) ty [k]))
     (h : MRAt X G ρ m true k n [] (some ⟨.flt f, x⟩) n₁) (hk : C.arithFltOf X.T ak = some f) :
     HeadOKAt L a X G ρ m true (.op (.unary .neg ak e) ty [k]) n
       (.instr (.set (⟨n₁⟩ : Temp (.flt f)) (.fneg x))) [] (some ⟨.flt f, .temp ⟨n₁⟩⟩) (n₁ + 1) :=
@@ -883,12 +883,12 @@ example {vo : Bool} (hP : StepParts) {L : C.Linked} {a : C.Act} {X : ECtx} {G : 
 its volatile condition (`BfLoadVolOK`: for each successful `C.BFAt`
 resolution of the evaluated pointer, the field's bytes have no volatile
 bit, or C has the access undefined, `RedUB.volBitField`). -/
-example {vo am fl cf fe : Bool} (hP : StepParts) {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx}
+example {vo am mem fl cf fe : Bool} (hP : StepParts) {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx}
     {Y : Frontend.Typed.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {rp ty x c' i bty c₀ l₀ k n p n₁ bo sz w s}
     (henv : NodeEnv X G L a (.op (.conv .lvalue (.mk (.bitField x c' i) bty c₀ l₀) cf fe rp) ty
       [.op (.bitField x c' i) bty [k]]) m) (hE : X.P.enums = Y.P.enums)
     (hg : GRAt L a true (.op (.conv .lvalue (.mk (.bitField x c' i) bty c₀ l₀) cf fe rp) ty [.op (.bitField x c' i) bty [k]]))
-    (ht : TRAt Y ⟨fl, vo, false, am⟩ (.op (.conv .lvalue (.mk (.bitField x c' i) bty c₀ l₀) cf fe rp) ty
+    (ht : TRAt Y ⟨fl, vo, false, am, mem⟩ (.op (.conv .lvalue (.mk (.bitField x c' i) bty c₀ l₀) cf fe rp) ty
       [.op (.bitField x c' i) bty [k]]) true)
     (hl : MLAt X G ρ m fl k n [] p n₁)
     (hb : bfAcc X.T X.P.enums X.P.composites c' i bty x.ty.quals.volatile fl = some (bo, sz, w, s))
@@ -901,12 +901,12 @@ example {vo am fl cf fe : Bool} (hP : StepParts) {L : C.Linked} {a : C.Act} {X :
 /-- The same head where each resolution touches a volatile object
 (`C.BFTouch`): the condition's second disjunct, so that C has the access
 undefined (`RedUB.volBitField`), not the bytes' `NoVolHit`. -/
-example {vo am fl cf fe : Bool} (hP : StepParts) {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx}
+example {vo am mem fl cf fe : Bool} (hP : StepParts) {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx}
     {Y : Frontend.Typed.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {rp ty x c' i bty c₀ l₀ k n p n₁ bo sz w s}
     (henv : NodeEnv X G L a (.op (.conv .lvalue (.mk (.bitField x c' i) bty c₀ l₀) cf fe rp) ty
       [.op (.bitField x c' i) bty [k]]) m) (hE : X.P.enums = Y.P.enums)
     (hg : GRAt L a true (.op (.conv .lvalue (.mk (.bitField x c' i) bty c₀ l₀) cf fe rp) ty [.op (.bitField x c' i) bty [k]]))
-    (ht : TRAt Y ⟨fl, vo, false, am⟩ (.op (.conv .lvalue (.mk (.bitField x c' i) bty c₀ l₀) cf fe rp) ty
+    (ht : TRAt Y ⟨fl, vo, false, am, mem⟩ (.op (.conv .lvalue (.mk (.bitField x c' i) bty c₀ l₀) cf fe rp) ty
       [.op (.bitField x c' i) bty [k]]) true)
     (hl : MLAt X G ρ m fl k n [] p n₁)
     (hb : bfAcc X.T X.P.enums X.P.composites c' i bty x.ty.quals.volatile fl = some (bo, sz, w, s))
@@ -925,13 +925,13 @@ indeterminate one (ledger 236's, temporary). `HeadOKAt` allows either
 outcome of a `bfstore` step: C's `Red.bfAssign`, its read-back still to
 run, or `Wrongs` (a value out of the field's range from a floating
 conversion, say); the outcomes themselves are BF-4b-iii-d's fixtures. -/
-example {vo am fl : Bool} (hP : StepParts) {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx}
+example {vo am mem fl : Bool} (hP : StepParts) {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx}
     {Y : Frontend.Typed.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {rv ty x c' i bty c₀ l₀ kl kr n p n₁ n₂ bo sz w s}
     {v : Expr (.int w s)}
     (henv : NodeEnv X G L a (.op (.assign (.mk (.bitField x c' i) bty c₀ l₀) rv) ty
       [.op (.bitField x c' i) bty [kl], kr]) m) (hE : X.P.enums = Y.P.enums)
     (hg : GRAt L a true (.op (.assign (.mk (.bitField x c' i) bty c₀ l₀) rv) ty [.op (.bitField x c' i) bty [kl], kr]))
-    (ht : TRAt Y ⟨fl, vo, false, am⟩ (.op (.assign (.mk (.bitField x c' i) bty c₀ l₀) rv) ty
+    (ht : TRAt Y ⟨fl, vo, false, am, mem⟩ (.op (.assign (.mk (.bitField x c' i) bty c₀ l₀) rv) ty
       [.op (.bitField x c' i) bty [kl], kr]) true)
     (hl : MLAt X G ρ m fl kl n [] p n₁)
     (hb : bfAcc X.T X.P.enums X.P.composites c' i bty x.ty.quals.volatile fl = some (bo, sz, w, s))
@@ -950,10 +950,10 @@ premises as assumptions (`hst`: every step of the `bfload` keeps the
 memory and leaves the value in the result temporary `y`; `hex`: it has
 one), not derived from a write. The result temporary is any `y`, not
 only the `bfload`'s own `x` (a postfix `++`/`--`, BF-4b-iii-c-2). -/
-example {vo am fl bf : Bool} (hP : StepParts) {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx}
+example {vo am mem fl bf : Bool} (hP : StepParts) {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx}
     {Y : Frontend.Typed.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {v fp n x y n' p bo sz w s}
     (henv : NodeEnv X G L a (.val v fp) m) (hE : X.P.enums = Y.P.enums)
-    (hg : GRAt L a bf (.val v fp)) (ht : TRAt Y ⟨fl, vo, false, am⟩ (.val v fp) bf)
+    (hg : GRAt L a bf (.val v fp)) (ht : TRAt Y ⟨fl, vo, false, am, mem⟩ (.val v fp) bf)
     (hst : ∀ ρ' m', InstrStep G ρ (.bfload (⟨x⟩ : Temp (.int w s)) p bo sz) m ρ' m' →
       m' = m ∧ (Expr.temp (⟨y⟩ : Temp (.int w s))).eval G ρ' = some v)
     (hex : ∃ ρ' m', InstrStep G ρ (.bfload (⟨x⟩ : Temp (.int w s)) p bo sz) m ρ' m') (hty : TyOK (.int w s) v)
@@ -998,9 +998,9 @@ example {fl pre inc : Bool} {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem
 
 /-- A head part of `StepParts` at `bf := true`: the `&&`/`||`/`?:` heads
 (`cond_headsAt`) with the invariant and the typing at `bf := true`. -/
-example {vo am : Bool} (hP : StepParts) {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Frontend.Typed.Ctx}
+example {vo am mem : Bool} (hP : StepParts) {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Frontend.Typed.Ctx}
     {ρ : Cfg.Temps} {m : C.Mem} {k n s rest r n'} (henv : NodeEnv X G L a k m) (hE : X.P.enums = Y.P.enums)
-    (hg : GRAt L a true k) (ht : TRAt Y ⟨true, vo, false, am⟩ k true) (h : CondHeadAt X G ρ m true k n (s :: rest) r n') :
+    (hg : GRAt L a true k) (ht : TRAt Y ⟨true, vo, false, am, mem⟩ k true) (h : CondHeadAt X G ρ m true k n (s :: rest) r n') :
     (∀ ρ' m' s', CodeStep G ρ m s ρ' m' s' → AdvAt X L a G true ρ' k m m' n (flatS s' ++ rest) r n') ∧
       (CodeStuck G ρ m s → Wrongs L a k m) :=
   hP.cond true henv hE hg ht h
@@ -1116,7 +1116,7 @@ wrong. -/
 example {vo : Bool} (hP : StepParts) {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Frontend.Typed.Ctx}
     {ρ ρ' : Cfg.Temps} {m m' : C.Mem} {lv rv ty kl kr n p n₁ v n₂ al}
     (henv : NodeEnv X G L a (.op (.assign lv rv) ty [kl, kr]) m) (hE : X.P.enums = Y.P.enums)
-    (hg : GR L a (.op (.assign lv rv) ty [kl, kr])) (ht : TRAt Y ⟨true, vo, false, false⟩ (.op (.assign lv rv) ty [kl, kr]))
+    (hg : GR L a (.op (.assign lv rv) ty [kl, kr])) (ht : TRAt Y ⟨true, vo, false, false, false⟩ (.op (.assign lv rv) ty [kl, kr]))
     (hl : MLAt X G ρ m true kl n [] p n₁) (hs : styOf? X.P.enums X.T lv.ty.ty true = some (.flt .f64))
     (hr : MRAt X G ρ m true kr n₁ [] (some ⟨.flt .f64, v⟩) n₂) (hal : C.alignOf X.T X.P.enums lv.ty.ty = some al)
     (hv : lv.ty.quals.volatile = false) (hst : InstrStep G ρ (.store p v al) m ρ' m') :
@@ -1130,7 +1130,7 @@ match whose result is that temporary, holding C's chosen value (C17
 example {vo : Bool} (hP : StepParts) {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Frontend.Typed.Ctx}
     {ρ ρ' : Cfg.Temps} {m m' : C.Mem} {cnd x y ty fp kb n n₂ n₅ eb n₃ n₄}
     (henv : NodeEnv X G L a (.seqd (.cond cnd x y) ty fp kb) m) (hE : X.P.enums = Y.P.enums)
-    (hg : GR L a (.seqd (.cond cnd x y) ty fp kb)) (ht : TRAt Y ⟨true, vo, false, false⟩ (.seqd (.cond cnd x y) ty fp kb))
+    (hg : GR L a (.seqd (.cond cnd x y) ty fp kb)) (ht : TRAt Y ⟨true, vo, false, false, false⟩ (.seqd (.cond cnd x y) ty fp kb))
     (hvd : ty.ty ≠ .void) (hn : n ≤ n₂) (h₂₅ : n₂ < n₅) (h₃₄ : n₃ ≤ n₄)
     (hb : MRAt X G ρ m true kb n₅ [] (some ⟨.flt .f64, eb⟩) n₃)
     (hst : InstrStep G ρ (.set (⟨n₂⟩ : Temp (.flt .f64)) eb) m ρ' m') :
@@ -1224,11 +1224,11 @@ stage (after C catches up on the designator) with the three `set`s, the
 `n₁ + 4` for a prefix operator and the `bfload`'s `n₁` for a postfix one,
 the temporaries ending at `n₁ + 5`; or C goes wrong. A `bfload` with no
 step makes C go wrong. Given the volatile condition at that `bfload`. -/
-example {am fl vo : Bool} {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Frontend.Typed.Ctx}
+example {am mem fl vo : Bool} {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Frontend.Typed.Ctx}
     {ρ : Cfg.Temps} {m mL : C.Mem} {pre inc k ct fe ty x c' i bty c₀ l₀ kl n p n₁ bo sz w s wc sc} {h : C.RExpr}
     (hh : h = .op (.incDec pre inc (.mk (.bitField x c' i) bty c₀ l₀) k ct fe) ty [.op (.bitField x c' i) bty [kl]])
     (hAt : AtomR X G L a) (hE : X.P.enums = Y.P.enums) (hcs : L.comps a.unit = X.P.composites)
-    (hT : L.target = Target.x86_64_linux) (hg : GRAt L a true h) (ht : TRAt Y ⟨fl, vo, false, am⟩ h true)
+    (hT : L.target = Target.x86_64_linux) (hg : GRAt L a true h) (ht : TRAt Y ⟨fl, vo, false, am, mem⟩ h true)
     (hl : MLAt X G ρ m fl kl n [] p n₁)
     (hb : bfAcc X.T X.P.enums X.P.composites c' i bty x.ty.quals.volatile fl = some (bo, sz, w, s))
     (h₂ : styOf? X.P.enums X.T ct.ty fl = some (.int wc sc)) (hk : KindR k (.int wc sc))
@@ -1253,13 +1253,13 @@ the designator and the right operand) with the three `set`s, the
 `n₂ + 4`, the temporaries ending at `n₂ + 5`; or C goes wrong. A `bfload`
 with no step makes C go wrong. No premise about the right operand beyond
 its match. -/
-example {am fl vo : Bool} {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Frontend.Typed.Ctx}
+example {am mem fl vo : Bool} {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Frontend.Typed.Ctx}
     {ρ : Cfg.Temps} {m mL : C.Mem} {op k rv ct tc fc fe ty x c' i bty c₀ l₀ kl kr n p n₁ vr n₂ bo sz w s wc sc er}
     {h : C.RExpr}
     (hh : h = .op (.compoundAssign op k (.mk (.bitField x c' i) bty c₀ l₀) rv ct tc fc fe) ty
       [.op (.bitField x c' i) bty [kl], kr])
     (hAt : AtomR X G L a) (hE : X.P.enums = Y.P.enums) (hcs : L.comps a.unit = X.P.composites)
-    (hT : L.target = Target.x86_64_linux) (hg : GRAt L a true h) (ht : TRAt Y ⟨fl, vo, false, am⟩ h true)
+    (hT : L.target = Target.x86_64_linux) (hg : GRAt L a true h) (ht : TRAt Y ⟨fl, vo, false, am, mem⟩ h true)
     (hl : MLAt X G ρ m fl kl n [] p n₁)
     (hb : bfAcc X.T X.P.enums X.P.composites c' i bty x.ty.quals.volatile fl = some (bo, sz, w, s))
     (hr : MRAt X G ρ m fl kr n₁ [] (some vr) n₂)
