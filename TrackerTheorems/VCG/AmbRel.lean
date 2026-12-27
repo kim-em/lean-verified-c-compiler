@@ -38,10 +38,14 @@ def InK (M : Mem) (K : KG) (j : Nat) : Prop := ∃ i ∈ K.cls, M.ambRep j = M.a
 
 /-- The candidates of an ambiguity as an integer-to-pointer conversion
 (`IntToPtr.two`) makes them: distinct blocks, both revealed, the lower
-ending where the upper starts. -/
+ending where the upper starts, and the lower exposed (`Mem.Cand`) and of
+some bytes. The size is not the conversion's: `Cand` admits an empty
+lower candidate, and the proof has it from no live block being empty
+(`NoEmptyLive`) when the ambiguity is issued (`pairOK_intToPtr`). The
+same as `Mem.AdjPair`, the pairs `MemOK.ambAdj` holds of. -/
 def AdjP (M : Mem) (b₁ b₂ : BlockId) : Prop :=
   b₁ ≠ b₂ ∧ ∃ blk₁ blk₂ x, M.blocks b₁ = some blk₁ ∧ M.blocks b₂ = some blk₂ ∧ blk₁.addr = some x ∧
-    blk₂.addr = some (x + blk₁.size)
+    blk₂.addr = some (x + blk₁.size) ∧ blk₁.exposed = true ∧ 0 < blk₁.size
 
 /-- An ambiguity `p` has an identifier already issued, with the
 candidates the ghost records for it, adjacent (`AdjP`). -/
@@ -223,10 +227,10 @@ theorem NotK.mono {M' : Mem} (hk : MemKeep M M') {p : Ptr} (h : NotK K M p) : No
   fun b₁ b₂ i s hp hi => h b₁ b₂ i s hp ((InK.congr hk.rep).mp hi)
 
 theorem AdjP.mono {M' : Mem} (hk : MemKeep M M') {b₁ b₂ : BlockId} (h : AdjP M b₁ b₂) : AdjP M' b₁ b₂ := by
-  obtain ⟨hne, blk₁, blk₂, x, h₁, h₂, ha₁, ha₂⟩ := h
-  obtain ⟨blk₁', h₁', hs₁, ha₁', -⟩ := hk.blk _ _ h₁
+  obtain ⟨hne, blk₁, blk₂, x, h₁, h₂, ha₁, ha₂, he₁, hz⟩ := h
+  obtain ⟨blk₁', h₁', hs₁, ha₁', he₁', -⟩ := hk.blk _ _ h₁
   obtain ⟨blk₂', h₂', -, ha₂', -⟩ := hk.blk _ _ h₂
-  refine ⟨hne, blk₁', blk₂', x, h₁', h₂', ?_, ?_⟩
+  refine ⟨hne, blk₁', blk₂', x, h₁', h₂', ?_, ?_, he₁' he₁, hs₁ ▸ hz⟩
   · rw [ha₁' (by simp [ha₁]), ha₁]
   · rw [ha₂' (by simp [ha₂]), ha₂, hs₁]
 

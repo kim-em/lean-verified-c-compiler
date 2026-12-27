@@ -144,8 +144,9 @@ theorem setMem_store (h : MemOK m) {b : BlockId} {bs : List AByte} (hst : StoreO
       obtain ⟨blk₁, hb₁, hs₁, ha₁⟩ := back b₀ blk₀ hb₀
       exact ⟨blk₁, hb₁, hs₁ ▸ hs₀, ha₁ ▸ ha₀⟩
 
-/-- **A load that drew an ambiguity id**: nothing in `MemOK` reads
-`ambNext`. -/
+/-- **A load that drew an ambiguity id**: a larger `ambNext` keeps
+`AmbFresh` (`rep` and `choice` are of identifiers not yet issued, fewer
+now; `below` is a bound, looser now). -/
 theorem bumpAmb (h : MemOK m) : MemOK m.bumpAmb :=
   ⟨(VerifiedCC.Proof.CStep.bumpAmb_pres m h.minv).1, h.clocked, h.cons, h.exposed, h.words, h.frags,
     ⟨fun k hk j hj => h.ambFresh.rep k (by simp [Mem.bumpAmb] at hk; omega) j hj,

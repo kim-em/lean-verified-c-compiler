@@ -76,7 +76,7 @@ theorem entry_simR_of_call {F : Flags} {L : Linked} {P : Program} {s : String} {
   · intro i hi
     obtain ⟨b₁, b₂, j, hr, he, -, hup⟩ := hamb i hi
     rw [entryPair_rep hr.symm, entryPair_eq hf he]
-    obtain ⟨hne₁₂, blk₁, blk₂, x, h₁, h₂, hx₁, hx₂⟩ := hadj b₁ b₂ j he
+    obtain ⟨hne₁₂, blk₁, blk₂, x, h₁, h₂, hx₁, hx₂, -⟩ := hadj b₁ b₂ j he
     obtain ⟨e₁, e₂, e₃, e₄, e₅⟩ := hup blk₁ blk₂ h₁ h₂
     exact ⟨hne₁₂, blk₁, blk₂, x, h₁, h₂, hx₁, e₁, hx₂, e₂, e₃, e₄, e₅⟩
 
@@ -95,9 +95,7 @@ theorem EAmbFresh.of_memOK {m : Mem} (h : VerifiedCC.Logic.MemOK m) : EAmbFresh 
 
 /-- `MemOK.ambAdj` as `EAdj`. -/
 theorem EAdj.of_memOK {m : Mem} (h : VerifiedCC.Logic.MemOK m) : EAdj m :=
-  fun b₁ b₂ j ha => by
-    obtain ⟨hne, blk₁, blk₂, a₁, h₁, h₂, ha₁, ha₂, -⟩ := h.ambAdj b₁ b₂ j (eAmbAt_iff.1 ha)
-    exact ⟨hne, blk₁, blk₂, a₁, h₁, h₂, ha₁, ha₂⟩
+  fun b₁ b₂ j ha => h.ambAdj b₁ b₂ j (eAmbAt_iff.1 ha)
 
 /-- The candidates of an ambiguity: an exposed lower block, live or of
 some bytes, and a live block of the environment's heap, shared and

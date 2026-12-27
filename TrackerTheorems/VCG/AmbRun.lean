@@ -240,7 +240,7 @@ theorem simR_step (hU : UnitsAt ⟨fl, vo, va, am⟩ L) (hvv : va = true → vo 
     simp only [ViewOK] at hv; subst hv
     have hfv : rfragOK _ = true := he.frag ▸ hfr.1
     obtain ⟨K', -, sv₁', hsv, hrel, hfr'⟩ := expr_sim hM he hfr hi.1.1 hi.1.2.1 hi.1.2.2.2 hi.2.2.2.1
-      hi.2.1.1 (hamb_of hM hi.2.1.1 hi.2.2.1) hs hnub
+      hi.2.1.1 hi.2.2.1 (hamb_of hM hi.2.1.1 hi.2.2.1) hs hnub
     exact ⟨(sv₁', t ++ l.toList), ⟨hsv, rfl⟩, K', ⟨rfl, hrel⟩, hfr', simInv_step hU hvv (by simp [SimSrc]) hfr hi hs,
       pInv_step hU hvv hs hi.2.2.2.2 hp, viewOK_of hrel (frames_expr hfv hsv)⟩
   | ret =>
