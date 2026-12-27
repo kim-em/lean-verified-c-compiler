@@ -38,9 +38,10 @@ memory's facts come from the view's:
 
 The theorem's premises beyond `permset_open`'s:
 * `UnitsAt` and the flags of the simulation;
-* the entry memory's facts (`PsPreP`): no empty live block, `MemOK`
-  with the parameter cells (`entryOK`), and no fragment of an ambiguity
-  in range in the protected blocks (`noAmbK`).
+* the memory facts (`PsPreP`): of the memory with the parameter cells
+  pushed, no empty live block (`noEmpty`) and `MemOK` (`entryOK`); of the
+  caller's memory, no fragment of an ambiguity in range in the protected
+  blocks (`noAmbK`).
 
 Fixtures: `permset_openP_lit` (literal arguments, `Kc = []`), `FixP`
 (an uncommitted `.amb` `set2` at offset 0 with a literal `set1`, at an
@@ -471,11 +472,14 @@ structure PsPreP (L : Linked) (u : Nat) (K : BlockId → Prop) (m : Mem) (n : Na
   ambiguity** (`NoAmbK`): a fragment of any other pointer (as `stdout`'s
   `FILE *` holds) is the same byte in the view, so the invariant, kept by
   the protected blocks, holds of the real states iff of the view's
-  (`simRK_iff`). A program discharges it from its startup memory
-  (`InitMem`, whose objects' bytes in range hold no ambiguity) and
-  `Kept K` from startup, which keeps a protected block's size and bytes in
-  range, whatever ambiguities `malloc` (`MallocRet`) or a conversion
-  (`IntToPtr`) made since. -/
+  (`simRK_iff`). It is of the caller's memory `m`, while `noEmpty` and
+  `entryOK` are of the memory with the parameter cells pushed. A program
+  whose protected startup blocks are objects (as nauty's constant blocks
+  are) discharges it from its startup memory (`InitMem`, whose objects'
+  bytes in range hold no ambiguity) and `Kept K` from startup, which keeps
+  a protected block's size and bytes in range, whatever ambiguities
+  `malloc` (`MallocRet`) or a conversion (`IntToPtr`) made since; the
+  call's contract must carry that to the call. -/
   noAmbK : NoAmbK K m
 
 theorem words_fits {n : Nat} (h : n ≤ 2 ^ 23) : Fits true 4 (TrackerTheorems.Graphs.words n : Int) := by
@@ -702,6 +706,31 @@ theorem noAmbK : NoAmbK (· = 0) mC := by
   by_cases hj : j < 8
   · simp [hj] at e
   · simp [hj, FixP.blkS1] at e
+
+/-! The range boundary: an ambiguity's fragment just past the block's
+bytes is allowed, one at its last byte is not. -/
+
+/-- An eight-byte block with byte `j` an ambiguity's fragment. -/
+def blkAmbAt (j : Nat) : Block :=
+  Mem.setBytes { FixP.blkS1 with size := 8, born := 0 } j [.frag (.amb 0 1 0 .whole) 0]
+
+/-- The memory with block `0` the block `blk`. -/
+def mOf (blk : Block) : Mem :=
+  { Mem.empty with blocks := fun b => if b = 0 then some blk else none, next := 2, clock := 2 }
+
+/-- **At `j = size`, past the block's bytes, `NoAmbK` holds.** -/
+theorem noAmbK_atSize : NoAmbK (· = 0) (mOf (blkAmbAt 8)) := by
+  intro b hb blk h j hj b₁ b₂ i s k
+  subst hb
+  simp only [mOf, reduceIte, Option.some.injEq] at h; subst h
+  have hj' : j < 8 := hj
+  simp only [blkAmbAt, Mem.setBytes]
+  intro e
+  simp [show ¬ (8 ≤ j ∧ j < 8 + 1) by omega, FixP.blkS1] at e
+
+/-- **At `j = size - 1`, the block's last byte, `NoAmbK` fails.** -/
+theorem not_noAmbK_last : ¬ NoAmbK (· = 0) (mOf (blkAmbAt 7)) :=
+  fun h => h 0 rfl _ rfl 7 (by decide) 0 1 0 .whole 0 (by decide)
 
 end FixC
 

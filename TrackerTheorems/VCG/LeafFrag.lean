@@ -113,19 +113,22 @@ theorem sfragOK_leaf {P : Program} {s : String} {b : FunctionBody} (hb : defBody
 
 /-! ### Stores that may write a pointer's fragments
 
-A leaf's stores to objects outside its own frame (`AmbKeep.lean`): a store
-writes a pointer's fragments only through a chunk of a pointer
-(`Mem.encode`, VerifiedCCSpec/C/Mem.lean:1114-1124: an integer, floating
-or complex value is stored as integer bytes, `.undef` as indeterminate
-bytes, a partly indeterminate value `.mixed bs` as `bs`, and a pointer at
-a chunk that is not a pointer's has no encoding), and every `.mixed`
-value is made of `intAByte` bytes (`Mem.Decode.indet`, `ptrIndet`,
-`fnIndet`, Mem.lean:1094-1111), each `.int` or `.undef` (Mem.lean:1048-1051).
+A leaf's stores to objects outside its own frame (`AmbKeep.lean`). For a
+value that is no `.mixed` value with fragments (`MixFree`, which the
+simulation supplies through `ERel`), a store writes a pointer's fragments
+only through a chunk of a pointer (`Mem.encode`,
+VerifiedCCSpec/C/Mem.lean:1114-1124: an integer, floating or complex
+value is stored as integer bytes, `.undef` as indeterminate bytes, a
+partly indeterminate value `.mixed bs` of the chunk's size as `bs`, at any
+chunk, and a pointer at a chunk that is not a pointer's has no encoding);
+the `.mixed` values loads make are of `intAByte` bytes
+(`Mem.Decode.indet`, `ptrIndet`, `fnIndet`, Mem.lean:1094-1111), each
+`.int` or `.undef` (Mem.lean:1048-1051), so fragment-free.
 So a scalar store at an integer type (`FragFree`), a character type among
 them, of a value that is no `.mixed` value with fragments (`MixFree`),
 writes no fragment, and only the other stores (of a pointer, a function
 pointer, a floating, complex or aggregate value, or `nullptr_t`) are
-restricted: their designator must be a
+restricted, conservatively: their designator must be a
 local variable of the leaf, whose object is the leaf's own (`fragLhs`,
 `StmtStoreOK`). An aggregate assignment copies bytes by its own rule,
 not through `Mem.encode`; the fragment's nodes exclude it (`NodeOK`),
@@ -134,7 +137,9 @@ inside it (it makes no call), and its integer arguments are integers
 (`ArgsFit`), so no `.mixed` value with fragments reaches a store. -/
 
 /-- An integer type (a character type and `_Bool` among them) or an
-enumerated type: one whose stores write no pointer fragment. -/
+enumerated type: one whose stores, at the matching chunk, write no
+pointer fragment for a value with no fragment-carrying `.mixed` part
+(`MixFree`). -/
 def FragFree : CType → Bool
   | .int _ | .enum _ => true
   | _ => false

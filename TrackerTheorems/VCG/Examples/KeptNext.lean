@@ -18,12 +18,12 @@ protected ones, is kept by every change of memory that keeps `K`
 * `ikeep_stdoutAt`: in a world with `fputs` or `stdout` modelled, in each
   state that carries memory, every startup block at `stdout`'s address is
   still a block, at that address and of its startup size (`StdoutAt`),
-  when every such block is
-  protected. It holds at startup
+  when every such block is protected. It holds at startup
   (`stdoutAt_start`).
 * `ikeep_skOf`: `P c.2 ∧ SkOf W syms ms c.1 ∧ StdoutAt W syms ms c.1` is
-  kept, when every startup block at `stdout`'s address is protected and,
-  in a world with `fputs` or `stdout` modelled, there is one.
+  kept, when every startup block at `stdout`'s address is protected and
+  has at least the eight bytes `StdoutSame` compares, and, in a world
+  with `fputs` or `stdout` modelled, there is one.
 
 `SkOf` alone is not kept, even when the startup blocks at `stdout`'s
 address are protected. Let startup block `0` be at `stdout`'s address,

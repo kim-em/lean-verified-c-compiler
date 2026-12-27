@@ -19,8 +19,10 @@ keeps the real fragments of the objects that exist before the call
 (blocks below `M₀.next`, `M₀` the caller's memory): every fragment such a
 block holds is one it held in `M₀`, at the same place (`FragKeep`); a
 store may overwrite one, so a fragment of `M₀` need not survive. A byte
-that is not a fragment is the view's own (`ByteRel`), so with this a byte
-of the caller's objects is determined by the view's.
+that is not a fragment is the view's own (`ByteRel`); a byte that is a
+fragment is the caller's byte there (`FragKeep`), which the view alone
+does not determine (distinct ambiguities can have the same literal in the
+view).
 
 The invariant (`RK`): the memory keeps `M₀`'s fragments below `M₀.next`;
 `next` has not gone below `M₀.next`; every local of the activation, and
@@ -44,7 +46,7 @@ is (`AVRel`, `MixFree`); a store that may write fragments writes them to
 an object of the leaf's frame.
 
 `reach_of_view'` (AmbKeepRun.lean) is `reach_of_view` with `RK`,
-`SStoreS`, `AMK` and `StkK` carried along.
+`SStoreS`, `AMK`, `StkK` and `SzK` carried along.
 -/
 
 namespace VerifiedCC.Logic.VCG
@@ -568,7 +570,8 @@ mutual
 /-- **Every store that may write fragments designates an object at or
 above `B`, and every pending store is to one or holds no fragment.** A
 store's designator is either not yet evaluated, a local variable
-(`.src`, whose block the evaluation allocates at or above `B`), or an
+(`.src`, whose evaluation looks up the block the activation binds it
+to, at or above `B` by `LocNew`), or an
 evaluated location in a block at or above `B` (`LhsNew`). -/
 def ENew (B : Nat) : RExpr → Prop
   | .op n _ kids => (fragLhs n ≠ none → ∃ k ks, kids = k :: ks ∧ LhsNew B k) ∧ ENews B kids
@@ -781,7 +784,11 @@ theorem eNew_unfold {n ty cat loc es} (hk : kidsOf n = some es) (hst : rstoreOK 
 
 set_option maxHeartbeats 4000000 in
 /-- **A redex step of the fragment keeps the fragments below `B`, and
-`ENew`.** -/
+`ENew`**, for a redex whose stores pass the store check (`rstoreOK`),
+that holds `ENew`, no `mixed` value with fragments (`MixFree`) and held
+bytes of their lengths (`HeldLen`): a pointer store through a designator
+of the caller's would write fragments there, and is what these rule
+out. -/
 theorem red_keep {r m r' m'} (hs : Red X r m r' m') (hf : rfragOK r = true) (hst : rstoreOK r = true)
     (hn : ENew B r) (hmix : MixFree r) (hhl : HeldLen X r) : FragKeep B m m' ∧ ENew B r' := by
   cases hs

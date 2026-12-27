@@ -21,8 +21,8 @@ memory only by reading it, pushing fresh blocks, freeing blocks and
 storing into the caller's objects. So the rules ask one thing of `I`
 (`IKeep I K`): it is kept by a change of memory that keeps the
 *protected* blocks `K` (`Kept`). Each block of the new memory is either
-one of the old memory's at the same address, with the same contents if
-protected, or an unprotected block that had no address before, now with
+one of the old memory's at the same address, with the same size and the
+same bytes in range (below its size) if protected, or an unprotected block that had no address before, now with
 none or with one apart from every protected block's. The second case is
 a new block or an old one whose address is revealed. `Kept.alloc` is
 the case of a new block with no address. Every block of the old memory

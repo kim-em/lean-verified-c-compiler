@@ -18,9 +18,17 @@ leaves the leaf, and the simulation stops there), and the store check of
 a state (`SStoreS`), kept by the same steps (`sStoreS_step`), the ambiguity state
 grown only from the caller's (`AMK`, `AmbMono.lean`; `amk_step`) and the
 frames kept the caller's internal ones (`StkK`; `stkK_step`, which rests
-on `Internal stk` for the steps that record an event in the frames);
-`reach_of_view'` is `reach_of_view` (AmbRun.lean) with all four carried
+on `Internal stk` for the steps that record an event in the frames), and
+the sizes of the caller's blocks (`SzK`; `szK_step`), which keep a
+protected block's bytes in range the same bytes along the run;
+`reach_of_view'` is `reach_of_view` (AmbRun.lean) with all five carried
 along (`SimRK`).
+
+A step "of the fragment" in the lemmas below is one from a state of the
+fragment's forms (`SFragS`) that is typed: a statement's continuation by
+`ContTy`, an expression's by `ECTy`, with held bytes of their lengths
+(`HeldLen`); the lemmas over a state take these from `StInv`, and every
+state of the simulation has them (`SimR`).
 
 `RK B M₀ s`: the memory of `s` holds, below `B`, only fragments `M₀` holds
 at the same place (`FragKeep`), and `B ≤ next`; every local of the
@@ -146,7 +154,8 @@ theorem rk_of {M₀ m : Mem} {s' : State} (hm : FragKeep B M₀ m) (hB : B ≤ m
 variable {L : Linked} {E : EnvSpec} {log : List Event} {M₀ : Mem}
 
 set_option maxHeartbeats 1000000 in
-/-- **A statement step of the fragment keeps `RK`.** -/
+/-- **A statement step of the fragment keeps `RK`**, at a typed
+continuation (`ContTy`). -/
 theorem rk_stmt {st : Stmt} {k : Cont} {a : Act} {stk : List Frame} {m : Mem} {l : Option Event} {s' : State}
     (hs : Step L E log (.stmt st k a stk m) l s') (hf : sfragOK st = true ∧ ContOK k = true)
     (hty : ContTy (TyOK L a.unit) k) (hr : RK B M₀ (.stmt st k a stk m)) : RK B M₀ s' := by
@@ -215,7 +224,8 @@ theorem rk_stmt {st : Stmt} {k : Cont} {a : Act} {stk : List Frame} {m : Mem} {l
 set_option maxHeartbeats 1000000 in
 /-- **An expression step of the fragment keeps `RK`**, of an expression
 whose stores pass the store check (`rstoreOK`) and that holds no `mixed`
-value with fragments. -/
+value with fragments, at a typed continuation (`ECTy`) with held bytes of
+their lengths (`HeldLen`). -/
 theorem rk_expr {e : RExpr} {c : ExprCont} {k : Cont} {a : Act} {stk : List Frame} {m : Mem} {l : Option Event}
     {s' : State} (hs : Step L E log (.expr e c k a stk m) l s')
     (hf : rfragOK e = true ∧ ECOK c = true ∧ ContOK k = true) (hst : rstoreOK e = true) (hc : ECTy c)
@@ -340,7 +350,8 @@ theorem anyArr_toList (f : ExprNode → Bool) (ss : Array Stmt) :
   cases ss; rfl
 
 set_option maxHeartbeats 1000000 in
-/-- **A statement step of the fragment keeps the store check.** -/
+/-- **A statement step of the fragment keeps the store check**, at a
+typed continuation (`ContTy`). -/
 theorem sStoreS_stmt {st : Stmt} {k : Cont} {a : Act} {stk : List Frame} {m : Mem} {l : Option Event} {s' : State}
     (hs : Step L E log (.stmt st k a stk m) l s') (hf : sfragOK st = true ∧ ContOK k = true)
     (hty : ContTy (TyOK L a.unit) k) (h : SStoreS (.stmt st k a stk m)) : SStoreS s' := by
@@ -395,8 +406,9 @@ def StmtOrExpr : State → Prop
   | _ => False
 
 /-- **`RK` is kept by every step of the fragment** from a statement or
-expression state whose stores pass the store check (`SStoreS`) and whose
-expression holds no `mixed` value with fragments (`MixAt`). -/
+expression state with the state invariant (`StInv`) and held bytes of
+their lengths (`HeldLenAt`), whose stores pass the store check (`SStoreS`)
+and whose expression holds no `mixed` value with fragments (`MixAt`). -/
 theorem rk_step {s s' : State} {l : Option Event} (hs : Step L E log s l s') (hse : StmtOrExpr s)
     (hf : SFragS s) (hst : SStoreS s) (hi : StInv L s) (hhl : HeldLenAt L s) (hmix : MixAt s)
     (hr : RK B M₀ s) : RK B M₀ s' := by
@@ -406,7 +418,8 @@ theorem rk_step {s s' : State} {l : Option Event} (hs : Step L E log s l s') (hs
   | _ => exact hse.elim
 
 /-- **The store check is kept by every step of the fragment** from a
-statement or expression state (`sStoreS_stmt`, `sStoreS_expr`). -/
+statement or expression state with the state invariant (`StInv`;
+`sStoreS_stmt`, `sStoreS_expr`). -/
 theorem sStoreS_step {s s' : State} {l : Option Event} (hs : Step L E log s l s') (hse : StmtOrExpr s)
     (hf : SFragS s) (hi : StInv L s) (hst : SStoreS s) : SStoreS s' := by
   cases s with
@@ -457,7 +470,8 @@ theorem allocLocals_same {L : Linked} {a : Act} {m : Mem} {xs : List String} {a'
   | cons _ _ _ _ ih => exact (ambSame_alloc _ _ _ _ _ _ _).trans ih
 
 set_option maxHeartbeats 1000000 in
-/-- **A statement step of the fragment only grows the ambiguity state.** -/
+/-- **A statement step of the fragment only grows the ambiguity state**,
+at a typed continuation (`ContTy`). -/
 theorem ambMono_stmt {st : Stmt} {k : Cont} {a : Act} {stk : List Frame} {m : Mem} {l : Option Event}
     {s' : State} (hs : Step L E log (.stmt st k a stk m) l s') (hf : sfragOK st = true ∧ ContOK k = true)
     (hty : ContTy (TyOK L a.unit) k) : ∀ m', VerifiedCC.Proof.CStep.memOf s' = some m' → AmbMono m m' := by
@@ -489,7 +503,8 @@ theorem ambMono_stmt {st : Stmt} {k : Cont} {a : Act} {stk : List Frame} {m : Me
     | exact .of_same (ambSame_update _ _ _)
 
 set_option maxHeartbeats 1000000 in
-/-- **An expression step of the fragment only grows the ambiguity state.** -/
+/-- **An expression step of the fragment only grows the ambiguity state**,
+at a typed continuation (`ECTy`). -/
 theorem ambMono_expr {e : RExpr} {c : ExprCont} {k : Cont} {a : Act} {stk : List Frame} {m : Mem}
     {l : Option Event} {s' : State} (hs : Step L E log (.expr e c k a stk m) l s')
     (hf : rfragOK e = true ∧ ECOK c = true ∧ ContOK k = true) (hc : ECTy c) :
@@ -518,7 +533,7 @@ theorem ambMono_expr {e : RExpr} {c : ExprCont} {k : Cont} {a : Act} {stk : List
     | (split at e' <;> (simp only [VerifiedCC.Proof.CStep.memOf, Option.some.injEq] at e'; subst e'; exact .refl _))
 
 /-- **`AMK` is kept by every step of the fragment** from a statement or
-expression state. -/
+expression state with the state invariant (`StInv`). -/
 theorem amk_step {s s' : State} {l : Option Event} (hs : Step L E log s l s') (hse : StmtOrExpr s)
     (hf : SFragS s) (hi : StInv L s) (hr : AMK M₀ s) : AMK M₀ s' := by
   cases s with

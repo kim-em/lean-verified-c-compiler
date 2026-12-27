@@ -9,8 +9,10 @@ import TrackerTheorems.VCG.AmbKeepRun
 
 A step from a statement or expression state of the fragment does not
 read the frames beneath its activation: the same rule makes it with no
-frames (`restack_stmt`, `restack_expr`), and a step with no frames is
-one with the frames `stk` (`unstack_stmt`, `unstack_expr`). A step that
+frames, with the same label, to the same state with the frames put back
+(`restack_stmt`, `restack_expr`); and a state with no frames that makes
+a step makes one with the frames `stk` too (`unstack_stmt`,
+`unstack_expr`, progress only: some step, not a corresponding one). A step that
 records an event in the frames (`recordEv`) leaves internal frames as
 they were (`recordEv_internal`): the lemmas rest on `Internal stk`. The
 proofs go rule by rule: each case is the same rule at the other frames.
@@ -393,7 +395,8 @@ theorem restack_expr {stk : List Frame} (hI : Internal stk) {e : RExpr} {c : Exp
 
 set_option maxHeartbeats 4000000 in
 set_option linter.unusedSimpArgs false in
-/-- **A statement step with no frames is one with the frames `stk`.** -/
+/-- **A statement state with no frames that makes a step makes one with
+the frames `stk`** (progress: some label and successor). -/
 theorem unstack_stmt (stk : List Frame) {st : Stmt} {k : Cont} {a : Act} {m : Mem}
     {l : Option Event} {sv' : State} (hs : Step L E log (.stmt st k a [] m) l sv') :
     ∃ l s', Step L E log (.stmt st k a stk m) l s' := by
@@ -569,7 +572,8 @@ theorem unstack_stmt (stk : List Frame) {st : Stmt} {k : Cont} {a : Act} {m : Me
 
 set_option maxHeartbeats 4000000 in
 set_option linter.unusedSimpArgs false in
-/-- **An expression step with no frames is one with the frames `stk`.** -/
+/-- **An expression state with no frames that makes a step makes one with
+the frames `stk`** (progress: some label and successor). -/
 theorem unstack_expr (stk : List Frame) {e : RExpr} {c : ExprCont} {k : Cont} {a : Act}
     {m : Mem} {l : Option Event} {sv' : State} (hs : Step L E log (.expr e c k a [] m) l sv')
     (hf : rfragOK e = true ∧ ECOK c = true) :
@@ -914,6 +918,16 @@ theorem NoAmbK.keep {K : BlockId → Prop} {M₀ M : Mem} (h : NoAmbK K M₀) (h
   obtain ⟨blk₁, hb₁, -, hs₁⟩ := hs.2 b blk₀ (hlt b hb) hb₀
   rw [hblk] at hb₁; cases hb₁
   exact h b hb blk₀ hb₀ j (hs₁ ▸ hj) b₁ b₂ i s k e₀
+
+/-- **`NoAmbK` is kept by a change of memory that keeps `K`** (`Kept`):
+a protected block of `m'` is one of `m`'s of the same size, with the same
+bytes in range. -/
+theorem NoAmbK.of_kept {K : BlockId → Prop} {m m' : Mem} (h : NoAmbK K m) (_hlt : ∀ b, K b → b < m.next)
+    (hk : Kept K m m') : NoAmbK K m' := by
+  intro b hb blk' hblk' j hj b₁ b₂ i s k
+  obtain ⟨blk, hblk, -, hs, hc⟩ := hk.protected_old hb hblk'
+  rw [hc j (hs ▸ hj)]
+  exact h b hb blk hblk j (hs ▸ hj) b₁ b₂ i s k
 
 /-- **An invariant kept by `K` holds of a real configuration iff of the
 view's** (`SimRK`), when the protected blocks are below `M₀.next` and

@@ -6,19 +6,22 @@ import TrackerTheorems.VCG.Examples.AmbToy
 import TrackerTheorems.VCG.AmbKeepRun
 
 /-!
-# The caller's fragments kept, end to end (untrusted)
+# The caller's fragments kept, up to the store's cut (untrusted)
 
 `AmbToy.lean`'s leaf `int f(int *p) { *p = 1; return 0; }` at an
 ambiguous argument, run through `reach_of_view'` (AmbKeepRun.lean): the
-real derivation of `toy_real`, every state of which also keeps, below the
+real derivation of `toy_real` up to the cut after the store (`AfterStore`,
+with `return 0;` still to run), every state of which also keeps, below the
 caller's `next`, only the fragments the caller's memory `M` holds there
 (`RK`), the store check of `f` discharged by `decide` (`toy_storeOK`) and
 `RK` at entry by `rk_entryState`.
 
 `*p = 1` is a store through a pointer to an object outside `f`'s frame:
-it passes the store check because it is at `int` (`FragFree`); the same
-store at a pointer type does not (`badStore_ptr`), and one to the local
-`p` does (`badStore_local`).
+it passes the store check because it is at `int` (`FragFree`). A
+synthetic store node tagged at a pointer type, through a designator that
+is not a local, is a `BadStore` (`badStore_ptr`; not a typed C
+dereference of `p`, whose type would be `int`), and the same node to the
+local `p` is not (`badStore_local`).
 -/
 
 namespace VerifiedCC.Logic.VCG.Examples.AmbToy
@@ -32,8 +35,8 @@ theorem toy_storeOK : LeafStoreOK toyP "f" = true := by decide
 /-- `*p = 1` is not a store that may write fragments. -/
 example : BadStore (.assign lhs one) = false := by decide
 
-/-- A store through `p` at a pointer type is one, to an object outside
-`f`'s frame. -/
+/-- A synthetic store node at a pointer type, through a designator that
+is not a local, is one. -/
 theorem badStore_ptr : BadStore (.assign (.mk (.deref pRd false) tP .lvalue l0) pRd) = true := by decide
 
 /-- The same store to the local `p` passes. -/
@@ -64,8 +67,8 @@ theorem toy_real_keep {fl vo va am : Bool} {L : Linked} {E : EnvSpec} {u : Nat} 
       sStoreS_entry toy_defBody toy_storeOK, amk_entryState,
       stkK_entryState hstk, szK_entryState (toy_fit _)⟩
 
-/-- **At the end, the caller's fragments are kept**: at each final
-state of `toy_real_keep`'s derivation, every fragment of a block below
+/-- **At the store's cut, the caller's fragments are kept**: at each
+final state of `toy_real_keep`'s derivation (after the store), every fragment of a block below
 `M.next` is one `M` holds at the same place (a store may have
 overwritten one of `M`'s). -/
 theorem toy_end_keep {fl vo va am : Bool} {L : Linked} {M : Mem} {b₂ : Nat} {stk : List Frame}
