@@ -103,7 +103,8 @@ theorem setMem_store (h : MemOK m) {b : BlockId} {bs : List AByte} (hst : StoreO
     fun b' blk' hb' he => ?_, fun b' blk' i p hb' hs hi hp b₀ hpb => ?_,
     fun b' blk' i p k hb' hobj hs hi hc b₀ hpb => ?_,
     h.ambFresh.join hbs rfl rfl fun _ _ _ => AmbAt.update_setBytes hblk off bs,
-    h.ambAdj.join hbs (KeepsAddr.update hblk rfl rfl) fun _ _ _ => AmbAt.update_setBytes hblk off bs⟩
+    h.ambAdj.join hbs (KeepsAddr.update hblk rfl rfl) fun _ _ _ => AmbAt.update_setBytes hblk off bs,
+    h.noEmptyExposed.setBytes hblk off bs⟩
   · have := clocked_setMem h.clocked b off bs
     simpa [VerifiedCC.Logic.setMem, hblk] using this
   · rw [hbl] at hb'
@@ -149,8 +150,8 @@ theorem bumpAmb (h : MemOK m) : MemOK m.bumpAmb :=
   ⟨(VerifiedCC.Proof.CStep.bumpAmb_pres m h.minv).1, h.clocked, h.cons, h.exposed, h.words, h.frags,
     ⟨fun k hk j hj => h.ambFresh.rep k (by simp [Mem.bumpAmb] at hk; omega) j hj,
       fun b₁ b₂ j ha => by have := h.ambFresh.below b₁ b₂ j ha; simp [Mem.bumpAmb]; omega,
-      h.ambFresh.pairs⟩,
-    h.ambAdj⟩
+      h.ambFresh.pairs, fun k hk => h.ambFresh.choice k (by simp [Mem.bumpAmb] at hk; omega)⟩,
+    h.ambAdj, h.noEmptyExposed⟩
 
 /-- **No pointer stored whole in a shared block names an unshared
 block**: a block the unit keeps to itself is out of reach of the

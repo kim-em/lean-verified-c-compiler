@@ -25,7 +25,7 @@ but not `TypedAt false`:
   (`GoodSAt ⟨true, vo, false, false⟩`) and has no `SInv` at `false`; entering a function of
   the unit, and the body of any activation of it, have the facts at
   `vol := true` too (`enter_fun`, `body_good`);
-- the floating constant `1.0` has the expression facts (`GE.floatConst`),
+- the floating constant `1.0` has the expression facts (`GEAt.floatConst`),
   and `f`'s returning state has `SInvAt ⟨true, vo, false, false⟩`;
 - a `double` crosses the ABI boundary at `true` (`AbiTyRAt true`,
   `RetTyRAt true`) and not at `false`, and a pending external call with
@@ -479,7 +479,7 @@ example {a : C.Act} (ha : a.unit = 0) : Progress.GE (srcL [gUnit]) a gCall := by
     · cases he
 
 /-- The suspended call, its operands evaluated: a runtime expression
-with the facts (`GR.op`). -/
+with the facts (`GRAt.op`). -/
 example {a : C.Act} {vf vx : C.Val} {fp₁ fp₂ : C.Footprint} :
     Progress.GR (srcL [gUnit]) a
       (.op (.call (.mk (.var (.global "g")) (.mk (.function gTy) {} none) .lvalue pos0) #[oneD] gTy false) dblTy

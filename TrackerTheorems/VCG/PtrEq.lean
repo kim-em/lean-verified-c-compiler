@@ -12,7 +12,9 @@ import TrackerTheorems.VCG.ReachVCG
 (`ptrEqVal`, `VerifiedCCLogic/Cond.lean`): one live block, the offsets
 compared; a pointer into a live block and null, unequal, if the block is
 not at address 0 (`nonNullB`); two distinct live blocks kept apart
-(`apartB`), unequal; two integer addresses, compared. A memory with a
+(`apartB`), unequal; an ambiguous pointer and null, unequal, if both
+blocks are alive and not at address 0 (`ambNonNullB`; its `c_val` rules
+are in `VCG/AmbNull.lean`); two integer addresses, compared. A memory with a
 consistent placement has `nonNullB` for every block (`MemOK.nonNullB`),
 and `apartB` for pointers strictly inside two distinct live blocks
 (`MemOK.apartB`); a frame's memory has one (`Fr0.ok`), so over the frame
@@ -240,6 +242,13 @@ condition `x ≠ 0`, when `x` is the numeral 0, rejects it. -/
 
 @[c_val] theorem ptv_blk {b : BlockId} {o : Nat} {s : PtrSub} (hb : m.isAlive b) : ptrTruthVal m (.blk b o s) = some 1 := by
   simp [ptrTruthVal, aliveB_iff.mpr hb]
+
+/-- An ambiguous pointer with both candidates live is true (as a fresh
+`malloc` result can be at canonio.c:70, when its block begins where
+another exposed live block ends). -/
+@[c_val] theorem ptv_amb {b₁ b₂ : BlockId} {i : Nat} {s : PtrSub} (h₁ : m.isAlive b₁) (h₂ : m.isAlive b₂) :
+    ptrTruthVal m (.amb b₁ b₂ i s) = some 1 := by
+  simp [ptrTruthVal, aliveB_iff.mpr h₁, aliveB_iff.mpr h₂]
 
 /-- Two pointers into one live block. -/
 @[c_val] theorem pe_same {b : BlockId} {o₁ o₂ : Nat} {s₁ s₂ : PtrSub} (hb : m.isAlive b) :

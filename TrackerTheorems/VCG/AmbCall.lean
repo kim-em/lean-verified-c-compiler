@@ -95,7 +95,9 @@ theorem EAmbFresh.of_memOK {m : Mem} (h : VerifiedCC.Logic.MemOK m) : EAmbFresh 
 
 /-- `MemOK.ambAdj` as `EAdj`. -/
 theorem EAdj.of_memOK {m : Mem} (h : VerifiedCC.Logic.MemOK m) : EAdj m :=
-  fun b₁ b₂ j ha => h.ambAdj b₁ b₂ j (eAmbAt_iff.1 ha)
+  fun b₁ b₂ j ha => by
+    obtain ⟨hne, blk₁, blk₂, a₁, h₁, h₂, ha₁, ha₂, -⟩ := h.ambAdj b₁ b₂ j (eAmbAt_iff.1 ha)
+    exact ⟨hne, blk₁, blk₂, a₁, h₁, h₂, ha₁, ha₂⟩
 
 /-- The candidates of an ambiguity: an exposed lower block, live or of
 some bytes, and a live block of the environment's heap, shared and

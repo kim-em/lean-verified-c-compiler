@@ -31,10 +31,12 @@ import VerifiedCCLogic.AssignC
 import VerifiedCCLogic.AssignAgg
 import VerifiedCCLogic.DoWhile
 import VerifiedCCLogic.CompoundLv
+import VerifiedCCLogic.IncLv
 import VerifiedCCLogic.AssignPreInc
 import VerifiedCCLogic.Forms
 import VerifiedCCLogic.PtrCompound
 import VerifiedCCLogic.Comma
+import VerifiedCCLogic.AssignChain
 
 /-!
 # Proof tools for C units (milestone 14, #241)
@@ -130,6 +132,10 @@ only.
   locates, of a non-volatile integer type other than `_Bool`, of a pure
   value, its read made at once or early and held, its store made at once
   or deferred (`CompoundLv`).
+* `exec_incL`, `exec_incLStmt`: `++lhs`, `--lhs`, `lhs++`, `lhs--`
+  (`++bucket[v1]`) through an lvalue `locVal` locates, of a non-volatile
+  integer type other than `_Bool`, its store made at once or deferred
+  (`IncLv`).
 * `exec_asgPInc`, `exec_asgPIncStmt`: `*I = R` (`*--p = 0`) for `I` a
   `++`/`--` on a pointer variable and `R` pure and reading nothing of
   `I`'s variable, the object `I`'s value points to not that variable,

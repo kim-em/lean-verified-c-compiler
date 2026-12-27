@@ -16,10 +16,12 @@ already allocated (`ConsBelow`: the placement facts of the startup
 blocks that `Main.pin` records), every exposed block shared, and every
 pointer stored whole in a shared block naming a shared block, and the
 ambiguity identifiers fresh (`AmbFresh`: an identifier not yet issued is
-alone in its class, and the ambiguities memory holds, `Mem.AmbAt`, are
-issued and of one pair of candidates per class), and the candidates of
-every ambiguity it holds adjacent (`AmbAdj`: two distinct blocks with
-addresses, the second starting where the first ends, `Mem.AdjPair`). It gives
+alone in its class and has no choice, and the ambiguities memory holds,
+`Mem.AmbAt`, are issued and of one pair of candidates per class), the
+candidates of every ambiguity it holds adjacent (`AmbAdj`: two distinct
+blocks with addresses, the second starting where the first ends, the
+first exposed and of some bytes, `Mem.AdjPair`), and no live exposed
+object empty (`NoEmptyExposed`). It gives
 `Mem.EnvClosed` (`MemOK.envClosed`), so a call to the environment with
 integer arguments shares nothing, and it is kept by the units'
 allocations of private blocks, their stores to them and resets of
@@ -89,44 +91,73 @@ is alone in its class (`Mem.ambRep`), every ambiguity memory holds
 one class that memory holds have the same candidates. So an identifier a
 conversion takes is of no class memory names. A link (`Mem.link`) is made
 by `SameObj.ambLink` only of two ambiguities with the same candidates, so
-`pairs` extends that agreement to every held member of the two classes. -/
+`pairs` extends that agreement to every held member of the two classes.
+No identifier not yet issued has a choice (`choice`). `Mem.commit` itself
+checks no issuance; freshness is kept when its caller supplies an issued
+identifier, whose class `rep` keeps apart from every later one. -/
 structure AmbFresh (m : Mem) : Prop where
   rep : ∀ k, m.ambNext ≤ k → ∀ j, j ≠ k → m.ambRep j ≠ m.ambRep k
   below : ∀ b₁ b₂ j, m.AmbAt b₁ b₂ j → j < m.ambNext
   pairs : ∀ b₁ b₂ j b₁' b₂' j', m.AmbAt b₁ b₂ j → m.AmbAt b₁' b₂' j' → m.ambRep j = m.ambRep j' →
     b₁ = b₁' ∧ b₂ = b₂'
+  choice : ∀ k, m.ambNext ≤ k → m.choiceOf k = none
 
 /-- **The candidates of an ambiguity, as a conversion makes them**
 (`IntToPtr.two`): two distinct blocks with addresses, the second starting
-where the first ends. -/
+where the first ends, the first exposed (`Mem.Cand`) and of some bytes.
+Each lasts: no block moves or changes size once placed, and exposure is
+never revoked.
+
+The size is not `Cand`'s, and its creator proves it: `Cand` admits a live
+lower candidate of size 0 (the address its one-past-the-end and the upper
+candidate's start), and a later `Mem.free` would leave a dead block of
+size 0, of which neither `alive` nor `0 < size` holds. `Cand` makes the
+lower candidate live, an object and exposed, so a conversion has its
+`0 < size` from `NoEmptyExposed`. That invariant holds of the model's
+allocations, not of raw `Mem.alloc`, which can make an empty block,
+initially unexposed: a variable length array or `alloca` reserves at
+least one byte (`vlaBytes`; an evaluated VLA bound is positive anyway,
+C17 6.7.6.2p5), an environment allocation asks `0 < n`
+(`Mem.EnvOps.alloc`), and the repository's `malloc` contract returns null for `malloc(0)`
+(VerifiedCCSpec/C/Libc/Alloc.lean). C17 7.22.3p1 leaves that result
+implementation-defined, and glibc's successful `malloc(0)` returns a
+non-null pointer (any allocation may fail with null, 7.22.3.4p3); the
+contract is the model's choice. -/
 def _root_.VerifiedCC.C.Mem.AdjPair (m : Mem) (b₁ b₂ : BlockId) : Prop :=
   b₁ ≠ b₂ ∧ ∃ blk₁ blk₂ a₁, m.blocks b₁ = some blk₁ ∧ m.blocks b₂ = some blk₂ ∧ blk₁.addr = some a₁ ∧
-    blk₂.addr = some (a₁ + blk₁.size)
+    blk₂.addr = some (a₁ + blk₁.size) ∧ blk₁.exposed = true ∧ 0 < blk₁.size
 
 /-- **Adjacent candidates**: every ambiguity memory holds is of a pair
 `AdjPair` (no block moves once placed, so a conversion's pair stays one). -/
 def AmbAdj (m : Mem) : Prop := ∀ b₁ b₂ j, m.AmbAt b₁ b₂ j → m.AdjPair b₁ b₂
 
-/-- `m'` keeps every block of `m`, its size, and its address once revealed. -/
+/-- `m'` keeps every block of `m`, its size, its address once revealed,
+and its exposure once exposed. -/
 def KeepsAddr (m m' : Mem) : Prop :=
   ∀ b blk, m.blocks b = some blk → ∃ blk', m'.blocks b = some blk' ∧ blk'.size = blk.size ∧
-    ∀ a, blk.addr = some a → blk'.addr = some a
+    (∀ a, blk.addr = some a → blk'.addr = some a) ∧ (blk.exposed = true → blk'.exposed = true)
 
-theorem KeepsAddr.refl (m : Mem) : KeepsAddr m m := fun _ blk hb => ⟨blk, hb, rfl, fun _ h => h⟩
+theorem KeepsAddr.refl (m : Mem) : KeepsAddr m m := fun _ blk hb => ⟨blk, hb, rfl, fun _ h => h, id⟩
 
 theorem KeepsAddr.trans {m₁ m₂ m₃ : Mem} (h₁ : KeepsAddr m₁ m₂) (h₂ : KeepsAddr m₂ m₃) : KeepsAddr m₁ m₃ := by
   intro b blk hb
-  obtain ⟨blk₂, hb₂, hs₂, ha₂⟩ := h₁ b blk hb
-  obtain ⟨blk₃, hb₃, hs₃, ha₃⟩ := h₂ b blk₂ hb₂
-  exact ⟨blk₃, hb₃, hs₃.trans hs₂, fun a h => ha₃ a (ha₂ a h)⟩
+  obtain ⟨blk₂, hb₂, hs₂, ha₂, he₂⟩ := h₁ b blk hb
+  obtain ⟨blk₃, hb₃, hs₃, ha₃, he₃⟩ := h₂ b blk₂ hb₂
+  exact ⟨blk₃, hb₃, hs₃.trans hs₂, fun a h => ha₃ a (ha₂ a h), fun h => he₃ (he₂ h)⟩
 
 /-- An adjacent pair stays one. -/
 theorem _root_.VerifiedCC.C.Mem.AdjPair.keep {m m' : Mem} {b₁ b₂ : BlockId} (h : m.AdjPair b₁ b₂)
     (hk : KeepsAddr m m') : m'.AdjPair b₁ b₂ := by
-  obtain ⟨hne, blk₁, blk₂, a₁, hb₁, hb₂, ha₁, ha₂⟩ := h
-  obtain ⟨blk₁', hb₁', hs₁, ha₁'⟩ := hk _ _ hb₁
-  obtain ⟨blk₂', hb₂', -, ha₂'⟩ := hk _ _ hb₂
-  exact ⟨hne, blk₁', blk₂', a₁, hb₁', hb₂', ha₁' _ ha₁, by rw [hs₁]; exact ha₂' _ ha₂⟩
+  obtain ⟨hne, blk₁, blk₂, a₁, hb₁, hb₂, ha₁, ha₂, he₁, hz₁⟩ := h
+  obtain ⟨blk₁', hb₁', hs₁, ha₁', he₁'⟩ := hk _ _ hb₁
+  obtain ⟨blk₂', hb₂', -, ha₂', -⟩ := hk _ _ hb₂
+  exact ⟨hne, blk₁', blk₂', a₁, hb₁', hb₂', ha₁' _ ha₁, by rw [hs₁]; exact ha₂' _ ha₂, he₁' he₁, hs₁ ▸ hz₁⟩
+
+/-- The lower candidate of an adjacent pair is exposed and of some bytes. -/
+theorem _root_.VerifiedCC.C.Mem.AdjPair.low {m : Mem} {b₁ b₂ : BlockId} (h : m.AdjPair b₁ b₂)
+    {blk₁ : Block} (hb : m.blocks b₁ = some blk₁) : blk₁.exposed = true ∧ 0 < blk₁.size := by
+  obtain ⟨-, blk₁', -, -, hb₁, -, -, -, he, hz⟩ := h
+  rw [hb] at hb₁; cases hb₁; exact ⟨he, hz⟩
 
 /-- **Ambiguities `X` that may join memory `m`**: each with an identifier
 already issued, with the candidates of every ambiguity of its class
@@ -171,12 +202,15 @@ namespace AmbFresh
 variable {m m' : Mem}
 
 /-- **The memory `m'` holds only what `m` holds or `X` has**, with the
-same classes and the same next identifier (an inclusion: `m'` may hold
+same classes, choices and next identifier (an inclusion: `m'` may hold
 less, as after a write over an old ambiguity). -/
 theorem join (h : AmbFresh m) {X : BlockId → BlockId → Nat → Prop} (hX : AmbJoin m X)
     (hr : m'.ambRep = m.ambRep) (hn : m'.ambNext = m.ambNext)
-    (hat : ∀ b₁ b₂ j, m'.AmbAt b₁ b₂ j → m.AmbAt b₁ b₂ j ∨ X b₁ b₂ j) : AmbFresh m' where
+    (hat : ∀ b₁ b₂ j, m'.AmbAt b₁ b₂ j → m.AmbAt b₁ b₂ j ∨ X b₁ b₂ j)
+    (hc : m'.ambChoice = m.ambChoice := by rfl) : AmbFresh m' where
   rep k hk j hj := by rw [hr]; exact h.rep k (hn ▸ hk) j hj
+  choice k hk := by
+    have := h.choice k (hn ▸ hk); simp only [Mem.choiceOf] at this ⊢; rw [hr, hc]; exact this
   below b₁ b₂ j ha := by
     rw [hn]
     rcases hat _ _ _ ha with ha | ha
@@ -191,11 +225,12 @@ theorem join (h : AmbFresh m) {X : BlockId → BlockId → Nat → Prop} (hX : A
         exact ⟨this.1.symm, this.2.symm⟩
     · exact (hX _ _ _ ha).2.1 _ _ _ (hat _ _ _ ha') he
 
-/-- **The memory `m'` holds only what `m` holds**, with the same classes
-and the same next identifier. -/
+/-- **The memory `m'` holds only what `m` holds**, with the same classes,
+choices and next identifier. -/
 theorem sub (h : AmbFresh m) (hr : m'.ambRep = m.ambRep) (hn : m'.ambNext = m.ambNext)
-    (hat : ∀ b₁ b₂ j, m'.AmbAt b₁ b₂ j → m.AmbAt b₁ b₂ j) : AmbFresh m' :=
-  h.join (X := fun _ _ _ => False) (AmbJoin.none fun _ _ _ h => h) hr hn fun _ _ _ ha => .inl (hat _ _ _ ha)
+    (hat : ∀ b₁ b₂ j, m'.AmbAt b₁ b₂ j → m.AmbAt b₁ b₂ j) (hc : m'.ambChoice = m.ambChoice := by rfl) :
+    AmbFresh m' :=
+  h.join (X := fun _ _ _ => False) (AmbJoin.none fun _ _ _ h => h) hr hn (fun _ _ _ ha => .inl (hat _ _ _ ha)) hc
 
 /-- A byte of a live object block, in range, has an identifier already
 issued (the bytes part of `below`). -/
@@ -342,7 +377,7 @@ end AmbAt
 
 /-- **Ambiguities `X` still to join, after `Y` joined**: if `Y ∪ X` may join
 `m`, and `m'` holds only what `m` holds or `Y` has, with the same classes
-and next identifier, keeping the blocks' sizes and addresses
+and next identifier, keeping the blocks' sizes, addresses and exposure
 (`KeepsAddr`), then `X` may join `m'`. -/
 theorem AmbJoin.shift {m m' : Mem} {X Y : BlockId → BlockId → Nat → Prop}
     (h : AmbJoin m fun b₁ b₂ j => Y b₁ b₂ j ∨ X b₁ b₂ j)
@@ -377,7 +412,7 @@ theorem AmbJoin.sub {m m' : Mem} {X : BlockId → BlockId → Nat → Prop} (h :
     fun _ _ _ ha => .inl (hat _ _ _ ha)
 
 /-- **Adjacent candidates kept**: `m'` holds only what `m` holds or `X`
-has (an inclusion), keeping the blocks' sizes and addresses. -/
+has (an inclusion), keeping the blocks' sizes, addresses and exposure. -/
 theorem AmbAdj.join {m m' : Mem} (h : AmbAdj m) {X : BlockId → BlockId → Nat → Prop} (hX : AmbJoin m X)
     (hk : KeepsAddr m m') (hat : ∀ b₁ b₂ j, m'.AmbAt b₁ b₂ j → m.AmbAt b₁ b₂ j ∨ X b₁ b₂ j) : AmbAdj m' := by
   intro b₁ b₂ j ha
@@ -385,28 +420,31 @@ theorem AmbAdj.join {m m' : Mem} (h : AmbAdj m) {X : BlockId → BlockId → Nat
   · exact (h _ _ _ ha).keep hk
   · exact (hX _ _ _ ha).2.2.keep hk
 
-/-- `m'` holds only what `m` holds, keeping the blocks' sizes and addresses. -/
+/-- `m'` holds only what `m` holds, keeping the blocks' sizes, addresses
+and exposure. -/
 theorem AmbAdj.sub {m m' : Mem} (h : AmbAdj m) (hk : KeepsAddr m m')
     (hat : ∀ b₁ b₂ j, m'.AmbAt b₁ b₂ j → m.AmbAt b₁ b₂ j) : AmbAdj m' :=
   fun _ _ _ ha => (h _ _ _ (hat _ _ _ ha)).keep hk
 
-/-- An update of a block to one of the same size and address. -/
+/-- An update of a block to one of the same size and address, exposed if
+it was. -/
 theorem KeepsAddr.update {m : Mem} {b : BlockId} {blk blk' : Block} (hb : m.blocks b = some blk)
-    (hs : blk'.size = blk.size) (ha : blk'.addr = blk.addr) : KeepsAddr m (m.update b blk') := by
+    (hs : blk'.size = blk.size) (ha : blk'.addr = blk.addr)
+    (he : blk.exposed = true → blk'.exposed = true := by exact id) : KeepsAddr m (m.update b blk') := by
   intro b' blk₀ hb'
   by_cases e : b' = b
   · subst e; rw [hb] at hb'; cases hb'
-    exact ⟨blk', by simp [Mem.update], hs, fun a h => ha ▸ h⟩
-  · exact ⟨blk₀, by simp [Mem.update, e, hb'], rfl, fun _ h => h⟩
+    exact ⟨blk', by simp [Mem.update], hs, fun a h => ha ▸ h, he⟩
+  · exact ⟨blk₀, by simp [Mem.update, e, hb'], rfl, fun _ h => h, id⟩
 
-/-- A write of bytes keeps every block's size and address. -/
+/-- A write of bytes keeps every block's size, address and exposure. -/
 theorem KeepsAddr.setMem (m : Mem) (b : BlockId) (off : Nat) (bs : List AByte) :
     KeepsAddr m (VerifiedCC.Logic.setMem m b off bs) := by
   intro b' blk hb
   unfold VerifiedCC.Logic.setMem
   split
-  · next blk₀ hblk => exact KeepsAddr.update (blk' := Mem.setBytes blk₀ off bs) hblk rfl rfl b' blk hb
-  · exact ⟨blk, hb, rfl, fun _ h => h⟩
+  · next blk₀ hblk => exact KeepsAddr.update (blk' := Mem.setBytes blk₀ off bs) hblk rfl rfl id b' blk hb
+  · exact ⟨blk, hb, rfl, fun _ h => h, id⟩
 
 /-- A change of the blocks only at an index `x` where `m` has no block:
 every other lookup agrees. -/
@@ -414,7 +452,7 @@ theorem KeepsAddr.of_ne {m m' : Mem} {x : BlockId} (hx : m.blocks x = none)
     (h : ∀ b, b ≠ x → m'.blocks b = m.blocks b) : KeepsAddr m m' := by
   intro b' blk₀ hb'
   have e : b' ≠ x := fun e => by subst e; rw [hx] at hb'; cases hb'
-  exact ⟨blk₀, by rw [h b' e]; exact hb', rfl, fun _ h => h⟩
+  exact ⟨blk₀, by rw [h b' e]; exact hb', rfl, fun _ h => h, id⟩
 
 /-- An allocation, from a memory with no block at `next`. -/
 theorem KeepsAddr.alloc {m : Mem} (hf : m.blocks m.next = none) {size align ty kd o rl} :
@@ -427,11 +465,60 @@ theorem KeepsAddr.of_old {m m' : Mem} (hf : Mem.Fresh m) (h : ∀ b, b < m.next 
     KeepsAddr m m' := by
   intro b blk hb
   have hlt : b < m.next := Nat.lt_of_not_le fun hle => by rw [hf b hle] at hb; cases hb
-  exact ⟨blk, by rw [h b hlt]; exact hb, rfl, fun _ h => h⟩
+  exact ⟨blk, by rw [h b hlt]; exact hb, rfl, fun _ h => h, id⟩
 
 /-- A free. -/
 theorem KeepsAddr.free {m : Mem} {b : BlockId} {blk : Block} (hb : m.blocks b = some blk) :
     KeepsAddr m (m.free b blk) := KeepsAddr.update hb rfl rfl
+
+/-! ### No empty exposed object -/
+
+/-- **No live exposed object is empty.** Raw `Mem.alloc 0` can make an
+empty block, initially unexposed (a later `Mem.Expose` has no size
+premise, so a proof that exposes a block shows it of some bytes, as
+`MemOK.of_flags` asks), and the model's allocations are of some bytes:
+a variable length array or `alloca` reserves at least one
+(`vlaBytes`), an environment allocation asks `0 < n` (`Mem.EnvOps.alloc`,
+which is how the modelled `malloc` allocates; its contract returns null
+for `malloc(0)`, VerifiedCCSpec/C/Libc/Alloc.lean), and the environment's
+startup objects are of some bytes (`InitBlock.objEnv`, `EnvStatic`). A
+unit's object is of its type's size, which the slice makes positive
+(`Frontend.Typed.checkAt`), a premise at startup (`objsPos`). -/
+def NoEmptyExposed (m : Mem) : Prop :=
+  ∀ b blk, m.blocks b = some blk → blk.alive = true → blk.isObject = true → blk.exposed = true → 0 < blk.size
+
+/-- An update of a block to one that is no empty live exposed object. -/
+theorem NoEmptyExposed.update {m : Mem} (h : NoEmptyExposed m) {b : BlockId} {blk' : Block}
+    (h' : blk'.alive = true → blk'.isObject = true → blk'.exposed = true → 0 < blk'.size) :
+    NoEmptyExposed (m.update b blk') := by
+  intro b₀ blk₀ hb₀
+  simp only [Mem.update] at hb₀
+  split at hb₀
+  · cases hb₀; exact h'
+  · exact h b₀ blk₀ hb₀
+
+/-- An update of a block to one with the same liveness, kind, exposure
+and size. -/
+theorem NoEmptyExposed.update_same {m : Mem} (h : NoEmptyExposed m) {b : BlockId} {blk blk' : Block}
+    (hb : m.blocks b = some blk) (hal : blk'.alive = blk.alive) (hk : blk'.kind = blk.kind)
+    (he : blk'.exposed = blk.exposed) (hs : blk'.size = blk.size) : NoEmptyExposed (m.update b blk') :=
+  h.update fun ha ho hx => by
+    unfold Block.isObject at ho
+    rw [hal] at ha; rw [hk] at ho; rw [he] at hx; rw [hs]; exact h b blk hb ha ho hx
+
+/-- A write of bytes. -/
+theorem NoEmptyExposed.setBytes {m : Mem} (h : NoEmptyExposed m) {b : BlockId} {blk : Block}
+    (hb : m.blocks b = some blk) (off : Nat) (bs : List AByte) :
+    NoEmptyExposed (m.update b (Mem.setBytes blk off bs)) :=
+  h.update_same hb rfl rfl rfl rfl
+
+theorem NoEmptyExposed.free {m : Mem} (h : NoEmptyExposed m) {b : BlockId} {blk : Block} :
+    NoEmptyExposed (m.free b blk) :=
+  NoEmptyExposed.update (m := m) (b := b) h fun ha => by simp at ha
+
+theorem NoEmptyExposed.alloc {m : Mem} (h : NoEmptyExposed m) {size align ty kd o rl} :
+    NoEmptyExposed (m.alloc size align ty kd o rl).1 :=
+  NoEmptyExposed.update (m := m) h fun _ _ hx => by simp at hx
 
 /-- An ambiguity among a pointer's fragments is the pointer's own. -/
 theorem BytesAmb.ptrFrags {q : Ptr} {b₁ b₂ : BlockId} {j : Nat} (h : BytesAmb (ptrFrags q) b₁ b₂ j) :
@@ -455,6 +542,14 @@ structure MemOK (m : Mem) : Prop where
   ambFresh : AmbFresh m
   /-- Adjacent candidates (`AmbAdj`). -/
   ambAdj : AmbAdj m
+  /-- No live exposed object is empty (`NoEmptyExposed`). -/
+  noEmptyExposed : NoEmptyExposed m
+
+/-- **The lower candidate of every ambiguity memory holds is exposed and
+of some bytes** (`AmbAdj`, `Mem.AdjPair.low`), live or not. -/
+theorem MemOK.ambLowExposed {m : Mem} (h : MemOK m) {b₁ b₂ : BlockId} {j : Nat} (ha : m.AmbAt b₁ b₂ j)
+    {blk₁ : Block} (hb : m.blocks b₁ = some blk₁) : blk₁.exposed = true ∧ 0 < blk₁.size :=
+  (h.ambAdj b₁ b₂ j ha).low hb
 
 theorem ptrBlock_of_norm {m : Mem} {p : Ptr} {b : BlockId} (h : PtrBlock (m.norm p) b) : PtrBlock p b := by
   cases p with
@@ -479,6 +574,9 @@ theorem keeps_ambNext {m m₂ : Mem} (hk : Keeps m m₂) : m₂.ambNext = m.ambN
 
 theorem keeps_constraints {m m₂ : Mem} (hk : Keeps m m₂) : m₂.constraints = m.constraints := by
   have := congrArg Mem.constraints hk.rest; simpa using this
+
+theorem keeps_ambChoice {m m₂ : Mem} (hk : Keeps m m₂) : m₂.ambChoice = m.ambChoice := by
+  have := congrArg Mem.ambChoice hk.rest; simpa using this
 
 namespace MemOK
 
@@ -510,10 +608,11 @@ theorem of_flags (h : MemOK m) (hw : MInv m') (hcl : Clocked m') (hcons : ConsBe
         blk'.exposed = blk.exposed ∧ blk'.size = blk.size ∧ blk'.kind = blk.kind ∧ blk'.addr = blk.addr ∧
         (blk.shared = true → blk'.contents = blk.contents))
     (hback : ∀ b blk, m.blocks b = some blk → blk.shared = true → ∃ blk', m'.blocks b = some blk' ∧ blk'.shared = true)
-    (hamb : AmbFresh m') (hadj : AmbAdj m') :
+    (hamb : AmbFresh m') (hadj : AmbAdj m') (hne : NoEmptyExposed m') :
     MemOK m' where
   ambFresh := hamb
   ambAdj := hadj
+  noEmptyExposed := hne
   minv := hw
   clocked := hcl
   cons := hcons
@@ -552,6 +651,7 @@ theorem setMem (h : MemOK m) {b : BlockId} (hb : ∀ blk, m.blocks b = some blk 
       ?_ (fun c hc => h.cons c (by simpa [Mem.update] using hc)) (fun b' blk' hb' => ?_) (fun b' blk₀ hb' hs => ?_)
       (h.ambFresh.join hbs rfl rfl fun _ _ _ => AmbAt.update_setBytes hblk off bs)
       (h.ambAdj.join hbs (KeepsAddr.update hblk rfl rfl) fun _ _ _ => AmbAt.update_setBytes hblk off bs)
+      (h.noEmptyExposed.setBytes hblk off bs)
     · have := clocked_setMem h.clocked b off bs
       simpa [VerifiedCC.Logic.setMem, hblk] using this
     · by_cases e : b' = b
@@ -600,7 +700,8 @@ theorem setMem_ints (h : MemOK m) (b : BlockId) (off : Nat) {bs : List AByte}
       fun _ _ _ ha => (AmbAt.update_setBytes hblk off bs ha).resolve_right
         fun ⟨s, k, hm⟩ => by obtain ⟨v, hv⟩ := hbs _ hm; cases hv
     refine ⟨hw, hcl, fun c hc => h.cons c (by simpa [Mem.update] using hc), ?_, ?_, ?_,
-      h.ambFresh.sub rfl rfl hat, h.ambAdj.sub (KeepsAddr.update hblk rfl rfl) hat⟩
+      h.ambFresh.sub rfl rfl hat, h.ambAdj.sub (KeepsAddr.update hblk rfl rfl) hat,
+      h.noEmptyExposed.setBytes hblk off bs⟩
     · intro b' blk' hb' he
       obtain ⟨blk₀, hb₀, hs, hx, -⟩ := hblocks b' blk' hb'
       rw [hs]; exact h.exposed b' blk₀ hb₀ (hx ▸ he)
@@ -662,7 +763,7 @@ theorem alloc (h : MemOK m) {size align : Nat} {ty : DeclTy} {kd : BlockKind} {o
   refine h.of_flags ((VerifiedCC.Proof.CStep.alloc_pres ⟨pl', hc'⟩) h.minv).1 (clocked_alloc h.clocked)
     ((consBelow_alloc h.cons).mono (by simp [Mem.alloc])) (fun b blk' hb => ?_) (fun b blk hb hs => ?_)
     (h.ambFresh.sub rfl rfl fun _ _ _ => AmbAt.alloc)
-    (h.ambAdj.sub (KeepsAddr.alloc (h.fresh _ (Nat.le_refl _))) fun _ _ _ => AmbAt.alloc)
+    (h.ambAdj.sub (KeepsAddr.alloc (h.fresh _ (Nat.le_refl _))) fun _ _ _ => AmbAt.alloc) h.noEmptyExposed.alloc
   · simp only [Mem.alloc, Mem.update] at hb
     split at hb
     · cases hb; exact .inl ⟨rfl, rfl⟩
@@ -677,7 +778,7 @@ theorem free (h : MemOK m) {b : BlockId} {blk : Block} (hb : m.blocks b = some b
   refine h.of_flags (VerifiedCC.Proof.CStep.free_pres h.minv hb hal).1 (clocked_free h.clocked)
     (consBelow_free h.cons) (fun b' blk' hb' => ?_) (fun b' blk₀ hb' hs => ?_)
     (h.ambFresh.sub rfl rfl fun _ _ _ => AmbAt.free)
-    (h.ambAdj.sub (KeepsAddr.free hb) fun _ _ _ => AmbAt.free)
+    (h.ambAdj.sub (KeepsAddr.free hb) fun _ _ _ => AmbAt.free) h.noEmptyExposed.free
   · simp only [Mem.free, Mem.update] at hb'
     split at hb'
     · next e => subst e; cases hb'; exact .inr ⟨blk, hb, rfl, rfl, rfl, rfl, rfl, fun _ => rfl⟩
@@ -713,8 +814,8 @@ theorem keeps (h : MemOK m) {m₂ : Mem} (hk : Keeps m m₂) (hpl : ∃ pl, Cons
     · rw [hk.old b hlt] at hb; exact .inl (AmbAt.of_byte hb hal hobj hi hc)
     · rw [(hk.dead b blk' (Nat.le_of_not_lt hlt) hb).1] at hal; cases hal
   refine h.of_flags ⟨hk.fresh, fun b blk hb hal => ?_, hpl⟩ (hk.clocked h.clocked) ((hk.consBelow h.cons).mono hk.next_le)
-    (fun b blk' hb => ?_) (fun b blk hb hs => ?_) (h.ambFresh.sub (keeps_ambRep hk) (keeps_ambNext hk) hat)
-    (h.ambAdj.sub (KeepsAddr.of_old h.fresh hk.old) hat)
+    (fun b blk' hb => ?_) (fun b blk hb hs => ?_) (h.ambFresh.sub (keeps_ambRep hk) (keeps_ambNext hk) hat (keeps_ambChoice hk))
+    (h.ambAdj.sub (KeepsAddr.of_old h.fresh hk.old) hat) (fun b blk hb hal => ?_)
   · by_cases hlt : b < m.next
     · rw [hk.old b hlt] at hb; exact h.minv.died b blk hb hal
     · rw [(hk.dead b blk (Nat.le_of_not_lt hlt) hb).1] at hal; cases hal
@@ -723,13 +824,16 @@ theorem keeps (h : MemOK m) {m₂ : Mem} (hk : Keeps m m₂) (hpl : ∃ pl, Cons
     · exact .inl (hk.priv b blk' (Nat.le_of_not_lt hlt) hb)
   · have hlt : b < m.next := Nat.lt_of_not_le fun hle => by rw [h.fresh b hle] at hb; cases hb
     exact ⟨blk, by rw [hk.old b hlt]; exact hb, hs⟩
+  · by_cases hlt : b < m.next
+    · rw [hk.old b hlt] at hb; exact h.noEmptyExposed b blk hb hal
+    · rw [(hk.dead b blk (Nat.le_of_not_lt hlt) hb).1] at hal; cases hal
 
 /-- A call recorded by an external call step. -/
 theorem recordExt (h : MemOK m) (sym : String) (hh : Nat) (c : VerifiedCC.C.ExtCall)
     (hv : AmbJoin m (ValsAmb c.vals) := by amb_none) : MemOK (m.recordExt sym hh c) :=
   ⟨(VerifiedCC.Proof.CStep.recordExt_pres m sym hh c h.minv).1, h.clocked, h.cons, h.exposed, h.words, h.frags,
     h.ambFresh.join hv rfl rfl fun _ _ _ => AmbAt.recordExt,
-    h.ambAdj.join hv (KeepsAddr.refl m) fun _ _ _ => AmbAt.recordExt⟩
+    h.ambAdj.join hv (KeepsAddr.refl m) fun _ _ _ => AmbAt.recordExt, h.noEmptyExposed⟩
 
 /-- The environment's operations that read nothing keep the invariant's
 other parts. -/
@@ -988,12 +1092,35 @@ theorem ambFresh_envOps {A : Nat → Prop} {ops : List EnvOp} (he : Mem.EnvOps A
     exact fun hf h h' => ih (fun op hop => hr op (by simp [hop])) hf (h.sub rfl rfl fun _ _ _ ha => ha)
       (h'.sub (KeepsAddr.refl _) fun _ _ _ ha => ha)
 
+/-- The environment's operations that read nothing make no empty live
+exposed object: an allocation is of some bytes (`Mem.EnvOps.alloc`). -/
+theorem noEmptyExposed_envOps {A : Nat → Prop} {ops : List EnvOp} (he : Mem.EnvOps A m ops m')
+    (hr : Libc.NoReads ops) : NoEmptyExposed m → NoEmptyExposed m' := by
+  induction he with
+  | nil => exact id
+  | read => exact absurd rfl (hr _ List.mem_cons_self _ _)
+  | @write m₀ _ a v ops b blk base hs _ _ ih =>
+    exact fun h => ih (fun op hop => hr op (by simp [hop])) (h.setBytes hs.1 _ _)
+  | @alloc m₀ _ a n ops blk hn _ hb _ _ _ ih =>
+    intro h
+    have hsz : blk.size = n := by simp [Mem.alloc, Mem.update] at hb; rw [← hb]
+    exact ih (fun op hop => hr op (by simp [hop]))
+      (NoEmptyExposed.update (h.alloc (size := n) (align := 1) (ty := .unknown) (kd := .object true) (o := .envHeap)
+        (rl := false)) fun _ _ _ => by simp only; rw [hsz]; exact hn)
+  | free _ _ _ _ _ ih => exact fun h => ih (fun op hop => hr op (by simp [hop])) h.free
+  | output _ ih => exact ih (fun op hop => hr op (by simp [hop]))
+  | input _ ih => exact ih (fun op hop => hr op (by simp [hop]))
+  | @loaderWrite m₀ _ sy off v ops b blk _ hb _ _ _ _ _ ih =>
+    exact fun h => ih (fun op hop => hr op (by simp [hop])) (h.setBytes hb _ _)
+  | handoff _ _ _ ih => exact fun h => ih (fun op hop => hr op (by simp [hop])) h
+
 /-- **The environment's operations that read nothing.** -/
 theorem envOps (h : MemOK m) {A : Nat → Prop} {ops : List EnvOp} (he : Mem.EnvOps A m ops m')
     (hr : Libc.NoReads ops) : MemOK m' := by
   obtain ⟨-, hcl, hcons, hex, hwd, hfg⟩ := envOps_aux he hr h.fresh h.clocked h.cons h.exposed h.words h.frags
   obtain ⟨hamb, hadj⟩ := ambFresh_envOps he hr h.fresh h.ambFresh h.ambAdj
-  exact ⟨(VerifiedCC.Proof.CStep.envOps_pres he h.minv).1, hcl, hcons, hex, hwd, hfg, hamb, hadj⟩
+  exact ⟨(VerifiedCC.Proof.CStep.envOps_pres he h.minv).1, hcl, hcons, hex, hwd, hfg, hamb, hadj,
+    noEmptyExposed_envOps he hr h.noEmptyExposed⟩
 
 /-- A declaration with no initialiser that resets a private block's bytes
 (`ResetOf`). -/
@@ -1010,6 +1137,7 @@ theorem resetOf {m m' : Mem} (h : MemOK m) {b : BlockId} {n : Nat}
       fun ⟨s, k, hm⟩ => by simp at hm)
     (h.ambAdj.sub (KeepsAddr.update hblk rfl rfl) fun _ _ _ ha => (AmbAt.update_setBytes hblk _ _ ha).resolve_right
       fun ⟨s, k, hm⟩ => by simp at hm)
+    (h.noEmptyExposed.setBytes hblk _ _)
   · intro b' blk' d hb' hd
     by_cases e : b' = b
     · subst e; simp [Mem.update] at hb'; subst hb'
