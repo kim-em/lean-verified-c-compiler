@@ -20,8 +20,10 @@ recorded tests (`NautyConds.lean`):
   `else` branch), both pointers moved to byte 16, one past the two words
   `IntsAt` fixes (the blocks' extent is not fixed, so nothing here says
   byte 16 is the end of the block).
-* `refineLimit`: `reach_vcg_iteRdAsgCmp` with `R` reading a local `limit`
-  none of the stores writes, `v = limit`, the `else` branch.
+* `refineLimit`, `refineLimit2` (both from `refineLimitAt`):
+  `reach_vcg_iteRdAsgCmp` with `R` reading a local `limit` none of the
+  stores writes: `v = limit = 1`, the `else` branch; `limit = 2`, the
+  `then` branch.
 -/
 
 namespace VerifiedCC.Logic.VCG.Examples.NautyExact
@@ -69,7 +71,7 @@ theorem exact284 (hIK : IKeep I K) (hF : Fr L m₀ A S M)
     (hlo : look S "orbits" = some so) (hlayo : so.lay = .ptr) (hvo : so.v = .ptr (.blk bo 0 .whole))
     (hli : look S "i" = some si) (hlayi : si.lay = .int 4 true 4) (hvi : si.v = .int 2)
     (hloo : LayOK L A tIP .ptr) (hloi : LayOK L A tI (.int 4 true 4))
-    (hO : IntsAt M bo 0 4 true 3 (fun j => if j = 2 then 1 else 0)) (hs : SlotAt M bo 8 4 4)
+    (hO : IntsAt M bo 0 4 true 3 (fun j => if j = 2 then 1 else if j = 0 then 2 else 0)) (hs : SlotAt M bo 8 4 4)
     (hvf : volFree ⟨L, A⟩ lhs284 = true) (hacc : accessOf L.target (L.enums A.unit) tI = some (.int 4 true, 4))
     (hb : bo < m₀.next) (hKb : ¬ K bo) {tS eS : Stmt} (hI : I (.stmt (.ite cond284 tS eS) k A stk M, log))
     (h : I (.stmt eS k A stk (VerifiedCC.Logic.setMem M bo 8 ((bytesOfInt 4 0).map VerifiedCC.C.AByte.int)), log) →
@@ -106,7 +108,7 @@ theorem shared284 (hIK : IKeep I K) {heap : Bool} (hF : FrB heap L m₀ A S M)
     (hlo : look S "orbits" = some so) (hlayo : so.lay = .ptr) (hvo : so.v = .ptr (.blk bo 0 .whole))
     (hli : look S "i" = some si) (hlayi : si.lay = .int 4 true 4) (hvi : si.v = .int 2)
     (hloo : LayOK L A tIP .ptr) (hloi : LayOK L A tI (.int 4 true 4))
-    (hO : IntsAt M bo 0 4 true 3 (fun j => if j = 2 then 1 else 0)) (hs : SlotAt M bo 8 4 4)
+    (hO : IntsAt M bo 0 4 true 3 (fun j => if j = 2 then 1 else if j = 0 then 2 else 0)) (hs : SlotAt M bo 8 4 4)
     {blk₀ : Block} (hshd : M.blocks bo = some blk₀ ∧ blk₀.shared = true)
     (hvf : volFree ⟨L, A⟩ lhs284 = true) (hacc : accessOf L.target (L.enums A.unit) tI = some (.int 4 true, 4))
     (hb : bo < m₀.next) (hKb : ¬ K bo) (hK : ∀ b, K b → b < m₀.next) {tS eS : Stmt}
@@ -219,14 +221,14 @@ abbrev condL (l : RdAsgCmpEx.Pos) (lr : SrcPos) : Ast.Expr :=
     (NautyConds.rd "limit" tUL lr) false) tI .rvalue l.e
 
 /-- **`reach_vcg_iteRdAsgCmp` with `R` reading `limit`** (a local none of
-the three stores writes, holding 1), the words 3 and 5 at the last
-elements: `x = 1 = limit`, so the `else` branch, `x` 1 and both pointers
-moved to byte 16. -/
-theorem refineLimit (hIK : IKeep I K) (hF : Fr L m₀ A Sc M) {l : RdAsgCmpEx.Pos}
+the three stores writes, holding `y`), the words 3 and 5 at the last
+elements: `x = 1`, compared with `y`, `x` 1 and both pointers moved to
+byte 16. -/
+theorem refineLimitAt {y : Int} (hIK : IKeep I K) (hF : Fr L m₀ A Sc M) {l : RdAsgCmpEx.Pos}
     {lr : SrcPos} (hl₁ : look Sc "set1" = some s₁) (hl₂ : look Sc "set2" = some s₂)
     (hlx : look Sc "x" = some sx) (hll : look Sc "limit" = some sl)
     (hlay₁ : s₁.lay = .ptr) (hlay₂ : s₂.lay = .ptr) (hlayx : sx.lay = .int 8 false 8)
-    (hlayl : sl.lay = .int 8 false 8) (hvl : sl.v = .int 1)
+    (hlayl : sl.lay = .int 8 false 8) (hvl : sl.v = .int y)
     (hlo₁ : LayOK L A tSetP .ptr) (hlox : LayOK L A tSW (.int 8 false 8)) (hlol : LayOK L A tUL (.int 8 false 8))
     (hv₁ : s₁.v = .ptr (.blk b₁ 8 .whole)) (hv₂ : s₂.v = .ptr (.blk b₂ 8 .whole))
     (hb₁ : b₁ < m₀.next) (hb₂ : b₂ < m₀.next)
@@ -238,7 +240,8 @@ theorem refineLimit (hIK : IKeep I K) (hF : Fr L m₀ A Sc M) {l : RdAsgCmpEx.Po
     (hK : ∀ b, K b → b < m₀.next) {tS eS : Stmt}
     (hI : I (.stmt (.ite (condL l lr) tS eS) k A stk M, log))
     (h : ∀ M', Fr L m₀ A (upd (upd (upd Sc "set1" (.ptr (.blk b₁ 16 .whole))) "set2" (.ptr (.blk b₂ 16 .whole)))
-        "x" (.int 1)) M' → I (.stmt eS k A stk M', log) → Reach (openLTS L E) I W Q (.stmt eS k A stk M', log)) :
+        "x" (.int 1)) M' → I (.stmt (if cmpRes .ne 1 y ≠ 0 then tS else eS) k A stk M', log) →
+        Reach (openLTS L E) I W Q (.stmt (if cmpRes .ne 1 y ≠ 0 then tS else eS) k A stk M', log)) :
     Reach (openLTS L E) I W Q (.stmt (.ite (condL l lr) tS eS) k A stk M, log) := by
   obtain ⟨hc₁, hadd₁⟩ := lastWord hA₁ rfl
   obtain ⟨hc₂, hadd₂⟩ := lastWord hA₂ rfl
@@ -270,9 +273,8 @@ theorem refineLimit (hIK : IKeep I K) (hF : Fr L m₀ A Sc M) {l : RdAsgCmpEx.Po
     S₁ := R₁, S₂ := R₂, ob := .bitAnd, kb := .unsigned 64, feB := false, tyB := tUL
     catB := .rvalue, locB := l.b, lhs := .mk (.var (.local "x")) tSW .lvalue l.x, tyA := tUL, catA := .rvalue
     locA := l.a, o := .ne, kc := .unsigned 64, R := NautyConds.rd "limit" tUL lr, ty := tI, cat := .rvalue, loc := l.e
-    bx := sx.b, nx := 8, sx := false, alx := 8, v := 1, y := 1
+    bx := sx.b, nx := 8, sx := false, alx := 8, v := 1, y := y
     fe' := false }
-  have e : (if cmpRes .ne 1 1 ≠ 0 then tS else eS) = eS := by simp [cmpRes, cmpNum]
   refine reach_vcg_iteRdAsgCmp (S := J) hIK hF hl₁ hl₂ hlx (by decide) (by decide) (by decide) hlay₁ hlay₂ hlayx
     hlox rfl rfl rfl rfl rfl (hok hl₁ hb₁ hvf₁) (hok hl₂ hb₂ hvf₂) rfl rfl rfl rfl hv₁ hv₂ hc₁ hc₂ hadd₁ hadd₂
     (show b₁ ≠ s₂.b by bomega) (show b₂ ≠ s₁.b by bomega) (show b₁ ≠ sx.b by bomega)
@@ -280,8 +282,56 @@ theorem refineLimit (hIK : IKeep I K) (hF : Fr L m₀ A Sc M) {l : RdAsgCmpEx.Po
     (show wrapInt false 8 1 = 1 by decide) rfl (by c_val)
     (fun _ _ _ => allSub_conv (va_rdVar hbl (RAC.ap_blocks_ne n₁ n₂ nx)) (allSub_var va_var))
     (NautyConds.la_rd hF hll n₁) (NautyConds.la_rd hF hll n₂) (NautyConds.la_rd hF hll nx) hK hI fun M' hF' hI' => ?_
-  simp only [J, RAC.z, e] at hI' hF' ⊢
+  simp only [J, RAC.z] at hI' hF' ⊢
   exact h M' hF' hI'
+
+/-- **`limit` holding 1**: `x = 1 = limit`, so the `else` branch. -/
+theorem refineLimit (hIK : IKeep I K) (hF : Fr L m₀ A Sc M) {l : RdAsgCmpEx.Pos}
+    {lr : SrcPos} (hl₁ : look Sc "set1" = some s₁) (hl₂ : look Sc "set2" = some s₂)
+    (hlx : look Sc "x" = some sx) (hll : look Sc "limit" = some sl)
+    (hlay₁ : s₁.lay = .ptr) (hlay₂ : s₂.lay = .ptr) (hlayx : sx.lay = .int 8 false 8)
+    (hlayl : sl.lay = .int 8 false 8) (hvl : sl.v = .int 1)
+    (hlo₁ : LayOK L A tSetP .ptr) (hlox : LayOK L A tSW (.int 8 false 8)) (hlol : LayOK L A tUL (.int 8 false 8))
+    (hv₁ : s₁.v = .ptr (.blk b₁ 8 .whole)) (hv₂ : s₂.v = .ptr (.blk b₂ 8 .whole))
+    (hb₁ : b₁ < m₀.next) (hb₂ : b₂ < m₀.next)
+    (hA₁ : IntsAt M b₁ 0 8 false 2 (fun j => if j = 1 then 3 else 7))
+    (hA₂ : IntsAt M b₂ 0 8 false 2 (fun j => if j = 1 then 5 else 6))
+    (hvf₁ : volFree ⟨L, A⟩ (RdAsgCmpEx.rd "set1" tSetP l.r₁ s₁ b₁ 8 3).Lx = true)
+    (hvf₂ : volFree ⟨L, A⟩ (RdAsgCmpEx.rd "set2" tSetP l.r₂ s₂ b₂ 8 5).Lx = true)
+    (hacc : accessOf L.target (L.enums A.unit) RdAsgCmpEx.tSet = some (.int 8 false, 8))
+    (hK : ∀ b, K b → b < m₀.next) {tS eS : Stmt}
+    (hI : I (.stmt (.ite (condL l lr) tS eS) k A stk M, log))
+    (h : ∀ M', Fr L m₀ A (upd (upd (upd Sc "set1" (.ptr (.blk b₁ 16 .whole))) "set2" (.ptr (.blk b₂ 16 .whole)))
+        "x" (.int 1)) M' → I (.stmt eS k A stk M', log) → Reach (openLTS L E) I W Q (.stmt eS k A stk M', log)) :
+    Reach (openLTS L E) I W Q (.stmt (.ite (condL l lr) tS eS) k A stk M, log) := by
+  have e : (if cmpRes .ne 1 1 ≠ 0 then tS else eS) = eS := by simp [cmpRes, cmpNum]
+  exact refineLimitAt hIK hF hl₁ hl₂ hlx hll hlay₁ hlay₂ hlayx hlayl hvl hlo₁ hlox hlol hv₁ hv₂ hb₁ hb₂ hA₁ hA₂
+    hvf₁ hvf₂ hacc hK hI fun M' hF' hI' => by rw [e] at hI' ⊢; exact h M' hF' hI'
+
+/-- **`limit` holding 2**: `x = 1 ≠ limit`, so the `then` branch, the
+same inputs and stores (a loaded `limit`, not the assignment's value,
+is compared). -/
+theorem refineLimit2 (hIK : IKeep I K) (hF : Fr L m₀ A Sc M) {l : RdAsgCmpEx.Pos}
+    {lr : SrcPos} (hl₁ : look Sc "set1" = some s₁) (hl₂ : look Sc "set2" = some s₂)
+    (hlx : look Sc "x" = some sx) (hll : look Sc "limit" = some sl)
+    (hlay₁ : s₁.lay = .ptr) (hlay₂ : s₂.lay = .ptr) (hlayx : sx.lay = .int 8 false 8)
+    (hlayl : sl.lay = .int 8 false 8) (hvl : sl.v = .int 2)
+    (hlo₁ : LayOK L A tSetP .ptr) (hlox : LayOK L A tSW (.int 8 false 8)) (hlol : LayOK L A tUL (.int 8 false 8))
+    (hv₁ : s₁.v = .ptr (.blk b₁ 8 .whole)) (hv₂ : s₂.v = .ptr (.blk b₂ 8 .whole))
+    (hb₁ : b₁ < m₀.next) (hb₂ : b₂ < m₀.next)
+    (hA₁ : IntsAt M b₁ 0 8 false 2 (fun j => if j = 1 then 3 else 7))
+    (hA₂ : IntsAt M b₂ 0 8 false 2 (fun j => if j = 1 then 5 else 6))
+    (hvf₁ : volFree ⟨L, A⟩ (RdAsgCmpEx.rd "set1" tSetP l.r₁ s₁ b₁ 8 3).Lx = true)
+    (hvf₂ : volFree ⟨L, A⟩ (RdAsgCmpEx.rd "set2" tSetP l.r₂ s₂ b₂ 8 5).Lx = true)
+    (hacc : accessOf L.target (L.enums A.unit) RdAsgCmpEx.tSet = some (.int 8 false, 8))
+    (hK : ∀ b, K b → b < m₀.next) {tS eS : Stmt}
+    (hI : I (.stmt (.ite (condL l lr) tS eS) k A stk M, log))
+    (h : ∀ M', Fr L m₀ A (upd (upd (upd Sc "set1" (.ptr (.blk b₁ 16 .whole))) "set2" (.ptr (.blk b₂ 16 .whole)))
+        "x" (.int 1)) M' → I (.stmt tS k A stk M', log) → Reach (openLTS L E) I W Q (.stmt tS k A stk M', log)) :
+    Reach (openLTS L E) I W Q (.stmt (.ite (condL l lr) tS eS) k A stk M, log) := by
+  have e : (if cmpRes .ne 1 2 ≠ 0 then tS else eS) = tS := by simp [cmpRes, cmpNum]
+  exact refineLimitAt hIK hF hl₁ hl₂ hlx hll hlay₁ hlay₂ hlayx hlayl hvl hlo₁ hlox hlol hv₁ hv₂ hb₁ hb₂ hA₁ hA₂
+    hvf₁ hvf₂ hacc hK hI fun M' hF' hI' => by rw [e] at hI' ⊢; exact h M' hF' hI'
 
 end
 

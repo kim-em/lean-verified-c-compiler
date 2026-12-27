@@ -14,8 +14,8 @@ import TrackerTheorems.VCG.Tactic
 
 The trees of `Examples/AsgCmp.lean` and `Examples/RdAsgCmp.lean` have the
 operator shapes of the frontend's for nauty's tests (lean-cc's AST
-record), positions (and, at naugraph.c:422, the right operand)
-abstracted. Here the complete conditions are pinned: the record is the checked-in program (`TrackerTheorems/NautyCanon/Program.lean`):
+record), positions (and, at naugraph.c:422, the assignment's right
+operand `workset0 & g[lab[i]]`) abstracted. Here the complete conditions are pinned: the record is the checked-in program (`TrackerTheorems/NautyCanon/Program.lean`):
 `condsAt P f n` is the list of the conditions of the `if` statements of
 `f`'s body in `P` whose condition is at line `n`, and each recorded test
 below is, by `rfl`, exactly one such condition, the tree the rule takes
@@ -263,17 +263,19 @@ section
 variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {log : List Event}
   {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem} {k : Cont} {stk : List Frame} {so si : Slot} {bo : BlockId}
 
-/-- **`orbjoin`'s test at nautil.c:284**, `orbits = {0, 0, 1}` (the
+/-- **`orbjoin`'s test at nautil.c:284**, `orbits = {2, 0, 1}` (the
 caller's array, below the entry `next`) and `i = 2`: `orbits[2] =
 orbits[orbits[2]] = orbits[1] = 0` is stored at byte 8, and `0 == 2` is
-false, so the `else` branch is taken, from the memory with the store; the
+false, so the `else` branch is taken (`orbits[0] = 2`: an inner index
+read as 0 would store 2 and take the `then` branch), from the memory with
+the store; the
 continuation is given the protected blocks' bound in the memory after
 the store (`next` unchanged). -/
 theorem reach284 (hIK : IKeep I K) (hF : Fr L m₀ A S M)
     (hlo : look S "orbits" = some so) (hlayo : so.lay = .ptr) (hvo : so.v = .ptr (.blk bo 0 .whole))
     (hli : look S "i" = some si) (hlayi : si.lay = .int 4 true 4) (hvi : si.v = .int 2)
     (hloo : LayOK L A tIP .ptr) (hloi : LayOK L A tI (.int 4 true 4))
-    (hO : IntsAt M bo 0 4 true 3 (fun j => if j = 2 then 1 else 0)) (hs : SlotAt M bo 8 4 4)
+    (hO : IntsAt M bo 0 4 true 3 (fun j => if j = 2 then 1 else if j = 0 then 2 else 0)) (hs : SlotAt M bo 8 4 4)
     (hvf : volFree ⟨L, A⟩ lhs284 = true) (hacc : accessOf L.target (L.enums A.unit) tI = some (.int 4 true, 4))
     (hb : bo < m₀.next) (hsh : ∀ blk, M.blocks bo = some blk → blk.shared = false) (hKb : ¬ K bo)
     (hK : ∀ b, K b → b < m₀.next) {c : Ast.Expr} {tS eS : Stmt}

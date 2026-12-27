@@ -15,8 +15,10 @@ the comparison made under the store, and the store fired last
 non-builtin redex `Plug`ged back in an expression with no unsequenced
 conflict, as `Step.exprStep` makes it: `CStep.step`), and each state
 reached is a form (`AF.step`). `sched` is the schedule for an
-assignment to an integer variable (`Asg`) and any pure `R`; `run422`:
-naugraph.c:422's right operand (`NautyConds.zero422`, the checked-in
+assignment to an integer variable (`Asg`) and an `R` meeting `ACmp.OK`'s
+premises (pure, its loads avoiding the assigned block, `LoadsAvoid`, and
+its values agreeing across the store, `ValsAgree`); `run422`:
+naugraph.c:422's comparison's right operand (`NautyConds.zero422`, the checked-in
 tree's: `0` converted to `unsigned long`) takes at least two steps under
 the pending store.
 -/
@@ -112,10 +114,11 @@ theorem Asg.defer_exists {X : Ctx} {lhs rhs : Ast.Expr} {b n : Nat} {s : Bool} {
 node (its operands evaluated) and `R`'s source, the store is deferred,
 lifted past the comparison, `R` runs to its value (at least one step)
 with the store pending, the comparison is made under the store, and the
-store is fired, to the comparison's value in the memory after the store;
-every state a form. -/
+store is fired (`Red.pendFire` at the variable's cell, not `AsgOK`'s
+`xpend`), to the comparison's value in the memory after the store
+(`storeMem`); every state a form. -/
 theorem sched (hS : S.OK L a m) {n : Nat} {s : Bool} {al : Nat} (ha : Asg ⟨L, a⟩ m S.lhs S.rhs S.bx n s al S.v)
-    {kl kr : RExpr} (hl : PE ⟨L, a⟩ m S.lhs kl) (hr : PE ⟨L, a⟩ m S.rhs kr) (hdl : kl.done.isSome)
+    (hP : S.aP = asgPend S.bx n S.v) {kl kr : RExpr} (hl : PE ⟨L, a⟩ m S.lhs kl) (hr : PE ⟨L, a⟩ m S.rhs kr) (hdl : kl.done.isSome)
     (hdr : kr.done.isSome) :
     ∃ fp fR nR,
       CStep ⟨L, a⟩ (.op (.cmp S.o S.kc S.A S.R S.fe') S.ty [.op (.assign S.lhs S.rhs) S.tyA [kl, kr], .src S.R]) m
@@ -127,8 +130,9 @@ theorem sched (hS : S.OK L a m) {n : Nat} {s : Bool} {al : Nat} (ha : Asg ⟨L, 
       PendRun L a m S fp (.src S.R) (.val (.int S.y) fR) nR ∧ 0 < nR ∧
       CStep ⟨L, a⟩ (lifted S fp (.val (.int S.y) fR)) m (.pend S.aP (.val (.int S.z) (fp ++ fR))) m ∧
       AF L a m S (.pend S.aP (.val (.int S.z) (fp ++ fR))) m ∧
-      CStep ⟨L, a⟩ (.pend S.aP (.val (.int S.z) (fp ++ fR))) m (.val (.int S.z) (fp ++ fR)) S.mA ∧
-      AF L a m S (.val (.int S.z) (fp ++ fR)) S.mA := by
+      CStep ⟨L, a⟩ (.pend S.aP (.val (.int S.z) (fp ++ fR))) m (.val (.int S.z) (fp ++ fR))
+        (storeMem m S.bx n S.v) ∧
+      AF L a m S (.val (.int S.z) (fp ++ fR)) (storeMem m S.bx n S.v) := by
   have hgR : Good ⟨L, a⟩ m S.R := .inl (by simp [hS.rv])
   have h₀ : AF L a m S (.op (.cmp S.o S.kc S.A S.R S.fe') S.ty [.op (.assign S.lhs S.rhs) S.tyA [kl, kr], .src S.R])
       m := .node (.node hl hr) (.src hgR) TAvoid.src
@@ -155,10 +159,17 @@ theorem sched (hS : S.OK L a m) {n : Nat} {s : Bool} {al : Nat} (ha : Asg ⟨L, 
   have s₃ : CStep ⟨L, a⟩ (lifted S fp (.val (.int S.y) fR)) m (.pend S.aP (.val (.int S.z) (fp ++ fR))) m :=
     ⟨(AF.lift hf hRv htv).nc, _, _, .pend .here, rfl, .cmpInt hS.kc (noConflict_pair c₂ c₁)⟩
   have h₃ := afStep hS (.lift hf hRv htv) s₃.2
-  -- the store fired
-  obtain ⟨r', m'', hfire⟩ := hS.asg.xpend (.val (.int S.z) (fp ++ fR))
-  obtain ⟨rfl, rfl⟩ := hS.asg.rpend hfire
-  have s₄ : CStep ⟨L, a⟩ (.pend S.aP (.val (.int S.z) (fp ++ fR))) m (.val (.int S.z) (fp ++ fR)) S.mA :=
+  -- the store fired (`Red.pendFire` at the variable's cell)
+  have hfire : Red ⟨L, a⟩ (.pend S.aP (.val (.int S.z) (fp ++ fR))) m (.val (.int S.z) (fp ++ fR))
+      (storeMem m S.bx n S.v) := by
+    rw [hP]
+    obtain ⟨blk, hb, hok⟩ := ha.cell
+    have h := Red.pendFire (X := ⟨L, a⟩) (st := asgPend S.bx n S.v) (e := .val (.int S.z) (fp ++ fR))
+      (by simpa [asgPend] using hb) hok.2.1
+    obtain ⟨-, hm⟩ := VCG.Asg.red_pendE ha h
+    rwa [hm] at h
+  have s₄ : CStep ⟨L, a⟩ (.pend S.aP (.val (.int S.z) (fp ++ fR))) m (.val (.int S.z) (fp ++ fR))
+      (storeMem m S.bx n S.v) :=
     ⟨h₃.nc, _, _, .here, rfl, hfire⟩
   exact ⟨fp, fR, nR, s₁, h₁, s₂, h₂, hrun, hpos rfl, s₃, h₃, s₄, afStep hS h₃ s₄.2⟩
 
