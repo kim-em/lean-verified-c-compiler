@@ -14,7 +14,7 @@ import TrackerTheorems.VCG.AllocStatic
 import TrackerTheorems.VCG.FreeFrame
 import TrackerTheorems.VCG.Dynalloc
 import TrackerTheorems.VCG.ItePtr
-import TrackerTheorems.VCG.ZeroPtr
+import TrackerTheorems.VCG.IteZeroBytes
 import TrackerTheorems.VCG.AsgPtrVar
 import TrackerTheorems.VCG.CallAsg
 import TrackerTheorems.VCG.CallExtCtx

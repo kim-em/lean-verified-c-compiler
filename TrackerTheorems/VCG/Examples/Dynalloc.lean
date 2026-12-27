@@ -322,7 +322,8 @@ the start (`HeapAt`) of a live block of the environment's heap `bq` at
 the address `x`, live in the trace, if `z ≠ 0` and `z < n`. The calls'
 premises are `reach_vcg_freeStmt`'s at `M` and
 `reach_vcg_iteAllocNullStatic`'s at every memory `malloc` may be called
-in (`DynMallocSite`); `I` holds of every extension of the trace. Every
+in (`DynMallocSite`); `I` is kept by `free`'s and `malloc`'s own events
+(the calls' `hIc`/`hIr` premises), at any trace for `malloc`. Every
 execution reaches the body's end, in `DynPost`, the frame holding. -/
 theorem grow_reach {m₀ M : Mem} {log : List Event} (hT : L.target = Target.x86_64_linux)
     (hu : L.units[A.unit]? = some program) (hIK : IKeep I K) (hF : FrB true L m₀ A S M)
@@ -339,11 +340,19 @@ theorem grow_reach {m₀ M : Mem} {log : List Event} (hT : L.target = Target.x86
     (hfree : z ≠ 0 → z < n → ∃ q nq x, ptrCellAt M bw 0 8 = some q ∧ HeapAt M q bq ∧ HeapLive M bq nq x.toNat ∧
       Libc.mallocLive log x.toNat = true ∧ x ≠ 0 ∧ bq < m₀.next ∧ ¬ K bq ∧ HeapNonEmpty M ∧
       ExtOK L E A "free" freeFty bgf #[freeArg] [.ptr q] M ∧
-      ∀ abis, ToAbiList L.target (L.comps A.unit) (L.enums A.unit) M ((argTys #[freeArg]).zip [.ptr q]) M abis →
-        abis = [.mk 64 x])
+      (∀ abis, ToAbiList L.target (L.comps A.unit) (L.enums A.unit) M ((argTys #[freeArg]).zip [.ptr q]) M abis →
+        abis = [.mk 64 x]) ∧
+      (∀ s sp, I (s, log) → I (s, log ++ [.extCall "free" [.mk 64 x] sp])) ∧
+      (∀ s sp, I (s, log) → I (s, log ++ freeEvs x sp)))
     (hmx : ∀ M₂, DynMallocSite A.unit freeFty #[freeArg] M bw bs z n M₂ →
       ExtOK L E A "malloc" mallocFty bgm #[mallocArg] [.int (n * 4)] M₂)
-    (hIa : ∀ s lg evs, I (s, lg) → I (s, lg ++ evs)) (hWf : ∀ c', FreeW c' → W c') (hWm : ∀ c', MallocW c' → W c')
+    (hIcm : ∀ s lg sp, I (s, lg) → I (s, lg ++ [.extCall "malloc" [.mk 64 (BitVec.ofInt 64 (n * 4))] sp]))
+    (hIrm : ∀ M₂, DynMallocSite A.unit freeFty #[freeArg] M bw bs z n M₂ → ∀ s lg sp hh p,
+      MallocAddr (BitVec.ofInt 64 (n * 4)) p →
+      MallocPlaced (E.area (lg ++ [.extCall "malloc" [.mk 64 (BitVec.ofInt 64 (n * 4))] sp]))
+        (callMem L A M₂ "malloc" hh mallocFty #[mallocArg] [.int (n * 4)]) (BitVec.ofInt 64 (n * 4)).toNat p.toNat →
+      I (s, lg) → I (s, lg ++ mallocEvs (BitVec.ofInt 64 (n * 4)) p sp))
+    (hWf : ∀ c', FreeW c' → W c') (hWm : ∀ c', MallocW c' → W c')
     (hI : I (.stmt growBody k A stk M, log))
     (hk : ∀ m₁ M' lg, FrB true L m₁ A S M' → (∀ b, K b → b < m₁.next) → DynPost m₀ M log bw bs 4 n z bq m₁ M' lg →
       I (.stmt .null k A stk M', lg) → Reach (openLTS L E) I W Q (.stmt .null k A stk M', lg)) :
@@ -359,11 +368,11 @@ theorem grow_reach {m₀ M : Mem} {log : List Event} (hT : L.target = Target.x86
     (fun _ hs => pv_asgRhs hT (hF.readVal_freeSite hl hlay hv (layOK_tI hT) hs) h0 h1) rfl (fun _ => fnG_lib hrf)
     rfl rfl rfl ⟨_, rfl⟩ nullE_null (fun _ => fnG_lib hrm)
     (fun _ hs => argVals_malloc hT (hF.readVal_mallocSite hl hlay hv (layOK_tI hT) hbs hs) h0 h1)
-    (fun _ _ _ h => abi_malloc hT h) hEf hEm (fun hz0 hlt => ?_) hmx hIa hWf hWm hI
+    (fun _ _ _ h => abi_malloc hT h) hEf hEm (fun hz0 hlt => ?_) hmx hIcm hIrm hWf hWm hI
     (fun m₁ M' lg hF' hK' hP hI => ?_)
-  · obtain ⟨q, nq, x, hpc, ⟨hq, hqs⟩, hlv, hml, hx0, hbq, hKq, hne, hkf, habf⟩ := hfree hz0 hlt
+  · obtain ⟨q, nq, x, hpc, ⟨hq, hqs⟩, hlv, hml, hx0, hbq, hKq, hne, hkf, habf, hIcf, hIrf⟩ := hfree hz0 hlt
     exact ⟨q, nq, x, hpc, hq, hlv, hml, hx0, hbq, hKq, hne,
-      argVals_free hrw (declVol_wp hu) (accessOf_tPI hT) hpc hqs hlv, hkf, habf⟩
+      argVals_free hrw (declVol_wp hu) (accessOf_tPI hT) hpc hqs hlv, hkf, habf, hIcf, hIrf⟩
   · refine reach_nullSeqEnd hIK hI fun hI => ?_
     exact reach_vcg_endNil hIK hI fun hI => hk m₁ M' lg hF' hK' hP hI
 
@@ -442,9 +451,11 @@ example (hIK : IKeep I K) (hF : FrB true L m₀ A S M) (hT : L.target = Target.x
       ∃ q bq nq x, fr = [bq] ∧ ptrCellAt M bw 0 8 = some q ∧ HeapPtr M q bq ∧ HeapLive M bq nq x.toNat ∧
       Libc.mallocLive log x.toNat = true ∧ x ≠ 0 ∧ bq < m₀.next ∧ ¬ K bq ∧ HeapNonEmpty M ∧
       argVals ⟨L, A⟩ M #[freeArg].toList = some [.ptr q] ∧ ExtOK L E A "free" freeFty bgf #[freeArg] [.ptr q] M ∧
-      ∀ abis, ToAbiList L.target (L.comps A.unit) (L.enums A.unit) M ((argTys #[freeArg]).zip [.ptr q]) M abis →
-        abis = [.mk 64 x])
-    (hIa : ∀ s lg evs, I (s, lg) → I (s, lg ++ evs)) (hWf : ∀ c', FreeW c' → W c')
+      (∀ abis, ToAbiList L.target (L.comps A.unit) (L.enums A.unit) M ((argTys #[freeArg]).zip [.ptr q]) M abis →
+        abis = [.mk 64 x]) ∧
+      (∀ s sp, I (s, log) → I (s, log ++ [.extCall "free" [.mk 64 x] sp])) ∧
+      (∀ s sp, I (s, log) → I (s, log ++ freeEvs x sp)))
+    (hWf : ∀ c', FreeW c' → W c')
     (hI : I (.stmt (dynfreeS (P 1 1 1) false false [] tPI .rvalue (P 1 1 1) (fnD "free" freeFty (P 9 16 196))
       #[freeArg] freeFty false tV .rvalue (P 9 20 200) "wp" tPI (P 1 1 1) nullE tPI .rvalue (P 1 1 1) "wp_sz" tSz
       (P 1 1 1) zeroSz tUL .rvalue (P 1 1 1)) k A stk M, log))
@@ -459,7 +470,7 @@ example (hIK : IKeep I K) (hF : FrB true L m₀ A S M) (hT : L.target = Target.x
     hbp hbz hpz hcp hcz hshp hshz hKp hKz hK (fun _ => ptrVal_nullE)
     (fun _ => by simp [pureVal, intTy, Ast.Expr.ty, intConvKind, tI, QualType.ty, QualType.quals, convInt, hT,
       Target.isSigned, Target.intWidth, wrapU])
-    rfl (fnG_lib hrf) hEf hq hIa hWf hI hk
+    rfl (fnG_lib hrf) hEf hq hWf hI hk
 
 end
 
@@ -507,5 +518,46 @@ truth value (`truth_heapPtr`'s liveness premise is needed). -/
 example : HeapPtr ambMem (.amb 0 2 0 .whole) 2 ∧ truth ambMem (.ptr (.amb 0 2 0 .whole)) = none := by
   refine ⟨.inr ⟨rfl, 0, 0, by decide, rfl, by simp [ambMem, Mem.empty, Mem.choiceOf]⟩, ?_⟩
   simp [truth, Mem.norm, Mem.ptrTruth, ambMem, Mem.empty, Mem.choiceOf, Mem.aliveB, liveHeap, Mem.blockSize]
+
+/-! ### No premise lets a lone return into the trace
+
+`reach_vcg_dynalloc` and `reach_vcg_dynfree` ask `I` to be kept only by
+`malloc`'s and `free`'s own events: a call (`extCall`) alone, or a call
+with its return (`mallocEvs`, `freeEvs`). `RetsLe` holds of a trace with
+no more returns than calls, so a lone return appended to a trace with as
+many of each breaks it. It meets every one of those premises
+(`retsLe_premises`), and not the unconditional extension the rules asked
+before (`not_retsLe_ext`). -/
+
+/-- An external return. -/
+def isRet : Event → Bool
+  | .extRet .. => true
+  | _ => false
+
+/-- An external call. -/
+def isCall : Event → Bool
+  | .extCall .. => true
+  | _ => false
+
+/-- No more returns than calls in the trace. -/
+def RetsLe (c : State × List Event) : Prop := c.2.countP isRet ≤ c.2.countP isCall
+
+/-- **`RetsLe` meets the narrowed premises**: `malloc`'s call and its
+call with return, at any trace (`hIcm`, `hIrm`, `dyn_tail`'s `hIc`,
+`hIr`), and `free`'s (`hfree`'s and `hq`'s). -/
+theorem retsLe_premises (n x : BitVec 64) :
+    (∀ s lg sp, RetsLe (s, lg) → RetsLe (s, lg ++ [.extCall "malloc" [.mk 64 n] sp])) ∧
+    (∀ s lg sp p, RetsLe (s, lg) → RetsLe (s, lg ++ mallocEvs n p sp)) ∧
+    (∀ s lg sp, RetsLe (s, lg) → RetsLe (s, lg ++ [.extCall "free" [.mk 64 x] sp])) ∧
+    (∀ s lg sp, RetsLe (s, lg) → RetsLe (s, lg ++ freeEvs x sp)) := by
+  refine ⟨?_, ?_, ?_, ?_⟩ <;> intros <;>
+    simp_all [RetsLe, List.countP_append, mallocEvs, freeEvs, isRet, isCall] <;> omega
+
+/-- **A lone return breaks `RetsLe`**: the unconditional extension
+(`∀ s lg evs, I (s, lg) → I (s, lg ++ evs)`) fails of it, at the empty
+trace. -/
+theorem not_retsLe_ext (s : State) (v : Option AbiVal) (ops : List EnvOp) :
+    RetsLe (s, []) ∧ ¬ RetsLe (s, [] ++ [.extRet v ops]) := by
+  simp [RetsLe, isRet, isCall]
 
 end VerifiedCC.Logic.VCG.Examples.Dyn

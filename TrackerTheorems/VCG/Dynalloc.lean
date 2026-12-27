@@ -5,7 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import TrackerTheorems.VCG.FreeFrame
 import TrackerTheorems.VCG.CallFrame
 import TrackerTheorems.VCG.ItePtr
-import TrackerTheorems.VCG.ZeroPtr
+import TrackerTheorems.VCG.IteZeroBytes
 
 /-!
 # nauty's `DYNALLOC1` and `DYNALLOC2`, on `Reach`, generic
@@ -406,7 +406,9 @@ variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : 
 
 /-- **The tail of the statement**: `name_sz = eA;` and the allocating
 `if`, from a frame whose memory `M₁` has the statics as cells below its
-entry memory's `next`. The continuation gets `malloc`'s return. -/
+entry memory's `next`. `I` is kept by `malloc`'s call and return at
+`log₁` (`hIc`, `hIr`, `reach_vcg_iteAllocNullStatic`'s). The
+continuation gets `malloc`'s return. -/
 theorem dyn_tail {m₀₁ M₁ : Mem} {log₁ : List Event} (hIK : IKeep I K) (hF : FrB true L m₀₁ A S M₁)
     (hrp : L.resolve A.unit name = some bp) (hrz : L.resolve A.unit szname = some bsz)
     (hdp : declVol ⟨L, A⟩ (.global name none) = false) (hdz : declVol ⟨L, A⟩ (.global szname none) = false)
@@ -424,7 +426,13 @@ theorem dyn_tail {m₀₁ M₁ : Mem} {log₁ : List Event} (hIK : IKeep I K) (h
     (habM : ∀ m m' abis, ToAbiList L.target (L.comps A.unit) (L.enums A.unit) m ((argTys esM).zip vsM) m' abis →
       abis = [.mk 64 (BitVec.ofInt 64 (v * w))])
     (hEm : E.contract "malloc" = Libc.malloc) (hmx : ExtOK L E A "malloc" ftyM bgm esM vsM (dynSzMem M₁ bsz v))
-    (hIa : ∀ s lg evs, I (s, lg) → I (s, lg ++ evs)) (hWm : ∀ c', MallocW c' → W c')
+    (hIc : ∀ s sp, I (s, log₁) → I (s, log₁ ++ [.extCall "malloc" [.mk 64 (BitVec.ofInt 64 (v * w))] sp]))
+    (hIr : ∀ s sp hh p, MallocAddr (BitVec.ofInt 64 (v * w)) p →
+      (BitVec.ofInt 64 (v * w) ≠ 0 →
+        MallocPlaced (E.area (log₁ ++ [.extCall "malloc" [.mk 64 (BitVec.ofInt 64 (v * w))] sp]))
+          (callMem L A (dynSzMem M₁ bsz v) "malloc" hh ftyM esM vsM) (BitVec.ofInt 64 (v * w)).toNat p.toNat) →
+      I (s, log₁) → I (s, log₁ ++ mallocEvs (BitVec.ofInt 64 (v * w)) p sp))
+    (hWm : ∀ c', MallocW c' → W c')
     (hI : I (.stmt .null (.seq [.expr (.mk (.assign (.mk (.var (.global szname none)) tZ .lvalue lZ) eA) tyA catA locA),
       .ite (allocNullE (.mk (.var (.global name none)) tP .lvalue lP) fM esM ftyM genM tyM catM lM cst fe' rp
         tC catC lC tA' catA' lA' N fe tyN catN locN) err .null] (.endBlock [] k)) A stk M₁, log₁))
@@ -452,7 +460,7 @@ theorem dyn_tail {m₀₁ M₁ : Mem} {log₁ : List Event} (hIK : IKeep I K) (h
       rw [e1, e2]; exact hKl b blk₀ hb h₀)
     hEm hmx hrt hvd hvg htC (fun abis h => habM _ _ _ h) hnz
     (hok₂.ambFresh.choice _ (Nat.le_refl _)) hok₂.noEmptyExposed hIK hI
-    (fun _ _ h => hIa _ _ _ h) (fun _ _ _ _ _ _ h => hIa _ _ _ h) hWm (hfM _) hvM hnl ?_
+    hIc hIr hWm (hfM _) hvM hnl ?_
   intro sp hh p q Mr M' cs hret _ hhp hhb hM' hF' hpc _ hI
   subst hM'
   refine reach_nullSeqEnd hIK hI fun hI => ?_
@@ -576,9 +584,15 @@ the heap mode's frame at the statement, of memory `M` and trace `log`,
 `name_sz` (block `bsz`) holding `z` as the guard `g` reads it, and, if
 `z ≠ 0` and `z < v`, `name` (block `bp`) pointing to the start of the
 live heap block `bq` at the address `x`, live in the trace (`hfree`).
-The calls' premises are `reach_vcg_freeStmt`'s at `M` and
+The calls' premises are `reach_vcg_freeStmt`'s at `M` and `log`
+(`hfree`, its `hIc`/`hIr` among them) and
 `reach_vcg_iteAllocNullStatic`'s at every memory `malloc` may be called
-in (`DynMallocSite`); `I` holds of every extension of the trace. Every
+in (`DynMallocSite`). `I` is asked to be kept only by the calls' own
+events: `free`'s call and its return at `log` (`hfree`), `malloc`'s call
+and its return of an address `MallocAddr` allows, placed as
+`MallocPlaced` says, at every trace (`hIcm`, `hIrm`), since `malloc` is
+called at `log` or after `free`'s events. No premise lets any other
+event, a lone return among them, into the trace. Every
 execution reaches the statement's end, at the frame over some `m₁`, in
 `DynPost`. -/
 theorem reach_vcg_dynalloc {m₀ M : Mem} {log : List Event} (hIK : IKeep I K) (hF : FrB true L m₀ A S M)
@@ -608,10 +622,18 @@ theorem reach_vcg_dynalloc {m₀ M : Mem} {log : List Event} (hIK : IKeep I K) (
       HeapLive M bq nq x.toNat ∧ Libc.mallocLive log x.toNat = true ∧ x ≠ 0 ∧ bq < m₀.next ∧ ¬ K bq ∧
       HeapNonEmpty M ∧ argVals ⟨L, A⟩ M esF.toList = some [.ptr q] ∧
       ExtOK L E A "free" ftyF bgf esF [.ptr q] M ∧
-      ∀ abis, ToAbiList L.target (L.comps A.unit) (L.enums A.unit) M ((argTys esF).zip [.ptr q]) M abis →
-        abis = [.mk 64 x])
+      (∀ abis, ToAbiList L.target (L.comps A.unit) (L.enums A.unit) M ((argTys esF).zip [.ptr q]) M abis →
+        abis = [.mk 64 x]) ∧
+      (∀ s sp, I (s, log) → I (s, log ++ [.extCall "free" [.mk 64 x] sp])) ∧
+      (∀ s sp, I (s, log) → I (s, log ++ freeEvs x sp)))
     (hmx : ∀ M₂, DynMallocSite A.unit ftyF esF M bp bsz z v M₂ → ExtOK L E A "malloc" ftyM bgm esM vsM M₂)
-    (hIa : ∀ s lg evs, I (s, lg) → I (s, lg ++ evs)) (hWf : ∀ c', FreeW c' → W c') (hWm : ∀ c', MallocW c' → W c')
+    (hIcm : ∀ s lg sp, I (s, lg) → I (s, lg ++ [.extCall "malloc" [.mk 64 (BitVec.ofInt 64 (v * w))] sp]))
+    (hIrm : ∀ M₂, DynMallocSite A.unit ftyF esF M bp bsz z v M₂ → ∀ s lg sp hh p,
+      MallocAddr (BitVec.ofInt 64 (v * w)) p →
+      MallocPlaced (E.area (lg ++ [.extCall "malloc" [.mk 64 (BitVec.ofInt 64 (v * w))] sp]))
+        (callMem L A M₂ "malloc" hh ftyM esM vsM) (BitVec.ofInt 64 (v * w)).toNat p.toNat →
+      I (s, lg) → I (s, lg ++ mallocEvs (BitVec.ofInt 64 (v * w)) p sp))
+    (hWf : ∀ c', FreeW c' → W c') (hWm : ∀ c', MallocW c' → W c')
     (hI : I (.stmt (dynallocS c g fF esF ftyF genF tyF catF lF szname tZ lZ eA tyA catA locA
       (allocNullE (.mk (.var (.global name none)) tP .lvalue lP) fM esM ftyM genM tyM catM lM cst fe' rp
         tC catC lC tA' catA' lA' N fe tyN catN locN) err) k A stk M, log))
@@ -633,14 +655,14 @@ theorem reach_vcg_dynalloc {m₀ M : Mem} {log : List Event} (hIK : IKeep I K) (
     refine reach_block_nil hIK hI fun hI => ?_
     refine reach_nullSeq hIK hI fun hI => ?_
     refine reach_ite hIK hg hI (fun hz0 hI => ?_) (fun hz0 hI => ?_)
-    · obtain ⟨q, nq, x, hpc, hq, hlv, hml, hx0, hbq, hKq, hne, hvF, hkf, habf⟩ := hfree hz0 hlt
+    · obtain ⟨q, nq, x, hpc, hq, hlv, hml, hx0, hbq, hKq, hne, hvF, hkf, habf, hIcf, hIrf⟩ := hfree hz0 hlt
       have hsq : ∀ b, (∀ blk, M.blocks b = some blk → blk.shared = false) → b ≠ bq := by
         rintro b hsh rfl
         obtain ⟨blk, hb, -, -, -, -, -, -, hs, -⟩ := hlv
         rw [hsh blk hb] at hs; cases hs
       have hfl : dynFreed z v bq = [bq] := by simp [dynFreed, hz0, hlt]
-      refine reach_vcg_freeStmt hF hEf hkf hftF rfl habf hq hlv hml hx0 hbq hne hIK hI (fun _ _ h => hIa _ _ _ h)
-        (fun _ _ h => hIa _ _ _ h) hWf (hfF M) hvF fun sp hh M₁ hret _ hF₁ hI => ?_
+      refine reach_vcg_freeStmt hF hEf hkf hftF rfl habf hq hlv hml hx0 hbq hne hIK hI hIcf hIrf hWf (hfF M) hvF
+        fun sp hh M₁ hret _ hF₁ hI => ?_
       have hsite : DynFreeSite A.unit ftyF esF M bp z M₁ := .inr ⟨hz0, q, bq, nq, x, hh, hpc, hq, hlv, hx0, hret⟩
       have hbp' := FreeRet.blocks_ne hret (hsq bp hshp)
       have hbz' := FreeRet.blocks_ne hret (hsq bsz hshz)
@@ -648,7 +670,9 @@ theorem reach_vcg_dynalloc {m₀ M : Mem} {log : List Event} (hIK : IKeep I K) (
         (cellAt_eqB hbp' hcp) (cellAt_eqB hbz' hcz) (by rw [hbp']; exact hshp) (by rw [hbz']; exact hshz) hKp hKz
         (by simpa using hK)
         (fun b blk hb hbb => hKl b blk hb (by rwa [FreeRet.blocks_ne hret (fun e => hKq (e ▸ hb))] at hbb))
-        hnz (hA M₁ hsite) hrt hvd hvg htC hnl hfM (hvM _ ⟨M₁, hsite, rfl⟩) habM hEm (hmx _ ⟨M₁, hsite, rfl⟩) hIa hWm
+        hnz (hA M₁ hsite) hrt hvd hvg htC hnl hfM (hvM _ ⟨M₁, hsite, rfl⟩) habM hEm (hmx _ ⟨M₁, hsite, rfl⟩)
+        (fun _ _ h => hIcm _ _ _ h)
+        (fun _ _ _ _ hp hpl h => hIrm _ ⟨M₁, hsite, rfl⟩ _ _ _ _ _ hp (hpl hnz) h) hWm
         hI ?_
       intro sp' hh' p q' Mr cs hret' hhp hhb hF' hpc' hI'
       refine hk _ _ _ hF' (by simpa using hK) ?_ hI'
@@ -681,7 +705,9 @@ theorem reach_vcg_dynalloc {m₀ M : Mem} {log : List Event} (hIK : IKeep I K) (
       have hsite : DynFreeSite A.unit ftyF esF M bp z M := .inl ⟨hz0', rfl⟩
       have hfl : dynFreed z v bq = [] := by simp [dynFreed, hz0']
       refine dyn_tail hIK hF hrp hrz hdp hdz hpt hap hzt haz hbp hbz hpz hcp hcz hshp hshz hKp hKz hK hKl
-        hnz (hA M hsite) hrt hvd hvg htC hnl hfM (hvM _ ⟨M, hsite, rfl⟩) habM hEm (hmx _ ⟨M, hsite, rfl⟩) hIa hWm
+        hnz (hA M hsite) hrt hvd hvg htC hnl hfM (hvM _ ⟨M, hsite, rfl⟩) habM hEm (hmx _ ⟨M, hsite, rfl⟩)
+        (fun _ _ h => hIcm _ _ _ h)
+        (fun _ _ _ _ hp hpl h => hIrm _ ⟨M, hsite, rfl⟩ _ _ _ _ _ hp (hpl hnz) h) hWm
         hI ?_
       intro sp' hh' p q' Mr cs hret' hhp hhb hF' hpc' hI'
       refine hk _ _ _ hF' (by simpa using hK) ?_ hI'
@@ -944,9 +970,11 @@ theorem reach_vcg_dynfree {m₀ M : Mem} {log : List Event} (hIK : IKeep I K) (h
       ∃ q bq nq x, fr = [bq] ∧ ptrCellAt M bp 0 8 = some q ∧ HeapPtr M q bq ∧ HeapLive M bq nq x.toNat ∧
       Libc.mallocLive log x.toNat = true ∧ x ≠ 0 ∧ bq < m₀.next ∧ ¬ K bq ∧ HeapNonEmpty M ∧
       argVals ⟨L, A⟩ M esF.toList = some [.ptr q] ∧ ExtOK L E A "free" ftyF bgf esF [.ptr q] M ∧
-      ∀ abis, ToAbiList L.target (L.comps A.unit) (L.enums A.unit) M ((argTys esF).zip [.ptr q]) M abis →
-        abis = [.mk 64 x])
-    (hIa : ∀ s lg evs, I (s, lg) → I (s, lg ++ evs)) (hWf : ∀ c', FreeW c' → W c')
+      (∀ abis, ToAbiList L.target (L.comps A.unit) (L.enums A.unit) M ((argTys esF).zip [.ptr q]) M abis →
+        abis = [.mk 64 x]) ∧
+      (∀ s sp, I (s, log) → I (s, log ++ [.extCall "free" [.mk 64 x] sp])) ∧
+      (∀ s sp, I (s, log) → I (s, log ++ freeEvs x sp)))
+    (hWf : ∀ c', FreeW c' → W c')
     (hI : I (.stmt (dynfreeS lR cst fe rp tg catg locg fF esF ftyF genF tyF catF lF name tP lP eN tyN catN locN szname
       tZ lZ e0 ty0 cat0 loc0) k A stk M, log))
     (hk : ∀ m₁ M' lg, FrB true L m₁ A S M' → (∀ b, K b → b < m₁.next) →
@@ -957,7 +985,7 @@ theorem reach_vcg_dynfree {m₀ M : Mem} {log : List Event} (hIK : IKeep I K) (h
         tZ lZ e0 ty0 cat0 loc0) k A stk M, log) := by
   refine reach_block_nil hIK hI fun hI => ?_
   refine reach_nullSeq hIK hI fun hI => ?_
-  rcases hq with ⟨hpc, rfl⟩ | ⟨hz, rfl⟩ | ⟨q, bq, nq, x, rfl, hpc, hq, hlv, hml, hx0, hbq, hKq, hne, hvF, hkf, habf⟩
+  rcases hq with ⟨hpc, rfl⟩ | ⟨hz, rfl⟩ | ⟨q, bq, nq, x, rfl, hpc, hq, hlv, hml, hx0, hbq, hKq, hne, hvF, hkf, habf, hIcf, hIrf⟩
   · refine reach_vcg_itePtr hIK hF (ptrv_static hrp hpt hdp hap hpc) (truth_null M) hI fun hF hI => ?_
     refine dynfree_tail hIK hF hrp hrz hdp hdz hpt hap hzt haz hbp hbz hpz hcp hcz hshp hshz hKp hKz hN h0 hI
       fun hF' hI' => ?_
@@ -979,8 +1007,8 @@ theorem reach_vcg_dynfree {m₀ M : Mem} {log : List Event} (hIK : IKeep I K) (h
       rintro b hsh rfl
       obtain ⟨blk, hb, -, -, -, -, -, -, hs, -⟩ := hlv
       rw [hsh blk hb] at hs; cases hs
-    refine reach_vcg_freeStmt hF hEf hkf hftF rfl habf hq hlv hml hx0 hbq hne hIK hI (fun _ _ h => hIa _ _ _ h)
-      (fun _ _ h => hIa _ _ _ h) hWf hfF hvF fun sp hh M₁ hret _ hF₁ hI => ?_
+    refine reach_vcg_freeStmt hF hEf hkf hftF rfl habf hq hlv hml hx0 hbq hne hIK hI hIcf hIrf hWf hfF hvF
+      fun sp hh M₁ hret _ hF₁ hI => ?_
     have hbp' := FreeRet.blocks_ne hret (hsq bp hshp)
     have hbz' := FreeRet.blocks_ne hret (hsq bsz hshz)
     refine dynfree_tail hIK hF₁ hrp hrz hdp hdz hpt hap hzt haz (by simpa using hbp) (by simpa using hbz) hpz
