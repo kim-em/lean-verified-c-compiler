@@ -11,14 +11,18 @@ import TrackerTheorems.VCG.AmbRedB
 # `if (q == NULL)` for a heap pointer whose lower candidate may be dead
 
 `q == NULL` and `q != NULL` (C17 6.5.9p6), `q` a pointer `HeapPtr`
-admits: the start `.blk b 0` of a live block `b`, or an ambiguity
-`.amb b₁ b i` with no choice made (`Mem.IntToPtr.two`'s result). The
-comparison is false whatever `b₁` is: `Red.ptrEq` compares `Mem.norm`,
-which is the ambiguity itself with both blocks alive and `.blk b 0` with
-`b₁` dead (C17 6.2.4p2: a dead `b₁` cannot be the candidate). `condVal`
-(through `ptrEqVal`, on the raw pointers) has no value for the second:
-`ambNonNullB` asks both blocks alive. The rules here run the comparison
-on the normal forms instead (`EqFacts`), the operands pure (`PE`).
+admits: any pointer whose normal form (`Mem.norm`) is the start
+`.blk b 0` of a live block `b` (a literal block start, or an ambiguity
+committed to `b`), or an ambiguity `.amb b₁ b i` with no choice made
+(`Mem.IntToPtr.two`'s result). Pointer equality with `NULL` is false
+whatever `b₁` is, so `q == NULL` is `0` and `q != NULL` is `1`:
+`Red.ptrEq` compares `Mem.norm`, which is the ambiguity itself with both
+blocks alive and `.blk b 0` with `b₁` dead (`Mem.norm` picks the live
+candidate, the repository's TS 6010 model; C17 6.2.4p2 ends `b₁`'s
+lifetime). `condVal` (through `ptrEqVal`, on the raw pointers) has no
+value for the second: `ambNonNullB` asks both blocks alive. The rules
+here run the comparison on the normal forms instead (`EqFacts`), the
+operands pure (`PE`).
 
 * `EqFacts`: what the comparison needs, in the memory it is made in.
   `EqFacts.ofNorm` from `ptrEqVal` of the normal forms;
@@ -313,8 +317,9 @@ theorem reach_vcg_iteEqF (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {t e : S
       (k := k) (a := A) (stk := stk) (m := M.observe (M.norm p) (M.norm q) r₀))
 
 /-- **`if (a == NULL) t else e`** (or `!=`), `a` a heap pointer `q`
-(`HeapPtr`: the block's start, or an uncommitted ambiguity whose lower
-candidate may be dead) of a live block `bh`: unequal. nauty's
+(`HeapPtr`: any pointer whose normal form is the start of `bh`, or an
+uncommitted ambiguity whose lower candidate may be dead) of a live block
+`bh`: pointer equality is false, so `==` gives `0` and `!=` gives `1`. nauty's
 `if (canong_arg == NULL)`. -/
 theorem reach_vcg_iteHeapNullR (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {t e : Stmt}
     (ho : o = .eq ∨ o = .ne) (hva : ptrVal ⟨L, A⟩ M a = some q) (hvb : ptrVal ⟨L, A⟩ M b = some (.addr 0))
