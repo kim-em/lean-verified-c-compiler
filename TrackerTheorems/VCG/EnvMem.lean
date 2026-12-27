@@ -60,11 +60,6 @@ variable {m : Mem} {n a : Nat}
 @[simp] theorem envAlloc_choiceOf (i : Nat) : (envAlloc m n a).choiceOf i = m.choiceOf i := rfl
 end
 
-/-- No live exposed object of `m` is empty: so no other candidate of an
-integer-to-pointer conversion starts where a fresh block does. -/
-def NoEmptyExposed (m : Mem) : Prop :=
-  ∀ b blk, m.blocks b = some blk → blk.alive = true → blk.isObject = true → blk.exposed = true → 0 < blk.size
-
 theorem alloc_blocks_ne {m : Mem} {n b : Nat} (h : b ≠ m.next) :
     (m.alloc n 1 .unknown (.object true) .envHeap false).1.blocks b = m.blocks b := by
   simp [Mem.alloc, Mem.update, h]
@@ -130,7 +125,7 @@ theorem ambJoin_intToPtr {m : Mem} (h : MemOK m) {v : BitVec 64} {q : Ptr} (hq :
   | two hne hc₁ hc₂ ha₁ ha₂ =>
     obtain ⟨s, hs⟩ := hx'
     cases hs
-    obtain ⟨hb₁, -, -, -, hA₁, -, -⟩ := hc₁
+    obtain ⟨hb₁, hl₁, ho₁, he₁, hA₁, -, -⟩ := hc₁
     obtain ⟨hb₂, -, -, -, hA₂, -, -⟩ := hc₂
     refine ⟨Nat.lt_succ_self _, fun b₁' b₂' j' ha he => ?_, hne, _, _, _, hb₁, hb₂, hA₁, ?_⟩
     · rcases ha with ha | ha
@@ -138,7 +133,7 @@ theorem ambJoin_intToPtr {m : Mem} (h : MemOK m) {v : BitVec 64} {q : Ptr} (hq :
         exact absurd he.symm (h.ambFresh.rep _ (Nat.le_refl _) _ (Nat.ne_of_lt hlt))
       · obtain ⟨s', hs'⟩ := BytesAmb.ptrFrags ha
         cases hs'; exact ⟨rfl, rfl⟩
-    · rw [hA₂, ← ha₂, ha₁]
+    · exact ⟨by rw [hA₂, ← ha₂, ha₁], he₁, h.noEmptyExposed _ _ hb₁ hl₁ ho₁ he₁⟩
 
 /-- **A pointer returned by the environment** (`OfAbi.ptr`), at a pointer
 type to an object or `void`: the conversion of its address, the

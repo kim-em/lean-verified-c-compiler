@@ -603,12 +603,14 @@ theorem allocMemOK_empty : AllocMemOK Mem.empty := by
         · simp [hb] at h
         · cases hc
         · simp [Mem.empty] at hf
-      exact ⟨fun k _ j hj => hj, fun b₁ b₂ j h => (hn _ _ _ h).elim, fun b₁ b₂ j _ _ _ h => (hn _ _ _ h).elim⟩
+      exact ⟨fun k _ j hj => hj, fun b₁ b₂ j h => (hn _ _ _ h).elim, fun b₁ b₂ j _ _ _ h => (hn _ _ _ h).elim,
+        fun k _ => rfl⟩
     · intro b₁ b₂ j h
       rcases h with ⟨b, blk, i, s, k, h, -⟩ | ⟨c, hc, -⟩ | ⟨f, h, cs, hf, -⟩
       · simp [hb] at h
       · cases hc
       · simp [Mem.empty] at hf
+    · intro b blk h; simp [hb] at h
   exact ⟨hok, rfl, fun b blk h => by simp [hb] at h⟩
 
 /-- An allocation of a unit block keeps the allocator rules' memory premises. -/

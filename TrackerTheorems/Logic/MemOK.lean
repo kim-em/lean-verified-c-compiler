@@ -114,13 +114,14 @@ candidate's start), and a later `Mem.free` would leave a dead block of
 size 0, of which neither `alive` nor `0 < size` holds. `Cand` makes the
 lower candidate live, an object and exposed, so a conversion has its
 `0 < size` from `NoEmptyExposed`. That invariant holds of the model's
-allocations, not of raw `Mem.alloc`, which can make an empty (unexposed)
-block: a variable length array or `alloca` reserves at least one byte
-(`vlaBytes`; an evaluated VLA bound is positive anyway, C17 6.7.6.2p5),
-an environment allocation asks `0 < n` (`Mem.EnvOps.alloc`), and the
-repository's `malloc` contract returns null for `malloc(0)`
+allocations, not of raw `Mem.alloc`, which can make an empty block,
+initially unexposed: a variable length array or `alloca` reserves at
+least one byte (`vlaBytes`; an evaluated VLA bound is positive anyway,
+C17 6.7.6.2p5), an environment allocation asks `0 < n`
+(`Mem.EnvOps.alloc`), and the repository's `malloc` contract returns null for `malloc(0)`
 (VerifiedCCSpec/C/Libc/Alloc.lean). C17 7.22.3p1 leaves that result
-implementation-defined, and glibc returns a non-null pointer; the
+implementation-defined, and glibc's successful `malloc(0)` returns a
+non-null pointer (any allocation may fail with null, 7.22.3.4p3); the
 contract is the model's choice. -/
 def _root_.VerifiedCC.C.Mem.AdjPair (m : Mem) (b₁ b₂ : BlockId) : Prop :=
   b₁ ≠ b₂ ∧ ∃ blk₁ blk₂ a₁, m.blocks b₁ = some blk₁ ∧ m.blocks b₂ = some blk₂ ∧ blk₁.addr = some a₁ ∧
@@ -473,8 +474,10 @@ theorem KeepsAddr.free {m : Mem} {b : BlockId} {blk : Block} (hb : m.blocks b = 
 /-! ### No empty exposed object -/
 
 /-- **No live exposed object is empty.** Raw `Mem.alloc 0` can make an
-empty block, but it is never exposed, and the model's allocations are of
-some bytes: a variable length array or `alloca` reserves at least one
+empty block, initially unexposed (a later `Mem.Expose` has no size
+premise, so a proof that exposes a block shows it of some bytes, as
+`MemOK.of_flags` asks), and the model's allocations are of some bytes:
+a variable length array or `alloca` reserves at least one
 (`vlaBytes`), an environment allocation asks `0 < n` (`Mem.EnvOps.alloc`,
 which is how the modelled `malloc` allocates; its contract returns null
 for `malloc(0)`, VerifiedCCSpec/C/Libc/Alloc.lean), and the environment's
