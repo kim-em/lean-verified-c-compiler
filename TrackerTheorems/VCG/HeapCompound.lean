@@ -9,8 +9,9 @@ import TrackerTheorems.VCG.CompoundLt
 # Compound assignments whose operands read through heap pointers
 
 `lhs op= rhs;` (C17 6.5.16.2) with both operands of the fragment
-(`HFrag`) reading through the pointer cells `E`, `lhs` an integer object
-the view locates at a literal (`litC`) block pointer: nautil.c's
+(`HFrag`), which may read through the pointer cells `E`, `lhs` of an
+integer type `intTy` admits (not `_Bool`) the view locates at a literal
+(`litC`) block pointer: nautil.c's
 shortprune `set1[i] &= set2[i];` and fmptn's `ADDELEMENT(fix, lab[i])`
 (`fix[lab[i] >> 6] |= bit[lab[i] & 63];`), through cells that may hold an
 uncommitted ambiguous `malloc` result. The operands run in the real
@@ -20,7 +21,9 @@ read, arithmetic and store (`Red.compound`) go through the real
 location, which points to the view's object (`leafRel_ptrTo`). The read
 through a still-uncommitted location records its choice (`Mem.LoadV`),
 one of the run's memory steps (`MStep`); the store then commits nothing
-new. The rules deliver `HInv` and `HCells`, not the choice made.
+new. The rules deliver `HInv` (and, from the destination rule, `HCells`
+after the write when the destination block holds none of `E`'s cells),
+not the choice made.
 
 The read may be made early and held (`Red.compoundRead`) while `rhs`
 still runs, only through a location that commits nothing (the read's
@@ -87,11 +90,13 @@ theorem Settled.mStep {E : List HCell} {m m' : Mem} {p : Ptr} (h : Settled m p) 
   · exact h
   · exact h.heapFrame (.commit m c.q)
 
-/-- **`lhs op= rhs`, both of the fragment read through the cells `E` of
-`m₀`**: the view locates `lhs` at a pointer whose literal is offset
-`off` of block `b`, a non-volatile integer slot of kind `kl` holding `x`
-in `m₀`; `rhs` has the integer value `y` in the view; the arithmetic `k`
-in the computation type `ct` gives `z` (stored as `convInt T kl z`). -/
+/-- **`lhs op= rhs`, both of the fragment, which may read through the
+cells `E` of `m₀`**: the view locates `lhs` at a pointer whose literal is
+offset `off` of block `b`, a non-volatile slot of integer kind `kl` (of
+a type `intTy` admits) holding `x` in `m₀`; `rhs` has the integer value
+`y` in the view; the operation `o`, at the signedness and width the
+arithmetic kind `k` gives (`arithIntOf`), with `ct` an integer type,
+gives `z` (stored as `convInt T kl z`). -/
 structure CpdH (X : Ctx) (m₀ : Mem) (E : List HCell) (lhs rhs : Ast.Expr) (o : ArithOp) (k : ArithKind)
     (ct : QualType) (tc fc : ConvKind) (b off n : Nat) (s : Bool) (al : Nat) (x y z : Int) (kl : IntKind) : Prop where
   lfrag : HFrag lhs
@@ -954,8 +959,8 @@ variable {L : Linked} {E' : EnvSpec} {I W Q : State × List Event → Prop} {K :
   {ct : QualType} {tc fc : ConvKind} {b off n : Nat} {s : Bool} {al : Nat} {x y z : Int} {kl : IntKind}
   {fe : Bool} {ty : QualType} {cat : ValueCat} {loc : SrcPos}
 
-/-- **A compound assignment whose operands read through heap pointers**
-evaluates silently to the value it stores, written into a real memory
+/-- **A compound assignment whose operands may read through heap
+pointers** evaluates silently to the value it stores, written into a real memory
 of the run. -/
 theorem reach_compoundH (hIK : IKeep I K) (ha : CpdH ⟨L, a⟩ M E lhs rhs o k ct tc fc b off n s al x y z kl)
     {ec : ExprCont} {kc : Cont} {stk : List Frame} (hc : NotAsm ec) (hK : ¬ K b)
@@ -1012,10 +1017,10 @@ theorem FrB.dest_ne_slot (hF : FrB heap L m₀ A S M) {b : BlockId} (hd : HeapDe
   · have := hF.slot_ge hs; intro e; subst e; bomega
 
 /-- **`lhs op= rhs;` into a destination block, `lhs` and `rhs` of the
-fragment reading through the heap pointer cells `E`** (shortprune's
+fragment, which may read through the heap pointer cells `E`** (shortprune's
 `set1[i] &= set2[i];`, fmptn's `fix[lab[i] >> 6] |= bit[lab[i] & 63];`):
-the view locates `lhs` at offset `off` of `b`, an integer slot of `M`
-holding `x`, and evaluates `rhs` to the integer `y`; `b` is a `HeapDest`.
+the view locates `lhs` (of a type `intTy` admits) at offset `off` of
+`b`, an integer slot of `M` holding `x`, and evaluates `rhs` to the integer `y`; `b` is a `HeapDest`.
 `M₁` is the memory just before the byte write, a real memory of the run
 (`HInv`; not the choice made), equal to `M` but for its choices, as the
 entry memory `m₀'` is to `m₀`; the continuation runs at the memory after
