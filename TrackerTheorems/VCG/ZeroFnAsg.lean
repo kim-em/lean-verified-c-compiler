@@ -83,7 +83,7 @@ theorem reach_vcg_asgZeroFn (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {gr :
     rintro b₀ (⟨_, _, h⟩ | ⟨_, _, _, _, h, -⟩) <;> cases h
   exact reach_assignRStmt hIK hav (hz.rv (K := K) (cst := cst) (fe := fe) (rp := rp) (zty := zty) (zcat := zcat)
     (zloc := zloc)) ⟨rfl, .src⟩ hsl hKob hI
-    (h _ (hF.setMemAt (StoreOK.encode_ptr (hav.encode _) hsh) hobj 0) (ptrCellAt_storePtrMem hsl.readAt _))
+    (h _ (hF.setMemAt (StoreOK.encode_ptr (hav.encode _) hsh) hobj 0 AmbJoin.addrFrags) (ptrCellAt_storePtrMem hsl.readAt _))
 
 end
 
