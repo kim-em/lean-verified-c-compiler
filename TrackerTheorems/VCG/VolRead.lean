@@ -335,7 +335,7 @@ theorem step_vload {ik : IntKind} (ht : t.ty = .int ik) (hvol : t.quals.volatile
       have hreach : ∀ m₀, Mem.RevealMore m m₀ → vcellVal m₀ b 0 n sg al = some v ∧
           ∃ blk₀, m₀.blocks b = some blk₀ ∧ blk₀.addr = some ad := by
         intro m₀ hm
-        have hle := cellsLE_revealMore hm b
+        have hle := (cellsLE_revealMore hm).1 b
         refine ⟨vcellVal_le hle hcell, ?_⟩
         rcases hle with ⟨-, h₂⟩ | ⟨blk₁, blk', h₁, h₂, hbl⟩
         · rw [hblk] at h₂; cases h₂
