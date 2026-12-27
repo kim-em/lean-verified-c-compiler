@@ -183,7 +183,7 @@ theorem cellValAt_to_hview {m : Mem} {E : List HCell} (hE : ∀ c ∈ E, ptrCell
   simp only [cellValAt, hview_blocks, hb, Option.map_some, readOK_wblk.mpr hok, ↓reduceIte, heq, hints]
 
 theorem hview_next (m : Mem) (E : List HCell) : (hview m E).next = m.next := by
-  unfold hview; rw [writeAll_eq]; obtain ⟨f, hf⟩ := commitAll_eq m E; rw [hf]
+  unfold hview; rw [writeAll_eq]
 
 theorem cellOK_wblk {E : List HCell} {x : BlockId} {blk : Block} {n al : Nat} :
     CellOK (wblk E x blk) n al ↔ CellOK blk n al := by

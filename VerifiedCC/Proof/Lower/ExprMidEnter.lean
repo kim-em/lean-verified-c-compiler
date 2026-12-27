@@ -383,10 +383,10 @@ theorem enter_fincDec {es : Array LeanCFrontend.Ast.EnumInfo} (hE : L.enums a.un
 /-! ### At the head -/
 
 /-- The typing of a node of the integer slice at the flag (`node'`). -/
-theorem tr_nodeAt {am : Bool} {vo : Bool} {fl : Bool} {Y : Typed.Ctx} {nd ty ks} (h : TRAt Y ⟨fl, vo, false, am⟩ (.op nd ty ks))
+theorem tr_nodeAt {am mem : Bool} {vo : Bool} {fl : Bool} {Y : Typed.Ctx} {nd ty ks} (h : TRAt Y ⟨fl, vo, false, am, mem⟩ (.op nd ty ks))
     (hl : ∀ c l, Typed.lvalue Y (.mk nd ty c l) fl false vo am = false) (hc : ∀ c l, Typed.callee Y (.mk nd ty c l) = false)
     (hf : Typed.fltNode ty nd = false)
-    (ha : ∀ c l, ¬ AggSrcT Y ⟨fl, vo, false, am⟩ (.mk nd ty c l) := by intro _ _; simp [AggSrcT]) :
+    (ha : ∀ c l, ¬ AggSrcT Y ⟨fl, vo, false, am, mem⟩ (.mk nd ty c l) := by intro _ _; simp [AggSrcT]) :
     Typed.node' Y ty nd fl false vo am = true := by
   obtain ⟨⟨c, l, hst⟩, -⟩ := tr_op h
   rcases hst with h | h | h | h | ⟨⟨⟩, -⟩
@@ -406,8 +406,8 @@ theorem flt?_none_of_int {es : Array EnumInfo} {T : Target} {fl : Bool} {q : Qua
 /-- `Typed`'s conversion kinds of a floating compound assignment
 (`nodeF`): the usual arithmetic conversions to the computation type,
 back as if by assignment. -/
-theorem fcomp_kinds {am bf : Bool} {vo : Bool} {Y : Typed.Ctx} {op ak lv rv ct tc fc fe ty c l} {fk : FloatKind}
-    (h : SrcTAt Y ⟨true, vo, false, am⟩ (.mk (.compoundAssign op ak lv rv ct tc fc fe) ty c l) bf) (hct : ct.ty = .float fk) :
+theorem fcomp_kinds {am mem bf : Bool} {vo : Bool} {Y : Typed.Ctx} {op ak lv rv ct tc fc fe ty c l} {fk : FloatKind}
+    (h : SrcTAt Y ⟨true, vo, false, am, mem⟩ (.mk (.compoundAssign op ak lv rv ct tc fc fe) ty c l) bf) (hct : ct.ty = .float fk) :
     tc = .usualArith ∧ fc = .assign := by
   obtain ⟨t, qs, w⟩ := ct
   change t = _ at hct; subst hct
