@@ -24,13 +24,15 @@ import TrackerTheorems.VCG.Frame
   `break;`. `sel977_5`, `sel977_neg1`: no match and no `default`.
 * `processnode_switch`: for `code`'s slot holding `z` with `0 ≤ z ≤ 4`
   in a frame, the `switch` reaches its case's statement in the same
-  memory, with the rest of the case's statements and the end of the
-  `switch` as continuation.
+  memory, with the remaining statements of the `switch` body after the
+  `case` and the end of the `switch` as continuation.
 * `processnode_switch0`: `case 0` runs through to `return level`'s value.
-* `processnode_switch4`: `case 4`, given the step of
-  `++stats->numbadleaves` (a member store through a static pointer, the
-  rule another PR's), runs `break` and leaves the `switch`: the state after
-  it is `.stmt .null k`.
+* `processnode_switch4`: `case 4`, given a `Reach` derivation of the
+  statement `++stats->numbadleaves;` (a member store through a static
+  pointer, the rule another PR's) to the end of that statement (`hinc`),
+  whose end states `hR` identifies (`.stmt .null` before the `break`, in
+  some memory `M'`, with `I`), runs `break` and leaves the `switch`: the
+  state after it is `.stmt .null k`, in `M'`.
 * `processnode_switch5`: `code` holding `5` skips the body
   (`reach_switchSkip`), exercised on the real tree although processnode
   never gets there (below).
@@ -147,7 +149,8 @@ theorem sel977 {z : Int} (h0 : 0 ≤ z) (h4 : z ≤ 4) :
   · exact sel977_3
   · exact ⟨_, _, sel977_4⟩
 
-/-- The continuation of a jump to a `case` at the top level of a block with no objects. -/
+/-- The continuation of a jump to a `case` at the top level of a block
+with an empty list of automatic objects to allocate. -/
 theorem enterK_top {rest : List Stmt} {k : Cont} :
     enterK [.block [], .seq rest] (.endSwitch k) = some (.seq rest (.endBlock [] (.endSwitch k))) := rfl
 

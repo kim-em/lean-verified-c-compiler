@@ -11,21 +11,29 @@ A `switch (c) body` (C11 6.8.4.2; `Step.switchS`, `Step.switchV`,
 `Step.switchSkip`) evaluates its controlling expression, then jumps to
 the statement `selectCase` finds in `body` for the value (the matching
 `case`, else `default`), entering the frames on the way (`Enter`) on top
-of `Cont.endSwitch k`. A `case` or `default` label reached in order runs
-its statement (`Step.caseS`, `Step.defaultS`: fall-through), `break`
-leaves at the innermost `endSwitch` (`Cont.breakOut`, so the existing
-`reach_break` applies), and the end of the body continues after the
-`switch` (`Step.nullSwitch`).
+of `Cont.endSwitch k`; with no matching `case` and no `default`, none of
+the body runs (`Step.switchSkip`, 6.8.4.2p5). A `case` or `default` label
+reached in order runs its statement (`Step.caseS`, `Step.defaultS`:
+fall-through). `break` leaves the innermost enclosing loop or `switch`
+(6.8.6.3p2): `Cont.breakOut` stops at the first loop or `endSwitch` frame
+it meets, so a `break` directly in the `switch` body (not inside a loop
+in it) leaves the `switch`, and the existing `reach_break` applies. The
+end of the body continues after the `switch` (`Step.nullSwitch`).
 
 The rules have `reach_ite`'s shape: `hIK` first, `I` at the first state,
 the continuation given `I` at its own. The controlling expression is pure
 (`pureVal`).
 
-* `reach_switch`: any path; the blocks it enters are pushed above every
+* `reach_switch`: any selected path for which the caller supplies its
+  entry (`Enter`; without one, `Step.switchEnterUB` may apply instead);
+  the blocks it enters are pushed above every
   protected block (`Kept.enter`), in a memory with no block at or above
   `next`, as in `reach_block`.
-* `reach_switchK`: a path whose blocks declare no objects (`enterK`), the
-  memory and the activation unchanged, so a frame passes through.
+* `reach_switchK`: a path each of whose block frames has an empty list of
+  automatic objects to allocate (`enterK`; a block with only `static`
+  declarations has one too, its objects having static storage duration,
+  6.2.4p3), the memory and the activation unchanged, so a frame passes
+  through.
 * `reach_switchSkip`: no `case` matches and there is no `default`.
 * `reach_case`, `reach_default`, `reach_nullSwitch`.
 * `breakOut_seq`, `breakOut_endBlock_nil`, `breakOut_endSwitch`: the
@@ -38,8 +46,9 @@ open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Sem VerifiedCC.Logic Le
   TrackerTheorems.Run
 
 /-- The continuation a jump enters along the frames `fs` (outermost
-first) on top of `k`, when no block on the way declares an object; none
-if one does. -/
+first) on top of `k`, when every `.block` frame on the way has an empty
+list of automatic objects to allocate; none if a `.block` frame's list
+is not empty. -/
 def enterK : List PathFrame → Cont → Option Cont
   | [], k => some k
   | .seq rest :: fs, k => enterK fs (.seq rest k)
@@ -53,7 +62,8 @@ def enterK : List PathFrame → Cont → Option Cont
 section
 variable {L : Linked}
 
-/-- **A path with no objects is entered** in the same activation and memory. -/
+/-- **A path whose block frames have empty allocation lists is entered**
+in the same activation and memory. -/
 theorem enterK_enter {a : Act} {m : Mem} : ∀ {fs : List PathFrame} {k k' : Cont}, enterK fs k = some k' →
     Enter L a m fs k a m k'
   | [], _, _, h => by cases h; exact .nil
@@ -81,7 +91,7 @@ theorem enter_det {a m fs k a₁ m₁ k₁ a₂ m₂ k₂} (h₁ : Enter L a m f
       obtain ⟨rfl, rfl, rfl⟩ := allocLocals_det hal hal'
       exact ih h
 
-/-- Allocating a block's objects keeps the memory fresh and moves `next` up. -/
+/-- Allocating a block's objects keeps the memory fresh, and `next` never decreases. -/
 theorem allocLocals_fresh {a m xs a' m' bs} (h : AllocLocals L a m xs a' m' bs) :
     Mem.Fresh m → Mem.Fresh m' ∧ m.next ≤ m'.next := by
   induction h with
@@ -91,7 +101,7 @@ theorem allocLocals_fresh {a m xs a' m' bs} (h : AllocLocals L a m xs a' m' bs) 
     obtain ⟨hf', hle⟩ := ih (fresh_alloc hf)
     exact ⟨hf', Nat.le_trans (Nat.le_succ _) hle⟩
 
-/-- Entering a path keeps the memory fresh and moves `next` up. -/
+/-- Entering a path keeps the memory fresh, and `next` never decreases. -/
 theorem enter_fresh {a m fs k a' m' k'} (h : Enter L a m fs k a' m' k') :
     Mem.Fresh m → Mem.Fresh m' ∧ m.next ≤ m'.next := by
   induction h with
@@ -186,8 +196,9 @@ theorem reach_switch (hIK : IKeep I K) {c : Ast.Expr} {body : Stmt} {k a stk m} 
     Reach (openLTS L E) I W Q (.stmt (.switch c body) k a stk m, log) :=
   reach_switchTo hIK hv (fun _ => only_switchV hsel hen) rfl (Kept.enter hen hf hK) hI h
 
-/-- **`switch (c) body`** jumping along a path whose blocks declare no
-objects (`enterK`): the target runs in the same activation and memory. -/
+/-- **`switch (c) body`** jumping along a path each of whose block frames
+has an empty list of automatic objects to allocate (`enterK`): the target
+runs in the same activation and memory. -/
 theorem reach_switchK (hIK : IKeep I K) {c : Ast.Expr} {body : Stmt} {k a stk m} {x : Int}
     {fs : List PathFrame} {t : Stmt} {k' : Cont}
     (hv : pureVal ⟨L, a⟩ m c = some x) (hsel : selectCase x body = some (fs, t))
