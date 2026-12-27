@@ -16,20 +16,27 @@ comparison) for `lv`, `e` and `R` of the fragment (`HFrag`) reading
 through the pointer cells `E`: the trees run in the real memory, related
 (`RRel`) to partly evaluated trees of the view (`hview`), as for
 `reach_assignH` (`HeapAssign.lean`). `A`'s node stores the real value
-through the real location, which records the choice of a
-still-uncommitted location (`MStep`); the store may be deferred
-(`Red.defer`) and lifted past the comparison's node (`Red.pendLift`).
+through the real location. Through a still-uncommitted location (`*q`)
+that store itself records the choice (its `MStep` component) and cannot
+be deferred (`Red.defer` asks `m.commit p true = m`); through a location
+whose class an earlier step committed (`q[1]`: the pointer step `q + 1`)
+the store may be deferred and lifted past the comparison's node
+(`Red.pendLift`).
 
 `R` may step before `A`'s store, while it is pending (in the memory
 before it), and after it. Its reads avoid the written block in the view
 (`LoadsAvoid`), its subexpressions' values agree in the views of the
 memories before and after the store (`ValsAgree`), and the written block
 holds none of `E`'s cells: after the store, `R`'s tree is related to
-the view of the written entry memory (`HInv` from `setMem M b off bs`),
-and the run's memories are written memories of the run before
-(`HInv.of_setMem`).
+the view of the written entry memory, the memory satisfying `HInv`
+relative to `setMem M b off bs` (`HInv.setMem`); such a memory factors
+as the write applied to one satisfying `HInv` relative to `M`, with the
+same choices (`HInv.of_setMem`).
 
-The rules deliver `HInv`, `HCells` and the store, not the choice made.
+`reach_cmpAsgH` and `reach_iteAsgH` deliver `HInv` relative to the
+written entry memory; `reach_vcg_iteAsgHDest` factors it into the write
+of a memory with `HInv` relative to `M` and delivers the frame, the
+destination and `HCells` after the write. None gives the choice made.
 
 * `HAC`: the syntax and numbers. `AHv`, `AH`: the forms.
 * `AH.step`, `AH.exists`; `reach_cmpAsgH`, `reach_iteAsgH`.
@@ -62,8 +69,8 @@ theorem setMem_ambRep' (m : Mem) (b : BlockId) (off : Nat) (bs : List AByte) :
     (VerifiedCC.Logic.setMem m b off bs).ambRep = m.ambRep := by
   rw [setMem_eq]
 
-/-- **A written memory of the run** is a memory of the run of the written
-entry memory. -/
+/-- **One byte write applied to both memories keeps `HInv`**, relative
+to the written entry memory. -/
 theorem HInv.setMem (hI : HInv m₀ E m) :
     HInv (VerifiedCC.Logic.setMem m₀ b off bs) E (VerifiedCC.Logic.setMem m b off bs) := by
   obtain ⟨⟨f, rfl⟩, hF, hc⟩ := hI
@@ -73,8 +80,10 @@ theorem HInv.setMem (hI : HInv m₀ E m) :
   · rw [setMem_choiceOf', setMem_choiceOf']; exact hF.choice i
   · rw [setMem_choiceOf', setMem_choiceOf', setMem_ambRep']; exact hc j
 
-/-- **A memory of the run of the written entry memory** is a written memory
-of the run. -/
+/-- **A memory with `HInv` relative to the written entry memory factors**
+as the write applied to a memory with `HInv` relative to the entry
+memory, with the same choices (not a memory the run need have passed
+through: a choice made after the write is already in it). -/
 theorem HInv.of_setMem {m' : Mem} (hI : HInv (VerifiedCC.Logic.setMem m₀ b off bs) E m') :
     ∃ m₁, HInv m₀ E m₁ ∧ m' = VerifiedCC.Logic.setMem m₁ b off bs := by
   obtain ⟨⟨f, rfl⟩, hF, hc⟩ := hI
@@ -215,8 +224,9 @@ variable {X : Ctx} {m₀ m : Mem} {E : List HCell} {lhs rhs : Ast.Expr} {b : Blo
   {al : Nat} {v : Int} {bs : List AByte}
 
 /-- **The steps of `A`'s node**, its value `v`, its footprint writing only
-`b`: the store made (after the location's commit, a memory step) or
-deferred. -/
+`b`: the store made, its location's commit (the `MStep` component of the
+one `Red.assign`) then its bytes, or deferred (only when the commit
+changes nothing, `Red.defer`). -/
 theorem AsgH.red_node_wat (h : AsgH X m₀ E lhs rhs b off c al (.int v)) (he : Mem.encode c (.int v) = some bs)
     (hI : HInv m₀ E m) {ty : QualType} {kl klv kr kv : RExpr} (hrl : RRel E kl klv) (hpl : PE X (hview m₀ E) lhs klv)
     (hrel : RRel E kr kv) (hpv : PE X (hview m₀ E) rhs kv) {r' : RExpr} {m' : Mem}
@@ -307,9 +317,11 @@ inductive AHv : RExpr → Prop
       PE ⟨L, a⟩ (hview M E) S.rhs kv → AHv (.op (.assign S.lhs S.rhs) S.tyA [kl, kr])
   | pend {fp} : WAt S.b fp → AHv (.pend S.P (.val (.int S.v) fp))
 
-/-- **The forms of `A op R`**, in real memories of the run: before `A`'s
-store, `R`'s tree against the entry memory's view; after it, against
-the written entry memory's. -/
+/-- **The forms of `A op R`**: an invariant on the real tree and memory
+(reachability is the step proof's, from `AH.src`). Before `A`'s store,
+the memory has `HInv` relative to the entry memory and `R`'s tree is
+related against its view; after it, both relative to the written entry
+memory. -/
 inductive AH : RExpr → Mem → Prop
   | src : AH (.src S.Ex) M
   | node {m kA kR kRv} : HInv M E m → AHv L a M E S kA → RRel E kR kRv → PE ⟨L, a⟩ (hview M E) S.R kRv →
@@ -493,8 +505,9 @@ section
 variable {L : Linked} {a : Act} {M : Mem} {E : List HCell} {S : HAC} (hS : S.OK L a M E)
 include hS
 
-/-- **A step of `A`**, before its store, in a memory of the run: `A` stays
-before its store, the memory a step of the run, or its store is made. -/
+/-- **A step of `A`**, before its store, from a memory with `HInv`: an
+unwritten form of less work with `HInv` again, or `A`'s value with the
+memory the write applied to one with `HInv`. -/
 theorem AHv.step {k r₀ x k' : RExpr} {m m' : Mem} (hI : HInv M E m) (h : AHv L a M E S k)
     (hp : Plug k r₀ x k') (hred : Red ⟨L, a⟩ r₀ m x m') :
     (HInv M E m' ∧ AHv L a M E S k' ∧ asgLW S.lhs S.rhs k' < asgLW S.lhs S.rhs k) ∨
@@ -650,7 +663,8 @@ variable {L : Linked} {E' : EnvSpec} {I W Q : State × List Event → Prop} {K :
   {a : Act} {M : Mem} {E : List HCell} {S : HAC}
 
 /-- **`A op R` evaluates silently** to the comparison of `A`'s value with
-`R`'s view value, in a memory of the run of the written entry memory. -/
+`R`'s view value, the exit memory with `HInv` relative to the written
+entry memory. -/
 theorem reach_cmpAsgH (hIK : IKeep I K) (hS : S.OK L a M E) {ec : ExprCont} {k : Cont} {stk : List Frame}
     (hc : NotAsm ec) (hK : ¬ K S.b) (hI : I (.expr (.src S.Ex) ec k a stk M, log))
     (hk : ∀ m fp, HInv (S.wm M) E m → I (.expr (.val (.int S.z) fp) ec k a stk m, log) →
@@ -699,17 +713,18 @@ variable {L : Linked} {E' : EnvSpec} {I W Q : State × List Event → Prop} {K :
 
 /-- **`if ((lhs = e) op R) tb else eb` into a destination block**, the
 comparison's left operand the bare assignment, an integer comparison
-(`cmpIsInt`), `lhs`, `e` and `R` of the fragment reading through the heap
-pointer cells `E` (orbjoin's `if ((orbits[i] = orbits[orbits[i]]) == i)`
+(`cmpIsInt`), `lhs` a non-volatile integer lvalue (`volFree`, of a type
+`intTy` admits), `lhs`, `e` and `R` of the fragment, which may read
+through the heap pointer cells `E` (orbjoin's `if ((orbits[i] = orbits[orbits[i]]) == i)`
 through a cell that may hold an uncommitted ambiguous `malloc` result):
 as `reach_vcg_assignHDestInt`, the view locating `lhs` at offset `off`
 of a `HeapDest` block `b` and evaluating `e` to an integer `v`; `R` has
 view value `y`, its reads avoid `b` in the view (`LoadsAvoid`), its
 subexpressions' view values agree across the write (`ValsAgree`), and
-`b` holds none of `E`'s cells. `M₁` is a real memory of the run (`HInv`;
-not the choice made), equal to `M` but for its choices, as the entry
+`b` holds none of `E`'s cells. `M₁` is `M`'s bytes with the exit
+choices (`HInv` relative to `M`; not the choice made), as the entry
 memory `m₀'` is to `m₀`; the branch the comparison of `v` with `y`
-picks runs at `setMem M₁ b off …`, with the frame written on both
+picks runs at the branch memory `setMem M₁ b off …`, with the frame written on both
 sides, the protected blocks' bound, the destination kept and the cells
 in the written memory. -/
 theorem reach_vcg_iteAsgHDest (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {lhs rhs : Ast.Expr}
