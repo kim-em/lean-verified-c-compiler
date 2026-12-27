@@ -803,11 +803,14 @@ class Bench:
     def content_failure(self, path, msg, detail=""):
         """A Failure for workload stdout that failed a content check, saying
         so when the output file's file system is full after the run. On a
-        full file system (ENOSPC, or a short write, under POSIX) an output
-        call fails (C17 7.21.6.3p3, 7.21.7.3p3), which a program may ignore,
-        and the flush of buffered output at exit can fail too, which the
-        program cannot see (7.22.4.4p4); either way a program that returns
-        0 reports success with its output cut short or empty, which a check
+        full file system a write(2) is short or fails with ENOSPC (POSIX).
+        Stdout is buffered (C17 7.21.3p3), so a stdio call can meet that
+        error at once, and report it (7.21.6.3p3, 7.21.7.3p3), which the
+        program may ignore; or it returns success with the bytes buffered,
+        and the error comes at a later flush, perhaps the one at exit, which
+        the program cannot see (7.22.4.4p4). Returning 0 from main is exit(0)
+        (5.1.2.2.3p1), a successful status (7.22.4.4p5); so the program
+        reports success with its output cut short or empty, which a check
         then judges as if the program had printed that. This
         is a diagnostic only: the content checks decide (an output that
         fills the last block exactly is still accepted), and when the file
