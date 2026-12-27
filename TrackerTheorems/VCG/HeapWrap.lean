@@ -7,8 +7,6 @@ import TrackerTheorems.VCG.CompoundLt
 import TrackerTheorems.VCG.ReachIncAsg
 import TrackerTheorems.VCG.ReachPtrCompound
 import VerifiedCCLogic.AssignPreInc
-import TrackerTheorems.VCG.RdAsgCmp
-import TrackerTheorems.VCG.PermsetRules
 
 /-!
 # Stores into the environment's heap through an index or a pointer step
@@ -92,8 +90,8 @@ theorem _root_.VerifiedCC.Logic.PAS.OK.ambJoin {a : Act} {S : PAS} (hS : S.OK L 
 fragments join any memory. -/
 theorem _root_.VerifiedCC.Logic.PAS.OK.ambJoin_q' {a : Act} {S : PAS} (hS : S.OK L a M) {M' : Mem} :
     AmbJoin M' (BytesAmb (ptrFrags S.q')) := by
-  obtain ⟨b, o, sb, e⟩ := addPtr_blk hS.inc.add
-  rw [e]; exact AmbJoin.blkFrags
+  obtain ⟨b, o, sb, e⟩ := VerifiedCC.Logic.addPtr_blk hS.inc.add
+  rw [e]; amb_none
 
 /-! ### `*(O ± I) = R;`, `I` an integer increment -/
 

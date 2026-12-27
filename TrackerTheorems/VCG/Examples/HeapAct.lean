@@ -2,7 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import TrackerTheorems.VCG.Examples.HeapWrap
+import TrackerTheorems.VCG.HeapWrap
 import TrackerTheorems.VCG.Examples.RdAsgCmp
 import TrackerTheorems.VCG.AllocStatic
 
@@ -24,15 +24,23 @@ one past `workset`.
   `next` (a growing `DYNALLOC1`; the link `keepsH_grow` is synthetic, as
   `HeapWrap.lean`'s, not `envAlloc`'s). `act_reuse` and `act_grow` give
   each with `workset` a heap block and its side of `next`.
-* **naugraph.c:269** (`refineAt`): `reach_vcg_iteRdAsgCmp` on either
-  frame, every premise discharged from the activation: `3 & 5 = 1`, the
+* **naugraph.c:269, reconstructed** (`refineAt`): the test's condition
+  (`RdAsgCmpEx.cond`) with `x` an `unsigned long` parameter (the frozen
+  tree spells its type `setword`), by `reach_vcg_iteRdAsgCmp` on either
+  frame. The condition's evaluation and frame premises are discharged
+  from the activation; the invariant (`hIK`, `hI`), the protected blocks'
+  bound (`hK`) and the continuation are the caller's. `3 & 5 = 1`, the
   `then` branch, both pointers moved to byte 16, `x` 1, and `workset`'s
   word still 3 after the test (`KeptOut`).
-* **`workperm[nnt++] = i;`, `*--es_ = 0;`** (`asgIncAt`, `asgPIncAt`):
-  `reach_vcg_asgIncHeap` and `reach_vcg_asgPIncHeap` on either frame, the
-  slot (`x`, `p`), the element's heap block, the store's bytes
-  (`storeOK_int`) and the block's protection discharged from the
-  activation; `IAS.OK` and `PAS.OK`'s evaluation premises are given.
+* **Stores patterned on `workperm[nnt++] = i;` and `EMPTYSET0`'s
+  `*--es_ = 0;`** (`asgIncAt`, `asgPIncAt`): `reach_vcg_asgIncHeap` and
+  `reach_vcg_asgPIncHeap` on either frame, an unsigned 8-byte slot (`x`,
+  `p`) and element (nauty's `nnt` and `workperm` are `int`), the operator
+  and right operand left to `S`. The slot, the element's heap block and
+  the store's bytes' `StoreOK` (`storeOK_int`) are discharged from the
+  activation; `IAS.OK` and `PAS.OK`'s evaluation premises, the element
+  block's not being protected (`hKo`) and the invariant are the
+  caller's.
 -/
 
 namespace VerifiedCC.Logic.VCG.Examples.HeapAct
@@ -105,7 +113,8 @@ theorem wM_noAmb (b₁ b₂ j : Nat) : ¬ wM.AmbAt b₁ b₂ j := by
   · cases hc
   · cases hf
 
-/-- `g` at 8192, `workset` at its address 4096. -/
+/-- The placement `wM_ok`'s witness takes: `g` (no address recorded) at
+8192, `workset` at its recorded address 4096. -/
 def wPl (b : BlockId) : Nat := if b = 0 then 8192 else 4096
 
 theorem wM_ok : MemOK wM := by
@@ -291,17 +300,20 @@ theorem act_grow (hT : L.target = .x86_64_linux) :
 
 end
 
-/-! ### naugraph.c:269 with `workset` allocated in this call -/
+/-! ### naugraph.c:269's condition, reconstructed, with `workset` allocated in this call or reused -/
 
 section
 variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {log : List Event}
   {d : FunctionDecl} {k : Cont} {stk : List Frame} {m₀ : Mem}
 
 open RdAsgCmpEx in
-/-- **naugraph.c:269 on either frame of the activation**: `set1` at
-`workset`'s second word (3), `set2` at `g`'s (5), `x` 0. `3 & 5 = 1` is
-stored in `x`, so the `then` branch, both pointers moved to byte 16, and
-`workset`'s word reads 3 after the test (`KeptOut`: no store wrote it). -/
+/-- **naugraph.c:269's condition on either frame of the activation**
+(reconstructed: `x` an `unsigned long` parameter, where the frozen tree
+spells `setword`): `set1` at `workset`'s second word (3), `set2` at
+`g`'s (5), `x` 0. `3 & 5 = 1` is stored in `x`, so the `then` branch,
+both pointers moved to byte 16, and `workset`'s word reads 3 after the
+test (`KeptOut`: no store wrote it). The invariant, the protected
+blocks' bound and the continuation are the caller's. -/
 theorem refineAt (hm₀ : m₀ = gM ∨ m₀ = wM) (hT : L.target = .x86_64_linux) (hIK : IKeep I K) {l : Pos}
     (hK : ∀ b, K b → b < m₀.next) {tS eS : Stmt}
     (hI : I (.stmt (.ite (cond tSP tUL l) tS eS) k (act d) stk (aM L), log))
@@ -355,10 +367,11 @@ theorem refineAt (hm₀ : m₀ = gM ∨ m₀ = wM) (hT : L.target = .x86_64_linu
 
 end
 
-/-! ### `workperm[nnt++] = i;` and `*--es_ = 0;` on the activation -/
+/-! ### Stores patterned on `workperm[nnt++] = i;` and `*--es_ = 0;`, on the activation -/
 
-/-- An integer assignment's bytes hold no fragment: a store of them is
-fine in any block (`StoreOK.ints`). -/
+/-- An integer assignment's bytes hold no fragment, so they meet
+`StoreOK` for any destination block (`StoreOK.ints`); the write itself
+still needs its access premises. -/
 theorem storeOK_int {X : Ctx} {m M : Mem} {lhs rhs : Ast.Expr} {c : Chunk} {w : Val} {bs : List AByte} {n : Nat}
     {sg : Bool} (hc : c = .int n sg) (hv : AsgVal X m lhs rhs c w) (he : Mem.encode c w = some bs) (b : BlockId) :
     StoreOK M b bs := by
@@ -370,10 +383,13 @@ section
 variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {log : List Event}
   {d : FunctionDecl} {k : Cont} {stk : List Frame} {m₀ : Mem}
 
-/-- **`workperm[nnt++] = i;` on either frame of the activation**: `nnt`
-is the slot `x` (block 4), the element in `workset` (block 1), an
-integer word (`S.c`); `IAS.OK`'s evaluation premises are given. The
-continuation gets the frame after both stores, at the written memory. -/
+/-- **An indexed store patterned on `workperm[nnt++] = i;`, on either
+frame of the activation**: the incremented variable is the slot `x`
+(block 4, unsigned, 8 bytes, where nauty's `nnt` is an `int`), the
+element in `workset` (block 1), an 8-byte integer word (`S.c`); the
+operator and right operand are `S`'s, and `IAS.OK`'s evaluation premises
+and `hKo` are given. The continuation gets the frame after both stores,
+at the written memory. -/
 theorem asgIncAt (hm₀ : m₀ = gM ∨ m₀ = wM) (hT : L.target = .x86_64_linux) (hIK : IKeep I K) {S : IAS}
     (hS : S.OK L (act d) (aM L)) (hbx : S.bx = 4) (hbo : S.bo = 1) (hn : S.n = 8) (hsg : S.s = false)
     (hal : S.al = 8) (hc : S.c = .int 8 false) (hKo : ¬ K 1) (hK : ∀ b, K b → b < m₀.next)
@@ -394,11 +410,13 @@ theorem asgIncAt (hm₀ : m₀ = gM ∨ m₀ = wM) (hT : L.target = .x86_64_linu
   rw [hbo] at hI' ⊢
   exact h _ hF' rfl hI'
 
-/-- **`*--es_ = 0;` on either frame of the activation**: `es_` is the
-pointer slot `p` (block 5), one past `workset`; the element is in
-`workset`, an integer word; `PAS.OK`'s evaluation premises are given.
-The continuation gets the frame after both stores, `p` holding the moved
-pointer, at the written memory. -/
+/-- **A store through a pointer step patterned on `EMPTYSET0`'s
+`*--es_ = 0;`, on either frame of the activation**: the pointer is the
+slot `p` (block 5), one past `workset`; the element is in `workset`, an
+8-byte integer word; the step and the right operand are `S`'s, and
+`PAS.OK`'s evaluation premises and `hKo` are given. The continuation
+gets the frame after both stores, `p` holding the moved pointer, at the
+written memory. -/
 theorem asgPIncAt (hm₀ : m₀ = gM ∨ m₀ = wM) (hT : L.target = .x86_64_linux) (hIK : IKeep I K) {S : PAS}
     (hS : S.OK L (act d) (aM L)) (hbx : S.bx = 5) (hbo : S.bo = 1) (hc : S.c = .int 8 false) (hKo : ¬ K 1)
     (hK : ∀ b, K b → b < m₀.next) (hI : I (.stmt (.expr S.A) k (act d) stk (aM L), log))
