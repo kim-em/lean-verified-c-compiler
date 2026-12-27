@@ -15,12 +15,16 @@ the arithmetic is `± 1`, `incEr`, and the stages are the same). Between the
 lowered load and the lowered store the C semantics has not stepped: the
 C memory is the one before the combined step, the lowered memory the one
 after the load (`m.Load … m₁ x`), and the lowered temporaries hold what
-the code has computed so far (`CompStage`). The lemmas:
+the code has computed so far (`CompStage`: `CompStageW`, the stages of
+the three `set`s before any final code, `compSetsW`, at the `store`; a
+bit-field's has the `bfstore` and its read-back, `CombinedBf.lean`). The
+lemmas:
 
 * the lowered load starts the stages (`compound_load`; `load_inv`):
   the C load of the same address with the same result is the lowered
   one, unless the operands' accesses conflict, which is undefined;
-* each `set` continues them (`compStage_step`);
+* each `set` continues them (`compStage_step`, from `compStageW_step` at
+  any final code);
 * the lowered `store` is the C step (`compStage_store`,
   `incStage_store`), unless the store clashes with an unsettled write of
   an operand, which is undefined;
@@ -108,34 +112,47 @@ section Compound
 variable (G : Cfg.Ctx) (ρ : Cfg.Temps) (n₂ : Nat) (a : Expr .ptr) (al : Nat) {wl wc : Bits} {sl sc : Bool}
   (er : Expr (.int wc sc)) (x : C.Val)
 
+variable (fin : List St) in
+/-- The lowered instructions of a compound assignment, or `++`/`--`, after
+its load: three `set`s, then the final code `fin` (the `store`,
+`compSets`; for a bit-field, the `bfstore` and its read-back `bfload`). -/
+abbrev compSetsW : List St :=
+  .instr (.set (⟨n₂ + 1⟩ : Temp (.int wc sc)) (.conv (.temp (⟨n₂⟩ : Temp (.int wl sl))))) ::
+    .instr (.set (⟨n₂ + 2⟩ : Temp (.int wc sc)) er) ::
+    .instr (.set (⟨n₂ + 3⟩ : Temp (.int wl sl)) (.conv (.temp (⟨n₂ + 2⟩ : Temp (.int wc sc))))) :: fin
+
 /-- The lowered instructions of a compound assignment after its load. -/
-def compSets : List St :=
-  [.instr (.set (⟨n₂ + 1⟩ : Temp (.int wc sc)) (.conv (.temp (⟨n₂⟩ : Temp (.int wl sl))))),
-    .instr (.set (⟨n₂ + 2⟩ : Temp (.int wc sc)) er),
-    .instr (.set (⟨n₂ + 3⟩ : Temp (.int wl sl)) (.conv (.temp (⟨n₂ + 2⟩ : Temp (.int wc sc))))),
-    .instr (.store a (.temp (⟨n₂ + 3⟩ : Temp (.int wl sl))) al)]
+abbrev compSets : List St :=
+  compSetsW n₂ (wl := wl) (sl := sl) er [.instr (.store a (.temp (⟨n₂ + 3⟩ : Temp (.int wl sl))) al)]
 
 /-- The temporaries once the load has given `x`. -/
 def compT₁ (wl : Bits) (sl : Bool) : Cfg.Temps := ρ.set ⟨.int wl sl, ⟨n₂⟩⟩ x
 
+variable (fin : List St) in
 /-- **The stages of a compound assignment** between the lowered load
-(of `x`, from `ρ`) and the lowered store: the code still to run and the
-temporaries. -/
-inductive CompStage : List St → Cfg.Temps → Prop
-  | s₁ : CompStage (compSets n₂ a al (wl := wl) (sl := sl) er) (compT₁ ρ n₂ x wl sl)
+(of `x`, from `ρ`) and its final code `fin` (`compSetsW`): the code
+still to run and the temporaries. -/
+inductive CompStageW : List St → Cfg.Temps → Prop
+  | s₁ : CompStageW (compSetsW n₂ (wl := wl) (sl := sl) er fin) (compT₁ ρ n₂ x wl sl)
   | s₂ {xi} : x = .int xi →
-      CompStage (compSets n₂ a al (wl := wl) (sl := sl) er).tail
+      CompStageW (compSetsW n₂ (wl := wl) (sl := sl) er fin).tail
         ((compT₁ ρ n₂ x wl sl).set ⟨.int wc sc, ⟨n₂ + 1⟩⟩ (.int (convTo wc sc xi)))
   | s₃ {xi z} : x = .int xi →
       er.eval G ((compT₁ ρ n₂ x wl sl).set ⟨.int wc sc, ⟨n₂ + 1⟩⟩ (.int (convTo wc sc xi))) = some (.int z) →
-      CompStage (compSets n₂ a al (wl := wl) (sl := sl) er).tail.tail
+      CompStageW (compSetsW n₂ (wl := wl) (sl := sl) er fin).tail.tail
         (((compT₁ ρ n₂ x wl sl).set ⟨.int wc sc, ⟨n₂ + 1⟩⟩ (.int (convTo wc sc xi))).set
           ⟨.int wc sc, ⟨n₂ + 2⟩⟩ (.int z))
   | s₄ {xi z} : x = .int xi →
       er.eval G ((compT₁ ρ n₂ x wl sl).set ⟨.int wc sc, ⟨n₂ + 1⟩⟩ (.int (convTo wc sc xi))) = some (.int z) →
-      CompStage (compSets n₂ a al (wl := wl) (sl := sl) er).tail.tail.tail
+      CompStageW (compSetsW n₂ (wl := wl) (sl := sl) er fin).tail.tail.tail
         ((((compT₁ ρ n₂ x wl sl).set ⟨.int wc sc, ⟨n₂ + 1⟩⟩ (.int (convTo wc sc xi))).set
           ⟨.int wc sc, ⟨n₂ + 2⟩⟩ (.int z)).set ⟨.int wl sl, ⟨n₂ + 3⟩⟩ (.int (convTo wl sl z)))
+
+/-- **The stages of a compound assignment** between the lowered load
+(of `x`, from `ρ`) and the lowered store (`CompStageW` with the `store`
+as its final code). -/
+abbrev CompStage : List St → Cfg.Temps → Prop :=
+  CompStageW G ρ n₂ er x (wl := wl) (sl := sl) [.instr (.store a (.temp (⟨n₂ + 3⟩ : Temp (.int wl sl))) al)]
 
 end Compound
 
@@ -230,9 +247,11 @@ theorem compoundTail_iff {X : C.Ctx} {es : Array EnumInfo} (hE : X.L.enums X.act
     · exact .int hty.hfc hcP hlP
     · rw [← convTo_convInt hty.sl' hty.nbl]; exact hs
 
-/-- The address and the right operand keep their values in the stages. -/
-theorem compStage_agree {ρ' : Cfg.Temps} {cs : List St}
-    (h : CompStage G ρ n₂ a al er x (wl := wl) (sl := sl) cs ρ') : AgreeBelow n₂ ρ ρ' := by
+/-- The stages keep every temporary below `n₂` (`AgreeBelow n₂`), so the
+expressions that read only those (`ReadsBelow n₂`: the address and the
+right operand) keep their values. -/
+theorem compStage_agree {fin : List St} {ρ' : Cfg.Temps} {cs : List St}
+    (h : CompStageW G ρ n₂ er x (wl := wl) (sl := sl) fin cs ρ') : AgreeBelow n₂ ρ ρ' := by
   have h₀ : AgreeBelow n₂ ρ (compT₁ ρ n₂ x wl sl) := agree_set (Nat.le_refl _) _
   cases h with
   | s₁ => exact h₀
@@ -325,15 +344,17 @@ theorem compound_load {es : Array LeanCFrontend.Ast.EnumInfo} {ρ' : Cfg.Temps} 
           have hk := kindR_arith hty.kind
           cases k <;> simp [C.arithIntOf, C.arithFltOf] at hk hf
 
-/-- **A `set` of the stages continues them.** -/
-theorem compStage_step {op : ArithOp} {ρ' ρ'' : Cfg.Temps} {cs cs' : List St} {i : Instr} {m'' : C.Mem}
+/-- **A `set` of the stages continues them**, for any final code `fin`,
+while the code still to run has not reached it (`hfin`: the remaining
+code after the instruction is not `fin` itself). -/
+theorem compStageW_step {op : ArithOp} {fin : List St} {ρ' ρ'' : Cfg.Temps} {cs cs' : List St} {i : Instr} {m'' : C.Mem}
     (har : ArithR op ⟨.int wc sc, .temp ⟨n₂ + 1⟩⟩ vr ⟨.int wc sc, er⟩) (hvr : ReadsBelow n₂ vr.2)
     (hy : vr.2.eval G ρ = some (.int y))
-    (h : CompStage G ρ n₂ a al er x (wl := wl) (sl := sl) cs ρ') (hc : cs = .instr i :: cs') (hne : cs' ≠ [])
-    (hs : InstrStep G ρ' i m₁ ρ'' m'') : m'' = m₁ ∧ CompStage G ρ n₂ a al er x (wl := wl) (sl := sl) cs' ρ'' := by
+    (h : CompStageW G ρ n₂ er x (wl := wl) (sl := sl) fin cs ρ') (hc : cs = .instr i :: cs') (hfin : fin ≠ .instr i :: cs')
+    (hs : InstrStep G ρ' i m₁ ρ'' m'') : m'' = m₁ ∧ CompStageW G ρ n₂ er x (wl := wl) (sl := sl) fin cs' ρ'' := by
   cases h with
   | s₁ =>
-    simp only [compSets, List.cons.injEq, Lc.Stmt.instr.injEq] at hc
+    simp only [compSetsW, List.cons.injEq, Lc.Stmt.instr.injEq] at hc
     obtain ⟨rfl, rfl⟩ := hc
     cases hs with
     | set he =>
@@ -343,7 +364,7 @@ theorem compStage_step {op : ArithOp} {ρ' ρ'' : Cfg.Temps} {cs cs' : List St} 
       | int xi => simp [IR.asInt] at he; subst he; exact .s₂ rfl
       | _ => simp [IR.asInt] at he
   | s₂ hx =>
-    simp only [compSets, List.tail, List.cons.injEq, Lc.Stmt.instr.injEq] at hc
+    simp only [List.tail, List.cons.injEq, Lc.Stmt.instr.injEq] at hc
     obtain ⟨rfl, rfl⟩ := hc
     cases hs with
     | set he =>
@@ -356,7 +377,7 @@ theorem compStage_step {op : ArithOp} {ρ' ρ'' : Cfg.Temps} {cs cs' : List St} 
         rw [hz] at he'; cases he'
         exact .s₃ hx he
   | s₃ hx hz =>
-    simp only [compSets, List.tail, List.cons.injEq, Lc.Stmt.instr.injEq] at hc
+    simp only [List.tail, List.cons.injEq, Lc.Stmt.instr.injEq] at hc
     obtain ⟨rfl, rfl⟩ := hc
     cases hs with
     | set he =>
@@ -365,8 +386,16 @@ theorem compStage_step {op : ArithOp} {ρ' ρ'' : Cfg.Temps} {cs cs' : List St} 
       subst he
       exact .s₄ hx hz
   | s₄ =>
-    simp only [compSets, List.tail, List.cons.injEq] at hc
-    exact absurd hc.2.symm hne
+    simp only [List.tail] at hc
+    exact absurd hc hfin
+
+/-- **A `set` of the stages continues them.** -/
+theorem compStage_step {op : ArithOp} {ρ' ρ'' : Cfg.Temps} {cs cs' : List St} {i : Instr} {m'' : C.Mem}
+    (har : ArithR op ⟨.int wc sc, .temp ⟨n₂ + 1⟩⟩ vr ⟨.int wc sc, er⟩) (hvr : ReadsBelow n₂ vr.2)
+    (hy : vr.2.eval G ρ = some (.int y))
+    (h : CompStage G ρ n₂ a al er x (wl := wl) (sl := sl) cs ρ') (hc : cs = .instr i :: cs') (hne : cs' ≠ [])
+    (hs : InstrStep G ρ' i m₁ ρ'' m'') : m'' = m₁ ∧ CompStage G ρ n₂ a al er x (wl := wl) (sl := sl) cs' ρ'' :=
+  compStageW_step har hvr hy h hc (fun he => hne (List.cons.inj he).2.symm) hs
 
 /-- **The C redex of a compound assignment is undefined** if the load's
 result `x` has no completion: `CombinedLoadUB`. -/
@@ -406,21 +435,21 @@ theorem compStage_stuck {op : ArithOp} {ρ' : Cfg.Temps} {cs cs' : List St} {i :
   have hag := compStage_agree h
   cases h with
   | s₁ =>
-    simp only [compSets, List.cons.injEq, Lc.Stmt.instr.injEq] at hc
+    simp only [List.cons.injEq, Lc.Stmt.instr.injEq] at hc
     obtain ⟨rfl, rfl⟩ := hc
     exact ⟨_, _, .set (v := .int (convTo wc sc xi)) (by simp [Expr.eval, compT₁, Cfg.Temps.set, IR.asInt])⟩
   | s₂ hx =>
     cases hx
-    simp only [compSets, List.tail, List.cons.injEq, Lc.Stmt.instr.injEq] at hc
+    simp only [List.tail, List.cons.injEq, Lc.Stmt.instr.injEq] at hc
     obtain ⟨rfl, rfl⟩ := hc
     exact ⟨_, _, .set (v := .int z) (by rw [compEr_eval har hvr hy, hi]; rfl)⟩
   | @s₃ xi' z' hx hz =>
-    simp only [compSets, List.tail, List.cons.injEq, Lc.Stmt.instr.injEq] at hc
+    simp only [List.tail, List.cons.injEq, Lc.Stmt.instr.injEq] at hc
     obtain ⟨rfl, rfl⟩ := hc
     exact ⟨_, _, .set (v := .int (convTo wl sl z')) (by simp [Expr.eval, Cfg.Temps.set, IR.asInt])⟩
   | s₄ hx hz =>
     cases hx
-    simp only [compSets, List.tail, List.cons.injEq, Lc.Stmt.instr.injEq] at hc
+    simp only [List.tail, List.cons.injEq, Lc.Stmt.instr.injEq] at hc
     obtain ⟨rfl, rfl⟩ := hc
     rw [compEr_eval har hvr hy, hi] at hz; cases hz
     exact ⟨_, _, .store (by rw [← eval_agree hag _ hra]; exact ha) (by simp [Expr.eval, Cfg.Temps.set]) hs
@@ -446,9 +475,9 @@ theorem compStage_store {es : Array LeanCFrontend.Ast.EnumInfo} {ρ' ρ'' : Cfg.
       C.RedWrong ⟨L, A⟩ (compRedex o k l r ct tc fc fe ty p f₁ y f₂) m := by
   have hag := compStage_agree h
   cases h with
-  | s₁ | s₂ | s₃ => simp [compSets] at hc
+  | s₁ | s₂ | s₃ => simp at hc
   | @s₄ xi z hx hz =>
-    simp only [compSets, List.tail, List.cons.injEq, and_true] at hc
+    simp only [List.tail, List.cons.injEq, and_true] at hc
     cases hc
     cases hs with
     | store hp he hst =>
@@ -569,9 +598,9 @@ theorem incStage_store {es : Array LeanCFrontend.Ast.EnumInfo} {ρ' ρ'' : Cfg.T
   have hag := compStage_agree h
   have har := incEr_arithR inc n₁ wc sc
   cases h with
-  | s₁ | s₂ | s₃ => simp [compSets] at hc
+  | s₁ | s₂ | s₃ => simp at hc
   | @s₄ xi z hx hz =>
-    simp only [compSets, List.tail, List.cons.injEq, and_true] at hc
+    simp only [List.tail, List.cons.injEq, and_true] at hc
     cases hc
     cases hs with
     | store hp he hst =>
