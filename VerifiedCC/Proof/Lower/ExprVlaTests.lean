@@ -59,11 +59,11 @@ up to the lowered constant's value or goes wrong (`CU`). -/
 theorem vlaSz_cu {X : Lower.ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} (hA : AtomR X G LW aW)
     (hE : X.P.enums = Yw.P.enums) (hs : styOf? X.P.enums X.T ulQ.ty false = some (.int .b64 false)) :
     CU LW aW G ρ (.src vlaSz) m (some ⟨.int .b64 false, constOf .b64 false 4⟩) :=
-  LowRAt.catchUp (F := ⟨false, false, true, false⟩) hA hE (vlaSz_low hs) rfl ge_vlaSz
-    (TInvVlaTests.vlaSz_srcT.1 : SrcTAt Yw ⟨false, false, true, false⟩ vlaSz)
+  LowRAt.catchUp (F := ⟨false, false, true, false, false⟩) hA hE (vlaSz_low hs) rfl ge_vlaSz
+    (TInvVlaTests.vlaSz_srcT.1 : SrcTAt Yw ⟨false, false, true, false, false⟩ vlaSz)
 
 /-- Not at `vla := false`: `sizeof(int[b])` is not typed there. -/
-example : ¬ SrcTAt Yw ⟨false, false, false, false⟩ vlaSz := TInvVlaTests.vlaSz_srcT.2
+example : ¬ SrcTAt Yw ⟨false, false, false, false, false⟩ vlaSz := TInvVlaTests.vlaSz_srcT.2
 
 /-- C's steps from `sizeof(int[b])` to `4`: the unfolding, the constant,
 and `Red.vlaSizeof`. -/
@@ -90,7 +90,7 @@ private def vbx : Ast.Expr :=
   .mk (.vlaBoundExpr "b" (.mk (.intConst 3) ulQ .rvalue posB) (.mk (.intConst 0) intB .rvalue posB)) intB .rvalue posB
 
 private theorem vbx_srcT : SrcTAt (actY Progress.VlaProgressTests.vbUnit Progress.VlaProgressTests.vbAct)
-    ⟨false, false, true, false⟩ vbx :=
+    ⟨false, false, true, false, false⟩ vbx :=
   .inl (by decide +kernel)
 
 /-- **The catch-up on a stored bound's `rest` applies at `vla := true`**
@@ -104,13 +104,13 @@ theorem vbx_cu {X : Lower.ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m m₀ : C.Mem} 
     (hv : ValR G ρ v r) (hr : RB n₁ r) (hn : n ≤ n₁) :
     CU L a G ρ (.seqd (.vlaBoundExpr "b" (.mk (.intConst 3) ulQ .rvalue posB) (.mk (.intConst 0) intB .rvalue posB))
       intB fp (.val v fp')) m r :=
-  MRAt.catchUp (m₀ := m₀) (F := ⟨false, false, true, false⟩) hA hE
+  MRAt.catchUp (m₀ := m₀) (F := ⟨false, false, true, false, false⟩) hA hE
     (MRAt.vlaBoundRight (n := n) hn (MRAt.val hv hr (Nat.le_refl n₁))) rfl
     (.seqd (fun _ _ h => by cases h) .val) (.seqd ⟨_, _, vbx_srcT⟩ .val)
 
 /-- Not at `vla := false`: the bound expression is not typed there. -/
 example : ¬ SrcTAt (actY Progress.VlaProgressTests.vbUnit Progress.VlaProgressTests.vbAct)
-    ⟨false, false, false, false⟩ vbx :=
+    ⟨false, false, false, false, false⟩ vbx :=
   not_srcT_vlaBound
 
 /-- The premise of `MRAt.vmPtrCompoundSz` that no read is held excludes
