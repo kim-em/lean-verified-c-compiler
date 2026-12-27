@@ -35,14 +35,19 @@ node by node, the source positions and the other operand left free.
 the operator's rule: `andPureHeap` is `reach_vcg_andG` of
 `OpReach.vcg_pure` and `OpReach.heap`, `orHeapPure` is `reach_vcg_orG` of
 `OpReach.vcg_heap` and `OpReach.pure`. The operand C may skip (C17
-6.5.13p4, 6.5.14p4) is asked for only when it is evaluated;
-`op771_skip` runs nauty.c:771 with `firstcode` unconstrained.
+6.5.13p4, 6.5.14p4) is asked for only when it is evaluated. The
+`*_skip` regressions run each operator with the skipped operand
+unconstrained, for any other operand of the pinned shape whose value
+skips it (a left operand of value `0` for `&&`, a heap read true in the
+view for `||`); `cond*_eq` specializes them to the pinned conditions.
 
 `firstcode_amb` states, on the memory, conditions under which the
 right operand of nauty.c:771 has no value there (`pureVal` is `none`:
 `firstcode`'s cell holds a raw ambiguous pointer) and has one in the
-view; its docstring lists them. It is not a claim about a particular
-run of nauty.
+view; its docstring lists the conditions on the cell and the array, the
+theorem's other premises being that `firstcode` resolves, is not
+`volatile`, the layouts of `short` and `short *`, and that `level` and
+`code` read. It is not a claim about a particular run of nauty.
 -/
 
 namespace VerifiedCC.Logic.VCG.Examples.HeapOpEx
@@ -119,7 +124,9 @@ end
 
 mutual
 /-- The condition of the first `if`, in source order, whose condition is at
-source line `line`, in the statement and every statement nested in it. -/
+source line `line` (of any file), in the statement and the statements
+nested in it as statements: not into expressions, so an `if` in a GNU
+statement expression is not searched. -/
 def condIn (line : Nat) : Stmt → Option Ast.Expr
   | .ite c t e => if c.loc.line = line then some c else (condIn line t).orElse fun _ => condIn line e
   | .block _ ⟨ss⟩ => condInList line ss
@@ -139,9 +146,10 @@ def condInList (line : Nat) : List Stmt → Option Ast.Expr
   | s :: ss => (condIn line s).orElse fun _ => condInList line ss
 end
 
-/-- The condition of the first `if` (`condIn`) whose condition is at source
-line `line`, in the body of the first function of the program `p` with
-symbol `f` and a body. -/
+/-- The condition of the first `if` (`condIn`: statements only, not
+statement expressions) whose condition is at source line `line`, in the
+body of the first function of the program `p` with symbol `f` and a
+body. -/
 def condAt (p : Ast.Program) (f : String) (line : Nat) : Option Ast.Expr :=
   match p.functions.find? (fun d => d.symbol = f && d.body.isSome) with
   | some d => match d.body with
@@ -217,9 +225,10 @@ theorem op771 (hIK : IKeep I K) {A : Ast.Expr} {ty : QualType} {cat : ValueCat}
             r = if y ≠ 0 then 1 else 0)) :=
   andPureHeap hIK (hfrag771 _ _ _ _ _ _ _ _ _ _ _ _) hA hB
 
-/-- **nauty.c:771 with `firstcode[level]` skipped**: from a memory `M₀`
-where `eqlev_first == level - 1` is `0`, the `&&` is `0` and the memory
-is unchanged, with no premise on `firstcode` or its cells (`E` is `[]`):
+/-- **nauty.c:771 with `firstcode[level]` skipped**: for any left operand
+`A` of value `0` in a memory `M₀` (at nauty.c:771, `cond771_eq`'s, there
+`eqlev_first == level - 1`), the `&&` is `0` and the memory is
+unchanged, with no premise on `firstcode` or its cells (`E` is `[]`):
 the element need not have been written (C17 6.5.13p4). -/
 theorem op771_skip (hIK : IKeep I K) {A : Ast.Expr} {ty : QualType} {cat : ValueCat}
     {l l₁ l₂ l₃ l₄ l₅ l₆ l₇ l₈ l₉ l₁₀ l₁₁ l₁₂ : SrcPos} {M₀ : Mem} {log₀ : List Event}
@@ -275,8 +284,9 @@ holds the raw `.amb b₁ b₂ i .whole`, `b₁ ≠ b₂`, its class has no choic
 or has chosen `b₂` (nauty's first write through `firstcode`, nauty.c:594,
 can record that choice while the cell keeps the raw pointer), `b₂` is a
 live object with an initialized `short` `v` at element `k` (no other
-element need be written), and `level` reads `k`. Nothing is asked of
-`b₁`. The right operand has no value in the memory (`ptrVal` of the
+element need be written), `level` reads `k` and `code` reads `cv`,
+`firstcode` resolves to `bf` and is not `volatile`, and `short` and
+`short *` have the 2- and 8-byte layouts. Nothing is asked of `b₁`. The right operand has no value in the memory (`ptrVal` of the
 addition is `none`: `addPtr` refuses the raw ambiguous pointer); the
 cell is a heap pointer cell (`HCells`), and in the view the operand
 compares `code` with `v`. -/
@@ -364,7 +374,8 @@ section
 variable {L : Linked} {E' : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {a : Act}
 
 /-- **nauty.c:975's `&&`** over the frame, `level > stats->maxlevel` read
-through the cells `E`; its value in the view (`hB`) is a premise. -/
+through the cells `E`; its cells and value in the view (`hB`) are a
+premise only when the left operand is not `0`. -/
 theorem op975 (hIK : IKeep I K) {A : Ast.Expr} {ty : QualType} {cat : ValueCat}
     {l l₁ l₂ l₃ l₄ l₅ l₆ l₇ l₈ : SrcPos} {E : List HCell} {Pre : Mem → List Event → Prop}
     (hA : ∀ M log, Pre M log → (pureVal ⟨L, a⟩ M A).isSome)
@@ -377,6 +388,24 @@ theorem op975 (hIK : IKeep I K) {A : Ast.Expr} {ty : QualType} {cat : ValueCat}
           (x ≠ 0 ∧ HInv M E M' ∧ ∃ y, pureVal ⟨L, a⟩ (hview M E) (b975 l₁ l₂ l₃ l₄ l₅ l₆ l₇ l₈) = some y ∧
             r = if y ≠ 0 then 1 else 0)) :=
   andPureHeap hIK (hfrag975 _ _ _ _ _ _ _ _) hA hB
+
+
+/-- **nauty.c:975 with `stats->maxlevel` skipped**: for any left operand
+`A` of value `0` in a memory `M₀` (at nauty.c:975, `code != 0`), the
+`&&` is `0` and the memory is unchanged, with no premise on `stats` or
+its cells (`E` is `[]`, C17 6.5.13p4). -/
+theorem op975_skip (hIK : IKeep I K) {A : Ast.Expr} {ty : QualType} {cat : ValueCat}
+    {l l₁ l₂ l₃ l₄ l₅ l₆ l₇ l₈ : SrcPos} {M₀ : Mem} {log₀ : List Event}
+    (hA : pureVal ⟨L, a⟩ M₀ A = some 0) :
+    OpReach L E' I W Q a (.mk (.logAnd A (b975 l₁ l₂ l₃ l₄ l₅ l₆ l₇ l₈)) ty cat l)
+      (fun M log => (∃ m₀' S', FrB true L m₀' a S' M) ∧ M = M₀ ∧ log = log₀)
+      fun r ps M' log' => ps = [] ∧ M' = M₀ ∧ log' = log₀ ∧ r = 0 := by
+  refine (op975 (E := []) (Pre := fun M log => M = M₀ ∧ log = log₀) hIK
+    (fun M log h => by obtain ⟨rfl, rfl⟩ := h; simp [hA])
+    (fun M log x h hx hz => by obtain ⟨rfl, rfl⟩ := h; rw [hA] at hx; cases hx; exact absurd rfl hz)).mono ?_
+  rintro r ps M' log' ⟨rfl, -, M, x, ⟨rfl, rfl⟩, hx, (⟨-, rfl, rfl⟩ | ⟨hz, -⟩)⟩
+  · exact ⟨rfl, rfl, rfl, rfl⟩
+  · rw [hA] at hx; cases hx; exact absurd rfl hz
 
 end
 
@@ -490,6 +519,41 @@ theorem op396 (hIK : IKeep I K) {B : Ast.Expr} {ty : QualType} {cat : ValueCat}
         pureVal ⟨L, a⟩ (hview M E) (a396 l₁ l₂ l₃ l₄ l₅ l₆ l₇ l₈ l₉ l₁₀ l₁₁ l₁₂ l₁₃ l₁₄ l₁₅) = some x ∧
         ((x ≠ 0 ∧ r = 1) ∨ (x = 0 ∧ ∃ y, pureVal ⟨L, a⟩ M' B = some y ∧ r = if y ≠ 0 then 1 else 0)) :=
   orHeapPure hIK (hfrag396 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _) hA hB
+
+
+/-- **naugraph.c:239 with the right operand skipped**: from a memory
+`M₀` whose cells `E` are heap pointer cells and where `ISELEMENT0(active,cell1)` is true in
+the view, the `||` is `1` in a memory `HInv` allows, with no premise on
+the right operand `B` (C17 6.5.14p4). -/
+theorem op239_skip (hIK : IKeep I K) {B : Ast.Expr} {ty : QualType} {cat : ValueCat}
+    {l l₁ l₂ l₃ l₄ l₅ l₆ l₇ l₈ l₉ l₁₀ l₁₁ l₁₂ l₁₃ l₁₄ l₁₅ l₁₆ l₁₇ l₁₈ l₁₉ l₂₀ l₂₁ l₂₂ : SrcPos} {E : List HCell} {M₀ : Mem} {log₀ : List Event} {x : Int}
+    (hE : HCells M₀ E) (hx : pureVal ⟨L, a⟩ (hview M₀ E) (a239 l₁ l₂ l₃ l₄ l₅ l₆ l₇ l₈ l₉ l₁₀ l₁₁ l₁₂ l₁₃ l₁₄ l₁₅ l₁₆ l₁₇ l₁₈ l₁₉ l₂₀ l₂₁ l₂₂) = some x) (hx0 : x ≠ 0) :
+    OpReach L E' I W Q a (.mk (.logOr (a239 l₁ l₂ l₃ l₄ l₅ l₆ l₇ l₈ l₉ l₁₀ l₁₁ l₁₂ l₁₃ l₁₄ l₁₅ l₁₆ l₁₇ l₁₈ l₁₉ l₂₀ l₂₁ l₂₂) B) ty cat l)
+      (fun M log => (∃ m₀' S', FrB true L m₀' a S' M) ∧ M = M₀ ∧ log = log₀)
+      fun r ps M' log' => ps = [] ∧ HInv M₀ E M' ∧ log' = log₀ ∧ r = 1 := by
+  refine (op239 (E := E) (Pre := fun M log => M = M₀ ∧ log = log₀) hIK
+    (fun M log h => by obtain ⟨rfl, rfl⟩ := h; exact ⟨hE, by simp [hx]⟩)
+    (fun M log M' h _ h0 => by obtain ⟨rfl, rfl⟩ := h; rw [hx] at h0; cases h0; exact absurd rfl hx0)).mono ?_
+  rintro r ps M' log' ⟨rfl, -, M, y, ⟨rfl, rfl⟩, hI, hy, (⟨-, rfl⟩ | ⟨rfl, -⟩)⟩
+  · exact ⟨rfl, hI, rfl, rfl⟩
+  · rw [hx] at hy; cases hy; exact absurd rfl hx0
+
+/-- **naugraph.c:396 with the right operand skipped**: from a memory
+`M₀` whose cells `E` are heap pointer cells and where `ISELEMENT1(active,cell1)` is true in
+the view, the `||` is `1` in a memory `HInv` allows, with no premise on
+the right operand `B` (C17 6.5.14p4). -/
+theorem op396_skip (hIK : IKeep I K) {B : Ast.Expr} {ty : QualType} {cat : ValueCat}
+    {l l₁ l₂ l₃ l₄ l₅ l₆ l₇ l₈ l₉ l₁₀ l₁₁ l₁₂ l₁₃ l₁₄ l₁₅ : SrcPos} {E : List HCell} {M₀ : Mem} {log₀ : List Event} {x : Int}
+    (hE : HCells M₀ E) (hx : pureVal ⟨L, a⟩ (hview M₀ E) (a396 l₁ l₂ l₃ l₄ l₅ l₆ l₇ l₈ l₉ l₁₀ l₁₁ l₁₂ l₁₃ l₁₄ l₁₅) = some x) (hx0 : x ≠ 0) :
+    OpReach L E' I W Q a (.mk (.logOr (a396 l₁ l₂ l₃ l₄ l₅ l₆ l₇ l₈ l₉ l₁₀ l₁₁ l₁₂ l₁₃ l₁₄ l₁₅) B) ty cat l)
+      (fun M log => (∃ m₀' S', FrB true L m₀' a S' M) ∧ M = M₀ ∧ log = log₀)
+      fun r ps M' log' => ps = [] ∧ HInv M₀ E M' ∧ log' = log₀ ∧ r = 1 := by
+  refine (op396 (E := E) (Pre := fun M log => M = M₀ ∧ log = log₀) hIK
+    (fun M log h => by obtain ⟨rfl, rfl⟩ := h; exact ⟨hE, by simp [hx]⟩)
+    (fun M log M' h _ h0 => by obtain ⟨rfl, rfl⟩ := h; rw [hx] at h0; cases h0; exact absurd rfl hx0)).mono ?_
+  rintro r ps M' log' ⟨rfl, -, M, y, ⟨rfl, rfl⟩, hI, hy, (⟨-, rfl⟩ | ⟨rfl, -⟩)⟩
+  · exact ⟨rfl, hI, rfl, rfl⟩
+  · rw [hx] at hy; cases hy; exact absurd rfl hx0
 
 end
 

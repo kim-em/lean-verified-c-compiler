@@ -21,13 +21,17 @@ the value the pure layer gives it in the view (`hview M E`), as
 * `reach_heap_w`: the run of a related tree (`RRel`) under a wrapper
   free of pending stores (`Wrap.PendFree`) and an expression continuation
   that is not an `asm` operand's (`NotAsm c`), to the view's value, in a
-  real memory of the run (`HInv`). The wrapper needs nothing else.
+  memory `HInv` allows: the entry memory with at most choices of `E`'s
+  classes recorded, each `true` (a bound on what the run changes, not
+  the exact memories it reaches). The wrapper needs nothing else.
 * `OpReach.heap`: the operand, for a fixed list of cells `E` that are
   heap pointer cells (`HCells`) in every memory of `Pre`, with a value in
-  the view there. The trace is unchanged; the memory after is one of the
-  run from a memory of `Pre`.
+  the view there. The trace is unchanged; the memory after is `HInv`
+  from a memory of `Pre` (the bound above).
 * `OpReach.vcg_heap`: the same over the frame (`FrB`), which holds at
-  the value (`FrB.heapInv`), as `reach_vcg_andG` and `reach_vcg_orG` ask.
+  the value (`FrB.heapInv`), as `reach_vcg_andG` and `reach_vcg_orG` ask:
+  with the same scopes and a base memory with the recorded choices, the
+  conclusion stating it existentially.
 -/
 
 open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Sem VerifiedCC.Logic LeanCFrontend LeanCFrontend.Ast
@@ -43,7 +47,8 @@ variable {L : Linked} {E' : EnvSpec} {I W Q : State × List Event → Prop} {K :
 `w.plug r`, `r` related to a partly evaluated tree `rv` of `A` in the
 view (`PE`, `RRel`), in a real memory `m` of the run from `M₀`
 (`HInv`), every run reaches `w.plug (.val (.int z) fp)`, `z` the view's
-value of `A`, the footprint reads only, in a real memory of the run. The
+value of `A`, the footprint reads only, in a memory `HInv` allows from
+`M₀` (a bound on the changes, the choices of `E`'s classes). The
 wrapper has no pending store (`Wrap.PendFree`) and the continuation is
 not an `asm` operand's (`NotAsm c`). -/
 theorem reach_heap_w (hIK : IKeep I K) {A : Ast.Expr} {M₀ : Mem} {E : List HCell} (hE : HCells M₀ E)
@@ -75,7 +80,7 @@ theorem reach_heap_w (hIK : IKeep I K) {A : Ast.Expr} {M₀ : Mem} {E : List HCe
 /-- **An operand reading through heap pointer cells** (module
 documentation): for the cells `E`, heap pointer cells in every memory of
 `Pre` with a value of `A` in the view there, `A` runs to that value, the
-trace unchanged, in a real memory of the run. -/
+trace unchanged, in a memory `HInv` allows from the memory of `Pre`. -/
 theorem OpReach.heap (hIK : IKeep I K) {A : Ast.Expr} {E : List HCell} (hf : HFrag A)
     {Pre : Mem → List Event → Prop}
     (hv : ∀ M log, Pre M log → HCells M E ∧ (pureVal ⟨L, a⟩ (hview M E) A).isSome) :
@@ -89,7 +94,9 @@ theorem OpReach.heap (hIK : IKeep I K) {A : Ast.Expr} {E : List HCell} (hf : HFr
   exact hcont w [] w (.inl rfl) (.nil w) z fp M' log ⟨rfl, M, hpre, hI', hz⟩ hI''
 
 /-- **An operand reading through heap pointer cells, over the frame**: the
-frame, in `Pre`, holds at the value. -/
+frame, in `Pre`, holds at the value, with the same scopes and a base
+memory with the recorded choices (`FrB.heapInv`); the conclusion states
+it existentially. -/
 theorem OpReach.vcg_heap (hIK : IKeep I K) {heap : Bool} {A : Ast.Expr} {E : List HCell} (hf : HFrag A)
     {Pre : Mem → List Event → Prop}
     (hv : ∀ M log, Pre M log → HCells M E ∧ (pureVal ⟨L, a⟩ (hview M E) A).isSome) :
