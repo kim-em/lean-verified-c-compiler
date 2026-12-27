@@ -26,18 +26,43 @@ def HCells (m : Mem) (E : List HCell) : Prop :=
 def ChoicesFromL (m M : Mem) (E : List HCell) : Prop :=
   ∀ j, M.choiceOf j = m.choiceOf j ∨ ∃ c ∈ E, ∃ b₁ b₂ i s, c.q = .amb b₁ b₂ i s ∧ m.ambRep j = m.ambRep i
 
+/-- **No choice of `m` is undone in `m'`**: index by index of the raw
+table `ambChoice` (not through the classes, `choiceOf`), a recorded
+choice stays. -/
+def ChoiceMono (m m' : Mem) : Prop := ∀ i v, m.ambChoice i = some v → m'.ambChoice i = some v
+
+theorem ChoiceMono.refl (m : Mem) : ChoiceMono m m := fun _ _ h => h
+
+theorem ChoiceMono.trans {m₁ m₂ m₃ : Mem} (h₁ : ChoiceMono m₁ m₂) (h₂ : ChoiceMono m₂ m₃) : ChoiceMono m₁ m₃ :=
+  fun i v h => h₂ i v (h₁ i v h)
+
+/-- A commit records a choice only in a class with none. -/
+theorem ChoiceMono.commit (m : Mem) (q : Ptr) (s : Bool) : ChoiceMono m (m.commit q s) := by
+  intro j v h
+  cases q with
+  | amb b₁ b₂ i t =>
+    simp only [Mem.commit]
+    split
+    · rename_i hn
+      simp only [Mem.choiceOf] at hn
+      have hj : j ≠ m.ambRep i := by rintro rfl; rw [hn] at h; cases h
+      simp [hj, h]
+    · exact h
+  | _ => exact h
+
 /-- **A real memory of the run**: `m₀` with only choices of `E`'s
-classes made, each `true`. -/
+classes made, each `true`, none of `m₀`'s undone. -/
 structure HInv (m₀ : Mem) (E : List HCell) (m : Mem) : Prop where
   eq : ∃ f, m = { m₀ with ambChoice := f }
   frame : HeapFrame m₀ m []
   choices : ChoicesFromL m₀ m E
+  mono : ChoiceMono m₀ m
 
 namespace HInv
 variable {m₀ m : Mem} {E : List HCell}
 
 theorem refl (m₀ : Mem) (E : List HCell) : HInv m₀ E m₀ :=
-  ⟨⟨m₀.ambChoice, rfl⟩, .refl _, fun _ => .inl rfl⟩
+  ⟨⟨m₀.ambChoice, rfl⟩, .refl _, fun _ => .inl rfl, .refl m₀⟩
 
 theorem blocks (h : HInv m₀ E m) : m.blocks = m₀.blocks := by
   obtain ⟨f, rfl⟩ := h.eq; rfl
@@ -55,7 +80,7 @@ theorem cells (h : HInv m₀ E m) (hE : HCells m₀ E) : HCells m E := by
   simp only [ptrCellAt, h.blocks]; exact h₁
 
 theorem commit (h : HInv m₀ E m) {c : HCell} (hc : c ∈ E) : HInv m₀ E (m.commit c.q true) := by
-  refine ⟨?_, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, h.mono.trans (.commit m c.q true)⟩
   · obtain ⟨f, rfl⟩ := h.eq
     exact ⟨_, commit_eq _ _ _⟩
   · exact h.frame.trans (.commit m c.q)
