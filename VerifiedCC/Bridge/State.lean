@@ -143,7 +143,8 @@ structure ActRel (FL : FlatLayout) (ta : TA) (m : Mem) (a : Cfg.Act) (fa : FAct)
     blk.ty = .untyped
   /-- No result object of a call whose result is returned in memory
 (`Cfg.Act.tmps`; interim, as `StaticInst`, until Quake Q5 PR C2-low-3):
-a return frees the slot instances alone (`Cfg.Act.retAll_of_tmps`). -/
+a return frees `Cfg.Act.retFrees`, the remaining cleanup list, alone
+(`Cfg.Act.retAll_of_tmps`). -/
   tmps : a.tmps = []
 
 /-- Each live instance of an activation is a live object. -/

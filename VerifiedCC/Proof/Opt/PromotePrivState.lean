@@ -878,7 +878,8 @@ theorem sameTmps_sub {s s' : Cfg.State} (h : ∀ x ∈ actsOf s', x ∈ actsOf s
 
 /-- **Each result object after a step is one before it, or new**: the
 one a `callMem` allocates, at or above the old `next` and below the new
-one, and above every slot instance the step makes. -/
+one, and below every slot instance the step makes (the result object is
+allocated before the callee's parameter slots). -/
 theorem tmps_origin {log : List Event} {s s' : Cfg.State} {l : Option Event} (hs : Cfg.Step instrSem gs E log s l s')
     {a' : Cfg.Act} (ha' : a' ∈ actsOf s') {bt : BlockId} (hb : bt ∈ a'.tmps) :
     (∃ a ∈ actsOf s, bt ∈ a.tmps) ∨ ((memOf s).next ≤ bt ∧ bt < (memOf s').next ∧

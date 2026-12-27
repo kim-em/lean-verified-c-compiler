@@ -230,7 +230,8 @@ structure Inv (En : Nat → Func → Bool) (n₀ : Nat) (S : Cfg.State) (ts : Li
   live_below : ∀ a ∈ actsOf S, ∀ b ∈ a.live, b < (memOf S).next
   slot_owned : ∀ b, n₀ ≤ b → Owned b S → Excl b (actsOf S)
   flow_sound : FlowSound En S ts
-  /-- The result objects (`Act.tmps`, of `Inst.callMem`) are allocated. -/
+  /-- The result objects' ids (`Act.tmps`, of `Inst.callMem`) are below
+  `next`. -/
   tmps_below : ∀ a ∈ actsOf S, ∀ b ∈ a.tmps, b < (memOf S).next
   /-- No slot's instance is a result object. -/
   tmps_free : ∀ a ∈ actsOf S, ∀ b ∈ a.tmps, ∀ x ∈ actsOf S, ∀ s, x.slots s ≠ some b

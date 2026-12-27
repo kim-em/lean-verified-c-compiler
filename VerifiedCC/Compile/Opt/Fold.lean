@@ -212,6 +212,7 @@ def instSize : Inst → Nat
   | .alloc _ | .free _ => 0
   | .dynAlloc _ n dims => exprSize n + (dims.map exprSize).sum
   | .alloca _ n => exprSize n
+  -- Undercounts `callMem`'s operands; this cancels in the before/after comparisons (both sides keep them).
   | .callMem .. | .endFull => 0
 
 def termSize : Term → Nat

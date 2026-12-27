@@ -667,9 +667,10 @@ theorem extRet_sets_dst (m : Mem) :
 
 /-! ### Calls whose result is returned in memory (Quake Q5 PR C2-low-2a) -/
 
-/-- `g` as `struct big g(void)`, its 24-byte result returned in memory:
-the result object's address in temporary 0, the temp entry parameter
-(`Func.resParam`); no slots. -/
+/-- An entry fixture for a call whose result is returned in memory: `g`
+with one pointer parameter, the result object's address, in temporary 0
+(the temp entry parameter `Func.resParam`), and no slots. Its signature
+has no return value, and its body is `gFn`'s bare return. -/
 def gML : Func := { gFn with sig := { voidSig with params := [.ptr] }, resParam := some ⟨.ptr, ⟨0⟩⟩ }
 
 def unitGML : Unit := { unitG with funcs := [gML] }

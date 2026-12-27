@@ -432,10 +432,10 @@ theorem slot_owned_step {log : List Event} {s s' : Cfg.State} {l : Option Event}
       · exact absurd hsl (old a' (List.mem_cons_of_mem _ ha') sl)
     | allocUB => cases ha'
 
-/-- **A step keeps the result objects allocated and no slot's**: a
-result object is an old one, or the one a `callMem` allocates, at the
-old `next`, above every old slot instance and below every new one
-(`Priv.tmps_origin`). -/
+/-- **A step keeps the result objects' ids below `next` and apart from
+every slot binding**: a result object is an old one, or the one a
+`callMem` allocates, at the old `next`, above every old slot instance and
+below every new one (`Priv.tmps_origin`). -/
 theorem tmps_step {log : List Event} {s s' : Cfg.State} {l : Option Event}
     (hs : Cfg.Step instrSem gs E log s l s') (hP : Priv.Inv n₀ s)
     (hB : ∀ a ∈ actsOf s, ∀ b ∈ a.tmps, b < (memOf s).next)

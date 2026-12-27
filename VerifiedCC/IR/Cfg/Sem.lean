@@ -668,10 +668,10 @@ inductive CallMemStep (log : List Event) (a : Act) (dst : Temp .ptr) (f : Callee
   object is allocated in a memory that has a placement
   (`Mem.Consistent`; otherwise no step applies and the call is
   `Step.callMemUB`), then the callee is entered with the object's
-  address as the value of its temp entry parameter (`Func.resParam`) and
-  the arguments bound to its parameters after it (`Func.slotArgs`). The
-  callee is not variadic and has the call's signature; its result, the
-  object's address, is discarded. -/
+  address passed first and the arguments after it, bound by `Act.start`
+  (the address goes to the temp entry parameter `Func.resParam` when the
+  callee has one; `Func.slotArgs`). The callee is not variadic and has
+  the call's signature; its return value, if any, is discarded. -/
   | internal {p vs b blk u sym fn m₀ bt σ m' bs eb} : calleeVal R (a.ctx gs) a.temps f = some (.ptr p) →
       evalList R (a.ctx gs) a.temps args = some vs →
       (∃ s, m.norm p = .blk b 0 s) → m.blocks b = some blk → blk.alive → blk.kind = .function (some u) sym →
@@ -794,15 +794,15 @@ def Act.retFrees (a : Act) (first : List SlotId) : List BlockId :=
 
 @[simp] theorem Act.retFrees_nil (a : Act) : a.retFrees [] = a.live := rfl
 
-/-- The blocks a return with `first` frees, in order: the slot instances
-(`Act.retFrees`), then the result objects of `Inst.callMem` that no
+/-- The blocks a return with `first` frees, in order: the live blocks in
+`Act.retFrees` order, then the result objects of `Inst.callMem` that no
 `Inst.endFull` freed (`Act.tmps`), as `Lc`'s returns free the scopes'
 blocks, then `Lc.Act.tmps`. -/
 def Act.retAll (a : Act) (first : List SlotId) : List BlockId :=
   a.retFrees first ++ a.tmps
 
-/-- With no result object (`Act.tmps` empty), a return frees the slot
-instances alone. -/
+/-- With no result object (`Act.tmps` empty), a return frees the live
+blocks in `Act.retFrees` order alone. -/
 theorem Act.retAll_of_tmps {a : Act} (h : a.tmps = []) (first : List SlotId) :
     a.retAll first = a.retFrees first := by
   simp [Act.retAll, h]
@@ -949,8 +949,8 @@ inductive Step : State → Option Event → State → Prop
       C.truth m v = some b → evalList R (a.ctx gs) a.temps (if b then t else f).args = none →
       Step (.run [] (.branch c t f) a stk m) none .wrong
   -- Returns.
-  /-- Returning into a caller of the units: the activation's slot
-  instances die (those of `first` first, `Act.retFrees`), then its
+  /-- Returning into a caller of the units: the activation's live blocks
+  die in `Act.retFrees` order (the instances of `first` first), then its
   result objects no `endFull` freed (`Act.retAll`), and the value goes
   to the caller's destination. -/
   | retInternal {r first a dst body term a' stk m v} : retVal R gs a r = some v → ¬ v.Indet →

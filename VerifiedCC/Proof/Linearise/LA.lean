@@ -418,8 +418,8 @@ theorem vaEntry_fresh {T : LeanCFrontend.Target} {u : Nat} {va : Option (Nat × 
     have hRO : Fresh m (vaAlloc m osz).1 [(vaAlloc m osz).2.1, (vaAlloc m osz).2.2] := hR.cons hO h₂
     exact ⟨(h₁.trans h₂).trans h₃, hf.append hn (hRO.keep h₃) ((h₁.trans h₂).trans h₃)⟩
 
-/-- The blocks an activation holds: its live slot instances, then its
-result objects (`Cfg.Act.tmps`). -/
+/-- The blocks an activation holds: the live list, followed by the result
+objects (`Cfg.Act.tmps`). -/
 def actAll (a : Cfg.Act) : List BlockId := a.live ++ a.tmps
 
 /-- The blocks the suspended activations hold. -/
