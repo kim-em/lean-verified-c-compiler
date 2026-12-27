@@ -1184,8 +1184,10 @@ so `v`'s fragments pass `StoreOK`'s sharing check even into a shared
 destination (`StoreOK.encode_ptr`; the destination itself is the rule's
 `SlotAt`); and `v`'s fragments may join `mf` (`AmbJoin`, as
 `FrB.setMemAt` asks of the bytes stored: an ambiguous `v` names an
-ambiguity `mf` holds). For
-nauty.c:393 the arm is the read of glibc's `stdout`; this premise is
+ambiguity `mf` holds; for a block pointer or an address it holds outright,
+`PtrArm.ofPtrVal`'s default). For
+nauty.c:393 the arm is the read of glibc's `stdout`, a block pointer, so
+`amb` is discharged by that default; this premise is
 discharged by the `libc-stdio` rules, not here. -/
 structure PtrArm (L : Linked) (A : Act) (K : BlockId → Prop) (S : List Scope) (M₁ : Mem) (t : Ast.Expr) (v : Ptr)
     (mf : Mem) : Prop where
