@@ -65,6 +65,7 @@ import TrackerTheorems.VCG.Examples.ReachGcd
 import TrackerTheorems.VCG.Examples.ReachGcdH
 import TrackerTheorems.VCG.Examples.ReachMember
 import TrackerTheorems.VCG.Examples.MemberStatic
+import TrackerTheorems.VCG.Examples.MemberStaticCall
 import TrackerTheorems.VCG.Examples.ReachStore
 import TrackerTheorems.VCG.Examples.HeapWrap
 import TrackerTheorems.VCG.Examples.HeapAct
