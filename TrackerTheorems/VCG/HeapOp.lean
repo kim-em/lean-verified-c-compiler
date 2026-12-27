@@ -19,7 +19,8 @@ the value the pure layer gives it in the view (`hview M E`), as
 `reach_heap_pureI` runs a whole expression, here under the wrapper.
 
 * `reach_heap_w`: the run of a related tree (`RRel`) under a wrapper
-  free of pending stores (`Wrap.PendFree`), to the view's value, in a
+  free of pending stores (`Wrap.PendFree`) and an expression continuation
+  that is not an `asm` operand's (`NotAsm c`), to the view's value, in a
   real memory of the run (`HInv`). The wrapper needs nothing else.
 * `OpReach.heap`: the operand, for a fixed list of cells `E` that are
   heap pointer cells (`HCells`) in every memory of `Pre`, with a value in
@@ -42,7 +43,9 @@ variable {L : Linked} {E' : EnvSpec} {I W Q : State × List Event → Prop} {K :
 `w.plug r`, `r` related to a partly evaluated tree `rv` of `A` in the
 view (`PE`, `RRel`), in a real memory `m` of the run from `M₀`
 (`HInv`), every run reaches `w.plug (.val (.int z) fp)`, `z` the view's
-value of `A`, the footprint reads only, in a real memory of the run. -/
+value of `A`, the footprint reads only, in a real memory of the run. The
+wrapper has no pending store (`Wrap.PendFree`) and the continuation is
+not an `asm` operand's (`NotAsm c`). -/
 theorem reach_heap_w (hIK : IKeep I K) {A : Ast.Expr} {M₀ : Mem} {E : List HCell} (hE : HCells M₀ E)
     {z : Int} (hz : pureVal ⟨L, a⟩ (hview M₀ E) A = some z) {w : Wrap} {c : ExprCont} {k : Cont}
     {stk : List Frame} (hw : w.PendFree) (hc : NotAsm c)
