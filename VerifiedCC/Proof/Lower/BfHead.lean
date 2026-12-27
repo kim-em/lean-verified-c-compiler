@@ -305,8 +305,9 @@ theorem head_bfassign (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums) (hcs : L
           have hat₁ : C.BFAt X.P.composites m c' i q bf' b o := hcs ▸ hat₀
           refine .inr ⟨_, (RStarB.red hred).pre hpre, ?_⟩
           simp only [flatS, List.nil_append]
-          refine .valBfRead (fun ρ₂ m₂ h => bfreadback_det hb hat₁ hnvh hw hp _ h)
-            ⟨_, _, bfreadback_sim hb hat₁ hnvh hw hp _⟩ ?_ (by omega) (by omega)
+          refine .valBfRead (fun ρ₂ m₂ h => by
+              obtain ⟨rfl, rfl⟩ := bfreadback_det hb hat₁ hnvh hw hp _ h; exact ⟨rfl, eval_temp_set⟩)
+            ⟨_, _, bfreadback_sim hb hat₁ hnvh hw hp _⟩ ?_ (by omega) (by omega) (by omega)
           have hl0 : (List.replicate (C.bfCoverLen bf') (0 : BitVec 8)).length = C.bfCoverLen bf' := by simp
           rw [← bfValue_bfMerge bf' _ z hl0]
           exact TyOK.int (bfValue_fits h0 hwd hsg _)

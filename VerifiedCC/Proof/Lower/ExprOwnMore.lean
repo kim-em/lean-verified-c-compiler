@@ -444,7 +444,7 @@ theorem OwnAt.toMR {fl : Bool} {k n c r n'} (h : OwnAt X G ρ m fl k n c r n') :
   | armwNewArm hA hop hct hb hwc hk hp hrp hn h₂ hev hre har =>
     exact .armwNewArm hA hop hct hb hwc hk hp hrp hn h₂ hev hre har
   | valSets hs hty hw hx hn => exact .valSets hs hty hw hx hn
-  | valBfRead h₁ h₂ h₃ h₄ h₅ => exact .valBfRead h₁ h₂ h₃ h₄ h₅
+  | valBfRead h₁ h₂ h₃ h₄ h₅ h₆ => exact .valBfRead h₁ h₂ h₃ h₄ h₅ h₆
   | bfload hl hb => simpa using MRAt.bfload hl hb
   | bfassign hl hb hr => simpa using MRAt.bfassign hl hb hr (.inl rfl)
   | bfcompound hl hb hr h₂ hk har => simpa using MRAt.bfcompound hl hb hr (.inl rfl) h₂ hk har
@@ -562,8 +562,8 @@ theorem own_headOK {bf : Bool} {am : Bool} {fl : Bool} {vo : Bool} {fl₀ : Bool
   | aload | astore | axchg | armwOld | armwNew | afence | asfence | armwOldArm | armwNewArm =>
     exact (hna trivial).elim
   | valSets hs hty hw hx hn => exact head_valSets hs hty hw hx hn hc.symm
-  | valBfRead h₁ h₂ h₃ h₄ h₅ =>
-    simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_valBfRead h₁ h₂ h₃ h₄ h₅
+  | valBfRead h₁ h₂ h₃ h₄ h₅ h₆ =>
+    simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_valBfRead h₁ h₂ h₃ h₄ h₅ h₆
   -- The bit-field accesses have no typing at `bf := false` (`not_tr_bfKid`).
   | bfload hl hb =>
     simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc

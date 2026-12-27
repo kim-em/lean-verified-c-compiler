@@ -2,7 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import VerifiedCC.Proof.Lower.Combined
+import VerifiedCC.Proof.Lower.BfStage
 import VerifiedCC.Proof.Lower.BfHead
 
 /-!
@@ -20,7 +20,10 @@ the code has computed so far, the stages of `CompStageW` with `bfFin` as
 the final code (`BfCompStage`: the final code `bfFin`, the `bfstore` and
 the read-back `bfload`; an integer compound assignment's is the `store`
 alone, `compSets`). `BfMidH` records that state, with
-C's read of the field (the read the lowered `bfload` made). The lemmas:
+C's read of the field (the read the lowered `bfload` made); it and the
+definitions it uses (`bfFin`, `BfCompStage`, `bfcompRedex`, `bfincRedex`)
+are `BfStage`'s, below `MidStage`, whose `MidHAt.bf` carries it
+(BF-4b-iii-c-2). The lemmas:
 
 * each `set` continues the stages (`bfStage_step`, from
   `compStageW_step`);
@@ -56,13 +59,6 @@ namespace VerifiedCC.Proof.Lower
 
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Proof.CStep VerifiedCC.C.Mem
-
-/-- The final code of a bit-field compound assignment or `++`/`--`, after
-its three `set`s (`OwnAt.bfcompound`, `OwnAt.bfincDec`): the `bfstore`
-of the converted result and the read-back `bfload`. -/
-abbrev bfFin (n₂ : Nat) (a : Expr .ptr) (bf : BitFieldLayout) (sz : Nat) (w : Bits) (s : Bool) : List St :=
-  [.instr (.bfstore a (.temp (⟨n₂ + 3⟩ : Temp (.int w s))) bf sz false),
-    .instr (.bfload (⟨n₂ + 4⟩ : Temp (.int w s)) a bf sz)]
 
 /-- **A bit-field read with its addresses fixed**: revealing in advance
 what the read revealed (`fillAddr m m₁`, which `Mem.RevealMore` reaches),
@@ -164,12 +160,6 @@ theorem bfRead_facts {T : Target} {es : Array EnumInfo} {cs : Array Composite} {
     · obtain ⟨ad, e, sh, hb₁, -⟩ := hg.same b blk (by rw [Bridge.commit_blocks']; exact hb₀)
       exact ⟨_, hb₁, Iff.rfl⟩
 
-/-- The redex of a bit-field compound assignment, its operands settled. -/
-abbrev bfcompRedex (op : ArithOp) (k : ArithKind) (l r : Ast.Expr) (ct : QualType) (tc fc : ConvKind) (fe : Bool)
-    (ty : QualType) (x : Ast.Expr) (c i : Nat) (bty : QualType) (q : C.Ptr) (f₁ : C.Footprint) (y : Int)
-    (f₂ : C.Footprint) : C.RExpr :=
-  .op (.compoundAssign op k l r ct tc fc fe) ty [.op (.bitField x c i) bty [.loc q f₁], .val (.int y) f₂]
-
 /-- The premises of `Red.bfCompound` beyond the field's designation, its
 read of `x` into `m₁` and `C.BFCompoundNoConflict` (which the callers
 take separately): the block, in the memory `m` before the read, writable
@@ -238,13 +228,6 @@ theorem bfCompTail_iff {T : Target} {es : Array EnumInfo} (hE : L.enums A.unit =
     · rw [← convTo_convInt hty.sc' hty.nbc]; exact hi
     · rw [← convTo_convInt hty.sl' hty.nbl]; exact hw
 
-/-- **The stages of a bit-field compound assignment** (`CompStageW` with
-`bfFin`): between the lowered `bfload` (of `x`, from `ρ`) and its
-`bfstore`. -/
-abbrev BfCompStage (G : Cfg.Ctx) (ρ : Cfg.Temps) (n₂ : Nat) (a : Expr .ptr) (bf : BitFieldLayout) (sz : Nat)
-    {w wc : Bits} {s sc : Bool} (er : Expr (.int wc sc)) (x : C.Val) : List St → Cfg.Temps → Prop :=
-  CompStageW G ρ n₂ er x (wl := w) (sl := s) (bfFin n₂ a bf sz w s)
-
 /-- **A `set` of a bit-field stage continues it** (`compStageW_step`):
 any instruction before the `bfstore`. -/
 theorem bfStage_step {G : Cfg.Ctx} {ρ : Cfg.Temps} {n₂ : Nat} {a : Expr .ptr} {bf : BitFieldLayout} {sz : Nat}
@@ -300,6 +283,29 @@ theorem bfStage_stuck {T : Target} {es : Array EnumInfo} {w wc : Bits} {s sc : B
     obtain ⟨blk₁, hb₁, hwr₁⟩ := hbk blk hb
     exact ⟨_, _, bfstore_sim hacc hat₁ hb₁ (hwr₁.2 hwr) hnv₁ (by rw [hcm]; exact hw)
       (by rw [← eval_agree hag _ hra]; exact ha) (by simp [Expr.eval, Cfg.Temps.set]) (.inl rfl)⟩
+
+/-- A field's value written as `z` fits the field's lowered type. -/
+theorem tyOK_bfWrap {T : Target} {es : Array EnumInfo} {cs : Array Composite} {c i : Nat} {bty : QualType}
+    {xv fl : Bool} {bf sz w s} (hacc : bfAcc T es cs c i bty xv fl = some (bf, sz, w, s)) (z : Int) :
+    TyOK (.int w s) (.int (C.bfWrap bf z)) := by
+  obtain ⟨-, -, -, -, -, h0, hwd, hsg, -⟩ := bfAcc_spec hacc
+  have hl0 : (List.replicate (C.bfCoverLen bf) (0 : BitVec 8)).length = C.bfCoverLen bf := by simp
+  rw [← bfValue_bfMerge bf _ z hl0]
+  exact TyOK.int (bfValue_fits h0 hwd hsg _)
+
+/-- A field's integer read fits the field's lowered type. -/
+theorem tyOK_bfRead {T : Target} {es : Array EnumInfo} {cs : Array Composite} {c i : Nat} {bty : QualType}
+    {xv fl : Bool} {bf sz w s} (hacc : bfAcc T es cs c i bty xv fl = some (bf, sz, w, s))
+    {m m₁ : C.Mem} {b o xi} (hrd : m.BFRead bf b o m₁ (.int xi)) : TyOK (.int w s) (.int xi) := by
+  obtain ⟨-, -, -, -, -, h0, hwd, hsg, -⟩ := bfAcc_spec hacc
+  generalize hv : C.Val.int xi = v at hrd
+  cases hrd with
+  | mk _ _ =>
+    rw [← hv]
+    unfold C.bfVal at hv
+    split at hv
+    · cases hv; exact TyOK.int (bfValue_fits h0 hwd hsg _)
+    · cases hv
 
 /-- **The lowered `bfstore` of a bit-field compound assignment is the C
 step** (as `compStage_store`): in the memory before the combined step,
@@ -374,11 +380,6 @@ theorem bfStage_store {T : Target} {es : Array EnumInfo} (hE : L.enums A.unit = 
           (by rw [← convTo_convInt hty.sc' hty.nbc]; exact hi) (.int hty.hfc hcP hlP) hw hcl
       · exact .inr (hwrong ht)
 
-/-- The redex of a bit-field `++`/`--`, its designator settled. -/
-abbrev bfincRedex (pre inc : Bool) (l : Ast.Expr) (k : ArithKind) (ct : QualType) (fe : Bool) (ty : QualType)
-    (x : Ast.Expr) (c i : Nat) (bty : QualType) (q : C.Ptr) (fp : C.Footprint) : C.RExpr :=
-  .op (.incDec pre inc l k ct fe) ty [.op (.bitField x c i) bty [.loc q fp]]
-
 /-- The premises of `Red.bfIncDec` beyond the field's designation and its
 read of `x` into `m₁` (as `BfCompTail`): the block, in the memory `m`
 before the read, writable at the field; the types; the read an integer;
@@ -439,7 +440,7 @@ theorem bfIncTail_iff {T : Target} {es : Array EnumInfo} {inc k l ct w wc s sc k
 /-- **The lowered `bfstore` of a bit-field `++`/`--` is the C step** (as
 `bfStage_store`; `Red.bfIncDec`), or the redex is undefined. The
 redex's value is the field's new value for a prefix operator, the read
-one, held in the `bfload`'s temporary, for a postfix one. -/
+one `x`, held in the `bfload`'s temporary, for a postfix one. -/
 theorem bfIncStage_store {T : Target} {es : Array EnumInfo} {pre inc l k ct fe ty w wc s sc kl kc}
     (hty : IncTy T es k l ct w wc s sc kl kc) (hT : L.target = T) (hkl : l.ty.ty = .int kl)
     {x' c i bty xv fl bf sz} (hacc : bfAcc T es (L.comps A.unit) c i bty xv fl = some (bf, sz, w, s))
@@ -455,9 +456,9 @@ theorem bfIncStage_store {T : Target} {es : Array EnumInfo} {pre inc l k ct fe t
     (ρ'' = ρ' ∧ ∃ z', (Expr.temp (⟨n₁ + 3⟩ : Temp (.int w s))).eval G ρ' = some (.int z') ∧
       C.BFAt (L.comps A.unit) m₁ c i q bf b o ∧ NoVolHit m₁ b (o + C.bfCoverOff bf) (C.bfCoverLen bf) ∧
       (m₁.commit q true).BFWrite bf b o z' m₄ ∧
-      ∃ v, (Expr.temp (⟨n₁⟩ : Temp (.int w s))).eval G ρ' = some v ∧
+      (Expr.temp (⟨n₁⟩ : Temp (.int w s))).eval G ρ' = some x ∧
       C.Red ⟨L, A⟩ (bfincRedex pre inc l k ct fe ty x' c i bty q fp) m
-        (.val (if pre then .int (C.bfWrap bf z') else v) (fp ++ C.bfFoot bf false b o ++ C.bfFoot bf true b o)) m₄) ∨
+        (.val (if pre then .int (C.bfWrap bf z') else x) (fp ++ C.bfFoot bf false b o ++ C.bfFoot bf true b o)) m₄) ∨
       C.RedWrong ⟨L, A⟩ (bfincRedex pre inc l k ct fe ty x' c i bty q fp) m := by
   obtain ⟨hbv, -, -, hsz, -⟩ := bfAcc_spec hacc
   have hag := compStage_agree h
@@ -494,7 +495,7 @@ theorem bfIncStage_store {T : Target} {es : Array EnumInfo} {pre inc l k ct fe t
         subst hx
         cases hx'
         rw [hi] at hi'; cases hi'
-        refine .inl ⟨rfl, convTo w s z, by simp [Expr.eval, Cfg.Temps.set], hat₁, hnv₁, hw, .int xi, ?_, ?_⟩
+        refine .inl ⟨rfl, convTo w s z, by simp [Expr.eval, Cfg.Temps.set], hat₁, hnv₁, hw, ?_, ?_⟩
         · simp only [compT₁]
           rw [eval_temp_set_ne (by omega), eval_temp_set_ne (by omega), eval_temp_set_ne (by omega),
             eval_temp_set]
@@ -509,40 +510,5 @@ theorem bfIncStage_store {T : Target} {es : Array EnumInfo} {pre inc l k ct fe t
       · exact .inr (hwrong ht)
 
 end
-
-variable (G : Cfg.Ctx) (ρ₀ : Cfg.Temps) (m : C.Mem) in
-/-- **A bit-field compound assignment or `++`/`--` between its lowered
-`bfload` and `bfstore`** (as `MidHAt`'s integer constructors): the redex
-`h` (its temporaries from the starting bound `n₀`), C's read of the field
-in `m` (the field's designation `C.BFAt`, no volatile bit in its bytes,
-the read `v` to `m₁`), the stage (`BfCompStage`) of the code still to run
-`code` and of the lowered temporaries `ρ` (from `ρ₀` at the `bfload`),
-and the C memory of
-the stage equal to the lowered one `mL` but for `extCalls`. The facts
-are those of the target `T`, the enumerations `es` and the structures and
-unions `cs` of the access's unit. -/
-inductive BfMidH (T : Target) (es : Array EnumInfo) (cs : Array Composite) :
-    C.RExpr → Nat → Cfg.Temps → C.Mem → List St → Option AExpr → Nat → Prop
-  | compound {op k l r ct tc fc fe ty x c i bty q f₁ y f₂ w wc s sc kl kc xv fl bf sz n₀ a vr er n₂ b o m₁ v
-      code ρ mL} :
-      CompTy T es k l ct tc fc w wc s sc kl kc → l.ty.ty = .int kl →
-      bfAcc T es cs c i bty xv fl = some (bf, sz, w, s) → (∃ kb, bty.ty = .int kb) →
-      ArithR op ⟨.int wc sc, .temp ⟨n₂ + 1⟩⟩ vr ⟨.int wc sc, er⟩ → ReadsBelow n₂ vr.2 →
-      vr.2.eval G ρ₀ = some (.int y) → a.eval G ρ₀ = some (.ptr q) → ReadsBelow n₂ a → n₀ ≤ n₂ →
-      C.BFAt cs m c i q bf b o → NoVolHit m b (o + C.bfCoverOff bf) (C.bfCoverLen bf) →
-      (m.commit q true).BFRead bf b o m₁ v →
-      BfCompStage G ρ₀ n₂ a bf sz (w := w) (s := s) er v code ρ → MemEq m₁ mL →
-      BfMidH T es cs (bfcompRedex op k l r ct tc fc fe ty x c i bty q f₁ y f₂) n₀ ρ mL code
-        (some ⟨.int w s, .temp ⟨n₂ + 4⟩⟩) (n₂ + 5)
-  | incDec {pre inc l k ct fe ty x c i bty q fp w wc s sc kl kc xv fl bf sz n₀ a n₁ b o m₁ v code ρ mL} :
-      IncTy T es k l ct w wc s sc kl kc → l.ty.ty = .int kl →
-      bfAcc T es cs c i bty xv fl = some (bf, sz, w, s) → (∃ kb, bty.ty = .int kb) →
-      a.eval G ρ₀ = some (.ptr q) → ReadsBelow n₁ a → n₀ ≤ n₁ →
-      C.BFAt cs m c i q bf b o → NoVolHit m b (o + C.bfCoverOff bf) (C.bfCoverLen bf) →
-      (m.commit q true).BFRead bf b o m₁ v →
-      BfCompStage G ρ₀ n₁ a bf sz (w := w) (s := s) (incEr inc n₁ wc sc) v code ρ → MemEq m₁ mL →
-      BfMidH T es cs (bfincRedex pre inc l k ct fe ty x c i bty q fp) n₀ ρ mL code
-        (some (if pre then ⟨.int w s, .temp ⟨n₁ + 4⟩⟩ else ⟨.int w s, .temp ⟨n₁⟩⟩)) (n₁ + 5)
-
 
 end VerifiedCC.Proof.Lower

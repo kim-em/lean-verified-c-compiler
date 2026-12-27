@@ -512,6 +512,7 @@ import VerifiedCC.Proof.Lower.CatchUp
 import VerifiedCC.Proof.Lower.SimVal
 import VerifiedCC.Proof.Lower.SimVoid
 import VerifiedCC.Proof.Lower.Combined
+import VerifiedCC.Proof.Lower.BfStage
 import VerifiedCC.Proof.Lower.CombinedPtr
 import VerifiedCC.Proof.Lower.CombinedFlt
 import VerifiedCC.Proof.Lower.MidStage
@@ -584,6 +585,7 @@ import VerifiedCC.Proof.Lower.ExprFlt
 import VerifiedCC.Proof.Lower.ExprStepOf
 import VerifiedCC.Proof.Lower.ExprMidEnter
 import VerifiedCC.Proof.Lower.ExprMidEnterBf
+import VerifiedCC.Proof.Lower.ExprMidEnterAll
 import VerifiedCC.Proof.Lower.SimStmt
 import VerifiedCC.Proof.Lower.SimStmtCtl
 import VerifiedCC.Proof.Lower.SimStmtExpr
