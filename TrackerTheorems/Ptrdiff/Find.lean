@@ -88,7 +88,7 @@ theorem fd_neEnd {bt o oe : Nat} (hp : ptrCellAt M b 0 8 = some (.blk bt o .whol
   have hl : M.aliveB bt = true := aliveB_iff.mpr hal
   have hne : (CmpOp.ne == CmpOp.eq) = false := rfl
   simp only [condVal, fd_rdP hT fdAct_p fd_declVol_p hp, fd_rdP hT fdAct_end fd_declVol_end he, ptrEqVal_blk_self, hl]
-  by_cases h : o = oe <;> simp [h, hne]
+  by_cases h : o = oe <;> simp [h, hne, hl]
 
 /-- `*p != v`. -/
 theorem fd_neV {bt o : Nat} {x v : Int} (hp : ptrCellAt M b 0 8 = some (.blk bt o .whole))

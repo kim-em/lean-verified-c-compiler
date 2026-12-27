@@ -154,7 +154,7 @@ theorem RetDests.step {E : EnvSpec} {log : List Event} {s s' : State} {l : Optio
       rcases hf with rfl | hf
       · exact hs.1
       · exact hs.2 f hf
-    | internalMem _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hb | internalMemVol _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hb =>
+    | internalMem _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hb | internalMemVol _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hb =>
       refine ⟨(show DestOK L (Act.startIn _ _ _ (some _)) from fun _ => rfl).bindParams hb, fun f hf => ?_⟩
       simp only [List.mem_cons] at hf
       rcases hf with rfl | hf

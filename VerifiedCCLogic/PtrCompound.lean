@@ -62,9 +62,9 @@ theorem PCpd.lhs_PE (h : PCpd X m lhs rhs sub sz b al q y q') : PE X m lhs (.loc
   exact .loc hb
 
 theorem PCpd.blk (h : PCpd X m lhs rhs sub sz b al q y q') :
-    ∃ bq oq s, q = .blk bq oq s ∧ q' = .blk bq (((oq : Int) + cpdBy sub y sz).toNat) s := by
-  obtain ⟨bq, oq, s, blk, rfl, -, -, -, -, -, -, rfl⟩ := addPtr_some h.add
-  exact ⟨bq, oq, s, rfl, rfl⟩
+    ∃ bq oq s, litC m q = .blk bq oq s ∧ q' = .blk bq (((oq : Int) + cpdBy sub y sz).toNat) s := by
+  obtain ⟨bq, oq, s, blk, hl, -, -, -, -, -, -, rfl⟩ := addPtr_some h.add
+  exact ⟨bq, oq, s, hl, rfl⟩
 
 /-- **The step of the node with its operands evaluated that makes a
 value**: the read, the arithmetic and the store. -/
@@ -74,7 +74,7 @@ theorem PCpd.red_val (h : PCpd X m lhs rhs sub sz b al q y q') {ty : QualType} {
     v' = .ptr q' ∧ m' = storePtrMem m b 0 q' ∧ fp'.getLast? = some (ptrIncTouch lhs b) := by
   have hv := h.val
   obtain ⟨rr, t, l, rfl, hb, hdv, htv, ha⟩ := h.var
-  obtain ⟨bq, oq, _, rfl, rfl⟩ := h.blk
+  obtain ⟨bq, oq, _, hlit, rfl⟩ := h.blk
   cases hred
   case ptrCompound =>
     have hacc := ‹accessOf X.L.target (X.L.enums X.act.unit) (Expr.mk _ t _ _).ty = some _›
@@ -90,9 +90,10 @@ theorem PCpd.red_val (h : PCpd X m lhs rhs sub sz b al q y q') {ty : QualType} {
     rw [hv] at hy'; cases hy'
     obtain ⟨rfl, rfl, rfl, hx⟩ := loadV_ptrCellAt_inv (.inl rfl) h.cell hload
     cases hx
-    have hq := ptrAdd_blk_inv (show Mem.PtrAdd _ (.blk bq oq _) _ _ from hpa)
+    rw [norm_of_litC hlit] at hpa
+    have hq := ptrAdd_blk_inv hpa
     subst hq
-    rw [commitAdd_blk] at hst
+    rw [commitAdd_of_litC hlit] at hst
     obtain ⟨-, -, rfl⟩ := store_ptrCell_inv h.slot hst
     refine ⟨rfl, rfl, ?_⟩
     simp [ptrIncTouch, MemberRepr, memberPath, touchKindAt, rootedLv, touchKind, isPartLv, lvThrough, Chunk.isCplx]
@@ -104,32 +105,31 @@ theorem PCpd.red_val (h : PCpd X m lhs rhs sub sz b al q y q') {ty : QualType} {
 same shapes where the cell is a slot. -/
 theorem PCpd.red_exists (h : PCpd X m lhs rhs sub sz b al q y q') {ty : QualType} {kl kr : RExpr}
     (hl : PE X m lhs kl) (hr : PE X m rhs kr) (hdl : kl.done.isSome) (hdr : kr.done.isSome) {m₁ : Mem}
-    (hsh : ∀ b', ShapeLE m₁ m b') (hs : SlotAt m₁ b 0 8 al) :
+    (hsh : ∀ b', ShapeLE m₁ m b') (hch : ChoiceLE m₁ m) (hs : SlotAt m₁ b 0 8 al) :
     ∃ v fp m', Red X (.op (.ptrCompoundAssign lhs rhs sz sub) ty [kl, kr]) m₁ (.val v fp) m' := by
   have hv := h.val
   have hc : ptrCellAt m₁ b 0 al = some q := ptrCellAt_le (hsh b) h.cell
   obtain ⟨rr, t, l, rfl, hb, hdv, htv, ha⟩ := h.var
-  obtain ⟨bq, oq, ps, rfl, rfl⟩ := h.blk
   obtain ⟨b', hb', rfl⟩ := hl.var_done hdl
   rw [hb] at hb'; cases hb'
   obtain ⟨y', f₂, hy', hf, rfl⟩ := hr.done_val hdr (by simp [hv])
   rw [hv] at hy'; cases hy'
-  have hadd : addPtr m₁ (.blk bq oq ps) (cpdBy sub y sz) = some (.blk bq (((oq : Int) + cpdBy sub y sz).toNat) ps) := by
-    rw [addPtr_congr (hsh bq)]; exact h.add
-  have hpa := ptrAdd_of_addPtr (m₁ := m₁) (.refl _ _) hadd
+  have hadd : addPtr m₁ q (cpdBy sub y sz) = some q' := by
+    exact addPtr_liveLE ⟨fun b _ => hsh b, hch⟩ h.add
+  obtain ⟨hpa, hca⟩ := ptrAdd_norm_of_addPtr hadd
   have hrd : Reads [(⟨false, b, 0, 8, false, false, MemberRepr m₁ b 0 (.mk (.var rr) t .lvalue l),
       touchKindAt m₁ b 0 .ptr (.mk (.var rr) t .lvalue l)⟩ : Touch)] := by
     intro t ht; simp at ht; subst ht; rfl
   have hrf : Reads (f₂.filter (·.byCall = false)) := fun t ht => hf t (List.mem_filter.mp ht).1
   exact ⟨_, _, _, .ptrCompound (by simpa [Ast.Expr.ty] using htv) (by simpa [Ast.Expr.ty] using ha)
     ⟨noConflict_reads (by simp [reads_nil, hf]), conflict_reads hrd hrf⟩ (loadV_ptrCellAt (.inl rfl) hc) hpa
-    (by rw [commitAdd_blk]; exact store_ptrCell hs _) (not_writeClash_reads (by simpa using hf) _)⟩
+    (by rw [hca]; exact store_ptrCell hs _) (not_writeClash_reads (by simpa using hf) _)⟩
 
 /-- The node with its read held has a step, in any memory of the same
 shapes where the cell is a slot. -/
 theorem PCpd.red_exists_held (h : PCpd X m lhs rhs sub sz b al q y q') {ty : QualType} {kr : RExpr}
     (hr : PE X m rhs kr) (hdr : kr.done.isSome) {blk : Block} (hb : m.blocks b = some blk) {m₁ : Mem}
-    (hsh : ∀ b', ShapeLE m₁ m b') (hs : SlotAt m₁ b 0 8 al) :
+    (hsh : ∀ b', ShapeLE m₁ m b') (hch : ChoiceLE m₁ m) (hs : SlotAt m₁ b 0 8 al) :
     ∃ r' m', Red X (.op (.ptrCompoundAssign lhs rhs sz sub) ty
       [.loc (.blk b 0 .whole) [], kr, .val (.agg (Mem.getBytes blk 0 8)) []]) m₁ r' m' := by
   obtain ⟨blk₁, hb₁, hok, hwr⟩ := hs
@@ -139,7 +139,7 @@ theorem PCpd.red_exists_held (h : PCpd X m lhs rhs sub sz b al q y q') {ty : Qua
     · rw [hb₁] at h₁; cases h₁
     · rw [hb₁] at h₁; cases h₁; rw [hb] at h₂; cases h₂; simp [Mem.getBytes, e]
   obtain ⟨rr, t, l, rfl, -, hdv, htv, ha⟩ := h.var
-  obtain ⟨v, fp, m', hred⟩ := h.red_exists (ty := ty) h.lhs_PE hr (by simp [RExpr.done]) (by simp [RExpr.done]) hsh ⟨blk₁, hb₁, hok, hwr⟩
+  obtain ⟨v, fp, m', hred⟩ := h.red_exists (ty := ty) h.lhs_PE hr (by simp [RExpr.done]) (by simp [RExpr.done]) hsh hch ⟨blk₁, hb₁, hok, hwr⟩
   refine ⟨_, m', Red.compoundHeld (l := Ast.Expr.mk (.var rr) t .lvalue l) (p := .blk b 0 .whole) (off := 0)
     (v := v) (fp := fp) rfl
     (by simpa [Ast.Expr.ty] using ha) (by simpa [Mem.norm, Chunk.size] using resolve_slot hb₁ hok) hb₁ ?_⟩
@@ -273,7 +273,7 @@ theorem PCpd.not_redUB (h : PCpd X m lhs rhs sub sz b al q y q') {ty : QualType}
   cases hu with
   | placed hrm hs hn =>
     obtain ⟨v, fp, m', hred⟩ := h.red_exists hl hr (hs.1 _ (by simp)) (hs.1 _ (by simp))
-      (shapeLE_revealMore hrm) (slotAt_revealMore hrm hslot)
+      (shapeLE_revealMore hrm) (cellsLE_revealMore hrm).2 (slotAt_revealMore hrm hslot)
     exact hn ⟨_, _, hred⟩
   | picked hrm hrc hpk =>
     obtain ⟨t', p, c', al', hrt, ha', -, hsz, hres⟩ := hrc
@@ -347,7 +347,7 @@ theorem PCpd.not_redUB_held (h : PCpd X m lhs rhs sub sz b al q y q') {ty : Qual
   intro hu
   cases hu with
   | placed hrm hs hn =>
-    exact hn (h.red_exists_held hr (hs.1 _ (by simp)) hb (shapeLE_revealMore hrm) (slotAt_revealMore hrm h.slot))
+    exact hn (h.red_exists_held hr (hs.1 _ (by simp)) hb (shapeLE_revealMore hrm) (cellsLE_revealMore hrm).2 (slotAt_revealMore hrm h.slot))
   | picked _ hrc => obtain ⟨_, _, _, _, hrt, -⟩ := hrc; simp [readTarget] at hrt
   | volObj hacc => simp [accessed] at hacc
   | nullptrAccess hn => simp [NullptrRedex] at hn
@@ -398,7 +398,7 @@ theorem PCpd.inert_node (h : PCpd ⟨L, a⟩ m lhs rhs sub sz b al q y q') {ty :
       rcases hl.var_cases with rfl | ⟨_, _, rfl⟩ <;> cases kr <;> simp [VolRMWRedex, Ast.Expr.ty, htv]
     notUB := h.not_redUB hl hr
     slice := fun hs => by
-      obtain ⟨_, _, _, hred⟩ := h.red_exists hl hr (hs.1 _ (by simp)) (hs.1 _ (by simp)) (fun _ => .refl _ _) h.slot
+      obtain ⟨_, _, _, hred⟩ := h.red_exists hl hr (hs.1 _ (by simp)) (hs.1 _ (by simp)) (fun _ => .refl _ _) (ChoiceLE.refl _) h.slot
       exact ⟨_, _, hred⟩ }
 
 theorem PCpd.inert_held (h : PCpd ⟨L, a⟩ m lhs rhs sub sz b al q y q') {ty : QualType} {kr : RExpr}
@@ -421,7 +421,7 @@ theorem PCpd.inert_held (h : PCpd ⟨L, a⟩ m lhs rhs sub sz b al q y q') {ty :
   notVolRMW := by intro _ _ _ _ _ _ _ h; cases h
   notVolRMWRedex := by simp [VolRMWRedex]
   notUB := h.not_redUB_held hr hb
-  slice := fun hs => h.red_exists_held hr (hs.1 _ (by simp)) hb (fun _ => .refl _ _) h.slot
+  slice := fun hs => h.red_exists_held hr (hs.1 _ (by simp)) hb (fun _ => .refl _ _) (ChoiceLE.refl _) h.slot
 
 /-- A pending store into a pointer slot is inert. -/
 theorem inert_ptrPend {M : Mem} {b al : Nat} (hs : SlotAt M b 0 8 al) {w : Ptr} {e : RExpr} :
@@ -578,7 +578,7 @@ theorem PCpd.forms (ha : PCpd ⟨L, a⟩ m lhs rhs sub sz b al q y q') {ty : Qua
           obtain ⟨r₀, x', r', hp, ⟨e₀, he₀⟩, hred⟩ := exists_red hr hdr
           exact ⟨_, _, _, _, .kid (i := 1) rfl hp, hred, he₀.not_builtin⟩
         | some _ =>
-          obtain ⟨_, _, _, hred⟩ := ha.red_exists (ty := ty) hl hr (by simp [hdl]) (by simp [hdr]) (fun _ => .refl _ _)
+          obtain ⟨_, _, _, hred⟩ := ha.red_exists (ty := ty) hl hr (by simp [hdl]) (by simp [hdr]) (fun _ => .refl _ _) (ChoiceLE.refl _)
             ha.slot
           exact ⟨_, _, _, _, .here, hred, rfl⟩
     | @held kr blk hr hb =>
@@ -587,7 +587,7 @@ theorem PCpd.forms (ha : PCpd ⟨L, a⟩ m lhs rhs sub sz b al q y q') {ty : Qua
         obtain ⟨r₀, x', r', hp, ⟨e₀, he₀⟩, hred⟩ := exists_red hr hdr
         exact ⟨_, _, _, _, .kid (i := 1) rfl hp, hred, he₀.not_builtin⟩
       | some _ =>
-        obtain ⟨_, _, hred⟩ := ha.red_exists_held (ty := ty) hr (by simp [hdr]) hb (fun _ => .refl _ _) ha.slot
+        obtain ⟨_, _, hred⟩ := ha.red_exists_held (ty := ty) hr (by simp [hdr]) hb (fun _ => .refl _ _) (ChoiceLE.refl _) ha.slot
         exact ⟨_, _, _, _, .here, hred, rfl⟩
     | pend =>
       obtain ⟨blk, hb, hok, -⟩ := ha.slot
