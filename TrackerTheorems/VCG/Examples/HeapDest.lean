@@ -13,11 +13,16 @@ For `VCG/HeapDest.lean`. `HeapAmb.lean`'s setting (`p` holds the start of
 upper block `b₂` is known only as `DYNALLOC1`'s reuse case gives it: a
 live block below the frame's entry memory's `next` (`LiveAt`), which a
 cell points to (`PtrToAt`), not as a block of the environment's heap.
-`q[1] = p[0];` stores through `q`'s cell (`reach_vcg_assignHDestInt`,
-the destination from `HeapDest.of_reuse`); the continuation reads the
-stored element back, and is given the destination and the cells after
-the write, as the next store of a loop needs them (the cells are
-slots of the frame, at or past the entry `next`, so not `b₂`).
+The reuse case is modeled with local pointer cells, and the element's
+writability is a separate premise (`SlotAt`): the destination's facts do
+not give it. `q[1] = p[0];` stores through `q`'s cell
+(`reach_vcg_assignHDestInt`, the destination from `HeapDest.of_reuse`);
+the continuation receives the post-store `cellValAt` equality of the
+element, and the destination and the cells after the write, as the next
+store of a loop needs them (the cells are slots of the frame, at or past
+the entry `next`, so not `b₂`). A second fixture takes the other branch,
+a block of the environment's heap allocated in this frame (at the entry
+`next`).
 -/
 
 namespace VerifiedCC.Logic.VCG.Examples.HeapDestEx
@@ -75,7 +80,7 @@ example (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {l : SrcPos} {sp sq : Slo
   have hd : HeapDest m₀ M b₂ := HeapDest.of_reuse hb hlv (ptrToAt_q hq hne hch)
   refine reach_vcg_assignHDestInt hIK hF hE (hfrag_lidx "q" 1 l) (hloc_q1 hqv hb₂ hok) rfl
     (by simp [volFree, namedObj, ptrObj]) hacc rfl ⟨blk₂, hb₂, hok, hw⟩ hd (hfrag_idx "p" 0 l) hv hKb hK hI
-    fun m₀' M₁ _ _ _ hI₁ hF₁ _ hd₁ hE₁ hI' => h m₀' M₁ hF₁ hI₁ hd₁ (hE₁ ?_) ?_ hI'
+    fun m₀' M₁ _ _ _ hI₁ _ hF₁ _ hd₁ hE₁ hI' => h m₀' M₁ hF₁ hI₁ hd₁ (hE₁ ?_) ?_ hI'
   · intro c hc
     simp only [cells, List.mem_cons, List.not_mem_nil, or_false] at hc
     have hp₂ : sp.b ≠ b₂ := fun e => by
@@ -86,6 +91,35 @@ example (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {l : SrcPos} {sp sq : Slo
     · exact hp₂
     · exact hq₂
   · exact cellValAt_setMem_self ⟨blk₂, by rw [hI₁.blocks]; exact hb₂, hok⟩ _
+
+/-- **`q[1] = p[0];` into a block of the environment's heap allocated in
+this frame** (`HeapDest`'s first branch): `b₂` is the entry memory's
+`next`, so not below it, and only `HeapBlock` makes it a destination;
+the continuation gets the frame, the destination and the element's
+value. -/
+example (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {l : SrcPos} {sp sq : Slot}
+    (hlp : look S "p" = some sp) (hlq : look S "q" = some sq) (hspq : sp.b ≠ sq.b) (hlo : LayOK L A tP .ptr)
+    (hacc : accessOf L.target (L.enums A.unit) tI = some (.int 4 true, 4)) {b₁ b₂ : BlockId} {i : Nat}
+    (hp : ptrCellAt M sp.b 0 8 = some (.blk b₁ 0 .whole)) (hq : ptrCellAt M sq.b 0 8 = some (.amb b₁ b₂ i .whole))
+    (hne : b₁ ≠ b₂) (hch : M.choiceOf i = none) {len₁ : Nat} {f₁ : Nat → Int} (hA₁ : IntsAt M b₁ 0 4 true len₁ f₁)
+    (h₁ : 0 < len₁) (_hb : b₂ = m₀.next) (hh : HeapBlock M b₂) (hs : SlotAt M b₂ 4 4 4) (hKb : ¬ K b₂)
+    (hK : ∀ b, K b → b < m₀.next)
+    (hI : I (.stmt (.expr (.mk (.assign (lidx "q" 1 l) (idx "p" 0 l)) tI .rvalue l)) k A stk M, log))
+    (h : ∀ m₀' M₁, FrB heap L (VerifiedCC.Logic.setMem m₀' b₂ 4 (ib (f₁ 0))) A S
+        (VerifiedCC.Logic.setMem M₁ b₂ 4 (ib (f₁ 0))) → HInv M (cells sp.b sq.b b₁ b₂ i) M₁ →
+      HeapDest (VerifiedCC.Logic.setMem m₀' b₂ 4 (ib (f₁ 0))) (VerifiedCC.Logic.setMem M₁ b₂ 4 (ib (f₁ 0))) b₂ →
+      cellValAt (VerifiedCC.Logic.setMem M₁ b₂ 4 (ib (f₁ 0))) b₂ 4 4 true 4 = some (wrapInt true 4 (f₁ 0)) →
+      I (.stmt .null k A stk (VerifiedCC.Logic.setMem M₁ b₂ 4 (ib (f₁ 0))), log) →
+      Reach (openLTS L E') I W Q (.stmt .null k A stk (VerifiedCC.Logic.setMem M₁ b₂ 4 (ib (f₁ 0))), log)) :
+    Reach (openLTS L E') I W Q (.stmt (.expr (.mk (.assign (lidx "q" 1 l) (idx "p" 0 l)) tI .rvalue l)) k A stk M, log) := by
+  obtain ⟨blk₂, hb₂, hok, hw⟩ := hs
+  have ha₂ : M.aliveB b₂ = true := by simp only [Mem.aliveB, hb₂]; exact hok.2.1
+  have hs₂ : 0 < M.blockSize b₂ := by simp only [Mem.blockSize, hb₂]; have := hok.2.2.2.1; omega
+  obtain ⟨hE, hqv, hv⟩ := storeView (l := l) hF hlp hlq hspq hlo hacc hp hq hne hch hA₁ h₁ ha₂ hs₂
+  refine reach_vcg_assignHDestInt hIK hF hE (hfrag_lidx "q" 1 l) (hloc_q1 hqv hb₂ hok) rfl
+    (by simp [volFree, namedObj, ptrObj]) hacc rfl ⟨blk₂, hb₂, hok, hw⟩ (.inl hh) (hfrag_idx "p" 0 l) hv hKb hK hI
+    fun m₀' M₁ _ _ _ hI₁ _ hF₁ _ hd₁ _ hI' => h m₀' M₁ hF₁ hI₁ hd₁ ?_ hI'
+  exact cellValAt_setMem_self ⟨blk₂, by rw [hI₁.blocks]; exact hb₂, hok⟩ _
 
 end
 
