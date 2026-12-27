@@ -8,6 +8,8 @@ import TrackerTheorems.VCG.Arrays
 import TrackerTheorems.VCG.AssignCS
 import TrackerTheorems.VCG.AssignLCS
 import TrackerTheorems.VCG.AssignFlt
+import TrackerTheorems.VCG.FltCpd
+import TrackerTheorems.VCG.FltCpdCmp
 import TrackerTheorems.VCG.Attr
 import TrackerTheorems.VCG.Body
 import TrackerTheorems.VCG.AllocNull
@@ -40,6 +42,7 @@ import TrackerTheorems.VCG.Examples.AmbNull
 import TrackerTheorems.VCG.Examples.AssignCS
 import TrackerTheorems.VCG.Examples.AssignLCS
 import TrackerTheorems.VCG.Examples.AssignFlt
+import TrackerTheorems.VCG.Examples.Multiply693
 import TrackerTheorems.VCG.Examples.CallAsgL
 import TrackerTheorems.VCG.Examples.CallNest
 import TrackerTheorems.VCG.Examples.CondOp
