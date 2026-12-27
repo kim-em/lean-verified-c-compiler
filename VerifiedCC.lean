@@ -491,6 +491,8 @@ import VerifiedCC.Proof.Lower.IntFits
 import VerifiedCC.Proof.Lower.MatchExpr
 import VerifiedCC.Proof.Lower.MatchSeqEq
 import VerifiedCC.Proof.Lower.MatchTests
+import VerifiedCC.Proof.Lower.BfHeadTests
+import VerifiedCC.Proof.Lower.BfStageTests
 import VerifiedCC.Proof.Lower.VolAccessTests
 import VerifiedCC.Proof.Lower.EntryReadTests
 import VerifiedCC.Proof.Lower.LocalFlipTests

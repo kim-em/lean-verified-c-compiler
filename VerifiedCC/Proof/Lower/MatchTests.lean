@@ -1177,7 +1177,7 @@ example {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {fl : Bool} {v : C
 /-- No stage of the expression match, without the floats slice, has a
 lone `bfload` left: a bit-field stage leaves it only after its `bfstore`,
 where `MidOut` is its done case (`BfMidH.step`). -/
-private theorem midHAt_not_readBack {G : Cfg.Ctx} {ρ₀ ρ : Cfg.Temps} {m mL : C.Mem} {es : Array EnumInfo}
+theorem midHAt_not_readBack {G : Cfg.Ctx} {ρ₀ ρ : Cfg.Temps} {m mL : C.Mem} {es : Array EnumInfo}
     {cs : Array Composite} {hd : C.RExpr} {n₀ n₀' : Nat} {r₀ : Option AExpr} {x : Nat} {w : Bits} {s : Bool}
     {a : Expr .ptr} {bf : BitFieldLayout} {sz : Nat}
     (h : MidHAt G ρ₀ m es cs false hd n₀ ρ mL [.instr (.bfload (⟨x⟩ : Temp (.int w s)) a bf sz)] r₀ n₀') : False := by
