@@ -15,20 +15,24 @@ bit-field compound assignment and `++`/`--` (BF-4b-iii-c-1) and the
 stage's step in the expression match (`BfMidH.step`, BF-4b-iii-c-2),
 applied to concrete states, as `BfHeadTests` (whose setting this file
 shares). Where a lemma's conclusion is C's step or C going wrong, the
-fixture shows which.
+fixture states the branch that holds: for C's step, the branch built
+concretely beside the lemma's instance (C going wrong is not refuted,
+which would need every `RedUB` refuted); for C going wrong, C's lack of
+a reduction, and where the lemma also allows C's catch-up (C5's `Ent`,
+C7's `MidOut`), that alternative excluded.
 
 * C1 `bfRead_placed`: a read whose value depends on the placement.
 * C2 the stuck stages: an indeterminate read, an `int` overflow, a
   read-only `bfstore`.
 * C3 `bfStage_store`: `s.b += 1` from 31 giving 0, and the conflict of
-  `s.b += (s.b = 3, 4)`.
+  `s.b += (s.b = 3, 4)` after its right operand.
 * C4 `bfIncStage_store`: `s.b++` from 31, postfix 31, prefix 0, and a
   clash.
-* C5 `enter_bfcompound` with a right operand that is no integer.
+* C5 `enter_bfcompound` with a settled indeterminate right operand.
 * C6 `enter_bfincDec`'s stuck explanations: a null or short pointer, and
   a volatile object.
 * C7 `BfMidH.step` at the `bfstore`: `MidOut`'s done case with the
-  read-back to run.
+  read-back to run, and that case concretely.
 -/
 
 namespace VerifiedCC.Proof.Lower.BfStageTests
@@ -38,7 +42,7 @@ open VerifiedCC.C.SemTests (T intTy blk0 mem1)
 open VerifiedCC.C.SemTestsBitfields (X P sE fE bfL ex memB blkB bfA bfB cs s1Members bfAt bfRead_ints uintTy
   afterStore undefMem noConflict_nil)
 open VerifiedCC.Proof.Lower.BfHeadTests (G ρq p0 q0 EX accA accB noVol_B volFree_B memVS blkVS bfAtVS resolve0 noVol_U
-  touchVS volHitVS bfAtB)
+  touchVS volHitVS bfAtB NoRedAt noRedAt_op noRedAt_desig noRedAt_val noRedAt_rstar)
 
 /-! ### The setting
 
@@ -111,26 +115,58 @@ theorem stB_step (xi z : Int) (bs : List Nat) (h : VerifiedCC.C.SemTestsBitfield
 /-! ### C3: `bfStage_store`
 
 `s.b += 1` with `b` holding 31 (byte `248`): 32, which the field holds
-as 0. The `bfstore` writes C's memory (`Red.bfCompound`, value 0), and
-the read-back reads 0. `s.b += (s.b = 3, 4)`: the right operand's store
-to `b`, settled by the comma only within it, conflicts with the
-compound's read (`BFCompoundNoConflict`), so C has no step; the
-`bfstore` steps, and `bfStage_store` gives C going wrong. -/
+as 0. `bfStage_store` at the `bfstore` gives C's step or C going wrong;
+its step branch holds, with the stored 32, C's value 0
+(`Red.bfCompound`) and the write the read-back reads 0 from.
+`s.b += (s.b = 3, 4)`, at the compound's redex: the right operand has
+stored 3 (byte `24`; C17 6.5.17p2), and has given 4, its store settled
+by the comma only within it; that store conflicts with the compound's
+read of `b` (C17 6.5p2, 6.5.16.2p3; `BFCompoundNoConflict`), so C has no
+reduction; the `bfstore` steps (storing 7), and `bfStage_store` gives C
+going wrong. -/
 
-/-- **C3, success.** -/
+/-- `bfStage_store`'s step branch at the `bfstore` of `s.b += y` from
+`memB bs` (temporaries `ρ`, the stored temporary holding `z'`, C's redex
+`e`, the memory after `m₄`). -/
+def CompDone (ρ : Cfg.Temps) (bs : List Nat) (e : C.RExpr) (z' : Int) (m₄ : C.Mem) : Prop :=
+  (Expr.temp (⟨1 + 3⟩ : Temp (.int .b32 false))).eval G ρ = some (.int z') ∧
+    C.BFAt (X.L.comps X.act.unit) (memB bs) 0 1 q0 bfB 0 0 ∧
+    NoVolHit (memB bs) 0 (0 + C.bfCoverOff bfB) (C.bfCoverLen bfB) ∧
+    ((memB bs).commit q0 true).BFWrite bfB 0 0 z' m₄ ∧
+    C.Red X e (memB bs) (.val (.int (C.bfWrap bfB z')) (C.bfFoot bfB false 0 0 ++ C.bfFoot bfB true 0 0)) m₄
+
+/-- **C3, success**: `bfStage_store`'s instance; its step branch, built;
+the stored value there is 32 and C's value 0; the read-back reads 0. -/
 theorem compound_success :
     InstrStep G (ρSt 31 32) stB (memB [248]) (ρSt 31 32) (afterStore [248] bfB 32 [0]) ∧
-    C.Red X (cmpB 1) (memB [248]) (.val (.int 0) (C.bfFoot bfB false 0 0 ++ C.bfFoot bfB true 0 0))
-      (afterStore [248] bfB 32 [0]) ∧
-    C.bfWrap bfB 32 = 0 ∧
+    ((∃ z', CompDone (ρSt 31 32) [248] (cmpB 1) z' (afterStore [248] bfB 32 [0])) ∨
+      C.RedWrong X (cmpB 1) (memB [248])) ∧
+    CompDone (ρSt 31 32) [248] (cmpB 1) 32 (afterStore [248] bfB 32 [0]) ∧
+    (∀ z', CompDone (ρSt 31 32) [248] (cmpB 1) z' (afterStore [248] bfB 32 [0]) → z' = 32 ∧ C.bfWrap bfB z' = 0) ∧
     InstrStep G (ρSt 31 32) (.bfload (⟨1 + 4⟩ : Temp (.int .b32 false)) p0 bfB 16) (afterStore [248] bfB 32 [0])
-      ((ρSt 31 32).set ⟨.int .b32 false, ⟨1 + 4⟩⟩ (.int 0)) (afterStore [248] bfB 32 [0]) :=
-  ⟨stB_step 31 32 [248] rfl, VerifiedCC.C.SemTestsBitfields.bf_compound_wraps.1, by decide,
+      ((ρSt 31 32).set ⟨.int .b32 false, ⟨1 + 4⟩⟩ (.int 0)) (afterStore [248] bfB 32 [0]) := by
+  have hs := stB_step 31 32 [248] rfl
+  refine ⟨hs, ?_, ⟨rfl, bfAtB' [248] true, noVol_B _ _ _ _, wr_b [248] 32 rfl,
+      VerifiedCC.C.SemTestsBitfields.bf_compound_wraps.1⟩, fun z' ⟨he, _⟩ => ?_,
     bfreadback_sim accB (bfAtB' [248] true) (noVol_B _ _ _ _) (wr_b [248] 32 rfl) rfl _⟩
+  · exact (bfStage_store (L := X.L) (A := X.act) rfl compTyB rfl rfl accB ⟨_, rfl⟩ (harY 1) .const rfl rfl
+      (.temp (by decide)) (bfAtB' [248] true) (noVol_B _ _ _ _) rd31 stage_store1 rfl hs
+      (x' := sE) (f₁ := []) (f₂ := []) (r := one) (fe := false) (ty := intTy)).imp (fun ⟨_, z', h⟩ => ⟨z', h⟩) id
+  · have h32 : (Expr.temp (⟨1 + 3⟩ : Temp (.int .b32 false))).eval G (ρSt 31 32) = some (.int 32) := rfl
+    rw [h32] at he
+    injection he with he; injection he with he; subst he
+    exact ⟨rfl, by decide⟩
 
 def wr3 : C.Footprint := [{ C.bfTouch bfB true 0 0 with settled := true }]
 
-theorem noRed_conflict : ¬ ∃ r' m', C.Red X (cmpB 4 wr3) (memB [248]) r' m' := by
+/-- The stage at the `bfstore` of `s.b += (s.b = 3, 4)`, `b` reading 3. -/
+theorem stage_store_c :
+    BfCompStage G (ρq q0) 1 p0 bfB 16 (w := .b32) (s := false) (erY 4) (.int 3)
+      (bfFin 1 p0 bfB 16 .b32 false) (ρSt 3 7) := .s₄ rfl rfl
+
+theorem rd3 : ((memB [24]).commit q0 true).BFRead bfB 0 0 (memB [24]) (.int 3) := bfRead_ints rfl rfl (by decide)
+
+theorem noRed_conflict : ¬ ∃ r' m', C.Red X (cmpB 4 wr3) (memB [24]) r' m' := by
   rintro ⟨r', m', h⟩
   cases h with
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
@@ -144,21 +180,23 @@ theorem noRed_conflict : ¬ ∃ r' m', C.Red X (cmpB 4 wr3) (memB [248]) r' m' :
 
 /-- **C3, conflict.** -/
 theorem compound_conflict :
-    InstrStep G (ρSt 31 35) stB (memB [248]) (ρSt 31 35) (afterStore [248] bfB 35 [0]) ∧
-    C.RedWrong X (cmpB 4 wr3) (memB [248]) := by
-  have hs := stB_step 31 35 [248] rfl
-  refine ⟨hs, ?_⟩
+    InstrStep G (ρSt 3 7) stB (memB [24]) (ρSt 3 7) (afterStore [24] bfB 7 [0]) ∧
+    (¬ ∃ r' m', C.Red X (cmpB 4 wr3) (memB [24]) r' m') ∧ C.RedWrong X (cmpB 4 wr3) (memB [24]) := by
+  have hs := stB_step 3 7 [24] rfl
+  refine ⟨hs, noRed_conflict, ?_⟩
   rcases bfStage_store (L := X.L) (A := X.act) rfl compTyB rfl rfl accB ⟨_, rfl⟩ (harY 4) .const rfl rfl
-      (.temp (by decide)) (bfAtB' [248] true) (noVol_B _ _ _ _) rd31 stage_store4 rfl hs
+      (.temp (by decide)) (bfAtB' [24] true) (noVol_B _ _ _ _) rd3 stage_store_c rfl hs
       (x' := sE) (f₁ := []) (f₂ := wr3) (r := one) (fe := false) (ty := intTy) with ⟨_, _, _, _, _, _, hr⟩ | hw
   · exact absurd ⟨_, _, hr⟩ noRed_conflict
   · exact hw
 
 /-! ### C4: `bfIncStage_store`
 
-`s.b++` with `b` holding 31: 32, stored as 0. The postfix form's value is
-the read one, 31, held in the `bfload`'s temporary 1; the prefix form's
-the stored one, 0. With the unsettled write of another `s.b++` in the
+`s.b++` with `b` holding 31: 32, stored as 0. `bfIncStage_store`'s step
+branch holds for both forms: the postfix form's value is the read one,
+31, held in the `bfload`'s temporary 1, which the read-back leaves; the
+prefix form's the stored one, 0, which the read-back puts in temporary
+5. With the unsettled write of another `s.b++` in the
 designator's footprint, the store clashes (`BFClash`): C has no step,
 and `bfIncStage_store` gives C going wrong. -/
 
@@ -184,29 +222,57 @@ theorem noRed_clash (pre : Bool) : ¬ ∃ r' m', C.Red X (incB pre clashFp) (mem
   obtain rfl := Option.some.inj (e.symm.trans hm); cases hbf; cases hr
   exact hcl (by decide)
 
-/-- **C4.** The postfix value 31 is in the `bfload`'s temporary at the
-`bfstore`. -/
-theorem incdec_store :
+/-- `bfIncStage_store`'s step branch at the `bfstore` of `s.b++` (`pre`:
+`++s.b`) from 31 in `memB [248]`. -/
+def IncDone (pre : Bool) (z' : Int) (m₄ : C.Mem) : Prop :=
+  (Expr.temp (⟨1 + 3⟩ : Temp (.int .b32 false))).eval G (ρSt 31 32) = some (.int z') ∧
+    C.BFAt (X.L.comps X.act.unit) (memB [248]) 0 1 q0 bfB 0 0 ∧
+    NoVolHit (memB [248]) 0 (0 + C.bfCoverOff bfB) (C.bfCoverLen bfB) ∧
+    ((memB [248]).commit q0 true).BFWrite bfB 0 0 z' m₄ ∧
     (Expr.temp (⟨1⟩ : Temp (.int .b32 false))).eval G (ρSt 31 32) = some (.int 31) ∧
-    C.Red X (incB false) (memB [248]) (.val (.int 31) (C.bfFoot bfB false 0 0 ++ C.bfFoot bfB true 0 0))
-      (afterStore [248] bfB 32 [0]) ∧
-    C.Red X (incB true) (memB [248]) (.val (.int 0) (C.bfFoot bfB false 0 0 ++ C.bfFoot bfB true 0 0))
-      (afterStore [248] bfB 32 [0]) ∧
+    C.Red X (incB pre) (memB [248]) (.val (if pre then .int (C.bfWrap bfB z') else .int 31)
+      (C.bfFoot bfB false 0 0 ++ C.bfFoot bfB true 0 0)) m₄
+
+/-- The temporaries after the read-back of `s.b++`. -/
+def ρRB : Cfg.Temps := (ρSt 31 32).set ⟨.int .b32 false, ⟨1 + 4⟩⟩ (.int 0)
+
+/-- **C4**: `bfIncStage_store`'s instance for both forms and its step
+branch, built; the read-back, leaving 31 in temporary 1 (the postfix
+result) and 0 in temporary 5 (the prefix one); and the clash. -/
+theorem incdec_store :
     InstrStep G (ρSt 31 32) stB (memB [248]) (ρSt 31 32) (afterStore [248] bfB 32 [0]) ∧
-    (∀ pre, C.RedWrong X (incB pre clashFp) (memB [248])) := by
-  refine ⟨rfl, red_inc false, red_inc true, stB_step 31 32 [248] rfl, fun pre => ?_⟩
-  rcases bfIncStage_store (L := X.L) (A := X.act) (pre := pre) (fe := false) (ty := uintTy) (x' := sE) (fp := clashFp)
+    (∀ pre, (∃ z', IncDone pre z' (afterStore [248] bfB 32 [0])) ∨ C.RedWrong X (incB pre) (memB [248])) ∧
+    (∀ pre, IncDone pre 32 (afterStore [248] bfB 32 [0])) ∧
+    InstrStep G (ρSt 31 32) (.bfload (⟨1 + 4⟩ : Temp (.int .b32 false)) p0 bfB 16) (afterStore [248] bfB 32 [0])
+      ρRB (afterStore [248] bfB 32 [0]) ∧
+    (Expr.temp (⟨1⟩ : Temp (.int .b32 false))).eval G ρRB = some (.int 31) ∧
+    (Expr.temp (⟨1 + 4⟩ : Temp (.int .b32 false))).eval G ρRB = some (.int 0) ∧
+    (∀ pre, (¬ ∃ r' m', C.Red X (incB pre clashFp) (memB [248]) r' m') ∧
+      C.RedWrong X (incB pre clashFp) (memB [248])) := by
+  have hs := stB_step 31 32 [248] rfl
+  refine ⟨hs, fun pre => ?_, fun pre => ⟨rfl, bfAtB' [248] true, noVol_B _ _ _ _, wr_b [248] 32 rfl, rfl, ?_⟩,
+    bfreadback_sim accB (bfAtB' [248] true) (noVol_B _ _ _ _) (wr_b [248] 32 rfl) rfl _, rfl, rfl,
+    fun pre => ⟨noRed_clash pre, ?_⟩⟩
+  · exact (bfIncStage_store (L := X.L) (A := X.act) (pre := pre) (fe := false) (ty := uintTy) (x' := sE) (fp := [])
       incTyB rfl rfl accB ⟨_, rfl⟩ rfl (.temp (by decide)) (bfAtB' [248] true) (noVol_B _ _ _ _) rd31 stage_inc rfl
-      (stB_step 31 32 [248] rfl) with ⟨_, _, _, _, _, _, _, hr⟩ | hw
-  · exact absurd ⟨_, _, hr⟩ (noRed_clash pre)
-  · exact hw
+      hs).imp (fun ⟨_, z', h⟩ => ⟨z', h⟩) id
+  · cases pre
+    · exact red_inc false
+    · exact red_inc true
+  · rcases bfIncStage_store (L := X.L) (A := X.act) (pre := pre) (fe := false) (ty := uintTy) (x' := sE) (fp := clashFp)
+        incTyB rfl rfl accB ⟨_, rfl⟩ rfl (.temp (by decide)) (bfAtB' [248] true) (noVol_B _ _ _ _) rd31 stage_inc rfl
+        hs with ⟨_, _, _, _, _, _, _, hr⟩ | hw
+    · exact absurd ⟨_, _, hr⟩ (noRed_clash pre)
+    · exact hw
 
 /-! ### C7: `BfMidH.step` at the `bfstore`
 
 C3's `s.b += 1` as the expression match holds it (`BfMidH.compound`,
 `MidHAt.bf`'s state): the `bfstore`'s step is `MidOut`'s done case,
 the read-back still to run (`BfReadBack`), or C goes wrong; no stage is
-left (`MatchTests.midHAt_not_readBack`). -/
+left (`MatchTests.midHAt_not_readBack`). The done case holds, with value
+0, the field's read and write footprint, and the read-back reading 0
+into temporary 5. -/
 
 theorem midH_store :
     BfMidH G (ρq q0) (memB [248]) Target.x86_64_linux (X.L.enums X.act.unit) (X.L.comps X.act.unit) (cmpB 1) 1
@@ -225,14 +291,38 @@ theorem midH_store_step :
   · exact .inl ⟨v, fp, mC', hr, hm, hd.resolve_left (by simp)⟩
   · exact .inr hw
 
+/-- C7's read-back: the `bfload` into temporary 5 from the memory after
+the store, every step of it keeping the memory and giving 0. -/
+theorem readBack_store :
+    BfReadBack G (ρSt 31 32) (afterStore [248] bfB 32 [0]) (.int 0)
+      [.instr (.bfload (⟨1 + 4⟩ : Temp (.int .b32 false)) p0 bfB 16)] (some ⟨.int .b32 false, .temp ⟨1 + 4⟩⟩) 1 (1 + 5) :=
+  ⟨1 + 4, 1 + 4, p0, bfB, 16, .b32, false, rfl, rfl, fun ρ' m' h => by
+      obtain ⟨rfl, rfl⟩ := bfreadback_det accB (bfAtB' [248] true) (noVol_B _ _ _ _) (wr_b [248] 32 rfl) rfl _ h
+      exact ⟨rfl, rfl⟩,
+    ⟨_, _, bfreadback_sim accB (bfAtB' [248] true) (noVol_B _ _ _ _) (wr_b [248] 32 rfl) rfl _⟩,
+    TyOK.int (by decide), by decide, by decide, by decide⟩
+
+/-- **C7, the done case**, concretely. -/
+theorem midH_store_done :
+    C.Red X (cmpB 1) (memB [248]) (.val (.int 0) (C.bfFoot bfB false 0 0 ++ C.bfFoot bfB true 0 0))
+      (afterStore [248] bfB 32 [0]) ∧
+    C.Mem.MemEq (afterStore [248] bfB 32 [0]) (afterStore [248] bfB 32 [0]) ∧
+    BfReadBack G (ρSt 31 32) (afterStore [248] bfB 32 [0]) (.int 0)
+      [.instr (.bfload (⟨1 + 4⟩ : Temp (.int .b32 false)) p0 bfB 16)] (some ⟨.int .b32 false, .temp ⟨1 + 4⟩⟩) 1 (1 + 5) :=
+  ⟨VerifiedCC.C.SemTestsBitfields.bf_compound_wraps.1, C.Mem.MemEq.refl _, readBack_store⟩
+
 /-! ### C2: the stuck stages
 
 Each a `BfMidH` state whose next instruction has no step, so that
 `BfMidH.step` makes the redex wrong (through `bfStage_stuck` and
 `bfcompound_wrong`): an indeterminate read (`s.b += 1`, `s`'s bytes
-indeterminate), whose conversion to `int` has no value; `s.a += INT_MAX`
-with `a` holding 1, whose sum overflows `int` (C17 6.5p5); and
-`s.b += 1` in a `const struct S1`, whose `bfstore` cannot write. -/
+indeterminate), whose conversion to `int` has no value; `s.a += y`
+with `a` holding 1 and the right operand settled at `INT_MAX` (the
+redex's source operand, `one`, only metadata), whose sum overflows
+`int` (C17 6.5p5); and `s.b += 1` through an unqualified lvalue whose
+object's storage is read-only (the backing block not writable; C17
+6.7.3p7, as by a cast away of `const`, not the constraint violation of
+6.5.16p2), whose `bfstore` cannot write. -/
 
 theorem bfAtUB : C.BFAt (X.L.comps X.act.unit) undefMem 0 1 q0 bfB 0 0 :=
   ⟨s1Members[1]!, 16, .uint, rfl, rfl, rfl, rfl, .blk rfl rfl rfl (by simp [blk0]) (fun _ _ => Nat.mod_one _)⟩
@@ -309,9 +399,14 @@ theorem stuck_readonly : C.RedWrong X (cmpB 1) (memB [248] false) :=
 
 /-! ### C5: the entry with a right operand that is no integer
 
-`s.b += x` with `x` indeterminate (in temporary 1, `n₂ = 2`): the
-lowered `bfload` steps, and the entry (`enter_bfcompound`) is C going
-wrong (`Red.bfCompound` asks an integer right operand). -/
+`s.b += <r>` with the right operand settled indeterminate (`.undef`, in
+temporary 1, `n₂ = 2`; the redex's source operand, `one`, only
+metadata): the lowered `bfload` reads 31 into temporary 2, keeping the
+memory; C has no reduction (`Red.bfCompound` asks an integer right
+operand), and nothing in the redex steps, so the entry
+(`enter_bfcompound`) at that step is C going wrong: its other
+alternative, C reaching a `BfMidH` stage, would need an integer right
+operand. -/
 
 def erT : Expr (.int .b32 true) := .bin .add (.temp ⟨2 + 1⟩) (.temp ⟨1⟩)
 def vrT : AExpr := ⟨.int .b32 true, .temp ⟨1⟩⟩
@@ -326,25 +421,38 @@ theorem volOK_B (bs : List Nat) (i : Nat) (bf : BitFieldLayout) :
   cases hq; obtain ⟨_, _, _, _, _, _, _, hr⟩ := hat; obtain ⟨rfl, rfl⟩ := resolve0 hr
   exact .inl (noVol_B _ _ _ _)
 
+theorem noRed_cmpU : ¬ ∃ r' m', C.Red X cmpU (memB [248]) r' m' := by
+  rintro ⟨r', m', h⟩
+  cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+  | bfFCompound _ _ _ _ _ _ _ hf => simp [C.arithFltOf] at hf
+
+theorem noRedAt_cmpU : NoRedAt (memB [248]) cmpU :=
+  noRedAt_op (fun r' m' h => noRed_cmpU ⟨_, _, h⟩) (by
+    intro k hk
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hk
+    rcases hk with rfl | rfl
+    · exact noRedAt_desig
+    · exact noRedAt_val)
+
 /-- **C5.** -/
 theorem enter_undef_rhs :
-    (∃ ρ' mL', InstrStep G (ρq q0) (.bfload (⟨2⟩ : Temp (.int .b32 false)) p0 bfB 16) (memB [248]) ρ' mL') ∧
-    (∀ ρ' mL', InstrStep G (ρq q0) (.bfload (⟨2⟩ : Temp (.int .b32 false)) p0 bfB 16) (memB [248]) ρ' mL' →
-      Ent X.L X.act cmpU (memB [248]) (fun h' => BfMidH G (ρq q0) (memB [248]) T #[] (X.L.comps X.act.unit) h' 2 ρ' mL'
-        (compSetsW 2 (wl := .b32) (sl := false) erT (bfFin 2 p0 bfB 16 .b32 false))
-        (some ⟨.int .b32 false, .temp ⟨2 + 4⟩⟩) (2 + 5))) ∧
+    InstrStep G (ρq q0) (.bfload (⟨2⟩ : Temp (.int .b32 false)) p0 bfB 16) (memB [248])
+      ((ρq q0).set ⟨.int .b32 false, ⟨2⟩⟩ (.int 31)) (memB [248]) ∧
+    (¬ ∃ r' m', C.Red X cmpU (memB [248]) r' m') ∧
     Wrongs X.L X.act cmpU (memB [248]) := by
   have hen := enter_bfcompound (L := X.L) (a := X.act) (G := G) (ρ := ρq q0) (m := memB [248]) (T := T) (es := #[])
     (op := .add) (yv := .undef) (f₁ := []) (f₂ := []) (n₀ := 2) (n₂ := 2) (a' := p0) (q := q0) (x := sE) (rv := one) (ty := intTy)
     (fe := false) (vr := vrT) (er := erT) (mL := memB [248]) rfl compTyB rfl accB ⟨_, rfl⟩ (.bin rfl rfl)
     (.temp (by decide)) (.temp (by decide)) (Nat.le_refl _) rfl (show ValR G (ρq q0) .undef (some vrT) from ⟨rfl, by simp [TyOK, vrT]⟩) (C.Mem.MemEq.refl _)
     (volOK_B [248] 1 bfB)
-  refine ⟨⟨_, _, bfload_sim accB (bfAtB' [248] true) (noVol_B _ _ _ _) rd31 rfl _⟩, hen.1, ?_⟩
-  refine Wrongs.of_ub (.bitField .refl (.compound rfl rfl rfl ⟨_, rfl⟩ ⟨_, rfl⟩) ?_)
-  rintro ⟨r', m', h⟩
-  cases h with
-  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
-  | bfFCompound _ _ _ _ _ _ _ hf => simp [C.arithFltOf] at hf
+  have hs : InstrStep G (ρq q0) (.bfload (⟨2⟩ : Temp (.int .b32 false)) p0 bfB 16) (memB [248])
+      ((ρq q0).set ⟨.int .b32 false, ⟨2⟩⟩ (.int 31)) (memB [248]) :=
+    bfload_sim accB (bfAtB' [248] true) (noVol_B _ _ _ _) rd31 rfl _
+  refine ⟨hs, noRed_cmpU, (hen.1 _ _ hs).resolve_right ?_⟩
+  rintro ⟨h', hr, hM⟩
+  obtain ⟨rfl, -⟩ := noRedAt_rstar noRedAt_cmpU hr
+  cases hM
 
 /-! ### C6: `enter_bfincDec`'s stuck explanations
 
@@ -403,8 +511,9 @@ theorem enter_inc_stuck :
 pointer to block 1, not yet placed; its other bytes `ff ff 7f`. A
 32-bit signed field over block 0's four bytes reads, once block 1 is
 placed at `0x7ffffffc` (one placement among others, revealed by the
-read), `0x7ffffffc`, `INT_MAX - 3`, so that adding 4 overflows there and
-not at other placements. With the read's addresses fixed in advance
+read), `0x7ffffffc`, `INT_MAX - 3`, so that adding 4 overflows there (as at
+every placement whose low byte is `0xfc`, the block's bytes giving the
+rest), and not at placements with another low byte. With the read's addresses fixed in advance
 (`fillAddr`), every read gives that value and memory (`bfRead_placed`). -/
 
 section Placed

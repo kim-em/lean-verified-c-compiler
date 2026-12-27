@@ -13,9 +13,10 @@ import VerifiedCC.Proof.Lower.ExprOwn
 
 docs/design/BITFIELDS.md, BF-4b-iii-d: the lemmas that `head_bfload`
 (BF-4b-iii-a) and `head_bfassign` (BF-4b-iii-b) rest on, applied to
-concrete states, every premise discharged by computation, with the
-concrete outcome: the IR temporary's value, the memory, the footprint,
-C's reduction or C going wrong. These are `step_bfload`, `bfload_sim`,
+concrete states, each premise proved for that state (by computation,
+inversion of the semantics' relations, or the C fixtures' own facts),
+with the concrete outcome: the IR temporary's value, the memory, the
+footprint, C's reduction or C going wrong. These are `step_bfload`, `bfload_sim`,
 `red_bfLoad_inv`, `bfstore_sim`, `red_bfAssign_inv`, `bfreadback_sim`,
 `bfreadback_det` and `head_valBfRead`. The heads themselves (their
 `AtomR`, `GRAt`, `TRAt` and `MLAt`) are not instantiated here; BF-5's
@@ -24,7 +25,14 @@ admission runs them through compiled programs.
 The C fixtures are `VerifiedCC.C.SemTestsBitfields`': `s` is a
 `struct S1` (block 0) whose field 0 is `int a:3` (`bfA`) and field 1
 `unsigned b:5` (`bfB`), in byte 0. The lowered designator is
-temporary 0, holding `s`'s address.
+temporary 0, holding `s`'s address. L7 is about `SemTestsR3`'s fragment
+memory (an `int` block), with no `struct S1`.
+
+Where a lemma's conclusion is C's step or C going wrong (`CUm`), a
+fixture states the branch that holds; it excludes the other only where
+that is C's catch-up (`NoRedAt`: nothing in the expression steps), not
+where it is C going wrong, which would need every undefined case
+(`RedUB`) refuted.
 
 * Loads: L1 `s.a` beside a volatile object, L2 a signed read, L3 an
   indeterminate read, L4 an ambiguous pointer's commit, L5 a fragment
@@ -84,6 +92,60 @@ theorem noVol_B (bs : List Nat) (w : Bool) (off n : Nat) : NoVolHit (memB bs w) 
 theorem resolve0 {m : C.Mem} {sz b o} (h : m.Resolve (m.norm q0) sz 1 b o) : b = 0 ∧ o = 0 := by
   cases h; exact ⟨rfl, rfl⟩
 
+/-! ### Expressions in which nothing steps -/
+
+open VerifiedCC.Proof.CStep in
+/-- No redex of `e` (at any position, `Plug` or `PlugRet`) steps in `m`. -/
+def NoRedAt (m : C.Mem) (e : C.RExpr) : Prop :=
+  ∀ r r' e' m', (C.Plug e r r' e' ∨ C.PlugRet e r r' e') → ¬ C.Red X r m r' m'
+
+theorem noRedAt_loc {m : C.Mem} {q : C.Ptr} {fp : C.Footprint} : NoRedAt m (.loc q fp) := by
+  rintro r r' e' m' (h | h) hr <;> cases h <;> cases hr
+
+theorem noRedAt_val {m : C.Mem} {v : C.Val} {fp : C.Footprint} : NoRedAt m (.val v fp) := by
+  rintro r r' e' m' (h | h) hr <;> cases h <;> cases hr
+
+theorem noRedAt_op {m : C.Mem} {n ty kids} (hw : ∀ r' m', ¬ C.Red X (.op n ty kids) m r' m')
+    (hk : ∀ k ∈ kids, NoRedAt m k) : NoRedAt m (.op n ty kids) := by
+  rintro r r' e' m' (h | h) hr
+  · cases h with
+    | here => exact hw _ _ hr
+    | kid hi h' => exact hk _ (List.mem_of_getElem? hi) _ _ _ _ (.inl h') hr
+  · cases h with
+    | here => exact hw _ _ hr
+    | kid hi h' => exact hk _ (List.mem_of_getElem? hi) _ _ _ _ (.inr h') hr
+
+/-- A settled bit-field designator does not step (its access does). -/
+theorem noRed_desig {c i : Nat} {bty : QualType} {q : C.Ptr} {fp m r' m'} :
+    ¬ C.Red X (.op (.bitField sE c i) bty [.loc q fp]) m r' m' := by
+  intro h
+  cases h <;> simp_all [C.storeLhs]
+
+theorem noRedAt_desig {m : C.Mem} {c i : Nat} {bty : QualType} {q : C.Ptr} {fp} :
+    NoRedAt m (.op (.bitField sE c i) bty [.loc q fp]) :=
+  noRedAt_op (fun _ _ => noRed_desig) (by simp only [List.mem_singleton]; rintro _ rfl; exact noRedAt_loc)
+
+open VerifiedCC.Proof.CStep in
+/-- Where nothing steps, C stays where it is. -/
+theorem noRedAt_rstar {m m₁ : C.Mem} {e e₁ : C.RExpr} (h : NoRedAt m e) (hs : RStar X.L X.act e m e₁ m₁) :
+    e₁ = e ∧ m₁ = m := by
+  cases hs with
+  | refl => exact ⟨rfl, rfl⟩
+  | step h₁ _ => obtain ⟨r, r', hp, -, hr⟩ := h₁; exact (h _ _ _ _ (.inl hp) hr).elim
+
+open VerifiedCC.Proof.CStep in
+/-- Where nothing steps, C does not catch up to a value. -/
+theorem noRedAt_rstarB {m m' : C.Mem} {e : C.RExpr} {v fp} (h : NoRedAt m e) (he : ∀ v fp, e ≠ .val v fp) :
+    ¬ RStarB X.L X.act e m (.val v fp) m' := by
+  rintro ⟨x₁, m₁, hs, hx⟩
+  obtain ⟨rfl, rfl⟩ := noRedAt_rstar h hs
+  rcases hx with ⟨rfl, -⟩ | ⟨r, r', hp, hr⟩
+  · exact he _ _ rfl
+  · unfold C.PlugRed at hp
+    split at hp
+    · exact h _ _ _ _ (.inr hp) hr
+    · exact h _ _ _ _ (.inl hp) hr
+
 /-! ### L1: `s.a` beside a volatile object
 
 Block 1 is a `volatile int`; `s` (block 0) holds GCC's `g1`, `a` = −1.
@@ -104,22 +166,26 @@ theorem noVol_V (bs : List Nat) (off n : Nat) : NoVolHit (mV bs) 0 off n :=
 theorem bfAtV (bs : List Nat) : C.BFAt (X.L.comps X.act.unit) (mV bs) 0 0 q0 bfA 0 0 :=
   ⟨s1Members[0]!, 16, .int, rfl, rfl, rfl, rfl, .blk rfl rfl rfl (by simp [blkB, blk0]) (fun _ _ => Nat.mod_one _)⟩
 
-/-- **L1.** The volatile condition holds (`NoVolHit`, though block 1 is
-volatile); the lowered `bfload` reads −1 into temporary 1 and keeps the
-memory (`bfload_sim`), and that step is C's `Red.bfLoad` with the same
-value and memory (`step_bfload`, its `.inl` case); every step of the
+/-- **L1.** Block 1 of the memory is the volatile one; the volatile
+condition holds (`NoVolHit` of `s`'s bytes); the lowered `bfload` reads
+−1 into temporary 1 and keeps the memory (`bfload_sim`); `step_bfload`'s
+outcome (`CUm`) holds of that step, and its catch-up branch does: C's
+`Red.bfLoad` gives −1, which temporary 1 holds; every step of the
 `bfload` is this one. -/
 theorem load_volNeighbour :
+    (mV gccS1).blocks 1 = some vBlk ∧ vBlk.VolBits 0 4 (fun _ => 255) ∧
     BfLoadVolOK X.L X.act G (ρq q0) (mV gccS1) sE 0 0 p0 bfA ∧
     InstrStep G (ρq q0) ldA (mV gccS1) ((ρq q0).set ⟨_, t1⟩ (.int (-1))) (mV gccS1) ∧
     CUm X.L X.act G ((ρq q0).set ⟨_, t1⟩ (.int (-1))) (ldC q0) (mV gccS1) (mV gccS1) (some ⟨.int .b32 true, .temp t1⟩) ∧
-    C.Red X (ldC q0) (mV gccS1) (.val (.int (-1)) (C.bfFoot bfA false 0 0)) (mV gccS1) ∧
+    (VerifiedCC.Proof.CStep.RStarB X.L X.act (ldC q0) (mV gccS1) (.val (.int (-1)) (C.bfFoot bfA false 0 0)) (mV gccS1) ∧
+      ValR G ((ρq q0).set ⟨_, t1⟩ (.int (-1))) (.int (-1)) (some ⟨.int .b32 true, .temp t1⟩)) ∧
     ∀ ρ' m', InstrStep G (ρq q0) ldA (mV gccS1) ρ' m' → ρ' = (ρq q0).set ⟨_, t1⟩ (.int (-1)) ∧ m' = mV gccS1 := by
   have hrd : ((mV gccS1).commit q0 true).BFRead bfA 0 0 (mV gccS1) (.int (-1)) := bfRead_ints rfl rfl (by decide)
   have hst := bfload_sim accA (bfAtV gccS1) (noVol_V gccS1 _ _) hrd (p0_eval q0) t1
-  refine ⟨fun q b o hq hat => ?_, hst,
+  refine ⟨rfl, vBlk_vol, fun q b o hq hat => ?_, hst,
     step_bfload (X := EX) hcs ⟨.int, rfl⟩ accA (.inl ⟨q0, [], .refl, rfl⟩) (.temp (by decide)) hst,
-    C.Red.bfLoad (bty := intTy) rfl (bfAtV gccS1) (by decide) hrd, fun ρ' m' h => ?_⟩
+    ⟨VerifiedCC.Proof.CStep.RStarB.red (C.Red.bfLoad (bty := intTy) rfl (bfAtV gccS1) (by decide) hrd),
+      eval_temp_set, TyOK.int (by decide)⟩, fun ρ' m' h => ?_⟩
   · cases hq; obtain ⟨_, _, _, _, _, _, _, hr⟩ := hat; obtain ⟨rfl, rfl⟩ := resolve0 hr
     exact .inl (noVol_V gccS1 _ _)
   · cases h with
@@ -158,7 +224,8 @@ theorem load_signed :
 /-! ### L3: an indeterminate read
 
 `s`'s bytes indeterminate (`undefMem`): the `bfload` and C's
-`Red.bfLoad` both give `.undef`, the memory kept. -/
+`Red.bfLoad` both give `.undef`, the memory kept. Temporary 1 holds 7
+before the load, so the load does write it. -/
 
 theorem noVol_U (off n : Nat) : NoVolHit undefMem 0 off n :=
   NoVolHit.of_none fun blk h j k => by
@@ -169,12 +236,18 @@ theorem bfAtU : C.BFAt (X.L.comps X.act.unit) undefMem 0 0 q0 bfA 0 0 :=
   ⟨s1Members[0]!, 16, .int, rfl, rfl, rfl, rfl,
     .blk rfl rfl rfl (by simp [blk0]) (fun _ _ => Nat.mod_one _)⟩
 
+/-- Temporary 0 holds `s`'s address, temporary 1 the sentinel 7. -/
+def ρ7 : Cfg.Temps := (ρq q0).set ⟨_, t1⟩ (.int 7)
+
 /-- **L3.** -/
 theorem load_undef :
-    InstrStep G (ρq q0) ldA undefMem ((ρq q0).set ⟨_, t1⟩ .undef) undefMem ∧
+    (Expr.temp t1).eval G ρ7 = some (.int 7) ∧
+    InstrStep G ρ7 ldA undefMem (ρ7.set ⟨_, t1⟩ .undef) undefMem ∧
+    (Expr.temp t1).eval G (ρ7.set ⟨_, t1⟩ .undef) = some .undef ∧
     C.Red X (ldC q0) undefMem (.val .undef (C.bfFoot bfA false 0 0)) undefMem := by
   have hrd : (undefMem.commit q0 true).BFRead bfA 0 0 undefMem .undef := bf_indet_read
-  exact ⟨bfload_sim accA bfAtU (noVol_U _ _) hrd (p0_eval q0) t1, C.Red.bfLoad (bty := intTy) rfl bfAtU (by decide) hrd⟩
+  exact ⟨rfl, bfload_sim accA bfAtU (noVol_U _ _) hrd rfl t1, eval_temp_set,
+    C.Red.bfLoad (bty := intTy) rfl bfAtU (by decide) hrd⟩
 
 /-! ### L4: an ambiguous pointer's commit
 
@@ -254,8 +327,8 @@ for the 16-byte structure): the `bfload` has no step, and C's settled
 load has no step either, so it is undefined (`RedUB.bitField`), and C
 goes wrong (`Wrongs`: `head_bfload`'s stuck explanation). A clashing
 footprint (the unsettled write of `s.a++` in the designator's): the
-`bfload` steps, and C has no step, so `step_bfload`'s outcome is C
-going wrong. -/
+`bfload` steps, and nothing in C's expression steps (`NoRedAt`), so
+`step_bfload`'s catch-up branch fails and its outcome is C going wrong. -/
 
 theorem noRed_load {m : C.Mem} {q : C.Ptr} (h : ¬ ∃ b o, C.BFAt (X.L.comps X.act.unit) m 0 0 q bfA b o) :
     ¬ ∃ r' m', C.Red X (ldC q) m r' m' := by
@@ -272,6 +345,16 @@ theorem wrongs_load {m : C.Mem} {q : C.Ptr} (h : ¬ ∃ b o, C.BFAt (X.L.comps X
 
 def memD : C.Mem := mem1 { blkB gccS1 with alive := false }
 
+def fpClash : C.Footprint := C.bfFoot bfA false 0 0 ++ C.bfFoot bfA true 0 0
+
+theorem noRed_clashLd : ¬ ∃ r' m', C.Red X (ldC q0 fpClash) (memB gccS1) r' m' := by
+  rintro ⟨r', m', hr⟩
+  obtain ⟨bf', b, o, -, hat, hcl, -⟩ := red_bfLoad_inv hr
+  obtain ⟨mb, _, _, hm, hbf, _, _, hres⟩ := hat
+  have e : C.memberOf (X.L.comps X.act.unit) 0 0 = some s1Members[0]! := rfl
+  obtain rfl := Option.some.inj (e.symm.trans hm); cases hbf; cases hres
+  exact hcl (by decide)
+
 /-- **L6.** -/
 theorem load_wrong :
     ((¬ ∃ ρ' m', InstrStep G (ρq (.addr 0)) ldA (memB gccS1) ρ' m') ∧ Wrongs X.L X.act (ldC (.addr 0)) (memB gccS1)) ∧
@@ -279,13 +362,16 @@ theorem load_wrong :
     ((¬ ∃ ρ' m', InstrStep G (ρq (.blk 0 8 .whole)) ldA (memB gccS1) ρ' m') ∧
       Wrongs X.L X.act (ldC (.blk 0 8 .whole)) (memB gccS1)) ∧
     (InstrStep G (ρq q0) ldA (memB gccS1) ((ρq q0).set ⟨_, t1⟩ (.int (-1))) (memB gccS1) ∧
-      (¬ ∃ r' m', C.Red X (ldC q0 (C.bfFoot bfA false 0 0 ++ C.bfFoot bfA true 0 0)) (memB gccS1) r' m') ∧
-      CUm X.L X.act G ((ρq q0).set ⟨_, t1⟩ (.int (-1))) (ldC q0 (C.bfFoot bfA false 0 0 ++ C.bfFoot bfA true 0 0))
-        (memB gccS1) (memB gccS1) (some ⟨.int .b32 true, .temp t1⟩)) := by
+      (¬ ∃ r' m', C.Red X (ldC q0 fpClash) (memB gccS1) r' m') ∧ Wrongs X.L X.act (ldC q0 fpClash) (memB gccS1)) := by
   have hrd : ((memB gccS1).commit q0 true).BFRead bfA 0 0 (memB gccS1) (.int (-1)) := bfRead_ints rfl rfl (by decide)
   have hst := bfload_sim accA (bfAtB gccS1 true) (noVol_B _ _ _ _) hrd (p0_eval q0) t1
-  refine ⟨⟨?_, wrongs_load ?_⟩, ⟨?_, wrongs_load ?_⟩, ⟨?_, wrongs_load ?_⟩, hst, ?_,
-    step_bfload (X := EX) hcs ⟨.int, rfl⟩ accA (.inl ⟨q0, _, .refl, rfl⟩) (.temp (by decide)) hst⟩
+  have hnr : NoRedAt (memB gccS1) (ldC q0 fpClash) :=
+    noRedAt_op (fun r' m' h => noRed_clashLd ⟨_, _, h⟩) (by simp only [bfL, List.mem_singleton]; rintro _ rfl; exact noRedAt_desig)
+  have hcu : CUm X.L X.act G ((ρq q0).set ⟨_, t1⟩ (.int (-1))) (ldC q0 fpClash) (memB gccS1) (memB gccS1)
+      (some ⟨.int .b32 true, .temp t1⟩) :=
+    step_bfload (X := EX) hcs ⟨.int, rfl⟩ accA (.inl ⟨q0, _, .refl, rfl⟩) (.temp (by decide)) hst
+  refine ⟨⟨?_, wrongs_load ?_⟩, ⟨?_, wrongs_load ?_⟩, ⟨?_, wrongs_load ?_⟩, hst, noRed_clashLd,
+    hcu.resolve_left fun ⟨_, _, hs, _⟩ => noRedAt_rstarB hnr (fun _ _ h => nomatch h) hs⟩
   · rintro ⟨ρ', m', h⟩; cases h with | bfload _ _ hp hr => cases hp; cases hr
   · rintro ⟨b, o, _, _, _, _, _, _, _, hr⟩; cases hr
   · rintro ⟨ρ', m', h⟩
@@ -304,12 +390,6 @@ theorem load_wrong :
     rw [e] at hsz; cases hsz
     cases hr with
     | blk hb _ _ hle => simp [memB, VerifiedCC.C.SemTests.mem1] at hb; subst hb; simp [blkB, blk0] at hle
-  · rintro ⟨r', m', hr⟩
-    obtain ⟨bf', b, o, -, hat, hcl, -⟩ := red_bfLoad_inv hr
-    obtain ⟨mb, _, _, hm, hbf, _, _, hres⟩ := hat
-    have e : C.memberOf (X.L.comps X.act.unit) 0 0 = some s1Members[0]! := rfl
-    obtain rfl := Option.some.inj (e.symm.trans hm); cases hbf; cases hres
-    exact hcl (by decide)
 
 /-! ### L7: the fragment reads of `SemTestsBitfields`, not vacuous
 
@@ -340,7 +420,7 @@ theorem frag_witnesses :
 temporary 2, then the read-back `bfload` into temporary 4. -/
 
 section Stores
-open VerifiedCC.C.SemTestsBitfields (fltR bf_assign_float bf_assign_wraps bf_readonly_ub bf_assign_clash_ub)
+open VerifiedCC.C.SemTestsBitfields (bf_assign_wraps bf_readonly_ub)
 
 /-- Temporary 0 holds `q`, temporary 2 the value `v`. -/
 def ρv (q : C.Ptr) (v : C.Val) : Cfg.Temps := fun x => if x.2.idx = 0 then .ptr q else if x.2.idx = 2 then v else .undef
@@ -366,8 +446,8 @@ theorem bfWrite_B (bs : List Nat) (z : Int) (h : allInts (C.bfKept bfA 0 (C.Mem.
     ((memB bs).commit q0 true).BFWrite bfA 0 0 z (afterStore bs bfA z [0]) :=
   .mk rfl (VerifiedCC.C.SemTestsBitfields.exposeFrags_ints _ _ h) rfl rfl
 
-/-- The `bfstore` of `s.a` has no step at `ρv q v` in `m` when C's
-designator resolves nowhere. -/
+/-- C's store `s.a = <r>` has no reduction in `m` when its designator
+resolves to no `struct S1` (no `C.BFAt`). -/
 theorem noRed_store {r : Ast.Expr} {m : C.Mem} {q : C.Ptr} {z f₂}
     (h : ¬ ∃ b o, C.BFAt (X.L.comps X.act.unit) m 0 0 q bfA b o) : ¬ ∃ r' m', C.Red X (stC r q z f₂) m r' m' := by
   rintro ⟨r', m', hr⟩
@@ -383,8 +463,10 @@ theorem wrongs_store {r : Ast.Expr} {m : C.Mem} {q : C.Ptr} {z f₂}
 
 /-! ### S1: a defined store
 
-`s.a = 5` stores `5 mod 8` as signed, −3: the `bfstore` writes C's
-memory; C's value is −3; the read-back is pending, and reads −3 in the
+`s.a = 5` stores −3: 5 does not fit the signed 3-bit field, and the
+model converts it as GCC does, modulo 8 (C17 6.3.1.3p3 makes the result
+implementation-defined, or a signal; `bfWrap`); the `bfstore` writes
+C's memory; C's value is −3; the read-back is pending, and reads −3 in the
 written memory, keeping it (`bfreadback_sim`, `bfreadback_det`). -/
 
 /-- **S1.** -/
@@ -408,27 +490,47 @@ theorem store_defined :
 
 /-! ### S2: C rejects a `bfstore` that steps
 
-`s.a = 8.0` (`int a:3`): the conversion gives 8, which the field does
-not hold, so the store is undefined (C17 6.3.1.4p1); the IR stores
-`8 mod 8`. `s.a = s.a++` (as `SemTestsBitfields.bf_assign_clash_ub`):
-the right operand's unsettled write to `a` clashes with the store; the
-IR stores 1. In both C goes wrong. -/
+`s.a = x` with `double x = 8.0` (`int a:3`; the right operand converted
+to `int` on assignment, `fltRi`): the conversion gives 8, which the
+field does not hold, so the store is undefined (C17 6.3.1.4p1); the IR
+stores `8 mod 8`. `s.a = s.a++` with `a` holding 1: the right operand
+has given 1 and left `a` holding 2 (byte 0 `58`), its write to `a`
+unsettled; that write clashes with the store (C17 6.5p2), and the IR
+stores 1. In both C has no reduction and goes wrong. -/
 
-/-- **S2.** -/
-theorem store_rejected :
-    (InstrStep G (ρv q0 (.int 8)) stA (memB gccS1) (ρv q0 (.int 8)) (afterStore gccS1 bfA 8 [0]) ∧
-      (¬ ∃ r' m', C.Red X (stC fltR q0 8) (memB gccS1) r' m') ∧ Wrongs X.L X.act (stC fltR q0 8) (memB gccS1)) ∧
-    (InstrStep G (ρv q0 (.int 1)) stA (memB gccS1) (ρv q0 (.int 1)) (afterStore gccS1 bfA 1 [0]) ∧
-      Wrongs X.L X.act (stC (ex (.intConst 1) intTy) q0 1 (C.bfFoot bfA false 0 0 ++ C.bfFoot bfA true 0 0)) (memB gccS1)) := by
-  refine ⟨⟨bfstore_sim accA (bfAtB gccS1 true) rfl (wr_B gccS1) (noVol_B _ _ _ _) (bfWrite_B gccS1 8 rfl) (p0_evalv q0 _)
-      (t2_eval q0 _) (.inl rfl), fun ⟨r', m', h⟩ => ?_, Wrongs.of_ub bf_assign_float.2⟩,
-    bfstore_sim accA (bfAtB gccS1 true) rfl (wr_B gccS1) (noVol_B _ _ _ _) (bfWrite_B gccS1 1 rfl) (p0_evalv q0 _)
-      (t2_eval q0 _) (.inl rfl), Wrongs.of_ub bf_assign_clash_ub⟩
+def fltRi : Ast.Expr :=
+  ex (.conv .assign (ex (.var (.local "x")) (.mk (.float .double) {} none)) false false []) intTy
+
+/-- `s` after `s.a++` from 1: `a` holds 2. -/
+def bs58 : List Nat := 58 :: gccS1.tail
+
+theorem noRed_flt : ¬ ∃ r' m', C.Red X (stC fltRi q0 8) (memB gccS1) r' m' := by
+  rintro ⟨r', m', h⟩
   obtain ⟨bf', b, o, -, hat, -, -, hfl, -⟩ := red_bfAssign_inv h
   obtain ⟨mb, _, _, hm, hbf, _, _, _⟩ := hat
   have e : C.memberOf (X.L.comps X.act.unit) 0 0 = some s1Members[0]! := rfl
   obtain rfl := Option.some.inj (e.symm.trans hm); cases hbf
   exact absurd (hfl rfl) (by decide)
+
+theorem noRed_clashSt : ¬ ∃ r' m', C.Red X (stC (ex (.intConst 1) intTy) q0 1 fpClash) (memB bs58) r' m' := by
+  rintro ⟨r', m', h⟩
+  obtain ⟨bf', b, o, -, hat, -, -, -, -, -, hcl, -⟩ := red_bfAssign_inv h
+  obtain ⟨mb, _, _, hm, hbf, _, _, hres⟩ := hat
+  have e : C.memberOf (X.L.comps X.act.unit) 0 0 = some s1Members[0]! := rfl
+  obtain rfl := Option.some.inj (e.symm.trans hm); cases hbf; cases hres
+  exact hcl (by decide)
+
+/-- **S2.** -/
+theorem store_rejected :
+    (InstrStep G (ρv q0 (.int 8)) stA (memB gccS1) (ρv q0 (.int 8)) (afterStore gccS1 bfA 8 [0]) ∧
+      (¬ ∃ r' m', C.Red X (stC fltRi q0 8) (memB gccS1) r' m') ∧ Wrongs X.L X.act (stC fltRi q0 8) (memB gccS1)) ∧
+    (InstrStep G (ρv q0 (.int 1)) stA (memB bs58) (ρv q0 (.int 1)) (afterStore bs58 bfA 1 [0]) ∧
+      (¬ ∃ r' m', C.Red X (stC (ex (.intConst 1) intTy) q0 1 fpClash) (memB bs58) r' m') ∧
+      Wrongs X.L X.act (stC (ex (.intConst 1) intTy) q0 1 fpClash) (memB bs58)) :=
+  ⟨⟨bfstore_sim accA (bfAtB gccS1 true) rfl (wr_B gccS1) (noVol_B _ _ _ _) (bfWrite_B gccS1 8 rfl) (p0_evalv q0 _)
+      (t2_eval q0 _) (.inl rfl), noRed_flt, Wrongs.of_ub (.bitField .refl (.assign rfl rfl) noRed_flt)⟩,
+    bfstore_sim accA (bfAtB bs58 true) rfl (wr_B bs58) (noVol_B _ _ _ _) (bfWrite_B bs58 1 rfl) (p0_evalv q0 _)
+      (t2_eval q0 _) (.inl rfl), noRed_clashSt, Wrongs.of_ub (.bitField .refl (.assign rfl rfl) noRed_clashSt)⟩
 
 /-! ### S3: the stuck store
 
@@ -500,7 +602,8 @@ theorem store_stuck :
 
 /-! ### S4: the read-back's premises, from C's write
 
-From `Mem.BFWrite` alone (S1's), the premises of `MRAt.valBfRead`:
+From S1's `Mem.BFWrite`, with the access's facts (`bfAcc`, `C.BFAt`,
+`NoVolHit`, the pointer's temporary), the premises of `MRAt.valBfRead`:
 every step of the read-back keeps the memory and puts −3 in its
 temporary; a step exists; −3 fits. The read-back's head
 (`head_valBfRead`) then holds of C's value −3 with the store's
