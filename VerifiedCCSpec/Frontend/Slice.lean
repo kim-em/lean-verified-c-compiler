@@ -4868,6 +4868,32 @@ lowered copy is one instruction, unrolled into 8-byte pieces and a tail
 of 1-byte pieces. -/
 def maxCopySize : Nat := 4096
 
+mutual
+/-- One level of `copyTyOk`, by structural recursion on the type: an
+array's element type is checked at the same level, a structure's members
+by `next` (the level below), and with `noFuel` a structure is refused.
+`copyTyOk` is structural (on the fuel, then on the type), so the kernel
+reduces it, as `decide +kernel` on a unit's intake check needs. -/
+def copyTyAt (cs : Array Composite) (es : Array EnumInfo) (next : CType → Bool) (noFuel : Bool) : CType → Bool
+  | .int _ | .pointer _ | .float .float | .float .double => true
+  | .enum e => (enumSliceKind? es e).isSome
+  | .array q (.fixed n) => decide (0 < n) && copyTyAtQ cs es next noFuel q
+  | .composite c => !noFuel &&
+    match cs[c]? with
+    | some d =>
+      !d.isUnion && d.complete && !d.hasFlexibleArray && decide (d.size ≤ maxCopySize) &&
+        d.members.all (fun mb => mb.bitField.isNone && !mb.type.quals.volatile &&
+          (VerifiedCC.C.layoutSize Target.x86_64_linux cs es mb.type.ty).isSome && next mb.type.ty)
+    | none => false
+  | _ => false
+  termination_by structural t => t
+
+/-- `copyTyAt` of an array's element type: not volatile, and of `copyTyAt`. -/
+def copyTyAtQ (cs : Array Composite) (es : Array EnumInfo) (next : CType → Bool) (noFuel : Bool) : QualType → Bool
+  | .mk t q _ => !q.volatile && copyTyAt cs es next noFuel t
+  termination_by structural q => q
+end
+
 /-- A type whose objects have no volatile part, and whose layout is
 known (`C.LaidOut`), for a structure assignment
 (`copyOk`): an integer, pointer, `float` or `double` type (no
@@ -4894,20 +4920,12 @@ cannot hold itself, though it may hold a pointer to itself, C17
 so no such table exhausts it. `long double`, complex and atomic
 members, enumerated ones with no kind of the slice (`enumSliceKind?`:
 one byte wide, bit-precise, 128-bit or incomplete), and nested unions,
-are refused. -/
+are refused. One level at a time (`copyTyAt`): structural on the fuel,
+then on the type, so that the kernel reduces it; its equations are
+`copyTyOk_int` and the rest (VerifiedCC/Frontend/CopyFacts.lean). -/
 def copyTyOk (cs : Array Composite) (es : Array EnumInfo) : Nat → CType → Bool
-  | _, .int _ | _, .pointer _ | _, .float .float | _, .float .double => true
-  | _, .enum e => (enumSliceKind? es e).isSome
-  | fuel, .array (.mk t q _) (.fixed n) => decide (0 < n) && !q.volatile && copyTyOk cs es fuel t
-  | fuel + 1, .composite c =>
-    match cs[c]? with
-    | some d =>
-      !d.isUnion && d.complete && !d.hasFlexibleArray && decide (d.size ≤ maxCopySize) &&
-        d.members.all (fun mb => mb.bitField.isNone && !mb.type.quals.volatile &&
-          (VerifiedCC.C.layoutSize Target.x86_64_linux cs es mb.type.ty).isSome && copyTyOk cs es fuel mb.type.ty)
-    | none => false
-  | _, _ => false
-termination_by fuel t => (fuel, sizeOf t)
+  | 0 => copyTyAt cs es (fun _ => false) true
+  | fuel + 1 => copyTyAt cs es (copyTyOk cs es fuel) false
 
 /-- A structure the slice assigns (`checkAggAssign`): of the slice
 (`compOk`), with no volatile part, union, bit-field or `long double` at

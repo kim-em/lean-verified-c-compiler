@@ -394,8 +394,9 @@ and leave a placement (the image's placement facts, `Main.pin`):
 `Logic.memOK_initMem`, since the statics' initialisers hold no
 address. -/
 theorem memOK_start (hm : InitMem (linked o) m) {cs : List PlaceCon} (hcs : ∀ c ∈ cs, PtrBelow 9 c.p ∧ PtrBelow 9 c.q)
+    (hca : ConsNoAmb cs)
     (hpl : ∃ pl, Consistent { m with constraints := cs } pl) : MemOK { m with constraints := cs } :=
-  memOK_initMem hm (noInitAddrs_linked o) (by rw [blocks_eq]; exact hcs) hpl
+  memOK_initMem hm (noInitAddrs_linked o) (by rw [blocks_eq]; exact hcs) hca hpl
 
 end
 
