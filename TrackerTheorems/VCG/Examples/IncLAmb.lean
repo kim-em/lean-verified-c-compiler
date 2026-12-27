@@ -1,0 +1,250 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import TrackerTheorems.VCG.PtrCompoundAmbUp
+import TrackerTheorems.VCG.Examples.IncLv
+
+/-!
+# `++p[i];` and `++i, p += n` through a `malloc` result's ambiguity, by its choice
+
+* `incAmb_cases`: `++p[i];` (`++bucket[v1];`, naugraph.c:590–591, `bucket590_eq`) with `p` a
+  pointer slot holding `.amb b₁ b j .whole` into a heap block of `int`s, `i` an `int` slot holding
+  `v`, the element holding 5. The class is uncommitted or committed to `b`
+  (`HInv.choice_cases`), and every case makes the element 6: committed (`reach_vcg_incLHeap`,
+  through the literal `litC`), uncommitted with `v > 0` (`reach_vcg_incLAmb`), and
+  uncommitted with `v = 0` (`reach_vcg_incLAmb0`, whether or not `b₁` is alive).
+* `step664_eq`: the frontend's step of the loop at naugraph.c:664 in `densenauty` is
+  `++i, gi += m` (function 374; its body's statement 5, an `if`, whose then-branch is a block,
+  its statement 0, a block, its statement 1, the `for`), compared in full; only the source
+  positions are free.
+* `step664_cases`: that step's pass, `gi` a pointer slot holding `.amb b₁ b₂ j ps`, `m`'s
+  value `y ≥ 1` words: uncommitted (`reach_vcg_nullForIncPtrCompoundAmbUp`) or committed to
+  `b₂` (`reach_nullForIncPtrCompound`, through the literal). In both cases `gi` then holds
+  `.blk b₂ (8 y) ps`.
+-/
+
+namespace VerifiedCC.Logic.VCG.Examples.IncLAmb
+
+open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Sem VerifiedCC.Logic VerifiedCC.Logic.VCG
+  LeanCFrontend LeanCFrontend.Ast TrackerTheorems.Run
+open VerifiedCC.Logic.VCG.Examples.IncLvEx
+
+/-! ### `++p[i];` by the choice -/
+
+section
+variable {L : Linked} {A : Act} {M : Mem}
+
+/-- `p + i` for `p` an ambiguity committed to its upper block `b`: the literal moved. -/
+theorem ptrVal_ptrAdd_ambC {p i : Ast.Expr} {sz : Nat} {pt : QualType} {cat : ValueCat} {l : SrcPos}
+    {b₁ b : BlockId} {j : Nat} {k : Int} {blk : Block}
+    (hp : ptrVal ⟨L, A⟩ M p = some (.amb b₁ b j .whole)) (hc : M.choiceOf j = some true)
+    (hi : pureVal ⟨L, A⟩ M i = some k) (hblk : M.blocks b = some blk) (hal : blk.alive = true)
+    (hobj : blk.isObject = true) (h0 : 0 ≤ k) (hle : k * sz ≤ blk.size) :
+    ptrVal ⟨L, A⟩ M (.mk (.ptrAdd p i sz false) pt cat l) = some (.blk b (k * sz).toNat .whole) := by
+  have h0' : 0 ≤ k * sz := Int.mul_nonneg h0 (Int.natCast_nonneg sz)
+  simp only [ptrVal, hp, hi, Bool.false_eq_true, ↓reduceIte]
+  rw [addPtr_amb, if_pos hc]
+  simp [addPtr, hblk, hal, hobj, h0', hle]
+
+/-- **`++p[i]` at byte `4 v`** of `b`, `p[i]` designating it: an `IncL`. -/
+theorem incL_at (hT : L.target = .x86_64_linux) {p i : Ast.Expr} {l₁ l₂ : SrcPos} {M' : Mem} {b : BlockId}
+    {v : Nat} (hloc : locVal ⟨L, A⟩ M' (elemE p i l₁ l₂) = some (.blk b (4 * v) .whole))
+    (hvol : volFree ⟨L, A⟩ (elemE p i l₁ l₂) = true) (hs : SlotAt M' b (4 * v) 4 4)
+    (hc : cellValAt M' b (4 * v) 4 true 4 = some 5) :
+    IncL ⟨L, A⟩ M' (elemE p i l₁ l₂) true (.signed 32) tI b (4 * v) 4 true 4 5 6 .int := by
+  refine ⟨hloc, hvol, rfl, rfl, acc_tI hT, hs, hc, .int, true, 32, rfl, rfl, ?_⟩
+  rw [convInt_signed (by decide) (by rw [hT]; rfl) (by rw [hT]; decide) (by rw [hT]; decide) (by rw [hT]; decide)]
+  rfl
+
+theorem cell6 (hT : L.target = .x86_64_linux) {M' : Mem} {b : BlockId} {off : Nat} (hs : SlotAt M' b off 4 4) :
+    cellValAt (VerifiedCC.Logic.setMem M' b off (cpdLBytes 4 (convInt L.target .int 6))) b off 4 true 4 = some 6 := by
+  rw [convInt_6 hT, cpdLBytes, cellValAt_setMem_self hs.readAt]; rfl
+
+end
+
+section
+variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {log : List Event}
+  {heap : Bool} {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem} {k : Cont} {stk : List Frame}
+  {lp₁ lp₂ li₁ li₂ l₁ l₂ l : SrcPos}
+
+/-- **`++p[i];` through an ambiguity into a heap block, whatever its choice** (module
+documentation): the element holding 5 holds 6 after it, over a frame of the same slots. -/
+theorem incAmb_cases (hT : L.target = .x86_64_linux) (hIK : IKeep I K) (hF : FrB heap L m₀ A S M)
+    {sp : Slot} (hlp : look S "p" = some sp) (hlayp : sp.lay = .ptr) {b₁ b : BlockId} {j : Nat}
+    (hvp : sp.v = .ptr (.amb b₁ b j .whole)) (hlop : LayOK L A tPI .ptr) {si : Slot}
+    (hli : look S "i" = some si) (hlayi : si.lay = .int 4 true 4) {v : Nat} (hvi : si.v = .int v)
+    (hloi : LayOK L A tI (.int 4 true 4))
+    {blk : Block} (hb : M.blocks b = some blk) (hal : blk.alive = true) (hobj : blk.isObject = true)
+    (hsz : 4 * v + 4 ≤ blk.size) (hh : HeapBlock M b)
+    (hch : M.choiceOf j = none ∨ M.choiceOf j = some true)
+    (hvol : volFree ⟨L, A⟩ (elemE (rdP (.local "p") lp₁ lp₂) (rdV "i" li₁ li₂) l₁ l₂) = true)
+    (hs : SlotAt M b (4 * v) 4 4) (h5 : cellValAt M b (4 * v) 4 true 4 = some 5)
+    (hKb : ¬ K b) (hK : ∀ b, K b → b < m₀.next)
+    (hI : I (.stmt (.expr (incE true (elemE (rdP (.local "p") lp₁ lp₂) (rdV "i" li₁ li₂) l₁ l₂) l)) k A stk M, log))
+    (hk : ∀ M' m₀', cellValAt M' b (4 * v) 4 true 4 = some 6 → FrB heap L m₀' A S M' →
+      (∀ b, K b → b < m₀'.next) → I (.stmt .null k A stk M', log) →
+      Reach (openLTS L E) I W Q (.stmt .null k A stk M', log)) :
+    Reach (openLTS L E) I W Q
+      (.stmt (.expr (incE true (elemE (rdP (.local "p") lp₁ lp₂) (rdV "i" li₁ li₂) l₁ l₂) l)) k A stk M, log) := by
+  have hp := hF.ptrVal (l₁ := lp₁) (l₂ := lp₂) (f₁ := false) (f₂ := false) (rp := []) (c := .rvalue) (t' := tPI)
+    hlp hlayp hvp hlop
+  have hi := hF.pureVal (l₁ := li₁) (l₂ := li₂) (f₁ := false) (f₂ := false) (rp := []) (c := .rvalue) (t' := tI)
+    hli hlayi hvi hloi
+  have hle : (v : Int) * (4 : Nat) ≤ blk.size := by push_cast; omega
+  rcases hch with hj | hc
+  · rcases Nat.eq_zero_or_pos v with rfl | hv0
+    · -- uncommitted, `p[0]`
+      have hz : AddZ ⟨L, A⟩ M (rdP (.local "p") lp₁ lp₂) (rdV "i" li₁ li₂) 4 (.amb b₁ b j .whole) ((0 : Nat) : Int) b :=
+        ⟨hp, hi, by simp, b₁, j, blk, rfl, hj, hb, hal, hobj⟩
+      have hpost := incL_at (v := 0) hT (M' := M.commit (.amb b₁ b j .whole) true)
+        (by rw [locVal_deref]; exact hz.ptrVal₁) hvol (slotAt_commit.mpr hs)
+        (by rw [cellValAt_commit]; exact h5)
+      exact reach_vcg_incLAmb0 hIK hF ⟨hz, hpost⟩ hh hKb hK hI fun hF' hK' hI' =>
+        hk _ _ (cell6 hT (slotAt_commit.mpr hs)) hF' (by simpa only [setMem_next] using hK') hI'
+    · -- uncommitted, `p[v]`, `v > 0`
+      have hu : AddUp ⟨L, A⟩ M (rdP (.local "p") lp₁ lp₂) (rdV "i" li₁ li₂) 4 (.amb b₁ b j .whole) (v : Int)
+          (.blk b (4 * v) .whole) :=
+        ⟨hp, hi, b₁, b, j, .whole, blk, rfl, hj, hb, hal, hobj, by push_cast; omega, hle,
+          by congr 1; push_cast; omega⟩
+      have hpost := incL_at hT (M' := M.commit (.amb b₁ b j .whole) true)
+        (by rw [locVal_deref]; exact hu.ptrVal₁) hvol (slotAt_commit.mpr hs)
+        (by rw [cellValAt_commit]; exact h5)
+      exact reach_vcg_incLAmb hIK hF ⟨hu, hpost⟩ hh hKb hK hI fun hF' hK' _ hI' =>
+        hk _ _ (cell6 hT (slotAt_commit.mpr hs)) hF' (by simpa only [setMem_next] using hK') hI'
+  · -- committed to `b`: the literal
+    have hpa := ptrVal_ptrAdd_ambC (sz := 4) (pt := tPI) (cat := .rvalue) (l := l₁) hp hc hi hb hal hobj
+      (by omega) hle
+    have ha := incL_at hT (M' := M) (by rw [locVal_deref, hpa]; congr 2; push_cast; omega) hvol hs h5
+    exact reach_vcg_incLHeap hIK hF ha hh hKb hK hI fun hF' hK' hI' => hk _ _ (cell6 hT hs) hF' hK' hI'
+
+end
+
+/-! ### naugraph.c:664, `++i, gi += m` -/
+
+/-- `graph`, `unsigned long` under its typedef name. -/
+abbrev tG : QualType := .mk (.int .ulong) {} (some "graph")
+/-- `graph *`. -/
+abbrev tPG : QualType := .mk (.pointer tG) {} none
+
+/-- `++i, gi += m`, in `int` and `graph *` (8-byte elements). -/
+abbrev step664 (l₁ l₂ l₃ l₄ l₅ l₆ l₇ : SrcPos) : Ast.Expr :=
+  .mk (.comma (incE true (.mk (.var (.local "i")) tI .lvalue l₁) l₂)
+    (.mk (.ptrCompoundAssign (.mk (.var (.local "gi")) tPG .lvalue l₃) (rdV "m" l₄ l₅) 8 false) tPG .rvalue l₆))
+    tPG .rvalue l₇
+
+/-- The step of the `for` at naugraph.c:664 in the frontend's tree (module documentation). -/
+def densenautyFor : Option Stmt :=
+  match TrackerTheorems.NautyCanonIO.naugraph.functions[374]? with
+  | some d => if d.symbol = "densenauty" then
+      match d.body with
+      | some b => match b.body with
+        | .block _ ss => match ss[5]? with
+          | some (Stmt.ite _ (Stmt.block _ ts) _) => match ts[0]? with
+            | some (Stmt.block _ us) => us[1]?
+            | _ => none
+          | _ => none
+        | _ => none
+      | none => none
+    else none
+  | none => none
+
+set_option maxRecDepth 200000 in
+/-- **The frontend's naugraph.c:664 step is `++i, gi += m`.** -/
+theorem step664_eq : ∃ (c : Option Ast.Expr) (body : Stmt) (i : ForInit) (l₁ l₂ l₃ l₄ l₅ l₆ l₇ : SrcPos),
+    densenautyFor = some (.for c (some (step664 l₁ l₂ l₃ l₄ l₅ l₆ l₇)) body i) :=
+  ⟨_, _, _, _, _, _, _, _, _, _, rfl⟩
+
+section
+variable {L : Linked} {heap : Bool} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop}
+  {log : List Event} {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem} {k : Cont} {stk : List Frame}
+
+/-- `reach_vcg_nullForIncPtrCompound` for any pointer `q` in the slot whose move (`hadd`) is a
+block pointer: there, `q` is a block pointer. -/
+theorem reach_vcg_nullForIncPtrCompoundTo (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {x : String}
+    {s : Slot} (hl : look S x = some s) {n : Nat} {sg : Bool}
+    {al : Nat} (hlay : s.lay = .int n sg al) {z : Int} (hv : s.v = .int z) {t : QualType} {l : SrcPos}
+    (hlo : LayOK L A t (.int n sg al)) {kl : IntKind} (hkl : t.ty = .int kl) {pre inc : Bool} {kd : ArithKind}
+    {ct : QualType} {fe : Bool} {kc : IntKind} {sg' : Bool} {w : Nat} {r : Int} (hct : ct.ty = .int kc)
+    (hkd : arithIntOf kd = some (sg', w)) {z' : Int} (hzc : convInt L.target kc z = z')
+    (har : intArith (if inc then .add else .sub) sg' w z' 1 = some r) {r' : Int} (hrc : convInt L.target kl r = r')
+    {v' : Int} (hw : wrapInt sg n r' = v') {ty₁ : QualType} {cat₁ : ValueCat} {loc₁ : SrcPos}
+    {xp : String} {sp : Slot} (hlp : look (upd S x (.int v')) xp = some sp) (hlayp : sp.lay = .ptr) {q : Ptr}
+    (hvp : sp.v = .ptr q) {tp : QualType} {lp : SrcPos}
+    (hlop : LayOK L A tp .ptr) (hvtp : tp.quals.volatile = false) {rhs : Ast.Expr} {y : Int}
+    (hy : ∀ M₁, FrB heap L m₀ A (upd S x (.int v')) M₁ → KeptOut [s.b] M M₁ →
+      VerifiedCC.Logic.pureVal ⟨L, A⟩ M₁ rhs = some y) {sub : Bool} {sz : Nat} {bq : BlockId} {o : Nat}
+    {ps : PtrSub} (hadd : addPtr M q (cpdBy sub y sz) = some (.blk bq o ps))
+    {ty₂ : QualType} {cat₂ : ValueCat} {loc₂ : SrcPos} {ty : QualType} {cat : ValueCat} {loc : SrcPos}
+    {c : Option Ast.Expr} {body : Stmt} {i : ForInit}
+    (hK : ∀ b, K b → b < m₀.next)
+    (hI : I (.stmt .null (.loopFor c (some (.mk (.comma
+      (.mk (.incDec pre inc (.mk (.var (.local x)) t .lvalue l) kd ct fe) ty₁ cat₁ loc₁)
+      (.mk (.ptrCompoundAssign (.mk (.var (.local xp)) tp .lvalue lp) rhs sz sub) ty₂ cat₂ loc₂)) ty cat loc)) body i k)
+      A stk M, log))
+    (h : ∀ M', FrB heap L m₀ A (upd (upd S x (.int v')) xp (.ptr (.blk bq o ps))) M' →
+      I (.stmt (.for c (some (.mk (.comma
+        (.mk (.incDec pre inc (.mk (.var (.local x)) t .lvalue l) kd ct fe) ty₁ cat₁ loc₁)
+        (.mk (.ptrCompoundAssign (.mk (.var (.local xp)) tp .lvalue lp) rhs sz sub) ty₂ cat₂ loc₂)) ty cat loc)) body i)
+        k A stk M', log) →
+      Reach (openLTS L E) I W Q (.stmt (.for c (some (.mk (.comma
+        (.mk (.incDec pre inc (.mk (.var (.local x)) t .lvalue l) kd ct fe) ty₁ cat₁ loc₁)
+        (.mk (.ptrCompoundAssign (.mk (.var (.local xp)) tp .lvalue lp) rhs sz sub) ty₂ cat₂ loc₂)) ty cat loc)) body i)
+        k A stk M', log)) :
+    Reach (openLTS L E) I W Q (.stmt .null (.loopFor c (some (.mk (.comma
+      (.mk (.incDec pre inc (.mk (.var (.local x)) t .lvalue l) kd ct fe) ty₁ cat₁ loc₁)
+      (.mk (.ptrCompoundAssign (.mk (.var (.local xp)) tp .lvalue lp) rhs sz sub) ty₂ cat₂ loc₂)) ty cat loc)) body i k)
+      A stk M, log) := by
+  subst hzc hrc
+  have hnk := hF.notK hK hl
+  obtain ⟨hs, rfl⟩ := lookL_mem hl
+  have hok := hF.base.slots s (by simpa [flat] using hs)
+  have hva := hok.val; rw [hlay, hv] at hva
+  have hF₁ : FrB _ _ _ _ _ _ := hw ▸ hF.store hl hlay (convInt L.target kl r)
+  have ha := hF₁.pcpd (l := lp) hlp hlayp hvp hlop hvtp (hy _ hF₁ (keptOut_storeMem _ _ _ _))
+    (by rw [storeMem_eq_setMem, addPtr_setMem]; exact hadd)
+  exact reach_nullForIncPtrCompound hIK
+    ⟨⟨.local s.x, t, l, rfl, hok.loc, hlo.1, hok.vol, hlo.2, hkl⟩, hva.2, kc, sg', w, hct, hkd, har⟩ ha hnk
+    (hF₁.notK hK hlp) hI (h _ (hF₁.storePtr hlp hlayp _))
+
+variable {l₁ l₂ l₃ l₄ l₅ l₆ l₇ : SrcPos}
+
+/-- **The pass's step `++i, gi += m` with `gi` holding a `malloc` result's ambiguity**,
+whatever its choice (module documentation): `i`'s new value `v'` and `gi` holding
+`.blk b₂ (8 y) ps` after it. -/
+theorem step664_cases (hT : L.target = .x86_64_linux) (hIK : IKeep I K) (hF : FrB heap L m₀ A S M)
+    {s : Slot} (hl : look S "i" = some s) (hlay : s.lay = .int 4 true 4) {z : Int} (hv : s.v = .int z)
+    (hlo : LayOK L A tI (.int 4 true 4)) {r : Int} (har : intArith .add true 32 z 1 = some r)
+    {v' : Int} (hw : wrapInt true 4 (convInt L.target .int r) = v') (hz0 : -2 ^ 31 ≤ z) (hz1 : z < 2 ^ 31)
+    {sp : Slot} (hlp : look (upd S "i" (.int v')) "gi" = some sp) (hlayp : sp.lay = .ptr)
+    {b₁ b₂ : BlockId} {j : Nat} {ps : PtrSub} (hvp : sp.v = .ptr (.amb b₁ b₂ j ps))
+    (hch : M.choiceOf j = none ∨ M.choiceOf j = some true)
+    {blk : Block} (hb : M.blocks b₂ = some blk) (hne : b₂ ≠ s.b) (hal : blk.alive = true)
+    (hob : blk.isObject = true) (hlop : LayOK L A tPG .ptr) {y : Int}
+    (hy : ∀ M₁, FrB heap L m₀ A (upd S "i" (.int v')) M₁ → KeptOut [s.b] M M₁ →
+      VerifiedCC.Logic.pureVal ⟨L, A⟩ M₁ (rdV "m" l₄ l₅) = some y)
+    (hy1 : 1 ≤ y) (hks : y * 8 ≤ blk.size)
+    {c : Option Ast.Expr} {body : Stmt} {i : ForInit} (hK : ∀ b, K b → b < m₀.next)
+    (hI : I (.stmt .null (.loopFor c (some (step664 l₁ l₂ l₃ l₄ l₅ l₆ l₇)) body i k) A stk M, log))
+    (h : ∀ M' m₀', FrB heap L m₀' A (upd (upd S "i" (.int v')) "gi" (.ptr (.blk b₂ (y * 8).toNat ps))) M' →
+      (∀ b, K b → b < m₀'.next) →
+      I (.stmt (.for c (some (step664 l₁ l₂ l₃ l₄ l₅ l₆ l₇)) body i) k A stk M', log) →
+      Reach (openLTS L E) I W Q (.stmt (.for c (some (step664 l₁ l₂ l₃ l₄ l₅ l₆ l₇)) body i) k A stk M', log)) :
+    Reach (openLTS L E) I W Q (.stmt .null (.loopFor c (some (step664 l₁ l₂ l₃ l₄ l₅ l₆ l₇)) body i k) A stk M, log) := by
+  have hzc : convInt L.target .int z = z := by
+    rw [convInt_signed (by decide) (by rw [hT]; rfl) (by rw [hT]; decide) (by rw [hT]; exact hz0)
+      (by rw [hT]; exact hz1)]
+  rcases hch with hj | hc
+  · exact reach_vcg_nullForIncPtrCompoundAmbUp hIK hF hl hlay hv hlo rfl (inc := true) rfl rfl hzc har rfl hw hlp hlayp hvp hj
+      hb hne hal hob hlop rfl hy (sz := 8) (by push_cast; omega) hks hK hI fun M' hF' hK' _ hI' => h M' _ hF' hK' hI'
+  · -- committed to `b₂`: the move of the literal
+    have hadd : addPtr M (.amb b₁ b₂ j ps) (cpdBy false y 8) = some (.blk b₂ (y * 8).toNat ps) := by
+      have h0 : 0 ≤ y * 8 := by omega
+      rw [addPtr_amb, if_pos hc]
+      simp [addPtr, cpdBy, hb, hal, hob, h0, hks]
+    exact reach_vcg_nullForIncPtrCompoundTo hIK hF hl hlay hv hlo rfl (inc := true) rfl rfl hzc har rfl hw hlp hlayp hvp hlop rfl
+      hy hadd hK hI fun M' hF' hI' => h M' _ hF' hK hI'
+
+end
+
+end VerifiedCC.Logic.VCG.Examples.IncLAmb
