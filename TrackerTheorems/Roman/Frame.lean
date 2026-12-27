@@ -149,18 +149,19 @@ theorem storeD (h : RFr m bd 1 mc E F M P) (n : Nat) (v : Int) : RFr m bd 1 mc E
   priv := h.priv
 
 /-- **A write into `buf`**, made on every memory of the frame. -/
-theorem write (h : RFr m bd k mc E F M P) (off : Nat) (bs : List AByte) :
+theorem write (h : RFr m bd k mc E F M P) (off : Nat) (bs : List AByte)
+    (hbs : ∀ x ∈ bs, ∀ p k, x ≠ .frag p k := by rintro _ hx _ _ rfl; simp at hx) :
     RFr m bd k (setMem mc bd off bs) (setMem E bd off bs) (setMem F bd off bs) (setMem M bd off bs)
       (setMem P bd off bs) where
-  wr := .set h.wr
+  wr := .set h.wr (AmbJoin.noFrag hbs)
   pe := h.pe.setMem (by rw [h.mcn]; exact h.lt) off bs
   pf := h.pf.setMem (by rw [h.En]; have := h.lt; bomega) off bs
   kf := h.kf.setMem (by rw [h.Fn]; have := h.lt; bomega) off bs
   pp := h.pp.setMem (by have := h.Mn; have := h.lt; bomega) off bs
   fc := fresh_setMem h.fc _ _ _
   fE := fresh_setMem h.fE _ _ _
-  okM := h.okM.setMem h.privBdM off bs
-  ok := h.ok.setMem h.privBd off bs
+  okM := h.okM.setMem h.privBdM off bs (AmbJoin.noFrag hbs)
+  ok := h.ok.setMem h.privBd off bs (AmbJoin.noFrag hbs)
   okm := h.okm
   lt := h.lt
   priv := h.priv

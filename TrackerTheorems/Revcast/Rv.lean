@@ -73,9 +73,10 @@ variable {m P P' : Mem}
 
 /-- **A write into `text` or into a block from `m.next` on**, private. -/
 theorem setMem (h : RB m P) {c : BlockId} (hc : c = 0 ∨ m.next ≤ c)
-    (hp : ∀ blk, P.blocks c = some blk → blk.shared = false) (off : Nat) (bs : List AByte) :
+    (hp : ∀ blk, P.blocks c = some blk → blk.shared = false) (off : Nat) (bs : List AByte)
+    (hbs : AmbJoin P (BytesAmb bs) := by amb_none) :
     RB m (VerifiedCC.Logic.setMem P c off bs) where
-  ok := h.ok.setMem hp off bs
+  ok := h.ok.setMem hp off bs hbs
   ext := by rw [setMem_extCalls]; exact h.ext
   low c' h1 h2 := by rw [setMem_blocks_ne (by bomega)]; exact h.low c' h1 h2
   tx := by
