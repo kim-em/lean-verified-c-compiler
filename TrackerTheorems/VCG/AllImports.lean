@@ -13,6 +13,7 @@ import TrackerTheorems.VCG.Body
 import TrackerTheorems.VCG.AllocNull
 import TrackerTheorems.VCG.AllocStatic
 import TrackerTheorems.VCG.FreeFrame
+import TrackerTheorems.VCG.MemberStatic
 import TrackerTheorems.VCG.AsgPtrVar
 import TrackerTheorems.VCG.CallAsg
 import TrackerTheorems.VCG.CallExtCtx
@@ -62,6 +63,7 @@ import TrackerTheorems.VCG.Examples.Next
 import TrackerTheorems.VCG.Examples.ReachGcd
 import TrackerTheorems.VCG.Examples.ReachGcdH
 import TrackerTheorems.VCG.Examples.ReachMember
+import TrackerTheorems.VCG.Examples.MemberStatic
 import TrackerTheorems.VCG.Examples.ReachStore
 import TrackerTheorems.VCG.Examples.HeapWrap
 import TrackerTheorems.VCG.Examples.HeapAct
