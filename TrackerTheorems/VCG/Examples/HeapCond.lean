@@ -9,14 +9,16 @@ import TrackerTheorems.VCG.Examples.HeapAmb
 # Heap conditions with `&&`, `||` and `!`, and the `do` test
 
 `p` is an `int *` local whose cell holds a pointer to the start of the
-block `b`, an array of `len` `int`s `f` (`IntsAt`); `i` and `lvl` are
-`int` locals. In the view the reads `p[k]` take the array's values
+block `b`, whose first `len` `int`s are `f` (`IntsAt`, an initialized
+prefix: the block may be longer); `i` and `lvl` are `int` locals. In the
+view the reads `p[k]` with `k < len` take the array's values
 (`Arr.idx`), so `condVal` gives each condition its value there, and the
 rules of `HeapCond.lean` take the statement to the branch that value
 picks:
 
 * `p[0] < p[1] && p[1] < p[2]` (`if`, `reach_vcg_iteToC`), and, with
-  only two elements and `p[0] >= p[1]`, the same test without `p[2]`;
+  `p[0] >= p[1]`, the same test without evaluating `p[2]` (covering an
+  array of exactly two elements);
 * `p[0] < p[1] || p[1] < p[2]` (`while`, `reach_vcg_whileToC`);
 * `!(p[0] < lvl)` (`for`, `reach_vcg_forToC`);
 * `i >= 0 && p[i] > lvl` with `i == -1`, the first two conjuncts of
@@ -26,14 +28,15 @@ picks:
 * targetcell's whole hint test,
   `(i >= 0 && p[i] > lvl) && (i == 0 || p[i-1] <= lvl)`, with `i == 0`
   and `p[0] > lvl`: true, without evaluating `p[i-1]`;
-* targetcell's deep scan, `for (; i < n && p[i] <= lvl; ) ..`, with
-  `i == n`: the loop ends without evaluating `p[i]`;
+* targetcell's deep scan, `for (; i < n && p[i] <= lvl; ++i) ..`,
+  entered at its test with `i == n` (the step abstracted as `st`): the
+  loop ends without evaluating `p[i]`;
 * `do ; while (p[0] > lvl);` with `p[0] <= lvl`: the body runs once
   (`reach_vcg_doTo`);
-* `do ; while (0 <= lvl && p[0] > lvl);` with `p[0] <= lvl`: the body
+* `do ; while (lvl >= 0 && p[0] > lvl);` with `p[0] <= lvl`: the body
   runs once (`reach_vcg_doToC`);
-* `do body while (p[i] > lvl);` from `i == 0`, with `p[1] > lvl >= p[2]`
-  and a premise for `body`'s two runs, from `i == 0` and `i == 1`, each
+* `do body while (p[i] > lvl);` from `i == 0`, with `p[1] > lvl` and
+  `p[2] <= lvl`, and a premise for `body`'s two runs, from `i == 0` and `i == 1`, each
   taking `i` to `i + 1`: the two tests, true then false.
 
 Each leaf's `hleaf` is discharged by `rfl` or `decide`.
@@ -191,8 +194,8 @@ example (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) (h : Arr L A S M sp b len
   exact hk m₀' M' hF' hE₁ hI'
 
 /-- **`if (p[0] < p[1] && p[1] < p[2]) t else e` over two elements**,
-with `p[1] <= p[0]`: the else branch, without evaluating `p[2]`, past
-the array. -/
+with `p[1] <= p[0]`: the else branch, without evaluating `p[2]`, even
+when the array has exactly two elements and `p[2]` is past it. -/
 example (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) (h : Arr L A S M sp b len f) (h2 : 2 ≤ len) {t e : Stmt}
     (h10 : f 1 ≤ f 0) (hI : I (.stmt (.ite (andE (c01 l) (c12 l) l) t e) k A stk M, log))
     (hk : ∀ m₀' M', FrB heap L m₀' A S M' → HCells M' (cells sp.b b) →
@@ -384,10 +387,11 @@ example (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) (h : Arr L A S M sp b len
     hv hI' (fun _ _ _ _ _ _ _ _ _ _ hx _ => absurd rfl hx) (fun m₀' M' hF' _ _ _ _ _ _ _ _ hI'' => hk m₀' M' hF' hI'')
 
 /-- **`do body while (p[i] > lvl);` from `i == 0`**, with
-`p[1] > lvl >= p[2]`. The premise `hbody` gives the body's run from an
-entry with `i == j`, `j` 0 or 1, in any frame of the loop's scopes: it
-reaches the test with `i == j + 1`, the array and `lvl` kept, or reaches
-`Q` (or leaves `I`) on the way. The proof composes the two runs with the
+`p[1] > lvl` and `p[2] <= lvl`. The premise `hbody` gives the body's
+run from an entry with `i == j`, `j` 0 or 1, in any frame of the loop's
+scopes: a `Reach` derivation from the entry, given a continuation at the
+test with `i == j + 1`, the array and `lvl` kept (so `I` holds at every
+state that steps or waits, and `Q` may end the obligation earlier). The proof composes the two runs with the
 two tests, the first true (back to the `do`) and the second false (out
 of the loop). -/
 example (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) (h : Arr L A S M sp b len f) {body : Stmt} {v : Int}

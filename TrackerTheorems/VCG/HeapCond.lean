@@ -8,8 +8,9 @@ import TrackerTheorems.VCG.HeapAssign
 # Heap conditions with `&&`, `||` and `!`
 
 A condition built with `&&`, `||` and `!` from leaves of the fragment
-(`HCond`), each leaf passing the syntactic filter `hleaf` (`condPure`,
-and not of pointer type: no pointer comparison and no pointer operand),
+(`HCond`), each leaf passing the syntactic filter `hleaf` (`condPure`, a check of
+the leaf's root that recurses only through `!`, and a result not of
+pointer type; whether a leaf has a value is left to `condVal`),
 reading through the pointer cells `E`: nauty's
 `hint >= 0 && ptn[hint] > level && (hint == 0 || ptn[hint-1] <= level)`.
 Given a value `condVal` gives it in the view (each leaf it evaluates
@@ -46,11 +47,13 @@ namespace VerifiedCC.Logic.VCG
 
 /-! ### Conditions -/
 
-/-- **A leaf of a heap condition**, a syntactic filter: `condPure` (no
-pointer comparison, `&&` or `||`, and no `!` of such or of a non-integer
-operand) and not of pointer type, so that its value as a condition and
-as an operand of `!`, `&&` or `||` is its pure value, if any
-(`hleaf_condVal`, `hleaf_opVal`). -/
+/-- **A leaf of a heap condition**, a syntactic filter: `condPure`, which
+checks the root (not a pointer comparison, `&&` or `||`) and recurses
+only through `!` (whose operand must be of integer type), and a result
+type that is not a pointer, so that its value as a condition and as an
+operand of `!`, `&&` or `||` is its pure value, if any (`hleaf_condVal`,
+`hleaf_opVal`). The filter does not look below the root otherwise: a
+nested pointer comparison passes it, and then has no pure value. -/
 def hleaf (e : Ast.Expr) : Bool :=
   condPure e && match e.ty.ty with
     | .pointer _ => false
@@ -83,8 +86,8 @@ theorem hleaf_opVal {X : Ctx} {m : Mem} {e : Ast.Expr} (h : hleaf e = true) : op
     · rename_i q hq; rw [hq] at h; simp at h
     · rfl
 
-/-- **An operand's truth is its value as a condition**, for a heap
-condition. -/
+/-- **An operand's integer is its value as a condition**, for a heap
+condition: the integer that is tested against zero is `condVal`'s. -/
 theorem HCond.opVal_eq {X : Ctx} {m : Mem} {e : Ast.Expr} (h : HCond e) : opVal X m e = condVal X m e := by
   cases h with
   | frag _ hl => rw [hleaf_opVal hl, hleaf_condVal hl]
@@ -176,8 +179,8 @@ theorem HCE.src_op {a : Ast.Expr} (hc : HCond a) {x : Int} (h : opVal X V a = so
   .src hc (by rw [← hc.opVal_eq, h]; rfl)
 
 /-- **A done heap condition is its value.** -/
-theorem HCE.done_val {e : Ast.Expr} {k : RExpr} (h : HCE E X V e k) (hd : k.done.isSome)
-    (hc : (condVal X V e).isSome) : ∃ v fp, condVal X V e = some v ∧ Reads fp ∧ k = .val (.int v) fp := by
+theorem HCE.done_val {e : Ast.Expr} {k : RExpr} (h : HCE E X V e k) (hd : k.done.isSome) :
+    ∃ v fp, condVal X V e = some v ∧ Reads fp ∧ k = .val (.int v) fp := by
   cases h with
   | pure hv hp hrel =>
     obtain ⟨v, fp, hv', hf, rfl⟩ := hp.done_val (hrel.done_of hd) hv
@@ -679,7 +682,7 @@ theorem reach_heap_condI (hIK : IKeep I K) {e : Ast.Expr} {c : ExprCont} {k : Co
     obtain ⟨hl, r', m'', rfl, hI'', h', hw⟩ := hstepC hE hI' h hd hc hs
     exact ⟨hl, r', m'', rfl, ⟨hI'', h'⟩, hw⟩
   · rintro r m' ⟨hI', h⟩ hd hI''
-    obtain ⟨v, fp, hv', hfp, rfl⟩ := h.done_val hd (by simp [hv])
+    obtain ⟨v, fp, hv', hfp, rfl⟩ := h.done_val hd
     rw [hv] at hv'; cases hv'
     exact hk m' fp hI' hfp hI''
 
