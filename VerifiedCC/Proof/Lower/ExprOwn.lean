@@ -176,9 +176,12 @@ theorem head_valSet {fl : Bool} {v fp n t x n'} {e : Expr t} (he : e.eval G ρ =
       | set he' => rw [he] at he'; cases he'; exact .inl ⟨v, fp, RStar.toB .refl, valR_set hty⟩)
     (rb_temp hx') (by omega) fun h => (h ⟨_, _, .set he⟩).elim
 
-/-- **A value whose read-back is still to run** (`OwnAt.valBfRead`, a
-bit-field store after its `bfstore`): the `bfload` steps, C does not,
-and the value matches with no code left; the `bfload` is never stuck. -/
+/-- **A value whose `bfload` is still to run** (`OwnAt.valBfRead`): given
+its premises (every step of the `bfload` sets the temporary to the value
+and keeps the memory, and it has one), the `bfload` steps, C does not,
+and the value matches with no code left; the `bfload` is never stuck.
+The caller that establishes the premises here is the bit-field store
+after its `bfstore` (`head_bfassign`). -/
 theorem head_valBfRead {fl : Bool} {v fp n x n' p bo sz w s}
     (hst : ∀ ρ' m', InstrStep G ρ (.bfload (⟨x⟩ : Temp (.int w s)) p bo sz) m ρ' m' →
       ρ' = ρ.set ⟨.int w s, ⟨x⟩⟩ v ∧ m' = m)
