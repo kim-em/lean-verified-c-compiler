@@ -357,10 +357,11 @@ in the waiting memory. -/
 abbrev FreeW := LibWait "free" fun args rt m => ∃ x : BitVec 64, args = [.mk 64 x] ∧ rt.ty.nonAtomic = .void ∧
   (x = 0 ∨ ∃ b blk, m.blocks b = some blk ∧ blk.alive ∧ blk.owner = .envHeap ∧ blk.addr = some x.toNat)
 
-/-- `m'` has the same blocks as `m` (`m'.blocks = m.blocks`), whatever
-its other fields. -/
-theorem Kept.of_blocks {K : BlockId → Prop} {m m' : Mem} (h : m'.blocks = m.blocks) : Kept K m m' :=
-  ⟨fun b blk' hb => .inr ⟨blk', by rw [← h]; exact hb, rfl, fun _ => rfl⟩, fun b blk hb => ⟨blk, by rw [h]; exact hb⟩⟩
+/-- `m'` has the same blocks as `m` (`m'.blocks = m.blocks`) and a next
+block id at least `m`'s, whatever its other fields. -/
+theorem Kept.of_blocks {K : BlockId → Prop} {m m' : Mem} (h : m'.blocks = m.blocks) (hn : m.next ≤ m'.next) :
+    Kept K m m' :=
+  ⟨fun b blk' hb => .inr ⟨blk', by rw [← h]; exact hb, rfl, fun _ => ⟨rfl, fun _ _ => rfl⟩⟩, fun b blk hb => ⟨blk, by rw [h]; exact hb⟩, hn⟩
 
 section
 variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {log : List Event}

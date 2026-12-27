@@ -300,7 +300,7 @@ theorem malloc_ret {m₀ : Mem} {n : BitVec 64} {t : QualType}
   · cases hops
     obtain rfl := intToPtr_zero hok₁.minv hq
     have hbl : ((callMem L a m₀ "malloc" hh fty es vs).bumpAmb.popView).blocks = m₀.blocks := rfl
-    have hKt : Kept K m₀ (callMem L a m₀ "malloc" hh fty es vs).bumpAmb.popView := Kept.of_blocks hbl
+    have hKt : Kept K m₀ (callMem L a m₀ "malloc" hh fty es vs).bumpAmb.popView := Kept.of_blocks hbl (Nat.le_refl _)
     exact ⟨rfl, 0, hevs, .inl ⟨rfl, rfl⟩, .inl ⟨rfl, rfl, rfl, hbl, rfl⟩, fun h0 => (h0 rfl).elim,
       memOK_popView (memOK_bumpAmb hok₁), fun q hq => by cases hq; exact AmbJoin.none (by
         intro _ _ _ h; obtain ⟨s, hs⟩ := BytesAmb.ptrFrags h; cases hs), hKt⟩
@@ -315,7 +315,7 @@ theorem malloc_ret {m₀ : Mem} {n : BitVec 64} {t : QualType}
       intro b hb; rw [hbl, ite_eq_right hb]
     have hfr : m₀.blocks m₀.next = none := hok.minv.bounded _ (Nat.le_refl _)
     have hKt : Kept K m₀ (envAlloc (callMem L a m₀ "malloc" hh fty es vs) n.toNat p.toNat).bumpAmb.popView := by
-      refine ⟨fun b blk' hb' => ?_, fun b blk hb => ?_⟩
+      refine ⟨fun b blk' hb' => ?_, fun b blk hb => ?_, Nat.le_succ _⟩
       · by_cases e : b = m₀.next
         · subst e
           rw [hbl, ite_eq_left rfl] at hb'; cases hb'
@@ -330,7 +330,7 @@ theorem malloc_ret {m₀ : Mem} {n : BitVec 64} {t : QualType}
             (by simp [lifetimesOverlap, hok.minv.died _ _ hb₀' hal₀])
           simp [envBlk] at hd
           omega
-        · exact .inr ⟨blk', by rw [← hold _ e]; exact hb', rfl, fun _ => rfl⟩
+        · exact .inr ⟨blk', by rw [← hold _ e]; exact hb', rfl, fun _ => ⟨rfl, fun _ _ => rfl⟩⟩
       · have hne : b ≠ m₀.next := fun e => by rw [e, hfr] at hb; cases hb
         exact ⟨blk, by rw [hold _ hne]; exact hb⟩
     have hokE : MemOK (envAlloc (callMem L a m₀ "malloc" hh fty es vs) n.toNat p.toNat) :=
@@ -392,7 +392,7 @@ theorem reach_mallocG {m₀ : Mem} {n : BitVec 64} {t : QualType} (hc : NotAsm c
     exact preOK_ext hb₀ hkd₀ (by rw [hE]; exact malloc_preAlways) (h'.pos hv)
   · intro hh abis sp fp hI' hta
     obtain rfl := hab abis hta
-    exact hIc _ sp (hIK _ _ log m₀ _ rfl rfl (Kept.of_blocks rfl) hI')
+    exact hIc _ sp (hIK _ _ log m₀ _ rfl rfl (Kept.of_blocks rfl (Nat.le_refl _)) hI')
   · intro hh abis sp r ops m₁ m₂ v fp hfp hta hx hal hops hof hIw
     obtain ⟨rfl, p, hevs, hma, hret, hpl', hok₂, -, hKt⟩ :=
       malloc_ret (K := K) (log := log) hrt hrf hab hok hv hfa hz hK hKb hta hal hops hof
@@ -569,7 +569,7 @@ theorem reach_putcharG {m₀ : Mem} {cv : BitVec 32} (hc : NotAsm c)
     exact preOK_ext hb₀ hkd₀ (by rw [hE]; exact fun _ _ _ _ => trivial) (h'.pos hv)
   · intro hh abis sp fp hI' hta
     obtain rfl := hab abis hta
-    exact hIc _ sp (hIK _ _ log m₀ _ rfl rfl (Kept.of_blocks rfl) hI')
+    exact hIc _ sp (hIK _ _ log m₀ _ rfl rfl (Kept.of_blocks rfl (Nat.le_refl _)) hI')
   · intro hh abis sp r ops m₁ m₂ v fp hfp hta hx hal hops hof hIw
     obtain rfl := hab abis hta
     obtain ⟨cv', hcv, r', ops', he, hres⟩ := hal
@@ -581,7 +581,7 @@ theorem reach_putcharG {m₀ : Mem} {cv : BitVec 32} (hc : NotAsm c)
     subst hm₁
     rw [hrt] at hof
     obtain ⟨rfl, rfl⟩ := ofAbiRet_int hsg hof
-    have hKt : Kept K m₀ (callMem L a m₀ "putchar" hh fty es vs).popView := Kept.of_blocks rfl
+    have hKt : Kept K m₀ (callMem L a m₀ "putchar" hh fty es vs).popView := Kept.of_blocks rfl (Nat.le_refl _)
     exact h sp hh r' ops _ _ (reads_settleCall hfp) hx hops hres rfl rfl (memOK_popView (memOK_callMem hok (argVals_ambJoin hok hv))) hKt
       (hIr _ sp hh r' ops hops hres (hIK _ _ log m₀ _ rfl rfl hKt hI))
 
@@ -625,7 +625,7 @@ theorem reach_putcharSG {m₀ : Mem} {so : Nat} {cv : BitVec 32} (hc : NotAsm c)
     exact preOK_ext hb₀ hkd₀ (by rw [hE]; exact fun _ _ _ _ => trivial) (h'.pos hv)
   · intro hh abis sp fp hI' hta
     obtain rfl := hab abis hta
-    exact hIc _ sp (hIK _ _ log m₀ _ rfl rfl (Kept.of_blocks rfl) hI')
+    exact hIc _ sp (hIK _ _ log m₀ _ rfl rfl (Kept.of_blocks rfl (Nat.le_refl _)) hI')
   · intro hh abis sp r ops m₁ m₂ v fp hfp hta hx hal hops hof hIw
     obtain rfl := hab abis hta
     obtain ⟨cv', hcv, r', ops', he, hoo, hres⟩ := hal
@@ -636,7 +636,7 @@ theorem reach_putcharSG {m₀ : Mem} {so : Nat} {cv : BitVec 32} (hc : NotAsm c)
     subst hm₁
     rw [hrt] at hof
     obtain ⟨rfl, rfl⟩ := ofAbiRet_int hsg hof
-    have hKt : Kept K m₀ (callMem L a m₀ "putchar" hh fty es vs).popView := Kept.of_blocks rfl
+    have hKt : Kept K m₀ (callMem L a m₀ "putchar" hh fty es vs).popView := Kept.of_blocks rfl (Nat.le_refl _)
     exact h sp hh r' ops _ _ (reads_settleCall hfp) hx hops ⟨hoo, hres⟩ rfl rfl (memOK_popView (memOK_callMem hok (argVals_ambJoin hok hv))) hKt
       (hIr _ sp hh r' ops hops ⟨hoo, hres⟩ (hIK _ _ log m₀ _ rfl rfl hKt hI))
 
@@ -676,7 +676,7 @@ theorem reach_getcharG {m₀ : Mem} {inp : List (BitVec 8)} (hc : NotAsm c)
     exact preOK_ext hb₀ hkd₀ (by rw [hE]; exact fun _ _ _ _ => trivial) (h'.pos hv)
   · intro hh abis sp fp hI' hta
     obtain rfl := hab abis hta
-    exact hIc _ sp (hIK _ _ log m₀ _ rfl rfl (Kept.of_blocks rfl) hI')
+    exact hIc _ sp (hIK _ _ log m₀ _ rfl rfl (Kept.of_blocks rfl (Nat.le_refl _)) hI')
   · intro hh abis sp r ops m₁ m₂ v fp hfp hta hx hal hops hof hIw
     obtain rfl := hab abis hta
     obtain ⟨-, he⟩ := hal
@@ -691,7 +691,7 @@ theorem reach_getcharG {m₀ : Mem} {inp : List (BitVec 8)} (hc : NotAsm c)
     subst hm₁
     rw [hrt] at hof
     obtain ⟨rfl, rfl⟩ := ofAbiRet_int hsg hof
-    have hKt : Kept K m₀ (callMem L a m₀ "getchar" hh fty es vs).popView := Kept.of_blocks rfl
+    have hKt : Kept K m₀ (callMem L a m₀ "getchar" hh fty es vs).popView := Kept.of_blocks rfl (Nat.le_refl _)
     exact h sp hh r' ops _ _ (reads_settleCall hfp) hx hops hres rfl rfl (memOK_popView (memOK_callMem hok (argVals_ambJoin hok hv))) hKt
       (hIr _ sp hh r' ops hops hres (hIK _ _ log m₀ _ rfl rfl hKt hI))
 end
@@ -956,7 +956,7 @@ theorem reach_freeG {m₀ : Mem} {x : BitVec 64} {q : Ptr} {b : BlockId} (hc : N
       (fun d V => by rw [hE, hfill]; exact free_pre hq) (h'.pos hv)
   · intro hh abis sp fp hI' hta
     obtain rfl := hab abis hta
-    exact hIc _ sp (hIK _ _ log m₀ _ rfl rfl (Kept.of_blocks rfl) hI')
+    exact hIc _ sp (hIK _ _ log m₀ _ rfl rfl (Kept.of_blocks rfl (Nat.le_refl _)) hI')
   · intro hh abis hta
     refine ⟨x, hab abis hta, hrt, ?_⟩
     rcases hq with ⟨-, rfl⟩ | ⟨n, -, ⟨blk, hb, hal, -, -, ho, ha, -⟩, -⟩
@@ -974,7 +974,7 @@ theorem reach_freeG {m₀ : Mem} {x : BitVec 64} {q : Ptr} {b : BlockId} (hc : N
     rcases hcase with ⟨rfl, rfl⟩ | ⟨hx0, rfl⟩
     · cases hops
       have hbl : ((callMem L a m₀ "free" hh fty es [.ptr q]).popView).blocks = m₀.blocks := rfl
-      have hKt : Kept K m₀ (callMem L a m₀ "free" hh fty es [.ptr q]).popView := Kept.of_blocks hbl
+      have hKt : Kept K m₀ (callMem L a m₀ "free" hh fty es [.ptr q]).popView := Kept.of_blocks hbl (Nat.le_refl _)
       have hevs : log ++ [.extCall "free" [.mk 64 0] sp, .extRet none []] = log ++ freeEvs 0 sp := by
         simp [freeEvs]
       rw [hevs]
@@ -1005,11 +1005,11 @@ theorem reach_freeG {m₀ : Mem} {x : BitVec 64} {q : Ptr} {b : BlockId} (hc : N
           m₀.blocks b' := by
         intro b' hne'; simp [Mem.free, Mem.update, hne']; rfl
       have hKt : Kept K m₀ ((callMem L a m₀ "free" hh fty es [.ptr q]).free b blk).popView := by
-        refine ⟨fun b'' blk'' hb'' => ?_, fun b'' blk'' hb'' => ?_⟩
+        refine ⟨fun b'' blk'' hb'' => ?_, fun b'' blk'' hb'' => ?_, Nat.le_refl _⟩
         · by_cases e : b'' = b
           · subst e; rw [hfb] at hb''; cases hb''
-            exact .inr ⟨blk, hb, rfl, fun _ => rfl⟩
-          · exact .inr ⟨blk'', by rw [← hold _ e]; exact hb'', rfl, fun _ => rfl⟩
+            exact .inr ⟨blk, hb, rfl, fun _ => ⟨rfl, fun _ _ => rfl⟩⟩
+          · exact .inr ⟨blk'', by rw [← hold _ e]; exact hb'', rfl, fun _ => ⟨rfl, fun _ _ => rfl⟩⟩
         · by_cases e : b'' = b
           · subst e; exact ⟨_, hfb⟩
           · exact ⟨blk'', by rw [hold _ e]; exact hb''⟩
