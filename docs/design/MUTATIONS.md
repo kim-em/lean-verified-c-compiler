@@ -6928,6 +6928,35 @@ semantics and `SemTestsRetMemFixtures`.
 | `q5-c2e-extmem-base` | C/Step | CallStep.externalMem: the temporary not in the caller's base | C/SemTestsCallOutMem `call_out_mem_tmps` | not measured |
 | `q5-c2e-extmem-exposed` | C/Step | CallStep.externalMem: the buffer is exposed, so it becomes a candidate for an integer-to-pointer conversion | C/SemTestsCallOutMem `call_out_mem_unexposed` | not measured |
 
+## Quake Q5 PR C2, F2: the environment may not write a call out's result buffer after the return
+
+The rules mutated here are `C.Step.extRet` (which marks the buffer,
+`Mem.endEnvWrite`), `C.Mem.EnvOps.write` (which reads the mark through
+`Block.EnvWritable`) and `C.Mem.envView` (which erases it from an `asm`
+block's contract's view), `C.Step.envPlaceUB` (whose "no execution
+completes" clause is judged with the marks erased, `Mem.eraseEnvMarks`)
+and `C.EnvViolation`'s `callInUncovered` arm (whose `EnvBadOps` arm
+judges the target after a prefix of the operations the environment may
+make, so that a marked write after a read that makes the callee
+callable is still classified), and `C.InitMem`'s `noEnvMark` (no startup
+block is marked).
+Each of the six below is killed by its named test when run locally. `q5-envops-write-mark` also breaks
+`Proof.CStep.envOps_widen`, which `SemTestsCallOutMem` imports, so its
+test is in VerifiedCC/C/SemTestsCallOutMemPlace.lean; so is
+`q5-envplace-erase`'s, since the proofs elsewhere that use the erased
+clause break under it too. That test's fixture rebuilds
+`SemTestsCallSpec.mFrI` there, and the mutant makes the test false, not
+only its proof.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `q5-extret-envnowrite` | C/Step | Step.extRet: the return does not mark the temporary, so the environment may still write it | C/SemTestsCallOutMem `write_after_return_bad` | not measured |
+| `q5-envops-write-mark` | C/Env | EnvOps.write: the environment's write ignores the mark | C/SemTestsCallOutMemPlace `no_env_write_marked` | not measured |
+| `q5-envview-mark` | C/Env | Mem.envView: an `asm` block's contract sees the mark | C/SemTestsCallOutMem `envView_after_return` | not measured |
+| `q5-envplace-erase` | C/Step | Step.envPlaceUB: no completing execution judged on the marked memory | C/SemTestsCallOutMemPlace `marked_write_no_fallback` | not measured |
+| `q5-uncov-prefix` | C/Step | EnvViolation (callInUncovered): in the EnvBadOps arm, the target is judged before the operations | C/SemTestsCallInVis `uncovered_after_reads_marked` | not measured |
+| `q5-initmem-mark` | C/Program | InitMem.noEnvMark: a startup memory may mark a block | C/SemTestsEvalOrderSteps `m0M_not_init` | not measured |
+
 ## #440 PR 3b: conversions between pointers and integers
 
 The intake predicates `Slice.ptrToIntConv` and `Slice.intToPtrConv`,

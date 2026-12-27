@@ -99,7 +99,7 @@ theorem reach_outWait {L : Linked} {E : EnvSpec} {P : List Event → Prop} {W Q 
         rw [hod] at hp'; cases hp'
       · exact hof
     have ha : { a with outDest := none } = a := by cases a; cases hod; rfl
-    rw [ha]
+    rw [ha, hod]
     simpa using hk _ _ _ _ _ _ _ hst hl hal hof' hp
 
 /-! ### The measure: bytes left to write -/

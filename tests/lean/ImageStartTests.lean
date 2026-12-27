@@ -131,7 +131,10 @@ theorem mU_init : InitMem (Main.srcOf .x86_64_linux unitsU) mU := by
     all_goals first | (injection hb with hb; subst hb; rfl) | simp at hb,
     rfl, rfl, fun b blk hb _ _ => by
     revert hb; simp only [mU, mU₀]; intro hb; repeat' split at hb
-    all_goals first | (injection hb with hb; subst hb; first | exact trivial | (simp only [bYr, bY]; split <;> exact trivial)) | simp at hb⟩
+    all_goals first | (injection hb with hb; subst hb; first | exact trivial | (simp only [bYr, bY]; split <;> exact trivial)) | simp at hb,
+    fun b blk hb => by
+    first | rfl | (revert hb; simp only [mU, mU₀]; intro hb; repeat' split at hb
+                   all_goals first | (injection hb with hb; subst hb; first | rfl | (simp only [bYr, bY]; split <;> rfl)) | simp at hb)⟩
   · rw [syms_U] at h
     match b, h with
     | 0, h => cases h; exact ⟨bMain, rfl, .fnUnit hfd rfl rfl rfl rfl rfl, rfl, rfl, rfl⟩
@@ -549,7 +552,10 @@ theorem mYr_init (b0 : BitVec 8) : InitMem (Main.srcOf .x86_64_linux unitsY) (mY
     all_goals first | (injection hb with hb; subst hb; rfl) | simp at hb,
     rfl, rfl, fun b blk hb _ _ => by
     revert hb; simp only [mYr, mYr₀]; intro hb; repeat' split at hb
-    all_goals first | (injection hb with hb; subst hb; first | exact trivial | (simp only [bYr, bY]; split <;> exact trivial)) | simp at hb⟩
+    all_goals first | (injection hb with hb; subst hb; first | exact trivial | (simp only [bYr, bY]; split <;> exact trivial)) | simp at hb,
+    fun b blk hb => by
+    first | rfl | (revert hb; simp only [mYr, mYr₀]; intro hb; repeat' split at hb
+                   all_goals first | (injection hb with hb; subst hb; first | rfl | (simp only [bYr, bY]; split <;> rfl)) | simp at hb)⟩
   · rw [syms_Y] at h
     match b, h with
     | 0, h =>

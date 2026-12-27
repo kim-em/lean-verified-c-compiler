@@ -1452,7 +1452,7 @@ theorem extRet_agg_step (E : EnvSpec) (log : List Event) {m m₁ : Mem} {ops} {f
     (hp : PlugRet e (.hole fp) (.val (.agg ((List.replicate 4 0).map .int)) fp.settleCall) e')
     (hbr : ¬ RetBreach log m₁) :
     Step L2u E log (.wait (.pending f args hist (.mk (.composite 0) {} none) e c k a :: stk) m)
-      (some (.extRet (some (.agg (List.replicate 4 0))) ops)) (.expr e' c k { a with outDest := none } stk m₁.popView) :=
+      (some (.extRet (some (.agg (List.replicate 4 0))) ops)) (.expr e' c k { a with outDest := none } stk (m₁.endEnvWrite a.outDest).popView) :=
   .extRet hal hops (by unfold ExtRetVal; rw [ha, if_neg (by decide)]; exact .val (.agg rfl)) hp hbr
 
 /-- The callback is reachable: `g` is shared at 64, and its parameter `s`

@@ -898,6 +898,31 @@ inductive OfAbiRet (cs : Array Composite) (es : Array EnumInfo) : Mem → CType 
   | void {m} : OfAbiRet cs es m .void none m .void
   | val {m t a m' v} : OfAbi L.target cs es m t a m' v → OfAbiRet cs es m t (some a) m' v
 
+/-- The memory after the return of a call out whose result buffer is
+`p` (`Act.outDest`, a call with a result in memory): the environment may
+no longer write the buffer (`Block.envNoWrite`; Quake Q5 PR C2, F2),
+which stays shared, so the environment may still read it while it is
+live: until the end of the full expression frees it (`Step.tmpsEnd`),
+or, where a jump abandons the full expression, until the caller's
+activation returns. Unchanged for a call with no buffer. -/
+def Mem.endEnvWrite (m : Mem) : Option Ptr → Mem
+  | some (.blk b _ _) =>
+    { m with blocks := fun b' => if b' = b then (m.blocks b').map ({ · with envNoWrite := true }) else m.blocks b' }
+  | _ => m
+
+/-- `m` with every block's mark that the environment may no longer write
+it erased (`Block.envNoWrite`, `Mem.endEnvWrite`). Used only for the
+"no execution of the operations completes" premise of the environment's
+placement fallback (`Step.envPlaceUB`, and `EnvPlaceStep`, which
+classifies its steps): with the mark, a write of a returned call out's
+result buffer is not permitted (`Mem.EnvBadOps`, which `EnvViolation`
+then classifies with the checks of the response's own event), and the
+mark must not also turn a response whose only completing execution
+writes that buffer into the program's undefined behaviour (Quake Q5 PR
+C2, F2). -/
+def Mem.eraseEnvMarks (m : Mem) : Mem :=
+  { m with blocks := fun b => (m.blocks b).map ({ · with envNoWrite := false }) }
+
 /-- **The value an external call returns** to the activation `a` that
 made it, with result type `rt`, read in `m` (giving `m₂`). A structure
 result returned in memory (`retInMem`) is read from the temporary the
@@ -1658,8 +1683,9 @@ C2). The
 operations are judged over the area after the trace (`EnvSpec.area`:
 the image's, and the stack the calls in progress hold). A call in's target
 and shapes are judged in the memory after its operations, whose reads
-may share the callee (issue #487); in the `Mem.EnvBadOps` arm, in the
-memory before them. No such function
+may share the callee (issue #487); in the `callIn` event's
+`Mem.EnvBadOps` arm, in the memory before them (for `callInUncovered`,
+see below). No such function
 includes a call in, with any arguments, at an address where no function
 may be called (`CallInTarget` fails): the middle of a function, or a
 function the environment cannot call (a static one it never saw). That
@@ -1672,8 +1698,23 @@ call in whose operations are admissible (`Mem.EnvBadOps` or
 memory before any violation makes it impossible instead, as below. A call in to a
 definition outside the ABI relation's domain (not `DefCovered`) that
 `CallInTarget` accepts has its own event, `callInUncovered`, which is a
-violation unless a read in it disagrees with memory before any
-violation. A response
+violation when the definition is such a target after a prefix of the
+operations the environment may do (`Mem.EnvOps`), where the rest are not
+permitted (`Mem.EnvBadOps`), or after all of them: a read in the response
+may share the callee before a later operation breaks the contract. A
+prefix with no operations judges it in the memory before them. When an
+operation that is not permitted comes before the read that makes the
+callee callable, no prefix has the target and this event has no step;
+the machine's call in is then matched by a `callIn` event, whose
+`Mem.EnvBadOps` arm judges the target in the memory before the
+operations. A read that disagrees with memory before any violation makes
+either event impossible. The
+split matters: when the callee first becomes callable through a read in
+the response, only a prefix that includes that read has the target. Under `MInv`, and with no block at the address
+owned by `.envHeap`, a target after one prefix is one after every longer
+permitted prefix of the same execution (`Proof.CStep.callInTarget_envOps`),
+so a witness at one split carries forward to the split at the first
+operation that is not permitted. A response
 whose values do not have the shapes of the pending call's result
 (`RetShape`) or the callee's incoming list (`CallInShape`, `inShapes`:
 its parameters, after a result returned in memory's address) is impossible: it
@@ -1704,8 +1745,9 @@ def EnvViolation (log : List Event) (stk : List Frame) (m : Mem) : Event → Pro
             ¬ ∃ m₂ vs dest, InArgs L m₁ u d body args m₂ vs dest) ∨
           m₁.EnvMeets lo top)
   | .callInUncovered f ops =>
-    ((∃ u d body, CallInTarget L m f u d body ∧ DefCovered L.target (L.comps u) (L.enums u) d.type body = false) ∧
-      m.EnvBadOps (E.area log) ops) ∨
+    (∃ ops₁ ops₂ m₁, ops = ops₁ ++ ops₂ ∧ m.EnvOps (E.area log) ops₁ m₁ ∧
+      (∃ u d body, CallInTarget L m₁ f u d body ∧ DefCovered L.target (L.comps u) (L.enums u) d.type body = false) ∧
+      m₁.EnvBadOps (E.area log) ops₂) ∨
     ∃ m₁, m.EnvOps (E.area log) ops m₁ ∧
       ∃ u d body, CallInTarget L m₁ f u d body ∧ DefCovered L.target (L.comps u) (L.enums u) d.type body = false
   | ev@(.exit _ ops) | ev@(.abort ops) => m.EnvBadOps (E.area log) ops ∨ ∃ m₁, m.EnvOps (E.area log) ops m₁ ∧ ¬ ContractOK L E log m stk ev
@@ -2904,13 +2946,17 @@ inductive Step : State → Option Event → State → Prop
   to the call out's witness `sp`, when the trace has such a call
   (`RetBreach`). The call's operands are settled,
   by the call, with the first operands of the sequenced operators it is
-  evaluated after (`PlugRet`), as for `retInternal`. -/
+  evaluated after (`PlugRet`), as for `retInternal`. After the return
+  the environment may no longer write the call's result buffer, if it
+  has one (`Mem.endEnvWrite`, `Block.envNoWrite`), which it may still
+  read while the buffer is live (until `Step.tmpsEnd`, or the caller's
+  return where a jump abandons the full expression). -/
   | extRet {f args hist rt e c k a stk m r ops m₁ m₂ v fp e'} :
       (E.contract f).allowed (L.profile a.unit).std (Event.eraseLog (m.histView log)) args (Event.eraseLog hist) m.lastView m.sharedView (.extRet r ops) → m.EnvOps (E.area log) ops m₁ →
       ExtRetVal L m₁ a rt r m₂ v → PlugRet e (.hole fp) (.val v fp.settleCall) e' →
       ¬ RetBreach log m₁ →
       Step (.wait (.pending f args hist rt e c k a :: stk) m) (some (.extRet r ops))
-        (.expr e' c k { a with outDest := none } stk m₂.popView)
+        (.expr e' c k { a with outDest := none } stk (m₂.endEnvWrite a.outDest).popView)
   /-- The environment calls a function shared with it, at the top level
   or as a callback during an external call or an `asm` block (one with
   `asmMemory`, `asmRespOK`), as `ContractOK` allows. The definition is in the ABI
@@ -2991,9 +3037,15 @@ inductive Step : State → Option Event → State → Prop
   | envBad {stk m ev} : EnvViolation L E log stk m ev → Step (.wait stk m) (some ev) .envWrong
   /-- The resource fallback of an environment response (explicit
   restriction: docs/C-SEMANTICS.md, *Restrictions*, 1 (b); issue #309):
-  see the premises and `envRespOps`. -/
+  see the premises and `envRespOps`. The placement failure is judged on
+  the memory as it is (`Mem.EnvPlaceFail`, with the marks of returned
+  call outs' result buffers), and that no execution completes with those
+  marks erased (`Mem.eraseEnvMarks`): a response that completes but for a
+  write of such a buffer is not this fallback; the write is not
+  permitted (`Mem.EnvBadOps`), so the response is the environment's
+  violation (`envBad`) wherever `EnvViolation` classifies its event so. -/
   | envPlaceUB {stk m ev ops} : envRespOps ev = some ops → ContractOK L E log m stk ev → EnvRespOK L stk m ev →
-      m.EnvPlaceFail (E.area log) ops → (¬ ∃ m₁, m.EnvOps (E.area log) ops m₁) →
+      m.EnvPlaceFail (E.area log) ops → (¬ ∃ m₁, m.eraseEnvMarks.EnvOps (E.area log) ops m₁) →
       Step (.wait stk m) (some ev) .wrong
   -- Statement expressions (GNU; docs/C-SEMANTICS.md, *Statement expressions*).
   /-- A statement expression `({ ... })` at an evaluable position (GCC's

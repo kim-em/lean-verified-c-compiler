@@ -318,7 +318,7 @@ one; the ordinary access and sequencing rules still apply
 inductive EnvOps (A : Nat → Prop) : Mem → List EnvOp → Mem → Prop
   | nil {m} : EnvOps A m [] m
   | read {m m₁ m' a v ops} : ReadOK m a v m₁ → EnvOps A m₁ ops m' → EnvOps A m (.read a v :: ops) m'
-  | write {m m' a v ops b blk base} : SharedAt m a b blk base → blk.WritableBytes (a - base) 1 →
+  | write {m m' a v ops b blk base} : SharedAt m a b blk base → blk.EnvWritable (a - base) →
       EnvOps A (m.update b (setBytes blk (a - base) [.int v])) ops m' → EnvOps A m (.write a v :: ops) m'
   | alloc {m m' a n ops blk} : 0 < n → (∀ i, i < n → ¬ A (a + i)) →
       (m.alloc n 1 .unknown (.object true) .envHeap false).1.blocks m.next = some blk →
@@ -358,9 +358,9 @@ constructors. -/
 inductive EnvBadOps (A : Nat → Prop) : Mem → List EnvOp → Prop
   | readBad {m a v ops} : (∀ b blk base, ¬ SharedAt m a b blk base) → EnvBadOps A m (.read a v :: ops)
   | read {m m₁ a v ops} : ReadOK m a v m₁ → EnvBadOps A m₁ ops → EnvBadOps A m (.read a v :: ops)
-  | writeBad {m a v ops} : (∀ b blk base, SharedAt m a b blk base → ¬ blk.WritableBytes (a - base) 1) →
+  | writeBad {m a v ops} : (∀ b blk base, SharedAt m a b blk base → ¬ blk.EnvWritable (a - base)) →
       EnvBadOps A m (.write a v :: ops)
-  | write {m a v ops b blk base} : SharedAt m a b blk base → blk.WritableBytes (a - base) 1 →
+  | write {m a v ops b blk base} : SharedAt m a b blk base → blk.EnvWritable (a - base) →
       EnvBadOps A (m.update b (setBytes blk (a - base) [.int v])) ops → EnvBadOps A m (.write a v :: ops)
   | allocBad {m a n ops} : (n = 0 ∨ (∃ i, i < n ∧ A (a + i)) ∨
       ∀ blk, (m.alloc n 1 .unknown (.object true) .envHeap false).1.blocks m.next = some blk →
@@ -417,7 +417,7 @@ inductive EnvPlaceFail (A : Nat → Prop) : Mem → List EnvOp → Prop
       (intByte m₁ (blk.contents (a - base)) = some v ∨ intByte m₁ (blk.contents (a - base)) = none) →
       (¬ ∃ m', ExposeClosure [] m₁ m') → EnvPlaceFail A m (.read a v :: ops)
   | read {m m₁ a v ops} : ReadOK m a v m₁ → EnvPlaceFail A m₁ ops → EnvPlaceFail A m (.read a v :: ops)
-  | write {m a v ops b blk base} : SharedAt m a b blk base → blk.WritableBytes (a - base) 1 →
+  | write {m a v ops b blk base} : SharedAt m a b blk base → blk.EnvWritable (a - base) →
       EnvPlaceFail A (m.update b (setBytes blk (a - base) [.int v])) ops → EnvPlaceFail A m (.write a v :: ops)
   | alloc {m a n ops blk} : 0 < n → (∀ i, i < n → ¬ A (a + i)) →
       (m.alloc n 1 .unknown (.object true) .envHeap false).1.blocks m.next = some blk →
@@ -457,11 +457,22 @@ does not see, and a startup memory may pick either of two compatible
 declarations' types for an environment object (`InitBlock.objEnv`), so
 a contract reading them could tell equal executions apart. Whether
 the declared type is `const` stays visible in the kind
-(`Block.viewKind`); compatible declarations agree on it (6.7.3p10). -/
+(`Block.viewKind`); compatible declarations agree on it (6.7.3p10).
+The mark that the environment may no longer write a returned call
+out's result buffer (`Block.envNoWrite`) is erased too: during an
+execution it is a premise of the environment's own write rules only
+(`Block.EnvWritable`; a startup memory has it clear everywhere,
+`InitMem.noEnvMark`), so two
+memories that differ only in the mark give the same view (Quake Q5 PR
+C2, F2): the view does not tell a returned call's buffer from the same
+buffer, with the same contents, still being filled. Its contents, which
+the call's return may have written, stay visible, and the projected
+history the contract is also given, a separate input, does record the
+call's return. -/
 def envView (m : Mem) : Mem :=
   { m with extCalls := fun _ => none, handoffViews := [], retMasks := [],
            blocks := fun b => (m.blocks b).map fun blk =>
-             { blk with kind := blk.viewKind, ty := .unknown, eff := fun _ => none } }
+             { blk with kind := blk.viewKind, ty := .unknown, eff := fun _ => none, envNoWrite := false } }
 
 /-- The environment's view does not depend on `extCalls`. -/
 @[simp] theorem envView_extCalls (m : Mem) (d : String → Option (Nat × List ExtCall)) :
@@ -552,8 +563,14 @@ inductive ArgView where
 `const` declared type (`constObj`, the whole object read-only, C17
 6.7.3p6) is read-only to a contract, as its kind made it before the
 declared type carried it; an object with some `const` part only is
-writable, its `const` bytes refused write by write (`EnvOps.write`,
-`Block.WritableBytes`). -/
+writable. The kind classifies the storage; whether the environment may
+write a byte is the separate premise `Block.EnvWritable` of its write
+rules (`EnvOps.write`): its `WritableBytes` conjunct refuses a byte with
+a bit the model classifies as `const` (`Block.ConstAt`, of the declared
+type; C17 6.7.3p6, under the model's approximation for unions,
+docs/C-SEMANTICS.md, *Writability*), and its `envNoWrite` conjunct a
+byte of a returned call out's result buffer, which still has a writable
+kind. -/
 def Block.shKind (blk : Block) : ShKind :=
   match blk.viewKind with
   | .object w => .object w blk.owner

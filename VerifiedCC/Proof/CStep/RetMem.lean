@@ -2,6 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
+import VerifiedCC.Proof.CStep.EndEnvWrite
 import VerifiedCCSpec.C.Step
 import VerifiedCCSpec.Frontend.Typed
 import VerifiedCC.Proof.CStep.ResDestSteps

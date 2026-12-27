@@ -44,6 +44,12 @@ def FunBack (m m' : Mem) : Prop :=
 
 theorem FunBack.refl (m : Mem) : FunBack m m := fun _ blk h hf => ⟨blk, h, hf⟩
 
+theorem funBack_endEnvWrite (m : Mem) (p : Option C.Ptr) : FunBack m (m.endEnvWrite p) := by
+  intro b blk' h hf
+  obtain ⟨blk, hb, rfl | rfl⟩ := C.Mem.endEnvWrite_blocks_some h
+  · exact ⟨_, hb, hf⟩
+  · exact ⟨_, hb, by simpa [Block.isObject] using hf⟩
+
 theorem FunBack.trans {m₁ m₂ m₃ : Mem} (h₁ : FunBack m₁ m₂) (h₂ : FunBack m₂ m₃) : FunBack m₁ m₃ := by
   intro b blk h hf
   obtain ⟨blk₂, h₂', hf₂⟩ := h₂ b blk h hf
@@ -859,7 +865,7 @@ theorem stateObjs_step {s s' : State} {l : Option Event} (h : Step L E log s l s
     exact (hs.leave _).back (funBack_exposeClosure hx) |>.back (funBack_revealShared hrs) |>.back (FunBack.refl _)
   | extRet _ hops hv _ =>
     simp only [StateObjs, stkScopes_cons, Frame.scopes] at hs ⊢
-    exact (ScopeObjs.back hs ((funBack_envOps hops).trans (funBack_extRetVal hv))).back (FunBack.refl _)
+    exact (ScopeObjs.back hs ((funBack_envOps hops).trans (funBack_extRetVal hv))).back (funBack_endEnvWrite _ _)
   | callIn _ _ _ hops hv _ hb | callInVol _ _ _ hops hv _ hb =>
     obtain ⟨hk, hn⟩ := bindParams_objs hb
     have := hn.append (ScopeObjs.back hs (((funBack_envOps hops).trans (funBack_inArgs hv)).trans hk))

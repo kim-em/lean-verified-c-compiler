@@ -423,7 +423,7 @@ theorem stepWaitSilent {E log stk m s'} (h : Step LH E log (.wait stk m) none s'
   all_goals first | exact .inl rfl | exact .inr rfl | skip
 
 theorem stepWaitCallIn {E log stk m fa args ops lo top s'} (h : Step LH E log (.wait stk m) (some (.callIn fa args ops lo top)) s') :
-    s' = .envWrong ∨ (s' = .wrong ∧ m.EnvPlaceFail (E.area log) ops ∧ ¬ ∃ m₁, m.EnvOps (E.area log) ops m₁) ∨
+    s' = .envWrong ∨ (s' = .wrong ∧ m.EnvPlaceFail (E.area log) ops ∧ ¬ ∃ m₁, m.eraseEnvMarks.EnvOps (E.area log) ops m₁) ∨
       (args = [] ∧ ∃ m₁, m.EnvOps (E.area log) ops m₁ ∧
         s' = .stmt hBody.body (.endBlock [] .stop) hAct (recordEv stk (.callIn fa args ops lo top)) m₁) := by
   cases h
@@ -1008,7 +1008,7 @@ theorem envPlace_needs_fail :
 placement and has no outcome... -/
 theorem mFr_read_fails :
     SemTestsDeep.mFr.EnvPlaceFail (({} : EnvSpec).area []) [.read (Mem.addrBound - 8) 0] ∧
-      ¬ ∃ m₁, SemTestsDeep.mFr.EnvOps (({} : EnvSpec).area []) [.read (Mem.addrBound - 8) 0] m₁ := by
+      ¬ ∃ m₁, SemTestsDeep.mFr.eraseEnvMarks.EnvOps (({} : EnvSpec).area []) [.read (Mem.addrBound - 8) 0] m₁ := by
   have h := SemTestsDeep.env_read_place_ub [] .ret .stop hAct 0
   cases h with
   | envPlaceUB he _ _ hf hn =>
@@ -1094,10 +1094,10 @@ theorem mFrI_read_fails {A : Nat → Prop} : mFrI.EnvPlaceFail A [.read (Mem.add
 /-- ... and has an outcome, through block 3: nothing the environment
 reaches is private (only one isolated fragment refers to block 2, so it
 is not reachable). -/
-theorem mFrI_read_outcome {A : Nat → Prop} : ∃ m₁, mFrI.EnvOps A [.read (Mem.addrBound - 8) 0] m₁ := by
-  refine ⟨_, .read ⟨3, intSh, Mem.addrBound - 8, mFrI, ⟨rfl, rfl, rfl, rfl, rfl, Nat.le_refl _,
+theorem mFrI_readOK : mFrI.ReadOK (Mem.addrBound - 8) 0 mFrI := by
+  refine ⟨3, intSh, Mem.addrBound - 8, mFrI, ⟨rfl, rfl, rfl, rfl, rfl, Nat.le_refl _,
     by simp [intSh, Mem.addrBound]⟩, .other (by simp [intSh]) .nil, .inl (by simp [intSh, Mem.intByte]),
-    .done fun b blk hr hb => ?_⟩ .nil⟩
+    .done fun b blk hr hb => ?_⟩
   rcases b with _ | _ | _ | _ | b <;> simp [mFrI] at hb <;> subst hb
   · rfl
   · rfl
@@ -1114,6 +1114,9 @@ theorem mFrI_read_outcome {A : Nat → Prop} : ∃ m₁, mFrI.EnvOps A [.read (M
       · simp [intSh] at hi
   · rfl
 
+theorem mFrI_read_outcome {A : Nat → Prop} : ∃ m₁, mFrI.EnvOps A [.read (Mem.addrBound - 8) 0] m₁ :=
+  ⟨_, .read mFrI_readOK .nil⟩
+
 /-- **An available outcome keeps a response from being classified as the
 fallback** (`EnvPlaceStep`'s `¬ ∃ m₁, EnvOps` clause): the read has a
 placement failure through block 1 (`mFrI_read_fails`) and an outcome
@@ -1123,7 +1126,40 @@ theorem envPlace_needs_no_outcome :
   rintro ⟨stk, m, ev, ops, h0, hl, hr, -, hn⟩
   cases h0; cases hl
   simp only [envRespOps, Option.some.injEq] at hr; subst hr
-  exact hn mFrI_read_outcome
+  exact hn (Mem.envOps_eraseEnvMarks' mFrI_read_outcome)
+
+/-- `mFrI` with blocks 1 and 3, the two shared blocks at the fragment's
+address, marked as returned call outs' result buffers
+(`Block.envNoWrite`, as `Step.extRet` marks one). -/
+def mFrIM : Mem :=
+  { mFrI with blocks := fun b => if b = 1 then some { SemTestsDeep.fragSh with envNoWrite := true }
+      else if b = 3 then some { intSh with envNoWrite := true } else mFrI.blocks b }
+
+theorem mFrIM_erase : mFrIM.eraseEnvMarks = mFrI := by
+  simp only [Mem.eraseEnvMarks, mFrIM, mFrI]
+  congr 1
+  funext b
+  rcases b with _ | _ | _ | _ | b <;> rfl
+
+/-- **A write of a marked buffer does not make the placement fallback
+eligible** (Quake Q5 PR C2, F2; `Mem.eraseEnvMarks`): in `mFrIM` the
+read of 0 at the fragment's address fails for want of a placement
+through block 1, as in `mFrI` (`mFrI_read_fails`), and completes through
+block 3 (`mFrI_read_outcome`), after which the write of that address is
+of a marked block, the environment's violation (Codex's shape for the
+round-2 finding). Since the marks are erased for the "no execution
+completes" clause, the response is not the fallback: the mark makes the
+write the environment's violation, not the program's undefined
+behaviour. -/
+theorem envPlace_marked_write_not_fallback :
+    ¬ EnvPlaceStep {} (.wait [] mFrIM, [])
+      (some (.callIn 64 [] [.read (Mem.addrBound - 8) 0, .write (Mem.addrBound - 8) 1] 0 0)) := by
+  rintro ⟨stk, m, ev, ops, h0, hl, hr, -, hn⟩
+  cases h0; cases hl
+  simp only [envRespOps, Option.some.injEq] at hr; subst hr
+  rw [mFrIM_erase] at hn
+  exact hn ⟨_, .read mFrI_readOK (.write (b := 3) (blk := intSh) (base := Mem.addrBound - 8)
+    ⟨rfl, rfl, rfl, rfl, rfl, Nat.le_refl _, by simp [intSh, Mem.addrBound]⟩ (by env_writable) .nil)⟩
 
 /-- A private block at 128, exposed: the environment can reach it. -/
 def privBlk : Block := { blk0 fxChar 1 1 (.object true) .unit (some 128) false with exposed := true }
@@ -1182,7 +1218,7 @@ theorem flagMem_minv : MInv (hMem2 flagBlk) := hMem2_minv rfl rfl rfl rfl
 def flagSet : Mem := (hMem2 flagBlk).update 1 (Mem.setBytes flagBlk 0 [.int 1])
 
 theorem flag_write {A : Nat → Prop} : (hMem2 flagBlk).EnvOps A [.write 128 1] flagSet :=
-  .write (b := 1) (blk := flagBlk) (base := 128) ⟨rfl, rfl, rfl, rfl, rfl, by decide, by decide⟩ (by writable_bytes) .nil
+  .write (b := 1) (blk := flagBlk) (base := 128) ⟨rfl, rfl, rfl, rfl, rfl, by decide, by decide⟩ (by env_writable) .nil
 
 /-- `h` is still the target at 64 after the write. -/
 theorem flagSet_target : CallInTarget LH flagSet 64 0 hF hBody :=

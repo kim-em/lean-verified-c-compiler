@@ -172,7 +172,8 @@ theorem m0_init : InitMem LW m0 := by
     fun b blk h => by
       rcases b with _ | _ | b <;> simp [m0, m0₀] at h <;> subst h <;> exact (Linked.loaderDataOf_nil rfl _).symm,
     rfl, rfl, fun b blk h ho _ => by
-      rcases b with _ | _ | b <;> simp [m0, m0₀] at h <;> subst h <;> simp [gBlk, aBlk, zeroBlk, Block.isObject] at ho⟩
+      rcases b with _ | _ | b <;> simp [m0, m0₀] at h <;> subst h <;> simp [gBlk, aBlk, zeroBlk, Block.isObject] at ho,
+    fun b blk h => by rcases b with _ | _ | b <;> simp [m0, m0₀] at h <;> subst h <;> rfl⟩
   · intro b s h
     rw [hs] at h
     rcases b with _ | _ | b
@@ -192,6 +193,26 @@ theorem m0_init : InitMem LW m0 := by
   · intro b blk h; rcases b with _ | _ | b <;> simp [m0, m0₀] at h <;> subst h <;> rfl
   · intro b blk h; rcases b with _ | _ | b <;> simp [m0, m0₀] at h <;> subst h <;> rfl
   · intro b blk h; rcases b with _ | _ | b <;> simp [m0, m0₀] at h <;> subst h <;> rfl
+
+/-- `m0` with `g`'s block marked as a returned call out's result buffer
+(`Block.envNoWrite`), which no startup block is. -/
+def m0M : Mem := { m0 with blocks := fun b => if b = 0 then some { gBlk with envNoWrite := true } else m0.blocks b }
+
+/-- **No startup memory marks a block** (`InitMem.noEnvMark`; Quake Q5 PR
+C2, F2, round 4): `m0M`, which differs from the startup memory `m0`
+(`m0_init`) only in the mark on `g`'s block, is not a startup memory, so
+the theorems' startup premise does not include it. -/
+theorem m0M_not_init : ¬ InitMem LW m0M := fun h => by
+  have := h.noEnvMark 0 _ rfl
+  cases this
+
+/-- **In the startup memory the environment may write `g`**
+(`Mem.EnvOps.write`, `Block.EnvWritable`): a store of the foreign code to
+an object of static storage duration (C17 6.2.4p3, 6.5.16p3). -/
+theorem m0_env_write_g (A : Nat → Prop) :
+    ∃ m', m0.EnvOps A [.write 4096 1] m' :=
+  ⟨_, .write (b := 0) (blk := gBlk) (base := 4096) ⟨rfl, rfl, rfl, rfl, rfl, Nat.le_refl _, by decide⟩
+    (by env_writable) .nil⟩
 
 def gV : Ast.Expr := ex (.var (.global "g")) wTy
 def aV : Ast.Expr := ex (.var (.global "a")) aTy

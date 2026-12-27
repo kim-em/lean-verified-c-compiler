@@ -301,7 +301,10 @@ theorem str_startup_witness : InitMem LS mS := by
     all_goals first | (injection hb with hb; subst hb; exact (Linked.loaderDataOf_nil rfl _).symm) | simp at hb,
     rfl, rfl, fun b blk hb ho _ => by
     revert hb; simp only [mS, mS₀]; intro hb; repeat' split at hb
-    all_goals first | (injection hb with hb; subst hb; simp [bP, bS, Block.isObject] at ho) | simp at hb⟩
+    all_goals first | (injection hb with hb; subst hb; simp [bP, bS, Block.isObject] at ho) | simp at hb,
+    fun b blk hb => by
+    first | rfl | (revert hb; simp only [mS, mS₀]; intro hb; repeat' split at hb
+                   all_goals first | (injection hb with hb; subst hb; rfl) | simp at hb)⟩
   · rw [hs] at h
     match b, h with
     | 0, h =>
@@ -430,7 +433,10 @@ theorem str_exported_witness : InitMem LX mX := by
     all_goals first | (injection hb with hb; subst hb; exact (Linked.loaderDataOf_nil rfl _).symm) | simp at hb,
     rfl, rfl, fun b blk hb ho _ => by
     revert hb; simp only [mX, mX₀]; intro hb; repeat' split at hb
-    all_goals first | (injection hb with hb; subst hb; simp [bPX, bSX, bP, bS, Block.isObject] at ho) | simp at hb⟩
+    all_goals first | (injection hb with hb; subst hb; simp [bPX, bSX, bP, bS, Block.isObject] at ho) | simp at hb,
+    fun b blk hb => by
+    first | rfl | (revert hb; simp only [mX, mX₀]; intro hb; repeat' split at hb
+                   all_goals first | (injection hb with hb; subst hb; rfl) | simp at hb)⟩
   · rw [hs] at h
     match b, h with
     | 0, h =>

@@ -119,7 +119,7 @@ theorem s1Sh_at (a : Nat) (h1 : 4096 ≤ a) (h2 : a < 4104) : Mem.SharedAt (mem1
 theorem env_write_s1_a (A : Nat → Prop) :
     Mem.EnvOps A (mem1 s1Sh) [.write 4096 7] ((mem1 s1Sh).update 0 (Mem.setBytes s1Sh 0 [.int 7])) :=
   .write (s1Sh_at 4096 (by decide) (by decide))
-    ⟨rfl, fun j k _ hj hm ⟨_, hc⟩ => s1_a_not_const (by omega) (BitVec.lt_of_getLsbD hm) hc⟩ .nil
+    ⟨⟨rfl, fun j k _ hj hm ⟨_, hc⟩ => s1_a_not_const (by omega) (BitVec.lt_of_getLsbD hm) hc⟩, rfl⟩ .nil
 
 /-- **Its write of byte 4, `b`'s first, breaks its contract**
 (`EnvBadOps.writeBad`). -/
@@ -133,8 +133,8 @@ theorem env_write_s1_b_bad (A : Nat → Prop) : Mem.EnvBadOps A (mem1 s1Sh) [.wr
   subst hb0
   simp only [mem1, ↓reduceIte, Option.some.injEq] at hb; subst hb
   cases ha
-  exact Block.not_writableBytes_of_constAt (blk := s1Sh) (j := 4) (k := 0) (by decide) (by decide) (by decide)
-    ⟨by decide, s1_b_const (by decide) (by decide) (by decide)⟩
+  exact fun h => Block.not_writableBytes_of_constAt (blk := s1Sh) (j := 4) (k := 0) (by decide) (by decide) (by decide)
+    ⟨by decide, s1_b_const (by decide) (by decide) (by decide)⟩ h.1
 
 /-! ### A `const _Thread_local int` -/
 

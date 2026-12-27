@@ -589,8 +589,10 @@ theorem no_violation_one {ev : Event} {c : State × List Event}
     · cases hs
       case envBad hv =>
         exfalso
-        rcases hv with ⟨⟨u, d, body, ht, hcov⟩, -⟩ | ⟨m₁, hops, u, d, body, ht, hcov⟩
-        · obtain ⟨rfl, rfl, rfl⟩ := fn_target hdef ht
+        rcases hv with ⟨ops₁, ops₂, m₁, he, hops, ⟨u, d, body, ht, hcov⟩, -⟩ | ⟨m₁, hops, u, d, body, ht, hcov⟩
+        · obtain ⟨rfl, -⟩ := List.append_eq_nil_iff.1 he.symm
+          obtain rfl := m0_ops hops
+          obtain ⟨rfl, rfl, rfl⟩ := fn_target hdef ht
           exact absurd hcov (by decide)
         · obtain rfl := m0_ops hops
           obtain ⟨rfl, rfl, rfl⟩ := fn_target hdef ht

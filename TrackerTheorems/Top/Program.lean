@@ -450,7 +450,7 @@ theorem envOps_fn_back {m m' : Mem} {ops : List EnvOp} (he : m.EnvOps A ops m') 
     · subst hne
       simp only [Mem.update, ↓reduceIte, Option.some.injEq] at hb'
       subst hb'
-      have hw : blk₀.isWritable = true := hwr.1
+      have hw : blk₀.isWritable = true := hwr.1.1
       simp only [setBytes] at hk
       simp [Block.isWritable, hk] at hw
     · simpa [Mem.update, hne] using hb'

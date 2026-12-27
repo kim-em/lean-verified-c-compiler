@@ -2639,7 +2639,7 @@ declared `_Atomic int`) returns a 32-bit `int` (`Step.extRet`, through
 `OfAbiRet` of `CType.nonAtomic`). -/
 theorem ext_atomic_ret (log : List Event) (c : ExprCont) (k : Cont) (a : Act) (m : Mem) (hbr : ¬ RetBreach log m) :
     Step LG {} log (.wait [.pending "g" [] [] aIntTy (.hole []) c k a] m) (some (.extRet (some (.mk 32 7)) []))
-      (.expr (.val (.int 7) []) c k { a with outDest := none } [] m.popView) :=
+      (.expr (.val (.int 7) []) c k { a with outDest := none } [] (m.endEnvWrite a.outDest).popView) :=
   .extRet trivial .nil (by
     unfold ExtRetVal
     rw [if_neg (by rw [show retInMem LG.target (LG.comps a.unit) (LG.enums a.unit) aIntTy.ty = false from rfl]; decide)]
