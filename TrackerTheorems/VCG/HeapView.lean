@@ -64,9 +64,11 @@ def LeafRel (E : List HCell) (p pv : Ptr) : Prop := p = pv ∨ ∃ c ∈ E, p = 
 theorem LeafRel.refl (E : List HCell) (p : Ptr) : LeafRel E p p := .inl rfl
 
 /-- The conversions of the engine's fragment: lvalue conversion, array
-decay and the integer conversions of an integer operand. -/
+decay, the integer conversions of an integer operand, and a null pointer
+constant's conversion to a pointer type (`nullToPointer`, C17 6.3.2.3p3:
+`NULL`, `((void *)0)` converted to the destination's pointer type). -/
 def HConv (k : ConvKind) (e : Ast.Expr) : Prop :=
-  k = .lvalue ∨ k = .arrayDecay ∨ (intConvKind k = true ∧ ∃ ik, e.ty.ty = .int ik)
+  k = .lvalue ∨ k = .arrayDecay ∨ (intConvKind k = true ∧ ∃ ik, e.ty.ty = .int ik) ∨ k = .nullToPointer
 
 /-- **The expressions of the engine's fragment**: integer constants,
 variables, lvalue conversions, array decay, integer conversions,
