@@ -1,5 +1,5 @@
 import TrackerTheorems.VCG.Examples.PermsetOpen
-import TrackerTheorems.VCG.AmbKeepRun
+import TrackerTheorems.VCG.AmbRestack
 import TrackerTheorems.VCG.AmbCall
 import TrackerTheorems.VCG.AmbFrame
 import TrackerTheorems.VCG.Examples.AmbToy
@@ -12,13 +12,19 @@ designate `set1`, `set2` and `perm` as lvcc-nauty-proofs' `PtrTo` does
 (`PtrToM`, AmbPost.lean), each a literal pointer or an ambiguity of
 `malloc`'s (`ArgP`). The postcondition is `permset_open`'s.
 
-The proof runs `permset_body` in the view that commits the arguments'
-classes (`ambIds`) to their upper candidates (`viewMem`), where they are
-the literal pointers (`ArgP.lit`, `ps_litArgs`), and the view's entry
-memory is the view's memory with those pushed (`viewMem_pushArgs`). The
-derivation is moved back to the real states by `reach_of_view'`
-(AmbKeepRun.lean), along `SimRK`. The real return memory's facts come
-from the view's:
+The proof runs `permset_body`, with no frames beneath, in the view that
+commits the arguments' classes (`ambIds`) to their upper candidates
+(`viewMem`), where they are the literal pointers (`ArgP.lit`,
+`ps_litArgs`), and the view's entry memory is the view's memory with
+those pushed (`viewMem_pushArgs`). The entry's progress invariants with
+no frames come from the caller's memory (`entry_inv_nil`,
+AmbRestack.lean). The derivation is moved back to the real states by
+`reach_of_view'` (AmbKeepRun.lean), along `SimRK`, and then under the
+caller's frames by `reach_restack`. The invariant `I`, kept by the
+constant blocks (`IKeep`), holds of a real state iff of the view's
+(`simRK_iff`): the constant blocks hold no fragment of an ambiguity
+(`noAmbC`), so the related memories have them alike. The real return
+memory's facts come from the view's:
 * the cells and the bytes the view keeps through `MRel`. The blocks other
   than `set2`'s are the caller's exactly (`MRel.block_exact`), and so are
   `set2`'s bytes outside its row (`keptOutside_of_view`), as a fragment
@@ -27,17 +33,18 @@ from the view's:
 * the frame (`keepsOn_of_view`) with the ambiguity state only grown
   (`AmbMono`, from `AMK`);
 * `MemOK` through `memOK_of_view`;
-* the caller's frames through `StkK`.
+* no frames along the run through `StkK`, which `reach_restack` needs.
 
 The theorem's premises beyond `permset_open`'s:
 * `UnitsAt` and the flags of the simulation;
-* `hInv`: the progress invariants at the entry follow from `I`;
-* `hIsim`: `I` reads a real state and its view alike;
-* the entry memory's ambiguity facts (`PsPreP`).
+* the entry memory's facts (`PsPreP`): no empty live block, `MemOK`
+  with the parameter cells (`entryOK`), and no fragment of an ambiguity
+  in the constant blocks (`noAmbC`).
 
-Fixtures: `permset_openP_lit` (literal arguments, `Kc = []`) and `FixP`
+Fixtures: `permset_openP_lit` (literal arguments, `Kc = []`), `FixP`
 (an uncommitted `.amb` `set2` at offset 0 with a literal `set1`, at an
-explicit memory).
+explicit memory) and `FixC` (a constant block holding a literal
+pointer's fragments, which `noAmbC` allows).
 -/
 
 namespace VerifiedCC.Logic.VCG.Examples
@@ -457,25 +464,32 @@ structure PsPreP (L : Linked) (u : Nat) (K : BlockId → Prop) (m : Mem) (n : Na
   arg2 : ArgP m q2 b2 o2
   argp : ArgP m qp bp 0
   noEmpty : NoEmptyLive (psM L u m q1 q2 qp n)
-  ambFresh : EAmbFresh (psM L u m q1 q2 qp n)
-  adj : EAdj (psM L u m q1 q2 qp n)
-  consBelow : ConsBelow (psM L u m q1 q2 qp n) (psM L u m q1 q2 qp n).next
+  /-- The memory at the entry, with the parameter cells. -/
+  entryOK : MemOK (psM L u m q1 q2 qp n)
+  /-- **No byte of a constant block is a fragment of an ambiguity**: a
+  fragment of any other pointer (the `FILE *` `stdout` among `cb`) is
+  the same byte in the view, so the invariant, kept by the constant
+  blocks, holds of the real states iff of the view's (`simRK_iff`). A
+  program discharges it from its startup memory (`InitMem`, where no
+  ambiguity exists) and `Kept K` from startup: the constant blocks are
+  never written, so their bytes are still the startup's, whatever
+  ambiguities `malloc` (`MallocRet`) or a conversion (`IntToPtr`) made
+  since. -/
+  noAmbC : ∀ b ∈ cb, ∀ blk, m.blocks b = some blk → ∀ j b₁ b₂ i s k, blk.contents j ≠ .frag (.amb b₁ b₂ i s) k
 
 theorem words_fits {n : Nat} (h : n ≤ 2 ^ 23) : Fits true 4 (TrackerTheorems.Graphs.words n : Int) := by
   simp only [Fits, ↓reduceIte, TrackerTheorems.Graphs.words]; omega
 
 /-- **`permset` meets its open specification over pointer arguments**:
 `permset_open`'s, for arguments that designate `set1`, `set2` and `perm`
-(`ArgP`), each literal or an ambiguity of `malloc`'s, run in the view that
-commits their classes to the upper candidates (`viewMem`), and moved back
-to the real states (`reach_of_view'`). -/
+(`ArgP`), each literal or an ambiguity of `malloc`'s, run with no frames
+in the view that commits their classes to the upper candidates
+(`viewMem`), moved back to the real states (`reach_of_view'`), and then
+under the caller's frames (`reach_restack`). The invariant holds of a
+real state iff of the view's (`simRK_iff`, by `noAmbC`). -/
 theorem permset_openP {fl vo va am : Bool} {L : Linked} {E : EnvSpec} {u : Nat} {I W : State × List Event → Prop}
     {K : BlockId → Prop} (hIK : IKeep I K) (hU : UnitsAt ⟨fl, vo, va, am⟩ L)
     (hvv : va = true → vo = false ∧ am = false)
-    (hInv : ∀ m args stk log, I (entryState L u psDecl psBody m args stk, log) →
-      SInvAt ⟨fl, vo, va, am⟩ L (entryState L u psDecl psBody m args stk) ∧
-        PInv ⟨fl, vo, va, am⟩ (entryState L u psDecl psBody m args stk))
-    (hIsim : ∀ M₀ stk c cv, SimRK ⟨fl, vo, va, am⟩ L M₀.next M₀ stk c cv → (I cv ↔ I c))
     {n : Nat} {ws : List (BitVec 64)} {ps : List Nat} {q1 q2 qp : Ptr} {b1 b2 bp bl bb : BlockId}
     {cb : List BlockId} {o1 o2 : Nat} :
     OpenSpec L E I W u psDecl psBody
@@ -489,20 +503,26 @@ theorem permset_openP {fl vo va am : Bool} {L : Linked} {E : EnvSpec} {u : Nat} 
   subst hargs
   have hx := words_fits hP.pre.nMax
   have hfit := ps_fit q1 q2 qp _ hx
-  have hS := hInv m _ stk log hI
-  -- the simulation at the entry
-  have hsim : SimRK ⟨fl, vo, va, am⟩ L m.next m stk (entryState L u psDecl psBody m
-      [.ptr q1, .ptr q2, .int (TrackerTheorems.Graphs.words n), .ptr qp] stk, log)
+  have hdef : L.funDefIn u "permset" = some (psDecl, psBody) := by
+    rw [Linked.funDefIn, hP.pre.unit]; rfl
+  have hS := entry_inv_nil hU hvv hdef (by decide) (by rfl) (by decide) hm (by rw [hP.pre.target]; exact hfit)
+    (by rw [psBody_size]; rfl)
+  have hnK : NoAmbK K m := fun b hb => hP.noAmbC b (hP.pre.hKc b hb)
+  have hlt : ∀ b, K b → b < m.next := fun b hb => hP.pre.cbLt b (hP.pre.hKc b hb)
+  -- the simulation at the entry with no frames
+  have hsim : SimRK ⟨fl, vo, va, am⟩ L m.next m [] (entryState L u psDecl psBody m
+      [.ptr q1, .ptr q2, .int (TrackerTheorems.Graphs.words n), .ptr qp] [], log)
       (viewAt (ambIds [q1, q2, qp]) (entryState L u psDecl psBody m
-        [.ptr q1, .ptr q2, .int (TrackerTheorems.Graphs.words n), .ptr qp] stk, log)) := by
+        [.ptr q1, .ptr q2, .int (TrackerTheorems.Graphs.words n), .ptr qp] [], log)) := by
     refine ⟨?_, rk_entryState hfit, sStoreS_entry ps_defBody leaves_store_ok_io.2.1, amk_entryState,
-      stkK_entryState hstk⟩
+      stkK_entryState trivial⟩
     unfold entryState at hS ⊢
-    exact entry_simR_of_call hP.pre.target (by simpa [Act.start] using hP.pre.unit) ps_defBody (by simp [Act.start]) leaves_ok_io.2.1
-      hS.1 hS.2 hP.noEmpty hP.ambFresh hP.adj hP.consBelow (ps_hcells hx hP.arg1 hP.arg2 hP.argp)
+    exact entry_simR_of_call hP.pre.target (by simpa [Act.start] using hP.pre.unit) ps_defBody (by simp [Act.start])
+      leaves_ok_io.2.1 hS.1 hS.2 hP.noEmpty (EAmbFresh.of_memOK hP.entryOK) (EAdj.of_memOK hP.entryOK)
+      hP.entryOK.cons (ps_hcells hx hP.arg1 hP.arg2 hP.argp)
   -- the view's run: `permset_body` on the literal arguments
   have e : viewAt (ambIds [q1, q2, qp]) (entryState L u psDecl psBody m
-      [.ptr q1, .ptr q2, .int (TrackerTheorems.Graphs.words n), .ptr qp] stk, log) =
+      [.ptr q1, .ptr q2, .int (TrackerTheorems.Graphs.words n), .ptr qp] [], log) =
       (.stmt psBody.body (.endBlock (List.range' (viewMem (ambIds [q1, q2, qp]) m).next 4) .stop)
         (psAct u (viewMem (ambIds [q1, q2, qp]) m).next) []
         (pushArgs (L.declTy u) (viewMem (ambIds [q1, q2, qp]) m) psBody.params.toList
@@ -510,7 +530,10 @@ theorem permset_openP {fl vo va am : Bool} {L : Linked} {E : EnvSpec} {u : Nat} 
             .ptr (.blk bp 0 .whole)]), log) := by
     unfold entryState; rw [psBody_size, psBody_names]; simp only [viewAt]
     rw [viewMem_pushArgs, ps_litArgs hP.arg1 hP.arg2 hP.argp]; rfl
-  have hIv := (hIsim m stk _ _ hsim).2 hI
+  have hI₀ : I (entryState L u psDecl psBody m
+      [.ptr q1, .ptr q2, .int (TrackerTheorems.Graphs.words n), .ptr qp] [], log) :=
+    hIK _ _ _ _ _ rfl rfl (Kept.refl _) hI
+  have hIv := (simRK_iff hIK hnK hlt hsim).1 hI₀
   have hview : Reach (openLTS L E) I (fun _ => False)
       (fun c => ∃ a' M', c = (.stmt .null .stop a' [] M', log) ∧ a'.fn = psDecl ∧ a'.unit = u ∧
         ChangesOnly (viewMem (ambIds [q1, q2, qp]) m) M' [b2] ∧
@@ -520,31 +543,44 @@ theorem permset_openP {fl vo va am : Bool} {L : Linked} {E : EnvSpec} {u : Nat} 
           ((permsetModel n (TrackerTheorems.Graphs.words n) (ws.map BitVec.toNat) ps).map Int.ofNat) ∧
         MemOK M' ∧ I c)
       (viewAt (ambIds [q1, q2, qp]) (entryState L u psDecl psBody m
-        [.ptr q1, .ptr q2, .int (TrackerTheorems.Graphs.words n), .ptr qp] stk, log)) := by
+        [.ptr q1, .ptr q2, .int (TrackerTheorems.Graphs.words n), .ptr qp] [], log)) := by
     rw [e] at hIv ⊢
     exact permset_body hIK (hP.pre.view.args (memOK_viewMem hm))
       (fun a' M' hfn hu hc hKO hKt hC hok hI' => .done ⟨a', M', rfl, hfn, hu, hc, hKO, hKt, hC, hok, hI'⟩) hIv
-  -- back to the real states
+  -- back to the real states with no frames
   have hreal := reach_of_view' hU hvv (fun _ h => h) (fun c ⟨a', M', e, _⟩ => by rw [e]; trivial) hview _ hsim
+  -- and under the caller's frames
+  have hrs := reach_restack hstk (fun c ⟨_, _, h⟩ => h)
+    (fun c ⟨cv, hr, a', M', e, _⟩ => by
+      obtain ⟨⟨G, ⟨-, hst⟩, -⟩, -⟩ := hr
+      exact hst.live (by rw [e]; trivial))
+    (fun c ⟨cv, hr, _⟩ => simRK_nil hr) hreal (entryState L u psDecl psBody m
+      [.ptr q1, .ptr q2, .int (TrackerTheorems.Graphs.words n), .ptr qp] stk, log) ⟨rfl, rfl⟩
   have hb2 : b2 < m.next := by
     obtain ⟨blk, hb, -⟩ := hP.pre.live2
     exact Nat.lt_of_not_le fun hle => by rw [hm.fresh b2 hle] at hb; cases hb
-  refine (hreal.weaken (fun c ⟨cv, hr, hi⟩ => (hIsim _ _ _ _ hr).1 hi) (fun c ⟨_, _, h⟩ => h.elim)).bind ?_
-  rintro c ⟨cv, hr, a', V', rfl, hfn, hu, hc, ⟨cs, hko⟩, hKO, hC, hok, hIv'⟩
-  have hIc := (hIsim _ _ _ _ hr).1 hIv'
-  obtain ⟨c₁, t⟩ := c
+  refine (hrs.weaken (fun c ⟨c₀, hr₀, cv, hr, hi⟩ => (restackR_iff hIK hr₀
+      (let ⟨⟨_, ⟨_, hst⟩, _⟩, _⟩ := hr; hst.up stk)).2 ((simRK_iff hIK hnK hlt hr).2 hi))
+    (fun c ⟨_, _, _, _, h⟩ => h.elim)).bind ?_
+  rintro c ⟨c₀, hr₀, cv, hr, a', V', rfl, hfn, hu, hc, ⟨cs, hko⟩, hKO, hC, hok, hIv'⟩
+  have hIc₀ := (simRK_iff hIK hnK hlt hr).2 hIv'
+  obtain ⟨c₁, t⟩ := c₀
   obtain ⟨⟨K', ⟨ht, hst⟩, -⟩, hrk, -, hab, hsk⟩ := hr
-  simp only at ht hst hrk hab hsk
+  simp only at ht hst hrk hab hsk hIc₀
   subst t
   cases hst with
   | stmt hM =>
     rename_i stk' M'
     obtain rfl := hsk.2 _ rfl
+    have hIc := (restackR_iff hIK hr₀ (.inl trivial)).2 hIc₀
+    obtain ⟨c₂, t₂⟩ := c
+    obtain ⟨ht₂, e₂⟩ := hr₀
+    simp only at ht₂ e₂; subst ht₂ e₂
     have hfk : FragKeep m.next m M' := (hrk.1 M' rfl).1
     have ham : AmbMono m M' := hab M' rfl
     have hokR : MemOK M' := memOK_of_view hM hok
     refine Only.reachSame hIK only_nullStop rfl rfl hIc fun hI'' => ?_
-    exact hk .stop M' a' .void log hI'' hfn hu (by simpa [Cont.scopes, Mem.freeAll] using hokR)
+    exact hk .stop M' a' .void _ hI'' hfn hu (by simpa [Cont.scopes, Mem.freeAll] using hokR)
       (by
         simp only [Cont.scopes, Mem.freeAll]
         exact ⟨trivial, trivial, changesOnly_of_view hM hfk hc, keepsOn_of_view hM hfk ham hokR hko,
@@ -565,10 +601,6 @@ on the literal pointers the view commits no class (`ambIds_blk`), and
 theorem permset_openP_lit {fl vo va am : Bool} {L : Linked} {E : EnvSpec} {u : Nat} {I W : State × List Event → Prop}
     {K : BlockId → Prop} (hIK : IKeep I K) (hU : UnitsAt ⟨fl, vo, va, am⟩ L)
     (hvv : va = true → vo = false ∧ am = false)
-    (hInv : ∀ m args stk log, I (entryState L u psDecl psBody m args stk, log) →
-      SInvAt ⟨fl, vo, va, am⟩ L (entryState L u psDecl psBody m args stk) ∧
-        PInv ⟨fl, vo, va, am⟩ (entryState L u psDecl psBody m args stk))
-    (hIsim : ∀ M₀ stk c cv, SimRK ⟨fl, vo, va, am⟩ L M₀.next M₀ stk c cv → (I cv ↔ I c))
     {n : Nat} {ws : List (BitVec 64)} {ps : List Nat} {b1 b2 bp bl bb : BlockId}
     {cb : List BlockId} {o1 o2 : Nat} :
     OpenSpec L E I W u psDecl psBody
@@ -576,16 +608,14 @@ theorem permset_openP_lit {fl vo va am : Bool} {L : Linked} {E : EnvSpec} {u : N
           .int (TrackerTheorems.Graphs.words n), .ptr (.blk bp 0 .whole)] ∧
         PsPre L u K m n ws ps b1 b2 bp bl bb o1 o2 cb ∧
         NoEmptyLive (psM L u m (.blk b1 o1 .whole) (.blk b2 o2 .whole) (.blk bp 0 .whole) n) ∧
-        EAmbFresh (psM L u m (.blk b1 o1 .whole) (.blk b2 o2 .whole) (.blk bp 0 .whole) n) ∧
-        EAdj (psM L u m (.blk b1 o1 .whole) (.blk b2 o2 .whole) (.blk bp 0 .whole) n) ∧
-        ConsBelow (psM L u m (.blk b1 o1 .whole) (.blk b2 o2 .whole) (.blk bp 0 .whole) n)
-          (psM L u m (.blk b1 o1 .whole) (.blk b2 o2 .whole) (.blk bp 0 .whole) n).next)
+        MemOK (psM L u m (.blk b1 o1 .whole) (.blk b2 o2 .whole) (.blk bp 0 .whole) n) ∧
+        ∀ b ∈ cb, ∀ blk, m.blocks b = some blk → ∀ j b₁ b₂ i s k, blk.contents j ≠ .frag (.amb b₁ b₂ i s) k)
       (fun log _ m r log' M => r = .void ∧ log' = log ∧ ChangesOnly m M [b2] ∧ (∃ cs, KeepsOn m M [b2] cs) ∧
         KeptOutside m M b2 o2 (8 * TrackerTheorems.Graphs.words n) ∧
         CellsAt M b2 o2 8 false ((permsetModel n (TrackerTheorems.Graphs.words n) (ws.map BitVec.toNat) ps).map Int.ofNat)) :=
-  (permset_openP (q1 := .blk b1 o1 .whole) (q2 := .blk b2 o2 .whole) (qp := .blk bp 0 .whole) hIK hU hvv hInv hIsim).mono
-    (fun _ _ m ⟨h, hp, hne, hf, ha, hc⟩ =>
-      ⟨h, ⟨hp, argP_blk m b1 o1, argP_blk m b2 o2, argP_blk m bp 0, hne, hf, ha, hc⟩⟩)
+  (permset_openP (q1 := .blk b1 o1 .whole) (q2 := .blk b2 o2 .whole) (qp := .blk bp 0 .whole) hIK hU hvv).mono
+    (fun _ _ m ⟨h, hp, hne, hok, hc⟩ =>
+      ⟨h, ⟨hp, argP_blk m b1 o1, argP_blk m b2 o2, argP_blk m bp 0, hne, hok, hc⟩⟩)
     (fun _ _ _ _ _ _ _ h => h)
 
 /-! ### Fixture (b): an ambiguous `set2`, explicitly -/
@@ -644,5 +674,36 @@ theorem hcells (L : Linked) (u : Nat) :
   ps_hcells (words_fits (by decide)) arg1 arg2 (argP_blk _ _ _)
 
 end FixP
+
+/-! ### Fixture (c): a constant block holding a pointer's bytes -/
+
+namespace FixC
+
+/-- A constant block of eight bytes holding the representation of a
+literal pointer to block `1` (as `stdout`'s `FILE *` does). -/
+def blkC : Block :=
+  Mem.setBytes { FixP.blkS1 with size := 8, born := 0 } 0 (ptrFrags (.blk 1 0 .whole))
+
+/-- The memory with the constant block `0`. -/
+def mC : Mem :=
+  { Mem.empty with blocks := fun b => if b = 0 then some blkC else none, next := 2, clock := 2 }
+
+/-- The constant block does hold a pointer's fragment. -/
+theorem frag0 : blkC.contents 0 = .frag (.blk 1 0 .whole) 0 := by decide
+
+/-- **`noAmbC` holds of a constant block holding a literal pointer's
+fragments**: they are fragments of no ambiguity. -/
+theorem noAmbC : ∀ b ∈ [0], ∀ blk, mC.blocks b = some blk → ∀ j b₁ b₂ i s k,
+    blk.contents j ≠ .frag (.amb b₁ b₂ i s) k := by
+  intro b hb blk h j b₁ b₂ i s k
+  simp only [List.mem_singleton] at hb; subst hb
+  simp only [mC, reduceIte, Option.some.injEq] at h; subst h
+  simp only [blkC, Mem.setBytes, ptrFrags]
+  intro e
+  by_cases hj : j < 8
+  · simp [hj] at e
+  · simp [hj, FixP.blkS1] at e
+
+end FixC
 
 end VerifiedCC.Logic.VCG.Examples
