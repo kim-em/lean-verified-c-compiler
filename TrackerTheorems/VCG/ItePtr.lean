@@ -79,8 +79,8 @@ theorem reach_itePtr (hIK : IKeep I K) {c : Ast.Expr} {t e : Stmt} {k a stk m} {
   rw [hv] at hq'; cases hq'
   exact Only.reachSame hIK (only_iteVal htr) rfl rfl hI₁ h
 
-/-- **`if (p) t else e` over the frame** (`reach_itePtr`): the frame and
-the protected blocks' bound hold in the branch. -/
+/-- **`if (p) t else e` over the frame** (`reach_itePtr`): the branch
+gets the same frame and memory. -/
 theorem reach_vcg_itePtr {heap : Bool} {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem} {k : Cont}
     {stk : List Frame} (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {c : Ast.Expr} {t e : Stmt} {q : Ptr} {b : Bool}
     (hv : ptrVal ⟨L, A⟩ M c = some q) (htr : truth M (.ptr q) = some b) (hI : I (.stmt (.ite c t e) k A stk M, log))

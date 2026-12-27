@@ -12,47 +12,60 @@ import TrackerTheorems.VCG.IteZeroBytes
 
 `DYNALLOC1(T, name, name_sz, sz, msg)` and
 `DYNALLOC2(T, name, name_sz, sz1, sz2, msg)` (nauty 2.9.3, nauty.h:1293-1301)
-both expand to
+both expand, in the tracker's configuration (without `NAUTY_IN_MAGMA`,
+under which `ALLOCS` and `FREES` are `mem_malloc` and `mem_free`,
+nauty.h:1257), to
 
 ```c
 if (c) { if (name_sz) free(name); name_sz = eA;
          if ((name = (T *)malloc(eM)) == NULL) {alloc_error(msg);} }
 ```
 
-with `c` the test `(size_t)(sz) > name_sz` (or the product of the two
-sizes), `eA` the new size and `eM` its byte count. `dynallocS` is the
+with `c` the test `(size_t)(sz) > name_sz` (for `DYNALLOC2`,
+`(size_t)(sz1)*(sz2) > name_sz`, the product against `name_sz`), `eA` the
+new size and `eM` its byte count. `dynallocS` is the
 statement's shape, every leaf's syntax left free (casts, typedef names,
 positions, the dead `alloc_error` branch `err`). The rule takes the
 leaves' meaning as value premises:
 
 * `c` has value `1` if the old size `z` is below the new `v`, else `0`;
 * the guard `g` (`name_sz`) has value `z`;
-* `eA` has value `v` at every memory after the `free` (`DynFreeSite`);
+* `eA` has value `v` at every memory after the inner `if (name_sz)
+  free(name)`, the `free` skipped (`z = 0`) or returned (`DynFreeSite`);
 * `malloc`'s arguments have values `vsM`, converting to the byte count
   `v * w` (`w` the element size), at every memory `malloc` is called in
   (`DynMallocSite`).
 
 * `reach_vcg_dynalloc`: from the heap mode's frame (`FrB true`) at the
-  statement, every execution reaches its end, at a frame over some `m₁`,
-  in `DynPost`. If `z < v`, the old block is freed (when `z ≠ 0`),
+  statement, every execution whose calls return (`Reach.wait`: the
+  environment may idle at a call, or break its contract, `MallocW`,
+  `FreeW`) reaches its end, at a frame over some `m₁`, in `DynPost`.
+  If `z < v`, the old block is freed (when `z ≠ 0`),
   `name_sz` holds `v`, and `name` points to the start of a fresh live
   block of the environment's heap of `v * w` bytes, 16-aligned and live
   in the trace. Otherwise nothing changes. The trace grows by
   `malloc`/`free` events only (`AllocEvs`); every choice made before is
-  kept; the entry memory changes only at the statics and the freed block
-  (`KeepsOn`, given the entry memory has no block past its `next`).
-  `alloc_error` is not reached: for a positive size, `malloc`'s pointer is
-  not null (`reach_vcg_iteAllocNullStatic`).
+  kept; the entry memory's blocks change only at the statics and the
+  freed block, and its recorded comparisons grow by the null test's
+  (`KeepsOn`, given the entry memory has no block at or above its
+  `next`). `alloc_error` is not reached: the installed contract
+  (`Libc.malloc`, its memory-enough premise) returns a non-null pointer
+  for the rule's positive byte count `v * w`, below `2 ^ 64` so not
+  wrapped (`reach_vcg_iteAllocNullStatic`); C17 7.22.3.4p3 itself allows
+  `malloc` to fail.
 * `DynPost.keptK`: the protected blocks are as they were.
 * `pv_dynCond`, `abi_ulong`: the value premises for the frontend's
   shapes of `c` and of `malloc`'s argument.
-* `reach_vcg_assignStaticPtr`: `name = e;` for a pointer static and a
-  pure pointer `e` (`ptrVal_null`, `ptrVal_null0`: `NULL`).
+* `reach_vcg_assignStaticPtr`: `name = e;` for an object or `void`
+  pointer static (accessed with the `.ptr` chunk; a function pointer's is
+  `.fnPtr`) and a pure pointer `e` (`ptrVal_null`, `ptrVal_null0`:
+  `NULL`).
 * `reach_vcg_dynfree`: `DYNFREE(name, name_sz)` (`dynfreeS`), from
   `name` null, holding the startup's zero bytes, or the start of a live
-  heap block (freed), to `DynFreePost`: `name` null, `name_sz` 0, the
-  entry memory and the memory changed only at the statics and the freed
-  block, choices kept, `free`'s events only.
+  heap block (freed), to `DynFreePost` once `free` returns: `name` null,
+  `name_sz` 0, the blocks of the entry memory and of the memory changed
+  only at the statics and the freed block (the memory's `ambNext`, clock
+  and call record may change), choices kept, `free`'s events only.
 -/
 
 namespace VerifiedCC.Logic.VCG
@@ -165,8 +178,8 @@ theorem ofInt_toNat {v : Int} (h0 : 0 ≤ v) (h1 : v < 2 ^ 64) : (BitVec.ofInt 6
 
 /-- **A memory differing from `m₀` in some blocks below its `next`, each
 keeping its shape, and new constraints `cs`** is a call's effect on
-`m₀` writing those blocks (`KeepsOn`), when `m₀` has no block past its
-`next`. -/
+`m₀` writing those blocks (`KeepsOn`), when `m₀` has no block at or
+above its `next` (`Mem.Fresh`). -/
 theorem keepsOn_blocks {m₀ : Mem} {B : BlockId → Option Block} {bs : List BlockId} {cs : List PlaceCon}
     (hf : Mem.Fresh m₀) (hlt : ∀ b ∈ bs, b < m₀.next) (hold : ∀ b, b ∉ bs → B b = m₀.blocks b)
     (hsh : ∀ b ∈ bs, BlkShape (m₀.blocks b) (B b)) :
@@ -260,10 +273,12 @@ abbrev dynallocS (c g fF : Ast.Expr) (esF : Array Ast.Expr) (ftyF : FunType) (ge
     .expr (.mk (.assign (.mk (.var (.global szname none)) tZ .lvalue lZ) eA) tyA catA locA),
     .ite al err .null]) .null
 
-/-- **The memories after `if (name_sz) free(name)`**: `M` itself
-(`z = 0`), or a return of `free(name)` in unit `u` (function type
-`ftyF`, arguments `esF`) of `name`'s pointer `q`, to the start of the
-live heap block `bq` at the address `x`. -/
+/-- **The candidate memories after `if (name_sz) free(name)`**: `M`
+itself (`z = 0`, the `free` skipped), or a return of `free(name)` in
+unit `u` (function type `ftyF`, arguments `esF`) of `name`'s pointer
+`q`, to the start of the live heap block `bq` at the address `x`. They
+describe the effects only; whether the outer test lets the inner `if`
+run is not part of them. -/
 def DynFreeSite (u : Nat) (ftyF : FunType) (esF : Array Ast.Expr) (M : Mem) (bp : BlockId) (z : Int) (M₁ : Mem) :
     Prop :=
   (z = 0 ∧ M₁ = M) ∨ (z ≠ 0 ∧ ∃ q bq nq x hh, ptrCellAt M bp 0 8 = some q ∧ HeapPtr M q bq ∧
@@ -273,8 +288,10 @@ def DynFreeSite (u : Nat) (ftyF : FunType) (esF : Array Ast.Expr) (M : Mem) (bp 
 abbrev dynSzMem (M : Mem) (bsz : BlockId) (v : Int) : Mem :=
   VerifiedCC.Logic.setMem M bsz 0 ((bytesOfInt 8 v).map AByte.int)
 
-/-- **The memories `malloc` is called in**: after the free site,
-`name_sz` (block `bsz`) set to `v`. -/
+/-- **The candidate memories `malloc` is called in**: after the free
+site, and after the size store `name_sz = eA` (block `bsz` set to `v`).
+A candidate exists for any `z` and `v`; `malloc` is called in one only
+on the growing branch (`z < v`). -/
 def DynMallocSite (u : Nat) (ftyF : FunType) (esF : Array Ast.Expr) (M : Mem) (bp bsz : BlockId) (z v : Int)
     (M₂ : Mem) : Prop :=
   ∃ M₁, DynFreeSite u ftyF esF M bp z M₁ ∧ M₂ = dynSzMem M₁ bsz v
@@ -311,16 +328,14 @@ structure DynPost (m₀ M : Mem) (log : List Event) (bp bsz : BlockId) (w : Nat)
     (∀ b ∈ dynFreed z v bq, ∀ blk, M.blocks b = some blk → blk.addr ≠ some y) → Libc.mallocLive lg y = true
 
 /-- **The protected blocks are as they were**: below the entry memory's
-`next` and none of the statics or the freed block. -/
+`next` and none of the statics or the freed blocks (`dynFreed`; none
+when the statement frees nothing). -/
 theorem DynPost.keptK {m₀ M : Mem} {log : List Event} {bp bsz : BlockId} {w : Nat} {v z : Int} {bq : BlockId}
     {m₁ M' : Mem} {lg : List Event} (h : DynPost m₀ M log bp bsz w v z bq m₁ M' lg) {K : BlockId → Prop}
-    (hK : ∀ b, K b → b < m₀.next) (hle : m₀.next ≤ M.next) (hKp : ¬ K bp) (hKz : ¬ K bsz) (hKq : ¬ K bq) :
-    ∀ b, K b → M'.blocks b = M.blocks b := by
-  intro b hb
-  refine h.old b (Nat.lt_of_lt_of_le (hK b hb) hle) (fun e => hKp (e ▸ hb)) (fun e => hKz (e ▸ hb)) ?_
-  unfold dynFreed; split
-  · simp only [List.mem_singleton]; exact fun e => hKq (e ▸ hb)
-  · simp
+    (hK : ∀ b, K b → b < m₀.next) (hle : m₀.next ≤ M.next) (hKp : ¬ K bp) (hKz : ¬ K bsz)
+    (hKq : ∀ b ∈ dynFreed z v bq, ¬ K b) : ∀ b, K b → M'.blocks b = M.blocks b := fun b hb =>
+  h.old b (Nat.lt_of_lt_of_le (hK b hb) hle) (fun e => hKp (e ▸ hb)) (fun e => hKz (e ▸ hb))
+    (fun hm => hKq b hm hb)
 
 /-! ### The value premises -/
 
@@ -328,7 +343,10 @@ section
 variable {L : Linked} {A : Act} {M : Mem}
 
 /-- **`(size_t)(sz) > name_sz`**, or any unsigned 64-bit `>` of two
-integer operands: `1` if the old size `z` is below the new `v`. -/
+integer operands: `1` if the old size `z` is below the new `v`, where
+`v` and `z` are the operands' values after the frontend's conversions
+(the usual arithmetic conversions, C17 6.3.1.8, 6.5.8p3), not the
+source operands' mathematical values. -/
 theorem pv_dynCond {e r : Ast.Expr} {v z : Int} {fe : Bool} {t : QualType} {c : ValueCat} {l : SrcPos}
     (he : pureVal ⟨L, A⟩ M e = some v) (hr : pureVal ⟨L, A⟩ M r = some z) (hte : intTy e.ty = true)
     (htr : intTy r.ty = true) :
@@ -469,9 +487,9 @@ theorem dyn_tail {m₀₁ M₁ : Mem} {log₁ : List Event} (hIK : IKeep I K) (h
   refine reach_vcg_endNil hIK hI fun hI => ?_
   exact hk sp hh p q Mr cs hret (by simpa using hhp) (by simpa using hhb) hF' hpc hI
 
-/-- **`DynPost` of a growing run**, from the memory `M₁` and entry
-memory `m₀₁` after the free site (`m₀`, `M` but for the freed blocks
-`dynFreed`, each keeping its shape in the entry memory) and the trace
+/-- **`DynPost` of a growing run**, from the memory `M₁` (`M` but for
+the freed blocks `dynFreed`) and the entry memory `m₀₁` (`m₀` but for
+them, each keeping its shape) after the free site, and the trace
 `log₁` grown from `log` by `pre`, to `malloc`'s return. -/
 theorem dynPost_grow {m₀ M m₀₁ M₁ Mr : Mem} {log log₁ pre : List Event} {bq : BlockId} {w : Nat} {v z : Int}
     {hh sp : Nat} {c : ExtCall} {p : BitVec 64} {q : Ptr} {cs : List PlaceCon}
@@ -594,9 +612,9 @@ events: `free`'s call and its return at `log` (`hfree`), `malloc`'s call
 and its return of an address `MallocAddr` allows, placed as
 `MallocPlaced` says, at every trace (`hIcm`, `hIrm`), since `malloc` is
 called at `log` or after `free`'s events. No premise lets any other
-event, a lone return among them, into the trace. Every
-execution reaches the statement's end, at the frame over some `m₁`, in
-`DynPost`. -/
+event, a lone return among them, into the trace. Every execution whose
+calls return (`Reach.wait`) reaches the statement's end, at the frame
+over some `m₁`, in `DynPost`. -/
 theorem reach_vcg_dynalloc {m₀ M : Mem} {log : List Event} (hIK : IKeep I K) (hF : FrB true L m₀ A S M)
     (hrp : L.resolve A.unit name = some bp) (hrz : L.resolve A.unit szname = some bsz)
     (hdp : declVol ⟨L, A⟩ (.global name none) = false) (hdz : declVol ⟨L, A⟩ (.global szname none) = false)
@@ -750,8 +768,10 @@ section
 variable {L : Linked} {heap : Bool} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop}
   {log : List Event} {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem} {k : Cont} {stk : List Frame}
 
-/-- **`x = e;` for a pointer static `x`** of the unit (`reach_vcg_assignStatic`
-for a pointer), its block `b` below the frame's entry memory's `next`,
+/-- **`x = e;` for an object or `void` pointer static `x`** of the unit
+(`reach_vcg_assignStatic` for a pointer accessed with the `.ptr` chunk;
+not a function pointer, `.fnPtr`), its block `b` below the frame's entry
+memory's `next`,
 its cell a writable slot of 8 bytes aligned to `al`, unshared and not
 protected, `e` a pure pointer expression of pointer `q`: the frame holds
 after the store with its entry memory written too (`FrB.setMem_lt`), at
@@ -809,8 +829,9 @@ abbrev dynNullMem (M : Mem) (bp bsz : BlockId) : Mem :=
 
 /-- **What `DYNFREE` leaves**, from the entry memory `m₀`, the memory
 `M` and the trace `log` at the statement, `fr` the freed blocks (none,
-or the block `name` pointed to): the entry memory `m₁` and the memory
-`M'` change only at the statics and the freed blocks, which are dead in
+or the block `name` pointed to): the blocks of the entry memory `m₁` and
+of the memory `M'` change only at the statics and the freed blocks (the
+memory's `ambNext`, clock and call record may change), which are dead in
 both, `next` is kept, every choice is kept, the trace is kept when
 nothing is freed and grows by one `free` of the freed block's nonzero
 address otherwise, `name` holds the null pointer and `name_sz` holds 0. -/
@@ -833,17 +854,17 @@ structure DynFreePost (m₀ M : Mem) (log : List Event) (bp bsz : BlockId) (fr :
   trace : (fr = [] → lg = log) ∧
     ∀ b ∈ fr, ∃ x sp nq, lg = log ++ freeEvs x sp ∧ x ≠ 0 ∧ HeapLive M b nq x.toNat
 
-/-- **The protected blocks are as they were** (`DynPost.keptK`). -/
+/-- **The protected blocks are as they were** (`DynPost.keptK`), from
+`DynFreePost.same`: no bound on the protected blocks is needed. -/
 theorem DynFreePost.keptK {m₀ M : Mem} {log : List Event} {bp bsz : BlockId} {fr : List BlockId} {m₁ M' : Mem}
-    {lg : List Event} (h : DynFreePost m₀ M log bp bsz fr m₁ M' lg) {K : BlockId → Prop}
-    (hK : ∀ b, K b → b < m₀.next) (hle : m₀.next ≤ M.next) (hKp : ¬ K bp) (hKz : ¬ K bsz)
-    (hKf : ∀ b ∈ fr, ¬ K b) : ∀ b, K b → M'.blocks b = M.blocks b := fun b hb =>
-  h.old b (Nat.lt_of_lt_of_le (hK b hb) hle) (fun e => hKp (e ▸ hb)) (fun e => hKz (e ▸ hb))
-    (fun hm => hKf b hm hb)
+    {lg : List Event} (h : DynFreePost m₀ M log bp bsz fr m₁ M' lg) {K : BlockId → Prop} (hKp : ¬ K bp)
+    (hKz : ¬ K bsz) (hKf : ∀ b ∈ fr, ¬ K b) : ∀ b, K b → M'.blocks b = M.blocks b := fun b hb =>
+  h.same b (fun e => hKp (e ▸ hb)) (fun e => hKz (e ▸ hb)) (fun hm => hKf b hm hb)
 
-/-- **`DynFreePost`**, from the memory `M₁` and entry memory `m₀₁` after
-the free site (`m₀`, `M` but for the freed blocks `fr`, each keeping its
-shape in the entry memory), the trace `log₁` grown from `log` by `pre`. -/
+/-- **`DynFreePost`**, from the memory `M₁` (`M` but for the freed
+blocks `fr`) and the entry memory `m₀₁` (`m₀` but for them, each keeping
+its shape) after the free site, the trace `log₁` grown from `log` by
+`pre`. -/
 theorem dynFreePost_of {m₀ M m₀₁ M₁ : Mem} {log log₁ pre : List Event} {bp bsz : BlockId} {fr : List BlockId}
     (hs₀ : SameBut m₀ m₀₁) (ho₀ : ∀ b, b ∉ fr → m₀₁.blocks b = m₀.blocks b)
     (hsh₀ : ∀ b ∈ fr, BlkShape (m₀.blocks b) (m₀₁.blocks b)) (hfl : ∀ b ∈ fr, b < m₀.next ∧ b ≠ bp ∧ b ≠ bsz)
@@ -953,8 +974,10 @@ mode's frame at the statement, of memory `M` and trace `log`, `name`
 zero bytes: its read draws an identifier, `reach_vcg_iteZeroPtr`), both
 with nothing freed (`fr = []`), or the start `q` of the live heap block
 `bq` at the address `x`, live in the trace, with `free`'s premises
-(`reach_vcg_freeStmt`'s) at `M` (`fr = [bq]`). Every execution reaches
-the statement's end, at the frame over some `m₁`, in `DynFreePost`. -/
+(`reach_vcg_freeStmt`'s, its `hIc`/`hIr` among them, at `M` and
+`log`) (`fr = [bq]`). Every execution whose call returns (`Reach.wait`)
+reaches the statement's end, at the frame over some `m₁`, in
+`DynFreePost`. -/
 theorem reach_vcg_dynfree {m₀ M : Mem} {log : List Event} (hIK : IKeep I K) (hF : FrB true L m₀ A S M)
     (hrp : L.resolve A.unit name = some bp) (hrz : L.resolve A.unit szname = some bsz)
     (hdp : declVol ⟨L, A⟩ (.global name none) = false) (hdz : declVol ⟨L, A⟩ (.global szname none) = false)

@@ -25,15 +25,17 @@ if ((size_t)(n) > wp_sz)
   (`TrackerTheorems/VCG/Dynalloc.lean`), its value premises discharged
   for this unit's nodes (`pv_cond1`, `pv_asgRhs`, `argVals_malloc`,
   `abi_malloc`, `argVals_free`). From the heap mode's frame at the body's
-  start, every execution reaches the body's end, in `DynPost`: if
+  start, every execution whose calls return (`Reach.wait`) reaches the
+  body's end, in `DynPost`: if
   `n > z` (`z` the value of `wp_sz`), `wp`'s block is freed (when
   `z ≠ 0`), `wp_sz` holds `n` and `wp` points to the start of a fresh
   live block of the environment's heap of `4 * n` bytes, live in the
   trace; otherwise the memory and the trace are as they were. The calls'
   environment premises (`ExtOK`, `free`'s ABI value) are taken at the
   memories the calls happen in: `malloc`'s at each `DynMallocSite`, the
-  memory after no call (`z = 0`) or after a return of the body's own
-  `free(wp)`.
+  memory after no `free` (`z = 0`) or after a return of the body's own
+  `free(wp)`, and then the size store `wp_sz = n` (so `malloc` sees
+  `wp_sz = n`).
 * `abi_free_blk`: `free`'s ABI premise holds, nonvacuously, of a block
   pointer.
 * `if (wp)` (`reach_vcg_itePtr`, `TrackerTheorems/VCG/ItePtr.lean`):
@@ -41,12 +43,16 @@ if ((size_t)(n) > wp_sz)
   `else` branch; `wp` holding the startup's zero bytes, the `else`
   branch (`reach_vcg_iteZeroPtr`). `wp = NULL;`
   (`reach_vcg_assignStaticPtr`). `DYNFREE(wp, wp_sz)`
-  (`reach_vcg_dynfree`) with its syntactic and value premises
-  discharged. A zero-initialised cell reads as the null pointer
-  (`load_zero`). In a
-  concrete memory the ambiguity with its lower block dead is `HeapPtr`
-  and true; `HeapPtr` of a dead block has no truth value (the liveness
-  premise is needed).
+  (`reach_vcg_dynfree`) on a hand-built `dynfreeS` (no recorded
+  `DYNFREE` body), its syntactic premises and the values of `NULL` and
+  `0` discharged; `free`'s argument values and ABI value stay premises
+  (`hq`). A zero-initialised cell reads as the null pointer
+  (`load_zero`). In a concrete memory the ambiguity with its lower block
+  dead and its upper block live is `HeapPtr` and true; a `HeapPtr` with
+  every candidate absent has no truth value. (An unresolved ambiguity
+  that is `HeapPtr` of a dead upper block can still be true, through
+  `Mem.norm`'s fall-back to a live lower block, so the liveness premise
+  is about the block the truth is read of.)
 -/
 
 namespace VerifiedCC.Logic.VCG.Examples.Dyn
@@ -324,7 +330,8 @@ premises are `reach_vcg_freeStmt`'s at `M` and
 `reach_vcg_iteAllocNullStatic`'s at every memory `malloc` may be called
 in (`DynMallocSite`); `I` is kept by `free`'s and `malloc`'s own events
 (the calls' `hIc`/`hIr` premises), at any trace for `malloc`. Every
-execution reaches the body's end, in `DynPost`, the frame holding. -/
+execution whose calls return (`Reach.wait`) reaches the body's end, in
+`DynPost`, the frame holding. -/
 theorem grow_reach {m₀ M : Mem} {log : List Event} (hT : L.target = Target.x86_64_linux)
     (hu : L.units[A.unit]? = some program) (hIK : IKeep I K) (hF : FrB true L m₀ A S M)
     (hl : look S "n" = some sn) (hlay : sn.lay = .int 4 true 4) (hv : sn.v = .int n) (h0 : 0 < n) (h1 : n < 2 ^ 61)
@@ -436,8 +443,10 @@ example (hIK : IKeep I K) (hF : FrB true L m₀ A S M) (hT : L.target = Target.x
 abbrev zeroSz : Ast.Expr :=
   .mk (.conv .assign (.mk (.intConst 0) tI .rvalue (P 1 1 1)) false false []) tSz .rvalue (P 1 1 1)
 
-/-- **`DYNFREE(wp, wp_sz)`** (`reach_vcg_dynfree`), the frontend's
-nodes: its syntactic and value premises discharged, the memory's left to
+/-- **`DYNFREE(wp, wp_sz)`** (`reach_vcg_dynfree`), on a hand-built
+`dynfreeS` with `grow`'s `free` nodes (no recorded `DYNFREE` body): its
+syntactic premises and the values of `NULL` and `0` discharged; the
+memory's facts, `free`'s argument values and ABI value (`hq`) left to
 the caller. -/
 example (hIK : IKeep I K) (hF : FrB true L m₀ A S M) (hT : L.target = Target.x86_64_linux)
     (hu : L.units[A.unit]? = some program) (hres : L.resolve A.unit "wp" = some bw)
@@ -527,7 +536,8 @@ with its return (`mallocEvs`, `freeEvs`). `RetsLe` holds of a trace with
 no more returns than calls, so a lone return appended to a trace with as
 many of each breaks it. It meets every one of those premises
 (`retsLe_premises`), and not the unconditional extension the rules asked
-before (`not_retsLe_ext`). -/
+before (`not_retsLe_ext`); `grow_reach_retsLe` and `dynfree_retsLe` run
+the rules with it. -/
 
 /-- An external return. -/
 def isRet : Event → Bool
@@ -559,5 +569,97 @@ trace. -/
 theorem not_retsLe_ext (s : State) (v : Option AbiVal) (ops : List EnvOp) :
     RetsLe (s, []) ∧ ¬ RetsLe (s, [] ++ [.extRet v ops]) := by
   simp [RetsLe, isRet, isCall]
+
+/-! ### The witness through the rules
+
+`grow_reach` (an instance of `reach_vcg_dynalloc`) and
+`reach_vcg_dynfree` with `I := RetsLe`: every log premise they ask is
+supplied by `retsLe_premises` (and `IKeep` holds, `RetsLe` reading only
+the trace), so a rule asking `I` to be kept by any other event, a lone
+return among them, would not elaborate here. -/
+
+section
+variable {L : Linked} {E : EnvSpec} {W Q : State × List Event → Prop} {K : BlockId → Prop}
+  {A : Act} {S : List Scope} {k : Cont} {stk : List Frame} {bs bw bgf bgm : BlockId} {n : Int} {sn : Slot}
+
+/-- **`grow_reach` at `I := RetsLe`.** -/
+theorem grow_reach_retsLe {m₀ M : Mem} {log : List Event} (hT : L.target = Target.x86_64_linux)
+    (hu : L.units[A.unit]? = some program) (hF : FrB true L m₀ A S M)
+    (hl : look S "n" = some sn) (hlay : sn.lay = .int 4 true 4) (hv : sn.v = .int n) (h0 : 0 < n) (h1 : n < 2 ^ 61)
+    (hrs : L.resolve A.unit "wp_sz" = some bs) (hrw : L.resolve A.unit "wp" = some bw)
+    (hrf : L.resolve A.unit "free" = some bgf) (hrm : L.resolve A.unit "malloc" = some bgm)
+    (hbs : bs < m₀.next) (hbw : bw < m₀.next) (hsw : bs ≠ bw) (hcs : CellAt M bs 8 8) (hcw : CellAt M bw 8 8)
+    (hshw : ∀ blk, M.blocks bw = some blk → blk.shared = false)
+    (hshs : ∀ blk, M.blocks bs = some blk → blk.shared = false)
+    (hKs : ¬ K bs) (hKw : ¬ K bw) (hK : ∀ b, K b → b < m₀.next)
+    (hKl : ∀ b blk, K b → M.blocks b = some blk → blk.alive = true ∧ 0 < blk.size)
+    {z : Int} (hzv : cellVal M bs 8 false 8 = some z)
+    (hEf : E.contract "free" = Libc.free) (hEm : E.contract "malloc" = Libc.malloc) {bq : BlockId}
+    (hfree : z ≠ 0 → z < n → ∃ q nq x, ptrCellAt M bw 0 8 = some q ∧ HeapAt M q bq ∧ HeapLive M bq nq x.toNat ∧
+      Libc.mallocLive log x.toNat = true ∧ x ≠ 0 ∧ bq < m₀.next ∧ ¬ K bq ∧ HeapNonEmpty M ∧
+      ExtOK L E A "free" freeFty bgf #[freeArg] [.ptr q] M ∧
+      ∀ abis, ToAbiList L.target (L.comps A.unit) (L.enums A.unit) M ((argTys #[freeArg]).zip [.ptr q]) M abis →
+        abis = [.mk 64 x])
+    (hmx : ∀ M₂, DynMallocSite A.unit freeFty #[freeArg] M bw bs z n M₂ →
+      ExtOK L E A "malloc" mallocFty bgm #[mallocArg] [.int (n * 4)] M₂)
+    (hWf : ∀ c', FreeW c' → W c') (hWm : ∀ c', MallocW c' → W c')
+    (hI : RetsLe (.stmt growBody k A stk M, log))
+    (hk : ∀ m₁ M' lg, FrB true L m₁ A S M' → (∀ b, K b → b < m₁.next) → DynPost m₀ M log bw bs 4 n z bq m₁ M' lg →
+      RetsLe (.stmt .null k A stk M', lg) → Reach (openLTS L E) RetsLe W Q (.stmt .null k A stk M', lg)) :
+    Reach (openLTS L E) RetsLe W Q (.stmt growBody k A stk M, log) :=
+  grow_reach hT hu (fun _ _ _ _ _ _ _ _ h => h) hF hl hlay hv h0 h1 hrs hrw hrf hrm hbs hbw hsw hcs hcw hshw hshs
+    hKs hKw hK hKl hzv hEf hEm
+    (fun hz0 hlt => by
+      obtain ⟨q, nq, x, hpc, hq, hlv, hml, hx0, hbq, hKq, hne, hkf, habf⟩ := hfree hz0 hlt
+      exact ⟨q, nq, x, hpc, hq, hlv, hml, hx0, hbq, hKq, hne, hkf, habf,
+        fun s sp => (retsLe_premises 0 x).2.2.1 s _ sp, fun s sp => (retsLe_premises 0 x).2.2.2 s _ sp⟩)
+    hmx (retsLe_premises _ 0).1 (fun _ _ s lg sp _ p _ _ h => (retsLe_premises _ 0).2.1 s lg sp p h) hWf hWm hI hk
+
+end
+
+section
+variable {L : Linked} {E : EnvSpec} {W Q : State × List Event → Prop} {K : BlockId → Prop} {log : List Event}
+  {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem} {k : Cont} {stk : List Frame} {bw : BlockId}
+
+/-- **`reach_vcg_dynfree` at `I := RetsLe`**, on `DYNFREE(wp, wp_sz)`. -/
+theorem dynfree_retsLe (hF : FrB true L m₀ A S M) (hT : L.target = Target.x86_64_linux)
+    (hu : L.units[A.unit]? = some program) (hres : L.resolve A.unit "wp" = some bw)
+    {bs bgf : BlockId} (hrs : L.resolve A.unit "wp_sz" = some bs) (hrf : L.resolve A.unit "free" = some bgf)
+    (hbp : bw < m₀.next) (hbz : bs < m₀.next) (hpz : bw ≠ bs) (hcp : CellAt M bw 8 8) (hcz : CellAt M bs 8 8)
+    (hshp : ∀ blk, M.blocks bw = some blk → blk.shared = false)
+    (hshz : ∀ blk, M.blocks bs = some blk → blk.shared = false)
+    (hKp : ¬ K bw) (hKz : ¬ K bs) (hK : ∀ b, K b → b < m₀.next) (hEf : E.contract "free" = Libc.free)
+    {fr : List BlockId}
+    (hq : (ptrCellAt M bw 0 8 = some (.addr 0) ∧ fr = []) ∨ (cellValAt M bw 0 8 false 8 = some 0 ∧ fr = []) ∨
+      ∃ q bq nq x, fr = [bq] ∧ ptrCellAt M bw 0 8 = some q ∧ HeapPtr M q bq ∧ HeapLive M bq nq x.toNat ∧
+      Libc.mallocLive log x.toNat = true ∧ x ≠ 0 ∧ bq < m₀.next ∧ ¬ K bq ∧ HeapNonEmpty M ∧
+      argVals ⟨L, A⟩ M #[freeArg].toList = some [.ptr q] ∧ ExtOK L E A "free" freeFty bgf #[freeArg] [.ptr q] M ∧
+      ∀ abis, ToAbiList L.target (L.comps A.unit) (L.enums A.unit) M ((argTys #[freeArg]).zip [.ptr q]) M abis →
+        abis = [.mk 64 x])
+    (hWf : ∀ c', FreeW c' → W c')
+    (hI : RetsLe (.stmt (dynfreeS (P 1 1 1) false false [] tPI .rvalue (P 1 1 1) (fnD "free" freeFty (P 9 16 196))
+      #[freeArg] freeFty false tV .rvalue (P 9 20 200) "wp" tPI (P 1 1 1) nullE tPI .rvalue (P 1 1 1) "wp_sz" tSz
+      (P 1 1 1) zeroSz tUL .rvalue (P 1 1 1)) k A stk M, log))
+    (hk : ∀ m₁ M' lg, FrB true L m₁ A S M' → (∀ b, K b → b < m₁.next) →
+      DynFreePost m₀ M log bw bs fr m₁ M' lg →
+      RetsLe (.stmt .null k A stk M', lg) → Reach (openLTS L E) RetsLe W Q (.stmt .null k A stk M', lg)) :
+    Reach (openLTS L E) RetsLe W Q
+      (.stmt (dynfreeS (P 1 1 1) false false [] tPI .rvalue (P 1 1 1) (fnD "free" freeFty (P 9 16 196))
+        #[freeArg] freeFty false tV .rvalue (P 9 20 200) "wp" tPI (P 1 1 1) nullE tPI .rvalue (P 1 1 1) "wp_sz" tSz
+        (P 1 1 1) zeroSz tUL .rvalue (P 1 1 1)) k A stk M, log) :=
+  reach_vcg_dynfree (fun _ _ _ _ _ _ _ _ h => h) hF hres hrs (declVol_wp hu) (declVol_wp_sz hu) rfl (accessOf_tPI hT)
+    rfl (accessOf_tSz hT) hbp hbz hpz hcp hcz hshp hshz hKp hKz hK (fun _ => ptrVal_nullE)
+    (fun _ => by simp [pureVal, intTy, Ast.Expr.ty, intConvKind, tI, QualType.ty, QualType.quals, convInt, hT,
+      Target.isSigned, Target.intWidth, wrapU])
+    rfl (fnG_lib hrf) hEf
+    (by
+      rcases hq with h | h | ⟨q, bq, nq, x, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12⟩
+      · exact .inl h
+      · exact .inr (.inl h)
+      · exact .inr (.inr ⟨q, bq, nq, x, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12,
+          fun s sp => (retsLe_premises 0 x).2.2.1 s _ sp, fun s sp => (retsLe_premises 0 x).2.2.2 s _ sp⟩))
+    hWf hI hk
+
+end
 
 end VerifiedCC.Logic.VCG.Examples.Dyn

@@ -9,7 +9,12 @@ import TrackerTheorems.VCG.ItePtr
 /-!
 # `if (p)` on a pointer variable holding zero integer bytes
 
-A pointer object the startup zero-initialised (C17 6.7.9p10) holds
+For an object or `void` pointer accessed with the `.ptr` chunk (a
+function pointer's `.fnPtr` load decodes with `Decode.fnInts`, not
+covered here). C17 6.7.9p10 makes a pointer object with static storage
+duration and no initializer a null pointer; on the repository's x86-64
+representation the null pointer is all-zero bytes, and the startup model
+(`InitMem`) writes them as integer bytes. Such an object therefore holds
 integer bytes, not a stored pointer's fragments, so its read as a pointer
 is no `ptrVal` (`ptrCellAt` asks the fragments): the load decodes the
 bytes as an integer converted to a pointer (`Mem.Decode.ptrInts`), which
@@ -296,7 +301,9 @@ theorem only_zvar (ht : t.ty = .pointer q₀) {b : BlockId} (hb : refBlock ⟨L,
       | some _ => simp [refBlock] at hb
   exact .exprStep (not_exprConflict_one not_exprConflict_src) (by unfold PlugRed; exact .kid (i := 0) rfl .here) hred
 
-/-- The read's redex steps, in any memory where the cell holds 0. -/
+/-- The read's redex steps, in a memory with no block at address 0
+(`AddrPos`), the cell a readable non-volatile `.ptr` access holding
+0. -/
 theorem red_zload (hvol : t.quals.volatile = false) {al : Nat}
     (ha : accessOf L.target (L.enums a.unit) t = some (.ptr, al)) {b : BlockId}
     (hz : cellValAt m b 0 8 false al = some 0) (hp : AddrPos m) :
@@ -441,8 +448,9 @@ variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : 
   {a : Act} {m : Mem} {r : VarRef} {t : QualType} {l : SrcPos} {cst fe : Bool} {rp : List ConvKind} {ty : QualType}
   {cat : ValueCat} {loc : SrcPos} {k : Cont} {stk : List Frame} {q₀ : QualType}
 
-/-- **`if (p) t else e` on a non-volatile pointer variable `p` holding
-the integer 0** (module documentation): the `else` branch, in the memory
+/-- **`if (p) t else e` on a non-volatile object or `void` pointer
+variable `p` (the `.ptr` chunk) holding the integer 0** (module
+documentation): the `else` branch, in the memory
 with an identifier drawn (`Mem.bumpAmb`). -/
 theorem reach_iteZeroPtr (hIK : IKeep I K) (ht : t.ty = .pointer q₀) (hvol : t.quals.volatile = false)
     (hd : declVol ⟨L, a⟩ r = false) {al : Nat} (ha : accessOf L.target (L.enums a.unit) t = some (.ptr, al))
@@ -470,7 +478,8 @@ theorem reach_iteZeroPtr (hIK : IKeep I K) (ht : t.ty = .pointer q₀) (hvol : t
   exact Only.reachSame hIK (only_iteVal (truth_null _)) rfl rfl hI₃ h
 
 /-- **`if (p) t else e` over the heap mode's frame**, `p` a non-volatile
-pointer variable holding the integer 0 (`reach_iteZeroPtr`): the
+object or `void` pointer variable (the `.ptr` chunk) holding the integer
+0 (`reach_iteZeroPtr`): the
 `else` branch, the frame holding over the same entry memory
 (`FrB.bumpAmb`). -/
 theorem reach_vcg_iteZeroPtr {m₀ : Mem} {S : List Scope} (hIK : IKeep I K) (hF : FrB true L m₀ a S m)
