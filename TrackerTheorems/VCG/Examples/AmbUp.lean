@@ -331,8 +331,9 @@ variable {L : Linked} {heap : Bool} {E : EnvSpec} {I W Q : State × List Event �
 
 /-- **`es_ = (setword*)active + m;`, `active` an uncommitted ambiguity**
 (nauty.c:429, :442, :477; `stmts429`, `stmts442`, `stmts477`), `m = 2`: the class is
-committed to the upper block `b₂`, of at least two words, and `es_`
-holds the pointer two words into it. -/
+committed to the upper block `b₂`, of at least two words, `es_`
+holds the pointer two words into it, and every other block below `M.next` (another
+`malloc` result among them) is unchanged. -/
 theorem reach_esInit (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {x act : String} {p : EsPos} {s : Slot}
     (hl : look S x = some s) (hlay : s.lay = .ptr) (hlo : LayOK L A tSWP .ptr) {b₁ b₂ : BlockId} {j : Nat}
     {ps : PtrSub} (ha : readPtr ⟨L, A⟩ M (gl act) tStP = some (.amb b₁ b₂ j ps)) (hj : M.choiceOf j = none)
@@ -340,11 +341,14 @@ theorem reach_esInit (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {x act : Str
     (hal : blk.alive = true) (hob : blk.isObject = true) (hsz : 16 ≤ blk.size) (hK : ∀ b, K b → b < m₀.next)
     (hI : I (.stmt (.expr (esInit x act p)) k A stk M, log))
     (h : ∀ M', FrB heap L (m₀.commit (.amb b₁ b₂ j ps) true) A (upd S x (.ptr (.blk b₂ 16 ps))) M' →
+      (∀ b', b' < M.next → b' ≠ s.b → M'.blocks b' = M.blocks b') →
       M'.choiceOf j = some true → I (.stmt .null k A stk M', log) →
       Reach (openLTS L E) I W Q (.stmt .null k A stk M', log)) :
     Reach (openLTS L E) I W Q (.stmt (.expr (esInit x act p)) k A stk M, log) :=
   reach_vcg_assignAmbUp (y := 2) (sz := 8) hIK hF hl hlay hlo (pv_castAct ha) hj (v_rd hm) hb hal hob (by decide)
-    (by push_cast; omega) hK hI fun M' hF' _ _ hc hI' => h M' hF' hc hI'
+    (by push_cast; omega) hK hI fun M' hF' hko _ hc hI' => h M' hF'
+      (fun b' hb' h1 => by
+        rw [hko.blocks b' (by simpa [commit_next] using hb') (by simp [h1]), PtrTo.commit_blocks]) hc hI'
 
 /-- **The loop test `es_ > (setword*)active`** with `active` the committed
 class and `es_` at byte `o` of `b₂`: true at `o = 16` (entry, `m = 2`),

@@ -23,9 +23,10 @@ memory after the commit, then the value with the store made, in `storePtrMem` of
 * `reach_ptrCompoundAmbUpStmt`, `reach_nullForIncPtrCompoundAmbUp`: the statement `p += n;`
   and the `for` step `++i, p += n`.
 * `reach_vcg_ptrCompoundAmbUp`, `reach_vcg_nullForIncPtrCompoundAmbUp`: over the frame, for
-  a pointer slot `p`, the commit made at both its ends (`FrB.commit`), every block but the
-  slots' as in the committed memory (`KeptOut`, through `keptOut_commit`), with the class
-  committed to `b₂`.
+  a pointer slot `p`, the commit made at both its ends (`FrB.commit`), every block below
+  `M.next` other than the destination slots' as in the committed memory (`KeptOut`: by
+  `keptOut_setMem` for the statement; for the `for` step, `keptOut_commit` carries the integer
+  store's through the commit), with the class committed to `b₂`.
 * `HInv.choice_cases`: a class uncommitted in the first memory of a run related by `HInv` in
   the heap-expression simulation (`HeapSim.lean`) is uncommitted or committed to its upper
   block; a proof splits on the two,

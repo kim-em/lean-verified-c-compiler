@@ -434,8 +434,8 @@ uncommitted ambiguity `.amb b₁ b₂ j ps` and `i`'s value `y`, the offset
 (EMPTYSET's `es_ = (setword*)active + m`, the first upward arithmetic on
 a `malloc` result's uncommitted class): the frame after the commit,
 made at both its ends, with `p` holding `.blk b₂ (y * sz) ps`, every
-block but `p`'s as in the committed memory (`KeptOut`), and the class
-committed to `b₂`. -/
+block below `M.next` other than `p`'s slot as in the committed memory
+(`KeptOut`), and the class committed to `b₂`. -/
 theorem reach_vcg_assignAmbUp (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {x : String} {s : Slot}
     (hl : look S x = some s) (hlay : s.lay = .ptr) {t : QualType} {l : SrcPos} (hlo : LayOK L A t .ptr)
     {pa i : Ast.Expr} {b₁ b₂ : BlockId} {j : Nat} {ps : PtrSub}
