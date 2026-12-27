@@ -262,7 +262,7 @@ variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : 
 caller's array, below the entry `next`) and `i = 2`: `orbits[2] =
 orbits[orbits[2]] = orbits[1] = 0` is stored at byte 8, and `0 == 2` is
 false, so the `else` branch is taken, from the memory with the store. -/
-theorem reach284 (hIK : IKeep I K) (hT : L.target = .x86_64_linux) (hF : Fr L m₀ A S M)
+theorem reach284 (hIK : IKeep I K) (hF : Fr L m₀ A S M)
     (hlo : look S "orbits" = some so) (hlayo : so.lay = .ptr) (hvo : so.v = .ptr (.blk bo 0 .whole))
     (hli : look S "i" = some si) (hlayi : si.lay = .int 4 true 4) (hvi : si.v = .int 2)
     (hloo : LayOK L A tIP .ptr) (hloi : LayOK L A tI (.int 4 true 4))
@@ -299,14 +299,14 @@ line, with the positions and types the record gives; `R`'s premises (`0`,
 converted) are discharged here. -/
 theorem reach_refine {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop}
     {log : List Event} (hIK : IKeep I K) (hT : L.target = .x86_64_linux) {m₀ : Mem} {A : Act} {Sc : List Scope}
-    {M : Mem} {k : Cont} {stk : List Frame} {heap : Bool} {n : Nat} {l : Pos}
+    {M : Mem} {k : Cont} {stk : List Frame} {n : Nat} {l : Pos}
     (hn : condsAt TrackerTheorems.NautyCanon.naugraph "refine" n = [cond tSetP tSW l])
-    (hF : FrB heap L m₀ A Sc M) {s₁ s₂ sx : Slot}
+    (hF : Fr L m₀ A Sc M) {s₁ s₂ sx : Slot}
     (hl₁ : look Sc "set1" = some s₁) (hl₂ : look Sc "set2" = some s₂) (hlx : look Sc "x" = some sx)
     (hlay₁ : s₁.lay = .ptr) (hlay₂ : s₂.lay = .ptr) (hlayx : sx.lay = .int 8 false 8)
     (hlo₁ : LayOK L A tSetP .ptr) (hlox : LayOK L A tSW (.int 8 false 8))
     {b₁ o₁ b₂ o₂ : Nat} (hv₁ : s₁.v = .ptr (.blk b₁ o₁ .whole)) (hv₂ : s₂.v = .ptr (.blk b₂ o₂ .whole))
-    (hb₁ : b₁ < m₀.next ∨ HeapBlock M b₁) (hb₂ : b₂ < m₀.next) {c₁ c₂ : Int}
+    (hb₁ : b₁ < m₀.next) (hb₂ : b₂ < m₀.next) {c₁ c₂ : Int}
     (hc₁ : cellValAt M b₁ o₁ 8 false 8 = some c₁) (hc₂ : cellValAt M b₂ o₂ 8 false 8 = some c₂)
     (hadd₁ : addPtr M (.blk b₁ o₁ .whole) (incBy true 8) = some (.blk b₁ (o₁ + 8) .whole))
     (hadd₂ : addPtr M (.blk b₂ o₂ .whole) (incBy true 8) = some (.blk b₂ (o₂ + 8) .whole))
@@ -317,9 +317,8 @@ theorem reach_refine {L : Linked} {E : EnvSpec} {I W Q : State × List Event →
     (hK : ∀ b, K b → b < m₀.next) {c : Ast.Expr} {tS eS : Stmt}
     (hc : (c, tS, eS) ∈ itesAt TrackerTheorems.NautyCanon.naugraph "refine" n)
     (hI : I (.stmt (.ite c tS eS) k A stk M, log))
-    (h : ∀ M', FrB heap L m₀ A (upd (upd (upd Sc "set1" (.ptr (.blk b₁ (o₁ + 8) .whole))) "set2"
+    (h : ∀ M', Fr L m₀ A (upd (upd (upd Sc "set1" (.ptr (.blk b₁ (o₁ + 8) .whole))) "set2"
         (.ptr (.blk b₂ (o₂ + 8) .whole))) "x" (.int v)) M' →
-      KeptOut [s₁.b, s₂.b, sx.b] M M' →
       I (.stmt (if v ≠ 0 then tS else eS) k A stk M', log) →
       Reach (openLTS L E) I W Q (.stmt (if v ≠ 0 then tS else eS) k A stk M', log)) :
     Reach (openLTS L E) I W Q (.stmt (.ite c tS eS) k A stk M, log) := by
