@@ -170,25 +170,25 @@ theorem freeAll : ∀ (m : Mem) (bs : List BlockId), Kept K m (m.freeAll bs)
     · next blk hb => exact (free hb).trans (freeAll _ bs)
     · exact freeAll m bs
 
-/-- **The arguments pushed** (`pushArgs`) on a sound memory, above every
-protected block. -/
+/-- **The arguments pushed** (`pushArgs`) on a memory with no block from
+`next` on, above every protected block. -/
 theorem pushArgs {T : Target} {ps : List Param} {vs : List Val} {dt : QualType → DeclTy} (hargs : ArgsFit T ps vs) :
-    ∀ {m : Mem}, MemOK m → (∀ b, K b → b < m.next) → Kept K m (VerifiedCC.Logic.pushArgs dt m ps vs) := by
+    ∀ {m : Mem}, Mem.Fresh m → (∀ b, K b → b < m.next) → Kept K m (VerifiedCC.Logic.pushArgs dt m ps vs) := by
   induction hargs with
   | nil => intro m _ _; exact refl m
   | @int p ps x vs n sg hp _ _ ih =>
     intro m hok hK
     have hk : ¬ K m.next := fun h => Nat.lt_irrefl _ (hK _ h)
     simp only [VerifiedCC.Logic.pushArgs, pushVal, hp.var.align]
-    refine ((alloc hk (hok.fresh _ (Nat.le_refl _)) _ _ _ _ _ _).trans (storeMem (by simpa using hk) _ _)).trans
-      (ih (hok.pushCell hp.var.pos hp.var.le_eight _ x) fun b hb => ?_)
+    refine ((alloc hk (hok _ (Nat.le_refl _)) _ _ _ _ _ _).trans (storeMem (by simpa using hk) _ _)).trans
+      (ih (fresh_storeMem (fresh_alloc hok) _ _ _) fun b hb => ?_)
     rw [pushCell_next]; exact Nat.lt_succ_of_lt (hK b hb)
   | @ptr p ps q vs hp _ ih =>
     intro m hok hK
     have hk : ¬ K m.next := fun h => Nat.lt_irrefl _ (hK _ h)
     simp only [VerifiedCC.Logic.pushArgs, pushVal]
-    refine ((alloc hk (hok.fresh _ (Nat.le_refl _)) _ _ _ _ _ _).trans (setMem (by simpa using hk) _ _)).trans
-      (ih (hok.pushPtr _ q) fun b hb => ?_)
+    refine ((alloc hk (hok _ (Nat.le_refl _)) _ _ _ _ _ _).trans (setMem (by simpa using hk) _ _)).trans
+      (ih (fresh_setMem (fresh_alloc hok) _ _ _) fun b hb => ?_)
     rw [pushPtr_next]; exact Nat.lt_succ_of_lt (hK b hb)
 
 end Kept

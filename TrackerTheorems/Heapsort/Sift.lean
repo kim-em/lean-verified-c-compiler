@@ -99,7 +99,7 @@ theorem sift_tail (hL : SiftLink L u bs bh) {m : Mem} (hB : SBase m bh) {n : Nat
     · rw [pureVal_rdLocal_sameBut hS siftIAct_c (by bomega) (by bomega)]
       exact pureVal_rdI hT hA' (.inr (.inr rfl)) siftIAct_c hcC _ _
     -- `i = c;`
-    have hP₁ := (hP.setNew (.inr rfl) 0 (recBytes (a i))).heapSetW hB (swapA a i (child a i n))
+    have hP₁ := (hP.setNew (.inr rfl) 0 (recBytes (a i)) (AmbJoin.noFrag recBytes_noFrag)).heapSetW hB (swapA a i (child a i n))
     have hcC₁ : cellVal (swapMem W (M.next + 1) bh a i (child a i n)) M.next 4 true 4 =
         some ((child a i n : Nat) : Int) := by
       rw [swapMem, heapSet, cellVal_eqB (setMem_blocks_ne (by bomega)), cellVal_eqB (setMem_blocks_ne (by bomega)), hcC]
