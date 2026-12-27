@@ -71,8 +71,10 @@ null pointer constant to a pointer type (C17 6.3.2.3p3), its only steps
 `nullToPointer` of `nullToPointer` of `0`, in the frozen tree), and two
 conversions of a pointer that keep it: an identity cast (`castSameB`, the
 step `Conv.castPtr`, C17 6.5.4p5), and a pointer-to-pointer conversion
-that adds qualifiers (C17 6.3.2.3p2) or is from `void *` (6.3.2.3p1),
-the steps `Conv.ptrToPtr` and `Red.convQualImplicit`.
+that adds qualifiers (C17 6.3.2.3p2) or is from a pointer to `void`
+(the model's `fromVoidPtr`, which also takes qualified `void` and puts no
+condition on the destination; C17's rule is 6.3.2.3p1, docs/C-SEMANTICS.md
+on `Conv.ptrToPtr`), the steps `Conv.ptrToPtr` and `Red.convQualImplicit`.
 
 A pointer-to-pointer conversion justified only by the alignment of the
 pointer (6.3.2.3p7, `Conv.ptrToPtr`'s third disjunct) is not in the

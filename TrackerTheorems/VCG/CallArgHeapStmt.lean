@@ -5,16 +5,18 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import TrackerTheorems.VCG.CallArgHeap
 
 /-!
-# `f(…);` with arguments read through the heap pointer cells, any values
+# `f(…);` with integer and pointer arguments read through the heap pointer cells
 
 `CallRun.heap` (VCG/CallArgHeap.lean) fixes the arguments' values `vs`,
 so it asks them to be integers. A pointer argument read through a cell
 (naugraph.c:115, `permset(GRAPHROW(g,lab[i],M),workset,M,workperm);`)
-has a real value related to the view's only by `LeafRel`: `g`'s
-ambiguous pointer plus `0` stays the ambiguity (`Mem.PtrAdd.ambZero`) if
-its class has no choice yet, and is the upper block's start once it has
-(`Mem.norm`), so which one the call is given depends on the order the
-arguments' commits are made in.
+has a real value related to the view's only by `LeafRel`: a load of
+`g`'s stored ambiguous pointer gives the ambiguity itself, and `g`'s
+pointer plus `0` stays the ambiguity (`Mem.PtrAdd.ambZero`) while it
+still normalizes to it (its class has no choice yet and both blocks are
+live), and is the upper block's start once it does not (`Mem.norm`), so
+which one the call is given can depend on whether another evaluation
+commits the same class before the addition.
 
 Here the call's arguments are whatever the real run gives, `ws`, each
 related to the view's (`VRels E ws vsv`), and the callee's contract is
