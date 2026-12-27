@@ -144,6 +144,41 @@ theorem bfRead_of_bfWrite {m m₁ : Mem} {bf : BitFieldLayout} {b : BlockId} {o 
     rw [hbytes, intBytes_ints] at key
     simpa only [bfVal, bfValue_bfMerge bf _ x hlen] using key
 
+/-- Integer bytes expose nothing, in the only way: `ExposeFrags` of them
+leaves the memory as it is. -/
+theorem exposeFrags_ints_eq {m m' : Mem} : ∀ {xs : List (BitVec 8)}, Mem.ExposeFrags m (xs.map .int) m' → m' = m
+  | [], h => by cases h; rfl
+  | _ :: _, h => by
+    cases h with
+    | other _ h => exact exposeFrags_ints_eq h
+
+/-- **A read of the field after `Mem.BFWrite` of `x` is determined**: it
+exposes nothing and gives `.int (bfWrap bf x)` (`bfRead_of_bfWrite`),
+and no other read is possible. -/
+theorem bfRead_of_bfWrite_eq {m m₁ m' : Mem} {bf : BitFieldLayout} {b : BlockId} {o : Nat} {x : Int} {v : Val}
+    (hw : m.BFWrite bf b o x m₁) (h : m₁.BFRead bf b o m' v) : m' = m₁ ∧ v = .int (bfWrap bf x) := by
+  cases hw with
+  | mk hb he hb₁ hfill =>
+    rename_i blk m₀ blk₁ fill
+    have hlen : (fillIndet ((Mem.bfBytes blk₁ bf o).map m₀.intByte) fill).length = bfCoverLen bf := by
+      rw [length_fillIndet, List.length_map, hfill]; simp [Mem.bfBytes, Mem.getBytes]
+    have hbytes : Mem.bfBytes (Mem.setBytes blk₁ (o + bfCoverOff bf)
+        ((bfMerge bf (fillIndet ((Mem.bfBytes blk₁ bf o).map m₀.intByte) fill) x).map .int)) bf o =
+        (bfMerge bf (fillIndet ((Mem.bfBytes blk₁ bf o).map m₀.intByte) fill) x).map .int := by
+      exact Bridge.getBytes_setBytes_same (n := bfCoverLen bf) _ _
+        (by rw [List.length_map, Bridge.length_bfMerge, hlen])
+    cases h with
+    | mk hb' he' =>
+      rename_i blk'
+      simp only [Mem.update, ↓reduceIte, Option.some.injEq] at hb'
+      subst hb'
+      rw [hbytes] at he'
+      have := exposeFrags_ints_eq he'
+      subst this
+      refine ⟨rfl, ?_⟩
+      rw [hbytes, intBytes_ints]
+      simp only [bfVal, bfValue_bfMerge bf _ x hlen]
+
 /-! ### The read-back's `bfload` -/
 
 section
@@ -190,6 +225,38 @@ theorem commit_again {m m' : Mem} {q : Ptr} {s s' : Bool} (ha : m'.ambChoice = (
   | blk => rfl
   | addr => rfl
 
+/-- Two resolutions of a pointer in one memory agree on the object and
+offset (as `CStep.resolve_det`, which this file does not import). -/
+private theorem resolve_same {m : Mem} {p : Ptr} {n n' al al' : Nat} {b b' : BlockId} {o o' : Nat}
+    (h : m.Resolve p n al b o) (h' : m.Resolve p n' al' b' o') : b' = b ∧ o' = o := by
+  cases h <;> cases h' <;> exact ⟨rfl, rfl⟩
+
+/-- The memory a field's write left, from the read-back's side: the
+composite still resolves at the same object, the pointer's choice is
+committed, and the field's bytes still have no volatile bit. -/
+theorem bfreadback_facts {T : Target} {es : Array EnumInfo} {cs : Array Composite} {c i : Nat} {bty : QualType}
+    {xv fl : Bool} {bf sz w s} (hacc : bfAcc T es cs c i bty xv fl = some (bf, sz, w, s))
+    {m : C.Mem} {q : C.Ptr} {b o} (hat : C.BFAt cs m c i q bf b o)
+    (hnv : NoVolHit m b (o + C.bfCoverOff bf) (C.bfCoverLen bf)) {x m₁}
+    (hw : (m.commit q true).BFWrite bf b o x m₁) :
+    m₁.Resolve (m₁.norm q) sz 1 b o ∧ m₁.commit q true = m₁ ∧
+      NoVolHit m₁ b (o + C.bfCoverOff bf) (C.bfCoverLen bf) := by
+  obtain ⟨-, -, -, hsz, -, h0, hwd, hs, hcov⟩ := bfAcc_spec hacc
+  obtain ⟨mb, sz', k, -, -, -, hsz', hres⟩ := hat
+  rw [hsz] at hsz'; cases hsz'
+  have hpos : 0 < sz := by simp only [bfCoverLen] at hcov; omega
+  have rc := Bridge.resolve_commit hpos hres
+  cases hw with
+  | mk hb he hb₁ hfill =>
+    rename_i blk m' blk₁ fill
+    have hg := Bridge.exposeFrags_grow he
+    have hk := (Bridge.Keeps.ofGrow hg).trans (Bridge.Keeps.setBytes hb₁ (o + bfCoverOff bf)
+      ((bfMerge bf (fillIndet ((Mem.bfBytes blk₁ bf o).map m'.intByte) fill) x).map .int))
+    have hk₀ : Bridge.Keeps m (m.commit q true) := Bridge.Keeps.ofBlocks (Bridge.commit_blocks' m q true)
+    refine ⟨?_, commit_again (m := m) (s' := true) hg.amb hg.rep, noVolHit_keeps (hk₀.trans hk) hnv⟩
+    rw [Mem.norm_update_setBytes hb₁, hg.norm]
+    exact resolve_keeps hk rc
+
 /-- **The read-back's step** (`Lower.bfStoreI`, after `bfstore_sim`):
 where C wrote `x` to the field through `q` (`C.BFAt`, `Mem.BFWrite`
 after `Mem.commit`), the lowering's `bfload` of the field through `q`
@@ -202,24 +269,31 @@ theorem bfreadback_sim {T : Target} {es : Array EnumInfo} {cs : Array Composite}
     (hw : (m.commit q true).BFWrite bf b o x m₁) {X : Cfg.Ctx} {ρ : Cfg.Temps} {p : Expr .ptr}
     (hp : p.eval X ρ = some (.ptr q)) (t : Temp (.int w s)) :
     InstrStep X ρ (.bfload t p bf sz) m₁ (ρ.set ⟨_, t⟩ (.int (bfWrap bf x))) m₁ := by
-  obtain ⟨-, -, -, hsz, -, h0, hwd, hs, hcov⟩ := bfAcc_spec hacc
-  obtain ⟨mb, sz', k, -, -, -, hsz', hres⟩ := hat
-  rw [hsz] at hsz'; cases hsz'
-  have hpos : 0 < sz := by simp only [bfCoverLen] at hcov; omega
-  have rc := Bridge.resolve_commit hpos hres
-  have hr := bfRead_of_bfWrite hw
-  cases hw with
-  | mk hb he hb₁ hfill =>
-    rename_i blk m' blk₁ fill
-    have hg := Bridge.exposeFrags_grow he
-    have hk := (Bridge.Keeps.ofGrow hg).trans (Bridge.Keeps.setBytes hb₁ (o + bfCoverOff bf)
-      ((bfMerge bf (fillIndet ((Mem.bfBytes blk₁ bf o).map m'.intByte) fill) x).map .int))
-    have hk₀ : Bridge.Keeps m (m.commit q true) := Bridge.Keeps.ofBlocks (Bridge.commit_blocks' m q true)
-    have hcm := commit_again (m := m) (s' := true) (m' := m'.update b (Mem.setBytes blk₁ (o + bfCoverOff bf)
-      ((bfMerge bf (fillIndet ((Mem.bfBytes blk₁ bf o).map m'.intByte) fill) x).map .int))) hg.amb hg.rep
-    refine .bfload ⟨h0, hcov⟩ (bfValue_fits h0 hwd hs) hp ?_ (noVolHit_keeps (hk₀.trans hk) hnv) (by rw [hcm]; exact hr)
-    rw [Mem.norm_update_setBytes hb₁, hg.norm]
-    exact resolve_keeps hk rc
+  obtain ⟨-, -, -, -, -, h0, hwd, hs, hcov⟩ := bfAcc_spec hacc
+  obtain ⟨hres, hcm, hnv₁⟩ := bfreadback_facts hacc hat hnv hw
+  exact .bfload ⟨h0, hcov⟩ (bfValue_fits h0 hwd hs) hp hres hnv₁ (by rw [hcm]; exact bfRead_of_bfWrite hw)
+
+/-- **The read-back's step is the only one**: in the memory the write
+left, every step of the `bfload` sets the temporary to
+`.int (bfWrap bf x)` and leaves the memory as it is
+(`bfRead_of_bfWrite_eq`). -/
+theorem bfreadback_det {T : Target} {es : Array EnumInfo} {cs : Array Composite} {c i : Nat} {bty : QualType}
+    {xv fl : Bool} {bf sz w s} (hacc : bfAcc T es cs c i bty xv fl = some (bf, sz, w, s))
+    {m : C.Mem} {q : C.Ptr} {b o} (hat : C.BFAt cs m c i q bf b o)
+    (hnv : NoVolHit m b (o + C.bfCoverOff bf) (C.bfCoverLen bf)) {x m₁}
+    (hw : (m.commit q true).BFWrite bf b o x m₁) {X : Cfg.Ctx} {ρ : Cfg.Temps} {p : Expr .ptr}
+    (hp : p.eval X ρ = some (.ptr q)) (t : Temp (.int w s)) {ρ' m'}
+    (h : InstrStep X ρ (.bfload t p bf sz) m₁ ρ' m') :
+    ρ' = ρ.set ⟨_, t⟩ (.int (bfWrap bf x)) ∧ m' = m₁ := by
+  obtain ⟨hres, hcm, -⟩ := bfreadback_facts hacc hat hnv hw
+  cases h with
+  | bfload _ _ hp' hres' _ hrd =>
+    rw [hp] at hp'; cases hp'
+    obtain ⟨rfl, rfl⟩ := resolve_same hres hres'
+    rw [hcm] at hrd
+    obtain ⟨hm, hv⟩ := bfRead_of_bfWrite_eq hw hrd
+    subst hv
+    exact ⟨rfl, hm⟩
 
 end
 
