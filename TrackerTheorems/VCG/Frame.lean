@@ -790,6 +790,22 @@ theorem FrB.ptrVal (hF : FrB heap L m₀ A S M) {x : String} {s : Slot} (hl : lo
       some q :=
   hF.base.ptrVal hl hlay hv hlo
 
+/-- **A pointer slot's variable read as a function pointer**: `FrB.ptrVal`
+for a variable whose type's access is a function pointer's (`.fnPtr`, 8
+bytes) in place of `LayOK`'s object pointer's. -/
+theorem FrB.fnPtrVal (hF : FrB heap L m₀ A S M) {x : String} {s : Slot} (hl : look S x = some s) (hlay : s.lay = .ptr)
+    {q : Ptr} (hv : s.v = .ptr q) {t t' : QualType} (ht : ptrTy t = true)
+    (hacc : accessOf L.target (L.enums A.unit) t = some (.fnPtr, 8)) {l₁ l₂ : SrcPos} {f₁ f₂ : Bool}
+    {rp : List ConvKind} {c : ValueCat} :
+    VerifiedCC.Logic.ptrVal ⟨L, A⟩ M (.mk (.conv .lvalue (.mk (.var (.local x)) t .lvalue l₁) f₁ f₂ rp) t' c l₂) =
+      some q := by
+  obtain ⟨hs, rfl⟩ := lookL_mem hl
+  have h := hF.base.slots s (by simpa [flat] using hs)
+  have hva := h.val
+  rw [hlay] at hva; rw [hv] at hva
+  have hq : ptrCellAt M s.b 0 8 = some q := hva.1
+  simp [VerifiedCC.Logic.ptrVal, readPtr, ht, h.vol, refBlock, h.loc, hacc, hq]
+
 /-- **An assignment to an integer slot's variable**: the premises of
 `exec_assignStmt` from the slot. -/
 theorem FrB.asg (hF : FrB heap L m₀ A S M) {x : String} {s : Slot} (hl : look S x = some s) {n : Nat} {sg : Bool}

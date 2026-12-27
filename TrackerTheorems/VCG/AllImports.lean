@@ -56,6 +56,7 @@ import TrackerTheorems.VCG.Examples.ReachStore
 import TrackerTheorems.VCG.Examples.CallFrame
 import TrackerTheorems.VCG.Examples.CallFrameObj
 import TrackerTheorems.VCG.Examples.FrameTrack
+import TrackerTheorems.VCG.Examples.HeapRules
 import TrackerTheorems.VCG.Examples.StoreFold
 import TrackerTheorems.VCG.Examples.CallHeapArg
 import TrackerTheorems.VCG.Examples.HeapMode
