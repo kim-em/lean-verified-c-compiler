@@ -28,9 +28,10 @@ reads the stored value back from it.
   slot holding a composite.
 
 The heap rules take a store into a heap block named by a literal block
-pointer (`.blk b off`). A store through an ambiguous malloc result
-(`.amb`) is proved in the literal view and lifted by the simulation
-(`reach_ofView`), where its location is literal and this rule applies.
+pointer (`.blk b off`). A store through a cell holding an ambiguous
+`malloc` result (`.amb`) is `reach_vcg_assignHHeapInt`'s
+(`HeapAssign.lean`): the view-lift twin, whose location is literal in
+the view (`hview`) and whose real store commits the class.
 
 None is `@[c_stmt]`: `StoreOK`, the block's kind and `¬ K b` are the
 caller's facts.
