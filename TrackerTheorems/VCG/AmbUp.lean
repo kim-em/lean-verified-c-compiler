@@ -433,8 +433,9 @@ uncommitted ambiguity `.amb b₁ b₂ j ps` and `i`'s value `y`, the offset
 `y * sz` positive and at most one past the end of the live object `b₂`
 (EMPTYSET's `es_ = (setword*)active + m`, the first upward arithmetic on
 a `malloc` result's uncommitted class): the frame after the commit,
-made at both its ends, with `p` holding `.blk b₂ (y * sz) ps` and the
-class committed to `b₂`. -/
+made at both its ends, with `p` holding `.blk b₂ (y * sz) ps`, every
+block but `p`'s as in the committed memory (`KeptOut`), and the class
+committed to `b₂`. -/
 theorem reach_vcg_assignAmbUp (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {x : String} {s : Slot}
     (hl : look S x = some s) (hlay : s.lay = .ptr) {t : QualType} {l : SrcPos} (hlo : LayOK L A t .ptr)
     {pa i : Ast.Expr} {b₁ b₂ : BlockId} {j : Nat} {ps : PtrSub}
@@ -446,6 +447,7 @@ theorem reach_vcg_assignAmbUp (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {x 
     (hI : I (.stmt (.expr (.mk (.assign (.mk (.var (.local x)) t .lvalue l) (upR pa i sz rty rcat rloc)) ty cat loc))
       k A stk M, log))
     (h : ∀ M', FrB heap L (m₀.commit (.amb b₁ b₂ j ps) true) A (upd S x (.ptr (.blk b₂ (y * sz).toNat ps))) M' →
+      KeptOut [s.b] (M.commit (.amb b₁ b₂ j ps) true) M' →
       (∀ b, K b → b < (m₀.commit (.amb b₁ b₂ j ps) true).next) → M'.choiceOf j = some true →
       I (.stmt .null k A stk M', log) → Reach (openLTS L E) I W Q (.stmt .null k A stk M', log)) :
     Reach (openLTS L E) I W Q
@@ -460,8 +462,8 @@ theorem reach_vcg_assignAmbUp (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {x 
       ⟨b₁, b₂, j, ps, blk, rfl, hj, hb, hal, hob, hk0, hks, rfl⟩⟩
   have hc : (M.commit (.amb b₁ b₂ j ps) true).choiceOf j = some true := PtrTo.choiceOf_commit_self hj
   exact reach_assignAmbUp hIK hA (hF.notK hK hl) hI fun hI' =>
-    h _ (((hF.commit (.amb b₁ b₂ j ps) true)).storePtr hl hlay _) (by simpa [commit_next] using hK)
-      (by rw [setMem_choiceOf]; exact hc) hI'
+    h _ (((hF.commit (.amb b₁ b₂ j ps) true)).storePtr hl hlay _) (keptOut_setMem _ _ _ _)
+      (by simpa [commit_next] using hK) (by rw [setMem_choiceOf]; exact hc) hI'
 
 /-- **`p = pa + i;` for a static pointer variable** `p` of the unit
 (`.global sym none`), its block `b` below the entry memory's `next`

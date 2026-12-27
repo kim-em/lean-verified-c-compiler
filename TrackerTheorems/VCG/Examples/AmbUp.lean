@@ -344,7 +344,7 @@ theorem reach_esInit (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {x act : Str
       Reach (openLTS L E) I W Q (.stmt .null k A stk M', log)) :
     Reach (openLTS L E) I W Q (.stmt (.expr (esInit x act p)) k A stk M, log) :=
   reach_vcg_assignAmbUp (y := 2) (sz := 8) hIK hF hl hlay hlo (pv_castAct ha) hj (v_rd hm) hb hal hob (by decide)
-    (by push_cast; omega) hK hI fun M' hF' _ hc hI' => h M' hF' hc hI'
+    (by push_cast; omega) hK hI fun M' hF' _ _ hc hI' => h M' hF' hc hI'
 
 /-- **The loop test `es_ > (setword*)active`** with `active` the committed
 class and `es_` at byte `o` of `b₂`: true at `o = 16` (entry, `m = 2`),
