@@ -74,6 +74,7 @@ import TrackerTheorems.VCG.Examples.HeapAct
 import TrackerTheorems.VCG.Examples.CallFrame
 import TrackerTheorems.VCG.Examples.CallFrameObj
 import TrackerTheorems.VCG.Examples.FrameTrack
+import TrackerTheorems.VCG.Examples.KeptNext
 import TrackerTheorems.VCG.Examples.HeapRules
 import TrackerTheorems.VCG.Examples.LibcStmt
 import TrackerTheorems.VCG.Examples.FrameTrackFree
