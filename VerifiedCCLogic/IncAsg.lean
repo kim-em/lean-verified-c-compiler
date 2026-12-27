@@ -574,7 +574,7 @@ theorem IAS.PtrOK.inert_ptrAdd (hS : S.PtrOK L a m) {M : Mem} (hsh : shapeOf M S
     obtain ⟨f₂, rfl, hf₂⟩ := hI (hd kI (by simp))
     have hc := not_conflict_avoid hf₁ (fun t ht => htO t (by simpa [RExpr.touched] using ht)) hf₂
     refine ⟨_, _, .ptrAdd (p' := S.q) (noConflict_pair hc.1 hc.2) ?_⟩
-    simpa [Mem.norm] using ptrAdd_of_addPtr ((hce S.bo).trans (.of_eq hsh)) hS.add
+    simpa [Mem.norm] using ptrAdd_of_addPtr ((hce.1 S.bo).trans (.of_eq hsh)) hS.add
   exact {
     notBuiltin := rfl
     notCall := by intros; simp

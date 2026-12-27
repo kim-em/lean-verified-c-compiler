@@ -646,7 +646,7 @@ theorem neE_val {L : Linked} {a : Act} {m : Mem} (hT : L.target = Target.x86_64_
     condVal ⟨L, a⟩ m neE = some (if o = oe then 0 else 1) := by
   have hl : m.aliveB b = true := aliveB_iff.mpr hal
   have hne : (CmpOp.ne == CmpOp.eq) = false := rfl
-  simp only [neE, condVal, ptrRd_val hT hbp hdp hp, ptrRd_val hT hbe hde he, ptrEqVal_blk_self, hl]
+  simp only [neE, condVal, ptrRd_val hT hbp hdp hp, ptrRd_val hT hbe hde he, eqOutcome_blk_blk, ptrEqVal_blk_self, hl]
   by_cases h : o = oe <;> simp [h, hne]
 
 /-- Two pointers into different blocks that the model does not keep
@@ -794,8 +794,8 @@ theorem notOr_val {L : Linked} {a : Act} {m : Mem} (hT : L.target = Target.x86_6
   · simp [notOr, eqPQ, condVal, ptrRd_val hT hbp hdp hp, ptrRd_val hT hbq hdq hq, hl, h, heq]
   · have hr : condVal ⟨L, a⟩ m (rdU "n" tInt 51) = some n := condVal_of_pureVal (hn h)
     have hb : (o₁ == o₂) = false := by simpa using h
-    simp only [notOr, eqPQ, condVal, ptrRd_val hT hbp hdp hp, ptrRd_val hT hbq hdq hq, ptrEqVal_blk_self, hl, h, hr, heq,
-      hb]
+    simp only [notOr, eqPQ, condVal, ptrRd_val hT hbp hdp hp, ptrRd_val hT hbq hdq hq, eqOutcome_blk_blk,
+      ptrEqVal_blk_self, hl, h, hr, heq, hb]
     by_cases h' : n = 0 <;> simp [h']
 
 /-- **`return !(p == q || n);` returns 0** for equal `p` and `q`,
