@@ -800,7 +800,20 @@ class Bench:
         size["obj"] = osum
         return exe, bdir, size, ctimes, round(wall, 4)
 
+    def check_not_full(self, w, path):
+        """Refuse a run whose output file's file system is full: a
+        program's writes past ENOSPC are lost, often silently (printf's
+        errors are not checked), so its output would be judged truncated,
+        or empty, as if the program had printed that. The outputs are on
+        /dev/shm, which is 64 MiB in a Docker container (nightly.yml's
+        long job)."""
+        st = os.statvfs(path)
+        if st.f_bavail == 0:
+            raise Failure(f"{w['name']}: the file system of {path} is full "
+                          f"({st.f_blocks * st.f_frsize} bytes); its output may be truncated")
+
     def check(self, w, spec, stdout_path, record_value=True):
+        self.check_not_full(w, stdout_path)
         with open(stdout_path, "rb") as f:
             raw = f.read()
         text = raw.decode("utf-8", "replace")
@@ -867,6 +880,7 @@ class Bench:
             wall, _, _, rc = run_timed(self.argv(exe, ref["args"]), out, err, bdir, inp)
             if rc != 0:
                 raise Failure(f"{name}: reference run exited {rc}\n{tail(err)}")
+            self.check_not_full(w, out)
             with open(out, "rb") as f1, open(resolve(("cache", ref["file"])), "rb") as f2:
                 if f1.read() != f2.read():
                     raise Failure(f"{name}: output at {ref['args']} differs from upstream {ref['file']}")
@@ -1235,6 +1249,15 @@ def main():
             failed = True
             results["failures"][w["name"]] = str(e).splitlines()[0]
             print(f"  FAILED: {e}", file=sys.stderr, flush=True)
+        finally:
+            # Its output and standard input are checked: removed now, so
+            # the workloads' outputs do not pile up on /dev/shm (bg-fasta's
+            # alone is 25 MB; all of them, 120 MB, overflowed the 64 MiB
+            # /dev/shm of nightly.yml's container from dsum on).
+            for ext in (".out", ".in"):
+                f = os.path.join(b.outdir, w["name"] + ext)
+                if os.path.exists(f):
+                    os.unlink(f)
     if do_compile_time:
         try:
             results["compile_time"] = b.compile_time()
