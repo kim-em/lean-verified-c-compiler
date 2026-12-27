@@ -237,6 +237,8 @@ def addPtr (m : Mem) : Ptr → Int → Option Ptr
 
 @[simp] theorem litC_blk (m : Mem) (b off : Nat) (s : PtrSub) : litC m (.blk b off s) = .blk b off s := rfl
 
+@[simp] theorem litC_addr (m : Mem) (a : BitVec 64) : litC m (.addr a) = .addr a := rfl
+
 /-- An ambiguous pointer moves as the pointer to its upper block's start
 does, if its class is committed to that block. -/
 theorem addPtr_amb (m : Mem) (b₁ b₂ i : Nat) (s : PtrSub) (k : Int) :

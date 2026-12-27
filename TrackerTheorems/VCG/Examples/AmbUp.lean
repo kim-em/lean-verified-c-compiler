@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import TrackerTheorems.VCG.AmbUp
 import TrackerTheorems.NautyCanon.Program
 import TrackerTheorems.VCG.LeafFrag
+import TrackerTheorems.VCG.Tactic
 
 /-!
 # A `malloc` result moved up, at nauty's recorded statements
@@ -18,16 +19,21 @@ expression statements and `for` loops of `f`'s body in `P` at line `n`,
 * nauty.c:429 and :477, `EMPTYSET(active, m)` and `EMPTYSET(fixedpts, m)`:
   `es_ = (setword*)active + m` on an uncommitted ambiguity
   (`reach_vcg_assignAmbUp`); the loop test `es_ > (setword*)active`
-  against the committed one (`cv_ptrRelC`).
+  against the committed one (`cv_ptrRelAmbR`, by `c_val`), and the loop
+  entered and left on it (`reach_vcg_forC`).
 * nauty.c:488, `worktop = workspace + k` (`reach_vcg_assignAmbUpStatic`).
-* nauty.c:985, :998, :1046 (`fmptr += 2*M`) and the `then` arms at :983,
-  :996, :1044 (`fmptr -= 2*M`), `reach_vcg_ptrCompoundStatic` on a
-  committed ambiguity.
-* nauty.c:983, :996, :1044, `fmptr == worktop` (`cv_ptrEqC`).
+* nauty.c:985, :998, :1046 (`fmptr += 2*M`), `reach_vcg_ptrCompoundStatic`
+  on a committed ambiguity; the `then` arms at :983, :996, :1044
+  (`fmptr -= 2*M`), the same rule on the literal `fmptr` at `worktop`.
+* nauty.c:983, :996, :1044, `fmptr == worktop` (`cv_ptrEqAmbL`, by `c_val`).
 * the call arguments `fmptr + M` (nauty.c:984, :997, :1045) and
   `fmptr - M` (nauty.c:686, :820, :844).
 * Negative fixtures: an uncommitted ambiguity, or one committed to its
-  lower block, is not moved, compared or tested by the pure layer.
+  lower block, is not moved by `addPtr`, compared relationally, or
+  compared for equality with a pointer into a block; an ambiguity
+  committed up does not move below its block's start. Its comparison
+  with null is `eqOutcome`'s: unequal by `ptrEqVal` when both candidates
+  are live and non-null, else, committed up, by its literal.
 
 The `EMPTYSET` loop is covered at its first statement and its test at
 entry and exit; its body `*--es_ = 0` on the literal `es_` is
@@ -292,8 +298,8 @@ theorem v_twoM {l₂ l₃ l₄ : SrcPos} (h : readVal ⟨L, A⟩ M (gl "m") tI =
     pureVal ⟨L, A⟩ M (twoM l₂ l₃ l₄) = some 4 := by
   simp only [pureVal, h]; rfl
 
-/-- `worksize - worksize % (2*m)` at `worksize = 100`, `m = 2`. -/
-theorem v_k488 (hw : readVal ⟨L, A⟩ M (.local "worksize") tI = some 100) (hm : readVal ⟨L, A⟩ M (gl "m") tI = some 2) :
+/-- `worksize - worksize % (2*m)` at `worksize = 101`, `m = 2`: 100. -/
+theorem v_k488 (hw : readVal ⟨L, A⟩ M (.local "worksize") tI = some 101) (hm : readVal ⟨L, A⟩ M (gl "m") tI = some 2) :
     pureVal ⟨L, A⟩ M k488 = some 100 := by
   simp only [pureVal, hw, hm]; rfl
 
@@ -330,35 +336,61 @@ theorem cv_esCond {x act : String} {p : EsPos} {s : Slot} (hF : FrB heap L m₀ 
     (hv : s.v = .ptr (.blk b₂ o ps)) (ha : readPtr ⟨L, A⟩ M (gl act) tStP = some (.amb b₁ b₂ j ps))
     (hc : M.choiceOf j = some true) (hlive : M.isLiveObject b₂) :
     condVal ⟨L, A⟩ M (esCond x act p) = some (if 0 < o then 1 else 0) := by
-  rw [cv_ptrRelC (o₁ := o) (o₂ := 0) (by simp) (hF.ptrVal hl hlay hv hlo) (pv_castAct ha) rfl (litC_amb_true hc)
-    hlive]
+  rw [cv_ptrRelAmbR (by simp) (hF.ptrVal hl hlay hv hlo) (pv_castAct ha) hc hlive]
   simp [cmpNum]
 
-example {x act : String} {p : EsPos} {s : Slot} (hF : FrB heap L m₀ A S M) (hl : look S x = some s)
-    (hlay : s.lay = .ptr) (hlo : LayOK L A tSWP .ptr) {b₁ b₂ : BlockId} {j : Nat} {ps : PtrSub}
-    (hv : s.v = .ptr (.blk b₂ 16 ps)) (ha : readPtr ⟨L, A⟩ M (gl act) tStP = some (.amb b₁ b₂ j ps))
+/-- `c_val` gives the test from the operands' values and the choice. -/
+example {x act : String} {p : EsPos} {b₁ b₂ : BlockId} {j : Nat} {ps : PtrSub}
+    (hx : ptrVal ⟨L, A⟩ M (rd (.local x) tSWP p.c₁) = some (.blk b₂ 16 ps))
+    (ha : ptrVal ⟨L, A⟩ M (castAct act p.c₂) = some (.amb b₁ b₂ j ps))
     (hc : M.choiceOf j = some true) (hlive : M.isLiveObject b₂) :
     condVal ⟨L, A⟩ M (esCond x act p) = some 1 := by
-  rw [cv_esCond hF hl hlay hlo hv ha hc hlive]; rfl
+  c_val
 
-example {x act : String} {p : EsPos} {s : Slot} (hF : FrB heap L m₀ A S M) (hl : look S x = some s)
-    (hlay : s.lay = .ptr) (hlo : LayOK L A tSWP .ptr) {b₁ b₂ : BlockId} {j : Nat} {ps : PtrSub}
-    (hv : s.v = .ptr (.blk b₂ 0 ps)) (ha : readPtr ⟨L, A⟩ M (gl act) tStP = some (.amb b₁ b₂ j ps))
+example {x act : String} {p : EsPos} {b₁ b₂ : BlockId} {j : Nat} {ps : PtrSub}
+    (hx : ptrVal ⟨L, A⟩ M (rd (.local x) tSWP p.c₁) = some (.blk b₂ 0 ps))
+    (ha : ptrVal ⟨L, A⟩ M (castAct act p.c₂) = some (.amb b₁ b₂ j ps))
     (hc : M.choiceOf j = some true) (hlive : M.isLiveObject b₂) :
     condVal ⟨L, A⟩ M (esCond x act p) = some 0 := by
-  rw [cv_esCond hF hl hlay hlo hv ha hc hlive]; rfl
+  c_val
+
+/-- **The loop entered** at `es_` 16 bytes into `b₂`, on a heap frame. -/
+example (hIK : IKeep I K) (hF : FrB true L m₀ A S M) {x act : String} {p : EsPos} {s : Slot}
+    (hl : look S x = some s) (hlay : s.lay = .ptr) (hlo : LayOK L A tSWP .ptr) {b₁ b₂ : BlockId} {j : Nat}
+    {ps : PtrSub} (hv : s.v = .ptr (.blk b₂ 16 ps)) (ha : readPtr ⟨L, A⟩ M (gl act) tStP = some (.amb b₁ b₂ j ps))
+    (hc : M.choiceOf j = some true) (hlive : M.isLiveObject b₂) (hK : ∀ b, K b → b < m₀.next)
+    (hI : I (.stmt (.for (some (esCond x act p)) none (.expr (esBody x p)) .expr) k A stk M, log))
+    (ht : ∀ cs M', FrB true L (addCons m₀ cs) A S M' →
+      I (.stmt (.expr (esBody x p)) (.loopFor (some (esCond x act p)) none (.expr (esBody x p)) .expr k) A stk M', log) →
+      Reach (openLTS L E) I W Q
+        (.stmt (.expr (esBody x p)) (.loopFor (some (esCond x act p)) none (.expr (esBody x p)) .expr k) A stk M', log)) :
+    Reach (openLTS L E) I W Q (.stmt (.for (some (esCond x act p)) none (.expr (esBody x p)) .expr) k A stk M, log) :=
+  reach_vcg_forC hIK hF (cv_esCond hF hl hlay hlo hv ha hc hlive) hK hI (fun cs M' hF' _ _ hI' => ht cs M' hF' hI')
+    fun _ _ _ _ h0 _ => absurd h0 (by decide)
+
+/-- **The loop left** at `es_` at `b₂`'s start, on a heap frame. -/
+example (hIK : IKeep I K) (hF : FrB true L m₀ A S M) {x act : String} {p : EsPos} {s : Slot}
+    (hl : look S x = some s) (hlay : s.lay = .ptr) (hlo : LayOK L A tSWP .ptr) {b₁ b₂ : BlockId} {j : Nat}
+    {ps : PtrSub} (hv : s.v = .ptr (.blk b₂ 0 ps)) (ha : readPtr ⟨L, A⟩ M (gl act) tStP = some (.amb b₁ b₂ j ps))
+    (hc : M.choiceOf j = some true) (hlive : M.isLiveObject b₂) (hK : ∀ b, K b → b < m₀.next)
+    (hI : I (.stmt (.for (some (esCond x act p)) none (.expr (esBody x p)) .expr) k A stk M, log))
+    (hf : ∀ cs M', FrB true L (addCons m₀ cs) A S M' → I (.stmt .null k A stk M', log) →
+      Reach (openLTS L E) I W Q (.stmt .null k A stk M', log)) :
+    Reach (openLTS L E) I W Q (.stmt (.for (some (esCond x act p)) none (.expr (esBody x p)) .expr) k A stk M, log) :=
+  reach_vcg_forC hIK hF (cv_esCond hF hl hlay hlo hv ha hc hlive) hK hI
+    (fun _ _ _ _ hx _ => absurd (by decide) hx) fun cs M' hF' _ _ hI' => hf cs M' hF' hI'
 
 /-! ### `worktop = workspace + k` -/
 
 /-- **`worktop = workspace + k;` on a `malloc` result not yet used**
-(nauty.c:488, `stmts488`), `worksize = 100`, `m = 2`, so `k = 100`: the
+(nauty.c:488, `stmts488`), `worksize = 101`, `m = 2`, so `k = 100`: the
 class committed, `worktop` 800 bytes into `workspace`'s block. -/
 theorem reach_w488 (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {b : BlockId}
     (hres : L.resolve A.unit "worktop" = some b) (hdv : declVol ⟨L, A⟩ (gl "worktop") = false)
     (hacc : accessOf L.target (L.enums A.unit) tStP = some (.ptr, 8)) (hs : SlotAt M b 0 8 8) (hb0 : b < m₀.next)
     (hsh : ∀ blk, M.blocks b = some blk → blk.shared = false) {b₁ b₂ : BlockId} {j : Nat} {ps : PtrSub}
     (ha : readPtr ⟨L, A⟩ M (gl "workspace") tStP = some (.amb b₁ b₂ j ps)) (hj : M.choiceOf j = none)
-    (hw : readVal ⟨L, A⟩ M (.local "worksize") tI = some 100) (hm : readVal ⟨L, A⟩ M (gl "m") tI = some 2)
+    (hw : readVal ⟨L, A⟩ M (.local "worksize") tI = some 101) (hm : readVal ⟨L, A⟩ M (gl "m") tI = some 2)
     {blk : Block} (hb : M.blocks b₂ = some blk) (hal : blk.alive = true) (hob : blk.isObject = true)
     (hsz : 800 ≤ blk.size) (hKb : ¬ K b) (hK : ∀ b, K b → b < m₀.next)
     (hI : I (.stmt (.expr w488) k A stk M, log))
@@ -397,6 +429,27 @@ theorem reach_fmUp (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {b : BlockId} 
   exact reach_vcg_ptrCompoundStatic hIK hF hres hdv rfl hacc hcl (litC_amb_true hc) hs hb0 hsh (v_twoM hm) hadd hKb hK
     hI fun hF' _ hI' => h _ hF' hI'
 
+/-- **`fmptr -= 2*M;` on the literal `fmptr` at `worktop`** (the `then`
+arms at nauty.c:983, :996, :1044; `stmts983`, …), 32 bytes into `b₂`,
+`M = 2`: `fmptr` back at `b₂`'s start. -/
+theorem reach_fmDown (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {b : BlockId} {l₁ l₂ l₃ l₄ l₅ : SrcPos}
+    (hres : L.resolve A.unit "fmptr" = some b) (hdv : declVol ⟨L, A⟩ (gl "fmptr") = false)
+    (hacc : accessOf L.target (L.enums A.unit) tStP = some (.ptr, 8)) {b₂ : BlockId} {ps : PtrSub}
+    (hcl : ptrCellAt M b 0 8 = some (.blk b₂ 32 ps)) (hs : SlotAt M b 0 8 8)
+    (hb0 : b < m₀.next) (hsh : ∀ blk, M.blocks b = some blk → blk.shared = false)
+    (hm : readVal ⟨L, A⟩ M (gl "m") tI = some 2) {blk : Block} (hb : M.blocks b₂ = some blk) (hal : blk.alive = true)
+    (hob : blk.isObject = true) (hsz : 32 ≤ blk.size) (hKb : ¬ K b) (hK : ∀ b, K b → b < m₀.next)
+    (hI : I (.stmt (.expr (fmCpd true l₁ l₂ l₃ l₄ l₅)) k A stk M, log))
+    (h : ∀ M', FrB heap L (storePtrMem m₀ b 0 (.blk b₂ 0 ps)) A S M' → I (.stmt .null k A stk M', log) →
+      Reach (openLTS L E) I W Q (.stmt .null k A stk M', log)) :
+    Reach (openLTS L E) I W Q (.stmt (.expr (fmCpd true l₁ l₂ l₃ l₄ l₅)) k A stk M, log) := by
+  have hadd : addPtr M (.blk b₂ 32 ps) (cpdBy true 4 8) =
+      some (.blk b₂ ((((32 : Nat) : Int) + cpdBy true 4 8).toNat) ps) := by
+    simp only [addPtr, hb, cpdBy]
+    rw [ite_eq_left (by refine ⟨hal, hob, hsz, ?_, ?_⟩ <;> simp <;> omega)]
+  exact reach_vcg_ptrCompoundStatic hIK hF hres hdv rfl hacc hcl rfl hs hb0 hsh (v_twoM hm) hadd hKb hK
+    hI fun hF' _ hI' => h _ hF' hI'
+
 /-- **`fmptr == worktop`** (nauty.c:983, :996, :1044; `conds983`, …) with
 `fmptr` the committed class and `worktop` at byte `o` of `b₂`: true just
 when `o = 0`. -/
@@ -404,9 +457,16 @@ theorem cv_fmEq {l₁ l₂ l₃ : SrcPos} {b₁ b₂ : BlockId} {j : Nat} {ps ps
     (hf : readPtr ⟨L, A⟩ M (gl "fmptr") tStP = some (.amb b₁ b₂ j ps))
     (hw : readPtr ⟨L, A⟩ M (gl "worktop") tStP = some (.blk b₂ o ps')) (hc : M.choiceOf j = some true)
     (hal : M.aliveB b₂ = true) :
-    condVal ⟨L, A⟩ M (fmEq l₁ l₂ l₃) = some (if o = 0 then 1 else 0) := by
-  rw [cv_ptrEqC (r := (0 == o)) (pv_rd hf) (pv_rd hw) rfl (litC_amb_true hc) rfl (by simp [hal])]
-  cases o <;> rfl
+    condVal ⟨L, A⟩ M (fmEq l₁ l₂ l₃) = some (if 0 = o then 1 else 0) :=
+  cv_ptrEqAmbL (pv_rd hf) hc (pv_rd hw) hal
+
+/-- By `c_val`: `worktop` 800 bytes on, unequal. -/
+example {l₁ l₂ l₃ : SrcPos} {b₁ b₂ : BlockId} {j : Nat} {ps ps' : PtrSub}
+    (hf : ptrVal ⟨L, A⟩ M (rd (gl "fmptr") tStP l₁) = some (.amb b₁ b₂ j ps))
+    (hw : ptrVal ⟨L, A⟩ M (rd (gl "worktop") tStP l₂) = some (.blk b₂ 800 ps')) (hc : M.choiceOf j = some true)
+    (hal : M.aliveB b₂ = true) :
+    condVal ⟨L, A⟩ M (fmEq l₁ l₂ l₃) = some 0 := by
+  c_val
 
 /-- **The argument `fmptr + M`** (nauty.c:984, :997, :1045; `args984`, …)
 with `fmptr` the committed class, `M = 2`: 16 bytes into `b₂`. -/
@@ -440,8 +500,9 @@ theorem pv_fmDown {l₁ l₂ l₃ : SrcPos} {b₂ : BlockId} {ps : PtrSub}
 
 end
 
-/-! ### Negative fixtures: no move, comparison or test on an uncommitted
-or lower-committed class -/
+/-! ### Negative fixtures: no move, relational comparison, or equality
+with a pointer into a block, on an uncommitted or lower-committed class;
+null comparisons -/
 
 section
 variable {X : Ctx} {m : Mem} {b₁ b₂ : BlockId} {j : Nat} {ps : PtrSub}
@@ -466,6 +527,37 @@ theorem ptrRelVal_amb_none (hc : m.choiceOf j ≠ some true) (o : CmpOp) (q : Op
 theorem eqOutcome_amb_none (hc : m.choiceOf j ≠ some true) (b o : Nat) (s : PtrSub) :
     eqOutcome m (.amb b₁ b₂ j ps) (.blk b o s) = none := by
   simp [eqOutcome, ptrEqVal, litC_amb_none hc]
+
+/-- An ambiguity committed up moves as its literal: not below its
+block's start. -/
+example (hc : m.choiceOf j = some true) : addPtr m (.amb b₁ b₂ j ps) (-8) = none := by
+  rw [addPtr_amb, ite_eq_left hc]
+  simp only [addPtr]
+  split
+  · rw [ite_eq_right (by omega)]
+  · rfl
+
+/-- Null: unequal by `ptrEqVal` when both candidates are live and
+non-null (`ambNonNullB`), whatever the choice; in either order. -/
+example (hn : ambNonNullB m b₁ b₂ = true) : eqOutcome m (.amb b₁ b₂ j ps) (.addr 0) = some false := by
+  simp [eqOutcome, ptrEqVal, hn]
+example (hn : ambNonNullB m b₁ b₂ = true) : eqOutcome m (.addr 0) (.amb b₁ b₂ j ps) = some false := by
+  simp [eqOutcome, ptrEqVal, hn]
+
+/-- Null, the lower candidate not live and non-null (`ambNonNullB`
+false), the class committed up: unequal by the literal; in either order. -/
+example (hn : ambNonNullB m b₁ b₂ = false) (hc : m.choiceOf j = some true) (hal : m.aliveB b₂ = true)
+    (hnn : nonNullB m b₂ 0 = true) : eqOutcome m (.amb b₁ b₂ j ps) (.addr 0) = some false := by
+  simp [eqOutcome, ptrEqVal, hn, litC_amb_true hc, hal, hnn]
+example (hn : ambNonNullB m b₁ b₂ = false) (hc : m.choiceOf j = some true) (hal : m.aliveB b₂ = true)
+    (hnn : nonNullB m b₂ 0 = true) : eqOutcome m (.addr 0) (.amb b₁ b₂ j ps) = some false := by
+  simp [eqOutcome, ptrEqVal, hn, litC_amb_true hc, hal, hnn]
+
+/-- Uncommitted, the same: no outcome. -/
+example (hn : ambNonNullB m b₁ b₂ = false) (hc : m.choiceOf j = none) :
+    eqOutcome m (.amb b₁ b₂ j ps) (.addr 0) = none := by
+  have hl : litC m (.amb b₁ b₂ j ps) = .amb b₁ b₂ j ps := litC_amb_none (by simp [hc])
+  simp [eqOutcome, hl, ptrEqVal, hn]
 
 variable {L : Linked} {A : Act} {M : Mem}
 
