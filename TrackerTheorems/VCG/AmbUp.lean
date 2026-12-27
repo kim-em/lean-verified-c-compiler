@@ -22,25 +22,31 @@ view of the address). nauty's first upward arithmetic on such a pointer,
 its class still uncommitted (after the null tests, which leave the class
 uncommitted), is `es_ = (setword*)active + m` (`EMPTYSET`) or
 `worktop = workspace + k`. The addition commits the class to `b₂`
-(`Mem.commitAdd`, `Red.ptrAdd`). `addPtr` and the relational comparisons
-take an ambiguity only once its class is committed to its upper block
-(`litC`), so the pure layer does not evaluate the right operand in the
-memory before the step. The forms here are an assignment's
+(`Mem.commitAdd`, `Red.ptrAdd`). `addPtr` takes an ambiguity only once
+its class is committed to its upper block (`litC`), so the pure layer
+does not evaluate the right operand in the memory before the step. The forms here are an assignment's
 (`ASL`) in the memory after the commit, preceded by the forms before the
 addition fires: the left operand partly evaluated in the first memory,
 the right the addition's source or its node with its operands partly
 evaluated there (`UPre`). Every later use of the pointer sees the
-committed class, which `addPtr` and the comparisons read as the literal
-`.blk b₂ 0 s`.
+committed class: `addPtr` moves it as the literal `.blk b₂ 0 s`;
+`condVal`'s relational comparisons compare the literals; `==` and `!=`
+(`eqOutcome`) use `ptrEqVal` on the pointers where it has an outcome
+(against null, when both candidates are live and non-null) and the
+literals' otherwise.
 
 * `AsgUp`: the assignment's facts; `reach_assignAmbUp` its evaluation.
 * `reach_vcg_assignAmbUp` (a pointer slot on the left),
   `reach_vcg_assignAmbUpStatic` (a static pointer variable of the unit):
   over the frame, the commit made at both its ends (`FrB.commit`).
 * `cv_ptrRelC`, `cv_ptrEqC`, `cv_ptrNeC`: the comparisons with an
-  operand a committed ambiguity, through its literal; the `c_val` rules
-  `cv_ptrRelAmbL`, …, `cv_ptrNeAmb2` take the choice itself and the other
-  operand in the same block.
+  operand a committed ambiguity, through its literal.
+* The `c_val` rules: `cv_ptrRelAmbL`, …, `cv_ptrNeAmb2` (the relational
+  and equality comparisons with the other operand into the same block,
+  or a committed ambiguity of it), taking the choice itself;
+  `cv_ptrEqNullAmbL`, …, `cv_ptrNeNullAmbR` (against null where
+  `ambNonNullB` is false, by the literal).
+* `c_side`: the literal of a committed ambiguity (`litC_amb_true`).
 -/
 
 namespace VerifiedCC.Logic.VCG
@@ -567,43 +573,45 @@ ambiguity of the same upper block. -/
 
 /-- `p == q`, `p` committed up to `bk`, `q` into `bk`. -/
 @[c_val] theorem cv_ptrEqAmbL (ha : ptrVal X m a = some (.amb b₁ bk j s₁)) (hc : m.choiceOf j = some true)
-    (hb : ptrVal X m b = some (.blk bk o₂ s₂)) (hal : m.aliveB bk = true) :
+    (hb : ptrVal X m b = some (.blk bk o₂ s₂)) (hal : m.isAlive bk) :
     condVal X m (.mk (.cmp .eq .pointer a b fe) ty cat loc) = some (if 0 = o₂ then 1 else 0) := by
-  rw [cv_ptrEqC (r := (0 == o₂)) ha hb rfl (litC_amb_true hc) rfl (by simp [hal])]
+  rw [cv_ptrEqC (r := (0 == o₂)) ha hb rfl (litC_amb_true hc) rfl (by simp [aliveB_iff.mpr hal])]
   cases o₂ <;> rfl
 
 /-- `p == q`, `p` into `bk`, `q` committed up to `bk`. -/
 @[c_val] theorem cv_ptrEqAmbR (ha : ptrVal X m a = some (.blk bk o₁ s₁)) (hb : ptrVal X m b = some (.amb b₁ bk j s₂))
-    (hc : m.choiceOf j = some true) (hal : m.aliveB bk = true) :
+    (hc : m.choiceOf j = some true) (hal : m.isAlive bk) :
     condVal X m (.mk (.cmp .eq .pointer a b fe) ty cat loc) = some (if o₁ = 0 then 1 else 0) := by
-  rw [cv_ptrEqC (r := (o₁ == 0)) ha hb rfl rfl (litC_amb_true hc) (by simp [hal])]
+  rw [cv_ptrEqC (r := (o₁ == 0)) ha hb rfl rfl (litC_amb_true hc) (by simp [aliveB_iff.mpr hal])]
   cases o₁ <;> rfl
 
 /-- `p == q`, both committed up to `bk`: equal. -/
 @[c_val] theorem cv_ptrEqAmb2 (ha : ptrVal X m a = some (.amb b₁ bk j s₁)) (hc : m.choiceOf j = some true)
-    (hb : ptrVal X m b = some (.amb b₁' bk j' s₂)) (hc' : m.choiceOf j' = some true) (hal : m.aliveB bk = true) :
+    (hb : ptrVal X m b = some (.amb b₁' bk j' s₂)) (hc' : m.choiceOf j' = some true) (hal : m.isAlive bk) :
     condVal X m (.mk (.cmp .eq .pointer a b fe) ty cat loc) = some 1 :=
-  cv_ptrEqC (r := true) ha hb rfl (litC_amb_true hc) (litC_amb_true hc') (by simp [hal])
+  cv_ptrEqC (r := true) ha hb rfl (litC_amb_true hc) (litC_amb_true hc')
+    (by simp [aliveB_iff.mpr hal])
 
 /-- `p != q`, `p` committed up to `bk`, `q` into `bk`. -/
 @[c_val] theorem cv_ptrNeAmbL (ha : ptrVal X m a = some (.amb b₁ bk j s₁)) (hc : m.choiceOf j = some true)
-    (hb : ptrVal X m b = some (.blk bk o₂ s₂)) (hal : m.aliveB bk = true) :
+    (hb : ptrVal X m b = some (.blk bk o₂ s₂)) (hal : m.isAlive bk) :
     condVal X m (.mk (.cmp .ne .pointer a b fe) ty cat loc) = some (if 0 = o₂ then 0 else 1) := by
-  rw [cv_ptrNeC (r := (0 == o₂)) ha hb rfl (litC_amb_true hc) rfl (by simp [hal])]
+  rw [cv_ptrNeC (r := (0 == o₂)) ha hb rfl (litC_amb_true hc) rfl (by simp [aliveB_iff.mpr hal])]
   cases o₂ <;> rfl
 
 /-- `p != q`, `p` into `bk`, `q` committed up to `bk`. -/
 @[c_val] theorem cv_ptrNeAmbR (ha : ptrVal X m a = some (.blk bk o₁ s₁)) (hb : ptrVal X m b = some (.amb b₁ bk j s₂))
-    (hc : m.choiceOf j = some true) (hal : m.aliveB bk = true) :
+    (hc : m.choiceOf j = some true) (hal : m.isAlive bk) :
     condVal X m (.mk (.cmp .ne .pointer a b fe) ty cat loc) = some (if o₁ = 0 then 0 else 1) := by
-  rw [cv_ptrNeC (r := (o₁ == 0)) ha hb rfl rfl (litC_amb_true hc) (by simp [hal])]
+  rw [cv_ptrNeC (r := (o₁ == 0)) ha hb rfl rfl (litC_amb_true hc) (by simp [aliveB_iff.mpr hal])]
   cases o₁ <;> rfl
 
 /-- `p != q`, both committed up to `bk`: not unequal. -/
 @[c_val] theorem cv_ptrNeAmb2 (ha : ptrVal X m a = some (.amb b₁ bk j s₁)) (hc : m.choiceOf j = some true)
-    (hb : ptrVal X m b = some (.amb b₁' bk j' s₂)) (hc' : m.choiceOf j' = some true) (hal : m.aliveB bk = true) :
+    (hb : ptrVal X m b = some (.amb b₁' bk j' s₂)) (hc' : m.choiceOf j' = some true) (hal : m.isAlive bk) :
     condVal X m (.mk (.cmp .ne .pointer a b fe) ty cat loc) = some 0 :=
-  cv_ptrNeC (r := true) ha hb rfl (litC_amb_true hc) (litC_amb_true hc') (by simp [hal])
+  cv_ptrNeC (r := true) ha hb rfl (litC_amb_true hc) (litC_amb_true hc')
+    (by simp [aliveB_iff.mpr hal])
 
 /-! Null against a committed ambiguity whose candidates are not both live
 and non-null (`ambNonNullB` false, so `ptrEqVal` has no outcome): its
@@ -611,31 +619,35 @@ literal, the upper block's start, live and non-null, is unequal. -/
 
 /-- `p == NULL`. -/
 @[c_val] theorem cv_ptrEqNullAmbL (ha : ptrVal X m a = some (.amb b₁ bk j s₁)) (hc : m.choiceOf j = some true)
-    (hb : ptrVal X m b = some (.addr 0)) (hn : ambNonNullB m b₁ bk = false) (hal : m.aliveB bk = true)
+    (hb : ptrVal X m b = some (.addr 0)) (hn : ambNonNullB m b₁ bk = false) (hal : m.isAlive bk)
     (hnn : nonNullB m bk 0 = true) :
     condVal X m (.mk (.cmp .eq .pointer a b fe) ty cat loc) = some 0 :=
-  cv_ptrEqC (r := false) ha hb (by simp [ptrEqVal, hn]) (litC_amb_true hc) rfl (by simp [ptrEqVal, hal, hnn])
+  cv_ptrEqC (r := false) ha hb (by simp [ptrEqVal, hn]) (litC_amb_true hc) rfl
+    (by simp [ptrEqVal, aliveB_iff.mpr hal, hnn])
 
 /-- `NULL == p`. -/
 @[c_val] theorem cv_ptrEqNullAmbR (ha : ptrVal X m a = some (.addr 0)) (hb : ptrVal X m b = some (.amb b₁ bk j s₂))
-    (hc : m.choiceOf j = some true) (hn : ambNonNullB m b₁ bk = false) (hal : m.aliveB bk = true)
+    (hc : m.choiceOf j = some true) (hn : ambNonNullB m b₁ bk = false) (hal : m.isAlive bk)
     (hnn : nonNullB m bk 0 = true) :
     condVal X m (.mk (.cmp .eq .pointer a b fe) ty cat loc) = some 0 :=
-  cv_ptrEqC (r := false) ha hb (by simp [ptrEqVal, hn]) rfl (litC_amb_true hc) (by simp [ptrEqVal, hal, hnn])
+  cv_ptrEqC (r := false) ha hb (by simp [ptrEqVal, hn]) rfl (litC_amb_true hc)
+    (by simp [ptrEqVal, aliveB_iff.mpr hal, hnn])
 
 /-- `p != NULL`. -/
 @[c_val] theorem cv_ptrNeNullAmbL (ha : ptrVal X m a = some (.amb b₁ bk j s₁)) (hc : m.choiceOf j = some true)
-    (hb : ptrVal X m b = some (.addr 0)) (hn : ambNonNullB m b₁ bk = false) (hal : m.aliveB bk = true)
+    (hb : ptrVal X m b = some (.addr 0)) (hn : ambNonNullB m b₁ bk = false) (hal : m.isAlive bk)
     (hnn : nonNullB m bk 0 = true) :
     condVal X m (.mk (.cmp .ne .pointer a b fe) ty cat loc) = some 1 :=
-  cv_ptrNeC (r := false) ha hb (by simp [ptrEqVal, hn]) (litC_amb_true hc) rfl (by simp [ptrEqVal, hal, hnn])
+  cv_ptrNeC (r := false) ha hb (by simp [ptrEqVal, hn]) (litC_amb_true hc) rfl
+    (by simp [ptrEqVal, aliveB_iff.mpr hal, hnn])
 
 /-- `NULL != p`. -/
 @[c_val] theorem cv_ptrNeNullAmbR (ha : ptrVal X m a = some (.addr 0)) (hb : ptrVal X m b = some (.amb b₁ bk j s₂))
-    (hc : m.choiceOf j = some true) (hn : ambNonNullB m b₁ bk = false) (hal : m.aliveB bk = true)
+    (hc : m.choiceOf j = some true) (hn : ambNonNullB m b₁ bk = false) (hal : m.isAlive bk)
     (hnn : nonNullB m bk 0 = true) :
     condVal X m (.mk (.cmp .ne .pointer a b fe) ty cat loc) = some 1 :=
-  cv_ptrNeC (r := false) ha hb (by simp [ptrEqVal, hn]) rfl (litC_amb_true hc) (by simp [ptrEqVal, hal, hnn])
+  cv_ptrNeC (r := false) ha hb (by simp [ptrEqVal, hn]) rfl (litC_amb_true hc)
+    (by simp [ptrEqVal, aliveB_iff.mpr hal, hnn])
 
 end
 

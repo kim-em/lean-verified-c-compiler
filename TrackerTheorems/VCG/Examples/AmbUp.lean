@@ -18,7 +18,8 @@ argument at zero-based index `k` of each call that is itself an
 expression statement there (not a call nested in an assignment, a
 `return` or a condition); each tie below is `rfl`.
 
-* nauty.c:429 and :477, `EMPTYSET(active, m)` and `EMPTYSET(fixedpts, m)`:
+* nauty.c:429, :442 and :477, `EMPTYSET(active, m)` (twice) and
+  `EMPTYSET(fixedpts, m)`:
   `es_ = (setword*)active + m` on an uncommitted ambiguity
   (`reach_vcg_assignAmbUp`); the loop test `es_ > (setword*)active`
   against the committed one (`cv_ptrRelAmbR`, by `c_val`), and the loop
@@ -143,7 +144,7 @@ abbrev lv (r : VarRef) (t : QualType) (l : SrcPos) : Ast.Expr := .mk (.var r) t 
 abbrev rd (r : VarRef) (t : QualType) (l : SrcPos) : Ast.Expr :=
   .mk (.conv .lvalue (lv r t l) false false []) t .rvalue l
 
-/-! #### `EMPTYSET` (nauty.c:429, :477) -/
+/-! #### `EMPTYSET` (nauty.c:429, :442, :477) -/
 
 /-- The positions of an `EMPTYSET` expansion: the first statement's
 (`i`), the test's (`c`), the body's (`b`). -/
@@ -196,6 +197,13 @@ abbrev p477 : EsPos := ⟨nc 477 25 11526, nc 477 42 11543, nc 477 53 11554, nc 
   nc 477 89 11590, nc 477 87 11588, nc 477 86 11587, nc 477 93 11594, nc 477 92 11593⟩
 
 theorem stmts429 : stmtsAt nyP "nauty" 429 = esStmts "es_" "active" p429 := by rfl
+
+/-- nauty.c:442's positions (`EMPTYSET(active, m)` on the `active_arg == NULL` path). -/
+abbrev p442 : EsPos := ⟨nc 442 33 10403, nc 442 50 10420, nc 442 59 10429, nc 442 57 10427, nc 442 37 10407,
+  nc 442 63 10433, nc 442 80 10450, nc 442 67 10437,
+  nc 442 93 10463, nc 442 91 10461, nc 442 90 10460, nc 442 97 10467, nc 442 96 10466⟩
+
+theorem stmts442 : stmtsAt nyP "nauty" 442 = esStmts "es_.0" "active" p442 := by rfl
 theorem stmts477 : stmtsAt nyP "nauty" 477 = esStmts "es_.1" "fixedpts" p477 := by rfl
 
 /-! #### `worktop = workspace + k` (nauty.c:488) -/
@@ -307,7 +315,8 @@ theorem v_k488 (hw : readVal ⟨L, A⟩ M (.local "worksize") tI = some 101) (hm
     pureVal ⟨L, A⟩ M k488 = some 100 := by
   simp only [pureVal, hw, hm]; rfl
 
-/-- At `worksize = 4` (nauty's own `defltwork`, `2*m` words), `m = 2`: 4. -/
+/-- At `worksize = 4` (nauty's own `defltwork` path sets `worksize` to
+`2*m` words, whatever the retained allocation's capacity), `m = 2`: 4. -/
 theorem v_k488d (hw : readVal ⟨L, A⟩ M (.local "worksize") tI = some 4) (hm : readVal ⟨L, A⟩ M (gl "m") tI = some 2) :
     pureVal ⟨L, A⟩ M k488 = some 4 := by
   simp only [pureVal, hw, hm]; rfl
@@ -321,7 +330,7 @@ variable {L : Linked} {heap : Bool} {E : EnvSpec} {I W Q : State × List Event �
   {log : List Event} {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem} {k : Cont} {stk : List Frame}
 
 /-- **`es_ = (setword*)active + m;`, `active` an uncommitted ambiguity**
-(nauty.c:429, :477; `stmts429`, `stmts477`), `m = 2`: the class is
+(nauty.c:429, :442, :477; `stmts429`, `stmts442`, `stmts477`), `m = 2`: the class is
 committed to the upper block `b₂`, of at least two words, and `es_`
 holds the pointer two words into it. -/
 theorem reach_esInit (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {x act : String} {p : EsPos} {s : Slot}
@@ -411,8 +420,10 @@ theorem reach_w488 (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {b : BlockId}
   reach_vcg_assignAmbUpStatic (y := 100) (sz := 8) hIK hF hres hdv rfl hacc hs hb0 hsh (pv_rd ha) hj
     (v_k488 hw hm) hb hal hob (by decide) (by push_cast; omega) hKb hK hI fun hF' _ hc hI' => h _ hF' hc hI'
 
-/-- **The same on nauty's own workspace** (`defltwork`, allocated at
-nauty.c:355 with `worksize = 2*m` words), `m = 2`, so `k = 4`: `worktop`
+/-- **The same on nauty's own workspace**, the exact-capacity case:
+`defltwork` allocated at nauty.c:355 for this call's `2*m` words (a
+block retained from an earlier, larger call would be bigger, and
+`worktop` inside it), `worksize = 2*m`, `m = 2`, so `k = 4`: `worktop`
 32 bytes into the 32-byte block, one past its end (C17 6.5.6p8). -/
 theorem reach_w488d (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {b : BlockId}
     (hres : L.resolve A.unit "worktop" = some b) (hdv : declVol ⟨L, A⟩ (gl "worktop") = false)
@@ -485,7 +496,7 @@ when `o = 0`. -/
 theorem cv_fmEq {l₁ l₂ l₃ : SrcPos} {b₁ b₂ : BlockId} {j : Nat} {ps ps' : PtrSub} {o : Nat}
     (hf : readPtr ⟨L, A⟩ M (gl "fmptr") tStP = some (.amb b₁ b₂ j ps))
     (hw : readPtr ⟨L, A⟩ M (gl "worktop") tStP = some (.blk b₂ o ps')) (hc : M.choiceOf j = some true)
-    (hal : M.aliveB b₂ = true) :
+    (hal : M.isAlive b₂) :
     condVal ⟨L, A⟩ M (fmEq l₁ l₂ l₃) = some (if 0 = o then 1 else 0) :=
   cv_ptrEqAmbL (pv_rd hf) hc (pv_rd hw) hal
 
@@ -493,7 +504,7 @@ theorem cv_fmEq {l₁ l₂ l₃ : SrcPos} {b₁ b₂ : BlockId} {j : Nat} {ps ps
 example {l₁ l₂ l₃ : SrcPos} {b₁ b₂ : BlockId} {j : Nat} {ps ps' : PtrSub}
     (hf : ptrVal ⟨L, A⟩ M (rd (gl "fmptr") tStP l₁) = some (.amb b₁ b₂ j ps))
     (hw : ptrVal ⟨L, A⟩ M (rd (gl "worktop") tStP l₂) = some (.blk b₂ 800 ps')) (hc : M.choiceOf j = some true)
-    (hal : M.aliveB b₂ = true) :
+    (hal : M.isAlive b₂) :
     condVal ⟨L, A⟩ M (fmEq l₁ l₂ l₃) = some 0 := by
   c_val
 
@@ -554,6 +565,46 @@ example (hT : L.target = Target.x86_64_linux) (hIK : IKeep I K) (hF : FrB heap L
 end
 
 section
+variable {L : Linked} {heap : Bool} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop}
+  {log : List Event} {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem} {k : Cont} {stk : List Frame}
+
+/-- **`es_ = (setword*)active + m;` by `c_vcg`** (`reach_vcg_assignAmbUp`
+through its `c_stmt` registration). -/
+example (hT : L.target = Target.x86_64_linux) (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {x act : String}
+    {p : EsPos} {s : Slot} (hl : look S x = some s) (hlay : s.lay = .ptr) (hlo : LayOK L A tSWP .ptr)
+    {b₁ b₂ : BlockId} {j : Nat} {ps : PtrSub}
+    (hq : ptrVal ⟨L, A⟩ M (castAct act p.i₂) = some (.amb b₁ b₂ j ps)) (hj : M.choiceOf j = none)
+    (hy : pureVal ⟨L, A⟩ M (rd (gl "m") tI p.i₃) = some 2) {blk : Block} (hb : M.blocks b₂ = some blk)
+    (hal : blk.alive = true) (hob : blk.isObject = true) (hsz : 16 ≤ blk.size) (hK : ∀ b, K b → b < m₀.next)
+    (hI : I (.stmt (.expr (esInit x act p)) k A stk M, log))
+    (h : ∀ M', FrB heap L (m₀.commit (.amb b₁ b₂ j ps) true) A (upd S x (.ptr (.blk b₂ 16 ps))) M' →
+      M'.choiceOf j = some true → I (.stmt .null k A stk M', log) →
+      Reach (openLTS L E) I W Q (.stmt .null k A stk M', log)) :
+    Reach (openLTS L E) I W Q (.stmt (.expr (esInit x act p)) k A stk M, log) := by
+  c_vcg
+  all_goals first | exact h _ ‹_› ‹_› ‹_› | omega
+
+/-- **`worktop = workspace + k;` by `c_vcg`** (`reach_vcg_assignAmbUpStatic`
+through its `c_stmt` registration), the 800-byte case. -/
+example (hT : L.target = Target.x86_64_linux) (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {b : BlockId}
+    (hres : L.resolve A.unit "worktop" = some b) (hdv : declVol ⟨L, A⟩ (gl "worktop") = false)
+    (hs : SlotAt M b 0 8 8) (hb0 : b < m₀.next)
+    (hsh : ∀ blk, M.blocks b = some blk → blk.shared = false) {b₁ b₂ : BlockId} {j : Nat} {ps : PtrSub}
+    (hq : ptrVal ⟨L, A⟩ M (rd (gl "workspace") tStP (nc 488 15 11791)) = some (.amb b₁ b₂ j ps))
+    (hj : M.choiceOf j = none) (hy : pureVal ⟨L, A⟩ M k488 = some 100)
+    {blk : Block} (hb : M.blocks b₂ = some blk) (hal : blk.alive = true) (hob : blk.isObject = true)
+    (hsz : 800 ≤ blk.size) (hKb : ¬ K b) (hK : ∀ b, K b → b < m₀.next)
+    (hI : I (.stmt (.expr w488) k A stk M, log))
+    (h : ∀ M', FrB heap L (storePtrMem (m₀.commit (.amb b₁ b₂ j ps) true) b 0 (.blk b₂ 800 ps)) A S M' →
+      M'.choiceOf j = some true → I (.stmt .null k A stk M', log) →
+      Reach (openLTS L E) I W Q (.stmt .null k A stk M', log)) :
+    Reach (openLTS L E) I W Q (.stmt (.expr w488) k A stk M, log) := by
+  c_vcg
+  all_goals first | exact h _ ‹_› ‹_› ‹_› | exact h _ ‹_› (by rw [VerifiedCC.Logic.setMem_choiceOf]; assumption) ‹_›
+
+end
+
+section
 variable {X : Ctx} {m : Mem} {a b : Ast.Expr} {fe : Bool} {ty : QualType} {cat : ValueCat} {loc : SrcPos}
   {b₁ b₁' bk : BlockId} {j j' : Nat} {s₁ s₂ : PtrSub}
 
@@ -566,37 +617,37 @@ example (ha : ptrVal X m a = some (.amb b₁ bk j s₁)) (hc : m.choiceOf j = so
     (hb : ptrVal X m b = some (.amb b₁' bk j' s₂)) (hc' : m.choiceOf j' = some true) (hl : m.isLiveObject bk) :
     condVal X m (.mk (.cmp .gt .pointer a b fe) ty cat loc) = some 0 := by c_val
 example (ha : ptrVal X m a = some (.blk bk 0 s₁)) (hb : ptrVal X m b = some (.amb b₁ bk j s₂))
-    (hc : m.choiceOf j = some true) (hal : m.aliveB bk = true) :
+    (hc : m.choiceOf j = some true) (hal : m.isAlive bk) :
     condVal X m (.mk (.cmp .eq .pointer a b fe) ty cat loc) = some 1 := by c_val
 example (ha : ptrVal X m a = some (.amb b₁ bk j s₁)) (hc : m.choiceOf j = some true)
-    (hb : ptrVal X m b = some (.amb b₁' bk j' s₂)) (hc' : m.choiceOf j' = some true) (hal : m.aliveB bk = true) :
+    (hb : ptrVal X m b = some (.amb b₁' bk j' s₂)) (hc' : m.choiceOf j' = some true) (hal : m.isAlive bk) :
     condVal X m (.mk (.cmp .eq .pointer a b fe) ty cat loc) = some 1 := by c_val
 example (ha : ptrVal X m a = some (.amb b₁ bk j s₁)) (hc : m.choiceOf j = some true)
-    (hb : ptrVal X m b = some (.blk bk 16 s₂)) (hal : m.aliveB bk = true) :
+    (hb : ptrVal X m b = some (.blk bk 16 s₂)) (hal : m.isAlive bk) :
     condVal X m (.mk (.cmp .ne .pointer a b fe) ty cat loc) = some 1 := by c_val
 example (ha : ptrVal X m a = some (.blk bk 0 s₁)) (hb : ptrVal X m b = some (.amb b₁ bk j s₂))
-    (hc : m.choiceOf j = some true) (hal : m.aliveB bk = true) :
+    (hc : m.choiceOf j = some true) (hal : m.isAlive bk) :
     condVal X m (.mk (.cmp .ne .pointer a b fe) ty cat loc) = some 0 := by c_val
 example (ha : ptrVal X m a = some (.amb b₁ bk j s₁)) (hc : m.choiceOf j = some true)
-    (hb : ptrVal X m b = some (.amb b₁' bk j' s₂)) (hc' : m.choiceOf j' = some true) (hal : m.aliveB bk = true) :
+    (hb : ptrVal X m b = some (.amb b₁' bk j' s₂)) (hc' : m.choiceOf j' = some true) (hal : m.isAlive bk) :
     condVal X m (.mk (.cmp .ne .pointer a b fe) ty cat loc) = some 0 := by c_val
 
 /-! Null against the committed class, `ambNonNullB` false, in both orders. -/
 
 example (ha : ptrVal X m a = some (.amb b₁ bk j s₁)) (hc : m.choiceOf j = some true)
-    (hb : ptrVal X m b = some (.addr 0)) (hn : ambNonNullB m b₁ bk = false) (hal : m.aliveB bk = true)
+    (hb : ptrVal X m b = some (.addr 0)) (hn : ambNonNullB m b₁ bk = false) (hal : m.isAlive bk)
     (hnn : nonNullB m bk 0 = true) :
     condVal X m (.mk (.cmp .eq .pointer a b fe) ty cat loc) = some 0 := by c_val
 example (ha : ptrVal X m a = some (.addr 0)) (hb : ptrVal X m b = some (.amb b₁ bk j s₂))
-    (hc : m.choiceOf j = some true) (hn : ambNonNullB m b₁ bk = false) (hal : m.aliveB bk = true)
+    (hc : m.choiceOf j = some true) (hn : ambNonNullB m b₁ bk = false) (hal : m.isAlive bk)
     (hnn : nonNullB m bk 0 = true) :
     condVal X m (.mk (.cmp .eq .pointer a b fe) ty cat loc) = some 0 := by c_val
 example (ha : ptrVal X m a = some (.amb b₁ bk j s₁)) (hc : m.choiceOf j = some true)
-    (hb : ptrVal X m b = some (.addr 0)) (hn : ambNonNullB m b₁ bk = false) (hal : m.aliveB bk = true)
+    (hb : ptrVal X m b = some (.addr 0)) (hn : ambNonNullB m b₁ bk = false) (hal : m.isAlive bk)
     (hnn : nonNullB m bk 0 = true) :
     condVal X m (.mk (.cmp .ne .pointer a b fe) ty cat loc) = some 1 := by c_val
 example (ha : ptrVal X m a = some (.addr 0)) (hb : ptrVal X m b = some (.amb b₁ bk j s₂))
-    (hc : m.choiceOf j = some true) (hn : ambNonNullB m b₁ bk = false) (hal : m.aliveB bk = true)
+    (hc : m.choiceOf j = some true) (hn : ambNonNullB m b₁ bk = false) (hal : m.isAlive bk)
     (hnn : nonNullB m bk 0 = true) :
     condVal X m (.mk (.cmp .ne .pointer a b fe) ty cat loc) = some 1 := by c_val
 

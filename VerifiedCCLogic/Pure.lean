@@ -213,7 +213,10 @@ committed to `b₂` (`choiceOf i = some true`) is `.blk b₂ 0 s`, which is
 what `Mem.norm` makes of it, and a commit of it changes nothing
 (`Mem.commit` records a choice only where there is none). Any other
 pointer is itself: an uncommitted ambiguity, or one committed to its
-lower block, stays ambiguous, and the pure layer refuses it. -/
+lower block, stays ambiguous. `addPtr` refuses it, and so do the
+relational comparisons (`condVal` applies `litC` before `ptrRelVal`);
+a load may still return it, and `==` may still compare it by
+`ptrEqVal` (`eqOutcome`). -/
 def litC (m : Mem) : Ptr → Ptr
   | p@(.amb _ b₂ i s) => if m.choiceOf i = some true then .blk b₂ 0 s else p
   | p => p
