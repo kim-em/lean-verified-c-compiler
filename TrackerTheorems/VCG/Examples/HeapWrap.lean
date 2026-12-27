@@ -204,28 +204,28 @@ allocated at or past the entry memory's `next` (a growing `DYNALLOC1`). -/
 example (hIK : IKeep I K) (hF : FrB true L m₀ A Sc M) {S : IAS} (hS : S.OK L A M) {x : String} {s : Slot}
     (hl : look Sc x = some s) (hlay : s.lay = .int S.n S.s S.al) (hbx : S.bx = s.b) (hh : HeapBlock M S.bo)
     (_hgrow : m₀.next ≤ S.bo) (hst : StoreOK (S.mS L.target M) S.bo S.bs)
-    (hbs : AmbJoin (S.mS L.target M) (BytesAmb S.bs)) (hKo : ¬ K S.bo) (hK : ∀ b, K b → b < m₀.next)
+    (hKo : ¬ K S.bo) (hK : ∀ b, K b → b < m₀.next)
     (hI : I (.stmt (.expr S.A) k A stk M, log))
     (hk : ∀ M', FrB true L (VerifiedCC.Logic.setMem m₀ S.bo S.off S.bs) A
         (upd Sc x (.int (wrapInt S.s S.n (S.wI L.target)))) M' →
       M' = VerifiedCC.Logic.setMem (S.mS L.target M) S.bo S.off S.bs →
       I (.stmt .null k A stk M', log) → Reach (openLTS L E) I W Q (.stmt .null k A stk M', log)) :
     Reach (openLTS L E) I W Q (.stmt (.expr S.A) k A stk M, log) :=
-  reach_vcg_asgIncHeap hIK hF hS hl hlay hbx hh hst hbs hKo hK hI fun hF' _ hI' => hk _ hF' rfl hI'
+  reach_vcg_asgIncHeap hIK hF hS hl hlay hbx hh hst hKo hK hI fun hF' _ hI' => hk _ hF' rfl hI'
 
 /-- `workperm[nnt++] = i;`, the element's block below the entry
 memory's `next` (a `DYNALLOC1` that keeps its block). -/
 example (hIK : IKeep I K) (hF : FrB true L m₀ A Sc M) {S : IAS} (hS : S.OK L A M) {x : String} {s : Slot}
     (hl : look Sc x = some s) (hlay : s.lay = .int S.n S.s S.al) (hbx : S.bx = s.b) (hh : HeapBlock M S.bo)
     (_hreuse : S.bo < m₀.next) (hst : StoreOK (S.mS L.target M) S.bo S.bs)
-    (hbs : AmbJoin (S.mS L.target M) (BytesAmb S.bs)) (hKo : ¬ K S.bo) (hK : ∀ b, K b → b < m₀.next)
+    (hKo : ¬ K S.bo) (hK : ∀ b, K b → b < m₀.next)
     (hI : I (.stmt (.expr S.A) k A stk M, log))
     (hk : ∀ M', FrB true L (VerifiedCC.Logic.setMem m₀ S.bo S.off S.bs) A
         (upd Sc x (.int (wrapInt S.s S.n (S.wI L.target)))) M' →
       M' = VerifiedCC.Logic.setMem (S.mS L.target M) S.bo S.off S.bs →
       I (.stmt .null k A stk M', log) → Reach (openLTS L E) I W Q (.stmt .null k A stk M', log)) :
     Reach (openLTS L E) I W Q (.stmt (.expr S.A) k A stk M, log) :=
-  reach_vcg_asgIncHeap hIK hF hS hl hlay hbx hh hst hbs hKo hK hI fun hF' _ hI' => hk _ hF' rfl hI'
+  reach_vcg_asgIncHeap hIK hF hS hl hlay hbx hh hst hKo hK hI fun hF' _ hI' => hk _ hF' rfl hI'
 
 variable {lhs rhs : Ast.Expr} {o : ArithOp} {kd : ArithKind} {ct : QualType} {tc fc : ConvKind} {b off n : Nat}
   {s : Bool} {al : Nat} {x y z : Int} {kl : IntKind} {fe : Bool} {ty : QualType} {cat : ValueCat} {loc : SrcPos}
@@ -261,26 +261,26 @@ variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : 
 memory's `next`: `es_`'s slot takes the moved pointer. -/
 example (hIK : IKeep I K) (hF : FrB true L m₀ A Sc M) {S : PAS} (hS : S.OK L A M) {x : String} {s : Slot}
     (hl : look Sc x = some s) (hlay : s.lay = .ptr) (hbx : S.bx = s.b)
-    (hq : AmbJoin M (BytesAmb (ptrFrags S.q'))) (hh : HeapBlock M S.bo) (_hgrow : m₀.next ≤ S.bo)
-    (hst : StoreOK (S.mS M) S.bo S.bs) (hbs : AmbJoin (S.mS M) (BytesAmb S.bs)) (hKo : ¬ K S.bo)
+    (hh : HeapBlock M S.bo) (_hgrow : m₀.next ≤ S.bo)
+    (hst : StoreOK (S.mS M) S.bo S.bs) (hKo : ¬ K S.bo)
     (hK : ∀ b, K b → b < m₀.next) (hI : I (.stmt (.expr S.A) k A stk M, log))
     (hk : ∀ M', FrB true L (VerifiedCC.Logic.setMem m₀ S.bo S.off S.bs) A (upd Sc x (.ptr S.q')) M' →
       M' = VerifiedCC.Logic.setMem (S.mS M) S.bo S.off S.bs →
       I (.stmt .null k A stk M', log) → Reach (openLTS L E) I W Q (.stmt .null k A stk M', log)) :
     Reach (openLTS L E) I W Q (.stmt (.expr S.A) k A stk M, log) :=
-  reach_vcg_asgPIncHeap hIK hF hS hl hlay hbx hq hh hst hbs hKo hK hI fun hF' _ hI' => hk _ hF' rfl hI'
+  reach_vcg_asgPIncHeap hIK hF hS hl hlay hbx hh hst hKo hK hI fun hF' _ hI' => hk _ hF' rfl hI'
 
 /-- `*--es_ = 0;` into a heap block below the entry memory's `next`. -/
 example (hIK : IKeep I K) (hF : FrB true L m₀ A Sc M) {S : PAS} (hS : S.OK L A M) {x : String} {s : Slot}
     (hl : look Sc x = some s) (hlay : s.lay = .ptr) (hbx : S.bx = s.b)
-    (hq : AmbJoin M (BytesAmb (ptrFrags S.q'))) (hh : HeapBlock M S.bo) (_hreuse : S.bo < m₀.next)
-    (hst : StoreOK (S.mS M) S.bo S.bs) (hbs : AmbJoin (S.mS M) (BytesAmb S.bs)) (hKo : ¬ K S.bo)
+    (hh : HeapBlock M S.bo) (_hreuse : S.bo < m₀.next)
+    (hst : StoreOK (S.mS M) S.bo S.bs) (hKo : ¬ K S.bo)
     (hK : ∀ b, K b → b < m₀.next) (hI : I (.stmt (.expr S.A) k A stk M, log))
     (hk : ∀ M', FrB true L (VerifiedCC.Logic.setMem m₀ S.bo S.off S.bs) A (upd Sc x (.ptr S.q')) M' →
       M' = VerifiedCC.Logic.setMem (S.mS M) S.bo S.off S.bs →
       I (.stmt .null k A stk M', log) → Reach (openLTS L E) I W Q (.stmt .null k A stk M', log)) :
     Reach (openLTS L E) I W Q (.stmt (.expr S.A) k A stk M, log) :=
-  reach_vcg_asgPIncHeap hIK hF hS hl hlay hbx hq hh hst hbs hKo hK hI fun hF' _ hI' => hk _ hF' rfl hI'
+  reach_vcg_asgPIncHeap hIK hF hS hl hlay hbx hh hst hKo hK hI fun hF' _ hI' => hk _ hF' rfl hI'
 
 end
 

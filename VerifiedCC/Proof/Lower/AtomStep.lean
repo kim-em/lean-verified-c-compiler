@@ -243,7 +243,7 @@ a computation type other than `_Bool`. -/
 theorem srcT_atomRMW {Y : Typed.Ctx} {F : Progress.Flags} {op k ct tc fc obj val old o ty c lc}
     (h : SrcTAt Y F (.mk (.atomicRMW (.arith op k ct tc fc false) obj val old o) ty c lc)) :
     IntConv tc ∧ IntConv fc ∧ ct.ty ≠ .int .bool := by
-  obtain ⟨fl, vo, va, am⟩ := F
+  obtain ⟨fl, vo, va, am, mem⟩ := F
   rcases h with h | h | h | h
   · have h' : Typed.node' Y ty (.atomicRMW (.arith op k ct tc fc false) obj val old o) fl va vo am = true := by
       cases fl
@@ -398,15 +398,15 @@ read-modify-write's `armw`, the conversion of its operand (a `set`) is a
 stutter: C catches its operands up (`armwOldArm`, `armwNewArm`), or, if
 the conversion has no step (an operand that is no integer), C's
 operation has none (`Step.atomicUB`). -/
-theorem exprCode_atomStep {am : Bool} {vo : Bool}
+theorem exprCode_atomStep {am mem : Bool} {vo : Bool}
     {i S K a' stk' m' e c k a stk m l t' P X n r n' tail Kx h n₀ c₀ r₀ n₀' tail₀}
     (hAt : AtomR X.E (a'.ctx us) (srcL ps) a)
-    (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X c) (hinv : InvAt ⟨fl, vo, false, am⟩ ps (.expr e c k a stk m))
+    (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X c) (hinv : InvAt ⟨fl, vo, false, am, mem⟩ ps (.expr e c k a stk m))
     (hnc : NotCall S) (hns : NoStutter S K) (hcode : (cfg S K).1 = c₀ ++ tail₀ ++ tail)
     (hf : FullRAt fl (a'.ctx us) a'.fn.sig.ret X c k r n' tail (cfg S K).2)
     (hK : IsCtx Kx) (hrs : RStar (srcL ps) a e m (Kx h) m)
     (ho : OwnAt X.E (a'.ctx us) a'.temps m fl h n₀ c₀ r₀ n₀') (hat : AtomHead h)
-    (hgh : GR (srcL ps) a h) (hth : TRAt (actY P a) ⟨fl, vo, false, am⟩ h)
+    (hgh : GR (srcL ps) a h) (hth : TRAt (actY P a) ⟨fl, vo, false, am, mem⟩ h)
     (hmc : MCtxAt X.E (a'.ctx us) a'.temps fl Kx n₀ r₀ n₀'
       (fun ρ' m' e c => MRPAt X.E (a'.ctx us) fl n r n' ρ' m' e (c ++ tail₀)))
     (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :

@@ -978,10 +978,12 @@ theorem reach_compoundH (hIK : IKeep I K) (ha : CpdH ⟨L, a⟩ M E lhs rhs o k 
   · intro r m' h
     cases h with
     | src => exact Kept.refl _
-    | node hI' => exact Kept.of_blocks hI'.blocks
-    | held hI' => exact Kept.of_blocks hI'.blocks
-    | pend hI' => exact Kept.of_blocks hI'.blocks
-    | done hI' => exact Kept.blocks_congr (setMem_blocks_congr hI'.blocks b off _) (Kept.setMem hK _ _)
+    | node hI' => exact Kept.of_blocks hI'.blocks (Nat.le_of_eq hI'.next.symm)
+    | held hI' => exact Kept.of_blocks hI'.blocks (Nat.le_of_eq hI'.next.symm)
+    | pend hI' => exact Kept.of_blocks hI'.blocks (Nat.le_of_eq hI'.next.symm)
+    | done hI' =>
+      exact Kept.blocks_congr (setMem_blocks_congr hI'.blocks b off _) (by rw [setMem_next, setMem_next, hI'.next])
+        (Kept.setMem hK _ _)
   · intro r m' h hd; exact step_CSH_exists ha h hd
   · intro r m' h hd l st hs; exact step_CSH ha h hd hc hs
   · intro r m' h hd hI'

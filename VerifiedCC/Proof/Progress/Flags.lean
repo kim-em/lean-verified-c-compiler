@@ -24,6 +24,8 @@ one positional `Bool` each, so that a further flag is one more field:
   at either value at `va = false`, and at `am = false` at `va = true`
   (`hvv : va = true → vo = false ∧ am = false`: `Typed.func` types a
   body at `atom := false` there, `UnitsAt.vlaVo`).
+* `mem`: calls returned in memory at statement position (`Typed`'s
+  `mem`, `Typed.memStmt`; C2-low-1b).
 
 `{}` is the default index, with every flag `false`. The trusted checker
 (`Frontend.Typed.checkAt`) keeps its positional flags.
@@ -41,6 +43,8 @@ structure Flags where
   va : Bool := false
   /-- Atomic operations (`Typed`'s `atom`, docs/design/ATOMICS.md, A5-3). -/
   am : Bool := false
+  /-- Calls returned in memory at statement position (`Typed`'s `mem`). -/
+  mem : Bool := false
   deriving DecidableEq, Repr, Inhabited
 
 end VerifiedCC.Proof.Progress
