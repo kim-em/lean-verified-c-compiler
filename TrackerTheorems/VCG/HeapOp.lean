@@ -11,9 +11,12 @@ import TrackerTheorems.VCG.HeapAssign
 `reach_andG` and `reach_orG` (`CallNest.lean`) run each operand under a
 wrapper (`OpReach`): the operand's tree is plugged into the operator's
 node, `w.plug (.src A)`. `OpReach.pure` gives one for an operand with a
-value in the real memory (`pureVal`), which a read through a heap pointer
-does not have when the pointer is ambiguous (`.amb`, `HeapView.lean`).
-Here an operand of the fragment (`HFrag`) reading through the pointer
+value in the real memory (`pureVal`). A read through a heap pointer can
+have none there: an indexed read through a raw ambiguous pointer
+(`.amb`, `HeapView.lean`) whose class has no choice yet, for example,
+since the addition has no pointer. The view covers the reads for which
+`pureVal` has no result. Here an operand of the fragment (`HFrag`)
+reading through the pointer
 cells `E` (`code == firstcode[level]`, `ISELEMENT(active,cell1)`) runs to
 the value the pure layer gives it in the view (`hview M E`), as
 `reach_heap_pureI` runs a whole expression, here under the wrapper.

@@ -43,8 +43,9 @@ view for `||`); `cond*_eq` specializes them to the pinned conditions.
 
 `firstcode_amb` states, on the memory, conditions under which the
 right operand of nauty.c:771 has no value there (`pureVal` is `none`:
-`firstcode`'s cell holds a raw ambiguous pointer) and has one in the
-view; its docstring lists the conditions on the cell and the array, the
+`firstcode`'s cell holds a raw ambiguous pointer whose class has no
+choice yet, so the addition `firstcode + level` has no pointer) and has
+one in the view; its docstring lists the conditions on the cell and the array, the
 theorem's other premises being that `firstcode` resolves, is not
 `volatile`, the layouts of `short` and `short *`, and that `level` and
 `code` read. It is not a claim about a particular run of nauty.
