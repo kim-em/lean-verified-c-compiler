@@ -1235,6 +1235,7 @@ private theorem MRAt.catchUp₀ (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums
   | _, _, _, _, _, _, .callVal .., hc, _, _ | _, _, _, _, _, _, .ovfTail .., hc, _, _
   | _, _, _, _, _, _, .armwOldArm .., hc, _, _ | _, _, _, _, _, _, .armwNewArm .., hc, _, _ => by simp at hc
   | _, _, _, _, _, _, .valSets hs .., hc, _, _ => by subst hc; cases hs
+  | _, _, _, _, _, _, .valBfRead .., hc, _, _ => by cases hc
   | _, _, _, _, _, _, .bfload .., hc, _, _ | _, _, _, _, _, _, .bfassign .., hc, _, _
   | _, _, _, _, _, _, .bfcompound .., hc, _, _ | _, _, _, _, _, _, .bfincDec .., hc, _, _ => by simp at hc
   | _, _, _, _, _, _, .memcpy .., hc, _, _ => by simp at hc
