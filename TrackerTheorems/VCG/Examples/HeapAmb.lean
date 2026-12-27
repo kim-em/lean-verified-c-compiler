@@ -28,9 +28,15 @@ condition writes nothing.
 The stores (`reach_vcg_assignHHeapInt`, the view-lift twin of the heap
 store): `q[1] = p[0];` and `*q = p[0];` store through `q`'s ambiguous
 cell into `b₂`, a block of the environment's heap. The view locates the
-element at its literal; the real run's store (after the pointer step,
-for `q[1]`; at the store itself, for `*q`) commits `q`'s class, and the
-continuation reads the stored value back at a real memory of the run.
+element at its literal. In the real run `q`'s class is committed at two
+different points: for `q[1]` by the pointer step (`Mem.PtrAdd.ambUp`,
+which returns the block pointer `b₂ + 4`; the store then makes no
+choice), for `*q` by the store itself (which cannot be deferred while
+the choice is unmade, `Red.defer`). `ptrAdd_amb_commits`,
+`store_amb_commits` and `store_amb_not_deferred` check the two steps; the statement fixtures give the
+stored bytes at `b₂` (`cellValAt`) at a real memory of the run
+(`HInv`), which records which choices may have changed, not the choice
+made.
 `*r = 7;` stores through a local `r` that is no cell, holding an
 ambiguity already committed to its upper block: the view locates it at
 its literal (`litC`), with no cell at all.
@@ -210,8 +216,9 @@ theorem storeView (hF : FrB heap L m₀ A S M) {l : SrcPos} {sp sq : Slot} (hlp 
 
 /-- **`q[1] = p[0];`** through `q`'s ambiguous cell into the heap block
 `b₂`: the continuation runs at a real memory `M₁` of the run (`HInv`:
-`M` with choices of `q`'s class made), with the frame written on both
-sides and `q[1]` reading back `p[0]`'s value. -/
+`M`, possibly with choices of the cells' classes made), with the frame
+written on both sides and the bytes at `b₂ + 4` reading back `p[0]`'s
+value (`cellValAt`). -/
 example (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {l : SrcPos} {sp sq : Slot}
     (hlp : look S "p" = some sp) (hlq : look S "q" = some sq) (hspq : sp.b ≠ sq.b) (hlo : LayOK L A tP .ptr)
     (hacc : accessOf L.target (L.enums A.unit) tI = some (.int 4 true, 4)) {b₁ b₂ : BlockId} {i : Nat}
@@ -279,7 +286,9 @@ example (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {l : SrcPos} {sr : Slot}
     (hh : HeapBlock M b₂) (hs : SlotAt M b₂ 0 4 4) (hKb : ¬ K b₂) (hK : ∀ b, K b → b < m₀.next)
     (hI : I (.stmt (.expr (.mk (.assign (lder "r" l) (.mk (.intConst 7) tI .rvalue l)) tI .rvalue l)) k A stk M, log))
     (h : ∀ m₀' M₁, FrB heap L (VerifiedCC.Logic.setMem m₀' b₂ 0 (ib 7)) A S (VerifiedCC.Logic.setMem M₁ b₂ 0 (ib 7)) →
-      HInv M [] M₁ → I (.stmt .null k A stk (VerifiedCC.Logic.setMem M₁ b₂ 0 (ib 7)), log) →
+      (∀ j, (VerifiedCC.Logic.setMem M₁ b₂ 0 (ib 7)).choiceOf j = M.choiceOf j) →
+      cellValAt (VerifiedCC.Logic.setMem M₁ b₂ 0 (ib 7)) b₂ 0 4 true 4 = some (wrapInt true 4 7) →
+      I (.stmt .null k A stk (VerifiedCC.Logic.setMem M₁ b₂ 0 (ib 7)), log) →
       Reach (openLTS L E') I W Q (.stmt .null k A stk (VerifiedCC.Logic.setMem M₁ b₂ 0 (ib 7)), log)) :
     Reach (openLTS L E') I W Q
       (.stmt (.expr (.mk (.assign (lder "r" l) (.mk (.intConst 7) tI .rvalue l)) tI .rvalue l)) k A stk M, log) := by
@@ -288,9 +297,62 @@ example (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {l : SrcPos} {sr : Slot}
     rw [locVal_deref]; exact hF.ptrVal_at hlr hlo hr
   have hlit : litC (hview M []) (.amb b₁ b₂ i .whole) = .blk b₂ 0 .whole := by
     simp [litC, hview, writeAll, hch]
-  exact reach_vcg_assignHHeapInt hIK hF hE (hfrag_lder "r" l) hloc hlit
+  refine reach_vcg_assignHHeapInt hIK hF hE (hfrag_lder "r" l) hloc hlit
     (by simp [volFree, namedObj, ptrObj]) hacc rfl hs hh .intConst rfl hKb hK hI
-    fun m₀' M₁ _ _ _ hI₁ hF₁ _ hI' => h m₀' M₁ hF₁ hI₁ hI'
+    fun m₀' M₁ _ _ _ hI₁ hF₁ _ hI' => h m₀' M₁ hF₁ (fun j => ?_) ?_ hI'
+  · rw [VerifiedCC.Logic.setMem_choiceOf]
+    rcases hI₁.choices j with hj | ⟨c, hc, -⟩
+    · exact hj
+    · cases hc
+  · obtain ⟨blk₂, hb₂, hok, -⟩ := hs
+    exact cellValAt_setMem_self ⟨blk₂, by rw [hI₁.blocks]; exact hb₂, hok⟩ _
+
+/-! The two points where the real run commits `q`'s class. -/
+
+/-- **`q + 1` commits `q`'s class** (`Mem.PtrAdd.ambUp`): the pointer step
+by a positive offset returns the block pointer into the upper block, and
+the step's memory (`Mem.commitAdd`) records the choice. So `q[1] = p[0];`
+reaches its store with a literal location, and the store makes no
+choice. -/
+theorem ptrAdd_amb_commits {M : Mem} {b₁ b₂ : BlockId} {i : Nat} (hch : M.choiceOf i = none) {r : Ptr}
+    (hr : M.PtrAdd (.amb b₁ b₂ i .whole) 4 r) :
+    r = .blk b₂ 4 .whole ∧ (M.commitAdd (.amb b₁ b₂ i .whole) 4).choiceOf i = some true := by
+  refine ⟨?_, by simpa [Mem.commitAdd] using PtrTo.choiceOf_commit_self (b₁ := b₁) (b₂ := b₂) (s := .whole) hch⟩
+  cases hr with
+  | ambUp => rfl
+  | ambDown _ _ hk => omega
+
+/-- **`*q = p[0];`'s store commits `q`'s class**: the store through the
+still-uncommitted ambiguity records the choice (`Mem.Store`, at
+`m.commit q true`), and the store cannot be deferred while the choice is
+unmade (`Red.defer` asks the location to commit nothing). -/
+theorem store_amb_commits {M : Mem} {b₁ b₂ : BlockId} {i : Nat} (hch : M.choiceOf i = none)
+    (hne : b₁ ≠ b₂) (hs : SlotAt M b₂ 0 4 4) {w : Val} {b : BlockId} {off : Nat} {M' : Mem}
+    (hst : M.Store (.int 4 true) 4 (.amb b₁ b₂ i .whole) w b off M') :
+    b = b₂ ∧ off = 0 ∧ M'.choiceOf i = some true := by
+  have hP : PtrTo M (.amb b₁ b₂ i .whole) b₂ 0 := .inr ⟨rfl, b₁, i, hne, rfl, hch⟩
+  obtain ⟨blk, hb, hok, -⟩ := hs
+  have hc := PtrTo.choiceOf_commit_self (b₁ := b₁) (b₂ := b₂) (s := .whole) hch
+  obtain ⟨hb', ho', blk', bs, -, -, -, hM⟩ := hP.store_inv (by simp [Mem.aliveB, hb, hok.2.1]) hst
+  refine ⟨hb', ho', ?_⟩
+  subst hM
+  simpa [Mem.choiceOf, Mem.update] using hc
+
+theorem store_amb_not_deferred {L : Linked} {A : Act} {l : SrcPos} {M : Mem} {b₁ b₂ : BlockId} {i : Nat}
+    (hch : M.choiceOf i = none) {f₁ f₂ : Footprint} {w : Val} {st : PendStore} {r' : RExpr} {M' : Mem} :
+    ¬ Red ⟨L, A⟩ (.op (.assign (lder "q" l) (idx "p" 0 l)) tI [.loc (.amb b₁ b₂ i .whole) f₁, .val w f₂]) M
+      (.pend st r') M' := by
+  intro h
+  cases h with
+  | defer _ _ _ _ _ _ _ hc =>
+    have := congrArg (fun m : Mem => m.choiceOf i) hc
+    simp [Mem.commit, Mem.choiceOf] at this hch
+    simp [hch] at this
+  | pendLift _ hi =>
+    rename_i j _ _
+    match j, hi with
+    | 0, hi => simp at hi
+    | 1, hi => simp at hi
 
 end
 

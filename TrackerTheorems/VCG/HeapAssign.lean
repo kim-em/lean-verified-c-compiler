@@ -19,9 +19,14 @@ related (`RRel`) to partly evaluated trees of the view (`hview`), as
 `reach_heap_pure` runs a whole expression; here they run as operands of
 the assignment's node. The view locates `lhs` at a pointer whose literal
 (`litC`) is a block pointer; the real location is related to it
-(`LeafRel`), points to the same object (`leafRel_ptrTo`), and the
-store through it commits its class (`Mem.Store`), a step of the run
-(`MStep`). A pointer step below the start of an ambiguity's upper block
+(`LeafRel`) and points to the same object (`leafRel_ptrTo`). A store
+through a still-uncommitted ambiguous location records its choice
+(`Mem.Store`), one of the run's memory steps (`MStep`); a literal or
+already-committed location commits nothing new, which `HInv` covers too.
+The rules deliver `HInv` and `HCells`, not the choice made: whether a
+store or an operand's pointer step commits a class depends on the run's
+real location, which `LeafRel` relates to the view's only up to a cell.
+A pointer step below the start of an ambiguity's upper block
 (`k < 0`, `Mem.PtrAdd.ambDown`) is outside the view's fragment, and
 calls inside either operand are outside `HFrag`.
 
@@ -726,8 +731,8 @@ variable {L : Linked} {E' : EnvSpec} {I W Q : State × List Event → Prop} {K :
   {a : Act} {M : Mem} {E : List HCell} {lhs rhs : Ast.Expr} {b : BlockId} {off : Nat} {c : Chunk} {al : Nat}
   {wv : Val}
 
-/-- **An assignment whose right operand reads through heap pointers**
-evaluates silently to a value related to the view's, written to the slot
+/-- **An assignment whose operands read through heap pointers** (`x = e;`,
+`*q = 7;`, `q[1] = p[0];`) evaluates silently to a value related to the view's, written to the slot
 of a real memory of the run. -/
 theorem reach_assignH (hIK : IKeep I K) (ha : AsgH ⟨L, a⟩ M E lhs rhs b off c al wv) {ty : QualType}
     {cat : ValueCat} {loc : SrcPos} {ec : ExprCont} {k : Cont} {stk : List Frame} (hc : NotAsm ec) (hK : ¬ K b)
@@ -774,7 +779,7 @@ variable {L : Linked} {E' : EnvSpec} {I W Q : State × List Event → Prop} {K :
 /-- **`x = e;`** for an integer slot `x` and `e` of the fragment reading
 through the heap pointer cells `E` (`save = stats->numorbits;`): the
 slot holds the view's value of `e`, wrapped; the frame is carried with an
-entry memory of the same choices (`Fr.heapInv`), and the memory before
+entry memory of the same choices (`FrB.heapInv`), and the memory before
 the store is a real memory of the run (`HInv`). -/
 theorem reach_vcg_assignHInt (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {x : String} {s : Slot}
     (hl : look S x = some s) {n : Nat} {sg : Bool} {al : Nat} (hlay : s.lay = .int n sg al) {t : QualType}
@@ -876,8 +881,10 @@ the fragment reading through the heap pointer cells `E`**
 (`workperm[i] = v;`, `*p = v;` through a cell holding an ambiguous
 `malloc` result): the view locates `lhs` at a pointer whose literal is
 offset `off` of the heap block `b`, and `e` has an integer value there.
-The real run stores the integer through the real location, committing
-it (the class is the cell's, `HInv`); the frame is carried as for
+The real run stores the integer through the real location, which
+records the choice of a still-uncommitted ambiguous location (a cell's
+class) and commits nothing new otherwise; either way the memory is a
+real memory of the run (`HInv`), not the choice made. The frame is carried as for
 `reach_vcg_assignHeap`, at a real memory of the run, written on both
 sides. A pointer arithmetic step below the start of the block (`k < 0`,
 `Mem.PtrAdd.ambDown`) is not in the view's fragment: the view's
