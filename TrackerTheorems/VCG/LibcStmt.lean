@@ -12,21 +12,22 @@ import TrackerTheorems.VCG.CallStmt
 The statements of nauty's `canonio.c` that call the C library, at the
 heap mode's frame (`FrB true`), in the open semantics.
 
-* `reach_asgMallocG`: `x = (T *)malloc(n)` for a pointer variable `x`
+* `reach_asgMallocS`: `x = (T *)malloc(n)` for a pointer variable `x`
   in a context `c` not in an `asm`: every execution makes the call and
   stores the pointer `q` it returns into `x`'s slot. Its forms before
   the call are `AllocNull.lean`'s `APre`, after the return `APost`
   (`APD` adds the stored value).
 * `reach_vcg_asgMallocStmt`: the statement `x = (T *)malloc(n);` for a
   local pointer slot `x`. The continuation gets the call's `MallocRet`
-  as it is, the placement (`MallocPlaced`), the facts of a non-empty
-  allocation (`HeapBlock` of the new block, as `FrT.mallocRet` gives it,
-  the pointer's two forms, the block live in the trace, `mallocLive`),
-  the null pointer for an empty one, the summary of the memory after the
+  as it is; for a non-empty allocation, the placement (`MallocPlaced`)
+  and the facts of the new block (`HeapBlock`, as `FrT.mallocRet` gives
+  it, the pointer's two forms, the block live in the trace,
+  `mallocLive`); the null pointer for an empty one; the summary of the memory after the
   call, the frame before the store (`FrB.mallocRet`) and after it
   (`FrB.storePtr`), and the store's `KeptOut`.
 * `reach_vcg_initGetchar`: `int c = getchar();` for an integer slot.
-* `reach_vcg_retPutcharNe`: `return putchar(a) != -1;` where the units
+* `reach_vcg_retPutcharCmp`: `return putchar(a) ∘ -1;`, `∘` an integer
+  comparison of kind `int` (canonio's instance is `!=`), where the units
   read `stdout` (`Libc.putcharS`).
 -/
 
@@ -232,7 +233,7 @@ documentation), at the heap mode's frame. The call's premises are
 the entry memory's `next`. For each return of `q` in the memory `Mr`
 (`MallocRet`, as it is), the continuation runs from the store of `q`
 into `x`'s slot, the trace extended by the call's events (`mallocEvs`).
-It gets: for `n ≠ 0`, the placement, the new block at `M.next` the
+It gets: for `n ≠ 0`, the placement, the new block at `M.next` in the
 environment's heap (`HeapBlock`, the form `FrT.mallocRet` gives) and
 its `HeapBlk`, `p ≠ 0`, the pointer's two forms (`HeapPtr`; the block
 pointer, or the ambiguity with an object ending at `p`) and the block
@@ -308,8 +309,9 @@ theorem reach_vcg_asgMallocStmt (hF : FrB true L m₀ A S M) {x : String} {s : S
 
 variable {ty : QualType} {cat : ValueCat} {l : SrcPos}
 
-/-- **`T x = getchar();` for an integer slot `x`** (`reach_getcharG`
-under `reach_initEnter`), at the heap mode's frame. The continuation
+/-- **`T x = getchar();` for an integer slot `x`**, the initialiser the
+bare call (`callGE`, no conversion around it) (`reach_getcharG` under
+`reach_initEnter`), at the heap mode's frame. The continuation
 gets the response's operations, the value returned (`GetcharRes`, the
 next byte of the input or `EOF`), the memory after the call `Mr`
 (`extMem`: its blocks and `next` as they were, sound, `Kept`), the
@@ -369,7 +371,7 @@ variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : 
 /-- **`putchar(cv)` inside an expression, where the units read
 `stdout`** (`reach_putcharSG` over `reach_extCtx`): `P` is the family of
 the expression's forms before the call. Every execution makes the call;
-after each successful return it goes on with the expression `e''` the
+after each return the contract allows, `EOF` included, it goes on with the expression `e''` the
 return of the value (`PutcharSRes`, as a signed `int`) plugs, the
 memory changed only by the record of the call (`extMem`). -/
 theorem reach_putcharSCtx {m₀ : Mem} {so : Nat} {cv : BitVec 32} (P : RExpr → Prop) (μ' : RExpr → Nat)
@@ -431,7 +433,9 @@ end
 
 /-! ### `putchar(a) != -1`: the syntax -/
 
-/-- `-1` as the frontend gives it: the negation of the `int` constant 1. -/
+/-- `-1` as the frontend gives it: the `signed 32` negation of the
+constant 1 of an integer type (`intTy`); the frontend's `int` literal
+`-1` (canonio's `EOF`) is one. -/
 def NegOneE (N : Ast.Expr) : Prop :=
   ∃ (t₁ : QualType) (c₁ : ValueCat) (l₁ : SrcPos) (tn : QualType) (cn : ValueCat) (ln : SrcPos),
     N = .mk (.unary .neg (.signed 32) (.mk (.intConst 1) t₁ c₁ l₁)) tn cn ln ∧ intTy t₁ = true
@@ -496,6 +500,10 @@ abbrev G : Ast.Expr := callGE S.f S.es S.fty S.gen S.tyg S.catg S.lg
 abbrev nE : ExprNode := .cmp S.o (.signed 32) S.G S.N S.fe
 /-- The comparison. -/
 abbrev E : Ast.Expr := .mk S.nE S.ty S.cat S.loc
+/-- The call's fields as `AllocNull.lean`'s bundle has them (the others
+unused), for its `CallG.plug_call`. -/
+abbrev toANS : ANS := ⟨S.f, S.f, S.es, S.fty, S.gen, S.tyg, S.catg, S.lg, false, false, [], S.ty, S.cat, S.loc,
+  S.ty, S.cat, S.loc, S.N, S.fe, S.ty, S.cat, S.loc⟩
 
 end CNS
 
@@ -557,21 +565,6 @@ theorem PCPre.redexes {k : RExpr} (h : PCPre ⟨L, a⟩ m S bg k) : Redexes L a 
     · exact hG.redexes
     · exact .pe hN
 
-theorem callG_plug_call {k y k' : RExpr} {fn args fty' gen' ty' kids}
-    (h : CallG ⟨L, a⟩ m S.f S.es S.fty S.gen S.tyg S.catg S.lg bg k)
-    (hp : Plug k (.op (.call fn args fty' gen') ty' kids) y k') : k' = y := by
-  cases h with
-  | src => cases (plug_src hp).1
-  | @op kf kas hf ha =>
-    rcases plug_op hp with ⟨-, rfl⟩ | ⟨i, k₁, k₁', hk, hp₁, -⟩
-    · rfl
-    · cases i with
-      | zero => simp at hk; subst hk; exact (hf.not_plug_call hp₁).elim
-      | succ i =>
-        simp at hk
-        obtain ⟨e, -, hpe⟩ := ha.get hk
-        obtain ⟨e₀, he₀, -⟩ := plug_PE hp₁ hpe; cases he₀
-
 theorem PCPre.plug_call {k y k' : RExpr} {fn args fty' gen' ty' kids} (h : PCPre ⟨L, a⟩ m S bg k)
     (hp : Plug k (.op (.call fn args fty' gen') ty' kids) y k') :
     ∃ kN, PE ⟨L, a⟩ m S.N kN ∧ k' = .op S.nE S.ty [y, kN] := by
@@ -580,7 +573,7 @@ theorem PCPre.plug_call {k y k' : RExpr} {fn args fty' gen' ty' kids} (h : PCPre
   | @node kG kN hG hN =>
     rcases plug_pair hp with ⟨he, -⟩ | ⟨k₁, hp₁, rfl⟩ | ⟨k₁, hp₁, -⟩
     · cases he
-    · exact ⟨kN, hN, by rw [callG_plug_call hG hp₁]⟩
+    · exact ⟨kN, hN, by rw [CallG.plug_call (S := S.toANS) hG hp₁]⟩
     · obtain ⟨e₀, he₀, -⟩ := plug_PE hp₁ hN; cases he₀
 
 theorem PCPre.pos {k : RExpr} (h : PCPre ⟨L, a⟩ m S bg k) (hv : argVals ⟨L, a⟩ m S.es.toList = some vs) :
@@ -759,7 +752,8 @@ variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : 
 
 /-- **`putchar(cv) ∘ -1`** (`∘` an integer comparison of kind `int`),
 where the units read `stdout`: every execution makes the call, and
-after each successful return of `rv` compares it with `-1`, the memory
+after each return of `rv` that `PutcharSRes` allows, `EOF` included,
+compares it with `-1`, the memory
 changed only by the record of the call. -/
 theorem reach_putcharCmpS {S : CNS} {m₀ : Mem} {so : Nat} {cv : BitVec 32}
     (hc : NotAsm c) (hE : E.contract "putchar" = Libc.putcharS so) (hk : ExtOK L E a "putchar" S.fty bg S.es vs m₀)
@@ -817,8 +811,9 @@ variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : 
 `stdout` (`Libc.putcharS`, its bytes settled, `ReadsSettled`). The
 continuation gets the response's operations, the value returned
 (`PutcharSRes`), the memory after the call `Mr` (`extMem`: its blocks
-and `next` as they were, sound, `Kept`), the frame in it, and returns
-the comparison's value. -/
+and `next` as they were, sound, `Kept`) and the frame in it, and starts
+at `.ret` with the comparison's value (the return from the activation
+is the semantics' next step). -/
 theorem reach_vcg_retPutcharCmp (hF : FrB true L m₀ A S M) {so : Nat} {cv : BitVec 32}
     (hE : E.contract "putchar" = Libc.putcharS so) (hk : ExtOK L E A "putchar" fty bg es vs M)
     (hrt : fty.ret.ty.nonAtomic = .int .int) (hsg : L.target.isSigned .int = true)
