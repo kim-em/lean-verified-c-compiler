@@ -8,13 +8,16 @@ import TrackerTheorems.VCG.AmbOps
 /-!
 # `++pa[0]` through an uncommitted ambiguity
 
-`++*(pa + i);` with `i`'s value scaled by the element size 0 (`++bucket[0]`), `pa`'s value
-an uncommitted ambiguity `.amb b₁ b₂ j .whole`. Adding 0 leaves the memory as it is
-(`Mem.commitAdd`). The pointer it makes is the ambiguity's `Mem.norm`: the ambiguity itself
-when both its blocks are alive (`PtrAdd.ambZero`), else the start of `b₂`. The read through
-it (`Mem.Load`) commits the class when it is still an ambiguity. A literal pointer commits
-nothing, and the class stays uncommitted. So the memory after the increment is the store
-into `m.commit (m.norm q) true` (`ZP`, `zM`), and the rule gives no fact about the choice.
+`++*(pa + i);` with `i`'s value scaled by the element size 0 (the shape of `++bucket[0]`),
+`pa`'s value an uncommitted ambiguity `.amb b₁ b₂ j .whole` whose upper block `b₂` is a live
+object (`AddZ`). Adding 0 leaves the memory as it is (`Mem.commitAdd`). The pointer it makes is
+the ambiguity's `Mem.norm`: the ambiguity itself when both its blocks are alive
+(`PtrAdd.ambZero`), else (`b₁` dead) the start of `b₂`. The read through it (`Mem.Load`)
+commits the class when it is still an ambiguity. A literal pointer commits nothing, and the
+class stays uncommitted. So the run's memory after the increment is the store into
+`zM m q = m.commit (m.norm q) true` (`ZP`), and the rule gives no fact about the choice. The
+increment's premises (`IncZ.post`) are stated in the hypothetical memory `m.commit q true`,
+which agrees with `zM m q` on every block's bytes.
 
 * `ZP`: the pointers adding 0 makes; `load_zp_inv`, `loadV_zp_inv`, `loadV_zp`,
   `store_zp`, `store_zp_inv`: the read and the write through one.
@@ -90,7 +93,8 @@ theorem slotAt_commit {q : Ptr} {c : Bool} {off : Nat} :
   obtain ⟨f, e⟩ := commit_eta m q c
   rw [e]; rfl
 
-/-- **A read through a pointer adding 0 makes** reads the cell, and commits the pointer. -/
+/-- **A read through a pointer adding 0 makes** reads the cell, in the memory `m.commit p true`
+the run reaches: a choice is recorded only when `p` is still an ambiguity. -/
 theorem load_zp_inv (hz : ZP m p b) (hc : cellValAt m b 0 n s al = some x) {b' off' : Nat} {m' : Mem}
     {v' : Val} (hl : m.Load (.int n s) al p b' off' m' v') :
     b' = b ∧ off' = 0 ∧ m' = m.commit p true ∧ v' = .int x := by
@@ -202,7 +206,7 @@ theorem AddZ.dpe₁ (h : AddZ ⟨L, a⟩ m pa i sz q y b) {kk : RExpr}
     PE ⟨L, a⟩ (m.commit q true) (dLhs pa i sz rty rcat rloc sb lty lloc) kk := by
   have hv : (ptrVal ⟨L, a⟩ (m.commit q true) (upR pa i sz rty rcat rloc)).isSome := by simp [h.ptrVal₁]
   cases hk with
-  | src => exact .src (good_of_locVal (q := .blk b 0 .whole) (by simp only [dLhs, locVal]; exact h.ptrVal₁))
+  | src => exact .src (good_of_locVal (q := .blk b 0 .whole) (by simp only [locVal]; exact h.ptrVal₁))
   | node hu => exact .deref hv (h.pe₁ hu)
 
 /-- The pointer adding 0 makes is one of `ZP`. -/
@@ -316,7 +320,7 @@ theorem AddZ.inert_deref (h : AddZ ⟨L, a⟩ m pa i sz q y b) {kr : RExpr}
       | placed _ hs _ => exact hnd (hs.1 _ (by simp))
       | picked _ _ _ hs _ => exact hnd (hs.1 _ (by simp))
       | bitField _ hbf _ => cases hbf
-      | _ => cases hu <;> simp_all [NullptrRedex, accessed, bfAccessed, vaAccessed, compoundLhs, readTarget]
+      | _ => cases hu <;> simp_all [NullptrRedex, accessed, bfAccessed, vaAccessed]
     slice := fun hs => absurd (hs.1 _ (by simp)) hnd }
 
 end
@@ -339,7 +343,8 @@ theorem not_exprConflict_val {v : Val} {fp : Footprint} : ¬ ExprConflict (.val 
 theorem not_exprConflict_loc {p : Ptr} {fp : Footprint} : ¬ ExprConflict (.loc p fp) := by
   rintro ⟨n', ty', kids, r', e', hp, -⟩; cases hp
 
-/-- `*e` with its operand a pointer value designates the pointee. -/
+/-- `*e` with its operand a pointer value reduces to a location carrying that pointer (whether
+an access through it is valid is checked separately). -/
 theorem red_deref_val {X : Ctx} {e : Ast.Expr} {sb : Bool} {ty : QualType} {p : Ptr} {fp : Footprint} {r' : RExpr}
     {m' : Mem} (h : Red X (.op (.deref e sb) ty [.val (.ptr p) fp]) m r' m') : r' = .loc p fp ∧ m' = m := by
   cases h
@@ -368,13 +373,12 @@ theorem inert_deref_val {e : Ast.Expr} {sb : Bool} {ty : QualType} {p : Ptr} {fp
     | picked _ _ _ _ hno => exact hno ⟨_, _, .deref⟩
     | nullptrAccess _ _ hno => exact hno ⟨_, _, .deref⟩
     | bitField _ hbf => cases hbf
-    | _ => simp_all [NullptrRedex, accessed, bfAccessed, vaAccessed, compoundLhs, readTarget]
+    | _ => simp_all [accessed, bfAccessed, vaAccessed]
   slice := fun _ => ⟨_, _, .deref⟩
 
 /-- `++`/`--` over a `*e` not yet designated is inert. -/
 theorem inert_incDec_deref {pre inc : Bool} {l : Ast.Expr} {k : ArithKind} {ct : QualType} {fe : Bool}
-    {ty : QualType} {e : Ast.Expr} {sb : Bool} {t : QualType} {ks : List RExpr}
-    (htv : l.ty.quals.volatile = false) :
+    {ty : QualType} {e : Ast.Expr} {sb : Bool} {t : QualType} {ks : List RExpr} :
     Inert L a m (.op (.incDec pre inc l k ct fe) ty [.op (.deref e sb) t ks]) where
   notBuiltin := rfl
   notCall := by intros; simp
@@ -390,14 +394,14 @@ theorem inert_incDec_deref {pre inc : Bool} {l : Ast.Expr} {k : ArithKind} {ct :
     simp [AggNodeIn] at hagg
   notStmtExpr := by intros; simp
   notVolRMW := by intro _ _ _ _ _ _ _ h; cases h <;> simp_all
-  notVolRMWRedex := by simp [VolRMWRedex, htv]
+  notVolRMWRedex := by simp [VolRMWRedex]
   notUB := by
     intro hu
     cases hu with
     | placed _ hs _ => have := hs.1 (.op (.deref e sb) t ks) (by simp); simp [RExpr.done] at this
     | picked _ _ _ hs _ => have := hs.1 (.op (.deref e sb) t ks) (by simp); simp [RExpr.done] at this
     | bitField _ hbf _ => cases hbf
-    | _ => simp_all [NullptrRedex, accessed, bfAccessed, vaAccessed, compoundLhs, readTarget]
+    | _ => simp_all [NullptrRedex, accessed, bfAccessed, vaAccessed]
   slice := fun hs => by have := hs.1 (.op (.deref e sb) t ks) (by simp); simp [RExpr.done] at this
 
 end
@@ -405,15 +409,17 @@ end
 /-! ### The increment -/
 
 /-- **`++*(pa + i)`, `pa` an uncommitted ambiguity into `b`, the offset 0**: the addition's
-facts (`AddZ`), and the increment's (`IncL`) in the memory after the commit, where the
-lvalue designates the start of `b`. -/
+facts (`AddZ`), and the increment's (`IncL`) in the hypothetical memory `m.commit q true`,
+where the lvalue designates the start of `b`; the run's memory is `zM m q`, which agrees with it
+on the bytes. -/
 structure IncZ (X : Ctx) (m : Mem) (pa i : Ast.Expr) (sz : Nat) (rty : QualType) (rcat : ValueCat) (rloc : SrcPos)
     (sb : Bool) (lty : QualType) (lloc : SrcPos) (q : Ptr) (y : Int) (inc : Bool) (k : ArithKind) (ct : QualType)
     (b n : Nat) (s : Bool) (al : Nat) (x r : Int) (kl : IntKind) : Prop where
   add : AddZ X m pa i sz q y b
   post : IncL X (m.commit q true) (dLhs pa i sz rty rcat rloc sb lty lloc) inc k ct b 0 n s al x r kl
 
-/-- The memory after the read: the pointer adding 0 makes committed. -/
+/-- The run's memory after the read: `m` with the pointer adding 0 makes committed, which is
+`m` itself when that pointer is a literal (`b₁` dead). -/
 abbrev zM (m : Mem) (q : Ptr) : Mem := m.commit (m.norm q) true
 
 section
@@ -427,8 +433,8 @@ theorem IncZ.slot (h : IncZ X m pa i sz rty rcat rloc sb lty lloc q y inc k ct b
 theorem IncZ.cell (h : IncZ X m pa i sz rty rcat rloc sb lty lloc q y inc k ct b n s al x r kl) :
     cellValAt m b 0 n s al = some x := by rw [← h.post.cell, cellValAt_commit]
 
-/-- **The step of the node over the designated cell that makes a value**: the read (which
-commits the pointer), the arithmetic and the store. -/
+/-- **The step of the node over the designated cell that makes a value**: the read (in the run's
+memory, committing the pointer only if it is still an ambiguity), the arithmetic and the store. -/
 theorem IncZ.red_val (h : IncZ X m pa i sz rty rcat rloc sb lty lloc q y inc k ct b n s al x r kl)
     {m' : Mem} (hz : ZP m' (m.norm q) b) (hsl : SlotAt m' b 0 n al) (hc : cellValAt m' b 0 n s al = some x)
     {pre fe : Bool} {ty : QualType} {fp : Footprint} {v' : Val} {fp' : Footprint} {m'' : Mem}
@@ -586,7 +592,7 @@ theorem IncZ.inert_loc (h : IncZ ⟨L, a⟩ m pa i sz rty rcat rloc sb lty lloc 
 
 /-- The forms of the evaluation: the source, the node with its operand before the addition
 fires, then over the pointer adding 0 makes and the cell it designates, all in `m`; then the
-pending store and the value in the memory after the read (`zM`). -/
+pending store in `zM m q`; then the value, with the store made, in `setMem (zM m q) b 0 _`. -/
 inductive ZF (X : Ctx) (m : Mem) (q : Ptr) (pa i : Ast.Expr) (sz : Nat) (rty : QualType) (rcat : ValueCat)
     (rloc : SrcPos) (sb : Bool) (lty : QualType) (lloc : SrcPos) (pre inc : Bool) (k : ArithKind) (ct : QualType)
     (fe : Bool) (ty : QualType) (cat : ValueCat) (loc : SrcPos) (b n : Nat) (v w : Int) : RExpr → Mem → Prop
@@ -665,7 +671,7 @@ theorem IncZ.forms (h : IncZ ⟨L, a⟩ m pa i sz rty rcat rloc sb lty lloc q y 
               · obtain ⟨_, he₀, -⟩ := plug_PE hp₃ hi; exact he₀.inert
     | deref =>
       rcases plug_single hp with ⟨rfl, -⟩ | ⟨_, hp', -⟩
-      · exact inert_incDec_deref h.post.ty.1
+      · exact inert_incDec_deref
       · rcases plug_single hp' with ⟨rfl, -⟩ | ⟨_, hp'', -⟩
         · exact inert_deref_val
         · obtain ⟨rfl, -⟩ := plug_val hp''; exact inert_val
@@ -699,7 +705,7 @@ theorem IncZ.forms (h : IncZ ⟨L, a⟩ m pa i sz rty rcat rloc sb lty lloc q y 
               · obtain ⟨_, he₀⟩ := plugRet_PE hp₃ hi; exact he₀.inert
     | deref =>
       rcases plugRet_single hp with rfl | ⟨_, hp'⟩
-      · exact inert_incDec_deref h.post.ty.1
+      · exact inert_incDec_deref
       · rcases plugRet_single hp' with rfl | ⟨_, hp''⟩
         · exact inert_deref_val
         · obtain ⟨rfl, -⟩ := plugRet_val hp''; exact inert_val
@@ -859,7 +865,7 @@ theorem reach_incLAmb0 (hIK : IKeep I K)
 variable {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem}
 
 /-- **`++*(pa + i);` into a block of the environment's heap, `pa` an uncommitted ambiguity,
-the offset 0** (`++bucket[0];` with `bucket`'s class not yet committed): the frame after the
+the offset 0** (the shape of `++bucket[0];` with the class not yet committed): the frame after the
 read, which commits the pointer adding 0 makes (`M.norm q`: the ambiguity, both its blocks
 alive, else the start of `b`, which commits nothing) at both its ends, and the store. No fact
 about the choice: the class is committed to `b` or still uncommitted. -/

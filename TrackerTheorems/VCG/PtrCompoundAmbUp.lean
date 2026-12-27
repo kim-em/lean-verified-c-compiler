@@ -8,15 +8,16 @@ import TrackerTheorems.VCG.HeapSim
 /-!
 # `p += n` with `p` holding an uncommitted ambiguity
 
-`p += n` (densenauty's `gi += m`, naugraph.c:664) for a pointer variable `p` whose cell holds
+`p += n` (densenauty's `gi += m`, naugraph.c:664) for a non-volatile pointer variable `p`
+(`sub = false`; `n` pure, `pureVal`) whose cell holds
 an uncommitted ambiguous `malloc` result `.amb b₁ b₂ j s` (`AmbUp.lean`), `n`'s value `y`
 scaled by the element size `sz` a positive offset, up to and including one past the end, of
 the live object `b₂`. `Red.ptrCompound` reads the cell, moves the pointer up (`Mem.PtrAdd`
 of its `norm`, `ptrAdd_ambUp_inv`), commits the class to `b₂` (`Mem.commitAdd`) and stores
 `.blk b₂ (y * sz) s` in the committed memory, in one step. `addPtr` refuses the ambiguity,
 so `PCpd` (`PtrCompound.lean`) does not hold; `PCU` replaces its `add` with the
-ambiguity's facts (`AddUp`'s). The forms (`PCUF`) are `PCS`'s, with the pending store and
-the value in the memory after the commit. The proofs follow `PtrCompound.lean`'s.
+ambiguity's facts (`AddUp`'s). The forms (`PCUF`) are `PCS`'s: the pending store in the
+memory after the commit, then the value with the store made, in `storePtrMem` of it. The proofs follow `PtrCompound.lean`'s.
 
 * `PCU`, `PCUF`, `PCU.forms`: the evaluation.
 * `reach_ptrCompoundAmbUpStmt`, `reach_nullForIncPtrCompoundAmbUp`: the statement `p += n;`
@@ -24,8 +25,9 @@ the value in the memory after the commit. The proofs follow `PtrCompound.lean`'s
 * `reach_vcg_ptrCompoundAmbUp`, `reach_vcg_nullForIncPtrCompoundAmbUp`: over the frame, for
   a pointer slot `p`, the commit made at both its ends (`FrB.commit`), with the class
   committed to `b₂`.
-* `HInv.choice_cases`: a class uncommitted in the first memory of a real run (`HInv`,
-  `HeapSim.lean`) is uncommitted or committed to its upper block; a proof splits on the two,
+* `HInv.choice_cases`: a class uncommitted in the first memory of a run related by `HInv` in
+  the heap-expression simulation (`HeapSim.lean`) is uncommitted or committed to its upper
+  block; a proof splits on the two,
   the first by these rules, the second by the committed ones (`litC`).
 -/
 
@@ -34,8 +36,8 @@ namespace VerifiedCC.Logic.VCG
 open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Sem VerifiedCC.Logic LeanCFrontend LeanCFrontend.Ast
   TrackerTheorems.Run
 
-/-- **A class uncommitted in the first memory of a real run** is uncommitted, or committed to
-its upper block (`HeapFrame.choice`). -/
+/-- **A class uncommitted in the first memory of a run related by `HInv`** (the heap-expression
+simulation) is uncommitted, or committed to its upper block (`HeapFrame.choice`). -/
 theorem HInv.choice_cases {m₀ m : Mem} {E : List HCell} (h : HInv m₀ E m) {j : Nat}
     (hj : m₀.choiceOf j = none) : m.choiceOf j = none ∨ m.choiceOf j = some true := by
   rcases h.frame.choice j with e | ⟨-, e⟩
@@ -103,7 +105,7 @@ theorem PCU.red_val (h : PCU X m lhs rhs sub sz b al q y q') {ty : QualType} {kl
     cases hx
     simp only [Bool.false_eq_true, ↓reduceIte] at hpa hst
     obtain rfl := ptrAdd_ambUp_inv hj hb₂ hal hk hpa
-    rw [Mem.commitAdd, if_neg (show y * (sz : Int) ≠ 0 by omega),
+    rw [Mem.commitAdd, ite_eq_right (show y * (sz : Int) ≠ 0 by omega),
       show decide ((0 : Int) < y * sz) = true from decide_eq_true hk] at hst
     obtain ⟨-, -, rfl⟩ := store_ptrCell_inv (slotAt_commit.mpr hsl) hst
     refine ⟨rfl, rfl, ?_⟩
@@ -113,7 +115,7 @@ theorem PCU.red_val (h : PCU X m lhs rhs sub sz b al q y q') {ty : QualType} {kl
     | (cases hl; done)
 
 /-- The node with its operands evaluated has a step, in any memory of the
-same shapes where the cell is a slot. -/
+same shapes, the same choice and representative maps, where the cell is a slot. -/
 theorem PCU.red_exists (h : PCU X m lhs rhs sub sz b al q y q') {ty : QualType} {kl kr : RExpr}
     (hl : PE X m lhs kl) (hr : PE X m rhs kr) (hdl : kl.done.isSome) (hdr : kr.done.isSome) {m₁ : Mem}
     (hsh : ∀ b', ShapeLE m₁ m b') (hch : m₁.ambChoice = m.ambChoice ∧ m₁.ambRep = m.ambRep)
@@ -147,7 +149,7 @@ theorem PCU.red_exists (h : PCU X m lhs rhs sub sz b al q y q') {ty : QualType} 
     (by simpa using hpa) (by simpa [hca] using store_ptrCell (slotAt_commit.mpr hs) _) (not_writeClash_reads (by simpa using hf) _)⟩
 
 /-- The node with its read held has a step, in any memory of the same
-shapes where the cell is a slot. -/
+shapes, the same choice and representative maps, where the cell is a slot. -/
 theorem PCU.red_exists_held (h : PCU X m lhs rhs sub sz b al q y q') {ty : QualType} {kr : RExpr}
     (hr : PE X m rhs kr) (hdr : kr.done.isSome) {blk : Block} (hb : m.blocks b = some blk) {m₁ : Mem}
     (hsh : ∀ b', ShapeLE m₁ m b') (hch : m₁.ambChoice = m.ambChoice ∧ m₁.ambRep = m.ambRep)
@@ -590,7 +592,7 @@ variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : 
   {a : Act} {m : Mem} {lhs rhs : Ast.Expr} {sub : Bool} {sz : Nat} {b : BlockId} {al : Nat} {q : Ptr}
   {y : Int} {q' : Ptr} {ty : QualType} {cat : ValueCat} {loc : SrcPos}
 
-theorem PCUF.kept {m₁ : Mem} (he : m₁.blocks = m.blocks) (hn : m₁.next = m.next) {w : Ptr} (hK : ¬ K b) {r : RExpr}
+theorem PCUF.kept {m₁ : Mem} (he : m₁.blocks = m.blocks) {w : Ptr} (hK : ¬ K b) {r : RExpr}
     {M : Mem} (h : PCUF ⟨L, a⟩ m m₁ lhs rhs sz sub ty cat loc b w r M) : Kept K m M := by
   have hc : Kept K m m₁ :=
     ⟨fun b blk' hb => .inr ⟨blk', by rw [← he]; exact hb, rfl, fun _ => rfl⟩,
@@ -609,7 +611,7 @@ theorem reach_ptrCompoundAmbUpStmt (hIK : IKeep I K) (ha : PCU ⟨L, a⟩ m lhs 
       Reach (openLTS L E) I W Q (.stmt .null k a stk (storePtrMem (m.commit q true) b 0 q'), log)) :
     Reach (openLTS L E) I W Q (.stmt (.expr (.mk (.ptrCompoundAssign lhs rhs sz sub) ty cat loc)) k a stk m, log) :=
   reach_formsStmt hIK ha.forms .src (fun _ _ h hd => by obtain ⟨fp, rfl, -⟩ := h.done_inv hd; exact ⟨_, _, rfl⟩)
-    (fun _ _ h => h.kept (PtrTo.commit_blocks m q true) (commit_next m q true) hK) hI fun _ _ hf hd hI' => by
+    (fun _ _ h => h.kept (PtrTo.commit_blocks m q true) hK) hI fun _ _ hf hd hI' => by
       obtain ⟨fp, rfl, rfl⟩ := hf.done_inv hd
       exact h hI'
 
@@ -644,7 +646,7 @@ theorem reach_nullForIncPtrCompoundAmbUp (hIK : IKeep I K) {lhs₁ : Ast.Expr} {
   refine reach_formsForStep hIK hF (.src .src)
     (fun _ _ h hd => by obtain ⟨v, fp, fp', g, rfl, -⟩ := h.done_inv hd; exact ⟨_, _, rfl⟩)
     (CmF.kept (fun _ _ h => h.kept hK₁) fun _ _ h => (Kept.storeMem hK₁ _ _).trans
-      (h.kept (PtrTo.commit_blocks _ q true) (commit_next _ q true) hK)) hI
+      (h.kept (PtrTo.commit_blocks _ q true) hK)) hI
     fun _ _ hf hd hI' => ?_
   obtain ⟨v, fp, fp', g, rfl, hB⟩ := hf.done_inv hd
   obtain ⟨fp'', -, rfl⟩ := hB.done_inv rfl

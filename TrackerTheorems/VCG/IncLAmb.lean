@@ -8,18 +8,20 @@ import TrackerTheorems.VCG.IncLt
 /-!
 # `++pa[i]` through an uncommitted ambiguity
 
-`++*(pa + i);` (`++bucket[v1]` in naugraph.c's `bestcell`), `pa`'s value an ambiguous
+`++*(pa + i);` (the shape of `++bucket[v1]` in naugraph.c's `bestcell`; there `bucket` is
+already committed when the site runs, see `Examples/IncLAmb.lean`), `pa`'s value an ambiguous
 `malloc` result `.amb b₁ b₂ j .whole` (`AmbUp.lean`), its class `j` uncommitted. The pure
 layer refuses such a pointer (`addPtr`), so `IncL` does not hold of the lvalue in the
-memory before the step; it holds in the memory after the commit.
+memory before the step. The commit alone does not give it either (the moved pointer may be one
+past the end): `IncUp` takes `IncL` in the memory after the commit as a premise, with its own
+access and arithmetic facts.
 
 * `IncL.forms`: the forms of `++`/`--` through an lvalue (`ISL`), as `Inc.forms`.
 * `AddUp`: `pa + i`'s facts, the offset `y * sz` positive (`AsgUp`'s, without the
   assignment's); `AddUp.red_add`, `AddUp.red_add_exists`, `AddUp.inert_add`: the addition's
   node, which commits the class to `b₂`.
-* `IncUp`, `IUF`, `IncUp.forms`, `reach_incLAmb`: the evaluation, the lvalue's operand
-  before the addition fires in the first memory (`DPre`), then `ISL` in the memory after the
-  commit.
+* `IncUp`, `IUF`, `IncUp.forms`, `reach_incLAmb`: the evaluation, the lvalue before its
+  addition fires in the first memory (`DPre`), then `ISL` in the memory after the commit.
 * `reach_vcg_incLAmb`: over the frame, into a block of the environment's heap, the commit
   made at both its ends (`FrB.commit`), with the class committed to `b₂`.
 -/
@@ -148,8 +150,8 @@ theorem AddUp.ptrVal₁ (h : AddUp ⟨L, a⟩ m pa i sz q y q') :
   rw [ite_eq_left (by refine ⟨hal, hob, Nat.zero_le _, ?_, ?_⟩ <;> simp <;> omega)]
   simp
 
-/-- Before the addition fires, the right operand is one partly evaluated in the memory after
-the commit. -/
+/-- Before the addition fires, the addition is one partly evaluated in the memory after the
+commit. -/
 theorem AddUp.pe₁ (h : AddUp ⟨L, a⟩ m pa i sz q y q') {kr : RExpr} (hu : UPre ⟨L, a⟩ m pa i sz rty rcat rloc kr) :
     PE ⟨L, a⟩ (m.commit q true) (upR pa i sz rty rcat rloc) kr := by
   have hv : (ptrVal ⟨L, a⟩ (m.commit q true) (upR pa i sz rty rcat rloc)).isSome := by simp [h.ptrVal₁]
@@ -257,10 +259,11 @@ theorem AddUp.dpe₁ (h : AddUp ⟨L, a⟩ m pa i sz q y q') {kk : RExpr}
     PE ⟨L, a⟩ (m.commit q true) (dLhs pa i sz rty rcat rloc sb lty lloc) kk := by
   have hv : (ptrVal ⟨L, a⟩ (m.commit q true) (upR pa i sz rty rcat rloc)).isSome := by simp [h.ptrVal₁]
   cases hk with
-  | src => exact .src (good_of_locVal (q := q') (by simp only [dLhs, locVal]; exact h.ptrVal₁))
+  | src => exact .src (good_of_locVal (q := q') (by simp only [locVal]; exact h.ptrVal₁))
   | node hu => exact .deref hv (h.pe₁ hu)
 
-/-- A step of a node over one operand that is no pending store has the operand done. -/
+/-- A step of an increment or dereference node over one operand that is neither a pending store
+nor a bit-field node has the operand done. -/
 theorem red_single_done {X : Ctx} {nd : ExprNode} {ty : QualType} {kk r' : RExpr} {m₀ m' : Mem}
     (hp : ∀ st e, kk ≠ .pend st e) (hbf : ∀ x c i bty ks, kk ≠ .op (.bitField x c i) bty ks) (hred : Red X (.op nd ty [kk]) m₀ r' m')
     (hnd : (∃ pre inc l k ct fe, nd = .incDec pre inc l k ct fe) ∨ ∃ e sb, nd = .deref e sb) :
@@ -275,7 +278,7 @@ theorem red_single_done {X : Ctx} {nd : ExprNode} {ty : QualType} {kk r' : RExpr
   | _ =>
     first
     | (cases he; done)
-    | (cases he; simp_all [RExpr.done, compoundLhs, storeLhs, liftThrough, vmStride]; done)
+    | (cases he; simp_all [RExpr.done]; done)
     | (cases he; exact absurd rfl (hbf _ _ _ _ _))
     | (cases he; rcases hnd with ⟨_, _, _, _, _, _, h⟩ | ⟨_, _, h⟩ <;> cases h)
 
@@ -293,7 +296,7 @@ theorem AddUp.inert_deref (h : AddUp ⟨L, a⟩ m pa i sz q y q') {kr : RExpr}
       | placed _ hs _ => exact hnd (hs.1 _ (by simp))
       | picked _ _ _ hs _ => exact hnd (hs.1 _ (by simp))
       | bitField _ hbf _ => cases hbf
-      | _ => cases hu <;> simp_all [NullptrRedex, accessed, bfAccessed, vaAccessed, compoundLhs, readTarget]
+      | _ => cases hu <;> simp_all [NullptrRedex, accessed, bfAccessed, vaAccessed]
     slice := fun hs => absurd (hs.1 _ (by simp)) hnd }
 
 end
@@ -477,7 +480,8 @@ theorem IncUp.forms (h : IncUp ⟨L, a⟩ m pa i sz rty rcat rloc sb lty lloc q 
               exact ⟨_, _, _, _, .kid (i := 0) rfl (.kid (i := 0) rfl .here), hred, rfl⟩
     | post h' => exact (h.post.forms).ex h' hd
 
-/-- The done forms: the value, stored in the memory after the commit. -/
+/-- The done forms: the expression's value `v`, and the bytes of `w` (the new value, which for a
+postfix increment differs from `v`) stored in the memory after the commit. -/
 theorem IUF.done_inv {m₁ : Mem} {v w : Int} {e : RExpr} {M : Mem}
     (h : IUF ⟨L, a⟩ m m₁ pa i sz rty rcat rloc sb lty lloc pre inc k ct fe ty cat loc b off n v w e M)
     (hd : e.done.isSome) : ∃ fp, e = .val (.int v) fp ∧ M = setMem m₁ b off (cpdLBytes n w) := by
@@ -528,7 +532,8 @@ theorem reach_incLAmb (hIK : IKeep I K)
 variable {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem}
 
 /-- **`++*(pa + i);` into a block of the environment's heap, `pa` an uncommitted ambiguity
-moved up** (`++bucket[v1];` with `bucket`'s class not yet committed, `v1 > 0`): the frame
+moved up** (the shape of `++bucket[v1];` with the class not yet committed and `v1 > 0`; module
+documentation): the frame
 after the commit, made at both its ends, and the store, with the class committed to its
 upper block. -/
 theorem reach_vcg_incLAmb (hIK : IKeep I K) (hF : FrB heap L m₀ A S M)

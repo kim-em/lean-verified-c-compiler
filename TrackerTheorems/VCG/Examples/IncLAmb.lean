@@ -8,12 +8,15 @@ import TrackerTheorems.VCG.Examples.IncLv
 /-!
 # `++p[i];` and `++i, p += n` through a `malloc` result's ambiguity, by its choice
 
-* `incAmb_cases`: `++p[i];` (`++bucket[v1];`, naugraph.c:590–591, `bucket590_eq`) with `p` a
-  pointer slot holding `.amb b₁ b j .whole` into a heap block of `int`s, `i` an `int` slot holding
-  `v`, the element holding 5. The class is uncommitted or committed to `b`
-  (`HInv.choice_cases`), and every case makes the element 6: committed (`reach_vcg_incLHeap`,
-  through the literal `litC`), uncommitted with `v > 0` (`reach_vcg_incLAmb`), and
-  uncommitted with `v = 0` (`reach_vcg_incLAmb0`, whether or not `b₁` is alive).
+* `incAmb_cases`: `++p[i];`, the shape of `++bucket[v1];` (naugraph.c:590, `bucket590_eq`;
+  :591 is `++bucket[v2];`), with `p` a local pointer slot holding `.amb b₁ b j .whole` into a heap
+  block of `int`s, `i` an `int` slot holding `v`, the element holding 5. The class is uncommitted
+  or committed to `b` (the two cases `HInv.choice_cases` leaves), and every case makes the
+  element 6: committed (`reach_vcg_incLHeap`, through the literal `litC`), uncommitted with
+  `v > 0` (`reach_vcg_incLAmb`), and uncommitted with `v = 0` (`reach_vcg_incLAmb0`, whether or
+  not `b₁` is alive). For `v > 0` the class is committed to `b` after it. In `bestcell` itself the
+  zeroing loop at naugraph.c:562 has already committed `bucket` by the time :590 runs, so the site
+  is the committed case; the uncommitted cases are exercised here on local slots.
 * `step664_eq`: the frontend's step of the loop at naugraph.c:664 in `densenauty` is
   `++i, gi += m` (function 374; its body's statement 5, an `if`, whose then-branch is a block,
   its statement 0, a block, its statement 1, the `for`), compared in full; only the source
@@ -21,7 +24,7 @@ import TrackerTheorems.VCG.Examples.IncLv
 * `step664_cases`: that step's pass, `gi` a pointer slot holding `.amb b₁ b₂ j ps`, `m`'s
   value `y ≥ 1` words: uncommitted (`reach_vcg_nullForIncPtrCompoundAmbUp`) or committed to
   `b₂` (`reach_nullForIncPtrCompound`, through the literal). In both cases `gi` then holds
-  `.blk b₂ (8 y) ps`.
+  `.blk b₂ (8 y) ps` and the class is committed to `b₂`.
 -/
 
 namespace VerifiedCC.Logic.VCG.Examples.IncLAmb
@@ -44,7 +47,7 @@ theorem ptrVal_ptrAdd_ambC {p i : Ast.Expr} {sz : Nat} {pt : QualType} {cat : Va
     ptrVal ⟨L, A⟩ M (.mk (.ptrAdd p i sz false) pt cat l) = some (.blk b (k * sz).toNat .whole) := by
   have h0' : 0 ≤ k * sz := Int.mul_nonneg h0 (Int.natCast_nonneg sz)
   simp only [ptrVal, hp, hi, Bool.false_eq_true, ↓reduceIte]
-  rw [addPtr_amb, if_pos hc]
+  rw [addPtr_amb, ite_eq_left hc]
   simp [addPtr, hblk, hal, hobj, h0', hle]
 
 /-- **`++p[i]` at byte `4 v`** of `b`, `p[i]` designating it: an `IncL`. -/
@@ -68,8 +71,9 @@ variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : 
   {heap : Bool} {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem} {k : Cont} {stk : List Frame}
   {lp₁ lp₂ li₁ li₂ l₁ l₂ l : SrcPos}
 
-/-- **`++p[i];` through an ambiguity into a heap block, whatever its choice** (module
-documentation): the element holding 5 holds 6 after it, over a frame of the same slots. -/
+/-- **`++p[i];` through an ambiguity into a heap block, uncommitted or committed to the upper
+block** (module documentation): the element holding 5 holds 6 after it, over a frame of the same
+slots, and for `v ≠ 0` the class is committed to the upper block. -/
 theorem incAmb_cases (hT : L.target = .x86_64_linux) (hIK : IKeep I K) (hF : FrB heap L m₀ A S M)
     {sp : Slot} (hlp : look S "p" = some sp) (hlayp : sp.lay = .ptr) {b₁ b : BlockId} {j : Nat}
     (hvp : sp.v = .ptr (.amb b₁ b j .whole)) (hlop : LayOK L A tPI .ptr) {si : Slot}
@@ -82,8 +86,8 @@ theorem incAmb_cases (hT : L.target = .x86_64_linux) (hIK : IKeep I K) (hF : FrB
     (hs : SlotAt M b (4 * v) 4 4) (h5 : cellValAt M b (4 * v) 4 true 4 = some 5)
     (hKb : ¬ K b) (hK : ∀ b, K b → b < m₀.next)
     (hI : I (.stmt (.expr (incE true (elemE (rdP (.local "p") lp₁ lp₂) (rdV "i" li₁ li₂) l₁ l₂) l)) k A stk M, log))
-    (hk : ∀ M' m₀', cellValAt M' b (4 * v) 4 true 4 = some 6 → FrB heap L m₀' A S M' →
-      (∀ b, K b → b < m₀'.next) → I (.stmt .null k A stk M', log) →
+    (hk : ∀ M' m₀', cellValAt M' b (4 * v) 4 true 4 = some 6 → (v ≠ 0 → M'.choiceOf j = some true) →
+      FrB heap L m₀' A S M' → (∀ b, K b → b < m₀'.next) → I (.stmt .null k A stk M', log) →
       Reach (openLTS L E) I W Q (.stmt .null k A stk M', log)) :
     Reach (openLTS L E) I W Q
       (.stmt (.expr (incE true (elemE (rdP (.local "p") lp₁ lp₂) (rdV "i" li₁ li₂) l₁ l₂) l)) k A stk M, log) := by
@@ -101,7 +105,7 @@ theorem incAmb_cases (hT : L.target = .x86_64_linux) (hIK : IKeep I K) (hF : FrB
         (by rw [locVal_deref]; exact hz.ptrVal₁) hvol (slotAt_commit.mpr hs)
         (by rw [cellValAt_commit]; exact h5)
       exact reach_vcg_incLAmb0 hIK hF ⟨hz, hpost⟩ hh hKb hK hI fun hF' hK' hI' =>
-        hk _ _ (cell6 hT (slotAt_commit.mpr hs)) hF' (by simpa only [setMem_next] using hK') hI'
+        hk _ _ (cell6 hT (slotAt_commit.mpr hs)) (fun h => absurd rfl h) hF' (by simpa only [setMem_next] using hK') hI'
     · -- uncommitted, `p[v]`, `v > 0`
       have hu : AddUp ⟨L, A⟩ M (rdP (.local "p") lp₁ lp₂) (rdV "i" li₁ li₂) 4 (.amb b₁ b j .whole) (v : Int)
           (.blk b (4 * v) .whole) :=
@@ -110,13 +114,15 @@ theorem incAmb_cases (hT : L.target = .x86_64_linux) (hIK : IKeep I K) (hF : FrB
       have hpost := incL_at hT (M' := M.commit (.amb b₁ b j .whole) true)
         (by rw [locVal_deref]; exact hu.ptrVal₁) hvol (slotAt_commit.mpr hs)
         (by rw [cellValAt_commit]; exact h5)
-      exact reach_vcg_incLAmb hIK hF ⟨hu, hpost⟩ hh hKb hK hI fun hF' hK' _ hI' =>
-        hk _ _ (cell6 hT (slotAt_commit.mpr hs)) hF' (by simpa only [setMem_next] using hK') hI'
+      exact reach_vcg_incLAmb hIK hF ⟨hu, hpost⟩ hh hKb hK hI fun hF' hK' ⟨_, _, hq, hc'⟩ hI' => by
+        cases hq
+        exact hk _ _ (cell6 hT (slotAt_commit.mpr hs)) (fun _ => hc') hF' (by simpa only [setMem_next] using hK') hI'
   · -- committed to `b`: the literal
     have hpa := ptrVal_ptrAdd_ambC (sz := 4) (pt := tPI) (cat := .rvalue) (l := l₁) hp hc hi hb hal hobj
       (by omega) hle
     have ha := incL_at hT (M' := M) (by rw [locVal_deref, hpa]; congr 2; push_cast; omega) hvol hs h5
-    exact reach_vcg_incLHeap hIK hF ha hh hKb hK hI fun hF' hK' hI' => hk _ _ (cell6 hT hs) hF' hK' hI'
+    exact reach_vcg_incLHeap hIK hF ha hh hKb hK hI fun hF' hK' hI' =>
+      hk _ _ (cell6 hT hs) (fun _ => by rw [setMem_choiceOf]; exact hc) hF' hK' hI'
 
 end
 
@@ -183,7 +189,7 @@ theorem reach_vcg_nullForIncPtrCompoundTo (hIK : IKeep I K) (hF : FrB heap L m�
       (.mk (.ptrCompoundAssign (.mk (.var (.local xp)) tp .lvalue lp) rhs sz sub) ty₂ cat₂ loc₂)) ty cat loc)) body i k)
       A stk M, log))
     (h : ∀ M', FrB heap L m₀ A (upd (upd S x (.int v')) xp (.ptr (.blk bq o ps))) M' →
-      I (.stmt (.for c (some (.mk (.comma
+      (∀ j, M'.choiceOf j = M.choiceOf j) → I (.stmt (.for c (some (.mk (.comma
         (.mk (.incDec pre inc (.mk (.var (.local x)) t .lvalue l) kd ct fe) ty₁ cat₁ loc₁)
         (.mk (.ptrCompoundAssign (.mk (.var (.local xp)) tp .lvalue lp) rhs sz sub) ty₂ cat₂ loc₂)) ty cat loc)) body i)
         k A stk M', log) →
@@ -205,13 +211,13 @@ theorem reach_vcg_nullForIncPtrCompoundTo (hIK : IKeep I K) (hF : FrB heap L m�
     (by rw [storeMem_eq_setMem, addPtr_setMem]; exact hadd)
   exact reach_nullForIncPtrCompound hIK
     ⟨⟨.local s.x, t, l, rfl, hok.loc, hlo.1, hok.vol, hlo.2, hkl⟩, hva.2, kc, sg', w, hct, hkd, har⟩ ha hnk
-    (hF₁.notK hK hlp) hI (h _ (hF₁.storePtr hlp hlayp _))
+    (hF₁.notK hK hlp) hI (h _ (hF₁.storePtr hlp hlayp _) fun _ => by simp [storeMem_eq_setMem])
 
 variable {l₁ l₂ l₃ l₄ l₅ l₆ l₇ : SrcPos}
 
 /-- **The pass's step `++i, gi += m` with `gi` holding a `malloc` result's ambiguity**,
-whatever its choice (module documentation): `i`'s new value `v'` and `gi` holding
-`.blk b₂ (8 y) ps` after it. -/
+uncommitted or committed to the upper block (module documentation): `i`'s new value `v'`,
+`gi` holding `.blk b₂ (8 y) ps` and the class committed to `b₂` after it. -/
 theorem step664_cases (hT : L.target = .x86_64_linux) (hIK : IKeep I K) (hF : FrB heap L m₀ A S M)
     {s : Slot} (hl : look S "i" = some s) (hlay : s.lay = .int 4 true 4) {z : Int} (hv : s.v = .int z)
     (hlo : LayOK L A tI (.int 4 true 4)) {r : Int} (har : intArith .add true 32 z 1 = some r)
@@ -227,7 +233,7 @@ theorem step664_cases (hT : L.target = .x86_64_linux) (hIK : IKeep I K) (hF : Fr
     {c : Option Ast.Expr} {body : Stmt} {i : ForInit} (hK : ∀ b, K b → b < m₀.next)
     (hI : I (.stmt .null (.loopFor c (some (step664 l₁ l₂ l₃ l₄ l₅ l₆ l₇)) body i k) A stk M, log))
     (h : ∀ M' m₀', FrB heap L m₀' A (upd (upd S "i" (.int v')) "gi" (.ptr (.blk b₂ (y * 8).toNat ps))) M' →
-      (∀ b, K b → b < m₀'.next) →
+      (∀ b, K b → b < m₀'.next) → M'.choiceOf j = some true →
       I (.stmt (.for c (some (step664 l₁ l₂ l₃ l₄ l₅ l₆ l₇)) body i) k A stk M', log) →
       Reach (openLTS L E) I W Q (.stmt (.for c (some (step664 l₁ l₂ l₃ l₄ l₅ l₆ l₇)) body i) k A stk M', log)) :
     Reach (openLTS L E) I W Q (.stmt .null (.loopFor c (some (step664 l₁ l₂ l₃ l₄ l₅ l₆ l₇)) body i k) A stk M, log) := by
@@ -236,14 +242,14 @@ theorem step664_cases (hT : L.target = .x86_64_linux) (hIK : IKeep I K) (hF : Fr
       (by rw [hT]; exact hz1)]
   rcases hch with hj | hc
   · exact reach_vcg_nullForIncPtrCompoundAmbUp hIK hF hl hlay hv hlo rfl (inc := true) rfl rfl hzc har rfl hw hlp hlayp hvp hj
-      hb hne hal hob hlop rfl hy (sz := 8) (by push_cast; omega) hks hK hI fun M' hF' hK' _ hI' => h M' _ hF' hK' hI'
+      hb hne hal hob hlop rfl hy (sz := 8) (by push_cast; omega) hks hK hI fun M' hF' hK' hc' hI' => h M' _ hF' hK' hc' hI'
   · -- committed to `b₂`: the move of the literal
     have hadd : addPtr M (.amb b₁ b₂ j ps) (cpdBy false y 8) = some (.blk b₂ (y * 8).toNat ps) := by
       have h0 : 0 ≤ y * 8 := by omega
-      rw [addPtr_amb, if_pos hc]
+      rw [addPtr_amb, ite_eq_left hc]
       simp [addPtr, cpdBy, hb, hal, hob, h0, hks]
     exact reach_vcg_nullForIncPtrCompoundTo hIK hF hl hlay hv hlo rfl (inc := true) rfl rfl hzc har rfl hw hlp hlayp hvp hlop rfl
-      hy hadd hK hI fun M' hF' hI' => h M' _ hF' hK hI'
+      hy hadd hK hI fun M' hF' hch' hI' => h M' _ hF' hK (by rw [hch']; exact hc) hI'
 
 end
 
