@@ -27,6 +27,7 @@ import TrackerTheorems.VCG.Examples.NautyBody
 import TrackerTheorems.VCG.Examples.PtrEq
 import TrackerTheorems.VCG.Examples.ZeroPtr
 import TrackerTheorems.VCG.Examples.ZeroFnTruth
+import TrackerTheorems.VCG.Examples.ZeroFnNe
 import TrackerTheorems.VCG.Examples.PtrCompound
 import TrackerTheorems.VCG.Examples.Next
 import TrackerTheorems.VCG.Examples.ReachGcd
