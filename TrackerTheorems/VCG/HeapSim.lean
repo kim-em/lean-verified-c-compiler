@@ -42,6 +42,9 @@ theorem refl (m₀ : Mem) (E : List HCell) : HInv m₀ E m₀ :=
 theorem blocks (h : HInv m₀ E m) : m.blocks = m₀.blocks := by
   obtain ⟨f, rfl⟩ := h.eq; rfl
 
+theorem next (h : HInv m₀ E m) : m.next = m₀.next := by
+  obtain ⟨f, rfl⟩ := h.eq; rfl
+
 theorem rep (h : HInv m₀ E m) : m.ambRep = m₀.ambRep := by
   obtain ⟨f, rfl⟩ := h.eq; rfl
 
