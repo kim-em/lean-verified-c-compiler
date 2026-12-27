@@ -417,7 +417,8 @@ theorem hred_ptrAdd (hE : HCells m₀ E) (hI : HInv m₀ E m) {a₁ i₁ : Ast.E
       MStep E m m' := by
   obtain ⟨p, hp⟩ := isSome_iff'.mp hv
   obtain ⟨q, n, hq, hn, hadd⟩ := ptrVal_add_inv hp
-  obtain ⟨b, off, ps, blk, rfl, -, -, -, -, -, -, rfl⟩ := addPtr_some hadd
+  obtain ⟨b, off, ps, blk, hlit, -, -, -, -, -, -, rfl⟩ := addPtr_some hadd
+  obtain ⟨hpaV, hcaV⟩ := ptrAdd_norm_of_addPtr hadd
   have hs' := hs
   cases hs with | cons h₁ hs => cases hs with | cons h₂ hs =>
   cases hs
@@ -432,12 +433,20 @@ theorem hred_ptrAdd (hE : HCells m₀ E) (hI : HInv m₀ E m) {a₁ i₁ : Ast.E
     obtain ⟨hn', hf₂⟩ := hi.int_inv
     rw [hq] at hq'; cases hq'
     rw [hn] at hn'; cases hn'
-    obtain ⟨hl', hms⟩ := leaf_ptrAdd hI hE hl hadd hpa
-    have hpa' : (hview m₀ E).PtrAdd ((hview m₀ E).norm (.blk b off ps)) ((if sub then -n else n) * sz) _ :=
-      ptrAdd_of_addPtr (m₁ := hview m₀ E) (ShapeLE.refl _ _) hadd
-    have hrv := Red.ptrAdd (X := ⟨L, a⟩) (a := a₁) (i := i₁) (ty := ty) ‹_› hpa'
-    rw [commitAdd_blk] at hrv
-    exact ⟨_, hrv, .ptr hl', hms⟩
+    have hrv := Red.ptrAdd (X := ⟨L, a⟩) (a := a₁) (i := i₁) (ty := ty) ‹_› hpaV
+    rw [hcaV] at hrv
+    rcases litC_eq_blk hlit with rfl | ⟨b₁, j, rfl, rfl, hcj⟩
+    · obtain ⟨hl', hms⟩ := leaf_ptrAdd hI hE hl hadd hpa
+      exact ⟨_, hrv, .ptr hl', hms⟩
+    · -- the view's pointer is an ambiguity committed to its upper block: so is the real one
+      have hp : _ := hl
+      rcases hp with rfl | ⟨c, -, -, hc⟩
+      · have hcm : m.choiceOf j = some true := hI.frame.choice_some (by rwa [hview_choiceOf] at hcj)
+        have hlm : litC m (.amb b₁ b j ps) = .blk b 0 ps := by simp [litC, hcm]
+        rw [norm_of_litC hlm] at hpa
+        obtain rfl := ptrAdd_blk_inv hpa
+        exact ⟨_, hrv, .ptr (.inl rfl), .inl (commitAdd_of_litC hlm _)⟩
+      · simp [HCell.lit] at hc
   all_goals simp_all [storeLhs, compoundLhs, liftThrough, vmStride]
   all_goals exact (hs'.not_pend ‹_›).elim
 

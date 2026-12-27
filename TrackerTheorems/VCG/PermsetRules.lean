@@ -78,18 +78,18 @@ theorem addPtr_dec {M : Mem} {b : BlockId} {blk : Block} (hb : M.blocks b = some
   congr; omega
 
 section
-variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {log : List Event}
+variable {L : Linked} {heap : Bool} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {log : List Event}
   {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem} {k : Cont} {stk : List Frame}
 
 /-- **A `for` loop on a condition** (`reach_forC`), the frame after the
 condition's observations (`Fr.observed`), as `reach_vcg_whileC`. -/
-theorem reach_vcg_forC (hIK : IKeep I K) (hF : Fr L m₀ A S M) {c : Ast.Expr} {st : Option Ast.Expr} {body : Stmt}
+theorem reach_vcg_forC (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {c : Ast.Expr} {st : Option Ast.Expr} {body : Stmt}
     {i : ForInit} {x : Int} (hv : condVal ⟨L, A⟩ M c = some x) (hK : ∀ b, K b → b < m₀.next)
     (hI : I (.stmt (.for (some c) st body i) k A stk M, log))
-    (ht : ∀ cs M', Fr L (addCons m₀ cs) A S M' → (∀ b, K b → b < (addCons m₀ cs).next) → x ≠ 0 →
+    (ht : ∀ cs M', FrB heap L (addCons m₀ cs) A S M' → (∀ b, K b → b < (addCons m₀ cs).next) → x ≠ 0 →
       I (.stmt body (.loopFor (some c) st body i k) A stk M', log) →
       Reach (openLTS L E) I W Q (.stmt body (.loopFor (some c) st body i k) A stk M', log))
-    (hf : ∀ cs M', Fr L (addCons m₀ cs) A S M' → (∀ b, K b → b < (addCons m₀ cs).next) → x = 0 →
+    (hf : ∀ cs M', FrB heap L (addCons m₀ cs) A S M' → (∀ b, K b → b < (addCons m₀ cs).next) → x = 0 →
       I (.stmt .null k A stk M', log) → Reach (openLTS L E) I W Q (.stmt .null k A stk M', log)) :
     Reach (openLTS L E) I W Q (.stmt (.for (some c) st body i) k A stk M, log) :=
   reach_forC hIK hv hI (fun _ ho hx hI' => let ⟨cs, h⟩ := hF.observed ho; ht cs _ h (by simpa using hK) hx hI')
