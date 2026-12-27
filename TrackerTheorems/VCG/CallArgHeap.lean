@@ -294,6 +294,7 @@ def CallRun.heap (hE : HCells M E) (hn : FnName f) (hfs : FnG ⟨L, a⟩ M bg f 
   init := .src (.refl M E)
   rel _ _ h := h.hInv
   rel_blocks _ h := h.blocks
+  rel_next _ h := Nat.le_of_eq h.next.symm
   rel_memOK _ h hr := by obtain ⟨g, rfl⟩ := hr.eq; exact h.setChoice g
   done _ _ h := by cases h <;> rfl
   redexes M' k h := by
