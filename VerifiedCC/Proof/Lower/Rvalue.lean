@@ -828,23 +828,35 @@ theorem node'_assignAgg {Y : Typed.Ctx} {fl vo bf : Bool} {ty : QualType} {lv e 
       cases hr
       exact ⟨h.1, hel, h'⟩
 
+/-- **The scalar facts of a typed assignment of no structure or union**
+`lv = rv`, at any `bf`: all but its left operand's typing, which at
+`bf := true` may be a bit-field designator's (`node'_assignScalarAt`). -/
+theorem node'_assignScalarAny {Y : Typed.Ctx} {fl vo bf : Bool} {ty : QualType} {lv rv : Ast.Expr}
+    (h : Typed.node' Y ty (.assign lv rv) fl false vo am bf = true) (hk : ∀ k, lv.ty.ty ≠ .composite k) :
+    Typed.isScalar Y.P.enums lv vo = true ∧ Typed.expr Y rv fl false vo am bf = true ∧
+      Typed.tyOf Y.P.enums rv vo = Typed.tyOf Y.P.enums lv vo ∧ Slice.QualType.sliceAt? Y.P.enums vo ty = Typed.tyOf Y.P.enums lv vo := by
+  cases bf <;> simp only [Typed.node', Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at h <;> rcases h.2 with h' | h'
+  all_goals first
+    | exact ⟨h'.1.1.1, h'.1.1.2, h'.1.2, h'.2⟩
+    | (obtain ⟨k, -, -, -, -, -, -, -, -, hl, -⟩ := aggAssignOk_spec h'
+       exact absurd hl (hk k))
+
 /-- **A typed assignment of no structure or union** `lv = rv`, at the
 flag `vol`: `Typed`'s scalar facts (`Typed.aggAssignOk` asks a
-structure). -/
+structure), with its left operand an lvalue when it is no bit-field
+designator (`hnb`). -/
 theorem node'_assignScalarAt {Y : Typed.Ctx} {fl vo bf : Bool} {ty : QualType} {lv rv : Ast.Expr}
     (h : Typed.node' Y ty (.assign lv rv) fl false vo am bf = true) (hk : ∀ k, lv.ty.ty ≠ .composite k)
     (hnb : bf = true → isBfDesig lv = false) :
     Typed.lvalue Y lv fl false vo am bf = true ∧ Typed.isScalar Y.P.enums lv vo = true ∧ Typed.expr Y rv fl false vo am bf = true ∧
       Typed.tyOf Y.P.enums rv vo = Typed.tyOf Y.P.enums lv vo ∧ Slice.QualType.sliceAt? Y.P.enums vo ty = Typed.tyOf Y.P.enums lv vo := by
+  refine ⟨?_, node'_assignScalarAny h hk⟩
   cases bf
   rotate_left
   rw [node'_assign_nb (hnb rfl)] at h
   all_goals
-    simp only [Typed.node', Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at h
-    rcases h.2 with h' | h'
-    · exact ⟨h.1, h'.1.1.1, h'.1.1.2, h'.1.2, h'.2⟩
-    · obtain ⟨k, -, -, -, -, -, -, -, -, hl, -⟩ := aggAssignOk_spec h'
-      exact absurd hl (hk k)
+    simp only [Typed.node', Bool.and_eq_true] at h
+    exact h.1
 
 /-- A lowered type is no structure or union. -/
 theorem styOf?_noComp {es : Array EnumInfo} {T : Target} {t : CType} {fl : Bool} {s : Sty} (h : styOf? es T t fl = some s) :
