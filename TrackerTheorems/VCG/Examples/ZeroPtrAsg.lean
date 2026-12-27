@@ -284,4 +284,9 @@ theorem ptrArm_witness (f : CompositeId) :
     rcases hb with ⟨o, s, he⟩ | ⟨_, _, _, _, he, -⟩ <;> cases he
     exact ⟨fileBlk, rfl, rfl, rfl⟩
 
+/-- A pure null arm is a `PtrArm`, `PtrArm.ofPtrVal`'s default discharging
+`amb` for the address `.addr 0`. -/
+example (f : CompositeId) : PtrArm L0 A0 (fun _ => False) [] M0 (nullE (fileT f)) (.addr 0) M0 :=
+  PtrArm.ofPtrVal (null_op f) fun b₀ hb => by rcases hb with ⟨o, s, he⟩ | ⟨_, _, _, _, he, -⟩ <;> cases he
+
 end VerifiedCC.Logic.VCG.Examples.ZeroPtrAsgEx

@@ -1183,12 +1183,15 @@ contents may change); and every block `v` names shared with an address,
 so `v`'s fragments pass `StoreOK`'s sharing check even into a shared
 destination (`StoreOK.encode_ptr`; the destination itself is the rule's
 `SlotAt`); and `v`'s fragments may join `mf` (`AmbJoin`, as
-`FrB.setMemAt` asks of the bytes stored: an ambiguous `v` names an
-ambiguity `mf` holds; for a block pointer or an address it holds outright,
-`PtrArm.ofPtrVal`'s default). For
-nauty.c:393 the arm is the read of glibc's `stdout`, a block pointer, so
-`amb` is discharged by that default; this premise is
-discharged by the `libc-stdio` rules, not here. -/
+`FrB.setMemAt` asks of the bytes stored: an ambiguous `v`'s identifier is
+below `mf.ambNext`, its candidates agree with the other ambiguities of its
+class, and its pair is adjacent; a block pointer or an address names no
+ambiguity, so for them `amb` holds outright, `PtrArm.ofPtrVal`'s default).
+For nauty.c:393 the arm is the read of glibc's `stdout`: where `stdout`
+holds the whole fragments of a shared block pointer with an address, `v`
+is that block pointer and the default proves `amb`; the arm's evaluation
+(`eval`, and the rest of this premise) stays the caller's, discharged by
+the `libc-stdio` rules, not here. -/
 structure PtrArm (L : Linked) (A : Act) (K : BlockId → Prop) (S : List Scope) (M₁ : Mem) (t : Ast.Expr) (v : Ptr)
     (mf : Mem) : Prop where
   eval : ∃ R w, RV L A K M₁ R w (.ptr v) mf ∧ R (.src t) M₁
