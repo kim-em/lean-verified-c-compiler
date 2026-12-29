@@ -44,7 +44,7 @@ theorem entry_simR_of_call {F : Flags} {L : Linked} {P : Program} {s : String} {
     (hT : L.target = Target.x86_64_linux) (hu : L.units[a.unit]? = some P) (hb : defBody? P s = some body)
     (ha : a.body = body) (hleaf : LeafOK P s = true)
     (hS : SInvAt F L (.stmt body.body (.endBlock bs .stop) a stk m))
-    (hP : PInv F (.stmt body.body (.endBlock bs .stop) a stk m))
+    (hP : PInv F L (.stmt body.body (.endBlock bs .stop) a stk m))
     (hne : NoEmptyLive m) (hf : EAmbFresh m) (hadj : EAdj m) (hcb : ConsBelow m m.next)
     (hcells : ∀ i ∈ Kc, ∃ b off al b₁ b₂ j sb, ptrCellAt m b off al = some (.amb b₁ b₂ j sb) ∧
       m.ambRep j = m.ambRep i ∧ m.choiceOf j ≠ some false ∧ UpperOK m b₁ b₂) :
@@ -119,7 +119,7 @@ theorem entry_simR_of_memOK {F : Flags} {L : Linked} {P : Program} {s : String} 
     (hT : L.target = Target.x86_64_linux) (hu : L.units[a.unit]? = some P) (hb : defBody? P s = some body)
     (ha : a.body = body) (hleaf : LeafOK P s = true)
     (hS : SInvAt F L (.stmt body.body (.endBlock bs .stop) a stk m))
-    (hP : PInv F (.stmt body.body (.endBlock bs .stop) a stk m))
+    (hP : PInv F L (.stmt body.body (.endBlock bs .stop) a stk m))
     (hne : NoEmptyLive m) (hok : VerifiedCC.Logic.MemOK m)
     (hcells : ∀ i ∈ Kc, ∃ b off al b₁ b₂ j sb, ptrCellAt m b off al = some (.amb b₁ b₂ j sb) ∧
       m.ambRep j = m.ambRep i ∧ m.choiceOf j ≠ some false ∧ HeapPair m b₁ b₂) :

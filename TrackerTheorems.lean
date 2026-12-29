@@ -519,6 +519,8 @@ import TrackerTheorems.VCG.Examples.AmbToy
 import TrackerTheorems.VCG.AmbStatics
 import TrackerTheorems.VCG.Examples.AmbStatics
 import TrackerTheorems.VCG.Examples.AmbSeg
+import TrackerTheorems.VCG.AmbUp
+import TrackerTheorems.VCG.Examples.AmbUp
 import TrackerTheorems.VCG.LeafFrag
 import TrackerTheorems.VCG.HeapAssign
 import TrackerTheorems.VCG.Examples.CallProgram
@@ -529,6 +531,10 @@ import TrackerTheorems.VCG.ReachIncIdx
 import TrackerTheorems.VCG.ReachIncStmt
 import TrackerTheorems.VCG.ReachPtrStmt
 import TrackerTheorems.VCG.FrameStore
+import TrackerTheorems.VCG.ZeroPtr
+import TrackerTheorems.VCG.Examples.ZeroPtr
+import TrackerTheorems.VCG.ZeroPtrAsg
+import TrackerTheorems.VCG.Examples.ZeroPtrAsg
 import TrackerTheorems.VCG.ReachMember
 import TrackerTheorems.VCG.Changes
 import TrackerTheorems.VCG.CompoundLt

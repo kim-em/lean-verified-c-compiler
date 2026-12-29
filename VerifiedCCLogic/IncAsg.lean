@@ -574,7 +574,7 @@ theorem IAS.PtrOK.inert_ptrAdd (hS : S.PtrOK L a m) {M : Mem} (hsh : shapeOf M S
     obtain ⟨f₂, rfl, hf₂⟩ := hI (hd kI (by simp))
     have hc := not_conflict_avoid hf₁ (fun t ht => htO t (by simpa [RExpr.touched] using ht)) hf₂
     refine ⟨_, _, .ptrAdd (p' := S.q) (noConflict_pair hc.1 hc.2) ?_⟩
-    simpa [Mem.norm] using ptrAdd_of_addPtr ((hce S.bo).trans (.of_eq hsh)) hS.add
+    simpa [Mem.norm] using ptrAdd_of_addPtr ((hce.1 S.bo).trans (.of_eq hsh)) hS.add
   exact {
     notBuiltin := rfl
     notCall := by intros; simp
@@ -1109,9 +1109,9 @@ theorem IAS.OK.ty (hS : S.OK L a m) :
 
 theorem IAS.OK.len (hS : S.OK L a m) : S.bs.length = S.c.size := by
   have he := hS.enc
-  rcases hS.val with ⟨n, s, v, hc, hw, -⟩ | ⟨q, hc, hw, -⟩ <;> rw [hc] at he ⊢ <;> rw [hw] at he
-  · exact encode_length he (.inl ⟨n, s, v, rfl, rfl⟩)
-  · exact encode_length he (.inr ⟨q, rfl, rfl⟩)
+  rcases hS.val with ⟨n, s, v, hc, hw, -⟩ | ⟨q, hc, hw, -⟩
+  · rw [hc] at he ⊢; rw [hw] at he; exact encode_length he (.inl ⟨n, s, v, rfl, rfl⟩)
+  · rw [hw] at he; exact encode_length he (.inr ⟨q, hc, rfl⟩)
 
 theorem IAS.OK.rhs_good (hS : S.OK L a m) : Good ⟨L, a⟩ m S.R := by
   rcases hS.val with ⟨n, s, v, -, -, -, hr⟩ | ⟨q, -, -, -, hr⟩
