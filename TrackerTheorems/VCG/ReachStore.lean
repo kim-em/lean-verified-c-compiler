@@ -31,8 +31,10 @@ The heap rules take a store into a heap block named by a literal block
 pointer (`.blk b off`). A store through a cell holding an ambiguous
 `malloc` result (`.amb`), for an integer, is `reach_vcg_assignHHeapInt`'s
 (`HeapAssign.lean`): the view-lift twin, whose location is literal in
-the view (`hview`). The real run commits the class at the store when it
-is still uncommitted there, or earlier at a pointer step (`q[1]`).
+the view (`hview`). The store records a new choice only when its real
+location is a raw ambiguity with no choice recorded; a pointer step by
+a positive offset (`q[1]`) records it earlier, and an already-committed
+ambiguity needs none.
 
 None is `@[c_stmt]`: `StoreOK`, the block's kind and `¬ K b` are the
 caller's facts.
