@@ -16,10 +16,10 @@ the function pointer type (C17 6.5.9p5), a second `nullToPointer` without
 
 * `stmt455_eq`: the statement in the frontend's tree of nauty.c
   (`TrackerTheorems.NautyCanonIO.nauty`, function 355, `nauty`; its
-  body's statement 59) is `.ite (initCmp .ne ..) s .null`, compared in
-  full. Only the source positions, the struct's type, its composite and
-  member index, the function type and the `then` branch (the call) are
-  left free; the fixtures below are that expression.
+  body's statement 59) is checked against the statement shape
+  `.ite (initCmp .ne ..) s .null`. Only the source positions, the struct's
+  type, its composite and member index, the function type and the `then`
+  branch (the call) are left free; the fixtures below are that expression.
 * nauty's `OPTCALL(dispatch.init)` (nauty.c:455), that is
   `if (dispatch.init != NULL)`, `dispatch` a static struct whose `init`
   member's bytes are integer zero bytes: the `else` branch, on the frame
