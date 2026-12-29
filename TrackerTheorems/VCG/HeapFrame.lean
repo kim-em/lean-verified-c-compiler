@@ -8,9 +8,11 @@ import TrackerTheorems.VCG.HeapPtr
 # The memory across accesses through pointers that may be ambiguous
 
 An access through a pointer `q` with `PtrTo m q b off` (`HeapPtr.lean`)
-commits `q`'s class to `b` (`Mem.commit q true`). It writes no block, and
-it records no choice other than `true`. `HeapFrame m M X` says exactly
-this of a change of memory. The blocks outside `X` are as they were, and
+records `true` for `q`'s class if it has no choice yet (`Mem.commit q
+true`; an existing choice stays). A read writes no block; a store writes
+only its target block. Either way no choice other than `true` is
+recorded. `HeapFrame m M X` says this of a change of memory, `X` holding
+the blocks written. The blocks outside `X` are as they were, and
 every block keeps its liveness and size. The ambiguity classes are the
 same (`ambRep`), and a choice is either kept or newly made `true`.
 
