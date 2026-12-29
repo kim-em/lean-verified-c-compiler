@@ -460,7 +460,9 @@ theorem reach_vcg_assignAmbUp (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {x 
       ⟨b₁, b₂, j, ps, blk, rfl, hj, hb, hal, hob, hk0, hks, rfl⟩⟩
   have hc : (M.commit (.amb b₁ b₂ j ps) true).choiceOf j = some true := PtrTo.choiceOf_commit_self hj
   exact reach_assignAmbUp hIK hA (hF.notK hK hl) hI fun hI' =>
-    h _ (((hF.commit (.amb b₁ b₂ j ps) true)).storePtr hl hlay _) (by simpa [commit_next] using hK)
+    h _ ((hF.commit (.amb b₁ b₂ j ps) true
+        fun _ _ _ _ he => hF.base.ok.ambFresh.below _ _ _ (ptrVal_held _ hq _ _ _ _ he)).storePtr hl hlay _)
+      (by simpa [commit_next] using hK)
       (by rw [setMem_choiceOf]; exact hc) hI'
 
 /-- **`p = pa + i;` for a static pointer variable** `p` of the unit
@@ -497,6 +499,7 @@ theorem reach_vcg_assignAmbUpStatic (hIK : IKeep I K) (hF : FrB heap L m₀ A S 
       ⟨b₁, b₂, j, ps, blk, rfl, hj, hb, hal, hob, hk0, hks, rfl⟩⟩
   have hc : (M.commit (.amb b₁ b₂ j ps) true).choiceOf j = some true := PtrTo.choiceOf_commit_self hj
   have hF₁ := hF.commit (.amb b₁ b₂ j ps) true
+    fun _ _ _ _ he => hF.base.ok.ambFresh.below _ _ _ (ptrVal_held _ hq _ _ _ _ he)
   exact reach_assignAmbUp hIK hA hKb hI fun hI' =>
     h (hF₁.setMem_lt (by simpa [commit_next] using hb0)
         (by rw [PtrTo.commit_blocks]; exact hsh) 0 _)
