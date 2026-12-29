@@ -51,8 +51,9 @@ inductive PSt where
   deriving DecidableEq
 
 /-- **How a step moves a store's status**, the memory `M` to `M'`: it
-does not touch the store; it makes the operation's commit (`cm`) and
-defers the store, or makes both (`fire`); or it makes a deferred store. -/
+does not touch the store (`same`); it makes the operation's commit (`cm`)
+and defers the store (`defer`), or makes the commit and the store
+(`made`, `fire ∘ cm`); or it makes a deferred store alone (`fire`). -/
 inductive Adv (cm fire : Mem → Mem) : PSt → PSt → Mem → Mem → Prop
   | same {s M} : Adv cm fire s s M M
   | defer {M} : Adv cm fire .pre .inn M (cm M)

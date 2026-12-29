@@ -32,12 +32,15 @@ pointers move one word on, and the branch taken is the `then` branch
 exactly when the word stored in `x` is nonzero.
 
 The pointers may also be `malloc`'s ambiguities, the frame facts of
-their blocks hypotheses: the first pass with both uncommitted
-(`reach_setCondAmb`, the reads committing both classes to the upper
-blocks, every export of the rule passed on, `HInv` kept by `RAC.hInv`),
-the same with one class for both, and a later pass with `set1` a block
-pointer and `set2` a committed ambiguity (`reach_setCondMixed`, the
-`else` branch, nothing committed).
+their blocks hypotheses. These are fixtures for the recorded condition
+with hypothesised operands, not traces of `refine`: there, line 255's
+`workset + m` already commits `workset`'s class before line 269. With
+both operands uncommitted (`reach_setCondAmb`), the increments commit
+both classes to the upper blocks, and every export of the rule is passed
+on, `HInv` kept by `RAC.hInv`; a synthetic variant gives both one class;
+with `set1` a block pointer and `set2` a committed ambiguity
+(`reach_setCondMixed`, a standalone mixed-input fixture), the `else`
+branch, nothing committed.
 
 The last check is the agreement premise for an `R` that reads a
 variable, of a block none of the stores writes: its value computations
@@ -185,8 +188,9 @@ theorem reach_setCond {L : Linked} {E : EnvSpec} {I W Q : State × List Event �
   simp only [J, e₁] at hI' hF' ⊢
   exact h M' hF' hko hI'
 
-/-- `*p++`, read, as `rd` with `p` holding `q`: an ambiguity whose class
-`q`'s read commits or has committed, the word read at `off` of `bo`. -/
+/-- `*p++`, read, as `rd` with `p` holding the given `q` (a block pointer
+or an ambiguity), the word read at `off` of `bo`. Any commit of `q`'s
+class, in a valid instance, is made at the increment's arithmetic step. -/
 abbrev rdA (p : String) (tP : QualType) (l : RPos) (s : Slot) (q : Ptr) (bo off : Nat) (c : Int) : PRd :=
   { rd p tP l s bo off c with q := q }
 
@@ -215,11 +219,12 @@ theorem rdA_ok (hF : FrB heap L m₀ A Sc M) (hlo₁ : LayOK L A tP .ptr) (hvt :
     tint := ⟨_, rfl⟩
     acc := hacc }
 
-/-- **The first pass, both pointers uncommitted ambiguities** (`refine`'s
-first test, `workset` and `g` fresh from `malloc` with no choice yet):
-`set1` at `.amb a₁ b₁ j₁`, `set2` at `.amb a₂ b₂ j₂`, both reading the
-first word of their upper block, 3 and 5, so `x = 3 & 5 = 1` and the
-`then` branch. Each read commits its class to the upper block; every
+/-- **The recorded condition, both pointers uncommitted ambiguities**
+(hypothesised operands; in `refine`, line 255 has already committed
+`workset`'s class): `set1` at `.amb a₁ b₁ j₁`, `set2` at
+`.amb a₂ b₂ j₂`, both reading the first word of their upper block, 3 and
+5, so `x = 3 & 5 = 1` and the `then` branch. Each increment commits its
+class to the upper block; every
 export of the rule is passed on, at the memories with both commits: the
 frame, `KeptOut`, the commits as one change of choices, both classes
 committed in the memory after, and `HInv` kept (`RAC.hInv`, the classes
@@ -284,9 +289,12 @@ theorem reach_setCondAmb (hIK : IKeep I K) (hF : FrB heap L m₀ A Sc M)
   simp only [J, RAC.z, e] at hI' hF' ⊢
   exact h M' hF' hko hf (hch _ _ _ _ (.inl rfl) hj₁) (hch _ _ _ _ (.inr rfl) hj₂) hH' hI'
 
-/-- **The first pass, `set1` and `set2` of one class** (`j₁` both): the
-second read's commit is the first's, so the memories after are `M` and
-`m₀` with the one commit. -/
+/-- **Synthetic: `set1` and `set2` of one class** (`j₁` both, the
+candidate pairs and words hypothesised; a real shared class shares one
+candidate pair, so one cell could not supply both 3 and 5): the second
+increment's commit is the first's, so the bases of the frame, `KeptOut`
+and `HInv` are `M` and `m₀` with the one commit (the memory after also
+has the three stores). -/
 example (hIK : IKeep I K) (hF : FrB heap L m₀ A Sc M)
     (hl₁ : look Sc "set1" = some s₁) (hl₂ : look Sc "set2" = some s₂) (hlx : look Sc "x" = some sx)
     (hlay₁ : s₁.lay = .ptr) (hlay₂ : s₂.lay = .ptr) (hlayx : sx.lay = .int 8 false 8)
@@ -328,9 +336,10 @@ example (hIK : IKeep I K) (hF : FrB heap L m₀ A Sc M)
       rw [hcc _ hj₁] at hko hH'
       exact h M' hF' hko hc hH' hI'
 
-/-- **A later pass, mixed**: `set1` a block pointer into `workset` (its
-second word, 2), `set2` an ambiguity whose class is committed to the
-upper block (`g`'s row after the first pass, its first word, 5), so
+/-- **Mixed inputs**, a standalone fixture (not the scan's next
+iteration, which advances from block pointers): `set1` a block pointer
+(its second word, 2), `set2` an ambiguity whose class is committed to
+the upper block (its first word, 5), so
 `x = 2 & 5 = 0` and the `else` branch. Neither read commits anything:
 the frame and `KeptOut` are at `m₀` and `M` themselves. -/
 theorem reach_setCondMixed (hIK : IKeep I K) (hF : FrB heap L m₀ A Sc M)

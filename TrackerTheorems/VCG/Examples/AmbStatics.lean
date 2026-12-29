@@ -32,8 +32,8 @@ does not satisfy `PtrTo` to a non-empty block's start.
 
 The read `*p++` (`PIncRd.lean`) on cell 0's ambiguity: its pointer facts
 (`PRd.Src`) hold in `M1`, the class uncommitted, and in `M1up`, committed
-to the upper block, the word read at block 2's start and the pointer moved
-one word into it. With block 2 dead and no choice, a decrement has none:
+to the upper block, designating block 2's start, the pointer moved by an
+8-byte displacement into it. With block 2 dead and no choice, a decrement has none:
 memory reads the ambiguity as one past block 1's end, inside its bounds
 after the step back, but the decrement's arithmetic commits the class to
 the lower block (`(0 < k ∨ mC M = M)`, the conjunct that excludes it).
@@ -254,12 +254,13 @@ example : ptrCellAt (viewMem [0] M3) 0 0 8 = some (.blk 2 0 .whole) := by
 
 /-! ### The read `*p++` on cell 0's ambiguity -/
 
-/-- A read `*p++` (`inc`) or `*p--` of the ambiguity `.amb 1 2 0`, of a
-word, postfix, its other fields `X`'s. -/
+/-- A read `*p++` (`inc`) or `*p--` of the ambiguity `.amb 1 2 0`,
+postfix, by 8 bytes, its other fields (the load's width among them)
+`X`'s. -/
 abbrev rd1 (X : VCG.PRd) (inc : Bool) (q' : Ptr) (bo off : Nat) : VCG.PRd :=
   { X with pre := false, inc := inc, sz := 8, q := .amb 1 2 0 .whole, q' := q', bo := bo, off := off }
 
-/-- The class uncommitted: the word at block 2's start, `p` one word on. -/
+/-- The class uncommitted: block 2's start designated, `p` 8 bytes on. -/
 example (X : VCG.PRd) : (rd1 X true (.blk 2 8 .whole) 2 0).Src M1 :=
   ⟨0, heapBlk, .inr ⟨rfl, 1, 0, show (1 : Nat) ≠ 2 by decide, rfl, rfl⟩, rfl, rfl, rfl, Nat.zero_le _,
     show (0 : Int) ≤ ((0 : Nat) : Int) + 8 by decide,

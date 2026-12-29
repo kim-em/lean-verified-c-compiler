@@ -475,7 +475,7 @@ theorem cnd_comm {s : PSt} {f g : Mem → Mem} (h : ∀ M, f (g M) = g (f M)) (M
   · rfl
 
 /-- `f M` if the status is not `pre`, `M` otherwise: a read's commit, made
-at its node's step. -/
+at its pointer increment's (or decrement's) node step. -/
 def cmt (s : PSt) (f : Mem → Mem) (M : Mem) : Mem := if s = .pre then M else f M
 
 theorem cmt_pre {f : Mem → Mem} {M : Mem} : cmt .pre f M = M := by simp [cmt]
@@ -1659,8 +1659,9 @@ theorem RAC.mC_up {S : RAC} (h₁ : 0 < S.S₁.k) (h₂ : 0 < S.S₂.k) (M : Mem
   simp [RAC.mC, PRd.mC, Mem.commitAdd, show S.S₁.k ≠ 0 by omega, show S.S₂.k ≠ 0 by omega, h₁, h₂]
 
 /-- **Both reads' commits keep a real memory of the run** (`HInv`): each
-commits its class to the second block or nothing (`PRd.Src.mC_cases`),
-and a class committed is one of `E`'s (`h₁`, `h₂`). -/
+commits its class to the second block or nothing (`PRd.Src.mC_cases`).
+The premise (`h₁`, `h₂`): for every ambiguous operand, committed already
+or not, its exact source pointer is some cell's of `E`. -/
 theorem RAC.hInv {S : RAC} {m₀ M : Mem} {E : List HCell} (hI : HInv m₀ E M)
     (h₁ : ∀ b₁ b₂ j s, S.S₁.q = .amb b₁ b₂ j s → ∃ c ∈ E, c.q = S.S₁.q)
     (h₂ : ∀ b₁ b₂ j s, S.S₂.q = .amb b₁ b₂ j s → ∃ c ∈ E, c.q = S.S₂.q) (hp₁ : S.S₁.Src M) (hp₂ : S.S₂.Src M) :

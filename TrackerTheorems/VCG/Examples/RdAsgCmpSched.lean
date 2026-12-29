@@ -19,7 +19,10 @@ a non-builtin redex `Plug`ged back in an expression with no unsequenced
 conflict, `CStep.step`), got from a plugged redex step (`PStep`) at a
 form (`racStep`, `racRun`); every state reached from a form is one, and
 the memory the schedule ends in is the one of the
-engine's final form (`sched`).
+engine's final form (`sched`). The schedule is for operands whose
+increments commit nothing (`mC m = m`: block pointers, or ambiguities
+already committed or whose step is by zero); an uncommitted source,
+whose commit is made at the increment's step, is not scheduled here.
 
 `predec` is the read engine (`PIncRd.lean`) at `*--p`, the read the whole
 expression: the word read is the one the decremented pointer designates
@@ -182,7 +185,8 @@ abbrev dn (P : PRd) (k : RExpr) : RExpr := .op (.deref P.I P.sb) P.tL [k]
 abbrev rn (P : PRd) (k : RExpr) : RExpr := .op P.nL P.tC [k]
 
 /-- **The read with `I`'s store pending**: deferred, lifted past `*`, the
-dereference made, lifted past the read, and the object read. -/
+dereference made, lifted past the read, and the object read; for an
+increment that commits nothing (`hc : P.mC m = m`). -/
 theorem runRd {P : PRd} (hP : P.OK L a) (hM : P.Mf m .pre) (hc : P.mC m = m) :
     ∃ fp, BlkIn P.bx fp ∧ PRun ⟨L, a⟩ (rn P (dn P (iN P))) m (.pend P.iP (.val (.int P.c) (fp ++ [P.touch m]))) m := by
   have h := hP.pincA hM
@@ -273,7 +277,8 @@ theorem runR : ∀ (w : Nat) {kR : RExpr}, W kR < w → PE ⟨L, a⟩ m S.R kR �
 over the comparison's node, `R` still its source; `R`'s value; the
 comparison's value; then the assignment's store fired, `I₂`'s, and `I₁`'s
 last, each a step, the memory in the end the engine's (`RAC.ap`, all three
-made) and the state a form. -/
+made) and the state a form; for operands whose increments commit
+nothing (`hc₁`, `hc₂`). -/
 theorem sched (hc₁ : S.S₁.mC m = m) (hc₂ : S.S₂.mC m = m) : ∃ f fR,
     Run ⟨L, a⟩ (k₀ S) m (p3 S (cm S (.val (.int S.v) f) (.src S.R))) m ∧
     Run ⟨L, a⟩ (p3 S (cm S (.val (.int S.v) f) (.src S.R))) m (p3 S (cm S (.val (.int S.v) f) (.val (.int S.y) fR))) m ∧
