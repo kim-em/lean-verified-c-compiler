@@ -880,9 +880,10 @@ example {vo : Bool} (hP : StepParts) {L : C.Linked} {a : C.Act} {X : ECtx} {G : 
 
 /-- A bit-field load whose designator's code has run is a head at
 `bf := true` through `own_headOK` (`head_bfload`, BF-4b-iii-a-2), given
-its volatile condition (`BfLoadVolOK`: for each successful `C.BFAt`
-resolution of the evaluated pointer, the field's bytes have no volatile
-bit, or C has the access undefined, `RedUB.volBitField`). -/
+its volatile condition (`BfLoadVolOK`: for each pointer C's operand `k`
+settles to in the same memory that the lowered pointer evaluates to, and
+each successful `C.BFAt` resolution of it, the field's bytes have no
+volatile bit, or C has the access undefined, `RedUB.volBitField`). -/
 example {vo am mem fl cf fe : Bool} (hP : StepPartsAt false true) {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx}
     {Y : Frontend.Typed.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {rp ty x c' i bty c₀ l₀ k n p n₁ bo sz w s}
     (henv : NodeEnv X G L a (.op (.conv .lvalue (.mk (.bitField x c' i) bty c₀ l₀) cf fe rp) ty

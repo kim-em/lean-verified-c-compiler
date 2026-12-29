@@ -20,7 +20,8 @@ temporary.
   touches a volatile object (`C.BFTouch`), `RedUB.volBitField`'s side
   condition beyond the settled redex, its `BFRedex` and its resolution.
   Only the access's own pointers are asked: an unrelated volatile object
-  does not falsify it (`BfSafeTests.bfVolCond_V`). It cannot be dropped
+  does not falsify it (`BfSafeTests.bfVolCond_N`, beside
+  `allPtr_fails_N`). It cannot be dropped
   now. A nonvolatile `s.f` that shares a byte with a volatile `s.v`
   meets neither disjunct (the §2 counterexample on #999). BF-5
   discharges it from the intake plus an invariant. Given the source
@@ -28,13 +29,16 @@ temporary.
   volatile type (`NoVolObjs`, `bfVolAt_vol_of_inv`), so along a run
   where every memory C reaches has none (`bfVolSafe_of_noVolObjs`);
   `C.hasVolatile` reads qualifiers and array elements, not members (the
-  slice has no volatile member, `Slice.compositeOk`). `BfSafeTests` checks single memories.
+  slice has no volatile member: `Slice.memberOk`, applied by
+  `Slice.compOk`). `BfSafeTests` checks single memories.
 * **`BfIndetSafe`**: the right operand of a bit-field `=` that C settles
   is no indeterminate value (`BfIndetAt`; ledger 236). *Witness argued,
-  not proved:* it holds of a run in which every right operand of a
-  bit-field `=` C settles is determinate, including values carried
-  through copies and through the results of assignments (an
-  initialiser does not by itself make a value determinate). The PR that
+  not proved:* it holds where, at every expression state C reaches,
+  every value a bit-field `=`'s right operand settles to (by the
+  same-memory paths `BfIndetAt` checks) is determinate, including values
+  carried through copies and through the results of assignments, on
+  every branch C may take (an initialiser does not by itself make a
+  value determinate). The PR that
   drops `head_bfassign`'s `hni` after the `Red.bfAssignIndet` value
   change (#1843) deletes it outright.
 
@@ -65,10 +69,11 @@ def BfVolCond (L : C.Linked) (a : C.Act) (m : C.Mem) (x : Ast.Expr) (c i : Nat) 
       ∃ blk, m.blocks b = some blk ∧ C.BFTouch ⟨L, a⟩ x c i blk bo o
 
 /-- **The volatile condition at a state**: at an expression state, every
-redex reached by an `RStar` path of its full expression ending in the
-state's memory whose first operand is a bit-field designator `x.i`, of
-operand `k₀`, meets `BfVolCond` at `k₀`. It holds at every other
-state. -/
+candidate head reached by an `RStar` path of its full expression ending
+in the state's memory (the reflexive path included, so the designator's
+operand `k₀` may still need evaluation) whose first operand is a
+bit-field designator `x.i` meets `BfVolCond` at `k₀`, which separately
+quantifies over where `k₀` settles. It holds at every other state. -/
 def BfVolAt (L : C.Linked) : C.State → Prop
   | .expr e _ _ a _ m => ∀ (K : C.RExpr → C.RExpr) op ty x c i bty k₀ ks, IsCtx K →
       RStar L a e m (K (.op op ty (.op (.bitField x c i) bty [k₀] :: ks))) m → BfVolCond L a m x c i k₀
@@ -96,9 +101,10 @@ def BfVolSafe (L : C.Linked) (E : C.EnvSpec) (m₀ : C.Mem) : Prop :=
   ∀ ls s, Star (C.openLTS L E) (.wait [] m₀, []) ls s → BfVolAt L s.1
 
 /-- **The indeterminate-value premise** (temporary, ledger 236; witness
-argued, not proved: it holds of a run in which every right operand of a
-bit-field `=` C settles is determinate, including values carried through
-copies and assignment results). The PR that drops `head_bfassign`'s
+argued, not proved: it holds where, at every expression state C
+reaches, every value a bit-field `=`'s right operand settles to is
+determinate, including values carried through copies and assignment
+results, on every branch). The PR that drops `head_bfassign`'s
 `hni` after #1843 deletes it. -/
 def BfIndetSafe (L : C.Linked) (E : C.EnvSpec) (m₀ : C.Mem) : Prop :=
   ∀ ls s, Star (C.openLTS L E) (.wait [] m₀, []) ls s → BfIndetAt L s.1

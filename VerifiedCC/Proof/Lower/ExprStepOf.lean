@@ -759,7 +759,7 @@ end
 
 /-- `exprMatch_step_of` with the proved parts (`stepPartsAt fl`), at the
 flag `fl`: the proof components left are the two seams of the combined
-redexes, `MidStepAt fl` and `MidEnterAt fl` (lane A21), which
+redexes, `MidStepAt fl bf` and `MidEnterAt fl bf` (lane A21), which
 `exprMatch_step_all` discharges (`midStep_holds`, `midEnter_holds`),
 besides the theorem's own premises (the setting, the matched state, the
 source invariant, at `bf := true` the state's `BfVolAt` and `BfIndetAt`

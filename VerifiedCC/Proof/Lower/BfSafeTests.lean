@@ -10,13 +10,14 @@ import VerifiedCC.Proof.Lower.BfHeadTests
 
 docs/design/BITFIELDS.md, BF-4b-iv-c-2. `BfSafe.lean`'s volatile premise
 at a memory holding a `struct S1` object with bit-fields and no volatile
-part (`memB`, BfHeadTests): no object of a volatile type
+part (`memB`, SemTestsBitfields): no object of a volatile type
 (`NoVolObjs`), so every bit-field access through any designator meets
 `BfVolCond`, and `BfVolAt` holds at every expression state over it
 (`bfVolCond_of_noVolObjs`). A `volatile struct S1` object (`memVS`) is no
 such memory: the witness does not apply, and the access's bytes do hit a
 volatile bit (`volHitVS`). An unrelated volatile object beside a
-nonvolatile `struct S1` does not falsify the condition (`bfVolCond_V`).
+nonvolatile `struct S1` does not falsify the condition, though it does
+one over every placement (`allPtr_fails_N`, `bfVolCond_N`).
 -/
 
 namespace VerifiedCC.Proof.Lower.BfSafeTests
@@ -70,13 +71,14 @@ theorem not_noVolObjs_VS : ¬ NoVolObjs memVS := by
 
 example : ¬ NoVolHit memVS 0 (0 + C.bfCoverOff VerifiedCC.C.SemTestsBitfields.bfA) (C.bfCoverLen VerifiedCC.C.SemTestsBitfields.bfA) := volHitVS
 
-/-- **An unrelated volatile object does not falsify the condition**
-(Codex r1 on iv-c-2): `mV` holds the `struct S1` object `s` at block 0
-and a `volatile int` at block 1 (`load_volNeighbour`: its bytes are
-volatile). The access `s.a` through its own pointer (the operand
-`.loc q0 []`, a settled designator, steps nowhere) meets `BfVolCond`:
-only the pointers the operand settles to are asked, and `q0` resolves to
-`s`'s nonvolatile bytes, not to the volatile block. -/
+/-- **The access `s.a` beside a volatile object meets the condition**:
+`mV` holds the `struct S1` object `s` at block 0 and a `volatile int` at
+block 1 (`load_volNeighbour`: its bytes are volatile). Through its own
+pointer (the operand `.loc q0 []`, a settled designator, steps nowhere)
+the access meets `BfVolCond`: `q0` resolves to `s`'s nonvolatile bytes.
+(Block 1 is too short for `S1`, so no `C.BFAt` resolves there; this
+fixture does not separate the condition from one over every pointer:
+`allPtr_fails_N` and `bfVolCond_N` do.) -/
 theorem bfVolCond_V : BfVolCond X.L X.act (mV gccS1) sE 0 0 (.loc q0 []) := by
   intro q fp bo b o hs hat
   cases hs with
@@ -85,9 +87,63 @@ theorem bfVolCond_V : BfVolCond X.L X.act (mV gccS1) sE 0 0 (.loc q0 []) := by
     exact .inl (noVol_V _ _ _)
   | step h _ => obtain ⟨r, r', hp, -, hr⟩ := h; cases hp; cases hr
 
-/-- The volatile neighbour's bytes are volatile, so a condition over
-every placement C resolves (any pointer) would fail at block 1. -/
+/-- The volatile neighbour's bytes are volatile. -/
 example : (mV gccS1).blocks 1 = some vBlk ∧ vBlk.VolBits 0 4 (fun _ => 255) :=
   ⟨load_volNeighbour.1, load_volNeighbour.2.1⟩
+
+/-! ### An unrelated volatile object the access cannot reach
+
+Codex r1's P2 on iv-c-2: a condition over every placement C resolves
+(any pointer, not only those the designator's operand settles to)
+excludes an ordinary access. `mN` holds the nonvolatile `struct S1`
+object `s` at block 0 and, at block 1, a 16-byte object of `struct S1'`
+(`s1Vol`, member `a` volatile). `s.b` (member 1, `bfB`, bits 3–7 of
+byte 0) resolves at block 1 too; there the covering byte has a volatile
+bit (of `a`), so `NoVolHit` fails, and no volatile bit lies under `b`'s
+mask, so `C.BFTouch` fails: the all-pointer condition fails
+(`allPtr_fails_N`), while `BfVolCond` at the access's own operand holds
+(`bfVolCond_N`). -/
+
+def blkN : C.Block := { blkB VerifiedCC.C.SemTestsBitfields.gccS1 with ty := X.L.declTy 0 (.mk (.composite 1) {} none) }
+
+def mN : C.Mem :=
+  { memB VerifiedCC.C.SemTestsBitfields.gccS1 with
+    blocks := fun b => if b = 0 then some (blkB VerifiedCC.C.SemTestsBitfields.gccS1) else if b = 1 then some blkN else none,
+    next := 2 }
+
+def q1 : C.Ptr := .blk 1 0 .whole
+
+/-- The condition over every placement C resolves, as before r1's fix. -/
+def AllPtrCond (L : C.Linked) (a : C.Act) (m : C.Mem) (x : Ast.Expr) (c i : Nat) : Prop :=
+  ∀ q bo b o, C.BFAt (L.comps a.unit) m c i q bo b o →
+    IR.NoVolHit m b (o + C.bfCoverOff bo) (C.bfCoverLen bo) ∨
+      ∃ blk, m.blocks b = some blk ∧ C.BFTouch ⟨L, a⟩ x c i blk bo o
+
+theorem bfAtN₁ : C.BFAt (X.L.comps X.act.unit) mN 0 1 q1 VerifiedCC.C.SemTestsBitfields.bfB 1 0 :=
+  ⟨VerifiedCC.C.SemTestsBitfields.s1Members[1]!, 16, .uint, rfl, rfl, rfl, rfl,
+    .blk rfl rfl rfl (by simp [blkN, blkB, VerifiedCC.C.SemTests.blk0]) (fun _ _ => Nat.mod_one _)⟩
+
+theorem allPtr_fails_N : ¬ AllPtrCond X.L X.act mN sE 0 1 := by
+  intro h
+  rcases h q1 _ 1 0 bfAtN₁ with hnv | ⟨blk, hb, ht⟩
+  · exact hnv blkN rfl (C.Block.volBits_255 0 (by decide) (by decide) (by decide +kernel))
+  · simp only [mN, show (1 : C.BlockId) ≠ 0 from by decide, ↓reduceIte, Option.some.injEq] at hb
+    subst hb
+    have hn : C.namedObj X sE = none := by decide
+    simp only [C.BFTouch, C.VolTouch, Option.bind_some, hn] at ht
+    exact C.Block.not_volBits_of_noVolBitsB (by decide +kernel) ht
+
+theorem noVol_N (off n : Nat) : NoVolHit mN 0 off n :=
+  NoVolHit.of_none fun blk h j k => by
+    simp only [mN, ↓reduceIte, Option.some.injEq] at h; subst h
+    exact C.Block.not_volatileAt_of_volFree (volFree_B _ true) j k
+
+theorem bfVolCond_N : BfVolCond X.L X.act mN sE 0 1 (.loc q0 []) := by
+  intro q fp bo b o hs hat
+  cases hs with
+  | refl =>
+    obtain ⟨_, _, _, _, _, _, _, hr⟩ := hat; obtain ⟨rfl, rfl⟩ := resolve0 hr
+    exact .inl (noVol_N _ _)
+  | step h _ => obtain ⟨r, r', hp, -, hr⟩ := h; cases hp; cases hr
 
 end VerifiedCC.Proof.Lower.BfSafeTests
