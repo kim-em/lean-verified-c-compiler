@@ -26,6 +26,7 @@ of an existing one:
   PR2a's forms of the evaluation (`PAF`, packaged as `Forms` by
   `PAS.OK.forms`) by `reach_formsStmt`; the frame after `p`'s store
   (`Fr.storePtr`) and the object's (`Fr.setMem_lt`).
+  `reach_vcg_asgPIncLtK` also gives the continuation `KeptOut [s.b, P.bo]`.
 
 `cv_ptrRel` is `condVal_ptrRel` for `c_val`; `ia_xor_u`, `ia_or_u` (now in `Eval.lean`) are `ia_and_u`'s
 twins for `^` and `|`.
@@ -192,6 +193,32 @@ theorem reach_vcg_asgPIncLt {heap : Bool} {m₀ : Mem} {A : Act} {S : List Scope
     (hbs : AmbJoin (P.mS M) (BytesAmb P.bs) := by amb_none) :
     Reach (openLTS L E) I W Q (.stmt (.expr P.A) k A stk M, log) := by
   refine reach_asgPIncStmt hIK hS (hbx ▸ hF.notK hK hl) ho hI (h _ ?_)
+  have h1 := (hF.storePtr hl hlay P.q' hq).setMemS_lt hlt (by simpa only [PAS.mS, hbx] using hst) P.off
+    (by simpa only [PAS.mS, hbx] using hbs)
+  simpa only [PAS.mS, hbx] using h1
+
+/-- **`reach_vcg_asgPIncLt`, the memory beyond the two written blocks
+kept**: the continuation is also given `KeptOut [s.b, P.bo] M M'` (the
+pointer slot and the target are the only blocks written, the ambiguity
+counter, choices and constraints as they were), so facts about other
+blocks, such as a heap block above the entry memory's `next`, survive
+the store. -/
+theorem reach_vcg_asgPIncLtK {heap : Bool} {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem} (hIK : IKeep I K)
+    (hF : FrB heap L m₀ A S M) {x : String} {s : Slot} (hl : look S x = some s) (hlay : s.lay = .ptr) {P : PAS}
+    (hS : P.OK L A M) (hbx : P.bx = s.b) (hlt : P.bo < m₀.next)
+    (hst : StoreOK (P.mS M) P.bo P.bs) (hK : ∀ b, K b → b < m₀.next) (ho : ¬ K P.bo)
+    (hI : I (.stmt (.expr P.A) k A stk M, log))
+    (h : ∀ M', FrB heap L (setMem m₀ P.bo P.off P.bs) A (upd S x (.ptr P.q')) M' → KeptOut [s.b, P.bo] M M' →
+      I (.stmt .null k A stk M', log) → Reach (openLTS L E) I W Q (.stmt .null k A stk M', log))
+    (hq : AmbJoin M (BytesAmb (ptrFrags P.q')) := by first | exact AmbJoin.blkFrags | amb_none)
+    (hbs : AmbJoin (P.mS M) (BytesAmb P.bs) := by amb_none) :
+    Reach (openLTS L E) I W Q (.stmt (.expr P.A) k A stk M, log) := by
+  have hk : KeptOut [s.b, P.bo] M (setMem (P.mS M) P.bo P.off P.bs) := by
+    have h₁ : KeptOut [P.bx] M (setMem M P.bx 0 (ptrFrags P.q')) := keptOut_setMem M P.bx 0 (ptrFrags P.q')
+    have h₂ := h₁.trans (keptOut_setMem (setMem M P.bx 0 (ptrFrags P.q')) P.bo P.off P.bs)
+      (Nat.le_of_eq setMem_next.symm)
+    simpa only [PAS.mS, storePtrMem, hbx, List.singleton_append] using h₂
+  refine reach_asgPIncStmt hIK hS (hbx ▸ hF.notK hK hl) ho hI (h _ ?_ hk)
   have h1 := (hF.storePtr hl hlay P.q' hq).setMemS_lt hlt (by simpa only [PAS.mS, hbx] using hst) P.off
     (by simpa only [PAS.mS, hbx] using hbs)
   simpa only [PAS.mS, hbx] using h1

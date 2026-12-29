@@ -109,6 +109,10 @@ import TrackerTheorems.VCG.Examples.HeapOp
 import TrackerTheorems.VCG.HeapCond
 import TrackerTheorems.VCG.Examples.HeapCond
 import TrackerTheorems.VCG.HeapAssign
+import TrackerTheorems.VCG.HeapDest
+import TrackerTheorems.VCG.Examples.HeapDest
+import TrackerTheorems.VCG.PermsetDest
+import TrackerTheorems.VCG.Examples.PermsetDest
 import TrackerTheorems.VCG.HeapOp
 import TrackerTheorems.VCG.AsgCmpV
 import TrackerTheorems.VCG.AsgCmpS
