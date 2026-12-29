@@ -501,7 +501,8 @@ theorem reach_asgCallGL {I W Q : State × List Event → Prop} {K : BlockId → 
     (hIK _ _ log' m₂ _ rfl rfl (Kept.freeAll m₂ _) hI')).bind ?_
   rintro _ ⟨fp'', rfl⟩
   exact h z log' _ fp'' hpo hok₂
-    (hIK _ _ log' m₂ _ rfl rfl ((Kept.freeAll m₂ _).trans (Kept.setMem hkx _ _)) hI')
+    (hIK _ _ log' m₂ _ rfl rfl ((Kept.freeAll m₂ _).trans (Kept.setMem hkx _ _)) hI'
+      ((HeapSame.freeAll _ _).trans (HeapSame.setMem _ _ _ _)).ok)
 
 /-- **`lhs = f(…);` for a place `lhs`**, `f` with an open specification,
 under its invariant `I` (`reach_asgCallGStmt`). -/

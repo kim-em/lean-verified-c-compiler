@@ -68,11 +68,11 @@ theorem reach_vcgT_freeStmt (hF : FrT true L m₀ A S M G T) (hE : E.contract "f
     {x : BitVec 64}
     (hab : ∀ abis, ToAbiList L.target (L.comps A.unit) (L.enums A.unit) M ((argTys es).zip vs) M abis →
       abis = [.mk 64 x])
-    {b : BlockId} {nb : Nat} (hq : HeapPtr M q b) (hl : HeapLive M b nb x.toNat)
-    (hml : Libc.mallocLive log x.toNat = true) (hx : x ≠ 0) (hb : b < m₀.next) (hne : HeapNonEmpty M)
+    {b : BlockId} {nb : Nat} (hq : HeapPtr M q b) (hl : HeapLive M b nb x.toNat) (hb : b < m₀.next)
+    (hH : HeapOK M log)
     (hIK : IKeep I K) (hI : I (.stmt (.expr (callGE f es fty gen ty cat l)) k A stk M, log))
     (hIc : ∀ s sp, I (s, log) → I (s, log ++ [.extCall "free" [.mk 64 x] sp]))
-    (hIr : ∀ s sp, I (s, log) → I (s, log ++ freeEvs x sp))
+    (hIr : ∀ s sp M', memOf s = some M' → NoHeapAt M' x.toNat → I (s, log) → I (s, log ++ freeEvs x sp))
     (hW : ∀ c', FreeW c' → W c')
     (hfs : FnG ⟨L, A⟩ M bg f (.src f)) (hv : argVals ⟨L, A⟩ M es.toList = some vs)
     (h : ∀ sp hh M', FreeRet M hh ⟨A.unit, fty, argTys es, vs⟩ x b M' → MemOK M' →
@@ -80,7 +80,8 @@ theorem reach_vcgT_freeStmt (hF : FrT true L m₀ A S M G T) (hE : E.contract "f
       I (.stmt .null k A stk M', log ++ freeEvs x sp) →
       Reach (openLTS L E) I W Q (.stmt .null k A stk M', log ++ freeEvs x sp)) :
     Reach (openLTS L E) I W Q (.stmt (.expr (callGE f es fty gen ty cat l)) k A stk M, log) :=
-  reach_vcg_freeStmt hF.fr hE hk hrt hvs hab hq hl hml hx hb hne hIK hI hIc hIr hW hfs hv
+  have hx : x ≠ 0 := fun e => hl.ne_zero hH (by simp [e])
+  reach_vcg_freeStmt hF.fr hE hk hrt hvs hab hq hl hb hH hIK hI hIc hIr hW hfs hv
     fun sp hh M' hret hok _ hI' => h sp hh M' hret hok (hF.freeRet hret hx hb hok) hI'
 
 end
@@ -146,11 +147,11 @@ theorem reach_vcgT_freeTrackedStmt (hF : FrT true L m₀ A S M G T) (hE : E.cont
     {x : BitVec 64}
     (hab : ∀ abis, ToAbiList L.target (L.comps A.unit) (L.enums A.unit) M ((argTys es).zip vs) M abis →
       abis = [.mk 64 x])
-    {b : BlockId} {nb : Nat} (hq : HeapPtr M q b) (hl : HeapLive M b nb x.toNat)
-    (hml : Libc.mallocLive log x.toNat = true) (hx : x ≠ 0) (ht : b ∈ T) (hne : HeapNonEmpty M)
+    {b : BlockId} {nb : Nat} (hq : HeapPtr M q b) (hl : HeapLive M b nb x.toNat) (ht : b ∈ T)
+    (hH : HeapOK M log)
     (hIK : IKeep I K) (hI : I (.stmt (.expr (callGE f es fty gen ty cat l)) k A stk M, log))
     (hIc : ∀ s sp, I (s, log) → I (s, log ++ [.extCall "free" [.mk 64 x] sp]))
-    (hIr : ∀ s sp, I (s, log) → I (s, log ++ freeEvs x sp))
+    (hIr : ∀ s sp M', memOf s = some M' → NoHeapAt M' x.toNat → I (s, log) → I (s, log ++ freeEvs x sp))
     (hW : ∀ c', FreeW c' → W c')
     (hfs : FnG ⟨L, A⟩ M bg f (.src f)) (hv : argVals ⟨L, A⟩ M es.toList = some vs)
     (h : ∀ sp hh M', FreeRet M hh ⟨A.unit, fty, argTys es, vs⟩ x b M' → MemOK M' →
@@ -161,8 +162,9 @@ theorem reach_vcgT_freeTrackedStmt (hF : FrT true L m₀ A S M G T) (hE : E.cont
   have hhb : HeapBlock M b := by
     obtain ⟨blk, hb, -, -, -, ho, -, he, hsh, -⟩ := hl
     exact ⟨blk, hb, ho, hsh, he⟩
+  have hx : x ≠ 0 := fun e => hl.ne_zero hH (by simp [e])
   exact Only.reachSame hIK only_exprS rfl rfl hI fun hI₀ =>
-    reach_freeG notAsm_discard hE hk hrt hvs hab (.inr ⟨nb, hq, hl, hml⟩) hF.fr.base.ok hne hIK hI₀ hIc hIr hW hfs hv
+    reach_freeG notAsm_discard hE hk hrt hvs hab (.inr ⟨nb, hq, hl⟩) hF.fr.base.ok hH hIK hI₀ hIc hIr hW hfs hv
       fun sp hh M' _ _ _ hret hokM _ hI₁ =>
         Only.reachSame hIK only_discardV rfl rfl hI₁ (h sp hh M' hret hokM (hF.freeRet_ge ht hhb hret hx hokM))
 

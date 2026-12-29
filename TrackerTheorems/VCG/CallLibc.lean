@@ -48,14 +48,18 @@ explicit function of the memory of the call (`mallocMem`, `mallocMem0`,
 (with its `ExtCallOK`, so that a later call of the same function agrees
 with it), `MemOK` of it, and `Kept`.
 
-Three premises on the memory of the call are explicit, not yet proved
+Two premises on the memory of the call are explicit, not yet proved
 of every reachable state: `malloc`'s `FreshAmb` (the next ambiguity id
-has no choice) and `NoEmptyExposed` (no live exposed object is empty), and
-`free`'s `HeapNonEmpty` (no live block of the environment's heap is
-empty). The reachable-state invariant is to discharge all three; its
-positive-size clause gives the last two, since the environment's
-`malloc` never makes an empty block (`malloc(0)` returns null) and the
-program's objects are never of size zero.
+has no choice) and `NoEmptyExposed` (no live exposed object is empty).
+`free`'s premise on the memory is the heap invariant (`HeapOK`, Reach.lean:
+no live block of the environment's heap is empty, and each is at a
+nonzero address live in the trace), which an invariant `I` carries
+(`HeapInv`, `IKeep.heap`): the units' own changes keep it (`heapOK_step`,
+HeapKeep.lean), `malloc`'s return keeps it at the trace with its events
+(`heapOK_malloc`), `free`'s return gives its continuation no live block
+at the freed address (`NoHeapAt`, so `heapOK_freeEvs` applies), and it
+holds at the program's entry when the entry's environment operations
+allocate nothing (`heapOK_entry`: from `InitMem`, with `Libc.NoAllocs`).
 
 Only a call that is the whole expression is covered here; calls nested
 in operands are a later step.
@@ -140,6 +144,14 @@ def HeapLive (M : Mem) (b : BlockId) (n p : Nat) : Prop :=
     blk.owner = .envHeap ∧ blk.addr = some p ∧ blk.exposed = true ∧ blk.shared = true ∧
     blk.ty = .unknown
 
+/-- **A live block of the environment's heap is not at address 0**, under
+the heap invariant. -/
+theorem HeapLive.ne_zero {M : Mem} {b : BlockId} {n p : Nat} (h : HeapLive M b n p) {log : List Event}
+    (hH : HeapOK M log) : p ≠ 0 := by
+  obtain ⟨blk, hb, hal, -, -, ho, ha, -⟩ := h
+  obtain ⟨y, hy, -, hy0⟩ := hH.2 b blk hb hal ho
+  rw [ha] at hy; cases hy; exact hy0
+
 /-- A store of new contents into a block keeps `HeapLive`. -/
 theorem HeapLive.update {M : Mem} {b : BlockId} {n p : Nat} (h : HeapLive M b n p) {blk : Block}
     (hb : M.blocks b = some blk) (cs : Nat → AByte) : HeapLive (M.update b { blk with contents := cs }) b n p := by
@@ -203,6 +215,66 @@ def MallocPlaced (A : Nat → Prop) (M : Mem) (n p : Nat) : Prop :=
 /-- The events of a call of `malloc(n)` returning `p`. -/
 def mallocEvs (n p : BitVec 64) (sp : Nat) : List Event :=
   [.extCall "malloc" [.mk 64 n] sp, .extRet (some (.mk 64 p)) (if n = 0 then [] else [.alloc p.toNat n.toNat])]
+
+/-! ### The heap invariant across the calls' events and changes -/
+
+/-- **Events that announce and free nothing keep the heap invariant**,
+when they do not begin with a response (`extRet`): an `extCall`, a whole
+`putchar` or `getchar` call with its response, a volatile access. -/
+theorem heapOK_append {m : Mem} {log evs : List Event} (ht : ∀ r ops t', evs ≠ .extRet r ops :: t')
+    (hn : ∀ y ∈ Libc.heapOps evs, ∀ a, Libc.atBase a y.2 = false) (h : HeapOK m log) : HeapOK m (log ++ evs) :=
+  ⟨h.1, fun b blk hb ha ho => by
+    obtain ⟨x, hx, hl⟩ := h.2 b blk hb ha ho
+    exact ⟨x, hx, by rw [mallocLive_append ht fun y hy => hn y hy x]; exact hl.1, hl.2⟩⟩
+
+/-- **`malloc`'s block is live in the trace** after the call's events
+(`mallocEvs`), for a non-empty allocation. -/
+theorem mallocLive_mallocEvs (log : List Event) {n p : BitVec 64} (sp : Nat) (hn : n ≠ 0) :
+    Libc.mallocLive (log ++ mallocEvs n p sp) p.toNat = true := by
+  simp only [mallocEvs, hn, ↓reduceIte]
+  exact mallocLive_malloc log _ sp _ p.toNat n.toNat
+
+/-- **`malloc`'s events keep the heap invariant** of any memory: they
+announce at most the returned address, which is then live in the trace. -/
+theorem heapOK_mallocEvs {m : Mem} {log : List Event} (n p : BitVec 64) (sp : Nat) (h : HeapOK m log) :
+    HeapOK m (log ++ mallocEvs n p sp) := by
+  refine ⟨h.1, fun b blk hb ha ho => ?_⟩
+  obtain ⟨x, hx, hl, hx0⟩ := h.2 b blk hb ha ho
+  refine ⟨x, hx, ?_, hx0⟩
+  by_cases e : n ≠ 0 ∧ x = p.toNat
+  · obtain ⟨hn, rfl⟩ := e; exact mallocLive_mallocEvs log sp hn
+  · rw [mallocLive_append (by intro r ops t' h; cases h)]
+    · exact hl
+    · intro y hy
+      by_cases hn : n = 0
+      · simp [mallocEvs, Libc.heapOps, hn] at hy
+      · simp [mallocEvs, Libc.heapOps] at hy
+        obtain ⟨_, ⟨-, rfl⟩, rfl⟩ := hy
+        simp only [Libc.atBase, beq_eq_false_iff_ne]
+        exact fun h' => e ⟨hn, h'.symm⟩
+
+/-- **`malloc`'s change of memory keeps the heap invariant** at a trace
+in which its block's address is live (`mallocLive_mallocEvs`): the new
+block is not empty, at a nonzero address; every other block is as it
+was. -/
+theorem heapOK_malloc {m₀ M : Mem} {h : Nat} {c : ExtCall} {n p : BitVec 64} {v : Val} {log : List Event}
+    (hr : MallocRet m₀ h c n p v M) (hl : n ≠ 0 → Libc.mallocLive log p.toNat = true) :
+    HeapOK m₀ log → HeapOK M log := by
+  intro hH
+  rcases hr with ⟨-, -, -, hbl, -⟩ | ⟨hn, hp, -, -, ⟨⟨blk₀, hb₀, -, hsz, -, -, ha₀, -⟩, -⟩, hold, -⟩
+  · exact (HeapSame.of_blocks hbl).ok hH
+  · have hn' : 0 < n.toNat := by
+      rcases Nat.eq_zero_or_pos n.toNat with e | e
+      · exact absurd (BitVec.eq_of_toNat_eq (by simpa using e)) hn
+      · exact e
+    have hp' : p.toNat ≠ 0 := fun e => hp (BitVec.eq_of_toNat_eq (by simpa using e))
+    refine ⟨fun b blk hb ha ho => ?_, fun b blk hb ha ho => ?_⟩
+    · by_cases e : b = m₀.next
+      · subst e; rw [hb₀] at hb; cases hb; rw [hsz]; exact hn'
+      · rw [hold b e] at hb; exact hH.1 b blk hb ha ho
+    · by_cases e : b = m₀.next
+      · subst e; rw [hb₀] at hb; cases hb; exact ⟨_, ha₀, hl hn, hp'⟩
+      · rw [hold b e] at hb; exact hH.2 b blk hb ha ho
 
 /-- No block of `m` is at address 0, so the conversion of 0 is the null
 pointer. -/
@@ -398,7 +470,8 @@ theorem reach_mallocG {m₀ : Mem} {n : BitVec 64} {t : QualType} (hc : NotAsm c
       malloc_ret (K := K) (log := log) hrt hrf hab hok hv hfa hz hK hKb hta hal hops hof
     rw [hevs]
     exact h sp hh p _ _ _ (reads_settleCall hfp) hx hret hpl' hok₂ hKt
-      (hIr _ sp hh p hma hpl' (hIK _ _ log m₀ _ rfl rfl hKt hI))
+      (hIK _ _ (log ++ mallocEvs n p sp) m₀ _ rfl rfl hKt (hIr _ sp hh p hma hpl' hI)
+        (heapOK_malloc hret fun hn => mallocLive_mallocEvs log sp hn))
 end
 
 end VerifiedCC.Logic.VCG
@@ -786,13 +859,6 @@ theorem withAddrs_none (m : Mem) : m.withAddrs (fun _ => none) = m := by
   funext b
   cases (‹BlockId → Option Block› b) <;> simp
 
-/-- **No live block of the environment's heap is empty** (as
-`EnvOps.alloc` asks `0 < n`): with the consistent placement of a
-`MemOK` memory (`MInv.consistent`), two of them are then never at one
-address. -/
-def HeapNonEmpty (M : Mem) : Prop :=
-  ∀ b blk, M.blocks b = some blk → blk.alive = true → blk.owner = .envHeap → 0 < blk.size
-
 /-- **`free`'s precondition** for the pointer `q`: null, or to the start
 of a live `malloc` block. -/
 theorem free_pre {std : Std} {m : Mem} {log : List Event} {q : Ptr} {x : BitVec 64} {b : BlockId}
@@ -898,6 +964,42 @@ theorem envOps_free_one {A : Nat → Prop} {m m' : Mem} {x : Nat} (h : m.EnvOps 
   cases h with
   | free hb hal ho ha hr => cases hr; exact ⟨_, _, hb, hal, ho, ha, rfl⟩
 
+/-- **Two live blocks of the environment's heap at one address are one**,
+in a memory with a consistent placement (`MInv`) where none is empty
+(`HeapNonEmpty`). -/
+theorem HeapNonEmpty.unique {m : Mem} (hm : MInv m) (hne : HeapNonEmpty m) {b b' : BlockId} {blk blk' : Block}
+    {x : Nat} (hb : m.blocks b = some blk) (hal : blk.alive = true) (ho : blk.owner = .envHeap)
+    (ha : blk.addr = some x) (hb' : m.blocks b' = some blk') (hal' : blk'.alive = true)
+    (ho' : blk'.owner = .envHeap) (ha' : blk'.addr = some x) : b = b' :=
+  Classical.byContradiction fun hbb => by
+    obtain ⟨pl, hpl⟩ := hm.consistent
+    have e₁ := (hpl.1 b blk hb).2.2.2 _ ha
+    have e₂ := (hpl.1 b' blk' hb').2.2.2 _ ha'
+    have hd := hpl.2.1 b' b blk' blk (Ne.symm hbb) hb' hb
+      (by simp [lifetimesOverlap, hm.died _ _ hb hal])
+      (by simp [lifetimesOverlap, hm.died _ _ hb' hal'])
+    have s₁ := hne _ _ hb hal ho
+    have s₂ := hne _ _ hb' hal' ho'
+    omega
+
+/-- **`free`'s events keep the heap invariant** of a memory with no live
+block of the environment's heap at the freed address (`NoHeapAt`). -/
+theorem heapOK_freeEvs {m : Mem} {log : List Event} {x : BitVec 64} (sp : Nat) (hx : NoHeapAt m x.toNat)
+    (h : HeapOK m log) : HeapOK m (log ++ freeEvs x sp) := by
+  refine ⟨h.1, fun b blk hb ha ho => ?_⟩
+  obtain ⟨y, hy, hl, hy0⟩ := h.2 b blk hb ha ho
+  have hne : y ≠ x.toNat := fun e => hx b blk hb ha ho (e ▸ hy)
+  refine ⟨y, hy, ?_, hy0⟩
+  rw [mallocLive_append (by intro r ops t' h; cases h)]
+  · exact hl
+  · intro z hz
+    by_cases h0 : x = 0
+    · simp [freeEvs, Libc.heapOps, Libc.evOps, h0] at hz
+    · simp [freeEvs, Libc.heapOps, Libc.evOps] at hz
+      obtain ⟨_, ⟨-, rfl⟩, rfl⟩ := hz
+      simp only [Libc.atBase, beq_eq_false_iff_ne]
+      exact fun e => hne e.symm
+
 section
 variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {log : List Event}
   {a : Act} {f : Ast.Expr} {es : Array Ast.Expr} {fty : FunType} {gen : Bool} {ty : QualType} {cat : ValueCat}
@@ -911,21 +1013,24 @@ non-null the block dead, for null every block as it was (`FreeRet`), the trace e
 kept by the call's change of memory (`Kept`: no block's address or
 contents change) and by the two events (`hIc`, `hIr`).
 
-The premise on `m₀` beyond `MemOK`, `HeapNonEmpty`, makes `b` the only
-live block of the environment's heap at its address. It holds of what
-`EnvOps.alloc` makes (`0 < n`), and of every reachable state by the
-reachable-state invariant's positive sizes. -/
+The premise on `m₀` beyond `MemOK` is the heap invariant (`HeapOK`):
+`b`'s address is then live in the trace, as `free`'s precondition asks,
+and `b` is the only live block of the environment's heap at it
+(`HeapNonEmpty.unique`), so that after the call none is (`NoHeapAt`, which
+`hIr` gets). An invariant that implies the heap invariant
+(`∀ c, I c → HeapInv c`) gives it at the call from `I` there, as in
+Dynalloc; `IKeep.heap` says the heap invariant itself is kept by the rules'
+changes of memory. -/
 theorem reach_freeG {m₀ : Mem} {x : BitVec 64} {q : Ptr} {b : BlockId} (hc : NotAsm c)
     (hE : E.contract "free" = Libc.free) (hk : ExtOK L E a "free" fty bg es vs m₀)
     (hrt : fty.ret.ty.nonAtomic = .void) (hvs : vs = [.ptr q])
     (hab : ∀ abis, ToAbiList L.target (L.comps a.unit) (L.enums a.unit) m₀ ((argTys es).zip vs) m₀ abis →
       abis = [.mk 64 x])
-    (hq : (q = .addr 0 ∧ x = 0) ∨ ∃ n, HeapPtr m₀ q b ∧ HeapLive m₀ b n x.toNat ∧
-      Libc.mallocLive log x.toNat = true)
-    (hok : MemOK m₀) (hne : HeapNonEmpty m₀)
+    (hq : (q = .addr 0 ∧ x = 0) ∨ ∃ n, HeapPtr m₀ q b ∧ HeapLive m₀ b n x.toNat)
+    (hok : MemOK m₀) (hH : HeapOK m₀ log)
     (hIK : IKeep I K) (hI : I (.expr (.src (callGE f es fty gen ty cat l)) c kk a stk m₀, log))
     (hIc : ∀ s sp, I (s, log) → I (s, log ++ [.extCall "free" [.mk 64 x] sp]))
-    (hIr : ∀ s sp, I (s, log) → I (s, log ++ freeEvs x sp))
+    (hIr : ∀ s sp M, memOf s = some M → NoHeapAt M x.toNat → I (s, log) → I (s, log ++ freeEvs x sp))
     (hW : ∀ c', FreeW c' → W c')
     (hfs : FnG ⟨L, a⟩ m₀ bg f (.src f)) (hv : argVals ⟨L, a⟩ m₀ es.toList = some vs)
     (h : ∀ sp hh M fp, Reads fp → (∃ t knr, ExtCallOK L E m₀ a.unit "free" fty (argTys es) vs hh t knr) →
@@ -935,6 +1040,15 @@ theorem reach_freeG {m₀ : Mem} {x : BitVec 64} {q : Ptr} {b : BlockId} (hc : N
     Reach (openLTS L E) I W Q (.expr (.src (callGE f es fty gen ty cat l)) c kk a stk m₀, log) := by
   obtain ⟨blk₀, hb₀, -, hkd₀⟩ := hk.blk
   subst hvs
+  have hne := hH.1
+  replace hq : (q = .addr 0 ∧ x = 0) ∨ ∃ n, HeapPtr m₀ q b ∧ HeapLive m₀ b n x.toNat ∧
+      Libc.mallocLive log x.toNat = true := by
+    rcases hq with hq | ⟨n, hp, hl⟩
+    · exact .inl hq
+    · obtain ⟨blk, hb, hal, -, -, ho, ha, -⟩ := id hl
+      obtain ⟨y, hy, hml, -⟩ := hH.2 b blk hb hal ho
+      rw [ha] at hy; cases hy
+      exact .inr ⟨n, hp, hl, hml⟩
   obtain ⟨t, ts, hts⟩ : ∃ t ts, argTys es = t :: ts := by
     obtain ⟨abis₀, hta₀, -⟩ := hk.handoff.1
     have := hab _ hta₀
@@ -979,21 +1093,16 @@ theorem reach_freeG {m₀ : Mem} {x : BitVec 64} {q : Ptr} {b : BlockId} (hc : N
         simp [freeEvs]
       rw [hevs]
       exact h sp hh _ _ (reads_settleCall hfp) hx (.inl ⟨rfl, hbl, rfl⟩) (memOK_popView hok₁) hKt
-        (hIr _ sp (hIK _ _ log m₀ _ rfl rfl hKt hI))
+        (hIr _ sp _ rfl (fun b' blk' hb' ha ho e => by
+            obtain ⟨y, hy, -, hy0⟩ := hH.2 b' blk' (by rw [← hbl]; exact hb') ha ho
+            rw [e] at hy; cases hy; exact hy0 rfl)
+          (hIK _ _ log m₀ _ rfl rfl hKt hI (HeapSame.of_blocks hbl).ok))
     · rcases hq with ⟨-, rfl⟩ | ⟨n, -, ⟨blk, hb, hal, -, -, ho, ha, -⟩, -⟩
       · exact absurd rfl hx0
       obtain ⟨b', blk', hb', hal', ho', ha', rfl⟩ := envOps_free_one hops
       change m₀.blocks b' = some blk' at hb'
       obtain rfl : b = b' := Classical.byContradiction fun hbb => by
-        obtain ⟨pl, hpl⟩ := hok.minv.consistent
-        have e₁ := (hpl.1 b blk hb).2.2.2 _ ha
-        have e₂ := (hpl.1 b' blk' hb').2.2.2 _ ha'
-        have hd := hpl.2.1 b' b blk' blk (Ne.symm hbb) hb' hb
-          (by simp [lifetimesOverlap, hok.minv.died _ _ hb hal])
-          (by simp [lifetimesOverlap, hok.minv.died _ _ hb' hal'])
-        have s₁ := hne _ _ hb hal ho
-        have s₂ := hne _ _ hb' hal' ho'
-        omega
+        exact hbb (hne.unique hok.minv hb hal ho ha hb' (by simpa using hal') ho' ha')
       rw [hb] at hb'; cases hb'
       have hevs : log ++ [.extCall "free" [.mk 64 x] sp, .extRet none [.free x.toNat]] = log ++ freeEvs x sp := by
         simp only [freeEvs, ite_eq_right hx0]
@@ -1013,8 +1122,19 @@ theorem reach_freeG {m₀ : Mem} {x : BitVec 64} {q : Ptr} {b : BlockId} (hc : N
         · by_cases e : b'' = b
           · subst e; exact ⟨_, hfb⟩
           · exact ⟨blk'', by rw [hold _ e]; exact hb''⟩
+      have hHS : HeapSame m₀ ((callMem L a m₀ "free" hh fty es [.ptr q]).free b blk).popView := by
+        intro b' blk' hb' ha' ho'
+        by_cases e : b' = b
+        · subst e; rw [hfb] at hb'; cases hb'; simp at ha'
+        · rw [hold _ e] at hb'; exact ⟨blk', hb', ha', ho', rfl, .inr rfl⟩
+      have hnh : NoHeapAt ((callMem L a m₀ "free" hh fty es [.ptr q]).free b blk).popView x.toNat := by
+        intro b' blk' hb' ha' ho' hx'
+        by_cases e : b' = b
+        · subst e; rw [hfb] at hb'; cases hb'; simp at ha'
+        · rw [hold _ e] at hb'
+          exact e (hne.unique hok.minv hb' ha' ho' hx' hb hal ho ha)
       exact h sp hh _ _ (reads_settleCall hfp) hx (.inr ⟨hx0, blk, hb, hfb, hold, rfl⟩)
-        (memOK_popView (hok₁.free hb hal)) hKt (hIr _ sp (hIK _ _ log m₀ _ rfl rfl hKt hI))
+        (memOK_popView (hok₁.free hb hal)) hKt (hIr _ sp _ rfl hnh (hIK _ _ log m₀ _ rfl rfl hKt hI hHS.ok))
 end
 
 end VerifiedCC.Logic.VCG

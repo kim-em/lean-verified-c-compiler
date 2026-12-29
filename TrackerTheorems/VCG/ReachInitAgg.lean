@@ -53,7 +53,7 @@ theorem reach_initValIntAt (hIK : IKeep I K) {k a stk m} {b : BlockId} {off : Na
         (.stmt .null k a stk (setMem m b off ((bytesOfInt n v).map VerifiedCC.C.AByte.int)), log)) :
     Reach (openLTS L E) I W Q (.expr (.val (.int v) fp) (.init b off ty) k a stk m, log) :=
   reach_det hI (.initV hacc hvol (initialise_intAt (s := s) hc v)) (initValIntAt_only hcomp hacc hvol hc)
-    (h (hIK.of_kept rfl hI rfl (Kept.setMem hK _ _)))
+    (h (hIK.of_kept rfl hI rfl (Kept.setMem hK _ _) (HeapSame.setMem _ _ _ _).ok))
 
 variable {a : Act} {stk : List Frame} {b : BlockId} {blk : Block} {ty : QualType} {n : Nat} {m : Mem}
 
@@ -277,7 +277,7 @@ theorem reach_initZeros (hIK : IKeep I K) {x : String} {steps : Array InitStep} 
       rw [hblk] at hblk'; cases hblk'; exact ⟨rfl, rfl⟩
     | initIndet => simp at hne
   rw [hzm]
-  exact reach_initRestZero hIK hblk hal hsz hz (hIK.of_kept rfl hI rfl (Kept.zeroMem hK n)) h
+  exact reach_initRestZero hIK hblk hal hsz hz (hIK.of_kept rfl hI rfl (Kept.zeroMem hK n) (HeapSame.zeroMem _ _ _).ok) h
 
 /-- **A declaration `T x = {0};` of a local structure, union or array of
 them**, its block not protected (`exec_initZeroAgg`). Only some such

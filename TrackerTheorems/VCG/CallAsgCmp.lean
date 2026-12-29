@@ -627,6 +627,7 @@ theorem reach_acPost (hIK : IKeep I K) (hS : S.OK L a m₀ Mr) (hkx : ¬ K S.bx)
           subst V''
           obtain ⟨hM, h', hlt'⟩ := h.fire hV hP hlt
           have hI' := hIK _ (.expr (V.plug k) c kk a stk _) log _ _ rfl rfl (kept_fire hb hkx) hI
+            (HeapSame.update_same (blk' := Mem.setBytes _ _ _) hb rfl rfl rfl rfl).ok
           rw [asgPend_update (b := S.bx) (n := S.n) (v := S.z) hb, hM] at hI' ⊢
           exact ih _ (hμ ▸ hlt') V k rfl _ h' hI'
   · rcases h.step hS hV hp' hr with ⟨hmem, ⟨V'', k'', heq, h', hlt⟩ | ⟨fp, rfl, rfl, hcase⟩⟩
@@ -635,7 +636,11 @@ theorem reach_acPost (hIK : IKeep I K) (hS : S.OK L a m₀ Mr) (hkx : ¬ K S.bx)
         rcases hmem with h1 | ⟨h1, h2⟩
         · rw [h1]; exact Kept.refl _
         · rw [h1, h2]; exact Kept.storeMem hkx _ _
-      exact ih _ (hμ ▸ hlt) V'' k'' rfl m' h' (hIK _ _ log M m' rfl rfl hkept hI)
+      have hhs : HeapSame M m' := by
+        rcases hmem with h1 | ⟨h1, h2⟩
+        · rw [h1]; exact HeapSame.refl _
+        · rw [h1, h2]; exact HeapSame.storeMem _ _ _ _
+      exact ih _ (hμ ▸ hlt) V'' k'' rfl m' h' (hIK _ _ log M m' rfl rfl hkept hI hhs.ok)
     · exact hfin V' _ fp hcase (hIK.same rfl rfl hI)
 end
 

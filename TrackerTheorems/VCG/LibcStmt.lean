@@ -53,13 +53,6 @@ theorem KeepsH.extMem {M : Mem} (hf : Mem.Fresh M) (sym : String) (hh : Nat) (c 
   ambNext_le := Nat.le_refl _
   rest := rfl
 
-/-- **`malloc`'s block is live in the trace** after the call's events
-(`mallocEvs`), for a non-empty allocation. -/
-theorem mallocLive_mallocEvs (log : List Event) {n p : BitVec 64} (sp : Nat) (hn : n ≠ 0) :
-    Libc.mallocLive (log ++ mallocEvs n p sp) p.toNat = true := by
-  simp only [mallocEvs, hn, ↓reduceIte]
-  exact mallocLive_malloc log _ sp _ p.toNat n.toNat
-
 /-! ### `x = (T *)malloc(n)`: after the return -/
 
 section
@@ -81,6 +74,11 @@ theorem APD.kept {M' : Mem} {r : RExpr} (hkx : ¬ K bx) (h : APD ⟨L, a⟩ M S 
   | a => exact Kept.refl _
   | done => exact Kept.setMem hkx _ _
 
+theorem APD.heapSame {M' : Mem} {r : RExpr} (h : APD ⟨L, a⟩ M S bx q M' r) : HeapSame M M' := by
+  cases h with
+  | a => exact HeapSame.refl _
+  | done => exact HeapSame.storePtrMem _ _ _ _
+
 end
 
 /-- **After the return of `q`**: every execution stores `q` into `x`'s
@@ -94,7 +92,7 @@ theorem reach_asgPost {E : EnvSpec} {I W Q : State × List Event → Prop} {K : 
       Reach (openLTS L E) I W Q (.expr (.val (.ptr q) fp) c kk a stk (storePtrMem M bx 0 q), log)) :
     Reach (openLTS L E) I W Q (.expr r c kk a stk M, log) := by
   have hI' : ∀ M' r', APD ⟨L, a⟩ M S bx q M' r' → I (.expr r' c kk a stk M', log) :=
-    fun M' r' hP' => hIK _ _ log M M' rfl rfl (hP'.kept hkx) hI
+    fun M' r' hP' => hIK _ _ log M M' rfl rfl (hP'.kept hkx) hI hP'.heapSame.ok
   refine reach_calls (L := L) (E := E) (log := log) (c := c) (k := kk) (a := a) (stk := stk)
     (fun M' r' => APD ⟨L, a⟩ M S bx q M' r') νA hc hI' ?_ ?_ ?_ ?_ ?_ M r (.a hP)
   · rintro M' r' hP' hd

@@ -711,6 +711,14 @@ theorem Post.kept {M' : Mem} {r : RExpr} (hkx : ¬ K bx) (h : Post ⟨L, a⟩ M 
   | pval ho => exact Observed.kept ho
   | done ho => exact (Kept.setMem hkx _ _).trans (Observed.kept ho)
 
+theorem Post.heapSame {M' : Mem} {r : RExpr} (h : Post ⟨L, a⟩ M S bx q M' r) : HeapSame M M' := by
+  cases h with
+  | node => exact HeapSame.refl _
+  | lift => exact HeapSame.refl _
+  | vd => exact HeapSame.storePtrMem _ _ _ _
+  | pval ho => exact HeapSame.of_blocks ho.blocks
+  | done ho => exact (HeapSame.storePtrMem _ _ _ _).trans (HeapSame.of_blocks ho.blocks)
+
 theorem Post.nc {M' : Mem} {r : RExpr} (h : Post ⟨L, a⟩ M S bx q M' r) : ¬ ExprConflict r := by
   cases h with
   | node hA hN ha =>
@@ -846,7 +854,7 @@ theorem reach_allocPost {E : EnvSpec} {I W Q : State × List Event → Prop} {K 
       Reach (openLTS L E) I W Q (.expr (.val (.int 0) fp) c kk a stk M', log)) :
     Reach (openLTS L E) I W Q (.expr r c kk a stk M, log) := by
   have hI' : ∀ M' r', Post ⟨L, a⟩ M S bx q M' r' → I (.expr r' c kk a stk M', log) :=
-    fun M' r' hP' => hIK _ _ log M M' rfl rfl (hP'.kept hkx) hI
+    fun M' r' hP' => hIK _ _ log M M' rfl rfl (hP'.kept hkx) hI hP'.heapSame.ok
   refine reach_calls (L := L) (E := E) (log := log) (c := c) (k := kk) (a := a) (stk := stk)
     (fun M' r' => Post ⟨L, a⟩ M S bx q M' r') ν hc hI' ?_ ?_ ?_ ?_ ?_ M r hP
   · rintro M' r' hP' hd

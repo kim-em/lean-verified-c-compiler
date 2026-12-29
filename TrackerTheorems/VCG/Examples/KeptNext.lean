@@ -47,7 +47,8 @@ theorem memOf_eq_stateMem : ∀ s : State, memOf s = stateMem s
 `IFits`): kept by every change of memory that keeps `K`. -/
 theorem ikeep_below (K : BlockId → Prop) :
     IKeep (fun c => ∀ m, memOf c.1 = some m → ∀ b, K b → b < m.next) K := by
-  intro s s' log m m' hs hs' hk hI m₁ hm₁ b hb
+  refine ⟨fun s s' log m m' hs hs' hk hI _ => ?_⟩
+  intro m₁ hm₁ b hb
   rw [hs'] at hm₁; cases hm₁
   exact Nat.lt_of_lt_of_le (hI m hs b hb) hk.next_le
 
@@ -77,7 +78,8 @@ startup blocks at `stdout`'s address. -/
 theorem ikeep_stdoutAt {W : World} {syms : String → Nat} {ms : Mem} {K : BlockId → Prop}
     (hK : ∀ b, StdoutBlk syms ms b → K b) :
     IKeep (fun c => StdoutAt W syms ms c.1) K := by
-  intro s s' log m m' hs hs' hk hI hw m₁ hm₁ b blk₀ hb₀ ha₀
+  refine ⟨fun s s' log m m' hs hs' hk hI _ => ?_⟩
+  intro hw m₁ hm₁ b blk₀ hb₀ ha₀
   rw [← memOf_eq_stateMem, hs'] at hm₁; cases hm₁
   obtain ⟨blk, hb, ha⟩ := hI hw m (by rw [← memOf_eq_stateMem]; exact hs) b blk₀ hb₀ ha₀
   obtain ⟨blk', hb'⟩ := hk.old b blk hb
@@ -98,8 +100,9 @@ theorem ikeep_skOf {W : World} {syms : String → Nat} {ms : Mem} {K : BlockId �
     (hex : (LibFn.fputs ∈ W.libc ∨ W.stdoutModelled = true) → ∃ b, StdoutBlk syms ms b)
     (hK : ∀ b, StdoutBlk syms ms b → K b) :
     IKeep (fun c => P c.2 ∧ SkOf W syms ms c.1 ∧ StdoutAt W syms ms c.1) K := by
-  intro s s' log m m' hs hs' hk ⟨hP, hS, hA⟩
-  refine ⟨hP, fun hw m₁ hm₁ => ?_, ikeep_stdoutAt hK s s' log m m' hs hs' hk hA⟩
+  refine ⟨fun s s' log m m' hs hs' hk hI hh => ?_⟩
+  obtain ⟨hP, hS, hA⟩ := hI
+  refine ⟨hP, fun hw m₁ hm₁ => ?_, ikeep_stdoutAt hK s s' log m m' hs hs' hk hA hh⟩
   rw [← memOf_eq_stateMem, hs'] at hm₁; cases hm₁
   have hsm : stateMem s = some m := by rw [← memOf_eq_stateMem]; exact hs
   have hSm := hS hw m hsm

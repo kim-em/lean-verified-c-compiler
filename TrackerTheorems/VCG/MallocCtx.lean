@@ -81,7 +81,8 @@ theorem reach_mallocCtx {m₀ : Mem} {n : BitVec 64} {t : QualType} (P : RExpr �
       malloc_ret (K := K) (log := log) hrt hrf hab hok hv hfa hz hK hKb hta hal hops hof
     rw [hevs]
     exact h r e' e'' sp hh p v _ fp hr hpl hpr hx hmr hpl' hok₂ hjn hKt
-      (hIr _ sp hh p hma hpl' (hIK _ _ log m₀ _ rfl rfl hKt hI))
+      (hIK _ _ (log ++ mallocEvs n p sp) m₀ _ rfl rfl hKt (hIr _ sp hh p hma hpl' hI)
+        (heapOK_malloc hmr fun hn => mallocLive_mallocEvs log sp hn))
 end
 
 end VerifiedCC.Logic.VCG

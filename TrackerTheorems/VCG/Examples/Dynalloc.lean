@@ -444,7 +444,8 @@ theorem grow_tail {m₀₁ M₁ : Mem} {log₁ : List Event} (hT : L.target = Ta
     (hfa : M₁.choiceOf M₁.ambNext = none) (hz : NoEmptyExposed M₁)
     (hE : E.contract "malloc" = Libc.malloc)
     (hx : ExtOK L E A "malloc" mallocFty bgm #[mallocArg] [.int (n * 4)] (szMem M₁ bs n))
-    (hIa : ∀ s lg evs, I (s, lg) → I (s, lg ++ evs)) (hW : ∀ c', MallocW c' → W c')
+    (hIc : ∀ s lg fn args sp, I (s, lg) → I (s, lg ++ [.extCall fn args sp]))
+    (hIrm : ∀ s lg n p sp, I (s, lg) → I (s, lg ++ mallocEvs n p sp)) (hW : ∀ c', MallocW c' → W c')
     (hI : I (.stmt .null (.seq [.expr asgSz, allocIte] (.endBlock [] (.seq [] (.endBlock [] k)))) A stk M₁, log₁))
     (hk : ∀ m₀' M' lg, FrB true L m₀' A S M' → (∀ b, K b → b < m₀'.next) → Grown M' lg bs bw n →
       I (.stmt .null k A stk M', lg) → Reach (openLTS L E) I W Q (.stmt .null k A stk M', lg)) :
@@ -472,7 +473,7 @@ theorem grow_tail {m₀₁ M₁ : Mem} {log₁ : List Event} (hT : L.target = Ta
       rw [e1, e2]; exact hKl b blk₀ hb h₀)
     hE hx rfl rfl rfl ⟨_, rfl⟩ (fun _ h => abi_malloc hT h) hnz
     (by rw [setMem_choiceOf, setMem_ambNext]; exact hfa) (NoEmptyExposed.setMem hz _ _ _) hIK hI
-    (fun _ _ h => hIa _ _ _ h) (fun _ _ _ _ _ _ h => hIa _ _ _ h) hW (fnG_lib hrm)
+    (fun _ _ h => hIc _ _ _ _ _ h) (fun _ _ _ _ _ _ h => hIrm _ _ _ _ _ h) hW (fnG_lib hrm)
     (argVals_malloc hT hn₂ h0 h1) nullE_null ?_
   intro sp hh p q Mr M' cs hret _ hhp hhb hM' hF' hpc hK' hI
   refine reach_nullSeqEnd hIK hI fun hI => ?_
@@ -509,9 +510,15 @@ slot holding `n` (`0 < n < 2 ^ 61`), `wp_sz` (block `bs`) holding `z`,
 `bq` at the address `x`, live in the trace, if `z ≠ 0`. The calls'
 premises are `reach_vcg_freeStmt`'s at `M` and
 `reach_vcg_iteAllocNullStatic`'s at every memory `malloc` may be called
-in (`MallocSite`); `I` holds of every extension of the trace. Every
-execution reaches the body's end, in a memory and trace of `GrowPost`,
-the frame holding. -/
+in (`MallocSite`). `I` includes the heap invariant (`hIH`), which gives
+`free`'s premises on `M` (`HeapOK`: `x` is not null and live in the
+trace), and is kept by the calls' events: an `extCall`, `malloc`'s
+response, and `free`'s at a memory with no live block of the
+environment's heap at the address freed (`heapInv_grow`: the heap
+invariant itself is such an `I`). Every execution whose calls return
+reaches the body's end, in a memory and trace of `GrowPost`, the frame
+holding (one may instead wait forever on a call, or end on a contract
+violation of the environment's). -/
 theorem grow_reach {m₀ M : Mem} {log : List Event} (hT : L.target = Target.x86_64_linux)
     (hu : L.units[A.unit]? = some program) (hIK : IKeep I K) (hF : FrB true L m₀ A S M)
     (hl : look S "n" = some sn) (hlay : sn.lay = .int 4 true 4) (hv : sn.v = .int n) (h0 : 0 < n) (h1 : n < 2 ^ 61)
@@ -525,12 +532,16 @@ theorem grow_reach {m₀ M : Mem} {log : List Event} (hT : L.target = Target.x86
     (hfa : M.choiceOf M.ambNext = none) (hz : NoEmptyExposed M) {z : Int} (hzv : cellVal M bs 8 false 8 = some z)
     (hEf : E.contract "free" = Libc.free) (hEm : E.contract "malloc" = Libc.malloc)
     (hfree : z ≠ 0 → ∃ q bq nq x, ptrCellAt M bw 0 8 = some q ∧ HeapAt M q bq ∧ HeapLive M bq nq x.toNat ∧
-      Libc.mallocLive log x.toNat = true ∧ x ≠ 0 ∧ bq < m₀.next ∧ ¬ K bq ∧ HeapNonEmpty M ∧
+      bq < m₀.next ∧ ¬ K bq ∧
       ExtOK L E A "free" freeFty bgf #[freeArg] [.ptr q] M ∧
       ∀ abis, ToAbiList L.target (L.comps A.unit) (L.enums A.unit) M ((argTys #[freeArg]).zip [.ptr q]) M abis →
         abis = [.mk 64 x])
     (hmx : ∀ M₂, MallocSite A.unit M bs bw z n M₂ → ExtOK L E A "malloc" mallocFty bgm #[mallocArg] [.int (n * 4)] M₂)
-    (hIa : ∀ s lg evs, I (s, lg) → I (s, lg ++ evs)) (hWf : ∀ c', FreeW c' → W c') (hWm : ∀ c', MallocW c' → W c')
+    (hIH : ∀ c, I c → HeapInv c)
+    (hIc : ∀ s lg fn args sp, I (s, lg) → I (s, lg ++ [.extCall fn args sp]))
+    (hIrm : ∀ s lg n p sp, I (s, lg) → I (s, lg ++ mallocEvs n p sp))
+    (hIrf : ∀ s lg x sp M', memOf s = some M' → NoHeapAt M' x.toNat → I (s, lg) → I (s, lg ++ freeEvs x sp))
+    (hWf : ∀ c', FreeW c' → W c') (hWm : ∀ c', MallocW c' → W c')
     (hI : I (.stmt growBody k A stk M, log))
     (hk : ∀ m₀' M' lg, FrB true L m₀' A S M' → (∀ b, K b → b < m₀'.next) → GrowPost M log bs bw n z M' lg →
       I (.stmt .null k A stk M', lg) → Reach (openLTS L E) I W Q (.stmt .null k A stk M', lg)) :
@@ -549,13 +560,15 @@ theorem grow_reach {m₀ M : Mem} {log : List Event} (hT : L.target = Target.x86
       fun m₀' M' lg hF' hK' hg hI => hk m₀' M' lg hF' hK' (.inr ⟨hc, hg⟩) hI
     refine reach_ite hIK (pv_static hrs rfl (declVol_wp_sz hu) (accessOf_tSz hT) hzv) hI (fun hz0 hI => ?_)
       (fun hz0 hI => ?_)
-    · obtain ⟨q, bq, nq, x, hpc, ⟨hq, hqs⟩, hlv, hml, hx0, hbq, hKq, hne, hkf, habf⟩ := hfree hz0
+    · obtain ⟨q, bq, nq, x, hpc, ⟨hq, hqs⟩, hlv, hbq, hKq, hkf, habf⟩ := hfree hz0
+      have hH : HeapOK M log := hIH _ hI M rfl
+      have hx0 : x ≠ 0 := fun e => hlv.ne_zero hH (by simp [e])
       have hsq : ∀ b, (∀ blk, M.blocks b = some blk → blk.shared = false) → b ≠ bq := by
         rintro b hsh rfl
         obtain ⟨blk, hb, -, -, -, -, -, -, hs, -⟩ := hlv
         rw [hsh blk hb] at hs; cases hs
-      refine reach_vcg_freeStmt hF hEf hkf rfl rfl habf hq hlv hml hx0 hbq hne hIK hI (fun _ _ h => hIa _ _ _ h)
-        (fun _ _ h => hIa _ _ _ h) hWf (fnG_lib hrf)
+      refine reach_vcg_freeStmt hF hEf hkf rfl rfl habf hq hlv hbq hH hIK hI (fun _ _ h => hIc _ _ _ _ _ h)
+        (fun _ _ _ hm hn h => hIrf _ _ _ _ _ hm hn h) hWf (fnG_lib hrf)
         (argVals_free hrw (declVol_wp hu) (accessOf_tPI hT) hpc hqs hlv) fun sp hh M₁ hret _ hF₁ hI => ?_
       have hms := hmx _ ⟨M₁, .inr ⟨hz0, q, bq, nq, x, hh, hpc, ⟨hq, hqs⟩, hlv, hx0, hret⟩, rfl⟩
       have hbs' := FreeRet.blocks_ne hret (hsq bs hshs)
@@ -563,12 +576,12 @@ theorem grow_reach {m₀ M : Mem} {log : List Event} (hT : L.target = Target.x86
       refine grow_tail hT hu hIK hF₁ hl hlay hv h0 h1 hrs hrw hrm (by simpa using hbs) (by simpa using hbw) hsw
         (cellAt_eqB hbs' hcs) (cellAt_eqB hbw' hcw) (by rw [hbw']; exact hshw) (by rw [hbs']; exact hshs) hKs hKw
         (by simpa using hK) (fun b blk hb hbb => hKl b blk hb ?_) (by rw [FreeRet.choiceOf hret, FreeRet.ambNext hret]; exact hfa)
-        (NoEmptyExposed.freeRet hz hret) hEm hms hIa hWm hI hpost
+        (NoEmptyExposed.freeRet hz hret) hEm hms hIc hIrm hWm hI hpost
       have hne : b ≠ bq := fun e => hKq (e ▸ hb)
       rwa [FreeRet.blocks_ne hret hne] at hbb
     · have hms := hmx _ ⟨M, .inl ⟨by simpa using hz0, rfl⟩, rfl⟩
       exact grow_tail hT hu hIK hF hl hlay hv h0 h1 hrs hrw hrm hbs hbw hsw hcs hcw hshw hshs hKs hKw hK hKl hfa hz
-        hEm hms hIa hWm hI hpost
+        hEm hms hIc hIrm hWm hI hpost
   · have hc : n ≤ z := by by_cases e : z < n <;> simp_all <;> omega
     refine reach_nullSeqEnd hIK hI fun hI => ?_
     exact reach_vcg_endNil hIK hI fun hI => hk m₀ M log hF hK (.inl ⟨hc, rfl, rfl⟩) hI
@@ -629,5 +642,33 @@ theorem allocMemOK_twoCells : AllocMemOK twoCells :=
 
 theorem twoCells_blocks : twoCells.next = 2 ∧ (twoCells.blocks 0).isSome ∧ (twoCells.blocks 1).isSome := by
   simp [twoCells, Mem.alloc, Mem.update, Mem.empty]
+
+/-! ### Non-vacuity of the heap invariant
+
+The heap invariant (`HeapInv`) is an invariant `grow_reach` admits: it
+meets every premise `grow_reach` takes of `I` (`heapInv_grow`), and the
+concrete memories above have it at every trace (`heapOK_twoCells`).
+`free`'s premises on the memory (`HeapOK`) are then `I`'s, not the
+caller's. -/
+
+/-- **The two cells have the heap invariant** at every trace: no block of
+the environment's heap. -/
+theorem heapOK_twoCells (log : List Event) : HeapOK twoCells log :=
+  (NoHeap.of_same ((HeapSame.alloc (o := .unit) nofun _ _ _ _ _).trans (HeapSame.alloc (o := .unit) nofun _ _ _ _ _))
+    (fun b blk hb => by rw [show Mem.empty.blocks b = none from rfl] at hb; cases hb)).ok log
+
+/-- **The heap invariant meets `grow_reach`'s premises on `I`.** -/
+theorem heapInv_grow (K : BlockId → Prop) :
+    IKeep HeapInv K ∧ (∀ c, HeapInv c → HeapInv c) ∧
+    (∀ s lg fn args sp, HeapInv (s, lg) → HeapInv (s, lg ++ [.extCall fn args sp])) ∧
+    (∀ s lg n p sp, HeapInv (s, lg) → HeapInv (s, lg ++ mallocEvs n p sp)) ∧
+    (∀ s lg x sp M', memOf s = some M' → NoHeapAt M' x.toNat → HeapInv (s, lg) →
+      HeapInv (s, lg ++ freeEvs x sp)) := by
+  refine ⟨IKeep.heap K, fun _ h => h, fun s lg fn args sp h M hM => ?_, fun s lg n p sp h M hM => ?_,
+    fun s lg x sp M' hM' hn h M hM => ?_⟩
+  · exact heapOK_append (by intro r ops t' h; cases h) (by simp [Libc.heapOps, Libc.evOps]) (h M hM)
+  · exact heapOK_mallocEvs n p sp (h M hM)
+  · rw [hM'] at hM; cases hM
+    exact heapOK_freeEvs sp hn (h M' hM')
 
 end VerifiedCC.Logic.VCG.Examples.Dyn

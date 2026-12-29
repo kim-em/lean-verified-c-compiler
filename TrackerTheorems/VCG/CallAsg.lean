@@ -576,7 +576,8 @@ theorem reach_asgCallG {I W Q : State × List Event → Prop} {K : BlockId → P
     (hIK _ _ log' m₂ _ rfl rfl (Kept.freeAll m₂ _) hI')).bind ?_
   rintro _ ⟨fp'', rfl⟩
   exact h z log' _ fp'' hpo hok₂
-    (hIK _ _ log' m₂ _ rfl rfl ((Kept.freeAll m₂ _).trans (Kept.storeMem hkx _ _)) hI')
+    (hIK _ _ log' m₂ _ rfl rfl ((Kept.freeAll m₂ _).trans (Kept.storeMem hkx _ _)) hI'
+      ((HeapSame.freeAll _ _).trans (HeapSame.storeMem _ _ _ _)).ok)
 
 /-- **`x = f(…);`**, `f` with a silent specification. -/
 theorem exec_asgCallGStmt {Q : State → Prop} {Pre : List Val → Mem → Prop} {Post : List Val → Mem → Val → Mem → Prop}

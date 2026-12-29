@@ -848,7 +848,8 @@ theorem reach_pendsVal (hIK : IKeep I K) {f : WFrame} {wr : Wrap} (hf : f.NoPend
       rw [heq]
       have hst : st ∈ ps := List.mem_of_getElem? hi
       refine ih _ (by omega) _ rfl (ps.eraseIdx i) _ log hP' (hlv.fire hb) hko.fire ?_
-        (hIK _ _ log M _ rfl rfl (kept_fire hb (hko st hst)) (by rw [he] at hI; exact hI))
+        (hIK _ _ log M _ rfl rfl (kept_fire hb (hko st hst)) (by rw [he] at hI; exact hI)
+          (HeapSame.update_same (blk' := Mem.setBytes _ _ _) hb rfl rfl rfl rfl).ok)
       intro ps₁ V₃ M₁ psf r'' m'' h1 hperm hpf hr' hI''
       exact hk ps₁ V₃ M₁ (st :: psf) r'' m'' h1 ((perm_eraseIdx hi).trans (hperm.cons st))
         (.fire 0 st rfl hb ha hpf) hr' hI''
@@ -910,7 +911,8 @@ theorem reach_firePends_aux (hIK : IKeep I K) {v : Val} {fp : Footprint} {c : Ex
     have heq : V₂.plug (V₁.plug (.val v fp)) = Wrap.plug (V₁ ++ V₂) (.val v fp) := (Wrap.plug_append _ _ _).symm
     rw [heq]
     refine ih _ (by simp at hμ ⊢; omega) _ rfl (ps.eraseIdx i) _ log (hlv.fire hb) hko.fire ?_ hP'
-      (hIK _ _ log M _ rfl rfl (kept_fire hb (hko st hst)) (by rw [he] at hI; exact hI))
+      (hIK _ _ log M _ rfl rfl (kept_fire hb (hko st hst)) (by rw [he] at hI; exact hI)
+        (HeapSame.update_same (blk' := Mem.setBytes _ _ _) hb rfl rfl rfl rfl).ok)
     intro M₁ hpf hI'
     exact h M₁ (.fire i st hi hb ha hpf) hI'
 
@@ -1926,6 +1928,7 @@ theorem reach_nestEnter {I W : State × List Event → Prop} {K : BlockId → Pr
     (fun M r => R.Rel M ∧ ∃ k, r = wr.plug k ∧ NT (Hpre R M) (Spre R) e k) μ hc ?_ ?_ ?_ ?_ ?_ ?_
   · rintro M r ⟨hrel, k, rfl, h⟩
     exact hIK _ _ log m₀ M hm₀ rfl (Kept.of_blocks (R.rel_blocks M hrel) (R.rel_next M hrel)) hI
+      (HeapSame.of_blocks (R.rel_blocks M hrel)).ok
   · rintro M r ⟨hrel, k, rfl, h⟩ hd
     simp [Wrap.plug_done wr (h.done fun _ _ h => Hpre.done R h)] at hd
   · rintro M r ⟨hrel, k, rfl, h⟩ hd
@@ -2762,6 +2765,7 @@ theorem reach_nestG {Pre : List Event → List Val → Mem → Prop}
   have hIe : I (entryState L u d b M₁ vs (.internal (wr.plug k₁) c kk a :: stk), log) :=
     hIK _ _ log m₀ _ rfl rfl
       (Kept.trans (Kept.of_blocks (R.rel_blocks M₁ hrel) (R.rel_next M₁ hrel)) (Kept.pushArgs hkM.fit hkM.ok.fresh (hK M₁ hrel))) hI
+      ((HeapSame.of_blocks (R.rel_blocks M₁ hrel)).trans (HeapSame.pushArgs _ _ _ _)).ok
   refine hS log Q M₁ _ vs hstk hIe hkM.ok (hpre M₁ hrel) fun k' m₂ a' w log' hI' hfn hu hok₂ hpo => ?_
   have hkd : k₁.done = none := hnt.done fun _ _ h => by rw [h.2]; rfl
   have hkn : NotPend k₁ := hnt.notPend fun _ _ h => by rw [h.2]; simp [NotPend]

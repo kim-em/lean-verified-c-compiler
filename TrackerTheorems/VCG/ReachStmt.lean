@@ -41,7 +41,10 @@ variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : 
 /-- **An expression's evaluation under `I`**: the states `.expr r c k a stk
 m'` with `Inv r m'`, each done or with a silent step (`hex`) and silent
 steps only (`hstep`), each to another such state with a smaller measure, and every memory `m'` keeping `K` of `m₀`,
-the memory of a state `s₀` where `I` holds. -/
+the memory of a state `s₀` where `I` holds. The start's memory has the
+heap invariant if `m₀` has it (`hh`, by default `id`: the start's
+memory is `m₀`, up to definitional unfolding, whatever its expression and
+continuation). -/
 theorem reach_exprInv (hIK : IKeep I K) {c : ExprCont} {k : Cont} {a : Act} {stk : List Frame}
     {s₀ : State} {m₀ : Mem} (hm₀ : memOf s₀ = some m₀) (Inv : RExpr → Mem → Prop) (μ : RExpr → Nat)
     (hkept : ∀ r m', Inv r m' → Kept K m₀ m')
@@ -51,11 +54,13 @@ theorem reach_exprInv (hIK : IKeep I K) {c : ExprCont} {k : Cont} {a : Act} {stk
     (hI : I (s₀, log))
     (hk : ∀ r m', Inv r m' → r.done.isSome → I (.expr r c k a stk m', log) →
       Reach (openLTS L E) I W Q (.expr r c k a stk m', log)) :
-    ∀ r m', Inv r m' → Reach (openLTS L E) I W Q (.expr r c k a stk m', log) := by
-  intro r m' h
+    ∀ r m', Inv r m' → (hh : HeapOK m₀ log → HeapOK m' log := by exact id) →
+      Reach (openLTS L E) I W Q (.expr r c k a stk m', log) := by
+  intro r m' h hh
   refine reach_cutK hIK hm₀ hI (fun s => ∃ r m', s = .expr r c k a stk m' ∧ Inv r m')
     (fun s => ∃ r m', s = .expr r c k a stk m' ∧ r.done.isSome)
     (fun s => match s with | .expr r .. => μ r | _ => 0) ?_ ?_ ?_ ?_ _ ⟨r, m', rfl, h⟩
+    fun M hM => by cases hM; exact hh
   · rintro _ ⟨r, m', rfl, h⟩; exact ⟨m', rfl, hkept r m' h⟩
   · rintro _ ⟨r, m', rfl, h⟩ hn
     exact hex r m' h (Option.not_isSome_iff_eq_none.mp fun hd => hn ⟨r, m', rfl, hd⟩)

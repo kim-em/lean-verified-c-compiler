@@ -45,19 +45,21 @@ theorem peForms {m : Mem} {B : Ast.Expr} :
     exact ⟨r₀, x, r', _, hp, hr, he₀.not_builtin⟩
 
 /-- **An evaluation over forms under a wrapper** with no pending store runs to its done forms,
-the forms not done not pending stores at the root, their memories keeping `K` of the first. -/
+the forms not done not pending stores at the root, their memories keeping `K` of the first.
+From a form whose memory keeps the heap invariant of the first (`HeapOK`), its steps keep it. -/
 theorem reach_wForms (hIK : IKeep I K) {F : RExpr → Mem → Prop} {μF : RExpr → Nat} (hF : Forms L a F μF)
     {w : Wrap} {c : ExprCont} {k : Cont} {stk : List Frame} {m : Mem} {log : List Event} {s₀ : State}
     (hm₀ : memOf s₀ = some m) (hI₀ : I (s₀, log)) (hw : w.PendFree) (hc : NotAsm c)
     (hnp : ∀ r M, F r M → r.done = none → NotPend r) (hkept : ∀ r M, F r M → Kept K m M)
     (hk : ∀ r M, F r M → r.done.isSome → I (.expr (w.plug r) c k a stk M, log) →
       Reach (openLTS L E) I W Q (.expr (w.plug r) c k a stk M, log)) :
-    ∀ r M, F r M → Reach (openLTS L E) I W Q (.expr (w.plug r) c k a stk M, log) := by
+    ∀ r M, F r M → (HeapOK m log → HeapOK M log) →
+      Reach (openLTS L E) I W Q (.expr (w.plug r) c k a stk M, log) := by
   intro r
   induction hμ : μF r using Nat.strongRecOn generalizing r with
   | _ n ih =>
-    intro M h
-    have hI : I (.expr (w.plug r) c k a stk M, log) := hIK _ _ log m M hm₀ rfl (hkept r M h) hI₀
+    intro M h hh
+    have hI : I (.expr (w.plug r) c k a stk M, log) := hIK _ _ log m M hm₀ rfl (hkept r M h) hI₀ hh
     cases hd : r.done with
     | some fp => exact hk r M h (by simp [hd]) hI
     | none =>
@@ -66,7 +68,7 @@ theorem reach_wForms (hIK : IKeep I K) {F : RExpr → Mem → Prop} {μF : RExpr
         (fun _ _ _ hp => hF.inertRet h hd hp) (hF.nc h hd) ⟨r₀, x, r', M', hp, hb, hr⟩ hI
         fun r₀ x r' m' hp hr => ?_
       obtain ⟨h', hlt⟩ := hF.step h hd hp hr
-      exact ih _ (hμ ▸ hlt) r' rfl m' h'
+      exact ih _ (hμ ▸ hlt) r' rfl m' h' fun h₀ => (Heap.hk_red hr).ok (hh h₀)
 
 /-- **`A, B` is an operand** (`OpReach`), `A` any evaluation over `Forms` from `m₀` whose done
 forms are values, all at the one memory `m₁` (`hAd`; an `A` whose final memory varies is not
@@ -89,7 +91,7 @@ theorem OpReach.commaPure (hIK : IKeep I K) {A B : Ast.Expr} {ty : QualType} {ca
       obtain ⟨v, fp, -, -, rfl⟩ := h.2.done_val hd (by rw [hBv]; rfl)
       exact ⟨_, _, rfl⟩)
     (fun h => h.2.not_pend.elim)
-  refine reach_wForms hIK hF rfl hI hw hc ?_ (CmF.kept hkept fun _ _ h => h.1 ▸ hK₁) ?_ _ _ (.src h0)
+  refine reach_wForms hIK hF rfl hI hw hc ?_ (CmF.kept hkept fun _ _ h => h.1 ▸ hK₁) ?_ _ _ (.src h0) id
   · intro r M h hd st e he
     subst he
     cases h with
