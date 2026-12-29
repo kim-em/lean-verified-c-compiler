@@ -43,7 +43,8 @@ choices replaced by ones from a set containing those the head can make
 Once the head's store has fired (`HdF.fired`), the memory has that
 store as well. The tail's forms are taken with that choice set
 (`AsgChain.formsQ`), closed under it, and the tail's innermost operand
-reads the same at each such memory (`hcm`).
+reads the same in the start memory with any of those choices put in
+(`hcm`; not in the memories after the stores).
 
 These premises rule out the conflicts of 6.5p2 and keep the head's
 evaluation fixed: no lvalue the head reads designates a block of `B`
@@ -207,8 +208,8 @@ local macro "hdrel_close" : tactic => `(tactic| (rcases hrl with (hrl | ⟨-, he
   | (cases hrl with | op hn _ => exact (not_hnode hn (fun _ _ _ hf => by cases hf)).elim)
   | (subst he; cases hpl; done)))
 
-/-- **The head at a base memory `m₀`**, of the fragment, possibly
-reading through the cells `E` of `m₀`: the view locates it at a pointer
+/-- **The head at a base memory `m₀`**, of the fragment when there are
+cells (`E ≠ []`), possibly reading through the cells `E` of `m₀`: the view locates it at a pointer
 whose literal is offset `off` of block `b`, a slot there, not volatile,
 accessed with chunk `c` at alignment `al`, an integer type other than
 `_Bool` or a pointer type; `bs` encodes `w` at `c`. -/
@@ -530,7 +531,8 @@ end
 at `node`, the head's operand a real tree related to one of the view of
 `m`, the view tree's accesses off `B` (`TAvoidB`); at `fired` and
 `deferred`, the head's reads (`fl`) are only required to be reads. The
-commits the head makes are the tail's memories' choices (`HChoice`). -/
+tail's memories' choices (`HChoice`) bound the commits the head makes:
+they contain them, and may contain more. -/
 inductive HdF (X : Ctx) (m : Mem) (E : List HCell) (B : List BlockId) (lhs rhs : Ast.Expr) (ty : QualType)
     (cat : ValueCat) (loc : SrcPos) (b off : Nat) (bs : List AByte) (w : Val) (FB : RExpr → Mem → Prop) :
     RExpr → Mem → Prop
@@ -547,7 +549,8 @@ variable {L : Linked} {a : Act} {FB : RExpr → Mem → Prop} {μB : RExpr → N
   {B : List BlockId} {w : Val} {Mf : Mem} {lhs rhs : Ast.Expr} {ty : QualType} {cat : ValueCat} {loc : SrcPos}
   {b off : Nat} {c : Chunk} {al : Nat} {bs : List AByte}
 
-/-- A memory of the tail's forms: `Mt`, stores from `m`, with choices `HInv` admits there. -/
+/-- A memory of the tail's forms: `Mt`, stores from `m`, with choices `HChoice` admits (`HInv`'s,
+and with no cells `m`'s own). -/
 theorem _root_.VerifiedCC.Logic.ChainForms.base (hB : ChainForms L a FB μB m (HChoice m E) B w Mf) {r : RExpr} {M : Mem} (hF : FB r M) :
     ∃ Mt g, StoresIn B m Mt ∧ HChoice m E g ∧ M = { Mt with ambChoice := g } := by
   obtain ⟨g, hg, hS⟩ := hB.stores hF

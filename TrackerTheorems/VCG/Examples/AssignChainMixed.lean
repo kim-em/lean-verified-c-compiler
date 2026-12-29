@@ -48,7 +48,8 @@ them (`TrackerTheorems.NautyCanonIO.naugraph`): the head `count[i]`,
   `wM_commit`: in `wM`, with `i` one, the step exists and so commits.
 * `wM`, `wM_facts`: a concrete memory where the amb fixture's non-frame
   facts hold together: the unresolved cell (`HCells`), no choice
-  (`choiceOf = none`), and the element a slot of `b₂` (`SlotAt`).
+  (`choiceOf = none`), the element a slot of `b₂` (`SlotAt`), and the
+  class `0` issued (`0 < ambNext`).
 -/
 
 namespace VerifiedCC.Logic.VCG.Examples.ChainMixEx
@@ -324,7 +325,10 @@ theorem hdD_not_frag (l₁ l₂ l₃ l₄ l₅ l₆ l₇ l₈ l₉ : SrcPos) : �
 section
 variable {X : Ctx} {V' V : Mem}
 
-/-- `q - p`, `q` `k` elements past `p` in one live object. -/
+/-- `q - p` at the model's block level (`ptrDiffVal`): `q` and `p` carry
+one live object's block id, `q`'s offset `4 * k` bytes past `p`'s, and
+`k` in range of `long`. (No bound on the offsets: the check is the
+block's, not C's same array, C17 6.5.6p9.) -/
 theorem pureVal_ptrDiffD {a b : Ast.Expr} {l : SrcPos} {bp op k : Nat}
     (ha : ptrVal X V a = some (.blk bp (op + 4 * k) .whole)) (hb : ptrVal X V b = some (.blk bp op .whole))
     (hl : liveObjB V bp = true) (hr : InRange X.L.target .long k) :
@@ -368,8 +372,9 @@ section
 variable {heap : Bool} {L : Linked} {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem}
 
 /-- **The head `count[q - p]` from the frame**: `count` pointing to
-offset `o` of a block `b`, `q` and `p` into `b`, `q` `k` elements past
-`p`, element `k` from `count` in the block. -/
+offset `o` of a block `b`, `p` and `q` carrying block id `b` at offsets
+`op` and `op + 4 * k` (no bound on those), and the element `k` from
+`count`, at byte offset `o + 4 * k`, in the block. -/
 theorem headD (hF : FrB heap L m₀ A S M) {sc sq sp smn smx : Slot} (hc : look S "count" = some sc)
     (hq : look S "q" = some sq) (hp : look S "p" = some sp) (hmn : look S "bmin" = some smn)
     (hmx : look S "bmax" = some smx) {b o op k : Nat} {l₁ l₂ l₃ l₄ l₅ l₆ l₇ l₈ l₉ : SrcPos}
@@ -427,9 +432,11 @@ variable {heap : Bool} {L : Linked} {E : EnvSpec} {I W Q : State × List Event �
 
 /-- **`count[q - p] = bmin = bmax = cnt;` over the frame**, a head outside
 the heap fragment (`hdD_not_frag`), by the same rule with no cells
-(`E = []`): `count` and `p` point to offsets `o` and `op` of a heap block
-`b` of `int`s and `q` `k` elements past `p`, element `k` from `count` a
-slot; the rest as `reach272`. -/
+(`E = []`): `count`, `p` and `q` hold literal block pointers to offsets
+`o`, `op` and `op + 4 * k` of a heap block `b`, the subtraction the
+model's block-level one (`pureVal_ptrDiffD`), and the element `k` from
+`count`, at byte offset `o + 4 * k`, a writable slot; the rest as
+`reach272`. -/
 theorem reach272d (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {sc sq sp smn smx sn : Slot}
     (hc : look S "count" = some sc) (hq : look S "q" = some sq) (hp : look S "p" = some sp)
     (hmn : look S "bmin" = some smn) (hmx : look S "bmax" = some smx) (hn : look S "cnt" = some sn)
@@ -653,13 +660,14 @@ def wM : Mem :=
 
 /-- **The non-frame facts of `reach272amb` hold together in `wM`**: the
 cell holds the unresolved ambiguity and is a heap cell (`HCells`), no
-choice is made, and element 1 of `b₂` is a slot. -/
+choice is made, element 1 of `b₂` is a slot, and the class `0` has been
+issued (`0 < ambNext`). -/
 theorem wM_facts :
     ptrCellAt wM 0 0 8 = some (.amb 1 2 0 .whole) ∧ wM.choiceOf 0 = none ∧
-      HCells wM [cell272 0 1 2 0] ∧ SlotAt wM 2 (4 * 1) 4 4 ∧ HeapBlock wM 2 := by
+      HCells wM [cell272 0 1 2 0] ∧ SlotAt wM 2 (4 * 1) 4 4 ∧ HeapBlock wM 2 ∧ 0 < wM.ambNext := by
   have hq : ptrCellAt wM 0 0 8 = some (.amb 1 2 0 .whole) := by decide
   have hch : wM.choiceOf 0 = none := rfl
-  refine ⟨hq, hch, hcells272 hq (by decide) hch (by decide) (by decide), ?_, ⟨_, rfl, rfl, rfl, rfl⟩⟩
+  refine ⟨hq, hch, hcells272 hq (by decide) hch (by decide) (by decide), ?_, ⟨_, rfl, rfl, rfl, rfl⟩, by decide⟩
   exact ⟨hblk, rfl, by decide, rfl, fun _ _ _ _ _ h => h⟩
 
 /-- **The commit fires in `wM`**: the head's pointer step `count + i`,
