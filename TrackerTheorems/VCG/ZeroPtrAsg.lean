@@ -15,10 +15,13 @@ import TrackerTheorems.VCG.ReachPtrCompound
 nauty.c:366 is `tcp = tcnode0.next;`, the `next` member of the static
 `tcnode tcnode0 = {NULL,NULL};` (nauty.c:182): integer zero bytes, as lvcc
 lays down an explicit `NULL` initialiser, until nauty.c:375 stores `NULL`
-into it (then the bytes are a pointer's fragments, which `ptrVal` reads). nauty.c:393 is `outfile = (options->outfile == NULL ? stdout
+into it (then the bytes are a pointer's fragments, which `ptrVal` reads; a
+later execution of nauty.c:366 reads those, not integer bytes, and the
+rule here covers only the initialiser's representation). nauty.c:393 is `outfile = (options->outfile == NULL ? stdout
 : options->outfile);`, where `options->outfile` is `NULL` under nauty's
-`DEFAULTOPTIONS_GRAPH`, laid down as integer zero bytes. Both read 8
-integer zero bytes as an object pointer; the arm `stdout` at nauty.c:393
+`DEFAULTOPTIONS_GRAPH`, laid down as integer zero bytes. The rules cover
+both reads where the bytes are 8 integer zero bytes, read as an object
+pointer; the arm `stdout` at nauty.c:393
 may hold any 8 integer bytes (the environment may start it so,
 `C.EnvBytes`). An object pointer read of integer bytes `ns`
 (`Decode.ptrInts`) gives each pointer the integer-to-pointer conversion of
@@ -31,7 +34,8 @@ is `.addr 0` (`intToPtr_zeroBytes`: no block at address 0).
   to each conversion of the bytes' value, in `m.bumpAmb`. `IntOut`: the
   value converts in every memory with more addresses revealed (so the read
   is not stuck), in every sound memory (`IntOut.of_memOK`: `IntToPtr` is
-  total under a consistent placement, `intToPtr_exists`).
+  total under a consistent placement whose alive blocks have not died,
+  `intToPtr_exists`, both of which `MemOK` gives and revealing keeps).
 * `ZPtr`, `ZLP`: an object pointer lvalue designating such bytes, and the
   forms of the evaluation of its value, each with its memory.
 * `RV`: the evaluation of an expression from a memory to a pointer, its
@@ -74,10 +78,11 @@ so that arm is not reached there. Only the heap-mode frame is covered (no
 rules are not tagged `c_stmt`: `ZeroCell`, the lvalue's location and, at
 nauty.c:393, `PtrArm` are the caller's premises. A `stdout` cell mixing
 integer bytes and pointer fragments is not covered (its read reveals
-blocks, `RevealFrags`). At startup the cell is the whole fragments of one
-pointer or eight integer bytes (`C.EnvBytes` on an 8-byte block).
-`StdoutKept` admits a change of representation only by a store into
-`stdout`, and only a store of fewer than eight bytes makes it mixed.
+blocks, `RevealFrags`); the caller establishes the cell's representation
+at the read. At startup it is the whole fragments of one pointer or eight
+integer bytes (`C.EnvBytes` on an 8-byte block), and only a store into
+`stdout` changes it (`StdoutKept` keeps each byte's value, not its
+representation).
 -/
 
 namespace VerifiedCC.Logic.VCG
@@ -132,12 +137,7 @@ theorem IntCell.le {m₁ m : Mem} {b : BlockId} (h : ShapeLE m₁ m b) {off al :
   · rw [hb] at h₂; cases h₂
   · rw [hb] at h₂; cases h₂
     have hg : Mem.getBytes blk₁ off 8 = Mem.getBytes blk off 8 := by simp [Mem.getBytes, hle.2.2.2.2.1]
-    obtain ⟨e1, e2, e3, e4, e5, e6, e7⟩ := hle
-    have hal : BlkAligned blk₁ al := hok.2.2.2.2.1.le ⟨e1, e2, e3, e4, e5, e6, e7⟩
-    have hobj : blk₁.isObject = blk.isObject := by simp [Block.isObject, e4]
-    have hvf : blockVolFree blk₁ = blockVolFree blk := by simp [blockVolFree, e6]
-    exact ⟨blk₁, h₁, ⟨hok.1, e3 ▸ hok.2.1, hobj ▸ hok.2.2.1, e1 ▸ hok.2.2.2.1, hal, hok.2.2.2.2.2.1,
-      hok.2.2.2.2.2.2.1, hvf ▸ hok.2.2.2.2.2.2.2⟩, hg.trans hbs⟩
+    exact ⟨blk₁, h₁, readOK_le hle hok, hg.trans hbs⟩
 
 theorem IntCell.revealMore {m m₁ : Mem} (hm : Mem.RevealMore m m₁) {b : BlockId} {off al : Nat}
     {ns : List (BitVec 8)} (hz : IntCell m b off al ns) : IntCell m₁ b off al ns :=
@@ -559,8 +559,10 @@ with their memories `m`, each keeping `K` of `m₀`, its footprint a read
 (`Reads r.touched`) and not a top-level pending store (`.pend`), inert at
 every position, closed under the steps at a
 position with less work `w`, with a step when not done, and done only as
-a pointer `q` in a memory `mf` with `Out q mf`, every outcome keeping `K`
-of `m₀`. -/
+a pointer `q` in a memory `mf` with `Out q mf`, every pair `Out` admits
+keeping `K` of `m₀`. The direction is from the evaluation to `Out`: each
+result reached satisfies `Out`, and `Out` may admit pairs no evaluation
+reaches. -/
 structure RV (L : Linked) (a : Act) (K : BlockId → Prop) (m₀ : Mem) (R : RExpr → Mem → Prop) (w : RExpr → Nat)
     (Out : Ptr → Mem → Prop) : Prop where
   kept : ∀ r m, R r m → Kept K m₀ m
@@ -988,8 +990,9 @@ variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : 
   {b al : Nat} {ty : QualType} {cat : ValueCat} {loc : SrcPos}
 
 /-- **`lhs = rhs`, `rhs` evaluating by `R`, its outcomes `Out`**, runs
-silently to each outcome's pointer `q`, in its memory `mf` with `q`'s
-fragments written into `lhs`'s block. -/
+silently to the pointer `q` of whichever outcome `rhs` reaches, in its
+memory `mf` with `q`'s fragments written into `lhs`'s block; the
+continuation `hk` must cover every pair `Out` admits. -/
 theorem reach_assignR (hIK : IKeep I K) (h : AsgVar ⟨L, a⟩ c lhs b al) (hR : RV L a K m₀ R w Out)
     (h₀ : R (.src rhs) m₀) (hs : ∀ q m, Out q m → SlotAt m b 0 8 al) (hKb : ¬ K b) {ec : ExprCont} {k : Cont}
     {stk : List Frame}
@@ -1539,8 +1542,11 @@ theorem PtrArm.ofInts {L : Linked} {A : Act} {K : BlockId → Prop} {S : List Sc
 
 /-- **A block's recorded address is kept** (`IKeep`, for any `K`): every
 change of memory that keeps `K` (`Kept`) keeps each old block, with any
-address it had. So the address of the block `stdout` points to, recorded
-at startup (`InitMem.revealed`), holds in every later state. Its sharing
+address it had. The invariant names the fixed block `bf` and holds of
+every state that carries a memory (`memOf`; one with none has it
+vacuously). So the address of the block `stdout` pointed to at startup,
+recorded then (`InitMem.revealed`), holds in every later state reached by
+such changes; it tracks that block, whatever `stdout` later holds. Its sharing
 is not kept by `IKeep` (`Kept` does not record it); it is carried within
 a call by the frame (`ChainB.blocks_lt`, the entry memory's blocks below
 its `next` as they were). -/
@@ -1565,10 +1571,11 @@ slot of the frame tracks but as an object** (a static, `outfile` at
 nauty.c:393), `lv` an object pointer lvalue whose bytes are zero bytes
 (`options->outfile`, NULL), `nb` a pure pointer of value null: the
 condition is 1, so the arm `t` is evaluated (C17 6.5.15p4), by the named
-premise `PtrArm`, its outcomes `Out`, and the outcome's pointer `v` is
-stored into `x`. The arm `e` is never evaluated, and nothing is asked of
-it. For each outcome `v` in `mf`, the continuation runs at exactly the
-memory `setMem mf ob 0 (ptrFrags v)`, over the frame whose entry memory is
+premise `PtrArm`, its outcomes `Out`, and the pointer `v` of the outcome
+the arm reaches is stored into `x`. The arm `e` is never evaluated, and
+nothing is asked of it. The continuation `h` must cover every pair `v`,
+`mf` that `Out` admits; execution reaches it for the pair the arm
+produces, at exactly the memory `setMem mf ob 0 (ptrFrags v)`, over the frame whose entry memory is
 `setMem (addCons m₀ cs) ob 0 (ptrFrags v)`: `m₀` with the condition's
 placement constraints `cs` added (`FrB.observed`), then the same raw
 write, which leaves it as it is where it has no block `ob`; only `ob` is

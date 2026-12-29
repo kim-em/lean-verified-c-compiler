@@ -37,8 +37,10 @@ their correspondence to the frozen record is not checked.
   bump kept. `PtrArm.ofVar` is also shown for a null and an ambiguous
   cell.
 * at startup (`InitMem`), the block a whole-pointer `stdout` points to is
-  shared with an address (`initMem_stdoutTarget`), and that address is
-  kept in every later state (`ikeep_ptrTarget`).
+  shared with an address (`initMem_stdoutTarget`), and that fixed block's
+  address is kept in every later state that carries a memory, across
+  changes that keep `K` (`Kept`, `ikeep_ptrTarget`), whatever `stdout`
+  later holds.
 * `PtrArm` is satisfiable: `ptrArm_witness`, in a concrete link, activation
   and memory, for the read of a pointer variable `sp` whose bytes hold the
   fragments of a pointer to a block shared with an address, through
@@ -197,7 +199,8 @@ variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : 
 with `options` pointing at a block holding `DEFAULTOPTIONS_GRAPH`'s bytes:
 the condition's premise is discharged from that block, so `stdout` is
 evaluated (the named premise `PtrArm`, its outcomes `Out`), and `outfile`
-takes each outcome's value `v`. -/
+takes the pointer the arm returns; the continuation must cover every pair
+`Out` admits. -/
 example (hT : L.target = .x86_64_linux) (hIK : IKeep I K) (hF : FrB true L m₀ A S M)
     (hgr : refBlock ⟨L, A⟩ (.global "outfile" none) = some ob)
     (hgvf : volFree ⟨L, A⟩ (.mk (.var (.global "outfile" none)) (fileT f) .lvalue default) = true)
