@@ -24,9 +24,9 @@ of the environment's heap that `DYNALLOC1` allocates): `exec_incLStmt` (`IncLv.l
   `malloc` returned after the frame's entry.
 
 The location is a literal block pointer (`.blk b off`), as for the heap store rules
-(`ReachStore.lean`): an increment through an ambiguous malloc result (`.amb`) is proved in the
-literal view and lifted by the simulation (`reach_ofView`), where its location is literal and
-these rules apply. At nauty's site the pointer is the static `bucket`; its read is DYNALLOC
+(`ReachStore.lean`). An increment whose evaluation must resolve an ambiguous malloc result
+(`.amb` with no choice recorded) has no view-lift twin here (one already committed to its upper
+block can reach a literal location through `addPtr`, as `++p[1]`): the view-lift twin `reach_vcg_assignHHeapInt` (`HeapAssign.lean`) covers a plain assignment only. At nauty's site the pointer is the static `bucket`; its read is DYNALLOC
 PR A's `ptrv_static` (`TrackerTheorems/VCG/FreeFrame.lean`, branch vcg-dynalloc), which this
 file does not import: the site combines the two.
 
