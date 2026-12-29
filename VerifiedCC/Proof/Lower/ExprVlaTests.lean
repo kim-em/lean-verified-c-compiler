@@ -60,10 +60,10 @@ theorem vlaSz_cu {X : Lower.ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} (hA
     (hE : X.P.enums = Yw.P.enums) (hs : styOf? X.P.enums X.T ulQ.ty false = some (.int .b64 false)) :
     CU LW aW G ρ (.src vlaSz) m (some ⟨.int .b64 false, constOf .b64 false 4⟩) :=
   LowRAt.catchUp (F := ⟨false, false, true, false, false⟩) hA hE (vlaSz_low hs) rfl ge_vlaSz
-    (TInvVlaTests.vlaSz_srcT.1 : SrcTAt Yw ⟨false, false, true, false, false⟩ vlaSz)
+    (TInvVlaTests.vlaSz_srcT.1 : SrcTAt Yw ⟨false, false, true, false, false⟩ vlaSz false)
 
 /-- Not at `vla := false`: `sizeof(int[b])` is not typed there. -/
-example : ¬ SrcTAt Yw ⟨false, false, false, false, false⟩ vlaSz := TInvVlaTests.vlaSz_srcT.2
+example : ¬ SrcTAt Yw ⟨false, false, false, false, false⟩ vlaSz false := TInvVlaTests.vlaSz_srcT.2
 
 /-- C's steps from `sizeof(int[b])` to `4`: the unfolding, the constant,
 and `Red.vlaSizeof`. -/
@@ -76,7 +76,7 @@ example {m : C.Mem} : RStar LW aW (.src vlaSz) m (.val (.int 4) []) m :=
 between `va`, `vo`, `fl` and `am` is assumed. -/
 example {X : Lower.ECtx} {Y : Typed.Ctx} {G : Cfg.Ctx} {L : C.Linked} {a : C.Act} {ρ : Cfg.Temps} {m : C.Mem}
     {F : Progress.Flags} {e : Ast.Expr} {n n' : Nat} {r : Option AExpr} (hA : AtomR X G L a)
-    (hE : X.P.enums = Y.P.enums) (h : LowRAt X F.fl e n [] r n') (hg : Progress.GE L a e) (ht : SrcTAt Y F e) :
+    (hE : X.P.enums = Y.P.enums) (h : LowRAt X F.fl e n [] r n') (hg : Progress.GE L a e) (ht : SrcTAt Y F e false) :
     CU L a G ρ (.src e) m r :=
   LowRAt.catchUp hA hE h rfl hg ht
 
@@ -90,7 +90,7 @@ private def vbx : Ast.Expr :=
   .mk (.vlaBoundExpr "b" (.mk (.intConst 3) ulQ .rvalue posB) (.mk (.intConst 0) intB .rvalue posB)) intB .rvalue posB
 
 private theorem vbx_srcT : SrcTAt (actY Progress.VlaProgressTests.vbUnit Progress.VlaProgressTests.vbAct)
-    ⟨false, false, true, false, false⟩ vbx :=
+    ⟨false, false, true, false, false⟩ vbx false :=
   .inl (by decide +kernel)
 
 /-- **The catch-up on a stored bound's `rest` applies at `vla := true`**
@@ -110,7 +110,7 @@ theorem vbx_cu {X : Lower.ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m m₀ : C.Mem} 
 
 /-- Not at `vla := false`: the bound expression is not typed there. -/
 example : ¬ SrcTAt (actY Progress.VlaProgressTests.vbUnit Progress.VlaProgressTests.vbAct)
-    ⟨false, false, false, false, false⟩ vbx :=
+    ⟨false, false, false, false, false⟩ vbx false :=
   not_srcT_vlaBound
 
 /-- The premise of `MRAt.vmPtrCompoundSz` that no read is held excludes

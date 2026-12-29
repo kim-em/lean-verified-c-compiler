@@ -234,7 +234,7 @@ end
 /-- A call C makes is checked against its callee's declaration in the
 unit (`Typed.calleeCompat`, `Slice.unprotoCallOk`). -/
 theorem call_callee {am mem : Bool} {vo : Bool} {fl : Bool} {ps : List Ast.Program} [Profiles ps] {e₁ : C.RExpr} {c k a stk m fn cargs fty gen ty kids x e'}
-    (hinv : InvAt ⟨fl, vo, false, am, mem⟩ ps (.expr e₁ c k a stk m)) (hp : C.Plug e₁ (.op (.call fn cargs fty gen) ty kids) x e') :
+    (hinv : InvAt ⟨fl, vo, false, am, mem⟩ ps (.expr e₁ c k a stk m) bf) (hp : C.Plug e₁ (.op (.call fn cargs fty gen) ty kids) x e') :
     ∃ P, ps[a.unit]? = some P ∧ Typed.calleeCompat (actY P a) fty fn = true ∧
       Slice.unprotoCallOk P.functions fn fty cargs = true := by
   obtain ⟨hx, -⟩ := hinv.typed
@@ -246,14 +246,14 @@ theorem call_callee {am mem : Bool} {vo : Bool} {fl : Bool} {ps : List Ast.Progr
   refine ⟨P, hP, ?_⟩
   cases fl with
   | false =>
-    rcases hs with h | h | h | h
+    rcases hs.nbf rfl with h | h | h | h
     · simp only [Typed.expr, Typed.node', Bool.and_eq_true] at h
       exact h.2
     · simp [Typed.lvalue] at h
     · simp [Typed.callee] at h
     · simp [AggSrcT] at h
   | true =>
-    rcases hs with h | h | h | h
+    rcases hs.nbf rfl with h | h | h | h
     · simp only [Typed.expr, Typed.fltNode, Bool.false_eq_true, ite_false, Typed.node', Bool.and_eq_true] at h
       exact h.2
     · simp [Typed.lvalue] at h

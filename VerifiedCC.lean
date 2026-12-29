@@ -508,6 +508,9 @@ import VerifiedCC.Proof.Lower.StmtAt
 import VerifiedCC.Proof.Lower.StmtAtTests
 import VerifiedCC.Proof.Lower.ClosedAtTests
 import VerifiedCC.Proof.Lower.RetainedTests
+import VerifiedCC.Proof.Lower.BfSafe
+import VerifiedCC.Proof.Lower.BfSafeWit
+import VerifiedCC.Proof.Lower.BfSafeTests
 import VerifiedCC.Proof.Lower.TotalVolTests
 import VerifiedCC.Proof.Lower.SettingVolTests
 import VerifiedCC.Proof.Lower.CatchUp

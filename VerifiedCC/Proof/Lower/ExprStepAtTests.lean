@@ -72,23 +72,25 @@ namespace VerifiedCC.Proof.Lower.ExprStepAtTests
 
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower VerifiedCC.Proof.Lower
 open VerifiedCC VerifiedCC.IR.Lc.LowerTests VerifiedCC.Proof.Lower.StepAtTests
+variable {bf : Bool}
 
 /-! ### The parts and the seams at the flag -/
 
-example : StepPartsAt true := stepPartsAt true
-example : MidStepAt true := midStep_holds true
-example : MidEnterAt true := midEnter_holds true
+example : StepPartsAt true bf := stepPartsAt true
+example : MidStepAt true bf := midStep_holds true
+example : MidEnterAt true bf := midEnter_holds true
 
 /-- **The expression-step theorem at the flag**, with every part and
 seam proved at `true`. -/
-example {vo : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit} (hS : SettingAt ⟨true, vo, false, false, false⟩ ps us) {E : C.EnvSpec} {log : List C.Event}
+example {vo : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit} (hS : SettingAt ⟨true, vo, false, false, false⟩ ps us bf) {E : C.EnvSpec} {log : List C.Event}
     {i S K a' stk' m' e c k a stk m l t'}
     (hms : MSAt (exprMatchAt true us) ps us true i (.stmt S K a' stk' m') (.expr e c k a stk m))
-    (hinv : InvAt ⟨true, vo, false, false, false⟩ ps (.expr e c k a stk m)) (hnc : NotCall S) (hlr : LcRes (.stmt S K a' stk' m'))
+    (hinv : InvAt ⟨true, vo, false, false, false⟩ ps (.expr e c k a stk m) bf)
+    (hbs : bf = true → BfVolAt (srcL ps) (.expr e c k a stk m) ∧ BfIndetAt (srcL ps) (.expr e c k a stk m)) (hnc : NotCall S) (hlr : LcRes (.stmt S K a' stk' m'))
     (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt true (exprMatchAt true us) ps us E i (.expr e c k a stk m, log) l t' ∨
       HandoffAt true (exprMatchAt true us) ps us E i (.expr e c k a stk m, log) (.stmt S K a' stk' m') :=
-  exprMatch_step_all hS hms hinv hnc hlr hst
+  exprMatch_step_all hS hms hinv hbs hnc hlr hst
 
 /-! ### A floating condition -/
 

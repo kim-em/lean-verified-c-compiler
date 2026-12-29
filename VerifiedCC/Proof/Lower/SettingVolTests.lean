@@ -34,6 +34,7 @@ namespace VerifiedCC.Proof.Lower.SettingVolTests
 
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Sem
 open VerifiedCC.Proof.Lower.ClosedAtTests
+variable {bf : Bool}
 
 theorem cUnit_src (vo : Bool) : sourceCheckAt ⟨true, vo, false, false, false⟩ cUnit false = .ok () := by
   have h : (sourceCheckAt ⟨true, vo, false, false, false⟩ cUnit false).isOk = true := by cases vo <;> decide +kernel
@@ -52,12 +53,12 @@ theorem cUnit_lowersV : [cUnit].mapM (lowerAt true · true) = .ok cLcs := by
 
 /-- **The setting at `true` and `vol := true`, closed** (`settingAt` at
 `vo := true`). -/
-theorem cUnit_settingV : SettingAt ⟨true, true, false, false, false⟩ [cUnit] cLcs := settingAt (lowersAt_iff_mapM.2 cUnit_lowersV) cUnit_wf
+theorem cUnit_settingV : SettingAt ⟨true, true, false, false, false⟩ [cUnit] cLcs false := settingAt (lowersAt_iff_mapM.2 cUnit_lowersV) cUnit_wf
 
 /-- **The closed refinement at `vol := true`** (`correctAt` at `vo := true`). -/
 theorem cUnit_refinesV (E : C.EnvSpec) (m₀ : C.Mem) (hm : C.InitMem (srcL [cUnit]) m₀) :
     Refines (Lc.lts cLcs E) (.wait [] m₀, []) (C.openLTS (srcL [cUnit]) E) (.wait [] m₀, []) :=
-  correctAt (lowersAt_iff_mapM.2 cUnit_lowersV) (RetainedOK.of_nil rfl) cUnit_wf (.of_initMem hm)
+  correctAt (lowersAt_iff_mapM.2 cUnit_lowersV) (RetainedOK.of_nil rfl) cUnit_wf (.of_initMem hm) nofun nofun
 
 /-- The unit is typed at `vol := true`. -/
 theorem cUnit_typedV : Frontend.Typed.checkAt true cUnit false true = true := by decide +kernel
@@ -151,14 +152,14 @@ theorem rUnit_wf : (srcL [rUnit]).WF := by
     (intro i hi; cases hi)
 
 /-- **The setting at `vol := true`, closed**, for the unit. -/
-theorem rUnit_setting : SettingAt ⟨true, true, false, false, false⟩ [rUnit] rLcs := settingAt (lowersAt_iff_mapM.2 rUnit_lowers) rUnit_wf
+theorem rUnit_setting : SettingAt ⟨true, true, false, false, false⟩ [rUnit] rLcs false := settingAt (lowersAt_iff_mapM.2 rUnit_lowers) rUnit_wf
 
 /-- **The whole simulation at `vol := true`** (`correctAt`): from any
 startup memory of the C unit, in any environment, the lowered unit, with
 its `vstore` and `vload` of `v`, refines it. -/
 theorem rUnit_refines (E : C.EnvSpec) (m₀ : C.Mem) (hm : C.InitMem (srcL [rUnit]) m₀) :
     Refines (Lc.lts rLcs E) (.wait [] m₀, []) (C.openLTS (srcL [rUnit]) E) (.wait [] m₀, []) :=
-  correctAt (lowersAt_iff_mapM.2 rUnit_lowers) (RetainedOK.of_nil rfl) rUnit_wf (.of_initMem hm)
+  correctAt (lowersAt_iff_mapM.2 rUnit_lowers) (RetainedOK.of_nil rfl) rUnit_wf (.of_initMem hm) nofun nofun
 
 /-- **The read's block is `v`'s object**, through the lowering's
 invariant: at any state of the simulation (`InvAt` at `vol := true`)
@@ -168,7 +169,7 @@ location, the location is in block 0, the linked symbol `v`
 `L.resolve`), and that block has the declared type the startup memory
 gives `v` (`InvAt.globalTys`). -/
 theorem rRead_block {e c k a stk m b off w fp}
-    (h : InvAt ⟨true, true, false, false, false⟩ [rUnit] (.expr e c k a stk m)) (ha : a.unit = 0)
+    (h : InvAt ⟨true, true, false, false, false⟩ [rUnit] (.expr e c k a stk m) bf) (ha : a.unit = 0)
     (he : e = .op (.conv .lvalue gv false false []) TotalVolTests.intTy [.loc (.blk b off w) fp]) :
     b = 0 ∧ (srcL [rUnit]).syms[b]? = some ⟨none, "v"⟩ ∧
       ∃ blk, m.blocks b = some blk ∧ ∃ blk₀, C.InitBlock (srcL [rUnit]) ⟨none, "v"⟩ blk₀ ∧ blk.ty = blk₀.ty := by

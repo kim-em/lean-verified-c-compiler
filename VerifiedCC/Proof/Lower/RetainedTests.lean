@@ -50,6 +50,7 @@ namespace VerifiedCC.Proof.Lower.RetainedTests
 
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Sem
 open VerifiedCC.Proof.Lower.ClosedAtTests (pos0 intTy cUnit)
+variable {bf : Bool}
 
 /-- An `int` object of external linkage at status `st`. -/
 def gI (n : String) (st : DefStatus) : GlobalVar :=
@@ -187,13 +188,13 @@ theorem one_objPos {m₀ : C.Mem} (hm : C.InitMem (srcL [U0, U1]) m₀) : CStep.
   objPos_init one_lowers (SF.lowerAt_units one_lowers) hm
 
 /-- **The setting at `true`, retaining** (`settingAt`). -/
-theorem one_setting : SettingAt ⟨true, false, false, false, false⟩ [U0, U1] (lows R1) := settingAt one_lowers one_wf
+theorem one_setting : SettingAt ⟨true, false, false, false, false⟩ [U0, U1] (lows R1) false := settingAt one_lowers one_wf
 
 /-- **The refinement, retaining** (`correctAt`, with `RetainedOK` for the
 retained `x`). -/
 theorem one_refines (E : C.EnvSpec) (m₀ : C.Mem) (hm : C.InitMem (srcL [U0, U1]) m₀) :
     Refines (Lc.lts (lows R1) E) (.wait [] m₀, []) (C.openLTS (srcL [U0, U1]) E) (.wait [] m₀, []) :=
-  correctAt one_lowers one_retainedOK one_wf (.of_initMem hm)
+  correctAt one_lowers one_retainedOK one_wf (.of_initMem hm) nofun nofun
 
 theorem u0_typed : Frontend.Typed U0 := by show Frontend.Typed.check U0 = true; decide +kernel
 theorem u1_typed : Frontend.Typed U1 := by show Frontend.Typed.check U1 = true; decide +kernel

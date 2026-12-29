@@ -34,6 +34,7 @@ namespace VerifiedCC.Proof.Lower
 
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep
+variable {bf : Bool}
 
 /-! ### Helpers -/
 
@@ -43,7 +44,7 @@ statement expression at statement position, by `sePost_cu` (its prelude
 matches no lowered code, `not_MR_sePre`). -/
 theorem InvAt.cu {am mem : Bool} {fl : Bool} {vo : Bool} {ps : List Program} [Profiles ps] {e c k a stk m}
     {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {n r n'}
-    (hinv : InvAt ⟨fl, vo, false, am, mem⟩ ps (.expr e c k a stk m)) (hA : AtomR X G (srcL ps) a)
+    (hinv : InvAt ⟨fl, vo, false, am, mem⟩ ps (.expr e c k a stk m) bf) (hA : AtomR X G (srcL ps) a)
     (hm : MRAt X G ρ m fl e n [] r n') : CU (srcL ps) a G ρ e m r := by
   obtain ⟨_, _, _, _, _, hg, _⟩ := hinv.sinv
   obtain ⟨ht, _⟩ := hinv.typed
@@ -62,9 +63,9 @@ statement expression at statement position: it has the invariants of
 an ordinary full expression. -/
 theorem InvAt.gr_exprT {am mem : Bool} {vo : Bool} {fl : Bool} {ps : List Program} [Profiles ps] {e c k a stk m}
     {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m₀ n r n' dst f sig args rest}
-    (hinv : InvAt ⟨fl, vo, false, am, mem⟩ ps (.expr e c k a stk m))
+    (hinv : InvAt ⟨fl, vo, false, am, mem⟩ ps (.expr e c k a stk m) bf)
     (hm : MRAt X G ρ m₀ fl e n (.instr (.call dst f sig args) :: rest) r n') :
-    Progress.GR (srcL ps) a e ∧ ExprTAt ps ⟨fl, vo, false, am, mem⟩ e c k a := by
+    Progress.GRAt (srcL ps) a bf e ∧ ExprTAt ps ⟨fl, vo, false, am, mem⟩ e c k a bf := by
   have hpost : ¬ SEPost e := by
     intro hp
     generalize hcd : (Lc.Stmt.instr (.call dst f sig args) :: rest) = code at hm
@@ -87,9 +88,9 @@ expression at statement position, by `sePost_decomp` (its prelude
 matches no lowered code, `not_MR_sePre`). -/
 theorem InvAt.decomp {am mem : Bool} {fl : Bool} {vo : Bool} {ps : List Program} [Profiles ps] {e c k a stk m P}
     {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {n code r n'}
-    (hinv : InvAt ⟨fl, vo, false, am, mem⟩ ps (.expr e c k a stk m)) (hA : AtomR X G (srcL ps) a) (hP : ps[a.unit]? = some P)
+    (hinv : InvAt ⟨fl, vo, false, am, mem⟩ ps (.expr e c k a stk m) bf) (hA : AtomR X G (srcL ps) a) (hP : ps[a.unit]? = some P)
     (hm : MRAt X G ρ m fl e n code r n') (hc : code ≠ []) :
-    DecompAt (srcL ps) a X G (actY P a) ρ m ⟨fl, vo, false, am, mem⟩ e n code (MRPAt X G fl n r n') := by
+    DecompAt (srcL ps) a X G (actY P a) ρ m ⟨fl, vo, false, am, mem⟩ e n code (MRPAt X G fl n r n') bf := by
   obtain ⟨_, _, _, _, _, hg, _⟩ := hinv.sinv
   obtain ⟨ht, _⟩ := hinv.typed
   have hE : X.P.enums = (actY P a).P.enums := by rw [← hA.enums, CStep.enums_of_unit (L := srcL ps) hP]; rfl

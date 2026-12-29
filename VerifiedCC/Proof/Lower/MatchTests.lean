@@ -227,11 +227,11 @@ example {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Frontend.Typed.
     (hal : C.alignOf X.T X.P.enums x.ty.ty = some al) (hv : x.ty.quals.volatile = false) (hk : C.arithFltOf X.T ak = some f)
     (hen : convKind X x cf = .entry → ∃ s, p = .slot s)
     (hg : Progress.GR L a (.op (.unary .neg ak e) ty [.op (.conv .lvalue x cf fe []) xty [kl]]))
-    (ht : TRAt Y ⟨true, vo, false, false, false⟩ (.op (.unary .neg ak e) ty [.op (.conv .lvalue x cf fe []) xty [kl]])) :
+    (ht : TRAt Y ⟨true, vo, false, false, false⟩ (.op (.unary .neg ak e) ty [.op (.conv .lvalue x cf fe []) xty [kl]]) false) :
     DecompAt L a X G Y ρ m ⟨true, vo, false, false, false⟩ (.op (.unary .neg ak e) ty [.op (.conv .lvalue x cf fe []) xty [kl]]) n
       ([] ++ [.instr (.load (⟨n₁⟩ : Temp (.flt f)) p al (convKind X x cf))] ++
         [.instr (.set (⟨n₁ + 1⟩ : Temp (.flt f)) (.fneg (.temp ⟨n₁⟩)))])
-      (MRPAt X G true n (some ⟨.flt f, .temp ⟨n₁ + 1⟩⟩) (n₁ + 2)) :=
+      (MRPAt X G true n (some ⟨.flt f, .temp ⟨n₁ + 1⟩⟩) (n₁ + 2)) false :=
   dec_fneg (MRAt.load hl hs hal hv hen) hk (fun _ hg' ht' => DecompAt.own (.load hl hs hal hv hen) hg' ht') hg ht
 
 /-- `ftruth` of `-0.0` is 0, C's truth value of `-0.0`, false. -/
@@ -860,7 +860,7 @@ example {vo : Bool} (hP : StepParts) {L : C.Linked} {a : C.Act} {X : ECtx} {G : 
     {ρ : Cfg.Temps} {m : C.Mem} {e ty k n p n₁ al cf fe}
     (henv : NodeEnv X G L a (.op (.conv .lvalue e cf fe []) ty [k]) m) (hE : X.P.enums = Y.P.enums)
     (hg : GR L a (.op (.conv .lvalue e cf fe []) ty [k]))
-    (ht : TRAt Y ⟨true, vo, false, false, false⟩ (.op (.conv .lvalue e cf fe []) ty [k])) (hl : MLAt X G ρ m true k n [] p n₁)
+    (ht : TRAt Y ⟨true, vo, false, false, false⟩ (.op (.conv .lvalue e cf fe []) ty [k]) false) (hl : MLAt X G ρ m true k n [] p n₁)
     (hs : styOf? X.P.enums X.T ty.ty true = some (.flt .f64)) (hal : C.alignOf X.T X.P.enums e.ty.ty = some al)
     (hv : e.ty.quals.volatile = false) (hen : convKind X e cf = .entry → ∃ s, p = .slot s) :
     HeadOKAt L a X G ρ m true (.op (.conv .lvalue e cf fe []) ty [k]) n
@@ -872,7 +872,7 @@ through `own_headOK` (`head_fneg`). -/
 example {vo : Bool} (hP : StepParts) {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Frontend.Typed.Ctx}
     {ρ : Cfg.Temps} {m : C.Mem} {ak e ty k n f x n₁}
     (henv : NodeEnv X G L a (.op (.unary .neg ak e) ty [k]) m) (hE : X.P.enums = Y.P.enums)
-    (hg : GR L a (.op (.unary .neg ak e) ty [k])) (ht : TRAt Y ⟨true, vo, false, false, false⟩ (.op (.unary .neg ak e) ty [k]))
+    (hg : GR L a (.op (.unary .neg ak e) ty [k])) (ht : TRAt Y ⟨true, vo, false, false, false⟩ (.op (.unary .neg ak e) ty [k]) false)
     (h : MRAt X G ρ m true k n [] (some ⟨.flt f, x⟩) n₁) (hk : C.arithFltOf X.T ak = some f) :
     HeadOKAt L a X G ρ m true (.op (.unary .neg ak e) ty [k]) n
       (.instr (.set (⟨n₁⟩ : Temp (.flt f)) (.fneg x))) [] (some ⟨.flt f, .temp ⟨n₁⟩⟩) (n₁ + 1) :=
@@ -883,7 +883,7 @@ example {vo : Bool} (hP : StepParts) {L : C.Linked} {a : C.Act} {X : ECtx} {G : 
 its volatile condition (`BfLoadVolOK`: for each successful `C.BFAt`
 resolution of the evaluated pointer, the field's bytes have no volatile
 bit, or C has the access undefined, `RedUB.volBitField`). -/
-example {vo am mem fl cf fe : Bool} (hP : StepParts) {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx}
+example {vo am mem fl cf fe : Bool} (hP : StepPartsAt false true) {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx}
     {Y : Frontend.Typed.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {rp ty x c' i bty c₀ l₀ k n p n₁ bo sz w s}
     (henv : NodeEnv X G L a (.op (.conv .lvalue (.mk (.bitField x c' i) bty c₀ l₀) cf fe rp) ty
       [.op (.bitField x c' i) bty [k]]) m) (hE : X.P.enums = Y.P.enums)
@@ -901,7 +901,7 @@ example {vo am mem fl cf fe : Bool} (hP : StepParts) {L : C.Linked} {a : C.Act} 
 /-- The same head where each resolution touches a volatile object
 (`C.BFTouch`): the condition's second disjunct, so that C has the access
 undefined (`RedUB.volBitField`), not the bytes' `NoVolHit`. -/
-example {vo am mem fl cf fe : Bool} (hP : StepParts) {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx}
+example {vo am mem fl cf fe : Bool} (hP : StepPartsAt false true) {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx}
     {Y : Frontend.Typed.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {rp ty x c' i bty c₀ l₀ k n p n₁ bo sz w s}
     (henv : NodeEnv X G L a (.op (.conv .lvalue (.mk (.bitField x c' i) bty c₀ l₀) cf fe rp) ty
       [.op (.bitField x c' i) bty [k]]) m) (hE : X.P.enums = Y.P.enums)
@@ -925,7 +925,7 @@ indeterminate one (ledger 236's, temporary). `HeadOKAt` allows either
 outcome of a `bfstore` step: C's `Red.bfAssign`, its read-back still to
 run, or `Wrongs` (a value out of the field's range from a floating
 conversion, say); the outcomes themselves are BF-4b-iii-d's fixtures. -/
-example {vo am mem fl : Bool} (hP : StepParts) {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx}
+example {vo am mem fl : Bool} (hP : StepPartsAt false true) {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx}
     {Y : Frontend.Typed.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {rv ty x c' i bty c₀ l₀ kl kr n p n₁ n₂ bo sz w s}
     {v : Expr (.int w s)}
     (henv : NodeEnv X G L a (.op (.assign (.mk (.bitField x c' i) bty c₀ l₀) rv) ty
@@ -936,7 +936,7 @@ example {vo am mem fl : Bool} (hP : StepParts) {L : C.Linked} {a : C.Act} {X : E
     (hl : MLAt X G ρ m fl kl n [] p n₁)
     (hb : bfAcc X.T X.P.enums X.P.composites c' i bty x.ty.quals.volatile fl = some (bo, sz, w, s))
     (hr : MRAt X G ρ m fl kr n₁ [] (some ⟨.int w s, v⟩) n₂)
-    (hv : BfLoadVolOK L a G ρ m x c' i p bo) (hni : ∀ u, v.eval G ρ = some u → C.bfIndetVal u = false) :
+    (hv : BfLoadVolOK L a G ρ m x c' i p bo) (hni : ∀ u f, RStar L a kr m (.val u f) m → C.bfIndetVal u = false) :
     HeadOKAt L a X G ρ m fl (.op (.assign (.mk (.bitField x c' i) bty c₀ l₀) rv) ty [.op (.bitField x c' i) bty [kl], kr])
       n (.instr (.bfstore p v bo sz false)) [.instr (.bfload (⟨n₂⟩ : Temp (.int w s)) p bo sz)]
       (some ⟨.int w s, .temp ⟨n₂⟩⟩) (n₂ + 1) :=
@@ -950,7 +950,7 @@ premises as assumptions (`hst`: every step of the `bfload` keeps the
 memory and leaves the value in the result temporary `y`; `hex`: it has
 one), not derived from a write. The result temporary is any `y`, not
 only the `bfload`'s own `x` (a postfix `++`/`--`, BF-4b-iii-c-2). -/
-example {vo am mem fl bf : Bool} (hP : StepParts) {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx}
+example {vo am mem fl bf : Bool} (hP : StepPartsAt false bf) {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx}
     {Y : Frontend.Typed.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {v fp n x y n' p bo sz w s}
     (henv : NodeEnv X G L a (.val v fp) m) (hE : X.P.enums = Y.P.enums)
     (hg : GRAt L a bf (.val v fp)) (ht : TRAt Y ⟨fl, vo, false, am, mem⟩ (.val v fp) bf)
@@ -1116,7 +1116,7 @@ wrong. -/
 example {vo : Bool} (hP : StepParts) {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Frontend.Typed.Ctx}
     {ρ ρ' : Cfg.Temps} {m m' : C.Mem} {lv rv ty kl kr n p n₁ v n₂ al}
     (henv : NodeEnv X G L a (.op (.assign lv rv) ty [kl, kr]) m) (hE : X.P.enums = Y.P.enums)
-    (hg : GR L a (.op (.assign lv rv) ty [kl, kr])) (ht : TRAt Y ⟨true, vo, false, false, false⟩ (.op (.assign lv rv) ty [kl, kr]))
+    (hg : GR L a (.op (.assign lv rv) ty [kl, kr])) (ht : TRAt Y ⟨true, vo, false, false, false⟩ (.op (.assign lv rv) ty [kl, kr]) false)
     (hl : MLAt X G ρ m true kl n [] p n₁) (hs : styOf? X.P.enums X.T lv.ty.ty true = some (.flt .f64))
     (hr : MRAt X G ρ m true kr n₁ [] (some ⟨.flt .f64, v⟩) n₂) (hal : C.alignOf X.T X.P.enums lv.ty.ty = some al)
     (hv : lv.ty.quals.volatile = false) (hst : InstrStep G ρ (.store p v al) m ρ' m') :
@@ -1130,7 +1130,7 @@ match whose result is that temporary, holding C's chosen value (C17
 example {vo : Bool} (hP : StepParts) {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Frontend.Typed.Ctx}
     {ρ ρ' : Cfg.Temps} {m m' : C.Mem} {cnd x y ty fp kb n n₂ n₅ eb n₃ n₄}
     (henv : NodeEnv X G L a (.seqd (.cond cnd x y) ty fp kb) m) (hE : X.P.enums = Y.P.enums)
-    (hg : GR L a (.seqd (.cond cnd x y) ty fp kb)) (ht : TRAt Y ⟨true, vo, false, false, false⟩ (.seqd (.cond cnd x y) ty fp kb))
+    (hg : GR L a (.seqd (.cond cnd x y) ty fp kb)) (ht : TRAt Y ⟨true, vo, false, false, false⟩ (.seqd (.cond cnd x y) ty fp kb) false)
     (hvd : ty.ty ≠ .void) (hn : n ≤ n₂) (h₂₅ : n₂ < n₅) (h₃₄ : n₃ ≤ n₄)
     (hb : MRAt X G ρ m true kb n₅ [] (some ⟨.flt .f64, eb⟩) n₃)
     (hst : InstrStep G ρ (.set (⟨n₂⟩ : Temp (.flt .f64)) eb) m ρ' m') :

@@ -51,6 +51,7 @@ namespace VerifiedCC.Proof.Lower
 
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep VerifiedCC.Proof.Progress VerifiedCC.Frontend
+variable {bf : Bool}
 
 section
 variable {L : C.Linked} {a : C.Act} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem}
@@ -383,10 +384,10 @@ theorem enter_fincDec {es : Array LeanCFrontend.Ast.EnumInfo} (hE : L.enums a.un
 /-! ### At the head -/
 
 /-- The typing of a node of the integer slice at the flag (`node'`). -/
-theorem tr_nodeAt {am mem : Bool} {vo : Bool} {fl : Bool} {Y : Typed.Ctx} {nd ty ks} (h : TRAt Y ⟨fl, vo, false, am, mem⟩ (.op nd ty ks))
+theorem tr_nodeAt {am mem : Bool} {vo : Bool} {fl : Bool} {Y : Typed.Ctx} {nd ty ks} (h : TRAt Y ⟨fl, vo, false, am, mem⟩ (.op nd ty ks) false)
     (hl : ∀ c l, Typed.lvalue Y (.mk nd ty c l) fl false vo am = false) (hc : ∀ c l, Typed.callee Y (.mk nd ty c l) = false)
     (hf : Typed.fltNode ty nd = false)
-    (ha : ∀ c l, ¬ AggSrcT Y ⟨fl, vo, false, am, mem⟩ (.mk nd ty c l) := by intro _ _; simp [AggSrcT]) :
+    (ha : ∀ c l, ¬ AggSrcT Y ⟨fl, vo, false, am, mem⟩ (.mk nd ty c l) false := by intro _ _; simp [AggSrcT]) :
     Typed.node' Y ty nd fl false vo am = true := by
   obtain ⟨⟨c, l, hst⟩, -⟩ := tr_op h
   rcases hst with h | h | h | h | ⟨⟨⟩, -⟩

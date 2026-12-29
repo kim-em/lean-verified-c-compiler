@@ -45,6 +45,7 @@ namespace VerifiedCC.Proof.Lower
 
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep VerifiedCC.Proof.Progress VerifiedCC.Frontend
+variable {bf : Bool}
 
 /-! ### C's atomic transitions after redex steps -/
 
@@ -227,7 +228,7 @@ theorem atomVolStuck_memEq {G : Cfg.Ctx} {ρ : Cfg.Temps} {i : Instr} {mC mL : C
 
 /-- An atomic head of `GR` with its operands evaluated is an
 `AtomicRedex`. -/
-theorem gr_atomRedex {L : C.Linked} {a : C.Act} {n ty kids kids'} (hg : GR L a (.op n ty kids))
+theorem gr_atomRedex {L : C.Linked} {a : C.Act} {n ty kids kids'} (hg : GRAt L a bf (.op n ty kids))
     (hat : AtomHead (.op n ty kids)) (hall : ∀ k ∈ kids', k.done.isSome) :
     C.AtomicRedex L.target (L.enums a.unit) (.op n ty kids') := by
   cases hg with
@@ -236,16 +237,16 @@ theorem gr_atomRedex {L : C.Linked} {a : C.Act} {n ty kids kids'} (hg : GR L a (
       rcases hn with hn | ⟨_, _, _, _, rfl, -⟩ | ⟨_, _, rfl⟩ | hn | hn | hn
       all_goals first | exact hn | (simp [AtomHead] at hat; done) | (cases n <;> simp_all [AtomHead, C.NodeInSlice, AggOK, VolOK])
     exact ⟨hall, ha.nodeIn⟩
-  | bfd h => cases h
+  | bfd => simp [AtomHead] at hat
 
 /-- The typing of an integer read-modify-write: integer conversions, and
 a computation type other than `_Bool`. -/
 theorem srcT_atomRMW {Y : Typed.Ctx} {F : Progress.Flags} {op k ct tc fc obj val old o ty c lc}
-    (h : SrcTAt Y F (.mk (.atomicRMW (.arith op k ct tc fc false) obj val old o) ty c lc)) :
+    (h : SrcTAt Y F (.mk (.atomicRMW (.arith op k ct tc fc false) obj val old o) ty c lc) bf) :
     IntConv tc ∧ IntConv fc ∧ ct.ty ≠ .int .bool := by
   obtain ⟨fl, vo, va, am, mem⟩ := F
-  rcases h with h | h | h | h
-  · have h' : Typed.node' Y ty (.atomicRMW (.arith op k ct tc fc false) obj val old o) fl va vo am = true := by
+  rcases h.nbf rfl with h | h | h | h
+  · have h' : Typed.node' Y ty (.atomicRMW (.arith op k ct tc fc false) obj val old o) fl va vo am bf = true := by
       cases fl
       · simpa [Typed.expr] using h
       · simp only [Typed.expr] at h
@@ -253,13 +254,14 @@ theorem srcT_atomRMW {Y : Typed.Ctx} {F : Progress.Flags} {op k ct tc fc obj val
         · simp [Typed.nodeF] at h
         · exact h
     clear h
-    cases am <;> simp only [Typed.node', Bool.and_eq_true, reduceCtorEq] at h'
-    simp only [and_assoc, Bool.not_eq_true'] at h'
-    obtain ⟨-, -, -, -, -, -, hci, hcb, hce, -, -, hconv, -⟩ := h'
-    have hce' : ∀ e, ct.ty ≠ .enum e := fun e he => by simp [he] at hce
-    obtain ⟨kc, -, hct, hkb, -⟩ := qIsIntTy_int hci hcb hce'
-    refine ⟨?_, ?_, by rw [hct]; intro he; cases he; exact hkb rfl⟩ <;>
-      unfold IntConv <;> revert hconv <;> cases tc <;> cases fc <;> decide
+    cases bf <;> cases am <;> simp only [Typed.node', Bool.and_eq_true, reduceCtorEq] at h'
+    all_goals
+      simp only [and_assoc, Bool.not_eq_true'] at h'
+      obtain ⟨-, -, -, -, -, -, hci, hcb, hce, -, -, hconv, -⟩ := h'
+      have hce' : ∀ e, ct.ty ≠ .enum e := fun e he => by simp [he] at hce
+      obtain ⟨kc, -, hct, hkb, -⟩ := qIsIntTy_int hci hcb hce'
+      refine ⟨?_, ?_, by rw [hct]; intro he; cases he; exact hkb rfl⟩ <;>
+        unfold IntConv <;> revert hconv <;> cases tc <;> cases fc <;> decide
   · simp [Typed.lvalue] at h
   · simp [Typed.callee] at h
   · simp [AggSrcT] at h
@@ -401,12 +403,12 @@ operation has none (`Step.atomicUB`). -/
 theorem exprCode_atomStep {am mem : Bool} {vo : Bool}
     {i S K a' stk' m' e c k a stk m l t' P X n r n' tail Kx h n₀ c₀ r₀ n₀' tail₀}
     (hAt : AtomR X.E (a'.ctx us) (srcL ps) a)
-    (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X c) (hinv : InvAt ⟨fl, vo, false, am, mem⟩ ps (.expr e c k a stk m))
+    (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X c) (hinv : InvAt ⟨fl, vo, false, am, mem⟩ ps (.expr e c k a stk m) bf)
     (hnc : NotCall S) (hns : NoStutter S K) (hcode : (cfg S K).1 = c₀ ++ tail₀ ++ tail)
     (hf : FullRAt fl (a'.ctx us) a'.fn.sig.ret X c k r n' tail (cfg S K).2)
     (hK : IsCtx Kx) (hrs : RStar (srcL ps) a e m (Kx h) m)
     (ho : OwnAt X.E (a'.ctx us) a'.temps m fl h n₀ c₀ r₀ n₀') (hat : AtomHead h)
-    (hgh : GR (srcL ps) a h) (hth : TRAt (actY P a) ⟨fl, vo, false, am, mem⟩ h)
+    (hgh : GRAt (srcL ps) a bf h) (hth : TRAt (actY P a) ⟨fl, vo, false, am, mem⟩ h bf)
     (hmc : MCtxAt X.E (a'.ctx us) a'.temps fl Kx n₀ r₀ n₀'
       (fun ρ' m' e c => MRPAt X.E (a'.ctx us) fl n r n' ρ' m' e (c ++ tail₀)))
     (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :

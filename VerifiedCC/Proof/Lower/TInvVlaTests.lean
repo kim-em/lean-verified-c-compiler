@@ -78,24 +78,24 @@ open VerifiedCC.Proof.Progress.VlaGETests in
 private def Yw : Typed.Ctx := Progress.ctxOf wUnit aW
 
 open VerifiedCC.Proof.Progress.VlaGETests in
-theorem vlaSz_srcT : SrcTAt Yw ⟨false, false, true, false, false⟩ vlaSz ∧ ¬ SrcTAt Yw ⟨false, false, false, false, false⟩ vlaSz :=
+theorem vlaSz_srcT : SrcTAt Yw ⟨false, false, true, false, false⟩ vlaSz false ∧ ¬ SrcTAt Yw ⟨false, false, false, false, false⟩ vlaSz false :=
   ⟨.inl (by decide +kernel), not_srcT_vm rfl⟩
 
 open VerifiedCC.Proof.Progress.VlaGETests in
-theorem vmAdd_srcT : SrcTAt Yw ⟨false, false, true, false, false⟩ vmAdd ∧ ¬ SrcTAt Yw ⟨false, false, false, false, false⟩ vmAdd :=
+theorem vmAdd_srcT : SrcTAt Yw ⟨false, false, true, false, false⟩ vmAdd false ∧ ¬ SrcTAt Yw ⟨false, false, false, false, false⟩ vmAdd false :=
   ⟨.inl (by decide +kernel), not_srcT_vm rfl⟩
 
 open VerifiedCC.Proof.Progress.VlaGETests in
 /-- Every redex step from `sizeof(int[b])` (its unfolding,
 `Red.vmUnfold`) keeps `TRAt` at `vla := true`. -/
 theorem vlaSz_red {X : C.Ctx} {m m' : C.Mem} {r' : C.RExpr} (h : C.Red X (.src vlaSz) m r' m') :
-    TRAt Yw ⟨false, false, true, false, false⟩ r' :=
+    TRAt Yw ⟨false, false, true, false, false⟩ r' false :=
   red_TR h (.src vlaSz_srcT.1)
 
 open VerifiedCC.Proof.Progress.VlaGETests in
 /-- So does every redex step from `p + 1`. -/
 theorem vmAdd_red {X : C.Ctx} {m m' : C.Mem} {r' : C.RExpr} (h : C.Red X (.src vmAdd) m r' m') :
-    TRAt Yw ⟨false, false, true, false, false⟩ r' :=
+    TRAt Yw ⟨false, false, true, false, false⟩ r' false :=
   red_TR h (.src vmAdd_srcT.1)
 
 open VerifiedCC.Proof.Progress.VlaGETests in
@@ -105,7 +105,7 @@ values (`Red.vmStride`): every step from that state is typed through
 stride are not covered here. -/
 theorem vmAdd_stride {n ty c l} (he : vmAdd = .mk n ty c l) {X : C.Ctx} {m m' : C.Mem} {r' : C.RExpr}
     {v₁ v₂ : C.Val} {f₁ f₂ : C.Footprint} (h : C.Red X (.op n ty [.val v₁ f₁, .val v₂ f₂]) m r' m') :
-    TRAt Yw ⟨false, false, true, false, false⟩ r' :=
+    TRAt Yw ⟨false, false, true, false, false⟩ r' false :=
   red_TR h (.op ⟨c, l, he ▸ vmAdd_srcT.1⟩ fun k hk => by
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hk
     rcases hk with rfl | rfl <;> exact .val)
@@ -134,7 +134,7 @@ open VerifiedCC.Proof.Progress.VlaGETests in
 operand, and keeps `TRAt`. -/
 theorem vlaSz_unfold (X : C.Ctx) (m : C.Mem) :
     TRAt Yw ⟨false, false, true, false, false⟩ (.op (.vlaSizeof vlaQ (.mk (.intConst 4) ulQ .rvalue pos)) ulQ
-      [.src (.mk (.intConst 4) ulQ .rvalue pos)]) :=
+      [.src (.mk (.intConst 4) ulQ .rvalue pos)]) false :=
   vlaSz_red (.vmUnfold rfl :
     C.Red X (.src (.mk (.vlaSizeof vlaQ (.mk (.intConst 4) ulQ .rvalue pos)) ulQ .rvalue pos)) m _ m)
 
@@ -142,7 +142,7 @@ open VerifiedCC.Proof.Progress.VlaGETests in
 /-- The unfolding of `p + 1` is to its two operands, and keeps `TRAt`. -/
 theorem vmAdd_unfold (X : C.Ctx) (m : C.Mem) :
     TRAt Yw ⟨false, false, true, false, false⟩ (.op (.vmPtrAdd pR (.mk (.intConst 1) intQ .rvalue pos) (.mk (.intConst 4) ulQ .rvalue pos) false)
-      vptrQ [.src pR, .src (.mk (.intConst 1) intQ .rvalue pos)]) :=
+      vptrQ [.src pR, .src (.mk (.intConst 1) intQ .rvalue pos)]) false :=
   vmAdd_red (.vmUnfold rfl :
     C.Red X (.src (.mk (.vmPtrAdd pR (.mk (.intConst 1) intQ .rvalue pos) (.mk (.intConst 4) ulQ .rvalue pos) false)
       vptrQ .rvalue pos)) m _ m)
@@ -152,7 +152,7 @@ context. -/
 private def vbx : Ast.Expr :=
   .mk (.vlaBoundExpr "b" (.mk (.intConst 3) ulQ .rvalue pos) (.mk (.intConst 0) intQ .rvalue pos)) intQ .rvalue pos
 
-theorem vbx_srcT : SrcTAt (actY vbUnit vbAct) ⟨false, false, true, false, false⟩ vbx :=
+theorem vbx_srcT : SrcTAt (actY vbUnit vbAct) ⟨false, false, true, false, false⟩ vbx false :=
   .inl (by decide +kernel)
 
 /-- Every redex step from the bound expression once its size is a value
@@ -160,7 +160,7 @@ theorem vbx_srcT : SrcTAt (actY vbUnit vbAct) ⟨false, false, true, false, fals
 theorem vbx_red {X : C.Ctx} {m m' : C.Mem} {r' : C.RExpr} {n : Int} {fp : C.Footprint}
     (h : C.Red X (.op (.vlaBoundExpr "b" (.mk (.intConst 3) ulQ .rvalue pos) (.mk (.intConst 0) intQ .rvalue pos)) intQ
       [.val (.int n) fp]) m r' m') :
-    TRAt (actY vbUnit vbAct) ⟨false, false, true, false, false⟩ r' :=
+    TRAt (actY vbUnit vbAct) ⟨false, false, true, false, false⟩ r' false :=
   red_TR h (.op ⟨_, _, vbx_srcT⟩ fun k hk => by
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hk
     subst hk; exact .val)

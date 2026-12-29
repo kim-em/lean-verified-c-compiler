@@ -41,6 +41,7 @@ namespace VerifiedCC.Proof.Lower.StepAtTests
 
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower VerifiedCC.Proof.Lower
 open VerifiedCC.IR.Lc.LowerTests VerifiedCC.Proof.Lower.TInvTests VerifiedCC.Proof.Lower.MatchAtTests
+variable {bf : Bool}
 
 example : (sourceCheckAt ⟨true, true, false, false, false⟩ · false) = sourceCheck := sourceCheckAt_true
 example : (lowerAt true · true) = lower := lowerAt_true
@@ -137,7 +138,7 @@ def many22Src : String :=
 
 /-- **The setting at the flags lowers at the flags** (`SettingAt.lower`,
 `LowersAt ⟨true, vo, false, false, false⟩`, retaining the instance's lists). -/
-example {vo : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit} (h : SettingAt ⟨true, vo, false, false, false⟩ ps us) :
+example {vo : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit} (h : SettingAt ⟨true, vo, false, false, false⟩ ps us false) :
     LowersAt ⟨true, vo, false, false, false⟩ (Profiles.retained ps) ps us false :=
   h.lower
 

@@ -391,7 +391,7 @@ steps keeping the memory `K h`, `h` the head (from temporary `n₀ ≥ lo`),
 the code `c₀` it owns followed by `tail`, and the rest a context; the
 head is an operand (`Own`) or a designator (`OwnL`). -/
 def DecompAt (F : Progress.Flags) (k : C.RExpr) (lo : Nat) (code : List St) (P : Cfg.Temps → C.Mem → C.RExpr → List St → Prop)
-    (bf : Bool := false) : Prop :=
+    (bf : Bool) : Prop :=
   Wrongs L a k m ∨ (∃ K h n₀ c₀ r₀ n₀' tail, IsCtx K ∧ RStar L a k m (K h) m ∧ code = c₀ ++ tail ∧ lo ≤ n₀ ∧
     OwnAt X G ρ m F.fl h n₀ c₀ r₀ n₀' ∧ GRAt L a bf h ∧ TRAt Y F h bf ∧ MCtxAt X G ρ F.fl K n₀ r₀ n₀' (fun ρ' m' e c => P ρ' m' e (c ++ tail))) ∨
     ∃ K h n₀ c₀ p₀ n₀' tail, IsCtx K ∧ RStar L a k m (K h) m ∧ code = c₀ ++ tail ∧ lo ≤ n₀ ∧
@@ -415,7 +415,8 @@ variable (X G ρ) in
 abbrev MCtxL := MCtxLAt X G ρ false
 variable (L a X G Y ρ m) in
 /-- `DecompAt` without the flag. -/
-abbrev Decomp := DecompAt L a X G Y ρ m ⟨false, false, false, false, false⟩
+abbrev Decomp (k : C.RExpr) (lo : Nat) (code : List St) (P : Cfg.Temps → C.Mem → C.RExpr → List St → Prop) : Prop :=
+  DecompAt L a X G Y ρ m ⟨false, false, false, false, false⟩ k lo code P false
 variable (X G) in
 /-- `MRPAt` without the flag. -/
 abbrev MRP := MRPAt X G false
@@ -657,15 +658,15 @@ end Nodes
 
 variable (L a X G Y ρ m) in
 /-- A decomposition of an operand with code, at the flags `F`. -/
-abbrev DRAt (F : Progress.Flags) (k : C.RExpr) (n : Nat) (c : List St) (r : Option AExpr) (n' : Nat) (bf : Bool := false) : Prop :=
+abbrev DRAt (F : Progress.Flags) (k : C.RExpr) (n : Nat) (c : List St) (r : Option AExpr) (n' : Nat) (bf : Bool) : Prop :=
   c ≠ [] → GRAt L a bf k → TRAt Y F k bf → DecompAt L a X G Y ρ m F k n c (MRPAt X G F.fl n r n') bf
 
 variable (L a X G Y ρ m) in
-abbrev DLAt (F : Progress.Flags) (k : C.RExpr) (n : Nat) (c : List St) (p : Expr .ptr) (n' : Nat) (bf : Bool := false) : Prop :=
+abbrev DLAt (F : Progress.Flags) (k : C.RExpr) (n : Nat) (c : List St) (p : Expr .ptr) (n' : Nat) (bf : Bool) : Prop :=
   c ≠ [] → GRAt L a bf k → TRAt Y F k bf → DecompAt L a X G Y ρ m F k n c (MLPAt X G F.fl n p n') bf
 
 variable (L a X G Y ρ m) in
-abbrev DCAt (F : Progress.Flags) (k : C.RExpr) (n : Nat) (c : List St) (f : Callee) (n' : Nat) (bf : Bool := false) : Prop :=
+abbrev DCAt (F : Progress.Flags) (k : C.RExpr) (n : Nat) (c : List St) (f : Callee) (n' : Nat) (bf : Bool) : Prop :=
   c ≠ [] → GRAt L a bf k → TRAt Y F k bf → DecompAt L a X G Y ρ m F k n c (MCPAt X G F.fl n f n') bf
 
 section Nodes2

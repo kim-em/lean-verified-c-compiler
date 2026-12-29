@@ -43,6 +43,7 @@ write of the pointer updates against `Red.vmPtrCompound` and
 namespace VerifiedCC.Proof.Lower
 
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.Frontend
+variable {bf : Bool}
 
 /-- A variably modified node the lowering lowers (PR 2a). -/
 def VlaNode : ExprNode → Prop
@@ -64,7 +65,7 @@ def VlaStmt : Stmt → Prop
 /-- **At `vla := false`, a typed statement is no variably modified
 statement.** -/
 theorem typed_not_vlaStmt {am : Bool} {Y : Typed.Ctx} {ret : QualType} {fl vo : Bool} {st : Stmt}
-    (h : Typed.stmt Y ret st fl false vo am = true) (hv : VlaStmt st) : False := by
+    (h : Typed.stmt Y ret st fl false vo am bf = true) (hv : VlaStmt st) : False := by
   cases st <;> simp only [VlaStmt] at hv <;> simp [Typed.stmt] at h
 
 /-- A typed expression statement (no statement expression), at

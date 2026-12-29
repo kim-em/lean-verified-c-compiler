@@ -37,6 +37,7 @@ namespace VerifiedCC.Proof.Lower
 
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Frontend
+variable {bf : Bool}
 
 theorem void_of_isVoidTy {r : QualType} (h : Slice.isVoidTy r = true) : r.ty = .void := by
   obtain ⟨t, q, w⟩ := r; cases t <;> simp_all [Slice.isVoidTy, QualType.ty]
@@ -167,7 +168,7 @@ theorem params_zipIdx_sty {es : Array EnumInfo} {T : Target} {fl : Bool} {l : Li
 /-- `argList`: each argument lowers as its parameter type, which lowers,
 at the calling unit's table. -/
 theorem argList_sty {am : Bool} {Y : Typed.Ctx} {fl vo : Bool} :
-    ∀ {es : List Ast.Expr} {qs : List QualType}, Typed.argList Y es qs fl false vo am = true →
+    ∀ {es : List Ast.Expr} {qs : List QualType}, Typed.argList Y es qs fl false vo am bf = true →
       Pw (fun (a : CType) (q : QualType) => styOf? Y.P.enums Target.x86_64_linux a fl = styOf? Y.P.enums Target.x86_64_linux q.ty fl ∧
         (styOf? Y.P.enums Target.x86_64_linux q.ty fl).isSome) (es.map (·.ty.ty)) qs
   | [], [], _ => .nil
@@ -219,7 +220,7 @@ theorem argList_sty {am : Bool} {Y : Typed.Ctx} {fl vo : Bool} :
 /-- `argList`: each argument is a pointer to a function as its parameter
 type is (fn-ptr F3b-i). -/
 theorem argList_fn {am : Bool} {Y : Typed.Ctx} {fl vo : Bool} :
-    ∀ {es : List Ast.Expr} {qs : List QualType}, Typed.argList Y es qs fl false vo am = true →
+    ∀ {es : List Ast.Expr} {qs : List QualType}, Typed.argList Y es qs fl false vo am bf = true →
       Pw (fun (a : CType) (q : QualType) => isFnPtr a = isFnPtr q.ty) (es.map (·.ty.ty)) qs
   | [], [], _ => .nil
   | e :: es, q :: qs, h => by
@@ -341,7 +342,7 @@ theorem call_sig_old {am : Bool} {fl vo : Bool} {P : Program} {d : FunctionDecl}
     (hc : L.CompatTy u₁ u₂ (.function d.type) (.function fty))
     (hargs : C.ArgsOK Target.x86_64_linux (L.CompatTy u₂ u₁) false false (cargs.map (·.ty.ty))
       (body.params.toList.map (·.incoming.ty)) vs)
-    (hal : Typed.argList Y cargs fty.params fl false vo am = true) :
+    (hal : Typed.argList Y cargs fty.params fl false vo am bf = true) :
     fn.sig = sig := by
   obtain ⟨-, hfs, -, hps, -⟩ := func_inv hf hm
   have hd : Slice.defType d body = .mk d.type.ret (body.params.toList.map (·.var.type)) d.type.variadic true := by

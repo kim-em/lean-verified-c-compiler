@@ -246,7 +246,7 @@ section
 variable (hA : AtomR X G L a)
 include hA
 
-theorem head_unary {am mem : Bool} (hE : X.P.enums = Y.P.enums) {fl : Bool} {fl₀ : Bool} (hP : StepPartsAt fl₀) {op ak e ty k n w s v n₁} (hg : GRAt L a bf (.op (.unary op ak e) ty [k]))
+theorem head_unary {am mem : Bool} (hE : X.P.enums = Y.P.enums) {fl : Bool} {fl₀ : Bool} (hP : StepPartsAt fl₀ bf) {op ak e ty k n w s v n₁} (hg : GRAt L a bf (.op (.unary op ak e) ty [k]))
     (ht : TRAt Y ⟨fl, vo, false, am, mem⟩ (.op (.unary op ak e) ty [k]) bf) (h : MRAt X G ρ m fl k n [] (some ⟨.int w s, v⟩) n₁)
     (hk : KindR ak (.int w s)) :
     HeadOKAt L a X G ρ m fl (.op (.unary op ak e) ty [k]) n
@@ -374,7 +374,7 @@ theorem head_ptrDiff {am mem : Bool} (hE : X.P.enums = Y.P.enums) {fl : Bool} {x
       step_ptrDiff hn hkL hs₂ hca hcb ((ba.2.2 _ rfl).mono bb.1) (bb.2.2 _ rfl) hi)
     (rb_temp (by omega)) (by omega) (step_ptrDiff_stuck hn hkL hs₂ hca hcb)
 
-theorem head_cmpPtr {am mem : Bool} (hE : X.P.enums = Y.P.enums) {fl fe : Bool} {fl₀ : Bool} (hP : StepPartsAt fl₀) {op x y ty ka kb n pa n₁ pb n₂}
+theorem head_cmpPtr {am mem : Bool} (hE : X.P.enums = Y.P.enums) {fl fe : Bool} {fl₀ : Bool} (hP : StepPartsAt fl₀ bf) {op x y ty ka kb n pa n₁ pb n₂}
     (hg : GRAt L a bf (.op (.cmp op .pointer x y fe) ty [ka, kb]))
     (ht : TRAt Y ⟨fl, vo, false, am, mem⟩ (.op (.cmp op .pointer x y fe) ty [ka, kb]) bf) (ha : MRAt X G ρ m fl ka n [] (some ⟨.ptr, pa⟩) n₁)
     (hb : MRAt X G ρ m fl kb n₁ [] (some ⟨.ptr, pb⟩) n₂) :
@@ -412,7 +412,7 @@ theorem cmp_nonInt_wrongs {fe : Bool} {op ck x y ty ka kb w s} {ea eb : Expr (.i
     (rename_i hi; exact absurd (List.mem_of_getElem? hi) (by simp)) |
     (cases xv <;> cases yv <;> (try cases ‹C.FFmt›) <;> simp_all [TyOK, C.fltCmp])
 
-theorem head_cmpInt {am mem : Bool} (hE : X.P.enums = Y.P.enums) {fl fe : Bool} {fl₀ : Bool} (hP : StepPartsAt fl₀) {op ck x y ty ka kb n w s ea n₁ eb n₂} (hck : ck ≠ .pointer)
+theorem head_cmpInt {am mem : Bool} (hE : X.P.enums = Y.P.enums) {fl fe : Bool} {fl₀ : Bool} (hP : StepPartsAt fl₀ bf) {op ck x y ty ka kb n w s ea n₁ eb n₂} (hck : ck ≠ .pointer)
     (hg : GRAt L a bf (.op (.cmp op ck x y fe) ty [ka, kb])) (ht : TRAt Y ⟨fl, vo, false, am, mem⟩ (.op (.cmp op ck x y fe) ty [ka, kb]) bf)
     (ha : MRAt X G ρ m fl ka n [] (some ⟨.int w s, ea⟩) n₁) (hb : MRAt X G ρ m fl kb n₁ [] (some ⟨.int w s, eb⟩) n₂) :
     HeadOKAt L a X G ρ m fl (.op (.cmp op ck x y fe) ty [ka, kb]) n
@@ -537,7 +537,7 @@ section
 variable (hA : AtomR X G L a)
 include hA
 
-theorem head_load {am mem : Bool} (hE : X.P.enums = Y.P.enums) {fl cf fe : Bool} {rp} {fl₀ : Bool} (hP : StepPartsAt fl₀) {e ty k n p n₁ t al} (hT : X.T = L.target)
+theorem head_load {am mem : Bool} (hE : X.P.enums = Y.P.enums) {fl cf fe : Bool} {rp} {fl₀ : Bool} (hP : StepPartsAt fl₀ bf) {e ty k n p n₁ t al} (hT : X.T = L.target)
     (hT' : L.target = Target.x86_64_linux) (hw : C.MInv m) (hpos : ObjPos m)
     (hnv : VolAccAt L a (.op (.conv .lvalue e cf fe rp) ty [k]) m) (hg : GRAt L a bf (.op (.conv .lvalue e cf fe rp) ty [k]))
     (ht : TRAt Y ⟨fl, vo, false, am, mem⟩ (.op (.conv .lvalue e cf fe rp) ty [k]) bf)
@@ -622,7 +622,7 @@ theorem head_load {am mem : Bool} (hE : X.P.enums = Y.P.enums) {fl cf fe : Bool}
   · exact HeadOKAt.instr rfl (fun ρ' m' hi => step_loadFn hv hacc' hcu hb.2.2 hi) (rb_temp (by omega)) (by omega)
       (fun h => hP.loadStuck hv hacc' (.inr (.inr ⟨rfl, rfl⟩)) hcu h hner hnv)
 
-theorem head_assign {am mem : Bool} (hE : X.P.enums = Y.P.enums) {fl : Bool} {fl₀ : Bool} (hP : StepPartsAt fl₀) {lv rv ty kl kr n p n₁ t v n₂ al} (hT : X.T = L.target)
+theorem head_assign {am mem : Bool} (hE : X.P.enums = Y.P.enums) {fl : Bool} {fl₀ : Bool} (hP : StepPartsAt fl₀ bf) {lv rv ty kl kr n p n₁ t v n₂ al} (hT : X.T = L.target)
     (hT' : L.target = Target.x86_64_linux) (hnv : VolAccAt L a (.op (.assign lv rv) ty [kl, kr]) m)
     (hg : GRAt L a bf (.op (.assign lv rv) ty [kl, kr])) (ht : TRAt Y ⟨fl, vo, false, am, mem⟩ (.op (.assign lv rv) ty [kl, kr]) bf)
     (hl : MLAt X G ρ m fl kl n [] p n₁) (hs : styOf? X.P.enums X.T lv.ty.ty fl = some t)
@@ -701,7 +701,7 @@ theorem qIsPtr_objAt {es : Array EnumInfo} {ty : QualType} (h : Typed.qIsPtr es 
 
 /-- **An integer to pointer conversion** (admitted since #440 PR 3b): the
 lowered `intToPtr` is C's `Conv.intToPtr`, to a pointer to an object type. -/
-theorem head_intToPtr {am mem : Bool} (hE : X.P.enums = Y.P.enums) {fl cf fe : Bool} {rp} {fl₀ : Bool} (hP : StepPartsAt fl₀) {e ty k n w s v n₁}
+theorem head_intToPtr {am mem : Bool} (hE : X.P.enums = Y.P.enums) {fl cf fe : Bool} {rp} {fl₀ : Bool} (hP : StepPartsAt fl₀ bf) {e ty k n w s v n₁}
     (hg : GRAt L a bf (.op (.conv .intToPointer e cf fe rp) ty [k]))
     (ht : TRAt Y ⟨fl, vo, false, am, mem⟩ (.op (.conv .intToPointer e cf fe rp) ty [k]) bf) (h : MRAt X G ρ m fl k n [] (some ⟨.int w s, v⟩) n₁) :
     HeadOKAt L a X G ρ m fl (.op (.conv .intToPointer e cf fe rp) ty [k]) n (.instr (.intToPtr ⟨n₁⟩ v)) []

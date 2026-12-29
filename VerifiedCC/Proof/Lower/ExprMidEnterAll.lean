@@ -28,6 +28,7 @@ namespace VerifiedCC.Proof.Lower
 
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep VerifiedCC.Proof.Progress VerifiedCC.Frontend
+variable {bf : Bool}
 
 section
 variable {L : C.Linked} {a : C.Act} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem}
@@ -347,15 +348,16 @@ end
 /-- **`MidEnterAt`**, at either flag: a combined head's load leads to the
 mid-stage `MidMAt`, C having caught up on the operands (its steps before
 the redex) but not taken the combined redex, or C silently goes wrong. -/
-theorem midEnter_holds (fl : Bool) : MidEnterAt fl := by
+theorem midEnter_holds (fl : Bool) : MidEnterAt fl bf := by
   intro vo am ps us _ hS E log i S K a' stk' m' e c k a stk m l t' P X n code₀ r n' tail Kx h n₀ c₀ r₀ n₀' tail₀
-    hx hinv hnc hns hmr hcode hf hK hrs hc hlo ho hcomb hgh hth hmc hst
+    hx hinv hbv hnc hns hmr hcode hf hK hrs hc hlo ho hcomb hgh hth hmc hst
   have hAt := hx.act.atomR hS.lower
   rw [← hx.ctx] at hAt
   have hE : X.E.P.enums = (actY P a).P.enums := by rw [hx.ctx]; rfl
   have hcs : (srcL ps).comps a.unit = X.E.P.composites := by rw [CStep.comps_of_unit hx.act.prog, hx.ctx]; rfl
   obtain ⟨i₀, rest, rfl, hic, hiv, hiva, hiat, hstep, hstuck⟩ := own_enter hAt hE hcs hS.units.target hgh hth ho hcomb hx.mem hinv.sinv.1.1
     (((hinv.volAcc hS.novol).star hrs).ctx hK)
+    (fun hb {_ _ _ _ _ _ _ _ _ _ _ _ _ _ _} hh _ => ((hbv hb) Kx _ _ _ _ _ _ _ _ hK (by rw [← hh]; exact hrs)).loadVolOK _ _ _ _)
   rw [hc] at hcode
   obtain ⟨rfl, hK₁⟩ := cfg_consD (by simpa using hcode) hns
   have hlt : meas .skip K < i := by have := hx.meas; simp only [meas, stSize] at *; omega
@@ -382,11 +384,12 @@ theorem midEnter_holds (fl : Bool) : MidEnterAt fl := by
 /-- **The expression-step theorem** for the expression match, with every
 part proved (`stepPartsAt`, `midStep_holds`, `midEnter_holds`), at
 either flag. -/
-theorem exprMatch_step_all {fl : Bool} {am vo : Bool} {ps us} [Profiles ps] (hS : SettingAt ⟨fl, vo, false, am, false⟩ ps us) {E log i S K a' stk' m' e c k a stk m l t'}
-    (hms : MSAt (exprMatchAt fl us) ps us fl i (.stmt S K a' stk' m') (.expr e c k a stk m)) (hinv : InvAt ⟨fl, vo, false, am, false⟩ ps (.expr e c k a stk m))
+theorem exprMatch_step_all {fl : Bool} {am vo : Bool} {ps us} [Profiles ps] (hS : SettingAt ⟨fl, vo, false, am, false⟩ ps us bf) {E log i S K a' stk' m' e c k a stk m l t'}
+    (hms : MSAt (exprMatchAt fl us) ps us fl i (.stmt S K a' stk' m') (.expr e c k a stk m)) (hinv : InvAt ⟨fl, vo, false, am, false⟩ ps (.expr e c k a stk m) bf)
+    (hbs : bf = true → BfVolAt (srcL ps) (.expr e c k a stk m) ∧ BfIndetAt (srcL ps) (.expr e c k a stk m))
     (hnc : NotCall S) (hlr : LcRes (.stmt S K a' stk' m')) (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt fl (exprMatchAt fl us) ps us E i (.expr e c k a stk m, log) l t' ∨
       HandoffAt fl (exprMatchAt fl us) ps us E i (.expr e c k a stk m, log) (.stmt S K a' stk' m') :=
-  exprMatch_step (midStep_holds fl) (midEnter_holds fl) hS hms hinv hnc hlr hst
+  exprMatch_step (midStep_holds fl) (midEnter_holds fl) hS hms hinv hbs hnc hlr hst
 
 end VerifiedCC.Proof.Lower

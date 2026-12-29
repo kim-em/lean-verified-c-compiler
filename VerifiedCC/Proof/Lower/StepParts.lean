@@ -54,6 +54,7 @@ namespace VerifiedCC.Proof.Lower
 
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep VerifiedCC.Proof.Progress VerifiedCC.Frontend
+variable {bf : Bool}
 
 /-! ### One statement of an operand's lowered code -/
 
@@ -456,21 +457,21 @@ abbrev StepOut := StepOutAt false
 /-- **The parts of the expression-step theorem proved apart** (lane A12),
 with the expression's own parts (`done`, `dec`, `ready`) at the flag
 `fl`. They hold at either flag (`stepPartsAt`). -/
-structure StepPartsAt (fl : Bool) : Prop where
+structure StepPartsAt (fl bf : Bool) : Prop where
   /-- The expression's lowered code has run: C catches up, then uses the
   value (`FullRAt`). -/
-  done : ∀ {vo am : Bool} {ps us} [Profiles ps], SettingAt ⟨fl, vo, false, am, false⟩ ps us → ∀ {E log i S K a' stk' m' e c k a stk m l t' P X n r n'},
-    ExprAtAt fl ps us i S K a' stk' m' a stk m P X c → InvAt ⟨fl, vo, false, am, false⟩ ps (.expr e c k a stk m) → NotCall S → NoStutter S K →
+  done : ∀ {vo am : Bool} {ps us} [Profiles ps], SettingAt ⟨fl, vo, false, am, false⟩ ps us bf → ∀ {E log i S K a' stk' m' e c k a stk m l t' P X n r n'},
+    ExprAtAt fl ps us i S K a' stk' m' a stk m P X c → InvAt ⟨fl, vo, false, am, false⟩ ps (.expr e c k a stk m) bf → NotCall S → NoStutter S K →
     MRAt X.E (a'.ctx us) a'.temps m fl e n [] r n' → FullRAt fl (a'.ctx us) a'.fn.sig.ret X c k r n' (cfg S K).1 (cfg S K).2 →
     Lc.Step us E log (.stmt S K a' stk' m') l t' → StepOutAt fl ps us E i e c k a stk m log S K a' stk' m' l t'
   /-- A decided loop condition (`DecRAt`). -/
-  dec : ∀ {vo am : Bool} {ps us} [Profiles ps], SettingAt ⟨fl, vo, false, am, false⟩ ps us → ∀ {E log i S K a' stk' m' e c k a stk m l t' P X v fp t},
-    ExprAtAt fl ps us i S K a' stk' m' a stk m P X c → InvAt ⟨fl, vo, false, am, false⟩ ps (.expr e c k a stk m) → NotCall S → NoStutter S K →
+  dec : ∀ {vo am : Bool} {ps us} [Profiles ps], SettingAt ⟨fl, vo, false, am, false⟩ ps us bf → ∀ {E log i S K a' stk' m' e c k a stk m l t' P X v fp t},
+    ExprAtAt fl ps us i S K a' stk' m' a stk m P X c → InvAt ⟨fl, vo, false, am, false⟩ ps (.expr e c k a stk m) bf → NotCall S → NoStutter S K →
     e = .val v fp → C.truth m v = some t → DecRAt fl X c k t (cfg S K).1 (cfg S K).2 →
     Lc.Step us E log (.stmt S K a' stk' m') l t' → StepOutAt fl ps us E i e c k a stk m log S K a' stk' m' l t'
   /-- A condition whose truth value is ready (`FullMAt`'s third case). -/
-  ready : ∀ {vo am : Bool} {ps us} [Profiles ps], SettingAt ⟨fl, vo, false, am, false⟩ ps us → ∀ {E log i S K a' stk' m' e c k a stk m l t' P X v fp r n cc cv n₁},
-    ExprAtAt fl ps us i S K a' stk' m' a stk m P X c → InvAt ⟨fl, vo, false, am, false⟩ ps (.expr e c k a stk m) → NotCall S → NoStutter S K →
+  ready : ∀ {vo am : Bool} {ps us} [Profiles ps], SettingAt ⟨fl, vo, false, am, false⟩ ps us bf → ∀ {E log i S K a' stk' m' e c k a stk m l t' P X v fp r n cc cv n₁},
+    ExprAtAt fl ps us i S K a' stk' m' a stk m P X c → InvAt ⟨fl, vo, false, am, false⟩ ps (.expr e c k a stk m) bf → NotCall S → NoStutter S K →
     e = .val v fp → Ready (a'.ctx us) a'.temps m v cv → CondRAt fl r n cc cv n₁ → IsCond c →
     FullRAt fl (a'.ctx us) a'.fn.sig.ret X c k (some r) n (cc ++ (cfg S K).1) (cfg S K).2 →
     Lc.Step us E log (.stmt S K a' stk' m') l t' → StepOutAt fl ps us E i e c k a stk m log S K a' stk' m' l t'
@@ -535,7 +536,7 @@ structure StepPartsAt (fl : Bool) : Prop where
     VolAccAt L a (.op (.assign lv rv) ty [kl, kr]) m → Wrongs L a (.op (.assign lv rv) ty [kl, kr]) m
 
 /-- `StepPartsAt` without the floats slice. -/
-abbrev StepParts := StepPartsAt false
+abbrev StepParts := StepPartsAt false false
 
 /-! ### The mid-stage of a combined redex -/
 
@@ -543,16 +544,16 @@ abbrev StepParts := StepPartsAt false
 (`MidMAt`, lane A21): the parts of a matched expression state
 (`MSAt.expr`) but for `MemEq`, the expression match being `MidMAt`, at
 the flag `fl`. It holds at either flag (`midStep_holds`). -/
-def MidStepAt (fl : Bool) : Prop :=
-  ∀ {vo am : Bool} {ps us} [Profiles ps], SettingAt ⟨fl, vo, false, am, false⟩ ps us → ∀ {E log i S K a' stk' m' e c k a stk m l t' P X},
+def MidStepAt (fl bf : Bool) : Prop :=
+  ∀ {vo am : Bool} {ps us} [Profiles ps], SettingAt ⟨fl, vo, false, am, false⟩ ps us bf → ∀ {E log i S K a' stk' m' e c k a stk m l t' P X},
     ActRAt fl ps us P a a' → X.E = (funcCtx Target.x86_64_linux P a.body).E → X.vars = funcVars a.body →
     meas S K ≤ i → StkRAt (exprMatchAt fl us) ps us fl stk stk' → DstChain a'.fn.sig.ret stk' →
     (c = .ret → a.resDest = none) →
-    InvAt ⟨fl, vo, false, am, false⟩ ps (.expr e c k a stk m) → NotCall S → NoStutter S K → ActRes a'.fn S K →
+    InvAt ⟨fl, vo, false, am, false⟩ ps (.expr e c k a stk m) bf → NotCall S → NoStutter S K → ActRes a'.fn S K →
     MidMAt fl us X e c k m m' (cfg S K).1 (cfg S K).2 a' →
     Lc.Step us E log (.stmt S K a' stk' m') l t' → StepOutAt fl ps us E i e c k a stk m log S K a' stk' m' l t'
 
 /-- `MidStepAt` without the floats slice. -/
-abbrev MidStep := MidStepAt false
+abbrev MidStep := MidStepAt false false
 
 end VerifiedCC.Proof.Lower

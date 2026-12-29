@@ -28,6 +28,7 @@ open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC
 open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep
 
 variable {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {fl : Bool}
+variable {bf : Bool}
 
 /-- A value of the lowered result, of the result type `rt` (`RetR`), is
 a value of `rt`. -/
@@ -39,8 +40,8 @@ theorem retVal_of {G : Cfg.Ctx} {ρ : Cfg.Temps} {v : C.Val} {r : AExpr} {rt : O
 returns, with `RetVal` (of the function's lowered result type; possibly
 an indeterminate representation, which the later return transition
 checks); or C goes wrong. -/
-theorem fullRet_step {am : Bool} {vo : Bool} {i S K a' stk' m' e k a stk m l t' P X n r n'} (hS : SettingAt ⟨fl, vo, false, am, false⟩ ps us)
-    (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X .ret) (hinv : InvAt ⟨fl, vo, false, am, false⟩ ps (.expr e .ret k a stk m))
+theorem fullRet_step {am : Bool} {vo : Bool} {i S K a' stk' m' e k a stk m l t' P X n r n'} (hS : SettingAt ⟨fl, vo, false, am, false⟩ ps us bf)
+    (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X .ret) (hinv : InvAt ⟨fl, vo, false, am, false⟩ ps (.expr e .ret k a stk m) bf)
     (hns : NoStutter S K) (hm : MRAt X.E (a'.ctx us) a'.temps m fl e n [] r n')
     (hf : FullRAt fl (a'.ctx us) a'.fn.sig.ret X .ret k r n' (cfg S K).1 (cfg S K).2)
     (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :

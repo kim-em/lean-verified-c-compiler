@@ -47,6 +47,7 @@ namespace VerifiedCC.Proof.Lower
 
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Proof.CStep VerifiedCC.Proof.Progress VerifiedCC.Frontend
+variable {bf : Bool}
 
 section
 variable {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Typed.Ctx} {ρ : Cfg.Temps} {m : C.Mem}
@@ -485,7 +486,7 @@ condition and that its value is no indeterminate one (`hbfa`; the
 latter, ledger 236's, temporary), and a read-back still to run
 (`OwnAt.valBfRead`) is `head_valBfRead`'s; the bit-field compound
 assignments and `++`/`--` are combined redexes (`hnc`). -/
-theorem own_headOK {bf : Bool} {am mem : Bool} {fl : Bool} {vo : Bool} {fl₀ : Bool} (hP : StepPartsAt fl₀) {k n s rest r n'} (henv : NodeEnv X G L a k m) (hE : X.P.enums = Y.P.enums) (hg : GRAt L a bf k)
+theorem own_headOK {bf : Bool} {am mem : Bool} {fl : Bool} {vo : Bool} {fl₀ : Bool} (hP : StepPartsAt fl₀ bf) {k n s rest r n'} (henv : NodeEnv X G L a k m) (hE : X.P.enums = Y.P.enums) (hg : GRAt L a bf k)
     (ht : TRAt Y ⟨fl, vo, false, am, mem⟩ k bf) (ho : OwnAt X G ρ m fl k n (s :: rest) r n') (hnc : ¬ CombinedHead k) (hh : s ≠ .trap)
     (hvl : ∀ i, s = .instr i → Cfg.isVol i = false := by intro _ h; cases h; rfl)
     (hna : ¬ AtomHead k := by simp [AtomHead])
@@ -496,7 +497,7 @@ theorem own_headOK {bf : Bool} {am mem : Bool} {fl : Bool} {vo : Bool} {fl₀ : 
     (hbfa : bf = true → ∀ {rv ty x c' i bty c₀ l₀ kl kr p bo sz w sg} {v : Expr (.int w sg)},
       k = .op (.assign (.mk (.bitField x c' i) bty c₀ l₀) rv) ty [.op (.bitField x c' i) bty [kl], kr] →
       s = .instr (.bfstore p v bo sz false) →
-      BfLoadVolOK L a G ρ m x c' i p bo ∧ (∀ u, v.eval G ρ = some u → C.bfIndetVal u = false) := by
+      BfLoadVolOK L a G ρ m x c' i p bo ∧ (∀ u f, RStar L a kr m (.val u f) m → C.bfIndetVal u = false) := by
       intro h; cases h) :
     HeadOKAt L a X G ρ m fl k n s rest r n' := by
   have hA := henv.atom

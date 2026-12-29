@@ -32,6 +32,7 @@ open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC
 open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep
 
 variable {EM : EMatch} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec}
+variable {bf : Bool}
 
 theorem star_log {L : C.Linked} {s s' : C.State × List C.Event} {tr} (h : Star (C.openLTS L E) s tr s') :
     s'.2 = s.2 ++ tr := by
@@ -53,17 +54,18 @@ theorem Reach.prepend {fl : Bool} {i : Nat} {s s₁ : C.State × List C.Event} {
   · exact .inr ⟨i', s', .inr ⟨by simpa using h.trans hp, hi⟩, hr⟩
 
 /-- **From what a target step reaches to the simulation's step.** -/
-theorem RelAt.reach {am : Bool} {fl : Bool} {vo : Bool} (hO : ObjsPos ps) (hNV : ObjsVolOK ps) (hU : Progress.UnitsAt ⟨fl, vo, false, am, false⟩ (srcL ps)) {i : Nat} {t : Lc.State} {log : List C.Event}
-    {s : C.State × List C.Event} {l : Option C.Event} {t' : Lc.State} (h : RelAt EM ps us ⟨fl, vo, false, am, false⟩ E i (t, log) s)
+theorem RelAt.reach {am : Bool} {fl : Bool} {vo : Bool} (hO : ObjsPos ps) (hNV : ObjsVolOK ps) (hU : Progress.UnitsAt ⟨fl, vo, false, am, false⟩ (srcL ps) bf) {i : Nat} {t : Lc.State} {log : List C.Event}
+    {s : C.State × List C.Event} {l : Option C.Event} {t' : Lc.State} (h : RelAt EM ps us ⟨fl, vo, false, am, false⟩ bf E i (t, log) s)
     (hres' : LcRes t → LcRes t')
-    (hm : ∀ s₁, MSAt EM ps us fl i t s₁ → InvAt ⟨fl, vo, false, am, false⟩ ps s₁ → LcRes t → ReachAt fl EM ps us E i (s₁, log) l t') :
-    SilentBad (C.openLTS (srcL ps) E) s ∨ ∃ i' s', RelAt EM ps us ⟨fl, vo, false, am, false⟩ E i' (t', log ++ l.toList) s' ∧
+    (hm : ∀ s₁, Star (C.openLTS (srcL ps) E) s [] (s₁, log) → MSAt EM ps us fl i t s₁ → InvAt ⟨fl, vo, false, am, false⟩ ps s₁ bf →
+      LcRes t → ReachAt fl EM ps us E i (s₁, log) l t') :
+    SilentBad (C.openLTS (srcL ps) E) s ∨ ∃ i' s', RelAt EM ps us ⟨fl, vo, false, am, false⟩ bf E i' (t', log ++ l.toList) s' ∧
       (Plus (C.openLTS (srcL ps) E) s l.toList s' ∨ (Star (C.openLTS (srcL ps) E) s l.toList s' ∧ i' < i)) := by
   obtain ⟨sC, slog⟩ := s
   obtain ⟨hlog, hb | ⟨s₁, hs, hms, hinv, hlr⟩⟩ := h
   · exact .inl hb
   dsimp only at hlog; subst hlog
-  have hr₀ := hm s₁ hms hinv hlr
+  have hr₀ := hm s₁ hs hms hinv hlr
   rcases hr₀ with hb | ⟨i', s', hp₀, hr⟩
   · exact .inl (SilentBad.prepend hs hb)
   have hst₀ : Star (C.openLTS (srcL ps) E) (s₁, log) l.toList s' := by
@@ -83,7 +85,7 @@ theorem RelAt.reach {am : Bool} {fl : Bool} {vo : Bool} (hO : ObjsPos ps) (hNV :
 
 /-- The step lemmas of one C step reach. -/
 theorem Matched.reach {am mem : Bool} {fl : Bool} {vo : Bool} {i : Nat} {log : List C.Event} {s₁ : C.State} {l : Option C.Event} {t' : Lc.State}
-    (h : MatchedAt EM ps us ⟨fl, vo, false, am, mem⟩ E log s₁ l t') : ReachAt fl EM ps us E i (s₁, log) l t' := by
+    (h : MatchedAt EM ps us ⟨fl, vo, false, am, mem⟩ bf E log s₁ l t') : ReachAt fl EM ps us E i (s₁, log) l t' := by
   obtain ⟨s', hst, hr⟩ := h
   have hp : Plus (C.openLTS (srcL ps) E) (s₁, log) l.toList (s', log ++ l.toList) := by
     simpa using Plus.step (L := C.openLTS (srcL ps) E) (s' := (s', log ++ l.toList)) (l := l) ⟨hst, rfl⟩ (.refl _)
