@@ -168,6 +168,11 @@ theorem code_progress {a : Lc.Act} (hck : a.fn.check = true) (live : List BlockI
           · obtain ⟨l, c, h⟩ := h; exact ⟨l, c, .call h⟩
           · exact ⟨none, _, .callUB h⟩
         | _ => simp [Cfg.isCall] at hc
+    | callMem dst f sig n al args =>
+      by_cases h : ∃ l c, Cfg.CallMemStep instrSem (us.map linearise) lg (cact a live) dst f sig n al args rest term stk m l c
+      · obtain ⟨l, c, h⟩ := h; exact ⟨l, c, .callMem h⟩
+      · exact ⟨none, _, .callMemUB h⟩
+    | endFull => exact ⟨none, _, .endFull⟩
     | alloc ss =>
       by_cases h : ∃ σ m' bs, Cfg.AllocSlots (cact a live).fn (cact a live).unit (cact a live).slots m ss σ m' bs
       · obtain ⟨σ, m', bs, h⟩ := h; exact ⟨none, _, .alloc h⟩
@@ -241,13 +246,13 @@ theorem run_progress {s k a stk stk' m env T Δ L} {t : Tail} (lg : List Event) 
       · have hn : ∀ dst body term a' stk₀, stk ≠ .internal dst body term a' :: stk₀ :=
           fun dst body term a' stk₀ h => hint ⟨dst, body, term, a', stk₀, h⟩
         by_cases hex : ∃ m₁ x m₃ m₄ sn, Cfg.RetPrep a.fn.resBytes a.fn.sig.ret m v m₁ x ∧
-            (m₁.freeAll ((cact a L).retFrees f)).ExposeClosure [v] m₃ ∧ m₃.RevealShared m₄ ∧ m₄.SnapOK sn
+            (m₁.freeAll ((cact a L).retAll f)).ExposeClosure [v] m₃ ∧ m₃.RevealShared m₄ ∧ m₄.SnapOK sn
         · obtain ⟨m₁, x, m₃, m₄, sn, hT, hE, hrs, hsn⟩ := hex
           exact .inr ⟨_, _, .retOut hn hrv hT hE hrs hsn⟩
         by_cases hrf : (∃ f' m₁ x m₃, Cfg.RetPrep a.fn.resBytes a.fn.sig.ret (m.withAddrs f') v m₁ x ∧
-            (m₁.freeAll ((cact a L).retFrees f)).ExposeClosure [v] m₃) ∧
+            (m₁.freeAll ((cact a L).retAll f)).ExposeClosure [v] m₃) ∧
             ¬ ∃ m₁ x m₃ m₄, Cfg.RetPrep a.fn.resBytes a.fn.sig.ret m v m₁ x ∧
-              (m₁.freeAll ((cact a L).retFrees f)).ExposeClosure [v] m₃ ∧ m₃.RevealShared m₄
+              (m₁.freeAll ((cact a L).retAll f)).ExposeClosure [v] m₃ ∧ m₃.RevealShared m₄
         · obtain ⟨⟨f', m₁, x, m₃, hT, hE⟩, hno⟩ := hrf
           exact .inr ⟨_, _, .retOutRefused hn hrv hT hE hno⟩
         · by_cases hT : ∃ f' m₁ x, Cfg.RetPrep a.fn.resBytes a.fn.sig.ret (m.withAddrs f') v m₁ x
@@ -262,15 +267,15 @@ theorem run_progress {s k a stk stk' m env T Δ L} {t : Tail} (lg : List Event) 
               rw [htm, List.append_nil] at hE'
               obtain ⟨m₁', hT'', he⟩ := hB (fun _ => none) _ _ (by rwa [C.Mem.withAddrs_none])
               rw [C.Mem.withAddrs_none] at hT''
-              exact hex ⟨m₁', _, _, _, _, hT'', by rw [← he]; exact hE', hrs', hsn'⟩
+              exact hex ⟨m₁', _, _, _, _, hT'', by rw [Cfg.Act.retAll_of_tmps (a := cact a L) rfl, ← he]; exact hE', hrs', hsn'⟩
             | retOutRefused _ hT' hE' hno' =>
               rw [htm, List.append_nil] at hE' hno'
               obtain ⟨m₁', hT'', he⟩ := hB _ _ _ hT'
-              refine hrf ⟨⟨_, m₁', _, _, hT'', by rw [← he]; exact hE'⟩, ?_⟩
+              refine hrf ⟨⟨_, m₁', _, _, hT'', by rw [Cfg.Act.retAll_of_tmps (a := cact a L) rfl, ← he]; exact hE'⟩, ?_⟩
               rintro ⟨m₁, x, m₃, m₄, h₁, h₂, h₃⟩
               obtain ⟨m₁'', h₁', he'⟩ := hA (fun _ => none) _ _ (by rwa [C.Mem.withAddrs_none])
               rw [C.Mem.withAddrs_none] at h₁'
-              exact hno' ⟨m₁'', x, m₃, m₄, h₁', by rw [he']; exact h₂, h₃⟩
+              exact hno' ⟨m₁'', x, m₃, m₄, h₁', by rw [he']; rw [Cfg.Act.retAll_of_tmps (a := cact a L) rfl] at h₂; exact h₂, h₃⟩
             | retOutUB _ hno =>
               obtain ⟨m₁', hT', -⟩ := hA _ _ _ hT
               exact hno ⟨_, _, _, hT'⟩

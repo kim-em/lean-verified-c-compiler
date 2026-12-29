@@ -569,6 +569,7 @@ theorem ActRel.preserve {FL : FlatLayout} {ta ta' : TA} {m m' : Mem} {a : Cfg.Ac
   va vf hvf := VaAt.preserve (h.va vf hvf) he hs
   slotTy b hl s d blk hs' hd hb := h.slotTy b hl s d blk hs' hd (by rw [← hs b hl]; exact hb)
   vaTy vf hvf b hl hr blk hb := h.vaTy vf hvf b hl hr blk (by rw [← hs b hl]; exact hb)
+  tmps := h.tmps
 
 theorem StackRel.preserve {FL : FlatLayout} {ta ta' : TA} {m m' : Mem} (he : MemExt ta ta' m m')
     (hd : NoRevive m m') :

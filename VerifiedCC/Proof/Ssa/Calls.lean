@@ -79,7 +79,7 @@ theorem sr_start (hG : Good) {fn : Func} (hok : ok fn = true) {eb eb' : Block} (
     ∃ j, SR j (.run eb'.body eb'.term { Act.start u (func fn) σ bs vs with va } stk' m)
       (.run eb.body eb.term { Act.start u fn σ bs vs with va } stk m) := by
   rcases start_rel hG hok heb heb' (a' := { Act.start u (func fn) σ bs vs with va })
-    (a := { Act.start u fn σ bs vs with va }) ⟨rfl, rfl, rfl, rfl, hok, rfl⟩ rfl rfl with h | h
+    (a := { Act.start u fn σ bs vs with va }) ⟨rfl, rfl, rfl, rfl, hok, rfl, rfl⟩ rfl rfl with h | h
   · exact ⟨0, .run h hs⟩
   · exact ⟨1, .start h hs⟩
 
@@ -169,6 +169,95 @@ theorem callStep_genFwd (hK : Mix En gs gs') (hall : AllOk En gs) {stk' stk : Li
     rw [← hfst] at hab hno
     exact ⟨_, .placeRefused hp hv hn hb hal hk hsig hsa hab hlen hex hno⟩
 
+/-- **A call returning in memory of the output units is one of the
+inputs'**, for callers that evaluate the callee and the arguments alike
+and are suspended, with the result object, as related frames. -/
+theorem callMemStep_gen (hK : Mix En gs gs') (hG : Good) (hall : AllOk En gs) {stk' stk : List Frame}
+    (hs : StkRel stk' stk) {m : C.Mem} {a' a : Act} {dst' dst : Temp .ptr} {g' g : Callee} {sig : Sig}
+    {n al : Nat} {args' args : List AExpr} {body' body : List Inst} {term' term : Term}
+    (hcv : calleeVal instrSem (a'.ctx gs') a'.temps g' = calleeVal instrSem (a.ctx gs) a.temps g)
+    (hvs : evalList instrSem (a'.ctx gs') a'.temps args' = evalList instrSem (a.ctx gs) a.temps args)
+    (hfst : args'.map (·.1) = args.map (·.1))
+    (hfi : ∀ bt, FrRel (.internal none body' term' (a'.withRes dst' bt)) (.internal none body term (a.withRes dst bt)))
+    (hfp : ∀ bt f abis, FrRel (.pending f abis [] (some memRetTy) none body' term' (a'.withRes dst' bt))
+      (.pending f abis [] (some memRetTy) none body term (a.withRes dst bt)))
+    {lb : Option C.Event} {s' : State}
+    (hc : CallMemStep instrSem gs' log a' dst' g' sig n al args' body' term' stk' m lb s') :
+    ∃ s, CallMemStep instrSem gs log a dst g sig n al args body term stk m lb s ∧ ∃ j, SR j s' s := by
+  cases hc with
+  | @internal _ _ _ _ u _ _ _ _ _ _ _ _ hp hv hn hb hal hk hf hva hsig hind hmal hcons hbp heb' =>
+    rw [hcv] at hp
+    rw [hvs] at hv
+    obtain ⟨fn, hfn, rfl⟩ := funcIn_back hK hf
+    cases hE : En u fn with
+    | false =>
+      simp only [hE, swF_false] at hva hsig hbp heb' ⊢
+      exact ⟨_, .internal hp hv hn hb hal hk hfn hva hsig hind hmal hcons hbp heb', 0, .runId (.cons (hfi _) hs)⟩
+    | true =>
+      simp only [hE, swF_true] at hva hsig hbp heb' ⊢
+      have hok := hall _ _ _ hfn hE
+      obtain ⟨eb, heb⟩ := entry_of_ok hok
+      obtain ⟨j, hj⟩ := sr_start (va := none) hG hok heb heb' _ _ _ _ (.cons (hfi _) hs) _
+      exact ⟨_, .internal hp hv hn hb hal hk hfn hva hsig hind hmal hcons
+        (bindParams_congr (func_slotDecl fn) hbp) heb, j, hj⟩
+  | external hp hv hn hb hal hk hsig hab hlen hex hrs hmal hrv hbt =>
+    rw [hcv] at hp
+    rw [hvs] at hv
+    rw [hK.decls] at hsig
+    rw [hfst] at hab
+    exact ⟨_, .external hp hv hn hb hal hk hsig hab hlen hex hrs hmal hrv hbt, 0, .wait (.cons (hfp _ _ _) hs)⟩
+  | placeRefused hp hv hn hb hal hk hsig hsa hab hlen hex hno =>
+    rw [hcv] at hp
+    rw [hvs] at hv
+    rw [hK.decls] at hsig
+    rw [hfst] at hab hno
+    exact ⟨_, .placeRefused hp hv hn hb hal hk hsig hsa hab hlen hex hno, 0, .refused⟩
+  | placeMemRefused hp hv hn hb hal hk hsig hab hlen hex hrs hmal hno =>
+    rw [hcv] at hp
+    rw [hvs] at hv
+    rw [hK.decls] at hsig
+    rw [hfst] at hab
+    exact ⟨_, .placeMemRefused hp hv hn hb hal hk hsig hab hlen hex hrs hmal hno, 0, .refused⟩
+
+/-- **A call returning in memory of the inputs is one of the output
+units'**, for callers that evaluate the callee and the arguments alike. -/
+theorem callMemStep_genFwd (hK : Mix En gs gs') (hall : AllOk En gs) {stk' stk : List Frame} {m : C.Mem}
+    {a' a : Act} {dst' dst : Temp .ptr} {g' g : Callee} {sig : Sig} {n al : Nat}
+    {args' args : List AExpr} {body' body : List Inst} {term' term : Term}
+    (hcv : calleeVal instrSem (a'.ctx gs') a'.temps g' = calleeVal instrSem (a.ctx gs) a.temps g)
+    (hvs : evalList instrSem (a'.ctx gs') a'.temps args' = evalList instrSem (a.ctx gs) a.temps args)
+    (hfst : args'.map (·.1) = args.map (·.1))
+    {lb : Option C.Event} {s : State} (hc : CallMemStep instrSem gs log a dst g sig n al args body term stk m lb s) :
+    ∃ s', CallMemStep instrSem gs' log a' dst' g' sig n al args' body' term' stk' m lb s' := by
+  cases hc with
+  | @internal _ _ _ _ u _ fn _ _ _ _ _ _ hp hv hn hb hal hk hf hva hsig hind hmal hcons hbp heb =>
+    rw [← hcv] at hp
+    rw [← hvs] at hv
+    obtain ⟨eb', heb'⟩ := entry_swF hall hf heb
+    have hf' := funcIn_fwd hK hf
+    cases hE : En u fn <;> simp only [hE, swF_false, swF_true] at hf' heb'
+    · exact ⟨_, .internal (fn := fn) hp hv hn hb hal hk hf' hva hsig hind hmal hcons hbp heb'⟩
+    · exact ⟨_, .internal (fn := func fn) hp hv hn hb hal hk hf' hva hsig hind hmal hcons
+        (bindParams_congr (func_slotDecl fn).symm hbp) heb'⟩
+  | external hp hv hn hb hal hk hsig hab hlen hex hrs hmal hrv hbt =>
+    rw [← hcv] at hp
+    rw [← hvs] at hv
+    rw [← hK.decls] at hsig
+    rw [← hfst] at hab
+    exact ⟨_, .external hp hv hn hb hal hk hsig hab hlen hex hrs hmal hrv hbt⟩
+  | placeRefused hp hv hn hb hal hk hsig hsa hab hlen hex hno =>
+    rw [← hcv] at hp
+    rw [← hvs] at hv
+    rw [← hK.decls] at hsig
+    rw [← hfst] at hab hno
+    exact ⟨_, .placeRefused hp hv hn hb hal hk hsig hsa hab hlen hex hno⟩
+  | placeMemRefused hp hv hn hb hal hk hsig hab hlen hex hrs hmal hno =>
+    rw [← hcv] at hp
+    rw [← hvs] at hv
+    rw [← hK.decls] at hsig
+    rw [← hfst] at hab
+    exact ⟨_, .placeMemRefused hp hv hn hb hal hk hsig hab hlen hex hrs hmal hno⟩
+
 section
 variable {a' a : Act} {body' : List Inst} {term' term : Term} {l : Label} {b : Block} {done : List Inst}
   {dst : Option ATemp} {g : Callee} {sig : Sig} {args : List AExpr} {rest : List Inst}
@@ -213,6 +302,47 @@ theorem callStep_fwd (hK : Mix En gs gs') (hall : AllOk En gs) {stk' stk : List 
       (args.map (renA (uRen (cf a.fn).N (σAt a.fn l done)))) rest' term' stk' m lb s' :=
   callStep_genFwd hK hall (h.callee hK.resolve) (h.callArgs hK.resolve) (renA_fst _ _) h.same.unit hc
 
+theorem RunAt.memCallee (hr : resolve gs' = resolve gs) {x : Temp .ptr} {n al : Nat}
+    (h : RunAt a' body' term' a (.callMem x g sig n al args :: rest) term l b done) :
+    calleeVal instrSem (a'.ctx gs') a'.temps (renCallee (uRen (cf a.fn).N (σAt a.fn l done)) g) =
+      calleeVal instrSem (a.ctx gs) a.temps g := by
+  rw [h.same.ctx hr]
+  exact calleeVal_ren fun y hy => h.uses y (by simp [Inst.uses, hy])
+
+theorem RunAt.memArgs (hr : resolve gs' = resolve gs) {x : Temp .ptr} {n al : Nat}
+    (h : RunAt a' body' term' a (.callMem x g sig n al args :: rest) term l b done) :
+    evalList instrSem (a'.ctx gs') a'.temps (args.map (renA (uRen (cf a.fn).N (σAt a.fn l done)))) =
+      evalList instrSem (a.ctx gs) a.temps args := by
+  rw [h.same.ctx hr]
+  exact evalList_ren fun y hy => h.uses y (by simp only [Inst.uses, List.mem_append]; exact .inr hy)
+
+/-- **A call returning in memory of the constructed units is one of the
+originals.** -/
+theorem callMemStep_back (hK : Mix En gs gs') (hG : Good) (hall : AllOk En gs) {stk' stk : List Frame}
+    (hs : StkRel stk' stk) {m : C.Mem} {x : Temp .ptr} {n al : Nat}
+    (h : RunAt a' body' term' a (.callMem x g sig n al args :: rest) term l b done)
+    {lb : Option C.Event} {s' : State}
+    (hc : CallMemStep instrSem gs' log a' (renT (dRen (cf a.fn).N ((cf a.fn).baseOf l + done.length)) x)
+      (renCallee (uRen (cf a.fn).N (σAt a.fn l done)) g) sig n al
+      (args.map (renA (uRen (cf a.fn).N (σAt a.fn l done))))
+      (rwBody (cf a.fn).N (σAt a.fn l (done ++ [Inst.callMem x g sig n al args]))
+        ((cf a.fn).baseOf l + (done ++ [Inst.callMem x g sig n al args]).length) rest) term' stk' m lb s') :
+    ∃ s, CallMemStep instrSem gs log a x g sig n al args rest term stk m lb s ∧ ∃ j, SR j s' s :=
+  callMemStep_gen hK hG hall hs (h.memCallee hK.resolve) (h.memArgs hK.resolve) (renA_fst _ _)
+    (fun bt => .internal ⟨_, _, _, (h.callMem_next hG bt).toSusp⟩)
+    (fun bt _ _ => .pending ⟨_, _, _, (h.callMem_next hG bt).toSusp⟩) hc
+
+/-- **A call returning in memory of the originals is one of the
+constructed units.** -/
+theorem callMemStep_fwd (hK : Mix En gs gs') (hall : AllOk En gs) {stk' stk : List Frame} {m : C.Mem}
+    {x : Temp .ptr} {n al : Nat}
+    (h : RunAt a' body' term' a (.callMem x g sig n al args :: rest) term l b done)
+    {lb : Option C.Event} {s : State} (hc : CallMemStep instrSem gs log a x g sig n al args rest term stk m lb s)
+    (x' : Temp .ptr) (rest' : List Inst) :
+    ∃ s', CallMemStep instrSem gs' log a' x' (renCallee (uRen (cf a.fn).N (σAt a.fn l done)) g) sig n al
+      (args.map (renA (uRen (cf a.fn).N (σAt a.fn l done)))) rest' term' stk' m lb s' :=
+  callMemStep_genFwd hK hall (h.memCallee hK.resolve) (h.memArgs hK.resolve) (renA_fst _ _) hc
+
 end
 
 /-- **A call from a function left as it is**, both ways. -/
@@ -229,5 +359,21 @@ theorem callStep_fwdId (hK : Mix En gs gs') (hall : AllOk En gs) {stk' stk : Lis
     {lb : Option C.Event} {s : State} (hc : CallStep instrSem gs log a dst g sig args body term stk m lb s) :
     ∃ s', CallStep instrSem gs' log a dst g sig args body term stk' m lb s' :=
   callStep_genFwd hK hall (by rw [Act.ctx, hK.resolve]; rfl) (by rw [Act.ctx, hK.resolve]; rfl) rfl rfl hc
+
+/-- **A call returning in memory from a function left as it is**, both
+ways. -/
+theorem callMemStep_backId (hK : Mix En gs gs') (hG : Good) (hall : AllOk En gs) {stk' stk : List Frame}
+    (hs : StkRel stk' stk) {m : C.Mem} {a : Act} {dst : Temp .ptr} {g : Callee} {sig : Sig} {n al : Nat}
+    {args : List AExpr} {body : List Inst} {term : Term} {lb : Option C.Event} {s' : State}
+    (hc : CallMemStep instrSem gs' log a dst g sig n al args body term stk' m lb s') :
+    ∃ s, CallMemStep instrSem gs log a dst g sig n al args body term stk m lb s ∧ ∃ j, SR j s' s :=
+  callMemStep_gen hK hG hall hs (by rw [Act.ctx, hK.resolve]; rfl) (by rw [Act.ctx, hK.resolve]; rfl) rfl
+    (fun _ => .internalId) (fun _ _ _ => .pendingId) hc
+
+theorem callMemStep_fwdId (hK : Mix En gs gs') (hall : AllOk En gs) {stk' stk : List Frame} {m : C.Mem} {a : Act}
+    {dst : Temp .ptr} {g : Callee} {sig : Sig} {n al : Nat} {args : List AExpr} {body : List Inst} {term : Term}
+    {lb : Option C.Event} {s : State} (hc : CallMemStep instrSem gs log a dst g sig n al args body term stk m lb s) :
+    ∃ s', CallMemStep instrSem gs' log a dst g sig n al args body term stk' m lb s' :=
+  callMemStep_genFwd hK hall (by rw [Act.ctx, hK.resolve]; rfl) (by rw [Act.ctx, hK.resolve]; rfl) rfl hc
 
 end VerifiedCC.Proof.Ssa

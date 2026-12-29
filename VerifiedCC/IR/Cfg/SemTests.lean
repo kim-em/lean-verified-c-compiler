@@ -665,6 +665,79 @@ theorem extRet_sets_dst (m : Mem) :
       (some (.extRet (some (.mk 32 5)) [])) (.run [] (.ret none) a' [] m.popView) ∧ a'.temps ⟨_, x0⟩ = .int 5 :=
   ⟨_, .extRet .nil (.val (.int (s := true) (w := .b32) (v := 5))) (C.RetBreach.nil _), by simp [Act.setDst, Temps.set]; rfl⟩
 
+/-! ### Calls whose result is returned in memory (Quake Q5 PR C2-low-2a) -/
+
+/-- An entry fixture for a call whose result is returned in memory: `g`
+with one pointer parameter, the result object's address, in temporary 0
+(the temp entry parameter `Func.resParam`), and no slots. Its signature
+has no return value, and its body is `gFn`'s bare return. -/
+def gML : Func := { gFn with sig := { voidSig with params := [.ptr] }, resParam := some ⟨.ptr, ⟨0⟩⟩ }
+
+def unitGML : Unit := { unitG with funcs := [gML] }
+
+/-- `memGH` with the result object allocated (block 2). -/
+def memGML : Mem := (memGH.alloc 24 8 .untyped (.object true) .unit false).1
+
+theorem memGML_consistent : ∃ pl, Mem.Consistent memGML pl := by
+  refine ⟨_, consistent_fin _ 3 (by decide) rfl (fun b hb => ?_) (fun b blk hb => ?_)⟩
+  · have h₀ : b ≠ 0 := (fun x : Nat => fun (_ : 3 ≤ x) => show x ≠ 0 by omega) b hb
+    have h₁ : b ≠ 1 := (fun x : Nat => fun (_ : 3 ≤ x) => show x ≠ 1 by omega) b hb
+    have h₂ : b ≠ 2 := (fun x : Nat => fun (_ : 3 ≤ x) => show x ≠ 2 by omega) b hb
+    simp [memGML, memGH, Mem.alloc, Mem.update, Mem.empty, h₀, h₁, h₂]
+  · by_cases h₀ : b = 0
+    · subst h₀; simp [memGML, memGH, Mem.alloc, Mem.update, Mem.empty] at hb; subst hb; decide
+    by_cases h₁ : b = 1
+    · subst h₁; simp [memGML, memGH, Mem.alloc, Mem.update, Mem.empty] at hb; subst hb; decide
+    by_cases h₂ : b = 2
+    · subst h₂; simp [memGML, memGH, Mem.alloc, Mem.update, Mem.empty] at hb; subst hb; decide
+    simp [memGML, memGH, Mem.alloc, Mem.update, Mem.empty, h₀, h₁, h₂] at hb
+
+/-- **`callMem` allocates the result object and enters the callee**, as
+`Lc.SemTests.lc_callMem_enters`: block 2, the call's one allocation, of
+the result's size and alignment, is the value of `g`'s temp entry
+parameter; the caller's frame holds its address in the destination 7
+and lists it as the full expression's result object (`Act.withRes`). -/
+theorem callMem_enters (E : EnvSpec) :
+    Step R [unitGML] E [] (.run [.callMem ⟨7⟩ (.direct ⟨"g", false⟩) gML.sig 24 8 [], .endFull] (.ret none) callerG []
+        memGH) none
+      (.run [] (.ret none) (Act.start 0 gML (fun _ => none) [] [.ptr (.blk 2 0 .whole)])
+        [.internal none [.endFull] (.ret none) (callerG.withRes ⟨7⟩ 2)] memGML) ∧
+    (callerG.withRes ⟨7⟩ 2).temps ⟨.ptr, ⟨7⟩⟩ = .ptr (.blk 2 0 .whole) ∧ (callerG.withRes ⟨7⟩ 2).tmps = [2] ∧
+    ((memGML.blocks 2).map fun b => (b.size, b.align, b.alive)) = some (24, 8, true) := by
+  refine ⟨.callMem (.internal (p := .blk 1 0 .whole) (b := 1) (vs := []) (u := 0) (sym := "g") (fn := gML)
+    (eb := blkRet none) (σ := fun _ => none) (bs := []) ?_ rfl ⟨_, rfl⟩ rfl rfl rfl rfl rfl rfl (by simp) rfl
+    memGML_consistent .nil rfl), ?_, rfl, rfl⟩
+  · decide
+  · simp [Act.withRes, Temps.set]
+
+/-- **`endFull` frees the full expression's result objects** and clears
+the list, as `Lc.SemTests.lc_endFull_frees`. -/
+theorem endFull_frees (E : EnvSpec) :
+    Step R [unitGML] E [] (.run [.endFull] (.ret none) (callerG.withRes ⟨7⟩ 2) [] memGML) none
+      (.run [] (.ret none) { callerG.withRes ⟨7⟩ 2 with tmps := [] } [] (memGML.freeAll [2])) ∧
+    memGML.aliveB 2 = true ∧ (memGML.freeAll [2]).aliveB 2 = false :=
+  ⟨.endFull, rfl, rfl⟩
+
+/-- **A return frees the result objects no `endFull` freed**, after the
+live instances (`Act.retAll`), as `Lc.SemTests.lc_ret_frees_tmps`: a
+return of an activation with block 2 pending frees block 2. -/
+theorem ret_frees_tmps (E : EnvSpec) :
+    ∃ m', Step R [unitGML] E [] (.run [] (.ret none) (callerG.withRes ⟨7⟩ 2) [.internal none [] (.ret none) callerG]
+      memGML) none (.run [] (.ret none) callerG [] m') ∧ m'.aliveB 2 = false :=
+  ⟨_, .retInternal rfl (by simp [callerG, Act.withRes, Val.Indet, gFn, voidSig]), rfl⟩
+
+/-- A `callMem` of an undeclared symbol is undefined (`Step.callMemUB`),
+as `Lc.SemTests.lc_callMem_undeclared_ub`. -/
+theorem callMem_undeclared_ub (E : EnvSpec) :
+    Step R [unitGML] E [] (.run [.callMem ⟨7⟩ (.direct ⟨"nope", false⟩) gML.sig 24 8 []] (.ret none) callerG []
+      memGH) none .wrong :=
+  .callMemUB fun ⟨_, _, h⟩ => by
+    cases h with
+    | internal hv => cases hv
+    | external hv => cases hv
+    | placeRefused hv => cases hv
+    | placeMemRefused hv => cases hv
+
 /-! ### Symbols -/
 
 def unitS (n : String) (internal : Bool) : Unit :=
@@ -1017,9 +1090,9 @@ theorem ret_first_frees_first (E : EnvSpec) :
         [.internal none [] (.ret none) caller] memAX) none (.run [] (.ret none) caller [] m') ∧
       actAX.retFrees [3] = [0, 1] ∧ (m'.blocks 0).bind (·.died) = some 2 ∧ (m'.blocks 1).bind (·.died) = some 3 :=
   ⟨_, .retInternal rfl (by simp [Val.Indet]), by decide,
-    by simp [actAX, act, Act.retFrees, Act.instances, eraseEach, memAX, allocDyn, Mem.freeAll, Mem.free, Mem.alloc,
+    by simp [actAX, act, Act.retAll, Act.retFrees, Act.instances, eraseEach, memAX, allocDyn, Mem.freeAll, Mem.free, Mem.alloc,
       Mem.update, Mem.empty],
-    by simp [actAX, act, Act.retFrees, Act.instances, eraseEach, memAX, allocDyn, Mem.freeAll, Mem.free, Mem.alloc,
+    by simp [actAX, act, Act.retAll, Act.retFrees, Act.instances, eraseEach, memAX, allocDyn, Mem.freeAll, Mem.free, Mem.alloc,
       Mem.update, Mem.empty]⟩
 
 /-! #### Milestone 9: more allocation, cleanup and return cases -/
@@ -1303,26 +1376,26 @@ theorem retOut_reveal_dynamic (E : EnvSpec) :
     (.done fun b blk hr hb' => ?_) (.done fun _ ⟨a, b, blk, base, _, hs, _⟩ => ?_) (fun a b blk base hs => ?_), ?_⟩
   · obtain ⟨⟨blk', hb'', ha⟩, -⟩ := hr
     by_cases h : b = 0
-    · subst h; simp [Mem.freeAll, Mem.free, Mem.update, Act.retFrees, Act.instances, eraseEach, aU, act, mU, allocDyn,
+    · subst h; simp [Mem.freeAll, Mem.free, Mem.update, Act.retAll, Act.retFrees, Act.instances, eraseEach, aU, act, mU, allocDyn,
         Mem.alloc, Mem.empty] at hb''
       subst hb''; simp at ha
-    · simp [Mem.freeAll, Mem.free, Mem.update, Act.retFrees, Act.instances, eraseEach, aU, act, mU, allocDyn,
+    · simp [Mem.freeAll, Mem.free, Mem.update, Act.retAll, Act.retFrees, Act.instances, eraseEach, aU, act, mU, allocDyn,
         Mem.alloc, Mem.empty, h] at hb''
   · obtain ⟨hb', ha, -⟩ := hs
     by_cases h : b = 0
-    · subst h; simp [Mem.freeAll, Mem.free, Mem.update, Act.retFrees, Act.instances, eraseEach, aU, act, mU, allocDyn,
+    · subst h; simp [Mem.freeAll, Mem.free, Mem.update, Act.retAll, Act.retFrees, Act.instances, eraseEach, aU, act, mU, allocDyn,
         Mem.alloc, Mem.empty] at hb'
       subst hb'; simp at ha
-    · simp [Mem.freeAll, Mem.free, Mem.update, Act.retFrees, Act.instances, eraseEach, aU, act, mU, allocDyn,
+    · simp [Mem.freeAll, Mem.free, Mem.update, Act.retAll, Act.retFrees, Act.instances, eraseEach, aU, act, mU, allocDyn,
         Mem.alloc, Mem.empty, h] at hb'
   · obtain ⟨hb', ha, -⟩ := hs
     by_cases h : b = 0
-    · subst h; simp [Mem.freeAll, Mem.free, Mem.update, Act.retFrees, Act.instances, eraseEach, aU, act, mU, allocDyn,
+    · subst h; simp [Mem.freeAll, Mem.free, Mem.update, Act.retAll, Act.retFrees, Act.instances, eraseEach, aU, act, mU, allocDyn,
         Mem.alloc, Mem.empty] at hb'
       subst hb'; simp at ha
-    · simp [Mem.freeAll, Mem.free, Mem.update, Act.retFrees, Act.instances, eraseEach, aU, act, mU, allocDyn,
+    · simp [Mem.freeAll, Mem.free, Mem.update, Act.retAll, Act.retFrees, Act.instances, eraseEach, aU, act, mU, allocDyn,
         Mem.alloc, Mem.empty, h] at hb'
-  · simp [Mem.freeAll, Mem.free, Mem.update, Act.retFrees, Act.instances, eraseEach, aU, act, mU, allocDyn,
+  · simp [Mem.freeAll, Mem.free, Mem.update, Act.retAll, Act.retFrees, Act.instances, eraseEach, aU, act, mU, allocDyn,
       Mem.alloc, Mem.empty]
 
 /-- The last size that fits the address space from the empty memory,

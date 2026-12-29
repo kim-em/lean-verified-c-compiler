@@ -53,6 +53,14 @@ theorem step_backId (hK : Mix En gs gs') (hG : Good) (hall : AllOk En gs) {body 
     refine ⟨_, 0, .callUB ?_, .wrong⟩
     rintro ⟨lb', s, hcs⟩
     exact hno ⟨_, _, (callStep_fwdId hK hall hcs).choose_spec⟩
+  | callMem hcs =>
+    obtain ⟨s', hcs', j, hj⟩ := callMemStep_backId hK hG hall hs hcs
+    exact ⟨_, j, .callMem hcs', hj⟩
+  | callMemUB hno =>
+    refine ⟨_, 0, .callMemUB ?_, .wrong⟩
+    rintro ⟨lb', s, hcs⟩
+    exact hno ⟨_, _, (callMemStep_fwdId hK hall hcs).choose_spec⟩
+  | endFull => exact ⟨_, 0, .endFull, .runId hs⟩
   | alloc ha => exact ⟨_, 0, .alloc ha, .runId hs⟩
   | allocUB h1 h2 => exact ⟨_, 0, .allocUB h1 h2, .wrong⟩
   | free => exact ⟨_, 0, .free, .runId hs⟩
@@ -111,6 +119,13 @@ theorem step_fwdId (hK : Mix En gs gs') (hG : Good) (hall : AllOk En gs) {body :
     rintro ⟨lb', s, hcs⟩
     obtain ⟨s₁, hcs₁, -⟩ := callStep_backId (stk := stk) hK hG hall hs hcs
     exact hno ⟨_, _, hcs₁⟩
+  | callMem hcs => exact ⟨_, .callMem (callMemStep_fwdId hK hall hcs).choose_spec⟩
+  | callMemUB hno =>
+    refine ⟨_, .callMemUB ?_⟩
+    rintro ⟨lb', s, hcs⟩
+    obtain ⟨s₁, hcs₁, -⟩ := callMemStep_backId (stk := stk) hK hG hall hs hcs
+    exact hno ⟨_, _, hcs₁⟩
+  | endFull => exact ⟨_, .endFull⟩
   | alloc ha => exact ⟨_, .alloc ha⟩
   | allocUB h1 h2 => exact ⟨_, .allocUB h1 h2⟩
   | free => exact ⟨_, .free⟩

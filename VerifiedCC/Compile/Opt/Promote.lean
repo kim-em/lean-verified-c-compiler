@@ -113,6 +113,8 @@ def instCount (s : SlotId) : Inst → Nat
   | .alloc _ | .free _ => 0
   | .dynAlloc _ n dims => slotCount s n + (dims.map (slotCount s)).sum
   | .alloca _ n => slotCount s n
+  | .callMem _ f _ _ _ args => calleeCount s f + argsCount s args
+  | .endFull => 0
 
 def termCount (s : SlotId) : Term → Nat
   | .jump e => argsCount s e.args

@@ -88,6 +88,9 @@ def mapInst : Inst → Inst
   | .free ss => .free ss
   | .dynAlloc s n dims => .dynAlloc s (k _ n) (dims.map (k _))
   | .alloca x n => .alloca x (k _ n)
+  -- Quake Q5 PR C2-low-2a: left alone (the pipeline refuses them).
+  | .callMem dst f sig n al args => .callMem dst f sig n al args
+  | .endFull => .endFull
 
 def mapEdge (e : Edge) : Edge := { e with args := mapArgs k e.args }
 
@@ -209,6 +212,8 @@ def instSize : Inst → Nat
   | .alloc _ | .free _ => 0
   | .dynAlloc _ n dims => exprSize n + (dims.map exprSize).sum
   | .alloca _ n => exprSize n
+  -- Undercounts `callMem`'s operands; this cancels in the before/after comparisons (both sides keep them).
+  | .callMem .. | .endFull => 0
 
 def termSize : Term → Nat
   | .jump e => argsSize e.args

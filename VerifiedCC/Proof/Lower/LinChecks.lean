@@ -205,7 +205,7 @@ def InstEvery (i : Cfg.Inst) (PD : Prop := False) : Prop :=
   match i with
   | .op i => PI i
   | .alloc _ | .free _ => True
-  | .dynAlloc .. | .alloca .. => PD
+  | .dynAlloc .. | .alloca .. | .callMem .. | .endFull => PD
 
 /-- A terminator: a jump without arguments, a branch on a `PC` condition
 with argument-free edges, or a `PR` return with an empty `first` (any
@@ -316,7 +316,8 @@ theorem tailEvery_dynExitTail (hd : PD) (ss : List SlotId) :
     · trivial
     · exact h.1 i (List.mem_cons_of_mem _ hi)
   | ([], .jump _), h | ([], .branch ..), h | ([], .trap), h
-  | (.op _ :: _, _), h | (.alloc _ :: _, _), h | (.dynAlloc .. :: _, _), h | (.alloca .. :: _, _), h => by
+  | (.op _ :: _, _), h | (.alloc _ :: _, _), h | (.dynAlloc .. :: _, _), h | (.alloca .. :: _, _), h
+  | (.callMem .. :: _, _), h | (.endFull :: _, _), h => by
     simp only [dynExitTail]
     refine ⟨fun i hi => ?_, h.2⟩
     rcases List.mem_cons.1 hi with rfl | hi
@@ -362,8 +363,8 @@ theorem go_every (hn : PR none) : ∀ (s : Lc.Stmt) (env : List Ctl) (k : Tail) 
     · exact kb.1 i hi
   | .ret v, _, _, _, h, _, hs => ⟨tailEvery_ret h, hs⟩
   | .trap, _, _, _, _, _, hs => ⟨And.intro (fun _ hx => nomatch hx) trivial, hs⟩
-  | .callMem .., _, _, _, _, _, hs | .endFull, _, _, _, _, _, hs => ⟨And.intro (fun _ hx => nomatch hx) trivial, hs⟩
-  | .dynAlloc .., _, k, _, h, hk, hs | .alloca .., _, k, _, h, hk, hs => by
+  | .dynAlloc .., _, k, _, h, hk, hs | .alloca .., _, k, _, h, hk, hs
+  | .callMem .., _, k, _, h, hk, hs | .endFull, _, k, _, h, hk, hs => by
     refine ⟨⟨fun i hi => ?_, hk.2⟩, hs⟩
     rcases List.mem_cons.1 hi with rfl | hi
     · exact h
@@ -1530,7 +1531,7 @@ theorem blockSlots_of {N : Nat} {ret : Option Sty} {b : Cfg.Block} (h : BlockEve
     cases i with
     | op i => exact this.1.2.1 s hs
     | alloc _ | free _ => simp [instSlots] at hs
-    | dynAlloc _ _ _ | alloca _ _ => simp [InstEvery] at this
+    | dynAlloc _ _ _ | alloca _ _ | callMem _ _ _ _ _ _ | endFull => simp [InstEvery] at this
   · cases hb : b.term with
     | jump e =>
       rw [hb] at ht hs; simp only [TermEvery] at ht
@@ -1617,7 +1618,7 @@ theorem lin_checks_of_lower {p : Ast.Program} {q : Lc.Unit} (h1 : Slice.InSlice 
       cases i with
       | op i => simp only [instExtraI, Bool.and_eq_true]; exact ⟨this.1.1, this.2⟩
       | alloc _ | free _ => rfl
-      | dynAlloc _ _ _ | alloca _ _ => simp [InstEvery] at this
+      | dynAlloc _ _ _ | alloca _ _ | callMem _ _ _ _ _ _ | endFull => simp [InstEvery] at this
     · have := (hb lb hlb).2.2
       cases hterm : lb.2.term with
       | branch c t f =>
@@ -1641,7 +1642,7 @@ theorem lin_checks_of_lower {p : Ast.Program} {q : Lc.Unit} (h1 : Slice.InSlice 
       cases i with
       | op i => exact this.2
       | alloc _ | free _ => rfl
-      | dynAlloc _ _ _ | alloca _ _ => simp [InstEvery] at this
+      | dynAlloc _ _ _ | alloca _ _ | callMem _ _ _ _ _ _ | endFull => simp [InstEvery] at this
     · have := (hb lb hlb).2.2
       cases hterm : lb.2.term with
       | ret v =>

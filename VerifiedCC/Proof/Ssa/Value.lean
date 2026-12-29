@@ -411,10 +411,15 @@ def ActAt (gs : List Cfg.Unit) (a : Act) (body : List Inst) (term : Term) (p : P
 
 /-- A suspended caller at point `p`: at a call with destination `dst`,
 at position `p.2` of block `p.1`, its rest of the block `body` then
-`term`, where the equations in scope before the call hold. -/
+`term`, where the equations in scope before the call hold; or at a call
+returning in memory (`Inst.callMem`, no destination in the frame), an
+activation at the call before it, with the result object's address
+written to the call's temporary. -/
 def CallerAt (gs : List Cfg.Unit) (dst : Option ATemp) (body : List Inst) (term : Term) (a : Act) (p : Pt) : Prop :=
-  SsaIntF a.fn ∧ ∃ b f sig args, a.fn.block p.1 = some b ∧ b.body[p.2]? = some (.op (.call dst f sig args)) ∧
-    body = b.body.drop (p.2 + 1) ∧ term = b.term ∧ Holds a.fn (a.ctx gs) a.temps p.1 p.2
+  (SsaIntF a.fn ∧ ∃ b f sig args, a.fn.block p.1 = some b ∧ b.body[p.2]? = some (.op (.call dst f sig args)) ∧
+    body = b.body.drop (p.2 + 1) ∧ term = b.term ∧ Holds a.fn (a.ctx gs) a.temps p.1 p.2) ∨
+  (dst = none ∧ ∃ a₀ x f sig n al args bt, ActAt gs a₀ (.callMem x f sig n al args :: body) term p ∧
+    a = a₀.withRes x bt)
 
 def FrameAt (gs : List Cfg.Unit) : Frame → Pt → Prop
   | .internal dst body term a, p => CallerAt gs dst body term a p
@@ -468,11 +473,16 @@ theorem callerAt_of {gs : List Cfg.Unit} {a : Act} {dst : Option ATemp} {f : Cal
     CallerAt gs dst body term a p := by
   obtain ⟨hs, b, hb, -, hbody, hterm, hH⟩ := h
   obtain ⟨hi, hrest⟩ := drop_eq_cons hbody.symm
-  exact ⟨hs, b, f, sig, args, hb, hi, hrest.symm, hterm, hH⟩
+  exact .inl ⟨hs, b, f, sig, args, hb, hi, hrest.symm, hterm, hH⟩
 
 /-- The caller after its call returns `v` into `dst`. -/
 theorem actAt_ret {gs : List Cfg.Unit} {dst : Option ATemp} {body : List Inst} {term : Term} {a : Act} (v : C.Val)
     {l : IR.Label} {i : Nat} (h : CallerAt gs dst body term a (l, i)) : ActAt gs (a.setDst dst v) body term (l, i + 1) := by
+  rcases h with h | ⟨rfl, a₀, x, f, sig, n, al, args, bt, ha, rfl⟩
+  rotate_left
+  · refine actAt_next ha rfl rfl (fun y hy => ?_) (fun _ _ _ he => by cases he)
+    simp only [Inst.defs, List.mem_singleton] at hy
+    simp [Act.setDst, Act.withRes, Temps.set, hy]
   obtain ⟨hs, b, f, sig, args, hb, hi, hbody, hterm, hH⟩ := h
   have hfn : (a.setDst dst v).fn = a.fn := by cases dst <;> rfl
   have hX : (a.ctx gs).sym = ((a.setDst dst v).ctx gs).sym := by cases dst <;> rfl
@@ -535,6 +545,21 @@ theorem at_step {gs : List Cfg.Unit} (hgs : ∀ g ∈ gs, SsaInt g) {E : C.EnvSp
       exact ⟨actAt_start hgs hf heb _ _ _, .cons (callerAt_of ha) hstk⟩
     | external => exact FramesAt.cons (callerAt_of ha) hstk
     | placeRefused => simp only [adv, At]
+  | callMem hc =>
+    obtain ⟨l, i, ps, rfl⟩ := run_pts hi
+    obtain ⟨ha, hstk⟩ := hi
+    cases hc with
+    | internal _ _ _ _ _ _ hf _ _ _ _ _ _ heb =>
+      simp only [adv, List.length_cons, Nat.succ_ne_self, ite_false]
+      exact ⟨actAt_start hgs hf heb _ _ none, .cons (.inr ⟨rfl, _, _, _, _, _, _, _, _, ha, rfl⟩) hstk⟩
+    | external => exact FramesAt.cons (.inr ⟨rfl, _, _, _, _, _, _, _, _, ha, rfl⟩) hstk
+    | placeRefused => simp only [adv, At]
+    | placeMemRefused => simp only [adv, At]
+  | endFull =>
+    obtain ⟨l, i, ps, rfl⟩ := run_pts hi
+    obtain ⟨ha, hstk⟩ := hi
+    simp only [adv, ite_true]
+    exact ⟨actAt_next ha rfl rfl (fun _ _ => rfl) (fun _ _ _ he => by cases he), hstk⟩
   | alloc _ =>
     obtain ⟨l, i, ps, rfl⟩ := run_pts hi
     obtain ⟨ha, hstk⟩ := hi

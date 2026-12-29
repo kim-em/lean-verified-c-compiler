@@ -73,7 +73,7 @@ lifts the decision to a unit with `Cfg.Ok`.
 
 namespace VerifiedCC.IR.Cfg
 
-open VerifiedCC.Proof.Opt (RefKey exprRefs instrRefs edgeRefs)
+open VerifiedCC.Proof.Opt (RefKey exprRefs instrRefs instRefs edgeRefs)
 
 /-- **The function has a dynamic form** (milestone 9): a dynamic slot
 (`DynDecl`), or a dynamic allocation (`dynAlloc`, `alloca`). -/
@@ -141,7 +141,8 @@ def instUses : Inst → List SlotId
   | .op i => slotsOf (instrRefs fn i)
   | .dynAlloc _ n dims => slotsOf (exprRefs fn n ++ dims.flatMap (exprRefs fn))
   | .alloca _ n => slotsOf (exprRefs fn n)
-  | .alloc _ | .free _ => []
+  | .callMem dst f sig n al args => slotsOf (instRefs fn (.callMem dst f sig n al args))
+  | .alloc _ | .free _ | .endFull => []
 
 /-- The slots a terminator's operands and edges' arguments name (a
 return's `first` is not a use). -/
@@ -158,7 +159,7 @@ order; an `alloca` needs the empty stack. -/
 def instStep (S : List SlotId) (i : Inst) : Option (List SlotId) :=
   if usesOk isD S (instUses fn i) then
     match i with
-    | .op _ | .alloc _ => some S
+    | .op _ | .alloc _ | .callMem .. | .endFull => some S
     | .free ss =>
       let ds := ss.filter isD
       if ds.isPrefixOf S then some (S.drop ds.length) else none

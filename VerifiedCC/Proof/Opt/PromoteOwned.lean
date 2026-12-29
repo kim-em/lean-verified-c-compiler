@@ -196,6 +196,11 @@ theorem actsStep_pop {N : Nat} {x a a' : Cfg.Act} {L : List Cfg.Act} (h : SlotSt
     ActsStep N (x :: a :: L) (a' :: L) :=
   ⟨[], 1, a' :: L, rfl, (fun _ h => by cases h), .cons h (forall₂_refl N L)⟩
 
+theorem actsStep_pushHead {N : Nat} {c a a' : Cfg.Act} {L : List Cfg.Act} (hc : FreshAct N c)
+    (h : SlotStep N a a') : ActsStep N (a :: L) (c :: a' :: L) :=
+  ⟨[c], 0, a' :: L, rfl, (fun x hx => by simp only [List.mem_singleton] at hx; exact hx ▸ hc),
+    .cons h (forall₂_refl N L)⟩
+
 theorem actsStep_nil (N : Nat) (L : List Cfg.Act) : ActsStep N L [] :=
   ⟨[], L.length, [], rfl, (fun _ h => by cases h), by rw [List.drop_length]; exact .nil⟩
 
@@ -323,6 +328,16 @@ theorem acts_step {log : List Event} {s s' : Cfg.State} {l : Option Event} (hs :
       fun x hx => Nat.le_trans hn (bindParams_bs hbp x hx)⟩
   | envIdle => exact actsStep_refl _ _
   | envStep => exact actsStep_refl _ _
+  | callMem hc =>
+    cases hc with
+    | internal _ _ _ _ _ _ _ _ _ _ hal _ hbp _ =>
+      have hn := (Bridge.LiveOwner.OwnK.alloc_eq hal).next
+      exact actsStep_pushHead ⟨fun s bb h => Nat.le_trans hn (bindParams_fresh hbp s bb h),
+        fun x hx => Nat.le_trans hn (bindParams_bs hbp x hx)⟩ (SlotStep.ofEq rfl rfl rfl)
+    | external => exact actsStep_head (SlotStep.ofEq rfl rfl rfl)
+    | placeRefused => exact actsStep_nil _ _
+    | placeMemRefused => exact actsStep_nil _ _
+  | endFull => exact actsStep_head (SlotStep.ofEq rfl rfl rfl)
   | _ => exact actsStep_nil _ _
 
 variable {n₀ : Nat}
@@ -340,7 +355,27 @@ theorem bind_owned {log : List Event} {s s' : Cfg.State} {l : Option Event}
     fun x hx => ⟨fun s h => absurd hle (Nat.not_le.mpr (slot_below hP hx h)),
       fun hx' => absurd hle (Nat.not_le.mpr (hL x hx b hx'))⟩
   obtain ⟨body, term, a₁, stk, m', rfl, hE⟩ := hE
-  rcases hE with ⟨dst, g, sig, args, body₀, term₀, a₀, stk₀, m₀, rfl, hstk⟩ | ⟨stk₀, m₀, ev, rfl, hstk⟩
+  rcases hE with ⟨dst, g, sig, args, body₀, term₀, a₀, stk₀, m₀, rfl, hstk⟩ |
+    ⟨dst, g, sig, n, al, args, bt, body₀, term₀, a₀, stk₀, m₀, rfl, hstk⟩ | ⟨stk₀, m₀, ev, rfl, hstk⟩
+  rotate_left
+  · have hrest : ∀ x ∈ stk.map frameAct, FreeOf b x := by
+      subst hstk
+      intro x hx
+      simp only [List.map_cons, List.mem_cons] at hx
+      rcases hx with rfl | hx
+      · exact old a₀ List.mem_cons_self
+      · exact old x (List.mem_cons_of_mem _ hx)
+    simp only [actsOf, List.mem_cons] at ha'
+    rcases ha' with rfl | ha'
+    · cases hs with
+      | callMem hcs =>
+        cases hcs with
+        | internal _ _ _ _ _ _ _ _ _ _ _ _ hbp _ =>
+          have hle' := (Priv.bindParams_slots hbp).2 sl b hsl |>.elim (fun h => by cases h) (·.2.1)
+          exact .inl ⟨⟨sl, hc, hsl, fun s' h' =>
+            Priv.bindParams_inj hbp b (fun _ h => by cases h) hle' s' sl h' hsl⟩, hrest⟩
+    · exact absurd hsl ((hrest a' ha').1 sl)
+  rotate_right
   · have hrest : ∀ x ∈ stk.map frameAct, FreeOf b x :=
       fun x hx => old x (by subst hstk; simpa [actsOf, frameAct] using hx)
     simp only [actsOf, List.mem_cons] at ha'
@@ -396,6 +431,30 @@ theorem slot_owned_step {log : List Event} {s s' : Cfg.State} {l : Option Event}
         · exact absurd hle (Nat.not_le.mpr (hL x (List.mem_cons_of_mem _ hx) b hx'))
       · exact absurd hsl (old a' (List.mem_cons_of_mem _ ha') sl)
     | allocUB => cases ha'
+
+/-- **A step keeps the result objects' ids below `next` and apart from
+every slot binding**: a result object is an old one, or the one a
+`callMem` allocates, at the old `next`, above every old slot instance and
+below every new one (`Priv.tmps_origin`). -/
+theorem tmps_step {log : List Event} {s s' : Cfg.State} {l : Option Event}
+    (hs : Cfg.Step instrSem gs E log s l s') (hP : Priv.Inv n₀ s)
+    (hB : ∀ a ∈ actsOf s, ∀ b ∈ a.tmps, b < (memOf s).next)
+    (hF : ∀ a ∈ actsOf s, ∀ b ∈ a.tmps, ∀ x ∈ actsOf s, ∀ sl, x.slots sl ≠ some b) :
+    (∀ a ∈ actsOf s', ∀ b ∈ a.tmps, b < (memOf s').next) ∧
+      ∀ a ∈ actsOf s', ∀ b ∈ a.tmps, ∀ x ∈ actsOf s', ∀ sl, x.slots sl ≠ some b := by
+  have hle : ∀ a ∈ actsOf s', (memOf s).next ≤ (memOf s').next := fun a ha =>
+    (Priv.step_next hs).resolve_left fun hr => by rw [(Priv.term_of_not_running hr).1] at ha; cases ha
+  refine ⟨fun a ha b hb => ?_, fun a ha b hb x hx sl hsl => ?_⟩
+  · rcases Priv.tmps_origin hs ha hb with ⟨y, hy, hb'⟩ | ⟨-, h, -⟩
+    · exact Nat.lt_of_lt_of_le (hB y hy b hb') (hle a ha)
+    · exact h
+  · rcases Priv.tmps_origin hs ha hb with ⟨y, hy, hb'⟩ | ⟨h1, -, h3⟩
+    · rcases Priv.slots_step hs hx hsl with ⟨z, hz, -, hzs, -⟩ | ⟨h, -⟩
+      · exact hF y hy b hb' z hz sl hzs
+      · exact Nat.lt_irrefl _ (Nat.lt_of_lt_of_le (hB y hy b hb') h)
+    · rcases h3 x hx sl b hsl with ⟨z, hz, hzs⟩ | h
+      · exact Nat.lt_irrefl _ (Nat.lt_of_lt_of_le (slot_below hP hz hzs) h1)
+      · exact Nat.lt_irrefl _ h
 
 end
 

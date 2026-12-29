@@ -187,6 +187,14 @@ theorem funcOk_params {f : Func} {A : Label → List SlotId} (h : funcOk f A = t
   obtain ⟨p, hp, rfl⟩ := List.mem_map.1 hx
   exact h.1 p hp
 
+/-- A call returning in memory and the end of a full expression keep the
+invariant's annotation and set. -/
+theorem ActDisc.mem {n : Nat} {a : Act} {i : Inst} (hi : i.isMem = true) {body term} (h : ActDisc n a (i :: body) term) :
+    ActDisc n a body term := by
+  obtain ⟨⟨A, hA, D, hD, hi'⟩, h2, h3, h4, h5, h6⟩ := h
+  refine ⟨⟨A, hA, D, ?_, hi'⟩, h2, h3, h4, h5, fun i hi s hs => h6 i (List.mem_cons_of_mem _ hi) s hs⟩
+  cases i <;> simp_all [tailOk, Inst.isMem]
+
 /-- A jump along an edge of the terminator to a block of the function. -/
 theorem ActDisc.take {n : Nat} {a : Act} {term : Term} {e : Edge} (h : ActDisc n a [] term) (he : e ∈ term.edges)
     {blk : Block} (hb : a.fn.block e.target = some blk) (a' : Act) (hf : a'.fn = a.fn) (hs : a'.slots = a.slots)
@@ -320,6 +328,32 @@ theorem disc_step (hok : ∀ g ∈ gs, Cfg.Ok g) (hg : ∀ g ∈ gs, SlotDisc g)
       · exact h.1.op.mono hn
       · exact (h.2 fr hf).mono hn
   | callUB => trivial
+  | @callMem dst f sig n al args body term a stk m l s hc =>
+    have hres : ∀ bt, ActDisc m.next (a.withRes dst bt) body term := fun _ => (h.1.mem rfl).congr rfl rfl rfl
+    cases hc with
+    | internal _ _ _ _ _ _ hf hva _ _ hal _ hbp heb =>
+      have hn := Nat.le_trans (OwnK.alloc_eq hal).next (VerifiedCC.Bridge.LiveOwner.bindParams hbp).1.next
+      refine ⟨start_disc (funcIn_disc hg hf) (funcIn_ok hok hf) hbp
+        (VaEntry.ofNone (T := LeanCFrontend.Target.x86_64_linux) (u := 0) (tys := []) (vs := []) hva) heb _ _, ?_⟩
+      intro fr hf'
+      rcases List.mem_cons.1 hf' with rfl | hf'
+      · exact (hres _).mono hn
+      · exact (h.2 fr hf').mono hn
+    | @external _ _ _ _ _ _ _ _ _ _ _ _ _ blkT _ _ _ _ _ _ _ _ hta _ hec hrs hal hrv hbt =>
+      have hn := ((((((OwnK.toAbiList hta).trans (OwnK.ofGrow ((Bridge.exposeClosure_grow hec).trans
+        (Bridge.revealShared_grow hrs)))).trans (OwnK.alloc_eq hal)).trans
+        (OwnK.ofGrow (Bridge.reveal_grow hrv))).trans
+        (OwnK.update (blk' := { blkT with shared := true }) hbt rfl)).trans (OwnK.ofGrow (Bridge.Grow.pushView _))).next
+      intro fr hf
+      rcases List.mem_cons.1 hf with rfl | hf
+      · exact (hres _).mono hn
+      · exact (h.2 fr hf).mono hn
+    | placeRefused => trivial
+    | placeMemRefused => trivial
+  | callMemUB => trivial
+  | @endFull body term a stk m =>
+    have hn := (OwnK.freeAll m a.tmps).next
+    exact ⟨((h.1.mem rfl).congr rfl rfl rfl).mono hn, stk_mono h.2 hn⟩
   | @alloc ss body term a stk m σ m' bs hal =>
     have hk := VerifiedCC.Bridge.LiveOwner.allocSlots hal
     have hn := hk.1.next
@@ -434,7 +468,7 @@ theorem disc_step (hok : ∀ g ∈ gs, Cfg.Ok g) (hg : ∀ g ∈ gs, SlotDisc g)
   | edgeUB => trivial
   | branchEdgeUB => trivial
   | @retInternal r first a dst body term a' stk m v =>
-    have hn := (OwnK.freeAll m (a.retFrees first)).next
+    have hn := (OwnK.freeAll m (a.retAll first)).next
     have hfr := h.2 _ (List.mem_cons_self ..)
     exact ⟨(ActDisc.setDst hfr dst v).mono hn, stk_mono (fun fr hf => h.2 fr (List.mem_cons_of_mem _ hf)) hn⟩
   | retIndetUB => trivial

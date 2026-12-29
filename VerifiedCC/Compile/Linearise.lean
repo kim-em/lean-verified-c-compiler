@@ -208,8 +208,9 @@ def go : Lc.Stmt → List Ctl → Tail → St → Tail × St
     ((.alloc ss :: tb.1.1, tb.1.2), tb.2)
   | .ret v, _, _, s => (([], .ret v []), s)
   | .trap, _, _, s => (([], .trap), s)
-  -- Not linearised yet (Quake Q5 PR C2-low-2); `Lc.Ok` refuses them.
-  | .callMem .., _, _, s | .endFull, _, _, s => (([], .trap), s)
+  -- Quake Q5 PR C2-low-2a: `Lc.Ok` still refuses them (PR C2-low-2b).
+  | .callMem dst f sig n al args, _, k, s => ((.callMem dst f sig n al args :: k.1, k.2), s)
+  | .endFull, _, k, s => ((.endFull :: k.1, k.2), s)
   | .label l b, env, k, s =>
     let r := go b env k s
     (([], goto l), emit l r.1 r.2)
@@ -324,7 +325,7 @@ theorem dynExitTailP_erase (ss : List SlotId) (p : Option LinePos) (t : TailP) :
   | ([], (.jump _, q)) | ([], (.branch .., q)) | ([], (.trap, q)) => rfl
   | ((.free xs, q) :: rest, t) => rfl
   | ((.op _, q) :: rest, t) | ((.alloc _, q) :: rest, t) | ((.dynAlloc .., q) :: rest, t)
-  | ((.alloca .., q) :: rest, t) => rfl
+  | ((.alloca .., q) :: rest, t) | ((.callMem .., q) :: rest, t) | ((.endFull, q) :: rest, t) => rfl
 
 /-- The positions of a statement's first child `a` and of the rest, from
 the positions `ps` of the node's children. -/
@@ -361,7 +362,8 @@ def goP : Lc.Stmt → List LinePos → List Ctl → TailP → StP → TailP × S
     (tb.1.cons (.alloc ss) ps.head?, tb.2)
   | .ret v, ps, _, _, s => (([], (.ret v [], ps.head?)), s)
   | .trap, ps, _, _, s => (([], (.trap, ps.head?)), s)
-  | .callMem .., ps, _, _, s | .endFull, ps, _, _, s => (([], (.trap, ps.head?)), s)
+  | .callMem dst f sig n al args, ps, _, k, s => (k.cons (.callMem dst f sig n al args) ps.head?, s)
+  | .endFull, ps, _, k, s => (k.cons .endFull ps.head?, s)
   | .label l b, ps, env, k, s =>
     let r := goP b ps.tail env k s
     (([], (goto l, none)), emitP l r.1 r.2)
@@ -439,7 +441,8 @@ theorem goP_erase : ∀ (b : Lc.Stmt) (ps : List LinePos) (env : List Ctl) (k : 
     simp only [goP, go, TailP.erase_cons, (goP_erase _ _ _ _ _).1, (goP_erase _ _ _ _ _).2]
     all_goals constructor <;> first | rfl | trivial
   | .ret _, _, _, _, _ => ⟨rfl, rfl⟩
-  | .trap, _, _, _, _ | .callMem .., _, _, _, _ | .endFull, _, _, _, _ => ⟨rfl, rfl⟩
+  | .trap, _, _, _, _ => ⟨rfl, rfl⟩
+  | .callMem .., _, _, _, _ | .endFull, _, _, _, _ => by simp [goP, go]
   | .label _ b, ps, env, k, s => by
     simp only [goP, go, emitP_st, TailP.erase_mk, List.map_nil, (goP_erase _ _ _ _ _).1, (goP_erase _ _ _ _ _).2]
     all_goals constructor <;> first | rfl | trivial

@@ -65,6 +65,8 @@ theorem mapInst_uses (hk : VarsSub k) {i : Inst} {y : ATemp} (h : y ∈ (mapInst
     · exact .inl (hk _ _ _ h)
     · exact .inr ⟨e, he, hk _ _ _ h⟩
   | alloca x n => exact hk _ _ _ h
+  | callMem dst f sig n al args => exact h
+  | endFull => exact h
 
 theorem mapEdge_uses (hk : VarsSub k) {e : Edge} {y : ATemp} (h : y ∈ (mapEdge k e).uses) : y ∈ e.uses :=
   argVars_map hk h

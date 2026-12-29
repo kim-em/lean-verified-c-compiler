@@ -91,11 +91,15 @@ def Inst.uses : Inst → List ATemp
   | .alloc _ | .free _ => []
   | .dynAlloc _ n dims => exprVars n ++ dims.flatMap exprVars
   | .alloca _ n => exprVars n
+  | .callMem _ f _ _ _ args => calleeVars f ++ args.flatMap fun a => exprVars a.2
+  | .endFull => []
 
 def Inst.defs : Inst → List ATemp
   | .op i => (instrDef i).toList
   | .alloc _ | .free _ | .dynAlloc .. => []
   | .alloca x _ => [⟨.ptr, x⟩]
+  | .callMem dst .. => [⟨.ptr, dst⟩]
+  | .endFull => []
 
 def Edge.uses (e : Edge) : List ATemp := e.args.flatMap fun a => exprVars a.2
 

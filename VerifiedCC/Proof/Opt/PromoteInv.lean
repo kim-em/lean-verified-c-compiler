@@ -166,13 +166,16 @@ where
 /-- **The code is at the point** `p` of a block reachable from the
 entry: for the running activation, the rest of the block from position
 `p.2`, at most its body's length; for a suspended caller, a call with
-its destination at `p.2`, and the rest of the block after it (as
+its destination at `p.2` (or, for a caller with no destination, a
+`callMem`), and the rest of the block after it (as
 `Ssa.ActAt` and `Ssa.CallerAt`). -/
 def CodeAt (x : Code) (p : Ssa.Pt) : Prop :=
   (∃ ls, Path x.act.fn x.act.fn.entry ls p.1) ∧ ∃ blk, x.act.fn.block p.1 = some blk ∧ x.term = blk.term ∧
     match x.dst with
     | none => p.2 ≤ blk.body.length ∧ x.body = blk.body.drop p.2
-    | some d => (∃ f sig args, blk.body[p.2]? = some (.op (.call d f sig args))) ∧ x.body = blk.body.drop (p.2 + 1)
+    | some d => ((∃ f sig args, blk.body[p.2]? = some (.op (.call d f sig args))) ∨
+        d = none ∧ ∃ y f sig n al args, blk.body[p.2]? = some (.callMem y f sig n al args)) ∧
+      x.body = blk.body.drop (p.2 + 1)
 
 /-- Where the analysis's state is read: the point itself for the running
 activation, after the call for a suspended caller (the state its
@@ -227,6 +230,11 @@ structure Inv (En : Nat → Func → Bool) (n₀ : Nat) (S : Cfg.State) (ts : Li
   live_below : ∀ a ∈ actsOf S, ∀ b ∈ a.live, b < (memOf S).next
   slot_owned : ∀ b, n₀ ≤ b → Owned b S → Excl b (actsOf S)
   flow_sound : FlowSound En S ts
+  /-- The result objects' ids (`Act.tmps`, of `Inst.callMem`) are below
+  `next`. -/
+  tmps_below : ∀ a ∈ actsOf S, ∀ b ∈ a.tmps, b < (memOf S).next
+  /-- No slot's instance is a result object. -/
+  tmps_free : ∀ a ∈ actsOf S, ∀ b ∈ a.tmps, ∀ x ∈ actsOf S, ∀ s, x.slots s ≠ some b
 
 /-- `flow_sound`'s claim facts, as a projection. -/
 theorem Inv.claims_hold {En : Nat → Func → Bool} {n₀ : Nat} {S : Cfg.State} {ts : List Trk}
@@ -254,6 +262,7 @@ theorem inv_start {En : Nat → Func → Bool} {gs : List Cfg.Unit} {m₀ : Mem}
     Inv En m₀.next (.wait [] m₀) [] :=
   ⟨Priv.inv_of_start h, fun _ ha => by simp [actsOf] at ha, fun _ ha => by simp [actsOf] at ha,
     fun _ _ hO => by obtain ⟨a, ha, -⟩ := hO; simp [actsOf] at ha,
-    ⟨rfl, fun _ h => by simp [codesOf] at h⟩⟩
+    ⟨rfl, fun _ h => by simp [codesOf] at h⟩, fun _ ha => by simp [actsOf] at ha,
+    fun _ ha => by simp [actsOf] at ha⟩
 
 end VerifiedCC.Proof.Opt.Promote

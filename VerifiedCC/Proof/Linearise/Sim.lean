@@ -215,7 +215,8 @@ theorem bindParams_none {decls dt m ps vs σ m' bs} (h : IR.BindParams decls dt 
 
 theorem LA.act {t₁ : List Cfg.Inst} {t₂ : Cfg.Term} {a : Cfg.Act} {stk : List Cfg.Frame} {m : Mem}
     (h : LA (.run t₁ t₂ a stk m)) : a.live.Nodup ∧ ∀ b ∈ a.live, b < m.next ∧ ULive m b :=
-  ⟨h.1.sublist (List.sublist_append_left _ _), fun b hb => h.2 b (List.mem_append_left _ hb)⟩
+  ⟨h.1.sublist ((List.sublist_append_left _ _).trans (List.sublist_append_left _ _)),
+    fun b hb => h.2 b (List.mem_append_left _ (List.mem_append_left _ hb))⟩
 
 /-! ### Continuations -/
 
@@ -706,7 +707,8 @@ theorem step_ret {X : Lc.State} {lg : List Event} {a : Lc.Act} {stk : List Cfg.F
       cases hf' with
       | internal h1 hds h2 hLR hax h3 htm' =>
         refine Goal.pre_star hst (Goal.step (rel_resume h1 hds h2 hLR hax h3 hs' htm') ?_)
-        show Lc.Step us E _ _ none (.stmt .skip _ _ _ (m.freeAll ((cact a L).retFrees first)))
+        show Lc.Step us E _ _ none (.stmt .skip _ _ _ (m.freeAll ((cact a L).retAll first)))
+        rw [Cfg.Act.retAll_of_tmps (a := cact a L) rfl]
         have e : kk.scopes = kk.scopes ++ a.tmps := by rw [htm, List.append_nil]
         rw [← hf, e]; exact .retInternal hni
   | retIndetUB hv hi =>
@@ -716,12 +718,14 @@ theorem step_ret {X : Lc.State} {lg : List Event} {a : Lc.Act} {stk : List Cfg.F
       cases hf' with
       | internal => exact Goal.pre_star hst (Goal.bad (.retIndetUB hi))
   | retOut hn hv hT hE hrs hsn =>
+    rw [Cfg.Act.retAll_of_tmps (a := cact a L) rfl] at hE
     obtain ⟨kk, mm, hst, -, hA, -⟩ := hX _ hv
     obtain ⟨m₁', hT', hf⟩ := hA (fun _ => none) _ _ (by rwa [C.Mem.withAddrs_none])
     rw [C.Mem.withAddrs_none] at hT'
     refine Goal.pre_star hst (Goal.step (.wait (recordEv_rel hs)) ?_)
     exact .retOut (notInternal hs hn) hT' (by rw [htm, List.append_nil, hf]; exact hE) hrs hsn
   | retOutRefused hn hv hT hE hno =>
+    rw [Cfg.Act.retAll_of_tmps (a := cact a L) rfl] at hE hno
     obtain ⟨kk, mm, hst, -, hA, hB⟩ := hX _ hv
     obtain ⟨m₁', hT', hf⟩ := hA _ _ _ hT
     refine Goal.pre_star hst (Goal.step .refused ?_)

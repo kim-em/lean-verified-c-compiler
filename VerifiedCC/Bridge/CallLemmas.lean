@@ -871,6 +871,7 @@ theorem actRel_adds {ta' : TA} {m' : Mem} {ca : Cfg.Act} {fa : FAct} (h : ActRel
     obtain ⟨blk, hb, -⟩ := h.live_obj hl
     rw [hk b blk hb] at hb'; rw [← Option.some.inj hb']
     exact h.vaTy vf hvf b hl hr blk hb
+  tmps := h.tmps
 
 theorem VaOutAt.adds {m' : Mem} (hk : Adds m m') {ca : Cfg.Act} {fa : FAct} :
     ∀ {fstk : List FFrame}, VaOutAt m ca fa fstk → VaOutAt m' ca fa fstk

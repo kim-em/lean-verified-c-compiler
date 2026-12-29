@@ -49,7 +49,7 @@ does `alloca` name one. `FuncOk.slots` asks each of them to be declared,
 statically or dynamically (`Func.slotIds`, `Func.dynIds`), and
 `FuncOk.allocs` an `alloc`'s to be static. -/
 def Inst.slots : Inst → List SlotId
-  | .op _ | .dynAlloc .. | .alloca .. => []
+  | .op _ | .dynAlloc .. | .alloca .. | .callMem .. | .endFull => []
   | .alloc ss => ss
   | .free ss => ss
 
@@ -199,7 +199,7 @@ def instDeclOk (slots dyns : Std.HashSet SlotId) : Inst → Bool
   | .alloc ss => ss.all fun s => slots.contains s && !dyns.contains s
   | .free ss => ss.all fun s => slots.contains s || dyns.contains s
   | .dynAlloc s _ _ => dyns.contains s
-  | .op _ | .alloca .. => true
+  | .op _ | .alloca .. | .callMem .. | .endFull => true
 
 /-- The function checker. Labels and slots are tested for repetition and
 membership with hash sets, and edges' targets are looked up in an index,
@@ -238,6 +238,8 @@ theorem instDeclOk_iff (f : Func) (i : Inst) :
   cases i with
   | op _ => simp [instDeclOk, Inst.slots, Inst.allocSlots, Inst.dynSlots]
   | alloca => simp [instDeclOk, Inst.slots, Inst.allocSlots, Inst.dynSlots]
+  | callMem => simp [instDeclOk, Inst.slots, Inst.allocSlots, Inst.dynSlots]
+  | endFull => simp [instDeclOk, Inst.slots, Inst.allocSlots, Inst.dynSlots]
   | dynAlloc s n dims => simp [instDeclOk, Inst.slots, Inst.allocSlots, Inst.dynSlots, Std.HashSet.contains_ofList]
   | alloc ss =>
     simp only [instDeclOk, Inst.slots, Inst.allocSlots, Inst.dynSlots, List.all_eq_true, Bool.and_eq_true,

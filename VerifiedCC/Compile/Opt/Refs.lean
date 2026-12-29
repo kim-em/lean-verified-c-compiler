@@ -86,6 +86,9 @@ def instRefs (fn : SymRef) : Inst → List RefKey
   | .free ss => ss.map (.slot fn)
   | .dynAlloc s n dims => .slot fn s :: (exprRefs fn n ++ dims.flatMap (exprRefs fn))
   | .alloca _ n => exprRefs fn n
+  | .callMem _ (.direct f) sig _ _ args => .call (some f) sig :: args.flatMap fun a => exprRefs fn a.2
+  | .callMem _ (.indirect p) sig _ _ args => .call none sig :: exprRefs fn p ++ args.flatMap fun a => exprRefs fn a.2
+  | .endFull => []
 
 /-- The references of an edge's arguments. -/
 def edgeRefs (fn : SymRef) (e : Edge) : List RefKey := e.args.flatMap fun a => exprRefs fn a.2

@@ -98,6 +98,12 @@ def TailOK (S D : List SlotId) (n : Nat) (t : Tail) : Prop :=
 theorem instOK_op {S D : List SlotId} (i : Instr) : InstOK S D (.op i) := by
   simp [InstOK, Cfg.Inst.slots, Cfg.Inst.allocSlots, Cfg.Inst.dynSlots]
 
+theorem instOK_callMem {S D : List SlotId} {dst f sig n al args} : InstOK S D (.callMem dst f sig n al args) := by
+  simp [InstOK, Cfg.Inst.slots, Cfg.Inst.allocSlots, Cfg.Inst.dynSlots]
+
+theorem instOK_endFull {S D : List SlotId} : InstOK S D .endFull := by
+  simp [InstOK, Cfg.Inst.slots, Cfg.Inst.allocSlots, Cfg.Inst.dynSlots]
+
 theorem instOK_alloc {S D ss} (h : ∀ s ∈ ss, s ∈ S) : InstOK S D (.alloc ss) :=
   ⟨fun s hs => .inl (h s hs), h, by simp [Cfg.Inst.dynSlots]⟩
 
@@ -339,7 +345,7 @@ theorem dynExitTail_ok {S n ss} {t : Tail} (hs : ∀ x ∈ ss, x ∈ D) (h : Tai
       · exact (h.2.1 _ (List.mem_cons_self ..)).1 x hx
     · exact h.2.1 i (List.mem_cons_of_mem _ hi)
   | ([], .jump _), h | ([], .branch ..), h | ([], .trap), h | (.op _ :: _, _), h | (.alloc _ :: _, _), h
-  | (.dynAlloc .. :: _, _), h | (.alloca .. :: _, _), h =>
+  | (.dynAlloc .. :: _, _), h | (.alloca .. :: _, _), h | (.callMem .. :: _, _), h | (.endFull :: _, _), h =>
     exact TailOK.cons (instOK_free fun x hx => .inr (hs x hx)) h
 
 /-- The builder's invariant is preserved by compiling a statement, and
@@ -417,9 +423,10 @@ theorem go_spec {S : List SlotId} {N : Nat} : ∀ (s : Lc.Stmt) {P : List Label}
     exact ⟨hi₁, TailOK.cons (instOK_alloc hs.1) hk₁, hn₁⟩
   | .ret v, _, _, _, _, hi, _, _, _, _, _, _ =>
     ⟨hi, ⟨by simp [go, Cfg.Term.edges], by simp [go], by simp [go]⟩, Nat.le_refl _⟩
-  | .trap, _, _, _, _, hi, _, _, _, _, _, _ | .callMem .., _, _, _, _, hi, _, _, _, _, _, _
-  | .endFull, _, _, _, _, hi, _, _, _, _, _, _ =>
+  | .trap, _, _, _, _, hi, _, _, _, _, _, _ =>
     ⟨hi, ⟨by simp [go, Cfg.Term.edges], by simp [go], by simp [go]⟩, Nat.le_refl _⟩
+  | .callMem .., _, _, _, _, hi, hk, _, _, _, _, _ => ⟨hi, TailOK.cons instOK_callMem hk, Nat.le_refl _⟩
+  | .endFull, _, _, _, _, hi, hk, _, _, _, _, _ => ⟨hi, TailOK.cons instOK_endFull hk, Nat.le_refl _⟩
   | .label l b, P, env, k, st, hi, hk, he, hs, hg, hN, hd | .case l _ _ b, P, env, k, st, hi, hk, he, hs, hg, hN, hd
   | .dflt l b, P, env, k, st, hi, hk, he, hs, hg, hN, hd => by
     have hl : l < st.next := (hi.pending l (by simp [Lc.Stmt.labels])).1

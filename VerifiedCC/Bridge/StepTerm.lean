@@ -95,7 +95,7 @@ theorem take_sim {ta : TA} {fa fa' : FAct} {term : Term} {fstk : List FFrame} {f
     obtain ⟨-, -, hgeo, hown, hfn, hcode, hmap, hheap, hcalls, hroom, hva⟩ := hI
     exact {
       reach := hreach
-      rel := ⟨rfl, rfl, hM, hsr, ⟨ha.unit, ha.fn, ha.frame, hρ, ha.slots, ha.live, ha.liveNodup, ha.slotLive, ha.va, ha.slotTy, ha.vaTy⟩, hst, hfi⟩
+      rel := ⟨rfl, rfl, hM, hsr, ⟨ha.unit, ha.fn, ha.frame, hρ, ha.slots, ha.live, ha.liveNodup, ha.slotLive, ha.va, ha.slotTy, ha.vaTy, ha.tmps⟩, hst, hfi⟩
       geo := ⟨⟨hgeo.1.sp, hgeo.1.base16, hgeo.1.lo, hgeo.1.caller, hgeo.1.hi⟩, hgeo.2⟩
       own := hown
       fn := hfn
@@ -294,7 +294,7 @@ theorem actRel_setDst {ta : TA} {m : Mem} {a : Cfg.Act} {fa : FAct} (h : ActRel 
   cases dst with
   | none =>
     have : fa.temps = temps := by simpa [setDst] using hset
-    subst this; exact ⟨h.unit, h.fn, h.frame, h.temps, h.slots, h.live, h.liveNodup, h.slotLive, h.va, h.slotTy, h.vaTy⟩
+    subst this; exact ⟨h.unit, h.fn, h.frame, h.temps, h.slots, h.live, h.liveNodup, h.slotLive, h.va, h.slotTy, h.vaTy, h.tmps⟩
   | some x =>
     obtain ⟨t, x⟩ := x
     rcases hres with rfl | ⟨t', y, rfl, hr⟩
@@ -304,7 +304,7 @@ theorem actRel_setDst {ta : TA} {m : Mem} {a : Cfg.Act} {fa : FAct} (h : ActRel 
       · rename_i heq
         subst heq
         cases hset
-        exact ⟨h.unit, h.fn, h.frame, TempsRel.set h.temps x hr, h.slots, h.live, h.liveNodup, h.slotLive, h.va, h.slotTy, h.vaTy⟩
+        exact ⟨h.unit, h.fn, h.frame, TempsRel.set h.temps x hr, h.slots, h.live, h.liveNodup, h.slotLive, h.va, h.slotTy, h.vaTy, h.tmps⟩
       · cases hset
 
 /-- The value returned to the environment: the source can make the ABI
@@ -450,7 +450,8 @@ theorem retInternal_goal (hlo : FL.stackLo % 16 = 0) {ta : TA} {fa : FAct} {r : 
       by_cases hind : val.Indet
       · exact .inl (silentBad_one (cstep (Step.retIndetUB (R := instrSem) hv hind)) trivial)
       · have hs : Step instrSem gs E log (.run [] (.ret r []) a (.internal dst rest term a' :: stk') m) none
-            (.run rest term (a'.setDst dst val) stk' (m.freeAll a.live)) := Step.retInternal (R := instrSem) hv hind
+            (.run rest term (a'.setDst dst val) stk' (m.freeAll a.live)) := by
+          rw [← Act.retFrees_nil, ← Act.retAll_of_tmps ha.tmps]; exact Step.retInternal (R := instrSem) hv hind
         obtain ⟨hgf, hgn⟩ := hI.geo
         obtain ⟨hM', hsr', hsk₁, hfi', hown', hfn', -⟩ :=
           ret_free hM hsr ha (.internal hac hsk') hfi hI.own hI.fn (fun _ h1 h2 => run_frame_held hgf hgn h1 h2)
@@ -548,7 +549,7 @@ theorem retOut_goal (hlo : FL.stackLo % 16 = 0) {ta : TA} {fa : FAct} {r : Optio
       have he₃ := hg₃.memExt ta
       have hs : Step instrSem gs E log (.run [] (.ret r []) a stk m) (some (.retOut (res.map FVal.abi) sn))
           (.wait (Cfg.recordEv stk (.retOut (res.map FVal.abi) (C.Snapshot.restrict sn m₄.sharedMask))) m₄.recordRet) :=
-        Step.retOut (R := instrSem) hni' hv hab₁ hexp hrs hsnC
+        Step.retOut (R := instrSem) hni' hv hab₁ (by rw [Act.retAll_of_tmps ha.tmps, Act.retFrees_nil]; exact hexp) hrs hsnC
       refine .inr ⟨_, ?_, plus1 hs⟩
       exact .inr (.inr ⟨ta, {
         reach := reach_step hI.reach hs

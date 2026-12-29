@@ -83,7 +83,7 @@ theorem op_next (hG : Good) {i : Instr} {rest : List Inst} {ρ' ρs' : Temps}
     RunAt { a' with temps := ρ' } (rwBody (cf a.fn).N (σAt a.fn l (done ++ [Inst.op i]))
       ((cf a.fn).baseOf l + (done ++ [Inst.op i]).length) rest) term' { a with temps := ρs' } rest term l b
       (done ++ [Inst.op i]) := by
-  refine ⟨⟨h.same.unit, h.same.slots, h.same.live, h.same.fn, h.same.ok, h.same.va⟩, h.blk,
+  refine ⟨⟨h.same.unit, h.same.slots, h.same.live, h.same.fn, h.same.ok, h.same.va, h.same.tmps⟩, h.blk,
     by rw [h.ebody, List.append_assoc]; rfl, h.eterm, rfl, h.cterm, ?_⟩
   intro x hx
   simp only
@@ -116,7 +116,7 @@ theorem alloca_next (hG : Good) {x : Temp .ptr} {n : Expr .size} {rest : List In
       (rwBody (cf a.fn).N (σAt a.fn l (done ++ [Inst.alloca x n])) ((cf a.fn).baseOf l + (done ++ [Inst.alloca x n]).length)
         rest) term'
       { a with temps := a.temps.set ⟨.ptr, x⟩ v, live := L } rest term l b (done ++ [Inst.alloca x n]) := by
-  refine ⟨⟨h.same.unit, h.same.slots, hL, h.same.fn, h.same.ok, h.same.va⟩, h.blk,
+  refine ⟨⟨h.same.unit, h.same.slots, hL, h.same.fn, h.same.ok, h.same.va, h.same.tmps⟩, h.blk,
     by rw [h.ebody, List.append_assoc]; rfl, h.eterm, rfl, h.cterm, ?_⟩
   intro y hy
   simp only
@@ -135,6 +135,58 @@ theorem alloca_next (hG : Good) {x : Temp .ptr} {n : Expr .size} {rest : List In
   · have hnd : y ∉ (Inst.alloca x n).defs := by simp [Inst.defs, hxy]
     rw [get_updEnv_ne hnd, set_ne hxy, set_ne (verT_ne hby hbx hxy)]
     exact h.temps y (mem_liveBefore_cons.mpr (.inr ⟨hy, hnd⟩))
+
+/-- **After a call returning in memory**, the relation holds one
+instruction further: both destinations receive the result object's
+address, and both activations add it to their result objects. -/
+theorem callMem_next (hG : Good) {x : Temp .ptr} {g : Callee} {sig : Sig} {n al : Nat} {args : List AExpr}
+    {rest : List Inst} (bt : C.BlockId)
+    (h : RunAt a' body' term' a (.callMem x g sig n al args :: rest) term l b done) :
+    RunAt (a'.withRes (renT (dRen (cf a.fn).N ((cf a.fn).baseOf l + done.length)) x) bt)
+      (rwBody (cf a.fn).N (σAt a.fn l (done ++ [Inst.callMem x g sig n al args]))
+        ((cf a.fn).baseOf l + (done ++ [Inst.callMem x g sig n al args]).length) rest) term'
+      (a.withRes x bt) rest term l b (done ++ [Inst.callMem x g sig n al args]) := by
+  refine ⟨⟨h.same.unit, h.same.slots, h.same.live, h.same.fn, h.same.ok, h.same.va,
+    by simp only [Act.withRes]; rw [h.same.tmps]⟩, h.blk,
+    by rw [h.ebody, List.append_assoc]; rfl, h.eterm, rfl, h.cterm, ?_⟩
+  intro y hy
+  simp only [Act.withRes]
+  rw [σAt_snoc]
+  have hby : y.2.idx < (cf a.fn).N :=
+    (hG a.fn h.same.ok).bound y (live_vars (done := done ++ [Inst.callMem x g sig n al args]) h.blk
+      (by rw [h.ebody]; simp) h.eterm y hy)
+  have hbx : (⟨.ptr, x⟩ : ATemp).2.idx < (cf a.fn).N :=
+    (hG a.fn h.same.ok).bound _ (def_vars h.blk h.ebody _ List.mem_cons_self _ (by simp [Inst.defs]))
+  have hd : (⟨.ptr, renT (dRen (cf a.fn).N ((cf a.fn).baseOf l + done.length)) x⟩ : ATemp) =
+      verT (cf a.fn).N ⟨.ptr, x⟩
+        ((updEnv (σAt a.fn l done) ((cf a.fn).baseOf l + done.length) (.callMem x g sig n al args)).get ⟨.ptr, x⟩) := by
+    simp only [renT, dRen, verT, updEnv, get_insert_self]
+  rw [hd]
+  by_cases hxy : y = ⟨.ptr, x⟩
+  · subst hxy; simp only [set_eq]
+  · have hnd : y ∉ (Inst.callMem x g sig n al args).defs := by simp [Inst.defs, hxy]
+    rw [get_updEnv_ne hnd, set_ne hxy, set_ne (verT_ne hby hbx hxy)]
+    exact h.temps y (mem_liveBefore_cons.mpr (.inr ⟨hy, hnd⟩))
+
+/-- **After the end of a full expression**, the relation holds one
+instruction further, both activations' result objects freed. -/
+theorem endFull_next {rest : List Inst} (h : RunAt a' body' term' a (.endFull :: rest) term l b done) :
+    RunAt { a' with tmps := [] } (rwBody (cf a.fn).N (σAt a.fn l (done ++ [Inst.endFull]))
+      ((cf a.fn).baseOf l + (done ++ [Inst.endFull]).length) rest) term'
+      { a with tmps := [] } rest term l b (done ++ [Inst.endFull]) := by
+  refine ⟨⟨h.same.unit, h.same.slots, h.same.live, h.same.fn, h.same.ok, h.same.va, rfl⟩, h.blk,
+    by rw [h.ebody, List.append_assoc]; rfl, h.eterm, rfl, h.cterm, ?_⟩
+  intro x hx
+  simp only
+  rw [σAt_snoc]
+  have hnd : x ∉ (Inst.endFull).defs := by simp [Inst.defs]
+  rw [get_updEnv_ne hnd]
+  exact h.temps x (mem_liveBefore_cons.mpr (.inr ⟨hx, hnd⟩))
+
+/-- Running activations, as suspended ones of a call with no destination. -/
+theorem toSusp (h : RunAt a' body' term' a body term l b done) :
+    SuspAt a' none body' term' a none body term l b done :=
+  ⟨h.same, h.blk, h.ebody, h.eterm, (fun _ e => by cases e), rfl, h.cbody, h.cterm, fun x hx _ => h.temps x hx⟩
 
 /-- **A call suspends related activations.** -/
 theorem susp {dst : Option ATemp} {g : Callee} {sig : Sig} {args : List AExpr} {rest : List Inst}
@@ -164,12 +216,14 @@ theorem SuspAt.resume (hG : Good) {a' a : Act} {dst' dst : Option ATemp} {body' 
     (h : SuspAt a' dst' body' term' a dst body term l b done) (v : C.Val) :
     RunAt (a'.setDst dst' v) body' term' (a.setDst dst v) body term l b done := by
   have hs : ∀ (a : Act) (d : Option ATemp), (a.setDst d v).fn = a.fn ∧ (a.setDst d v).unit = a.unit ∧
-      (a.setDst d v).slots = a.slots ∧ (a.setDst d v).live = a.live ∧ (a.setDst d v).va = a.va := by
-    intro a d; cases d <;> exact ⟨rfl, rfl, rfl, rfl, rfl⟩
-  obtain ⟨f1, u1, s1, l1, v1⟩ := hs a' dst'
-  obtain ⟨f2, u2, s2, l2, v2⟩ := hs a dst
+      (a.setDst d v).slots = a.slots ∧ (a.setDst d v).live = a.live ∧ (a.setDst d v).va = a.va ∧
+      (a.setDst d v).tmps = a.tmps := by
+    intro a d; cases d <;> exact ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
+  obtain ⟨f1, u1, s1, l1, v1, t1⟩ := hs a' dst'
+  obtain ⟨f2, u2, s2, l2, v2, t2⟩ := hs a dst
   refine ⟨⟨by rw [u1, u2, h.same.unit], by rw [s1, s2, h.same.slots], by rw [l1, l2, h.same.live],
-    by rw [f1, f2, h.same.fn], by rw [f2]; exact h.same.ok, by rw [v1, v2, h.same.va]⟩, f2 ▸ h.blk, h.ebody, h.eterm,
+    by rw [f1, f2, h.same.fn], by rw [f2]; exact h.same.ok, by rw [v1, v2, h.same.va], by rw [t1, t2, h.same.tmps]⟩,
+    f2 ▸ h.blk, h.ebody, h.eterm,
     by rw [f2]; exact h.cbody, by rw [f2]; exact h.cterm, ?_⟩
   intro x hx
   rw [f2] at hx ⊢
@@ -338,7 +392,7 @@ theorem RunAt.enter (hG : Good) {a' a : Act} {term' term : Term} {l : Label} {b 
       (rwBlock (cf a.fn) e.target cb).body (rwBlock (cf a.fn) e.target cb).term
       (a.enter cb vs) cb.body cb.term e.target cb [] := by
   have hc := hG a.fn h.same.ok
-  refine ⟨⟨h.same.unit, h.same.slots, h.same.live, h.same.fn, h.same.ok, h.same.va⟩, hcb, rfl, rfl, rfl, rfl, ?_⟩
+  refine ⟨⟨h.same.unit, h.same.slots, h.same.live, h.same.fn, h.same.ok, h.same.va, h.same.tmps⟩, hcb, rfl, rfl, rfl, rfl, ?_⟩
   intro x hx
   simp only [Act.enter]
   have hxin := liveIn_fix hcb x hx

@@ -147,6 +147,28 @@ theorem sv_step {gs : List Cfg.Unit} {E : EnvSpec} {s s' : Cfg.State × List Eve
       · exact h.1.mono hn
       · exact (h.2 fr hf).mono hn
   | callUB => trivial
+  | callMem hc =>
+    cases hc with
+    | @internal _ _ _ _ u _ fn _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hal _ hbp _ =>
+      have hn := Nat.le_trans (OwnK.alloc_eq hal).next (bindParams hbp).1.next
+      refine ⟨actOK_slots (start_ok hbp u fn _) rfl, ?_⟩
+      intro fr hf
+      rcases List.mem_cons.1 hf with rfl | hf
+      · exact actOK_slots (h.1.mono hn) rfl
+      · exact (h.2 fr hf).mono hn
+    | placeRefused | placeMemRefused => trivial
+    | @external _ _ _ _ _ _ _ _ _ _ _ _ _ blkT _ _ _ _ _ _ _ _ hta _ hec hrs hal hrv hbt =>
+      have hn := ((((((OwnK.toAbiList hta).trans (OwnK.ofGrow ((Bridge.exposeClosure_grow hec).trans
+        (Bridge.revealShared_grow hrs)))).trans (OwnK.alloc_eq hal)).trans (OwnK.ofGrow (Bridge.reveal_grow hrv))).trans
+        (OwnK.update (blk' := { blkT with shared := true }) hbt rfl)).trans (OwnK.ofGrow (Bridge.Grow.pushView _))).next
+      intro fr hf
+      rcases List.mem_cons.1 hf with rfl | hf
+      · exact actOK_slots (h.1.mono hn) rfl
+      · exact (h.2 fr hf).mono hn
+  | callMemUB => trivial
+  | @endFull body term a stk m =>
+    have hn := (OwnK.freeAll m a.tmps).next
+    exact ⟨actOK_slots (h.1.mono hn) rfl, stk_mono h.2 hn⟩
   | alloc hal =>
     have hn := (allocSlots hal).1.next
     exact ⟨allocSlots_ok hal h.1.1 h.1.2, stk_mono h.2 hn⟩
@@ -172,7 +194,7 @@ theorem sv_step {gs : List Cfg.Unit} {E : EnvSpec} {s s' : Cfg.State × List Eve
   | edgeUB => trivial
   | branchEdgeUB => trivial
   | @retInternal r first a dst body term a' stk m v =>
-    have hn := (OwnK.freeAll m (a.retFrees first)).next
+    have hn := (OwnK.freeAll m (a.retAll first)).next
     refine ⟨actOK_slots ((h.2 _ (List.mem_cons_self ..)).mono hn) (setDst_slots ..), ?_⟩
     exact stk_mono (fun fr hf => h.2 fr (List.mem_cons_of_mem _ hf)) hn
   | retIndetUB => trivial

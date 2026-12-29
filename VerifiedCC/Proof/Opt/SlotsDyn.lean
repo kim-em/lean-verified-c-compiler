@@ -72,6 +72,8 @@ theorem instStep_keep {S S₁ : List SlotId} {i : Inst} (hi : i.isDyn = false �
     | free ss => exact absurd rfl (hi.2 ss)
     | dynAlloc => simp [Inst.isDyn] at hi
     | alloca => simp [Inst.isDyn] at hi
+    | callMem => cases h; rfl
+    | endFull => cases h; rfl
   · cases h
 
 theorem instStep_alloca {S S₁ : List SlotId} {x} {n}
@@ -294,6 +296,25 @@ theorem dyn_step (hok : ∀ g ∈ gs, Cfg.Ok g) (hd : ∀ g ∈ gs, g.DynOk) {s 
       · exact h.1.keep (nd _)
       · exact h.2 fr hf
   | callUB => trivial
+  | @callMem dst f sig n al args body term a stk m l s hc =>
+    have hk : ∀ bt, ActDyn (a.withRes dst bt) body term := fun _ =>
+      (h.1.keep ⟨rfl, fun _ h => by cases h⟩).congr rfl rfl rfl
+    cases hc with
+    | internal _ _ _ _ _ _ hf _ _ _ _ _ hbp heb =>
+      refine ⟨start_dyn (funcIn_ok hok hf) (funcIn_dynOk hd hf) hbp heb _ _ none _, ?_⟩
+      intro fr hf'
+      rcases List.mem_cons.1 hf' with rfl | hf'
+      · exact hk _
+      · exact h.2 fr hf'
+    | external =>
+      intro fr hf
+      rcases List.mem_cons.1 hf with rfl | hf
+      · exact hk _
+      · exact h.2 fr hf
+    | placeRefused => trivial
+    | placeMemRefused => trivial
+  | callMemUB => trivial
+  | endFull => exact ⟨(h.1.keep ⟨rfl, fun _ h => by cases h⟩).congr rfl rfl rfl, h.2⟩
   | @alloc ss body term a stk m σ m' bs hal =>
     obtain ⟨hge, -, hsl⟩ := allocSlots_fresh hal
     obtain ⟨-, h2, -, -, -, h6⟩ := hD.1

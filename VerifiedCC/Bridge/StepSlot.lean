@@ -105,7 +105,7 @@ theorem opSim (hwf : FL.WF gs) (hok : ProgOk gs) : OpSim gs E FL m₀ := by
             (.run body term { a with temps := ρ' } stk m') := Step.op (R := instrSem) hi hv hs'
         refine .inr ⟨_, .inr (.inr ⟨ta, ?_⟩), plus1 hstep⟩
         refine ⟨reach_step hreach hstep,
-          ⟨rfl, rfl, hI', hsr.ext hext, ⟨h0.unit, h0.fn, h0.frame, hρ', h0.slots, h0.live, h0.liveNodup, h0.slotLive, h0.va, h0.slotTy, h0.vaTy⟩,
+          ⟨rfl, rfl, hI', hsr.ext hext, ⟨h0.unit, h0.fn, h0.frame, hρ', h0.slots, h0.live, h0.liveNodup, h0.slotLive, h0.va, h0.slotTy, h0.vaTy, h0.tmps⟩,
             hs.keeps hext hk, hfi.keeps hk⟩, ⟨⟨hgeo.1.1, hgeo.1.2, hgeo.1.3, hgeo.1.4, hgeo.1.5⟩, hgeo.2⟩, hown.keeps hk, hfn.keeps hk, ?_, ?_, hheap.keeps hk,
           by show activeCalls _ = _; simp only [Option.toList, List.append_nil]; exact hcalls, hroom,
           ⟨VaOutAt.ext hext hva.1, VaOutStk.ext hext hva.2⟩⟩
@@ -145,7 +145,7 @@ theorem opSim (hwf : FL.WF gs) (hok : ProgOk gs) : OpSim gs E FL m₀ := by
           Step.atomVol (R := instrSem) hs'.isAtomic hs'.atomVolEv hs'
         refine .inr ⟨_, .inr (.inr ⟨ta, ?_⟩), plus1 hstep⟩
         refine ⟨reach_step hreach hstep,
-          ⟨rfl, rfl, hI', hsr.ext hext, ⟨h0.unit, h0.fn, h0.frame, hρ', h0.slots, h0.live, h0.liveNodup, h0.slotLive, h0.va, h0.slotTy, h0.vaTy⟩,
+          ⟨rfl, rfl, hI', hsr.ext hext, ⟨h0.unit, h0.fn, h0.frame, hρ', h0.slots, h0.live, h0.liveNodup, h0.slotLive, h0.va, h0.slotTy, h0.vaTy, h0.tmps⟩,
             TermStep.StackRel.recordEv (hs.keeps hext hk) _, hfi.keeps hk⟩, ⟨⟨hgeo.1.1, hgeo.1.2, hgeo.1.3, hgeo.1.4, hgeo.1.5⟩, hgeo.2⟩, (by have h := hown.keeps hk; simp only [liveOf, memOf, TermStep.stkLive_recordEv]; exact h), hfn.keeps hk, ?_, ?_,
           hheap.keeps hk, by show activeCalls _ = _; simp only [Option.toList]; rw [activeCalls_snoc, hs'.next_eq]; exact hcalls,
           hroom, ⟨VaOutAt.ext hext hva.1, VaOutStk.recordEv _ (VaOutStk.ext hext hva.2)⟩⟩
@@ -184,7 +184,7 @@ theorem opSim (hwf : FL.WF gs) (hok : ProgOk gs) : OpSim gs E FL m₀ := by
             (.run body term { a with temps := ρ' } (recordEv stk ev) m') := Step.vol (R := instrSem) hv hs'.volEv hs'
         refine .inr ⟨_, .inr (.inr ⟨ta, ?_⟩), plus1 hstep⟩
         refine ⟨reach_step hreach hstep,
-          ⟨rfl, rfl, hI', hsr.ext hext, ⟨h0.unit, h0.fn, h0.frame, hρ', h0.slots, h0.live, h0.liveNodup, h0.slotLive, h0.va, h0.slotTy, h0.vaTy⟩,
+          ⟨rfl, rfl, hI', hsr.ext hext, ⟨h0.unit, h0.fn, h0.frame, hρ', h0.slots, h0.live, h0.liveNodup, h0.slotLive, h0.va, h0.slotTy, h0.vaTy, h0.tmps⟩,
             TermStep.StackRel.recordEv (hs.keeps hext hk) _, hfi.keeps hk⟩, ⟨⟨hgeo.1.1, hgeo.1.2, hgeo.1.3, hgeo.1.4, hgeo.1.5⟩, hgeo.2⟩, (by have h := hown.keeps hk; simp only [liveOf, memOf, TermStep.stkLive_recordEv]; exact h), hfn.keeps hk, ?_, ?_,
           hheap.keeps hk, by show activeCalls _ = _; simp only [Option.toList]; rw [activeCalls_snoc, hs'.next_eq]; exact hcalls,
           hroom, ⟨VaOutAt.ext hext hva.1, VaOutStk.recordEv _ (VaOutStk.ext hext hva.2)⟩⟩
@@ -261,7 +261,8 @@ theorem SlotStep.freeSim {ta : TA} {fa : FAct} {ss : List SlotId} {body : List I
           rw [hsame b h2] at hblk; exact ha.slotTy b h1 s d blk hsb hd hblk
         vaTy := fun vf hvf b hb hb' blk hblk => by
           obtain ⟨h1, h2⟩ := (hmemL b).1 hb
-          rw [hsame b h2] at hblk; exact ha.vaTy vf hvf b h1 hb' blk hblk }
+          rw [hsame b h2] at hblk; exact ha.vaTy vf hvf b h1 hb' blk hblk
+        tmps := ha.tmps }
     have hs' : StackRel FL ta (m.freeAll (a.instances ss)) stk fstk :=
       hs.preserve hext (NoRevive.freeAll _ _) fun b hb => hsame b fun hi => live_disjoint ha hs hf hn hMI.pos (hinst b hi) (instances_notVa ha hi) hb
     have hown' : StackOwn FL ta (m.freeAll (a.instances ss))
@@ -504,7 +505,8 @@ theorem SlotStep.allocSim {ta : TA} {fa : FAct} {ss : List SlotId} {body : List 
           obtain ⟨-, blkR, blkO, -, -, hR, -, -, -, -, hO, -, -, -, -, -, hRl, hOl, -, -⟩ := ha.va vf hvf
           rcases hb' with rfl | rfl
           · rw [hold _ (hlt _ _ hR)] at hblk; exact ha.vaTy vf hvf _ hRl (.inl rfl) blk hblk
-          · rw [hold _ (hlt _ _ hO)] at hblk; exact ha.vaTy vf hvf _ hOl (.inr rfl) blk hblk }
+          · rw [hold _ (hlt _ _ hO)] at hblk; exact ha.vaTy vf hvf _ hOl (.inr rfl) blk hblk
+        tmps := ha.tmps }
     have hs' : StackRel FL ta' m' stk fstk := hs.preserve hext
         (fun b blk hb => ⟨blk, by rw [hold b (hlt b blk hb)]; exact hb, id⟩) fun b hb => by
       obtain ⟨-, blk, -, hblk, -⟩ := stkLive_above hs hn b hb

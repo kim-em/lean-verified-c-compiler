@@ -518,12 +518,15 @@ def InstGood (p : Ast.Program) : Cfg.Inst → Prop
   | .alloc _ | .free _ => True
   | .dynAlloc _ n dims => ESyms (SymGood p (C.usedSyms p)) n ∧ ∀ e ∈ dims, ESyms (SymGood p (C.usedSyms p)) e
   | .alloca _ n => ESyms (SymGood p (C.usedSyms p)) n
+  | .callMem _ f sig _ _ args =>
+    ISyms (SymGood p (C.usedSyms p)) (.call none f sig args) ∧ CallK p (C.usedSyms p) (.call none f sig args)
+  | .endFull => True
 
 theorem InstGood.of_every {i : Cfg.Inst} (h : Linearise.InstEvery (BI p) i) : InstGood p i := by
   cases i with
   | op i => exact h
   | alloc _ | free _ => trivial
-  | dynAlloc _ _ _ | alloca _ _ => exact h.elim
+  | dynAlloc _ _ _ | alloca _ _ | callMem _ _ _ _ _ _ | endFull => exact h.elim
 
 /-- What every block of the middle end's output satisfies. -/
 def BlockGood (p : Ast.Program) (ret : Option Sty) (b : Cfg.Block) : Prop :=
@@ -581,6 +584,10 @@ theorem instGood_rwInst (N : Nat) (σ : Env) (n : Nat) {i : Cfg.Inst} (h : InstG
     obtain ⟨y, hy, rfl⟩ := List.mem_map.1 hx
     exact (esyms_renE _ y).2 (h.2 y hy)
   | alloca _ e => exact (esyms_renE _ e).2 h
+  | callMem _ f sig _ _ args =>
+    exact ⟨(isyms_renI (uRen N σ) (dRen N n) (.call none f sig args)).2 h.1,
+      callK_renI (uRen N σ) (dRen N n) h.2⟩
+  | endFull => trivial
 
 /-- SSA renaming keeps `InstEvery` (which excludes the dynamic
 allocations), for callers that need it rather than `InstGood`. -/
@@ -591,7 +598,7 @@ theorem instEvery_rwInst (N : Nat) (σ : Env) (n : Nat) {i : Cfg.Inst} (h : Line
     obtain ⟨⟨hs, hc⟩, hk⟩ := h
     exact ⟨⟨(isyms_renI _ _ i).2 hs, callK_renI _ _ hc⟩, by rw [Proof.Ssa.sigOk_renI]; exact hk⟩
   | alloc _ | free _ => trivial
-  | dynAlloc _ _ _ | alloca _ _ => exact h.elim
+  | dynAlloc _ _ _ | alloca _ _ | callMem _ _ _ _ _ _ | endFull => exact h.elim
 
 theorem argsGood_rwEdge (N : Nat) (phi : IR.Label → List ATemp) (σ : Env) {e : Cfg.Edge}
     (h : ArgsGood p e.args) : ArgsGood p (rwEdge N phi σ e).args := by
@@ -765,6 +772,26 @@ theorem refs_of_inst (fn : SymRef) {i : Cfg.Inst} (h : InstGood p i) :
       · obtain ⟨e, he, hk⟩ := List.mem_flatMap.1 hk
         exact (esyms_iff_refs fn e).1 (h.2 e he) k hk
   | alloca _ n => exact (esyms_iff_refs fn n).1 h
+  | callMem _ f sig _ _ args =>
+    obtain ⟨hs, hc⟩ := h
+    cases f with
+    | indirect q =>
+      have hq := (esyms_iff_refs fn q).1 hs.1
+      have ha := (args_iff_refs fn args).1 hs.2
+      intro k hk
+      simp only [instRefs, List.mem_cons, List.mem_append] at hk
+      rcases hk with (rfl | hk) | hk
+      · exact hc
+      · exact hq k hk
+      · exact ha k hk
+    | direct g =>
+      have ha := (args_iff_refs fn args).1 hs.2
+      intro k hk
+      simp only [instRefs, List.mem_cons] at hk
+      rcases hk with rfl | hk
+      · exact hc
+      · exact ha k hk
+  | endFull => intro k hk; simp [instRefs] at hk
 
 theorem inst_of_refs (fn : SymRef) {i : Cfg.Inst} (hr : ∀ k ∈ instRefs fn i, KeyGood p k)
     (hc : Bridge.CallTyped i) : InstGood p i := by
@@ -776,6 +803,21 @@ theorem inst_of_refs (fn : SymRef) {i : Cfg.Inst} (hr : ∀ k ∈ instRefs fn i,
       fun e he => (esyms_iff_refs fn e).2 fun k hk =>
         hr k (List.mem_cons_of_mem _ (List.mem_append_right _ (List.mem_flatMap.2 ⟨e, he, hk⟩)))⟩
   | alloca _ n => exact (esyms_iff_refs fn n).2 hr
+  | callMem _ f sig _ _ args =>
+    cases f with
+    | indirect q =>
+      have hk : IndKey p.enums sig := hr (.call none sig) (by simp [instRefs])
+      have hq := (esyms_iff_refs fn q).2 fun k hk => hr k (by
+        simp only [instRefs, List.mem_cons, List.mem_append]; exact .inl (.inr hk))
+      have ha := (args_iff_refs fn args).2 fun k hk => hr k (by
+        simp only [instRefs, List.mem_cons, List.mem_append]; exact .inr hk)
+      exact ⟨⟨hq, ha⟩, hk⟩
+    | direct g =>
+      have hk : CallKey p (C.usedSyms p) g sig := hr (.call (some g) sig) (by simp [instRefs])
+      obtain ⟨s, ln, -, -, -, rfl, hl, hu, -⟩ := hk
+      have ha := (args_iff_refs fn args).2 fun k hk => hr k (by simp only [instRefs]; exact List.mem_cons_of_mem _ hk)
+      exact ⟨⟨.inl ⟨s, ln, rfl, hl, hu⟩, ha⟩, hr (.call (some _) sig) (by simp [instRefs])⟩
+  | endFull => trivial
 
 theorem refs_of_term (fn : SymRef) {ret : Option Sty} {t : Cfg.Term} (h : TermGood p ret t) :
     ∀ k ∈ termRefs fn t, KeyGood p k := by
@@ -906,7 +948,7 @@ theorem selInst_good {i : Cfg.Inst} (h : InstGood p i) (k : Nat) :
     ∀ x ∈ (selInst opt va i k).1, MGood p (C.usedSyms p) x := by
   cases i with
   | op i => exact selInstr_good h k
-  | alloc _ | free _ | dynAlloc _ _ _ | alloca _ _ => intro x hx; exact nomatch hx
+  | alloc _ | free _ | dynAlloc _ _ _ | alloca _ _ | callMem _ _ _ _ _ _ | endFull => intro x hx; exact nomatch hx
 
 /-- An edge without arguments: no code. -/
 theorem selEdge_nil (T : Rules.ETiler) {e : Cfg.Edge} (h : e.args = []) (k : Nat) : (selEdge T e k).1 = [] := by

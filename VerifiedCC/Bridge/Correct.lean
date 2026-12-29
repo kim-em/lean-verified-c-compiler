@@ -100,13 +100,15 @@ theorem frameMem_refl (lo hi : Nat) (m : FMem) : FrameMem lo hi m m := fun _ => 
 unless it is at a dynamic allocation of milestone 9 (a `dynAlloc` or
 `alloca`; interim, until milestone 9's PR 4b). -/
 theorem run_progress (a : FAct) (body : List Inst) (term : Term) (stk : List FFrame) (f : FMem)
-    (hd : a.fn.dyns = []) (hins : ∀ i rest, body = i :: rest → i.isDyn = false) :
+    (hd : a.fn.dyns = []) (hins : ∀ i rest, body = i :: rest → i.isDyn = false ∧ i.isMem = false) :
     ∃ l t', FStep gs FL (.run a body term stk f) l t' := by
   match body with
   | .alloc _ :: _ => exact ⟨_, _, .alloc⟩
   | .free _ :: _ => exact ⟨_, _, .free (by simp [FAct.dynOf, FAct.isDynSlot, hd])⟩
-  | .dynAlloc .. :: _ => exact absurd (hins _ _ rfl) (by simp [Inst.isDyn])
-  | .alloca .. :: _ => exact absurd (hins _ _ rfl) (by simp [Inst.isDyn])
+  | .dynAlloc .. :: _ => exact absurd (hins _ _ rfl).1 (by simp [Inst.isDyn])
+  | .alloca .. :: _ => exact absurd (hins _ _ rfl).1 (by simp [Inst.isDyn])
+  | .callMem .. :: _ => exact absurd (hins _ _ rfl).2 (by simp [Inst.isMem])
+  | .endFull :: _ => exact absurd (hins _ _ rfl).2 (by simp [Inst.isMem])
   | .op (.call dst g sig args) :: rest =>
     by_cases h : ∃ l s, FCallStep gs FL a dst g sig args rest term stk f l s
     · obtain ⟨l, s, h⟩ := h; exact ⟨_, _, .call h⟩

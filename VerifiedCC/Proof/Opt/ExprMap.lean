@@ -320,7 +320,7 @@ theorem funcOk_map {f : Func} (h : FuncOk f) : FuncOk (mapFunc k f) where
 theorem callTyped_map (i : Inst) : Bridge.CallTyped (mapInst k i) ↔ Bridge.CallTyped i := by
   cases i with
   | op i => cases i <;> simp [mapInst, mapInstr, Bridge.CallTyped, mapArgs_fst]
-  | alloc | free | dynAlloc | alloca => exact Iff.rfl
+  | alloc | free | dynAlloc | alloca | callMem | endFull => exact Iff.rfl
 
 theorem retTyped_map (f : Func) (t : Term) : Bridge.RetTyped (mapFunc k f) (mapTerm k t) ↔ Bridge.RetTyped f t := by
   rcases t with _ | _ | ⟨v, _⟩ | _
@@ -338,6 +338,8 @@ theorem tailOk_map (A : Label → List SlotId) (t : Term) :
   | D, .alloc _ :: body => by simp only [List.map_cons, mapInst, tailOk, tailOk_map A t _ body]
   | D, .free _ :: body => by simp only [List.map_cons, mapInst, tailOk]; exact tailOk_map A t _ body
   | D, .dynAlloc .. :: body | D, .alloca .. :: body => by
+    simp only [List.map_cons, mapInst, tailOk]; exact tailOk_map A t D body
+  | D, .callMem .. :: body | D, .endFull :: body => by
     simp only [List.map_cons, mapInst, tailOk]; exact tailOk_map A t D body
 
 theorem slotFuncOk_map (f : Func) (A : Label → List SlotId) : Compile.Opt.funcOk (mapFunc k f) A = Compile.Opt.funcOk f A := by
@@ -361,6 +363,7 @@ theorem instRefs_map (hk : ∀ fn t (e : Expr t), exprRefs fn (k t e) = exprRefs
   | alloc => rfl
   | free => rfl
   | dynAlloc | alloca => simp [mapInst, instRefs, hk, List.flatMap_map]
+  | callMem | endFull => rfl
 
 theorem termRefs_map (hk : ∀ fn t (e : Expr t), exprRefs fn (k t e) = exprRefs fn e) (fn : SymRef) (t : Term) :
     termRefs fn (mapTerm k t) = termRefs fn t := by
@@ -614,6 +617,63 @@ theorem RwOk.callStep_iff {log : List C.Event} {a : Act} {dst f sig args body te
   · rintro ⟨l, s, h⟩
     exact ⟨l, _, hK.callStep_fwd h⟩
 
+/-- A call whose result is returned in memory: `mapInst` leaves it as it
+is, and it reads the same callee and arguments in the output. -/
+theorem RwOk.callMemStep_fwd {log : List C.Event} {a : Act} {dst f sig n al args body term stk m l s}
+    (h : CallMemStep instrSem gs log a dst f sig n al args body term stk m l s) :
+    CallMemStep instrSem gs' log (rwAct K a) dst f sig n al args
+      (body.map (mapInst (K a.unit a.fn))) (mapTerm (K a.unit a.fn) term) (stk.map (rwFrame K)) m l (rwState K s) := by
+  cases h with
+  | @internal p vs b blk u sym fn m₀ bt σ m' bs eb hp hv hn hb ha hkd hf hva hs hi hal hc hbp he =>
+    refine CallMemStep.internal (u := u) (fn := mapFunc (K u fn) fn) (eb := mapBlock (K u fn) eb)
+      (by rw [hK.ctx]; exact hp) (by rw [hK.ctx]; exact hv) hn hb ha hkd
+      (by rw [hK.funcIn, hf]; rfl) hva hs hi hal hc ((bindParams_map _).mpr hbp) (by rw [mapFunc_entry, block_map, he]; rfl)
+  | external hp hv hn hb ha hkd hsig habi hl hx hrs hal hrv hbt =>
+    exact CallMemStep.external (by rw [hK.ctx]; exact hp) (by rw [hK.ctx]; exact hv) hn hb ha hkd
+      (by rw [hK.decls]; exact hsig) habi hl hx hrs hal hrv hbt
+  | placeRefused hp hv hn hb ha hkd hsig hsa habi hl hx hno =>
+    exact CallMemStep.placeRefused (by rw [hK.ctx]; exact hp) (by rw [hK.ctx]; exact hv) hn hb ha hkd
+      (by rw [hK.decls]; exact hsig) hsa habi hl hx hno
+  | placeMemRefused hp hv hn hb ha hkd hsig habi hl hx hrs hal hno =>
+    exact CallMemStep.placeMemRefused (by rw [hK.ctx]; exact hp) (by rw [hK.ctx]; exact hv) hn hb ha hkd
+      (by rw [hK.decls]; exact hsig) habi hl hx hrs hal hno
+
+theorem RwOk.callMemStep_back {log : List C.Event} {a : Act} {dst f sig n al args body term stk m l s'}
+    (h : CallMemStep instrSem gs' log (rwAct K a) dst f sig n al args
+      (body.map (mapInst (K a.unit a.fn))) (mapTerm (K a.unit a.fn) term) (stk.map (rwFrame K)) m l s') :
+    ∃ s, CallMemStep instrSem gs log a dst f sig n al args body term stk m l s ∧ s' = rwState K s := by
+  cases h with
+  | internal hp hv hn hb ha hkd hf hva hs hi hal hc hbp he =>
+    rw [hK.ctx] at hp hv
+    rw [hK.funcIn] at hf
+    obtain ⟨fn, hf', rfl⟩ := Option.map_eq_some_iff.mp hf
+    rw [mapFunc_entry, block_map] at he
+    obtain ⟨eb, he', rfl⟩ := Option.map_eq_some_iff.mp he
+    exact ⟨_, .internal hp hv hn hb ha hkd hf' hva hs hi hal hc ((bindParams_map _).mp hbp) he', rfl⟩
+  | external hp hv hn hb ha hkd hsig habi hl hx hrs hal hrv hbt =>
+    rw [hK.ctx] at hp hv
+    rw [hK.decls] at hsig
+    exact ⟨_, .external hp hv hn hb ha hkd hsig habi hl hx hrs hal hrv hbt, rfl⟩
+  | placeRefused hp hv hn hb ha hkd hsig hsa habi hl hx hno =>
+    rw [hK.ctx] at hp hv
+    rw [hK.decls] at hsig
+    exact ⟨_, .placeRefused hp hv hn hb ha hkd hsig hsa habi hl hx hno, rfl⟩
+  | placeMemRefused hp hv hn hb ha hkd hsig habi hl hx hrs hal hno =>
+    rw [hK.ctx] at hp hv
+    rw [hK.decls] at hsig
+    exact ⟨_, .placeMemRefused hp hv hn hb ha hkd hsig habi hl hx hrs hal hno, rfl⟩
+
+theorem RwOk.callMemStep_iff {log : List C.Event} {a : Act} {dst f sig n al args body term stk m} :
+    (∃ l s', CallMemStep instrSem gs' log (rwAct K a) dst f sig n al args
+      (body.map (mapInst (K a.unit a.fn))) (mapTerm (K a.unit a.fn) term) (stk.map (rwFrame K)) m l s') ↔
+    ∃ l s, CallMemStep instrSem gs log a dst f sig n al args body term stk m l s := by
+  constructor
+  · rintro ⟨l, s', h⟩
+    obtain ⟨s, h, -⟩ := hK.callMemStep_back h
+    exact ⟨l, s, h⟩
+  · rintro ⟨l, s, h⟩
+    exact ⟨l, _, hK.callMemStep_fwd h⟩
+
 theorem RwOk.envViolation {E : C.EnvSpec} {log : List C.Event} {stk : List Frame} {m : C.Mem} {ev : C.Event} :
     EnvViolation gs' E log (stk.map (rwFrame K)) m ev ↔ EnvViolation gs E log stk m ev := by
   cases ev with
@@ -663,6 +723,9 @@ theorem RwOk.step_fwd {E : C.EnvSpec} {log : List C.Event} {s : State} {l : Opti
       hn ⟨ev, ρ', m', (volEv_map _ _ _).mp he, (hK.vexec _ _ _ _ _ _).mp hx⟩
   | call hc => exact .call (hK.callStep_fwd hc)
   | callUB hn => exact .callUB fun ⟨l, s, hc⟩ => hn ((hK.callStep_iff).mp ⟨l, s, hc⟩)
+  | callMem hc => exact .callMem (hK.callMemStep_fwd hc)
+  | callMemUB hn => exact .callMemUB fun ⟨l, s, hc⟩ => hn ((hK.callMemStep_iff).mp ⟨l, s, hc⟩)
+  | endFull => exact .endFull
   | alloc hA => exact .alloc ((allocSlots_map _).mpr hA)
   | allocUB hs hn => exact .allocUB hs fun ⟨σ, m', bs, hA⟩ => hn ⟨σ, m', bs, (allocSlots_map _).mp hA⟩
   | free => exact .free
@@ -847,6 +910,17 @@ theorem RwOk.step_back {E : C.EnvSpec} {log : List C.Event} {s : State} {l : Opt
         cases h with
         | alloca h1 h2 => rw [hK.evalE] at h1; exact ⟨_, .alloca h1 h2, rfl⟩
         | allocaUB h1 => rw [hK.evalE] at h1; exact ⟨_, .allocaUB h1, rfl⟩
+      | callMem dst f sig n al args =>
+        simp only [rwState, List.map_cons, mapInst] at h
+        cases h with
+        | callMem hc =>
+          obtain ⟨s, hs, rfl⟩ := hK.callMemStep_back hc
+          exact ⟨_, .callMem hs, rfl⟩
+        | callMemUB hn => exact ⟨_, .callMemUB fun hc => hn (hK.callMemStep_iff.mpr hc), rfl⟩
+      | endFull =>
+        simp only [rwState, List.map_cons, mapInst] at h
+        cases h with
+        | endFull => exact ⟨_, .endFull, rfl⟩
   | wait stk m =>
     simp only [rwState] at h
     generalize hS : List.map (rwFrame K) stk = S at h

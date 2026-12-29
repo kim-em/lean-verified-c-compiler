@@ -490,6 +490,7 @@ theorem actRel_env {ta ta' : TA} {m m' : Mem} {a : Cfg.Act} {fa : FAct} (h : Act
   vaTy vf hvf b hb hv blk' hb' := by
     obtain ⟨blk, hblk, -⟩ := h.live_obj hb
     rw [hp.ty b blk blk' hblk hb']; exact h.vaTy vf hvf b hb hv blk hblk
+  tmps := h.tmps
 
 theorem stackRel_env {ta ta' : TA} {m m' : Mem} (he : MemExt ta ta' m m') (hp : Persist m m') :
     ∀ {stk fstk}, StackRel FL ta m stk fstk →
@@ -873,6 +874,7 @@ theorem actRel {ta ta' : TA} {m m' : Mem} {a : Cfg.Act} {fa : FAct} (hk : Kept m
   vaTy vf hvf b hb hv blk' hb' := by
     obtain ⟨blk, hblk, -⟩ := h.live_obj hb
     rw [hk.ty b blk blk' hblk hb']; exact h.vaTy vf hvf b hb hv blk hblk
+  tmps := h.tmps
 
 theorem stackRel {ta ta' : TA} {m m' : Mem} (hk : Kept m m') (he : MemExt ta ta' m m') :
     ∀ {stk fstk}, StackRel FL ta m stk fstk → StackRel FL ta' m' stk fstk
@@ -1539,7 +1541,7 @@ theorem wrong_case (hwf : FL.WF gs) (hlu : LiveNotEnv gs E m₀) (hn : FuncSymsU
 theorem actRel_temps {ta : TA} {m : Mem} {a : Cfg.Act} {fa : FAct} (h : ActRel FL ta m a fa) {ρ : Cfg.Temps}
     {env : FTemps} (ht : TempsRel ta m ρ env) (H : Heap) :
     ActRel FL ta m { a with temps := ρ } { fa with temps := env, heap := H } :=
-  ⟨h.unit, h.fn, h.frame, ht, h.slots, h.live, h.liveNodup, h.slotLive, h.va, h.slotTy, h.vaTy⟩
+  ⟨h.unit, h.fn, h.frame, ht, h.slots, h.live, h.liveNodup, h.slotLive, h.va, h.slotTy, h.vaTy, h.tmps⟩
 
 theorem setDst_eq (a : Cfg.Act) (dst : Option ATemp) (v : Val) :
     a.setDst dst v = { a with temps := (a.setDst dst v).temps } := by
@@ -1819,7 +1821,7 @@ theorem callIn_case (hwf : FL.WF gs) (hab : FL.prof.addrBound ≤ Mem.addrBound)
     have hdyn : fn.dyns = [] := (hok.static u fn (findByAddr_spec hfind).1).1
     refine ⟨rfl, rfl, ⟨hfr, hflwf⟩, ((hvr.ext he₃).start fn.resParam hty),
       fun g b h => by simpa [FAct.slotAddr, FAct.isDynSlot, hdyn] using hσ₃ g b h, fun b hb => ?_, hnd, fun s b hsb => ?_, ?_,
-      ?_, ?_⟩
+      ?_, ?_, rfl⟩
     · obtain ⟨s, -, hσs, d, blk', o, hd, hb', hal, hk, -, hsz, -, -⟩ := hns b hb
       exact .inl ⟨s, d, blk', hσs, hd, hb', hal, by unfold Block.isObject; rw [hk], hsz⟩
     · rcases hσo s b hsb with h | hb

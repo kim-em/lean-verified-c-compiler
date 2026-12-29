@@ -69,6 +69,10 @@ theorem get_updEnv_ne {σ : Env} {n : Nat} {i : Inst} {y : ATemp} (h : y ∉ i.d
   | alloca x e =>
     simp only [Inst.defs] at h
     exact get_insert_ne (fun e => h (by subst e; simp))
+  | callMem x _ _ _ _ _ =>
+    simp only [Inst.defs] at h
+    exact get_insert_ne (fun e => h (by subst e; simp))
+  | endFull => rfl
 
 /-! ### The units -/
 
@@ -133,6 +137,8 @@ structure Same (a' a : Act) : Prop where
   fn : a'.fn = func a.fn
   ok : ok a.fn = true
   va : a'.va = a.va
+  /-- The result objects (`Act.tmps`), which a return frees. -/
+  tmps : a'.tmps = a.tmps
 
 /-- Related activations interpret types with the same tables. -/
 theorem Same.tables {a' a : Act} (h : Same a' a) : a'.fn.tables = a.fn.tables := by rw [h.fn]; rfl

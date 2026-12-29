@@ -417,6 +417,11 @@ structure Act where
   temps : Temps
   /-- A variadic activation's areas and initial offsets (`Lc.Act.va`). -/
   va : Option C.VaFrame := none
+  /-- The result objects of the calls of `Inst.callMem` (Quake Q5 PR
+  C2-low-2a) since the last `Inst.endFull`, oldest first, as `Lc.Act.tmps`:
+  the next `endFull` frees them, or else the activation's return, after
+  its slot instances (`Act.retAll`). -/
+  tmps : List BlockId := []
 
 def Act.ctx (gs : List Unit) (a : Act) : Ctx := { sym := resolve gs a.unit, slot := a.slots, va := a.va }
 
@@ -640,6 +645,83 @@ inductive CallStep (log : List Event) (a : Act) (dst : Option ATemp) (f : Callee
         m₁.ExposeClosure vs m₂ ∧ m₂.RevealShared m₃) →
       CallStep log a dst f sig args body term stk m none .refused
 
+/-- The ABI type the environment's result for an `Inst.callMem` call is
+read at: INTEGER bits of 64 (psABI §3.2.3), read as an integer, which
+changes no memory; the caller discards them and reads the result from
+its object (as `Lc.memRetTy`). -/
+def memRetTy : AbiTy := ⟨.int .b64 false, false⟩
+
+/-- The activation of the caller of an `Inst.callMem` call whose result
+object is the block `bt`: `dst` holds its address, and the activation
+keeps it until the next `Inst.endFull` or its return (`Act.tmps`). -/
+def Act.withRes (a : Act) (dst : Temp .ptr) (bt : BlockId) : Act :=
+  { a with temps := a.temps.set ⟨.ptr, dst⟩ (.ptr (.blk bt 0 .whole)), tmps := a.tmps ++ [bt] }
+
+/-- A call `f(args)` whose result is returned in memory (`Inst.callMem`;
+Quake Q5 PR C2-low-2a), from activation `a` whose block continues with
+`body` and `term`. As `CallStep`, but the call allocates the result
+object, `n` bytes at `al` of no declared type (`.untyped`), after the
+callee and the arguments, and passes its address first. -/
+inductive CallMemStep (log : List Event) (a : Act) (dst : Temp .ptr) (f : Callee) (sig : Sig) (n al : Nat)
+    (args : List AExpr) (body : List Inst) (term : Term) (stk : List Frame) (m : Mem) : Option Event → State → Prop
+  /-- A call of a function defined by one of the units: the result
+  object is allocated in a memory that has a placement
+  (`Mem.Consistent`; otherwise no step applies and the call is
+  `Step.callMemUB`), then the callee is entered with the object's
+  address passed first and the arguments after it, bound by `Act.start`
+  (the address goes to the temp entry parameter `Func.resParam` when the
+  callee has one; `Func.slotArgs`). The callee is not variadic and has
+  the call's signature; its return value, if any, is discarded. -/
+  | internal {p vs b blk u sym fn m₀ bt σ m' bs eb} : calleeVal R (a.ctx gs) a.temps f = some (.ptr p) →
+      evalList R (a.ctx gs) a.temps args = some vs →
+      (∃ s, m.norm p = .blk b 0 s) → m.blocks b = some blk → blk.alive → blk.kind = .function (some u) sym →
+      funcIn gs u sym = some fn → fn.va = none → fn.sig = sig → (∀ v ∈ vs, ¬ v.Indet) →
+      m.alloc n al .untyped (.object true) .unit false = (m₀, bt) → (∃ pl, Mem.Consistent m₀ pl) →
+      BindParams fn u (fun _ => none) m₀ fn.params (fn.slotArgs (.ptr (.blk bt 0 .whole) :: vs)) σ m' bs →
+      fn.block fn.entry = some eb →
+      CallMemStep log a dst f sig n al args body term stk m none
+        (.run eb.body eb.term (Act.start u fn σ bs (.ptr (.blk bt 0 .whole) :: vs))
+          (.internal none body term (a.withRes dst bt) :: stk) m')
+  /-- A call of a function of the environment: the arguments are prepared
+  as `CallStep.external` prepares them, then the result object is
+  allocated, placed (`Mem.Reveal`) and shared, never exposed, and its
+  address passed first as INTEGER bits. -/
+  | external {p vs b blk sym m₁ abis m₂ m₃ m₃' bt m₄ a₀ blkT w} : calleeVal R (a.ctx gs) a.temps f = some (.ptr p) →
+      evalList R (a.ctx gs) a.temps args = some vs →
+      (∃ s, m.norm p = .blk b 0 s) → m.blocks b = some blk → blk.alive → blk.kind = .function none sym →
+      Lc.ExtSigOK (gs.map (·.decls)) sym sig →
+      ToAbiList m ((args.map (·.1)).zip vs) m₁ abis → abis.length = vs.length →
+      m₁.ExposeClosure vs m₂ → m₂.RevealShared m₃ →
+      m₃.alloc n al .untyped (.object true) .unit false = (m₃', bt) →
+      m₃'.Reveal bt m₄ a₀ → m₄.blocks bt = some blkT →
+      CallMemStep log a dst f sig n al args body term stk m (some (.extCall sym (.mk 64 (BitVec.ofNat 64 a₀) :: abis) w))
+        (.wait (.pending sym (.mk 64 (BitVec.ofNat 64 a₀) :: abis) [] (some memRetTy) none body term (a.withRes dst bt) :: stk)
+          (m₄.update bt { blkT with shared := true }).pushView)
+  /-- The refusal for want of a placement of the arguments, as
+  `CallStep.placeRefused`. -/
+  | placeRefused {p vs b blk sym f' m₁ abis m₂} : calleeVal R (a.ctx gs) a.temps f = some (.ptr p) →
+      evalList R (a.ctx gs) a.temps args = some vs →
+      (∃ s, m.norm p = .blk b 0 s) → m.blocks b = some blk → blk.alive → blk.kind = .function none sym →
+      Lc.ExtSigOK (gs.map (·.decls)) sym sig →
+      m.ShapeAddrs f' →
+      ToAbiList (m.withAddrs f') ((args.map (·.1)).zip vs) m₁ abis → abis.length = vs.length →
+      m₁.ExposeClosure vs m₂ →
+      (¬ ∃ m₁ abis m₂ m₃, ToAbiList m ((args.map (·.1)).zip vs) m₁ abis ∧ abis.length = vs.length ∧
+        m₁.ExposeClosure vs m₂ ∧ m₂.RevealShared m₃) →
+      CallMemStep log a dst f sig n al args body term stk m none .refused
+  /-- The refusal for want of a placement of the result object: the
+  arguments are prepared, and no `Mem.Reveal` gives the fresh object an
+  address. -/
+  | placeMemRefused {p vs b blk sym m₁ abis m₂ m₃ m₃' bt} : calleeVal R (a.ctx gs) a.temps f = some (.ptr p) →
+      evalList R (a.ctx gs) a.temps args = some vs →
+      (∃ s, m.norm p = .blk b 0 s) → m.blocks b = some blk → blk.alive → blk.kind = .function none sym →
+      Lc.ExtSigOK (gs.map (·.decls)) sym sig →
+      ToAbiList m ((args.map (·.1)).zip vs) m₁ abis → abis.length = vs.length →
+      m₁.ExposeClosure vs m₂ → m₂.RevealShared m₃ →
+      m₃.alloc n al .untyped (.object true) .unit false = (m₃', bt) →
+      (¬ ∃ m₄ a₀, m₃'.Reveal bt m₄ a₀) →
+      CallMemStep log a dst f sig n al args body term stk m none .refused
+
 /-- The function at address `fa` the environment may call: a live
 function block of the units revealed at `fa`, shared with the
 environment, of a function that is not variadic (as `C.CallInTarget`). -/
@@ -712,6 +794,19 @@ def Act.retFrees (a : Act) (first : List SlotId) : List BlockId :=
 
 @[simp] theorem Act.retFrees_nil (a : Act) : a.retFrees [] = a.live := rfl
 
+/-- The blocks a return with `first` frees, in order: the live blocks in
+`Act.retFrees` order, then the result objects of `Inst.callMem` that no
+`Inst.endFull` freed (`Act.tmps`), as `Lc`'s returns free the scopes'
+blocks, then `Lc.Act.tmps`. -/
+def Act.retAll (a : Act) (first : List SlotId) : List BlockId :=
+  a.retFrees first ++ a.tmps
+
+/-- With no result object (`Act.tmps` empty), a return frees the live
+blocks in `Act.retFrees` order alone. -/
+theorem Act.retAll_of_tmps {a : Act} (h : a.tmps = []) (first : List SlotId) :
+    a.retAll first = a.retFrees first := by
+  simp [Act.retAll, h]
+
 /-- Take edge `e` from activation `a`: the target block, and the
 activation entering it. -/
 def Take (a : Act) (e : Edge) (blk : Block) (a' : Act) : Prop :=
@@ -763,6 +858,21 @@ inductive Step : State → Option Event → State → Prop
   restriction). -/
   | callUB {dst f sig args body term a stk m} : (¬ ∃ l s, CallStep R gs log a dst f sig args body term stk m l s) →
       Step (.run (.op (.call dst f sig args) :: body) term a stk m) none .wrong
+  /-- A call whose result is returned in memory (`CallMemStep`; Quake Q5
+  PR C2-low-2a). -/
+  | callMem {dst f sig n al args body term a stk m l s} :
+      CallMemStep R gs log a dst f sig n al args body term stk m l s →
+      Step (.run (.callMem dst f sig n al args :: body) term a stk m) l s
+  /-- A call whose result is returned in memory that cannot be made is
+  undefined, as `callUB`. -/
+  | callMemUB {dst f sig n al args body term a stk m} :
+      (¬ ∃ l s, CallMemStep R gs log a dst f sig n al args body term stk m l s) →
+      Step (.run (.callMem dst f sig n al args :: body) term a stk m) none .wrong
+  /-- The end of a full expression: the result objects of the
+  `callMem`s since the last `endFull` (`Act.tmps`) die, oldest first, as
+  `Lc.Step.endFull`. -/
+  | endFull {body term a stk m} : Step (.run (.endFull :: body) term a stk m) none
+      (.run body term { a with tmps := [] } stk (m.freeAll a.tmps))
   /-- New instances of a scope's slots (C11 6.2.4p6). -/
   | alloc {ss body term a stk m σ m' bs} : AllocSlots a.fn a.unit a.slots m ss σ m' bs →
       Step (.run (.alloc ss :: body) term a stk m) none
@@ -839,12 +949,13 @@ inductive Step : State → Option Event → State → Prop
       C.truth m v = some b → evalList R (a.ctx gs) a.temps (if b then t else f).args = none →
       Step (.run [] (.branch c t f) a stk m) none .wrong
   -- Returns.
-  /-- Returning into a caller of the units: the activation's slot
-  instances die (those of `first` first, `Act.retFrees`), and the value
-  goes to the caller's destination. -/
+  /-- Returning into a caller of the units: the activation's live blocks
+  die in `Act.retFrees` order (the instances of `first` first), then its
+  result objects no `endFull` freed (`Act.retAll`), and the value goes
+  to the caller's destination. -/
   | retInternal {r first a dst body term a' stk m v} : retVal R gs a r = some v → ¬ v.Indet →
       Step (.run [] (.ret r first) a (.internal dst body term a' :: stk) m) none
-        (.run body term (a'.setDst dst v) stk (m.freeAll (a.retFrees first)))
+        (.run body term (a'.setDst dst v) stk (m.freeAll (a.retAll first)))
   /-- Returning an indeterminate value into the units is undefined
   (explicit restriction, as in the C semantics). -/
   | retIndetUB {r first a dst body term a' stk m v} : retVal R gs a r = some v → v.Indet →
@@ -855,9 +966,9 @@ inductive Step : State → Option Event → State → Prop
   an ABI value), then they die, and what the environment can reach is
   shared; the event carries the memory at the
   return (`C.Mem.SnapOK`, as in the C semantics). The instances die in
-  `Act.retFrees`'s order. -/
+  `Act.retFrees`'s order, then the result objects (`Act.retAll`). -/
   | retOut {r first a stk m v m₁ x m₃ m₄ s} : (∀ dst body term a' stk', stk ≠ .internal dst body term a' :: stk') →
-      retVal R gs a r = some v → RetPrep a.fn.resBytes a.fn.sig.ret m v m₁ x → (m₁.freeAll (a.retFrees first)).ExposeClosure [v] m₃ →
+      retVal R gs a r = some v → RetPrep a.fn.resBytes a.fn.sig.ret m v m₁ x → (m₁.freeAll (a.retAll first)).ExposeClosure [v] m₃ →
       m₃.RevealShared m₄ → m₄.SnapOK s →
       Step (.run [] (.ret r first) a stk m) (some (.retOut x s)) (.wait (recordEv stk (.retOut x (C.Snapshot.restrict s m₄.sharedMask))) m₄.recordRet)
   /-- `C.Step.retOutRefused`: the preparation and the closure hold with
@@ -865,8 +976,8 @@ inductive Step : State → Option Event → State → Prop
   closure and the resolution of the shared bytes do not at `m`. -/
   | retOutRefused {r first a stk m v f m₁ x m₃} : (∀ dst body term a' stk', stk ≠ .internal dst body term a' :: stk') →
       retVal R gs a r = some v → RetPrep a.fn.resBytes a.fn.sig.ret (m.withAddrs f) v m₁ x →
-      (m₁.freeAll (a.retFrees first)).ExposeClosure [v] m₃ →
-      (¬ ∃ m₁ x m₃ m₄, RetPrep a.fn.resBytes a.fn.sig.ret m v m₁ x ∧ (m₁.freeAll (a.retFrees first)).ExposeClosure [v] m₃ ∧
+      (m₁.freeAll (a.retAll first)).ExposeClosure [v] m₃ →
+      (¬ ∃ m₁ x m₃ m₄, RetPrep a.fn.resBytes a.fn.sig.ret m v m₁ x ∧ (m₁.freeAll (a.retAll first)).ExposeClosure [v] m₃ ∧
         m₃.RevealShared m₄) → Step (.run [] (.ret r first) a stk m) none .refused
   /-- Returning a value with no preparation to the environment at any
   choice of addresses (`Mem.withAddrs`; an indeterminate value, for

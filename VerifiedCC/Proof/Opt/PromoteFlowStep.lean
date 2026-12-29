@@ -79,12 +79,13 @@ activations alike:
   (`certT`); an unrewritten record's temporaries are unconstrained;
 * a call pushes a record for the callee, running the rewrite as the pass
   chose (`En`), its parameter candidates' temporaries as the prologue
-  sets them (`EntryP`);
+  sets them (`EntryP`), the caller's keeping its flag and candidate
+  temporaries (`PromAgree`; a `callMem`'s caller gains its destination);
 * an edge, a return into a caller of the units (rewritten or not) and an
   external call's return keep the surviving record's flag and candidate
   temporaries (`PromAgree`; the others may change);
 * a return out drops the returning activation's record, an external
-  call keeps it (its caller's, pending);
+  call keeps its flag and candidate temporaries (its caller's, pending);
 * a callback (waiting to running, same stack) pushes a fresh record with
   the pass's flag, as a call does; idle and the environment's other steps keep the
   records; a terminal state has none. -/
@@ -93,10 +94,10 @@ def TrkTemps (En : Nat → Func → Bool) (gs : List Cfg.Unit) : Cfg.State → L
     if stk'.length = stk.length then
       tr' = tr ∧ t'.rw = t.rw ∧ (t.rw = true → ∀ c ∈ (selection a.fn).cands,
         t'.temps (pT a.fn c) = certT a.fn (selection a.fn).claims c (a.ctx gs) a.temps t.temps ins)
-    else tr' = t :: tr ∧ t'.rw = En a'.unit a'.fn ∧ EntryP m' a' t'
+    else (∃ t₀, tr' = t₀ :: tr ∧ PromAgree a.fn t t₀) ∧ t'.rw = En a'.unit a'.fn ∧ EntryP m' a' t'
   | .run [] (.ret ..) _ _ _, _ :: t :: tr, .run _ _ a' _ _, t' :: tr' => tr' = tr ∧ PromAgree a'.fn t t'
   | .run [] _ a _ _, t :: tr, .run _ _ _ _ _, t' :: tr' => tr' = tr ∧ PromAgree a.fn t t'
-  | .run (_ :: _) _ _ _ _, ts, .wait _ _, ts' => ts' = ts
+  | .run (_ :: _) _ a _ _, t :: tr, .wait _ _, t' :: tr' => tr' = tr ∧ PromAgree a.fn t t'
   | .run [] _ _ _ _, ts, .wait _ _, ts' => ts' = ts.tail
   | .wait stk _, ts, .run _ _ a' stk' m', ts' =>
     if stk'.length = stk.length then ∃ t', ts' = t' :: ts ∧ t'.rw = En a'.unit a'.fn ∧ EntryP m' a' t'
@@ -190,6 +191,22 @@ theorem FlowAt.keep {m m' : Mem} {a : Cfg.Act} {ρ : Cfg.Temps} {l : IR.Label} {
 theorem ActFlow.keep {En : Nat → Func → Bool} {m m' : Mem} {x : Code} {t : Trk} (h : ActFlow En m x t)
     (hk : ∀ c ∈ (selection x.act.fn).cands, ∀ b, x.act.slots c.slot = some b → Keep b m m') : ActFlow En m' x t :=
   ⟨h.1, h.2.1, fun hr => let h' := h.2.2 hr; ⟨h'.1, h'.2.1.keep hk, h'.2.2⟩⟩
+
+/-- A record agreeing on the flag and the candidates' temporaries, at the
+same point, describes the same activation. -/
+theorem ActFlow.agree {En : Nat → Func → Bool} {m : Mem} {x : Code} {t t' : Trk} (h : ActFlow En m x t)
+    (hpt : t'.pt = t.pt) (hag : PromAgree x.act.fn t t') : ActFlow En m x t' := by
+  obtain ⟨pt, rw, ρ⟩ := t
+  obtain ⟨pt', rw', ρ'⟩ := t'
+  simp only at hpt
+  subst hpt
+  obtain ⟨hrw, hag⟩ := hag
+  simp only at hrw hag
+  subst hrw
+  obtain ⟨hc, hr, hrest⟩ := h
+  refine ⟨hc, hr, fun h => ?_⟩
+  obtain ⟨hss, ⟨blk, hb, hC⟩, hcl⟩ := hrest h
+  exact ⟨hss, ⟨blk, hb, fun c hc => (hC c hc).keep rfl rfl (hag c hc) fun _ _ => Keep.refl _ _⟩, hcl⟩
 
 theorem cand_slot {f : Func} {c : Cand} (hc : c ∈ (selection f).cands) : c.slot ∈ candSlots f :=
   List.mem_map_of_mem hc
@@ -332,13 +349,14 @@ theorem tail_keep_run (hS : SymBelow gs n₀) {body : List Inst} {term : Term} {
     {m : Mem} {ts : List Trk} (hI : Inv En n₀ (.run body term a stk m) ts) {tr : List Trk}
     (hR : F2 (ActFlow En m) (stk.map codesOf.frameCode) tr) {m' : Mem}
     (hk : ∀ b, MemOK m b → (∀ y, ¬ ValRef b (a.temps y)) → CtxOK (a.ctx gs) b → FreeOf b a → b < m.next →
-      Keep b m m')
+      b ∉ a.tmps → Keep b m m')
     {stk' : List Cfg.Frame} (hstk : stk'.map codesOf.frameCode = stk.map codesOf.frameCode) :
     F2 (ActFlow En m') (stk'.map codesOf.frameCode) tr := by
   rw [hstk]
   refine hR.mono_mem fun x hx t hA => hA.keep fun c hc b hb => ?_
   obtain ⟨h1, h2, h3, h4, h5, -⟩ := susp_facts hS hI (mem_frameCode hx) (cand_slot hc) hb
-  exact hk b h1 h2 h3 h4 h5
+  exact hk b h1 h2 h3 h4 h5 fun hm =>
+    hI.tmps_free a List.mem_cons_self b hm x.act (List.mem_cons_of_mem _ (mem_frameCode hx)) c.slot hb
 
 theorem flowPos_none (x : Code) (hx : x.dst = none) (p : Ssa.Pt) : x.flowPos p = p.2 := by
   simp [Code.flowPos, hx]
@@ -360,7 +378,7 @@ theorem flow_inst (hS : SymBelow gs n₀) {ins : Inst} {body : List Inst} {term 
       blk.body[i]? = some ins → ClaimsAt a l i → FlowAt m a ρt l i →
       ∀ x ∈ ins.defs, claimed (selection a.fn).claims x = true → Determ (a'.temps x))
     (hk : ∀ b, MemOK m b → (∀ y, ¬ ValRef b (a.temps y)) → CtxOK (a.ctx gs) b → FreeOf b a → b < m.next →
-      Keep b m m')
+      b ∉ a.tmps → Keep b m m')
     {ts' : List Trk} (hT : TrkStep En gs (.run (ins :: body) term a stk m) ts (.run body term a' stk' m') ts') :
     FlowSound En (.run body term a' stk' m') ts' := by
   have hF := flowSound_iff.mp hI.flow_sound
@@ -402,7 +420,7 @@ theorem flow_op (hS : SymBelow gs n₀) {ins : IR.Instr} {body : List Inst} {ter
     (fun hss _ _ _ hr hb hi hcl _ hc _ _ hρ _ hp => op_cand hS hI hss hr hb hi hcl hx hc hρ hp)
     (Proof.Ssa.instrStep_frame hx)
     (fun hss _ _ _ _ hr hb hi hcl hfl => claims_new_op (m := m) hss hr hb hi hx hcl hfl)
-    (fun _ _ h2 h3 h4 _ => instr_keep hx h2 h3 fun s _ _ hbb e => h4.1 s (e ▸ hbb)) hT
+    (fun _ _ h2 h3 h4 _ _ => instr_keep hx h2 h3 fun s _ _ hbb e => h4.1 s (e ▸ hbb)) hT
 
 theorem certT_none {f : Func} {D : Claims} {c : Cand} {X : Cfg.Ctx} {ρ ρt : Cfg.Temps} {i : Inst}
     (h : certV D c X ρ i = none) : certT f D c X ρ ρt i = ρt (pT f c) := by
@@ -442,7 +460,7 @@ theorem flow_vol (hS : SymBelow gs n₀) {ins : IR.Instr} {body : List Inst} {te
     (fun _ _ _ _ _ _ hb hi _ _ x hx hc => by
       have hok := defOk_at hc hb hi
       cases ins <;> simp_all [isVol, Compile.Opt.defOk, Inst.defs, instrDef])
-    (fun _ _ h2 h3 h4 _ => vinstr_keep hx h2 h3 fun s _ _ hbb e => h4.1 s (e ▸ hbb)) hT
+    (fun _ _ h2 h3 h4 _ _ => vinstr_keep hx h2 h3 fun s _ _ hbb e => h4.1 s (e ▸ hbb)) hT
 
 theorem certV_atomic {i : IR.Instr} (hv : i.isAtomic = true) (D : Claims) (c : Cand) (X : Cfg.Ctx) (ρ : Cfg.Temps) :
     certV D c X ρ (.op i) = none := by
@@ -471,7 +489,7 @@ theorem flow_atomVol (hS : SymBelow gs n₀) {ins : IR.Instr} {body : List Inst}
     (fun _ _ _ _ _ _ hb hi _ _ x hx hc => by
       have hok := defOk_at hc hb hi
       cases ins <;> simp_all [Instr.isAtomic, Compile.Opt.defOk, Inst.defs, instrDef])
-    (fun _ _ h2 h3 h4 _ => avinstr_keep hx h2 h3 fun s _ _ hbb e => h4.1 s (e ▸ hbb)) hT
+    (fun _ _ h2 h3 h4 _ _ => avinstr_keep hx h2 h3 fun s _ _ hbb e => h4.1 s (e ▸ hbb)) hT
 
 /-- **An `alloc` keeps the tracking.** -/
 theorem flow_alloc (hS : SymBelow gs n₀) {ss : List SlotId} {body : List Inst} {term : Term} {a : Cfg.Act}
@@ -485,7 +503,7 @@ theorem flow_alloc (hS : SymBelow gs n₀) {ss : List SlotId} {body : List Inst}
     (fun _ _ _ _ _ _ _ _ c hc _ _ hρ _ hp =>
       candOK_alloc hA (fun b hb => (run_privAt hS hI hc hb).2) (by rw [hρ]; rfl) hp)
     (fun _ _ => rfl) (fun _ _ _ _ _ _ _ _ _ _ x hx => by simp [Inst.defs] at hx)
-    (fun _ _ _ _ _ h5 => Keep.allocSlots hA h5) hT
+    (fun _ _ _ _ _ h5 _ => Keep.allocSlots hA h5) hT
 
 /-- **A `free` keeps the tracking.** -/
 theorem flow_free (hS : SymBelow gs n₀) {ss : List SlotId} {body : List Inst} {term : Term} {a : Cfg.Act}
@@ -499,7 +517,7 @@ theorem flow_free (hS : SymBelow gs n₀) {ss : List SlotId} {body : List Inst} 
     (fun _ _ _ _ _ _ _ _ c hc _ _ hρ _ hp =>
       candOK_free (fun b hb => (run_privAt hS hI hc hb).1.uniq) (by rw [hρ]; rfl) hp)
     (fun _ _ => rfl) (fun _ _ _ _ _ _ _ _ _ _ x hx => by simp [Inst.defs] at hx)
-    (fun _ _ _ _ h4 _ => Keep.freeAll fun hm => by
+    (fun _ _ _ _ h4 _ _ => Keep.freeAll fun hm => by
       obtain ⟨_, _, _, hl⟩ := mem_instances hm
       exact h4.2 hl) hT
 
@@ -527,7 +545,7 @@ theorem flow_dynAlloc (hS : SymBelow gs n₀) {s : SlotId} {n : Expr .size} {dim
       · simp [setSlot, hne]
       · rw [hρ]; rfl)
     (fun _ _ => rfl) (fun _ _ _ _ _ _ _ _ _ _ x hx => by simp [Inst.defs] at hx)
-    (fun _ _ _ _ _ h5 => Keep.alloc h5 _ _ _ _ _ _) hT
+    (fun _ _ _ _ _ h5 _ => Keep.alloc h5 _ _ _ _ _ _) hT
 
 /-- **An `alloca` keeps the tracking**: its result is a pointer. -/
 theorem flow_alloca (hS : SymBelow gs n₀) {x : Temp .ptr} {n : Expr .size} {body : List Inst} {term : Term}
@@ -553,7 +571,7 @@ theorem flow_alloca (hS : SymBelow gs n₀) {x : Temp .ptr} {n : Expr .size} {bo
       subst hy
       show Determ (a.temps.set _ _ _)
       rw [Proof.Ssa.set_eq]; exact .inr (.inl ⟨_, rfl⟩))
-    (fun _ _ _ _ _ h5 => Keep.alloc h5 _ _ _ _ _ _) hT
+    (fun _ _ _ _ _ h5 _ => Keep.alloc h5 _ _ _ _ _ _) hT
 
 /-! ### Edges -/
 
@@ -675,17 +693,49 @@ theorem caller_flow (hS : SymBelow gs n₀) {dst : Option ATemp} {f : Callee} {s
   simp only [codesOf] at hF
   cases hF with
   | cons hA hR =>
-    refine ⟨?_, tail_keep_run hS hI hR (fun b _ _ _ _ h5 => hk b h5) rfl⟩
+    refine ⟨?_, tail_keep_run hS hI hR (fun b _ _ _ _ h5 _ => hk b h5) rfl⟩
     obtain ⟨⟨l, i⟩, rw, ρt⟩ := t
     obtain ⟨⟨hpath, blk, hb, hterm, hle, hbody⟩, hrwE, hrest⟩ := hA
     obtain ⟨hi, hrest'⟩ := Proof.Ssa.drop_eq_cons hbody.symm
-    refine ⟨⟨hpath, blk, hb, hterm, ⟨f, sig, args, hi⟩, hrest'.symm⟩, hrwE, fun hr => ?_⟩
+    refine ⟨⟨hpath, blk, hb, hterm, .inl ⟨f, sig, args, hi⟩, hrest'.symm⟩, hrwE, fun hr => ?_⟩
     obtain ⟨hss, hfl, hcl⟩ := hrest hr
     rw [flowPos_none _ rfl] at hfl
     refine ⟨hss, ?_, hcl⟩
     simp only [Code.flowPos, Option.isSome_some, ite_true]
     exact flowAt_step hb hi rfl hfl fun c hc p hp =>
       hp.keep rfl rfl rfl fun b hb => hk b (run_privAt hS hI hc hb).2
+
+/-- **A caller suspended at its `callMem` keeps its tracking**, its
+activation holding the result object's address in the call's
+destination, which no claim names; and so do the other suspended
+activations, when the call keeps every block below the next one. -/
+theorem caller_flowMem (hS : SymBelow gs n₀) {x : Temp .ptr} {f : Callee} {sig : Sig} {n al : Nat}
+    {args : List AExpr} {body : List Inst} {term : Term} {a : Cfg.Act} {stk : List Cfg.Frame} {m : Mem} {t : Trk}
+    {tr : List Trk} (hI : Inv En n₀ (.run (.callMem x f sig n al args :: body) term a stk m) (t :: tr)) {m' : Mem}
+    (bt : BlockId) (hk : ∀ b, b < m.next → Keep b m m') :
+    ActFlow En m' ⟨a.withRes x bt, body, term, some none⟩ t ∧ F2 (ActFlow En m') (stk.map codesOf.frameCode) tr := by
+  have hF := flowSound_iff.mp hI.flow_sound
+  simp only [codesOf] at hF
+  cases hF with
+  | cons hA hR =>
+    refine ⟨?_, tail_keep_run hS hI hR (fun b _ _ _ _ h5 _ => hk b h5) rfl⟩
+    obtain ⟨⟨l, i⟩, rw, ρt⟩ := t
+    obtain ⟨⟨hpath, blk, hb, hterm, hle, hbody⟩, hrwE, hrest⟩ := hA
+    obtain ⟨hi, hrest'⟩ := Proof.Ssa.drop_eq_cons hbody.symm
+    refine ⟨⟨hpath, blk, hb, hterm, .inr ⟨rfl, x, f, sig, n, al, args, hi⟩, hrest'.symm⟩, hrwE, fun hr => ?_⟩
+    obtain ⟨hss, hfl, hcl⟩ := hrest hr
+    rw [flowPos_none _ rfl] at hfl
+    refine ⟨hss, ?_, fun y hy hd => ?_⟩
+    · simp only [Code.flowPos, Option.isSome_some, ite_true]
+      exact flowAt_step (a' := a.withRes x bt) hb hi rfl hfl fun c hc p hp =>
+        hp.keep rfl rfl rfl fun b hb => hk b (run_privAt hS hI hc hb).2
+    · have hne : y ≠ ⟨.ptr, x⟩ := by
+        rintro rfl
+        have hok := defOk_at hy hb hi
+        simp_all [Compile.Opt.defOk, Inst.defs]
+      show Determ (a.temps.set ⟨.ptr, x⟩ _ y)
+      rw [Proof.Ssa.set_ne hne]
+      exact hcl y hy hd
 
 theorem setDst_fn (a : Cfg.Act) (d : Option ATemp) (v : Val) : (a.setDst d v).fn = a.fn := by
   cases d <;> rfl
@@ -708,7 +758,22 @@ theorem resume_flow {a : Cfg.Act} {dst : Option ATemp} {body : List Inst} {term 
   simp only at hpt; subst hpt
   obtain ⟨hrw, hag⟩ := hag
   simp only at hrw hag
-  obtain ⟨⟨hpath, blk, hb, hterm, ⟨f, sig, args, hi⟩, hbody⟩, hrwE, hrest⟩ := hC
+  obtain ⟨⟨hpath, blk, hb, hterm, hcall, hbody⟩, hrwE, hrest⟩ := hC
+  obtain ⟨ins, hi, hfr, hnc⟩ : ∃ ins, blk.body[i]? = some ins ∧
+      (∀ y, y ∉ ins.defs → (a.setDst dst v).temps y = a.temps y) ∧
+      ∀ x ∈ ins.defs, claimed (selection a.fn).claims x = true → False := by
+    rcases hcall with ⟨f, sig, args, hi⟩ | ⟨rfl, y, f, sig, n, al, args, hi⟩
+    · refine ⟨_, hi, fun y hy => ?_, fun x hx hc => ?_⟩
+      · cases dst with
+        | none => rfl
+        | some x =>
+          simp only [Inst.defs, instrDef, Option.toList_some, List.mem_singleton] at hy
+          exact Proof.Ssa.set_ne hy
+      · have hok := defOk_at hc hb hi
+        cases dst <;> simp_all [Compile.Opt.defOk, Inst.defs, instrDef]
+    · refine ⟨_, hi, fun _ _ => rfl, fun x hx hc => ?_⟩
+      have hok := defOk_at hc hb hi
+      simp_all [Compile.Opt.defOk, Inst.defs]
   have hlt := (List.getElem?_eq_some_iff.mp hi).1
   have hfn := setDst_fn a dst v
   refine ⟨⟨by rw [hfn]; exact hpath, blk, by rw [hfn]; exact hb, hterm, hlt, hbody⟩,
@@ -721,14 +786,7 @@ theorem resume_flow {a : Cfg.Act} {dst : Option ATemp} {body : List Inst} {term 
     unfold FlowAt
     rw [hfn]
     exact ⟨blk₀, hb₀, fun c hc' => (hc c hc').keep hfn (by rw [setDst_slots]) (hag c hc') (hk c hc')⟩
-  · refine claimsAt_next hfn hb hi hcl (fun y hy => ?_) (fun x hx hc => ?_)
-    · cases dst with
-      | none => rfl
-      | some x =>
-        simp only [Inst.defs, instrDef, Option.toList_some, List.mem_singleton] at hy
-        exact Proof.Ssa.set_ne hy
-    · have hok := defOk_at hc hb hi
-      cases dst <;> simp_all [Compile.Opt.defOk, Inst.defs, instrDef]
+  · exact claimsAt_next hfn hb hi hcl hfr fun x hx hc => (hnc x hx hc).elim
 
 theorem retFrees_live {a : Cfg.Act} {first : List SlotId} {b : BlockId} (h : b ∈ a.retFrees first) : b ∈ a.live := by
   simp only [Act.retFrees, List.mem_append] at h
@@ -736,6 +794,10 @@ theorem retFrees_live {a : Cfg.Act} {first : List SlotId} {b : BlockId} (h : b �
   · obtain ⟨_, _, _, hl⟩ := mem_instances h
     exact hl
   · exact eraseEach_sub h
+
+theorem retAll_cases {a : Cfg.Act} {first : List SlotId} {b : BlockId} (h : b ∈ a.retAll first) :
+    b ∈ a.retFrees first ∨ b ∈ a.tmps := by
+  unfold Act.retAll at h; exact List.mem_append.mp h
 
 theorem flowSound_nil {S : Cfg.State} (h : codesOf S = []) : FlowSound En S [] :=
   ⟨by rw [h]; rfl, fun _ hx => by rw [h] at hx; simp at hx⟩
@@ -763,29 +825,112 @@ theorem flow_call (hS : SymBelow gs n₀) (hEn : ∀ u sym f, Cfg.funcIn gs u sy
       | cons t' tr' =>
         simp only [List.map_cons, List.cons.injEq] at hpts
         simp only [TrkTemps, List.length_cons, Nat.succ_ne_self, ite_false] at htemps
-        obtain ⟨rfl, hrw, hP⟩ := htemps
+        obtain ⟨⟨t₀, rfl, hag⟩, hrw, hP⟩ := htemps
         have hk : ∀ b, b < m.next → Keep b m _ := fun b hb =>
           (Keep.bindParams hB hb).trans
             (Keep.vaEntry hV (Nat.lt_of_lt_of_le hb (Bridge.LiveOwner.bindParams hB).1.next))
         obtain ⟨hC, hR⟩ := caller_flow hS hI hk
         apply flowSound_iff.mpr
         simp only [codesOf, List.map_cons]
-        refine .cons ?_ (.cons hC hR)
+        refine .cons ?_ (.cons (hC.agree (List.cons.inj hpts.2).1 hag) hR)
         exact callee_flow (hEn _ _ _ hf) (by exact heb) (by exact hpts.1) (by exact hrw) _ hP
     | external _ _ _ _ _ _ _ h1 _ h2 h3 =>
+      cases ts' with
+      | nil => simp [Ssa.adv] at hpts
+      | cons t' tr' =>
       simp only [TrkTemps] at htemps
-      subst htemps
+      obtain ⟨rfl, hag⟩ := htemps
+      simp only [Ssa.adv, List.map_cons, List.cons.injEq] at hpts
       have hk : ∀ b, b < m.next → Keep b m _ := fun b _ =>
         (Keep.toAbiList h1).trans ((Keep.ofGrow (Bridge.exposeClosure_grow h2)).trans
           ((Keep.ofGrow (Bridge.revealShared_grow h3)).trans (Keep.ofEq (m' := Mem.pushView _) rfl)))
       obtain ⟨hC, hR⟩ := caller_flow hS hI hk
       apply flowSound_iff.mpr
       simp only [codesOf, List.map_cons]
-      exact .cons hC hR
+      exact .cons (hC.agree hpts.1 hag) hR
     | placeRefused =>
       simp only [Ssa.adv, List.map_eq_nil_iff] at hpts
       subst hpts
       exact flowSound_nil rfl
+
+/-- **A `callMem` keeps the tracking**: the callee's record is pushed
+(an internal call), or the caller's becomes the pending call's (an
+external one); the caller's activation gains the result object. -/
+theorem flow_callMem (hS : SymBelow gs n₀) (hEn : ∀ u sym f, Cfg.funcIn gs u sym = some f → En u f = true → SsaIntF f)
+    {log : List Event} {x : Temp .ptr} {f : Callee} {sig : Sig} {n al : Nat} {args : List AExpr} {body : List Inst}
+    {term : Term} {a : Cfg.Act} {stk : List Cfg.Frame} {m : Mem} {ts : List Trk} {l : Option Event} {s' : Cfg.State}
+    (hI : Inv En n₀ (.run (.callMem x f sig n al args :: body) term a stk m) ts)
+    (hc : Cfg.CallMemStep instrSem gs log a x f sig n al args body term stk m l s') {ts' : List Trk}
+    (hT : TrkStep En gs (.run (.callMem x f sig n al args :: body) term a stk m) ts s' ts') : FlowSound En s' ts' := by
+  have hl := hI.flow_sound.1
+  cases ts with
+  | nil => simp [codesOf] at hl
+  | cons t tr =>
+    obtain ⟨hpts, htemps⟩ := hT
+    cases hc with
+    | @internal p vs bb blk u sym fn m₀ bt σ m' bs eb _ _ _ _ _ _ hf _ _ _ hal _ hB heb =>
+      obtain ⟨⟨l, i⟩, rw, ρt⟩ := t
+      simp only [Ssa.adv, List.map_cons, List.length_cons, Nat.succ_ne_self, ite_false] at hpts
+      cases ts' with
+      | nil => cases hpts
+      | cons t' tr' =>
+        simp only [List.map_cons, List.cons.injEq] at hpts
+        simp only [TrkTemps, List.length_cons, Nat.succ_ne_self, ite_false] at htemps
+        obtain ⟨⟨t₀, rfl, hag⟩, hrw, hP⟩ := htemps
+        have hk : ∀ b, b < m.next → Keep b m m' := fun b hb => by
+          have h1 := Keep.alloc hb n al .untyped (.object true) .unit false
+          rw [hal] at h1
+          exact h1.trans (Keep.bindParams hB (Nat.lt_of_lt_of_le hb (Bridge.LiveOwner.OwnK.alloc_eq hal).next))
+        obtain ⟨hC, hR⟩ := caller_flowMem hS hI bt hk
+        apply flowSound_iff.mpr
+        simp only [codesOf, List.map_cons]
+        refine .cons ?_ (.cons (hC.agree (List.cons.inj hpts.2).1 hag) hR)
+        exact callee_flow (hEn _ _ _ hf) (by exact heb) (by exact hpts.1) (by exact hrw) _ hP
+    | @external p vs bb blk sym m₁ abis m₂ m₃ m₃' bt m₄ a₀ blkT w _ _ _ _ _ _ _ hta _ hec hrs hal hrv hbt =>
+      cases ts' with
+      | nil => simp [Ssa.adv] at hpts
+      | cons t' tr' =>
+      simp only [TrkTemps] at htemps
+      obtain ⟨rfl, hag⟩ := htemps
+      simp only [Ssa.adv, List.map_cons, List.cons.injEq] at hpts
+      have hn : m.next ≤ m₃.next := ((Bridge.LiveOwner.OwnK.toAbiList hta).trans
+        (Bridge.LiveOwner.OwnK.ofGrow ((Bridge.exposeClosure_grow hec).trans (Bridge.revealShared_grow hrs)))).next
+      obtain ⟨-, hbt'⟩ : m₃'.next = m₃.next + 1 ∧ bt = m₃.next := by
+        have := Priv.alloc_next m₃ n al .untyped (.object true) .unit false; rw [hal] at this; exact this
+      have hk : ∀ b, b < m.next → Keep b m _ := fun b hb => by
+        have hb₃ := Nat.lt_of_lt_of_le hb hn
+        have h1 := Keep.alloc hb₃ n al .untyped (.object true) .unit false
+        rw [hal] at h1
+        exact (Keep.toAbiList hta).trans ((Keep.ofGrow (Bridge.exposeClosure_grow hec)).trans
+          ((Keep.ofGrow (Bridge.revealShared_grow hrs)).trans (h1.trans ((Keep.ofGrow (Bridge.reveal_grow hrv)).trans
+            ((Keep.update_ne (b' := bt) { blkT with shared := true } (by rw [hbt']; exact Nat.ne_of_gt hb₃)).trans
+              (Keep.ofEq (m := m₄.update bt { blkT with shared := true })
+                (m' := (m₄.update bt { blkT with shared := true }).pushView) rfl))))))
+      obtain ⟨hC, hR⟩ := caller_flowMem hS hI bt hk
+      apply flowSound_iff.mpr
+      simp only [codesOf, List.map_cons]
+      exact .cons (hC.agree hpts.1 hag) hR
+    | placeRefused =>
+      simp only [Ssa.adv, List.map_eq_nil_iff] at hpts
+      subst hpts
+      exact flowSound_nil rfl
+    | placeMemRefused =>
+      simp only [Ssa.adv, List.map_eq_nil_iff] at hpts
+      subst hpts
+      exact flowSound_nil rfl
+
+/-- **An `endFull` keeps the tracking**: the result objects it frees
+are no slot's. -/
+theorem flow_endFull (hS : SymBelow gs n₀) {body : List Inst} {term : Term} {a : Cfg.Act} {stk : List Cfg.Frame}
+    {m : Mem} {ts : List Trk} (hI : Inv En n₀ (.run (.endFull :: body) term a stk m) ts) {ts' : List Trk}
+    (hT : TrkStep En gs (.run (.endFull :: body) term a stk m) ts
+      (.run body term { a with tmps := [] } stk (m.freeAll a.tmps)) ts') :
+    FlowSound En (.run body term { a with tmps := [] } stk (m.freeAll a.tmps)) ts' :=
+  flow_inst (a' := { a with tmps := [] }) hS hI rfl rfl rfl rfl
+    (fun _ _ _ _ _ _ _ _ c hc _ _ hρ _ hp => hp.keep rfl rfl (by rw [hρ]; rfl) fun b hb =>
+      Keep.freeAll fun hm => hI.tmps_free a List.mem_cons_self b hm a List.mem_cons_self c.slot hb)
+    (fun _ _ => rfl) (fun _ _ _ _ _ _ _ _ _ _ x hx => by simp [Inst.defs] at hx)
+    (fun _ _ _ _ _ _ ht => Keep.freeAll ht) hT
 
 /-- **A return into a caller of the units keeps the tracking**: the
 returning activation frees only its own blocks. -/
@@ -793,8 +938,8 @@ theorem flow_retInternal (hS : SymBelow gs n₀) {r : Option AExpr} {first : Lis
     {dst : Option ATemp} {body : List Inst} {term : Term} {stk : List Cfg.Frame} {m : Mem} {v : Val} {ts ts' : List Trk}
     (hI : Inv En n₀ (.run [] (.ret r first) a (.internal dst body term a' :: stk) m) ts)
     (hT : TrkStep En gs (.run [] (.ret r first) a (.internal dst body term a' :: stk) m) ts
-      (.run body term (a'.setDst dst v) stk (m.freeAll (a.retFrees first))) ts') :
-    FlowSound En (.run body term (a'.setDst dst v) stk (m.freeAll (a.retFrees first))) ts' := by
+      (.run body term (a'.setDst dst v) stk (m.freeAll (a.retAll first))) ts') :
+    FlowSound En (.run body term (a'.setDst dst v) stk (m.freeAll (a.retAll first))) ts' := by
   have hF := flowSound_iff.mp hI.flow_sound
   simp only [codesOf, List.map_cons] at hF
   cases hF with
@@ -813,8 +958,10 @@ theorem flow_retInternal (hS : SymBelow gs n₀) {r : Option AExpr} {first : Lis
         obtain ⟨rfl, hag⟩ := htemps
         rw [setDst_fn] at hag
         have hk : ∀ x ∈ (Cfg.Frame.internal dst body term a' :: stk).map frameAct, ∀ c ∈ (selection x.fn).cands,
-            ∀ b, x.slots c.slot = some b → Keep b m (m.freeAll (a.retFrees first)) := fun x hx c hc b hb =>
-          Keep.freeAll fun hm => (susp_facts hS hI hx (cand_slot hc) hb).2.2.2.1.2 (retFrees_live hm)
+            ∀ b, x.slots c.slot = some b → Keep b m (m.freeAll (a.retAll first)) := fun x hx c hc b hb =>
+          Keep.freeAll fun hm => (retAll_cases hm).elim
+            (fun hm => (susp_facts hS hI hx (cand_slot hc) hb).2.2.2.1.2 (retFrees_live hm))
+            (fun hm => hI.tmps_free a List.mem_cons_self b hm x (List.mem_cons_of_mem _ hx) c.slot hb)
         apply flowSound_iff.mpr
         simp only [codesOf]
         refine .cons (resume_flow hC (hk a' List.mem_cons_self) hpts.1 hag v) ?_
@@ -824,7 +971,7 @@ theorem flow_retInternal (hS : SymBelow gs n₀) {r : Option AExpr} {first : Lis
 theorem flow_retOut (hS : SymBelow gs n₀) {r : Option AExpr} {first : List SlotId} {a : Cfg.Act}
     {stk : List Cfg.Frame} {m : Mem} {v : Val} {m₁ m₃ m₄ : Mem} {x : Option AbiVal} {ev : Event} {ts ts' : List Trk}
     (hI : Inv En n₀ (.run [] (.ret r first) a stk m) ts) (hP : RetPrep a.fn.resBytes a.fn.sig.ret m v m₁ x)
-    (hX : (m₁.freeAll (a.retFrees first)).ExposeClosure [v] m₃) (hR3 : m₃.RevealShared m₄)
+    (hX : (m₁.freeAll (a.retAll first)).ExposeClosure [v] m₃) (hR3 : m₃.RevealShared m₄)
     (hT : TrkStep En gs (.run [] (.ret r first) a stk m) ts (.wait (recordEv stk ev) m₄.recordRet) ts') :
     FlowSound En (.wait (recordEv stk ev) m₄.recordRet) ts' := by
   have hF := flowSound_iff.mp hI.flow_sound
@@ -836,8 +983,8 @@ theorem flow_retOut (hS : SymBelow gs n₀) {r : Option AExpr} {first : List Slo
     subst htemps
     apply flowSound_iff.mpr
     simp only [codesOf]
-    exact tail_keep_run hS hI hR (fun b _ _ _ h4 _ =>
-      (Keep.retPrep hP).trans ((Keep.freeAll fun hm => h4.2 (retFrees_live hm)).trans
+    exact tail_keep_run hS hI hR (fun b _ _ _ h4 _ ht =>
+      (Keep.retPrep hP).trans ((Keep.freeAll fun hm => (retAll_cases hm).elim (fun hm => h4.2 (retFrees_live hm)) ht).trans
         ((Keep.ofGrow (Bridge.exposeClosure_grow hX)).trans
           ((Keep.ofGrow (Bridge.revealShared_grow hR3)).trans (Keep.ofEq (m' := m₄.recordRet) rfl))))) (frameCode_recordEv stk ev)
 
@@ -934,6 +1081,8 @@ theorem flow_step (hS : SymBelow gs n₀) (hEn : ∀ u sym f, Cfg.funcIn gs u sy
   | vol hv _ hx => exact flow_vol hS hI hv hx hT
   | atomVol hv _ hx => exact flow_atomVol hS hI hv hx hT
   | call hc => exact flow_call hS hEn hI hc hT
+  | callMem hc => exact flow_callMem hS hEn hI hc hT
+  | endFull => exact flow_endFull hS hI hT
   | alloc hA => exact flow_alloc hS hI hA hT
   | free => exact flow_free hS hI hT
   | dynAlloc _ hd _ _ _ => exact flow_dynAlloc hS hI hd hT
@@ -969,7 +1118,8 @@ theorem inv_step (hS : SymBelow gs n₀) (hEn : ∀ u sym f, Cfg.funcIn gs u sym
     (hL : Bridge.LiveOwner.LO s') {ts ts' : List Trk} (hI : Inv En n₀ s ts) (hT : TrkStep En gs s ts s' ts') :
     Inv En n₀ s' ts' :=
   ⟨Priv.inv_step hS hs hc hI.slot_private, slot_inst_step hs hI.slot_private hI.slot_inst, live_below_of_lo hL,
-    slot_owned_step hs hI.slot_private hI.slot_owned hI.live_below, flow_step hS hEn hs hI hT⟩
+    slot_owned_step hs hI.slot_private hI.slot_owned hI.live_below, flow_step hS hEn hs hI hT,
+    (tmps_step hs hI.slot_private hI.tmps_below hI.tmps_free).1, (tmps_step hs hI.slot_private hI.tmps_below hI.tmps_free).2⟩
 
 /-- An execution with its tracking: each step's records as `TrkStep`
 says. -/
@@ -1073,7 +1223,7 @@ theorem trk_push {ins : Inst} {body body' : List Inst} {term term' : Term} {a a'
   refine ⟨⟨(a'.fn.entry, 0), En a'.unit a'.fn, ρ'⟩ :: ⟨(l, i), rw, ρ⟩ :: tr, ?_, ?_⟩
   · simp [Ssa.adv, hlen]
   · simp only [TrkTemps, hlen, ite_false]
-    exact ⟨by trivial, by trivial, hρ'⟩
+    exact ⟨⟨_, rfl, rfl, fun _ _ => rfl⟩, by trivial, hρ'⟩
 
 theorem trk_jump {e : Edge} {body' : List Inst} {term' : Term} {a a' : Cfg.Act} {stk stk' : List Cfg.Frame}
     {m m' : Mem} {t : Trk} {tr : List Trk} :
@@ -1127,8 +1277,24 @@ theorem trk_total (hEn : ∀ u sym f, Cfg.funcIn gs u sym = some f → En u f = 
         have hlt : b < _ := (Priv.bindParams_slots hB).2 _ b hb |>.elim (fun h => by cases h) (·.2.2)
         have hk := Keep.vaEntry hV hlt
         exact ⟨b, v, hb, liveObj_keep hk ho, slotHolds_keep hk hh⟩
-      | external => exact ⟨⟨(l, i), rw, ρ⟩ :: tr, by simp [Ssa.adv], by simp [TrkTemps]⟩
+      | external => exact ⟨⟨(l, i), rw, ρ⟩ :: tr, by simp [Ssa.adv], by simp [TrkTemps, PromAgree]⟩
       | placeRefused => exact ⟨[], by simp [Ssa.adv], by simp [TrkTemps]⟩
+  | callMem hc =>
+    cases ts with
+    | nil => simp [codesOf] at hl
+    | cons t tr =>
+      obtain ⟨⟨l, i⟩, rw, ρ⟩ := t
+      cases hc with
+      | internal _ _ _ _ _ _ hf _ _ hvs _ _ hB _ =>
+        refine trk_push (by simp) fun hE c hc hp => ?_
+        refine entry_par (hEn _ _ _ hf hE).ok hB (fun v hv => ?_) hc hp
+        rcases List.mem_cons.mp (Priv.slotArgs_mem hv) with rfl | hv
+        · simp [Val.Indet]
+        · exact hvs v hv
+      | external => exact ⟨⟨(l, i), rw, ρ⟩ :: tr, by simp [Ssa.adv], by simp [TrkTemps, PromAgree]⟩
+      | placeRefused => exact ⟨[], by simp [Ssa.adv], by simp [TrkTemps]⟩
+      | placeMemRefused => exact ⟨[], by simp [Ssa.adv], by simp [TrkTemps]⟩
+  | endFull => exact trk_same rfl hl
   | jump =>
     cases ts with
     | nil => simp [codesOf] at hl

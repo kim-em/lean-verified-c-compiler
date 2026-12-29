@@ -89,6 +89,19 @@ theorem step_fwd (hK : Mix En gs gs') (hG : Good) (hall : AllOk En gs) {t s : St
       rw [← rest_eq, dRen_call _ (σAt _ l done)] at hc
       obtain ⟨s, hcs, _⟩ := callStep_back hK hG hall hstk h hc
       exact hno ⟨_, _, hcs⟩
+    | callMem hc =>
+      rw [h.cbody]
+      obtain ⟨s'', hc'⟩ := callMemStep_fwd hK hall h hc _ _
+      exact ⟨_, .callMem hc'⟩
+    | callMemUB hno =>
+      rw [h.cbody]
+      refine ⟨_, .callMemUB ?_⟩
+      rintro ⟨lb', s'', hc⟩
+      rw [← rest_eq] at hc
+      obtain ⟨s, hcs, _⟩ := callMemStep_back hK hG hall hstk h hc
+      exact hno ⟨_, _, hcs⟩
+    | endFull =>
+      rw [h.cbody]; exact ⟨_, .endFull⟩
     | alloc ha =>
       rw [h.cbody]
       have ha' := allocSlots_congr (func_slotDecl _).symm ha
@@ -173,13 +186,13 @@ theorem step_fwd (hK : Mix En gs gs') (hG : Good) (hall : AllOk En gs) {t s : St
       have e := h.cbody; simp only [rwBody] at e; subst e
       rw [h.cterm]
       rw [← h.retVal_eq hK.resolve] at hv
-      rw [← h.retFrees_eq] at hex
+      rw [← h.retAll_eq] at hex
       exact ⟨_, .retOut ((notInternal_rel hstk).mpr hni) hv (by rw [h.same.fn]; exact hab) hex hrs hsn⟩
     | retOutRefused hni hv hab hex hno =>
       have e := h.cbody; simp only [rwBody] at e; subst e
       rw [h.cterm]
       rw [← h.retVal_eq hK.resolve] at hv
-      rw [← h.retFrees_eq] at hex hno
+      rw [← h.retAll_eq] at hex hno
       exact ⟨_, .retOutRefused ((notInternal_rel hstk).mpr hni) hv (by rw [h.same.fn]; exact hab) hex
         (by rw [h.same.fn]; exact hno)⟩
     | retOutUB hni hv hno =>

@@ -69,7 +69,10 @@ open VerifiedCC.Compile.Ssa
 
 theorem instRefs_rwInst (fn : SymRef) (N : Nat) (σ : Env) (n : Nat) (i : Inst) :
     instRefs fn (rwInst N σ n i) = instRefs fn i := by
-  cases i <;> simp only [rwInst, instRefs, instrRefs_renI, exprRefs_renE, List.flatMap_map]
+  cases i with
+  | callMem _ f =>
+    cases f <;> simp only [rwInst, instRefs, renCallee, exprRefs_renE, List.flatMap_map, renA]
+  | _ => simp only [rwInst, instRefs, instrRefs_renI, exprRefs_renE, List.flatMap_map]
 
 theorem bodyRefs_rwBody (fn : SymRef) (N : Nat) :
     ∀ (σ : Env) (n : Nat) (is : List Inst), (rwBody N σ n is).flatMap (instRefs fn) = is.flatMap (instRefs fn)
@@ -653,10 +656,10 @@ theorem ret_none_internal_witness (E : EnvSpec) (log : List Event) (a a₀ : Cfg
         ∃ ts', ts'.map (·.pt) = [(l, k + 1)] ∧
           CodesM (codesOf s') ts'
             (codesOf (.run (rawBody true a₀.fn l (k + 1) body) term' ({ a₀ with fn := rawFn true a₀.fn }.setDst none .void) []
-              (m.freeAll ({ a with fn := rawFn true a.fn }.retFrees []))))) := by
+              (m.freeAll ({ a with fn := rawFn true a.fn }.retAll []))))) := by
   have hG : RawRel (fun _ _ => true) [] [] := ⟨rfl, rfl, fun u sym => by simp [Cfg.funcIn]⟩
-  have hA : ActM true a { a with fn := rawFn true a.fn } := ⟨rfl, rfl, rfl, rfl, rfl, fun _ _ => rfl⟩
-  have hA₀ : ActM true a₀ { a₀ with fn := rawFn true a₀.fn } := ⟨rfl, rfl, rfl, rfl, rfl, fun _ _ => rfl⟩
+  have hA : ActM true a { a with fn := rawFn true a.fn } := ⟨rfl, rfl, rfl, rfl, rfl, fun _ _ => rfl, rfl⟩
+  have hA₀ : ActM true a₀ { a₀ with fn := rawFn true a₀.fn } := ⟨rfl, rfl, rfl, rfl, rfl, fun _ _ => rfl, rfl⟩
   have hFl : Flags (fun _ _ => true) (codesOf (.run [] (.ret none []) a (.internal none body term' a₀ :: []) m))
       [⟨(0, 0), true, Temps.init⟩, ⟨(l, k), true, Temps.init⟩] := .cons rfl (.cons rfl .nil)
   exact ret_none_internal (t := ⟨(0, 0), true, Temps.init⟩) (t₁ := ⟨(l, k), true, Temps.init⟩) hG hA
