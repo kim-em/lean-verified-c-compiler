@@ -17,14 +17,21 @@ import TrackerTheorems.VCG.Examples.IncLv
   not `b₁` is alive). For `v > 0` the class is committed to `b` after it. In `bestcell` itself the
   zeroing loop at naugraph.c:562 has already committed `bucket` by the time :590 runs, so the site
   is the committed case; the uncommitted cases are exercised here on local slots.
+* `incAmb_reuse`: the two uncommitted cases into a block below the entry memory's `next`
+  (`DYNALLOC1`'s reuse case, `HeapDest`'s second branch), with the choices-only export: every
+  choice the entry memory records is still recorded after the store.
 * `step664_eq`: the frontend's step of the loop at naugraph.c:664 in `densenauty` is
   `++i, gi += m` (function 374; its body's statement 5, an `if`, whose then-branch is a block,
   its statement 0, a block, its statement 1, the `for`), compared in full; only the source
   positions are free.
 * `step664_cases`: that step's pass, `gi` a pointer slot holding `.amb b₁ b₂ j ps`, `m`'s
-  value `y ≥ 1` words: uncommitted (`reach_vcg_nullForIncPtrCompoundAmbUp`) or committed to
-  `b₂` (`reach_nullForIncPtrCompound`, through the literal). In both cases `gi` then holds
+  value `y ≥ 1` words, uncommitted or committed to `b₂`, both cases in one rule
+  (`reach_vcg_nullForIncPtrCompoundAmb`: `reach_vcg_nullForIncPtrCompoundAmbUp`, or
+  `reach_vcg_nullForIncPtrCompoundTo` through the literal). In both cases `gi` then holds
   `.blk b₂ (8 y) ps` and the class is committed to `b₂`.
+* `step160_committed`: updatecan's step `++i, ph += m` (naugraph.c:160) with `ph`'s class
+  already committed to its upper block (`reach_vcg_nullForIncPtrCompoundLit`, through the
+  literal): every other block, and every choice, as it was.
 -/
 
 namespace VerifiedCC.Logic.VCG.Examples.IncLAmb
@@ -104,7 +111,7 @@ theorem incAmb_cases (hT : L.target = .x86_64_linux) (hIK : IKeep I K) (hF : FrB
       have hpost := incL_at (v := 0) hT (M' := M.commit (.amb b₁ b j .whole) true)
         (by rw [locVal_deref]; exact hz.ptrVal₁) hvol (slotAt_commit.mpr hs)
         (by rw [cellValAt_commit]; exact h5)
-      exact reach_vcg_incLAmb0 hIK hF ⟨hz, hpost⟩ hh hKb hK hI fun hF' hK' hI' =>
+      exact reach_vcg_incLAmb0 hIK hF ⟨hz, hpost⟩ (.inl hh) hKb hK hI fun hF' _ hK' hI' =>
         hk _ _ (cell6 hT (slotAt_commit.mpr hs)) (fun h => absurd rfl h) hF' (by simpa only [setMem_next] using hK') hI'
     · -- uncommitted, `p[v]`, `v > 0`
       have hu : AddUp ⟨L, A⟩ M (rdP (.local "p") lp₁ lp₂) (rdV "i" li₁ li₂) 4 (.amb b₁ b j .whole) (v : Int)
@@ -114,7 +121,7 @@ theorem incAmb_cases (hT : L.target = .x86_64_linux) (hIK : IKeep I K) (hF : FrB
       have hpost := incL_at hT (M' := M.commit (.amb b₁ b j .whole) true)
         (by rw [locVal_deref]; exact hu.ptrVal₁) hvol (slotAt_commit.mpr hs)
         (by rw [cellValAt_commit]; exact h5)
-      exact reach_vcg_incLAmb hIK hF ⟨hu, hpost⟩ hh hKb hK hI fun hF' hK' ⟨_, _, hq, hc'⟩ hI' => by
+      exact reach_vcg_incLAmb hIK hF ⟨hu, hpost⟩ (.inl hh) hKb hK hI fun hF' _ hK' ⟨_, _, hq, hc'⟩ hI' => by
         cases hq
         exact hk _ _ (cell6 hT (slotAt_commit.mpr hs)) (fun _ => hc') hF' (by simpa only [setMem_next] using hK') hI'
   · -- committed to `b`: the literal
@@ -123,6 +130,70 @@ theorem incAmb_cases (hT : L.target = .x86_64_linux) (hIK : IKeep I K) (hF : FrB
     have ha := incL_at hT (M' := M) (by rw [locVal_deref, hpa]; congr 2; push_cast; omega) hvol hs h5
     exact reach_vcg_incLHeap hIK hF ha hh hKb hK hI fun hF' hK' hI' =>
       hk _ _ (cell6 hT hs) (fun _ => by rw [setMem_choiceOf]; exact hc) hF' hK' hI'
+
+end
+
+/-! ### `++p[i];` into a reused block -/
+
+section
+variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {log : List Event}
+  {heap : Bool} {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem} {k : Cont} {stk : List Frame}
+  {lp₁ lp₂ li₁ li₂ l₁ l₂ l : SrcPos}
+
+theorem setMem_ambChoice (m : Mem) (b off : Nat) (bs : List AByte) :
+    (VerifiedCC.Logic.setMem m b off bs).ambChoice = m.ambChoice := by
+  unfold VerifiedCC.Logic.setMem; split <;> rfl
+
+/-- **`++p[i];` through an uncommitted ambiguity into a block below the entry `next`**
+(`DYNALLOC1`'s reuse case, `HeapDest`'s second branch; no `HeapBlock`): for `v > 0`
+(`reach_vcg_incLAmb`) and `v = 0` (`reach_vcg_incLAmb0`) the element holding 5 holds 6, and
+every choice the entry memory records is still recorded after it (the choices-only export);
+for `v > 0` the class is committed to `b`. -/
+theorem incAmb_reuse (hT : L.target = .x86_64_linux) (hIK : IKeep I K) (hF : FrB heap L m₀ A S M)
+    {sp : Slot} (hlp : look S "p" = some sp) (hlayp : sp.lay = .ptr) {b₁ b : BlockId} {j : Nat}
+    (hvp : sp.v = .ptr (.amb b₁ b j .whole)) (hlop : LayOK L A tPI .ptr) {si : Slot}
+    (hli : look S "i" = some si) (hlayi : si.lay = .int 4 true 4) {v : Nat} (hvi : si.v = .int v)
+    (hloi : LayOK L A tI (.int 4 true 4))
+    {blk : Block} (hb : M.blocks b = some blk) (hal : blk.alive = true) (hobj : blk.isObject = true)
+    (hsz : 4 * v + 4 ≤ blk.size) (hlt : b < m₀.next) (hj : M.choiceOf j = none)
+    (hvol : volFree ⟨L, A⟩ (elemE (rdP (.local "p") lp₁ lp₂) (rdV "i" li₁ li₂) l₁ l₂) = true)
+    (hs : SlotAt M b (4 * v) 4 4) (h5 : cellValAt M b (4 * v) 4 true 4 = some 5)
+    (hKb : ¬ K b) (hK : ∀ b, K b → b < m₀.next)
+    (hI : I (.stmt (.expr (incE true (elemE (rdP (.local "p") lp₁ lp₂) (rdV "i" li₁ li₂) l₁ l₂) l)) k A stk M, log))
+    (hk : ∀ M' m₀', cellValAt M' b (4 * v) 4 true 4 = some 6 → (v ≠ 0 → M'.choiceOf j = some true) →
+      (∀ i c, m₀.ambChoice i = some c → M'.ambChoice i = some c) →
+      FrB heap L m₀' A S M' → (∀ b, K b → b < m₀'.next) → I (.stmt .null k A stk M', log) →
+      Reach (openLTS L E) I W Q (.stmt .null k A stk M', log)) :
+    Reach (openLTS L E) I W Q
+      (.stmt (.expr (incE true (elemE (rdP (.local "p") lp₁ lp₂) (rdV "i" li₁ li₂) l₁ l₂) l)) k A stk M, log) := by
+  have hp := hF.ptrVal (l₁ := lp₁) (l₂ := lp₂) (f₁ := false) (f₂ := false) (rp := []) (c := .rvalue) (t' := tPI)
+    hlp hlayp hvp hlop
+  have hi := hF.pureVal (l₁ := li₁) (l₂ := li₂) (f₁ := false) (f₂ := false) (rp := []) (c := .rvalue) (t' := tI)
+    hli hlayi hvi hloi
+  have hle : (v : Int) * (4 : Nat) ≤ blk.size := by push_cast; omega
+  rcases Nat.eq_zero_or_pos v with rfl | hv0
+  · have hz : AddZ ⟨L, A⟩ M (rdP (.local "p") lp₁ lp₂) (rdV "i" li₁ li₂) 4 (.amb b₁ b j .whole) ((0 : Nat) : Int) b :=
+      ⟨hp, hi, by simp, b₁, j, blk, rfl, hj, hb, hal, hobj⟩
+    have hpost := incL_at (v := 0) hT (M' := M.commit (.amb b₁ b j .whole) true)
+      (by rw [locVal_deref]; exact hz.ptrVal₁) hvol (slotAt_commit.mpr hs)
+      (by rw [cellValAt_commit]; exact h5)
+    exact reach_vcg_incLAmb0 hIK hF ⟨hz, hpost⟩ (.inr hlt) hKb hK hI fun hF' ⟨f, hM, _, hmono⟩ hK' hI' =>
+      hk _ _ (cell6 hT (slotAt_commit.mpr hs)) (fun h => absurd rfl h)
+        (fun i c hc => by rw [setMem_ambChoice, hM]; exact hmono i c hc) hF'
+        (by simpa only [setMem_next] using hK') hI'
+  · have hu : AddUp ⟨L, A⟩ M (rdP (.local "p") lp₁ lp₂) (rdV "i" li₁ li₂) 4 (.amb b₁ b j .whole) (v : Int)
+        (.blk b (4 * v) .whole) :=
+      ⟨hp, hi, b₁, b, j, .whole, blk, rfl, hj, hb, hal, hobj, by push_cast; omega, hle,
+        by congr 1; push_cast; omega⟩
+    have hpost := incL_at hT (M' := M.commit (.amb b₁ b j .whole) true)
+      (by rw [locVal_deref]; exact hu.ptrVal₁) hvol (slotAt_commit.mpr hs)
+      (by rw [cellValAt_commit]; exact h5)
+    exact reach_vcg_incLAmb hIK hF ⟨hu, hpost⟩ (.inr hlt) hKb hK hI
+      fun hF' ⟨f, hM, _, hmono⟩ hK' ⟨_, _, hq, hc'⟩ hI' => by
+        cases hq
+        exact hk _ _ (cell6 hT (slotAt_commit.mpr hs)) (fun _ => hc')
+          (fun i c hc => by rw [setMem_ambChoice, hM]; exact hmono i c hc) hF'
+          (by simpa only [setMem_next] using hK') hI'
 
 end
 
@@ -166,56 +237,6 @@ section
 variable {L : Linked} {heap : Bool} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop}
   {log : List Event} {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem} {k : Cont} {stk : List Frame}
 
-/-- `reach_vcg_nullForIncPtrCompound` for any pointer `q` in the slot whose move (`hadd`) is a
-block pointer: there, `q` is a block pointer. -/
-theorem reach_vcg_nullForIncPtrCompoundTo (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {x : String}
-    {s : Slot} (hl : look S x = some s) {n : Nat} {sg : Bool}
-    {al : Nat} (hlay : s.lay = .int n sg al) {z : Int} (hv : s.v = .int z) {t : QualType} {l : SrcPos}
-    (hlo : LayOK L A t (.int n sg al)) {kl : IntKind} (hkl : t.ty = .int kl) {pre inc : Bool} {kd : ArithKind}
-    {ct : QualType} {fe : Bool} {kc : IntKind} {sg' : Bool} {w : Nat} {r : Int} (hct : ct.ty = .int kc)
-    (hkd : arithIntOf kd = some (sg', w)) {z' : Int} (hzc : convInt L.target kc z = z')
-    (har : intArith (if inc then .add else .sub) sg' w z' 1 = some r) {r' : Int} (hrc : convInt L.target kl r = r')
-    {v' : Int} (hw : wrapInt sg n r' = v') {ty₁ : QualType} {cat₁ : ValueCat} {loc₁ : SrcPos}
-    {xp : String} {sp : Slot} (hlp : look (upd S x (.int v')) xp = some sp) (hlayp : sp.lay = .ptr) {q : Ptr}
-    (hvp : sp.v = .ptr q) {tp : QualType} {lp : SrcPos}
-    (hlop : LayOK L A tp .ptr) (hvtp : tp.quals.volatile = false) {rhs : Ast.Expr} {y : Int}
-    (hy : ∀ M₁, FrB heap L m₀ A (upd S x (.int v')) M₁ → KeptOut [s.b] M M₁ →
-      VerifiedCC.Logic.pureVal ⟨L, A⟩ M₁ rhs = some y) {sub : Bool} {sz : Nat} {bq : BlockId} {o : Nat}
-    {ps : PtrSub} (hadd : addPtr M q (cpdBy sub y sz) = some (.blk bq o ps))
-    {ty₂ : QualType} {cat₂ : ValueCat} {loc₂ : SrcPos} {ty : QualType} {cat : ValueCat} {loc : SrcPos}
-    {c : Option Ast.Expr} {body : Stmt} {i : ForInit}
-    (hK : ∀ b, K b → b < m₀.next)
-    (hI : I (.stmt .null (.loopFor c (some (.mk (.comma
-      (.mk (.incDec pre inc (.mk (.var (.local x)) t .lvalue l) kd ct fe) ty₁ cat₁ loc₁)
-      (.mk (.ptrCompoundAssign (.mk (.var (.local xp)) tp .lvalue lp) rhs sz sub) ty₂ cat₂ loc₂)) ty cat loc)) body i k)
-      A stk M, log))
-    (h : ∀ M', FrB heap L m₀ A (upd (upd S x (.int v')) xp (.ptr (.blk bq o ps))) M' →
-      KeptOut [s.b, sp.b] M M' → (∀ j, M'.choiceOf j = M.choiceOf j) → I (.stmt (.for c (some (.mk (.comma
-        (.mk (.incDec pre inc (.mk (.var (.local x)) t .lvalue l) kd ct fe) ty₁ cat₁ loc₁)
-        (.mk (.ptrCompoundAssign (.mk (.var (.local xp)) tp .lvalue lp) rhs sz sub) ty₂ cat₂ loc₂)) ty cat loc)) body i)
-        k A stk M', log) →
-      Reach (openLTS L E) I W Q (.stmt (.for c (some (.mk (.comma
-        (.mk (.incDec pre inc (.mk (.var (.local x)) t .lvalue l) kd ct fe) ty₁ cat₁ loc₁)
-        (.mk (.ptrCompoundAssign (.mk (.var (.local xp)) tp .lvalue lp) rhs sz sub) ty₂ cat₂ loc₂)) ty cat loc)) body i)
-        k A stk M', log)) :
-    Reach (openLTS L E) I W Q (.stmt .null (.loopFor c (some (.mk (.comma
-      (.mk (.incDec pre inc (.mk (.var (.local x)) t .lvalue l) kd ct fe) ty₁ cat₁ loc₁)
-      (.mk (.ptrCompoundAssign (.mk (.var (.local xp)) tp .lvalue lp) rhs sz sub) ty₂ cat₂ loc₂)) ty cat loc)) body i k)
-      A stk M, log) := by
-  subst hzc hrc
-  have hnk := hF.notK hK hl
-  obtain ⟨hs, rfl⟩ := lookL_mem hl
-  have hok := hF.base.slots s (by simpa [flat] using hs)
-  have hva := hok.val; rw [hlay, hv] at hva
-  have hF₁ : FrB _ _ _ _ _ _ := hw ▸ hF.store hl hlay (convInt L.target kl r)
-  have ha := hF₁.pcpd (l := lp) hlp hlayp hvp hlop hvtp (hy _ hF₁ (keptOut_storeMem _ _ _ _))
-    (by rw [storeMem_eq_setMem, addPtr_setMem]; exact hadd)
-  exact reach_nullForIncPtrCompound hIK
-    ⟨⟨.local s.x, t, l, rfl, hok.loc, hlo.1, hok.vol, hlo.2, hkl⟩, hva.2, kc, sg', w, hct, hkd, har⟩ ha hnk
-    (hF₁.notK hK hlp) hI (h _ (hF₁.storePtr hlp hlayp _)
-      ((keptOut_storeMem _ _ _ _).trans (keptOut_setMem _ _ _ _) (Nat.le_of_eq storeMem_next.symm))
-      fun _ => by simp [storeMem_eq_setMem])
-
 theorem extCalls_of_keptOut {X : List BlockId} {M M' : Mem} (h : KeptOut X M M') : M'.extCalls = M.extCalls := by
   have e : (stepRest M').extCalls = (stepRest M).extCalls := by rw [h.rest]
   exact e
@@ -251,25 +272,67 @@ theorem step664_cases (hT : L.target = .x86_64_linux) (hIK : IKeep I K) (hF : Fr
   have hzc : convInt L.target .int z = z := by
     rw [convInt_signed (by decide) (by rw [hT]; rfl) (by rw [hT]; decide) (by rw [hT]; exact hz0)
       (by rw [hT]; exact hz1)]
-  rcases hch with hj | hc
-  · exact reach_vcg_nullForIncPtrCompoundAmbUp hIK hF hl hlay hv hlo rfl (inc := true) rfl rfl hzc har rfl hw hlp hlayp hvp hj
-      hb hne hal hob hlop rfl hy (sz := 8) (by push_cast; omega) hks hK hI fun M' hF' hko hK' hc' hI' => h M' _ hF'
-        (fun b' hb' h1 h2 => by
-          rw [hko.blocks b' (by simpa [commit_next] using hb') (by simp [h1, h2]), PtrTo.commit_blocks])
-        (by
-          have e := extCalls_of_keptOut hko
-          obtain ⟨f, hf⟩ := commit_eta M (.amb b₁ b₂ j ps) true
-          rw [hf] at e; exact e)
-        hK' hc' hI'
-  · -- committed to `b₂`: the move of the literal
-    have hadd : addPtr M (.amb b₁ b₂ j ps) (cpdBy false y 8) = some (.blk b₂ (y * 8).toNat ps) := by
-      have h0 : 0 ≤ y * 8 := by omega
-      rw [addPtr_amb, ite_eq_left hc]
-      simp [addPtr, cpdBy, hb, hal, hob, h0, hks]
-    exact reach_vcg_nullForIncPtrCompoundTo hIK hF hl hlay hv hlo rfl (inc := true) rfl rfl hzc har rfl hw hlp hlayp hvp hlop rfl
-      hy hadd hK hI fun M' hF' hko hch' hI' => h M' _ hF'
-        (fun b' hb' h1 h2 => hko.blocks b' hb' (by simp [h1, h2])) (extCalls_of_keptOut hko) hK
-        (by rw [hch']; exact hc) hI'
+  exact reach_vcg_nullForIncPtrCompoundAmb hIK hF hl hlay hv hlo rfl (inc := true) rfl rfl hzc har rfl hw hlp hlayp hvp
+    hch hb hne hal hob hlop rfl hy (sz := 8) (by push_cast; omega) hks hK hI fun M' hF' hko hc' hI' => h M' _ hF'
+      (fun b' hb' h1 h2 => by
+        rw [hko.blocks b' (by simpa [commit_next] using hb') (by simp [h1, h2]), PtrTo.commit_blocks])
+      (by
+        have e := extCalls_of_keptOut hko
+        obtain ⟨f, hf⟩ := commit_eta M (.amb b₁ b₂ j ps) true
+        rw [hf] at e; exact e)
+      (by simpa [commit_next] using hK) hc' hI'
+
+
+/-! ### naugraph.c:160, `++i, ph += M` with `ph` committed -/
+
+/-- `set`, `unsigned long` under its typedef name. -/
+abbrev tSet : QualType := .mk (.int .ulong) {} (some "set")
+/-- `set *`. -/
+abbrev tPSet : QualType := .mk (.pointer tSet) {} none
+
+/-- `++i, ph += m`, in `int` and `set *` (8-byte elements): updatecan's step at naugraph.c:160
+(`M` is `m` when `MAXN` is 0). -/
+abbrev step160 (l₁ l₂ l₃ l₄ l₅ l₆ l₇ : SrcPos) : Ast.Expr :=
+  .mk (.comma (incE true (.mk (.var (.local "i")) tI .lvalue l₁) l₂)
+    (.mk (.ptrCompoundAssign (.mk (.var (.local "ph")) tPSet .lvalue l₃) (rdV "m" l₄ l₅) 8 false) tPSet .rvalue l₆))
+    tPSet .rvalue l₇
+
+/-- **updatecan's step `++i, ph += m` with `ph` holding a `malloc` result's ambiguity already
+committed to its upper block** (after pass 1's writes through `ph`; `reach_vcg_nullForIncPtrCompoundLit`
+through the literal `litC`): `ph` holds `.blk b₂ (o + 8 y) ps` after it, every other block below
+`M.next` (a `malloc` block among them) is unchanged, and so are the choices. -/
+theorem step160_committed (hT : L.target = .x86_64_linux) (hIK : IKeep I K) (hF : FrB heap L m₀ A S M)
+    {s : Slot} (hl : look S "i" = some s) (hlay : s.lay = .int 4 true 4) {z : Int} (hv : s.v = .int z)
+    (hlo : LayOK L A tI (.int 4 true 4)) {r : Int} (har : intArith .add true 32 z 1 = some r)
+    {v' : Int} (hw : wrapInt true 4 (convInt L.target .int r) = v') (hz0 : -2 ^ 31 ≤ z) (hz1 : z < 2 ^ 31)
+    {sp : Slot} (hlp : look (upd S "i" (.int v')) "ph" = some sp) (hlayp : sp.lay = .ptr)
+    {b₁ b₂ : BlockId} {j : Nat} {ps : PtrSub} (hvp : sp.v = .ptr (.amb b₁ b₂ j ps))
+    (hc : M.choiceOf j = some true)
+    {blk : Block} (hb : M.blocks b₂ = some blk) (hal : blk.alive = true)
+    (hob : blk.isObject = true) (hlop : LayOK L A tPSet .ptr) {y : Int}
+    (hy : ∀ M₁, FrB heap L m₀ A (upd S "i" (.int v')) M₁ → KeptOut [s.b] M M₁ →
+      VerifiedCC.Logic.pureVal ⟨L, A⟩ M₁ (rdV "m" l₄ l₅) = some y)
+    (hy0 : 0 ≤ y) (hks : y * 8 ≤ blk.size)
+    {c : Option Ast.Expr} {body : Stmt} {i : ForInit} (hK : ∀ b, K b → b < m₀.next)
+    (hI : I (.stmt .null (.loopFor c (some (step160 l₁ l₂ l₃ l₄ l₅ l₆ l₇)) body i k) A stk M, log))
+    (h : ∀ M', FrB heap L m₀ A (upd (upd S "i" (.int v')) "ph" (.ptr (.blk b₂ (y * 8).toNat ps))) M' →
+      (∀ b', b' < M.next → b' ≠ s.b → b' ≠ sp.b → M'.blocks b' = M.blocks b') →
+      (∀ j', M'.choiceOf j' = M.choiceOf j') →
+      I (.stmt (.for c (some (step160 l₁ l₂ l₃ l₄ l₅ l₆ l₇)) body i) k A stk M', log) →
+      Reach (openLTS L E) I W Q (.stmt (.for c (some (step160 l₁ l₂ l₃ l₄ l₅ l₆ l₇)) body i) k A stk M', log)) :
+    Reach (openLTS L E) I W Q (.stmt .null (.loopFor c (some (step160 l₁ l₂ l₃ l₄ l₅ l₆ l₇)) body i k) A stk M, log) := by
+  have hzc : convInt L.target .int z = z := by
+    rw [convInt_signed (by decide) (by rw [hT]; rfl) (by rw [hT]; decide) (by rw [hT]; exact hz0)
+      (by rw [hT]; exact hz1)]
+  have hlit : litC M (.amb b₁ b₂ j ps) = .blk b₂ 0 ps := by simp [litC, hc]
+  have hadd : addPtr M (.blk b₂ 0 ps) (cpdBy false y 8) =
+      some (.blk b₂ ((((0 : Nat) : Int) + cpdBy false y 8).toNat) ps) := by
+    have h0 : 0 ≤ y * 8 := by omega
+    simp [addPtr, cpdBy, hb, hal, hob, h0, hks]
+  have e : ((((0 : Nat) : Int) + cpdBy false y 8).toNat) = (y * 8).toNat := by simp [cpdBy]
+  exact reach_vcg_nullForIncPtrCompoundLit hIK hF hl hlay hv hlo rfl (inc := true) rfl rfl hzc har rfl hw hlp hlayp
+    hvp hlit hlop rfl hy hadd hK hI fun M' hF' hko hch' hI' => h M' (by rw [← e]; exact hF')
+      (fun b' hb' h1 h2 => hko.blocks b' hb' (by simp [h1, h2])) hch' hI'
 
 end
 

@@ -24,6 +24,10 @@ the frame's own slots.
 * `HeapDest`, `HeapDest.of_reuse`: the destination, and its introduction
   from the facts the reuse case delivers.
 * `FrB.setMemDest`: the frame after the write.
+* `FrB.commit_choices`: a commit made at both ends of the frame changes only
+  the choices, one new table on both sides keeping the entry memory's
+  recorded choices (the choices-only fact of `reach_vcg_incLAmb` and
+  `reach_vcg_incLAmb0`, which store into a `HeapDest` block).
 * `HeapDest.setMem`, `HeapDest.congr`, `HeapDest.heapInv`: kept by a
   write (to any block), by a memory with the same blocks and an entry
   memory with the same `next`, and so across a heap condition or
@@ -88,6 +92,35 @@ theorem FrB.setMemDest (hF : FrB heap L m₀ A S M) {b : BlockId} (hd : HeapDest
   rcases hd with hh | hb
   · exact hF.setMem_heap hh StoreOK.ints off
   · exact hF.setMemS_lt hb StoreOK.ints off
+
+/-- **A commit made at both ends of the frame changes only the choices**,
+the same new table `f` on both sides, keeping every recorded entry of the
+entry memory's (a commit records a choice only where there was none): the
+choices-only fact of `reach_vcg_assignHDestInt`'s continuation, with the
+entry memory's recorded entries kept, for a memory that commits. -/
+theorem FrB.commit_choices (hF : FrB heap L m₀ A S M) (q : Ptr) (s : Bool) :
+    ∃ f, M.commit q s = { M with ambChoice := f } ∧ m₀.commit q s = { m₀ with ambChoice := f } ∧
+      ∀ i v, m₀.ambChoice i = some v → f i = some v := by
+  obtain ⟨hc, hr⟩ := hF.choice
+  have hq : (M.commit q s).ambChoice = (m₀.commit q s).ambChoice := by
+    cases q
+    all_goals try simp only [Mem.commit, Mem.choiceOf, hc, hr]
+    all_goals first | exact hc | (simp only [apply_ite Mem.ambChoice]; split <;> simp_all)
+  refine ⟨(M.commit q s).ambChoice, commit_eq M q s, by rw [hq]; exact commit_eq m₀ q s, fun i v hv => ?_⟩
+  rw [hq]
+  cases q with
+  | amb b₁ b₂ k ps =>
+    simp only [Mem.commit]
+    split
+    · rename_i hn
+      simp only
+      split
+      · rename_i e
+        subst e
+        simp [Mem.choiceOf, hv] at hn
+      · exact hv
+    · exact hv
+  | _ => exact hv
 
 end
 

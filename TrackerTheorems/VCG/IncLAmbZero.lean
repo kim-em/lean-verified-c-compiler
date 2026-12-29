@@ -15,7 +15,7 @@ the ambiguity's `Mem.norm`: the ambiguity itself when both its blocks are alive
 (`PtrAdd.ambZero`), else (`b₁` dead) the start of `b₂`. The read through it (`Mem.Load`)
 commits the class when it is still an ambiguity. A literal pointer commits nothing, and the
 class stays uncommitted. So the run's memory after the increment is the store into
-`zM m q = m.commit (m.norm q) true` (`ZP`), and the rule gives no fact about the choice. The
+`zM m q = m.commit (m.norm q) true` (`ZP`), and the rule gives no fact about `q`'s class. The
 increment's premises (`IncZ.post`) are stated in the hypothetical memory `m.commit q true`,
 which agrees with `zM m q` on every block's bytes.
 
@@ -24,7 +24,9 @@ which agrees with `zM m q` on every block's bytes.
 * `AddZ`: `pa + i`'s facts, the offset 0; `AddZ.red_add`, `AddZ.red_add_exists`,
   `AddZ.inert_add`.
 * `IncZ`, `ZF`, `IncZ.forms`, `reach_incLAmb0`: the evaluation.
-* `reach_vcg_incLAmb0`: over the frame, into a block of the environment's heap.
+* `reach_vcg_incLAmb0`: over the frame, into a destination (`HeapDest`: a block of the
+  environment's heap, or one below the entry memory's `next`), with the choices-only fact
+  (`FrB.commit_choices`).
 -/
 
 namespace VerifiedCC.Logic.VCG
@@ -864,18 +866,24 @@ theorem reach_incLAmb0 (hIK : IKeep I K)
 
 variable {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem}
 
-/-- **`++*(pa + i);` into a block of the environment's heap, `pa` an uncommitted ambiguity,
-the offset 0** (the shape of `++bucket[0];` with the class not yet committed): the frame after the
-read, which commits the pointer adding 0 makes (`M.norm q`: the ambiguity, both its blocks
-alive, else the start of `b`, which commits nothing) at both its ends, and the store. No fact
-about the choice: the class is committed to `b` or still uncommitted. -/
+/-- **`++*(pa + i);` into a destination block, `pa` an uncommitted ambiguity, the offset 0**
+(the shape of `++bucket[0];` with the class not yet committed): `b` a block of the environment's
+heap or one below the entry memory's `next` (`HeapDest`). The continuation gets the frame after
+the read, which commits the pointer adding 0 makes (`M.norm q`: the ambiguity, both its blocks
+alive, else the start of `b`, which commits nothing) at both its ends, and the store
+(`FrB.setMemDest`); and the choices-only fact for the memory just before the store
+(`FrB.commit_choices`: `zM M q` and the committed entry memory are `M` and `m₀` with one new
+choice table `f` that keeps `m₀`'s recorded choices). No fact about `q`'s own class: it is
+committed to `b` or still uncommitted. -/
 theorem reach_vcg_incLAmb0 (hIK : IKeep I K) (hF : FrB heap L m₀ A S M)
-    (h : IncZ ⟨L, A⟩ M pa i sz rty rcat rloc sb lty lloc q y inc kd ct b n s al x r kl) (hh : HeapBlock M b)
+    (h : IncZ ⟨L, A⟩ M pa i sz rty rcat rloc sb lty lloc q y inc kd ct b n s al x r kl) (hd : HeapDest m₀ M b)
     (hKb : ¬ K b) (hK : ∀ b, K b → b < m₀.next)
     (hI : I (.stmt (.expr (.mk (.incDec pre inc (dLhs pa i sz rty rcat rloc sb lty lloc) kd ct fe) ty cat loc)) k A
       stk M, log))
     (hc : FrB heap L (VerifiedCC.Logic.setMem (m₀.commit (M.norm q) true) b 0 (cpdLBytes n (convInt L.target kl r))) A
         S (VerifiedCC.Logic.setMem (zM M q) b 0 (cpdLBytes n (convInt L.target kl r))) →
+      (∃ f, zM M q = { M with ambChoice := f } ∧ m₀.commit (M.norm q) true = { m₀ with ambChoice := f } ∧
+        ∀ i v, m₀.ambChoice i = some v → f i = some v) →
       (∀ b', K b' → b' < (m₀.commit (M.norm q) true).next) →
       I (.stmt .null k A stk (VerifiedCC.Logic.setMem (zM M q) b 0 (cpdLBytes n (convInt L.target kl r))), log) →
       Reach (openLTS L E) I W Q
@@ -884,7 +892,8 @@ theorem reach_vcg_incLAmb0 (hIK : IKeep I K) (hF : FrB heap L m₀ A S M)
       (.stmt (.expr (.mk (.incDec pre inc (dLhs pa i sz rty rcat rloc sb lty lloc) kd ct fe) ty cat loc)) k A stk M,
         log) :=
   reach_incLAmb0 hIK h hKb hI fun hI' => hc
-    ((hF.commit _ true).setMemAt StoreOK.ints (hF.heap_notSlot hh) _) (by simpa [commit_next] using hK) hI'
+    ((hF.commit _ true).setMemDest (hd.congr (PtrTo.commit_blocks M _ true) (commit_next m₀ _ true)) _ _)
+    (hF.commit_choices _ true) (by simpa [commit_next] using hK) hI'
 
 end
 
