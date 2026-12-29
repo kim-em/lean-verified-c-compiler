@@ -167,13 +167,6 @@ theorem lowS_writes {fl : Bool} : ∀ {X : SCtx} {s n S n'}, LowSAt fl X s n S n
   | _, _, _, _, _, .callMem _ hl => by
     obtain ⟨h₁, w₁, -⟩ := memCall_temps hl
     exact ⟨h₁, sWrites_seqList (w₁.append (fun c hc i hi => by simp at hc; subst hc; simp [stWrites] at hi))⟩
-  | _, _, _, _, _, .assignMem _ _ _ _ hll hl => by
-    obtain ⟨h₁, w₁, -⟩ := lowL_temps hll
-    obtain ⟨h₂, w₂, -⟩ := memCall_temps hl
-    refine ⟨by omega, sWrites_seqList (((w₁.mono (Nat.le_refl _) h₂).append (w₂.mono h₁ (Nat.le_refl _))).append ?_)⟩
-    intro c hc i hi
-    simp only [List.mem_cons, List.not_mem_nil, or_false] at hc
-    rcases hc with rfl | rfl <;> simp [stWrites, Instr.dst] at hi
   | _, _, _, _, _, .stmtExpr _ _ hl => by obtain ⟨h₁, w₁⟩ := lowSL_writes hl; exact ⟨h₁, sWrites_seqList w₁⟩
   | _, _, _, _, _, .init _ _ hl => by obtain ⟨h₁, w₁⟩ := lowIs_writes hl; exact ⟨h₁, sWrites_seqList w₁⟩
   | _, _, _, _, _, .block _ hl => by

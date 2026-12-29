@@ -63,8 +63,8 @@ def VlaStmt : Stmt → Prop
 
 /-- **At `vla := false`, a typed statement is no variably modified
 statement.** -/
-theorem typed_not_vlaStmt {am : Bool} {Y : Typed.Ctx} {ret : QualType} {fl vo : Bool} {st : Stmt}
-    (h : Typed.stmt Y ret st fl false vo am = true) (hv : VlaStmt st) : False := by
+theorem typed_not_vlaStmt {am : Bool} {Y : Typed.Ctx} {ret : QualType} {fl vo mem : Bool} {st : Stmt}
+    (h : Typed.stmt Y ret st fl false vo am false mem = true) (hv : VlaStmt st) : False := by
   cases st <;> simp only [VlaStmt] at hv <;> simp [Typed.stmt] at h
 
 /-- A typed expression statement (no statement expression), at

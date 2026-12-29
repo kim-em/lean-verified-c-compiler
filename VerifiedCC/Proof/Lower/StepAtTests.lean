@@ -23,7 +23,7 @@ Regressions for floats PR 3b-2h2's relations with the floats slice
 - `lowerAt true` keeps the intake's bounds (`bounds.params`);
 - what `Typed` at `false` admits and lowers at the flag, and
   `SettingAt true` lowers, each unit retaining its retained list
-  (`LowersAt ⟨true, (Profiles.retained ps), false, false⟩`);
+  (`LowersAt ⟨true, (Profiles.retained ps), false, am, false⟩`);
 - `RetsOKAt true` holds (`retsOKAt`), and applies to `int f(double x)`,
   which lowers at the flag only, and to a `double` result;
 - an expression state is matched at the flag through `ExprAtAt.ms` and
@@ -171,7 +171,7 @@ example {us : List Lc.Unit} {fn : Lc.Func}
       (.stmt dblAct.body.body .stop dblAct [.internal e c k dblAct] m) := by
   obtain ⟨n, hb⟩ := (func_inv h (by decide)).2.2.2.2
   exact .stmt (dbl_actR h us ρ σ) rfl rfl (.run (hb.noVol (by decide)) (.stop rfl rfl) rfl (C.Mem.MemEq.refl m)) (Nat.le_refl _)
-    (.cons (.internal ⟨dblUnit, X, dbl_actR h us ρ' σ', hX, hv, trivial⟩) .nil) ⟨hd, trivial⟩
+    (.cons (.internal ⟨dblUnit, X, dbl_actR h us ρ' σ', hX, hv, trivial⟩) .nil) ⟨.inl hd, trivial⟩
 
 /-- **The results' fact holds at the flag** (`retsOKAt`), so it does not
 restrict `SettingAt true`. -/

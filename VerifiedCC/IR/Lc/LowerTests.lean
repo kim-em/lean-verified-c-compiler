@@ -3175,10 +3175,11 @@ theorem va_arg_volptr :
 
 /-! ### Calls whose result is returned in memory (Quake Q5 PR C2-low)
 
-`f(args);` and `x = f(args);`, with a 24-byte structure result
-(`C.retInMem`) and arguments of no effect, lower to `callMem` and
-`endFull` (`Lower.memStmt`), without the source predicates: the intake
-refuses these calls (`slice.type`), and so does `Lc.Ok`. -/
+`f(args);`, with a 24-byte structure result (`C.retInMem`), a direct
+callee and arguments of no effect, lowers to `callMem` and `endFull`
+(`Lower.memStmt`), without the source predicates: the intake refuses
+these calls (`slice.type`), and so does `Lc.Ok`. `x = f(args);` and a
+call through a pointer are refused for now (Quake Q5 PR C2-low-1b-iii). -/
 
 /-- A pointer temporary's number. -/
 def tempIdx? : Expr .ptr → Option Nat
@@ -3223,42 +3224,49 @@ def bigSrc : String := "struct big { long a, b, c; }; struct big g(int); "
 #guard bodyTagsAny (bigSrc ++ "void f(int x) { g(x); }") "f" =
   ["scope []", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true char", "callMem", "endFull", "end"]
 
+-- `g(x + 1); x = 2;`: the operand's code before the call, the next
+-- statement after `endFull`.
+#guard bodyTagsAny (bigSrc ++ "void f(int x) { g(x + 1); x = 2; }") "f" =
+  ["scope []", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true char", "set VerifiedCC.IR.IntBin.add",
+    "callMem", "endFull", "store VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "end"]
+
 -- The call passes the result object's address first (`memCallType`): a
 -- pointer result and first parameter, then `int`; 24 bytes at 8.
 #guard (match bodyMem (bigSrc ++ "void f(int x) { g(x); }") "f" with
   | .ok ([(_, some "g", [.ptr, .int .b32 true], some .ptr, 24, 8, 1)], []) => true
   | _ => false)
 
--- `y = g(x);`: the destination's address, the call, the `copy` of 24
--- bytes from the call's result temporary, then `endFull`.
-#guard (bodyTagsAny (bigSrc ++ "void f(int x) { struct big y; y = g(x); }") "f").drop 11 =
-  ["load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true char", "callMem", "copy 24", "endFull", "end"]
+-- `y = g(x);` is refused for now (Quake Q5 PR C2-low-1b-iii; 1b-iii-B
+-- lowers it), whatever its destination.
+#guard (bodyTagsAny (bigSrc ++ "void f(int x) { struct big y; y = g(x); }") "f") =
+  ["VerifiedCC.Compile.CompileError.internal \"lower\" \"a structure or union assignment from a call returned in memory\""]
+#guard (bodyTagsAny (bigSrc ++ "struct big *h(void); void f(int x) { *h() = g(x); }") "f") =
+  ["VerifiedCC.Compile.CompileError.internal \"lower\" \"a structure or union assignment from a call returned in memory\""]
+#guard (bodyTagsAny (bigSrc ++ "void f(int x, int i) { struct big a[2]; a[i++] = g(x); }") "f") =
+  ["VerifiedCC.Compile.CompileError.internal \"lower\" \"a structure or union assignment from a call returned in memory\""]
 
-#guard (match bodyMem (bigSrc ++ "void f(int x) { struct big y; y = g(x); }") "f" with
-  | .ok ([(p, some "g", _, _, 24, 8, 1)], [(some q, 24)]) => p == q
-  | _ => false)
-
--- Through a pointer to the function too.
-#guard (match bodyMem (bigSrc ++ "struct big (*gp)(int); void f(int x) { struct big y; y = gp(x); }") "f" with
-  | .ok ([(p, none, [.ptr, .int .b32 true], some .ptr, 24, 8, 1)], [(some q, 24)]) => p == q
-  | _ => false)
+-- Refused for now: a call through a pointer to the function (the
+-- widenings PR admits it).
+#guard (bodyTagsAny (bigSrc ++ "struct big (*gp)(int); void f(int x) { gp(x); }") "f") =
+  [reprStr (VerifiedCC.Compile.CompileError.internal "lower"
+    "a call through a pointer to a function whose structure or union result is returned in memory")]
+-- The diagnostics' order: an argument's effect before the pointer callee,
+-- and the assignment before either.
+#guard (bodyTagsAny (bigSrc ++ "struct big (*gp)(int); void f(int x) { gp(x++); }") "f") =
+  ["VerifiedCC.Compile.CompileError.internal \"lower\" \"a call returned in memory with an argument that has an effect\""]
+#guard (bodyTagsAny (bigSrc ++ "struct big (*gp)(int); void f(int x) { struct big y; y = gp(x++); }") "f") =
+  ["VerifiedCC.Compile.CompileError.internal \"lower\" \"a structure or union assignment from a call returned in memory\""]
 
 -- Refused: an argument with an effect, a cast to `void`, a `for` step, a
 -- variadic prototype, and a call inside a larger expression.
-#guard (bodyTagsAny (bigSrc ++ "void f(int x) { struct big y; y = g(x++); }") "f") =
+#guard (bodyTagsAny (bigSrc ++ "void f(int x) { g(x++); }") "f") =
   ["VerifiedCC.Compile.CompileError.internal \"lower\" \"a call returned in memory with an argument that has an effect\""]
--- A callee with an effect, and a destination with a call or a store in
--- it, are refused too: nothing before the call may suspend or store.
-#guard (bodyTagsAny (bigSrc ++ "struct big (*h(void))(int); void f(int x) { struct big y; y = h()(x); }") "f") =
+-- A callee with an effect is refused too: nothing before the call may
+-- suspend or store.
+#guard (bodyTagsAny (bigSrc ++ "struct big (*h(void))(int); void f(int x) { h()(x); }") "f") =
   ["VerifiedCC.Compile.CompileError.internal \"lower\" \"a call returned in memory through a callee that has an effect\""]
 #guard (bodyTagsAny (bigSrc ++ "struct big (*tb[2])(int); void f(int x, int i) { g(x); tb[i++](x); }") "f") =
   ["VerifiedCC.Compile.CompileError.internal \"lower\" \"a call returned in memory through a callee that has an effect\""]
-#guard (bodyTagsAny (bigSrc ++ "struct big *h(void); void f(int x) { *h() = g(x); }") "f") =
-  ["VerifiedCC.Compile.CompileError.internal \"lower\" \"a structure or union assignment to a destination that has an effect\""]
-#guard (bodyTagsAny (bigSrc ++ "int h(void); void f(int x) { struct big a[2]; a[h()] = g(x); }") "f") =
-  ["VerifiedCC.Compile.CompileError.internal \"lower\" \"a structure or union assignment to a destination that has an effect\""]
-#guard (bodyTagsAny (bigSrc ++ "void f(int x, int i) { struct big a[2]; a[i++] = g(x); }") "f") =
-  ["VerifiedCC.Compile.CompileError.internal \"lower\" \"a structure or union assignment to a destination that has an effect\""]
 #guard !(bodyTagsAny (bigSrc ++ "void f(int x) { (void)g(x); }") "f").contains "callMem"
 #guard !(bodyTagsAny (bigSrc ++ "void f(int x) { for (;; g(x)) ; }") "f").contains "callMem"
 #guard !(bodyTagsAny "struct big { long a, b, c; }; struct big g(int, ...); void f(int x) { g(x); }" "f").contains "callMem"

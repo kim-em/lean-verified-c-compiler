@@ -176,4 +176,16 @@ theorem typed_retMem_of_eNotComp {X : Frontend.Typed.Ctx} {ret : QualType} {e : 
     · rw [← beq_iff_eq.mp hb, retInMem_of_notComp h]; simp
   · rfl
 
+/-- An external call's result (`ExtRetVal`): a value of `OfAbiRet`, or,
+returned in memory, the bytes of the temporary (`Mem.LoadAgg`). -/
+theorem ExtRetVal.elim {L : Linked} {m : Mem} {a : Act} {rt r m₂ v} {P : Mem → Mem → Prop}
+    (h : ExtRetVal L m a rt r m₂ v)
+    (h₁ : OfAbiRet L (L.comps a.unit) (L.enums a.unit) m rt.ty.nonAtomic r m₂ v → P m m₂)
+    (h₂ : ∀ {n al p b off bs}, m.LoadAgg n al p b off m₂ bs → P m m₂) : P m m₂ := by
+  unfold ExtRetVal at h
+  split at h
+  · obtain ⟨-, _, _, _, _, _, _, -, -, -, hl, -⟩ := h
+    exact h₂ hl
+  · exact h₁ h
+
 end VerifiedCC.C

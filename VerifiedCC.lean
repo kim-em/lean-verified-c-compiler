@@ -495,6 +495,7 @@ import VerifiedCC.Proof.Lower.VolAccessTests
 import VerifiedCC.Proof.Lower.EntryReadTests
 import VerifiedCC.Proof.Lower.LocalFlipTests
 import VerifiedCC.Proof.Lower.TInvTests
+import VerifiedCC.Proof.Lower.TInvMemTests
 import VerifiedCC.Proof.Lower.TInvVlaTests
 import VerifiedCC.Proof.Lower.ExprVlaTests
 import VerifiedCC.Proof.Lower.SInvAtTests
@@ -544,6 +545,7 @@ import VerifiedCC.Proof.Lower.ExprVlaMod
 import VerifiedCC.Proof.Lower.CombinedVla
 import VerifiedCC.Proof.Lower.Acts
 import VerifiedCC.Proof.Lower.InvStep
+import VerifiedCC.Proof.Lower.TInvMem
 import VerifiedCC.Proof.Lower.TInvStep
 import VerifiedCC.Proof.Lower.LowRTy
 import VerifiedCC.Proof.Lower.VolTyped
@@ -583,6 +585,7 @@ import VerifiedCC.Proof.Lower.CallSearch
 import VerifiedCC.Proof.Lower.ExprOwnMore
 import VerifiedCC.Proof.Lower.ExprFlt
 import VerifiedCC.Proof.Lower.ExprStepOf
+import VerifiedCC.Proof.Lower.ExprStepMem
 import VerifiedCC.Proof.Lower.ExprMidEnter
 import VerifiedCC.Proof.Lower.ExprMidEnterBf
 import VerifiedCC.Proof.Lower.ExprMidEnterAll
@@ -596,6 +599,10 @@ import VerifiedCC.Proof.Lower.SimStmtBlock
 import VerifiedCC.Proof.Lower.SimRetMem
 import VerifiedCC.Proof.Lower.SimRetMemTests
 import VerifiedCC.Proof.Lower.SimRetMemCopyTests
+import VerifiedCC.Proof.Lower.MemDecomp
+import VerifiedCC.Proof.Lower.MemStep
+import VerifiedCC.Proof.Lower.MemCallSig
+import VerifiedCC.Proof.Lower.MemCall
 import VerifiedCC.Proof.Lower.SimStmtMain
 import VerifiedCC.Proof.Lower.InitZero
 import VerifiedCC.Proof.CStep.SimPlug

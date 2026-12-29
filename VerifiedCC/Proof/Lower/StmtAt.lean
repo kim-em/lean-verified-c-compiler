@@ -30,6 +30,8 @@ Owner: lane A (`Lower.correct`).
 
 namespace VerifiedCC.Proof.Lower
 
+variable {mem : Bool}
+
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Sem
 
@@ -40,25 +42,25 @@ atomic flag `am`. -/
   resumesExt _ us := exprMatch_resumesExt us
   resumesInt _ us := exprMatch_resumesInt us
   start := by
-    intro vo ps us _ _ P X e c k code B a a' stk m mL hA hX hinv h hm
+    intro vo mem ps us _ _ P X e c k code B a a' stk m mL hA hX hinv h hm
     exact .inl ⟨exprMatch_start hA hX hinv.typed h, hm⟩
   step := by
-    intro vo ps us _ hS E log i S K a' stk' m' e c k a stk m l t' hms hinv hnc hlr h
+    intro vo mem ps us _ hS E log i S K a' stk' m' e c k a stk m l t' hms hinv hnc hlr h
     exact exprMatch_step_all hS hms hinv hnc hlr h
   codeOK := by
-    intro vo ps us _ _ P X e c k a m mL code B a' hA hX h
+    intro vo mem ps us _ _ P X e c k a m mL code B a' hA hX h
     exact exprMatch_codeOK hA hX h
   call := by
-    intro vo ps us _ hS E log i dst f sig args K a' stk' m' e c k a stk m hms hinv
+    intro vo mem ps us _ hS E log i dst f sig args K a' stk' m' e c k a stk m hms hinv
     exact exprMatch_call hS hms hinv
 
 /-- **The statement simulation at the flag `fl`**: every step of the
 target from a state matched to a C statement is matched (`ReachAt fl`).
 A call instruction ready in C steps by `call_reach`. -/
-theorem stmtAt_reach {fl : Bool} {vo am : Bool} {ps us} [Profiles ps] (hS : SettingAt ⟨fl, vo, false, am, false⟩ ps us)
+theorem stmtAt_reach {fl : Bool} {vo am : Bool} {ps us} [Profiles ps] (hS : SettingAt ⟨fl, vo, false, am, mem⟩ ps us)
     {E log i S K a' stk' m' s k a stk m l t'}
     (hms : MSAt (exprMatchAt fl us) ps us fl i (.stmt S K a' stk' m') (.stmt s k a stk m))
-    (hinv : InvAt ⟨fl, vo, false, am, false⟩ ps (.stmt s k a stk m)) (hlr : LcRes (.stmt S K a' stk' m'))
+    (hinv : InvAt ⟨fl, vo, false, am, mem⟩ ps (.stmt s k a stk m)) (hlr : LcRes (.stmt S K a' stk' m'))
     (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt fl (exprMatchAt fl us) ps us E i (.stmt s k a stk m, log) l t' :=
   stmtFacts_stmt_of_call (exprFactsAt fl (am := am))
@@ -73,13 +75,17 @@ are `exprMatch_step_all` and, at a call instruction, `exprMatch_call`
 then `call_reach`; the returns' and the environment's are `ret_step` and
 `wait_step`; the windows of the return of a result in memory
 (`MSAt.retMem`) are `retMemWin_reach`. -/
-theorem msAt_reach {fl : Bool} {vo am : Bool} {ps us} [Profiles ps] (hS : SettingAt ⟨fl, vo, false, am, false⟩ ps us)
+theorem msAt_reach {fl : Bool} {vo am : Bool} {ps us} [Profiles ps] (hS : SettingAt ⟨fl, vo, false, am, mem⟩ ps us)
     {E : C.EnvSpec} {log i t s₁ l t'}
-    (hms : MSAt (exprMatchAt fl us) ps us fl i t s₁) (hinv : InvAt ⟨fl, vo, false, am, false⟩ ps s₁) (hlr : LcRes t)
+    (hms : MSAt (exprMatchAt fl us) ps us fl i t s₁) (hinv : InvAt ⟨fl, vo, false, am, mem⟩ ps s₁) (hlr : LcRes t)
     (h : Lc.Step us E log t l t') :
     ReachAt fl (exprMatchAt fl us) ps us E i (s₁, log) l t' := by
   cases hms with
   | stmt hA hX hV hs hi hstk hd => exact stmtAt_reach hS (.stmt hA hX hV hs hi hstk hd) hinv hlr h
+  | @memExpr e c k bs a stk m S K a' stk' m' P X n code n' L B hA htm hX hV hm hc hk hcode hme hi hstk hdc =>
+    by_cases hstut : (∃ a b, S = .seq a b) ∨ (S = .skip ∧ ∃ s k', K = .seq s k')
+    · exact exprStep_stutter (.memExpr hA htm hX hV hm hc hk hcode hme hi hstk hdc) h hstut
+    · exact memExpr_step hS hA htm hX hV hm hc hk hcode hme hi hstk hdc hinv hstut hlr.1 h
   | @expr e c k a stk m S K a' stk' m' P X hA hX hV hc hi hstk hd hrn =>
     have hms := MSAt.expr (EM := exprMatchAt fl us) (ps := ps) (us := us) hA hX hV hc hi hstk hd hrn
     rcases notCall_or (S := S) with hn | ⟨dst, f, sig, args, rfl⟩
@@ -97,11 +103,18 @@ theorem msAt_reach {fl : Bool} {vo am : Bool} {ps us} [Profiles ps] (hS : Settin
         have hl₂ : l₂ = log := by simpa using star_log hs₂
         subst hl₂
         exact Reach.prepend hs₂ (stmtAt_reach hS hms₂ (InvAt.star hS.units hS.objs (SettingAt.novol hS) hs₂ hinv) hlr h)
-  | ret hA hk hrv hstk hd hm hrn =>
-    exact Matched.reach (ret_step (i := i) hS.units hS.novol hS.rets (exprMatch_resumesInt us) (.ret hA hk hrv hstk hd hm hrn)
-      hinv hlr h)
+  | @ret v k a stk m K a' stk' m' P hA hk hrv hstk hd hm hrn =>
+    -- A callee with a result object, into an internal caller.
+    by_cases hri : ∃ p dst K₀ a'' stk₀, a.resDest = some p ∧ stk' = .internal dst K₀ a'' :: stk₀
+    · obtain ⟨p, dst, K₀, a'', stk₀, hp, rfl⟩ := hri
+      exact retRes_internal_reach (exprMatch_noTmpsSusp fl us) hinv hp hA hk hstk hd hm hrn h
+    refine Matched.reach (ret_step (i := i) hS.units hS.novol hS.rets (exprMatch_resumesInt us) (.ret hA hk hrv hstk hd hm hrn)
+      hinv hlr (fun dst K₀ a'' stk₀ he => ?_) h)
+    cases hr : a.resDest with
+    | none => rfl
+    | some p => exact (hri ⟨p, dst, K₀, a'', stk₀, hr, he⟩).elim
   | retMem hp hA hn hal hps hst hstk hd hw =>
-    exact retMemWin_reach hS.units hS.novol hinv hp hA hn hal hps hst hstk hd hw h
+    exact retMemWin_reach hS.units hS.novol (exprMatch_noTmpsSusp fl us) hinv hp hA hn hal hps hst hstk hd hw h
   | wait hstk hd hm =>
     exact Matched.reach (wait_step (i := i) hS.units hS.novol hS.lower hS.defs (exprMatch_resumesExt us) (.wait hstk hd hm)
       hinv hlr h)
@@ -112,9 +125,9 @@ theorem msAt_reach {fl : Bool} {vo am : Bool} {ps us} [Profiles ps] (hS : Settin
 /-- **The backward simulation at the flag `fl`**, for the expression
 match at `fl`, from the setting at `fl`: its steps are `msAt_reach`, its
 progress `rel_progress`. -/
-def bsimAt (fl : Bool) {vo am : Bool} {ps us} [Profiles ps] (hS : SettingAt ⟨fl, vo, false, am, false⟩ ps us) (E : C.EnvSpec) :
+def bsimAt (fl : Bool) {vo am : Bool} {ps us} [Profiles ps] (hS : SettingAt ⟨fl, vo, false, am, mem⟩ ps us) (E : C.EnvSpec) :
     BSim (Lc.lts us E) (C.openLTS (srcL ps) E) where
-  R := RelAt (exprMatchAt fl us) ps us ⟨fl, vo, false, am, false⟩ E
+  R := RelAt (exprMatchAt fl us) ps us ⟨fl, vo, false, am, mem⟩ E
   final := fun h hf => RelAt.final h hf
   ub := fun h hu => RelAt.ub h hu
   envBad := fun h hu => RelAt.envBad h hu
@@ -144,7 +157,7 @@ object sizes from the lowering and the startup memory's `InitMem`
 (`objPos_init`). The memory is a startup memory up to
 recorded placement facts (`Progress.InitMemUpTo`), as in
 `CorrectStatement`. -/
-theorem refinesAt {fl vo am : Bool} {ps us} [Profiles ps] (hS : SettingAt ⟨fl, vo, false, am, false⟩ ps us) {E : C.EnvSpec} {m₀ : C.Mem}
+theorem refinesAt {fl vo am : Bool} {ps us} [Profiles ps] (hS : SettingAt ⟨fl, vo, false, am, mem⟩ ps us) {E : C.EnvSpec} {m₀ : C.Mem}
     (hk : RetainedOK (srcL ps)) (hm : Progress.InitMemUpTo (srcL ps) m₀) (hpos : CStep.ObjPos m₀)
     (hA : ∀ (u : Nat) P, (srcL ps).units[u]? = some P → Admit P) :
     Refines (Lc.lts us E) (.wait [] m₀, []) (C.openLTS (srcL ps) E) (.wait [] m₀, []) := by
@@ -174,7 +187,7 @@ theorem settingAt {am : Bool} {fl vo : Bool} {ps : List Program} [Profiles ps] {
     fun P hP _ hd _ hb => SF.defIncomingTyAt hl hP hd hb⟩
   have hpt : BodiesPT (srcL ps) := bodiesPT_of_admit fun _ _ hP => admit_of_intake (VolFree.inSlice_of_lowers hl hP)
   exact ⟨hl, hU, hD, hR, hO, hwf,
-    ⟨objsVolOK_objs_of_lower hl, hpt, autoVolOK_of_lower hl, fun _ _ _ _ hd => bodyVars_nodup hU hd⟩⟩
+    ⟨objsVolOK_objs_of_lower hl, hpt, autoVolOK_of_lower hl, fun _ _ _ _ hd => bodyVars_nodup hU hd⟩, nofun⟩
 
 /-- **The lowering at the flag `fl` refines its C sources**: units that
 lower at `fl` (`LowersAt`), whose retained declarations

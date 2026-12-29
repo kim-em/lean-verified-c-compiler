@@ -2,7 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import VerifiedCC.Proof.Lower.ExprStepOf
+import VerifiedCC.Proof.Lower.ExprStepMem
 import VerifiedCC.Proof.Lower.ExprMid
 
 /-!
@@ -48,6 +48,8 @@ Owner: lane A (`Lower.correct`).
 -/
 
 namespace VerifiedCC.Proof.Lower
+
+variable {mem : Bool}
 
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep VerifiedCC.Proof.Progress VerifiedCC.Frontend

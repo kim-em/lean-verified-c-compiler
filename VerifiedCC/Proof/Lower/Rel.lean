@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.Frame
+import VerifiedCC.Proof.Lower.MemMatch
 import VerifiedCC.Proof.Lower.SimCtl
 import VerifiedCC.Proof.CStep.SimCombined
 import VerifiedCC.Proof.Progress.Pres
@@ -83,8 +84,10 @@ their code (`TInv`, `TInv.lean`), the blocks of the scopes being
 objects (`StateObjs`, `ScopeObjs.lean`), the slot
 declarations describing the functions' objects (`SlotsOK`, part of
 `ActR`), the result objects having no volatile bit where they resolve
-(`InvAt.resDests`, `ResDest.lean`), and the activations above internal
-frames having no result object (`InvAt.intRes`, `Progress/ResInv.lean`).
+(`InvAt.resDests`, `ResDest.lean`), and the result objects of the activations
+above internal frames (`InvAt.intRes`, `Progress.RInv`, `Progress/ResInv.lean`):
+none at `mem = false` (`intRes_none`), and at `mem = true` possibly one, among
+the temporaries of a caller suspended in a call returned in memory.
 
 `RelAt.step` turns a step lemma's result (`MatchedAt fl`: C takes a step with
 the target's label, to undefined behaviour, a contract violation, or a
@@ -94,6 +97,8 @@ Owner: lane A (`Lower.correct`).
 -/
 
 namespace VerifiedCC.Proof.Lower
+
+variable {mem : Bool}
 
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Sem VerifiedCC.C.Mem
@@ -192,9 +197,11 @@ def memOf : C.State → Option C.Mem
   | .emit _ s => memOf s
   | _ => none
 
-/-- The invariants of the C states the relation relates, with the
-progress invariant (`Progress.SInvAt`) and the typing invariant
-(`TInvAt`) at the flag `fl`. -/
+/-- The invariants of C states, with the progress invariant
+(`Progress.SInvAt`) and the typing invariant (`TInvAt`) at the flags
+`F` (at `F.mem`, calls returned in memory at statement position, Quake
+Q5 PR C2-low-1b), kept by every step (`InvAt.step`). The relation
+`RelAt` uses it at `mem := false`. -/
 structure InvAt (F : Progress.Flags) (ps : List Program) [Profiles ps] (s : C.State) : Prop where
   sinv : Progress.SInvAt F (srcL ps) s
   pos : ∀ m, memOf s = some m → CStep.ObjPos m
@@ -354,14 +361,22 @@ theorem LocalTys.noVol {ps : List Program} [Profiles ps] (hV : ObjsVolOK ps) {m 
   exact IR.NoVolTy.block (by rw [hty]; exact (hv.resolve_right hn) _ _ _) j k
 
 /-- **The access-level fact at a state's expression.** -/
-theorem InvAt.volAcc {am mem : Bool} {vo : Bool} {fl : Bool} {ps : List Program} [Profiles ps] (hV : ObjsVolOK ps) {e c k a stk m}
+theorem InvAt.volAcc {am : Bool} {vo mem : Bool} {fl : Bool} {ps : List Program} [Profiles ps] (hV : ObjsVolOK ps) {e c k a stk m}
     (h : InvAt ⟨fl, vo, false, am, mem⟩ ps (.expr e c k a stk m)) : VolAccAt (srcL ps) a e m := by
   refine volAccAt_of (fl := fl) (vo := vo) (am := am) (mem := mem) h.wf (h.vdecl m rfl) (h.globalTys m rfl) (h.volSyms m rfl)
     (fun _ _ hb => h.localTys.1.localVar hV h.acts.1 hb) h.desig.1 h.paths.1 ?_
-  rcases h.typed.1 with ⟨P, hP, ht, -⟩ | ⟨-, P, hP, -, ⟨E, body, hp, hv, -⟩ | hp⟩
-  · exact .inl ⟨P, hP, ht⟩
-  · exact .inr (.inl ⟨E, body, hp, hv⟩)
-  · exact .inr (.inr (.inl hp))
+  cases mem with
+  | false =>
+    rcases h.typed.1 with ⟨P, hP, ht, -⟩ | ⟨-, P, hP, -, ⟨E, body, hp, hv, -⟩ | hp⟩
+    · exact .inl ⟨P, hP, ht⟩
+    · exact .inr (.inl (.inl ⟨E, body, hp, hv⟩))
+    · exact .inr (.inl (.inr (.inl hp)))
+  | true =>
+    rcases h.typed.1 with ⟨P, hP, ht, -⟩ | ⟨-, P, hP, -, ⟨E, body, hp, hv, -⟩ | hp⟩ | ⟨-, P, hP, -, hm⟩
+    · exact .inl ⟨P, hP, ht⟩
+    · exact .inr (.inl (.inl ⟨E, body, hp, hv⟩))
+    · exact .inr (.inl (.inr (.inl hp)))
+    · exact .inr (.inr ⟨P, hP, hm⟩)
 
 /-- **A block a statement state's activation names** for an object that
 is not an automatic volatile object has no volatile byte, given
@@ -497,6 +512,21 @@ object at `p` gives `mS`; `Lc` is past its `copy` into the object
       C.PadStore (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) a.fn.type.ret.ty bs bs' →
       m.StoreAgg n al p bs' b off mS → StkRAt EM ps us fl stk stk' → DstChain a'.fn.sig.ret stk' →
       RetWin p n k.scopes bs' mS a' stk' i t → MSAt fl i t (.ret (.agg bs) k a stk m)
+  /-- **A call returned in memory at statement position** (`MemMRAt`;
+Quake Q5 PR C2-low-1b-iii): C evaluates the full expression of
+`f(args);` (`LowSAt.callMem`), its value discarded, under the call's
+temporaries `bs` once it has started (`.tmps`, also in the activation's
+base, `Cont.addBases`), which `Lc` lists in its activation
+(`Lc.Act.tmps`); `Lc` runs the rest of the call's code (`code`), then
+`endFull` and the lowered continuation. The activations are related
+without those (`ActRAt` asks none). -/
+  | memExpr {i e c k bs a stk m S K a' stk' m' P X n code n' L B} : ActRAt fl ps us P a { a' with tmps := [] } →
+      a'.tmps = bs → X.E = (funcCtx Target.x86_64_linux P a.body).E → X.vars = funcVars a.body →
+      MemMRAt X.E (a'.ctx us) a'.temps m fl e n code n' →
+      ((c = .discard ∧ bs = [] ∧ ∀ v fp, e ≠ .val v fp) ∨ (bs ≠ [] ∧ c = .tmps bs .discard)) →
+      LowKAt fl X k L B → cfg S K = (code ++ .endFull :: L, B) → MemEq m m' → meas S K ≤ i →
+      StkRAt EM ps us fl stk stk' → DstChain a'.fn.sig.ret stk' →
+      MSAt fl i (.stmt S K a' stk' m') (.expr e c (k.addBases bs) a stk m)
   | halted {i} : MSAt fl i .halted .halted
   | trapped {i} : MSAt fl i .trapped .trapped
   /-- A refusal of the target matches every C state: the target has
@@ -647,10 +677,10 @@ theorem RelAt.final {am mem : Bool} {fl : Bool} {i : Nat} {t : Lc.State × List 
 result object: the result-object invariant (`Progress.RInv`) allows only
 a temporary of the caller's full expression, and the typing has no
 temporaries (`TypedCAt`). -/
-theorem intRes_none {ps : List Program} {F : Progress.Flags} {L : C.Linked} {v : C.Val} {k k' : C.Cont} {a a' : C.Act}
+theorem intRes_none {ps : List Program} {fl vl vo am : Bool} {L : C.Linked} {v : C.Val} {k k' : C.Cont} {a a' : C.Act}
     {e : C.RExpr} {c : C.ExprCont} {stk : List C.Frame} {m : C.Mem}
     (hr : Progress.RInv L (.ret v k a (.internal e c k' a' :: stk) m))
-    (ht : TInvAt ps F (.ret v k a (.internal e c k' a' :: stk) m)) : a.resDest = none := by
+    (ht : TInvAt ps ⟨fl, vo, vl, am, false⟩ (.ret v k a (.internal e c k' a' :: stk) m)) : a.resDest = none := by
   rcases hr.1 with h | ⟨b, -, hb, -⟩
   · exact h
   · obtain ⟨P, -, -, hc, -⟩ := ht _ (List.mem_cons_self ..)
@@ -659,13 +689,92 @@ theorem intRes_none {ps : List Program} {F : Progress.Flags} {L : C.Linked} {v :
 /-- In the slice, a pending call out has no result temporary
 (`Act.outDest`): the frame's `PendOutAt` allows only a temporary of its
 full expression, and the typing has no temporaries (`TypedCAt`). -/
-theorem pend_outDest_none {ps : List Program} {F F' : Progress.Flags} {L : C.Linked} {m : C.Mem}
+theorem pend_outDest_none {ps : List Program} {F : Progress.Flags} {fl vo vl am : Bool} {L : C.Linked} {m : C.Mem}
     {f : String} {args : List C.AbiVal} {hist : List C.Event} {rt : QualType} {e : C.RExpr} {c : C.ExprCont} {k : C.Cont}
     {a : C.Act} (hf : Progress.FrameOKAt F L m (.pending f args hist rt e c k a))
-    (ht : TypedFAt ps F' (.pending f args hist rt e c k a)) : a.outDest = none := by
+    (ht : TypedFAt ps ⟨fl, vo, vl, am, false⟩ (.pending f args hist rt e c k a)) : a.outDest = none := by
   rcases hf.2 with ⟨h, -⟩ | ⟨b, -, -, hb, -⟩
   · exact h
   · obtain ⟨_, -, -, hc, -⟩ := ht
     cases c <;> first | exact hc.elim | simp [C.ExprCont.tmpsOf] at hb
+
+/-- A pending call out whose result type is not returned in memory has
+no result temporary (`Act.outDest`), at any `mem`: the frame's
+`PendOutAt` gives one only to a result returned in memory. -/
+theorem pend_outDest_none_of {F : Progress.Flags} {L : C.Linked} {m : C.Mem}
+    {f : String} {args : List C.AbiVal} {hist : List C.Event} {rt : QualType} {e : C.RExpr} {c : C.ExprCont} {k : C.Cont}
+    {a : C.Act} (hf : Progress.FrameOKAt F L m (.pending f args hist rt e c k a))
+    (hr : C.retInMem L.target (L.comps a.unit) (L.enums a.unit) rt.ty = false) : a.outDest = none := by
+  rcases hf.2 with ⟨h, -⟩ | ⟨b, -, h, -⟩
+  · exact h
+  · rw [hr] at h; cases h
+
+/-! ### No state of the typing invariant at `mem := false` matches a call returned in memory
+
+`MSAt.memExpr` relates the states of a call returned in memory at
+statement position (`MemMRAt`). At `mem := false` the typing invariant
+has none (`memMR_not_tinvAt`): before the call, its source is not typed
+as an expression (`Typed.expr` refuses the call, `srcT_call_notComp`) and
+is no statement expression; after it, the full expression has
+temporaries (`tinv_no_tmps`). -/
+
+section
+open VerifiedCC.Frontend
+
+/-- A call typed as a source expression returns no structure or union
+(`Typed.expr` asks `funTypeOk` of its type). -/
+theorem srcT_call_notComp {Y : Typed.Ctx} {fl vo am : Bool} {fn args fty gen ty c l}
+    (h : SrcTAt Y ⟨fl, vo, false, am, mem⟩ (.mk (.call fn args fty gen) ty c l)) : ∀ c, fty.ret.ty ≠ .composite c := by
+  rcases h with h | h | h | ⟨_, _, _, _, _, _, _, _, heq, -⟩ | ⟨⟨⟩, -⟩
+  · have hft : Typed.funTypeOk Y.P.enums (Frontend.Slice.callType fty args) fl vo = true := by
+      cases fl <;> simp only [Typed.expr, Typed.fltNode, Bool.false_eq_true, ↓reduceIte, Typed.node',
+        Bool.and_eq_true, and_assoc] at h <;> exact h.2.1
+    exact Frontend.Slice.callType_ret fty args ▸ funTypeOk_notComp hft
+  · cases fl <;> simp [Typed.lvalue] at h
+  · simp [Typed.callee] at h
+  · cases heq
+
+/-- **No state of the typing invariant at `mem := false` is of
+`MemMRAt`** under the continuation `MSAt.memExpr` asks. -/
+theorem memMR_not_tinvAt {ps : List Program} {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m₀ : C.Mem} {fl fl' vo am : Bool}
+    {e n code n' c k a stk m} {bs : List C.BlockId} (hm : MemMRAt X G ρ m₀ fl e n code n')
+    (hc : (c = .discard ∧ bs = [] ∧ ∀ v fp, e ≠ .val v fp) ∨ (bs ≠ [] ∧ c = .tmps bs .discard))
+    (ht : TInvAt ps ⟨fl', vo, false, am, false⟩ (.expr e c k a stk m)) : False := by
+  rcases hc with ⟨rfl, -, hv⟩ | ⟨-, rfl⟩
+  · cases hm with
+    | src _ _ hr =>
+      obtain ⟨c₀, hc₀⟩ := C.comp_of_retInMem hr
+      rcases ht.1 with ⟨P, -, ht, -, -⟩ | ⟨-, P, -, -, ⟨E, body, hpre, hve, -⟩ | hpost⟩
+      · cases ht with
+        | src h => exact srcT_call_notComp h c₀ hc₀
+      · cases hpre
+        rcases view_shape hve with ⟨_, _, _, h⟩ | ⟨_, _, _, _, _, _, _, _, _, h⟩ |
+          ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, h⟩ <;> cases h
+      · cases hpost
+    | op _ _ _ hr =>
+      obtain ⟨c₀, hc₀⟩ := C.comp_of_retInMem hr
+      exact tinv_call_notComp (r' := .hole []) ht .here c₀ hc₀
+    | done => exact hv _ _ rfl
+  · exact tinv_no_tmps ht
+
+/-- `MSAt.memExpr`'s states are of no `InvAt`. -/
+theorem InvAt.not_memMR {ps : List Program} [Profiles ps] {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m₀ : C.Mem}
+    {fl fl' vo am : Bool} {e n code n' c k a stk m} {bs : List C.BlockId} (hinv : InvAt ⟨fl', vo, false, am, false⟩ ps (.expr e c k a stk m))
+    (hm : MemMRAt X G ρ m₀ fl e n code n')
+    (hc : (c = .discard ∧ bs = [] ∧ ∀ v fp, e ≠ .val v fp) ∨ (bs ≠ [] ∧ c = .tmps bs .discard)) : False :=
+  memMR_not_tinvAt hm hc hinv.typed
+
+
+/-- A caller of `TypedFAt` at `mem := false` is suspended in no call
+returned in memory (`MemSuspRAt`: its full expression has temporaries,
+which `TypedCAt` refuses). -/
+theorem typedF_not_memSusp {ps : List Program} [Profiles ps] {us : List Lc.Unit} {fl fl' vo am : Bool}
+    {e c k a dst K a'} (h : TypedFAt ps ⟨fl', vo, false, am, false⟩ (.internal e c k a)) (hm : MemSuspRAt ps us fl e c k a dst K a') :
+    False := by
+  obtain ⟨-, _, _, _, _, _, _, -, -, -, -, -, -, -, rfl, -⟩ := hm
+  obtain ⟨_, -, -, hc, -⟩ := h
+  exact hc
+
+end
 
 end VerifiedCC.Proof.Lower
