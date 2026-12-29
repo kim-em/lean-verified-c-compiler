@@ -3,7 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCLogic.IncAsg
-import TrackerTheorems.VCG.HeapAssign
+import TrackerTheorems.VCG.HeapDest
 
 /-!
 # `*(O + I) = R` through a pointer that may be an ambiguous `malloc` result
@@ -1503,6 +1503,58 @@ theorem reach_asgIncHStmt (hIK : IKeep I K) (hS : S.OK L a m) {k : Cont} {stk : 
     Reach (openLTS L E) I W Q (.stmt (.expr S.A) k a stk m, log) :=
   Only.reachSame hIK only_exprS rfl rfl hI fun hI₀ =>
     reach_asgIncH hIK hS notAsm_discard hx ho hI₀ fun _ hI₁ => Only.reachSame hIK only_discardV rfl rfl hI₁ h
+
+end
+
+
+/-! ### Over the frame -/
+
+section
+variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {log : List Event}
+  {heap : Bool} {m₀ : Mem} {A : Act} {Sc : List Scope} {M : Mem} {k : Cont} {stk : List Frame}
+
+/-- **The frame after the pointer addition's commit**, made at both ends. -/
+theorem FrB.commitAdd (hF : FrB heap L m₀ A Sc M) (q : Ptr) (k : Int) :
+    FrB heap L (m₀.commitAdd q k) A Sc (M.commitAdd q k) := by
+  unfold Mem.commitAdd; split
+  · exact hF
+  · exact hF.commit q _
+
+/-- **`*(O ± I) = R;` into a heap destination, `O` possibly an ambiguous
+`malloc` result** (`workperm[nnt++] = i;`, `lab[i++] = prev;`). `I` is a
+`++`/`--` on the variable `x`, an integer slot of the frame (`S.bx` its
+block), and the element, of integer bytes, is in `S.bo`, a destination
+(`HeapDest`: a block of the environment's heap, or one below the entry
+memory's `next`). The frame holds after the statement: the commits of the
+pointer addition and of the store (`S.mF`) made at both its ends, `x`'s
+slot holding the stored value wrapped to its cell, and the element's
+bytes written into both the memory and the entry memory. -/
+theorem reach_vcg_asgIncHDest (hIK : IKeep I K) (hF : FrB heap L m₀ A Sc M) {S : IASH} (hS : S.OK L A M)
+    {x : String} {s : Slot} (hl : look Sc x = some s) (hlay : s.lay = .int S.n S.s S.al) (hbx : S.bx = s.b)
+    (hd : HeapDest m₀ M S.bo) {xs : List (BitVec 8)} (hbs : S.bs = xs.map AByte.int) (hKo : ¬ K S.bo)
+    (hK : ∀ b, K b → b < m₀.next)
+    (hI : I (.stmt (.expr S.A) k A stk M, log))
+    (h : FrB heap L (VerifiedCC.Logic.setMem (S.mF L.target m₀) S.bo S.off S.bs) A
+        (upd Sc x (.int (wrapInt S.s S.n (S.wI L.target))))
+        (VerifiedCC.Logic.setMem (S.mS L.target (S.mF L.target M)) S.bo S.off S.bs) →
+      (∀ b', K b' → b' < (VerifiedCC.Logic.setMem (S.mF L.target m₀) S.bo S.off S.bs).next) →
+      I (.stmt .null k A stk (VerifiedCC.Logic.setMem (S.mS L.target (S.mF L.target M)) S.bo S.off S.bs), log) →
+      Reach (openLTS L E) I W Q
+        (.stmt .null k A stk (VerifiedCC.Logic.setMem (S.mS L.target (S.mF L.target M)) S.bo S.off S.bs), log)) :
+    Reach (openLTS L E) I W Q (.stmt (.expr S.A) k A stk M, log) := by
+  have hF₂ : FrB heap L (S.mF L.target m₀) A Sc (S.mF L.target M) :=
+    (hF.commitAdd S.p0 (S.kk L.target)).commit S.r0 true
+  have hF₃ : FrB heap L (S.mF L.target m₀) A (upd Sc x (.int (wrapInt S.s S.n (S.wI L.target))))
+      (S.mS L.target (S.mF L.target M)) := by
+    simpa [IAS.mS, hbx] using hF₂.store hl hlay (S.wI L.target)
+  have hd₃ : HeapDest (S.mF L.target m₀) (S.mS L.target (S.mF L.target M)) S.bo := by
+    rcases hd with ⟨blk, hb, hk⟩ | hb
+    · exact .inl ⟨blk, by rw [IAS.mS, storeMem_blocks_ne hS.ne, S.blocks_mF]; exact hb, hk⟩
+    · exact .inr (by rw [S.next_mF]; exact hb)
+  have hx : ¬ K S.bx := hbx ▸ hF.notK hK hl
+  refine reach_asgIncHStmt hIK hS hx hKo hI fun hI' => h ?_ ?_ hI'
+  · rw [hbs]; exact hF₃.setMemDest hd₃ xs S.off
+  · intro b' hb'; rw [setMem_next, S.next_mF]; exact hK b' hb'
 
 end
 
