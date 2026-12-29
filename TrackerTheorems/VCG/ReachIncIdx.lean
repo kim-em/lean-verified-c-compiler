@@ -88,14 +88,18 @@ end
 /-! ### Through a pointer that may be ambiguous
 
 `O`'s value is a pointer `q` to offset `o0` of a live object `bo`
-(`PtrTo`, `HeapPtr.lean`): a block pointer, or `malloc`'s ambiguous
-result with no choice recorded. The forms are the literal ones (`XC`),
-in the memory the literal form names or that memory with `q`'s class
-committed to `bo` (`HC`): the pointer addition by a positive offset
-commits it (`Mem.commitAdd`), and its result is the block pointer at the
-element. An offset of 0 is asked of a block pointer only (`IAS.PtrH.zero`). `O` and
-`R` are evaluated in either memory, so their values must not depend on
-the choices (`ChoiceBlind`). -/
+(`PtrTo`, `HeapPtr.lean`): one that normalizes to the block pointer
+(a block pointer, or an ambiguous pointer whose class has a choice or
+whose other candidate is dead), or an ambiguous pointer, such as one
+`malloc` returns, at `bo`'s start with no choice recorded. The forms are
+the literal ones (`XC`), in the memory the literal form names or that
+memory with `q`'s class committed to `bo` (`HC`): the pointer addition by
+a positive offset commits it (`Mem.commitAdd`), and its result is the
+block pointer at the element. Before that step the memory is the form's;
+from it on, the form's with the class committed (`preA`), so the
+evaluation ends in that one. An offset of 0 is asked of a block pointer
+only (`IAS.PtrH.zero`). `O` and `R` are evaluated in either memory, so
+their values must not depend on the choices (`ChoiceBlind`). -/
 
 /-- **`e`'s values do not depend on the ambiguity choices**: every
 subexpression has the same values in any memory with its choices
@@ -215,7 +219,30 @@ theorem kept {K : BlockId → Prop} {m : Mem} (hM : HC q M₀ M) (h : Kept K m M
   · exact h
   · exact h.trans (kept_commit _ _ _)
 
+/-- Committing `q`'s class in either memory gives the same one. -/
+theorem commit_same (hM : HC q M₀ M) : M.commit q true = M₀.commit q true := by
+  rcases hM with rfl | rfl
+  · rfl
+  · exact commit_commit_true _ _
+
 end HC
+
+/-- Whether a form of the run is still before the pointer addition's step:
+the form is not yet evaluated, is the pointer addition, or has it as the
+first operand of its node. After that step, the run's memory is the form's
+memory with `q`'s class committed (`XC.stepH`). -/
+def preA : RExpr → Bool
+  | .src _ => true
+  | .op (.ptrAdd ..) _ _ => true
+  | .op _ _ (k :: _) => preA k
+  | .pend _ k => preA k
+  | _ => false
+
+/-- The committed memory after `I`'s store: the store made in the
+committed memory. -/
+theorem commit_store {q : Ptr} {M₀ M : Mem} (h : M = M₀.commit q true) (b : BlockId) (n : Nat) (v : Int) :
+    storeMem M b n v = (storeMem M₀ b n v).commit q true := by
+  subst h; exact storeMem_commit _ _ _ _ _ _
 
 /-- The byte offset the pointer addition moves `O`'s value by. -/
 abbrev _root_.VerifiedCC.Logic.IAS.kk (S : IAS) (T : Target) : Int := (if S.sub then -S.vI T else S.vI T) * S.sz
@@ -312,8 +339,8 @@ theorem _root_.VerifiedCC.Logic.IAS.PtrH.ptrAdd_exists (hM₀ : S.InM L.target m
     exact ((hS.ptoM hM₀ hM).shape hsp).ptrAdd_exists h₁ (by rw [e3]; exact hal)
       (by simpa [Block.isObject, e4] using hob) (by rw [e1]; omega) (by omega) (by rw [e1]; omega)
 
-/-- **The pointer addition is inert** in a memory of the run, when `I`'s
-operand, once a value, is `I`'s value. -/
+/-- **The pointer addition is inert** in a memory of the run, when its
+second operand, once a value, is `I`'s value. -/
 theorem _root_.VerifiedCC.Logic.IAS.PtrH.inert_ptrAdd (hM₀ : S.InM L.target m M₀) (hM : HC q M₀ M) {kO kI : RExpr} (hO : PE ⟨L, a⟩ m S.O kO)
     (htO : TAvoid S.bx kO) (hI : kI.done.isSome → ∃ fp, kI = .val (.int (S.vI L.target)) fp ∧ WAt S.bx fp) :
     Inert L a M (.op (.ptrAdd S.O S.I S.sz S.sub) S.tP [kO, kI]) := by
@@ -354,11 +381,13 @@ theorem _root_.VerifiedCC.Logic.IAS.PtrH.inert_ptrAdd (hM₀ : S.InM L.target m 
     slice := fun hs => hex _ (.of_eq rfl) (Shape.refl _) hs.1 }
 
 /-- **The pointer addition's step**, its operands evaluated: the block
-pointer at the element, `q`'s class committed if the offset is positive. -/
+pointer at the element, in the form's memory with `q`'s class committed
+(by a positive offset; at offset 0 `q` is a block pointer, which the
+commit leaves alone). -/
 theorem _root_.VerifiedCC.Logic.IAS.PtrH.red_ptrAdd (hM₀ : S.InM L.target m M₀) (hM : HC q M₀ M) {kO kI : RExpr} (hO : PE ⟨L, a⟩ m S.O kO)
     {fp : Footprint} (hf : WAt S.bx fp) (hkI : kI = .val (.int (S.vI L.target)) fp) {r' : RExpr} {M' : Mem}
     (hred : Red ⟨L, a⟩ (.op (.ptrAdd S.O S.I S.sz S.sub) S.tP [kO, kI]) M r' M') :
-    HC q M₀ M' ∧ ∃ fp', r' = .val (.ptr S.q) fp' ∧ WAt S.bx fp' := by
+    M' = M₀.commit q true ∧ ∃ fp', r' = .val (.ptr S.q) fp' ∧ WAt S.bx fp' := by
   subst hkI
   obtain ⟨blk, hb, hal, -, -, hoff⟩ := hS.blk
   have hbM : M.blocks S.bo = some blk := (hS.blkM hM₀ hM).trans hb
@@ -376,13 +405,13 @@ theorem _root_.VerifiedCC.Logic.IAS.PtrH.red_ptrAdd (hM₀ : S.InM L.target m M�
       subst hq
       have := ptrAdd_blk_inv (by simpa [Mem.norm] using hpa)
       subst this
-      refine ⟨by rw [commitAdd_blk]; exact hM, _, ?_, wat_append (wat_reads hf₁) hf⟩
+      refine ⟨by rw [commitAdd_blk]; rcases hM with rfl | rfl <;> rfl, _, ?_, wat_append (wat_reads hf₁) hf⟩
       rw [hoff']
     · obtain ⟨⟨rfl⟩ | ⟨hz', -⟩, -⟩ := (hS.ptoM hM₀ hM).ptrAdd hbM hal (by omega) (by omega) hpa
       · refine ⟨?_, _, by rw [hoff'], wat_append (wat_reads hf₁) hf⟩
         have hk : 0 < S.kk L.target := by omega
         simp only [Mem.commitAdd, hz, ite_false, decide_eq_true hk]
-        exact hM.commit
+        exact hM.commit_same
       · exact absurd hz' hz
   case pendLift i _ _ _ hk =>
     match i, hk with
@@ -504,14 +533,14 @@ theorem _root_.VerifiedCC.Logic.PV.inertRetH (hM₀ : S.InM L.target m M₀) (hM
 
 theorem _root_.VerifiedCC.Logic.PV.stepH (hM₀ : S.InM L.target m M₀) (hM : HC q M₀ M) {k r₀ x k' : RExpr}
     {M' : Mem} (h : PV L a m S k) (hp : Plug k r₀ x k') (hred : Red ⟨L, a⟩ r₀ M x M') :
-    HC q M₀ M' ∧ PV L a m S k' ∧ pW S.O S.lv k' < pW S.O S.lv k := by
+    HC q M₀ M' ∧ PV L a m S k' ∧ pW S.O S.lv k' < pW S.O S.lv k ∧ (preA k' = false → M' = M₀.commit q true) := by
   cases h with
   | node hO ht hf =>
     rcases plug_pair hp with ⟨rfl, rfl⟩ | ⟨kO', hp', rfl⟩ | ⟨_, hp', rfl⟩
     · obtain ⟨hM', fp', rfl, hf'⟩ := hS.red_ptrAdd hM₀ hM hO hf rfl hred
-      exact ⟨hM', .val hf', by simp [pW]⟩
+      exact ⟨.inr hM', .val hf', by simp [pW], fun _ => hM'⟩
     · obtain ⟨rfl, hO', ht', hw⟩ := hO.step_agree (hS.agOM hM₀ hM) hS.avO ht hp' hred
-      exact ⟨hM, .node hO' ht' hf, by simp [pW, incW]; omega⟩
+      exact ⟨hM, .node hO' ht' hf, by simp [pW, incW]; omega, fun h => by simp [preA] at h⟩
     · obtain ⟨rfl, -⟩ := plug_val hp'; cases hred
   | val => obtain ⟨rfl, -⟩ := plug_val hp; cases hred
 
@@ -561,15 +590,16 @@ theorem _root_.VerifiedCC.Logic.PF.inertRetH {k r₀ x k' : RExpr} (h : PF L a m
     | pend hp' => exact hv.inertRetH hS (.inl rfl) hM hp'
 
 theorem _root_.VerifiedCC.Logic.PF.stepH {k r₀ x k' : RExpr} {M' : Mem} (h : PF L a m S k M₀) (hM : HC q M₀ M)
-    (hp : Plug k r₀ x k') (hred : Red ⟨L, a⟩ r₀ M x M') :
-    ∃ M₀', PF L a m S k' M₀' ∧ HC q M₀' M' ∧ pW S.O S.lv k' < pW S.O S.lv k := by
+    (hP : preA k = false → M = M₀.commit q true) (hp : Plug k r₀ x k') (hred : Red ⟨L, a⟩ r₀ M x M') :
+    ∃ M₀', PF L a m S k' M₀' ∧ HC q M₀' M' ∧ pW S.O S.lv k' < pW S.O S.lv k ∧
+      (preA k' = false → M' = M₀'.commit q true) := by
   cases h with
   | src =>
     obtain ⟨rfl, rfl⟩ := plug_src hp
     cases hred with
     | unfold hk' =>
       simp [kidsOf] at hk'; subst hk'
-      exact ⟨_, .node (.src (good_of_ptrVal hS.ptr)) TAvoid.src .src, hM, by simp [pW, W, incW] <;> omega⟩
+      exact ⟨_, .node (.src (good_of_ptrVal hS.ptr)) TAvoid.src .src, hM, by simp [pW, W, incW] <;> omega, fun h => by simp [preA] at h⟩
     | vmUnfold hk' => simp [vmKids] at hk'
   | @node kO kI hO ht hI =>
     rcases plug_pair hp with ⟨rfl, rfl⟩ | ⟨kO', hp', rfl⟩ | ⟨kI', hp', rfl⟩
@@ -580,28 +610,28 @@ theorem _root_.VerifiedCC.Logic.PF.stepH {k r₀ x k' : RExpr} {M' : Mem} (h : P
         | 1, hk =>
           simp at hk; subst hk
           obtain ⟨rfl, fp, rfl, hf⟩ := hI.not_pendLift rfl
-          exact ⟨_, by simpa using PF.vp (.node hO ht hf), hM, by simp [pW, incW]⟩
+          exact ⟨_, by simpa using PF.vp (.node hO ht hf), hM, by simp [pW, incW], fun h => by simp [preA] at h⟩
       all_goals first
         | (simp_all [storeLhs, compoundLhs, vmStride]; done)
         | (cases hI; done)
         | skip
     · obtain ⟨rfl, hO', ht', hw⟩ := hO.step_agree (hS.agOM (.inl rfl) hM) hS.avO ht hp' hred
-      exact ⟨_, .node hO' ht' hI, hM, by simp [pW]; omega⟩
+      exact ⟨_, .node hO' ht' hI, hM, by simp [pW]; omega, fun h => by simp [preA] at h⟩
     · rcases hI.stepH hS hM hp' hred with ⟨rfl, hI', hw⟩ | ⟨fp, rfl, hf, rfl⟩
-      · exact ⟨_, .node hO ht hI', hM, by simp [pW]; omega⟩
-      · refine ⟨_, .vd (.node hO ht hf), hM.store _ _ _, ?_⟩
+      · exact ⟨_, .node hO ht hI', hM, by simp [pW]; omega, fun h => by simp [preA] at h⟩
+      · refine ⟨_, .vd (.node hO ht hf), hM.store _ _ _, ?_, fun h => by simp [preA] at h⟩
         cases hI <;> simp [pW, incW]
   | vd hv =>
-    obtain ⟨hM', hv', hw⟩ := hv.stepH hS (.inr rfl) hM hp hred
-    exact ⟨_, .vd hv', hM', hw⟩
+    obtain ⟨hM', hv', hw, hP'⟩ := hv.stepH hS (.inr rfl) hM hp hred
+    exact ⟨_, .vd hv', hM', hw, hP'⟩
   | vp hv =>
     cases hp with
     | here =>
       obtain ⟨rfl, rfl⟩ := (hS.incM hM).red_pend hred
-      exact ⟨_, .vd hv, hM.store _ _ _, by simp [pW]⟩
+      exact ⟨_, .vd hv, hM.store _ _ _, by simp [pW], fun h => commit_store (hP (by simpa [preA] using h)) _ _ _⟩
     | pend hp' =>
-      obtain ⟨hM', hv', hw⟩ := hv.stepH hS (.inl rfl) hM hp' hred
-      exact ⟨_, .vp hv', hM', by simp [pW]; omega⟩
+      obtain ⟨hM', hv', hw, hP'⟩ := hv.stepH hS (.inl rfl) hM hp' hred
+      exact ⟨_, .vp hv', hM', by simp [pW]; omega, fun h => hP' (by simpa [preA] using h)⟩
 
 theorem _root_.VerifiedCC.Logic.PF.existsH {k : RExpr} (h : PF L a m S k M₀) (hM : HC q M₀ M) (hd : k.done = none) :
     ∃ r₀ x k' M', Plug k r₀ x k' ∧ Red ⟨L, a⟩ r₀ M x M' ∧ r₀.isBuiltin = false := by
@@ -639,15 +669,16 @@ theorem _root_.VerifiedCC.Logic.LV.inertRetH (hM₀ : S.InM L.target m M₀) (hM
   | loc => obtain ⟨rfl, -⟩ := plugRet_loc hp; exact inert_loc
 
 theorem _root_.VerifiedCC.Logic.LV.stepH (hM₀ : S.InM L.target m M₀) (hM : HC q M₀ M) {k r₀ x k' : RExpr}
-    {M' : Mem} (h : LV L a m S k) (hp : Plug k r₀ x k') (hred : Red ⟨L, a⟩ r₀ M x M') :
-    HC q M₀ M' ∧ LV L a m S k' ∧ dW S.O S.lv k' < dW S.O S.lv k := by
+    {M' : Mem} (h : LV L a m S k) (hP : preA k = false → M = M₀.commit q true) (hp : Plug k r₀ x k')
+    (hred : Red ⟨L, a⟩ r₀ M x M') :
+    HC q M₀ M' ∧ LV L a m S k' ∧ dW S.O S.lv k' < dW S.O S.lv k ∧ (preA k' = false → M' = M₀.commit q true) := by
   cases h with
   | node hv =>
     rcases plug_single hp with ⟨rfl, rfl⟩ | ⟨k₁, hp', rfl⟩
     · obtain ⟨rfl, fp, rfl, rfl, hf⟩ := red_derefQ (fun _ _ => hv.not_pend) (hv.done_q) hred
-      exact ⟨hM, .loc hf, by simp [dW]⟩
-    · obtain ⟨hM', hv', hw⟩ := hv.stepH hS hM₀ hM hp' hred
-      exact ⟨hM', .node hv', by simp [dW]; omega⟩
+      exact ⟨hM, .loc hf, by simp [dW], fun _ => hP (by simp [preA])⟩
+    · obtain ⟨hM', hv', hw, hP'⟩ := hv.stepH hS hM₀ hM hp' hred
+      exact ⟨hM', .node hv', by simp [dW]; omega, fun h => hP' (by simpa [preA] using h)⟩
   | loc => obtain ⟨rfl, -⟩ := plug_loc hp; cases hred
 
 theorem _root_.VerifiedCC.Logic.LV.existsH (hM₀ : S.InM L.target m M₀) (hM : HC q M₀ M) {k : RExpr}
@@ -693,15 +724,16 @@ theorem _root_.VerifiedCC.Logic.DF.inertRetH {k r₀ x k' : RExpr} (h : DF L a m
     | pend hp' => exact hv.inertRetH hS (.inl rfl) hM hp'
 
 theorem _root_.VerifiedCC.Logic.DF.stepH {k r₀ x k' : RExpr} {M' : Mem} (h : DF L a m S k M₀) (hM : HC q M₀ M)
-    (hp : Plug k r₀ x k') (hred : Red ⟨L, a⟩ r₀ M x M') :
-    ∃ M₀', DF L a m S k' M₀' ∧ HC q M₀' M' ∧ dW S.O S.lv k' < dW S.O S.lv k := by
+    (hP : preA k = false → M = M₀.commit q true) (hp : Plug k r₀ x k') (hred : Red ⟨L, a⟩ r₀ M x M') :
+    ∃ M₀', DF L a m S k' M₀' ∧ HC q M₀' M' ∧ dW S.O S.lv k' < dW S.O S.lv k ∧
+      (preA k' = false → M' = M₀'.commit q true) := by
   cases h with
   | src =>
     obtain ⟨rfl, rfl⟩ := plug_src hp
     cases hred with
     | unfold hk' =>
       simp [kidsOf] at hk'; subst hk'
-      exact ⟨_, .node .src, hM, by simp [dW, pW]⟩
+      exact ⟨_, .node .src, hM, by simp [dW, pW], fun h => by simp [preA] at h⟩
     | vmUnfold hk' => simp [vmKids] at hk'
   | @node k₁ _ hk =>
     rcases plug_single hp with ⟨rfl, rfl⟩ | ⟨k₂, hp', rfl⟩
@@ -714,26 +746,27 @@ theorem _root_.VerifiedCC.Logic.DF.stepH {k r₀ x k' : RExpr} {M' : Mem} (h : D
             match i, hk' with
             | 0, hk' =>
               simp at hk'; obtain ⟨rfl, rfl⟩ := hk'
-              exact ⟨_, by simpa using DF.vp (.node hv), hM, by simp [dW, pW]; omega⟩
+              exact ⟨_, by simpa using DF.vp (.node hv), hM, by simp [dW, pW]; omega,
+                fun h => hP (by simpa [preA] using h)⟩
           all_goals simp_all [storeLhs, compoundLhs, vmStride]
         | vd hv => exact (hv.not_pend rfl).elim
       · obtain ⟨rfl, fp, rfl, rfl, hf⟩ := red_derefQ (fun st e he => hpe ⟨st, e, he⟩)
           (fun hd => (hk.done_q hd).imp fun _ h => ⟨h.1, h.2.1⟩) hred
         obtain ⟨-, -, -, rfl⟩ := hk.done_q rfl
-        exact ⟨_, .vd (.loc hf), hM, by simp [dW]⟩
-    · obtain ⟨M₀', hk', hM', hw⟩ := hk.stepH hS hM hp' hred
-      exact ⟨_, .node hk', hM', by simp [dW]; omega⟩
+        exact ⟨_, .vd (.loc hf), hM, by simp [dW], fun _ => hP (by simp [preA])⟩
+    · obtain ⟨M₀', hk', hM', hw, hP'⟩ := hk.stepH hS hM (fun h => hP (by simpa [preA] using h)) hp' hred
+      exact ⟨_, .node hk', hM', by simp [dW]; omega, fun h => hP' (by simpa [preA] using h)⟩
   | vd hv =>
-    obtain ⟨hM', hv', hw⟩ := hv.stepH hS (.inr rfl) hM hp hred
-    exact ⟨_, .vd hv', hM', hw⟩
+    obtain ⟨hM', hv', hw, hP'⟩ := hv.stepH hS (.inr rfl) hM hP hp hred
+    exact ⟨_, .vd hv', hM', hw, hP'⟩
   | vp hv =>
     cases hp with
     | here =>
       obtain ⟨rfl, rfl⟩ := (hS.incM hM).red_pend hred
-      exact ⟨_, .vd hv, hM.store _ _ _, by simp [dW]⟩
+      exact ⟨_, .vd hv, hM.store _ _ _, by simp [dW], fun h => commit_store (hP (by simpa [preA] using h)) _ _ _⟩
     | pend hp' =>
-      obtain ⟨hM', hv', hw⟩ := hv.stepH hS (.inl rfl) hM hp' hred
-      exact ⟨_, .vp hv', hM', by simp [dW]; omega⟩
+      obtain ⟨hM', hv', hw, hP'⟩ := hv.stepH hS (.inl rfl) hM (fun h => hP (by simpa [preA] using h)) hp' hred
+      exact ⟨_, .vp hv', hM', by simp [dW]; omega, fun h => hP' (by simpa [preA] using h)⟩
 
 theorem _root_.VerifiedCC.Logic.DF.existsH {k : RExpr} (h : DF L a m S k M₀) (hM : HC q M₀ M) (hd : k.done = none) :
     ∃ r₀ x k' M', Plug k r₀ x k' ∧ Red ⟨L, a⟩ r₀ M x M' ∧ r₀.isBuiltin = false := by
@@ -879,16 +912,16 @@ theorem _root_.VerifiedCC.Logic.LF0.inertRetH (hM : HC q m M) {k r₀ x k' : REx
   | val => obtain ⟨rfl, -⟩ := plugRet_val hp; exact inert_val
 
 theorem _root_.VerifiedCC.Logic.LF0.stepH (hM : HC q m M) {k r₀ x k' : RExpr} {M' : Mem} (h : LF0 L a m S D c k)
-    (hp : Plug k r₀ x k') (hred : Red ⟨L, a⟩ r₀ M x M') :
-    HC q m M' ∧ LF0 L a m S D c k' ∧ lW S.O S.lv k' < lW S.O S.lv k := by
+    (hP : preA k = false → M = m.commit q true) (hp : Plug k r₀ x k') (hred : Red ⟨L, a⟩ r₀ M x M') :
+    HC q m M' ∧ LF0 L a m S D c k' ∧ lW S.O S.lv k' < lW S.O S.lv k ∧ (preA k' = false → M' = m.commit q true) := by
   cases h with
   | node hv =>
     rcases plug_single hp with ⟨rfl, rfl⟩ | ⟨_, hp', rfl⟩
     · obtain ⟨rfl, fp, rfl, rfl, hf⟩ := red_loadQ hD (IAS.PtrH.cellM hD (.inl rfl) hM) (fun _ _ => hv.not_pend)
         hv.done_q hv.not_bitField hred
-      exact ⟨hM, .val (wat_touch hf), by simp [lW]⟩
-    · obtain ⟨hM', hv', hw⟩ := hv.stepH hS (.inl rfl) hM hp' hred
-      exact ⟨hM', .node hv', by simp [lW]; omega⟩
+      exact ⟨hM, .val (wat_touch hf), by simp [lW], fun _ => hP (by simp [preA])⟩
+    · obtain ⟨hM', hv', hw, hP'⟩ := hv.stepH hS (.inl rfl) hM (fun h => hP (by simpa [preA] using h)) hp' hred
+      exact ⟨hM', .node hv', by simp [lW]; omega, fun h => hP' (by simpa [preA] using h)⟩
   | val => obtain ⟨rfl, -⟩ := plug_val hp; cases hred
 
 theorem _root_.VerifiedCC.Logic.LF0.existsH (hM : HC q m M) {k : RExpr} (h : LF0 L a m S D c k)
@@ -936,15 +969,16 @@ theorem _root_.VerifiedCC.Logic.LF.inertRetH {k r₀ x k' : RExpr} (h : LF L a m
     | pend hp' => exact hk.inertRetH hS hD hM hp'
 
 theorem _root_.VerifiedCC.Logic.LF.stepH {k r₀ x k' : RExpr} {M' : Mem} (h : LF L a m S D c k M₀) (hM : HC q M₀ M)
-    (hp : Plug k r₀ x k') (hred : Red ⟨L, a⟩ r₀ M x M') :
-    ∃ M₀', LF L a m S D c k' M₀' ∧ HC q M₀' M' ∧ lW S.O S.lv k' < lW S.O S.lv k := by
+    (hP : preA k = false → M = M₀.commit q true) (hp : Plug k r₀ x k') (hred : Red ⟨L, a⟩ r₀ M x M') :
+    ∃ M₀', LF L a m S D c k' M₀' ∧ HC q M₀' M' ∧ lW S.O S.lv k' < lW S.O S.lv k ∧
+      (preA k' = false → M' = M₀'.commit q true) := by
   cases h with
   | src =>
     obtain ⟨rfl, rfl⟩ := plug_src hp
     cases hred with
     | unfold hk' =>
       simp [kidsOf] at hk'; subst hk'
-      exact ⟨_, .node .src, hM, by simp [lW, dW]⟩
+      exact ⟨_, .node .src, hM, by simp [lW, dW], fun h => by simp [preA] at h⟩
     | vmUnfold hk' => simp [vmKids] at hk'
   | @node kd _ hd =>
     rcases plug_single hp with ⟨rfl, rfl⟩ | ⟨_, hp', rfl⟩
@@ -957,24 +991,26 @@ theorem _root_.VerifiedCC.Logic.LF.stepH {k r₀ x k' : RExpr} {M' : Mem} (h : L
             match i, hk' with
             | 0, hk' =>
               simp at hk'; obtain ⟨rfl, rfl⟩ := hk'
-              exact ⟨_, by simpa using LF.vp (.node hv), hM, by simp [lW, dW]; omega⟩
+              exact ⟨_, by simpa using LF.vp (.node hv), hM, by simp [lW, dW]; omega,
+                fun h => hP (by simpa [preA] using h)⟩
           all_goals simp_all [storeLhs, compoundLhs, vmStride]
         | vd hv => exact (hv.not_pend rfl).elim
       · obtain ⟨rfl, fp, rfl, rfl, hf⟩ := red_loadQ hD (IAS.PtrH.cellM hD hd.inM hM) (fun st e he => hpe ⟨st, e, he⟩)
           (fun h => (hd.done_q h).imp fun _ h => ⟨h.1, h.2.1⟩) hd.not_bitField hred
         obtain ⟨-, -, -, rfl⟩ := hd.done_q rfl
-        exact ⟨_, .vd (wat_touch hf), hM, by simp [lW]⟩
-    · obtain ⟨M₀', hd', hM', hw⟩ := hd.stepH hS hM hp' hred
-      exact ⟨_, .node hd', hM', by simp [lW]; omega⟩
+        exact ⟨_, .vd (wat_touch hf), hM, by simp [lW], fun _ => hP (by simp [preA])⟩
+    · obtain ⟨M₀', hd', hM', hw, hP'⟩ := hd.stepH hS hM (fun h => hP (by simpa [preA] using h)) hp' hred
+      exact ⟨_, .node hd', hM', by simp [lW]; omega, fun h => hP' (by simpa [preA] using h)⟩
   | vd => obtain ⟨rfl, -⟩ := plug_val hp; cases hred
   | vp hk =>
     cases hp with
     | here =>
       obtain ⟨rfl, rfl⟩ := (hS.incM hM).red_pend hred
-      exact ⟨_, hk.lift, hM.store _ _ _, by cases hk <;> simp [lW]⟩
+      exact ⟨_, hk.lift, hM.store _ _ _, by cases hk <;> simp [lW],
+        fun h => commit_store (hP (by simpa [preA] using h)) _ _ _⟩
     | pend hp' =>
-      obtain ⟨hM', hk', hw⟩ := hk.stepH hS hD hM hp' hred
-      exact ⟨_, .vp hk', hM', by simp [lW]; omega⟩
+      obtain ⟨hM', hk', hw, hP'⟩ := hk.stepH hS hD hM (fun h => hP (by simpa [preA] using h)) hp' hred
+      exact ⟨_, .vp hk', hM', by simp [lW]; omega, fun h => hP' (by simpa [preA] using h)⟩
 
 theorem _root_.VerifiedCC.Logic.LF.existsH {k : RExpr} (h : LF L a m S D c k M₀) (hM : HC q M₀ M)
     (hd : k.done = none) : ∃ r₀ x k' M', Plug k r₀ x k' ∧ Red ⟨L, a⟩ r₀ M x M' ∧ r₀.isBuiltin = false := by
@@ -1047,15 +1083,16 @@ theorem XC.inertRetH {k r₀ x k' : RExpr} (h : XC L a m S D C c k M₀) (hM : H
 
 /-- **The steps of `*(O + I) op R`** in a memory of the run (`XC.step`). -/
 theorem XC.stepH {k r₀ x k' : RExpr} {M' : Mem} (h : XC L a m S D C c k M₀) (hM : HC q M₀ M)
-    (hp : Plug k r₀ x k') (hred : Red ⟨L, a⟩ r₀ M x M') :
-    ∃ M₀', XC L a m S D C c k' M₀' ∧ HC q M₀' M' ∧ xcW S.O S.lv C.R k' < xcW S.O S.lv C.R k := by
+    (hP : preA k = false → M = M₀.commit q true) (hp : Plug k r₀ x k') (hred : Red ⟨L, a⟩ r₀ M x M') :
+    ∃ M₀', XC L a m S D C c k' M₀' ∧ HC q M₀' M' ∧ xcW S.O S.lv C.R k' < xcW S.O S.lv C.R k ∧
+      (preA k' = false → M' = M₀'.commit q true) := by
   cases h with
   | src =>
     obtain ⟨rfl, rfl⟩ := plug_src hp
     cases hred with
     | unfold hk' =>
       simp [kidsOf] at hk'; subst hk'
-      exact ⟨_, .node .src (.src hC.good) TAvoid.src, hM, by simp [xcW, lW, W]⟩
+      exact ⟨_, .node .src (.src hC.good) TAvoid.src, hM, by simp [xcW, lW, W], fun h => by simp [preA] at h⟩
     | vmUnfold hk' => simp [vmKids] at hk'
   | @node kA kR M₁ hA hR htR =>
     rcases plug_pair hp with ⟨rfl, rfl⟩ | ⟨kA', hp', rfl⟩ | ⟨kR', hp', rfl⟩
@@ -1064,7 +1101,7 @@ theorem XC.stepH {k r₀ x k' : RExpr} {M' : Mem} (h : XC L a m S D C c k M₀) 
         obtain ⟨st, e', rfl, rfl, rfl⟩ :=
           red_cmpNode hC.kc hdA (fun _ _ he => by subst he; exact hR.not_pend) hred
         cases hA with
-        | vp hk => exact ⟨_, .lift hk hR htR, hM, by simp [xcW, lW]; omega⟩
+        | vp hk => exact ⟨_, .lift hk hR htR, hM, by simp [xcW, lW]; omega, fun h => hP (by simpa [preA] using h)⟩
       | some fA =>
         cases kA with
         | val v fp =>
@@ -1073,17 +1110,18 @@ theorem XC.stepH {k r₀ x k' : RExpr} {M' : Mem} (h : XC L a m S D C c k M₀) 
             red_cmpV hC.kc (fun _ _ he => by subst he; exact hR.not_pend) hred
           obtain ⟨he, -⟩ := hC.r_done hR rfl
           cases he
-          exact ⟨_, .done, hM, by simp [xcW]⟩
+          exact ⟨_, .done, hM, by simp [xcW], fun _ => hP (by simp [preA])⟩
         | _ => cases hA <;> simp [RExpr.done] at hdA
-    · obtain ⟨M₀', hA', hM', hw⟩ := hA.stepH hS hD hM hp' hred
-      exact ⟨_, .node hA' hR htR, hM', by simp [xcW]; omega⟩
+    · obtain ⟨M₀', hA', hM', hw, hP'⟩ := hA.stepH hS hD hM (fun h => hP (by simpa [preA] using h)) hp' hred
+      exact ⟨_, .node hA' hR htR, hM', by simp [xcW]; omega, fun h => hP' (by simpa [preA] using h)⟩
     · obtain ⟨rfl, hR', htR', hw⟩ := hR.step_agree (hC.agMH hCb hA.inM hM) hC.avR htR hp' hred
-      exact ⟨_, .node hA hR' htR', hM, by simp [xcW]; omega⟩
+      exact ⟨_, .node hA hR' htR', hM, by simp [xcW]; omega, fun h => hP (by simpa [preA] using h)⟩
   | @lift kA kR hA hR htR =>
     cases hp with
     | here =>
       obtain ⟨rfl, rfl⟩ := (hS.incM hM).red_pend hred
-      exact ⟨_, .node hA.lift hR htR, hM.store _ _ _, by simp [xcW]⟩
+      exact ⟨_, .node hA.lift hR htR, hM.store _ _ _, by simp [xcW],
+        fun h => commit_store (hP (by simpa [preA] using h)) _ _ _⟩
     | pend hp =>
       rcases plug_pair hp with ⟨rfl, rfl⟩ | ⟨kA', hp', rfl⟩ | ⟨kR', hp', rfl⟩
       · cases hdA : kA.done with
@@ -1099,17 +1137,17 @@ theorem XC.stepH {k r₀ x k' : RExpr} {M' : Mem} (h : XC L a m S D C c k M₀) 
               red_cmpV hC.kc (fun _ _ he => by subst he; exact hR.not_pend) hred
             obtain ⟨he, -⟩ := hC.r_done hR rfl
             cases he
-            exact ⟨_, .pval, hM, by simp [xcW]⟩
+            exact ⟨_, .pval, hM, by simp [xcW], fun _ => hP (by simp [preA])⟩
           | _ => cases hA <;> simp [RExpr.done] at hdA
-      · obtain ⟨hM', hA', hw⟩ := hA.stepH hS hD hM hp' hred
-        exact ⟨_, .lift hA' hR htR, hM', by simp [xcW]; omega⟩
+      · obtain ⟨hM', hA', hw, hP'⟩ := hA.stepH hS hD hM (fun h => hP (by simpa [preA] using h)) hp' hred
+        exact ⟨_, .lift hA' hR htR, hM', by simp [xcW]; omega, fun h => hP' (by simpa [preA] using h)⟩
       · obtain ⟨rfl, hR', htR', hw⟩ := hR.step_agree (hC.agMH hCb (.inl rfl) hM) hC.avR htR hp' hred
-        exact ⟨_, .lift hA hR' htR', hM, by simp [xcW]; omega⟩
+        exact ⟨_, .lift hA hR' htR', hM, by simp [xcW]; omega, fun h => hP (by simpa [preA] using h)⟩
   | pval =>
     cases hp with
     | here =>
       obtain ⟨rfl, rfl⟩ := (hS.incM hM).red_pend hred
-      exact ⟨_, .done, hM.store _ _ _, by simp [xcW]⟩
+      exact ⟨_, .done, hM.store _ _ _, by simp [xcW], fun _ => commit_store (hP (by simp [preA])) _ _ _⟩
     | pend hp' => obtain ⟨rfl, -⟩ := plug_val hp'; cases hred
   | done => obtain ⟨rfl, -⟩ := plug_val hp; cases hred
 
@@ -1155,28 +1193,29 @@ variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : 
 
 /-- **`*(O + I) op R` evaluates silently**, `O`'s value `q` a pointer that
 may be ambiguous (`IAS.PtrH`), to the comparison of the element read with
-`R`'s value, `I`'s store made, in that memory or it with `q`'s class
-committed (`HC`). -/
+`R`'s value, `I`'s store made, in that memory with `q`'s class committed
+(the identity when the class has a choice, or when `q` is a block pointer). -/
 theorem reach_cmpIdxH (hIK : IKeep I K) (hS : S.PtrH L a m q) (hD : D.OK L a m S n sg al c kC kA)
     (hC : C.OK L a m S) (hCb : ChoiceBlind ⟨L, a⟩ C.R) {ec : ExprCont} {k : Cont} {stk : List Frame}
     (hc : NotAsm ec) (hK : ¬ K S.bx) (hI : I (.expr (.src (C.E S D)) ec k a stk m, log))
-    (hk : ∀ fp M', HC q (S.mS L.target m) M' → I (.expr (.val (.int (C.z c)) fp) ec k a stk M', log) →
+    (hk : ∀ fp M', M' = (S.mS L.target m).commit q true → I (.expr (.val (.int (C.z c)) fp) ec k a stk M', log) →
       Reach (openLTS L E) I W Q (.expr (.val (.int (C.z c)) fp) ec k a stk M', log)) :
     Reach (openLTS L E) I W Q (.expr (.src (C.E S D)) ec k a stk m, log) := by
   refine reach_exprInv hIK (s₀ := .expr (.src (C.E S D)) ec k a stk m) rfl
-    (fun r M => ∃ M₀, XC L a m S D C c r M₀ ∧ HC q M₀ M) (xcW S.O S.lv C.R) ?_ ?_ ?_ hI ?_ _ _ ⟨_, .src, .inl rfl⟩
-  · rintro r M ⟨M₀, h, hM⟩; exact hS.keptM hK h.inM hM
-  · rintro r M ⟨M₀, h, hM⟩ hd
+    (fun r M => ∃ M₀, XC L a m S D C c r M₀ ∧ HC q M₀ M ∧ (preA r = false → M = M₀.commit q true))
+    (xcW S.O S.lv C.R) ?_ ?_ ?_ hI ?_ _ _ ⟨_, .src, .inl rfl, fun h => by simp [preA] at h⟩
+  · rintro r M ⟨M₀, h, hM, -⟩; exact hS.keptM hK h.inM hM
+  · rintro r M ⟨M₀, h, hM, -⟩ hd
     obtain ⟨r₀, x, k', M', hp, hred, hb⟩ := h.existsH hS hD hC hCb hM hd
     exact step_of_red h.nc hb hp hred
-  · rintro r M ⟨M₀, h, hM⟩ hd l st hs
+  · rintro r M ⟨M₀, h, hM, hP⟩ hd l st hs
     obtain ⟨rfl, r₀, x, r', M', hp, hred, rfl⟩ := step_inert (fun _ _ _ hp => h.inertH hS hD hC hCb hM hp)
       (fun _ _ _ hp => h.inertRetH hS hD hC hCb hM hp) h.nc hd hc hs
-    obtain ⟨M₀', h', hM', hw'⟩ := h.stepH hS hD hC hCb hM hp hred
-    exact ⟨rfl, r', M', rfl, ⟨M₀', h', hM'⟩, hw'⟩
-  · rintro r M ⟨M₀, h, hM⟩ hd hI'
+    obtain ⟨M₀', h', hM', hw', hP'⟩ := h.stepH hS hD hC hCb hM hP hp hred
+    exact ⟨rfl, r', M', rfl, ⟨M₀', h', hM', hP'⟩, hw'⟩
+  · rintro r M ⟨M₀, h, hM, hP⟩ hd hI'
     cases h with
-    | done => exact hk _ _ hM hI'
+    | done => exact hk _ _ (hP (by simp [preA])) hI'
     | _ => simp [RExpr.done] at hd
 
 /-- **A `while` loop's test on `*(O + I) op R`** through a pointer that
@@ -1184,10 +1223,10 @@ may be ambiguous (`reach_whileIdx`). -/
 theorem reach_whileIdxH (hIK : IKeep I K) (hS : S.PtrH L a m q) (hD : D.OK L a m S n sg al c kC kA)
     (hC : C.OK L a m S) (hCb : ChoiceBlind ⟨L, a⟩ C.R) {body : Stmt} {kk : Cont} {stk : List Frame}
     (hK : ¬ K S.bx) (hI : I (.stmt (.while (C.E S D) body) kk a stk m, log))
-    (ht : C.z c ≠ 0 → ∀ M', HC q (S.mS L.target m) M' →
+    (ht : C.z c ≠ 0 → ∀ M', M' = (S.mS L.target m).commit q true →
       I (.stmt body (.loopWhile (C.E S D) body kk) a stk M', log) →
       Reach (openLTS L E) I W Q (.stmt body (.loopWhile (C.E S D) body kk) a stk M', log))
-    (hf : C.z c = 0 → ∀ M', HC q (S.mS L.target m) M' → I (.stmt .null kk a stk M', log) →
+    (hf : C.z c = 0 → ∀ M', M' = (S.mS L.target m).commit q true → I (.stmt .null kk a stk M', log) →
       Reach (openLTS L E) I W Q (.stmt .null kk a stk M', log)) :
     Reach (openLTS L E) I W Q (.stmt (.while (C.E S D) body) kk a stk m, log) := by
   refine Only.reachSame hIK only_whileS rfl rfl hI fun hI₀ =>
@@ -1207,7 +1246,7 @@ ambiguous (`reach_iteIdx`). -/
 theorem reach_iteIdxH (hIK : IKeep I K) (hS : S.PtrH L a m q) (hD : D.OK L a m S n sg al c kC kA)
     (hC : C.OK L a m S) (hCb : ChoiceBlind ⟨L, a⟩ C.R) {t e : Stmt} {kk : Cont} {stk : List Frame}
     (hK : ¬ K S.bx) (hI : I (.stmt (.ite (C.E S D) t e) kk a stk m, log))
-    (hk : ∀ M', HC q (S.mS L.target m) M' → I (.stmt (if C.z c ≠ 0 then t else e) kk a stk M', log) →
+    (hk : ∀ M', M' = (S.mS L.target m).commit q true → I (.stmt (if C.z c ≠ 0 then t else e) kk a stk M', log) →
       Reach (openLTS L E) I W Q (.stmt (if C.z c ≠ 0 then t else e) kk a stk M', log)) :
     Reach (openLTS L E) I W Q (.stmt (.ite (C.E S D) t e) kk a stk m, log) :=
   Only.reachSame hIK ⟨.iteS, by intro l s hs; cases hs <;> simp_all⟩ rfl rfl hI fun hI₀ =>
@@ -1431,16 +1470,17 @@ theorem FrB.afterIdxH (hF : FrB heap L m₀ A Sc M) {x : String} {s : Slot} (hl 
   rwa [← hM.eq] at h
 
 /-- **`while (O[I] op R) body` through a heap pointer** (`reach_vcg_whileIdx`,
-cheapautom's `while (ptn[++i] > level)`, `ptn` a parameter holding
-`malloc`'s result): `O`'s value is a pointer `q` to byte `off` of the
-block `bo` (`PtrTo`; `malloc`'s ambiguous result with no choice made yet
-is one at `off = 0`), which holds `len` integers of `ne` bytes from
-there (`IntsAt`). The index is positive, or `q` the block pointer
-itself. `O`'s and `R`'s values do not depend on the ambiguity choices
-(`ChoiceBlind`; a variable's read, `ChoiceBlind.varRd`). The loop goes
-on with `x` updated, in a memory that is the one after `x`'s store with
-other choices, and the entry memory given the same choices, which keep
-every choice it had: the access may commit `q`'s class. -/
+cheapautom's `while (ptn[++i] > level)`, `ptn` a pointer parameter,
+heap-allocated or not): `O`'s value is a pointer `q` to byte `off` of the
+block `bo` (`PtrTo`; an ambiguous pointer such as `malloc`'s, with no
+choice made yet, is one at `off = 0`), which holds `len` integers of `ne`
+bytes from there (`IntsAt`). The index is positive, or `q` the block
+pointer itself. `O`'s and `R`'s values do not depend on the ambiguity
+choices (`ChoiceBlind`; a variable's read, `ChoiceBlind.varRd`). The loop
+goes on with `x` updated, in the memory after `x`'s store with `q`'s class
+committed (the identity when it has a choice, or `q` is a block pointer),
+and the entry memory given the same choices, which keep every choice it
+had. -/
 theorem reach_vcg_whileIdxH (hIK : IKeep I K) (hF : FrB heap L m₀ A Sc M) {x : String} {s : Slot}
     (hl : look Sc x = some s) {n : Nat}
     {sg : Bool} {al : Nat} (hlay : s.lay = .int n sg al) {z : Int} (hv : s.v = .int z) {t : QualType}
@@ -1472,6 +1512,7 @@ theorem reach_vcg_whileIdxH (hIK : IKeep I K) (hF : FrB heap L m₀ A Sc M) {x :
         sb) tL .lvalue lL) cL fL rL) tC catC lC) R fe') ty cat loc) body) kk A stk M, log))
     (ht : cmpRes o (f (incVal L.target pre kl z r).toNat) y ≠ 0 → ∀ m₀' M',
       FrB heap L m₀' A (upd Sc x (.int v')) M' → HeapFrame M M' [s.b] →
+      M' = (storeMem M s.b n (convInt L.target kl r)).commit q true →
       (∃ g, M' = { storeMem M s.b n (convInt L.target kl r) with ambChoice := g } ∧ m₀' = { m₀ with ambChoice := g } ∧
         ∀ i v, m₀.ambChoice i = some v → g i = some v) →
       I (.stmt body (.loopWhile (.mk (.cmp o kcm (.mk (.conv .lvalue (.mk (.deref (.mk (.ptrAdd O
@@ -1482,6 +1523,7 @@ theorem reach_vcg_whileIdxH (hIK : IKeep I K) (hF : FrB heap L m₀ A Sc M) {x :
         sb) tL .lvalue lL) cL fL rL) tC catC lC) R fe') ty cat loc) body kk) A stk M', log))
     (hf : cmpRes o (f (incVal L.target pre kl z r).toNat) y = 0 → ∀ m₀' M',
       FrB heap L m₀' A (upd Sc x (.int v')) M' → HeapFrame M M' [s.b] →
+      M' = (storeMem M s.b n (convInt L.target kl r)).commit q true →
       (∃ g, M' = { storeMem M s.b n (convInt L.target kl r) with ambChoice := g } ∧ m₀' = { m₀ with ambChoice := g } ∧
         ∀ i v, m₀.ambChoice i = some v → g i = some v) →
       I (.stmt .null kk A stk M', log) → Reach (openLTS L E) I W Q (.stmt .null kk A stk M', log)) :
@@ -1541,25 +1583,26 @@ theorem reach_vcg_whileIdxH (hIK : IKeep I K) (hF : FrB heap L m₀ A Sc M) {x :
   have hC : C.OK L A M S := { kc := hkc, rv := hR, agR := hag, avR := hav }
   refine reach_whileIdxH (S := S) (D := D) (C := C) hIK hS hD hC hbR hnk hI (fun hz' M' hM => ?_)
     (fun hz' M' hM => ?_)
-  · obtain ⟨hF', hg⟩ := hF₀.afterIdxH hl hlay (convInt L.target kl r) hM
+  · obtain ⟨hF', hg⟩ := hF₀.afterIdxH hl hlay (convInt L.target kl r) (.inr hM)
     rw [hw] at hF'
-    exact ht hz' _ M' hF' (hS.frame (.inr rfl) hM) hg
-  · obtain ⟨hF', hg⟩ := hF₀.afterIdxH hl hlay (convInt L.target kl r) hM
+    exact ht hz' _ M' hF' (hS.frame (.inr rfl) (.inr hM)) hM hg
+  · obtain ⟨hF', hg⟩ := hF₀.afterIdxH hl hlay (convInt L.target kl r) (.inr hM)
     rw [hw] at hF'
-    exact hf hz' _ M' hF' (hS.frame (.inr rfl) hM) hg
+    exact hf hz' _ M' hF' (hS.frame (.inr rfl) (.inr hM)) hM hg
 
 
 /-- **`if (O[I] op R) tb else eb` through a heap pointer** (`reach_vcg_iteIdx`;
-fmptn's `if (lab[++i] < lmin)`, `lab` a parameter holding `malloc`'s
-result), with `reach_vcg_whileIdxH`'s premises: `O`'s value is a pointer `q` to byte `off` of the
-block `bo` (`PtrTo`; `malloc`'s ambiguous result with no choice made yet
-is one at `off = 0`), which holds `len` integers of `ne` bytes from
-there (`IntsAt`). The index is positive, or `q` the block pointer
-itself. `O`'s and `R`'s values do not depend on the ambiguity choices
-(`ChoiceBlind`; a variable's read, `ChoiceBlind.varRd`). The branch taken
-runs with `x` updated, in a memory that is the one after `x`'s store with
-other choices, and the entry memory given the same choices, which keep
-every choice it had: the access may commit `q`'s class. -/
+fmptn's `if (lab[++i] < lmin)`, `lab` a pointer parameter, heap-allocated
+or not), with `reach_vcg_whileIdxH`'s premises: `O`'s value is a pointer
+`q` to byte `off` of the block `bo` (`PtrTo`; an ambiguous pointer such as
+`malloc`'s, with no choice made yet, is one at `off = 0`), which holds
+`len` integers of `ne` bytes from there (`IntsAt`). The index is positive,
+or `q` the block pointer itself. `O`'s and `R`'s values do not depend on
+the ambiguity choices (`ChoiceBlind`; a variable's read,
+`ChoiceBlind.varRd`). The branch taken runs with `x` updated, in the
+memory after `x`'s store with `q`'s class committed (the identity when it
+has a choice, or `q` is a block pointer), and the entry memory given the
+same choices, which keep every choice it had. -/
 theorem reach_vcg_iteIdxH (hIK : IKeep I K) (hF : FrB heap L m₀ A Sc M) {x : String} {s : Slot}
     (hl : look Sc x = some s) {n : Nat}
     {sg : Bool} {al : Nat} (hlay : s.lay = .int n sg al) {z : Int} (hv : s.v = .int z) {t : QualType}
@@ -1590,6 +1633,7 @@ theorem reach_vcg_iteIdxH (hIK : IKeep I K) (hF : FrB heap L m₀ A Sc M) {x : S
         (.mk (.incDec pre inc (.mk (.var (.local x)) t .lvalue l) kd ct fe) tyI catI locI) ne false) tP catP locP)
         sb) tL .lvalue lL) cL fL rL) tC catC lC) R fe') ty cat loc) tb eb) kk A stk M, log))
     (hbr : ∀ m₀' M', FrB heap L m₀' A (upd Sc x (.int v')) M' → HeapFrame M M' [s.b] →
+      M' = (storeMem M s.b n (convInt L.target kl r)).commit q true →
       (∃ g, M' = { storeMem M s.b n (convInt L.target kl r) with ambChoice := g } ∧ m₀' = { m₀ with ambChoice := g } ∧
         ∀ i v, m₀.ambChoice i = some v → g i = some v) →
       I (.stmt (if cmpRes o (f (incVal L.target pre kl z r).toNat) y ≠ 0 then tb else eb) kk A stk M', log) →
@@ -1650,9 +1694,9 @@ theorem reach_vcg_iteIdxH (hIK : IKeep I K) (hF : FrB heap L m₀ A Sc M) {x : S
   let C : IdxCmp := ⟨o, kcm, R, fe', ty, cat, loc, y⟩
   have hC : C.OK L A M S := { kc := hkc, rv := hR, agR := hag, avR := hav }
   refine reach_iteIdxH (S := S) (D := D) (C := C) hIK hS hD hC hbR hnk hI fun M' hM => ?_
-  obtain ⟨hF', hg⟩ := hF₀.afterIdxH hl hlay (convInt L.target kl r) hM
+  obtain ⟨hF', hg⟩ := hF₀.afterIdxH hl hlay (convInt L.target kl r) (.inr hM)
   rw [hw] at hF'
-  exact hbr _ M' hF' (hS.frame (.inr rfl) hM) hg
+  exact hbr _ M' hF' (hS.frame (.inr rfl) (.inr hM)) hM hg
 end
 
 attribute [c_enter_rule] reach_vcg_whileIdx
