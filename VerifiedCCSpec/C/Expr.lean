@@ -2422,17 +2422,20 @@ format has no rule). -/
   both `unsigned` fields, `s.a` indeterminate; `unsigned u; s.b = u;`), and
   a copy of an indeterminate value is not undefined (*Bytes and the
   uninitialised-read rule*). *Model choice:* the field's bits take an
-  arbitrary value of its width (`x`; as `fillIndet` does for the bits
-  around a store), and the value of the assignment is indeterminate. C
-  leaves the field's value indeterminate, so this is more defined than C,
-  and holds of the compiler, which stores some bits. Conflicts are as for
-  `bfAssign`. -/
+  arbitrary value of its width (`x'`; as `fillIndet` does for the bits
+  around a store), and the value of the assignment is the field's
+  integer value after the store (the stored bits read at the field's
+  width and signedness), `.int x'`: the value of the left operand after
+  the assignment (6.5.16p3), as for `bfAssign`. C leaves the field's value
+  indeterminate, so this is more defined than C, and holds of the
+  compiler, which stores some bits and reads them back. Conflicts are as
+  for `bfAssign`. -/
   | bfAssignIndet {l r ty x c i bty p v f₁ f₂ m bf b o blk x' m₁} : bty.quals.volatile = false →
       BFAt (X.L.comps X.act.unit) m c i p bf b o → m.blocks b = some blk → blk.BFWritable bf o →
       bfIndetVal v = true → NoConflict [f₁, f₂] → bfWrap bf x' = x' → (m.commit p true).BFWrite bf b o x' m₁ →
       ¬ BFClash (f₁ ++ f₂) bf b o →
       Red X (.op (.assign l r) ty [.op (.bitField x c i) bty [.loc p f₁], .val v f₂]) m
-        (.val .undef (f₁ ++ f₂ ++ bfFoot bf true b o)) m₁
+        (.val (.int x') (f₁ ++ f₂ ++ bfFoot bf true b o)) m₁
   /-- Compound assignment to a non-volatile bit-field (C17 6.5.16.2p3):
   as `compound`, with the field read once and the result stored in the
   field's width; the value is the field's value after the store. -/
