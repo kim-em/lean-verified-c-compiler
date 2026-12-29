@@ -146,8 +146,9 @@ multi-word), Quake, then the rest.
   pointers, PR A), #1728 and #1737 (the zero-pointer chain), #1811
   (`&&`/`||` operands reading through a heap pointer), #1828
   (increments through a malloc result's ambiguity, PR B), #1830 (`&&`,
-  `||`, `!` and `do`-`while` in heap conditions) and #1831
-  (function-pointer assignment, nauty.c:277). All seven are nauty's.
+  `||`, `!` and `do`-`while` in heap conditions), #1831
+  (function-pointer assignment, nauty.c:277) and #1809 (`switch`). All
+  eight are nauty's.
 - **nauty, the lvcc heap rules still to come** (in progress, not yet
   PRs): choice monotonicity; the pointer stores at nauty.c:580-581;
   call arguments through the heap; stores and comparisons through the
@@ -155,7 +156,7 @@ multi-word), Quake, then the rest.
   heap pointers in conditions; and the rest of the function-pointer
   rules (member stores and the bare null test).
 - **Other open VCG PRs for nauty:** #1820 (keeping the store locations
-  over ambiguous arguments), #1809 (`switch`), #1812 (chained mixed
+  over ambiguous arguments), #1812 (chained mixed
   assignments), #1782 (the rest of the zero-pointer chain), the
   dynamic-allocation chain (#1794, then #1793), #1792 (#1765's
   condition follow-ups) and #1738 (the VC generator for call-free
