@@ -40,7 +40,7 @@ abbrev fpT (f : FunType) : QualType := .mk (.pointer (.mk (.function f) {} none)
 /-- `NULL`, `((void *)0)` (the inner, explicit conversion), converted
 implicitly to the pointer type `t` (the outer). -/
 abbrev nullE (t : QualType) : Ast.Expr :=
-  .mk (.conv .nullToPointer (.mk (.conv .nullToPointer (.mk (.intConst 0) intT .rvalue default) false true [])
+  .mk (.conv .nullToPointer (.mk (.conv .nullToPointer (.mk (.intConst 0) intT .rvalue default) true false [])
     vpT .rvalue default) false false []) t .rvalue default
 
 /-- `dispatch.init`: member `i` of the static struct `dispatch` (of type
