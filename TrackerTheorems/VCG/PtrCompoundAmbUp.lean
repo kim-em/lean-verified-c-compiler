@@ -23,8 +23,10 @@ memory after the commit, then the value with the store made, in `storePtrMem` of
 * `reach_ptrCompoundAmbUpStmt`, `reach_nullForIncPtrCompoundAmbUp`: the statement `p += n;`
   and the `for` step `++i, p += n`.
 * `reach_vcg_ptrCompoundAmbUp`, `reach_vcg_nullForIncPtrCompoundAmbUp`: over the frame, for
-  a pointer slot `p`, the commit made at both its ends (`FrB.commit`), with the class
-  committed to `b₂`.
+  a pointer slot `p`, the commit made at both its ends (`FrB.commit`), every block below
+  `M.next` other than the destination slots' as in the committed memory (`KeptOut`: by
+  `keptOut_setMem` for the statement; for the `for` step, `keptOut_commit` carries the integer
+  store's through the commit), with the class committed to `b₂`.
 * `HInv.choice_cases`: a class uncommitted in the first memory of a run related by `HInv` in
   the heap-expression simulation (`HeapSim.lean`) is uncommitted or committed to its upper
   block; a proof splits on the two,
@@ -35,6 +37,32 @@ namespace VerifiedCC.Logic.VCG
 
 open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Sem VerifiedCC.Logic LeanCFrontend LeanCFrontend.Ast
   TrackerTheorems.Run
+
+/-- `stepRest` agreeing is kept by a commit on both sides (`Mem.commit` reads only the choice
+and representative maps, which `stepRest` keeps). -/
+theorem stepRest_commit {m m' : Mem} (h : stepRest m' = stepRest m) (q : Ptr) (c : Bool) :
+    stepRest (m'.commit q c) = stepRest (m.commit q c) := by
+  have hc : (stepRest m').ambChoice = (stepRest m).ambChoice := by rw [h]
+  have hr : (stepRest m').ambRep = (stepRest m).ambRep := by rw [h]
+  simp only [stepRest] at hc hr
+  have key : ∀ F R, stepRest { m' with ambChoice := F, ambRep := R } =
+      stepRest { m with ambChoice := F, ambRep := R } := fun F R =>
+    congrArg (fun x : Mem => { x with ambChoice := F, ambRep := R }) h
+  unfold Mem.commit
+  cases q with
+  | amb b₁ b₂ i s =>
+    simp only [Mem.choiceOf, hc, hr]
+    by_cases hn : m.ambChoice (m.ambRep i) = none
+    · simp only [hn, ite_true]; exact key _ _
+    · simp only [hn, ite_false]; exact h
+  | _ => exact h
+
+/-- **`KeptOut` is kept by the same commit on both sides.** -/
+theorem keptOut_commit {X : List BlockId} {m m' : Mem} (h : KeptOut X m m') (q : Ptr) (c : Bool) :
+    KeptOut X (m.commit q c) (m'.commit q c) :=
+  ⟨fun b hb hx => by
+    rw [PtrTo.commit_blocks, PtrTo.commit_blocks]
+    exact h.blocks b (by simpa [commit_next] using hb) hx, stepRest_commit h.rest q c⟩
 
 /-- **A class uncommitted in the first memory of a run related by `HInv`** (the heap-expression
 simulation) is uncommitted, or committed to its upper block (`HeapFrame.choice`). -/
@@ -690,13 +718,15 @@ theorem reach_vcg_ptrCompoundAmbUp (hIK : IKeep I K) (hF : FrB heap L m₀ A S M
     (hI : I (.stmt (.expr (.mk (.ptrCompoundAssign (.mk (.var (.local x)) t .lvalue l) rhs sz false) ty cat loc)) k
       A stk M, log))
     (h : ∀ M', FrB heap L (m₀.commit (.amb b₁ b₂ j ps) true) A (upd S x (.ptr (.blk b₂ (y * sz).toNat ps))) M' →
+      KeptOut [s.b] (M.commit (.amb b₁ b₂ j ps) true) M' →
       (∀ b, K b → b < (m₀.commit (.amb b₁ b₂ j ps) true).next) → M'.choiceOf j = some true →
       I (.stmt .null k A stk M', log) → Reach (openLTS L E) I W Q (.stmt .null k A stk M', log)) :
     Reach (openLTS L E) I W Q
       (.stmt (.expr (.mk (.ptrCompoundAssign (.mk (.var (.local x)) t .lvalue l) rhs sz false) ty cat loc)) k A stk
         M, log) :=
   reach_ptrCompoundAmbUpStmt hIK (hF.pcu hl hlay hv hlo hvt hy hj hb hal hob hk0 hks) (hF.notK hK hl) hI
-    fun hI' => h _ ((hF.commit (.amb b₁ b₂ j ps) true).storePtr hl hlay _) (by simpa [commit_next] using hK)
+    fun hI' => h _ ((hF.commit (.amb b₁ b₂ j ps) true).storePtr hl hlay _) (keptOut_setMem _ _ _ _)
+      (by simpa [commit_next] using hK)
       (by rw [setMem_choiceOf]; exact PtrTo.choiceOf_commit_self hj) hI'
 
 
@@ -730,6 +760,7 @@ theorem reach_vcg_nullForIncPtrCompoundAmbUp (hIK : IKeep I K) (hF : FrB heap L 
       A stk M, log))
     (h : ∀ M', FrB heap L (m₀.commit (.amb b₁ b₂ j ps) true) A
         (upd (upd S x (.int v')) xp (.ptr (.blk b₂ (y * sz).toNat ps))) M' →
+      KeptOut [s.b, sp.b] (M.commit (.amb b₁ b₂ j ps) true) M' →
       (∀ b, K b → b < (m₀.commit (.amb b₁ b₂ j ps) true).next) → M'.choiceOf j = some true →
       I (.stmt (.for c (some (.mk (.comma
         (.mk (.incDec pre inc (.mk (.var (.local x)) t .lvalue l) kd ct fe) ty₁ cat₁ loc₁)
@@ -757,6 +788,8 @@ theorem reach_vcg_nullForIncPtrCompoundAmbUp (hIK : IKeep I K) (hF : FrB heap L 
   exact reach_nullForIncPtrCompoundAmbUp hIK
     ⟨⟨.local s.x, t, l, rfl, hok.loc, hlo.1, hok.vol, hlo.2, hkl⟩, hva.2, kc, sg', w, hct, hkd, har⟩ ha hnk
     (hF₁.notK hK hlp) hI (h _ ((hF₁.commit (.amb b₁ b₂ j ps) true).storePtr hlp hlayp _)
+      ((keptOut_commit (keptOut_storeMem _ _ _ _) _ true).trans (keptOut_setMem _ _ _ _)
+        (by simp [commit_next, storeMem_next]))
       (by simpa [commit_next] using hK)
       (by rw [setMem_choiceOf]; exact PtrTo.choiceOf_commit_self hj₁))
 

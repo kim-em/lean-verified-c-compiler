@@ -139,7 +139,8 @@ abbrev step664 (l₁ l₂ l₃ l₄ l₅ l₆ l₇ : SrcPos) : Ast.Expr :=
     (.mk (.ptrCompoundAssign (.mk (.var (.local "gi")) tPG .lvalue l₃) (rdV "m" l₄ l₅) 8 false) tPG .rvalue l₆))
     tPG .rvalue l₇
 
-/-- The step of the `for` at naugraph.c:664 in the frontend's tree (module documentation). -/
+/-- The `for` statement at naugraph.c:664 in the frontend's tree (module documentation); its
+step is `step664_eq`'s. -/
 def densenautyFor : Option Stmt :=
   match TrackerTheorems.NautyCanonIO.naugraph.functions[374]? with
   | some d => if d.symbol = "densenauty" then
@@ -189,7 +190,7 @@ theorem reach_vcg_nullForIncPtrCompoundTo (hIK : IKeep I K) (hF : FrB heap L m�
       (.mk (.ptrCompoundAssign (.mk (.var (.local xp)) tp .lvalue lp) rhs sz sub) ty₂ cat₂ loc₂)) ty cat loc)) body i k)
       A stk M, log))
     (h : ∀ M', FrB heap L m₀ A (upd (upd S x (.int v')) xp (.ptr (.blk bq o ps))) M' →
-      (∀ j, M'.choiceOf j = M.choiceOf j) → I (.stmt (.for c (some (.mk (.comma
+      KeptOut [s.b, sp.b] M M' → (∀ j, M'.choiceOf j = M.choiceOf j) → I (.stmt (.for c (some (.mk (.comma
         (.mk (.incDec pre inc (.mk (.var (.local x)) t .lvalue l) kd ct fe) ty₁ cat₁ loc₁)
         (.mk (.ptrCompoundAssign (.mk (.var (.local xp)) tp .lvalue lp) rhs sz sub) ty₂ cat₂ loc₂)) ty cat loc)) body i)
         k A stk M', log) →
@@ -211,13 +212,21 @@ theorem reach_vcg_nullForIncPtrCompoundTo (hIK : IKeep I K) (hF : FrB heap L m�
     (by rw [storeMem_eq_setMem, addPtr_setMem]; exact hadd)
   exact reach_nullForIncPtrCompound hIK
     ⟨⟨.local s.x, t, l, rfl, hok.loc, hlo.1, hok.vol, hlo.2, hkl⟩, hva.2, kc, sg', w, hct, hkd, har⟩ ha hnk
-    (hF₁.notK hK hlp) hI (h _ (hF₁.storePtr hlp hlayp _) fun _ => by simp [storeMem_eq_setMem])
+    (hF₁.notK hK hlp) hI (h _ (hF₁.storePtr hlp hlayp _)
+      ((keptOut_storeMem _ _ _ _).trans (keptOut_setMem _ _ _ _) (Nat.le_of_eq storeMem_next.symm))
+      fun _ => by simp [storeMem_eq_setMem])
+
+theorem extCalls_of_keptOut {X : List BlockId} {M M' : Mem} (h : KeptOut X M M') : M'.extCalls = M.extCalls := by
+  have e : (stepRest M').extCalls = (stepRest M).extCalls := by rw [h.rest]
+  exact e
 
 variable {l₁ l₂ l₃ l₄ l₅ l₆ l₇ : SrcPos}
 
 /-- **The pass's step `++i, gi += m` with `gi` holding a `malloc` result's ambiguity**,
 uncommitted or committed to the upper block (module documentation): `i`'s new value `v'`,
-`gi` holding `.blk b₂ (8 y) ps` and the class committed to `b₂` after it. -/
+`gi` holding `.blk b₂ (8 y) ps`, every other block below `M.next` (a `malloc` block among
+them) unchanged, the record of library calls unchanged, and the class committed to `b₂` after
+it. -/
 theorem step664_cases (hT : L.target = .x86_64_linux) (hIK : IKeep I K) (hF : FrB heap L m₀ A S M)
     {s : Slot} (hl : look S "i" = some s) (hlay : s.lay = .int 4 true 4) {z : Int} (hv : s.v = .int z)
     (hlo : LayOK L A tI (.int 4 true 4)) {r : Int} (har : intArith .add true 32 z 1 = some r)
@@ -233,6 +242,8 @@ theorem step664_cases (hT : L.target = .x86_64_linux) (hIK : IKeep I K) (hF : Fr
     {c : Option Ast.Expr} {body : Stmt} {i : ForInit} (hK : ∀ b, K b → b < m₀.next)
     (hI : I (.stmt .null (.loopFor c (some (step664 l₁ l₂ l₃ l₄ l₅ l₆ l₇)) body i k) A stk M, log))
     (h : ∀ M' m₀', FrB heap L m₀' A (upd (upd S "i" (.int v')) "gi" (.ptr (.blk b₂ (y * 8).toNat ps))) M' →
+      (∀ b', b' < M.next → b' ≠ s.b → b' ≠ sp.b → M'.blocks b' = M.blocks b') →
+      M'.extCalls = M.extCalls →
       (∀ b, K b → b < m₀'.next) → M'.choiceOf j = some true →
       I (.stmt (.for c (some (step664 l₁ l₂ l₃ l₄ l₅ l₆ l₇)) body i) k A stk M', log) →
       Reach (openLTS L E) I W Q (.stmt (.for c (some (step664 l₁ l₂ l₃ l₄ l₅ l₆ l₇)) body i) k A stk M', log)) :
@@ -242,14 +253,23 @@ theorem step664_cases (hT : L.target = .x86_64_linux) (hIK : IKeep I K) (hF : Fr
       (by rw [hT]; exact hz1)]
   rcases hch with hj | hc
   · exact reach_vcg_nullForIncPtrCompoundAmbUp hIK hF hl hlay hv hlo rfl (inc := true) rfl rfl hzc har rfl hw hlp hlayp hvp hj
-      hb hne hal hob hlop rfl hy (sz := 8) (by push_cast; omega) hks hK hI fun M' hF' hK' hc' hI' => h M' _ hF' hK' hc' hI'
+      hb hne hal hob hlop rfl hy (sz := 8) (by push_cast; omega) hks hK hI fun M' hF' hko hK' hc' hI' => h M' _ hF'
+        (fun b' hb' h1 h2 => by
+          rw [hko.blocks b' (by simpa [commit_next] using hb') (by simp [h1, h2]), PtrTo.commit_blocks])
+        (by
+          have e := extCalls_of_keptOut hko
+          obtain ⟨f, hf⟩ := commit_eta M (.amb b₁ b₂ j ps) true
+          rw [hf] at e; exact e)
+        hK' hc' hI'
   · -- committed to `b₂`: the move of the literal
     have hadd : addPtr M (.amb b₁ b₂ j ps) (cpdBy false y 8) = some (.blk b₂ (y * 8).toNat ps) := by
       have h0 : 0 ≤ y * 8 := by omega
       rw [addPtr_amb, ite_eq_left hc]
       simp [addPtr, cpdBy, hb, hal, hob, h0, hks]
     exact reach_vcg_nullForIncPtrCompoundTo hIK hF hl hlay hv hlo rfl (inc := true) rfl rfl hzc har rfl hw hlp hlayp hvp hlop rfl
-      hy hadd hK hI fun M' hF' hch' hI' => h M' _ hF' hK (by rw [hch']; exact hc) hI'
+      hy hadd hK hI fun M' hF' hko hch' hI' => h M' _ hF'
+        (fun b' hb' h1 h2 => hko.blocks b' hb' (by simp [h1, h2])) (extCalls_of_keptOut hko) hK
+        (by rw [hch']; exact hc) hI'
 
 end
 
