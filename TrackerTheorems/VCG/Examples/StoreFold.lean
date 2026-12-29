@@ -62,7 +62,7 @@ example (hIK : IKeep I K) (hF : FrB true L m₀ A S M) {cnd : Ast.Expr} {t f : S
       Reach (openLTS L E) I W Q (.stmt (if x ≠ 0 then t else f) k A stk M', log)) :
     Reach (openLTS L E) I W Q (.stmt (.ite cnd t f) k A stk M, log) :=
   reach_vcg_iteTo hIK hF hE hf hv hI fun m₀' M' _ _ _ _ _ hq _ _ hI' => by
-    obtain ⟨g, rfl, rfl⟩ := hq
+    obtain ⟨g, rfl, rfl, -⟩ := hq
     exact h _ _ h8 rfl rfl hI'
 
 /-- The pointer test `if (p != NULL) ..` with `p` null takes the else

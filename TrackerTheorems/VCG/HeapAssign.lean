@@ -789,18 +789,6 @@ section
 variable {L : Linked} {E' : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {log : List Event}
   {heap : Bool} {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem} {k : Cont} {stk : List Frame}
 
-/-- **`FrB.heapInv` with the raw choices kept**: the new choice table `f`
-keeps every recorded raw entry (`some v`) of the frame's entry memory (`HInv.mono`, the entry
-memory's table being the memory's, `FrB.choice`). -/
-theorem FrB.heapInvMono (hF : FrB heap L m₀ A S M) {E : List HCell} {M' : Mem} (hI : HInv M E M') :
-    ∃ m₀', FrB heap L m₀' A S M' ∧ HeapFrame m₀ m₀' [] ∧ m₀'.next = m₀.next ∧
-      ∃ f, M' = { M with ambChoice := f } ∧ m₀' = { m₀ with ambChoice := f } ∧
-        ∀ i v, m₀.ambChoice i = some v → f i = some v := by
-  obtain ⟨m₀', hF', hm, hn, f, hM, h₀⟩ := hF.heapInv hI
-  refine ⟨m₀', hF', hm, hn, f, hM, h₀, fun i v hv => ?_⟩
-  have h := hI.mono i v (by rw [hF.choice.1]; exact hv)
-  rw [hM] at h; exact h
-
 /-- **`x = e;`** for an integer slot `x` and `e` of the fragment reading
 through the heap pointer cells `E` (`save = stats->numorbits;`): the
 slot holds the view's value of `e`, wrapped; the frame is carried with an
