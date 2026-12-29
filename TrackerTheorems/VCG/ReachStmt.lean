@@ -21,10 +21,11 @@ invariant they cut at is the caller's.
   memories keep `K`; `reach_PE`, `reach_pure`, `reach_incDec`,
   `reach_compound` are its instances.
 * Statements: `reach_label`, `reach_while`, `reach_for`, `reach_break`,
-  `reach_continue`,
   `reach_incDecStmt`, `reach_compoundStmt`, `reach_init`, the `for` steps
   (`reach_nullForStep`, `reach_nullForIncDec`, `reach_nullForCompound`),
   `do` (`reach_doWhile`, `reach_nullDo`) and the `_auto` forms.
+* `reach_continue`: no `Exec` twin; the direct lifting of the step
+  `Step.continueS`.
 * Loops: `reach_loopStmt` (with `reach_loop`, `reach_loopFor`), cut at a
   statement under an invariant of the memory and the trace.
 -/

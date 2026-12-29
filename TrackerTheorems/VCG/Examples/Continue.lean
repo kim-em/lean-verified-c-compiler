@@ -12,44 +12,57 @@ import TrackerTheorems.Logic.CallIn
 
 ## naugraph.c:219, `refine`'s `if (cell1 == cell2) continue;`
 
+Indices below are zero-based.
+
 * `st219`: the statement in the frontend's tree of nauty
   (`TrackerTheorems.NautyCanonIO.naugraph`, function 361, `refine`): in
   the body of the `while` at naugraph.c:206 (statement 29 of the
   function's block), the `if (split1 == split2)` at :213 (statement 3),
-  its `then` block (:215), that block's statement 1 (the block at :216),
-  whose statement 1 is the `for (cell1 = 0; cell1 < n; cell1 = cell2 + 1)`
-  (`for216`), whose body (`body216`, a block with no objects) has the
+  its `then` block (opened at :214), that block's statement 1 (the block
+  the frontend makes for the `for` at :216 and its first clause), whose
+  statement 1 is the `for (cell1 = 0; cell1 < n; cell1 = cell2 + 1)`
+  (`for216S`), whose body (`body216`, a block with no objects) has the
   `if` as its statement 1.
 * `st219_eq`: it is `if (cnd219) continue;`, with no `else`
   (`.ite cnd219 .continue .null`); `cnd219_eq`: the condition is the
-  signed comparison `cell1 == cell2` of the two `int` locals, only the
-  source positions free. `for216_eq`: the `for` is `for216`'s condition,
-  step, `body216` and init; `body216_eq`: the body is a block with no
-  objects whose statement 1 is `st219`'s statement.
+  signed comparison `cell1 == cell2` of the two `int` locals, at
+  naugraph.c:219, only the other source positions free. `for216_eq`:
+  `for216S` decomposes into a present condition `c216`, the step
+  `st216`, `body216` and the first clause `i216`; `c216_eq`, `st216_eq`,
+  `i216_eq`: the condition is `cell1 < n`, the step `cell1 = cell2 + 1`,
+  the first clause an expression; `body216_eq`: the body is a block with
+  no objects whose statement 1 is `st219`'s statement.
 * `cont219_continueAt`: under the `for`'s body, after statement 1
-  (`.seq rest219 (.endBlock [] (.loopFor …))`), `continue` leaves no
-  block and continues at the `for` (`Cont.continueAt`).
+  (`.seq rest219 (.endBlock [] (.loopFor …))`), `continue` exits the
+  body's `.endBlock []`, which frees no object, and continues at the
+  `for` (`Cont.continueAt`).
 * `refine_continue219`: with the condition true, the statement reaches
-  `.stmt .null` at the `for`, whose next step is `cell1 = cell2 + 1`, in
-  the same memory; the rest of the body (statements 2 to 5) is skipped.
+  `.stmt .null` under the `for`'s continuation, in the same memory,
+  before the step `cell1 = cell2 + 1` is evaluated (the next transition
+  begins it); the rest of the body (statements 2 to 5) is skipped.
 
 ## A toy `for`
 
-`for (; c; ) { if (d) continue; s; }` (`toyFor`), in the frontend's node
-shapes, the values of `c` and `d` premises:
+`for (; c; ) { if (d) continue; s; }` (`toyFor`, with the first clause
+`i = .none`; at another `i` it is the same test node with other
+first-clause metadata), in the frontend's node shapes, the values of `c`
+and `d` premises:
 
-* `toy_continue`: `d` true, so the `continue` skips `s` and the run comes
-  back to the `for`'s test, in the same memory;
-* `toy_noContinue`: `d` false, so `s` runs, under the rest of the body;
-* `toy_continue_nonvacuous`: `toy_continue` instantiated, with `Q` the
-  `for`'s test state and the invariant `True`.
+* `toy_continue`: `d` true, so the `continue` skips `s`: the run reaches
+  `.stmt .null` under the loop's continuation, in the same memory, from
+  which the `for`'s test comes next (`reach_nullFor`);
+* `toy_noContinue`: `d` false, so the run reaches `s`, with the rest of
+  the body on the continuation;
+* `toy_continue_nonvacuous`: `toy_continue` instantiated, with `i = .none`,
+  `Q` the state after the jump (not the starting state, so only a run
+  through the `continue` reaches it) and the invariant `True`.
 
 `continue` out of nested blocks with objects: under
 `.seq [] (.endBlock [b₁] (.seq [s'] (.endBlock [b₂] (.loopFor …))))`, the
 state after entering two blocks with their objects `b₁` (inner) and `b₂`,
 `continue` frees both (`nested_continueAt`, `nested_continue`): it
-reaches `.stmt .null` at the loop in `m.freeAll [b₁, b₂]`, where each
-block that was there is dead (`nested_continue_dead`).
+reaches `.stmt .null` at the loop in `m.freeAll [b₁, b₂]`, where neither
+ID is live (`nested_continue_dead`).
 -/
 
 namespace VerifiedCC.Logic.VCG.Examples.ContinueEx
@@ -71,7 +84,7 @@ def blkS : Stmt → Array Stmt
   | Stmt.block _ ss => ss
   | _ => #[]
 
-/-- The body of `refine` (naugraph.c:197) in the frontend's tree. -/
+/-- The body of `refine` (defined at naugraph.c:178) in the frontend's tree. -/
 def refineBody : Option Stmt :=
   match TrackerTheorems.NautyCanonIO.naugraph.functions[361]? with
   | some d => if d.symbol = "refine" then d.body.map (·.body) else none
@@ -127,11 +140,24 @@ def rest219 : List Stmt := (blkS body216).toList.drop 2
 
 set_option maxRecDepth 200000
 
-/-- **The `for` at naugraph.c:216** has a condition and a step. -/
+/-- **The `for` at naugraph.c:216** decomposes into a present condition,
+its step (an option), its body and its first clause. -/
 theorem for216_eq : for216S = some (.for (some c216) st216 body216 i216) := rfl
 
-/-- **Its step is `cell1 = cell2 + 1`**, an assignment. -/
-theorem st216_some : ∃ e, st216 = some e := ⟨_, rfl⟩
+/-- **Its condition is `cell1 < n`**, the signed comparison of the two
+`int` locals, only the source positions free. -/
+theorem c216_eq : ∃ l₁ l₂ l : SrcPos,
+    c216 = .mk (.cmp .lt (.signed 32) (rdI "cell1" l₁) (rdI "n" l₂) false) tI .rvalue l := ⟨_, _, _, rfl⟩
+
+/-- **Its step is present, and is `cell1 = cell2 + 1`**, only the source
+positions free. -/
+theorem st216_eq : ∃ l₁ l₂ l₃ l₄ l : SrcPos, st216 = some (.mk (.assign (.mk (.var (.local "cell1")) tI .lvalue l₁)
+    (.mk (.arith .add (.signed 32) (rdI "cell2" l₂) (.mk (.intConst 1) tI .rvalue l₃) false) tI .rvalue l₄))
+    tI .rvalue l) := ⟨_, _, _, _, _, rfl⟩
+
+/-- **Its first clause is an expression** (`cell1 = 0`, which the frontend
+puts before the `for` in the enclosing block). -/
+theorem i216_eq : i216 = .expr := rfl
 
 /-- **The body is a block with no objects, of 6 statements, the second
 `st219`'s.** -/
@@ -142,12 +168,14 @@ theorem body216_eq : ∃ s₀, body216 = .block #[] (#[s₀, .ite cnd219 .contin
 theorem st219_eq : st219 = some (.ite cnd219 .continue .null) := rfl
 
 /-- **The condition is `cell1 == cell2`**, the signed comparison of the
-two `int` locals. -/
+two `int` locals, at naugraph.c:219. -/
 theorem cnd219_eq : ∃ l₁ l₂ l : SrcPos,
-    cnd219 = .mk (.cmp .eq (.signed 32) (rdI "cell1" l₁) (rdI "cell2" l₂) false) tI .rvalue l := ⟨_, _, _, rfl⟩
+    cnd219 = .mk (.cmp .eq (.signed 32) (rdI "cell1" l₁) (rdI "cell2" l₂) false) tI .rvalue l ∧
+      l.file = "cache/nauty/unpacked/nauty2_9_3/naugraph.c" ∧ l.line = 219 := ⟨_, _, _, rfl, rfl, rfl⟩
 
-/-- **`continue` under the `for`'s body**, after its statement 1, leaves
-no block and continues at the `for`. -/
+/-- **`continue` under the `for`'s body**, after its statement 1, exits
+the body's `.endBlock []`, which frees no object, and continues at the
+`for`. -/
 theorem cont219_continueAt (k : Cont) :
     (Cont.seq rest219 (.endBlock [] (.loopFor (some c216) st216 body216 i216 k))).continueAt =
       some ([], .loopFor (some c216) st216 body216 i216 k) := rfl
@@ -157,7 +185,8 @@ variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : 
   {log : List Event} {k : Cont} {a : Act} {stk : List Frame} {m : Mem}
 
 /-- **naugraph.c:219 with `cell1 == cell2`**: the `continue` skips the
-rest of the body, to the `for`'s step, in the same memory. -/
+rest of the body, to `.stmt .null` under the `for`'s continuation, in
+the same memory, before the step is evaluated. -/
 theorem refine_continue219 (hIK : IKeep I K) {x : Int} (hv : pureVal ⟨L, a⟩ m cnd219 = some x) (hx : x ≠ 0)
     (hI : I (.stmt (.ite cnd219 .continue .null)
       (.seq rest219 (.endBlock [] (.loopFor (some c216) st216 body216 i216 k))) a stk m, log))
@@ -174,26 +203,28 @@ end
 /-- The toy loop's body: `{ if (d) continue; s; }`. -/
 def toyBody (d : Ast.Expr) (s : Stmt) : Stmt := .block #[] #[.ite d .continue .null, s]
 
-/-- `for (; c; ) { if (d) continue; s; }` -/
+/-- `for (; c; ) { if (d) continue; s; }` for `i = .none`; at another `i`,
+the same test node with other first-clause metadata. -/
 def toyFor (c d : Ast.Expr) (s : Stmt) (i : ForInit) : Stmt := .for (some c) none (toyBody d s) i
 
 section
 variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop}
   {log : List Event} {c d : Ast.Expr} {s : Stmt} {i : ForInit} {k : Cont} {a : Act} {stk : List Frame} {m : Mem}
 
-/-- **`d` true**: the `continue` skips `s`, and the run comes back to the
-`for`'s test in the same memory. -/
+/-- **`d` true**: the `continue` skips `s`: the run reaches `.stmt .null`
+under the loop's continuation, in the same memory, from which the
+`for`'s test comes next (`reach_nullFor`). -/
 theorem toy_continue (hIK : IKeep I K) (hc : pureVal ⟨L, a⟩ m c = some 1) (hd : pureVal ⟨L, a⟩ m d = some 1)
     (hI : I (.stmt (toyFor c d s i) k a stk m, log))
-    (h : I (.stmt (toyFor c d s i) k a stk m, log) →
-      Reach (openLTS L E) I W Q (.stmt (toyFor c d s i) k a stk m, log)) :
+    (h : I (.stmt .null (.loopFor (some c) none (toyBody d s) i k) a stk m, log) →
+      Reach (openLTS L E) I W Q (.stmt .null (.loopFor (some c) none (toyBody d s) i k) a stk m, log)) :
     Reach (openLTS L E) I W Q (.stmt (toyFor c d s i) k a stk m, log) :=
   reach_for hIK hc hI (fun _ hI₁ => reach_block_nil hIK hI₁ fun hI₂ => reach_nullSeq hIK hI₂ fun hI₃ =>
-    reach_ite hIK hd hI₃ (fun _ hI₄ => reach_continue hIK rfl hI₄ fun hI₅ => reach_nullFor hIK hI₅ h)
-      fun h0 => absurd h0 (by decide))
+    reach_ite hIK hd hI₃ (fun _ hI₄ => reach_continue hIK rfl hI₄ h) fun h0 => absurd h0 (by decide))
     fun h0 => absurd h0 (by decide)
 
-/-- **`d` false**: `s` runs, under the rest of the body. -/
+/-- **`d` false**: the run reaches `s`, with the rest of the body on the
+continuation. -/
 theorem toy_noContinue (hIK : IKeep I K) (hc : pureVal ⟨L, a⟩ m c = some 1) (hd : pureVal ⟨L, a⟩ m d = some 0)
     (hI : I (.stmt (toyFor c d s i) k a stk m, log))
     (h : I (.stmt s (.seq [] (.endBlock [] (.loopFor (some c) none (toyBody d s) i k))) a stk m, log) →
@@ -206,16 +237,18 @@ theorem toy_noContinue (hIK : IKeep I K) (hc : pureVal ⟨L, a⟩ m c = some 1) 
 
 end
 
-/-- **`toy_continue` is not vacuous**: with the invariant `True` and `Q`
-the `for`'s test state, a `for` whose condition and guard are the
-constant `1` reaches its test again through the `continue`. -/
-theorem toy_continue_nonvacuous {L : Linked} {E : EnvSpec} {s : Stmt} {i : ForInit} {k : Cont} {a : Act}
+/-- The constant `1`. -/
+abbrev one : Ast.Expr := .mk (.intConst 1) tI .rvalue default
+
+/-- **`toy_continue` is not vacuous**: with `i = .none`, the invariant
+`True` and `Q` the state after the jump, which is not the starting
+state, a `for` whose condition and guard are the constant `1` reaches
+`Q` through the `continue`. -/
+theorem toy_continue_nonvacuous {L : Linked} {E : EnvSpec} {s : Stmt} {k : Cont} {a : Act}
     {stk : List Frame} {m : Mem} {log : List Event} :
     Reach (openLTS L E) (fun _ => True) (fun _ => False)
-      (· = (.stmt (toyFor (.mk (.intConst 1) tI .rvalue default) (.mk (.intConst 1) tI .rvalue default) s i) k a stk m,
-        log))
-      (.stmt (toyFor (.mk (.intConst 1) tI .rvalue default) (.mk (.intConst 1) tI .rvalue default) s i) k a stk m,
-        log) :=
+      (· = (.stmt .null (.loopFor (some one) none (toyBody one s) .none k) a stk m, log))
+      (.stmt (toyFor one one s .none) k a stk m, log) :=
   toy_continue (K := fun _ => False) (fun _ _ _ _ _ _ _ _ _ => trivial) (by simp [pureVal]) (by simp [pureVal])
     trivial fun _ => .done rfl
 
@@ -243,7 +276,7 @@ theorem nested_continue (hIK : IKeep I K)
         log) :=
   reach_continue hIK nested_continueAt hI h
 
-/-- **Both blocks are dead after it.** -/
+/-- **Neither ID is live after it.** -/
 theorem nested_continue_dead : (m.freeAll [b₁, b₂]).aliveB b₁ = false ∧ (m.freeAll [b₁, b₂]).aliveB b₂ = false :=
   ⟨CallIn.freeAll_aliveB_mem m _ (by simp), CallIn.freeAll_aliveB_mem m _ (by simp)⟩
 
