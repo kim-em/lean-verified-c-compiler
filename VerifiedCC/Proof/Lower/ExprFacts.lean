@@ -51,8 +51,6 @@ Owner: lane A (`Lower.correct`).
 namespace VerifiedCC.Proof.Lower
 
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
-
-variable {bf : Bool}
 open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep
 
 /-- **The objects of the units' definitions have positive sizes** (a fact

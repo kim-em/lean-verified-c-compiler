@@ -123,11 +123,13 @@ def sourceRejectionsAt (fl : Bool) (p : Program) : Array Frontend.Slice.Rejectio
 
 /-- **The intake's decision at the flag** `fl`: `sourceCheck` with the
 source predicates and `Typed` at the flag (`sourceRejectionsAt`,
-`Typed.checkAt`), and `Scoped`. `Typed` is read at the flags of `F` and
-at `bf`, its typing of bit-field designators (BF-3; docs/design/BITFIELDS.md,
-BF-4b-iv-c-1). At `true` and `bf := false` it is `sourceCheck`
-(`sourceCheckAt_true`), since the pin flip (#692, S3b): the compiler's
-`Typed.check` pins `bf := false` until BF-5.
+`Typed.checkAt`), and `Scoped`. `Typed.checkAt` is read at `F.fl`,
+`F.va`, `F.vo`, `F.am` and `bf`, its typing of bit-field designators
+(BF-3; docs/design/BITFIELDS.md, BF-4b-iv-c-1); its `mem` takes its
+default, `false`. At `F = ⟨true, true, false, false, false⟩` and
+`bf := false` it is `sourceCheck` (`sourceCheckAt_true`), since the pin
+flip (#692, S3b): the compiler's `Typed.check` pins `bf := false` until
+BF-5.
 
 As for `sourceCheck`, a caller must check the frontend's `WellTyped`
 judgement first (`LeanCFrontend.Check.checkWellTyped`), at either flag:
@@ -156,7 +158,8 @@ theorem sourceCheckAt_true : (sourceCheckAt ⟨true, true, false, false, false�
 volatile lvalues, retaining the declarations `keep` (`Lower.unit`'s,
 `C.Linked.retained`): the intake's decision at the flags
 (`sourceCheckAt`, at `bf`), then `Lower.unit` at the flag. With none
-retained and at `bf := false` it is `lowerAt`. Its caller checks `WellTyped` first, as `sourceCheckAt`'s
+retained, at `F = ⟨fl, vo, false, false, false⟩` and at `bf := false`,
+it is `lowerAt fl · vo`. Its caller checks `WellTyped` first, as `sourceCheckAt`'s
 does. -/
 def lowerKAt (F : Progress.Flags) (keep : List String) (p : Program) (bf : Bool) : Except CompileError Lc.Unit :=
   match sourceCheckAt F p bf with
@@ -171,7 +174,7 @@ abbrev lowerAt (fl : Bool) (p : Program) (vo : Bool := false) : Except CompileEr
 
 theorem lowerAt_true : (lowerAt true · true) = lower := rfl
 
-/-- **The units `ps` lower at the flags `fl` and `vo` to `us`**, at
+/-- **The units `ps` lower at the flags `F` to `us`**, at
 `bf`, unit `u` (counted from `n`) retaining `R u` (`lowerKAt`;
 `C.Linked.retained`). -/
 inductive LowersFrom (F : Progress.Flags) (R : Nat → List String) (bf : Bool) : Nat → List Program → List Lc.Unit → Prop
@@ -179,9 +182,10 @@ inductive LowersFrom (F : Progress.Flags) (R : Nat → List String) (bf : Bool) 
   | cons {n : Nat} {p : Program} {U : Lc.Unit} {ps : List Program} {us : List Lc.Unit} :
       lowerKAt F (R n) p bf = .ok U → LowersFrom F R bf (n + 1) ps us → LowersFrom F R bf n (p :: ps) (U :: us)
 
-/-- **The units `ps` lower at the flags `fl` and `vo` to `us`**, unit `u` retaining
-`R u`, at `bf`. With none retained and at `bf := false` it is
-`ps.mapM (lowerAt fl · vo) = .ok us` (`lowersAt_iff_mapM`). -/
+/-- **The units `ps` lower at the flags `F` to `us`**, unit `u` retaining
+`R u`, at `bf`. With none retained, at `F = ⟨fl, vo, false, false, false⟩`
+and at `bf := false`, it is `ps.mapM (lowerAt fl · vo) = .ok us`
+(`lowersAt_iff_mapM`). -/
 abbrev LowersAt (F : Progress.Flags) (R : Nat → List String) (ps : List Program) (us : List Lc.Unit) (bf : Bool) : Prop :=
   LowersFrom F R bf 0 ps us
 

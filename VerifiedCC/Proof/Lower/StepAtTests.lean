@@ -40,8 +40,6 @@ Owner: lane A (`Lower.correct`).
 namespace VerifiedCC.Proof.Lower.StepAtTests
 
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower VerifiedCC.Proof.Lower
-
-variable {bf : Bool}
 open VerifiedCC.IR.Lc.LowerTests VerifiedCC.Proof.Lower.TInvTests VerifiedCC.Proof.Lower.MatchAtTests
 
 example : (sourceCheckAt ⟨true, true, false, false, false⟩ · false) = sourceCheck := sourceCheckAt_true

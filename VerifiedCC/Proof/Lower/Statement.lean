@@ -46,8 +46,6 @@ namespace VerifiedCC.Proof.Lower
 
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Sem
 
-variable {bf : Bool}
-
 /-- **`Lower.correct`**, the statement. -/
 def CorrectStatement : Prop :=
   ∀ (ps : List Program) [Profiles ps] (lcs : List Lc.Unit) (E : C.EnvSpec) (m₀ : C.Mem),

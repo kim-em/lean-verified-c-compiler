@@ -12,10 +12,12 @@ the lowering (`lowerKAt`, `LowersAt`) and the intake facts the setting
 reads off a lowering (`SF.lowerAt_units`, `SF.memResAt`,
 `sliceFacts_setting`, `objPos_init`, `autoVolOK_of_lower`,
 `VolFree.inSlice_of_lowers`) take the flag
-`bf` of `Typed`'s bit-field typing, and hold at `bf := true`. A
-regression that pins one of them back to `bf := false` fails here. A
-concrete unit (`ClosedAtTests.cUnit`) passes the intake at `bf := true`,
-as at `false`.
+`bf` of `Typed`'s bit-field typing, and hold at `bf := true`. The
+abstract examples state each fact's interface at `bf := true`, from a
+premise at `true`; a regression that pins one of those statements back
+to `bf := false` fails here. The concrete check is the intake's decision
+only: `ClosedAtTests.cUnit`, which has no bit-field designator, passes
+`sourceCheckAt` at `bf := true`, as at `false`.
 -/
 
 namespace VerifiedCC.Proof.Lower.BfIntakeTests

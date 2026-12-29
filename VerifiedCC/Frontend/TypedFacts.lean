@@ -91,8 +91,8 @@ theorem Typed.func_noVolParam {T : Target} {d : FunctionDecl} {body : FunctionBo
 /-! ### At either flag (`TypedAt`) -/
 
 /-- The facts of `Typed.checkAt` at the flags `fl`, `vla`, `vo`, `atom`,
-`bf` and `mem`, of which `TypedAt`'s are the instances at `vla := false`, `vo := true` and
-`atom := false`. -/
+`bf` and `mem`, of which `TypedAt`'s are the instances at `vla := false`, `vo := true`,
+`atom := false`, `bf := false` and `mem := false`. -/
 theorem Typed.checkAt_defsNodup {fl va vo am bf mem : Bool} (h : Typed.checkAt fl p va vo am bf mem = true) :
     (p.functions.toList.filterMap fun f => if f.body.isSome then some f.symbol else none).Nodup := by
   simp only [Typed.checkAt, Bool.and_eq_true, decide_eq_true_eq] at h; exact h.1.1.1.1

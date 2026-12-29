@@ -31,8 +31,6 @@ Owner: lane A (`Lower.correct`).
 namespace VerifiedCC.Proof.Lower
 
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
-
-variable {bf : Bool}
 open VerifiedCC.Sem
 
 /-- **The facts of the expression match at the flag `fl`**, at either
