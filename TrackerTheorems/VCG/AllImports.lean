@@ -155,6 +155,7 @@ import TrackerTheorems.VCG.Examples.ReachEntryBig
 import TrackerTheorems.VCG.Examples.ReachEntryChk
 import TrackerTheorems.VCG.Examples.ReachRet
 import TrackerTheorems.VCG.Examples.Switch
+import TrackerTheorems.VCG.Examples.Continue
 import TrackerTheorems.VCG.Examples.Regress
 
 /-!

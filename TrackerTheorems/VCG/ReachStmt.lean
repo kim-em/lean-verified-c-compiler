@@ -21,6 +21,7 @@ invariant they cut at is the caller's.
   memories keep `K`; `reach_PE`, `reach_pure`, `reach_incDec`,
   `reach_compound` are its instances.
 * Statements: `reach_label`, `reach_while`, `reach_for`, `reach_break`,
+  `reach_continue`,
   `reach_incDecStmt`, `reach_compoundStmt`, `reach_init`, the `for` steps
   (`reach_nullForStep`, `reach_nullForIncDec`, `reach_nullForCompound`),
   `do` (`reach_doWhile`, `reach_nullDo`) and the `_auto` forms.
@@ -174,6 +175,16 @@ theorem reach_break (hIK : IKeep I K) {k k' : Cont} {bs : List BlockId} {a stk m
       Reach (openLTS L E) I W Q (.stmt .null k' a stk (m.freeAll bs), log)) :
     Reach (openLTS L E) I W Q (.stmt .break k a stk m, log) :=
   Only.reachI hIK ⟨.breakS hb, by intro l s hs; cases hs; simp_all⟩ rfl rfl (Kept.freeAll m bs) hI h
+
+/-- **`continue`**: the blocks of the scopes it leaves are freed, and the
+innermost loop continues as at the end of its body (`Cont.continueAt`). -/
+theorem reach_continue (hIK : IKeep I K) {k k' : Cont} {bs : List BlockId} {a stk m}
+    (hc : k.continueAt = some (bs, k'))
+    (hI : I (.stmt .continue k a stk m, log))
+    (h : I (.stmt .null k' a stk (m.freeAll bs), log) →
+      Reach (openLTS L E) I W Q (.stmt .null k' a stk (m.freeAll bs), log)) :
+    Reach (openLTS L E) I W Q (.stmt .continue k a stk m, log) :=
+  Only.reachI hIK ⟨.continueS hc, by intro l s hs; cases hs; simp_all⟩ rfl rfl (Kept.freeAll m bs) hI h
 
 /-- **A `while` loop's test**, split on the condition's value. -/
 theorem reach_while (hIK : IKeep I K) {c : Ast.Expr} {body k a stk m} {x : Int} (hv : pureVal ⟨L, a⟩ m c = some x)
