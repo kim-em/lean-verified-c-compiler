@@ -57,6 +57,7 @@ import TrackerTheorems.VCG.Examples.DynallocProgram
 import TrackerTheorems.VCG.Examples.ConvProgram
 import TrackerTheorems.VCG.Examples.Gcd
 import TrackerTheorems.VCG.Examples.IncIdx
+import TrackerTheorems.VCG.Examples.IncLAmb
 import TrackerTheorems.VCG.Examples.IncLv
 import TrackerTheorems.VCG.Examples.NautyBody
 import TrackerTheorems.VCG.Examples.Permset
@@ -108,6 +109,8 @@ import TrackerTheorems.VCG.RdAsgCmp
 import TrackerTheorems.VCG.Examples.RdAsgCmp
 import TrackerTheorems.VCG.IncCmpV
 import TrackerTheorems.VCG.IncIdx
+import TrackerTheorems.VCG.IncLAmb
+import TrackerTheorems.VCG.IncLAmbZero
 import TrackerTheorems.VCG.IncLt
 import TrackerTheorems.VCG.IndetRead
 import TrackerTheorems.VCG.LibcStmt
@@ -129,6 +132,7 @@ import TrackerTheorems.VCG.GhostW
 import TrackerTheorems.VCG.ReachInitAgg
 import TrackerTheorems.VCG.ReachPtrStmt
 import TrackerTheorems.VCG.ReachPtrCompound
+import TrackerTheorems.VCG.PtrCompoundAmbUp
 import TrackerTheorems.VCG.ReachRules
 import TrackerTheorems.VCG.ReachStmt
 import TrackerTheorems.VCG.ReachVCG
