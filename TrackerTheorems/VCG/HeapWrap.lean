@@ -23,9 +23,14 @@ the entry memory's `next` (`next` bounds only the protected blocks,
 `hK`), so they cover both cases. The `Lt` rules (`reach_vcg_compoundLt`)
 need the block below `next`.
 
-The pointer is a literal block pointer (`.blk`). A store through an
-ambiguous `malloc` result (`.amb`) is proved in the literal view, where
-these rules apply, and lifted by the simulation.
+The destination is a literal block pointer (`.blk`). For `*(O ± I) = R`
+`IAS.OK` also asks `O`'s value to be one; where a rule asks only the
+destination (`lhs op= rhs`, as `p[1] += 1`), a base holding an ambiguity
+committed to its upper block reaches it by `addPtr`.
+For a plain assignment through a cell holding an ambiguous `malloc`
+result (`.amb`), the view-lift twin is `reach_vcg_assignHHeapInt`
+(`HeapAssign.lean`); these three forms have no view-lift twin through
+an ambiguous pointer.
 
 * `reach_vcg_asgIncHeap`: `*(O ± I) = R;` for `I` a prefix or postfix
   `++`/`--` on an integer variable, the element `O` plus or minus the
@@ -71,9 +76,9 @@ theorem _root_.VerifiedCC.Logic.IAS.OK.ambJoin {a : Act} {S : IAS} (hS : S.OK L 
   rcases hS.val with ⟨n, sg, v, hc, hw, -, -⟩ | ⟨q, hc, hw, -, hq⟩
   · rw [hc, hw] at he; simp only [Mem.encode, Option.some.injEq] at he; rw [← he]
     exact AmbJoin.noFrag (by simp)
-  · rw [hc, hw] at he; simp only [Mem.encode, Option.some.injEq] at he; rw [← he]
-    have hq' : ptrVal ⟨L, a⟩ (S.mS L.target M) S.R = some q := by rw [(hS.agR _ .refl).2.1, hq]
-    exact hok.ambJoin_ptr (ptrVal_held _ hq')
+  · have hq' : ptrVal ⟨L, a⟩ (S.mS L.target M) S.R = some q := by rw [(hS.agR _ .refl).2.1, hq]
+    rcases hc with hc | hc <;> rw [hc, hw] at he <;> simp only [Mem.encode, Option.some.injEq] at he <;> rw [← he] <;>
+      exact hok.ambJoin_ptr (ptrVal_held _ hq')
 
 /-- **The same for `*I = R`**, after `I`'s store (`PAS.OK.agR`). -/
 theorem _root_.VerifiedCC.Logic.PAS.OK.ambJoin {a : Act} {S : PAS} (hS : S.OK L a M) (hok : MemOK (S.mS M)) :
@@ -82,9 +87,9 @@ theorem _root_.VerifiedCC.Logic.PAS.OK.ambJoin {a : Act} {S : PAS} (hS : S.OK L 
   rcases hS.val with ⟨n, sg, v, hc, hw, -, -⟩ | ⟨q, hc, hw, -, hq⟩
   · rw [hc, hw] at he; simp only [Mem.encode, Option.some.injEq] at he; rw [← he]
     exact AmbJoin.noFrag (by simp)
-  · rw [hc, hw] at he; simp only [Mem.encode, Option.some.injEq] at he; rw [← he]
-    have hq' : ptrVal ⟨L, a⟩ (S.mS M) S.R = some q := by rw [(hS.agR _ .refl).2.1, hq]
-    exact hok.ambJoin_ptr (ptrVal_held _ hq')
+  · have hq' : ptrVal ⟨L, a⟩ (S.mS M) S.R = some q := by rw [(hS.agR _ .refl).2.1, hq]
+    rcases hc with hc | hc <;> rw [hc, hw] at he <;> simp only [Mem.encode, Option.some.injEq] at he <;> rw [← he] <;>
+      exact hok.ambJoin_ptr (ptrVal_held _ hq')
 
 /-- **`I`'s new pointer is a block pointer** (`addPtr_blk`), so its
 fragments join any memory. -/
