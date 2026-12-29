@@ -9,19 +9,23 @@ import TrackerTheorems.VCG.HeapDest
 # `*(O + I) = R` through a pointer that may be an ambiguous `malloc` result
 
 The twin of `VerifiedCCLogic/IncAsg.lean`'s `exec_asgInc` for an `O`
-whose value `p0` points to offset `o0` of block `bo` (`PtrTo`) rather
-than being the block pointer itself: `p0` may be an ambiguity of
-`malloc`'s (`.amb`) with no choice recorded. The evaluation runs in the
-real memory. The pointer addition by `k` (`I`'s value times the element
-size) gives `r0` (`Mem.PtrAdd` on `m.norm p0`): for `k > 0` the block
-pointer, recording the choice (`Mem.commitAdd`, memory `mC`); for
-`k = 0` the ambiguity itself, whose choice the store records
-(`Mem.Store`, memory `mF`, `mC` committed at `r0`). Every other step and
-order is `IncAsg.lean`'s: `I`'s store made at once or pending past the
-pointer addition, the indirection and the assignment, the assignment's
-own store made or deferred (a deferred store commits nothing,
-`Red.defer`). `O` and `R` evaluate in any of these memories, before or
-after `I`'s store (`InMH`): their values must agree there with `m`'s.
+whose value `p0` points to offset `o0` of block `bo` (`PtrTo`, which
+admits the literal block pointer `.blk bo o0 .whole` as well as an
+ambiguity of `malloc`'s, `.amb`, whose choice may be unrecorded). The
+evaluation runs in the real memory. The pointer addition by `k` (`I`'s
+value, negated if `S.sub`, times the element size) gives `r0`
+(`Mem.PtrAdd` on `m.norm p0`). For `k ≠ 0` it records the choice of an
+unrecorded ambiguity (`Mem.commitAdd`, memory `mC`); `r0` is a block
+pointer. For `k = 0` it records nothing, and `r0` is `m.norm p0`: still
+an ambiguity if neither candidate is ruled out, whose choice the store
+then records (`Mem.Store` commits its location, memory `mF`, `mC`
+committed at `r0`). Every other step and order is `IncAsg.lean`'s: `I`'s
+store made at once or pending past the pointer addition, the indirection
+and the assignment. The assignment's own store is made, or deferred only
+when committing its location leaves memory unchanged (`Red.defer`).
+`O` is evaluated before the pointer addition and `R` before the store,
+each before or after `I`'s store. The agreement premises (`agO`, `agR`)
+ask more: that their values agree with `m`'s in every memory of `InMH`.
 
 This is a parallel copy of `IncAsg.lean`'s forms (`PFH`, `DFH`, `AFH`)
 over the location `r0` (`IncAsg.lean`'s literal `q`). Folding `IAS` into
@@ -61,8 +65,9 @@ theorem blockSize_setMem (m : Mem) (b : BlockId) (off : Nat) (bs : List AByte) (
     · simp [Mem.blockSize, Mem.update, e]
   · rfl
 
-/-- A write of bytes keeps how memory reads a pointer: it changes no
-choice, liveness or size. -/
+/-- A write of bytes keeps the normalization of a pointer value already
+obtained (`Mem.norm`): it changes no choice, liveness or size. (A
+pointer cell's bytes, and so a load, may change.) -/
 theorem norm_setMem (m : Mem) (b : BlockId) (off : Nat) (bs : List AByte) (p : Ptr) :
     (setMem m b off bs).norm p = m.norm p := by
   have hA : ∀ x, (setMem m b off bs).aliveB x = m.aliveB x := by
@@ -85,7 +90,8 @@ theorem PtrTo.setMem {m : Mem} {q : Ptr} {b : BlockId} {off : Nat} (h : PtrTo m 
   · rename_i blk hx; exact h.update hx rfl rfl
   · exact h
 
-/-- **Pointer arithmetic is a function** of the pointer and the amount. -/
+/-- **Pointer arithmetic is a function** of the pointer and the amount,
+in two memories that agree on block sizes. -/
 theorem ptrAdd_det {m m' : Mem} (hsz : ∀ x, m'.blockSize x = m.blockSize x) {p : Ptr} {k : Int} {r r' : Ptr}
     (h : m.PtrAdd p k r) (h' : m'.PtrAdd p k r') : r = r' := by
   cases h <;> cases h' <;> first | rfl | omega | skip
@@ -124,9 +130,10 @@ abbrev mF (T : Target) (m : Mem) : Mem := (S.mC T m).commit S.r0 true
 
 end IASH
 
-/-- The memories `O`, `R` and the forms are evaluated in: before the
-pointer addition, after it, or after the assignment's store commits,
-each before `I`'s store or after it. -/
+/-- The memories of the run's commit stages: before the pointer
+addition, after its commit (`mC`), or after the assignment's store
+commits its location (`mF`, the commit only, before the bytes are
+written), each with or without `I`'s store. -/
 def IASH.InMH (T : Target) (m M : Mem) (S : IASH) : Prop :=
   ∃ B, (B = m ∨ B = S.mC T m ∨ B = S.mF T m) ∧ (M = B ∨ M = S.mS T B)
 
@@ -156,7 +163,7 @@ variable (L : Linked) (a : Act) (m : Mem) (S : IASH)
 
 /-- The forms of `O + I` with `I`'s value known, in the memory before
 `I`'s store (`PFH` adds it): the node before the pointer addition, the
-location after it. -/
+pointer value `r0` after it (possibly an ambiguity). -/
 inductive PVH : RExpr → Mem → Prop
   | node {kO fp} : PE ⟨L, a⟩ m S.O kO → TAvoid S.bx kO → WAt S.bx fp →
       PVH (.op (.ptrAdd S.O S.I S.sz S.sub) S.tP [kO, .val (.int (S.vI L.target)) fp]) m
@@ -614,7 +621,8 @@ theorem PFH.done_r {k : RExpr} {M : Mem} (h : PFH L a m S k M) (hd : k.done.isSo
 variable (hS : S.OK L a m)
 include hS
 
-/-- `I`'s pending store fires, at a stage of the pointer addition. -/
+/-- `I`'s premises (`Inc`) hold before and after the pointer addition's
+commit (`mC`), for its pending store's later firing. -/
 theorem IASH.OK.incAt {B : Mem} (hB : B = m ∨ B = S.mC L.target m) :
     Inc ⟨L, a⟩ B S.lv S.inc S.k S.ct S.bx S.n S.s S.al S.x S.r S.kl := by
   rcases hB with rfl | rfl
@@ -750,7 +758,8 @@ theorem inert_derefR {M : Mem} {k : RExpr} (hk : k.done.isSome → ∃ fp, k = .
       | volVa hva => simp [vaAccessed] at hva
     slice := fun hs => hex _ hs.1 }
 
-/-- The indirection's step, its operand a value: the object at `r0`. -/
+/-- The indirection's step, its operand a value: it forms the location
+`r0` (C17 6.5.3.2p4); the later access checks the object there. -/
 theorem red_derefR {M M' : Mem} {k r' : RExpr} (hk : ∀ st e, k ≠ .pend st e)
     (hq : k.done.isSome → ∃ fp, k = .val (.ptr S.r0) fp ∧ WAt S.bx fp)
     (hred : Red ⟨L, a⟩ (.op (.deref S.P S.sb) S.tL [k]) M r' M') :
@@ -1528,7 +1537,9 @@ block), and the element, of integer bytes, is in `S.bo`, a destination
 memory's `next`). The frame holds after the statement: the commits of the
 pointer addition and of the store (`S.mF`) made at both its ends, `x`'s
 slot holding the stored value wrapped to its cell, and the element's
-bytes written into both the memory and the entry memory. -/
+bytes written into both the memory and the entry memory (a no-op on the
+entry memory when the block is not there, as when it was allocated after
+the frame's entry). -/
 theorem reach_vcg_asgIncHDest (hIK : IKeep I K) (hF : FrB heap L m₀ A Sc M) {S : IASH} (hS : S.OK L A M)
     {x : String} {s : Slot} (hl : look Sc x = some s) (hlay : s.lay = .int S.n S.s S.al) (hbx : S.bx = s.b)
     (hd : HeapDest m₀ M S.bo) {xs : List (BitVec 8)} (hbs : S.bs = xs.map AByte.int) (hKo : ¬ K S.bo)

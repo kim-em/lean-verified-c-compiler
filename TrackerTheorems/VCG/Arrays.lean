@@ -26,8 +26,10 @@ predicate of the caller's memory holds in the call's (`IntsAt.ofFr`).
   `IntsAt` region's length `N` (the modelled block region; the
   declaration's own length is not compared with it).
 * `ptrVal_ptrAddC`, `pv_ptrIdxC`: `p + k` and `p[i]` for a `p` whose
-  value's literal (`litC`) is a block pointer: a block pointer itself, or
-  an ambiguity committed to its upper block (`addPtr_litC`).
+  value's literal (`litC`) is a whole-object block pointer
+  (`.blk b off .whole`: a block pointer itself, or an ambiguity committed
+  to its upper block, `addPtr_litC`), forward only: `k ≥ 0` up to one past
+  the block, and a read index below the `IntsAt` region's length.
 
 `bomega` decides the linear facts about block numbers these need
 (`TrackerTheorems/Logic/Keeps.lean`).
@@ -125,8 +127,9 @@ theorem pv_ptrIdxI {p i : Ast.Expr} {sb : Bool} {pt t ty : QualType} {cat cat' :
       ty cat' l'') = some (f k.toNat) :=
   pv_ptrIdx hp hA (by rw [hi, Int.toNat_of_nonneg h0]) (by omega) ht hv hacc
 
-/-- **`p + k` for a `p` whose literal is a block pointer** (`ptrVal_ptrAdd`
-through `addPtr_litC`). -/
+/-- **`p + k` for a `p` whose literal is a whole-object block pointer**
+(`ptrVal_ptrAdd` through `addPtr_litC`): `k` nonnegative, the result at
+most one past the end of the block. -/
 theorem ptrVal_ptrAddC {p i : Ast.Expr} {sz : Nat} {pt : QualType} {cat : ValueCat} {l : SrcPos} {q : Ptr}
     {b : BlockId} {off : Nat} {k : Int} {blk : Block} (hp : ptrVal X m p = some q)
     (hlit : litC m q = .blk b off .whole) (hi : pureVal X m i = some k)
@@ -138,7 +141,9 @@ theorem ptrVal_ptrAddC {p i : Ast.Expr} {sz : Nat} {pt : QualType} {cat : ValueC
   rw [addPtr_litC, hlit]
   simp [addPtr, hblk, hal, hobj, hoff, h0', hle]
 
-/-- **`p[i]` for a `p` whose literal is a block pointer** (`pv_ptrIdx`'s twin). -/
+/-- **`p[i]` for a `p` whose literal is a whole-object block pointer**
+(`pv_ptrIdx`'s twin): a nonnegative index strictly below the `IntsAt`
+region's length. -/
 theorem pv_ptrIdxC {p i : Ast.Expr} {sb : Bool} {pt t ty : QualType} {cat cat' : ValueCat} {l l' l'' : SrcPos}
     {f₁ f₂ : Bool} {rp} {q : Ptr} {b : BlockId} {off n : Nat} {sg : Bool} {len : Nat} {f : Nat → Int} {k : Nat}
     (hp : ptrVal X m p = some q) (hlit : litC m q = .blk b off .whole) (hA : IntsAt m b off n sg len f)
