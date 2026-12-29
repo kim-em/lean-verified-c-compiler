@@ -68,7 +68,7 @@ def scE (es : Array EnumInfo) (B : List String) : Expr → Bool
 def scN (es : Array EnumInfo) (B : List String) : ExprNode → Bool
   | .var (.local x) => decide (x ∈ B)
   | .conv k e _ _ _ => convOk es k e && scE es B e
-  | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _ | .incDec _ _ e _ _ _
+  | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _ | .bitField e _ _ | .incDec _ _ e _ _ _
   | .ptrIncDec _ _ e _ | .vaArg e => scE es B e
   | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrAdd a b _ _ | .ptrDiff a b _ | .logAnd a b | .logOr a b | .comma a b | .assign a b
   | .compoundAssign _ _ a b _ _ _ _ | .ptrCompoundAssign a b _ _ => scE es B a && scE es B b

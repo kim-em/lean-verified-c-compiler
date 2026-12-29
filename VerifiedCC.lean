@@ -491,6 +491,8 @@ import VerifiedCC.Proof.Lower.IntFits
 import VerifiedCC.Proof.Lower.MatchExpr
 import VerifiedCC.Proof.Lower.MatchSeqEq
 import VerifiedCC.Proof.Lower.MatchTests
+import VerifiedCC.Proof.Lower.BfHeadTests
+import VerifiedCC.Proof.Lower.BfStageTests
 import VerifiedCC.Proof.Lower.VolAccessTests
 import VerifiedCC.Proof.Lower.EntryReadTests
 import VerifiedCC.Proof.Lower.LocalFlipTests
@@ -551,6 +553,8 @@ import VerifiedCC.Proof.Lower.VlaTyped
 import VerifiedCC.Proof.Lower.VlaViews
 import VerifiedCC.Proof.Lower.VlaTypedTests
 import VerifiedCC.Proof.Lower.BfLeafTests
+import VerifiedCC.Proof.Lower.BfTotalTests
+import VerifiedCC.Proof.Lower.BfTInvTests
 import VerifiedCC.Proof.Lower.BfDecompTests
 import VerifiedCC.Proof.Lower.BfHead
 import VerifiedCC.Proof.Lower.CombinedBf

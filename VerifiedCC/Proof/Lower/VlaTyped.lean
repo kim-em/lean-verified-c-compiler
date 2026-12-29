@@ -69,9 +69,9 @@ theorem typed_not_vlaStmt {am : Bool} {Y : Typed.Ctx} {ret : QualType} {fl vo : 
 
 /-- A typed expression statement (no statement expression), at
 `mem := false`, is a typed expression. -/
-theorem typed_stmt_expr_noMem {Y : Typed.Ctx} {ret : QualType} {e : Ast.Expr} {fl va vo am : Bool}
-    (hn : Stmt.voidStmtExpr? (.expr e) = none) (h : Typed.stmt Y ret (.expr e) fl va vo am false false = true) :
-    Typed.expr Y e fl va vo am = true := by
+theorem typed_stmt_expr_noMem {Y : Typed.Ctx} {ret : QualType} {e : Ast.Expr} {fl va vo am bf : Bool}
+    (hn : Stmt.voidStmtExpr? (.expr e) = none) (h : Typed.stmt Y ret (.expr e) fl va vo am bf false = true) :
+    Typed.expr Y e fl va vo am bf = true := by
   rw [Typed.stmt] at h
   split at h
   · next hv => rw [hn] at hv; cases hv

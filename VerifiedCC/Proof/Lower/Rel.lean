@@ -194,12 +194,14 @@ def memOf : C.State → Option C.Mem
 
 /-- The invariants of the C states the relation relates, with the
 progress invariant (`Progress.SInvAt`) and the typing invariant
-(`TInvAt`) at the flag `fl`. -/
-structure InvAt (F : Progress.Flags) (ps : List Program) [Profiles ps] (s : C.State) : Prop where
-  sinv : Progress.SInvAt F (srcL ps) s
+(`TInvAt`) at the flag `fl`, and at `bf` (bit-field designators; `false`
+by construction while the slice refuses bit-fields, `Slice.ExprNode.forbidden?`,
+and `Typed.check` pins `bf := false`). -/
+structure InvAt (F : Progress.Flags) (ps : List Program) [Profiles ps] (s : C.State) (bf : Bool := false) : Prop where
+  sinv : Progress.SInvAt F (srcL ps) s bf
   pos : ∀ m, memOf s = some m → CStep.ObjPos m
   acts : ActsOK (srcL ps) s
-  typed : TInvAt ps F s
+  typed : TInvAt ps F s bf
   /-- The blocks of the scopes are objects (`ScopeObjs.lean`). -/
   objs : StateObjs s
   /-- Every function block is its symbol's (`FunBlocks.lean`). -/
@@ -257,7 +259,7 @@ structure InvAt (F : Progress.Flags) (ps : List Program) [Profiles ps] (s : C.St
   localTys : StateLocalTys (srcL ps) s
 
 /-- `InvAt` without the floats slice, at `vol := false`. -/
-abbrev Inv := InvAt ⟨false, false, false, false, false⟩
+abbrev Inv (ps : List Program) [Profiles ps] (s : C.State) : Prop := InvAt ⟨false, false, false, false, false⟩ ps s
 
 /-! ### The objects of the units' definitions -/
 
@@ -377,7 +379,7 @@ volatile (`AutoVolTy.subobject_access`). -/
 theorem InvAt.initNoVol {am mem : Bool} {vo : Bool} {fl : Bool} {ps : List Program} [Profiles ps] (hV : ObjsVolOK ps)
     {e b off ty k a stk m} (h : InvAt ⟨fl, vo, false, am, mem⟩ ps (.expr e (.init b off ty) k a stk m))
     (hvol : ty.quals.volatile = false) : LocalNoVol m b := by
-  obtain ⟨_, _, _, _, _, _, _, _, hgc, _⟩ := h.sinv
+  obtain ⟨_, _, _, _, _, _, _, _, _, hgc, _⟩ := h.sinv
   obtain ⟨hc, -, x, lv, path, -, hxb, hlv, hsub⟩ := hgc.resolve_right (fun h => nomatch h.1)
   refine h.localTys.1.noVol hV h.acts.1 hxb hlv fun hA => ?_
   rw [hA.subobject_access hsub hc] at hvol; cases hvol

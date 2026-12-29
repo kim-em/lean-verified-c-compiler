@@ -144,7 +144,7 @@ object (`GoodCAt .ret`). -/
 theorem internal_retNone {am mem : Bool} {vo : Bool} {L : C.Linked} {m : C.Mem} {cur e c k a stk}
     (h : Progress.MemOKAt ⟨fl, vo, false, am, mem⟩ L m cur (.internal e c k a :: stk)) : c = .ret → a.resDest = none := by
   obtain ⟨-, -, hf⟩ := h
-  obtain ⟨-, P, B, -, -, -, -, hc, -⟩ := hf _ (List.mem_cons_self ..)
+  obtain ⟨-, P, B, -, -, -, -, -, hc, -⟩ := hf _ (List.mem_cons_self ..)
   rintro rfl; exact hc
 
 /-! ### The steps -/

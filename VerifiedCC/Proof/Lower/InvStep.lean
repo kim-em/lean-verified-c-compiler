@@ -408,10 +408,10 @@ theorem objPos_step {am mem : Bool} (hO : ObjsPos ps)
     obtain ⟨-, -, P, B, -, hg, -⟩ := hinv.sinv
     simp [Progress.GoodSAt, Frontend.Typed.stmt] at hg
   | vlaBoundV =>
-    obtain ⟨-, -, P, B, -, -, -, -, hc, -⟩ := hinv.sinv
+    obtain ⟨-, -, P, B, -, -, -, -, -, hc, -⟩ := hinv.sinv
     exact hc.elim (fun h => absurd h.1 (by simp)) (fun h => nomatch h.1)
   | vlaAllocV =>
-    obtain ⟨-, -, P, B, -, -, -, -, hc, -⟩ := hinv.sinv
+    obtain ⟨-, -, P, B, -, -, -, -, -, hc, -⟩ := hinv.sinv
     exact hc.elim (fun h => h.elim) (fun h => nomatch h.1)
   | alloca _ hb _ hpl =>
     obtain ⟨-, -, P, B, -, he | ⟨-, E₀, body, hp, -⟩, -⟩ := hinv.sinv
