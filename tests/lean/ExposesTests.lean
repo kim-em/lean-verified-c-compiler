@@ -11,6 +11,7 @@ import TrackerTheorems.Fib.Theorem
 import TrackerTheorems.Top.StartMem
 import VerifiedCC.C.SemTests
 import TrackerTheorems.VCG.FrameStore
+import TrackerTheorems.VCG.HeapIte
 
 /-!
 # Tests of the exposure reservation (docs/design/TRACKER-THEOREMS.md, section 3.5)
@@ -450,12 +451,93 @@ example (os : List Compile.Opts) (ho : UnitOpts os [Fib.program]) :
   exact Fib.facts.memOK_start os ho hm (cs := (Top.startMem (linkOf [Fib.program] os)).constraints)
     (fun c hc => by rw [hm.constraints] at hc; cases hc) (fun c hc => by rw [hm.constraints] at hc; cases hc) hm.placed
 
+/-- At startup the next identifier has no choice, and no live exposed
+object is empty (`AmbFresh.choice`, `MemOK.noEmptyExposed`). -/
+example (os : List Compile.Opts) (ho : UnitOpts os [Fib.program]) :
+    (Top.startMem (linkOf [Fib.program] os)).choiceOf (Top.startMem (linkOf [Fib.program] os)).ambNext = none ∧
+      NoEmptyExposed (Top.startMem (linkOf [Fib.program] os)) := by
+  have hm := Top.startMem_init (Fib.facts.wf os ho) (Fib.facts.worldFits os ho).2.2.1
+  have h := Fib.facts.memOK_start os ho hm (cs := (Top.startMem (linkOf [Fib.program] os)).constraints)
+    (fun c hc => by rw [hm.constraints] at hc; cases hc) (fun c hc => by rw [hm.constraints] at hc; cases hc) hm.placed
+  exact ⟨h.ambFresh.choice _ (Nat.le_refl _), h.noEmptyExposed⟩
+
+/-- A choice for an identifier not yet issued breaks `AmbFresh.choice`. -/
+example : ¬ AmbFresh { Mem.empty with ambChoice := fun _ => some true } := fun h => by
+  have := h.choice 0 (Nat.zero_le _); simp [Mem.choiceOf] at this
+
+/-- A live exposed object of no bytes breaks `NoEmptyExposed`. -/
+def emptyExposed : Block :=
+  { size := 0, align := 1, contents := fun _ => .undef, alive := true, addr := some 16, exposed := true,
+    born := 0, died := none, kind := .object true, owner := .envHeap, ty := .unknown, eff := fun _ => none,
+    regLike := false }
+
+example : ¬ NoEmptyExposed { Mem.empty with blocks := fun b => if b = 0 then some emptyExposed else none } :=
+  fun h => by have := h 0 _ rfl rfl rfl rfl; simp [emptyExposed] at this
+
+/-- Each qualifier of `NoEmptyExposed` binds: an empty block that is dead,
+not an object, or private (as raw `Mem.alloc 0` makes one) breaks nothing. -/
+theorem noEmptyExposed_one (blk : Block)
+    (h : blk.alive = true → blk.isObject = true → blk.exposed = true → 0 < blk.size) :
+    NoEmptyExposed { Mem.empty with blocks := fun b => if b = 0 then some blk else none } := by
+  intro b blk' hb; simp only at hb; split at hb
+  · cases hb; exact h
+  · cases hb
+
+example : NoEmptyExposed { Mem.empty with blocks := fun b => if b = 0 then some { emptyExposed with alive := false } else none } :=
+  noEmptyExposed_one _ fun h => by cases h
+
+example : NoEmptyExposed { Mem.empty with
+    blocks := fun b => if b = 0 then some { emptyExposed with kind := .function none "f" } else none } :=
+  noEmptyExposed_one _ fun _ h => by cases h
+
+example : NoEmptyExposed { Mem.empty with blocks := fun b => if b = 0 then some { emptyExposed with exposed := false } else none } :=
+  noEmptyExposed_one _ fun _ _ h => by cases h
+
+/-- Choices are keyed by representative: with identifier 0 issued and the
+classes of 0 and 2 swapped, a choice at raw key 0 is identifier 2's, not
+yet issued, and breaks `AmbFresh`; one at raw key 2 is identifier 0's. -/
+def swapRep (k : Nat) : Nat := if k = 0 then 2 else if k = 2 then 0 else k
+
+def choiceAt (r : Nat) : Mem :=
+  { Mem.empty with ambNext := 1, ambRep := swapRep, ambChoice := fun j => if j = r then some true else none }
+
+theorem choiceAt_none (r b₁ b₂ j) : ¬ (choiceAt r).AmbAt b₁ b₂ j := by
+  rintro (⟨_, _, _, _, _, h, -⟩ | ⟨c, hc, -⟩ | ⟨_, _, _, h, -⟩)
+  · simp [choiceAt, Mem.empty] at h
+  · simp [choiceAt, Mem.empty] at hc
+  · simp [choiceAt, Mem.empty] at h
+
+example : ¬ AmbFresh (choiceAt 0) := fun h => by
+  have := h.choice 2 (by decide); simp [choiceAt, Mem.choiceOf, swapRep] at this
+
+example : AmbFresh (choiceAt 2) where
+  rep k hk j hj := by
+    simp only [choiceAt, swapRep]; split <;> split <;> (try split) <;> (try split) <;> simp_all <;> omega
+  below _ _ _ h := (choiceAt_none _ _ _ _ h).elim
+  pairs _ _ _ _ _ _ h := (choiceAt_none _ _ _ _ h).elim
+  choice k hk := by
+    have hk : 1 ≤ k := hk
+    simp only [choiceAt, Mem.choiceOf, swapRep]; split <;> (try split) <;> simp_all <;> omega
+
+example : (choiceAt 2).choiceOf 0 = some true := rfl
+
+/-- An environment allocation installs no empty exposed object: `MemOK`
+survives a one-byte `EnvOp.alloc` and a write into it, and one of no
+bytes is no `EnvOps` step (`Mem.EnvOps.alloc` asks `0 < n`). -/
+example {m m' : Mem} {A : Nat → Prop} {a : Nat} {v : BitVec 8} (h : MemOK m)
+    (he : Mem.EnvOps A m [.alloc a 1, .write a v] m') : NoEmptyExposed m' :=
+  (h.envOps he (by intro op hop; simp at hop; rcases hop with rfl | rfl <;> simp)).noEmptyExposed
+
+example {m m' : Mem} {A : Nat → Prop} {a : Nat} : ¬ Mem.EnvOps A m [.alloc a 0] m' := by
+  intro he; cases he; omega
+
 /-- The empty memory recording `.amb 0 1 0 = .addr 16`, with `n` identifiers issued. -/
 def ambOne (n : Nat) : Mem :=
   { Mem.empty with ambNext := n, constraints := [⟨.amb 0 1 0, .addr 16, true⟩] }
 
 example : AmbFresh (ambOne 1) where
   rep k hk j hj := by simpa [ambOne, Mem.empty] using hj
+  choice k _ := by simp [ambOne, Mem.empty, Mem.choiceOf]
   below b₁ b₂ j := by
     rintro (⟨_, _, _, _, _, h, -⟩ | ⟨c, hc, hp⟩ | ⟨_, _, _, h, -⟩)
     · simp [ambOne, Mem.empty] at h
@@ -501,16 +583,17 @@ theorem ambNullOne_none (b₁ b₂ j) : ¬ ambNullOne.AmbAt b₁ b₂ j := by
 
 example : AmbFresh ambNullOne ∧ AmbAdj ambNullOne :=
   ⟨⟨fun k hk j hj => by simpa [ambNullOne, Mem.empty] using hj,
-    fun _ _ _ h => (ambNullOne_none _ _ _ h).elim, fun _ _ _ _ _ _ h => (ambNullOne_none _ _ _ h).elim⟩,
+    fun _ _ _ h => (ambNullOne_none _ _ _ h).elim, fun _ _ _ _ _ _ h => (ambNullOne_none _ _ _ h).elim,
+    fun _ _ => by simp [ambNullOne, Mem.empty, Mem.choiceOf]⟩,
    fun _ _ _ h => (ambNullOne_none _ _ _ h).elim⟩
 
 /-- The same comparisons found equal do bind a placement, and are held. -/
 example : ({ Mem.empty with constraints := [⟨.amb 0 1 0, .addr 0, true⟩] } : Mem).AmbAt 0 1 0 :=
   .inr (.inl ⟨_, List.mem_singleton_self _, by simp [PlaceCon.AmbNull], .inl rfl⟩)
 
-/-- A live cell of 4 bytes at address `a`. -/
+/-- A live exposed cell of 4 bytes at address `a`. -/
 def cell4 (a : Nat) : Block :=
-  { size := 4, align := 1, contents := fun _ => .undef, alive := true, addr := some a, exposed := false,
+  { size := 4, align := 1, contents := fun _ => .undef, alive := true, addr := some a, exposed := true,
     born := 0, died := none, kind := .object true, owner := .envHeap, ty := .unknown, eff := fun _ => none,
     regLike := false }
 
@@ -528,34 +611,47 @@ example : AmbAdj ambAdjOne := by
   · simp only [ambAdjOne, ambOne, List.mem_singleton] at hc; subst hc
     rcases hp with ⟨-, hp | hp⟩ <;> simp at hp
     obtain ⟨rfl, rfl, -⟩ := hp
-    exact ⟨by decide, cell4 16, cell4 20, 16, by simp [ambAdjOne], by simp [ambAdjOne], rfl, rfl⟩
+    exact ⟨by decide, cell4 16, cell4 20, 16, by simp [ambAdjOne], by simp [ambAdjOne], rfl, rfl, rfl, by decide⟩
   · simp [ambAdjOne, ambOne, Mem.empty] at h
 
-/-- A live private cell of 4 bytes at address `a`, its byte 0 holding `x`. -/
+/-- The lower candidate's conjuncts of `Mem.AdjPair` bind: a pair whose
+lower candidate is empty, or not exposed, is none. -/
+def pairOf (lo hi : Block) : Mem :=
+  { ambOne 1 with blocks := fun b => if b = 0 then some lo else if b = 1 then some hi else none }
+
+example : ¬ (pairOf { cell4 16 with size := 0 } (cell4 16)).AdjPair 0 1 := by
+  rintro ⟨-, blk₁, -, -, h₁, -, -, -, -, hz⟩
+  simp [pairOf] at h₁; subst h₁; simp at hz
+
+example : ¬ (pairOf { cell4 16 with exposed := false } (cell4 20)).AdjPair 0 1 := by
+  rintro ⟨-, blk₁, -, -, h₁, -, -, -, he, -⟩
+  simp [pairOf] at h₁; subst h₁; simp at he
+
+/-- A live shared, exposed cell of 4 bytes at address `a`, its byte 0 holding `x`. -/
 def heldCell (a : Nat) (x : AByte) : Block :=
   { size := 4, align := 1, contents := fun i => if i = 0 then x else .undef, alive := true, addr := some a,
-    exposed := false, born := 0, died := none, kind := .object true, owner := .unit, ty := .unknown,
-    eff := fun _ => none, regLike := false }
+    exposed := true, shared := true, born := 0, died := none, kind := .object true, owner := .unit,
+    ty := .unknown, eff := fun _ => none, regLike := false }
 
-/-- **A sound memory holding an ambiguity**: block 0 at 16 holds a
-fragment of `.amb 0 1 0`, whose candidates 0 and 1 (at 20) are adjacent;
+/-- **A sound memory holding an ambiguity**: block 1 at 20 holds a
+fragment of `.amb 0 1 0`, whose candidates 0 (at 16) and 1 are adjacent;
 the identifier 0 is issued. -/
 def ambHeld : Mem :=
   { Mem.empty with
-    blocks := fun b => if b = 0 then some (heldCell 16 (.frag (.amb 0 1 0 .whole) 0))
-      else if b = 1 then some (heldCell 20 .undef) else none,
+    blocks := fun b => if b = 0 then some (heldCell 16 .undef)
+      else if b = 1 then some (heldCell 20 (.frag (.amb 0 1 0 .whole) 0)) else none,
     next := 2, ambNext := 1 }
 
-theorem ambHeld_at00 : ambHeld.AmbAt 0 1 0 := .inl ⟨0, _, 0, .whole, 0, rfl, rfl, rfl, by decide, rfl⟩
+theorem ambHeld_at00 : ambHeld.AmbAt 0 1 0 := .inl ⟨1, _, 0, .whole, 0, rfl, rfl, rfl, by decide, rfl⟩
 
 theorem ambHeld_at {b₁ b₂ j} (h : ambHeld.AmbAt b₁ b₂ j) : b₁ = 0 ∧ b₂ = 1 ∧ j = 0 := by
   rcases h with ⟨b, blk, i, s, k, hb, -, -, -, hc⟩ | ⟨c, hc, -⟩ | ⟨_, _, _, h, -⟩
   · simp only [ambHeld] at hb; split at hb
-    · cases hb; simp only [heldCell] at hc; split at hc
-      · cases hc; exact ⟨rfl, rfl, rfl⟩
-      · cases hc
+    · cases hb; simp only [heldCell] at hc; split at hc <;> cases hc
     · split at hb
-      · cases hb; simp only [heldCell] at hc; split at hc <;> cases hc
+      · cases hb; simp only [heldCell] at hc; split at hc
+        · cases hc; exact ⟨rfl, rfl, rfl⟩
+        · cases hc
       · cases hb
   · simp [ambHeld, Mem.empty] at hc
   · simp [ambHeld, Mem.empty] at h
@@ -592,32 +688,83 @@ theorem ambHeld_ok : MemOK ambHeld where
   cons c hc := by simp [ambHeld, Mem.empty] at hc
   exposed b blk hb he := by
     simp only [ambHeld] at hb; split at hb
-    · cases hb; cases he
+    · cases hb; rfl
     · split at hb
-      · cases hb; cases he
+      · cases hb; rfl
       · cases hb
-  words b blk i p hb hs := by
+  words b blk i p hb hs hi := by
     simp only [ambHeld] at hb; split at hb
-    · cases hb; cases hs
+    · cases hb; simp [heldCell] at hi
     · split at hb
-      · cases hb; cases hs
+      · cases hb; simp [heldCell] at hi
       · cases hb
-  frags b blk i p k hb _ hs := by
+  frags b blk i p k hb _ _ _ hc b₀ hpb := by
+    have key : ∀ b₀ : BlockId, b₀ = 0 ∨ b₀ = 1 →
+        ∃ blk₀, ambHeld.blocks b₀ = some blk₀ ∧ blk₀.shared = true ∧ blk₀.addr.isSome = true := by
+      rintro b₀ (rfl | rfl)
+      · exact ⟨_, rfl, rfl, rfl⟩
+      · exact ⟨_, rfl, rfl, rfl⟩
     simp only [ambHeld] at hb; split at hb
-    · cases hb; cases hs
+    · cases hb; simp only [heldCell] at hc; split at hc <;> cases hc
     · split at hb
-      · cases hb; cases hs
+      · cases hb; simp only [heldCell] at hc; split at hc
+        · cases hc
+          rcases hpb with ⟨_, _, h⟩ | ⟨_, _, _, _, h, hb'⟩
+          · cases h
+          · cases h; exact key _ hb'
+        · cases hc
       · cases hb
   ambFresh := by
-    refine ⟨fun k hk j hj => ?_, fun b₁ b₂ j ha => ?_, fun b₁ b₂ j b₁' b₂' j' ha ha' _ => ?_⟩
+    refine ⟨fun k hk j hj => ?_, fun b₁ b₂ j ha => ?_, fun b₁ b₂ j b₁' b₂' j' ha ha' _ => ?_, fun k _ => ?_⟩
     · simpa [ambHeld, Mem.empty] using hj
     · obtain ⟨-, -, rfl⟩ := ambHeld_at ha; decide
     · obtain ⟨rfl, rfl, -⟩ := ambHeld_at ha
       obtain ⟨rfl, rfl, -⟩ := ambHeld_at ha'
       exact ⟨rfl, rfl⟩
+    · simp [ambHeld, Mem.empty, Mem.choiceOf]
   ambAdj b₁ b₂ j ha := by
     obtain ⟨rfl, rfl, -⟩ := ambHeld_at ha
-    exact ⟨by decide, _, _, 16, rfl, rfl, rfl, rfl⟩
+    exact ⟨by decide, _, _, 16, rfl, rfl, rfl, rfl, rfl, by decide⟩
+  noEmptyExposed b blk hb _ _ _ := by
+    simp only [ambHeld] at hb; split at hb
+    · cases hb; decide
+    · split at hb
+      · cases hb; decide
+      · cases hb
+
+/-- **The lower candidate freed while the ambiguity is held**: after
+block 0 dies, block 1 still holds the fragment, and the dead lower
+candidate is still exposed and of some bytes (`MemOK.ambLowExposed`). -/
+def ambFreed : Mem := ambHeld.free 0 (heldCell 16 .undef)
+
+example : (∃ blk, ambFreed.blocks 0 = some blk ∧ blk.alive = false ∧ blk.exposed = true ∧ 0 < blk.size) := by
+  have h : MemOK ambFreed := ambHeld_ok.free rfl rfl
+  have ha : ambFreed.AmbAt 0 1 0 := .inl ⟨1, _, 0, .whole, 0, rfl, rfl, rfl, by decide, rfl⟩
+  exact ⟨_, rfl, rfl, h.ambLowExposed ha rfl⟩
+
+/-- **A commit for an issued identifier**: it makes the choice, a second
+commit keeps it, and the memory stays sound, so the next identifier has
+none (`MemOK.choice_fresh`, the step `Fr.commit` takes). -/
+def ambCommitted : Mem := ambHeld.commit (.amb 0 1 0 .whole) true
+
+example : ambCommitted.choiceOf 0 = some true ∧ (ambCommitted.commit (.amb 0 1 0 .whole) false).choiceOf 0 = some true :=
+  ⟨rfl, rfl⟩
+
+example : MemOK ambCommitted ∧ ambCommitted.choiceOf 1 = none := by
+  have h : MemOK ambCommitted := by
+    rw [ambCommitted, VCG.commit_eq]
+    refine ambHeld_ok.setChoice _ (ambHeld_ok.choice_fresh fun k => ?_)
+    by_cases hk : k = 0
+    · subst hk; exact .inr ⟨0, by decide, rfl⟩
+    · refine .inl ?_
+      simp [Mem.commit, Mem.choiceOf, ambHeld, Mem.empty, hk]
+  exact ⟨h, h.ambFresh.choice 1 (Nat.le_refl _)⟩
+
+/-- `Fr.commit`'s issuance premise is met by a heap view's cell. -/
+example {L : Linked} {m₀ M : Mem} {A S} {E : List VCG.HCell} {c : VCG.HCell}
+    (hF : VCG.Fr L m₀ A S M) (hE : VCG.HCells M E) (hc : c ∈ E) (s : Bool) :
+    VCG.Fr L (m₀.commit c.q s) A S (M.commit c.q s) :=
+  hF.commit c.q s fun _ _ _ _ hq => VCG.HCells.issued hF.base.ok hE hc hq
 
 /-! The ambiguity premises of the frame library on an ambiguous value:
 an entry's arguments (`Fr0.entry`'s `hv`) and a stored pointer

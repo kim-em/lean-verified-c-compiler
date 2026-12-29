@@ -819,7 +819,7 @@ theorem reach_vcg_assignHInt (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {x :
   refine reach_assignHStmt hIK ha hnk hI fun M₁ w bs hI₁ hwr he hI' => ?_
   rw [hwr.int] at he; rw [encode_int] at he; cases he
   rw [← storeMem_eq_setMem] at hI' ⊢
-  obtain ⟨m₀', hF', hm, hn, -⟩ := hF.heapInv hI₁
+  obtain ⟨m₀', hF', hm, hn, -⟩ := hF.heapInv hE hI₁
   exact h m₀' M₁ hF' hm hn hI₁ (hw ▸ hF'.store hl hlay v) hI'
 
 /-- The view holds only ambiguities the memory holds: it writes block
@@ -874,7 +874,7 @@ theorem reach_vcg_assignHPtr (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {x :
   refine reach_assignHStmt hIK ha hnk hI fun M₁ w bs hI₁ hwr he hI' => ?_
   obtain ⟨q, rfl, hq⟩ := hwr.ptr
   rw [encode_ptr] at he; cases he
-  obtain ⟨m₀', hF', hm, hn, -⟩ := hF.heapInv hI₁
+  obtain ⟨m₀', hF', hm, hn, -⟩ := hF.heapInv hE hI₁
   exact h m₀' M₁ q hF' hm hn hI₁ hq
     (hF'.storePtr hl hlay q (hF'.base.ok.ambJoin_ptr (leafRel_held hE hv hI₁ hq))) hI'
 
@@ -926,7 +926,7 @@ theorem reach_vcg_assignHHeapInt (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) 
     ⟨hl, ⟨pv, hloc, hlit⟩, hvol, hacc, by simpa [Chunk.size] using hs, hE, hf, .inl ⟨n, sg, v, rfl, rfl, hit, hv⟩⟩
   refine reach_assignHStmt hIK ha hKb hI fun M₁ w bs hI₁ hwr he hI' => ?_
   rw [hwr.int, encode_int] at he; cases he
-  obtain ⟨m₀', hF', hm, hn, -⟩ := hF.heapInv hI₁
+  obtain ⟨m₀', hF', hm, hn, -⟩ := hF.heapInv hE hI₁
   have hh₁ : HeapBlock M₁ b := by
     obtain ⟨blk, hb, hk⟩ := hh; exact ⟨blk, by rw [hI₁.blocks]; exact hb, hk⟩
   exact h m₀' M₁ hF' hm hn hI₁ (hF'.setMemAt (StoreOK.encode_int (encode_int n sg v)) (hF'.heap_notSlot hh₁) off)
@@ -945,7 +945,7 @@ theorem reach_vcg_retTo (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {e : Ast.
   refine reach_heap_test hIK (s' := fun M' => .ret (.int x) k A stk M') notAsm_ret hE hf hv only_retSome rfl
     (fun _ _ => only_retV) (fun _ => rfl) hI ?_
   intro M' hI' hI''
-  obtain ⟨m₀', hF', hm, hn, -⟩ := hF.heapInv hI'
+  obtain ⟨m₀', hF', hm, hn, -⟩ := hF.heapInv hE hI'
   exact h m₀' M' hF' hm hn hI' hI''
 
 end

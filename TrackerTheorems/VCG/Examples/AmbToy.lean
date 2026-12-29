@@ -450,7 +450,7 @@ theorem fix_cons (L : Linked) (u : Nat) : ConsBelow (fixM L u) (fixM L u).next :
 theorem fix_adj (L : Linked) (u : Nat) : EAdj (fixM L u) := by
   intro b₁ b₂ j h
   obtain ⟨rfl, rfl, -⟩ := fixM_eAmbAt h
-  refine ⟨by decide, blkLo, blkHi, 4096, ?_, ?_, rfl, rfl⟩
+  refine ⟨by decide, blkLo, blkHi, 4096, ?_, ?_, rfl, rfl, rfl, by decide⟩
   · rw [fixM_blocks]; rfl
   · rw [fixM_blocks]; rfl
 

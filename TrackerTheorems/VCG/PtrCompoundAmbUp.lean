@@ -695,8 +695,11 @@ theorem reach_vcg_ptrCompoundAmbUp (hIK : IKeep I K) (hF : FrB heap L m₀ A S M
     Reach (openLTS L E) I W Q
       (.stmt (.expr (.mk (.ptrCompoundAssign (.mk (.var (.local x)) t .lvalue l) rhs sz false) ty cat loc)) k A stk
         M, log) :=
-  reach_ptrCompoundAmbUpStmt hIK (hF.pcu hl hlay hv hlo hvt hy hj hb hal hob hk0 hks) (hF.notK hK hl) hI
-    fun hI' => h _ ((hF.commit (.amb b₁ b₂ j ps) true).storePtr hl hlay _) (by simpa [commit_next] using hK)
+  have ha := hF.pcu hl hlay hv hlo hvt hy hj hb hal hob hk0 hks
+  reach_ptrCompoundAmbUpStmt hIK ha (hF.notK hK hl) hI
+    fun hI' => h _ ((hF.commit (.amb b₁ b₂ j ps) true
+        fun _ _ _ _ he => hF.base.ok.ambFresh.below _ _ _ (ptrCellAt_held ha.cell _ _ _ _ he)).storePtr hl hlay _)
+      (by simpa [commit_next] using hK)
       (by rw [setMem_choiceOf]; exact PtrTo.choiceOf_commit_self hj) hI'
 
 
@@ -756,7 +759,8 @@ theorem reach_vcg_nullForIncPtrCompoundAmbUp (hIK : IKeep I K) (hF : FrB heap L 
   have ha := hF₁.pcu (l := lp) hlp hlayp hvp hlop hvtp (hy _ hF₁ (keptOut_storeMem _ _ _ _)) hj₁ hb₁ hal hob hk0 hks
   exact reach_nullForIncPtrCompoundAmbUp hIK
     ⟨⟨.local s.x, t, l, rfl, hok.loc, hlo.1, hok.vol, hlo.2, hkl⟩, hva.2, kc, sg', w, hct, hkd, har⟩ ha hnk
-    (hF₁.notK hK hlp) hI (h _ ((hF₁.commit (.amb b₁ b₂ j ps) true).storePtr hlp hlayp _)
+    (hF₁.notK hK hlp) hI (h _ ((hF₁.commit (.amb b₁ b₂ j ps) true
+        fun _ _ _ _ he => hF₁.base.ok.ambFresh.below _ _ _ (ptrCellAt_held ha.cell _ _ _ _ he)).storePtr hlp hlayp _)
       (by simpa [commit_next] using hK)
       (by rw [setMem_choiceOf]; exact PtrTo.choiceOf_commit_self hj₁))
 
