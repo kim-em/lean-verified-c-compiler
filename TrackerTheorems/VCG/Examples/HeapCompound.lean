@@ -234,6 +234,42 @@ example (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {l : SrcPos} {sp sq : Slo
     Reach (openLTS L E') I W Q (.stmt (.expr (orAsg l)) k A stk M, log) :=
   orStore hIK hF hlp hlq hspq hlo hacc hp hq hne hch hA₁ h₁ hA₂ h₂ (.inl hh) hs hKb hK hz hI h
 
+/-- **The raw choices kept, consumed** (`reach_vcg_compoundHDest`): the
+store of `orStore`, its continuation given every raw entry (`some v`) of
+the entry memory's choice table still recorded in the written memory
+(the raw conjunct of the rule's choice export; `setMem` keeps the
+table). -/
+example (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {l : SrcPos} {sp sq : Slot}
+    (hlp : look S "p" = some sp) (hlq : look S "q" = some sq) (hspq : sp.b ≠ sq.b) (hlo : LayOK L A tP .ptr)
+    (hacc : accessOf L.target (L.enums A.unit) tI = some (.int 4 true, 4)) {b₁ b₂ : BlockId} {i : Nat}
+    (hp : ptrCellAt M sp.b 0 8 = some (.blk b₁ 0 .whole)) (hq : ptrCellAt M sq.b 0 8 = some (.amb b₁ b₂ i .whole))
+    (hne : b₁ ≠ b₂) (hch : M.choiceOf i = none) {len₁ len₂ : Nat} {f₁ f₂ : Nat → Int}
+    (hA₁ : IntsAt M b₁ 0 4 true len₁ f₁) (h₁ : 0 < len₁) (hA₂ : IntsAt M b₂ 0 4 true len₂ f₂) (h₂ : 1 < len₂)
+    (hd : HeapDest m₀ M b₂) (hs : SlotAt M b₂ 4 4 4) (hKb : ¬ K b₂) (hK : ∀ b, K b → b < m₀.next) {z : Int}
+    (hz : intArith .bitOr true 32 (convInt L.target .int (f₂ 1)) (f₁ 0) = some z)
+    (hI : I (.stmt (.expr (orAsg l)) k A stk M, log))
+    (h : ∀ M₁ : Mem, (∀ j v, m₀.ambChoice j = some v →
+        (VerifiedCC.Logic.setMem M₁ b₂ 4 (cpdLBytes 4 (convInt L.target .int z))).ambChoice j = some v) →
+      I (.stmt .null k A stk (VerifiedCC.Logic.setMem M₁ b₂ 4 (cpdLBytes 4 (convInt L.target .int z))), log) →
+      Reach (openLTS L E') I W Q
+        (.stmt .null k A stk (VerifiedCC.Logic.setMem M₁ b₂ 4 (cpdLBytes 4 (convInt L.target .int z))), log)) :
+    Reach (openLTS L E') I W Q (.stmt (.expr (orAsg l)) k A stk M, log) := by
+  obtain ⟨blk₂, hb₂, hok, hw⟩ := hs
+  have ha₂ : M.aliveB b₂ = true := by simp only [Mem.aliveB, hb₂]; exact hok.2.1
+  have hs₂ : 0 < M.blockSize b₂ := by simp only [Mem.blockSize, hb₂]; have := hok.2.2.2.1; omega
+  obtain ⟨hE, hqv, hv⟩ := storeView (l := l) hF hlp hlq hspq hlo hacc hp hq hne hch hA₁ h₁ ha₂ hs₂
+  have hx : cellValAt M b₂ 4 4 true 4 = some (f₂ 1) := by simpa using hA₂.val 1 h₂
+  refine reach_vcg_compoundHDest hIK hF hE (hfrag_lidx "q" 1 l) (hloc_q1 hqv hb₂ hok) rfl
+    (by simp [volFree, namedObj, ptrObj]) rfl rfl hacc ⟨blk₂, hb₂, hok, hw⟩ hx hd (hfrag_idx "p" 0 l) hv
+    ⟨rfl, rfl⟩ ⟨.int, true, 32, rfl, rfl, hz⟩ hKb hK hI
+    fun m₀' M₁ _ _ _ _ hq' _ _ _ _ hI' => h M₁ ?_ hI'
+  obtain ⟨f, hM, -, hmono⟩ := hq'
+  have e : ∀ m : Mem, ∀ bs, (VerifiedCC.Logic.setMem m b₂ 4 bs).ambChoice = m.ambChoice := fun m bs => by
+    unfold VerifiedCC.Logic.setMem; split <;> rfl
+  intro j v hj
+  rw [e, hM]
+  exact hmono j v hj
+
 end
 
 end VerifiedCC.Logic.VCG.Examples.HeapCompoundEx

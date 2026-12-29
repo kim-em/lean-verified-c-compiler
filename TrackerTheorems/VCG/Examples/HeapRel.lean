@@ -183,6 +183,52 @@ theorem whileDeadLow (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {l : SrcPos}
     (fun m₀' M' hF' _ _ _ hb _ _ _ _ hI' => h m₀' M' hF' hb hI')
     (fun _ _ _ _ _ _ _ _ _ _ h0 _ => absurd h0 (by simp [rx, cmpNum, hs₂]))
 
+/-- **The raw choices kept, consumed** (`reach_vcg_iteRelTo`, through
+`reach_vcg_iteRelH`): the test of `iteEnters`, its branch given every
+raw entry (`some v`) of the entry memory's choice table still recorded
+in the branch memory, the class `i` committed by the comparison or not
+(the raw conjunct of the rule's choice export). -/
+example (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {l : SrcPos} {sp sq st : Slot}
+    (hlq : look S "q" = some sq) (hlt : look S "t" = some st)
+    (hspq : sp.b ≠ sq.b) (htp : sp.b ≠ st.b) (htq : sq.b ≠ st.b) (hlo : LayOK L A tP .ptr)
+    {b₁ b₂ : BlockId} {i : Nat}
+    (hp : ptrCellAt M sp.b 0 8 = some (.blk b₁ 0 .whole)) (hq : ptrCellAt M sq.b 0 8 = some (.amb b₁ b₂ i .whole))
+    (ht : ptrCellAt M st.b 0 8 = some (.blk b₂ (M.blockSize b₂) .whole))
+    (hne : b₁ ≠ b₂) (hch : M.choiceOf i = none) (ha₁ : M.aliveB b₁ = true) (hs₁ : 0 < M.blockSize b₁)
+    (hlv : M.isLiveObject b₂) (hs₂ : 0 < M.blockSize b₂) {tb eb : Stmt}
+    (hI : I (.stmt (.ite (lt l) tb eb) k A stk M, log))
+    (h : ∀ M', (∀ j v, m₀.ambChoice j = some v → M'.ambChoice j = some v) →
+      I (.stmt tb k A stk M', log) → Reach (openLTS L E') I W Q (.stmt tb k A stk M', log)) :
+    Reach (openLTS L E') I W Q (.stmt (.ite (lt l) tb eb) k A stk M, log) := by
+  obtain ⟨hE, hv⟩ := entersView (l := l) hF hlq hlt hspq htp htq hlo hp hq ht hne hch ha₁ hs₁ hlv hs₂
+  exact reach_vcg_iteRelTo hIK hF hE hsame (.inl rfl) (.conv (.inl rfl) .var) (.conv (.inl rfl) .var) hv hI
+    fun _ M' _ _ _ _ _ hq' _ _ hI' => by
+      obtain ⟨f, hM, -, hmono⟩ := hq'
+      simpa using h M' (fun j v hj => by rw [hM]; exact hmono j v hj) (by simpa using hI')
+
+/-- **The raw choices kept, consumed, in a loop** (`reach_vcg_whileRelTo`,
+through `reach_vcg_whileRelH`): the test of `whileEnters`, the body
+given the entry memory's raw choices still recorded, as above. -/
+example (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {l : SrcPos} {sp sq st : Slot}
+    (hlq : look S "q" = some sq) (hlt : look S "t" = some st)
+    (hspq : sp.b ≠ sq.b) (htp : sp.b ≠ st.b) (htq : sq.b ≠ st.b) (hlo : LayOK L A tP .ptr)
+    {b₁ b₂ : BlockId} {i : Nat}
+    (hp : ptrCellAt M sp.b 0 8 = some (.blk b₁ 0 .whole)) (hq : ptrCellAt M sq.b 0 8 = some (.amb b₁ b₂ i .whole))
+    (ht : ptrCellAt M st.b 0 8 = some (.blk b₂ (M.blockSize b₂) .whole))
+    (hne : b₁ ≠ b₂) (hch : M.choiceOf i = none) (ha₁ : M.aliveB b₁ = true) (hs₁ : 0 < M.blockSize b₁)
+    (hlv : M.isLiveObject b₂) (hs₂ : 0 < M.blockSize b₂) {body : Stmt}
+    (hI : I (.stmt (.while (lt l) body) k A stk M, log))
+    (h : ∀ M', (∀ j v, m₀.ambChoice j = some v → M'.ambChoice j = some v) →
+      I (.stmt body (.loopWhile (lt l) body k) A stk M', log) →
+      Reach (openLTS L E') I W Q (.stmt body (.loopWhile (lt l) body k) A stk M', log)) :
+    Reach (openLTS L E') I W Q (.stmt (.while (lt l) body) k A stk M, log) := by
+  obtain ⟨hE, hv⟩ := entersView (l := l) hF hlq hlt hspq htp htq hlo hp hq ht hne hch ha₁ hs₁ hlv hs₂
+  refine reach_vcg_whileRelTo hIK hF hE hsame (.inl rfl) (.conv (.inl rfl) .var) (.conv (.inl rfl) .var) hv hI
+    (fun _ M' _ _ _ _ _ hq' _ _ _ hI' => ?_)
+    (fun _ _ _ _ _ _ _ _ _ _ h0 _ => absurd h0 (by decide))
+  obtain ⟨f, hM, -, hmono⟩ := hq'
+  exact h M' (fun j v hj => by rw [hM]; exact hmono j v hj) hI'
+
 end
 
 end VerifiedCC.Logic.VCG.Examples.HeapRelEx

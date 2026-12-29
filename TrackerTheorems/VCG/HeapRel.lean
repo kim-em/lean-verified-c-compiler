@@ -598,12 +598,14 @@ theorem PRelH.of_condVal {E : List HCell} (hok : MemOK M) (hE : HCells M E) (hR 
 with `a` and `b` pointers of the fragment that may read through the heap
 pointer cells `E` (`PRelH`): the frame, the memory's frame and the cells
 carried to the branch the comparison of the view's offsets picks, as
-`reach_vcg_iteTo`. -/
+`reach_vcg_iteTo`; the memory's choices `f`, the entry memory's too,
+keep every raw entry (`some v`) of `m₀`'s table. -/
 theorem reach_vcg_iteRelH (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {t f : Stmt} {E : List HCell}
     (hP : PRelH ⟨L, A⟩ M E o a b pa pb bk o₁ o₂ s₁ s₂)
     (hI : I (.stmt (.ite (.mk (.cmp o .pointer a b fe) ty cat loc) t f) k A stk M, log))
     (h : ∀ m₀' M', FrB heap L m₀' A S M' → HeapFrame m₀ m₀' [] → m₀'.next = m₀.next → HeapFrame M M' [] →
-      M'.blocks = M.blocks → (∃ f, M' = { M with ambChoice := f } ∧ m₀' = { m₀ with ambChoice := f }) →
+      M'.blocks = M.blocks → (∃ f, M' = { M with ambChoice := f } ∧ m₀' = { m₀ with ambChoice := f } ∧
+        ∀ i v, m₀.ambChoice i = some v → f i = some v) →
       ChoicesFromL M M' E → HCells M' E →
       I (.stmt (if rx o o₁ o₂ ≠ 0 then t else f) k A stk M', log) →
       Reach (openLTS L E') I W Q (.stmt (if rx o o₁ o₂ ≠ 0 then t else f) k A stk M', log)) :
@@ -611,7 +613,13 @@ theorem reach_vcg_iteRelH (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {t f : 
   refine reach_heap_testR hIK hP (s' := fun M' => .stmt (if rx o o₁ o₂ ≠ 0 then t else f) k A stk M') notAsm_ite
     ⟨.iteS, by intro l s hs; cases hs <;> simp_all⟩ rfl (fun _ _ => only_iteV) (fun _ => rfl) hI ?_
   intro M' hI' hI''
-  obtain ⟨m₀', hF', hm, hn, hq⟩ := hF.heapInv hI'
+  obtain ⟨m₀', hF', hm, hn, f, hM, h₀⟩ := hF.heapInv hI'
+  -- The raw choices kept: `HInv.mono` from `M`, whose table is the entry memory's (`FrB.choice`).
+  have hq : ∃ f, M' = { M with ambChoice := f } ∧ m₀' = { m₀ with ambChoice := f } ∧
+      ∀ i v, m₀.ambChoice i = some v → f i = some v :=
+    ⟨f, hM, h₀, fun i v hv => by
+      have h' := hI'.mono i v (by rw [hF.choice.1]; exact hv)
+      rw [hM] at h'; exact h'⟩
   exact h m₀' M' hF' hm hn hI'.frame hI'.blocks hq hI'.choices (hI'.cells hP.cells) hI''
 
 /-- **A `while` loop's relational pointer test** (longprune's
@@ -620,12 +628,14 @@ theorem reach_vcg_whileRelH (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {body
     (hP : PRelH ⟨L, A⟩ M E o a b pa pb bk o₁ o₂ s₁ s₂)
     (hI : I (.stmt (.while (.mk (.cmp o .pointer a b fe) ty cat loc) body) k A stk M, log))
     (ht : ∀ m₀' M', FrB heap L m₀' A S M' → HeapFrame m₀ m₀' [] → m₀'.next = m₀.next → HeapFrame M M' [] →
-      M'.blocks = M.blocks → (∃ f, M' = { M with ambChoice := f } ∧ m₀' = { m₀ with ambChoice := f }) →
+      M'.blocks = M.blocks → (∃ f, M' = { M with ambChoice := f } ∧ m₀' = { m₀ with ambChoice := f } ∧
+        ∀ i v, m₀.ambChoice i = some v → f i = some v) →
       ChoicesFromL M M' E → HCells M' E → rx o o₁ o₂ ≠ 0 →
       I (.stmt body (.loopWhile (.mk (.cmp o .pointer a b fe) ty cat loc) body k) A stk M', log) →
       Reach (openLTS L E') I W Q (.stmt body (.loopWhile (.mk (.cmp o .pointer a b fe) ty cat loc) body k) A stk M', log))
     (hf' : ∀ m₀' M', FrB heap L m₀' A S M' → HeapFrame m₀ m₀' [] → m₀'.next = m₀.next → HeapFrame M M' [] →
-      M'.blocks = M.blocks → (∃ f, M' = { M with ambChoice := f } ∧ m₀' = { m₀ with ambChoice := f }) →
+      M'.blocks = M.blocks → (∃ f, M' = { M with ambChoice := f } ∧ m₀' = { m₀ with ambChoice := f } ∧
+        ∀ i v, m₀.ambChoice i = some v → f i = some v) →
       ChoicesFromL M M' E → HCells M' E → rx o o₁ o₂ = 0 →
       I (.stmt .null k A stk M', log) → Reach (openLTS L E') I W Q (.stmt .null k A stk M', log)) :
     Reach (openLTS L E') I W Q (.stmt (.while (.mk (.cmp o .pointer a b fe) ty cat loc) body) k A stk M, log) := by
@@ -634,7 +644,13 @@ theorem reach_vcg_whileRelH (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {body
       else .stmt .null k A stk M')
     notAsm_whileCond only_whileS rfl (fun _ _ => only_whileV) (fun _ => by split <;> rfl) hI ?_
   intro M' hI' hI''
-  obtain ⟨m₀', hF', hm, hn, hq⟩ := hF.heapInv hI'
+  obtain ⟨m₀', hF', hm, hn, f, hM, h₀⟩ := hF.heapInv hI'
+  -- The raw choices kept: `HInv.mono` from `M`, whose table is the entry memory's (`FrB.choice`).
+  have hq : ∃ f, M' = { M with ambChoice := f } ∧ m₀' = { m₀ with ambChoice := f } ∧
+      ∀ i v, m₀.ambChoice i = some v → f i = some v :=
+    ⟨f, hM, h₀, fun i v hv => by
+      have h' := hI'.mono i v (by rw [hF.choice.1]; exact hv)
+      rw [hM] at h'; exact h'⟩
   by_cases hx : rx o o₁ o₂ = 0
   · simp only [hx, ne_eq, not_true_eq_false, ↓reduceIte] at hI'' ⊢
     exact hf' m₀' M' hF' hm hn hI'.frame hI'.blocks hq hI'.choices (hI'.cells hP.cells) hx hI''
@@ -648,7 +664,8 @@ theorem reach_vcg_iteRelTo (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {t f :
     (hb : HFrag b) {x : Int} (hv : condVal ⟨L, A⟩ (hview M E) (.mk (.cmp o .pointer a b fe) ty cat loc) = some x)
     (hI : I (.stmt (.ite (.mk (.cmp o .pointer a b fe) ty cat loc) t f) k A stk M, log))
     (h : ∀ m₀' M', FrB heap L m₀' A S M' → HeapFrame m₀ m₀' [] → m₀'.next = m₀.next → HeapFrame M M' [] →
-      M'.blocks = M.blocks → (∃ f, M' = { M with ambChoice := f } ∧ m₀' = { m₀ with ambChoice := f }) →
+      M'.blocks = M.blocks → (∃ f, M' = { M with ambChoice := f } ∧ m₀' = { m₀ with ambChoice := f } ∧
+        ∀ i v, m₀.ambChoice i = some v → f i = some v) →
       ChoicesFromL M M' E → HCells M' E →
       I (.stmt (if x ≠ 0 then t else f) k A stk M', log) →
       Reach (openLTS L E') I W Q (.stmt (if x ≠ 0 then t else f) k A stk M', log)) :
@@ -663,12 +680,14 @@ theorem reach_vcg_whileRelTo (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {bod
     (hb : HFrag b) {x : Int} (hv : condVal ⟨L, A⟩ (hview M E) (.mk (.cmp o .pointer a b fe) ty cat loc) = some x)
     (hI : I (.stmt (.while (.mk (.cmp o .pointer a b fe) ty cat loc) body) k A stk M, log))
     (ht : ∀ m₀' M', FrB heap L m₀' A S M' → HeapFrame m₀ m₀' [] → m₀'.next = m₀.next → HeapFrame M M' [] →
-      M'.blocks = M.blocks → (∃ f, M' = { M with ambChoice := f } ∧ m₀' = { m₀ with ambChoice := f }) →
+      M'.blocks = M.blocks → (∃ f, M' = { M with ambChoice := f } ∧ m₀' = { m₀ with ambChoice := f } ∧
+        ∀ i v, m₀.ambChoice i = some v → f i = some v) →
       ChoicesFromL M M' E → HCells M' E → x ≠ 0 →
       I (.stmt body (.loopWhile (.mk (.cmp o .pointer a b fe) ty cat loc) body k) A stk M', log) →
       Reach (openLTS L E') I W Q (.stmt body (.loopWhile (.mk (.cmp o .pointer a b fe) ty cat loc) body k) A stk M', log))
     (hf' : ∀ m₀' M', FrB heap L m₀' A S M' → HeapFrame m₀ m₀' [] → m₀'.next = m₀.next → HeapFrame M M' [] →
-      M'.blocks = M.blocks → (∃ f, M' = { M with ambChoice := f } ∧ m₀' = { m₀ with ambChoice := f }) →
+      M'.blocks = M.blocks → (∃ f, M' = { M with ambChoice := f } ∧ m₀' = { m₀ with ambChoice := f } ∧
+        ∀ i v, m₀.ambChoice i = some v → f i = some v) →
       ChoicesFromL M M' E → HCells M' E → x = 0 →
       I (.stmt .null k A stk M', log) → Reach (openLTS L E') I W Q (.stmt .null k A stk M', log)) :
     Reach (openLTS L E') I W Q (.stmt (.while (.mk (.cmp o .pointer a b fe) ty cat loc) body) k A stk M, log) := by

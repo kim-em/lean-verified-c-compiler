@@ -1025,7 +1025,8 @@ the view locates `lhs` (of a type `intTy` admits) at offset `off` of
 `b`, an integer slot of `M` holding `x`, and evaluates `rhs` to the integer `y`; `b` is a `HeapDest`.
 `M₁` is the memory just before the byte write, a real memory of the run
 (`HInv`; not the choice made), equal to `M` but for its choices, as the
-entry memory `m₀'` is to `m₀`; the continuation runs at the memory after
+entry memory `m₀'` is to `m₀`, the same choices `f` keeping every raw
+entry (`some v`) of `m₀`'s table; the continuation runs at the memory after
 the write, with the frame written on both sides, the protected blocks'
 bound, the destination kept, and the cells in the written memory when
 `b` holds none of them. -/
@@ -1043,7 +1044,8 @@ theorem reach_vcg_compoundHDest (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {
     (hKb : ¬ K b) (hK : ∀ b, K b → b < m₀.next)
     (hI : I (.stmt (.expr (.mk (.compoundAssign o k lhs rhs ct tc fc fe) ty cat loc)) kc A stk M, log))
     (h : ∀ m₀' M₁, FrB heap L m₀' A S M₁ → HeapFrame m₀ m₀' [] → m₀'.next = m₀.next → HInv M E M₁ →
-      (∃ f, M₁ = { M with ambChoice := f } ∧ m₀' = { m₀ with ambChoice := f }) →
+      (∃ f, M₁ = { M with ambChoice := f } ∧ m₀' = { m₀ with ambChoice := f } ∧
+        ∀ i v, m₀.ambChoice i = some v → f i = some v) →
       FrB heap L (setMem m₀' b off (cpdLBytes n (convInt L.target kl z))) A S
         (setMem M₁ b off (cpdLBytes n (convInt L.target kl z))) →
       (∀ b', K b' → b' < (setMem m₀' b off (cpdLBytes n (convInt L.target kl z))).next) →
@@ -1057,7 +1059,13 @@ theorem reach_vcg_compoundHDest (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {
   have ha : CpdH ⟨L, A⟩ M E lhs rhs o k ct tc fc b off n sg al x y z kl :=
     ⟨hl, ⟨pv, hloc, hlit⟩, hvol, hit, hkd, hacc, hs, hx, hE, hf, hv, hcv, har⟩
   refine reach_compoundHStmt hIK ha hKb hI fun M₁ hI₁ hI' => ?_
-  obtain ⟨m₀', hF', hm, hn, hq⟩ := hF.heapInv hI₁
+  obtain ⟨m₀', hF', hm, hn, f, hM, h₀⟩ := hF.heapInv hI₁
+  -- The raw choices kept: `HInv.mono` from `M`, whose table is the entry memory's (`FrB.choice`).
+  have hq : ∃ f, M₁ = { M with ambChoice := f } ∧ m₀' = { m₀ with ambChoice := f } ∧
+      ∀ i v, m₀.ambChoice i = some v → f i = some v :=
+    ⟨f, hM, h₀, fun i v hv => by
+      have h' := hI₁.mono i v (by rw [hF.choice.1]; exact hv)
+      rw [hM] at h'; exact h'⟩
   have hd₁ : HeapDest m₀' M₁ b := hd.heapInv hI₁ hn
   exact h m₀' M₁ hF' hm hn hI₁ hq (hF'.setMemDest hd₁ _ off) (by simpa [hn] using hK) (hd₁.setMem b off _)
     (fun hne => (hI₁.cells hE).setMem hne) hI'

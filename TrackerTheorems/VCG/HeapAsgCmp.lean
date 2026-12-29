@@ -69,16 +69,21 @@ theorem setMem_ambRep' (m : Mem) (b : BlockId) (off : Nat) (bs : List AByte) :
     (VerifiedCC.Logic.setMem m b off bs).ambRep = m.ambRep := by
   rw [setMem_eq]
 
+theorem setMem_ambChoice' (m : Mem) (b : BlockId) (off : Nat) (bs : List AByte) :
+    (VerifiedCC.Logic.setMem m b off bs).ambChoice = m.ambChoice := by
+  rw [setMem_eq]
+
 /-- **One byte write applied to both memories keeps `HInv`**, relative
 to the written entry memory. -/
 theorem HInv.setMem (hI : HInv m₀ E m) :
     HInv (VerifiedCC.Logic.setMem m₀ b off bs) E (VerifiedCC.Logic.setMem m b off bs) := by
-  obtain ⟨⟨f, rfl⟩, hF, hc⟩ := hI
+  obtain ⟨⟨f, rfl⟩, hF, hc, hmo⟩ := hI
   have he := setMem_withChoice m₀ f b off bs
   refine ⟨⟨f, he⟩, ⟨fun _ _ => by rw [he], fun _ => by rw [he]; rfl, fun _ => by rw [he]; rfl,
-    by rw [setMem_ambRep', setMem_ambRep'], fun i => ?_⟩, fun j => ?_⟩
+    by rw [setMem_ambRep', setMem_ambRep'], fun i => ?_⟩, fun j => ?_, fun i v hv => ?_⟩
   · rw [setMem_choiceOf', setMem_choiceOf']; exact hF.choice i
   · rw [setMem_choiceOf', setMem_choiceOf', setMem_ambRep']; exact hc j
+  · rw [setMem_ambChoice'] at hv ⊢; exact hmo i v hv
 
 /-- **A memory with `HInv` relative to the written entry memory factors**
 as the write applied to a memory with `HInv` relative to the entry
@@ -86,14 +91,16 @@ memory, with the same choices (not a memory the run need have passed
 through: a choice made after the write is already in it). -/
 theorem HInv.of_setMem {m' : Mem} (hI : HInv (VerifiedCC.Logic.setMem m₀ b off bs) E m') :
     ∃ m₁, HInv m₀ E m₁ ∧ m' = VerifiedCC.Logic.setMem m₁ b off bs := by
-  obtain ⟨⟨f, rfl⟩, hF, hc⟩ := hI
+  obtain ⟨⟨f, rfl⟩, hF, hc, hmo⟩ := hI
   have he := setMem_withChoice m₀ f b off bs
   refine ⟨{ m₀ with ambChoice := f }, ⟨⟨f, rfl⟩, ⟨fun _ _ => rfl, fun _ => rfl, fun _ => rfl, rfl, fun i => ?_⟩,
-    fun j => ?_⟩, he.symm⟩
+    fun j => ?_, fun i v hv => ?_⟩, he.symm⟩
   · have := hF.choice i
     rw [setMem_choiceOf', ← he, setMem_choiceOf'] at this; exact this
   · have := hc j
     rw [setMem_choiceOf', ← he, setMem_choiceOf', setMem_ambRep'] at this; exact this
+  · have := hmo i v (by rw [setMem_ambChoice']; exact hv)
+    rw [← he, setMem_ambChoice'] at this; exact this
 
 end
 
@@ -723,7 +730,8 @@ view value `y`, its reads avoid `b` in the view (`LoadsAvoid`), its
 subexpressions' view values agree across the write (`ValsAgree`), and
 `b` holds none of `E`'s cells. `M₁` is `M`'s bytes with the exit
 choices (`HInv` relative to `M`; not the choice made), as the entry
-memory `m₀'` is to `m₀`; the branch the comparison of `v` with `y`
+memory `m₀'` is to `m₀`, the same choices `f` keeping every raw entry
+(`some v`) of `m₀`'s table; the branch the comparison of `v` with `y`
 picks runs at the branch memory `setMem M₁ b off …`, with the frame written on both
 sides, the protected blocks' bound, the destination kept and the cells
 in the written memory. -/
@@ -743,7 +751,8 @@ theorem reach_vcg_iteAsgHDest (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {lh
     (hI : I (.stmt (.ite (.mk (.cmp o kcm (.mk (.assign lhs rhs) tyA catA locA) R fe') ty cat loc) tS eS) k A stk M,
       log))
     (h : ∀ m₀' M₁, FrB heap L m₀' A S M₁ → HeapFrame m₀ m₀' [] → m₀'.next = m₀.next → HInv M E M₁ →
-      (∃ f, M₁ = { M with ambChoice := f } ∧ m₀' = { m₀ with ambChoice := f }) →
+      (∃ f, M₁ = { M with ambChoice := f } ∧ m₀' = { m₀ with ambChoice := f } ∧
+        ∀ i v, m₀.ambChoice i = some v → f i = some v) →
       FrB heap L (setMem m₀' b off ((bytesOfInt n v).map AByte.int)) A S
         (setMem M₁ b off ((bytesOfInt n v).map AByte.int)) →
       (∀ b', K b' → b' < (setMem m₀' b off ((bytesOfInt n v).map AByte.int)).next) →
@@ -766,7 +775,13 @@ theorem reach_vcg_iteAsgHDest (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {lh
     { asg := ha, enc := encode_int n sg v, kc := hkc, rf := hR, rv := hy, agR := hag, avR := hav, ne := hne }
   refine reach_iteAsgH (S := J) hIK hJ hKb hI fun m hm hI' => ?_
   obtain ⟨M₁, hI₁, rfl⟩ := HInv.of_setMem hm
-  obtain ⟨m₀', hF', hfr, hn, hq⟩ := hF.heapInv hI₁
+  obtain ⟨m₀', hF', hfr, hn, f, hM, h₀⟩ := hF.heapInv hI₁
+  -- The raw choices kept: `HInv.mono` from `M`, whose table is the entry memory's (`FrB.choice`).
+  have hq : ∃ f, M₁ = { M with ambChoice := f } ∧ m₀' = { m₀ with ambChoice := f } ∧
+      ∀ i v, m₀.ambChoice i = some v → f i = some v :=
+    ⟨f, hM, h₀, fun i v hv => by
+      have h' := hI₁.mono i v (by rw [hF.choice.1]; exact hv)
+      rw [hM] at h'; exact h'⟩
   have hd₁ : HeapDest m₀' M₁ b := hd.heapInv hI₁ hn
   exact h m₀' M₁ hF' hfr hn hI₁ hq (hF'.setMemDest hd₁ _ off) (by simpa [hn] using hK) (hd₁.setMem b off _)
     ((hI₁.cells hE).setMem hne) hI'
