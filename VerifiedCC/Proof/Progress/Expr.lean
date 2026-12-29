@@ -905,12 +905,39 @@ theorem plug_isBfD {e r r' e' : RExpr} (h : Plug e r r' e') (hr : IsBfD r' → I
   | seqd => exact fun h => (not_bfd_seqd h).elim
   | pend _ ih => exact ih hr
 
+theorem isBfD_op_src {n : ExprNode} {ty ty' : QualType} {ks : List RExpr} {c l} (h : IsBfD (.op n ty ks)) :
+    IsBfD (.src (.mk n ty' c l)) := by
+  cases n <;> simp_all [IsBfD]
+
+theorem isBfD_op_op {n : ExprNode} {ty ty' : QualType} {ks ks' : List RExpr} (h : IsBfD (.op n ty ks)) :
+    IsBfD (.op n ty' ks') := by
+  cases n <;> simp_all [IsBfD]
+
+/-- A step's reduct is a bit-field designator only if its redex is one
+(`Red.unfold` of a designator, `Red.pendLift` through one, `Red.pendFire`
+of a pending store that encloses one, `.pend st e → e`, which exposes
+it): no rule makes one of another node. -/
+theorem red_isBfD {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') : IsBfD r' → IsBfD r := by
+  intro h'
+  cases h <;> first
+    | exact h'
+    | exact isBfD_op_src h'
+    | exact isBfD_op_op h'
+    | (simp_all [IsBfD]; done)
+    | (split at h' <;> simp_all [IsBfD]; done)
+
 theorem plugRet_isBfD {e r r' e' : RExpr} (h : PlugRet e r r' e') (hr : IsBfD r' → IsBfD r) : IsBfD e' → IsBfD e := by
   induction h with
   | here => exact hr
   | @kid n => intro h; cases n <;> simp_all [IsBfD]
   | seqd => exact fun h => (not_bfd_seqd h).elim
   | pend _ ih => exact ih hr
+
+theorem plugRed_isBfD {e r r' e' : RExpr} (h : PlugRed e r r' e') (hr : IsBfD r' → IsBfD r) : IsBfD e' → IsBfD e := by
+  unfold PlugRed at h
+  split at h
+  · exact plugRet_isBfD h hr
+  · exact plug_isBfD h hr
 
 theorem plugRet_isLv {e r r' e' : RExpr} (h : PlugRet e r r' e') (he : IsLv e) (hr : IsLv r → IsLv r') :
     IsLv e' := by

@@ -42,7 +42,7 @@ theorem done_switch {am : Bool} {vo : Bool} (hS : SettingAt ⟨fl, vo, false, am
     (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt fl (exprMatchAt fl us) ps us E i (.expr e (.switchCond body) k a stk m, log) l t' := by
   have hcu := done_cuD hS hx hinv hmr
-  obtain ⟨-, hact, P₀, B₀, -, -, -, -, hgc, -⟩ := hinv.sinv
+  obtain ⟨-, hact, P₀, B₀, -, -, -, -, -, hgc, -⟩ := hinv.sinv
   generalize hT : (cfg S K).1 = tl at hf
   generalize hB : (cfg S K).2 = B at hf
   cases hf with

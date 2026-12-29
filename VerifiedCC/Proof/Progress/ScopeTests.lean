@@ -60,9 +60,30 @@ def dropInner : Stmt → Stmt
 def unscope (p : Ast.Program) : Ast.Program :=
   { p with functions := p.functions.map fun f => { f with body := f.body.map fun b => { b with body := dropInner b.body } } }
 
+/-- `s`, a `struct` local, as a designator. -/
+def lvS : Ast.Expr := .mk (.var (.local "s")) (.mk (.composite 0) {} none) .lvalue default
+
+/-- The operand of a bit-field designator is scoped (`scN`, BF-4b-iv-b):
+`s.b` with `s` out of scope is not `Scoped`. -/
+theorem scN_bitField : (scN #[] [] (.bitField lvS 0 1), scN #[] ["s"] (.bitField lvS 0 1)) = (false, true) := by
+  decide
+
+/-- The same through `Scoped.check` on a parsed program: the inner
+block's `t` is used only through its bit-fields, `t.b = 1` and the
+read `t.b`. With the block's locals dropped they are out of scope, and
+the program is not `Scoped`. `checkGap` runs it. -/
+def checkBitField : IO PUnit := do
+  match parse "struct S { unsigned a : 3; unsigned b : 3; };
+unsigned f(void) { unsigned y = 0; { struct S t; t.b = 1; y = t.b; } return y; }" with
+  | .error e => throw (IO.userError e)
+  | .ok p =>
+    unless Scoped.check p do throw (IO.userError "the scoped bit-field program is not Scoped")
+    if Scoped.check (unscope p) then throw (IO.userError "the unscoped bit-field program is Scoped")
+
 /-- `x` is used inside its block; with the block's locals dropped it is
 used outside every scope that binds it. `Scoped` rejects it, and so now
-does `Typed` (`Typed.stmtScoped`, lane A3, which `lower` checks). -/
+does `Typed` (`Typed.stmtScoped`, lane A3, which `lower` checks). Then the
+same for a use through bit-fields (`checkBitField`). -/
 def checkGap : IO PUnit := do
   match parse "int f(void) { int y = 0; { int x; x = 1; y = x; } return y; }" with
   | .error e => throw (IO.userError e)
@@ -72,6 +93,7 @@ def checkGap : IO PUnit := do
     unless Slice.InSlice q do throw (IO.userError "the unscoped program is not InSlice")
     if Typed q then throw (IO.userError "the unscoped program is Typed")
     if Scoped q then throw (IO.userError "the unscoped program is Scoped")
+    checkBitField
 
 #eval checkGap
 

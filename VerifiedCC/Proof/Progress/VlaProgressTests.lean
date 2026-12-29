@@ -181,7 +181,7 @@ theorem vbAct_ok : Progress.ActOK LV vbAct vbMem where
 
 theorem vbState_sInv : Progress.SInvAt ⟨false, false, true, false, false⟩ LV vbState := by
   refine ⟨⟨vbMem_minv, ⟨by simp [vbK, Cont.scopes, Progress.stkScopes], fun b hb => ?_⟩, fun _ h => by cases h⟩,
-    vbAct_ok, vbUnit, ["b"], rfl, .inl .val, rfl, .inr trivial, .inl ?_, ?_⟩
+    vbAct_ok, vbUnit, ["b"], rfl, .inl .val, rfl, fun _ h => h, .inr trivial, .inl ?_, ?_⟩
   · simp [vbK, Cont.scopes, Progress.stkScopes] at hb; subst hb
     exact ⟨bBlk, rfl, rfl, rfl⟩
   · refine ⟨rfl, ⟨_, rfl⟩, "b", bVar, by simp, rfl, by simp [Act.localVar, vbAct, vbBody, bVar], rfl, ?_⟩
@@ -225,7 +225,7 @@ for any integer (`vlaBound_init`, from `vbState`'s invariants, which do
 not depend on the value); `Step.vlaBoundV` also needs the bound to be
 positive and representable. -/
 theorem vb_init (v : Int) : ∃ m', vbMem.Initialise (.int 8 false) 8 (.blk 0 0 .whole) (.int v) 0 0 m' := by
-  obtain ⟨hm, hact, P, B, hP, -, -, -, hc, hk⟩ := vbState_sInv
+  obtain ⟨hm, hact, P, B, hP, -, -, -, -, hc, hk⟩ := vbState_sInv
   cases hP
   have hxB : "b" ∈ B := by
     rcases hc with ⟨-, -, x, lv, hx, hxb, -⟩ | hr

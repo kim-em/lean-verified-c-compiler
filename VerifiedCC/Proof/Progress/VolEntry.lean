@@ -197,8 +197,8 @@ theorem sigTyOk_true_isSome {es : Array EnumInfo} {q : QualType} (h : Typed.sigT
 
 /-- The facts of `Typed.func` at `vol := true` that the entry of a
 function with volatile parameters (`C.volEntry`) reads. -/
-theorem func_volFacts {T : Target} {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl am mem : Bool}
-    (h : Typed.func T P f b fl false true am false mem = true) :
+theorem func_volFacts {T : Target} {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl am mem bf : Bool}
+    (h : Typed.func T P f b fl false true am bf mem = true) :
     ((b.params.toList.map (·.var) ++ b.locals.toList).map (·.name)).Nodup ∧
       (∀ v ∈ b.params.toList.map (·.var) ++ b.locals.toList, (C.objSize T P.composites P.enums v.type.ty).isSome = true) ∧
       ∀ p ∈ b.params.toList, (Slice.QualType.sliceV? P.enums p.var.type).isSome = true ∨ (Slice.QualType.flt? p.var.type).isSome = true := by
@@ -221,9 +221,9 @@ theorem stmtList_of_forall {X : Typed.Ctx} {ret : QualType} {fl vl vo am bf mo :
 
 /-- A volatile parameter's read on entry (`C.paramRead`) is typed at
 `vol := true`, of the parameter's slice type, and not floating. -/
-theorem paramRead_typed {X : Typed.Ctx} {fl am : Bool} {p : Param} {τ : Slice.Ty}
+theorem paramRead_typed {X : Typed.Ctx} {fl am bf : Bool} {p : Param} {τ : Slice.Ty}
     (hx : X.varTy p.var.name = some p.var.type) (hs : Slice.QualType.sliceV? X.P.enums p.var.type = some τ) :
-    Typed.expr X (C.paramRead p) fl false true am = true ∧ Typed.tyOf X.P.enums (C.paramRead p) true = some τ ∧
+    Typed.expr X (C.paramRead p) fl false true am bf = true ∧ Typed.tyOf X.P.enums (C.paramRead p) true = some τ ∧
       Slice.QualType.flt? (C.paramRead p).ty = none := by
   obtain ⟨t, qs, w, hq, ht⟩ := sliceV_tyP hs
   have hqs : Slice.sliceQualsAt true qs = true := by
@@ -235,19 +235,19 @@ theorem paramRead_typed {X : Typed.Ctx} {fl am : Bool} {p : Param} {τ : Slice.T
   simp only at hq hx; subst hq
   simp only [Slice.sliceQualsAt, Bool.true_or, Bool.true_and, Bool.and_eq_true] at hqs
   rcases ctype_sliceVP ht with ⟨k, -, (rfl | ⟨e, rfl, he⟩), rfl⟩ | ⟨q', τ', rfl, rfl⟩ <;>
-    cases fl <;> cases am <;> simp_all [C.paramRead, Typed.expr, Typed.node', Typed.lvalue, Typed.isScalar, Typed.tyOf,
+    cases fl <;> cases am <;> cases bf <;> simp_all [C.paramRead, Typed.expr, Typed.node', Typed.lvalue, Typed.isScalar, Typed.tyOf,
       Slice.QualType.sliceV?, Slice.sliceQualsAt, Typed.fltNode, Typed.isFlt, Typed.fltOf, Slice.QualType.flt?,
       QualType.ty, QualType.quals, QualType.written, Expr.ty]
 
 /-- **The entry of a function with volatile parameters** (`C.volEntry`:
 each volatile parameter's initialisation from its binding, then the body)
 is typed at `vol := true` when the function is. -/
-theorem volEntry_typed {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl am mem : Bool}
-    (h : Typed.func Target.x86_64_linux P f b fl false true am false mem = true) :
+theorem volEntry_typed {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl am mem bf : Bool}
+    (h : Typed.func Target.x86_64_linux P f b fl false true am bf mem = true) :
     Typed.stmt { T := Target.x86_64_linux, P, vars := b.params.toList.map (·.var) ++ b.locals.toList } f.type.ret
-      (C.volEntry b) fl false true am false mem = true := by
+      (C.volEntry b) fl false true am bf mem = true := by
   have hb : Typed.stmt { T := Target.x86_64_linux, P, vars := b.params.toList.map (·.var) ++ b.locals.toList }
-      f.type.ret b.body fl false true am false mem = true := by
+      f.type.ret b.body fl false true am bf mem = true := by
     cases fl <;> simp only [Typed.func, Bool.and_eq_true] at h <;> exact h.1.1.1.2
   obtain ⟨hn, hsz, hp⟩ := func_volFacts h
   unfold C.volEntry
@@ -269,7 +269,7 @@ theorem volEntry_typed {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl a
       · exact h'
       · rw [flt?_volatile hv] at h'; cases h'
     obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 hsv
-    obtain ⟨hte, hty, hfl⟩ := paramRead_typed (fl := fl) (am := am) hx hτ
+    obtain ⟨hte, hty, hfl⟩ := paramRead_typed (fl := fl) (am := am) (bf := bf) hx hτ
     obtain ⟨t, qs, w, hq, ht⟩ := sliceV_tyP hτ
     have hhc : C.holdsComp p.var.type.ty = false := by
       rw [hq]; rcases ctype_sliceVP ht with ⟨k, -, (rfl | ⟨e, rfl, -⟩), -⟩ | ⟨q', -, rfl, -⟩ <;> rfl
@@ -279,7 +279,7 @@ theorem volEntry_typed {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl a
     -- view (`Typed.atomView`) is itself.
     have hab : Typed.atomBase p.var.type = p.var.type := by
       rw [hq]; rcases ctype_sliceVP ht with ⟨k, -, (rfl | ⟨e, rfl, -⟩), -⟩ | ⟨q', -, rfl, -⟩ <;> rfl
-    cases fl <;> cases am <;>
+    cases fl <;> cases am <;> cases bf <;>
       simp [Typed.stmt, hx, C.initPre, hhc, Typed.initStep, Typed.atomView, C.subobject, hτ, hte, hty', Typed.fits, hN, hab,
         Typed.sameVal, hfl, flt?_volatile hv, Typed.tyOf, C.inheritsVol, C.volAbove]
   · cases hps
@@ -294,9 +294,9 @@ its entry is its body), scoped in the parameters, with the body's block
 variables, `goto` targets, labels and jumps, and referencing only
 symbols the unit uses (`usedSyms P`; `stmtRefs_volEntry` gives the
 inclusion in the body's own references). -/
-theorem entryS_facts {fl vo am mem : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody}
-    (facts : DefFactsAt fl vo P d body am mem) :
-    Typed.stmt { P, vars := body.params.toList.map (·.var) ++ body.locals.toList } d.type.ret (entryS body) fl false vo am false mem = true ∧
+theorem entryS_facts {fl vo am mem bf : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody}
+    (facts : DefFactsAt fl vo P d body am mem bf) :
+    Typed.stmt { P, vars := body.params.toList.map (·.var) ++ body.locals.toList } d.type.ret (entryS body) fl false vo am bf mem = true ∧
       scS P.enums (pnames body) (entryS body) = true ∧
       Typed.blockVars (entryS body) = Typed.blockVars body.body ∧
       (∀ r ∈ stmtRefs (entryS body), r ∈ usedSyms P) ∧

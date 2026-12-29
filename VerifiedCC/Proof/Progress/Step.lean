@@ -27,7 +27,7 @@ namespace VerifiedCC.Proof.Progress
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C VerifiedCC.Frontend VerifiedCC.Proof.CStep VerifiedCC.Sem
 
 variable {L : Linked} {E : EnvSpec} {fl : Bool} {vo : Bool} {va : Bool} {am : Bool}
-variable {mem : Bool}
+variable {mem : Bool} {bf : Bool}
 
 /-! ### The bound store of a VLA declarator -/
 
@@ -44,7 +44,7 @@ theorem eq_of_nodup_name : ∀ {l : List LocalVar}, (l.map (·.name)).Nodup → 
 
 /-- At `vla := true` the names of an activation's declarations are
 distinct (`Typed.func`). -/
-theorem decls_nodup {fl vo : Bool} (hU : UnitsAt ⟨fl, vo, true, am, mem⟩ L) {a : Act} {m : Mem} {P : Program}
+theorem decls_nodup {fl vo : Bool} (hU : UnitsAt ⟨fl, vo, true, am, mem⟩ L bf) {a : Act} {m : Mem} {P : Program}
     (hact : ActOK L a m) (hP : L.units[a.unit]? = some P) : ((Act.decls a).map (·.name)).Nodup := by
   obtain ⟨sym, hdef⟩ := hact.defn
   have hPm : P ∈ L.units := List.mem_of_getElem? hP
@@ -70,10 +70,10 @@ theorem accessOf_int_x86 {es : Array EnumInfo} {cs} {q : QualType} {kb : IntKind
 the bound object `x` of the activation, in scope (`B`), is a live
 object (`ScopesOK`, `StateShape`) of the size of its integer type
 (`ActOK`), at the alignment of its access (`Typed.boundObjOk`). -/
-theorem vlaBound_init {fl vo : Bool} (hU : UnitsAt ⟨fl, vo, true, am, mem⟩ L) {a : Act} {m : Mem} {P : Program}
+theorem vlaBound_init {fl vo : Bool} (hU : UnitsAt ⟨fl, vo, true, am, mem⟩ L bf) {a : Act} {m : Mem} {P : Program}
     {B : List String} {k : Cont} {stk : List Frame} {x : String} {b : BlockId} {lv : LocalVar} {kb : IntKind}
-    {c : Chunk} {al : Nat} (hm : MemOKAt ⟨fl, vo, true, am, mem⟩ L m k.scopes stk) (hact : ActOK L a m)
-    (hsh : ActShape a m) (hP : L.units[a.unit]? = some P) (hk : GoodKAt ⟨fl, vo, true, am, mem⟩ P a B k) (hxB : x ∈ B)
+    {c : Chunk} {al : Nat} (hm : MemOKAt ⟨fl, vo, true, am, mem⟩ L m k.scopes stk bf) (hact : ActOK L a m)
+    (hsh : ActShape a m) (hP : L.units[a.unit]? = some P) (hk : GoodKAt ⟨fl, vo, true, am, mem⟩ P a B k bf) (hxB : x ∈ B)
     (hxb : a.locals x = some b) (hlv : a.localVar x = some lv) (hkb : lv.type.ty = .int kb)
     (hca : accessOf L.target (L.enums a.unit) lv.type = some (c, al)) (hal : lv.align = al) (v : Int) :
     ∃ m', m.Initialise c al (.blk b 0 .whole) (.int v) b 0 m' := by
@@ -125,7 +125,7 @@ any flags, is into a subobject that is no structure or union: a slice
 type at the flag `vo`, or a floating one, or at `vla := true` a variably
 modified view or a floating one. -/
 theorem store_notComp {X : Typed.Ctx} {ty : QualType} {path : Array SubobjectStep} {e : Ast.Expr}
-    (h : Typed.initStep X ty (.store path e) fl va vo am = true) :
+    (h : Typed.initStep X ty (.store path e) fl va vo am bf = true) :
     ∃ off sty, C.subobject X.T X.P.composites X.P.enums ty path.toList = some (off, sty) ∧
       ∀ c, sty.ty ≠ .composite c := by
   cases fl <;> cases va <;> simp only [Typed.initStep] at h <;> split at h <;> (try cases h) <;>
@@ -137,7 +137,7 @@ theorem store_notComp {X : Typed.Ctx} {ty : QualType} {path : Array SubobjectSte
   · exact (paramV_facts (fl := true) (by simpa using h.1.1.1.1)).1
 
 /-- **Progress** of a state satisfying the invariant. -/
-theorem SInvAt.progress (hU : UnitsAt ⟨fl, vo, va, am, mem⟩ L) {log : List Event} {s : State} (hs : SInvAt ⟨fl, vo, va, am, mem⟩ L s) (hj : JInv s)
+theorem SInvAt.progress (hU : UnitsAt ⟨fl, vo, va, am, mem⟩ L bf) {log : List Event} {s : State} (hs : SInvAt ⟨fl, vo, va, am, mem⟩ L s bf) (hj : JInv s)
     (hr : RInv L s) (hsh : va = true → StateShape s) :
     (openLTS L E).final (s, log) ∨ (openLTS L E).ub (s, log) ∨ (openLTS L E).envBad (s, log) ∨
       (openLTS L E).trap (s, log) ∨ (openLTS L E).fault (s, log) ∨ ∃ l s', Step L E log s l s' := by
@@ -174,7 +174,7 @@ theorem SInvAt.progress (hU : UnitsAt ⟨fl, vo, va, am, mem⟩ L) {log : List E
         obtain ⟨⟨-, hsc, hfr⟩, hret⟩ := hs
         rcases hret with ⟨-, -, hnone⟩ | ⟨-, hrm, hl, n, al, hn, hal, hv⟩
         · rw [hd] at hnone; cases hnone
-        obtain ⟨-, _, _, -, -, h1, -, -, hkt⟩ := hfr _ (List.mem_cons_self ..)
+        obtain ⟨-, _, _, -, -, h1, -, -, -, hkt⟩ := hfr _ (List.mem_cons_self ..)
         obtain ⟨fp, hpl⟩ := hole_plug e (by omega)
         rcases hv with rfl | ⟨bs, rfl, hlen⟩
         · obtain ⟨e₀, hpe₀⟩ := hpl (.val .void fp.settleCall)
@@ -255,8 +255,8 @@ theorem SInvAt.progress (hU : UnitsAt ⟨fl, vo, va, am, mem⟩ L) {log : List E
           · exact ⟨_, _, .retOutMemGone hne hp (by simp) hn hal hw⟩
   | expr e c k a stk m =>
     refine .inr (.inr (.inr (.inr (.inr ?_))))
-    obtain ⟨hm, hact, P, B, hP, he, hh, hl, hc, hk⟩ := hs
-    replace hc : GoodCAt ⟨fl, vo, va, am, mem⟩ L P a B c ∨ c = .ret := hc.imp_right (·.1)
+    obtain ⟨hm, hact, P, B, hP, he, hh, hnb, hl, hc, hk⟩ := hs
+    replace hc : GoodCAt ⟨fl, vo, va, am, mem⟩ L P a B c bf ∨ c = .ret := hc.imp_right (·.1)
     rcases he with he | ⟨rfl, E₀, body, hpre, hv, -⟩
     rotate_left
     · exact sePre_progress hpre hv
@@ -264,7 +264,7 @@ theorem SInvAt.progress (hU : UnitsAt ⟨fl, vo, va, am, mem⟩ L) {log : List E
     | none => exact expr_step E (fun h hv => def_retNotCompNA hU h (.inr hv)) (fun h hv => def_vaFixed hU h hv)
                 (fun h hv => def_vaShape hU h hv)
                 (by rw [hU.target]; rfl) (units_paramsNotComp hU) (units_paramsNotEnum hU)
-                (units_paramsNotAtomicCplx hU) he hh hd
+                (units_paramsNotAtomicCplx hU) he hh hd hnb
     | some fp₀ =>
       cases e with
       | val v fp =>
