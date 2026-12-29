@@ -276,7 +276,8 @@ variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : 
 
 /-- **`free(e);`** (module documentation), `e`'s value `q` a pointer to
 the start of a live block `b` of the environment's heap of address `x`,
-not null, live in the trace, `b` below the frame's entry memory's `next`;
+`b` below the frame's entry memory's `next`, under the heap invariant
+(`HeapOK`: `x` is then not null and live in the trace);
 the call's premises are `reach_freeG`'s at the frame's memory `M`. Every
 execution goes on after the statement in a memory `M'` that `FreeRet`
 gives (the block dead, every other block as it was), the frame holding
@@ -287,11 +288,11 @@ theorem reach_vcg_freeStmt (hF : FrB true L m₀ A S M) (hE : E.contract "free" 
     {x : BitVec 64}
     (hab : ∀ abis, ToAbiList L.target (L.comps A.unit) (L.enums A.unit) M ((argTys es).zip vs) M abis →
       abis = [.mk 64 x])
-    {b : BlockId} {nb : Nat} (hq : HeapPtr M q b) (hl : HeapLive M b nb x.toNat)
-    (hml : Libc.mallocLive log x.toNat = true) (hx : x ≠ 0) (hb : b < m₀.next) (hne : HeapNonEmpty M)
+    {b : BlockId} {nb : Nat} (hq : HeapPtr M q b) (hl : HeapLive M b nb x.toNat) (hb : b < m₀.next)
+    (hH : HeapOK M log)
     (hIK : IKeep I K) (hI : I (.stmt (.expr (callGE f es fty gen ty cat l)) k A stk M, log))
     (hIc : ∀ s sp, I (s, log) → I (s, log ++ [.extCall "free" [.mk 64 x] sp]))
-    (hIr : ∀ s sp, I (s, log) → I (s, log ++ freeEvs x sp))
+    (hIr : ∀ s sp M', memOf s = some M' → NoHeapAt M' x.toNat → I (s, log) → I (s, log ++ freeEvs x sp))
     (hW : ∀ c', FreeW c' → W c')
     (hfs : FnG ⟨L, A⟩ M bg f (.src f)) (hv : argVals ⟨L, A⟩ M es.toList = some vs)
     (h : ∀ sp hh M', FreeRet M hh ⟨A.unit, fty, argTys es, vs⟩ x b M' → MemOK M' →
@@ -299,8 +300,9 @@ theorem reach_vcg_freeStmt (hF : FrB true L m₀ A S M) (hE : E.contract "free" 
       I (.stmt .null k A stk M', log ++ freeEvs x sp) →
       Reach (openLTS L E) I W Q (.stmt .null k A stk M', log ++ freeEvs x sp)) :
     Reach (openLTS L E) I W Q (.stmt (.expr (callGE f es fty gen ty cat l)) k A stk M, log) :=
+  have hx : x ≠ 0 := fun e => hl.ne_zero hH (by simp [e])
   Only.reachSame hIK only_exprS rfl rfl hI fun hI₀ =>
-    reach_freeG notAsm_discard hE hk hrt hvs hab (.inr ⟨nb, hq, hl, hml⟩) hF.base.ok hne hIK hI₀ hIc hIr hW hfs hv
+    reach_freeG notAsm_discard hE hk hrt hvs hab (.inr ⟨nb, hq, hl⟩) hF.base.ok hH hIK hI₀ hIc hIr hW hfs hv
       fun sp hh M' _ _ _ hret hokM _ hI₁ =>
         Only.reachSame hIK only_discardV rfl rfl hI₁ (h sp hh M' hret hokM (hF.freeRet hret hx hb hokM))
 

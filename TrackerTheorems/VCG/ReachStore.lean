@@ -258,12 +258,12 @@ theorem reach_initNoneComp (hIK : IKeep I K) {x : String} {a : Act} {m : Mem} {b
     rw [hset]
     have hk := Kept.setMem (K := K) (m := m) hK 0 (List.replicate n (.int 0))
     refine Only.reachSame hIK ⟨.initNil, by intro l st hs; cases hs <;> simp_all⟩ rfl rfl
-      (hIK.of_kept rfl hI rfl hk) (h _ (.inl rfl))
+      (hIK.of_kept rfl hI rfl hk (HeapSame.setMem _ _ _ _).ok) (h _ (.inl rfl))
   | initIndet hb' hlv' hn' hblk' hal' hsz' =>
     rw [hb] at hb'; cases hb'; rw [hlv] at hlv'; cases hlv'; rw [hn] at hn'; cases hn'
     rw [hblk] at hblk'; cases hblk'
     rw [hset]
-    exact h _ (.inr rfl) (hIK.of_kept rfl hI rfl (Kept.setMem hK _ _))
+    exact h _ (.inr rfl) (hIK.of_kept rfl hI rfl (Kept.setMem hK _ _) (HeapSame.setMem _ _ _ _).ok)
 
 /-- **`T x;` for an object slot `x` holding a composite**
 (`struct S s;`): the continuation runs at the memory of either of the

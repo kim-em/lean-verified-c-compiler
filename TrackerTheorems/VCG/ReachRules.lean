@@ -145,7 +145,7 @@ theorem reach_initNone (hIK : IKeep I K) {x : String} {k a stk m} {b : BlockId} 
   | initIndet hb' hlv' hn' hblk hal hsz =>
     rw [hb] at hb'; cases hb'; rw [hlv] at hlv'; cases hlv'; rw [hn] at hn'; cases hn'
     have hr : ResetOf m b n _ := .inr ⟨_, hblk, hal, hsz, rfl⟩
-    exact h _ hr (hIK.of_kept rfl hI rfl (Kept.resetOf hr hK))
+    exact h _ hr (hIK.of_kept rfl hI rfl (Kept.resetOf hr hK) (HeapSame.update_same (blk' := Mem.setBytes _ _ _) hblk rfl rfl rfl rfl).ok)
 
 /-- **A declaration with no initialiser**, as a postcondition
 (`exec_initNone_post`), of an object not holding a composite

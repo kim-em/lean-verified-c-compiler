@@ -16,7 +16,8 @@ the tracked blocks, the ghost, or the entry memory with `b` dead, this
 example would fail to check.
 
 The second part runs a block's whole life at or above the entry memory's
-`next`. The first example does it in the tracked frame, with `malloc` making
+`next`. The first example does it in the tracked frame, from the program's
+entry (`free`'s heap invariant derived, `heapOK_entry`), with `malloc` making
 the block (`FrT.mallocRet`), a nonempty write inside it (`FrB.setMem_heap`,
 `FrT.setMem`) whose first byte lands at its offset, and `free(e);` of it
 (`reach_vcgT_freeTrackedStmt`). The blocks tracked before it stay the old
@@ -42,11 +43,11 @@ example {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : B
     {x : BitVec 64}
     (hab : ∀ abis, ToAbiList L.target (L.comps A.unit) (L.enums A.unit) M ((argTys es).zip vs) M abis →
       abis = [.mk 64 x])
-    {b : BlockId} {nb : Nat} (hq : HeapPtr M q b) (hl : HeapLive M b nb x.toNat)
-    (hml : Libc.mallocLive log x.toNat = true) (hx : x ≠ 0) (hb : b < m₀.next) (hne : HeapNonEmpty M)
+    {b : BlockId} {nb : Nat} (hq : HeapPtr M q b) (hl : HeapLive M b nb x.toNat) (hb : b < m₀.next)
+    (hH : HeapOK M log)
     (hIK : IKeep I K) (hI : I (.stmt (.expr (callGE f es fty gen ty cat l)) k A stk M, log))
     (hIc : ∀ s sp, I (s, log) → I (s, log ++ [.extCall "free" [.mk 64 x] sp]))
-    (hIr : ∀ s sp, I (s, log) → I (s, log ++ freeEvs x sp))
+    (hIr : ∀ s sp M', memOf s = some M' → NoHeapAt M' x.toNat → I (s, log) → I (s, log ++ freeEvs x sp))
     (hW : ∀ c', FreeW c' → W c')
     (hfs : FnG ⟨L, A⟩ M bg f (.src f)) (hv : argVals ⟨L, A⟩ M es.toList = some vs)
     {t : BlockId} (ht : t ∈ T) (off : Nat)
@@ -54,17 +55,22 @@ example {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : B
       I (.stmt .null k A stk M', log ++ freeEvs x sp) →
       Reach (openLTS L E) I W Q (.stmt .null k A stk M', log ++ freeEvs x sp)) :
     Reach (openLTS L E) I W Q (.stmt (.expr (callGE f es fty gen ty cat l)) k A stk M, log) :=
-  reach_vcgT_freeStmt hF hE hk hrt hvs hab hq hl hml hx hb hne hIK hI hIc hIr hW hfs hv
+  reach_vcgT_freeStmt hF hE hk hrt hvs hab hq hl hb hH hIK hI hIc hIr hW hfs hv
     fun sp _ M' _ _ hT hI' =>
       have hT' : FrT true L (freeEntry m₀ M b) A S M' G T := hT
       h sp M' (hT'.cellValAt ht off 4 true 4) hI'
 
-/-- **A tracked block's life**: `malloc` makes `t = M.next` of `n` bytes,
-a nonempty write of `bs` at `off` inside it (`off + bs.length ≤ n`) puts
-`bs`'s first byte at `off`, and `free(e);` frees it. The continuation gets
-the written byte in the object, the frame over the entry memory after the
-write, with `t` no longer tracked, and every block tracked before the
-`malloc` still the old ghost's. -/
+/-- **A tracked block's life, from the program's entry**: the frame's
+memory `M` is the startup memory `ms` after a call in that allocates
+nothing (`Libc.NoAllocs`, as `Libc.noEntryAlloc` asks), `malloc` makes
+`t = M.next` of `n` bytes, a nonempty write of `bs` at `off` inside it
+(`off + bs.length ≤ n`) puts `bs`'s first byte at `off`, and `free(e);`
+frees it. `free`'s heap invariant (`HeapOK`) is not a premise: it holds
+at the entry (`heapOK_entry`), `malloc`'s return keeps it at the trace
+with its events (`heapOK_malloc`), and so does the write. The
+continuation gets the written byte in the object, the frame over the
+entry memory after the write, with `t` no longer tracked, and every block
+tracked before the `malloc` still the old ghost's. -/
 example {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {log : List Event}
     {m₀ : Mem} {A : Act} {S : List Scope} {M G : Mem} {T : List BlockId} {k : Cont} {stk : List Frame}
     {bg : BlockId} {vs : List Val} {f : Ast.Expr} {es : Array Ast.Expr} {fty : FunType} {gen : Bool}
@@ -84,12 +90,13 @@ example {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : B
       ((argTys es).zip vs) (VerifiedCC.Logic.setMem M₁ M.next off bs) abis → abis = [.mk 64 x])
     {nb : Nat} (hq : HeapPtr (VerifiedCC.Logic.setMem M₁ M.next off bs) q M.next)
     (hl : HeapLive (VerifiedCC.Logic.setMem M₁ M.next off bs) M.next nb x.toNat)
-    (hml : Libc.mallocLive log x.toNat = true) (hx : x ≠ 0)
-    (hne : HeapNonEmpty (VerifiedCC.Logic.setMem M₁ M.next off bs))
+    -- the program's entry, and the trace after `malloc`'s events
+    {ms : Mem} {Ae : Nat → Prop} {ops : List EnvOp} (hms : InitMem L ms) (hops : ms.EnvOps Ae ops M)
+    (hna : Libc.NoAllocs ops) {log₀ : List Event} {sp₀ : Nat} (hlog : log = log₀ ++ mallocEvs n p sp₀)
     (hIK : IKeep I K)
     (hI : I (.stmt (.expr (callGE f es fty gen ty cat l)) k A stk (VerifiedCC.Logic.setMem M₁ M.next off bs), log))
     (hIc : ∀ s sp, I (s, log) → I (s, log ++ [.extCall "free" [.mk 64 x] sp]))
-    (hIr : ∀ s sp, I (s, log) → I (s, log ++ freeEvs x sp))
+    (hIr : ∀ s sp M', memOf s = some M' → NoHeapAt M' x.toNat → I (s, log) → I (s, log ++ freeEvs x sp))
     (hW : ∀ c', FreeW c' → W c')
     (hfs : FnG ⟨L, A⟩ (VerifiedCC.Logic.setMem M₁ M.next off bs) bg f (.src f))
     (hv : argVals ⟨L, A⟩ (VerifiedCC.Logic.setMem M₁ M.next off bs) es.toList = some vs)
@@ -109,9 +116,13 @@ example {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : B
     refine ⟨Mem.setBytes blk off (b₀ :: bs'), by simp [setMem_blocks, hb], ?_, ?_⟩
     · simp only [Mem.setBytes, List.length_cons] at hin ⊢; bomega
     · simp [Mem.setBytes]
+  have hH : HeapOK (VerifiedCC.Logic.setMem M₁ M.next off bs) log := by
+    subst hlog
+    exact (HeapSame.setMem _ _ _ _).ok
+      (heapOK_malloc hmr (fun _ => mallocLive_mallocEvs log₀ sp₀ hn) (heapOK_entry hms hops hna _))
   obtain ⟨hT₁, hold, hhb⟩ := hF.mallocRet hmr hn hok₁
   have hT₂ := hT₁.setMem (hT₁.fr.setMem_heap hhb hst off hbs)
-  refine reach_vcgT_freeTrackedStmt hT₂ hE hk hrt hvs hab hq hl hml hx (List.mem_cons_self ..) hne hIK hI hIc hIr hW
+  refine reach_vcgT_freeTrackedStmt hT₂ hE hk hrt hvs hab hq hl (List.mem_cons_self ..) hH hIK hI hIc hIr hW
     hfs hv fun sp _ M' _ _ hT₃ hI' => h hw sp M' hT₃.fr (fun u hu => ?_) hI'
   have hu' : u ≠ M.next := Nat.ne_of_lt (hF.lt hu)
   have hmem : u ∈ (M.next :: T).filter (· ≠ M.next) := List.mem_filter.mpr ⟨List.mem_cons_of_mem _ hu, by simpa using hu'⟩
