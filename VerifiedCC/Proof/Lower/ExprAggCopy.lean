@@ -299,11 +299,11 @@ theorem copy_aggLocs {lv e : Ast.Expr} {cf fe : Bool} {rp} {rty : QualType} {c' 
 /-- **The `copy` of a structure assignment, its operands' code run**
 (`CopyHeadAt.aggOp`): C catches up on the two designators, then
 `copy_aggLocs`. -/
-theorem copy_aggSteps {am : Bool} (hE : X.P.enums = Y.P.enums) {fl : Bool} {vo : Bool} {lv e : Ast.Expr} {cf fe : Bool} {rp} {rty : QualType} {c' : ValueCat} {l' : SrcPos}
+theorem copy_aggSteps {bf : Bool} {am mem : Bool} (hE : X.P.enums = Y.P.enums) {fl : Bool} {vo : Bool} {lv e : Ast.Expr} {cf fe : Bool} {rp} {rty : QualType} {c' : ValueCat} {l' : SrcPos}
     {ty : QualType} {kl ke : C.RExpr} {n n₁ n₂ k sz : Nat} {pa pb : Expr .ptr}
     (henv : NodeEnv X G L a (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty [kl, .op (.conv .lvalue e cf fe rp) rty [ke]]) m)
-    (hg : GR L a (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty [kl, .op (.conv .lvalue e cf fe rp) rty [ke]]))
-    (ht : TRAt Y ⟨fl, vo, false, am⟩ (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty [kl, .op (.conv .lvalue e cf fe rp) rty [ke]]))
+    (hg : GRAt L a bf (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty [kl, .op (.conv .lvalue e cf fe rp) rty [ke]]))
+    (ht : TRAt Y ⟨fl, vo, false, am, mem⟩ (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty [kl, .op (.conv .lvalue e cf fe rp) rty [ke]]) bf)
     (hk : lv.ty.ty = .composite k) (hl : MLAt X G ρ m fl kl n [] pa n₁) (he : MLAt X G ρ m fl ke n₁ [] pb n₂)
     (hz : AggCopy X k sz) :
     (∀ ρ' m', InstrStep G ρ (.copy pa pb sz (Compile.aggPad X.T X.P.composites X.P.enums k sz)) m ρ' m' →
@@ -313,8 +313,8 @@ theorem copy_aggSteps {am : Bool} (hE : X.P.enums = Y.P.enums) {fl : Bool} {vo :
         Wrongs L a (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty
           [kl, .op (.conv .lvalue e cf fe rp) rty [ke]]) m) := by
   have hA := henv.atom
-  have hgc : GR L a (.op (.conv .lvalue e cf fe rp) rty [ke]) := gr_kid hg (by simp)
-  have htc : TRAt Y ⟨fl, vo, false, am⟩ (.op (.conv .lvalue e cf fe rp) rty [ke]) := tr_kid ht (by simp)
+  have hgc : GRAt L a bf (.op (.conv .lvalue e cf fe rp) rty [ke]) := gr_kid hg (by simp)
+  have htc : TRAt Y ⟨fl, vo, false, am, mem⟩ (.op (.conv .lvalue e cf fe rp) rty [ke]) bf := tr_kid ht (by simp)
   -- The structure: of the left operand's type, one the slice assigns.
   have hek : e.ty.ty = .composite k := by
     rcases tr_nodeFl ht (fun _ _ => rfl) (fun _ _ => rfl) with ⟨-, hf, -⟩ | h
@@ -358,11 +358,11 @@ theorem copy_aggSteps {am : Bool} (hE : X.P.enums = Y.P.enums) {fl : Bool} {vo :
 /-- **The own code of a structure assignment**: `CopyHeadAt.aggOp`, and
 `CopyHeadAt.agg`, where C first unfolds the right operand's lvalue
 conversion (`Red.unfold`). -/
-theorem copy_aggHeadOp {am : Bool} (hE : X.P.enums = Y.P.enums) {fl : Bool} {vo : Bool} {lv e : Ast.Expr} {cf fe : Bool} {rp} {rty : QualType} {c' : ValueCat} {l' : SrcPos}
+theorem copy_aggHeadOp {bf : Bool} {am mem : Bool} (hE : X.P.enums = Y.P.enums) {fl : Bool} {vo : Bool} {lv e : Ast.Expr} {cf fe : Bool} {rp} {rty : QualType} {c' : ValueCat} {l' : SrcPos}
     {ty : QualType} {kl ke : C.RExpr} {n n₁ n₂ k sz : Nat} {pa pb : Expr .ptr}
     (henv : NodeEnv X G L a (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty [kl, .op (.conv .lvalue e cf fe rp) rty [ke]]) m)
-    (hg : GR L a (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty [kl, .op (.conv .lvalue e cf fe rp) rty [ke]]))
-    (ht : TRAt Y ⟨fl, vo, false, am⟩ (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty [kl, .op (.conv .lvalue e cf fe rp) rty [ke]]))
+    (hg : GRAt L a bf (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty [kl, .op (.conv .lvalue e cf fe rp) rty [ke]]))
+    (ht : TRAt Y ⟨fl, vo, false, am, mem⟩ (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty [kl, .op (.conv .lvalue e cf fe rp) rty [ke]]) bf)
     (hk : lv.ty.ty = .composite k) (hl : MLAt X G ρ m fl kl n [] pa n₁) (he : MLAt X G ρ m fl ke n₁ [] pb n₂)
     (hz : AggCopy X k sz) :
     HeadOKAt L a X G ρ m fl (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty
@@ -370,12 +370,12 @@ theorem copy_aggHeadOp {am : Bool} (hE : X.P.enums = Y.P.enums) {fl : Bool} {vo 
   obtain ⟨h1, h2⟩ := copy_aggSteps hE henv hg ht hk hl he hz
   exact HeadOKAt.instr rfl h1 RB.none (by have := (MLAt.bounds hl).1; have := (MLAt.bounds he).1; omega) h2
 
-theorem copy_aggHead {am : Bool} (hE : X.P.enums = Y.P.enums) {fl : Bool} {vo : Bool} {lv e : Ast.Expr} {cf fe : Bool} {rp} {rty : QualType} {c' : ValueCat} {l' : SrcPos}
+theorem copy_aggHead {bf : Bool} {am mem : Bool} (hE : X.P.enums = Y.P.enums) {fl : Bool} {vo : Bool} {lv e : Ast.Expr} {cf fe : Bool} {rp} {rty : QualType} {c' : ValueCat} {l' : SrcPos}
     {ty : QualType} {kl : C.RExpr} {n n₁ n₂ k sz : Nat} {pa pb : Expr .ptr}
     (henv : NodeEnv X G L a (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty
       [kl, .src (.mk (.conv .lvalue e cf fe rp) rty c' l')]) m)
-    (hg : GR L a (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty [kl, .src (.mk (.conv .lvalue e cf fe rp) rty c' l')]))
-    (ht : TRAt Y ⟨fl, vo, false, am⟩ (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty [kl, .src (.mk (.conv .lvalue e cf fe rp) rty c' l')]))
+    (hg : GRAt L a bf (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty [kl, .src (.mk (.conv .lvalue e cf fe rp) rty c' l')]))
+    (ht : TRAt Y ⟨fl, vo, false, am, mem⟩ (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty [kl, .src (.mk (.conv .lvalue e cf fe rp) rty c' l')]) bf)
     (hk : lv.ty.ty = .composite k) (hl : MLAt X G ρ m fl kl n [] pa n₁) (he : LowLAt X fl e n₁ [] pb n₂)
     (hz : AggCopy X k sz) :
     HeadOKAt L a X G ρ m fl (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty

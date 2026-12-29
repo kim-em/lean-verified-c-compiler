@@ -70,6 +70,10 @@ theorem setMem_blocks_self {blk : Block} (hb : m.blocks b = some blk) :
     (setMem m b off bs).blocks b = some (Mem.setBytes blk off bs) := by
   simp [setMem, hb, Mem.update]
 
+@[simp] theorem setMem_choiceOf (m : Mem) (b : BlockId) (off : Nat) (bs : List AByte) (i : Nat) :
+    (setMem m b off bs).choiceOf i = m.choiceOf i := by
+  unfold setMem; split <;> rfl
+
 theorem setMem_blocks (b' : BlockId) :
     (setMem m b off bs).blocks b' =
       if b' = b then (m.blocks b).map (Mem.setBytes · off bs) else m.blocks b' := by
@@ -264,6 +268,9 @@ theorem wholePtr_ptrFrags (p : Ptr) : Mem.wholePtr (ptrFrags p) = some p := by
   simp [Mem.wholePtr, ptrFrags, List.range_succ]
 
 theorem encode_ptr (p : Ptr) : Mem.encode .ptr (.ptr p) = some (ptrFrags p) := rfl
+
+/-- A function pointer's store writes the same eight fragments (`Mem.encode`). -/
+theorem encode_fnPtr (p : Ptr) : Mem.encode .fnPtr (.ptr p) = some (ptrFrags p) := rfl
 
 /-- The memory after storing the pointer `p` into the slot at offset
 `off` of block `b` (`store_ptrCell`). -/

@@ -3,17 +3,22 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import TrackerTheorems.VCG.RdAsgCmp
+import TrackerTheorems.VCG.ReachStore
 
 /-!
 `reach_vcg_iteRdAsgCmp` at naugraph.c:269 (and :280),
 `if ((x = ((*set1++) & (*set2++))) != 0)`: `set1`, `set2` `set *`
 locals, `x` a `setword` local. `set2` points into a row of the graph `g`,
-the caller's; `set1` into `refine`'s scratch `workset`, here one in memory
-below the entry memory's `next` (a call reusing it), as `Fr` requires,
-its clearing and the bits set in it before the test (lines 255-257) in
-the frame's baseline `m₀` (`Fr.setMem_lt`):
-the call that allocates it is the heap frame's (`reach_vcg_iteRdAsgCmpB`,
-branch `pr3d-engB`).
+the caller's; `set1` into `refine`'s scratch `workset` (`hb₁`). A
+`workset` reused from an earlier call (DYNALLOC1's reuse case) is a heap
+block below the entry memory's `next`, so it meets both disjuncts of `hb₁`;
+one allocated in this call (line 198, the growth case) is a heap block at
+or past it, meeting only `HeapBlock M b₁`, under the heap frame `FrB true`.
+Either way its clearing and the bits set in it before the test (lines
+255-257) are kept by `FrB.setMem_heap` with `StoreOK.ints` (or, when
+reused, `FrB.setMemS_lt` with the same). The frame is either mode's
+(`FrB heap`), and the continuation keeps every block below `M.next` but
+the three slots' (`KeptOut`).
 
 The tree reconstructs the operator and conversion structure of lean-cc's
 AST record of naugraph.c for that test (the post-increments of element
@@ -113,12 +118,12 @@ abbrev rd (p : String) (tP : QualType) (l : RPos) (s : Slot) (bo off : Nat) (c :
 and `x`'s type `tX` given (`NautyConds.reach_refine` instantiates it at the recorded trees). -/
 theorem reach_setCond {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {log : List Event}
     (hIK : IKeep I K) {m₀ : Mem} {A : Act} {Sc : List Scope} {M : Mem} {k : Cont} {stk : List Frame}
-    {l : Pos} {tP tX : QualType} (hF : Fr L m₀ A Sc M) {s₁ s₂ sx : Slot}
+    {heap : Bool} {l : Pos} {tP tX : QualType} (hF : FrB heap L m₀ A Sc M) {s₁ s₂ sx : Slot}
     (hl₁ : look Sc "set1" = some s₁) (hl₂ : look Sc "set2" = some s₂) (hlx : look Sc "x" = some sx)
     (hlay₁ : s₁.lay = .ptr) (hlay₂ : s₂.lay = .ptr) (hlayx : sx.lay = .int 8 false 8)
     (hlo₁ : LayOK L A tP .ptr) (hvt : tP.quals.volatile = false) (hlox : LayOK L A tX (.int 8 false 8))
     {b₁ o₁ b₂ o₂ : Nat} (hv₁ : s₁.v = .ptr (.blk b₁ o₁ .whole)) (hv₂ : s₂.v = .ptr (.blk b₂ o₂ .whole))
-    (hb₁ : b₁ < m₀.next) (hb₂ : b₂ < m₀.next) {c₁ c₂ : Int}
+    (hb₁ : b₁ < m₀.next ∨ HeapBlock M b₁) (hb₂ : b₂ < m₀.next) {c₁ c₂ : Int}
     (hc₁ : cellValAt M b₁ o₁ 8 false 8 = some c₁) (hc₂ : cellValAt M b₂ o₂ 8 false 8 = some c₂)
     (hadd₁ : addPtr M (.blk b₁ o₁ .whole) (incBy true 8) = some (.blk b₁ (o₁ + 8) .whole))
     (hadd₂ : addPtr M (.blk b₂ o₂ .whole) (incBy true 8) = some (.blk b₂ (o₂ + 8) .whole))
@@ -130,24 +135,27 @@ theorem reach_setCond {L : Linked} {E : EnvSpec} {I W Q : State × List Event �
     (hav₁ : LoadsAvoid ⟨L, A⟩ M s₁.b (zero l.z l.k)) (hav₂ : LoadsAvoid ⟨L, A⟩ M s₂.b (zero l.z l.k))
     (havx : LoadsAvoid ⟨L, A⟩ M sx.b (zero l.z l.k)) (hK : ∀ b, K b → b < m₀.next) {tS eS : Stmt}
     (hI : I (.stmt (.ite (cond tP tX l) tS eS) k A stk M, log))
-    (h : ∀ M', Fr L m₀ A (upd (upd (upd Sc "set1" (.ptr (.blk b₁ (o₁ + 8) .whole))) "set2"
+    (h : ∀ M', FrB heap L m₀ A (upd (upd (upd Sc "set1" (.ptr (.blk b₁ (o₁ + 8) .whole))) "set2"
         (.ptr (.blk b₂ (o₂ + 8) .whole))) "x" (.int v)) M' →
+      KeptOut [s₁.b, s₂.b, sx.b] M M' →
       I (.stmt (if v ≠ 0 then tS else eS) k A stk M', log) →
       Reach (openLTS L E) I W Q (.stmt (if v ≠ 0 then tS else eS) k A stk M', log)) :
     Reach (openLTS L E) I W Q (.stmt (.ite (cond tP tX l) tS eS) k A stk M, log) := by
   let R₁ := rd "set1" tP l.r₁ s₁ b₁ o₁ c₁
   let R₂ := rd "set2" tP l.r₂ s₂ b₂ o₂ c₂
-  have gx := hF.slot_ge (lookL_mem hlx).1
-  have g₁ := hF.slot_ge (lookL_mem hl₁).1
-  have g₂ := hF.slot_ge (lookL_mem hl₂).1
-  have hok : ∀ {x : String} {s : Slot} {b o : Nat} {c : Int} {lr : RPos}, look Sc x = some s → b < m₀.next →
+  have hne : ∀ {x : String} {s : Slot} {b : Nat}, look Sc x = some s → b < m₀.next ∨ HeapBlock M b → b ≠ s.b := by
+    intro x s b hl hb
+    rcases hb with hb | hh
+    · have g := hF.slot_ge (lookL_mem hl).1; bomega
+    · exact (hF.heap_ne hh s (lookL_mem hl).1).symm
+  have hok : ∀ {x : String} {s : Slot} {b o : Nat} {c : Int} {lr : RPos}, look Sc x = some s →
+      b < m₀.next ∨ HeapBlock M b →
       volFree ⟨L, A⟩ (rd x tP lr s b o c).Lx = true → (rd x tP lr s b o c).OK L A := by
     intro x s b o c lr hl hb hvf
-    have g := hF.slot_ge (lookL_mem hl).1
     exact {
       var := hF.prdVar hl hlo₁ hvt lr.v
       tgt := rfl
-      ne := show b ≠ s.b by bomega
+      ne := hne hl hb
       vol := hvf
       tvol := rfl
       tint := ⟨_, rfl⟩
@@ -161,13 +169,12 @@ theorem reach_setCond {L : Linked} {E : EnvSpec} {I W Q : State × List Event �
   have e₁ : (cmpRes .ne v 0 ≠ 0) = (v ≠ 0) := by
     by_cases hz : v = 0 <;> simp [cmpRes, cmpNum, hz]
   refine reach_vcg_iteRdAsgCmp (S := J) hIK hF hl₁ hl₂ hlx (by decide) (by decide) (by decide) hlay₁ hlay₂ hlayx
-    hlox rfl rfl rfl rfl rfl (hok hl₁ hb₁ hvf₁) (hok hl₂ hb₂ hvf₂) rfl rfl rfl rfl hv₁ hv₂ hc₁ hc₂ hadd₁ hadd₂
-    (show b₁ ≠ s₂.b by bomega) (show b₂ ≠ s₁.b by bomega) (show b₁ ≠ sx.b by bomega)
-    (show b₂ ≠ sx.b by bomega) ⟨false, 64, rfl, har⟩ hwv rfl hR
+    hlox rfl rfl rfl rfl rfl (hok hl₁ hb₁ hvf₁) (hok hl₂ (.inl hb₂) hvf₂) rfl rfl rfl rfl hv₁ hv₂ hc₁ hc₂ hadd₁ hadd₂
+    (hne hl₂ hb₁) (hne hl₁ (.inl hb₂)) (hne hlx hb₁) (hne hlx (.inl hb₂)) ⟨false, 64, rfl, har⟩ hwv rfl hR
     (fun _ _ _ => allSub_conv (by simp [ValsAgree, pureVal, ptrVal, locVal]) (allSub_const va_const))
-    hav₁ hav₂ havx hK hI fun M' hF' hI' => ?_
+    hav₁ hav₂ havx hK hI fun M' hF' hko hI' => ?_
   simp only [J, e₁] at hI' hF' ⊢
-  exact h M' hF' hI'
+  exact h M' hF' hko hI'
 
 /-- `limit`, read, a local of type `tL` at block `bl`. -/
 abbrev lim (tL : QualType) (l l' : SrcPos) : Ast.Expr :=

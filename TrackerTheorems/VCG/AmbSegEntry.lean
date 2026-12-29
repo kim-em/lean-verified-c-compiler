@@ -168,8 +168,8 @@ theorem jInv_cut {st : Stmt} {k kv : Cont} {a : Act} {stk : List Frame} {m : Mem
   ⟨by rw [inBrk_eq, inLoop_eq]; exact stmtNE_jumps hne.1, contNE_jk hne.2, h.2.2⟩
 
 /-- **`PInv` of the cut state.** -/
-theorem pInv_cut {F : Flags} {st : Stmt} {k kv : Cont} {a : Act} {stk : List Frame} {m : Mem}
-    (h : PInv F (.stmt st k a stk m)) (hne : NE (.stmt st kv a stk m)) : PInv F (.stmt st kv a stk m) :=
+theorem pInv_cut {F : Flags} {L : Linked} {st : Stmt} {k kv : Cont} {a : Act} {stk : List Frame} {m : Mem}
+    (h : PInv F L (.stmt st k a stk m)) (hne : NE (.stmt st kv a stk m)) : PInv F L (.stmt st kv a stk m) :=
   ⟨jInv_cut h.1 hne, h.2.1, h.2.2⟩
 
 /-! ### The view at a segment -/
@@ -178,7 +178,7 @@ theorem pInv_cut {F : Flags} {st : Stmt} {k kv : Cont} {a : Act} {stk : List Fra
 real statement state, of the fragment, against its view. -/
 theorem seg_simR {F : Flags} {L : Linked} {Kc : List Nat} {st : Stmt} {k kv : Cont} {a : Act}
     {stk : List Frame} {m : Mem} {log : List Event}
-    (hc : ContCut kR kv k) (hS : SInvAt F L (.stmt st k a stk m)) (hP : PInv F (.stmt st k a stk m))
+    (hc : ContCut kR kv k) (hS : SInvAt F L (.stmt st k a stk m)) (hP : PInv F L (.stmt st k a stk m))
     (hne : NE (.stmt st kv a stk m)) (hsf : sfragOK st = true) (hk : ContOK kv = true)
     (hty : ContTy (TyOK L a.unit) kv) (hact : ActTy L a)
     (hel : NoEmptyLive m) (hok : VerifiedCC.Logic.MemOK m)
@@ -203,7 +203,7 @@ theorem seg_simR {F : Flags} {L : Linked} {Kc : List Nat} {st : Stmt} {k kv : Co
     intro i hi
     obtain ⟨b, off, al, b₁, b₂, j, sb, hc, hr, hch, hup⟩ := hcells i hi
     exact ⟨b₁, b₂, j, hr, eAmbAt_of_ptrCell hc, hch, .of_heapPair hel hup⟩
-  refine entry_simR (Kc := Kc) hS' hsf hk hscope hty hact hmem hel hf hadj ?_ ?_ ?_ (pInv_cut hP hne)
+  refine entry_simR (Kc := Kc) hS' hsf hk hscope hty hact hmem hel hf hadj hok.cons ?_ ?_ ?_ (pInv_cut hP hne)
   · intro i hi
     obtain ⟨b₁, b₂, j, hr, he, -, -⟩ := hamb i hi
     exact ⟨b₁, b₂, j, hr, he⟩
@@ -218,20 +218,20 @@ theorem seg_simR {F : Flags} {L : Linked} {Kc : List Nat} {st : Stmt} {k kv : Co
     exact ⟨hne₁₂, blk₁, blk₂, x, h₁, h₂, hx₁, e₁, hx₂, e₂, e₃, e₄, e₅⟩
 
 section
-variable {fl vo va am : Bool} {L : Linked} {E : EnvSpec}
+variable {fl vo va am mem : Bool} {L : Linked} {E : EnvSpec}
 
 /-- **A derivation of a segment's view is one of the real state**
 (module documentation). -/
-theorem reach_seg (hU : UnitsAt ⟨fl, vo, va, am⟩ L) (hvv : va = true → vo = false ∧ am = false)
+theorem reach_seg (hU : UnitsAt ⟨fl, vo, va, am, mem⟩ L) (hvv : va = true → vo = false ∧ am = false)
     {I W Q : State × List Event → Prop} (hW : ∀ c, ¬ W c) (hQ : ∀ c, Q c → LiveSt c.1)
     {Kc : List Nat} {st : Stmt} {k kv : Cont} {a : Act} {stk : List Frame} {m : Mem} {log : List Event}
-    (hc : ContCut kR kv k) (hsim : SimR ⟨fl, vo, va, am⟩ L (.stmt st kv a stk m, log) (viewAt Kc (.stmt st kv a stk m, log)))
+    (hc : ContCut kR kv k) (hsim : SimR ⟨fl, vo, va, am, mem⟩ L (.stmt st kv a stk m, log) (viewAt Kc (.stmt st kv a stk m, log)))
     (hne : NE (.stmt st kv a stk m))
     (h : Reach (openLTS L E) I W Q (viewAt Kc (.stmt st kv a stk m, log))) :
-    Reach (openLTS L E) (Lift (TruncR kR) (Lift (SimR ⟨fl, vo, va, am⟩ L) I))
-      (Lift (TruncR kR) (Lift (SimR ⟨fl, vo, va, am⟩ L) W))
-      (Lift (TruncR kR) fun c => Lift (SimR ⟨fl, vo, va, am⟩ L) Q c ∨
-        (CutNull kR c ∧ Lift (SimR ⟨fl, vo, va, am⟩ L) I c)) (.stmt st k a stk m, log) := by
+    Reach (openLTS L E) (Lift (TruncR kR) (Lift (SimR ⟨fl, vo, va, am, mem⟩ L) I))
+      (Lift (TruncR kR) (Lift (SimR ⟨fl, vo, va, am, mem⟩ L) W))
+      (Lift (TruncR kR) fun c => Lift (SimR ⟨fl, vo, va, am, mem⟩ L) Q c ∨
+        (CutNull kR c ∧ Lift (SimR ⟨fl, vo, va, am, mem⟩ L) I c)) (.stmt st k a stk m, log) := by
   have hv := reach_of_view hU hvv hW hQ h _ hsim
   refine reach_of_cut (fun c ⟨_, _, hw⟩ => hW _ hw) (fun c ⟨_, ⟨_, _, hf, _⟩, _⟩ => hf) ?_ hv _ ⟨rfl, .stmt hc⟩ hne
   intro c ⟨cv, hr, hq⟩ hu

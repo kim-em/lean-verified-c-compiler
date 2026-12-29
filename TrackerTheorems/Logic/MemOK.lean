@@ -1112,13 +1112,8 @@ theorem ptrCellAt_held {m : Mem} {b : BlockId} {off al : Nat} {q : Ptr} (h : ptr
   · cases h
 
 theorem addPtr_blk {m : Mem} {p : Ptr} {k : Int} {q : Ptr} (h : addPtr m p k = some q) : ∃ b o s, q = .blk b o s := by
-  unfold addPtr at h; split at h
-  · split at h
-    · split at h
-      · cases h; exact ⟨_, _, _, rfl⟩
-      · cases h
-    · cases h
-  · cases h
+  obtain ⟨b, o, s, -, -, -, -, -, -, -, -, rfl⟩ := addPtr_some h
+  exact ⟨_, _, _, rfl⟩
 
 /-- A conversion of a pointer keeps it, if it is defined (`castPtr`). -/
 theorem castPtr_eq {X : Ctx} {m : Mem} {src dst : CType} {p q : Ptr} (h : castPtr X m src dst p = some q) : q = p := by
@@ -1214,11 +1209,11 @@ a pure expression evaluates to (`ptrVal_held`). -/
 theorem AsgL.ambJoin {X : Ctx} {m : Mem} {lhs rhs : Ast.Expr} {b off : Nat} {c : Chunk} {al : Nat} {w : Val}
     {bs : List AByte} (hok : MemOK m) (ha : AsgL X m lhs rhs b off c al w bs) : AmbJoin m (BytesAmb bs) := by
   have he := ha.enc
-  rcases ha.val with ⟨n, s, v, rfl, rfl, -, -⟩ | ⟨q, rfl, rfl, -, hq⟩
+  rcases ha.val with ⟨n, s, v, rfl, rfl, -, -⟩ | ⟨q, hc, rfl, -, hq⟩
   · simp only [Mem.encode, Option.some.injEq] at he; subst he
     exact AmbJoin.noFrag (by simp)
-  · simp only [Mem.encode, Option.some.injEq] at he; subst he
-    exact hok.ambJoin_ptr (ptrVal_held _ hq)
+  · rcases hc with rfl | rfl <;> simp only [Mem.encode, Option.some.injEq] at he <;> subst he <;>
+      exact hok.ambJoin_ptr (ptrVal_held _ hq)
 
 end
 

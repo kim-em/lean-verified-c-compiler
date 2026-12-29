@@ -41,7 +41,7 @@ def ZeroSubHAt (F : Progress.Flags) (ps : List Program) [Profiles ps] (us : List
       ∀ code B S K, cfg S K = (co ++ cs ++ code, B) → ∃ N, ZeroRunS (a'.ctx us) (code, B) m₂ N S K a'.temps m'
 
 /-- `ZeroSubHAt` without the floats slice. -/
-abbrev ZeroSubH := ZeroSubHAt ⟨false, false, false, false⟩
+abbrev ZeroSubH := ZeroSubHAt ⟨false, false, false, false, false⟩
 
 /-- **The start of the initialisation of a structure or union**: C
 zeroes the whole object (`C.Step.initAgg`), and the lowered zeroing of it
@@ -57,7 +57,7 @@ def ZeroAggHAt (F : Progress.Flags) (ps : List Program) [Profiles ps] (us : List
       ∀ code B S K, cfg S K = (co ++ cs ++ code, B) → ∃ N, ZeroRunS (a'.ctx us) (code, B) m₂ N S K a'.temps m'
 
 /-- `ZeroAggHAt` without the floats slice. -/
-abbrev ZeroAggH := ZeroAggHAt ⟨false, false, false, false⟩
+abbrev ZeroAggH := ZeroAggHAt ⟨false, false, false, false, false⟩
 
 /-- **The start of a run of zero initialisations** of adjacent subobjects
 lowered as one loop (`LowIs.zrun`): C zero-initialises each subobject of
@@ -76,7 +76,7 @@ def ZeroRunHAt (F : Progress.Flags) (ps : List Program) [Profiles ps] (us : List
       ∀ code B S K, cfg S K = (co ++ cs ++ code, B) → ∃ N, ZeroRunS (a'.ctx us) (code, B) m₂ N S K a'.temps m'
 
 /-- `ZeroRunHAt` without the floats slice. -/
-abbrev ZeroRunH := ZeroRunHAt ⟨false, false, false, false⟩
+abbrev ZeroRunH := ZeroRunHAt ⟨false, false, false, false, false⟩
 
 /-- **The start of a string step** (the strings slice): C initialises the
 array from the literal's units (`C.Step.initString`); for the lowered
@@ -94,7 +94,7 @@ def StrHAt (F : Progress.Flags) (ps : List Program) [Profiles ps] (us : List Lc.
       ∀ code B S K, cfg S K = (cs ++ cf ++ code, B) → ∃ N, ZeroRunS (a'.ctx us) (code, B) m₂ N S K a'.temps m'
 
 /-- `StrHAt` without the floats slice. -/
-abbrev StrH := StrHAt ⟨false, false, false, false⟩
+abbrev StrH := StrHAt ⟨false, false, false, false, false⟩
 
 /-- The zero initialisations: of a subobject, the whole-object prefill
 (see `ZeroAggH` and `C.holdsComp`), and of a run of adjacent
@@ -105,7 +105,7 @@ def ZeroHAt (F : Progress.Flags) (ps : List Program) [Profiles ps] (us : List Lc
   ZeroSubHAt F ps us E ∧ ZeroAggHAt F ps us E ∧ ZeroRunHAt F ps us E ∧ StrHAt F ps us E
 
 /-- `ZeroHAt` without the floats slice. -/
-abbrev ZeroH := ZeroHAt ⟨false, false, false, false⟩
+abbrev ZeroH := ZeroHAt ⟨false, false, false, false, false⟩
 
 theorem zeroL_atoms {base : Expr .ptr} {es : Nat} {kk n cs n'} (h : ZeroL base es kk n cs n') : Atoms cs := by
   cases h <;> rfl
@@ -148,10 +148,10 @@ theorem Reach.prepend_plus {EM : EMatch} {i i' : Nat} {log : List C.Event} {s₀
 
 /-- C's silent step to a statement state of smaller measure that matches
 the target state with any index. -/
-theorem StmtIHAt.via_any {am : Bool} {vo : Bool} {EM : EMatch} {n : Nat} (IH : StmtIHAt ⟨fl, vo, false, am⟩ EM ps us E n) (hS : SettingAt ⟨fl, vo, false, am⟩ ps us)
+theorem StmtIHAt.via_any {am : Bool} {vo : Bool} {EM : EMatch} {n : Nat} (IH : StmtIHAt ⟨fl, vo, false, am, false⟩ EM ps us E n) (hS : SettingAt ⟨fl, vo, false, am, false⟩ ps us)
     {log i i' S K a' stk' m' s₀ s k a stk m l t'}
     (hst : C.Step (srcL ps) E log s₀ none (.stmt s k a stk m)) (hlt : CMeas (.stmt s k a stk m) < n)
-    (hms : MSAt EM ps us fl i' (.stmt S K a' stk' m') (.stmt s k a stk m)) (hinv : InvAt ⟨fl, vo, false, am⟩ ps s₀)
+    (hms : MSAt EM ps us fl i' (.stmt S K a' stk' m') (.stmt s k a stk m)) (hinv : InvAt ⟨fl, vo, false, am, false⟩ ps s₀)
     (hlr : LcRes (.stmt S K a' stk' m')) (h : Lc.Step us E log (.stmt S K a' stk' m') l t') : ReachAt fl EM ps us E i (s₀, log) l t' :=
   Reach.prepend_step hst (IH hlt hms (InvAt.cstep hS.units hS.objs (SettingAt.novol hS) hst hinv) hlr h)
 
@@ -165,15 +165,15 @@ theorem StmtIH.via_any {EM : EMatch} {n : Nat} (IH : StmtIH EM ps us E n) (hS : 
 
 /-- The remaining initialisation steps, in the slot whose instance is the
 object's block. -/
-theorem init_case {am : Bool} {vo : Bool} (F : ExprFactsAt fl am) (hS : SettingAt ⟨fl, vo, false, am⟩ ps us) (hcall : CallHAt ⟨fl, vo, false, am⟩ (F.EM ps us) ps us E) (hZ : ZeroHAt ⟨fl, vo, false, am⟩ ps us E)
-    {n : Nat} (IH : StmtIHAt ⟨fl, vo, false, am⟩ (F.EM ps us) ps us E n)
+theorem init_case {am : Bool} {vo : Bool} (F : ExprFactsAt fl am) (hS : SettingAt ⟨fl, vo, false, am, false⟩ ps us) (hcall : CallHAt ⟨fl, vo, false, am, false⟩ (F.EM ps us) ps us E) (hZ : ZeroHAt ⟨fl, vo, false, am, false⟩ ps us E)
+    {n : Nat} (IH : StmtIHAt ⟨fl, vo, false, am, false⟩ (F.EM ps us) ps us E n)
     {log i S K a' stk' m' b ty steps k a stk m l t' P X s n₀ sts n₁ L B}
     (hA : ActRAt fl ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E) (hV : X.vars = funcVars a.body)
     (hb : (a'.ctx us).slot s = some b) (his : LowIsAt fl X s ty steps n₀ sts n₁) (hk : LowKAt fl X k L B)
     (hc : cfg S K = (sts.flatMap flatS ++ L, B)) (hm : MemEq m m') (hi : meas S K ≤ i)
     (hstk : StkRAt (F.EM ps us) ps us fl stk stk') (hd : DstChain a'.fn.sig.ret stk')
     (hlt : CMeas (.stmt .null (.initRest b ty steps k) a stk m) ≤ n)
-    (hinv : InvAt ⟨fl, vo, false, am⟩ ps (.stmt .null (.initRest b ty steps k) a stk m))
+    (hinv : InvAt ⟨fl, vo, false, am, false⟩ ps (.stmt .null (.initRest b ty steps k) a stk m))
     (hlr : LcRes (.stmt S K a' stk' m')) (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt fl (F.EM ps us) ps us E i (.stmt .null (.initRest b ty steps k) a stk m, log) l t' := by
   cases his with
@@ -205,14 +205,14 @@ theorem init_case {am : Bool} {vo : Bool} (F : ExprFactsAt fl am) (hS : SettingA
 
 /-- **The declaration of an initialised object**, a structure or union
 or not (`C.Step.initAgg`, `C.Step.initS`). -/
-theorem init_any_run {am : Bool} {vo : Bool} {EM : EMatch} (hS : SettingAt ⟨fl, vo, false, am⟩ ps us) (hZ : ZeroHAt ⟨fl, vo, false, am⟩ ps us E) {n : Nat} (IH : StmtIHAt ⟨fl, vo, false, am⟩ EM ps us E n)
+theorem init_any_run {am : Bool} {vo : Bool} {EM : EMatch} (hS : SettingAt ⟨fl, vo, false, am, false⟩ ps us) (hZ : ZeroHAt ⟨fl, vo, false, am, false⟩ ps us E) {n : Nat} (IH : StmtIHAt ⟨fl, vo, false, am, false⟩ EM ps us E n)
     {log i S K a' stk' m' x steps k a stk m l t' P X n₀ s lv sts n₁ L B}
     (hA : ActRAt fl ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E) (hV : X.vars = funcVars a.body)
     (hsl : X.E.slotOf x = some s) (hlv : X.vars.find? (·.name == x) = some lv)
     (his : LowIsAt fl X s lv.type (C.initPre lv.type steps) n₀ sts n₁) (hk : LowKAt fl X k L B)
     (hc : cfg S K = (flatS (seqList sts) ++ L, B)) (hm : MemEq m m') (hi : meas S K ≤ i)
     (hstk : StkRAt EM ps us fl stk stk') (hd : DstChain a'.fn.sig.ret stk')
-    (hlt : CMeas (.stmt (.init x steps) k a stk m) ≤ n) (hinv : InvAt ⟨fl, vo, false, am⟩ ps (.stmt (.init x steps) k a stk m))
+    (hlt : CMeas (.stmt (.init x steps) k a stk m) ≤ n) (hinv : InvAt ⟨fl, vo, false, am, false⟩ ps (.stmt (.init x steps) k a stk m))
     (hlr : LcRes (.stmt S K a' stk' m')) (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt fl EM ps us E i (.stmt (.init x steps) k a stk m, log) l t' := by
   cases hco : C.holdsComp lv.type.ty with
@@ -253,13 +253,13 @@ theorem init_any_run {am : Bool} {vo : Bool} {EM : EMatch} (hS : SettingAt ⟨fl
 (`Frontend.Stmt.voidStmtExpr?`), lowered as its statements: C starts it
 silently, with no change of memory (`sePre_run`), to its statements
 before its frame, at the same target state; or goes wrong on the way. -/
-theorem stmtExpr_run {am : Bool} {vo : Bool} {EM : EMatch} (hS : SettingAt ⟨fl, vo, false, am⟩ ps us) {n : Nat} (IH : StmtIHAt ⟨fl, vo, false, am⟩ EM ps us E n)
+theorem stmtExpr_run {am : Bool} {vo : Bool} {EM : EMatch} (hS : SettingAt ⟨fl, vo, false, am, false⟩ ps us) {n : Nat} (IH : StmtIHAt ⟨fl, vo, false, am, false⟩ EM ps us E n)
     {log i S K a' stk' m' e k a stk m l t' P X body n₀ sts n₁ L B}
     (hA : ActRAt fl ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E) (hV : X.vars = funcVars a.body)
     (hv : Frontend.Stmt.voidStmtExpr? (.expr e) = some body) (hl : LowSLAt fl X body.toList n₀ sts n₁)
     (hk : LowKAt fl X k L B) (hc : cfg S K = (flatS (seqList sts) ++ L, B)) (hm : MemEq m m') (hi : meas S K ≤ i)
     (hstk : StkRAt EM ps us fl stk stk') (hd : DstChain a'.fn.sig.ret stk')
-    (hle : CMeas (.stmt (.expr e) k a stk m) ≤ n) (hinv : InvAt ⟨fl, vo, false, am⟩ ps (.stmt (.expr e) k a stk m))
+    (hle : CMeas (.stmt (.expr e) k a stk m) ≤ n) (hinv : InvAt ⟨fl, vo, false, am, false⟩ ps (.stmt (.expr e) k a stk m))
     (hlr : LcRes (.stmt S K a' stk' m')) (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt fl EM ps us E i (.stmt (.expr e) k a stk m, log) l t' := by
   have h₀ := cstep_star1 (L := srcL ps) (E := E) (log := log) (C.Step.exprS (e := e) (k := k) (a := a) (stk := stk) (m := m))
@@ -275,7 +275,7 @@ theorem stmtExpr_run {am : Bool} {vo : Bool} {EM : EMatch} (hS : SettingAt ⟨fl
     · rw [hc, flatS_seqList]; simp [flatS]
   · exact .inl ⟨s₂, by simpa using h₀.trans h₂, hb⟩
 
-theorem not_typed_of {am : Bool} {vo : Bool} {s k a stk m} (hinv : InvAt ⟨fl, vo, false, am⟩ ps (.stmt s k a stk m))
+theorem not_typed_of {am : Bool} {vo : Bool} {s k a stk m} (hinv : InvAt ⟨fl, vo, false, am, false⟩ ps (.stmt s k a stk m))
     (hs : ∀ Y ret, Frontend.Typed.stmt Y ret s fl false vo am = false) :
     False := by
   obtain ⟨-, -, P₀, B₀, -, hg, -⟩ := hinv.sinv
@@ -283,15 +283,15 @@ theorem not_typed_of {am : Bool} {vo : Bool} {s k a stk m} (hinv : InvAt ⟨fl, 
 
 /-- The lowering's `MemStmt`s are of no typed statement (`Typed`
 refuses a call whose result is returned in memory). -/
-theorem memStmt_none_of {am : Bool} {vo : Bool} {e k a stk m} {X : ECtx} {ms} (hinv : InvAt ⟨fl, vo, false, am⟩ ps (.stmt (.expr e) k a stk m))
+theorem memStmt_none_of {am : Bool} {vo : Bool} {e k a stk m} {X : ECtx} {ms} (hinv : InvAt ⟨fl, vo, false, am, false⟩ ps (.stmt (.expr e) k a stk m))
     (hms : memStmt? X e = some ms) : False := by
   obtain ⟨-, -, P₀, B₀, -, hg, -⟩ := hinv.sinv
   rw [typed_stmt_memStmt? hg.1] at hms; cases hms
 
 /-- **The statement step lemmas**, for the C states of every measure. -/
 theorem stmt_reach {am : Bool} {vo : Bool} (F : ExprFactsAt fl am)
-    (hS : SettingAt ⟨fl, vo, false, am⟩ ps us) (hcall : CallHAt ⟨fl, vo, false, am⟩ (F.EM ps us) ps us E) (hZ : ZeroHAt ⟨fl, vo, false, am⟩ ps us E) :
-    ∀ n, StmtIHAt ⟨fl, vo, false, am⟩ (F.EM ps us) ps us E n := by
+    (hS : SettingAt ⟨fl, vo, false, am, false⟩ ps us) (hcall : CallHAt ⟨fl, vo, false, am, false⟩ (F.EM ps us) ps us E) (hZ : ZeroHAt ⟨fl, vo, false, am, false⟩ ps us E) :
+    ∀ n, StmtIHAt ⟨fl, vo, false, am, false⟩ (F.EM ps us) ps us E n := by
   intro n
   induction n with
   | zero => intro _ _ _ _ _ _ _ _ _ _ _ _ _ _ hlt; exact absurd hlt (Nat.not_lt_zero _)
@@ -349,11 +349,11 @@ and of the start of a zero initialisation (`ZeroHAt`):
 `stmtFacts_stmt_of_call` (InitString.lean) supplies the second, and
 `stmtAt_reach` (StmtAt.lean) the first, by `call_reach`. -/
 theorem stmtFacts_stmt {am : Bool} (F : ExprFactsAt fl am)
-    (hcall : ∀ {vo : Bool} {ps us} [Profiles ps], SettingAt ⟨fl, vo, false, am⟩ ps us → ∀ {E}, CallHAt ⟨fl, vo, false, am⟩ (F.EM ps us) ps us E)
-    (hZ : ∀ {vo : Bool} {ps us} [Profiles ps], SettingAt ⟨fl, vo, false, am⟩ ps us → ∀ {E}, ZeroHAt ⟨fl, vo, false, am⟩ ps us E) :
-    ∀ {vo : Bool} {ps us} [Profiles ps], SettingAt ⟨fl, vo, false, am⟩ ps us →
+    (hcall : ∀ {vo : Bool} {ps us} [Profiles ps], SettingAt ⟨fl, vo, false, am, false⟩ ps us → ∀ {E}, CallHAt ⟨fl, vo, false, am, false⟩ (F.EM ps us) ps us E)
+    (hZ : ∀ {vo : Bool} {ps us} [Profiles ps], SettingAt ⟨fl, vo, false, am, false⟩ ps us → ∀ {E}, ZeroHAt ⟨fl, vo, false, am, false⟩ ps us E) :
+    ∀ {vo : Bool} {ps us} [Profiles ps], SettingAt ⟨fl, vo, false, am, false⟩ ps us →
       ∀ {E log i S K a' stk' m' s k a stk m l t'},
-      MSAt (F.EM ps us) ps us fl i (.stmt S K a' stk' m') (.stmt s k a stk m) → InvAt ⟨fl, vo, false, am⟩ ps (.stmt s k a stk m) →
+      MSAt (F.EM ps us) ps us fl i (.stmt S K a' stk' m') (.stmt s k a stk m) → InvAt ⟨fl, vo, false, am, false⟩ ps (.stmt s k a stk m) →
       LcRes (.stmt S K a' stk' m') →
       Lc.Step us E log (.stmt S K a' stk' m') l t' → ReachAt fl (F.EM ps us) ps us E i (.stmt s k a stk m, log) l t' :=
   by

@@ -15,7 +15,8 @@ import TrackerTheorems.Logic.MemOK
 `SimR`, from the facts a caller has:
 * the progress invariants of the state (`SInvAt`, `PInv`);
 * the memory's ambiguity invariants (`EAmbFresh`, `EAdj`: `MemOK.ambFresh`
-  and `MemOK.ambAdj`) and no empty live block (`NoEmptyLive`);
+  and `MemOK.ambAdj`), its comparisons naming only blocks below `next`
+  (`ConsBelow`: `MemOK.cons`) and no empty live block (`NoEmptyLive`);
 * the leaf's kernel-decided fragment check (`LeafOK`, LeafFrag.lean) on
   x86-64;
 * for each class the view commits, a cell holding a pointer of it whole
@@ -43,8 +44,8 @@ theorem entry_simR_of_call {F : Flags} {L : Linked} {P : Program} {s : String} {
     (hT : L.target = Target.x86_64_linux) (hu : L.units[a.unit]? = some P) (hb : defBody? P s = some body)
     (ha : a.body = body) (hleaf : LeafOK P s = true)
     (hS : SInvAt F L (.stmt body.body (.endBlock bs .stop) a stk m))
-    (hP : PInv F (.stmt body.body (.endBlock bs .stop) a stk m))
-    (hne : NoEmptyLive m) (hf : EAmbFresh m) (hadj : EAdj m)
+    (hP : PInv F L (.stmt body.body (.endBlock bs .stop) a stk m))
+    (hne : NoEmptyLive m) (hf : EAmbFresh m) (hadj : EAdj m) (hcb : ConsBelow m m.next)
     (hcells : ∀ i ∈ Kc, ∃ b off al b₁ b₂ j sb, ptrCellAt m b off al = some (.amb b₁ b₂ j sb) ∧
       m.ambRep j = m.ambRep i ∧ m.choiceOf j ≠ some false ∧ UpperOK m b₁ b₂) :
     SimR F L (.stmt body.body (.endBlock bs .stop) a stk m, log)
@@ -65,7 +66,7 @@ theorem entry_simR_of_call {F : Flags} {L : Linked} {P : Program} {s : String} {
     obtain ⟨b, off, al, b₁, b₂, j, sb, hc, hr, hch, hup⟩ := hcells i hi
     exact ⟨b₁, b₂, j, hr, eAmbAt_of_ptrCell hc, hch, hup⟩
   refine entry_simR (Kc := Kc) hS' (sfragOK_leaf hb hleaf) (contOK_entry bs) hscope trivial
-    (actTy_leaf hT hu hb ha hleaf) hmem hne hf hadj ?_ ?_ ?_ hP
+    (actTy_leaf hT hu hb ha hleaf) hmem hne hf hadj hcb ?_ ?_ ?_ hP
   · intro i hi
     obtain ⟨b₁, b₂, j, hr, he, -, -⟩ := hamb i hi
     exact ⟨b₁, b₂, j, hr, he⟩
@@ -118,13 +119,13 @@ theorem entry_simR_of_memOK {F : Flags} {L : Linked} {P : Program} {s : String} 
     (hT : L.target = Target.x86_64_linux) (hu : L.units[a.unit]? = some P) (hb : defBody? P s = some body)
     (ha : a.body = body) (hleaf : LeafOK P s = true)
     (hS : SInvAt F L (.stmt body.body (.endBlock bs .stop) a stk m))
-    (hP : PInv F (.stmt body.body (.endBlock bs .stop) a stk m))
+    (hP : PInv F L (.stmt body.body (.endBlock bs .stop) a stk m))
     (hne : NoEmptyLive m) (hok : VerifiedCC.Logic.MemOK m)
     (hcells : ∀ i ∈ Kc, ∃ b off al b₁ b₂ j sb, ptrCellAt m b off al = some (.amb b₁ b₂ j sb) ∧
       m.ambRep j = m.ambRep i ∧ m.choiceOf j ≠ some false ∧ HeapPair m b₁ b₂) :
     SimR F L (.stmt body.body (.endBlock bs .stop) a stk m, log)
       (viewAt Kc (.stmt body.body (.endBlock bs .stop) a stk m, log)) :=
-  entry_simR_of_call hT hu hb ha hleaf hS hP hne (.of_memOK hok) (.of_memOK hok) fun i hi => by
+  entry_simR_of_call hT hu hb ha hleaf hS hP hne (.of_memOK hok) (.of_memOK hok) hok.cons fun i hi => by
     obtain ⟨b, off, al, b₁, b₂, j, sb, hc, hr, hch, hh⟩ := hcells i hi
     exact ⟨b, off, al, b₁, b₂, j, sb, hc, hr, hch, .of_heapPair hne hh⟩
 

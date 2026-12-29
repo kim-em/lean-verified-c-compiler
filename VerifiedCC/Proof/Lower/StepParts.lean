@@ -142,14 +142,18 @@ theorem NodeEnv.star {X : ECtx} {G : Cfg.Ctx} {L : C.Linked} {a : C.Act} {k k' :
 /-- **The steps of a node's own code**, for the node shapes `H`: every
 step of the first statement gives an `AdvAt`, and a first statement
 with no step makes C go wrong. The expression and its subexpressions
-are in the modelled domain (`GR`; a rule may still have no result, as
+are in the modelled domain (`GRAt`; a rule may still have no result, as
 `&&` with an indeterminate floating first operand) and the node is
-typed and matched at the flag `fl` (`TRAt`, `AdvAt`). -/
+typed and matched at the flag `fl` (`TRAt`, `AdvAt`). The `GRAt` and
+`TRAt` premises are at any `bf` (BF-4b-iii-a-2); `H` and `AdvAt` have no
+`bf`. None of the five current providers' shapes (`cond_headsAt`,
+`copy_headsAt`, `ovf_headsAt`, `ptrConv_headsAt`, `va_headsAt`) is a
+bit-field access. -/
 def HeadStepsAt (fl : Bool)
     (H : ECtx → Cfg.Ctx → Cfg.Temps → C.Mem → C.RExpr → Nat → List St → Option AExpr → Nat → Prop) : Prop :=
-  ∀ {vo am : Bool} {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Typed.Ctx} {ρ : Cfg.Temps} {m : C.Mem}
+  ∀ {bf vo am mem : Bool} {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Typed.Ctx} {ρ : Cfg.Temps} {m : C.Mem}
     {k : C.RExpr} {n : Nat} {s : St} {rest : List St} {r : Option AExpr} {n' : Nat},
-    NodeEnv X G L a k m → X.P.enums = Y.P.enums → GR L a k → TRAt Y ⟨fl, vo, false, am⟩ k → H X G ρ m k n (s :: rest) r n' →
+    NodeEnv X G L a k m → X.P.enums = Y.P.enums → GRAt L a bf k → TRAt Y ⟨fl, vo, false, am, mem⟩ k bf → H X G ρ m k n (s :: rest) r n' →
     (∀ ρ' m' s', CodeStep G ρ m s ρ' m' s' → AdvAt X L a G fl ρ' k m m' n (flatS s' ++ rest) r n') ∧
       (CodeStuck G ρ m s → Wrongs L a k m)
 
@@ -205,8 +209,8 @@ inductive CondHeadAt : C.RExpr → Nat → List St → Option AExpr → Nat → 
         (some ⟨t, .temp ⟨n₂⟩⟩) n₄
 
 /-- The index of typed pointer arithmetic is an `int` operand of `Typed`. -/
-theorem ptrAdd_idx {am bf : Bool} {vo : Bool} {fl : Bool} {Y : Typed.Ctx} {p i : Ast.Expr} {sz sub ty c l}
-    (h : SrcTAt Y ⟨fl, vo, false, am⟩ (.mk (.ptrAdd p i sz sub) ty c l) bf) : Typed.expr Y i fl false vo am bf = true ∧ Typed.isIntTy Y.P.enums i vo = true := by
+theorem ptrAdd_idx {am bf mem : Bool} {vo : Bool} {fl : Bool} {Y : Typed.Ctx} {p i : Ast.Expr} {sz sub ty c l}
+    (h : SrcTAt Y ⟨fl, vo, false, am, mem⟩ (.mk (.ptrAdd p i sz sub) ty c l) bf) : Typed.expr Y i fl false vo am bf = true ∧ Typed.isIntTy Y.P.enums i vo = true := by
   rcases h with h | h | h | h | h
   · cases fl <;>
       simp only [Typed.expr, Typed.fltNode, Typed.node', Bool.and_eq_true, Bool.false_eq_true, ite_false] at h <;>
@@ -217,8 +221,8 @@ theorem ptrAdd_idx {am bf : Bool} {vo : Bool} {fl : Bool} {Y : Typed.Ctx} {p i :
   · simp [Typed.bfLvalue] at h
 
 /-- The element size of typed pointer arithmetic is positive. -/
-theorem ptrAdd_sz {am bf : Bool} {vo : Bool} {fl : Bool} {Y : Typed.Ctx} {p i : Ast.Expr} {sz sub ty c l}
-    (h : SrcTAt Y ⟨fl, vo, false, am⟩ (.mk (.ptrAdd p i sz sub) ty c l) bf) : 0 < sz := by
+theorem ptrAdd_sz {am bf mem : Bool} {vo : Bool} {fl : Bool} {Y : Typed.Ctx} {p i : Ast.Expr} {sz sub ty c l}
+    (h : SrcTAt Y ⟨fl, vo, false, am, mem⟩ (.mk (.ptrAdd p i sz sub) ty c l) bf) : 0 < sz := by
   rcases h with h | h | h | h | h
   · cases fl <;> simp only [Typed.expr, Typed.fltNode, Typed.node', Bool.and_eq_true, decide_eq_true_eq,
       Bool.false_eq_true, ite_false] at h <;> exact h.2
@@ -230,16 +234,16 @@ theorem ptrAdd_sz {am bf : Bool} {vo : Bool} {fl : Bool} {Y : Typed.Ctx} {p i : 
 /-- The lowered index of typed pointer arithmetic has the lowered type of
 its slice type (`lowR_valOkAt`; `lowR_valOkTAt` with the flag), for
 `MRAt.ptrAdd`. -/
-theorem ptrAdd_idx_valOk {am bf : Bool} {vo : Bool} {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} (hE : X.P.enums = Y.P.enums)
+theorem ptrAdd_idx_valOk {am bf mem : Bool} {vo : Bool} {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} (hE : X.P.enums = Y.P.enums)
     {p i : Ast.Expr} {sz sub ty c l n code vi n'} : ∀ {fl : Bool}, LowRAt X fl i n code (some vi) n' →
-      SrcTAt Y ⟨fl, vo, false, am⟩ (.mk (.ptrAdd p i sz sub) ty c l) bf → ValOkAt Y.P.enums true i.ty (some vi)
+      SrcTAt Y ⟨fl, vo, false, am, mem⟩ (.mk (.ptrAdd p i sz sub) ty c l) bf → ValOkAt Y.P.enums true i.ty (some vi)
   | false, hb, h => (lowR_valOkAt hT hE i hb (ptrAdd_idx h).1).toTrue (intTyAt_of (ptrAdd_idx h).2).choose_spec
   | true, hb, h => (lowR_valOkTAt hT hE i hb (ptrAdd_idx h).1).1.toTrue (intTyAt_of (ptrAdd_idx h).2).choose_spec
 
 /-- The operand of a typed value conversion is typed. -/
-theorem conv_kid {am bf : Bool} {vo : Bool} {fl : Bool} {Y : Typed.Ctx} {ck e cf fe rp ty c l}
+theorem conv_kid {am bf mem : Bool} {vo : Bool} {fl : Bool} {Y : Typed.Ctx} {ck e cf fe rp ty c l}
     (hck : ck = .intPromotion ∨ ck = .usualArith ∨ ck = .defaultArgPromotion ∨ ck = .assign ∨ ck = .cast)
-    (h : SrcTAt Y ⟨fl, vo, false, am⟩ (.mk (.conv ck e cf fe rp) ty c l) bf) : Typed.expr Y e fl false vo am bf = true := by
+    (h : SrcTAt Y ⟨fl, vo, false, am, mem⟩ (.mk (.conv ck e cf fe rp) ty c l) bf) : Typed.expr Y e fl false vo am bf = true := by
   rcases h with h | h | h | h | h <;> rcases hck with rfl | rfl | rfl | rfl | rfl
   all_goals first
     | (simp [Typed.bfLvalue] at h; done)
@@ -253,9 +257,9 @@ theorem conv_kid {am bf : Bool} {vo : Bool} {fl : Bool} {Y : Typed.Ctx} {ck e cf
 
 /-- The operand of a typed conversion, with the floats flag, has a slice
 type at the flag `vol` or a floating type. -/
-theorem conv_src_tyAt {am bf : Bool} {vo : Bool} {Y : Typed.Ctx} {ck e cf fe rp ty c l}
+theorem conv_src_tyAt {am bf mem : Bool} {vo : Bool} {Y : Typed.Ctx} {ck e cf fe rp ty c l}
     (hck : ck = .intPromotion ∨ ck = .usualArith ∨ ck = .defaultArgPromotion ∨ ck = .assign ∨ ck = .cast)
-    (h : SrcTAt Y ⟨true, vo, false, am⟩ (.mk (.conv ck e cf fe rp) ty c l) bf) :
+    (h : SrcTAt Y ⟨true, vo, false, am, mem⟩ (.mk (.conv ck e cf fe rp) ty c l) bf) :
     (∃ τ, Slice.QualType.sliceAt? Y.P.enums vo e.ty = some τ) ∨ ∃ k, Slice.QualType.flt? e.ty = some k := by
   cases hfl : Slice.QualType.flt? e.ty with
   | some fk => exact .inr ⟨fk, rfl⟩
@@ -290,10 +294,10 @@ theorem conv_src_tyAt {am bf : Bool} {vo : Bool} {Y : Typed.Ctx} {ck e cf fe rp 
 /-- The lowered value of a floating conversion's operand has its type's
 scalar type, or its floating type's format (`lowR_valOkTAt`); `ValOkAt
 true`, its type being of `sliceAt? vol` or floating (`conv_src_tyAt`). -/
-theorem fltConv_valOk {am bf : Bool} {vo : Bool} {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} (hE : X.P.enums = Y.P.enums)
+theorem fltConv_valOk {am bf mem : Bool} {vo : Bool} {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} (hE : X.P.enums = Y.P.enums)
     {ck e cf fe rp ty c l n code v n'}
     (hck : ck = .intPromotion ∨ ck = .usualArith ∨ ck = .defaultArgPromotion ∨ ck = .assign ∨ ck = .cast)
-    (hb : LowRAt X true e n code (some v) n') (h : SrcTAt Y ⟨true, vo, false, am⟩ (.mk (.conv ck e cf fe rp) ty c l) bf) :
+    (hb : LowRAt X true e n code (some v) n') (h : SrcTAt Y ⟨true, vo, false, am, mem⟩ (.mk (.conv ck e cf fe rp) ty c l) bf) :
     ValOkAt Y.P.enums true e.ty (some v) ∧ FltOk X.P.enums e.ty (some v) :=
   let hv := lowR_valOkTAt hT hE e hb (conv_kid hck h)
   ⟨hv.1.toTrue' ((conv_src_tyAt hck h).imp_right fun ⟨k, hk⟩ => ⟨k, flt?_ty hk⟩), hE ▸ hv.2⟩
@@ -455,18 +459,18 @@ with the expression's own parts (`done`, `dec`, `ready`) at the flag
 structure StepPartsAt (fl : Bool) : Prop where
   /-- The expression's lowered code has run: C catches up, then uses the
   value (`FullRAt`). -/
-  done : ∀ {vo am : Bool} {ps us} [Profiles ps], SettingAt ⟨fl, vo, false, am⟩ ps us → ∀ {E log i S K a' stk' m' e c k a stk m l t' P X n r n'},
-    ExprAtAt fl ps us i S K a' stk' m' a stk m P X c → InvAt ⟨fl, vo, false, am⟩ ps (.expr e c k a stk m) → NotCall S → NoStutter S K →
+  done : ∀ {vo am : Bool} {ps us} [Profiles ps], SettingAt ⟨fl, vo, false, am, false⟩ ps us → ∀ {E log i S K a' stk' m' e c k a stk m l t' P X n r n'},
+    ExprAtAt fl ps us i S K a' stk' m' a stk m P X c → InvAt ⟨fl, vo, false, am, false⟩ ps (.expr e c k a stk m) → NotCall S → NoStutter S K →
     MRAt X.E (a'.ctx us) a'.temps m fl e n [] r n' → FullRAt fl (a'.ctx us) a'.fn.sig.ret X c k r n' (cfg S K).1 (cfg S K).2 →
     Lc.Step us E log (.stmt S K a' stk' m') l t' → StepOutAt fl ps us E i e c k a stk m log S K a' stk' m' l t'
   /-- A decided loop condition (`DecRAt`). -/
-  dec : ∀ {vo am : Bool} {ps us} [Profiles ps], SettingAt ⟨fl, vo, false, am⟩ ps us → ∀ {E log i S K a' stk' m' e c k a stk m l t' P X v fp t},
-    ExprAtAt fl ps us i S K a' stk' m' a stk m P X c → InvAt ⟨fl, vo, false, am⟩ ps (.expr e c k a stk m) → NotCall S → NoStutter S K →
+  dec : ∀ {vo am : Bool} {ps us} [Profiles ps], SettingAt ⟨fl, vo, false, am, false⟩ ps us → ∀ {E log i S K a' stk' m' e c k a stk m l t' P X v fp t},
+    ExprAtAt fl ps us i S K a' stk' m' a stk m P X c → InvAt ⟨fl, vo, false, am, false⟩ ps (.expr e c k a stk m) → NotCall S → NoStutter S K →
     e = .val v fp → C.truth m v = some t → DecRAt fl X c k t (cfg S K).1 (cfg S K).2 →
     Lc.Step us E log (.stmt S K a' stk' m') l t' → StepOutAt fl ps us E i e c k a stk m log S K a' stk' m' l t'
   /-- A condition whose truth value is ready (`FullMAt`'s third case). -/
-  ready : ∀ {vo am : Bool} {ps us} [Profiles ps], SettingAt ⟨fl, vo, false, am⟩ ps us → ∀ {E log i S K a' stk' m' e c k a stk m l t' P X v fp r n cc cv n₁},
-    ExprAtAt fl ps us i S K a' stk' m' a stk m P X c → InvAt ⟨fl, vo, false, am⟩ ps (.expr e c k a stk m) → NotCall S → NoStutter S K →
+  ready : ∀ {vo am : Bool} {ps us} [Profiles ps], SettingAt ⟨fl, vo, false, am, false⟩ ps us → ∀ {E log i S K a' stk' m' e c k a stk m l t' P X v fp r n cc cv n₁},
+    ExprAtAt fl ps us i S K a' stk' m' a stk m P X c → InvAt ⟨fl, vo, false, am, false⟩ ps (.expr e c k a stk m) → NotCall S → NoStutter S K →
     e = .val v fp → Ready (a'.ctx us) a'.temps m v cv → CondRAt fl r n cc cv n₁ → IsCond c →
     FullRAt fl (a'.ctx us) a'.fn.sig.ret X c k (some r) n (cc ++ (cfg S K).1) (cfg S K).2 →
     Lc.Step us E log (.stmt S K a' stk' m') l t' → StepOutAt fl ps us E i e c k a stk m log S K a' stk' m' l t'
@@ -540,11 +544,11 @@ abbrev StepParts := StepPartsAt false
 (`MSAt.expr`) but for `MemEq`, the expression match being `MidMAt`, at
 the flag `fl`. It holds at either flag (`midStep_holds`). -/
 def MidStepAt (fl : Bool) : Prop :=
-  ∀ {vo am : Bool} {ps us} [Profiles ps], SettingAt ⟨fl, vo, false, am⟩ ps us → ∀ {E log i S K a' stk' m' e c k a stk m l t' P X},
+  ∀ {vo am : Bool} {ps us} [Profiles ps], SettingAt ⟨fl, vo, false, am, false⟩ ps us → ∀ {E log i S K a' stk' m' e c k a stk m l t' P X},
     ActRAt fl ps us P a a' → X.E = (funcCtx Target.x86_64_linux P a.body).E → X.vars = funcVars a.body →
     meas S K ≤ i → StkRAt (exprMatchAt fl us) ps us fl stk stk' → DstChain a'.fn.sig.ret stk' →
     (c = .ret → a.resDest = none) →
-    InvAt ⟨fl, vo, false, am⟩ ps (.expr e c k a stk m) → NotCall S → NoStutter S K → ActRes a'.fn S K →
+    InvAt ⟨fl, vo, false, am, false⟩ ps (.expr e c k a stk m) → NotCall S → NoStutter S K → ActRes a'.fn S K →
     MidMAt fl us X e c k m m' (cfg S K).1 (cfg S K).2 a' →
     Lc.Step us E log (.stmt S K a' stk' m') l t' → StepOutAt fl ps us E i e c k a stk m log S K a' stk' m' l t'
 

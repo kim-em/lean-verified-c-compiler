@@ -336,19 +336,20 @@ theorem lowR_void {X : ECtx} {Y : Typed.Ctx} {va vo am bf : Bool} :
     have hsV : Slice.QualType.sliceV? Y.P.enums _ = none := sliceAt_voidTy (vo := true) hv
     cases va <;> cases vo <;> cases bf <;> (revert ht; simp only [Typed.expr, Typed.node', Typed.bfLvalue, Typed.qIsVoidPtr, Typed.qIsVPtr, vmSlice_void hv, hv, VerifiedCC.C.fromVoidPtr, Typed.qIsInt, Typed.qIsIntTy, Typed.isIntTy, Typed.constOk, Typed.qIsPtr, Typed.qIsFnPtr, Typed.isFnPtrE, Typed.isScalar, Typed.isPtr, Typed.isInt, Typed.tyOf, Typed.qIsBool, Bool.and_eq_true, beq_iff_eq, Bool.or_eq_true, and_imp, hs, hsV, identityPtrCast_none hsV]; intros; simp_all [eq_comm (a := (none : Option Slice.Ty)), typed_lvalue_bf, isBfDesig])
 
-/-- The operands of a typed `void` `?:` are typed `void` expressions. -/
-theorem condVoid_kids {am : Bool} {vo : Bool} {fl : Bool} {Y : Typed.Ctx} {c a b ty cc l} (h : SrcTAt Y ⟨fl, vo, false, am⟩ (.mk (.cond c a b) ty cc l))
+/-- The second and third operands of a typed `void` `?:` are typed
+`void` expressions (C17 6.5.15p3, p5; the first is a scalar). -/
+theorem condVoid_kids {am bf mem : Bool} {vo : Bool} {fl : Bool} {Y : Typed.Ctx} {c a b ty cc l} (h : SrcTAt Y ⟨fl, vo, false, am, mem⟩ (.mk (.cond c a b) ty cc l) bf)
     (hv : ty.ty = .void) :
-    Typed.expr Y a fl false vo am = true ∧ a.ty.ty = .void ∧ Typed.expr Y b fl false vo am = true ∧ b.ty.ty = .void := by
-  have hn : ∀ (h : Typed.node' Y ty (.cond c a b) fl false vo am = true),
-      Typed.expr Y a fl false vo am = true ∧ a.ty.ty = .void ∧ Typed.expr Y b fl false vo am = true ∧ b.ty.ty = .void := by
+    Typed.expr Y a fl false vo am bf = true ∧ a.ty.ty = .void ∧ Typed.expr Y b fl false vo am bf = true ∧ b.ty.ty = .void := by
+  have hn : ∀ (h : Typed.node' Y ty (.cond c a b) fl false vo am bf = true),
+      Typed.expr Y a fl false vo am bf = true ∧ a.ty.ty = .void ∧ Typed.expr Y b fl false vo am bf = true ∧ b.ty.ty = .void := by
     intro h
     simp only [Typed.node', Bool.and_eq_true, Bool.or_eq_true] at h
     obtain ⟨⟨⟨⟨-, -⟩, ha⟩, hb⟩, h⟩ := h
     refine h.elim (fun h => ⟨ha, isVoidTy_ty h.1.2, hb, isVoidTy_ty h.2⟩) (fun h => ?_)
     have : (Slice.QualType.sliceAt? Y.P.enums vo ty).isSome = true := h.1.1
     rw [sliceAt_voidTy hv] at this; cases this
-  rcases h with h | h | h | h
+  rcases h with h | h | h | h | ⟨-, h⟩
   · cases fl
     · exact hn h
     · simp only [Typed.expr] at h
@@ -364,11 +365,12 @@ theorem condVoid_kids {am : Bool} {vo : Bool} {fl : Bool} {Y : Typed.Ctx} {c a b
   · simp [Typed.lvalue] at h
   · simp [Typed.callee] at h
   · simp [AggSrcT] at h
+  · rw [bfLvalue_nb rfl] at h; cases h
 
 /-- **The premise of `MRAt.condVoidRight`**: the chosen operand of a typed
 `void` `?:` has no lowered result. -/
-theorem condVoid_branch {am : Bool} {vo : Bool} {fl : Bool} {X : ECtx} {Y : Typed.Ctx} {c a b ty cc l}
-    (h : SrcTAt Y ⟨fl, vo, false, am⟩ (.mk (.cond c a b) ty cc l)) (hv : ty.ty = .void) (br : Bool) {n code r n'}
+theorem condVoid_branch {am mem bf : Bool} {vo : Bool} {fl : Bool} {X : ECtx} {Y : Typed.Ctx} {c a b ty cc l}
+    (h : SrcTAt Y ⟨fl, vo, false, am, mem⟩ (.mk (.cond c a b) ty cc l) bf) (hv : ty.ty = .void) (br : Bool) {n code r n'}
     (hl : LowRAt X fl (if br then a else b) n code r n') : r = none := by
   obtain ⟨ha, hav, hb, hbv⟩ := condVoid_kids h hv
   cases br
@@ -377,8 +379,8 @@ theorem condVoid_branch {am : Bool} {vo : Bool} {fl : Bool} {X : ECtx} {Y : Type
 
 /-- The right operand of a typed `void` comma is a typed `void`
 expression, so it has no lowered result. -/
-theorem commaVoid_right {am : Bool} {vo : Bool} {fl : Bool} {X : ECtx} {Y : Typed.Ctx} {a b ty cc l}
-    (h : SrcTAt Y ⟨fl, vo, false, am⟩ (.mk (.comma a b) ty cc l)) (hv : ty.ty = .void) {n code r n'} (hl : LowRAt X fl b n code r n') :
+theorem commaVoid_right {am mem : Bool} {vo : Bool} {fl : Bool} {X : ECtx} {Y : Typed.Ctx} {a b ty cc l}
+    (h : SrcTAt Y ⟨fl, vo, false, am, mem⟩ (.mk (.comma a b) ty cc l)) (hv : ty.ty = .void) {n code r n'} (hl : LowRAt X fl b n code r n') :
     r = none := by
   rcases h with h | h | h | h
   · replace h := expr_void h hv (fun _ _ _ h => by cases h)

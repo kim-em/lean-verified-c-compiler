@@ -87,8 +87,8 @@ theorem toy_leafOK : LeafOK toyP "f" = true := by decide
 
 /-- **The unit is typed** at every flag combination `UnitsAt` asks
 (`Typed.checkAt`), so `UnitsAt` of a link of `toyP` can hold. -/
-theorem toy_typed (fl va vo am : Bool) : VerifiedCC.Frontend.Typed.checkAt fl toyP va vo am = true := by
-  cases fl <;> cases va <;> cases vo <;> cases am <;> decide +kernel
+theorem toy_typed (fl va vo am mem : Bool) : VerifiedCC.Frontend.Typed.checkAt fl toyP va vo am false mem = true := by
+  cases fl <;> cases va <;> cases vo <;> cases am <;> cases mem <;> decide +kernel
 
 /-- **`UnitsAt` of a link of the one unit `toyP`**, at every flag
 combination: the unit premise of `fix_real` is satisfiable. -/
@@ -97,7 +97,7 @@ theorem toy_unitsAt {F : Flags} {L : Linked} (hT : L.target = Target.x86_64_linu
   target := hT
   typed P hP := by
     rw [hL, List.mem_singleton] at hP; subst hP
-    obtain ⟨fl, vo, va, am⟩ := F
+    obtain ⟨fl, vo, va, am, mem⟩ := F
     have hb : (toyP.functions.toList.all fun d => d.body.all fun b => bodyVaOk toyP b) = true := by decide +kernel
     simp only [hb, toy_typed, Bool.or_true, Bool.and_self]
   scope P hP := by
@@ -193,20 +193,22 @@ abbrev entS (L : Linked) (u : Nat) (M : Mem) (q : Ptr) (stk : List Frame) : Stat
 premises named:
 * `hS`, `SInvAt` at entry (ALL.txt row 838facbe);
 * `hP`, `PInv` at entry (the `PInv` row);
-* `hne`, `hf`, `hadj`, the memory facts `NoEmptyLive`, `EAmbFresh`,
-  `EAdj` (the last from `MemOK.ambAdj`, memok-ambfresh, not yet merged);
+* `hne`, `hf`, `hadj`, `hcb`, the memory facts `NoEmptyLive`,
+  `EAmbFresh`, `EAdj` and `ConsBelow` (from `MemOK.ambFresh`,
+  `MemOK.ambAdj` and `MemOK.cons`, `entry_simR_of_memOK`);
 * `hcells`, each committed class `Kc` has a pointer cell with adjacent
   candidates (`UpperOK`), discharged for an explicit memory by
   `fix_hcells`. -/
 theorem toy_simR {F : Flags} {L : Linked} {u : Nat} {M : Mem} {q : Ptr} {stk : List Frame} {log : List Event}
     {Kc : List Nat} (hT : L.target = Target.x86_64_linux) (hu : L.units[u]? = some toyP)
-    (hS : SInvAt F L (entS L u M q stk)) (hP : PInv F (entS L u M q stk))
+    (hS : SInvAt F L (entS L u M q stk)) (hP : PInv F L (entS L u M q stk))
     (hne : NoEmptyLive (entM L u M q)) (hf : EAmbFresh (entM L u M q)) (hadj : EAdj (entM L u M q))
+    (hcb : ConsBelow (entM L u M q) (entM L u M q).next)
     (hcells : ∀ i ∈ Kc, ∃ b off al b₁ b₂ j sb, ptrCellAt (entM L u M q) b off al = some (.amb b₁ b₂ j sb) ∧
       (entM L u M q).ambRep j = (entM L u M q).ambRep i ∧ (entM L u M q).choiceOf j ≠ some false ∧
       UpperOK (entM L u M q) b₁ b₂) :
     SimR F L (entS L u M q stk, log) (viewAt Kc (entS L u M q stk, log)) :=
-  entry_simR_of_call (a := actT u M.next) hT hu toy_defBody rfl toy_leafOK hS hP hne hf hadj hcells
+  entry_simR_of_call (a := actT u M.next) hT hu toy_defBody rfl toy_leafOK hS hP hne hf hadj hcb hcells
 
 /-- **The literal view at entry**: `p`'s cell, holding an ambiguity of a
 committed class, holds in the view the start of its upper candidate. -/
@@ -229,46 +231,48 @@ cell holding `1`.
 
 The argument's class is committed (`hin`): the view then reads `p`'s
 cell as the literal `.blk b₂ 0 .whole` (`lit_cell`). -/
-theorem toy_real {fl vo va am : Bool} {L : Linked} {E : EnvSpec} {u : Nat} {M : Mem} {b₁ b₂ j : Nat}
+theorem toy_real {fl vo va am mem : Bool} {L : Linked} {E : EnvSpec} {u : Nat} {M : Mem} {b₁ b₂ j : Nat}
     {stk : List Frame} {log : List Event} {Kc : List Nat}
-    (hU : UnitsAt ⟨fl, vo, va, am⟩ L) (hvv : va = true → vo = false ∧ am = false)
+    (hU : UnitsAt ⟨fl, vo, va, am, mem⟩ L) (hvv : va = true → vo = false ∧ am = false)
     (hT : L.target = Target.x86_64_linux) (hu : L.units[u]? = some toyP)
-    (hS : SInvAt ⟨fl, vo, va, am⟩ L (entS L u M (.amb b₁ b₂ j .whole) stk))
-    (hP : PInv ⟨fl, vo, va, am⟩ (entS L u M (.amb b₁ b₂ j .whole) stk))
+    (hS : SInvAt ⟨fl, vo, va, am, mem⟩ L (entS L u M (.amb b₁ b₂ j .whole) stk))
+    (hP : PInv ⟨fl, vo, va, am, mem⟩ L (entS L u M (.amb b₁ b₂ j .whole) stk))
     (hne : NoEmptyLive (entM L u M (.amb b₁ b₂ j .whole))) (hf : EAmbFresh (entM L u M (.amb b₁ b₂ j .whole)))
     (hadj : EAdj (entM L u M (.amb b₁ b₂ j .whole)))
+    (hcb : ConsBelow (entM L u M (.amb b₁ b₂ j .whole)) (entM L u M (.amb b₁ b₂ j .whole)).next)
     (hcells : ∀ i ∈ Kc, ∃ b off al c₁ c₂ j' sb,
       ptrCellAt (entM L u M (.amb b₁ b₂ j .whole)) b off al = some (.amb c₁ c₂ j' sb) ∧
       (entM L u M (.amb b₁ b₂ j .whole)).ambRep j' = (entM L u M (.amb b₁ b₂ j .whole)).ambRep i ∧
       (entM L u M (.amb b₁ b₂ j .whole)).choiceOf j' ≠ some false ∧ UpperOK (entM L u M (.amb b₁ b₂ j .whole)) c₁ c₂)
     (hin : inKc Kc (entM L u M (.amb b₁ b₂ j .whole)) j = true)
     (hb₂ : b₂ < M.next) (hs : SlotAt M b₂ 0 4 4) :
-    Reach (openLTS L E) (Lift (SimR ⟨fl, vo, va, am⟩ L) fun _ => True) (Lift (SimR ⟨fl, vo, va, am⟩ L) fun _ => False)
-      (Lift (SimR ⟨fl, vo, va, am⟩ L) (AfterStore b₂)) (entS L u M (.amb b₁ b₂ j .whole) stk, log) :=
+    Reach (openLTS L E) (Lift (SimR ⟨fl, vo, va, am, mem⟩ L) fun _ => True) (Lift (SimR ⟨fl, vo, va, am, mem⟩ L) fun _ => False)
+      (Lift (SimR ⟨fl, vo, va, am, mem⟩ L) (AfterStore b₂)) (entS L u M (.amb b₁ b₂ j .whole) stk, log) :=
   reach_of_view hU hvv (fun _ h => h) (fun _ h => afterStore_live h)
     (view_reach (E := E) (log := log) hT (lit_cell hin) (slot_view (pushArgs_slotAt_lt (toy_fit _) hb₂ hs))) _
-    (toy_simR hT hu hS hP hne hf hadj hcells)
+    (toy_simR hT hu hS hP hne hf hadj hcb hcells)
 
 /-- **`*p` holds `1` in the real memory**: `toy_real`'s posts, moved to
 the real states (`MRel.cellValAt_of_view`). -/
-theorem toy_real_cell {fl vo va am : Bool} {L : Linked} {E : EnvSpec} {u : Nat} {M : Mem} {b₁ b₂ j : Nat}
+theorem toy_real_cell {fl vo va am mem : Bool} {L : Linked} {E : EnvSpec} {u : Nat} {M : Mem} {b₁ b₂ j : Nat}
     {stk : List Frame} {log : List Event} {Kc : List Nat}
-    (hU : UnitsAt ⟨fl, vo, va, am⟩ L) (hvv : va = true → vo = false ∧ am = false)
+    (hU : UnitsAt ⟨fl, vo, va, am, mem⟩ L) (hvv : va = true → vo = false ∧ am = false)
     (hT : L.target = Target.x86_64_linux) (hu : L.units[u]? = some toyP)
-    (hS : SInvAt ⟨fl, vo, va, am⟩ L (entS L u M (.amb b₁ b₂ j .whole) stk))
-    (hP : PInv ⟨fl, vo, va, am⟩ (entS L u M (.amb b₁ b₂ j .whole) stk))
+    (hS : SInvAt ⟨fl, vo, va, am, mem⟩ L (entS L u M (.amb b₁ b₂ j .whole) stk))
+    (hP : PInv ⟨fl, vo, va, am, mem⟩ L (entS L u M (.amb b₁ b₂ j .whole) stk))
     (hne : NoEmptyLive (entM L u M (.amb b₁ b₂ j .whole))) (hf : EAmbFresh (entM L u M (.amb b₁ b₂ j .whole)))
     (hadj : EAdj (entM L u M (.amb b₁ b₂ j .whole)))
+    (hcb : ConsBelow (entM L u M (.amb b₁ b₂ j .whole)) (entM L u M (.amb b₁ b₂ j .whole)).next)
     (hcells : ∀ i ∈ Kc, ∃ b off al c₁ c₂ j' sb,
       ptrCellAt (entM L u M (.amb b₁ b₂ j .whole)) b off al = some (.amb c₁ c₂ j' sb) ∧
       (entM L u M (.amb b₁ b₂ j .whole)).ambRep j' = (entM L u M (.amb b₁ b₂ j .whole)).ambRep i ∧
       (entM L u M (.amb b₁ b₂ j .whole)).choiceOf j' ≠ some false ∧ UpperOK (entM L u M (.amb b₁ b₂ j .whole)) c₁ c₂)
     (hin : inKc Kc (entM L u M (.amb b₁ b₂ j .whole)) j = true)
     (hb₂ : b₂ < M.next) (hs : SlotAt M b₂ 0 4 4) :
-    Reach (openLTS L E) (Lift (SimR ⟨fl, vo, va, am⟩ L) fun _ => True) (Lift (SimR ⟨fl, vo, va, am⟩ L) fun _ => False)
+    Reach (openLTS L E) (Lift (SimR ⟨fl, vo, va, am, mem⟩ L) fun _ => True) (Lift (SimR ⟨fl, vo, va, am, mem⟩ L) fun _ => False)
       (fun c => ∃ k a stk' M', c.1 = .stmt .null (.seq [sRet] k) a stk' M' ∧ cellValAt M' b₂ 0 4 true 4 = some 1)
       (entS L u M (.amb b₁ b₂ j .whole) stk, log) :=
-  (toy_real (E := E) hU hvv hT hu hS hP hne hf hadj hcells hin hb₂ hs).bind fun _ h => .done (afterStore_real h)
+  (toy_real (E := E) hU hvv hT hu hS hP hne hf hadj hcb hcells hin hb₂ hs).bind fun _ h => .done (afterStore_real h)
 
 /-! ### A committed ambiguous argument, explicitly -/
 
@@ -440,6 +444,9 @@ theorem fix_fresh (L : Linked) (u : Nat) : EAmbFresh (fixM L u) where
     obtain ⟨e₁', e₂', -⟩ := fixM_eAmbAt h'
     exact ⟨e₁.trans e₁'.symm, e₂.trans e₂'.symm⟩
 
+theorem fix_cons (L : Linked) (u : Nat) : ConsBelow (fixM L u) (fixM L u).next := by
+  intro c hc; rw [fixM_constraints] at hc; cases hc
+
 theorem fix_adj (L : Linked) (u : Nat) : EAdj (fixM L u) := by
   intro b₁ b₂ j h
   obtain ⟨rfl, rfl, -⟩ := fixM_eAmbAt h
@@ -449,33 +456,33 @@ theorem fix_adj (L : Linked) (u : Nat) : EAdj (fixM L u) := by
 
 /-- **`entry_simR_of_call` at the explicit memory**, `Kc = [0]`, the cells
 premise (`fix_hcells`) and the memory facts (`fix_ne`, `fix_fresh`,
-`fix_adj`) discharged. -/
+`fix_adj`, `fix_cons`) discharged. -/
 theorem fix_simR {F : Flags} {L : Linked} {u : Nat} {stk : List Frame} {log : List Event}
     (hT : L.target = Target.x86_64_linux) (hu : L.units[u]? = some toyP)
-    (hS : SInvAt F L (entS L u m₀ qAmb stk)) (hP : PInv F (entS L u m₀ qAmb stk)) :
+    (hS : SInvAt F L (entS L u m₀ qAmb stk)) (hP : PInv F L (entS L u m₀ qAmb stk)) :
     SimR F L (entS L u m₀ qAmb stk, log) (viewAt fixKc (entS L u m₀ qAmb stk, log)) :=
-  toy_simR hT hu hS hP (fix_ne L u) (fix_fresh L u) (fix_adj L u) (fix_hcells L u)
+  toy_simR hT hu hS hP (fix_ne L u) (fix_fresh L u) (fix_adj L u) (fix_cons L u) (fix_hcells L u)
 
 /-- **`toy_real_cell` at the explicit memory**: from the real entry with
 `p` holding `.amb 0 1 0 .whole`, the derivation to `*p`'s cell, block
 `1`'s first `int`, holding `1` in the real memory. -/
-theorem fix_real {fl vo va am : Bool} {L : Linked} {E : EnvSpec} {u : Nat} {stk : List Frame} {log : List Event}
-    (hU : UnitsAt ⟨fl, vo, va, am⟩ L) (hvv : va = true → vo = false ∧ am = false)
+theorem fix_real {fl vo va am mem : Bool} {L : Linked} {E : EnvSpec} {u : Nat} {stk : List Frame} {log : List Event}
+    (hU : UnitsAt ⟨fl, vo, va, am, mem⟩ L) (hvv : va = true → vo = false ∧ am = false)
     (hT : L.target = Target.x86_64_linux) (hu : L.units[u]? = some toyP)
-    (hS : SInvAt ⟨fl, vo, va, am⟩ L (entS L u m₀ qAmb stk)) (hP : PInv ⟨fl, vo, va, am⟩ (entS L u m₀ qAmb stk)) :
-    Reach (openLTS L E) (Lift (SimR ⟨fl, vo, va, am⟩ L) fun _ => True) (Lift (SimR ⟨fl, vo, va, am⟩ L) fun _ => False)
+    (hS : SInvAt ⟨fl, vo, va, am, mem⟩ L (entS L u m₀ qAmb stk)) (hP : PInv ⟨fl, vo, va, am, mem⟩ L (entS L u m₀ qAmb stk)) :
+    Reach (openLTS L E) (Lift (SimR ⟨fl, vo, va, am, mem⟩ L) fun _ => True) (Lift (SimR ⟨fl, vo, va, am, mem⟩ L) fun _ => False)
       (fun c => ∃ k a stk' M', c.1 = .stmt .null (.seq [sRet] k) a stk' M' ∧ cellValAt M' 1 0 4 true 4 = some 1)
       (entS L u m₀ qAmb stk, log) :=
-  toy_real_cell hU hvv hT hu hS hP (fix_ne L u) (fix_fresh L u) (fix_adj L u) (fix_hcells L u) (fix_inKc L u) (by decide) fix_slot
+  toy_real_cell hU hvv hT hu hS hP (fix_ne L u) (fix_fresh L u) (fix_adj L u) (fix_cons L u) (fix_hcells L u) (fix_inKc L u) (by decide) fix_slot
 
 /-- **`fix_real` in a link of the one unit `toyP`**: `UnitsAt` discharged
 (`toy_unitsAt`); the state invariants at entry (`SInvAt`, `PInv`) are the
 caller's. -/
-theorem fix_real_one {fl vo va am : Bool} {L : Linked} {E : EnvSpec} {stk : List Frame} {log : List Event}
+theorem fix_real_one {fl vo va am mem : Bool} {L : Linked} {E : EnvSpec} {stk : List Frame} {log : List Event}
     (hvv : va = true → vo = false ∧ am = false)
     (hT : L.target = Target.x86_64_linux) (hL : L.units = [toyP])
-    (hS : SInvAt ⟨fl, vo, va, am⟩ L (entS L 0 m₀ qAmb stk)) (hP : PInv ⟨fl, vo, va, am⟩ (entS L 0 m₀ qAmb stk)) :
-    Reach (openLTS L E) (Lift (SimR ⟨fl, vo, va, am⟩ L) fun _ => True) (Lift (SimR ⟨fl, vo, va, am⟩ L) fun _ => False)
+    (hS : SInvAt ⟨fl, vo, va, am, mem⟩ L (entS L 0 m₀ qAmb stk)) (hP : PInv ⟨fl, vo, va, am, mem⟩ L (entS L 0 m₀ qAmb stk)) :
+    Reach (openLTS L E) (Lift (SimR ⟨fl, vo, va, am, mem⟩ L) fun _ => True) (Lift (SimR ⟨fl, vo, va, am, mem⟩ L) fun _ => False)
       (fun c => ∃ k a stk' M', c.1 = .stmt .null (.seq [sRet] k) a stk' M' ∧ cellValAt M' 1 0 4 true 4 = some 1)
       (entS L 0 m₀ qAmb stk, log) :=
   fix_real (toy_unitsAt hT hL) hvv hT (by rw [hL]; rfl) hS hP
