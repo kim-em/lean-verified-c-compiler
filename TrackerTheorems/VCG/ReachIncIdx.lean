@@ -98,9 +98,13 @@ memory with `q`'s class committed to `bo` (`HC`): the pointer addition by
 a positive offset commits it (`Mem.commitAdd`), and its result is the
 block pointer at the element. Before that step the memory is the form's;
 from it on, the form's with the class committed (`preA`), so the
-evaluation ends in that one. An offset of 0 is asked of a block pointer
-only (`IAS.PtrH.zero`). `O` and `R` are evaluated in either memory, so
-their values must not depend on the choices (`ChoiceBlind`). -/
+evaluation ends in that one. A displacement that is not positive is
+asked of a pointer whose commit changes nothing and which normalizes to
+the block pointer at `o0` (`IAS.PtrH.fix`; a block pointer, or an
+ambiguity whose class has its choice). `O` and `R` are evaluated in
+either memory, so their values must not depend on the choices
+(`ChoiceBlind`), unless the commit changes nothing (`IAS.PtrH.blO`,
+`IAS.AsgH.blR`). -/
 
 /-- **`e`'s values do not depend on the ambiguity choices**: for every
 subexpression, the three partial evaluators `ValsAgree` compares give the
@@ -301,9 +305,11 @@ abbrev _root_.VerifiedCC.Logic.IAS.kk (S : IAS) (T : Target) : Int := (if S.sub 
 `O`'s value a pointer `q` to offset `o0` of the live object `bo`
 (`PtrTo`) and the pointer addition's result at byte offset `S.off`, at
 most the block's size (one past its end is allowed here; `LdC.OK`'s cell
-premise asks for a readable element); the offset positive, or `q`'s class
-already has its choice (`q` a block pointer included) and `q` normalizes
-to the block pointer, at any offset; `O`'s values blind to the choices. -/
+premise asks for a readable element); the displacement `S.kk` positive,
+or, at any displacement, `q`'s commit a no-op (`q` a block pointer, or an
+ambiguity whose class has its choice) and `q` normalizing to the block
+pointer at `o0`; `O`'s values blind to the choices, or `q`'s commit a
+no-op. -/
 structure _root_.VerifiedCC.Logic.IAS.PtrH (L : Linked) (a : Act) (m : Mem) (S : IAS) (q : Ptr) : Prop where
   inc : Inc ⟨L, a⟩ m S.lv S.inc S.k S.ct S.bx S.n S.s S.al S.x S.r S.kl
   ptr : ptrVal ⟨L, a⟩ m S.O = some q
@@ -448,8 +454,8 @@ theorem _root_.VerifiedCC.Logic.IAS.PtrH.inert_ptrAdd (hM₀ : S.InM L.target m 
 
 /-- **The pointer addition's step**, its operands evaluated: the block
 pointer at `S.off`, which may be one past the block, in the form's memory with `q`'s class committed
-(by a positive offset; at offset 0 `q` is a block pointer, which the
-commit leaves alone). -/
+(by a positive displacement; otherwise the commit changes nothing, and
+the addition moves `q`'s normal form, the block pointer at `o0`). -/
 theorem _root_.VerifiedCC.Logic.IAS.PtrH.red_ptrAdd (hM₀ : S.InM L.target m M₀) (hM : HC q M₀ M) {kO kI : RExpr} (hO : PE ⟨L, a⟩ m S.O kO)
     {fp : Footprint} (hf : WAt S.bx fp) (hkI : kI = .val (.int (S.vI L.target)) fp) {r' : RExpr} {M' : Mem}
     (hred : Red ⟨L, a⟩ (.op (.ptrAdd S.O S.I S.sz S.sub) S.tP [kO, kI]) M r' M') :
@@ -1373,7 +1379,8 @@ theorem commit_setMem {q : Ptr} {M₀ M : Mem} (h : M = M₀.commit q true) (b :
 /-- **The premises of `*(O + I) = R` through `q`**: `*(O + I)`'s through a
 pointer that may be ambiguous (`IAS.PtrH`), the object a slot for `R`'s
 value `w`, and `R`'s values agreeing across `I`'s store, avoiding its
-block's loads, and blind to the choices. -/
+block's loads, and blind to the choices unless `q`'s commit is a
+no-op. -/
 structure _root_.VerifiedCC.Logic.IAS.AsgH (L : Linked) (a : Act) (m : Mem) (S : IAS) (q : Ptr) : Prop where
   ptr : S.PtrH L a m q
   acc : accessOf L.target (L.enums a.unit) S.tL = some (S.c, S.alA)

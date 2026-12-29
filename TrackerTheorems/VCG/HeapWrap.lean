@@ -19,18 +19,19 @@ capacity frees the old block, if any, and on a successful `malloc`
 points the static to a new block, at or past the entry memory's `next`
 of the frame it runs in; a call whose request fits keeps the old block,
 which is below the `next` of the entry memory of any frame entered after
-its allocation. The rules here start from an established frame. They
-ask nothing of how the destination block compares with the entry
-memory's `next` (`next` bounds only the protected blocks, `hK`), so they
-cover both cases. The `Lt` rules (`reach_vcg_compoundLt`) need the block
-below `next`.
+its allocation. The rules here start from an established frame. A
+heap block may lie on either side of the entry memory's `next` (`next`
+bounds only the protected blocks, `hK`), so they cover both cases; a
+destination that is not a heap block must be below `next` (`HeapDest`).
+The `Lt` rules (`reach_vcg_compoundLt`) need the block below `next`.
 
 For `*(O ± I) = R` the element's block is a destination (`HeapDest`: a
 heap block, or a block below the entry memory's `next`), and `O`'s value
 may be an ambiguous pointer (`IAS.AsgH`): the pointer addition commits
-its class, a choice of the view's cells, and the rule goes on in a real
-memory of the run (`HInv`). `O` and `R` must then be blind to the
-choices (`ChoiceBlind`). `IAS.OK.asgH` is the literal case.
+its class, a class of a pointer the list `E` names (or the commit is a
+no-op), and the rule goes on with `M`'s choices so changed (`HInv M E`).
+`O` and `R` must be blind to the choices (`ChoiceBlind`) unless the
+commit is a no-op. `IAS.OK.asgH` is the literal case.
 For `lhs op= rhs` and `*I = R` the destination is a heap block reached
 through a literal block pointer (`.blk`); where a rule asks only the
 destination (`lhs op= rhs`, as `p[1] += 1`), a base holding an ambiguity
@@ -147,10 +148,12 @@ frame (`S.bx` its block, `S.n` its width), and `O`'s value `q` points into
 the element's block `S.bo` (`IAS.AsgH`), a destination (`HeapDest`): a
 heap block, or a block below the entry memory's `next`. The pointer
 addition commits `q`'s class, a no-op when it has a choice (`q` a block
-pointer included), else a class of one of the cells `E` (`hqE`); so `M₁`,
-the memory before the byte write but for `I`'s store, is a real memory of
-the run (`HInv`), equal to `M` but for its choices, as the entry memory
-`m₀'` is to `m₀` with the same choices. Pointer bytes need a heap block
+pointer included), else the class of a pointer the list `E` names
+(`hqE`; `E` only accounts for the choices changed). `M₁` is `M` with that
+commit applied, so `HInv M E M₁`, equal to `M` but for its choices, as the
+entry memory `m₀'` is to `m₀` with the same choices; the final memory is
+`M₁` with `I`'s store and the element's bytes written (the run need not
+pass through `M₁` itself). Pointer bytes need a heap block
 the write keeps sound (`StoreOK`); integer bytes may go to any
 destination. The frame holds after both stores: `x`'s slot takes the
 stored value wrapped to its cell, and the element's bytes are written

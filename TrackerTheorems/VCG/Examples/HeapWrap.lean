@@ -33,7 +33,7 @@ word initialised.
 * **Through an ambiguous `bucket`.** `reach_vcg_asgIncHeap` at the shapes
   of naugraph.c:283–284, `bucket[--bmin] = 0;` with `bucket`'s class
   committed and the index possibly 0, and `bucket[++bmax] = 0;` with the
-  class uncommitted, the store recording its choice.
+  class uncommitted, the pointer addition recording its choice.
 -/
 
 namespace VerifiedCC.Logic.VCG.Examples.HeapWrapEx
@@ -303,12 +303,14 @@ naugraph.c:283–284 store through `bucket`, a static `int *` that
 (`.amb b₁ bo j`). `reach_vcg_asgIncHeap` takes them through the possibly
 ambiguous pointer. In the first, `bucket`'s class already has its choice
 (`BucketCommitted`) and the element's block is a reused one, below the
-entry memory's `next`; the index `--bmin` may be 0, and the choice table
-and the memory before the byte write are unchanged. The second is an
-isolated test of the commit, `bucket`'s class with no choice (in nauty
-the class has its choice by then, as in the first): the element's block is
-a heap block, the index `++bmax` positive, and the store goes on with
-`j`'s choice recorded, the entry memory given the same choices. -/
+entry memory's `next`; the index `--bmin` may be 0, the choice table is
+unchanged, and the final memory is `M` with `bmin`'s store and the
+element's bytes written. The second is an isolated test of the commit,
+`bucket`'s class with no choice (in nauty the class has its choice by
+then, as in the first): the element's block is a heap block, the index
+`++bmax` positive, the pointer addition records `j`'s choice, and the
+continuation gets that choice, the entry memory given the same choices,
+and both writes. -/
 
 section Bucket
 variable {L : Linked} {E' : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {log : List Event}
@@ -343,8 +345,9 @@ def bucketS (inc : Bool) (x : String) (p : SrcPos) (bx : BlockId) (z r : Int) (b
     off := 4 * k, c := .int 4 true, alA := 4, w := .int 0, bs := zB }
 
 /-- **`bucketAsg`'s premises** (`IAS.AsgH`), `bucket` holding `q`, which
-points to the start of `bo`, and the index `k` either positive or `q`'s
-class committed. -/
+points to the start of `bo`, and the index `k` either positive or, at
+any index, `q`'s commit a no-op and `q` normalizing to the start of `bo`
+(a block pointer, or an ambiguity whose class has its choice). -/
 theorem bucket_asgH (hF : FrB heap L m₀ A Sc M) {x : String} {s : Slot} (hl : look Sc x = some s)
     (hlay : s.lay = .int 4 true 4) {z : Int} (hv : s.v = .int z) (hlo : LayOK L A tI (.int 4 true 4))
     {inc : Bool} {r : Int} (har : intArith (if inc then .add else .sub) true 32 (convInt L.target .int z) 1 = some r)
@@ -391,8 +394,9 @@ def BucketCommitted (M : Mem) (j : Nat) : Prop := M.choiceOf j = some true
 /-- **naugraph.c:283, `bucket[--bmin] = 0;`**, `bucket` holding
 `.amb b₁ bo j` with its class committed (`BucketCommitted`), the
 element's block reused, below the entry memory's `next`. The index may
-be 0 (`bmin > cnt ≥ 0`). The memory before the byte write is `M` with
-`bmin`'s store, and the entry memory is `m₀`. -/
+be 0 (`bmin > cnt ≥ 0`). The choice table is unchanged: the final
+memory is `M` with `bmin`'s store and the element's bytes written, and
+the entry memory `m₀` with the element's bytes written. -/
 example (hIK : IKeep I K) (hF : FrB heap L m₀ A Sc M) {s : Slot} (hl : look Sc "bmin" = some s)
     (hlay : s.lay = .int 4 true 4) {z : Int} (hv : s.v = .int z) (hlo : LayOK L A tI (.int 4 true 4)) {r : Int}
     (har : intArith .sub true 32 (convInt L.target .int z) 1 = some r) {p : SrcPos} {b₁ bo : BlockId} {j : Nat}
@@ -421,11 +425,11 @@ example (hIK : IKeep I K) (hF : FrB heap L m₀ A Sc M) {s : Slot} (hl : look Sc
       exact h _ hF' rfl hI'
 
 /-- **naugraph.c:284's shape, `bucket[++bmax] = 0;`, `bucket`'s class
-with no choice** (an isolated test of the commit): `bucket`'s cell, at
-offset 0 of its block `gb`, is the view's one cell; the element's block
-is a heap block, the index positive. The store goes on in a real memory
-of the run (`HInv`) with `j`'s choice recorded, the entry memory given
-the same choices. -/
+with no choice** (an isolated test of the commit): the singleton list
+(any block `gb`, offset 0) names `bucket`'s pointer for `HInv`; the
+element's block is a heap block, the index positive. The continuation
+gets `M₁`, `M` with `j`'s choice recorded (`HInv`), the entry memory
+given the same choices, and both writes made on top of `M₁`. -/
 example (hIK : IKeep I K) (hF : FrB heap L m₀ A Sc M) {s : Slot} (hl : look Sc "bmax" = some s)
     (hlay : s.lay = .int 4 true 4) {z : Int} (hv : s.v = .int z) (hlo : LayOK L A tI (.int 4 true 4)) {r : Int}
     (har : intArith .add true 32 (convInt L.target .int z) 1 = some r) {p : SrcPos} {gb b₁ bo : BlockId}
