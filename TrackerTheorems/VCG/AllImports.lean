@@ -26,6 +26,8 @@ import TrackerTheorems.VCG.CallArgHeap
 import TrackerTheorems.VCG.Examples.CallArgHeap
 import TrackerTheorems.VCG.CallArgHeapStmt
 import TrackerTheorems.VCG.Examples.CallArgHeapPtr
+import TrackerTheorems.VCG.FreeHeap
+import TrackerTheorems.VCG.Examples.FreeHeap
 import TrackerTheorems.VCG.CallComma
 import TrackerTheorems.VCG.CallG
 import TrackerTheorems.VCG.CallNest

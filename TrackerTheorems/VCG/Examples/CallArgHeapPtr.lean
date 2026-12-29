@@ -47,7 +47,7 @@ abbrev argE (cst : Bool) (l : SrcPos) : Ast.Expr :=
   .mk (.conv .pointerToPointer (.mk (.conv .cast (qE l) true false []) tP .rvalue l) cst false []) tCP .rvalue l
 
 theorem hfrag_argE (cst : Bool) (l : SrcPos) : HFrag (argE cst l) :=
-  .conv (.inr (.inr (.inr (.inr (.inr ⟨rfl, tCI, rfl, .inl rfl⟩)))))
+  .conv (.inr (.inr (.inr (.inr (.inr (.inl ⟨rfl, tCI, rfl, .inl rfl⟩))))))
     (.conv (.inr (.inr (.inr (.inr (.inl ⟨rfl, rfl⟩))))) (.conv (.inl rfl) .var))
 
 /-- A pointer-to-pointer conversion of a pointer, as `castPtr` makes it. -/

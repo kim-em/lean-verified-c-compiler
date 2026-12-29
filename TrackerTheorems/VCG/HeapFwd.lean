@@ -368,9 +368,7 @@ theorem hfwd (hE : HCells m₀ E) (hF : HFwd m₀ E m₁) {e₀ : Ast.Expr} {x x
     cases hrel with | op hn hks =>
     obtain ⟨_, _, hf⟩ := hn
     cases hf with | conv hc _ =>
-    obtain ⟨q, hq, hc⟩ : ∃ q, _ = CType.pointer q ∧ (addsQuals _ q = true ∨ fromVoidPtr _ = true) := by
-      rcases hc with hc | hc | ⟨hc, -⟩ | hc | ⟨hc, -⟩ | ⟨-, hc⟩ <;>
-        first | exact hc | cases hc | simp [intConvKind] at hc
+    obtain ⟨q, hq, hc⟩ := hc.ptrToPtr
     cases hks with | cons h hks =>
     cases hks
     have hd := h.done_of (hs.1 _ (.head _))
@@ -381,7 +379,7 @@ theorem hfwd (hE : HCells m₀ E) (hF : HFwd m₀ E m₁) {e₀ : Ast.Expr} {x x
       obtain ⟨q', fp, -, -, rfl⟩ := hk.done_ptr hd (by simp [hp₀])
       cases h with
       | val hnp => exact absurd rfl (hnp _)
-      | ptr _ => exact ⟨_, _, .conv (.ptrToPtr hq (hc.elim (fun h => .inr (.inl h)) .inl))⟩
+      | ptr _ => exact ⟨_, _, .conv (.ptrToPtr hq (hc _ _ _ _))⟩
     · cases hp
   | pnull hv hk =>
     cases hrel with | op _ hks =>

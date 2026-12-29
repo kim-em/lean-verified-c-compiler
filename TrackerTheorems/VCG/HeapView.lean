@@ -74,24 +74,50 @@ step `Conv.castPtr`, C17 6.5.4p5), and a pointer-to-pointer conversion
 that adds qualifiers (C17 6.3.2.3p2) or is from a pointer to `void`
 (the model's `fromVoidPtr`, which also takes qualified `void` and puts no
 condition on the destination; C17's rule is 6.3.2.3p1, docs/C-SEMANTICS.md
-on `Conv.ptrToPtr`), the steps `Conv.ptrToPtr` and `Red.convQualImplicit`.
+on `Conv.ptrToPtr`), or is to a pointer to `void` whose qualifiers ask
+an alignment of at most 1 (`(void *)p`, as nauty passes a pointer to
+`free`), the steps `Conv.ptrToPtr` and `Red.convQualImplicit`.
 
-A pointer-to-pointer conversion justified only by the alignment of the
-pointer (6.3.2.3p7, `Conv.ptrToPtr`'s third disjunct) is not in the
-fragment: whether it is defined depends on the pointer, and the real
+Any other pointer-to-pointer conversion justified only by the alignment
+of the pointer (6.3.2.3p7, `Conv.ptrToPtr`'s third disjunct) is not in
+the fragment: whether it is defined depends on the pointer, and the real
 pointer (an ambiguous one, say) and the view's (a cell's literal block
 pointer) may differ in it, so a step of one need not be a step of the
-other. -/
+other. A target of `void` with alignment at most 1 asks an alignment of
+1 (`ptrAlign`), which every pointer has (`HConv.ptrToPtr`). -/
 def HConv (k : ConvKind) (e : Ast.Expr) (ty : QualType) : Prop :=
   k = .lvalue ∨ k = .arrayDecay ∨ (intConvKind k = true ∧ ∃ ik, e.ty.ty = .int ik) ∨ k = .nullToPointer ∨
     (k = .cast ∧ castSameB e.ty.ty ty.ty = true) ∨
-    (k = .pointerToPointer ∧ ∃ q, ty.ty = .pointer q ∧ (addsQuals e.ty.ty q = true ∨ fromVoidPtr e.ty.ty = true))
+    (k = .pointerToPointer ∧ ∃ q, ty.ty = .pointer q ∧ (addsQuals e.ty.ty q = true ∨ fromVoidPtr e.ty.ty = true)) ∨
+    (k = .pointerToPointer ∧ ∃ q, ty.ty = .pointer q ∧ q.ty = .void ∧ q.quals.align ≤ 1)
+
+/-- A pointer to `void` whose qualifiers ask an alignment of at most 1
+asks an alignment of 1 (`rowAlign` falls back to 1 for `void`). -/
+theorem ptrAlign_void_le {T : Target} {P : Program} {q : QualType} (hv : q.ty = .void) (hal : q.quals.align ≤ 1) :
+    ptrAlign T P q = 1 := by
+  simp only [ptrAlign, rowAlign, hv, objAlign, scalarAlign, LeanCFrontend.Check.alignOfTy]
+  simp
+  omega
+
+/-- A pointer-to-pointer conversion of the fragment is defined at every
+pointer: it adds qualifiers, is from `void *`, or asks an alignment of 1. -/
+theorem HConv.ptrToPtr {e : Ast.Expr} {ty : QualType} (hc : HConv .pointerToPointer e ty) :
+    ∃ q, ty.ty = .pointer q ∧ ∀ (T : Target) (P : Program) (m : Mem) (p : Ptr),
+      fromVoidPtr e.ty.ty = true ∨ addsQuals e.ty.ty q = true ∨ m.Aligned (m.norm p) (ptrAlign T P q) := by
+  rcases hc with hc | hc | ⟨hc, -⟩ | hc | ⟨hc, -⟩ | ⟨-, q, hq, hc⟩ | ⟨-, q, hq, hv, hal⟩
+  · cases hc
+  · cases hc
+  · simp [intConvKind] at hc
+  · cases hc
+  · cases hc
+  · exact ⟨q, hq, fun _ _ _ _ => hc.elim (fun h => .inr (.inl h)) .inl⟩
+  · exact ⟨q, hq, fun _ _ _ _ => .inr (.inr fun _ _ => by rw [ptrAlign_void_le hv hal, Nat.mod_one])⟩
 
 /-- **The expressions of the engine's fragment**: integer constants,
 variables, lvalue conversions, array decay, integer conversions,
 arithmetic, comparisons, unary operators, `!`, pointer arithmetic, `*`,
 members and `&`, `nullToPointer` conversions, and the conversions of a
-pointer that keep it (`HConv`). (No pointer difference, other pointer
+pointer that keep it and are defined at every pointer (`HConv`). (No pointer difference, other pointer
 cast or conversion, or string literal.) -/
 inductive HFrag : Ast.Expr → Prop
   | intConst {v ty cat loc} : HFrag (.mk (.intConst v) ty cat loc)

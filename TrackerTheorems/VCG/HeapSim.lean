@@ -442,17 +442,15 @@ theorem hred_null {e₁ : Ast.Expr} {cst fe : Bool} {rp} {ty : QualType}
     | skip
 
 /-- **The simulation of a pointer-to-pointer conversion of the fragment**
-(`HConv`: one that adds qualifiers or is from `void *`, `Conv.ptrToPtr`,
-or `Red.convQualImplicit`): the pointer is passed on, related as it was. -/
+(`HConv`: one that adds qualifiers, is from `void *` or is to a `void *`
+asking alignment 1, `Conv.ptrToPtr`, or `Red.convQualImplicit`): the pointer is passed on, related as it was. -/
 theorem hred_pconv {e₁ : Ast.Expr} {cst fe : Bool} {rp} {ty : QualType}
     (hc : HConv .pointerToPointer e₁ ty)
     {ke : RExpr} {ks : List RExpr} (hs : RRels E ks [ke])
     {x' : RExpr} {m' : Mem} (hr : Red ⟨L, a⟩ (.op (.conv .pointerToPointer e₁ cst fe rp) ty ks) m x' m') :
     ∃ xv', Red ⟨L, a⟩ (.op (.conv .pointerToPointer e₁ cst fe rp) ty [ke]) (hview m₀ E) xv' (hview m₀ E) ∧
       RRel E x' xv' ∧ MStep E m m' := by
-  obtain ⟨q, hq, hc⟩ : ∃ q, ty.ty = .pointer q ∧ (addsQuals e₁.ty.ty q = true ∨ fromVoidPtr e₁.ty.ty = true) := by
-    rcases hc with hc | hc | ⟨hc, -⟩ | hc | ⟨hc, -⟩ | ⟨-, hc⟩ <;>
-      first | exact hc | cases hc | simp [intConvKind] at hc
+  obtain ⟨q, hq, hc⟩ := hc.ptrToPtr
   have hs' := hs
   cases hs with | cons h₁ hs =>
   cases hs
@@ -462,7 +460,7 @@ theorem hred_pconv {e₁ : Ast.Expr} {cst fe : Bool} {rp} {ty : QualType}
     cases h₁ with
     | ptr hl =>
       cases hcv <;> first
-        | exact ⟨_, .conv (.ptrToPtr hq (hc.elim (fun h => .inr (.inl h)) .inl)), .ptr hl, .inl rfl⟩
+        | exact ⟨_, .conv (.ptrToPtr hq (hc _ _ _ _)), .ptr hl, .inl rfl⟩
         | (simp_all; done)
     | val hnp => cases hcv <;> first | exact absurd rfl (hnp _) | (simp_all; done)
   case convQualImplicit =>
