@@ -48,6 +48,7 @@ namespace VerifiedCC.Proof.Lower
 
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep
+variable {bf : Bool}
 
 section
 open VerifiedCC.C
@@ -415,7 +416,7 @@ theorem ActRAt.resBytes_mem {fl : Bool} {ps : List Program} [Profiles ps] {us : 
 /-- **A returning activation with a result object has no internal
 caller** (`InvAt.intRes`): neither stack has an internal frame on top. -/
 theorem notInternal_of_res {am mem : Bool} {EM : EMatch} {fl vo : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit}
-    {v k a stk m stk'} (hinv : InvAt ⟨fl, vo, false, am, mem⟩ ps (.ret v k a stk m)) {p : C.Ptr} (hp : a.resDest = some p)
+    {v k a stk m stk'} (hinv : InvAt ⟨fl, vo, false, am, mem⟩ ps (.ret v k a stk m) bf) {p : C.Ptr} (hp : a.resDest = some p)
     (hs : StkRAt EM ps us fl stk stk') : ∀ dst K a'' stk₀, stk' ≠ .internal dst K a'' :: stk₀ := by
   rintro dst K a'' stk₀ rfl
   obtain ⟨e, c, k', a₀, stk₁, rfl, -, -⟩ := hs.internal
@@ -425,7 +426,7 @@ theorem notInternal_of_res {am mem : Bool} {EM : EMatch} {fl vo : Bool} {ps : Li
 /-- C's stack of a returning activation with a result object has no
 internal frame on top (`InvAt.intRes`). -/
 theorem cNotInternal_of_res {am mem : Bool} {fl vo : Bool} {ps : List Program} [Profiles ps] {v k a stk m}
-    (hinv : InvAt ⟨fl, vo, false, am, mem⟩ ps (.ret v k a stk m)) {p : C.Ptr} (hp : a.resDest = some p) :
+    (hinv : InvAt ⟨fl, vo, false, am, mem⟩ ps (.ret v k a stk m) bf) {p : C.Ptr} (hp : a.resDest = some p) :
     ∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk' := by
   rintro e c k' a' stk' rfl
   have h : a.resDest = none := intRes_none hinv.intRes hinv.typed
@@ -434,7 +435,7 @@ theorem cNotInternal_of_res {am mem : Bool} {fl vo : Bool} {ps : List Program} [
 /-- The result object of a returning activation is more than 16 bytes
 (`C.objSize_gt16_of_retInMem`, from `SInvAt`'s `RetMemOK`). -/
 theorem InvAt.resSize {am mem : Bool} {fl vo : Bool} {ps : List Program} [Profiles ps] {v k a stk m}
-    (hinv : InvAt ⟨fl, vo, false, am, mem⟩ ps (.ret v k a stk m)) {p : C.Ptr} (hp : a.resDest = some p) {n : Nat}
+    (hinv : InvAt ⟨fl, vo, false, am, mem⟩ ps (.ret v k a stk m) bf) {p : C.Ptr} (hp : a.resDest = some p) {n : Nat}
     (hn : C.objSize (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) a.fn.type.ret.ty = some n) : 16 < n := by
   rcases hinv.sinv.2 with ⟨-, -, hd⟩ | ⟨-, hrm, -⟩
   · rw [hp] at hd; cases hd

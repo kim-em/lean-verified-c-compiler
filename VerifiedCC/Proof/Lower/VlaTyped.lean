@@ -43,6 +43,7 @@ write of the pointer updates against `Red.vmPtrCompound` and
 namespace VerifiedCC.Proof.Lower
 
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.Frontend
+variable {bf : Bool}
 
 /-- A variably modified node the lowering lowers (PR 2a). -/
 def VlaNode : ExprNode → Prop
@@ -64,14 +65,14 @@ def VlaStmt : Stmt → Prop
 /-- **At `vla := false`, a typed statement is no variably modified
 statement.** -/
 theorem typed_not_vlaStmt {am : Bool} {Y : Typed.Ctx} {ret : QualType} {fl vo : Bool} {st : Stmt}
-    (h : Typed.stmt Y ret st fl false vo am = true) (hv : VlaStmt st) : False := by
+    (h : Typed.stmt Y ret st fl false vo am bf = true) (hv : VlaStmt st) : False := by
   cases st <;> simp only [VlaStmt] at hv <;> simp [Typed.stmt] at h
 
 /-- A typed expression statement (no statement expression), at
 `mem := false`, is a typed expression. -/
-theorem typed_stmt_expr_noMem {Y : Typed.Ctx} {ret : QualType} {e : Ast.Expr} {fl va vo am : Bool}
-    (hn : Stmt.voidStmtExpr? (.expr e) = none) (h : Typed.stmt Y ret (.expr e) fl va vo am false false = true) :
-    Typed.expr Y e fl va vo am = true := by
+theorem typed_stmt_expr_noMem {Y : Typed.Ctx} {ret : QualType} {e : Ast.Expr} {fl va vo am bf : Bool}
+    (hn : Stmt.voidStmtExpr? (.expr e) = none) (h : Typed.stmt Y ret (.expr e) fl va vo am bf false = true) :
+    Typed.expr Y e fl va vo am bf = true := by
   rw [Typed.stmt] at h
   split at h
   · next hv => rw [hn] at hv; cases hv

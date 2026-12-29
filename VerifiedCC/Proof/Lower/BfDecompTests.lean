@@ -209,7 +209,7 @@ example {fl vo am mem : Bool} {x c' i bty c₀ l₀}
 /-- The match of a bit-field access has no typing at `bf := false`
 (a negative test: its premise is meant to be unsatisfiable). -/
 example {fl vo am mem : Bool} {e cf fe rp ty x c' i bty k}
-    (ht : TRAt Y ⟨fl, vo, false, am, mem⟩ (.op (.conv .lvalue e cf fe rp) ty [.op (.bitField x c' i) bty [k]])) : False :=
+    (ht : TRAt Y ⟨fl, vo, false, am, mem⟩ (.op (.conv .lvalue e cf fe rp) ty [.op (.bitField x c' i) bty [k]]) false) : False :=
   not_tr_bfKid ht
 
 /-! ### The decomposition's bit-field cases at `bf := true` (BF-4b-ii-b-2)

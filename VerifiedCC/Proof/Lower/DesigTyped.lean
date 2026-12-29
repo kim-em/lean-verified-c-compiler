@@ -27,6 +27,7 @@ itself is at `vol := false`, as the typing invariant has it.
 namespace VerifiedCC.Proof.Lower
 
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C VerifiedCC.Frontend VerifiedCC.Proof.Progress
+variable {bf : Bool}
 
 /-- Whether a slice type is a pointer's. -/
 def tyIsPtr : Slice.Ty → Bool
@@ -114,8 +115,8 @@ theorem qIsBool_not_ptr {es : Array EnumInfo} {vo : Bool} {q : QualType} (h : Ty
 
 /-- A typed `toBool` conversion is of `_Bool`, so of no pointer type. -/
 theorem srcT_toBool {am mem : Bool} {vo : Bool} {fl : Bool} {Y : Typed.Ctx} {e cst fe rp ty c l}
-    (h : SrcTAt Y ⟨fl, vo, false, am, mem⟩ (.mk (.conv .toBool e cst fe rp) ty c l)) : isPtrTy ty = false := by
-  rcases h with h | h | h | h | ⟨⟨⟩, -⟩
+    (h : SrcTAt Y ⟨fl, vo, false, am, mem⟩ (.mk (.conv .toBool e cst fe rp) ty c l) bf) : isPtrTy ty = false := by
+  rcases h.nbf rfl with h | h | h | h
   · apply qIsBool_not_ptr
     cases fl
     · simp only [Typed.expr, Typed.node', Bool.and_eq_true] at h; exact h.2
@@ -127,13 +128,13 @@ theorem srcT_toBool {am mem : Bool} {vo : Bool} {fl : Bool} {Y : Typed.Ctx} {e c
   · simp [Typed.callee] at h
   · obtain ⟨_, _, _, _, _, _, _, _, he, -⟩ := h; cases he
 
-theorem srcT_kid {am mem : Bool} {vo : Bool} {fl : Bool} {Y : Typed.Ctx} {n ty c l e} (h : SrcTAt Y ⟨fl, vo, false, am, mem⟩ (.mk n ty c l))
-    (hk : C.kidsOf n = some [e]) : SrcTAt Y ⟨fl, vo, false, am, mem⟩ e :=
+theorem srcT_kid {am mem : Bool} {vo : Bool} {fl : Bool} {Y : Typed.Ctx} {n ty c l e} (h : SrcTAt Y ⟨fl, vo, false, am, mem⟩ (.mk n ty c l) bf)
+    (hk : C.kidsOf n = some [e]) : SrcTAt Y ⟨fl, vo, false, am, mem⟩ e bf :=
   srcT_kids h hk e (List.mem_singleton_self _)
 
 mutual
 /-- **`ChainL` of a typed lvalue.** -/
-theorem chainL_of_srcT {am mem : Bool} {vo : Bool} {fl : Bool} {Y : Typed.Ctx} : ∀ (e : Ast.Expr), SrcTAt Y ⟨fl, vo, false, am, mem⟩ e → ChainL e
+theorem chainL_of_srcT {am mem : Bool} {vo : Bool} {fl : Bool} {Y : Typed.Ctx} : ∀ (e : Ast.Expr), SrcTAt Y ⟨fl, vo, false, am, mem⟩ e bf → ChainL e
   | ⟨n, _, _, _⟩, h => by
     cases n
     case member e _ _ => simp only [ChainL]; exact chainL_of_srcT e (srcT_kid h rfl)
@@ -141,7 +142,7 @@ theorem chainL_of_srcT {am mem : Bool} {vo : Bool} {fl : Bool} {Y : Typed.Ctx} :
     all_goals simp [ChainL]
 
 /-- **`ChainP` of a typed pointer expression.** -/
-theorem chainP_of_srcT {am mem : Bool} {vo : Bool} {fl : Bool} {Y : Typed.Ctx} : ∀ (p : Ast.Expr), SrcTAt Y ⟨fl, vo, false, am, mem⟩ p → ChainP p
+theorem chainP_of_srcT {am mem : Bool} {vo : Bool} {fl : Bool} {Y : Typed.Ctx} : ∀ (p : Ast.Expr), SrcTAt Y ⟨fl, vo, false, am, mem⟩ p bf → ChainP p
   | ⟨n, ty, _, _⟩, h => by
     cases n
     case conv k a _ _ _ =>
@@ -162,14 +163,14 @@ theorem chainP_of_srcT {am mem : Bool} {vo : Bool} {fl : Bool} {Y : Typed.Ctx} :
 end
 
 /-- **`PtrAt` of a typed pointer expression.** -/
-theorem ptrAt_of_srcT {am mem : Bool} {vo : Bool} {fl : Bool} {Y : Typed.Ctx} : ∀ (p : Ast.Expr), SrcTAt Y ⟨fl, vo, false, am, mem⟩ p → PtrAt p
+theorem ptrAt_of_srcT {am mem : Bool} {vo : Bool} {fl : Bool} {Y : Typed.Ctx} : ∀ (p : Ast.Expr), SrcTAt Y ⟨fl, vo, false, am, mem⟩ p bf → PtrAt p
   | ⟨n, ty, _, _⟩, h => by
     cases n
     case conv k a _ _ _ => simp only [PtrAt]; exact ptrAt_of_srcT a (srcT_kid h rfl)
     case ptrAdd p i _ _ =>
       simp only [PtrAt]
       refine ⟨?_, ptrAt_of_srcT p (srcT_kids h rfl p (by simp))⟩
-      rcases h with h | h | h | h | ⟨⟨⟩, -⟩
+      rcases h.nbf rfl with h | h | h | h
       · cases fl <;> simp [Typed.expr, Typed.node', Typed.fltNode] at h <;> exact isPtrTy_of_isPtr h.1.1.1.2
       · simp [Typed.lvalue] at h
       · simp [Typed.callee] at h
@@ -180,7 +181,7 @@ theorem ptrAt_of_srcT {am mem : Bool} {vo : Bool} {fl : Bool} {Y : Typed.Ctx} : 
       case deref p _ =>
         simp only [PtrAt]
         refine ⟨?_, ptrAt_of_srcT p (srcT_kid (srcT_kid h rfl) rfl)⟩
-        rcases h with h | h | h | h | ⟨⟨⟩, -⟩
+        rcases h.nbf rfl with h | h | h | h
         · cases fl <;> simp [Typed.expr, Typed.node', Typed.fltNode, Typed.lvalue] at h <;>
             exact h.1.1.2.elim isPtrTy_of_isPtr isPtrTy_of_isFnPtrE
         · simp [Typed.lvalue] at h
@@ -190,7 +191,7 @@ theorem ptrAt_of_srcT {am mem : Bool} {vo : Bool} {fl : Bool} {Y : Typed.Ctx} : 
     case comma a b =>
       simp only [PtrAt]
       refine ⟨?_, ptrAt_of_srcT b (srcT_seqRest h b (by simp [seqRest]))⟩
-      rcases h with h | h | h | h | ⟨⟨⟩, -⟩
+      rcases h.nbf rfl with h | h | h | h
       · cases fl
         · simp [Typed.expr, Typed.node'] at h; exact isPtrTy_comma (vo := vo) h.2
         · simp only [Typed.expr, Typed.fltNode] at h
@@ -219,13 +220,14 @@ theorem tyOf_composite {es : Array EnumInfo} {vo : Bool} {e : Ast.Expr} {k : Nat
 /-- **A typed structure assignment's type is laid out** (`aggAssignOk`,
 `Slice.copyOk`, `copyTyOk_laidOut`), as `RedUB.volAgg` asks. -/
 theorem srcT_assign_laidOut {am mem : Bool} {vo : Bool} {fl : Bool} {Y : Typed.Ctx} {l q : Ast.Expr} {ty c lc} {k : Nat}
-    (h : SrcTAt Y ⟨fl, vo, false, am, mem⟩ (.mk (.assign l q) ty c lc)) (hk : l.ty.ty = .composite k) :
+    (h : SrcTAt Y ⟨fl, vo, false, am, mem⟩ (.mk (.assign l q) ty c lc) bf) (hk : l.ty.ty = .composite k) :
     LaidOut Target.x86_64_linux Y.P.composites Y.P.enums l.ty.ty := by
-  have hagg : Typed.aggAssignOk Y l q ty fl false vo am = true := by
-    rcases h with h | h | h | h | ⟨⟨⟩, -⟩
+  have hagg : Typed.aggAssignOk Y l q ty fl false vo am bf = true := by
+    rcases h.nbf rfl with h | h | h | h
     · have hs := tyOf_composite (es := Y.P.enums) (vo := vo) hk
       have hf := fltOf_composite hk
-      cases fl <;> simp [Typed.expr, Typed.node', Typed.fltNode, Typed.isFlt, Typed.isScalar, hs, hf] at h <;> exact h.2
+      cases bf <;> cases fl <;> simp [Typed.expr, Typed.node', Typed.fltNode, Typed.isFlt, Typed.isScalar, hs, hf,
+        bfLvalue_comp hk] at h <;> exact h.2
     · simp [Typed.lvalue] at h
     · simp [Typed.callee] at h
     · obtain ⟨_, _, _, _, _, _, _, _, he, -⟩ := h; cases he

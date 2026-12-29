@@ -30,6 +30,7 @@ namespace VerifiedCC.Proof.Lower
 
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep
+variable {bf : Bool}
 
 section
 open VerifiedCC.C
@@ -343,7 +344,7 @@ theorem noVolMem_vaInstall {m : C.Mem} (hp : NoVolMem m) (R O : C.BlockId) (lay 
 /-- **Every step of the C semantics keeps live objects of positive
 size**, given the objects of the units' definitions positive sizes. -/
 theorem objPos_step {am mem : Bool} (hO : ObjsPos ps)
-    {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') {fl : Bool} (hinv : InvAt ⟨fl, vo, false, am, mem⟩ ps s) :
+    {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') {fl : Bool} (hinv : InvAt ⟨fl, vo, false, am, mem⟩ ps s bf) :
     ∀ m, memOf s' = some m → ObjPos m := by
   have hp : ∀ m, memOf s = some m → ObjPos m := hinv.pos
   intro m' hm'
@@ -408,10 +409,10 @@ theorem objPos_step {am mem : Bool} (hO : ObjsPos ps)
     obtain ⟨-, -, P, B, -, hg, -⟩ := hinv.sinv
     simp [Progress.GoodSAt, Frontend.Typed.stmt] at hg
   | vlaBoundV =>
-    obtain ⟨-, -, P, B, -, -, -, -, hc, -⟩ := hinv.sinv
+    obtain ⟨-, -, P, B, -, -, -, -, -, hc, -⟩ := hinv.sinv
     exact hc.elim (fun h => absurd h.1 (by simp)) (fun h => nomatch h.1)
   | vlaAllocV =>
-    obtain ⟨-, -, P, B, -, -, -, -, hc, -⟩ := hinv.sinv
+    obtain ⟨-, -, P, B, -, -, -, -, -, hc, -⟩ := hinv.sinv
     exact hc.elim (fun h => h.elim) (fun h => nomatch h.1)
   | alloca _ hb _ hpl =>
     obtain ⟨-, -, P, B, -, he | ⟨-, E₀, body, hp, -⟩, -⟩ := hinv.sinv
@@ -447,14 +448,14 @@ theorem objPos_step {am mem : Bool} (hO : ObjsPos ps)
   | _ => first | (cases hm'; done) | (cases hm'; exact hp _ rfl) | (split at hm' <;> (cases hm'; exact hp _ rfl))
 
 /-- **The invariants along every C step.** -/
-theorem InvAt.cstep {am : Bool} {fl : Bool} (hU : Progress.UnitsAt ⟨fl, vo, false, am, false⟩ (srcL ps)) (hO : ObjsPos ps) (hV : ObjsVolOK ps)
-    {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') (hinv : InvAt ⟨fl, vo, false, am, false⟩ ps s) : InvAt ⟨fl, vo, false, am, false⟩ ps s' :=
+theorem InvAt.cstep {am : Bool} {fl : Bool} (hU : Progress.UnitsAt ⟨fl, vo, false, am, false⟩ (srcL ps) bf) (hO : ObjsPos ps) (hV : ObjsVolOK ps)
+    {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') (hinv : InvAt ⟨fl, vo, false, am, false⟩ ps s bf) : InvAt ⟨fl, vo, false, am, false⟩ ps s' bf :=
   InvAt.step hU hV h hinv (objPos_step hO h hinv)
 
 /-- The invariants along executions of `C.openLTS`. -/
-theorem InvAt.star {am : Bool} {fl : Bool} (hU : Progress.UnitsAt ⟨fl, vo, false, am, false⟩ (srcL ps)) (hO : ObjsPos ps) (hV : ObjsVolOK ps)
+theorem InvAt.star {am : Bool} {fl : Bool} (hU : Progress.UnitsAt ⟨fl, vo, false, am, false⟩ (srcL ps) bf) (hO : ObjsPos ps) (hV : ObjsVolOK ps)
     {s s' : C.State × List C.Event} {tr}
-    (h : Star (C.openLTS (srcL ps) E) s tr s') (hinv : InvAt ⟨fl, vo, false, am, false⟩ ps s.1) : InvAt ⟨fl, vo, false, am, false⟩ ps s'.1 := by
+    (h : Star (C.openLTS (srcL ps) E) s tr s') (hinv : InvAt ⟨fl, vo, false, am, false⟩ ps s.1 bf) : InvAt ⟨fl, vo, false, am, false⟩ ps s'.1 bf := by
   induction h with
   | refl => exact hinv
   | step hs _ ih => exact ih (InvAt.cstep hU hO hV hs.1 hinv)

@@ -28,6 +28,7 @@ namespace VerifiedCC.Proof.Lower
 
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep VerifiedCC.Proof.Progress VerifiedCC.Frontend
+variable {bf : Bool}
 
 section
 variable {L : C.Linked} {a : C.Act} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem}
@@ -52,17 +53,18 @@ theorem tr_nodeAtB {am mem : Bool} {vo : Bool} {fl bf : Bool} {Y : Typed.Ctx} {n
 /-- `Ent.op1L` with the operand a bit-field designator: its operand `k`
 caught up to `.loc q fp`, or C goes wrong in it. -/
 theorem Ent.bf1L {n ty x c i bty k p} {P : C.RExpr → Prop} (hk : CUL L a G ρ k m p)
-    (h : ∀ q fp, p.eval G ρ = some (.ptr q) → Ent L a (.op n ty [.op (.bitField x c i) bty [.loc q fp]]) m P) :
+    (h : ∀ q fp, RStar L a k m (.loc q fp) m → p.eval G ρ = some (.ptr q) →
+      Ent L a (.op n ty [.op (.bitField x c i) bty [.loc q fp]]) m P) :
     Ent L a (.op n ty [.op (.bitField x c i) bty [k]]) m P := by
   have hK : IsCtx (fun z => C.RExpr.op n ty [.op (.bitField x c i) bty [z]]) :=
     (isCtx_one _ _).comp (isCtx_one _ _)
   rcases hk with ⟨q, fp, hs, hq⟩ | hw
-  · exact Ent.pre (hs.ctx hK) (h q fp hq)
+  · exact Ent.pre (hs.ctx hK) (h q fp hs hq)
   · exact .inl (hw.ctx hK)
 
 /-- `Ent.op2L` with the first operand a bit-field designator. -/
 theorem Ent.bf2L {n ty x c i bty ka kb pa rb} {P : C.RExpr → Prop} (ha : CUL L a G ρ ka m pa) (hb : CU L a G ρ kb m rb)
-    (h : ∀ q fx y fy, pa.eval G ρ = some (.ptr q) → ValR G ρ y rb →
+    (h : ∀ q fx y fy, RStar L a ka m (.loc q fx) m → pa.eval G ρ = some (.ptr q) → ValR G ρ y rb →
       Ent L a (.op n ty [.op (.bitField x c i) bty [.loc q fx], .val y fy]) m P) :
     Ent L a (.op n ty [.op (.bitField x c i) bty [ka], kb]) m P := by
   have hKl : IsCtx (fun z => C.RExpr.op n ty [.op (.bitField x c i) bty [z], kb]) :=
@@ -70,7 +72,7 @@ theorem Ent.bf2L {n ty x c i bty ka kb pa rb} {P : C.RExpr → Prop} (ha : CUL L
   rcases ha with ⟨q, fx, hsa, hq⟩ | hw
   · have hKr : IsCtx (fun z => C.RExpr.op n ty [.op (.bitField x c i) bty [.loc q fx], z]) := isCtx_two_right _ _ _
     rcases hb with ⟨y, fy, hsb, hy⟩ | hw
-    · exact Ent.pre ((hsa.ctx hKl).trans (hsb.ctx hKr)) (h q fx y fy hq hy)
+    · exact Ent.pre ((hsa.ctx hKl).trans (hsb.ctx hKr)) (h q fx y fy hsa hq hy)
     · exact .inl (Wrongs.pre (hsa.ctx hKl) (hw.ctx hKr))
   · exact .inl (hw.ctx hKl)
 
@@ -98,7 +100,7 @@ theorem own_enter {bf am mem : Bool} {fl : Bool} {vo : Bool} {h : C.RExpr} {n₀
     (hcomb : CombinedHead h) (hm : MemEq m mL) (hw : C.MInv m) (hva : VolAccAt L a h m)
     (hbfv : bf = true → ∀ {op ty x c' i bty k₀ ks p bo sz w sg n₁ rest'},
       h = .op op ty (.op (.bitField x c' i) bty [k₀] :: ks) →
-      c₀ = .instr (.bfload (⟨n₁⟩ : Temp (.int w sg)) p bo sz) :: rest' → BfLoadVolOK L a G ρ m x c' i p bo := by
+      c₀ = .instr (.bfload (⟨n₁⟩ : Temp (.int w sg)) p bo sz) :: rest' → BfLoadVolOK L a G ρ m x c' i k₀ p bo := by
       intro h; cases h) :
     ∃ i rest, c₀ = .instr i :: rest ∧ Cfg.isCall i = false ∧ Cfg.isVol i = false ∧ i.isVaArg = false ∧
       i.isAtomic = false ∧ (∀ ρ' mL', InstrStep G ρ i mL ρ' mL' →
@@ -296,12 +298,12 @@ theorem own_enter {bf am mem : Bool} {fl : Bool} {vo : Bool} {h : C.RExpr} {n₀
         ⟨hkl, hkc, (styOf?_of_hl hkl).symm.trans h₁, by rw [← hkc]; exact h₂, hk, hnbl, hnbc, hconv⟩
       have hvol := hbfv rfl rfl rfl
       refine ⟨_, _, rfl, rfl, rfl, rfl, rfl, fun ρ' mL' hs => ?_, fun hn => ?_⟩
-      · exact Ent.bf2L hcl hcr fun q fx y fy hq hy =>
+      · exact Ent.bf2L hcl hcr fun q fx y fy hsa hq hy =>
           ((enter_bfcompound hcs hct hkl' hb ⟨kb, hkb⟩ har (br.2.2 _ rfl) (bl.2.2.mono br.1) (Nat.le_trans bl.1 br.1)
-            hq hy hm hvol).1 ρ' mL' hs).bfMid
-      · exact (Ent.bf2L (P := fun _ => False) hcl hcr fun q fx y fy hq hy => .inl
+            hq hy hm (hvol.settle hsa)).1 ρ' mL' hs).bfMid
+      · exact (Ent.bf2L (P := fun _ => False) hcl hcr fun q fx y fy hsa hq hy => .inl
           ((enter_bfcompound hcs hct hkl' hb ⟨kb, hkb⟩ har (br.2.2 _ rfl) (bl.2.2.mono br.1) (Nat.le_trans bl.1 br.1)
-            hq hy hm hvol).2 hn)).wrongs
+            hq hy hm (hvol.settle hsa)).2 hn)).wrongs
   | @bfincDec _ _ _ k ct _ _ x c' i bty _ _ kd _ a' n₁ bo sz w s wc sc hl hb h₂ hk =>
     first
     | exact (not_tr_bfKid ht).elim
@@ -336,10 +338,10 @@ theorem own_enter {bf am mem : Bool} {fl : Bool} {vo : Bool} {h : C.RExpr} {n₀
         ⟨hkl, hkc, (styOf?_of_hl hkl).symm.trans h₁, by rw [← hkc]; exact h₂, hk, hnbl, hnbc⟩
       have hvol := hbfv rfl rfl rfl
       refine ⟨_, _, rfl, rfl, rfl, rfl, rfl, fun ρ' mL' hs => ?_, fun hn => ?_⟩
-      · exact Ent.bf1L hcl fun q fp hq =>
-          ((enter_bfincDec hcs hit hkl' hb ⟨kb, hkb⟩ bl.2.2 bl.1 hq hm hvol).1 ρ' mL' hs).bfMid
-      · exact (Ent.bf1L (P := fun _ => False) hcl fun q fp hq => .inl
-          ((enter_bfincDec hcs hit hkl' hb ⟨kb, hkb⟩ bl.2.2 bl.1 hq hm hvol).2 hn)).wrongs
+      · exact Ent.bf1L hcl fun q fp hs₀ hq =>
+          ((enter_bfincDec hcs hit hkl' hb ⟨kb, hkb⟩ bl.2.2 bl.1 hq hm (hvol.settle hs₀)).1 ρ' mL' hs).bfMid
+      · exact (Ent.bf1L (P := fun _ => False) hcl fun q fp hs₀ hq => .inl
+          ((enter_bfincDec hcs hit hkl' hb ⟨kb, hkb⟩ bl.2.2 bl.1 hq hm (hvol.settle hs₀)).2 hn)).wrongs
   | _ => exact hcomb.elim
 
 end
@@ -347,15 +349,16 @@ end
 /-- **`MidEnterAt`**, at either flag: a combined head's load leads to the
 mid-stage `MidMAt`, C having caught up on the operands (its steps before
 the redex) but not taken the combined redex, or C silently goes wrong. -/
-theorem midEnter_holds (fl : Bool) : MidEnterAt fl := by
+theorem midEnter_holds (fl : Bool) : MidEnterAt fl bf := by
   intro vo am ps us _ hS E log i S K a' stk' m' e c k a stk m l t' P X n code₀ r n' tail Kx h n₀ c₀ r₀ n₀' tail₀
-    hx hinv hnc hns hmr hcode hf hK hrs hc hlo ho hcomb hgh hth hmc hst
+    hx hinv hbv hnc hns hmr hcode hf hK hrs hc hlo ho hcomb hgh hth hmc hst
   have hAt := hx.act.atomR hS.lower
   rw [← hx.ctx] at hAt
   have hE : X.E.P.enums = (actY P a).P.enums := by rw [hx.ctx]; rfl
   have hcs : (srcL ps).comps a.unit = X.E.P.composites := by rw [CStep.comps_of_unit hx.act.prog, hx.ctx]; rfl
   obtain ⟨i₀, rest, rfl, hic, hiv, hiva, hiat, hstep, hstuck⟩ := own_enter hAt hE hcs hS.units.target hgh hth ho hcomb hx.mem hinv.sinv.1.1
     (((hinv.volAcc hS.novol).star hrs).ctx hK)
+    (fun hb {_ _ _ _ _ _ _ _ _ _ _ _ _ _ _} hh _ => ((hbv hb) Kx _ _ _ _ _ _ _ _ hK (by rw [← hh]; exact hrs)).loadVolOK _ _ _ _)
   rw [hc] at hcode
   obtain ⟨rfl, hK₁⟩ := cfg_consD (by simpa using hcode) hns
   have hlt : meas .skip K < i := by have := hx.meas; simp only [meas, stSize] at *; omega
@@ -382,11 +385,12 @@ theorem midEnter_holds (fl : Bool) : MidEnterAt fl := by
 /-- **The expression-step theorem** for the expression match, with every
 part proved (`stepPartsAt`, `midStep_holds`, `midEnter_holds`), at
 either flag. -/
-theorem exprMatch_step_all {fl : Bool} {am vo : Bool} {ps us} [Profiles ps] (hS : SettingAt ⟨fl, vo, false, am, false⟩ ps us) {E log i S K a' stk' m' e c k a stk m l t'}
-    (hms : MSAt (exprMatchAt fl us) ps us fl i (.stmt S K a' stk' m') (.expr e c k a stk m)) (hinv : InvAt ⟨fl, vo, false, am, false⟩ ps (.expr e c k a stk m))
+theorem exprMatch_step_all {fl : Bool} {am vo : Bool} {ps us} [Profiles ps] (hS : SettingAt ⟨fl, vo, false, am, false⟩ ps us bf) {E log i S K a' stk' m' e c k a stk m l t'}
+    (hms : MSAt (exprMatchAt fl us) ps us fl i (.stmt S K a' stk' m') (.expr e c k a stk m)) (hinv : InvAt ⟨fl, vo, false, am, false⟩ ps (.expr e c k a stk m) bf)
+    (hbs : bf = true → BfVolAt (srcL ps) (.expr e c k a stk m) ∧ BfIndetAt (srcL ps) (.expr e c k a stk m))
     (hnc : NotCall S) (hlr : LcRes (.stmt S K a' stk' m')) (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt fl (exprMatchAt fl us) ps us E i (.expr e c k a stk m, log) l t' ∨
       HandoffAt fl (exprMatchAt fl us) ps us E i (.expr e c k a stk m, log) (.stmt S K a' stk' m') :=
-  exprMatch_step (midStep_holds fl) (midEnter_holds fl) hS hms hinv hnc hlr hst
+  exprMatch_step (midStep_holds fl) (midEnter_holds fl) hS hms hinv hbs hnc hlr hst
 
 end VerifiedCC.Proof.Lower

@@ -52,6 +52,7 @@ namespace VerifiedCC.Proof.Lower
 
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep
+variable {bf : Bool}
 
 /-- **The objects of the units' definitions have positive sizes** (a fact
 of the first slice): the parameters and automatic objects of every
@@ -69,10 +70,12 @@ progress invariant's facts of the units
 (`Progress.UnitsAt ⟨fl, vo, false, false, false⟩`, of `Typed.checkAt fl · false vo`), the definitions'
 (`DefsOKAt fl`: their parameters' ABI types by `AbiTyRAt fl`, so at
 `true` a floating parameter lowers to its floating IR type), and the
-results' (`RetsOKAt fl`, which holds at either flag, `retsOKAt`). -/
-structure SettingAt (F : Progress.Flags) (ps : List Program) [Profiles ps] (us : List Lc.Unit) : Prop where
-  lower : LowersAt F (Profiles.retained ps) ps us
-  units : Progress.UnitsAt F (srcL ps)
+results' (`RetsOKAt fl`, which holds at either flag, `retsOKAt`). The
+units' facts are at `bf` (bit-field designators typed), as is the
+lowering; the compiler's entry point is at `false` (`Final`). -/
+structure SettingAt (F : Progress.Flags) (ps : List Program) [Profiles ps] (us : List Lc.Unit) (bf : Bool) : Prop where
+  lower : LowersAt F (Profiles.retained ps) ps us bf
+  units : Progress.UnitsAt F (srcL ps) bf
   defs : DefsOKAt F.fl ps
   rets : RetsOKAt F.fl ps
   objs : ObjsPos ps
@@ -83,7 +86,7 @@ structure SettingAt (F : Progress.Flags) (ps : List Program) [Profiles ps] (us :
   novol : ObjsVolOK ps
 
 /-- `SettingAt` without the floats slice. -/
-abbrev Setting := SettingAt ⟨false, false, false, false, false⟩
+abbrev Setting (ps : List Program) [Profiles ps] (us : List Lc.Unit) : Prop := SettingAt ⟨false, false, false, false, false⟩ ps us false
 
 /-- **The ways a statement starts a full expression**, with the code
 the lowering runs for the expression, its use and the C continuation,
@@ -268,35 +271,35 @@ def NotCall (S : St) : Prop := ∀ i, S = .instr i → Cfg.isCall i = false
 at the flag `fl` and the atomic flag `am` (`SettingAt ⟨fl, vo, false, am, false⟩`, `MSAt`,
 `InvAt ⟨fl, vo, false, am, false⟩`, at the setting's `vo`). The record built from the
 expression match, `exprFactsAt`, is at either `am`. -/
-structure ExprFactsAt (fl am : Bool) where
+structure ExprFactsAt (fl am bf : Bool) where
   /-- The expression match, for the C units `ps` and their lowerings `us`. -/
   EM : List Program → List Lc.Unit → EMatch
   resumesExt : ∀ ps us, ResumesExt (EM ps us)
   resumesInt : ∀ ps us, ResumesInt (EM ps us)
   /-- A full expression C starts matches its lowered code. -/
-  start : ∀ {vo : Bool} {ps us} [Profiles ps], SettingAt ⟨fl, vo, false, am, false⟩ ps us → ∀ {P X e c k code B a a' stk m mL}, ActRAt fl ps us P a a' →
-    X.E = (funcCtx Target.x86_64_linux P a.body).E → InvAt ⟨fl, vo, false, am, false⟩ ps (.expr (.src e) c k a stk m) →
+  start : ∀ {vo : Bool} {ps us} [Profiles ps], SettingAt ⟨fl, vo, false, am, false⟩ ps us bf → ∀ {P X e c k code B a a' stk m mL}, ActRAt fl ps us P a a' →
+    X.E = (funcCtx Target.x86_64_linux P a.body).E → InvAt ⟨fl, vo, false, am, false⟩ ps (.expr (.src e) c k a stk m) bf →
     StartAt fl (a'.ctx us) X e c k code B → MemEq m mL → (EM ps us).cur X (.src e) c k a m mL code B a'
   /-- **The expression-step theorem.** -/
-  step : ∀ {vo : Bool} {ps us} [Profiles ps], SettingAt ⟨fl, vo, false, am, false⟩ ps us → ∀ {E log i S K a' stk' m' e c k a stk m l t'},
-    MSAt (EM ps us) ps us fl i (.stmt S K a' stk' m') (.expr e c k a stk m) → InvAt ⟨fl, vo, false, am, false⟩ ps (.expr e c k a stk m) →
-    NotCall S → LcRes (.stmt S K a' stk' m') → Lc.Step us E log (.stmt S K a' stk' m') l t' →
+  step : ∀ {vo : Bool} {ps us} [Profiles ps], SettingAt ⟨fl, vo, false, am, false⟩ ps us bf → ∀ {E log i S K a' stk' m' e c k a stk m l t'},
+    MSAt (EM ps us) ps us fl i (.stmt S K a' stk' m') (.expr e c k a stk m) → InvAt ⟨fl, vo, false, am, false⟩ ps (.expr e c k a stk m) bf →
+    (bf = true → BfVolAt (srcL ps) (.expr e c k a stk m) ∧ BfIndetAt (srcL ps) (.expr e c k a stk m)) → NotCall S → LcRes (.stmt S K a' stk' m') → Lc.Step us E log (.stmt S K a' stk' m') l t' →
     ReachAt fl (EM ps us) ps us E i (.expr e c k a stk m, log) l t' ∨
       HandoffAt fl (EM ps us) ps us E i (.expr e c k a stk m, log) (.stmt S K a' stk' m')
   /-- The first statement of the code an expression match runs, if
   any, is `StOK` (`CodeOK`: an `exit` leaves an enclosing construct, a
   `scope`'s slots are declared), for the target's progress
   (`rel_progress`). -/
-  codeOK : ∀ {vo : Bool} {ps us} [Profiles ps], SettingAt ⟨fl, vo, false, am, false⟩ ps us → ∀ {P X e c k a m mL code B a'}, ActRAt fl ps us P a a' →
+  codeOK : ∀ {vo : Bool} {ps us} [Profiles ps], SettingAt ⟨fl, vo, false, am, false⟩ ps us bf → ∀ {P X e c k a m mL code B a'}, ActRAt fl ps us P a a' →
     X.E = (funcCtx Target.x86_64_linux P a.body).E → (EM ps us).cur X e c k a m mL code B a' → CodeOK a'.fn code B
   /-- A call instruction's operands are ready in C, or the call is the
   continuation's and C hands off to the statements. -/
-  call : ∀ {vo : Bool} {ps us} [Profiles ps], SettingAt ⟨fl, vo, false, am, false⟩ ps us → ∀ {E log i dst f sig args K a' stk' m' e c k a stk m},
+  call : ∀ {vo : Bool} {ps us} [Profiles ps], SettingAt ⟨fl, vo, false, am, false⟩ ps us bf → ∀ {E log i dst f sig args K a' stk' m' e c k a stk m},
     MSAt (EM ps us) ps us fl i (.stmt (.instr (.call dst f sig args)) K a' stk' m') (.expr e c k a stk m) →
-    InvAt ⟨fl, vo, false, am, false⟩ ps (.expr e c k a stk m) → CallReadyAt ((srcL ps).enums a.unit) fl (EM ps us) ps us E log dst f sig args K a' m' e c k a stk m ∨
+    InvAt ⟨fl, vo, false, am, false⟩ ps (.expr e c k a stk m) bf → CallReadyAt ((srcL ps).enums a.unit) fl (EM ps us) ps us E log dst f sig args K a' m' e c k a stk m ∨
       HandoffAt fl (EM ps us) ps us E i (.expr e c k a stk m, log) (.stmt (.instr (.call dst f sig args)) K a' stk' m')
 
 /-- `ExprFactsAt` without the floats slice. -/
-abbrev ExprFacts := ExprFactsAt false false
+abbrev ExprFacts := ExprFactsAt false false false
 
 end VerifiedCC.Proof.Lower

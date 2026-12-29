@@ -52,6 +52,7 @@ lowering with `Lc.Ok`: the unit of the closed setting. At `false`,
 namespace VerifiedCC.Proof.Lower.ClosedAtTests
 
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Sem
+variable {bf : Bool}
 
 def pos0 : SrcPos := ⟨"t.c", 0, 0, 0⟩
 def dblTy : QualType := .mk (.float .double) {} none
@@ -162,13 +163,13 @@ theorem cUnit_wf : (srcL [cUnit]).WF := by
     (intro h; simp [cF, cG] at h)
 
 /-- **The setting at `true`, closed**, for the unit. -/
-theorem cUnit_setting : SettingAt ⟨true, false, false, false, false⟩ [cUnit] cLcs := settingAt (lowersAt_iff_mapM.2 cUnit_lowers) cUnit_wf
+theorem cUnit_setting : SettingAt ⟨true, false, false, false, false⟩ [cUnit] cLcs false := settingAt (lowersAt_iff_mapM.2 cUnit_lowers) cUnit_wf
 
 /-- **The closed refinement at `true`**: from any startup memory of the C
 unit, in any environment, the lowered unit refines it. -/
 theorem cUnit_refines (E : C.EnvSpec) (m₀ : C.Mem) (hm : C.InitMem (srcL [cUnit]) m₀) :
     Refines (Lc.lts cLcs E) (.wait [] m₀, []) (C.openLTS (srcL [cUnit]) E) (.wait [] m₀, []) :=
-  correctAt (lowersAt_iff_mapM.2 cUnit_lowers) (RetainedOK.of_nil rfl) cUnit_wf (.of_initMem hm)
+  correctAt (lowersAt_iff_mapM.2 cUnit_lowers) (RetainedOK.of_nil rfl) cUnit_wf (.of_initMem hm) nofun nofun
 
 /-! ### Binding a floating parameter -/
 

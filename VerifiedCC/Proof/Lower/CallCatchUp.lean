@@ -24,6 +24,7 @@ namespace VerifiedCC.Proof.Lower
 
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Proof.CStep VerifiedCC.Proof.Progress VerifiedCC.Frontend
+variable {bf : Bool}
 
 section
 variable {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Typed.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {fl : Bool}
@@ -104,7 +105,7 @@ theorem OwnAt.callHead {h n₀ c₀ r₀ n₀'} (ho : OwnAt X G ρ m fl h n₀ c
 
 /-- **C catches up on a code-less callee**, to its lowered value. -/
 theorem MCalleeAt.catchUp {am mem : Bool} (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums) {m₀ : C.Mem} {fl : Bool} {vo : Bool} {kf n callee n₁}
-    (h : MCalleeAt X G ρ m₀ fl kf n [] callee n₁) (hg : GR L a kf) (ht : TRAt Y ⟨fl, vo, false, am, mem⟩ kf) :
+    (h : MCalleeAt X G ρ m₀ fl kf n [] callee n₁) (hg : GRAt L a bf kf) (ht : TRAt Y ⟨fl, vo, false, am, mem⟩ kf bf) :
     (∃ v fp, RStar L a kf m (.val v fp) m ∧ Cfg.calleeVal instrSem G ρ callee = some v) ∨ Wrongs L a kf m := by
   cases h with
   | val hv _ _ => exact .inl ⟨_, _, .refl, hv⟩

@@ -40,6 +40,8 @@ args = #[])`.
 namespace VerifiedCC.Proof.Lower
 
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
+
+variable {bf : Bool}
 open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep VerifiedCC.Frontend
 open SF SliceCheck
 
@@ -47,7 +49,7 @@ open SF SliceCheck
 
 /-- The symbols of a unit that lowers, its objects' and its functions',
 unused declarations included, are distinct (`Names`). -/
-theorem lowerAt_allSyms {am : Bool} {fl vo : Bool} {k : List String} {p : Ast.Program} {U : Lc.Unit} (h : lowerKAt ⟨fl, vo, false, am, false⟩ k p = .ok U) :
+theorem lowerAt_allSyms {am : Bool} {fl vo : Bool} {k : List String} {p : Ast.Program} {U : Lc.Unit} (h : lowerKAt ⟨fl, vo, false, am, false⟩ k p bf = .ok U) :
     (Names.allSyms p).Nodup := by
   have hs := (lowerAt_ok h).1
   unfold sourceRejectionsAt at hs
@@ -97,7 +99,7 @@ theorem declLinkage_of_find {p : Ast.Program} (h : (Names.allSyms p).Nodup) {s :
     unfold Names.allSyms at h
     exact (List.nodup_append.1 h).2.2 _ (List.mem_map.2 ⟨g, hgm, hgs⟩) _ (List.mem_map.2 ⟨d, hdm, hds⟩) rfl
 
-theorem units_nodup {am mem : Bool} {fl vo : Bool} {ps : List Ast.Program} {R : Nat → List String} {us : List Lc.Unit} (hl : LowersAt ⟨fl, vo, false, am, mem⟩ R ps us) {u : Nat}
+theorem units_nodup {am mem : Bool} {fl vo : Bool} {ps : List Ast.Program} {R : Nat → List String} {us : List Lc.Unit} (hl : LowersAt ⟨fl, vo, false, am, mem⟩ R ps us bf) {u : Nat}
     {P : Ast.Program} (hP : ps[u]? = some P) : (Names.allSyms P).Nodup := by
   obtain ⟨U, hU⟩ := lowerAt_unit hl hP
   exact lowerAt_allSyms hU
@@ -152,7 +154,7 @@ the caller's unit `P`, through the block of `g`'s symbol** (`FunBlocks`):
 a definition `(d, body)` of unit `u` is `d₀` itself if `d₀` is a
 definition; and the environment's block is reached only if `d₀` is no
 definition. -/
-theorem callTarget {am mem : Bool} (hl : LowersAt ⟨fl, vo, false, am, mem⟩ (Profiles.retained ps) ps us) {a : C.Act} {P : Ast.Program} (hP : ps[a.unit]? = some P)
+theorem callTarget {am mem : Bool} (hl : LowersAt ⟨fl, vo, false, am, mem⟩ (Profiles.retained ps) ps us bf) {a : C.Act} {P : Ast.Program} (hP : ps[a.unit]? = some P)
     {g : String} {d₀ : FunctionDecl} (hd₀ : P.functions.toList.find? (·.symbol == g) = some d₀)
     {b : Nat} (hr : (srcL ps).resolve a.unit g = some b) {m : C.Mem} (hfb : FunBlocks (srcL ps) m) {blk : C.Block}
     (hb : m.blocks b = some blk) :
@@ -232,7 +234,7 @@ end
 /-- A call C makes is checked against its callee's declaration in the
 unit (`Typed.calleeCompat`, `Slice.unprotoCallOk`). -/
 theorem call_callee {am mem : Bool} {vo : Bool} {fl : Bool} {ps : List Ast.Program} [Profiles ps] {e₁ : C.RExpr} {c k a stk m fn cargs fty gen ty kids x e'}
-    (hinv : InvAt ⟨fl, vo, false, am, mem⟩ ps (.expr e₁ c k a stk m)) (hp : C.Plug e₁ (.op (.call fn cargs fty gen) ty kids) x e') :
+    (hinv : InvAt ⟨fl, vo, false, am, mem⟩ ps (.expr e₁ c k a stk m) bf) (hp : C.Plug e₁ (.op (.call fn cargs fty gen) ty kids) x e') :
     ∃ P, ps[a.unit]? = some P ∧ Typed.calleeCompat (actY P a) fty fn = true ∧
       Slice.unprotoCallOk P.functions fn fty cargs = true := by
   obtain ⟨hx, -⟩ := hinv.typed
@@ -244,14 +246,14 @@ theorem call_callee {am mem : Bool} {vo : Bool} {fl : Bool} {ps : List Ast.Progr
   refine ⟨P, hP, ?_⟩
   cases fl with
   | false =>
-    rcases hs with h | h | h | h
+    rcases hs.nbf rfl with h | h | h | h
     · simp only [Typed.expr, Typed.node', Bool.and_eq_true] at h
       exact h.2
     · simp [Typed.lvalue] at h
     · simp [Typed.callee] at h
     · simp [AggSrcT] at h
   | true =>
-    rcases hs with h | h | h | h
+    rcases hs.nbf rfl with h | h | h | h
     · simp only [Typed.expr, Typed.fltNode, Bool.false_eq_true, ite_false, Typed.node', Bool.and_eq_true] at h
       exact h.2
     · simp [Typed.lvalue] at h

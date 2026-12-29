@@ -51,7 +51,7 @@ theorem enter_bfcompound {T : Target} {es : Array EnumInfo}
     (har : ArithR op ⟨.int wc sc, .temp ⟨n₂ + 1⟩⟩ vr ⟨.int wc sc, er⟩) (hvr : ReadsBelow n₂ vr.2)
     (hra : ReadsBelow n₂ a') (hn₀ : n₀ ≤ n₂)
     (hq : a'.eval G ρ = some (.ptr q)) (hy : ValR G ρ yv (some vr)) (hm : MemEq m mL)
-    (hvol : BfLoadVolOK L a G ρ m x c i a' bf) :
+    (hvol : BfLoadVolOK L a G ρ m x c i (.loc q f₁) a' bf) :
     (∀ ρ' mL', InstrStep G ρ (.bfload (⟨n₂⟩ : Temp (.int w s)) a' bf sz) mL ρ' mL' →
       Ent L a (.op (.compoundAssign op k lv rv ct tc fc fe) ty [.op (.bitField x c i) bty [.loc q f₁], .val yv f₂]) m
         (fun h' => BfMidH G ρ m T es cs h' n₀ ρ' mL' (compSetsW n₂ (wl := w) (sl := s) er (bfFin n₂ a' bf sz w s))
@@ -100,7 +100,7 @@ theorem enter_bfcompound {T : Target} {es : Array EnumInfo}
     · obtain ⟨r', m', hr⟩ := hC
       obtain ⟨bf', b, o, blk, m₁, v, -, -, -, -, -, -, -, hat, hblk, -, -, hrd, -⟩ := red_bfCompound_inv hk hr
       obtain rfl := bfAt_layout hacc (hcs ▸ hat)
-      rcases hvol q b o hq hat with hnv | ⟨blk', hblk', htouch⟩
+      rcases hvol q _ b o .refl hq hat with hnv | ⟨blk', hblk', htouch⟩
       · exact absurd ⟨_, _, bfload_sim hacc (hcs ▸ hat) hnv hrd hq _⟩ (instrStuck_memEq hm hn)
       · exact Wrongs.of_ub (.volBitField rfl hbv hat hblk' htouch hbr)
     · exact Wrongs.of_ub (.bitField .refl hbr hC)
@@ -114,7 +114,7 @@ theorem enter_bfincDec {T : Target} {es : Array EnumInfo}
     (hacc : bfAcc T es cs c i bty xv fl = some (bf, sz, w, s)) (hbk : ∃ kb, bty.ty = .int kb)
     (hra : ReadsBelow n₁ a') (hn₀ : n₀ ≤ n₁)
     (hq : a'.eval G ρ = some (.ptr q)) (hm : MemEq m mL)
-    (hvol : BfLoadVolOK L a G ρ m x c i a' bf) :
+    (hvol : BfLoadVolOK L a G ρ m x c i (.loc q fp) a' bf) :
     (∀ ρ' mL', InstrStep G ρ (.bfload (⟨n₁⟩ : Temp (.int w s)) a' bf sz) mL ρ' mL' →
       Ent L a (.op (.incDec pre inc lv k ct fe) ty [.op (.bitField x c i) bty [.loc q fp]]) m
         (fun h' => BfMidH G ρ m T es cs h' n₀ ρ' mL'
@@ -149,7 +149,7 @@ theorem enter_bfincDec {T : Target} {es : Array EnumInfo}
     · obtain ⟨r', m', hr⟩ := hC
       obtain ⟨bf', b, o, blk, m₁, v, -, -, -, -, -, hat, hblk, -, -, -, -, hrd, -⟩ := red_bfIncDec_inv hr
       obtain rfl := bfAt_layout hacc (hcs ▸ hat)
-      rcases hvol q b o hq hat with hnv | ⟨blk', hblk', htouch⟩
+      rcases hvol q _ b o .refl hq hat with hnv | ⟨blk', hblk', htouch⟩
       · exact absurd ⟨_, _, bfload_sim hacc (hcs ▸ hat) hnv hrd hq _⟩ (instrStuck_memEq hm hn)
       · exact Wrongs.of_ub (.volBitField rfl hbv hat hblk' htouch hbr)
     · exact Wrongs.of_ub (.bitField .refl hbr hC)

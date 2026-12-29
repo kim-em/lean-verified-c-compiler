@@ -45,6 +45,7 @@ access (`OrdAccess.scalar` excludes it); the lowering reads an
 namespace VerifiedCC.Proof.Lower
 
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C VerifiedCC.C.Mem
+variable {bf : Bool}
 
 /-- A hit (`¬ NoVolHit`) is a block's volatile bits. -/
 theorem hit_bits {m : C.Mem} {b : C.BlockId} {off n : Nat} (h : ¬ IR.NoVolHit m b off n) :
@@ -447,8 +448,8 @@ theorem volAccessOf_of_accessOf {T : Target} {es : Array LeanCFrontend.Ast.EnumI
   · exact h
 
 /-- The typing facts of a redex in a context. -/
-theorem TRAt.of_plug {am mem : Bool} {vo : Bool} {fl : Bool} {Y : Frontend.Typed.Ctx} {e r r' e' : C.RExpr} (hp : Plug e r r' e') (h : TRAt Y ⟨fl, vo, false, am, mem⟩ e) :
-    TRAt Y ⟨fl, vo, false, am, mem⟩ r := by
+theorem TRAt.of_plug {am mem : Bool} {vo : Bool} {fl : Bool} {Y : Frontend.Typed.Ctx} {e r r' e' : C.RExpr} (hp : Plug e r r' e') (h : TRAt Y ⟨fl, vo, false, am, mem⟩ e bf) :
+    TRAt Y ⟨fl, vo, false, am, mem⟩ r bf := by
   induction hp with
   | here => exact h
   | kid hi _ ih => cases h with | op _ hk => exact ih (hk _ (List.mem_of_getElem? hi))
@@ -566,9 +567,9 @@ theorem memcpyPtrOk_ptr {es : Array EnumInfo} {d : Ast.Expr} (h : Typed.memcpyPt
   · cases h
 
 theorem node'_memcpy {am mem : Bool} {vo : Bool} {fl : Bool} {Y : Typed.Ctx} {args nm fe ty c l}
-    (h : SrcTAt Y ⟨fl, vo, false, am, mem⟩ (.mk (.builtin .memcpy args nm fe) ty c l)) :
-    Typed.node' Y ty (.builtin .memcpy args nm fe) fl false vo am = true := by
-  rcases h with h | h | h | h | ⟨⟨⟩, -⟩
+    (h : SrcTAt Y ⟨fl, vo, false, am, mem⟩ (.mk (.builtin .memcpy args nm fe) ty c l) bf) :
+    Typed.node' Y ty (.builtin .memcpy args nm fe) fl false vo am bf = true := by
+  rcases h.nbf rfl with h | h | h | h
   · cases fl
     · simpa [Typed.expr] using h
     · simp only [Typed.expr] at h; split at h
@@ -579,7 +580,7 @@ theorem node'_memcpy {am mem : Bool} {vo : Bool} {fl : Bool} {Y : Typed.Ctx} {ar
   · obtain ⟨_, _, _, _, _, _, _, _, he, -⟩ := h; cases he
 
 theorem srcT_memcpy_ptr {am mem : Bool} {vo : Bool} {fl : Bool} {Y : Typed.Ctx} {args nm fe ty c l q} {i : Nat}
-    (h : SrcTAt Y ⟨fl, vo, false, am, mem⟩ (.mk (.builtin .memcpy args nm fe) ty c l)) (hi : i < 2) (hq : args.toList[i]? = some q) :
+    (h : SrcTAt Y ⟨fl, vo, false, am, mem⟩ (.mk (.builtin .memcpy args nm fe) ty c l) bf) (hi : i < 2) (hq : args.toList[i]? = some q) :
     isPtrTy q.ty = true := by
   have h' := node'_memcpy h
   obtain ⟨as⟩ := args
@@ -598,9 +599,9 @@ theorem srcT_memcpy_ptr {am mem : Bool} {vo : Bool} {fl : Bool} {Y : Typed.Ctx} 
   | _ :: _ :: _ :: _ :: _, h', _ => simp [Typed.node'] at h'
 
 theorem node'_vaCopy {am mem : Bool} {vo : Bool} {fl : Bool} {Y : Typed.Ctx} {args nm fe ty c l}
-    (h : SrcTAt Y ⟨fl, vo, false, am, mem⟩ (.mk (.builtin .vaCopy args nm fe) ty c l)) :
-    Typed.node' Y ty (.builtin .vaCopy args nm fe) fl false vo am = true := by
-  rcases h with h | h | h | h | ⟨⟨⟩, -⟩
+    (h : SrcTAt Y ⟨fl, vo, false, am, mem⟩ (.mk (.builtin .vaCopy args nm fe) ty c l) bf) :
+    Typed.node' Y ty (.builtin .vaCopy args nm fe) fl false vo am bf = true := by
+  rcases h.nbf rfl with h | h | h | h
   · cases fl
     · simpa [Typed.expr] using h
     · simp only [Typed.expr] at h; split at h
@@ -612,7 +613,7 @@ theorem node'_vaCopy {am mem : Bool} {vo : Bool} {fl : Bool} {Y : Typed.Ctx} {ar
 
 /-- `va_copy`'s two operands are pointers. -/
 theorem srcT_vaCopy_ptr {am mem : Bool} {vo : Bool} {fl : Bool} {Y : Typed.Ctx} {args nm fe ty c l q} {i : Nat}
-    (h : SrcTAt Y ⟨fl, vo, false, am, mem⟩ (.mk (.builtin .vaCopy args nm fe) ty c l)) (hi : i < 2) (hq : args.toList[i]? = some q) :
+    (h : SrcTAt Y ⟨fl, vo, false, am, mem⟩ (.mk (.builtin .vaCopy args nm fe) ty c l) bf) (hi : i < 2) (hq : args.toList[i]? = some q) :
     isPtrTy q.ty = true := by
   have h' := node'_vaCopy h
   obtain ⟨as⟩ := args
@@ -632,9 +633,9 @@ theorem srcT_vaCopy_ptr {am mem : Bool} {vo : Bool} {fl : Bool} {Y : Typed.Ctx} 
 /-- `va_start`'s and `va_end`'s operand is a pointer. -/
 -- vol := false: generalised by c-2a-iii-2 M3
 theorem srcT_va_ptr {am mem : Bool} {vo fl : Bool} {Y : Typed.Ctx} {b nm fe ty c l} {e : Ast.Expr} (hb : b = .vaStart ∨ b = .vaEnd)
-    (h : SrcTAt Y ⟨fl, vo, false, am, mem⟩ (.mk (.builtin b ⟨[e]⟩ nm fe) ty c l)) : isPtrTy e.ty = true := by
-  have h' : Typed.node' Y ty (.builtin b ⟨[e]⟩ nm fe) fl false vo am = true := by
-    rcases h with h | h | h | h | ⟨⟨⟩, -⟩
+    (h : SrcTAt Y ⟨fl, vo, false, am, mem⟩ (.mk (.builtin b ⟨[e]⟩ nm fe) ty c l) bf) : isPtrTy e.ty = true := by
+  have h' : Typed.node' Y ty (.builtin b ⟨[e]⟩ nm fe) fl false vo am bf = true := by
+    rcases h.nbf rfl with h | h | h | h
     · cases fl
       · simpa [Typed.expr] using h
       · simp only [Typed.expr] at h; split at h
@@ -649,8 +650,8 @@ theorem srcT_va_ptr {am mem : Bool} {vo fl : Bool} {Y : Typed.Ctx} {b nm fe ty c
 
 /-- `va_arg`'s operand is a pointer (`Typed.node'`, `Typed.nodeF`). -/
 theorem srcT_vaArg_ptr {am mem : Bool} {vo fl : Bool} {Y : Typed.Ctx} {ty c l} {e : Ast.Expr}
-    (h : SrcTAt Y ⟨fl, vo, false, am, mem⟩ (.mk (.vaArg e) ty c l)) : isPtrTy e.ty = true := by
-  rcases h with h | h | h | h | ⟨⟨⟩, -⟩
+    (h : SrcTAt Y ⟨fl, vo, false, am, mem⟩ (.mk (.vaArg e) ty c l) bf) : isPtrTy e.ty = true := by
+  rcases h.nbf rfl with h | h | h | h
   · cases fl
     · simp only [Typed.expr, Typed.node', Bool.and_eq_true] at h; exact isPtrTy_of_isPtr h.1.1.2
     · simp only [Typed.expr] at h; split at h
@@ -660,17 +661,17 @@ theorem srcT_vaArg_ptr {am mem : Bool} {vo fl : Bool} {Y : Typed.Ctx} {ty c l} {
   · simp [Typed.callee] at h
   · obtain ⟨_, _, _, _, _, _, _, _, he, -⟩ := h; cases he
 
-theorem srcT_vmKids {am mem : Bool} {vo : Bool} {fl : Bool} {Y : Typed.Ctx} {n ty c l es} (h : SrcTAt Y ⟨fl, vo, false, am, mem⟩ (.mk n ty c l))
+theorem srcT_vmKids {am mem : Bool} {vo : Bool} {fl : Bool} {Y : Typed.Ctx} {n ty c l es} (h : SrcTAt Y ⟨fl, vo, false, am, mem⟩ (.mk n ty c l) bf)
     (hk : C.vmKids n = some es) : False := by
   cases n <;> simp [C.vmKids] at hk <;>
-    rcases h with h | h | h | h <;> cases fl <;>
+    cases fl <;> cases bf <;> rcases h.nbf rfl with h | h | h | h <;>
       simp [Typed.expr, Typed.node', Typed.fltNode, Typed.lvalue, Typed.callee, AggSrcT] at h
 
 /-- **The designator of a pointer operand**: its object (`addrObj`)
 is rooted where the operand is (`addrObj_root`), so in the operand's
 value's block (D2). -/
 theorem ptr_facts {am mem : Bool} {vo : Bool} {fl : Bool} {Y : Typed.Ctx} {L : C.Linked} {a : C.Act} {m : C.Mem} {q e : Ast.Expr}
-    {p : C.Ptr} {fp n al b off} (hK : KidOK L a q (.val (.ptr p) fp)) (hsq : SrcTAt Y ⟨fl, vo, false, am, mem⟩ q)
+    {p : C.Ptr} {fp n al b off} (hK : KidOK L a q (.val (.ptr p) fp)) (hsq : SrcTAt Y ⟨fl, vo, false, am, mem⟩ q bf)
     (hpq : isPtrTy q.ty = true) (hptq : ExprPT L a.unit a.body q) (hq' : addrObj q = some e)
     (hres : m.Resolve (m.norm p) n al b off) :
     SrcPT L a.unit a.body (exprMems e) (exprRefs e) ∧ ∀ o, namedObj ⟨L, a⟩ e = some o → ∃ r₀, rootL e = some r₀ ∧ varBlock L a r₀ = some b := by
@@ -687,7 +688,7 @@ theorem ptr_facts {am mem : Bool} {vo : Bool} {fl : Bool} {Y : Typed.Ctx} {L : C
 is the accessed one. -/
 theorem accessed_facts {am mem : Bool} {vo : Bool} {fl : Bool} {Y : Typed.Ctx} {L : C.Linked} {a : C.Act} {m : C.Mem} {r : C.RExpr}
     {p : C.Ptr} {t : QualType} {e : Ast.Expr} {n al b off}
-    (hd : DesigOK L a r) (hpt : RPT L a.unit a.body r) (ht : TRAt Y ⟨fl, vo, false, am, mem⟩ r) (hacc : C.accessed r = some (p, t, some e))
+    (hd : DesigOK L a r) (hpt : RPT L a.unit a.body r) (ht : TRAt Y ⟨fl, vo, false, am, mem⟩ r bf) (hacc : C.accessed r = some (p, t, some e))
     (hres : m.Resolve (m.norm p) n al b off) :
     SrcPT L a.unit a.body (exprMems e) (exprRefs e) ∧ ∀ o, namedObj ⟨L, a⟩ e = some o → ∃ r₀, rootL e = some r₀ ∧ varBlock L a r₀ = some b := by
   rcases accessed_loc hacc with ⟨n', ty, fp, ks, es, rfl, hk⟩ | ⟨o, args, nm, fe, ty, k₁, k₂, fp, q, rfl, hq, hq'⟩
@@ -721,11 +722,11 @@ ordinary access that hits a volatile byte touches an object defined
 (`volTouch_of_hit`, `volTouchAgg_of`, with `volAggAt_of_hit`), and by
 the designation where it does (`hN_scalar`, `hN_agg`), so its redex is
 undefined (`RedUB.volObj`, `volAgg`, `volCopy`). -/
-theorem volAcc_redex {am mem : Bool} {vo : Bool} {fl : Bool} {ps : List Program} [Profiles ps] {a : C.Act} {r : C.RExpr} {m : C.Mem}
+theorem volAcc_redex {am mem bf : Bool} {vo : Bool} {fl : Bool} {ps : List Program} [Profiles ps] {a : C.Act} {r : C.RExpr} {m : C.Mem}
     {P : Program} (hwf : (srcL ps).WF) (hD : VolDeclOK m) (hG : GlobalTys (srcL ps) m) (hS : VolSyms (srcL ps) m)
     (hA : LocalBinds (srcL ps) m a) (hd : DesigOK (srcL ps) a r) (hpt : RPT (srcL ps) a.unit a.body r)
     (hP : ps[a.unit]? = some P)
-    (ht : TRAt (actY P a) ⟨fl, vo, false, am, mem⟩ r) {b off n} (ho : OrdAccess ⟨srcL ps, a⟩ r m b off n)
+    (ht : TRAt (actY P a) ⟨fl, vo, false, am, mem⟩ r bf) {b off n} (ho : OrdAccess ⟨srcL ps, a⟩ r m b off n)
     (hu : ¬ C.RedUB ⟨srcL ps, a⟩ r m) : IR.NoVolHit m b off n := by
   refine Classical.byContradiction fun hh => hu ?_
   obtain ⟨blk, hblk, hv⟩ := hit_bits hh
@@ -789,7 +790,7 @@ theorem volAcc_redex {am mem : Bool} {vo : Bool} {fl : Bool} {ps : List Program}
     · exact .volVa (a := none) (by simp [C.vaAccessed]) hres hblk
         (volTouch_of_hit hv (by intro _ _ _ _ _ _ h; cases h)) hin
     rotate_left
-    · rcases hs with h | h | h | h <;> cases fl <;>
+    · rcases hs.nbf rfl with h | h | h | h <;> cases fl <;>
         simp [Typed.expr, Typed.node', Typed.fltNode, Typed.nodeF, Typed.lvalue, Typed.callee, AggSrcT] at h
     have hk : C.kidsOf (.builtin .vaStart ⟨[qa]⟩ nm fe) = some [qa] := rfl
     refine .volVa (a := some qa) (by simp [C.vaAccessed]) hres hblk ?_ hin
@@ -874,10 +875,10 @@ types, each `TyNoVol` or `AutoVolTy` (`LocalBinds`), of a well-formed
 link. The facts hold at each redex C reaches
 (`desig_redex`, `pt_rstar`, `RStar.tr`, `TyKeep.rstar`); a statement
 expression's redexes access nothing (`SEOk`). -/
-theorem volAccAt_of {am mem : Bool} {vo : Bool} {fl : Bool} {ps : List Program} [Profiles ps] {a : C.Act} {e : C.RExpr} {m : C.Mem}
+theorem volAccAt_of {am mem bf : Bool} {vo : Bool} {fl : Bool} {ps : List Program} [Profiles ps] {a : C.Act} {e : C.RExpr} {m : C.Mem}
     (hwf : (srcL ps).WF) (hD : VolDeclOK m) (hG : GlobalTys (srcL ps) m) (hS : VolSyms (srcL ps) m)
     (hA : LocalBinds (srcL ps) m a) (hd : DesigOK (srcL ps) a e) (hpt : RPT (srcL ps) a.unit a.body e)
-    (ht : (∃ P, ps[a.unit]? = some P ∧ TRAt (actY P a) ⟨fl, vo, false, am, mem⟩ e) ∨ SEForm e) : VolAccAt (srcL ps) a e m := by
+    (ht : (∃ P, ps[a.unit]? = some P ∧ TRAt (actY P a) ⟨fl, vo, false, am, mem⟩ e bf) ∨ SEForm e) : VolAccAt (srcL ps) a e m := by
   intro K r m' hK hs b off n ho hu
   have hk := TyKeep.rstar hs
   rcases ht with ⟨P, hP, ht⟩ | hse

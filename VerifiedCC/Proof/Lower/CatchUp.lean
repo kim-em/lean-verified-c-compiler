@@ -69,7 +69,7 @@ with the typing facts of `Typed.lvalue`. It has no value of a slice
 type (`Typed.expr` does not hold of it); C reads it whole
 (`C.Red.loadAgg`). At `bf := true` (docs/design/BITFIELDS.md, BF-4b-ii)
 the designator is typed at `bf`. -/
-def AggSrcT (Y : Typed.Ctx) (F : Progress.Flags) (e : Ast.Expr) (bf : Bool := false) : Prop :=
+def AggSrcT (Y : Typed.Ctx) (F : Progress.Flags) (e : Ast.Expr) (bf : Bool) : Prop :=
   ∃ e' cf fe rp rty c l k, e = .mk (.conv .lvalue e' cf fe rp) rty c l ∧ rty.ty = .composite k ∧
     Typed.lvalue Y e' F.fl F.va F.vo F.am bf = true
 
@@ -81,12 +81,27 @@ return of a result in memory (`AggSrcT`). At `bf := true`
 (docs/design/BITFIELDS.md, BF-4b-ii) `Typed` is read at `bf`, and a
 bit-field designator, the operand of a bit-field access, is typed by
 `Typed.bfLvalue`. -/
-def SrcTAt (Y : Typed.Ctx) (F : Progress.Flags) (e : Ast.Expr) (bf : Bool := false) : Prop :=
+def SrcTAt (Y : Typed.Ctx) (F : Progress.Flags) (e : Ast.Expr) (bf : Bool) : Prop :=
   Typed.expr Y e F.fl F.va F.vo F.am bf = true ∨ Typed.lvalue Y e F.fl F.va F.vo F.am bf = true ∨ Typed.callee Y e = true ∨
     AggSrcT Y F e bf ∨ (bf = true ∧ Typed.bfLvalue Y e F.fl F.va F.vo F.am = true)
 
+/-- **The typing facts of an expression that is no bit-field
+designator** (`isBfDesig`): `SrcTAt`'s first four forms, since only a
+bit-field designator is a `Typed.bfLvalue`. -/
+theorem SrcTAt.nbf {Y : Typed.Ctx} {F : Progress.Flags} {e : Ast.Expr} {bf : Bool} (h : SrcTAt Y F e bf)
+    (hb : isBfDesig e = false) :
+    Typed.expr Y e F.fl F.va F.vo F.am bf = true ∨ Typed.lvalue Y e F.fl F.va F.vo F.am bf = true ∨
+      Typed.callee Y e = true ∨ AggSrcT Y F e bf := by
+  rcases h with h | h | h | h | ⟨-, h⟩
+  · exact .inl h
+  · exact .inr (.inl h)
+  · exact .inr (.inr (.inl h))
+  · exact .inr (.inr (.inr h))
+  · obtain ⟨n, ty, c, l⟩ := e
+    cases n <;> simp_all [isBfDesig, Typed.bfLvalue]
+
 /-- The typing facts at `fl`, `vl` and `vo` all `false`. -/
-abbrev SrcT (Y : Typed.Ctx) : Ast.Expr → Prop := SrcTAt Y ⟨false, false, false, false, false⟩
+abbrev SrcT (Y : Typed.Ctx) (e : Ast.Expr) : Prop := SrcTAt Y ⟨false, false, false, false, false⟩ e false
 
 theorem argList_kids {am bf mem : Bool} {fl vl vo : Bool} {Y : Typed.Ctx} :
     ∀ {es : List Ast.Expr} {qs}, Typed.argList Y es qs fl vl vo am bf = true → ∀ e ∈ es, SrcTAt Y ⟨fl, vo, vl, am, mem⟩ e bf
@@ -352,7 +367,7 @@ theorem srcT_seqRest {am bf mem : Bool} {fl vl vo : Bool} {Y : Typed.Ctx} {n ty 
 
 /-- Every source part of a runtime expression is typed (at the flags
 `F` and the trailing `bf`, docs/design/BITFIELDS.md, BF-4b-ii). -/
-inductive TRAt (Y : Typed.Ctx) (F : Progress.Flags) : C.RExpr → (bf : Bool := false) → Prop
+inductive TRAt (Y : Typed.Ctx) (F : Progress.Flags) : C.RExpr → Bool → Prop
   | src {e bf} : SrcTAt Y F e bf → TRAt Y F (.src e) bf
   | val {v fp bf} : TRAt Y F (.val v fp) bf
   | loc {p fp bf} : TRAt Y F (.loc p fp) bf
@@ -362,7 +377,7 @@ inductive TRAt (Y : Typed.Ctx) (F : Progress.Flags) : C.RExpr → (bf : Bool := 
   | pend {st r bf} : (∀ e₀, r ≠ .src e₀) → TRAt Y F r bf → TRAt Y F (.pend st r) bf
 
 /-- The typing facts at `fl`, `vl` and `vo` all `false`. -/
-abbrev TR (Y : Typed.Ctx) : C.RExpr → Prop := TRAt Y ⟨false, false, false, false, false⟩
+abbrev TR (Y : Typed.Ctx) (r : C.RExpr) : Prop := TRAt Y ⟨false, false, false, false, false⟩ r false
 
 /-! ### Catching up -/
 
@@ -778,7 +793,7 @@ theorem tr_op {am bf mem : Bool} {fl vl vo : Bool} {Y : Typed.Ctx} {n ty kids} (
 (docs/design/BITFIELDS.md, BF-4b-ii): not a value, no `Typed.lvalue`
 (`typed_lvalue_bf`), no callee. -/
 theorem not_srcT_bitField {am mem : Bool} {fl vl vo : Bool} {Y : Typed.Ctx} {x c i bty c₀ l₀} :
-    ¬ SrcTAt Y ⟨fl, vo, vl, am, mem⟩ (.mk (.bitField x c i) bty c₀ l₀) := by
+    ¬ SrcTAt Y ⟨fl, vo, vl, am, mem⟩ (.mk (.bitField x c i) bty c₀ l₀) false := by
   rintro (h | h | h | h | ⟨⟨⟩, -⟩)
   · cases fl <;> cases vl <;> simp [Typed.expr, Typed.node', Typed.fltNode, Typed.nodeF] at h
   · simp [typed_lvalue_bf (by simp [isBfDesig] : isBfDesig (.mk (.bitField x c i) bty c₀ l₀) = true)] at h
@@ -789,7 +804,7 @@ theorem not_srcT_bitField {am mem : Bool} {fl vl vo : Bool} {Y : Typed.Ctx} {x c
 bit-field designator unfolded (`MRAt.bfload` ..), has no typing at
 `bf := false`. -/
 theorem not_tr_bfKid {am mem : Bool} {fl vl vo : Bool} {Y : Typed.Ctx} {nd ty x c i bty ks rest}
-    (h : TRAt Y ⟨fl, vo, vl, am, mem⟩ (.op nd ty (.op (.bitField x c i) bty ks :: rest))) : False := by
+    (h : TRAt Y ⟨fl, vo, vl, am, mem⟩ (.op nd ty (.op (.bitField x c i) bty ks :: rest)) false) : False := by
   obtain ⟨⟨_, _, h⟩, -⟩ := tr_op ((tr_op h).2 _ (List.Mem.head _))
   exact not_srcT_bitField h
 

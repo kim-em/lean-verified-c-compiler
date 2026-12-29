@@ -32,17 +32,18 @@ open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC
 open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep
 
 variable {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {fl : Bool}
+variable {bf : Bool}
 
 /-- **`switch`, its controlling expression's code done**: the lowered
 `switch` jumps as C's does, or C goes wrong. -/
-theorem done_switch {am : Bool} {vo : Bool} (hS : SettingAt ⟨fl, vo, false, am, false⟩ ps us) {i S K a' stk' m' e body k a stk m l t' P X n r n'}
-    (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X (.switchCond body)) (hinv : InvAt ⟨fl, vo, false, am, false⟩ ps (.expr e (.switchCond body) k a stk m))
+theorem done_switch {am : Bool} {vo : Bool} (hS : SettingAt ⟨fl, vo, false, am, false⟩ ps us bf) {i S K a' stk' m' e body k a stk m l t' P X n r n'}
+    (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X (.switchCond body)) (hinv : InvAt ⟨fl, vo, false, am, false⟩ ps (.expr e (.switchCond body) k a stk m) bf)
     (hns : NoStutter S K) (hmr : MRAt X.E (a'.ctx us) a'.temps m fl e n [] r n')
     (hf : FullRAt fl (a'.ctx us) a'.fn.sig.ret X (.switchCond body) k r n' (cfg S K).1 (cfg S K).2)
     (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt fl (exprMatchAt fl us) ps us E i (.expr e (.switchCond body) k a stk m, log) l t' := by
   have hcu := done_cuD hS hx hinv hmr
-  obtain ⟨-, hact, P₀, B₀, -, -, -, -, hgc, -⟩ := hinv.sinv
+  obtain ⟨-, hact, P₀, B₀, -, -, -, -, -, hgc, -⟩ := hinv.sinv
   generalize hT : (cfg S K).1 = tl at hf
   generalize hB : (cfg S K).2 = B at hf
   cases hf with

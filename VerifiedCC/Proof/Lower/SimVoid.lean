@@ -29,6 +29,7 @@ namespace VerifiedCC.Proof.Lower
 
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Frontend
+variable {bf : Bool}
 
 theorem slice_none_of_void {es : Array EnumInfo} {q : QualType} (h : q.ty = .void) : Slice.QualType.slice? es q = none := by
   obtain ⟨t, qs, w⟩ := q
@@ -380,9 +381,9 @@ theorem condVoid_branch {am mem bf : Bool} {vo : Bool} {fl : Bool} {X : ECtx} {Y
 /-- The right operand of a typed `void` comma is a typed `void`
 expression, so it has no lowered result. -/
 theorem commaVoid_right {am mem : Bool} {vo : Bool} {fl : Bool} {X : ECtx} {Y : Typed.Ctx} {a b ty cc l}
-    (h : SrcTAt Y ⟨fl, vo, false, am, mem⟩ (.mk (.comma a b) ty cc l)) (hv : ty.ty = .void) {n code r n'} (hl : LowRAt X fl b n code r n') :
+    (h : SrcTAt Y ⟨fl, vo, false, am, mem⟩ (.mk (.comma a b) ty cc l) bf) (hv : ty.ty = .void) {n code r n'} (hl : LowRAt X fl b n code r n') :
     r = none := by
-  rcases h with h | h | h | h
+  rcases h.nbf rfl with h | h | h | h
   · replace h := expr_void h hv (fun _ _ _ h => by cases h)
     simp only [Typed.node', Bool.and_eq_true, Bool.or_eq_true] at h
     obtain ⟨⟨-, hb⟩, h⟩ := h
