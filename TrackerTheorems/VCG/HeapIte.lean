@@ -146,6 +146,17 @@ theorem FrB.heapInv (hF : FrB heap L m₀ A S M) {E : List HCell} {M' : Mem} (hI
   simp only [Mem.choiceOf, hc, hr] at h
   simpa [Mem.choiceOf] using h
 
+/-- **The entry memory's raw choices stay** in the moved entry memory
+(`FrB.heapInv`'s `f`): the entry memory and the memory have the same
+choice table (`FrB.choice`), and no raw choice of the memory is undone
+in a real memory of the run (`HInv.mono`). -/
+theorem FrB.heapInv_raw (hF : FrB heap L m₀ A S M) {E : List HCell} {M' m₀' : Mem} (hI : HInv M E M')
+    (hq : ∃ f, M' = { M with ambChoice := f } ∧ m₀' = { m₀ with ambChoice := f }) :
+    ∃ f, M' = { M with ambChoice := f } ∧ m₀' = { m₀ with ambChoice := f } ∧
+      ∀ i v, m₀.ambChoice i = some v → f i = some v := by
+  obtain ⟨f, rfl, rfl⟩ := hq
+  exact ⟨f, rfl, rfl, fun i v h => hI.mono i v (by rw [hF.choice.1]; exact h)⟩
+
 end
 
 /-! ### Reads of the view, forward -/

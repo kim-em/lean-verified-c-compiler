@@ -411,7 +411,7 @@ example (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) (h : Arr L A S M sp b len
   -- The first test: `p[1] > lvl`, true.
   refine reach_vcg_doTo hIK hF₂ h₂.hcells hfs (cv_scR (j := 1) hF₂ h₂ hv₁ hlo (by omega)) hI₂
     (fun m₀' M' hF' _ _ _ _ hq _ _ _ hI₃ => ?_) (fun _ _ _ _ _ _ _ _ _ _ hx _ => by simp [h1] at hx)
-  obtain ⟨g, rfl, rfl⟩ := hq
+  obtain ⟨g, rfl, rfl, -⟩ := hq
   refine reach_doWhile hIK hI₃ fun hI₄ => hbody 1 (by decide) S₂ _ _ hF' (h₂.choice g) hv₁ hI₄ fun S₃ m₀₃ M₃ hF₃ h₃ hv₂ hI₅ => ?_
   -- The second test: `p[2] > lvl`, false.
   refine reach_vcg_doTo hIK hF₃ h₃.hcells hfs (cv_scR (j := 2) hF₃ h₃ hv₂ hlo (by omega)) hI₅
