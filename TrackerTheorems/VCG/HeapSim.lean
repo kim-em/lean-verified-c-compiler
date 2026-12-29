@@ -3,14 +3,18 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import TrackerTheorems.VCG.HeapView
+import TrackerTheorems.Logic.KeepsOn
 
 /-!
 # The real run against the view's
 
 A real run of an expression of the fragment (`HFrag`) against the run of
-the pure layer in the view (`hview`): related trees (`RRel`), and real
-memories that are the first with only the cells' classes committed
-(`HInv`).
+the pure layer in the view (`hview`): related trees (`RRel`), and the
+invariant of the real memories along it (`HInv`): the entry memory with
+another choice table, whose choices read through the classes differ only
+by new `true` choices in the cells' classes, and whose recorded raw
+entries are kept. (The commit steps themselves are `MStep`'s.) Across a
+call, the cells are kept by `HCells.call`.
 -/
 open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Logic LeanCFrontend LeanCFrontend.Ast
 
@@ -26,18 +30,48 @@ def HCells (m : Mem) (E : List HCell) : Prop :=
 def ChoicesFromL (m M : Mem) (E : List HCell) : Prop :=
   ∀ j, M.choiceOf j = m.choiceOf j ∨ ∃ c ∈ E, ∃ b₁ b₂ i s, c.q = .amb b₁ b₂ i s ∧ m.ambRep j = m.ambRep i
 
-/-- **A real memory of the run**: `m₀` with only choices of `E`'s
-classes made, each `true`. -/
+/-- **No choice of `m` is undone in `m'`**: index by index of the raw
+table `ambChoice` (not through the classes, `choiceOf`), a recorded
+choice stays. -/
+def ChoiceMono (m m' : Mem) : Prop := ∀ i v, m.ambChoice i = some v → m'.ambChoice i = some v
+
+theorem ChoiceMono.refl (m : Mem) : ChoiceMono m m := fun _ _ h => h
+
+theorem ChoiceMono.trans {m₁ m₂ m₃ : Mem} (h₁ : ChoiceMono m₁ m₂) (h₂ : ChoiceMono m₂ m₃) : ChoiceMono m₁ m₃ :=
+  fun i v h => h₂ i v (h₁ i v h)
+
+/-- A commit records a choice only in a class with none. -/
+theorem ChoiceMono.commit (m : Mem) (q : Ptr) (s : Bool) : ChoiceMono m (m.commit q s) := by
+  intro j v h
+  cases q with
+  | amb b₁ b₂ i t =>
+    simp only [Mem.commit]
+    split
+    · rename_i hn
+      simp only [Mem.choiceOf] at hn
+      have hj : j ≠ m.ambRep i := by rintro rfl; rw [hn] at h; cases h
+      simp [hj, h]
+    · exact h
+  | _ => exact h
+
+/-- **A real memory of the run**: the invariant the run of an expression
+of the fragment keeps from its entry memory `m₀` (each step commits at
+most a cell's pointer, `MStep`). It does not say the memory was reached
+by such commits; it guarantees: `m` is `m₀` with another choice table;
+the choices seen through the classes (`choiceOf`) differ from `m₀`'s
+only by new `true` choices (`frame`), all in `E`'s classes (`choices`);
+and no raw entry of `m₀`'s table is changed (`mono`). -/
 structure HInv (m₀ : Mem) (E : List HCell) (m : Mem) : Prop where
   eq : ∃ f, m = { m₀ with ambChoice := f }
   frame : HeapFrame m₀ m []
   choices : ChoicesFromL m₀ m E
+  mono : ChoiceMono m₀ m
 
 namespace HInv
 variable {m₀ m : Mem} {E : List HCell}
 
 theorem refl (m₀ : Mem) (E : List HCell) : HInv m₀ E m₀ :=
-  ⟨⟨m₀.ambChoice, rfl⟩, .refl _, fun _ => .inl rfl⟩
+  ⟨⟨m₀.ambChoice, rfl⟩, .refl _, fun _ => .inl rfl, .refl m₀⟩
 
 theorem blocks (h : HInv m₀ E m) : m.blocks = m₀.blocks := by
   obtain ⟨f, rfl⟩ := h.eq; rfl
@@ -55,7 +89,7 @@ theorem cells (h : HInv m₀ E m) (hE : HCells m₀ E) : HCells m E := by
   simp only [ptrCellAt, h.blocks]; exact h₁
 
 theorem commit (h : HInv m₀ E m) {c : HCell} (hc : c ∈ E) : HInv m₀ E (m.commit c.q true) := by
-  refine ⟨?_, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, h.mono.trans (.commit m c.q true)⟩
   · obtain ⟨f, rfl⟩ := h.eq
     exact ⟨_, commit_eq _ _ _⟩
   · exact h.frame.trans (.commit m c.q)
@@ -67,6 +101,102 @@ theorem commit (h : HInv m₀ E m) {c : HCell} (hc : c ∈ E) : HInv m₀ E (m.c
     · exact .inr ⟨c, hc, b₁, b₂, i, s, hq, by rw [h.rep] at hj; exact hj⟩
 
 end HInv
+
+/-! ### Across a call -/
+
+/-- **A cell's class is undecided or decided up** in `M`: the choice a
+cell's ambiguous pointer needs for the cell to keep pointing at its
+upper block. -/
+def ChoiceOK (M : Mem) (c : HCell) : Prop :=
+  ∀ b₁ b₂ i s, c.q = .amb b₁ b₂ i s → M.choiceOf i = none ∨ M.choiceOf i = some true
+
+/-- An ambiguity that points at a block short of its end
+(`off < m.blockSize b`) points at its upper block, at offset `0`, and is
+uncommitted only if its blocks differ. (Committed down, it reads as one
+past the end of its lower block, which `PtrTo` allows and `hoff`
+excludes.) -/
+theorem PtrTo.amb_up {m : Mem} {b₁ b₂ : BlockId} {i : Nat} {s : PtrSub} {b : BlockId} {off : Nat}
+    (h : PtrTo m (.amb b₁ b₂ i s) b off) (hoff : off < m.blockSize b) :
+    s = .whole ∧ b = b₂ ∧ off = 0 ∧ (m.choiceOf i = some true ∨ b₁ ≠ b₂) := by
+  rcases h with h | ⟨rfl, b₁', i', hne, he, hn⟩
+  · simp only [Mem.norm] at h
+    split at h
+    · cases h; omega
+    · cases h; exact ⟨rfl, rfl, rfl, .inl ‹_›⟩
+    · rename_i hn
+      split at h
+      · rename_i ha₂
+        split at h
+        · cases h
+        · rename_i ha₁
+          cases h
+          refine ⟨rfl, rfl, rfl, .inr fun he => ?_⟩
+          subst he; exact ha₁ ha₂
+      · cases h; omega
+  · cases he; exact ⟨rfl, rfl, rfl, .inr hne⟩
+
+/-- **A cell's class is undecided or decided up** where the cells hold. -/
+theorem HCells.choiceOK {m : Mem} {E : List HCell} (hE : HCells m E) {c : HCell} (hc : c ∈ E) : ChoiceOK m c := by
+  intro b₁ b₂ i s hq
+  obtain ⟨-, h₂, -, h₄⟩ := hE c hc
+  rw [hq] at h₂
+  obtain ⟨-, -, -, hup⟩ := PtrTo.amb_up h₂ h₄
+  rcases hup with ht | hne
+  · exact .inr ht
+  · rcases h₂ with h | ⟨-, _, _, -, he, hn⟩
+    · cases hi : m.choiceOf i with
+      | none => exact .inl rfl
+      | some v =>
+        cases v
+        · simp only [Mem.norm, hi, Ptr.blk.injEq] at h
+          obtain ⟨hb, ho, -⟩ := h; rw [← hb, ← ho] at h₄; omega
+        · exact .inr rfl
+    · cases he; exact .inl hn
+
+/-- **The cells after a call** that frames each cell's slot and target
+block (neither among the blocks `bs` the callee may write) and leaves
+each cell's class undecided or decided up (`ChoiceOK`): the call keeps
+every choice made, as read through the classes (`KeepsOn.choiceKept`,
+which holds through class merges), and the blocks outside `bs`
+(`KeepsOn.old`). -/
+theorem HCells.call {m M' : Mem} {E : List HCell} {bs : List BlockId} {cs : List PlaceCon} (hE : HCells m E)
+    (hf : Mem.Fresh m) (hK : KeepsOn m M' bs cs) (hd : ∀ c ∈ E, c.sb ∉ bs ∧ c.b ∉ bs)
+    (hok : ∀ c ∈ E, ChoiceOK M' c) : HCells M' E := by
+  intro c hc
+  obtain ⟨h₁, h₂, h₃, h₄⟩ := hE c hc
+  have hlt : ∀ x, (∃ blk, m.blocks x = some blk) → x < m.next := by
+    intro x ⟨blk, hx⟩
+    refine Nat.lt_of_not_le fun hle => ?_
+    rw [hf x hle] at hx; cases hx
+  have hsb : M'.blocks c.sb = m.blocks c.sb := by
+    refine hK.old _ (hlt _ ?_) (hd c hc).1
+    cases hx : m.blocks c.sb with
+    | some blk => exact ⟨blk, rfl⟩
+    | none => simp [ptrCellAt, hx] at h₁
+  have hb : M'.blocks c.b = m.blocks c.b := by
+    refine hK.old _ (hlt _ ?_) (hd c hc).2
+    cases hx : m.blocks c.b with
+    | some blk => exact ⟨blk, rfl⟩
+    | none => simp [Mem.aliveB, hx] at h₃
+  have hal : M'.aliveB c.b = m.aliveB c.b := by simp only [Mem.aliveB, hb]
+  have hsz : M'.blockSize c.b = m.blockSize c.b := by simp only [Mem.blockSize, hb]
+  refine ⟨by rw [ptrCellAt_eqB hsb]; exact h₁, ?_, by rw [hal]; exact h₃, by rw [hsz]; exact h₄⟩
+  cases hq : c.q with
+  | amb b₁ b₂ i s =>
+    rw [hq] at h₂
+    obtain ⟨rfl, hbe, ho, hup⟩ := PtrTo.amb_up h₂ h₄
+    rw [hbe, ho]
+    rcases hok c hc b₁ b₂ i .whole hq with hn | ht
+    · rcases hup with ht | hne
+      · rw [hK.choiceKept i true ht] at hn; cases hn
+      · exact .inr ⟨rfl, b₁, i, hne, rfl, hn⟩
+    · exact .inl (by simp [Mem.norm, ht])
+  | _ =>
+    rw [hq] at h₂
+    rcases h₂ with h | ⟨-, _, _, -, he, -⟩
+    · exact .inl h
+    · cases he
+
 
 /-! ### Starting a node -/
 
