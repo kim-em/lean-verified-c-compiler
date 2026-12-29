@@ -21,7 +21,8 @@ same (`ambRep`), and a choice is either kept or newly made `true`.
   Only one past the end of `b₁` (`b₂` dead) can move.
 * `PtrToAt.heapFrame`, `PtrTosAt.heapFrame`: the same for pointer cells,
   one at a time or for a whole list of them, the cells not in `X`.
-* `HeapFrame.commit`, `.setMem`, `.trans`: commits, stores and their
+* `HeapFrame.commit`, `.setMem`, `.bumpAmb`, `.observe`, `.trans`:
+  commits, stores, new ambiguity identifiers, observations and their
   sequences.
 -/
 open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem LeanCFrontend LeanCFrontend.Ast
@@ -101,6 +102,24 @@ theorem update {b : BlockId} {blk blk' : Block} (hb : M.blocks b = some blk) (ha
     · simp [Mem.blockSize, Mem.update, hx]
   rep := rfl
   choice _ := .inl rfl
+
+/-- The frame of `VerifiedCC.Logic.setMem m b off bs`, a raw byte update
+of `b` (no access check): only `b` is written; with no block `b`, `m`
+itself. -/
+theorem setMem (m : Mem) (b : BlockId) (off : Nat) (bs : List AByte) :
+    HeapFrame m (VerifiedCC.Logic.setMem m b off bs) [b] := by
+  unfold VerifiedCC.Logic.setMem
+  split
+  · next blk hb => exact update hb rfl rfl
+  · exact (refl m).mono nofun
+
+/-- A new ambiguity identifier (`Mem.bumpAmb`) writes nothing. -/
+theorem bumpAmb (m : Mem) : HeapFrame m m.bumpAmb [] :=
+  ⟨fun _ _ => rfl, fun _ => rfl, fun _ => rfl, rfl, fun _ => .inl rfl⟩
+
+/-- An observation (`Mem.observe`) writes nothing. -/
+theorem observe (m : Mem) (p q : Ptr) (r : Bool) : HeapFrame m (m.observe p q r) [] :=
+  ⟨fun _ _ => rfl, fun _ => rfl, fun _ => rfl, rfl, fun _ => .inl rfl⟩
 
 theorem aliveB_eq (h : HeapFrame m M X) (b : BlockId) : M.aliveB b = m.aliveB b := h.alive b
 
