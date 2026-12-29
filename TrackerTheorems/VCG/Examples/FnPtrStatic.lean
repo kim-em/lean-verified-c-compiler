@@ -20,7 +20,8 @@ member 4 at offset 32.
   statement 7 is the `if` at nauty.c:274, whose `else` branch is the `if`
   at nauty.c:276 with `then` branch `asg277` and no `else`. It is compared
   by `rfl`, with only the two conditions, nauty.c:275's statement, the
-  source positions and the types left free.
+  source positions and the types left free, and the assignment is at
+  line 277.
 
 The example takes the facts about `dispatch` as nauty's seam states them,
 in the frame's entry memory `m₀`:
@@ -83,8 +84,8 @@ set_option maxRecDepth 200000 in
 /-- **The frontend's nauty.c:274-277 is
 `.ite c₁ s (.ite c₂ (.expr asg277) .null)`.** -/
 theorem stmt277_eq : ∃ (c₁ c₂ : Ast.Expr) (s : Stmt) (sT : QualType) (f : FunType) (l₀ l₁ l₂ l₃ l₄ : SrcPos),
-    stmt277 = some (.ite c₁ s (.ite c₂ (.expr (asg277 sT f l₀ l₁ l₂ l₃ l₄)) .null)) :=
-  ⟨_, _, _, _, _, _, _, _, _, _, rfl⟩
+    stmt277 = some (.ite c₁ s (.ite c₂ (.expr (asg277 sT f l₀ l₁ l₂ l₃ l₄)) .null)) ∧ l₄.line = 277 :=
+  ⟨_, _, _, _, _, _, _, _, _, _, rfl, rfl⟩
 
 /-- **`dispatch.refine = dispatch.refine1;`**, `refine1` holding the
 whole pointer `.blk fb 0 .whole` (in the nauty application, `fb` names
