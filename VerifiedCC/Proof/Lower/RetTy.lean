@@ -52,14 +52,14 @@ function's result type. Without the floats slice,
 `Typed` asks the result's slice type to be the function's; with it, the
 result's slice and floating types (`sameVal`), so the lowered result is
 the scalar or floating type of the function's result (`lowR_valOkTAt`). -/
-theorem retR_start {am mem : Bool} {vo : Bool} {ps : List Program} {us : List Lc.Unit} {P : Program} {a : C.Act} {a' : Lc.Act} {X : SCtx}
+theorem retR_start {am : Bool} {vo : Bool} {ps : List Program} {us : List Lc.Unit} {P : Program} {a : C.Act} {a' : Lc.Act} {X : SCtx}
     {fl : Bool} {e : Ast.Expr} {k : C.Cont} {stk : List C.Frame} {m : C.Mem} {n : Nat} {code : List St}
     {r : Option AExpr} {n₁ : Nat} (hA : ActRAt fl ps us P a a')
     (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E)
-    (hinv : TInvAt ps ⟨fl, vo, false, am, mem⟩ (.expr (.src e) .ret k a stk m)) (hnc : ∀ k, e.ty.ty ≠ .composite k)
+    (hinv : TInvAt ps ⟨fl, vo, false, am, false⟩ (.expr (.src e) .ret k a stk m)) (hnc : ∀ k, e.ty.ty ≠ .composite k)
     (hl : LowRAt X.E fl e n code r n₁) :
     RetR r a'.fn.sig.ret ∧ r.isSome := by
-  have hinv' : ExprTAt ps ⟨fl, vo, false, am, mem⟩ (.src e) .ret k a := by
+  have hinv' : ExprTAt ps ⟨fl, vo, false, am, false⟩ (.src e) .ret k a := by
     rcases hinv.1 with h | ⟨h, -⟩
     · exact h
     · cases h

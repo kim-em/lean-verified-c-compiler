@@ -529,8 +529,12 @@ theorem funBlocks_step {am mem : Bool}
     cases hc with
     | internal _ _ _ _ _ _ _ hdef _ _ _ _ _ _ hb | internalVol _ _ _ _ _ _ _ hdef _ _ _ _ _ _ hb =>
       cases hm'; exact funBlocks_bindParams hb (hp _ rfl)
-    | internalMem hpl _ _ _ _ _ _ _ _ hcmp _ _ _ hr | internalMemVol hpl _ _ _ _ _ _ _ _ hcmp _ _ _ hr =>
-      exact (no_internalMem hinv.typed hpl hcmp hr).elim
+    | internalMem _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hal _ hb | internalMemVol _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hal _ hb =>
+      cases hm'
+      have e := congrArg Prod.fst hal
+      simp only at e
+      subst e
+      exact funBlocks_bindParams hb (funBlocks_alloc (hp _ rfl) (notFn_object _))
     | internalVa _ _ _ _ _ _ _ _ _ _ _ _ _ hb =>
       cases hm'
       exact funBlocks_vaInstall (funBlocks_alloc (funBlocks_alloc (funBlocks_bindParams hb (hp _ rfl))
@@ -539,9 +543,16 @@ theorem funBlocks_step {am mem : Bool}
       cases hm'
       exact funBlocks_pushView (funBlocks_recordExt (funBlocks_revealShared hrs (funBlocks_exposeClosure hx (funBlocks_toAbiList ht (hp _ rfl))))
         _ _ _)
-    | placeRefused => cases hm'
-    | externalMem hpl _ _ _ _ _ _ _ _ _ _ _ _ _ _ hr | placeMemRefused hpl _ _ _ _ _ _ _ _ _ _ _ _ _ _ hr =>
-      exact (no_externalMem hinv.typed hpl hr).elim
+    | placeRefused | placeMemRefused => cases hm'
+    | externalMem _ _ _ _ _ _ _ _ _ _ _ ht _ hx hrs _ _ _ hal hrv hbt =>
+      cases hm'
+      have h₃ := funBlocks_revealShared hrs (funBlocks_exposeClosure hx (funBlocks_toAbiList ht (hp _ rfl)))
+      have e := congrArg Prod.fst hal
+      simp only at e
+      subst e
+      have h₄ := funBlocks_reveal hrv (funBlocks_alloc h₃ (notFn_object _))
+      refine funBlocks_pushView (funBlocks_recordExt (funBlocks_update h₄ ?_) _ _ _)
+      exact fun uo x hk => h₄ _ _ hbt uo x hk
   | initV _ _ hi => cases hm'; exact funBlocks_initialise hi (hp _ rfl)
   | initNullptr _ _ _ hi => cases hm'; exact funBlocks_initialise hi (hp _ rfl)
   | initIndet _ _ _ hb => cases hm'; exact funBlocks_setBytes (hp _ rfl) hb _ _
@@ -563,7 +574,7 @@ theorem funBlocks_step {am mem : Bool}
   | retOutRefused => cases hm'
   | extRet _ hops hv _ =>
     cases hm'
-    exact funBlocks_popView (funBlocks_ofAbiRet (hv.ofAbiRet_of_outDest (pend_outDest_none (hinv.sinv.2.2 _ (List.mem_cons_self ..)) (hinv.typed _ (List.mem_cons_self ..))))
+    exact funBlocks_popView (C.ExtRetVal.elim (P := fun m m' => FunBlocks (srcL ps) m → FunBlocks (srcL ps) m') hv funBlocks_ofAbiRet funBlocks_loadAgg
       (funBlocks_envOps hops (hp _ rfl)))
   | callIn _ ht _ hops hv _ hb | callInVol _ ht _ hops hv _ hb =>
     obtain ⟨_, _, _, _, _, _, _, _, hdef, _⟩ := ht
@@ -594,9 +605,9 @@ theorem funBlocks_step {am mem : Bool}
     exact (Proof.CStep.Enter.allocs (P := fun a m => FunBlocks (srcL ps) m)
       (fun hal hpm => funBlocks_allocLocals hal hpm) hen (hp _ rfl))
   | stmtExprS _ _ hal => cases hm'; exact funBlocks_allocLocals hal (hp _ rfl)
-  | stmtExprVal | stmtExprLoc | stmtExprVoid | gotoInLeave | tmpsEnd => cases hm'; exact funBlocks_freeAll _ (hp _ rfl)
-  -- A returning activation with a result object has no internal caller (`InvAt.intRes`).
-  | retInternalMem _ hrd | retInternalMemMissing _ hrd => cases (intRes_none hinv.intRes hinv.typed).symm.trans hrd
+  | stmtExprVal | stmtExprLoc | stmtExprVoid | gotoInLeave | tmpsEnd | retInternalMemMissing =>
+    cases hm'; exact funBlocks_freeAll _ (hp _ rfl)
+  | retInternalMem _ _ _ _ _ _ hst _ => cases hm'; exact funBlocks_freeAll _ (funBlocks_storeAgg hst (hp _ rfl))
   | gotoInS _ _ _ hen =>
     cases hm'
     exact (Proof.CStep.Enter.allocs (P := fun a m => FunBlocks (srcL ps) m)
@@ -638,8 +649,12 @@ theorem expAddr_step {am mem : Bool}
     cases hc with
     | internal _ _ _ _ _ _ _ hdef _ _ _ _ _ _ hb | internalVol _ _ _ _ _ _ _ hdef _ _ _ _ _ _ hb =>
       cases hm'; exact expAddr_bindParams hb (hp _ rfl)
-    | internalMem hpl _ _ _ _ _ _ _ _ hcmp _ _ _ hr | internalMemVol hpl _ _ _ _ _ _ _ _ hcmp _ _ _ hr =>
-      exact (no_internalMem hinv.typed hpl hcmp hr).elim
+    | internalMem _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hal _ hb | internalMemVol _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hal _ hb =>
+      cases hm'
+      have e := congrArg Prod.fst hal
+      simp only at e
+      subst e
+      exact expAddr_bindParams hb (expAddr_alloc (hp _ rfl))
     | internalVa _ _ _ _ _ _ _ _ _ _ _ _ _ hb =>
       cases hm'
       exact expAddr_vaInstall (expAddr_alloc (expAddr_alloc (expAddr_bindParams hb (hp _ rfl))
@@ -648,9 +663,16 @@ theorem expAddr_step {am mem : Bool}
       cases hm'
       exact expAddr_pushView (expAddr_recordExt (expAddr_revealShared hrs (expAddr_exposeClosure hx (expAddr_toAbiList ht (hp _ rfl))))
         _ _ _)
-    | placeRefused => cases hm'
-    | externalMem hpl _ _ _ _ _ _ _ _ _ _ _ _ _ _ hr | placeMemRefused hpl _ _ _ _ _ _ _ _ _ _ _ _ _ _ hr =>
-      exact (no_externalMem hinv.typed hpl hr).elim
+    | placeRefused | placeMemRefused => cases hm'
+    | externalMem _ _ _ _ _ _ _ _ _ _ _ ht _ hx hrs _ _ _ hal hrv hbt =>
+      cases hm'
+      have h₃ := expAddr_revealShared hrs (expAddr_exposeClosure hx (expAddr_toAbiList ht (hp _ rfl)))
+      have e := congrArg Prod.fst hal
+      simp only at e
+      subst e
+      have h₄ := expAddr_reveal hrv (expAddr_alloc h₃)
+      refine expAddr_pushView (expAddr_recordExt (expAddr_update h₄ ?_) _ _ _)
+      exact (h₄ _ _ hbt : EA _)
   | initV _ _ hi => cases hm'; exact expAddr_initialise hi (hp _ rfl)
   | initNullptr _ _ _ hi => cases hm'; exact expAddr_initialise hi (hp _ rfl)
   | initIndet _ _ _ hb => cases hm'; exact expAddr_setBytes (hp _ rfl) hb _ _
@@ -672,7 +694,7 @@ theorem expAddr_step {am mem : Bool}
   | retOutRefused => cases hm'
   | extRet _ hops hv _ =>
     cases hm'
-    exact expAddr_popView (expAddr_ofAbiRet (hv.ofAbiRet_of_outDest (pend_outDest_none (hinv.sinv.2.2 _ (List.mem_cons_self ..)) (hinv.typed _ (List.mem_cons_self ..))))
+    exact expAddr_popView (C.ExtRetVal.elim (P := fun m m' => ExpAddr m → ExpAddr m') hv expAddr_ofAbiRet expAddr_loadAgg
       (expAddr_envOps hops (hp _ rfl)))
   | callIn _ ht _ hops hv _ hb | callInVol _ ht _ hops hv _ hb =>
     obtain ⟨_, _, _, _, _, _, _, _, hdef, _⟩ := ht
@@ -727,10 +749,10 @@ theorem retBreach_withExt (log : List C.Event) (m : C.Mem) (d) : C.RetBreach log
 
 /-- The invariants after a C step, given the positive sizes of its
 memory's live objects. -/
-theorem InvAt.step {am : Bool} (hU : Progress.UnitsAt ⟨fl, vo, false, am, false⟩ (srcL ps)) (hV : ObjsVolOK ps) {s s' : C.State} {l}
-    (hst : C.Step (srcL ps) E log s l s')
-    (hinv : InvAt ⟨fl, vo, false, am, false⟩ ps s) (hpos : ∀ m, memOf s' = some m → ObjPos m) :
-    InvAt ⟨fl, vo, false, am, false⟩ ps s' :=
+theorem InvAt.step {am mem : Bool} (hU : Progress.UnitsAt ⟨fl, vo, false, am, mem⟩ (srcL ps)) (hV : ObjsVolOK ps)
+    {s s' : C.State} {l} (hst : C.Step (srcL ps) E log s l s')
+    (hinv : InvAt ⟨fl, vo, false, am, mem⟩ ps s) (hpos : ∀ m, memOf s' = some m → ObjPos m) :
+    InvAt ⟨fl, vo, false, am, mem⟩ ps s' :=
   ⟨Progress.SInvAt.step hU hst hinv.1, hpos, ActsOK.step hst hinv.acts, TInvAt.cstep hU.typed hst hinv.1 hinv.typed,
     stateObjs_step hst hinv.objs, funBlocks_step hst hinv,
     volDeclOK_step hV hst hinv hinv.vdecl,

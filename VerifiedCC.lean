@@ -495,6 +495,7 @@ import VerifiedCC.Proof.Lower.VolAccessTests
 import VerifiedCC.Proof.Lower.EntryReadTests
 import VerifiedCC.Proof.Lower.LocalFlipTests
 import VerifiedCC.Proof.Lower.TInvTests
+import VerifiedCC.Proof.Lower.TInvMemTests
 import VerifiedCC.Proof.Lower.TInvVlaTests
 import VerifiedCC.Proof.Lower.ExprVlaTests
 import VerifiedCC.Proof.Lower.SInvAtTests
@@ -544,6 +545,7 @@ import VerifiedCC.Proof.Lower.ExprVlaMod
 import VerifiedCC.Proof.Lower.CombinedVla
 import VerifiedCC.Proof.Lower.Acts
 import VerifiedCC.Proof.Lower.InvStep
+import VerifiedCC.Proof.Lower.TInvMem
 import VerifiedCC.Proof.Lower.TInvStep
 import VerifiedCC.Proof.Lower.LowRTy
 import VerifiedCC.Proof.Lower.VolTyped

@@ -52,8 +52,8 @@ theorem valsOf_done_kids : ∀ {kids : List C.RExpr} {vs fps}, C.valsOf kids = s
 
 /-- A call node of a C state with the invariants has the typing facts of
 `Typed`. -/
-theorem call_typed {am mem : Bool} {fl vo : Bool} {ps : List Program} [Profiles ps] {e₁ : C.RExpr} {c k a stk m fn cargs fty gen ty kids x e'}
-    (hinv : InvAt ⟨fl, vo, false, am, mem⟩ ps (.expr e₁ c k a stk m)) (hp : C.Plug e₁ (.op (.call fn cargs fty gen) ty kids) x e') :
+theorem call_typed {am : Bool} {fl vo : Bool} {ps : List Program} [Profiles ps] {e₁ : C.RExpr} {c k a stk m fn cargs fty gen ty kids x e'}
+    (hinv : InvAt ⟨fl, vo, false, am, false⟩ ps (.expr e₁ c k a stk m)) (hp : C.Plug e₁ (.op (.call fn cargs fty gen) ty kids) x e') :
     ∃ Y, Y.P.enums = (srcL ps).enums a.unit ∧
       Typed.argList Y cargs.toList (Frontend.Slice.callType fty cargs).params fl false vo am = true ∧
       Typed.funTypeOk Y.P.enums (Frontend.Slice.callType fty cargs) fl vo = true ∧ Typed.callArity fty cargs = true := by

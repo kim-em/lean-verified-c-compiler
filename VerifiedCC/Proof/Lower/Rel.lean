@@ -192,9 +192,11 @@ def memOf : C.State → Option C.Mem
   | .emit _ s => memOf s
   | _ => none
 
-/-- The invariants of the C states the relation relates, with the
-progress invariant (`Progress.SInvAt`) and the typing invariant
-(`TInvAt`) at the flag `fl`. -/
+/-- The invariants of C states, with the progress invariant
+(`Progress.SInvAt`) and the typing invariant (`TInvAt`) at the flags
+`F` (at `F.mem`, calls returned in memory at statement position, Quake
+Q5 PR C2-low-1b), kept by every step (`InvAt.step`). The relation
+`RelAt` uses it at `mem := false`. -/
 structure InvAt (F : Progress.Flags) (ps : List Program) [Profiles ps] (s : C.State) : Prop where
   sinv : Progress.SInvAt F (srcL ps) s
   pos : ∀ m, memOf s = some m → CStep.ObjPos m
@@ -354,9 +356,9 @@ theorem LocalTys.noVol {ps : List Program} [Profiles ps] (hV : ObjsVolOK ps) {m 
   exact IR.NoVolTy.block (by rw [hty]; exact (hv.resolve_right hn) _ _ _) j k
 
 /-- **The access-level fact at a state's expression.** -/
-theorem InvAt.volAcc {am mem : Bool} {vo : Bool} {fl : Bool} {ps : List Program} [Profiles ps] (hV : ObjsVolOK ps) {e c k a stk m}
-    (h : InvAt ⟨fl, vo, false, am, mem⟩ ps (.expr e c k a stk m)) : VolAccAt (srcL ps) a e m := by
-  refine volAccAt_of (fl := fl) (vo := vo) (am := am) (mem := mem) h.wf (h.vdecl m rfl) (h.globalTys m rfl) (h.volSyms m rfl)
+theorem InvAt.volAcc {am : Bool} {vo : Bool} {fl : Bool} {ps : List Program} [Profiles ps] (hV : ObjsVolOK ps) {e c k a stk m}
+    (h : InvAt ⟨fl, vo, false, am, false⟩ ps (.expr e c k a stk m)) : VolAccAt (srcL ps) a e m := by
+  refine volAccAt_of (fl := fl) (vo := vo) (am := am) (mem := false) h.wf (h.vdecl m rfl) (h.globalTys m rfl) (h.volSyms m rfl)
     (fun _ _ hb => h.localTys.1.localVar hV h.acts.1 hb) h.desig.1 h.paths.1 ?_
   rcases h.typed.1 with ⟨P, hP, ht, -⟩ | ⟨-, P, hP, -, ⟨E, body, hp, hv, -⟩ | hp⟩
   · exact .inl ⟨P, hP, ht⟩
@@ -647,10 +649,10 @@ theorem RelAt.final {am mem : Bool} {fl : Bool} {i : Nat} {t : Lc.State × List 
 result object: the result-object invariant (`Progress.RInv`) allows only
 a temporary of the caller's full expression, and the typing has no
 temporaries (`TypedCAt`). -/
-theorem intRes_none {ps : List Program} {F : Progress.Flags} {L : C.Linked} {v : C.Val} {k k' : C.Cont} {a a' : C.Act}
+theorem intRes_none {ps : List Program} {fl vl vo am : Bool} {L : C.Linked} {v : C.Val} {k k' : C.Cont} {a a' : C.Act}
     {e : C.RExpr} {c : C.ExprCont} {stk : List C.Frame} {m : C.Mem}
     (hr : Progress.RInv L (.ret v k a (.internal e c k' a' :: stk) m))
-    (ht : TInvAt ps F (.ret v k a (.internal e c k' a' :: stk) m)) : a.resDest = none := by
+    (ht : TInvAt ps ⟨fl, vo, vl, am, false⟩ (.ret v k a (.internal e c k' a' :: stk) m)) : a.resDest = none := by
   rcases hr.1 with h | ⟨b, -, hb, -⟩
   · exact h
   · obtain ⟨P, -, -, hc, -⟩ := ht _ (List.mem_cons_self ..)
@@ -659,10 +661,10 @@ theorem intRes_none {ps : List Program} {F : Progress.Flags} {L : C.Linked} {v :
 /-- In the slice, a pending call out has no result temporary
 (`Act.outDest`): the frame's `PendOutAt` allows only a temporary of its
 full expression, and the typing has no temporaries (`TypedCAt`). -/
-theorem pend_outDest_none {ps : List Program} {F F' : Progress.Flags} {L : C.Linked} {m : C.Mem}
+theorem pend_outDest_none {ps : List Program} {F : Progress.Flags} {fl vo vl am : Bool} {L : C.Linked} {m : C.Mem}
     {f : String} {args : List C.AbiVal} {hist : List C.Event} {rt : QualType} {e : C.RExpr} {c : C.ExprCont} {k : C.Cont}
     {a : C.Act} (hf : Progress.FrameOKAt F L m (.pending f args hist rt e c k a))
-    (ht : TypedFAt ps F' (.pending f args hist rt e c k a)) : a.outDest = none := by
+    (ht : TypedFAt ps ⟨fl, vo, vl, am, false⟩ (.pending f args hist rt e c k a)) : a.outDest = none := by
   rcases hf.2 with ⟨h, -⟩ | ⟨b, -, -, hb, -⟩
   · exact h
   · obtain ⟨_, -, -, hc, -⟩ := ht

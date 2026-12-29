@@ -231,8 +231,8 @@ end
 
 /-- A call C makes is checked against its callee's declaration in the
 unit (`Typed.calleeCompat`, `Slice.unprotoCallOk`). -/
-theorem call_callee {am mem : Bool} {vo : Bool} {fl : Bool} {ps : List Ast.Program} [Profiles ps] {e₁ : C.RExpr} {c k a stk m fn cargs fty gen ty kids x e'}
-    (hinv : InvAt ⟨fl, vo, false, am, mem⟩ ps (.expr e₁ c k a stk m)) (hp : C.Plug e₁ (.op (.call fn cargs fty gen) ty kids) x e') :
+theorem call_callee {am : Bool} {vo : Bool} {fl : Bool} {ps : List Ast.Program} [Profiles ps] {e₁ : C.RExpr} {c k a stk m fn cargs fty gen ty kids x e'}
+    (hinv : InvAt ⟨fl, vo, false, am, false⟩ ps (.expr e₁ c k a stk m)) (hp : C.Plug e₁ (.op (.call fn cargs fty gen) ty kids) x e') :
     ∃ P, ps[a.unit]? = some P ∧ Typed.calleeCompat (actY P a) fty fn = true ∧
       Slice.unprotoCallOk P.functions fn fty cargs = true := by
   obtain ⟨hx, -⟩ := hinv.typed
