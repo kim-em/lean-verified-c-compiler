@@ -311,17 +311,25 @@ abbrev mS (T : Target) (m : Mem) : Mem := storeMem m S.bx S.n (S.wI T)
 
 end IAS
 
-/-- **The premises of `*(O + I) = R`** (module documentation). -/
-structure IAS.OK (L : Linked) (a : Act) (m : Mem) (S : IAS) : Prop where
+/-- **The premises of the store of `*(O + I) = R`**, whatever `O`'s value:
+`I`'s variable, the two blocks apart, the object a slot for `R`'s value
+`w` encoded as `bs`. `IAS.OK` adds the literal pointer; the steps of the
+assignment node and the pending stores need only these. -/
+structure IAS.StOK (L : Linked) (a : Act) (m : Mem) (S : IAS) : Prop where
   inc : Inc ⟨L, a⟩ m S.lv S.inc S.k S.ct S.bx S.n S.s S.al S.x S.r S.kl
-  ptr : ptrVal ⟨L, a⟩ m S.O = some (.blk S.bo S.o0 .whole)
-  add : addPtr m (.blk S.bo S.o0 .whole) ((if S.sub then -S.vI L.target else S.vI L.target) * S.sz) = some S.q
   ne : S.bo ≠ S.bx
   vol : volFree ⟨L, a⟩ S.Lx = true
   acc : accessOf L.target (L.enums a.unit) S.tL = some (S.c, S.alA)
   slot : SlotAt m S.bo S.off S.c.size S.alA
   enc : Mem.encode S.c S.w = some S.bs
   val : AsgVal ⟨L, a⟩ m S.Lx S.R S.c S.w
+
+/-- **The premises of `*(O + I) = R`** (module documentation): the store's
+(`IAS.StOK`), `O`'s value the block pointer at `o0` and the addition's
+result `q`. -/
+structure IAS.OK (L : Linked) (a : Act) (m : Mem) (S : IAS) : Prop extends IAS.StOK L a m S where
+  ptr : ptrVal ⟨L, a⟩ m S.O = some (.blk S.bo S.o0 .whole)
+  add : addPtr m (.blk S.bo S.o0 .whole) ((if S.sub then -S.vI L.target else S.vI L.target) * S.sz) = some S.q
   agO : ∀ e₀, Sub e₀ S.O → ValsAgree ⟨L, a⟩ (S.mS L.target m) m e₀
   agR : ∀ e₀, Sub e₀ S.R → ValsAgree ⟨L, a⟩ (S.mS L.target m) m e₀
   avO : LoadsAvoid ⟨L, a⟩ m S.bx S.O
@@ -1094,31 +1102,31 @@ end
 section
 variable {L : Linked} {a : Act} {m : Mem} {S : IAS}
 
-theorem IAS.OK.slotM (hS : S.OK L a m) {M : Mem} (hM : S.InM L.target m M) : SlotAt M S.bo S.off S.c.size S.alA := by
+theorem IAS.StOK.slotM (hS : S.StOK L a m) {M : Mem} (hM : S.InM L.target m M) : SlotAt M S.bo S.off S.c.size S.alA := by
   rcases hM with rfl | rfl
   · exact hS.slot
   · exact slotAt_storeMem hS.slot
 
 /-- The left operand's type: a non-volatile integer type other than
 `_Bool`, or a pointer type. -/
-theorem IAS.OK.ty (hS : S.OK L a m) :
+theorem IAS.StOK.ty (hS : S.StOK L a m) :
     S.tL.quals.volatile = false ∧ ((∃ k, S.tL.ty = .int k ∧ k ≠ .bool) ∨ ∃ q, S.tL.ty = .pointer q) := by
   rcases hS.val with ⟨n, s, v, -, -, ht, -⟩ | ⟨q, -, -, ht, -⟩
   · obtain ⟨k, hk, hb, hv⟩ := intTy_ty ht; exact ⟨hv, .inl ⟨k, hk, hb⟩⟩
   · obtain ⟨q', hq, hv⟩ := ptrTy_ty ht; exact ⟨hv, .inr ⟨q', hq⟩⟩
 
-theorem IAS.OK.len (hS : S.OK L a m) : S.bs.length = S.c.size := by
+theorem IAS.StOK.len (hS : S.StOK L a m) : S.bs.length = S.c.size := by
   have he := hS.enc
   rcases hS.val with ⟨n, s, v, hc, hw, -⟩ | ⟨q, hc, hw, -⟩
   · rw [hc] at he ⊢; rw [hw] at he; exact encode_length he (.inl ⟨n, s, v, rfl, rfl⟩)
   · rw [hw] at he; exact encode_length he (.inr ⟨q, hc, rfl⟩)
 
-theorem IAS.OK.rhs_good (hS : S.OK L a m) : Good ⟨L, a⟩ m S.R := by
+theorem IAS.StOK.rhs_good (hS : S.StOK L a m) : Good ⟨L, a⟩ m S.R := by
   rcases hS.val with ⟨n, s, v, -, -, -, hr⟩ | ⟨q, -, -, -, hr⟩
   · exact .inl (by simp [hr])
   · exact .inr (.inr (.inl (by simp [hr])))
 
-theorem IAS.OK.rhs_done (hS : S.OK L a m) {kr : RExpr} (hk : PE ⟨L, a⟩ m S.R kr) (hd : kr.done.isSome) :
+theorem IAS.StOK.rhs_done (hS : S.StOK L a m) {kr : RExpr} (hk : PE ⟨L, a⟩ m S.R kr) (hd : kr.done.isSome) :
     ∃ fp, Reads fp ∧ kr = .val S.w fp := by
   rcases hS.val with ⟨n, s, v, -, hw, -, hr⟩ | ⟨q, -, hw, -, hr⟩
   · obtain ⟨x, fp, hx, hf, rfl⟩ := hk.done_val hd (by simp [hr])
@@ -1127,7 +1135,7 @@ theorem IAS.OK.rhs_done (hS : S.OK L a m) {kr : RExpr} (hk : PE ⟨L, a⟩ m S.R
     rw [hr] at hx; cases hx; exact ⟨fp, hf, by rw [hw]⟩
 
 /-- The assignment's step that makes a value: the store. -/
-theorem IAS.OK.red_asgVal (hS : S.OK L a m) {M : Mem} (hsl : SlotAt M S.bo S.off S.c.size S.alA)
+theorem IAS.StOK.red_asgVal (hS : S.StOK L a m) {M : Mem} (hsl : SlotAt M S.bo S.off S.c.size S.alA)
     {w : Val} (hw : S.w = w) {R : Ast.Expr} {f₁ f₂ : Footprint} {v' : Val} {fp' : Footprint} {M' : Mem}
     (hred : Red ⟨L, a⟩ (.op (.assign S.Lx R) S.ty [.loc S.q f₁, .val w f₂]) M (.val v' fp') M') :
     v' = w ∧ M' = setMem M S.bo S.off S.bs ∧ fp'.getLast? = some (asgLTouch M S.Lx S.bo S.off S.c) := by
@@ -1148,7 +1156,7 @@ theorem IAS.OK.red_asgVal (hS : S.OK L a m) {M : Mem} (hsl : SlotAt M S.bo S.off
 
 /-- **The assignment's steps**, its operands evaluated: the store, made
 or deferred. -/
-theorem IAS.OK.red_asg (hS : S.OK L a m) {M : Mem} (hsl : SlotAt M S.bo S.off S.c.size S.alA)
+theorem IAS.StOK.red_asg (hS : S.StOK L a m) {M : Mem} (hsl : SlotAt M S.bo S.off S.c.size S.alA)
     {w : Val} (hw : S.w = w) {R : Ast.Expr} {f₁ f₂ : Footprint} {r' : RExpr} {M' : Mem}
     (hred : Red ⟨L, a⟩ (.op (.assign S.Lx R) S.ty [.loc S.q f₁, .val w f₂]) M r' M') :
     (∃ fp, r' = .val w fp ∧ M' = setMem M S.bo S.off S.bs) ∨
@@ -1199,7 +1207,7 @@ when its operands, once evaluated, are `q` and `w`, and the left one's
 writes are to `I`'s variable only, not the object assigned. The right
 operand's syntax `R` is any (`inert_asg` is used with `S.R` and, by
 `TrackerTheorems/Logic/IncAsgCall.lean`, with a call). -/
-theorem IAS.OK.inert_asgR (hS : S.OK L a m) {M : Mem} (hsl : SlotAt M S.bo S.off S.c.size S.alA) {R : Ast.Expr}
+theorem IAS.StOK.inert_asgR (hS : S.StOK L a m) {M : Mem} (hsl : SlotAt M S.bo S.off S.c.size S.alA) {R : Ast.Expr}
     {kL kR : RExpr} (hL : kL.done.isSome → ∃ fp, kL = .loc S.q fp ∧ WAt S.bx fp)
     (hLb : ∀ x c i t ks, kL ≠ .op (.bitField x c i) t ks)
     (hR : kR.done.isSome → ∃ fp, Reads fp ∧ kR = .val S.w fp) (htR : TAvoid S.bx kR) :
@@ -1265,7 +1273,7 @@ theorem IAS.OK.inert_asgR (hS : S.OK L a m) {M : Mem} (hsl : SlotAt M S.bo S.off
       | volVa hva => simp [vaAccessed] at hva
     slice := fun hs => hex _ hsl hs.1 }
 
-theorem IAS.OK.inert_asg (hS : S.OK L a m) {M : Mem} (hsl : SlotAt M S.bo S.off S.c.size S.alA) {kL kR : RExpr}
+theorem IAS.StOK.inert_asg (hS : S.StOK L a m) {M : Mem} (hsl : SlotAt M S.bo S.off S.c.size S.alA) {kL kR : RExpr}
     (hL : kL.done.isSome → ∃ fp, kL = .loc S.q fp ∧ WAt S.bx fp)
     (hLb : ∀ x c i t ks, kL ≠ .op (.bitField x c i) t ks)
     (hR : PE ⟨L, a⟩ m S.R kR) (htR : TAvoid S.bx kR) :
@@ -1317,12 +1325,12 @@ theorem red_pendA {M : Mem} (hsl : SlotAt M S.bo S.off S.c.size S.alA) {e r' : R
     exact ⟨rfl, by simp [setMem, hb', asgLPend]⟩
 
 /-- `I`'s variable, after the assignment's store. -/
-theorem IAS.OK.incA (hS : S.OK L a m) :
+theorem IAS.StOK.incA (hS : S.StOK L a m) :
     Inc ⟨L, a⟩ (setMem m S.bo S.off S.bs) S.lv S.inc S.k S.ct S.bx S.n S.s S.al S.x S.r S.kl :=
   ⟨hS.inc.var, by rw [cellVal_setMem_ne hS.ne.symm]; exact hS.inc.cell, hS.inc.arith⟩
 
 /-- The two stores, in either order. -/
-theorem IAS.OK.stores (hS : S.OK L a m) :
+theorem IAS.StOK.stores (hS : S.StOK L a m) :
     storeMem (setMem m S.bo S.off S.bs) S.bx S.n (S.wI L.target) = setMem (S.mS L.target m) S.bo S.off S.bs := by
   simp only [IAS.mS, storeMem_eq_setMem]
   exact setMem_comm hS.ne

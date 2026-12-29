@@ -6,6 +6,8 @@ import TrackerTheorems.VCG.ReachStore
 import TrackerTheorems.VCG.CompoundLt
 import TrackerTheorems.VCG.ReachIncAsg
 import TrackerTheorems.VCG.ReachPtrCompound
+import TrackerTheorems.VCG.ReachIncIdx
+import TrackerTheorems.VCG.HeapDest
 import VerifiedCCLogic.AssignPreInc
 
 /-!
@@ -17,27 +19,32 @@ capacity frees the old block, if any, and on a successful `malloc`
 points the static to a new block, at or past the entry memory's `next`
 of the frame it runs in; a call whose request fits keeps the old block,
 which is below the `next` of the entry memory of any frame entered after
-its allocation. The rules here start from an established frame. The rules here take
-`HeapBlock` and ask nothing of how the destination block compares with
-the entry memory's `next` (`next` bounds only the protected blocks,
-`hK`), so they cover both cases. The `Lt` rules (`reach_vcg_compoundLt`)
-need the block below `next`.
+its allocation. The rules here start from an established frame. They
+ask nothing of how the destination block compares with the entry
+memory's `next` (`next` bounds only the protected blocks, `hK`), so they
+cover both cases. The `Lt` rules (`reach_vcg_compoundLt`) need the block
+below `next`.
 
-The destination is a literal block pointer (`.blk`). For `*(O ± I) = R`
-`IAS.OK` also asks `O`'s value to be one; where a rule asks only the
+For `*(O ± I) = R` the element's block is a destination (`HeapDest`: a
+heap block, or a block below the entry memory's `next`), and `O`'s value
+may be an ambiguous pointer (`IAS.AsgH`): the pointer addition commits
+its class, a choice of the view's cells, and the rule goes on in a real
+memory of the run (`HInv`). `O` and `R` must then be blind to the
+choices (`ChoiceBlind`). `IAS.OK.asgH` is the literal case.
+For `lhs op= rhs` and `*I = R` the destination is a heap block reached
+through a literal block pointer (`.blk`); where a rule asks only the
 destination (`lhs op= rhs`, as `p[1] += 1`), a base holding an ambiguity
-committed to its upper block reaches it by `addPtr`.
-For a plain assignment through a cell holding an ambiguous `malloc`
-result (`.amb`), the view-lift twin is `reach_vcg_assignHHeapInt`
-(`HeapAssign.lean`); these three forms have no view-lift twin through
-an ambiguous pointer.
+committed to its upper block reaches it by `addPtr`. For a plain
+assignment through a cell holding an ambiguous `malloc` result (`.amb`),
+the view-lift twin is `reach_vcg_assignHHeapInt` (`HeapAssign.lean`);
+these two forms have no view-lift twin through an ambiguous pointer.
 
 * `reach_vcg_asgIncHeap`: `*(O ± I) = R;` for `I` a prefix or postfix
   `++`/`--` on an integer variable, the element `O` plus or minus the
   value of `I`, scaled by the element size (`workperm[nnt++] = i;` is
-  the postfix case). This is
-  `reach_asgIncStmt` with the variable an integer slot of the frame, the
-  element in a heap block.
+  the postfix case, `bucket[--bmin] = 0;` a prefix one through an
+  ambiguous `bucket`). This is `reach_asgIncStmtH` with the variable an
+  integer slot of the frame, the element in a destination block.
 * `reach_vcg_compoundHeap`: `lhs op= rhs;` into a heap block (nauty's
   `ADDELEMENT`, `s[SETWD(p)] |= BITT[SETBT(p)]`).
 * `reach_asgPInc`, `reach_asgPIncStmtH`: the `Reach` twins of
@@ -67,18 +74,21 @@ variable {L : Linked} {heap : Bool} {E : EnvSpec} {I W Q : State × List Event �
 
 /-! ### The stored bytes join the memory -/
 
-/-- **An assignment's bytes join the memory after `I`'s store**: an
-integer's hold no fragment; a pointer `R` evaluates to agrees across
-`I`'s store (`IAS.OK.agR`), so it is held there (`ptrVal_held`). -/
-theorem _root_.VerifiedCC.Logic.IAS.OK.ambJoin {a : Act} {S : IAS} (hS : S.OK L a M) (hok : MemOK (S.mS L.target M)) :
-    AmbJoin (S.mS L.target M) (BytesAmb S.bs) := by
+/-- **An assignment's bytes join the memory after `I`'s store and the
+commit of `q`'s class**: an integer's hold no fragment; a pointer `R`
+evaluates to agrees there (`IAS.AsgH.agRH`), so it is held there
+(`ptrVal_held`). -/
+theorem _root_.VerifiedCC.Logic.IAS.AsgH.ambJoin {a : Act} {S : IAS} {q : Ptr} (hS : S.AsgH L a M q)
+    (hok : MemOK (S.mS L.target (M.commit q true))) :
+    AmbJoin (S.mS L.target (M.commit q true)) (BytesAmb S.bs) := by
   have he := hS.enc
-  rcases hS.val with ⟨n, sg, v, hc, hw, -, -⟩ | ⟨q, hc, hw, -, hq⟩
+  rcases hS.val with ⟨n, sg, v, hc, hw, -, -⟩ | ⟨p, hc, hw, -, hp⟩
   · rw [hc, hw] at he; simp only [Mem.encode, Option.some.injEq] at he; rw [← he]
     exact AmbJoin.noFrag (by simp)
-  · have hq' : ptrVal ⟨L, a⟩ (S.mS L.target M) S.R = some q := by rw [(hS.agR _ .refl).2.1, hq]
+  · have hp' : ptrVal ⟨L, a⟩ (S.mS L.target (M.commit q true)) S.R = some p := by
+      rw [(hS.agRH (M₀ := S.mS L.target M) (.inr rfl) (.inr (storeMem_commit _ _ _ _ _ _)) _ .refl).2.1, hp]
     rcases hc with hc | hc <;> rw [hc, hw] at he <;> simp only [Mem.encode, Option.some.injEq] at he <;> rw [← he] <;>
-      exact hok.ambJoin_ptr (ptrVal_held _ hq')
+      exact hok.ambJoin_ptr (ptrVal_held _ hp')
 
 /-- **The same for `*I = R`**, after `I`'s store (`PAS.OK.agR`). -/
 theorem _root_.VerifiedCC.Logic.PAS.OK.ambJoin {a : Act} {S : PAS} (hS : S.OK L a M) (hok : MemOK (S.mS M)) :
@@ -100,30 +110,96 @@ theorem _root_.VerifiedCC.Logic.PAS.OK.ambJoin_q' {a : Act} {S : PAS} (hS : S.OK
 
 /-! ### `*(O ± I) = R;`, `I` an integer increment -/
 
-/-- **`*(O ± I) = R;` into a block of the environment's heap**
-(`workperm[nnt++] = i;`). `I` is a `++`/`--` on the variable `x`, an
-integer slot of the frame (`S.bx` its block, `S.n` its width), and the
-element is in the heap block `S.bo`. The frame holds after both stores:
-`x`'s slot takes the stored value wrapped to its cell, and the element's
-bytes are written into both the memory and the entry memory (a no-op on
-the entry memory when the block is not there, as when it was allocated
-after the frame's entry). -/
-theorem reach_vcg_asgIncHeap (hIK : IKeep I K) (hF : FrB heap L m₀ A Sc M) {S : IAS} (hS : S.OK L A M)
+/-- **`IAS.OK`'s premises are `IAS.AsgH`'s**, through `O`'s block
+pointer, whose commit changes nothing. -/
+theorem _root_.VerifiedCC.Logic.IAS.OK.asgH {a : Act} {S : IAS} (hS : S.OK L a M) :
+    S.AsgH L a M (.blk S.bo S.o0 .whole) := by
+  have hadd := hS.add
+  have hkk : S.kk L.target = (if S.sub then -S.vI L.target else S.vI L.target) * S.sz := rfl
+  generalize (if S.sub then -S.vI L.target else S.vI L.target) * S.sz = kk at hadd hkk
+  simp only [addPtr] at hadd
+  split at hadd
+  · rename_i blk hb
+    split at hadd
+    · rename_i hc
+      obtain ⟨hal, hobj, ho0, hpos, hle⟩ := hc
+      simp only [Option.some.injEq, IAS.q, Ptr.blk.injEq] at hadd
+      obtain ⟨-, hoff, -⟩ := hadd
+      exact
+        { ptr :=
+            { inc := hS.inc, ptr := hS.ptr, pto := .blk _ _, blk := ⟨blk, hb, hal, hobj, ho0, by omega⟩
+              add := by omega, fix := .inr ⟨rfl, rfl⟩, ne := hS.ne, vol := hS.vol, agO := hS.agO, avO := hS.avO
+              blO := .inl rfl }
+          acc := hS.acc, slot := hS.slot, enc := hS.enc, val := hS.val, agR := hS.agR, avR := hS.avR
+          blR := .inl rfl }
+    · cases hadd
+  · cases hadd
+
+/-- A write's soundness asks only the memory's blocks. -/
+theorem StoreOK.of_blocks {M M' : Mem} {b : BlockId} {bs : List AByte} (h : StoreOK M b bs)
+    (e : M'.blocks = M.blocks) : StoreOK M' b bs := by
+  simpa only [StoreOK, ShareableBytes, e] using h
+
+/-- **`*(O ± I) = R;` into a destination block** (`workperm[nnt++] = i;`,
+and `bucket[--bmin] = 0;` through a static holding an ambiguous `malloc`
+result). `I` is a `++`/`--` on the variable `x`, an integer slot of the
+frame (`S.bx` its block, `S.n` its width), and `O`'s value `q` points into
+the element's block `S.bo` (`IAS.AsgH`), a destination (`HeapDest`): a
+heap block, or a block below the entry memory's `next`. The pointer
+addition commits `q`'s class, a no-op when it has a choice (`q` a block
+pointer included), else a class of one of the cells `E` (`hqE`); so `M₁`,
+the memory before the byte write but for `I`'s store, is a real memory of
+the run (`HInv`), equal to `M` but for its choices, as the entry memory
+`m₀'` is to `m₀` with the same choices. Pointer bytes need a heap block
+the write keeps sound (`StoreOK`); integer bytes may go to any
+destination. The frame holds after both stores: `x`'s slot takes the
+stored value wrapped to its cell, and the element's bytes are written
+into both the memory and the entry memory (a no-op on the entry memory
+when the block is not there, as when it was allocated after the frame's
+entry). `O` and `R` must be blind to the choices unless the commit is a
+no-op (`IAS.PtrH.blO`, `IAS.AsgH.blR`). -/
+theorem reach_vcg_asgIncHeap (hIK : IKeep I K) (hF : FrB heap L m₀ A Sc M) {S : IAS} {q : Ptr}
+    (hS : S.AsgH L A M q) {E : List HCell} (hqE : (∃ c ∈ E, c.q = q) ∨ M.commit q true = M) {E' : EnvSpec}
     {x : String} {s : Slot} (hl : look Sc x = some s) (hlay : s.lay = .int S.n S.s S.al) (hbx : S.bx = s.b)
-    (hh : HeapBlock M S.bo) (hst : StoreOK (S.mS L.target M) S.bo S.bs) (hKo : ¬ K S.bo) (hK : ∀ b, K b → b < m₀.next)
+    (hd : HeapDest m₀ M S.bo)
+    (hst : (HeapBlock M S.bo ∧ StoreOK (S.mS L.target M) S.bo S.bs) ∨ ∃ xs : List (BitVec 8), S.bs = xs.map AByte.int)
+    (hKo : ¬ K S.bo) (hK : ∀ b, K b → b < m₀.next)
     (hI : I (.stmt (.expr S.A) k A stk M, log))
-    (h : FrB heap L (VerifiedCC.Logic.setMem m₀ S.bo S.off S.bs) A (upd Sc x (.int (wrapInt S.s S.n (S.wI L.target))))
-        (VerifiedCC.Logic.setMem (S.mS L.target M) S.bo S.off S.bs) →
-      (∀ b', K b' → b' < (VerifiedCC.Logic.setMem m₀ S.bo S.off S.bs).next) →
-      I (.stmt .null k A stk (VerifiedCC.Logic.setMem (S.mS L.target M) S.bo S.off S.bs), log) →
-      Reach (openLTS L E) I W Q (.stmt .null k A stk (VerifiedCC.Logic.setMem (S.mS L.target M) S.bo S.off S.bs), log)) :
-    Reach (openLTS L E) I W Q (.stmt (.expr S.A) k A stk M, log) := by
-  have hF₁ : FrB heap L m₀ A (upd Sc x (.int (wrapInt S.s S.n (S.wI L.target)))) (S.mS L.target M) := by
-    simpa [IAS.mS, hbx] using hF.store hl hlay (S.wI L.target)
-  have hh₁ : HeapBlock (S.mS L.target M) S.bo := by
-    simpa [IAS.mS] using hh.storeMem_ne hS.ne S.n (S.wI L.target)
-  exact reach_asgIncStmt hIK hS (hbx ▸ hF.notK hK hl) hKo hI
-    (h (hF₁.setMemAt hst (hF₁.heap_notSlot hh₁) S.off (hS.ambJoin hF₁.base.ok)) (by simpa using hK))
+    (h : ∀ m₀' M₁, M₁ = M.commit q true → HInv M E M₁ → m₀' = { m₀ with ambChoice := M₁.ambChoice } →
+      FrB heap L (VerifiedCC.Logic.setMem m₀' S.bo S.off S.bs) A (upd Sc x (.int (wrapInt S.s S.n (S.wI L.target))))
+        (VerifiedCC.Logic.setMem (S.mS L.target M₁) S.bo S.off S.bs) →
+      (∀ b', K b' → b' < (VerifiedCC.Logic.setMem m₀' S.bo S.off S.bs).next) →
+      HeapDest (VerifiedCC.Logic.setMem m₀' S.bo S.off S.bs)
+        (VerifiedCC.Logic.setMem (S.mS L.target M₁) S.bo S.off S.bs) S.bo →
+      I (.stmt .null k A stk (VerifiedCC.Logic.setMem (S.mS L.target M₁) S.bo S.off S.bs), log) →
+      Reach (openLTS L E') I W Q (.stmt .null k A stk (VerifiedCC.Logic.setMem (S.mS L.target M₁) S.bo S.off S.bs), log)) :
+    Reach (openLTS L E') I W Q (.stmt (.expr S.A) k A stk M, log) := by
+  have hHI : HInv M E (M.commit q true) := by
+    rcases hqE with ⟨c, hc, rfl⟩ | e
+    · exact (HInv.refl M E).commit hc
+    · rw [e]; exact HInv.refl M E
+  obtain ⟨m₀', hF', -, hn, f, hM₁, hm₀'⟩ := hF.heapInv hHI
+  have hF₁ : FrB heap L m₀' A (upd Sc x (.int (wrapInt S.s S.n (S.wI L.target))))
+      (S.mS L.target (M.commit q true)) := by
+    simpa [IAS.mS, hbx] using hF'.store hl hlay (S.wI L.target)
+  have hcb : (S.mS L.target (M.commit q true)).blocks = (S.mS L.target M).blocks := by
+    simp only [IAS.mS, storeMem_commit]; rw [commit_eq]
+  have hbl : (S.mS L.target (M.commit q true)).blocks S.bo = M.blocks S.bo := by
+    rw [hcb]; exact storeMem_blocks_ne hS.ptr.ne
+  have hd₁ : HeapDest m₀' (S.mS L.target (M.commit q true)) S.bo := by
+    rcases hd with ⟨blk, hb, hk⟩ | hb
+    · exact .inl ⟨blk, by rw [hbl]; exact hb, hk⟩
+    · exact .inr (by rw [hn]; exact hb)
+  have hF₂ : FrB heap L (VerifiedCC.Logic.setMem m₀' S.bo S.off S.bs) A
+      (upd Sc x (.int (wrapInt S.s S.n (S.wI L.target))))
+      (VerifiedCC.Logic.setMem (S.mS L.target (M.commit q true)) S.bo S.off S.bs) := by
+    rcases hst with ⟨⟨blk, hb, hk⟩, hso⟩ | ⟨xs, hxs⟩
+    · have hh₁ : HeapBlock (S.mS L.target (M.commit q true)) S.bo := ⟨blk, by rw [hbl]; exact hb, hk⟩
+      exact hF₁.setMemAt (StoreOK.of_blocks hso hcb)
+        (hF₁.heap_notSlot hh₁) S.off (hS.ambJoin hF₁.base.ok)
+    · rw [hxs]; exact hF₁.setMemDest hd₁ xs S.off
+  exact reach_asgIncStmtH hIK hS (hbx ▸ hF.notK hK hl) hKo hI fun hI' =>
+    h m₀' _ rfl hHI (by rw [hM₁]; exact hm₀') hF₂ (by simpa [hn] using hK) (hd₁.setMem _ _ _) hI'
 
 /-! ### `lhs op= rhs;` -/
 

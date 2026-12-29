@@ -25,11 +25,15 @@ word initialised.
   `reach_vcg_compoundHeap` stores into block 0's first word, which reads
   0 before the store (`hM_cell`) and the stored value after it.
 * **Each rule applies in each case.** Given its evaluation premises
-  (`IAS.OK`, `CpdL`, `PAS.OK`), each of `reach_vcg_asgIncHeap`,
-  `reach_vcg_compoundHeap` and `reach_vcg_asgPIncHeap` applies on the
-  heap mode's frame with the block on either side of the entry memory's
-  `next`. The continuation gets the frame after the stores, at the
-  written memory itself.
+  (`IAS.OK`, through `IAS.OK.asgH`, `CpdL`, `PAS.OK`), each of
+  `reach_vcg_asgIncHeap`, `reach_vcg_compoundHeap` and
+  `reach_vcg_asgPIncHeap` applies on the heap mode's frame with the block
+  on either side of the entry memory's `next`. The continuation gets the
+  frame after the stores, at the written memory itself.
+* **Through an ambiguous `bucket`.** `reach_vcg_asgIncHeap` at the shapes
+  of naugraph.c:283–284, `bucket[--bmin] = 0;` with `bucket`'s class
+  committed and the index possibly 0, and `bucket[++bmax] = 0;` with the
+  class uncommitted, the store recording its choice.
 -/
 
 namespace VerifiedCC.Logic.VCG.Examples.HeapWrapEx
@@ -211,7 +215,11 @@ example (hIK : IKeep I K) (hF : FrB true L m₀ A Sc M) {S : IAS} (hS : S.OK L A
       M' = VerifiedCC.Logic.setMem (S.mS L.target M) S.bo S.off S.bs →
       I (.stmt .null k A stk M', log) → Reach (openLTS L E) I W Q (.stmt .null k A stk M', log)) :
     Reach (openLTS L E) I W Q (.stmt (.expr S.A) k A stk M, log) :=
-  reach_vcg_asgIncHeap hIK hF hS hl hlay hbx hh hst hKo hK hI fun hF' _ hI' => hk _ hF' rfl hI'
+  reach_vcg_asgIncHeap hIK hF hS.asgH (E := []) (.inr rfl) hl hlay hbx (.inl hh) (.inl ⟨hh, hst⟩) hKo hK hI
+    fun m₀' M₁ hM₁ _ hm₀' hF' _ _ hI' => by
+      have e : m₀' = m₀ := by rw [hm₀', hM₁, show (M.commit (.blk S.bo S.o0 .whole) true).ambChoice = m₀.ambChoice from hF.choice.1]
+      rw [e, hM₁] at hF'; rw [hM₁] at hI' ⊢
+      exact hk _ hF' rfl hI'
 
 /-- `workperm[nnt++] = i;`, the element's block below the entry
 memory's `next` (a `DYNALLOC1` that keeps its block). -/
@@ -225,7 +233,11 @@ example (hIK : IKeep I K) (hF : FrB true L m₀ A Sc M) {S : IAS} (hS : S.OK L A
       M' = VerifiedCC.Logic.setMem (S.mS L.target M) S.bo S.off S.bs →
       I (.stmt .null k A stk M', log) → Reach (openLTS L E) I W Q (.stmt .null k A stk M', log)) :
     Reach (openLTS L E) I W Q (.stmt (.expr S.A) k A stk M, log) :=
-  reach_vcg_asgIncHeap hIK hF hS hl hlay hbx hh hst hKo hK hI fun hF' _ hI' => hk _ hF' rfl hI'
+  reach_vcg_asgIncHeap hIK hF hS.asgH (E := []) (.inr rfl) hl hlay hbx (.inl hh) (.inl ⟨hh, hst⟩) hKo hK hI
+    fun m₀' M₁ hM₁ _ hm₀' hF' _ _ hI' => by
+      have e : m₀' = m₀ := by rw [hm₀', hM₁, show (M.commit (.blk S.bo S.o0 .whole) true).ambChoice = m₀.ambChoice from hF.choice.1]
+      rw [e, hM₁] at hF'; rw [hM₁] at hI' ⊢
+      exact hk _ hF' rfl hI'
 
 variable {lhs rhs : Ast.Expr} {o : ArithOp} {kd : ArithKind} {ct : QualType} {tc fc : ConvKind} {b off n : Nat}
   {s : Bool} {al : Nat} {x y z : Int} {kl : IntKind} {fe : Bool} {ty : QualType} {cat : ValueCat} {loc : SrcPos}
@@ -283,5 +295,169 @@ example (hIK : IKeep I K) (hF : FrB true L m₀ A Sc M) {S : PAS} (hS : S.OK L A
   reach_vcg_asgPIncHeap hIK hF hS hl hlay hbx hh hst hKo hK hI fun hF' _ hI' => hk _ hF' rfl hI'
 
 end
+
+/-! ### `bucket[--bmin] = 0;` and `bucket[++bmax] = 0;` through an ambiguous `bucket`
+
+naugraph.c:283–284 store through `bucket`, a static `int *` that
+`DYNALLOC1` points to a `malloc` result, which may be ambiguous
+(`.amb b₁ bo j`). `reach_vcg_asgIncHeap` takes them through the possibly
+ambiguous pointer. In the first, `bucket`'s class already has its choice
+(`BucketCommitted`) and the element's block is a reused one, below the
+entry memory's `next`; the index `--bmin` may be 0, and the choice table
+and the memory before the byte write are unchanged. The second is an
+isolated test of the commit, `bucket`'s class with no choice (in nauty
+the class has its choice by then, as in the first): the element's block is
+a heap block, the index `++bmax` positive, and the store goes on with
+`j`'s choice recorded, the entry memory given the same choices. -/
+
+section Bucket
+variable {L : Linked} {E' : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {log : List Event}
+  {heap : Bool} {m₀ : Mem} {A : Act} {Sc : List Scope} {M : Mem} {kk : Cont} {stk : List Frame}
+
+/-- `int`. -/
+abbrev tI : QualType := .mk (.int .int) {} none
+/-- `int *`. -/
+abbrev tPI : QualType := .mk (.pointer tI) {} none
+
+/-- `bucket` read, the global `int *`. -/
+abbrev rdB (p : SrcPos) : Ast.Expr :=
+  .mk (.conv .lvalue (.mk (.var (.global "bucket")) tPI .lvalue p) false false []) tPI .rvalue p
+
+/-- `bucket[--x] = 0` (`inc` false) or `bucket[++x] = 0` (`inc` true),
+`x` a local `int`. -/
+abbrev bucketAsg (inc : Bool) (x : String) (p : SrcPos) : Ast.Expr :=
+  .mk (.assign (.mk (.deref (.mk (.ptrAdd (rdB p)
+    (.mk (.incDec true inc (.mk (.var (.local x)) tI .lvalue p) (.signed 32) tI false) tI .rvalue p) 4 false)
+    tPI .rvalue p) true) tI .lvalue p) (.mk (.intConst 0) tI .rvalue p)) tI .rvalue p
+
+/-- The bytes of the `int` 0. -/
+abbrev zB : List AByte := (bytesOfInt 4 0).map .int
+
+/-- `bucketAsg`'s premises' data: `x`'s block `bx`, value `z` and new
+value `r`, the element at index `k` of `bo`. -/
+def bucketS (inc : Bool) (x : String) (p : SrcPos) (bx : BlockId) (z r : Int) (bo : BlockId) (k : Nat) : IAS :=
+  { O := rdB p, R := .mk (.intConst 0) tI .rvalue p, lv := .mk (.var (.local x)) tI .lvalue p, pre := true,
+    inc := inc, k := .signed 32, ct := tI, fe := false, tyI := tI, catI := .rvalue, locI := p, sz := 4,
+    sub := false, tP := tPI, catP := .rvalue, locP := p, sb := true, tL := tI, lL := p, ty := tI, cat := .rvalue,
+    loc := p, bx := bx, n := 4, s := true, al := 4, x := z, r := r, kl := .int, bo := bo, o0 := 0,
+    off := 4 * k, c := .int 4 true, alA := 4, w := .int 0, bs := zB }
+
+/-- **`bucketAsg`'s premises** (`IAS.AsgH`), `bucket` holding `q`, which
+points to the start of `bo`, and the index `k` either positive or `q`'s
+class committed. -/
+theorem bucket_asgH (hF : FrB heap L m₀ A Sc M) {x : String} {s : Slot} (hl : look Sc x = some s)
+    (hlay : s.lay = .int 4 true 4) {z : Int} (hv : s.v = .int z) (hlo : LayOK L A tI (.int 4 true 4))
+    {inc : Bool} {r : Int} (har : intArith (if inc then .add else .sub) true 32 (convInt L.target .int z) 1 = some r)
+    {p : SrcPos} {q : Ptr} (hO : ptrVal ⟨L, A⟩ M (rdB p) = some q) {bo : BlockId} (hq : PtrTo M q bo 0)
+    {blk : Block} (hb : M.blocks bo = some blk) (hal : blk.alive = true) (hobj : blk.isObject = true)
+    {k : Nat} (hk : convInt L.target .int r = k) (hsz : 4 * k ≤ blk.size)
+    (hfix : 0 < k ∨ (M.commit q true = M ∧ M.norm q = .blk bo 0 .whole)) (hne : bo ≠ s.b)
+    (hslot : SlotAt M bo (4 * k) 4 4) (hacc : accessOf L.target (L.enums A.unit) tI = some (.int 4 true, 4))
+    (hvol : volFree ⟨L, A⟩ (bucketS inc x p s.b z r bo k).Lx = true)
+    (hagO : ∀ e₀, Sub e₀ (rdB p) → ValsAgree ⟨L, A⟩ (storeMem M s.b 4 (convInt L.target .int r)) M e₀)
+    (havO : LoadsAvoid ⟨L, A⟩ M s.b (rdB p)) :
+    (bucketS inc x p s.b z r bo k).AsgH L A M q := by
+  obtain ⟨hs, rfl⟩ := lookL_mem hl
+  have hok := hF.base.slots s (by simpa [flat] using hs)
+  have hva := hok.val; rw [hlay, hv] at hva
+  have hkk : (bucketS inc s.x p s.b z r bo k).kk L.target = ((4 * k : Nat) : Int) := by
+    show (if false then -incVal L.target true .int z r else incVal L.target true .int z r) * ((4 : Nat) : Int) = _
+    simp only [Bool.false_eq_true, ↓reduceIte, incVal]; rw [hk]; push_cast; rw [Int.mul_comm]
+  exact
+    { ptr :=
+        { inc := ⟨⟨.local s.x, tI, p, rfl, hok.loc, hlo.1, hok.vol, hlo.2, rfl⟩, hva.2, .int, true, 32, rfl, rfl, har⟩
+          ptr := hO, pto := hq, blk := ⟨blk, hb, hal, hobj, Nat.zero_le _, hsz⟩
+          add := by rw [hkk]; show ((0 : Nat) : Int) + ((4 * k : Nat) : Int) = ((4 * k : Nat) : Int); omega
+          fix := hfix.imp (fun h => by rw [hkk]; omega) id
+          ne := hne, vol := hvol, agO := hagO, avO := havO, blO := .inr ChoiceBlind.varRd }
+      acc := hacc, slot := hslot, enc := rfl
+      val := .inl ⟨4, true, 0, rfl, rfl, rfl, rfl⟩
+      agR := fun e₀ hs => by
+        cases hs with
+        | refl => exact ⟨rfl, rfl, rfl⟩
+        | kid _ hk => cases hk
+      avR := fun _ _ _ _ _ _ _ hs => by
+        cases hs with
+        | kid _ hk => cases hk
+      blR := .inr ChoiceBlind.intConst }
+
+/-- **`bucket`'s class has its choice at naugraph.c:283.** Line 273,
+`bucket[cnt] = 1;`, runs before the loops of lines 283–284 on each cell, so
+the class of `bucket`'s ambiguous pointer (`.amb b₁ bo j`) is committed by
+then: at `cnt > 0` by the pointer addition, at `cnt = 0` by the store
+through it. -/
+def BucketCommitted (M : Mem) (j : Nat) : Prop := M.choiceOf j = some true
+
+/-- **naugraph.c:283, `bucket[--bmin] = 0;`**, `bucket` holding
+`.amb b₁ bo j` with its class committed (`BucketCommitted`), the
+element's block reused, below the entry memory's `next`. The index may
+be 0 (`bmin > cnt ≥ 0`). The memory before the byte write is `M` with
+`bmin`'s store, and the entry memory is `m₀`. -/
+example (hIK : IKeep I K) (hF : FrB heap L m₀ A Sc M) {s : Slot} (hl : look Sc "bmin" = some s)
+    (hlay : s.lay = .int 4 true 4) {z : Int} (hv : s.v = .int z) (hlo : LayOK L A tI (.int 4 true 4)) {r : Int}
+    (har : intArith .sub true 32 (convInt L.target .int z) 1 = some r) {p : SrcPos} {b₁ bo : BlockId} {j : Nat}
+    (hO : ptrVal ⟨L, A⟩ M (rdB p) = some (.amb b₁ bo j .whole)) (hch : BucketCommitted M j)
+    {blk : Block} (hb : M.blocks bo = some blk) (hal : blk.alive = true) (hobj : blk.isObject = true)
+    {k : Nat} (hk : convInt L.target .int r = k) (hsz : 4 * k ≤ blk.size) (hne : bo ≠ s.b)
+    (hslot : SlotAt M bo (4 * k) 4 4) (hacc : accessOf L.target (L.enums A.unit) tI = some (.int 4 true, 4))
+    (hvol : volFree ⟨L, A⟩ (bucketS false "bmin" p s.b z r bo k).Lx = true)
+    (hagO : ∀ e₀, Sub e₀ (rdB p) → ValsAgree ⟨L, A⟩ (storeMem M s.b 4 (convInt L.target .int r)) M e₀)
+    (havO : LoadsAvoid ⟨L, A⟩ M s.b (rdB p)) (hbo : bo < m₀.next) (hKo : ¬ K bo) (hK : ∀ b, K b → b < m₀.next)
+    (hI : I (.stmt (.expr (bucketAsg false "bmin" p)) kk A stk M, log))
+    (h : ∀ M', FrB heap L (VerifiedCC.Logic.setMem m₀ bo (4 * k) zB) A
+        (upd Sc "bmin" (.int (wrapInt true 4 (convInt L.target .int r)))) M' →
+      M' = VerifiedCC.Logic.setMem (storeMem M s.b 4 (convInt L.target .int r)) bo (4 * k) zB →
+      I (.stmt .null kk A stk M', log) → Reach (openLTS L E') I W Q (.stmt .null kk A stk M', log)) :
+    Reach (openLTS L E') I W Q (.stmt (.expr (bucketAsg false "bmin" p)) kk A stk M, log) := by
+  have hch' : M.choiceOf j = some true := hch
+  have hn : M.norm (.amb b₁ bo j .whole) = .blk bo 0 .whole := by simp [Mem.norm, hch']
+  have hc : M.commit (.amb b₁ bo j .whole) true = M := by simp [Mem.commit, hch']
+  have hS := bucket_asgH (inc := false) hF hl hlay hv hlo har hO (.inl hn) hb hal hobj hk hsz (.inr ⟨hc, hn⟩) hne
+    hslot hacc hvol hagO havO
+  exact reach_vcg_asgIncHeap (E := []) hIK hF hS (.inr hc) hl hlay rfl (.inr hbo) (.inr ⟨_, rfl⟩) hKo hK hI
+    fun m₀' M₁ hM₁ _ hm₀' hF' _ _ hI' => by
+      have e : m₀' = m₀ := by rw [hm₀', hM₁, hc, hF.choice.1]
+      rw [e, hM₁, hc] at hF'; rw [hM₁, hc] at hI' ⊢
+      exact h _ hF' rfl hI'
+
+/-- **naugraph.c:284's shape, `bucket[++bmax] = 0;`, `bucket`'s class
+with no choice** (an isolated test of the commit): `bucket`'s cell, at
+offset 0 of its block `gb`, is the view's one cell; the element's block
+is a heap block, the index positive. The store goes on in a real memory
+of the run (`HInv`) with `j`'s choice recorded, the entry memory given
+the same choices. -/
+example (hIK : IKeep I K) (hF : FrB heap L m₀ A Sc M) {s : Slot} (hl : look Sc "bmax" = some s)
+    (hlay : s.lay = .int 4 true 4) {z : Int} (hv : s.v = .int z) (hlo : LayOK L A tI (.int 4 true 4)) {r : Int}
+    (har : intArith .add true 32 (convInt L.target .int z) 1 = some r) {p : SrcPos} {gb b₁ bo : BlockId}
+    {j : Nat} (hO : ptrVal ⟨L, A⟩ M (rdB p) = some (.amb b₁ bo j .whole)) (hb₁ : b₁ ≠ bo)
+    (hch : M.choiceOf j = none)
+    {blk : Block} (hb : M.blocks bo = some blk) (hal : blk.alive = true) (hobj : blk.isObject = true)
+    (hh : HeapBlock M bo) {k : Nat} (hk : convInt L.target .int r = k) (hpos : 0 < k) (hsz : 4 * k ≤ blk.size)
+    (hne : bo ≠ s.b) (hslot : SlotAt M bo (4 * k) 4 4)
+    (hacc : accessOf L.target (L.enums A.unit) tI = some (.int 4 true, 4))
+    (hvol : volFree ⟨L, A⟩ (bucketS true "bmax" p s.b z r bo k).Lx = true)
+    (hagO : ∀ e₀, Sub e₀ (rdB p) → ValsAgree ⟨L, A⟩ (storeMem M s.b 4 (convInt L.target .int r)) M e₀)
+    (havO : LoadsAvoid ⟨L, A⟩ M s.b (rdB p)) (hKo : ¬ K bo) (hK : ∀ b, K b → b < m₀.next)
+    (hI : I (.stmt (.expr (bucketAsg true "bmax" p)) kk A stk M, log))
+    (h : ∀ m₀' M₁, HInv M [⟨gb, 0, .amb b₁ bo j .whole, bo, 0⟩] M₁ → M₁.choiceOf j = some true →
+      m₀'.ambChoice = M₁.ambChoice →
+      FrB heap L (VerifiedCC.Logic.setMem m₀' bo (4 * k) zB) A
+        (upd Sc "bmax" (.int (wrapInt true 4 (convInt L.target .int r))))
+        (VerifiedCC.Logic.setMem (storeMem M₁ s.b 4 (convInt L.target .int r)) bo (4 * k) zB) →
+      I (.stmt .null kk A stk (VerifiedCC.Logic.setMem (storeMem M₁ s.b 4 (convInt L.target .int r)) bo (4 * k) zB),
+        log) →
+      Reach (openLTS L E') I W Q
+        (.stmt .null kk A stk (VerifiedCC.Logic.setMem (storeMem M₁ s.b 4 (convInt L.target .int r)) bo (4 * k) zB),
+          log)) :
+    Reach (openLTS L E') I W Q (.stmt (.expr (bucketAsg true "bmax" p)) kk A stk M, log) := by
+  have hS := bucket_asgH (inc := true) hF hl hlay hv hlo har hO (.inr ⟨rfl, b₁, j, hb₁, rfl, hch⟩) hb hal hobj hk
+    hsz (.inl hpos) hne hslot hacc hvol hagO havO
+  refine reach_vcg_asgIncHeap (E := [⟨gb, 0, .amb b₁ bo j .whole, bo, 0⟩]) hIK hF hS (.inl ⟨_, .head _, rfl⟩) hl
+    hlay rfl (.inl hh) (.inr ⟨_, rfl⟩) hKo hK hI fun m₀' M₁ hM₁ hHI hm₀' hF' _ _ hI' => ?_
+  have hc : M.ambChoice (M.ambRep j) = none := hch
+  refine h m₀' M₁ hHI ?_ (by rw [hm₀']) hF' hI'
+  rw [hM₁]; simp [Mem.commit, Mem.choiceOf, hc]
+
+end Bucket
 
 end VerifiedCC.Logic.VCG.Examples.HeapWrapEx

@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import TrackerTheorems.VCG.ReachEngines
 import TrackerTheorems.VCG.IncIdx
 import TrackerTheorems.VCG.HeapIte
+import TrackerTheorems.VCG.ReachIncAsg
 
 /-!
 # Reach statement rules: `while (O[++x] op R)`
@@ -215,6 +216,15 @@ theorem agree {X : Ctx} {m : Mem} {e : Ast.Expr} (hb : ChoiceBlind X e) (hM : HC
   · exact h
   · exact fun e₀ hs => ValsAgree.trans (hb.commit M₀ q true e₀ hs) (h e₀ hs)
 
+/-- The same, `e` blind to the choices or the commit changing nothing. -/
+theorem agreeC {X : Ctx} {m : Mem} {e : Ast.Expr} (hb : M₀.commit q true = M₀ ∨ ChoiceBlind X e) (hM : HC q M₀ M)
+    (h : ∀ e₀, Sub e₀ e → ValsAgree X M₀ m e₀) : ∀ e₀, Sub e₀ e → ValsAgree X M m e₀ := by
+  rcases hb with hc | hb
+  · rcases hM with rfl | rfl
+    · exact h
+    · rw [hc]; exact h
+  · exact hM.agree hb h
+
 theorem kept {K : BlockId → Prop} {m : Mem} (hM : HC q M₀ M) (h : Kept K m M₀) : Kept K m M := by
   rcases hM with rfl | rfl
   · exact h
@@ -227,6 +237,44 @@ theorem commit_same (hM : HC q M₀ M) : M.commit q true = M₀.commit q true :=
   · exact commit_commit_true _ _
 
 end HC
+
+/-! #### A class that already has its choice -/
+
+/-- A `true` commit that changes nothing changes nothing for either side:
+`q`'s class already has its choice, or `q` is not ambiguous. -/
+theorem choiceOf_ne_none_of_commit {m : Mem} {b₁ b₂ : BlockId} {i : Nat} {s : PtrSub}
+    (h : m.commit (.amb b₁ b₂ i s) true = m) : m.choiceOf i ≠ none := by
+  intro hn
+  have e := congrArg (fun m' : Mem => m'.ambChoice (m.ambRep i)) h
+  simp only [Mem.commit, hn, ite_true] at e
+  simp only [Mem.choiceOf] at hn; rw [hn] at e; simp at e
+
+theorem commit_any_of_true {m : Mem} {q : Ptr} (h : m.commit q true = m) (c : Bool) : m.commit q c = m := by
+  cases q with
+  | amb b₁ b₂ i s => simp only [Mem.commit, choiceOf_ne_none_of_commit h, ite_false]
+  | _ => rfl
+
+/-- A class with its choice keeps it across a `HeapFrame`. -/
+theorem commit_true_heapFrame {m M : Mem} {X : List BlockId} {q : Ptr} (hF : HeapFrame m M X)
+    (h : m.commit q true = m) : M.commit q true = M := by
+  cases q with
+  | amb b₁ b₂ i s =>
+    have hn := choiceOf_ne_none_of_commit h
+    rcases hF.choice i with e | ⟨hn', -⟩
+    · simp only [Mem.commit, e, hn, ite_false]
+    · exact absurd hn' hn
+  | _ => rfl
+
+/-- So does its normal form. -/
+theorem norm_heapFrame {m M : Mem} {X : List BlockId} {q : Ptr} (hF : HeapFrame m M X)
+    (h : m.commit q true = m) : M.norm q = m.norm q := by
+  cases q with
+  | amb b₁ b₂ i s =>
+    have hn := choiceOf_ne_none_of_commit h
+    rcases hF.choice i with e | ⟨hn', -⟩
+    · simp only [Mem.norm, e, hF.size, hF.alive]
+    · exact absurd hn' hn
+  | _ => rfl
 
 /-- Whether a form of the run is still before the pointer addition's step:
 going down first operands and through pending stores (`.pend`), it stops
@@ -251,24 +299,24 @@ abbrev _root_.VerifiedCC.Logic.IAS.kk (S : IAS) (T : Target) : Int := (if S.sub 
 
 /-- **The premises of `*(O + I)` read through `q`**, `IAS.PtrOK`'s with
 `O`'s value a pointer `q` to offset `o0` of the live object `bo`
-(`PtrTo`) and the pointer addition's result at a nonnegative byte offset
-`S.off` from it, at most the block's size (one past its end is allowed
-here; `LdC.OK`'s cell premise asks for a readable element), an offset of
-0 only from a block pointer; `O`'s values blind to the choices. -/
+(`PtrTo`) and the pointer addition's result at byte offset `S.off`, at
+most the block's size (one past its end is allowed here; `LdC.OK`'s cell
+premise asks for a readable element); the offset positive, or `q`'s class
+already has its choice (`q` a block pointer included) and `q` normalizes
+to the block pointer, at any offset; `O`'s values blind to the choices. -/
 structure _root_.VerifiedCC.Logic.IAS.PtrH (L : Linked) (a : Act) (m : Mem) (S : IAS) (q : Ptr) : Prop where
   inc : Inc ⟨L, a⟩ m S.lv S.inc S.k S.ct S.bx S.n S.s S.al S.x S.r S.kl
   ptr : ptrVal ⟨L, a⟩ m S.O = some q
   pto : PtrTo m q S.bo S.o0
-  blk : ∃ blk, m.blocks S.bo = some blk ∧ blk.alive = true ∧ blk.isObject = true ∧ S.o0 < blk.size ∧
+  blk : ∃ blk, m.blocks S.bo = some blk ∧ blk.alive = true ∧ blk.isObject = true ∧ S.o0 ≤ blk.size ∧
     S.off ≤ blk.size
   add : (S.o0 : Int) + S.kk L.target = S.off
-  pos : 0 ≤ S.kk L.target
-  zero : S.kk L.target = 0 → q = .blk S.bo S.o0 .whole
+  fix : 0 < S.kk L.target ∨ (m.commit q true = m ∧ m.norm q = .blk S.bo S.o0 .whole)
   ne : S.bo ≠ S.bx
   vol : volFree ⟨L, a⟩ S.Lx = true
   agO : ∀ e₀, Sub e₀ S.O → ValsAgree ⟨L, a⟩ (S.mS L.target m) m e₀
   avO : LoadsAvoid ⟨L, a⟩ m S.bx S.O
-  blO : ChoiceBlind ⟨L, a⟩ S.O
+  blO : m.commit q true = m ∨ ChoiceBlind ⟨L, a⟩ S.O
 
 section
 variable {L : Linked} {a : Act} {m : Mem} {S : IAS} {q : Ptr} {M₀ M : Mem}
@@ -276,8 +324,22 @@ variable {L : Linked} {a : Act} {m : Mem} {S : IAS} {q : Ptr} {M₀ M : Mem}
 variable (hS : S.PtrH L a m q)
 include hS
 
+omit hS in
+/-- A commit that changes nothing in `m` changes nothing after `I`'s store. -/
+theorem commit_id_inM {T : Target} {m M₀ : Mem} {S : IAS} {q : Ptr} (hM₀ : S.InM T m M₀)
+    (h : m.commit q true = m) : M₀.commit q true = M₀ := by
+  rcases hM₀ with rfl | rfl
+  · exact h
+  · simp only [IAS.mS]; rw [← storeMem_commit, h]
+
+omit hS in
+/-- The blindness premise, in a memory of the run's form. -/
+theorem blindM {X : Ctx} {e : Ast.Expr} {T : Target} {M₀ : Mem} (hM₀ : S.InM T m M₀)
+    (h : m.commit q true = m ∨ ChoiceBlind X e) : M₀.commit q true = M₀ ∨ ChoiceBlind X e :=
+  h.imp_left (commit_id_inM hM₀)
+
 theorem _root_.VerifiedCC.Logic.IAS.PtrH.agOM (hM₀ : S.InM L.target m M₀) (hM : HC q M₀ M) : ∀ e₀, Sub e₀ S.O → ValsAgree ⟨L, a⟩ M m e₀ :=
-  hM.agree hS.blO (by
+  hM.agreeC (blindM hM₀ hS.blO) (by
     rcases hM₀ with rfl | rfl
     · exact fun e₀ _ => valsAgree_refl e₀
     · exact hS.agO)
@@ -305,8 +367,11 @@ theorem _root_.VerifiedCC.Logic.IAS.PtrH.blkM (hM₀ : S.InM L.target m M₀) (h
   (hS.frame hM₀ hM).blocks S.bo (by simp [hS.ne])
 
 theorem _root_.VerifiedCC.Logic.IAS.PtrH.ptoM (hM₀ : S.InM L.target m M₀) (hM : HC q M₀ M) : PtrTo M q S.bo S.o0 := by
-  obtain ⟨blk, hb, -, -, ho0, -⟩ := hS.blk
-  exact PtrTo.heapFrame (hS.frame hM₀ hM) hS.pto (by simp [Mem.blockSize, hb, ho0])
+  obtain ⟨blk, hb, -, -, ho0, hoff⟩ := hS.blk
+  rcases hS.fix with hk | ⟨hc, hn⟩
+  · have hadd := hS.add
+    exact PtrTo.heapFrame (hS.frame hM₀ hM) hS.pto (by simp [Mem.blockSize, hb]; omega)
+  · exact .inl (by rw [norm_heapFrame (hS.frame hM₀ hM) hc, hn])
 
 theorem _root_.VerifiedCC.Logic.IAS.PtrH.keptM {K : BlockId → Prop} (hK : ¬ K S.bx) (hM₀ : S.InM L.target m M₀) (hM : HC q M₀ M) : Kept K m M :=
   hM.kept (by
@@ -334,8 +399,6 @@ theorem _root_.VerifiedCC.Logic.IAS.PtrH.ptrAdd_exists (hM₀ : S.InM L.target m
   obtain ⟨blk, hb, hal, hob, ho0, hoff⟩ := hS.blk
   have hbM : M.blocks S.bo = some blk := (hS.blkM hM₀ hM).trans hb
   have hadd := hS.add
-  have hpos := hS.pos
-  have hkk : S.kk L.target = (if S.sub then -S.vI L.target else S.vI L.target) * S.sz := rfl
   rcases hsh with ⟨-, h₂⟩ | ⟨blk₁, blk', h₁, h₂, e1, -, e3, e4, -, -, -⟩
   · rw [hbM] at h₂; cases h₂
   · rw [hbM] at h₂; cases h₂
@@ -395,7 +458,6 @@ theorem _root_.VerifiedCC.Logic.IAS.PtrH.red_ptrAdd (hM₀ : S.InM L.target m M�
   obtain ⟨blk, hb, hal, -, -, hoff⟩ := hS.blk
   have hbM : M.blocks S.bo = some blk := (hS.blkM hM₀ hM).trans hb
   have hadd := hS.add
-  have hpos := hS.pos
   have hkk : S.kk L.target = (if S.sub then -S.vI L.target else S.vI L.target) * S.sz := rfl
   have hoff' : ((S.o0 : Int) + S.kk L.target).toNat = S.off := by omega
   cases hred
@@ -403,19 +465,23 @@ theorem _root_.VerifiedCC.Logic.IAS.PtrH.red_ptrAdd (hM₀ : S.InM L.target m M�
     obtain ⟨hq', hf₁⟩ := hO.ptr_inv
     rw [hS.ptr] at hq'; cases hq'
     have hpa := ‹M.PtrAdd _ _ _›
-    by_cases hz : S.kk L.target = 0
-    · have hq := hS.zero hz
-      subst hq
-      have := ptrAdd_blk_inv (by simpa [Mem.norm] using hpa)
-      subst this
-      refine ⟨by rw [commitAdd_blk]; rcases hM with rfl | rfl <;> rfl, _, ?_, wat_append (wat_reads hf₁) hf⟩
-      rw [hoff']
-    · obtain ⟨⟨rfl⟩ | ⟨hz', -⟩, -⟩ := (hS.ptoM hM₀ hM).ptrAdd hbM hal (by omega) (by omega) hpa
+    rcases hS.fix with hk | ⟨hc, hn⟩
+    · have hz : S.kk L.target ≠ 0 := by omega
+      obtain ⟨⟨rfl⟩ | ⟨hz', -⟩, -⟩ := (hS.ptoM hM₀ hM).ptrAdd hbM hal (by omega) (by omega) hpa
       · refine ⟨?_, _, by rw [hoff'], wat_append (wat_reads hf₁) hf⟩
-        have hk : 0 < S.kk L.target := by omega
         simp only [Mem.commitAdd, hz, ite_false, decide_eq_true hk]
         exact hM.commit_same
       · exact absurd hz' hz
+    · have hcM := commit_true_heapFrame (hS.frame hM₀ hM) hc
+      rw [norm_heapFrame (hS.frame hM₀ hM) hc, hn] at hpa
+      have := ptrAdd_blk_inv hpa
+      subst this
+      refine ⟨?_, _, by rw [hoff'], wat_append (wat_reads hf₁) hf⟩
+      have hM' : M.commitAdd q (S.kk L.target) = M := by
+        unfold Mem.commitAdd; split
+        · rfl
+        · exact commit_any_of_true hcM _
+      rw [hM', ← hM.commit_same, hcM]
   case pendLift i _ _ _ hk =>
     match i, hk with
     | 0, hk => simp at hk; subst hk; exact hO.not_pend.elim
@@ -1279,6 +1345,348 @@ theorem commit_ambChoice_some {m : Mem} {q : Ptr} {c : Bool} {i : Nat} {v : Bool
     · exact h
   | _ => exact h
 
+/-! ### `*(O + I) = R` through a pointer that may be ambiguous -/
+
+theorem setMem_choice (m : Mem) (b : BlockId) (off : Nat) (bs : List AByte) :
+    (setMem m b off bs).ambChoice = m.ambChoice ∧ (setMem m b off bs).ambRep = m.ambRep := by
+  unfold setMem; split <;> exact ⟨rfl, rfl⟩
+
+theorem setMem_setChoice (m : Mem) (f : Nat → Option Bool) (b : BlockId) (off : Nat) (bs : List AByte) :
+    setMem { m with ambChoice := f } b off bs = { setMem m b off bs with ambChoice := f } := by
+  unfold setMem; cases m.blocks b <;> simp [Mem.update]
+
+theorem setMem_commit (m : Mem) (b : BlockId) (off : Nat) (bs : List AByte) (q : Ptr) (c : Bool) :
+    setMem (m.commit q c) b off bs = (setMem m b off bs).commit q c := by
+  rw [commit_eq m q c, commit_eq (setMem m b off bs) q c, setMem_setChoice,
+    commit_choice_congr (setMem_choice m b off bs).1 (setMem_choice m b off bs).2]
+
+theorem HC.setMem {q : Ptr} {M₀ M : Mem} (hM : HC q M₀ M) (b : BlockId) (off : Nat) (bs : List AByte) :
+    HC q (setMem M₀ b off bs) (setMem M b off bs) := by
+  rcases hM with rfl | rfl
+  · exact .inl rfl
+  · exact .inr (setMem_commit _ _ _ _ _ _)
+
+theorem commit_setMem {q : Ptr} {M₀ M : Mem} (h : M = M₀.commit q true) (b : BlockId) (off : Nat)
+    (bs : List AByte) : setMem M b off bs = (setMem M₀ b off bs).commit q true := by
+  subst h; exact setMem_commit _ _ _ _ _ _
+
+/-- **The premises of `*(O + I) = R` through `q`**: `*(O + I)`'s through a
+pointer that may be ambiguous (`IAS.PtrH`), the object a slot for `R`'s
+value `w`, and `R`'s values agreeing across `I`'s store, avoiding its
+block's loads, and blind to the choices. -/
+structure _root_.VerifiedCC.Logic.IAS.AsgH (L : Linked) (a : Act) (m : Mem) (S : IAS) (q : Ptr) : Prop where
+  ptr : S.PtrH L a m q
+  acc : accessOf L.target (L.enums a.unit) S.tL = some (S.c, S.alA)
+  slot : SlotAt m S.bo S.off S.c.size S.alA
+  enc : Mem.encode S.c S.w = some S.bs
+  val : AsgVal ⟨L, a⟩ m S.Lx S.R S.c S.w
+  agR : ∀ e₀, Sub e₀ S.R → ValsAgree ⟨L, a⟩ (S.mS L.target m) m e₀
+  avR : LoadsAvoid ⟨L, a⟩ m S.bx S.R
+  blR : m.commit q true = m ∨ ChoiceBlind ⟨L, a⟩ S.R
+
+section
+variable {L : Linked} {a : Act} {m : Mem} {S : IAS} {q : Ptr} {M₀ M : Mem}
+
+/-- The store's premises (`IAS.StOK`). -/
+theorem _root_.VerifiedCC.Logic.IAS.AsgH.toStOK (hA : S.AsgH L a m q) : S.StOK L a m :=
+  ⟨hA.ptr.inc, hA.ptr.ne, hA.ptr.vol, hA.acc, hA.slot, hA.enc, hA.val⟩
+
+/-- The object is a slot in every memory of the run. -/
+theorem _root_.VerifiedCC.Logic.IAS.AsgH.slotH (hA : S.AsgH L a m q) (hM₀ : M₀.blocks S.bo = m.blocks S.bo ∨
+    M₀ = S.mS L.target m) (hM : HC q M₀ M) : SlotAt M S.bo S.off S.c.size S.alA := by
+  have e : M.blocks S.bo = m.blocks S.bo := by
+    rw [hM.blocks]
+    rcases hM₀ with h | rfl
+    · exact h
+    · exact storeMem_blocks_ne hA.ptr.ne
+  exact slotAt_eqB e hA.slot
+
+/-- `R`'s values agree in every memory of the run before the store. -/
+theorem _root_.VerifiedCC.Logic.IAS.AsgH.agRH (hA : S.AsgH L a m q) (hM₀ : S.InM L.target m M₀) (hM : HC q M₀ M) :
+    ∀ e₀, Sub e₀ S.R → ValsAgree ⟨L, a⟩ M m e₀ :=
+  hM.agreeC (blindM hM₀ hA.blR) (by
+    rcases hM₀ with rfl | rfl
+    · exact fun e₀ _ => valsAgree_refl e₀
+    · exact hA.agR)
+
+/-- `I`'s variable in every memory of the run before its store. -/
+theorem _root_.VerifiedCC.Logic.IAS.AsgH.incH (hA : S.AsgH L a m q) (hM₀ : M₀ = m ∨ M₀ = setMem m S.bo S.off S.bs)
+    (hM : HC q M₀ M) : Inc ⟨L, a⟩ M S.lv S.inc S.k S.ct S.bx S.n S.s S.al S.x S.r S.kl := by
+  rcases hM₀ with rfl | rfl
+  · exact hA.ptr.incM hM
+  · exact hA.toStOK.incA.of_blocks hM.blocks
+
+end
+
+section
+variable {L : Linked} {a : Act} {m : Mem} {S : IAS} {q : Ptr} {M₀ M : Mem}
+variable (hA : S.AsgH L a m q)
+include hA
+
+theorem _root_.VerifiedCC.Logic.IAS.AsgH.slotI (hM₀ : S.InM L.target m M₀) (hM : HC q M₀ M) :
+    SlotAt M S.bo S.off S.c.size S.alA := by
+  refine hA.slotH ?_ hM
+  rcases hM₀ with rfl | rfl
+  · exact .inl rfl
+  · exact .inr rfl
+
+theorem _root_.VerifiedCC.Logic.AF.inertH {k r₀ x k' : RExpr} (h : AF L a m S k M₀) (hM : HC q M₀ M)
+    (hp : Plug k r₀ x k') : Inert L a M r₀ := by
+  cases h with
+  | src => obtain ⟨rfl, -⟩ := plug_src hp; exact inert_src (by intros; simp)
+  | node hL hR htR =>
+    rcases plug_pair hp with ⟨rfl, -⟩ | ⟨_, hp', -⟩ | ⟨_, hp', -⟩
+    · exact hA.toStOK.inert_asg (hA.slotI hL.inM hM) (fun hd => (hL.done_q hd).imp fun _ h => ⟨h.1, h.2.1⟩)
+        hL.not_bitField hR htR
+    · exact hL.inertH hA.ptr hM hp'
+    · exact hR.inert_agree (hA.agRH hL.inM hM) hp'
+  | vp hL hR htR =>
+    cases hp with
+    | here => exact (hA.ptr.incM hM).inert_pend
+    | pend hp =>
+      rcases plug_pair hp with ⟨rfl, -⟩ | ⟨_, hp', -⟩ | ⟨_, hp', -⟩
+      · exact hA.toStOK.inert_asg (hA.slotI (.inl rfl) hM) (fun hd => hL.done_q hd) hL.not_bitField hR htR
+      · exact hL.inertH hA.ptr (.inl rfl) hM hp'
+      · exact hR.inert_agree (hA.agRH (.inl rfl) hM) hp'
+  | done => obtain ⟨rfl, -⟩ := plug_val hp; exact inert_val
+  | pA =>
+    cases hp with
+    | here => exact inert_pendA (hA.slotI (.inr rfl) hM)
+    | pend hp' => obtain ⟨rfl, -⟩ := plug_val hp'; exact inert_val
+  | pI =>
+    cases hp with
+    | here => exact (hA.incH (.inr rfl) hM).inert_pend
+    | pend hp' => obtain ⟨rfl, -⟩ := plug_val hp'; exact inert_val
+  | pIA =>
+    cases hp with
+    | here => exact (hA.ptr.incM hM).inert_pend
+    | pend hp' =>
+      cases hp' with
+      | here => exact inert_pendA (hA.slotI (.inl rfl) hM)
+      | pend hp'' => obtain ⟨rfl, -⟩ := plug_val hp''; exact inert_val
+
+theorem _root_.VerifiedCC.Logic.AF.inertRetH {k r₀ x k' : RExpr} (h : AF L a m S k M₀) (hM : HC q M₀ M)
+    (hp : PlugRet k r₀ x k') : Inert L a M r₀ := by
+  cases h with
+  | src => obtain ⟨rfl, -⟩ := plugRet_src hp; exact inert_src (by intros; simp)
+  | node hL hR htR =>
+    rcases plugRet_pair hp with rfl | ⟨_, hp'⟩ | ⟨_, hp'⟩
+    · exact hA.toStOK.inert_asg (hA.slotI hL.inM hM) (fun hd => (hL.done_q hd).imp fun _ h => ⟨h.1, h.2.1⟩)
+        hL.not_bitField hR htR
+    · exact hL.inertRetH hA.ptr hM hp'
+    · exact hR.inertRet_agree (hA.agRH hL.inM hM) hp'
+  | vp hL hR htR =>
+    cases hp with
+    | here => exact (hA.ptr.incM hM).inert_pend
+    | pend hp =>
+      rcases plugRet_pair hp with rfl | ⟨_, hp'⟩ | ⟨_, hp'⟩
+      · exact hA.toStOK.inert_asg (hA.slotI (.inl rfl) hM) (fun hd => hL.done_q hd) hL.not_bitField hR htR
+      · exact hL.inertRetH hA.ptr (.inl rfl) hM hp'
+      · exact hR.inertRet_agree (hA.agRH (.inl rfl) hM) hp'
+  | done => obtain ⟨rfl, -⟩ := plugRet_val hp; exact inert_val
+  | pA =>
+    cases hp with
+    | here => exact inert_pendA (hA.slotI (.inr rfl) hM)
+    | pend hp' => obtain ⟨rfl, -⟩ := plugRet_val hp'; exact inert_val
+  | pI =>
+    cases hp with
+    | here => exact (hA.incH (.inr rfl) hM).inert_pend
+    | pend hp' => obtain ⟨rfl, -⟩ := plugRet_val hp'; exact inert_val
+  | pIA =>
+    cases hp with
+    | here => exact (hA.ptr.incM hM).inert_pend
+    | pend hp' =>
+      cases hp' with
+      | here => exact inert_pendA (hA.slotI (.inl rfl) hM)
+      | pend hp'' => obtain ⟨rfl, -⟩ := plugRet_val hp''; exact inert_val
+
+/-- **The steps of `*(O + I) = R`** through a pointer that may be
+ambiguous (`AF.step`), the memory the form's, with `q`'s class committed
+from the pointer addition on (`preA`). -/
+theorem _root_.VerifiedCC.Logic.AF.stepH {k r₀ x k' : RExpr} {M' : Mem} (h : AF L a m S k M₀) (hM : HC q M₀ M)
+    (hP : preA k = false → M = M₀.commit q true) (hp : Plug k r₀ x k') (hred : Red ⟨L, a⟩ r₀ M x M') :
+    ∃ M₀', AF L a m S k' M₀' ∧ HC q M₀' M' ∧ aW S.O S.lv S.R k' < aW S.O S.lv S.R k ∧
+      (preA k' = false → M' = M₀'.commit q true) := by
+  have hT := hA.toStOK
+  cases h with
+  | src =>
+    obtain ⟨rfl, rfl⟩ := plug_src hp
+    cases hred with
+    | unfold hk' =>
+      simp [kidsOf] at hk'; subst hk'
+      exact ⟨_, .node .src (.src hT.rhs_good) TAvoid.src, hM, by simp [aW, dW, W], fun h => by simp [preA] at h⟩
+    | vmUnfold hk' => simp [vmKids] at hk'
+  | @node kL kR M₁ hL hR htR =>
+    rcases plug_pair hp with ⟨rfl, rfl⟩ | ⟨kL', hp', rfl⟩ | ⟨kR', hp', rfl⟩
+    · by_cases hdone : kL.done.isSome ∧ kR.done.isSome
+      · obtain ⟨f₁, rfl, hf₁, rfl⟩ := hL.done_q hdone.1
+        obtain ⟨f₂, hf₂, rfl⟩ := hT.rhs_done hR hdone.2
+        have hc := hP (by simp [preA])
+        rcases hT.red_asg (hA.slotI (.inr rfl) hM) rfl hred with ⟨fp, rfl, rfl⟩ | ⟨fp, rfl, rfl⟩
+        · exact ⟨_, .done, hM.setMem _ _ _, by simp [aW], fun _ => commit_setMem hc _ _ _⟩
+        · exact ⟨_, .pA, hM, by simp [aW], fun _ => hc⟩
+      · cases hred
+        case pendLift i _ _ _ hk =>
+          match i, hk with
+          | 0, hk =>
+            simp at hk; subst hk
+            cases hL with
+            | vp hv => exact ⟨_, by simpa using AF.vp hv hR htR, hM, by simp [aW, dW]; omega,
+                fun h => hP (by simpa [preA] using h)⟩
+            | vd hv => exact (hv.not_pend rfl).elim
+          | 1, hk => simp at hk; subst hk; exact hR.not_pend.elim
+        all_goals first
+          | (simp_all [RExpr.done, compoundLhs]; done)
+          | (exact (hL.not_bitField _ _ _ _ _ rfl).elim)
+          | (cases ‹Red _ (.op _ _ _) _ (.val _ _) _› <;> simp_all [RExpr.done]; done)
+    · obtain ⟨M₀', hL', hM', hw, hP'⟩ := hL.stepH hA.ptr hM (fun h => hP (by simpa [preA] using h)) hp' hred
+      exact ⟨_, .node hL' hR htR, hM', by simp [aW]; omega, fun h => hP' (by simpa [preA] using h)⟩
+    · obtain ⟨rfl, hR', htR', hw⟩ := hR.step_agree (hA.agRH hL.inM hM) hA.avR htR hp' hred
+      exact ⟨_, .node hL hR' htR', hM, by simp [aW]; omega, fun h => hP (by simpa [preA] using h)⟩
+  | @vp kL kR hL hR htR =>
+    cases hp with
+    | here =>
+      obtain ⟨rfl, rfl⟩ := (hA.ptr.incM hM).red_pend hred
+      exact ⟨_, .node (.vd hL) hR htR, hM.store _ _ _, by simp [aW],
+        fun h => commit_store (hP (by simpa [preA] using h)) _ _ _⟩
+    | pend hp =>
+      rcases plug_pair hp with ⟨rfl, rfl⟩ | ⟨kL', hp', rfl⟩ | ⟨kR', hp', rfl⟩
+      · by_cases hdone : kL.done.isSome ∧ kR.done.isSome
+        · obtain ⟨f₁, rfl, hf₁⟩ := hL.done_q hdone.1
+          obtain ⟨f₂, hf₂, rfl⟩ := hT.rhs_done hR hdone.2
+          have hc := hP (by simp [preA])
+          rcases hT.red_asg (hA.slotI (.inl rfl) hM) rfl hred with ⟨fp, rfl, rfl⟩ | ⟨fp, rfl, rfl⟩
+          · exact ⟨_, .pI, hM.setMem _ _ _, by simp [aW], fun _ => commit_setMem hc _ _ _⟩
+          · exact ⟨_, .pIA, hM, by simp [aW], fun _ => hc⟩
+        · cases hred
+          case pendLift i _ _ _ hk =>
+            match i, hk with
+            | 0, hk => simp at hk; subst hk; exact (hL.not_pend rfl).elim
+            | 1, hk => simp at hk; subst hk; exact hR.not_pend.elim
+          all_goals first
+            | (simp_all [RExpr.done, compoundLhs]; done)
+            | (exact (hL.not_bitField _ _ _ _ _ rfl).elim)
+            | (cases ‹Red _ (.op _ _ _) _ (.val _ _) _› <;> simp_all [RExpr.done]; done)
+      · obtain ⟨hM', hL', hw, hP'⟩ := hL.stepH hA.ptr (.inl rfl) hM (fun h => hP (by simpa [preA] using h)) hp' hred
+        exact ⟨_, .vp hL' hR htR, hM', by simp [aW]; omega, fun h => hP' (by simpa [preA] using h)⟩
+      · obtain ⟨rfl, hR', htR', hw⟩ := hR.step_agree (hA.agRH (.inl rfl) hM) hA.avR htR hp' hred
+        exact ⟨_, .vp hL hR' htR', hM, by simp [aW]; omega, fun h => hP (by simpa [preA] using h)⟩
+  | done => obtain ⟨rfl, -⟩ := plug_val hp; cases hred
+  | pA =>
+    cases hp with
+    | here =>
+      obtain ⟨rfl, rfl⟩ := red_pendA (hA.slotI (.inr rfl) hM) hred
+      exact ⟨_, .done, hM.setMem _ _ _, by simp [aW], fun _ => commit_setMem (hP (by simp [preA])) _ _ _⟩
+    | pend hp' => obtain ⟨rfl, -⟩ := plug_val hp'; cases hred
+  | pI =>
+    cases hp with
+    | here =>
+      obtain ⟨rfl, rfl⟩ := (hA.incH (.inr rfl) hM).red_pend hred
+      have hs := hT.stores
+      refine ⟨_, .done, ?_, by simp [aW], fun _ => ?_⟩
+      · rw [← hs]; exact hM.store _ _ _
+      · rw [← hs]; exact commit_store (hP (by simp [preA])) _ _ _
+    | pend hp' => obtain ⟨rfl, -⟩ := plug_val hp'; cases hred
+  | pIA =>
+    cases hp with
+    | here =>
+      obtain ⟨rfl, rfl⟩ := (hA.ptr.incM hM).red_pend hred
+      exact ⟨_, .pA, hM.store _ _ _, by simp [aW], fun _ => commit_store (hP (by simp [preA])) _ _ _⟩
+    | pend hp' =>
+      cases hp' with
+      | here =>
+        obtain ⟨rfl, rfl⟩ := red_pendA (hA.slotI (.inl rfl) hM) hred
+        exact ⟨_, .pI, hM.setMem _ _ _, by simp [aW], fun _ => commit_setMem (hP (by simp [preA])) _ _ _⟩
+      | pend hp'' => obtain ⟨rfl, -⟩ := plug_val hp''; cases hred
+
+theorem _root_.VerifiedCC.Logic.AF.existsH {k : RExpr} (h : AF L a m S k M₀) (hM : HC q M₀ M)
+    (hd : k.done = none) : ∃ r₀ x k' M', Plug k r₀ x k' ∧ Red ⟨L, a⟩ r₀ M x M' ∧ r₀.isBuiltin = false := by
+  have hT := hA.toStOK
+  cases h with
+  | src => exact ⟨_, _, _, _, .here, .unfold rfl, rfl⟩
+  | @node kL kR M₁ hL hR htR =>
+    cases hdL : kL.done with
+    | none =>
+      obtain ⟨r₀, x', k', M', hp, hred, hb⟩ := hL.existsH hA.ptr hM hdL
+      exact ⟨_, _, _, _, .kid (i := 0) rfl hp, hred, hb⟩
+    | some _ =>
+      cases hdR : kR.done with
+      | none =>
+        obtain ⟨r₀, x', r', hp, ⟨e₀, he₀⟩, hred⟩ := exists_red (hR.agree (hA.agRH hL.inM hM)) hdR
+        exact ⟨_, _, _, _, .kid (i := 1) rfl hp, hred, he₀.not_builtin⟩
+      | some _ =>
+        have hin : Inert L a M (.op (.assign S.Lx S.R) S.ty [kL, kR]) :=
+          hT.inert_asg (hA.slotI hL.inM hM) (fun hd => (hL.done_q hd).imp fun _ h => ⟨h.1, h.2.1⟩) hL.not_bitField
+            hR htR
+        obtain ⟨r', M', hred⟩ := hin.slice
+          ⟨by
+            intro k hk; simp at hk
+            rcases hk with rfl | rfl
+            · rw [hdL]; rfl
+            · rw [hdR]; rfl, by simp [NodeInSlice, Ast.Expr.ty, hT.ty.1, hT.acc]⟩
+        exact ⟨_, _, _, _, .here, hred, rfl⟩
+  | vp =>
+    obtain ⟨blk', hb', hok'⟩ := cellAt_of_cellVal (hA.ptr.incM hM).cell
+    exact ⟨_, _, _, _, .here, .pendFire (by simpa [incPend] using hb') hok'.2.1, rfl⟩
+  | done => simp [RExpr.done] at hd
+  | pA =>
+    obtain ⟨blk', hb', hok', -⟩ := hA.slotI (.inr rfl) hM
+    exact ⟨_, _, _, _, .here, .pendFire (by simpa [asgLPend] using hb') hok'.2.1, rfl⟩
+  | pI =>
+    obtain ⟨blk', hb', hok'⟩ := cellAt_of_cellVal (hA.incH (.inr rfl) hM).cell
+    exact ⟨_, _, _, _, .here, .pendFire (by simpa [incPend] using hb') hok'.2.1, rfl⟩
+  | pIA =>
+    obtain ⟨blk', hb', hok'⟩ := cellAt_of_cellVal (hA.ptr.incM hM).cell
+    exact ⟨_, _, _, _, .here, .pendFire (by simpa [incPend] using hb') hok'.2.1, rfl⟩
+
+end
+
+section
+variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {log : List Event}
+  {a : Act} {m : Mem} {S : IAS} {q : Ptr}
+
+/-- **`*(O + I) = R` evaluates silently** through a pointer `q` that may be
+ambiguous (`reach_asgInc`), to `R`'s value, `I`'s store made and the bytes
+written, in the memory with `q`'s class committed (the identity when the
+class has a choice, or `q` is a block pointer). -/
+theorem reach_asgIncH (hIK : IKeep I K) (hA : S.AsgH L a m q) {ec : ExprCont} {k : Cont} {stk : List Frame}
+    (hc : NotAsm ec) (hx : ¬ K S.bx) (ho : ¬ K S.bo) (hI : I (.expr (.src S.A) ec k a stk m, log))
+    (hk : ∀ fp, I (.expr (.val S.w fp) ec k a stk (setMem (S.mS L.target (m.commit q true)) S.bo S.off S.bs), log) →
+      Reach (openLTS L E) I W Q
+        (.expr (.val S.w fp) ec k a stk (setMem (S.mS L.target (m.commit q true)) S.bo S.off S.bs), log)) :
+    Reach (openLTS L E) I W Q (.expr (.src S.A) ec k a stk m, log) := by
+  refine reach_exprInv hIK (s₀ := .expr (.src S.A) ec k a stk m) rfl
+    (fun r M => ∃ M₀, AF L a m S r M₀ ∧ HC q M₀ M ∧ (preA r = false → M = M₀.commit q true))
+    (aW S.O S.lv S.R) ?_ ?_ ?_ hI ?_ _ _ ⟨_, .src, .inl rfl, fun h => by simp [preA] at h⟩
+  · rintro r M ⟨M₀, h, hM, -⟩; exact hM.kept (AF.kept hx ho h)
+  · rintro r M ⟨M₀, h, hM, -⟩ hd
+    obtain ⟨r₀, x, k', M', hp, hred, hb⟩ := h.existsH hA hM hd
+    exact step_of_red h.nc hb hp hred
+  · rintro r M ⟨M₀, h, hM, hP⟩ hd l st hs
+    obtain ⟨rfl, r₀, x, r', M', hp, hred, rfl⟩ := step_inert (fun _ _ _ hp => h.inertH hA hM hp)
+      (fun _ _ _ hp => h.inertRetH hA hM hp) h.nc hd hc hs
+    obtain ⟨M₀', h', hM', hw', hP'⟩ := h.stepH hA hM hP hp hred
+    exact ⟨rfl, r', M', rfl, ⟨M₀', h', hM', hP'⟩, hw'⟩
+  · rintro r M ⟨M₀, h, hM, hP⟩ hd hI'
+    cases h with
+    | done =>
+      have e : M = setMem (S.mS L.target (m.commit q true)) S.bo S.off S.bs := by
+        rw [hP (by simp [preA]), ← setMem_commit]; simp only [IAS.mS, storeMem_commit]
+      subst e; exact hk _ hI'
+    | _ => simp [RExpr.done] at hd
+
+/-- **The statement `*(O + I) = R;`** through a pointer that may be
+ambiguous (`reach_asgIncStmt`). -/
+theorem reach_asgIncStmtH (hIK : IKeep I K) (hA : S.AsgH L a m q) {k : Cont} {stk : List Frame} (hx : ¬ K S.bx)
+    (ho : ¬ K S.bo) (hI : I (.stmt (.expr S.A) k a stk m, log))
+    (h : I (.stmt .null k a stk (setMem (S.mS L.target (m.commit q true)) S.bo S.off S.bs), log) →
+      Reach (openLTS L E) I W Q (.stmt .null k a stk (setMem (S.mS L.target (m.commit q true)) S.bo S.off S.bs), log)) :
+    Reach (openLTS L E) I W Q (.stmt (.expr S.A) k a stk m, log) :=
+  Only.reachSame hIK only_exprS rfl rfl hI fun hI₀ =>
+    reach_asgIncH hIK hA notAsm_discard hx ho hI₀ fun _ hI₁ => Only.reachSame hIK only_discardV rfl rfl hI₁ h
+
+end
+
 /-! ### Over the frame -/
 
 section
@@ -1562,21 +1970,18 @@ theorem reach_vcg_whileIdxH (hIK : IKeep I K) (hF : FrB heap L m₀ A Sc M) {x :
     { inc := ⟨⟨.local s.x, t, l, rfl, hok.loc, hlo.1, hok.vol, hlo.2, hkl⟩, hva.2, kc, sg', w, hct, hkd, har⟩
       ptr := hO
       pto := hq
-      blk := ⟨blk, hb, hal, hobj, by show off < blk.size; omega, by show off + ne * k ≤ blk.size; omega⟩
+      blk := ⟨blk, hb, hal, hobj, by show off ≤ blk.size; omega, by show off + ne * k ≤ blk.size; omega⟩
       add := by rw [hkk]; push_cast; rfl
-      pos := by rw [hkk]; omega
-      zero := by
-        intro h0'
-        rcases hz with hz | hz
-        · rw [hkk] at h0'
-          have : ne * k = 0 := by exact_mod_cast h0'
-          rcases Nat.mul_eq_zero.mp this with h | h <;> omega
-        · exact hz
+      fix := by
+        rcases hz with hz | rfl
+        · left; rw [hkk]; have : 0 < ne * k := Nat.mul_pos (by omega) (by omega)
+          exact_mod_cast this
+        · exact .inr ⟨rfl, rfl⟩
       ne := hne
       vol := hvol
       agO := hagO
       avO := havO
-      blO := hbO }
+      blO := .inr hbO }
   let D : LdC := ⟨cL, fL, rL, tC, catC, lC, cL, fL, rL, tC, catC, lC⟩
   have hD : D.OK L A M S ne sge ne (f k) kC kC :=
     { vol := htv, tL := htL, tC := htC, tA := htC, acc := hacc
@@ -1676,21 +2081,18 @@ theorem reach_vcg_iteIdxH (hIK : IKeep I K) (hF : FrB heap L m₀ A Sc M) {x : S
     { inc := ⟨⟨.local s.x, t, l, rfl, hok.loc, hlo.1, hok.vol, hlo.2, hkl⟩, hva.2, kc, sg', w, hct, hkd, har⟩
       ptr := hO
       pto := hq
-      blk := ⟨blk, hb, hal, hobj, by show off < blk.size; omega, by show off + ne * k ≤ blk.size; omega⟩
+      blk := ⟨blk, hb, hal, hobj, by show off ≤ blk.size; omega, by show off + ne * k ≤ blk.size; omega⟩
       add := by rw [hkk]; push_cast; rfl
-      pos := by rw [hkk]; omega
-      zero := by
-        intro h0'
-        rcases hz with hz | hz
-        · rw [hkk] at h0'
-          have : ne * k = 0 := by exact_mod_cast h0'
-          rcases Nat.mul_eq_zero.mp this with h | h <;> omega
-        · exact hz
+      fix := by
+        rcases hz with hz | rfl
+        · left; rw [hkk]; have : 0 < ne * k := Nat.mul_pos (by omega) (by omega)
+          exact_mod_cast this
+        · exact .inr ⟨rfl, rfl⟩
       ne := hne
       vol := hvol
       agO := hagO
       avO := havO
-      blO := hbO }
+      blO := .inr hbO }
   let D : LdC := ⟨cL, fL, rL, tC, catC, lC, cL, fL, rL, tC, catC, lC⟩
   have hD : D.OK L A M S ne sge ne (f k) kC kC :=
     { vol := htv, tL := htL, tC := htC, tA := htC, acc := hacc
