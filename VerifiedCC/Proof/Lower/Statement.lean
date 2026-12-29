@@ -46,10 +46,12 @@ namespace VerifiedCC.Proof.Lower
 
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Sem
 
+variable {bf : Bool}
+
 /-- **`Lower.correct`**, the statement. -/
 def CorrectStatement : Prop :=
   ∀ (ps : List Program) [Profiles ps] (lcs : List Lc.Unit) (E : C.EnvSpec) (m₀ : C.Mem),
-    LowersAt ⟨true, true, false, false, false⟩ (Profiles.retained ps) ps lcs → RetainedOK (srcL ps) →
+    LowersAt ⟨true, true, false, false, false⟩ (Profiles.retained ps) ps lcs false → RetainedOK (srcL ps) →
     (∀ p ∈ ps, Frontend.Typed p ∧ Proof.Progress.Scoped p) →
     (srcL ps).WF → Proof.Progress.InitMemUpTo (srcL ps) m₀ →
     Refines (Lc.lts lcs E) (.wait [] m₀, []) (C.openLTS (srcL ps) E) (.wait [] m₀, [])

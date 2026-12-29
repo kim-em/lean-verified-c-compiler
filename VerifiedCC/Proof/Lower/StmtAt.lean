@@ -31,6 +31,8 @@ Owner: lane A (`Lower.correct`).
 namespace VerifiedCC.Proof.Lower
 
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
+
+variable {bf : Bool}
 open VerifiedCC.Sem
 
 /-- **The facts of the expression match at the flag `fl`**, at either
@@ -165,7 +167,7 @@ lower at `fl`, each retaining its retained list
 (`LowersAt ⟨fl, vo, false, false, false⟩ (Profiles.retained ps)`), and link are `SettingAt fl`, with the
 facts of their definitions, results and objects (`sliceFacts_setting`). -/
 theorem settingAt {am : Bool} {fl vo : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit}
-    (hl : LowersAt ⟨fl, vo, false, am, false⟩ (Profiles.retained ps) ps us) (hwf : (srcL ps).WF) : SettingAt ⟨fl, vo, false, am, false⟩ ps us := by
+    (hl : LowersAt ⟨fl, vo, false, am, false⟩ (Profiles.retained ps) ps us false) (hwf : (srcL ps).WF) : SettingAt ⟨fl, vo, false, am, false⟩ ps us := by
   obtain ⟨hD, hR, hO⟩ := sliceFacts_setting hl
   have ht := SF.lowerAt_units hl
   have hU : Progress.UnitsAt ⟨fl, vo, false, am, false⟩ (srcL ps) := ⟨rfl, fun P hP => (ht P hP).1, fun P hP => (ht P hP).2,
@@ -190,7 +192,7 @@ come with `TypedAt fl` and `Scoped` from the
 lowering itself (`SF.lowerAt_units`: `lowerKAt fl` runs
 `sourceCheckAt fl`). -/
 theorem correctAt {fl vo am : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec} {m₀ : C.Mem}
-    (hl : LowersAt ⟨fl, vo, false, am, false⟩ (Profiles.retained ps) ps us) (hk : RetainedOK (srcL ps))
+    (hl : LowersAt ⟨fl, vo, false, am, false⟩ (Profiles.retained ps) ps us false) (hk : RetainedOK (srcL ps))
     (hwf : (srcL ps).WF) (hm : Progress.InitMemUpTo (srcL ps) m₀) :
     Refines (Lc.lts us E) (.wait [] m₀, []) (C.openLTS (srcL ps) E) (.wait [] m₀, []) :=
   refinesAt (settingAt hl hwf) hk hm

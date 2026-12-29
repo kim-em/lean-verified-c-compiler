@@ -52,6 +52,8 @@ namespace VerifiedCC.Proof.Lower
 
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile
 
+variable {bf : Bool}
+
 /-! ### The functions' typing facts -/
 
 section Typed
@@ -1155,9 +1157,9 @@ theorem func_rewriteProg (N : List String) (T : Target) (P : Program) (f : Funct
     fun _ _ => rfl
   cases fl <;> cases vla <;> simp only [Frontend.Typed.func, hs, hm, rewriteProg_composites, rewriteProg_enums] <;> rfl
 
-theorem typed_rewriteProg (N : List String) (fl : Bool) (P : Program) {vla vol am mo : Bool}
-    (h : Frontend.Typed.checkAt fl P vla vol am false mo = true) :
-    Frontend.Typed.checkAt fl (rewriteProg N P) vla vol am false mo = true := by
+theorem typed_rewriteProg (N : List String) (fl : Bool) (P : Program) {vla vol am bf mo : Bool}
+    (h : Frontend.Typed.checkAt fl P vla vol am bf mo = true) :
+    Frontend.Typed.checkAt fl (rewriteProg N P) vla vol am bf mo = true := by
   unfold Frontend.Typed.checkAt at h ⊢
   unfold Frontend.Typed.usedDeclsOk at h ⊢
   simp only [Bool.and_eq_true, rewriteProg_functions, usedSyms_rewriteProg, func_rewriteProg, rewriteProg_composites, rewriteProg_enums]
@@ -1176,14 +1178,14 @@ theorem scoped_rewriteProg (N : List String) (P : Program) :
 
 /-- **The intake of the rewritten unit** (A2): the rewritten unit passes
 the intake at the flag whenever the unit does, for any names. -/
-theorem sourceCheckAt_rewriteProg {am mem : Bool} (N : List String) {fl vo : Bool} {P : Program} (h : sourceCheckAt ⟨fl, vo, false, am, mem⟩ P = .ok ()) :
-    sourceCheckAt ⟨fl, vo, false, am, mem⟩ (rewriteProg N P) = .ok () := by
+theorem sourceCheckAt_rewriteProg {am mem : Bool} (N : List String) {fl vo : Bool} {P : Program} (h : sourceCheckAt ⟨fl, vo, false, am, mem⟩ P bf = .ok ()) :
+    sourceCheckAt ⟨fl, vo, false, am, mem⟩ (rewriteProg N P) bf = .ok () := by
   unfold sourceCheckAt sourceRejectionsAt at h ⊢
   simp only at h ⊢
   by_cases he : (Frontend.Slice.checkAt fl P ++ Frontend.Bounds.check P ++ Frontend.Names.check P).isEmpty = true
   · simp only [he, ↓reduceIte] at h
-    have hty : (Frontend.Typed.checkAt fl P false vo am && Proof.Progress.Scoped.check P) = true := by
-      by_cases ht : (Frontend.Typed.checkAt fl P false vo am && Proof.Progress.Scoped.check P) = true
+    have hty : (Frontend.Typed.checkAt fl P false vo am bf && Proof.Progress.Scoped.check P) = true := by
+      by_cases ht : (Frontend.Typed.checkAt fl P false vo am bf && Proof.Progress.Scoped.check P) = true
       · exact ht
       · simp only [ht, Bool.false_eq_true, ↓reduceIte] at h; cases h
     rw [Array.isEmpty_iff, Array.append_eq_empty_iff, Array.append_eq_empty_iff] at he
@@ -1192,7 +1194,7 @@ theorem sourceCheckAt_rewriteProg {am mem : Bool} (N : List String) {fl vo : Boo
       rw [Array.isEmpty_iff, Array.append_eq_empty_iff, Array.append_eq_empty_iff]
       exact ⟨⟨checkAt_rewriteProg N fl P he.1.1, bounds_rewriteProg N P he.1.2⟩, names_check_rewriteProg N P he.2⟩
     rw [Bool.and_eq_true] at hty
-    have hty' : (Frontend.Typed.checkAt fl (rewriteProg N P) false vo am && Proof.Progress.Scoped.check (rewriteProg N P)) = true := by
+    have hty' : (Frontend.Typed.checkAt fl (rewriteProg N P) false vo am bf && Proof.Progress.Scoped.check (rewriteProg N P)) = true := by
       rw [Bool.and_eq_true, scoped_rewriteProg]; exact ⟨typed_rewriteProg N fl P hty.1, hty.2⟩
     simp only [he', hty', ↓reduceIte]
   · simp only [he, Bool.false_eq_true, ↓reduceIte] at h; cases h

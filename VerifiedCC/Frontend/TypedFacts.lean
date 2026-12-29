@@ -90,23 +90,23 @@ theorem Typed.func_noVolParam {T : Target} {d : FunctionDecl} {body : FunctionBo
   cases hv
 /-! ### At either flag (`TypedAt`) -/
 
-/-- The facts of `Typed.checkAt` at the flags `fl`, `vla`, `vo` and `atom`,
-of which `TypedAt`'s are the instances at `vla := false`, `vo := true` and
+/-- The facts of `Typed.checkAt` at the flags `fl`, `vla`, `vo`, `atom`,
+`bf` and `mem`, of which `TypedAt`'s are the instances at `vla := false`, `vo := true` and
 `atom := false`. -/
-theorem Typed.checkAt_defsNodup {fl va vo am mem : Bool} (h : Typed.checkAt fl p va vo am false mem = true) :
+theorem Typed.checkAt_defsNodup {fl va vo am bf mem : Bool} (h : Typed.checkAt fl p va vo am bf mem = true) :
     (p.functions.toList.filterMap fun f => if f.body.isSome then some f.symbol else none).Nodup := by
   simp only [Typed.checkAt, Bool.and_eq_true, decide_eq_true_eq] at h; exact h.1.1.1.1
-theorem Typed.checkAt_globalSize {fl va vo am mem : Bool} (h : Typed.checkAt fl p va vo am false mem = true) :
+theorem Typed.checkAt_globalSize {fl va vo am bf mem : Bool} (h : Typed.checkAt fl p va vo am bf mem = true) :
     ∀ g ∈ p.globals.toList, (g.status != .declaration || (C.usedSyms p).contains g.symbol) = true →
       (C.objSize Target.x86_64_linux p.composites p.enums g.type.ty).any (0 < ·) = true := by
   simp only [Typed.checkAt, Bool.and_eq_true, List.all_eq_true, List.mem_filter] at h
   exact fun g hg hk => h.1.1.2 g ⟨hg, hk⟩
-theorem Typed.checkAt_funcsNodup {fl va vo am mem : Bool} (h : Typed.checkAt fl p va vo am false mem = true) :
+theorem Typed.checkAt_funcsNodup {fl va vo am bf mem : Bool} (h : Typed.checkAt fl p va vo am bf mem = true) :
     (p.functions.toList.map (·.symbol)).Nodup := by
   simp only [Typed.checkAt, Bool.and_eq_true, decide_eq_true_eq] at h; exact h.1.1.1.2
-theorem Typed.checkAt_funcs {fl va vo am mem : Bool} (h : Typed.checkAt fl p va vo am false mem = true) :
+theorem Typed.checkAt_funcs {fl va vo am bf mem : Bool} (h : Typed.checkAt fl p va vo am bf mem = true) :
     ∀ f ∈ p.functions.toList, (match f.body with
-    | some b => Typed.func Target.x86_64_linux p f b fl va vo am false mem
+    | some b => Typed.func Target.x86_64_linux p f b fl va vo am bf mem
     | none => !(C.usedSyms p).contains f.symbol || f.type.prototyped ||
         f.type.params.isEmpty && !f.type.variadic) = true := by
   simp only [Typed.checkAt, Bool.and_eq_true, List.all_eq_true] at h; exact h.1.2

@@ -51,6 +51,8 @@ Owner: lane A (`Lower.correct`).
 namespace VerifiedCC.Proof.Lower
 
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
+
+variable {bf : Bool}
 open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep
 
 /-- **The objects of the units' definitions have positive sizes** (a fact
@@ -73,7 +75,7 @@ results' (`RetsOKAt fl`, which holds at either flag, `retsOKAt`). The
 units' facts are at `bf` (bit-field designators), `false` by
 construction while the slice refuses bit-fields (`InvAt`). -/
 structure SettingAt (F : Progress.Flags) (ps : List Program) [Profiles ps] (us : List Lc.Unit) (bf : Bool := false) : Prop where
-  lower : LowersAt F (Profiles.retained ps) ps us
+  lower : LowersAt F (Profiles.retained ps) ps us bf
   units : Progress.UnitsAt F (srcL ps) bf
   defs : DefsOKAt F.fl ps
   rets : RetsOKAt F.fl ps

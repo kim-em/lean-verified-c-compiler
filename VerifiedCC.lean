@@ -555,6 +555,7 @@ import VerifiedCC.Proof.Lower.VlaTypedTests
 import VerifiedCC.Proof.Lower.BfLeafTests
 import VerifiedCC.Proof.Lower.BfTotalTests
 import VerifiedCC.Proof.Lower.BfTInvTests
+import VerifiedCC.Proof.Lower.BfIntakeTests
 import VerifiedCC.Proof.Lower.BfDecompTests
 import VerifiedCC.Proof.Lower.BfHead
 import VerifiedCC.Proof.Lower.CombinedBf

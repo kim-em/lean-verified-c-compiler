@@ -35,10 +35,10 @@ namespace VerifiedCC.Proof.Lower.SettingVolTests
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Sem
 open VerifiedCC.Proof.Lower.ClosedAtTests
 
-theorem cUnit_src (vo : Bool) : sourceCheckAt ⟨true, vo, false, false, false⟩ cUnit = .ok () := by
-  have h : (sourceCheckAt ⟨true, vo, false, false, false⟩ cUnit).isOk = true := by cases vo <;> decide +kernel
+theorem cUnit_src (vo : Bool) : sourceCheckAt ⟨true, vo, false, false, false⟩ cUnit false = .ok () := by
+  have h : (sourceCheckAt ⟨true, vo, false, false, false⟩ cUnit false).isOk = true := by cases vo <;> decide +kernel
   revert h
-  cases sourceCheckAt ⟨true, vo, false, false, false⟩ cUnit with
+  cases sourceCheckAt ⟨true, vo, false, false, false⟩ cUnit false with
   | ok u => intro _; rfl
   | error e => intro h; cases h
 
@@ -93,7 +93,7 @@ def rUnit : Program :=
   { (default : Program) with target := "x86_64-linux", globals := #[vG], functions := #[rF] }
 
 /-- The intake accepts the unit at `vol := true` only. -/
-theorem rUnit_src : ((sourceCheckAt ⟨true, true, false, false, false⟩ rUnit).isOk, (sourceCheckAt ⟨true, false, false, false, false⟩ rUnit).isOk) = (true, false) := by
+theorem rUnit_src : ((sourceCheckAt ⟨true, true, false, false, false⟩ rUnit false).isOk, (sourceCheckAt ⟨true, false, false, false, false⟩ rUnit false).isOk) = (true, false) := by
   decide +kernel
 
 /-- The lowered unit. -/
