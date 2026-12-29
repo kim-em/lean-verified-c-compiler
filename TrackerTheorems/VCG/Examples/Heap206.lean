@@ -27,6 +27,11 @@ No one framed entry is instantiated with all three:
   docstring lists the conditions; it is not a claim about a particular run of nauty.
 * `hpq206` meets `hpq` at a concrete memory `m206` of two adjacent live blocks with the
   class of `q206 = .amb 0 1 0 .whole` uncommitted (`passable_amb_below`).
+* `hPM206` meets `hPM₁` and `hPM₃` at `m206` for a callee precondition's memory part `PM206` of
+  nauty's `nextelement` shape (`PtrTo` the upper block and `AmbJoin`), which depends on the
+  choices and so is no fact of the blocks below `m206.next` alone: every memory of the view run
+  commits only `true` (`HeapFrame`) and keeps `AmbJoin` (`ambJoin_hInv`), and the callee's
+  postcondition `R206` gives it after a return (`ambJoin_storeMem` for the store into `split1`).
 -/
 
 namespace VerifiedCC.Logic.VCG.Examples.Heap206Ex
@@ -210,5 +215,92 @@ theorem hpq206 : m206.choiceOf 0 = none ∧ ∀ M, CallEx.AgreeBelow m206 m206 M
   refine ⟨rfl, fun M hag => CallEx.passable_amb_below (show 0 < 2 by decide) (show 1 < 2 by decide) ?_ ?_ hag⟩
   · exact ⟨AmbToy.blkLo, rfl, rfl⟩
   · exact ⟨AmbToy.blkHi, rfl, rfl⟩
+
+/-! ### `hPM₁` and `hPM₃` for an ambiguous `active` -/
+
+/-- **The callee's precondition's memory part at `q206`**, the shape of nauty's `nextelement`
+Pre: `q206` points to the start of block `1`, and its ambiguity may join the memory
+(`AmbJoin`, the ambiguities of `[.ptr q206]`, which are those of every argument list
+`[.ptr q206, .int _, .int _]`). -/
+def PM206 (M : Mem) : Prop := PtrTo M q206 1 0 ∧ AmbJoin M (ValsAmb [.ptr q206])
+
+/-- **A callee postcondition for the fixture**: the callee leaves `q206`'s class uncommitted or
+committed to the upper block, and `q206`'s ambiguity may still join its return memory. -/
+def R206 : List Event → List Val → Mem → Val → List Event → Mem → Prop :=
+  fun _ _ _ _ _ M => M.choiceOf 0 ≠ some false ∧ AmbJoin M (ValsAmb [.ptr q206])
+
+/-- `q206` points to the start of block `1` in every memory whose class of `0` is not committed
+to the lower block. -/
+theorem ptrTo206 {M : Mem} (h : M.choiceOf 0 ≠ some false) : PtrTo M q206 1 0 := by
+  cases hc : M.choiceOf 0 with
+  | none => exact .inr ⟨rfl, 0, 0, by decide, rfl, hc⟩
+  | some c =>
+    cases c with
+    | false => exact absurd hc h
+    | true => left; simp [Mem.norm, hc]
+
+/-- An integer store keeps the choices. -/
+theorem storeMem_choiceOf (m : Mem) (b : BlockId) (n : Nat) (v : Int) (i : Nat) :
+    (storeMem m b n v).choiceOf i = m.choiceOf i := by
+  unfold storeMem; split <;> rfl
+
+/-- **`AmbJoin` is kept by every memory of the view run** (`HInv`): such a memory is the entry
+memory with another choice table, and `AmbJoin` does not read the choice table. -/
+theorem ambJoin_hInv {m₀ M : Mem} {E : List HCell} {X : BlockId → BlockId → Nat → Prop} (h : HInv m₀ E M)
+    (hj : AmbJoin m₀ X) : AmbJoin M X := by
+  obtain ⟨f, rfl⟩ := h.eq
+  exact hj
+
+/-- **`AmbJoin` is kept by an integer store**: it writes no fragment, and keeps the classes, the
+next identifier and every block's size and address. -/
+theorem ambJoin_storeMem {M : Mem} {X : BlockId → BlockId → Nat → Prop} (hj : AmbJoin M X) (b : BlockId)
+    (n : Nat) (v : Int) : AmbJoin (storeMem M b n v) X := by
+  rw [storeMem_eq_setMem]
+  exact AmbJoin.sub hj (by simp) (by simp) (KeepsAddr.setMem _ _ _ _) fun _ _ _ ha =>
+    (AmbAt.setMem ha).resolve_right (BytesAmb.none (by simp) _ _ _)
+
+/-- **`fix206NextH`'s `hPM₁` and `hPM₃` at `m206`**, for the ambiguous `q206 = .amb 0 1 0 .whole`
+(`0 ≠ 1`), with `PM206` the callee's precondition's memory part and `R206` its postcondition, any
+`split1` block `sb`, hint `zh`, cells `Eh`, log and arguments: at every memory of the view run from
+the memory after `split1 = hint` (`hPM₁`: `HeapFrame` makes every new choice `true`, and `AmbJoin`
+does not read the choices), and after each negative return of the callee from one and the store
+into `split1` (`hPM₃`, from `R206`). `PM206` holds at `m206`, and it is not a fact of the blocks
+below `m206.next` alone: a memory with the same blocks has `q206` one past the end of block `0`. -/
+theorem hPM206 {sb : BlockId} {zh : Int} {Eh : List HCell} {log : List Event} {vs₂ : List Val} :
+    (∀ M₁, HInv (storeMem m206 sb 4 zh) Eh M₁ → PM206 M₁) ∧
+    (∀ M₁, HInv (storeMem m206 sb 4 zh) Eh M₁ → ∀ lg Mr z, CallEx.KPost R206 log vs₂ M₁ (.int z) lg Mr →
+      MemOK Mr → z < 0 → PM206 (storeMem Mr sb 4 z)) ∧
+    PM206 m206 ∧
+    ¬ ∀ M M', PM206 M → (∀ b, b < m206.next → M'.blocks b = M.blocks b) → PM206 M' := by
+  have hj : AmbJoin m206 (ValsAmb [.ptr q206]) := by
+    rintro b₁ b₂ j ⟨v, hv, hh⟩
+    simp only [List.mem_singleton] at hv; subst hv
+    obtain ⟨_, he⟩ := hh
+    cases he
+    refine ⟨by decide, fun b₁' b₂' j' ha _ => ?_, by decide, AmbToy.blkLo, AmbToy.blkHi, 4096, rfl, rfl, rfl, rfl⟩
+    rcases ha with (⟨b, blk, i, s, k, hb, -, -, -, hc⟩ | ⟨c, hc, -⟩ | ⟨f, h, cs, hf, -⟩) | ⟨v, hv, hh⟩
+    · simp only [m206, AmbToy.m₀] at hb
+      split at hb
+      · cases hb; cases hc
+      · split at hb
+        · cases hb; cases hc
+        · cases hb
+    · simp [m206, AmbToy.m₀, Mem.empty] at hc
+    · simp [m206, AmbToy.m₀, Mem.empty] at hf
+    · simp only [List.mem_singleton] at hv; subst hv
+      obtain ⟨_, he⟩ := hh
+      cases he
+      exact ⟨rfl, rfl⟩
+  have h0 : PM206 m206 := ⟨ptrTo206 (by simp [m206, Mem.choiceOf]), hj⟩
+  refine ⟨fun M₁ hI => ⟨ptrTo206 ?_, ambJoin_hInv hI (ambJoin_storeMem hj _ _ _)⟩,
+    fun M₁ _ lg Mr z hpo _ _ => ⟨ptrTo206 (by rw [storeMem_choiceOf]; exact hpo.2.2.1),
+      ambJoin_storeMem hpo.2.2.2 _ _ _⟩, h0, fun hb => ?_⟩
+  · rcases hI.frame.choice 0 with e | ⟨-, t⟩
+    · rw [e, storeMem_choiceOf]; simp [m206, Mem.choiceOf]
+    · rw [t]; simp
+  · have h := (hb m206 { m206 with ambChoice := fun _ => some false } h0 fun _ _ => rfl).1
+    rcases h with h | ⟨-, b₁', i', -, he, hc⟩
+    · simp [Mem.norm, Mem.choiceOf] at h
+    · cases he; simp [Mem.choiceOf] at hc
 
 end VerifiedCC.Logic.VCG.Examples.Heap206Ex

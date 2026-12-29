@@ -36,7 +36,8 @@ caller's memory (`KeepsOn m M [] []`) and returns an integer:
   `(split1 = f₂(es₂)) >= 0` and `D3` `(split1 = f₃(es₃)) >= 0` for any designators,
   arguments and function type, two calls (`OpReach.orChain`, `DispG.asgCmpOp`): each call's
   facts taken at the entry and moved to the memory where it runs, from the frame and `D2`'s
-  callee's postcondition (`CallOK.transport`, `AgreeBelow`, `MemBelow.after`); `D1` nauty's
+  callee's postcondition (`CallOK.transport`, `AgreeBelow`), the callee's precondition's memory part
+  asked at those memories; `D1` nauty's
   `(split1 = hint, B1)`, any operand whose memories `P₁` keep the frame. Its instances:
   `fix206`, the calls through `tbl` (`(*tbl.f)(split1)`, `(*tbl.f)(-1)`), and `fix206Next`, the
   frontend's tree of the site (`naugraph` in `TrackerTheorems/NautyCanonIO/Program.lean`, checked
@@ -929,10 +930,12 @@ pure after the store of `H`'s value `zh`, `OpReach.asgCommaH` when it reads thro
 cells), each over the frame with `split1` holding `wrapInt true 4 zh` and keeping the blocks below the frame's
 entry memory (`hP₁`), `D2` `(split1 = f₂(es₂)) >= 0` and `D3`
 `(split1 = f₃(es₃)) >= 0`, both calls of the one callee (block `bg`, open specification `hS`; these
-and `MemBelow PM` asked only when `D2` runs),
+asked only when `D2` runs),
 any designators, arguments and function type. The callee's precondition is an argument part
-`PA` and a memory part `PM` that depends only on the blocks below the frame's entry memory
-(`MemBelow`). Each call's facts are taken at `m₀` and moved to the memory where it runs, from the
+`PA` and a memory part `PM`, asked at the memories where the calls run: `D2`'s at each of `P₁`'s
+memories (`hPM₁`), `D3`'s at each negative return of `D2`'s callee from one, after `split1`'s
+store (`hPM₃`), so `PM` may depend on the whole memory, its choices included. Each call's facts
+are taken at `m₀` and moved to the memory where it runs, from the
 frame and `D2`'s callee's postcondition (`KeepsOn`), not from a premise about every memory:
 its checks (`hk₂`, `hk₃`, `CallOK.transport`), its designator and its arguments' passability at
 every memory that keeps the blocks below the frame's entry memory (`AgreeBelow`; `hfn₂`, `hfn₃`,
@@ -973,7 +976,9 @@ theorem fix206G (hT : L.target = Target.x86_64_linux)
     (hv₃ : fc 0 < zn → z₁ = 0 → ∀ M₁, P₁ M₁ → ∀ lg Mr z, KPost R log vs₂ M₁ (.int z) lg Mr → MemOK Mr →
       z < 0 → ∀ m₁, FrB true L m₁ A (upd (upd S "split1" (.int (wrapInt true 4 zh))) "split1"
       (.int (wrapInt true 4 z))) (storeMem Mr s.b 4 z) → argVals ⟨L, A⟩ (storeMem Mr s.b 4 z) es₃.toList = some vs₃)
-    (hPM : fc 0 < zn → z₁ = 0 → MemBelow PM m₀') (hPM₀ : fc 0 < zn → z₁ = 0 → PM m₀)
+    (hPM₁ : fc 0 < zn → z₁ = 0 → ∀ M₁, P₁ M₁ → PM M₁)
+    (hPM₃ : fc 0 < zn → z₁ = 0 → ∀ M₁, P₁ M₁ → ∀ lg Mr z, KPost R log vs₂ M₁ (.int z) lg Mr → MemOK Mr →
+      z < 0 → PM (storeMem Mr s.b 4 z))
     (hPA₂ : fc 0 < zn → z₁ = 0 → PA vs₂)
     (hPA₃ : fc 0 < zn → z₁ = 0 → ∀ M₁, P₁ M₁ → Neg206 R log vs₂ M₁ → PA vs₃)
     (hp : ∃ s, look S "numcells" = some s ∧ s.lay = .ptr ∧ s.v = .ptr (.blk bc off .whole) ∧ LayOK L A tPI .ptr)
@@ -1013,8 +1018,6 @@ theorem fix206G (hT : L.target = Target.x86_64_linux)
       obtain ⟨⟨m₁, hF₁, hn⟩, hag₁⟩ := hP₁ hg M₁ hP
       exact ⟨m₁, hn, hfn₂ hg hz _ hag₁, hF₁, hv₂ hg hz M₁ hP _ hF₁,
         CallOK.transport (hk₂ hg hz) hF₁.base.ok (hag₁ bg (hbg hg hz)) (hps₂ hg hz _ hag₁)⟩
-    have hPM₁ : z₁ = 0 → ∀ M₁, P₁ M₁ → PM M₁ := fun hz M₁ hP =>
-      hPM hg hz m₀ _ (hPM₀ hg hz) (hP₁ hg M₁ hP).2
     -- At `Inv206 .. 2`, `D3`'s call facts, from `D2`'s callee's postcondition and the frame.
     have h2 : ∀ M lg, Inv206 R m₀ P₁ log z₁ vs₂ vs₃ s.b 2 M lg →
         ∃ (m₂ : Mem) (z₂ : Int), m₂.next = m₀'.next ∧
@@ -1032,7 +1035,7 @@ theorem fix206G (hT : L.target = Target.x86_64_linux)
         exact hpo.1.old b (by bomega) (by simp)
       exact ⟨m₂, z₂, hn, ⟨hfn₃ hg hz M₁ hP hN _ hag, hF₂, hv₃ hg hz M₁ hP lg Mr z₂ hpo hok hz₂ _ hF₂,
         CallOK.transport (hk₃ hg hz M₁ hP hN) hF₂.base.ok (hag bg (hbg hg hz)) (hps₃ hg hz M₁ hP hN _ hag)⟩,
-        (hPM hg hz).after (hPM₁ hz M₁ hP) hle₁ hpo.1 hge, hPA₃ hg hz M₁ hP hN⟩
+        hPM₃ hg hz M₁ hP lg Mr z₂ hpo hok hz₂, hPA₃ hg hz M₁ hP hN⟩
     have hneg : ∀ z : Int, (0 : Int) = (if cmpNum .ge z 0 then 1 else 0) → z < 0 := by
       intro z hr
       rcases Int.lt_or_le z 0 with hz | hz
@@ -1057,7 +1060,7 @@ theorem fix206G (hT : L.target = Target.x86_64_linux)
         obtain ⟨hP, hlg, hz⟩ := hM
         subst lg
         obtain ⟨m₁, hn, hDE⟩ := hD₂ hz M hP
-        exact hDE.asgCmpOp (hS hg hz) hIK (by rw [hn]; exact hK) ⟨hPA₂ hg hz, hPM₁ hz M hP⟩ hl₁ hlay hlo
+        exact hDE.asgCmpOp (hS hg hz) hIK (by rw [hn]; exact hK) ⟨hPA₂ hg hz, hPM₁ hg hz M hP⟩ hl₁ hlay hlo
       | 2, hi, hM =>
         simp at hi; subst hi
         have hz : z₁ = 0 := hM.1
@@ -1197,7 +1200,9 @@ theorem fix206 (hT : L.target = Target.x86_64_linux)
     (hk₂ : fc 0 < zn → z₁ = 0 → CallOK L A u sym d b iFty bg #[rdI "split1" lb lb'] [.int (wrapInt true 4 zh)] m₀)
     (hk₃ : fc 0 < zn → z₁ = 0 → Neg206 R log [.int (wrapInt true 4 zh)] (storeMem m₀ s.b 4 zh) →
       CallOK L A u sym d b iFty bg #[cI (-1) lm] [.int (-1)] m₀)
-    (hPM : fc 0 < zn → z₁ = 0 → MemBelow PM m₀') (hPM₀ : fc 0 < zn → z₁ = 0 → PM m₀)
+    (hPM₁ : fc 0 < zn → z₁ = 0 → PM (storeMem m₀ s.b 4 zh))
+    (hPM₃ : fc 0 < zn → z₁ = 0 → ∀ lg Mr z, KPost R log [.int (wrapInt true 4 zh)] (storeMem m₀ s.b 4 zh) (.int z) lg Mr →
+      MemOK Mr → z < 0 → PM (storeMem Mr s.b 4 z))
     (hPA₂ : fc 0 < zn → z₁ = 0 → PA [.int (wrapInt true 4 zh)])
     (hPA₃ : fc 0 < zn → z₁ = 0 → Neg206 R log [.int (wrapInt true 4 zh)] (storeMem m₀ s.b 4 zh) → PA [.int (-1)])
     (hp : ∃ s, look S "numcells" = some s ∧ s.lay = .ptr ∧ s.v = .ptr (.blk bc off .whole) ∧ LayOK L A tPI .ptr)
@@ -1236,7 +1241,8 @@ theorem fix206 (hT : L.target = Target.x86_64_linux)
       obtain ⟨-, hl, hlay, hlo⟩ := hsp g
       simp only [argVals,
         argVal_of_pureVal (hF'.pureVal (look_upd_self (v := .int (wrapInt true 4 zh)) hl) hlay rfl hlo)])
-    (fun _ _ _ _ _ _ _ _ _ _ _ _ => rfl) hPM hPM₀ hPA₂ (fun g z _ hP n => hPA₃ g z (hP ▸ n)) hp hA hlen hn hI h
+    (fun _ _ _ _ _ _ _ _ _ _ _ _ => rfl)
+    (fun g z _ hP => hP ▸ hPM₁ g z) (fun g z _ hP => hP ▸ hPM₃ g z) hPA₂ (fun g z _ hP n => hPA₃ g z (hP ▸ n)) hp hA hlen hn hI h
 
 /-! ### naugraph.c:206-208 as the frontend gives it: `nextelement(active, M, ..)` -/
 
@@ -1318,7 +1324,9 @@ theorem fix206Next (hT : L.target = Target.x86_64_linux)
       (storeMem m₀ s.b 4 zh) →
       CallOK L A u sym d b nextFty bg #[actA la₁' la₂' la₃', rdI "m" lm₁' lm₂', negOne ln₁ ln₂]
       [.ptr (.blk ba oa .whole), .int zm, .int (-1)] m₀)
-    (hPM : fc 0 < zn → z₁ = 0 → MemBelow PM m₀') (hPM₀ : fc 0 < zn → z₁ = 0 → PM m₀)
+    (hPM₁ : fc 0 < zn → z₁ = 0 → PM (storeMem m₀ s.b 4 zh))
+    (hPM₃ : fc 0 < zn → z₁ = 0 → ∀ lg Mr z, KPost R log [.ptr (.blk ba oa .whole), .int zm, .int (wrapInt true 4 zh)]
+      (storeMem m₀ s.b 4 zh) (.int z) lg Mr → MemOK Mr → z < 0 → PM (storeMem Mr s.b 4 z))
     (hPA₂ : fc 0 < zn → z₁ = 0 → PA [.ptr (.blk ba oa .whole), .int zm, .int (wrapInt true 4 zh)])
     (hPA₃ : fc 0 < zn → z₁ = 0 → Neg206 R log [.ptr (.blk ba oa .whole), .int zm, .int (wrapInt true 4 zh)]
       (storeMem m₀ s.b 4 zh) → PA [.ptr (.blk ba oa .whole), .int zm, .int (-1)])
@@ -1357,7 +1365,8 @@ theorem fix206Next (hT : L.target = Target.x86_64_linux)
     (fun g z _ _ => FnG.src_var (hnx g z).1) (fun g z _ _ _ _ _ => FnG.src_var (hnx g z).1)
     hk₂ (fun g z _ hP n => hk₃ g z (hP ▸ n)) (fun g z => passable_below (hvs g z _) (hk₂ g z).pass)
     (fun g z _ hP n => passable_below (hvs g z _) (hk₃ g z (hP ▸ n)).pass)
-    ?_ ?_ hPM hPM₀ hPA₂ (fun g z _ hP n => hPA₃ g z (hP ▸ n)) hp hA hlen hn hI h
+    ?_ ?_ (fun g z _ hP => hP ▸ hPM₁ g z) (fun g z _ hP => hP ▸ hPM₃ g z) hPA₂
+    (fun g z _ hP n => hPA₃ g z (hP ▸ n)) hp hA hlen hn hI h
   · intro g z₀ M₁ hP m₁ hF'
     subst hP
     obtain ⟨-, -, hla, hlaya, hva, hloa, -, hm⟩ := hnx g z₀
@@ -1419,7 +1428,10 @@ theorem fix206NextH (hT : L.target = Target.x86_64_linux)
       Neg206 R log [.ptr q, .int zm, .int (wrapInt true 4 zh)] M₁ →
       CallOK L A u sym d b nextFty bg #[actA la₁' la₂' la₃', rdI "m" lm₁' lm₂', negOne ln₁ ln₂]
       [.ptr q, .int zm, .int (-1)] m₀)
-    (hPM : fc 0 < zn → z₁ = 0 → MemBelow PM m₀') (hPM₀ : fc 0 < zn → z₁ = 0 → PM m₀)
+    (hPM₁ : fc 0 < zn → z₁ = 0 → ∀ M₁, HInv (storeMem m₀ s.b 4 zh) Eh M₁ → PM M₁)
+    (hPM₃ : fc 0 < zn → z₁ = 0 → ∀ M₁, HInv (storeMem m₀ s.b 4 zh) Eh M₁ → ∀ lg Mr z,
+      KPost R log [.ptr q, .int zm, .int (wrapInt true 4 zh)] M₁ (.int z) lg Mr → MemOK Mr → z < 0 →
+      PM (storeMem Mr s.b 4 z))
     (hPA₂ : fc 0 < zn → z₁ = 0 → PA [.ptr q, .int zm, .int (wrapInt true 4 zh)])
     (hPA₃ : fc 0 < zn → z₁ = 0 → ∀ M₁, HInv (storeMem m₀ s.b 4 zh) Eh M₁ →
       Neg206 R log [.ptr q, .int zm, .int (wrapInt true 4 zh)] M₁ → PA [.ptr q, .int zm, .int (-1)])
@@ -1467,7 +1479,7 @@ theorem fix206NextH (hT : L.target = Target.x86_64_linux)
   refine fix206G hT hstk hc hIK hF hD1 hP₁ hsp hS (fun g z => (hnx g z).2.1)
     (fun g z _ _ => FnG.src_var (hnx g z).1) (fun g z _ _ _ _ _ => FnG.src_var (hnx g z).1)
     hk₂ hk₃ (fun g z => hps g z _) (fun g z _ _ _ => hps g z _)
-    ?_ ?_ hPM hPM₀ hPA₂ hPA₃ hp hA hlen hn hI h
+    ?_ ?_ hPM₁ hPM₃ hPA₂ hPA₃ hp hA hlen hn hI h
   · intro g z₀ M₁ _ m₁ hF'
     obtain ⟨-, -, hla, hlaya, hva, hloa, hm⟩ := hnx g z₀
     obtain ⟨-, hl, hlay, hlo⟩ := hsp g
