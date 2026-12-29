@@ -184,4 +184,26 @@ theorem scS_atomics₄ :
       (false, false) := by
   decide +kernel
 
+/-- `s`, a `struct` local, as a designator. -/
+def lvS : Ast.Expr := .mk (.var (.local "s")) (.mk (.composite 0) {} none) .lvalue default
+
+/-- The operand of a bit-field designator is scoped (`scN`, BF-4b-iv-b):
+`s.b` with `s` out of scope is not `Scoped`. -/
+theorem scN_bitField : (scN #[] [] (.bitField lvS 0 1), scN #[] ["s"] (.bitField lvS 0 1)) = (false, true) := by
+  decide
+
+/-- The same through `Scoped.check` on a parsed program: the inner
+block's `t` is used only through its bit-fields, `t.b = 1` and the
+read `t.b`. With the block's locals dropped they are out of scope, and
+the program is not `Scoped`. -/
+def checkBitField : IO PUnit := do
+  match parse "struct S { unsigned a : 3; unsigned b : 3; };
+unsigned f(void) { unsigned y = 0; { struct S t; t.b = 1; y = t.b; } return y; }" with
+  | .error e => throw (IO.userError e)
+  | .ok p =>
+    unless Scoped.check p do throw (IO.userError "the scoped bit-field program is not Scoped")
+    if Scoped.check (unscope p) then throw (IO.userError "the unscoped bit-field program is Scoped")
+
+#eval checkBitField
+
 end VerifiedCC.Proof.Progress.ScopeTests

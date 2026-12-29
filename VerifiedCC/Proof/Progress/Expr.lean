@@ -915,7 +915,8 @@ theorem isBfD_op_op {n : ExprNode} {ty ty' : QualType} {ks ks' : List RExpr} (h 
 
 /-- A step's reduct is a bit-field designator only if its redex is one
 (`Red.unfold` of a designator, `Red.pendLift` through one, `Red.pendFire`
-under one): no rule makes one of another node. -/
+of a pending store that encloses one, `.pend st e → e`, which exposes
+it): no rule makes one of another node. -/
 theorem red_isBfD {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') : IsBfD r' → IsBfD r := by
   intro h'
   cases h <;> first

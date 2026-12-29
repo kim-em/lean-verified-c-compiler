@@ -10,9 +10,11 @@ import VerifiedCC.Proof.Lower.TInvStep
 Bit-fields, PR BF-4b-iv-b: `TInvAt.cstep` and `TInvAt.cstep₀` hold at
 `bf := true` for units with `Typed.checkAt` at `bf := true`, where
 `Typed` types the bit-field accesses; a redex step keeps `TRAt` there
-(`RStepA.tr`, `red_TR`). A regression that pins any of them back to
-`bf := false` fails here. The progress invariant (`Progress.SInvAt`)
-stays at the flags without `bf`.
+(`RStepA.tr`, `red_TR`). Both invariants are instantiated at
+`bf := true`: the typing invariant (`TInvAt`) and the progress invariant
+(`Progress.SInvAt`, the premise `hsi`). The fixtures call `TInvAt.cstep`
+and `RStepA.tr` directly; a regression that pins either back to
+`bf := false` fails here.
 -/
 
 namespace VerifiedCC.Proof.Lower.BfTInvTests

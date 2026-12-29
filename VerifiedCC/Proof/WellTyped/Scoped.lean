@@ -335,7 +335,8 @@ theorem scN_of {es : Array LeanCFrontend.Ast.EnumInfo} : ∀ (n : ExprNode) (ty 
   | .complexPart .., _, _, _, _, _, _, _ | .intPtrAddAssign .., _, _, _, _, _, _, _
   | .compoundLit .., _, _, _, _, _, _, _ | .stmtExpr .., _, _, _, _, _, _, _
   | .atomicFence _, _, _, _, _, _, _, _ | .atomicSignalFence _, _, _, _, _, _, _, _ => fun _ => by simp [scN]
-  -- The atomic operations: refused (`ExprNode.forbidden?`).
+  -- The atomic operations and the bit-field designators: refused
+  -- (`ExprNode.forbidden?`).
   | .atomicLoad .., _, _, _, _, _, _, _ | .atomicStore .., _, _, _, _, _, _, _
   | .atomicExchange .., _, _, _, _, _, _, _ | .atomicRMW .., _, _, _, _, _, _, _
   | .atomicCompareExchange .., _, _, _, _, _, _, _ | .bitField .., _, _, _, _, _, _, _ => by
