@@ -968,9 +968,9 @@ theorem bf_readonly_ub :
 /-- **An indeterminate value copied into a bit-field is not undefined**
 (`Red.bfAssignIndet`; `s.b = s.a`, both `unsigned` fields, which the
 frontend gives without a conversion): the field takes an arbitrary value
-of its width, here 0, and the assignment's value is those bits, `0`
-(6.5.16p3, as `Red.bfAssign`); so for a partly indeterminate (`mixed`)
-value. -/
+of its width, here 0, and the assignment's value is the field's value
+after the store, `0` (6.5.16p3, as `Red.bfAssign`); so for a partly
+indeterminate (`mixed`) value. -/
 theorem bf_store_indet_copy :
     Red X (.op (.assign (fE 0 1 uintTy) (fE 0 0 uintTy)) uintTy [bfL 0 1 uintTy (.blk 0 0 .whole), .val .undef []])
         (memB [7]) (.val (.int 0) (bfFoot bfB true 0 0)) (afterStore [7] bfB 0 [0]) ∧
@@ -983,6 +983,33 @@ theorem bf_store_indet_copy :
    Red.bfAssignIndet (bty := uintTy) (blk := blkB [7]) (x' := 0) rfl
     (bfAt 0 1 bfB s1Members[1]! .uint [7] true rfl rfl rfl rfl) rfl (by bf_writable) rfl noConflict_nil (by decide)
     (.mk rfl (exposeFrags_ints _ _ rfl) rfl rfl) (by decide)⟩
+
+/-- **The value of an indeterminate copy is the field's value after the
+store** (`Red.bfAssignIndet`, 6.5.16p3), not a constant: with `b`
+(`unsigned b:5`) taking 31 the byte 7 becomes 255, the assignment's
+value is 31 and `b` reads 31, `a` still reading −1; with the signed `a`
+(`int a:3`) taking the bits `100` its value is −4, and `a` reads −4.
+The right operand is an indeterminate `unsigned u` (an `int u` for `a`),
+which the frontend gives without a conversion. -/
+theorem bf_store_indet_value :
+    (Red X (.op (.assign (fE 0 1 uintTy) (ex (.var (.local "u")) uintTy)) uintTy
+          [bfL 0 1 uintTy (.blk 0 0 .whole), .val .undef []])
+        (memB [7]) (.val (.int 31) (bfFoot bfB true 0 0)) (afterStore [7] bfB 31 [0]) ∧
+      Mem.BFRead (afterStore [7] bfB 31 [0]) bfB 0 0 (afterStore [7] bfB 31 [0]) (.int 31) ∧
+      Mem.BFRead (afterStore [7] bfB 31 [0]) bfA 0 0 (afterStore [7] bfB 31 [0]) (.int (-1)) ∧
+      ((afterStore [7] bfB 31 [0]).blocks 0).map (·.contents 0) = some (.int 255)) ∧
+    (Red X (.op (.assign (fE 0 0 intTy) (ex (.var (.local "u")) intTy)) intTy
+          [bfL 0 0 intTy (.blk 0 0 .whole), .val .undef []])
+        (memB [7]) (.val (.int (-4)) (bfFoot bfA true 0 0)) (afterStore [7] bfA (-4) [0]) ∧
+      Mem.BFRead (afterStore [7] bfA (-4) [0]) bfA 0 0 (afterStore [7] bfA (-4) [0]) (.int (-4))) :=
+  ⟨⟨Red.bfAssignIndet (bty := uintTy) (blk := blkB [7]) (x' := 31) rfl
+      (bfAt 0 1 bfB s1Members[1]! .uint [7] true rfl rfl rfl rfl) rfl (by bf_writable) rfl noConflict_nil (by decide)
+      (.mk rfl (exposeFrags_ints _ _ rfl) rfl rfl) (by decide),
+    bfRead_ints rfl rfl (by decide), bfRead_ints rfl rfl (by decide), by decide⟩,
+   ⟨Red.bfAssignIndet (bty := intTy) (blk := blkB [7]) (x' := -4) rfl
+      (bfAt 0 0 bfA s1Members[0]! .int [7] true rfl rfl rfl rfl) rfl (by bf_writable) rfl noConflict_nil (by decide)
+      (.mk rfl (exposeFrags_ints _ _ rfl) rfl rfl) (by decide),
+    bfRead_ints rfl rfl (by decide)⟩⟩
 
 /-- A `struct S1` object of indeterminate bytes. -/
 def undefMem : Mem := mem1 (blk0 (X.L.declTy 0 s1Ty) 16 8 (.object true) .unit none false .undef)

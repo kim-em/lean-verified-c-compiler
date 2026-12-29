@@ -2423,9 +2423,10 @@ format has no rule). -/
   a copy of an indeterminate value is not undefined (*Bytes and the
   uninitialised-read rule*). *Model choice:* the field's bits take an
   arbitrary value of its width (`x'`; as `fillIndet` does for the bits
-  around a store), and the value of the assignment is those bits,
-  `.int x'`: the value of the left operand after the assignment
-  (6.5.16p3), as for `bfAssign`. C leaves the field's value
+  around a store), and the value of the assignment is the field's
+  integer value after the store (the stored bits read at the field's
+  width and signedness), `.int x'`: the value of the left operand after
+  the assignment (6.5.16p3), as for `bfAssign`. C leaves the field's value
   indeterminate, so this is more defined than C, and holds of the
   compiler, which stores some bits and reads them back. Conflicts are as
   for `bfAssign`. -/
