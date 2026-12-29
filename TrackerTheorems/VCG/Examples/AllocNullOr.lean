@@ -45,6 +45,10 @@ import TrackerTheorems.Logic.CallIn
   pointer fragment, and every live exposed block shared. nauty's run at
   576 is not covered: the tcnode chain's blocks hold pointers
   (nauty.c:580).
+* `extOK_afterMalloc_nv`: the witness is not vacuous: its hypotheses hold
+  together in a concrete link of the allocator example's unit, with a
+  memory of `malloc`'s block and a private slot, the first call
+  `malloc(16)` returning `4096`.
 -/
 
 namespace VerifiedCC.Logic.VCG.Examples.AllocNullOrEx
@@ -510,5 +514,120 @@ theorem hx₂_576 {sb bg : BlockId} {am : Int} {a₁ a₂ a₃ b₁ b₂ b₃ : 
   fun _ _ _ _ _ _ hx hret ho hIn => extOK_afterMalloc hk₂ hE hnf hxs hsb hsbM hok hx hret (by decide) ho hIn
 
 end
+
+/-! ### `extOK_afterMalloc` is not vacuous
+
+Its hypotheses hold together in a concrete link, environment and memory
+(`extOK_afterMalloc_nv`). -/
+
+/-- A link of one unit, the allocator example's, which declares `void *malloc(size_t)`. -/
+def nvL : Linked := { target := .x86_64_linux, units := [Dyn.program], profile := fun _ => default }
+/-- An environment whose `malloc` is the library's. -/
+def nvE : EnvSpec := { contract := fun s => if s = "malloc" then Libc.malloc else Contract.any }
+/-- An activation of unit 0, no call pending. -/
+def nvA : Act := { unit := 0, fn := default, body := default, locals := fun _ => none, va := none }
+/-- `malloc`'s function block (0) and an 8-byte private pointer slot (1), neither exposed nor
+shared. -/
+def nvM : Mem :=
+  ((Mem.empty.alloc 1 1 .unknown (.function none "malloc") .unit false).1.alloc 8 8 .unknown (.object true) .unit false).1
+
+theorem nvM_ok : MemOK nvM :=
+  (Dyn.allocMemOK_empty.1.alloc (by decide) (by decide)).alloc (by decide) (by decide)
+
+theorem nv_decls : nvL.funDecls ⟨none, "malloc"⟩ = [(0, Dyn.program.functions[0]!)] := by
+  rfl
+
+theorem nv_compat : ∀ d ∈ nvL.funDecls ⟨none, "malloc"⟩,
+    nvL.CompatTy d.1 0 (.function d.2.type) (.function Libc.mallocTy) := by
+  rw [nv_decls]; intro d hd; simp only [List.mem_singleton] at hd; subst hd
+  exact Linked.compatTy_none (by decide +kernel)
+
+theorem nv_noret : ¬ ∃ d ∈ nvL.funDecls ⟨none, "malloc"⟩, d.2.noreturn = true := by
+  rw [nv_decls]; rintro ⟨d, hd, h⟩; simp only [List.mem_singleton] at hd; subst hd
+  exact absurd h (by decide +kernel)
+
+
+theorem nvM_b0 : ∃ blk, nvM.blocks 0 = some blk ∧ blk.alive = true ∧ blk.kind = .function none "malloc" :=
+  ⟨_, rfl, rfl, rfl⟩
+
+theorem nv_hct : (nvE.contract "malloc").type = some (0, Libc.mallocTy) := rfl
+
+/-- A call of `malloc` with one `unsigned long` argument agrees with `Libc.malloc`'s type, at home 0. -/
+theorem nv_callOK {es : Array Ast.Expr} (hes : argTys es = [.int .ulong]) (v : Int) :
+    ExtCallOK nvL nvE nvM 0 "malloc" mFty (argTys es) [.int v] 0 Libc.mallocTy Libc.malloc.knr := by
+  refine ⟨⟨by decide, rfl, by decide +kernel, fun h' t' e => ?_, nv_compat⟩, fun r hr => ?_, ?_⟩
+  · rw [nv_hct] at e; cases e; exact ⟨rfl, rfl, rfl⟩
+  · cases hr
+  · rw [hes]
+    exact ⟨Linked.compatTy_none (by decide +kernel), fun _ => .cons (.inl (Linked.compatTy_none (by decide +kernel))) .nil⟩
+
+theorem nv_extOK {es : Array Ast.Expr} (hes : argTys es = [.int .ulong]) (v : Int) :
+    ExtOK nvL nvE nvA "malloc" mFty 0 es [.int v] nvM := by
+  have hcl := nvM_ok.envClosed
+  have hres := nvM_ok.sharedResolved
+  refine ⟨nvM_b0, ⟨0, _, _, nv_callOK hes v, ?_⟩, rfl, rfl, nv_noret,
+    ⟨⟨[.mk 64 (BitVec.ofInt 64 v)], ?_, rfl⟩, CallIn.expose_int_done hcl, Mem.revealShared_self hres, fun m₁ abis' m₂ m₃ h₁ h₂ h₃ => ?_⟩, rfl⟩
+  · rw [hes]; rintro ⟨t, ht, c, rfl⟩; simp [Libc.mallocTy, FunType.params] at ht
+  · rw [hes]; exact .cons (.int rfl) .nil
+  · obtain ⟨rfl, -⟩ := toAbiList_int h₁
+    obtain rfl := CallIn.expose_int_eq hcl h₂
+    exact ⟨rfl, h₃.eq_of_resolved hres⟩
+
+theorem nvM_blocks {b : BlockId} {blk : Block} (h : nvM.blocks b = some blk) :
+    blk.shared = false ∧ blk.exposed = false := by
+  simp only [nvM, Mem.alloc, Mem.update, Mem.empty] at h
+  by_cases h1 : b = 1
+  · subst h1; simp at h; subst h; exact ⟨rfl, rfl⟩
+  · by_cases h0 : b = 0
+    · subst h0; simp at h; subst h; exact ⟨rfl, rfl⟩
+    · simp [h1, h0] at h
+
+abbrev nvC₁ {a₁ a₂ a₃ : SrcPos} : ExtCall := ⟨0, mFty, argTys #[arg₁ a₁ a₂ a₃], vs₁⟩
+abbrev nvP₁ : BitVec 64 := 4096
+abbrev nvQ₁ : Ptr := .blk 2 0 .whole
+
+/-- The block `malloc` returns. -/
+abbrev nvBlk (m : Mem) : Block := { envBlk m 16 with addr := some 4096, exposed := true, shared := true }
+
+/-- `malloc(16)` in `nvM` may return `4096`, as the block pointer to the new block 2. -/
+theorem nv_mallocRet {a₁ a₂ a₃ : SrcPos} :
+    MallocRet nvM 0 (nvC₁ (a₁ := a₁) (a₂ := a₂) (a₃ := a₃)) n₁ nvP₁ (.ptr nvQ₁)
+      (mallocMem nvM 0 (nvC₁ (a₁ := a₁) (a₂ := a₂) (a₃ := a₃)) n₁.toNat nvP₁.toNat) := by
+  refine .inr ⟨by decide, by decide, by decide, ⟨nvQ₁, rfl, PtrTo.blk 2 0, ?_, .inl rfl⟩, ?_, fun b hb => ?_, rfl⟩
+  · refine (Mem.IntToPtr.one (b := 2) (a := 4096)
+      (blk := nvBlk ((nvM.recordExt "malloc" 0 (nvC₁ (a₁ := a₁) (a₂ := a₂) (a₃ := a₃))).pushView)) ?_ ?_ : Mem.IntToPtr _ _ (.blk 2 (nvP₁.toNat - 4096) .whole))
+    · simp [Mem.Cand, envAlloc, nvM, Mem.alloc, Mem.update, Mem.empty, Mem.recordExt, Mem.pushView, envBlk,
+        Block.isObject]
+    · rintro b' blk' a' ⟨hb, -, hobj, hex, -⟩
+      simp only [envAlloc, nvM, Mem.alloc, Mem.update, Mem.empty, Mem.recordExt, Mem.pushView] at hb
+      by_cases h2 : b' = 2
+      · exact h2
+      · by_cases h1 : b' = 1
+        · subst h1; simp at hb; subst hb; cases hex
+        · by_cases h0 : b' = 0
+          · subst h0; simp at hb; subst hb; cases hobj
+          · simp [h2, h1, h0] at hb
+  · refine ⟨⟨nvBlk ((nvM.recordExt "malloc" 0 (nvC₁ (a₁ := a₁) (a₂ := a₂) (a₃ := a₃))).pushView), ?_, rfl, rfl,
+      rfl, rfl, rfl, rfl, rfl, rfl⟩, fun blk hb i => ?_⟩
+    · simp [mallocMem, envAlloc, nvM, Mem.alloc, Mem.update, Mem.empty, Mem.recordExt, Mem.pushView, Mem.popView,
+        Mem.bumpAmb, envBlk]
+    · simp [mallocMem, envAlloc, nvM, Mem.alloc, Mem.update, Mem.empty, Mem.recordExt, Mem.pushView, Mem.popView,
+        Mem.bumpAmb, envBlk] at hb
+      subst hb; rfl
+  · have : b ≠ 2 := hb
+    simp [mallocMem, envAlloc, nvM, Mem.alloc, Mem.update, Mem.empty, Mem.recordExt, Mem.pushView, Mem.popView,
+      Mem.bumpAmb, this]
+
+/-- **`extOK_afterMalloc`'s hypotheses hold together**: its conclusion in the concrete link
+`nvL`, environment `nvE` and memory `nvM`, the first call `malloc(16)` returning `4096` and its
+pointer stored into the private slot `1`, the second call's argument `8`. -/
+theorem extOK_afterMalloc_nv {a₁ a₂ a₃ b₁ b₂ b₃ : SrcPos} :
+    ExtOK nvL nvE nvA "malloc" mFty 0 #[arg₂ b₁ b₂ b₃] [.int 8]
+      (storePtrMem (mallocMem nvM 0 (nvC₁ (a₁ := a₁) (a₂ := a₂) (a₃ := a₃)) n₁.toNat nvP₁.toNat) 1 0 nvQ₁) :=
+  extOK_afterMalloc (E' := [⟨1, 0, nvQ₁, 2, 0⟩]) (nv_extOK rfl 8) rfl
+    (fun _ _ hb _ hsh => by rw [(nvM_blocks hb).1] at hsh; cases hsh)
+    (fun _ _ hb _ hex => by rw [(nvM_blocks hb).2] at hex; cases hex)
+    (fun _ hb => (nvM_blocks hb).1) (by decide) nvM_ok
+    ⟨_, _, nv_callOK (es := #[arg₁ a₁ a₂ a₃]) rfl 16⟩ nv_mallocRet (by decide) (Observed.refl _) (HInv.refl _ _)
 
 end VerifiedCC.Logic.VCG.Examples.AllocNullOrEx
