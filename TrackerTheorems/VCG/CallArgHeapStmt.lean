@@ -303,8 +303,14 @@ theorem reach_callGH {I W Q : State × List Event → Prop} {K : BlockId → Pro
 /-- **`f(…);` over the frame** with arguments read through the heap cells
 (`reach_callGH`): the continuation is given the values `ws` the call
 was made with, related to the view's (`VRels`), in a memory `M₁` with
-`HInv M E M₁`, the callee's postcondition, and the frame after the
-return at an entry memory moved with the choices. -/
+`HInv M E M₁`, and the callee's postcondition. Two frames: at the call,
+`FrB true L m₁ a S M₁` for the memory `M₁` after the arguments, with
+the entry memory `m₁` moved from `m₀` by the same choice table `f` that
+moved `M` to `M₁` (`FrB.heapInv`), each framed by its predecessor
+(`HeapFrame m₀ m₁ []`, `HeapFrame M M₁ []`), and no raw choice of `M`
+undone in `M₁` (`ChoiceMono M M₁`, `HInv.mono`); after the return,
+`FrB true L (overlay m₁ M' bs cs) a (forget S bs) M'` for the memory
+`M'` the callee returns. -/
 theorem reach_vcg_callGHStmt {I W Q : State × List Event → Prop} {K : BlockId → Prop}
     {Pre : List Event → List Val → Mem → Prop} {Post : List Event → List Val → Mem → Val → List Event → Mem → Prop}
     {m₀ : Mem} {S : List Scope} {k : Cont}
@@ -319,16 +325,18 @@ theorem reach_vcg_callGHStmt {I W Q : State × List Event → Prop} {K : BlockId
     (bs : List BlockId)
     (hPK : ∀ M₁ ws w log' M', HInv M E M₁ → VRels E ws vsv → Post log ws M₁ w log' M' → ∃ cs, KeepsOn M₁ M' bs cs)
     (h : ∀ M₁ m₁ ws w log' M' cs, HInv M E M₁ → VRels E ws vsv → FrB true L m₁ a S M₁ → m₁.next = m₀.next →
+      HeapFrame m₀ m₁ [] → HeapFrame M M₁ [] →
+      (∃ f, M₁ = { M with ambChoice := f } ∧ m₁ = { m₀ with ambChoice := f }) → ChoiceMono M M₁ →
       Post log ws M₁ w log' M' → KeepsOn M₁ M' bs cs → FrB true L (overlay m₁ M' bs cs) a (forget S bs) M' →
       I (.stmt .null k a stk M', log') → Reach (openLTS L E') I W Q (.stmt .null k a stk M', log')) :
     Reach (openLTS L E') I W Q (.stmt (.expr (callGE f es fty gen ty cat l)) k a stk M, log) :=
   Only.reachK only_exprS hI <| reach_callGH notAsm_discard hstk hS hE hn hfs hf hv hk hIK
     (fun b hb => Nat.lt_of_lt_of_le (hK b hb) hF.base.chain.next_le) (hIK.same rfl rfl hI) hpre hsc
     fun M₁ ws w log' M' _ hI₁ hws hpo hok _ hI' => by
-      obtain ⟨m₁, hF₁, hn₁⟩ := hF.heapRel M₁ hI₁
+      obtain ⟨m₁, hF₁, hm₁, hn₁, hq⟩ := hF.heapInv hI₁
       obtain ⟨cs, hC⟩ := hPK M₁ ws w log' M' hI₁ hws hpo
       exact Only.reachK only_discardV hI'
-        (h M₁ m₁ ws w log' M' cs hI₁ hws hF₁ hn₁ hpo hC (hF₁.overwrite hC hok) (hIK.same rfl rfl hI'))
+        (h M₁ m₁ ws w log' M' cs hI₁ hws hF₁ hn₁ hm₁ hI₁.frame hq hI₁.mono hpo hC (hF₁.overwrite hC hok) (hIK.same rfl rfl hI'))
 end
 
 end VerifiedCC.Logic.VCG
