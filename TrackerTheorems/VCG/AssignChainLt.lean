@@ -5,6 +5,8 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCCLogic.AssignChain
 import TrackerTheorems.VCG.ReachPtrCompound
 import TrackerTheorems.VCG.FrameStore
+import TrackerTheorems.VCG.HeapFrame
+import TrackerTheorems.VCG.ReachStore
 
 /-!
 # Chained assignments to statics, outside the frame
@@ -25,10 +27,10 @@ sound (`StoreOK`), the block unshared or the bytes shareable
 
 * `StoresIn.kept`, `storeOK_setMems`, `FrB.setMems_lt`: the stores keep
   the protected blocks, each other's soundness, and the frame, in either
-  mode.
+  mode. `HeapFrame.setMems`: they write only the blocks `B`.
 * `vcg_assignChain`: the `Exec` rule.
 * `reach_vcg_assignChain`: its `Reach` twin, in `reach_vcg_assignLt`'s
-  premise order.
+  premise order, the memory after the stores named (`setMems M B bs`).
 -/
 
 namespace VerifiedCC.Logic.VCG
@@ -99,6 +101,22 @@ theorem AmbJoin.setMems_self {M : Mem} {bs : List AByte} (h : AmbJoin M (BytesAm
   | nil => exact h
   | cons b B ih => exact AmbJoin.setMem_self ih b 0
 
+/-- The stores of `bs` into the blocks `B` write only those blocks (`HeapFrame`). -/
+theorem HeapFrame.setMems (M : Mem) (B : List BlockId) (bs : List AByte) : HeapFrame M (setMems M B bs) B := by
+  induction B with
+  | nil => exact HeapFrame.refl M
+  | cons b B ih =>
+    rw [setMems_cons]
+    generalize VerifiedCC.Logic.setMems M B bs = m₁ at ih ⊢
+    have h₁ : HeapFrame m₁ (VerifiedCC.Logic.setMem m₁ b 0 bs) [b] := by
+      cases hb : m₁.blocks b with
+      | none => simpa [VerifiedCC.Logic.setMem, hb] using (HeapFrame.refl m₁).mono (Y := [b]) (by simp)
+      | some blk =>
+        simpa [VerifiedCC.Logic.setMem, hb] using HeapFrame.update hb (blk' := Mem.setBytes blk 0 bs) rfl rfl
+    exact (ih.trans h₁).mono fun x hx => by
+      simp only [List.mem_append, List.mem_cons, List.not_mem_nil, or_false] at hx ⊢
+      exact hx.elim .inr .inl
+
 section
 variable {heap : Bool} {L : Linked} {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem}
 
@@ -133,12 +151,15 @@ theorem vcg_assignChain (hF : FrB heap L m₀ A S M) (ha : AsgChain ⟨L, A⟩ M
   ha.exec (h _ (hF.setMems_lt hb hst hbs))
 
 /-- **The `Reach` twin of `vcg_assignChain`**, the blocks not protected
-(`¬ K b`), in `reach_vcg_assignLt`'s premise order. -/
+(`¬ K b`), in `reach_vcg_assignLt`'s premise order. The continuation is
+given the memory after the stores, `setMems M B bs`, the frame there, and
+that only the blocks `B` were written (`HeapFrame`). -/
 theorem reach_vcg_assignChain (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) (ha : AsgChain ⟨L, A⟩ M c w bs e B)
     (hb : ∀ b ∈ B, b < m₀.next) (hst : ∀ b ∈ B, StoreOK M b bs)
     (hKb : ∀ b ∈ B, ¬ K b) (hK : ∀ b, K b → b < m₀.next) (hI : I (.stmt (.expr e) k A stk M, log))
-    (h : ∀ M', FrB heap L (setMems m₀ B bs) A S M' → (∀ b', K b' → b' < (setMems m₀ B bs).next) →
-      I (.stmt .null k A stk M', log) → Reach (openLTS L E) I W Q (.stmt .null k A stk M', log))
+    (h : FrB heap L (setMems m₀ B bs) A S (setMems M B bs) → HeapFrame M (setMems M B bs) B →
+      (∀ b', K b' → b' < (setMems m₀ B bs).next) → I (.stmt .null k A stk (setMems M B bs), log) →
+      Reach (openLTS L E) I W Q (.stmt .null k A stk (setMems M B bs), log))
     (hbs : AmbJoin M (BytesAmb bs) := by amb_none) :
     Reach (openLTS L E) I W Q (.stmt (.expr e) k A stk M, log) := by
   obtain ⟨F, μ, hC, h0⟩ := ha.forms
@@ -146,7 +167,7 @@ theorem reach_vcg_assignChain (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) (ha
   · obtain ⟨f, rfl⟩ := hC.done_val hr hd; exact ⟨w, f, rfl⟩
   · intro r M' hr hd hI'
     obtain rfl := hC.fin hr hd
-    exact h _ (hF.setMems_lt hb hst hbs) (by rw [setMems_next]; exact hK) hI'
+    exact h (hF.setMems_lt hb hst hbs) (HeapFrame.setMems M B bs) (by rw [setMems_next]; exact hK) hI'
 
 end
 
@@ -206,6 +227,80 @@ example (h₁ : LinkV X (.mk (.var (.global "canonlevel" none)) t .lvalue l) b�
           (.mk (.assign (.mk (.var (.global "gca_canon" none)) t .lvalue l)
             (.mk (.conv .lvalue lv cst fe rp) lt .rvalue l)) ty cat l)) ty cat l)) ty cat l) [b₁, b₂, b₃] :=
   asgChain_three h₁ h₂ h₃ h₁₂ h₁₃ h₂₃ hs₁ hs₂ hs₃ (.pureInt hg hv)
+
+end
+
+/-! ### Regression: nauty.c:453 and 495, over the frame
+
+`g = canong = NULL;` (453, `AsgChain.purePtr`) and
+`invapplics = invsuccesses = 0;` (495, `AsgChain.pureInt`), two links into
+statics, through `reach_vcg_assignChain`: the continuation gets the memory
+with exactly the two slots written. The links (`LinkV`), the slots and the
+innermost operand's value are taken as given, as in the 872 and 880
+regressions. -/
+
+/-- `x₁ = x₂ = e`: both variables of the type `t`, both assignment nodes of the type `ty`. -/
+abbrev asg2 (r₁ r₂ : VarRef) (e : Ast.Expr) (t ty : QualType) (cat : ValueCat) (l : SrcPos) : Ast.Expr :=
+  .mk (.assign (.mk (.var r₁) t .lvalue l) (.mk (.assign (.mk (.var r₂) t .lvalue l) e) ty cat l)) ty cat l
+
+section
+variable {heap : Bool} {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop}
+  {log : List Event} {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem} {k : Cont} {stk : List Frame}
+  {t ty : QualType} {cat : ValueCat} {l : SrcPos} {e : Ast.Expr} {b₁ b₂ : BlockId}
+
+/-- **nauty.c:453, `g = canong = NULL;`**: afterwards `g`'s and `canong`'s
+slots both hold the null pointer's fragments and nothing else is written
+(the nested `setMem` is one way to write that memory, not a store order:
+the inner store may be deferred past the outer one). -/
+theorem reach_asgChain453 (hIK : IKeep I K) (hF : FrB heap L m₀ A S M)
+    (h₁ : LinkV ⟨L, A⟩ (.mk (.var (.global "g" none)) t .lvalue l) b₁ .ptr 8 (.ptr (.addr 0)) (ptrFrags (.addr 0)))
+    (h₂ : LinkV ⟨L, A⟩ (.mk (.var (.global "canong" none)) t .lvalue l) b₂ .ptr 8 (.ptr (.addr 0))
+      (ptrFrags (.addr 0)))
+    (hne : b₁ ≠ b₂) (hs₁ : SlotAt M b₁ 0 8 8) (hs₂ : SlotAt M b₂ 0 8 8)
+    (hg : Good ⟨L, A⟩ M e) (hq : ptrVal ⟨L, A⟩ M e = some (.addr 0))
+    (hb₁ : b₁ < m₀.next) (hb₂ : b₂ < m₀.next) (hK₁ : ¬ K b₁) (hK₂ : ¬ K b₂) (hK : ∀ b, K b → b < m₀.next)
+    (hI : I (.stmt (.expr (asg2 (.global "g" none) (.global "canong" none) e t ty cat l)) k A stk M, log))
+    (h : ∀ M', M' = setMem (setMem M b₂ 0 (ptrFrags (.addr 0))) b₁ 0 (ptrFrags (.addr 0)) →
+      FrB heap L (setMem (setMem m₀ b₂ 0 (ptrFrags (.addr 0))) b₁ 0 (ptrFrags (.addr 0))) A S M' →
+      HeapFrame M M' [b₁, b₂] →
+      (∀ b, K b → b < (setMem (setMem m₀ b₂ 0 (ptrFrags (.addr 0))) b₁ 0 (ptrFrags (.addr 0))).next) →
+      I (.stmt .null k A stk M', log) → Reach (openLTS L E) I W Q (.stmt .null k A stk M', log)) :
+    Reach (openLTS L E) I W Q (.stmt (.expr (asg2 (.global "g" none) (.global "canong" none) e t ty cat l)) k A stk M,
+      log) := by
+  have hj : AmbJoin M (BytesAmb (ptrFrags (.addr 0))) := AmbJoin.none fun _ _ _ ⟨_, _, hm⟩ => by
+    obtain ⟨i, -, e⟩ := List.mem_map.mp hm
+    cases e
+  exact reach_vcg_assignChain (B := [b₁, b₂]) hIK hF
+    (.link h₁ (by simp [hne]) hs₁ (.link h₂ (by simp) hs₂ (.purePtr hg hq)))
+    (by simp [hb₁, hb₂])
+    (fun _ _ => StoreOK.encode_ptr (encode_ptr _) (fun b₀ h => by rcases h with ⟨_, _, e⟩ | ⟨_, _, _, _, e, _⟩ <;> cases e))
+    (by simp [hK₁, hK₂]) hK hI (fun hF' hH hK' hI' => h _ rfl hF' hH hK' hI') hj
+
+/-- **nauty.c:495, `invapplics = invsuccesses = 0;`** (two `unsigned long`
+statics): afterwards `invapplics`'s and `invsuccesses`'s slots both hold
+`0`'s 8 bytes and nothing else is written (the nested `storeMem` is one way
+to write that memory, not a store order). -/
+theorem reach_asgChain495 (hIK : IKeep I K) (hF : FrB heap L m₀ A S M)
+    (h₁ : LinkV ⟨L, A⟩ (.mk (.var (.global "invapplics" none)) t .lvalue l) b₁ (.int 8 false) 8 (.int 0)
+      ((bytesOfInt 8 0).map AByte.int))
+    (h₂ : LinkV ⟨L, A⟩ (.mk (.var (.global "invsuccesses" none)) t .lvalue l) b₂ (.int 8 false) 8 (.int 0)
+      ((bytesOfInt 8 0).map AByte.int))
+    (hne : b₁ ≠ b₂) (hs₁ : SlotAt M b₁ 0 8 8) (hs₂ : SlotAt M b₂ 0 8 8)
+    (hg : Good ⟨L, A⟩ M e) (hv : pureVal ⟨L, A⟩ M e = some 0)
+    (hb₁ : b₁ < m₀.next) (hb₂ : b₂ < m₀.next) (hK₁ : ¬ K b₁) (hK₂ : ¬ K b₂) (hK : ∀ b, K b → b < m₀.next)
+    (hI : I (.stmt (.expr (asg2 (.global "invapplics" none) (.global "invsuccesses" none) e t ty cat l)) k A stk M,
+      log))
+    (h : ∀ M', M' = storeMem (storeMem M b₂ 8 0) b₁ 8 0 →
+      FrB heap L (storeMem (storeMem m₀ b₂ 8 0) b₁ 8 0) A S M' →
+      HeapFrame M M' [b₁, b₂] → (∀ b, K b → b < (storeMem (storeMem m₀ b₂ 8 0) b₁ 8 0).next) →
+      I (.stmt .null k A stk M', log) → Reach (openLTS L E) I W Q (.stmt .null k A stk M', log)) :
+    Reach (openLTS L E) I W Q
+      (.stmt (.expr (asg2 (.global "invapplics" none) (.global "invsuccesses" none) e t ty cat l)) k A stk M,
+        log) :=
+  reach_vcg_assignChain (B := [b₁, b₂]) hIK hF
+    (.link h₁ (by simp [hne]) hs₁ (.link h₂ (by simp) hs₂ (.pureInt hg hv)))
+    (by simp [hb₁, hb₂]) (fun _ _ => StoreOK.encode_int (encode_int 8 false 0))
+    (by simp [hK₁, hK₂]) hK hI (fun hF' hH hK' hI' => h _ rfl hF' hH hK' hI')
 
 end
 
