@@ -33,10 +33,11 @@ not pure.
   the null `q`, the condition is 1, so only `t` is evaluated (C17
   6.5.15p4), `t`'s evaluation itself an `RV`.
 * `ZAR`, `reach_assignR`, `reach_assignRStmt`: `x = rhs` for a non-volatile
-  pointer variable `x` (`AsgVar`) and `rhs` evaluated by an `RV`: the
-  value computation of `rhs` is sequenced before the store (C17 6.5.16p3),
-  so `rhs`'s memory changes come first and the store is made in its final
-  memory.
+  pointer variable `x` (`AsgVar`, an object or a function pointer) and
+  `rhs` evaluated by an `RV`: C17 sequences the store after the value
+  computations of both operands (6.5.16p3), not after `rhs`'s side
+  effects; the rule's `RV` premise is what has `rhs` run to its final
+  memory `mf` first, and the store is made in `mf`.
 * `reach_vcg_asgZeroPtr` (nauty.c:366): `p = lv;` for a pointer slot `p`,
   over the heap-mode frame (`FrB true`, `FrB.bumpAmb`); the slot takes
   `.addr 0`.
@@ -421,24 +422,27 @@ def zarW (w : RExpr → Nat) (rhs : Ast.Expr) : RExpr → Nat
   | _ => 0
 
 /-- **The premises on the left operand**: a non-volatile variable of
-object pointer type, of block `b`, accessed with chunk `.ptr` at
-alignment `al`. -/
-structure AsgVar (X : Ctx) (lhs : Ast.Expr) (b al : Nat) : Prop where
+pointer type, of block `b`, accessed with chunk `c` at alignment `al`,
+`c` one of the two pointer chunks: `.ptr` (an object or `void` pointer)
+or `.fnPtr` (a function pointer). Both store a pointer as its 8
+fragments. -/
+structure AsgVar (X : Ctx) (c : Chunk) (lhs : Ast.Expr) (b al : Nat) : Prop where
   var : ∃ r t l, lhs = .mk (.var r) t .lvalue l ∧ refBlock X r = some b
   ty : ptrTy lhs.ty = true
   vf : volFree X lhs = true
-  acc : accessOf X.L.target (X.L.enums X.act.unit) lhs.ty = some (.ptr, al)
+  chunk : c = .ptr ∨ c = .fnPtr
+  acc : accessOf X.L.target (X.L.enums X.act.unit) lhs.ty = some (c, al)
 
 section
-variable {X : Ctx} {lhs : Ast.Expr} {b al : Nat}
+variable {X : Ctx} {c : Chunk} {lhs : Ast.Expr} {b al : Nat}
 
-theorem AsgVar.pe (h : AsgVar X lhs b al) {k : RExpr} (hk : VarK lhs b k) (m : Mem) : PE X m lhs k := by
+theorem AsgVar.pe (h : AsgVar X c lhs b al) {k : RExpr} (hk : VarK lhs b k) (m : Mem) : PE X m lhs k := by
   obtain ⟨r, t, l, rfl, hr⟩ := h.var
   rcases hk with rfl | rfl
   · exact .src (.inr (.inl ⟨r, t, l, rfl, by simp [hr]⟩))
   · exact .loc hr
 
-theorem AsgVar.varK (h : AsgVar X lhs b al) {m : Mem} {k : RExpr} (hk : PE X m lhs k) : VarK lhs b k := by
+theorem AsgVar.varK (h : AsgVar X c lhs b al) {m : Mem} {k : RExpr} (hk : PE X m lhs k) : VarK lhs b k := by
   obtain ⟨r, t, l, rfl, hr⟩ := h.var
   rcases hk.var_cases with rfl | ⟨b', hb', rfl⟩
   · exact .inl rfl
@@ -452,13 +456,21 @@ theorem VarK.done {k : RExpr} (hk : VarK lhs b k) (hd : k.done.isSome) : k = .lo
 theorem VarK.reads {k : RExpr} (hk : VarK lhs b k) : Reads k.touched := by
   rcases hk with rfl | rfl <;> exact reads_nil
 
-theorem AsgVar.vol (h : AsgVar X lhs b al) : lhs.ty.quals.volatile = false ∧ ∃ q, lhs.ty.ty = .pointer q := by
+theorem AsgVar.vol (h : AsgVar X c lhs b al) : lhs.ty.quals.volatile = false ∧ ∃ q, lhs.ty.ty = .pointer q := by
   obtain ⟨q, hq, hv⟩ := ptrTy_ty h.ty; exact ⟨hv, q, hq⟩
+
+/-- Both pointer chunks are 8 bytes wide. -/
+theorem AsgVar.size (h : AsgVar X c lhs b al) : c.size = 8 := by
+  rcases h.chunk with rfl | rfl <;> rfl
+
+/-- Both pointer chunks encode a pointer as its fragments. -/
+theorem AsgVar.encode (h : AsgVar X c lhs b al) (q : Ptr) : Mem.encode c (.ptr q) = some (ptrFrags q) := by
+  rcases h.chunk with rfl | rfl <;> rfl
 end
 
 section
 variable {L : Linked} {a : Act} {K : BlockId → Prop} {m₀ mf : Mem} {R : RExpr → Mem → Prop} {w : RExpr → Nat}
-  {q : Ptr} {lhs rhs : Ast.Expr} {b al : Nat} {ty : QualType}
+  {q : Ptr} {c : Chunk} {lhs rhs : Ast.Expr} {b al : Nat} {ty : QualType}
 
 theorem getElem_pair_pendR (hR : RV L a K m₀ R w (.ptr q) mf) {kl kr r : RExpr} {m : Mem} {i : Nat} {st : PendStore}
     (hl : VarK lhs b kl) (hr : R kr m) (h : [kl, kr][i]? = some (.pend st r)) : False := by
@@ -468,11 +480,11 @@ theorem getElem_pair_pendR (hR : RV L a K m₀ R w (.ptr q) mf) {kl kr r : RExpr
 
 /-- The steps of the node with its operands evaluated that make a value:
 the store. -/
-theorem AsgVar.red_val (h : AsgVar ⟨L, a⟩ lhs b al) (hR : RV L a K m₀ R w (.ptr q) mf) (hs : SlotAt mf b 0 8 al)
+theorem AsgVar.red_val (h : AsgVar ⟨L, a⟩ c lhs b al) (hR : RV L a K m₀ R w (.ptr q) mf) (hs : SlotAt mf b 0 8 al)
     {kl kr : RExpr} {m : Mem} (hl : VarK lhs b kl) (hr : R kr m) {v' : Val} {fp' : Footprint} {m' : Mem}
     (hred : Red ⟨L, a⟩ (.op (.assign lhs rhs) ty [kl, kr]) m (.val v' fp') m') :
     m = mf ∧ v' = .ptr q ∧ m' = VerifiedCC.Logic.setMem mf b 0 (ptrFrags q) ∧
-      fp'.getLast? = some (asgLTouch mf lhs b 0 .ptr) ∧ Reads fp'.dropLast := by
+      fp'.getLast? = some (asgLTouch mf lhs b 0 c) ∧ Reads fp'.dropLast := by
   obtain ⟨htv, q₀, hq₀⟩ := h.vol
   have hpl := h.pe hl m
   have ha := h.acc
@@ -490,13 +502,13 @@ theorem AsgVar.red_val (h : AsgVar ⟨L, a⟩ lhs b al) (hR : RV L a K m₀ R w 
   cases hkr
   have hkl := hl.done (by simp [RExpr.done])
   cases hkl
-  obtain ⟨rfl, rfl, rfl⟩ := store_slot_inv (c := .ptr) hs (encode_ptr q) hst
+  obtain ⟨rfl, rfl, rfl⟩ := store_slot_inv (h.size ▸ hs) (h.encode q) hst
   refine ⟨rfl, rfl, rfl, ?_, ?_⟩
   · simp [asgLTouch]
   · simpa using reads_append reads_nil hf₂
 
 /-- **The steps of the node**: the store, made or deferred. -/
-theorem AsgVar.red_node (h : AsgVar ⟨L, a⟩ lhs b al) (hR : RV L a K m₀ R w (.ptr q) mf) (hs : SlotAt mf b 0 8 al)
+theorem AsgVar.red_node (h : AsgVar ⟨L, a⟩ c lhs b al) (hR : RV L a K m₀ R w (.ptr q) mf) (hs : SlotAt mf b 0 8 al)
     {kl kr : RExpr} {m : Mem} (hl : VarK lhs b kl) (hr : R kr m) {r' : RExpr} {m' : Mem}
     (hred : Red ⟨L, a⟩ (.op (.assign lhs rhs) ty [kl, kr]) m r' m') :
     m = mf ∧ ((∃ fp, r' = .val (.ptr q) fp ∧ m' = VerifiedCC.Logic.setMem mf b 0 (ptrFrags q)) ∨
@@ -521,9 +533,9 @@ theorem AsgVar.red_node (h : AsgVar ⟨L, a⟩ lhs b al) (hR : RV L a K m₀ R w
       refine ⟨by simp, .inr ⟨fp₀, ?_, ?_⟩⟩
       · have := getBytes_setBytes_at blk 0 (ptrFrags q)
         rw [hlen] at this
-        simp [asgLPend, this, rmwNode, Chunk.size]
+        simp [asgLPend, this, rmwNode, h.size]
       · have := setMem_revert (m := m) hb (bs := ptrFrags q) (off := 0) rfl
-        simpa [hlen, Chunk.size] using this
+        simpa [hlen, h.size] using this
     | pendLift _ hk => exact absurd hk (fun hk => getElem_pair_pendR hR hl hr hk)
   | .src _, hred => cases hred <;> (first | (cases hpl; done) | (simp [compoundLhs, vmStride] at *; done) | skip)
   | .loc _ _, hred => cases hred <;> (first | (cases hpl; done) | (simp [compoundLhs, vmStride] at *; done) | skip)
@@ -535,19 +547,19 @@ end
 
 section
 variable {L : Linked} {a : Act} {K : BlockId → Prop} {m₀ mf : Mem} {R : RExpr → Mem → Prop} {w : RExpr → Nat}
-  {q : Ptr} {lhs rhs : Ast.Expr} {b al : Nat} {ty : QualType}
+  {q : Ptr} {c : Chunk} {lhs rhs : Ast.Expr} {b al : Nat} {ty : QualType}
 
 /-- The node with its operands evaluated has a step, in any memory where
 the variable's bytes are a slot. -/
-theorem AsgVar.red_exists (h : AsgVar ⟨L, a⟩ lhs b al) {f₂ : Footprint} (hf₂ : Reads f₂) {m₁ : Mem}
+theorem AsgVar.red_exists (h : AsgVar ⟨L, a⟩ c lhs b al) {f₂ : Footprint} (hf₂ : Reads f₂) {m₁ : Mem}
     (hs : SlotAt m₁ b 0 8 al) :
     ∃ r' m', Red ⟨L, a⟩ (.op (.assign lhs rhs) ty [.loc (.blk b 0 .whole) [], .val (.ptr q) f₂]) m₁ r' m' := by
   obtain ⟨htv, -⟩ := h.vol
   exact ⟨_, _, .assign htv h.acc (noConflict_reads (by simp [reads_nil, hf₂]))
-    (store_slot (c := .ptr) hs (encode_ptr q)) (not_writeClash_reads (reads_append reads_nil hf₂) _)⟩
+    (store_slot (h.size ▸ hs) (h.encode q)) (not_writeClash_reads (reads_append reads_nil hf₂) _)⟩
 
 /-- **The node is not undefined.** -/
-theorem AsgVar.not_redUB (h : AsgVar ⟨L, a⟩ lhs b al) (hR : RV L a K m₀ R w (.ptr q) mf) (hs : SlotAt mf b 0 8 al)
+theorem AsgVar.not_redUB (h : AsgVar ⟨L, a⟩ c lhs b al) (hR : RV L a K m₀ R w (.ptr q) mf) (hs : SlotAt mf b 0 8 al)
     {kl kr : RExpr} {m : Mem} (hl : VarK lhs b kl) (hr : R kr m) :
     ¬ RedUB ⟨L, a⟩ (.op (.assign lhs rhs) ty [kl, kr]) m := by
   obtain ⟨htv, q₀, hq₀⟩ := h.vol
@@ -584,7 +596,7 @@ theorem AsgVar.not_redUB (h : AsgVar ⟨L, a⟩ lhs b al) (hR : RV L a K m₀ R 
   | earlyVolObj hl' => simp [compoundLhs] at hl'
   | volVa hva => simp [vaAccessed] at hva
 
-theorem AsgVar.inert_node (h : AsgVar ⟨L, a⟩ lhs b al) (hR : RV L a K m₀ R w (.ptr q) mf) (hs : SlotAt mf b 0 8 al)
+theorem AsgVar.inert_node (h : AsgVar ⟨L, a⟩ c lhs b al) (hR : RV L a K m₀ R w (.ptr q) mf) (hs : SlotAt mf b 0 8 al)
     {kl kr : RExpr} {m : Mem} (hl : VarK lhs b kl) (hr : R kr m) :
     Inert L a m (.op (.assign lhs rhs) ty [kl, kr]) := by
   obtain ⟨htv, q₀, hq₀⟩ := h.vol
@@ -662,7 +674,7 @@ theorem not_exprConflict_nodeR (hR : RV L a K m₀ R w (.ptr q) mf) {kl kr : REx
 
 /-- **The steps of the evaluation of the assignment**: silent, each to a
 form of `ZAR` with less work. -/
-theorem step_AR {E : EnvSpec} {log : List Event} (h : AsgVar ⟨L, a⟩ lhs b al) (hR : RV L a K m₀ R w (.ptr q) mf)
+theorem step_AR {E : EnvSpec} {log : List Event} (h : AsgVar ⟨L, a⟩ c lhs b al) (hR : RV L a K m₀ R w (.ptr q) mf)
     (h₀ : R (.src rhs) m₀) (hs : SlotAt mf b 0 8 al) {cat : ValueCat} {loc : SrcPos} {r : RExpr} {m' : Mem}
     (har : ZAR lhs rhs ty cat loc R m₀ mf b q r m') (hd : r.done = none) {ec : ExprCont} {k : Cont}
     {stk : List Frame} (hc : NotAsm ec) {l : Option Event} {st : State} (hst : Step L E log (.expr r ec k a stk m') l st) :
@@ -733,7 +745,7 @@ theorem step_AR {E : EnvSpec} {log : List Event} (h : AsgVar ⟨L, a⟩ lhs b al
     | pend hp' => obtain ⟨rfl, -⟩ := plug_val hp'; cases hred
   | done => simp [RExpr.done] at hd
 
-theorem step_AR_exists {E : EnvSpec} {log : List Event} (h : AsgVar ⟨L, a⟩ lhs b al) (hR : RV L a K m₀ R w (.ptr q) mf)
+theorem step_AR_exists {E : EnvSpec} {log : List Event} (h : AsgVar ⟨L, a⟩ c lhs b al) (hR : RV L a K m₀ R w (.ptr q) mf)
     (hs : SlotAt mf b 0 8 al) {cat : ValueCat} {loc : SrcPos} {r : RExpr} {m' : Mem}
     (har : ZAR lhs rhs ty cat loc R m₀ mf b q r m') (hd : r.done = none) {ec : ExprCont} {k : Cont}
     {stk : List Frame} : ∃ st, Step L E log (.expr r ec k a stk m') none st := by
@@ -766,12 +778,12 @@ end
 
 section
 variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {log : List Event}
-  {a : Act} {m₀ mf : Mem} {R : RExpr → Mem → Prop} {w : RExpr → Nat} {q : Ptr} {lhs rhs : Ast.Expr} {b al : Nat}
-  {ty : QualType} {cat : ValueCat} {loc : SrcPos}
+  {a : Act} {m₀ mf : Mem} {R : RExpr → Mem → Prop} {w : RExpr → Nat} {q : Ptr} {c : Chunk} {lhs rhs : Ast.Expr}
+  {b al : Nat} {ty : QualType} {cat : ValueCat} {loc : SrcPos}
 
 /-- **`lhs = rhs`, `rhs` evaluating by `R` to `q`**, runs silently to `q`,
 in `mf` with `q`'s fragments written into `lhs`'s block. -/
-theorem reach_assignR (hIK : IKeep I K) (h : AsgVar ⟨L, a⟩ lhs b al) (hR : RV L a K m₀ R w (.ptr q) mf)
+theorem reach_assignR (hIK : IKeep I K) (h : AsgVar ⟨L, a⟩ c lhs b al) (hR : RV L a K m₀ R w (.ptr q) mf)
     (h₀ : R (.src rhs) m₀) (hs : SlotAt mf b 0 8 al) (hKb : ¬ K b) {ec : ExprCont} {k : Cont} {stk : List Frame}
     (hc : NotAsm ec) (hI : I (.expr (.src (.mk (.assign lhs rhs) ty cat loc)) ec k a stk m₀, log))
     (hk : ∀ fp, I (.expr (.val (.ptr q) fp) ec k a stk (VerifiedCC.Logic.setMem mf b 0 (ptrFrags q)), log) →
@@ -795,7 +807,7 @@ theorem reach_assignR (hIK : IKeep I K) (h : AsgVar ⟨L, a⟩ lhs b al) (hR : R
     | _ => simp [RExpr.done] at hd
 
 /-- **The statement `lhs = rhs;`** (`reach_assignR`). -/
-theorem reach_assignRStmt (hIK : IKeep I K) (h : AsgVar ⟨L, a⟩ lhs b al) (hR : RV L a K m₀ R w (.ptr q) mf)
+theorem reach_assignRStmt (hIK : IKeep I K) (h : AsgVar ⟨L, a⟩ c lhs b al) (hR : RV L a K m₀ R w (.ptr q) mf)
     (h₀ : R (.src rhs) m₀) (hs : SlotAt mf b 0 8 al) (hKb : ¬ K b) {k : Cont} {stk : List Frame}
     (hI : I (.stmt (.expr (.mk (.assign lhs rhs) ty cat loc)) k a stk m₀, log))
     (hk : I (.stmt .null k a stk (VerifiedCC.Logic.setMem mf b 0 (ptrFrags q)), log) →
@@ -1178,8 +1190,8 @@ theorem reach_vcg_asgZeroPtr (hIK : IKeep I K) (hF : FrB true L m₀ A S M) {x :
   have hok := hF.base.slots s (by simpa [flat] using hs)
   have hsl : SlotAt M s.b 0 8 8 := by
     have := hok.val; rw [hlay] at this; exact this.slotAt
-  have hav : AsgVar ⟨L, A⟩ (.mk (.var (.local s.x)) t .lvalue l) s.b 8 :=
-    ⟨⟨.local s.x, t, l, rfl, hok.loc⟩, hlo.1, volFree_local hok.vol, hlo.2⟩
+  have hav : AsgVar ⟨L, A⟩ .ptr (.mk (.var (.local s.x)) t .lvalue l) s.b 8 :=
+    ⟨⟨.local s.x, t, l, rfl, hok.loc⟩, hlo.1, volFree_local hok.vol, .inl rfl, hlo.2⟩
   exact reach_assignRStmt hIK hav (hz.rv (K := K) (cst := cst) (fe := fe) (rp := rp) (zty := zty) (zcat := zcat)
     (zloc := zloc)) .src hsl (hF.notK hK hl) hI (h _ (hF.bumpAmb.storePtr hl hlay (.addr 0) AmbJoin.addrFrags))
 
@@ -1290,7 +1302,8 @@ theorem reach_vcg_asgCondZeroPtr (hIK : IKeep I K) (hF : FrB true L m₀ A S M) 
   obtain ⟨⟨R, w, hT, hT₀⟩, hfr, hmeta, hsh, hamb⟩ := hArm
   have hR := hz.rvCond (cst := cst) (fe := fe) (rp := rp) (zty := zty) (zcat := zcat) (zloc := zloc) (fe₂ := fe₂)
     (cty := ccty) (ccat := ccat) (cloc := cloc) (e := e) (cat := pcat) (loc := ploc) hnb hcty hT hT₀
-  have hav : AsgVar ⟨L, A⟩ (.mk (.var gr) gt .lvalue gl) ob gal := ⟨⟨gr, gt, gl, rfl, hgr⟩, hgty, hgvf, hgacc⟩
+  have hav : AsgVar ⟨L, A⟩ .ptr (.mk (.var gr) gt .lvalue gl) ob gal :=
+    ⟨⟨gr, gt, gl, rfl, hgr⟩, hgty, hgvf, .inl rfl, hgacc⟩
   have hs : SlotAt mf ob 0 8 gal := (show SlotAt (M.bumpAmb.observe (.addr 0) (.addr 0) true) ob 0 8 gal from hsl).of_sameMeta (hmeta ob)
   obtain ⟨cs, hF₁⟩ := hF.bumpAmb.observed (Observed.observe_obsCon (p := .addr 0) (q := .addr 0)
     (by simpa using ObsCon.addr (m := M.bumpAmb) (x := 0) (y := 0)))
