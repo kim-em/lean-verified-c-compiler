@@ -19,7 +19,8 @@ related (`RRel`) to partly evaluated trees of the view, as for
 
 The operands of `O ± I` are unsequenced, as are `*(O ± I)` and `R`. `I`'s
 node loads through the real location (recording the choice of a still
-uncommitted class, its `MStep` component) and stores `I`'s result, at
+uncommitted class, its `MStep` component) and stores the updated
+integer (`I`'s value is the old one for a postfix `I`, C17 6.5.2.4p2), at
 once or deferred (`Red.defer`, only once the location is settled); the
 pending store lifts past the pointer step, the dereference and the
 assignment (`Red.pendLift`). So `O` and `R` may step before `I`'s store,
@@ -29,8 +30,11 @@ before and after it (`IAH.OK.agO`, `agR`), their reads avoiding `bI` in
 the view (`avO`, `avR`). The assignment's node stores `R`'s value into
 offset `off` of `b ≠ bI`, at once or deferred; two pending stores fire
 in either order, into distinct blocks, so the writes commute. A class
-is committed by the pointer step that moves it (`Mem.commitAdd`) or, at
-offset `0`, by the load or the store itself.
+with no choice yet is committed by the pointer step that moves its
+pointer (`Mem.commitAdd`) or, at zero displacement, by a load or store
+through a location still carrying the unchosen ambiguity; a class
+chosen earlier (through this or another pointer of the class) leaves the
+location settled.
 
 * `IAH`: the syntax and numbers. `IAH.OK`: the premises at the entry
   memory `M`.
@@ -508,8 +512,8 @@ theorem IAH.OK.red_ptrAddH (hS : S.OK L a M E) {d : Bool} (hI : HInv (S.bse L.ta
     | 1, hk => simp at hk
   all_goals simp_all [storeLhs, compoundLhs, vmStride]
 
-/-- **The pointer addition is inert** when `I`'s operand, once a value, is
-`I`'s value. -/
+/-- **The pointer addition is inert** when its evaluated `I` operand, once
+a value, is `I`'s value. -/
 theorem IAH.OK.inert_ptrAddH (hS : S.OK L a M E) {d : Bool} (hI : HInv (S.bse L.target M d) E m)
     {kO kOv kI : RExpr} (hrO : RRel E kO kOv) (hO : PE ⟨L, a⟩ (hview (S.bse L.target M d) E) S.O kOv)
     (htO : TAvoid S.bI kOv) (hkI : kI.done.isSome → ∃ fp, kI = .val (.int (S.vI L.target)) fp ∧ WAt S.bI fp) :
@@ -792,9 +796,10 @@ inductive DFH : Bool → RExpr → Prop
   | vd {k} : LVH L a M E S true k → DFH true k
   | vp {k} : LVH L a M E S false k → DFH false (.pend (S.iP L.target) k)
 
-/-- **The forms of `*(O ± I) = R`**, in real memories of the run: before
-`I`'s store the memory has `HInv` relative to `M`, after it relative to
-`I`'s store applied to `M`; after both stores relative to both. -/
+/-- **The forms of `*(O ± I) = R`**, in real memories of the run, each
+with `HInv` relative to `M` with whichever stores have fired applied:
+none (`src`, `node` with `d = false`, `vp`, `pIA`), `I`'s (`node` with
+`d = true`, `pA`), the assignment's (`pI`), or both (`done`). -/
 inductive AFH : RExpr → Mem → Prop
   | src : AFH (.src S.A) M
   | node {d kL kR kRv m} : HInv (S.bse L.target M d) E m → DFH L a M E S d kL → RRel E kR kRv →
@@ -1640,8 +1645,8 @@ theorem reach_asgIncH (hIK : IKeep I K) (hS : S.OK L a M E) {ec : ExprCont} {k :
     | _ => simp [RExpr.done] at hd
 
 /-- **The statement `*(O ± I) = R;`** (naugraph.c:316,
-`workperm[bucket[count[i]]++] = lab[i];`): both stores made, into a
-memory with `HInv` relative to `M`. -/
+`workperm[bucket[count[i]]++] = lab[i];`): the exit memory is both
+stores applied to a memory `m` with `HInv` relative to `M`. -/
 theorem reach_asgIncHStmt (hIK : IKeep I K) (hS : S.OK L a M E) {k : Cont} {stk : List Frame}
     (hKI : ¬ K S.bI) (hKb : ¬ K S.b) (hI : I (.stmt (.expr S.A) k a stk M, log))
     (h : ∀ m, HInv M E m → I (.stmt .null k a stk (S.mIA L.target m), log) →

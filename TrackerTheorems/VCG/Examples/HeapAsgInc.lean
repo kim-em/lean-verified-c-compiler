@@ -5,36 +5,38 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import TrackerTheorems.VCG.HeapAsgInc
 import TrackerTheorems.VCG.Examples.IncLv
 import TrackerTheorems.VCG.Examples.HeapAmb
-import TrackerTheorems.VCG.Examples.HeapDest
 import TrackerTheorems.VCG.FreeFrame
+import TrackerTheorems.VCG.AmbStatics
 
 /-!
 # naugraph.c:316, `workperm[bucket[count[i]]++] = lab[i];`
 
 For `VCG/HeapAsgInc.lean`, at the statement of `refine` as the frontend
-gives it (`stmt316_eq`, the source positions left free). `workperm` and
-`bucket` are statics (`DYNALLSTAT`), `count` and `lab` pointer locals
-(`refine`'s parameters) and `i` an `int` local. Each of the four pointer
-cells holds an ambiguous `.amb b₁ b₂ j .whole` (`b₁ ≠ b₂`, no choice made
-for its class), as `DYNALLOC1`'s `malloc` result may be, pointing at the
-start of `b₂`: four heap pointer cells (`HCells`, `PtrTo`'s ambiguous
-case), each read at its literal in the view (`ptrCellAt_hview_lit`).
-`count`, `bucket` and `lab` point at arrays of `int`s (`IntsAt`); `i`
-holds `iv`, `count[i]` is `c`, `bucket[c]` is `x`. The run commits
-`bucket`'s and `count`'s classes at the pointer steps when the index is
-not `0` and at the load or store otherwise, `workperm`'s at `+ x` or at
-the assignment's store; the rule covers every order (its module
+gives it (`stmt316_eq`, the source positions left free), in a memory
+stated by premises (`N316.OK`), not derived from a run of nauty.
+`workperm` and `bucket` are statics (`DYNALLSTAT`), `count` and `lab`
+pointer locals (`refine`'s parameters) and `i` an `int` local. Each of
+the four pointer cells holds a pointer to its array's start (`PtrTo`): a
+literal, an ambiguous `malloc` result whose class an earlier statement
+committed to its upper block (on nauty's path the counting loops of
+`refine` have already used `count` and `bucket` at positive indices), or
+one whose class has no choice yet. These are four heap pointer cells
+(`HCells`), each read at its literal in the view
+(`ptrCellAt_hview_lit`). Only the elements the statement reads are asked
+for (`count[i] = c`, `bucket[c] = x`, `lab[i] = v`, `i` holding `iv`):
+the arrays may be uninitialized elsewhere (C17 7.22.3.4p2). A class
+still unchosen is committed by the pointer step that moves its pointer,
+or at zero displacement by a load or store through a location still
+carrying the ambiguity; the rule covers every order (its module
 documentation), the fixture only states the premises.
 
-`N316.OK` lists the premises on the memory; `N316.OK.iah` discharges
-the rule's `IAH.OK` from them. The globals' blocks are not `bucket`'s
-array: their cells hold pointer bytes at offset 0 where the array holds
-an `int` (`ne_of_ptr_int`); the locals' slots are not a destination
-block (`FrB.dest_ne_slot`). One premise is about distinct objects:
-`lab`'s array is not `bucket`'s (`N316.OK.LB`). `reach316` runs the
+`N316.OK.iah` discharges the rule's `IAH.OK` from `N316.OK`. The
+locals' slots are not a destination block (`FrB.dest_ne_slot`); three
+premises are distinct objects: the statics' blocks and `lab`'s array are
+not `bucket`'s array (`N316.OK.gWB`, `gBB`, `LB`). `reach316` runs the
 statement into both destinations, each a `HeapDest`; the continuation
-reads `bucket[c]` as `x + 1` and `workperm[x]` as `lab[i]`. The examples
-take each destination from either branch of `HeapDest`, and one has both
+reads `bucket[c]` as `x + 1` and `workperm[x]` as `v`. The examples take
+each destination from either branch of `HeapDest`, and one has both
 indices `0`.
 -/
 
@@ -140,50 +142,40 @@ theorem stmt316_eq : ∃ p : Pos316, exprAt TrackerTheorems.NautyCanonIO.naugrap
 
 /-! ### The setting -/
 
-/-- The blocks and values of the setting (module documentation):
-`gW`, `gB` the statics' blocks, `sc`, `sl`, `si` the locals' slots, the
-cells' ambiguities `.amb b₁ b₂ j`, `i`'s value `iv`, `count[i] = c`,
-`bucket[c] = x`, and the three arrays' lengths and elements. -/
+/-- The blocks and values of the setting (module documentation): `gW`,
+`gB` the statics' blocks, `sc`, `sl`, `si` the locals' slots, the four
+cells' pointers `qW`, `qB`, `qC`, `qL` to the starts of `bW`, `bB`, `bC`,
+`bL`, `i`'s value `iv`, `count[i] = c`, `bucket[c] = x`, `lab[i] = v`. -/
 structure N316 where
   gW : BlockId
   gB : BlockId
   sc : Slot
   sl : Slot
   si : Slot
-  bW₁ : BlockId
-  bW₂ : BlockId
-  bB₁ : BlockId
-  bB₂ : BlockId
-  bC₁ : BlockId
-  bC₂ : BlockId
-  bL₁ : BlockId
-  bL₂ : BlockId
-  jW : Nat
-  jB : Nat
-  jC : Nat
-  jL : Nat
+  qW : Ptr
+  qB : Ptr
+  qC : Ptr
+  qL : Ptr
+  bW : BlockId
+  bB : BlockId
+  bC : BlockId
+  bL : BlockId
   iv : Nat
   c : Nat
   x : Nat
-  lenC : Nat
-  lenB : Nat
-  lenL : Nat
-  fC : Nat → Int
-  fB : Nat → Int
-  fL : Nat → Int
+  v : Int
 
 namespace N316
 variable (N : N316)
 
 /-- The four pointer cells. -/
 abbrev cells : List HCell :=
-  [⟨N.gW, 0, .amb N.bW₁ N.bW₂ N.jW .whole, N.bW₂, 0⟩, ⟨N.gB, 0, .amb N.bB₁ N.bB₂ N.jB .whole, N.bB₂, 0⟩,
-    ⟨N.sc.b, 0, .amb N.bC₁ N.bC₂ N.jC .whole, N.bC₂, 0⟩, ⟨N.sl.b, 0, .amb N.bL₁ N.bL₂ N.jL .whole, N.bL₂, 0⟩]
+  [⟨N.gW, 0, N.qW, N.bW, 0⟩, ⟨N.gB, 0, N.qB, N.bB, 0⟩, ⟨N.sc.b, 0, N.qC, N.bC, 0⟩, ⟨N.sl.b, 0, N.qL, N.bL, 0⟩]
 
-/-- The memory after both stores: `bucket[c]` holds `x + 1`, `workperm[x]` holds `lab[i]`. -/
+/-- The memory after both stores: `bucket[c]` holds `x + 1`, `workperm[x]` holds `v`. -/
 abbrev mem (m : Mem) : Mem :=
-  VerifiedCC.Logic.setMem (VerifiedCC.Logic.setMem m N.bB₂ (4 * N.c) (HeapAmbEx.ib ((N.x : Int) + 1))) N.bW₂
-    (4 * N.x) (HeapAmbEx.ib (N.fL N.iv))
+  VerifiedCC.Logic.setMem (VerifiedCC.Logic.setMem m N.bB (4 * N.c) (HeapAmbEx.ib ((N.x : Int) + 1))) N.bW
+    (4 * N.x) (HeapAmbEx.ib N.v)
 
 /-- The rule's instance. -/
 abbrev S (p : Pos316) : IAH where
@@ -209,7 +201,7 @@ abbrev S (p : Pos316) : IAH where
   ty := tI
   cat := .rvalue
   loc := p.asg
-  bI := N.bB₂
+  bI := N.bB
   offI := 4 * N.c
   nI := 4
   sI := true
@@ -217,18 +209,21 @@ abbrev S (p : Pos316) : IAH where
   x := N.x
   r := N.x + 1
   kl := .int
-  pO := .blk N.bW₂ 0 .whole
-  b := N.bW₂
+  pO := .blk N.bW 0 .whole
+  b := N.bW
   off := 4 * N.x
   n := 4
   sg := true
   al := 4
-  v := N.fL N.iv
+  v := N.v
 
 end N316
 
 /-- **The premises of naugraph.c:316** on the memory `M` and the scopes
-`S` (module documentation). -/
+`S` (module documentation). Each cell's pointer is any pointer to its
+block's start (`PtrTo`): a literal, an ambiguity committed to its upper
+block by an earlier statement, or one whose class has no choice yet.
+Only the elements the statement reads are asked for. -/
 structure N316.OK (L : Linked) (A : Act) (S : List Scope) (M : Mem) (N : N316) : Prop where
   hT : L.target = .x86_64_linux
   rW : L.resolve A.unit "workperm" = some N.gW
@@ -240,62 +235,78 @@ structure N316.OK (L : Linked) (A : Act) (S : List Scope) (M : Mem) (N : N316) :
   li : look S "i" = some N.si
   ilay : N.si.lay = .int 4 true 4
   ival : N.si.v = .int N.iv
-  pW : ptrCellAt M N.gW 0 8 = some (.amb N.bW₁ N.bW₂ N.jW .whole)
-  pB : ptrCellAt M N.gB 0 8 = some (.amb N.bB₁ N.bB₂ N.jB .whole)
-  pC : ptrCellAt M N.sc.b 0 8 = some (.amb N.bC₁ N.bC₂ N.jC .whole)
-  pL : ptrCellAt M N.sl.b 0 8 = some (.amb N.bL₁ N.bL₂ N.jL .whole)
-  nW : N.bW₁ ≠ N.bW₂
-  nB : N.bB₁ ≠ N.bB₂
-  nC : N.bC₁ ≠ N.bC₂
-  nL : N.bL₁ ≠ N.bL₂
-  hW : M.choiceOf N.jW = none
-  hB : M.choiceOf N.jB = none
-  hC : M.choiceOf N.jC = none
-  hL : M.choiceOf N.jL = none
-  aC : IntsAt M N.bC₂ 0 4 true N.lenC N.fC
-  aB : IntsAt M N.bB₂ 0 4 true N.lenB N.fB
-  aL : IntsAt M N.bL₂ 0 4 true N.lenL N.fL
-  iC : N.iv < N.lenC
-  iL : N.iv < N.lenL
-  ec : N.fC N.iv = N.c
-  cB : N.c < N.lenB
-  ex : N.fB N.c = N.x
+  pW : ptrCellAt M N.gW 0 8 = some N.qW
+  pB : ptrCellAt M N.gB 0 8 = some N.qB
+  pC : ptrCellAt M N.sc.b 0 8 = some N.qC
+  pL : ptrCellAt M N.sl.b 0 8 = some N.qL
+  tW : PtrTo M N.qW N.bW 0
+  tB : PtrTo M N.qB N.bB 0
+  tC : PtrTo M N.qC N.bC 0
+  tL : PtrTo M N.qL N.bL 0
+  /-- `count[i]`, read. -/
+  rC : ReadAt M N.bC (4 * N.iv) 4 4
+  vC : cellValAt M N.bC (4 * N.iv) 4 true 4 = some N.c
+  /-- `bucket[c]`, read and written. -/
+  sB : SlotAt M N.bB (4 * N.c) 4 4
+  vB : cellValAt M N.bB (4 * N.c) 4 true 4 = some N.x
+  /-- `lab[i]`, read. -/
+  rL : ReadAt M N.bL (4 * N.iv) 4 4
+  vL : cellValAt M N.bL (4 * N.iv) 4 true 4 = some N.v
+  /-- `workperm[x]`, written. -/
+  sW : SlotAt M N.bW (4 * N.x) 4 4
   /-- `x + 1` is an `int`: the `++` does not overflow. -/
   xr : N.x + 1 < 2 ^ 31
-  sB : SlotAt M N.bB₂ (4 * N.c) 4 4
-  sW : SlotAt M N.bW₂ (4 * N.x) 4 4
   /-- The two destinations: `workperm`'s and `bucket`'s arrays, two `DYNALLOC1` objects. -/
-  WB : N.bW₂ ≠ N.bB₂
+  WB : N.bW ≠ N.bB
   /-- **`lab`'s array is not `bucket`'s**: `lab` is the caller's array
   (`refine`'s parameter, the partition's labelling), `bucket` the static
   `DYNALLOC1`'d work array, two distinct objects in nauty. C17 6.5p2
-  needs it here: `lab[i]`'s reads are unsequenced with the store of
-  `bucket[count[i]]++`. -/
-  LB : N.bL₂ ≠ N.bB₂
+  asks only that `lab[i]`'s read and the store of `bucket[count[i]]++`
+  be of distinct scalar objects (they are unsequenced); the rule's
+  `LoadsAvoid` asks the sufficient block inequality. -/
+  LB : N.bL ≠ N.bB
+  /-- **The statics are not `bucket`'s array**: `workperm` and `bucket`
+  are objects of static storage duration (C17 6.2.4p3), the array an
+  allocated one (7.22.3p1), distinct objects. -/
+  gWB : N.gW ≠ N.bB
+  gBB : N.gB ≠ N.bB
 
 /-! ### The premises of the rule -/
 
-/-- A block whose offset 0 holds a pointer's bytes holds no `int` there. -/
-theorem ne_of_ptr_int {m : Mem} {g b : BlockId} {q : Ptr} {s : Bool} {v : Int} (hp : ptrCellAt m g 0 8 = some q)
-    (hv : cellValAt m b 0 4 s 4 = some v) : g ≠ b := by
-  rintro rfl
-  obtain ⟨blk, ints, hb, -, hi, -⟩ := cellValAt_some hv
-  have h0 := cell_byte hp hb (k := 0) (by decide)
-  simp [Mem.getBytes, List.range_succ, h0, intsOf] at hi
+/-- **A pointer to the start of a non-empty block points to no other.** -/
+theorem ptrTo0_unique {m : Mem} {q : Ptr} {b b' : BlockId} (h : PtrTo m q b 0) (h' : PtrTo m q b' 0)
+    (hz : 0 < m.blockSize b) (hz' : 0 < m.blockSize b') : b = b' := by
+  cases q with
+  | amb b₁ b₂ j s => exact (PtrTo.amb_upper h hz).1.symm.trans (PtrTo.amb_upper h' hz').1
+  | blk c o s =>
+    rcases h with h | ⟨-, _, _, -, e, -⟩
+    · rcases h' with h' | ⟨-, _, _, -, e', -⟩
+      · simp only [Mem.norm] at h h'; rw [h] at h'; exact (Ptr.blk.inj h').1
+      · cases e'
+    · cases e
+  | addr a =>
+    rcases h with h | ⟨-, _, _, -, e, -⟩
+    · simp [Mem.norm] at h
+    · cases e
 
-/-- **Cells at offset 0 holding ambiguities into their blocks' starts are disjoint.** -/
-theorem hdisj_amb {M : Mem} {E : List HCell} (hE : ∀ c ∈ E, ptrCellAt M c.sb c.so 8 = some c.q)
-    (hs : ∀ c ∈ E, c.so = 0 ∧ c.off = 0 ∧ ∃ b₁ j, c.q = .amb b₁ c.b j .whole) : HDisj E := by
+/-- **Heap pointer cells at offset 0 into their blocks' starts are
+disjoint**: cells at one place hold one pointer, hence one block, so
+agree on the slot start and the literal written there. -/
+theorem hdisj_start {M : Mem} {E : List HCell} (hE : HCells M E) (hs : ∀ c ∈ E, c.so = 0 ∧ c.off = 0) :
+    HDisj E := by
   intro c hc d hd hsb _ _
-  obtain ⟨hc0, hco, b₁, j, hcq⟩ := hs c hc
-  obtain ⟨hd0, hdo, b₁', j', hdq⟩ := hs d hd
-  have h1 := hE c hc
-  have h2 := hE d hd
+  obtain ⟨hc0, hco⟩ := hs c hc
+  obtain ⟨hd0, hdo⟩ := hs d hd
+  obtain ⟨h1, ht1, -, hz1⟩ := hE c hc
+  obtain ⟨h2, ht2, -, hz2⟩ := hE d hd
   rw [hc0, hsb] at h1
-  rw [hd0, h1, hcq, hdq] at h2
-  simp only [Option.some.injEq, Ptr.amb.injEq] at h2
+  rw [hd0, h1, Option.some.injEq] at h2
+  rw [h2] at ht1
+  rw [hco] at ht1 hz1
+  rw [hdo] at ht2 hz2
+  have e := ptrTo0_unique ht1 ht2 hz1 hz2
   refine ⟨by omega, ?_⟩
-  simp [HCell.lit, hco, hdo, h2.2.1]
+  simp [HCell.lit, hco, hdo, e]
 
 section
 variable {L : Linked} {heap : Bool} {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem} {N : N316}
@@ -307,32 +318,28 @@ theorem N316.OK.lay_tI (hN : N.OK L A S M) : LayOK L A tI (.int 4 true 4) := ⟨
 theorem N316.OK.acc_tPI (hN : N.OK L A S M) : accessOf L.target (L.enums A.unit) tPI = some (.ptr, 8) := by
   rw [hN.hT]; rfl
 
+/-- A readable element's block is live and non-empty. -/
+theorem readAt_live {m : Mem} {b : BlockId} {off n al : Nat} (h : ReadAt m b off n al) :
+    m.aliveB b = true ∧ 0 < m.blockSize b := by
+  obtain ⟨blk, hb, hok⟩ := h
+  simp only [Mem.aliveB, Mem.blockSize, hb]; exact ⟨hok.2.1, by have := hok.2.2.2.1; have := hok.1; omega⟩
+
 theorem N316.OK.cells (hN : N.OK L A S M) : HCells M N.cells := by
-  have hlive {b len g} (hA : IntsAt M b 0 4 true len g) (hl : 0 < len) :
-      M.aliveB b = true ∧ 0 < M.blockSize b := by
-    obtain ⟨blk, hb, ha, -, hs⟩ := hA.blk
-    simp only [Mem.aliveB, Mem.blockSize, hb]; exact ⟨ha, by omega⟩
-  obtain ⟨blkW, hbW, hokW, -⟩ := hN.sW
-  have hW : M.aliveB N.bW₂ = true ∧ 0 < M.blockSize N.bW₂ := by
-    simp only [Mem.aliveB, Mem.blockSize, hbW]; exact ⟨hokW.2.1, by have := hokW.2.2.2.1; omega⟩
-  have hB := hlive hN.aB (by have := hN.cB; omega)
-  have hC := hlive hN.aC (by have := hN.iC; omega)
-  have hL := hlive hN.aL (by have := hN.iL; omega)
   intro c hc
   simp only [N316.cells, List.mem_cons, List.not_mem_nil, or_false] at hc
   rcases hc with rfl | rfl | rfl | rfl
-  · exact ⟨hN.pW, .inr ⟨rfl, _, _, hN.nW, rfl, hN.hW⟩, hW⟩
-  · exact ⟨hN.pB, .inr ⟨rfl, _, _, hN.nB, rfl, hN.hB⟩, hB⟩
-  · exact ⟨hN.pC, .inr ⟨rfl, _, _, hN.nC, rfl, hN.hC⟩, hC⟩
-  · exact ⟨hN.pL, .inr ⟨rfl, _, _, hN.nL, rfl, hN.hL⟩, hL⟩
+  · exact ⟨hN.pW, hN.tW, readAt_live hN.sW.readAt⟩
+  · exact ⟨hN.pB, hN.tB, readAt_live hN.sB.readAt⟩
+  · exact ⟨hN.pC, hN.tC, readAt_live hN.rC⟩
+  · exact ⟨hN.pL, hN.tL, readAt_live hN.rL⟩
 
 theorem N316.OK.cellsE (hN : N.OK L A S M) : ∀ c ∈ N.cells, ptrCellAt M c.sb c.so 8 = some c.q :=
   fun c hc => (hN.cells c hc).1
 
 theorem N316.OK.disj (hN : N.OK L A S M) : HDisj N.cells := by
-  refine hdisj_amb hN.cellsE fun c hc => ?_
+  refine hdisj_start hN.cells fun c hc => ?_
   simp only [N316.cells, List.mem_cons, List.not_mem_nil, or_false] at hc
-  rcases hc with rfl | rfl | rfl | rfl <;> exact ⟨rfl, rfl, _, _, rfl⟩
+  rcases hc with rfl | rfl | rfl | rfl <;> exact ⟨rfl, rfl⟩
 
 /-- The view's blocks: the memory's, the cells' slots written. -/
 theorem hview_blk {m : Mem} {E : List HCell} {b : BlockId} {blk : Block} (hb : m.blocks b = some blk) :
@@ -344,14 +351,20 @@ theorem hview_setMem_ne {m : Mem} {E : List HCell} {b b' : BlockId} {off : Nat} 
     (hview (VerifiedCC.Logic.setMem m b off bs) E).blocks b' = (hview m E).blocks b' := by
   rw [hview_blocks, hview_blocks, setMem_blocks_ne h]
 
-/-- `p[k]`'s location in the view, `p` at the start of an array of `int`s with `k` in it. -/
-theorem loc_elem {X : Ctx} {V : Mem} {p i : Ast.Expr} {l₁ : SrcPos} {b : BlockId} {len k : Nat} {f : Nat → Int}
+/-- A readable element is readable in the view. -/
+theorem readAt_hview {m : Mem} {E : List HCell} {b : BlockId} {off n al : Nat} (h : ReadAt m b off n al) :
+    ReadAt (hview m E) b off n al := by
+  obtain ⟨blk, hb, hok⟩ := h
+  exact ⟨_, hview_blk hb, readOK_wblk.mpr hok⟩
+
+/-- `p[k]`'s location, `p` at the start of a block where element `k` is readable. -/
+theorem loc_elem {X : Ctx} {V : Mem} {p i : Ast.Expr} {l₁ : SrcPos} {b : BlockId} {k : Nat}
     (hp : VerifiedCC.Logic.ptrVal X V p = some (.blk b 0 .whole)) (hi : pureVal X V i = some (k : Int))
-    (hA : IntsAt V b 0 4 true len f) (hk : k < len) :
+    (hA : ReadAt V b (4 * k) 4 4) :
     VerifiedCC.Logic.ptrVal X V (.mk (.ptrAdd p i 4 false) tPI .rvalue l₁) = some (.blk b (4 * k) .whole) := by
-  obtain ⟨blk, hb, ha, ho, hs⟩ := hA.blk
-  have h := ptrVal_ptrAdd (sz := 4) (pt := tPI) (cat := .rvalue) (l := l₁) hp hi hb ha ho (Nat.zero_le _)
-    (Int.natCast_nonneg _) (by push_cast; omega)
+  obtain ⟨blk, hb, hok⟩ := hA
+  have h := ptrVal_ptrAdd (sz := 4) (pt := tPI) (cat := .rvalue) (l := l₁) hp hi hb hok.2.1 hok.2.2.1
+    (Nat.zero_le _) (Int.natCast_nonneg _) (by have := hok.2.2.2.1; push_cast; omega)
   rw [h]; congr 2; omega
 
 end
@@ -360,53 +373,48 @@ section
 variable {L : Linked} {heap : Bool} {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem} {N : N316}
 
 /-- **The rule's premises, from the setting's.** -/
-theorem N316.OK.iah (hF : FrB heap L m₀ A S M) (hN : N.OK L A S M) (hdB : HeapDest m₀ M N.bB₂) (p : Pos316) :
+theorem N316.OK.iah (hF : FrB heap L m₀ A S M) (hN : N.OK L A S M) (hdB : HeapDest m₀ M N.bB) (p : Pos316) :
     (N.S p).OK L A M N.cells := by
   have hE := hN.cells
   have hE' := hN.cellsE
   have hD := hN.disj
   have hT := hN.hT
-  have pvW : VerifiedCC.Logic.ptrVal ⟨L, A⟩ (hview M N.cells) (oE p) = some (.blk N.bW₂ 0 .whole) :=
+  have pvW : VerifiedCC.Logic.ptrVal ⟨L, A⟩ (hview M N.cells) (oE p) = some (.blk N.bW 0 .whole) :=
     ptrv_static hN.rW rfl hN.dW hN.acc_tPI
-      (ptrCellAt_hview_lit hD (c := ⟨N.gW, 0, .amb N.bW₁ N.bW₂ N.jW .whole, N.bW₂, 0⟩) (by simp) hN.pW)
+      (ptrCellAt_hview_lit hD (c := ⟨N.gW, 0, N.qW, N.bW, 0⟩) (by simp) hN.pW)
   have pvB : VerifiedCC.Logic.ptrVal ⟨L, A⟩ (hview M N.cells) (rdP (.global "bucket" none) p.b₁ p.b₂) =
-      some (.blk N.bB₂ 0 .whole) :=
+      some (.blk N.bB 0 .whole) :=
     ptrv_static hN.rB rfl hN.dB hN.acc_tPI
-      (ptrCellAt_hview_lit hD (c := ⟨N.gB, 0, .amb N.bB₁ N.bB₂ N.jB .whole, N.bB₂, 0⟩) (by simp) hN.pB)
+      (ptrCellAt_hview_lit hD (c := ⟨N.gB, 0, N.qB, N.bB, 0⟩) (by simp) hN.pB)
   have pvC : VerifiedCC.Logic.ptrVal ⟨L, A⟩ (hview M N.cells) (rdP (.local "count") p.c₁ p.c₂) =
-      some (.blk N.bC₂ 0 .whole) :=
+      some (.blk N.bC 0 .whole) :=
     hF.ptrVal_at hN.lc hN.lay_tPI
-      (ptrCellAt_hview_lit hD (c := ⟨N.sc.b, 0, .amb N.bC₁ N.bC₂ N.jC .whole, N.bC₂, 0⟩) (by simp) hN.pC)
+      (ptrCellAt_hview_lit hD (c := ⟨N.sc.b, 0, N.qC, N.bC, 0⟩) (by simp) hN.pC)
   have pvL : VerifiedCC.Logic.ptrVal ⟨L, A⟩ (hview M N.cells) (rdP (.local "lab") p.l₁ p.l₂) =
-      some (.blk N.bL₂ 0 .whole) :=
+      some (.blk N.bL 0 .whole) :=
     hF.ptrVal_at hN.ll hN.lay_tPI
-      (ptrCellAt_hview_lit hD (c := ⟨N.sl.b, 0, .amb N.bL₁ N.bL₂ N.jL .whole, N.bL₂, 0⟩) (by simp) hN.pL)
+      (ptrCellAt_hview_lit hD (c := ⟨N.sl.b, 0, N.qL, N.bL, 0⟩) (by simp) hN.pL)
   have hiv : VerifiedCC.Logic.readVal ⟨L, A⟩ M (.local "i") tI = some (N.iv : Int) :=
     hF.readVal hN.li hN.ilay hN.ival hN.lay_tI
   have piv : ∀ l₁ l₂, pureVal ⟨L, A⟩ (hview M N.cells) (rdV "i" l₁ l₂) = some (N.iv : Int) := fun _ _ => by
     simp only [pureVal]; exact readVal_to_hview hE' hiv
-  have aC := HeapAmbEx.IntsAt.to_hview hE' hN.aC
-  have aB := HeapAmbEx.IntsAt.to_hview hE' hN.aB
-  have aL := HeapAmbEx.IntsAt.to_hview hE' hN.aL
-  have locC := loc_elem (l₁ := p.ce₁) pvC (piv p.i₁ p.i₂) aC hN.iC
+  have locC := loc_elem (l₁ := p.ce₁) pvC (piv p.i₁ p.i₂) (readAt_hview hN.rC)
   have cv : pureVal ⟨L, A⟩ (hview M N.cells) (cntE p) = some (N.c : Int) := by
     rw [pureVal_derefInt rfl (by simp [volFree, namedObj, ptrObj]) locC (acc_tI hT)]
-    simpa [hN.ec] using aC.val N.iv hN.iC
-  have locB := loc_elem (l₁ := p.be₁) pvB cv aB hN.cB
-  have locL := loc_elem (l₁ := p.le₁) pvL (piv p.j₁ p.j₂) aL hN.iL
-  have rv : pureVal ⟨L, A⟩ (hview M N.cells) (rhsE p) = some (N.fL N.iv) := by
+    exact cellValAt_to_hview hE' hN.vC
+  have locB := loc_elem (l₁ := p.be₁) pvB cv (readAt_hview hN.sB.readAt)
+  have locL := loc_elem (l₁ := p.le₁) pvL (piv p.j₁ p.j₂) (readAt_hview hN.rL)
+  have rv : pureVal ⟨L, A⟩ (hview M N.cells) (rhsE p) = some N.v := by
     rw [pureVal_derefInt rfl (by simp [volFree, namedObj, ptrObj]) locL (acc_tI hT)]
-    simpa using aL.val N.iv hN.iL
-  have hB0 : cellValAt M N.bB₂ 0 4 true 4 = some (N.fB 0) := by
-    simpa using hN.aB.val 0 (by have := hN.cB; omega)
-  have hgW : N.gW ≠ N.bB₂ := ne_of_ptr_int hN.pW hB0
-  have hgB : N.gB ≠ N.bB₂ := ne_of_ptr_int hN.pB hB0
-  have hsc : N.sc.b ≠ N.bB₂ := hF.dest_ne_slot hdB (lookL_mem hN.lc).1
-  have hsl : N.sl.b ≠ N.bB₂ := hF.dest_ne_slot hdB (lookL_mem hN.ll).1
-  have hsi : N.si.b ≠ N.bB₂ := hF.dest_ne_slot hdB (lookL_mem hN.li).1
+    exact cellValAt_to_hview hE' hN.vL
+  have hgW := hN.gWB
+  have hgB := hN.gBB
+  have hsc : N.sc.b ≠ N.bB := hF.dest_ne_slot hdB (lookL_mem hN.lc).1
+  have hsl : N.sl.b ≠ N.bB := hF.dest_ne_slot hdB (lookL_mem hN.ll).1
+  have hsi : N.si.b ≠ N.bB := hF.dest_ne_slot hdB (lookL_mem hN.li).1
   have rW : refBlock ⟨L, A⟩ (.global "workperm" none) = some N.gW := by simp [refBlock, hN.rW]
   have hla {e : Ast.Expr} (h : ∀ s cst fe rp ty cat loc, e ≠ .mk (.conv .lvalue s cst fe rp) ty cat loc) :
-      LA ⟨L, A⟩ (hview M N.cells) N.bB₂ e := la_other h
+      LA ⟨L, A⟩ (hview M N.cells) N.bB e := la_other h
   obtain ⟨blkW, hbW, hokW, -⟩ := hN.sW
   refine
     { cells := hE
@@ -418,7 +426,7 @@ theorem N316.OK.iah (hF : FrB heap L m₀ A S M) (hN : N.OK L A S M) (hdB : Heap
       lkind := rfl
       lacc := acc_tI hT
       lslot := hN.sB
-      lcell := by simpa [hN.ex] using hN.aB.val N.c hN.cB
+      lcell := hN.vB
       arith := ⟨.int, true, 32, rfl, rfl, ?_⟩
       lne := ?_
       ofrag := .conv (.inl rfl) .var
@@ -484,19 +492,20 @@ section
 variable {L : Linked} {E' : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {log : List Event}
   {heap : Bool} {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem} {k : Cont} {stk : List Frame} {N : N316}
 
-/-- **naugraph.c:316 into the two destinations**: both stores made,
-`bucket[c]` reading `x + 1` (wrapped to an `int`, `x + 1` itself) and
-`workperm[x]` reading `lab[i]` (wrapped likewise), into a memory `M₁`
-with `HInv` relative to `M` (its choices may be made), the frame written
-on both sides, the protected blocks' bound and both destinations kept. -/
+/-- **naugraph.c:316 into the two destinations**: the exit memory is
+both stores applied (`N316.mem`) to a memory `M₁` with `HInv` relative
+to `M` (its choices may be made), `bucket[c]` reading `x + 1` (wrapped
+to an `int`, `x + 1` itself) and `workperm[x]` reading `lab[i]`'s value
+`v` (wrapped likewise), the frame written on both sides, the protected
+blocks' bound and both destinations kept. -/
 theorem reach316 (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) (hN : N.OK L A S M)
-    (hdB : HeapDest m₀ M N.bB₂) (hdW : HeapDest m₀ M N.bW₂) (hKB : ¬ K N.bB₂) (hKW : ¬ K N.bW₂)
+    (hdB : HeapDest m₀ M N.bB) (hdW : HeapDest m₀ M N.bW) (hKB : ¬ K N.bB) (hKW : ¬ K N.bW)
     (hK : ∀ b, K b → b < m₀.next) (p : Pos316) (hI : I (.stmt (.expr (s316 p)) k A stk M, log))
     (h : ∀ m₀' M₁, HInv M N.cells M₁ → FrB heap L (N.mem m₀') A S (N.mem M₁) →
       (∀ b, K b → b < (N.mem m₀').next) →
-      HeapDest (N.mem m₀') (N.mem M₁) N.bB₂ → HeapDest (N.mem m₀') (N.mem M₁) N.bW₂ →
-      cellValAt (N.mem M₁) N.bB₂ (4 * N.c) 4 true 4 = some (wrapInt true 4 (N.x + 1)) →
-      cellValAt (N.mem M₁) N.bW₂ (4 * N.x) 4 true 4 = some (wrapInt true 4 (N.fL N.iv)) →
+      HeapDest (N.mem m₀') (N.mem M₁) N.bB → HeapDest (N.mem m₀') (N.mem M₁) N.bW →
+      cellValAt (N.mem M₁) N.bB (4 * N.c) 4 true 4 = some (wrapInt true 4 (N.x + 1)) →
+      cellValAt (N.mem M₁) N.bW (4 * N.x) 4 true 4 = some (wrapInt true 4 (N.v)) →
       I (.stmt .null k A stk (N.mem M₁), log) →
       Reach (openLTS L E') I W Q (.stmt .null k A stk (N.mem M₁), log)) :
     Reach (openLTS L E') I W Q (.stmt (.expr (s316 p)) k A stk M, log) := by
@@ -513,45 +522,47 @@ theorem reach316 (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) (hN : N.OK L A S
 /-- `workperm`'s array a block of the environment's heap, `bucket`'s
 reused (`DYNALLOC1`'s second call: below the entry memory's `next`,
 live and pointed to by `bucket`'s cell). -/
-example (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) (hN : N.OK L A S M) (hhW : HeapBlock M N.bW₂)
-    (hbB : N.bB₂ < m₀.next) (hlB : LiveAt M N.bB₂ (4 * N.lenB) 4) (hKB : ¬ K N.bB₂) (hKW : ¬ K N.bW₂)
+example (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) (hN : N.OK L A S M) (hhW : HeapBlock M N.bW)
+    (hbB : N.bB < m₀.next) (hlB : LiveAt M N.bB (4 * N.c + 4) 4) (hKB : ¬ K N.bB) (hKW : ¬ K N.bW)
     (hK : ∀ b, K b → b < m₀.next) (p : Pos316) (hI : I (.stmt (.expr (s316 p)) k A stk M, log))
     (h : ∀ m₀' M₁, HInv M N.cells M₁ → FrB heap L (N.mem m₀') A S (N.mem M₁) →
       (∀ b, K b → b < (N.mem m₀').next) →
-      HeapDest (N.mem m₀') (N.mem M₁) N.bB₂ → HeapDest (N.mem m₀') (N.mem M₁) N.bW₂ →
-      cellValAt (N.mem M₁) N.bB₂ (4 * N.c) 4 true 4 = some (wrapInt true 4 (N.x + 1)) →
-      cellValAt (N.mem M₁) N.bW₂ (4 * N.x) 4 true 4 = some (wrapInt true 4 (N.fL N.iv)) →
+      HeapDest (N.mem m₀') (N.mem M₁) N.bB → HeapDest (N.mem m₀') (N.mem M₁) N.bW →
+      cellValAt (N.mem M₁) N.bB (4 * N.c) 4 true 4 = some (wrapInt true 4 (N.x + 1)) →
+      cellValAt (N.mem M₁) N.bW (4 * N.x) 4 true 4 = some (wrapInt true 4 (N.v)) →
       I (.stmt .null k A stk (N.mem M₁), log) →
       Reach (openLTS L E') I W Q (.stmt .null k A stk (N.mem M₁), log)) :
     Reach (openLTS L E') I W Q (.stmt (.expr (s316 p)) k A stk M, log) :=
-  reach316 hIK hF hN (HeapDest.of_reuse hbB hlB (HeapDestEx.ptrToAt_q hN.pB hN.nB hN.hB)) (.inl hhW) hKB hKW hK
+  reach316 hIK hF hN (HeapDest.of_reuse hbB hlB (⟨_, hN.pB, hN.tB⟩)) (.inl hhW) hKB hKW hK
     p hI h
 
 /-- The branches swapped: `bucket`'s array a heap block, `workperm`'s reused. -/
-example (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) (hN : N.OK L A S M) (hhB : HeapBlock M N.bB₂)
-    (hbW : N.bW₂ < m₀.next) (hlW : LiveAt M N.bW₂ (4 * N.x + 4) 4) (hKB : ¬ K N.bB₂) (hKW : ¬ K N.bW₂)
+example (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) (hN : N.OK L A S M) (hhB : HeapBlock M N.bB)
+    (hbW : N.bW < m₀.next) (hlW : LiveAt M N.bW (4 * N.x + 4) 4) (hKB : ¬ K N.bB) (hKW : ¬ K N.bW)
     (hK : ∀ b, K b → b < m₀.next) (p : Pos316) (hI : I (.stmt (.expr (s316 p)) k A stk M, log))
     (h : ∀ m₀' M₁, HInv M N.cells M₁ → FrB heap L (N.mem m₀') A S (N.mem M₁) →
       (∀ b, K b → b < (N.mem m₀').next) →
-      HeapDest (N.mem m₀') (N.mem M₁) N.bB₂ → HeapDest (N.mem m₀') (N.mem M₁) N.bW₂ →
-      cellValAt (N.mem M₁) N.bB₂ (4 * N.c) 4 true 4 = some (wrapInt true 4 (N.x + 1)) →
-      cellValAt (N.mem M₁) N.bW₂ (4 * N.x) 4 true 4 = some (wrapInt true 4 (N.fL N.iv)) →
+      HeapDest (N.mem m₀') (N.mem M₁) N.bB → HeapDest (N.mem m₀') (N.mem M₁) N.bW →
+      cellValAt (N.mem M₁) N.bB (4 * N.c) 4 true 4 = some (wrapInt true 4 (N.x + 1)) →
+      cellValAt (N.mem M₁) N.bW (4 * N.x) 4 true 4 = some (wrapInt true 4 (N.v)) →
       I (.stmt .null k A stk (N.mem M₁), log) →
       Reach (openLTS L E') I W Q (.stmt .null k A stk (N.mem M₁), log)) :
     Reach (openLTS L E') I W Q (.stmt (.expr (s316 p)) k A stk M, log) :=
-  reach316 hIK hF hN (.inl hhB) (HeapDest.of_reuse hbW hlW (HeapDestEx.ptrToAt_q hN.pW hN.nW hN.hW)) hKB hKW hK
+  reach316 hIK hF hN (.inl hhB) (HeapDest.of_reuse hbW hlW (⟨_, hN.pW, hN.tW⟩)) hKB hKW hK
     p hI h
 
-/-- **Both indices `0`**, `count[i] = 0` and `bucket[0] = 0`: no pointer
-step moves an ambiguity off its start, so `bucket`'s class is committed
-by the `++`'s load and `workperm`'s by the assignment's store, not by
-`Red.ptrAdd`. `bucket[0]` then reads `1` and `workperm[0]` `lab[i]`. -/
+/-- **Both indices `0`**, `count[i] = 0` and `bucket[0] = 0`: `bucket[0]`
+then reads `1` and `workperm[0]` reads `v` (wrapped). Neither pointer step moves
+its pointer off the start, so a still-unchosen class of `bucket` or
+`workperm` is committed, if at all, by the `++`'s load or the
+assignment's store (or earlier, by `count[0]` when it shares the
+class). -/
 example (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) (hN : N.OK L A S M) (hc : N.c = 0) (hx : N.x = 0)
-    (hhB : HeapBlock M N.bB₂) (hhW : HeapBlock M N.bW₂) (hKB : ¬ K N.bB₂) (hKW : ¬ K N.bW₂)
+    (hhB : HeapBlock M N.bB) (hhW : HeapBlock M N.bW) (hKB : ¬ K N.bB) (hKW : ¬ K N.bW)
     (hK : ∀ b, K b → b < m₀.next) (p : Pos316) (hI : I (.stmt (.expr (s316 p)) k A stk M, log))
     (h : ∀ m₀' M₁, HInv M N.cells M₁ → FrB heap L (N.mem m₀') A S (N.mem M₁) →
-      cellValAt (N.mem M₁) N.bB₂ 0 4 true 4 = some 1 →
-      cellValAt (N.mem M₁) N.bW₂ 0 4 true 4 = some (wrapInt true 4 (N.fL N.iv)) →
+      cellValAt (N.mem M₁) N.bB 0 4 true 4 = some 1 →
+      cellValAt (N.mem M₁) N.bW 0 4 true 4 = some (wrapInt true 4 (N.v)) →
       I (.stmt .null k A stk (N.mem M₁), log) →
       Reach (openLTS L E') I W Q (.stmt .null k A stk (N.mem M₁), log)) :
     Reach (openLTS L E') I W Q (.stmt (.expr (s316 p)) k A stk M, log) :=
