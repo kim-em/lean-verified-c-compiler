@@ -36,9 +36,10 @@ committed class: `addPtr` moves it as the literal `.blk b₂ 0 s`;
 literals' otherwise.
 
 * `AsgUp`: the assignment's facts; `reach_assignAmbUp` its evaluation.
-* `reach_vcg_assignAmbUp` (a pointer slot on the left),
-  `reach_vcg_assignAmbUpStatic` (a static pointer variable of the unit):
-  over the frame, the commit made at both its ends (`FrB.commit`).
+* `reach_vcg_assignAmbUpStatic` (a static pointer variable of the unit):
+  over the frame, the commit made at both its ends (`FrB.commit`). The
+  pointer-slot rule `reach_vcg_assignAmbUp`, which also takes the offset 0,
+  is in `AmbAsg.lean`.
 * `cv_ptrRelC`, `cv_ptrEqC`, `cv_ptrNeC`: the comparisons with an
   operand a committed ambiguity, through its literal.
 * The `c_val` rules: `cv_ptrRelAmbL`, …, `cv_ptrNeAmb2` (the relational
@@ -428,46 +429,10 @@ section
 variable {L : Linked} {heap : Bool} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop}
   {log : List Event} {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem} {k : Cont} {stk : List Frame}
 
-/-- **`p = pa + i;`** for a pointer slot `p`, `pa`'s value an
-uncommitted ambiguity `.amb b₁ b₂ j ps` and `i`'s value `y`, the offset
-`y * sz` positive and at most one past the end of the live object `b₂`
-(EMPTYSET's `es_ = (setword*)active + m`, the first upward arithmetic on
-a `malloc` result's uncommitted class): the frame after the commit,
-made at both its ends, with `p` holding `.blk b₂ (y * sz) ps`, every
-block below `M.next` other than `p`'s slot as in the committed memory
-(`KeptOut`), and the class committed to `b₂`. -/
-theorem reach_vcg_assignAmbUp (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {x : String} {s : Slot}
-    (hl : look S x = some s) (hlay : s.lay = .ptr) {t : QualType} {l : SrcPos} (hlo : LayOK L A t .ptr)
-    {pa i : Ast.Expr} {b₁ b₂ : BlockId} {j : Nat} {ps : PtrSub}
-    (hq : ptrVal ⟨L, A⟩ M pa = some (.amb b₁ b₂ j ps)) (hj : M.choiceOf j = none) {y : Int}
-    (hy : pureVal ⟨L, A⟩ M i = some y) {sz : Nat} {blk : Block} (hb : M.blocks b₂ = some blk)
-    (hal : blk.alive = true) (hob : blk.isObject = true) (hk0 : 0 < y * sz) (hks : y * sz ≤ blk.size)
-    {rty : QualType} {rcat : ValueCat} {rloc : SrcPos} {ty : QualType} {cat : ValueCat} {loc : SrcPos}
-    (hK : ∀ b, K b → b < m₀.next)
-    (hI : I (.stmt (.expr (.mk (.assign (.mk (.var (.local x)) t .lvalue l) (upR pa i sz rty rcat rloc)) ty cat loc))
-      k A stk M, log))
-    (h : ∀ M', FrB heap L (m₀.commit (.amb b₁ b₂ j ps) true) A (upd S x (.ptr (.blk b₂ (y * sz).toNat ps))) M' →
-      KeptOut [s.b] (M.commit (.amb b₁ b₂ j ps) true) M' →
-      (∀ b, K b → b < (m₀.commit (.amb b₁ b₂ j ps) true).next) → M'.choiceOf j = some true →
-      I (.stmt .null k A stk M', log) → Reach (openLTS L E) I W Q (.stmt .null k A stk M', log)) :
-    Reach (openLTS L E) I W Q
-      (.stmt (.expr (.mk (.assign (.mk (.var (.local x)) t .lvalue l) (upR pa i sz rty rcat rloc)) ty cat loc)) k A
-        stk M, log) := by
-  obtain ⟨hs, rfl⟩ := lookL_mem hl
-  have hok := hF.base.slots s (by simpa [flat] using hs)
-  have hva := hok.val; rw [hlay] at hva
-  have hA : AsgUp ⟨L, A⟩ M (.mk (.var (.local s.x)) t .lvalue l) pa i sz s.b (.amb b₁ b₂ j ps) y
-      (.blk b₂ (y * sz).toNat ps) :=
-    ⟨locVal_var hok.loc, volFree_local hok.vol, hlo.1, hlo.2, hva.slotAt, hq, hy,
-      ⟨b₁, b₂, j, ps, blk, rfl, hj, hb, hal, hob, hk0, hks, rfl⟩⟩
-  have hc : (M.commit (.amb b₁ b₂ j ps) true).choiceOf j = some true := PtrTo.choiceOf_commit_self hj
-  exact reach_assignAmbUp hIK hA (hF.notK hK hl) hI fun hI' =>
-    h _ (((hF.commit (.amb b₁ b₂ j ps) true)).storePtr hl hlay _) (keptOut_setMem _ _ _ _)
-      (by simpa [commit_next] using hK) (by rw [setMem_choiceOf]; exact hc) hI'
-
 /-- **`p = pa + i;` for a static pointer variable** `p` of the unit
 (`.global sym none`), its block `b` below the entry memory's `next`
-(nauty's `worktop = workspace + k`): as `reach_vcg_assignAmbUp`, with
+(nauty's `worktop = workspace + k`), the offset positive: as
+`reach_vcg_assignAmbUp` (`AmbAsg.lean`) at a positive offset, with
 `p`'s resolution, access and writable slot (`SlotAt`) as premises (not
 its old value), its block unshared (`hsh`) and not protected (`hKb`), and
 the store made in the entry memory too. -/
@@ -657,6 +622,6 @@ end
 up (`hlit` of `reach_vcg_ptrCompoundStmt` and `…Static`). -/
 macro_rules | `(tactic| c_side_ext) => `(tactic| exact litC_amb_true (by assumption))
 
-attribute [c_stmt] reach_vcg_assignAmbUp reach_vcg_assignAmbUpStatic
+attribute [c_stmt] reach_vcg_assignAmbUpStatic
 
 end VerifiedCC.Logic.VCG
