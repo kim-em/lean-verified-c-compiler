@@ -130,10 +130,12 @@ abbrev outRd (oT : QualType) (oc f : CompositeId) : Ast.Expr :=
 /-- The statement's expression. -/
 abbrev asg393 (oT : QualType) (oc f : CompositeId) : Ast.Expr :=
   .mk (.assign (.mk (.var (.global "outfile" none)) (fileT f) .lvalue default)
-    (.mk (.cond (zcE (outLv oT oc f) false false [] (fileT f) .rvalue default (nullE (fileT f)) false intT .rvalue
-      default) (stdoutE f) (outRd oT oc f)) (fileT f) .rvalue default)) (fileT f) .rvalue default
+    (.mk (.cond (zcE (outLv oT oc f) false false [] (fileT f) .rvalue default
+      (nullE (fileT f) default default default) false intT .rvalue default) (stdoutE f) (outRd oT oc f))
+      (fileT f) .rvalue default)) (fileT f) .rvalue default
 
-theorem null_op {X : Ctx} {m : Mem} (f : CompositeId) : ptrVal X m (nullE (fileT f)) = some (.addr 0) :=
+theorem null_op {X : Ctx} {m : Mem} (f : CompositeId) :
+    ptrVal X m (nullE (fileT f) default default default) = some (.addr 0) :=
   pv_nullPtr rfl (pv_null rfl rfl)
 
 theorem good_out {X : Ctx} {m : Mem} {oT : QualType} {oc f : CompositeId} {p : Ptr}
@@ -205,7 +207,7 @@ example : zcmp .eq = 1 := zcmp_eq
 exactly `M.bumpAmb` with the observation recorded, `ambNext` one more than
 `M`'s. -/
 example {f₁ f₂ : Footprint} (h₁ : Reads f₁) (h₂ : Reads f₂) {r' : RExpr} {M' : Mem}
-    (hr : Red ⟨L, A⟩ (.op (.cmp .eq .pointer (outRd oT oc f) (nullE (fileT f)) false) intT
+    (hr : Red ⟨L, A⟩ (.op (.cmp .eq .pointer (outRd oT oc f) (nullE (fileT f) default default default) false) intT
       [.val (.ptr (.addr 0)) f₁, .val (.ptr (.addr 0)) f₂]) M.bumpAmb r' M') :
     (∃ fp, r' = .val (.int 1) fp) ∧ M' = M.bumpAmb.observe (.addr 0) (.addr 0) true ∧ M'.ambNext = M.ambNext + 1 := by
   obtain ⟨fp, rfl, -, rfl⟩ := red_zcmp (.inl rfl) (.val h₁) (.ptr (null_op f) h₂) (null_op f) hr
@@ -286,7 +288,8 @@ theorem ptrArm_witness (f : CompositeId) :
 
 /-- A pure null arm is a `PtrArm`, `PtrArm.ofPtrVal`'s default discharging
 `amb` for the address `.addr 0`. -/
-example (f : CompositeId) : PtrArm L0 A0 (fun _ => False) [] M0 (nullE (fileT f)) (.addr 0) M0 :=
+example (f : CompositeId) :
+    PtrArm L0 A0 (fun _ => False) [] M0 (nullE (fileT f) default default default) (.addr 0) M0 :=
   PtrArm.ofPtrVal (null_op f) fun b₀ hb => by rcases hb with ⟨o, s, he⟩ | ⟨_, _, _, _, he, -⟩ <;> cases he
 
 end VerifiedCC.Logic.VCG.Examples.ZeroPtrAsgEx
