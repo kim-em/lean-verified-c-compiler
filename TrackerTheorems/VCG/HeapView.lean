@@ -71,21 +71,29 @@ null pointer constant to a pointer type (C17 6.3.2.3p3), its only steps
 `nullToPointer` of `nullToPointer` of `0`, in the frozen tree), and two
 conversions of a pointer that keep it: an identity cast (`castSameB`, the
 step `Conv.castPtr`, C17 6.5.4p5), and a pointer-to-pointer conversion
-that adds qualifiers (C17 6.3.2.3p2) or is from a pointer to `void`
+that adds qualifiers (C17 6.3.2.3p2), is from a pointer to `void`
 (the model's `fromVoidPtr`, which also takes qualified `void` and puts no
 condition on the destination; C17's rule is 6.3.2.3p1, docs/C-SEMANTICS.md
-on `Conv.ptrToPtr`), the steps `Conv.ptrToPtr` and `Red.convQualImplicit`.
+on `Conv.ptrToPtr`), or is between pointers to the same type with the
+same GNU alignment, qualifiers removed or not (`qualsOnly`: `(set *)g` for
+`const graph *g`, C17 6.3.2.3p7, 6.5.4), the steps `Conv.ptrToPtr` and
+`Red.convQualImplicit`. An explicit one of the last kind that removes a
+qualifier from an object pointee (not from `void *`, which takes the
+`fromVoidPtr` disjunct) is defined only for a pointer aligned for the
+destination (`Conv.ptrToPtr`'s third disjunct); the view's value has it
+when `castPtr` keeps the pointer, and the real pointer then has it too:
+with the literal's block live, a cell's normalized real pointer is the
+literal's location `b` at `off`, or an unresolved ambiguity at offset 0
+located at its upper block's start, the literal's (`HFwd.leaf_aligned`).
 
-A pointer-to-pointer conversion justified only by the alignment of the
-pointer (6.3.2.3p7, `Conv.ptrToPtr`'s third disjunct) is not in the
-fragment: whether it is defined depends on the pointer, and the real
-pointer (an ambiguous one, say) and the view's (a cell's literal block
-pointer) may differ in it, so a step of one need not be a step of the
-other. -/
+A pointer-to-pointer conversion to a different pointee type justified
+only by the alignment of the pointer (6.3.2.3p7) is not in the
+fragment. -/
 def HConv (k : ConvKind) (e : Ast.Expr) (ty : QualType) : Prop :=
   k = .lvalue ∨ k = .arrayDecay ∨ (intConvKind k = true ∧ ∃ ik, e.ty.ty = .int ik) ∨ k = .nullToPointer ∨
     (k = .cast ∧ castSameB e.ty.ty ty.ty = true) ∨
-    (k = .pointerToPointer ∧ ∃ q, ty.ty = .pointer q ∧ (addsQuals e.ty.ty q = true ∨ fromVoidPtr e.ty.ty = true))
+    (k = .pointerToPointer ∧ ∃ q, ty.ty = .pointer q ∧
+      (addsQuals e.ty.ty q = true ∨ fromVoidPtr e.ty.ty = true ∨ qualsOnly e.ty.ty ty.ty = true))
 
 /-- **The expressions of the engine's fragment**: integer constants,
 variables, lvalue conversions, array decay, integer conversions,

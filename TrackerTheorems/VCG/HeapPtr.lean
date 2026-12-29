@@ -99,6 +99,19 @@ theorem resolve {n al : Nat} {blk : Block} (h : PtrTo m q b off) (hb : m.blocks 
   · rw [h]; exact .blk hb hal hob hn hA
   · rw [hq]; exact .amb hb hal hob (by omega) hA
 
+/-- **`q` is aligned as its block pointer is** (`Mem.Aligned`, which
+depends only on the location): with `b` live, the normalized pointer
+`m.norm q` is `b` at `off` itself, or an unresolved ambiguity at offset 0
+whose upper block is `b` and whose location is `b`'s start (`norm_live`,
+`Mem.locOf`). -/
+theorem aligned {al : Nat} {ps : PtrSub} (h : PtrTo m q b off) (hb : m.aliveB b = true)
+    (hA : Aligned m (.blk b off ps) al) : Aligned m (m.norm q) al := by
+  intro pl hpl
+  have h₁ := hA pl hpl
+  rcases h.norm_live hb with h | ⟨rfl, b₁, i, -, rfl, -, -, hq⟩
+  · rw [h]; simpa [Mem.locOf, Ptr.loc] using h₁
+  · rw [hq]; simpa [Mem.locOf, Ptr.loc] using h₁
+
 /-- **Every resolution of an access through `q` is `b` at `off`.** -/
 theorem resolve_inv {n al : Nat} {b' : BlockId} {off' : Nat} (h : PtrTo m q b off) (hb : m.aliveB b = true)
     (hr : Resolve m (m.norm q) n al b' off') : b' = b ∧ off' = off := by
