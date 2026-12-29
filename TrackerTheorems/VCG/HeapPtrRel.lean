@@ -434,7 +434,7 @@ theorem reach_ptrRelH (hIK : IKeep I K) (hP : PRelH ⟨L, A⟩ M E o a b fe ty c
     Reach (openLTS L E') I W Q (.expr (.src (.mk (.cmp o .pointer a b fe) ty cat loc)) ec k A stk M, log) := by
   refine reach_exprInv hIK (s₀ := .expr (.src (.mk (.cmp o .pointer a b fe) ty cat loc)) ec k A stk M) rfl
     (PRH L A M E o a b fe ty cat loc x) (prW a b) ?_ ?_ ?_ hI ?_ _ _ .src
-  · intro r m' h; exact Kept.of_blocks h.hInv.blocks
+  · intro r m' h; exact Kept.of_blocks h.hInv.blocks (Nat.le_of_eq h.hInv.next.symm)
   · intro r m' h hd; exact step_PRH_exists hP h hd
   · intro r m' h hd l st hs; exact step_PRH hP h hd hc hs
   · intro r m' h hd hI'
