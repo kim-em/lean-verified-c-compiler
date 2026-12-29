@@ -2328,7 +2328,7 @@ example : ∀ {L : VerifiedCC.C.Linked} {E : VerifiedCC.C.EnvSpec} [VerifiedCC.C
 
 example : ∀ {L : VerifiedCC.C.Linked} {a : VerifiedCC.C.Act} {m : VerifiedCC.C.Mem}
       {S : VerifiedCC.Logic.IAS},
-      VerifiedCC.Logic.IAS.OK L a m S →
+      VerifiedCC.Logic.IAS.StOK L a m S →
         ∀ {M : VerifiedCC.C.Mem},
           VerifiedCC.Logic.SlotAt M (VerifiedCC.Logic.IAS.bo S) (VerifiedCC.Logic.IAS.off S)
               (VerifiedCC.C.Chunk.size (VerifiedCC.Logic.IAS.c S)) (VerifiedCC.Logic.IAS.alA S) →
@@ -2347,7 +2347,7 @@ example : ∀ {L : VerifiedCC.C.Linked} {a : VerifiedCC.C.Act} {m : VerifiedCC.C
                       VerifiedCC.Logic.Inert L a M
                         (VerifiedCC.C.RExpr.op (LeanCFrontend.Ast.ExprNode.assign (VerifiedCC.Logic.IAS.Lx S) R)
                           (VerifiedCC.Logic.IAS.ty S) [kL, kR]) :=
-  @VerifiedCC.Logic.IAS.OK.inert_asgR
+  @VerifiedCC.Logic.IAS.StOK.inert_asgR
 
 example : ∀ {L : VerifiedCC.C.Linked} {E : VerifiedCC.C.EnvSpec}
       {log : List VerifiedCC.C.Event} {a : VerifiedCC.C.Act} {I : VerifiedCC.C.Mem → Prop}

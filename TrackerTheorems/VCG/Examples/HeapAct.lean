@@ -404,8 +404,11 @@ theorem asgIncAt (hm₀ : m₀ = gM ∨ m₀ = wM) (hT : L.target = .x86_64_linu
     · exact grow_frame hT
     · exact reuse_frame hT
   have hlay : (⟨"x", 4, .int 8 false 8, .int 0⟩ : Slot).lay = .int S.n S.s S.al := by rw [hn, hsg, hal]
-  refine reach_vcg_asgIncHeap hIK hF hS look_x hlay hbx (hbo ▸ aM_heap hT) (storeOK_int hc hS.val hS.enc _)
-    (hbo ▸ hKo) hK hI fun hF' _ hI' => ?_
+  have hh := hbo ▸ aM_heap hT
+  refine reach_vcg_asgIncHeap hIK hF hS.asgH (E := []) (.inr rfl) look_x hlay hbx (.inl hh)
+    (.inl ⟨hh, storeOK_int hc hS.val hS.enc _⟩) (hbo ▸ hKo) hK hI fun m₀' M₁ hM₁ _ hm₀' hF' _ _ hI' => ?_
+  have e : m₀' = m₀ := by rw [hm₀', hM₁, show ((aM L).commit (.blk S.bo S.o0 .whole) true).ambChoice = m₀.ambChoice from hF.choice.1]
+  rw [e, hM₁] at hF'; rw [hM₁] at hI' ⊢
   rw [hsg, hn, hbo] at hF'
   rw [hbo] at hI' ⊢
   exact h _ hF' rfl hI'
