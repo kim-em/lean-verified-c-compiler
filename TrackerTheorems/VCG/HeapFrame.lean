@@ -21,8 +21,9 @@ same (`ambRep`), and a choice is either kept or newly made `true`.
   Only one past the end of `b₁` (`b₂` dead) can move.
 * `PtrToAt.heapFrame`, `PtrTosAt.heapFrame`: the same for pointer cells,
   one at a time or for a whole list of them, the cells not in `X`.
-* `HeapFrame.commit`, `.setMem`, `.trans`: commits, stores and their
-  sequences.
+* `HeapFrame.commit`, `.update`, `.setMem`, `.trans`: commits, stores
+  (`.update` of a block keeping its liveness and size, `.setMem` a byte
+  write) and their sequences.
 -/
 open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem LeanCFrontend LeanCFrontend.Ast
 
@@ -101,6 +102,15 @@ theorem update {b : BlockId} {blk blk' : Block} (hb : M.blocks b = some blk) (ha
     · simp [Mem.blockSize, Mem.update, hx]
   rep := rfl
   choice _ := .inl rfl
+
+/-- A byte write of block `b` writes only `b`. -/
+theorem setMem (m : Mem) (b : BlockId) (off : Nat) (bs : List AByte) :
+    HeapFrame m (VerifiedCC.Logic.setMem m b off bs) [b] := by
+  unfold VerifiedCC.Logic.setMem
+  split
+  · rename_i blk hb
+    exact update hb (by simp [Mem.setBytes]) (by simp [Mem.setBytes])
+  · exact (refl m).mono (by simp)
 
 theorem aliveB_eq (h : HeapFrame m M X) (b : BlockId) : M.aliveB b = m.aliveB b := h.alive b
 

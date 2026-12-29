@@ -446,7 +446,8 @@ theorem reach_w488d (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {b : BlockId}
 after the statement, `worktop`'s cell points one past the end of the
 32-byte block (`PtrToAt` at offset 32, the block's size kept by the
 `HeapFrame`), and the entry side is a call's frame writing only
-`worktop`'s block. -/
+`worktop`'s block; every export is passed on, the memories at offset
+32. -/
 theorem reach_w488dF (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) (hf₀ : VerifiedCC.Logic.Mem.Fresh m₀)
     {b : BlockId}
     (hres : L.resolve A.unit "worktop" = some b) (hdv : declVol ⟨L, A⟩ (gl "worktop") = false)
@@ -457,14 +458,17 @@ theorem reach_w488dF (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) (hf₀ : Ver
     {blk : Block} (hb : M.blocks b₂ = some blk) (hal : blk.alive = true) (hob : blk.isObject = true)
     (hsz : blk.size = 32) (hKb : ¬ K b) (hK : ∀ b, K b → b < m₀.next)
     (hI : I (.stmt (.expr w488) k A stk M, log))
-    (h : ∀ m₀' M', FrB heap L m₀' A S M' → M'.choiceOf j = some true → PtrToAt M' b 0 b₂ 32 →
-      M'.blockSize b₂ = 32 → (∃ cs, VerifiedCC.Logic.KeepsOn m₀ m₀' [b] cs) → m₀'.next = m₀.next →
+    (h : ∀ m₀' M', m₀' = storePtrMem (m₀.commit (.amb b₁ b₂ j .whole) true) b 0 (.blk b₂ 32 .whole) →
+      M' = storePtrMem (M.commit (.amb b₁ b₂ j .whole) true) b 0 (.blk b₂ 32 .whole) →
+      FrB heap L m₀' A S M' → M'.choiceOf j = some true → PtrToAt M' b 0 b₂ 32 →
+      M'.blockSize b₂ = 32 → HeapFrame m₀ m₀' [b] → HeapFrame M M' [b] →
+      (∃ cs, VerifiedCC.Logic.KeepsOn m₀ m₀' [b] cs) → m₀'.next = m₀.next → M'.next = M.next →
       I (.stmt .null k A stk M', log) → Reach (openLTS L E) I W Q (.stmt .null k A stk M', log)) :
     Reach (openLTS L E) I W Q (.stmt (.expr w488) k A stk M, log) :=
   reach_vcg_assignAmbUpStaticF (y := 4) (sz := 8) hIK hF hf₀ hres hdv rfl hacc hs hb0 hsh (pv_rd ha) hj
     (v_k488d hw hm) hb hal hob (by decide) (by push_cast; omega) hKb hK hI
-    fun m₀' M' _ _ hF' _ hc _ hM hC hn _ hp hI' =>
-      h m₀' M' hF' hc hp (by rw [hM.size]; simp [Mem.blockSize, hb, hsz]) hC hn hI'
+    fun m₀' M' e₀ e hF' _ hc hm hM hC hn hn' hp hI' =>
+      h m₀' M' e₀ e hF' hc hp (by rw [hM.size]; simp [Mem.blockSize, hb, hsz]) hm hM hC hn hn' hI'
 
 end
 

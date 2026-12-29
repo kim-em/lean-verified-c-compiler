@@ -506,18 +506,6 @@ theorem reach_vcg_assignAmbUpStatic (hIK : IKeep I K) (hF : FrB heap L m₀ A S 
         (by rw [PtrTo.commit_blocks]; exact hsh) 0 _)
       (by simpa [commit_next] using hK) (by rw [setMem_choiceOf]; exact hc) hI'
 
-/-- A byte write of block `b` writes only `b` (`HeapFrame`). -/
-theorem heapFrame_setMem (m : Mem) (b : BlockId) (off : Nat) (bs : List AByte) :
-    HeapFrame m (VerifiedCC.Logic.setMem m b off bs) [b] := by
-  unfold VerifiedCC.Logic.setMem
-  split
-  · rename_i blk hb
-    exact HeapFrame.update hb (by simp [Mem.setBytes]) (by simp [Mem.setBytes])
-  · exact (HeapFrame.refl m).mono (by simp)
-
-theorem fresh_commit {m : Mem} (hf : Mem.Fresh m) (p : Ptr) (c : Bool) : Mem.Fresh (m.commit p c) :=
-  fun b hb => by rw [PtrTo.commit_blocks]; exact hf b (by rwa [commit_next] at hb)
-
 /-- **A commit is a call's frame writing nothing** (`KeepsOn`): it records
 a choice only for a class with none. -/
 theorem keepsOn_commit {m : Mem} (hf : Mem.Fresh m) (p : Ptr) (c : Bool) : KeepsOn m (m.commit p c) [] [] where
@@ -526,7 +514,7 @@ theorem keepsOn_commit {m : Mem} (hf : Mem.Fresh m) (p : Ptr) (c : Bool) : Keeps
   shape _ hb := by cases hb
   dead b _ hb hg := by rw [PtrTo.commit_blocks, hf b hb] at hg; cases hg
   priv b _ hb hg := by rw [PtrTo.commit_blocks, hf b hb] at hg; cases hg
-  fresh := fresh_commit hf p c
+  fresh := hf.commit p c
   clock_le := by cases p <;> simp only [Mem.commit] <;> (try split) <;> exact Nat.le_refl _
   ambNext_le := by rw [commit_ambNext]; exact Nat.le_refl _
   choice i v hv := by
@@ -590,10 +578,10 @@ theorem reach_vcg_assignAmbUpStaticF (hIK : IKeep I K) (hF : FrB heap L m₀ A S
         k A stk M, log) := by
   refine reach_vcg_assignAmbUpStatic hIK hF hres hdv hpt hacc hs hb0 hsh hq hj hy hb hal hob hk0 hks hKb hK hI
     fun hF' hK' hc hI' => h _ _ rfl rfl hF' hK' hc ?_ ?_ ?_ (by simp [commit_next]) (by simp [commit_next]) ?_ hI'
-  · exact (HeapFrame.commit m₀ _).trans (heapFrame_setMem _ b 0 _)
-  · exact (HeapFrame.commit M _).trans (heapFrame_setMem _ b 0 _)
+  · exact (HeapFrame.commit m₀ _).trans (HeapFrame.setMem _ b 0 _)
+  · exact (HeapFrame.commit M _).trans (HeapFrame.setMem _ b 0 _)
   · exact ⟨[], (keepsOn_commit hf₀ _ true).trans
-      (KeepsOn.setMem_left (KeepsOn.of_keeps (Keeps.refl (fresh_setMem (fresh_commit hf₀ _ true) _ _ _))))⟩
+      (KeepsOn.setMem_left (KeepsOn.of_keeps (Keeps.refl (fresh_setMem (hf₀.commit _ true) _ _ _))))⟩
   · obtain ⟨blk', hb', hok⟩ := hs.readAt
     exact ⟨_, ptrCellAt_storePtrMem ⟨blk', by rw [PtrTo.commit_blocks]; exact hb', hok⟩ _, PtrTo.blk _ _⟩
 
