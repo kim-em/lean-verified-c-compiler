@@ -135,7 +135,7 @@ example {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt ⟨true, vo, false, fa
     (hal : C.objAlign (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) a.fn.type.ret.ty = some al)
     (hps : C.PadStore (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) a.fn.type.ret.ty bs bs')
     (hst : m.StoreAgg n al p bs' b off mS) (hs : StkRAt (exprMatchAt true us) ps us true stk stk')
-    (hdc : DstChain a'.fn.sig.ret stk') (hk : K.scopes = k.scopes)
+    (hdc : DstChain a'.fn stk') (hk : K.scopes = k.scopes)
     (hm : C.Mem.MemEq mS mL) (hi : 0 < i) (hlr : LcRes (.ret (.ptr p) K a' stk' mL))
     (h : Lc.Step us E log (.ret (.ptr p) K a' stk' mL) l t') :
     ReachAt true (exprMatchAt true us) ps us E i (.ret (.agg bs) k a stk m, log) l t' :=
@@ -163,9 +163,10 @@ example {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt ⟨true, vo, false, fa
     {E log i v k a stk m K a' stk' m' l t'}
     (hms : MSAt (exprMatchAt true us) ps us true i (.ret v K a' stk' m') (.ret v k a stk m))
     (hinv : InvAt ⟨true, vo, false, false, false⟩ ps (.ret v k a stk m)) (hlr : LcRes (.ret v K a' stk' m'))
+    (hd₀ : ∀ dst K₀ a'' stk₀, stk' = .internal dst K₀ a'' :: stk₀ → a.resDest = none)
     (h : Lc.Step us E log (.ret v K a' stk' m') l t') :
     MatchedAt (exprMatchAt true us) ps us ⟨true, vo, false, false, false⟩ E log (.ret v k a stk m) l t' :=
-  ret_step hS.units hS.novol hS.rets (exprMatch_resumesInt us) hms hinv hlr h
+  ret_step hS.units hS.novol hS.rets (exprMatch_resumesInt us) hms hinv hlr hd₀ h
 
 /-- A return's step at `vol := true`: `ret_step` from unit typing,
 invariant and result at the volatile flag, none of them from the
@@ -176,9 +177,10 @@ example {ps us} [Profiles ps] (hU : Progress.UnitsAt ⟨true, true, false, false
     {E log i v k a stk m K a' stk' m' l t'}
     (hms : MSAt (exprMatchAt true us) ps us true i (.ret v K a' stk' m') (.ret v k a stk m))
     (hinv : InvAt ⟨true, true, false, false, false⟩ ps (.ret v k a stk m)) (hlr : LcRes (.ret v K a' stk' m'))
+    (hd₀ : ∀ dst K₀ a'' stk₀, stk' = .internal dst K₀ a'' :: stk₀ → a.resDest = none)
     (h : Lc.Step us E log (.ret v K a' stk' m') l t') :
     MatchedAt (exprMatchAt true us) ps us ⟨true, true, false, false, false⟩ E log (.ret v k a stk m) l t' :=
-  ret_step hU hV hR (exprMatch_resumesInt us) hms hinv hlr h
+  ret_step hU hV hR (exprMatch_resumesInt us) hms hinv hlr hd₀ h
 
 /-- The target's progress at `vol := true`: `rel_progress` from the
 return facts and code legality, with no setting (so no flags-off typing
@@ -234,7 +236,7 @@ example {vo : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C
     (his : LowIsAt true X s ty rest n₂ sts n₃) (hk : LowKAt true X k L B)
     (hc : cfg S K = ((seqList (code ++ co ++ [.instr (.init addr v al)]) :: sts).flatMap flatS ++ L, B))
     (hm : C.Mem.MemEq m m') (hi : meas S K ≤ i) (hstk : StkRAt (F.EM ps us) ps us true stk stk')
-    (hd : DstChain a'.fn.sig.ret stk')
+    (hd : DstChain a'.fn stk')
     (hlt : CMeas (.stmt .null (.initRest b ty (.store path ex :: rest) k) a stk m) ≤ n)
     (hinv : InvAt ⟨true, vo, false, false, false⟩ ps (.stmt .null (.initRest b ty (.store path ex :: rest) k) a stk m))
     (hlr : LcRes (.stmt S K a' stk' m')) (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :

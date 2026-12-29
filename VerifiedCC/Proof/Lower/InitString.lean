@@ -26,6 +26,8 @@ Owner: lane A (`Lower.correct`).
 
 namespace VerifiedCC.Proof.Lower
 
+variable {mem : Bool}
+
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep
 
@@ -239,7 +241,7 @@ theorem InvAt.stringNoVol {am mem : Bool} {vo : Bool} (hV : ObjsVolOK ps) {b ty 
 /-- **`StrH`**: C's step of the string step (`C.Step.initString`, from the
 facts of `Typed.initStep`), and the lowered stores and zero fill (see
 `StrH`). -/
-theorem strH {am : Bool} {vo : Bool} (hS : SettingAt ⟨fl, vo, false, am, false⟩ ps us) : StrHAt ⟨fl, vo, false, am, false⟩ ps us E := by
+theorem strH {am : Bool} {vo : Bool} (hS : SettingAt ⟨fl, vo, false, am, mem⟩ ps us) : StrHAt ⟨fl, vo, false, am, mem⟩ ps us E := by
   intro log a' X P s b ty path units count rest k a stk m m' off sty kk N n cs n₁ cf n₂ hA hX hb hinv hm hsub hka hst hf
   have hTX : X.E.T = (srcL ps).target := (target_eq hS hX).symm
   have hCX : X.E.P.composites = (srcL ps).comps a.unit := (comps_eq hA hX).symm
@@ -323,17 +325,17 @@ theorem strH {am : Bool} {vo : Bool} (hS : SettingAt ⟨fl, vo, false, am, false
 /-- **The start of a zero initialisation** (`ZeroH`): the object's block
 is a block of a scope, so an object (`InvAt.objs`); with the string steps
 (`strH`). -/
-theorem zeroH {am : Bool} {vo : Bool} (hS : SettingAt ⟨fl, vo, false, am, false⟩ ps us) : ZeroHAt ⟨fl, vo, false, am, false⟩ ps us E :=
+theorem zeroH {am : Bool} {vo : Bool} (hS : SettingAt ⟨fl, vo, false, am, mem⟩ ps us) : ZeroHAt ⟨fl, vo, false, am, mem⟩ ps us E :=
   ⟨zeroH_of_obj hS fun hinv b hb blk h => hinv.objs b (List.mem_append_left _ hb) blk h, zeroAggH hS, zeroRunH hS,
     strH hS⟩
 
 /-- **The statements' steps**, from `ExprFactsAt fl`, `SettingAt fl` and the step lemmas
 of calls; the initialisation premises come from `zeroH`. -/
 theorem stmtFacts_stmt_of_call {am : Bool} (F : ExprFactsAt fl am)
-    (hcall : ∀ {vo : Bool} {ps us} [Profiles ps], SettingAt ⟨fl, vo, false, am, false⟩ ps us → ∀ {E}, CallHAt ⟨fl, vo, false, am, false⟩ (F.EM ps us) ps us E) :
-    ∀ {vo : Bool} {ps us} [Profiles ps], SettingAt ⟨fl, vo, false, am, false⟩ ps us →
+    (hcall : ∀ {vo mem : Bool} {ps us} [Profiles ps], SettingAt ⟨fl, vo, false, am, mem⟩ ps us → ∀ {E}, CallHAt ⟨fl, vo, false, am, mem⟩ (F.EM ps us) ps us E) :
+    ∀ {vo mem : Bool} {ps us} [Profiles ps], SettingAt ⟨fl, vo, false, am, mem⟩ ps us →
       ∀ {E log i S K a' stk' m' s k a stk m l t'},
-      MSAt (F.EM ps us) ps us fl i (.stmt S K a' stk' m') (.stmt s k a stk m) → InvAt ⟨fl, vo, false, am, false⟩ ps (.stmt s k a stk m) →
+      MSAt (F.EM ps us) ps us fl i (.stmt S K a' stk' m') (.stmt s k a stk m) → InvAt ⟨fl, vo, false, am, mem⟩ ps (.stmt s k a stk m) →
       LcRes (.stmt S K a' stk' m') →
       Lc.Step us E log (.stmt S K a' stk' m') l t' → ReachAt fl (F.EM ps us) ps us E i (.stmt s k a stk m, log) l t' :=
   stmtFacts_stmt F hcall fun hS => zeroH hS

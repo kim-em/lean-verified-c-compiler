@@ -1646,8 +1646,9 @@ def memCallType (fty : FunType) : FunType :=
 def need (b : Bool) (msg : String) : LM Unit := if b then pure () else fail msg
 
 /-- The two expression statements with a call whose result is returned in
-memory (`C.retInMem`; Quake Q5 PR C2-low) that the lowering takes: the
-call, its result discarded, and a structure assignment from it. -/
+memory (`C.retInMem`; Quake Q5 PR C2-low): the call, its result
+discarded, and a structure assignment from it. The lowering takes both,
+with a direct callee (`memCall`, `memStmt`). -/
 inductive MemStmt where
   | call (fn : Ast.Expr) (args : Array Ast.Expr) (fty : FunType)
   | assign (lv : Ast.Expr) (k : CompositeId) (fn : Ast.Expr) (args : Array Ast.Expr) (fty : FunType)
@@ -1670,13 +1671,14 @@ def memStmt? (X : ECtx) : Ast.Expr → Option MemStmt
 (`Slice.ExprNode.noEffect`, at every node). -/
 def noEffect (e : Ast.Expr) : Bool := !Frontend.Slice.Expr.anyNode (fun n => !Frontend.Slice.ExprNode.noEffect n) e
 
-/-- The callee of a call, as `rvalueNode`'s: a function designator's
-symbol, or the pointer to the function. -/
-def calleeOf (X : ECtx) (fn : Ast.Expr) (fl : Bool) : LM Callee :=
+/-- The callee of a call returned in memory: a function designator's
+symbol. A call through a pointer to a function is refused for now (Quake
+Q5 PR C2-low-1b-iii; the widenings PR admits it). -/
+def calleeOf (X : ECtx) (fn : Ast.Expr) : LM Callee :=
   match fn with
   | .mk (.conv .functionDecay (.mk (.var (.global f none)) _ _ _) _ _ _) _ _ _ => do
     pure (Callee.direct (← symRef X f))
-  | _ => do pure (Callee.indirect (← asTy .ptr (← needVal (← rvalue X fn fl))))
+  | _ => fail "a call through a pointer to a function whose structure or union result is returned in memory"
 
 /-- A call whose result is returned in memory: the callee, evaluated
 first, then the arguments; neither may have an effect (`noEffect`), so
@@ -1687,7 +1689,7 @@ variadic prototype. -/
 def memCall (X : ECtx) (fn : Ast.Expr) (args : Array Ast.Expr) (fty : FunType) (fl : Bool) : LM (Temp .ptr) := do
   need (args.toList.all noEffect) "a call returned in memory with an argument that has an effect"
   need (noEffect fn) "a call returned in memory through a callee that has an effect"
-  let callee ← calleeOf X fn fl
+  let callee ← calleeOf X fn
   let vs ← rvalueArgs X args fl
   need (!vaCallOf fty) "a call through a variadic prototype whose result is returned in memory"
   let sig ← sigOf X.P.enums X.T (memCallType (Frontend.Slice.callType fty args)) fl
@@ -1701,9 +1703,11 @@ def memCall (X : ECtx) (fn : Ast.Expr) (args : Array Ast.Expr) (fty : FunType) (
 destination's address, the call, then a `copy` of the result object's
 bytes, zero at the structure's padding bytes (`aggPad`), as from an
 lvalue (`rvalueNode`'s structure assignment), the destination of no
-effect and not volatile. Each ends with `Lc.Stmt.endFull`, which frees
-the result object at the end of the full expression (C's
-`Step.tmpsEnd`). -/
+effect and not volatile, and the type one the slice's structure copy
+takes (`Slice.copyOk`, with its layout and size limits). The destination is evaluated before the call:
+C leaves the order of an assignment's operands unsequenced, and this is
+one of its orders. Each ends with `Lc.Stmt.endFull`, which frees the
+result object at the end of the full expression (C's `Step.tmpsEnd`). -/
 def memStmt (X : ECtx) (fl : Bool) : MemStmt → LM Unit
   | .call fn args fty => do
     let _ ← memCall X fn args fty fl

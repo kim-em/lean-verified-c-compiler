@@ -468,30 +468,17 @@ theorem call_sigFits_va {fl : Bool} {P : Program} {d : FunctionDecl} {body : Fun
 /-- **A variadic definition has a prototype**: a variadic definition
 `Typed.func` accepts has one (`Typed.func_variadicProto`), whatever call
 reaches it. -/
-theorem callTarget_va {am : Bool} {fl vo : Bool} {T : Target} {P : Program} {d : FunctionDecl} {body : FunctionBody}
-    (htf : Typed.func T P d body fl false vo am = true) (hv : d.type.variadic = true) : d.type.prototyped = true :=
+theorem callTarget_va {am : Bool} {fl vo mem : Bool} {T : Target} {P : Program} {d : FunctionDecl} {body : FunctionBody}
+    (htf : Typed.func T P d body fl false vo am false mem = true) (hv : d.type.variadic = true) : d.type.prototyped = true :=
   Typed.func_variadicProto htf hv
 
-/-- **The signature of a call with no argument through a type without a
-prototype** (`Slice.NoArgCall`: `T f();` called as `f()`, lowered at
-`T (void)`, `Slice.callType_noArg`) is the definition's it reaches, when
-C's check of the arguments (`C.ArgsOK`, C17 6.5.2.2p6) gives the
-definition no parameter: the definition is entered at a type with no
-parameter (`typed_params_length`), whose result is compatible with the
-call's (`Common.funCompatIn_retOnly`), so both are their results alone
-(`Common.retOnly`), which lower alike. -/
-theorem call_sig_noArg {am : Bool} {fl vo : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody} {fn : Lc.Func}
+theorem sig_noArg {fl : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody} {s : Sig}
     {fty : FunType} {cargs : Array Expr} {sig : Sig} {L : C.Linked} {u₁ u₂ : Nat} (hP : L.enums u₁ = P.enums)
-    (hf : Lower.func Target.x86_64_linux P.view d body fl = .ok fn) (hm : C.retInMem Target.x86_64_linux P.composites P.enums d.type.ret.ty = false)
-    (htf : Typed.func Target.x86_64_linux P d body fl false vo am = true) (hfp : fty.prototyped = false) (hfn : fty.params = []) (hca : cargs = #[])
+    (hfs : sigOf? P.enums Target.x86_64_linux (Frontend.Slice.defType d body) fl = some s)
+    (hdp : (Frontend.Slice.defType d body).params = []) (hfp : fty.prototyped = false) (hfn : fty.params = []) (hca : cargs = #[])
     (hsig : sigOf? (L.enums u₂) Target.x86_64_linux (Frontend.Slice.callType fty cargs) fl = some sig)
-    (hc : L.CompatTy u₁ u₂ (.function d.type) (.function fty)) (hb : body.params.toList = []) :
-    fn.sig = sig := by
-  obtain ⟨-, hfs, -⟩ := func_inv hf hm
-  have hdp : (Frontend.Slice.defType d body).params = [] := by
-    have := Progress.typed_params_length htf
-    rw [hb] at this
-    exact List.eq_nil_of_length_eq_zero this.symm
+    (hc : L.CompatTy u₁ u₂ (.function d.type) (.function fty)) :
+    s = sig := by
   rw [VerifiedCC.Proof.Common.sigOf?_retOnly_of_nil _ hdp] at hfs
   have hr : VerifiedCC.Proof.Common.retOnly (Frontend.Slice.defType d body) = VerifiedCC.Proof.Common.retOnly d.type := by
     simp only [VerifiedCC.Proof.Common.retOnly, Frontend.Slice.defType]; split <;> rfl
@@ -501,6 +488,28 @@ theorem call_sig_noArg {am : Bool} {fl vo : Bool} {P : Program} {d : FunctionDec
   simp only [C.tyCompatIn] at hc
   exact VerifiedCC.Proof.Common.sigOf?_compatLinked Target.x86_64_linux (VerifiedCC.Proof.Common.funCompatIn_retOnly hc)
     rfl rfl hfs hsig
+
+/-- **The signature of a call with no argument through a type without a
+prototype** (`Slice.NoArgCall`: `T f();` called as `f()`, lowered at
+`T (void)`, `Slice.callType_noArg`) is the definition's it reaches, when
+C's check of the arguments (`C.ArgsOK`, C17 6.5.2.2p6) gives the
+definition no parameter: the definition is entered at a type with no
+parameter (`typed_params_length`), whose result is compatible with the
+call's (`Common.funCompatIn_retOnly`), so both are their results alone
+(`Common.retOnly`), which lower alike. -/
+theorem call_sig_noArg {am : Bool} {fl vo mem : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody} {fn : Lc.Func}
+    {fty : FunType} {cargs : Array Expr} {sig : Sig} {L : C.Linked} {u₁ u₂ : Nat} (hP : L.enums u₁ = P.enums)
+    (hf : Lower.func Target.x86_64_linux P.view d body fl = .ok fn) (hm : C.retInMem Target.x86_64_linux P.composites P.enums d.type.ret.ty = false)
+    (htf : Typed.func Target.x86_64_linux P d body fl false vo am false mem = true) (hfp : fty.prototyped = false) (hfn : fty.params = []) (hca : cargs = #[])
+    (hsig : sigOf? (L.enums u₂) Target.x86_64_linux (Frontend.Slice.callType fty cargs) fl = some sig)
+    (hc : L.CompatTy u₁ u₂ (.function d.type) (.function fty)) (hb : body.params.toList = []) :
+    fn.sig = sig := by
+  obtain ⟨-, hfs, -⟩ := func_inv hf hm
+  have hdp : (Frontend.Slice.defType d body).params = [] := by
+    have := Progress.typed_params_length htf
+    rw [hb] at this
+    exact List.eq_nil_of_length_eq_zero this.symm
+  exact sig_noArg hP hfs hdp hfp hfn hca hsig hc
 
 /-- The arguments a call passes to a definition that is not variadic
 agree with its parameters in number (`C.ArgsOK`): with no argument, it
@@ -515,10 +524,10 @@ theorem argsOK_nil_params {T : Target} {compat : CType → CType → Prop} {exc 
 records (`Sig.vaTys`, `vaTysOf`) are the ones C lays out: past the
 definition's parameters, as many as the call's prototype has, and kept by
 C's snapshot (`argList_snap`). -/
-theorem vaTys_eq {am : Bool} {fl vo : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody} {fty : FunType}
+theorem vaTys_eq {am : Bool} {fl vo mem : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody} {fty : FunType}
     {cargs : Array Expr} {L : C.Linked} {u₁ u₂ : Nat} {a : C.Act} {m : C.Mem}
     (hdp : d.type.prototyped = true) (hdv : d.type.variadic = true)
-    (htf : Typed.func Target.x86_64_linux P d body fl false vo am = true)
+    (htf : Typed.func Target.x86_64_linux P d body fl false vo am false mem = true)
     (hc : L.CompatTy u₁ u₂ (.function d.type) (.function fty))
     (hsnap : ∀ x ∈ cargs.toList, C.snapLens a m x.ty.ty = x.ty.ty) :
     vaTysOf fty cargs = (cargs.toList.map (C.snapLens a m ·.ty.ty)).drop body.params.size := by

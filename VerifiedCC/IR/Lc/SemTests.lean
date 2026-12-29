@@ -3054,6 +3054,21 @@ def callerGML : Act := Act.start 0 gML []
 /-- `Cfg.SemTests.memGH` with the result object allocated (block 2). -/
 def memGML : Mem := (Cfg.SemTests.memGH.alloc 24 8 .untyped (.object true) .unit false).1
 
+/-- `memGML` has a placement (the premise of `CallMemStep.internal`). -/
+theorem memGML_consistent : ∃ pl, Mem.Consistent memGML pl := by
+  refine ⟨_, Cfg.SemTests.consistent_fin _ 3 (by decide) rfl (fun b hb => ?_) (fun b blk hb => ?_)⟩
+  · have h₀ : b ≠ 0 := by omega
+    have h₁ : b ≠ 1 := by omega
+    have h₂ : b ≠ 2 := by omega
+    simp [memGML, Cfg.SemTests.memGH, Mem.alloc, Mem.update, Mem.empty, h₀, h₁, h₂]
+  · by_cases h₀ : b = 0
+    · subst h₀; simp [memGML, Cfg.SemTests.memGH, Mem.alloc, Mem.update, Mem.empty] at hb; subst hb; decide
+    by_cases h₁ : b = 1
+    · subst h₁; simp [memGML, Cfg.SemTests.memGH, Mem.alloc, Mem.update, Mem.empty] at hb; subst hb; decide
+    by_cases h₂ : b = 2
+    · subst h₂; simp [memGML, Cfg.SemTests.memGH, Mem.alloc, Mem.update, Mem.empty] at hb; subst hb; decide
+    simp [memGML, Cfg.SemTests.memGH, Mem.alloc, Mem.update, Mem.empty, h₀, h₁, h₂] at hb
+
 /-- **`callMem` allocates the result object and enters the callee** (C's
 `CallStep.internalMem`): block 2, the call's one allocation, of the
 result's size and alignment and no declared type, is the value of `g`'s
@@ -3068,7 +3083,7 @@ theorem lc_callMem_enters (E : EnvSpec) :
     (callerGML.withRes ⟨7⟩ 2).temps ⟨.ptr, ⟨7⟩⟩ = .ptr (.blk 2 0 .whole) ∧ (callerGML.withRes ⟨7⟩ 2).tmps = [2] ∧
     ((memGML.blocks 2).map fun b => (b.size, b.align, b.alive)) = some (24, 8, true) := by
   refine ⟨.callMem (.internal (v := .ptr (.blk 1 0 .whole)) (b := 1) (vs := []) (u := 0) (sym := "g") (fn := gML)
-    rfl rfl ⟨_, _, rfl, ⟨_, rfl⟩, rfl, rfl, rfl⟩ rfl rfl rfl (by simp) rfl .nil), ?_, rfl, ?_⟩
+    rfl rfl ⟨_, _, rfl, ⟨_, rfl⟩, rfl, rfl, rfl⟩ rfl rfl rfl (by simp) rfl memGML_consistent .nil), ?_, rfl, ?_⟩
   · simp [Act.withRes, callerGML, Act.start, Cfg.Temps.start, Cfg.Temps.setAll, Cfg.Temps.set]
   · rfl
 
@@ -3089,6 +3104,30 @@ theorem lc_ret_frees_tmps (E : EnvSpec) :
       none (.stmt .skip .stop (callerGML.setDst none .void) [] (memGML.freeAll ([] ++ [2]))) ∧
     (memGML.freeAll ([] ++ [2])).aliveB 2 = false :=
   ⟨.retInternal (by simp [Val.Indet]), rfl⟩
+
+/-- **`callMem; endFull; nxt` in sequence**: the call enters `g`, `g`'s
+missing return resumes the caller after the call with the result object
+still live (C17 6.9.1p12: the discarded result is not used), `endFull`
+frees it, and `nxt` runs in the caller with no result object pending. -/
+theorem lc_callMem_endFull_seq (E : EnvSpec) (nxt : Stmt) :
+    ∃ m' : Mem, Sem.Star (lts [unitGML] E)
+      (.stmt (.seq (.callMem ⟨7⟩ (.direct ⟨"g", false⟩) gML.sig 24 8 []) (.seq .endFull nxt)) .stop callerGML []
+        Cfg.SemTests.memGH, [])
+      [] (.stmt nxt .stop { callerGML.withRes ⟨7⟩ 2 with tmps := [] } [] m', []) ∧ m'.aliveB 2 = false := by
+  apply Exists.intro
+  constructor
+  · refine .step (l := none) (s' := (_, [])) ⟨.seq, rfl⟩ ?_
+    refine .step (l := none) (s' := (_, [])) ⟨.callMem (.internal (v := .ptr (.blk 1 0 .whole)) (b := 1)
+      (vs := []) (u := 0) (sym := "g") (fn := gML) rfl rfl ⟨_, _, rfl, ⟨_, rfl⟩, rfl, rfl, rfl⟩ rfl rfl rfl
+      (by simp) rfl memGML_consistent .nil), rfl⟩ ?_
+    refine .step (l := none) (s' := (_, [])) ⟨.retNone, rfl⟩ ?_
+    refine .step (l := none) (s' := (_, [])) ⟨.retInternal (v := .void) (by simp [Val.Indet]), rfl⟩ ?_
+    refine .step (l := none) (s' := (_, [])) ⟨.skipSeq, rfl⟩ ?_
+    refine .step (l := none) (s' := (_, [])) ⟨.seq, rfl⟩ ?_
+    refine .step (l := none) (s' := (_, [])) ⟨.endFull, rfl⟩ ?_
+    refine .step (l := none) (s' := (_, [])) ⟨.skipSeq, rfl⟩ ?_
+    exact .refl _
+  · rfl
 
 /-- A `callMem` with no callee (an undeclared symbol) is undefined
 (`Step.callMemUB`, as `callUB`). -/

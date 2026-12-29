@@ -26,6 +26,8 @@ Owner: lane B.
 
 namespace VerifiedCC.Proof.Lower
 
+variable {mem : Bool}
+
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep
 
@@ -36,7 +38,7 @@ theorem label_run {EM : EMatch} {log i S K a' stk' m' lb t k a stk m l t' P X n�
     (hA : ActRAt fl ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E)
     (hV : X.vars = funcVars a.body) (ht : LowSAt fl X t n₀ b n₁) (hk : LowKAt fl X k L B)
     (hc : cfg S K = (.label lN b :: L, B)) (hm : MemEq m m') (hstk : StkRAt EM ps us fl stk stk')
-    (hd : DstChain a'.fn.sig.ret stk') (hn : ¬ Stutter S K) (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
+    (hd : DstChain a'.fn stk') (hn : ¬ Stutter S K) (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt fl EM ps us E i (.stmt (.label lb t) k a stk m, log) l t' := by
   obtain ⟨rfl, hK⟩ := head_of_cfg hn hc
   cases h
@@ -157,17 +159,17 @@ theorem keptR {X : SCtx} {fs : List C.PathFrame} {fs' : List Lc.PathFrame} {Y : 
 
 /-- **`goto`**: the lowered `goto` leaves the blocks C's leaves, or enters
 the scopes of the blocks C's enters, or both are undefined. -/
-theorem goto_run {am : Bool} {vo : Bool} (hS : SettingAt ⟨fl, vo, false, am, false⟩ ps us) {EM : EMatch} {log i S K a' stk' m' lb k a stk m l t' P X lN path L B}
+theorem goto_run {am : Bool} {vo : Bool} (hS : SettingAt ⟨fl, vo, false, am, mem⟩ ps us) {EM : EMatch} {log i S K a' stk' m' lb k a stk m l t' P X lN path L B}
     (hA : ActRAt fl ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E)
     (hV : X.vars = funcVars a.body) (hl : X.lab lb = some lN) (hk : LowKAt fl X k L B)
     (hc : cfg S K = (.goto lN path :: L, B)) (hm : MemEq m m') (hstk : StkRAt EM ps us fl stk stk')
-    (hd : DstChain a'.fn.sig.ret stk') (hinv : InvAt ⟨fl, vo, false, am, false⟩ ps (.stmt (.goto lb) k a stk m)) (hn : ¬ Stutter S K)
+    (hd : DstChain a'.fn stk') (hinv : InvAt ⟨fl, vo, false, am, mem⟩ ps (.stmt (.goto lb) k a stk m)) (hn : ¬ Stutter S K)
     (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt fl EM ps us E i (.stmt (.goto lb) k a stk m, log) l t' := by
   obtain ⟨rfl, hK⟩ := head_of_cfg hn hc
   have hk' : LowKAt fl X k (kflat K).1 (kflat K).2 := by rw [hK]; exact hk
   obtain ⟨hmo, hact, P₀, B₀, hP, hg, hkg⟩ := hinv.sinv
-  have hkG : Progress.GoodKAt ⟨fl, vo, false, am, false⟩ P₀ a B₀ k := by
+  have hkG : Progress.GoodKAt ⟨fl, vo, false, am, mem⟩ P₀ a B₀ k := by
     rcases hkg with hkg | ⟨-, hs⟩
     · exact hkg
     · cases hs
@@ -229,7 +231,7 @@ theorem goto_run {am : Bool} {vo : Bool} (hS : SettingAt ⟨fl, vo, false, am, f
     have hA₂ : ActRAt fl ps us P a₂ a₂' := by
       rw [ha₂]
       exact hA.alloc (by rw [← hE₁]; exact hr₂) hfn hbd hu (enter_va heC) (C.enter_resDest heC)
-    have hd₂ : DstChain a₂'.fn.sig.ret stk' := by rw [ha₂]; exact hd
+    have hd₂ : DstChain a₂'.fn stk' := by rw [ha₂]; exact hd
     exact reach_step (.gotoS hseekE hkp hall heC)
       (.stmt hA₂ (by rw [(PathRAt.ctx hp₁).1, hE₁, hbd]) (by rw [(PathRAt.ctx hp₁).2.1, hV₁, hbd]; try rfl)
         (.run ht hk₂ rfl hm₂) (Nat.le_refl _) hstk hd₂)

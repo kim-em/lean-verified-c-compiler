@@ -148,6 +148,11 @@ theorem mr_plain {fl : Bool} {e n code r n'} (h : MRAt X G ρ m fl e n code r n'
     (motive_3 := fun _ _ _ code _ _ _ => Plain code) (motive_4 := fun _ _ _ code _ _ _ => Plain code) (t := h)
   all_goals first | (intros; exact SetsTo.plain ‹_›) | plain_tac
 
+theorem ml_plain {fl : Bool} {e n code p n'} (h : MLAt X G ρ m fl e n code p n') : Plain code := by
+  apply MLAt.rec (motive_1 := fun _ _ _ code _ _ _ => Plain code) (motive_2 := fun _ _ _ code _ _ _ => Plain code)
+    (motive_3 := fun _ _ _ code _ _ _ => Plain code) (motive_4 := fun _ _ _ code _ _ _ => Plain code) (t := h)
+  all_goals first | (intros; exact SetsTo.plain ‹_›) | plain_tac
+
 end
 
 variable {fl : Bool}

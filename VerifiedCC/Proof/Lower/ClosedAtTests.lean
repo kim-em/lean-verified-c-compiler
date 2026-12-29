@@ -170,6 +170,106 @@ theorem cUnit_refines (E : C.EnvSpec) (m₀ : C.Mem) (hm : C.InitMem (srcL [cUni
     Refines (Lc.lts cLcs E) (.wait [] m₀, []) (C.openLTS (srcL [cUnit]) E) (.wait [] m₀, []) :=
   correctAt (lowersAt_iff_mapM.2 cUnit_lowers) (RetainedOK.of_nil rfl) cUnit_wf (.of_initMem hm)
 
+/-- **The setting at `mem := true`**, for the same unit (`settingAt` at
+any `mem`, `checkAt_mem`). -/
+theorem cUnit_setting_mem : SettingAt ⟨true, false, false, false, true⟩ [cUnit] cLcs :=
+  settingAt ((lowersAt_iff_mapM.2 cUnit_lowers).withMem true) cUnit_wf
+
+/-- **The closed refinement at `mem := true`** (`correctAt` at any `mem`). -/
+theorem cUnit_refines_mem (E : C.EnvSpec) (m₀ : C.Mem) (hm : C.InitMem (srcL [cUnit]) m₀) :
+    Refines (Lc.lts cLcs E) (.wait [] m₀, []) (C.openLTS (srcL [cUnit]) E) (.wait [] m₀, []) :=
+  correctAt ((lowersAt_iff_mapM.2 cUnit_lowers).withMem true) (RetainedOK.of_nil rfl) cUnit_wf (.of_initMem hm)
+
+/-! ### An undefined function returning a structure in memory
+
+The unit with, besides, `struct big { long a, b, c; };` and the
+declaration `struct big h(int);`, which nothing calls and no unit
+defines. Its result is returned in memory (`C.retInMem`), and the setting
+at `mem := true` holds for it: no premise asks a function returned in
+memory to be defined in the program (Quake Q5 PR C2-low-1b-iii-B). -/
+
+def longTy : QualType := .mk (.int .long) {} none
+
+/-- `struct big { long a, b, c; }`, 24 bytes at 8. -/
+def cBig : Composite :=
+  { tag := some "big", isUnion := false, size := 24, align := 8, complete := true, hasFlexibleArray := false,
+    packed := false,
+    members := #[{ name := some "a", type := longTy, offset := 0, align := 8 },
+      { name := some "b", type := longTy, offset := 8, align := 8 },
+      { name := some "c", type := longTy, offset := 16, align := 8 }] }
+
+def bigTy : QualType := .mk (.composite 0) {} none
+
+/-- `struct big (int)`. -/
+def hTy : FunType := .mk bigTy [intTy] false true
+
+/-- `struct big h(int);`, a declaration. -/
+def cH : FunctionDecl :=
+  { name := "h", symbol := "h", type := hTy, linkage := .external, definition := .none, isInline := false,
+    noreturn := false, body := none, loc := pos0 }
+
+/-- The unit with `struct big` and `h`. -/
+def mUnit : Program := { cUnit with composites := #[cBig], functions := #[cH, cG, cF] }
+
+/-- The lowered unit. -/
+def mLcs : List Lc.Unit := match [mUnit].mapM (lowerAt true) with | .ok u => u | .error _ => []
+
+/-- The lowering at `true` accepts the unit. -/
+theorem mUnit_ok : ([mUnit].mapM (lowerAt true)).isOk = true := by decide +kernel
+
+theorem mUnit_lowers : [mUnit].mapM (lowerAt true) = .ok mLcs := by
+  have h := mUnit_ok
+  unfold mLcs
+  revert h
+  cases [mUnit].mapM (lowerAt true) with
+  | ok u => intro _; rfl
+  | error e => intro h; cases h
+
+/-- `h`'s result is returned in memory. -/
+theorem mUnit_retInMem : C.retInMem Target.x86_64_linux mUnit.composites mUnit.enums hTy.ret.ty = true := by
+  decide +kernel
+
+instance : Profiles [mUnit] := { profile := fun _ => C.Profile.base }
+
+/-- No unit defines `h`. -/
+theorem mUnit_noDef : (srcL [mUnit]).funDefs ⟨none, "h"⟩ = [] := rfl
+
+/-- **The unit links** (`C.Linked.WF`). -/
+theorem mUnit_wf : (srcL [mUnit]).WF := by
+  have hs : (srcL [mUnit]).syms = [⟨none, "g"⟩, ⟨none, "f"⟩] := by decide +kernel
+  have hog : (srcL [mUnit]).objDecls ⟨none, "g"⟩ = [] := by decide +kernel
+  have hof : (srcL [mUnit]).objDecls ⟨none, "f"⟩ = [] := by decide +kernel
+  have hodg : (srcL [mUnit]).objDefs ⟨none, "g"⟩ = [] := by decide +kernel
+  have hodf : (srcL [mUnit]).objDefs ⟨none, "f"⟩ = [] := by decide +kernel
+  have hfg : (srcL [mUnit]).funDecls ⟨none, "g"⟩ = [(0, cG)] := rfl
+  have hff : (srcL [mUnit]).funDecls ⟨none, "f"⟩ = [(0, cF)] := rfl
+  have hfdg : (srcL [mUnit]).funDefs ⟨none, "g"⟩ = [] := rfl
+  have hfdf : (srcL [mUnit]).funDefs ⟨none, "f"⟩ = [(0, cF, cBody)] := rfl
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?tlsNoRef, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by decide, fun u hu u' hu' => by
+    obtain rfl : u = 0 := by simpa using hu
+    obtain rfl : u' = 0 := by simpa using hu'
+    rfl⟩
+  case tlsNoRef =>
+    intro u P hP g hg
+    rcases u with _ | u <;> simp only [List.getElem?_cons_zero, List.getElem?_cons_succ,
+      List.getElem?_nil, reduceCtorEq, Option.some.injEq] at hP
+    subst hP
+    rw [show mUnit.globals = #[] from rfl] at hg; simp at hg
+  · intro P hP; simp only [List.mem_singleton] at hP; subst hP; rfl
+  all_goals intro s hs'; rw [hs] at hs'; simp only [List.mem_cons, List.not_mem_nil, or_false] at hs'
+  all_goals rcases hs' with rfl | rfl
+  all_goals simp only [hog, hof, hodg, hodf, hfg, hff, hfdg, hfdf, List.mem_cons, List.not_mem_nil,
+    or_false, forall_eq, false_implies, implies_true, List.length_nil, List.length_cons]
+  all_goals first | decide | trivial | rfl |
+    exact C.Linked.compatTy_none (by decide +kernel) |
+    (intro h; exact absurd h (by decide)) |
+    (intro h; simp [cF, cG, cH] at h)
+
+/-- **The setting at `mem := true`**, for the unit with `h` (`settingAt`
+at any `mem`). -/
+theorem mUnit_setting_mem : SettingAt ⟨true, false, false, false, true⟩ [mUnit] mLcs :=
+  settingAt ((lowersAt_iff_mapM.2 mUnit_lowers).withMem true) mUnit_wf
+
 /-! ### Binding a floating parameter -/
 
 /-- The lowering of `f`, as a function of its result: its parameters are

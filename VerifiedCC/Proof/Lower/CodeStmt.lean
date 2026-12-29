@@ -181,7 +181,7 @@ inductive MemCallAt (X : ECtx) (fl : Bool) : Ast.Expr → Array Ast.Expr → Fun
       CalleeRAt X fl fn n cc callee n₁ → LowArgsAt X fl args.toList n₁ ca vs n₂ → vaCallOf fty = false →
       sigOf? X.P.enums X.T (memCallType (Frontend.Slice.callType fty args)) fl = some sig →
       C.objSize X.T X.P.composites X.P.enums fty.ret.ty = some sz →
-      C.objAlign X.T X.P.composites X.P.enums fty.ret.ty = some al →
+      C.objAlign X.T X.P.composites X.P.enums fty.ret.ty = some al → (∃ f, directOf fn = some f) →
       MemCallAt X fl fn args fty n (cc ++ ca ++ [.callMem ⟨n₂⟩ callee sig sz al vs]) ⟨n₂⟩ (n₂ + 1)
 
 mutual
@@ -308,6 +308,19 @@ theorem run_mapM {f : α → LM β} {P : α → Nat → β → Nat → Prop}
     obtain ⟨p₂, o₂⟩ := run_mapM hf h₂
     exact ⟨.cons p₁ p₂, o₂.trans o₁⟩
 
+/-- The expression of a `MemStmt.call`: a call returned in memory. -/
+theorem memStmt?_call {X : ECtx} {e fn args fty} (h : memStmt? X e = some (.call fn args fty)) :
+    ∃ gen ty c l, e = .mk (.call fn args fty gen) ty c l ∧ C.retInMem X.T X.P.composites X.P.enums fty.ret.ty = true := by
+  unfold memStmt? at h
+  split at h
+  · split at h
+    · rename_i hr; cases h; exact ⟨_, _, _, _, rfl, hr⟩
+    · cases h
+  · split at h
+    · split at h <;> cases h
+    · cases h
+  · cases h
+
 theorem memStmt?_assign {X : ECtx} {e lv k fn args fty} (h : memStmt? X e = some (.assign lv k fn args fty)) :
     lv.ty.ty = .composite k := by
   unfold memStmt? at h
@@ -316,6 +329,21 @@ theorem memStmt?_assign {X : ECtx} {e lv k fn args fty} (h : memStmt? X e = some
   · split at h
     · rename_i k' hk'; split at h
       · cases h; exact hk'
+      · cases h
+    · cases h
+  · cases h
+
+/-- The expression of a `MemStmt.assign`: a structure assignment from a
+call returned in memory. -/
+theorem memStmt?_assignE {X : ECtx} {e lv k fn args fty} (h : memStmt? X e = some (.assign lv k fn args fty)) :
+    ∃ gen rty rc rl ty c l, e = .mk (.assign lv (.mk (.call fn args fty gen) rty rc rl)) ty c l ∧
+      C.retInMem X.T X.P.composites X.P.enums fty.ret.ty = true := by
+  unfold memStmt? at h
+  split at h
+  · split at h <;> cases h
+  · split at h
+    · split at h
+      · rename_i hr; cases h; exact ⟨_, _, _, _, _, _, _, rfl, hr⟩
       · cases h
     · cases h
   · cases h
@@ -334,23 +362,15 @@ theorem run_memCall {X : ECtx} {fn args fty s p s'} (h : (memCall X fn args fty 
   obtain ⟨u, s₀, h₀, k₀⟩ := run_bind kA
   obtain ⟨hnf, rfl⟩ := run_need h₀
   obtain ⟨cal, s₁, h₁, k₁⟩ := run_bind k₀
-  have hcal : ∃ cc, Em s₀ s₁ cc ∧ CalleeRAt X fl fn s₀.next cc cal s₁.next := by
+  have hcal : (∃ cc, Em s₀ s₁ cc ∧ CalleeRAt X fl fn s₀.next cc cal s₁.next) ∧ ∃ f, directOf fn = some f := by
     unfold calleeOf at h₁
     split at h₁
     · obtain ⟨rf, s₂, h₂, k₂⟩ := run_bind h₁
       obtain ⟨ln, hln, rfl, e₂⟩ := run_symRef h₂
       obtain ⟨rfl, e₃⟩ := run_pure k₂
-      exact ⟨[], Em.refl (by rw [e₃, e₂]), by rw [e₃, e₂]; exact .direct rfl hln⟩
-    · rename_i hnd
-      obtain ⟨cc, q, s₂, hem, hl, k₂⟩ := bindRP (rvalue_inv fn) h₁
-      obtain ⟨rfl, rfl⟩ := run_pure k₂
-      refine ⟨cc, hem, .indirect ?_ hl⟩
-      cases hd : directOf fn with
-      | none => rfl
-      | some f =>
-        obtain ⟨ty₁, c₁, l₁, cf, fe, rp, ty₂, c₂, l₂, rfl⟩ := directOf_some hd
-        exact absurd rfl (hnd f ty₁ c₁ l₁ cf fe rp ty₂ c₂ l₂)
-  obtain ⟨cc, hemc, hlc⟩ := hcal
+      exact ⟨⟨[], Em.refl (by rw [e₃, e₂]), by rw [e₃, e₂]; exact .direct rfl hln⟩, _, rfl⟩
+    · exact (run_fail h₁).elim
+  obtain ⟨⟨cc, hemc, hlc⟩, hdir⟩ := hcal
   obtain ⟨vs, s₂, h₂, k₂⟩ := run_bind k₁
   rw [rvalueArgs_eq] at h₂
   obtain ⟨ca, hema, hla⟩ := args_inv args _ _ _ h₂
@@ -369,7 +389,7 @@ theorem run_memCall {X : ECtx} {fn args fty s p s'} (h : (memCall X fn args fty 
       obtain ⟨rfl, rfl⟩ := run_pure k₆
       refine ⟨_, (hemc.trans hema).trans (Em.push (by rw [ho₆, ho₅])), ?_⟩
       rw [hn₆, hn₅]
-      exact .mk (fun x hx => List.all_eq_true.1 hne x hx) (by simpa using hnf) hlc hla (by simpa using hva) hsig hsz hal
+      exact .mk (fun x hx => List.all_eq_true.1 hne x hx) (by simpa using hnf) hlc hla (by simpa using hva) hsig hsz hal hdir
     · exact (run_fail k₄).elim
   · exact (run_fail k₄).elim
 
