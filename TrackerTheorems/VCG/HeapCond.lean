@@ -35,6 +35,8 @@ ordinary `Red` steps (`step_inert`): at a pure part those of the view
 * The statement rules `reach_vcg_iteToC`, `reach_vcg_whileToC`,
   `reach_vcg_forToC`, and the end of a `do` body's test, `reach_vcg_doTo`
   (a condition of `HFrag`, as `reach_vcg_whileTo`) and `reach_vcg_doToC`.
+  Their continuations also get the moved entry memory's table keeping
+  each raw choice of the entry memory (`FrB.heapInv_raw`).
 
 Not covered: leaves that are pointer comparisons (`p == q`, `q < t`) or
 pointers (`p && p->next`), whose truth or outcome in the view is that of
@@ -735,11 +737,13 @@ theorem reach_vcg_whileToC (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {cnd :
     (hE : HCells M E) (hf : HCond cnd) {x : Int} (hv : condVal ⟨L, A⟩ (hview M E) cnd = some x)
     (hI : I (.stmt (.while cnd body) k A stk M, log))
     (ht : ∀ m₀' M', FrB heap L m₀' A S M' → HeapFrame m₀ m₀' [] → m₀'.next = m₀.next → HeapFrame M M' [] →
-      M'.blocks = M.blocks → (∃ f, M' = { M with ambChoice := f } ∧ m₀' = { m₀ with ambChoice := f }) → ChoicesFromL M M' E → HCells M' E → x ≠ 0 →
+      M'.blocks = M.blocks → (∃ f, M' = { M with ambChoice := f } ∧ m₀' = { m₀ with ambChoice := f } ∧
+        ∀ i v, m₀.ambChoice i = some v → f i = some v) → ChoicesFromL M M' E → HCells M' E → x ≠ 0 →
       I (.stmt body (.loopWhile cnd body k) A stk M', log) →
       Reach (openLTS L E') I W Q (.stmt body (.loopWhile cnd body k) A stk M', log))
     (hf' : ∀ m₀' M', FrB heap L m₀' A S M' → HeapFrame m₀ m₀' [] → m₀'.next = m₀.next → HeapFrame M M' [] →
-      M'.blocks = M.blocks → (∃ f, M' = { M with ambChoice := f } ∧ m₀' = { m₀ with ambChoice := f }) → ChoicesFromL M M' E → HCells M' E → x = 0 →
+      M'.blocks = M.blocks → (∃ f, M' = { M with ambChoice := f } ∧ m₀' = { m₀ with ambChoice := f } ∧
+        ∀ i v, m₀.ambChoice i = some v → f i = some v) → ChoicesFromL M M' E → HCells M' E → x = 0 →
       I (.stmt .null k A stk M', log) → Reach (openLTS L E') I W Q (.stmt .null k A stk M', log)) :
     Reach (openLTS L E') I W Q (.stmt (.while cnd body) k A stk M, log) := by
   refine reach_heap_testC hIK
@@ -747,6 +751,7 @@ theorem reach_vcg_whileToC (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {cnd :
     notAsm_whileCond hE hf hv only_whileS rfl (fun _ _ => only_whileV) (fun _ => by split <;> rfl) hI ?_
   intro M' hI' hI''
   obtain ⟨m₀', hF', hm, hn, hq⟩ := hF.heapInv hI'
+  have hq := hF.heapInv_raw hI' hq
   by_cases hx : x = 0
   · simp only [hx, ne_eq, not_true_eq_false, ↓reduceIte] at hI'' ⊢
     exact hf' m₀' M' hF' hm hn hI'.frame hI'.blocks hq hI'.choices (hI'.cells hE) hx hI''
