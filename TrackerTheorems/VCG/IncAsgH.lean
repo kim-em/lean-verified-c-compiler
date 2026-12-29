@@ -1355,7 +1355,7 @@ theorem AFH.exists {k : RExpr} {M : Mem} (h : AFH L a m S k M) (hd : k.done = no
         obtain ⟨r₀, x', r', hp, ⟨e₀, he₀⟩, hred⟩ := exists_red (hR.agree (hS.agR _ hL.inM)) hdR
         exact ⟨_, _, _, _, .kid (i := 1) rfl hp, hred, he₀.not_builtin⟩
       | some _ =>
-        have hin : Inert L a M₁ (.op (.assign S.Lx S.R) S.ty [kL, kR]) :=
+        have hin : Inert L a M (.op (.assign S.Lx S.R) S.ty [kL, kR]) :=
           hS.inert_asg (hS.slotM hL.inM) (hL.done_to hS) hL.not_bitField hR htR
         obtain ⟨r', M', hred⟩ := hin.slice
           ⟨by
