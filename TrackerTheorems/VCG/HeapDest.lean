@@ -31,7 +31,9 @@ the frame's own slots.
 * `reach_vcg_assignHDestInt`: `lhs = e;` storing an integer through the
   view's location into a `HeapDest` block (`reach_assignHStmt`, the core
   of `reach_vcg_assignHHeapInt`), the frame carried with the
-  destination, and the cells after the write when the block holds none.
+  destination, the new choice table keeping every raw entry of the entry
+  memory's (`HInv.mono`), and the cells after the write when the block
+  holds none.
 -/
 
 open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Sem VerifiedCC.Logic LeanCFrontend LeanCFrontend.Ast
@@ -103,7 +105,8 @@ block or, reused, below the entry memory's `next`): as
 `b` and evaluating `e` to an integer `v`, for a block `b` that is a
 `HeapDest`. `M₁` is the memory just before the byte write, a real memory
 of the run (`HInv`; not the choice made), equal to `M` but for its
-choices, as the entry memory `m₀'` is to `m₀` with the same choices; the
+choices, as the entry memory `m₀'` is to `m₀` with the same choices `f`,
+which keep every raw entry (`some v`) of `m₀`'s table; the
 continuation runs at `setMem M₁ b off …`, the memory after the write,
 with the frame written on both sides, the protected blocks' bound, the
 destination kept for the written memories, and the cells in the written
@@ -117,7 +120,8 @@ theorem reach_vcg_assignHDestInt (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) 
     (hKb : ¬ K b) (hK : ∀ b, K b → b < m₀.next)
     (hI : I (.stmt (.expr (.mk (.assign lhs rhs) ty cat loc)) k A stk M, log))
     (h : ∀ m₀' M₁, FrB heap L m₀' A S M₁ → HeapFrame m₀ m₀' [] → m₀'.next = m₀.next → HInv M E M₁ →
-      (∃ f, M₁ = { M with ambChoice := f } ∧ m₀' = { m₀ with ambChoice := f }) →
+      (∃ f, M₁ = { M with ambChoice := f } ∧ m₀' = { m₀ with ambChoice := f } ∧
+        ∀ i v, m₀.ambChoice i = some v → f i = some v) →
       FrB heap L (setMem m₀' b off ((bytesOfInt n v).map AByte.int)) A S
         (setMem M₁ b off ((bytesOfInt n v).map AByte.int)) →
       (∀ b', K b' → b' < (setMem m₀' b off ((bytesOfInt n v).map AByte.int)).next) →
@@ -131,9 +135,13 @@ theorem reach_vcg_assignHDestInt (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) 
     ⟨hl, ⟨pv, hloc, hlit⟩, hvol, hacc, by simpa [Chunk.size] using hs, hE, hf, .inl ⟨n, sg, v, rfl, rfl, hit, hv⟩⟩
   refine reach_assignHStmt hIK ha hKb hI fun M₁ w bs hI₁ hwr he hI' => ?_
   rw [hwr.int, encode_int] at he; cases he
-  obtain ⟨m₀', hF', hm, hn, hq⟩ := hF.heapInv hI₁
+  obtain ⟨m₀', hF', hm, hn, f, hM, h₀⟩ := hF.heapInv hI₁
   have hd₁ : HeapDest m₀' M₁ b := hd.heapInv hI₁ hn
-  exact h m₀' M₁ hF' hm hn hI₁ hq (hF'.setMemDest hd₁ _ off) (by simpa [hn] using hK) (hd₁.setMem b off _)
+  -- The raw choices kept: `HInv.mono` from `M`, whose table is the entry memory's (`FrB.choice`).
+  have hmono : ∀ i v, m₀.ambChoice i = some v → f i = some v := fun i v hv => by
+    have h' := hI₁.mono i v (by rw [hF.choice.1]; exact hv)
+    rw [hM] at h'; exact h'
+  exact h m₀' M₁ hF' hm hn hI₁ ⟨f, hM, h₀, hmono⟩ (hF'.setMemDest hd₁ _ off) (by simpa [hn] using hK) (hd₁.setMem b off _)
     (fun hne => (hI₁.cells hE).setMem hne) hI'
 
 end
