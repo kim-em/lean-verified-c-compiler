@@ -10,7 +10,7 @@ import TrackerTheorems.VCG.AsgPtrVar
 
 `x = pa + i;` for a pointer variable `x`, `pa`'s value an uncommitted ambiguity
 `.amb b₁ b₂ j .whole` whose upper block `b₂` is a live object, and `i`'s value times the element
-size equal to 0 (`AddZ`; updatecan's `ph = (set*)canong + M*samerows` at naugraph.c:154 with
+size equal to 0 (`AddZ`; updatecan's `ph = (set*)canong + M*(size_t)samerows` at naugraph.c:154 with
 `samerows = 0` and `canong`'s class not yet committed). Adding 0 leaves the memory as it is
 (`Mem.commitAdd`) and makes the ambiguity's `Mem.norm` (`AddZ.red_add`): the ambiguity itself
 when both its blocks are alive, else the start of `b₂`. The pure layer refuses the addition
@@ -22,8 +22,9 @@ done pointer (`RhsP`). Nothing commits: the store writes the pointer's fragments
 * `reach_vcg_assignAmbZero`: over the frame, `x` holding `M.norm (.amb b₁ b₂ j .whole)` after
   it, every block below `M.next` other than `x`'s slot as in `M` (`KeptOut`), and every choice
   as it was.
-* `reach_asgAsgZStmt`, `reach_asgAsgUpStmt`: `x = e₁, p = pa + i;` for an `int` slot `x`, the
-  second half `AsgZ`'s or `AsgUp`'s (`AmbUp.lean`) in the memory the first half's store leaves.
+* `reach_asgAsgZStmt`, `reach_asgAsgUpStmt`: `x = e₁, p = pa + i;`, the first half an `AsgL`
+  store, the second half `AsgZ`'s or `AsgUp`'s (`AmbUp.lean`) in the memory that store leaves.
+  The frame rules below take `x` an `int` slot.
 * `reach_vcg_asgIntPtrAmbZero`, `reach_vcg_asgIntPtrAmbUp`: updatecan's for-init
   `i = samerows, ph = GRAPHROW(canong,samerows,M)` (naugraph.c:154) over the frame, `samerows`
   zero (nothing commits) or positive (the class committed to `b₂`, the frame after the commit).
@@ -292,7 +293,7 @@ variable {L : Linked} {heap : Bool} {E : EnvSpec} {I W Q : State × List Event �
 
 /-- **`p = pa + i;`** for a pointer slot `p`, `pa`'s value an uncommitted ambiguity
 `.amb b₁ b₂ j .whole` and `i`'s value `y`, the offset `y * sz` zero, `b₂` a live object
-(updatecan's `ph = (set*)canong + M*samerows`, naugraph.c:154, with `samerows = 0`): `p` holds
+(updatecan's `ph = (set*)canong + M*(size_t)samerows`, naugraph.c:154, with `samerows = 0`): `p` holds
 `M.norm (.amb b₁ b₂ j .whole)` after it (the ambiguity, both its blocks alive, else the start of
 `b₂`), over the frame at the same entry memory; every block below `M.next` other than `p`'s
 slot as in `M` (`KeptOut`); every choice as it was (nothing commits). -/
@@ -431,7 +432,7 @@ variable {L : Linked} {heap : Bool} {E : EnvSpec} {I W Q : State × List Event �
   {log : List Event} {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem} {k : Cont} {stk : List Frame}
 
 /-- **`i = e₁, p = pa + i₂;` with the offset 0** (updatecan's `(i = samerows, ph = (set*)canong +
-M*samerows)` at naugraph.c:154, `samerows = 0` and `canong`'s class uncommitted): the twin of
+M*(size_t)samerows)` at naugraph.c:154, `samerows = 0` and `canong`'s class uncommitted): the twin of
 `reach_vcg_asgIntPtr` whose second half is `reach_vcg_assignAmbZero`'s, its operands' values
 (`hq`, `hy`) over the frame `i`'s store leaves. `p` holds `M.norm (.amb b₁ b₂ j .whole)` after it,
 every block below `M.next` other than the two slots is as in `M` (`KeptOut`), and every choice
@@ -489,7 +490,7 @@ theorem reach_vcg_asgIntPtrAmbZero (hIK : IKeep I K) (hF : FrB heap L m₀ A S M
 
 
 /-- **`i = e₁, p = pa + i₂;` with the offset positive** (updatecan's `(i = samerows, ph = (set*)canong +
-M*samerows)` at naugraph.c:154, `samerows > 0` and `canong`'s class uncommitted): the twin of
+M*(size_t)samerows)` at naugraph.c:154, `samerows > 0` and `canong`'s class uncommitted): the twin of
 `reach_vcg_asgIntPtr` whose second half is `reach_vcg_assignAmbUp`'s, its operands' values (`hq`,
 `hy`) over the frame `i`'s store leaves. The frame after the commit, made at both its ends, with
 `p` holding `.blk b₂ (y * sz) ps`; every block below `M.next` other than the two slots as in the
