@@ -64,6 +64,23 @@ theorem vbStmt_cstep {E : C.EnvSpec} {log : List C.Event} {l} {s' : C.State}
     (h : C.Step (srcL [vbUnit]) E log vbStmt l s') : TInvAt [vbUnit] ⟨false, false, true, false, false⟩ s' :=
   TInvAt.cstep vb_checkAt h (srcL_vb ▸ vbStmt_sInv) vbStmt_tinv
 
+/-- `vbUnit` is typed at `vla := true` and `mem := true` too: the `vla`
+arm of `Typed.func` types the body at `mem := false` (`Progress.stmt_vla_mem`). -/
+theorem vb_checkAtM : ∀ P ∈ [vbUnit], Typed.checkAt false P true false false false true = true := by
+  intro P hP
+  simp only [List.mem_singleton] at hP; subst hP
+  decide +kernel
+
+/-- Entering `f` (`tinv_entry`) at `vla := true` and `mem := true` gives an
+activation of `f` its body's typing at those flags. -/
+example {a : C.Act} (hu : a.unit = 0) (hfn : a.fn = vbFn) (hb : a.body = vbBody) (bs : List C.BlockId) :
+    ActT [vbUnit] a fun Y ret =>
+      Typed.stmt Y ret vbBody.body false true false false false true = true ∧
+        TypedKAt Y ret ⟨false, false, true, false, true⟩ (.endBlock bs .stop) := by
+  have hd : (srcL [vbUnit]).funDefIn 0 "f" = some (vbFn, vbBody) := by
+    simp [C.Linked.funDefIn, vbUnit, vbFn]
+  exact tinv_entry (ps := [vbUnit]) (F := ⟨false, false, true, false, true⟩) vb_checkAtM hd hu hfn hb bs
+
 /-- The bound's value context of `vbState` is typed at `vla := true`. -/
 theorem vbState_tinv : TInvAt [vbUnit] ⟨false, false, true, false, false⟩ vbState :=
   ⟨.inl ⟨vbUnit, rfl, .val, rfl, by decide +kernel, trivial⟩, fun _ h => nomatch h⟩

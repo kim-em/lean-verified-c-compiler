@@ -181,7 +181,7 @@ inductive MemCallAt (X : ECtx) (fl : Bool) : Ast.Expr → Array Ast.Expr → Fun
       CalleeRAt X fl fn n cc callee n₁ → LowArgsAt X fl args.toList n₁ ca vs n₂ → vaCallOf fty = false →
       sigOf? X.P.enums X.T (memCallType (Frontend.Slice.callType fty args)) fl = some sig →
       C.objSize X.T X.P.composites X.P.enums fty.ret.ty = some sz →
-      C.objAlign X.T X.P.composites X.P.enums fty.ret.ty = some al →
+      C.objAlign X.T X.P.composites X.P.enums fty.ret.ty = some al → (∃ f, directOf fn = some f) →
       MemCallAt X fl fn args fty n (cc ++ ca ++ [.callMem ⟨n₂⟩ callee sig sz al vs]) ⟨n₂⟩ (n₂ + 1)
 
 mutual
@@ -192,14 +192,6 @@ inductive LowSAt (fl : Bool) : SCtx → Ast.Stmt → Nat → St → Nat → Prop
   PR C2-low): the call, then `endFull`. -/
   | callMem {X e fn args fty n code p n₁} : memStmt? X.E e = some (.call fn args fty) →
       MemCallAt X.E fl fn args fty n code p n₁ → LowSAt fl X (.expr e) n (seqList (code ++ [.endFull])) n₁
-  /-- `x = f(args);` with a result returned in memory (`memStmt`): the
-  destination's address, the call, the `copy` from its result object,
-  then `endFull`. -/
-  | assignMem {X e lv k fn args fty n cl a n₁ code p n₂ sz} : memStmt? X.E e = some (.assign lv k fn args fty) →
-      lv.ty.quals.volatile = false → noEffect lv = true → AggCopy X.E k sz → LowLAt X.E fl lv n cl a n₁ →
-      MemCallAt X.E fl fn args fty n₁ code p n₂ →
-      LowSAt fl X (.expr e) n
-        (seqList (cl ++ code ++ [.instr (.copy a (.temp p) sz (aggPad X.E.T X.E.P.composites X.E.P.enums k sz)), .endFull])) n₂
   /-- A statement expression at statement position
   (`Frontend.Stmt.voidStmtExpr?`): its statements, in sequence. -/
   | stmtExpr {X e body n sts n₁} : Frontend.Stmt.voidStmtExpr? (.expr e) = some body →
@@ -308,6 +300,19 @@ theorem run_mapM {f : α → LM β} {P : α → Nat → β → Nat → Prop}
     obtain ⟨p₂, o₂⟩ := run_mapM hf h₂
     exact ⟨.cons p₁ p₂, o₂.trans o₁⟩
 
+/-- The expression of a `MemStmt.call`: a call returned in memory. -/
+theorem memStmt?_call {X : ECtx} {e fn args fty} (h : memStmt? X e = some (.call fn args fty)) :
+    ∃ gen ty c l, e = .mk (.call fn args fty gen) ty c l ∧ C.retInMem X.T X.P.composites X.P.enums fty.ret.ty = true := by
+  unfold memStmt? at h
+  split at h
+  · split at h
+    · rename_i hr; cases h; exact ⟨_, _, _, _, rfl, hr⟩
+    · cases h
+  · split at h
+    · split at h <;> cases h
+    · cases h
+  · cases h
+
 theorem memStmt?_assign {X : ECtx} {e lv k fn args fty} (h : memStmt? X e = some (.assign lv k fn args fty)) :
     lv.ty.ty = .composite k := by
   unfold memStmt? at h
@@ -334,23 +339,15 @@ theorem run_memCall {X : ECtx} {fn args fty s p s'} (h : (memCall X fn args fty 
   obtain ⟨u, s₀, h₀, k₀⟩ := run_bind kA
   obtain ⟨hnf, rfl⟩ := run_need h₀
   obtain ⟨cal, s₁, h₁, k₁⟩ := run_bind k₀
-  have hcal : ∃ cc, Em s₀ s₁ cc ∧ CalleeRAt X fl fn s₀.next cc cal s₁.next := by
+  have hcal : (∃ cc, Em s₀ s₁ cc ∧ CalleeRAt X fl fn s₀.next cc cal s₁.next) ∧ ∃ f, directOf fn = some f := by
     unfold calleeOf at h₁
     split at h₁
     · obtain ⟨rf, s₂, h₂, k₂⟩ := run_bind h₁
       obtain ⟨ln, hln, rfl, e₂⟩ := run_symRef h₂
       obtain ⟨rfl, e₃⟩ := run_pure k₂
-      exact ⟨[], Em.refl (by rw [e₃, e₂]), by rw [e₃, e₂]; exact .direct rfl hln⟩
-    · rename_i hnd
-      obtain ⟨cc, q, s₂, hem, hl, k₂⟩ := bindRP (rvalue_inv fn) h₁
-      obtain ⟨rfl, rfl⟩ := run_pure k₂
-      refine ⟨cc, hem, .indirect ?_ hl⟩
-      cases hd : directOf fn with
-      | none => rfl
-      | some f =>
-        obtain ⟨ty₁, c₁, l₁, cf, fe, rp, ty₂, c₂, l₂, rfl⟩ := directOf_some hd
-        exact absurd rfl (hnd f ty₁ c₁ l₁ cf fe rp ty₂ c₂ l₂)
-  obtain ⟨cc, hemc, hlc⟩ := hcal
+      exact ⟨⟨[], Em.refl (by rw [e₃, e₂]), by rw [e₃, e₂]; exact .direct rfl hln⟩, _, rfl⟩
+    · exact (run_fail h₁).elim
+  obtain ⟨⟨cc, hemc, hlc⟩, hdir⟩ := hcal
   obtain ⟨vs, s₂, h₂, k₂⟩ := run_bind k₁
   rw [rvalueArgs_eq] at h₂
   obtain ⟨ca, hema, hla⟩ := args_inv args _ _ _ h₂
@@ -369,7 +366,7 @@ theorem run_memCall {X : ECtx} {fn args fty s p s'} (h : (memCall X fn args fty 
       obtain ⟨rfl, rfl⟩ := run_pure k₆
       refine ⟨_, (hemc.trans hema).trans (Em.push (by rw [ho₆, ho₅])), ?_⟩
       rw [hn₆, hn₅]
-      exact .mk (fun x hx => List.all_eq_true.1 hne x hx) (by simpa using hnf) hlc hla (by simpa using hva) hsig hsz hal
+      exact .mk (fun x hx => List.all_eq_true.1 hne x hx) (by simpa using hnf) hlc hla (by simpa using hva) hsig hsz hal hdir
     · exact (run_fail k₄).elim
   · exact (run_fail k₄).elim
 
@@ -402,26 +399,7 @@ theorem run_exprStmt {X : SCtx} {e s st s'} (h : (exprStmt X e fl).run s = .ok (
       exact .callMem hms hl
     | assign lv k fn args fty =>
       simp only [memStmt] at h₂
-      obtain ⟨u, s₃, h₃, k₃⟩ := run_bind h₂
-      obtain ⟨hvol, rfl⟩ := run_need h₃
-      obtain ⟨u, s₄, h₄, k₄⟩ := run_bind k₃
-      obtain ⟨hne, rfl⟩ := run_need h₄
-      obtain ⟨u, s₅, h₅, k₅⟩ := run_bind k₄
-      obtain ⟨hok, rfl⟩ := run_need h₅
-      split at k₅
-      · rename_i sz hsz
-        obtain ⟨cl, a, s₆, heml, hll, k₆⟩ := bindL (lvalue_inv lv) k₅
-        obtain ⟨p, s₇, h₇, k₇⟩ := run_bind k₆
-        obtain ⟨code, hem, hl⟩ := run_memCall h₇
-        obtain ⟨u, s₈, h₈, k₈⟩ := run_bind k₇
-        obtain ⟨hn₈, ho₈⟩ := run_emitI h₈
-        obtain ⟨hn₉, ho₉⟩ := run_emit k₈
-        have hk : lv.ty.ty = .composite k := memStmt?_assign hms
-        rw [em_nil (((heml.trans hem).trans (Em.push ho₈)).trans (Em.push ho₉)), hn₉, hn₈]
-        simp only [List.append_assoc, List.cons_append, List.nil_append]
-        rw [← List.append_assoc]
-        exact .assignMem hms (by simpa using hvol) hne ⟨hok, hk ▸ hsz⟩ hll hl
-      · exact (run_fail k₅).elim
+      exact (run_fail h₂).elim
   · rename_i hms
     obtain ⟨⟨st₁, r⟩, s₁, h₁, k₁⟩ := run_bind h
     obtain ⟨s₂, h₂, rfl, hn, ho⟩ := run_sub h₁

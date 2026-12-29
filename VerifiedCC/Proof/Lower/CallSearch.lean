@@ -36,6 +36,8 @@ Owner: lane A (`Lower.correct`).
 
 namespace VerifiedCC.Proof.Lower
 
+variable {mem : Bool}
+
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep VerifiedCC.Proof.Progress VerifiedCC.Frontend
 
@@ -204,10 +206,10 @@ end
 
 /-- **The call-node search.** -/
 theorem callSearch {fl am : Bool} : CallSearchAt fl am := by
-  intro vo ps us _ hS E log dst f sig args K a' m' e c k a stk m P X n rest r n' tail hA hX hV hinv hmem hm hf hK
+  intro vo mem ps us _ hS E log dst f sig args K a' m' e c k a stk m P X n rest r n' tail hA hX hV hinv hmem hm hf hK
   have hAt := hA.atomR hS.lower
   rw [← hX] at hAt
-  obtain ⟨hg, _, hP', ht, _⟩ := hinv.gr_exprT hm
+  obtain ⟨hg, _, hP', ht⟩ := hinv.gr_exprT hm
   have hE := hAt.enums.symm.trans (CStep.enums_of_unit (L := srcL ps) hP')
   rcases MRAt.decomp hAt hE hm (by simp) hg ht with hw | ⟨K₁, h, n₀, c₀, r₀, n₀', tail₀, hK₁, hs, hcode, -, ho, hgh, hth, hmc⟩ |
     ⟨_, _, _, _, _, _, _, -, -, hcode, -, ho, -⟩
@@ -287,10 +289,10 @@ theorem callSearch {fl am : Bool} : CallSearchAt fl am := by
       simpa [MRP, Lc.Act.setDst] using this
 
 /-- **`ExprFactsAt.call` for the expression match at the flag.** -/
-theorem exprMatch_call {fl am : Bool} {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt ⟨fl, vo, false, am, false⟩ ps us)
+theorem exprMatch_call {fl am : Bool} {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt ⟨fl, vo, false, am, mem⟩ ps us)
     {E log i dst f sig args K a' stk' m' e c k a stk m}
     (hms : MSAt (exprMatchAt fl us) ps us fl i (.stmt (.instr (.call dst f sig args)) K a' stk' m') (.expr e c k a stk m))
-    (hinv : InvAt ⟨fl, vo, false, am, false⟩ ps (.expr e c k a stk m)) :
+    (hinv : InvAt ⟨fl, vo, false, am, mem⟩ ps (.expr e c k a stk m)) :
     CallReadyAt ((srcL ps).enums a.unit) fl (exprMatchAt fl us) ps us E log dst f sig args K a' m' e c k a stk m ∨
       HandoffAt fl (exprMatchAt fl us) ps us E i (.expr e c k a stk m, log) (.stmt (.instr (.call dst f sig args)) K a' stk' m') :=
   exprMatch_call_of callSearch hS hms hinv

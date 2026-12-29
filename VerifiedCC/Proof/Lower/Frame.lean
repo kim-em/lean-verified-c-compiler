@@ -626,11 +626,18 @@ theorem DstOK.none {v : C.Val} (h : DstOK none v) : v = .void := h
 
 /-- The destinations of the `Lc` call stack fit the results they wait
 for: an internal caller's that of the activation above it (whose
-result type is `rt`), a pending external call's that of the call's
-result type. -/
+result type is `rt`), or, for a caller of a call returned in memory
+(`Lc.CallMemStep.internal`'s `.internal none K (a.withRes dst bt)`, which
+keeps the result object among its temporaries), no destination for the
+callee's pointer result; a pending external call's that of the call's
+result type, or, for an external call returned in memory
+(`Lc.CallMemStep.external`'s pending frame, read at `Lc.memRetTy`, its
+activation keeping the result object among its temporaries), none. -/
 def DstChain : Option Sty → List Lc.Frame → Prop
-  | rt, .internal dst _ a :: stk => DstTy dst rt ∧ DstChain a.fn.sig.ret stk
-  | _, .pending _ _ _ rt' dst _ a :: stk => DstTy dst (rt'.map (·.ty)) ∧ DstChain a.fn.sig.ret stk
+  | rt, .internal dst _ a :: stk =>
+    (DstTy dst rt ∨ (dst = none ∧ rt = some .ptr ∧ a.tmps ≠ [])) ∧ DstChain a.fn.sig.ret stk
+  | _, .pending _ _ _ rt' dst _ a :: stk =>
+    (DstTy dst (rt'.map (·.ty)) ∨ (dst = none ∧ rt' = some Lc.memRetTy ∧ a.tmps ≠ [])) ∧ DstChain a.fn.sig.ret stk
   | _, [] => True
 
 @[simp] theorem setDst_fn (a : Lc.Act) (dst : Option ATemp) (v : C.Val) : (a.setDst dst v).fn = a.fn := by
@@ -678,6 +685,25 @@ def SuspRAt (fl : Bool) (e : C.RExpr) (c : C.ExprCont) (k : C.Cont) (a : C.Act) 
   ∃ P X, ActRAt fl ps us P a a' ∧ X.E = (funcCtx Target.x86_64_linux P a.body).E ∧ X.vars = funcVars a.body ∧
     EM.susp X e c k a dst (kflat K).1 (kflat K).2 a'
 
+/-- A caller suspended in a call returned in memory at statement
+position, in C and in `Lc` (`FrameRAt.internalMem`): no destination; C's
+continuation is the lowered one's with the call's temporaries `bs` in
+its base; the activations are related without them. -/
+def MemSuspRAt (fl : Bool) (e : C.RExpr) (c : C.ExprCont) (k : C.Cont) (a : C.Act) (dst : Option ATemp) (K : Lc.Cont)
+    (a' : Lc.Act) : Prop :=
+  dst = none ∧ ∃ k₀ bs P X L B, k = k₀.addBases bs ∧ ActRAt fl ps us P a { a' with tmps := [] } ∧ a'.tmps = bs ∧ bs ≠ [] ∧
+    X.E = (funcCtx Target.x86_64_linux P a.body).E ∧ X.vars = funcVars a.body ∧ (∃ fp, e = .hole fp) ∧
+    c = .tmps bs .discard ∧ LowKAt fl X k₀ L B ∧ kflat K = (.endFull :: L, B)
+
+/-- A caller waiting on an external call returned in memory, in C and in
+`Lc` (`FrameRAt.pendingMem`'s fields). -/
+def MemPendRAt (fl : Bool) (rt : QualType) (e : C.RExpr) (c : C.ExprCont) (k : C.Cont) (a : C.Act)
+    (rt' : Option AbiTy) (dst : Option ATemp) (K : Lc.Cont) (a' : Lc.Act) : Prop :=
+  rt' = some Lc.memRetTy ∧ dst = none ∧ ∃ k₀ bs P X L B, k = k₀.addBases bs ∧ ActRAt fl ps us P a { a' with tmps := [] } ∧
+    a'.tmps = bs ∧ bs ≠ [] ∧ X.E = (funcCtx Target.x86_64_linux P a.body).E ∧ X.vars = funcVars a.body ∧
+    (∃ fp, e = .hole fp) ∧ c = .tmps bs .discard ∧ LowKAt fl X k₀ L B ∧ kflat K = (.endFull :: L, B) ∧
+    C.retInMem (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) rt.ty = true ∧ (∃ b, a.outDest = some (.blk b 0 .whole))
+
 /-- Call-stack frames, at the flag `fl`. A pending call's result type is
 related by `RetTyRAt fl` (at `true`, a floating result type with a
 format lowers to its floating IR type), and `Lc` reads the result at it,
@@ -687,6 +713,30 @@ inductive FrameRAt (fl : Bool) : C.Frame → Lc.Frame → Prop
   | pending {f args hist rt e c k a rt' dst K a'} : SuspRAt EM ps us fl e c k a dst K a' →
       RetTyRAt (unitEnums ps a.unit) fl Target.x86_64_linux rt rt' →
       FrameRAt fl (.pending f args hist rt e c k a) (.pending f args hist (rt'.map (abiOf rt.ty)) dst K a')
+  /-- **A caller suspended in a call returned in memory at statement
+  position** (`CallStep.internalMem`, `Lc.CallMemStep.internal`; Quake
+  Q5 PR C2-low-1b-iii): C's full expression is the call's hole, under
+  its temporaries `bs` (`.tmps`, also in the base, `Cont.addBases`),
+  which `Lc` lists in the activation (`Lc.Act.tmps`); `Lc` discards the
+  returned address (no destination), then runs `endFull` and the lowered
+  continuation. The activations are related without the temporaries
+  (`ActRAt` asks none). -/
+  | internalMem {e c k bs a K a' P X L B} : ActRAt fl ps us P a { a' with tmps := [] } → a'.tmps = bs → bs ≠ [] →
+      X.E = (funcCtx Target.x86_64_linux P a.body).E → X.vars = funcVars a.body → (∃ fp, e = .hole fp) →
+      c = .tmps bs .discard → LowKAt fl X k L B → kflat K = (.endFull :: L, B) →
+      FrameRAt fl (.internal e c (k.addBases bs) a) (.internal none K a')
+  /-- **A caller waiting on an external call returned in memory at
+  statement position** (`CallStep.externalMem`,
+  `Lc.CallMemStep.external`; Quake Q5 PR C2-low-1b-iii-B): as
+  `internalMem`, with the result object among the temporaries `bs`, C's
+  call result in memory (`C.retInMem`, so read from `C.Act.outDest`,
+  `C.ExtRetVal`) and `Lc`'s read as INTEGER bits (`Lc.memRetTy`) with no
+  destination. -/
+  | pendingMem {f args hist rt e c k bs a K a' P X L B} : ActRAt fl ps us P a { a' with tmps := [] } → a'.tmps = bs →
+      bs ≠ [] → X.E = (funcCtx Target.x86_64_linux P a.body).E → X.vars = funcVars a.body → (∃ fp, e = .hole fp) →
+      c = .tmps bs .discard → LowKAt fl X k L B → kflat K = (.endFull :: L, B) →
+      C.retInMem (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) rt.ty = true → (∃ b, a.outDest = some (.blk b 0 .whole)) →
+      FrameRAt fl (.pending f args hist rt e c (k.addBases bs) a) (.pending f args hist (some Lc.memRetTy) none K a')
 
 /-- Call stacks, frame by frame. -/
 def StkRAt (fl : Bool) : List C.Frame → List Lc.Frame → Prop := Pw (FrameRAt EM ps us fl)
@@ -709,10 +759,9 @@ theorem StkRAt.contractOK {E : C.EnvSpec} {log : List C.Event} {V : C.Mem} {stk 
   | nil => exact id
   | cons hf _ =>
     cases hf with
-    | internal => exact fun _ => trivial
-    | pending => exact fun _ => trivial
+    | internal | internalMem => exact fun _ => trivial
+    | pending | pendingMem => exact fun _ => trivial
 
-omit [Profiles ps] in
 theorem StkRAt.recordEv {stk stk'} (h : StkRAt EM ps us fl stk stk') (ev : C.Event) :
     StkRAt EM ps us fl (C.recordEv stk ev) (Lc.recordEv stk' ev) := by
   induction h with
@@ -720,31 +769,56 @@ theorem StkRAt.recordEv {stk stk'} (h : StkRAt EM ps us fl stk stk') (ev : C.Eve
   | cons hf hs ih =>
     cases hf with
     | internal hs' => exact .cons (.internal hs') ih
+    | internalMem h1 h2 h3 h4 h5 h6 h7 h8 h9 => exact .cons (.internalMem h1 h2 h3 h4 h5 h6 h7 h8 h9) ih
     | pending hs' hr => exact .cons (.pending hs' hr) hs
+    | pendingMem h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 => exact .cons (.pendingMem h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11) hs
 
-omit [Profiles ps] in
 /-- A pending call on top of the `Lc` stack is one on top of the C
-stack. -/
+stack: an ordinary one (`FrameRAt.pending`) or one returned in memory
+(`FrameRAt.pendingMem`). -/
 theorem StkRAt.pending {stk f args hist rt' dst K a' stk'}
     (h : StkRAt EM ps us fl stk (.pending f args hist rt' dst K a' :: stk')) :
-    ∃ rt e c k a stk₀, stk = .pending f args hist rt e c k a :: stk₀ ∧ SuspRAt EM ps us fl e c k a dst K a' ∧
-      ∃ rt₀, rt' = rt₀.map (abiOf rt.ty) ∧ RetTyRAt (unitEnums ps a.unit) fl Target.x86_64_linux rt rt₀ ∧
+    ∃ rt e c k a stk₀, stk = .pending f args hist rt e c k a :: stk₀ ∧
+      ((SuspRAt EM ps us fl e c k a dst K a' ∧
+        ∃ rt₀, rt' = rt₀.map (abiOf rt.ty) ∧ RetTyRAt (unitEnums ps a.unit) fl Target.x86_64_linux rt rt₀) ∨
+        MemPendRAt ps us fl rt e c k a rt' dst K a') ∧
       StkRAt EM ps us fl stk₀ stk' := by
   cases h with
   | cons hf hs =>
     cases hf with
-    | pending h1 h2 => exact ⟨_, _, _, _, _, _, rfl, h1, _, rfl, h2, hs⟩
+    | pending h1 h2 => exact ⟨_, _, _, _, _, _, rfl, .inl ⟨h1, _, rfl, h2⟩, hs⟩
+    | pendingMem h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 =>
+      exact ⟨_, _, _, _, _, _, rfl, .inr ⟨rfl, rfl, _, _, _, _, _, _, rfl, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11⟩, hs⟩
 
-omit [Profiles ps] in
+/-- The head frame of a pending call, its history replaced. -/
+theorem FrameRAt.pendHist {f args hist hist' rt e c k a rt' dst K a'}
+    (h : FrameRAt EM ps us fl (.pending f args hist rt e c k a) (.pending f args hist rt' dst K a')) :
+    FrameRAt EM ps us fl (.pending f args hist' rt e c k a) (.pending f args hist' rt' dst K a') := by
+  cases h with
+  | pending h1 h2 => exact .pending h1 h2
+  | pendingMem h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 => exact .pendingMem h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11
+
+/-- The head frames of related stacks with a pending call on top. -/
+theorem StkRAt.pending_head {stk f args hist rt' dst K a' stk'}
+    (h : StkRAt EM ps us fl stk (.pending f args hist rt' dst K a' :: stk')) :
+    ∃ rt e c k a stk₀, stk = .pending f args hist rt e c k a :: stk₀ ∧
+      FrameRAt EM ps us fl (.pending f args hist rt e c k a) (.pending f args hist rt' dst K a') ∧
+      StkRAt EM ps us fl stk₀ stk' := by
+  cases h with
+  | cons hf hs =>
+    cases hf with
+    | pending h1 h2 => exact ⟨_, _, _, _, _, _, rfl, .pending h1 h2, hs⟩
+    | pendingMem h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 =>
+      exact ⟨_, _, _, _, _, _, rfl, .pendingMem h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11, hs⟩
+
 theorem StkRAt.pending_c {stk' f args hist rt e c k a stk}
     (h : StkRAt EM ps us fl (.pending f args hist rt e c k a :: stk) stk') :
     ∃ rt' dst K a' stk₀, stk' = .pending f args hist rt' dst K a' :: stk₀ := by
   cases h with
   | cons hf _ =>
     cases hf with
-    | pending => exact ⟨_, _, _, _, _, rfl⟩
+    | pending | pendingMem => exact ⟨_, _, _, _, _, rfl⟩
 
-omit [Profiles ps] in
 /-- No pending call on top of the `Lc` stack: none on top of the C one. -/
 theorem StkRAt.notPending {stk stk'} (h : StkRAt EM ps us fl stk stk')
     (hn : ∀ f args hist rt dst k a stk₀, stk' ≠ .pending f args hist rt dst k a :: stk₀) :
@@ -753,7 +827,6 @@ theorem StkRAt.notPending {stk stk'} (h : StkRAt EM ps us fl stk stk')
   obtain ⟨_, _, _, _, _, rfl⟩ := h.pending_c
   exact hn _ _ _ _ _ _ _ _ rfl
 
-omit [Profiles ps] in
 /-- No internal caller on top of the `Lc` stack: none on top of the C
 one. -/
 theorem StkRAt.notInternal {stk stk'} (h : StkRAt EM ps us fl stk stk')
@@ -763,17 +836,19 @@ theorem StkRAt.notInternal {stk stk'} (h : StkRAt EM ps us fl stk stk')
   cases h with
   | cons hf _ =>
     cases hf with
-    | internal => exact hn _ _ _ _ rfl
+    | internal | internalMem => exact hn _ _ _ _ rfl
 
-omit [Profiles ps] in
 /-- An internal caller on top of the `Lc` stack is one on top of the C
 stack. -/
 theorem StkRAt.internal {stk dst K a' stk'} (h : StkRAt EM ps us fl stk (.internal dst K a' :: stk')) :
-    ∃ e c k a stk₀, stk = .internal e c k a :: stk₀ ∧ SuspRAt EM ps us fl e c k a dst K a' ∧ StkRAt EM ps us fl stk₀ stk' := by
+    ∃ e c k a stk₀, stk = .internal e c k a :: stk₀ ∧
+      (SuspRAt EM ps us fl e c k a dst K a' ∨ MemSuspRAt ps us fl e c k a dst K a') ∧ StkRAt EM ps us fl stk₀ stk' := by
   cases h with
   | cons hf hs =>
     cases hf with
-    | internal h1 => exact ⟨_, _, _, _, _, rfl, h1, hs⟩
+    | internal h1 => exact ⟨_, _, _, _, _, rfl, .inl h1, hs⟩
+    | internalMem h1 h2 h3 h4 h5 h6 h7 h8 h9 =>
+      exact ⟨_, _, _, _, _, rfl, .inr ⟨rfl, _, _, _, _, _, _, rfl, h1, h2, h3, h4, h5, h6, h7, h8, h9⟩, hs⟩
 
 
 

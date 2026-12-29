@@ -170,6 +170,16 @@ theorem cUnit_refines (E : C.EnvSpec) (m₀ : C.Mem) (hm : C.InitMem (srcL [cUni
     Refines (Lc.lts cLcs E) (.wait [] m₀, []) (C.openLTS (srcL [cUnit]) E) (.wait [] m₀, []) :=
   correctAt (lowersAt_iff_mapM.2 cUnit_lowers) (RetainedOK.of_nil rfl) cUnit_wf (.of_initMem hm)
 
+/-- **The setting at `mem := true`**, for the same unit (`settingAt` at
+any `mem`, `checkAt_mem`). -/
+theorem cUnit_setting_mem : SettingAt ⟨true, false, false, false, true⟩ [cUnit] cLcs :=
+  settingAt ((lowersAt_iff_mapM.2 cUnit_lowers).withMem true) cUnit_wf
+
+/-- **The closed refinement at `mem := true`** (`correctAt` at any `mem`). -/
+theorem cUnit_refines_mem (E : C.EnvSpec) (m₀ : C.Mem) (hm : C.InitMem (srcL [cUnit]) m₀) :
+    Refines (Lc.lts cLcs E) (.wait [] m₀, []) (C.openLTS (srcL [cUnit]) E) (.wait [] m₀, []) :=
+  correctAt ((lowersAt_iff_mapM.2 cUnit_lowers).withMem true) (RetainedOK.of_nil rfl) cUnit_wf (.of_initMem hm)
+
 /-! ### Binding a floating parameter -/
 
 /-- The lowering of `f`, as a function of its result: its parameters are

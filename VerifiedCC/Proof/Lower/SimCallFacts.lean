@@ -50,19 +50,39 @@ theorem valsOf_done_kids : ∀ {kids : List C.RExpr} {vs fps}, C.valsOf kids = s
   | .src _ :: _, _, _, h | .loc _ _ :: _, _, _, h | .op .. :: _, _, _, h | .seqd .. :: _, _, _, h
   | .hole _ :: _, _, _, h => by simp [C.valsOf] at h
 
-/-- A call node of a C state with the invariants has the typing facts of
-`Typed`. -/
-theorem call_typed {am mem : Bool} {fl vo : Bool} {ps : List Program} [Profiles ps] {e₁ : C.RExpr} {c k a stk m fn cargs fty gen ty kids x e'}
-    (hinv : InvAt ⟨fl, vo, false, am, mem⟩ ps (.expr e₁ c k a stk m)) (hp : C.Plug e₁ (.op (.call fn cargs fty gen) ty kids) x e') :
+/-- A call node of a C state with the invariants, of a result that is no
+structure or union, has the typing facts of `Typed`. At `mem := true` a
+call node of a memory statement's stage (`MemRAt.callOp`) is of a
+structure or union result (`memCallOk_comp`). -/
+theorem call_typed {am : Bool} {fl vo mem : Bool} {ps : List Program} [Profiles ps] {e₁ : C.RExpr} {c k a stk m fn cargs fty gen ty kids x e'}
+    (hinv : InvAt ⟨fl, vo, false, am, mem⟩ ps (.expr e₁ c k a stk m)) (hp : C.Plug e₁ (.op (.call fn cargs fty gen) ty kids) x e')
+    (hnc : ∀ k, fty.ret.ty ≠ .composite k) :
     ∃ Y, Y.P.enums = (srcL ps).enums a.unit ∧
       Typed.argList Y cargs.toList (Frontend.Slice.callType fty cargs).params fl false vo am = true ∧
       Typed.funTypeOk Y.P.enums (Frontend.Slice.callType fty cargs) fl vo = true ∧ Typed.callArity fty cargs = true := by
-  obtain ⟨ht, -⟩ := hinv.typed
-  rcases ht with ⟨P, hP, htr, -⟩ | ⟨_, _, _, _, ⟨_, _, hse, _⟩ | hse⟩
-  rotate_left
-  · exact absurd rfl (sePre_pos hse hp).not_call
-  · exact absurd rfl (sePost_pos hse hp).not_call
-  obtain ⟨⟨c', l', hs⟩, -⟩ := tr_op (plug_TR hp htr).1
+  have htr : ∃ P, ps[a.unit]? = some P ∧ TRAt (actY P a) ⟨fl, vo, false, am, mem⟩ (.op (.call fn cargs fty gen) ty kids) := by
+    have hm : ∀ {P}, ps[a.unit]? = some P → MemRAt (actY P a) fl vo am e₁ →
+        ∃ P, ps[a.unit]? = some P ∧ TRAt (actY P a) ⟨fl, vo, false, am, true⟩ (.op (.call fn cargs fty gen) ty kids) := by
+      intro P hP hmr
+      rcases memR_plug hp hmr with ⟨h, -⟩ | ⟨h, -⟩
+      · exact ⟨P, hP, h⟩
+      · cases h with
+        | tr h _ => exact ⟨P, hP, h⟩
+        | callOp hok => obtain ⟨k, hk⟩ := memCallOk_comp hok; exact (hnc k hk).elim
+    cases mem with
+    | false =>
+      rcases hinv.typed.1 with ⟨P, hP, htr, -⟩ | ⟨_, _, _, _, ⟨_, _, hse, _⟩ | hse⟩
+      · exact ⟨P, hP, (plug_TR hp htr).1⟩
+      · exact absurd rfl (sePre_pos hse hp).not_call
+      · exact absurd rfl (sePost_pos hse hp).not_call
+    | true =>
+      rcases hinv.typed.1 with ⟨P, hP, htr, -⟩ | ⟨_, _, _, _, ⟨_, _, hse, _⟩ | hse⟩ | ⟨_, P, hP, _, hmr⟩
+      · exact ⟨P, hP, (plug_TR hp htr).1⟩
+      · exact absurd rfl (sePre_pos hse hp).not_call
+      · exact absurd rfl (sePost_pos hse hp).not_call
+      · exact hm hP hmr
+  obtain ⟨P, hP, htr⟩ := htr
+  obtain ⟨⟨c', l', hs⟩, -⟩ := tr_op htr
   refine ⟨actY P a, (CStep.enums_of_unit (L := srcL ps) hP).symm, ?_⟩
   cases fl with
   | false =>
@@ -81,9 +101,10 @@ theorem call_typed {am mem : Bool} {fl vo : Bool} {ps : List Program} [Profiles 
     · simp [AggSrcT] at h
 
 /-- A definition of the units has the typing facts of `Typed.func`. -/
-theorem typed_funDefIn {am : Bool} {fl vo : Bool} {ps : List Program} [Profiles ps] (hT : ∀ P ∈ ps, Typed.checkAt fl P false vo am = true)
+theorem typed_funDefIn {am : Bool} {fl vo mem : Bool} {ps : List Program} [Profiles ps]
+    (hT : ∀ P ∈ ps, Typed.checkAt fl P false vo am false mem = true)
     {u : Nat} {sym : String} {d : FunctionDecl} {body : FunctionBody} (hd : (srcL ps).funDefIn u sym = some (d, body)) :
-    ∃ P, ps[u]? = some P ∧ Typed.func Target.x86_64_linux P d body fl false vo am = true := by
+    ∃ P, ps[u]? = some P ∧ Typed.func Target.x86_64_linux P d body fl false vo am false mem = true := by
   unfold C.Linked.funDefIn at hd
   cases hP : ps[u]? with
   | none => simp [hP] at hd

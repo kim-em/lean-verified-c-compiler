@@ -21,6 +21,8 @@ Owner: lane A (`Lower.correct`).
 
 namespace VerifiedCC.Proof.Lower
 
+variable {mem : Bool}
+
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep
 
@@ -38,9 +40,9 @@ abbrev StmtIH := StmtIHAt ⟨false, false, false, false, false⟩
 
 /-- C's silent step to a statement state of smaller measure that matches
 the same target state. -/
-theorem StmtIHAt.via {am : Bool} {vo : Bool} {n : Nat} (IH : StmtIHAt ⟨fl, vo, false, am, false⟩ EM ps us E n) (hS : SettingAt ⟨fl, vo, false, am, false⟩ ps us) {log i S K a' stk' m' s₀ s k a stk m l t'}
+theorem StmtIHAt.via {am : Bool} {vo : Bool} {n : Nat} (IH : StmtIHAt ⟨fl, vo, false, am, mem⟩ EM ps us E n) (hS : SettingAt ⟨fl, vo, false, am, mem⟩ ps us) {log i S K a' stk' m' s₀ s k a stk m l t'}
     (hst : C.Step (srcL ps) E log s₀ none (.stmt s k a stk m)) (hlt : CMeas (.stmt s k a stk m) < n)
-    (hms : MSAt EM ps us fl i (.stmt S K a' stk' m') (.stmt s k a stk m)) (hinv : InvAt ⟨fl, vo, false, am, false⟩ ps s₀)
+    (hms : MSAt EM ps us fl i (.stmt S K a' stk' m') (.stmt s k a stk m)) (hinv : InvAt ⟨fl, vo, false, am, mem⟩ ps s₀)
     (hlr : LcRes (.stmt S K a' stk' m'))
     (h : Lc.Step us E log (.stmt S K a' stk' m') l t') : ReachAt fl EM ps us E i (s₀, log) l t' :=
   Reach.prepend (cstar1 hst) (IH hlt hms (InvAt.cstep hS.units hS.objs (SettingAt.novol hS) hst hinv) hlr h)
@@ -86,12 +88,12 @@ theorem Inv.goodK {s k a stk m} (hinv : Inv ps (.stmt s k a stk m)) :
 theorem goodK_seq {am mem : Bool} {vo : Bool} {P a B rest k} (h : Progress.GoodKAt ⟨fl, vo, false, am, mem⟩ P a B (.seq rest k)) : Progress.GoodKAt ⟨fl, vo, false, am, mem⟩ P a B k := h.2
 
 /-- **The end of a statement**, related by `StRAt.run`. -/
-theorem null_run {am : Bool} {vo : Bool} (hS : SettingAt ⟨fl, vo, false, am, false⟩ ps us) {n : Nat} (IH : StmtIHAt ⟨fl, vo, false, am, false⟩ EM ps us E n)
+theorem null_run {am : Bool} {vo : Bool} (hS : SettingAt ⟨fl, vo, false, am, mem⟩ ps us) {n : Nat} (IH : StmtIHAt ⟨fl, vo, false, am, mem⟩ EM ps us E n)
     {i S K a' stk' m' k a stk m log l t' P X L B}
     (hA : ActRAt fl ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E)
     (hV : X.vars = funcVars a.body) (hk : LowKAt fl X k L B)
     (hc : cfg S K = (L, B)) (hm : MemEq m m') (hi : meas S K ≤ i) (hstk : StkRAt EM ps us fl stk stk')
-    (hd : DstChain a'.fn.sig.ret stk') (hlt : CMeas (.stmt .null k a stk m) ≤ n) (hinv : InvAt ⟨fl, vo, false, am, false⟩ ps (.stmt .null k a stk m))
+    (hd : DstChain a'.fn.sig.ret stk') (hlt : CMeas (.stmt .null k a stk m) ≤ n) (hinv : InvAt ⟨fl, vo, false, am, mem⟩ ps (.stmt .null k a stk m))
     (hn : ¬ Stutter S K) (hlr : LcRes (.stmt S K a' stk' m')) (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt fl EM ps us E i (.stmt .null k a stk m, log) l t' := by
   cases hk with

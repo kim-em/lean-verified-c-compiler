@@ -368,17 +368,30 @@ theorem objPos_step {am mem : Bool} (hO : ObjsPos ps)
     cases hc with
     | internal _ _ _ _ _ _ _ hdef _ _ _ _ _ _ hb | internalVol _ _ _ _ _ _ _ hdef _ _ _ _ _ _ hb =>
       cases hm'; exact objPos_bindParams hb (hO.params hdef) (hp _ rfl)
-    | internalMem hpl _ _ _ _ _ _ _ _ hcmp _ _ _ hr | internalMemVol hpl _ _ _ _ _ _ _ _ hcmp _ _ _ hr =>
-      exact (no_internalMem hinv.typed hpl hcmp hr).elim
+    | internalMem _ _ _ _ _ _ _ hdef _ _ _ _ _ hr hsz _ hal _ hb
+    | internalMemVol _ _ _ _ _ _ _ hdef _ _ _ _ _ hr hsz _ hal _ hb =>
+      cases hm'
+      have e := congrArg Prod.fst hal
+      simp only at e
+      subst e
+      exact objPos_bindParams hb (hO.params hdef)
+        (objPos_alloc (hp _ rfl) (Nat.lt_of_le_of_lt (Nat.zero_le _) (C.objSize_gt16_of_retInMem hr hsz)))
     | internalVa _ _ _ _ _ _ _ hdef _ _ _ _ _ hb =>
       cases hm'
       exact objPos_vaInstall (objPos_alloc (objPos_alloc (objPos_bindParams hb (hO.params hdef) (hp _ rfl))
         (by decide)) (Nat.lt_of_lt_of_le Nat.zero_lt_one (Nat.le_max_right _ _))) _ _ _
     | external _ _ _ _ _ _ _ _ _ _ _ ht _ hx hrs =>
       cases hm'; exact objPos_pushView (objPos_recordExt (objPos_revealShared hrs (objPos_exposeClosure hx (objPos_toAbiList ht (hp _ rfl)))) _ _ _)
-    | placeRefused => cases hm'
-    | externalMem hpl _ _ _ _ _ _ _ _ _ _ _ _ _ _ hr | placeMemRefused hpl _ _ _ _ _ _ _ _ _ _ _ _ _ _ hr =>
-      exact (no_externalMem hinv.typed hpl hr).elim
+    | placeRefused | placeMemRefused => cases hm'
+    | externalMem _ _ _ _ _ _ _ _ _ _ _ ht _ hx hrs hr hsz _ hal hrv hbt =>
+      cases hm'
+      have h₃ := objPos_revealShared hrs (objPos_exposeClosure hx (objPos_toAbiList ht (hp _ rfl)))
+      have e := congrArg Prod.fst hal
+      simp only at e
+      subst e
+      have h₄ := objPos_reveal hrv (objPos_alloc h₃ (Nat.lt_of_le_of_lt (Nat.zero_le _) (C.objSize_gt16_of_retInMem hr hsz)))
+      refine objPos_pushView (objPos_recordExt (objPos_update h₄ ?_) _ _ _)
+      exact (h₄ _ _ hbt : _ → _ → _)
   | initV _ _ hi => cases hm'; exact objPos_initialise hi (hp _ rfl)
   | initNullptr _ _ _ hi => cases hm'; exact objPos_initialise hi (hp _ rfl)
   | initIndet _ _ _ hb => cases hm'; exact objPos_setBytes (hp _ rfl) hb _ _
@@ -395,7 +408,7 @@ theorem objPos_step {am mem : Bool} (hO : ObjsPos ps)
   | retOut _ _ hr hx hrs => cases hm'; exact objPos_recordRet (objPos_revealShared hrs (objPos_exposeClosure hx (objPos_freeAll _ (objPos_toAbiRet hr (hp _ rfl)))))
   | extRet _ hops hv _ =>
     cases hm'
-    exact objPos_popView (objPos_ofAbiRet (hv.ofAbiRet_of_outDest (pend_outDest_none (hinv.sinv.2.2 _ (List.mem_cons_self ..)) (hinv.typed _ (List.mem_cons_self ..))))
+    exact objPos_popView (C.ExtRetVal.elim (P := fun m m' => ObjPos m → ObjPos m') hv objPos_ofAbiRet objPos_loadAgg
       (objPos_envOps hops (hp _ rfl)))
   | callIn _ ht _ hops hv _ hb | callInVol _ ht _ hops hv _ hb =>
     obtain ⟨_, _, _, _, _, _, _, _, hdef, _⟩ := ht
@@ -435,8 +448,8 @@ theorem objPos_step {am mem : Bool} (hO : ObjsPos ps)
       (fun hal ⟨ha, hpm⟩ => ⟨ha.allocLocals hal, objPos_allocLocals hal (hO.locals ha) hpm⟩) hen
       ⟨hinv.acts.1, hp _ rfl⟩).2
   | tmpsEnd => cases hm'; exact objPos_freeAll _ (hp _ rfl)
-  -- A returning activation with a result object has no internal caller (`InvAt.intRes`).
-  | retInternalMem _ hrd | retInternalMemMissing _ hrd => cases (intRes_none hinv.intRes hinv.typed).symm.trans hrd
+  | retInternalMem _ _ _ _ _ _ hst _ => cases hm'; exact objPos_freeAll _ (objPos_storeAgg hst (hp _ rfl))
+  | retInternalMemMissing => cases hm'; exact objPos_freeAll _ (hp _ rfl)
   -- Inline assembly: the units the invariant holds of have no `asm` (`Typed`).
   | asmEnter | asmS0 | asmRet | asmStep =>
     have hs := hinv.sinv
@@ -446,15 +459,17 @@ theorem objPos_step {am mem : Bool} (hO : ObjsPos ps)
       | (simp [Progress.SInvAt, Progress.MemOKAt, Progress.FrameOKAt] at hs; done)
   | _ => first | (cases hm'; done) | (cases hm'; exact hp _ rfl) | (split at hm' <;> (cases hm'; exact hp _ rfl))
 
-/-- **The invariants along every C step.** -/
-theorem InvAt.cstep {am : Bool} {fl : Bool} (hU : Progress.UnitsAt ⟨fl, vo, false, am, false⟩ (srcL ps)) (hO : ObjsPos ps) (hV : ObjsVolOK ps)
-    {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') (hinv : InvAt ⟨fl, vo, false, am, false⟩ ps s) : InvAt ⟨fl, vo, false, am, false⟩ ps s' :=
+/-- **The invariants along every C step**, at `mem` (`InvAt.step`, with
+`objPos_step`). -/
+theorem InvAt.cstep {am mem : Bool} {fl : Bool} (hU : Progress.UnitsAt ⟨fl, vo, false, am, mem⟩ (srcL ps)) (hO : ObjsPos ps)
+    (hV : ObjsVolOK ps) {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') (hinv : InvAt ⟨fl, vo, false, am, mem⟩ ps s) :
+    InvAt ⟨fl, vo, false, am, mem⟩ ps s' :=
   InvAt.step hU hV h hinv (objPos_step hO h hinv)
 
 /-- The invariants along executions of `C.openLTS`. -/
-theorem InvAt.star {am : Bool} {fl : Bool} (hU : Progress.UnitsAt ⟨fl, vo, false, am, false⟩ (srcL ps)) (hO : ObjsPos ps) (hV : ObjsVolOK ps)
-    {s s' : C.State × List C.Event} {tr}
-    (h : Star (C.openLTS (srcL ps) E) s tr s') (hinv : InvAt ⟨fl, vo, false, am, false⟩ ps s.1) : InvAt ⟨fl, vo, false, am, false⟩ ps s'.1 := by
+theorem InvAt.star {am mem : Bool} {fl : Bool} (hU : Progress.UnitsAt ⟨fl, vo, false, am, mem⟩ (srcL ps)) (hO : ObjsPos ps)
+    (hV : ObjsVolOK ps) {s s' : C.State × List C.Event} {tr}
+    (h : Star (C.openLTS (srcL ps) E) s tr s') (hinv : InvAt ⟨fl, vo, false, am, mem⟩ ps s.1) : InvAt ⟨fl, vo, false, am, mem⟩ ps s'.1 := by
   induction h with
   | refl => exact hinv
   | step hs _ ih => exact ih (InvAt.cstep hU hO hV hs.1 hinv)
