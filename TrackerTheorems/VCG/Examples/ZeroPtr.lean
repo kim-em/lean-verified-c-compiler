@@ -113,11 +113,11 @@ example (hT : L.target = .x86_64_linux) (hIK : IKeep I K) (hF : FrB heap L m₀ 
     (hloc : locVal ⟨L, A⟩ M (initLv sT c i f l₁ l₂) = some (.blk b off ps)) (hcell : ZeroCell M b off 8)
     (hK : ∀ b, K b → b < m₀.next)
     (hI : I (.stmt (.ite (initCmp .ne sT c i f l₁ l₂ l₃ l₄ l₅ l₆ l₇) t e) k A stk M, log))
-    (hf : ∀ cs M', FrB heap L (addCons m₀ cs) A S M' → I (.stmt e k A stk M', log) →
+    (hf : ∀ cs M', FrB heap L (addCons m₀ cs) A S M' → Observed M M' → I (.stmt e k A stk M', log) →
       Reach (openLTS L E) I W Q (.stmt e k A stk M', log)) :
     Reach (openLTS L E) I W Q (.stmt (.ite (initCmp .ne sT c i f l₁ l₂ l₃ l₄ l₅ l₆ l₇) t e) k A stk M, log) :=
   reach_vcg_iteZero hIK hF rfl (access_fp hT _ f) hvf (good_init hloc) hloc hcell (.inr rfl) null_fp hK hI
-    (fun _ _ _ _ _ hx => absurd (by decide) hx) (fun cs M' hF' _ _ _ hI' => hf cs M' hF' hI')
+    (fun _ _ _ _ _ hx => absurd (by decide) hx) (fun cs M' hF' ho _ _ hI' => hf cs M' hF' ho hI')
 
 /-- `if (dispatch.init == NULL) t else e`: the `then` branch. -/
 example (hT : L.target = .x86_64_linux) (hIK : IKeep I K) (hF : FrB heap L m₀ A S M)
@@ -125,11 +125,11 @@ example (hT : L.target = .x86_64_linux) (hIK : IKeep I K) (hF : FrB heap L m₀ 
     (hloc : locVal ⟨L, A⟩ M (initLv sT c i f l₁ l₂) = some (.blk b off ps)) (hcell : ZeroCell M b off 8)
     (hK : ∀ b, K b → b < m₀.next)
     (hI : I (.stmt (.ite (initCmp .eq sT c i f l₁ l₂ l₃ l₄ l₅ l₆ l₇) t e) k A stk M, log))
-    (ht : ∀ cs M', FrB heap L (addCons m₀ cs) A S M' → I (.stmt t k A stk M', log) →
+    (ht : ∀ cs M', FrB heap L (addCons m₀ cs) A S M' → Observed M M' → I (.stmt t k A stk M', log) →
       Reach (openLTS L E) I W Q (.stmt t k A stk M', log)) :
     Reach (openLTS L E) I W Q (.stmt (.ite (initCmp .eq sT c i f l₁ l₂ l₃ l₄ l₅ l₆ l₇) t e) k A stk M, log) :=
   reach_vcg_iteZero hIK hF rfl (access_fp hT _ f) hvf (good_init hloc) hloc hcell (.inl rfl) null_fp hK hI
-    (fun cs M' hF' _ _ _ hI' => ht cs M' hF' hI') (fun _ _ _ _ _ hx => absurd hx (by decide))
+    (fun cs M' hF' ho _ _ hI' => ht cs M' hF' ho hI') (fun _ _ _ _ _ hx => absurd hx (by decide))
 
 end
 
