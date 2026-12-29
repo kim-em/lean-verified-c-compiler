@@ -5,9 +5,6 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import TrackerTheorems.NautyCanonIO.Program
 import TrackerTheorems.VCG.AssignChainMixed
 import TrackerTheorems.VCG.HeapIte
-import TrackerTheorems.VCG.AmbRun
-import TrackerTheorems.VCG.AmbPost
-import TrackerTheorems.VCG.AmbFrame
 
 /-!
 # `count[i] = bmin = bmax = cnt;` on nauty's statements
@@ -21,34 +18,38 @@ them (`TrackerTheorems.NautyCanonIO.naugraph`): the head `count[i]`,
   file and its source line, the only expression statement there in the
   function's body; `stmt272_eq`, `stmt426_eq` check it node by node, the
   source positions left free (`c272`).
-* `head272`: the head's premises (`LinkG`) from the frame: `count`'s slot
-  holding a literal pointer into a heap block, `i`'s the index. The
-  disjointness (`LinkG.avoid`, `LinkG.agree`) is discharged from the
-  frame: `bmin` and `bmax` are slots of their own blocks (`FrB.b_ne`),
-  other than `count`'s and `i`'s, and the heap block is no slot's
-  (`FrB.heap_ne`).
+* `head272`: the head's location, its reads' disjointness from the
+  tail's blocks (`LoadsAvoid`) and its values' agreement across the
+  tail's stores (`ValsAgree`), in any memory `V` where `count` reads as a
+  block pointer into a block `b` and `i` as the index: the real memory
+  for a literal `count`, the view for an ambiguous one. The disjointness
+  is the frame's: `bmin` and `bmax` are slots of their own blocks
+  (`FrB.b_ne`), other than `count`'s and `i`'s, and the heap block is no
+  slot's (`FrB.heap_ne`).
 * `tail272`: the tail (`AsgChain`), `bmin` and `bmax` the frame's integer
-  slots.
-* `reach272`: the statement over the frame (`reach_vcg_assignChainMixed`):
-  after it the destination cell of `count[i]` holds `cnt`'s value
-  (`cellValAt`), and the updated frame has the slots of `bmin` and
-  `bmax` holding it.
-* `real272`, `real272_cell`: `count`'s cell holding an ambiguous `malloc`
-  result `.amb b₁ b₂ j` of a class the view selects (`inKc`): in the
-  literal view (`viewMem`) the cell holds `.blk b₂ 0`
-  (`ptrCellAt_viewMem_some`), `reach272` runs there, and `reach_of_view`
-  lifts it to a real state related to the view's by `SimR`. At the end
-  the real destination cell holds the value too
-  (`MRel.cellValAt_of_view`), at the statement's own continuation,
-  activation and trace, and the view's updated frame gives the real one
-  (`FrB.back`), with `bmin`'s and `bmax`'s slots. `SimR` at the
-  statement is a premise: its establishment in the middle of `refine`
-  (the mode switch) is the simulation's, not this rule's.
+  slots; `cnt272`: its innermost operand, `cnt`, reads the same in every
+  real memory of the run (`hcm`).
+* `reach272`: `count`'s slot holding a literal pointer into a heap block,
+  no cells (`E = []`), by `reach_vcg_assignChainMixed`: after it the
+  destination cell of `count[i]` holds `cnt`'s value (`cellValAt`), and
+  the updated frame has the slots of `bmin` and `bmax` holding it.
+* `reach272amb`: `count`'s slot holding an ambiguous `malloc` result
+  `.amb b₁ b₂ j`, no choice made, its cell the only one (`cell272`): the
+  view locates `count[i]` in `b₂`; the same conclusions, at the memory
+  with the choices the run made (`HInv`).
+* `commit272`: with the index positive, `count + i`'s pointer step
+  commits the class (`Mem.commitAdd`): the choice is none before and
+  `true` after, and the memory after is one with choices among
+  `HChoice`, those the tail's forms are moved to (`AsgChain.formsQ`);
+  `wM_commit`: in `wM`, with `i` one, the step exists and so commits.
+* `wM`, `wM_facts`: a concrete memory where the amb fixture's non-frame
+  facts hold together: the unresolved cell (`HCells`), no choice
+  (`choiceOf = none`), and the element a slot of `b₂` (`SlotAt`).
 -/
 
 namespace VerifiedCC.Logic.VCG.Examples.ChainMixEx
 
-open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Logic VerifiedCC.Proof.Progress LeanCFrontend LeanCFrontend.Ast
+open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Logic LeanCFrontend LeanCFrontend.Ast
   TrackerTheorems.Run
 
 /-! ### The statements as the frontend gives them -/
@@ -148,24 +149,26 @@ theorem FrB.cellAt (hF : FrB heap L m₀ A S M) {x : String} {s : Slot} (hl : lo
 theorem FrB.mem_flat {x : String} {s : Slot} (hl : look S x = some s) : s ∈ flat S := by
   obtain ⟨hs, -⟩ := lookL_mem hl; simpa [flat] using hs
 
-/-- **The head `count[i]`'s premises from the frame** (module
-documentation): `count`'s slot holds a literal pointer to offset `o` of
-a heap block `b`, `i`'s slot the index `k`, the element a slot of `b`.
-The disjointness from the tail's blocks, `bmin`'s and `bmax`'s slots,
-holds by the frame: they are other slots than `count`'s and `i`'s, and
-no slot is a heap block. -/
+/-- `int` bytes. -/
+abbrev ib (v : Int) : List AByte := (bytesOfInt 4 v).map VerifiedCC.C.AByte.int
+
+theorem hfrag272 (l₁ l₂ l₃ l₄ l₅ l₆ : SrcPos) : HFrag (hd l₁ l₂ l₃ l₄ l₅ l₆) :=
+  .deref (.ptrAdd (.conv (.inl rfl) .var) (.conv (.inl rfl) .var))
+
+/-- **The head `count[i]` in a memory `V`** (module documentation):
+`count` reading as offset `o` of a block `b`, `i` as the index `k`,
+element `k` in the block. -/
 theorem head272 (hF : FrB heap L m₀ A S M) {sc si smn smx : Slot} (hc : look S "count" = some sc)
     (hi : look S "i" = some si) (hmn : look S "bmin" = some smn) (hmx : look S "bmax" = some smx)
-    (hloP : LayOK L A tPI .ptr) (hloI : LayOK L A tI (.int 4 true 4)) {b o : Nat}
-    (hq : ptrCellAt M sc.b 0 8 = some (.blk b o .whole)) (hlay : si.lay = .int 4 true 4) {k : Nat}
-    (hk : si.v = .int k) (hh : HeapBlock M b) {blk : Block} (hb : M.blocks b = some blk) (hal : blk.alive = true)
-    (hobj : blk.isObject = true) (hsz : o + 4 * k + 4 ≤ blk.size) (hsl : SlotAt M b (o + 4 * k) 4 4) (v : Int)
-    (l₁ l₂ l₃ l₄ l₅ l₆ : SrcPos) :
-    LinkG ⟨L, A⟩ M [smn.b, smx.b] (hd l₁ l₂ l₃ l₄ l₅ l₆) b (o + 4 * k) (.int 4 true) 4 (.int v)
-      ((bytesOfInt 4 v).map VerifiedCC.C.AByte.int) := by
-  have hp : VerifiedCC.Logic.ptrVal ⟨L, A⟩ M (rd (.local "count") tPI l₁ l₂) = some (.blk b o .whole) :=
-    hF.ptrVal_at hc hloP hq
-  have hiv : pureVal ⟨L, A⟩ M (rd (.local "i") tI l₃ l₄) = some (k : Int) := hF.pureVal hi hlay hk hloI
+    {V : Mem} {b o k : Nat} {l₁ l₂ l₃ l₄ l₅ l₆ : SrcPos}
+    (hp : VerifiedCC.Logic.ptrVal ⟨L, A⟩ V (rd (.local "count") tPI l₁ l₂) = some (.blk b o .whole))
+    (hiv : pureVal ⟨L, A⟩ V (rd (.local "i") tI l₃ l₄) = some (k : Int)) {blk : Block}
+    (hb : V.blocks b = some blk) (hal : blk.alive = true) (hobj : blk.isObject = true)
+    (hsz : o + 4 * k + 4 ≤ blk.size) :
+    locVal ⟨L, A⟩ V (hd l₁ l₂ l₃ l₄ l₅ l₆) = some (.blk b (o + 4 * k) .whole) ∧
+      (∀ bx ∈ [smn.b, smx.b], LoadsAvoid ⟨L, A⟩ V bx (hd l₁ l₂ l₃ l₄ l₅ l₆)) ∧
+      ∀ V' : Mem, V'.blocks sc.b = V.blocks sc.b → V'.blocks si.b = V.blocks si.b → V'.blocks b = V.blocks b →
+        ∀ e₀, Sub e₀ (hd l₁ l₂ l₃ l₄ l₅ l₆) → ValsAgree ⟨L, A⟩ V' V e₀ := by
   have hpa := ptrVal_ptrAdd (sz := 4) (pt := tPI) (cat := .rvalue) (l := l₅) hp hiv hb hal hobj (by omega)
     (by omega) (by push_cast; omega)
   have e : ((o : Int) + (k : Int) * ((4 : Nat) : Int)).toNat = o + 4 * k := by omega
@@ -176,37 +179,22 @@ theorem head272 (hF : FrB heap L m₀ A S M) {sc si smn smx : Slot} (hc : look S
   have hcmx : sc.b ≠ smx.b := hF.b_ne hmx hc (by decide)
   have himn : si.b ≠ smn.b := hF.b_ne hmn hi (by decide)
   have himx : si.b ≠ smx.b := hF.b_ne hmx hi (by decide)
-  have hbmn : smn.b ≠ b := hF.heap_ne hh smn (FrB.mem_flat hmn)
-  have hbmx : smx.b ≠ b := hF.heap_ne hh smx (FrB.mem_flat hmx)
   have hno : ∀ e, (∀ s cst fe rp ty cat loc, e ≠ .mk (.conv .lvalue s cst fe rp) ty cat loc) →
-      ∀ bx, LA ⟨L, A⟩ M bx e := fun e h bx => la_other h
-  exact {
-    loc := by simp only [locVal, hpa]
-    vol := by simp [volFree, namedObj, ptrObj, rd]
-    acc := hloI.2
-    slot := hsl
-    enc := rfl
-    len := by simp [bytesOfInt, Chunk.size]
-    ty := ⟨rfl, .inl ⟨.int, rfl, by decide⟩⟩
-    notB := by simp [Ne.symm hbmn, Ne.symm hbmx]
-    avoid := by
-      intro bx hbx
-      have hc' : sc.b ≠ bx := by simp at hbx; rcases hbx with rfl | rfl <;> assumption
-      have hi' : si.b ≠ bx := by simp at hbx; rcases hbx with rfl | rfl <;> assumption
-      exact loadsAvoid_of (allSub_deref (hno _ (fun _ _ _ _ _ _ _ h => by cases h) _)
-        (allSub_ptrAdd (hno _ (fun _ _ _ _ _ _ _ h => by cases h) _)
-          (allSub_conv (la_rdVar hrc hc') (allSub_var (hno _ (fun _ _ _ _ _ _ _ h => by cases h) _)))
-          (allSub_conv (la_rdVar hri hi') (allSub_var (hno _ (fun _ _ _ _ _ _ _ h => by cases h) _)))))
-    agree := by
-      intro M' hM'
-      have ec := hM'.blocks (b' := sc.b) (by simp [hcmn, hcmx])
-      have ei := hM'.blocks (b' := si.b) (by simp [himn, himx])
-      have eb := hM'.blocks (b' := b) (by simp [Ne.symm hbmn, Ne.symm hbmx])
-      have hvc : ValsAgree ⟨L, A⟩ M' M (rd (.local "count") tPI l₁ l₂) := va_rdVar hrc ec
-      have hvi : ValsAgree ⟨L, A⟩ M' M (rd (.local "i") tI l₃ l₄) := va_rdVar hri ei
-      have hvp := va_ptrAdd (sz := 4) (sub := false) (t := tPI) (c := .rvalue) (l := l₅) hvc hvi hp eb
-      exact allSub_deref (va_deref hvp) (allSub_ptrAdd hvp (allSub_conv hvc (allSub_var va_var))
-        (allSub_conv hvi (allSub_var va_var))) }
+      ∀ bx, LA ⟨L, A⟩ V bx e := fun e h bx => la_other h
+  refine ⟨by simp only [locVal, hpa], ?_, ?_⟩
+  · intro bx hbx
+    have hc' : sc.b ≠ bx := by simp at hbx; rcases hbx with rfl | rfl <;> assumption
+    have hi' : si.b ≠ bx := by simp at hbx; rcases hbx with rfl | rfl <;> assumption
+    exact loadsAvoid_of (allSub_deref (hno _ (fun _ _ _ _ _ _ _ h => by cases h) _)
+      (allSub_ptrAdd (hno _ (fun _ _ _ _ _ _ _ h => by cases h) _)
+        (allSub_conv (la_rdVar hrc hc') (allSub_var (hno _ (fun _ _ _ _ _ _ _ h => by cases h) _)))
+        (allSub_conv (la_rdVar hri hi') (allSub_var (hno _ (fun _ _ _ _ _ _ _ h => by cases h) _)))))
+  · intro V' ec ei eb
+    have hvc : ValsAgree ⟨L, A⟩ V' V (rd (.local "count") tPI l₁ l₂) := va_rdVar hrc ec
+    have hvi : ValsAgree ⟨L, A⟩ V' V (rd (.local "i") tI l₃ l₄) := va_rdVar hri ei
+    have hvp := va_ptrAdd (sz := 4) (sub := false) (t := tPI) (c := .rvalue) (l := l₅) hvc hvi hp eb
+    exact allSub_deref (va_deref hvp) (allSub_ptrAdd hvp (allSub_conv hvc (allSub_var va_var))
+      (allSub_conv hvi (allSub_var va_var)))
 
 /-- **The tail `bmin = bmax = cnt`** from the frame: `bmin` and `bmax`
 integer slots, `cnt` one of value `v`. -/
@@ -232,6 +220,15 @@ theorem tail272 (hF : FrB heap L m₀ A S M) {smn smx sn : Slot} (hmn : look S "
   exact .link (hlk hmn) (by simp [Ne.symm hne]) (slotAt_of_cellAt (FrB.cellAt hF hmn hlmn))
     (.link (hlk hmx) (by simp) (slotAt_of_cellAt (FrB.cellAt hF hmx hlmx)) (.pureInt (.inl (by simp [hpv])) hpv))
 
+/-- **The tail's innermost operand `cnt`** reads the same in every real
+memory of the run (`hcm`): `HInv` keeps the blocks. -/
+theorem cnt272 (hF : FrB heap L m₀ A S M) {sn : Slot} (hn : look S "cnt" = some sn) {E : List HCell}
+    {B : List BlockId} {l₇ l₈ l₉ l₁₀ l₁₁ l₁₂ : SrcPos} (hB : B.length = 2) :
+    ∀ M₁, HInv M E M₁ → ∀ e₀, Sub e₀ (chainCore (tl l₇ l₈ l₉ l₁₀ l₁₁ l₁₂) B) → ValsAgree ⟨L, A⟩ M₁ M e₀ := by
+  intro M₁ hI₁
+  match B, hB with
+  | [_, _], _ => exact allSub_conv (va_rdVar (hF.refBlock hn) (congrFun hI₁.blocks _)) (allSub_var va_var)
+
 end
 
 /-! ### The statement over the frame -/
@@ -240,12 +237,29 @@ section
 variable {heap : Bool} {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop}
   {log : List Event} {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem} {k : Cont} {stk : List Frame}
 
-/-- **naugraph.c:272 (and 426) over the frame**: `count` points to offset
-`o` of a heap block `b` of `int`s, `i` holds `j` with element `j` in
-the block, and `bmin`, `bmax`, `cnt` are `int` slots, `cnt` holding `v`.
-After the statement the destination cell of `count[i]` holds `v`
-(wrapped to `int`), and the updated frame has the slots of `bmin` and
-`bmax` holding it. -/
+theorem not_mem_pair {x y z : BlockId} (hy : x ≠ y) (hz : x ≠ z) : x ∉ [y, z] := by simp [hy, hz]
+
+/-- The tail's slots, and their blocks unprotected. -/
+theorem tailSlots (hF : FrB heap L m₀ A S M) {smn smx : Slot} (hmn : look S "bmin" = some smn)
+    (hmx : look S "bmax" = some smx) (hlmn : smn.lay = .int 4 true 4) (hlmx : smx.lay = .int 4 true 4)
+    (hK : ∀ b', K b' → b' < m₀.next) :
+    (∀ p ∈ [("bmin", smn), ("bmax", smx)], look S p.1 = some p.2 ∧ p.2.lay = .int 4 true 4) ∧
+      ∀ b' ∈ [smn.b, smx.b], ¬ K b' := by
+  refine ⟨?_, ?_⟩
+  · simp only [List.mem_cons, List.not_mem_nil, or_false]; rintro p (rfl | rfl)
+    · exact ⟨hmn, hlmn⟩
+    · exact ⟨hmx, hlmx⟩
+  · simp only [List.mem_cons, List.not_mem_nil, or_false]
+    rintro b' (rfl | rfl) hk
+    · exact absurd (hK _ hk) (Nat.not_lt.mpr (hF.slot_ge (FrB.mem_flat hmn)))
+    · exact absurd (hK _ hk) (Nat.not_lt.mpr (hF.slot_ge (FrB.mem_flat hmx)))
+
+/-- **naugraph.c:272 (and 426) over the frame, `count` literal**: `count`
+points to offset `o` of a heap block `b` of `int`s, `i` holds `j` with
+element `j` in the block, and `bmin`, `bmax`, `cnt` are `int` slots,
+`cnt` holding `v`; no cells (`E = []`). After the statement the
+destination cell of `count[i]` holds `v` (wrapped to `int`), and the
+updated frame has the slots of `bmin` and `bmax` holding it. -/
 theorem reach272 (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {sc si smn smx sn : Slot}
     (hc : look S "count" = some sc) (hi : look S "i" = some si) (hmn : look S "bmin" = some smn)
     (hmx : look S "bmax" = some smx) (hn : look S "cnt" = some sn) (hloP : LayOK L A tPI .ptr)
@@ -256,111 +270,239 @@ theorem reach272 (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {sc si smn smx s
     (hobj : blk.isObject = true) (hsz : o + 4 * j + 4 ≤ blk.size) (hsl : SlotAt M b (o + 4 * j) 4 4)
     (hKb : ¬ K b) (hK : ∀ b', K b' → b' < m₀.next) {l₁ l₂ l₃ l₄ l₅ l₆ l₇ l₈ l₉ l₁₀ l₁₁ l₁₂ l₁₃ : SrcPos}
     (hI : I (.stmt (.expr (c272 l₁ l₂ l₃ l₄ l₅ l₆ l₇ l₈ l₉ l₁₀ l₁₁ l₁₂ l₁₃)) k A stk M, log))
-    (h : ∀ M', cellValAt M' b (o + 4 * j) 4 true 4 = some (wrapInt true 4 v) →
-      FrB heap L (setMem m₀ b (o + 4 * j) ((bytesOfInt 4 v).map VerifiedCC.C.AByte.int)) A
-        (updAll S ["bmin", "bmax"] (.int (wrapInt true 4 v))) M' →
+    (h : ∀ m₀' M₁ M', HInv M [] M₁ → M' = setMem (setMems M₁ [smn.b, smx.b] (ib v)) b (o + 4 * j) (ib v) →
+      cellValAt M' b (o + 4 * j) 4 true 4 = some (wrapInt true 4 v) →
+      FrB heap L (setMem m₀' b (o + 4 * j) (ib v)) A (updAll S ["bmin", "bmax"] (.int (wrapInt true 4 v))) M' →
       I (.stmt .null k A stk M', log) → Reach (openLTS L E) I W Q (.stmt .null k A stk M', log)) :
     Reach (openLTS L E) I W Q (.stmt (.expr (c272 l₁ l₂ l₃ l₄ l₅ l₆ l₇ l₈ l₉ l₁₀ l₁₁ l₁₂ l₁₃)) k A stk M, log) := by
-  have hsmn := hF.slot_ge (FrB.mem_flat hmn)
-  have hsmx := hF.slot_ge (FrB.mem_flat hmx)
-  refine reach_vcg_assignChainMixed (xs := [("bmin", smn), ("bmax", smx)]) hIK hF
-    (by simp only [List.mem_cons, List.not_mem_nil, or_false]; rintro p (rfl | rfl)
-        · exact ⟨hmn, hlmn⟩
-        · exact ⟨hmx, hlmx⟩)
-    (by simp) rfl (tail272 hF hmn hmx hn hloI hlmn hlmx hln hv _ _ _ _ _ _)
-    (head272 hF hc hi hmn hmx hloP hloI hq hlay hj hh hb hal hobj hsz hsl v _ _ _ _ _ _) hh
-    (by
-      simp only [List.map, List.mem_cons, List.not_mem_nil, or_false]
-      intro b' hb'
-      obtain h' | h' | h' := hb' <;> subst h'
-      · exact hKb
-      · exact fun hk => absurd (hK _ hk) (Nat.not_lt.mpr hsmn)
-      · exact fun hk => absurd (hK _ hk) (Nat.not_lt.mpr hsmx))
-    hK hI fun M' hM' hF' _ hI' => h M' ?_ hF' hI'
-  subst hM'
-  exact cellValAt_setMem_self (by
-    obtain ⟨blk', hb', hr⟩ := hsl.readAt
-    refine ⟨blk', ?_, hr⟩
-    rw [setMems_blocks_notin (by
-      simp only [List.map, List.mem_cons, List.not_mem_nil, or_false, not_or]
-      exact ⟨Ne.symm (hF.heap_ne hh smn (FrB.mem_flat hmn)), Ne.symm (hF.heap_ne hh smx (FrB.mem_flat hmx))⟩)]
-    exact hb') v
+  have hbmn : smn.b ≠ b := hF.heap_ne hh smn (FrB.mem_flat hmn)
+  have hbmx : smx.b ≠ b := hF.heap_ne hh smx (FrB.mem_flat hmx)
+  obtain ⟨hloc, hav, hag⟩ := head272 (V := hview M []) hF hc hi hmn hmx (hF.ptrVal_at hc hloP hq)
+    (hF.pureVal hi hlay hj hloI) hb hal hobj hsz (l₁ := l₁) (l₂ := l₂) (l₃ := l₃) (l₄ := l₄)
+    (l₅ := l₅) (l₆ := l₆)
+  have hcB : sc.b ∉ [smn.b, smx.b] := not_mem_pair (hF.b_ne hmn hc (by decide)) (hF.b_ne hmx hc (by decide))
+  have hiB : si.b ∉ [smn.b, smx.b] := not_mem_pair (hF.b_ne hmn hi (by decide)) (hF.b_ne hmx hi (by decide))
+  have hbB : b ∉ [smn.b, smx.b] := not_mem_pair (Ne.symm hbmn) (Ne.symm hbmx)
+  obtain ⟨hxs, hKB⟩ := tailSlots hF hmn hmx hlmn hlmx hK
+  refine reach_vcg_assignChainMixed (E := []) (xs := [("bmin", smn), ("bmax", smx)]) hIK hF
+    (fun c hc => by cases hc) hxs (by simp) (tail272 hF hmn hmx hn hloI hlmn hlmx hln hv _ _ _ _ _ _)
+    (cnt272 hF hn rfl) (hfrag272 _ _ _ _ _ _) hloc rfl (by simp [volFree, namedObj, ptrObj, rd]) hloI.2 rfl hsl
+    (.inl hh) hav (fun Mt hS => hag (hview Mt []) (hS.blocks hcB) (hS.blocks hiB) (hS.blocks hbB))
+    (fun c hc => by cases hc) hKb hKB hK hI fun m₀' M₁ _ _ _ hI₁ _ hF' _ _ _ hI' => h m₀' M₁ _ hI₁ rfl ?_ hF' hI'
+  obtain ⟨blk', hb', hr⟩ := hsl.readAt
+  exact cellValAt_setMem_self ⟨blk', by
+    simp only [List.map_cons, List.map_nil]; rw [setMems_blocks_notin hbB, hI₁.blocks]; exact hb', hr⟩ v
 
-end
+/-! ### An ambiguous `count`, through the view -/
 
-/-! ### An ambiguous `count`, lifted from the literal view -/
+/-- `count`'s cell holding the ambiguous `malloc` result `.amb b₁ b₂ j`,
+the view's literal its upper block's start. -/
+abbrev cell272 (sc b₁ b₂ j : Nat) : HCell := ⟨sc, 0, .amb b₁ b₂ j .whole, b₂, 0⟩
 
-/-- After the statement, at its continuation `k`, activation `A` and
-trace `log`: the destination cell of `count[i]` (offset `off` of `b`)
-holds `x`, and the frame `FrB heap L m₀ A S` holds. -/
-def After272 (heap : Bool) (L : Linked) (m₀ : Mem) (A : Act) (S : List Scope) (k : Cont) (log : List Event)
-    (b off : Nat) (x : Int) (c : State × List Event) : Prop :=
-  ∃ V, c = (.stmt .null k A [] V, log) ∧ cellValAt V b off 4 true 4 = some x ∧ FrB heap L m₀ A S V
+theorem hview_blocks_ne {m : Mem} {E : List HCell} {x : BlockId} (hx : ∀ c ∈ E, c.sb ≠ x) :
+    (hview m E).blocks x = m.blocks x := by
+  rw [hview_blocks]
+  cases m.blocks x with
+  | none => rfl
+  | some blk =>
+    simp only [Option.map_some, wblk, Option.some.injEq]
+    cases blk; congr 1; funext i
+    rcases wb_cases E x i _ with ⟨-, he⟩ | ⟨c, hc, ⟨rfl, -⟩, -⟩
+    · exact he
+    · exact absurd rfl (hx c hc)
 
-theorem heapBlock_viewMem {Kc : List Nat} {m : Mem} {b : BlockId} (h : HeapBlock m b) :
-    HeapBlock (viewMem Kc m) b := by
-  obtain ⟨blk, hb, he⟩ := h
-  exact ⟨litBlk Kc m blk, by rw [viewMem_blocks, hb]; rfl, he⟩
+theorem hview_blocks_congr {m m' : Mem} {E : List HCell} {x : BlockId} (h : m'.blocks x = m.blocks x) :
+    (hview m' E).blocks x = (hview m E).blocks x := by
+  rw [hview_blocks, hview_blocks, h]
 
-section
-variable {fl vo va am mem : Bool} {heap : Bool} {L : Linked} {E : EnvSpec} {log : List Event} {m₀ : Mem} {A : Act}
-  {S : List Scope} {M : Mem} {k : Cont} {Kc : List Nat}
+/-- **The cell is a heap cell**: `count`'s slot holds the ambiguity, no
+choice made, its upper block live. -/
+theorem hcells272 {M : Mem} {sc b₁ b₂ j : Nat} (hq : ptrCellAt M sc 0 8 = some (.amb b₁ b₂ j .whole))
+    (hne : b₁ ≠ b₂) (hch : M.choiceOf j = none) (ha₂ : M.aliveB b₂ = true) (hs₂ : 0 < M.blockSize b₂) :
+    HCells M [cell272 sc b₁ b₂ j] := by
+  intro c hc
+  simp only [List.mem_singleton] at hc; subst hc
+  exact ⟨hq, .inr ⟨rfl, b₁, j, hne, rfl, hch⟩, ha₂, hs₂⟩
 
-/-- **naugraph.c:272 with `count` ambiguous**: the real memory `M`'s cell
-of `count` holds `.amb b₁ b₂ j .whole`, its class one the view selects
-(`hin`); in the literal view `viewMem Kc M` it is `.blk b₂ 0`, and the
-frame (`hF`) and `reach272`'s other premises hold there. Every real state
-related to the view's state at the statement by `SimR` reaches, each
-real state along the way related to a view state by `SimR`, one related
-to a view end (`After272`): there the destination cell of `count[i]`
-holds `cnt`'s value and the updated frame holds. -/
-theorem real272 (hU : UnitsAt ⟨fl, vo, va, am, mem⟩ L) (hvv : va = true → vo = false ∧ am = false)
-    (hF : FrB heap L m₀ A S (viewMem Kc M)) {sc si smn smx sn : Slot}
+/-- **naugraph.c:272 (and 426) over the frame, `count` ambiguous**:
+`count`'s slot holds `.amb b₁ b₂ j`, no choice made (`hch`), the upper
+block `b₂` a heap block of `int`s with element `x` a slot; the rest as
+`reach272`. The view locates `count[i]` at `4 * x` in `b₂`. After the
+statement, at the memory `M₁` with the choices the run made, the
+destination cell holds `v` and the updated frame has the slots of
+`bmin` and `bmax` holding it. -/
+theorem reach272amb (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {sc si smn smx sn : Slot}
     (hc : look S "count" = some sc) (hi : look S "i" = some si) (hmn : look S "bmin" = some smn)
     (hmx : look S "bmax" = some smx) (hn : look S "cnt" = some sn) (hloP : LayOK L A tPI .ptr)
     (hloI : LayOK L A tI (.int 4 true 4)) {b₁ b₂ j : Nat}
-    (hq : ptrCellAt M sc.b 0 8 = some (.amb b₁ b₂ j .whole)) (hin : inKc Kc M j = true)
+    (hq : ptrCellAt M sc.b 0 8 = some (.amb b₁ b₂ j .whole)) (hne : b₁ ≠ b₂) (hch : M.choiceOf j = none)
     (hlay : si.lay = .int 4 true 4) {x : Nat} (hx : si.v = .int x) (hlmn : smn.lay = .int 4 true 4)
     (hlmx : smx.lay = .int 4 true 4) (hln : sn.lay = .int 4 true 4) {v : Int} (hv : sn.v = .int v)
     (hh : HeapBlock M b₂) {blk : Block} (hb : M.blocks b₂ = some blk) (hal : blk.alive = true)
     (hobj : blk.isObject = true) (hsz : 4 * x + 4 ≤ blk.size) (hsl : SlotAt M b₂ (4 * x) 4 4)
-    {l₁ l₂ l₃ l₄ l₅ l₆ l₇ l₈ l₉ l₁₀ l₁₁ l₁₂ l₁₃ : SrcPos} {s : State × List Event}
-    (hsim : SimR ⟨fl, vo, va, am, mem⟩ L s
-      (.stmt (.expr (c272 l₁ l₂ l₃ l₄ l₅ l₆ l₇ l₈ l₉ l₁₀ l₁₁ l₁₂ l₁₃)) k A [] (viewMem Kc M), log)) :
-    Reach (openLTS L E) (Lift (SimR ⟨fl, vo, va, am, mem⟩ L) fun _ => True)
-      (Lift (SimR ⟨fl, vo, va, am, mem⟩ L) fun _ => False)
-      (Lift (SimR ⟨fl, vo, va, am, mem⟩ L) (After272 heap L
-        (setMem m₀ b₂ (4 * x) ((bytesOfInt 4 v).map VerifiedCC.C.AByte.int)) A
-        (updAll S ["bmin", "bmax"] (.int (wrapInt true 4 v))) k log b₂ (4 * x) (wrapInt true 4 v))) s := by
-  have hqv : ptrCellAt (viewMem Kc M) sc.b 0 8 = some (.blk b₂ 0 .whole) := by
-    rw [ptrCellAt_viewMem_some hq]; simp [litPtr, hin]
-  have hview : Reach (openLTS L E) (fun _ => True) (fun _ => False) (After272 heap L
-        (setMem m₀ b₂ (4 * x) ((bytesOfInt 4 v).map VerifiedCC.C.AByte.int)) A
-        (updAll S ["bmin", "bmax"] (.int (wrapInt true 4 v))) k log b₂ (4 * x) (wrapInt true 4 v))
-      (.stmt (.expr (c272 l₁ l₂ l₃ l₄ l₅ l₆ l₇ l₈ l₉ l₁₀ l₁₁ l₁₂ l₁₃)) k A [] (viewMem Kc M), log) :=
-    reach272 (K := fun _ => False) (fun _ _ _ _ _ _ _ _ h => h) hF hc hi hmn hmx hn hloP hloI hqv hlay hx hlmn
-      hlmx hln hv (heapBlock_viewMem hh) (blk := litBlk Kc M blk) (by rw [viewMem_blocks, hb]; rfl) hal hobj
-      (by simpa [litBlk] using hsz) (by simpa using slotAt_viewMem hsl) id (fun _ h => h.elim) trivial
-      fun M' hcell hF' _ => .done ⟨M', rfl, by simpa using hcell, by simpa using hF'⟩
-  exact reach_of_view hU hvv (fun _ h => h) (fun c ⟨_, e, _⟩ => by subst e; trivial) hview s hsim
+    (hKb : ¬ K b₂) (hK : ∀ b', K b' → b' < m₀.next) {l₁ l₂ l₃ l₄ l₅ l₆ l₇ l₈ l₉ l₁₀ l₁₁ l₁₂ l₁₃ : SrcPos}
+    (hI : I (.stmt (.expr (c272 l₁ l₂ l₃ l₄ l₅ l₆ l₇ l₈ l₉ l₁₀ l₁₁ l₁₂ l₁₃)) k A stk M, log))
+    (h : ∀ m₀' M₁ M', HInv M [cell272 sc.b b₁ b₂ j] M₁ →
+      M' = setMem (setMems M₁ [smn.b, smx.b] (ib v)) b₂ (4 * x) (ib v) →
+      cellValAt M' b₂ (4 * x) 4 true 4 = some (wrapInt true 4 v) →
+      FrB heap L (setMem m₀' b₂ (4 * x) (ib v)) A (updAll S ["bmin", "bmax"] (.int (wrapInt true 4 v))) M' →
+      I (.stmt .null k A stk M', log) → Reach (openLTS L E) I W Q (.stmt .null k A stk M', log)) :
+    Reach (openLTS L E) I W Q (.stmt (.expr (c272 l₁ l₂ l₃ l₄ l₅ l₆ l₇ l₈ l₉ l₁₀ l₁₁ l₁₂ l₁₃)) k A stk M, log) := by
+  have hbmn : smn.b ≠ b₂ := hF.heap_ne hh smn (FrB.mem_flat hmn)
+  have hbmx : smx.b ≠ b₂ := hF.heap_ne hh smx (FrB.mem_flat hmx)
+  have hcb : sc.b ≠ b₂ := hF.heap_ne hh sc (FrB.mem_flat hc)
+  have hci : sc.b ≠ si.b := hF.b_ne hi hc (by decide)
+  have hD : HDisj [cell272 sc.b b₁ b₂ j] := by
+    intro c hc d hd _ _ _
+    simp only [List.mem_singleton] at hc hd; subst hc hd; exact ⟨rfl, rfl⟩
+  have hqv : ptrCellAt (hview M [cell272 sc.b b₁ b₂ j]) sc.b 0 8 = some (.blk b₂ 0 .whole) :=
+    ptrCellAt_hview_lit hD (c := cell272 sc.b b₁ b₂ j) (by simp) hq
+  have hvi : ValsAgree ⟨L, A⟩ (hview M [cell272 sc.b b₁ b₂ j]) M (rd (.local "i") tI l₃ l₄) :=
+    va_rdVar (hF.refBlock hi) (hview_blocks_ne (by simpa using hci))
+  have hbv : (hview M [cell272 sc.b b₁ b₂ j]).blocks b₂ = some blk := by
+    rw [hview_blocks_ne (by simpa using hcb)]; exact hb
+  obtain ⟨hloc, hav, hag⟩ := head272 (V := hview M [cell272 sc.b b₁ b₂ j]) (o := 0) hF hc hi hmn hmx
+    (hF.ptrVal_at hc hloP hqv) (by rw [hvi.1]; exact hF.pureVal hi hlay hx hloI) hbv hal hobj (by omega)
+    (l₁ := l₁) (l₂ := l₂) (l₅ := l₅) (l₆ := l₆)
+  rw [Nat.zero_add] at hloc
+  have hcB : sc.b ∉ [smn.b, smx.b] := not_mem_pair (hF.b_ne hmn hc (by decide)) (hF.b_ne hmx hc (by decide))
+  have hiB : si.b ∉ [smn.b, smx.b] := not_mem_pair (hF.b_ne hmn hi (by decide)) (hF.b_ne hmx hi (by decide))
+  have hbB : b₂ ∉ [smn.b, smx.b] := not_mem_pair (Ne.symm hbmn) (Ne.symm hbmx)
+  obtain ⟨hxs, hKB⟩ := tailSlots hF hmn hmx hlmn hlmx hK
+  have hE : HCells M [cell272 sc.b b₁ b₂ j] :=
+    hcells272 hq hne hch (by simp [Mem.aliveB, hb, hal]) (by simp only [Mem.blockSize, hb]; omega)
+  refine reach_vcg_assignChainMixed (E := [cell272 sc.b b₁ b₂ j]) (xs := [("bmin", smn), ("bmax", smx)]) hIK hF
+    hE hxs (by simp) (tail272 hF hmn hmx hn hloI hlmn hlmx hln hv _ _ _ _ _ _)
+    (cnt272 hF hn rfl) (hfrag272 _ _ _ _ _ _) hloc rfl (by simp [volFree, namedObj, ptrObj, rd]) hloI.2 rfl hsl
+    (.inl hh) hav
+    (fun Mt hS => hag _ (hview_blocks_congr (hS.blocks hcB)) (hview_blocks_congr (hS.blocks hiB))
+      (hview_blocks_congr (hS.blocks hbB)))
+    (by simpa using hcB) hKb hKB hK hI fun m₀' M₁ _ _ _ hI₁ _ hF' _ _ _ hI' => h m₀' M₁ _ hI₁ rfl ?_ hF' hI'
+  obtain ⟨blk', hb', hr⟩ := hsl.readAt
+  exact cellValAt_setMem_self ⟨blk', by
+    simp only [List.map_cons, List.map_nil]; rw [setMems_blocks_notin hbB, hI₁.blocks]; exact hb', hr⟩ v
 
-/-- **The real end of `real272`**: at the statement's continuation `k`,
-activation `A` and trace `log`, the real destination cell of `count[i]`
-holds `cnt`'s value (`MRel.cellValAt_of_view`), and the view's frame
-gives the real one (`FrB.back`). -/
-theorem real272_cell {F : Flags} {m₀' : Mem} {S' : List Scope} {b off : Nat} {x : Int} {c : State × List Event}
-    (h : Lift (SimR F L) (After272 heap L m₀' A S' k log b off x) c) :
-    ∃ stk M', c = (.stmt .null k A stk M', log) ∧ cellValAt M' b off 4 true 4 = some x ∧
-      FrB heap L (rMem M' m₀') A (realS M' S') M' := by
-  obtain ⟨⟨c₁, t⟩, ⟨K, ⟨ht, hr⟩, -⟩, V, e, hv, hF⟩ := h
-  obtain ⟨s₁, t'⟩ := c
-  simp only [Prod.mk.injEq] at e
-  obtain ⟨rfl, rfl⟩ := e
-  simp only at ht hr
-  subst ht
-  cases hr with
-  | stmt hm => exact ⟨_, _, rfl, hm.cellValAt_of_view hv, hF.back hm⟩
+/-- **The head's pointer step commits the class** (`commit272`): `count
++ i` with `count` the uncommitted ambiguity and `i` positive. Before the
+step `j` has no choice; after it, `true`, and the memory is `M` with
+choices `HChoice` admits, so the tail's forms, live at the step, are
+moved to it (`AsgChain.formsQ`'s closure) in `reach_vcg_assignChainMixed`. -/
+theorem commit272 {L : Linked} {A : Act} {M : Mem} {sc b₁ b₂ j : Nat} (hch : M.choiceOf j = none)
+    {n : Int} (hn : 0 < n) {e i : Ast.Expr}
+    {ty : QualType} {f₁ f₂ : Footprint} {r : RExpr} {M' : Mem}
+    (hred : Red ⟨L, A⟩ (.op (.ptrAdd e i 4 false) ty [.val (.ptr (.amb b₁ b₂ j .whole)) f₁, .val (.int n) f₂])
+      M r M') :
+    M'.choiceOf j = some true ∧ M' = { M with ambChoice := M'.ambChoice } ∧
+      HChoice M [cell272 sc b₁ b₂ j] M'.ambChoice := by
+  have hc := PtrTo.choiceOf_commit_self (m := M) (b₁ := b₁) (b₂ := b₂) (s := .whole) hch
+  have hpos : 0 < n * 4 := by omega
+  have key : M' = M.commit (.amb b₁ b₂ j .whole) true := by
+    cases hred
+    case ptrAdd => simp [Mem.commitAdd, show n * 4 ≠ 0 by omega, show (0 : Int) < n * 4 from hpos]
+    case pendLift i' _ _ _ hk =>
+      match i', hk with
+      | 0, hk => simp at hk
+      | 1, hk => simp at hk
+    all_goals simp_all [vmStride]
+  subst key
+  have hI : HInv M [cell272 sc b₁ b₂ j] (M.commit (.amb b₁ b₂ j .whole) true) :=
+    (HInv.refl M _).commit (c := cell272 sc b₁ b₂ j) (by simp)
+  refine ⟨hc, commit_eq _ _ _, ?_⟩
+  show HInv M _ _
+  rw [← commit_eq]; exact hI
 
 end
+
+/-! ### A concrete memory for the ambiguous fixture -/
+
+/-- `count`'s slot (block 0): the ambiguity `.amb 1 2 0` in its eight
+fragments. -/
+def cblk : Block where
+  size := 8
+  align := 8
+  contents := fun i => if i < 8 then .frag (.amb 1 2 0 .whole) i else .int 0
+  alive := true
+  addr := none
+  exposed := false
+  born := 0
+  died := none
+  shared := false
+  kind := .object true
+  owner := .unit
+  ty := .unknown
+  regLike := false
+
+/-- The lower candidate of the ambiguity (block 1), an `int` array of two
+elements. -/
+def ablk : Block where
+  size := 8
+  align := 8
+  contents := fun _ => .int 0
+  alive := true
+  addr := none
+  exposed := false
+  born := 0
+  died := none
+  shared := false
+  kind := .object true
+  owner := .unit
+  ty := .unknown
+  regLike := false
+
+/-- The upper candidate (block 2), likewise, a block of the environment's
+heap. -/
+def hblk : Block where
+  size := 8
+  align := 8
+  contents := fun _ => .int 0
+  alive := true
+  addr := some 4096
+  exposed := true
+  born := 0
+  died := none
+  shared := true
+  kind := .object true
+  owner := .envHeap
+  ty := .unknown
+  regLike := false
+
+def wM : Mem :=
+  { Mem.empty with
+    blocks := fun b => if b = 0 then some cblk else if b = 1 then some ablk
+      else if b = 2 then some hblk else none
+    next := 3, clock := 3 }
+
+/-- **The non-frame facts of `reach272amb` hold together in `wM`**: the
+cell holds the unresolved ambiguity and is a heap cell (`HCells`), no
+choice is made, and element 1 of `b₂` is a slot. -/
+theorem wM_facts :
+    ptrCellAt wM 0 0 8 = some (.amb 1 2 0 .whole) ∧ wM.choiceOf 0 = none ∧
+      HCells wM [cell272 0 1 2 0] ∧ SlotAt wM 2 (4 * 1) 4 4 ∧ HeapBlock wM 2 := by
+  have hq : ptrCellAt wM 0 0 8 = some (.amb 1 2 0 .whole) := by decide
+  have hch : wM.choiceOf 0 = none := rfl
+  refine ⟨hq, hch, hcells272 hq (by decide) hch (by decide) (by decide), ?_, ⟨_, rfl, rfl, rfl, rfl⟩⟩
+  exact ⟨hblk, rfl, by decide, rfl, fun _ _ _ _ _ h => h⟩
+
+/-- **The commit fires in `wM`**: the head's pointer step `count + i`,
+`count` the unresolved `.amb 1 2 0` and `i` one, steps to element 1 of
+block 2; the class has no choice before and `true` after, and the
+memory after is one `HChoice` admits (`commit272`). -/
+theorem wM_commit {L : Linked} {A : Act} {e i : Ast.Expr} {ty : QualType} :
+    ∃ M', Red ⟨L, A⟩ (.op (.ptrAdd e i 4 false) ty [.val (.ptr (.amb 1 2 0 .whole)) [], .val (.int 1) []]) wM
+        (.val (.ptr (.blk 2 4 .whole)) []) M' ∧
+      wM.choiceOf 0 = none ∧ M'.choiceOf 0 = some true ∧ HChoice wM [cell272 0 1 2 0] M'.ambChoice := by
+  have hr : Red ⟨L, A⟩ (.op (.ptrAdd e i 4 false) ty [.val (.ptr (.amb 1 2 0 .whole)) [], .val (.int 1) []]) wM
+      (.val (.ptr (.blk 2 4 .whole)) ([] ++ [])) _ :=
+    .ptrAdd (by
+      rintro i j f₁ f₂ - hi - ⟨x, hx, -⟩
+      match i, hi with
+      | 0, hi | 1, hi => simp at hi; subst hi; simp at hx
+      | _ + 2, hi => simp at hi) (by
+      show wM.PtrAdd (wM.norm (.amb 1 2 0 .whole)) (1 * 4) (.blk 2 4 .whole)
+      have : wM.norm (.amb 1 2 0 .whole) = .amb 1 2 0 .whole := by decide
+      rw [this]
+      exact .ambUp (blk := hblk) rfl rfl (by decide) (by decide))
+  obtain ⟨h₁, -, h₂⟩ := commit272 (sc := 0) rfl (by decide : (0 : Int) < 1) hr
+  exact ⟨_, hr, rfl, h₁, h₂⟩
 
 end VerifiedCC.Logic.VCG.Examples.ChainMixEx
