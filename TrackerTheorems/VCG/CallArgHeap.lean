@@ -114,8 +114,8 @@ theorem RRels.μl_eq : ∀ {ks ks' : List RExpr}, RRels E ks ks' → μl ks = μ
   | _, _, .cons h hs => by simp only [μl, RRel.μ_eq h, RRels.μl_eq hs]
 end
 
-theorem heldRead_hnode {n : ExprNode} (hn : HNode n) (ks : List RExpr) : heldRead n ks = false := by
-  obtain ⟨_, _, _, hf⟩ := hn
+theorem heldRead_hnode {n : ExprNode} {ty : QualType} (hn : HNode n ty) (ks : List RExpr) : heldRead n ks = false := by
+  obtain ⟨_, _, hf⟩ := hn
   cases hf <;> (unfold heldRead; split <;> simp [compoundLhs])
 
 mutual

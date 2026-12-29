@@ -204,8 +204,8 @@ theorem cond771_eq : ∃ (A : Ast.Expr) (ty : QualType) (cat : ValueCat) (l l₁
 
 theorem hfrag771 (l₁ l₂ l₃ l₄ l₅ l₆ l₇ l₈ l₉ l₁₀ l₁₁ l₁₂ : SrcPos) :
     HFrag (b771 l₁ l₂ l₃ l₄ l₅ l₆ l₇ l₈ l₉ l₁₀ l₁₁ l₁₂) :=
-  .cmp (.conv (.inr (.inr ⟨rfl, .short, rfl⟩)) (.conv (.inl rfl) .var))
-    (.conv (.inr (.inr ⟨rfl, .short, rfl⟩)) (.conv (.inl rfl) (.deref (.ptrAdd (.conv (.inl rfl) .var)
+  .cmp (.conv (.inr (.inr (.inl ⟨rfl, .short, rfl⟩))) (.conv (.inl rfl) .var))
+    (.conv (.inr (.inr (.inl ⟨rfl, .short, rfl⟩))) (.conv (.inl rfl) (.deref (.ptrAdd (.conv (.inl rfl) .var)
       (.conv (.inl rfl) .var)))))
 
 section
@@ -474,13 +474,13 @@ theorem hfrag239 (l₁ l₂ l₃ l₄ l₅ l₆ l₇ l₈ l₉ l₁₀ l₁₁ l
         tI .rvalue l₁₅) 8 false) (.mk (.pointer tCW) {} none) .rvalue l₁₆) true) tCW .lvalue l₁₇) false false [])
       tW .rvalue l₁₈) :=
     .conv (.inl rfl) (.deref (.ptrAdd (.conv (.inr (.inl rfl)) .var) (.arith (.conv (.inl rfl) .var) .intConst)))
-  exact .cmp (.arith hx hy) (.conv (.inr (.inr ⟨rfl, .int, rfl⟩)) .intConst)
+  exact .cmp (.arith hx hy) (.conv (.inr (.inr (.inl ⟨rfl, .int, rfl⟩))) .intConst)
 
 theorem hfrag396 (l₁ l₂ l₃ l₄ l₅ l₆ l₇ l₈ l₉ l₁₀ l₁₁ l₁₂ l₁₃ l₁₄ l₁₅ : SrcPos) :
     HFrag (a396 l₁ l₂ l₃ l₄ l₅ l₆ l₇ l₈ l₉ l₁₀ l₁₁ l₁₂ l₁₃ l₁₄ l₁₅) :=
   .cmp (.arith (.conv (.inl rfl) (.deref (.conv (.inl rfl) .var)))
     (.conv (.inl rfl) (.deref (.ptrAdd (.conv (.inr (.inl rfl)) .var) (.conv (.inl rfl) .var)))))
-    (.conv (.inr (.inr ⟨rfl, .int, rfl⟩)) .intConst)
+    (.conv (.inr (.inr (.inl ⟨rfl, .int, rfl⟩))) .intConst)
 
 section
 variable {L : Linked} {E' : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {a : Act}
