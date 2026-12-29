@@ -1659,6 +1659,7 @@ theorem reach_allocNullW {S : ANS} {m₀ : Mem} {log : List Event} {Es : List HC
         n.toNat p.toNat → MemOK Mr → AmbJoin Mr (BytesAmb (ptrFrags q)) → Kept K M Mr →
       PostH L a Mr Es S bx off al q ∧ ∀ kxv, PE ⟨L, a⟩ (hview m₀ Es) S.lhs kxv → PE ⟨L, a⟩ (hview Mr Es) S.lhs kxv)
     (h : ∀ ps V' sp hh p q M Mr m M' fp, Wrap.PendIn w.settleCall ps V' → MStar Es m₀ M →
+      (∃ t knr, ExtCallOK L E M a.unit "malloc" S.fty (argTys S.es) vs hh t knr) →
       MallocRet M hh ⟨a.unit, S.fty, argTys S.es, vs⟩ n p (.ptr q) Mr →
       MallocPlaced (E.area (log ++ [.extCall "malloc" [.mk 64 n] sp])) (callMem L a M "malloc" hh S.fty S.es vs)
         n.toNat p.toNat → MemOK Mr → AmbJoin Mr (BytesAmb (ptrFrags q)) → Kept K M Mr → MStar Es Mr m →
@@ -1721,7 +1722,7 @@ theorem reach_allocNullW {S : ANS} {m₀ : Mem} {log : List Event} {Es : List HC
     exact ⟨_, w.plugRet_lift (.kid (i := 0) rfl (.kid (i := 1) rfl (.kid (i := 0) rfl .here)))⟩
   · rintro M r ⟨hm, k, rfl, -⟩
     exact hIK _ _ log m₀ M rfl rfl hm.kept hI
-  · rintro M r e' e'' sp hh p v Mr fp ⟨hm, k, rfl, h'⟩ ⟨fpf, kas, fp₀, hp, hfp₀⟩ hpr - hret hpl hokM hjn hKt hI'
+  · rintro M r e' e'' sp hh p v Mr fp ⟨hm, k, rfl, h'⟩ ⟨fpf, kas, fp₀, hp, hfp₀⟩ hpr hx hret hpl hokM hjn hKt hI'
     obtain ⟨k', hp', rfl⟩ := hcall h' rfl hp
     obtain ⟨kx, kxv, kN, hrl, hpvl, hN, ha, rfl⟩ := h'.plug_call hp'
     rcases w.plugRet_inv hw rfl (by simp [NotPend]) hpr with ⟨f', k₀, hf, he, -, -⟩ | ⟨r'', hpr', rfl⟩
@@ -1735,8 +1736,8 @@ theorem reach_allocNullW {S : ANS} {m₀ : Mem} {log : List Event} {Es : List HC
     refine reach_post hIK hP hkx hw.settleCall hc ?_ w.settleCall _ Mr
       ⟨_, _, rfl, .conv .refl hrl (htr _ hpvl) (reads_settleCall hfp₀), hnl.pe hN, ha⟩ hI'
     rintro V' m M' fp' hm' (⟨hPV, ho⟩ | ⟨rfl, ho⟩) hI''
-    · exact h _ V' sp hh p q M Mr m M' fp' hPV hm hret (hpl hn) hokM (hjn q rfl) hKt hm' (.inl ⟨rfl, ho⟩) hI''
-    · exact h [] _ sp hh p q M Mr m M' fp' (.nil _) hm hret (hpl hn) hokM (hjn q rfl) hKt hm' (.inr ⟨rfl, ho⟩) hI''
+    · exact h _ V' sp hh p q M Mr m M' fp' hPV hm hx hret (hpl hn) hokM (hjn q rfl) hKt hm' (.inl ⟨rfl, ho⟩) hI''
+    · exact h [] _ sp hh p q M Mr m M' fp' (.nil _) hm hx hret (hpl hn) hokM (hjn q rfl) hKt hm' (.inr ⟨rfl, ho⟩) hI''
 
 /-- **What `(lhs = (T *)malloc(n)) == NULL` gives as an operand** (`OpReach.allocNull`), from
 the memory `m₀` and trace `log₀`: the value 0, and a call of `malloc` in a memory `M` of the run
@@ -1746,7 +1747,7 @@ or made. -/
 def ANOut (L : Linked) (E : EnvSpec) (K : BlockId → Prop) (a : Act) (S : ANS) (m₀ : Mem) (log₀ : List Event)
     (Es : List HCell) (n : BitVec 64) (vs : List Val) (bx off : Nat) :
     Int → List PendStore → Mem → List Event → Prop := fun z ps M' log' =>
-  z = 0 ∧ ∃ sp hh p q M Mr m, MStar Es m₀ M ∧ MallocRet M hh ⟨a.unit, S.fty, argTys S.es, vs⟩ n p (.ptr q) Mr ∧
+  z = 0 ∧ ∃ sp hh p q M Mr m, MStar Es m₀ M ∧ (∃ t knr, ExtCallOK L E M a.unit "malloc" S.fty (argTys S.es) vs hh t knr) ∧ MallocRet M hh ⟨a.unit, S.fty, argTys S.es, vs⟩ n p (.ptr q) Mr ∧
     MallocPlaced (E.area (log₀ ++ [.extCall "malloc" [.mk 64 n] sp])) (callMem L a M "malloc" hh S.fty S.es vs)
       n.toNat p.toNat ∧ MemOK Mr ∧ AmbJoin Mr (BytesAmb (ptrFrags q)) ∧ Kept K M Mr ∧ MStar Es Mr m ∧
     PendsLive [anSt bx off q] m ∧ log' = log₀ ++ mallocEvs n p sp ∧
@@ -1757,7 +1758,7 @@ theorem ANOut.live {L : Linked} {E : EnvSpec} {K : BlockId → Prop} {a : Act} {
     {log₀ : List Event} {Es : List HCell} {n : BitVec 64} {vs : List Val} {bx off : Nat} {z : Int}
     {ps : List PendStore} {M' : Mem} {log' : List Event} (hkx : ¬ K bx)
     (h : ANOut L E K a S m₀ log₀ Es n vs bx off z ps M' log') : PendsLive ps M' ∧ PendsOut K ps := by
-  obtain ⟨_, _, _, _, _, _, _, m, _, _, _, _, _, _, _, hlv, _, hps⟩ := h
+  obtain ⟨_, _, _, _, _, _, _, m, _, _, _, _, _, _, _, _, hlv, _, hps⟩ := h
   rcases hps with ⟨rfl, ho⟩ | ⟨rfl, -⟩
   · refine ⟨fun st hst => ?_, fun st hst => by simp at hst; subst hst; exact hkx⟩
     obtain ⟨blk, hb, hal⟩ := hlv st hst
@@ -1798,8 +1799,8 @@ theorem OpReach.allocNull {S : ANS} {m₀ : Mem} {log₀ : List Event} {Es : Lis
   intro w c kk stk M log hc _ hw ⟨hM, hl⟩ hI hcont
   subst M log
   exact reach_allocNullW hc hw hIK hE hk hrt hvd hvg htC hab hn hok hfa hz hK hKb hI hIc hIr hW hfs hv hagF hagA
-    hlv hty hkx hnl hpost fun ps V' sp hh p q M Mr m M' fp hP hm hret hpl hokM hjn hKt hm' hps hI' =>
-      hcont _ ps V' (.inr rfl) hP 0 fp M' _ ⟨rfl, sp, hh, p, q, M, Mr, m, hm, hret, hpl, hokM, hjn, hKt, hm',
+    hlv hty hkx hnl hpost fun ps V' sp hh p q M Mr m M' fp hP hm hx hret hpl hokM hjn hKt hm' hps hI' =>
+      hcont _ ps V' (.inr rfl) hP 0 fp M' _ ⟨rfl, sp, hh, p, q, M, Mr, m, hm, hx, hret, hpl, hokM, hjn, hKt, hm',
         (hpost sp hh p q M Mr hm hret hpl hokM hjn hKt).1.live hm', rfl, hps⟩ hI'
 
 end
@@ -1897,7 +1898,7 @@ theorem reach_allocNullS {S : ANS} {m₀ : Mem} {n : BitVec 64} {bx al : Nat} {t
       · exact absurd rfl hn
       · exact hbo bx hbx
     exact PostH.var hlv hnl hvg htC hn hok hret hokM (hokM.setMem (fun blk hb => hxs blk (hMbx ▸ hb)) 0 _ hjn)
-  · intro ps V' sp hh p q M Mr m M' fp hPV hm hret hpl hokM hjn hKt hm' hps hI'
+  · intro ps V' sp hh p q M Mr m M' fp hPV hm _ hret hpl hokM hjn hKt hm' hps hI'
     obtain rfl := hm.nil
     obtain rfl := hm'.nil
     have hret' := hret

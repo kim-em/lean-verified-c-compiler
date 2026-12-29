@@ -14,6 +14,7 @@ import TrackerTheorems.VCG.FltCpdCmp
 import TrackerTheorems.VCG.Attr
 import TrackerTheorems.VCG.Body
 import TrackerTheorems.VCG.AllocNull
+import TrackerTheorems.VCG.AllocNullOr
 import TrackerTheorems.VCG.AllocStatic
 import TrackerTheorems.VCG.FreeFrame
 import TrackerTheorems.VCG.MemberStatic
@@ -52,6 +53,7 @@ import TrackerTheorems.VCG.Examples.Check206
 import TrackerTheorems.VCG.Examples.Call
 import TrackerTheorems.VCG.Examples.CallFacts
 import TrackerTheorems.VCG.Examples.CallProgram
+import TrackerTheorems.VCG.Examples.AllocNullOr
 import TrackerTheorems.VCG.Examples.Dynalloc
 import TrackerTheorems.VCG.Examples.DynallocProgram
 import TrackerTheorems.VCG.Examples.ConvProgram

@@ -396,7 +396,7 @@ theorem ANOut.live_rest {L : Linked} {E : EnvSpec} {K : BlockId → Prop} {a : A
     (h : ANOut L E K a S m₀ log₀ Es n vs bx off z ps M log') (hperm : ps.Perm (psf ++ ps'))
     (h₁ : PendsFired psf M M₁) : PendsLive ps' M₁ ∧ PendsOut K ps' := by
   have hl := h.live hkx
-  obtain ⟨_, _, _, _, q, _, _, _, _, _, _, _, _, _, _, _, _, hps⟩ := h
+  obtain ⟨_, _, _, _, q, _, _, _, _, _, _, _, _, _, _, _, _, _, hps⟩ := h
   have hps' : ps = [] ∨ ps = [anSt bx off q] := by
     rcases hps with ⟨rfl, -⟩ | ⟨rfl, -⟩
     · exact .inr rfl
@@ -726,7 +726,8 @@ the structure `c`, a non-volatile data pointer at an offset aligned to 8, within
 `sz` bytes, at most `n₁`. The first call's premises are `reach_vcg_asgMallocStmt`'s at `M`; the
 second call's (`hc₂`, `hIr₂`) are at each memory `M₂` it may be made in: after the first call's
 return in `M₁`, the store of its pointer `q₁` into `x` and the first test's observation (`M₁'`),
-with `q₁`'s class possibly committed by `x->f` (`HInv` over `x`'s cell). `n₂ ≠ 0`, so the
+with `q₁`'s class possibly committed by `x->f` (`HInv` over `x`'s cell), the first call made
+with its definition checked (`ExtCallOK`, of the home `hh₁` it recorded). `n₂ ≠ 0`, so the
 `then` branch is never taken. The continuation runs the `else` branch in the memory `M'`. -/
 theorem reach_vcg_iteAllocNullOr {t e : Stmt} (hIK : IKeep I K) (hstk : Internal stk)
     (hF : FrB true L m₀ A S M) {x : String} {s : Slot} (hl : look S x = some s) (hlay : s.lay = .ptr)
@@ -745,7 +746,8 @@ theorem reach_vcg_iteAllocNullOr {t e : Stmt} (hIK : IKeep I K) (hstk : Internal
       abis = [.mk 64 n₁])
     (hrt₁ : fty₁.ret.ty.nonAtomic = .pointer tv₁) (hvd₁ : fromVoidPtr (.pointer tv₁) = true)
     (hvg₁ : fromVoidPtr tyg₁.ty = true) (htC₁ : ∃ t, tC₁.ty = .pointer t) (hN₁ : NullE N₁)
-    (hc₂ : ∀ hh₁ p₁ q₁ M₁ M₁' M₂, MallocRet M hh₁ ⟨A.unit, fty₁, argTys es₁, vs₁⟩ n₁ p₁ (.ptr q₁) M₁ →
+    (hc₂ : ∀ hh₁ p₁ q₁ M₁ M₁' M₂, (∃ t knr, ExtCallOK L E M A.unit "malloc" fty₁ (argTys es₁) vs₁ hh₁ t knr) →
+      MallocRet M hh₁ ⟨A.unit, fty₁, argTys es₁, vs₁⟩ n₁ p₁ (.ptr q₁) M₁ →
       Observed (storePtrMem M₁ s.b 0 q₁) M₁' → HInv M₁' [⟨s.b, 0, q₁, M.next, 0⟩] M₂ →
       ExtOK L E A "malloc" fty₂ bg es₂ vs₂ M₂ ∧ FnG ⟨L, A⟩ M₂ bg f₂ (.src f₂) ∧
       argVals ⟨L, A⟩ M₂ es₂.toList = some vs₂ ∧ AllSub (ValsAgree ⟨L, A⟩ M₂ M₁') f₂ ∧
@@ -837,8 +839,8 @@ theorem reach_vcg_iteAllocNullOr {t e : Stmt} (hIK : IKeep I K) (hstk : Internal
       ANOut L E K A S₂ M₁ log₁ [⟨s.b, 0, q₁, M.next, 0⟩] n₂ vs₂ M.next mb.offset y psB MB log'
   have hB : ∀ ps M' log' M₁, ANOut L E K A S₁ M log [] n₁ vs₁ s.b 0 0 ps M' log' → PendsFired ps M' M₁ →
       OpReach L E I W Q A S₂.E (fun M'' log'' => M'' = M₁ ∧ log'' = log') (PB M₁ log') := by
-    rintro ps M' log' M₁ ⟨-, sp, hh, p, q, Mc, Mr, m, hm, hret, hpl, hokr, hjn, hKt, hm', -, rfl, hps⟩ hpf
-    rw [hm.nil] at hret hpl hKt
+    rintro ps M' log' M₁ ⟨-, sp, hh, p, q, Mc, Mr, m, hm, hxc, hret, hpl, hokr, hjn, hKt, hm', -, rfl, hps⟩ hpf
+    rw [hm.nil] at hxc hret hpl hKt
     rw [hm'.nil] at hps
     have hobs : Observed (storePtrMem Mr s.b 0 q) M₁ := obs_fired hps hpf
     obtain ⟨⟨cs, -, hF₁⟩, -, -, hnx, hamb, -, hbo, hch, hsl₁, hrd₁, hq₁, hhb₁, -, -, hp16, hqf, hz₁⟩ :=
@@ -850,7 +852,7 @@ theorem reach_vcg_iteAllocNullOr {t e : Stmt} (hIK : IKeep I K) (hstk : Internal
       (fun i hi => by rw [hch]; exact hfa i (by rw [hamb] at hi; omega)) (hz₁.noEmpty hz)
       (hx ▸ hOK.loc) (hx ▸ hOK.vol) hlo hsl₁ hrd₁ hq₁ ?_ hhb₁.1
       (Nat.dvd_trans (by decide : 8 ∣ 16) (Nat.dvd_of_mod_eq_zero hp16)) hmb hcs hmo hma hsn hmt hmv hxM
-      (fun M₂ hM₂ => hc₂ hh p q Mr M₁ M₂ hret hobs hM₂) hn₂ hrt₂ hvd₂ hvg₂ htC₂ hN₂
+      (fun M₂ hM₂ => hc₂ hh p q Mr M₁ M₂ hxc hret hobs hM₂) hn₂ hrt₂ hvd₂ hvg₂ htC₂ hN₂
       (fun st sp' => hIc₂ st sp p sp')
       (fun M₂ st sp' hh' p' hM₂ hma' hpl' => hIr₂ st sp hh p q Mr M₁ M₂ sp' hh' p' hret hobs hM₂ hma' hpl') hW).mono
       fun y psB MB log'' hP => ⟨sp, hh, p, q, Mr, hret, hpl, hokr, hjn, hKt, hobs, rfl, hP⟩
@@ -871,7 +873,7 @@ theorem reach_vcg_iteAllocNullOr {t e : Stmt} (hIK : IKeep I K) (hstk : Internal
   · rintro r ps' M' log' M₂ (⟨z, ps, M₀, hPA, -, hz0, -, -⟩ | ⟨ps, M₀, M₁, log₁, y, psB, MB, psf, hPA, hpf₁,
       ⟨sp₁, hh₁, p₁, q₁, Mr₁, hret₁, hpl₁, hokr₁, hjn₁, hKt₁, hobs₁, rfl, hB'⟩, hperm, hpf, -⟩) hpf₂ - hI'
     · exact absurd hPA.1 hz0
-    obtain ⟨-, sp, hh, p, q, Mc, Mr, m, hm, hret, hpl, hokr, hjn, hKt, hm', -, rfl, hps⟩ := hB'
+    obtain ⟨-, sp, hh, p, q, Mc, Mr, m, hm, -, hret, hpl, hokr, hjn, hKt, hm', -, rfl, hps⟩ := hB'
     have hps' : psB = [] ∨ psB = [anSt M.next mb.offset q] := by
       rcases hps with ⟨rfl, -⟩ | ⟨rfl, -⟩
       · exact .inr rfl
