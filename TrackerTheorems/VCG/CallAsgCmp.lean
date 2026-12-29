@@ -61,9 +61,9 @@ the caller builds from the previous operand's result; their result (`OrCR`, `And
 operand gave the deciding value only through that operand's `Inv i` (that the operands before
 it gave `0`, resp. nonzero, is what the caller's `Inv i` records, not a clause of `OrCR`). A
 call's facts after an earlier call: `CallOK.transport` moves them from the first call's memory
-(the callee and arguments the same); the callee's precondition is taken as an argument part and
-a memory part depending only on the blocks below the frame's entry memory (`MemBelow`,
-`MemBelow.after`).
+(the callee and arguments the same). In naugraph.c:206's rules (`fix206G` and its instances) the
+callee's precondition is taken as an argument part and a memory part, the memory part asked at
+the memories where the calls run.
 
 naugraph.c:206-208 is `fix206G` in `Examples/CallNest.lean` (`fix206Next` its frontend shape); its `D1`, nauty's
 `(split1 = hint, ISELEMENT(active,split1))`, a comma with an assignment, is an operand by
@@ -1374,31 +1374,5 @@ theorem CallOK.transport {L : Linked} {a : Act} {u : Nat} {sym : String} {d : Fu
     (h : CallOK L a u sym d b fty bg es vs m) (hok : MemOK m') (hb : m'.blocks bg = m.blocks bg)
     (hp : ∀ v ∈ vs, Passable m' v) : CallOK L a u sym d b fty bg es vs m' :=
   ⟨h.callee, h.fit, h.agree, hok, by obtain ⟨blk, h1, h2⟩ := h.fn; exact ⟨blk, hb.trans h1, h2⟩, hp⟩
-
-/-- **A memory fact that depends only on the blocks below `m₀'.next`** (the frame's entry
-memory): a callee's precondition's memory part that a call keeping the caller's memory and a
-store into a slot of the frame keep. -/
-def MemBelow (PM : Mem → Prop) (m₀' : Mem) : Prop :=
-  ∀ M M', PM M → (∀ b, b < m₀'.next → M'.blocks b = M.blocks b) → PM M'
-
-theorem memBelow_of_blocks {PM : Mem → Prop} {m₀' : Mem} {b : BlockId} (hb : b < m₀'.next)
-    (h : ∀ M M', PM M → M'.blocks b = M.blocks b → PM M') : MemBelow PM m₀' :=
-  fun M M' hP he => h M M' hP (he b hb)
-
-theorem MemBelow.and {PM PM' : Mem → Prop} {m₀' : Mem} (h : MemBelow PM m₀') (h' : MemBelow PM' m₀') :
-    MemBelow (fun M => PM M ∧ PM' M) m₀' :=
-  fun M M' hP he => ⟨h M M' hP.1 he, h' M M' hP.2 he⟩
-
-theorem MemBelow.const {p : Prop} {m₀' : Mem} : MemBelow (fun _ => p) m₀' := fun _ _ h _ => h
-
-/-- **Kept by a call and a store into the frame**: a call keeping the caller's memory (`KeepsOn`)
-from `M`, above the entry memory, then a store into a block at or above the entry memory's
-`next`. -/
-theorem MemBelow.after {PM : Mem → Prop} {m₀' M Mr : Mem} (h : MemBelow PM m₀') (hP : PM M)
-    (hle : m₀'.next ≤ M.next) {cs : List PlaceCon} (hk : KeepsOn M Mr [] cs) {bx n : Nat} {z : Int}
-    (hbx : m₀'.next ≤ bx) : PM (storeMem Mr bx n z) :=
-  h M _ hP fun b hb => by
-    rw [storeMem_blocks_ne (by intro he; subst he; bomega)]
-    exact hk.old b (by bomega) (by simp)
 
 end VerifiedCC.Logic.VCG

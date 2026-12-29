@@ -49,6 +49,9 @@ one in the view; its docstring lists the conditions on the cell and the array, t
 theorem's other premises being that `firstcode` resolves, is not
 `volatile`, the layouts of `short` and `short *`, and that `level` and
 `code` read. It is not a claim about a particular run of nauty.
+`comma771_amb` runs `(0, code == firstcode[level])` under the same
+conditions by `OpReach.commaHeap`, the right operand of a comma reading
+through the ambiguous cell.
 -/
 
 namespace VerifiedCC.Logic.VCG.Examples.HeapOpEx
@@ -349,6 +352,36 @@ theorem firstcode_amb {L : Linked} {A : Act} {M : Mem} {bf b₁ b₂ : BlockId} 
   · simp only [pureVal, Ast.Expr.ty] at hx hc ⊢
     simp only [hx, hc]
     rfl
+
+/-- **`(0, code == firstcode[level])` by `OpReach.commaHeap`**, `firstcode`'s cell holding a
+raw ambiguous pointer whose class has no choice yet (`firstcode_amb`'s conditions): `pureVal` of
+the right operand is `none` in the memory, so `OpReach.commaPure` does not apply; the comma's value is
+the right operand's in the view, at a memory `HInv` allows from `M`, with no store pending. -/
+theorem comma771_amb {E' : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} (hIK : IKeep I K)
+    {L : Linked} {A : Act} {M : Mem} {bf b₁ b₂ : BlockId} {i : Nat}
+    (hres : L.resolve A.unit "firstcode" = some bf) (hd : declVol ⟨L, A⟩ (.global "firstcode" none) = false)
+    (hap : accessOf L.target (L.enums A.unit) tPS = some (.ptr, 8))
+    (has : accessOf L.target (L.enums A.unit) tS = some (.int 2 true, 2))
+    (hq : ptrCellAt M bf 0 8 = some (.amb b₁ b₂ i .whole)) (hne : b₁ ≠ b₂)
+    (hch : M.choiceOf i = none)
+    {blk : Block} (hb : M.blocks b₂ = some blk) (hal : blk.alive = true) (hobj : blk.isObject = true)
+    {k : Nat} (hsz : 2 * k + 2 ≤ blk.size) {v : Int} (hval : cellValAt M b₂ (2 * k) 2 true 2 = some v) {cv : Int}
+    (hlev : readVal ⟨L, A⟩ M (.local "level") tI = some k) (hcode : readVal ⟨L, A⟩ M (.local "code") tS = some cv)
+    {l₀ l₁ l₂ l₃ l₄ l₅ l₆ l₇ l₈ l₉ l₁₀ l₁₁ l₁₂ lc : SrcPos} {ty : QualType} {cat : ValueCat} {log₀ : List Event} :
+    OpReach L E' I W Q A (.mk (.comma (.mk (.intConst 0) tI .rvalue l₀) (b771 l₁ l₂ l₃ l₄ l₅ l₆ l₇ l₈ l₉ l₁₀ l₁₁ l₁₂))
+        ty cat lc)
+      (fun M' log => M' = M ∧ log = log₀)
+      fun r ps M' log' => ps = [] ∧ HInv M [⟨bf, 0, .amb b₁ b₂ i .whole, b₂, 0⟩] M' ∧ log' = log₀ ∧
+        r = if cmpNum .eq (convInt L.target .int cv) (convInt L.target .int v) then 1 else 0 := by
+  obtain ⟨hE, -, hv⟩ := firstcode_amb hres hd hap has hq hne hch hb hal hobj hsz hval hlev hcode
+    l₁ l₂ l₃ l₄ l₅ l₆ l₇ l₈ l₉ l₁₀ l₁₁ l₁₂
+  have h0 : pureVal ⟨L, A⟩ M (.mk (.intConst 0) tI .rvalue l₀) = some 0 := rfl
+  exact OpReach.commaHeap hIK (peForms (m := M)) ⟨rfl, .src (good_of_pureVal h0)⟩
+    (fun r M' h hd => by
+      obtain ⟨rfl, hpe⟩ := h
+      obtain ⟨_, fp, -, -, rfl⟩ := hpe.done_val hd (by rw [h0]; rfl)
+      exact ⟨rfl, _, _, rfl⟩)
+    (fun r M' h => h.1 ▸ Kept.refl _) (Kept.refl _) hE (hfrag771 _ _ _ _ _ _ _ _ _ _ _ _) hv
 
 /-! ### nauty.c:975 -/
 

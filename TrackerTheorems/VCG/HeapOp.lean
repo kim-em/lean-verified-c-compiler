@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import TrackerTheorems.VCG.CallNest
 import TrackerTheorems.VCG.HeapAssign
+import TrackerTheorems.VCG.CallComma
 
 /-!
 # Operands that read through heap pointers
@@ -35,6 +36,18 @@ the value the pure layer gives it in the view (`hview M E`), as
   the value (`FrB.heapInv`), as `reach_vcg_andG` and `reach_vcg_orG` ask:
   with the same scopes and a base memory with the recorded choices, the
   conclusion stating it existentially.
+* `heapForms`: the partial evaluations of an operand of the fragment
+  reading through the cells `E` of `m₁`, related to the view's, as
+  `Forms` (`peForms`'s heap twin), in memories `HInv` allows from `m₁`.
+* `OpReach.commaHeap`, `OpReach.asgCommaH`: `A, B` and `(lhs = R, B)` as
+  operands with `B` of the fragment reading through heap pointer cells
+  (naugraph.c:206's `(split1 = hint, ISELEMENT(active,split1))` with
+  `active` ambiguous). Use them instead of `OpReach.commaPure` and
+  `OpReach.asgComma` when `pureVal` of `B` is `none` in the real memory
+  after `A` (an indexed read through an ambiguity whose class has no
+  choice yet: `ptrVal` of the addition is `none`); their post is
+  a memory `HInv` allows from the memory after `A`, not that memory
+  itself, so use the pure ones whenever `B` is pure there.
 -/
 
 open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Sem VerifiedCC.Logic LeanCFrontend LeanCFrontend.Ast
@@ -111,6 +124,83 @@ theorem OpReach.vcg_heap (hIK : IKeep I K) {heap : Bool} {A : Ast.Expr} {E : Lis
   rintro z ps M' log' ⟨rfl, M, ⟨⟨m₀', S', hF⟩, hp⟩, hI, hz⟩
   obtain ⟨m₀'', hF', -⟩ := hF.heapInv hI
   exact ⟨rfl, ⟨m₀'', S', hF'⟩, M, hp, hI, hz⟩
+
+/-- **The partial evaluations of an operand of the fragment** reading
+through the cells `E` of `m₁` are `Forms` (`peForms`'s heap twin): the
+real tree related to a partly evaluated tree of the view, in a memory
+`HInv` allows from `m₁`. -/
+theorem heapForms {m₁ : Mem} {E : List HCell} (hE : HCells m₁ E) {B : Ast.Expr} :
+    Forms L a (fun r M => HInv m₁ E M ∧ ∃ rv, PE ⟨L, a⟩ (hview m₁ E) B rv ∧ RRel E r rv)
+      VerifiedCC.Logic.W where
+  nc := by rintro r M ⟨-, rv, hpe, hrel⟩ -; exact hrel.not_exprConflict hpe
+  inert := by rintro r M ⟨hI, rv, hpe, hrel⟩ - r₀ x r' hp; exact hrel.inert_at hE hI hpe hp
+  inertRet := by rintro r M ⟨hI, rv, hpe, hrel⟩ - r₀ x r' hp; exact hrel.inert_ret hE hI hpe hp
+  step := by
+    rintro r M ⟨hI, rv, hpe, hrel⟩ - r₀ x r' M' hp hr
+    obtain ⟨rv', hpe', hrel', hlt, hI'⟩ := hrel.step hE hI hpe hp hr
+    exact ⟨⟨hI', rv', hpe', hrel'⟩, by rw [hrel.W_eq, hrel'.W_eq]; exact hlt⟩
+  ex := by
+    rintro r M ⟨hI, rv, hpe, hrel⟩ hd
+    obtain ⟨r₀, x, r', M', hp, hb, hr⟩ := hrel.exists_red hE hI hpe hd
+    exact ⟨r₀, x, r', M', hp, hr, hb⟩
+
+/-- **`A, B` is an operand with `B` reading through heap pointer cells**
+(`OpReach.commaPure`'s heap twin; module documentation for when to use
+which): `A` any evaluation over `Forms` from `m₀` whose done forms are
+values at `m₁`, each of its memories and `m₁` keeping `K` of `m₀` (`hkept`, `hK₁`), and `B` of
+the fragment with value `z` in the view of
+`m₁` through the cells `E`. Its value is `z`, with no pending store, at a
+memory `HInv` allows from `m₁`. -/
+theorem OpReach.commaHeap (hIK : IKeep I K) {A B : Ast.Expr} {ty : QualType} {cat : ValueCat} {loc : SrcPos}
+    {FA : RExpr → Mem → Prop} {μA : RExpr → Nat} {m₀ m₁ : Mem} {log₀ : List Event} {z : Int}
+    (hA : Forms L a FA μA) (h0 : FA (.src A) m₀)
+    (hAd : ∀ r M, FA r M → r.done.isSome → M = m₁ ∧ ∃ v fp, r = .val v fp)
+    (hkept : ∀ r M, FA r M → Kept K m₀ M) (hK₁ : Kept K m₀ m₁)
+    {E : List HCell} (hE : HCells m₁ E) (hf : HFrag B) (hBv : pureVal ⟨L, a⟩ (hview m₁ E) B = some z) :
+    OpReach L E' I W Q a (.mk (.comma A B) ty cat loc) (fun M log => M = m₀ ∧ log = log₀)
+      fun r ps M' log' => ps = [] ∧ HInv m₁ E M' ∧ log' = log₀ ∧ r = z := by
+  intro w c kk stk M log hc _ hw ⟨hM, hl⟩ hI hcont
+  subst M log
+  have hF := commaForms (A := A) (ty := ty) (cat := cat) (loc := loc) hA (heapForms (L := L) (a := a) hE (B := B))
+    (fun h hd => (hAd _ _ h hd).2)
+    (fun h hd => by
+      obtain ⟨rfl, -⟩ := hAd _ _ h hd
+      exact ⟨.refl _ E, .src B, .src (.inl (by simp [hBv])), .src hf⟩)
+    (fun h hd => by
+      obtain ⟨-, rv, hpe, hrel⟩ := h
+      obtain ⟨z', fp, -, -, rfl⟩ := hpe.done_val (hrel.done_of hd) (by rw [hBv]; rfl)
+      cases hrel
+      exact ⟨_, _, rfl⟩)
+    (fun h => (h.2.choose_spec.2.not_pend rfl).elim)
+  refine reach_wForms hIK hF rfl hI hw hc ?_ (CmF.kept hkept fun _ _ h =>
+    Kept.blocks_congr h.1.blocks (by rw [h.1.next]) hK₁) ?_ _ _ (.src h0)
+  · intro r M h hd st e he
+    subst he
+    cases h with
+    | lift h => exact h.2.choose_spec.2.not_pend rfl
+    | pval h => exact h.2.choose_spec.2.not_pend rfl
+  · intro r M h hd hI'
+    obtain ⟨v, fp, fp', g, rfl, hI₁, rv, hpe, hrel⟩ := h.done_inv hd
+    obtain ⟨z', fp'', hz', -, rfl⟩ := hpe.done_val (hrel.done_of rfl) (by rw [hBv]; rfl)
+    rw [hBv] at hz'; cases hz'
+    cases hrel with
+    | val _ => exact hcont w [] w (.inl rfl) (.nil w) z _ M log₀ ⟨rfl, hI₁, rfl, rfl⟩ hI'
+
+/-- **`(lhs = R, B)` is an operand with `B` reading through heap pointer
+cells** (`OpReach.asgComma`'s heap twin): the assignment through an
+lvalue (`AsgL`, at `m₀`) into a block not protected, then `B` of the
+fragment with value `z` in the view of the memory after the store. -/
+theorem OpReach.asgCommaH (hIK : IKeep I K) {lhs R B : Ast.Expr} {ty tya : QualType} {cat cata : ValueCat}
+    {loc la : SrcPos} {m₀ : Mem} {b off : Nat} {ch : Chunk} {al : Nat} {v : Val} {bs : List AByte}
+    {log₀ : List Event} {z : Int} (ha : AsgL ⟨L, a⟩ m₀ lhs R b off ch al v bs) (hK : ¬ K b)
+    {E : List HCell} (hE : HCells (setMem m₀ b off bs) E) (hf : HFrag B)
+    (hBv : pureVal ⟨L, a⟩ (hview (setMem m₀ b off bs) E) B = some z) :
+    OpReach L E' I W Q a (.mk (.comma (.mk (.assign lhs R) tya cata la) B) ty cat loc)
+      (fun M log => M = m₀ ∧ log = log₀)
+      fun r ps M' log' => ps = [] ∧ HInv (setMem m₀ b off bs) E M' ∧ log' = log₀ ∧ r = z :=
+  OpReach.commaHeap hIK (ha.forms (ty := tya) (cat := cata) (loc := la)) .src
+    (fun _ _ h hd => by obtain ⟨fp, rfl, rfl⟩ := h.done_inv hd; exact ⟨rfl, _, _, rfl⟩)
+    (fun _ _ h => h.kept hK) (Kept.setMem hK _ _) hE hf hBv
 
 end
 
