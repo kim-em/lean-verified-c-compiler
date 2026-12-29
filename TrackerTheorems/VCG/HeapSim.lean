@@ -9,9 +9,12 @@ import TrackerTheorems.Logic.KeepsOn
 # The real run against the view's
 
 A real run of an expression of the fragment (`HFrag`) against the run of
-the pure layer in the view (`hview`): related trees (`RRel`), and real
-memories that are the first with only the cells' classes committed
-(`HInv`).
+the pure layer in the view (`hview`): related trees (`RRel`), and the
+invariant of the real memories along it (`HInv`): the entry memory with
+another choice table, whose choices read through the classes differ only
+by new `true` choices in the cells' classes, and whose recorded raw
+entries are kept. (The commit steps themselves are `MStep`'s.) Across a
+call, the cells are kept by `HCells.call`.
 -/
 open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Logic LeanCFrontend LeanCFrontend.Ast
 
@@ -107,8 +110,11 @@ upper block. -/
 def ChoiceOK (M : Mem) (c : HCell) : Prop :=
   ∀ b₁ b₂ i s, c.q = .amb b₁ b₂ i s → M.choiceOf i = none ∨ M.choiceOf i = some true
 
-/-- An ambiguity that points at a block points at its upper block, at
-offset `0`, and is uncommitted only if its blocks differ. -/
+/-- An ambiguity that points at a block short of its end
+(`off < m.blockSize b`) points at its upper block, at offset `0`, and is
+uncommitted only if its blocks differ. (Committed down, it reads as one
+past the end of its lower block, which `PtrTo` allows and `hoff`
+excludes.) -/
 theorem PtrTo.amb_up {m : Mem} {b₁ b₂ : BlockId} {i : Nat} {s : PtrSub} {b : BlockId} {off : Nat}
     (h : PtrTo m (.amb b₁ b₂ i s) b off) (hoff : off < m.blockSize b) :
     s = .whole ∧ b = b₂ ∧ off = 0 ∧ (m.choiceOf i = some true ∨ b₁ ≠ b₂) := by
@@ -150,7 +156,8 @@ theorem HCells.choiceOK {m : Mem} {E : List HCell} (hE : HCells m E) {c : HCell}
 /-- **The cells after a call** that frames each cell's slot and target
 block (neither among the blocks `bs` the callee may write) and leaves
 each cell's class undecided or decided up (`ChoiceOK`): the call keeps
-the raw choices (`KeepsOn.choice`) and the blocks outside `bs`
+every choice made, as read through the classes (`KeepsOn.choiceKept`,
+which holds through class merges), and the blocks outside `bs`
 (`KeepsOn.old`). -/
 theorem HCells.call {m M' : Mem} {E : List HCell} {bs : List BlockId} {cs : List PlaceCon} (hE : HCells m E)
     (hf : Mem.Fresh m) (hK : KeepsOn m M' bs cs) (hd : ∀ c ∈ E, c.sb ∉ bs ∧ c.b ∉ bs)

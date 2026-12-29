@@ -283,7 +283,8 @@ example (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {l : SrcPos} {sp sq : Slo
 /-- **`*r = 7;`, `r` a pointer local holding an ambiguity already
 committed to its upper block**, with no cell (`E = []`): the view locates
 `*r` at the pointer itself, whose literal (`litC`) is the start of
-`b₂`; the store commits nothing more. -/
+`b₂`; the store commits nothing more, and every recorded raw entry of the
+frame's entry memory is kept (the rule's exported table). -/
 example (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {l : SrcPos} {sr : Slot}
     (hlr : look S "r" = some sr) (hlo : LayOK L A tP .ptr)
     (hacc : accessOf L.target (L.enums A.unit) tI = some (.int 4 true, 4)) {b₁ b₂ : BlockId} {i : Nat}
@@ -292,6 +293,7 @@ example (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {l : SrcPos} {sr : Slot}
     (hI : I (.stmt (.expr (.mk (.assign (lder "r" l) (.mk (.intConst 7) tI .rvalue l)) tI .rvalue l)) k A stk M, log))
     (h : ∀ m₀' M₁, FrB heap L (VerifiedCC.Logic.setMem m₀' b₂ 0 (ib 7)) A S (VerifiedCC.Logic.setMem M₁ b₂ 0 (ib 7)) →
       (∀ j, (VerifiedCC.Logic.setMem M₁ b₂ 0 (ib 7)).choiceOf j = M.choiceOf j) →
+      (∀ j v, m₀.ambChoice j = some v → (VerifiedCC.Logic.setMem M₁ b₂ 0 (ib 7)).ambChoice j = some v) →
       cellValAt (VerifiedCC.Logic.setMem M₁ b₂ 0 (ib 7)) b₂ 0 4 true 4 = some (wrapInt true 4 7) →
       I (.stmt .null k A stk (VerifiedCC.Logic.setMem M₁ b₂ 0 (ib 7)), log) →
       Reach (openLTS L E') I W Q (.stmt .null k A stk (VerifiedCC.Logic.setMem M₁ b₂ 0 (ib 7)), log)) :
@@ -304,11 +306,15 @@ example (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {l : SrcPos} {sr : Slot}
     simp [litC, hview, writeAll, hch]
   refine reach_vcg_assignHHeapInt hIK hF hE (hfrag_lder "r" l) hloc hlit
     (by simp [volFree, namedObj, ptrObj]) hacc rfl hs hh .intConst rfl hKb hK hI
-    fun m₀' M₁ _ _ _ hI₁ _ hF₁ _ hI' => h m₀' M₁ hF₁ (fun j => ?_) ?_ hI'
+    fun m₀' M₁ _ _ _ hI₁ hx hF₁ _ hI' => h m₀' M₁ hF₁ (fun j => ?_) (fun j v hv => ?_) ?_ hI'
   · rw [VerifiedCC.Logic.setMem_choiceOf]
     rcases hI₁.choices j with hj | ⟨c, hc, -⟩
     · exact hj
     · cases hc
+  · obtain ⟨f, hM₁, -, hf⟩ := hx
+    have e : (VerifiedCC.Logic.setMem M₁ b₂ 0 (ib 7)).ambChoice = M₁.ambChoice := by
+      unfold VerifiedCC.Logic.setMem; split <;> rfl
+    rw [e, hM₁]; exact hf j v hv
   · obtain ⟨blk₂, hb₂, hok, -⟩ := hs
     exact cellValAt_setMem_self ⟨blk₂, by rw [hI₁.blocks]; exact hb₂, hok⟩ _
 
@@ -375,13 +381,17 @@ end
 /-! ### Across a call: the cells kept (`HCells.call`)
 
 The callee's postcondition on the choices, in the shape of nauty's
-callee-post conjunct: each ambiguous pointer argument's class is left
-undecided or decided up, and every other class below the counter is as
-it was, or shares an argument's class. Each cell's `ChoiceOK` at the
-return memory then comes from one of two places. A cell whose pointer is
-passed gets it from the first conjunct. A cell whose class no argument
-shares gets it through the frame (the second conjunct, from the cells'
-`ChoiceOK` before the call, `HCells.choiceOK`). -/
+callee-post conjunct: each ambiguous pointer argument's identifier is
+left undecided or decided up in the return memory `M`, and every
+identifier `j` below the entry memory's counter (`j < m.ambNext`) has its
+choice in `M` as in `m`, or shares, in `m` (`m.ambRep`), the class of an
+argument's identifier. Each cell's `ChoiceOK` at the return memory then
+comes from one of two places. A cell whose pointer is passed gets it from
+the first conjunct. A cell whose identifier shares no argument
+identifier's class in `m` gets it through the frame (the second
+conjunct, from the cells' `ChoiceOK` before the call, `HCells.choiceOK`;
+its identifier is below the counter, `AmbFresh.below`). A cell sharing
+the class of a distinct argument identifier is neither case. -/
 
 /-- The callee's postcondition on the choices. -/
 def TcChoices (args : List Val) (m M : Mem) : Prop :=
@@ -400,12 +410,13 @@ example {m M' : Mem} {E : List HCell} {bs : List BlockId} {cs : List PlaceCon} {
 example {m M' : Mem} {E : List HCell} {bs : List BlockId} {cs : List PlaceCon} {args : List Val}
     (hE : HCells m E) (hf : VerifiedCC.Logic.Mem.Fresh m) (hK : KeepsOn m M' bs cs)
     (hd : ∀ c ∈ E, c.sb ∉ bs ∧ c.b ∉ bs) (hT : TcChoices args m M')
-    (hlt : ∀ c ∈ E, ∀ b₁ b₂ i s, c.q = .amb b₁ b₂ i s → i < m.ambNext)
+    (hA : VerifiedCC.Logic.AmbFresh m)
     (hapart : ∀ c ∈ E, ∀ b₁ b₂ i s, c.q = .amb b₁ b₂ i s → ∀ v ∈ args, ∀ b₁' b₂' i' s',
       v = .ptr (.amb b₁' b₂' i' s') → m.ambRep i ≠ m.ambRep i') :
     HCells M' E := by
   refine hE.call hf hK hd fun c hc b₁ b₂ i s hq => ?_
-  rcases hT.2 i (hlt c hc b₁ b₂ i s hq) with he | ⟨v, hv, b₁', b₂', i', s', hv', hr⟩
+  have hlt : i < m.ambNext := hA.below b₁ b₂ i (ptrCellAt_held (hE c hc).1 b₁ b₂ i s hq)
+  rcases hT.2 i hlt with he | ⟨v, hv, b₁', b₂', i', s', hv', hr⟩
   · rw [he]; exact hE.choiceOK hc b₁ b₂ i s hq
   · exact absurd hr (hapart c hc b₁ b₂ i s hq v hv b₁' b₂' i' s' hv')
 

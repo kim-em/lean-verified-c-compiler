@@ -790,7 +790,7 @@ variable {L : Linked} {E' : EnvSpec} {I W Q : State × List Event → Prop} {K :
   {heap : Bool} {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem} {k : Cont} {stk : List Frame}
 
 /-- **`FrB.heapInv` with the raw choices kept**: the new choice table `f`
-keeps every raw entry of the frame's entry memory (`HInv.mono`, the entry
+keeps every recorded raw entry (`some v`) of the frame's entry memory (`HInv.mono`, the entry
 memory's table being the memory's, `FrB.choice`). -/
 theorem FrB.heapInvMono (hF : FrB heap L m₀ A S M) {E : List HCell} {M' : Mem} (hI : HInv M E M') :
     ∃ m₀', FrB heap L m₀' A S M' ∧ HeapFrame m₀ m₀' [] ∧ m₀'.next = m₀.next ∧
