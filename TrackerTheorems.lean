@@ -535,6 +535,8 @@ import TrackerTheorems.VCG.ZeroPtr
 import TrackerTheorems.VCG.Examples.ZeroPtr
 import TrackerTheorems.VCG.ZeroPtrAsg
 import TrackerTheorems.VCG.Examples.ZeroPtrAsg
+import TrackerTheorems.VCG.ZeroFnAsg
+import TrackerTheorems.VCG.Examples.ZeroFnAsg
 import TrackerTheorems.VCG.ReachMember
 import TrackerTheorems.VCG.Changes
 import TrackerTheorems.VCG.CompoundLt
