@@ -354,8 +354,8 @@ theorem firstcode_amb {L : Linked} {A : Act} {M : Mem} {bf b₁ b₂ : BlockId} 
     rfl
 
 /-- **`(0, code == firstcode[level])` by `OpReach.commaHeap`**, `firstcode`'s cell holding a
-raw ambiguous pointer whose class has no choice yet (`firstcode_amb`'s conditions): the right
-operand has no value in the memory, so `OpReach.commaPure` does not apply; the comma's value is
+raw ambiguous pointer whose class has no choice yet (`firstcode_amb`'s conditions): `pureVal` of
+the right operand is `none` in the memory, so `OpReach.commaPure` does not apply; the comma's value is
 the right operand's in the view, at a memory `HInv` allows from `M`, with no store pending. -/
 theorem comma771_amb {E' : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} (hIK : IKeep I K)
     {L : Linked} {A : Act} {M : Mem} {bf b₁ b₂ : BlockId} {i : Nat}

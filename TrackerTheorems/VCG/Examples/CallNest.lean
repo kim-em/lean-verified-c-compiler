@@ -45,7 +45,8 @@ caller's memory (`KeepsOn m M [] []`) and returns an integer:
   constant `-1` (`argVals_next`), both with `B1` pure after the store (`d1Pure206`,
   `OpReach.asgComma`); `fix206NextH`, `fix206Next` with `B1` reading through heap pointer cells
   (`OpReach.asgCommaH`), so `active` may hold an ambiguous pointer whose class has no choice yet
-  (`passable_amb_below`; its premises met in `Examples/Heap206.lean`);
+  (`passable_amb_below`; `Examples/Heap206.lean` gives its heap premises from conditions on the
+  memory after `split1 = hint` and its passability premise at a concrete memory);
 * `fixAsgConst`: `(x = 1) >= y` (`OpReach.asgPureCmp`), the store free to lift out before `y`
   is read;
 * `ConvEx.conv_inserted`, `ConvEx.conv_excluded`: in `char c; (c = f()) >= 0`, `f` returning
@@ -925,7 +926,7 @@ variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : 
 `(split1 = H, B1)` (nauty's `(split1 = hint, ISELEMENT(active,split1))`), any operand of value
 `z₁` with no store pending, in one of the memories `P₁` (`hD1`; `OpReach.asgComma` when `B1` is
 pure after the store of `H`'s value `zh`, `OpReach.asgCommaH` when it reads through heap pointer
-cells), each over the frame with `split1` holding `zh` and keeping the blocks below the frame's
+cells), each over the frame with `split1` holding `wrapInt true 4 zh` and keeping the blocks below the frame's
 entry memory (`hP₁`), `D2` `(split1 = f₂(es₂)) >= 0` and `D3`
 `(split1 = f₃(es₃)) >= 0`, both calls of the one callee (block `bg`, open specification `hS`; these
 and `MemBelow PM` asked only when `D2` runs),
@@ -1157,9 +1158,10 @@ variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : 
   {R : List Event → List Val → Mem → Val → List Event → Mem → Prop} {PA : List Val → Prop} {PM : Mem → Prop}
   {c : ExprCont} {k : Cont} {stk : List Frame} {log : List Event}
 
-/-- **`D1` as a pure operand** (`fix206G`'s `hD1` and `hP₁`): `(split1 = H, B1)` with `H` pure of
-value `zh` at `m₀` and `B1` pure of value `z₁` after the store, by `OpReach.asgComma`; its one
-memory is `split1`'s store, over the frame and keeping the blocks below its entry memory. -/
+/-- **`D1` with `H` and `B1` pure** (`fix206G`'s `hD1` and `hP₁`): `(split1 = H, B1)`, the comma
+storing `H`'s value `zh` (pure at `m₀`) into `split1` and then `B1` pure of value `z₁` after the
+store, by `OpReach.asgComma`; its one memory is `split1`'s store, over the frame and keeping the
+blocks below its entry memory. -/
 theorem d1Pure206 (hIK : IKeep I K) (hF : FrB true L m₀' A S m₀) {s : Slot}
     (hK : ∀ b, K b → b < m₀'.next) (hl : look S "split1" = some s) (hlay : s.lay = .int 4 true 4)
     (hlo : LayOK L A tI (.int 4 true 4)) {H B1 : Ast.Expr} {zh z₁ : Int} (hH : pureVal ⟨L, A⟩ m₀ H = some zh)
@@ -1368,7 +1370,9 @@ theorem fix206Next (hT : L.target = Target.x86_64_linux)
 
 /-- **An ambiguous pointer between two live blocks below the frame's entry memory is
 passable** at every memory keeping those blocks (`AgreeBelow`), whatever its class's choice
-there: each of `Mem.norm`'s cases points into one of the two live blocks (C17 6.2.4p2). -/
+there (C17 6.2.4p2). By `Mem.norm`'s cases: a choice of the lower block gives the pointer one
+past the end of `b₁`, of the upper the start of `b₂`; with no choice, both blocks live, the
+pointer stays ambiguous, and `LivePtr` asks `b₂` live. Each block asked is live. -/
 theorem passable_amb_below {m₀' m₀ M : Mem} {b₁ b₂ i : Nat} {sub : PtrSub}
     (h₁ : b₁ < m₀'.next) (h₂ : b₂ < m₀'.next) (ha₁ : m₀.isAlive b₁) (ha₂ : m₀.isAlive b₂)
     (hag : AgreeBelow m₀' m₀ M) : Passable M (.ptr (.amb b₁ b₂ i sub)) := by
@@ -1389,9 +1393,10 @@ theorem passable_amb_below {m₀' m₀ M : Mem} {b₁ b₂ i : Nat} {sub : PtrSu
 `ISELEMENT(active,split1)`) is an operand of the fragment (`HFrag`) with value `z₁` in the
 view, through the cells `Eh` (`HCells`) of the memory after `split1 = hint`, so `active` may
 hold an ambiguous pointer whose class has no choice yet (`D1` by `OpReach.asgCommaH`). `D2`
-and `D3` run at any memory `HInv` allows from there; their premises that depend on it
-(`hk₃`, `hPA₃`, through `Neg206`) are asked at each. `q` is passable at every memory keeping
-the blocks below the frame's entry memory (`hpq`). -/
+runs at a memory `M₁` that `HInv` allows from there; `D3` after `D2`'s callee returned a negative
+value from such an `M₁` and its store into `split1` is made. `D3`'s premises (`hk₃`, `hPA₃`) are
+asked at each `M₁` from which `D2`'s callee may return a negative value (`Neg206`). `q` is
+passable at every memory keeping the blocks below the frame's entry memory (`hpq`). -/
 theorem fix206NextH (hT : L.target = Target.x86_64_linux)
     (hstk : Internal stk) (hc : NotAsm c) (hIK : IKeep I K)
     (hF : FrB true L m₀' A S m₀)

@@ -9,8 +9,10 @@ import TrackerTheorems.VCG.Examples.AmbToy
 /-!
 # naugraph.c:206's `ISELEMENT(active,split1)` through an ambiguous `active`
 
-The premises `fix206NextH` (`Examples/CallNest.lean`) adds to `fix206Next`'s, met where
-`active` holds a raw ambiguous pointer whose class has no choice yet:
+The premises `fix206NextH` (`Examples/CallNest.lean`) adds to `fix206Next`'s, where `active`
+holds a raw ambiguous pointer whose class has no choice yet: the heap premises (`hE₁`, `hB1`)
+from conditions on the memory, the passability premise (`hpq`) at a separate concrete memory.
+No one framed entry is instantiated with all three:
 
 * `elem206` is nauty's `ISELEMENT(active,split1)` (the multi-word `ISELEMENT0`,
   `(active[split1 >> 6] & bit[split1 & 63]) != 0`), node by node the shape of naugraph.c:239's
@@ -19,8 +21,9 @@ The premises `fix206NextH` (`Examples/CallNest.lean`) adds to `fix206Next`'s, me
   `B1`), and `hfrag206` puts it in the fragment (`hf₁`).
 * `elem206_amb` states, on the memory after `split1 = hint` with `hint` `0` (its value at
   naugraph.c:206's first test, naugraph.c:204), conditions under which `active`'s cell is a
-  heap pointer cell (`hE₁`), `elem206` has no value in the memory (`pureVal` is `none`: the
-  addition `active + (split1 >> 6)` has no pointer) and has one in the view (`hB1`). Its
+  heap pointer cell (`hE₁`), `pureVal` of `elem206` is `none` in the memory (`ptrVal` of the
+  addition `active + (split1 >> 6)` is `none`; operationally the step `PtrAdd.ambZero` gives the
+  raw ambiguity at index `0`) and `some` in the view (`hB1`). Its
   docstring lists the conditions; it is not a claim about a particular run of nauty.
 * `hpq206` meets `hpq` at a concrete memory `m206` of two adjacent live blocks with the
   class of `q206 = .amb 0 1 0 .whole` uncommitted (`passable_amb_below`).
@@ -96,8 +99,9 @@ yet in `M`, `b₂` is a live object of at least 8 bytes whose first `set` word `
 initialized, `split1`'s slot holds `0`, `bit` is the unit's global array of `const setword`
 (not `volatile`), resolving to a block that passes the decay's check, whose first word `bv`
 is initialized, and `set` and `setword` have the 8-byte layout. Nothing is asked of `b₁`.
-`active`'s cell is a heap pointer cell (`HCells`), `elem206` has no value in `M` (`addPtr`
-refuses the raw ambiguous pointer), and it has one in the view. -/
+`active`'s cell is a heap pointer cell (`HCells`), `pureVal` of `elem206` is `none` in `M`
+(`ptrVal` of the addition is `none`: `addPtr` refuses the raw ambiguous pointer), and it is
+`some z` in the view. -/
 theorem elem206_amb (hF : FrB heap L m₁ A S M) {sa s : Slot} {b₁ b₂ : BlockId} {i : Nat}
     (hla : look S "active" = some sa) (hlaya : sa.lay = .ptr) (hva : sa.v = .ptr (.amb b₁ b₂ i .whole))
     (hloa : LayOK L A tPSet .ptr) (hne : b₁ ≠ b₂) (hch : M.choiceOf i = none)

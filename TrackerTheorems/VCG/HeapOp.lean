@@ -43,8 +43,9 @@ the value the pure layer gives it in the view (`hview M E`), as
   operands with `B` of the fragment reading through heap pointer cells
   (naugraph.c:206's `(split1 = hint, ISELEMENT(active,split1))` with
   `active` ambiguous). Use them instead of `OpReach.commaPure` and
-  `OpReach.asgComma` when `B` has no value in the real memory (an indexed
-  read through an ambiguity whose class has no choice yet); their post is
+  `OpReach.asgComma` when `pureVal` of `B` is `none` in the real memory
+  after `A` (an indexed read through an ambiguity whose class has no
+  choice yet: `ptrVal` of the addition is `none`); their post is
   a memory `HInv` allows from the memory after `A`, not that memory
   itself, so use the pure ones whenever `B` is pure there.
 -/
@@ -146,7 +147,8 @@ theorem heapForms {m₁ : Mem} {E : List HCell} (hE : HCells m₁ E) {B : Ast.Ex
 /-- **`A, B` is an operand with `B` reading through heap pointer cells**
 (`OpReach.commaPure`'s heap twin; module documentation for when to use
 which): `A` any evaluation over `Forms` from `m₀` whose done forms are
-values at `m₁`, and `B` of the fragment with value `z` in the view of
+values at `m₁`, each of its memories and `m₁` keeping `K` of `m₀` (`hkept`, `hK₁`), and `B` of
+the fragment with value `z` in the view of
 `m₁` through the cells `E`. Its value is `z`, with no pending store, at a
 memory `HInv` allows from `m₁`. -/
 theorem OpReach.commaHeap (hIK : IKeep I K) {A B : Ast.Expr} {ty : QualType} {cat : ValueCat} {loc : SrcPos}
