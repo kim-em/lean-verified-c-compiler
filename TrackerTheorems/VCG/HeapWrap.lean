@@ -76,9 +76,9 @@ theorem _root_.VerifiedCC.Logic.IAS.OK.ambJoin {a : Act} {S : IAS} (hS : S.OK L 
   rcases hS.val with ⟨n, sg, v, hc, hw, -, -⟩ | ⟨q, hc, hw, -, hq⟩
   · rw [hc, hw] at he; simp only [Mem.encode, Option.some.injEq] at he; rw [← he]
     exact AmbJoin.noFrag (by simp)
-  · rw [hc, hw] at he; simp only [Mem.encode, Option.some.injEq] at he; rw [← he]
-    have hq' : ptrVal ⟨L, a⟩ (S.mS L.target M) S.R = some q := by rw [(hS.agR _ .refl).2.1, hq]
-    exact hok.ambJoin_ptr (ptrVal_held _ hq')
+  · have hq' : ptrVal ⟨L, a⟩ (S.mS L.target M) S.R = some q := by rw [(hS.agR _ .refl).2.1, hq]
+    rcases hc with hc | hc <;> rw [hc, hw] at he <;> simp only [Mem.encode, Option.some.injEq] at he <;> rw [← he] <;>
+      exact hok.ambJoin_ptr (ptrVal_held _ hq')
 
 /-- **The same for `*I = R`**, after `I`'s store (`PAS.OK.agR`). -/
 theorem _root_.VerifiedCC.Logic.PAS.OK.ambJoin {a : Act} {S : PAS} (hS : S.OK L a M) (hok : MemOK (S.mS M)) :
@@ -87,9 +87,9 @@ theorem _root_.VerifiedCC.Logic.PAS.OK.ambJoin {a : Act} {S : PAS} (hS : S.OK L 
   rcases hS.val with ⟨n, sg, v, hc, hw, -, -⟩ | ⟨q, hc, hw, -, hq⟩
   · rw [hc, hw] at he; simp only [Mem.encode, Option.some.injEq] at he; rw [← he]
     exact AmbJoin.noFrag (by simp)
-  · rw [hc, hw] at he; simp only [Mem.encode, Option.some.injEq] at he; rw [← he]
-    have hq' : ptrVal ⟨L, a⟩ (S.mS M) S.R = some q := by rw [(hS.agR _ .refl).2.1, hq]
-    exact hok.ambJoin_ptr (ptrVal_held _ hq')
+  · have hq' : ptrVal ⟨L, a⟩ (S.mS M) S.R = some q := by rw [(hS.agR _ .refl).2.1, hq]
+    rcases hc with hc | hc <;> rw [hc, hw] at he <;> simp only [Mem.encode, Option.some.injEq] at he <;> rw [← he] <;>
+      exact hok.ambJoin_ptr (ptrVal_held _ hq')
 
 /-- **`I`'s new pointer is a block pointer** (`addPtr_blk`), so its
 fragments join any memory. -/
