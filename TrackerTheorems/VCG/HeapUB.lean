@@ -115,7 +115,7 @@ theorem HFwd.leaf_resolve_inv {m' : Mem} (hF : HFwd m₀ E m') {p : Ptr} {b off 
 
 /-- The nodes of a related tree, and of its operands, are the fragment's. -/
 theorem RRel.nodes {x xv : RExpr} (h : RRel E x xv) {n : ExprNode} {ty : QualType} {ks : List RExpr}
-    (hx : x = .op n ty ks) : HNode n ∧ ∀ k ∈ ks, ∀ n' ty' ks', k = .op n' ty' ks' → HNode n' := by
+    (hx : x = .op n ty ks) : HNode n ty ∧ ∀ k ∈ ks, ∀ n' ty' ks', k = .op n' ty' ks' → HNode n' ty' := by
   subst hx
   cases h with
   | op hn hs =>
@@ -125,8 +125,8 @@ theorem RRel.nodes {x xv : RExpr} (h : RRel E x xv) {n : ExprNode} {ty : QualTyp
     subst he
     cases hk' with | op hn' _ => exact hn'
 
-theorem not_hnode {n : ExprNode} (h : HNode n) (hn : ∀ ty cat loc, ¬ HFrag (.mk n ty cat loc)) : False := by
-  obtain ⟨ty, cat, loc, hf⟩ := h; exact hn ty cat loc hf
+theorem not_hnode {n : ExprNode} {ty : QualType} (h : HNode n ty) (hn : ∀ cat loc, ¬ HFrag (.mk n ty cat loc)) : False := by
+  obtain ⟨cat, loc, hf⟩ := h; exact hn cat loc hf
 
 /-- A redex of the fragment reading a target is an lvalue conversion. -/
 theorem readTarget_frag {x xv : RExpr} (h : RRel E x xv) {t : QualType} {p : Ptr} (ht : readTarget x = some (t, p)) :
@@ -136,7 +136,7 @@ theorem readTarget_frag {x xv : RExpr} (h : RRel E x xv) {t : QualType} {p : Ptr
   · simp only [Option.some.injEq, Prod.mk.injEq] at ht
     obtain ⟨rfl, rfl⟩ := ht; exact ⟨_, _, _, _, _, _, rfl, rfl⟩
   all_goals first
-    | (exfalso; exact not_hnode (h.nodes rfl).1 (fun _ _ _ hf => by cases hf))
+    | (exfalso; exact not_hnode (h.nodes rfl).1 (fun _ _ hf => by cases hf))
     | (simp at ht)
 
 theorem accessed_frag {x xv : RExpr} (h : RRel E x xv) {t : QualType} {p : Ptr} {e' : Option Ast.Expr}
@@ -147,7 +147,7 @@ theorem accessed_frag {x xv : RExpr} (h : RRel E x xv) {t : QualType} {p : Ptr} 
   · simp only [Option.some.injEq, Prod.mk.injEq] at ht
     obtain ⟨rfl, rfl, rfl⟩ := ht; exact ⟨_, _, _, _, _, _, rfl, rfl, rfl⟩
   all_goals first
-    | (exfalso; exact not_hnode (h.nodes rfl).1 (fun _ _ _ hf => by cases hf))
+    | (exfalso; exact not_hnode (h.nodes rfl).1 (fun _ _ hf => by cases hf))
     | (simp at ht)
 
 /-- **The fragment's lvalue conversion against the view's read.** -/
@@ -158,7 +158,7 @@ theorem lv_readCell {e₀ e : Ast.Expr} {cst fe : Bool} {rp} {ty : QualType} {p 
   cases hs with | cons h hs =>
   cases hs
   cases h with | loc hl =>
-  obtain ⟨_, _, _, hf⟩ := hn
+  obtain ⟨_, _, hf⟩ := hn
   cases hf with | conv _ hf =>
   obtain ⟨c, al, hc⟩ := PE.readCell hpe hf
   exact ⟨_, c, al, hl, hc⟩
@@ -216,20 +216,20 @@ theorem hnot_redUB (hE : HCells m₀ E) (hI : HInv m₀ E m) {e₀ : Ast.Expr} {
       rcases hty with ⟨k, hk⟩ | ⟨q, hq⟩
       · rw [hk] at hn; cases hn.2
       · rw [hq] at hn; cases hn.2
-    · exact not_hnode (hrel.nodes rfl).1 (fun _ _ _ hf => by cases hf)
+    · exact not_hnode (hrel.nodes rfl).1 (fun _ _ hf => by cases hf)
     · exact hn
   case bitField =>
     cases ‹BFRedex _ _ x›
-    case load => exact not_hnode ((hrel.nodes rfl).2 _ (.head _) _ _ _ rfl) (fun _ _ _ hf => by cases hf)
-    all_goals exact not_hnode (hrel.nodes rfl).1 (fun _ _ _ hf => by cases hf)
+    case load => exact not_hnode ((hrel.nodes rfl).2 _ (.head _) _ _ _ rfl) (fun _ _ hf => by cases hf)
+    all_goals exact not_hnode (hrel.nodes rfl).1 (fun _ _ hf => by cases hf)
   case volBitField =>
     have hba : bfAccessed x = some _ := ‹_›
     unfold bfAccessed at hba
     split at hba
-    · exact not_hnode ((hrel.nodes rfl).2 _ (.head _) _ _ _ rfl) (fun _ _ _ hf => by cases hf)
-    · exact not_hnode (hrel.nodes rfl).1 (fun _ _ _ hf => by cases hf)
-    · exact not_hnode (hrel.nodes rfl).1 (fun _ _ _ hf => by cases hf)
-    · exact not_hnode (hrel.nodes rfl).1 (fun _ _ _ hf => by cases hf)
+    · exact not_hnode ((hrel.nodes rfl).2 _ (.head _) _ _ _ rfl) (fun _ _ hf => by cases hf)
+    · exact not_hnode (hrel.nodes rfl).1 (fun _ _ hf => by cases hf)
+    · exact not_hnode (hrel.nodes rfl).1 (fun _ _ hf => by cases hf)
+    · exact not_hnode (hrel.nodes rfl).1 (fun _ _ hf => by cases hf)
     · cases hba
   case volVa =>
     have hva : (_, _) ∈ vaAccessed x := ‹_›
@@ -237,20 +237,20 @@ theorem hnot_redUB (hE : HCells m₀ E) (hI : HInv m₀ E m) {e₀ : Ast.Expr} {
     split at hva
     all_goals first
       | (simp at hva; done)
-      | exact not_hnode (hrel.nodes rfl).1 (fun _ _ _ hf => by cases hf)
+      | exact not_hnode (hrel.nodes rfl).1 (fun _ _ hf => by cases hf)
   case held =>
-    obtain ⟨_, _, _, hf⟩ := (hrel.nodes rfl).1
+    obtain ⟨_, _, hf⟩ := (hrel.nodes rfl).1
     cases hf <;> simp_all [compoundLhs]
   case earlyRead =>
-    obtain ⟨_, _, _, hf⟩ := (hrel.nodes rfl).1
+    obtain ⟨_, _, hf⟩ := (hrel.nodes rfl).1
     cases hf <;> simp_all [compoundLhs]
   case earlyVolObj =>
-    obtain ⟨_, _, _, hf⟩ := (hrel.nodes rfl).1
+    obtain ⟨_, _, hf⟩ := (hrel.nodes rfl).1
     cases hf <;> simp_all [compoundLhs]
   case ptrToIntRange =>
-    obtain ⟨_, _, _, hf⟩ := (hrel.nodes rfl).1
+    obtain ⟨_, _, hf⟩ := (hrel.nodes rfl).1
     cases hf with | conv hc _ => simp [HConv, intConvKind] at hc
-  all_goals exact not_hnode (hrel.nodes rfl).1 (fun _ _ _ hf => by cases hf)
+  all_goals exact not_hnode (hrel.nodes rfl).1 (fun _ _ hf => by cases hf)
 
 end
 
