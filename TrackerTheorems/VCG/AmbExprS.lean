@@ -265,16 +265,16 @@ theorem heldSize_of {r : RExpr} (hh : HeldLen X r) (hf : rfragOK r = true) : Hel
   subst e; exact HeldLen.compoundHeld hh hf h₁ h₂
 
 theorem sim_at {r M r' M'} (hs : Red X r M r' M') (hf : rfragOK r = true) (hh : HeldLen X r)
-    (hc : ∃ pl, Consistent M pl) : RedSim K X r M r' M' :=
+    (hc : ∃ pl, Consistent M pl) (hz : NoEmptyLive M) : RedSim K X r M r' M' :=
   red_sim hs (fun _ => placement_of_consistent hc)
-    (fun _ _ _ _ _ _ _ _ _ e h₃ h₄ => by subst e; exact HeldLen.defer hh hf h₃ h₄) (heldSize_of hh hf)
+    (fun _ _ _ _ _ _ _ _ _ e h₃ h₄ => by subst e; exact HeldLen.defer hh hf h₃ h₄) (heldSize_of hh hf) hz
 
 theorem prog_at {rv V rv' V'} (hs : Red X rv V rv' V') (hf : rfragOK rv = true) (hh : HeldLen X rv)
-    (hc : ∃ pl, Consistent V pl) (hamb : ∀ p q, PtrRelRedex rv p q → AmbPair K V p q) (hpd : ¬ PendRedex rv) :
-    RedProg K X rv V :=
+    (hc : ∃ pl, Consistent V pl) (hamb : ∀ p q, PtrRelRedex rv p q → AmbPair K V p q) (hpd : ¬ PendRedex rv)
+    (hz : NoEmptyLive V) : RedProg K X rv V :=
   red_prog hs (fun _ => placement_of_consistent hc) hamb
     (fun _ _ _ _ _ _ _ _ _ e h₃ h₄ => by subst e; exact HeldLen.defer hh hf h₃ h₄) (heldSize_of hh hf)
-    (fun h => absurd h hpd)
+    (fun h => absurd h hpd) hz
 
 /-- **What a view's undefined redex of the fragment is**, but a compound
 assignment's early read (`PendRedex`): of the slice, a `nullptr_t`
@@ -326,7 +326,7 @@ theorem expr_sim {K : KG} {L : Linked} {E : EnvSpec} {log : List Event} {e ev : 
     {stk stkv : List Frame} {m mv : Mem} (h : MRel K m mv) (he : ERel K m e ev)
     (hf : rfragOK e = true ∧ ECOK c = true ∧ ContOK k = true)
     (hsc : ScopeOK m k) (hty : ContTy (TyOK L a.unit) k) (hc : ECTy c)
-    (hhl : HeldLen ⟨L, a⟩ e) (hmi : MInv m)
+    (hhl : HeldLen ⟨L, a⟩ e) (hmi : MInv m) (hne : NoEmptyLive m)
     (hamb : ∀ V₁, (V₁ = mv ∨ ViewPick mv V₁) → ∀ rv rv' ev', Plug ev rv rv' ev' → ∀ p q, PtrRelRedex rv p q →
       AmbPair K V₁ p q)
     {l : Option Event} {s' : State} (hs : Step L E log (.expr e c k a stk m) l s')
@@ -346,7 +346,7 @@ theorem expr_sim {K : KG} {L : Linked} {E : EnvSpec} {log : List Event} {e ev : 
     obtain ⟨rv, hr, hre, hback⟩ := ERel.plugL hp he
     have hhr := hhl.of_plug hp
     have hfrv : rfragOK rv = true := hr.frag ▸ hfr
-    obtain ⟨K', rv', V', hx, hrv, hM', hE', hl⟩ := sim_at hred hfr hhr hmi.consistent mv rv h hr hfr
+    obtain ⟨K', rv', V', hx, hrv, hM', hE', hl⟩ := sim_at hred hfr hhr hmi.consistent hne mv rv h hr hfr
       (fun hub => by obtain ⟨x, hx⟩ := hre rv; exact hnub _ _ (Step.exprUBSome hx hub) rfl)
       (fun hsl => by
         refine Classical.byContradiction fun hno => ?_
@@ -370,7 +370,7 @@ theorem expr_sim {K : KG} {L : Linked} {E : EnvSpec} {log : List Event} {e ev : 
     refine ⟨_, Step.exprUB hx hslv ?_, StRel.wrong, trivial⟩
     rintro ⟨rv', V', hst⟩
     obtain ⟨_, _, hst'⟩ := prog_at hst hfrv hhrv hcv (hamb _ (.inl rfl) _ _ _ hx)
-      (fun hpd => pendRedex_slice hpd (.inl hslv)) _ _ h hr hfr
+      (fun hpd => pendRedex_slice hpd (.inl hslv)) (hne.to_view h) _ _ h hr hfr
     exact hno ⟨_, _, hst'⟩
   case exprUBSome =>
     have hp := ‹Plug e _ _ _›
@@ -381,10 +381,10 @@ theorem expr_sim {K : KG} {L : Linked} {E : EnvSpec} {log : List Event} {e ev : 
     have hhr := hhl.of_plug hp
     have hhrv := hr.heldLen hhr
     obtain ⟨x, hx⟩ := hre rv
-    refine ⟨_, Step.exprUBSome hx (redUB_sim hub h hr hfr ?_ (heldSize_of hhr hfr)), StRel.wrong, trivial⟩
+    refine ⟨_, Step.exprUBSome hx (redUB_sim hub h hr hfr ?_ (heldSize_of hhr hfr) hne), StRel.wrong, trivial⟩
     intro V₁ rv' V' hvp hs hst
     exact prog_at hst hfrv hhrv (consistent_viewPick hvp hcv) (hamb V₁ (.inr hvp) _ _ _ hx)
-      (fun hpd => pendRedex_slice hpd hs)
+      (fun hpd => pendRedex_slice hpd hs) ((hne.to_view h).viewPick hvp)
   case exprConflictUB => exact ⟨_, Step.exprConflictUB (he.exprConflict.mpr ‹_›), StRel.wrong, trivial⟩
   case exprAggUB =>
     exact (nodeOK_aggNodeIn (nodeOK_of_frag (Plug.frag ‹Plug e _ _ _› hf.1).1) ‹_›).elim
@@ -457,7 +457,7 @@ set_option maxHeartbeats 1000000 in
 theorem expr_prog {K : KG} {L : Linked} {E : EnvSpec} {log : List Event} {e ev : RExpr} {c : ExprCont} {k : Cont} {a : Act}
     {stk stkv : List Frame} {m mv : Mem} (h : MRel K m mv) (he : ERel K m e ev)
     (hf : rfragOK e = true ∧ ECOK c = true ∧ ContOK k = true) (hc : ECTy c)
-    (hhl : HeldLen ⟨L, a⟩ e) (hmi : MInv m)
+    (hhl : HeldLen ⟨L, a⟩ e) (hmi : MInv m) (hne : NoEmptyLive m)
     (hamb : ∀ rv rv' ev', Plug ev rv rv' ev' → ∀ p q, PtrRelRedex rv p q → AmbPair K mv p q)
     (hpend : ∀ r rv' e', Plug e r rv' e' → PendRedex r → ∃ l s', Step L E log (.expr e c k a stk m) l s')
     {l : Option Event} {sv' : State} (hs : Step L E log (.expr ev c k a stkv mv) l sv') :
@@ -489,7 +489,7 @@ theorem expr_prog {K : KG} {L : Linked} {E : EnvSpec} {log : List Event} {e ev :
     have hfrv := (Plug.frag hp hfv).1
     refine hreal _ _ _ hp' fun _ hst hpd => absurd ?_ hst
     exact prog_at hred hfrv (hr.heldLen (hhl.of_plug hp')) hcv (hamb _ _ _ hp)
-      (fun h => hpd (pendRedex_of_erel hr h)) _ _ h hr hfr
+      (fun h => hpd (pendRedex_of_erel hr h)) (hne.to_view h) _ _ h hr hfr
   case exprUB =>
     have hp := ‹Plug ev _ _ _›
     have hsl := ‹RedInSlice _ _ _›

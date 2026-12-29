@@ -724,7 +724,7 @@ theorem reach_vcg_iteToC (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {cnd : A
   refine reach_heap_testC hIK (s' := fun M' => .stmt (if x ≠ 0 then t else f) k A stk M') notAsm_ite hE hf hv
     ⟨.iteS, by intro l s hs; cases hs <;> simp_all⟩ rfl (fun _ _ => only_iteV) (fun _ => rfl) hI ?_
   intro M' hI' hI''
-  obtain ⟨m₀', hF', hm, hn, hq⟩ := hF.heapInv hI'
+  obtain ⟨m₀', hF', hm, hn, hq⟩ := hF.heapInv hE hI'
   exact h m₀' M' hF' hm hn hI'.frame hI'.blocks hq hI'.choices (hI'.cells hE) hI''
 
 /-- **A `while` loop's test** with a heap condition (`reach_vcg_whileTo`
@@ -744,7 +744,7 @@ theorem reach_vcg_whileToC (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {cnd :
     (s' := fun M' => if x ≠ 0 then .stmt body (.loopWhile cnd body k) A stk M' else .stmt .null k A stk M')
     notAsm_whileCond hE hf hv only_whileS rfl (fun _ _ => only_whileV) (fun _ => by split <;> rfl) hI ?_
   intro M' hI' hI''
-  obtain ⟨m₀', hF', hm, hn, hq⟩ := hF.heapInv hI'
+  obtain ⟨m₀', hF', hm, hn, hq⟩ := hF.heapInv hE hI'
   by_cases hx : x = 0
   · simp only [hx, ne_eq, not_true_eq_false, ↓reduceIte] at hI'' ⊢
     exact hf' m₀' M' hF' hm hn hI'.frame hI'.blocks hq hI'.choices (hI'.cells hE) hx hI''
@@ -769,7 +769,7 @@ theorem reach_vcg_forToC (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {cnd : A
     (s' := fun M' => if x ≠ 0 then .stmt body (.loopFor (some cnd) st body i k) A stk M' else .stmt .null k A stk M')
     notAsm_forCond hE hf hv only_forS rfl (fun _ _ => only_forV) (fun _ => by split <;> rfl) hI ?_
   intro M' hI' hI''
-  obtain ⟨m₀', hF', hm, hn, hq⟩ := hF.heapInv hI'
+  obtain ⟨m₀', hF', hm, hn, hq⟩ := hF.heapInv hE hI'
   by_cases hx : x = 0
   · simp only [hx, ne_eq, not_true_eq_false, ↓reduceIte] at hI'' ⊢
     exact hf' m₀' M' hF' hm hn hI'.frame hI'.blocks hq hI'.choices (hI'.cells hE) hx hI''
@@ -796,7 +796,7 @@ theorem reach_vcg_doTo (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {cnd : Ast
     (s' := fun M' => if x ≠ 0 then .stmt (.doWhile body cnd) k A stk M' else .stmt .null k A stk M')
     notAsm_doCond hE hf hv only_nullDo rfl (fun _ _ => only_doV) (fun _ => by split <;> rfl) hI ?_
   intro M' hI' hI''
-  obtain ⟨m₀', hF', hm, hn, hq⟩ := hF.heapInv hI'
+  obtain ⟨m₀', hF', hm, hn, hq⟩ := hF.heapInv hE hI'
   by_cases hx : x = 0
   · simp only [hx, ne_eq, not_true_eq_false, ↓reduceIte] at hI'' ⊢
     exact hf' m₀' M' hF' hm hn hI'.frame hI'.blocks hq hI'.choices (hI'.cells hE) hx hI''
@@ -820,7 +820,7 @@ theorem reach_vcg_doToC (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {cnd : As
     (s' := fun M' => if x ≠ 0 then .stmt (.doWhile body cnd) k A stk M' else .stmt .null k A stk M')
     notAsm_doCond hE hf hv only_nullDo rfl (fun _ _ => only_doV) (fun _ => by split <;> rfl) hI ?_
   intro M' hI' hI''
-  obtain ⟨m₀', hF', hm, hn, hq⟩ := hF.heapInv hI'
+  obtain ⟨m₀', hF', hm, hn, hq⟩ := hF.heapInv hE hI'
   by_cases hx : x = 0
   · simp only [hx, ne_eq, not_true_eq_false, ↓reduceIte] at hI'' ⊢
     exact hf' m₀' M' hF' hm hn hI'.frame hI'.blocks hq hI'.choices (hI'.cells hE) hx hI''

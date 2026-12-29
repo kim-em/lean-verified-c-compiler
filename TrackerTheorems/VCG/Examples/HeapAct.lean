@@ -152,8 +152,9 @@ theorem wM_ok : MemOK wM := by
     rcases wM_blocks h with ⟨-, rfl⟩ | ⟨-, rfl⟩ <;> simp only [gblk, wblk] at hc <;> split at hc <;>
       first | cases hc | (split at hc <;> cases hc)
   · exact ⟨fun k _ j hj => hj, fun b₁ b₂ j h => (wM_noAmb _ _ _ h).elim,
-      fun b₁ b₂ j _ _ _ h => (wM_noAmb _ _ _ h).elim⟩
+      fun b₁ b₂ j _ _ _ h => (wM_noAmb _ _ _ h).elim, fun _ _ => rfl⟩
   · intro b₁ b₂ j h; exact (wM_noAmb _ _ _ h).elim
+  · intro b blk h _ _ _; rcases wM_blocks h with ⟨-, rfl⟩ | ⟨-, rfl⟩ <;> decide
 
 /-! ### The activation -/
 

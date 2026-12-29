@@ -13,7 +13,7 @@ import VerifiedCC.Proof.Progress.Pres
 
 * `StInv` (AmbInv.lean): scopes and the types initialised;
 * `MemAt` (AmbMemOK.lean): the memory invariant;
-* `NoEmptyLiveAt`: no live block is empty (`NoEmptyLive`, AmbPairInv.lean);
+* `NoEmptyLiveAt`: no live block is empty (`NoEmptyLive`, AmbLoad.lean);
 * `HeldLenAt`: a held compound read holds as many bytes as its access
   (`HeldLen`, AmbHeld.lean);
 * `SInvAt` (Progress/Inv.lean): the progress invariant.

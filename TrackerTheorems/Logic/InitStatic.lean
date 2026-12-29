@@ -30,8 +30,10 @@ The facts a proof needs of a static object of a unit in a startup memory
 * `envOps_keep_private`: the environment's operations that read nothing
   (`Libc.NoReads`) keep such a block (`envOps_keep`).
 * `memOK_initMem`: a startup memory, when no unit object's initialiser
-  holds an address, is one the proofs start from (`MemOK`), with the
-  recorded comparisons of the image's placement facts: a pointer stored
+  holds an address and every unit object and string literal is of some
+  bytes (`objsPos L = true`, by `rfl`), is one the proofs start from
+  (`MemOK`), with recorded comparisons of the image's placement facts
+  that name no ambiguity (`ConsNoAmb`): a pointer stored
   whole in a startup block names a block the environment can name
   (`initMem_word`), and no startup block has died (`initMem_died`).
 -/
@@ -423,15 +425,58 @@ theorem initMem_noAmbAt (hm : InitMem L m) {cs : List PlaceCon} (hca : ConsNoAmb
 
 /-- **The identifiers of a startup memory are fresh**, with recorded
 comparisons that name no ambiguity: no ambiguity is linked
-(`InitMem.ambRepId`), and none is held (`initMem_frag_blk`,
-`InitMem.extCalls`). -/
+(`InitMem.ambRepId`), none is held (`initMem_frag_blk`,
+`InitMem.extCalls`), and none has a choice (`InitMem.ambFresh`). -/
 theorem initMem_ambFresh (hm : InitMem L m) {cs : List PlaceCon}
     (hca : ConsNoAmb cs) :
     AmbFresh { m with constraints := cs } := by
   have hno := initMem_noAmbAt hm hca
-  refine ⟨fun k _ j hj => ?_, fun b₁ b₂ j ha => (hno _ _ _ ha).elim, fun b₁ b₂ j _ _ _ ha => (hno _ _ _ ha).elim⟩
+  refine ⟨fun k _ j hj => ?_, fun b₁ b₂ j ha => (hno _ _ _ ha).elim, fun b₁ b₂ j _ _ _ ha => (hno _ _ _ ha).elim,
+    fun k _ => hm.ambFresh _⟩
   show m.ambRep j ≠ m.ambRep k
   rw [hm.ambRepId, hm.ambRepId]; exact hj
+
+/-- **Every unit object and string literal of a link is of some bytes**:
+every unit object definition has a size (`objSize`), and it is positive,
+as the slice's objects are (`Frontend.Typed.checkAt`, C17 6.2.6.1p2); and
+every array of `L.strs`, a string literal's (C17 6.4.5p6) or a modelled
+`__func__`'s (C17 6.4.2.2p1), is of at least one code unit (its
+terminating null) of a positive width. -/
+def objsPos (L : Linked) : Bool :=
+  (L.syms.all fun s => (L.objDefs s).all fun d =>
+    (objSize L.target (L.comps d.1) (L.enums d.1) d.2.type.ty).any (0 < ·)) &&
+  L.strs.all fun x => decide (0 < x.2.units.size * unitSize L.target x.2.elem)
+
+/-- **No startup object is empty**, when no unit object or string
+literal is (`objsPos`): the environment's objects are of some bytes
+(`InitBlock.objEnv`, `EnvStatic`), and the functions' blocks are no
+objects. -/
+theorem initMem_noEmptyExposed (hm : InitMem L m) (hpos : objsPos L = true) (cs : List PlaceCon) :
+    NoEmptyExposed { m with constraints := cs } := by
+  intro b₀ blk₀ hb₀ _ hobj₀ _
+  simp only [objsPos, Bool.and_eq_true, List.all_eq_true] at hpos
+  suffices key : ∀ (b : Nat) (blk : Block), m.blocks b = some blk → blk.isObject = true → 0 < blk.size from
+    key b₀ blk₀ hb₀ hobj₀
+  intro b blk hb hobj
+  by_cases h1 : b < L.syms.length
+  · obtain ⟨blk₀, hb₀, hi, -⟩ := hm.blocks b _ (List.getElem?_eq_getElem h1)
+    rw [hb] at hb₀; cases hb₀
+    cases hi with
+    | fnUnit _ hk => simp [Block.isObject, hk] at hobj
+    | fnEnv _ _ hk => simp [Block.isObject, hk] at hobj
+    | objUnit hd hn _ hs =>
+      have := hpos.1 _ (List.getElem_mem h1) _ (by rw [hd]; exact List.mem_singleton_self _)
+      rw [hn] at this; rw [hs]; simpa using this
+    | objEnv _ _ _ _ _ _ _ hz _ => exact hz
+  by_cases h2 : b < L.syms.length + L.strs.length
+  · have hi : b - L.syms.length < L.strs.length := by omega
+    obtain ⟨blk₀, hb₀, hst, -⟩ := hm.strs (b - L.syms.length) _ (List.getElem?_eq_getElem hi)
+    rw [show L.syms.length + (b - L.syms.length) = b by omega, hb] at hb₀; cases hb₀
+    rw [hst.size]; simpa using hpos.2 _ (List.getElem_mem hi)
+  have hlt : b < m.next := Nat.lt_of_not_le fun h => by rw [hm.noOther b h] at hb; cases hb
+  obtain ⟨blk₀, hb₀, hst⟩ := hm.envStatic b (by omega) hlt
+  rw [hb] at hb₀; cases hb₀
+  exact hst.2.2.2.2.2.1
 
 /-- **The candidates of a startup memory are adjacent**: it holds no
 ambiguity (`initMem_noAmbAt`). -/
@@ -503,9 +548,11 @@ theorem initMem_died (hm : InitMem L m) {b : Nat} {blk : Block} (hb : m.blocks b
   exact hst.2.2.2.2.1
 
 /-- **A startup memory is one the proofs start from** (`MemOK`), when no
-unit object's initialiser holds an address, with recorded comparisons
-`cs` that name only the startup blocks of the symbols and string
-literals and leave a placement (the image's placement facts,
+unit object's initialiser holds an address and every unit object and
+string literal is of some bytes (`objsPos`, by `rfl` of a concrete link),
+with recorded comparisons `cs` that name no ambiguity (`ConsNoAmb`), name
+only the startup blocks of the symbols and string literals, and leave a
+placement (the image's placement facts,
 `Main.pin`): no block has died (`initMem_died`), every exposed block is
 shared, and a pointer stored whole in a shared block points to a block of
 a symbol with external linkage or of the environment (`initMem_word`),
@@ -514,11 +561,13 @@ block holding the pointer. -/
 theorem memOK_initMem (hm : InitMem L m) (hna : noInitAddrs L = true) {cs : List PlaceCon}
     (hcs : ∀ c ∈ cs, PtrBelow (L.syms.length + L.strs.length) c.p ∧ PtrBelow (L.syms.length + L.strs.length) c.q)
     (hca : ConsNoAmb cs)
-    (hpl : ∃ pl, Consistent { m with constraints := cs } pl) : MemOK { m with constraints := cs } := by
+    (hpl : ∃ pl, Consistent { m with constraints := cs } pl) (hpos : objsPos L = true := by rfl) :
+    MemOK { m with constraints := cs } := by
   refine ⟨⟨hm.noOther, fun b blk hb _ => initMem_died hm hb, hpl⟩,
     fun b blk d hb hd => (by rw [initMem_died hm hb] at hd; cases hd),
     fun c hc => ⟨(hcs c hc).1.mono hm.next, (hcs c hc).2.mono hm.next⟩,
-    fun b blk hb he => (by rw [← hm.exposedShared b blk hb]; exact he), ?_, ?_, initMem_ambFresh hm hca, initMem_ambAdj hm hca⟩
+    fun b blk hb he => (by rw [← hm.exposedShared b blk hb]; exact he), ?_, ?_, initMem_ambFresh hm hca, initMem_ambAdj hm hca,
+    initMem_noEmptyExposed hm hpos cs⟩
   · intro b blk i p hb hsh hi hp b₀ hpb
     obtain ⟨tb, htb, -, o, s, rfl⟩ := initMem_word hm hna hb hi hp hpb
     exact ⟨tb, htb, (hm.sharedIff _ tb htb).2

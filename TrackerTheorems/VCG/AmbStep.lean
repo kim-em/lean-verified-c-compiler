@@ -340,7 +340,7 @@ def ECTy : ExprCont → Prop
   | _ => True
 
 /-- Every local of an activation at a type of the fragment, and not empty
-(no zero-length array: `NoEmptyLive`, AmbPairInv.lean). -/
+(no zero-length array: `NoEmptyLive`, AmbLoad.lean). -/
 def ActTy (L : Linked) (a : Act) : Prop := ∀ x lv, a.localVar x = some lv → TyOK L a.unit lv.type ∧
   ∀ n, objSize L.target (L.comps a.unit) (L.enums a.unit) lv.type.ty = some n → 0 < n
 

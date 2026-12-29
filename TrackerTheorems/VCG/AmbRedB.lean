@@ -949,9 +949,9 @@ variable {K : KG} {M V : Mem}
 
 /-- **A real load that leaves memory as it was is one in the view**,
 also leaving the view's memory as it was. -/
-theorem MRel.load_same (h : MRel K M V) {p pv : Ptr} (hp : PRel K M p pv) {c : Chunk} {al b off : Nat} {x : Val}
+theorem MRel.load_same (h : MRel K M V) (hz : NoEmptyLive M) {p pv : Ptr} (hp : PRel K M p pv) {c : Chunk} {al b off : Nat} {x : Val}
     (hl : M.Load c al p b off M x) : ∃ xv, V.Load c al pv b off V xv := by
-  obtain ⟨K', V', xv, -, hl', h', -, -⟩ := h.load0 (plIff K) hp hl
+  obtain ⟨K', V', xv, -, hl', h', -, -⟩ := h.load0 (plIff K) hz hp hl
   refine ⟨xv, ?_⟩
   -- the real commit is no change
   have hcm : (M.commit p true).ambChoice = M.ambChoice := by
@@ -1197,7 +1197,7 @@ theorem held_reveal {M V Ms Vs Ms₁ : Mem} {b off n : Nat} {Bs Bvs : Block} (hM
 view's scratch memory has a real one in the real scratch memory**, as
 `RedProgV.compoundHeld` (AmbRedA). -/
 theorem held_prog_val {n ty p pv f₁ k₂ yv f₂ M V Ms Vs l c al b off Bs Bvs v fp V'}
-    (hM : MRel K M V) (hp : PRel K M p pv) (hk₂ : ERel K M k₂ (.val yv f₂))
+    (hM : MRel K M V) (hz : NoEmptyLive M) (hp : PRel K M p pv) (hk₂ : ERel K M k₂ (.val yv f₂))
     (hs : SDiff b off c.size M Ms) (hsv : SDiff b off c.size V Vs)
     (hBs : Ms.blocks b = some Bs) (hBvs : Vs.blocks b = some Bvs)
     (hh : HeldRel K M (getBytes Bs off c.size) (getBytes Bvs off c.size))
@@ -1227,7 +1227,7 @@ theorem held_prog_val {n ty p pv f₁ k₂ yv f₂ M V Ms Vs l c al b off Bs Bvs
       obtain ⟨u, rfl, hu⟩ := hk₂.val_r' (fun _ e => by cases e)
       obtain rfl := hu.eq_of_right (fun _ e => by cases e)
       obtain ⟨K', M₁', V₁', M₁, xr, hx, hl, hM₁, hS, hSv, hvr, hk₁⟩ :=
-        hM.held_loadV' (plIff K) hp hs hsv hBs hBvs rfl hh g₄
+        hM.held_loadV' (plIff K) hz hp hs hsv hBs hBvs rfl hh g₄
       obtain ⟨rfl, g₅'⟩ := hSv.symm.conv htc g₅
       obtain ⟨ar, hc₁, har⟩ := hM₁.convR htc hvr g₅'
       obtain rfl := har.eq_of_right (fun _ e => by cases e)
@@ -1256,7 +1256,7 @@ theorem held_prog_val {n ty p pv f₁ k₂ yv f₂ M V Ms Vs l c al b off Bs Bvs
       obtain ⟨u, rfl, hu⟩ := hk₂.val_r' (fun _ e => by cases e)
       obtain rfl := hu.eq_of_right (fun _ e => by cases e)
       obtain ⟨K', M₁', V₁', M₁, xr, hx, hl, hM₁, hS, hSv, hvr, hk₁⟩ :=
-        hM.held_loadV' (plIff K) hp hs hsv hBs hBvs rfl hh g₄
+        hM.held_loadV' (plIff K) hz hp hs hsv hBs hBvs rfl hh g₄
       obtain ⟨qr, rfl, hqr⟩ := hvr.ptr_right
       obtain ⟨q'r, M₂, ha', hs₂'⟩ := hM₁.held_ptrTail' (plIff K') (plift_of hx hk₁ _ _ hp) hqr hS hSv g₅ g₆
       exact ⟨_, _, .ptrCompound g₁ h₂ (by rw [eM, eT]; exact g₃) hl ha' hs₂'
@@ -1267,7 +1267,7 @@ theorem no_pend₂ {p : Ptr} {y : Val} {f₁ f₂ : Footprint} {i : Nat} {st : P
   rcases i with _ | _ | i <;> simp
 
 theorem held_prog₂ {n ty p pv f₁ k₂ yv f₂ M V Ms Vs l c al b off Bs Bvs r' V'}
-    (hM : MRel K M V) (hp : PRel K M p pv) (hk₂ : ERel K M k₂ (.val yv f₂))
+    (hM : MRel K M V) (hz : NoEmptyLive M) (hp : PRel K M p pv) (hk₂ : ERel K M k₂ (.val yv f₂))
     (hs : SDiff b off c.size M Ms) (hsv : SDiff b off c.size V Vs)
     (hBs : Ms.blocks b = some Bs) (hBvs : Vs.blocks b = some Bvs)
     (hh : HeldRel K M (getBytes Bs off c.size) (getBytes Bvs off c.size))
@@ -1278,9 +1278,9 @@ theorem held_prog₂ {n ty p pv f₁ k₂ yv f₂ M V Ms Vs l c al b off Bs Bvs 
     ∃ r'' M'', Red X (.op n ty [.loc p f₁, k₂]) Ms r'' M'' := by
   by_cases hv : ∃ v fp, r' = .val v fp
   · obtain ⟨v, fp, rfl⟩ := hv
-    exact held_prog_val hM hp hk₂ hs hsv hBs hBvs hh h₁ h₂ h₃ hf h₅
+    exact held_prog_val hM hz hp hk₂ hs hsv hBs hBvs hh h₁ h₂ h₃ hf h₅
   · cases h₅ with
-    | defer _ _ h => exact held_prog_val hM hp hk₂ hs hsv hBs hBvs hh h₁ h₂ h₃ hf h
+    | defer _ _ h => exact held_prog_val hM hz hp hk₂ hs hsv hBs hBvs hh h₁ h₂ h₃ hf h
     | pendLift _ hk => exact (no_pend₂ hk).elim
     | compoundRead _ _ _ hd => simp [RExpr.done] at hd
     | _ => first
@@ -1294,7 +1294,7 @@ theorem held_readTarget {n ty p f₁ k f₂ l} (h₁ : compoundLhs n = some l) (
 /-- **The two-operand node in the scratch memories: undefined in the real
 one, undefined in the view's.** -/
 theorem held_ub {n ty p pv f₁ y yv f₂ M V Ms Vs l c al b off Bs Bvs}
-    (hM : MRel K M V) (hp : PRel K M p pv) (hy : ERel K M (.val y f₂) (.val yv f₂))
+    (hM : MRel K M V) (hz : NoEmptyLive M) (hp : PRel K M p pv) (hy : ERel K M (.val y f₂) (.val yv f₂))
     (hs : SDiff b off c.size M Ms) (hsv : SDiff b off c.size V Vs)
     (hBs : Ms.blocks b = some Bs) (hBvs : Vs.blocks b = some Bvs)
     (hh : HeldRel K M (getBytes Bs off c.size) (getBytes Bvs off c.size))
@@ -1312,7 +1312,7 @@ theorem held_ub {n ty p pv f₁ y yv f₂ M V Ms Vs l c al b off Bs Bvs}
     obtain ⟨M₁, V₁, Vs₁, Bs₁, Bvs₁, hRV, hRVs, hM₁, hk, hs₁, hsv₁, hb₁, hbv₁, hh₁⟩ :=
       held_reveal hM hs hsv hBs hBvs hh hR
     exact .placed hRVs (hE.redInSlice hsl) (fun ⟨_, _, h⟩ => hst
-      (held_prog₂ hM₁ (hp.mono hk) (hy.pkeep hk.pkeep) hs₁ hsv₁ hb₁ hbv₁ hh₁ h₁ h₂
+      (held_prog₂ hM₁ (((hz.to_view hM).revealMore hRV).of_view hM₁) (hp.mono hk) (hy.pkeep hk.pkeep) hs₁ hsv₁ hb₁ hbv₁ hh₁ h₁ h₂
         ⟨V, _, _, by rw [revealMore_norm hRV]; exact h₃v⟩ hf h))
   | @picked _ _ m₀ b' off' xs m₁ hR hrp hpk hsl hst =>
     obtain ⟨M₀, V₀, Vs₀, Bs₀, Bvs₀, hRV, hRVs, hM₀, hk, hs₀, hsv₀, hb₀, hbv₀, hh₀⟩ :=
@@ -1339,7 +1339,7 @@ theorem held_ub {n ty p pv f₁ y yv f₂ M V Ms Vs l c al b off Bs Bvs}
         · rw [hmeta]; exact ha
         · rw [hmeta]; exact hrl
       exact .picked hRVs ⟨l.ty, pv, c, al, held_readTarget h₁ hnode, h₂, hpc, hsz, hres₀v⟩ hpv (hE.redInSlice hsl)
-        (fun ⟨_, _, h⟩ => hst (held_prog₂ hM₀ (hp.mono hk) (hy.pkeep hk.pkeep) hs₁ hsv₁ update_self_blocks
+        (fun ⟨_, _, h⟩ => hst (held_prog₂ hM₀ (((hz.to_view hM).revealMore hRV).of_view hM₀) (hp.mono hk) (hy.pkeep hk.pkeep) hs₁ hsv₁ update_self_blocks
           update_self_blocks hh₁ h₁ h₂ ⟨V, _, _, by rw [revealMore_norm hRV]; exact h₃v⟩ hf h))
   | nullptrAccess =>
     cases n <;> simp_all [compoundLhs, NullptrRedex]
@@ -1385,7 +1385,7 @@ theorem RedUBSim.held {n ty p f₁ y f₂ bs m l c al b off blk}
     (h₃ : m.Resolve (m.norm p) c.size al b off)
     (h₄ : m.blocks b = some blk)
     (hub : RedUB X (.op n ty [.loc p f₁, .val y f₂]) (m.update b (Mem.setBytes blk off bs)))
-    (hheld : bs.length = c.size) :
+    (hheld : bs.length = c.size) (hz : NoEmptyLive m) :
     RedUBSim K X (.op n ty [.loc p f₁, .val y f₂, .val (.agg bs) []]) m := by
   intro V rv hM hE hf
   cases hE with
@@ -1415,7 +1415,7 @@ theorem RedUBSim.held {n ty p f₁ y f₂ bs m l c al b off blk}
             have hf' : rfragOK (.op n ty [.loc p f₁, .val y f₂]) = true := by
               simpa [rfragOK, rfragList] using hf
             exact .held h₁ h₂ (hM.resolve₀ hp h₃) hbv
-              (held_ub hM hp hy hs hsv update_self_blocks update_self_blocks hh' h₁ h₂ h₃ hf' hub)
+              (held_ub hM hz hp hy hs hsv update_self_blocks update_self_blocks hh' h₁ h₂ h₃ hf' hub)
 
 theorem RedUBSim.litStoreUB {x steps rest ty fp v hfp hs m b lv path e off sty c al}
     (h₁ : X.act.locals x = some b)
@@ -1557,14 +1557,14 @@ theorem RedUBSim.earlyVolObj {n ty p f₁ r m l c al b off blk x}
     (h₇ : m.Load c al p b off m x)
     (h₈ : m.blocks b = some blk)
     (h₉ : (heldBytes c (Mem.getBytes blk off c.size)).isSome)
-    (h₁₀ : VolTouch X (some l) blk off c.size (fun _ => 255)) :
+    (h₁₀ : VolTouch X (some l) blk off c.size (fun _ => 255)) (hz : NoEmptyLive m) :
     RedUBSim K X (.op n ty [.loc p f₁, r]) m := by
   intro V rv hM hE hf
   obtain ⟨pv, rv', rfl, hp, hr⟩ := erel_loc_kid hE
   obtain ⟨cs, hbv, -, hw⟩ := hM.blocks_some h₈
   have hfr : rfragOK r = true := by
     simp only [rfragOK, rfragList, Bool.and_eq_true, Bool.and_true] at hf; exact hf.2.2
-  obtain ⟨xv, hl⟩ := hM.load_same hp h₇
+  obtain ⟨xv, hl⟩ := hM.load_same hz hp h₇
   exact .earlyVolObj h₁ h₂ h₃ h₄ (by rw [hr.done]; exact h₅) (by rw [ERel.earlyOk_eq false hr hfr]; exact h₆)
     hl hbv (heldBytes_view hw (h₇.readable h₈) h₉) h₁₀
 
@@ -1576,7 +1576,7 @@ theorem RedUBSim.earlyRead {n ty p f₁ r m m₁ l c al}
     (h₅ : r.done = none)
     (h₆ : r.earlyOk false = true)
     (h₇ : Mem.RevealMore m m₁)
-    (h₈ : (¬ ∃ b off m₂ x, m₁.Load c al p b off m₂ x)) :
+    (h₈ : (¬ ∃ b off m₂ x, m₁.Load c al p b off m₂ x)) (hz : NoEmptyLive m) :
     RedUBSim K X (.op n ty [.loc p f₁, r]) m := by
   intro V rv hM hE hf
   obtain ⟨pv, rv', rfl, hp, hr⟩ := erel_loc_kid hE
@@ -1585,7 +1585,7 @@ theorem RedUBSim.earlyRead {n ty p f₁ r m m₁ l c al}
   obtain ⟨V₁, hR, hM₁, hk⟩ := hM.revealMore h₇
   refine .earlyRead h₁ h₂ h₃ h₄ (by rw [hr.done]; exact h₅) (by rw [ERel.earlyOk_eq false hr hfr]; exact h₆) hR ?_
   rintro ⟨b, off, V₂, xv, hl⟩
-  obtain ⟨-, M₂, x, -, hl', -⟩ := hM₁.load' (plIff K) (hp.mono hk) hl
+  obtain ⟨-, M₂, x, -, hl', -⟩ := hM₁.load' (plIff K) (hz.revealMore h₇) (hp.mono hk) hl
   exact h₈ ⟨b, off, M₂, x, hl'⟩
 
 end

@@ -76,7 +76,7 @@ theorem entry_simR_of_call {F : Flags} {L : Linked} {P : Program} {s : String} {
   · intro i hi
     obtain ⟨b₁, b₂, j, hr, he, -, hup⟩ := hamb i hi
     rw [entryPair_rep hr.symm, entryPair_eq hf he]
-    obtain ⟨hne₁₂, blk₁, blk₂, x, h₁, h₂, hx₁, hx₂⟩ := hadj b₁ b₂ j he
+    obtain ⟨hne₁₂, blk₁, blk₂, x, h₁, h₂, hx₁, hx₂, -⟩ := hadj b₁ b₂ j he
     obtain ⟨e₁, e₂, e₃, e₄, e₅⟩ := hup blk₁ blk₂ h₁ h₂
     exact ⟨hne₁₂, blk₁, blk₂, x, h₁, h₂, hx₁, e₁, hx₂, e₂, e₃, e₄, e₅⟩
 

@@ -83,7 +83,7 @@ theorem andPureHeap (hIK : IKeep I K) {A B : Ast.Expr} {ty : QualType} {cat : Va
     refine (OpReach.heap (E := E) (Pre := fun M' log' => M' = M ∧ log' = log) hIK hf fun M' log' h => ?_).mono ?_
     · obtain ⟨rfl, rfl⟩ := h; exact hB _ _ _ hpre hx hz
     · rintro y ps MB log' ⟨rfl, M₀, ⟨rfl, rfl⟩, hI, hy⟩
-      obtain ⟨m₀'', hF', -⟩ := hF.heapInv hI
+      obtain ⟨m₀'', hF', -⟩ := hF.heapInv (hB _ _ _ hpre hx hz).1 hI
       exact ⟨rfl, ⟨m₀'', S', hF'⟩, hI, rfl, hy⟩
   · rintro r ps M' log' ⟨rfl, hF, (⟨⟨-, -, hpre, hx⟩, rfl⟩ | ⟨z, M₁, log₁, y, ⟨-, -, hpre, hx⟩, hz, hPB, rfl⟩)⟩
     · exact ⟨rfl, hF, M', 0, hpre, hx, .inl ⟨rfl, rfl, rfl⟩⟩

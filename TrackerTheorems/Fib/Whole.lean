@@ -257,7 +257,7 @@ theorem memOK_start (hm : InitMem (linked o) m) {cs : List PlaceCon} (hcs : ∀ 
     fun c hc => ⟨(hcs c hc).1.mono h4, (hcs c hc).2.mono h4⟩,
     fun b blk hb he => (by rw [← hm.exposedShared b blk hb]; exact he), ?_,
     fun b blk i p k hb ho hs hi hc => initMem_fragsShared hm (by rfl) b blk i p k hb ho hs hi hc, VerifiedCC.Logic.initMem_ambFresh hm hca,
-    VerifiedCC.Logic.initMem_ambAdj hm hca⟩
+    VerifiedCC.Logic.initMem_ambAdj hm hca, VerifiedCC.Logic.initMem_noEmptyExposed hm (by rfl) cs⟩
   intro b blk i p hb hsh hi hp b₀ hpb
   rcases init_block hm hb with ⟨-, hsz, -⟩ | ⟨-, hst⟩
   · omega

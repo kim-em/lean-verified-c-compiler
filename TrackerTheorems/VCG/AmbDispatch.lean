@@ -43,6 +43,11 @@ revealed, and perhaps then some bytes picked. -/
 def ViewPick (V V₁ : Mem) : Prop :=
   RevealMore V V₁ ∨ ∃ V₀ b off xs, RevealMore V V₀ ∧ PickAt V₀ b off xs V₁
 
+theorem NoEmptyLive.viewPick {V V₁ : Mem} (h : NoEmptyLive V) (hv : ViewPick V V₁) : NoEmptyLive V₁ := by
+  rcases hv with hr | ⟨V₀, b, off, xs, hr, hp⟩
+  · exact h.revealMore hr
+  · exact (h.revealMore hr).pickAt hp
+
 /-! ### Kinds outside the fragment -/
 
 theorem intArith_of_flt {T : Target} {k : ArithKind} {f} (h : arithFltOf T k = some f) : IntArith k = false := by
@@ -94,7 +99,7 @@ theorem red_sim {r M r' M'} (hs : Red X r M r' M')
     (hplex : PtrCmpRedex r → ∃ pl, Placement M pl)
     (hheld : ∀ n ty p f ks v fp m₂ t, r = .op n ty (.loc p f :: ks) → Red X r M (.val v fp) m₂ →
       fp.getLast? = some t → ∀ y f₂ bs, ks = [.val y f₂, .val (.agg bs) []] → bs.length = t.size)
-    (hheldC : HeldSize X r) :
+    (hheldC : HeldSize X r) (hz : NoEmptyLive M) :
     RedSim K X r M r' M' := by
   cases hs
   case defer => apply RedSim.defer <;> first | assumption | exact hheld _ _ _ _ _ _ _ _ _ rfl ‹_› ‹_›
@@ -148,7 +153,7 @@ theorem red_prog {rv V rv' V'} (hs : Red X rv V rv' V')
     (hheld : ∀ n ty p f ks v fp m₂ t, rv = .op n ty (.loc p f :: ks) → Red X rv V (.val v fp) m₂ →
       fp.getLast? = some t → ∀ y f₂ bs, ks = [.val y f₂, .val (.agg bs) []] → bs.length = t.size)
     (hheldC : HeldSize X rv)
-    (hpend : PendRedex rv → RedProg K X rv V) :
+    (hpend : PendRedex rv → RedProg K X rv V) (hz : NoEmptyLive V) :
     RedProg K X rv V := by
   cases hs
   case defer => apply RedProg.defer <;> first | assumption | exact hheld _ _ _ _ _ _ _ _ _ rfl ‹_› ‹_›
@@ -199,7 +204,7 @@ set_option maxHeartbeats 4000000 in
 theorem redUB_sim {r M V rv} (hub : RedUB X r M) (hM : MRel K M V) (hE : ERel K M r rv) (hf : rfragOK r = true)
     (hprog : ∀ V₁ rv' V', ViewPick V V₁ → (RedInSlice X.L.target (X.L.enums X.act.unit) rv ∨ NullptrRedex rv) →
       Red X rv V₁ rv' V' → RedProg K X rv V₁)
-    (hheld : HeldSize X r) :
+    (hheld : HeldSize X r) (hz : NoEmptyLive M) :
     RedUB X rv V := by
   cases hub with
   | placed h₁ h₂ h₃ =>
@@ -220,7 +225,7 @@ theorem redUB_sim {r M V rv} (hub : RedUB X r M) (hM : MRel K M V) (hE : ERel K 
     exact .picked hR ⟨t, pv, c, al, ht', hacc, hpk, hsz, hM₀.resolve₀ hp hres⟩ hpv hsl
       (fun ⟨_, _, hst⟩ => h₅ (hprog _ _ _ (.inr ⟨_, _, _, _, hR, hpv⟩) (.inl hsl) hst _ _ hM₁ (hE₀.pkeep hk₁.pkeep) hf))
   | held h₁ h₂ h₃ h₄ h₅ =>
-    exact RedUBSim.held h₁ h₂ h₃ h₄ h₅ (hheld _ _ _ _ _ _ _ _ _ _ rfl h₁ h₂) V rv hM hE hf
+    exact RedUBSim.held h₁ h₂ h₃ h₄ h₅ (hheld _ _ _ _ _ _ _ _ _ _ rfl h₁ h₂) hz V rv hM hE hf
   | _ =>
     refine (?_ : RedUBSim K X _ M) V rv hM hE hf
     first
