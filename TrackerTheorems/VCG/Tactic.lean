@@ -1000,7 +1000,7 @@ partial def cval (g : MVarId) : TacticM (List MVarId) := g.withContext do
     let (_, g') ← g.intro1
     return ← cval g'
   let lhsHead := if ty.isAppOfArity ``Eq 3 then ty.appFn!.appArg!.getAppFn.constName? else none
-  let given := ty.isAppOfArity ``Eq 3 && !ty.appArg!.hasMVar && !ty.appArg!.isFVar &&
+  let given := ty.isAppOfArity ``Eq 3 && !ty.appArg!.hasMVar &&
     (valHeads.any (lhsHead == some ·))
   -- A result hole the user made (`refine ⟨?_, ?_⟩`, synthetic opaque):
   -- computed into a fresh one, then assigned.
@@ -1017,8 +1017,7 @@ partial def cval (g : MVarId) : TacticM (List MVarId) := g.withContext do
       g.assign g₁
       return left
   -- `CS X m v r`, `v` given: as `CS X m ?z r`, then `?z = v`.
-  let givenCS := ty.isAppOfArity ``VerifiedCC.Logic.VCG.CS 4 && !ty.getAppArgs[2]!.hasMVar &&
-    !ty.getAppArgs[2]!.isFVar
+  let givenCS := ty.isAppOfArity ``VerifiedCC.Logic.VCG.CS 4 && !ty.getAppArgs[2]!.hasMVar
   if givenCS then
     let s₀ ← saveState
     let r ← try some <$> cvalCore g catch _ => pure none

@@ -65,7 +65,7 @@ theorem from_facts {prof : Link.Profile} {E : C.EnvSpec} {units : List (Opts × 
     · exact h1
     · exact absurd (hsd m₀ hm hi) hnok
   obtain ⟨pl, hpl⟩ := pin_consistent hL hwf hld hm hi
-  have hS : Proof.Progress.SInvAt ⟨true, true, false, false⟩ (srcAt .x86_64_linux units foreign) c₀.1 := by
+  have hS : Proof.Progress.SInvAt ⟨true, true, false, false, false⟩ (srcAt .x86_64_linux units foreign) c₀.1 := by
     rw [h1]; exact Proof.Progress.sInv_init (initMemUpTo_pin hm hpl)
   have hM : ∀ t w stk m, Star (C.openLTS (srcAt .x86_64_linux units foreign) E) c₀ t w → w.1 = .wait stk m → C.MInv m := by
     intro t w stk m h hw
