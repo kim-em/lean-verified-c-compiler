@@ -360,7 +360,7 @@ theorem reach_load {m₀ : C.Mem} (hm : C.InitMem S m₀) :
 
 open VerifiedCC.Compile.Lower in
 /-- The lowering's invariant at the initial state, as `refinesAt` builds it. -/
-theorem invAt_init {m₀ : C.Mem} (hm₀ : C.InitMem S m₀) : InvAt ⟨true, true, false, false, false⟩ [rUnit] (.wait [] m₀) := by
+theorem invAt_init {m₀ : C.Mem} (hm₀ : C.InitMem S m₀) : InvAt ⟨true, true, false, false, false⟩ [rUnit] (.wait [] m₀) false := by
   have hS := rUnit_setting
   have hl := lowersAt_iff_mapM.2 rUnit_lowers
   have hk : RetainedOK (srcL [rUnit]) := RetainedOK.of_nil rfl
@@ -369,14 +369,7 @@ theorem invAt_init {m₀ : C.Mem} (hm₀ : C.InitMem S m₀) : InvAt ⟨true, tr
     (objPos_init (m₀ := { m₀ with constraints := [] }) hl (SF.lowerAt_units hl) hm.1 : CStep.ObjPos _)
   have hA : ∀ (u : Nat) P, (srcL [rUnit]).units[u]? = some P → Admit P :=
     fun _ _ hP => admit_of_intake (VolFree.inSlice_of_lowers hl hP)
-  exact ⟨Progress.sInv_init hm, fun m h => (by cases h; exact hpos), (fun _ h => nomatch h), (fun _ h => nomatch h),
-    (fun _ h => nomatch h), fun m h => by cases h; exact (funBlocks_init hm.1 : FunBlocks _ { m₀ with constraints := [] }),
-    (fun m h => by cases h; exact (volDeclOK_init hS.wf hk hA hm.1 : VolDeclOK { m₀ with constraints := [] })),
-    (fun m h => by cases h; exact (globalTys_init hm.1 : GlobalTys _ { m₀ with constraints := [] })),
-    (fun m h => by cases h; exact (volSyms_init hS.wf hk hA hm.1 : VolSyms _ { m₀ with constraints := [] })),
-    by simp [StateDesig], by simp [StatePT], hS.wf,
-    fun m h => by cases h; exact (CStep.expAddr_init hm.1 : CStep.ExpAddr { m₀ with constraints := [] }),
-    (fun m h => by cases h; exact fun _ h => nomatch h), trivial, fun _ h => nomatch h⟩
+  exact Proof.Lower.invAt_init hS hk hm hpos hA
 
 /-- **The read is reached, and its block is `v`'s object**: from any
 startup memory, the environment's call of `f` runs through the volatile
@@ -390,7 +383,7 @@ theorem read_reached {m₀ : C.Mem} (hm : C.InitMem S m₀) :
       S.syms[0]? = some sv ∧ ∃ blk, m.blocks 0 = some blk ∧ ∃ blk₀, C.InitBlock S sv blk₀ ∧ blk.ty = blk₀.ty := by
   obtain ⟨fa, a₀, log, m, ha, h⟩ := reach hm
   have hS := rUnit_setting
-  have hinv := InvAt.star hS.units hS.objs hS.novol h (invAt_init hm)
+  have hinv := InvAt.star hS.units hS.objs hS.novol h (VolReachTests.invAt_init hm)
   obtain ⟨-, hs, hb⟩ := rRead_block hinv rfl rfl
   exact ⟨fa, a₀, log, m, ha, h, hs, hb⟩
 
