@@ -88,8 +88,9 @@ theorem HFrag.src_red {X : Ctx} {E : List HCell} {e : Ast.Expr} (hf : HFrag e) {
 /-- The real memory's step: none, or a commit of a cell's pointer. -/
 def MStep (E : List HCell) (m m' : Mem) : Prop := m' = m ∨ ∃ c ∈ E, m' = m.commit c.q true
 
-/-- **The real memories a run reaches from `m`** by its memory steps (`MStep`): `m` with some
-of the cells' pointers committed. -/
+/-- **The closure of the memory steps a run may take from `m`** (`MStep`): `m` with some of
+the cells' pointers committed. It bounds the expression's actual memory changes; an expression
+that never inspects a listed cell need not have a step that commits it. -/
 inductive MStar (E : List HCell) (m : Mem) : Mem → Prop
   | refl : MStar E m m
   | tail {m₁ m₂ : Mem} : MStar E m m₁ → MStep E m₁ m₂ → MStar E m m₂

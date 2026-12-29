@@ -22,9 +22,11 @@ a pointer variable `x`, and whose right operand `N` is `NULL`
 (`NullE`: `0` converted twice by `nullToPointer`).
 
 * The target is read through a list of heap cells `Es` (`AsgHL`, `RRel`):
-  none for a pointer variable, the cell of the block just allocated for
-  `x->f` in `if ((x = malloc(..)) == NULL || (x->f = malloc(..)) == NULL)`.
-  The memories of the run are those `Es`'s commits reach (`MStar`).
+  none for a pointer variable; for `x->f` in
+  `if ((x = malloc(..)) == NULL || (x->f = malloc(..)) == NULL)`, the cell
+  of `x`'s slot, holding the pointer the first allocation returned (the
+  member `f` itself lies in that allocated block). The run's memory changes
+  are bounded by the closure of `Es`'s commits (`MStar`).
 * Before the call (`CPre`, `APreH`, `EPre`): the source, or the nodes with
   `x` and `N` partly evaluated and the call as it is evaluated
   (`CallG`), under any wrapper free of pending stores. Every execution
@@ -37,11 +39,12 @@ a pointer variable `x`, and whose right operand `N` is `NULL`
   (`NullFacts`: for the block pointer, `NullFacts.blk`; for the
   ambiguous pointer `Mem.IntToPtr.two` may give, of two live blocks,
   `NullFacts.amb`, the observation `ObsCon.nullAmbR`'s).
-* `reach_allocNullW`: under a wrapper `w`, every execution ends with the
-  comparison's value 0, the store still pending in the wrapper or made.
+* `reach_allocNullW`: under a wrapper `w`, every execution in which the call
+  returns a pointer (under `malloc`'s contract) ends with the comparison's
+  value 0, the store still pending in the wrapper or made.
   `OpReach.allocNull` gives it as an operand. `reach_allocNullS` and
   `reach_allocNullG` are the instance with no wrapper and no cell: every
-  execution stores `q` into `x` and ends with the comparison's value 0,
+  such execution stores `q` into `x` and ends with the comparison's value 0,
   the memory the store's with the comparison's observation added
   (`Observed`). `reach_iteAllocNull`: the `if` statement on it takes its
   `else` branch.
@@ -1510,9 +1513,9 @@ variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : 
   {Mr : Mem} {Es : List HCell} {S : ANS} {bx off al : Nat} {q : Ptr}
 
 /-- **After the return of `q`**: every run of the comparison under the wrapper `V`, the target
-read through the cells `Es`, stores `q` into the target and compares `q` with `NULL`, in either
-order, and reaches the value 0, observed in a memory `m` of the run from the return memory `Mr`,
-the store still pending in `V'` or made. -/
+read through the cells `Es`, compares `q` with `NULL` and reaches the value 0, observed in a
+memory `m` bounded by `MStar Es` from the return memory `Mr`; at that point the store of `q`
+into the target is either still pending in `V'` or made (before or after the comparison). -/
 theorem reach_post (hIK : IKeep I K) (hS : PostH L a Mr Es S bx off al q) (hkx : ¬ K bx) {V : Wrap}
     (hV : V.PendFree) {c : ExprCont} {kk : Cont} {stk : List Frame} {log : List Event} (hc : NotAsm c)
     (hfin : ∀ V' m M fp, MStar Es Mr m →
@@ -1626,10 +1629,11 @@ target `lhs` read through the cells `Es` of the memory `m₀` (`AsgHL`, at offse
 from `m₀` before the call (`MStar`: a step of the target may commit a cell's pointer), the
 designator and the arguments with `m₀`'s values there; after each return of a pointer `q` in a
 memory `Mr`, `hpost` gives the target and the comparison there (`PostH`) and `lhs`'s partly
-evaluated trees in `Mr`'s view. Every execution makes the call, stores `q` into the target and
-compares `q` with `NULL`, in either order, and reaches the value 0 under the wrapper, observed
-in a memory `m` of the run from `Mr`: before the store, which the wrapper `V'` still holds
-pending, or after it. -/
+evaluated trees in `Mr`'s view. Every execution makes the call; every one in which the call
+returns a pointer `q` (under `malloc`'s contract; a run may also wait in the environment) compares
+`q` with `NULL` and reaches the value 0 under the wrapper, observed in a memory `m` bounded by
+`MStar Es` from `Mr`, with the store of `q` into the target either still pending in the wrapper
+`V'` or made. -/
 theorem reach_allocNullW {S : ANS} {m₀ : Mem} {log : List Event} {Es : List HCell} {n : BitVec 64}
     {bx off al : Nat} {tv : QualType} {w : Wrap} (hc : NotAsm c) (hw : w.PendFree) (hIK : IKeep I K)
     (hE : E.contract "malloc" = Libc.malloc)

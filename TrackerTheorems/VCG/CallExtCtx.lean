@@ -128,8 +128,9 @@ variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : 
   {bg : BlockId} {vs : List Val} {sym : String} {c : ExprCont} {kk : Cont} {stk : List Frame}
 
 /-- **A call of the environment's function `sym` inside an expression,
-the memory moving before the call**: `reach_extCtx` over a family `P` of
-the memories and expressions before the call. Each step before the call
+the memory moving before the call**: proved from `reach_callsE`, over a
+family `P` of the memories and expressions before the call; `reach_extCtx`
+is its instance at a fixed memory. Each step before the call
 stays in the family (`hred`), and may change the memory (a commit of an
 ambiguous pointer by an operand's step, say); the call is made in the
 memory `M` of the family it is reached in, and the premises on the call

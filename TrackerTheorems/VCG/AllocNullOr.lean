@@ -28,11 +28,15 @@ structure `x` points to.
   frame. `||` (`reach_orG`) evaluates the first test
   (`OpReach.allocNull`, no cell), then, the first's store made, the
   second (`OpReach.allocNull` through the cell, its hub the memory after
-  the first test). With both sizes nonzero, both tests are false
-  (`NullFacts`), so every execution takes the `else` branch: the
-  continuation gets both blocks (`HeapLive`, the second also `HeapBlk`),
-  both pointers stored, both addresses `mallocLive` and apart from every
-  older live block of the environment's heap, and the frame.
+  the first test). A successful return of `malloc` under its contract
+  (the memory-enough premises of the calls) is a non-null pointer, so with
+  both sizes nonzero both tests are false (`NullFacts`), and every
+  execution in which both calls return so takes the `else` branch (a run
+  may also wait in the environment at either call): the continuation gets
+  both blocks (`HeapLive`, the second also `HeapBlk`), both pointers
+  stored, both addresses `mallocLive` and apart from the recorded address
+  of every older live block of the environment's heap of positive size,
+  and the frame.
 -/
 
 namespace VerifiedCC.Logic.VCG
@@ -57,8 +61,10 @@ theorem volFree_arrow : volFree ⟨L, A⟩ (arrowE x tx dt tm lr ld lm c j) = tr
 theorem HFrag.arrow : HFrag (arrowE x tx dt tm lr ld lm c j) := .member (.deref (.conv (.inl rfl) .var))
 
 /-- **`x->f` is a target read through `x`'s cell** (`AsgHL`): `x` a local pointer whose slot
-`sb` holds `q`, which points to the start of block `b`; the member at offset `mb.offset` of `b`,
-within its first `sz` bytes. -/
+`sb` holds `q`, which points to the start of block `b`; the member at offset `mb.offset` of `b`.
+This lemma only needs the offset within the structure's `sz` bytes (`mb.offset ≤ sz`); the
+pointer-sized slot at that offset (`mb.offset + 8 ≤ sz`, inside the allocation) is the caller's
+(`reach_vcg_iteAllocNullOr`'s `hmo`, with `HeapLive.slotAt`). -/
 theorem AsgHL.arrow {sb b : BlockId} {q : Ptr} {mb : Member} {sz : Nat}
     (hb : A.locals x = some sb) (hdv : declVol ⟨L, A⟩ (.local x) = false) (hlo : LayOK L A tx .ptr)
     (hsl : SlotAt m sb 0 8 8) (hcs : HCells m [⟨sb, 0, q, b, 0⟩])
@@ -103,7 +109,8 @@ end
 
 /-! ### Memory facts -/
 
-/-- A live block of the environment's heap holds a data pointer at an offset aligned to 8. -/
+/-- A live block of the environment's heap has a writable, 8-aligned, pointer-sized slot at
+any offset aligned to 8 with 8 bytes inside the block (its bytes may all be `.undef`). -/
 theorem HeapLive.slotAt {M : Mem} {b : BlockId} {n p off : Nat} (h : HeapLive M b n p) (hn : off + 8 ≤ n)
     (ho : 8 ∣ off) (hp : 8 ∣ p) : SlotAt M b off 8 8 := by
   obtain ⟨blk, hb, hal, hsz, hk, ho', ha, he, hsh, hty⟩ := h
@@ -118,7 +125,8 @@ theorem HeapLive.of_blocks {M M' : Mem} {b : BlockId} {n p : Nat} (h : HeapLive 
 theorem HeapLive.heapBlock {M : Mem} {b : BlockId} {n p : Nat} (h : HeapLive M b n p) : HeapBlock M b := by
   obtain ⟨blk, hb, -, -, -, ho, -, he, hsh, -⟩ := h; exact ⟨blk, hb, ho, hsh, he⟩
 
-/-- A byte write changes no block's liveness, size, kind, exposure or sharing. -/
+/-- A byte write keeps each block's liveness, size, object status (`isObject`), exposure,
+sharing and owner. -/
 theorem setMem_blk {m : Mem} {b x : BlockId} {off : Nat} {bs : List AByte} {blk' : Block}
     (h : (VerifiedCC.Logic.setMem m b off bs).blocks x = some blk') :
     ∃ blk, m.blocks x = some blk ∧ blk'.alive = blk.alive ∧ blk'.size = blk.size ∧ blk'.isObject = blk.isObject ∧
@@ -408,7 +416,7 @@ theorem ANOut.live_rest {L : Linked} {E : EnvSpec} {K : BlockId → Prop} {a : A
 /-! ### Block sizes kept -/
 
 /-- **No block of `M'` newly empty**: each block of `M'` is non-empty or one of `M` with the
-same liveness, size, kind, exposure and owner. -/
+same liveness, size, object status (`isObject`), exposure and owner. -/
 def NonEmptyKept (M M' : Mem) : Prop :=
   ∀ b blk', M'.blocks b = some blk' → 0 < blk'.size ∨ ∃ blk, M.blocks b = some blk ∧ blk'.alive = blk.alive ∧
     blk'.size = blk.size ∧ blk'.isObject = blk.isObject ∧ blk'.exposed = blk.exposed ∧ blk'.owner = blk.owner
@@ -726,9 +734,10 @@ the structure `c`, a non-volatile data pointer at an offset aligned to 8, within
 `sz` bytes, at most `n₁`. The first call's premises are `reach_vcg_asgMallocStmt`'s at `M`; the
 second call's (`hc₂`, `hIr₂`) are at each memory `M₂` it may be made in: after the first call's
 return in `M₁`, the store of its pointer `q₁` into `x` and the first test's observation (`M₁'`),
-with `q₁`'s class possibly committed by `x->f` (`HInv` over `x`'s cell), the first call made
-with its definition checked (`ExtCallOK`, of the home `hh₁` it recorded). `n₂ ≠ 0`, so the
-`then` branch is never taken. The continuation runs the `else` branch in the memory `M'`. -/
+with `q₁`'s class possibly committed by `x->f` (`HInv` over `x`'s cell). `hc₂` alone also gets
+the first call made with its definition checked (`ExtCallOK`, of the home `hh₁` it recorded).
+`n₂ ≠ 0`, so the `then` branch is never taken on a successful return. The continuation runs the
+`else` branch in the memory `M'`. -/
 theorem reach_vcg_iteAllocNullOr {t e : Stmt} (hIK : IKeep I K) (hstk : Internal stk)
     (hF : FrB true L m₀ A S M) {x : String} {s : Slot} (hl : look S x = some s) (hlay : s.lay = .ptr)
     {tx : QualType} {lx lr : SrcPos} (hlo : LayOK L A tx .ptr)

@@ -31,15 +31,20 @@ import TrackerTheorems.Logic.CallIn
   second call's operands have the same values in memories with
   `alloc_m`'s block the same.
 * `fix576`: `reach_vcg_iteAllocNullOr` on the tree of `stmt576_eq` (and
-  `stmt736_eq`'s, which is the same), every premise but the frame's,
-  the memory's, the calls' `ExtOK` and the continuation discharged. The
-  second call's `ExtOK` at each memory it may be made in (`hx₂`) is an
-  open premise for nauty.
+  `stmt736_eq`'s, which is the same), the syntactic, argument-value and
+  operand-agreement premises discharged. Left to the caller: `IKeep`, the
+  frame and memory premises, the calls' `ExtOK`, the initial invariant
+  (`hI`), its closure under the trace's extensions (`hIa`), the waiting
+  states' coverage (`hW`) and the continuation. The second call's `ExtOK`
+  at each memory it may be made in (`hx₂`) is an open premise for nauty.
 * `extOK_afterMalloc`, `hx₂_576`: a witness that `hx₂` can be met: it
-  follows from `ExtOK` at the first call's memory when no live shared
-  block there holds a pointer fragment and every live exposed block is
-  shared. nauty's run at 576 is not covered: the tcnode chain's blocks
-  hold pointers (nauty.c:580).
+  follows from `ExtOK` of the *second* call's syntax and argument at the
+  first call's memory `M`, with `MemOK M`, the first call made with its
+  definition checked (`ExtCallOK`), `x`'s slot private (not shared) and
+  not `M.next`, no live shared block of `M` (heap or static) holding a
+  pointer fragment, and every live exposed block shared. nauty's run at
+  576 is not covered: the tcnode chain's blocks hold pointers
+  (nauty.c:580).
 -/
 
 namespace VerifiedCC.Logic.VCG.Examples.AllocNullOrEx
@@ -238,7 +243,7 @@ discharged here; `n₂ = 8 · am ≠ 0`. Left to the caller: the frame and memor
 the first call's `ExtOK`, and the second's at each memory it may be made in (`hx₂`, open for
 nauty: `extOK_afterMalloc` meets it when no shared block holds a pointer fragment, which nauty's
 run at 576 does not give), `I`'s closure under the trace's extensions (`hIa`), and the
-continuation. -/
+waiting states' coverage (`hW`), the initial invariant (`hI`), `IKeep` and the continuation. -/
 theorem fix576 (hT : L.target = Target.x86_64_linux) (hu : L.units[A.unit]? = some TrackerTheorems.NautyCanonIO.nauty)
     (hIK : IKeep I K) (hstk : Internal stk) (hF : FrB true L m₀ A S M) {s : Slot}
     (hl : look S "tcnode_this" = some s) (hlay : s.lay = .ptr)
@@ -325,8 +330,8 @@ section
 variable {L : Linked} {E : EnvSpec} {A : Act} {M : Mem}
 
 /-- The blocks of the memory of the second call (`M₂`), from those of the first's (`M`): the
-new block `M.next` shared, exposed and indeterminate, `sb`'s with its contents rewritten, every
-other block as in `M`. -/
+new block `M.next` live, shared and indeterminate (its exposure is `MallocRet`'s, not returned
+here), `sb`'s with its contents rewritten, every other block as in `M`. -/
 theorem blocks_afterMalloc {sb : BlockId} {hh₁ : Nat} {c₁ : ExtCall} {n₁ p₁ : BitVec 64} {q₁ : Ptr}
     {M₁ M₁' M₂ : Mem} {E' : List HCell} (hret : MallocRet M hh₁ c₁ n₁ p₁ (.ptr q₁) M₁) (hn : n₁ ≠ 0)
     (ho : Observed (storePtrMem M₁ sb 0 q₁) M₁') (hI : HInv M₁' E' M₂) (hsbM : sb ≠ M.next) {b : BlockId}
@@ -396,11 +401,13 @@ theorem extCalls_afterMalloc {sb : BlockId} {hh₁ : Nat} {c₁ : ExtCall} {n₁
 /-- **`ExtOK` of a call of `malloc` with one integer argument at the memory after another
 call of `malloc`** (`M₂`, the second call of `reach_vcg_iteAllocNullOr`'s `hc₂`), from `ExtOK`
 of the same call at the memory of the first (`M`): a witness that `hx₂` of `fix576` can be met.
-Its limits: it asks that no live shared block of `M` hold a pointer fragment (`hnf`) and that
-every live exposed block of `M` be shared (`hxs`), so that the handoff at `M₂` closes nothing
-and resolves nothing (`HandoffSame`). That covers a memory whose heap blocks hold no pointer,
-not nauty's run at 576 and 736, where the tcnode chain's blocks hold the `next` pointers stored
-at nauty.c:580; there `ExtOK` at `M₂` is an open premise. -/
+Its limits: it asks that no live shared block of `M`, of the heap or static, hold a pointer
+fragment (`hnf`) and that every live exposed block of `M` be shared (`hxs`), so that the handoff
+at `M₂` closes nothing and resolves nothing (`HandoffSame`); also that the destination slot `sb`
+be private (`hsb`) and not `M.next` (`hsbM`), `MemOK M`, and the first call made with its
+definition checked (`hx`). That covers a memory whose live shared blocks hold no pointer, not
+nauty's run at 576 and 736, where the tcnode chain's blocks hold the `next` pointers stored at
+nauty.c:580; there `ExtOK` at `M₂` is an open premise. -/
 theorem extOK_afterMalloc {fty : FunType} {bg : BlockId} {es : Array Ast.Expr} {v : Int} {sb : BlockId}
     {E' : List HCell} (hk : ExtOK L E A "malloc" fty bg es [.int v] M) (hE : E.contract "malloc" = Libc.malloc)
     (hnf : ∀ b blk, M.blocks b = some blk → blk.alive = true → blk.shared = true →
@@ -487,7 +494,8 @@ theorem extOK_afterMalloc {fty : FunType} {bg : BlockId} {es : Array Ast.Expr} {
 
 /-- **`fix576`'s `hx₂` from the memory of the first call** (`extOK_afterMalloc`, and its
 limits): `ExtOK` of the second call's syntax at `M`, no pointer fragment in a live shared block
-of `M`, every live exposed block shared, and `tcnode_this`'s slot not shared. -/
+of `M`, every live exposed block shared, `tcnode_this`'s slot not shared and not `M.next`, and
+`MemOK M`. -/
 theorem hx₂_576 {sb bg : BlockId} {am : Int} {a₁ a₂ a₃ b₁ b₂ b₃ : SrcPos}
     (hk₂ : ExtOK L E A "malloc" mFty bg #[arg₂ b₁ b₂ b₃] [.int (am * 8)] M) (hE : E.contract "malloc" = Libc.malloc)
     (hnf : ∀ b blk, M.blocks b = some blk → blk.alive = true → blk.shared = true →
