@@ -926,7 +926,7 @@ theorem reach_vcg_assignHHeapInt (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) 
     ⟨hl, ⟨pv, hloc, hlit⟩, hvol, hacc, by simpa [Chunk.size] using hs, hE, hf, .inl ⟨n, sg, v, rfl, rfl, hit, hv⟩⟩
   refine reach_assignHStmt hIK ha hKb hI fun M₁ w bs hI₁ hwr he hI' => ?_
   rw [hwr.int, encode_int] at he; cases he
-  obtain ⟨m₀', hF', hm, hn, -⟩ := hF.heapInv hI₁
+  obtain ⟨m₀', hF', hm, hn, -⟩ := hF.heapInv hE hI₁
   have hh₁ : HeapBlock M₁ b := by
     obtain ⟨blk, hb, hk⟩ := hh; exact ⟨blk, by rw [hI₁.blocks]; exact hb, hk⟩
   exact h m₀' M₁ hF' hm hn hI₁ (hF'.setMemAt (StoreOK.encode_int (encode_int n sg v)) (hF'.heap_notSlot hh₁) off)

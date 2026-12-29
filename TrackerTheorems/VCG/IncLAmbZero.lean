@@ -884,7 +884,12 @@ theorem reach_vcg_incLAmb0 (hIK : IKeep I K) (hF : FrB heap L m₀ A S M)
       (.stmt (.expr (.mk (.incDec pre inc (dLhs pa i sz rty rcat rloc sb lty lloc) kd ct fe) ty cat loc)) k A stk M,
         log) :=
   reach_incLAmb0 hIK h hKb hI fun hI' => hc
-    ((hF.commit _ true).setMemAt StoreOK.ints (hF.heap_notSlot hh) _) (by simpa [commit_next] using hK) hI'
+    ((hF.commit _ true fun _ _ _ _ he => by
+        obtain ⟨c₁, j, -, rfl, -⟩ := h.add.amb
+        have hj := hF.base.ok.ambFresh.below _ _ _ (ptrVal_held _ h.add.pv _ _ _ _ rfl)
+        simp only [Mem.norm] at he
+        split at he <;> (try split at he) <;> (try split at he) <;> simp_all).setMemAt StoreOK.ints
+      (hF.heap_notSlot hh) _) (by simpa [commit_next] using hK) hI'
 
 end
 

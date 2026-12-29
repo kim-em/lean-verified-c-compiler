@@ -109,7 +109,7 @@ theorem OpReach.vcg_heap (hIK : IKeep I K) {heap : Bool} {A : Ast.Expr} {E : Lis
         ∃ M, Pre M log' ∧ HInv M E M' ∧ pureVal ⟨L, a⟩ (hview M E) A = some z := by
   refine (OpReach.heap hIK hf fun M log h => hv M log h.2).mono ?_
   rintro z ps M' log' ⟨rfl, M, ⟨⟨m₀', S', hF⟩, hp⟩, hI, hz⟩
-  obtain ⟨m₀'', hF', -⟩ := hF.heapInv hI
+  obtain ⟨m₀'', hF', -⟩ := hF.heapInv (hv M log' hp).1 hI
   exact ⟨rfl, ⟨m₀'', S', hF'⟩, M, hp, hI, hz⟩
 
 end

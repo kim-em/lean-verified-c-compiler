@@ -558,7 +558,8 @@ theorem reach_vcg_incLAmb (hIK : IKeep I K) (hF : FrB heap L m₀ A S M)
   obtain ⟨b₁, b₂, j, ps, blk, rfl, hj, -, -, -, -, -, he⟩ := h.add.amb
   cases he
   refine reach_incLAmb hIK h hKb hI fun hI' => hc
-    ((hF.commit _ true).setMemAt StoreOK.ints (hF.heap_notSlot hh) _) (by simpa [commit_next] using hK)
+    ((hF.commit _ true fun _ _ _ _ he => hF.base.ok.ambFresh.below _ _ _ (ptrVal_held _ h.add.pv _ _ _ _ he)).setMemAt
+      StoreOK.ints (hF.heap_notSlot hh) _) (by simpa [commit_next] using hK)
     ⟨b₁, j, rfl, by rw [setMem_choiceOf]; exact PtrTo.choiceOf_commit_self hj⟩ hI'
 
 end
