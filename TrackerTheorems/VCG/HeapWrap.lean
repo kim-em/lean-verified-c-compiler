@@ -23,9 +23,14 @@ the entry memory's `next` (`next` bounds only the protected blocks,
 `hK`), so they cover both cases. The `Lt` rules (`reach_vcg_compoundLt`)
 need the block below `next`.
 
-The pointer is a literal block pointer (`.blk`). A store through an
-ambiguous `malloc` result (`.amb`) is proved in the literal view, where
-these rules apply, and lifted by the simulation.
+The destination is a literal block pointer (`.blk`). For `*(O ± I) = R`
+`IAS.OK` also asks `O`'s value to be one; where a rule asks only the
+destination (`lhs op= rhs`, as `p[1] += 1`), a base holding an ambiguity
+committed to its upper block reaches it by `addPtr`.
+For a plain assignment through a cell holding an ambiguous `malloc`
+result (`.amb`), the view-lift twin is `reach_vcg_assignHHeapInt`
+(`HeapAssign.lean`); these three forms have no view-lift twin through
+an ambiguous pointer.
 
 * `reach_vcg_asgIncHeap`: `*(O ± I) = R;` for `I` a prefix or postfix
   `++`/`--` on an integer variable, the element `O` plus or minus the
