@@ -8,7 +8,8 @@ import TrackerTheorems.VCG.Examples.IncLAmb
 /-!
 # updatecan's `i = samerows, ph = GRAPHROW(canong,samerows,M)` through `canong`'s ambiguity
 
-The for-init of naugraph.c:154, in `int` and `set *` (8-byte elements), with `canong`'s value
+The for-init of naugraph.c:154 in the tracked x86-64 configuration (`WORDSIZE = 64`, `MAXN = 0`:
+`set` is 8 bytes and `GRAPHROW` is `GRAPHROW0`, the multiplied index), in `int` and `set *`, with `canong`'s value
 an uncommitted ambiguity `.amb b₁ b₂ j .whole` (the model's representation of a `malloc` result
 whose address is both one past the end of `b₁` and the start of `b₂`) and the value of
 `M*(size_t)samerows` (`i₂`) taken as given:
@@ -34,7 +35,7 @@ abbrev asg154 (pa i₂ : Ast.Expr) (l₁ l₂ l₃ : SrcPos) : Ast.Expr :=
   .mk (.assign (.mk (.var (.local "ph")) tPSet .lvalue l₁) (upR pa i₂ 8 tPSet .rvalue l₂)) tPSet .rvalue l₃
 
 /-- `i = samerows, ph = pa + i₂`: updatecan's for-init at naugraph.c:154, `pa` standing for
-`(set*)canong` and `i₂` for `M*(size_t)samerows`. -/
+`(set*)canong` and `i₂` for `M*(size_t)samerows` (the `GRAPHROW0` index). -/
 abbrev init154 (pa i₂ : Ast.Expr) (l₁ l₂ l₃ l₄ l₅ l₆ l₇ l₈ : SrcPos) : Ast.Expr :=
   .mk (.comma (.mk (.assign (.mk (.var (.local "i")) tI .lvalue l₁) (rdV "samerows" l₂ l₃)) tI .rvalue l₄)
     (asg154 pa i₂ l₅ l₆ l₇)) tPSet .rvalue l₈

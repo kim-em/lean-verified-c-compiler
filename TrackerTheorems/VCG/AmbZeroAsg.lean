@@ -10,8 +10,8 @@ import TrackerTheorems.VCG.AsgPtrVar
 
 `x = pa + i;` for a pointer variable `x`, `pa`'s value an uncommitted ambiguity
 `.amb b₁ b₂ j .whole` whose upper block `b₂` is a live object, and `i`'s value times the element
-size equal to 0 (`AddZ`; updatecan's `ph = (set*)canong + M*(size_t)samerows` at naugraph.c:154 with
-`samerows = 0` and `canong`'s class not yet committed). Adding 0 leaves the memory as it is
+size equal to 0 (`AddZ`; updatecan's `ph = (set*)canong + M*(size_t)samerows` at naugraph.c:154,
+the dynamic build's `GRAPHROW0` expansion of `GRAPHROW(canong,samerows,M)`, with `samerows = 0` and `canong`'s class not yet committed). Adding 0 leaves the memory as it is
 (`Mem.commitAdd`) and makes the ambiguity's `Mem.norm` (`AddZ.red_add`): the ambiguity itself
 when both its blocks are alive, else the start of `b₂`. The pure layer refuses the addition
 (`addPtr` takes an ambiguity only once committed up), so `AsgL` does not describe the
@@ -25,9 +25,12 @@ done pointer (`RhsP`). Nothing commits: the store writes the pointer's fragments
 * `reach_asgAsgZStmt`, `reach_asgAsgUpStmt`: `x = e₁, p = pa + i;`, the first half an `AsgL`
   store, the second half `AsgZ`'s or `AsgUp`'s (`AmbUp.lean`) in the memory that store leaves.
   The frame rules below take `x` an `int` slot.
-* `reach_vcg_asgIntPtrAmbZero`, `reach_vcg_asgIntPtrAmbUp`: updatecan's for-init
-  `i = samerows, ph = GRAPHROW(canong,samerows,M)` (naugraph.c:154) over the frame, `samerows`
-  zero (nothing commits) or positive (the class committed to `b₂`, the frame after the commit).
+* `reach_vcg_asgIntPtrAmbZero`, `reach_vcg_asgIntPtrAmbUp`: `i = e₁, p = pa + i₂;` over the
+  frame, split by the offset `y * sz` of `i₂`'s value `y` (not by the value `i` gets): `y * sz = 0`
+  (nothing commits) or `0 < y * sz ≤ blk.size`, one past the end included (the class committed
+  to `b₂`, the frame after the commit). In updatecan's for-init
+  `i = samerows, ph = GRAPHROW(canong,samerows,M)` (naugraph.c:154, the dynamic build) these
+  are `samerows = 0` and `samerows > 0`.
 -/
 
 namespace VerifiedCC.Logic.VCG
@@ -293,7 +296,8 @@ variable {L : Linked} {heap : Bool} {E : EnvSpec} {I W Q : State × List Event �
 
 /-- **`p = pa + i;`** for a pointer slot `p`, `pa`'s value an uncommitted ambiguity
 `.amb b₁ b₂ j .whole` and `i`'s value `y`, the offset `y * sz` zero, `b₂` a live object
-(updatecan's `ph = (set*)canong + M*(size_t)samerows`, naugraph.c:154, with `samerows = 0`): `p` holds
+(updatecan's `ph = (set*)canong + M*(size_t)samerows`, naugraph.c:154 in the dynamic build's
+`GRAPHROW0` expansion, with `samerows = 0`): `p` holds
 `M.norm (.amb b₁ b₂ j .whole)` after it (the ambiguity, both its blocks alive, else the start of
 `b₂`), over the frame at the same entry memory; every block below `M.next` other than `p`'s
 slot as in `M` (`KeptOut`); every choice as it was (nothing commits). -/
@@ -432,7 +436,7 @@ variable {L : Linked} {heap : Bool} {E : EnvSpec} {I W Q : State × List Event �
   {log : List Event} {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem} {k : Cont} {stk : List Frame}
 
 /-- **`i = e₁, p = pa + i₂;` with the offset 0** (updatecan's `(i = samerows, ph = (set*)canong +
-M*(size_t)samerows)` at naugraph.c:154, `samerows = 0` and `canong`'s class uncommitted): the twin of
+M*(size_t)samerows)` at naugraph.c:154 in the dynamic build's `GRAPHROW0` expansion, `samerows = 0` and `canong`'s class uncommitted): the twin of
 `reach_vcg_asgIntPtr` whose second half is `reach_vcg_assignAmbZero`'s, its operands' values
 (`hq`, `hy`) over the frame `i`'s store leaves. `p` holds `M.norm (.amb b₁ b₂ j .whole)` after it,
 every block below `M.next` other than the two slots is as in `M` (`KeptOut`), and every choice
@@ -489,8 +493,10 @@ theorem reach_vcg_asgIntPtrAmbZero (hIK : IKeep I K) (hF : FrB heap L m₀ A S M
       (fun _ => by simp [storePtrMem]) hI'
 
 
-/-- **`i = e₁, p = pa + i₂;` with the offset positive** (updatecan's `(i = samerows, ph = (set*)canong +
-M*(size_t)samerows)` at naugraph.c:154, `samerows > 0` and `canong`'s class uncommitted): the twin of
+/-- **`i = e₁, p = pa + i₂;` with the offset positive**, `0 < y * sz ≤ blk.size` (one past the end
+of `b₂` included) for `i₂`'s value `y` (updatecan's `(i = samerows, ph = (set*)canong +
+M*(size_t)samerows)` at naugraph.c:154 in the dynamic build's `GRAPHROW0` expansion, `samerows > 0`
+and `canong`'s class uncommitted): the twin of
 `reach_vcg_asgIntPtr` whose second half is `reach_vcg_assignAmbUp`'s, its operands' values (`hq`,
 `hy`) over the frame `i`'s store leaves. The frame after the commit, made at both its ends, with
 `p` holding `.blk b₂ (y * sz) ps`; every block below `M.next` other than the two slots as in the
