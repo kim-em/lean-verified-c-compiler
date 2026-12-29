@@ -203,26 +203,26 @@ theorem hamb_of {K : KG} {m mv : Mem} {ev : RExpr} (hM : MRel K m mv) (hmi : MIn
 /-! ### The simulation's steps -/
 
 section
-variable {fl vo va am : Bool} {L : Linked} {E : EnvSpec}
+variable {fl vo va am mem : Bool} {L : Linked} {E : EnvSpec}
 
 theorem viewOK_of {K : KG} {s' sv' : State} (hr : StRel K s' sv') (h : Frames sv' = some [] ∨ Frames sv' = none) :
     ViewOK sv' := by
   cases hr <;> simp_all [Frames, ViewOK]
 
-theorem pInv_step (hU : UnitsAt ⟨fl, vo, va, am⟩ L) (hvv : va = true → vo = false ∧ am = false) {log : List Event}
-    {s s' : State} {l : Option Event} (hs : Step L E log s l s') (hS : SInvAt ⟨fl, vo, va, am⟩ L s)
-    (hp : PInv ⟨fl, vo, va, am⟩ s) : PInv ⟨fl, vo, va, am⟩ s' :=
+theorem pInv_step (hU : UnitsAt ⟨fl, vo, va, am, mem⟩ L) (hvv : va = true → vo = false ∧ am = false) {log : List Event}
+    {s s' : State} {l : Option Event} (hs : Step L E log s l s') (hS : SInvAt ⟨fl, vo, va, am, mem⟩ L s)
+    (hp : PInv ⟨fl, vo, va, am, mem⟩ L s) : PInv ⟨fl, vo, va, am, mem⟩ L s' :=
   ⟨JInv.step hU hs hS hp.1 hvv, RInv.step hU hs hS hp.2.1,
     fun h => VerifiedCC.Proof.CStep.stateShape_step hs (hp.2.2 h) hS.vlaAllocOk⟩
 
 /-- **Each real step is made alike by the view** (`Reach.sim`'s `hstep`). -/
-theorem simR_step (hU : UnitsAt ⟨fl, vo, va, am⟩ L) (hvv : va = true → vo = false ∧ am = false)
+theorem simR_step (hU : UnitsAt ⟨fl, vo, va, am, mem⟩ L) (hvv : va = true → vo = false ∧ am = false)
     {I W Q : State × List Event → Prop} (hW : ∀ c, ¬ W c) (hQ : ∀ c, Q c → LiveSt c.1)
-    {s sv s' : State × List Event} {l : Option Event} (hr : SimR ⟨fl, vo, va, am⟩ L s sv)
+    {s sv s' : State × List Event} {l : Option Event} (hr : SimR ⟨fl, vo, va, am, mem⟩ L s sv)
     (hall : ∀ l sv', (openLTS L E).step sv l sv' → Reach (openLTS L E) I W Q sv')
     (hsafe : ∀ l sv', (openLTS L E).step sv l sv' → ¬ (openLTS L E).ub sv')
     (hex : ∃ l sv', (openLTS L E).step sv l sv') (hs : (openLTS L E).step s l s') :
-    ∃ sv', (openLTS L E).step sv l sv' ∧ SimR ⟨fl, vo, va, am⟩ L s' sv' := by
+    ∃ sv', (openLTS L E).step sv l sv' ∧ SimR ⟨fl, vo, va, am, mem⟩ L s' sv' := by
   obtain ⟨K, ⟨ht, hst⟩, hfr, hi, hp, hv⟩ := hr
   obtain ⟨s₁, t⟩ := s; obtain ⟨sv₁, tv⟩ := sv; obtain ⟨s₁', t'⟩ := s'
   obtain ⟨hs, rfl⟩ := hs
@@ -249,9 +249,9 @@ theorem simR_step (hU : UnitsAt ⟨fl, vo, va, am⟩ L) (hvv : va = true → vo 
   | _ => cases hs
 
 /-- **A real state steps when its view does** (`Reach.sim`'s `hprog`). -/
-theorem simR_prog (hU : UnitsAt ⟨fl, vo, va, am⟩ L)
+theorem simR_prog (hU : UnitsAt ⟨fl, vo, va, am, mem⟩ L)
     {I W Q : State × List Event → Prop} (hW : ∀ c, ¬ W c) (hQ : ∀ c, Q c → LiveSt c.1)
-    {s sv : State × List Event} (hr : SimR ⟨fl, vo, va, am⟩ L s sv)
+    {s sv : State × List Event} (hr : SimR ⟨fl, vo, va, am, mem⟩ L s sv)
     (hall : ∀ l sv', (openLTS L E).step sv l sv' → Reach (openLTS L E) I W Q sv')
     (hex : ∃ l sv', (openLTS L E).step sv l sv') : ∃ l s', (openLTS L E).step s l s' := by
   obtain ⟨K, ⟨ht, hst⟩, hfr, hi, hp, hv⟩ := hr
@@ -271,13 +271,13 @@ theorem simR_prog (hU : UnitsAt ⟨fl, vo, va, am⟩ L)
 /-- **A view's derivation is the real state's**, through `SimR`: from a
 derivation of the view with no waiting state, ending at statement,
 expression or return states, one of every real state it simulates. -/
-theorem reach_of_view (hU : UnitsAt ⟨fl, vo, va, am⟩ L) (hvv : va = true → vo = false ∧ am = false)
+theorem reach_of_view (hU : UnitsAt ⟨fl, vo, va, am, mem⟩ L) (hvv : va = true → vo = false ∧ am = false)
     {I W Q : State × List Event → Prop} (hW : ∀ c, ¬ W c) (hQ : ∀ c, Q c → LiveSt c.1)
     {sv : State × List Event} (h : Reach (openLTS L E) I W Q sv) :
-    ∀ s, SimR ⟨fl, vo, va, am⟩ L s sv →
-      Reach (openLTS L E) (Lift (SimR ⟨fl, vo, va, am⟩ L) I) (Lift (SimR ⟨fl, vo, va, am⟩ L) W)
-        (Lift (SimR ⟨fl, vo, va, am⟩ L) Q) s :=
-  Reach.sim (SimR ⟨fl, vo, va, am⟩ L) (fun _ _ _ hw => hW _ hw) (fun _ _ h hu => simR_ub h hu)
+    ∀ s, SimR ⟨fl, vo, va, am, mem⟩ L s sv →
+      Reach (openLTS L E) (Lift (SimR ⟨fl, vo, va, am, mem⟩ L) I) (Lift (SimR ⟨fl, vo, va, am, mem⟩ L) W)
+        (Lift (SimR ⟨fl, vo, va, am, mem⟩ L) Q) s :=
+  Reach.sim (SimR ⟨fl, vo, va, am, mem⟩ L) (fun _ _ _ hw => hW _ hw) (fun _ _ h hu => simR_ub h hu)
     (fun _ _ h hf => simR_final h hf) (fun _ _ h hb => simR_envBad h hb) (fun _ _ h ht => simR_trap h ht)
     (fun _ _ h hf => simR_fault h hf) (fun c hq hu => by
       have e := hQ c hq; obtain ⟨c₁, t⟩ := c; simp only [openLTS] at hu e; split at hu <;> simp_all [LiveSt])

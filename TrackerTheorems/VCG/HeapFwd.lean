@@ -16,10 +16,12 @@ open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Logic LeanCFrontend Lea
 namespace VerifiedCC.Logic.VCG
 
 /-- **A memory for progress**: its blocks read as `m₀`'s, and the
-cells' pointers point where they did. -/
+cells' pointers point where they did, and a class `m₀` committed to its
+upper block is so committed in it. -/
 structure HFwd (m₀ : Mem) (E : List HCell) (m₁ : Mem) : Prop where
   shape : ∀ b, ShapeLE m₁ m₀ b
   ptr : ∀ c ∈ E, PtrTo m₁ c.q c.b c.off
+  choice : ∀ i, m₀.choiceOf i = some true → m₁.choiceOf i = some true
 
 theorem Shape.revealMore {m m₁ : Mem} (h : Mem.RevealMore m m₁) : Shape m m₁ := by
   induction h with
@@ -28,11 +30,13 @@ theorem Shape.revealMore {m m₁ : Mem} (h : Mem.RevealMore m m₁) : Shape m m�
   | dead hr _ ih => exact (Shape.revealDead hr).trans ih
 
 theorem HInv.hfwd {m₀ m : Mem} {E : List HCell} (hI : HInv m₀ E m) (hE : HCells m₀ E) : HFwd m₀ E m :=
-  ⟨fun b => ShapeLE.of_eq (by simp [shapeOf, hI.blocks]), fun c hc => ((hI.cells hE) c hc).2.1⟩
+  ⟨fun b => ShapeLE.of_eq (by simp [shapeOf, hI.blocks]), fun c hc => ((hI.cells hE) c hc).2.1,
+    fun _ hc => hI.frame.choice_some hc⟩
 
 theorem HFwd.revealMore {m₀ m m₁ : Mem} {E : List HCell} (h : HFwd m₀ E m) (hr : Mem.RevealMore m m₁) :
     HFwd m₀ E m₁ :=
-  ⟨fun b => (shapeLE_revealMore hr b).trans (h.shape b), fun c hc => (h.ptr c hc).shape (Shape.revealMore hr)⟩
+  ⟨fun b => (shapeLE_revealMore hr b).trans (h.shape b), fun c hc => (h.ptr c hc).shape (Shape.revealMore hr),
+    fun i hc => (ChoiceT.of_eq (choice_revealMore hr).1 (choice_revealMore hr).2 i).mpr (h.choice i hc)⟩
 
 section
 variable {m₀ m₁ : Mem} {E : List HCell}
@@ -94,14 +98,24 @@ theorem HFwd.blkAligned (h : HFwd m₀ E m₁) {b : BlockId} {blkV blk : Block} 
   · exact .inr ⟨x, h.blk_addr hb hb₁ x hx, ha⟩
 
 /-- **Pointer arithmetic the view makes on a related leaf** has a real step. -/
-theorem HFwd.leaf_ptrAdd (h : HFwd m₀ E m₁) {p : Ptr} {b off : Nat} {ps : PtrSub}
-    (hl : LeafRel E p (.blk b off ps)) {k : Int} {pv : Ptr}
-    (hadd : addPtr (hview m₀ E) (.blk b off ps) k = some pv) : ∃ p', m₁.PtrAdd (m₁.norm p) k p' := by
-  obtain ⟨b', off', _, blkV, he, hbV, hal, hob, hoff, h0, h1, rfl⟩ := addPtr_some hadd
-  cases he
+theorem HFwd.leaf_ptrAdd (h : HFwd m₀ E m₁) {p q : Ptr}
+    (hl : LeafRel E p q) {k : Int} {pv : Ptr}
+    (hadd : addPtr (hview m₀ E) q k = some pv) : ∃ p', m₁.PtrAdd (m₁.norm p) k p' := by
+  obtain ⟨b, off, ps, blkV, he, hbV, hal, hob, hoff, h0, h1, rfl⟩ := addPtr_some hadd
   obtain ⟨blk, hb, e1, -, e3, e4⟩ := h.blk hbV
   have hal' : blk.alive = true := by rw [e3]; exact hal
   have hob' : blk.isObject = true := by simpa [Block.isObject, e4] using hob
+  rcases litC_eq_blk he with rfl | ⟨b₁, j, rfl, rfl, hcj⟩
+  rotate_left
+  · -- an ambiguity committed to its upper block in `m₀`, which the view inherits
+    -- (`hview_choiceOf`) and `HFwd.choice` carries into `m₁`
+    rcases hl with rfl | ⟨c, -, -, hc⟩
+    · have hcm : m₁.choiceOf j = some true := h.choice j (by rwa [hview_choiceOf] at hcj)
+      have hlm : litC m₁ (.amb b₁ b j ps) = .blk b 0 ps := by simp [litC, hcm]
+      rw [norm_of_litC hlm]
+      exact ⟨_, .blk hb hal' hob' (by omega) h0 (by rw [e1]; exact h1)⟩
+    · simp [HCell.lit] at hc
+  clear he
   rcases hl with rfl | ⟨c, hcE, rfl, he⟩
   · exact ⟨_, .blk hb hal' hob' (by rw [e1]; exact hoff) h0 (by rw [e1]; exact h1)⟩
   · simp only [HCell.lit, Ptr.blk.injEq] at he
@@ -252,7 +266,6 @@ theorem hfwd (hE : HCells m₀ E) (hF : HFwd m₀ E m₁) {e₀ : Ast.Expr} {x x
     cases hks
     obtain ⟨p, hp⟩ := isSome_iff'.mp hv
     obtain ⟨q, n, hq, hn, hadd⟩ := ptrVal_add_inv hp
-    obtain ⟨b, off, ps, blk, rfl, -⟩ := addPtr_some hadd
     obtain ⟨q', f₁, hq', hf₁, rfl⟩ := ha.done_ptr (h₁.done_of (hs.1 _ (.head _))) (by simp [hq])
     obtain ⟨n', f₂, hn', hf₂, rfl⟩ := hi.done_val (h₂.done_of (hs.1 _ (.tail _ (.head _)))) (by simp [hn])
     rw [hq] at hq'; cases hq'; rw [hn] at hn'; cases hn'

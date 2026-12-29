@@ -1240,13 +1240,8 @@ theorem ptrCellAt_held {m : Mem} {b : BlockId} {off al : Nat} {q : Ptr} (h : ptr
   · cases h
 
 theorem addPtr_blk {m : Mem} {p : Ptr} {k : Int} {q : Ptr} (h : addPtr m p k = some q) : ∃ b o s, q = .blk b o s := by
-  unfold addPtr at h; split at h
-  · split at h
-    · split at h
-      · cases h; exact ⟨_, _, _, rfl⟩
-      · cases h
-    · cases h
-  · cases h
+  obtain ⟨b, o, s, -, -, -, -, -, -, -, -, rfl⟩ := addPtr_some h
+  exact ⟨_, _, _, rfl⟩
 
 /-- A conversion of a pointer keeps it, if it is defined (`castPtr`). -/
 theorem castPtr_eq {X : Ctx} {m : Mem} {src dst : CType} {p q : Ptr} (h : castPtr X m src dst p = some q) : q = p := by

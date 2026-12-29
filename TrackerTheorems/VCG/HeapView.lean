@@ -8,13 +8,19 @@ import VerifiedCCLogic.ExprStep
 /-!
 # The view of a memory in which heap pointers are literal
 
-The pure layer (`pureVal`, `ptrVal`, `PE`) reads a pointer only as a
-literal `.blk`; a cell holding an ambiguous pointer `q` with
-`PtrTo m q b off` (`HeapPtr.lean`) reads as `q` itself, whose arithmetic
-`addPtr` refuses. An `HCell` names such a cell: offset `so` of block
+The pure layer (`pureVal`, `ptrVal`, `PE`) reads an ambiguous pointer
+as itself. Its arithmetic (`addPtr`) takes only a literal `.blk` or an
+ambiguity committed to its upper block, which it moves as its literal
+(`litC`); `ptrRelVal` takes only literals, and `condVal` applies `litC`
+to the operands before calling it. Equality (`eqOutcome`) compares an
+ambiguous operand by `ptrEqVal` and only where that has no outcome by
+the literals. A cell holding
+an ambiguous pointer `q` with `PtrTo m q b off` (`HeapPtr.lean`) reads
+as `q` itself, whose arithmetic `addPtr` refuses unless its class is
+committed up. An `HCell` names such a cell: offset `so` of block
 `sb` holds `q`, which points to offset `off` of `b`. The *view* of `m`
-for a list of them (`hview m E`) commits each `q`'s class to its block
-and writes each cell with the literal `.blk b off .whole`. In the view,
+for a list of them (`hview m E`) writes each cell with the literal
+`.blk b off .whole`, and leaves the classes' choices as `m` has them. In the view,
 the pure layer evaluates the reads through those cells.
 
 A real evaluation of an expression whose `PE` run succeeds in the view
@@ -22,7 +28,7 @@ is that run with some pointer leaves differing (`RRel`): where the view
 has `.blk b off .whole`, the real run may have `q` (`LeafRel`), read
 from the cell or, before any commit, `q + 0`.
 
-* `hview`, `commitAll`, `writeAll`: the view.
+* `hview`, `writeAll`: the view.
 * `LeafRel`, `RRel`, `RRels`: real trees against view trees.
 * `RRel.W`, `RRel.done_none`, `RRel.plug`: work, being done and plugging
   agree.
@@ -43,18 +49,13 @@ structure HCell where
 /-- The literal pointer the view puts in the cell. -/
 def HCell.lit (c : HCell) : Ptr := .blk c.b c.off .whole
 
-/-- Commit each cell's pointer to its block. -/
-def commitAll (m : Mem) : List HCell → Mem
-  | [] => m
-  | c :: E => commitAll (m.commit c.q true) E
-
 /-- Write each cell with its literal pointer. -/
 def writeAll (m : Mem) : List HCell → Mem
   | [] => m
   | c :: E => writeAll (storePtrMem m c.sb c.so c.lit) E
 
 /-- **The view** (module documentation). -/
-def hview (m : Mem) (E : List HCell) : Mem := writeAll (commitAll m E) E
+def hview (m : Mem) (E : List HCell) : Mem := writeAll m E
 
 /-- A real pointer leaf against the view's: the same, or a cell's
 pointer where the view has its literal. -/
@@ -217,14 +218,6 @@ theorem wb_cases : ∀ (E : List HCell) (x : BlockId) (j : Nat) (o : AByte),
 theorem commit_eq (m : Mem) (p : Ptr) (c : Bool) : m.commit p c = { m with ambChoice := (m.commit p c).ambChoice } := by
   cases p <;> simp only [Mem.commit] <;> (try split) <;> rfl
 
-theorem commitAll_eq : ∀ (m : Mem) (E : List HCell), ∃ f, commitAll m E = { m with ambChoice := f }
-  | m, [] => ⟨m.ambChoice, rfl⟩
-  | m, c :: E => by
-    obtain ⟨f, hf⟩ := commitAll_eq (m.commit c.q true) E
-    refine ⟨f, ?_⟩
-    simp only [commitAll]
-    rw [hf, commit_eq m c.q true]
-
 theorem setBytes_ptrFrags_wblk (c : HCell) (E : List HCell) (blk : Block) :
     wblk E c.sb (Mem.setBytes blk c.so (ptrFrags c.lit)) = wblk (c :: E) c.sb blk := by
   simp only [wblk, Mem.setBytes, wb]
@@ -263,9 +256,13 @@ theorem writeAll_eq : ∀ (m : Mem) (E : List HCell),
         simp [hb]
       · cases h : m.blocks x <;> simp [wblk, wb, hx]
 
+/-- The view makes no choice: it only writes the cells. -/
+theorem hview_choiceOf (m : Mem) (E : List HCell) (i : Nat) : (hview m E).choiceOf i = m.choiceOf i := by
+  unfold hview; rw [writeAll_eq]; rfl
+
 theorem hview_blocks (m : Mem) (E : List HCell) (x : BlockId) :
     (hview m E).blocks x = (m.blocks x).map (wblk E x) := by
-  unfold hview; rw [writeAll_eq]; obtain ⟨f, hf⟩ := commitAll_eq m E; rw [hf]
+  unfold hview; rw [writeAll_eq]
 
 theorem readOK_wblk {E : List HCell} {x : BlockId} {blk : Block} {o n al : Nat} :
     ReadOK (wblk E x blk) o n al ↔ ReadOK blk o n al := by

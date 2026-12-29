@@ -625,9 +625,12 @@ end
 
 /-! ### The Reach rules -/
 
-theorem Kept.blocks_congr {K : BlockId → Prop} {m m₁ m₂ : Mem} (h : m₁.blocks = m₂.blocks) (hk : Kept K m m₂) :
-    Kept K m m₁ := by
-  unfold Kept AddrApart at *; rw [h]; exact hk
+theorem Kept.blocks_congr {K : BlockId → Prop} {m m₁ m₂ : Mem} (h : m₁.blocks = m₂.blocks) (hn : m₁.next = m₂.next)
+    (hk : Kept K m m₂) : Kept K m m₁ := by
+  obtain ⟨h₁, h₂, h₃⟩ := hk
+  refine ⟨?_, ?_, hn ▸ h₃⟩
+  · unfold AddrApart at h₁ ⊢; rw [h]; exact h₁
+  · rw [h]; exact h₂
 
 theorem setMem_blocks_congr {m₁ m₂ : Mem} (h : m₁.blocks = m₂.blocks) (b : BlockId) (off : Nat) (bs : List AByte) :
     (setMem m₁ b off bs).blocks = (setMem m₂ b off bs).blocks := by
@@ -652,9 +655,11 @@ theorem reach_assignH (hIK : IKeep I K) (ha : AsgH ⟨L, a⟩ M E lhs rhs b c al
   · intro r m' h
     cases h with
     | src => exact Kept.refl _
-    | node hI' => exact Kept.of_blocks hI'.blocks
-    | pend hI' => exact Kept.of_blocks hI'.blocks
-    | done hI' => exact Kept.blocks_congr (setMem_blocks_congr hI'.blocks b 0 _) (Kept.setMem hK _ _)
+    | node hI' => exact Kept.of_blocks hI'.blocks (Nat.le_of_eq hI'.next.symm)
+    | pend hI' => exact Kept.of_blocks hI'.blocks (Nat.le_of_eq hI'.next.symm)
+    | done hI' =>
+      exact Kept.blocks_congr (setMem_blocks_congr hI'.blocks b 0 _) (by rw [setMem_next, setMem_next, hI'.next])
+        (Kept.setMem hK _ _)
   · intro r m' h hd; exact step_ASH_exists ha h hd
   · intro r m' h hd l st hs; exact step_ASH ha h hd hc hs
   · intro r m' h hd hI'
@@ -712,23 +717,10 @@ theorem reach_vcg_assignHInt (hIK : IKeep I K) (hF : Fr L m₀ A S M) {x : Strin
   obtain ⟨m₀', hF', hm, hn, -⟩ := hF.heapInv hE hI₁
   exact h m₀' M₁ hF' hm hn hI₁ (hw ▸ hF'.store hl hlay v) hI'
 
-/-- The view holds only ambiguities the memory holds: it commits
-choices and writes block pointers (`hview`). -/
+/-- The view holds only ambiguities the memory holds: it writes block
+pointers (`hview`). -/
 theorem hview_ambAt {m : Mem} {E : List HCell} {b₁ b₂ : BlockId} {j : Nat} (h : (hview m E).AmbAt b₁ b₂ j) :
     m.AmbAt b₁ b₂ j := by
-  have hc : ∀ (E : List HCell) {m : Mem}, (commitAll m E).AmbAt b₁ b₂ j → m.AmbAt b₁ b₂ j := by
-    intro E
-    induction E with
-    | nil => exact fun h => h
-    | cons c E ih =>
-      intro m h
-      have h' := ih h
-      unfold Mem.commit at h'
-      split at h'
-      · split at h'
-        · exact h'
-        · exact h'
-      · exact h'
   have hw : ∀ (E : List HCell) {m : Mem}, (writeAll m E).AmbAt b₁ b₂ j → m.AmbAt b₁ b₂ j := by
     intro E
     induction E with
@@ -737,7 +729,7 @@ theorem hview_ambAt {m : Mem} {E : List HCell} {b₁ b₂ : BlockId} {j : Nat} (
       intro m h
       exact (AmbAt.setMem (ih h)).resolve_right fun hb => by
         obtain ⟨_, he⟩ := BytesAmb.ptrFrags hb; cases he
-  exact hc E (hw E h)
+  exact hw E h
 
 /-- A pointer the slot gets from a heap assignment (`LeafRel`: the view's
 value, or a cell's pointer) names only ambiguities a real memory of the

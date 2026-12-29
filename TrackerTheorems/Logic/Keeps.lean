@@ -127,6 +127,7 @@ blocks as they were and the call's own dead, so every block live in
 either is alike (`LiveEq`), and pure expressions have the same values
 in both (`vals_liveEq`). -/
 theorem liveEq {m m₂ : Mem} (hf : Mem.Fresh m) (h : Keeps m m₂) : LiveEq m₂ m := by
+  refine ⟨?_, ChoiceT.of_eq (by rw [← h.rest]) (by rw [← h.rest])⟩
   intro b hb
   by_cases hlt : b < m.next
   · exact shapeOf_of_blocks (h.old b hlt)
@@ -329,7 +330,7 @@ theorem cellVal (h : KeepsP m m₂) {b : BlockId} (hb : b < m.next) (n : Nat) (s
 
 /-- A memory kept but for its constraints reads alike (`Keeps.liveEq`). -/
 theorem liveEq (hf : Mem.Fresh m) (h : KeepsP m m₂) : LiveEq m₂ m :=
-  fun b hb => (show Keeps _ _ from h).liveEq hf b hb
+  ⟨fun b hb => ((show Keeps _ _ from h).liveEq hf).1 b hb, ((show Keeps _ _ from h).liveEq hf).2⟩
 
 end KeepsP
 
