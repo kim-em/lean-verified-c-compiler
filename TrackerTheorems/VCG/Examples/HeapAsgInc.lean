@@ -267,7 +267,11 @@ structure N316.OK (L : Linked) (A : Act) (S : List Scope) (M : Mem) (N : N316) :
   LB : N.bL ≠ N.bB
   /-- **The statics are not `bucket`'s array**: `workperm` and `bucket`
   are objects of static storage duration (C17 6.2.4p3), the array an
-  allocated one (7.22.3p1), distinct objects. -/
+  allocated one (7.22.3p1), distinct objects. A setting premise, not
+  the rule's: nauty discharges it from block ownership, the statics
+  being the unit's initialized objects and `bucket`'s array a block of
+  the environment's heap (`EnvHeapBlk`, which nauty's gap 7 adds to
+  `DynAt`). -/
   gWB : N.gW ≠ N.bB
   gBB : N.gB ≠ N.bB
 
