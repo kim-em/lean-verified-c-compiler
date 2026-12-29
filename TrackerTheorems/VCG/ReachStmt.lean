@@ -9,10 +9,11 @@ import TrackerTheorems.VCG.ReachCore
 
 The twins of the rules of `VerifiedCCLogic/Rules.lean` (and
 `DoWhile.lean`) under a state-and-trace invariant `I` kept by the changes
-of memory that keep the protected blocks `K` (`IKeep`): each takes
-`hIK` first, then the `Exec` rule's premises, then `¬ K b` for the block
-it stores into, then `I` at its first state, and gives its continuations
-`I` at theirs. The loop cuts (`reach_loopStmt`, `reach_loop`,
+of memory that keep the protected blocks `K` (`IKeep`), and rules with no
+`Exec` counterpart, lifted directly from a step (`reach_continue`). Each
+twin takes `hIK` first, then the `Exec` rule's premises, then `¬ K b` for
+the block it stores into, then `I` at its first state, and gives its
+continuations `I` at theirs. The loop cuts (`reach_loopStmt`, `reach_loop`,
 `reach_loopFor`) are the exception: they take no `hIK`, since the
 invariant they cut at is the caller's.
 
@@ -24,6 +25,8 @@ invariant they cut at is the caller's.
   `reach_incDecStmt`, `reach_compoundStmt`, `reach_init`, the `for` steps
   (`reach_nullForStep`, `reach_nullForIncDec`, `reach_nullForCompound`),
   `do` (`reach_doWhile`, `reach_nullDo`) and the `_auto` forms.
+* `reach_continue`: no `Exec` twin; the direct lifting of the step
+  `Step.continueS`.
 * Loops: `reach_loopStmt` (with `reach_loop`, `reach_loopFor`), cut at a
   statement under an invariant of the memory and the trace.
 -/
@@ -174,6 +177,16 @@ theorem reach_break (hIK : IKeep I K) {k k' : Cont} {bs : List BlockId} {a stk m
       Reach (openLTS L E) I W Q (.stmt .null k' a stk (m.freeAll bs), log)) :
     Reach (openLTS L E) I W Q (.stmt .break k a stk m, log) :=
   Only.reachI hIK ⟨.breakS hb, by intro l s hs; cases hs; simp_all⟩ rfl rfl (Kept.freeAll m bs) hI h
+
+/-- **`continue`**: the blocks of the scopes it leaves are freed, and the
+innermost loop continues as at the end of its body (`Cont.continueAt`). -/
+theorem reach_continue (hIK : IKeep I K) {k k' : Cont} {bs : List BlockId} {a stk m}
+    (hc : k.continueAt = some (bs, k'))
+    (hI : I (.stmt .continue k a stk m, log))
+    (h : I (.stmt .null k' a stk (m.freeAll bs), log) →
+      Reach (openLTS L E) I W Q (.stmt .null k' a stk (m.freeAll bs), log)) :
+    Reach (openLTS L E) I W Q (.stmt .continue k a stk m, log) :=
+  Only.reachI hIK ⟨.continueS hc, by intro l s hs; cases hs; simp_all⟩ rfl rfl (Kept.freeAll m bs) hI h
 
 /-- **A `while` loop's test**, split on the condition's value. -/
 theorem reach_while (hIK : IKeep I K) {c : Ast.Expr} {body k a stk m} {x : Int} (hv : pureVal ⟨L, a⟩ m c = some x)
