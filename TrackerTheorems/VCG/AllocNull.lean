@@ -1738,6 +1738,32 @@ theorem reach_allocNullW {S : ANS} {m₀ : Mem} {log : List Event} {Es : List HC
     · exact h _ V' sp hh p q M Mr m M' fp' hPV hm hret (hpl hn) hokM (hjn q rfl) hKt hm' (.inl ⟨rfl, ho⟩) hI''
     · exact h [] _ sp hh p q M Mr m M' fp' (.nil _) hm hret (hpl hn) hokM (hjn q rfl) hKt hm' (.inr ⟨rfl, ho⟩) hI''
 
+/-- **What `(lhs = (T *)malloc(n)) == NULL` gives as an operand** (`OpReach.allocNull`), from
+the memory `m₀` and trace `log₀`: the value 0, and a call of `malloc` in a memory `M` of the run
+from `m₀` (`MStar`) returning `q` in `Mr`, the store of `q` into offset `off` of `bx` still
+pending (`ps`) in the memory `m` of the run from `Mr` with the comparison's observation added,
+or made. -/
+def ANOut (L : Linked) (E : EnvSpec) (K : BlockId → Prop) (a : Act) (S : ANS) (m₀ : Mem) (log₀ : List Event)
+    (Es : List HCell) (n : BitVec 64) (vs : List Val) (bx off : Nat) :
+    Int → List PendStore → Mem → List Event → Prop := fun z ps M' log' =>
+  z = 0 ∧ ∃ sp hh p q M Mr m, MStar Es m₀ M ∧ MallocRet M hh ⟨a.unit, S.fty, argTys S.es, vs⟩ n p (.ptr q) Mr ∧
+    MallocPlaced (E.area (log₀ ++ [.extCall "malloc" [.mk 64 n] sp])) (callMem L a M "malloc" hh S.fty S.es vs)
+      n.toNat p.toNat ∧ MemOK Mr ∧ AmbJoin Mr (BytesAmb (ptrFrags q)) ∧ Kept K M Mr ∧ MStar Es Mr m ∧
+    PendsLive [anSt bx off q] m ∧ log' = log₀ ++ mallocEvs n p sp ∧
+    ((ps = [anSt bx off q] ∧ Observed m M') ∨ (ps = [] ∧ Observed (storePtrMem m bx off q) M'))
+
+/-- The stores `ANOut` leaves pending are live and unprotected. -/
+theorem ANOut.live {L : Linked} {E : EnvSpec} {K : BlockId → Prop} {a : Act} {S : ANS} {m₀ : Mem}
+    {log₀ : List Event} {Es : List HCell} {n : BitVec 64} {vs : List Val} {bx off : Nat} {z : Int}
+    {ps : List PendStore} {M' : Mem} {log' : List Event} (hkx : ¬ K bx)
+    (h : ANOut L E K a S m₀ log₀ Es n vs bx off z ps M' log') : PendsLive ps M' ∧ PendsOut K ps := by
+  obtain ⟨_, _, _, _, _, _, _, m, _, _, _, _, _, _, _, hlv, _, hps⟩ := h
+  rcases hps with ⟨rfl, ho⟩ | ⟨rfl, -⟩
+  · refine ⟨fun st hst => ?_, fun st hst => by simp at hst; subst hst; exact hkx⟩
+    obtain ⟨blk, hb, hal⟩ := hlv st hst
+    exact ⟨blk, by rw [congrFun ho.blocks]; exact hb, hal⟩
+  · exact ⟨by simp [PendsLive], by simp [PendsOut]⟩
+
 /-- **`(lhs = (T *)malloc(n)) == NULL` is an operand** (`OpReach`, `reach_allocNullW`): its
 value is 0, and the store of the pointer `q` returned is still pending (`ps`, in the memory
 `m` of the run from the return memory `Mr`, with the comparison's observation) or made. -/
@@ -1768,17 +1794,13 @@ theorem OpReach.allocNull {S : ANS} {m₀ : Mem} {log₀ : List Event} {Es : Lis
       MallocPlaced (E.area (log₀ ++ [.extCall "malloc" [.mk 64 n] sp])) (callMem L a M "malloc" hh S.fty S.es vs)
         n.toNat p.toNat → MemOK Mr → AmbJoin Mr (BytesAmb (ptrFrags q)) → Kept K M Mr →
       PostH L a Mr Es S bx off al q ∧ ∀ kxv, PE ⟨L, a⟩ (hview m₀ Es) S.lhs kxv → PE ⟨L, a⟩ (hview Mr Es) S.lhs kxv) :
-    OpReach L E I W Q a S.E (fun M log => M = m₀ ∧ log = log₀) fun z ps M' log' =>
-      z = 0 ∧ ∃ sp hh p q M Mr m, MStar Es m₀ M ∧ MallocRet M hh ⟨a.unit, S.fty, argTys S.es, vs⟩ n p (.ptr q) Mr ∧
-        MallocPlaced (E.area (log₀ ++ [.extCall "malloc" [.mk 64 n] sp])) (callMem L a M "malloc" hh S.fty S.es vs)
-          n.toNat p.toNat ∧ MemOK Mr ∧ AmbJoin Mr (BytesAmb (ptrFrags q)) ∧ Kept K M Mr ∧ MStar Es Mr m ∧
-        log' = log₀ ++ mallocEvs n p sp ∧
-        ((ps = [anSt bx off q] ∧ Observed m M') ∨ (ps = [] ∧ Observed (storePtrMem m bx off q) M')) := by
+    OpReach L E I W Q a S.E (fun M log => M = m₀ ∧ log = log₀) (ANOut L E K a S m₀ log₀ Es n vs bx off) := by
   intro w c kk stk M log hc _ hw ⟨hM, hl⟩ hI hcont
   subst M log
   exact reach_allocNullW hc hw hIK hE hk hrt hvd hvg htC hab hn hok hfa hz hK hKb hI hIc hIr hW hfs hv hagF hagA
     hlv hty hkx hnl hpost fun ps V' sp hh p q M Mr m M' fp hP hm hret hpl hokM hjn hKt hm' hps hI' =>
-      hcont _ ps V' (.inr rfl) hP 0 fp M' _ ⟨rfl, sp, hh, p, q, M, Mr, m, hm, hret, hpl, hokM, hjn, hKt, hm', rfl, hps⟩ hI'
+      hcont _ ps V' (.inr rfl) hP 0 fp M' _ ⟨rfl, sp, hh, p, q, M, Mr, m, hm, hret, hpl, hokM, hjn, hKt, hm',
+        (hpost sp hh p q M Mr hm hret hpl hokM hjn hKt).1.live hm', rfl, hps⟩ hI'
 
 end
 
@@ -1787,6 +1809,43 @@ end
 section
 variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {log : List Event}
   {a : Act} {c : ExprCont} {kk : Cont} {stk : List Frame} {bg : BlockId} {vs : List Val}
+
+/-- **`hpost` of `reach_allocNullW` for a pointer variable** (`AsgPVar`, no cell): after a
+call of `malloc(n)`, `n ≠ 0`, that returns `q` in `Mr`, the target and the comparison hold
+there (`PostH`), the store of `q` leaving a sound memory (`hokS`), and the variable's partly
+evaluated trees are the same. -/
+theorem PostH.var {L : Linked} {a : Act} {S : ANS} {m₀ Mr : Mem} {bx al : Nat} {hh : Nat} {c : ExtCall}
+    {n p : BitVec 64} {q : Ptr} (hlv : AsgPVar ⟨L, a⟩ m₀ S.lhs bx al) (hnl : NullE S.N)
+    (hvg : fromVoidPtr S.tyg.ty = true) (htC : ∃ t, S.tC.ty = .pointer t) (hn : n ≠ 0) (hok : MemOK m₀)
+    (hret : MallocRet m₀ hh c n p (.ptr q) Mr) (hokM : MemOK Mr) (hokS : MemOK (storePtrMem Mr bx 0 q)) :
+    PostH L a Mr [] S bx 0 al q ∧
+      ∀ kxv, PE ⟨L, a⟩ (hview m₀ []) S.lhs kxv → PE ⟨L, a⟩ (hview Mr []) S.lhs kxv := by
+  have hbx : bx ≠ m₀.next := by
+    obtain ⟨blk, hb, -⟩ := hlv.slot
+    intro he; rw [he, hok.fresh _ (Nat.le_refl _)] at hb; cases hb
+  rcases hret with ⟨rfl, -⟩ | ⟨-, hp0, -, ⟨q', hq', hhp, hit, hq⟩, hhb, hbo, hM⟩
+  · exact absurd rfl hn
+  cases hq'
+  have hMbx : Mr.blocks bx = m₀.blocks bx := hbo bx hbx
+  have hnf : NullFacts Mr q ∧ NullFacts (storePtrMem Mr bx 0 q) q := by
+    rcases hq with rfl | ⟨b₁, hne₁, rfl⟩
+    · obtain ⟨⟨blk, hb, hal, -, -, -, ha', -⟩, -⟩ := hhb
+      have hna : ∀ x, blk.addr = some x → x ≠ 0 := by
+        intro x hx h0; rw [ha'] at hx; cases hx
+        exact hp0 (BitVec.eq_of_toNat_eq (by simpa using h0))
+      exact ⟨NullFacts.blk hb hal hna, NullFacts.blk ((setMem_blocks_ne hbx.symm).trans hb) hal hna⟩
+    · obtain ⟨⟨blk₂, hb₂, hal₂, -⟩, -⟩ := hhb
+      have h₂ : Mr.isAlive m₀.next := ⟨blk₂, hb₂, hal₂⟩
+      have h₁ : Mr.isAlive b₁ := by
+        subst hM
+        cases hit with
+        | two _ hc₁ _ _ _ => obtain ⟨hb₁, hal₁, -⟩ := hc₁; exact ⟨_, hb₁, hal₁⟩
+      exact ⟨NullFacts.amb hokM h₁ h₂, NullFacts.amb hokS (isAlive_setMem h₁) (isAlive_setMem h₂)⟩
+  refine ⟨⟨(hlv.of_blocks hMbx).asgHL, hlv.ty, hnl, hvg, htC, fun m hm' => by rw [hm'.nil]; exact hnf⟩,
+    fun kxv hpe => ?_⟩
+  obtain ⟨r, t, l, he, -⟩ := hlv.var
+  show PE _ Mr _ _
+  rw [he] at hpe ⊢; exact hpe.var_mem
 
 /-- **`(x = (T *)malloc(n)) == NULL`**, the syntax bundled (`ANS`);
 `reach_allocNullG`. The instance of `reach_allocNullW` with no wrapper and no cell, the
@@ -1833,30 +1892,11 @@ theorem reach_allocNullS {S : ANS} {m₀ : Mem} {n : BitVec 64} {bx al : Nat} {t
     (fun M hm e _ e₀ _ => by rw [hm.nil]; exact valsAgree_refl _) hlv.asgHL hlv.ty hkx hnl ?_ ?_
   · intro sp hh p q M Mr hm hret hpl hokM hjn hKt
     obtain rfl := hm.nil
-    rcases hret with ⟨rfl, -⟩ | ⟨-, hp0, -, ⟨q', hq', hhp, hit, hq⟩, hhb, hbo, hM⟩
-    · exact absurd rfl hn
-    cases hq'
-    have hMbx : Mr.blocks bx = M.blocks bx := hbo bx hbx
-    have hokS : MemOK (storePtrMem Mr bx 0 q) := hokM.setMem (fun blk hb => hxs blk (hMbx ▸ hb)) 0 _ hjn
-    have hnf : NullFacts Mr q ∧ NullFacts (storePtrMem Mr bx 0 q) q := by
-      rcases hq with rfl | ⟨b₁, hne₁, rfl⟩
-      · obtain ⟨⟨blk, hb, hal, -, -, -, ha', -⟩, -⟩ := hhb
-        have hna : ∀ x, blk.addr = some x → x ≠ 0 := by
-          intro x hx h0; rw [ha'] at hx; cases hx
-          exact hp0 (BitVec.eq_of_toNat_eq (by simpa using h0))
-        exact ⟨NullFacts.blk hb hal hna, NullFacts.blk ((setMem_blocks_ne hbx.symm).trans hb) hal hna⟩
-      · obtain ⟨⟨blk₂, hb₂, hal₂, -⟩, -⟩ := hhb
-        have h₂ : Mr.isAlive M.next := ⟨blk₂, hb₂, hal₂⟩
-        have h₁ : Mr.isAlive b₁ := by
-          subst hM
-          cases hit with
-          | two _ hc₁ _ _ _ => obtain ⟨hb₁, hal₁, -⟩ := hc₁; exact ⟨_, hb₁, hal₁⟩
-        exact ⟨NullFacts.amb hokM h₁ h₂, NullFacts.amb hokS (isAlive_setMem h₁) (isAlive_setMem h₂)⟩
-    refine ⟨⟨(hlv.of_blocks hMbx).asgHL, hlv.ty, hnl, hvg, htC, fun m hm' => by rw [hm'.nil]; exact hnf⟩,
-      fun kxv hpe => ?_⟩
-    obtain ⟨r, t, l, he, -⟩ := hlv.var
-    show PE _ Mr _ _
-    rw [he] at hpe ⊢; exact hpe.var_mem
+    have hMbx : Mr.blocks bx = M.blocks bx := by
+      rcases hret with ⟨rfl, -⟩ | ⟨-, -, -, -, -, hbo, -⟩
+      · exact absurd rfl hn
+      · exact hbo bx hbx
+    exact PostH.var hlv hnl hvg htC hn hok hret hokM (hokM.setMem (fun blk hb => hxs blk (hMbx ▸ hb)) 0 _ hjn)
   · intro ps V' sp hh p q M Mr m M' fp hPV hm hret hpl hokM hjn hKt hm' hps hI'
     obtain rfl := hm.nil
     obtain rfl := hm'.nil
