@@ -473,7 +473,7 @@ theorem reach_iteZeroPtr (hIK : IKeep I K) (ht : t.ty = .pointer q₀) (hvol : t
   obtain ⟨rfl, fp, rfl⟩ := step_zload ht hvol hd ha hz hp notAsm_ite hs
   simp only [Option.toList_none, List.append_nil] at hlg; subst hlg
   have hkm : Kept K m m.bumpAmb :=
-    ⟨fun b blk' hb => .inr ⟨blk', hb, rfl, fun _ => rfl⟩, fun b blk hb => ⟨blk, hb⟩⟩
+    ⟨fun b blk' hb => .inr ⟨blk', hb, rfl, fun _ => rfl⟩, fun b blk hb => ⟨blk, hb⟩, Nat.le_refl _⟩
   have hI₃ := hIK.of_kept (s' := .expr (.val (.ptr (.addr 0)) fp) (.ite s₁ s₂) k a stk m.bumpAmb) rfl hI₂ rfl hkm
   exact Only.reachSame hIK (only_iteVal (truth_null _)) rfl rfl hI₃ h
 
