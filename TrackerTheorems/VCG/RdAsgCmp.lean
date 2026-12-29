@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import TrackerTheorems.VCG.PIncRd
 import TrackerTheorems.VCG.ReachEngines
 import TrackerTheorems.VCG.ReachPtrCompound
+import TrackerTheorems.VCG.HeapIte
 
 /-!
 # `(x = (*I₁ op *I₂)) cmp R`, `I₁`, `I₂` pointer increments
@@ -31,10 +32,15 @@ arithmetic or the assignment, so `v` is also the assignment's value, and
 
 The forms are by level, each with the status of the three stores inside
 it (`PSt`): the arithmetic (`AR`, over the reads' `RRd`), the assignment
-(`AS`), the comparison (`CM`). The memory of a form at the top is the
-initial memory with the stores of status `out` made (`RAC.ap`); a form's
-lemmas take the facts of the memory (`RAC.Mf`), and a step changes at
-most one store's status (`Adv3`).
+(`AS`), the comparison (`CM`). Each read's arithmetic may commit its
+pointer's class (an ambiguity's with no choice) to the upper block, at
+its node's step (`PRd.mC`). The memory of a form at the top is the
+initial memory with the commits of the reads past `pre` and the stores of
+status `out` made (`RAC.ap`): the commits are each to the upper block or
+nothing (`PRd.Src.mC_cases`), so they commute with each other
+(`PRd.mC_comm`) and with the stores. A form's lemmas take the facts of
+the memory (`RAC.Mf`), and a step changes at most one store's status
+(`Adv3`).
 -/
 
 namespace VerifiedCC.Logic.VCG
@@ -468,6 +474,21 @@ theorem cnd_comm {s : PSt} {f g : Mem → Mem} (h : ∀ M, f (g M) = g (f M)) (M
   · exact h M
   · rfl
 
+/-- `f M` if the status is not `pre`, `M` otherwise: a read's commit, made
+at its pointer increment's (or decrement's) node step. -/
+def cmt (s : PSt) (f : Mem → Mem) (M : Mem) : Mem := if s = .pre then M else f M
+
+theorem cmt_pre {f : Mem → Mem} {M : Mem} : cmt .pre f M = M := by simp [cmt]
+
+theorem cmt_not {s : PSt} {f : Mem → Mem} {M : Mem} (h : s ≠ .pre) : cmt s f M = f M := by simp [cmt, h]
+
+theorem cmt_comm {s : PSt} {f g : Mem → Mem} (h : ∀ M, f (g M) = g (f M)) (M : Mem) :
+    f (cmt s g M) = cmt s g (f M) := by
+  unfold cmt
+  split
+  · rfl
+  · exact h M
+
 /-- The syntax and numbers of `(x = (*I₁ op *I₂)) cmp R`: the reads
 `S₁`, `S₂` (`PRd`); the arithmetic `ob` of kind `kb`, of value `v`; the
 assignment to `lhs`, the cell at block `bx` written with chunk
@@ -529,8 +550,15 @@ abbrev W₃ (b : BlockId) : Prop := S.W₂ b ∨ b = S.bx
 increments' reads of their own pointer slots). -/
 abbrev Rd (b : BlockId) : Prop := b = S.S₁.bo ∨ b = S.S₂.bo
 
-/-- The memory after the stores of status `out`. -/
-def ap (m : Mem) (s₁ s₂ sa : PSt) : Mem := cnd sa S.mA (cnd s₂ S.S₂.mS (cnd s₁ S.S₁.mS m))
+/-- The memory after the reads' commits of status not `pre` (`PRd.mC`). -/
+def apc (m : Mem) (s₁ s₂ : PSt) : Mem := cmt s₂ S.S₂.mC (cmt s₁ S.S₁.mC m)
+
+/-- The memory after both reads' commits. -/
+abbrev mC (m : Mem) : Mem := S.S₂.mC (S.S₁.mC m)
+
+/-- The memory after the reads' commits of status not `pre` and the stores
+of status `out`. -/
+def ap (m : Mem) (s₁ s₂ sa : PSt) : Mem := cnd sa S.mA (cnd s₂ S.S₂.mS (cnd s₁ S.S₁.mS (S.apc m s₁ s₂)))
 
 end RAC
 
@@ -570,8 +598,8 @@ abbrev RAC.Av (S : RAC) (k : RExpr) : Prop := TAvoid S.S₁.bx k ∧ TAvoid S.S�
 
 /-- **How a step moves the three stores' statuses.** -/
 abbrev RAC.Adv3 (S : RAC) (s₁ s₂ sa s₁' s₂' sa' : PSt) (M M' : Mem) : Prop :=
-  (Adv S.S₁.mS s₁ s₁' M M' ∧ s₂' = s₂ ∧ sa' = sa) ∨ (s₁' = s₁ ∧ Adv S.S₂.mS s₂ s₂' M M' ∧ sa' = sa) ∨
-    (s₁' = s₁ ∧ s₂' = s₂ ∧ Adv S.mA sa sa' M M')
+  (Adv S.S₁.mC S.S₁.mS s₁ s₁' M M' ∧ s₂' = s₂ ∧ sa' = sa) ∨
+    (s₁' = s₁ ∧ Adv S.S₂.mC S.S₂.mS s₂ s₂' M M' ∧ sa' = sa) ∨ (s₁' = s₁ ∧ s₂' = s₂ ∧ Adv id S.mA sa sa' M M')
 
 /-! ### The forms -/
 
@@ -635,9 +663,11 @@ def cmW (S : RAC) : RExpr → Nat
 section
 variable {L : Linked} {a : Act} {m : Mem} {S : RAC}
 
-theorem RAC.Mf.out₁ {M : Mem} {s₁ s₂ : PSt} (h : S.Mf M s₁ s₂) : S.Mf M .out s₂ := ⟨h.r₁.out, h.r₂, h.cell⟩
+theorem RAC.Mf.out₁ {M : Mem} {s₂ : PSt} (h : S.Mf M .inn s₂) : S.Mf M .out s₂ :=
+  ⟨h.r₁.out (by decide), h.r₂, h.cell⟩
 
-theorem RAC.Mf.out₂ {M : Mem} {s₁ s₂ : PSt} (h : S.Mf M s₁ s₂) : S.Mf M s₁ .out := ⟨h.r₁, h.r₂.out, h.cell⟩
+theorem RAC.Mf.out₂ {M : Mem} {s₁ : PSt} (h : S.Mf M s₁ .inn) : S.Mf M s₁ .out :=
+  ⟨h.r₁, h.r₂.out (by decide), h.cell⟩
 
 variable (hS : S.OK L a m)
 include hS
@@ -799,7 +829,7 @@ theorem AR.step {k r₀ x k' : RExpr} {s₁ s₂ : PSt} {M M' : Mem} (h : AR S k
     cases hp with
     | here =>
       obtain ⟨rfl, rfl⟩ := red_ptrPend (hM.r₁.slot (by decide)) hred
-      exact ⟨_, _, hk, .inl ⟨.made (by decide), rfl, rfl⟩, by simp [arW]⟩
+      exact ⟨_, _, hk, .inl ⟨.fire, rfl, rfl⟩, by simp [arW]⟩
     | pend hp' =>
       obtain ⟨s₁', s₂', hk', hadv, hw⟩ := ih hM.out₁ hp' hred
       refine ⟨.inn, s₂', ?_, ?_, by simp [arW]; omega⟩
@@ -815,7 +845,7 @@ theorem AR.step {k r₀ x k' : RExpr} {s₁ s₂ : PSt} {M M' : Mem} (h : AR S k
     cases hp with
     | here =>
       obtain ⟨rfl, rfl⟩ := red_ptrPend (hM.r₂.slot (by decide)) hred
-      exact ⟨_, _, hk, .inr (.inl ⟨rfl, .made (by decide), rfl⟩), by simp [arW]⟩
+      exact ⟨_, _, hk, .inr (.inl ⟨rfl, .fire, rfl⟩), by simp [arW]⟩
     | pend hp' =>
       obtain ⟨s₁', s₂', hk', hadv, hw⟩ := ih hM.out₂ hp' hred
       refine ⟨s₁', .inn, ?_, ?_, by simp [arW]; omega⟩
@@ -1013,7 +1043,7 @@ theorem AS.step {k r₀ x k' : RExpr} {s₁ s₂ sa : PSt} {M M' : Mem} (h : AS 
           (hf.mono (fun _ h => .inl h) (fun _ h => h)).append (fun t ht => by
             simp at ht; subst ht; exact .inl (.inr rfl))
         rcases hS.asg.red_node hM.cell hk hred with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
-        · exact ⟨_, _, _, .val hf', .inr (.inr ⟨rfl, rfl, .made (by decide)⟩), by simp [asW, arW, W]⟩
+        · exact ⟨_, _, _, .val hf', .inr (.inr ⟨rfl, rfl, .made⟩), by simp [asW, arW, W]⟩
         · exact ⟨_, _, _, .pA (.val hf'), .inr (.inr ⟨rfl, rfl, .defer⟩), by simp [asW, arW, W]⟩
     · obtain ⟨e₀, he₀, back⟩ := plug_PE hp' (hS.asg.pe (M := M) hk)
       obtain ⟨rfl, hx, hw⟩ := red_PE he₀ hred
@@ -1026,7 +1056,7 @@ theorem AS.step {k r₀ x k' : RExpr} {s₁ s₂ sa : PSt} {M M' : Mem} (h : AS 
     cases hp with
     | here =>
       obtain ⟨rfl, rfl⟩ := red_ptrPend (hM.r₁.slot (by decide)) hred
-      exact ⟨_, _, _, hk, .inl ⟨.made (by decide), rfl, rfl⟩, by simp [asW]⟩
+      exact ⟨_, _, _, hk, .inl ⟨.fire, rfl, rfl⟩, by simp [asW]⟩
     | pend hp' =>
       obtain ⟨s₁', s₂', sa', hk', hadv, hw⟩ := ih hM.out₁ hp' hred
       obtain ⟨rfl, hadv'⟩ := hadv.wrap₁
@@ -1035,7 +1065,7 @@ theorem AS.step {k r₀ x k' : RExpr} {s₁ s₂ sa : PSt} {M M' : Mem} (h : AS 
     cases hp with
     | here =>
       obtain ⟨rfl, rfl⟩ := red_ptrPend (hM.r₂.slot (by decide)) hred
-      exact ⟨_, _, _, hk, .inr (.inl ⟨rfl, .made (by decide), rfl⟩), by simp [asW]⟩
+      exact ⟨_, _, _, hk, .inr (.inl ⟨rfl, .fire, rfl⟩), by simp [asW]⟩
     | pend hp' =>
       obtain ⟨s₁', s₂', sa', hk', hadv, hw⟩ := ih hM.out₂ hp' hred
       obtain ⟨rfl, hadv'⟩ := hadv.wrap₂
@@ -1044,7 +1074,7 @@ theorem AS.step {k r₀ x k' : RExpr} {s₁ s₂ sa : PSt} {M M' : Mem} (h : AS 
     cases hp with
     | here =>
       obtain ⟨rfl, rfl⟩ := red_asgPend hM.cell hred
-      exact ⟨_, _, _, hk, .inr (.inr ⟨rfl, rfl, .made (by decide)⟩), by simp [asW]⟩
+      exact ⟨_, _, _, hk, .inr (.inr ⟨rfl, rfl, .fire⟩), by simp [asW]⟩
     | pend hp' =>
       obtain ⟨s₁', s₂', sa', hk', hadv, hw⟩ := ih hM hp' hred
       obtain ⟨rfl, hadv'⟩ := hadv.wrapA
@@ -1231,7 +1261,7 @@ theorem CM.step {k r₀ x k' : RExpr} {s₁ s₂ sa : PSt} {M M' : Mem} (h : CM 
     cases hp with
     | here =>
       obtain ⟨rfl, rfl⟩ := red_ptrPend (hM.r₁.slot (by decide)) hred
-      exact ⟨_, _, _, hk, .inl ⟨.made (by decide), rfl, rfl⟩, by simp [cmW]⟩
+      exact ⟨_, _, _, hk, .inl ⟨.fire, rfl, rfl⟩, by simp [cmW]⟩
     | pend hp' =>
       obtain ⟨s₁', s₂', sa', hk', hadv, hw⟩ := ih hM.out₁ hp' hred
       obtain ⟨rfl, hadv'⟩ := hadv.wrap₁
@@ -1240,7 +1270,7 @@ theorem CM.step {k r₀ x k' : RExpr} {s₁ s₂ sa : PSt} {M M' : Mem} (h : CM 
     cases hp with
     | here =>
       obtain ⟨rfl, rfl⟩ := red_ptrPend (hM.r₂.slot (by decide)) hred
-      exact ⟨_, _, _, hk, .inr (.inl ⟨rfl, .made (by decide), rfl⟩), by simp [cmW]⟩
+      exact ⟨_, _, _, hk, .inr (.inl ⟨rfl, .fire, rfl⟩), by simp [cmW]⟩
     | pend hp' =>
       obtain ⟨s₁', s₂', sa', hk', hadv, hw⟩ := ih hM.out₂ hp' hred
       obtain ⟨rfl, hadv'⟩ := hadv.wrap₂
@@ -1249,7 +1279,7 @@ theorem CM.step {k r₀ x k' : RExpr} {s₁ s₂ sa : PSt} {M M' : Mem} (h : CM 
     cases hp with
     | here =>
       obtain ⟨rfl, rfl⟩ := red_asgPend hM.cell hred
-      exact ⟨_, _, _, hk, .inr (.inr ⟨rfl, rfl, .made (by decide)⟩), by simp [cmW]⟩
+      exact ⟨_, _, _, hk, .inr (.inr ⟨rfl, rfl, .fire⟩), by simp [cmW]⟩
     | pend hp' =>
       obtain ⟨s₁', s₂', sa', hk', hadv, hw⟩ := ih hM hp' hred
       obtain ⟨rfl, hadv'⟩ := hadv.wrapA
@@ -1290,20 +1320,34 @@ end
 
 /-! ### The memory and the forms of the whole -/
 
+theorem next_commitAdd (M : Mem) (q : Ptr) (k : Int) : (M.commitAdd q k).next = M.next := by
+  rw [commitAdd_eta]
+
+/-- Memories of the same blocks and counter are kept. -/
+theorem kept_of_blocks {K : BlockId → Prop} {M M' : Mem} (hb : M'.blocks = M.blocks) (hn : M'.next = M.next) :
+    Kept K M M' :=
+  ⟨fun b blk' h => .inr ⟨blk', by rw [← hb]; exact h, rfl, fun _ => rfl⟩, fun b blk h => ⟨blk, by rw [hb]; exact h⟩,
+    by rw [hn]; exact Nat.le_refl _⟩
+
 section
 variable {L : Linked} {a : Act} {m : Mem} {S : RAC}
 
-theorem RAC.ap_ind {P : Mem → Prop} {s₁ s₂ sa : PSt} (h₀ : P m) (h₁ : s₁ = .out → ∀ M, P M → P (S.S₁.mS M))
+theorem RAC.ap_ind {P : Mem → Prop} {s₁ s₂ sa : PSt} (h₀ : P (S.apc m s₁ s₂))
+    (h₁ : s₁ = .out → ∀ M, P M → P (S.S₁.mS M))
     (h₂ : s₂ = .out → ∀ M, P M → P (S.S₂.mS M)) (h₃ : sa = .out → ∀ M, P M → P (S.mA M)) :
     P (S.ap m s₁ s₂ sa) := by
-  have p₁ : P (cnd s₁ S.S₁.mS m) := cnd_ind h₀ fun e => h₁ e _ h₀
-  have p₂ : P (cnd s₂ S.S₂.mS (cnd s₁ S.S₁.mS m)) := cnd_ind p₁ fun e => h₂ e _ p₁
+  have p₁ : P (cnd s₁ S.S₁.mS (S.apc m s₁ s₂)) := cnd_ind h₀ fun e => h₁ e _ h₀
+  have p₂ : P (cnd s₂ S.S₂.mS (cnd s₁ S.S₁.mS (S.apc m s₁ s₂))) := cnd_ind p₁ fun e => h₂ e _ p₁
   exact cnd_ind p₂ fun e => h₃ e _ p₂
+
+theorem RAC.apc_blocks {s₁ s₂ : PSt} : (S.apc m s₁ s₂).blocks = m.blocks := by
+  unfold RAC.apc cmt
+  split <;> split <;> simp only [PRd.mC, blocks_commitAdd]
 
 theorem RAC.mA_eq (M : Mem) : S.mA M = setMem M S.bx 0 ((bytesOfInt S.nx S.v).map VerifiedCC.C.AByte.int) :=
   storeMem_eq_setMem _ _ _ _
 
-theorem RAC.ap_pre : S.ap m .pre .pre .pre = m := by simp [RAC.ap, cnd]
+theorem RAC.ap_pre : S.ap m .pre .pre .pre = m := by simp [RAC.ap, RAC.apc, cnd, cmt]
 
 /-- A block none of the three stores writes is the same in every memory
 some of them make. This gives `RAC.OK.agR` for a direct read of a
@@ -1311,11 +1355,10 @@ variable there (`va_rdVar`); a read through a pointer needs agreement of
 the pointer's value too (`*p₁` changes with `p₁`'s store). -/
 theorem RAC.ap_blocks_ne {b : BlockId} (h₁ : b ≠ S.S₁.bx) (h₂ : b ≠ S.S₂.bx) (hx : b ≠ S.bx) {s₁ s₂ sa : PSt} :
     (S.ap m s₁ s₂ sa).blocks b = m.blocks b :=
-  RAC.ap_ind (P := fun M => M.blocks b = m.blocks b) rfl
+  RAC.ap_ind (P := fun M => M.blocks b = m.blocks b) (by rw [RAC.apc_blocks])
     (fun _ M h => (setMem_blocks_ne h₁).trans h) (fun _ M h => (setMem_blocks_ne h₂).trans h)
     (fun _ M h => by rw [RAC.mA_eq]; exact (setMem_blocks_ne hx).trans h)
 
-variable (hS : S.OK L a m)
 /-- A read's facts survive a store to a block other than its loaded
 object's, and other than its pointer slot's while its status is not
 `out`. -/
@@ -1325,30 +1368,70 @@ theorem PRd.Mf.setMem {R₀ : PRd} {s : PSt} {M : Mem} (h : R₀.Mf M s) {b off 
   slot := fun e => slotAt_setMem (h.slot e)
   pc := fun e => by
     rw [ptrCellAt_setMem_ne (hbx (by rw [e]; decide))]; exact h.pc e
-  add := fun e => by rw [addPtr_setMem]; exact h.add e
+  src := fun e => (h.src e).setMem hbo _ _
+  loc := fun e => (h.loc e).setMem _ _ _
 
+/-- A read's facts survive the other read's commit, made or not. -/
+theorem PRd.Mf.cmt_other {R₀ R₁ : PRd} {s : PSt} {M : Mem} (h : R₀.Mf M s) (h₁ : R₁.Src M) (s' : PSt) :
+    R₀.Mf (cmt s' R₁.mC M) s := by
+  unfold cmt; split
+  · exact h
+  · rcases h₁.mC_cases with e | ⟨-, e⟩ <;> rw [e]
+    · exact h
+    · exact h.commit_true _
+
+/-- A read's facts after its own commit, made at its node's step. -/
+theorem PRd.Mf.cmt_self {R₀ : PRd} {M : Mem} (h : R₀.Mf M .pre) (s : PSt) : R₀.Mf (cmt s R₀.mC M) s := by
+  unfold cmt; split
+  · subst ‹s = .pre›; exact h
+  · exact h.commit ‹_›
+
+/-- **A read's commit**, its pointer facts holding, is a commit to the
+second block or nothing (`PRd.Src.mC_cases`). -/
+theorem PRd.Src.mC_eq {R₀ : PRd} {M : Mem} (h : R₀.Src M) :
+    R₀.mC M = if 0 < R₀.k then M.commit R₀.q true else M := by
+  split
+  · rename_i hk; simp [PRd.mC, Mem.commitAdd, show R₀.k ≠ 0 by omega, hk]
+  · rcases h.mC_cases with e | ⟨hk, -⟩
+    · exact e
+    · contradiction
+
+/-- **The two reads' commits commute** in a memory both reads' pointer
+facts hold in (`PRd.Src.mC_eq`, from `PRd.Src.mC_cases`; two commits to
+the second block commute, `commit_true_comm`). -/
+theorem PRd.mC_comm {R₁ R₂ : PRd} {M : Mem} (h₁ : R₁.Src M) (h₂ : R₂.Src M) :
+    R₁.mC (R₂.mC M) = R₂.mC (R₁.mC M) := by
+  have h₁' : R₁.Src (R₂.mC M) := h₁.commitAdd_true (by rcases h₂.mC_cases with e | ⟨-, e⟩ <;> simp [e])
+  have h₂' : R₂.Src (R₁.mC M) := h₂.commitAdd_true (by rcases h₁.mC_cases with e | ⟨-, e⟩ <;> simp [e])
+  rw [h₁'.mC_eq, h₂'.mC_eq, h₁.mC_eq, h₂.mC_eq]
+  split <;> split <;> simp only [commit_true_comm]
+
+/-- A read's commit and a store are made in either order. -/
+theorem PRd.mC_setMem (R₀ : PRd) (M : Mem) (b : BlockId) (off : Nat) (bs : List AByte) :
+    R₀.mC (setMem M b off bs) = setMem (R₀.mC M) b off bs := commitAdd_setMem _ _ _ _ _
+
+variable (hS : S.OK L a m)
 include hS
 
 /-- **The facts of the memory of a form.** -/
 theorem RAC.OK.mf {s₁ s₂ sa : PSt} : S.Mf (S.ap m s₁ s₂ sa) s₁ s₂ := by
+  have hY₂ : S.S₂.Mf (cmt s₁ S.S₁.mC m) .pre := hS.m₂.cmt_other (hS.m₁.src rfl) s₁
+  have hY₁ : S.S₁.Mf (cmt s₁ S.S₁.mC m) s₁ := hS.m₁.cmt_self s₁
+  have hb₁ : S.S₁.Mf (S.apc m s₁ s₂) s₁ := hY₁.cmt_other (hY₂.src rfl) s₂
+  have hb₂ : S.S₂.Mf (S.apc m s₁ s₂) s₂ := hY₂.cmt_self s₂
   refine ⟨?_, ?_, ?_⟩
-  · refine RAC.ap_ind (P := fun M => S.S₁.Mf M s₁) ?_ ?_ ?_ ?_
-    · cases s₁ with
-      | pre => exact hS.m₁
-      | inn => exact ⟨hS.m₁.cell, fun _ => hS.m₁.slot (by decide), fun h => (by cases h), fun h => (by cases h)⟩
-      | out => exact hS.m₁.out
+  · refine RAC.ap_ind (P := fun M => S.S₁.Mf M s₁) hb₁ ?_ ?_ ?_
     · intro e M hM; subst e; exact PRd.Mf.setMem hM hS.r₁.ne (fun h => absurd rfl h)
     · intro _ M hM; exact PRd.Mf.setMem hM hS.o₁₂ (fun _ => hS.b₁₂)
     · intro _ M hM; rw [RAC.mA_eq]; exact PRd.Mf.setMem hM hS.o₁x (fun _ => hS.b₁x)
-  · refine RAC.ap_ind (P := fun M => S.S₂.Mf M s₂) ?_ ?_ ?_ ?_
-    · cases s₂ with
-      | pre => exact hS.m₂
-      | inn => exact ⟨hS.m₂.cell, fun _ => hS.m₂.slot (by decide), fun h => (by cases h), fun h => (by cases h)⟩
-      | out => exact hS.m₂.out
+  · refine RAC.ap_ind (P := fun M => S.S₂.Mf M s₂) hb₂ ?_ ?_ ?_
     · intro _ M hM; exact PRd.Mf.setMem hM hS.o₂₁ (fun _ h => hS.b₁₂ h.symm)
     · intro e M hM; subst e; exact PRd.Mf.setMem hM hS.r₂.ne (fun h => absurd rfl h)
     · intro _ M hM; rw [RAC.mA_eq]; exact PRd.Mf.setMem hM hS.o₂x (fun _ => hS.b₂x)
-  · exact RAC.ap_ind (P := fun M => CellAt M S.bx S.nx S.alx) hS.cell (fun _ _ h => cellAt_setMem h)
+  · have hc : CellAt (S.apc m s₁ s₂) S.bx S.nx S.alx := by
+      unfold RAC.apc cmt
+      split <;> split <;> (try simp only [PRd.mC, cellAt_commitAdd]) <;> exact hS.cell
+    exact RAC.ap_ind (P := fun M => CellAt M S.bx S.nx S.alx) hc (fun _ _ h => cellAt_setMem h)
       (fun _ _ h => cellAt_setMem h) (fun _ _ h => cellAt_storeMem h)
 
 theorem RAC.OK.c₁₂ (M : Mem) : S.S₁.mS (S.S₂.mS M) = S.S₂.mS (S.S₁.mS M) := setMem_comm hS.b₁₂.symm
@@ -1359,26 +1442,58 @@ theorem RAC.OK.c₁x (M : Mem) : S.S₁.mS (S.mA M) = S.mA (S.S₁.mS M) := by
 theorem RAC.OK.c₂x (M : Mem) : S.S₂.mS (S.mA M) = S.mA (S.S₂.mS M) := by
   rw [RAC.mA_eq, RAC.mA_eq]; exact setMem_comm hS.b₂x.symm
 
+omit hS in
+/-- A read's commit and the stores of status `out` are made in either order. -/
+theorem RAC.mC_stores (R₀ : PRd) (s₁ s₂ sa : PSt) (M : Mem) :
+    R₀.mC (cnd sa S.mA (cnd s₂ S.S₂.mS (cnd s₁ S.S₁.mS M))) =
+      cnd sa S.mA (cnd s₂ S.S₂.mS (cnd s₁ S.S₁.mS (R₀.mC M))) := by
+  rw [cnd_comm (f := R₀.mC) (g := S.mA) (fun M => by rw [RAC.mA_eq, RAC.mA_eq]; exact R₀.mC_setMem _ _ _ _),
+    cnd_comm (f := R₀.mC) (g := S.S₂.mS) (fun M => R₀.mC_setMem _ _ _ _),
+    cnd_comm (f := R₀.mC) (g := S.S₁.mS) (fun M => R₀.mC_setMem _ _ _ _)]
+
 /-- **A step's memory is the form's after it.** -/
 theorem RAC.OK.ap_adv {s₁ s₂ sa s₁' s₂' sa' : PSt} {M' : Mem}
     (h : S.Adv3 s₁ s₂ sa s₁' s₂' sa' (S.ap m s₁ s₂ sa) M') : M' = S.ap m s₁' s₂' sa' := by
+  have hc : ∀ s₂, S.S₁.mC (cmt s₂ S.S₂.mC m) = cmt s₂ S.S₂.mC (S.S₁.mC m) := by
+    intro s₂; unfold cmt; split
+    · rfl
+    · exact PRd.mC_comm (hS.m₁.src rfl) (hS.m₂.src rfl)
   rcases h with ⟨ha, rfl, rfl⟩ | ⟨rfl, ha, rfl⟩ | ⟨rfl, rfl, ha⟩
   · cases ha with
     | same => rfl
-    | defer => simp [RAC.ap, cnd]
-    | made hs =>
-      simp only [RAC.ap, cnd_out, cnd_not hs]
+    | defer =>
+      simp only [RAC.ap, RAC.apc, cmt_pre, cmt_not (show PSt.inn ≠ .pre by decide)]
+      rw [RAC.mC_stores, hc]
+      simp only [cnd_not (show PSt.pre ≠ .out by decide), cnd_not (show PSt.inn ≠ .out by decide)]
+    | made =>
+      simp only [RAC.ap, RAC.apc, cmt_pre, cmt_not (show PSt.out ≠ .pre by decide)]
+      rw [RAC.mC_stores, hc]
+      simp only [cnd_out, cnd_not (show PSt.pre ≠ .out by decide)]
+      rw [cnd_comm (f := S.S₁.mS) (g := S.mA) hS.c₁x, cnd_comm (f := S.S₁.mS) (g := S.S₂.mS) hS.c₁₂]
+    | fire =>
+      simp only [RAC.ap, RAC.apc, cmt_not (show PSt.inn ≠ .pre by decide),
+        cmt_not (show PSt.out ≠ .pre by decide), cnd_out, cnd_not (show PSt.inn ≠ .out by decide)]
       rw [cnd_comm (f := S.S₁.mS) (g := S.mA) hS.c₁x, cnd_comm (f := S.S₁.mS) (g := S.S₂.mS) hS.c₁₂]
   · cases ha with
     | same => rfl
-    | defer => simp [RAC.ap, cnd]
-    | made hs =>
-      simp only [RAC.ap, cnd_out, cnd_not hs]
+    | defer =>
+      simp only [RAC.ap, RAC.apc, cmt_pre, cmt_not (show PSt.inn ≠ .pre by decide)]
+      rw [RAC.mC_stores]
+      simp only [cnd_not (show PSt.pre ≠ .out by decide), cnd_not (show PSt.inn ≠ .out by decide)]
+    | made =>
+      simp only [RAC.ap, RAC.apc, cmt_pre, cmt_not (show PSt.out ≠ .pre by decide)]
+      rw [RAC.mC_stores]
+      simp only [cnd_out, cnd_not (show PSt.pre ≠ .out by decide)]
+      rw [cnd_comm (f := S.S₂.mS) (g := S.mA) hS.c₂x]
+    | fire =>
+      simp only [RAC.ap, RAC.apc, cmt_not (show PSt.inn ≠ .pre by decide),
+        cmt_not (show PSt.out ≠ .pre by decide), cnd_out, cnd_not (show PSt.inn ≠ .out by decide)]
       rw [cnd_comm (f := S.S₂.mS) (g := S.mA) hS.c₂x]
   · cases ha with
     | same => rfl
     | defer => simp [RAC.ap, cnd]
-    | made hs => simp only [RAC.ap, cnd_out, cnd_not hs]
+    | made => simp [RAC.ap, cnd]
+    | fire => simp [RAC.ap, cnd]
 
 /-- The forms with their memories. -/
 abbrev RAC.F (L : Linked) (a : Act) (m : Mem) (S : RAC) (r : RExpr) (M : Mem) : Prop :=
@@ -1404,7 +1519,9 @@ theorem RAC.OK.forms : Forms L a (RAC.F L a m S) (cmW S) where
 omit hS in
 theorem RAC.OK.kept {K : BlockId → Prop} (hK₁ : ¬ K S.S₁.bx) (hK₂ : ¬ K S.S₂.bx) (hKx : ¬ K S.bx)
     {s₁ s₂ sa : PSt} : Kept K m (S.ap m s₁ s₂ sa) :=
-  RAC.ap_ind (P := Kept K m) (Kept.refl m) (fun _ _ h => h.trans (Kept.setMem hK₁ _ _))
+  RAC.ap_ind (P := Kept K m) (kept_of_blocks RAC.apc_blocks (by
+      unfold RAC.apc cmt; split <;> split <;> simp only [PRd.mC, next_commitAdd]))
+    (fun _ _ h => h.trans (Kept.setMem hK₁ _ _))
     (fun _ _ h => h.trans (Kept.setMem hK₂ _ _)) (fun _ _ h => h.trans (Kept.storeMem hKx _ _))
 
 end
@@ -1482,28 +1599,100 @@ theorem FrB.prdVar (hF : FrB heap L m₀ A Sc M) {x : String} {s : Slot} (hl : l
 /-- A pointer slot's facts before `*p++`: the slot's cell, a `SlotAt` cell, holds the pointer `q`. -/
 theorem FrB.prdMf (hF : FrB heap L m₀ A Sc M) {x : String} {s : Slot} (hl : look Sc x = some s) (hlay : s.lay = .ptr)
     {R₀ : PRd} (hb : R₀.bx = s.b) (hal : R₀.al = 8) (hv : s.v = .ptr R₀.q)
-    (hc : cellValAt M R₀.bo R₀.off R₀.n R₀.sg R₀.alR = some R₀.c) (hadd : addPtr M R₀.q (incBy R₀.inc R₀.sz) = some R₀.q') :
+    (hc : cellValAt M R₀.bo R₀.off R₀.n R₀.sg R₀.alR = some R₀.c) (hp : R₀.Src M) :
     R₀.Mf M .pre := by
   obtain ⟨hs, rfl⟩ := lookL_mem hl
   have hva := (hF.base.slots s (by simpa [flat] using hs)).val
   rw [hlay, hv] at hva
-  exact ⟨hc, fun _ => by rw [hb, hal]; exact hva.2, fun _ => by rw [hb, hal]; exact hva.1, fun _ => hadd⟩
+  exact ⟨hc, fun _ => by rw [hb, hal]; exact hva.2, fun _ => by rw [hb, hal]; exact hva.1, fun _ => hp,
+    fun h => absurd rfl h⟩
 
-/-- **A pointer addition makes a block pointer** (`addPtr` succeeds on
-`.blk` only), so its bytes hold no ambiguity. -/
-theorem addPtr_blk {m : Mem} {q q' : Ptr} {k : Int} (h : addPtr m q k = some q') :
-    ∃ b o s, q' = .blk b o s := by
-  obtain ⟨_, _, _, _, -, -, -, -, -, -, -, rfl⟩ := addPtr_some h
-  exact ⟨_, _, _, rfl⟩
+/-- **The frame after an arithmetic's commit**, made at both ends. -/
+theorem FrB.commitAdd (hF : FrB heap L m₀ A Sc M) (q : Ptr) (k : Int) :
+    FrB heap L (m₀.commitAdd q k) A Sc (M.commitAdd q k) := by
+  unfold Mem.commitAdd; split
+  · exact hF
+  · exact hF.commit _ _
+
+/-- A choice made stays made through an arithmetic's commit. -/
+theorem ambChoice_commitAdd_some {M : Mem} {q : Ptr} {k : Int} {i : Nat} {v : Bool} (h : M.ambChoice i = some v) :
+    (M.commitAdd q k).ambChoice i = some v := by
+  unfold Mem.commitAdd; split
+  · exact h
+  · cases q with
+    | amb b₁ b₂ j s =>
+      simp only [Mem.commit, Mem.choiceOf]
+      by_cases hj : M.ambChoice (M.ambRep j) = none
+      · have hi : i ≠ M.ambRep j := fun he => by rw [he, hj] at h; cases h
+        simp [hj, hi, h]
+      · simp only [hj, ↓reduceIte]; exact h
+    | _ => exact h
+
+theorem choiceOf_commitAdd_of_ne_none {M : Mem} {q : Ptr} {k : Int} {i : Nat} (h : M.choiceOf i ≠ none) :
+    (M.commitAdd q k).choiceOf i = M.choiceOf i := by
+  unfold Mem.commitAdd; split
+  · rfl
+  · exact choiceOf_commit_of_ne_none h
+
+/-- Two arithmetic's commits change only choices. -/
+theorem commitAdd₂_eta (M : Mem) (p q : Ptr) (k l : Int) :
+    (M.commitAdd p k).commitAdd q l = { M with ambChoice := ((M.commitAdd p k).commitAdd q l).ambChoice } := by
+  have e₁ := commitAdd_eta M p k
+  have e₂ := commitAdd_eta (M.commitAdd p k) q l
+  rw [e₂]
+  congr 1 <;> rw [e₁]
+
+/-- A read of a block pointer commits nothing. -/
+theorem PRd.mC_blk {R₀ : PRd} {b o : Nat} {sb : PtrSub} (h : R₀.q = .blk b o sb) (M : Mem) : R₀.mC M = M := by
+  show M.commitAdd R₀.q R₀.k = M
+  rw [h]; unfold Mem.commitAdd; split <;> rfl
+
+/-- Reads of block pointers commit nothing. -/
+theorem RAC.mC_blk {S : RAC} {b₁ o₁ b₂ o₂ : Nat} {t₁ t₂ : PtrSub} (h₁ : S.S₁.q = .blk b₁ o₁ t₁)
+    (h₂ : S.S₂.q = .blk b₂ o₂ t₂) (M : Mem) : S.mC M = M := by
+  show S.S₂.mC (S.S₁.mC M) = M
+  rw [PRd.mC_blk h₁, PRd.mC_blk h₂]
+
+/-- Reads of increments commit to the second block. -/
+theorem RAC.mC_up {S : RAC} (h₁ : 0 < S.S₁.k) (h₂ : 0 < S.S₂.k) (M : Mem) :
+    S.mC M = (M.commit S.S₁.q true).commit S.S₂.q true := by
+  simp [RAC.mC, PRd.mC, Mem.commitAdd, show S.S₁.k ≠ 0 by omega, show S.S₂.k ≠ 0 by omega, h₁, h₂]
+
+/-- **Both reads' commits keep a real memory of the run** (`HInv`): each
+commits its class to the second block or nothing (`PRd.Src.mC_cases`).
+The premise (`h₁`, `h₂`): for every ambiguous operand, committed already
+or not, its exact source pointer is some cell's of `E`. -/
+theorem RAC.hInv {S : RAC} {m₀ M : Mem} {E : List HCell} (hI : HInv m₀ E M)
+    (h₁ : ∀ b₁ b₂ j s, S.S₁.q = .amb b₁ b₂ j s → ∃ c ∈ E, c.q = S.S₁.q)
+    (h₂ : ∀ b₁ b₂ j s, S.S₂.q = .amb b₁ b₂ j s → ∃ c ∈ E, c.q = S.S₂.q) (hp₁ : S.S₁.Src M) (hp₂ : S.S₂.Src M) :
+    HInv m₀ E (S.mC M) := by
+  have hc : ∀ {M' : Mem} {p : Ptr}, HInv m₀ E M' → (∀ b₁ b₂ j s, p = .amb b₁ b₂ j s → ∃ c ∈ E, c.q = p) →
+      HInv m₀ E (M'.commit p true) := by
+    intro M' p hI' hp
+    cases hq : p with
+    | amb b₁ b₂ j s =>
+      obtain ⟨c, hcE, hcq⟩ := hp _ _ _ _ hq
+      rw [← hq, ← hcq]; exact hI'.commit hcE
+    | _ => exact hI'
+  have hI₁ : HInv m₀ E (S.S₁.mC M) := by
+    rcases hp₁.mC_cases with e | ⟨-, e⟩ <;> rw [e]
+    · exact hI
+    · exact hc hI h₁
+  have hp₂' : S.S₂.Src (S.S₁.mC M) := hp₂.commitAdd_true (by rcases hp₁.mC_cases with e | ⟨-, e⟩ <;> simp [e])
+  show HInv m₀ E (S.S₂.mC (S.S₁.mC M))
+  rcases hp₂'.mC_cases with e | ⟨-, e⟩ <;> rw [e]
+  · exact hI₁
+  · exact hc hI₁ h₂
 
 /-- **`if ((x = (*p₁++ op *p₂++)) cmp R) tS else eS`**, `p₁`, `p₂` pointer
 slots, `x` an integer slot (naugraph.c:269/280's `if ((x = ((*set1++) &
 (*set2++))) != 0)`): the branch the comparison picks, the frame holding
 after the three stores. The two objects read are in blocks other than the
 three slots' (`ho₁₂`, `ho₂₁`, `ho₁x`, `ho₂x`). The reads' facts are the
-caller's (`PRd.OK`, the cells read `hc₁`, `hc₂`, the increments `hadd₁`,
-`hadd₂`); `R`'s, `RAC.OK`'s, its values agreeing in each memory some of
-the three stores make (`hag`).
+caller's (`PRd.OK`, the cells read `hc₁`, `hc₂`, the pointers' facts
+`hp₁`, `hp₂`: each a literal, or an ambiguity, `PRd.Src`); `R`'s,
+`RAC.OK`'s, its values agreeing in each memory some of the reads' commits
+and the three stores make (`hag`).
 
 The tree has no conversion above the reads, the arithmetic or the
 assignment, so the value compared is the arithmetic's `v`; `hwx` makes it
@@ -1512,7 +1701,7 @@ promotion of the reads, an assignment conversion or a conversion of the
 comparison's left operand are not covered.
 
 The rule holds under either frame mode (`FrB heap`). Of the blocks read it
-asks the cells read (`hc₁`, `hc₂`) and the increments (`hadd₁`, `hadd₂`) in
+asks the cells read (`hc₁`, `hc₂`) and the pointers' facts (`hp₁`, `hp₂`) in
 the current memory, and their disjointness from the three slots written
 (`ho₁₂`, `ho₂₁`, `ho₁x`, `ho₂x`); no ownership and no bound against the
 entry memory's `next`. Two ways to meet those premises for `refine`'s
@@ -1528,11 +1717,19 @@ entry memory's `next`. Two ways to meet those premises for `refine`'s
   (`heap = true`, `KeepsH`) admits. Its earlier stores are kept by
   `FrB.setMem_heap` with `StoreOK.ints` (the baseline's write is a no-op
   there, the block being absent from it).
-The continuation also gets `KeptOut [s₁.b, s₂.b, sx.b] M M'`: every block
-below `M.next` but the three slots', `workset` and the graph among them, is
-as it was, and so is every field of the memory but its blocks, `next` and
-`clock` (the ambiguity state, the external-call record), so facts about the
-words at the pointers' new offsets carry over to the loop's next test. -/
+Each increment's arithmetic commits its pointer's class, if an
+ambiguity's with no choice, to the second block (`PRd.mC`, `Red.ptrIncDec`'s
+`Mem.commitAdd`): the frame after is over the memory and the entry memory
+with both commits (`RAC.mC`, `FrB.commitAdd`). The continuation gets:
+- `KeptOut [s₁.b, s₂.b, sx.b] (S.mC M) M'`: every block below `M.next` but
+  the three slots', `workset` and the graph among them, is as it was, and
+  so is every field of the committed memory but its blocks, `next` and
+  `clock` (the ambiguity state, the external-call record), so facts about
+  the words at the pointers' new offsets carry over to the loop's next test;
+- the commits as one change of choices `f` at both ends, keeping every
+  choice made (for `HInv`, `RAC.hInv`);
+- each pointer's class with no choice in `M` committed to the second block
+  in `M'`. -/
 theorem reach_vcg_iteRdAsgCmp (hIK : IKeep I K) (hF : FrB heap L m₀ A Sc M) {S : RAC}
     {x₁ x₂ x : String} {s₁ s₂ sx : Slot} (hl₁ : look Sc x₁ = some s₁) (hl₂ : look Sc x₂ = some s₂)
     (hlx : look Sc x = some sx) (h₁₂ : x₁ ≠ x₂) (h₁x : x₁ ≠ x) (h₂x : x₂ ≠ x)
@@ -1544,8 +1741,7 @@ theorem reach_vcg_iteRdAsgCmp (hIK : IKeep I K) (hF : FrB heap L m₀ A Sc M) {S
     (hal₁ : S.S₁.al = 8) (hal₂ : S.S₂.al = 8) (hv₁ : s₁.v = .ptr S.S₁.q) (hv₂ : s₂.v = .ptr S.S₂.q)
     (hc₁ : cellValAt M S.S₁.bo S.S₁.off S.S₁.n S.S₁.sg S.S₁.alR = some S.S₁.c)
     (hc₂ : cellValAt M S.S₂.bo S.S₂.off S.S₂.n S.S₂.sg S.S₂.alR = some S.S₂.c)
-    (hadd₁ : addPtr M S.S₁.q (incBy S.S₁.inc S.S₁.sz) = some S.S₁.q')
-    (hadd₂ : addPtr M S.S₂.q (incBy S.S₂.inc S.S₂.sz) = some S.S₂.q')
+    (hp₁ : S.S₁.Src M) (hp₂ : S.S₂.Src M)
     (ho₁₂ : S.S₁.bo ≠ s₂.b) (ho₂₁ : S.S₂.bo ≠ s₁.b) (ho₁x : S.S₁.bo ≠ sx.b) (ho₂x : S.S₂.bo ≠ sx.b)
     (har : ∃ s w, arithIntOf S.kb = some (s, w) ∧ intArith S.ob s w S.S₁.c S.S₂.c = some S.v)
     (hwx : wrapInt sg n S.v = S.v)
@@ -1554,14 +1750,19 @@ theorem reach_vcg_iteRdAsgCmp (hIK : IKeep I K) (hF : FrB heap L m₀ A Sc M) {S
     (hav₁ : LoadsAvoid ⟨L, A⟩ M S.S₁.bx S.R) (hav₂ : LoadsAvoid ⟨L, A⟩ M S.S₂.bx S.R)
     (havx : LoadsAvoid ⟨L, A⟩ M S.bx S.R) (hK : ∀ b, K b → b < m₀.next) {tS eS : Stmt}
     (hI : I (.stmt (.ite S.E tS eS) k A stk M, log))
-    (h : ∀ M', FrB heap L m₀ A (upd (upd (upd Sc x₁ (.ptr S.S₁.q')) x₂ (.ptr S.S₂.q')) x (.int S.v)) M' →
-      KeptOut [s₁.b, s₂.b, sx.b] M M' → I (.stmt (if S.z ≠ 0 then tS else eS) k A stk M', log) →
+    (h : ∀ M', FrB heap L (S.mC m₀) A (upd (upd (upd Sc x₁ (.ptr S.S₁.q')) x₂ (.ptr S.S₂.q')) x (.int S.v)) M' →
+      KeptOut [s₁.b, s₂.b, sx.b] (S.mC M) M' →
+      (∃ f, S.mC M = { M with ambChoice := f } ∧ S.mC m₀ = { m₀ with ambChoice := f } ∧
+        ∀ i v, M.ambChoice i = some v → f i = some v) →
+      (∀ b₁ b₂ j s, (S.S₁.q = .amb b₁ b₂ j s ∨ S.S₂.q = .amb b₁ b₂ j s) → M.choiceOf j = none →
+        M'.choiceOf j = some true) →
+      I (.stmt (if S.z ≠ 0 then tS else eS) k A stk M', log) →
       Reach (openLTS L E) I W Q (.stmt (if S.z ≠ 0 then tS else eS) k A stk M', log)) :
     Reach (openLTS L E) I W Q (.stmt (.ite S.E tS eS) k A stk M, log) := by
   have hS : S.OK L A M := {
     r₁ := hr₁, r₂ := hr₂
-    m₁ := hF.prdMf hl₁ hlay₁ hb₁ hal₁ hv₁ hc₁ hadd₁
-    m₂ := hF.prdMf hl₂ hlay₂ hb₂ hal₂ hv₂ hc₂ hadd₂
+    m₁ := hF.prdMf hl₁ hlay₁ hb₁ hal₁ hv₁ hc₁ hp₁
+    m₂ := hF.prdMf hl₂ hlay₂ hb₂ hal₂ hv₂ hc₂ hp₂
     ar := har
     asg := by
       obtain ⟨hs, rfl⟩ := lookL_mem hlx
@@ -1581,20 +1782,58 @@ theorem reach_vcg_iteRdAsgCmp (hIK : IKeep I K) (hF : FrB heap L m₀ A Sc M) {S
     o₁x := by rw [hbx]; exact ho₁x
     o₂x := by rw [hbx]; exact ho₂x
     kc := hkc, rv := hR, agR := hag, av₁ := hav₁, av₂ := hav₂, avx := havx }
-  have f₁ := hF.storePtr hl₁ hlay₁ S.S₁.q' (by obtain ⟨_, _, _, e⟩ := addPtr_blk hadd₁; rw [e]; amb_none)
-  have f₂ := f₁.storePtr (look_upd_ne (Ne.symm h₁₂) hl₂) hlay₂ S.S₂.q'
-    (by obtain ⟨_, _, _, e⟩ := addPtr_blk hadd₂; rw [e]; amb_none)
+  have hF₀ : FrB heap L (S.mC m₀) A Sc (S.mC M) := (hF.commitAdd S.S₁.q S.S₁.k).commitAdd S.S₂.q S.S₂.k
+  have hq₁ : ∃ o, S.S₁.q' = .blk S.S₁.bo o .whole := by
+    obtain ⟨_, _, -, -, -, -, -, -, -, -, -, e, -⟩ := hp₁; exact ⟨_, e⟩
+  have hq₂ : ∃ o, S.S₂.q' = .blk S.S₂.bo o .whole := by
+    obtain ⟨_, _, -, -, -, -, -, -, -, -, -, e, -⟩ := hp₂; exact ⟨_, e⟩
+  have f₁ := hF₀.storePtr hl₁ hlay₁ S.S₁.q' (by obtain ⟨_, e⟩ := hq₁; rw [e]; amb_none)
+  have f₂ := f₁.storePtr (look_upd_ne (Ne.symm h₁₂) hl₂) hlay₂ S.S₂.q' (by obtain ⟨_, e⟩ := hq₂; rw [e]; amb_none)
   have f₃ := f₂.store (look_upd_ne (Ne.symm h₂x) (look_upd_ne (Ne.symm h₁x) hlx)) hlayx S.v
-  have e : S.ap M .out .out .out = VerifiedCC.Logic.storeMem (storePtrMem (storePtrMem M s₁.b 0 S.S₁.q') s₂.b 0 S.S₂.q')
-      sx.b n S.v := by
-    simp only [RAC.ap, cnd_out, RAC.mA, PRd.mS, hb₁, hb₂, hbx, hnx]
+  have e : S.ap M .out .out .out = VerifiedCC.Logic.storeMem (storePtrMem (storePtrMem (S.mC M) s₁.b 0 S.S₁.q')
+      s₂.b 0 S.S₂.q') sx.b n S.v := by
+    simp only [RAC.ap, RAC.apc, cnd_out, cmt_not (show PSt.out ≠ .pre by decide), RAC.mA, PRd.mS, hb₁, hb₂, hbx, hnx]
   rw [hwx] at f₃
-  have ko : KeptOut [s₁.b, s₂.b, sx.b] M (S.ap M .out .out .out) := by
+  have ko : KeptOut [s₁.b, s₂.b, sx.b] (S.mC M) (S.ap M .out .out .out) := by
     rw [e]
-    exact ((keptOut_setMem M s₁.b 0 _).trans (keptOut_setMem _ s₂.b 0 _) (by simp)).trans
+    exact ((keptOut_setMem _ s₁.b 0 _).trans (keptOut_setMem _ s₂.b 0 _) (by simp)).trans
       (keptOut_storeMem _ sx.b n S.v) (by simp)
+  have hf : ∃ f, S.mC M = { M with ambChoice := f } ∧ S.mC m₀ = { m₀ with ambChoice := f } ∧
+      ∀ i v, M.ambChoice i = some v → f i = some v := by
+    refine ⟨(S.mC M).ambChoice, commitAdd₂_eta _ _ _ _ _, ?_, fun i v hv =>
+      ambChoice_commitAdd_some (ambChoice_commitAdd_some hv)⟩
+    show (m₀.commitAdd S.S₁.q S.S₁.k).commitAdd S.S₂.q S.S₂.k = _
+    rw [commitAdd₂_eta m₀]
+    exact congrArg (fun f => { m₀ with ambChoice := f }) hF₀.choice.1.symm
+  have hch : ∀ b₁ b₂ j s, (S.S₁.q = .amb b₁ b₂ j s ∨ S.S₂.q = .amb b₁ b₂ j s) → M.choiceOf j = none →
+      (S.ap M .out .out .out).choiceOf j = some true := by
+    intro b₁ b₂ j s hq hj
+    rw [e]
+    simp only [VerifiedCC.Logic.storeMem_eq_setMem, setMem_choiceOf]
+    show (S.S₂.mC (S.S₁.mC M)).choiceOf j = some true
+    have hp₂' : S.S₂.Src (S.S₁.mC M) := hp₂.commitAdd_true (by rcases hp₁.mC_cases with e | ⟨-, e⟩ <;> simp [e])
+    have last : (S.S₁.mC M).choiceOf j = none → S.S₂.q = .amb b₁ b₂ j s →
+        (S.S₂.mC (S.S₁.mC M)).choiceOf j = some true := by
+      intro hj' hq₂
+      obtain ⟨-, -, hk, -⟩ := hp₂'.amb_none hq₂ hj'
+      have : S.S₂.mC (S.S₁.mC M) = (S.S₁.mC M).commit S.S₂.q true := by
+        simp [PRd.mC, Mem.commitAdd, show S.S₂.k ≠ 0 by omega, hk]
+      rw [this, hq₂]; exact choiceOf_commit_none hj'
+    have keep : (S.S₁.mC M).choiceOf j = some true → (S.S₂.mC (S.S₁.mC M)).choiceOf j = some true := fun h' => by
+      rw [choiceOf_commitAdd_of_ne_none (by rw [h']; simp)]; exact h'
+    rcases hq with hq₁' | hq₂'
+    · obtain ⟨-, -, hk, -⟩ := hp₁.amb_none hq₁' hj
+      apply keep
+      have : S.S₁.mC M = M.commit S.S₁.q true := by
+        simp [PRd.mC, Mem.commitAdd, show S.S₁.k ≠ 0 by omega, hk]
+      rw [this, hq₁']; exact choiceOf_commit_none hj
+    · rcases hp₁.mC_cases with e₁ | ⟨-, e₁⟩
+      · exact last (by rw [e₁]; exact hj) hq₂'
+      · rcases choiceOf_commit_true (m := M) S.S₁.q j with e₂ | e₂
+        · exact last (by rw [e₁, e₂]; exact hj) hq₂'
+        · exact keep (by rw [e₁, e₂])
   exact reach_iteRdAsgCmp hIK hS (hb₁ ▸ hF.notK hK hl₁) (hb₂ ▸ hF.notK hK hl₂) (hbx ▸ hF.notK hK hlx) hI
-    (h _ (e ▸ f₃) ko)
+    (h _ (e ▸ f₃) ko hf hch)
 
 end
 

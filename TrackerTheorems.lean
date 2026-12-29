@@ -483,6 +483,10 @@ import TrackerTheorems.VCG.Examples.AsgCmp
 import TrackerTheorems.VCG.PIncRd
 import TrackerTheorems.VCG.RdAsgCmp
 import TrackerTheorems.VCG.Examples.RdAsgCmp
+import TrackerTheorems.VCG.Examples.NautyConds
+import TrackerTheorems.VCG.Examples.AsgCmpSched
+import TrackerTheorems.VCG.Examples.RdAsgCmpSched
+import TrackerTheorems.VCG.Examples.NautyExact
 import TrackerTheorems.VCG.Examples.HeapAct
 import TrackerTheorems.VCG.HeapStep
 import TrackerTheorems.VCG.HeapIte

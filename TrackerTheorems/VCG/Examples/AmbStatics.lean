@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import TrackerTheorems.VCG.AmbStatics
+import TrackerTheorems.VCG.PIncRd
 
 /-!
 # Pointer cells to a heap block in the view: regressions
@@ -28,6 +29,14 @@ lower block committed to, has a cell satisfying `PtrToAt` to the lower
 block while the view of its id reads the upper one, the case the
 positive-size premise excludes. Finally, a lower-committed ambiguity
 does not satisfy `PtrTo` to a non-empty block's start.
+
+The read `*p++` (`PIncRd.lean`) on cell 0's ambiguity: its pointer facts
+(`PRd.Src`) hold in `M1`, the class uncommitted, and in `M1up`, committed
+to the upper block, designating block 2's start, the pointer moved by an
+8-byte displacement into it. With block 2 dead and no choice, a decrement has none:
+memory reads the ambiguity as one past block 1's end, inside its bounds
+after the step back, but the decrement's arithmetic commits the class to
+the lower block (`(0 < k ∨ mC M = M)`, the conjunct that excludes it).
 -/
 
 namespace VerifiedCC.Logic.VCG.Examples.AmbStaticsEx
@@ -242,5 +251,46 @@ example : PtrToAt M3 0 0 1 0 :=
 example : ptrCellAt (viewMem [0] M3) 0 0 8 = some (.blk 2 0 .whole) := by
   rw [ptrCellAt_viewMem, m3cell0]
   simp [litPtr, inKc, M3, M1]
+
+/-! ### The read `*p++` on cell 0's ambiguity -/
+
+/-- A read `*p++` (`inc`) or `*p--` of the ambiguity `.amb 1 2 0`,
+postfix, by 8 bytes, its other fields (the load's width among them)
+`X`'s. -/
+abbrev rd1 (X : VCG.PRd) (inc : Bool) (q' : Ptr) (bo off : Nat) : VCG.PRd :=
+  { X with pre := false, inc := inc, sz := 8, q := .amb 1 2 0 .whole, q' := q', bo := bo, off := off }
+
+/-- The class uncommitted: block 2's start designated, `p` 8 bytes on. -/
+example (X : VCG.PRd) : (rd1 X true (.blk 2 8 .whole) 2 0).Src M1 :=
+  ⟨0, heapBlk, .inr ⟨rfl, 1, 0, show (1 : Nat) ≠ 2 by decide, rfl, rfl⟩, rfl, rfl, rfl, Nat.zero_le _,
+    show (0 : Int) ≤ ((0 : Nat) : Int) + 8 by decide,
+    show ((0 : Nat) : Int) + 8 ≤ (heapBlk.size : Int) by decide, .inl (show (8 : Int) ≠ 0 by decide),
+    .inl (show (0 : Int) < 8 by decide), rfl, rfl⟩
+
+/-- The class committed to the upper block: the same. -/
+example (X : VCG.PRd) : (rd1 X true (.blk 2 8 .whole) 2 0).Src M1up :=
+  ⟨0, heapBlk, .inl (by simp [Mem.norm, Mem.choiceOf, M1up, M1]), rfl, rfl, rfl, Nat.zero_le _,
+    show (0 : Int) ≤ ((0 : Nat) : Int) + 8 by decide,
+    show ((0 : Nat) : Int) + 8 ≤ (heapBlk.size : Int) by decide, .inl (show (8 : Int) ≠ 0 by decide),
+    .inl (show (0 : Int) < 8 by decide), rfl, rfl⟩
+
+/-- `M1` with block 2 dead and no choice recorded. -/
+def M1dead2 : Mem :=
+  { M1 with blocks := fun b => if b = 2 then some { heapBlk with alive := false } else M1.blocks b }
+
+/-- Memory reads the ambiguity as one past block 1's end ... -/
+example : PtrTo M1dead2 (.amb 1 2 0 .whole) 1 16 :=
+  .inl (by simp [Mem.norm, Mem.choiceOf, Mem.aliveB, Mem.blockSize, M1dead2, M1, heapBlk, lowBlk])
+
+/-- ... but a decrement commits the class to the lower block ... -/
+example (X : VCG.PRd) {q' : Ptr} {bo off : Nat} : ((rd1 X false q' bo off).mC M1dead2).choiceOf 0 = some false := by
+  show (M1dead2.commitAdd (.amb 1 2 0 .whole) (VerifiedCC.Logic.incBy false 8)).choiceOf 0 = some false
+  rw [show M1dead2.commitAdd (.amb 1 2 0 .whole) (VerifiedCC.Logic.incBy false 8) =
+    M1dead2.commit (.amb 1 2 0 .whole) false by simp [Mem.commitAdd, VerifiedCC.Logic.incBy]]
+  exact VCG.choiceOf_commit_none rfl
+
+/-- ... so it has no pointer facts, wherever it would read. -/
+example (X : VCG.PRd) {q' : Ptr} {bo off : Nat} : ¬ (rd1 X false q' bo off).Src M1dead2 :=
+  fun h => absurd (h.amb_none rfl rfl).2.2.1 (show ¬ (0 : Int) < -8 by decide)
 
 end VerifiedCC.Logic.VCG.Examples.AmbStaticsEx
