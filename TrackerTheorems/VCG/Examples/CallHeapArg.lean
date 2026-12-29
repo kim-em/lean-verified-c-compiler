@@ -14,12 +14,26 @@ of the entry memory, carried to the call's memory by `IntsAt.ofFr`). The
 call twins take `argVals` at the call's memory, which `pureVal` computes
 through the heap (`pv_ptrIdxI`), so the twin applies unchanged.
 
-The pointer is a literal `.blk` pointer. An ambiguous pointer (`.amb`)
-reads nothing through `pureVal`; an argument through one needs the
+The pointer is a literal `.blk` pointer. Through an ambiguous pointer
+(`.amb`) the three argument forms differ. An indexed read `f(h[i])`
+evaluates by `addPtr`, which takes an ambiguity committed to its upper
+block (as `.blk` of it, `litC`) and refuses one with no choice recorded;
+a direct dereference `f(*h)` needs `ptrVal h` itself to be a `.blk`
+pointer, so it reads nothing through `.amb`; a pointer copy `f(h)`
+passes the raw pointer, which the callee's contract can take as
+`PtrTo`, while `f(h + 1)` evaluates a new pointer by `addPtr`. An
+argument that must resolve an ambiguity with no choice needs the
 choice-committing evaluation that conditions get from `reach_heap_test`,
-which the call rules do not have. This is not a gap for nauty: its bodies
-run in the literal view lifted by `reach_ofView`, where `malloc`'d arrays
-are `.blk` pointers.
+which the call rules do not have. In the statements around the call,
+the view-lift rules (`reach_heap_pure`, `reach_vcg_assignHHeapInt`)
+reason in the view (`hview`), which writes the literal block pointer
+into each selected cell of `E` (other pointers stay as they are), while
+the operands execute in the real memory.
+
+The example is schematic: its elements are four-byte signed integers.
+At canonio.c:87 `h[i]` is an eight-byte unsigned `setword`, and line 84
+reads `lab[i]` cast to `unsigned` before the shift; both change the
+stride and the shift's signedness (C17 6.5.7p5).
 -/
 
 namespace VerifiedCC.Logic.VCG.Examples
