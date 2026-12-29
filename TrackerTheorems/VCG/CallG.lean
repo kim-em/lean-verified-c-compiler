@@ -149,6 +149,17 @@ theorem FnG.alike {f : Ast.Expr} {k : RExpr} (hm : ReadsAlike X m' m) (h : FnG X
   | val hf => exact .val hf
   | ptr hp hk => exact .ptr (by rw [ptrVal_alike hm]; exact hp) (hk.alike hm)
 
+/-- **The designator in another memory** where its subexpressions have the same values. -/
+theorem FnG.agree {f : Ast.Expr} {k : RExpr} (h : FnG X m bg f k) (hag : ∀ e₀, Sub e₀ f → ValsAgree X m' m e₀) :
+    FnG X m' bg f k := by
+  cases h with
+  | dsrc hv hl hs =>
+    exact .dsrc hv (by rw [(hag _ (.kid .refl .conv)).2.2]; exact hl) (hs.agree fun e₀ he => hag e₀ (.kid he .conv))
+  | dop hv hl hk =>
+    exact .dop hv (by rw [(hag _ (.kid .refl .conv)).2.2]; exact hl) (hk.agree fun e₀ he => hag e₀ (.kid he .conv))
+  | val hf => exact .val hf
+  | ptr hp hk => exact .ptr (by rw [(hag _ .refl).2.1]; exact hp) (hk.agree hag)
+
 theorem FnG.not_pend {f : Ast.Expr} {k : RExpr} {st : PendStore} {e : RExpr} (h : FnG X m bg f k) : k ≠ .pend st e := by
   cases h with
   | ptr _ hk => rintro rfl; exact hk.not_pend
@@ -354,6 +365,15 @@ theorem CallG.alike {k : RExpr} (hm : ReadsAlike X m' m) (h : CallG X m f es fty
   cases h with
   | src => exact .src
   | op hf ha => exact .op (hf.alike hm) (ha.alike hm)
+
+/-- **The call in another memory** where the subexpressions of the designator and of the
+arguments have the same values. -/
+theorem CallG.agree {k : RExpr} (h : CallG X m f es fty gen ty cat l bg k)
+    (hf : ∀ e₀, Sub e₀ f → ValsAgree X m' m e₀) (ha : ∀ e ∈ es.toList, ∀ e₀, Sub e₀ e → ValsAgree X m' m e₀) :
+    CallG X m' f es fty gen ty cat l bg k := by
+  cases h with
+  | src => exact .src
+  | op hfg has => exact .op (hfg.agree hf) (has.agree ha)
 
 theorem CallG.not_plugRet_hole {k y k' : RExpr} {fp : Footprint} (h : CallG X m f es fty gen ty cat l bg k)
     (hp : PlugRet k (.hole fp) y k') : False := by

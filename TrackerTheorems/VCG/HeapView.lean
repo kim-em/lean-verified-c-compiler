@@ -64,14 +64,19 @@ def LeafRel (E : List HCell) (p pv : Ptr) : Prop := p = pv ∨ ∃ c ∈ E, p = 
 theorem LeafRel.refl (E : List HCell) (p : Ptr) : LeafRel E p p := .inl rfl
 
 /-- The conversions of the engine's fragment: lvalue conversion, array
-decay and the integer conversions of an integer operand. -/
+decay, the integer conversions of an integer operand, and the
+`nullToPointer` tag, of any operand: the frontend's conversion of a null
+pointer constant to a pointer type (C17 6.3.2.3p3), its only steps
+`Conv.nullInt` and `Conv.nullPtr`. nauty's `NULL` is `((void *)0)`,
+`nullToPointer` of `nullToPointer` of `0`, in the frozen tree. -/
 def HConv (k : ConvKind) (e : Ast.Expr) : Prop :=
-  k = .lvalue ∨ k = .arrayDecay ∨ (intConvKind k = true ∧ ∃ ik, e.ty.ty = .int ik)
+  k = .lvalue ∨ k = .arrayDecay ∨ (intConvKind k = true ∧ ∃ ik, e.ty.ty = .int ik) ∨ k = .nullToPointer
 
 /-- **The expressions of the engine's fragment**: integer constants,
 variables, lvalue conversions, array decay, integer conversions,
 arithmetic, comparisons, unary operators, `!`, pointer arithmetic, `*`,
-members and `&`. (No pointer difference, pointer conversion or string
+members and `&`, and `nullToPointer` conversions (`HConv`). (No pointer
+difference, pointer cast or other pointer conversion, or string
 literal.) -/
 inductive HFrag : Ast.Expr → Prop
   | intConst {v ty cat loc} : HFrag (.mk (.intConst v) ty cat loc)

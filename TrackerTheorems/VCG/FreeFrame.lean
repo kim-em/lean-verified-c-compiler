@@ -312,17 +312,6 @@ section
 variable {L : Linked} {A : Act} {M : Mem} {sym : String} {b : BlockId} {t t' : QualType} {l l' : SrcPos} {f₁ f₂ : Bool}
   {rp : List ConvKind} {c : ValueCat}
 
-/-- A static not declared `volatile` designates no volatile object. -/
-theorem volFree_global {X : Ctx} {s : String} {t : QualType} {l : SrcPos} (h : declVol X (.global s none) = false) :
-    volFree X (.mk (.var (.global s none)) t .lvalue l) = true := by
-  simp only [declVol] at h
-  cases e : X.L.units[X.act.unit]? with
-  | none => simp [e] at h
-  | some P =>
-    simp only [e] at h
-    simp only [volFree, namedObj, e]
-    cases e' : P.globals.toList.find? (·.symbol == s) <;> simp_all
-
 /-- **The value of an integer static**: its cell's. -/
 theorem pv_static (hres : L.resolve A.unit sym = some b) (ht : intTy t = true)
     (hd : declVol ⟨L, A⟩ (.global sym none) = false) {n : Nat} {sg : Bool} {al : Nat}

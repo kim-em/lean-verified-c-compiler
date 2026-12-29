@@ -88,6 +88,44 @@ theorem HFrag.src_red {X : Ctx} {E : List HCell} {e : Ast.Expr} (hf : HFrag e) {
 /-- The real memory's step: none, or a commit of a cell's pointer. -/
 def MStep (E : List HCell) (m m' : Mem) : Prop := m' = m ∨ ∃ c ∈ E, m' = m.commit c.q true
 
+/-- **The closure of the memory steps a run may take from `m`** (`MStep`): `m` with some of
+the cells' pointers committed. It bounds the expression's actual memory changes; an expression
+that never inspects a listed cell need not have a step that commits it. -/
+inductive MStar (E : List HCell) (m : Mem) : Mem → Prop
+  | refl : MStar E m m
+  | tail {m₁ m₂ : Mem} : MStar E m m₁ → MStep E m₁ m₂ → MStar E m m₂
+
+theorem MStep.hInv {m₀ m m' : Mem} {E : List HCell} (hI : HInv m₀ E m) (h : MStep E m m') : HInv m₀ E m' := by
+  rcases h with rfl | ⟨cl, hcl, rfl⟩
+  · exact hI
+  · exact hI.commit hcl
+
+namespace MStar
+variable {E : List HCell} {m₀ m : Mem}
+
+theorem hInv (h : MStar E m₀ m) : HInv m₀ E m := by
+  induction h with
+  | refl => exact .refl _ _
+  | tail _ hs ih => exact hs.hInv ih
+
+theorem step {m' : Mem} (h : MStar E m₀ m) (hs : MStep E m m') : MStar E m₀ m' := .tail h hs
+
+theorem trans {m' : Mem} (h : MStar E m₀ m) (h' : MStar E m m') : MStar E m₀ m' := by
+  induction h' with
+  | refl => exact h
+  | tail _ hs ih => exact ih.tail hs
+
+/-- With no cells, the run's memory steps change nothing. -/
+theorem nil (h : MStar [] m₀ m) : m = m₀ := by
+  induction h with
+  | refl => rfl
+  | tail _ hs ih =>
+    rcases hs with rfl | ⟨c, hc, -⟩
+    · exact ih
+    · simp at hc
+
+end MStar
+
 section
 variable {m₀ m : Mem} {E : List HCell}
 
@@ -411,6 +449,36 @@ theorem hred_conv {k : ConvKind} {e₁ : Ast.Expr} {cst fe : Bool} {rp} {ty : Qu
     | exact (hs'.not_pend ‹_›).elim
     | (cases h₁; exact (hke.not_loc (by simp [hx])).elim)
 
+/-- **The simulation of a `nullToPointer` conversion of a related
+operand** (`Conv.nullInt`, `Conv.nullPtr`): the integer `0` becomes the null
+pointer on both sides, and a pointer is passed on, related as it was. -/
+theorem hred_null {e₁ : Ast.Expr} {cst fe : Bool} {rp} {ty : QualType}
+    {ke : RExpr} {ks : List RExpr} (hke : PE ⟨L, a⟩ (hview m₀ E) e₁ ke) (hs : RRels E ks [ke])
+    {x' : RExpr} {m' : Mem} (hr : Red ⟨L, a⟩ (.op (.conv .nullToPointer e₁ cst fe rp) ty ks) m x' m') :
+    ∃ xv', Red ⟨L, a⟩ (.op (.conv .nullToPointer e₁ cst fe rp) ty [ke]) (hview m₀ E) xv' (hview m₀ E) ∧
+      RRel E x' xv' ∧ MStep E m m' := by
+  have hs' := hs
+  cases hs with | cons h₁ hs =>
+  cases hs
+  cases hr
+  case conv =>
+    rename_i hc
+    cases h₁ with
+    | ptr hl =>
+      cases hc <;> first
+        | exact ⟨_, .conv .nullPtr, .ptr hl, .inl rfl⟩
+        | (simp_all; done)
+    | val hnp =>
+      cases hc <;> first
+        | exact ⟨_, .conv .nullInt, .ptr (.refl E _), .inl rfl⟩
+        | exact absurd rfl (hnp _)
+        | (simp_all; done)
+  all_goals first
+    | (simp_all [storeLhs, liftThrough, Ast.Expr.ty]; done)
+    | exact (hs'.not_pend ‹_›).elim
+    | (cases h₁; exact (hke.not_loc (by simp)).elim)
+    | skip
+
 theorem hred_ptrAdd (hE : HCells m₀ E) (hI : HInv m₀ E m) {a₁ i₁ : Ast.Expr} {sz : Nat} {sub : Bool}
     {ty : QualType} {cat : ValueCat} {loc : SrcPos} {ka ki : RExpr} {ks : List RExpr}
     (hv : (ptrVal ⟨L, a⟩ (hview m₀ E) (.mk (.ptrAdd a₁ i₁ sz sub) ty cat loc)).isSome)
@@ -675,7 +743,7 @@ theorem hred (hE : HCells m₀ E) (hI : HInv m₀ E m) {e₀ : Ast.Expr} {x xv :
     cases hrel with | op _ hs => cases hs with | cons h hs => cases hs; exact hred_mpload hE hI hv hk h hr
   | addrOf hv hk => cases hrel with | op _ hs => exact hred_addrOf hv hk hs hr
   | pconv => cases hrel with | op hn _ => obtain ⟨_, _, _, hf⟩ := hn; cases hf with | conv hc _ => simp [HConv, intConvKind] at hc
-  | pnull => cases hrel with | op hn _ => obtain ⟨_, _, _, hf⟩ := hn; cases hf with | conv hc _ => simp [HConv, intConvKind] at hc
+  | pnull _ hk => cases hrel with | op _ hs => exact hred_null hk hs hr
   | pcast hv _ =>
     cases hrel with | op hn _ =>
     obtain ⟨_, _, _, hf⟩ := hn
@@ -684,10 +752,11 @@ theorem hred (hE : HCells m₀ E) (hI : HInv m₀ E m) {e₀ : Ast.Expr} {x xv :
       obtain ⟨p, hp⟩ := isSome_iff'.mp hv
       obtain ⟨-, hcs⟩ := ptrVal_cast_inv hp
       obtain ⟨q₀, hq₀, -⟩ := castSameB_iff hcs
-      rcases hc with hc | hc | ⟨-, ik, hik⟩
+      rcases hc with hc | hc | ⟨-, ik, hik⟩ | hc
       · cases hc
       · cases hc
       · rw [hik] at hq₀; cases hq₀
+      · cases hc
 
 end
 

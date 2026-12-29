@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import TrackerTheorems.VCG.FreeFrame
+import TrackerTheorems.VCG.AllocNullOr
 import TrackerTheorems.VCG.Examples.DynallocProgram
 
 /-!
@@ -290,25 +291,6 @@ theorem setMem_choiceOf (m : Mem) (b : BlockId) (off : Nat) (bs : List AByte) (i
 theorem setMem_ambNext (m : Mem) (b : BlockId) (off : Nat) (bs : List AByte) :
     (VerifiedCC.Logic.setMem m b off bs).ambNext = m.ambNext := by
   rw [setMem_eq]
-
-theorem setMem_blk {m : Mem} {b x : BlockId} {off : Nat} {bs : List AByte} {blk' : Block}
-    (h : (VerifiedCC.Logic.setMem m b off bs).blocks x = some blk') :
-    ∃ blk, m.blocks x = some blk ∧ blk'.alive = blk.alive ∧ blk'.size = blk.size ∧ blk'.isObject = blk.isObject ∧
-      blk'.exposed = blk.exposed ∧ blk'.shared = blk.shared := by
-  by_cases e : x = b
-  · subst e
-    cases hb : m.blocks x with
-    | none => simp [VerifiedCC.Logic.setMem, hb] at h
-    | some blk =>
-      rw [setMem_blocks_self hb] at h; cases h
-      exact ⟨blk, rfl, rfl, rfl, rfl, rfl, rfl⟩
-  · rw [setMem_blocks_ne e] at h; exact ⟨_, h, rfl, rfl, rfl, rfl, rfl⟩
-
-theorem NoEmptyExposed.setMem (h : NoEmptyExposed M) (b : BlockId) (off : Nat) (bs : List AByte) :
-    NoEmptyExposed (VerifiedCC.Logic.setMem M b off bs) := by
-  intro x blk' hx hal ho he
-  obtain ⟨blk, hb, e1, e2, e3, e4, -⟩ := setMem_blk hx
-  rw [e2]; exact h x blk hb (e1 ▸ hal) (e3 ▸ ho) (e4 ▸ he)
 
 theorem freeMem_choiceOf (hh : Nat) (c : ExtCall) (b : BlockId) (blk : Block) (i : Nat) :
     (freeMem M hh c b blk).choiceOf i = M.choiceOf i := rfl

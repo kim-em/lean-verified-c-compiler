@@ -365,7 +365,21 @@ theorem hfwd (hE : HCells m₀ E) (hF : HFwd m₀ E m₁) {e₀ : Ast.Expr} {x x
     cases h₁ with
     | loc _ => exact ⟨_, _, .addrOf⟩
   | pconv => cases hrel with | op hn _ => obtain ⟨_, _, _, hf⟩ := hn; cases hf with | conv hc _ => simp [HConv, intConvKind] at hc
-  | pnull => cases hrel with | op hn _ => obtain ⟨_, _, _, hf⟩ := hn; cases hf with | conv hc _ => simp [HConv, intConvKind] at hc
+  | pnull hv hk =>
+    cases hrel with | op _ hks =>
+    cases hks with | cons h hks =>
+    cases hks
+    have hd := h.done_of (hs.1 _ (.head _))
+    obtain ⟨p, hp⟩ := isSome_iff'.mp hv
+    rcases (ptrVal_null_inv hp).2 with hq | ⟨-, h0, -⟩
+    · obtain ⟨q', fp, -, -, rfl⟩ := hk.done_ptr hd (by simp [hq])
+      cases h with
+      | val hnp => exact absurd rfl (hnp _)
+      | ptr _ => exact ⟨_, _, .conv .nullPtr⟩
+    · obtain ⟨v, fp, hv', -, rfl⟩ := hk.done_val hd (by simp [h0])
+      rw [h0] at hv'; cases hv'
+      cases h with
+      | val _ => exact ⟨_, _, .conv .nullInt⟩
   | pcast hv _ =>
     cases hrel with | op hn _ =>
     obtain ⟨_, _, _, hf⟩ := hn
@@ -374,10 +388,11 @@ theorem hfwd (hE : HCells m₀ E) (hF : HFwd m₀ E m₁) {e₀ : Ast.Expr} {x x
       obtain ⟨p, hp⟩ := isSome_iff'.mp hv
       obtain ⟨-, hcs⟩ := ptrVal_cast_inv hp
       obtain ⟨q₀, hq₀, -⟩ := castSameB_iff hcs
-      rcases hc with hc | hc | ⟨-, ik, hik⟩
+      rcases hc with hc | hc | ⟨-, ik, hik⟩ | hc
       · cases hc
       · cases hc
       · rw [hik] at hq₀; cases hq₀
+      · cases hc
 
 end
 
