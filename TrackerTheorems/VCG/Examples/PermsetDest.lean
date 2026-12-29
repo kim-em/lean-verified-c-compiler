@@ -123,7 +123,7 @@ theorem ambJoin_int {X : Ctx} {m M : Mem} {lhs rhs : Ast.Expr} {c : Chunk} {w : 
   rcases hv with ⟨n', sg', v, hc', hw, -, -⟩ | ⟨q, hc', -, -, -⟩
   · rw [hc', hw] at he; simp only [Mem.encode, Option.some.injEq] at he; rw [← he]
     exact AmbJoin.noFrag (by simp)
-  · rw [hc] at hc'; cases hc'
+  · rw [hc] at hc'; rcases hc' with h | h <;> cases h
 
 /-- **`destReuse`'s store by `reach_vcg_asgPIncLtK`** (`workset` below
 `wM`'s `next`), its `KeptOut` consumed. -/
