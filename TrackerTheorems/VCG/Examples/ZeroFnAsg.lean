@@ -70,9 +70,11 @@ example (hT : L.target = .x86_64_linux) (hIK : IKeep I K) (hF : FrB heap L m₀ 
     (hloc : locVal ⟨L, A⟩ M (nodeLv oT oc f) = some (.blk bo 64 ps))
     (hbo : M.blocks bo = some (defaultOptBlk bdg))
     (hI : I (.stmt (.expr (asg394 oT oc f)) k A stk M, log))
-    (h : ∀ M', FrB heap L (VerifiedCC.Logic.setMem m₀ ob 0 (ptrFrags (.addr 0))) A S M' →
-      ptrCellAt M' ob 0 8 = some (.addr 0) → I (.stmt .null k A stk M', log) →
-      Reach (openLTS L E) I W Q (.stmt .null k A stk M', log)) :
+    (h : FrB heap L (VerifiedCC.Logic.setMem m₀ ob 0 (ptrFrags (.addr 0))) A S (storePtrMem M ob 0 (.addr 0)) →
+      HeapFrame M (storePtrMem M ob 0 (.addr 0)) [ob] →
+      ptrCellAt (storePtrMem M ob 0 (.addr 0)) ob 0 8 = some (.addr 0) →
+      I (.stmt .null k A stk (storePtrMem M ob 0 (.addr 0)), log) →
+      Reach (openLTS L E) I W Q (.stmt .null k A stk (storePtrMem M ob 0 (.addr 0)), log)) :
     Reach (openLTS L E) I W Q (.stmt (.expr (asg394 oT oc f)) k A stk M, log) :=
   reach_vcg_asgZeroFn hIK hF hgr rfl hgvf (access_fp hT _ f) hsl hobj hKob rfl (access_fp hT _ f) hvf
     (good_node hloc) hloc (defaultOpt_zeroCell64 hbo) hI h

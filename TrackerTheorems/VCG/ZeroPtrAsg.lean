@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import TrackerTheorems.VCG.ZeroPtr
+import TrackerTheorems.VCG.HeapFrame
 import TrackerTheorems.VCG.ReachStore
 import TrackerTheorems.VCG.ReachPtrCompound
 
@@ -45,8 +46,11 @@ not pure.
   pointer variable `x` of a block the frame tracks only as an object (a
   static), over the heap-mode frame. The evaluation of the arm `t` is the
   named premise `PtrArm`: for nauty.c:393 it is the read of glibc's
-  `stdout`, discharged by the `libc-stdio` rules, and the premise is a
-  rule premise only.
+  `stdout`, which `PtrArm.ofVar` discharges where `stdout` holds the
+  fragments of a pointer to blocks shared with an address. The
+  continuation runs at the exact memory after the store, over the exact
+  entry memory, with `HeapFrame` from `M` (likewise in
+  `reach_vcg_asgZeroPtr`).
 
 Limits. Only `==` with `q` a pure null pointer (`lv == q`, so the arm
 `t`) is covered in the conditional; `e` is never evaluated and nothing is asked of it. The case
@@ -55,7 +59,9 @@ is not covered: under nauty's `DEFAULTOPTIONS_GRAPH` `outfile` is `NULL`,
 so that arm is not reached there. Only the heap-mode frame is covered (no
 `FrB.bumpAmb` for the plain mode). The left operand is a variable. The
 rules are not tagged `c_stmt`: `ZeroCell`, the lvalue's location and, at
-nauty.c:393, `PtrArm` are the caller's premises.
+nauty.c:393, `PtrArm` are the caller's premises. A `stdout` holding integer
+bytes is not covered by `PtrArm.ofVar`: its read decodes them
+(`Decode.ptrInts`) and bumps `ambNext`.
 -/
 
 namespace VerifiedCC.Logic.VCG
@@ -1170,7 +1176,10 @@ variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : 
 /-- **`p = lv;` for a pointer slot `p` and an object pointer lvalue `lv`
 whose bytes are zero bytes** (`tcp = tcnode0.next;`, nauty.c:366) over the
 heap-mode frame: the read gives the null pointer and bumps the ambiguity
-counter (`FrB.bumpAmb`), and the slot takes `.addr 0`. -/
+counter (`FrB.bumpAmb`), and the slot takes `.addr 0`. The continuation
+runs at exactly that memory, `storePtrMem M.bumpAmb s.b 0 (.addr 0)`, with
+the frame's entry memory `m₀` unchanged and only the slot's block written
+(`HeapFrame`). -/
 theorem reach_vcg_asgZeroPtr (hIK : IKeep I K) (hF : FrB true L m₀ A S M) {x : String} {s : Slot}
     (hl : look S x = some s) (hlay : s.lay = .ptr) {t : QualType} {l : SrcPos} (hlo : LayOK L A t .ptr)
     {lv : Ast.Expr} {b off al : Nat} (hty : ptrTy lv.ty = true)
@@ -1180,8 +1189,10 @@ theorem reach_vcg_asgZeroPtr (hIK : IKeep I K) (hF : FrB true L m₀ A S M) {x :
     {zloc : SrcPos} {ty : QualType} {cat : ValueCat} {loc : SrcPos} (hK : ∀ b, K b → b < m₀.next)
     (hI : I (.stmt (.expr (.mk (.assign (.mk (.var (.local x)) t .lvalue l)
       (.mk (.conv .lvalue lv cst fe rp) zty zcat zloc)) ty cat loc)) k A stk M, log))
-    (h : ∀ M', FrB true L m₀ A (upd S x (.ptr (.addr 0))) M' → I (.stmt .null k A stk M', log) →
-      Reach (openLTS L E) I W Q (.stmt .null k A stk M', log)) :
+    (h : FrB true L m₀ A (upd S x (.ptr (.addr 0))) (storePtrMem M.bumpAmb s.b 0 (.addr 0)) →
+      HeapFrame M (storePtrMem M.bumpAmb s.b 0 (.addr 0)) [s.b] →
+      I (.stmt .null k A stk (storePtrMem M.bumpAmb s.b 0 (.addr 0)), log) →
+      Reach (openLTS L E) I W Q (.stmt .null k A stk (storePtrMem M.bumpAmb s.b 0 (.addr 0)), log)) :
     Reach (openLTS L E) I W Q
       (.stmt (.expr (.mk (.assign (.mk (.var (.local x)) t .lvalue l)
         (.mk (.conv .lvalue lv cst fe rp) zty zcat zloc)) ty cat loc)) k A stk M, log) := by
@@ -1193,7 +1204,8 @@ theorem reach_vcg_asgZeroPtr (hIK : IKeep I K) (hF : FrB true L m₀ A S M) {x :
   have hav : AsgVar ⟨L, A⟩ .ptr (.mk (.var (.local s.x)) t .lvalue l) s.b 8 :=
     ⟨⟨.local s.x, t, l, rfl, hok.loc⟩, hlo.1, volFree_local hok.vol, .inl rfl, hlo.2⟩
   exact reach_assignRStmt hIK hav (hz.rv (K := K) (cst := cst) (fe := fe) (rp := rp) (zty := zty) (zcat := zcat)
-    (zloc := zloc)) .src hsl (hF.notK hK hl) hI (h _ (hF.bumpAmb.storePtr hl hlay (.addr 0) AmbJoin.addrFrags))
+    (zloc := zloc)) .src hsl (hF.notK hK hl) hI (h (hF.bumpAmb.storePtr hl hlay (.addr 0) AmbJoin.addrFrags)
+      ((HeapFrame.bumpAmb M).trans' (HeapFrame.setMem _ _ _ _) (by simp)))
 
 end
 
@@ -1202,8 +1214,9 @@ end
 /-- **The evaluation of the arm `t` of pointer value `v`, from the memory
 `M₁` after the condition to `mf`, over the heap-mode frame** (the named
 premise of `reach_vcg_asgCondZeroPtr`): an evaluation of `t` (`RV`) from
-its source; the frame carried from `M₁` to `mf`, its entry memory's
-`next` not decreasing; every block's size, alignment, liveness, kind,
+its source; the frame carried from `M₁` to `mf` with the same entry
+memory; no block written and choices only made `true` (`HeapFrame M₁ mf
+[]`); every block's size, alignment, liveness, kind,
 declared type and any recorded address as in `M₁` (`SameMeta`; its
 contents may change); and every block `v` names shared with an address,
 so `v`'s fragments pass `StoreOK`'s sharing check even into a shared
@@ -1213,15 +1226,17 @@ destination (`StoreOK.encode_ptr`; the destination itself is the rule's
 below `mf.ambNext`, its candidates agree with the other ambiguities of its
 class, and its pair is adjacent; a block pointer or an address names no
 ambiguity, so for them `amb` holds outright, `PtrArm.ofPtrVal`'s default).
-For nauty.c:393 the arm is the read of glibc's `stdout`: where `stdout`
-holds the whole fragments of a shared block pointer with an address, `v`
-is that block pointer and the default proves `amb`; the arm's evaluation
-(`eval`, and the rest of this premise) stays the caller's, discharged by
-the `libc-stdio` rules, not here. -/
+For nauty.c:393 the arm is the read of glibc's `stdout`. Where `stdout`
+holds the whole fragments of a pointer `v` whose blocks are shared with an
+address, `PtrArm.ofVar` proves this premise, the memory unchanged. Where
+it holds integer bytes (the environment may start it so, `C.EnvBytes`),
+the read decodes them (`Decode.ptrInts`, which bumps `ambNext`), and no
+lemma here proves the premise. -/
 structure PtrArm (L : Linked) (A : Act) (K : BlockId → Prop) (S : List Scope) (M₁ : Mem) (t : Ast.Expr) (v : Ptr)
     (mf : Mem) : Prop where
   eval : ∃ R w, RV L A K M₁ R w (.ptr v) mf ∧ R (.src t) M₁
-  frame : ∀ m₀', FrB true L m₀' A S M₁ → ∃ m₀'', FrB true L m₀'' A S mf ∧ m₀'.next ≤ m₀''.next
+  frame : ∀ m₀', FrB true L m₀' A S M₁ → FrB true L m₀' A S mf
+  heap : HeapFrame M₁ mf []
   sameMeta : ∀ b, SameMeta M₁ mf b
   shared : ∀ b₀, PtrBlock v b₀ → ∃ blk₀, mf.blocks b₀ = some blk₀ ∧ blk₀.shared = true ∧ blk₀.addr.isSome = true
   amb : AmbJoin mf (BytesAmb (ptrFrags v))
@@ -1259,10 +1274,26 @@ theorem PtrArm.ofPtrVal {L : Linked} {A : Act} {K : BlockId → Prop} {S : List 
       rw [hv] at hq; cases hq
       exact ⟨rfl, fp, rfl, hf⟩
     kept_f := Kept.refl _ }, rfl, .src (good_of_ptrVal hv)⟩
-  frame m₀' hF := ⟨m₀', hF, Nat.le_refl _⟩
+  frame _ hF := hF
+  heap := HeapFrame.refl M₁
   sameMeta b blk hb := ⟨blk, hb, rfl, rfl, rfl, rfl, rfl, fun _ h => h⟩
   shared := hsh
   amb := hamb
+
+/-- **The read of a non-volatile pointer variable is a `PtrArm`** (as the
+read of glibc's `stdout` at nauty.c:393): the variable `r`'s block `sb`
+holds a pointer cell of value `v` (`ptrCellAt`, so whole fragments of `v`),
+`v`'s blocks are shared with an address, and the read is the pure layer's
+(`readPtr`), so `PtrArm.ofPtrVal` applies. -/
+theorem PtrArm.ofVar {L : Linked} {A : Act} {K : BlockId → Prop} {S : List Scope} {M₁ : Mem} {r : VarRef}
+    {t : QualType} {l : SrcPos} {cst fe : Bool} {rp : List ConvKind} {ty : QualType} {cat : ValueCat} {loc : SrcPos}
+    {sb al : Nat} {v : Ptr} (hr : refBlock ⟨L, A⟩ r = some sb) (ht : ptrTy t = true)
+    (hd : declVol ⟨L, A⟩ r = false) (ha : accessOf L.target (L.enums A.unit) t = some (.ptr, al))
+    (hc : ptrCellAt M₁ sb 0 al = some v)
+    (hsh : ∀ b₀, PtrBlock v b₀ → ∃ blk₀, M₁.blocks b₀ = some blk₀ ∧ blk₀.shared = true ∧ blk₀.addr.isSome = true)
+    (hamb : AmbJoin M₁ (BytesAmb (ptrFrags v)) := by first | exact AmbJoin.addrFrags | amb_none) :
+    PtrArm L A K S M₁ (.mk (.conv .lvalue (.mk (.var r) t .lvalue l) cst fe rp) ty cat loc) v M₁ :=
+  PtrArm.ofPtrVal (by simp [ptrVal, readPtr, ht, hd, hr, ha, hc]) hsh hamb
 
 section
 variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {log : List Event}
@@ -1274,7 +1305,11 @@ nauty.c:393), `lv` an object pointer lvalue whose bytes are zero bytes
 (`options->outfile`, NULL), `nb` a pure pointer of value null: the
 condition is 1, so the arm `t` is evaluated (C17 6.5.15p4), by the named
 premise `PtrArm` to `v`, and `v` is stored into `x`. The arm `e` is never
-evaluated, and nothing is asked of it. -/
+evaluated, and nothing is asked of it. The continuation runs at exactly
+the memory `setMem mf ob 0 (ptrFrags v)`, `mf` the arm's, over the frame
+whose entry memory is `m₀` with the condition's placement constraints
+`cs` added (`FrB.observed`) and the same store made; only `ob` is written
+from `M` (`HeapFrame`). -/
 theorem reach_vcg_asgCondZeroPtr (hIK : IKeep I K) (hF : FrB true L m₀ A S M) {gr : VarRef} {gt : QualType}
     {gl : SrcPos} {ob gal : Nat} (hgr : refBlock ⟨L, A⟩ gr = some ob) (hgty : ptrTy gt = true)
     (hgvf : volFree ⟨L, A⟩ (.mk (.var gr) gt .lvalue gl) = true)
@@ -1288,18 +1323,18 @@ theorem reach_vcg_asgCondZeroPtr (hIK : IKeep I K) (hF : FrB true L m₀ A S M) 
     (hArm : PtrArm L A K S (M.bumpAmb.observe (.addr 0) (.addr 0) true) t v mf)
     {cst fe fe₂ : Bool} {rp : List ConvKind} {zty : QualType} {zcat pcat ccat : ValueCat}
     {zloc ploc cloc : SrcPos} {ccty : QualType} {ty : QualType} {cat : ValueCat} {loc : SrcPos}
-    (hK : ∀ b, K b → b < m₀.next)
     (hI : I (.stmt (.expr (.mk (.assign (.mk (.var gr) gt .lvalue gl)
       (.mk (.cond (zcE lv cst fe rp zty zcat zloc nb fe₂ ccty ccat cloc) t e) cty pcat ploc)) ty cat loc))
       k A stk M, log))
-    (h : ∀ m₀' M', FrB true L m₀' A S M' → (∀ b, K b → b < m₀'.next) → I (.stmt .null k A stk M', log) →
-      Reach (openLTS L E) I W Q (.stmt .null k A stk M', log)) :
+    (h : ∀ cs, FrB true L (setMem (addCons m₀ cs) ob 0 (ptrFrags v)) A S (setMem mf ob 0 (ptrFrags v)) →
+      HeapFrame M (setMem mf ob 0 (ptrFrags v)) [ob] → I (.stmt .null k A stk (setMem mf ob 0 (ptrFrags v)), log) →
+      Reach (openLTS L E) I W Q (.stmt .null k A stk (setMem mf ob 0 (ptrFrags v)), log)) :
     Reach (openLTS L E) I W Q
       (.stmt (.expr (.mk (.assign (.mk (.var gr) gt .lvalue gl)
         (.mk (.cond (zcE lv cst fe rp zty zcat zloc nb fe₂ ccty ccat cloc) t e) cty pcat ploc)) ty cat loc))
         k A stk M, log) := by
   have hz : ZPtr ⟨L, A⟩ M lv b off al := ⟨hty, hacc, hvf, hgood, ⟨ps, hloc⟩, hcell, hF.base.ok.noZeroAddr⟩
-  obtain ⟨⟨R, w, hT, hT₀⟩, hfr, hmeta, hsh, hamb⟩ := hArm
+  obtain ⟨⟨R, w, hT, hT₀⟩, hfr, hhf, hmeta, hsh, hamb⟩ := hArm
   have hR := hz.rvCond (cst := cst) (fe := fe) (rp := rp) (zty := zty) (zcat := zcat) (zloc := zloc) (fe₂ := fe₂)
     (cty := ccty) (ccat := ccat) (cloc := cloc) (e := e) (cat := pcat) (loc := ploc) hnb hcty hT hT₀
   have hav : AsgVar ⟨L, A⟩ .ptr (.mk (.var gr) gt .lvalue gl) ob gal :=
@@ -1307,11 +1342,10 @@ theorem reach_vcg_asgCondZeroPtr (hIK : IKeep I K) (hF : FrB true L m₀ A S M) 
   have hs : SlotAt mf ob 0 8 gal := (show SlotAt (M.bumpAmb.observe (.addr 0) (.addr 0) true) ob 0 8 gal from hsl).of_sameMeta (hmeta ob)
   obtain ⟨cs, hF₁⟩ := hF.bumpAmb.observed (Observed.observe_obsCon (p := .addr 0) (q := .addr 0)
     (by simpa using ObsCon.addr (m := M.bumpAmb) (x := 0) (y := 0)))
-  obtain ⟨m₀'', hF₂, hnext⟩ := hfr _ hF₁
-  have hF₃ := hF₂.setMemAt (StoreOK.encode_ptr (encode_ptr v) hsh) hobj 0 hamb
+  have hF₃ := (hfr _ hF₁).setMemAt (StoreOK.encode_ptr (encode_ptr v) hsh) hobj 0 hamb
   exact reach_assignRStmt hIK hav hR .src hs hKob hI
-    (h _ _ hF₃ (fun b hb => by
-      rw [setMem_next]; exact Nat.lt_of_lt_of_le (hK b hb) (by simpa using hnext)))
+    (h cs hF₃ (((HeapFrame.bumpAmb M).trans' (HeapFrame.observe _ _ _ _) (Z := []) (by simp)).trans'
+      (hhf.trans' (HeapFrame.setMem _ _ _ _) (Z := [ob]) (by simp)) (by simp)))
 
 end
 

@@ -56,7 +56,8 @@ variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : 
 frame entry of which (if any) has layout `.obj`** (`hobj`; a static,
 `usernodeproc` at nauty.c:394; the writable storage is `SlotAt`), `lv` a function pointer lvalue whose bytes are zero bytes
 (`options->usernodeproc`, NULL): the read gives `.addr 0` and leaves the
-memory as it is, and `g` takes `.addr 0`. -/
+memory as it is, and `g` takes `.addr 0`. The continuation runs at exactly
+`storePtrMem M ob 0 (.addr 0)`, only `ob` written (`HeapFrame`). -/
 theorem reach_vcg_asgZeroFn (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {gr : VarRef} {gt : QualType}
     {gl : SrcPos} {ob gal : Nat} (hgr : refBlock ⟨L, A⟩ gr = some ob) (hgty : ptrTy gt = true)
     (hgvf : volFree ⟨L, A⟩ (.mk (.var gr) gt .lvalue gl) = true)
@@ -69,9 +70,11 @@ theorem reach_vcg_asgZeroFn (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {gr :
     {zloc : SrcPos} {ty : QualType} {cat : ValueCat} {loc : SrcPos}
     (hI : I (.stmt (.expr (.mk (.assign (.mk (.var gr) gt .lvalue gl)
       (.mk (.conv .lvalue lv cst fe rp) zty zcat zloc)) ty cat loc)) k A stk M, log))
-    (h : ∀ M', FrB heap L (VerifiedCC.Logic.setMem m₀ ob 0 (ptrFrags (.addr 0))) A S M' →
-      ptrCellAt M' ob 0 gal = some (.addr 0) → I (.stmt .null k A stk M', log) →
-      Reach (openLTS L E) I W Q (.stmt .null k A stk M', log)) :
+    (h : FrB heap L (VerifiedCC.Logic.setMem m₀ ob 0 (ptrFrags (.addr 0))) A S (storePtrMem M ob 0 (.addr 0)) →
+      HeapFrame M (storePtrMem M ob 0 (.addr 0)) [ob] →
+      ptrCellAt (storePtrMem M ob 0 (.addr 0)) ob 0 gal = some (.addr 0) →
+      I (.stmt .null k A stk (storePtrMem M ob 0 (.addr 0)), log) →
+      Reach (openLTS L E) I W Q (.stmt .null k A stk (storePtrMem M ob 0 (.addr 0)), log)) :
     Reach (openLTS L E) I W Q
       (.stmt (.expr (.mk (.assign (.mk (.var gr) gt .lvalue gl)
         (.mk (.conv .lvalue lv cst fe rp) zty zcat zloc)) ty cat loc)) k A stk M, log) := by
@@ -83,7 +86,8 @@ theorem reach_vcg_asgZeroFn (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {gr :
     rintro b₀ (⟨_, _, h⟩ | ⟨_, _, _, _, h, -⟩) <;> cases h
   exact reach_assignRStmt hIK hav (hz.rv (K := K) (cst := cst) (fe := fe) (rp := rp) (zty := zty) (zcat := zcat)
     (zloc := zloc)) ⟨rfl, .src⟩ hsl hKob hI
-    (h _ (hF.setMemAt (StoreOK.encode_ptr (hav.encode _) hsh) hobj 0 AmbJoin.addrFrags) (ptrCellAt_storePtrMem hsl.readAt _))
+    (h (hF.setMemAt (StoreOK.encode_ptr (hav.encode _) hsh) hobj 0 AmbJoin.addrFrags) (HeapFrame.setMem _ _ _ _)
+      (ptrCellAt_storePtrMem hsl.readAt _))
 
 end
 

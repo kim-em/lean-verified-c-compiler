@@ -28,6 +28,9 @@ their correspondence to the frozen record is not checked.
   `DEFAULTOPTIONS_GRAPH(options)` initialiser (nauty.h:1224), whose
   `outfile` is `NULL`. The block's declared type is `unknown` here; the
   bytes and the layout are those of `optionblk` (128 bytes, alignment 8).
+  A second example discharges the `stdout` arm by `PtrArm.ofVar`, with
+  `stdout`'s block holding a pointer cell to a block shared with an
+  address: the arm leaves the memory as it is.
 * `PtrArm` is satisfiable: `ptrArm_witness`, in a concrete link, activation
   and memory, for the read of a pointer variable `sp` whose bytes hold the
   fragments of a pointer to a block shared with an address, through
@@ -77,8 +80,10 @@ example (hT : L.target = .x86_64_linux) (hIK : IKeep I K) (hF : FrB true L m₀ 
     (hloc : locVal ⟨L, A⟩ M (nextLv sT cs i c) = some (.blk b off ps)) (hcell : ZeroCell M b off 8)
     (hK : ∀ b, K b → b < m₀.next)
     (hI : I (.stmt (.expr (asg366 sT cs i c)) k A stk M, log))
-    (h : ∀ M', FrB true L m₀ A (upd S "tcp" (.ptr (.addr 0))) M' → I (.stmt .null k A stk M', log) →
-      Reach (openLTS L E) I W Q (.stmt .null k A stk M', log)) :
+    (h : FrB true L m₀ A (upd S "tcp" (.ptr (.addr 0))) (storePtrMem M.bumpAmb s.b 0 (.addr 0)) →
+      HeapFrame M (storePtrMem M.bumpAmb s.b 0 (.addr 0)) [s.b] →
+      I (.stmt .null k A stk (storePtrMem M.bumpAmb s.b 0 (.addr 0)), log) →
+      Reach (openLTS L E) I W Q (.stmt .null k A stk (storePtrMem M.bumpAmb s.b 0 (.addr 0)), log)) :
     Reach (openLTS L E) I W Q (.stmt (.expr (asg366 sT cs i c)) k A stk M, log) :=
   reach_vcg_asgZeroPtr hIK hF hl hlay ⟨rfl, access_op hT _ c⟩ rfl (access_op hT _ c) hvf (good_next hloc) hloc
     hcell hK hI h
@@ -176,6 +181,7 @@ section
 variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {log : List Event}
   {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem} {k : Cont} {stk : List Frame}
   {oT : QualType} {oc f : CompositeId} {ob bo bdg : BlockId} {ps : PtrSub} {v : Ptr} {mf : Mem}
+  {bf : BlockId} {blkf : Block}
 
 /-- **`outfile = (options->outfile == NULL ? stdout : options->outfile);`**
 with `options` pointing at a block holding `DEFAULTOPTIONS_GRAPH`'s bytes:
@@ -189,13 +195,42 @@ example (hT : L.target = .x86_64_linux) (hIK : IKeep I K) (hF : FrB true L m₀ 
     (hloc : locVal ⟨L, A⟩ M (outLv oT oc f) = some (.blk bo 32 ps))
     (hbo : M.blocks bo = some (defaultOptBlk bdg))
     (hArm : PtrArm L A K S (M.bumpAmb.observe (.addr 0) (.addr 0) true) (stdoutE f) v mf)
-    (hK : ∀ b, K b → b < m₀.next)
     (hI : I (.stmt (.expr (asg393 oT oc f)) k A stk M, log))
-    (h : ∀ m₀' M', FrB true L m₀' A S M' → (∀ b, K b → b < m₀'.next) → I (.stmt .null k A stk M', log) →
-      Reach (openLTS L E) I W Q (.stmt .null k A stk M', log)) :
+    (h : ∀ cs, FrB true L (setMem (addCons m₀ cs) ob 0 (ptrFrags v)) A S (setMem mf ob 0 (ptrFrags v)) →
+      HeapFrame M (setMem mf ob 0 (ptrFrags v)) [ob] → I (.stmt .null k A stk (setMem mf ob 0 (ptrFrags v)), log) →
+      Reach (openLTS L E) I W Q (.stmt .null k A stk (setMem mf ob 0 (ptrFrags v)), log)) :
     Reach (openLTS L E) I W Q (.stmt (.expr (asg393 oT oc f)) k A stk M, log) :=
   reach_vcg_asgCondZeroPtr hIK hF hgr rfl hgvf (access_op hT _ f) hsl hobj hKob rfl (access_op hT _ f) hvf
-    (good_out hloc) hloc (defaultOpt_zeroCell hbo) (null_op f) rfl hArm hK hI h
+    (good_out hloc) hloc (defaultOpt_zeroCell hbo) (null_op f) rfl hArm hI h
+
+/-- **The same statement with the `stdout` arm discharged**
+(`PtrArm.ofVar`): `stdout`'s block `so` holds a pointer cell of value `v`,
+whose blocks are shared with an address. The arm leaves the memory as it
+is, so the continuation runs at `setMem (M.bumpAmb.observe …) ob 0 …`. -/
+example (hT : L.target = .x86_64_linux) (hIK : IKeep I K) (hF : FrB true L m₀ A S M)
+    (hgr : refBlock ⟨L, A⟩ (.global "outfile" none) = some ob)
+    (hgvf : volFree ⟨L, A⟩ (.mk (.var (.global "outfile" none)) (fileT f) .lvalue default) = true)
+    (hsl : SlotAt M ob 0 8 8) (hobj : ∀ s ∈ flat S, s.b = ob → ∃ n al, s.lay = .obj n al) (hKob : ¬ K ob)
+    (hvf : volFree ⟨L, A⟩ (outLv oT oc f) = true)
+    (hloc : locVal ⟨L, A⟩ M (outLv oT oc f) = some (.blk bo 32 ps))
+    (hbo : M.blocks bo = some (defaultOptBlk bdg)) {so : BlockId}
+    (hso : refBlock ⟨L, A⟩ (.global "stdout" none) = some so) (hsv : declVol ⟨L, A⟩ (.global "stdout" none) = false)
+    (hc : ptrCellAt M so 0 8 = some (.blk bf 0 .whole)) (hbf : M.blocks bf = some blkf) (hsh : blkf.shared = true)
+    (hadr : blkf.addr.isSome = true)
+    (hI : I (.stmt (.expr (asg393 oT oc f)) k A stk M, log))
+    (h : ∀ cs, FrB true L (setMem (addCons m₀ cs) ob 0 (ptrFrags (.blk bf 0 .whole))) A S
+        (setMem (M.bumpAmb.observe (.addr 0) (.addr 0) true) ob 0 (ptrFrags (.blk bf 0 .whole))) →
+      HeapFrame M (setMem (M.bumpAmb.observe (.addr 0) (.addr 0) true) ob 0 (ptrFrags (.blk bf 0 .whole))) [ob] →
+      I (.stmt .null k A stk (setMem (M.bumpAmb.observe (.addr 0) (.addr 0) true) ob 0
+        (ptrFrags (.blk bf 0 .whole))), log) →
+      Reach (openLTS L E) I W Q (.stmt .null k A stk (setMem (M.bumpAmb.observe (.addr 0) (.addr 0) true) ob 0
+        (ptrFrags (.blk bf 0 .whole))), log)) :
+    Reach (openLTS L E) I W Q (.stmt (.expr (asg393 oT oc f)) k A stk M, log) :=
+  reach_vcg_asgCondZeroPtr hIK hF hgr rfl hgvf (access_op hT _ f) hsl hobj hKob rfl (access_op hT _ f) hvf
+    (good_out hloc) hloc (defaultOpt_zeroCell hbo) (null_op f) rfl
+    (PtrArm.ofVar hso rfl hsv (access_op hT _ f) hc fun b₀ hb => by
+      rcases hb with ⟨o, s, he⟩ | ⟨_, _, _, _, he, -⟩ <;> cases he
+      exact ⟨blkf, hbf, hsh, hadr⟩) hI h
 
 /-- The condition is `==`, so its value over the null pointer is 1: the
 `stdout` arm. -/
