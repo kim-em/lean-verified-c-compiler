@@ -35,8 +35,12 @@ them (`TrackerTheorems.NautyCanonIO.naugraph`): the head `count[i]`,
   the updated frame has the slots of `bmin` and `bmax` holding it.
 * `reach272amb`: `count`'s slot holding an ambiguous `malloc` result
   `.amb b₁ b₂ j`, no choice made, its cell the only one (`cell272`): the
-  view locates `count[i]` in `b₂`; the same conclusions, at the memory
-  with the choices the run made (`HInv`).
+  view locates `count[i]` in `b₂`; the same conclusions, in the memory
+  `M'` after the stores, made in `M₁`, the memory with the choices the
+  run made (`HInv`) and the original bytes.
+* `reach272d`: `count[q - p] = bmin = bmax = cnt;`, a head outside the
+  heap fragment (`hdD_not_frag`: no pointer difference in `HFrag`), with
+  no cells, by the same rule.
 * `commit272`: with the index positive, `count + i`'s pointer step
   commits the class (`Mem.commitAdd`): the choice is none before and
   `true` after, and the memory after is one with choices among
@@ -156,8 +160,9 @@ theorem hfrag272 (l₁ l₂ l₃ l₄ l₅ l₆ : SrcPos) : HFrag (hd l₁ l₂ 
   .deref (.ptrAdd (.conv (.inl rfl) .var) (.conv (.inl rfl) .var))
 
 /-- **The head `count[i]` in a memory `V`** (module documentation):
-`count` reading as offset `o` of a block `b`, `i` as the index `k`,
-element `k` in the block. -/
+`count` reading as offset `o` of a block `b`, `i` as the index `k`
+(counted from `count`), the element at byte offset `o + 4 * k` in the
+block. -/
 theorem head272 (hF : FrB heap L m₀ A S M) {sc si smn smx : Slot} (hc : look S "count" = some sc)
     (hi : look S "i" = some si) (hmn : look S "bmin" = some smn) (hmx : look S "bmax" = some smx)
     {V : Mem} {b o k : Nat} {l₁ l₂ l₃ l₄ l₅ l₆ : SrcPos}
@@ -286,12 +291,184 @@ theorem reach272 (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {sc si smn smx s
   obtain ⟨hxs, hKB⟩ := tailSlots hF hmn hmx hlmn hlmx hK
   refine reach_vcg_assignChainMixed (E := []) (xs := [("bmin", smn), ("bmax", smx)]) hIK hF
     (fun c hc => by cases hc) hxs (by simp) (tail272 hF hmn hmx hn hloI hlmn hlmx hln hv _ _ _ _ _ _)
-    (cnt272 hF hn rfl) (hfrag272 _ _ _ _ _ _) hloc rfl (by simp [volFree, namedObj, ptrObj, rd]) hloI.2 rfl hsl
+    (cnt272 hF hn rfl) (fun _ => hfrag272 _ _ _ _ _ _) hloc rfl (by simp [volFree, namedObj, ptrObj, rd]) hloI.2 rfl hsl
     (.inl hh) hav (fun Mt hS => hag (hview Mt []) (hS.blocks hcB) (hS.blocks hiB) (hS.blocks hbB))
     (fun c hc => by cases hc) hKb hKB hK hI fun m₀' M₁ _ _ _ hI₁ _ hF' _ _ _ hI' => h m₀' M₁ _ hI₁ rfl ?_ hF' hI'
   obtain ⟨blk', hb', hr⟩ := hsl.readAt
   exact cellValAt_setMem_self ⟨blk', by
     simp only [List.map_cons, List.map_nil]; rw [setMems_blocks_notin hbB, hI₁.blocks]; exact hb', hr⟩ v
+
+/-! ### A head outside the heap fragment, with no cells -/
+
+/-- `long`, the type of a pointer difference here. -/
+abbrev tL : QualType := .mk (.int .long) {} none
+
+/-- `count[q - p]`, `p` and `q` `int *` locals. -/
+abbrev hdD (l₁ l₂ l₃ l₄ l₅ l₆ l₇ l₈ l₉ : SrcPos) : Ast.Expr :=
+  .mk (.deref (.mk (.ptrAdd (rd (.local "count") tPI l₁ l₂)
+    (.mk (.ptrDiff (rd (.local "q") tPI l₃ l₄) (rd (.local "p") tPI l₅ l₆) 4) tL .rvalue l₇) 4 false) tPI .rvalue l₈)
+    true) tI .lvalue l₉
+
+/-- `count[q - p] = bmin = bmax = cnt`. -/
+abbrev cD (l₁ l₂ l₃ l₄ l₅ l₆ l₇ l₈ l₉ l₁₀ l₁₁ l₁₂ l₁₃ l₁₄ l₁₅ l₁₆ : SrcPos) : Ast.Expr :=
+  .mk (.assign (hdD l₁ l₂ l₃ l₄ l₅ l₆ l₇ l₈ l₉) (tl l₁₀ l₁₁ l₁₂ l₁₃ l₁₄ l₁₅)) tI .rvalue l₁₆
+
+/-- **`count[q - p]` is outside the heap fragment**: `HFrag` has no
+pointer difference. -/
+theorem hdD_not_frag (l₁ l₂ l₃ l₄ l₅ l₆ l₇ l₈ l₉ : SrcPos) : ¬ HFrag (hdD l₁ l₂ l₃ l₄ l₅ l₆ l₇ l₈ l₉) := by
+  intro h
+  cases h with
+  | deref h => cases h with
+    | ptrAdd _ h => cases h
+
+section
+variable {X : Ctx} {V' V : Mem}
+
+/-- `q - p`, `q` `k` elements past `p` in one live object. -/
+theorem pureVal_ptrDiffD {a b : Ast.Expr} {l : SrcPos} {bp op k : Nat}
+    (ha : ptrVal X V a = some (.blk bp (op + 4 * k) .whole)) (hb : ptrVal X V b = some (.blk bp op .whole))
+    (hl : liveObjB V bp = true) (hr : InRange X.L.target .long k) :
+    pureVal X V (.mk (.ptrDiff a b 4) tL .rvalue l) = some (k : Int) := by
+  have e : (((op + 4 * k : Nat) : Int) - (op : Int)) = 4 * (k : Int) := by push_cast; omega
+  simp only [pureVal, ha, hb]
+  show ptrDiffVal X.L.target V .long 4 (.blk bp (op + 4 * k) .whole) (.blk bp op .whole) = some (k : Int)
+  show (if bp = bp ∧ liveObjB V bp = true ∧ 0 < 4 ∧ (((op + 4 * k : Nat) : Int) - (op : Int)) % ((4 : Nat) : Int) = 0 ∧
+      InRange X.L.target .long ((((op + 4 * k : Nat) : Int) - (op : Int)) / ((4 : Nat) : Int))
+    then some ((((op + 4 * k : Nat) : Int) - (op : Int)) / ((4 : Nat) : Int)) else none) = some (k : Int)
+  rw [e]
+  have h4 : (4 * (k : Int)) / ((4 : Nat) : Int) = k := by omega
+  rw [h4]
+  split
+  · rfl
+  · rename_i hn; exact absurd ⟨rfl, hl, by decide, by omega, hr⟩ hn
+
+/-- A pointer difference from a pointer into a block that is the same in
+both memories. -/
+theorem va_ptrDiffD {a b : Ast.Expr} {sz : Nat} {t : QualType} {c : ValueCat} {l : SrcPos} {bp o₁ : Nat}
+    {s₁ : PtrSub} (ha : ValsAgree X V' V a) (hb : ValsAgree X V' V b)
+    (hpa : ptrVal X V a = some (.blk bp o₁ s₁)) (he : V'.blocks bp = V.blocks bp) :
+    ValsAgree X V' V (.mk (.ptrDiff a b sz) t c l) := by
+  refine ⟨?_, by simp [ptrVal], by simp [locVal]⟩
+  simp only [pureVal, ha.2.1, hb.2.1, hpa]
+  generalize t.ty = T
+  cases ptrVal X V b with
+  | none => cases T <;> rfl
+  | some q =>
+    have hl : liveObjB V' bp = liveObjB V bp := by simp only [liveObjB, he]
+    cases T <;> cases q <;> simp only [ptrDiffVal, hl]
+
+theorem allSub_ptrDiffD {P : Ast.Expr → Prop} {a b : Ast.Expr} {sz : Nat} {t : QualType} {c : ValueCat}
+    {l : SrcPos} (h : P (.mk (.ptrDiff a b sz) t c l)) (ha : AllSub P a) (hb : AllSub P b) :
+    AllSub P (.mk (.ptrDiff a b sz) t c l) :=
+  allSub_node h fun _ hk => by cases hk <;> assumption
+
+end
+
+section
+variable {heap : Bool} {L : Linked} {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem}
+
+/-- **The head `count[q - p]` from the frame**: `count` pointing to
+offset `o` of a block `b`, `q` and `p` into `b`, `q` `k` elements past
+`p`, element `k` from `count` in the block. -/
+theorem headD (hF : FrB heap L m₀ A S M) {sc sq sp smn smx : Slot} (hc : look S "count" = some sc)
+    (hq : look S "q" = some sq) (hp : look S "p" = some sp) (hmn : look S "bmin" = some smn)
+    (hmx : look S "bmax" = some smx) {b o op k : Nat} {l₁ l₂ l₃ l₄ l₅ l₆ l₇ l₈ l₉ : SrcPos}
+    (hpc : VerifiedCC.Logic.ptrVal ⟨L, A⟩ M (rd (.local "count") tPI l₁ l₂) = some (.blk b o .whole))
+    (hpq : VerifiedCC.Logic.ptrVal ⟨L, A⟩ M (rd (.local "q") tPI l₃ l₄) = some (.blk b (op + 4 * k) .whole))
+    (hpp : VerifiedCC.Logic.ptrVal ⟨L, A⟩ M (rd (.local "p") tPI l₅ l₆) = some (.blk b op .whole))
+    (hr : InRange L.target .long k) {blk : Block} (hb : M.blocks b = some blk) (hal : blk.alive = true)
+    (hobj : blk.isObject = true) (hsz : o + 4 * k + 4 ≤ blk.size) :
+    locVal ⟨L, A⟩ M (hdD l₁ l₂ l₃ l₄ l₅ l₆ l₇ l₈ l₉) = some (.blk b (o + 4 * k) .whole) ∧
+      (∀ bx ∈ [smn.b, smx.b], LoadsAvoid ⟨L, A⟩ M bx (hdD l₁ l₂ l₃ l₄ l₅ l₆ l₇ l₈ l₉)) ∧
+      ∀ V' : Mem, V'.blocks sc.b = M.blocks sc.b → V'.blocks sq.b = M.blocks sq.b →
+        V'.blocks sp.b = M.blocks sp.b → V'.blocks b = M.blocks b →
+        ∀ e₀, Sub e₀ (hdD l₁ l₂ l₃ l₄ l₅ l₆ l₇ l₈ l₉) → ValsAgree ⟨L, A⟩ V' M e₀ := by
+  have hiv := pureVal_ptrDiffD (l := l₇) hpq hpp (by simp [liveObjB, hb, hal, hobj]) hr
+  have hpa := ptrVal_ptrAdd (sz := 4) (pt := tPI) (cat := .rvalue) (l := l₈) hpc hiv hb hal hobj (by omega)
+    (by omega) (by push_cast; omega)
+  have e : ((o : Int) + (k : Int) * ((4 : Nat) : Int)).toNat = o + 4 * k := by omega
+  rw [e] at hpa
+  have hrc := hF.refBlock hc
+  have hrq := hF.refBlock hq
+  have hrp := hF.refBlock hp
+  have hno : ∀ e, (∀ s cst fe rp ty cat loc, e ≠ .mk (.conv .lvalue s cst fe rp) ty cat loc) →
+      ∀ bx, LA ⟨L, A⟩ M bx e := fun e h bx => la_other h
+  refine ⟨by simp only [locVal, hpa], ?_, ?_⟩
+  · intro bx hbx
+    have hne : ∀ {x : String} {s : Slot}, look S x = some s → x ≠ "bmin" → x ≠ "bmax" → s.b ≠ bx :=
+      fun hx h₁ h₂ => by
+        simp at hbx; rcases hbx with rfl | rfl
+        · exact hF.b_ne hmn hx (fun h => h₁ h.symm)
+        · exact hF.b_ne hmx hx (fun h => h₂ h.symm)
+    exact loadsAvoid_of (allSub_deref (hno _ (fun _ _ _ _ _ _ _ h => by cases h) _)
+      (allSub_ptrAdd (hno _ (fun _ _ _ _ _ _ _ h => by cases h) _)
+        (allSub_conv (la_rdVar hrc (hne hc (by decide) (by decide)))
+          (allSub_var (hno _ (fun _ _ _ _ _ _ _ h => by cases h) _)))
+        (allSub_ptrDiffD (hno _ (fun _ _ _ _ _ _ _ h => by cases h) _)
+          (allSub_conv (la_rdVar hrq (hne hq (by decide) (by decide)))
+            (allSub_var (hno _ (fun _ _ _ _ _ _ _ h => by cases h) _)))
+          (allSub_conv (la_rdVar hrp (hne hp (by decide) (by decide)))
+            (allSub_var (hno _ (fun _ _ _ _ _ _ _ h => by cases h) _))))))
+  · intro V' ec eq ep eb
+    have hvc : ValsAgree ⟨L, A⟩ V' M (rd (.local "count") tPI l₁ l₂) := va_rdVar hrc ec
+    have hvq : ValsAgree ⟨L, A⟩ V' M (rd (.local "q") tPI l₃ l₄) := va_rdVar hrq eq
+    have hvp : ValsAgree ⟨L, A⟩ V' M (rd (.local "p") tPI l₅ l₆) := va_rdVar hrp ep
+    have hvd : ValsAgree ⟨L, A⟩ V' M (.mk (.ptrDiff (rd (.local "q") tPI l₃ l₄) (rd (.local "p") tPI l₅ l₆) 4)
+        tL .rvalue l₇) := va_ptrDiffD hvq hvp hpq eb
+    have hva := va_ptrAdd (sz := 4) (sub := false) (t := tPI) (c := .rvalue) (l := l₈) hvc hvd hpc eb
+    exact allSub_deref (va_deref hva) (allSub_ptrAdd hva (allSub_conv hvc (allSub_var va_var))
+      (allSub_ptrDiffD hvd (allSub_conv hvq (allSub_var va_var)) (allSub_conv hvp (allSub_var va_var))))
+
+end
+
+section
+variable {heap : Bool} {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop}
+  {log : List Event} {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem} {k : Cont} {stk : List Frame}
+
+/-- **`count[q - p] = bmin = bmax = cnt;` over the frame**, a head outside
+the heap fragment (`hdD_not_frag`), by the same rule with no cells
+(`E = []`): `count` and `p` point to offsets `o` and `op` of a heap block
+`b` of `int`s and `q` `k` elements past `p`, element `k` from `count` a
+slot; the rest as `reach272`. -/
+theorem reach272d (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {sc sq sp smn smx sn : Slot}
+    (hc : look S "count" = some sc) (hq : look S "q" = some sq) (hp : look S "p" = some sp)
+    (hmn : look S "bmin" = some smn) (hmx : look S "bmax" = some smx) (hn : look S "cnt" = some sn)
+    (hloP : LayOK L A tPI .ptr) (hloI : LayOK L A tI (.int 4 true 4)) {b o op k' : Nat}
+    (hqc : ptrCellAt M sc.b 0 8 = some (.blk b o .whole))
+    (hqq : ptrCellAt M sq.b 0 8 = some (.blk b (op + 4 * k') .whole))
+    (hqp : ptrCellAt M sp.b 0 8 = some (.blk b op .whole)) (hr : InRange L.target .long k')
+    (hlmn : smn.lay = .int 4 true 4) (hlmx : smx.lay = .int 4 true 4) (hln : sn.lay = .int 4 true 4) {v : Int}
+    (hv : sn.v = .int v) (hh : HeapBlock M b) {blk : Block} (hb : M.blocks b = some blk) (hal : blk.alive = true)
+    (hobj : blk.isObject = true) (hsz : o + 4 * k' + 4 ≤ blk.size) (hsl : SlotAt M b (o + 4 * k') 4 4)
+    (hKb : ¬ K b) (hK : ∀ b', K b' → b' < m₀.next)
+    {l₁ l₂ l₃ l₄ l₅ l₆ l₇ l₈ l₉ l₁₀ l₁₁ l₁₂ l₁₃ l₁₄ l₁₅ l₁₆ : SrcPos}
+    (hI : I (.stmt (.expr (cD l₁ l₂ l₃ l₄ l₅ l₆ l₇ l₈ l₉ l₁₀ l₁₁ l₁₂ l₁₃ l₁₄ l₁₅ l₁₆)) k A stk M, log))
+    (h : ∀ m₀' M₁ M', HInv M [] M₁ → M' = setMem (setMems M₁ [smn.b, smx.b] (ib v)) b (o + 4 * k') (ib v) →
+      cellValAt M' b (o + 4 * k') 4 true 4 = some (wrapInt true 4 v) →
+      FrB heap L (setMem m₀' b (o + 4 * k') (ib v)) A (updAll S ["bmin", "bmax"] (.int (wrapInt true 4 v))) M' →
+      I (.stmt .null k A stk M', log) → Reach (openLTS L E) I W Q (.stmt .null k A stk M', log)) :
+    Reach (openLTS L E) I W Q
+      (.stmt (.expr (cD l₁ l₂ l₃ l₄ l₅ l₆ l₇ l₈ l₉ l₁₀ l₁₁ l₁₂ l₁₃ l₁₄ l₁₅ l₁₆)) k A stk M, log) := by
+  have hbmn : smn.b ≠ b := hF.heap_ne hh smn (FrB.mem_flat hmn)
+  have hbmx : smx.b ≠ b := hF.heap_ne hh smx (FrB.mem_flat hmx)
+  obtain ⟨hloc, hav, hag⟩ := headD (M := M) hF hc hq hp hmn hmx (hF.ptrVal_at hc hloP hqc)
+    (hF.ptrVal_at hq hloP hqq) (hF.ptrVal_at hp hloP hqp) hr hb hal hobj hsz (l₁ := l₁) (l₂ := l₂)
+    (l₃ := l₃) (l₄ := l₄) (l₅ := l₅) (l₆ := l₆) (l₇ := l₇) (l₈ := l₈) (l₉ := l₉)
+  have hcB : sc.b ∉ [smn.b, smx.b] := not_mem_pair (hF.b_ne hmn hc (by decide)) (hF.b_ne hmx hc (by decide))
+  have hqB : sq.b ∉ [smn.b, smx.b] := not_mem_pair (hF.b_ne hmn hq (by decide)) (hF.b_ne hmx hq (by decide))
+  have hpB : sp.b ∉ [smn.b, smx.b] := not_mem_pair (hF.b_ne hmn hp (by decide)) (hF.b_ne hmx hp (by decide))
+  have hbB : b ∉ [smn.b, smx.b] := not_mem_pair (Ne.symm hbmn) (Ne.symm hbmx)
+  obtain ⟨hxs, hKB⟩ := tailSlots hF hmn hmx hlmn hlmx hK
+  refine reach_vcg_assignChainMixed (E := []) (xs := [("bmin", smn), ("bmax", smx)]) hIK hF
+    (fun c hc => by cases hc) hxs (by simp) (tail272 hF hmn hmx hn hloI hlmn hlmx hln hv _ _ _ _ _ _)
+    (cnt272 hF hn rfl) (fun hE => absurd rfl hE) hloc rfl (by simp [volFree, namedObj, ptrObj, rd]) hloI.2 rfl
+    hsl (.inl hh) hav (fun Mt hS => hag Mt (hS.blocks hcB) (hS.blocks hqB) (hS.blocks hpB) (hS.blocks hbB))
+    (fun c hc => by cases hc) hKb hKB hK hI fun m₀' M₁ _ _ _ hI₁ _ hF' _ _ _ hI' => h m₀' M₁ _ hI₁ rfl ?_ hF' hI'
+  obtain ⟨blk', hb', hr'⟩ := hsl.readAt
+  exact cellValAt_setMem_self ⟨blk', by
+    simp only [List.map_cons, List.map_nil]; rw [setMems_blocks_notin hbB, hI₁.blocks]; exact hb', hr'⟩ v
+
+end
 
 /-! ### An ambiguous `count`, through the view -/
 
@@ -328,7 +505,8 @@ theorem hcells272 {M : Mem} {sc b₁ b₂ j : Nat} (hq : ptrCellAt M sc 0 8 = so
 `count`'s slot holds `.amb b₁ b₂ j`, no choice made (`hch`), the upper
 block `b₂` a heap block of `int`s with element `x` a slot; the rest as
 `reach272`. The view locates `count[i]` at `4 * x` in `b₂`. After the
-statement, at the memory `M₁` with the choices the run made, the
+statement, in the memory `M'`, the stores made in `M₁` (the memory with
+the choices the run made, still holding the original bytes), the
 destination cell holds `v` and the updated frame has the slots of
 `bmin` and `bmax` holding it. -/
 theorem reach272amb (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {sc si smn smx sn : Slot}
@@ -373,7 +551,7 @@ theorem reach272amb (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {sc si smn sm
     hcells272 hq hne hch (by simp [Mem.aliveB, hb, hal]) (by simp only [Mem.blockSize, hb]; omega)
   refine reach_vcg_assignChainMixed (E := [cell272 sc.b b₁ b₂ j]) (xs := [("bmin", smn), ("bmax", smx)]) hIK hF
     hE hxs (by simp) (tail272 hF hmn hmx hn hloI hlmn hlmx hln hv _ _ _ _ _ _)
-    (cnt272 hF hn rfl) (hfrag272 _ _ _ _ _ _) hloc rfl (by simp [volFree, namedObj, ptrObj, rd]) hloI.2 rfl hsl
+    (cnt272 hF hn rfl) (fun _ => hfrag272 _ _ _ _ _ _) hloc rfl (by simp [volFree, namedObj, ptrObj, rd]) hloI.2 rfl hsl
     (.inl hh) hav
     (fun Mt hS => hag _ (hview_blocks_congr (hS.blocks hcB)) (hview_blocks_congr (hS.blocks hiB))
       (hview_blocks_congr (hS.blocks hbB)))
@@ -407,7 +585,7 @@ theorem commit272 {L : Linked} {A : Act} {M : Mem} {sc b₁ b₂ j : Nat} (hch :
   subst key
   have hI : HInv M [cell272 sc b₁ b₂ j] (M.commit (.amb b₁ b₂ j .whole) true) :=
     (HInv.refl M _).commit (c := cell272 sc b₁ b₂ j) (by simp)
-  refine ⟨hc, commit_eq _ _ _, ?_⟩
+  refine ⟨hc, commit_eq _ _ _, ?_, fun h => nomatch h⟩
   show HInv M _ _
   rw [← commit_eq]; exact hI
 
@@ -466,11 +644,12 @@ def hblk : Block where
   ty := .unknown
   regLike := false
 
+/-- Blocks 0, 1 and 2, the ambiguity class `0` issued (`ambNext`). -/
 def wM : Mem :=
   { Mem.empty with
     blocks := fun b => if b = 0 then some cblk else if b = 1 then some ablk
       else if b = 2 then some hblk else none
-    next := 3, clock := 3 }
+    next := 3, clock := 3, ambNext := 1 }
 
 /-- **The non-frame facts of `reach272amb` hold together in `wM`**: the
 cell holds the unresolved ambiguity and is a heap cell (`HCells`), no

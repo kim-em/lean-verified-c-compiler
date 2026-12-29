@@ -27,16 +27,23 @@ left pending (`Red.defer`) may be lifted past the head's node
 (`Red.pendLift`).
 
 The head is located in the literal view `hview m E` of the start
-memory (`HeapIte.lean`): `E` the cells holding ambiguous `malloc`
-results (`.amb b₁ b₂ j`), each read as the pointer to its upper block;
-with `E = []` the view is the memory itself, and a literal head
-(`.blk b off`) is that case. The real head is related to the view's by
-`RRel` and steps with it (`RRel.step_avoid`); its pointer step may
-commit an ambiguity class (`Mem.commitAdd`), so the run's real memories
-are the tail's stores from the start memory with its choices replaced
-by ones `HInv` admits (`HChoice`). The tail's forms are taken with that
-choice set (`AsgChain.formsQ`), closed under it, and the tail's
-innermost operand reads the same at each such memory (`hcm`).
+memory (`HeapIte.lean`): `E` the pointer cells the view rewrites, each
+read as the literal pointer to its block (a cell holding an ambiguous
+`malloc` result `.amb b₁ b₂ j` is read as the pointer to its upper
+block). With `E = []` the view is the identity. A head of the heap
+fragment (`HFrag`) is related to the view's by `RRel` and steps with it
+(`RRel.step_avoid`); with no cells, any head the pure layer evaluates
+(`PE`) is read in the memory itself instead, and its steps leave the
+memory as it is (`HdRel`; a literal head of any form, `count[q - p]`
+among them, is this case). A pointer step of the head may commit an
+ambiguity class (`Mem.commitAdd`), so the tail's forms are taken at
+memories that are the tail's stores from the start memory with its
+choices replaced by ones from a set containing those the head can make
+(`HChoice`: those `HInv` admits; with no cells, the start memory's own).
+Once the head's store has fired (`HdF.fired`), the memory has that
+store as well. The tail's forms are taken with that choice set
+(`AsgChain.formsQ`), closed under it, and the tail's innermost operand
+reads the same at each such memory (`hcm`).
 
 These premises rule out the conflicts of 6.5p2 and keep the head's
 evaluation fixed: no lvalue the head reads designates a block of `B`
@@ -70,9 +77,12 @@ open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Sem VerifiedCC.Logic Le
 
 /-! ### The real memories of the run -/
 
-/-- **The choices of a real memory of the run** from `m`: `HInv`'s. -/
+/-- **The choices the tail's forms admit** from `m`, a set containing
+those the head can make: `HInv`'s, and, with no cells, `m`'s own (the
+head is then read in the memory itself, `HdRel`, and commits nothing).
+`HInv` bounds the commits; it may admit one the head never makes. -/
 abbrev HChoice (m : Mem) (E : List HCell) : (Nat → Option Bool) → Prop :=
-  fun g => HInv m E { m with ambChoice := g }
+  fun g => HInv m E { m with ambChoice := g } ∧ (E = [] → g = m.ambChoice)
 
 theorem setMem_ambRep (M : Mem) (b off : Nat) (bs : List AByte) : (setMem M b off bs).ambRep = M.ambRep := by
   unfold setMem; split <;> rfl
@@ -149,15 +159,8 @@ theorem HInv.ofStores {g : Nat → Option Bool} (hg : HChoice m E g) (hS : Store
     StoresIn B m { M with ambChoice := m.ambChoice } ∧ HInv { M with ambChoice := m.ambChoice } E M := by
   obtain ⟨hS', he⟩ := hS.base
   refine ⟨hS', ?_⟩
-  have := hg.transfer (m' := { M with ambChoice := m.ambChoice }) hS'.ambRep hS'.ambChoice
+  have := hg.1.transfer (m' := { M with ambChoice := m.ambChoice }) hS'.ambRep hS'.ambChoice
   rwa [← he] at this
-
-/-- And back: a real memory with the base's blocks, the choices `HInv`
-admits there, gives choices `m`'s forms admit. -/
-theorem HInv.toChoice (hS : StoresIn B m Mt) {M' : Mem} (hI : HInv Mt E M') :
-    HChoice m E M'.ambChoice ∧ M' = { Mt with ambChoice := M'.ambChoice } := by
-  obtain ⟨f, rfl⟩ := hI.eq
-  exact ⟨hI.transfer (m' := m) hS.ambRep.symm hS.ambChoice.symm, rfl⟩
 
 end
 
@@ -166,6 +169,44 @@ end
 /-- No access recorded in `r` is to a block of `B`. -/
 def TAvoidB (B : List BlockId) (r : RExpr) : Prop := ∀ bx ∈ B, TAvoid bx r
 
+/-- **The head's real tree against its view tree**: related by `RRel`
+(the head of the fragment, `HFrag`), or, with no cells, the same tree:
+the view is then the memory itself, and the head any expression the pure
+layer evaluates (`PE`), its steps leaving the memory as it is
+(`red_PE`). -/
+def HdRel (E : List HCell) (kl klv : RExpr) : Prop := RRel E kl klv ∨ (E = [] ∧ kl = klv)
+
+theorem HdRel.done_of {E : List HCell} {kl klv : RExpr} (h : HdRel E kl klv) (hd : kl.done.isSome) :
+    klv.done.isSome := by
+  rcases h with h | ⟨-, rfl⟩
+  · exact h.done_of hd
+  · exact hd
+
+theorem HdRel.loc_inv {E : List HCell} {kl : RExpr} {q : Ptr} {fp : Footprint} (h : HdRel E kl (.loc q fp)) :
+    ∃ p, kl = .loc p fp ∧ LeafRel E p q := by
+  rcases h with h | ⟨-, rfl⟩
+  · cases h with | loc hl => exact ⟨_, rfl, hl⟩
+  · exact ⟨q, rfl, .refl E q⟩
+
+theorem HdRel.not_pend {X : Ctx} {V : Mem} {e : Ast.Expr} {E : List HCell} {kl klv : RExpr} (h : HdRel E kl klv)
+    (hpl : PE X V e klv) {st : PendStore} {k : RExpr} : kl ≠ .pend st k := by
+  rcases h with h | ⟨-, rfl⟩
+  · exact h.not_pend
+  · rintro rfl; exact PE.not_pend hpl
+
+theorem hdRel_src {E : List HCell} {lhs : Ast.Expr} (h : E ≠ [] → HFrag lhs) : HdRel E (.src lhs) (.src lhs) := by
+  by_cases hE : E = []
+  · exact .inr ⟨hE, rfl⟩
+  · exact .inl (.src (h hE))
+
+set_option hygiene false in
+/-- Closes a goal impossible for the head's real tree `hrl : HdRel E kl klv`
+against `hpl : PE … lhs klv`: by its relation, or, with no cells, by `PE`. -/
+local macro "hdrel_close" : tactic => `(tactic| (rcases hrl with (hrl | ⟨-, he⟩) <;> first
+  | (cases hrl; done)
+  | (cases hrl with | op hn _ => exact (not_hnode hn (fun _ _ _ hf => by cases hf)).elim)
+  | (subst he; cases hpl; done)))
+
 /-- **The head at a base memory `m₀`**, of the fragment, possibly
 reading through the cells `E` of `m₀`: the view locates it at a pointer
 whose literal is offset `off` of block `b`, a slot there, not volatile,
@@ -173,7 +214,7 @@ accessed with chunk `c` at alignment `al`, an integer type other than
 `_Bool` or a pointer type; `bs` encodes `w` at `c`. -/
 structure HdAt (X : Ctx) (m₀ : Mem) (E : List HCell) (lhs : Ast.Expr) (b off : Nat) (c : Chunk) (al : Nat)
     (w : Val) (bs : List AByte) : Prop where
-  frag : HFrag lhs
+  frag : E ≠ [] → HFrag lhs
   loc : ∃ pv, locVal X (hview m₀ E) lhs = some pv ∧ litC (hview m₀ E) pv = .blk b off .whole
   vol : volFree X lhs = true
   acc : accessOf X.L.target (X.L.enums X.act.unit) lhs.ty = some (c, al)
@@ -224,18 +265,18 @@ theorem HdAt.slotAt (h : HdAt X m₀ E lhs b off c al w bs) (hI : HInv m₀ E m)
 
 /-- The head evaluated: a real location related to the view's, whose
 literal is the object's. -/
-theorem HdAt.lhs_done (h : HdAt X m₀ E lhs b off c al w bs) {kl klv : RExpr} (hrel : RRel E kl klv)
+theorem HdAt.lhs_done (h : HdAt X m₀ E lhs b off c al w bs) {kl klv : RExpr} (hrel : HdRel E kl klv)
     (hk : PE X (hview m₀ E) lhs klv) (hd : kl.done.isSome) :
     ∃ p pv fp, Reads fp ∧ kl = .loc p fp ∧ LeafRel E p pv ∧ litC (hview m₀ E) pv = .blk b off .whole := by
   obtain ⟨pv, hpv, hlit⟩ := h.loc
   obtain ⟨q, fp, hq, hf, rfl⟩ := hk.done_loc (hrel.done_of hd) (by simp [hpv])
   rw [hpv] at hq; cases hq
-  cases hrel with
-  | loc hl => exact ⟨_, _, fp, hf, rfl, hl, hlit⟩
+  obtain ⟨p, rfl, hl⟩ := hrel.loc_inv
+  exact ⟨_, _, fp, hf, rfl, hl, hlit⟩
 
 /-- The real location, once evaluated, points to the object. -/
 theorem HdAt.ptrTo (h : HdAt X m₀ E lhs b off c al w bs) (hI : HInv m₀ E m) {kl klv : RExpr}
-    (hrl : RRel E kl klv) (hpl : PE X (hview m₀ E) lhs klv) : ∀ p f, kl = .loc p f → PtrTo m p b off := by
+    (hrl : HdRel E kl klv) (hpl : PE X (hview m₀ E) lhs klv) : ∀ p f, kl = .loc p f → PtrTo m p b off := by
   rintro p f rfl
   obtain ⟨p', pv, f', -, he, hl, hlit⟩ := h.lhs_done hrl hpl (by simp [RExpr.done])
   cases he
@@ -266,7 +307,7 @@ theorem TAvoidB.loc {fl : Footprint} {p : Ptr} (h : TAvoidB B (.loc p fl)) : ∀
 /-- **The node with its operands evaluated has a step**, in a memory
 where the head is a slot the real location points to, when the tail's
 writes are into `B` and the head's reads are off it. -/
-theorem HdAt.red_exists (h : HdAt X m₀ E lhs b off c al w bs) {kl klv : RExpr} (hrl : RRel E kl klv)
+theorem HdAt.red_exists (h : HdAt X m₀ E lhs b off c al w bs) {kl klv : RExpr} (hrl : HdRel E kl klv)
     (hpl : PE X (hview m₀ E) lhs klv) (hdl : kl.done.isSome) (hav : TAvoidB B kl) (hnB : b ∉ B) {f : Footprint}
     (hf : WritesIn B f) {m₁ : Mem} (hs : SlotAt m₁ b off c.size al) (hP : ∀ p fl, kl = .loc p fl → PtrTo m₁ p b off) :
     ∃ r' m', Red X (.op (.assign lhs rhs) ty [kl, .val w f]) m₁ r' m' := by
@@ -278,7 +319,7 @@ theorem HdAt.red_exists (h : HdAt X m₀ E lhs b off c al w bs) {kl klv : RExpr}
 /-- The steps of the node with its operands evaluated that make a value:
 the store through the real location, in the memory with it committed. -/
 theorem HdAt.red_val (h : HdAt X m₀ E lhs b off c al w bs) (hI : HInv m₀ E m) {kl klv k : RExpr}
-    (hrl : RRel E kl klv) (hpl : PE X (hview m₀ E) lhs klv) (hv : k.done.isSome → ∃ f, k = .val w f)
+    (hrl : HdRel E kl klv) (hpl : PE X (hview m₀ E) lhs klv) (hv : k.done.isSome → ∃ f, k = .val w f)
     {v' : Val} {fp' : Footprint} {m' : Mem} (hred : Red X (.op (.assign lhs rhs) ty [kl, k]) m (.val v' fp') m') :
     ∃ p fl f, Reads fl ∧ kl = .loc p fl ∧ k = .val w f ∧ v' = w ∧ MStep E m (m.commit p true) ∧
       m' = setMem (m.commit p true) b off bs ∧ fp' = fl ++ f ++ [asgLTouch m lhs b off c] := by
@@ -288,8 +329,7 @@ theorem HdAt.red_val (h : HdAt X m₀ E lhs b off c al w bs) (hI : HInv m₀ E m
   cases hred
   all_goals first
     | (rcases hty with ⟨k, hk, -⟩ | ⟨q, hq⟩ <;> simp_all [Ast.Expr.ty]; done)
-    | (cases hrl; done)
-    | (cases hrl with | op hn _ => exact (not_hnode hn (fun _ _ _ hf => by cases hf)).elim)
+    | hdrel_close
     | skip
   have hacc := ‹accessOf X.L.target (X.L.enums X.act.unit) _ = some _›
   have hst := ‹m.Store _ _ _ _ _ _ _›
@@ -308,7 +348,7 @@ theorem HdAt.red_val (h : HdAt X m₀ E lhs b off c al w bs) (hI : HInv m₀ E m
 past it, or the store, made (the location committed) or deferred (a store
 is deferred only when its location commits nothing, `Red.defer`). -/
 theorem HdAt.red_node (h : HdAt X m₀ E lhs b off c al w bs) (hI : HInv m₀ E m) {kl klv k : RExpr}
-    (hrl : RRel E kl klv) (hpl : PE X (hview m₀ E) lhs klv) (hv : k.done.isSome → ∃ f, k = .val w f)
+    (hrl : HdRel E kl klv) (hpl : PE X (hview m₀ E) lhs klv) (hv : k.done.isSome → ∃ f, k = .val w f)
     {r' : RExpr} {m' : Mem} (hred : Red X (.op (.assign lhs rhs) ty [kl, k]) m r' m') :
     (∃ st k₀, k = .pend st k₀ ∧ r' = .pend st (.op (.assign lhs rhs) ty [kl, k₀]) ∧ m' = m) ∨
       ∃ p fl f, Reads fl ∧ kl = .loc p fl ∧ k = .val w f ∧
@@ -339,13 +379,13 @@ theorem HdAt.red_node (h : HdAt X m₀ E lhs b off c al w bs) (hI : HInv m₀ E 
       · rw [← h.len]; exact setMem_revert hb rfl
     | @pendLift n' ty' kids i st' k₀ m₀ hl' hki =>
       match i, hki with
-      | 0, hki => simp at hki; subst hki; exact (hrl.not_pend rfl).elim
+      | 0, hki => simp at hki; subst hki; exact (hrl.not_pend hpl rfl).elim
       | 1, hki => simp at hki; subst hki; exact .inl ⟨_, _, rfl, rfl, rfl⟩
-  | .src _, hred => cases hred <;> (first | (cases hrl; done) | (simp [compoundLhs, vmStride] at *; done) | skip)
-  | .loc _ _, hred => cases hred <;> (first | (cases hrl; done) | (simp [compoundLhs, vmStride] at *; done) | skip)
-  | .op _ _ _, hred => cases hred <;> (first | (cases hrl; done) | (simp [compoundLhs, vmStride] at *; done) | skip)
-  | .seqd _ _ _ _, hred => cases hred <;> (first | (cases hrl; done) | (simp [compoundLhs, vmStride] at *; done) | skip)
-  | .hole _, hred => cases hred <;> (first | (cases hrl; done) | (simp [compoundLhs, vmStride] at *; done) | skip)
+  | .src _, hred => cases hred <;> (first | hdrel_close | (simp [compoundLhs, vmStride] at *; done) | skip)
+  | .loc _ _, hred => cases hred <;> (first | hdrel_close | (simp [compoundLhs, vmStride] at *; done) | skip)
+  | .op _ _ _, hred => cases hred <;> (first | hdrel_close | (simp [compoundLhs, vmStride] at *; done) | skip)
+  | .seqd _ _ _ _, hred => cases hred <;> (first | hdrel_close | (simp [compoundLhs, vmStride] at *; done) | skip)
+  | .hole _, hred => cases hred <;> (first | hdrel_close | (simp [compoundLhs, vmStride] at *; done) | skip)
 
 end
 
@@ -357,7 +397,7 @@ variable {L : Linked} {a : Act} {m₀ m : Mem} {E : List HCell} {B : List BlockI
 is the value `w` with writes into `B`, and its left operand's reads are
 off `B`. -/
 theorem HdAt.not_redUB (h : HdAt ⟨L, a⟩ m₀ E lhs b off c al w bs) (hI : HInv m₀ E m) {kl klv k : RExpr}
-    (hrl : RRel E kl klv) (hpl : PE ⟨L, a⟩ (hview m₀ E) lhs klv) (hav : TAvoidB B kl) (hnB : b ∉ B)
+    (hrl : HdRel E kl klv) (hpl : PE ⟨L, a⟩ (hview m₀ E) lhs klv) (hav : TAvoidB B kl) (hnB : b ∉ B)
     (hv : k.done.isSome → ∃ f, k = .val w f ∧ WritesIn B f) :
     ¬ RedUB ⟨L, a⟩ (.op (.assign lhs rhs) ty [kl, k]) m := by
   obtain ⟨htv, hty⟩ := h.ty
@@ -385,12 +425,17 @@ theorem HdAt.not_redUB (h : HdAt ⟨L, a⟩ m₀ E lhs b off c al w bs) (hI : HI
       (rcases hty with ⟨k, hk, -⟩ | ⟨q, hq⟩ <;> simp_all)
   | bitField _ hbf =>
     cases hbf
-    cases hrl with
-    | op hn _ => exact not_hnode hn (fun _ _ _ hf => by cases hf)
+    rcases hrl with hrl | ⟨-, he⟩
+    · cases hrl with
+      | op hn _ => exact not_hnode hn (fun _ _ _ hf => by cases hf)
+    · subst he; cases hpl
   | volBitField hba =>
-    obtain ⟨_, _, _, _, _, rfl⟩ := bfAccessed_assign hba
-    cases hrl with
-    | op hn _ => exact not_hnode hn (fun _ _ _ hf => by cases hf)
+    rcases hrl with hrl | ⟨-, he⟩
+    · obtain ⟨_, _, _, _, _, rfl⟩ := bfAccessed_assign hba
+      cases hrl with
+      | op hn _ => exact not_hnode hn (fun _ _ _ hf => by cases hf)
+    · subst he
+      cases kl <;> cases k <;> first | (simp [bfAccessed] at hba; done) | (cases hpl <;> simp_all [bfAccessed])
   | volAgg hacc _ _ htc =>
     obtain ⟨p, f₁, v₀, f₂, rfl, rfl, he⟩ := accessed_assign hacc
     simp only [Prod.mk.injEq] at he
@@ -402,7 +447,7 @@ theorem HdAt.not_redUB (h : HdAt ⟨L, a⟩ m₀ E lhs b off c al w bs) (hI : HI
 
 /-- **The head's node is inert.** -/
 theorem HdAt.inert_node (h : HdAt ⟨L, a⟩ m₀ E lhs b off c al w bs) (hI : HInv m₀ E m) {kl klv k : RExpr}
-    (hrl : RRel E kl klv) (hpl : PE ⟨L, a⟩ (hview m₀ E) lhs klv) (hav : TAvoidB B kl) (hnB : b ∉ B)
+    (hrl : HdRel E kl klv) (hpl : PE ⟨L, a⟩ (hview m₀ E) lhs klv) (hav : TAvoidB B kl) (hnB : b ∉ B)
     (hv : k.done.isSome → ∃ f, k = .val w f ∧ WritesIn B f) :
     Inert L a m (.op (.assign lhs rhs) ty [kl, k]) := by
   obtain ⟨htv, hty⟩ := h.ty
@@ -443,7 +488,7 @@ theorem RRel.step_avoid (hE : HCells m₀ E) (hI : HInv m₀ E m) {e : Ast.Expr}
     (hrel : RRel E r rv) (hpe : PE ⟨L, a⟩ (hview m₀ E) e rv) (hav : TAvoidB B rv)
     (hla : ∀ bx ∈ B, LoadsAvoid ⟨L, a⟩ (hview m₀ E) bx e) {r₀ x r' : RExpr} (hp : Plug r r₀ x r')
     {m' : Mem} (hr : Red ⟨L, a⟩ r₀ m x m') :
-    ∃ rv', PE ⟨L, a⟩ (hview m₀ E) e rv' ∧ RRel E r' rv' ∧ W rv' < W rv ∧ HInv m₀ E m' ∧ TAvoidB B rv' := by
+    ∃ rv', PE ⟨L, a⟩ (hview m₀ E) e rv' ∧ RRel E r' rv' ∧ W rv' < W rv ∧ MStep E m m' ∧ TAvoidB B rv' := by
   obtain ⟨rv₀, h₀, ex, back⟩ := hrel.plugE hp
   obtain ⟨_, hpa⟩ := ex rv₀
   obtain ⟨e₀, he₀, -⟩ := plug_PE hpa hpe
@@ -453,11 +498,28 @@ theorem RRel.step_avoid (hE : HCells m₀ E) (hI : HInv m₀ E m) {e : Ast.Expr}
   obtain ⟨-, hx₁, hw⟩ := red_PE he₁ hrv
   refine ⟨rv', bk hx₁, hr', plug_W hpb hw, ?_, fun bx hb => red_PE_avoid hpe (hav bx hb) (hla bx hb) hpb hrv⟩
   rcases hm with rfl | ⟨cl, hcl, rfl⟩
-  · exact hI
-  · exact hI.commit hcl
+  · exact .inl rfl
+  · exact .inr ⟨cl, hcl, rfl⟩
 
 theorem TAvoidB.of_rrel {kl klv : RExpr} (hrl : RRel E kl klv) (h : TAvoidB B klv) : TAvoidB B kl := by
   intro bx hb t ht; rw [hrl.touched_eq] at ht; exact h bx hb t ht
+
+theorem TAvoidB.of_hdRel {kl klv : RExpr} (hrl : HdRel E kl klv) (h : TAvoidB B klv) : TAvoidB B kl := by
+  rcases hrl with hrl | ⟨-, rfl⟩
+  · exact h.of_rrel hrl
+  · exact h
+
+theorem HdRel.reads {e : Ast.Expr} {kl klv : RExpr} (hrl : HdRel E kl klv) (hpe : PE ⟨L, a⟩ (hview m₀ E) e klv) :
+    Reads kl.touched := by
+  rcases hrl with hrl | ⟨-, rfl⟩
+  · exact hrl.reads hpe
+  · exact hpe.reads
+
+theorem HdRel.not_exprConflict {e : Ast.Expr} {kl klv : RExpr} (hrl : HdRel E kl klv)
+    (hpe : PE ⟨L, a⟩ (hview m₀ E) e klv) : ¬ ExprConflict kl := by
+  rcases hrl with hrl | ⟨-, rfl⟩
+  · exact hrl.not_exprConflict hpe
+  · exact hpe.not_exprConflict
 
 end
 
@@ -473,7 +535,7 @@ inductive HdF (X : Ctx) (m : Mem) (E : List HCell) (B : List BlockId) (lhs rhs :
     (cat : ValueCat) (loc : SrcPos) (b off : Nat) (bs : List AByte) (w : Val) (FB : RExpr → Mem → Prop) :
     RExpr → Mem → Prop
   | src {M} : FB (.src rhs) M → HdF X m E B lhs rhs ty cat loc b off bs w FB (.src (.mk (.assign lhs rhs) ty cat loc)) M
-  | node {P kl klv k M} : RRel E kl klv → PE X (hview m E) lhs klv → TAvoidB B klv → FB (wrapP P k) M →
+  | node {P kl klv k M} : HdRel E kl klv → PE X (hview m E) lhs klv → TAvoidB B klv → FB (wrapP P k) M →
       HdF X m E B lhs rhs ty cat loc b off bs w FB (wrapP P (.op (.assign lhs rhs) ty [kl, k])) M
   | fired {P fl f g M} : FB (wrapP P (.val w f)) M → Reads fl → WritesIn [b] g →
       HdF X m E B lhs rhs ty cat loc b off bs w FB (wrapP P (.val w (fl ++ f ++ g))) (setMem M b off bs)
@@ -494,14 +556,25 @@ theorem _root_.VerifiedCC.Logic.ChainForms.base (hB : ChainForms L a FB μB m (H
 
 theorem hinv_base {Mt : Mem} (hS : StoresIn B m Mt) {g : Nat → Option Bool} (hg : HChoice m E g) :
     HInv Mt E { Mt with ambChoice := g } :=
-  hg.transfer hS.ambRep hS.ambChoice
+  hg.1.transfer hS.ambRep hS.ambChoice
 
-/-- The tail's forms in a real memory of the run at the base `Mt`. -/
+/-- A memory of the tail's forms with its own choices is its base. -/
+theorem withChoice_base {Mt : Mem} (hS : StoresIn B m Mt) : { Mt with ambChoice := m.ambChoice } = Mt := by
+  rw [← hS.ambChoice]
+
+/-- **The tail's forms after a step of the head** (`MStep`): in the
+same memory, or in one with a class of a cell committed, a real memory
+of the run (the forms' closure, `hC`). -/
 theorem tail_move (hC : ∀ {r M g}, FB r M → HChoice m E g → FB r { M with ambChoice := g }) {Mt : Mem}
-    (hS : StoresIn B m Mt) {r : RExpr} {g : Nat → Option Bool} (hF : FB r { Mt with ambChoice := g }) {M' : Mem}
-    (hI : HInv Mt E M') : FB r M' := by
-  obtain ⟨f, rfl⟩ := hI.eq
-  exact hC (M := { Mt with ambChoice := g }) hF (hI.transfer (m' := m) hS.ambRep.symm hS.ambChoice.symm)
+    (hS : StoresIn B m Mt) {r : RExpr} {g : Nat → Option Bool} (hg : HChoice m E g)
+    (hF : FB r { Mt with ambChoice := g }) {M' : Mem} (hms : MStep E { Mt with ambChoice := g } M') : FB r M' := by
+  rcases hms with rfl | ⟨cl, hcl, rfl⟩
+  · exact hF
+  · have hI := MStep.hInv (hinv_base hS hg) (.inr ⟨cl, hcl, rfl⟩)
+    obtain ⟨f, e⟩ := hI.eq
+    rw [e] at hI ⊢
+    exact hC (M := { Mt with ambChoice := g }) hF
+      ⟨hI.transfer (m' := m) hS.ambRep.symm hS.ambChoice.symm, fun hE => by subst hE; cases hcl⟩
 
 theorem not_kidsConflict_hd {kl k : RExpr} (hr : Reads kl.touched) (hav : TAvoidB B kl)
     (hk : WritesIn B k.touched) : ¬ KidsConflict [kl, k] := by
@@ -524,7 +597,7 @@ theorem hd_nc (hB : ChainForms L a FB μB m (HChoice m E) B w Mf) (hW : ∀ {r M
     rcases plug_pair hp with ⟨he, -⟩ | ⟨kl', hp', -⟩ | ⟨k', hp', -⟩
     · cases he
       have hk := hW hF; rw [touched_wrapP] at hk
-      exact not_kidsConflict_hd (hrl.reads hl) (hav.of_rrel hrl) hk hc.of_unseq
+      exact not_kidsConflict_hd (hrl.reads hl) (hav.of_hdRel hrl) hk hc.of_unseq
     · exact hrl.not_exprConflict hl ⟨n', ty', kids, _, _, hp', hc⟩
     · cases hdk : (wrapP P k).done with
       | none => exact hB.forms.nc hF hdk (exprConflict_wrapP_of ⟨n', ty', kids, _, _, hp', hc⟩)
@@ -555,8 +628,13 @@ theorem hd_inert (hB : ChainForms L a FB μB m (HChoice m E) B w Mf) (ha : LinkG
     rcases plug_wrapP hp with ⟨P₁, st, P₂, rfl, rfl, -⟩ | ⟨e', hp', -⟩
     · exact hB.forms.pend_inert hF _
     rcases plug_pair hp' with ⟨rfl, -⟩ | ⟨kl', hp'', -⟩ | ⟨k', hp'', -⟩
-    · exact hA.inert_node hI hrl (hto hl) (hav.of_rrel hrl) ha.notB (hB.kid hF)
-    · exact hrl.inert_at hA.cells hI (hto hl) hp''
+    · exact hA.inert_node hI hrl (hto hl) (hav.of_hdRel hrl) ha.notB (hB.kid hF)
+    · rcases hrl with hrl | ⟨hE, he⟩
+      · exact hrl.inert_at hA.cells hI (hto hl) hp''
+      · subst he hE
+        obtain rfl := hg.2 rfl
+        rw [withChoice_base hS]
+        exact PE.inert_agree (M := Mt) (ha.agree _ hS) hl hp''
     · cases hdk : (wrapP P k).done with
       | none => exact hB.forms.inert hF hdk (plug_wrapP_in hp'')
       | some _ =>
@@ -591,7 +669,7 @@ theorem hd_step (hB : ChainForms L a FB μB m (HChoice m E) B w Mf)
     | unfold hk =>
       simp [kidsOf] at hk; subst hk
       obtain ⟨pv, hpv, -⟩ := ha.loc
-      refine ⟨.node (P := []) (.src ha.frag) (.src (good_of_locVal hpv)) (fun _ _ => TAvoid.src) hF, ?_⟩
+      refine ⟨.node (P := []) (hdRel_src ha.frag) (.src (good_of_locVal hpv)) (fun _ _ => TAvoid.src) hF, ?_⟩
       have := lkW_node (μB := μB) (lhs := lhs) (rhs := rhs) (P := []) (nd := .assign lhs rhs) (ty := ty)
         (kl := .src lhs) (k := .src rhs)
       simp only [wrapP_nil, List.length_nil] at this
@@ -621,15 +699,28 @@ theorem hd_step (hB : ChainForms L a FB μB m (HChoice m E) B w Mf)
         have hlen2 := hB.kid_len hF
         simp only [List.length_append, List.length_singleton] at hlen2 ⊢
         omega
-      · refine ⟨.fired (tail_move hC hS hF (MStep.hInv hI hms)) hfl (by simp [WritesIn, asgLTouch]), ?_⟩
+      · refine ⟨.fired (tail_move hC hS hg hF hms) hfl (by simp [WritesIn, asgLTouch]), ?_⟩
         rw [lkW_val, lkW_node]; omega
       · refine ⟨.deferred hF hfl (by simp [WritesIn, asgLTouch]), ?_⟩
         rw [lkW_pend, lkW_node]; omega
-    · obtain ⟨klv', hpl', hrl', hlt, hI', hav'⟩ := hrl.step_avoid hA.cells hI (hto hl) hav hla hp'' hred
-      refine ⟨.node hrl' (hfro hpl') hav' (tail_move hC hS hF hI'), ?_⟩
-      have h₁ := hrl.W_eq
-      have h₂ := hrl'.W_eq
-      rw [lkW_node, lkW_node]; omega
+    · rcases hrl with hrl | ⟨hE, he⟩
+      · obtain ⟨klv', hpl', hrl', hlt, hms, hav'⟩ := hrl.step_avoid hA.cells hI (hto hl) hav hla hp'' hred
+        refine ⟨.node (.inl hrl') (hfro hpl') hav' (tail_move hC hS hg hF hms), ?_⟩
+        have h₁ := hrl.W_eq
+        have h₂ := hrl'.W_eq
+        rw [lkW_node, lkW_node]; omega
+      · -- No cells: the head is read in the memory itself, which its steps leave as it is.
+        subst he hE
+        obtain rfl := hg.2 rfl
+        rw [withChoice_base hS] at hred hF
+        have hag := ha.agree _ hS
+        have hM : PE ⟨L, a⟩ Mt lhs kl := hl.agree hag
+        obtain ⟨e₀, he₀, back⟩ := plug_PE hp'' hM
+        obtain ⟨rfl, hx, hw⟩ := red_PE he₀ hred
+        have := plug_W hp'' hw
+        refine ⟨.node (.inr ⟨rfl, rfl⟩) ((back hx).agree fun e₁ hs => (hag e₁ hs).symm)
+          (fun bx hbx => red_PE_avoid hM (hav bx hbx) ((ha.avoid bx hbx).agree hag) hp'' hred) hF, ?_⟩
+        rw [lkW_node, lkW_node]; omega
     · cases hdk : (wrapP P k).done with
       | none =>
         obtain ⟨hF', hlt⟩ := hB.forms.step hF hdk (plug_wrapP_in hp'') hred
@@ -680,8 +771,15 @@ theorem hd_ex (hB : ChainForms L a FB μB m (HChoice m E) B w Mf) (ha : LinkG �
     obtain ⟨hto, -, -⟩ := ha.view_at hS
     cases hdl : kl.done with
     | none =>
-      obtain ⟨r₀, x, r', m', hp, hb, hred⟩ := hrl.exists_red hA.cells hI (hto hl) hdl
-      exact ⟨_, _, _, _, plug_wrapP_in (.kid (i := 0) rfl hp), hred, hb⟩
+      rcases hrl with hrl | ⟨hE, he⟩
+      · obtain ⟨r₀, x, r', m', hp, hb, hred⟩ := hrl.exists_red hA.cells hI (hto hl) hdl
+        exact ⟨_, _, _, _, plug_wrapP_in (.kid (i := 0) rfl hp), hred, hb⟩
+      · subst he hE
+        obtain rfl := hg.2 rfl
+        rw [withChoice_base hS]
+        have hM : PE ⟨L, a⟩ Mt lhs kl := hl.agree (ha.agree _ hS)
+        obtain ⟨r₀, x, r', hp, ⟨e₀, he₀⟩, hred⟩ := exists_red hM hdl
+        exact ⟨_, _, _, _, plug_wrapP_in (.kid (i := 0) rfl hp), hred, he₀.not_builtin⟩
     | some _ =>
       cases hdk : (wrapP P k).done with
       | none =>
@@ -692,7 +790,7 @@ theorem hd_ex (hB : ChainForms L a FB μB m (HChoice m E) B w Mf) (ha : LinkG �
       | some _ =>
         obtain ⟨rfl, f, rfl, hf⟩ := hB.kid_done hF (by simp [hdk])
         obtain ⟨r', m', hred⟩ := hA.red_exists (rhs := rhs) (ty := ty) hrl (hto hl) (by simp [hdl])
-          (hav.of_rrel hrl) ha.notB hf (hA.slotAt hI) (hA.ptrTo hI hrl (hto hl))
+          (hav.of_hdRel hrl) ha.notB hf (hA.slotAt hI) (hA.ptrTo hI hrl (hto hl))
         exact ⟨_, _, _, _, .here, hred, rfl⟩
   | @fired P fl f g M hF hfl hg =>
     cases P with
@@ -880,7 +978,7 @@ theorem reach_assignChainG (hIK : IKeep I K) (hch : AsgChain ⟨L, A⟩ M c w bs
     (h : ∀ M₁, HInv M E M₁ → I (.stmt .null k A stk (setMem (setMems M₁ B bs) b off bs), log) →
       Reach (openLTS L E') I W Q (.stmt .null k A stk (setMem (setMems M₁ B bs) b off bs), log)) :
     Reach (openLTS L E') I W Q (.stmt (.expr (.mk (.assign lhs rhs) ty cat loc)) k A stk M, log) := by
-  obtain ⟨F, μ, hC, h0, hW, hCl⟩ := hch.formsQ (Q := HChoice M E) (HInv.refl M E) fun g hg => hcm _ hg
+  obtain ⟨F, μ, hC, h0, hW, hCl⟩ := hch.formsQ (Q := HChoice M E) ⟨HInv.refl M E, fun _ => rfl⟩ fun g hg => hcm _ hg.1
   have hC' := hC.assignG (ty := ty) (cat := cat) (loc := loc) (rhs := rhs) hW hCl ha
   refine reach_formsStmt hIK hC'.forms (.src h0) (fun r M' hr hd => ?_)
     (fun r M' hr => by
@@ -894,7 +992,7 @@ theorem reach_assignChainG (hIK : IKeep I K) (hch : AsgChain ⟨L, A⟩ M c w bs
         setMem (setMems { M with ambChoice := g } B bs) b off bs := by
       rw [setMems_withChoice M B bs g, setMem_withChoice (setMems M B bs) g]
     rw [e] at hI' ⊢
-    exact h _ hg hI'
+    exact h _ hg.1 hI'
 
 /-- **`lhs = x₁ = … = xₖ = e;` over the frame**, the head through the
 view of the cells `E` (module documentation): the tail's variables the
@@ -909,7 +1007,7 @@ theorem reach_vcg_assignChainMixed (hIK : IKeep I K) (hF : FrB heap L m₀ A S M
     (hxs : ∀ p ∈ xs, look S p.1 = some p.2 ∧ p.2.lay = .int n sg al') (hnd : (xs.map (·.1)).Nodup)
     (hch : AsgChain ⟨L, A⟩ M (.int n sg) (.int v) ((bytesOfInt n v).map AByte.int) rhs (xs.map (·.2.b)))
     (hcm : ∀ M₁, HInv M E M₁ → ∀ e₀, Sub e₀ (chainCore rhs (xs.map (·.2.b))) → ValsAgree ⟨L, A⟩ M₁ M e₀)
-    (hl : HFrag lhs) {pv : Ptr} (hloc : locVal ⟨L, A⟩ (hview M E) lhs = some pv)
+    (hl : E ≠ [] → HFrag lhs) {pv : Ptr} (hloc : locVal ⟨L, A⟩ (hview M E) lhs = some pv)
     (hlit : litC (hview M E) pv = .blk b off .whole) (hvol : volFree ⟨L, A⟩ lhs = true)
     (hacc : accessOf L.target (L.enums A.unit) lhs.ty = some (.int n sg, al)) (hit : intTy lhs.ty = true)
     (hs : SlotAt M b off n al) (hd : HeapDest m₀ M b)

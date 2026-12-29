@@ -24,7 +24,8 @@ store, which may itself be deferred. The proof goes through the value
   are into `B`, and whose done forms end at `Mf` with choices `g`. A
   chain on its own takes `SameChoice m` (`m`'s own choices); one
   evaluated beside an operand that may commit an ambiguity class
-  (`Mem.commitAdd`) takes the choices that operand may make.
+  (`Mem.commitAdd`) takes a set containing the choices that operand may
+  make.
 * `ChainForms.pure`: a pure expression of value `w`, `B = []`, its
   values the same at every choice of `Q`.
 * `ChainForms.assign`: from those of `rhs`, those of `lhs = rhs` (`LkF`)
