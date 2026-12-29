@@ -232,7 +232,7 @@ theorem reach_enterGH {I W : State × List Event → Prop} {K : BlockId → Prop
   refine reach_calls (L := L) (E := E') (log := log) (c := c) (k := kk) (a := a) (stk := stk)
     (fun M' k => CGH L a M E f es fty gen ty cat l bg M' k) μ hc ?_ ?_ ?_ ?_ ?_ ?_ M _ (.src (.refl M E))
   · intro M' k h
-    exact hIK _ _ log M M' rfl rfl (Kept.of_blocks h.hInv.blocks) hI
+    exact hIK _ _ log M M' rfl rfl (Kept.of_blocks h.hInv.blocks (Nat.le_of_eq h.hInv.next.symm)) hI
   · intro M' k h hd
     cases h <;> simp [RExpr.done] at hd
   · intro M' k h hd
@@ -291,7 +291,7 @@ theorem reach_callGH {I W Q : State × List Event → Prop} {K : BlockId → Pro
   have hK₁ : ∀ b, K b → b < M₁.next := fun b hb => by
     obtain ⟨g, rfl⟩ := hI₁.eq; exact hK b hb
   have hIe : I (entryState L u d b M₁ ws (.internal (.hole fp) c kk a :: stk), log) :=
-    hIK _ _ log M _ rfl rfl (Kept.trans (Kept.of_blocks hI₁.blocks) (Kept.pushArgs hkM.fit hkM.ok.fresh hK₁)) hI
+    hIK _ _ log M _ rfl rfl (Kept.trans (Kept.of_blocks hI₁.blocks (Nat.le_of_eq hI₁.next.symm)) (Kept.pushArgs hkM.fit hkM.ok.fresh hK₁)) hI
   refine hS log Q M₁ _ ws hstk hIe hkM.ok (hpre M₁ ws hI₁ hws) fun k' m₂ a' w log' hI' hfn hu hok₂ hpo => ?_
   refine reach_retInternal (by rw [hfn, hu]; exact hkM.callee.retMem) ((hsc _ _ _ _ _ hI₁ hws hpo).passable _)
     (by rw [hfn]; exact hkM.callee.noreturn) ⟨fp, _, .here⟩ hI' fun fp' e' hpr => ?_
