@@ -23,18 +23,52 @@ memory after the commit, then the value with the store made, in `storePtrMem` of
 * `reach_ptrCompoundAmbUpStmt`, `reach_nullForIncPtrCompoundAmbUp`: the statement `p += n;`
   and the `for` step `++i, p += n`.
 * `reach_vcg_ptrCompoundAmbUp`, `reach_vcg_nullForIncPtrCompoundAmbUp`: over the frame, for
-  a pointer slot `p`, the commit made at both its ends (`FrB.commit`), with the class
-  committed to `b₂`.
+  a pointer slot `p`, the commit made at both its ends (`FrB.commit`), every block below
+  `M.next` other than the destination slots' as in the committed memory (`KeptOut`: by
+  `keptOut_setMem` for the statement; for the `for` step, `keptOut_commit` carries the integer
+  store's through the commit), with the class committed to `b₂`.
 * `HInv.choice_cases`: a class uncommitted in the first memory of a run related by `HInv` in
   the heap-expression simulation (`HeapSim.lean`) is uncommitted or committed to its upper
   block; a proof splits on the two,
   the first by these rules, the second by the committed ones (`litC`).
+* `reach_vcg_nullForIncPtrCompoundTo`: the `for` step `++i, p += n` for any pointer in `p`
+  whose move (`addPtr`) is a block pointer, at the same entry memory.
+* `reach_vcg_nullForIncPtrCompoundAmb`: the `for` step through an ambiguity uncommitted or
+  committed to `b₂`, both cases in one, the continuation's frame at `m₀.commit … true` in both.
+* `reach_vcg_nullForIncPtrCompoundLit`: the `for` step for a pointer whose literal is a block
+  pointer (`litC`; updatecan's `++i, ph += M`, naugraph.c:155, after pass 1 committed `ph`).
 -/
 
 namespace VerifiedCC.Logic.VCG
 
 open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Sem VerifiedCC.Logic LeanCFrontend LeanCFrontend.Ast
   TrackerTheorems.Run
+
+/-- `stepRest` agreeing is kept by a commit on both sides (`Mem.commit` reads only the choice
+and representative maps, which `stepRest` keeps). -/
+theorem stepRest_commit {m m' : Mem} (h : stepRest m' = stepRest m) (q : Ptr) (c : Bool) :
+    stepRest (m'.commit q c) = stepRest (m.commit q c) := by
+  have hc : (stepRest m').ambChoice = (stepRest m).ambChoice := by rw [h]
+  have hr : (stepRest m').ambRep = (stepRest m).ambRep := by rw [h]
+  simp only [stepRest] at hc hr
+  have key : ∀ F R, stepRest { m' with ambChoice := F, ambRep := R } =
+      stepRest { m with ambChoice := F, ambRep := R } := fun F R =>
+    congrArg (fun x : Mem => { x with ambChoice := F, ambRep := R }) h
+  unfold Mem.commit
+  cases q with
+  | amb b₁ b₂ i s =>
+    simp only [Mem.choiceOf, hc, hr]
+    by_cases hn : m.ambChoice (m.ambRep i) = none
+    · simp only [hn, ite_true]; exact key _ _
+    · simp only [hn, ite_false]; exact h
+  | _ => exact h
+
+/-- **`KeptOut` is kept by the same commit on both sides.** -/
+theorem keptOut_commit {X : List BlockId} {m m' : Mem} (h : KeptOut X m m') (q : Ptr) (c : Bool) :
+    KeptOut X (m.commit q c) (m'.commit q c) :=
+  ⟨fun b hb hx => by
+    rw [PtrTo.commit_blocks, PtrTo.commit_blocks]
+    exact h.blocks b (by simpa [commit_next] using hb) hx, stepRest_commit h.rest q c⟩
 
 /-- **A class uncommitted in the first memory of a run related by `HInv`** (the heap-expression
 simulation) is uncommitted, or committed to its upper block (`HeapFrame.choice`). -/
@@ -690,13 +724,15 @@ theorem reach_vcg_ptrCompoundAmbUp (hIK : IKeep I K) (hF : FrB heap L m₀ A S M
     (hI : I (.stmt (.expr (.mk (.ptrCompoundAssign (.mk (.var (.local x)) t .lvalue l) rhs sz false) ty cat loc)) k
       A stk M, log))
     (h : ∀ M', FrB heap L (m₀.commit (.amb b₁ b₂ j ps) true) A (upd S x (.ptr (.blk b₂ (y * sz).toNat ps))) M' →
+      KeptOut [s.b] (M.commit (.amb b₁ b₂ j ps) true) M' →
       (∀ b, K b → b < (m₀.commit (.amb b₁ b₂ j ps) true).next) → M'.choiceOf j = some true →
       I (.stmt .null k A stk M', log) → Reach (openLTS L E) I W Q (.stmt .null k A stk M', log)) :
     Reach (openLTS L E) I W Q
       (.stmt (.expr (.mk (.ptrCompoundAssign (.mk (.var (.local x)) t .lvalue l) rhs sz false) ty cat loc)) k A stk
         M, log) :=
   reach_ptrCompoundAmbUpStmt hIK (hF.pcu hl hlay hv hlo hvt hy hj hb hal hob hk0 hks) (hF.notK hK hl) hI
-    fun hI' => h _ ((hF.commit (.amb b₁ b₂ j ps) true).storePtr hl hlay _) (by simpa [commit_next] using hK)
+    fun hI' => h _ ((hF.commit (.amb b₁ b₂ j ps) true).storePtr hl hlay _) (keptOut_setMem _ _ _ _)
+      (by simpa [commit_next] using hK)
       (by rw [setMem_choiceOf]; exact PtrTo.choiceOf_commit_self hj) hI'
 
 
@@ -730,6 +766,7 @@ theorem reach_vcg_nullForIncPtrCompoundAmbUp (hIK : IKeep I K) (hF : FrB heap L 
       A stk M, log))
     (h : ∀ M', FrB heap L (m₀.commit (.amb b₁ b₂ j ps) true) A
         (upd (upd S x (.int v')) xp (.ptr (.blk b₂ (y * sz).toNat ps))) M' →
+      KeptOut [s.b, sp.b] (M.commit (.amb b₁ b₂ j ps) true) M' →
       (∀ b, K b → b < (m₀.commit (.amb b₁ b₂ j ps) true).next) → M'.choiceOf j = some true →
       I (.stmt (.for c (some (.mk (.comma
         (.mk (.incDec pre inc (.mk (.var (.local x)) t .lvalue l) kd ct fe) ty₁ cat₁ loc₁)
@@ -757,8 +794,172 @@ theorem reach_vcg_nullForIncPtrCompoundAmbUp (hIK : IKeep I K) (hF : FrB heap L 
   exact reach_nullForIncPtrCompoundAmbUp hIK
     ⟨⟨.local s.x, t, l, rfl, hok.loc, hlo.1, hok.vol, hlo.2, hkl⟩, hva.2, kc, sg', w, hct, hkd, har⟩ ha hnk
     (hF₁.notK hK hlp) hI (h _ ((hF₁.commit (.amb b₁ b₂ j ps) true).storePtr hlp hlayp _)
+      ((keptOut_commit (keptOut_storeMem _ _ _ _) _ true).trans (keptOut_setMem _ _ _ _)
+        (by simp [commit_next, storeMem_next]))
       (by simpa [commit_next] using hK)
       (by rw [setMem_choiceOf]; exact PtrTo.choiceOf_commit_self hj₁))
+
+
+/-- **The end of a pass through a `for` body whose step is `++i, p += n`, `p` holding any
+pointer `q` whose move (`hadd`) is a block pointer** (`reach_vcg_nullForIncPtrCompound`'s
+`.blk` slot value generalised: an ambiguity committed to its upper block moves as its
+literal, `addPtr_litC`): the frame at the same entry memory, every block below `M.next` other
+than `i`'s and `p`'s slots as in `M` (`KeptOut`), and every choice as it was. -/
+theorem reach_vcg_nullForIncPtrCompoundTo (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {x : String}
+    {s : Slot} (hl : look S x = some s) {n : Nat} {sg : Bool}
+    {al : Nat} (hlay : s.lay = .int n sg al) {z : Int} (hv : s.v = .int z) {t : QualType} {l : SrcPos}
+    (hlo : LayOK L A t (.int n sg al)) {kl : IntKind} (hkl : t.ty = .int kl) {pre inc : Bool} {kd : ArithKind}
+    {ct : QualType} {fe : Bool} {kc : IntKind} {sg' : Bool} {w : Nat} {r : Int} (hct : ct.ty = .int kc)
+    (hkd : arithIntOf kd = some (sg', w)) {z' : Int} (hzc : convInt L.target kc z = z')
+    (har : intArith (if inc then .add else .sub) sg' w z' 1 = some r) {r' : Int} (hrc : convInt L.target kl r = r')
+    {v' : Int} (hw : wrapInt sg n r' = v') {ty₁ : QualType} {cat₁ : ValueCat} {loc₁ : SrcPos}
+    {xp : String} {sp : Slot} (hlp : look (upd S x (.int v')) xp = some sp) (hlayp : sp.lay = .ptr) {q : Ptr}
+    (hvp : sp.v = .ptr q) {tp : QualType} {lp : SrcPos}
+    (hlop : LayOK L A tp .ptr) (hvtp : tp.quals.volatile = false) {rhs : Ast.Expr} {y : Int}
+    (hy : ∀ M₁, FrB heap L m₀ A (upd S x (.int v')) M₁ → KeptOut [s.b] M M₁ →
+      VerifiedCC.Logic.pureVal ⟨L, A⟩ M₁ rhs = some y) {sub : Bool} {sz : Nat} {bq : BlockId} {o : Nat}
+    {ps : PtrSub} (hadd : addPtr M q (cpdBy sub y sz) = some (.blk bq o ps))
+    {ty₂ : QualType} {cat₂ : ValueCat} {loc₂ : SrcPos} {ty : QualType} {cat : ValueCat} {loc : SrcPos}
+    {c : Option Ast.Expr} {body : Stmt} {i : ForInit}
+    (hK : ∀ b, K b → b < m₀.next)
+    (hI : I (.stmt .null (.loopFor c (some (.mk (.comma
+      (.mk (.incDec pre inc (.mk (.var (.local x)) t .lvalue l) kd ct fe) ty₁ cat₁ loc₁)
+      (.mk (.ptrCompoundAssign (.mk (.var (.local xp)) tp .lvalue lp) rhs sz sub) ty₂ cat₂ loc₂)) ty cat loc)) body i k)
+      A stk M, log))
+    (h : ∀ M', FrB heap L m₀ A (upd (upd S x (.int v')) xp (.ptr (.blk bq o ps))) M' →
+      KeptOut [s.b, sp.b] M M' → (∀ j, M'.choiceOf j = M.choiceOf j) → I (.stmt (.for c (some (.mk (.comma
+        (.mk (.incDec pre inc (.mk (.var (.local x)) t .lvalue l) kd ct fe) ty₁ cat₁ loc₁)
+        (.mk (.ptrCompoundAssign (.mk (.var (.local xp)) tp .lvalue lp) rhs sz sub) ty₂ cat₂ loc₂)) ty cat loc)) body i)
+        k A stk M', log) →
+      Reach (openLTS L E) I W Q (.stmt (.for c (some (.mk (.comma
+        (.mk (.incDec pre inc (.mk (.var (.local x)) t .lvalue l) kd ct fe) ty₁ cat₁ loc₁)
+        (.mk (.ptrCompoundAssign (.mk (.var (.local xp)) tp .lvalue lp) rhs sz sub) ty₂ cat₂ loc₂)) ty cat loc)) body i)
+        k A stk M', log)) :
+    Reach (openLTS L E) I W Q (.stmt .null (.loopFor c (some (.mk (.comma
+      (.mk (.incDec pre inc (.mk (.var (.local x)) t .lvalue l) kd ct fe) ty₁ cat₁ loc₁)
+      (.mk (.ptrCompoundAssign (.mk (.var (.local xp)) tp .lvalue lp) rhs sz sub) ty₂ cat₂ loc₂)) ty cat loc)) body i k)
+      A stk M, log) := by
+  subst hzc hrc
+  have hnk := hF.notK hK hl
+  obtain ⟨hs, rfl⟩ := lookL_mem hl
+  have hok := hF.base.slots s (by simpa [flat] using hs)
+  have hva := hok.val; rw [hlay, hv] at hva
+  have hF₁ : FrB _ _ _ _ _ _ := hw ▸ hF.store hl hlay (convInt L.target kl r)
+  have ha := hF₁.pcpd (l := lp) hlp hlayp hvp hlop hvtp (hy _ hF₁ (keptOut_storeMem _ _ _ _))
+    (by rw [storeMem_eq_setMem, addPtr_setMem]; exact hadd)
+  exact reach_nullForIncPtrCompound hIK
+    ⟨⟨.local s.x, t, l, rfl, hok.loc, hlo.1, hok.vol, hlo.2, hkl⟩, hva.2, kc, sg', w, hct, hkd, har⟩ ha hnk
+    (hF₁.notK hK hlp) hI (h _ (hF₁.storePtr hlp hlayp _)
+      ((keptOut_storeMem _ _ _ _).trans (keptOut_setMem _ _ _ _) (Nat.le_of_eq storeMem_next.symm))
+      fun _ => by simp [storeMem_eq_setMem])
+
+/-- **The end of a pass through a `for` body whose step is `++i, p += n`, `p` holding an
+ambiguity `.amb b₁ b₂ j ps` moved up, uncommitted or committed to its upper block** (densenauty's
+`++i, gi += m`, the class committed by naugraph.c:665's heap test, or not yet): the premises of
+`reach_vcg_nullForIncPtrCompoundAmbUp` with the choice either case `HInv.choice_cases` leaves.
+In both cases the continuation gets the frame at the entry memory after the commit
+(`m₀.commit … true`, which is `m₀` when the class is committed already), every block below
+`M.next` other than `i`'s and `p`'s slots as in the committed memory `M.commit … true`
+(`KeptOut`), and the class committed to `b₂`. -/
+theorem reach_vcg_nullForIncPtrCompoundAmb (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {x : String}
+    {s : Slot} (hl : look S x = some s) {n : Nat} {sg : Bool}
+    {al : Nat} (hlay : s.lay = .int n sg al) {z : Int} (hv : s.v = .int z) {t : QualType} {l : SrcPos}
+    (hlo : LayOK L A t (.int n sg al)) {kl : IntKind} (hkl : t.ty = .int kl) {pre inc : Bool} {kd : ArithKind}
+    {ct : QualType} {fe : Bool} {kc : IntKind} {sg' : Bool} {w : Nat} {r : Int} (hct : ct.ty = .int kc)
+    (hkd : arithIntOf kd = some (sg', w)) {z' : Int} (hzc : convInt L.target kc z = z')
+    (har : intArith (if inc then .add else .sub) sg' w z' 1 = some r) {r' : Int} (hrc : convInt L.target kl r = r')
+    {v' : Int} (hw : wrapInt sg n r' = v') {ty₁ : QualType} {cat₁ : ValueCat} {loc₁ : SrcPos}
+    {xp : String} {sp : Slot} (hlp : look (upd S x (.int v')) xp = some sp) (hlayp : sp.lay = .ptr)
+    {b₁ b₂ : BlockId} {j : Nat} {ps : PtrSub} (hvp : sp.v = .ptr (.amb b₁ b₂ j ps))
+    (hch : M.choiceOf j = none ∨ M.choiceOf j = some true)
+    {blk : Block} (hb : M.blocks b₂ = some blk) (hne : b₂ ≠ s.b) (hal : blk.alive = true)
+    (hob : blk.isObject = true) {tp : QualType} {lp : SrcPos}
+    (hlop : LayOK L A tp .ptr) (hvtp : tp.quals.volatile = false) {rhs : Ast.Expr} {y : Int}
+    (hy : ∀ M₁, FrB heap L m₀ A (upd S x (.int v')) M₁ → KeptOut [s.b] M M₁ →
+      VerifiedCC.Logic.pureVal ⟨L, A⟩ M₁ rhs = some y) {sz : Nat} (hk0 : 0 < y * sz) (hks : y * sz ≤ blk.size)
+    {ty₂ : QualType} {cat₂ : ValueCat} {loc₂ : SrcPos} {ty : QualType} {cat : ValueCat} {loc : SrcPos}
+    {c : Option Ast.Expr} {body : Stmt} {i : ForInit}
+    (hK : ∀ b, K b → b < m₀.next)
+    (hI : I (.stmt .null (.loopFor c (some (.mk (.comma
+      (.mk (.incDec pre inc (.mk (.var (.local x)) t .lvalue l) kd ct fe) ty₁ cat₁ loc₁)
+      (.mk (.ptrCompoundAssign (.mk (.var (.local xp)) tp .lvalue lp) rhs sz false) ty₂ cat₂ loc₂)) ty cat loc)) body i k)
+      A stk M, log))
+    (h : ∀ M', FrB heap L (m₀.commit (.amb b₁ b₂ j ps) true) A
+        (upd (upd S x (.int v')) xp (.ptr (.blk b₂ (y * sz).toNat ps))) M' →
+      KeptOut [s.b, sp.b] (M.commit (.amb b₁ b₂ j ps) true) M' → M'.choiceOf j = some true →
+      I (.stmt (.for c (some (.mk (.comma
+        (.mk (.incDec pre inc (.mk (.var (.local x)) t .lvalue l) kd ct fe) ty₁ cat₁ loc₁)
+        (.mk (.ptrCompoundAssign (.mk (.var (.local xp)) tp .lvalue lp) rhs sz false) ty₂ cat₂ loc₂)) ty cat loc)) body i)
+        k A stk M', log) →
+      Reach (openLTS L E) I W Q (.stmt (.for c (some (.mk (.comma
+        (.mk (.incDec pre inc (.mk (.var (.local x)) t .lvalue l) kd ct fe) ty₁ cat₁ loc₁)
+        (.mk (.ptrCompoundAssign (.mk (.var (.local xp)) tp .lvalue lp) rhs sz false) ty₂ cat₂ loc₂)) ty cat loc)) body i)
+        k A stk M', log)) :
+    Reach (openLTS L E) I W Q (.stmt .null (.loopFor c (some (.mk (.comma
+      (.mk (.incDec pre inc (.mk (.var (.local x)) t .lvalue l) kd ct fe) ty₁ cat₁ loc₁)
+      (.mk (.ptrCompoundAssign (.mk (.var (.local xp)) tp .lvalue lp) rhs sz false) ty₂ cat₂ loc₂)) ty cat loc)) body i k)
+      A stk M, log) := by
+  rcases hch with hj | hc
+  · exact reach_vcg_nullForIncPtrCompoundAmbUp hIK hF hl hlay hv hlo hkl hct hkd hzc har hrc hw hlp hlayp hvp hj hb hne
+      hal hob hlop hvtp hy hk0 hks hK hI fun M' hF' hko _ hc' hI' => h M' hF' hko hc' hI'
+  · -- committed to `b₂`: the commit is the identity on both memories, and the literal moves
+    have hc₀ : m₀.choiceOf j = some true := by
+      obtain ⟨e₁, e₂⟩ := hF.choice; simpa [Mem.choiceOf, e₁, e₂] using hc
+    have eM : M.commit (.amb b₁ b₂ j ps) true = M := by simp [Mem.commit, hc]
+    have e₀ : m₀.commit (.amb b₁ b₂ j ps) true = m₀ := by simp [Mem.commit, hc₀]
+    have hadd : addPtr M (.amb b₁ b₂ j ps) (cpdBy false y sz) = some (.blk b₂ (y * sz).toNat ps) := by
+      have h0 : 0 ≤ y * sz := by omega
+      rw [addPtr_amb, ite_eq_left hc]
+      simp [addPtr, cpdBy, hb, hal, hob, h0, hks]
+    exact reach_vcg_nullForIncPtrCompoundTo hIK hF hl hlay hv hlo hkl hct hkd hzc har hrc hw hlp hlayp hvp hlop hvtp
+      hy hadd hK hI fun M' hF' hko hch' hI' => h M' (by rw [e₀]; exact hF') (by rw [eM]; exact hko)
+        (by rw [hch']; exact hc) hI'
+
+/-- **The end of a pass through a `for` body whose step is `++i, p += n`, `p` holding a pointer
+`q` whose literal is a block pointer** (`litC M q = .blk bq off ps`: a block pointer, or an
+ambiguity already committed to its upper block, as `reach_vcg_ptrCompoundStmt`; updatecan's
+`++i, ph += m` at naugraph.c:155 after pass 1 committed `ph`): `reach_vcg_nullForIncPtrCompound`
+with the move of the literal (`hadd`, `addPtr_litC`). The continuation gets the frame, every
+block below `M.next` other than `i`'s and `p`'s slots as in `M` (`KeptOut`), and every choice as
+it was. -/
+theorem reach_vcg_nullForIncPtrCompoundLit (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {x : String}
+    {s : Slot} (hl : look S x = some s) {n : Nat} {sg : Bool}
+    {al : Nat} (hlay : s.lay = .int n sg al) {z : Int} (hv : s.v = .int z) {t : QualType} {l : SrcPos}
+    (hlo : LayOK L A t (.int n sg al)) {kl : IntKind} (hkl : t.ty = .int kl) {pre inc : Bool} {kd : ArithKind}
+    {ct : QualType} {fe : Bool} {kc : IntKind} {sg' : Bool} {w : Nat} {r : Int} (hct : ct.ty = .int kc)
+    (hkd : arithIntOf kd = some (sg', w)) {z' : Int} (hzc : convInt L.target kc z = z')
+    (har : intArith (if inc then .add else .sub) sg' w z' 1 = some r) {r' : Int} (hrc : convInt L.target kl r = r')
+    {v' : Int} (hw : wrapInt sg n r' = v') {ty₁ : QualType} {cat₁ : ValueCat} {loc₁ : SrcPos}
+    {xp : String} {sp : Slot} (hlp : look (upd S x (.int v')) xp = some sp) (hlayp : sp.lay = .ptr)
+    {q : Ptr} (hvp : sp.v = .ptr q) {bq : BlockId} {off : Nat} {ps : PtrSub} (hlit : litC M q = .blk bq off ps)
+    {tp : QualType} {lp : SrcPos}
+    (hlop : LayOK L A tp .ptr) (hvtp : tp.quals.volatile = false) {rhs : Ast.Expr} {y : Int}
+    (hy : ∀ M₁, FrB heap L m₀ A (upd S x (.int v')) M₁ → KeptOut [s.b] M M₁ →
+      VerifiedCC.Logic.pureVal ⟨L, A⟩ M₁ rhs = some y) {sub : Bool} {sz : Nat}
+    (hadd : addPtr M (.blk bq off ps) (cpdBy sub y sz) = some (.blk bq (((off : Int) + cpdBy sub y sz).toNat) ps))
+    {ty₂ : QualType} {cat₂ : ValueCat} {loc₂ : SrcPos} {ty : QualType} {cat : ValueCat} {loc : SrcPos}
+    {c : Option Ast.Expr} {body : Stmt} {i : ForInit}
+    (hK : ∀ b, K b → b < m₀.next)
+    (hI : I (.stmt .null (.loopFor c (some (.mk (.comma
+      (.mk (.incDec pre inc (.mk (.var (.local x)) t .lvalue l) kd ct fe) ty₁ cat₁ loc₁)
+      (.mk (.ptrCompoundAssign (.mk (.var (.local xp)) tp .lvalue lp) rhs sz sub) ty₂ cat₂ loc₂)) ty cat loc)) body i k)
+      A stk M, log))
+    (h : ∀ M', FrB heap L m₀ A (upd (upd S x (.int v')) xp (.ptr (.blk bq (((off : Int) + cpdBy sub y sz).toNat) ps))) M' →
+      KeptOut [s.b, sp.b] M M' → (∀ j, M'.choiceOf j = M.choiceOf j) →
+      I (.stmt (.for c (some (.mk (.comma
+        (.mk (.incDec pre inc (.mk (.var (.local x)) t .lvalue l) kd ct fe) ty₁ cat₁ loc₁)
+        (.mk (.ptrCompoundAssign (.mk (.var (.local xp)) tp .lvalue lp) rhs sz sub) ty₂ cat₂ loc₂)) ty cat loc)) body i)
+        k A stk M', log) →
+      Reach (openLTS L E) I W Q (.stmt (.for c (some (.mk (.comma
+        (.mk (.incDec pre inc (.mk (.var (.local x)) t .lvalue l) kd ct fe) ty₁ cat₁ loc₁)
+        (.mk (.ptrCompoundAssign (.mk (.var (.local xp)) tp .lvalue lp) rhs sz sub) ty₂ cat₂ loc₂)) ty cat loc)) body i)
+        k A stk M', log)) :
+    Reach (openLTS L E) I W Q (.stmt .null (.loopFor c (some (.mk (.comma
+      (.mk (.incDec pre inc (.mk (.var (.local x)) t .lvalue l) kd ct fe) ty₁ cat₁ loc₁)
+      (.mk (.ptrCompoundAssign (.mk (.var (.local xp)) tp .lvalue lp) rhs sz sub) ty₂ cat₂ loc₂)) ty cat loc)) body i k)
+      A stk M, log) :=
+  reach_vcg_nullForIncPtrCompoundTo hIK hF hl hlay hv hlo hkl hct hkd hzc har hrc hw hlp hlayp hvp hlop hvtp hy
+    (by rw [addPtr_litC, hlit]; exact hadd) hK hI h
 
 end
 

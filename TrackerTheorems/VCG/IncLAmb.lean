@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import TrackerTheorems.VCG.AmbUp
 import TrackerTheorems.VCG.IncLt
+import TrackerTheorems.VCG.HeapDest
 
 /-!
 # `++pa[i]` through an uncommitted ambiguity
@@ -22,8 +23,10 @@ access and arithmetic facts.
   node, which commits the class to `b₂`.
 * `IncUp`, `IUF`, `IncUp.forms`, `reach_incLAmb`: the evaluation, the lvalue before its
   addition fires in the first memory (`DPre`), then `ISL` in the memory after the commit.
-* `reach_vcg_incLAmb`: over the frame, into a block of the environment's heap, the commit
-  made at both its ends (`FrB.commit`), with the class committed to `b₂`.
+* `reach_vcg_incLAmb`: over the frame, into a destination (`HeapDest`: a block of the
+  environment's heap, or one below the entry memory's `next`), the commit made at both its ends
+  (`FrB.commit`) and the store at both (`FrB.setMemDest`), with the choices-only fact
+  (`FrB.commit_choices`) and the class committed to `b₂`.
 -/
 
 namespace VerifiedCC.Logic.VCG
@@ -531,18 +534,22 @@ theorem reach_incLAmb (hIK : IKeep I K)
 
 variable {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem}
 
-/-- **`++*(pa + i);` into a block of the environment's heap, `pa` an uncommitted ambiguity
-moved up** (the shape of `++bucket[v1];` with the class not yet committed and `v1 > 0`; module
-documentation): the frame
-after the commit, made at both its ends, and the store, with the class committed to its
-upper block. -/
+/-- **`++*(pa + i);` into a destination block, `pa` an uncommitted ambiguity moved up** (the
+shape of `++bucket[v1];` with the class not yet committed and `v1 > 0`; module documentation):
+`b` a block of the environment's heap or one below the entry memory's `next` (`HeapDest`). The
+continuation gets the frame after the commit, made at both its ends, and the store
+(`FrB.setMemDest`); the choices-only fact for the memory just before the store
+(`FrB.commit_choices`: the committed memories are `M` and `m₀` with one new choice table `f`
+that keeps `m₀`'s recorded choices); and the class committed to its upper block. -/
 theorem reach_vcg_incLAmb (hIK : IKeep I K) (hF : FrB heap L m₀ A S M)
-    (h : IncUp ⟨L, A⟩ M pa i sz rty rcat rloc sb lty lloc q y inc kd ct b off n s al x r kl) (hh : HeapBlock M b)
+    (h : IncUp ⟨L, A⟩ M pa i sz rty rcat rloc sb lty lloc q y inc kd ct b off n s al x r kl) (hd : HeapDest m₀ M b)
     (hKb : ¬ K b) (hK : ∀ b, K b → b < m₀.next)
     (hI : I (.stmt (.expr (.mk (.incDec pre inc (dLhs pa i sz rty rcat rloc sb lty lloc) kd ct fe) ty cat loc)) k A
       stk M, log))
     (hc : FrB heap L (VerifiedCC.Logic.setMem (m₀.commit q true) b off (cpdLBytes n (convInt L.target kl r))) A S
         (VerifiedCC.Logic.setMem (M.commit q true) b off (cpdLBytes n (convInt L.target kl r))) →
+      (∃ f, M.commit q true = { M with ambChoice := f } ∧ m₀.commit q true = { m₀ with ambChoice := f } ∧
+        ∀ i v, m₀.ambChoice i = some v → f i = some v) →
       (∀ b', K b' → b' < (m₀.commit q true).next) →
       (∃ b₁ j, q = .amb b₁ b j .whole ∧
         (VerifiedCC.Logic.setMem (M.commit q true) b off (cpdLBytes n (convInt L.target kl r))).choiceOf j =
@@ -558,7 +565,8 @@ theorem reach_vcg_incLAmb (hIK : IKeep I K) (hF : FrB heap L m₀ A S M)
   obtain ⟨b₁, b₂, j, ps, blk, rfl, hj, -, -, -, -, -, he⟩ := h.add.amb
   cases he
   refine reach_incLAmb hIK h hKb hI fun hI' => hc
-    ((hF.commit _ true).setMemAt StoreOK.ints (hF.heap_notSlot hh) _) (by simpa [commit_next] using hK)
+    ((hF.commit _ true).setMemDest (hd.congr (PtrTo.commit_blocks M _ true) (commit_next m₀ _ true)) _ _)
+    (hF.commit_choices _ true) (by simpa [commit_next] using hK)
     ⟨b₁, j, rfl, by rw [setMem_choiceOf]; exact PtrTo.choiceOf_commit_self hj⟩ hI'
 
 end
