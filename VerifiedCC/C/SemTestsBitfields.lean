@@ -968,14 +968,15 @@ theorem bf_readonly_ub :
 /-- **An indeterminate value copied into a bit-field is not undefined**
 (`Red.bfAssignIndet`; `s.b = s.a`, both `unsigned` fields, which the
 frontend gives without a conversion): the field takes an arbitrary value
-of its width, here 0, and the assignment's value is indeterminate; so for
-a partly indeterminate (`mixed`) value. -/
+of its width, here 0, and the assignment's value is those bits, `0`
+(6.5.16p3, as `Red.bfAssign`); so for a partly indeterminate (`mixed`)
+value. -/
 theorem bf_store_indet_copy :
     Red X (.op (.assign (fE 0 1 uintTy) (fE 0 0 uintTy)) uintTy [bfL 0 1 uintTy (.blk 0 0 .whole), .val .undef []])
-        (memB [7]) (.val .undef (bfFoot bfB true 0 0)) (afterStore [7] bfB 0 [0]) ∧
+        (memB [7]) (.val (.int 0) (bfFoot bfB true 0 0)) (afterStore [7] bfB 0 [0]) ∧
       Red X (.op (.assign (fE 0 1 uintTy) (fE 0 0 uintTy)) uintTy
           [bfL 0 1 uintTy (.blk 0 0 .whole), .val (.mixed [.undef, .int 1, .int 0, .int 0]) []])
-        (memB [7]) (.val .undef (bfFoot bfB true 0 0)) (afterStore [7] bfB 0 [0]) :=
+        (memB [7]) (.val (.int 0) (bfFoot bfB true 0 0)) (afterStore [7] bfB 0 [0]) :=
   ⟨Red.bfAssignIndet (bty := uintTy) (blk := blkB [7]) (x' := 0) rfl
     (bfAt 0 1 bfB s1Members[1]! .uint [7] true rfl rfl rfl rfl) rfl (by bf_writable) rfl noConflict_nil (by decide)
     (.mk rfl (exposeFrags_ints _ _ rfl) rfl rfl) (by decide),

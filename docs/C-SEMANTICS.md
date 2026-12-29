@@ -3548,8 +3548,9 @@ conversion when it already has the field's declared type (`s.b = s.a`,
 both `unsigned` fields, or `unsigned u; s.b = u;`). Such a copy is
 defined (`Red.bfAssignIndet`, `Step.initBFIndet`): the field's bits take
 an arbitrary value of its width, as the neighbouring bits do above, and
-the assignment's value is indeterminate (`bf_store_indet_copy`,
-`bf_init_indet`). C leaves the field indeterminate, so this is more
+the assignment's value is those bits, the value of the left operand
+after the assignment (6.5.16p3), as for a determinate store
+(`bf_store_indet_copy`, `bf_init_indet`). C leaves the field indeterminate, so this is more
 defined than C, and holds of the compiler, which copies some bits. <a id="c17-27"></a>*More defined than C17 (6.2.4p6, 6.7.9p10): forbids* giving the field different values at different uses: the model fixes its bits at the copy, where C17 leaves it indeterminate (an unspecified value at each use, or undefined to use where 6.3.2.1p2 applies): the field holds determinate bits in the model. With
 a conversion (`s.a = u` for `int a:3`), the conversion has no rule for an
 indeterminate operand, so the use is undefined.
