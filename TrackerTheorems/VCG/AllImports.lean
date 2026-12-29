@@ -115,6 +115,8 @@ import TrackerTheorems.VCG.HeapCompound
 import TrackerTheorems.VCG.Examples.HeapCompound
 import TrackerTheorems.VCG.HeapAsgCmp
 import TrackerTheorems.VCG.Examples.HeapAsgCmp
+import TrackerTheorems.VCG.HeapAsgInc
+import TrackerTheorems.VCG.Examples.HeapAsgInc
 import TrackerTheorems.VCG.HeapOp
 import TrackerTheorems.VCG.AsgCmpV
 import TrackerTheorems.VCG.AsgCmpS
