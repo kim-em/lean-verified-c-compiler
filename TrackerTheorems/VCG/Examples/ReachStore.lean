@@ -16,9 +16,9 @@ shared block (`StoreOK.ints`), the frame holds after the store with its
 entry memory written too, and the continuation, at the written memory,
 reads the value back (`cellValAt_setMem_self`). This is a store into a
 heap block named by a literal block pointer (`.blk b off`). A store
-through an ambiguous malloc result (`.amb`) is proved in the literal view
-and lifted by the simulation (`reach_ofView`), where its location is
-literal and this rule applies.
+through a cell holding an ambiguous malloc result (`.amb`) is the
+view-lift twin's (`reach_vcg_assignHHeapInt`, fixtures in
+`Examples/HeapAmb.lean`).
 -/
 
 open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Sem VerifiedCC.Logic LeanCFrontend LeanCFrontend.Ast
