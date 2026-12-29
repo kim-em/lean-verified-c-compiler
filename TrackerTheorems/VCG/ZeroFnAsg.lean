@@ -31,10 +31,11 @@ open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Sem VerifiedCC.Logic Le
   TrackerTheorems.Run
 
 /-- **The read of zero bytes as a function pointer** is an evaluation to
-`.addr 0`, in the memory it starts from. -/
+`.addr 0`, in the memory it starts from: its one outcome. -/
 theorem ZFn.rv {L : Linked} {a : Act} {K : BlockId → Prop} {m : Mem} {lv : Ast.Expr} {b off al : Nat} {cst fe : Bool}
     {rp : List ConvKind} {zty : QualType} {zcat : ValueCat} {zloc : SrcPos} (hz : ZFn ⟨L, a⟩ m lv b off al) :
-    RV L a K m (fun r m' => m' = m ∧ ZL ⟨L, a⟩ m lv cst fe rp zty zcat zloc r) (zlW lv) (.ptr (.addr 0)) m where
+    RV L a K m (fun r m' => m' = m ∧ ZL ⟨L, a⟩ m lv cst fe rp zty zcat zloc r) (zlW lv)
+      (fun q mf => q = .addr 0 ∧ mf = m) where
   kept := by rintro r m' ⟨rfl, -⟩; exact Kept.refl _
   reads := by rintro r m' ⟨-, h⟩; exact h.reads
   not_pend := by rintro st r m' ⟨-, h⟩; exact h.not_pend
@@ -45,8 +46,11 @@ theorem ZFn.rv {L : Linked} {a : Act} {K : BlockId → Prop} {m : Mem} {lv : Ast
     obtain ⟨rfl, h', hlt⟩ := h.plug_red hz hp hr
     exact ⟨⟨rfl, h'⟩, hlt⟩
   progress := by rintro r m' ⟨rfl, h⟩ hd; exact h.progress hz hd
-  done := by rintro r m' ⟨rfl, h⟩ hd; exact ⟨rfl, h.done_val hd⟩
-  kept_f := Kept.refl _
+  done := by
+    rintro r m' ⟨rfl, h⟩ hd
+    obtain ⟨fp, rfl, hf⟩ := h.done_val hd
+    exact ⟨_, fp, rfl, hf, rfl, rfl⟩
+  kept_f := by rintro _ _ ⟨-, rfl⟩; exact Kept.refl _
 
 section
 variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {log : List Event}
@@ -85,9 +89,10 @@ theorem reach_vcg_asgZeroFn (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {gr :
       blk₀.addr.isSome = true := by
     rintro b₀ (⟨_, _, h⟩ | ⟨_, _, _, _, h, -⟩) <;> cases h
   exact reach_assignRStmt hIK hav (hz.rv (K := K) (cst := cst) (fe := fe) (rp := rp) (zty := zty) (zcat := zcat)
-    (zloc := zloc)) ⟨rfl, .src⟩ hsl hKob hI
-    (h (hF.setMemAt (StoreOK.encode_ptr (hav.encode _) hsh) hobj 0 AmbJoin.addrFrags) (HeapFrame.setMem _ _ _ _)
-      (ptrCellAt_storePtrMem hsl.readAt _))
+    (zloc := zloc)) ⟨rfl, .src⟩ (by rintro _ _ ⟨-, rfl⟩; exact hsl) hKob hI fun _ _ ⟨hq, hmf⟩ => by
+    subst hq hmf
+    exact h (hF.setMemAt (StoreOK.encode_ptr (hav.encode _) hsh) hobj 0 AmbJoin.addrFrags) (HeapFrame.setMem _ _ _ _)
+      (ptrCellAt_storePtrMem hsl.readAt _)
 
 end
 

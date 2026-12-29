@@ -89,7 +89,8 @@ example {L : Linked} {A : Act} {K : BlockId → Prop} {M : Mem} {oT : QualType} 
     {bo : BlockId} (hz : ZFn ⟨L, A⟩ M (nodeLv oT oc f) bo 64 8) {r : RExpr} {M' : Mem}
     (hr : M' = M ∧ ZL ⟨L, A⟩ M (nodeLv oT oc f) false false [] (fpT f) .rvalue default r)
     (hd : r.done.isSome) :
-    M' = M ∧ ∃ fp, r = .val (.ptr (.addr 0)) fp ∧ Reads fp :=
-  (hz.rv (K := K)).done r M' hr hd
+    M' = M ∧ ∃ fp, r = .val (.ptr (.addr 0)) fp ∧ Reads fp := by
+  obtain ⟨_, fp, rfl, hf, rfl, rfl⟩ := (hz.rv (K := K)).done r M' hr hd
+  exact ⟨rfl, fp, rfl, hf⟩
 
 end VerifiedCC.Logic.VCG.Examples.ZeroFnAsgEx
