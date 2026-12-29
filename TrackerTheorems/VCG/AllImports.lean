@@ -68,6 +68,7 @@ import TrackerTheorems.VCG.Examples.VolRead
 import TrackerTheorems.VCG.Examples.ZeroPtr
 import TrackerTheorems.VCG.Examples.ZeroPtrAsg
 import TrackerTheorems.VCG.Examples.ZeroFnTruth
+import TrackerTheorems.VCG.Examples.ZeroFnNe
 import TrackerTheorems.VCG.Examples.PtrCompound
 import TrackerTheorems.VCG.Examples.Next
 import TrackerTheorems.VCG.Examples.ReachGcd
