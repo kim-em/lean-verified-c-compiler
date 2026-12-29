@@ -41,7 +41,8 @@ and `fnInts`, unlike `ptrInts`, does not bump `ambNext`.
 
 The comparison observes (`Red.ptrEq`, `Mem.observe`), so the
 continuation's memory is the frame's with a constraint added
-(`FrB.observed`). The rules are not tagged `c_stmt`: their premises
+(`FrB.observed`), and the continuations get `Observed M M'`, as
+`reach_vcg_iteC`'s do. The rules are not tagged `c_stmt`: their premises
 (`ZeroCell`, the lvalue's location) are the caller's, so `c_vcg` stops at
 such a statement, and the rule is applied by hand.
 -/
@@ -723,7 +724,7 @@ non-volatile function pointer lvalue whose bytes are zero bytes in a block
 with no volatile bit (`ZeroCell`), `nb` a pure pointer expression whose
 `ptrVal` is the null pointer `.addr 0`: the frame's memory has a consistent placement, so no block
 is at address 0, and the continuation takes the frame after the
-comparison's observation (`FrB.observed`). -/
+comparison's observation (`FrB.observed`), with `Observed M M'`. -/
 theorem reach_vcg_iteZero (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) (hty : ptrTy lv.ty = true)
     (hacc : accessOf L.target (L.enums A.unit) lv.ty = some (.fnPtr, al)) (hvf : volFree ⟨L, A⟩ lv = true)
     (hgood : Good ⟨L, A⟩ M lv) {ps : PtrSub} (hloc : locVal ⟨L, A⟩ M lv = some (.blk b off ps))
@@ -731,17 +732,21 @@ theorem reach_vcg_iteZero (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) (hty : 
     {t e : Stmt} (hK : ∀ b, K b → b < m₀.next)
     (hI : I (.stmt (.ite (.mk (.cmp o .pointer (.mk (.conv .lvalue lv cst fe rp) zty zcat zloc) nb fe₂) ty cat loc) t e)
       k A stk M, log))
-    (ht : ∀ cs M', FrB heap L (addCons m₀ cs) A S M' → (∀ b, K b → b < (addCons m₀ cs).next) → zcmp o ≠ 0 →
+    (ht : ∀ cs M', FrB heap L (addCons m₀ cs) A S M' → Observed M M' → (∀ b, K b → b < (addCons m₀ cs).next) →
+      zcmp o ≠ 0 →
       I (.stmt t k A stk M', log) → Reach (openLTS L E) I W Q (.stmt t k A stk M', log))
-    (hf : ∀ cs M', FrB heap L (addCons m₀ cs) A S M' → (∀ b, K b → b < (addCons m₀ cs).next) → zcmp o = 0 →
+    (hf : ∀ cs M', FrB heap L (addCons m₀ cs) A S M' → Observed M M' → (∀ b, K b → b < (addCons m₀ cs).next) →
+      zcmp o = 0 →
       I (.stmt e k A stk M', log) → Reach (openLTS L E) I W Q (.stmt e k A stk M', log)) :
     Reach (openLTS L E) I W Q
       (.stmt (.ite (.mk (.cmp o .pointer (.mk (.conv .lvalue lv cst fe rp) zty zcat zloc) nb fe₂) ty cat loc) t e)
         k A stk M, log) := by
   have hz : ZFn ⟨L, A⟩ M lv b off al := ⟨hty, hacc, hvf, hgood, ⟨ps, hloc⟩, hcell, hF.base.ok.noZeroAddr⟩
-  obtain ⟨cs, hF'⟩ := hF.observed (Observed.observe_obsCon (p := .addr 0) (q := .addr 0) (by simpa using ObsCon.addr (m := M) (x := 0) (y := 0)))
-  exact reach_iteZero hIK hz ho hnb hI (fun hx hI' => ht cs _ hF' (by simpa using hK) hx hI')
-    (fun hx hI' => hf cs _ hF' (by simpa using hK) hx hI')
+  have hob : Observed M (M.observe (.addr 0) (.addr 0) true) :=
+    Observed.observe_obsCon (p := .addr 0) (q := .addr 0) (by simpa using ObsCon.addr (m := M) (x := 0) (y := 0))
+  obtain ⟨cs, hF'⟩ := hF.observed hob
+  exact reach_iteZero hIK hz ho hnb hI (fun hx hI' => ht cs _ hF' hob (by simpa using hK) hx hI')
+    (fun hx hI' => hf cs _ hF' hob (by simpa using hK) hx hI')
 
 end
 
