@@ -334,7 +334,6 @@ theorem refineAt (hm₀ : m₀ = gM ∨ m₀ = wM) (hT : L.target = .x86_64_linu
     intro x s b o c lr hl hb
     exact {
       var := hF.prdVar hl hlo rfl lr.v
-      tgt := rfl
       ne := hb
       vol := rfl
       tvol := rfl
@@ -354,12 +353,14 @@ theorem refineAt (hm₀ : m₀ = gM ∨ m₀ = wM) (hT : L.target = .x86_64_linu
       (allSub_const (la_other fun _ _ _ _ _ _ _ h => by cases h)))
   refine reach_vcg_iteRdAsgCmp (S := J) hIK hF look_set1 look_set2 look_x (by decide) (by decide) (by decide)
     rfl rfl rfl hlox rfl rfl rfl rfl rfl (hok look_set1 (by decide)) (hok look_set2 (by decide)) rfl rfl rfl rfl
-    rfl rfl (cell_w1 hT) (cell_g1 hT) (add_w1 hT) (add_g1 hT) (show (1 : BlockId) ≠ 3 by decide)
+    rfl rfl (cell_w1 hT) (cell_g1 hT) (PRd.Src.of_addPtr rfl (add_w1 hT) rfl rfl)
+    (PRd.Src.of_addPtr rfl (add_g1 hT) rfl rfl) (show (1 : BlockId) ≠ 3 by decide)
     (show (0 : BlockId) ≠ 2 by decide) (show (1 : BlockId) ≠ 4 by decide) (show (0 : BlockId) ≠ 4 by decide)
     ⟨false, 64, rfl, show intArith .bitAnd false 64 3 5 = some 1 by decide⟩ (show wrapInt false 8 1 = 1 by decide)
     rfl (by c_val)
     (fun _ _ _ => allSub_conv (by simp [ValsAgree, pureVal, ptrVal, locVal]) (allSub_const va_const))
-    la0 la0 la0 hK hI fun M' hF' hko hI' => ?_
+    la0 la0 la0 hK hI fun M' hF' hko _ _ hI' => ?_
+  rw [RAC.mC_blk rfl rfl] at hF' hko
   simp only [J, RAC.z, e] at hI' hF' ⊢
   refine h M' hF' ?_ hI'
   have hb : M'.blocks 1 = (aM L).blocks 1 := hko.blocks 1 (by rw [aM_next hT]; decide) (by decide)

@@ -118,24 +118,24 @@ end
 
 /-- A pointer increment's node, its operand evaluated, has a step that
 defers its store. -/
-theorem PInc.defer_exists {X : Ctx} {m : Mem} {lhs : Ast.Expr} {inc : Bool} {sz b al : Nat} {q q' : Ptr}
-    (h : PInc X m lhs inc sz b al q q') {pre : Bool} {ty : QualType} {kk : RExpr} (hl : PE X m lhs kk)
+theorem PIncA.defer_exists {X : Ctx} {m : Mem} {lhs : Ast.Expr} {inc : Bool} {sz b al : Nat} {q q' : Ptr}
+    (h : PIncA X m lhs inc sz b al q q') {pre : Bool} {ty : QualType} {kk : RExpr} (hl : PE X m lhs kk)
     (hd : kk.done.isSome) : ∃ st e m', Red X (.op (.ptrIncDec pre inc lhs sz) ty [kk]) m (.pend st e) m' := by
   have hc := h.cell
   have hs := h.slot
-  have hadd := h.add
+  have hpa := h.addR _ .refl
   obtain ⟨rr, t, l, rfl, hb, hdv, htv, ha⟩ := h.var
   obtain ⟨b', hb', rfl⟩ := hl.var_done hd
   rw [hb] at hb'; cases hb'
-  obtain ⟨hpa, hca⟩ := ptrAdd_norm_of_addPtr hadd
   have hst : Red X (.op (.ptrIncDec pre inc (.mk (.var rr) t .lvalue l) sz) ty [.loc (.blk b 0 .whole) []]) m _ _ :=
     .ptrIncDec (by simpa [Ast.Expr.ty] using htv) (by simpa [Ast.Expr.ty] using ha)
-      (loadV_ptrCellAt (.inl rfl) hc) hpa (by rw [hca]; exact store_ptrCell hs _)
+      (loadV_ptrCellAt (.inl rfl) hc) hpa (store_ptrCell (slotAt_commitAdd.2 hs) _)
       (not_writeClash_reads reads_nil _)
   obtain ⟨blk, hbk, -⟩ := hs
+  have hbk' : (m.commitAdd q (incBy inc sz)).blocks b = some blk := by rw [blocks_commitAdd]; exact hbk
   refine ⟨_, _, _, .defer (t := ⟨true, b, 0, 8, false, false, MemberRepr m b 0 (.mk (.var rr) t .lvalue l),
     touchKindAt m b 0 .ptr (.mk (.var rr) t .lvalue l)⟩) rfl (fun c hc' => ?_) hst (by simp) rfl hbk
-    (setMem_blocks_self hbk) rfl⟩
+    (setMem_blocks_self hbk') rfl⟩
   simp [Ast.Expr.ty] at hc'
   simp [hc', accessOf, chunkOf] at ha
 
@@ -183,14 +183,14 @@ abbrev rn (P : PRd) (k : RExpr) : RExpr := .op P.nL P.tC [k]
 
 /-- **The read with `I`'s store pending**: deferred, lifted past `*`, the
 dereference made, lifted past the read, and the object read. -/
-theorem runRd {P : PRd} (hP : P.OK L a) (hM : P.Mf m .pre) :
+theorem runRd {P : PRd} (hP : P.OK L a) (hM : P.Mf m .pre) (hc : P.mC m = m) :
     ∃ fp, BlkIn P.bx fp ∧ PRun ⟨L, a⟩ (rn P (dn P (iN P))) m (.pend P.iP (.val (.int P.c) (fp ++ [P.touch m]))) m := by
-  have h := hP.pinc hM
+  have h := hP.pincA hM
   have hl : PE ⟨L, a⟩ m P.lv (.loc (.blk P.bx 0 .whole) []) := hP.pe (.inr rfl)
-  obtain ⟨st, e, m', hdef⟩ := PInc.defer_exists (pre := P.pre) (ty := P.tyI) h hl rfl
-  obtain ⟨fp, -, he, -⟩ | ⟨fp, hf, he, hm⟩ := h.red_node_blk hl hdef
+  obtain ⟨st, e, m', hdef⟩ := PIncA.defer_exists (pre := P.pre) (ty := P.tyI) h hl rfl
+  obtain ⟨fp, -, he, -⟩ | ⟨fp, hf, he, hm⟩ := h.red_node hl hdef
   · cases he
-  rw [he, hm] at hdef
+  rw [he, hm, show m.commitAdd P.q (incBy P.inc P.sz) = m from hc] at hdef
   have s₁ : PStep ⟨L, a⟩ (rn P (dn P (iN P))) m (rn P (dn P (.pend P.iP (.val (.ptr P.vI) fp)))) m :=
     cs_u (cs_u (cs_here hdef))
   have s₂ : PStep ⟨L, a⟩ (rn P (dn P (.pend P.iP (.val (.ptr P.vI) fp)))) m
@@ -198,10 +198,10 @@ theorem runRd {P : PRd} (hP : P.OK L a) (hM : P.Mf m .pre) :
   have s₃ : PStep ⟨L, a⟩ (rn P (.pend P.iP (dn P (.val (.ptr P.vI) fp)))) m
       (rn P (.pend P.iP (.loc P.vI fp))) m := cs_u (cs_p (cs_here .deref))
   have s₄ : PStep ⟨L, a⟩ (rn P (.pend P.iP (.loc P.vI fp))) m (.pend P.iP (rn P (.loc P.vI fp))) m := cs_liftU rfl
-  rw [hP.tgt] at s₁ s₂ s₃ s₄
-  have hld : Red ⟨L, a⟩ (rn P (.loc P.t fp)) m _ m :=
-    .load hP.tvol hP.acc (loadV_cellAt hM.cell) (not_writeClash_wat hf.wat hP.ne)
-  obtain ⟨-, fp', he', hr', -⟩ := red_readRd hP hM.cell (by simp) (fun _ => ⟨fp, rfl, hf⟩) (by simp) hld
+  have hrd : ReadsAs m P.vI P.t := by have := (hM.src rfl).readsAs; rwa [hc] at this
+  have hld : Red ⟨L, a⟩ (rn P (.loc P.vI fp)) m _ m :=
+    .load hP.tvol hP.acc ((loadV_readsAs hrd).2 (loadV_cellAt hM.cell)) (not_writeClash_wat hf.wat hP.ne)
+  obtain ⟨-, fp', he', hr', -⟩ := red_readRd hP hM.cell (by simp) (fun _ => ⟨fp, rfl, hf, hrd⟩) (by simp) hld
   cases he'
   rw [hr'] at hld
   exact ⟨fp, hf, ((((PRun.one s₁).tail s₂).tail s₃).tail s₄).tail (cs_p (cs_here hld))⟩
@@ -274,7 +274,7 @@ over the comparison's node, `R` still its source; `R`'s value; the
 comparison's value; then the assignment's store fired, `I₂`'s, and `I₁`'s
 last, each a step, the memory in the end the engine's (`RAC.ap`, all three
 made) and the state a form. -/
-theorem sched : ∃ f fR,
+theorem sched (hc₁ : S.S₁.mC m = m) (hc₂ : S.S₂.mC m = m) : ∃ f fR,
     Run ⟨L, a⟩ (k₀ S) m (p3 S (cm S (.val (.int S.v) f) (.src S.R))) m ∧
     Run ⟨L, a⟩ (p3 S (cm S (.val (.int S.v) f) (.src S.R))) m (p3 S (cm S (.val (.int S.v) f) (.val (.int S.y) fR))) m ∧
     CStep ⟨L, a⟩ (p3 S (cm S (.val (.int S.v) f) (.val (.int S.y) fR))) m (p3 S (.val (.int S.z) (f ++ fR))) m ∧
@@ -287,8 +287,10 @@ theorem sched : ∃ f fR,
     S.S₁.mS (S.S₂.mS (S.mA m)) = S.ap m .out .out .out ∧
     RAC.F L a m S (.val (.int S.z) (f ++ fR)) (S.S₁.mS (S.S₂.mS (S.mA m))) := by
   -- the reads, each with its increment's store pending, lifted past the arithmetic
-  obtain ⟨fp₁, hf₁, r₁⟩ := runRd hS.r₁ hS.m₁
-  obtain ⟨fp₂, hf₂, r₂⟩ := runRd hS.r₂ hS.m₂
+  obtain ⟨fp₁, hf₁, r₁⟩ := runRd hS.r₁ hS.m₁ hc₁
+  obtain ⟨fp₂, hf₂, r₂⟩ := runRd hS.r₂ hS.m₂ hc₂
+  have hapc : ∀ {s₁ s₂ : PSt}, S.apc m s₁ s₂ = m := by
+    intro s₁ s₂; unfold RAC.apc cmt; split <;> split <;> simp only [hc₁, hc₂]
   let c₁ : RExpr := .val (.int S.S₁.c) (fp₁ ++ [S.S₁.touch m])
   let c₂ : RExpr := .val (.int S.S₂.c) (fp₂ ++ [S.S₂.touch m])
   have u₁ := PRun.map (fun k => cm S (asn S (ar S k (rn S.S₂ (dn S.S₂ (iN S.S₂))))) (.src S.R))
@@ -367,7 +369,7 @@ theorem sched : ∃ f fR,
   -- then `I₂`'s
   have hm₁ : S.Mf (S.mA m) .inn .inn := by
     have := hS.mf (s₁ := .inn) (s₂ := .inn) (sa := .out)
-    simpa [RAC.ap, cnd] using this
+    simpa [RAC.ap, hapc, cnd] using this
   have hf₂' : Red ⟨L, a⟩ (.pend S.S₂.iP (.val (.int S.z) (fA ++ fR))) (S.mA m) (.val (.int S.z) (fA ++ fR))
       (S.S₂.mS (S.mA m)) := by
     obtain ⟨blk, hb, hok, -⟩ := hm₁.r₂.slot (by decide)
@@ -378,7 +380,7 @@ theorem sched : ∃ f fR,
   -- and `I₁`'s last
   have hm₂ : S.Mf (S.S₂.mS (S.mA m)) .inn .out := by
     have := hS.mf (s₁ := .inn) (s₂ := .out) (sa := .out)
-    have e : S.ap m .inn .out .out = S.S₂.mS (S.mA m) := by simp [RAC.ap, cnd]; exact (hS.c₂x m).symm
+    have e : S.ap m .inn .out .out = S.S₂.mS (S.mA m) := by simp [RAC.ap, hapc, cnd]; exact (hS.c₂x m).symm
     rwa [e] at this
   have hf₁' : Red ⟨L, a⟩ (.pend S.S₁.iP (.val (.int S.z) (fA ++ fR))) (S.S₂.mS (S.mA m)) (.val (.int S.z) (fA ++ fR))
       (S.S₁.mS (S.S₂.mS (S.mA m))) := by
@@ -394,7 +396,7 @@ theorem sched : ∃ f fR,
   have f₃ : PStep ⟨L, a⟩ (.pend S.S₁.iP (.val (.int S.z) (fA ++ fR))) (S.S₂.mS (S.mA m))
       (.val (.int S.z) (fA ++ fR)) (S.S₁.mS (S.S₂.mS (S.mA m))) := cs_here hf₁'
   have hap : S.S₁.mS (S.S₂.mS (S.mA m)) = S.ap m .out .out .out := by
-    simp only [RAC.ap, cnd_out]
+    simp only [RAC.ap, hapc, cnd_out]
     rw [hS.c₂x, hS.c₁x, hS.c₁₂]
   obtain ⟨R₁, F₁⟩ := racRun hS run₁ (k₀_F hS)
   obtain ⟨R₂, F₂⟩ := racRun hS run₂ F₁
@@ -459,7 +461,6 @@ theorem predec (hF : Fr L m₀ A Sc M) {tP tW : QualType} {l : SrcPos} (hl : loo
   have g := hF.slot_ge (lookL_mem hl).1
   have hP : (rdDec tP tW l s bo 4).OK L A := {
     var := hF.prdVar hl hlo hvt l
-    tgt := rfl
     ne := show bo ≠ s.b by bomega
     vol := hvf
     tvol := htv
@@ -468,8 +469,8 @@ theorem predec (hF : Fr L m₀ A Sc M) {tP tW : QualType} {l : SrcPos} (hl : loo
   obtain ⟨-, ⟨blk, hbk, hal, hobj, hsz⟩, hval⟩ := hW
   have hM : (rdDec tP tW l s bo 4).Mf M .pre :=
     hF.prdMf hl hlay rfl rfl hv (by simpa using hval 1 (by decide))
-      (addPtr_dec (o := 8) (sz := 8) hbk hal hobj (by omega))
-  obtain ⟨fp, -, hrun⟩ := runRd hP hM
+      (PRd.Src.of_addPtr rfl (addPtr_dec (o := 8) (sz := 8) hbk hal hobj (by omega)) rfl rfl)
+  obtain ⟨fp, -, hrun⟩ := runRd hP hM (PRd.mC_blk rfl M)
   obtain ⟨b', hb', hok, -⟩ := hM.slot (by decide)
   have hfire := Red.pendFire (X := ⟨L, A⟩) (st := ptrIncPend s.b (.blk bo 8 .whole))
     (e := .val (.int 4) (fp ++ [(rdDec tP tW l s bo 4).touch M])) (by simpa [ptrIncPend] using hb') hok.2.1
@@ -483,8 +484,9 @@ theorem predec (hF : Fr L m₀ A Sc M) {tP tW : QualType} {l : SrcPos} (hl : loo
     obtain ⟨st', h', hadv, -⟩ := RRd.step hP 3 h hM₁ hp hr
     cases hadv with
     | same => exact ⟨_, h', hM₁⟩
-    | defer => exact ⟨_, h', ⟨hM₁.cell, fun _ => hM₁.slot (by decide), fun h => (by cases h), fun h => (by cases h)⟩⟩
-    | made => exact ⟨_, h', PRd.Mf.setMem hM₁.out hP.ne (fun h => absurd rfl h)⟩
+    | defer => exact ⟨_, h', hM₁.commit (by decide)⟩
+    | made => exact ⟨_, h', PRd.Mf.setMem (hM₁.commit (s := .out) (by decide)) hP.ne (fun h => absurd rfl h)⟩
+    | fire => exact ⟨_, h', PRd.Mf.setMem (hM₁.out (by decide)) hP.ne (fun h => absurd rfl h)⟩
   obtain ⟨hrun', _, hF', -⟩ := PRun.conv (F := fun k M₁ => ∃ st, RRd P k st ∧ P.Mf M₁ st)
     (fun ⟨_, h, _⟩ _ => h.nc) hst hrun ⟨_, .node (.node (.node (.inr rfl))), hM⟩
   exact ⟨_, hrun', ⟨hF'.nc, cs_here hfire⟩, ptrCellAt_storePtrMem (hM.slot (by decide)).readAt _⟩

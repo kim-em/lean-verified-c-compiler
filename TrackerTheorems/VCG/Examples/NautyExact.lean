@@ -256,7 +256,6 @@ theorem refineLimitAt {y : Int} (hIK : IKeep I K) (hF : Fr L m₀ A Sc M) {l : R
     have g := hF.slot_ge (lookL_mem hl).1
     exact {
       var := hF.prdVar hl hlo₁ rfl lr.v
-      tgt := rfl
       ne := show b ≠ s.b by bomega
       vol := hvf
       tvol := rfl
@@ -276,12 +275,14 @@ theorem refineLimitAt {y : Int} (hIK : IKeep I K) (hF : Fr L m₀ A Sc M) {l : R
     bx := sx.b, nx := 8, sx := false, alx := 8, v := 1, y := y
     fe' := false }
   refine reach_vcg_iteRdAsgCmp (S := J) hIK hF hl₁ hl₂ hlx (by decide) (by decide) (by decide) hlay₁ hlay₂ hlayx
-    hlox rfl rfl rfl rfl rfl (hok hl₁ hb₁ hvf₁) (hok hl₂ hb₂ hvf₂) rfl rfl rfl rfl hv₁ hv₂ hc₁ hc₂ hadd₁ hadd₂
+    hlox rfl rfl rfl rfl rfl (hok hl₁ hb₁ hvf₁) (hok hl₂ hb₂ hvf₂) rfl rfl rfl rfl hv₁ hv₂ hc₁ hc₂
+    (PRd.Src.of_addPtr rfl hadd₁ rfl rfl) (PRd.Src.of_addPtr rfl hadd₂ rfl rfl)
     (show b₁ ≠ s₂.b by bomega) (show b₂ ≠ s₁.b by bomega) (show b₁ ≠ sx.b by bomega)
     (show b₂ ≠ sx.b by bomega) ⟨false, 64, rfl, show intArith .bitAnd false 64 3 5 = some 1 by decide⟩
     (show wrapInt false 8 1 = 1 by decide) rfl (by c_val)
     (fun _ _ _ => allSub_conv (va_rdVar hbl (RAC.ap_blocks_ne n₁ n₂ nx)) (allSub_var va_var))
-    (NautyConds.la_rd hF hll n₁) (NautyConds.la_rd hF hll n₂) (NautyConds.la_rd hF hll nx) hK hI fun M' hF' _ hI' => ?_
+    (NautyConds.la_rd hF hll n₁) (NautyConds.la_rd hF hll n₂) (NautyConds.la_rd hF hll nx) hK hI fun M' hF' _ _ _ hI' => ?_
+  rw [RAC.mC_blk rfl rfl] at hF'
   simp only [J, RAC.z] at hI' hF' ⊢
   exact h M' hF' hI'
 

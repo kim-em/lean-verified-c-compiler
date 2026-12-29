@@ -31,7 +31,15 @@ The point is that the rule's conclusion matches the recorded trees, both
 pointers move one word on, and the branch taken is the `then` branch
 exactly when the word stored in `x` is nonzero.
 
-The second check is the agreement premise for an `R` that reads a
+The pointers may also be `malloc`'s ambiguities, the frame facts of
+their blocks hypotheses: the first pass with both uncommitted
+(`reach_setCondAmb`, the reads committing both classes to the upper
+blocks, every export of the rule passed on, `HInv` kept by `RAC.hInv`),
+the same with one class for both, and a later pass with `set1` a block
+pointer and `set2` a committed ambiguity (`reach_setCondMixed`, the
+`else` branch, nothing committed).
+
+The last check is the agreement premise for an `R` that reads a
 variable, of a block none of the stores writes: its value computations
 agree in every memory the stores make (that a value exists is `hR`'s,
 separately).
@@ -154,7 +162,6 @@ theorem reach_setCond {L : Linked} {E : EnvSpec} {I W Q : State × List Event �
     intro x s b o c lr hl hb hvf
     exact {
       var := hF.prdVar hl hlo₁ hvt lr.v
-      tgt := rfl
       ne := hne hl hb
       vol := hvf
       tvol := rfl
@@ -169,12 +176,225 @@ theorem reach_setCond {L : Linked} {E : EnvSpec} {I W Q : State × List Event �
   have e₁ : (cmpRes .ne v 0 ≠ 0) = (v ≠ 0) := by
     by_cases hz : v = 0 <;> simp [cmpRes, cmpNum, hz]
   refine reach_vcg_iteRdAsgCmp (S := J) hIK hF hl₁ hl₂ hlx (by decide) (by decide) (by decide) hlay₁ hlay₂ hlayx
-    hlox rfl rfl rfl rfl rfl (hok hl₁ hb₁ hvf₁) (hok hl₂ (.inl hb₂) hvf₂) rfl rfl rfl rfl hv₁ hv₂ hc₁ hc₂ hadd₁ hadd₂
+    hlox rfl rfl rfl rfl rfl (hok hl₁ hb₁ hvf₁) (hok hl₂ (.inl hb₂) hvf₂) rfl rfl rfl rfl hv₁ hv₂ hc₁ hc₂
+    (PRd.Src.of_addPtr rfl hadd₁ rfl rfl) (PRd.Src.of_addPtr rfl hadd₂ rfl rfl)
     (hne hl₂ hb₁) (hne hl₁ (.inl hb₂)) (hne hlx hb₁) (hne hlx (.inl hb₂)) ⟨false, 64, rfl, har⟩ hwv rfl hR
     (fun _ _ _ => allSub_conv (by simp [ValsAgree, pureVal, ptrVal, locVal]) (allSub_const va_const))
-    hav₁ hav₂ havx hK hI fun M' hF' hko hI' => ?_
+    hav₁ hav₂ havx hK hI fun M' hF' hko _ _ hI' => ?_
+  rw [RAC.mC_blk rfl rfl] at hF' hko
   simp only [J, e₁] at hI' hF' ⊢
   exact h M' hF' hko hI'
+
+/-- `*p++`, read, as `rd` with `p` holding `q`: an ambiguity whose class
+`q`'s read commits or has committed, the word read at `off` of `bo`. -/
+abbrev rdA (p : String) (tP : QualType) (l : RPos) (s : Slot) (q : Ptr) (bo off : Nat) (c : Int) : PRd :=
+  { rd p tP l s bo off c with q := q }
+
+section
+variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {log : List Event}
+  {m₀ : Mem} {A : Act} {Sc : List Scope} {M : Mem} {k : Cont} {stk : List Frame} {heap : Bool} {l : Pos}
+  {tP tX : QualType} {s₁ s₂ sx : Slot}
+
+/-- A block below the entry `next` or of the heap is no slot's. -/
+theorem blk_ne_slot (hF : FrB heap L m₀ A Sc M) {x : String} {s : Slot} {b : BlockId} (hl : look Sc x = some s)
+    (hb : b < m₀.next ∨ HeapBlock M b) : b ≠ s.b := by
+  rcases hb with hb | hh
+  · have g := hF.slot_ge (lookL_mem hl).1; bomega
+  · exact (hF.heap_ne hh s (lookL_mem hl).1).symm
+
+/-- The reads' premises, `set1` and `set2` locals of pointer type `tP`. -/
+theorem rdA_ok (hF : FrB heap L m₀ A Sc M) (hlo₁ : LayOK L A tP .ptr) (hvt : tP.quals.volatile = false)
+    (hacc : accessOf L.target (L.enums A.unit) tSet = some (.int 8 false, 8)) {x : String} {s : Slot} {q : Ptr}
+    {b o : Nat} {c : Int} {lr : RPos} (hl : look Sc x = some s) (hb : b < m₀.next ∨ HeapBlock M b)
+    (hvf : volFree ⟨L, A⟩ (rdA x tP lr s q b o c).Lx = true) : (rdA x tP lr s q b o c).OK L A := by
+  exact {
+    var := hF.prdVar hl hlo₁ hvt lr.v
+    ne := blk_ne_slot hF hl hb
+    vol := hvf
+    tvol := rfl
+    tint := ⟨_, rfl⟩
+    acc := hacc }
+
+/-- **The first pass, both pointers uncommitted ambiguities** (`refine`'s
+first test, `workset` and `g` fresh from `malloc` with no choice yet):
+`set1` at `.amb a₁ b₁ j₁`, `set2` at `.amb a₂ b₂ j₂`, both reading the
+first word of their upper block, 3 and 5, so `x = 3 & 5 = 1` and the
+`then` branch. Each read commits its class to the upper block; every
+export of the rule is passed on, at the memories with both commits: the
+frame, `KeptOut`, the commits as one change of choices, both classes
+committed in the memory after, and `HInv` kept (`RAC.hInv`, the classes
+being `E`'s). The frame facts of `workset` and `g` are hypotheses. -/
+theorem reach_setCondAmb (hIK : IKeep I K) (hF : FrB heap L m₀ A Sc M)
+    (hl₁ : look Sc "set1" = some s₁) (hl₂ : look Sc "set2" = some s₂) (hlx : look Sc "x" = some sx)
+    (hlay₁ : s₁.lay = .ptr) (hlay₂ : s₂.lay = .ptr) (hlayx : sx.lay = .int 8 false 8)
+    (hlo₁ : LayOK L A tP .ptr) (hvt : tP.quals.volatile = false) (hlox : LayOK L A tX (.int 8 false 8))
+    {a₁ b₁ a₂ b₂ : BlockId} {j₁ j₂ : Nat}
+    (hv₁ : s₁.v = .ptr (.amb a₁ b₁ j₁ .whole)) (hv₂ : s₂.v = .ptr (.amb a₂ b₂ j₂ .whole))
+    (hn₁ : a₁ ≠ b₁) (hn₂ : a₂ ≠ b₂) (hj₁ : M.choiceOf j₁ = none) (hj₂ : M.choiceOf j₂ = none)
+    {blk₁ blk₂ : Block} (hbk₁ : M.blocks b₁ = some blk₁) (hal₁ : blk₁.alive = true) (hob₁ : blk₁.isObject = true)
+    (hsz₁ : 8 ≤ blk₁.size) (hbk₂ : M.blocks b₂ = some blk₂) (hal₂ : blk₂.alive = true)
+    (hob₂ : blk₂.isObject = true) (hsz₂ : 8 ≤ blk₂.size)
+    (hb₁ : b₁ < m₀.next ∨ HeapBlock M b₁) (hb₂ : b₂ < m₀.next)
+    (hc₁ : cellValAt M b₁ 0 8 false 8 = some 3) (hc₂ : cellValAt M b₂ 0 8 false 8 = some 5)
+    (hvf₁ : volFree ⟨L, A⟩ (rdA "set1" tP l.r₁ s₁ (.amb a₁ b₁ j₁ .whole) b₁ 0 3).Lx = true)
+    (hvf₂ : volFree ⟨L, A⟩ (rdA "set2" tP l.r₂ s₂ (.amb a₂ b₂ j₂ .whole) b₂ 0 5).Lx = true)
+    (hacc : accessOf L.target (L.enums A.unit) tSet = some (.int 8 false, 8))
+    (hR : pureVal ⟨L, A⟩ M (zero l.z l.k) = some 0)
+    (hav₁ : LoadsAvoid ⟨L, A⟩ M s₁.b (zero l.z l.k)) (hav₂ : LoadsAvoid ⟨L, A⟩ M s₂.b (zero l.z l.k))
+    (havx : LoadsAvoid ⟨L, A⟩ M sx.b (zero l.z l.k)) (hK : ∀ b, K b → b < m₀.next)
+    {mH : Mem} {EH : List HCell} (hH : HInv mH EH M) (hE₁ : ∃ c ∈ EH, c.q = .amb a₁ b₁ j₁ .whole)
+    (hE₂ : ∃ c ∈ EH, c.q = .amb a₂ b₂ j₂ .whole) {tS eS : Stmt}
+    (hI : I (.stmt (.ite (cond tP tX l) tS eS) k A stk M, log))
+    (h : ∀ M', FrB heap L ((m₀.commit (.amb a₁ b₁ j₁ .whole) true).commit (.amb a₂ b₂ j₂ .whole) true) A
+        (upd (upd (upd Sc "set1" (.ptr (.blk b₁ 8 .whole))) "set2" (.ptr (.blk b₂ 8 .whole))) "x" (.int 1)) M' →
+      KeptOut [s₁.b, s₂.b, sx.b] ((M.commit (.amb a₁ b₁ j₁ .whole) true).commit (.amb a₂ b₂ j₂ .whole) true) M' →
+      (∃ f, (M.commit (.amb a₁ b₁ j₁ .whole) true).commit (.amb a₂ b₂ j₂ .whole) true = { M with ambChoice := f } ∧
+        (m₀.commit (.amb a₁ b₁ j₁ .whole) true).commit (.amb a₂ b₂ j₂ .whole) true = { m₀ with ambChoice := f } ∧
+        ∀ i v, M.ambChoice i = some v → f i = some v) →
+      M'.choiceOf j₁ = some true → M'.choiceOf j₂ = some true →
+      HInv mH EH ((M.commit (.amb a₁ b₁ j₁ .whole) true).commit (.amb a₂ b₂ j₂ .whole) true) →
+      I (.stmt tS k A stk M', log) → Reach (openLTS L E) I W Q (.stmt tS k A stk M', log)) :
+    Reach (openLTS L E) I W Q (.stmt (.ite (cond tP tX l) tS eS) k A stk M, log) := by
+  let R₁ := rdA "set1" tP l.r₁ s₁ (.amb a₁ b₁ j₁ .whole) b₁ 0 3
+  let R₂ := rdA "set2" tP l.r₂ s₂ (.amb a₂ b₂ j₂ .whole) b₂ 0 5
+  have hp₁ : R₁.Src M := ⟨0, blk₁, .inr ⟨rfl, a₁, j₁, hn₁, rfl, hj₁⟩, hbk₁, hal₁, hob₁, Nat.zero_le _,
+    show (0 : Int) ≤ 0 + 8 by decide, show ((0 : Nat) : Int) + 8 ≤ blk₁.size by omega,
+    .inl (show (8 : Int) ≠ 0 by decide), .inl (show (0 : Int) < 8 by decide), rfl, rfl⟩
+  have hp₂ : R₂.Src M := ⟨0, blk₂, .inr ⟨rfl, a₂, j₂, hn₂, rfl, hj₂⟩, hbk₂, hal₂, hob₂, Nat.zero_le _,
+    show (0 : Int) ≤ 0 + 8 by decide, show ((0 : Nat) : Int) + 8 ≤ blk₂.size by omega,
+    .inl (show (8 : Int) ≠ 0 by decide), .inl (show (0 : Int) < 8 by decide), rfl, rfl⟩
+  let J : RAC := {
+    S₁ := R₁, S₂ := R₂, ob := .bitAnd, kb := .unsigned 64, feB := false, tyB := tUL
+    catB := .rvalue, locB := l.b, lhs := .mk (.var (.local "x")) tX .lvalue l.x, tyA := tUL, catA := .rvalue
+    locA := l.a, o := .ne, kc := .unsigned 64, R := zero l.z l.k, ty := tI, cat := .rvalue, loc := l.e
+    bx := sx.b, nx := 8, sx := false, alx := 8, v := 1, y := 0
+    fe' := false }
+  have e : (if cmpRes .ne 1 0 ≠ 0 then tS else eS) = tS := by simp [cmpRes, cmpNum]
+  have hH' := RAC.hInv (S := J) hH (fun _ _ _ _ he => by cases he; exact hE₁) (fun _ _ _ _ he => by cases he; exact hE₂)
+    hp₁ hp₂
+  refine reach_vcg_iteRdAsgCmp (S := J) hIK hF hl₁ hl₂ hlx (by decide) (by decide) (by decide) hlay₁ hlay₂ hlayx
+    hlox rfl rfl rfl rfl rfl (rdA_ok hF hlo₁ hvt hacc hl₁ hb₁ hvf₁) (rdA_ok hF hlo₁ hvt hacc hl₂ (.inl hb₂) hvf₂)
+    rfl rfl rfl rfl hv₁ hv₂ hc₁ hc₂ hp₁ hp₂
+    (blk_ne_slot hF hl₂ hb₁) (blk_ne_slot hF hl₁ (.inl hb₂)) (blk_ne_slot hF hlx hb₁)
+    (blk_ne_slot hF hlx (.inl hb₂)) ⟨false, 64, rfl, show intArith .bitAnd false 64 3 5 = some 1 by decide⟩
+    (show wrapInt false 8 1 = 1 by decide) rfl hR
+    (fun _ _ _ => allSub_conv (by simp [ValsAgree, pureVal, ptrVal, locVal]) (allSub_const va_const))
+    hav₁ hav₂ havx hK hI fun M' hF' hko hf hch hI' => ?_
+  rw [RAC.mC_up (S := J) (show (0 : Int) < 8 by decide) (show (0 : Int) < 8 by decide)] at hF' hko hf hH'
+  simp only [J, RAC.z, e] at hI' hF' ⊢
+  exact h M' hF' hko hf (hch _ _ _ _ (.inl rfl) hj₁) (hch _ _ _ _ (.inr rfl) hj₂) hH' hI'
+
+/-- **The first pass, `set1` and `set2` of one class** (`j₁` both): the
+second read's commit is the first's, so the memories after are `M` and
+`m₀` with the one commit. -/
+example (hIK : IKeep I K) (hF : FrB heap L m₀ A Sc M)
+    (hl₁ : look Sc "set1" = some s₁) (hl₂ : look Sc "set2" = some s₂) (hlx : look Sc "x" = some sx)
+    (hlay₁ : s₁.lay = .ptr) (hlay₂ : s₂.lay = .ptr) (hlayx : sx.lay = .int 8 false 8)
+    (hlo₁ : LayOK L A tP .ptr) (hvt : tP.quals.volatile = false) (hlox : LayOK L A tX (.int 8 false 8))
+    {a₁ b₁ a₂ b₂ : BlockId} {j₁ : Nat}
+    (hv₁ : s₁.v = .ptr (.amb a₁ b₁ j₁ .whole)) (hv₂ : s₂.v = .ptr (.amb a₂ b₂ j₁ .whole))
+    (hn₁ : a₁ ≠ b₁) (hn₂ : a₂ ≠ b₂) (hj₁ : M.choiceOf j₁ = none)
+    {blk₁ blk₂ : Block} (hbk₁ : M.blocks b₁ = some blk₁) (hal₁ : blk₁.alive = true) (hob₁ : blk₁.isObject = true)
+    (hsz₁ : 8 ≤ blk₁.size) (hbk₂ : M.blocks b₂ = some blk₂) (hal₂ : blk₂.alive = true)
+    (hob₂ : blk₂.isObject = true) (hsz₂ : 8 ≤ blk₂.size)
+    (hb₁ : b₁ < m₀.next ∨ HeapBlock M b₁) (hb₂ : b₂ < m₀.next)
+    (hc₁ : cellValAt M b₁ 0 8 false 8 = some 3) (hc₂ : cellValAt M b₂ 0 8 false 8 = some 5)
+    (hvf₁ : volFree ⟨L, A⟩ (rdA "set1" tP l.r₁ s₁ (.amb a₁ b₁ j₁ .whole) b₁ 0 3).Lx = true)
+    (hvf₂ : volFree ⟨L, A⟩ (rdA "set2" tP l.r₂ s₂ (.amb a₂ b₂ j₁ .whole) b₂ 0 5).Lx = true)
+    (hacc : accessOf L.target (L.enums A.unit) tSet = some (.int 8 false, 8))
+    (hR : pureVal ⟨L, A⟩ M (zero l.z l.k) = some 0)
+    (hav₁ : LoadsAvoid ⟨L, A⟩ M s₁.b (zero l.z l.k)) (hav₂ : LoadsAvoid ⟨L, A⟩ M s₂.b (zero l.z l.k))
+    (havx : LoadsAvoid ⟨L, A⟩ M sx.b (zero l.z l.k)) (hK : ∀ b, K b → b < m₀.next)
+    {mH : Mem} {EH : List HCell} (hH : HInv mH EH M) (hE₁ : ∃ c ∈ EH, c.q = .amb a₁ b₁ j₁ .whole)
+    (hE₂ : ∃ c ∈ EH, c.q = .amb a₂ b₂ j₁ .whole) {tS eS : Stmt}
+    (hI : I (.stmt (.ite (cond tP tX l) tS eS) k A stk M, log))
+    (h : ∀ M', FrB heap L (m₀.commit (.amb a₁ b₁ j₁ .whole) true) A
+        (upd (upd (upd Sc "set1" (.ptr (.blk b₁ 8 .whole))) "set2" (.ptr (.blk b₂ 8 .whole))) "x" (.int 1)) M' →
+      KeptOut [s₁.b, s₂.b, sx.b] (M.commit (.amb a₁ b₁ j₁ .whole) true) M' →
+      M'.choiceOf j₁ = some true → HInv mH EH (M.commit (.amb a₁ b₁ j₁ .whole) true) →
+      I (.stmt tS k A stk M', log) → Reach (openLTS L E) I W Q (.stmt tS k A stk M', log)) :
+    Reach (openLTS L E) I W Q (.stmt (.ite (cond tP tX l) tS eS) k A stk M, log) := by
+  have hcc : ∀ X : Mem, X.choiceOf j₁ = none →
+      (X.commit (.amb a₁ b₁ j₁ .whole) true).commit (.amb a₂ b₂ j₁ .whole) true = X.commit (.amb a₁ b₁ j₁ .whole) true :=
+    fun X hX => commit_of_choice (by rw [choiceOf_commit_none hX]; simp)
+  have hj₀ : m₀.choiceOf j₁ = none := by
+    have e : M.choiceOf j₁ = m₀.choiceOf j₁ := by
+      show M.ambChoice (M.ambRep j₁) = m₀.ambChoice (m₀.ambRep j₁); rw [hF.choice.1, hF.choice.2]
+    rw [← e]; exact hj₁
+  exact reach_setCondAmb hIK hF hl₁ hl₂ hlx hlay₁ hlay₂ hlayx hlo₁ hvt hlox hv₁ hv₂ hn₁ hn₂ hj₁ hj₁ hbk₁ hal₁ hob₁
+    hsz₁ hbk₂ hal₂ hob₂ hsz₂ hb₁ hb₂ hc₁ hc₂ hvf₁ hvf₂ hacc hR hav₁ hav₂ havx hK hH hE₁ hE₂ hI
+    fun M' hF' hko _ hc _ hH' hI' => by
+      rw [hcc _ hj₀] at hF'
+      rw [hcc _ hj₁] at hko hH'
+      exact h M' hF' hko hc hH' hI'
+
+/-- **A later pass, mixed**: `set1` a block pointer into `workset` (its
+second word, 2), `set2` an ambiguity whose class is committed to the
+upper block (`g`'s row after the first pass, its first word, 5), so
+`x = 2 & 5 = 0` and the `else` branch. Neither read commits anything:
+the frame and `KeptOut` are at `m₀` and `M` themselves. -/
+theorem reach_setCondMixed (hIK : IKeep I K) (hF : FrB heap L m₀ A Sc M)
+    (hl₁ : look Sc "set1" = some s₁) (hl₂ : look Sc "set2" = some s₂) (hlx : look Sc "x" = some sx)
+    (hlay₁ : s₁.lay = .ptr) (hlay₂ : s₂.lay = .ptr) (hlayx : sx.lay = .int 8 false 8)
+    (hlo₁ : LayOK L A tP .ptr) (hvt : tP.quals.volatile = false) (hlox : LayOK L A tX (.int 8 false 8))
+    {w a₂ b₂ : BlockId} {j₂ : Nat}
+    (hv₁ : s₁.v = .ptr (.blk w 8 .whole)) (hv₂ : s₂.v = .ptr (.amb a₂ b₂ j₂ .whole))
+    (hj₂ : M.choiceOf j₂ = some true)
+    {blk₂ : Block} (hbk₂ : M.blocks b₂ = some blk₂) (hal₂ : blk₂.alive = true)
+    (hob₂ : blk₂.isObject = true) (hsz₂ : 8 ≤ blk₂.size)
+    (hb₁ : w < m₀.next ∨ HeapBlock M w) (hb₂ : b₂ < m₀.next)
+    (hc₁ : cellValAt M w 8 8 false 8 = some 2) (hc₂ : cellValAt M b₂ 0 8 false 8 = some 5)
+    (hadd₁ : addPtr M (.blk w 8 .whole) (incBy true 8) = some (.blk w (8 + 8) .whole))
+    (hvf₁ : volFree ⟨L, A⟩ (rd "set1" tP l.r₁ s₁ w 8 2).Lx = true)
+    (hvf₂ : volFree ⟨L, A⟩ (rdA "set2" tP l.r₂ s₂ (.amb a₂ b₂ j₂ .whole) b₂ 0 5).Lx = true)
+    (hacc : accessOf L.target (L.enums A.unit) tSet = some (.int 8 false, 8))
+    (hR : pureVal ⟨L, A⟩ M (zero l.z l.k) = some 0)
+    (hav₁ : LoadsAvoid ⟨L, A⟩ M s₁.b (zero l.z l.k)) (hav₂ : LoadsAvoid ⟨L, A⟩ M s₂.b (zero l.z l.k))
+    (havx : LoadsAvoid ⟨L, A⟩ M sx.b (zero l.z l.k)) (hK : ∀ b, K b → b < m₀.next) {tS eS : Stmt}
+    (hI : I (.stmt (.ite (cond tP tX l) tS eS) k A stk M, log))
+    (h : ∀ M', FrB heap L m₀ A
+        (upd (upd (upd Sc "set1" (.ptr (.blk w 16 .whole))) "set2" (.ptr (.blk b₂ 8 .whole))) "x" (.int 0)) M' →
+      KeptOut [s₁.b, s₂.b, sx.b] M M' →
+      I (.stmt eS k A stk M', log) → Reach (openLTS L E) I W Q (.stmt eS k A stk M', log)) :
+    Reach (openLTS L E) I W Q (.stmt (.ite (cond tP tX l) tS eS) k A stk M, log) := by
+  let R₁ := rdA "set1" tP l.r₁ s₁ (.blk w 8 .whole) w 8 2
+  let R₂ := rdA "set2" tP l.r₂ s₂ (.amb a₂ b₂ j₂ .whole) b₂ 0 5
+  have hp₁ : R₁.Src M := PRd.Src.of_addPtr rfl hadd₁ rfl rfl
+  have hp₂ : R₂.Src M := ⟨0, blk₂, .inl (show M.norm (.amb a₂ b₂ j₂ .whole) = _ by simp [Mem.norm, hj₂]; rfl), hbk₂, hal₂, hob₂, Nat.zero_le _,
+    show (0 : Int) ≤ 0 + 8 by decide, show ((0 : Nat) : Int) + 8 ≤ blk₂.size by omega,
+    .inl (show (8 : Int) ≠ 0 by decide), .inl (show (0 : Int) < 8 by decide), rfl, rfl⟩
+  let J : RAC := {
+    S₁ := R₁, S₂ := R₂, ob := .bitAnd, kb := .unsigned 64, feB := false, tyB := tUL
+    catB := .rvalue, locB := l.b, lhs := .mk (.var (.local "x")) tX .lvalue l.x, tyA := tUL, catA := .rvalue
+    locA := l.a, o := .ne, kc := .unsigned 64, R := zero l.z l.k, ty := tI, cat := .rvalue, loc := l.e
+    bx := sx.b, nx := 8, sx := false, alx := 8, v := 0, y := 0
+    fe' := false }
+  have e : (if cmpRes .ne 0 0 ≠ 0 then tS else eS) = eS := by simp [cmpRes, cmpNum]
+  have hmc : ∀ X : Mem, X.choiceOf j₂ ≠ none → J.mC X = X := fun X hX => by
+    show J.S₂.mC (J.S₁.mC X) = X
+    rw [PRd.mC_blk (R₀ := J.S₁) rfl]
+    show X.commitAdd (.amb a₂ b₂ j₂ .whole) (incBy true 8) = X
+    unfold Mem.commitAdd; split
+    · rfl
+    · exact commit_of_choice hX
+  have hj₀ : m₀.choiceOf j₂ ≠ none := by
+    have e : M.choiceOf j₂ = m₀.choiceOf j₂ := by
+      show M.ambChoice (M.ambRep j₂) = m₀.ambChoice (m₀.ambRep j₂); rw [hF.choice.1, hF.choice.2]
+    rw [← e, hj₂]; simp
+  refine reach_vcg_iteRdAsgCmp (S := J) hIK hF hl₁ hl₂ hlx (by decide) (by decide) (by decide) hlay₁ hlay₂ hlayx
+    hlox rfl rfl rfl rfl rfl (rdA_ok hF hlo₁ hvt hacc hl₁ hb₁ hvf₁) (rdA_ok hF hlo₁ hvt hacc hl₂ (.inl hb₂) hvf₂)
+    rfl rfl rfl rfl hv₁ hv₂ hc₁ hc₂ hp₁ hp₂
+    (blk_ne_slot hF hl₂ hb₁) (blk_ne_slot hF hl₁ (.inl hb₂)) (blk_ne_slot hF hlx hb₁)
+    (blk_ne_slot hF hlx (.inl hb₂)) ⟨false, 64, rfl, show intArith .bitAnd false 64 2 5 = some 0 by decide⟩
+    (show wrapInt false 8 0 = 0 by decide) rfl hR
+    (fun _ _ _ => allSub_conv (by simp [ValsAgree, pureVal, ptrVal, locVal]) (allSub_const va_const))
+    hav₁ hav₂ havx hK hI fun M' hF' hko _ _ hI' => ?_
+  rw [hmc _ hj₀] at hF'
+  rw [hmc _ (by rw [hj₂]; simp)] at hko
+  simp only [J, RAC.z, e] at hI' hF' ⊢
+  exact h M' hF' hko hI'
+
+end
 
 /-- `limit`, read, a local of type `tL` at block `bl`. -/
 abbrev lim (tL : QualType) (l l' : SrcPos) : Ast.Expr :=
