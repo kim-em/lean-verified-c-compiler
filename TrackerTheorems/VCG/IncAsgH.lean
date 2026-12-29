@@ -270,7 +270,7 @@ theorem IASH.OK.toM (hS : S.OK L a m) {s : Bool} :
     PtrTo (if s then S.mS L.target m else m) S.p0 S.bo S.o0 := by
   cases s
   · exact hS.to
-  · simp only [IAS.mS, storeMem_eq_setMem, if_true]; exact hS.to.setMem _ _ _
+  · simp only [IAS.mS, storeMem_eq_setMem, ite_true]; exact hS.to.setMem _ _ _
 
 /-- **The location** points to the object after the pointer addition,
 either side of `I`'s store. -/
@@ -283,7 +283,7 @@ theorem IASH.OK.r0To (hS : S.OK L a m) {s : Bool} :
   rw [hS.off, Int.toNat_natCast] at h
   cases s
   · exact h
-  · simp only [IAS.mS, storeMem_eq_setMem, if_true]; exact h.setMem _ _ _
+  · simp only [IAS.mS, storeMem_eq_setMem, ite_true]; exact h.setMem _ _ _
 
 end
 
@@ -457,18 +457,18 @@ theorem IASH.OK.red_ptrAdd (hS : S.OK L a m) {s : Bool} {kO kI : RExpr} (hO : PE
     have hn : (if s then S.mS L.target m else m).norm S.p0 = m.norm S.p0 := by
       cases s
       · rfl
-      · simp only [if_true, IAS.mS, storeMem_eq_setMem, norm_setMem]
+      · simp only [ite_true, IAS.mS, storeMem_eq_setMem, norm_setMem]
     rw [hn] at hpa
     have := ptrAdd_det (fun x => by
       cases s
       · rfl
-      · simp only [if_true, IAS.mS, storeMem_eq_setMem, blockSize_setMem]) hS.add hpa
+      · simp only [ite_true, IAS.mS, storeMem_eq_setMem, blockSize_setMem]) hS.add hpa
     have := this.symm
     subst this
     refine ⟨?_, _, rfl, wat_append (wat_reads hf₁) hf⟩
     cases s
     · rfl
-    · simp only [if_true]; exact S.mS_commitAdd _ _
+    · simp only [ite_true]; exact S.mS_commitAdd _ _
   case pendLift i _ _ _ hk =>
     match i, hk with
     | 0, hk => simp at hk; subst hk; exact hO.not_pend.elim
@@ -1003,7 +1003,7 @@ theorem IASH.OK.rhs_done (hS : S.OK L a m) {kr : RExpr} (hk : PE ⟨L, a⟩ m S.
     rw [hr] at hx; cases hx; exact ⟨fp, hf, by rw [hw]⟩
 
 theorem IASH.OK.red_asgVal (hS : S.OK L a m) {M : Mem} (hsl : SlotAt M S.bo S.off S.c.size S.alA)
-    {w : Val} (hw : S.w = w) {r : Ptr} (hr : S.r0 = r) (hP : PtrTo M r S.bo S.off) {R : Ast.Expr}
+    {w : Val} (hw : S.w = w) {r : Ptr} (_hr : S.r0 = r) (hP : PtrTo M r S.bo S.off) {R : Ast.Expr}
     {f₁ f₂ : Footprint} {v' : Val} {fp' : Footprint} {M' : Mem}
     (hred : Red ⟨L, a⟩ (.op (.assign S.Lx R) S.ty [.loc r f₁, .val w f₂]) M (.val v' fp') M') :
     v' = w ∧ M' = setMem (M.commit r true) S.bo S.off S.bs ∧

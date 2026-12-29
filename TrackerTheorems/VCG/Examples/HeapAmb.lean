@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import TrackerTheorems.VCG.HeapIte
 import TrackerTheorems.VCG.HeapAssign
 import TrackerTheorems.VCG.Arrays
+import TrackerTheorems.VCG.IncAsgH
 
 /-!
 # A condition reading two adjacent `malloc`'d arrays
@@ -419,5 +420,38 @@ example {m M' : Mem} {E : List HCell} {bs : List BlockId} {cs : List PlaceCon} {
   rcases hT.2 i hlt with he | ⟨v, hv, b₁', b₂', i', s', hv', hr⟩
   · rw [he]; exact hE.choiceOK hc b₁ b₂ i s hq
   · exact absurd hr (hapart c hc b₁ b₂ i s hq v hv b₁' b₂' i' s' hv')
+
+
+/-! ### `*(O + I) = R;` through an uncommitted ambiguity (`reach_vcg_asgIncHDest`) -/
+
+section
+variable {L : Linked} {E' : EnvSpec} {I : State × List Event → Prop} {K : BlockId → Prop} {W Q : State × List Event → Prop}
+  {log : List Event} {heap : Bool} {m₀ : Mem} {A : Act} {Sc : List Scope} {M : Mem} {k : Cont} {stk : List Frame}
+
+/-- **`workperm[nnt++] = i;` with `workperm` an uncommitted ambiguity of
+`malloc`'s and a positive step**: after the statement, the ambiguity's
+class is committed to its upper block in the memory the frame continues
+with (the pointer addition's commit, kept by the store's and by the
+writes). -/
+example (hIK : IKeep I K) (hF : FrB heap L m₀ A Sc M) {S : VerifiedCC.Logic.VCG.IASH} (hS : S.OK L A M)
+    {x : String} {s : Slot} (hl : look Sc x = some s) (hlay : s.lay = .int S.n S.s S.al) (hbx : S.bx = s.b)
+    (hd : HeapDest m₀ M S.bo) {xs : List (BitVec 8)} (hbs : S.bs = xs.map AByte.int) (hKo : ¬ K S.bo)
+    (hK : ∀ b, K b → b < m₀.next) {b₁ b₂ : BlockId} {j : Nat} (hp0 : S.p0 = .amb b₁ b₂ j .whole)
+    (hj : M.choiceOf j = none) (hk0 : 0 < S.kk L.target)
+    (hI : I (.stmt (.expr S.A) k A stk M, log))
+    (h : ∀ M', M'.choiceOf j = some true → I (.stmt .null k A stk M', log) →
+      Reach (openLTS L E') I W Q (.stmt .null k A stk M', log)) :
+    Reach (openLTS L E') I W Q (.stmt (.expr S.A) k A stk M, log) :=
+  reach_vcg_asgIncHDest hIK hF hS hl hlay hbx hd hbs hKo hK hI fun _ _ hI' => h _ (by
+    have hC : (S.mC L.target M).choiceOf j = some true := by
+      have e : S.mC L.target M = M.commit (.amb b₁ b₂ j .whole) true := by
+        simp only [VerifiedCC.Logic.VCG.IASH.mC, Mem.commitAdd, hp0, (show ¬ S.kk L.target = 0 by omega), ↓reduceIte,
+          decide_eq_true hk0]
+      rw [e]; exact PtrTo.choiceOf_commit_self hj
+    have hFc := (HeapFrame.commit (S.mC L.target M) S.r0).choice_some hC
+    simp only [VerifiedCC.Logic.setMem_choiceOf, IAS.mS, VerifiedCC.Logic.storeMem_eq_setMem]
+    exact hFc) hI'
+
+end
 
 end VerifiedCC.Logic.VCG.Examples.HeapAmbEx

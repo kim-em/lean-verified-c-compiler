@@ -25,6 +25,9 @@ predicate of the caller's memory holds in the call's (`IntsAt.ofFr`).
   integers from its start reads `f k` (`pv_globIdxI`), for `k` below the
   `IntsAt` region's length `N` (the modelled block region; the
   declaration's own length is not compared with it).
+* `ptrVal_ptrAddC`, `pv_ptrIdxC`: `p + k` and `p[i]` for a `p` whose
+  value's literal (`litC`) is a block pointer: a block pointer itself, or
+  an ambiguity committed to its upper block (`addPtr_litC`).
 
 `bomega` decides the linear facts about block numbers these need
 (`TrackerTheorems/Logic/Keeps.lean`).
@@ -121,6 +124,41 @@ theorem pv_ptrIdxI {p i : Ast.Expr} {sb : Bool} {pt t ty : QualType} {cat cat' :
     pureVal X m (.mk (.conv .lvalue (.mk (.deref (.mk (.ptrAdd p i n false) pt cat l) sb) t .lvalue l') f₁ f₂ rp)
       ty cat' l'') = some (f k.toNat) :=
   pv_ptrIdx hp hA (by rw [hi, Int.toNat_of_nonneg h0]) (by omega) ht hv hacc
+
+/-- **`p + k` for a `p` whose literal is a block pointer** (`ptrVal_ptrAdd`
+through `addPtr_litC`). -/
+theorem ptrVal_ptrAddC {p i : Ast.Expr} {sz : Nat} {pt : QualType} {cat : ValueCat} {l : SrcPos} {q : Ptr}
+    {b : BlockId} {off : Nat} {k : Int} {blk : Block} (hp : ptrVal X m p = some q)
+    (hlit : litC m q = .blk b off .whole) (hi : pureVal X m i = some k)
+    (hblk : m.blocks b = some blk) (hal : blk.alive = true) (hobj : blk.isObject = true) (hoff : off ≤ blk.size)
+    (h0 : 0 ≤ k) (hle : (off : Int) + k * sz ≤ blk.size) :
+    ptrVal X m (.mk (.ptrAdd p i sz false) pt cat l) = some (.blk b ((off : Int) + k * sz).toNat .whole) := by
+  have h0' : 0 ≤ (off : Int) + k * sz := by have := Int.mul_nonneg h0 (Int.natCast_nonneg sz); omega
+  simp only [ptrVal, hp, hi]
+  rw [addPtr_litC, hlit]
+  simp [addPtr, hblk, hal, hobj, hoff, h0', hle]
+
+/-- **`p[i]` for a `p` whose literal is a block pointer** (`pv_ptrIdx`'s twin). -/
+theorem pv_ptrIdxC {p i : Ast.Expr} {sb : Bool} {pt t ty : QualType} {cat cat' : ValueCat} {l l' l'' : SrcPos}
+    {f₁ f₂ : Bool} {rp} {q : Ptr} {b : BlockId} {off n : Nat} {sg : Bool} {len : Nat} {f : Nat → Int} {k : Nat}
+    (hp : ptrVal X m p = some q) (hlit : litC m q = .blk b off .whole) (hA : IntsAt m b off n sg len f)
+    (hi : pureVal X m i = some (k : Int)) (hk : k < len) (ht : intTy t = true)
+    (hv : volFree X (.mk (.deref (.mk (.ptrAdd p i n false) pt cat l) sb) t .lvalue l') = true)
+    (hacc : accessOf X.L.target (X.L.enums X.act.unit) t = some (.int n sg, n)) :
+    pureVal X m (.mk (.conv .lvalue (.mk (.deref (.mk (.ptrAdd p i n false) pt cat l) sb) t .lvalue l') f₁ f₂ rp)
+      ty cat' l'') = some (f k) := by
+  obtain ⟨-, ⟨blk, hb, hal, hobj, hsz⟩, hc⟩ := hA
+  have hle : n * k + n ≤ n * len := by rw [← Nat.mul_succ]; exact Nat.mul_le_mul_left _ hk
+  have hkn : (k : Int) * (n : Int) = ((n * k : Nat) : Int) := by push_cast; rw [Int.mul_comm]
+  generalize n * k = N at hle hkn
+  generalize n * len = T at hle hsz
+  have hpa := ptrVal_ptrAddC (sz := n) (pt := pt) (cat := cat) (l := l) hp hlit hi hb hal hobj (by omega) (by omega)
+    (by rw [hkn]; omega)
+  rw [pureVal_derefInt ht hv hpa hacc]
+  have e : ((off : Int) + (k : Int) * (n : Int)).toNat = off + n * k := by
+    have : ((off : Int) + (k : Int) * (n : Int)) = ((off + n * k : Nat) : Int) := by push_cast; rw [Int.mul_comm]
+    rw [this, Int.toNat_natCast]
+  rw [e]; exact hc _ hk
 
 /-- **The decay of a named array of integers**, its alignment in
 closed form (`max` of the qualifiers' and the element kind's), for
