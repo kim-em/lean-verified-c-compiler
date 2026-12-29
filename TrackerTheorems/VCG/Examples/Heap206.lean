@@ -11,8 +11,9 @@ import TrackerTheorems.VCG.Examples.AmbToy
 
 The premises `fix206NextH` (`Examples/CallNest.lean`) adds to `fix206Next`'s, where `active`
 holds a raw ambiguous pointer whose class has no choice yet: the heap premises (`hE₁`, `hB1`)
-from conditions on the memory, the passability premise (`hpq`) at a separate concrete memory.
-No one framed entry is instantiated with all three:
+from conditions on the memory, the passability premise (`hpq`) and the callee precondition's
+memory premises (`hPM₁`, `hPM₃`) at a separate concrete memory. These are separate
+premise-level fixtures; no one framed entry of `fix206NextH` is instantiated with all of them:
 
 * `elem206` is nauty's `ISELEMENT(active,split1)` (the multi-word `ISELEMENT0`,
   `(active[split1 >> 6] & bit[split1 & 63]) != 0`), node by node the shape of naugraph.c:239's
@@ -29,9 +30,11 @@ No one framed entry is instantiated with all three:
   class of `q206 = .amb 0 1 0 .whole` uncommitted (`passable_amb_below`).
 * `hPM206` meets `hPM₁` and `hPM₃` at `m206` for a callee precondition's memory part `PM206` of
   nauty's `nextelement` shape (`PtrTo` the upper block and `AmbJoin`), which depends on the
-  choices and so is no fact of the blocks below `m206.next` alone: every memory of the view run
-  commits only `true` (`HeapFrame`) and keeps `AmbJoin` (`ambJoin_hInv`), and the callee's
-  postcondition `R206` gives it after a return (`ambJoin_storeMem` for the store into `split1`).
+  choices and so is no fact of the blocks below `m206.next` alone: every real memory satisfying
+  `HInv` from the memory after `split1 = hint` has only new `true` choices (`HeapFrame`) and keeps
+  `AmbJoin` (`ambJoin_hInv`), and the callee's postcondition `R206` gives it after a return
+  (`ambJoin_storeMem` for the store into `split1`). An `example` after it passes it as
+  `fix206NextH`'s `hPM₁` and `hPM₃`, so it is checked against the rule's binder types.
 -/
 
 namespace VerifiedCC.Logic.VCG.Examples.Heap206Ex
@@ -229,8 +232,8 @@ committed to the upper block, and `q206`'s ambiguity may still join its return m
 def R206 : List Event → List Val → Mem → Val → List Event → Mem → Prop :=
   fun _ _ _ _ _ M => M.choiceOf 0 ≠ some false ∧ AmbJoin M (ValsAmb [.ptr q206])
 
-/-- `q206` points to the start of block `1` in every memory whose class of `0` is not committed
-to the lower block. -/
+/-- `PtrTo M q206 1 0` in every memory `M` whose class of `0` is not committed to the lower
+block. -/
 theorem ptrTo206 {M : Mem} (h : M.choiceOf 0 ≠ some false) : PtrTo M q206 1 0 := by
   cases hc : M.choiceOf 0 with
   | none => exact .inr ⟨rfl, 0, 0, by decide, rfl, hc⟩
@@ -244,8 +247,8 @@ theorem storeMem_choiceOf (m : Mem) (b : BlockId) (n : Nat) (v : Int) (i : Nat) 
     (storeMem m b n v).choiceOf i = m.choiceOf i := by
   unfold storeMem; split <;> rfl
 
-/-- **`AmbJoin` is kept by every memory of the view run** (`HInv`): such a memory is the entry
-memory with another choice table, and `AmbJoin` does not read the choice table. -/
+/-- **`AmbJoin` is kept in every real memory satisfying `HInv`**: such a memory is the entry
+memory with another choice table (`HInv.eq`), and `AmbJoin` does not read the choice table. -/
 theorem ambJoin_hInv {m₀ M : Mem} {E : List HCell} {X : BlockId → BlockId → Nat → Prop} (h : HInv m₀ E M)
     (hj : AmbJoin m₀ X) : AmbJoin M X := by
   obtain ⟨f, rfl⟩ := h.eq
@@ -261,10 +264,10 @@ theorem ambJoin_storeMem {M : Mem} {X : BlockId → BlockId → Nat → Prop} (h
 
 /-- **`fix206NextH`'s `hPM₁` and `hPM₃` at `m206`**, for the ambiguous `q206 = .amb 0 1 0 .whole`
 (`0 ≠ 1`), with `PM206` the callee's precondition's memory part and `R206` its postcondition, any
-`split1` block `sb`, hint `zh`, cells `Eh`, log and arguments: at every memory of the view run from
-the memory after `split1 = hint` (`hPM₁`: `HeapFrame` makes every new choice `true`, and `AmbJoin`
-does not read the choices), and after each negative return of the callee from one and the store
-into `split1` (`hPM₃`, from `R206`). `PM206` holds at `m206`, and it is not a fact of the blocks
+`split1` block `sb`, hint `zh`, cells `Eh`, log and arguments: at every memory satisfying `HInv`
+from the memory after `split1 = hint`, that memory itself included (`hPM₁`: `HeapFrame` makes every
+new choice `true`, and `AmbJoin` does not read the choices), and after each negative return of the
+callee from one in a sound memory and the store into `split1` (`hPM₃`, from `R206`). `PM206` holds at `m206`, and it is not a fact of the blocks
 below `m206.next` alone: a memory with the same blocks has `q206` one past the end of block `0`. -/
 theorem hPM206 {sb : BlockId} {zh : Int} {Eh : List HCell} {log : List Event} {vs₂ : List Val} :
     (∀ M₁, HInv (storeMem m206 sb 4 zh) Eh M₁ → PM206 M₁) ∧
@@ -302,5 +305,13 @@ theorem hPM206 {sb : BlockId} {zh : Int} {Eh : List HCell} {log : List Event} {v
     rcases h with h | ⟨-, b₁', i', -, he, hc⟩
     · simp [Mem.norm, Mem.choiceOf] at h
     · cases he; simp [Mem.choiceOf] at hc
+
+/-- `hPM206` is `fix206NextH`'s `hPM₁` and `hPM₃` at `m206`, `PM206`, `R206` and `q206`: the rule
+applied to them elaborates, so a change of the rule's binders that `hPM206` does not meet fails
+here. -/
+example (log : List Event) (s : Slot) (zm : Int) (fc : Nat → Int) (zn zh z₁ : Int) (Eh : List HCell) :=
+  @CallEx.fix206NextH (m₀ := m206) (PM := PM206) (R := R206) (q := q206) (log := log) (s := s) (zm := zm)
+    (fc := fc) (zn := zn) (zh := zh) (z₁ := z₁) (Eh := Eh)
+    (hPM₁ := fun _ _ => (hPM206 (log := log) (vs₂ := [])).1) (hPM₃ := fun _ _ => hPM206.2.1)
 
 end VerifiedCC.Logic.VCG.Examples.Heap206Ex

@@ -61,8 +61,9 @@ the caller builds from the previous operand's result; their result (`OrCR`, `And
 operand gave the deciding value only through that operand's `Inv i` (that the operands before
 it gave `0`, resp. nonzero, is what the caller's `Inv i` records, not a clause of `OrCR`). A
 call's facts after an earlier call: `CallOK.transport` moves them from the first call's memory
-(the callee and arguments the same); the callee's precondition is taken as an argument part and
-a memory part, the memory part asked at the memories where the calls run.
+(the callee and arguments the same). In naugraph.c:206's rules (`fix206G` and its instances) the
+callee's precondition is taken as an argument part and a memory part, the memory part asked at
+the memories where the calls run.
 
 naugraph.c:206-208 is `fix206G` in `Examples/CallNest.lean` (`fix206Next` its frontend shape); its `D1`, nauty's
 `(split1 = hint, ISELEMENT(active,split1))`, a comma with an assignment, is an operand by

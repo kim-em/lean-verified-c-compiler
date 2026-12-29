@@ -47,7 +47,8 @@ caller's memory (`KeepsOn m M [] []`) and returns an integer:
   `OpReach.asgComma`); `fix206NextH`, `fix206Next` with `B1` reading through heap pointer cells
   (`OpReach.asgCommaH`), so `active` may hold an ambiguous pointer whose class has no choice yet
   (`passable_amb_below`; `Examples/Heap206.lean` gives its heap premises from conditions on the
-  memory after `split1 = hint` and its passability premise at a concrete memory);
+  memory after `split1 = hint`, and its passability premise and its `hPM₁`/`hPM₃` for a
+  precondition of nauty's `nextelement` shape at a concrete memory);
 * `fixAsgConst`: `(x = 1) >= y` (`OpReach.asgPureCmp`), the store free to lift out before `y`
   is read;
 * `ConvEx.conv_inserted`, `ConvEx.conv_excluded`: in `char c; (c = f()) >= 0`, `f` returning
@@ -933,12 +934,12 @@ entry memory (`hP₁`), `D2` `(split1 = f₂(es₂)) >= 0` and `D3`
 asked only when `D2` runs),
 any designators, arguments and function type. The callee's precondition is an argument part
 `PA` and a memory part `PM`, asked at the memories where the calls run: `D2`'s at each of `P₁`'s
-memories (`hPM₁`), `D3`'s at each negative return of `D2`'s callee from one, after `split1`'s
-store (`hPM₃`), so `PM` may depend on the whole memory, its choices included. Each call's facts
-are taken at `m₀` and moved to the memory where it runs, from the
-frame and `D2`'s callee's postcondition (`KeepsOn`), not from a premise about every memory:
-its checks (`hk₂`, `hk₃`, `CallOK.transport`), its designator and its arguments' passability at
-every memory that keeps the blocks below the frame's entry memory (`AgreeBelow`; `hfn₂`, `hfn₃`,
+memories (`hPM₁`), `D3`'s at each negative return of `D2`'s callee from one in a sound memory
+(`MemOK Mr`), after `split1`'s store (`hPM₃`), so `PM` may depend on the whole memory, its choices
+included. Each call's checks (`hk₂`, `hk₃`) are taken at `m₀` and moved to the memory where it
+runs (`CallOK.transport`), from the frame and `D2`'s callee's postcondition (`KeepsOn`); its
+other facts are asked at the memory where it runs, not of every memory: its designator and its
+arguments' passability at every memory that keeps the blocks below the frame's entry memory (`AgreeBelow`; `hfn₂`, `hfn₃`,
 `hps₂`, `hps₃`), and its arguments' values over the frame at that point (`hv₂` at each memory after `D1`, `hv₃`
 at each negative return of `D2`'s callee from one, in the memory after `split1`'s store:
 `split1`'s value there is the store's). At `*numcells ≥ n` the condition is `0` and no `Dᵢ`
@@ -1010,7 +1011,7 @@ theorem fix206G (hT : L.target = Target.x86_64_linux)
         (P206 R P₁ z₁ vs₂ vs₃ s.b) 3) := fun hg => by
     obtain ⟨hK, hl, hlay, hlo⟩ := hsp hg
     have hge : m₀'.next ≤ s.b := hF.slot_ge (lookL_mem hl).1
-    -- After `D1`: the frame, `D2`'s call facts, and `PM`, at each of `P₁`'s memories.
+    -- After `D1`: the frame and `D2`'s call facts at each of `P₁`'s memories (`PM` there is `hPM₁`).
     have hl₁ := look_upd_self (v := .int (wrapInt true 4 zh)) hl
     have hD₂ : z₁ = 0 → ∀ M₁, P₁ M₁ → ∃ m₁ : Mem, m₁.next = m₀'.next ∧
         DispG L A m₁ M₁ (upd S "split1" (.int (wrapInt true 4 zh))) f₂ bg es₂ vs₂ fty u sym d b := by
@@ -1404,7 +1405,9 @@ view, through the cells `Eh` (`HCells`) of the memory after `split1 = hint`, so 
 hold an ambiguous pointer whose class has no choice yet (`D1` by `OpReach.asgCommaH`). `D2`
 runs at a memory `M₁` that `HInv` allows from there; `D3` after `D2`'s callee returned a negative
 value from such an `M₁` and its store into `split1` is made. `D3`'s premises (`hk₃`, `hPA₃`) are
-asked at each `M₁` from which `D2`'s callee may return a negative value (`Neg206`). `q` is
+asked at each `M₁` from which `D2`'s callee may return a negative value (`Neg206`), and the
+callee's precondition's memory part `PM` at each `M₁` (`hPM₁`) and at each memory after such a
+return and the store into `split1` (`hPM₃`). `q` is
 passable at every memory keeping the blocks below the frame's entry memory (`hpq`). -/
 theorem fix206NextH (hT : L.target = Target.x86_64_linux)
     (hstk : Internal stk) (hc : NotAsm c) (hIK : IKeep I K)
