@@ -267,7 +267,7 @@ theorem reach_ptrEqF (hIK : IKeep I K) (h : EqH ⟨L, ac⟩ M o a b p q r₀) {e
     cases hf with
     | src => exact Kept.refl _
     | node => exact Kept.refl _
-    | done => exact Kept.of_blocks rfl
+    | done => exact Kept.of_blocks rfl (Nat.le_refl _)
   · intro r m hf hd
     obtain ⟨r₁, x, k', m', hp, hred, hb⟩ := hf.exists h hd
     exact step_of_red hf.nc hb hp hred
