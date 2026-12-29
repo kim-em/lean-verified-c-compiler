@@ -16,8 +16,10 @@ the tracked blocks, the ghost, or the entry memory with `b` dead, this
 example would fail to check.
 
 The second part runs a block's whole life at or above the entry memory's
-`next`. The first example does it in the tracked frame, from the program's
-entry (`free`'s heap invariant derived, `heapOK_entry`), with `malloc` making
+`next`. The first example does it in the tracked frame, with `free`'s heap
+invariant derived from the program's entry (`heapOK_entry`) rather than
+assumed; its execution starts at `free(e);`, `malloc`'s return and the
+write given as premises. `malloc` makes
 the block (`FrT.mallocRet`), a nonempty write inside it (`FrB.setMem_heap`,
 `FrT.setMem`) whose first byte lands at its offset, and `free(e);` of it
 (`reach_vcgT_freeTrackedStmt`). The blocks tracked before it stay the old
@@ -60,7 +62,9 @@ example {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : B
       have hT' : FrT true L (freeEntry m₀ M b) A S M' G T := hT
       h sp M' (hT'.cellValAt ht off 4 true 4) hI'
 
-/-- **A tracked block's life, from the program's entry**: the frame's
+/-- **A tracked block's life, its heap invariant from the program's entry**
+(the execution checked starts at `free(e);`; the startup, `malloc`'s
+return and the write are premises): the frame's
 memory `M` is the startup memory `ms` after a call in that allocates
 nothing (`Libc.NoAllocs`, as `Libc.noEntryAlloc` asks), `malloc` makes
 `t = M.next` of `n` bytes, a nonempty write of `bs` at `off` inside it

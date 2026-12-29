@@ -20,7 +20,7 @@ memory change makes no live block of the environment's heap
 (`HeapSame`): only the environment's operations allocate there
 (`EnvOps.alloc`); the units' allocations (`Mem.alloc`, `Mem.allocTls`)
 are the units', and the program's arguments (`Mem.allocArg`) the
-environment's static storage; writes keep a block's lifetime, owner,
+environment's static storage; writes keep a block's `alive` flag, owner,
 size and address, a reveal gives an address only to a block with none,
 and frees kill. The responses whose events carry operations are where
 the heap invariant is re-established, by the rules of the calls that
@@ -48,7 +48,7 @@ theorem hk_of_blocks {m m' : Mem} (hb : m'.blocks = m.blocks) : HeapSame m m' :=
 /-! ### The memory functions -/
 
 /-- An update of a block from itself (`update_of`'s premise) that keeps
-its lifetime, owner, size and address. -/
+its `alive` flag, owner, size and address. -/
 theorem hk_update_of {m : Mem} {b : BlockId} {blk blk' : Block} (hb : m.blocks b = some blk)
     (ha : blk'.alive = blk.alive) (ho : blk'.owner = blk.owner) (hs : blk'.size = blk.size)
     (hd : blk'.addr = blk.addr) : HeapSame m (m.update b blk') :=
@@ -140,8 +140,8 @@ open Lean Elab Tactic Meta in
 /-- For every hypothesis of the goal that one of a fixed list of `hk_*`
 relation lemmas (`names`, each from its declaration on) applies to, add
 the `HeapSame` fact it gives (not one of a memory with itself, up to
-reducible unfolding). A lemma outside the list, `hk_update` say, gives
-no fact here. -/
+reducible unfolding). A lemma outside the list, `hk_update_of` say,
+gives no fact here. -/
 elab "hk_sat" : tactic => withMainContext do
   let names : Array Name := #[
     `VerifiedCC.Logic.VCG.Heap.hk_reveal, `VerifiedCC.Logic.VCG.Heap.hk_expose, `VerifiedCC.Logic.VCG.Heap.hk_share,
@@ -207,7 +207,7 @@ theorem hk_update_after {S Y : Mem} {b : BlockId} {blk' : Block} (h : HeapSame S
   · rw [update_ne _ _ e] at hy; exact h b₀ y hy ha ho
 
 /-- An update of a block `b` of `Y`, `S`'s blocks related to `Y`'s: the new
-block has the lifetime, owner, size and address of `Y`'s. -/
+block has the `alive` flag, owner, size and address of `Y`'s. -/
 theorem hk_update_from {S Y : Mem} {b : BlockId} {y blk' : Block} (hy : Y.blocks b = some y) (h : HeapSame S Y)
     (ha : blk'.alive = y.alive) (ho : blk'.owner = y.owner) (hs : blk'.size = y.size) (hd : blk'.addr = y.addr) :
     HeapSame S (Y.update b blk') :=
@@ -240,7 +240,7 @@ macro "hk_eq" : tactic => `(tactic| first | rfl | (simp only [Mem.setBytes]; don
 
 open Lean Elab Tactic Meta in
 /-- Reduce a goal `HeapSame S (Y.update b blk')` to `HeapSame S Y` by a
-block `Y.blocks b = some y` of the context whose lifetime, owner, size
+block `Y.blocks b = some y` of the context whose `alive` flag, owner, size
 and address `blk'` has (`hk_update_from`, `hk_eq`). -/
 elab "hk_from" : tactic => withMainContext do
   let g ← getMainGoal

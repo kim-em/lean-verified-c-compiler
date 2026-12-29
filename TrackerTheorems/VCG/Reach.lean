@@ -19,9 +19,9 @@ entry, with `Kept.pushArgs`.
 The call rules' own steps (the evaluation of the designator and the
 arguments, the call step, the return, an initialiser's store) change the
 memory only by reading it, pushing fresh blocks, freeing blocks and
-storing into the caller's objects. So the rules ask one thing of `I`
-(`IKeep I K`): it is kept by a change of memory that keeps the
-*protected* blocks `K` (`Kept`). Each block of the new memory is either
+storing into the caller's objects. So the rules ask of `I`
+(`IKeep I K`) that it is kept by a change of memory that keeps the
+*protected* blocks `K` (`Kept`) and keeps the heap invariant (below). Each block of the new memory is either
 one of the old memory's at the same address, with the same contents if
 protected, or an unprotected block that had no address before, now with
 none or with one apart from every protected block's. The second case is
@@ -42,7 +42,8 @@ announce and not free), so that `I` may include it (`HeapInv`,
 `IKeep.heap`) and give `free`'s premises (`reach_freeG`). There is no
 lemma that every step keeps the heap invariant, as the environment's
 responses may allocate and free: it rides inside `I`, and the rules
-establish it, from the program's entry (`heapOK_entry`, HeapKeep.lean),
+establish it, from the program's entry when the entry's environment
+operations allocate nothing (`heapOK_entry`, HeapKeep.lean),
 across the units' own steps (`heapOK_step`), and across the calls of
 `malloc` and `free` (`reach_mallocG`, `reach_freeG`). The rules apply
 `IKeep` with its heap condition by default (`heap_keep`): `id` or a
@@ -273,7 +274,8 @@ theorem of_blocks {m m' : Mem} (h : m'.blocks = m.blocks) : HeapSame m m' := by
   intro b blk hb ha ho; rw [h] at hb; exact ⟨blk, hb, ha, ho, rfl, .inr rfl⟩
 
 /-- A block replaced by one that, if it is a live block of the
-environment's heap, was one, of the same size and address. -/
+environment's heap, was one, of the same size, an address the old block
+had kept (the old block may have had none). -/
 theorem update {m : Mem} {b : BlockId} {blk blk' : Block} (hb : m.blocks b = some blk)
     (h : blk'.alive = true → blk'.owner = .envHeap →
       blk.alive = true ∧ blk.owner = .envHeap ∧ blk.size = blk'.size ∧ (blk.addr = none ∨ blk.addr = blk'.addr)) :
@@ -284,8 +286,8 @@ theorem update {m : Mem} {b : BlockId} {blk blk' : Block} (hb : m.blocks b = som
   · next e => subst e; cases hb'; obtain ⟨h1, h2, h3, h4⟩ := h ha ho; exact ⟨blk, hb, h1, h2, h3, h4⟩
   · exact ⟨blk'', hb', ha, ho, rfl, .inr rfl⟩
 
-/-- A block replaced by one of the same lifetime, owner, size and address
-(new contents, say). -/
+/-- A block replaced by one of the same `alive` flag, owner, size and
+address (new contents, say). -/
 theorem update_same {m : Mem} {b : BlockId} {blk blk' : Block} (hb : m.blocks b = some blk)
     (ha : blk'.alive = blk.alive) (ho : blk'.owner = blk.owner) (hs : blk'.size = blk.size)
     (hd : blk'.addr = blk.addr) : HeapSame m (m.update b blk') :=

@@ -58,7 +58,8 @@ nonzero address live in the trace), which an invariant `I` carries
 HeapKeep.lean), `malloc`'s return keeps it at the trace with its events
 (`heapOK_malloc`), `free`'s return gives its continuation no live block
 at the freed address (`NoHeapAt`, so `heapOK_freeEvs` applies), and it
-holds at the program's entry (`heapOK_entry`).
+holds at the program's entry when the entry's environment operations
+allocate nothing (`heapOK_entry`: from `InitMem`, with `Libc.NoAllocs`).
 
 Only a call that is the whole expression is covered here; calls nested
 in operands are a later step.
@@ -217,8 +218,9 @@ def mallocEvs (n p : BitVec 64) (sp : Nat) : List Event :=
 
 /-! ### The heap invariant across the calls' events and changes -/
 
-/-- **Events that announce and free nothing keep the heap invariant**
-(an `extCall`, a `putchar`'s or `getchar`'s response, a volatile access). -/
+/-- **Events that announce and free nothing keep the heap invariant**,
+when they do not begin with a response (`extRet`): an `extCall`, a whole
+`putchar` or `getchar` call with its response, a volatile access. -/
 theorem heapOK_append {m : Mem} {log evs : List Event} (ht : ∀ r ops t', evs ≠ .extRet r ops :: t')
     (hn : ∀ y ∈ Libc.heapOps evs, ∀ a, Libc.atBase a y.2 = false) (h : HeapOK m log) : HeapOK m (log ++ evs) :=
   ⟨h.1, fun b blk hb ha ho => by
@@ -1015,8 +1017,10 @@ The premise on `m₀` beyond `MemOK` is the heap invariant (`HeapOK`):
 `b`'s address is then live in the trace, as `free`'s precondition asks,
 and `b` is the only live block of the environment's heap at it
 (`HeapNonEmpty.unique`), so that after the call none is (`NoHeapAt`, which
-`hIr` gets). An invariant that includes the heap invariant (`HeapInv`)
-gives it at the call (`IKeep.heap`). -/
+`hIr` gets). An invariant that implies the heap invariant
+(`∀ c, I c → HeapInv c`) gives it at the call from `I` there, as in
+Dynalloc; `IKeep.heap` says the heap invariant itself is kept by the rules'
+changes of memory. -/
 theorem reach_freeG {m₀ : Mem} {x : BitVec 64} {q : Ptr} {b : BlockId} (hc : NotAsm c)
     (hE : E.contract "free" = Libc.free) (hk : ExtOK L E a "free" fty bg es vs m₀)
     (hrt : fty.ret.ty.nonAtomic = .void) (hvs : vs = [.ptr q])

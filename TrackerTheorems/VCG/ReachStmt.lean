@@ -42,8 +42,9 @@ variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : 
 m'` with `Inv r m'`, each done or with a silent step (`hex`) and silent
 steps only (`hstep`), each to another such state with a smaller measure, and every memory `m'` keeping `K` of `m₀`,
 the memory of a state `s₀` where `I` holds. The start's memory has the
-heap invariant if `m₀` has it (`hh`, by default `id`: the start is
-`s₀`). -/
+heap invariant if `m₀` has it (`hh`, by default `id`: the start's
+memory is `m₀`, up to definitional unfolding, whatever its expression and
+continuation). -/
 theorem reach_exprInv (hIK : IKeep I K) {c : ExprCont} {k : Cont} {a : Act} {stk : List Frame}
     {s₀ : State} {m₀ : Mem} (hm₀ : memOf s₀ = some m₀) (Inv : RExpr → Mem → Prop) (μ : RExpr → Nat)
     (hkept : ∀ r m', Inv r m' → Kept K m₀ m')

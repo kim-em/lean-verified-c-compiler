@@ -515,8 +515,10 @@ in (`MallocSite`). `I` includes the heap invariant (`hIH`), which gives
 trace), and is kept by the calls' events: an `extCall`, `malloc`'s
 response, and `free`'s at a memory with no live block of the
 environment's heap at the address freed (`heapInv_grow`: the heap
-invariant itself is such an `I`). Every execution reaches the body's
-end, in a memory and trace of `GrowPost`, the frame holding. -/
+invariant itself is such an `I`). Every execution whose calls return
+reaches the body's end, in a memory and trace of `GrowPost`, the frame
+holding (one may instead wait forever on a call, or end on a contract
+violation of the environment's). -/
 theorem grow_reach {m₀ M : Mem} {log : List Event} (hT : L.target = Target.x86_64_linux)
     (hu : L.units[A.unit]? = some program) (hIK : IKeep I K) (hF : FrB true L m₀ A S M)
     (hl : look S "n" = some sn) (hlay : sn.lay = .int 4 true 4) (hv : sn.v = .int n) (h0 : 0 < n) (h1 : n < 2 ^ 61)

@@ -54,7 +54,8 @@ end Kept
 namespace IKeep
 variable {I : State × List Event → Prop} {K : BlockId → Prop}
 
-/-- `I` at a state whose memory keeps `K` of the memory of a state where it holds. -/
+/-- `I` at a state whose memory keeps `K` of the memory of a state where it holds,
+and to which that memory's heap invariant transfers (`hh`). -/
 theorem of_kept (h : IKeep I K) {s s' : State} {log : List Event} {m m' : Mem} (hs : memOf s = some m)
     (hI : I (s, log)) (hs' : memOf s' = some m') (hk : Kept K m m') (hh : HeapOK m log → HeapOK m' log) :
     I (s', log) :=
