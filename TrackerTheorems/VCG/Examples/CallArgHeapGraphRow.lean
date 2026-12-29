@@ -195,8 +195,10 @@ ambiguous cell's offset is 0, as `HCells` bounds each cell's offset
 short of one past the end of its block (`PtrTo.amb_off`), so a leaf at
 a positive offset is a literal (`Mem.PtrAdd.ambUp` gives the block
 pointer). No bound on `k` itself is needed here: the view's value of the
-row already lies in `b₂` (`ptrVal_rowE`'s `8 * (mm * v) ≤ size`, which
-at naugraph.c:156 is `lab[i] < n` for `g`'s `8 * m * n` bytes). -/
+row is already in `b₂` or one past its end (`ptrVal_rowE`'s
+`8 * (mm * v) ≤ size`, C17 6.5.6p8). At naugraph.c:156 the permutation's
+`lab[i] < n` puts the whole row, `8 * m` bytes from there, inside `g`'s
+`8 * m * n` bytes. -/
 theorem rowArg_ptrTo {M M₁ : Mem} {E : List HCell} (hE : HCells M E) (hI : HInv M E M₁) {ws vs : List Val}
     (hws : VRels E ws vs) {b : BlockId} {k : Nat} (hv : vs[0]? = some (.ptr (.blk b k .whole))) :
     ∃ p, ws[0]? = some (.ptr p) ∧ PtrTo M₁ p b k ∧ (0 < k → p = .blk b k .whole) := by
@@ -511,7 +513,9 @@ callee is given the real argument `q` pointing to the start of `b₂` in
 the call's memory (`PtrTo`, by its literal or its ambiguous case) with
 `g`'s class not committed to its lower block. The rule's frame leaves
 whether `j` is chosen in `M₁` open; the step itself commits nothing
-(`rowAdd_zero_keeps`: the result is the ambiguity, the memory as it was),
+(`rowAdd_zero_keeps`: with both candidates live, the result is the
+ambiguity and the memory as it was; with the lower one dead, memory
+reads `g` as `.blk b₂ 0` and the result is that, the choice again unchanged),
 and the callee's `ArgP` allows the ambiguity uncommitted or committed up,
 given its other premises for an ambiguous argument, which are the caller's. -/
 theorem call156_zero (hIK : IKeep I K) (hF : FrB true L m₀ A S M) (hK : ∀ b, K b → b < m₀.next)
