@@ -458,17 +458,6 @@ theorem reach_ptrRelH_test (hIK : IKeep I K) (hP : PRelH ⟨L, A⟩ M E o a b fe
 
 variable {heap : Bool} {m₀ : Mem} {S : List Scope} {k : Cont} {stk : List Frame}
 
-/-- **The entry memory's raw choices stay** in the moved entry memory
-(`FrB.heapInv`'s `f`): the entry memory and the memory have the same
-choice table (`FrB.choice`), and no raw choice of the memory is undone
-in a real memory of the run (`HInv.mono`). -/
-theorem FrB.heapInv_raw (hF : FrB heap L m₀ A S M) {M' m₀' : Mem} (hI : HInv M E M')
-    (hq : ∃ f, M' = { M with ambChoice := f } ∧ m₀' = { m₀ with ambChoice := f }) :
-    ∃ f, M' = { M with ambChoice := f } ∧ m₀' = { m₀ with ambChoice := f } ∧
-      ∀ i v, m₀.ambChoice i = some v → f i = some v := by
-  obtain ⟨f, rfl, rfl⟩ := hq
-  exact ⟨f, rfl, rfl, fun i v h => hI.mono i v (by rw [hF.choice.1]; exact h)⟩
-
 /-- **`if (a o b) t else f`** for a relational `o` and pointers read
 through the heap cells (`reach_vcg_iteTo`). -/
 theorem reach_vcg_iteRel (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {t f : Stmt}
