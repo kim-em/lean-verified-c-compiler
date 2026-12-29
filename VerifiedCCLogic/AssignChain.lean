@@ -16,12 +16,18 @@ past the outer node (`Red.pendLift`) and made before or after the outer
 store, which may itself be deferred. The proof goes through the value
 `Red.assign` gives the node (`LinkV.red_val`): the value stored.
 
-* `ChainForms L a F μ m B w Mf`: `F` are the `Forms` of an evaluation
-  from `m` that stores only into the blocks `B` (`StoresIn`), whose pendCore
-  (`pendCore`, under its root pending stores `pendRoots`; `wrapP` rebuilds it) is,
+* `ChainForms L a F μ m Q B w Mf`: `F` are the `Forms` of an evaluation
+  from `m` with its choices replaced by some `g` with `Q g` that stores
+  only into the blocks `B` (`StoresIn`), whose pendCore (`pendCore`,
+  under its root pending stores `pendRoots`; `wrapP` rebuilds it) is,
   once done, the value `w` with writes in `B`, whose root pending stores
-  are into `B`, and whose done forms end at `Mf`.
-* `ChainForms.pure`: a pure expression of value `w`, `B = []`.
+  are into `B`, and whose done forms end at `Mf` with choices `g`. A
+  chain on its own takes `SameChoice m` (`m`'s own choices); one
+  evaluated beside an operand that may commit an ambiguity class
+  (`Mem.commitAdd`) takes a set containing the choices that operand may
+  make.
+* `ChainForms.pure`: a pure expression of value `w`, `B = []`, its
+  values the same at every choice of `Q`.
 * `ChainForms.assign`: from those of `rhs`, those of `lhs = rhs` (`LkF`)
   for a variable `lhs` of a block `b ∉ B` (`LinkV`), with `b :: B`: the
   outer node over the right operand's form with its root stores lifted
@@ -30,7 +36,8 @@ store, which may itself be deferred. The proof goes through the value
   `commaForms` (`Comma.lean`).
 * `AsgChain`, `AsgChain.forms`, `AsgChain.exec`: a chain, its forms (by
   `ChainForms.assign` once per link), and the statement `x₁ = … = e;`,
-  which makes the stores `setMems`.
+  which makes the stores `setMems`. `AsgChain.formsQ`: the forms at a
+  choice set `Q`, closed under a change of choices within it.
 
 *Scope*: the left operands are variables; `w` is the value `e` gives,
 not converted, and every link stores `bs`, the encoding of `w` at the
@@ -487,17 +494,44 @@ theorem StoresIn.mono {B B' : List BlockId} {m M : Mem} (h : StoresIn B m M) (hB
 
 /-- **The forms of a link of a chain**: `F`, of measure `μ`, are the
 `Forms` of an evaluation from `m` whose memories differ from `m` only in
-the blocks `B`, whose cores, once done, are the value `w` with writes in
-`B`, whose root pending stores are into `B` and fewer than the measure,
-and whose done forms end at `Mf`. -/
+the blocks `B` and in their ambiguity choices, which are among `Q`;
+whose cores, once done, are the value `w` with writes in `B`, whose root
+pending stores are into `B` and fewer than the measure, and whose done
+forms end at `Mf` with choices among `Q`. A chain alone makes no choice
+(`SameChoice`); an operand beside it may (`AssignChainMixed.lean`). -/
 structure ChainForms (L : Linked) (a : Act) (F : RExpr → Mem → Prop) (μ : RExpr → Nat) (m : Mem)
-    (B : List BlockId) (w : Val) (Mf : Mem) : Prop where
+    (Q : (Nat → Option Bool) → Prop) (B : List BlockId) (w : Val) (Mf : Mem) : Prop where
   forms : Forms L a F μ
-  stores : ∀ {r M}, F r M → StoresIn B m M
+  stores : ∀ {r M}, F r M → ∃ g, Q g ∧ StoresIn B { m with ambChoice := g } M
   val : ∀ {r M}, F r M → (pendCore r).done.isSome → ∃ f, pendCore r = .val w f ∧ WritesIn B f
   pends : ∀ {r M}, F r M → ∀ st ∈ pendRoots r, st.blk ∈ B
   len : ∀ {r M}, F r M → (pendRoots r).length ≤ μ r
-  fin : ∀ {r M}, F r M → r.done.isSome → M = Mf
+  fin : ∀ {r M}, F r M → r.done.isSome → ∃ g, Q g ∧ M = { Mf with ambChoice := g }
+
+/-- **No choice made**: `m`'s own choices only. -/
+abbrev SameChoice (m : Mem) : (Nat → Option Bool) → Prop := fun g => g = m.ambChoice
+
+theorem setMem_withChoice (M : Mem) (g : Nat → Option Bool) (b : BlockId) (off : Nat) (bs : List AByte) :
+    setMem { M with ambChoice := g } b off bs = { setMem M b off bs with ambChoice := g } := by
+  unfold setMem; cases M.blocks b <;> rfl
+
+theorem StoresIn.withChoice {B : List BlockId} {m M : Mem} (h : StoresIn B m M) (g : Nat → Option Bool) :
+    StoresIn B { m with ambChoice := g } { M with ambChoice := g } := by
+  induction h with
+  | refl => exact .refl
+  | set _ hb ih => rw [← setMem_withChoice]; exact .set ih hb
+
+/-- With `SameChoice`, the memories are `m`'s with stores into `B`. -/
+theorem ChainForms.stores_same {L : Linked} {a : Act} {F : RExpr → Mem → Prop} {μ : RExpr → Nat} {m : Mem}
+    {B : List BlockId} {w : Val} {Mf : Mem} (hB : ChainForms L a F μ m (SameChoice m) B w Mf) {r : RExpr}
+    {M : Mem} (h : F r M) : StoresIn B m M := by
+  obtain ⟨g, rfl, h⟩ := hB.stores h; exact h
+
+/-- With `SameChoice`, the done forms end at `Mf`. -/
+theorem ChainForms.fin_same {L : Linked} {a : Act} {F : RExpr → Mem → Prop} {μ : RExpr → Nat} {m : Mem}
+    {B : List BlockId} {w : Val} {Mf : Mem} (hB : ChainForms L a F μ m (SameChoice m) B w Mf)
+    (hc : Mf.ambChoice = m.ambChoice) {r : RExpr} {M : Mem} (h : F r M) (hd : r.done.isSome) : M = Mf := by
+  obtain ⟨g, rfl, rfl⟩ := hB.fin h hd; rw [← hc]
 
 /-- The forms of `lhs = rhs` over the forms `FB` of `rhs` (module
 documentation). -/
@@ -560,29 +594,32 @@ theorem lkW_pend {P : List PendStore} {st : PendStore} {v : Val} {f : Footprint}
 end
 
 section
-variable {L : Linked} {a : Act} {FB : RExpr → Mem → Prop} {μB : RExpr → Nat} {m : Mem} {B : List BlockId}
+variable {L : Linked} {a : Act} {FB : RExpr → Mem → Prop} {μB : RExpr → Nat} {m : Mem}
+  {Q : (Nat → Option Bool) → Prop} {B : List BlockId}
   {w : Val} {Mf : Mem} {lhs rhs : Ast.Expr} {ty : QualType} {cat : ValueCat} {loc : SrcPos} {b : BlockId}
   {c : Chunk} {al : Nat} {bs : List AByte}
 
-theorem ChainForms.slot (hB : ChainForms L a FB μB m B w Mf) (hbB : b ∉ B) (hs : SlotAt m b 0 c.size al)
+theorem ChainForms.slot (hB : ChainForms L a FB μB m Q B w Mf) (hbB : b ∉ B) (hs : SlotAt m b 0 c.size al)
     {r : RExpr} {M : Mem} (hF : FB r M) : SlotAt M b 0 c.size al := by
-  obtain ⟨blk, hb, h'⟩ := hs; exact ⟨blk, ((hB.stores hF).blocks hbB).trans hb, h'⟩
+  obtain ⟨blk, hb, h'⟩ := hs
+  obtain ⟨g, -, hS⟩ := hB.stores hF
+  exact ⟨blk, (hS.blocks hbB).trans hb, h'⟩
 
-theorem ChainForms.kid (hB : ChainForms L a FB μB m B w Mf) {P : List PendStore} {k : RExpr} {M : Mem}
+theorem ChainForms.kid (hB : ChainForms L a FB μB m Q B w Mf) {P : List PendStore} {k : RExpr} {M : Mem}
     (hF : FB (wrapP P k) M) (hd : k.done.isSome) : ∃ f, k = .val w f ∧ WritesIn B f := by
   have h := hB.val hF (by rw [pendCore_wrapP', pendCore_of_done hd]; exact hd)
   rwa [pendCore_wrapP', pendCore_of_done hd] at h
 
-theorem ChainForms.kid_done (hB : ChainForms L a FB μB m B w Mf) {P : List PendStore} {k : RExpr} {M : Mem}
+theorem ChainForms.kid_done (hB : ChainForms L a FB μB m Q B w Mf) {P : List PendStore} {k : RExpr} {M : Mem}
     (hF : FB (wrapP P k) M) (hd : (wrapP P k).done.isSome) : P = [] ∧ ∃ f, k = .val w f ∧ WritesIn B f := by
   obtain ⟨rfl, hd'⟩ := wrapP_done' hd
   exact ⟨rfl, hB.kid hF hd'⟩
 
-theorem ChainForms.kid_root (hB : ChainForms L a FB μB m B w Mf) {P : List PendStore} {k : RExpr} {M : Mem}
+theorem ChainForms.kid_root (hB : ChainForms L a FB μB m Q B w Mf) {P : List PendStore} {k : RExpr} {M : Mem}
     (hF : FB (wrapP P k) M) {st : PendStore} (hst : st ∈ P) : st.blk ∈ B :=
   hB.pends hF st (by rw [pendRoots_wrapP']; exact List.mem_append_left _ hst)
 
-theorem ChainForms.kid_len (hB : ChainForms L a FB μB m B w Mf) {P : List PendStore} {k : RExpr} {M : Mem}
+theorem ChainForms.kid_len (hB : ChainForms L a FB μB m Q B w Mf) {P : List PendStore} {k : RExpr} {M : Mem}
     (hF : FB (wrapP P k) M) : P.length ≤ μB (wrapP P k) := by
   have := hB.len hF; rw [pendRoots_wrapP'] at this; simp at this; omega
 
@@ -601,7 +638,7 @@ theorem not_kidsConflict_vk {kl k : RExpr} (hk : VK lhs b kl) : ¬ KidsConflict 
   | 1, 0, _, hj => simp at hj; subst hj; simp [ht] at hy
   | 1, 1, _, _ => exact hij rfl
 
-theorem lk_nc (hB : ChainForms L a FB μB m B w Mf) (ha : LinkV ⟨L, a⟩ lhs b c al w bs) {r : RExpr} {M : Mem}
+theorem lk_nc (hB : ChainForms L a FB μB m Q B w Mf) (ha : LinkV ⟨L, a⟩ lhs b c al w bs) {r : RExpr} {M : Mem}
     (h : LkF lhs rhs ty cat loc b bs w FB r M) (hd : r.done = none) : ¬ ExprConflict r := by
   intro hc
   cases h with
@@ -620,7 +657,7 @@ theorem lk_nc (hB : ChainForms L a FB μB m B w Mf) (ha : LinkV ⟨L, a⟩ lhs b
   | fired => obtain ⟨_, _, _, _, _, hp, -⟩ := exprConflict_wrapP hc; cases (plug_val hp).1
   | deferred => exact not_exprConflict_pend (exprConflict_wrapP hc)
 
-theorem lk_inert (hB : ChainForms L a FB μB m B w Mf) (ha : LinkV ⟨L, a⟩ lhs b c al w bs) (hbB : b ∉ B)
+theorem lk_inert (hB : ChainForms L a FB μB m Q B w Mf) (ha : LinkV ⟨L, a⟩ lhs b c al w bs) (hbB : b ∉ B)
     (hs : SlotAt m b 0 c.size al) {r : RExpr} {M : Mem} (h : LkF lhs rhs ty cat loc b bs w FB r M)
     {r₀ x r' : RExpr} (hp : Plug r r₀ x r') : Inert L a M r₀ := by
   cases h with
@@ -651,7 +688,7 @@ theorem lk_inert (hB : ChainForms L a FB μB m B w Mf) (ha : LinkV ⟨L, a⟩ lh
       exact inert_pend_alive ⟨blk, by simpa [asgLPend] using hb, hok.2.1⟩
     | pend hp'' => obtain ⟨rfl, -⟩ := plug_val hp''; exact inert_val
 
-theorem lk_step (hB : ChainForms L a FB μB m B w Mf) (ha : LinkV ⟨L, a⟩ lhs b c al w bs) (hbB : b ∉ B)
+theorem lk_step (hB : ChainForms L a FB μB m Q B w Mf) (ha : LinkV ⟨L, a⟩ lhs b c al w bs) (hbB : b ∉ B)
     (hs : SlotAt m b 0 c.size al) {r : RExpr} {M : Mem} (h : LkF lhs rhs ty cat loc b bs w FB r M)
     {r₀ x r' : RExpr} {M' : Mem} (hp : Plug r r₀ x r') (hred : Red ⟨L, a⟩ r₀ M x M') :
     LkF lhs rhs ty cat loc b bs w FB r' M' ∧ lkW μB lhs rhs r' < lkW μB lhs rhs r := by
@@ -733,7 +770,7 @@ theorem lk_step (hB : ChainForms L a FB μB m B w Mf) (ha : LinkV ⟨L, a⟩ lhs
         exact ⟨.fired hF hg, by rw [lkW_val, lkW_pend]; omega⟩
     | pend hp'' => obtain ⟨rfl, rfl⟩ := plug_val hp''; cases hred
 
-theorem lk_ex (hB : ChainForms L a FB μB m B w Mf) (ha : LinkV ⟨L, a⟩ lhs b c al w bs) (hbB : b ∉ B)
+theorem lk_ex (hB : ChainForms L a FB μB m Q B w Mf) (ha : LinkV ⟨L, a⟩ lhs b c al w bs) (hbB : b ∉ B)
     (hs : SlotAt m b 0 c.size al) {r : RExpr} {M : Mem} (h : LkF lhs rhs ty cat loc b bs w FB r M)
     (hd : r.done = none) : ∃ r₀ x r' M', Plug r r₀ x r' ∧ Red ⟨L, a⟩ r₀ M x M' ∧ r₀.isBuiltin = false := by
   cases h with
@@ -770,9 +807,9 @@ theorem lk_ex (hB : ChainForms L a FB μB m B w Mf) (ha : LinkV ⟨L, a⟩ lhs b
 
 /-- **The forms of `lhs = rhs`** over the forms of `rhs` (module
 documentation): the same conditions, with `b :: B`. -/
-theorem ChainForms.assign (hB : ChainForms L a FB μB m B w Mf) (ha : LinkV ⟨L, a⟩ lhs b c al w bs)
+theorem ChainForms.assign (hB : ChainForms L a FB μB m Q B w Mf) (ha : LinkV ⟨L, a⟩ lhs b c al w bs)
     (hbB : b ∉ B) (hs : SlotAt m b 0 c.size al) :
-    ChainForms L a (LkF lhs rhs ty cat loc b bs w FB) (lkW μB lhs rhs) m (b :: B) w (setMem Mf b 0 bs) where
+    ChainForms L a (LkF lhs rhs ty cat loc b bs w FB) (lkW μB lhs rhs) m Q (b :: B) w (setMem Mf b 0 bs) where
   forms := {
     nc := fun h hd => lk_nc hB ha h hd
     inert := by intro _ _ h _ _ _ _ hp; exact lk_inert hB ha hbB hs h hp
@@ -786,10 +823,11 @@ theorem ChainForms.assign (hB : ChainForms L a FB μB m B w Mf) (ha : LinkV ⟨L
     intro r M h
     have hm : ∀ b' ∈ B, b' ∈ b :: B := fun _ h => List.mem_cons_of_mem _ h
     cases h with
-    | src hF => exact (hB.stores hF).mono hm
-    | node _ hF => exact (hB.stores hF).mono hm
-    | fired hF _ => exact .set ((hB.stores hF).mono hm) (List.mem_cons_self ..)
-    | deferred hF _ => exact (hB.stores hF).mono hm
+    | src hF => obtain ⟨g, hg, hS⟩ := hB.stores hF; exact ⟨g, hg, hS.mono hm⟩
+    | node _ hF => obtain ⟨g, hg, hS⟩ := hB.stores hF; exact ⟨g, hg, hS.mono hm⟩
+    | fired hF _ =>
+      obtain ⟨g, hg, hS⟩ := hB.stores hF; exact ⟨g, hg, .set (hS.mono hm) (List.mem_cons_self ..)⟩
+    | deferred hF _ => obtain ⟨g, hg, hS⟩ := hB.stores hF; exact ⟨g, hg, hS.mono hm⟩
   val := by
     intro r M h hd
     cases h with
@@ -838,7 +876,8 @@ theorem ChainForms.assign (hB : ChainForms L a FB μB m B w Mf) (ha : LinkV ⟨L
     | node => have := (wrapP_done' hd).2; simp [RExpr.done] at this
     | @fired P f g M hF hg =>
       obtain rfl := wrapP_done hd
-      rw [hB.fin hF (by simp [RExpr.done])]
+      obtain ⟨g, hg, rfl⟩ := hB.fin hF (by simp [RExpr.done])
+      exact ⟨g, hg, setMem_withChoice ..⟩
     | deferred => have := (wrapP_done' hd).2; simp [RExpr.done] at this
 
 /-- The done forms of `lhs = rhs`: the value `w`. -/
@@ -855,8 +894,9 @@ end
 /-! ### The chain -/
 
 /-- The forms of a pure expression `e` from `m`: its partial evaluations,
-the memory unchanged. -/
-def PEF (X : Ctx) (m : Mem) (e : Ast.Expr) (r : RExpr) (M : Mem) : Prop := M = m ∧ PE X m e r
+in `m` with any choices among `Q`, unchanged by the evaluation. -/
+def PEF (X : Ctx) (m : Mem) (Q : (Nat → Option Bool) → Prop) (e : Ast.Expr) (r : RExpr) (M : Mem) : Prop :=
+  ∃ g, Q g ∧ M = { m with ambChoice := g } ∧ PE X M e r
 
 theorem PE.notPend {X : Ctx} {m : Mem} {e : Ast.Expr} {r : RExpr} (h : PE X m e r) : NotPend r := by
   cases h <;> trivial
@@ -868,39 +908,48 @@ theorem pendCore_notPend {r : RExpr} (h : NotPend r) : pendCore r = r := by
   cases r <;> simp_all [NotPend, pendCore]
 
 section
-variable {L : Linked} {a : Act} {m : Mem} {e : Ast.Expr} {w : Val}
+variable {L : Linked} {a : Act} {m : Mem} {Q : (Nat → Option Bool) → Prop} {e : Ast.Expr} {w : Val}
 
 /-- **The forms of a pure expression** whose value is `w`: no writes, no
-pending stores. -/
-theorem ChainForms.pure (hg : Good ⟨L, a⟩ m e) (hw : ∀ r, PE ⟨L, a⟩ m e r → r.done.isSome → ∃ f, r = .val w f) :
-    ChainForms L a (PEF ⟨L, a⟩ m e) W m [] w m where
+pending stores. Its subexpressions have the same values in `m` with any
+choices among `Q` (`hag`; for `SameChoice`, `m` itself). -/
+theorem ChainForms.pure (hw : ∀ r, PE ⟨L, a⟩ m e r → r.done.isSome → ∃ f, r = .val w f)
+    (hag : ∀ g, Q g → ∀ e₀, Sub e₀ e → ValsAgree ⟨L, a⟩ { m with ambChoice := g } m e₀) :
+    ChainForms L a (PEF ⟨L, a⟩ m Q e) W m Q [] w m where
   forms := {
-    nc := fun ⟨_, h⟩ _ => h.not_exprConflict
+    nc := fun ⟨_, _, _, h⟩ _ => h.not_exprConflict
     inert := by
-      intro _ _ ⟨rfl, h⟩ _ _ _ _ hp
+      rintro _ _ ⟨_, _, rfl, h⟩ _ _ _ _ hp
       obtain ⟨_, he₀, -⟩ := plug_PE hp h; exact he₀.inert
     inertRet := by
-      intro _ _ ⟨rfl, h⟩ _ _ _ _ hp
+      rintro _ _ ⟨_, _, rfl, h⟩ _ _ _ _ hp
       obtain ⟨_, he₀⟩ := plugRet_PE hp h; exact he₀.inert
     step := by
-      intro _ _ ⟨rfl, h⟩ _ _ _ _ _ hp hred
+      rintro _ _ ⟨g, hq, rfl, h⟩ _ _ _ _ _ hp hred
       obtain ⟨e₀, he₀, back⟩ := plug_PE hp h
       obtain ⟨rfl, hx, hw⟩ := red_PE he₀ hred
-      exact ⟨⟨rfl, back hx⟩, plug_W hp hw⟩
+      exact ⟨⟨g, hq, rfl, back hx⟩, plug_W hp hw⟩
     ex := by
-      intro _ _ ⟨rfl, h⟩ hd
+      rintro _ _ ⟨_, _, rfl, h⟩ hd
       obtain ⟨r₀, x, r', hp, ⟨e₀, he₀⟩, hred⟩ := exists_red h hd
       exact ⟨_, _, _, _, hp, hred, he₀.not_builtin⟩ }
-  stores := by intro _ _ ⟨rfl, _⟩; exact .refl
+  stores := by rintro _ _ ⟨g, hq, rfl, _⟩; exact ⟨g, hq, .refl⟩
   val := by
-    intro r _ ⟨rfl, h⟩ hd
+    rintro r _ ⟨g, hq, rfl, h⟩ hd
     rw [pendCore_notPend h.notPend] at hd ⊢
-    obtain ⟨f, rfl⟩ := hw r h hd
+    obtain ⟨f, rfl⟩ := hw r (h.agree fun e₀ hs => (hag g hq e₀ hs).symm) hd
     have hr := h.reads
     exact ⟨f, rfl, fun x hx hwr => by simp [hr x hx] at hwr⟩
-  pends := by intro r _ ⟨rfl, h⟩ st hst; rw [pendRoots_notPend h.notPend] at hst; cases hst
-  len := by intro r _ ⟨rfl, h⟩; rw [pendRoots_notPend h.notPend]; exact Nat.zero_le _
-  fin := by intro _ _ ⟨rfl, _⟩ _; rfl
+  pends := by rintro r _ ⟨_, _, _, h⟩ st hst; rw [pendRoots_notPend h.notPend] at hst; cases hst
+  len := by rintro r _ ⟨_, _, _, h⟩; rw [pendRoots_notPend h.notPend]; exact Nat.zero_le _
+  fin := by rintro _ _ ⟨g, hq, rfl, _⟩ _; exact ⟨g, hq, rfl⟩
+
+/-- The pure forms are kept by a change to choices among `Q`. -/
+theorem PEF.choice (hag : ∀ g, Q g → ∀ e₀, Sub e₀ e → ValsAgree ⟨L, a⟩ { m with ambChoice := g } m e₀)
+    {r : RExpr} {M : Mem} (h : PEF ⟨L, a⟩ m Q e r M) {g : Nat → Option Bool} (hq : Q g) :
+    PEF ⟨L, a⟩ m Q e r { M with ambChoice := g } := by
+  obtain ⟨g₀, hq₀, rfl, hp⟩ := h
+  exact ⟨g, hq, rfl, (hp.agree fun e₀ hs => (hag g₀ hq₀ e₀ hs).symm).agree (hag g hq)⟩
 
 end
 
@@ -942,17 +991,78 @@ theorem AsgChain.purePtr {e : Ast.Expr} {q : Ptr} (hg : Good ⟨L, a⟩ m e) (hq
     obtain ⟨_, f, hq', -, rfl⟩ := h.done_ptr hd (by simp [hq])
     rw [hq] at hq'; cases hq'; exact ⟨f, rfl⟩
 
-/-- **The forms of a chain.** -/
-theorem AsgChain.forms {e : Ast.Expr} {B : List BlockId} (h : AsgChain ⟨L, a⟩ m c w bs e B) :
-    ∃ F μ, ChainForms L a F μ m B w (setMems m B bs) ∧ F (.src e) m := by
-  induction h with
-  | pure hg hw => exact ⟨_, _, ChainForms.pure hg hw, rfl, .src hg⟩
-  | @link lhs rhs ty cat loc b al B ha hbB hs _ ih =>
-    obtain ⟨F, μ, hF, h0⟩ := ih
-    exact ⟨_, _, hF.assign (ty := ty) (cat := cat) (loc := loc) ha hbB hs, .src h0⟩
+/-- The innermost operand of a chain with blocks `B`. -/
+def chainCore : Ast.Expr → List BlockId → Ast.Expr
+  | .mk (.assign _ rhs) _ _ _, _ :: B => chainCore rhs B
+  | e, _ => e
 
-theorem ChainForms.done_val {F : RExpr → Mem → Prop} {μ : RExpr → Nat} {B : List BlockId} {Mf : Mem}
-    (hF : ChainForms L a F μ m B w Mf) {r : RExpr} {M : Mem} (h : F r M) (hd : r.done.isSome) :
+@[simp] theorem chainCore_nil (e : Ast.Expr) : chainCore e [] = e := by
+  unfold chainCore; split <;> simp_all
+
+theorem touched_wrapP (P : List PendStore) (e : RExpr) : (wrapP P e).touched = e.touched := by
+  induction P with
+  | nil => rfl
+  | cons st P ih => simp [RExpr.touched, ih]
+
+/-- **The forms of a chain**, from `m` with choices among `Q` (`m`'s own
+among them, `hQ`) in which the innermost operand has `m`'s values
+(`hag`): its accesses write only into its blocks, and a change to
+choices among `Q` keeps them. -/
+theorem AsgChain.formsQ {Q : (Nat → Option Bool) → Prop} {e : Ast.Expr} {B : List BlockId}
+    (h : AsgChain ⟨L, a⟩ m c w bs e B) (hQ : Q m.ambChoice)
+    (hag : ∀ g, Q g → ∀ e₀, Sub e₀ (chainCore e B) → ValsAgree ⟨L, a⟩ { m with ambChoice := g } m e₀) :
+    ∃ F μ, ChainForms L a F μ m Q B w (setMems m B bs) ∧ F (.src e) m ∧
+      (∀ {r M}, F r M → WritesIn B r.touched) ∧
+      (∀ {r M g}, F r M → Q g → F r { M with ambChoice := g }) := by
+  induction h with
+  | @pure e hg hw =>
+    simp only [chainCore_nil] at hag
+    refine ⟨_, _, ChainForms.pure hw hag, ⟨_, hQ, rfl, .src hg⟩, ?_, fun hF hq => hF.choice hag hq⟩
+    rintro r M ⟨_, _, rfl, hr⟩ x hx hwr
+    rw [hr.reads x hx] at hwr; cases hwr
+  | @link lhs rhs ty cat loc b al B ha hbB hs _ ih =>
+    obtain ⟨F, μ, hF, h0, hW, hC⟩ := ih hag
+    refine ⟨_, _, hF.assign (ty := ty) (cat := cat) (loc := loc) ha hbB hs, .src h0, ?_, ?_⟩
+    · have hm : ∀ b' ∈ B, b' ∈ b :: B := fun _ h => List.mem_cons_of_mem _ h
+      intro r M hr
+      cases hr with
+      | src => intro x hx; simp [RExpr.touched] at hx
+      | @node P kl k M hk hF' =>
+        have h₁ := hW hF'; rw [touched_wrapP] at h₁
+        rw [touched_wrapP]
+        intro x hx hwr
+        simp only [RExpr.touched, touchedList, List.append_nil, hk.touched, List.nil_append] at hx
+        exact hm _ (h₁ x hx hwr)
+      | @fired P f g M hF' hg =>
+        have h₁ := hW hF'; rw [touched_wrapP] at h₁
+        rw [touched_wrapP]
+        exact (h₁.mono hm).append (hg.mono (by simp))
+      | @deferred P f g M hF' hg =>
+        have h₁ := hW hF'; rw [touched_wrapP] at h₁
+        rw [touched_wrapP]
+        exact (h₁.mono hm).append (hg.mono (by simp))
+    · intro r M g hr hq
+      cases hr with
+      | src hF' => exact .src (hC hF' hq)
+      | node hk hF' => exact .node hk (hC hF' hq)
+      | fired hF' hg => rw [← setMem_withChoice]; exact .fired (hC hF' hq) hg
+      | deferred hF' hg => exact .deferred (hC hF' hq) hg
+
+/-- **The forms of a chain**, no choice made. -/
+theorem AsgChain.forms {e : Ast.Expr} {B : List BlockId} (h : AsgChain ⟨L, a⟩ m c w bs e B) :
+    ∃ F μ, ChainForms L a F μ m (SameChoice m) B w (setMems m B bs) ∧ F (.src e) m := by
+  obtain ⟨F, μ, hF, h0, -⟩ := h.formsQ (Q := SameChoice m) rfl fun g hg _ _ => by subst hg; exact ⟨rfl, rfl, rfl⟩
+  exact ⟨F, μ, hF, h0⟩
+
+theorem setMems_ambChoice (m : Mem) (B : List BlockId) (bs : List AByte) :
+    (setMems m B bs).ambChoice = m.ambChoice := by
+  induction B with
+  | nil => rfl
+  | cons b B ih => simp only [setMems_cons]; unfold setMem; split <;> simp [Mem.update, ih]
+
+theorem ChainForms.done_val {F : RExpr → Mem → Prop} {μ : RExpr → Nat} {Q : (Nat → Option Bool) → Prop}
+    {B : List BlockId} {Mf : Mem}
+    (hF : ChainForms L a F μ m Q B w Mf) {r : RExpr} {M : Mem} (h : F r M) (hd : r.done.isSome) :
     ∃ f, r = .val w f := by
   obtain ⟨f, hf, -⟩ := hF.val h (by rw [pendCore_of_done hd]; exact hd)
   rw [pendCore_of_done hd] at hf
@@ -966,7 +1076,7 @@ theorem AsgChain.exec {E : EnvSpec} {log : List Event} {Q : State → Prop} {e :
   obtain ⟨F, μ, hF, h0⟩ := h.forms
   exact hF.forms.execStmt h0 fun r M hr hd => by
     obtain ⟨f, rfl⟩ := hF.done_val hr hd
-    exact ⟨⟨w, f, rfl⟩, hF.fin hr hd ▸ hk⟩
+    exact ⟨⟨w, f, rfl⟩, hF.fin_same (setMems_ambChoice m B bs) hr hd ▸ hk⟩
 
 end
 

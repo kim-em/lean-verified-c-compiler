@@ -142,10 +142,10 @@ theorem reach_vcg_assignChain (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) (ha
     (hbs : AmbJoin M (BytesAmb bs) := by amb_none) :
     Reach (openLTS L E) I W Q (.stmt (.expr e) k A stk M, log) := by
   obtain ⟨F, μ, hC, h0⟩ := ha.forms
-  refine reach_formsStmt hIK hC.forms h0 (fun r M' hr hd => ?_) (fun r M' hr => (hC.stores hr).kept hKb) hI ?_
+  refine reach_formsStmt hIK hC.forms h0 (fun r M' hr hd => ?_) (fun r M' hr => (hC.stores_same hr).kept hKb) hI ?_
   · obtain ⟨f, rfl⟩ := hC.done_val hr hd; exact ⟨w, f, rfl⟩
   · intro r M' hr hd hI'
-    obtain rfl := hC.fin hr hd
+    obtain rfl := hC.fin_same (setMems_ambChoice M B bs) hr hd
     exact h _ (hF.setMems_lt hb hst hbs) (by rw [setMems_next]; exact hK) hI'
 
 end
