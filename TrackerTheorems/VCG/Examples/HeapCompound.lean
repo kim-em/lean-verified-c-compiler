@@ -9,8 +9,9 @@ import TrackerTheorems.VCG.HeapCompound
 
 nauty's bestcell (naugraph.c:584) accumulates `setword1 |= workset[i] & gp[i];`
 for a local `setword1` of type `setword` (`unsigned long` in the tracked
-build) and `gp` a row pointer into the graph, which may be a cell's
-uncommitted `malloc` result. `fixOrH` is that statement's shape for an
+build) and `gp` a row pointer derived from the heap-allocated graph `g`
+(on bestcell's path its allocation's ambiguity, if any, is already
+settled; the example's cells `E` are abstract). `fixOrH` is that statement's shape for an
 `unsigned long` slot `x` and any right operand `e` of the fragment
 (`HFrag`) whose view value is `y`: on x86-64 Linux the slot then holds
 `z ||| y` for its old value `z` (`reach_vcg_compoundHSlot`; both below
@@ -42,8 +43,8 @@ variable {L : Linked} {E' : EnvSpec} {I : State × List Event → Prop} {K : Blo
 
 /-- **`x |= e;`** for an `unsigned long` slot `x` holding `z` and `e` of
 the fragment whose view value through the heap pointer cells `E` is `y`:
-the continuation is given the slot holding `z ||| y`, at a real memory of
-the run. -/
+the continuation is given the slot holding `z ||| y`, at
+`storeMem M₁ s.b 8 _` for a pre-store memory `M₁` satisfying `HInv`. -/
 theorem fixOrH (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) (hT : L.target = .x86_64_linux) {x : String}
     {s : Slot} (hl : look S x = some s) (hlay : s.lay = .int 8 false 8) {z : Nat} (hv : s.v = .int z)
     (hz : z < 2 ^ 64) {t : QualType} {lx : SrcPos} (hlo : LayOK L A t (.int 8 false 8)) (hkl : t.ty = .int .ulong)

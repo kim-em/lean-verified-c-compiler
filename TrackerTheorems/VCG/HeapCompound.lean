@@ -11,8 +11,10 @@ import TrackerTheorems.Logic.CompoundCall
 `x op= e;` (C17 6.5.16.2) for a non-volatile integer variable `x`, as
 `reach_compoundStmt`'s, with `e` of the fragment (`HFrag`), which may
 read through the pointer cells `E` (bestcell's, naugraph.c:584,
-`setword1 |= workset[i] & gp[i];` with `gp` an uncommitted `malloc`
-result). The node's steps are those of `VerifiedCCLogic.Compound`'s,
+`setword1 |= workset[i] & gp[i];` with `gp` a row pointer derived from
+the heap-allocated graph `g`; the rule also admits cells whose pointer
+is still an unresolved ambiguity, which on bestcell's path is already
+settled). The node's steps are those of `VerifiedCCLogic.Compound`'s,
 for a right operand given by its value (`CpdV`, `RV`,
 `TrackerTheorems.Logic.CompoundCall`): `e` runs in the real memory, its
 tree related (`RRel`) to a partly evaluated tree of the view (`hview`),
@@ -20,14 +22,15 @@ as `reach_assignH`'s operands do, so its value, once done, is the view's
 `y` (an integer is related only to itself, `RRel.rv`), it is never
 pending and has no call ready (`RRel.not_callReadyIn`). Its steps may
 commit a cell's ambiguity (`MStep`), which changes no block, so `x`'s
-cell holds `x₀` in every memory of the run (`HInv.blocks`).
+cell holds `x₀` in every memory satisfying `HInv` (`HInv.blocks`).
 
-On the way the evaluation passes through the forms of `CSH`, `CS`'s
-with the right operand related to the view's and the memory one of the
-run: the source; the node, `x` not yet located or located at its
-block; the node with the read of `x` made early and held
-(`Red.compoundRead`); the store deferred (`Red.defer`); the value, in
-the memory with the store.
+The invariant of the evaluation is `CSH`, `CS`'s forms with the right
+operand related to the view's and the memory one satisfying `HInv` (a
+superset of the memories a run reaches: `HInv` also admits commits the
+right operand does not make): the source; the node, `x` not yet located
+or located at its block; optionally the node with the read of `x` made
+early and held (`Red.compoundRead`); optionally the store deferred
+(`Red.defer`); the value, in such a memory with the store applied.
 
 * `reach_compoundH`, `reach_compoundHStmt`: the expression and the
   statement.
@@ -105,7 +108,9 @@ end
 
 /-- The forms of a compound assignment's evaluation, of node `nd`
 (`.compoundAssign`), storing `w` into cell `b` of `n` bytes, its right
-operand related to the view's, in real memories of the run. -/
+operand related to the view's: the forms before the store require
+`HInv` of their memory, and `done` applies the store to a memory
+satisfying it. -/
 inductive CSH (L : Linked) (a : Act) (m₀ : Mem) (E : List HCell) (nd : ExprNode) (lhs rhs : Ast.Expr)
     (ty : QualType) (cat : ValueCat) (loc : SrcPos) (b n : Nat) (w : Int) : RExpr → Mem → Prop
   | src : CSH L a m₀ E nd lhs rhs ty cat loc b n w (.src (.mk nd ty cat loc)) m₀
@@ -326,8 +331,10 @@ variable {L : Linked} {E' : EnvSpec} {I W Q : State × List Event → Prop} {K :
 
 /-- **A compound assignment whose right operand is of the fragment,
 possibly reading through heap pointers**, evaluates silently to the
-value it stores: the continuation runs at `storeMem M' b n w`, for `M'`
-the memory before the store, a real memory of the run (`HInv`). -/
+value it stores, `w := convInt L.target kl z`: execution keeps `HInv`
+until the store, and the continuation `hk` runs at `storeMem M' b n w`
+for every pre-store memory `M'` satisfying `HInv` (not only those a run
+reaches). -/
 theorem reach_compoundH (hIK : IKeep I K) (ha : CpdH ⟨L, a⟩ M E lhs rhs o kd ct tc fc b n s al x y z kl)
     {fe : Bool} {ty : QualType} {cat : ValueCat} {loc : SrcPos} {c : ExprCont} {kc : Cont} {stk : List Frame}
     (hc : NotAsm c) (hK : ¬ K b)
@@ -381,13 +388,17 @@ variable {L : Linked} {E' : EnvSpec} {I W Q : State × List Event → Prop} {K :
 
 /-- **`x op= e;`** for an integer slot `x` and `e` of the fragment
 reading through the heap pointer cells `E` (`setword1 |= workset[i] &
-gp[i];`): the slot's new value the operation's on its old value and the
-view's value of `e`, converted to `x`'s type and wrapped; the frame is
-carried with an entry memory of the same choices (`FrB.heapInv`), and the
-memory before the store is a real memory of the run (`HInv`)
+gp[i];`): the old value `z` converted to the computation type (`hzc`),
+combined with the view's value `y` of `e` (`har`), the result converted
+to `x`'s type (`hrc`) and wrapped (`hw`) is the slot's new value; the
+frame is carried with an entry memory of the same choices
+(`FrB.heapInv`), and the pre-store memory `M₁` is constrained by `HInv`
 (`reach_vcg_compoundSlot`'s heap twin). The continuation is handed `HInv`
-itself, so once `HInv` carries the choices' monotonicity (#1841) no
-separate conjunct relating the entry memory's choices is needed. -/
+itself, so once `HInv` carries the raw `ambChoice` monotonicity
+(`ChoiceMono`, #1841; beyond the class-level `choiceOf` monotonicity
+`HInv.frame` gives), which `FrB.choice` transfers to the framed entry
+memories, no separate conjunct relating the entry memory's choices is
+needed. -/
 theorem reach_vcg_compoundHSlot (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {x : String} {s : Slot}
     (hl : look S x = some s) {n : Nat} {sg : Bool} {al : Nat} (hlay : s.lay = .int n sg al) {z : Int}
     (hv : s.v = .int z) {t : QualType} {l : SrcPos} (hlo : LayOK L A t (.int n sg al)) {kl : IntKind}
