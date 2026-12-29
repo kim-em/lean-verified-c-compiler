@@ -1427,4 +1427,83 @@ theorem exec_asgIncHStmt {k : Cont} {stk : List Frame} (hS : S.OK L a m)
 
 end
 
+
+/-! ### Over `Reach` -/
+
+section
+variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {log : List Event}
+  {a : Act} {m : Mem} {S : IASH}
+
+theorem IASH.next_mC (T : Target) (m : Mem) : (S.mC T m).next = m.next := by
+  unfold IASH.mC Mem.commitAdd; split
+  · rfl
+  · cases S.p0 <;> simp only [Mem.commit] <;> (try split) <;> rfl
+
+theorem IASH.next_mF (T : Target) (m : Mem) : (S.mF T m).next = m.next := by
+  unfold IASH.mF
+  rw [← S.next_mC T m]
+  generalize S.mC T m = M
+  cases S.r0 <;> simp only [Mem.commit] <;> (try split) <;> rfl
+
+/-- The memories before or after a commit keep `K`. -/
+theorem IASH.kept_B {B : Mem} (hB : B = m ∨ B = S.mC L.target m ∨ B = S.mF L.target m) : Kept K m B := by
+  rcases hB with rfl | rfl | rfl
+  · exact Kept.refl _
+  · exact Kept.of_blocks (S.blocks_mC _ _) (Nat.le_of_eq (S.next_mC _ _).symm)
+  · exact Kept.of_blocks (S.blocks_mF _ _) (Nat.le_of_eq (S.next_mF _ _).symm)
+
+/-- Every memory of `InMH` keeps `K`, `I`'s variable not protected. -/
+theorem IASH.InMH.kept (hx : ¬ K S.bx) {M : Mem} (h : S.InMH L.target m M) : Kept K m M := by
+  obtain ⟨B, hB, rfl | rfl⟩ := h
+  · exact IASH.kept_B hB
+  · exact (IASH.kept_B hB).trans (Kept.storeMem hx _ _)
+
+/-- Every memory of the evaluation keeps `K` of the start's. -/
+theorem AFH.kept (hx : ¬ K S.bx) (ho : ¬ K S.bo) {r : RExpr} {M : Mem} (h : AFH L a m S r M) : Kept K m M := by
+  cases h with
+  | src => exact Kept.refl _
+  | node hL => exact hL.inM.kept hx
+  | vp hL => exact (hL.inM false).kept hx
+  | done => exact (IASH.inM_mSF.kept hx).trans (Kept.setMem ho _ _)
+  | pA => exact IASH.inM_mSF.kept hx
+  | pI => exact (IASH.inM_mF.kept hx).trans (Kept.setMem ho _ _)
+  | pIA => exact IASH.inM_mF.kept hx
+
+/-- **`*(O + I) = R` evaluates silently** to `R`'s value, `I`'s store made,
+the location committed and the bytes written, neither block protected
+(`exec_asgIncH`). -/
+theorem reach_asgIncH (hIK : IKeep I K) (hS : S.OK L a m) {ec : ExprCont} {k : Cont} {stk : List Frame}
+    (hc : NotAsm ec) (hx : ¬ K S.bx) (ho : ¬ K S.bo) (hI : I (.expr (.src S.A) ec k a stk m, log))
+    (hk : ∀ fp, I (.expr (.val S.w fp) ec k a stk (setMem (S.mS L.target (S.mF L.target m)) S.bo S.off S.bs), log) →
+      Reach (openLTS L E) I W Q
+        (.expr (.val S.w fp) ec k a stk (setMem (S.mS L.target (S.mF L.target m)) S.bo S.off S.bs), log)) :
+    Reach (openLTS L E) I W Q (.expr (.src S.A) ec k a stk m, log) := by
+  refine reach_exprInv hIK (s₀ := .expr (.src S.A) ec k a stk m) rfl (AFH L a m S) (aW S.O S.lv S.R) ?_ ?_ ?_ hI ?_
+    _ _ .src
+  · intro r M h; exact AFH.kept hx ho h
+  · intro r M h hd
+    obtain ⟨r₀, x, k', M', hp, hred, hb⟩ := h.exists hS hd
+    exact step_of_red h.nc hb hp hred
+  · intro r M h hd l st hs
+    obtain ⟨rfl, r₀, x, r', M', hp, hred, rfl⟩ := step_inert (fun _ _ _ hp => h.inert hS hp)
+      (fun _ _ _ hp => h.inertRet hS hp) h.nc hd hc hs
+    obtain ⟨h', hw'⟩ := h.step hS hp hred
+    exact ⟨rfl, r', M', rfl, h', hw'⟩
+  · intro r M h hd hI'
+    cases h with
+    | done => exact hk _ hI'
+    | _ => simp [RExpr.done] at hd
+
+/-- **The statement `*(O + I) = R;`**, `O` possibly an ambiguous `malloc`
+result (`reach_asgIncH`). -/
+theorem reach_asgIncHStmt (hIK : IKeep I K) (hS : S.OK L a m) {k : Cont} {stk : List Frame} (hx : ¬ K S.bx)
+    (ho : ¬ K S.bo) (hI : I (.stmt (.expr S.A) k a stk m, log))
+    (h : I (.stmt .null k a stk (setMem (S.mS L.target (S.mF L.target m)) S.bo S.off S.bs), log) →
+      Reach (openLTS L E) I W Q (.stmt .null k a stk (setMem (S.mS L.target (S.mF L.target m)) S.bo S.off S.bs), log)) :
+    Reach (openLTS L E) I W Q (.stmt (.expr S.A) k a stk m, log) :=
+  Only.reachSame hIK only_exprS rfl rfl hI fun hI₀ =>
+    reach_asgIncH hIK hS notAsm_discard hx ho hI₀ fun _ hI₁ => Only.reachSame hIK only_discardV rfl rfl hI₁ h
+
+end
+
 end VerifiedCC.Logic.VCG
