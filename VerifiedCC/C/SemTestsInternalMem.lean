@@ -86,6 +86,35 @@ def tmpBlk : Block :=
 theorem m₀_blocks2 : m₀.blocks 2 = some tmpBlk := rfl
 theorem m₀_next : m₀.next = 3 := rfl
 
+/-- The placement of `m₀`: `s` at 64, the environment's object at 4096,
+the result object at 8192. -/
+def pl₀ (b : BlockId) : Nat := if b = 0 then 64 else if b = 1 then 4096 else 8192
+
+/-- **The result object has a consistent placement** (the premise of
+`CallStep.internalMem`). -/
+theorem m₀_consistent : Mem.Consistent m₀ pl₀ := by
+  have key : ∀ x blk, m₀.blocks x = some blk →
+      (x = 0 ∧ blk = sBlk) ∨ (x = 1 ∧ blk = bufBlk) ∨ (x = 2 ∧ blk = tmpBlk) := by
+    intro x blk hx
+    simp only [m₀, Mem.alloc, Mem.update, mGood, mem] at hx
+    by_cases h2 : x = 2
+    · subst h2; simp only [↓reduceIte, Option.some.injEq] at hx; subst hx; exact .inr (.inr ⟨rfl, rfl⟩)
+    · by_cases h0 : x = 0
+      · subst h0; simp only [show (0 : Nat) ≠ 2 by decide, ↓reduceIte, Option.some.injEq] at hx; subst hx
+        exact .inl ⟨rfl, rfl⟩
+      · by_cases h1 : x = 1
+        · subst h1; simp only [show (1 : Nat) ≠ 2 by decide, show (1 : Nat) ≠ 0 by decide, ↓reduceIte,
+            Option.some.injEq] at hx; subst hx; exact .inr (.inl ⟨rfl, rfl⟩)
+        · simp [h2, h0, h1] at hx
+  refine ⟨fun b blk hb => ?_, fun b b' blk blk' hne hb hb' _ _ => ?_, by simp [m₀, Mem.alloc, Mem.update, mGood, mem]⟩
+  · rcases key b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+    · exact Block.placed_of_le (by decide) (by decide) (by decide) (fun a h => by cases h; rfl)
+    · exact Block.placed_of_le (by decide) (by decide) (by decide) (fun a h => by cases h; rfl)
+    · exact Block.placed_of_le (by decide) (by decide) (by simp [pl₀, tmpBlk, Mem.addrBound]) (fun _ h => nomatch h)
+  · rcases key b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
+      rcases key b' blk' hb' with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
+      first | exact absurd rfl hne | (simp [pl₀, sBlk, bufBlk, tmpBlk])
+
 theorem ls_compat {t₁ t₂ : CType} (h : tyCompatIn SemTestsStructAbi.r00 (LS.enumRel 0 0) t₁ t₂ = true) :
     LS.CompatTy 0 0 t₁ t₂ :=
   ⟨SemTestsStructAbi.r00, fun a b hr => by
@@ -106,7 +135,7 @@ theorem call_mem (c : ExprCont) (k : Cont) (stk : List Frame) :
   .call (VerifiedCC.C.SemTestsR1.noExprConflict_vals _ _ _ (by simp))
     (.internalMem (p := .blk 0 0 .whole) (b := 0) (u := 0) (sym := "s") (bt := 2) (m₀ := m₀) .here rfl
       (VerifiedCC.C.SemTestsR1.noConflict_empty [[]] (by simp)) rfl rfl rfl rfl rfl rfl
-      (ls_compat (by decide)) .nil (by simp) rfl retInMem_t rfl rfl rfl .nil) rfl
+      (ls_compat (by decide)) .nil (by simp) rfl retInMem_t rfl rfl rfl ⟨pl₀, m₀_consistent⟩ .nil) rfl
 
 /-- The callee's result object is the fresh block. -/
 theorem aT_resDest : aT.resDest = some (.blk 2 0 .whole) := rfl
@@ -305,5 +334,31 @@ theorem retPast_internal (k : Cont) (c : ExprCont) (k' : Cont) (stk : List Frame
     .here⟩, fun h => ?_⟩
   cases h with
   | retOutRefused hne | retOutMemRefused hne => exact absurd rfl (hne _ _ _ _ _)
+
+/-! ### An unplaceable result object -/
+
+/-- `mGood` with a recorded comparison no placement satisfies: a location
+unequal to itself. -/
+def mU : Mem := { mGood with constraints := [⟨.blk 0 0, .blk 0 0, false⟩] }
+
+/-- No memory after an allocation in `mU` has a consistent placement. -/
+theorem mU_alloc_inconsistent {n al : Nat} {dt : DeclTy} {kd : BlockKind} {o : Owner} {r : Bool} :
+    ¬ ∃ pl, Mem.Consistent (mU.alloc n al dt kd o r).1 pl := by
+  rintro ⟨pl, -, -, h⟩
+  simpa [mU, Mem.alloc, Mem.update] using h _ (List.mem_singleton_self _)
+
+/-- **The call of `s` does not allocate a result object it cannot
+place** (`CallStep.internalMem`'s placement premise): from `mU`, no call
+step enters `s` with block 2 as its result object; the call is then
+undefined (`Step.callUB`), as every other allocation's resource limit. -/
+theorem call_mem_unplaced (st : Stmt) (k' : Cont) (a' : Act) (e' : RExpr) (k'' : Cont) (m' : Mem) :
+    ¬ CallStep LS E log callE .discard (.endBlock [] .stop) aC [] mU none
+      (.stmt st k' a' [.internal e' (.tmps [2] .discard) k'' aC] m') := by
+  intro h
+  cases h with
+  | internalMem _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ halloc hc
+  | internalMemVol _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ halloc hc =>
+    rw [← (Prod.mk.inj halloc).1] at hc
+    exact mU_alloc_inconsistent hc
 
 end VerifiedCC.C.SemTestsInternalMem

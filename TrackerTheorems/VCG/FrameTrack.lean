@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import TrackerTheorems.VCG.CallFrame
 import TrackerTheorems.VCG.ReachStore
+import TrackerTheorems.VCG.CallNest
 
 /-!
 # The blocks a callee created, tracked across the caller's later work
@@ -32,7 +33,8 @@ its rules are unchanged; a tracked frame is carried through a statement by
 * `FrT.free`: a statement that may change one tracked block (`free`)
   drops it from `T`;
 * `FrT.overwrite`, at a call (`reach_vcgT_callGStmt`,
-  `reach_vcgT_asgCallGStmt`): the ghost becomes the return memory `Mc`,
+  `reach_vcgT_asgCallGStmt`, and `reach_vcgT_nestG` for a call nested in
+  an expression): the ghost becomes the return memory `Mc`,
   `T` gains the blocks the callee created (`newBlocks`), and the
   continuation knows that every tracked block outside the call's footprint
   `bs` is as it was in the old ghost. A later call may write tracked
@@ -268,6 +270,55 @@ theorem reach_vcgT_asgCallGStmt (hF : FrT true L m₀ A S M G T) {x : String} {s
     refine h z log' M' cs hpo hC (hT.keptOut hF' (keptOut_storeMem M' s.b n z)
       (fun b hb e => hsT b hb (List.mem_singleton.mp e).symm) rfl
       (fun b hb => flat_upd_b (hT.noSlot b hb))) hold hI'
+
+end
+
+
+section
+variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {a : Act}
+  {m₀ : Mem} {f : Ast.Expr} {es : Array Ast.Expr} {fty : FunType} {gen : Bool}
+  {tyg : QualType} {catg : ValueCat} {lg : SrcPos} {bg : BlockId} {vs : List Val}
+  {Pre : List Event → List Val → Mem → Prop}
+  {Post : List Event → List Val → Mem → Val → List Event → Mem → Prop}
+  {u : Nat} {sym : String} {d : FunctionDecl} {b : FunctionBody}
+
+/-- **A call nested in an expression over the tracked frame**
+(`reach_vcg_nestG`; `if (!putbyte(e)) return 1;`, canonio.c:84, :87):
+the continuation's frame tracks the blocks the call created too, over
+the return memory as the ghost, and knows the tracked blocks outside
+the footprint `bs` as they were (`FrT.overwrite`). -/
+theorem reach_vcgT_nestG {m₀' G : Mem} {T : List BlockId} {S : List Scope} {e : Ast.Expr} {wr : Wrap}
+    {c : ExprCont} {kk : Cont} {stk : List Frame} {log : List Event}
+    (hc : NotAsm c) (hw : wr.PendFree) (hO : OneCall (callGE f es fty gen tyg catg lg) e)
+    (hsib : NestSibs ⟨L, a⟩ m₀ (callGE f es fty gen tyg catg lg) e) (ha : AsgFree e = true)
+    (R : CallRun L a m₀ f es fty gen tyg catg lg bg vs)
+    (hF : ∀ M₁, R.Rel M₁ → FrT true L m₀' a S M₁ G T)
+    (hS : OpenSpec L E I W u d b Pre Post) (hstk : Internal stk)
+    (hk : ∀ M₁, R.Rel M₁ → CallOK L a u sym d b fty bg es vs M₁)
+    (hIK : IKeep I K) (hK : ∀ b, K b → b < m₀'.next)
+    (hI : I (.expr (wr.plug (.src e)) c kk a stk m₀, log))
+    (hpre : ∀ M₁, R.Rel M₁ → Pre log vs M₁)
+    (hsc : ∀ M₁ w log' M, R.Rel M₁ → Post log vs M₁ w log' M → ScalarVal w)
+    (hst₀ : ∀ M₁, R.Rel M₁ → NestStable ⟨L, a⟩ m₀ M₁ (callGE f es fty gen tyg catg lg) e)
+    (hstab : ∀ M₁ w log' M, R.Rel M₁ → Post log vs M₁ w log' M →
+      NestStable ⟨L, a⟩ m₀ M (callGE f es fty gen tyg catg lg) e)
+    (hdef : ∀ M₁ w log' M, R.Rel M₁ → Post log vs M₁ w log' M →
+      ∃ v M', NestVal ⟨L, a⟩ m₀ M (callGE f es fty gen tyg catg lg) e w v M')
+    (bs : List BlockId) (hPK : ∀ M₁ w log' M, R.Rel M₁ → Post log vs M₁ w log' M → ∃ cs, KeepsOn M₁ M bs cs)
+    (h : ∀ M₁ w log' M v fp cs, R.Rel M₁ → Post log vs M₁ w log' M → KeepsOn M₁ M bs cs →
+      FrT true L (overlay m₀' M bs cs) a (forget S bs) M M (T ++ newBlocks M₁ M) →
+      (∀ b ∈ T, b ∉ bs → M.blocks b = G.blocks b) → Reads fp →
+      NestVal ⟨L, a⟩ m₀ M (callGE f es fty gen tyg catg lg) e w v M →
+      I (.expr (wr.settleCall.plug (.val v fp)) c kk a stk M, log') →
+      Reach (openLTS L E) I W Q (.expr (wr.settleCall.plug (.val v fp)) c kk a stk M, log')) :
+    Reach (openLTS L E) I W Q (.expr (wr.plug (.src e)) c kk a stk m₀, log) :=
+  reach_nestG hc hw hO hsib ha R hS hstk hk hIK
+    (fun M₁ hrel b hb => Nat.lt_of_lt_of_le (hK b hb) (hF M₁ hrel).fr.base.chain.next_le) hI hpre hsc hst₀ hstab
+    hdef fun M₁ w log' M v M' fp hrel hpo hok hfp hv hI' => by
+      cases hv.mem
+      obtain ⟨cs, hC⟩ := hPK M₁ w log' M hrel hpo
+      obtain ⟨hT, hold⟩ := (hF M₁ hrel).overwrite hC hok
+      exact h M₁ w log' M v fp cs hrel hpo hC hT hold hfp hv hI'
 
 end
 

@@ -7,10 +7,10 @@ import TrackerTheorems.VCG.ReachPtrCompound
 import TrackerTheorems.VCG.ReachStore
 
 /-!
-# Assignments whose operands read through heap pointers
+# Assignments whose operands may read through heap pointers
 
-`lhs = e;` with both operands of the fragment (`HFrag`) reading through
-the pointer cells `E`: `x = e;` for a local `x` whose slot is laid out
+`lhs = e;` with both operands of the fragment (`HFrag`), each of which
+may read through the pointer cells `E`: `x = e;` for a local `x` whose slot is laid out
 for an integer or a pointer (its old contents may be uninitialized;
 `tcnode_this = tcnode_parent->next;`, `save = stats->numorbits;`), and
 a store into a heap block through a cell's ambiguous `malloc` result
@@ -19,13 +19,18 @@ related (`RRel`) to partly evaluated trees of the view (`hview`), as
 `reach_heap_pure` runs a whole expression; here they run as operands of
 the assignment's node. The view locates `lhs` at a pointer whose literal
 (`litC`) is a block pointer; the real location is related to it
-(`LeafRel`) and points to the same object (`leafRel_ptrTo`). A store
-through a still-uncommitted ambiguous location records its choice
-(`Mem.Store`), one of the run's memory steps (`MStep`); a literal or
-already-committed location commits nothing new, which `HInv` covers too.
-The rules deliver `HInv` and `HCells`, not the choice made: whether a
-store or an operand's pointer step commits a class depends on the run's
-real location, which `LeafRel` relates to the view's only up to a cell.
+(`LeafRel`) and points to the same object (`leafRel_ptrTo`). The store
+records a new choice only when its real location is a raw ambiguity with
+no choice recorded (`Mem.Store`), one of the run's memory steps
+(`MStep`); a literal or already-committed location commits nothing new,
+which `HInv` covers too. The rules give `HInv` of the memory before the
+write, not the choice made: whether a store or an operand's pointer step
+commits a class depends on the run's real location, which `LeafRel`
+relates to the view's only up to a cell. A caller recovers the cells
+there (`HInv.cells`), and after the write by `HCells.setMem` when the
+written block holds none of them; a write into a cell's own slot (a
+pointer slot of `E`) replaces that cell's record, which the caller
+re-establishes.
 A pointer step below the start of an ambiguity's upper block
 (`k < 0`, `Mem.PtrAdd.ambDown`) is outside the view's fragment, and
 calls inside either operand are outside `HFrag`.
@@ -246,8 +251,8 @@ end VerifiedCC.Logic.VCG
 
 namespace VerifiedCC.Logic.VCG
 
-/-- **`lhs = rhs`, both of the fragment read through the cells `E` of
-`m₀`, `lhs` located in the view at offset `off` of block `b`**: the view
+/-- **`lhs = rhs`, both of the fragment and each possibly reading through
+the cells `E` of `m₀`, `lhs` located in the view at offset `off` of block `b`**: the view
 locates `lhs` at a pointer whose literal (`litC`) is that block pointer
 (a variable's block, an element through a cell's literal, or `*p` for a
 `p` holding an ambiguity committed to its upper block); the object is
@@ -350,23 +355,27 @@ theorem AsgH.rhs_done (h : AsgH X m₀ E lhs rhs b off c al wv) {kr kv : RExpr} 
 /-- **The real value's encoding**, of the object's size. -/
 theorem AsgH.enc (h : AsgH X m₀ E lhs rhs b off c al wv) {w : Val} (hw : VRel E w wv) :
     ∃ bs, Mem.encode c w = some bs := by
-  rcases h.val with ⟨n, s, v, rfl, rfl, -⟩ | ⟨q, rfl, rfl, -⟩
+  rcases h.val with ⟨n, s, v, rfl, rfl, -⟩ | ⟨q, hc, rfl, -⟩
   · rw [hw.int]; exact ⟨_, encode_int n s v⟩
-  · obtain ⟨p, rfl, -⟩ := hw.ptr; exact ⟨_, encode_ptr p⟩
+  · obtain ⟨p, rfl, -⟩ := hw.ptr
+    rcases hc with rfl | rfl
+    · exact ⟨_, encode_ptr p⟩
+    · exact ⟨_, encode_fnPtr p⟩
 
 theorem AsgH.len (h : AsgH X m₀ E lhs rhs b off c al wv) {w : Val} (hw : VRel E w wv) {bs : List AByte}
     (he : Mem.encode c w = some bs) : bs.length = c.size := by
-  rcases h.val with ⟨n, s, v, rfl, rfl, -⟩ | ⟨q, rfl, rfl, -⟩
+  rcases h.val with ⟨n, s, v, rfl, rfl, -⟩ | ⟨q, hc, rfl, -⟩
   · rw [hw.int] at he; exact encode_length he (.inl ⟨n, s, v, rfl, rfl⟩)
-  · obtain ⟨p, rfl, -⟩ := hw.ptr; exact encode_length he (.inr ⟨p, rfl, rfl⟩)
+  · obtain ⟨p, rfl, -⟩ := hw.ptr; exact encode_length he (.inr ⟨p, hc, rfl⟩)
 
 theorem AsgH.slotAt (h : AsgH X m₀ E lhs rhs b off c al wv) (hI : HInv m₀ E m) : SlotAt m b off c.size al := by
   obtain ⟨blk, hb, hok, hw⟩ := h.slot
   exact ⟨blk, by rw [hI.blocks]; exact hb, hok, hw⟩
 
 /-- The steps of the node with its operands evaluated that make a
-value: the store of the real value through the real location, which
-commits it. -/
+value: the store of the real value through the real location, in the
+memory with it committed (`m.commit p true`, a new choice only for a raw
+ambiguity with none recorded). -/
 theorem AsgH.red_val (h : AsgH X m₀ E lhs rhs b off c al wv) (hI : HInv m₀ E m) {ty : QualType}
     {kl klv kr kv : RExpr} (hrl : RRel E kl klv) (hpl : PE X (hview m₀ E) lhs klv) (hrel : RRel E kr kv)
     (hpv : PE X (hview m₀ E) rhs kv) {v' : Val} {fp' : Footprint} {m' : Mem}
@@ -718,9 +727,12 @@ end
 
 /-! ### The Reach rules -/
 
-theorem Kept.blocks_congr {K : BlockId → Prop} {m m₁ m₂ : Mem} (h : m₁.blocks = m₂.blocks) (hk : Kept K m m₂) :
-    Kept K m m₁ := by
-  unfold Kept AddrApart at *; rw [h]; exact hk
+theorem Kept.blocks_congr {K : BlockId → Prop} {m m₁ m₂ : Mem} (h : m₁.blocks = m₂.blocks) (hn : m₁.next = m₂.next)
+    (hk : Kept K m m₂) : Kept K m m₁ := by
+  obtain ⟨h₁, h₂, h₃⟩ := hk
+  refine ⟨?_, ?_, hn ▸ h₃⟩
+  · unfold AddrApart at h₁ ⊢; rw [h]; exact h₁
+  · rw [h]; exact h₂
 
 theorem setMem_blocks_congr {m₁ m₂ : Mem} (h : m₁.blocks = m₂.blocks) (b : BlockId) (off : Nat) (bs : List AByte) :
     (setMem m₁ b off bs).blocks = (setMem m₂ b off bs).blocks := by
@@ -731,9 +743,11 @@ variable {L : Linked} {E' : EnvSpec} {I W Q : State × List Event → Prop} {K :
   {a : Act} {M : Mem} {E : List HCell} {lhs rhs : Ast.Expr} {b : BlockId} {off : Nat} {c : Chunk} {al : Nat}
   {wv : Val}
 
-/-- **An assignment whose operands read through heap pointers** (`x = e;`,
-`*q = 7;`, `q[1] = p[0];`) evaluates silently to a value related to the view's, written to the slot
-of a real memory of the run. -/
+/-- **An assignment whose operands are of the fragment, each possibly
+reading through heap pointers** (`x = e;`, `*q = 7;`, `q[1] = p[0];`),
+evaluates silently to a value related to the view's: the continuation
+runs at the written memory `setMem M' b off bs`, for `M'` the memory
+before the write, a real memory of the run (`HInv`). -/
 theorem reach_assignH (hIK : IKeep I K) (ha : AsgH ⟨L, a⟩ M E lhs rhs b off c al wv) {ty : QualType}
     {cat : ValueCat} {loc : SrcPos} {ec : ExprCont} {k : Cont} {stk : List Frame} (hc : NotAsm ec) (hK : ¬ K b)
     (hI : I (.expr (.src (.mk (.assign lhs rhs) ty cat loc)) ec k a stk M, log))
@@ -746,9 +760,11 @@ theorem reach_assignH (hIK : IKeep I K) (ha : AsgH ⟨L, a⟩ M E lhs rhs b off 
   · intro r m' h
     cases h with
     | src => exact Kept.refl _
-    | node hI' => exact Kept.of_blocks hI'.blocks
-    | pend hI' => exact Kept.of_blocks hI'.blocks
-    | done hI' => exact Kept.blocks_congr (setMem_blocks_congr hI'.blocks b off _) (Kept.setMem hK _ _)
+    | node hI' => exact Kept.of_blocks hI'.blocks (Nat.le_of_eq hI'.next.symm)
+    | pend hI' => exact Kept.of_blocks hI'.blocks (Nat.le_of_eq hI'.next.symm)
+    | done hI' =>
+      exact Kept.blocks_congr (setMem_blocks_congr hI'.blocks b off _) (by rw [setMem_next, setMem_next, hI'.next])
+        (Kept.setMem hK _ _)
   · intro r m' h hd; exact step_ASH_exists ha h hd
   · intro r m' h hd l st hs; exact step_ASH ha h hd hc hs
   · intro r m' h hd hI'
@@ -834,7 +850,8 @@ theorem leafRel_held {L : Linked} {A : Act} {M M₁ : Mem} {E : List HCell} (hE 
 /-- **`p = e;`** for a pointer slot `p` and `e` of the fragment reading
 through the heap pointer cells `E` (`tcnode_this = tcnode_parent->next;`):
 the slot holds a pointer `q` related to the view's value of `e` (the
-view's literal, or a cell's pointer whose literal it is). -/
+pointer value the view returns, or the real pointer of a cell whose
+literal it is). -/
 theorem reach_vcg_assignHPtr (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {x : String} {s : Slot}
     (hl : look S x = some s) (hlay : s.lay = .ptr) {t : QualType} {l : SrcPos} (hlo : LayOK L A t .ptr)
     {rhs : Ast.Expr} {E : List HCell} (hE : HCells M E) (hf : HFrag rhs) {pv : Ptr}
@@ -853,7 +870,7 @@ theorem reach_vcg_assignHPtr (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {x :
   have hva := hok.val; rw [hlay] at hva
   have ha : AsgH ⟨L, A⟩ M E (.mk (.var (.local s.x)) t .lvalue l) rhs s.b 0 .ptr 8 (.ptr pv) :=
     ⟨.var, ⟨_, locVal_var hok.loc, rfl⟩, volFree_local hok.vol, hlo.2, by simpa [Chunk.size] using hva.slotAt,
-      hE, hf, .inr ⟨pv, rfl, rfl, hlo.1, hv⟩⟩
+      hE, hf, .inr ⟨pv, .inl rfl, rfl, hlo.1, hv⟩⟩
   refine reach_assignHStmt hIK ha hnk hI fun M₁ w bs hI₁ hwr he hI' => ?_
   obtain ⟨q, rfl, hq⟩ := hwr.ptr
   rw [encode_ptr] at he; cases he
@@ -877,16 +894,17 @@ theorem HCells.setMem {m : Mem} {E : List HCell} (h : HCells m E) {b : BlockId} 
     rw [ptrCellAt_eqB (m := m) (by simp [Mem.update, hne c hc])]; exact h₁
 
 /-- **`lhs = e;` into a block of the environment's heap, `lhs` and `e` of
-the fragment reading through the heap pointer cells `E`**
+the fragment, each possibly reading through the heap pointer cells `E`**
 (`workperm[i] = v;`, `*p = v;` through a cell holding an ambiguous
 `malloc` result): the view locates `lhs` at a pointer whose literal is
 offset `off` of the heap block `b`, and `e` has an integer value there.
 The real run stores the integer through the real location, which
 records the choice of a still-uncommitted ambiguous location (a cell's
 class) and commits nothing new otherwise; either way the memory is a
-real memory of the run (`HInv`), not the choice made. The frame is carried as for
-`reach_vcg_assignHeap`, at a real memory of the run, written on both
-sides. A pointer arithmetic step below the start of the block (`k < 0`,
+real memory of the run (`HInv`, of the memory `M₁` before the write),
+not the choice made. The frame is carried as for
+`reach_vcg_assignHeap`, at `M₁` and written on both sides; the
+continuation runs at the written memory `setMem M₁ b off …`. A pointer arithmetic step below the start of the block (`k < 0`,
 `Mem.PtrAdd.ambDown`) is not in the view's fragment: the view's
 literal is at offset `0` of its upper block. -/
 theorem reach_vcg_assignHHeapInt (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {lhs rhs : Ast.Expr}
