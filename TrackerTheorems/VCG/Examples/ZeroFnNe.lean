@@ -16,18 +16,23 @@ nauty's `OPTCALL(dispatch.cleanup)` at nauty.c:530 is
   `nullToPointer` conversions, the inner one, the explicit cast, with
   `fromCast` set.
 
+What this file checks:
 * `stmt530_eq`: the statement in the frontend's tree of nauty.c
   (`TrackerTheorems.NautyCanonIO.nauty`, function 355, `nauty`; its
   body's statement 87) is `.ite (cleanupCmp .ne ..) t .null`, compared in
   full. Only the source positions, the types and the `then` branch (the
-  call) are left free.
+  call) are left free. It also checks that the comparison is at line 530
+  (:342 has the same `if`), and that the pinned types meet the examples'
+  type premises: the member a function pointer (`.fnPtr` at x86-64), both
+  conversions' types pointer types.
 * The two examples apply `reach_vcg_iteZero` (VCG/ZeroPtr.lean) to
   `cleanupCmp`, so to that statement at its own positions and types:
   `!=` takes the `else` branch, and the `==` variant, the same expression
   with the operator changed, takes the `then` branch.
 
 The member's bytes are those `dispatch = *(options->dispatch);`
-(nauty.c:272) copied from canonio's `dispatch_graph`, whose `cleanup` is
+(nauty.c:272) copied from naugraph.c's `dispatch_graph` (canonio's
+`DEFAULTOPTIONS_GRAPH` selects it), whose `cleanup` is
 `NULL`: eight integer zero bytes, the all-zero representation the model
 gives a null pointer initialiser. The examples take that fact in the form
 nauty states it:
@@ -54,7 +59,9 @@ abbrev cleanupLv (sT t : QualType) (l₁ l₂ : SrcPos) : Ast.Expr :=
   .mk (.member (.mk (.var (.global "dispatch" none)) sT .lvalue l₁) 41 10) t .lvalue l₂
 
 /-- `NULL` converted to `t`: `0` (of type `it`) converted explicitly to
-`vt` (`(void *)0`, `fromCast`), then implicitly to `t`. -/
+`vt` (`fromCast`), then implicitly to `t`. At the pinned site `vt` is
+`void *`, so the inner expression is `(void *)0`, a null pointer
+constant. -/
 abbrev nullTo (t vt it : QualType) (l₁ l₂ l₃ : SrcPos) : Ast.Expr :=
   .mk (.conv .nullToPointer (.mk (.conv .nullToPointer (.mk (.intConst 0) it .rvalue l₁) true false [])
     vt .rvalue l₂) false false []) t .rvalue l₃
@@ -79,10 +86,16 @@ def stmt530 : Option Stmt :=
   | none => none
 
 set_option maxRecDepth 200000 in
-/-- **The frontend's nauty.c:530 is `.ite (cleanupCmp .ne ..) t .null`.** -/
+/-- **The frontend's nauty.c:530 is `.ite (cleanupCmp .ne ..) t .null`**,
+the comparison at line 530 (not :342's identical one), its member a
+function pointer (`accessOf` gives `.fnPtr` at x86-64) and both of
+`NULL`'s conversions to pointer types: the examples' type premises hold
+of the pinned types. -/
 theorem stmt530_eq : ∃ (sT t vt it ty : QualType) (l₁ l₂ l₃ l₄ l₅ l₆ l₇ : SrcPos) (s : Stmt),
-    stmt530 = some (.ite (cleanupCmp .ne sT t vt it ty l₁ l₂ l₃ l₄ l₅ l₆ l₇) s .null) :=
-  ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, rfl⟩
+    stmt530 = some (.ite (cleanupCmp .ne sT t vt it ty l₁ l₂ l₃ l₄ l₅ l₆ l₇) s .null) ∧ l₇.line = 530 ∧
+    ptrTy t = true ∧ (∀ en, accessOf Target.x86_64_linux en t = some (.fnPtr, 8)) ∧
+    ptrDst t.ty = true ∧ ptrDst vt.ty = true :=
+  ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, rfl, rfl, rfl, fun _ => rfl, rfl, rfl⟩
 
 section
 variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {log : List Event}
