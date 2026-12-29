@@ -9,9 +9,11 @@ import TrackerTheorems.VCG.Examples.CallArgHeap
 /-!
 # `free((*tcp).tcellptr);` and `free(tcp);`, `tcp` an ambiguous heap pointer
 
-Shaped on nauty.c:1239, `FREES(tcp->tcellptr);`, in the loop that frees
+Shaped on nauty.c:1240, `FREES(tcp->tcellptr);`, in the loop that frees
 nauty's `tcnode` list (each node a 16-byte `malloc` block, member 1,
-`tcellptr`, at offset 8), and on the `FREES(tcp);` after it. The local
+`tcellptr`, at offset 8), and on the `FREES(tcp);` after it (:1241).
+The argument's conversion to `void *` is the implicit one of an
+argument (C17 6.5.2.2p7). The local
 `tcp` holds the ambiguous pointer `.amb b₁ bn j` to the node `bn`, its
 class uncommitted (a `malloc` result whose address is also one past the
 end of `b₁`), the one cell of the heap view (`cellsT`). The argument is
@@ -19,17 +21,19 @@ converted to `void *` (`toVoid`: C17 6.5.2.2p7, as `free`'s parameter
 asks; the frozen tree's `pointerToPointer` of `cst = false`), a
 conversion of the fragment (`HConv`'s `void *` case, `hfrag_toVoid`).
 
-* `free((*tcp).tcellptr)`: the real run cannot give the argument a pure
-  value (`memberPtr` takes only a block pointer); the view reads `tcp`
+* `free((*tcp).tcellptr)`: the pure layer cannot give the member read
+  a value in the real memory (`locVal` of the member passes the `.amb`
+  base to `memberPtr`, which takes only a block pointer); the view reads `tcp`
   as `bn`'s start, and the argument as the node's member, the block
   pointer `.blk t 0` to the cell array `t` (`argVals_tcell`). Every real
   pointer related to it is that pointer (`leaf_tcell`, `t ≠ bn`), so the
   ABI premise is discharged (`abi_blk`). `tcp`'s cell survives the free
   (`cells_free_other`), and the continuation gets it.
-* `free(tcp)`: the view reads the argument as `bn`'s start, and the real
-  pointer is the ambiguity or, once its class is committed, `bn`'s
-  start; either is `bn`'s start in the memory of the call
-  (`leafRel_ptrTo`). The call's ABI premise stays a premise for the
+* `free(tcp)`: the view reads the argument as `bn`'s start. The real
+  run loads the stored `.amb` itself, committed or not; once its class
+  is committed `Mem.norm` reads it as `bn`'s start. `LeafRel` also
+  admits the literal `bn`'s start itself. Either pointer is `bn`'s start
+  in the memory of the call (`PtrTo`, `leafRel_ptrTo`). The call's ABI premise stays a premise for the
   ambiguity (witness argued: as for the main-side free fixtures, which
   take `ExtOK` and `ToAbiList` the same way). `tcp`'s cell, pointing
   into the freed block, is dropped (`cells_free_self`).
@@ -119,7 +123,8 @@ theorem hdisj_T {st bn : BlockId} {q : Ptr} : HDisj (cellsT st bn q) := by
   subst hc hd
   exact ⟨rfl, rfl⟩
 
-/-- **`tcp`'s cell survives freeing another block.** -/
+/-- **`tcp`'s cell survives freeing a block** that is neither the
+block holding it (`st`) nor the node it points into (`bn`). -/
 theorem cells_free_other {st bn t : BlockId} {q : Ptr} (hst : st ≠ t) (hnt : bn ≠ t) :
     (cellsT st bn q).filter (fun c => c.sb ≠ t ∧ c.b ≠ t) = cellsT st bn q := by
   simp [cellsT, hst, hnt]
@@ -219,10 +224,12 @@ theorem argVals_tcell (hF : FrB true L m₀ A S M) (hlt : look S "tcp" = some st
     exact castPtr_void hmt hvq hva (by rw [hview_blocks_of_ne (hne _ hst)]; exact hbt) halt
   simp only [argVals, argVal_of_ptrVal hvv]
 
-/-- **`free((*tcp).tcellptr);`** (nauty.c:1239, module documentation):
+/-- **`free((*tcp).tcellptr);`** (nauty.c:1240, module documentation):
 `tcp` holds the ambiguous pointer to the node `bn`, whose member 1
 holds the block pointer to the start of `t`, a live heap block of
-address `x`, live in the trace. The continuation runs after the free in
+address `x`, a live block of a `malloc` response in the trace
+(`mallocLive`). On a successful return the contract allows, the
+continuation runs after the free in
 a memory `M'` that `FreeRet` gives from a real memory `M₁` of the run,
 with the frame, and with `tcp`'s cell still a heap cell. -/
 example (hIK : IKeep I K) (hF : FrB true L m₀ A S M) (hEf : E.contract "free" = Libc.free)
@@ -273,8 +280,9 @@ example (hIK : IKeep I K) (hF : FrB true L m₀ A S M) (hEf : E.contract "free" 
 
 /-- **`free(tcp);`** (module documentation): the node `bn` itself freed,
 `tcp`'s ambiguous pointer or, once committed, `bn`'s start, given to
-`free`. The ABI premise stays a premise (witness argued). The
-continuation runs with the frame and with no cell left: `tcp`'s points
+`free`. The ABI premise stays a premise (witness argued). On a
+successful return the contract allows, the continuation runs with the
+frame and with no cell left: `tcp`'s points
 into the freed block (`cells_free_self`). -/
 example (hIK : IKeep I K) (hF : FrB true L m₀ A S M) (hEf : E.contract "free" = Libc.free)
     (hlt : look S "tcp" = some st) (hlo : LayOK L A tT .ptr)

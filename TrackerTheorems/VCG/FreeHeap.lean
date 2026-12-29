@@ -9,10 +9,11 @@ import TrackerTheorems.VCG.FreeFrame
 # `free(e);` with `e` read through the heap pointer cells
 
 `reach_vcg_freeStmt` (VCG/FreeFrame.lean) asks the argument's value of
-the pure layer in the real memory (`argVals`). An argument read through
-a cell holding an ambiguous pointer (nauty.c:1239,
+the pure layer in the real memory (`argVals`). A member read through a
+cell holding an ambiguous pointer (nauty.c:1240,
 `FREES(tcp->tcellptr)`, `tcp` an ambiguous `malloc` result) has none:
-`memberPtr` takes only a literal block pointer. In the view
+`locVal` of the member passes the `.amb` base to `memberPtr`, which
+takes only a literal block pointer. In the view
 (`hview`, VCG/HeapView.lean) the cell holds its literal, and the
 argument has a value there; the real run's is related to it by
 `LeafRel`.
@@ -187,11 +188,13 @@ theorem reach_extGH {C : Contract} (hc : NotAsm c) (hEc : E'.contract sym = C) (
 
 /-- **`free(e)`, the call, `e` read through the heap cells**
 (`reach_freeG`, for `e`'s value to the start of a live block `b` of the
-environment's heap, of address `x`): the view gives `e` the pointer
+environment's heap, of address `x`, a live block of a `malloc` response
+in the trace, `mallocLive`): the view gives `e` the pointer
 `pv`, and the real run calls `free` with a pointer `q` related to it
 (`LeafRel E q pv`) at a real memory `M₁` of the run (`HInv M E M₁`);
-the call's premises are asked at each such `M₁` and `q`. After the
-call it goes on with `void` at the memory `FreeRet` gives from `M₁`. -/
+the call's premises are asked at each such `M₁` and `q`. On a
+successful return the contract allows, it goes on with `void` at the
+memory `FreeRet` gives from `M₁`. -/
 theorem reach_freeGH {x : BitVec 64} {b : BlockId} {nb : Nat} {pv : Ptr} (hc : NotAsm c)
     (hEf : E'.contract "free" = Libc.free) (hE : HCells M E) (hn : FnName f) (hfs : FnG ⟨L, a⟩ M bg f (.src f))
     (hf : ∀ e ∈ es.toList, HFrag e) (hv : argVals ⟨L, a⟩ (hview M E) es.toList = some [.ptr pv])
@@ -338,9 +341,10 @@ variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : 
 (`reach_vcg_freeStmt`, `reach_freeGH`): the view gives `e` the pointer
 `pv`; every real pointer `q` related to it (`LeafRel`) at a real memory
 `M₁` of the run (`HInv`) is to the start of the live block `b` of the
-environment's heap at address `x`, not null, live in the trace, `b`
-below the frame's entry memory's `next`. Every execution goes on after
-the statement in a memory `M'` that `FreeRet` gives from `M₁`, the frame
+environment's heap at address `x`, not null, a live block of a
+`malloc` response in the trace (`mallocLive`), `b` below the frame's
+entry memory's `next`. On a successful return the contract allows,
+execution goes on after the statement in a memory `M'` that `FreeRet` gives from `M₁`, the frame
 holding at the entry memory `m₀'` moved with the choices
 (`FrB.heapInv`) with `b` dead too (`FrB.freeRet`), and the cells of
 `Ec` outside `b` and not pointing into it still cells

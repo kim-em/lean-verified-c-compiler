@@ -75,15 +75,17 @@ that adds qualifiers (C17 6.3.2.3p2) or is from a pointer to `void`
 (the model's `fromVoidPtr`, which also takes qualified `void` and puts no
 condition on the destination; C17's rule is 6.3.2.3p1, docs/C-SEMANTICS.md
 on `Conv.ptrToPtr`), or is to a pointer to `void` whose qualifiers ask
-an alignment of at most 1 (`(void *)p`, as nauty passes a pointer to
-`free`), the steps `Conv.ptrToPtr` and `Red.convQualImplicit`.
+an alignment of at most 1 (nauty's implicit conversion of an argument
+of `free` to `void *`, C17 6.5.2.2p7), the steps `Conv.ptrToPtr` and `Red.convQualImplicit`.
 
 Any other pointer-to-pointer conversion justified only by the alignment
 of the pointer (6.3.2.3p7, `Conv.ptrToPtr`'s third disjunct) is not in
-the fragment: whether it is defined depends on the pointer, and the real
-pointer (an ambiguous one, say) and the view's (a cell's literal block
-pointer) may differ in it, so a step of one need not be a step of the
-other. A target of `void` with alignment at most 1 asks an alignment of
+the fragment: where the requirement exceeds 1, whether it is defined
+depends on the pointer, and the real pointer (an ambiguous one, say) and
+the view's (a cell's literal block pointer) may differ in it, so a step
+of one need not be a step of the other. (Other conversions asking only
+1, such as `int *` to `char *`, are defined at every pointer too, but
+are left out.) A target of `void` with alignment at most 1 asks an alignment of
 1 (`ptrAlign`), which every pointer has (`HConv.ptrToPtr`). -/
 def HConv (k : ConvKind) (e : Ast.Expr) (ty : QualType) : Prop :=
   k = .lvalue ∨ k = .arrayDecay ∨ (intConvKind k = true ∧ ∃ ik, e.ty.ty = .int ik) ∨ k = .nullToPointer ∨
