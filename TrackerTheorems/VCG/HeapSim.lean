@@ -497,12 +497,14 @@ theorem castPtr_aligned_norm {X : Ctx} {m : Mem} {src dst : CType} {p p' : Ptr}
   · exact .inr (.inr (by simpa [Mem.norm] using BlkAligned.aligned (ps := ps) hb ha hd))
   · exact .inr (.inr (by rw [h1]; exact Mem.aligned_one _ _))
 
-/-- **The simulation of a pointer-to-pointer conversion of the fragment**
-(`HConv`: one that adds qualifiers, is from `void *` or is between
-pointers to the same type, `Conv.ptrToPtr`, or `Red.convQualImplicit`):
-the pointer is passed on, related as it was. A real `Conv.ptrToPtr` step
-the view takes with the view's own reason: adding qualifiers, from
-`void *`, or the alignment of the view's pointer that `castPtr` checked
+/-- **The simulation of a pointer-to-pointer conversion** whose view
+value exists (`ptrVal`, the evaluation gate; the fragment gate, `HConv`:
+one that adds qualifiers, is from `void *` or is between pointers to the
+same type with the same GNU alignment, is the enclosing heap run's):
+a real `Conv.ptrToPtr` or `Red.convQualImplicit` step passes the pointer
+on, related as it was. A real `Conv.ptrToPtr` step the view takes with
+the view's own reason: adding qualifiers, from `void *`, or the
+alignment of the view's pointer that `castPtr` checked
 (`castPtr_aligned_norm`). -/
 theorem hred_pconv {e₁ : Ast.Expr} {cst fe : Bool} {rp} {ty : QualType} {cat : ValueCat} {loc : SrcPos}
     (hv : (ptrVal ⟨L, a⟩ (hview m₀ E) (.mk (.conv .pointerToPointer e₁ cst fe rp) ty cat loc)).isSome)
@@ -542,7 +544,6 @@ theorem hred_pconv {e₁ : Ast.Expr} {cst fe : Bool} {rp} {ty : QualType} {cat :
   all_goals first
     | (simp_all [storeLhs, liftThrough, Ast.Expr.ty]; done)
     | exact (hs'.not_pend ‹_›).elim
-    | (cases h₁; exact (hke.not_loc (by simp [hp₀])).elim)
     | skip
 
 /-- **The simulation of an identity cast of a pointer** (`castSameB`,

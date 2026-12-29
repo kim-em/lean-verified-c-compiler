@@ -100,9 +100,10 @@ theorem resolve {n al : Nat} {blk : Block} (h : PtrTo m q b off) (hb : m.blocks 
   · rw [hq]; exact .amb hb hal hob (by omega) hA
 
 /-- **`q` is aligned as its block pointer is** (`Mem.Aligned`, which
-depends only on the location): memory reads `q` as the block pointer or
-as the ambiguity itself (`norm_live`), whose location is that of its
-upper block's start (`Mem.locOf`). -/
+depends only on the location): with `b` live, the normalized pointer
+`m.norm q` is `b` at `off` itself, or an unresolved ambiguity at offset 0
+whose upper block is `b` and whose location is `b`'s start (`norm_live`,
+`Mem.locOf`). -/
 theorem aligned {al : Nat} {ps : PtrSub} (h : PtrTo m q b off) (hb : m.aliveB b = true)
     (hA : Aligned m (.blk b off ps) al) : Aligned m (m.norm q) al := by
   intro pl hpl

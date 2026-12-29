@@ -101,14 +101,18 @@ theorem HFwd.blkAligned (h : HFwd m₀ E m₁) {b : BlockId} {blkV blk : Block} 
 for the alignment `castPtr` checks on the view's (`castPtr_cases`): a
 block pointer of a live block aligned to `al` at a multiple of it, or an
 ambiguity and `al = 1`. A leaf that is not a cell's is the view's
-pointer itself, in a block of the same alignment and address in `m₁`
-(`HFwd.blkAligned`). A cell's real pointer `c.q` points to the cell's
-literal block and offset in `m₁` (`HFwd.ptr`): memory reads it as that
-block pointer or as the ambiguity itself, whose location is its upper
-block's start, the literal's (`PtrTo.aligned`; `Mem.Aligned` depends only
-on the location). So the third disjunct of `Conv.ptrToPtr`, which an
-explicit cast removing a qualifier needs (C17 6.3.2.3p7), holds of the
-real pointer when it holds of the view's. -/
+pointer itself, in a block of `m₁` keeping the view block's recorded
+alignment and any address already known in the view (`HFwd.blkAligned`;
+an address unknown in the view may be revealed in `m₁`). A cell's real
+pointer `c.q` points to the cell's literal block and offset in `m₁`
+(`HFwd.ptr`): with that block live, its normalized pointer is the literal
+location itself, or an unresolved ambiguity at offset 0 whose location
+is its upper block's start, the literal's (`PtrTo.aligned`; `Mem.Aligned`
+depends only on the location). The premise is the view's `castPtr`
+alignment evidence. So the third disjunct of `Conv.ptrToPtr`, which an
+explicit cast removing a qualifier from an object pointee needs (C17
+6.3.2.3p7; a cast from `void *` takes the `fromVoidPtr` disjunct
+instead), holds of the real pointer when it holds of the view's. -/
 theorem HFwd.leaf_aligned (h : HFwd m₀ E m₁) {p pv : Ptr} (hl : LeafRel E p pv) {al : Nat}
     (hc : (∃ b off ps blk, pv = .blk b off ps ∧ (hview m₀ E).blocks b = some blk ∧ blk.alive = true ∧
         al ∣ off ∧ BlkAligned blk al) ∨ (∃ b₁ b₂ i s, pv = .amb b₁ b₂ i s ∧ al = 1)) :

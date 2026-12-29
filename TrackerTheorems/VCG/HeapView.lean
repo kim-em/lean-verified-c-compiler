@@ -78,11 +78,13 @@ on `Conv.ptrToPtr`), or is between pointers to the same type with the
 same GNU alignment, qualifiers removed or not (`qualsOnly`: `(set *)g` for
 `const graph *g`, C17 6.3.2.3p7, 6.5.4), the steps `Conv.ptrToPtr` and
 `Red.convQualImplicit`. An explicit one of the last kind that removes a
-qualifier is defined only for a pointer aligned for the destination
-(`Conv.ptrToPtr`'s third disjunct); the view's value has it when `castPtr`
-keeps the pointer, and the real pointer then has it too: a cell's real
-pointer is its ambiguity or the upper block's pointer, at the location of
-the cell's literal (`HFwd.leaf_aligned`).
+qualifier from an object pointee (not from `void *`, which takes the
+`fromVoidPtr` disjunct) is defined only for a pointer aligned for the
+destination (`Conv.ptrToPtr`'s third disjunct); the view's value has it
+when `castPtr` keeps the pointer, and the real pointer then has it too:
+with the literal's block live, a cell's normalized real pointer is the
+literal's location `b` at `off`, or an unresolved ambiguity at offset 0
+located at its upper block's start, the literal's (`HFwd.leaf_aligned`).
 
 A pointer-to-pointer conversion to a different pointee type justified
 only by the alignment of the pointer (6.3.2.3p7) is not in the

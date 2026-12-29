@@ -7,15 +7,19 @@ import TrackerTheorems.VCG.HeapAssign
 /-!
 # A cast that removes `const` from a pointer, then pointer arithmetic
 
-nauty's bestcell (nauty.c:576) computes `gp = (set*)g + (size_t)m*v` with
-`g` a `const graph *`: an explicit pointer-to-pointer conversion between
-pointers to the same type that removes the `const` qualifier. It keeps
-the value (C17 6.3.2.3p7 with 6.3p2 on a pointer to the same type) when the
-pointer is aligned for the destination; otherwise the conversion is
-undefined (6.3.2.3p7). The model takes it by `Conv.ptrToPtr`'s alignment
-disjunct; the heap view's fragment takes it by `HConv`'s `qualsOnly` case
-(same pointee type, same GNU alignment), and the view's value is what
-`castPtr` keeps.
+nauty's bestcell (naugraph.c:576) computes `gp = GRAPHROW(g,lab[workperm[v1]],m);`
+with `g` a `const graph *`; the macro expands to `(set*)(g) + (m)*(size_t)(v)`
+(`GRAPHROW0`), an explicit pointer-to-pointer conversion that removes the
+`const` qualifier from the pointee, then a pointer addition (the frozen
+AST's `.pointerToPointer` conversion and eight-byte stride). The two
+pointer types have the same representation and alignment requirements
+(C17 6.2.5p28); the conversion is an object-pointer conversion, undefined
+when the pointer is not aligned for the destination and otherwise
+converting back gives the original pointer (6.3.2.3p7), and the model's
+`Conv.ptrToPtr` keeps the `Ptr` itself, by its alignment disjunct. A null
+operand converts to a null pointer (6.3.2.3p4). The heap view's fragment
+takes the conversion by `HConv`'s `qualsOnly` case (same pointee type,
+same GNU alignment), and the view's value is what `castPtr` keeps.
 
 * `dropAdd`: an AST node `(T *)(a) + (i)`, a `.conv .pointerToPointer` to
   `tD`, then a pointer addition scaled by the caller's `sz`.
@@ -25,20 +29,22 @@ disjunct; the heap view's fragment takes it by `HConv`'s `qualsOnly` case
   `setword`).
 * `ptrVal_dropAdd`: the pure value is `castPtr` of `a`'s pointer, moved
   by `n * sz` bytes.
-* `fixDropConst`: `gp = (set*)(g) + (j);` for local pointer slots `gp`
-  and `g` through the heap pointer cells (`reach_vcg_assignHPtr`): when the
-  view reads `g` as `pv`, `castPtr` keeps it (`castPtr_dropConst_blk`: a
-  block pointer of a live block aligned for `unsigned long`, at a
-  multiple of its alignment, as a `malloc` result is), and moving it
-  succeeds, the slot holds a pointer related to the result.
+* `fixDropConst`: `x = (set*)(g) + (j);` for a local pointer slot `x`
+  (`gp` the intended instance) and a local `g`, through the heap pointer
+  cells (`reach_vcg_assignHPtr`): when the view reads `g` as `pv`,
+  `castPtr` keeps it (`castPtr_dropConst_blk`: a block pointer of a live
+  block aligned for `unsigned long`, at a multiple of its alignment, as
+  the view literal of a successful positive-size allocation is), and
+  moving it succeeds, the slot holds a pointer related to the result.
 * `castPtr_dropConst_amb`, `castPtr_dropConst_off`: where `castPtr` fails,
-  the view has no value and the rule does not apply: an ambiguous
-  pointer when the destination asks an alignment above 1, and a block
-  pointer at an offset that is not a multiple of it.
+  the pure evaluation of the cast fails and the `PE`-based rule
+  (`reach_vcg_assignHPtr`) is unavailable: an ambiguous pointer when the
+  destination asks an alignment above 1, and a block pointer at an
+  offset that is not a multiple of it.
 
-These are illustrative trees: the variable names (`g`, `gp`) are fixed,
-one position is shared, and the types and remaining positions are
-parameters. The frozen tree's instance is the consumer's work.
+These are illustrative trees: the source variable's name (`g`) is fixed,
+one position is shared, and the destination, the types and remaining
+positions are parameters. The frozen tree's instance is the consumer's work.
 -/
 
 namespace VerifiedCC.Logic.VCG.Examples.HeapDropConstEx
@@ -60,8 +66,9 @@ theorem hfrag_dropAdd {a i : Ast.Expr} {tD ty : QualType} {sz : Nat} {l : SrcPos
     HFrag (dropAdd a tD i sz ty l) :=
   .ptrAdd (.conv (.inr (.inr (.inr (.inr (.inr ⟨rfl, q, hq, .inr (.inr hc)⟩))))) ha) hi
 
-/-- **The value of `(T *)(a) + (i)`**: `castPtr` of `a`'s pointer, moved
-by `n * sz` bytes; `none` where `castPtr` refuses the pointer. -/
+/-- **The value of `(T *)(a) + (i)`**: where `castPtr` keeps `a`'s
+pointer as `p'`, `p'` moved by `n * sz` bytes. (Where `castPtr` refuses
+the pointer, `ptrVal`'s definition gives `none`.) -/
 theorem ptrVal_dropAdd {X : Ctx} {m : Mem} {a i : Ast.Expr} {tD ty : QualType} {sz : Nat} {l : SrcPos}
     {p p' : Ptr} (hp : VerifiedCC.Logic.ptrVal X m a = some p) (hc : castPtr X m a.ty.ty tD.ty p = some p')
     {n : Int} (hn : pureVal X m i = some n) :
@@ -84,7 +91,11 @@ theorem not_addsQuals_dropConst : addsQuals tCWP.ty tW = false := by decide
 theorem not_fromVoid_dropConst : fromVoidPtr tCWP.ty = false := by decide
 
 /-- **`castPtr` keeps a block pointer** of a live block aligned for the
-destination, at a multiple of its alignment (`castPtr_aligned`). -/
+destination, at a multiple of its alignment (`castPtr_aligned`): the view
+literal of a successful positive-size allocation, whose alignment C17
+7.22.3p1 guarantees, or one a heap cell supplies. Whether the real run
+holds that literal or an ambiguity is the model's choice of pointer
+representation, which the view relates (`LeafRel`). -/
 theorem castPtr_dropConst_blk {X : Ctx} {m : Mem} {b : BlockId} {off : Nat} {blk : Block}
     (hb : m.blocks b = some blk) (hal : blk.alive = true)
     (hoff : ptrAlign X.L.target (X.L.prog X.act.unit) tW ∣ off)
@@ -94,7 +105,9 @@ theorem castPtr_dropConst_blk {X : Ctx} {m : Mem} {b : BlockId} {off : Nat} {blk
 
 /-- **No value for an ambiguous pointer** when the destination asks an
 alignment above 1: `castPtr` refuses it, so `ptrVal` of the cast is
-`none` and no rule of the view applies to it. -/
+`none`: the pure evaluation fails and the `PE`-based rule is unavailable.
+(The semantics may still step the conversion, `Conv.ptrToPtr` by
+`Mem.Aligned`, when the upper block has a fixed aligned address.) -/
 theorem castPtr_dropConst_amb {X : Ctx} {m : Mem} (h1 : ptrAlign X.L.target (X.L.prog X.act.unit) tW ≠ 1)
     (b₁ b₂ : BlockId) (i : Nat) (s : PtrSub) :
     castPtr X m tCWP.ty tWP.ty (.amb b₁ b₂ i s) = none := by
@@ -119,8 +132,8 @@ section
 variable {L : Linked} {E' : EnvSpec} {I : State × List Event → Prop} {K : BlockId → Prop} {W Q : State × List Event → Prop}
   {log : List Event} {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem} {k : Cont} {stk : List Frame} {heap : Bool}
 
-/-- **`gp = (set*)(g) + (j);`** with `g` a `const`-qualified pointer
-(nauty.c:576's shape) through the heap pointer cells `E`: when the view
+/-- **`x = (set*)(g) + (j);`** (`gp` the intended `x`) with `g` a pointer
+to `const unsigned long` (naugraph.c:576's `GRAPHROW` expanded) through the heap pointer cells `E`: when the view
 reads `g` as `pv`, `castPtr` keeps it, and moving it by `n` words gives
 `pv'`, the continuation is given the slot holding a pointer related to
 `pv'` (`LeafRel`), at a real memory of the run. -/
