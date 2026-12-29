@@ -144,8 +144,8 @@ theorem head_of_ready' {fl : Bool} {nd ty ka n va n₁ cc cv n₂ ite rr n'} {s 
       | some b => exact absurd ⟨_, _, .ptrTruth hv.1 ht⟩ (hno.of_not_va rfl)
 
 /-- **`!e` at its operand's truth value.** -/
-theorem head_logNot {bf : Bool} {am : Bool} {fl : Bool} {vo : Bool} (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums) {e ty k n v n₁ cc cv n₂} {s : St} {rest : List St}
-    (hg : GRAt L a bf (.op (.logNot e) ty [k])) (ht : TRAt Y ⟨fl, vo, false, am⟩ (.op (.logNot e) ty [k]) bf)
+theorem head_logNot {bf : Bool} {am mem : Bool} {fl : Bool} {vo : Bool} (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums) {e ty k n v n₁ cc cv n₂} {s : St} {rest : List St}
+    (hg : GRAt L a bf (.op (.logNot e) ty [k])) (ht : TRAt Y ⟨fl, vo, false, am, mem⟩ (.op (.logNot e) ty [k]) bf)
     (hmr : MRAt X G ρ m fl k n [] (some v) n₁) (hcr : CondRAt fl v n₁ cc cv n₂)
     (hc : s :: rest = cc ++ [.instr (.set (⟨n₂⟩ : Temp .cint) (.lnot cv.2.2))]) :
     HeadOKAt L a X G ρ m fl (.op (.logNot e) ty [k]) n s rest (some ⟨.cint, .temp ⟨n₂⟩⟩) (n₂ + 1) := by
@@ -196,8 +196,8 @@ theorem head_toBoolReady {fl cf fe : Bool} {rp} {e ty w fp n cv n₂} (hr : Read
     exact valR_set (TyOK.int (by by_cases h0 : z = 0 <;> simp [h0, Sty.IntFits, Bits.n]))
 
 /-- **A conversion to `_Bool` at its operand's truth value.** -/
-theorem head_toBool {bf : Bool} {am : Bool} {vo : Bool} {fl cf fe : Bool} {rp} (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums) {e ty k n v n₁ cc cv n₂} {s : St} {rest : List St}
-    (hg : GRAt L a bf (.op (.conv .toBool e cf fe rp) ty [k])) (ht : TRAt Y ⟨fl, vo, false, am⟩ (.op (.conv .toBool e cf fe rp) ty [k]) bf)
+theorem head_toBool {bf : Bool} {am mem : Bool} {vo : Bool} {fl cf fe : Bool} {rp} (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums) {e ty k n v n₁ cc cv n₂} {s : St} {rest : List St}
+    (hg : GRAt L a bf (.op (.conv .toBool e cf fe rp) ty [k])) (ht : TRAt Y ⟨fl, vo, false, am, mem⟩ (.op (.conv .toBool e cf fe rp) ty [k]) bf)
     (hmr : MRAt X G ρ m fl k n [] (some v) n₁) (hcr : CondRAt fl v n₁ cc cv n₂)
     (hc : s :: rest = cc ++ [.instr (.set (⟨n₂⟩ : Temp (.int .b8 false)) (.conv (.cmp .ne cv.2.2 (constOf _ _ 0))))]) :
     HeadOKAt L a X G ρ m fl (.op (.conv .toBool e cf fe rp) ty [k]) n s rest (some ⟨.int .b8 false, .temp ⟨n₂⟩⟩) (n₂ + 1) := by
@@ -233,9 +233,9 @@ include hA
 
 /-- **The copy of a `?:`'s chosen operand's value** into the node's
 temporary: C's `Red.valR`. -/
-theorem head_condValRight {bf : Bool} {am : Bool} (hE : X.P.enums = Y.P.enums) {fl : Bool} {vo : Bool} {cnd x y ty fp kb n n₂ t n₅ eb n₃ n₄}
+theorem head_condValRight {bf : Bool} {am mem : Bool} (hE : X.P.enums = Y.P.enums) {fl : Bool} {vo : Bool} {cnd x y ty fp kb n n₂ t n₅ eb n₃ n₄}
     (hg : GRAt L a bf (.seqd (.cond cnd x y) ty fp kb))
-    (ht : TRAt Y ⟨fl, vo, false, am⟩ (.seqd (.cond cnd x y) ty fp kb) bf) (hn : n ≤ n₂) (h₂₅ : n₂ < n₅) (h₃₄ : n₃ ≤ n₄)
+    (ht : TRAt Y ⟨fl, vo, false, am, mem⟩ (.seqd (.cond cnd x y) ty fp kb) bf) (hn : n ≤ n₂) (h₂₅ : n₂ < n₅) (h₃₄ : n₃ ≤ n₄)
     (hmr : MRAt X G ρ m fl kb n₅ [] (some ⟨t, eb⟩) n₃) :
     HeadOKAt L a X G ρ m fl (.seqd (.cond cnd x y) ty fp kb) n (.instr (.set (⟨n₂⟩ : Temp t) eb)) []
       (some ⟨t, .temp ⟨n₂⟩⟩) n₄ := by
@@ -255,8 +255,8 @@ theorem head_condValRight {bf : Bool} {am : Bool} (hE : X.P.enums = Y.P.enums) {
 
 /-- **The truth value of the second operand of `&&` or `||`**: C's
 `Red.logR`. -/
-theorem head_logRight {bf : Bool} {am : Bool} (hE : X.P.enums = Y.P.enums) {fl : Bool} {vo : Bool} {nd ty fp kb n n₂ vb n₃ sb} (hg : GRAt L a bf (.seqd nd ty fp kb))
-    (ht : TRAt Y ⟨fl, vo, false, am⟩ (.seqd nd ty fp kb) bf)
+theorem head_logRight {bf : Bool} {am mem : Bool} (hE : X.P.enums = Y.P.enums) {fl : Bool} {vo : Bool} {nd ty fp kb n n₂ vb n₃ sb} (hg : GRAt L a bf (.seqd nd ty fp kb))
+    (ht : TRAt Y ⟨fl, vo, false, am, mem⟩ (.seqd nd ty fp kb) bf)
     (hnd : (∃ x y, nd = .logAnd x y) ∨ ∃ x y, nd = .logOr x y) (hn : n ≤ n₂)
     (hmr : MRAt X G ρ m fl kb (n₂ + 1) [] (some vb) n₃) (hsb : TruthRAt ⟨n₂⟩ fl vb sb) :
     HeadOKAt L a X G ρ m fl (.seqd nd ty fp kb) n sb [] (some ⟨.cint, .temp ⟨n₂⟩⟩) n₃ := by
@@ -485,8 +485,8 @@ condition and that its value is no indeterminate one (`hbfa`; the
 latter, ledger 236's, temporary), and a read-back still to run
 (`OwnAt.valBfRead`) is `head_valBfRead`'s; the bit-field compound
 assignments and `++`/`--` are combined redexes (`hnc`). -/
-theorem own_headOK {bf : Bool} {am : Bool} {fl : Bool} {vo : Bool} {fl₀ : Bool} (hP : StepPartsAt fl₀) {k n s rest r n'} (henv : NodeEnv X G L a k m) (hE : X.P.enums = Y.P.enums) (hg : GRAt L a bf k)
-    (ht : TRAt Y ⟨fl, vo, false, am⟩ k bf) (ho : OwnAt X G ρ m fl k n (s :: rest) r n') (hnc : ¬ CombinedHead k) (hh : s ≠ .trap)
+theorem own_headOK {bf : Bool} {am mem : Bool} {fl : Bool} {vo : Bool} {fl₀ : Bool} (hP : StepPartsAt fl₀) {k n s rest r n'} (henv : NodeEnv X G L a k m) (hE : X.P.enums = Y.P.enums) (hg : GRAt L a bf k)
+    (ht : TRAt Y ⟨fl, vo, false, am, mem⟩ k bf) (ho : OwnAt X G ρ m fl k n (s :: rest) r n') (hnc : ¬ CombinedHead k) (hh : s ≠ .trap)
     (hvl : ∀ i, s = .instr i → Cfg.isVol i = false := by intro _ h; cases h; rfl)
     (hna : ¬ AtomHead k := by simp [AtomHead])
     (hbfv : bf = true → ∀ {cf fe : Bool} {rp ty x c' i bty c₀ l₀ k₀ p bo sz w sg n₁},

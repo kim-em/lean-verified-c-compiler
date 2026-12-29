@@ -24,14 +24,16 @@ namespace VerifiedCC.Logic.VCG
 open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Sem VerifiedCC.Logic LeanCFrontend LeanCFrontend.Ast
   TrackerTheorems.Run
 
-/-- A memory with the same blocks keeps every block. -/
-theorem Kept.of_blocks {K : BlockId → Prop} {m m' : Mem} (h : m'.blocks = m.blocks) : Kept K m m' :=
+/-- A memory with the same blocks, and a next block id at least as
+large, keeps every block. -/
+theorem Kept.of_blocks {K : BlockId → Prop} {m m' : Mem} (h : m'.blocks = m.blocks) (hn : m.next ≤ m'.next) :
+    Kept K m m' :=
   ⟨fun b blk' hb => .inr ⟨blk', by rw [← h]; exact hb, rfl, fun _ => rfl⟩,
-    fun b blk hb => ⟨blk, by rw [h]; exact hb⟩⟩
+    fun b blk hb => ⟨blk, by rw [h]; exact hb⟩, hn⟩
 
 /-- An observed memory keeps every block. -/
 theorem Observed.kept {K : BlockId → Prop} {m m' : Mem} (h : Observed m m') : Kept K m m' :=
-  Kept.of_blocks h.blocks
+  Kept.of_blocks h.blocks (Nat.le_of_eq h.next.symm)
 
 section
 variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {log : List Event}
@@ -46,6 +48,7 @@ theorem reach_CE (hIK : IKeep I K) {e : Ast.Expr} {c : ExprCont} {k : Cont} {a :
   refine reach_exprInv hIK (s₀ := .expr r c k a stk m') rfl (fun r m' => Observed m m' ∧ CE ⟨L, a⟩ m' e r) Wc
     ?_ ?_ ?_ hI ?_ r m' ⟨ho, h⟩
   · rintro r m'' ⟨ho', -⟩; exact Kept.of_blocks ((Observed.blocks ho').trans (Observed.blocks ho).symm)
+      (Nat.le_of_eq ((Observed.next ho').trans (Observed.next ho).symm).symm)
   · rintro r m' ⟨-, h⟩ hd; exact step_CE_exists h hd
   · rintro r m' ⟨ho, h⟩ hd l s hs
     obtain ⟨hl, r', m'', rfl, ho', h', hw⟩ := step_CE h hd hc hs
