@@ -1,12 +1,7 @@
 # Status of lean-verified-c-compiler
 
-As of 29 Dec about 18:45 AEDT, main at `eb8cce778` (#1827, the
-previous snapshot, merged 06:08 on 28 Dec), after merge train 37. All
-times are AEDT.
-
-Work stopped from about 08:52 on 28 Dec to 18:30 on 29 Dec: the
-coordinating session crashed, and every agent was restarted. No PR
-merged in that window. Train 38 is now being built.
+As of 29 Dec about 21:45 AEDT, main at `164b64ccf` (#1809, merged
+20:26 on 29 Dec), after merge train 38. All times are AEDT.
 
 Toolchain `leanprover/lean4:v4.38.0-rc2`. Pins (`lake-manifest.json`):
 lean-c-frontend `d52be3b9` (Lake package `LeanCFrontend`),
@@ -18,22 +13,18 @@ lean-verified-asm `4bd7a3c3`, Kraken `ced3a53d`, hardwarefloat
 - **nauty** (top priority: graphs up to `nMax`, including more than 64
   vertices, multi-word). The canonical-labelling statements are on
   main (`TrackerTheorems/NautyCanonIO/Canon.lean`). The proofs live in
-  kim-em/lvcc-nauty-proofs, whose main is at `b3c3c2ffe` (08:47 on 28
-  Dec) and pins lvcc at `3b5daedcb` (train 37). The pin bump landed
-  there at 06:15 on 28 Dec with the spec batch, items (f) to (i); four
-  later Spec commits followed (nauty()'s tail in `DispatchAt`, the
-  `defltwork` block, the per-callee `ArgChoices` postcondition, and the
-  removal of the unused `ambHeap` invariant). Train 37 put on lvcc
-  main the floating compound assignments and nauty.c:693 (#1816), the
-  `Kept` frame relation (#1817), `stats->f` as a call-assignment
-  destination (#1818), the heap-pointer local rules' pure layer (#1815)
-  and the nested call over the tracked frame (#1813). What nauty still
-  needs from lvcc is the rest of the heap rules (see *Work in flight*);
-  train 38 carries the first of them.
+  kim-em/lvcc-nauty-proofs, whose main is at `d4de77070` (20:39 on 29
+  Dec) and pins lvcc at `164b64cc` (train 38). Train 38 put on lvcc
+  main the first heap rules for ambiguous heap pointers (#1833,
+  #1828), heap reads and conditions (#1811, #1830), the zero-pointer
+  tests and assignments (#1728, #1737), function-pointer assignment
+  (#1831) and `switch` (#1809). Several proofs are done in scratch and
+  wait only on the lvcc rules still on branches (see *Work in
+  flight*); those rules are in train 39.
 - **Quake** (second priority). Calls that return a structure in memory
   are in the C semantics; the `Lc` IR and the lowering have the
-  allocating call, which the pipeline still refuses. Train 37 landed
-  the chain's first, trusted step, C2-low-1b-i (#1664). Open: #1736
+  allocating call, which the pipeline still refuses. The chain's
+  first, trusted step, C2-low-1b-i (#1664), is on main. Open: #1736
   (1b-ii) → #1711 (1b-iii-A) → #1745 (1b-iii-B-1) → #1802 (1b-iii-B-2),
   and C2-low-2a (#1826). F2 (#1631) is held for an owner decision.
 - **Optimisation (M8).** Slot promotion (M3) is proved and enabled as
@@ -71,20 +62,21 @@ lean-verified-asm `4bd7a3c3`, Kraken `ced3a53d`, hardwarefloat
 
 Milestone numbers are PLAN.md's (*Milestones*). Every date is an
 estimate. It assumes one merge train every two to seven hours (train
-36 at 01:54 to 02:13 on 28 Dec, train 37 at 05:55 to 06:02 on 28 Dec)
-and rests on the work in flight below. The dates are carried forward
-from the previous snapshot and do not count the stop from 08:52 on 28
-Dec to 18:30 on 29 Dec, so each may slip by up to about a day and a
+37 at 05:55 to 06:02 on 28 Dec, train 38 at 20:16 to 20:26 on 29 Dec)
+and rests on the work in flight below. Train 39 is being assembled now
+and is expected within about 12 hours. The dates are carried forward
+from the previous snapshot; they do not count the stop from 08:52 on
+28 Dec to 18:30 on 29 Dec, so each may slip by up to about a day and a
 half.
 
 | Milestone | State | Estimated completion (AEDT) |
 |---|---|---|
-| M14 specifications and Lean interop: the nauty theorem | statements on main; the proofs' main (`b3c3c2ffe`) pins lvcc at train 37, with the spec batch (f) to (i); the first heap rules in train 38, the rest still on branches; #243 and #245 open | the proof's work packages below, counted from when the lvcc gates clear |
+| M14 specifications and Lean interop: the nauty theorem | statements on main; the proofs' main (`d4de77070`) pins lvcc at train 38; the remaining heap, function-pointer and zero-pointer rules open or in progress, for train 39; #243 and #245 open | the proof's work packages below, counted from when the lvcc gates clear |
 | M4 language slices, the `quake` row compiling | Q5 C2-low-1b-i on main; #1736, #1711, #1745, #1802 and #1826 open; C, the widenings and C2-slice remain | struct-return calls accepted about 10 to 14 Jan, low confidence |
 | M1 skeleton, M2 memory bridge, M3 first slice | done | done |
 | M4 volatile | c-2a-iii-3-b-1 on main; iii-3-b-2 and the flip c remain | read-modify-writes about 31 Dec, low confidence |
 | M4 enums, E5 | E5a and E5b on main | done |
-| M4 bit-fields | to BF-4b-iii-c-2 on main; iii-d (#1810) and iv-a (#1824) open; iv-b follows; the indeterminate store ruled (ledger 236), its change to follow | admission about 4 Jan, low confidence |
+| M4 bit-fields | to BF-4b-iii-c-2 on main; iii-d (#1810), iv-a (#1824), iv-b (#1842, trusted) and the indeterminate store (#1843, trusted, ledger 236) open | admission about 4 Jan, low confidence |
 | M5 driver for real builds | trails M4 | a few days after M4 |
 | M6 PIC, the exit record | GOT slice: G2a on main; the exit scope waits on an owner decision | about 2 Jan if M6 stays open for #859, low confidence |
 | M7 SSA and the proved allocator | done | done |
@@ -101,86 +93,108 @@ it needs clear:
 
 | Work package | Estimate |
 |---|---|
-| WP4c (the long pole) | about 5 weeks (4.5 to 6) |
+| WP4c (the long pole) | about 5 weeks (4.5 to 6); `firstterminal` alone about 1 to 1.5 weeks |
 | WP1+3 | 3.5 to 4.5 weeks |
 | WP5 | 3 to 4 weeks |
-| Leaves | 10 to 16 days |
-| testcanlab/updatecan | about 2 weeks |
+| Leaves | 7 to 12 days |
+| testcanlab/updatecan | days after train 39 |
 
 Notes on the estimates:
 
-- **nauty.** The proofs' main now pins train 37 and carries the spec
-  batch, items (f) to (i). (The previous snapshot called this batch
-  "(a) to (i)"; it is (f) to (i).) The proof is dated by the work
-  packages above, which are unchanged. The main risk is the agreement
-  between the nauty model and HexGraphIso's canonical form.
-- **Quake.** Unchanged: nothing in the chain has merged since #1664. The
-  tracker shows only each program's first refusing stage, so lifting
-  one kind can expose others; hence the range and the low confidence.
-- **Bit-fields.** Unchanged in date: nothing has merged since the last
-  snapshot; the indeterminate store's ruling removes an owner wait.
-- No PR has merged in any other area since train 36; their estimates
-  are unchanged.
+- **nauty.** WP4c, WP1+3 and WP5 are unchanged. The leaves come down
+  from 10 to 16 days to 7 to 12: `orbjoin` and `cheapautom` are proved
+  in scratch, and `longprune` and `fmptn` remain. `testcanlab` and
+  `updatecan` are proved in scratch and wait only on lvcc rules, so
+  they follow train 39 by days rather than about two weeks. The main
+  risk is still the agreement between the nauty model and
+  HexGraphIso's canonical form.
+- **Quake.** Unchanged: nothing in the chain has merged since #1664;
+  the open PRs are re-gating over train 38. The tracker shows only each
+  program's first refusing stage, so lifting one kind can expose
+  others; hence the range and the low confidence.
+- **Bit-fields.** Unchanged, about 4 Jan: nothing has merged since the
+  last snapshot.
+- Train 38 was all nauty work. No PR has merged in any other area
+  since train 37; their estimates are unchanged.
 
 ## Tracker
 
 The live page (https://kim-em.github.io/lean-verified-c-compiler/) is
 stamped "Generated from results of 2026-12-27T21:28:31Z · revision
-eb8cce778", that is 08:28 on 28 Dec, at main's head, so it reflects
+eb8cce778", that is 08:28 on 28 Dec. It predates train 38 and reflects
 train 37. The page shows 137 programs: 82 compile, 54 refused, 1
-other, the same counts as before train 37. It lists 34 unblockers,
-each with at least one only-blocker program (40 in all; atomics has 4,
-VLA 3, `fn-ptr` 2).
+other, with 34 unblockers, each with at least one only-blocker program
+(40 in all; atomics has 4, VLA 3, `fn-ptr` 2). The tracker workflow's
+run for main's head `164b64ccf` started at 21:10 and has not finished;
+an earlier run for the same head was cancelled.
 
 ## Work in flight
 
-At about 18:45 on 29 Dec, after the restart. Priorities, in order:
-nauty (graphs up to `nMax`, including more than 64 vertices,
-multi-word), Quake, then the rest.
+At about 21:45 on 29 Dec. Priorities, in order: nauty (graphs up to
+`nMax`, including more than 64 vertices, multi-word), Quake, then the
+rest.
 
-- **Landed since the last snapshot:** nothing but the snapshot itself
-  (#1827, 06:08 on 28 Dec). Work stopped from about 08:52 on 28 Dec to
-  18:30 on 29 Dec, when the coordinating session crashed and every
-  agent was restarted; no PR merged in that window.
-- **Train 38, being built:** #1833 (the base for ambiguous heap
-  pointers, PR A), #1728 and #1737 (the zero-pointer chain), #1811
-  (`&&`/`||` operands reading through a heap pointer), #1828
-  (increments through a malloc result's ambiguity, PR B), #1830 (`&&`,
-  `||`, `!` and `do`-`while` in heap conditions), #1831
-  (function-pointer assignment, nauty.c:277) and #1809 (`switch`). All
-  eight are nauty's.
-- **nauty, the lvcc heap rules still to come** (in progress, not yet
-  PRs): choice monotonicity; the pointer stores at nauty.c:580-581;
-  call arguments through the heap; stores and comparisons through the
-  heap (C1 to C4) and the `q == NULL` test; relational comparisons of
-  heap pointers in conditions; and the rest of the function-pointer
-  rules (member stores and the bare null test).
-- **Other open VCG PRs for nauty:** #1820 (keeping the store locations
-  over ambiguous arguments), #1812 (chained mixed
-  assignments), #1782 (the rest of the zero-pointer chain), the
-  dynamic-allocation chain (#1794, then #1793), #1792 (#1765's
+- **Landed since the last snapshot (#1835, 18:41 on 29 Dec):** train
+  38, 20:16 to 20:26 on 29 Dec, all for nauty:
+  - #1833 (`0f9872af`), HEAP-AMB PR A: the core of an assignment whose
+    left-hand side goes through an ambiguous heap pointer.
+  - #1828 (`a7a37e57`), HEAP-AMB PR B: `++p[i]` and `p += n` through a
+    malloc result's ambiguity.
+  - #1811 (`8ef75719`): `&&` and `||` operands that read through a heap
+    pointer (nauty.c:771, :975; naugraph.c:239, :396).
+  - #1830 (`e29e7743`): `&&`, `||` and `!` in heap conditions of `if`,
+    `while`, `for` and `do`, and the `do` test.
+  - #1728 (`f55c6ccf`): tests of a null function pointer held as zero
+    bytes.
+  - #1737 (`1d4af339`): an object pointer read from zero bytes and
+    assigned (nauty.c:366, :393).
+  - #1831 (`13953bc8`): function-pointer assignment (nauty.c:277), with
+    nauty.c:352's call.
+  - #1809 (`164b64cc`): `switch` (nauty.c:977).
+- **Train 39, being assembled,** expected within about 12 hours.
+- **nauty proofs:** the proofs' main (`d4de77070`) pins train 38.
+  Proved in scratch since the last snapshot, and waiting only on lvcc
+  rules still on branches: `shortprune`, `testcanlab`, `updatecan`,
+  `recover`, `cheapautom` and `orbjoin`; WP5's segments 277 (now
+  proved against the pin), 468 and 423h; WP4c's rows 580 and 740, and
+  `firstterminal`'s rows 871, 873, 874 and 886.
+- **nauty, the lvcc rules these wait on,** all for train 39: pointer
+  stores through the heap (#1837, nauty.c:580-581, still based on PR
+  A's branch) and choice monotonicity (#1841), both open; and, in
+  progress, the remaining monotonicity rules, relational comparisons
+  of heap pointers and their follow-up on raw choices, casts in call
+  arguments through the heap, the zero-pointer conditions, index
+  increments through the heap, and heap destinations with ambiguous
+  zero stores.
+- **HEAP-AMB:** C1, integer stores into a heap destination (#1834), is
+  open, with C2 to C5 to follow; #1836 (the kept-memory follow-up) is
+  open on main; heap destinations and ambiguous zero stores follow.
+- **Function pointers:** #1838 (the truth of a null function-pointer
+  member, nauty.c:274), #1839 (nauty.c:530's `!= NULL`, on #1838) and
+  #1840 (nauty.c:277's static dispatch), open.
+- **Zero pointers:** #1782 (a null function pointer held as zero
+  bytes, assigned), open; two more PRs to follow.
+- **Other open VCG PRs for nauty:** the dynamic-allocation chain
+  (#1793, #1794) and chained mixed assignments (#1812); also #1820
+  (store locations over ambiguous arguments), #1792 (#1765's
   condition follow-ups) and #1738 (the VC generator for call-free
   functions).
-- **nauty proofs:** WP1+3, WP4c, WP5 and the leaf proofs continue in
-  scratch against named seams, replaced at each pin bump. The proofs'
-  main is at `b3c3c2ffe`, pinning lvcc train 37.
 - **Quake:** the Q5 C2-low chain #1736 → #1711 → #1745 → #1802, and
-  C2-low-2a (#1826) and its successors.
-- **Bit-fields:** #1810 (BF-4b-iii-d) and #1824 (BF-4b-iv-a) are open;
-  iv-b and the indeterminate store's change (ledger 236) follow.
-- **Held:** #1631 (trusted), for an owner decision.
+  C2-low-2a (#1826), all re-gating with train 38 merged.
+- **Bit-fields:** #1810 (BF-4b-iii-d) and #1824 (BF-4b-iv-a) are open.
+  #1842 (iv-b, TRUSTED) and #1843 (the ledger 236 indeterminate store,
+  TRUSTED) opened at 21:43 and 21:46.
+- **Held:** #1631 (trusted), waiting on ledger 224 C.
 - **Atomics:** #1727 and #1725, open.
 - **Older open PRs:** #1238 and #1315, #1207's `extern T a[]` across
   units; #1142 (DOC); drafts #1196, #1316, #1325 and #1055; plan
   drafts #709 and #712.
 
 **Hosted CI.** Main runs only the essentials (#1265). CI passed on
-main's head `eb8cce778` (#1827, finished 07:28 on 28 Dec). The nightly
-run of 28 Dec, the first with the `long` job's fix (#1800), passed
-`long`, but `difftest` failed in its `lake build` step and `kernel` was
-cancelled. The run of 29 Dec, started 14:32, has passed `kernel`,
-`cerberus`, `pinned` and `long`; `difftest` is still running. The
-full suite runs in the local gate before each merge.
+main's head `164b64ccf` (#1809, finished 21:10 on 29 Dec). The nightly
+run of 29 Dec passed `kernel`, `cerberus`, `pinned` and `long`;
+`difftest` was cancelled at 19:32, after five hours. The full suite
+runs in the local gate before each merge.
 
 ## Issues of interest
 
@@ -212,8 +226,8 @@ full suite runs in the local gate before each merge.
 - **#1673** (probe memo follow-ups) and **#1747** (#1746's own): open.
 - **#1679** (K&R volatile parameters): open.
 - **#999** (DOC findings): open.
-- **Filed since the last snapshot,** open, review follow-ups: #1829
-  (#1828) and #1832 (#1831).
+- **Review follow-ups,** open: #1829 (#1828) and #1832 (#1831). No
+  issue has been filed since the last snapshot.
 - **Still open from earlier snapshots:** #1819, #1821, #1822, #1823,
   #1825, #1795, #1797, #1801, #1803, #1805, #1777, #1778, #1781, #1783,
   #1787, #1789, #1765, #1770, #1771, #1543, #1547, #1551, #1552, #1558,
