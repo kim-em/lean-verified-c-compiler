@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import TrackerTheorems.VCG.ZeroPtrAsg
 import TrackerTheorems.VCG.Examples.ZeroPtr
+import TrackerTheorems.NautyCanonIO.Program
 
 /-!
 # A null object pointer held as zero bytes, assigned
@@ -12,7 +13,9 @@ Regressions for `VCG/ZeroPtrAsg.lean`, on hand-built versions of the
 nauty.c expressions of the frozen AST (`NautyCanon/Program.lean`): their
 types are simplified (one pointer type for both sides of nauty.c:366, no
 `FILE` spelling at nauty.c:393) and their source positions are default;
-their correspondence to the frozen record is not checked.
+their correspondence to the frozen record is not checked, except for the
+stored-`.addr 0` example of nauty.c:393 below, which is stated on the
+frontend's tree.
 
 * nauty.c:366, `tcp = tcnode0.next;`: `tcp` a local pointer slot,
   `tcnode0.next` member 0 of a static struct, its bytes integer zero
@@ -36,6 +39,12 @@ their correspondence to the frozen record is not checked.
   runs, for each conversion of their value, at the memory with the arm's
   bump kept. `PtrArm.ofVar` is also shown for a null and an ambiguous
   cell.
+* nauty.c:393 in the frontend's tree (`stmt393_eq`: `nauty`'s statement
+  46 is `asg393N ..`, by `rfl`, only the source positions free), with
+  `options->outfile` holding the whole fragments of `.addr 0`
+  (`outOptBlk`, `outOpt_cell`, the rule's `NullCell.addr`): the test's
+  read is pure, so the continuation runs at exactly
+  `setMem (M.observe …) ob 0 …`, with no bump from the test.
 * at startup (`InitMem`), the block a whole-pointer `stdout` points to is
   shared with an address (`initMem_stdoutTarget`), and that fixed block's
   address is kept in every later state that carries a memory, across
@@ -216,7 +225,7 @@ example (hT : L.target = .x86_64_linux) (hIK : IKeep I K) (hF : FrB true L m₀ 
       Reach (openLTS L E) I W Q (.stmt .null k A stk (setMem mf ob 0 (ptrFrags v)), log)) :
     Reach (openLTS L E) I W Q (.stmt (.expr (asg393 oT oc f)) k A stk M, log) :=
   reach_vcg_asgCondZeroPtr hIK hF hgr rfl hgvf (access_op hT _ f) hsl hobj hKob rfl (access_op hT _ f) hvf
-    (good_out hloc) hloc (defaultOpt_zeroCell hbo) (null_op f) rfl hArm hI h
+    (good_out hloc) hloc (.zero (defaultOpt_zeroCell hbo)) (null_op f) rfl hArm hI h
 
 /-- **The same statement with the `stdout` arm discharged**
 (`PtrArm.ofVar`): `stdout`'s block `so` holds a pointer cell of value
@@ -244,7 +253,7 @@ example (hT : L.target = .x86_64_linux) (hIK : IKeep I K) (hF : FrB true L m₀ 
         (ptrFrags (.blk bf 0 .whole))), log)) :
     Reach (openLTS L E) I W Q (.stmt (.expr (asg393 oT oc f)) k A stk M, log) :=
   reach_vcg_asgCondZeroPtr hIK hF hgr rfl hgvf (access_op hT _ f) hsl hobj hKob rfl (access_op hT _ f) hvf
-    (good_out hloc) hloc (defaultOpt_zeroCell hbo) (null_op f) rfl
+    (good_out hloc) hloc (.zero (defaultOpt_zeroCell hbo)) (null_op f) rfl
     (PtrArm.ofVar hso rfl hsv (access_op hT _ f) hc fun b₀ hb => by
       rcases hb with ⟨o, s, he⟩ | ⟨_, _, _, _, he, -⟩ <;> cases he
       exact ⟨blkf, (hF.base.chain.blocks_lt hlt).trans hbf, hsh, hadr⟩) hI
@@ -282,7 +291,7 @@ example (hT : L.target = .x86_64_linux) (hIK : IKeep I K) (hF : FrB true L m₀ 
     ⟨rfl, access_op hT _ f, hsvf, .inr (.inl ⟨_, _, _, rfl, by simp [hso]⟩), ⟨.whole, by simp [locVal, hso]⟩,
       hcs, hF₁.base.ok⟩
   exact reach_vcg_asgCondZeroPtr hIK hF hgr rfl hgvf (access_op hT _ f) hsl hobj hKob rfl (access_op hT _ f) hvf
-    (good_out hloc) hloc (defaultOpt_zeroCell hbo) (null_op f) rfl (PtrArm.ofInts hz) hI
+    (good_out hloc) hloc (.zero (defaultOpt_zeroCell hbo)) (null_op f) rfl (PtrArm.ofInts hz) hI
     (by rintro v _ ⟨hv, rfl⟩; exact h v hv)
 
 /-- `PtrArm.ofVar` for a cell holding the null pointer: it names no block,
@@ -368,6 +377,130 @@ example {L : Linked} {ms : Mem} (hI : InitMem L ms) {so bf : BlockId} {blk : Blo
   intro m hm
   cases hm
   exact ⟨blk₀, hb₀, ha'⟩
+
+/-! ### nauty.c:393 in the frontend's tree, `options->outfile` holding a stored `.addr 0` -/
+
+/-- `FILE`, as the frontend spells it (composite 6). -/
+abbrev fileQ : QualType := .mk (.composite 6) {} (some "FILE")
+
+/-- `optionblk`, as the frontend spells it (composite 40). -/
+abbrev optQ : QualType := .mk (.composite 40) {} (some "optionblk")
+
+/-- A pointer to `q`. -/
+abbrev pT (q : QualType) : QualType := .mk (.pointer q) {} none
+
+/-- `options->outfile`, in the frontend's form: member 7 of `*options`. -/
+abbrev outLvN (l₁ l₂ : SrcPos) : Ast.Expr :=
+  .mk (.member (.mk (.deref (.mk (.conv .lvalue (.mk (.var (.local "options")) (pT optQ) .lvalue l₁) false false [])
+    (pT optQ) .rvalue l₁) false) optQ .lvalue l₂) 40 7) (pT fileQ) .lvalue l₂
+
+/-- `NULL` converted to `FILE *`, in the frontend's form. -/
+abbrev nullN (l : SrcPos) : Ast.Expr :=
+  .mk (.conv .nullToPointer (.mk (.conv .nullToPointer (.mk (.intConst 0) intT .rvalue l) true false [])
+    vpT .rvalue l) false false []) (pT fileQ) .rvalue l
+
+/-- `stdout`'s value, in the frontend's form. -/
+abbrev stdoutN (l : SrcPos) : Ast.Expr :=
+  .mk (.conv .lvalue (.mk (.var (.global "stdout" none)) (pT fileQ) .lvalue l) false false []) (pT fileQ) .rvalue l
+
+/-- `outfile = (options->outfile == NULL ? stdout : options->outfile)`, in
+the frontend's form, its source positions free. -/
+abbrev asg393N (l₀ l₁ l₂ l₃ l₄ l₅ l₆ l₇ l₈ l₉ : SrcPos) : Ast.Expr :=
+  .mk (.assign (.mk (.var (.global "outfile" none)) (pT fileQ) .lvalue l₀)
+    (.mk (.cond (zcE (outLvN l₁ l₂) false false [] (pT fileQ) .rvalue l₂ (nullN l₃) false intT .rvalue l₄)
+      (stdoutN l₅) (.mk (.conv .lvalue (outLvN l₆ l₇) false false []) (pT fileQ) .rvalue l₇)) (pT fileQ) .rvalue l₈))
+    (pT fileQ) .rvalue l₉
+
+/-- `nauty`'s statement 46 in the frontend's tree of nauty.c
+(`TrackerTheorems.NautyCanonIO.nauty`, function 355). -/
+def stmt393 : Option Stmt :=
+  match TrackerTheorems.NautyCanonIO.nauty.functions[355]? with
+  | some d => if d.symbol = "nauty" then
+      match d.body with
+      | some b => match b.body with
+        | .block _ ss => ss[46]?
+        | _ => none
+      | none => none
+    else none
+  | none => none
+
+set_option maxRecDepth 200000 in
+/-- **The frontend's nauty.c:393 is `asg393N ..`**: the tree compared in
+full, the types and composites included; only the source positions are
+left free. -/
+theorem stmt393_eq : ∃ l₀ l₁ l₂ l₃ l₄ l₅ l₆ l₇ l₈ l₉ : SrcPos,
+    stmt393 = some (.expr (asg393N l₀ l₁ l₂ l₃ l₄ l₅ l₆ l₇ l₈ l₉)) :=
+  ⟨_, _, _, _, _, _, _, _, _, _, rfl⟩
+
+/-- `DEFAULTOPTIONS_GRAPH`'s bytes (`defaultOptBytes`) with `outfile`'s
+eight (offset 32) the whole fragments of `.addr 0`, as a store of `NULL`
+into `options->outfile` leaves them. -/
+def outOptBytes (bdg : BlockId) (i : Nat) : AByte :=
+  if 32 ≤ i ∧ i < 40 then .frag (.addr 0) (i - 32) else defaultOptBytes bdg i
+
+/-- `defaultOptBlk` holding those bytes. -/
+def outOptBlk (bdg : BlockId) : Block := { defaultOptBlk bdg with contents := outOptBytes bdg }
+
+theorem getBytes_outOpt (bdg : BlockId) : Mem.getBytes (outOptBlk bdg) 32 8 = ptrFrags (.addr 0) := by
+  simp [Mem.getBytes, outOptBlk, outOptBytes, ptrFrags, List.range_succ]
+
+/-- **The condition's premise, discharged, for the stored form**: in a
+memory holding `outOptBlk` in block `bo`, `options->outfile`'s cell
+(offset 32, alignment 8) is the whole null pointer. -/
+theorem outOpt_cell {M : Mem} {bo bdg : BlockId} (hb : M.blocks bo = some (outOptBlk bdg)) :
+    ptrCellAt M bo 32 8 = some (.addr 0) := by
+  have hok : ReadOK (outOptBlk bdg) 32 8 8 := by
+    simp [ReadOK, outOptBlk, defaultOptBlk, Block.isObject, BlkAligned, blockVolFree, tyVolFree]
+  simp only [ptrCellAt, hb, hok, ite_true, getBytes_outOpt]
+  exact wholePtr_ptrFrags _
+
+theorem access_pF {L : Linked} (hT : L.target = .x86_64_linux) (es : Array EnumInfo) :
+    accessOf L.target es (pT fileQ) = some (.ptr, 8) := by rw [hT]; rfl
+
+theorem good_outN {X : Ctx} {m : Mem} {l₁ l₂ : SrcPos} {p : Ptr} (h : locVal X m (outLvN l₁ l₂) = some p) :
+    Good X m (outLvN l₁ l₂) :=
+  .inr (.inr (.inr (.inr (.inl ⟨_, _, _, _, _, rfl, by simp [h]⟩))))
+
+/-- The stored form's read is pure: the memory after it is `M` itself. -/
+example {M : Mem} {bo bdg : BlockId} (hb : M.blocks bo = some (outOptBlk bdg)) : NullCell M bo 32 8 M :=
+  .addr (outOpt_cell hb)
+
+section
+variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {log : List Event}
+  {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem} {k : Cont} {stk : List Frame}
+  {ob bo bdg : BlockId} {ps : PtrSub} {bf : BlockId} {blkf : Block} {l₀ l₁ l₂ l₃ l₄ l₅ l₆ l₇ l₈ l₉ : SrcPos}
+
+/-- **The frontend's nauty.c:393 with `options->outfile` holding the
+whole fragments of `.addr 0`** (`outOptBlk`) and the `stdout` arm
+discharged by `PtrArm.ofVar` (as above): the test's read is pure, so the
+arm starts from `M.observe …` and the continuation runs at exactly
+`setMem (M.observe (.addr 0) (.addr 0) true) ob 0 …`, with no bump. -/
+example (hT : L.target = .x86_64_linux) (hIK : IKeep I K) (hF : FrB true L m₀ A S M)
+    (hgr : refBlock ⟨L, A⟩ (.global "outfile" none) = some ob)
+    (hgvf : volFree ⟨L, A⟩ (.mk (.var (.global "outfile" none)) (pT fileQ) .lvalue l₀) = true)
+    (hsl : SlotAt M ob 0 8 8) (hobj : ∀ s ∈ flat S, s.b = ob → ∃ n al, s.lay = .obj n al) (hKob : ¬ K ob)
+    (hvf : volFree ⟨L, A⟩ (outLvN l₁ l₂) = true)
+    (hloc : locVal ⟨L, A⟩ M (outLvN l₁ l₂) = some (.blk bo 32 ps))
+    (hbo : M.blocks bo = some (outOptBlk bdg)) {so : BlockId}
+    (hso : refBlock ⟨L, A⟩ (.global "stdout" none) = some so) (hsv : declVol ⟨L, A⟩ (.global "stdout" none) = false)
+    (hc : ptrCellAt M so 0 8 = some (.blk bf 0 .whole)) (hlt : bf < m₀.next) (hbf : m₀.blocks bf = some blkf)
+    (hsh : blkf.shared = true) (hadr : blkf.addr.isSome = true)
+    (hI : I (.stmt (.expr (asg393N l₀ l₁ l₂ l₃ l₄ l₅ l₆ l₇ l₈ l₉)) k A stk M, log))
+    (h : ∀ cs, FrB true L (setMem (addCons m₀ cs) ob 0 (ptrFrags (.blk bf 0 .whole))) A S
+        (setMem (M.observe (.addr 0) (.addr 0) true) ob 0 (ptrFrags (.blk bf 0 .whole))) →
+      HeapFrame M (setMem (M.observe (.addr 0) (.addr 0) true) ob 0 (ptrFrags (.blk bf 0 .whole))) [ob] →
+      I (.stmt .null k A stk (setMem (M.observe (.addr 0) (.addr 0) true) ob 0 (ptrFrags (.blk bf 0 .whole))), log) →
+      Reach (openLTS L E) I W Q
+        (.stmt .null k A stk (setMem (M.observe (.addr 0) (.addr 0) true) ob 0 (ptrFrags (.blk bf 0 .whole))), log)) :
+    Reach (openLTS L E) I W Q (.stmt (.expr (asg393N l₀ l₁ l₂ l₃ l₄ l₅ l₆ l₇ l₈ l₉)) k A stk M, log) :=
+  reach_vcg_asgCondZeroPtr hIK hF hgr rfl hgvf (access_pF hT _) hsl hobj hKob rfl (access_pF hT _) hvf
+    (good_outN hloc) hloc (.addr (outOpt_cell hbo)) (pv_nullPtr rfl (pv_null rfl rfl)) rfl
+    (PtrArm.ofVar hso rfl hsv (access_pF hT _) hc fun b₀ hb => by
+      rcases hb with ⟨o, s, he⟩ | ⟨_, _, _, _, he, -⟩ <;> cases he
+      exact ⟨blkf, (hF.base.chain.blocks_lt hlt).trans hbf, hsh, hadr⟩) hI
+    (by rintro _ _ ⟨rfl, rfl⟩; exact h)
+
+end
 
 /-! ### `PtrArm` is satisfiable: a concrete witness -/
 

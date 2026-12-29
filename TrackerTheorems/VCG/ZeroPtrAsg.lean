@@ -19,9 +19,11 @@ into it (then the bytes are a pointer's fragments, which `ptrVal` reads; a
 later execution of nauty.c:366 reads those, not integer bytes, and the
 rule here covers only the initialiser's representation). nauty.c:393 is `outfile = (options->outfile == NULL ? stdout
 : options->outfile);`, where `options->outfile` is `NULL` under nauty's
-`DEFAULTOPTIONS_GRAPH`, laid down as integer zero bytes. The rules cover
-both reads where the bytes are 8 integer zero bytes, read as an object
-pointer; the arm `stdout` at nauty.c:393
+`DEFAULTOPTIONS_GRAPH`, laid down as integer zero bytes, or the whole
+fragments of `.addr 0` once a store of `NULL` has replaced them. The rule
+for nauty.c:366 covers 8 integer zero bytes, read as an object pointer;
+the rule for nauty.c:393 covers either form of its test operand
+(`NullCell`); the arm `stdout` at nauty.c:393
 may hold any 8 integer bytes (the environment may start it so,
 `C.EnvBytes`). An object pointer read of integer bytes `ns`
 (`Decode.ptrInts`) gives each pointer the integer-to-pointer conversion of
@@ -41,11 +43,13 @@ is `.addr 0` (`intToPtr_zeroBytes`: no block at address 0).
 * `RV`: the evaluation of an expression from a memory to a pointer, its
   outcomes a relation `Out` between the pointer and the final memory, as
   forms with their memories (inert, closed under steps, progressing,
-  kept). `ZPtr.rv` is the read; `ZPtr.rvCond` is
+  kept). `ZPtr.rv` is the read; `NullRd.rvCond` is
   `lv == q ? t : e` (`ZCP`, `CR`) for `q` a pure null pointer (its value
-  `.addr 0` in every memory): under its premises, `lv`'s zero bytes and
-  the null `q`, the condition is 1, so only `t` is evaluated (C17
-  6.5.15p4), `t`'s evaluation itself an `RV`.
+  `.addr 0` in every memory): under its premises, `lv`'s read giving
+  `.addr 0` (`NullRd`: zero bytes, `ZPtr`, the read bumping the ambiguity
+  counter; or the whole fragments of `.addr 0`, `ZAddr`, the read leaving
+  the memory as it is) and the null `q`, the condition is 1, so only `t`
+  is evaluated (C17 6.5.15p4), `t`'s evaluation itself an `RV`.
 * `ZAR`, `reach_assignR`, `reach_assignRStmt`: `x = rhs` for a non-volatile
   pointer variable `x` (`AsgVar`, an object or a function pointer) and
   `rhs` evaluated by an `RV`: C17 sequences the store after the value
@@ -57,7 +61,9 @@ is `.addr 0` (`intToPtr_zeroBytes`: no block at address 0).
   `.addr 0`.
 * `reach_vcg_asgCondZeroPtr` (nauty.c:393): `x = (lv == q ? t : e);` for a
   pointer variable `x` of a block the frame tracks only as an object (a
-  static), over the heap-mode frame. The evaluation of the arm `t` is the
+  static), over the heap-mode frame, the test operand `lv` zero bytes or
+  the whole fragments of `.addr 0` (`NullCell`; the arm then starts from
+  `M.bumpAmb.observe …` or `M.observe …`). The evaluation of the arm `t` is the
   named premise `PtrArm`, a relation over the arm's outcomes: for
   nauty.c:393 it is the read of glibc's `stdout`, which `PtrArm.ofVar`
   discharges where `stdout` holds the fragments of a pointer to blocks
@@ -75,7 +81,7 @@ where `lv`'s bytes are not zero (a non-null `options->outfile`, arm `e`)
 is not covered: under nauty's `DEFAULTOPTIONS_GRAPH` `outfile` is `NULL`,
 so that arm is not reached there. Only the heap-mode frame is covered (no
 `FrB.bumpAmb` for the plain mode). The left operand is a variable. The
-rules are not tagged `c_stmt`: `ZeroCell`, the lvalue's location and, at
+rules are not tagged `c_stmt`: `ZeroCell` or `NullCell`, the lvalue's location and, at
 nauty.c:393, `PtrArm` are the caller's premises. A `stdout` cell mixing
 integer bytes and pointer fragments is not covered (its read reveals
 blocks, `RevealFrags`); the caller establishes the cell's representation
@@ -1061,109 +1067,349 @@ theorem ZLP.next {r : RExpr} {m₁ : Mem} (h : ZLP X m lv cst fe rp zty zcat zlo
   cases h <;> rfl
 end
 
-/-- **The forms of the evaluation of `lv == nb` or `lv != nb`** (`o`),
-`lv`'s read an object pointer read of zero bytes, with their memories:
-the source in `m`; the node with the operands partly evaluated, `nb`'s in
-the memory of `lv`'s form; and the value, in `m.bumpAmb` with the
-comparison observed. -/
-inductive ZCP (X : Ctx) (m : Mem) (lv : Ast.Expr) (cst fe : Bool) (rp : List ConvKind) (zty : QualType)
-    (zcat : ValueCat) (zloc : SrcPos) (o : CmpOp) (nb : Ast.Expr) (fe₂ : Bool) (ty : QualType) (cat : ValueCat)
-    (loc : SrcPos) : RExpr → Mem → Prop
-  | src : ZCP X m lv cst fe rp zty zcat zloc o nb fe₂ ty cat loc
-      (.src (.mk (.cmp o .pointer (.mk (.conv .lvalue lv cst fe rp) zty zcat zloc) nb fe₂) ty cat loc)) m
-  | node {ka kb m₁} : ZLP X m lv cst fe rp zty zcat zloc (List.replicate 8 0) ka m₁ → PE X m₁ nb kb →
-      ZCP X m lv cst fe rp zty zcat zloc o nb fe₂ ty cat loc
-        (.op (.cmp o .pointer (.mk (.conv .lvalue lv cst fe rp) zty zcat zloc) nb fe₂) ty [ka, kb]) m₁
-  | val {fp} : Reads fp → ZCP X m lv cst fe rp zty zcat zloc o nb fe₂ ty cat loc (.val (.int (zcmp o)) fp)
-      (m.bumpAmb.observe (.addr 0) (.addr 0) true)
+/-! ### The test operand holding the whole fragments of `.addr 0` -/
+
+/-- **`lv` is a non-volatile lvalue of object pointer type designating
+the whole fragments of the null pointer** at offset `off` of block `b`
+(`ptrCellAt`, whose `ReadOK` asks the whole block to have no volatile
+bit): its read (`Decode.ptrWhole`) gives `.addr 0`, the memory unchanged.
+`ZPtr` with zero bytes is the other representation of a null test
+operand (`NullRd`). -/
+structure ZAddr (X : Ctx) (m : Mem) (lv : Ast.Expr) (b off al : Nat) : Prop where
+  ty : ptrTy lv.ty = true
+  acc : accessOf X.L.target (X.L.enums X.act.unit) lv.ty = some (.ptr, al)
+  vf : volFree X lv = true
+  good : Good X m lv
+  loc : ∃ ps, locVal X m lv = some (.blk b off ps)
+  cell : ptrCellAt m b off al = some (.addr 0)
 
 section
-variable {L : Linked} {a : Act} {m : Mem} {lv : Ast.Expr} {b off al : Nat} {cst fe : Bool} {rp : List ConvKind}
-  {zty : QualType} {zcat : ValueCat} {zloc : SrcPos} {o : CmpOp} {nb : Ast.Expr} {fe₂ : Bool} {ty : QualType}
-  {cat : ValueCat} {loc : SrcPos}
+variable {X : Ctx} {m : Mem} {lv : Ast.Expr} {b off al : Nat} {cst fe : Bool} {rp : List ConvKind} {zty : QualType}
+  {zcat : ValueCat} {zloc : SrcPos}
 
-theorem ZCP.blocks {r : RExpr} {m₁ : Mem} (h : ZCP ⟨L, a⟩ m lv cst fe rp zty zcat zloc o nb fe₂ ty cat loc r m₁) :
-    m₁.blocks = m.blocks := by
-  cases h with
-  | node ha _ => exact ha.blocks
-  | _ => rfl
+theorem ZAddr.done_loc (hz : ZAddr X m lv b off al) {k : RExpr} (hk : PE X m lv k) (hd : k.done.isSome) :
+    ∃ ps fp, k = .loc (.blk b off ps) fp ∧ Reads fp := by
+  obtain ⟨ps, hloc⟩ := hz.loc
+  obtain ⟨q, fp, hq, hf, rfl⟩ := hk.done_loc hd (by simp [hloc])
+  rw [hloc] at hq; cases hq
+  exact ⟨ps, fp, rfl, hf⟩
 
-theorem ZCP.next {r : RExpr} {m₁ : Mem} (h : ZCP ⟨L, a⟩ m lv cst fe rp zty zcat zloc o nb fe₂ ty cat loc r m₁) :
-    m₁.next = m.next := by
-  cases h with
-  | node ha _ => exact ha.next
-  | _ => rfl
+theorem ZAddr.red_exists (hz : ZAddr X m lv b off al) {ps : PtrSub} {fp : Footprint} (hf : Reads fp) {m₁ : Mem}
+    (hc : ptrCellAt m₁ b off al = some (.addr 0)) :
+    ∃ r' m', Red X (.op (.conv .lvalue lv cst fe rp) zty [.loc (.blk b off ps) fp]) m₁ r' m' := by
+  obtain ⟨q', -, htv⟩ := ptrTy_ty hz.ty
+  exact ⟨_, _, .load htv hz.acc (loadV_ptrCellAt (.inl rfl) hc) (not_writeClash_reads hf _)⟩
 
-theorem ZCP.reads {r : RExpr} {m₁ : Mem} (h : ZCP ⟨L, a⟩ m lv cst fe rp zty zcat zloc o nb fe₂ ty cat loc r m₁) :
-    Reads r.touched := by
-  cases h with
-  | src => exact reads_nil
-  | node ha hb => simpa [RExpr.touched, touchedList] using reads_append ha.reads hb.reads
-  | val hf => exact hf
+/-- **The steps of the read**: to `.addr 0`, the memory unchanged. -/
+theorem ZAddr.red_node (hz : ZAddr X m lv b off al) {k : RExpr} (hk : PE X m lv k) {r' : RExpr} {m' : Mem}
+    (hr : Red X (.op (.conv .lvalue lv cst fe rp) zty [k]) m r' m') :
+    m' = m ∧ ∃ fp, r' = .val (.ptr (.addr 0)) fp ∧ Reads fp := by
+  obtain ⟨q', htq, htv⟩ := ptrTy_ty hz.ty
+  obtain ⟨ps, hloc⟩ := hz.loc
+  cases hr
+  case load =>
+    obtain ⟨hq, hf⟩ := hk.loc_inv (locVal_not_slit hloc)
+    rw [hloc] at hq; cases hq
+    have hacc := ‹accessOf X.L.target (X.L.enums X.act.unit) lv.ty = _›
+    rw [hz.acc] at hacc; cases hacc
+    obtain ⟨rfl, rfl, rfl, rfl⟩ := loadV_ptrCellAt_inv (.inl rfl) hz.cell ‹m.LoadV _ _ _ _ _ _ _›
+    exact ⟨rfl, _, rfl, reads_append hf (by intro t ht; simp at ht; subst ht; rfl)⟩
+  all_goals simp_all [storeLhs, liftThrough, Ast.Expr.ty]
+  all_goals first
+    | (cases hk; done)
+    | (obtain ⟨_, _, h, _⟩ := hz.done_loc hk rfl; cases h; done)
+    | (rename_i h; have := getElem_singleton_pend h; subst this; exact hk.not_pend.elim)
 
-theorem ZCP.not_pend {st : PendStore} {r : RExpr} {m₁ : Mem}
-    (h : ZCP ⟨L, a⟩ m lv cst fe rp zty zcat zloc o nb fe₂ ty cat loc (.pend st r) m₁) : False := by
-  cases h
+/-- **The read is not undefined.** -/
+theorem ZAddr.not_redUB_node (hz : ZAddr X m lv b off al) {k : RExpr} (hk : PE X m lv k) :
+    ¬ RedUB X (.op (.conv .lvalue lv cst fe rp) zty [k]) m := by
+  obtain ⟨q', htq, htv⟩ := ptrTy_ty hz.ty
+  obtain ⟨ps₀, hloc⟩ := hz.loc
+  intro hu
+  cases hu with
+  | placed hrm hs hn =>
+    obtain ⟨ps, fp, rfl, hf⟩ := hz.done_loc hk (hs.1 _ (by simp))
+    exact hn (hz.red_exists hf (ptrCellAt_le (shapeLE_revealMore hrm b) hz.cell))
+  | picked hrm hrc hpk hs hn =>
+    obtain ⟨ps, fp, rfl, hf⟩ := hz.done_loc hk (hs.1 _ (by simp))
+    obtain ⟨t, p, c, al', hrt, ha, -, hsz, hres⟩ := hrc
+    simp only [readTarget, Option.some.injEq, Prod.mk.injEq] at hrt
+    obtain ⟨rfl, rfl⟩ := hrt
+    rw [hz.acc] at ha; cases ha
+    obtain ⟨rfl, rfl⟩ := resolve_at_inv (by simpa [Mem.norm] using hres)
+    cases hpk with
+    | mk hb₀ _ _ hex =>
+      obtain ⟨i, hi, hu⟩ := hex
+      obtain ⟨blk, hb, -, hw⟩ := ptrCellAt_some (ptrCellAt_le (shapeLE_revealMore hrm _) hz.cell)
+      rw [hb₀] at hb; cases hb
+      exact wholePtr_getBytes_ne_undef hw (by simp [Chunk.size] at hsz; omega) hu
+  | volObj hacc htv' hen hva hres hb hvt hs =>
+    cases k <;> simp only [accessed, reduceCtorEq, Option.some.injEq, Prod.mk.injEq] at hacc
+    obtain ⟨rfl, rfl, rfl⟩ := hacc
+    obtain ⟨hq, -⟩ := hk.loc_inv (locVal_not_slit hloc)
+    rw [hloc] at hq; cases hq
+    obtain ⟨rfl, rfl⟩ := resolve_at_inv (by simpa [Mem.norm] using hres)
+    obtain ⟨blk, hb', hok, -⟩ := ptrCellAt_some hz.cell
+    rw [hb] at hb'; cases hb'
+    exact not_volTouch (by simpa using namedObj_volFree hz.vf) hok.2.2.2.2.2.2.2 hvt
+  | volCplxLoad hv => simp [htv] at hv
+  | nullptrAccess hn => cases k <;> simp [NullptrRedex, htq] at hn
+  | bitField _ hbf => cases hbf; cases hk
+  | volBitField hba =>
+    obtain ⟨_, _, _, _, _, _, rfl⟩ := bfAccessed_conv hba
+    cases hk
+  | volAgg hacc _ _ htc =>
+    cases k <;> simp only [accessed, reduceCtorEq, Option.some.injEq, Prod.mk.injEq] at hacc
+    obtain ⟨rfl, rfl, rfl⟩ := hacc
+    rw [htq] at htc; cases htc
+  | volVa hva => cases k <;> simp [vaAccessed] at hva
 
-theorem ZCP.done {r : RExpr} {m₁ : Mem} (h : ZCP ⟨L, a⟩ m lv cst fe rp zty zcat zloc o nb fe₂ ty cat loc r m₁)
-    (hd : r.done.isSome) :
-    m₁ = m.bumpAmb.observe (.addr 0) (.addr 0) true ∧ ∃ fp, r = .val (.int (zcmp o)) fp ∧ Reads fp := by
-  cases h with
-  | val hf => exact ⟨rfl, _, rfl, hf⟩
-  | _ => simp [RExpr.done] at hd
-
-theorem ZCP.inert_at (hz : ZPtr ⟨L, a⟩ m lv b off al (List.replicate 8 0)) (hnz : NoZeroAddr m)
-    (ho : o = .eq ∨ o = .ne)
-    (hnb : ptrVal ⟨L, a⟩ m nb = some (.addr 0)) {r : RExpr} {m₁ : Mem}
-    (h : ZCP ⟨L, a⟩ m lv cst fe rp zty zcat zloc o nb fe₂ ty cat loc r m₁) {r₀ x r' : RExpr} (hp : Plug r r₀ x r') :
-    Inert L a m₁ r₀ := by
-  cases h with
-  | src => obtain ⟨rfl, -⟩ := plug_src hp; exact inert_src (by intros; simp)
-  | node ha hb =>
-    have hnb' : ptrVal ⟨L, a⟩ _ nb = some (.addr 0) :=
-      (vals_liveLE (cellsLE_of_blocks ha.blocks ha.choice).liveLE).2 _ _ hnb
-    rcases plug_pair hp with ⟨rfl, -⟩ | ⟨_, hp', -⟩ | ⟨_, hp', -⟩
-    · exact inert_zcmp ho (ha.toZL hnz) hb hnb'
-    · exact ha.inert_at hz hp'
-    · obtain ⟨_, he₀, -⟩ := plug_PE hp' hb; exact he₀.inert
-  | val => obtain ⟨rfl, -⟩ := plug_val hp; exact inert_val
-
-theorem ZCP.inert_ret (hz : ZPtr ⟨L, a⟩ m lv b off al (List.replicate 8 0)) (hnz : NoZeroAddr m)
-    (ho : o = .eq ∨ o = .ne)
-    (hnb : ptrVal ⟨L, a⟩ m nb = some (.addr 0)) {r : RExpr} {m₁ : Mem}
-    (h : ZCP ⟨L, a⟩ m lv cst fe rp zty zcat zloc o nb fe₂ ty cat loc r m₁) {r₀ x r' : RExpr}
-    (hp : PlugRet r r₀ x r') : Inert L a m₁ r₀ := by
-  cases h with
-  | src => obtain ⟨rfl, -⟩ := plugRet_src hp; exact inert_src (by intros; simp)
-  | node ha hb =>
-    have hnb' : ptrVal ⟨L, a⟩ _ nb = some (.addr 0) :=
-      (vals_liveLE (cellsLE_of_blocks ha.blocks ha.choice).liveLE).2 _ _ hnb
-    rcases plugRet_pair hp with rfl | ⟨_, hp'⟩ | ⟨_, hp'⟩
-    · exact inert_zcmp ho (ha.toZL hnz) hb hnb'
-    · exact ha.inert_ret hz hp'
-    · obtain ⟨_, he₀⟩ := plugRet_PE hp' hb; exact he₀.inert
-  | val => obtain ⟨rfl, -⟩ := plugRet_val hp; exact inert_val
-
-/-- **A step at a position of the comparison**: to a form, with less work. -/
-theorem ZCP.plug_red (hz : ZPtr ⟨L, a⟩ m lv b off al (List.replicate 8 0)) (hnz : NoZeroAddr m)
-    (ho : o = .eq ∨ o = .ne)
-    (hnb : ptrVal ⟨L, a⟩ m nb = some (.addr 0)) {r r₀ x r' : RExpr} {m₁ m' : Mem}
-    (h : ZCP ⟨L, a⟩ m lv cst fe rp zty zcat zloc o nb fe₂ ty cat loc r m₁) (hp : Plug r r₀ x r')
-    (hr : Red ⟨L, a⟩ r₀ m₁ x m') :
-    ZCP ⟨L, a⟩ m lv cst fe rp zty zcat zloc o nb fe₂ ty cat loc r' m' ∧ zcW lv nb r' < zcW lv nb r := by
+/-- **A step at a position of the operand** (`ZL`): the memory
+unchanged, less work. -/
+theorem ZAddr.plug_red (hz : ZAddr X m lv b off al) {r r₀ x r' : RExpr} (h : ZL X m lv cst fe rp zty zcat zloc r)
+    (hp : Plug r r₀ x r') {m' : Mem} (hr : Red X r₀ m x m') :
+    m' = m ∧ ZL X m lv cst fe rp zty zcat zloc r' ∧ zlW lv r' < zlW lv r := by
   cases h with
   | src =>
     obtain ⟨rfl, rfl⟩ := plug_src hp
     cases hr with
     | unfold hk =>
       simp [kidsOf] at hk; subst hk
-      exact ⟨.node .src (.src (good_of_ptrVal hnb)), by simp [zcW, zlW]; omega⟩
+      exact ⟨rfl, .node (.src hz.good), by simp [zlW]⟩
     | vmUnfold hk => simp [vmKids] at hk
-  | @node ka kb m₁ ha hb =>
+  | @node k hk =>
+    rcases plug_single hp with ⟨rfl, rfl⟩ | ⟨k', hp', rfl⟩
+    · obtain ⟨rfl, fp, rfl, hf⟩ := hz.red_node hk hr
+      exact ⟨rfl, .val hf, by simp [zlW]⟩
+    · obtain ⟨rfl, hk', hlt⟩ := pe_plug_red hk hp' hr
+      exact ⟨rfl, .node hk', by simp only [zlW]; omega⟩
+  | val =>
+    obtain ⟨rfl, -⟩ := plug_val hp
+    cases hr
+end
+
+section
+variable {L : Linked} {a : Act} {m : Mem} {lv : Ast.Expr} {b off al : Nat} {cst fe : Bool} {rp : List ConvKind}
+  {zty : QualType} {zcat : ValueCat} {zloc : SrcPos}
+
+theorem ZAddr.inert_node (hz : ZAddr ⟨L, a⟩ m lv b off al) {k : RExpr} (hk : PE ⟨L, a⟩ m lv k) :
+    Inert L a m (.op (.conv .lvalue lv cst fe rp) zty [k]) := by
+  obtain ⟨q', htq, htv⟩ := ptrTy_ty hz.ty
+  exact {
+    notBuiltin := rfl
+    notCall := by intros; simp
+    notVol := by intro _ _ _ _ hv; cases hv <;> simp_all
+    notVolRedex := by unfold VolRedex; split <;> simp_all
+    notAtomic := by intro _ _ _ _ _ h; cases h
+    notAtomicVol := by intro _ _ _ _ _ h; cases h
+    notAtomicRedex := by simp [AtomicRedex, AtomicNodeIn]
+    notAtomicUBSome := by intro _ _ h; cases h
+    notAgg := by
+      intro _ _ _ he hagg
+      cases he
+      obtain ⟨-, -, ⟨c', hc'⟩, -⟩ := hagg
+      change lv.ty.ty = _ at hc'
+      rw [htq] at hc'; cases hc'
+    notStmtExpr := by intros; simp
+    notVolRMW := by intro _ _ _ _ _ _ _ h; cases h
+    notVolRMWRedex := by simp [VolRMWRedex]
+    notUB := hz.not_redUB_node hk
+    slice := fun hs => by
+      obtain ⟨ps, fp, rfl, hf⟩ := hz.done_loc hk (hs.1 _ (by simp))
+      exact hz.red_exists hf hz.cell }
+
+theorem ZAddr.inert_at (hz : ZAddr ⟨L, a⟩ m lv b off al) {r : RExpr} (h : ZL ⟨L, a⟩ m lv cst fe rp zty zcat zloc r)
+    {r₀ x r' : RExpr} (hp : Plug r r₀ x r') : Inert L a m r₀ := by
+  cases h with
+  | src => obtain ⟨rfl, -⟩ := plug_src hp; exact inert_src (by intros; simp)
+  | node hk =>
+    rcases plug_single hp with ⟨rfl, -⟩ | ⟨k', hp', -⟩
+    · exact hz.inert_node hk
+    · obtain ⟨_, he₀, -⟩ := plug_PE hp' hk; exact he₀.inert
+  | val => obtain ⟨rfl, -⟩ := plug_val hp; exact inert_val
+
+theorem ZAddr.inert_ret (hz : ZAddr ⟨L, a⟩ m lv b off al) {r : RExpr} (h : ZL ⟨L, a⟩ m lv cst fe rp zty zcat zloc r)
+    {r₀ x r' : RExpr} (hp : PlugRet r r₀ x r') : Inert L a m r₀ := by
+  cases h with
+  | src => obtain ⟨rfl, -⟩ := plugRet_src hp; exact inert_src (by intros; simp)
+  | node hk =>
+    rcases plugRet_single hp with rfl | ⟨k', hp'⟩
+    · exact hz.inert_node hk
+    · obtain ⟨_, he₀⟩ := plugRet_PE hp' hk; exact he₀.inert
+  | val => obtain ⟨rfl, -⟩ := plugRet_val hp; exact inert_val
+
+/-- **The operand not done has a redex with a step.** -/
+theorem ZAddr.progress (hz : ZAddr ⟨L, a⟩ m lv b off al) {r : RExpr} (h : ZL ⟨L, a⟩ m lv cst fe rp zty zcat zloc r)
+    (hd : r.done = none) : ∃ r₀ x r' m', Plug r r₀ x r' ∧ r₀.isBuiltin = false ∧ Red ⟨L, a⟩ r₀ m x m' := by
+  cases h with
+  | src => exact ⟨_, _, _, _, .here, rfl, .unfold rfl⟩
+  | @node k hk =>
+    cases hdk : k.done with
+    | none =>
+      obtain ⟨r₀, x, r', hp, ⟨e₀, he₀⟩, hr⟩ := exists_red hk hdk
+      exact ⟨r₀, x, _, _, .kid (i := 0) rfl hp, he₀.not_builtin, hr⟩
+    | some _ =>
+      obtain ⟨ps, fp, rfl, hf⟩ := hz.done_loc hk (by simp [hdk])
+      obtain ⟨r', m', hr⟩ := hz.red_exists (cst := cst) (fe := fe) (rp := rp) (zty := zty) hf hz.cell
+      exact ⟨_, _, _, _, .here, rfl, hr⟩
+  | val => simp [RExpr.done] at hd
+end
+
+/-- **The 8 bytes at offset `off` of block `b` read, as an object
+pointer, as the null pointer `.addr 0`**, with `M₁` the memory after the
+read: integer zero bytes (`ZeroCell`), whose read (`Decode.ptrInts`)
+bumps the ambiguity counter, or the whole fragments of `.addr 0`
+(`ptrCellAt`), whose read (`Decode.ptrWhole`) leaves the memory as it
+is. -/
+inductive NullCell (m : Mem) (b : BlockId) (off al : Nat) : Mem → Prop
+  | zero : ZeroCell m b off al → NullCell m b off al m.bumpAmb
+  | addr : ptrCellAt m b off al = some (.addr 0) → NullCell m b off al m
+
+/-- **An object pointer lvalue `lv` whose read gives `.addr 0`**, `M₁`
+the memory after the read: `ZPtr` with zero bytes (`M₁ = m.bumpAmb`), or
+`ZAddr` (`M₁ = m`). `NullRd.ofCell` builds it from `NullCell`. -/
+inductive NullRd (X : Ctx) (m : Mem) (lv : Ast.Expr) (b off al : Nat) : Mem → Prop
+  | zero : ZPtr X m lv b off al (List.replicate 8 0) → NullRd X m lv b off al m.bumpAmb
+  | addr : ZAddr X m lv b off al → NullRd X m lv b off al m
+
+section
+variable {X : Ctx} {m M₁ : Mem} {lv : Ast.Expr} {b off al : Nat}
+
+theorem NullRd.ofCell (hty : ptrTy lv.ty = true)
+    (hacc : accessOf X.L.target (X.L.enums X.act.unit) lv.ty = some (.ptr, al))
+    (hvf : volFree X lv = true) (hgood : Good X m lv) {ps : PtrSub} (hloc : locVal X m lv = some (.blk b off ps))
+    (hok : MemOK m) (h : NullCell m b off al M₁) : NullRd X m lv b off al M₁ := by
+  cases h with
+  | zero hc => exact .zero ⟨hty, hacc, hvf, hgood, ⟨ps, hloc⟩, hc.intCell, hok⟩
+  | addr hc => exact .addr ⟨hty, hacc, hvf, hgood, ⟨ps, hloc⟩, hc⟩
+
+theorem NullRd.blocks (h : NullRd X m lv b off al M₁) : M₁.blocks = m.blocks := by
+  cases h <;> rfl
+
+theorem NullRd.next (h : NullRd X m lv b off al M₁) : M₁.next = m.next := by
+  cases h <;> rfl
+end
+
+/-- **The forms of the evaluation of `lv == nb` or `lv != nb`** (`o`),
+`lv`'s read giving `.addr 0` (`NullRd`), indexed by the memory `M₁` after
+that read, with their memories: the source in `m`; the node with the
+operands partly evaluated, `nb`'s in the memory of `lv`'s form, for zero
+bytes (`ZPtr`, `ZLP`; `M₁ = m.bumpAmb`) or the whole fragments of
+`.addr 0` (`ZAddr`, `ZL`; `M₁ = m`); and the value, in `M₁` with the
+comparison observed. -/
+inductive ZCP (X : Ctx) (m : Mem) (lv : Ast.Expr) (b off al : Nat) (cst fe : Bool) (rp : List ConvKind)
+    (zty : QualType) (zcat : ValueCat) (zloc : SrcPos) (o : CmpOp) (nb : Ast.Expr) (fe₂ : Bool) (ty : QualType)
+    (cat : ValueCat) (loc : SrcPos) : Mem → RExpr → Mem → Prop
+  | src {M₁} : ZCP X m lv b off al cst fe rp zty zcat zloc o nb fe₂ ty cat loc M₁
+      (.src (.mk (.cmp o .pointer (.mk (.conv .lvalue lv cst fe rp) zty zcat zloc) nb fe₂) ty cat loc)) m
+  | node {ka kb m₁} : ZPtr X m lv b off al (List.replicate 8 0) →
+      ZLP X m lv cst fe rp zty zcat zloc (List.replicate 8 0) ka m₁ → PE X m₁ nb kb →
+      ZCP X m lv b off al cst fe rp zty zcat zloc o nb fe₂ ty cat loc m.bumpAmb
+        (.op (.cmp o .pointer (.mk (.conv .lvalue lv cst fe rp) zty zcat zloc) nb fe₂) ty [ka, kb]) m₁
+  | addr {ka kb} : ZAddr X m lv b off al → ZL X m lv cst fe rp zty zcat zloc ka → PE X m nb kb →
+      ZCP X m lv b off al cst fe rp zty zcat zloc o nb fe₂ ty cat loc m
+        (.op (.cmp o .pointer (.mk (.conv .lvalue lv cst fe rp) zty zcat zloc) nb fe₂) ty [ka, kb]) m
+  | val {M₁ fp} : Reads fp → ZCP X m lv b off al cst fe rp zty zcat zloc o nb fe₂ ty cat loc M₁
+      (.val (.int (zcmp o)) fp) (M₁.observe (.addr 0) (.addr 0) true)
+
+section
+variable {L : Linked} {a : Act} {m M₁ : Mem} {lv : Ast.Expr} {b off al : Nat} {cst fe : Bool} {rp : List ConvKind}
+  {zty : QualType} {zcat : ValueCat} {zloc : SrcPos} {o : CmpOp} {nb : Ast.Expr} {fe₂ : Bool} {ty : QualType}
+  {cat : ValueCat} {loc : SrcPos}
+
+theorem ZCP.blocks (hT : NullRd ⟨L, a⟩ m lv b off al M₁) {r : RExpr} {m₁ : Mem}
+    (h : ZCP ⟨L, a⟩ m lv b off al cst fe rp zty zcat zloc o nb fe₂ ty cat loc M₁ r m₁) : m₁.blocks = m.blocks := by
+  cases h with
+  | node _ ha _ => exact ha.blocks
+  | val => exact hT.blocks
+  | _ => rfl
+
+theorem ZCP.next (hT : NullRd ⟨L, a⟩ m lv b off al M₁) {r : RExpr} {m₁ : Mem}
+    (h : ZCP ⟨L, a⟩ m lv b off al cst fe rp zty zcat zloc o nb fe₂ ty cat loc M₁ r m₁) : m₁.next = m.next := by
+  cases h with
+  | node _ ha _ => exact ha.next
+  | val => exact hT.next
+  | _ => rfl
+
+theorem ZCP.reads {r : RExpr} {m₁ : Mem}
+    (h : ZCP ⟨L, a⟩ m lv b off al cst fe rp zty zcat zloc o nb fe₂ ty cat loc M₁ r m₁) : Reads r.touched := by
+  cases h with
+  | src => exact reads_nil
+  | node _ ha hb => simpa [RExpr.touched, touchedList] using reads_append ha.reads hb.reads
+  | addr _ ha hb => simpa [RExpr.touched, touchedList] using reads_append ha.reads hb.reads
+  | val hf => exact hf
+
+theorem ZCP.not_pend {st : PendStore} {r : RExpr} {m₁ : Mem}
+    (h : ZCP ⟨L, a⟩ m lv b off al cst fe rp zty zcat zloc o nb fe₂ ty cat loc M₁ (.pend st r) m₁) : False := by
+  cases h
+
+theorem ZCP.done {r : RExpr} {m₁ : Mem}
+    (h : ZCP ⟨L, a⟩ m lv b off al cst fe rp zty zcat zloc o nb fe₂ ty cat loc M₁ r m₁) (hd : r.done.isSome) :
+    m₁ = M₁.observe (.addr 0) (.addr 0) true ∧ ∃ fp, r = .val (.int (zcmp o)) fp ∧ Reads fp := by
+  cases h with
+  | val hf => exact ⟨rfl, _, rfl, hf⟩
+  | _ => simp [RExpr.done] at hd
+
+theorem ZCP.inert_at (ho : o = .eq ∨ o = .ne) (hnb : ptrVal ⟨L, a⟩ m nb = some (.addr 0)) {r : RExpr} {m₁ : Mem}
+    (h : ZCP ⟨L, a⟩ m lv b off al cst fe rp zty zcat zloc o nb fe₂ ty cat loc M₁ r m₁) {r₀ x r' : RExpr}
+    (hp : Plug r r₀ x r') : Inert L a m₁ r₀ := by
+  cases h with
+  | src => obtain ⟨rfl, -⟩ := plug_src hp; exact inert_src (by intros; simp)
+  | node hz ha hb =>
+    have hnb' : ptrVal ⟨L, a⟩ _ nb = some (.addr 0) :=
+      (vals_liveLE (cellsLE_of_blocks ha.blocks ha.choice).liveLE).2 _ _ hnb
+    rcases plug_pair hp with ⟨rfl, -⟩ | ⟨_, hp', -⟩ | ⟨_, hp', -⟩
+    · exact inert_zcmp ho (ha.toZL hz.ok.noZeroAddr) hb hnb'
+    · exact ha.inert_at hz hp'
+    · obtain ⟨_, he₀, -⟩ := plug_PE hp' hb; exact he₀.inert
+  | addr hz ha hb =>
+    rcases plug_pair hp with ⟨rfl, -⟩ | ⟨_, hp', -⟩ | ⟨_, hp', -⟩
+    · exact inert_zcmp ho ha hb hnb
+    · exact hz.inert_at ha hp'
+    · obtain ⟨_, he₀, -⟩ := plug_PE hp' hb; exact he₀.inert
+  | val => obtain ⟨rfl, -⟩ := plug_val hp; exact inert_val
+
+theorem ZCP.inert_ret (ho : o = .eq ∨ o = .ne) (hnb : ptrVal ⟨L, a⟩ m nb = some (.addr 0)) {r : RExpr} {m₁ : Mem}
+    (h : ZCP ⟨L, a⟩ m lv b off al cst fe rp zty zcat zloc o nb fe₂ ty cat loc M₁ r m₁) {r₀ x r' : RExpr}
+    (hp : PlugRet r r₀ x r') : Inert L a m₁ r₀ := by
+  cases h with
+  | src => obtain ⟨rfl, -⟩ := plugRet_src hp; exact inert_src (by intros; simp)
+  | node hz ha hb =>
+    have hnb' : ptrVal ⟨L, a⟩ _ nb = some (.addr 0) :=
+      (vals_liveLE (cellsLE_of_blocks ha.blocks ha.choice).liveLE).2 _ _ hnb
+    rcases plugRet_pair hp with rfl | ⟨_, hp'⟩ | ⟨_, hp'⟩
+    · exact inert_zcmp ho (ha.toZL hz.ok.noZeroAddr) hb hnb'
+    · exact ha.inert_ret hz hp'
+    · obtain ⟨_, he₀⟩ := plugRet_PE hp' hb; exact he₀.inert
+  | addr hz ha hb =>
+    rcases plugRet_pair hp with rfl | ⟨_, hp'⟩ | ⟨_, hp'⟩
+    · exact inert_zcmp ho ha hb hnb
+    · exact hz.inert_ret ha hp'
+    · obtain ⟨_, he₀⟩ := plugRet_PE hp' hb; exact he₀.inert
+  | val => obtain ⟨rfl, -⟩ := plugRet_val hp; exact inert_val
+
+/-- **A step at a position of the comparison**: to a form, with less work;
+from the source, to the node of the representation `NullRd` names. -/
+theorem ZCP.plug_red (hT : NullRd ⟨L, a⟩ m lv b off al M₁) (ho : o = .eq ∨ o = .ne)
+    (hnb : ptrVal ⟨L, a⟩ m nb = some (.addr 0)) {r r₀ x r' : RExpr} {m₁ m' : Mem}
+    (h : ZCP ⟨L, a⟩ m lv b off al cst fe rp zty zcat zloc o nb fe₂ ty cat loc M₁ r m₁) (hp : Plug r r₀ x r')
+    (hr : Red ⟨L, a⟩ r₀ m₁ x m') :
+    ZCP ⟨L, a⟩ m lv b off al cst fe rp zty zcat zloc o nb fe₂ ty cat loc M₁ r' m' ∧ zcW lv nb r' < zcW lv nb r := by
+  cases h with
+  | src =>
+    obtain ⟨rfl, rfl⟩ := plug_src hp
+    cases hr with
+    | unfold hk =>
+      simp [kidsOf] at hk; subst hk
+      cases hT with
+      | zero hz => exact ⟨.node hz .src (.src (good_of_ptrVal hnb)), by simp [zcW, zlW]; omega⟩
+      | addr hz => exact ⟨.addr hz .src (.src (good_of_ptrVal hnb)), by simp [zcW, zlW]; omega⟩
+    | vmUnfold hk => simp [vmKids] at hk
+  | @node ka kb m₁ hz ha hb =>
     have hnb' : ptrVal ⟨L, a⟩ m₁ nb = some (.addr 0) :=
       (vals_liveLE (cellsLE_of_blocks ha.blocks ha.choice).liveLE).2 _ _ hnb
     rcases plug_pair hp with ⟨rfl, rfl⟩ | ⟨ka', hp', rfl⟩ | ⟨kb', hp', rfl⟩
-    · obtain ⟨fp, rfl, hf, rfl⟩ := red_zcmp ho (ha.toZL hnz) hb hnb' hr
+    · obtain ⟨fp, rfl, hf, rfl⟩ := red_zcmp ho (ha.toZL hz.ok.noZeroAddr) hb hnb' hr
       obtain ⟨rfl, -⟩ := ha.done_val (by
         cases ha with
         | val => rfl
@@ -1174,21 +1420,28 @@ theorem ZCP.plug_red (hz : ZPtr ⟨L, a⟩ m lv b off al (List.replicate 8 0)) (
       exact ⟨.val hf, by simp [zcW]⟩
     · obtain ⟨ha', hlt⟩ := ha.plug_red hz hp' hr
       have hm : m'.blocks = m₁.blocks := ha'.blocks.trans ha.blocks.symm
-      exact ⟨.node ha' (hb.liveLE (cellsLE_of_blocks hm (ha'.choice.trans ha.choice.symm)).liveLE), by simp only [zcW]; omega⟩
+      exact ⟨.node hz ha' (hb.liveLE (cellsLE_of_blocks hm (ha'.choice.trans ha.choice.symm)).liveLE),
+        by simp only [zcW]; omega⟩
     · obtain ⟨rfl, hb', hlt⟩ := pe_plug_red hb hp' hr
-      exact ⟨.node ha hb', by simp only [zcW]; omega⟩
+      exact ⟨.node hz ha hb', by simp only [zcW]; omega⟩
+  | @addr ka kb hz ha hb =>
+    rcases plug_pair hp with ⟨rfl, rfl⟩ | ⟨ka', hp', rfl⟩ | ⟨kb', hp', rfl⟩
+    · obtain ⟨fp, rfl, hf, rfl⟩ := red_zcmp ho ha hb hnb hr
+      exact ⟨.val hf, by simp [zcW]⟩
+    · obtain ⟨rfl, ha', hlt⟩ := hz.plug_red ha hp' hr
+      exact ⟨.addr hz ha' hb, by simp only [zcW]; omega⟩
+    · obtain ⟨rfl, hb', hlt⟩ := pe_plug_red hb hp' hr
+      exact ⟨.addr hz ha hb', by simp only [zcW]; omega⟩
   | val =>
     obtain ⟨rfl, -⟩ := plug_val hp
     cases hr
 
-theorem ZCP.progress (hz : ZPtr ⟨L, a⟩ m lv b off al (List.replicate 8 0)) (hnz : NoZeroAddr m)
-    (ho : o = .eq ∨ o = .ne)
-    (hnb : ptrVal ⟨L, a⟩ m nb = some (.addr 0)) {r : RExpr} {m₁ : Mem}
-    (h : ZCP ⟨L, a⟩ m lv cst fe rp zty zcat zloc o nb fe₂ ty cat loc r m₁) (hd : r.done = none) :
+theorem ZCP.progress (ho : o = .eq ∨ o = .ne) (hnb : ptrVal ⟨L, a⟩ m nb = some (.addr 0)) {r : RExpr} {m₁ : Mem}
+    (h : ZCP ⟨L, a⟩ m lv b off al cst fe rp zty zcat zloc o nb fe₂ ty cat loc M₁ r m₁) (hd : r.done = none) :
     ∃ r₀ x r' m', Plug r r₀ x r' ∧ r₀.isBuiltin = false ∧ Red ⟨L, a⟩ r₀ m₁ x m' := by
   cases h with
   | src => exact ⟨_, _, _, _, .here, rfl, .unfold rfl⟩
-  | @node ka kb m₁ ha hb =>
+  | @node ka kb m₁ hz ha hb =>
     have hnb' : ptrVal ⟨L, a⟩ m₁ nb = some (.addr 0) :=
       (vals_liveLE (cellsLE_of_blocks ha.blocks ha.choice).liveLE).2 _ _ hnb
     cases hda : ka.done with
@@ -1202,11 +1455,28 @@ theorem ZCP.progress (hz : ZPtr ⟨L, a⟩ m lv b off al (List.replicate 8 0)) (
         exact ⟨r₀, x, _, _, .kid (i := 1) rfl hp, he₀.not_builtin, hred⟩
       | some _ =>
         obtain ⟨-, p, f₁, rfl, hf₁, hp⟩ := ha.done_val (by simp [hda])
-        obtain rfl := intToPtr_zeroBytes hnz hp
+        obtain rfl := intToPtr_zeroBytes hz.ok.noZeroAddr hp
         obtain ⟨q, f₂, hq, hf₂, rfl⟩ := hb.done_ptr (by simp [hdb]) (by simp [hnb'])
         rw [hnb'] at hq; cases hq
         obtain ⟨r', m'', hred⟩ := red_zcmp_exists (X := ⟨L, a⟩) (lv := lv) (cst := cst) (fe := fe) (rp := rp)
           (zty := zty) (zcat := zcat) (zloc := zloc) (nb := nb) (fe₂ := fe₂) (ty := ty) ho hf₁ hf₂ m₁
+        exact ⟨_, _, _, _, .here, rfl, hred⟩
+  | @addr ka kb hz ha hb =>
+    cases hda : ka.done with
+    | none =>
+      obtain ⟨r₀, x, r', m'', hp, hbi, hred⟩ := hz.progress ha hda
+      exact ⟨r₀, x, _, _, .kid (i := 0) rfl hp, hbi, hred⟩
+    | some _ =>
+      cases hdb : kb.done with
+      | none =>
+        obtain ⟨r₀, x, r', hp, ⟨e₀, he₀⟩, hred⟩ := exists_red hb hdb
+        exact ⟨r₀, x, _, _, .kid (i := 1) rfl hp, he₀.not_builtin, hred⟩
+      | some _ =>
+        obtain ⟨f₁, rfl, hf₁⟩ := ha.done_val (by simp [hda])
+        obtain ⟨q, f₂, hq, hf₂, rfl⟩ := hb.done_ptr (by simp [hdb]) (by simp [hnb])
+        rw [hnb] at hq; cases hq
+        obtain ⟨r', m'', hred⟩ := red_zcmp_exists (X := ⟨L, a⟩) (lv := lv) (cst := cst) (fe := fe) (rp := rp)
+          (zty := zty) (zcat := zcat) (zloc := zloc) (nb := nb) (fe₂ := fe₂) (ty := ty) ho hf₁ hf₂ m
         exact ⟨_, _, _, _, .here, rfl, hred⟩
   | val => simp [RExpr.done] at hd
 
@@ -1220,25 +1490,27 @@ abbrev zcE (lv : Ast.Expr) (cst fe : Bool) (rp : List ConvKind) (zty : QualType)
   .mk (.cmp .eq .pointer (.mk (.conv .lvalue lv cst fe rp) zty zcat zloc) nb fe₂) cty ccat cloc
 
 /-- **The forms of the evaluation of `lv == nb ? t : e`** (under the
-premises of `ZPtr.rvCond`, `lv`'s bytes zero bytes and `nb` a pure null
-pointer, the condition is 1 and `t` is evaluated, C17 6.5.15p4),
-the arm `t` evaluated by `Rt` from the condition's memory, its outcomes
+premises of `NullRd.rvCond`, `lv`'s read giving `.addr 0` and `nb` a pure
+null pointer, the condition is 1 and `t` is evaluated, C17 6.5.15p4),
+the arm `t` evaluated by `Rt` from the condition's memory (`M₁`, the
+memory after `lv`'s read, with the comparison observed), its outcomes
 `Out`: the source in `m`, the condition partly evaluated (`ZCP`), the arm
 partly evaluated (`Rt`), and each outcome's pointer in its memory. -/
-inductive CR (X : Ctx) (m : Mem) (lv : Ast.Expr) (cst fe : Bool) (rp : List ConvKind) (zty : QualType)
-    (zcat : ValueCat) (zloc : SrcPos) (nb : Ast.Expr) (fe₂ : Bool) (cty : QualType) (ccat : ValueCat) (cloc : SrcPos)
+inductive CR (X : Ctx) (m : Mem) (lv : Ast.Expr) (b off al : Nat) (M₁ : Mem) (cst fe : Bool)
+    (rp : List ConvKind) (zty : QualType) (zcat : ValueCat) (zloc : SrcPos) (nb : Ast.Expr) (fe₂ : Bool)
+    (cty : QualType) (ccat : ValueCat) (cloc : SrcPos)
     (t e : Ast.Expr) (ty : QualType) (cat : ValueCat) (loc : SrcPos) (Rt : RExpr → Mem → Prop)
     (Out : Ptr → Mem → Prop) : RExpr → Mem → Prop
-  | src : CR X m lv cst fe rp zty zcat zloc nb fe₂ cty ccat cloc t e ty cat loc Rt Out
+  | src : CR X m lv b off al M₁ cst fe rp zty zcat zloc nb fe₂ cty ccat cloc t e ty cat loc Rt Out
       (.src (.mk (.cond (zcE lv cst fe rp zty zcat zloc nb fe₂ cty ccat cloc) t e) ty cat loc)) m
-  | cnd {kc m₁} : ZCP X m lv cst fe rp zty zcat zloc .eq nb fe₂ cty ccat cloc kc m₁ →
-      CR X m lv cst fe rp zty zcat zloc nb fe₂ cty ccat cloc t e ty cat loc Rt Out
+  | cnd {kc m₁} : ZCP X m lv b off al cst fe rp zty zcat zloc .eq nb fe₂ cty ccat cloc M₁ kc m₁ →
+      CR X m lv b off al M₁ cst fe rp zty zcat zloc nb fe₂ cty ccat cloc t e ty cat loc Rt Out
         (.op (.cond (zcE lv cst fe rp zty zcat zloc nb fe₂ cty ccat cloc) t e) ty [kc]) m₁
   | arm {fp k m₁} : Reads fp → Rt k m₁ →
-      CR X m lv cst fe rp zty zcat zloc nb fe₂ cty ccat cloc t e ty cat loc Rt Out
+      CR X m lv b off al M₁ cst fe rp zty zcat zloc nb fe₂ cty ccat cloc t e ty cat loc Rt Out
         (.seqd (.cond (zcE lv cst fe rp zty zcat zloc nb fe₂ cty ccat cloc) t e) ty fp k) m₁
   | val {p mf fp} : Reads fp → Out p mf →
-      CR X m lv cst fe rp zty zcat zloc nb fe₂ cty ccat cloc t e ty cat loc Rt Out (.val (.ptr p) fp) mf
+      CR X m lv b off al M₁ cst fe rp zty zcat zloc nb fe₂ cty ccat cloc t e ty cat loc Rt Out (.val (.ptr p) fp) mf
 
 /-- The work left in the evaluation of the conditional. -/
 def crW (lv nb t : Ast.Expr) (wt : RExpr → Nat) : RExpr → Nat
@@ -1264,22 +1536,24 @@ theorem RV.not_loc {m₀ : Mem} {R : RExpr → Mem → Prop} {w : RExpr → Nat}
 
 /-- **The conditional is such an evaluation**, with the arm's outcomes
 `Out`, when the arm's evaluation is one from the memory after the
-condition (`M₁`), and the conditional's result type is a pointer type.
+condition (`M₁`, the memory after `lv`'s read, `NullRd`, with the
+comparison observed), and the conditional's result type is a pointer type.
 At nauty.c:393 the arm's pointer value comes from `PtrArm`. -/
-theorem ZPtr.rvCond (hz : ZPtr ⟨L, a⟩ m lv b off al (List.replicate 8 0)) (hnz : NoZeroAddr m)
+theorem NullRd.rvCond {M₁ : Mem} (hN : NullRd ⟨L, a⟩ m lv b off al M₁)
     (hnb : ptrVal ⟨L, a⟩ m nb = some (.addr 0))
     {q : QualType} (hty : ty.ty = .pointer q)
-    (hT : RV L a K (m.bumpAmb.observe (.addr 0) (.addr 0) true) Rt wt Out)
-    (hT₀ : Rt (.src t) (m.bumpAmb.observe (.addr 0) (.addr 0) true)) :
-    RV L a K m (CR ⟨L, a⟩ m lv cst fe rp zty zcat zloc nb fe₂ cty ccat cloc t e ty cat loc Rt Out)
+    (hT : RV L a K (M₁.observe (.addr 0) (.addr 0) true) Rt wt Out)
+    (hT₀ : Rt (.src t) (M₁.observe (.addr 0) (.addr 0) true)) :
+    RV L a K m (CR ⟨L, a⟩ m lv b off al M₁ cst fe rp zty zcat zloc nb fe₂ cty ccat cloc t e ty cat loc Rt Out)
       (crW lv nb t wt) Out := by
   have ho : (CmpOp.eq) = .eq ∨ (CmpOp.eq) = .ne := .inl rfl
-  have hk₁ : Kept K m (m.bumpAmb.observe (.addr 0) (.addr 0) true) := Kept.of_blocks rfl (Nat.le_refl _)
+  have hk₁ : Kept K m (M₁.observe (.addr 0) (.addr 0) true) :=
+    Kept.of_blocks hN.blocks (Nat.le_of_eq hN.next.symm)
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, fun p mf hp => hk₁.trans (hT.kept_f p mf hp)⟩
   · intro r m' h
     cases h with
     | src => exact Kept.refl _
-    | cnd hc => exact Kept.of_blocks hc.blocks (Nat.le_of_eq hc.next.symm)
+    | cnd hc => exact Kept.of_blocks (hc.blocks hN) (Nat.le_of_eq (hc.next hN).symm)
     | arm _ hk => exact hk₁.trans (hT.kept _ _ hk)
     | val _ hp => exact hk₁.trans (hT.kept_f _ _ hp)
   · intro r m' h
@@ -1299,7 +1573,7 @@ theorem ZPtr.rvCond (hz : ZPtr ⟨L, a⟩ m lv b off al (List.replicate 8 0)) (h
         subst he
         obtain ⟨-, fp', he, -⟩ := hc.done (by simp [RExpr.done])
         cases he; exact ⟨_, rfl⟩
-      · exact hc.inert_at hz hnz ho hnb hp'
+      · exact hc.inert_at ho hnb hp'
     | arm _ hk =>
       rcases plug_seqd_inv hp with ⟨rfl, -⟩ | ⟨_, hp', -⟩
       · exact inert_cond_seqd (fun st r he => by subst he; exact hT.not_pend _ _ _ hk)
@@ -1316,7 +1590,7 @@ theorem ZPtr.rvCond (hz : ZPtr ⟨L, a⟩ m lv b off al (List.replicate 8 0)) (h
         subst he
         obtain ⟨-, fp', he, -⟩ := hc.done (by simp [RExpr.done])
         cases he; exact ⟨_, rfl⟩
-      · exact hc.inert_ret hz hnz ho hnb hp'
+      · exact hc.inert_ret ho hnb hp'
     | arm _ hk =>
       rcases plugRet_seqd_inv hp with ⟨rfl, -⟩ | ⟨_, hp', -⟩
       · exact inert_cond_seqd (fun st r he => by subst he; exact hT.not_pend _ _ _ hk)
@@ -1337,7 +1611,7 @@ theorem ZPtr.rvCond (hz : ZPtr ⟨L, a⟩ m lv b off al (List.replicate 8 0)) (h
         rw [zcmp_eq] at hbb; simp [truth] at hbb; subst hbb
         refine ⟨.arm (reads_settle hf) hT₀, ?_⟩
         simp [crW, zcW]
-      · obtain ⟨hc', hlt⟩ := hc.plug_red hz hnz ho hnb hp' hr
+      · obtain ⟨hc', hlt⟩ := hc.plug_red hN ho hnb hp' hr
         exact ⟨.cnd hc', by simp only [crW]; omega⟩
     | @arm fp k m₁ hf hk =>
       rcases plug_seqd_inv hp with ⟨rfl, rfl⟩ | ⟨k', hp', rfl⟩
@@ -1359,7 +1633,7 @@ theorem ZPtr.rvCond (hz : ZPtr ⟨L, a⟩ m lv b off al (List.replicate 8 0)) (h
     | @cnd kc m₁ hc =>
       cases hdk : kc.done with
       | none =>
-        obtain ⟨r₀, x, k', m', hp, hbi, hr⟩ := hc.progress hz hnz ho hnb hdk
+        obtain ⟨r₀, x, k', m', hp, hbi, hr⟩ := hc.progress ho hnb hdk
         exact ⟨r₀, x, _, _, .kid (i := 0) rfl hp, hbi, hr⟩
       | some _ =>
         obtain ⟨-, fp, rfl, -⟩ := hc.done (by simp [hdk])
@@ -1568,10 +1842,14 @@ variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : 
 
 /-- **`x = (lv == nb ? t : e);` for a pointer variable `x` of a block no
 slot of the frame tracks but as an object** (a static, `outfile` at
-nauty.c:393), `lv` an object pointer lvalue whose bytes are zero bytes
-(`options->outfile`, NULL), `nb` a pure pointer of value null: the
+nauty.c:393), `lv` an object pointer lvalue whose read gives the null
+pointer (`options->outfile`, NULL), `M₁` the memory after that read
+(`NullCell`): integer zero bytes, whose read bumps the ambiguity counter
+(`M₁ = M.bumpAmb`), or the whole fragments of `.addr 0`, whose read is
+pure (`M₁ = M`); `nb` a pure pointer of value null: the
 condition is 1, so the arm `t` is evaluated (C17 6.5.15p4), by the named
-premise `PtrArm`, its outcomes `Out`, and the pointer `v` of the outcome
+premise `PtrArm` from `M₁` with the comparison observed, its outcomes
+`Out`, and the pointer `v` of the outcome
 the arm reaches is stored into `x`. The arm `e` is never evaluated, and
 nothing is asked of it. The continuation `h` must cover every pair `v`,
 `mf` that `Out` admits; execution reaches it for the pair the arm
@@ -1588,9 +1866,9 @@ theorem reach_vcg_asgCondZeroPtr (hIK : IKeep I K) (hF : FrB true L m₀ A S M) 
     {lv : Ast.Expr} {b off al : Nat} (hty : ptrTy lv.ty = true)
     (hacc : accessOf L.target (L.enums A.unit) lv.ty = some (.ptr, al)) (hvf : volFree ⟨L, A⟩ lv = true)
     (hgood : Good ⟨L, A⟩ M lv) {ps : PtrSub} (hloc : locVal ⟨L, A⟩ M lv = some (.blk b off ps))
-    (hcell : ZeroCell M b off al) {nb : Ast.Expr} (hnb : ptrVal ⟨L, A⟩ M nb = some (.addr 0))
+    {M₁ : Mem} (hcell : NullCell M b off al M₁) {nb : Ast.Expr} (hnb : ptrVal ⟨L, A⟩ M nb = some (.addr 0))
     {t e : Ast.Expr} {cty : QualType} {q : QualType} (hcty : cty.ty = .pointer q) {Out : Ptr → Mem → Prop}
-    (hArm : PtrArm L A K S (M.bumpAmb.observe (.addr 0) (.addr 0) true) t Out)
+    (hArm : PtrArm L A K S (M₁.observe (.addr 0) (.addr 0) true) t Out)
     {cst fe fe₂ : Bool} {rp : List ConvKind} {zty : QualType} {zcat pcat ccat : ValueCat}
     {zloc ploc cloc : SrcPos} {ccty : QualType} {ty : QualType} {cat : ValueCat} {loc : SrcPos}
     (hI : I (.stmt (.expr (.mk (.assign (.mk (.var gr) gt .lvalue gl)
@@ -1604,21 +1882,27 @@ theorem reach_vcg_asgCondZeroPtr (hIK : IKeep I K) (hF : FrB true L m₀ A S M) 
       (.stmt (.expr (.mk (.assign (.mk (.var gr) gt .lvalue gl)
         (.mk (.cond (zcE lv cst fe rp zty zcat zloc nb fe₂ ccty ccat cloc) t e) cty pcat ploc)) ty cat loc))
         k A stk M, log) := by
-  have hnz := hF.base.ok.noZeroAddr
-  have hz : ZPtr ⟨L, A⟩ M lv b off al (List.replicate 8 0) :=
-    ⟨hty, hacc, hvf, hgood, ⟨ps, hloc⟩, hcell.intCell, hF.base.ok⟩
+  have hN := NullRd.ofCell hty hacc hvf hgood hloc hF.base.ok hcell
   obtain ⟨⟨R, w, hT, hT₀⟩, hfr, hhf, hmeta, hsh, hamb⟩ := hArm
-  have hR := hz.rvCond (cst := cst) (fe := fe) (rp := rp) (zty := zty) (zcat := zcat) (zloc := zloc) (fe₂ := fe₂)
-    (cty := ccty) (ccat := ccat) (cloc := cloc) (e := e) (cat := pcat) (loc := ploc) hnz hnb hcty hT hT₀
+  have hR := hN.rvCond (cst := cst) (fe := fe) (rp := rp) (zty := zty) (zcat := zcat) (zloc := zloc) (fe₂ := fe₂)
+    (cty := ccty) (ccat := ccat) (cloc := cloc) (e := e) (cat := pcat) (loc := ploc) hnb hcty hT hT₀
   have hav : AsgVar ⟨L, A⟩ .ptr (.mk (.var gr) gt .lvalue gl) ob gal :=
     ⟨⟨gr, gt, gl, rfl, hgr⟩, hgty, hgvf, .inl rfl, hgacc⟩
-  have hs : ∀ v mf, Out v mf → SlotAt mf ob 0 8 gal := fun v mf hv =>
-    (show SlotAt (M.bumpAmb.observe (.addr 0) (.addr 0) true) ob 0 8 gal from hsl).of_sameMeta (hmeta v mf hv ob)
-  obtain ⟨cs, hF₁⟩ := hF.bumpAmb.observed (Observed.observe_obsCon (p := .addr 0) (q := .addr 0)
-    (by simpa using ObsCon.addr (m := M.bumpAmb) (x := 0) (y := 0)))
+  obtain ⟨hsl₁, ⟨cs, hF₁⟩, hhf₁⟩ : SlotAt (M₁.observe (.addr 0) (.addr 0) true) ob 0 8 gal ∧
+      (∃ cs, FrB true L (addCons m₀ cs) A S (M₁.observe (.addr 0) (.addr 0) true)) ∧
+      HeapFrame M (M₁.observe (.addr 0) (.addr 0) true) [] := by
+    cases hcell with
+    | zero _ =>
+      exact ⟨hsl, hF.bumpAmb.observed (Observed.observe_obsCon (p := .addr 0) (q := .addr 0)
+        (by simpa using ObsCon.addr (m := M.bumpAmb) (x := 0) (y := 0))),
+        (HeapFrame.bumpAmb M).trans' (HeapFrame.observe _ _ _ _) (Z := []) (by simp)⟩
+    | addr _ =>
+      exact ⟨hsl, hF.observed (Observed.observe_obsCon (p := .addr 0) (q := .addr 0)
+        (by simpa using ObsCon.addr (m := M) (x := 0) (y := 0))), HeapFrame.observe _ _ _ _⟩
+  have hs : ∀ v mf, Out v mf → SlotAt mf ob 0 8 gal := fun v mf hv => hsl₁.of_sameMeta (hmeta v mf hv ob)
   refine reach_assignRStmt hIK hav hR .src hs hKob hI fun v mf hv => ?_
   have hF₃ := (hfr v mf hv _ hF₁).setMemAt (StoreOK.encode_ptr (encode_ptr v) (hsh v mf hv)) hobj 0 (hamb v mf hv)
-  exact h v mf hv cs hF₃ (((HeapFrame.bumpAmb M).trans' (HeapFrame.observe _ _ _ _) (Z := []) (by simp)).trans'
+  exact h v mf hv cs hF₃ (hhf₁.trans'
     ((hhf v mf hv).trans' (HeapFrame.setMem _ _ _ _) (Z := [ob]) (by simp)) (by simp))
 
 end
