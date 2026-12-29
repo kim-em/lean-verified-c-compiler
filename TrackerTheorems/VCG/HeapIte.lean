@@ -26,8 +26,8 @@ choices are framed as the memory's are (`HeapFrame m₀ m₀' []`).
   `FrB.heapInvMono`, the new choice table keeping every recorded raw
   entry of the entry memory's.
 * `reach_heap_test`, and the statement rules `reach_vcg_iteTo`,
-  `reach_vcg_whileTo`, `reach_vcg_forTo`. `reach_vcg_iteTo` and
-  `reach_vcg_forTo` also export that the table keeps the raw entries.
+  `reach_vcg_whileTo`, `reach_vcg_forTo`, each exporting that the new
+  choice table keeps the entry memory's raw entries.
 
 Not covered yet (`HFrag`): member access and `&` (the next widening),
 the decay of an array designated through a dereference (`p[1][0]` with
@@ -313,18 +313,20 @@ theorem reach_vcg_whileTo (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {cnd : 
     (hE : HCells M E) (hf : HFrag cnd) {x : Int} (hv : pureVal ⟨L, A⟩ (hview M E) cnd = some x)
     (hI : I (.stmt (.while cnd body) k A stk M, log))
     (ht : ∀ m₀' M', FrB heap L m₀' A S M' → HeapFrame m₀ m₀' [] → m₀'.next = m₀.next → HeapFrame M M' [] →
-      M'.blocks = M.blocks → (∃ f, M' = { M with ambChoice := f } ∧ m₀' = { m₀ with ambChoice := f }) → ChoicesFromL M M' E → HCells M' E → x ≠ 0 →
+      M'.blocks = M.blocks → (∃ f, M' = { M with ambChoice := f } ∧ m₀' = { m₀ with ambChoice := f } ∧
+        ∀ i v, m₀.ambChoice i = some v → f i = some v) → ChoicesFromL M M' E → HCells M' E → x ≠ 0 →
       I (.stmt body (.loopWhile cnd body k) A stk M', log) →
       Reach (openLTS L E') I W Q (.stmt body (.loopWhile cnd body k) A stk M', log))
     (hf' : ∀ m₀' M', FrB heap L m₀' A S M' → HeapFrame m₀ m₀' [] → m₀'.next = m₀.next → HeapFrame M M' [] →
-      M'.blocks = M.blocks → (∃ f, M' = { M with ambChoice := f } ∧ m₀' = { m₀ with ambChoice := f }) → ChoicesFromL M M' E → HCells M' E → x = 0 →
+      M'.blocks = M.blocks → (∃ f, M' = { M with ambChoice := f } ∧ m₀' = { m₀ with ambChoice := f } ∧
+        ∀ i v, m₀.ambChoice i = some v → f i = some v) → ChoicesFromL M M' E → HCells M' E → x = 0 →
       I (.stmt .null k A stk M', log) → Reach (openLTS L E') I W Q (.stmt .null k A stk M', log)) :
     Reach (openLTS L E') I W Q (.stmt (.while cnd body) k A stk M, log) := by
   refine reach_heap_test hIK
     (s' := fun M' => if x ≠ 0 then .stmt body (.loopWhile cnd body k) A stk M' else .stmt .null k A stk M')
     notAsm_whileCond hE hf hv only_whileS rfl (fun _ _ => only_whileV) (fun _ => by split <;> rfl) hI ?_
   intro M' hI' hI''
-  obtain ⟨m₀', hF', hm, hn, hq⟩ := hF.heapInv hI'
+  obtain ⟨m₀', hF', hm, hn, hq⟩ := hF.heapInvMono hI'
   by_cases hx : x = 0
   · simp only [hx, ne_eq, not_true_eq_false, ↓reduceIte] at hI'' ⊢
     exact hf' m₀' M' hF' hm hn hI'.frame hI'.blocks hq hI'.choices (hI'.cells hE) hx hI''
