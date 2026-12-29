@@ -15,7 +15,8 @@ of two adjacent `malloc`'d blocks (one past the end of `b₁` is the start
 of `b₂`), with both blocks alive and no choice made for its class. Such a
 `q` arises from a placement the `malloc` contract admits (the blocks
 adjacent; not a claim about glibc's placement) and the boundary address
-converted back to a pointer (`(int *)(unsigned long)(p + 4)`): a plain
+converted back to a pointer (`(int *)(unsigned long)(p + 4)`, `b₁` of
+four `int`s, so `p + 4` is one past its end, C17 6.5.6p8): a plain
 `p + 4` keeps `b₁`'s provenance. The
 memory reads `q` as ambiguous (`Mem.norm`), so `q` points to `b₂` only
 by `PtrTo`'s second case. The cells are `HCells`; in the view both read
@@ -29,14 +30,17 @@ The stores (`reach_vcg_assignHHeapInt`, the view-lift twin of the heap
 store): `q[1] = p[0];` and `*q = p[0];` store through `q`'s ambiguous
 cell into `b₂`, a block of the environment's heap. The view locates the
 element at its literal. In the real run `q`'s class is committed at two
-different points: for `q[1]` by the pointer step (`Mem.PtrAdd.ambUp`,
-which returns the block pointer `b₂ + 4`; the store then makes no
+different points: for `q[1]` by the pointer step (`Red.ptrAdd`, whose
+result `Mem.PtrAdd.ambUp` gives as the block pointer `b₂ + 4` and whose
+memory `Mem.commitAdd` records the choice; the store then makes no
 choice), for `*q` by the store itself (which cannot be deferred while
-the choice is unmade, `Red.defer`). `ptrAdd_amb_commits`,
-`store_amb_commits` and `store_amb_not_deferred` check the two steps; the statement fixtures give the
-stored bytes at `b₂` (`cellValAt`) at a real memory of the run
-(`HInv`), which records which choices may have changed, not the choice
-made.
+the choice is unmade, `Red.defer`). `ptrAdd_amb_commits` (over the
+`Red.ptrAdd` step), `store_amb_commits` and `store_amb_not_deferred`
+check the two steps. The statement fixtures' continuations run at the
+written memory `setMem M₁ …`, for `M₁` the memory before the write, a
+real memory of the run (`HInv`, which records which choices may have
+changed, not the choice made), and read the stored bytes back at `b₂`
+(`cellValAt`) there.
 `*r = 7;` stores through a local `r` that is no cell, holding an
 ambiguity already committed to its upper block: the view locates it at
 its literal (`litC`), with no cell at all.
@@ -215,10 +219,11 @@ theorem storeView (hF : FrB heap L m₀ A S M) {l : SrcPos} {sp sq : Slot} (hlp 
     (ty := tI) (cat' := .rvalue) (i := .mk (.intConst 0) tI .rvalue l)
 
 /-- **`q[1] = p[0];`** through `q`'s ambiguous cell into the heap block
-`b₂`: the continuation runs at a real memory `M₁` of the run (`HInv`:
+`b₂`: the continuation runs at the written memory `setMem M₁ b₂ 4 …`,
+for `M₁` the memory before the write, a real memory of the run (`HInv`:
 `M`, possibly with choices of the cells' classes made), with the frame
-written on both sides and the bytes at `b₂ + 4` reading back `p[0]`'s
-value (`cellValAt`). -/
+written on both sides and the bytes at `b₂ + 4` of the written memory
+reading back `p[0]`'s value (`cellValAt`). -/
 example (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {l : SrcPos} {sp sq : Slot}
     (hlp : look S "p" = some sp) (hlq : look S "q" = some sq) (hspq : sp.b ≠ sq.b) (hlo : LayOK L A tP .ptr)
     (hacc : accessOf L.target (L.enums A.unit) tI = some (.int 4 true, 4)) {b₁ b₂ : BlockId} {i : Nat}
@@ -309,18 +314,29 @@ example (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {l : SrcPos} {sr : Slot}
 
 /-! The two points where the real run commits `q`'s class. -/
 
-/-- **`q + 1` commits `q`'s class** (`Mem.PtrAdd.ambUp`): the pointer step
-by a positive offset returns the block pointer into the upper block, and
-the step's memory (`Mem.commitAdd`) records the choice. So `q[1] = p[0];`
-reaches its store with a literal location, and the store makes no
-choice. -/
-theorem ptrAdd_amb_commits {M : Mem} {b₁ b₂ : BlockId} {i : Nat} (hch : M.choiceOf i = none) {r : Ptr}
-    (hr : M.PtrAdd (.amb b₁ b₂ i .whole) 4 r) :
-    r = .blk b₂ 4 .whole ∧ (M.commitAdd (.amb b₁ b₂ i .whole) 4).choiceOf i = some true := by
-  refine ⟨?_, by simpa [Mem.commitAdd] using PtrTo.choiceOf_commit_self (b₁ := b₁) (b₂ := b₂) (s := .whole) hch⟩
-  cases hr with
-  | ambUp => rfl
-  | ambDown _ _ hk => omega
+/-- **`q + 1` commits `q`'s class**: the pointer step (`Red.ptrAdd`) by a
+positive offset, both blocks live and no choice made, returns the block
+pointer into the upper block (`Mem.PtrAdd.ambUp`), and its memory
+(`Mem.commitAdd`) records the choice. So `q[1] = p[0];` reaches its
+store with a literal location, and the store makes no choice. -/
+theorem ptrAdd_amb_commits {L : Linked} {A : Act} {M : Mem} {b₁ b₂ : BlockId} {i : Nat}
+    (hch : M.choiceOf i = none) (ha₁ : M.aliveB b₁ = true) (ha₂ : M.aliveB b₂ = true) {e j : Ast.Expr}
+    {ty : QualType} {f₁ f₂ : Footprint} {r : RExpr} {M' : Mem}
+    (hred : Red ⟨L, A⟩ (.op (.ptrAdd e j 4 false) ty [.val (.ptr (.amb b₁ b₂ i .whole)) f₁, .val (.int 1) f₂]) M r M') :
+    r = .val (.ptr (.blk b₂ 4 .whole)) (f₁ ++ f₂) ∧ M'.choiceOf i = some true := by
+  have hc := PtrTo.choiceOf_commit_self (m := M) (b₁ := b₁) (b₂ := b₂) (s := .whole) hch
+  cases hred
+  case ptrAdd p' hpa =>
+    have hn : M.norm (.amb b₁ b₂ i .whole) = .amb b₁ b₂ i .whole := by simp [Mem.norm, hch, ha₁, ha₂]
+    rw [hn] at hpa
+    cases hpa with
+    | ambUp => exact ⟨rfl, by simpa [Mem.commitAdd] using hc⟩
+    | ambDown => simp_all
+  case pendLift i' _ _ _ hk =>
+    match i', hk with
+    | 0, hk => simp at hk
+    | 1, hk => simp at hk
+  all_goals simp_all [vmStride]
 
 /-- **`*q = p[0];`'s store commits `q`'s class**: the store through the
 still-uncommitted ambiguity records the choice (`Mem.Store`, at
