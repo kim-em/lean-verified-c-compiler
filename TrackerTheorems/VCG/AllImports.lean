@@ -22,6 +22,11 @@ import TrackerTheorems.VCG.CallAsg
 import TrackerTheorems.VCG.CallExtCtx
 import TrackerTheorems.VCG.CallAsgL
 import TrackerTheorems.VCG.CallAsgCmp
+import TrackerTheorems.VCG.CallArgHeap
+import TrackerTheorems.VCG.Examples.CallArgHeap
+import TrackerTheorems.VCG.CallArgHeapStmt
+import TrackerTheorems.VCG.Examples.CallArgHeapPtr
+import TrackerTheorems.VCG.Examples.CallArgHeapGraphRow
 import TrackerTheorems.VCG.CallComma
 import TrackerTheorems.VCG.CallG
 import TrackerTheorems.VCG.CallNest
@@ -49,6 +54,7 @@ import TrackerTheorems.VCG.Examples.CallAsgL
 import TrackerTheorems.VCG.Examples.CallNest
 import TrackerTheorems.VCG.Examples.CondOp
 import TrackerTheorems.VCG.Examples.Check206
+import TrackerTheorems.VCG.Examples.Check156
 import TrackerTheorems.VCG.Examples.Call
 import TrackerTheorems.VCG.Examples.CallFacts
 import TrackerTheorems.VCG.Examples.CallProgram
@@ -109,6 +115,8 @@ import TrackerTheorems.VCG.Examples.HeapOp
 import TrackerTheorems.VCG.HeapCond
 import TrackerTheorems.VCG.Examples.HeapCond
 import TrackerTheorems.VCG.HeapAssign
+import TrackerTheorems.VCG.HeapAssignPtr
+import TrackerTheorems.VCG.Examples.HeapAssignPtr
 import TrackerTheorems.VCG.HeapOp
 import TrackerTheorems.VCG.AsgCmpV
 import TrackerTheorems.VCG.AsgCmpS

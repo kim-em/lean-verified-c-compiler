@@ -26,18 +26,48 @@ def HCells (m : Mem) (E : List HCell) : Prop :=
 def ChoicesFromL (m M : Mem) (E : List HCell) : Prop :=
   ∀ j, M.choiceOf j = m.choiceOf j ∨ ∃ c ∈ E, ∃ b₁ b₂ i s, c.q = .amb b₁ b₂ i s ∧ m.ambRep j = m.ambRep i
 
-/-- **A real memory of the run**: `m₀` with only choices of `E`'s
-classes made, each `true`. -/
+/-- **No choice of `m` is undone in `m'`**: index by index of the raw
+table `ambChoice` (not through the classes, `choiceOf`), a recorded
+choice stays. -/
+def ChoiceMono (m m' : Mem) : Prop := ∀ i v, m.ambChoice i = some v → m'.ambChoice i = some v
+
+theorem ChoiceMono.refl (m : Mem) : ChoiceMono m m := fun _ _ h => h
+
+theorem ChoiceMono.trans {m₁ m₂ m₃ : Mem} (h₁ : ChoiceMono m₁ m₂) (h₂ : ChoiceMono m₂ m₃) : ChoiceMono m₁ m₃ :=
+  fun i v h => h₂ i v (h₁ i v h)
+
+/-- A commit records a choice only in a class with none. -/
+theorem ChoiceMono.commit (m : Mem) (q : Ptr) (s : Bool) : ChoiceMono m (m.commit q s) := by
+  intro j v h
+  cases q with
+  | amb b₁ b₂ i t =>
+    simp only [Mem.commit]
+    split
+    · rename_i hn
+      simp only [Mem.choiceOf] at hn
+      have hj : j ≠ m.ambRep i := by rintro rfl; rw [hn] at h; cases h
+      simp [hj, h]
+    · exact h
+  | _ => exact h
+
+/-- **A real memory of the run**: the invariant the run of an expression
+of the fragment keeps from its entry memory `m₀` (each step commits at
+most a cell's pointer, `MStep`). It does not say the memory was reached
+by such commits; it guarantees: `m` is `m₀` with another choice table;
+the choices seen through the classes (`choiceOf`) differ from `m₀`'s
+only by new `true` choices (`frame`), all in `E`'s classes (`choices`);
+and no raw entry of `m₀`'s table is changed (`mono`). -/
 structure HInv (m₀ : Mem) (E : List HCell) (m : Mem) : Prop where
   eq : ∃ f, m = { m₀ with ambChoice := f }
   frame : HeapFrame m₀ m []
   choices : ChoicesFromL m₀ m E
+  mono : ChoiceMono m₀ m
 
 namespace HInv
 variable {m₀ m : Mem} {E : List HCell}
 
 theorem refl (m₀ : Mem) (E : List HCell) : HInv m₀ E m₀ :=
-  ⟨⟨m₀.ambChoice, rfl⟩, .refl _, fun _ => .inl rfl⟩
+  ⟨⟨m₀.ambChoice, rfl⟩, .refl _, fun _ => .inl rfl, .refl m₀⟩
 
 theorem blocks (h : HInv m₀ E m) : m.blocks = m₀.blocks := by
   obtain ⟨f, rfl⟩ := h.eq; rfl
@@ -55,7 +85,7 @@ theorem cells (h : HInv m₀ E m) (hE : HCells m₀ E) : HCells m E := by
   simp only [ptrCellAt, h.blocks]; exact h₁
 
 theorem commit (h : HInv m₀ E m) {c : HCell} (hc : c ∈ E) : HInv m₀ E (m.commit c.q true) := by
-  refine ⟨?_, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, h.mono.trans (.commit m c.q true)⟩
   · obtain ⟨f, rfl⟩ := h.eq
     exact ⟨_, commit_eq _ _ _⟩
   · exact h.frame.trans (.commit m c.q)
@@ -72,7 +102,7 @@ end HInv
 
 theorem HFrag.src_red {X : Ctx} {E : List HCell} {e : Ast.Expr} (hf : HFrag e) {m m' : Mem} {x' : RExpr}
     (hr : Red X (.src e) m x' m') : m' = m ∧ (∀ m₁, Red X (.src e) m₁ x' m₁) ∧ RRel E x' x' := by
-  have hn : ∀ n ty cat loc, e = .mk n ty cat loc → HNode n := fun n ty cat loc he => ⟨ty, cat, loc, he ▸ hf⟩
+  have hn : ∀ n ty cat loc, e = .mk n ty cat loc → HNode n ty := fun n ty cat loc he => ⟨cat, loc, he ▸ hf⟩
   cases hf <;> cases hr <;> simp_all [kidsOf, vmKids]
   all_goals first
     | exact ⟨fun _ => .intConst, .val (by simp)⟩
@@ -411,6 +441,103 @@ theorem hred_conv {k : ConvKind} {e₁ : Ast.Expr} {cst fe : Bool} {rp} {ty : Qu
     | exact (hs'.not_pend ‹_›).elim
     | (cases h₁; exact (hke.not_loc (by simp [hx])).elim)
 
+/-- **The simulation of a `nullToPointer` conversion of a related
+operand** (`Conv.nullInt`, `Conv.nullPtr`): the integer `0` becomes the null
+pointer on both sides, and a pointer is passed on, related as it was. -/
+theorem hred_null {e₁ : Ast.Expr} {cst fe : Bool} {rp} {ty : QualType}
+    {ke : RExpr} {ks : List RExpr} (hke : PE ⟨L, a⟩ (hview m₀ E) e₁ ke) (hs : RRels E ks [ke])
+    {x' : RExpr} {m' : Mem} (hr : Red ⟨L, a⟩ (.op (.conv .nullToPointer e₁ cst fe rp) ty ks) m x' m') :
+    ∃ xv', Red ⟨L, a⟩ (.op (.conv .nullToPointer e₁ cst fe rp) ty [ke]) (hview m₀ E) xv' (hview m₀ E) ∧
+      RRel E x' xv' ∧ MStep E m m' := by
+  have hs' := hs
+  cases hs with | cons h₁ hs =>
+  cases hs
+  cases hr
+  case conv =>
+    rename_i hc
+    cases h₁ with
+    | ptr hl =>
+      cases hc <;> first
+        | exact ⟨_, .conv .nullPtr, .ptr hl, .inl rfl⟩
+        | (simp_all; done)
+    | val hnp =>
+      cases hc <;> first
+        | exact ⟨_, .conv .nullInt, .ptr (.refl E _), .inl rfl⟩
+        | exact absurd rfl (hnp _)
+        | (simp_all; done)
+  all_goals first
+    | (simp_all [storeLhs, liftThrough, Ast.Expr.ty]; done)
+    | exact (hs'.not_pend ‹_›).elim
+    | (cases h₁; exact (hke.not_loc (by simp)).elim)
+    | skip
+
+/-- **The simulation of a pointer-to-pointer conversion of the fragment**
+(`HConv`: one that adds qualifiers or is from `void *`, `Conv.ptrToPtr`,
+or `Red.convQualImplicit`): the pointer is passed on, related as it was. -/
+theorem hred_pconv {e₁ : Ast.Expr} {cst fe : Bool} {rp} {ty : QualType}
+    (hc : HConv .pointerToPointer e₁ ty)
+    {ke : RExpr} {ks : List RExpr} (hs : RRels E ks [ke])
+    {x' : RExpr} {m' : Mem} (hr : Red ⟨L, a⟩ (.op (.conv .pointerToPointer e₁ cst fe rp) ty ks) m x' m') :
+    ∃ xv', Red ⟨L, a⟩ (.op (.conv .pointerToPointer e₁ cst fe rp) ty [ke]) (hview m₀ E) xv' (hview m₀ E) ∧
+      RRel E x' xv' ∧ MStep E m m' := by
+  obtain ⟨q, hq, hc⟩ : ∃ q, ty.ty = .pointer q ∧ (addsQuals e₁.ty.ty q = true ∨ fromVoidPtr e₁.ty.ty = true) := by
+    rcases hc with hc | hc | ⟨hc, -⟩ | hc | ⟨hc, -⟩ | ⟨-, hc⟩ <;>
+      first | exact hc | cases hc | simp [intConvKind] at hc
+  have hs' := hs
+  cases hs with | cons h₁ hs =>
+  cases hs
+  cases hr
+  case conv =>
+    rename_i hcv
+    cases h₁ with
+    | ptr hl =>
+      cases hcv <;> first
+        | exact ⟨_, .conv (.ptrToPtr hq (hc.elim (fun h => .inr (.inl h)) .inl)), .ptr hl, .inl rfl⟩
+        | (simp_all; done)
+    | val hnp => cases hcv <;> first | exact absurd rfl (hnp _) | (simp_all; done)
+  case convQualImplicit =>
+    rename_i hqo
+    cases h₁ with
+    | ptr hl => exact ⟨_, .convQualImplicit hqo, .ptr hl, .inl rfl⟩
+    | val hnp => exact absurd rfl (hnp _)
+  all_goals first
+    | (simp_all [storeLhs, liftThrough, Ast.Expr.ty]; done)
+    | exact (hs'.not_pend ‹_›).elim
+    | skip
+
+/-- **The simulation of an identity cast of a pointer** (`castSameB`,
+`Conv.castPtr`): the pointer is passed on, related as it was. -/
+theorem hred_pcast {e₁ : Ast.Expr} {cst fe : Bool} {rp} {ty : QualType} {cat : ValueCat} {loc : SrcPos}
+    (hv : (ptrVal ⟨L, a⟩ (hview m₀ E) (.mk (.conv .cast e₁ cst fe rp) ty cat loc)).isSome)
+    {ke : RExpr} {ks : List RExpr} (hke : PE ⟨L, a⟩ (hview m₀ E) e₁ ke) (hs : RRels E ks [ke])
+    {x' : RExpr} {m' : Mem} (hr : Red ⟨L, a⟩ (.op (.conv .cast e₁ cst fe rp) ty ks) m x' m') :
+    ∃ xv', Red ⟨L, a⟩ (.op (.conv .cast e₁ cst fe rp) ty [ke]) (hview m₀ E) xv' (hview m₀ E) ∧
+      RRel E x' xv' ∧ MStep E m m' := by
+  obtain ⟨p, hp⟩ := isSome_iff'.mp hv
+  obtain ⟨hq, hcs⟩ := ptrVal_cast_inv hp
+  obtain ⟨q₀, hq₀, -⟩ := castSameB_iff hcs
+  have hs' := hs
+  cases hs with | cons h₁ hs =>
+  cases hs
+  cases hr
+  case conv =>
+    rename_i hcv
+    cases h₁ with
+    | ptr hl =>
+      cases hcv <;> first
+        | exact ⟨_, .conv (.castPtr ‹_› ‹_›), .ptr hl, .inl rfl⟩
+        | (simp_all; done)
+        | (simp_all [castSameB]; done)
+    | val hnp =>
+      obtain ⟨q', fp', -, -, he⟩ := hke.done_ptr (by simp [RExpr.done]) (by simp [hq])
+      cases he
+      exact absurd rfl (hnp _)
+  all_goals first
+    | (simp_all [storeLhs, liftThrough, Ast.Expr.ty]; done)
+    | exact (hs'.not_pend ‹_›).elim
+    | (cases h₁; exact (hke.not_loc (by simp)).elim)
+    | skip
+
 theorem hred_ptrAdd (hE : HCells m₀ E) (hI : HInv m₀ E m) {a₁ i₁ : Ast.Expr} {sz : Nat} {sub : Bool}
     {ty : QualType} {cat : ValueCat} {loc : SrcPos} {ka ki : RExpr} {ks : List RExpr}
     (hv : (ptrVal ⟨L, a⟩ (hview m₀ E) (.mk (.ptrAdd a₁ i₁ sz sub) ty cat loc)).isSome)
@@ -665,29 +792,21 @@ theorem hred (hE : HCells m₀ E) (hI : HInv m₀ E m) {e₀ : Ast.Expr} {x xv :
   | deref _ hk => cases hrel with | op _ hs => exact hred_deref hk hs hr
   | decay hv hk =>
     cases hrel with | op hn hs =>
-    obtain ⟨_, _, _, hf⟩ := hn
+    obtain ⟨_, _, hf⟩ := hn
     cases hf with | conv _ hf => exact hred_decay hf hv hk hs hr
-  | ptrDiff => cases hrel with | op hn _ => obtain ⟨_, _, _, hf⟩ := hn; cases hf
+  | ptrDiff => cases hrel with | op hn _ => obtain ⟨_, _, hf⟩ := hn; cases hf
   | member hv hk => cases hrel with | op _ hs => exact hred_member hE hI hv hk hs hr
   | mload hv hk =>
     cases hrel with | op _ hs => cases hs with | cons h hs => cases hs; exact hred_mload hE hI hv hk h hr
   | mpload hv hk =>
     cases hrel with | op _ hs => cases hs with | cons h hs => cases hs; exact hred_mpload hE hI hv hk h hr
   | addrOf hv hk => cases hrel with | op _ hs => exact hred_addrOf hv hk hs hr
-  | pconv => cases hrel with | op hn _ => obtain ⟨_, _, _, hf⟩ := hn; cases hf with | conv hc _ => simp [HConv, intConvKind] at hc
-  | pnull => cases hrel with | op hn _ => obtain ⟨_, _, _, hf⟩ := hn; cases hf with | conv hc _ => simp [HConv, intConvKind] at hc
-  | pcast hv _ =>
-    cases hrel with | op hn _ =>
-    obtain ⟨_, _, _, hf⟩ := hn
-    cases hf with
-    | conv hc _ =>
-      obtain ⟨p, hp⟩ := isSome_iff'.mp hv
-      obtain ⟨-, hcs⟩ := ptrVal_cast_inv hp
-      obtain ⟨q₀, hq₀, -⟩ := castSameB_iff hcs
-      rcases hc with hc | hc | ⟨-, ik, hik⟩
-      · cases hc
-      · cases hc
-      · rw [hik] at hq₀; cases hq₀
+  | pconv =>
+    cases hrel with | op hn hs =>
+    obtain ⟨_, _, hf⟩ := hn
+    cases hf with | conv hc _ => exact hred_pconv hc hs hr
+  | pnull _ hk => cases hrel with | op _ hs => exact hred_null hk hs hr
+  | pcast hv hk => cases hrel with | op _ hs => exact hred_pcast hv hk hs hr
 
 end
 
