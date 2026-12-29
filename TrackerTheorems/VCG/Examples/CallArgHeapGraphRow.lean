@@ -39,14 +39,20 @@ undone (`ChoiceMono`).
 
 **`g` an uncommitted ambiguity** (`.amb b₁ b₂ j`, a `malloc` result),
 the row shifted by `κ = 8 * (mm * v)` bytes. The model's pointer step
-(`Mem.PtrAdd`) never makes a shifted ambiguity: `g + 0` is the ambiguity
-itself (`ambZero`), and `g + κ`, `κ > 0`, the block pointer `.blk b₂ κ`
-with the class committed to `b₂` (`ambUp`, `Mem.commitAdd`).
-`rowAdd_zero_keeps` and `rowAdd_commits` check the step. So the callee's
-predicate is `PtrTo` as it is (PermsetOpenP's `ArgP`): its literal case,
-or its ambiguous case at offset 0. `rowArg_ptrTo` gives it of the real
-argument, the literal for `κ > 0`; `call156` (from `argView156`'s slots
-and cells) passes the callee `RowArg`, that and `j` not chosen `false`.
+(`Mem.PtrAdd`, on the pointer as memory reads it, `Mem.norm`) never makes
+a shifted ambiguity. With both candidates live and no choice made, `g + 0`
+is the ambiguity itself (`ambZero`), and `g + κ`, `κ > 0`, the block
+pointer `.blk b₂ κ` with the class committed to `b₂` (`ambUp`,
+`Mem.commitAdd`); with the lower candidate dead, memory already reads `g`
+as `.blk b₂ 0`. `rowAdd_zero_keeps` and `rowAdd_commits` check the step.
+So the pointer the callee needs is `PtrTo` as it is (`PtrToM`, the first
+conjunct of PermsetOpenP's `ArgP`): its literal case, or its ambiguous
+case at offset 0. `rowArg_ptrTo` gives it of the real argument, the
+literal for `κ > 0`; `call156` (from `argView156`'s slots and cells)
+passes the callee `RowArg`, that and `j` not chosen `false`, with the
+rule's `HInv` and `VRels`. The rest of `ArgP` for an ambiguous row (its
+upper candidate alive, `UpperOK`, both candidates below `next`) and the
+rest of `permset`'s precondition are the caller's, from its own facts.
 The rule's frame (`HInv`) leaves whether `j` is chosen in the call's
 memory open; `call156_zero` (`lab[i] = 0`) and `call156_pos` (`m = 2`,
 `lab[i] = 3`) are the two instances.
@@ -183,12 +189,14 @@ abbrev permsetCall (r : VarRef) (tF tFP : QualType) (rest : Array Ast.Expr) (fty
 
 /-- **The real first argument against the view's literal** `.blk b k`
 (`VRels.ptrTo`): a pointer to `b` at `k` in the call's memory `M₁`, and,
-for `k > 0`, that literal itself. Only an ambiguity can stand for the
-view's literal of a cell, and the cells' bound (`HCells`: a cell's
-offset is short of one past the end, which at naugraph.c:156 is
-`lab[i] < n`) puts an ambiguity's at 0 (`PtrTo.amb_off`), so a positive
-offset leaves only literal leaves (`Mem.PtrAdd.ambUp` gives the block
-pointer). -/
+for `k > 0`, that literal itself. A real leaf other than the view's
+literal is a cell's pointer standing for the cell's literal; an
+ambiguous cell's offset is 0, as `HCells` bounds each cell's offset
+short of one past the end of its block (`PtrTo.amb_off`), so a leaf at
+a positive offset is a literal (`Mem.PtrAdd.ambUp` gives the block
+pointer). No bound on `k` itself is needed here: the view's value of the
+row already lies in `b₂` (`ptrVal_rowE`'s `8 * (mm * v) ≤ size`, which
+at naugraph.c:156 is `lab[i] < n` for `g`'s `8 * m * n` bytes). -/
 theorem rowArg_ptrTo {M M₁ : Mem} {E : List HCell} (hE : HCells M E) (hI : HInv M E M₁) {ws vs : List Val}
     (hws : VRels E ws vs) {b : BlockId} {k : Nat} (hv : vs[0]? = some (.ptr (.blk b k .whole))) :
     ∃ p, ws[0]? = some (.ptr p) ∧ PtrTo M₁ p b k ∧ (0 < k → p = .blk b k .whole) := by
@@ -419,16 +427,28 @@ uncommitted ambiguity of `cells156`, the row `κ = 8 * (mm * v)` bytes into
 (`PtrTo`), is the literal `.blk b₂ κ` when `κ > 0`, and `g`'s class is
 not committed to its lower block. The rule's frame (`HInv`) leaves
 whether `j` is chosen in `M₁` open (`HeapFrame.choice`: kept, or made
-`true`); the callee's `ArgP` (PermsetOpenP) accepts either.
+`true`); the callee's `ArgP` (PermsetOpenP) allows either choice state,
+given its other premises for an ambiguous argument (the upper candidate
+alive, `UpperOK`, both candidates below `next`), which are the caller's.
 `rowAdd_commits` and `rowAdd_zero_keeps` check the step itself. -/
 def RowArg (M₁ : Mem) (ws : List Val) (b₂ : BlockId) (j κ : Nat) : Prop :=
   ∃ q, ws[0]? = some (.ptr q) ∧ PtrTo M₁ q b₂ κ ∧ (0 < κ → q = .blk b₂ κ .whole) ∧ M₁.choiceOf j ≠ some false
 
+/-- At a positive offset the row `RowArg` gives is the literal. -/
+theorem RowArg.lit {M₁ : Mem} {ws : List Val} {b₂ : BlockId} {j κ : Nat} (h : RowArg M₁ ws b₂ j κ) (hκ : 0 < κ) :
+    ws[0]? = some (.ptr (.blk b₂ κ .whole)) := by
+  obtain ⟨q, hq, -, hl, -⟩ := h
+  rw [hq, hl hκ]
+
 /-- **naugraph.c:156 with `g` an uncommitted ambiguity**: from the
 slots of `g`, `lab`, `m` and `i` (`argView156`'s premises) and the other
 arguments' values `vs` in the view, the call steps by
-`reach_vcg_callGHStmt`, its callee's precondition needing of the row only
-`RowArg` (`rowArg_ptrTo`, `HInv.choice_ne_false`). -/
+`reach_vcg_callGHStmt`, at the row's offset `κ = 8 * (mm * v)`. Every
+premise and the continuation get what the rule gives them (`HInv`,
+`VRels` of the arguments against the view's values, and the
+continuation's frame exports), and the callee's precondition and the
+continuation also get `RowArg` for the row (`rowArg_ptrTo`,
+`HInv.choice_ne_false`). -/
 theorem call156 (hIK : IKeep I K) (hF : FrB true L m₀ A S M) (hK : ∀ b, K b → b < m₀.next)
     (hT : L.target = .x86_64_linux) {sg sl sm si : Slot} (hlg : look S "g" = some sg)
     (hll : look S "lab" = some sl) (hlm : look S "m" = some sm) (hli : look S "i" = some si) (hgl : sg.b ≠ sl.b)
@@ -438,7 +458,7 @@ theorem call156 (hIK : IKeep I K) (hF : FrB true L m₀ A S M) (hK : ∀ b, K b 
     (hvm : sm.v = .int mm) (hvi : si.v = .int iv)
     {b₁ b₂ bl : BlockId} {j : Nat} (hq : ptrCellAt M sg.b 0 8 = some (.amb b₁ b₂ j .whole)) (hne : b₁ ≠ b₂)
     (hch : M.choiceOf j = none) {blk : Block} (hb : M.blocks b₂ = some blk) (ha : blk.alive = true)
-    (ho : blk.isObject = true) (hs : 8 * (mm * v) ≤ blk.size) (hs0 : 0 < blk.size)
+    (ho : blk.isObject = true) {κ : Nat} (hκ : 8 * (mm * v) = κ) (hs : κ ≤ blk.size) (hs0 : 0 < blk.size)
     (hp : ptrCellAt M sl.b 0 8 = some (.blk bl 0 .whole)) {len : Nat} {f : Nat → Int}
     (hA : IntsAt M bl 0 4 true len f) (hk : iv < len) (hf : f iv = v) (hw : mm * v < 2 ^ 64) (hm4 : mm < 2 ^ 31)
     (hv4 : v < 2 ^ 31)
@@ -446,15 +466,27 @@ theorem call156 (hIK : IKeep I K) (hF : FrB true L m₀ A S M) (hK : ∀ b, K b 
     (hvs : argVals ⟨L, A⟩ (hview M (cells156 sg.b sl.b b₁ b₂ bl j)) rest.toList = some vs)
     (hrb : refBlock ⟨L, A⟩ r = some bg) (hS : OpenSpec L E' I W u d b Pre Post) (hstk : Internal stk)
     (hok : ∀ M₁ ws, HInv M (cells156 sg.b sl.b b₁ b₂ bl j) M₁ →
-      VRels (cells156 sg.b sl.b b₁ b₂ bl j) ws (.ptr (.blk b₂ (8 * (mm * v)) .whole) :: vs) →
+      VRels (cells156 sg.b sl.b b₁ b₂ bl j) ws (.ptr (.blk b₂ κ .whole) :: vs) →
       CallOK L A u sym d b fty bg (#[rowE p] ++ rest) ws M₁)
-    (hpre : ∀ M₁ ws, RowArg M₁ ws b₂ j (8 * (mm * v)) → Pre log ws M₁)
-    (hsc : ∀ M₁ ws w log' M', Post log ws M₁ w log' M' → ScalarVal w)
-    (bs : List BlockId) (hPK : ∀ M₁ ws w log' M', Post log ws M₁ w log' M' → ∃ cs, KeepsOn M₁ M' bs cs)
+    (hpre : ∀ M₁ ws, HInv M (cells156 sg.b sl.b b₁ b₂ bl j) M₁ →
+      VRels (cells156 sg.b sl.b b₁ b₂ bl j) ws (.ptr (.blk b₂ κ .whole) :: vs) → RowArg M₁ ws b₂ j κ →
+      Pre log ws M₁)
+    (hsc : ∀ M₁ ws w log' M', HInv M (cells156 sg.b sl.b b₁ b₂ bl j) M₁ →
+      VRels (cells156 sg.b sl.b b₁ b₂ bl j) ws (.ptr (.blk b₂ κ .whole) :: vs) → Post log ws M₁ w log' M' →
+      ScalarVal w)
+    (bs : List BlockId)
+    (hPK : ∀ M₁ ws w log' M', HInv M (cells156 sg.b sl.b b₁ b₂ bl j) M₁ →
+      VRels (cells156 sg.b sl.b b₁ b₂ bl j) ws (.ptr (.blk b₂ κ .whole) :: vs) → Post log ws M₁ w log' M' →
+      ∃ cs, KeepsOn M₁ M' bs cs)
     (hI : I (.stmt (.expr (permsetCall r tF tFP rest fty tR ld lc p)) k A stk M, log))
-    (h : ∀ M₁ ws w log' M', RowArg M₁ ws b₂ j (8 * (mm * v)) → Post log ws M₁ w log' M' →
+    (h : ∀ M₁ m₁ ws w log' M' cs, HInv M (cells156 sg.b sl.b b₁ b₂ bl j) M₁ →
+      VRels (cells156 sg.b sl.b b₁ b₂ bl j) ws (.ptr (.blk b₂ κ .whole) :: vs) → RowArg M₁ ws b₂ j κ →
+      FrB true L m₁ A S M₁ → m₁.next = m₀.next → HeapFrame m₀ m₁ [] → HeapFrame M M₁ [] →
+      (∃ f, M₁ = { M with ambChoice := f } ∧ m₁ = { m₀ with ambChoice := f }) → ChoiceMono M M₁ →
+      Post log ws M₁ w log' M' → KeepsOn M₁ M' bs cs → FrB true L (overlay m₁ M' bs cs) A (forget S bs) M' →
       I (.stmt .null k A stk M', log') → Reach (openLTS L E') I W Q (.stmt .null k A stk M', log')) :
     Reach (openLTS L E') I W Q (.stmt (.expr (permsetCall r tF tFP rest fty tR ld lc p)) k A stk M, log) := by
+  subst hκ
   obtain ⟨hE, hrow⟩ := argView156 (p := p) hF hT hlg hll hlm hli hgl hloG hloL hloI hacc hlm' hli' hvm hvi hq hne hch
     hb ha ho hs hs0 hp hA hk hf hw hm4 hv4
   have hv : argVals ⟨L, A⟩ (hview M (cells156 sg.b sl.b b₁ b₂ bl j)) (#[rowE p] ++ rest).toList =
@@ -471,10 +503,8 @@ theorem call156 (hIK : IKeep I K) (hF : FrB true L m₀ A S M) (hK : ∀ b, K b 
       rcases he with he | he
       · simp at he; subst he; exact hfrag_rowE p
       · exact hrest e he)
-    hv hok hIK hK hI (fun M₁ ws hI₁ hws => hpre M₁ ws (harg M₁ ws hI₁ hws))
-    (fun M₁ ws w log' M' _ _ hpo => hsc M₁ ws w log' M' hpo) bs
-    (fun M₁ ws w log' M' _ _ hpo => hPK M₁ ws w log' M' hpo)
-    fun M₁ _ ws w log' M' _ hI₁ hws _ _ _ _ _ _ hpo _ _ hI' => h M₁ ws w log' M' (harg M₁ ws hI₁ hws) hpo hI'
+    hv hok hIK hK hI (fun M₁ ws hI₁ hws => hpre M₁ ws hI₁ hws (harg M₁ ws hI₁ hws)) hsc bs hPK
+    fun M₁ m₁ ws w log' M' cs hI₁ hws => h M₁ m₁ ws w log' M' cs hI₁ hws (harg M₁ ws hI₁ hws)
 
 /-- **naugraph.c:156 at `lab[i] = 0`**: the row is `g + 0`, and the
 callee is given the real argument `q` pointing to the start of `b₂` in
@@ -482,7 +512,8 @@ the call's memory (`PtrTo`, by its literal or its ambiguous case) with
 `g`'s class not committed to its lower block. The rule's frame leaves
 whether `j` is chosen in `M₁` open; the step itself commits nothing
 (`rowAdd_zero_keeps`: the result is the ambiguity, the memory as it was),
-and the callee's `ArgP` accepts the ambiguity uncommitted or committed up. -/
+and the callee's `ArgP` allows the ambiguity uncommitted or committed up,
+given its other premises for an ambiguous argument, which are the caller's. -/
 theorem call156_zero (hIK : IKeep I K) (hF : FrB true L m₀ A S M) (hK : ∀ b, K b → b < m₀.next)
     (hT : L.target = .x86_64_linux) {sg sl sm si : Slot} (hlg : look S "g" = some sg)
     (hll : look S "lab" = some sl) (hlm : look S "m" = some sm) (hli : look S "i" = some si) (hgl : sg.b ≠ sl.b)
@@ -501,23 +532,32 @@ theorem call156_zero (hIK : IKeep I K) (hF : FrB true L m₀ A S M) (hK : ∀ b,
     (hok : ∀ M₁ ws, HInv M (cells156 sg.b sl.b b₁ b₂ bl j) M₁ →
       VRels (cells156 sg.b sl.b b₁ b₂ bl j) ws (.ptr (.blk b₂ 0 .whole) :: vs) →
       CallOK L A u sym d b fty bg (#[rowE p] ++ rest) ws M₁)
-    (hpre : ∀ M₁ ws q, ws[0]? = some (.ptr q) → PtrTo M₁ q b₂ 0 → M₁.choiceOf j ≠ some false → Pre log ws M₁)
-    (hsc : ∀ M₁ ws w log' M', Post log ws M₁ w log' M' → ScalarVal w)
-    (bs : List BlockId) (hPK : ∀ M₁ ws w log' M', Post log ws M₁ w log' M' → ∃ cs, KeepsOn M₁ M' bs cs)
+    (hpre : ∀ M₁ ws, HInv M (cells156 sg.b sl.b b₁ b₂ bl j) M₁ →
+      VRels (cells156 sg.b sl.b b₁ b₂ bl j) ws (.ptr (.blk b₂ 0 .whole) :: vs) → RowArg M₁ ws b₂ j 0 →
+      Pre log ws M₁)
+    (hsc : ∀ M₁ ws w log' M', HInv M (cells156 sg.b sl.b b₁ b₂ bl j) M₁ →
+      VRels (cells156 sg.b sl.b b₁ b₂ bl j) ws (.ptr (.blk b₂ 0 .whole) :: vs) → Post log ws M₁ w log' M' →
+      ScalarVal w)
+    (bs : List BlockId)
+    (hPK : ∀ M₁ ws w log' M', HInv M (cells156 sg.b sl.b b₁ b₂ bl j) M₁ →
+      VRels (cells156 sg.b sl.b b₁ b₂ bl j) ws (.ptr (.blk b₂ 0 .whole) :: vs) → Post log ws M₁ w log' M' →
+      ∃ cs, KeepsOn M₁ M' bs cs)
     (hI : I (.stmt (.expr (permsetCall r tF tFP rest fty tR ld lc p)) k A stk M, log))
-    (h : ∀ M₁ ws w log' M', Post log ws M₁ w log' M' →
+    (h : ∀ M₁ m₁ ws w log' M' cs, HInv M (cells156 sg.b sl.b b₁ b₂ bl j) M₁ →
+      VRels (cells156 sg.b sl.b b₁ b₂ bl j) ws (.ptr (.blk b₂ 0 .whole) :: vs) → RowArg M₁ ws b₂ j 0 →
+      FrB true L m₁ A S M₁ → m₁.next = m₀.next → HeapFrame m₀ m₁ [] → HeapFrame M M₁ [] →
+      (∃ f, M₁ = { M with ambChoice := f } ∧ m₁ = { m₀ with ambChoice := f }) → ChoiceMono M M₁ →
+      Post log ws M₁ w log' M' → KeepsOn M₁ M' bs cs → FrB true L (overlay m₁ M' bs cs) A (forget S bs) M' →
       I (.stmt .null k A stk M', log') → Reach (openLTS L E') I W Q (.stmt .null k A stk M', log')) :
     Reach (openLTS L E') I W Q (.stmt (.expr (permsetCall r tF tFP rest fty tR ld lc p)) k A stk M, log) :=
   call156 (v := 0) hIK hF hK hT hlg hll hlm hli hgl hloG hloL hloI hacc hlm' hli' hvm hvi hq hne hch hb ha ho
-    (by simp) hs0 hp hA hk hf (by simp) hm4 (by omega) hrest (by simpa using hvs) hrb hS hstk
-    (fun M₁ ws hI₁ hws => hok M₁ ws hI₁ (by simpa using hws))
-    (fun M₁ ws ⟨q, hq', hP, _, hc⟩ => hpre M₁ ws q hq' (by simpa using hP) hc) hsc bs hPK hI
-    fun M₁ ws w log' M' _ hpo hI' => h M₁ ws w log' M' hpo hI'
+    (by simp) (Nat.zero_le _) hs0 hp hA hk hf (by simp) hm4 (by omega) hrest hvs hrb hS hstk hok hpre hsc bs hPK hI h
 
 /-- **naugraph.c:156 at `m = 2`, `lab[i] = 3`**: the row is 6 words
-(48 bytes) into `b₂`, and the callee is given the literal `.blk b₂ 48`
-(`rowArg_ptrTo`: a positive offset leaves no ambiguous leaf) with `g`'s
-class not committed to its lower block. The rule's frame leaves whether
+(48 bytes) into `b₂`, and the callee is given `RowArg` at 48: the real
+argument is the literal `.blk b₂ 48` (`RowArg.lit`; `rowArg_ptrTo`: a
+positive offset leaves no ambiguous leaf), with `g`'s class not
+committed to its lower block. The rule's frame leaves whether
 `j` is chosen in `M₁` open; the step itself commits it to `b₂`
 (`rowAdd_commits`), and the callee's `ArgP` accepts the literal either
 way. -/
@@ -539,17 +579,26 @@ theorem call156_pos (hIK : IKeep I K) (hF : FrB true L m₀ A S M) (hK : ∀ b, 
     (hok : ∀ M₁ ws, HInv M (cells156 sg.b sl.b b₁ b₂ bl j) M₁ →
       VRels (cells156 sg.b sl.b b₁ b₂ bl j) ws (.ptr (.blk b₂ 48 .whole) :: vs) →
       CallOK L A u sym d b fty bg (#[rowE p] ++ rest) ws M₁)
-    (hpre : ∀ M₁ ws, ws[0]? = some (.ptr (.blk b₂ 48 .whole)) → M₁.choiceOf j ≠ some false → Pre log ws M₁)
-    (hsc : ∀ M₁ ws w log' M', Post log ws M₁ w log' M' → ScalarVal w)
-    (bs : List BlockId) (hPK : ∀ M₁ ws w log' M', Post log ws M₁ w log' M' → ∃ cs, KeepsOn M₁ M' bs cs)
+    (hpre : ∀ M₁ ws, HInv M (cells156 sg.b sl.b b₁ b₂ bl j) M₁ →
+      VRels (cells156 sg.b sl.b b₁ b₂ bl j) ws (.ptr (.blk b₂ 48 .whole) :: vs) → RowArg M₁ ws b₂ j 48 →
+      Pre log ws M₁)
+    (hsc : ∀ M₁ ws w log' M', HInv M (cells156 sg.b sl.b b₁ b₂ bl j) M₁ →
+      VRels (cells156 sg.b sl.b b₁ b₂ bl j) ws (.ptr (.blk b₂ 48 .whole) :: vs) → Post log ws M₁ w log' M' →
+      ScalarVal w)
+    (bs : List BlockId)
+    (hPK : ∀ M₁ ws w log' M', HInv M (cells156 sg.b sl.b b₁ b₂ bl j) M₁ →
+      VRels (cells156 sg.b sl.b b₁ b₂ bl j) ws (.ptr (.blk b₂ 48 .whole) :: vs) → Post log ws M₁ w log' M' →
+      ∃ cs, KeepsOn M₁ M' bs cs)
     (hI : I (.stmt (.expr (permsetCall r tF tFP rest fty tR ld lc p)) k A stk M, log))
-    (h : ∀ M₁ ws w log' M', Post log ws M₁ w log' M' →
+    (h : ∀ M₁ m₁ ws w log' M' cs, HInv M (cells156 sg.b sl.b b₁ b₂ bl j) M₁ →
+      VRels (cells156 sg.b sl.b b₁ b₂ bl j) ws (.ptr (.blk b₂ 48 .whole) :: vs) → RowArg M₁ ws b₂ j 48 →
+      FrB true L m₁ A S M₁ → m₁.next = m₀.next → HeapFrame m₀ m₁ [] → HeapFrame M M₁ [] →
+      (∃ f, M₁ = { M with ambChoice := f } ∧ m₁ = { m₀ with ambChoice := f }) → ChoiceMono M M₁ →
+      Post log ws M₁ w log' M' → KeepsOn M₁ M' bs cs → FrB true L (overlay m₁ M' bs cs) A (forget S bs) M' →
       I (.stmt .null k A stk M', log') → Reach (openLTS L E') I W Q (.stmt .null k A stk M', log')) :
     Reach (openLTS L E') I W Q (.stmt (.expr (permsetCall r tF tFP rest fty tR ld lc p)) k A stk M, log) :=
   call156 (mm := 2) (v := 3) hIK hF hK hT hlg hll hlm hli hgl hloG hloL hloI hacc hlm' hli' hvm hvi hq hne hch hb
-    ha ho hs hs0 hp hA hk hf (by omega) (by omega) (by omega) hrest hvs hrb hS hstk hok
-    (fun M₁ ws ⟨q, hq', _, hlit, hc⟩ => hpre M₁ ws (by rw [hq', hlit (by omega)]) hc) hsc bs hPK hI
-    fun M₁ ws w log' M' _ hpo hI' => h M₁ ws w log' M' hpo hI'
+    ha ho rfl hs hs0 hp hA hk hf (by omega) (by omega) (by omega) hrest hvs hrb hS hstk hok hpre hsc bs hPK hI h
 
 end
 
