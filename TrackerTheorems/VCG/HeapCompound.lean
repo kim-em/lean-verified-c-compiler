@@ -385,7 +385,9 @@ gp[i];`): the slot's new value the operation's on its old value and the
 view's value of `e`, converted to `x`'s type and wrapped; the frame is
 carried with an entry memory of the same choices (`FrB.heapInv`), and the
 memory before the store is a real memory of the run (`HInv`)
-(`reach_vcg_compoundSlot`'s heap twin). -/
+(`reach_vcg_compoundSlot`'s heap twin). The continuation is handed `HInv`
+itself, so once `HInv` carries the choices' monotonicity (#1841) no
+separate conjunct relating the entry memory's choices is needed. -/
 theorem reach_vcg_compoundHSlot (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {x : String} {s : Slot}
     (hl : look S x = some s) {n : Nat} {sg : Bool} {al : Nat} (hlay : s.lay = .int n sg al) {z : Int}
     (hv : s.v = .int z) {t : QualType} {l : SrcPos} (hlo : LayOK L A t (.int n sg al)) {kl : IntKind}
