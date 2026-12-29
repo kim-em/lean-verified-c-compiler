@@ -101,9 +101,10 @@ evaluation ends in that one. An offset of 0 is asked of a block pointer
 only (`IAS.PtrH.zero`). `O` and `R` are evaluated in either memory, so
 their values must not depend on the choices (`ChoiceBlind`). -/
 
-/-- **`e`'s values do not depend on the ambiguity choices**: every
-subexpression has the same values in any memory with its choices
-replaced. A variable's read is (`ChoiceBlind.varRd`). -/
+/-- **`e`'s values do not depend on the ambiguity choices**: for every
+subexpression, the three partial evaluators `ValsAgree` compares give the
+same results, `none` included, in any memory with its choices replaced. A
+variable's read is (`ChoiceBlind.varRd`). -/
 def ChoiceBlind (X : Ctx) (e : Ast.Expr) : Prop :=
   ∀ (m : Mem) (f : Nat → Option Bool) e₀, Sub e₀ e → ValsAgree X { m with ambChoice := f } m e₀
 
@@ -228,9 +229,10 @@ theorem commit_same (hM : HC q M₀ M) : M.commit q true = M₀.commit q true :=
 end HC
 
 /-- Whether a form of the run is still before the pointer addition's step:
-the form is not yet evaluated, is the pointer addition, or has it as the
-first operand of its node. After that step, the run's memory is the form's
-memory with `q`'s class committed (`XC.stepH`). -/
+going down first operands and through pending stores (`.pend`), it stops
+`true` at an unevaluated expression or the pointer addition's node, and
+`false` at anything else (a value, a location). After that step, the run's
+memory is the form's memory with `q`'s class committed (`XC.stepH`). -/
 def preA : RExpr → Bool
   | .src _ => true
   | .op (.ptrAdd ..) _ _ => true
@@ -249,9 +251,10 @@ abbrev _root_.VerifiedCC.Logic.IAS.kk (S : IAS) (T : Target) : Int := (if S.sub 
 
 /-- **The premises of `*(O + I)` read through `q`**, `IAS.PtrOK`'s with
 `O`'s value a pointer `q` to offset `o0` of the live object `bo`
-(`PtrTo`) and the element at a nonnegative byte offset from it, an
-offset of 0 only from a block pointer; `O`'s values blind to the
-choices. -/
+(`PtrTo`) and the pointer addition's result at a nonnegative byte offset
+`S.off` from it, at most the block's size (one past its end is allowed
+here; `LdC.OK`'s cell premise asks for a readable element), an offset of
+0 only from a block pointer; `O`'s values blind to the choices. -/
 structure _root_.VerifiedCC.Logic.IAS.PtrH (L : Linked) (a : Act) (m : Mem) (S : IAS) (q : Ptr) : Prop where
   inc : Inc ⟨L, a⟩ m S.lv S.inc S.k S.ct S.bx S.n S.s S.al S.x S.r S.kl
   ptr : ptrVal ⟨L, a⟩ m S.O = some q
@@ -381,7 +384,7 @@ theorem _root_.VerifiedCC.Logic.IAS.PtrH.inert_ptrAdd (hM₀ : S.InM L.target m 
     slice := fun hs => hex _ (.of_eq rfl) (Shape.refl _) hs.1 }
 
 /-- **The pointer addition's step**, its operands evaluated: the block
-pointer at the element, in the form's memory with `q`'s class committed
+pointer at `S.off`, which may be one past the block, in the form's memory with `q`'s class committed
 (by a positive offset; at offset 0 `q` is a block pointer, which the
 commit leaves alone). -/
 theorem _root_.VerifiedCC.Logic.IAS.PtrH.red_ptrAdd (hM₀ : S.InM L.target m M₀) (hM : HC q M₀ M) {kO kI : RExpr} (hO : PE ⟨L, a⟩ m S.O kO)
@@ -1474,9 +1477,12 @@ cheapautom's `while (ptn[++i] > level)`, `ptn` a pointer parameter,
 heap-allocated or not): `O`'s value is a pointer `q` to byte `off` of the
 block `bo` (`PtrTo`; an ambiguous pointer such as `malloc`'s, with no
 choice made yet, is one at `off = 0`), which holds `len` integers of `ne`
-bytes from there (`IntsAt`). The index is positive, or `q` the block
-pointer itself. `O`'s and `R`'s values do not depend on the ambiguity
-choices (`ChoiceBlind`; a variable's read, `ChoiceBlind.varRd`). The loop
+bytes from there (`IntsAt`). The index is in `0 ≤ index < len`, and 0
+only when `q` is the block pointer itself. The test's first operand is
+the element's lvalue conversion itself, so an element type that promotes
+(`signed char`, C17 6.3.1.1p2) adds a node this rule does not take. `O`'s
+and `R`'s values do not depend on the ambiguity choices (`ChoiceBlind`; a
+variable's read, `ChoiceBlind.varRd`). The loop
 goes on with `x` updated, in the memory after `x`'s store with `q`'s class
 committed (the identity when it has a choice, or `q` is a block pointer),
 and the entry memory given the same choices, which keep every choice it
@@ -1596,8 +1602,10 @@ fmptn's `if (lab[++i] < lmin)`, `lab` a pointer parameter, heap-allocated
 or not), with `reach_vcg_whileIdxH`'s premises: `O`'s value is a pointer
 `q` to byte `off` of the block `bo` (`PtrTo`; an ambiguous pointer such as
 `malloc`'s, with no choice made yet, is one at `off = 0`), which holds
-`len` integers of `ne` bytes from there (`IntsAt`). The index is positive,
-or `q` the block pointer itself. `O`'s and `R`'s values do not depend on
+`len` integers of `ne` bytes from there (`IntsAt`). The index is in
+`0 ≤ index < len`, and 0 only when `q` is the block pointer itself; the
+test's first operand is the element's lvalue conversion itself, as in
+`reach_vcg_whileIdxH`. `O`'s and `R`'s values do not depend on
 the ambiguity choices (`ChoiceBlind`; a variable's read,
 `ChoiceBlind.varRd`). The branch taken runs with `x` updated, in the
 memory after `x`'s store with `q`'s class committed (the identity when it

@@ -101,8 +101,9 @@ abbrev idxLv (P : String) (tP tL : QualType) (p : SrcPos) : Ast.Expr :=
     (.mk (.incDec true true (.mk (.var (.local "i")) tI .lvalue p) (.signed 32) tI false) tI .rvalue p) 4 false)
     tP .rvalue p) true) tL .lvalue p
 
-/-- `P[++i] o R`, `P` of type `tP` pointing to `tL`, the read converted to
-`int`. -/
+/-- `P[++i] o R`, `P` of type `tP` pointing to `tL`, a possibly qualified
+`int`: the element's lvalue conversion gives the unqualified `int` read
+(C17 6.3.2.1p2), with no promotion node. -/
 abbrev idxCond (o : CmpOp) (P R : String) (tP tL : QualType) (p : SrcPos) : Ast.Expr :=
   .mk (.cmp o (.signed 32) (.mk (.conv .lvalue (idxLv P tP tL p) false false []) tI .rvalue p)
     (rd R tI p) false) tI .rvalue p
@@ -154,7 +155,7 @@ example {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : B
       (by rw [hg₀, hg]) hI')
 
 /-- **fmptn's inner test**, `lab` a `const int *` holding a block pointer,
-at any index from 0: the branch runs with the choice table unchanged. -/
+at any in-range index, 0 included: the branch runs with the choice table unchanged. -/
 example {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {log : List Event}
     (hIK : IKeep I K) {heap : Bool} {m₀ : Mem} {A : Act} {Sc : List Scope} {M : Mem} {kk : Cont}
     {stk : List Frame} {p : SrcPos} (hF : FrB heap L m₀ A Sc M) {s sp : Slot} (hl : look Sc "i" = some s)
