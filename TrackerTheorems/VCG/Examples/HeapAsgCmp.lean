@@ -238,6 +238,56 @@ example (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {l : SrcPos} {sp sq : Slo
   rw [e, hM]
   exact hmono j v hj
 
+/-- **The raw choices kept, consumed, the store the first commit**
+(`reach_vcg_iteAsgHDest`): the test of `iteStore0`,
+`if ((*q = p[0]) == x)`, whose store through the uncommitted `*q`
+records the choice in the same reduction as the byte write; the branch
+is given every raw entry (`some v`) of the entry memory's choice table
+still recorded in the branch memory. -/
+example (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {l : SrcPos} {sp sq : Slot}
+    (hlp : look S "p" = some sp) (hlq : look S "q" = some sq) (hspq : sp.b ≠ sq.b) (hlo : LayOK L A tP .ptr)
+    (hacc : accessOf L.target (L.enums A.unit) tI = some (.int 4 true, 4)) {b₁ b₂ : BlockId} {i : Nat}
+    (hp : ptrCellAt M sp.b 0 8 = some (.blk b₁ 0 .whole)) (hq : ptrCellAt M sq.b 0 8 = some (.amb b₁ b₂ i .whole))
+    (hne : b₁ ≠ b₂) (hch : M.choiceOf i = none) {len₁ : Nat} {f₁ : Nat → Int}
+    (hA₁ : IntsAt M b₁ 0 4 true len₁ f₁) (h₁ : 0 < len₁)
+    (hd : HeapDest m₀ M b₂) (hs : SlotAt M b₂ 0 4 4) (hKb : ¬ K b₂) (hK : ∀ b, K b → b < m₀.next) {y : Int}
+    (hy : pureVal ⟨L, A⟩ (hview M (cells sp.b sq.b b₁ b₂ i)) (xv l) = some y)
+    (hag : ∀ e₀, Sub e₀ (xv l) → ValsAgree ⟨L, A⟩ (hview (VerifiedCC.Logic.setMem M b₂ 0 (ib (f₁ 0)))
+      (cells sp.b sq.b b₁ b₂ i)) (hview M (cells sp.b sq.b b₁ b₂ i)) e₀)
+    (hav : LoadsAvoid ⟨L, A⟩ (hview M (cells sp.b sq.b b₁ b₂ i)) b₂ (xv l)) {t f : Stmt}
+    (hI : I (.stmt (.ite (cnd0 l) t f) k A stk M, log))
+    (h : ∀ M₁ : Mem, (∀ j v, m₀.ambChoice j = some v →
+        (VerifiedCC.Logic.setMem M₁ b₂ 0 (ib (f₁ 0))).ambChoice j = some v) →
+      I (.stmt (if cmpRes .eq (f₁ 0) y ≠ 0 then t else f) k A stk (VerifiedCC.Logic.setMem M₁ b₂ 0 (ib (f₁ 0))), log) →
+      Reach (openLTS L E') I W Q
+        (.stmt (if cmpRes .eq (f₁ 0) y ≠ 0 then t else f) k A stk (VerifiedCC.Logic.setMem M₁ b₂ 0 (ib (f₁ 0))),
+          log)) :
+    Reach (openLTS L E') I W Q (.stmt (.ite (cnd0 l) t f) k A stk M, log) := by
+  obtain ⟨blk₂, hb₂, hok, hw⟩ := hs
+  have ha₂ : M.aliveB b₂ = true := by simp only [Mem.aliveB, hb₂]; exact hok.2.1
+  have hs₂ : 0 < M.blockSize b₂ := by simp only [Mem.blockSize, hb₂]; have := hok.2.2.2.1; omega
+  obtain ⟨hE, hqv, hv⟩ := storeView (l := l) hF hlp hlq hspq hlo hacc hp hq hne hch hA₁ h₁ ha₂ hs₂
+  have hloc : locVal ⟨L, A⟩ (hview M (cells sp.b sq.b b₁ b₂ i)) (lder "q" l) = some (.blk b₂ 0 .whole) := by
+    rw [locVal_deref]; exact hqv
+  have hcne : ∀ c ∈ cells sp.b sq.b b₁ b₂ i, c.sb ≠ b₂ := by
+    intro c hc
+    simp only [cells, List.mem_cons, List.not_mem_nil, or_false] at hc
+    have hne₂ : ∀ {s : Slot} {x : String}, look S x = some s → s.b ≠ b₂ := fun hl =>
+      hF.dest_ne_slot hd (lookL_mem hl).1
+    rcases hc with rfl | rfl
+    · exact hne₂ hlp
+    · exact hne₂ hlq
+  refine reach_vcg_iteAsgHDest hIK hF hE (hfrag_lder "q" l) hloc rfl
+    (by simp [volFree, namedObj, ptrObj]) hacc rfl ⟨blk₂, hb₂, hok, hw⟩ hd (hfrag_idx "p" 0 l) hv
+    (by decide) (.conv (.inl rfl) .var) hy hag hav hcne hKb hK hI
+    fun m₀' M₁ _ _ _ _ hq' _ _ _ _ hI' => h M₁ ?_ hI'
+  obtain ⟨f, hM, -, hmono⟩ := hq'
+  have e : ∀ m : Mem, ∀ bs, (VerifiedCC.Logic.setMem m b₂ 0 bs).ambChoice = m.ambChoice := fun m bs => by
+    unfold VerifiedCC.Logic.setMem; split <;> rfl
+  intro j v hj
+  rw [e, hM]
+  exact hmono j v hj
+
 end
 
 end VerifiedCC.Logic.VCG.Examples.HeapAsgCmpEx

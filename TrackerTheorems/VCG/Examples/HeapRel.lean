@@ -186,8 +186,7 @@ theorem whileDeadLow (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {l : SrcPos}
 /-- **The raw choices kept, consumed** (`reach_vcg_iteRelTo`, through
 `reach_vcg_iteRelH`): the test of `iteEnters`, its branch given every
 raw entry (`some v`) of the entry memory's choice table still recorded
-in the branch memory, the class `i` committed by the comparison or not
-(the raw conjunct of the rule's choice export). -/
+in the branch memory (the raw conjunct of the rule's choice export). -/
 example (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {l : SrcPos} {sp sq st : Slot}
     (hlq : look S "q" = some sq) (hlt : look S "t" = some st)
     (hspq : sp.b ≠ sq.b) (htp : sp.b ≠ st.b) (htq : sq.b ≠ st.b) (hlo : LayOK L A tP .ptr)
@@ -226,6 +225,36 @@ example (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {l : SrcPos} {sp sq st : 
   refine reach_vcg_whileRelTo hIK hF hE hsame (.inl rfl) (.conv (.inl rfl) .var) (.conv (.inl rfl) .var) hv hI
     (fun _ M' _ _ _ _ _ hq' _ _ _ hI' => ?_)
     (fun _ _ _ _ _ _ _ _ _ _ h0 _ => absurd h0 (by decide))
+  obtain ⟨f, hM, -, hmono⟩ := hq'
+  exact h M' (fun j v hj => by rw [hM]; exact hmono j v hj) hI'
+
+/-- **The raw choices kept, consumed, at the loop's exit**
+(`reach_vcg_whileRelTo`'s and `reach_vcg_whileRelH`'s exit
+continuation): the test of `whileEmpty`, false, the `.null`
+continuation given every raw entry (`some v`) of the entry memory's
+choice table still recorded. -/
+example (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {l : SrcPos} {sq st : Slot}
+    (hlq : look S "q" = some sq) (hlt : look S "t" = some st) (hlo : LayOK L A tP .ptr)
+    {b₁ b₂ : BlockId} {i : Nat}
+    (hq : ptrCellAt M sq.b 0 8 = some (.amb b₁ b₂ i .whole)) (ht : ptrCellAt M st.b 0 8 = some (.amb b₁ b₂ i .whole))
+    (hch : M.choiceOf i = some false ∨ (M.choiceOf i = none ∧ M.aliveB b₂ = false))
+    (hlv : M.isLiveObject b₁) {body : Stmt}
+    (hI : I (.stmt (.while (lt l) body) k A stk M, log))
+    (h : ∀ M', (∀ j v, m₀.ambChoice j = some v → M'.ambChoice j = some v) →
+      I (.stmt .null k A stk M', log) → Reach (openLTS L E') I W Q (.stmt .null k A stk M', log)) :
+    Reach (openLTS L E') I W Q (.stmt (.while (lt l) body) k A stk M, log) := by
+  have hE : HCells M [] := fun _ hc => absurd hc List.not_mem_nil
+  have hv : ∀ {x : String} {s : Slot}, look S x = some s → ptrCellAt M s.b 0 8 = some (.amb b₁ b₂ i .whole) →
+      VerifiedCC.Logic.ptrVal ⟨L, A⟩ (hview M []) (pv x l) = some (.amb b₁ b₂ i .whole) := fun hl hc =>
+    hF.ptrVal_at hl hlo (ptrCellAt_to_hview_off (fun _ hc => absurd hc List.not_mem_nil) hc)
+  have hlit : litF (hview M []) (.amb b₁ b₂ i .whole) = .blk b₁ (M.blockSize b₁) .whole := by
+    rcases hch with hc | ⟨hc, ha⟩ <;> simp [litF, hview_choiceOf, hview_aliveB, hview_blockSize, *]
+  have hk := FKeep.of_noAmb (M := M) (E := []) (fun _ hc => absurd hc List.not_mem_nil) (.amb b₁ b₂ i .whole)
+  have hP := PRelH.of hF.base.ok hE
+    (fun _ hc => absurd hc List.not_mem_nil) (o := .lt) (.inl rfl) (.conv (.inl rfl) .var) (.conv (.inl rfl) .var)
+    (hv hlq hq) (hv hlt ht) hlit hlit hk hk (isLiveObject_to_hview hlv)
+  refine reach_vcg_whileRelH hIK hF hP hI (fun _ _ _ _ _ _ _ _ _ _ h0 _ => absurd h0 (by simp [rx, cmpNum]))
+    (fun _ M' _ _ _ _ _ hq' _ _ _ hI' => ?_)
   obtain ⟨f, hM, -, hmono⟩ := hq'
   exact h M' (fun j v hj => by rw [hM]; exact hmono j v hj) hI'
 
