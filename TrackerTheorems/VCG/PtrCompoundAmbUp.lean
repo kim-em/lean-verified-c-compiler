@@ -36,7 +36,7 @@ memory after the commit, then the value with the store made, in `storePtrMem` of
 * `reach_vcg_nullForIncPtrCompoundAmb`: the `for` step through an ambiguity uncommitted or
   committed to `b₂`, both cases in one, the continuation's frame at `m₀.commit … true` in both.
 * `reach_vcg_nullForIncPtrCompoundLit`: the `for` step for a pointer whose literal is a block
-  pointer (`litC`; updatecan's `++i, ph += M`, naugraph.c:160, after pass 1 committed `ph`).
+  pointer (`litC`; updatecan's `++i, ph += M`, naugraph.c:155, after pass 1 committed `ph`).
 -/
 
 namespace VerifiedCC.Logic.VCG
@@ -803,8 +803,8 @@ theorem reach_vcg_nullForIncPtrCompoundAmbUp (hIK : IKeep I K) (hF : FrB heap L 
 /-- **The end of a pass through a `for` body whose step is `++i, p += n`, `p` holding any
 pointer `q` whose move (`hadd`) is a block pointer** (`reach_vcg_nullForIncPtrCompound`'s
 `.blk` slot value generalised: an ambiguity committed to its upper block moves as its
-literal, `addPtr_litC`): the frame at the same entry memory, `i`'s and `p`'s slots the only
-blocks written (`KeptOut`), and every choice as it was. -/
+literal, `addPtr_litC`): the frame at the same entry memory, every block below `M.next` other
+than `i`'s and `p`'s slots as in `M` (`KeptOut`), and every choice as it was. -/
 theorem reach_vcg_nullForIncPtrCompoundTo (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {x : String}
     {s : Slot} (hl : look S x = some s) {n : Nat} {sg : Bool}
     {al : Nat} (hlay : s.lay = .int n sg al) {z : Int} (hv : s.v = .int z) {t : QualType} {l : SrcPos}
@@ -858,9 +858,9 @@ ambiguity `.amb b₁ b₂ j ps` moved up, uncommitted or committed to its upper 
 `++i, gi += m`, the class committed by naugraph.c:665's heap test, or not yet): the premises of
 `reach_vcg_nullForIncPtrCompoundAmbUp` with the choice either case `HInv.choice_cases` leaves.
 In both cases the continuation gets the frame at the entry memory after the commit
-(`m₀.commit … true`, which is `m₀` when the class is committed already), `i`'s and `p`'s slots
-the only blocks written over the committed memory (`KeptOut`), and the class committed to
-`b₂`. -/
+(`m₀.commit … true`, which is `m₀` when the class is committed already), every block below
+`M.next` other than `i`'s and `p`'s slots as in the committed memory `M.commit … true`
+(`KeptOut`), and the class committed to `b₂`. -/
 theorem reach_vcg_nullForIncPtrCompoundAmb (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {x : String}
     {s : Slot} (hl : look S x = some s) {n : Nat} {sg : Bool}
     {al : Nat} (hlay : s.lay = .int n sg al) {z : Int} (hv : s.v = .int z) {t : QualType} {l : SrcPos}
@@ -918,9 +918,10 @@ theorem reach_vcg_nullForIncPtrCompoundAmb (hIK : IKeep I K) (hF : FrB heap L m�
 /-- **The end of a pass through a `for` body whose step is `++i, p += n`, `p` holding a pointer
 `q` whose literal is a block pointer** (`litC M q = .blk bq off ps`: a block pointer, or an
 ambiguity already committed to its upper block, as `reach_vcg_ptrCompoundStmt`; updatecan's
-`++i, ph += m` at naugraph.c:160 after pass 1 committed `ph`): `reach_vcg_nullForIncPtrCompound`
-with the move of the literal (`hadd`, `addPtr_litC`). The continuation gets the frame, `i`'s and
-`p`'s slots the only blocks written (`KeptOut`), and every choice as it was. -/
+`++i, ph += m` at naugraph.c:155 after pass 1 committed `ph`): `reach_vcg_nullForIncPtrCompound`
+with the move of the literal (`hadd`, `addPtr_litC`). The continuation gets the frame, every
+block below `M.next` other than `i`'s and `p`'s slots as in `M` (`KeptOut`), and every choice as
+it was. -/
 theorem reach_vcg_nullForIncPtrCompoundLit (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {x : String}
     {s : Slot} (hl : look S x = some s) {n : Nat} {sg : Bool}
     {al : Nat} (hlay : s.lay = .int n sg al) {z : Int} (hv : s.v = .int z) {t : QualType} {l : SrcPos}
