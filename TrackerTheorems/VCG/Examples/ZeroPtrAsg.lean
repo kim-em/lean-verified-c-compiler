@@ -263,7 +263,7 @@ example (hT : L.target = .x86_64_linux) (hIK : IKeep I K) (hF : FrB true L m₀ 
     (hloc : locVal ⟨L, A⟩ M (outLv oT oc f) = some (.blk bo 32 ps))
     (hbo : M.blocks bo = some (defaultOptBlk bdg)) {so : BlockId} {ns : List (BitVec 8)}
     (hso : refBlock ⟨L, A⟩ (.global "stdout" none) = some so) (hsvf : volFree ⟨L, A⟩ (stdoutLv f) = true)
-    (hcs : IntCell M so 0 8 ns) (hout : IntOut (M.bumpAmb.observe (.addr 0) (.addr 0) true) ns)
+    (hcs : IntCell M so 0 8 ns)
     (hI : I (.stmt (.expr (asg393 oT oc f)) k A stk M, log))
     (h : ∀ v, IntToPtr (M.bumpAmb.observe (.addr 0) (.addr 0) true) (BitVec.ofNat 64 (natOfBytes ns)) v → ∀ cs,
       FrB true L (setMem (addCons m₀ cs) ob 0 (ptrFrags v)) A S
@@ -277,9 +277,9 @@ example (hT : L.target = .x86_64_linux) (hIK : IKeep I K) (hF : FrB true L m₀ 
     (by simpa using ObsCon.addr (m := M.bumpAmb) (x := 0) (y := 0)))
   have hz : ZPtr ⟨L, A⟩ (M.bumpAmb.observe (.addr 0) (.addr 0) true) (stdoutLv f) so 0 8 ns :=
     ⟨rfl, access_op hT _ f, hsvf, .inr (.inl ⟨_, _, _, rfl, by simp [hso]⟩), ⟨.whole, by simp [locVal, hso]⟩,
-      hcs, hout⟩
+      hcs, hF₁.base.ok⟩
   exact reach_vcg_asgCondZeroPtr hIK hF hgr rfl hgvf (access_op hT _ f) hsl hobj hKob rfl (access_op hT _ f) hvf
-    (good_out hloc) hloc (defaultOpt_zeroCell hbo) (null_op f) rfl (PtrArm.ofInts hz hF₁.base.ok) hI
+    (good_out hloc) hloc (defaultOpt_zeroCell hbo) (null_op f) rfl (PtrArm.ofInts hz) hI
     (by rintro v _ ⟨hv, rfl⟩; exact h v hv)
 
 /-- `PtrArm.ofVar` for a cell holding the null pointer: it names no block,

@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import TrackerTheorems.VCG.ZeroPtr
+import TrackerTheorems.VCG.AmbExprS
 import TrackerTheorems.VCG.EnvMem
 import TrackerTheorems.VCG.HeapFrame
 import TrackerTheorems.VCG.ReachStore
@@ -29,8 +30,8 @@ is `.addr 0` (`intToPtr_zeroBytes`: no block at address 0).
 * `IntCell`, `load_intPtr`, `loadV_intPtr` and their inversions: the read,
   to each conversion of the bytes' value, in `m.bumpAmb`. `IntOut`: the
   value converts in every memory with more addresses revealed (so the read
-  is not stuck); `IntOut.zero`, and `IntOut.of_exposedAddr` (every exposed
-  block with an address, as at startup: one conversion is enough).
+  is not stuck), in every sound memory (`IntOut.of_memOK`: `IntToPtr` is
+  total under a consistent placement, `intToPtr_exists`).
 * `ZPtr`, `ZLP`: an object pointer lvalue designating such bytes, and the
   forms of the evaluation of its value, each with its memory.
 * `RV`: the evaluation of an expression from a memory to a pointer, its
@@ -230,74 +231,66 @@ theorem intToPtr_zeroBytes {m : Mem} (hz : NoZeroAddr m) {p : Ptr}
 
 /-- **The integer bytes `ns` convert to some pointer in every memory with
 more addresses revealed** (`Mem.RevealMore`), so their read is never stuck
-(`RedUB.placed`). -/
+(`RedUB.placed`); in a sound memory always (`IntOut.of_memOK`). -/
 def IntOut (m : Mem) (ns : List (BitVec 8)) : Prop :=
   ∀ m₁, Mem.RevealMore m m₁ → ∃ p, IntToPtr m₁ (BitVec.ofNat 64 (natOfBytes ns)) p
 
-/-- Zero bytes convert, to the null pointer. -/
-theorem IntOut.zero {m : Mem} (hz : NoZeroAddr m) : IntOut m (List.replicate 8 0) :=
-  fun _ hm => ⟨_, .none (not_cand_zero (hz.revealMore hm))⟩
-
-/-- **Every exposed block has an address** (as at startup, `InitMem`). -/
-def ExposedAddr (m : Mem) : Prop := ∀ b blk, m.blocks b = some blk → blk.exposed = true → blk.addr.isSome = true
-
-/-- An address given to a block with none (`Reveal.fresh`,
-`RevealDead.fresh`) changes no candidate of a conversion: under
-`ExposedAddr` the block is not exposed. -/
-theorem ExposedAddr.update {m : Mem} (hex : ExposedAddr m) {b : BlockId} {blk : Block}
-    (hb : m.blocks b = some blk) (ha : blk.addr = none) (a : Nat) :
-    ExposedAddr (m.update b { blk with addr := some a }) ∧
-      ∀ v b' blk' a', Cand (m.update b { blk with addr := some a }) v b' blk' a' ↔ Cand m v b' blk' a' := by
-  have he : blk.exposed = false := by
-    cases h : blk.exposed
-    · rfl
-    · have := hex b blk hb h; simp [ha] at this
-  refine ⟨fun b' blk' hb' he' => ?_, fun v b' blk' a' => ?_⟩
-  · simp only [Mem.update] at hb'
+/-- **Alive blocks have not died**, in every memory with more addresses
+revealed (`MInv.died`): revealing changes only addresses. -/
+theorem RevealMore.liveDied {m m₁ : Mem} (hm : Mem.RevealMore m m₁)
+    (hd : ∀ b blk, m.blocks b = some blk → blk.alive = true → blk.died = none) :
+    ∀ b blk, m₁.blocks b = some blk → blk.alive = true → blk.died = none := by
+  have hu : ∀ {m : Mem} {b : BlockId} {blk : Block} (a : Nat), m.blocks b = some blk →
+      (∀ b blk, m.blocks b = some blk → blk.alive = true → blk.died = none) →
+      ∀ b' blk', (m.update b { blk with addr := some a }).blocks b' = some blk' → blk'.alive = true →
+        blk'.died = none := by
+    intro m b blk a hb hd b' blk' hb' ha
+    simp only [Mem.update] at hb'
     split at hb'
-    · cases hb'; rfl
-    · exact hex b' blk' hb' he'
-  · simp only [Cand, Mem.update]
-    split
-    · subst_vars
-      constructor
-      · rintro ⟨h₁, -, -, h₄, -⟩; cases h₁; simp [he] at h₄
-      · rintro ⟨h₁, -, -, h₄, -⟩; rw [hb] at h₁; cases h₁; simp [he] at h₄
-    · exact Iff.rfl
-
-/-- **Revealing more addresses changes no candidate**, under `ExposedAddr`. -/
-theorem RevealMore.cand {m m₁ : Mem} (hm : Mem.RevealMore m m₁) (hex : ExposedAddr m) :
-    ExposedAddr m₁ ∧ m₁.ambNext = m.ambNext ∧ ∀ v b blk a, Cand m₁ v b blk a ↔ Cand m v b blk a := by
+    · cases hb'; exact hd b blk hb ha
+    · exact hd b' blk' hb' ha
   induction hm with
-  | refl => exact ⟨hex, rfl, fun _ _ _ _ => Iff.rfl⟩
+  | refl => exact hd
   | step hr _ ih =>
     cases hr with
-    | known => exact ih hex
-    | fresh hb _ ha _ =>
-      obtain ⟨h₁, h₂⟩ := hex.update hb ha _
-      obtain ⟨g₁, g₂, g₃⟩ := ih h₁
-      exact ⟨g₁, g₂, fun v b blk a => (g₃ v b blk a).trans (h₂ v b blk a)⟩
+    | known => exact ih hd
+    | fresh hb => exact ih (hu _ hb hd)
   | dead hr _ ih =>
     cases hr with
-    | fresh hb _ ha _ =>
-      obtain ⟨h₁, h₂⟩ := hex.update hb ha _
-      obtain ⟨g₁, g₂, g₃⟩ := ih h₁
-      exact ⟨g₁, g₂, fun v b blk a => (g₃ v b blk a).trans (h₂ v b blk a)⟩
-    | _ => exact ih hex
+    | fresh hb => exact ih (hu _ hb hd)
+    | _ => exact ih hd
 
-theorem intToPtr_of_cand {m m₁ : Mem} (hc : ∀ v b blk a, Cand m₁ v b blk a ↔ Cand m v b blk a)
-    (ha : m₁.ambNext = m.ambNext) {x : BitVec 64} {p : Ptr} (h : IntToPtr m x p) : IntToPtr m₁ x p := by
-  cases h with
-  | none hn => exact .none fun b blk a h => hn b blk a ((hc _ _ _ _).1 h)
-  | one h₁ hu => exact .one ((hc _ _ _ _).2 h₁) fun b' blk' a' h => hu b' blk' a' ((hc _ _ _ _).1 h)
-  | two hne h₁ h₂ e₁ e₂ => rw [← ha]; exact .two hne ((hc _ _ _ _).2 h₁) ((hc _ _ _ _).2 h₂) e₁ e₂
+/-- **Every address converts to a pointer** (`IntToPtr` is total) in a
+memory with a consistent placement whose alive blocks have not died: no
+candidate gives the address itself, one candidate a pointer into it, and
+two distinct candidates, placed apart while both alive, are the block
+ending at the address and the one starting there (`IntToPtr.two`). -/
+theorem intToPtr_exists {m : Mem} {pl : BlockId → Nat} (hc : Consistent m pl)
+    (hd : ∀ b blk, m.blocks b = some blk → blk.alive = true → blk.died = none) (x : BitVec 64) :
+    ∃ p, IntToPtr m x p := by
+  by_cases h : ∃ b blk a, Cand m x.toNat b blk a
+  · obtain ⟨b, blk, a, hc₁⟩ := h
+    by_cases h₂ : ∃ b' blk' a', Cand m x.toNat b' blk' a' ∧ b' ≠ b
+    · obtain ⟨b', blk', a', hc₂, hne⟩ := h₂
+      obtain ⟨hb, hal, -, -, ha, hle, hge⟩ := id hc₁
+      obtain ⟨hb', hal', -, -, ha', hle', hge'⟩ := id hc₂
+      have hp : pl b = a := (hc.1 b blk hb).2.2.2 a ha
+      have hp' : pl b' = a' := (hc.1 b' blk' hb').2.2.2 a' ha'
+      have hov : ∀ {B B' : Block}, B'.died = none → lifetimesOverlap B B' := by
+        intro B B' h; simp [lifetimesOverlap, h]
+      rcases hc.2.1 b b' blk blk' (Ne.symm hne) hb hb' (hov (hd _ _ hb' hal')) (hov (hd _ _ hb hal)) with h | h
+      · rw [hp, hp'] at h
+        exact ⟨_, .two (Ne.symm hne) hc₁ hc₂ (by omega) (by omega)⟩
+      · rw [hp, hp'] at h
+        exact ⟨_, .two hne hc₂ hc₁ (by omega) (by omega)⟩
+    · exact ⟨_, .one hc₁ fun b' blk' a' h => Classical.byContradiction fun hne => h₂ ⟨b', blk', a', h, hne⟩⟩
+  · exact ⟨_, .none fun b blk a h' => h ⟨b, blk, a, h'⟩⟩
 
-/-- **Under `ExposedAddr`, one conversion of `ns`'s value in `m` is
-enough** for `IntOut`: revealing more addresses keeps it. -/
-theorem IntOut.of_exposedAddr {m : Mem} {ns : List (BitVec 8)} (hex : ExposedAddr m) {p : Ptr}
-    (hp : IntToPtr m (BitVec.ofNat 64 (natOfBytes ns)) p) : IntOut m ns := fun _ hm => by
-  obtain ⟨-, ha, hc⟩ := RevealMore.cand hm hex
-  exact ⟨p, intToPtr_of_cand hc ha hp⟩
+/-- **In a sound memory every value converts**, also after revealing more
+addresses (`consistent_revealMore`, `RevealMore.liveDied`). -/
+theorem IntOut.of_memOK {m : Mem} (h : MemOK m) (ns : List (BitVec 8)) : IntOut m ns := fun _ hm => by
+  obtain ⟨pl, hc⟩ := consistent_revealMore hm h.minv.consistent
+  exact intToPtr_exists hc (RevealMore.liveDied hm h.minv.died) _
 
 /-- **The blocks a converted address names are shared, with an address**
 (`Cand`: exposed with an address; `ExposedShared`). -/
@@ -321,11 +314,10 @@ theorem intToPtr_shared {m : Mem} (h : MemOK m) {x : BitVec 64} {p : Ptr} (hp : 
 /-! ### The operand: the value of an object pointer lvalue holding integer bytes -/
 
 /-- **`lv` is a non-volatile lvalue of object pointer type** designating
-the integer bytes `ns` at offset `off` of block `b` (`IntCell`), whose
-value converts to a pointer in every memory with more addresses revealed
-(`IntOut`): `ZFn` with the chunk `.ptr` and any integer bytes. At
-nauty.c:366 and in the condition at nauty.c:393 the bytes are zero
-(`ZeroCell.intCell`, `IntOut.zero`). -/
+the integer bytes `ns` at offset `off` of block `b` (`IntCell`), in a
+sound memory (`MemOK`, so their value converts to a pointer, `ZPtr.out`):
+`ZFn` with the chunk `.ptr` and any integer bytes. At nauty.c:366 and in
+the condition at nauty.c:393 the bytes are zero (`ZeroCell.intCell`). -/
 structure ZPtr (X : Ctx) (m : Mem) (lv : Ast.Expr) (b off al : Nat) (ns : List (BitVec 8)) : Prop where
   ty : ptrTy lv.ty = true
   acc : accessOf X.L.target (X.L.enums X.act.unit) lv.ty = some (.ptr, al)
@@ -333,7 +325,11 @@ structure ZPtr (X : Ctx) (m : Mem) (lv : Ast.Expr) (b off al : Nat) (ns : List (
   good : Good X m lv
   loc : ∃ ps, locVal X m lv = some (.blk b off ps)
   cell : IntCell m b off al ns
-  out : IntOut m ns
+  ok : MemOK m
+
+theorem ZPtr.out {X : Ctx} {m : Mem} {lv : Ast.Expr} {b off al : Nat} {ns : List (BitVec 8)}
+    (hz : ZPtr X m lv b off al ns) : IntOut m ns :=
+  IntOut.of_memOK hz.ok ns
 
 section
 variable {X : Ctx} {m : Mem} {lv : Ast.Expr} {b off al : Nat} {ns : List (BitVec 8)} {cst fe : Bool}
@@ -1413,7 +1409,7 @@ theorem reach_vcg_asgZeroPtr (hIK : IKeep I K) (hF : FrB true L m₀ A S M) {x :
         (.mk (.conv .lvalue lv cst fe rp) zty zcat zloc)) ty cat loc)) k A stk M, log) := by
   have hnz := hF.base.ok.noZeroAddr
   have hz : ZPtr ⟨L, A⟩ M lv b off al (List.replicate 8 0) :=
-    ⟨hty, hacc, hvf, hgood, ⟨ps, hloc⟩, hcell.intCell, IntOut.zero hnz⟩
+    ⟨hty, hacc, hvf, hgood, ⟨ps, hloc⟩, hcell.intCell, hF.base.ok⟩
   obtain ⟨hs, rfl⟩ := lookL_mem hl
   have hok := hF.base.slots s (by simpa [flat] using hs)
   have hsl : SlotAt M s.b 0 8 8 := by
@@ -1523,7 +1519,7 @@ theorem PtrArm.ofVar {L : Linked} {A : Act} {K : BlockId → Prop} {S : List Sco
 /-- **The read of an object pointer lvalue holding integer bytes is a
 `PtrArm`** (as the read of glibc's `stdout` at nauty.c:393 when the
 environment started it as integer bytes, `C.EnvBytes`): `ZPtr` with the
-bytes `ns`, in a sound memory. Its outcomes are every pointer `p` the
+bytes `ns` (in a sound memory). Its outcomes are every pointer `p` the
 conversion of the bytes' value gives (`IntToPtr`), in `M₁.bumpAmb`
 (`Decode.ptrInts`): the frame is carried by `FrB.bumpAmb`, and the blocks
 `p` names are exposed with an address, so shared (`intToPtr_shared`), and
@@ -1531,15 +1527,15 @@ its fragments join (`ambJoin_intToPtr`: an ambiguous `p` has the fresh
 identifier `M₁.ambNext`). -/
 theorem PtrArm.ofInts {L : Linked} {A : Act} {K : BlockId → Prop} {S : List Scope} {M₁ : Mem} {lv : Ast.Expr}
     {b off al : Nat} {ns : List (BitVec 8)} {cst fe : Bool} {rp : List ConvKind} {zty : QualType}
-    {zcat : ValueCat} {zloc : SrcPos} (hz : ZPtr ⟨L, A⟩ M₁ lv b off al ns) (hok : MemOK M₁) :
+    {zcat : ValueCat} {zloc : SrcPos} (hz : ZPtr ⟨L, A⟩ M₁ lv b off al ns) :
     PtrArm L A K S M₁ (.mk (.conv .lvalue lv cst fe rp) zty zcat zloc)
       (fun p mf => IntToPtr M₁ (BitVec.ofNat 64 (natOfBytes ns)) p ∧ mf = M₁.bumpAmb) where
   eval := ⟨_, _, hz.rv, .src⟩
   frame := by rintro _ _ ⟨-, rfl⟩ _ hF; exact hF.bumpAmb
   heap := by rintro _ _ ⟨-, rfl⟩; exact HeapFrame.bumpAmb M₁
   sameMeta := by rintro _ _ ⟨-, rfl⟩ b blk hb; exact ⟨blk, hb, rfl, rfl, rfl, rfl, rfl, fun _ h => h⟩
-  shared := by rintro _ _ ⟨hp, rfl⟩ b₀ hb; exact intToPtr_shared hok hp hb
-  amb := by rintro _ _ ⟨hp, rfl⟩; exact ambJoin_intToPtr hok hp
+  shared := by rintro _ _ ⟨hp, rfl⟩ b₀ hb; exact intToPtr_shared hz.ok hp hb
+  amb := by rintro _ _ ⟨hp, rfl⟩; exact ambJoin_intToPtr hz.ok hp
 
 /-- **A block's recorded address is kept** (`IKeep`, for any `K`): every
 change of memory that keeps `K` (`Kept`) keeps each old block, with any
@@ -1603,7 +1599,7 @@ theorem reach_vcg_asgCondZeroPtr (hIK : IKeep I K) (hF : FrB true L m₀ A S M) 
         k A stk M, log) := by
   have hnz := hF.base.ok.noZeroAddr
   have hz : ZPtr ⟨L, A⟩ M lv b off al (List.replicate 8 0) :=
-    ⟨hty, hacc, hvf, hgood, ⟨ps, hloc⟩, hcell.intCell, IntOut.zero hnz⟩
+    ⟨hty, hacc, hvf, hgood, ⟨ps, hloc⟩, hcell.intCell, hF.base.ok⟩
   obtain ⟨⟨R, w, hT, hT₀⟩, hfr, hhf, hmeta, hsh, hamb⟩ := hArm
   have hR := hz.rvCond (cst := cst) (fe := fe) (rp := rp) (zty := zty) (zcat := zcat) (zloc := zloc) (fe₂ := fe₂)
     (cty := ccty) (ccat := ccat) (cloc := cloc) (e := e) (cat := pcat) (loc := ploc) hnz hnb hcty hT hT₀
