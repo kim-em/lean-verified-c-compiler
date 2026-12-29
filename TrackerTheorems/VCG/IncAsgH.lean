@@ -994,9 +994,9 @@ theorem IASH.OK.ty (hS : S.OK L a m) :
 
 theorem IASH.OK.len (hS : S.OK L a m) : S.bs.length = S.c.size := by
   have he := hS.enc
-  rcases hS.val with ⟨n, s, v, hc, hw, -⟩ | ⟨q, hc, hw, -⟩ <;> rw [hc] at he ⊢ <;> rw [hw] at he
-  · exact encode_length he (.inl ⟨n, s, v, rfl, rfl⟩)
-  · exact encode_length he (.inr ⟨q, rfl, rfl⟩)
+  rcases hS.val with ⟨n, s, v, hc, hw, -⟩ | ⟨q, hc, hw, -⟩
+  · rw [hc] at he ⊢; rw [hw] at he; exact encode_length he (.inl ⟨n, s, v, rfl, rfl⟩)
+  · rw [hw] at he; exact encode_length he (.inr ⟨q, hc, rfl⟩)
 
 theorem IASH.OK.rhs_good (hS : S.OK L a m) : Good ⟨L, a⟩ m S.R := by
   rcases hS.val with ⟨n, s, v, -, -, -, hr⟩ | ⟨q, -, -, -, hr⟩
