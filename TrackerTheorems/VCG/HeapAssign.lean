@@ -176,7 +176,7 @@ again one of the run (`HInv`). -/
 theorem RRel.step (hE : HCells m₀ E) (hI : HInv m₀ E m) {e : Ast.Expr} {r rv : RExpr}
     (hrel : RRel E r rv) (hpe : PE ⟨L, a⟩ (hview m₀ E) e rv) {r₀ x r' : RExpr} (hp : Plug r r₀ x r')
     {m' : Mem} (hr : Red ⟨L, a⟩ r₀ m x m') :
-    ∃ rv', PE ⟨L, a⟩ (hview m₀ E) e rv' ∧ RRel E r' rv' ∧ W rv' < W rv ∧ HInv m₀ E m' := by
+    ∃ rv', PE ⟨L, a⟩ (hview m₀ E) e rv' ∧ RRel E r' rv' ∧ W rv' < W rv ∧ HInv m₀ E m' ∧ MStep E m m' := by
   obtain ⟨rv₀, h₀, ex, back⟩ := hrel.plugE hp
   obtain ⟨_, hpa⟩ := ex rv₀
   obtain ⟨e₀, he₀, -⟩ := plug_PE hpa hpe
@@ -184,10 +184,7 @@ theorem RRel.step (hE : HCells m₀ E) (hI : HInv m₀ E m) {e : Ast.Expr} {r rv
   obtain ⟨rv', hpb, hr'⟩ := back hx
   obtain ⟨e₁, he₁, bk⟩ := plug_PE hpb hpe
   obtain ⟨-, hx₁, hw⟩ := red_PE he₁ hrv
-  refine ⟨rv', bk hx₁, hr', plug_W hpb hw, ?_⟩
-  rcases hm with rfl | ⟨cl, hcl, rfl⟩
-  · exact hI
-  · exact hI.commit hcl
+  exact ⟨rv', bk hx₁, hr', plug_W hpb hw, MStep.hInv hI hm, hm⟩
 
 /-- **A related tree not done has a step** at a position. -/
 theorem RRel.exists_red (hE : HCells m₀ E) (hI : HInv m₀ E m) {e : Ast.Expr} {r rv : RExpr}
@@ -251,23 +248,41 @@ end VerifiedCC.Logic.VCG
 
 namespace VerifiedCC.Logic.VCG
 
-/-- **`lhs = rhs`, both of the fragment and each possibly reading through
-the cells `E` of `m₀`, `lhs` located in the view at offset `off` of block `b`**: the view
-locates `lhs` at a pointer whose literal (`litC`) is that block pointer
-(a variable's block, an element through a cell's literal, or `*p` for a
-`p` holding an ambiguity committed to its upper block); the object is
-written with chunk `c` at alignment `al`, the view's value `wv` of
-`rhs`, of the object's kind. -/
-structure AsgH (X : Ctx) (m₀ : Mem) (E : List HCell) (lhs rhs : Ast.Expr) (b : BlockId) (off : Nat) (c : Chunk)
-    (al : Nat) (wv : Val) : Prop where
+/-- **The target of an assignment, possibly located through the cells `E` of `m₀`**: `lhs`
+of the fragment, located in the view at offset `off` of block `b`: the view locates `lhs` at a
+pointer whose literal (`litC`) is that block pointer (a variable's block, an element or member
+through a cell's literal, or `*p` for a `p` holding an ambiguity committed to its upper block);
+the object is written with chunk `c` at alignment `al`. -/
+structure AsgHL (X : Ctx) (m₀ : Mem) (E : List HCell) (lhs : Ast.Expr) (b : BlockId) (off : Nat) (c : Chunk)
+    (al : Nat) : Prop where
   lfrag : HFrag lhs
   loc : ∃ pv, locVal X (hview m₀ E) lhs = some pv ∧ litC (hview m₀ E) pv = .blk b off .whole
   vol : volFree X lhs = true
   acc : accessOf X.L.target (X.L.enums X.act.unit) lhs.ty = some (c, al)
   slot : SlotAt m₀ b off c.size al
   cells : HCells m₀ E
+
+/-- **`lhs = rhs`, both of the fragment and each possibly reading through
+the cells `E` of `m₀`**: `lhs` the target (`AsgHL`), the view's value `wv` of `rhs`, of the
+object's kind. -/
+structure AsgH (X : Ctx) (m₀ : Mem) (E : List HCell) (lhs rhs : Ast.Expr) (b : BlockId) (off : Nat) (c : Chunk)
+    (al : Nat) (wv : Val) : Prop extends AsgHL X m₀ E lhs b off c al where
   frag : HFrag rhs
   val : AsgVal X (hview m₀ E) lhs rhs c wv
+
+/-- **What a store of a value related to `wv` asks of the target**: a non-volatile integer
+object (not `_Bool`) or pointer object, and every value related to `wv` encoded with `c` in
+`c.size` bytes. -/
+structure AsgHV (E : List HCell) (lhs : Ast.Expr) (c : Chunk) (wv : Val) : Prop where
+  ty : lhs.ty.quals.volatile = false ∧ ((∃ k, lhs.ty.ty = .int k ∧ k ≠ .bool) ∨ ∃ q, lhs.ty.ty = .pointer q)
+  enc : ∀ w, VRel E w wv → ∃ bs, Mem.encode c w = some bs ∧ bs.length = c.size
+
+/-- **The right operand's tree, against the view's value `wv`**: not a pending store, of reads,
+and once done a value related to `wv` with a footprint of reads. -/
+structure RhsH (E : List HCell) (wv : Val) (kr : RExpr) : Prop where
+  not_pend : ∀ st e, kr ≠ .pend st e
+  reads : Reads kr.touched
+  done : kr.done.isSome → ∃ w fp, Reads fp ∧ kr = .val w fp ∧ VRel E w wv
 
 /-- **A related location whose view literal is `b` at `off`** points
 there in a real memory of the run (`PtrTo`), and committing it is one
@@ -312,7 +327,7 @@ section
 variable {X : Ctx} {m₀ m : Mem} {E : List HCell} {lhs rhs : Ast.Expr} {b : BlockId} {off : Nat} {c : Chunk}
   {al : Nat} {wv : Val}
 
-theorem AsgH.lhs_good (h : AsgH X m₀ E lhs rhs b off c al wv) : Good X (hview m₀ E) lhs := by
+theorem AsgHL.lhs_good (h : AsgHL X m₀ E lhs b off c al) : Good X (hview m₀ E) lhs := by
   obtain ⟨pv, hpv, -⟩ := h.loc
   exact good_of_locVal hpv
 
@@ -329,7 +344,7 @@ theorem AsgH.rhs_good (h : AsgH X m₀ E lhs rhs b off c al wv) : Good X (hview 
 
 /-- The left operand evaluated: a real location related to the view's,
 whose literal is the object's. -/
-theorem AsgH.lhs_done (h : AsgH X m₀ E lhs rhs b off c al wv) {kl klv : RExpr} (hrel : RRel E kl klv)
+theorem AsgHL.lhs_done (h : AsgHL X m₀ E lhs b off c al) {kl klv : RExpr} (hrel : RRel E kl klv)
     (hk : PE X (hview m₀ E) lhs klv) (hd : kl.done.isSome) :
     ∃ p pv fp, Reads fp ∧ kl = .loc p fp ∧ LeafRel E p pv ∧ litC (hview m₀ E) pv = .blk b off .whole := by
   obtain ⟨pv, hpv, hlit⟩ := h.loc
@@ -368,7 +383,11 @@ theorem AsgH.len (h : AsgH X m₀ E lhs rhs b off c al wv) {w : Val} (hw : VRel 
   · rw [hw.int] at he; exact encode_length he (.inl ⟨n, s, v, rfl, rfl⟩)
   · obtain ⟨p, rfl, -⟩ := hw.ptr; exact encode_length he (.inr ⟨p, hc, rfl⟩)
 
-theorem AsgH.slotAt (h : AsgH X m₀ E lhs rhs b off c al wv) (hI : HInv m₀ E m) : SlotAt m b off c.size al := by
+/-- The store's needs of the target, for `rhs`'s value. -/
+theorem AsgH.hv (h : AsgH X m₀ E lhs rhs b off c al wv) : AsgHV E lhs c wv :=
+  ⟨h.ty, fun _ hw => by obtain ⟨bs, he⟩ := h.enc hw; exact ⟨bs, he, h.len hw he⟩⟩
+
+theorem AsgHL.slotAt (h : AsgHL X m₀ E lhs b off c al) (hI : HInv m₀ E m) : SlotAt m b off c.size al := by
   obtain ⟨blk, hb, hok, hw⟩ := h.slot
   exact ⟨blk, by rw [hI.blocks]; exact hb, hok, hw⟩
 
@@ -376,14 +395,14 @@ theorem AsgH.slotAt (h : AsgH X m₀ E lhs rhs b off c al wv) (hI : HInv m₀ E 
 value: the store of the real value through the real location, in the
 memory with it committed (`m.commit p true`, a new choice only for a raw
 ambiguity with none recorded). -/
-theorem AsgH.red_val (h : AsgH X m₀ E lhs rhs b off c al wv) (hI : HInv m₀ E m) {ty : QualType}
-    {kl klv kr kv : RExpr} (hrl : RRel E kl klv) (hpl : PE X (hview m₀ E) lhs klv) (hrel : RRel E kr kv)
-    (hpv : PE X (hview m₀ E) rhs kv) {v' : Val} {fp' : Footprint} {m' : Mem}
+theorem AsgHL.red_val (h : AsgHL X m₀ E lhs b off c al) (hv : AsgHV E lhs c wv) (hI : HInv m₀ E m)
+    {ty : QualType} {kl klv kr : RExpr} (hrl : RRel E kl klv) (hpl : PE X (hview m₀ E) lhs klv)
+    (hr : RhsH E wv kr) {v' : Val} {fp' : Footprint} {m' : Mem}
     (hred : Red X (.op (.assign lhs rhs) ty [kl, kr]) m (.val v' fp') m') :
     VRel E v' wv ∧ ∃ p f₁ bs, kl = .loc p f₁ ∧ MStep E m (m.commit p true) ∧ Mem.encode c v' = some bs ∧
       m' = setMem (m.commit p true) b off bs ∧ fp'.getLast? = some (asgLTouch m lhs b off c) ∧
-      Reads fp'.dropLast := by
-  obtain ⟨htv, hty⟩ := h.ty
+      Reads fp'.dropLast ∧ ∃ f₂, kr = .val v' f₂ := by
+  obtain ⟨htv, hty⟩ := hv.ty
   have ha := h.acc
   have hs := h.slotAt hI
   cases hred
@@ -399,40 +418,53 @@ theorem AsgH.red_val (h : AsgH X m₀ E lhs rhs b off c al wv) (hI : HInv m₀ E
   obtain ⟨rfl, rfl⟩ := hacc
   obtain ⟨p, pv, f₁, hf₁, hkl, hl, hlit⟩ := h.lhs_done hrl hpl (by simp [RExpr.done])
   cases hkl
-  obtain ⟨w, f₂, hf₂, hkr, hw⟩ := h.rhs_done hrel hpv (by simp [RExpr.done])
+  obtain ⟨w, f₂, hf₂, hkr, hw⟩ := hr.done (by simp [RExpr.done])
   cases hkr
   obtain ⟨hP, hms⟩ := leafRel_ptrTo h.cells hI hl hlit
-  obtain ⟨bs, he⟩ := h.enc hw
+  obtain ⟨bs, he, -⟩ := hv.enc _ hw
   obtain ⟨rfl, rfl, rfl⟩ := store_ptrTo_inv hs hP he hst
-  exact ⟨hw, _, _, bs, rfl, hms, he, rfl, by simp [asgLTouch], by simpa using reads_append hf₁ hf₂⟩
+  exact ⟨hw, _, _, bs, rfl, hms, he, rfl, by simp [asgLTouch], by simpa using reads_append hf₁ hf₂, _, rfl⟩
+
+theorem AsgH.red_val (h : AsgH X m₀ E lhs rhs b off c al wv) (hI : HInv m₀ E m) {ty : QualType}
+    {kl klv kr kv : RExpr} (hrl : RRel E kl klv) (hpl : PE X (hview m₀ E) lhs klv) (hrel : RRel E kr kv)
+    (hpv : PE X (hview m₀ E) rhs kv) {v' : Val} {fp' : Footprint} {m' : Mem}
+    (hred : Red X (.op (.assign lhs rhs) ty [kl, kr]) m (.val v' fp') m') :
+    VRel E v' wv ∧ ∃ p f₁ bs, kl = .loc p f₁ ∧ MStep E m (m.commit p true) ∧ Mem.encode c v' = some bs ∧
+      m' = setMem (m.commit p true) b off bs ∧ fp'.getLast? = some (asgLTouch m lhs b off c) ∧
+      Reads fp'.dropLast := by
+  obtain ⟨hw, p, f₁, bs, h₁, h₂, h₃, h₄, h₅, h₆, -⟩ := h.toAsgHL.red_val h.hv hI hrl hpl
+    ⟨fun _ _ he => hrel.not_pend he, by rw [hrel.touched_eq]; exact hpv.reads, h.rhs_done hrel hpv⟩ hred
+  exact ⟨hw, p, f₁, bs, h₁, h₂, h₃, h₄, h₅, h₆⟩
 
 /-- **The steps of the node**: the store of a related value, made or
 deferred (a store is deferred only when its location commits nothing,
 `Red.defer`). -/
-theorem AsgH.red_node (h : AsgH X m₀ E lhs rhs b off c al wv) (hI : HInv m₀ E m) {ty : QualType}
-    {kl klv kr kv : RExpr} (hrl : RRel E kl klv) (hpl : PE X (hview m₀ E) lhs klv) (hrel : RRel E kr kv)
-    (hpv : PE X (hview m₀ E) rhs kv) {r' : RExpr} {m' : Mem} (hred : Red X (.op (.assign lhs rhs) ty [kl, kr]) m r' m') :
-    ∃ w bs fp m₁, VRel E w wv ∧ Mem.encode c w = some bs ∧ MStep E m m₁ ∧
+theorem AsgHL.red_node (h : AsgHL X m₀ E lhs b off c al) (hv : AsgHV E lhs c wv) (hI : HInv m₀ E m)
+    {ty : QualType} {kl klv kr : RExpr} (hrl : RRel E kl klv) (hpl : PE X (hview m₀ E) lhs klv)
+    (hr : RhsH E wv kr) {r' : RExpr} {m' : Mem} (hred : Red X (.op (.assign lhs rhs) ty [kl, kr]) m r' m') :
+    ∃ w bs fp m₁, VRel E w wv ∧ Mem.encode c w = some bs ∧ MStep E m m₁ ∧ WAt b fp ∧ (∃ f₂, kr = .val w f₂) ∧
       ((r' = .val w fp ∧ m' = setMem m₁ b off bs) ∨ (r' = .pend (asgLPend b off bs) (.val w fp) ∧ m' = m)) := by
   match r', hred with
   | .val v' fp', hred =>
-    obtain ⟨hw, p, f₁, bs, -, hms, he, rfl, -⟩ := h.red_val hI hrl hpl hrel hpv hred
-    exact ⟨_, bs, fp', _, hw, he, hms, .inl ⟨rfl, rfl⟩⟩
+    obtain ⟨hw, p, f₁, bs, -, hms, he, rfl, hl, hd, hkr⟩ := h.red_val hv hI hrl hpl hr hred
+    exact ⟨_, bs, fp', _, hw, he, hms, wat_of_last hl rfl hd, hkr, .inl ⟨rfl, rfl⟩⟩
   | .pend st e, hred =>
     cases hred with
     | @defer n' ty' p f ks m₁ v₀ fp₀ m₂ l₀ t₀ blk₁ blk₂ hsl hnc hin hlast hw hb₁ hb₂ hcm =>
-      obtain ⟨hwv, p', f₁, bs, hkl, hms, he, rfl, hl', -⟩ := h.red_val hI hrl hpl hrel hpv hin
+      obtain ⟨hwv, p', f₁, bs, hkl, hms, he, rfl, hl', hd', hkr⟩ := h.red_val hv hI hrl hpl hr hin
+      have hwat : WAt b fp₀ := wat_of_last hl' rfl hd'
       cases hkl
       rw [hcm] at hb₂ ⊢
       rw [hl'] at hlast
       cases hlast
       obtain ⟨blk, hb, -⟩ := h.slotAt hI
-      have hlen := h.len hwv he
+      obtain ⟨bs', he', hlen⟩ := hv.enc _ hwv
+      rw [he] at he'; cases he'
       simp only [asgLTouch] at hb₁ hb₂ ⊢
       rw [hb] at hb₁; have hbe := Option.some.inj hb₁; subst hbe
       rw [setMem_blocks_self hb] at hb₂
       have hbe := Option.some.inj hb₂; subst hbe
-      refine ⟨v₀, bs, fp₀, m, hwv, he, .inl rfl, .inr ⟨?_, ?_⟩⟩
+      refine ⟨v₀, bs, fp₀, m, hwv, he, .inl rfl, hwat, hkr, .inr ⟨?_, ?_⟩⟩
       · have := getBytes_setBytes_at blk off bs
         rw [hlen] at this
         simp [asgLPend, this, rmwNode]
@@ -443,29 +475,48 @@ theorem AsgH.red_node (h : AsgH X m₀ E lhs rhs b off c al wv) (hI : HInv m₀ 
       simp only [List.mem_cons, List.not_mem_nil, or_false] at hm
       rcases hm with he | he
       · exact hrl.not_pend he.symm
-      · exact hrel.not_pend he.symm
+      · exact hr.not_pend _ _ he.symm
   | .src _, hred => cases hred <;> (first | (cases hrl; done) | (simp [compoundLhs, vmStride] at *; done) | skip)
   | .loc _ _, hred => cases hred <;> (first | (cases hrl; done) | (simp [compoundLhs, vmStride] at *; done) | skip)
   | .op _ _ _, hred => cases hred <;> (first | (cases hrl; done) | (simp [compoundLhs, vmStride] at *; done) | skip)
   | .seqd _ _ _ _, hred => cases hred <;> (first | (cases hrl; done) | (simp [compoundLhs, vmStride] at *; done) | skip)
   | .hole _, hred => cases hred <;> (first | (cases hrl; done) | (simp [compoundLhs, vmStride] at *; done) | skip)
 
+theorem AsgH.rhsH (h : AsgH X m₀ E lhs rhs b off c al wv) {kr kv : RExpr} (hrel : RRel E kr kv)
+    (hpv : PE X (hview m₀ E) rhs kv) : RhsH E wv kr :=
+  ⟨fun _ _ he => hrel.not_pend he, by rw [hrel.touched_eq]; exact hpv.reads, h.rhs_done hrel hpv⟩
+
+theorem AsgH.red_node (h : AsgH X m₀ E lhs rhs b off c al wv) (hI : HInv m₀ E m) {ty : QualType}
+    {kl klv kr kv : RExpr} (hrl : RRel E kl klv) (hpl : PE X (hview m₀ E) lhs klv) (hrel : RRel E kr kv)
+    (hpv : PE X (hview m₀ E) rhs kv) {r' : RExpr} {m' : Mem} (hred : Red X (.op (.assign lhs rhs) ty [kl, kr]) m r' m') :
+    ∃ w bs fp m₁, VRel E w wv ∧ Mem.encode c w = some bs ∧ MStep E m m₁ ∧
+      ((r' = .val w fp ∧ m' = setMem m₁ b off bs) ∨ (r' = .pend (asgLPend b off bs) (.val w fp) ∧ m' = m)) := by
+  obtain ⟨w, bs, fp, m₁, h₁, h₂, h₃, -, -, h₄⟩ := h.toAsgHL.red_node h.hv hI hrl hpl (h.rhsH hrel hpv) hred
+  exact ⟨w, bs, fp, m₁, h₁, h₂, h₃, h₄⟩
+
 /-- The node with its operands evaluated has a step, in any memory where
 the object is a slot the real location points to. -/
+theorem AsgHL.red_exists (h : AsgHL X m₀ E lhs b off c al) (hv : AsgHV E lhs c wv) {ty : QualType}
+    {kl klv kr : RExpr} (hrl : RRel E kl klv) (hpl : PE X (hview m₀ E) lhs klv) (hr : RhsH E wv kr)
+    (hdl : kl.done.isSome) (hdr : kr.done.isSome) {m₁ : Mem}
+    (hs : SlotAt m₁ b off c.size al) (hP : ∀ p f, kl = .loc p f → PtrTo m₁ p b off) :
+    ∃ r' m', Red X (.op (.assign lhs rhs) ty [kl, kr]) m₁ r' m' := by
+  obtain ⟨htv, -⟩ := hv.ty
+  obtain ⟨p, pv, f₁, hf₁, rfl, -, -⟩ := h.lhs_done hrl hpl hdl
+  obtain ⟨w, f₂, hf₂, rfl, hw⟩ := hr.done hdr
+  obtain ⟨bs, he, -⟩ := hv.enc _ hw
+  exact ⟨_, _, .assign htv h.acc (noConflict_reads (by simp [hf₁, hf₂])) (store_ptrTo hs (hP _ _ rfl) he)
+    (not_writeClash_reads (reads_append hf₁ hf₂) _)⟩
+
 theorem AsgH.red_exists (h : AsgH X m₀ E lhs rhs b off c al wv) {ty : QualType} {kl klv kr kv : RExpr}
     (hrl : RRel E kl klv) (hpl : PE X (hview m₀ E) lhs klv) (hrel : RRel E kr kv)
     (hpv : PE X (hview m₀ E) rhs kv) (hdl : kl.done.isSome) (hdr : kr.done.isSome) {m₁ : Mem}
     (hs : SlotAt m₁ b off c.size al) (hP : ∀ p f, kl = .loc p f → PtrTo m₁ p b off) :
-    ∃ r' m', Red X (.op (.assign lhs rhs) ty [kl, kr]) m₁ r' m' := by
-  obtain ⟨htv, -⟩ := h.ty
-  obtain ⟨p, pv, f₁, hf₁, rfl, -, -⟩ := h.lhs_done hrl hpl hdl
-  obtain ⟨w, f₂, hf₂, rfl, hw⟩ := h.rhs_done hrel hpv hdr
-  obtain ⟨bs, he⟩ := h.enc hw
-  exact ⟨_, _, .assign htv h.acc (noConflict_reads (by simp [hf₁, hf₂])) (store_ptrTo hs (hP _ _ rfl) he)
-    (not_writeClash_reads (reads_append hf₁ hf₂) _)⟩
+    ∃ r' m', Red X (.op (.assign lhs rhs) ty [kl, kr]) m₁ r' m' :=
+  h.toAsgHL.red_exists h.hv hrl hpl (h.rhsH hrel hpv) hdl hdr hs hP
 
 /-- The real location, once evaluated, points to the object. -/
-theorem AsgH.ptrTo (h : AsgH X m₀ E lhs rhs b off c al wv) (hI : HInv m₀ E m) {kl klv : RExpr}
+theorem AsgHL.ptrTo (h : AsgHL X m₀ E lhs b off c al) (hI : HInv m₀ E m) {kl klv : RExpr}
     (hrl : RRel E kl klv) (hpl : PE X (hview m₀ E) lhs klv) : ∀ p f, kl = .loc p f → PtrTo m p b off := by
   rintro p f rfl
   obtain ⟨p', pv, f', -, he, hl, hlit⟩ := h.lhs_done hrl hpl (by simp [RExpr.done])
@@ -473,16 +524,16 @@ theorem AsgH.ptrTo (h : AsgH X m₀ E lhs rhs b off c al wv) (hI : HInv m₀ E m
   exact (leafRel_ptrTo h.cells hI hl hlit).1
 
 /-- **The node is not undefined.** -/
-theorem AsgH.not_redUB (h : AsgH X m₀ E lhs rhs b off c al wv) (hI : HInv m₀ E m) {ty : QualType}
-    {kl klv kr kv : RExpr} (hrl : RRel E kl klv) (hpl : PE X (hview m₀ E) lhs klv) (hrel : RRel E kr kv)
-    (hpv : PE X (hview m₀ E) rhs kv) : ¬ RedUB X (.op (.assign lhs rhs) ty [kl, kr]) m := by
-  obtain ⟨htv, hty⟩ := h.ty
+theorem AsgHL.not_redUB (h : AsgHL X m₀ E lhs b off c al) (hv : AsgHV E lhs c wv) (hI : HInv m₀ E m)
+    {ty : QualType} {kl klv kr : RExpr} (hrl : RRel E kl klv) (hpl : PE X (hview m₀ E) lhs klv)
+    (hr : RhsH E wv kr) : ¬ RedUB X (.op (.assign lhs rhs) ty [kl, kr]) m := by
+  obtain ⟨htv, hty⟩ := hv.ty
   have hs := h.slotAt hI
   have hP := h.ptrTo hI hrl hpl
   intro hu
   cases hu with
   | placed hrm hsl hn =>
-    exact hn (h.red_exists hrl hpl hrel hpv (hsl.1 _ (by simp)) (hsl.1 _ (by simp)) (slotAt_revealMore hrm hs)
+    exact hn (h.red_exists hv hrl hpl hr (hsl.1 _ (by simp)) (hsl.1 _ (by simp)) (slotAt_revealMore hrm hs)
       fun p f e => (hP p f e).shape (Shape.revealMore hrm))
   | picked _ hrc =>
     obtain ⟨_, _, _, _, hrt, -⟩ := hrc
@@ -515,16 +566,22 @@ theorem AsgH.not_redUB (h : AsgH X m₀ E lhs rhs b off c al wv) (hI : HInv m₀
   | earlyVolObj hl' => simp [compoundLhs] at hl'
   | volVa hva => simp [vaAccessed] at hva
 
+
+theorem AsgH.not_redUB (h : AsgH X m₀ E lhs rhs b off c al wv) (hI : HInv m₀ E m) {ty : QualType}
+    {kl klv kr kv : RExpr} (hrl : RRel E kl klv) (hpl : PE X (hview m₀ E) lhs klv) (hrel : RRel E kr kv)
+    (hpv : PE X (hview m₀ E) rhs kv) : ¬ RedUB X (.op (.assign lhs rhs) ty [kl, kr]) m :=
+  h.toAsgHL.not_redUB h.hv hI hrl hpl (h.rhsH hrel hpv)
+
 end
 
 section
 variable {L : Linked} {a : Act} {m₀ m : Mem} {E : List HCell} {lhs rhs : Ast.Expr} {b : BlockId} {off : Nat}
   {c : Chunk} {al : Nat} {wv : Val}
 
-theorem AsgH.inert_node (h : AsgH ⟨L, a⟩ m₀ E lhs rhs b off c al wv) (hI : HInv m₀ E m) {ty : QualType}
-    {kl klv kr kv : RExpr} (hrl : RRel E kl klv) (hpl : PE ⟨L, a⟩ (hview m₀ E) lhs klv) (hrel : RRel E kr kv)
-    (hpv : PE ⟨L, a⟩ (hview m₀ E) rhs kv) : Inert L a m (.op (.assign lhs rhs) ty [kl, kr]) := by
-  obtain ⟨htv, hty⟩ := h.ty
+theorem AsgHL.inert_node (h : AsgHL ⟨L, a⟩ m₀ E lhs b off c al) (hv : AsgHV E lhs c wv) (hI : HInv m₀ E m)
+    {ty : QualType} {kl klv kr : RExpr} (hrl : RRel E kl klv) (hpl : PE ⟨L, a⟩ (hview m₀ E) lhs klv)
+    (hr : RhsH E wv kr) : Inert L a m (.op (.assign lhs rhs) ty [kl, kr]) := by
+  obtain ⟨htv, hty⟩ := hv.ty
   exact {
     notBuiltin := rfl
     notCall := by intros; simp
@@ -544,9 +601,15 @@ theorem AsgH.inert_node (h : AsgH ⟨L, a⟩ m₀ E lhs rhs b off c al wv) (hI :
     notStmtExpr := by intros; simp
     notVolRMW := by intro _ _ _ _ _ _ _ h; cases h
     notVolRMWRedex := by simp [VolRMWRedex]
-    notUB := h.not_redUB hI hrl hpl hrel hpv
-    slice := fun hsl => h.red_exists hrl hpl hrel hpv (hsl.1 _ (by simp)) (hsl.1 _ (by simp)) (h.slotAt hI)
+    notUB := h.not_redUB hv hI hrl hpl hr
+    slice := fun hsl => h.red_exists hv hrl hpl hr (hsl.1 _ (by simp)) (hsl.1 _ (by simp)) (h.slotAt hI)
       (h.ptrTo hI hrl hpl) }
+
+theorem AsgH.inert_node (h : AsgH ⟨L, a⟩ m₀ E lhs rhs b off c al wv) (hI : HInv m₀ E m) {ty : QualType}
+    {kl klv kr kv : RExpr} (hrl : RRel E kl klv) (hpl : PE ⟨L, a⟩ (hview m₀ E) lhs klv) (hrel : RRel E kr kv)
+    (hpv : PE ⟨L, a⟩ (hview m₀ E) rhs kv) : Inert L a m (.op (.assign lhs rhs) ty [kl, kr]) :=
+  h.toAsgHL.inert_node h.hv hI hrl hpl (h.rhsH hrel hpv)
+
 
 theorem red_pendSlot {n : Nat} {bs : List AByte} {w : Val} {fp : Footprint} (hs : SlotAt m b off n al)
     {r' : RExpr} {m' : Mem} (hred : Red ⟨L, a⟩ (.pend (asgLPend b off bs) (.val w fp)) m r' m') :
@@ -591,9 +654,9 @@ theorem inert_pendSlot {n : Nat} {bs : List AByte} {w : Val} {fp : Footprint} (h
       | volVa hva => simp [vaAccessed] at hva
     slice := fun _ => hfire _ hs }
 
-theorem not_exprConflict_nodeH {ty : QualType} {kl klv kr kv : RExpr} (hrl : RRel E kl klv)
-    (hpl : PE ⟨L, a⟩ (hview m₀ E) lhs klv) (hrel : RRel E kr kv)
-    (hpv : PE ⟨L, a⟩ (hview m₀ E) rhs kv) : ¬ ExprConflict (.op (.assign lhs rhs) ty [kl, kr]) := by
+theorem not_exprConflict_nodeHL {ty : QualType} {kl klv kr : RExpr} (hrl : RRel E kl klv)
+    (hpl : PE ⟨L, a⟩ (hview m₀ E) lhs klv) (hr : Reads kr.touched) :
+    ¬ ExprConflict (.op (.assign lhs rhs) ty [kl, kr]) := by
   rintro ⟨n', ty', kids, r', e', hp, hc⟩
   rcases plug_pair hp with ⟨he, -⟩ | ⟨kl', hp', -⟩ | ⟨kr', hp', -⟩
   · cases he
@@ -601,10 +664,16 @@ theorem not_exprConflict_nodeH {ty : QualType} {kl klv kr kv : RExpr} (hrl : RRe
     have hall : ∀ k ∈ [kl, kr], Reads k.touched := by
       intro k hk; simp at hk; rcases hk with rfl | rfl
       · exact hrl.reads hpl
-      · exact hrel.reads hpv
+      · exact hr
     exact conflict_reads (hall _ (List.mem_of_getElem? hi)) (hall _ (List.mem_of_getElem? hj)) hcf
   · exact hrl.not_exprConflict hpl ⟨n', ty', kids, _, _, hp', hc⟩
-  · exact hrel.not_exprConflict hpv ⟨n', ty', kids, _, _, hp', hc⟩
+  · exact not_exprConflict_of_reads hr ⟨n', ty', kids, _, _, hp', hc⟩
+
+theorem not_exprConflict_nodeH {ty : QualType} {kl klv kr kv : RExpr} (hrl : RRel E kl klv)
+    (hpl : PE ⟨L, a⟩ (hview m₀ E) lhs klv) (hrel : RRel E kr kv)
+    (hpv : PE ⟨L, a⟩ (hview m₀ E) rhs kv) : ¬ ExprConflict (.op (.assign lhs rhs) ty [kl, kr]) :=
+  not_exprConflict_nodeHL hrl hpl (hrel.reads hpv)
+
 
 /-- **The forms of the evaluation**, in real memories of the run. -/
 inductive ASH (L : Linked) (a : Act) (m₀ : Mem) (E : List HCell) (lhs rhs : Ast.Expr) (ty : QualType)
@@ -616,11 +685,6 @@ inductive ASH (L : Linked) (a : Act) (m₀ : Mem) (E : List HCell) (lhs rhs : As
       ASH L a m₀ E lhs rhs ty cat loc b off c wv (.pend (asgLPend b off bs) (.val w fp)) m
   | done {m w bs fp} : HInv m₀ E m → VRel E w wv → Mem.encode c w = some bs →
       ASH L a m₀ E lhs rhs ty cat loc b off c wv (.val w fp) (setMem m b off bs)
-
-theorem MStep.hInv {m : Mem} (hI : HInv m₀ E m) {m' : Mem} (h : MStep E m m') : HInv m₀ E m' := by
-  rcases h with rfl | ⟨cl, hcl, rfl⟩
-  · exact hI
-  · exact hI.commit hcl
 
 /-- **The steps of the evaluation.** -/
 theorem step_ASH {E' : EnvSpec} {log : List Event} (ha : AsgH ⟨L, a⟩ m₀ E lhs rhs b off c al wv) {ty : QualType}
@@ -664,12 +728,12 @@ theorem step_ASH {E' : EnvSpec} {log : List Event} (ha : AsgH ⟨L, a⟩ m₀ E 
     · obtain ⟨w, bs, fp, m₁, hw, he, hms, ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩⟩ := ha.red_node hI hrl hpl hrel hpv hred
       · exact ⟨.done (hms.hInv hI) hw he, by simp [asgLW]⟩
       · exact ⟨.pend hI hw he, by simp [asgLW]⟩
-    · obtain ⟨klv', hpl', hrl', hlt, hI'⟩ := hrl.step ha.cells hI hpl hp' hred
+    · obtain ⟨klv', hpl', hrl', hlt, hI', -⟩ := hrl.step ha.cells hI hpl hp' hred
       refine ⟨.node hI' hrl' hpl' hrel hpv, ?_⟩
       have h₁ := hrl.W_eq
       have h₂ := hrl'.W_eq
       simp [asgLW, Wl]; omega
-    · obtain ⟨kv', hpv', hrel', hlt, hI'⟩ := hrel.step ha.cells hI hpv hp' hred
+    · obtain ⟨kv', hpv', hrel', hlt, hI', -⟩ := hrel.step ha.cells hI hpv hp' hred
       refine ⟨.node hI' hrl hpl hrel' hpv', ?_⟩
       have h₁ := hrel.W_eq
       have h₂ := hrel'.W_eq
@@ -814,8 +878,8 @@ theorem reach_vcg_assignHInt (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {x :
   have hok := hF.base.slots s (by simpa [flat] using hs)
   have hva := hok.val; rw [hlay] at hva
   have ha : AsgH ⟨L, A⟩ M E (.mk (.var (.local s.x)) t .lvalue l) rhs s.b 0 (.int n sg) al (.int v) :=
-    ⟨.var, ⟨_, locVal_var hok.loc, rfl⟩, volFree_local hok.vol, hlo.2,
-      by simpa [Chunk.size] using slotAt_of_cellAt hva.cellAt, hE, hf, .inl ⟨n, sg, v, rfl, rfl, hlo.1, hv⟩⟩
+    ⟨⟨.var, ⟨_, locVal_var hok.loc, rfl⟩, volFree_local hok.vol, hlo.2,
+      by simpa [Chunk.size] using slotAt_of_cellAt hva.cellAt, hE⟩, hf, .inl ⟨n, sg, v, rfl, rfl, hlo.1, hv⟩⟩
   refine reach_assignHStmt hIK ha hnk hI fun M₁ w bs hI₁ hwr he hI' => ?_
   rw [hwr.int] at he; rw [encode_int] at he; cases he
   rw [← storeMem_eq_setMem] at hI' ⊢
@@ -869,8 +933,8 @@ theorem reach_vcg_assignHPtr (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {x :
   have hok := hF.base.slots s (by simpa [flat] using hs)
   have hva := hok.val; rw [hlay] at hva
   have ha : AsgH ⟨L, A⟩ M E (.mk (.var (.local s.x)) t .lvalue l) rhs s.b 0 .ptr 8 (.ptr pv) :=
-    ⟨.var, ⟨_, locVal_var hok.loc, rfl⟩, volFree_local hok.vol, hlo.2, by simpa [Chunk.size] using hva.slotAt,
-      hE, hf, .inr ⟨pv, .inl rfl, rfl, hlo.1, hv⟩⟩
+    ⟨⟨.var, ⟨_, locVal_var hok.loc, rfl⟩, volFree_local hok.vol, hlo.2, by simpa [Chunk.size] using hva.slotAt,
+      hE⟩, hf, .inr ⟨pv, .inl rfl, rfl, hlo.1, hv⟩⟩
   refine reach_assignHStmt hIK ha hnk hI fun M₁ w bs hI₁ hwr he hI' => ?_
   obtain ⟨q, rfl, hq⟩ := hwr.ptr
   rw [encode_ptr] at he; cases he
@@ -923,7 +987,7 @@ theorem reach_vcg_assignHHeapInt (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) 
       Reach (openLTS L E') I W Q (.stmt .null k A stk (setMem M₁ b off ((bytesOfInt n v).map AByte.int)), log)) :
     Reach (openLTS L E') I W Q (.stmt (.expr (.mk (.assign lhs rhs) ty cat loc)) k A stk M, log) := by
   have ha : AsgH ⟨L, A⟩ M E lhs rhs b off (.int n sg) al (.int v) :=
-    ⟨hl, ⟨pv, hloc, hlit⟩, hvol, hacc, by simpa [Chunk.size] using hs, hE, hf, .inl ⟨n, sg, v, rfl, rfl, hit, hv⟩⟩
+    ⟨⟨hl, ⟨pv, hloc, hlit⟩, hvol, hacc, by simpa [Chunk.size] using hs, hE⟩, hf, .inl ⟨n, sg, v, rfl, rfl, hit, hv⟩⟩
   refine reach_assignHStmt hIK ha hKb hI fun M₁ w bs hI₁ hwr he hI' => ?_
   rw [hwr.int, encode_int] at he; cases he
   obtain ⟨m₀', hF', hm, hn, -⟩ := hF.heapInv hI₁

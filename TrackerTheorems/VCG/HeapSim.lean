@@ -88,6 +88,43 @@ theorem HFrag.src_red {X : Ctx} {E : List HCell} {e : Ast.Expr} (hf : HFrag e) {
 /-- The real memory's step: none, or a commit of a cell's pointer. -/
 def MStep (E : List HCell) (m m' : Mem) : Prop := m' = m ∨ ∃ c ∈ E, m' = m.commit c.q true
 
+/-- **The real memories a run reaches from `m`** by its memory steps (`MStep`): `m` with some
+of the cells' pointers committed. -/
+inductive MStar (E : List HCell) (m : Mem) : Mem → Prop
+  | refl : MStar E m m
+  | tail {m₁ m₂ : Mem} : MStar E m m₁ → MStep E m₁ m₂ → MStar E m m₂
+
+theorem MStep.hInv {m₀ m m' : Mem} {E : List HCell} (hI : HInv m₀ E m) (h : MStep E m m') : HInv m₀ E m' := by
+  rcases h with rfl | ⟨cl, hcl, rfl⟩
+  · exact hI
+  · exact hI.commit hcl
+
+namespace MStar
+variable {E : List HCell} {m₀ m : Mem}
+
+theorem hInv (h : MStar E m₀ m) : HInv m₀ E m := by
+  induction h with
+  | refl => exact .refl _ _
+  | tail _ hs ih => exact hs.hInv ih
+
+theorem step {m' : Mem} (h : MStar E m₀ m) (hs : MStep E m m') : MStar E m₀ m' := .tail h hs
+
+theorem trans {m' : Mem} (h : MStar E m₀ m) (h' : MStar E m m') : MStar E m₀ m' := by
+  induction h' with
+  | refl => exact h
+  | tail _ hs ih => exact ih.tail hs
+
+/-- With no cells, the run's memory steps change nothing. -/
+theorem nil (h : MStar [] m₀ m) : m = m₀ := by
+  induction h with
+  | refl => rfl
+  | tail _ hs ih =>
+    rcases hs with rfl | ⟨c, hc, -⟩
+    · exact ih
+    · simp at hc
+
+end MStar
+
 section
 variable {m₀ m : Mem} {E : List HCell}
 

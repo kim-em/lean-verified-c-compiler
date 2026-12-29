@@ -76,7 +76,7 @@ theorem reach_heap_w (hIK : IKeep I K) {A : Ast.Expr} {M₀ : Mem} {E : List HCe
       refine reach_wsteps hw hc hd (fun st e he => hrel.not_pend he)
         (fun r₀ x r' hp => hrel.inert_at hE hI hpe hp) (fun r₀ x r' hp => hrel.inert_ret hE hI hpe hp)
         (hrel.not_exprConflict hpe) (hrel.exists_red hE hI hpe hd) hI' fun r₀ x r' m' hp hr => ?_
-      obtain ⟨rv', hpe', hrel', hlt, hI''⟩ := hrel.step hE hI hpe hp hr
+      obtain ⟨rv', hpe', hrel', hlt, hI'', -⟩ := hrel.step hE hI hpe hp hr
       exact ih _ (hμ ▸ hlt) r' rv' rfl m' hI'' hpe' hrel'
         (hIK _ _ _ m m' rfl rfl
           (Kept.of_blocks (by rw [hI''.blocks, hI.blocks]) (by rw [hI''.next, hI.next]; exact Nat.le_refl _)) hI')

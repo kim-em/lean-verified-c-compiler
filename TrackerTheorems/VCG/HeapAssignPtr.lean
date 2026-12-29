@@ -173,7 +173,7 @@ theorem reach_vcg_assignHPtrAt (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {l
       Reach (openLTS L E') I W Q (.stmt .null k A stk (setMem M₁ b off (ptrFrags q)), log)) :
     Reach (openLTS L E') I W Q (.stmt (.expr (.mk (.assign lhs rhs) ty cat loc)) k A stk M, log) := by
   have ha : AsgH ⟨L, A⟩ M E lhs rhs b off .ptr al (.ptr pv) :=
-    ⟨hl, ⟨lp, hloc, hlit⟩, hvol, hacc, by simpa [Chunk.size] using hs, hE, hf, .inr ⟨pv, .inl rfl, rfl, hpt, hv⟩⟩
+    ⟨⟨hl, ⟨lp, hloc, hlit⟩, hvol, hacc, by simpa [Chunk.size] using hs, hE⟩, hf, .inr ⟨pv, .inl rfl, rfl, hpt, hv⟩⟩
   refine reach_assignHStmt hIK ha hKb hI fun M₁ w bs hI₁ hwr he hI' => ?_
   obtain ⟨q, rfl, hq⟩ := hwr.ptr
   rw [encode_ptr] at he; cases he

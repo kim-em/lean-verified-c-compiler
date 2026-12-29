@@ -220,6 +220,13 @@ theorem PEs.alike {es : List Ast.Expr} {ks : List RExpr} (hm : ReadsAlike X m' m
   | nil => exact .nil
   | cons he _ ih => exact .cons (he.alike hm) ih
 
+theorem PEs.agree {es : List Ast.Expr} {ks : List RExpr} (h : PEs X m es ks)
+    (hag : ∀ e ∈ es, ∀ e₀, Sub e₀ e → ValsAgree X m' m e₀) : PEs X m' es ks := by
+  induction h with
+  | nil => exact .nil
+  | cons he _ ih =>
+    exact .cons (he.agree (hag _ (List.mem_cons_self ..))) (ih fun e hm => hag e (List.mem_cons_of_mem _ hm))
+
 theorem PEs.src {es : List Ast.Expr} {vs : List Val} (hv : argVals X m es = some vs) : PEs X m es (es.map .src) := by
   induction es generalizing vs with
   | nil => exact .nil
