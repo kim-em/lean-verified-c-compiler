@@ -441,18 +441,82 @@ theorem hred_null {e₁ : Ast.Expr} {cst fe : Bool} {rp} {ty : QualType}
     | (cases h₁; exact (hke.not_loc (by simp)).elim)
     | skip
 
+/-- **What `castPtr` keeps**: the pointer itself, between pointer types,
+when the conversion adds qualifiers or is from `void *`, or when the
+pointer is a block pointer of a live block aligned for the destination
+(`BlkAligned`) at an offset that is a multiple of it, or an ambiguity and
+the destination asks alignment 1. -/
+theorem castPtr_cases {X : Ctx} {m : Mem} {src dst : CType} {p p' : Ptr}
+    (h : castPtr X m src dst p = some p') :
+    p' = p ∧ ∃ q₀ q, src = .pointer q₀ ∧ dst = .pointer q ∧
+      (addsQuals src q = true ∨ fromVoidPtr src = true ∨
+        (∃ b off ps blk, p = .blk b off ps ∧ m.blocks b = some blk ∧ blk.alive = true ∧
+          ptrAlign X.L.target (X.L.prog X.act.unit) q ∣ off ∧
+          BlkAligned blk (ptrAlign X.L.target (X.L.prog X.act.unit) q)) ∨
+        (∃ b₁ b₂ i s, p = .amb b₁ b₂ i s ∧ ptrAlign X.L.target (X.L.prog X.act.unit) q = 1)) := by
+  cases src <;> try (simp [castPtr] at h; done)
+  rename_i q₀
+  cases dst <;> try (simp [castPtr] at h; done)
+  rename_i q
+  simp only [castPtr] at h
+  split at h
+  · rename_i hq; cases h
+    exact ⟨rfl, q₀, q, rfl, rfl, by rcases hq with hq | hq <;> simp [hq]⟩
+  · cases p with
+    | blk b off ps =>
+      cases hb : m.blocks b with
+      | none => simp [hb] at h
+      | some blk =>
+        simp only [hb] at h
+        split at h
+        · rename_i hc; cases h
+          exact ⟨rfl, q₀, q, rfl, rfl, .inr (.inr (.inl ⟨b, off, ps, blk, rfl, hb, hc.1, hc.2.1, hc.2.2⟩))⟩
+        · cases h
+    | amb b₁ b₂ i s =>
+      simp only at h
+      split at h
+      · rename_i hc; cases h; exact ⟨rfl, q₀, q, rfl, rfl, .inr (.inr (.inr ⟨b₁, b₂, i, s, rfl, hc⟩))⟩
+      · cases h
+    | addr => cases h
+
+/-- Every pointer is aligned to 1. -/
+theorem Mem.aligned_one (m : Mem) (p : Ptr) : Mem.Aligned m p 1 := fun _ _ => Nat.mod_one _
+
+/-- **The pointer that `castPtr` keeps is aligned** for the destination
+in the memory it was computed in, when the conversion neither adds
+qualifiers nor is from `void *` (`Conv.ptrToPtr`'s third disjunct). -/
+theorem castPtr_aligned_norm {X : Ctx} {m : Mem} {src dst : CType} {p p' : Ptr}
+    (h : castPtr X m src dst p = some p') :
+    p' = p ∧ ∃ q, dst = .pointer q ∧ (fromVoidPtr src = true ∨ addsQuals src q = true ∨
+      Mem.Aligned m (m.norm p) (ptrAlign X.L.target (X.L.prog X.act.unit) q)) := by
+  obtain ⟨rfl, q₀, q, rfl, rfl, hc⟩ := castPtr_cases h
+  refine ⟨rfl, q, rfl, ?_⟩
+  rcases hc with h | h | ⟨b, off, ps, blk, rfl, hb, -, hd, ha⟩ | ⟨b₁, b₂, i, s, rfl, h1⟩
+  · exact .inr (.inl h)
+  · exact .inl h
+  · exact .inr (.inr (by simpa [Mem.norm] using BlkAligned.aligned (ps := ps) hb ha hd))
+  · exact .inr (.inr (by rw [h1]; exact Mem.aligned_one _ _))
+
 /-- **The simulation of a pointer-to-pointer conversion of the fragment**
-(`HConv`: one that adds qualifiers or is from `void *`, `Conv.ptrToPtr`,
-or `Red.convQualImplicit`): the pointer is passed on, related as it was. -/
-theorem hred_pconv {e₁ : Ast.Expr} {cst fe : Bool} {rp} {ty : QualType}
-    (hc : HConv .pointerToPointer e₁ ty)
-    {ke : RExpr} {ks : List RExpr} (hs : RRels E ks [ke])
+(`HConv`: one that adds qualifiers, is from `void *` or is between
+pointers to the same type, `Conv.ptrToPtr`, or `Red.convQualImplicit`):
+the pointer is passed on, related as it was. A real `Conv.ptrToPtr` step
+the view takes with the view's own reason: adding qualifiers, from
+`void *`, or the alignment of the view's pointer that `castPtr` checked
+(`castPtr_aligned_norm`). -/
+theorem hred_pconv {e₁ : Ast.Expr} {cst fe : Bool} {rp} {ty : QualType} {cat : ValueCat} {loc : SrcPos}
+    (hv : (ptrVal ⟨L, a⟩ (hview m₀ E) (.mk (.conv .pointerToPointer e₁ cst fe rp) ty cat loc)).isSome)
+    {ke : RExpr} {ks : List RExpr} (hke : PE ⟨L, a⟩ (hview m₀ E) e₁ ke) (hs : RRels E ks [ke])
     {x' : RExpr} {m' : Mem} (hr : Red ⟨L, a⟩ (.op (.conv .pointerToPointer e₁ cst fe rp) ty ks) m x' m') :
     ∃ xv', Red ⟨L, a⟩ (.op (.conv .pointerToPointer e₁ cst fe rp) ty [ke]) (hview m₀ E) xv' (hview m₀ E) ∧
       RRel E x' xv' ∧ MStep E m m' := by
-  obtain ⟨q, hq, hc⟩ : ∃ q, ty.ty = .pointer q ∧ (addsQuals e₁.ty.ty q = true ∨ fromVoidPtr e₁.ty.ty = true) := by
-    rcases hc with hc | hc | ⟨hc, -⟩ | hc | ⟨hc, -⟩ | ⟨-, hc⟩ <;>
-      first | exact hc | cases hc | simp [intConvKind] at hc
+  obtain ⟨p, hp⟩ := isSome_iff'.mp hv
+  simp only [ptrVal] at hp
+  split at hp
+  rotate_left
+  · cases hp
+  rename_i p₀ hp₀
+  obtain ⟨-, q, hq, hal⟩ := castPtr_aligned_norm hp
   have hs' := hs
   cases hs with | cons h₁ hs =>
   cases hs
@@ -461,8 +525,13 @@ theorem hred_pconv {e₁ : Ast.Expr} {cst fe : Bool} {rp} {ty : QualType}
     rename_i hcv
     cases h₁ with
     | ptr hl =>
+      obtain ⟨q', fp', hq', -, he⟩ := hke.done_ptr (by simp [RExpr.done]) (by simp [hp₀])
+      rw [hp₀] at hq'
+      simp only [RExpr.val.injEq, Val.ptr.injEq] at he
+      obtain ⟨rfl, -⟩ := he
+      cases hq'
       cases hcv <;> first
-        | exact ⟨_, .conv (.ptrToPtr hq (hc.elim (fun h => .inr (.inl h)) .inl)), .ptr hl, .inl rfl⟩
+        | exact ⟨_, .conv (.ptrToPtr hq hal), .ptr hl, .inl rfl⟩
         | (simp_all; done)
     | val hnp => cases hcv <;> first | exact absurd rfl (hnp _) | (simp_all; done)
   case convQualImplicit =>
@@ -473,6 +542,7 @@ theorem hred_pconv {e₁ : Ast.Expr} {cst fe : Bool} {rp} {ty : QualType}
   all_goals first
     | (simp_all [storeLhs, liftThrough, Ast.Expr.ty]; done)
     | exact (hs'.not_pend ‹_›).elim
+    | (cases h₁; exact (hke.not_loc (by simp [hp₀])).elim)
     | skip
 
 /-- **The simulation of an identity cast of a pointer** (`castSameB`,
@@ -771,10 +841,7 @@ theorem hred (hE : HCells m₀ E) (hI : HInv m₀ E m) {e₀ : Ast.Expr} {x xv :
   | mpload hv hk =>
     cases hrel with | op _ hs => cases hs with | cons h hs => cases hs; exact hred_mpload hE hI hv hk h hr
   | addrOf hv hk => cases hrel with | op _ hs => exact hred_addrOf hv hk hs hr
-  | pconv =>
-    cases hrel with | op hn hs =>
-    obtain ⟨_, _, hf⟩ := hn
-    cases hf with | conv hc _ => exact hred_pconv hc hs hr
+  | pconv hv hk => cases hrel with | op _ hs => exact hred_pconv hv hk hs hr
   | pnull _ hk => cases hrel with | op _ hs => exact hred_null hk hs hr
   | pcast hv hk => cases hrel with | op _ hs => exact hred_pcast hv hk hs hr
 

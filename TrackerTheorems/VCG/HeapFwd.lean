@@ -97,6 +97,32 @@ theorem HFwd.blkAligned (h : HFwd m₀ E m₁) {b : BlockId} {blkV blk : Block} 
   · exact .inl (by rw [he]; exact ha)
   · exact .inr ⟨x, h.blk_addr hb hb₁ x hx, ha⟩
 
+/-- **A related leaf is aligned in `m₁` where the view's pointer is**,
+for the alignment `castPtr` checks on the view's (`castPtr_cases`): a
+block pointer of a live block aligned to `al` at a multiple of it, or an
+ambiguity and `al = 1`. A leaf that is not a cell's is the view's
+pointer itself, in a block of the same alignment and address in `m₁`
+(`HFwd.blkAligned`). A cell's real pointer `c.q` points to the cell's
+literal block and offset in `m₁` (`HFwd.ptr`): memory reads it as that
+block pointer or as the ambiguity itself, whose location is its upper
+block's start, the literal's (`PtrTo.aligned`; `Mem.Aligned` depends only
+on the location). So the third disjunct of `Conv.ptrToPtr`, which an
+explicit cast removing a qualifier needs (C17 6.3.2.3p7), holds of the
+real pointer when it holds of the view's. -/
+theorem HFwd.leaf_aligned (h : HFwd m₀ E m₁) {p pv : Ptr} (hl : LeafRel E p pv) {al : Nat}
+    (hc : (∃ b off ps blk, pv = .blk b off ps ∧ (hview m₀ E).blocks b = some blk ∧ blk.alive = true ∧
+        al ∣ off ∧ BlkAligned blk al) ∨ (∃ b₁ b₂ i s, pv = .amb b₁ b₂ i s ∧ al = 1)) :
+    Mem.Aligned m₁ (m₁.norm p) al := by
+  rcases hc with ⟨b, off, ps, blkV, rfl, hbV, hal, hd, ha⟩ | ⟨b₁, b₂, i, s, rfl, rfl⟩
+  · obtain ⟨blk, hb, -, e2, e3, -⟩ := h.blk hbV
+    have hA : Mem.Aligned m₁ (.blk b off ps) al := BlkAligned.aligned hb (h.blkAligned hbV hb e2 ha) hd
+    rcases hl with rfl | ⟨c, hcE, rfl, he⟩
+    · simpa [Mem.norm] using hA
+    · simp only [HCell.lit, Ptr.blk.injEq] at he
+      obtain ⟨rfl, rfl, rfl⟩ := he
+      exact (h.ptr c hcE).aligned (by simp [Mem.aliveB, hb, e3, hal]) hA
+  · exact Mem.aligned_one _ _
+
 /-- **Pointer arithmetic the view makes on a related leaf** has a real step. -/
 theorem HFwd.leaf_ptrAdd (h : HFwd m₀ E m₁) {p q : Ptr}
     (hl : LeafRel E p q) {k : Int} {pv : Ptr}
@@ -368,9 +394,6 @@ theorem hfwd (hE : HCells m₀ E) (hF : HFwd m₀ E m₁) {e₀ : Ast.Expr} {x x
     cases hrel with | op hn hks =>
     obtain ⟨_, _, hf⟩ := hn
     cases hf with | conv hc _ =>
-    obtain ⟨q, hq, hc⟩ : ∃ q, _ = CType.pointer q ∧ (addsQuals _ q = true ∨ fromVoidPtr _ = true) := by
-      rcases hc with hc | hc | ⟨hc, -⟩ | hc | ⟨hc, -⟩ | ⟨-, hc⟩ <;>
-        first | exact hc | cases hc | simp [intConvKind] at hc
     cases hks with | cons h hks =>
     cases hks
     have hd := h.done_of (hs.1 _ (.head _))
@@ -378,10 +401,18 @@ theorem hfwd (hE : HCells m₀ E) (hF : HFwd m₀ E m₁) {e₀ : Ast.Expr} {x x
     simp only [ptrVal] at hp
     split at hp
     · rename_i p₀ hp₀
-      obtain ⟨q', fp, -, -, rfl⟩ := hk.done_ptr hd (by simp [hp₀])
+      obtain ⟨q', fp, hq', -, rfl⟩ := hk.done_ptr hd (by simp [hp₀])
+      rw [hp₀] at hq'; cases hq'
       cases h with
       | val hnp => exact absurd rfl (hnp _)
-      | ptr _ => exact ⟨_, _, .conv (.ptrToPtr hq (hc.elim (fun h => .inr (.inl h)) .inl))⟩
+      | ptr hl =>
+        obtain ⟨-, q₀, q, -, hq, hcc⟩ := castPtr_cases hp
+        refine ⟨_, _, .conv (.ptrToPtr hq ?_)⟩
+        rcases hcc with h₁ | h₁ | h₁ | h₁
+        · exact .inr (.inl h₁)
+        · exact .inl h₁
+        · exact .inr (.inr (hF.leaf_aligned hl (.inl h₁)))
+        · exact .inr (.inr (hF.leaf_aligned hl (.inr h₁)))
     · cases hp
   | pnull hv hk =>
     cases hrel with | op _ hks =>
