@@ -105,6 +105,8 @@ import TrackerTheorems.VCG.ZeroPtrAsg
 import TrackerTheorems.VCG.HeapStep
 import TrackerTheorems.VCG.HeapIte
 import TrackerTheorems.VCG.Examples.HeapAmb
+import TrackerTheorems.VCG.HeapNull
+import TrackerTheorems.VCG.Examples.HeapNull
 import TrackerTheorems.VCG.Examples.HeapOp
 import TrackerTheorems.VCG.HeapCond
 import TrackerTheorems.VCG.Examples.HeapCond
