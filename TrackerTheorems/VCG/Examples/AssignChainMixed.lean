@@ -303,7 +303,7 @@ theorem heapBlock_viewMem {Kc : List Nat} {m : Mem} {b : BlockId} (h : HeapBlock
   exact ⟨litBlk Kc m blk, by rw [viewMem_blocks, hb]; rfl, he⟩
 
 section
-variable {fl vo va am : Bool} {heap : Bool} {L : Linked} {E : EnvSpec} {log : List Event} {m₀ : Mem} {A : Act}
+variable {fl vo va am mem : Bool} {heap : Bool} {L : Linked} {E : EnvSpec} {log : List Event} {m₀ : Mem} {A : Act}
   {S : List Scope} {M : Mem} {k : Cont} {Kc : List Nat}
 
 /-- **naugraph.c:272 with `count` ambiguous**: the real memory `M`'s cell
@@ -314,7 +314,7 @@ related to the view's state at the statement by `SimR` reaches, each
 real state along the way related to a view state by `SimR`, one related
 to a view end (`After272`): there the destination cell of `count[i]`
 holds `cnt`'s value and the updated frame holds. -/
-theorem real272 (hU : UnitsAt ⟨fl, vo, va, am⟩ L) (hvv : va = true → vo = false ∧ am = false)
+theorem real272 (hU : UnitsAt ⟨fl, vo, va, am, mem⟩ L) (hvv : va = true → vo = false ∧ am = false)
     (hF : FrB heap L m₀ A S (viewMem Kc M)) {sc si smn smx sn : Slot}
     (hc : look S "count" = some sc) (hi : look S "i" = some si) (hmn : look S "bmin" = some smn)
     (hmx : look S "bmax" = some smx) (hn : look S "cnt" = some sn) (hloP : LayOK L A tPI .ptr)
@@ -325,11 +325,11 @@ theorem real272 (hU : UnitsAt ⟨fl, vo, va, am⟩ L) (hvv : va = true → vo = 
     (hh : HeapBlock M b₂) {blk : Block} (hb : M.blocks b₂ = some blk) (hal : blk.alive = true)
     (hobj : blk.isObject = true) (hsz : 4 * x + 4 ≤ blk.size) (hsl : SlotAt M b₂ (4 * x) 4 4)
     {l₁ l₂ l₃ l₄ l₅ l₆ l₇ l₈ l₉ l₁₀ l₁₁ l₁₂ l₁₃ : SrcPos} {s : State × List Event}
-    (hsim : SimR ⟨fl, vo, va, am⟩ L s
+    (hsim : SimR ⟨fl, vo, va, am, mem⟩ L s
       (.stmt (.expr (c272 l₁ l₂ l₃ l₄ l₅ l₆ l₇ l₈ l₉ l₁₀ l₁₁ l₁₂ l₁₃)) k A [] (viewMem Kc M), log)) :
-    Reach (openLTS L E) (Lift (SimR ⟨fl, vo, va, am⟩ L) fun _ => True)
-      (Lift (SimR ⟨fl, vo, va, am⟩ L) fun _ => False)
-      (Lift (SimR ⟨fl, vo, va, am⟩ L) (After272 heap L
+    Reach (openLTS L E) (Lift (SimR ⟨fl, vo, va, am, mem⟩ L) fun _ => True)
+      (Lift (SimR ⟨fl, vo, va, am, mem⟩ L) fun _ => False)
+      (Lift (SimR ⟨fl, vo, va, am, mem⟩ L) (After272 heap L
         (setMem m₀ b₂ (4 * x) ((bytesOfInt 4 v).map VerifiedCC.C.AByte.int)) A
         (updAll S ["bmin", "bmax"] (.int (wrapInt true 4 v))) k log b₂ (4 * x) (wrapInt true 4 v))) s := by
   have hqv : ptrCellAt (viewMem Kc M) sc.b 0 8 = some (.blk b₂ 0 .whole) := by
