@@ -431,11 +431,14 @@ variable {L : Linked} {heap : Bool} {E : EnvSpec} {I W Q : State × List Event �
 
 /-- **`p = pa + i;` for a static pointer variable** `p` of the unit
 (`.global sym none`), its block `b` below the entry memory's `next`
-(nauty's `worktop = workspace + k`), the offset positive: as
-`reach_vcg_assignAmbUp` (`AmbAsg.lean`) at a positive offset, with
-`p`'s resolution, access and writable slot (`SlotAt`) as premises (not
-its old value), its block unshared (`hsh`) and not protected (`hKb`), and
-the store made in the entry memory too. -/
+(nauty's `worktop = workspace + k`), the offset `y * sz` positive and at
+most one past the end of the live object `b₂`: `p`'s resolution, access
+and writable slot (`SlotAt`) are premises (not its old value), its block
+unshared (`hsh`) and not protected (`hKb`). After it the continuation gets
+the frame at the entry memory `m₀` committed up with `.blk b₂ (y * sz) ps`
+stored into `b`, over the memory `M` committed up with the same store; the
+protected blocks' bound over that entry memory; and the class committed to
+`b₂` (`choiceOf j = some true`). -/
 theorem reach_vcg_assignAmbUpStatic (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {sym : String} {b : BlockId}
     (hres : L.resolve A.unit sym = some b) (hdv : declVol ⟨L, A⟩ (.global sym none) = false) {t : QualType}
     {l : SrcPos} (hpt : ptrTy t = true) (hacc : accessOf L.target (L.enums A.unit) t = some (.ptr, 8))

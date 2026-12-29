@@ -18,11 +18,13 @@ that addition (`addPtr` takes an ambiguity only once committed up), so `AsgL` do
 the assignment; its node after the addition is `AsgPVar`'s (`AsgPtrVar.lean`), the right operand
 a done pointer (`RhsP`). Nothing commits: the store writes the pointer's fragments into `x`'s
 slot. updatecan's `ph = (set*)canong + M*(size_t)samerows` at naugraph.c:154 (the dynamic
-build's `GRAPHROW0` expansion of `GRAPHROW(canong,samerows,M)`) is the offset 0 at
-`samerows = 0`, positive otherwise.
+build's `GRAPHROW0` expansion of `GRAPHROW(canong,samerows,M)`) has the offset `8 m samerows`:
+with `m > 0` and `samerows ≥ 0`, as in the tracked configuration, it is 0 at `samerows = 0` and
+positive otherwise.
 
 * `AsgZ`, `AZF`, `AsgZ.forms`, `reach_assignAmbZeroStmt`: the evaluation at the offset 0.
-* `ambUpMem`, `ambUpPtr`: the memory and the pointer the assignment leaves, by the offset's sign.
+* `ambUpMem`, `ambUpPtr`: the memory and the pointer the assignment leaves, for an offset at
+  least 0 under the rules' premises (0 or positive).
 * `reach_vcg_assignAmbUp`: over the frame at `ambUpMem m₀ q (y * sz)`, `x` holding
   `ambUpPtr M b₁ b₂ j ps (y * sz)` after it, every block below `M.next` other than `x`'s slot and
   every choice as in `ambUpMem M q (y * sz)`. Its positive-offset instance is stated as an
@@ -31,8 +33,8 @@ build's `GRAPHROW0` expansion of `GRAPHROW(canong,samerows,M)`) is the offset 0 
   store, the second half `AsgZ`'s or `AsgUp`'s in the memory that store leaves.
 * `reach_vcg_asgIntPtrAmb`: `i = e₁, p = pa + i₂;` over the frame, `i` an `int` slot, the
   same two cases by the offset `y * sz` of `i₂`'s value `y` (not by the value `i` gets). In
-  updatecan's for-init `i = samerows, ph = GRAPHROW(canong,samerows,M)` (naugraph.c:154) these
-  are `samerows = 0` and `samerows > 0`.
+  updatecan's for-init `i = samerows, ph = GRAPHROW(canong,samerows,M)` (naugraph.c:154), with
+  `m > 0` and `samerows ≥ 0`, these are `samerows = 0` and `samerows > 0`.
 -/
 
 namespace VerifiedCC.Logic.VCG
@@ -292,13 +294,15 @@ theorem norm_setMem (m : Mem) (b off : Nat) (bs : List AByte) (p : Ptr) :
 
 /-! ### The memory and the pointer `p = pa + i` leaves -/
 
-/-- The memory after `pa + i` on the uncommitted ambiguity `q` at the byte offset `off`: `q`'s
-class committed up when `off` is positive, `m` itself at the offset 0 (nothing commits). -/
+/-- The memory after `pa + i` on the uncommitted ambiguity `q` at the byte offset `off`, for
+`off ≥ 0` (the rules' premise; a negative `off` is not described): `q`'s class committed up when
+`off` is positive, `m` itself at the offset 0 (nothing commits). -/
 def ambUpMem (m : Mem) (q : Ptr) (off : Int) : Mem := if 0 < off then m.commit q true else m
 
 /-- The pointer `pa + i` makes from the uncommitted ambiguity `.amb b₁ b₂ j ps` at the byte offset
-`off`, in `M`: `off` bytes into `b₂` when `off` is positive; at the offset 0 the ambiguity's
-`M.norm` (the ambiguity itself when both its blocks are alive, else the start of `b₂`). -/
+`off`, in `M`, for `off ≥ 0` (the rules' premise; a negative `off` is not described): `off` bytes
+into `b₂` when `off` is positive; at the offset 0 the ambiguity's `M.norm` (with `b₂` live, as
+the rules require: the ambiguity itself when `b₁` is live too, else the start of `b₂`). -/
 def ambUpPtr (M : Mem) (b₁ b₂ : BlockId) (j : Nat) (ps : PtrSub) (off : Int) : Ptr :=
   if 0 < off then .blk b₂ off.toNat ps else M.norm (.amb b₁ b₂ j ps)
 

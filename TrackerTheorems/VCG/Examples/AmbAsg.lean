@@ -12,8 +12,9 @@ import TrackerTheorems.VCG.RdAsgCmp
 
 The for-init of naugraph.c:154 in the tracked x86-64 configuration (`WORDSIZE = 64`, `MAXN = 0`:
 `set` is 8 bytes and `GRAPHROW` is `GRAPHROW0`, the multiplied index), exactly as the frontend
-gives it: `stmts154` ties `init154` to the statement at line 154 of updatecan in
-`TrackerTheorems.NautyCanon.naugraph` by `rfl` (`stmtsAt`, `Examples/AmbUp.lean`). Its operands
+gives it, by `rfl` in `TrackerTheorems.NautyCanon.naugraph`: `stmts154` collects `init154` at line
+154 of updatecan (`stmtsAt`, `Examples/AmbUp.lean`), and `loop154_eq` places it as the first
+clause of the `for` at lines 154–155, in the loop's own block before the loop. Its operands
 are `pa154`, `(set*)canong`, and `i154`, `m*(size_t)samerows` (`m` converted to `size_t`, an
 unsigned 64-bit product). `canong`'s value is an uncommitted ambiguity `.amb b₁ b₂ j .whole` (the
 model's representation of a `malloc` result whose address is both one past the end of `b₁` and
@@ -69,9 +70,29 @@ abbrev init154 : Ast.Expr :=
       tI .rvalue (ng 154 12 2418)) asg154) tPSet .rvalue (ng 154 22 2428)
 
 set_option maxRecDepth 200000 in
-/-- **The frontend's naugraph.c:154 is `init154`**: the only statement of updatecan at that line
-is the for-init, as an expression statement. -/
+/-- **`stmtsAt` collects `init154` at naugraph.c:154**: the expression statements and condition-line
+`for` loops `stmtsAt` selects at that line of updatecan are exactly `.expr init154`. Its place as
+the `for`'s first clause is `loop154_eq`'s. -/
 theorem stmts154 : AmbUpEx.stmtsAt ngP "updatecan" 154 = [.expr init154] := by rfl
+
+/-- updatecan's sixth top-level statement in the frontend's tree: the second `for` loop's own block
+(the frontend's form of a `for` with a first clause, the clause then the loop). -/
+def updatecanLoop : Option Stmt :=
+  match defBody? ngP "updatecan" with
+  | some b => match b.body with
+    | .block _ ss => ss[5]?
+    | _ => none
+  | none => none
+
+set_option maxRecDepth 200000 in
+/-- **`init154` is the first clause of the `for` at naugraph.c:154–155**: the loop's own block
+holds exactly `init154` as an expression statement, then the `for` whose condition is on line
+155 and whose step is `++i, ph += m` (`step155`), its first clause an expression (`.expr`). So
+`init154` runs once, before the loop's first test. -/
+theorem loop154_eq : ∃ (c : Ast.Expr) (body : Stmt) (l₁ l₂ l₃ l₄ l₅ l₆ l₇ : SrcPos),
+    updatecanLoop = some (.block #[] #[.expr init154, .for (some c) (some (step155 l₁ l₂ l₃ l₄ l₅ l₆ l₇)) body .expr]) ∧
+      c.loc.line = 155 :=
+  ⟨_, _, _, _, _, _, _, _, _, rfl, rfl⟩
 
 /-! ### The operands' values -/
 
