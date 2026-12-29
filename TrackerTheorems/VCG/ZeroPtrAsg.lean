@@ -19,8 +19,10 @@ into it (then the bytes are a pointer's fragments, which `ptrVal` reads; a
 later execution of nauty.c:366 reads those, not integer bytes, and the
 rule here covers only the initialiser's representation). nauty.c:393 is `outfile = (options->outfile == NULL ? stdout
 : options->outfile);`, where `options->outfile` is `NULL` under nauty's
-`DEFAULTOPTIONS_GRAPH`, laid down as integer zero bytes, or the whole
-fragments of `.addr 0` once a store of `NULL` has replaced them. The rule
+`DEFAULTOPTIONS_GRAPH`, declared `static` by the drivers (static storage
+duration, so lvcc lays the initialiser down as bytes, its `NULL` as
+integer zero bytes), or the whole fragments of `.addr 0` once a store of
+`NULL` has replaced them. The rule
 for nauty.c:366 covers 8 integer zero bytes, read as an object pointer;
 the rule for nauty.c:393 covers either form of its test operand
 (`NullCell`); the arm `stdout` at nauty.c:393
@@ -44,8 +46,8 @@ is `.addr 0` (`intToPtr_zeroBytes`: no block at address 0).
   outcomes a relation `Out` between the pointer and the final memory, as
   forms with their memories (inert, closed under steps, progressing,
   kept). `ZPtr.rv` is the read; `NullRd.rvCond` is
-  `lv == q ? t : e` (`ZCP`, `CR`) for `q` a pure null pointer (its value
-  `.addr 0` in every memory): under its premises, `lv`'s read giving
+  `lv == q ? t : e` (`ZCP`, `CR`) for `q` a pure null pointer (`ptrVal`
+  gives `.addr 0` in the starting memory): under its premises, `lv`'s read giving
   `.addr 0` (`NullRd`: zero bytes, `ZPtr`, the read bumping the ambiguity
   counter; or the whole fragments of `.addr 0`, `ZAddr`, the read leaving
   the memory as it is) and the null `q`, the condition is 1, so only `t`
@@ -76,9 +78,11 @@ is `.addr 0` (`intToPtr_zeroBytes`: no block at address 0).
   any protected set (the address of `stdout`'s target, from startup).
 
 Limits. Only `==` with `q` a pure null pointer (`lv == q`, so the arm
-`t`) is covered in the conditional; `e` is never evaluated and nothing is asked of it. The case
-where `lv`'s bytes are not zero (a non-null `options->outfile`, arm `e`)
-is not covered: under nauty's `DEFAULTOPTIONS_GRAPH` `outfile` is `NULL`,
+`t`) is covered in the conditional; `e` is never evaluated and nothing is asked of it. Only the
+two representations of a null `lv` are covered (`NullCell`: 8 integer
+zero bytes, or the whole fragments of `.addr 0`); a cell mixing integer
+bytes and fragments is not, and neither is a non-null `lv` (a non-null
+`options->outfile`, arm `e`): under nauty's `DEFAULTOPTIONS_GRAPH` `outfile` is `NULL`,
 so that arm is not reached there. Only the heap-mode frame is covered (no
 `FrB.bumpAmb` for the plain mode). The left operand is a variable. The
 rules are not tagged `c_stmt`: `ZeroCell` or `NullCell`, the lvalue's location and, at
@@ -322,8 +326,10 @@ theorem intToPtr_shared {m : Mem} (h : MemOK m) {x : BitVec 64} {p : Ptr} (hp : 
 /-- **`lv` is a non-volatile lvalue of object pointer type** designating
 the integer bytes `ns` at offset `off` of block `b` (`IntCell`), in a
 sound memory (`MemOK`, so their value converts to a pointer, `ZPtr.out`):
-`ZFn` with the chunk `.ptr` and any integer bytes. At nauty.c:366 and in
-the condition at nauty.c:393 the bytes are zero (`ZeroCell.intCell`). -/
+`ZFn` with the chunk `.ptr` and any integer bytes. At nauty.c:366, and in
+the condition at nauty.c:393 while `options->outfile` holds its
+initialiser, the bytes are zero (`ZeroCell.intCell`); a stored null
+pointer there is `ZAddr`'s case (`NullRd`). -/
 structure ZPtr (X : Ctx) (m : Mem) (lv : Ast.Expr) (b off al : Nat) (ns : List (BitVec 8)) : Prop where
   ty : ptrTy lv.ty = true
   acc : accessOf X.L.target (X.L.enums X.act.unit) lv.ty = some (.ptr, al)
@@ -1258,7 +1264,9 @@ end
 /-- **The 8 bytes at offset `off` of block `b` read, as an object
 pointer, as the null pointer `.addr 0`**, with `M₁` the memory after the
 read: integer zero bytes (`ZeroCell`), whose read (`Decode.ptrInts`)
-bumps the ambiguity counter, or the whole fragments of `.addr 0`
+bumps the ambiguity counter and gives `.addr 0` where no block is at
+address 0 (`NoZeroAddr`, which the rule takes from the frame's `MemOK`;
+`intToPtr_zeroBytes`), or the whole fragments of `.addr 0`
 (`ptrCellAt`), whose read (`Decode.ptrWhole`) leaves the memory as it
 is. -/
 inductive NullCell (m : Mem) (b : BlockId) (off al : Nat) : Mem → Prop
@@ -1492,8 +1500,9 @@ abbrev zcE (lv : Ast.Expr) (cst fe : Bool) (rp : List ConvKind) (zty : QualType)
 /-- **The forms of the evaluation of `lv == nb ? t : e`** (under the
 premises of `NullRd.rvCond`, `lv`'s read giving `.addr 0` and `nb` a pure
 null pointer, the condition is 1 and `t` is evaluated, C17 6.5.15p4),
-the arm `t` evaluated by `Rt` from the condition's memory (`M₁`, the
-memory after `lv`'s read, with the comparison observed), its outcomes
+the arm `t` evaluated by `Rt` from the condition's memory
+`M₁.observe (.addr 0) (.addr 0) true` (`M₁` the memory after `lv`'s
+read), its outcomes
 `Out`: the source in `m`, the condition partly evaluated (`ZCP`), the arm
 partly evaluated (`Rt`), and each outcome's pointer in its memory. -/
 inductive CR (X : Ctx) (m : Mem) (lv : Ast.Expr) (b off al : Nat) (M₁ : Mem) (cst fe : Bool)
@@ -1536,8 +1545,8 @@ theorem RV.not_loc {m₀ : Mem} {R : RExpr → Mem → Prop} {w : RExpr → Nat}
 
 /-- **The conditional is such an evaluation**, with the arm's outcomes
 `Out`, when the arm's evaluation is one from the memory after the
-condition (`M₁`, the memory after `lv`'s read, `NullRd`, with the
-comparison observed), and the conditional's result type is a pointer type.
+condition, `M₁.observe (.addr 0) (.addr 0) true` (`M₁` the memory after
+`lv`'s read, `NullRd`), and the conditional's result type is a pointer type.
 At nauty.c:393 the arm's pointer value comes from `PtrArm`. -/
 theorem NullRd.rvCond {M₁ : Mem} (hN : NullRd ⟨L, a⟩ m lv b off al M₁)
     (hnb : ptrVal ⟨L, a⟩ m nb = some (.addr 0))

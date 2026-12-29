@@ -13,9 +13,10 @@ Regressions for `VCG/ZeroPtrAsg.lean`, on hand-built versions of the
 nauty.c expressions of the frozen AST (`NautyCanon/Program.lean`): their
 types are simplified (one pointer type for both sides of nauty.c:366, no
 `FILE` spelling at nauty.c:393) and their source positions are default;
-their correspondence to the frozen record is not checked, except for the
-stored-`.addr 0` example of nauty.c:393 below, which is stated on the
-frontend's tree.
+their correspondence to the frozen record is not checked. The
+stored-`.addr 0` examples of nauty.c:393 below are the exception: they
+are stated on the frontend's tree of nauty.c in
+`NautyCanonIO/Program.lean`, checked by `rfl`.
 
 * nauty.c:366, `tcp = tcnode0.next;`: `tcp` a local pointer slot,
   `tcnode0.next` member 0 of a static struct, its bytes integer zero
@@ -40,11 +41,15 @@ frontend's tree.
   bump kept. `PtrArm.ofVar` is also shown for a null and an ambiguous
   cell.
 * nauty.c:393 in the frontend's tree (`stmt393_eq`: `nauty`'s statement
-  46 is `asg393N ..`, by `rfl`, only the source positions free), with
-  `options->outfile` holding the whole fragments of `.addr 0`
-  (`outOptBlk`, `outOpt_cell`, the rule's `NullCell.addr`): the test's
-  read is pure, so the continuation runs at exactly
-  `setMem (M.observe …) ob 0 …`, with no bump from the test.
+  46 is `asg393N ..`, by `rfl`, for some source positions, existential
+  and some shared between nodes; `optionblk_layout`: the frozen
+  `optionblk`'s size, alignment, and member 7, `outfile`, at offset 32
+  and alignment 8), with `options->outfile` holding the whole fragments of
+  `.addr 0` (`outOptBlk`, `outOpt_cell`, the rule's `NullCell.addr`): the
+  test's read is pure, so with the `stdout` arm by `PtrArm.ofVar` the
+  continuation runs at exactly `setMem (M.observe …) ob 0 …`, with no
+  bump from the test; with the arm by `PtrArm.ofInts`, at
+  `setMem (M.observe …).bumpAmb ob 0 …`, the arm's one bump.
 * at startup (`InitMem`), the block a whole-pointer `stdout` points to is
   shared with an address (`initMem_stdoutTarget`), and that fixed block's
   address is kept in every later state that carries a memory, across
@@ -404,7 +409,8 @@ abbrev stdoutN (l : SrcPos) : Ast.Expr :=
   .mk (.conv .lvalue (.mk (.var (.global "stdout" none)) (pT fileQ) .lvalue l) false false []) (pT fileQ) .rvalue l
 
 /-- `outfile = (options->outfile == NULL ? stdout : options->outfile)`, in
-the frontend's form, its source positions free. -/
+the frontend's form, over source positions `l₀ … l₉` (some nodes sharing
+one, as the frontend gives a conversion its operand's position). -/
 abbrev asg393N (l₀ l₁ l₂ l₃ l₄ l₅ l₆ l₇ l₈ l₉ : SrcPos) : Ast.Expr :=
   .mk (.assign (.mk (.var (.global "outfile" none)) (pT fileQ) .lvalue l₀)
     (.mk (.cond (zcE (outLvN l₁ l₂) false false [] (pT fileQ) .rvalue l₂ (nullN l₃) false intT .rvalue l₄)
@@ -426,11 +432,22 @@ def stmt393 : Option Stmt :=
 
 set_option maxRecDepth 200000 in
 /-- **The frontend's nauty.c:393 is `asg393N ..`**: the tree compared in
-full, the types and composites included; only the source positions are
-left free. -/
+full, the expression types and composite ids included, for some source
+positions (existential; some nodes share one). The composites' layout is
+`optionblk_layout`'s. -/
 theorem stmt393_eq : ∃ l₀ l₁ l₂ l₃ l₄ l₅ l₆ l₇ l₈ l₉ : SrcPos,
     stmt393 = some (.expr (asg393N l₀ l₁ l₂ l₃ l₄ l₅ l₆ l₇ l₈ l₉)) :=
   ⟨_, _, _, _, _, _, _, _, _, _, rfl⟩
+
+/-- **The frozen `optionblk`'s layout** (composite 40 of the frontend's
+nauty.c): 128 bytes, alignment 8, its member 7 `outfile`, of type
+`FILE *`, at offset 32 and alignment 8, the cell `outOptBlk` and
+`outOpt_cell` place (offset 32, alignment 8) in a block of that size and
+alignment. -/
+theorem optionblk_layout : ∃ d, TrackerTheorems.NautyCanonIO.nauty.composites[40]? = some d ∧
+    d.size = 128 ∧ d.align = 8 ∧ ∃ mb, d.members[7]? = some mb ∧ mb.name = some "outfile" ∧
+      mb.type = pT fileQ ∧ mb.offset = 32 ∧ mb.align = 8 :=
+  ⟨_, rfl, rfl, rfl, _, rfl, rfl, rfl, rfl, rfl⟩
 
 /-- `DEFAULTOPTIONS_GRAPH`'s bytes (`defaultOptBytes`) with `outfile`'s
 eight (offset 32) the whole fragments of `.addr 0`, as a store of `NULL`
@@ -499,6 +516,40 @@ example (hT : L.target = .x86_64_linux) (hIK : IKeep I K) (hF : FrB true L m₀ 
       rcases hb with ⟨o, s, he⟩ | ⟨_, _, _, _, he, -⟩ <;> cases he
       exact ⟨blkf, (hF.base.chain.blocks_lt hlt).trans hbf, hsh, hadr⟩) hI
     (by rintro _ _ ⟨rfl, rfl⟩; exact h)
+
+/-- **The same statement, `stdout` holding the integer bytes `ns`**
+(`PtrArm.ofInts`): the test's read is pure and the arm's read bumps the
+ambiguity counter once, so the continuation runs, for each conversion `v`
+of the bytes' value, at exactly
+`setMem (M.observe (.addr 0) (.addr 0) true).bumpAmb ob 0 (ptrFrags v)`. -/
+example (hT : L.target = .x86_64_linux) (hIK : IKeep I K) (hF : FrB true L m₀ A S M)
+    (hgr : refBlock ⟨L, A⟩ (.global "outfile" none) = some ob)
+    (hgvf : volFree ⟨L, A⟩ (.mk (.var (.global "outfile" none)) (pT fileQ) .lvalue l₀) = true)
+    (hsl : SlotAt M ob 0 8 8) (hobj : ∀ s ∈ flat S, s.b = ob → ∃ n al, s.lay = .obj n al) (hKob : ¬ K ob)
+    (hvf : volFree ⟨L, A⟩ (outLvN l₁ l₂) = true)
+    (hloc : locVal ⟨L, A⟩ M (outLvN l₁ l₂) = some (.blk bo 32 ps))
+    (hbo : M.blocks bo = some (outOptBlk bdg)) {so : BlockId} {ns : List (BitVec 8)}
+    (hso : refBlock ⟨L, A⟩ (.global "stdout" none) = some so)
+    (hsvf : volFree ⟨L, A⟩ (.mk (.var (.global "stdout" none)) (pT fileQ) .lvalue l₅) = true)
+    (hcs : IntCell M so 0 8 ns)
+    (hI : I (.stmt (.expr (asg393N l₀ l₁ l₂ l₃ l₄ l₅ l₆ l₇ l₈ l₉)) k A stk M, log))
+    (h : ∀ v, IntToPtr (M.observe (.addr 0) (.addr 0) true) (BitVec.ofNat 64 (natOfBytes ns)) v → ∀ cs,
+      FrB true L (setMem (addCons m₀ cs) ob 0 (ptrFrags v)) A S
+        (setMem (M.observe (.addr 0) (.addr 0) true).bumpAmb ob 0 (ptrFrags v)) →
+      HeapFrame M (setMem (M.observe (.addr 0) (.addr 0) true).bumpAmb ob 0 (ptrFrags v)) [ob] →
+      I (.stmt .null k A stk (setMem (M.observe (.addr 0) (.addr 0) true).bumpAmb ob 0 (ptrFrags v)), log) →
+      Reach (openLTS L E) I W Q
+        (.stmt .null k A stk (setMem (M.observe (.addr 0) (.addr 0) true).bumpAmb ob 0 (ptrFrags v)), log)) :
+    Reach (openLTS L E) I W Q (.stmt (.expr (asg393N l₀ l₁ l₂ l₃ l₄ l₅ l₆ l₇ l₈ l₉)) k A stk M, log) := by
+  obtain ⟨_, hF₁⟩ := hF.observed (Observed.observe_obsCon (p := .addr 0) (q := .addr 0)
+    (by simpa using ObsCon.addr (m := M) (x := 0) (y := 0)))
+  have hz : ZPtr ⟨L, A⟩ (M.observe (.addr 0) (.addr 0) true) (.mk (.var (.global "stdout" none)) (pT fileQ)
+      .lvalue l₅) so 0 8 ns :=
+    ⟨rfl, access_pF hT _, hsvf, .inr (.inl ⟨_, _, _, rfl, by simp [hso]⟩), ⟨.whole, by simp [locVal, hso]⟩,
+      hcs, hF₁.base.ok⟩
+  exact reach_vcg_asgCondZeroPtr hIK hF hgr rfl hgvf (access_pF hT _) hsl hobj hKob rfl (access_pF hT _) hvf
+    (good_outN hloc) hloc (.addr (outOpt_cell hbo)) (pv_nullPtr rfl (pv_null rfl rfl)) rfl (PtrArm.ofInts hz) hI
+    (by rintro v _ ⟨hv, rfl⟩; exact h v hv)
 
 end
 
