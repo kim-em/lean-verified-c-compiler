@@ -204,8 +204,8 @@ example (hT : L.target = .x86_64_linux) (hIK : IKeep I K) (hF : FrB true L m₀ 
     (good_out hloc) hloc (defaultOpt_zeroCell hbo) (null_op f) rfl hArm hI h
 
 /-- **The same statement with the `stdout` arm discharged**
-(`PtrArm.ofVar`): `stdout`'s block `so` holds a pointer cell of value `v`,
-whose blocks are shared with an address. The arm leaves the memory as it
+(`PtrArm.ofVar`): `stdout`'s block `so` holds a pointer cell of value
+`.blk bf 0 .whole`, `bf` shared with an address. The arm leaves the memory as it
 is, so the continuation runs at `setMem (M.bumpAmb.observe …) ob 0 …`. -/
 example (hT : L.target = .x86_64_linux) (hIK : IKeep I K) (hF : FrB true L m₀ A S M)
     (hgr : refBlock ⟨L, A⟩ (.global "outfile" none) = some ob)

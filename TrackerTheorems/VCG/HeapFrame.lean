@@ -103,7 +103,9 @@ theorem update {b : BlockId} {blk blk' : Block} (hb : M.blocks b = some blk) (ha
   rep := rfl
   choice _ := .inl rfl
 
-/-- A write of `bs` at offset `off` of `b` (`VerifiedCC.Logic.setMem`). -/
+/-- The frame of `VerifiedCC.Logic.setMem m b off bs`, a raw byte update
+of `b` (no access check): only `b` is written; with no block `b`, `m`
+itself. -/
 theorem setMem (m : Mem) (b : BlockId) (off : Nat) (bs : List AByte) :
     HeapFrame m (VerifiedCC.Logic.setMem m b off bs) [b] := by
   unfold VerifiedCC.Logic.setMem

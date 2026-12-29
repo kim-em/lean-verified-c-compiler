@@ -1217,8 +1217,8 @@ premise of `reach_vcg_asgCondZeroPtr`): an evaluation of `t` (`RV`) from
 its source; the frame carried from `M₁` to `mf` with the same entry
 memory; no block written and choices only made `true` (`HeapFrame M₁ mf
 []`); every block's size, alignment, liveness, kind,
-declared type and any recorded address as in `M₁` (`SameMeta`; its
-contents may change); and every block `v` names shared with an address,
+declared type and any recorded address as in `M₁` (`SameMeta`, the
+facts that carry the rule's `SlotAt` to `mf`); and every block `v` names shared with an address,
 so `v`'s fragments pass `StoreOK`'s sharing check even into a shared
 destination (`StoreOK.encode_ptr`; the destination itself is the rule's
 `SlotAt`); and `v`'s fragments may join `mf` (`AmbJoin`, as
@@ -1284,7 +1284,9 @@ theorem PtrArm.ofPtrVal {L : Linked} {A : Act} {K : BlockId → Prop} {S : List 
 read of glibc's `stdout` at nauty.c:393): the variable `r`'s block `sb`
 holds a pointer cell of value `v` (`ptrCellAt`, so whole fragments of `v`),
 `v`'s blocks are shared with an address, and the read is the pure layer's
-(`readPtr`), so `PtrArm.ofPtrVal` applies. -/
+(`readPtr`), so `PtrArm.ofPtrVal` applies. Only an object (or `void`)
+pointer variable, accessed as `.ptr`; for an ambiguous `v`, `hamb` is the
+caller's (`AmbJoin`). -/
 theorem PtrArm.ofVar {L : Linked} {A : Act} {K : BlockId → Prop} {S : List Scope} {M₁ : Mem} {r : VarRef}
     {t : QualType} {l : SrcPos} {cst fe : Bool} {rp : List ConvKind} {ty : QualType} {cat : ValueCat} {loc : SrcPos}
     {sb al : Nat} {v : Ptr} (hr : refBlock ⟨L, A⟩ r = some sb) (ht : ptrTy t = true)
@@ -1307,9 +1309,10 @@ condition is 1, so the arm `t` is evaluated (C17 6.5.15p4), by the named
 premise `PtrArm` to `v`, and `v` is stored into `x`. The arm `e` is never
 evaluated, and nothing is asked of it. The continuation runs at exactly
 the memory `setMem mf ob 0 (ptrFrags v)`, `mf` the arm's, over the frame
-whose entry memory is `m₀` with the condition's placement constraints
-`cs` added (`FrB.observed`) and the same store made; only `ob` is written
-from `M` (`HeapFrame`). -/
+whose entry memory is `setMem (addCons m₀ cs) ob 0 (ptrFrags v)`: `m₀`
+with the condition's placement constraints `cs` added (`FrB.observed`),
+then the same raw write, which leaves it as it is where it has no block
+`ob`; only `ob` is written from `M` (`HeapFrame`). -/
 theorem reach_vcg_asgCondZeroPtr (hIK : IKeep I K) (hF : FrB true L m₀ A S M) {gr : VarRef} {gt : QualType}
     {gl : SrcPos} {ob gal : Nat} (hgr : refBlock ⟨L, A⟩ gr = some ob) (hgty : ptrTy gt = true)
     (hgvf : volFree ⟨L, A⟩ (.mk (.var gr) gt .lvalue gl) = true)
