@@ -378,7 +378,7 @@ theorem storeOK_int {X : Ctx} {m M : Mem} {lhs rhs : Ast.Expr} {c : Chunk} {w : 
     StoreOK M b bs := by
   rcases hv with ⟨n', sg', v, hc', hw, -, -⟩ | ⟨q, hc', -, -, -⟩
   · rw [hc', hw] at he; simp only [Mem.encode, Option.some.injEq] at he; rw [← he]; exact StoreOK.ints
-  · rw [hc] at hc'; cases hc'
+  · rw [hc] at hc'; rcases hc' with h | h <;> cases h
 
 section
 variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {log : List Event}

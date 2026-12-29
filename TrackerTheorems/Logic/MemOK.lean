@@ -1337,11 +1337,11 @@ a pure expression evaluates to (`ptrVal_held`). -/
 theorem AsgL.ambJoin {X : Ctx} {m : Mem} {lhs rhs : Ast.Expr} {b off : Nat} {c : Chunk} {al : Nat} {w : Val}
     {bs : List AByte} (hok : MemOK m) (ha : AsgL X m lhs rhs b off c al w bs) : AmbJoin m (BytesAmb bs) := by
   have he := ha.enc
-  rcases ha.val with ⟨n, s, v, rfl, rfl, -, -⟩ | ⟨q, rfl, rfl, -, hq⟩
+  rcases ha.val with ⟨n, s, v, rfl, rfl, -, -⟩ | ⟨q, hc, rfl, -, hq⟩
   · simp only [Mem.encode, Option.some.injEq] at he; subst he
     exact AmbJoin.noFrag (by simp)
-  · simp only [Mem.encode, Option.some.injEq] at he; subst he
-    exact hok.ambJoin_ptr (ptrVal_held _ hq)
+  · rcases hc with rfl | rfl <;> simp only [Mem.encode, Option.some.injEq] at he <;> subst he <;>
+      exact hok.ambJoin_ptr (ptrVal_held _ hq)
 
 end
 
