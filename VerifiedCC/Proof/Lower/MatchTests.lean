@@ -892,7 +892,7 @@ example {vo am mem fl cf fe : Bool} (hP : StepPartsAt false true) {L : C.Linked}
       [.op (.bitField x c' i) bty [k]]) true)
     (hl : MLAt X G ρ m fl k n [] p n₁)
     (hb : bfAcc X.T X.P.enums X.P.composites c' i bty x.ty.quals.volatile fl = some (bo, sz, w, s))
-    (hv : BfLoadVolOK L a G ρ m x c' i p bo) :
+    (hv : BfLoadVolOK L a G ρ m x c' i k p bo) :
     HeadOKAt L a X G ρ m fl (.op (.conv .lvalue (.mk (.bitField x c' i) bty c₀ l₀) cf fe rp) ty [.op (.bitField x c' i) bty [k]])
       n (.instr (.bfload (⟨n₁⟩ : Temp (.int w s)) p bo sz)) [] (some ⟨.int w s, .temp ⟨n₁⟩⟩) (n₁ + 1) :=
   own_headOK hP henv hE hg ht (.bfload hl hb) id (by simp)
@@ -915,7 +915,7 @@ example {vo am mem fl cf fe : Bool} (hP : StepPartsAt false true) {L : C.Linked}
     HeadOKAt L a X G ρ m fl (.op (.conv .lvalue (.mk (.bitField x c' i) bty c₀ l₀) cf fe rp) ty [.op (.bitField x c' i) bty [k]])
       n (.instr (.bfload (⟨n₁⟩ : Temp (.int w s)) p bo sz)) [] (some ⟨.int w s, .temp ⟨n₁⟩⟩) (n₁ + 1) :=
   own_headOK hP henv hE hg ht (.bfload hl hb) id (by simp)
-    (hbfv := by intros; rename_i hk hs; cases hk; cases hs; exact fun q b o hq hat => .inr (hvt q b o hq hat))
+    (hbfv := by intros; rename_i hk hs; cases hk; cases hs; exact fun q _ b o _ hq hat => .inr (hvt q b o hq hat))
     (hbfa := by intros; rename_i hk _; cases hk)
 
 /-- An interface check: a bit-field store whose operands' code has run
@@ -936,7 +936,7 @@ example {vo am mem fl : Bool} (hP : StepPartsAt false true) {L : C.Linked} {a : 
     (hl : MLAt X G ρ m fl kl n [] p n₁)
     (hb : bfAcc X.T X.P.enums X.P.composites c' i bty x.ty.quals.volatile fl = some (bo, sz, w, s))
     (hr : MRAt X G ρ m fl kr n₁ [] (some ⟨.int w s, v⟩) n₂)
-    (hv : BfLoadVolOK L a G ρ m x c' i p bo) (hni : ∀ u f, RStar L a kr m (.val u f) m → C.bfIndetVal u = false) :
+    (hv : BfLoadVolOK L a G ρ m x c' i kl p bo) (hni : ∀ u f, RStar L a kr m (.val u f) m → C.bfIndetVal u = false) :
     HeadOKAt L a X G ρ m fl (.op (.assign (.mk (.bitField x c' i) bty c₀ l₀) rv) ty [.op (.bitField x c' i) bty [kl], kr])
       n (.instr (.bfstore p v bo sz false)) [.instr (.bfload (⟨n₂⟩ : Temp (.int w s)) p bo sz)]
       (some ⟨.int w s, .temp ⟨n₂⟩⟩) (n₂ + 1) :=
@@ -1232,7 +1232,7 @@ example {am mem fl vo : Bool} {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx
     (hl : MLAt X G ρ m fl kl n [] p n₁)
     (hb : bfAcc X.T X.P.enums X.P.composites c' i bty x.ty.quals.volatile fl = some (bo, sz, w, s))
     (h₂ : styOf? X.P.enums X.T ct.ty fl = some (.int wc sc)) (hk : KindR k (.int wc sc))
-    (hm : C.Mem.MemEq m mL) (hw : C.MInv m) (hva : VolAccAt L a h m) (hvol : BfLoadVolOK L a G ρ m x c' i p bo) :
+    (hm : C.Mem.MemEq m mL) (hw : C.MInv m) (hva : VolAccAt L a h m) (hvol : BfLoadVolOK L a G ρ m x c' i kl p bo) :
     (∀ ρ' mL', InstrStep G ρ (.bfload (⟨n₁⟩ : Temp (.int w s)) p bo sz) mL ρ' mL' →
       Ent L a h m (fun h' => MidHAt G ρ m X.P.enums X.P.composites fl h' n ρ' mL'
         (compSetsW n₁ (wl := w) (sl := s) (incEr inc n₁ wc sc) (bfFin n₁ p bo sz w s))
@@ -1265,7 +1265,7 @@ example {am mem fl vo : Bool} {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx
     (hr : MRAt X G ρ m fl kr n₁ [] (some vr) n₂)
     (h₂ : styOf? X.P.enums X.T ct.ty fl = some (.int wc sc)) (hk : KindR k (.int wc sc))
     (har : ArithR op ⟨.int wc sc, .temp ⟨n₂ + 1⟩⟩ vr ⟨.int wc sc, er⟩)
-    (hm : C.Mem.MemEq m mL) (hw : C.MInv m) (hva : VolAccAt L a h m) (hvol : BfLoadVolOK L a G ρ m x c' i p bo) :
+    (hm : C.Mem.MemEq m mL) (hw : C.MInv m) (hva : VolAccAt L a h m) (hvol : BfLoadVolOK L a G ρ m x c' i kl p bo) :
     (∀ ρ' mL', InstrStep G ρ (.bfload (⟨n₂⟩ : Temp (.int w s)) p bo sz) mL ρ' mL' →
       Ent L a h m (fun h' => MidHAt G ρ m X.P.enums X.P.composites fl h' n ρ' mL'
         (compSetsW n₂ (wl := w) (sl := s) er (bfFin n₂ p bo sz w s))

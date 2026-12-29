@@ -41,9 +41,9 @@ theorem noVolHit_of_noVolObjs {L : C.Linked} {m : C.Mem} (hD : VolDeclOK m) (hS 
 
 /-- The volatile condition of every bit-field access, in a memory with
 no object of a volatile type. -/
-theorem bfVolCond_of_noVolObjs {L : C.Linked} {a : C.Act} {m : C.Mem} {x : Ast.Expr} {c i : Nat}
-    (hD : VolDeclOK m) (hS : VolSyms L m) (hno : NoVolObjs m) : BfVolCond L a m x c i :=
-  fun _ _ _ _ _ => .inl (noVolHit_of_noVolObjs hD hS hno _ _ _)
+theorem bfVolCond_of_noVolObjs {L : C.Linked} {a : C.Act} {m : C.Mem} {x : Ast.Expr} {c i : Nat} {k : C.RExpr}
+    (hD : VolDeclOK m) (hS : VolSyms L m) (hno : NoVolObjs m) : BfVolCond L a m x c i k :=
+  fun _ _ _ _ _ _ _ => .inl (noVolHit_of_noVolObjs hD hS hno _ _ _)
 
 /-- **The witness of `BfVolAt`**: at a state of the source invariant
 whose memory has no object of a volatile type. -/

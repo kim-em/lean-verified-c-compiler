@@ -492,12 +492,12 @@ theorem own_headOK {bf : Bool} {am mem : Bool} {fl : Bool} {vo : Bool} {fl₀ : 
     (hna : ¬ AtomHead k := by simp [AtomHead])
     (hbfv : bf = true → ∀ {cf fe : Bool} {rp ty x c' i bty c₀ l₀ k₀ p bo sz w sg n₁},
       k = .op (.conv .lvalue (.mk (.bitField x c' i) bty c₀ l₀) cf fe rp) ty [.op (.bitField x c' i) bty [k₀]] →
-      s = .instr (.bfload (⟨n₁⟩ : Temp (.int w sg)) p bo sz) → BfLoadVolOK L a G ρ m x c' i p bo := by
+      s = .instr (.bfload (⟨n₁⟩ : Temp (.int w sg)) p bo sz) → BfLoadVolOK L a G ρ m x c' i k₀ p bo := by
       intro h; cases h)
     (hbfa : bf = true → ∀ {rv ty x c' i bty c₀ l₀ kl kr p bo sz w sg} {v : Expr (.int w sg)},
       k = .op (.assign (.mk (.bitField x c' i) bty c₀ l₀) rv) ty [.op (.bitField x c' i) bty [kl], kr] →
       s = .instr (.bfstore p v bo sz false) →
-      BfLoadVolOK L a G ρ m x c' i p bo ∧ (∀ u f, RStar L a kr m (.val u f) m → C.bfIndetVal u = false) := by
+      BfLoadVolOK L a G ρ m x c' i kl p bo ∧ (∀ u f, RStar L a kr m (.val u f) m → C.bfIndetVal u = false) := by
       intro h; cases h) :
     HeadOKAt L a X G ρ m fl k n s rest r n' := by
   have hA := henv.atom

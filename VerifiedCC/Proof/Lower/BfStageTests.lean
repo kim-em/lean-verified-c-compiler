@@ -416,8 +416,8 @@ abbrev cmpU : C.RExpr :=
   .op (.compoundAssign .add (.signed 32) (fE 0 1 uintTy) one intTy .usualArith .assign false) intTy
     [.op (.bitField sE 0 1) uintTy [.loc q0 []], .val .undef []]
 
-theorem volOK_B (bs : List Nat) (i : Nat) (bf : BitFieldLayout) :
-    BfLoadVolOK X.L X.act G (ρq q0) (memB bs) sE 0 i p0 bf := fun q b o hq hat => by
+theorem volOK_B (bs : List Nat) (i : Nat) (bf : BitFieldLayout) (k : C.RExpr) :
+    BfLoadVolOK X.L X.act G (ρq q0) (memB bs) sE 0 i k p0 bf := fun q _ b o _ hq hat => by
   cases hq; obtain ⟨_, _, _, _, _, _, _, hr⟩ := hat; obtain ⟨rfl, rfl⟩ := resolve0 hr
   exact .inl (noVol_B _ _ _ _)
 
@@ -445,7 +445,7 @@ theorem enter_undef_rhs :
     (op := .add) (yv := .undef) (f₁ := []) (f₂ := []) (n₀ := 2) (n₂ := 2) (a' := p0) (q := q0) (x := sE) (rv := one) (ty := intTy)
     (fe := false) (vr := vrT) (er := erT) (mL := memB [248]) rfl compTyB rfl accB ⟨_, rfl⟩ (.bin rfl rfl)
     (.temp (by decide)) (.temp (by decide)) (Nat.le_refl _) rfl (show ValR G (ρq q0) .undef (some vrT) from ⟨rfl, by simp [TyOK, vrT]⟩) (C.Mem.MemEq.refl _)
-    (volOK_B [248] 1 bfB)
+    (volOK_B [248] 1 bfB _)
   have hs : InstrStep G (ρq q0) (.bfload (⟨2⟩ : Temp (.int .b32 false)) p0 bfB 16) (memB [248])
       ((ρq q0).set ⟨.int .b32 false, ⟨2⟩⟩ (.int 31)) (memB [248]) :=
     bfload_sim accB (bfAtB' [248] true) (noVol_B _ _ _ _) rd31 rfl _
@@ -471,7 +471,7 @@ abbrev incA (q : C.Ptr) : C.RExpr := bfincRedex false true (fE 0 0 intTy) (.sign
 
 def ldA1 : Instr := .bfload (⟨1⟩ : Temp (.int .b32 true)) p0 bfA 16
 
-theorem enter_incA {q : C.Ptr} {m : C.Mem} (hvol : BfLoadVolOK X.L X.act G (ρq q) m sE 0 0 p0 bfA)
+theorem enter_incA {q : C.Ptr} {m : C.Mem} (hvol : BfLoadVolOK X.L X.act G (ρq q) m sE 0 0 (.loc q []) p0 bfA)
     (hn : ¬ ∃ ρ' mL', InstrStep G (ρq q) ldA1 m ρ' mL') : Wrongs X.L X.act (incA q) m :=
   (enter_bfincDec (L := X.L) (a := X.act) (G := G) (ρ := ρq q) (m := m) (T := T) (es := #[]) (pre := false)
     (fe := false) (ty := intTy) (x := sE) (fp := []) (n₀ := 1) (n₁ := 1) (a' := p0) (mL := m) rfl incTyA rfl accA
@@ -482,11 +482,11 @@ theorem enter_inc_stuck :
     Wrongs X.L X.act (incA (.addr 0)) (memB VerifiedCC.C.SemTestsBitfields.gccS1) ∧
     Wrongs X.L X.act (incA (.blk 0 8 .whole)) (memB VerifiedCC.C.SemTestsBitfields.gccS1) ∧
     (∃ r' m', C.Red X (incA q0) memVS r' m') ∧ Wrongs X.L X.act (incA q0) memVS := by
-  refine ⟨enter_incA (fun q b o hq hat => ?_) ?_, enter_incA (fun q b o hq hat => ?_) ?_, ⟨_, _,
+  refine ⟨enter_incA (fun q _ b o _ hq hat => ?_) ?_, enter_incA (fun q _ b o _ hq hat => ?_) ?_, ⟨_, _,
     C.Red.bfIncDec (bty := intTy) (blk := blkVS) (kl := .int) (kc := .int) (s := true) (w := 32) (r := 0) (v := -1) rfl
       bfAtVS rfl (by bf_writable) rfl rfl rfl (bfRead_ints rfl rfl (by decide)) (by decide)
       (.mk (fill := [0]) rfl (VerifiedCC.C.SemTestsBitfields.exposeFrags_ints _ _ rfl) rfl rfl) (by decide)⟩,
-    enter_incA (fun q b o hq hat => ?_) ?_⟩
+    enter_incA (fun q _ b o _ hq hat => ?_) ?_⟩
   · cases hq; obtain ⟨_, _, _, _, _, _, _, hr⟩ := hat; cases hr
   · rintro ⟨ρ', m', h⟩; cases h with | bfload _ _ hp hr => cases hp; cases hr
   · cases hq; obtain ⟨_, sz, _, _, _, _, hsz, hr⟩ := hat

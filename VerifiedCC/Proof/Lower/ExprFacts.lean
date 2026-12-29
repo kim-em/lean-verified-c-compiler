@@ -71,8 +71,8 @@ progress invariant's facts of the units
 (`DefsOKAt fl`: their parameters' ABI types by `AbiTyRAt fl`, so at
 `true` a floating parameter lowers to its floating IR type), and the
 results' (`RetsOKAt fl`, which holds at either flag, `retsOKAt`). The
-units' facts are at `bf` (bit-field designators), `false` by
-construction while the slice refuses bit-fields (`InvAt`). -/
+units' facts are at `bf` (bit-field designators typed), as is the
+lowering; the compiler's entry point is at `false` (`Final`). -/
 structure SettingAt (F : Progress.Flags) (ps : List Program) [Profiles ps] (us : List Lc.Unit) (bf : Bool) : Prop where
   lower : LowersAt F (Profiles.retained ps) ps us bf
   units : Progress.UnitsAt F (srcL ps) bf

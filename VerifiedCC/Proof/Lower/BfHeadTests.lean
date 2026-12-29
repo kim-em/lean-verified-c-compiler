@@ -174,7 +174,7 @@ outcome (`CUm`) holds of that step, and its catch-up branch does: C's
 `bfload` is this one. -/
 theorem load_volNeighbour :
     (mV gccS1).blocks 1 = some vBlk ∧ vBlk.VolBits 0 4 (fun _ => 255) ∧
-    BfLoadVolOK X.L X.act G (ρq q0) (mV gccS1) sE 0 0 p0 bfA ∧
+    BfLoadVolOK X.L X.act G (ρq q0) (mV gccS1) sE 0 0 (.loc q0 []) p0 bfA ∧
     InstrStep G (ρq q0) ldA (mV gccS1) ((ρq q0).set ⟨_, t1⟩ (.int (-1))) (mV gccS1) ∧
     CUm X.L X.act G ((ρq q0).set ⟨_, t1⟩ (.int (-1))) (ldC q0) (mV gccS1) (mV gccS1) (some ⟨.int .b32 true, .temp t1⟩) ∧
     (VerifiedCC.Proof.CStep.RStarB X.L X.act (ldC q0) (mV gccS1) (.val (.int (-1)) (C.bfFoot bfA false 0 0)) (mV gccS1) ∧
@@ -182,7 +182,7 @@ theorem load_volNeighbour :
     ∀ ρ' m', InstrStep G (ρq q0) ldA (mV gccS1) ρ' m' → ρ' = (ρq q0).set ⟨_, t1⟩ (.int (-1)) ∧ m' = mV gccS1 := by
   have hrd : ((mV gccS1).commit q0 true).BFRead bfA 0 0 (mV gccS1) (.int (-1)) := bfRead_ints rfl rfl (by decide)
   have hst := bfload_sim accA (bfAtV gccS1) (noVol_V gccS1 _ _) hrd (p0_eval q0) t1
-  refine ⟨rfl, vBlk_vol, fun q b o hq hat => ?_, hst,
+  refine ⟨rfl, vBlk_vol, fun q _ b o _ hq hat => ?_, hst,
     step_bfload (X := EX) hcs ⟨.int, rfl⟩ accA (.inl ⟨q0, [], .refl, rfl⟩) (.temp (by decide)) hst,
     ⟨VerifiedCC.Proof.CStep.RStarB.red (C.Red.bfLoad (bty := intTy) rfl (bfAtV gccS1) (by decide) hrd),
       eval_temp_set, TyOK.int (by decide)⟩, fun ρ' m' h => ?_⟩
