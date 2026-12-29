@@ -144,6 +144,7 @@ import TrackerTheorems.VCG.ReachPtrCompound
 import TrackerTheorems.VCG.PtrCompoundAmbUp
 import TrackerTheorems.VCG.ReachRules
 import TrackerTheorems.VCG.ReachStmt
+import TrackerTheorems.VCG.ReachSwitch
 import TrackerTheorems.VCG.ReachVCG
 import TrackerTheorems.VCG.Rules
 import TrackerTheorems.VCG.RulesInc
@@ -153,6 +154,7 @@ import TrackerTheorems.VCG.Examples.ReachDo
 import TrackerTheorems.VCG.Examples.ReachEntryBig
 import TrackerTheorems.VCG.Examples.ReachEntryChk
 import TrackerTheorems.VCG.Examples.ReachRet
+import TrackerTheorems.VCG.Examples.Switch
 import TrackerTheorems.VCG.Examples.Regress
 
 /-!
