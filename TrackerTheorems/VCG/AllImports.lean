@@ -33,6 +33,7 @@ import TrackerTheorems.VCG.Chain
 import TrackerTheorems.VCG.Changes
 import TrackerTheorems.VCG.CompoundLt
 import TrackerTheorems.VCG.AssignChainLt
+import TrackerTheorems.VCG.AssignChainMixed
 import TrackerTheorems.VCG.CondEval
 import TrackerTheorems.VCG.CondOp
 import TrackerTheorems.VCG.Eval
@@ -42,6 +43,7 @@ import TrackerTheorems.VCG.FrameTrackFree
 import TrackerTheorems.VCG.Examples.AmbNull
 import TrackerTheorems.VCG.Examples.AmbUp
 import TrackerTheorems.VCG.Examples.AssignCS
+import TrackerTheorems.VCG.Examples.AssignChainMixed
 import TrackerTheorems.VCG.Examples.AssignLCS
 import TrackerTheorems.VCG.Examples.AssignFlt
 import TrackerTheorems.VCG.Examples.Multiply693
