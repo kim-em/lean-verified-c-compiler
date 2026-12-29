@@ -62,8 +62,21 @@ example (hIK : IKeep I K) (hF : FrB true L m₀ A S M) {cnd : Ast.Expr} {t f : S
       Reach (openLTS L E) I W Q (.stmt (if x ≠ 0 then t else f) k A stk M', log)) :
     Reach (openLTS L E) I W Q (.stmt (.ite cnd t f) k A stk M, log) :=
   reach_vcg_iteTo hIK hF hE hf hv hI fun m₀' M' _ _ _ _ _ hq _ _ hI' => by
-    obtain ⟨g, rfl, rfl⟩ := hq
+    obtain ⟨g, rfl, rfl, -⟩ := hq
     exact h _ _ h8 rfl rfl hI'
+
+/-- A heap condition's branch keeps a choice the entry memory recorded,
+through the exported table. -/
+example (hIK : IKeep I K) (hF : FrB true L m₀ A S M) {cnd : Ast.Expr} {t f : Stmt} {E' : List HCell}
+    (hE : HCells M E') (hf : HFrag cnd) {x : Int} (hv : pureVal ⟨L, A⟩ (hview M E') cnd = some x)
+    (h3 : m₀.ambChoice 3 = some true) (hI : I (.stmt (.ite cnd t f) k A stk M, log))
+    (h : ∀ M' : Mem, M'.ambChoice 3 = some true →
+      I (.stmt (if x ≠ 0 then t else f) k A stk M', log) →
+      Reach (openLTS L E) I W Q (.stmt (if x ≠ 0 then t else f) k A stk M', log)) :
+    Reach (openLTS L E) I W Q (.stmt (.ite cnd t f) k A stk M, log) :=
+  reach_vcg_iteTo hIK hF hE hf hv hI fun _ M' _ _ _ _ _ hq _ _ hI' => by
+    obtain ⟨g, rfl, -, hg⟩ := hq
+    exact h _ (hg 3 true h3) hI'
 
 /-- The pointer test `if (p != NULL) ..` with `p` null takes the else
 branch, which keeps a heap cell's value. -/

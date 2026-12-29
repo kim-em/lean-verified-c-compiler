@@ -804,6 +804,8 @@ theorem reach_vcg_assignHInt (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {x :
     {ty : QualType} {cat : ValueCat} {loc : SrcPos} (hK : ∀ b, K b → b < m₀.next)
     (hI : I (.stmt (.expr (.mk (.assign (.mk (.var (.local x)) t .lvalue l) rhs) ty cat loc)) k A stk M, log))
     (h : ∀ m₀' M₁, FrB heap L m₀' A S M₁ → HeapFrame m₀ m₀' [] → m₀'.next = m₀.next → HInv M E M₁ →
+      (∃ f, M₁ = { M with ambChoice := f } ∧ m₀' = { m₀ with ambChoice := f } ∧
+        ∀ i v, m₀.ambChoice i = some v → f i = some v) →
       FrB heap L m₀' A (upd S x (.int v')) (storeMem M₁ s.b n v) →
       I (.stmt .null k A stk (storeMem M₁ s.b n v), log) →
       Reach (openLTS L E') I W Q (.stmt .null k A stk (storeMem M₁ s.b n v), log)) :
@@ -819,8 +821,8 @@ theorem reach_vcg_assignHInt (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {x :
   refine reach_assignHStmt hIK ha hnk hI fun M₁ w bs hI₁ hwr he hI' => ?_
   rw [hwr.int] at he; rw [encode_int] at he; cases he
   rw [← storeMem_eq_setMem] at hI' ⊢
-  obtain ⟨m₀', hF', hm, hn, -⟩ := hF.heapInv hI₁
-  exact h m₀' M₁ hF' hm hn hI₁ (hw ▸ hF'.store hl hlay v) hI'
+  obtain ⟨m₀', hF', hm, hn, hq⟩ := hF.heapInvMono hI₁
+  exact h m₀' M₁ hF' hm hn hI₁ hq (hw ▸ hF'.store hl hlay v) hI'
 
 /-- The view holds only ambiguities the memory holds: it writes block
 pointers (`hview`). -/
@@ -859,6 +861,8 @@ theorem reach_vcg_assignHPtr (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {x :
     (hK : ∀ b, K b → b < m₀.next)
     (hI : I (.stmt (.expr (.mk (.assign (.mk (.var (.local x)) t .lvalue l) rhs) ty cat loc)) k A stk M, log))
     (h : ∀ m₀' M₁ q, FrB heap L m₀' A S M₁ → HeapFrame m₀ m₀' [] → m₀'.next = m₀.next → HInv M E M₁ →
+      (∃ f, M₁ = { M with ambChoice := f } ∧ m₀' = { m₀ with ambChoice := f } ∧
+        ∀ i v, m₀.ambChoice i = some v → f i = some v) →
       LeafRel E q pv → FrB heap L m₀' A (upd S x (.ptr q)) (storePtrMem M₁ s.b 0 q) →
       I (.stmt .null k A stk (storePtrMem M₁ s.b 0 q), log) →
       Reach (openLTS L E') I W Q (.stmt .null k A stk (storePtrMem M₁ s.b 0 q), log)) :
@@ -874,8 +878,8 @@ theorem reach_vcg_assignHPtr (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {x :
   refine reach_assignHStmt hIK ha hnk hI fun M₁ w bs hI₁ hwr he hI' => ?_
   obtain ⟨q, rfl, hq⟩ := hwr.ptr
   rw [encode_ptr] at he; cases he
-  obtain ⟨m₀', hF', hm, hn, -⟩ := hF.heapInv hI₁
-  exact h m₀' M₁ q hF' hm hn hI₁ hq
+  obtain ⟨m₀', hF', hm, hn, hx⟩ := hF.heapInvMono hI₁
+  exact h m₀' M₁ q hF' hm hn hI₁ hx hq
     (hF'.storePtr hl hlay q (hF'.base.ok.ambJoin_ptr (leafRel_held hE hv hI₁ hq))) hI'
 
 /-- **The cells after a write into a block holding none of them.** -/
@@ -916,6 +920,8 @@ theorem reach_vcg_assignHHeapInt (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) 
     (hKb : ¬ K b) (hK : ∀ b, K b → b < m₀.next)
     (hI : I (.stmt (.expr (.mk (.assign lhs rhs) ty cat loc)) k A stk M, log))
     (h : ∀ m₀' M₁, FrB heap L m₀' A S M₁ → HeapFrame m₀ m₀' [] → m₀'.next = m₀.next → HInv M E M₁ →
+      (∃ f, M₁ = { M with ambChoice := f } ∧ m₀' = { m₀ with ambChoice := f } ∧
+        ∀ i v, m₀.ambChoice i = some v → f i = some v) →
       FrB heap L (setMem m₀' b off ((bytesOfInt n v).map AByte.int)) A S
         (setMem M₁ b off ((bytesOfInt n v).map AByte.int)) →
       (∀ b', K b' → b' < (setMem m₀' b off ((bytesOfInt n v).map AByte.int)).next) →
@@ -926,10 +932,10 @@ theorem reach_vcg_assignHHeapInt (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) 
     ⟨hl, ⟨pv, hloc, hlit⟩, hvol, hacc, by simpa [Chunk.size] using hs, hE, hf, .inl ⟨n, sg, v, rfl, rfl, hit, hv⟩⟩
   refine reach_assignHStmt hIK ha hKb hI fun M₁ w bs hI₁ hwr he hI' => ?_
   rw [hwr.int, encode_int] at he; cases he
-  obtain ⟨m₀', hF', hm, hn, -⟩ := hF.heapInv hI₁
+  obtain ⟨m₀', hF', hm, hn, hq⟩ := hF.heapInvMono hI₁
   have hh₁ : HeapBlock M₁ b := by
     obtain ⟨blk, hb, hk⟩ := hh; exact ⟨blk, by rw [hI₁.blocks]; exact hb, hk⟩
-  exact h m₀' M₁ hF' hm hn hI₁ (hF'.setMemAt (StoreOK.encode_int (encode_int n sg v)) (hF'.heap_notSlot hh₁) off)
+  exact h m₀' M₁ hF' hm hn hI₁ hq (hF'.setMemAt (StoreOK.encode_int (encode_int n sg v)) (hF'.heap_notSlot hh₁) off)
     (by simpa [hn] using hK) hI'
 
 /-- **`return e;`** with `e` of the fragment reading through the heap
@@ -940,13 +946,15 @@ theorem reach_vcg_retTo (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {e : Ast.
     (hE : HCells M E) (hf : HFrag e) {x : Int} (hv : pureVal ⟨L, A⟩ (hview M E) e = some x)
     (hI : I (.stmt (.ret (some e)) k A stk M, log))
     (h : ∀ m₀' M', FrB heap L m₀' A S M' → HeapFrame m₀ m₀' [] → m₀'.next = m₀.next → HInv M E M' →
+      (∃ f, M' = { M with ambChoice := f } ∧ m₀' = { m₀ with ambChoice := f } ∧
+        ∀ i v, m₀.ambChoice i = some v → f i = some v) →
       I (.ret (.int x) k A stk M', log) → Reach (openLTS L E') I W Q (.ret (.int x) k A stk M', log)) :
     Reach (openLTS L E') I W Q (.stmt (.ret (some e)) k A stk M, log) := by
   refine reach_heap_test hIK (s' := fun M' => .ret (.int x) k A stk M') notAsm_ret hE hf hv only_retSome rfl
     (fun _ _ => only_retV) (fun _ => rfl) hI ?_
   intro M' hI' hI''
-  obtain ⟨m₀', hF', hm, hn, -⟩ := hF.heapInv hI'
-  exact h m₀' M' hF' hm hn hI' hI''
+  obtain ⟨m₀', hF', hm, hn, hq⟩ := hF.heapInvMono hI'
+  exact h m₀' M' hF' hm hn hI' hq hI''
 
 end
 
