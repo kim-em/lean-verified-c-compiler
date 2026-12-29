@@ -9,10 +9,11 @@ import TrackerTheorems.VCG.ReachCore
 
 The twins of the rules of `VerifiedCCLogic/Rules.lean` (and
 `DoWhile.lean`) under a state-and-trace invariant `I` kept by the changes
-of memory that keep the protected blocks `K` (`IKeep`): each takes
-`hIK` first, then the `Exec` rule's premises, then `¬ K b` for the block
-it stores into, then `I` at its first state, and gives its continuations
-`I` at theirs. The loop cuts (`reach_loopStmt`, `reach_loop`,
+of memory that keep the protected blocks `K` (`IKeep`), and rules with no
+`Exec` counterpart, lifted directly from a step (`reach_continue`). Each
+twin takes `hIK` first, then the `Exec` rule's premises, then `¬ K b` for
+the block it stores into, then `I` at its first state, and gives its
+continuations `I` at theirs. The loop cuts (`reach_loopStmt`, `reach_loop`,
 `reach_loopFor`) are the exception: they take no `hIK`, since the
 invariant they cut at is the caller's.
 
