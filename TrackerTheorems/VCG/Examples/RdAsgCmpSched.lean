@@ -125,13 +125,12 @@ theorem PInc.defer_exists {X : Ctx} {m : Mem} {lhs : Ast.Expr} {inc : Bool} {sz 
   have hs := h.slot
   have hadd := h.add
   obtain ⟨rr, t, l, rfl, hb, hdv, htv, ha⟩ := h.var
-  obtain ⟨bq, oq, _, rfl, rfl⟩ := h.blk
   obtain ⟨b', hb', rfl⟩ := hl.var_done hd
   rw [hb] at hb'; cases hb'
-  have hpa := ptrAdd_of_addPtr (m₁ := m) (.refl _ _) hadd
+  obtain ⟨hpa, hca⟩ := ptrAdd_norm_of_addPtr hadd
   have hst : Red X (.op (.ptrIncDec pre inc (.mk (.var rr) t .lvalue l) sz) ty [.loc (.blk b 0 .whole) []]) m _ _ :=
     .ptrIncDec (by simpa [Ast.Expr.ty] using htv) (by simpa [Ast.Expr.ty] using ha)
-      (loadV_ptrCellAt (.inl rfl) hc) hpa (by rw [commitAdd_blk]; exact store_ptrCell hs _)
+      (loadV_ptrCellAt (.inl rfl) hc) hpa (by rw [hca]; exact store_ptrCell hs _)
       (not_writeClash_reads reads_nil _)
   obtain ⟨blk, hbk, -⟩ := hs
   refine ⟨_, _, _, .defer (t := ⟨true, b, 0, 8, false, false, MemberRepr m b 0 (.mk (.var rr) t .lvalue l),

@@ -175,8 +175,8 @@ theorem refine269_ne (hIK : IKeep I K) (hT : L.target = .x86_64_linux) (hF : Fr 
   obtain ⟨hc₁, hadd₁⟩ := lastWord hA₁ rfl
   obtain ⟨hc₂, hadd₂⟩ := lastWord hA₂ rfl
   have e : (if (1 : Int) ≠ 0 then tS else eS) = tS := by simp
-  exact reach_refine (v := 1) hIK hT conds269 hF hl₁ hl₂ hlx hlay₁ hlay₂ hlayx hlo₁ hlox hv₁ hv₂ hb₁ hb₂ hc₁ hc₂ hadd₁ hadd₂
-    hvf₁ hvf₂ hacc (by decide) (by decide) hK hc hI fun M' hF' hI' => by rw [e] at hI' ⊢; exact h M' hF' hI'
+  exact reach_refine (v := 1) hIK hT conds269 hF hl₁ hl₂ hlx hlay₁ hlay₂ hlayx hlo₁ hlox hv₁ hv₂ (.inl hb₁) hb₂ hc₁ hc₂ hadd₁ hadd₂
+    hvf₁ hvf₂ hacc (by decide) (by decide) hK hc hI fun M' hF' _ hI' => by rw [e] at hI' ⊢; exact h M' hF' hI'
 
 /-- **The words 2 and 5**: `x = 2 & 5 = 0`, the `else` branch, both
 pointers moved to byte 16. -/
@@ -200,8 +200,8 @@ theorem refine269_eq (hIK : IKeep I K) (hT : L.target = .x86_64_linux) (hF : Fr 
   obtain ⟨hc₁, hadd₁⟩ := lastWord hA₁ rfl
   obtain ⟨hc₂, hadd₂⟩ := lastWord hA₂ rfl
   have e : (if (0 : Int) ≠ 0 then tS else eS) = eS := by simp
-  exact reach_refine (v := 0) hIK hT conds269 hF hl₁ hl₂ hlx hlay₁ hlay₂ hlayx hlo₁ hlox hv₁ hv₂ hb₁ hb₂ hc₁ hc₂ hadd₁ hadd₂
-    hvf₁ hvf₂ hacc (by decide) (by decide) hK hc hI fun M' hF' hI' => by rw [e] at hI' ⊢; exact h M' hF' hI'
+  exact reach_refine (v := 0) hIK hT conds269 hF hl₁ hl₂ hlx hlay₁ hlay₂ hlayx hlo₁ hlox hv₁ hv₂ (.inl hb₁) hb₂ hc₁ hc₂ hadd₁ hadd₂
+    hvf₁ hvf₂ hacc (by decide) (by decide) hK hc hI fun M' hF' _ hI' => by rw [e] at hI' ⊢; exact h M' hF' hI'
 
 end
 
@@ -281,7 +281,7 @@ theorem refineLimitAt {y : Int} (hIK : IKeep I K) (hF : Fr L m₀ A Sc M) {l : R
     (show b₂ ≠ sx.b by bomega) ⟨false, 64, rfl, show intArith .bitAnd false 64 3 5 = some 1 by decide⟩
     (show wrapInt false 8 1 = 1 by decide) rfl (by c_val)
     (fun _ _ _ => allSub_conv (va_rdVar hbl (RAC.ap_blocks_ne n₁ n₂ nx)) (allSub_var va_var))
-    (NautyConds.la_rd hF hll n₁) (NautyConds.la_rd hF hll n₂) (NautyConds.la_rd hF hll nx) hK hI fun M' hF' hI' => ?_
+    (NautyConds.la_rd hF hll n₁) (NautyConds.la_rd hF hll n₂) (NautyConds.la_rd hF hll nx) hK hI fun M' hF' _ hI' => ?_
   simp only [J, RAC.z] at hI' hF' ⊢
   exact h M' hF' hI'
 
