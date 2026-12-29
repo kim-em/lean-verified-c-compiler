@@ -277,7 +277,7 @@ structure N316.OK (L : Linked) (A : Act) (S : List Scope) (M : Mem) (N : N316) :
 
 /-! ### The premises of the rule -/
 
-/-- **A pointer to the start of a non-empty block points to no other.** -/
+/-- **At most one non-empty block** has a given pointer pointing to its start (`PtrTo` at offset 0). -/
 theorem ptrTo0_unique {m : Mem} {q : Ptr} {b b' : BlockId} (h : PtrTo m q b 0) (h' : PtrTo m q b' 0)
     (hz : 0 < m.blockSize b) (hz' : 0 < m.blockSize b') : b = b' := by
   cases q with
@@ -293,9 +293,10 @@ theorem ptrTo0_unique {m : Mem} {q : Ptr} {b b' : BlockId} (h : PtrTo m q b 0) (
     · simp [Mem.norm] at h
     · cases e
 
-/-- **Heap pointer cells at offset 0 into their blocks' starts are
-disjoint**: cells at one place hold one pointer, hence one block, so
-agree on the slot start and the literal written there. -/
+/-- **Heap pointer cells at offset 0 into their blocks' starts satisfy
+`HDisj`**: entries at one place (the same cell may be listed twice) hold
+one pointer, hence one non-empty block, so agree on the slot start and
+the literal written there. -/
 theorem hdisj_start {M : Mem} {E : List HCell} (hE : HCells M E) (hs : ∀ c ∈ E, c.so = 0 ∧ c.off = 0) :
     HDisj E := by
   intro c hc d hd hsb _ _
@@ -524,8 +525,9 @@ theorem reach316 (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) (hN : N.OK L A S
   · exact cellValAt_setMem_self ⟨blkW, by rw [setMem_blocks_ne hN.WB, hI₁.blocks]; exact hbW, hokW⟩ _
 
 /-- `workperm`'s array a block of the environment's heap, `bucket`'s
-reused (`DYNALLOC1`'s second call: below the entry memory's `next`,
-live and pointed to by `bucket`'s cell). -/
+reused (`DYNALLOC1` when the existing capacity suffices, `refine`
+allocating only when `n + 2 > bucket_sz`: below the entry memory's
+`next`, live and pointed to by `bucket`'s cell). -/
 example (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) (hN : N.OK L A S M) (hhW : HeapBlock M N.bW)
     (hbB : N.bB < m₀.next) (hlB : LiveAt M N.bB (4 * N.c + 4) 4) (hKB : ¬ K N.bB) (hKW : ¬ K N.bW)
     (hK : ∀ b, K b → b < m₀.next) (p : Pos316) (hI : I (.stmt (.expr (s316 p)) k A stk M, log))
@@ -559,8 +561,9 @@ example (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) (hN : N.OK L A S M) (hhB 
 then reads `1` and `workperm[0]` reads `v` (wrapped). Neither pointer step moves
 its pointer off the start, so a still-unchosen class of `bucket` or
 `workperm` is committed, if at all, by the `++`'s load or the
-assignment's store (or earlier, by `count[0]` when it shares the
-class). -/
+assignment's store, or earlier by another access through a pointer of
+the same class: `count[i]` (by its pointer step when `i ≠ 0`, by its
+load when `i = 0`) or `lab[i]` likewise. -/
 example (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) (hN : N.OK L A S M) (hc : N.c = 0) (hx : N.x = 0)
     (hhB : HeapBlock M N.bB) (hhW : HeapBlock M N.bW) (hKB : ¬ K N.bB) (hKW : ¬ K N.bW)
     (hK : ∀ b, K b → b < m₀.next) (p : Pos316) (hI : I (.stmt (.expr (s316 p)) k A stk M, log))

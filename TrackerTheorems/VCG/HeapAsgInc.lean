@@ -27,12 +27,17 @@ assignment (`Red.pendLift`). So `O` and `R` may step before `I`'s store,
 while it is pending and after it: the forms are indexed by whether it is
 made (`d`, `IAH.bse`), and `O`'s and `R`'s values agree in the views
 before and after it (`IAH.OK.agO`, `agR`), their reads avoiding `bI` in
-the view (`avO`, `avR`). The assignment's node stores `R`'s value into
-offset `off` of `b ≠ bI`, at once or deferred; two pending stores fire
+the view (`avO`, `avR`). `R` is the elaborated right operand, the
+assignment's conversion included (C17 6.5.16.1p2), and the assignment's
+node stores its converted value into offset `off` of `b ≠ bI`, at once
+or deferred; two pending stores fire
 in either order, into distinct blocks, so the writes commute. A class
 with no choice yet is committed by the pointer step that moves its
-pointer (`Mem.commitAdd`) or, at zero displacement, by a load or store
-through a location still carrying the unchosen ambiguity; a class
+pointer (`Mem.commitAdd`), by a member designation through it
+(`Red.member`, whose `commitAdd` moves by the composite's size even for
+a member at offset 0), or, for a subscript at zero displacement, by a
+load or store through a location still carrying the unchosen
+ambiguity; a class
 chosen earlier (through this or another pointer of the class) leaves the
 location settled.
 
@@ -681,7 +686,9 @@ theorem IAH.OK.asg_red (hS : S.OK L a M E) {R' : Ast.Expr} {p : Ptr} {f₁ f₂ 
 
 /-- **The assignment is inert** in a memory where its object is a slot,
 when its operands, once evaluated, are a location pointing to it and
-`R`'s value; the left one's writes are to `I`'s block only. -/
+`R`'s value; the left one's writes are to `I`'s block only, and the
+right one's footprint only reads (`hR`) and touches no byte of `I`'s
+block (`htR`). -/
 theorem IAH.OK.inert_asgH (hS : S.OK L a M E) {R' : Ast.Expr} {kL kR : RExpr} (hs : SlotAt m S.b S.off S.n S.al)
     (hL : kL.done.isSome → ∃ p fp, kL = .loc p fp ∧ PtrTo m p S.b S.off ∧ WAt S.bI fp)
     (hLb : ∀ x c i t ks, kL ≠ .op (.bitField x c i) t ks)
