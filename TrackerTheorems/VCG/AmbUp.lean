@@ -8,6 +8,8 @@ import TrackerTheorems.VCG.PermsetRules
 import TrackerTheorems.Logic.CallValR
 import TrackerTheorems.VCG.FreeFrame
 import TrackerTheorems.VCG.AmbLoad
+import TrackerTheorems.VCG.HeapFrame
+import TrackerTheorems.VCG.CallFrame
 
 /-!
 # The first move of a `malloc` result up
@@ -39,6 +41,8 @@ literals' otherwise.
 * `reach_vcg_assignAmbUp` (a pointer slot on the left),
   `reach_vcg_assignAmbUpStatic` (a static pointer variable of the unit):
   over the frame, the commit made at both its ends (`FrB.commit`).
+  `reach_vcg_assignAmbUpStaticF`: the static form with the frame facts of
+  its memories (`HeapFrame`, `KeepsOn`, `next`, the cell's `PtrToAt`).
 * `cv_ptrRelC`, `cv_ptrEqC`, `cv_ptrNeC`: the comparisons with an
   operand a committed ambiguity, through its literal.
 * The `c_val` rules: `cv_ptrRelAmbL`, …, `cv_ptrNeAmb2` (the relational
@@ -501,6 +505,85 @@ theorem reach_vcg_assignAmbUpStatic (hIK : IKeep I K) (hF : FrB heap L m₀ A S 
     h (hF₁.setMem_lt (by simpa [commit_next] using hb0)
         (by rw [PtrTo.commit_blocks]; exact hsh) 0 _)
       (by simpa [commit_next] using hK) (by rw [setMem_choiceOf]; exact hc) hI'
+
+/-- **A commit is a call's frame writing nothing** (`KeepsOn`): it records
+a choice only for a class with none. -/
+theorem keepsOn_commit {m : Mem} (hf : Mem.Fresh m) (p : Ptr) (c : Bool) : KeepsOn m (m.commit p c) [] [] where
+  next_le := by rw [commit_next]; exact Nat.le_refl _
+  old _ _ _ := by rw [PtrTo.commit_blocks]
+  shape _ hb := by cases hb
+  dead b _ hb hg := by rw [PtrTo.commit_blocks, hf b hb] at hg; cases hg
+  priv b _ hb hg := by rw [PtrTo.commit_blocks, hf b hb] at hg; cases hg
+  fresh := hf.commit p c
+  clock_le := by cases p <;> simp only [Mem.commit] <;> (try split) <;> exact Nat.le_refl _
+  ambNext_le := by rw [commit_ambNext]; exact Nat.le_refl _
+  choice i v hv := by
+    cases p with
+    | amb b₁ b₂ k s =>
+      simp only [Mem.commit]
+      split
+      · rename_i hn
+        simp only
+        split
+        · rename_i e; subst e; simp [Mem.choiceOf, hv] at hn
+        · exact hv
+      · exact hv
+    | _ => exact hv
+  rep i j e := by rw [commit_ambRep]; exact e
+  choiceKept i c' e := by
+    cases p with
+    | amb b₁ b₂ k s =>
+      simp only [Mem.commit]
+      split
+      · rename_i hn
+        simp only [Mem.choiceOf] at e hn ⊢
+        split
+        · rename_i e'; rw [e'] at e; rw [hn] at e; cases e
+        · exact e
+      · exact e
+    | _ => exact e
+  cons := by rw [commit_constraints]; rfl
+  rest := by cases p <;> simp only [Mem.commit] <;> (try split) <;> simp [callRest]
+
+/-- **`p = pa + i;` for a static pointer variable, with the frame facts
+of its memories** (nauty.c:488, `worktop = workspace + k`): as
+`reach_vcg_assignAmbUpStatic` for a whole-object ambiguity (`malloc`'s),
+the memories after the statement named (`m₀'`, `M'`) and the facts of
+them derived: each side a `HeapFrame` of its memory before the statement
+writing only `b`; the entry side a call's frame writing only `b`
+(`KeepsOn`, given the entry memory's `Mem.Fresh`); `next` unchanged on
+both sides; and `b`'s cell pointing to offset `y * sz` of `b₂` in `M'`
+(`PtrToAt`, one past the end included). -/
+theorem reach_vcg_assignAmbUpStaticF (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) (hf₀ : Mem.Fresh m₀)
+    {sym : String} {b : BlockId}
+    (hres : L.resolve A.unit sym = some b) (hdv : declVol ⟨L, A⟩ (.global sym none) = false) {t : QualType}
+    {l : SrcPos} (hpt : ptrTy t = true) (hacc : accessOf L.target (L.enums A.unit) t = some (.ptr, 8))
+    (hs : SlotAt M b 0 8 8) (hb0 : b < m₀.next) (hsh : ∀ blk, M.blocks b = some blk → blk.shared = false)
+    {pa i : Ast.Expr} {b₁ b₂ : BlockId} {j : Nat}
+    (hq : ptrVal ⟨L, A⟩ M pa = some (.amb b₁ b₂ j .whole)) (hj : M.choiceOf j = none) {y : Int}
+    (hy : pureVal ⟨L, A⟩ M i = some y) {sz : Nat} {blk : Block} (hb : M.blocks b₂ = some blk)
+    (hal : blk.alive = true) (hob : blk.isObject = true) (hk0 : 0 < y * sz) (hks : y * sz ≤ blk.size)
+    {rty : QualType} {rcat : ValueCat} {rloc : SrcPos} {ty : QualType} {cat : ValueCat} {loc : SrcPos}
+    (hKb : ¬ K b) (hK : ∀ b, K b → b < m₀.next)
+    (hI : I (.stmt (.expr (.mk (.assign (.mk (.var (.global sym none)) t .lvalue l) (upR pa i sz rty rcat rloc)) ty cat
+      loc)) k A stk M, log))
+    (h : ∀ m₀' M', m₀' = storePtrMem (m₀.commit (.amb b₁ b₂ j .whole) true) b 0 (.blk b₂ (y * sz).toNat .whole) →
+      M' = storePtrMem (M.commit (.amb b₁ b₂ j .whole) true) b 0 (.blk b₂ (y * sz).toNat .whole) →
+      FrB heap L m₀' A S M' → (∀ b', K b' → b' < m₀'.next) → M'.choiceOf j = some true →
+      HeapFrame m₀ m₀' [b] → HeapFrame M M' [b] → (∃ cs, KeepsOn m₀ m₀' [b] cs) →
+      m₀'.next = m₀.next → M'.next = M.next → PtrToAt M' b 0 b₂ (y * sz).toNat →
+      I (.stmt .null k A stk M', log) → Reach (openLTS L E) I W Q (.stmt .null k A stk M', log)) :
+    Reach (openLTS L E) I W Q
+      (.stmt (.expr (.mk (.assign (.mk (.var (.global sym none)) t .lvalue l) (upR pa i sz rty rcat rloc)) ty cat loc))
+        k A stk M, log) := by
+  refine reach_vcg_assignAmbUpStatic hIK hF hres hdv hpt hacc hs hb0 hsh hq hj hy hb hal hob hk0 hks hKb hK hI
+    fun hF' hK' hc hI' => h _ _ rfl rfl hF' hK' hc ?_ ?_ ?_ (by simp [commit_next]) (by simp [commit_next]) ?_ hI'
+  · exact (HeapFrame.commit m₀ _).trans (HeapFrame.setMem _ b 0 _)
+  · exact (HeapFrame.commit M _).trans (HeapFrame.setMem _ b 0 _)
+  · exact ⟨[], (keepsOn_commit hf₀ _ true).trans
+      (KeepsOn.setMem_left (KeepsOn.of_keeps (Keeps.refl (fresh_setMem (hf₀.commit _ true) _ _ _))))⟩
+  · obtain ⟨blk', hb', hok⟩ := hs.readAt
+    exact ⟨_, ptrCellAt_storePtrMem ⟨blk', by rw [PtrTo.commit_blocks]; exact hb', hok⟩ _, PtrTo.blk _ _⟩
 
 end
 

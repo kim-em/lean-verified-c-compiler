@@ -441,6 +441,35 @@ theorem reach_w488d (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) {b : BlockId}
   reach_vcg_assignAmbUpStatic (y := 4) (sz := 8) hIK hF hres hdv rfl hacc hs hb0 hsh (pv_rd ha) hj
     (v_k488d hw hm) hb hal hob (by decide) (by push_cast; omega) hKb hK hI fun hF' _ hc hI' => h _ hF' hc hI'
 
+/-- **The exact-capacity case with the frame facts**
+(`reach_vcg_assignAmbUpStaticF`, `malloc`'s whole-object ambiguity):
+after the statement, `worktop`'s cell points one past the end of the
+32-byte block (`PtrToAt` at offset 32, the block's size kept by the
+`HeapFrame`), and the entry side is a call's frame writing only
+`worktop`'s block; every export is passed on, the memories at offset
+32. -/
+theorem reach_w488dF (hIK : IKeep I K) (hF : FrB heap L m₀ A S M) (hf₀ : VerifiedCC.Logic.Mem.Fresh m₀)
+    {b : BlockId}
+    (hres : L.resolve A.unit "worktop" = some b) (hdv : declVol ⟨L, A⟩ (gl "worktop") = false)
+    (hacc : accessOf L.target (L.enums A.unit) tStP = some (.ptr, 8)) (hs : SlotAt M b 0 8 8) (hb0 : b < m₀.next)
+    (hsh : ∀ blk, M.blocks b = some blk → blk.shared = false) {b₁ b₂ : BlockId} {j : Nat}
+    (ha : readPtr ⟨L, A⟩ M (gl "workspace") tStP = some (.amb b₁ b₂ j .whole)) (hj : M.choiceOf j = none)
+    (hw : readVal ⟨L, A⟩ M (.local "worksize") tI = some 4) (hm : readVal ⟨L, A⟩ M (gl "m") tI = some 2)
+    {blk : Block} (hb : M.blocks b₂ = some blk) (hal : blk.alive = true) (hob : blk.isObject = true)
+    (hsz : blk.size = 32) (hKb : ¬ K b) (hK : ∀ b, K b → b < m₀.next)
+    (hI : I (.stmt (.expr w488) k A stk M, log))
+    (h : ∀ m₀' M', m₀' = storePtrMem (m₀.commit (.amb b₁ b₂ j .whole) true) b 0 (.blk b₂ 32 .whole) →
+      M' = storePtrMem (M.commit (.amb b₁ b₂ j .whole) true) b 0 (.blk b₂ 32 .whole) →
+      FrB heap L m₀' A S M' → M'.choiceOf j = some true → PtrToAt M' b 0 b₂ 32 →
+      M'.blockSize b₂ = 32 → HeapFrame m₀ m₀' [b] → HeapFrame M M' [b] →
+      (∃ cs, VerifiedCC.Logic.KeepsOn m₀ m₀' [b] cs) → m₀'.next = m₀.next → M'.next = M.next →
+      I (.stmt .null k A stk M', log) → Reach (openLTS L E) I W Q (.stmt .null k A stk M', log)) :
+    Reach (openLTS L E) I W Q (.stmt (.expr w488) k A stk M, log) :=
+  reach_vcg_assignAmbUpStaticF (y := 4) (sz := 8) hIK hF hf₀ hres hdv rfl hacc hs hb0 hsh (pv_rd ha) hj
+    (v_k488d hw hm) hb hal hob (by decide) (by push_cast; omega) hKb hK hI
+    fun m₀' M' e₀ e hF' _ hc hm hM hC hn hn' hp hI' =>
+      h m₀' M' e₀ e hF' hc hp (by rw [hM.size]; simp [Mem.blockSize, hb, hsz]) hm hM hC hn hn' hI'
+
 end
 
 /-! ### `fmptr` on the committed class -/
